@@ -1,0 +1,297 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- MADE UP. No real place: a test file shaped like a Google Earth export.
+     Never put a real property here (docs/LOCAL_CONFIG.md, "Before you push"). -->
+<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2" xmlns:kml="http://www.opengis.net/kml/2.2">
+<Document id="MADE_UP_SITE">
+	<name>Made Up Site</name>
+	<gx:CascadingStyle kml:id="made_up_blue_highlight">
+		<Style>
+			<IconStyle>
+				<Icon>
+					<href>https://earth.google.com/earth/document/icon?color=1976d2&amp;id=2000&amp;scale=4</href>
+				</Icon>
+			</IconStyle>
+			<LineStyle>
+				<color>ffd27619</color>
+				<width>6</width>
+			</LineStyle>
+		</Style>
+	</gx:CascadingStyle>
+	<gx:CascadingStyle kml:id="made_up_blue_normal">
+		<Style>
+			<IconStyle>
+				<Icon>
+					<href>https://earth.google.com/earth/document/icon?color=1976d2&amp;id=2000&amp;scale=4</href>
+				</Icon>
+			</IconStyle>
+			<LineStyle>
+				<color>ffd27619</color>
+				<width>4</width>
+			</LineStyle>
+		</Style>
+	</gx:CascadingStyle>
+	<StyleMap id="made_up_blue">
+		<Pair>
+			<key>normal</key>
+			<styleUrl>#made_up_blue_normal</styleUrl>
+		</Pair>
+		<Pair>
+			<key>highlight</key>
+			<styleUrl>#made_up_blue_highlight</styleUrl>
+		</Pair>
+	</StyleMap>
+	<gx:CascadingStyle kml:id="made_up_yellow_highlight">
+		<Style>
+			<IconStyle>
+				<Icon>
+					<href>https://earth.google.com/earth/document/icon?color=1976d2&amp;id=2000&amp;scale=4</href>
+				</Icon>
+			</IconStyle>
+			<LineStyle>
+				<color>ff2dc0fb</color>
+				<width>6</width>
+			</LineStyle>
+		</Style>
+	</gx:CascadingStyle>
+	<gx:CascadingStyle kml:id="made_up_yellow_normal">
+		<Style>
+			<IconStyle>
+				<Icon>
+					<href>https://earth.google.com/earth/document/icon?color=1976d2&amp;id=2000&amp;scale=4</href>
+				</Icon>
+			</IconStyle>
+			<LineStyle>
+				<color>ff2dc0fb</color>
+				<width>4</width>
+			</LineStyle>
+		</Style>
+	</gx:CascadingStyle>
+	<StyleMap id="made_up_yellow">
+		<Pair>
+			<key>normal</key>
+			<styleUrl>#made_up_yellow_normal</styleUrl>
+		</Pair>
+		<Pair>
+			<key>highlight</key>
+			<styleUrl>#made_up_yellow_highlight</styleUrl>
+		</Pair>
+	</StyleMap>
+	<Placemark id="MADEUP00000000000001">
+		<name>Test House</name>
+		<LookAt>
+			<longitude>-122.1234</longitude>
+			<latitude>48.4321</latitude>
+			<altitude>0</altitude>
+		</LookAt>
+		<styleUrl>#made_up_blue</styleUrl>
+		<Point>
+			<coordinates>
+				-122.12331234,48.43201234,0
+			</coordinates>
+		</Point>
+	</Placemark>
+	<Placemark id="MADEUP00000000000002">
+		<name>Test Basin</name>
+		<description><![CDATA[<div>Test Basin<br></div>]]></description>
+		<LookAt>
+			<longitude>-122.1234</longitude>
+			<latitude>48.4321</latitude>
+			<altitude>0</altitude>
+		</LookAt>
+		<styleUrl>#made_up_blue</styleUrl>
+		<Point>
+			<coordinates>
+				-122.1228,48.4329,0
+			</coordinates>
+		</Point>
+	</Placemark>
+	<Placemark id="MADEUP00000000000003">
+		<name>Test Culvert</name>
+		<description><![CDATA[<div>Test Culvert<br></div>]]></description>
+		<LookAt>
+			<longitude>-122.1234</longitude>
+			<latitude>48.4321</latitude>
+			<altitude>0</altitude>
+		</LookAt>
+		<styleUrl>#made_up_blue</styleUrl>
+		<Point>
+			<coordinates>
+				-122.1228,48.4327,0
+			</coordinates>
+		</Point>
+	</Placemark>
+	<Placemark id="MADEUP00000000000004">
+		<name>Test Lower Culvert</name>
+		<description><![CDATA[<div>Test Lower Culvert</div>]]></description>
+		<LookAt>
+			<longitude>-122.1234</longitude>
+			<latitude>48.4321</latitude>
+			<altitude>0</altitude>
+		</LookAt>
+		<styleUrl>#made_up_blue</styleUrl>
+		<Point>
+			<coordinates>
+				-122.123,48.4325,0
+			</coordinates>
+		</Point>
+	</Placemark>
+	<Placemark id="MADEUP00000000000005">
+		<name>Test Outlet</name>
+		<LookAt>
+			<longitude>-122.1234</longitude>
+			<latitude>48.4321</latitude>
+			<altitude>0</altitude>
+		</LookAt>
+		<styleUrl>#made_up_blue</styleUrl>
+		<Point>
+			<coordinates>
+				-122.1238,48.4317,0
+			</coordinates>
+		</Point>
+	</Placemark>
+	<Placemark id="MADEUP00000000000006">
+		<name>Test Pond</name>
+		<LookAt>
+			<longitude>-122.1234</longitude>
+			<latitude>48.4321</latitude>
+			<altitude>0</altitude>
+		</LookAt>
+		<styleUrl>#made_up_yellow</styleUrl>
+		<Point>
+			<coordinates>
+				-122.124,48.4323,123.456789012345
+			</coordinates>
+		</Point>
+	</Placemark>
+	<Placemark id="MADEUP00000000000007">
+		<name>Test Crossing</name>
+		<description><![CDATA[<div><span style="color: rgb(94, 94, 94); white-space: pre-wrap;">made up crossing, below the made up pond</span></div>]]></description>
+		<LookAt>
+			<longitude>-122.1234</longitude>
+			<latitude>48.4321</latitude>
+			<altitude>0</altitude>
+		</LookAt>
+		<styleUrl>#made_up_blue</styleUrl>
+		<Point>
+			<coordinates>
+				-122.124,48.4315,0
+			</coordinates>
+		</Point>
+	</Placemark>
+	<Placemark id="MADEUP00000000000008">
+		<name>Test Clearing</name>
+		<LookAt>
+			<longitude>-122.1234</longitude>
+			<latitude>48.4321</latitude>
+			<altitude>0</altitude>
+		</LookAt>
+		<styleUrl>#made_up_blue</styleUrl>
+		<Point>
+			<coordinates>
+				-122.1226,48.4313,0
+			</coordinates>
+		</Point>
+	</Placemark>
+	<Placemark id="MADEUP00000000000009">
+		<name>Test Fork</name>
+		<description><![CDATA[<div>Between two made up places</div>]]></description>
+		<LookAt>
+			<longitude>-122.1234</longitude>
+			<latitude>48.4321</latitude>
+			<altitude>0</altitude>
+		</LookAt>
+		<styleUrl>#made_up_blue</styleUrl>
+		<Point>
+			<coordinates>
+				-122.1232,48.4315,0
+			</coordinates>
+		</Point>
+	</Placemark>
+	<Placemark id="MADEUP00000000000010">
+		<name>Test Marsh</name>
+		<description><![CDATA[<div>Lowest made up point<br></div>]]></description>
+		<LookAt>
+			<longitude>-122.1234</longitude>
+			<latitude>48.4321</latitude>
+			<altitude>0</altitude>
+		</LookAt>
+		<styleUrl>#made_up_blue</styleUrl>
+		<Point>
+			<coordinates>
+				-122.1236,48.4313,0
+			</coordinates>
+		</Point>
+	</Placemark>
+	<Placemark id="MADEUP00000000000011">
+		<name>Test Inlet</name>
+		<description><![CDATA[<div>Highest made up point</div>]]></description>
+		<LookAt>
+			<longitude>-122.1234</longitude>
+			<latitude>48.4321</latitude>
+			<altitude>0</altitude>
+		</LookAt>
+		<styleUrl>#made_up_blue</styleUrl>
+		<Point>
+			<coordinates>
+				-122.1227,48.4329,0
+			</coordinates>
+		</Point>
+	</Placemark>
+	<Placemark id="MADEUP00000000000012">
+		<name>Test Run From Pond</name>
+		<LookAt>
+			<longitude>-122.1234</longitude>
+			<latitude>48.4321</latitude>
+			<altitude>0</altitude>
+		</LookAt>
+		<styleUrl>#made_up_blue</styleUrl>
+		<LineString>
+			<coordinates>
+				-122.1237,48.4327,0 -122.1236,48.4325,0 -122.1235,48.4323,0 -122.1234,48.4321,0 -122.1233,48.4319,0 -122.1232,48.4317,0 -122.1231,48.4315,0
+			</coordinates>
+		</LineString>
+	</Placemark>
+	<Placemark id="MADEUP00000000000013">
+		<name>Test Run From Hill</name>
+		<LookAt>
+			<longitude>-122.1234</longitude>
+			<latitude>48.4321</latitude>
+			<altitude>0</altitude>
+		</LookAt>
+		<styleUrl>#made_up_yellow</styleUrl>
+		<LineString>
+			<coordinates>
+				-122.1238,48.4329,0 -122.1237,48.4328,0 -122.1236,48.4327,0 -122.1235,48.4326,0 -122.1234,48.4325,0 -122.1233,48.4324,0 -122.1232,48.4323,0 -122.1231,48.4322,0 -122.123,48.4321,0
+			</coordinates>
+		</LineString>
+	</Placemark>
+	<Placemark id="MADEUP00000000000014">
+		<name>Test Short Run</name>
+		<LookAt>
+			<longitude>-122.1234</longitude>
+			<latitude>48.4321</latitude>
+			<altitude>0</altitude>
+		</LookAt>
+		<styleUrl>#made_up_blue</styleUrl>
+		<LineString>
+			<coordinates>
+				-122.124,48.4323,0 -122.1238,48.4317,0
+			</coordinates>
+		</LineString>
+	</Placemark>
+	<Placemark id="MADEUP00000000000015">
+		<name>Test Run From Hill</name>
+		<LookAt>
+			<longitude>-122.1234</longitude>
+			<latitude>48.4321</latitude>
+			<altitude>0</altitude>
+		</LookAt>
+		<styleUrl>#made_up_yellow</styleUrl>
+		<LineString>
+			<coordinates>
+				-122.123,48.4329,0 -122.1231,48.4328,0 -122.1232,48.4327,0 -122.1233,48.4326,0 -122.1234,48.4325,0 -122.1235,48.4324,0 -122.1236,48.4323,0 -122.1237,48.4322,0 -122.1238,48.4321,0
+			</coordinates>
+		</LineString>
+	</Placemark>
+</Document>
+</kml>
