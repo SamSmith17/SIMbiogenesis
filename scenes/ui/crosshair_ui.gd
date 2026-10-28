@@ -12,8 +12,13 @@ const C_ACTIVE := Color(0.2, 0.95, 0.35, 0.95)
 
 func _ready() -> void:
 	layer = UITheme.LAYER_WORLD_HINT
+	# Both wrappers are full-screen on a layer ABOVE UILayer: a reticle never
+	# takes the mouse. Left at Container's default PASS they caught every
+	# click meant for the timeline / HUD below while the crosshair was shown
+	# (the feature tour's 📈 click after the graph closed).
 	var center := CenterContainer.new()
 	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(center)
 
 	_reticle = Control.new()
@@ -25,6 +30,7 @@ func _ready() -> void:
 	var prompt_wrap := CenterContainer.new()
 	prompt_wrap.set_anchors_preset(Control.PRESET_FULL_RECT)
 	prompt_wrap.offset_top = 28.0
+	prompt_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(prompt_wrap)
 
 	_prompt_lbl = Label.new()

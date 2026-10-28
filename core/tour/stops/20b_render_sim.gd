@@ -33,19 +33,6 @@ func run(ctx: TourContext) -> void:
 		return
 	var sr: Node = sgv.call("sim_renderer")
 	await ctx.wait(0.6)
-	# Straight after the graph stops, the first click sometimes never reaches
-	# the button (the bar is still re-laying itself out as the graph closes):
-	# click once more, then press it through its own handler, and say so.
-	if not (bool(sr.call("is_active")) or not sr.cache.is_empty()):
-		await ctx.wait(0.8)
-		await ctx.click_button("Render")
-		await ctx.wait(0.6)
-	if not (bool(sr.call("is_active")) or not sr.cache.is_empty()):
-		var tl0: Node = ctx.main.find_child("TimelineUI", true, false)
-		if tl0 != null and tl0.has_method("_on_render_pressed"):
-			ctx.note("the Render click did not land twice; pressed through the button's handler")
-			tl0.call("_on_render_pressed")
-			await ctx.wait(0.6)
 	if not (bool(sr.call("is_active")) or not sr.cache.is_empty()):
 		# The button's own refusal only reaches a toast: name it in the log. An
 		# empty refusal with the button enabled means the CLICK never reached
@@ -55,7 +42,16 @@ func run(ctx: TourContext) -> void:
 		if tl != null and tl.has_method("_render_target_end"):
 			end_abs = float(tl.call("_render_target_end"))
 		var btn := HarnessInput.find_button(ctx.tree().root, "Render")
-		ctx.note(I18n.f("render did not start: refusal='{end_abs}' end={end_abs_2} play={call} button_disabled={btn} shift={key_shift} clock_owner='{call_2}' hold='{call_3}'", {"end_abs": str(sr.call("refusal", end_abs)), "end_abs_2": "%.3f" % end_abs, "call": "%.3f" % (float(ctx.main.call("get_absolute_hours"))), "btn": str(btn.disabled if btn != null else "<no button>"), "key_shift": str(Input.is_key_pressed(KEY_SHIFT)), "call_2": str(ctx.main.call("clock_is_owned")), "call_3": str(ctx.main.call("clock_hold_owner"))}))
+		# What the pointer is over at the button: a full-rect Control on a
+		# layer above UILayer catches the click before the timeline sees it
+		# (the crosshair's wrappers did, 2026-10-28).
+		var over := "<no button>"
+		if btn != null:
+			var vp := btn.get_viewport()
+			await HarnessInput.mouse_move(vp, HarnessInput.center_of(btn))
+			var hov := vp.gui_get_hovered_control()
+			over = str(hov.get_path()) if hov != null else "<nothing>"
+		ctx.note(I18n.f("render did not start: refusal='{end_abs}' end={end_abs_2} play={call} button_disabled={btn} shift={key_shift} clock_owner='{call_2}' hold='{call_3}' over='{over}'", {"end_abs": str(sr.call("refusal", end_abs)), "end_abs_2": "%.3f" % end_abs, "call": "%.3f" % (float(ctx.main.call("get_absolute_hours"))), "btn": str(btn.disabled if btn != null else "<no button>"), "key_shift": str(Input.is_key_pressed(KEY_SHIFT)), "call_2": str(ctx.main.call("clock_is_owned")), "call_3": str(ctx.main.call("clock_hold_owner")), "over": over}))
 	if not ctx.require(bool(sr.call("is_active")) or not sr.cache.is_empty(), "the render started"):
 		return
 	# Catch it mid-render: the progress card and the strip filling in.
