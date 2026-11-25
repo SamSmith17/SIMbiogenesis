@@ -46,6 +46,9 @@ static func edge_seeds(h: PackedFloat32Array, cols: int, rows: int, sea_y: float
 		tol: float = TOL_M) -> PackedByteArray:
 	var s := PackedByteArray()
 	s.resize(cols * rows)
+	# A grid not loaded yet (Walton's base DEM during the bench) has no sea.
+	if cols <= 0 or rows <= 0 or h.size() < cols * rows:
+		return s
 	var q := PackedInt32Array()
 	for c in cols:
 		q.append(c)

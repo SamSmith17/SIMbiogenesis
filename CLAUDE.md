@@ -19574,6 +19574,92 @@ Power / Network layers, breakers, wiring tools, checks, instruments). Phase 4 (c
   (26: tags on a real world, the context agrees, a switch command, history
   and scrub back, a REAL click on Add to timeline, the lane fills, UiAudit).
 
+## Food and packaging waste (core/food/, 2026-11-25, all 10 phases)
+
+Plan: `plans/FOOD_WASTE_REALISM_PLAN.md`. Store-bought food is REAL products
+(Open Food Facts) with cost, calories, nutrients and per-item packaging;
+the packaging becomes typed waste that on-site machines recycle; bins fill
+in 3D. User's choices: a bundled catalog plus a live OFF fetch, calorie-driven
+eating in both tiers, the full waste material set with new machines, bins
+that fill (no stray litter).
+- **Products** (`FoodProducts`, static): the shipped
+  `core/food/data/food_catalog.json` + the player's `user://food_products.json`
+  (rev-cached). `parse_off_product` (pure, OFF v2 → record), `composition_for`,
+  `kcal_per_kg`, `waste_items_for`, `gross_g`. The catalog is built by
+  `tools/food/build_catalog.gd` from cached OFF replies (`tools/food/cache/`,
+  gitignored, filled by `fetch_products.py`, in the res-path baseline) through
+  the game's OWN parser. Prices are cited category estimates
+  (`tools/food/category_prices.json`, `est`). ODbL: CREDITS
+  `data-openfoodfacts`.
+- **Packaging** (`PackagingArchetypes`): shape × material → `{mass_g, loose_l,
+  crushed_l, waste_kind, mesh_id, src, est}` (OFF carries no weights, so this
+  table IS the estimate layer); `map_off(shape, material, qty)`. `ids()` is
+  SORTED: "the kind's first archetype" means alphabetical.
+- **OffService** (autoload): lazy HTTP, 15 / 10 req/min buckets,
+  `user://food_cache/`, a generic UA (never the player's email), every fetch
+  gated by `SimkitMode.blocks("food_products")`.
+- **Waste kinds** (D4): `pet_waste`, `hdpe_waste`, `film_waste`,
+  `mixed_plastic_waste`, `alu_waste`, `steel_waste`, `glass_waste`,
+  `cardboard_waste`, `paper_waste`; `plastic_waste` / `packaging_waste` stay
+  as legacy umbrellas. Typed plastics carry `family: plastic`, so the PP
+  Shredder takes them unchanged. Machines: Can Crusher & Baler (one port per
+  metal), Glass Crusher, Cardboard Shredder; typed bins in the waste category.
+- **Item ledgers** (`StoreItemLedger`, one per packaged / typed-waste store,
+  owned by the flow engine): an append-only event log (truncated on a scrub
+  back, in `internal_state_snapshot`), `counts_at`, `kg_at`,
+  `kcal_per_kg_at`, `take_fifo` (bins: arrival order) and `take_mixed` (a
+  larder: each product by its share of everything it held; `take_fifo` there
+  unpacked months of pasta before one glass jar). Kg stays the graph's
+  authority. `_reconcile_item_ledgers` (after tanks integrate) removes whole
+  items oldest first when an ordinary machine draws kg out of a ledgered
+  store; a store holding MORE kg than its ledger is left alone (items are
+  never invented). ⚠ So a ledger must never claim kg its tank does not hold:
+  a check or stop that records items sets the tank level first
+  (`waste_bin_check`, tour stop `29a_waste_recycling`), or the first step
+  empties the ledger.
+- **Unpack & Sort v2** (`role: "unpack"` in `_process_processor`): draws items
+  from the source store's ledger, food out = their net mass, each item's
+  packaging into the wired typed bins as items + kg. With no ledger it falls
+  back to the v1 bulk split (0.88 / 0.04 / 0.08). Supply Stores' preset
+  `manifest` seeds a staples basket scaled to the store's kg;
+  `ledger_add_items(iid, manifest, h)` lands a delivery or an order.
+- **Calorie-driven eating** (both tiers, one formula:
+  `NpcAgent.food_draw_rate(ctx)`, `meal_residual(ctx)`): raw food is drawn
+  by kcal ÷ the store's stamped `kcal_per_kg` (fallback 1666 kcal/kg = the
+  old 1.5 kg/day); a meal satisfies hunger by `kcal_per_meal / (daily/3)`
+  (unknown kcal = 1.0, the old behaviour). `NpcMetabolism.daily_kcal`,
+  `CampProvisioning.kcal_per_person_day`. The tier equivalence pins hold.
+- **Shopping** (`ShoppingPlan`, pure; `scenes/ui/food_shopping_panel.gd`,
+  `SystemGraphView.open_food_shopping(store_id)`, from the Supply Store
+  inspector and the habitat Provision row): people × days × menu → lines,
+  cost, kcal, predicted waste by material, report-only nutrition; Export,
+  Order (a USER edit: stamps the manifest, credits the tank, posts the cost to
+  `SiteCost` / Site balance).
+- **Bins** (`WasteBinBuilder`, model `waste_bin`, record key `bin_spec`
+  {kind, style}; `WasteItemMeshes`; `WasteBinRuntime` on the prop): a
+  MultiMesh per mesh family, placed deterministically from
+  hash(store, mesh, index), layered by cumulative loose litres, capped at
+  `MAX_PER_MESH` 256 drawn, "Overflowing" past the rim. Counts come from the
+  ledger at the clock (scrub back = the pile falls), else
+  `counts_from_kg` (an umbrella kind draws as `UMBRELLA_KIND`'s typed
+  stand-in). Placing one binds its own store (`seed_waste_bin`).
+  A piece's wall margin is its mesh's sideways reach (`_reach`), never its
+  height: flat boxes used to poke through the walls.
+- **The world** (Phase 9): `core/simkit/designs/bombay_ten_v12.json` (v11 +
+  manifest supplies → Unpack v2 → typed bins → crushers / shredders on
+  automations at 70 % / 5 %), SUSTAINED with rates and agents; the compact
+  report's `waste` rows (in / end kg, end loose litres, overflow) and
+  `CampLoopClosure` suggesting each material's machine.
+- Gates: `core/food/food_products_selftest.gd` (94),
+  `core/food/store_item_ledger_selftest.gd` (42),
+  `core/food/shopping_plan_selftest.gd` (27),
+  `core/placed_models/waste_bin_selftest.gd` (23), and on Mount Vernon
+  `tools/checks/food_shopping_check.gd` (also at 720),
+  `tools/checks/waste_bin_check.gd`, `tools/checks/waste_loop_check.gd`;
+  tour stop `29a_waste_recycling` (burningman).
+- Not done: per-person nutrition coupled to health (D2: report-only), live
+  prices, stray litter, bales drawn by the crushers.
+
 ## Known pre-existing runtime errors (not regressions)
 
 List re-verified + pruned 2026-08-11: both boot-time "Node not found" errors

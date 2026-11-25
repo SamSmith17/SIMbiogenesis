@@ -1463,6 +1463,17 @@ const RESOURCES: Array = [
 		},
 	},
 	{
+		# Where the can crusher's bales land (Phase 9). A store for now,
+		# like cullet and rubble: haul-away / reuse are future consumers.
+		"type": "resource", "label": "Scrap Metal Store", "icon": "🥫",
+		"width": 90.0, "height": 100.0,
+		"specs": {
+			"name": "Scrap Metal Store", "resource_kind": "scrap_metal",
+			"capacity": "500 kg", "capacity_qty": 500.0, "capacity_unit": "kg",
+			"level": 0.0, "cost": 60.0,
+		},
+	},
+	{
 		"type": "resource", "label": "Shredded Plastic", "icon": "✂",
 		"width": 90.0, "height": 100.0,
 		"specs": {
@@ -1696,6 +1707,22 @@ const RESOURCES: Array = [
 			"name": "Supply Stores", "resource_kind": "packaged_food",
 			"capacity": "1500 kg", "capacity_qty": 1500.0, "capacity_unit": "kg",
 			"level": 1.0, "cost": 0.0,
+			# The default STAPLES basket (food/waste realism plan Phase 9):
+			# counts are RATIOS — the engine seeds the store's item ledger
+			# from this manifest SCALED to the store's own kg, so a freshly
+			# placed store unpacks as real products (typed packaging and
+			# honest kcal) instead of the bulk split. Shipped-catalog ids;
+			# weighted toward dry staples (pasta, canned beans) with drink
+			# cartons / bottles, a glass jar and a film snack — ~95 kg gross
+			# per basket as written.
+			"manifest": {
+				"8076802085738": 80,   # pasta 500 g, card box + film
+				"5000157024671": 60,   # canned beans 415 g, steel can
+				"7394376616501": 15,   # oat drink 1 L, carton
+				"5449000054227": 8,    # cola 1 L, PET bottle
+				"3017624010701": 15,   # hazelnut spread 400 g, glass jar
+				"0028400090896": 40,   # tortilla chips 28 g, film bag
+			},
 		},
 	},
 	{

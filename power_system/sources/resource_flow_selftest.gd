@@ -89,6 +89,8 @@ func _initialize() -> void:
 	_test_establish_ramp()
 	_test_loop_presets()
 	_test_unpack_items()
+	_test_manifest_seed()
+	_test_ledger_drain_reconcile()
 	if _failures == 0:
 		print("RESOURCE SELFTEST PASS  (%d checks)" % _checks)
 		quit(0)
@@ -3274,3 +3276,91 @@ func _test_unpack_items() -> void:
 		"pan=%.4f sup=%.4f carry?" % [_tank_level(model, "pan") * 100.0, _tank_level(model, "sup") * 100.0])
 	_check("scrub: and the same PET bin",
 		engine.item_ledger("petbin").counts_at(1.5).get("pet_bottle_1l", 0) == 2)
+
+
+## A packaged store placed with a default STAPLES manifest seeds its item
+## ledger from it, SCALED to the store's own kg (Phase 9): a fresh Supply
+## Stores unpacks real products, never the bulk split.
+func _test_manifest_seed() -> void:
+	var model = GraphModel.new()
+	model.add_item({"id": "ms", "type": "resource", "specs": {"name": "Supplies",
+		"resource_kind": "packaged_food", "capacity_qty": 20.0, "capacity_unit": "kg",
+		"level": 0.5, "manifest": {"8076802085738": 4, "5000157024671": 2}}})
+	model.add_item({"id": "mw", "type": "resource", "specs": {"name": "A bin",
+		"resource_kind": "steel_waste", "capacity_qty": 40.0, "capacity_unit": "kg",
+		"level": 0.5, "manifest": {"5000157024671": 2}}})
+	model.add_item({"id": "mp", "type": "resource", "specs": {"name": "Persisted",
+		"resource_kind": "packaged_food", "capacity_qty": 20.0, "capacity_unit": "kg",
+		"level": 0.5, "manifest": {"8076802085738": 4},
+		"item_ledger": {"t": 0.0, "counts": {"5449000054227": 3}, "kg": 3.0}}})
+	var engine = ResourceFlowEngineScript.new()
+	engine.setup(model, null)
+	var led = engine.ensure_item_ledger("ms")
+	var counts: Dictionary = led.counts_at(0.0)
+	_check("manifest: a fresh packaged store seeds from its manifest",
+		int(counts.get("8076802085738", 0)) > 0 and int(counts.get("5000157024671", 0)) > 0, str(counts))
+	_check("manifest: the basket's ratio is kept (2 pasta per can)",
+		absi(int(counts.get("8076802085738", 0)) - 2 * int(counts.get("5000157024671", 0))) <= 1, str(counts))
+	# Scaled to the tank's 10 kg within the largest unit's rounding.
+	var unit_max := 0.0
+	for pid in ["8076802085738", "5000157024671"]:
+		unit_max = maxf(unit_max, FoodProducts.gross_g(FoodProducts.product(pid)) / 1000.0)
+	_check("manifest: scaled to the store's own kg", absf(led.kg_at(0.0) - 10.0) <= unit_max,
+		"%.3f" % led.kg_at(0.0))
+	_check("manifest: the baseline is timeless (a scrub cannot empty it)",
+		led.counts_at(-1000.0).hash() == counts.hash())
+	_check("manifest: a persisted ledger wins over the manifest",
+		engine.ensure_item_ledger("mp").counts_at(0.0).get("5449000054227", 0) == 3)
+	_check("manifest: a non-packaged store seeds nothing",
+		engine.ensure_item_ledger("mw") == null or engine.ensure_item_ledger("mw").is_empty())
+
+
+## A machine draining a ledgered bin through net_rates (the can crusher on a
+## commingled cans bin) takes whole ITEMS with the kg — the reconcile pass
+## after tank integration (Phase 9). The unpack keeps its own stores' events;
+## this covers every OTHER consumer, which knows nothing of items. A
+## near-empty tank shows an EMPTY bin (the <5 % off-rule must not leave
+## stray cans drawn on a drained pile).
+func _test_ledger_drain_reconcile() -> void:
+	var specs := _preset_specs("Can Crusher & Baler")
+	specs["requested_state"] = "on"
+	var model = GraphModelScript.new()
+	model.add_item({"id": "bin", "type": "resource", "specs": {
+		"name": "Cans Bin", "resource_kind": "steel_waste",
+		"capacity_qty": 80.0, "capacity_unit": "kg", "level": 0.44 / 80.0}})
+	model.add_item({"id": "cr", "type": "processor", "specs": specs})
+	model.add_item({"id": "scrap", "type": "resource", "specs": {
+		"name": "Scrap", "resource_kind": "scrap_metal",
+		"capacity_qty": 500.0, "capacity_unit": "kg", "level": 0.0}})
+	model.add_item({"id": "ctrl", "type": "controller", "specs": {"name": "Controller"}})
+	# BOTH metal ports off the ONE commingled bin — the v12 wiring.
+	model.add_connection({"id": "r0", "polarity": "resource", "resource_type": "alu_waste",
+		"source_item_id": "bin", "source_handle_id": "output",
+		"target_item_id": "cr", "target_handle_id": "res_in_0"})
+	model.add_connection({"id": "r1", "polarity": "resource", "resource_type": "steel_waste",
+		"source_item_id": "bin", "source_handle_id": "output",
+		"target_item_id": "cr", "target_handle_id": "res_in_1"})
+	model.add_connection({"id": "r2", "polarity": "resource", "resource_type": "scrap_metal",
+		"source_item_id": "cr", "source_handle_id": "res_out_0",
+		"target_item_id": "scrap", "target_handle_id": "input"})
+	model.add_connection({"id": "r_pwr", "polarity": "ac",
+		"source_item_id": "ctrl", "source_handle_id": "acOutput",
+		"target_item_id": "cr", "target_handle_id": "power_in"})
+	var engine = ResourceFlowEngineScript.new()
+	engine.setup(model, null)
+	engine.power_available_override = 1
+	var led = engine.ensure_item_ledger("bin")
+	led.record(0.0, "steel_can_400", 8, 0.44)
+	engine.simulate_step_for_test(0.0, 0.0)
+	engine.simulate_step_for_test(0.5, 0.5)  # the crusher draws 0.225 kg
+	var c1: Dictionary = led.counts_at(0.5)
+	_check("drain reconcile: half an hour of crushing took 4 whole cans",
+		int(c1.get("steel_can_400", 0)) == 4, str(c1))
+	_check("drain reconcile: the commingled two-port machine RAN",
+		_tank_level(model, "scrap") > 0.0, "%.6f" % _tank_level(model, "scrap"))
+	engine.simulate_step_for_test(1.5, 1.0)  # drains the rest
+	_check("drain reconcile: a drained bin holds no items",
+		led.total_count_at(1.5) == 0, str(led.counts_at(1.5)))
+	_check("drain reconcile: the scrap store got the metal",
+		_tank_level(model, "scrap") * 500.0 > 0.4,
+		"%.3f kg" % (_tank_level(model, "scrap") * 500.0))

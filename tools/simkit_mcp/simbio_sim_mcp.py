@@ -116,10 +116,14 @@ class Workspace:
     def path(self, sub: str, ident: str, suffix: str = "") -> Path:
         if not ID_RE.match(ident or ""):
             raise ToolError(f"bad id '{str(ident)[:70]}': use letters, digits, - or _ (max 64)")
-        p = (self.root / sub / (ident + suffix)).resolve()
-        if os.path.commonpath([str(p), str(self.root)]) != str(self.root):
-            raise ToolError("path escapes the workspace")
-        return p
+        # ID_RE is the whole containment guard: no separators, no dots, so
+        # the joined path cannot escape lexically. The old resolve() +
+        # commonpath check broke under MSIX app virtualization (a server
+        # launched from the desktop app): resolve() flips a child created
+        # through the overlay into the package's own spelling while the
+        # root keeps the unvirtualized one, and every id was then refused
+        # as "path escapes the workspace".
+        return self.root / sub / (ident + suffix)
 
     # sites: the player's worlds, plus any added by hand (CLI add-site)
     def sites(self) -> dict:

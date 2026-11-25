@@ -426,14 +426,112 @@ func ensure_item_ledger(iid: String) -> StoreItemLedger:
 	var led := StoreItemLedger.new()
 	if not _ledger_loaded.has(iid) and specs.get("item_ledger") is Dictionary:
 		led.load_persisted(specs["item_ledger"])
+	elif not _ledger_loaded.has(iid) and specs.get("manifest") is Dictionary \
+			and str(specs.get("resource_kind", "")) == "packaged_food":
+		# A packaged store placed with a default STAPLES manifest (Phase 9):
+		# its kg ARE that basket, scaled to the store's current fill, seeded
+		# as the ledger's timeless BASELINE (scrub-safe by construction).
+		_seed_ledger_from_manifest(led, specs)
 	_ledger_loaded[iid] = true
 	_item_ledgers[iid] = led
 	return led
 
 
+## Seed a fresh ledger's baseline from the specs' manifest ({product_id:
+## count} RATIOS), scaled so the basket's gross kg matches the tank's kg.
+func _seed_ledger_from_manifest(led: StoreItemLedger, specs: Dictionary) -> void:
+	var manifest: Dictionary = specs.get("manifest", {})
+	var basket_kg := 0.0
+	var unit: Dictionary = {}
+	for pid in manifest:
+		var p := FoodProducts.product(str(pid))
+		if p.is_empty():
+			continue
+		unit[str(pid)] = FoodProducts.gross_g(p) / 1000.0
+		basket_kg += float(unit[str(pid)]) * float(int(manifest[pid]))
+	var tank_kg := clampf(float(specs.get("level", 0.0)), 0.0, 1.0) \
+		* maxf(float(specs.get("capacity_qty", 0.0)), 0.0)
+	if basket_kg <= 1e-6 or tank_kg <= 1e-6:
+		return
+	var m := tank_kg / basket_kg
+	var counts: Dictionary = {}
+	var kg := 0.0
+	for pid in unit:
+		var n := int(round(float(int(manifest[pid])) * m))
+		if n > 0:
+			counts[pid] = n
+			kg += float(unit[pid]) * float(n)
+	if not counts.is_empty():
+		led.set_baseline(0.0, counts, kg)
+
+
 ## Read-only: null when the store has never carried items.
 func item_ledger(iid: String) -> StoreItemLedger:
 	return _item_ledgers.get(iid) as StoreItemLedger
+
+
+## After tanks integrate: a ledgered store drained by an ordinary machine
+## (the can crusher pulling kg out of the cans bin through net_rates) loses
+## whole ITEMS too, oldest first, so the counts — and the 3D pile — follow
+## the kg down. The unpack records its own stores' events; this covers every
+## OTHER consumer, which knows nothing of items. A tank holding MORE kg than
+## the ledger (a legacy bulk wire pouring in) is left alone: items are never
+## invented. Scrub-safe: the removals are ordinary events at this step's
+## time, truncated and replayed like everything else.
+func _reconcile_item_ledgers(abs_h: float) -> void:
+	for iid in _item_ledgers:
+		var led := _item_ledgers[iid] as StoreItemLedger
+		if led == null:
+			continue
+		var counts := led.counts_at(abs_h)
+		if counts.is_empty():
+			continue
+		var item := _model.get_item(str(iid))
+		if item.is_empty():
+			continue
+		var specs: Dictionary = item.get("specs", {})
+		if ResourceKinds.normalize_kind(str(specs.get("resource_kind", ""))) == "food":
+			continue  # the pantry's ledger is kcal mix events; its items are kg-only
+		var tl: ResourceTimeline = _timelines.get(str(iid)) as ResourceTimeline
+		if tl == null:
+			continue
+		var tank_kg := maxf(tl.level_at(abs_h), 0.0) * _effective_capacity_qty(specs)
+		var deficit := led.kg_at(abs_h) - tank_kg
+		if deficit <= 1e-6:
+			continue
+		var min_unit := INF
+		var changed := false
+		for aid in counts:  # oldest first (insertion order)
+			var unit_kg := maxf(_ledger_unit_kg(str(aid)), 1e-6)
+			min_unit = minf(min_unit, unit_kg)
+			var n := mini(int(counts[aid]), int(floor(deficit / unit_kg + 1e-9)))
+			if n <= 0:
+				continue
+			led.record(abs_h, str(aid), -n, -unit_kg * float(n))
+			deficit -= unit_kg * float(n)
+			changed = true
+		# A near-empty tank shows an empty bin (the <5 % off-rule must not
+		# leave three stray cans drawn on a drained pile).
+		if tank_kg < min_unit * 0.5 and min_unit < INF:
+			for aid2 in led.counts_at(abs_h):
+				var left := int(led.counts_at(abs_h)[aid2])
+				if left > 0:
+					led.record(abs_h, str(aid2), -left,
+							-maxf(_ledger_unit_kg(str(aid2)), 1e-6) * float(left))
+					changed = true
+		if changed:
+			_stamp_ledger_specs(str(iid), abs_h)
+
+
+## One item's gross mass by its ledger id: a packaging archetype (waste
+## bins), else a catalog product (packaged stores), else a kilogram.
+func _ledger_unit_kg(id: String) -> float:
+	if PackagingArchetypes.known(id):
+		return PackagingArchetypes.mass_g(id) / 1000.0
+	var p := FoodProducts.product(id)
+	if not p.is_empty():
+		return FoodProducts.gross_g(p) / 1000.0
+	return 1.0
 
 
 ## A delivery / shopping order lands `manifest` ({product_id: count}) in a
@@ -1090,6 +1188,8 @@ func _simulate_step(abs_hours: float, dt_hours: float) -> void:
 		_apply_tank_sample(item, sample, tl, abs_hours)
 		if not mixed.is_empty():
 			_store_make_up(iid, mixed, abs_hours)
+
+	_reconcile_item_ledgers(abs_hours)
 
 
 ## Rain / Sunlight / Wind PBI: environment-driven telemetry + optional wire viz.
@@ -3884,7 +3984,10 @@ func _process_unpack(item: Dictionary, specs: Dictionary, net_rates: Dictionary,
 	var food_kcal_wsum := 0.0
 	var processed := 0.0
 	if item_mode:
-		taken = led.take_fifo(abs_h, budget, func(id: String) -> float:
+		# MIXED, not FIFO: a shelf is drawn a bit of everything in its own
+		# ratios (take_fifo would drain product by product — the v12 kernel
+		# year unpacked 700 kg of pasta before a single glass jar).
+		taken = led.take_mixed(abs_h, budget, func(id: String) -> float:
 			var p := FoodProducts.product(id)
 			return FoodProducts.gross_g(p) / 1000.0 if not p.is_empty() else 1.0)
 		for e: Dictionary in taken:
