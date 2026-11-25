@@ -22,6 +22,16 @@ static func datums_url(id: String) -> String:
 	return "%s/stations/%s/datums.json?units=metric" % [BASE, id.uri_encode()]
 
 
+## Derived products (keyless): every long-term gauge's sea-level trend in one
+## list, and the NOAA 2022 sea-level-rise scenarios at one gauge.
+const DP_BASE := "https://api.tidesandcurrents.noaa.gov/dpapi/prod/webapi/product"
+const TRENDS_URL := DP_BASE + "/sealvltrends.json"
+
+
+static func slr_url(id: String) -> String:
+	return "%s/slr_projections.json?station=%s" % [DP_BASE, id.uri_encode()]
+
+
 ## The data API (observed water levels), keyless, at most a year a request.
 const DATA_BASE := "https://api.tidesandcurrents.noaa.gov/api/prod/datagetter"
 

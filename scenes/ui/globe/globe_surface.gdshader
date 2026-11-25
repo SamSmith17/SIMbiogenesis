@@ -75,6 +75,9 @@ uniform float overlay_steps[5];
 uniform float overlay_offset = 0.0;
 uniform float overlay_ramp_lo = 1.5;
 uniform float overlay_ramp_step = 1.0;
+// Mode 2 (a flood): shade only where overlay_level is above the value, the
+// bands on the depth of water that leaves (GlobeSeaRise).
+uniform float overlay_level = 0.0;
 // Camera distance (radii) where the layer has faded in fully, and where it
 // is gone: a 1-degree layer says nothing a photo does not from a few hundred
 // km down, so it fades out well above the ground.
@@ -145,7 +148,14 @@ void fragment() {
 		vec2 ov = texture(overlay_tex, vec2(lon_u, lat_u)).rg;
 		float val = ov.r * overlay_max + overlay_offset;
 		vec3 oc = overlay_colors[5].rgb;
-		if (overlay_mode == 0) {
+		float flood = 1.0;
+		if (overlay_mode == 2) {
+			float depth = overlay_level - val;
+			flood = smoothstep(0.0, max(fwidth(depth), 1e-3), depth);
+			for (int i = 4; i >= 0; i--) {
+				if (depth < overlay_steps[i]) { oc = overlay_colors[i].rgb; }
+			}
+		} else if (overlay_mode == 0) {
 			for (int i = 4; i >= 0; i--) {
 				if (val < overlay_steps[i]) { oc = overlay_colors[i].rgb; }
 			}
@@ -161,7 +171,7 @@ void fragment() {
 		// The data is coarse: it fades out as the camera comes down to where
 		// the photo says more than the colour.
 		float cam_d = length(CAMERA_POSITION_WORLD - w_pos);
-		float a = overlay_alpha * smoothstep(0.25, 0.6, ov.g) * smoothstep(overlay_fade_near, overlay_fade_far, cam_d);
+		float a = overlay_alpha * flood * smoothstep(0.25, 0.6, ov.g) * smoothstep(overlay_fade_near, overlay_fade_far, cam_d);
 		// Quieter on the night side, so the lights and the aurora read.
 		a *= mix(0.42, 1.0, lit);
 		col = mix(col, oc * mix(0.38, 1.0, lit), a);

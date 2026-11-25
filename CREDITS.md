@@ -283,6 +283,16 @@ usage; confirm each provider's live attribution string before release.**
   - License: U.S. Government work (public domain) · Attribution: **"Tides: NOAA CO-OPS (Tides & Currents)"**
   - Status: verified
 
+- **NOAA sea-level trends and 2022 Sea Level Rise Technical Report scenarios** — each US gauge's measured trend and its Low … High relative-sea-level scenarios, for sea-level rise at coastal worlds (`noaa-slr`).
+  - Source: https://api.tidesandcurrents.noaa.gov/dpapi/prod/webapi/product/ (`sealvltrends`, `slr_projections`; cached under `terrain_cache/tides/`; fixtures in `core/coast/testdata/`)
+  - License: U.S. Government work (public domain) · Attribution: **"Sea-level rise: NOAA CO-OPS trends and the 2022 Sea Level Rise Technical Report (Sweet et al. 2022)"**
+  - Status: verified
+
+- **IPCC AR6 WG1 global mean sea-level projections** (Fox-Kemper et al. 2021, Chapter 9, Table 9.9) — median and likely range per SSP, baked into `core/coast/sea_level_scenarios.gd` for coasts outside the US and the Globe's sea-level-rise layer (`ipcc-ar6-slr`).
+  - Source: IPCC AR6 WG1 Chapter 9 Table 9.9 (values as reproduced by the Hong Kong Observatory, checked against the SPM's 2100 ranges)
+  - License: `CC-BY-4.0` · Attribution: **"Sea-level projections: IPCC AR6 WG1 (Fox-Kemper et al. 2021), CC BY 4.0"**
+  - Status: pending-verification
+
 - **Open-Meteo Marine** — modelled hourly sea level (`sea_level_height_msl`), fitted to tidal harmonics for coasts with no NOAA station (`open-meteo-marine`).
   - Source: https://open-meteo.com/en/docs/marine-weather-api
   - License: `CC-BY-4.0` · Attribution: **"Sea level: Open-Meteo Marine (Open-Meteo.com)"**

@@ -10,7 +10,9 @@ extends RefCounted
 ##   datum    — constant `m`: station MSL → the DEM's datum (MSL − NAVD88 at a
 ##              CO-OPS station; 0 abroad, where global DEMs sit on EGM ≈ MSL)
 ##   offset   — constant `m`: the player's calibration
-##   trend    — `mm_yr` × (years since `epoch_year`)
+##   trend    — `mm_yr` × (years since `epoch_year`), held from `until_year`
+##   scenario — a sea-level-rise curve (`years`, `m`): its change since
+##              `from_year`, 0 before it (SeaLevelScenarios)
 ##   harmonic — TideHarmonics.prep() in `prep`: the tide about MSL
 ##   series   — values `v` every `step_h` from `t0` (hours since J2000, UTC),
 ##              linear; outside the series or across a NAN gap it is 0
@@ -23,7 +25,9 @@ extends RefCounted
 ## undoes that with the clock's own rule; pinned against CelestialClock in the
 ## selftest. Never hand absolute time to a shader: push metres.
 
-const KINDS := ["datum", "offset", "trend", "harmonic", "series"]
+const KINDS := ["datum", "offset", "trend", "scenario", "harmonic", "series"]
+## The slow part of the level: what `msl_at` sums and `msl_year` pins.
+const MSL_KINDS := ["datum", "offset", "trend", "scenario"]
 ## Worst-first: a model's tier is its worst enabled term's.
 const TIERS := ["schematic", "simplified", "modelled", "estimated", "measured"]
 const J2000_ABS_H := 17522868.0
@@ -32,6 +36,9 @@ var terms: Array = []
 var datum_name := "NAVD88"
 var zone_meridian_deg := 0.0
 var dst_rule := "us"   # "us" | "none"
+## A fixed calendar year for the trend and scenario terms (NAN = the clock's
+## year): the sea of 2100 under today's tides.
+var msl_year := NAN
 
 
 ## No terms at all: level_at() is NAN (draw no sea).
@@ -77,9 +84,17 @@ static func term_offset(m: float, label: String = "Calibration") -> Dictionary:
 	return {"id": "offset", "kind": "offset", "tier": "measured", "label": label, "m": m}
 
 
-static func term_trend(mm_yr: float, epoch_year: float, tier: String = "measured") -> Dictionary:
+static func term_trend(mm_yr: float, epoch_year: float, tier: String = "measured",
+		until_year: float = INF) -> Dictionary:
 	return {"id": "trend", "kind": "trend", "tier": tier, "label": "Sea-level trend",
-		"mm_yr": mm_yr, "epoch_year": epoch_year}
+		"mm_yr": mm_yr, "epoch_year": epoch_year, "until_year": until_year}
+
+
+## A scenario curve (metres against the year) counted from `from_year`.
+static func term_scenario(years: PackedFloat64Array, m: PackedFloat64Array, from_year: float,
+		tier: String = "modelled", label: String = "Sea-level scenario") -> Dictionary:
+	return {"id": "scenario", "kind": "scenario", "tier": tier, "label": label,
+		"years": years, "m": m, "from_year": from_year}
 
 
 static func term_harmonic(harcon: Array, tier: String, label: String = "Tide") -> Dictionary:
@@ -173,14 +188,24 @@ static func _nth_sunday(y: int, m: int, n: int) -> int:
 
 # ------------------------------------------------------------------- level
 
-## One term's contribution (m) at UTC hours since J2000.
-static func eval_term(t: Dictionary, tu: float) -> float:
+## One term's contribution (m) at UTC hours since J2000. `year` (finite)
+## replaces the instant's year for the trend and scenario terms.
+static func eval_term(t: Dictionary, tu: float, year: float = NAN) -> float:
 	match str(t.get("kind", "")):
 		"datum", "offset":
 			return float(t.get("m", 0.0))
 		"trend":
-			var yrs := (tu / 24.0 / 365.2425 + 2000.0) - float(t.get("epoch_year", 1992.0))
-			return float(t.get("mm_yr", 0.0)) * 0.001 * yrs
+			var y := year if is_finite(year) else tu / 24.0 / 365.2425 + 2000.0
+			y = minf(y, float(t.get("until_year", INF)))
+			return float(t.get("mm_yr", 0.0)) * 0.001 * (y - float(t.get("epoch_year", 1992.0)))
+		"scenario":
+			var ys := year if is_finite(year) else tu / 24.0 / 365.2425 + 2000.0
+			var y0 := float(t.get("from_year", 2020.0))
+			if ys <= y0:
+				return 0.0
+			var yy: PackedFloat64Array = t.get("years", PackedFloat64Array())
+			var mm: PackedFloat64Array = t.get("m", PackedFloat64Array())
+			return SeaLevelScenarios.value_at(yy, mm, ys) - SeaLevelScenarios.value_at(yy, mm, y0)
 		"harmonic":
 			return TideHarmonics.height(t.get("prep", {}), tu)
 		"series":
@@ -212,7 +237,38 @@ func level_at(abs_h: float) -> float:
 	for t_v in terms:
 		var t: Dictionary = t_v
 		if bool(t.get("enabled", true)):
-			s += eval_term(t, tu)
+			s += eval_term(t, tu, msl_year)
+	return s
+
+
+## The slow part only (datum, calibration, trend, scenario): mean sea level
+## at an instant, no tide or surge. NAN when blank.
+func msl_at(abs_h: float) -> float:
+	if is_blank():
+		return NAN
+	return msl_at_utc(to_utc(abs_h))
+
+
+## The trend + scenario part alone at UTC hours `tu` and the calendar year
+## `year` (NAN = tu's own year, never `msl_year`): what a gauge's reading at
+## that hour already contains, so a measured surge hour can be counted
+## without it.
+func rise_at_utc(tu: float, year: float = NAN) -> float:
+	var s := 0.0
+	for t_v in terms:
+		var t: Dictionary = t_v
+		var k := str(t.get("kind", ""))
+		if bool(t.get("enabled", true)) and (k == "trend" or k == "scenario"):
+			s += eval_term(t, tu, year)
+	return s
+
+
+func msl_at_utc(tu: float) -> float:
+	var s := 0.0
+	for t_v in terms:
+		var t: Dictionary = t_v
+		if bool(t.get("enabled", true)) and str(t.get("kind", "")) in MSL_KINDS:
+			s += eval_term(t, tu, msl_year)
 	return s
 
 
@@ -228,7 +284,7 @@ func breakdown_at(abs_h: float) -> Dictionary:
 		var t: Dictionary = t_v
 		if not bool(t.get("enabled", true)):
 			continue
-		var v := eval_term(t, tu)
+		var v := eval_term(t, tu, msl_year)
 		parts[str(t.get("id", ""))] = v
 		s += v
 	out["total"] = s
@@ -263,7 +319,8 @@ func tier() -> String:
 
 ## Changes whenever the level any instant would show changes.
 func signature() -> String:
-	var parts: PackedStringArray = [datum_name, "%.2f" % zone_meridian_deg, dst_rule]
+	var parts: PackedStringArray = [datum_name, "%.2f" % zone_meridian_deg, dst_rule,
+		"y%.3f" % msl_year if is_finite(msl_year) else "y-"]
 	for t_v in terms:
 		var t: Dictionary = t_v
 		var k := str(t.get("kind", ""))
@@ -272,7 +329,10 @@ func signature() -> String:
 			"datum", "offset":
 				s += ":%.4f" % float(t.get("m", 0.0))
 			"trend":
-				s += ":%.3f:%.2f" % [float(t.get("mm_yr", 0.0)), float(t.get("epoch_year", 0.0))]
+				s += ":%.3f:%.2f:%s" % [float(t.get("mm_yr", 0.0)), float(t.get("epoch_year", 0.0)),
+					str(t.get("until_year", INF))]
+			"scenario":
+				s += ":%.2f:%d:%d" % [float(t.get("from_year", 0.0)), hash(t.get("years", [])), hash(t.get("m", []))]
 			"harmonic":
 				var acc := 0.0
 				for r_v in (t.get("prep", {}) as Dictionary).get("rows", []):

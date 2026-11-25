@@ -31,6 +31,14 @@ var _seabed_cb: CheckBox = null
 var _seabed_lbl: Label = null
 var _surge_cb: CheckBox = null
 var _surge_lbl: Label = null
+var _waves_cb: CheckBox = null
+var _waves_lbl: Label = null
+var _trend_cb: CheckBox = null
+var _slr_opt: OptionButton = null
+var _slr_ids: Array = []
+var _slr_follow: CheckBox = null
+var _slr_year: SpinBox = null
+var _slr_lbl: Label = null
 var _king_tick := 0.0
 var _king: Dictionary = {}
 var _poll := 0.0
@@ -82,6 +90,17 @@ func _ready() -> void:
 	add_child(_surge_cb)
 	_surge_lbl = _small_label()
 	add_child(_surge_lbl)
+	_waves_cb = CheckBox.new()
+	_waves_cb.text = "Waves"
+	_waves_cb.tooltip_text = ("Draw the sea state near you: swell and wind waves from the Open-Meteo "
+		+ "marine model, steepening and breaking as the water gets shallow")
+	_waves_cb.toggled.connect(func(on: bool) -> void:
+		if _svc != null:
+			_svc.set_waves(on))
+	add_child(_waves_cb)
+	_waves_lbl = _small_label()
+	add_child(_waves_lbl)
+	_build_slr()
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 4)
 	var cl := Label.new()
@@ -183,6 +202,10 @@ func _refresh() -> void:
 	_surge_cb.set_block_signals(true)
 	_surge_cb.button_pressed = s.surge_enabled()
 	_surge_cb.set_block_signals(false)
+	_waves_cb.set_block_signals(true)
+	_waves_cb.button_pressed = s.waves_enabled()
+	_waves_cb.set_block_signals(false)
+	_refresh_slr(s)
 	_king_tick = 0.0
 	_refresh_labels()
 
@@ -202,6 +225,7 @@ func _refresh_labels() -> void:
 		_next_lbl.text = ""
 		_seabed_lbl.text = ""
 		_surge_lbl.text = ""
+		_waves_lbl.text = ""
 		return
 	if not on:
 		_status_lbl.text = "Off: the sea is drawn as the elevation model has it."
@@ -209,6 +233,7 @@ func _refresh_labels() -> void:
 		_next_lbl.text = ""
 		_seabed_lbl.text = ""
 		_surge_lbl.text = ""
+		_waves_lbl.text = ""
 		return
 	var t := ""
 	match str(st["source"]):
@@ -246,6 +271,8 @@ func _refresh_labels() -> void:
 			break
 	_next_lbl.text = ("Next: " + ", ".join(parts)) if not parts.is_empty() else ""
 	_surge_lbl.text = _surge_text(s, st)
+	_waves_lbl.text = _waves_text(s, st)
+	_slr_lbl.text = _slr_text(s, st)
 	var sb := ""
 	if bool(st["seabed"]):
 		sb = I18n.f("Seabed: {tier} slope under the elevation model's flat sea.", {"tier": str(st["seabed_tier"])})
@@ -256,6 +283,122 @@ func _refresh_labels() -> void:
 	else:
 		sb = "No seabed: low water below the model's flat sea cannot be drawn."
 	_seabed_lbl.text = sb
+
+
+## Sea-level rise: the gauge's trend, a scenario, and the year it is shown at.
+func _build_slr() -> void:
+	_trend_cb = CheckBox.new()
+	_trend_cb.text = "Sea-level trend"
+	_trend_cb.tooltip_text = ("Raise the sea by the NOAA gauge's measured trend since the tide's "
+		+ "1983-2001 datum epoch (US gauges with a long record)")
+	_trend_cb.toggled.connect(func(on: bool) -> void:
+		if _svc != null:
+			_svc.set_trend(on))
+	add_child(_trend_cb)
+	_slr_opt = OptionButton.new()
+	_slr_opt.name = "SlrScenario"
+	_slr_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_slr_opt.fit_to_longest_item = false
+	_slr_opt.clip_text = true
+	_slr_opt.tooltip_text = ("A future sea level from 2020 on. NOAA 2022 scenarios are for this "
+		+ "gauge (land motion included); IPCC AR6 are the GLOBAL mean (no land motion, no regional "
+		+ "ocean change)")
+	_slr_opt.item_selected.connect(func(i: int) -> void:
+		if _svc != null and i >= 0 and i < _slr_ids.size():
+			_svc.set_slr(str(_slr_ids[i])))
+	add_child(_slr_opt)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 4)
+	_slr_follow = CheckBox.new()
+	_slr_follow.text = "Year: follow the clock"
+	_slr_follow.tooltip_text = ("On: the sea of the clock's own year. Off: today's tides and weather "
+		+ "on the sea of the year you pick")
+	_slr_follow.toggled.connect(func(on: bool) -> void:
+		if _svc != null:
+			_svc.set_slr_year(0 if on else int(_slr_year.value)))
+	row.add_child(_slr_follow)
+	_slr_year = SpinBox.new()
+	_slr_year.name = "SlrYear"
+	_slr_year.min_value = 1900
+	_slr_year.max_value = 2150
+	_slr_year.step = 10
+	_slr_year.value = 2100
+	_slr_year.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_slr_year.value_changed.connect(func(v: float) -> void:
+		if _svc != null and _svc.slr_year() != 0 and int(v) != _svc.slr_year():
+			_svc.set_slr_year(int(v)))
+	row.add_child(_slr_year)
+	add_child(row)
+	_slr_lbl = _small_label()
+	add_child(_slr_lbl)
+
+
+func _refresh_slr(s: SeaLevelService) -> void:
+	_trend_cb.set_block_signals(true)
+	_trend_cb.button_pressed = s.trend_enabled()
+	_trend_cb.set_block_signals(false)
+	_slr_opt.set_block_signals(true)
+	_slr_opt.clear()
+	_slr_ids.clear()
+	for o_v in s.slr_options():
+		var o: Dictionary = o_v
+		_slr_opt.add_item(str(o["label"]))
+		_slr_ids.append(str(o["id"]))
+	_slr_opt.select(maxi(_slr_ids.find(s.slr_choice()), 0))
+	_slr_opt.set_block_signals(false)
+	_slr_follow.set_block_signals(true)
+	_slr_follow.button_pressed = s.slr_year() == 0
+	_slr_follow.set_block_signals(false)
+	_slr_year.set_block_signals(true)
+	if s.slr_year() != 0:
+		_slr_year.value = s.slr_year()
+	_slr_year.editable = s.slr_year() != 0
+	_slr_year.set_block_signals(false)
+
+
+func _slr_text(s: SeaLevelService, st: Dictionary) -> String:
+	var r: Dictionary = st.get("slr", {})
+	var parts: PackedStringArray = []
+	var tr: Dictionary = r.get("trend", {})
+	if bool(r.get("trend_used", false)):
+		parts.append(I18n.f("Trend at this gauge {rate} ({a}-{b}).", {
+			"rate": "%+.2f mm/yr" % float(tr["mm_yr"]), "a": "%d" % int(tr.get("start_year", 0)),
+			"b": "%d" % int(tr.get("end_year", 0))}))
+	elif str(st.get("source", "")) == "coops" and bool(r.get("trend_on", true)) and not bool(r.get("busy", false)):
+		parts.append("This gauge has no published sea-level trend.")
+	var shown: Dictionary = r.get("shown", {})
+	var y := float(shown.get("year", NAN))
+	if not is_nan(y):
+		var line := I18n.f("In {y} the sea stands {m} above the 1983-2001 tide datum", {
+			"y": "%d" % int(floor(y)), "m": "%+.2f m" % float(shown.get("total_m", 0.0))})
+		if not str(r.get("label", "")).is_empty() and y > SeaLevelScenarios.HANDOFF_YEAR:
+			line += I18n.f(" ({label}; likely {lo} to {hi})", {"label": str(r["label"]),
+				"lo": "%+.2f" % float(shown.get("lo_m", 0.0)), "hi": "%+.2f m" % float(shown.get("hi_m", 0.0))})
+			if str(r.get("source", "")) == "ar6":
+				line += ", global mean"
+		parts.append(line + ".")
+		if int(r.get("year", 0)) != 0:
+			parts.append("Tides and weather are the clock's; only the sea level is that year's.")
+	return " ".join(parts)
+
+
+## The sea state now and its power.
+func _waves_text(s: SeaLevelService, st: Dictionary) -> String:
+	var w: Dictionary = st.get("waves", {})
+	if not bool(w.get("on", true)):
+		return ""
+	if is_nan(float(w.get("hs", NAN))):
+		return "Waves: reading the marine model…" if bool(w.get("busy", false)) else "Waves: no sea state for this time."
+	return I18n.f("Waves now {hs} from the {dir}, period {tm}. Wave power {p} per metre of crest (deep water).", {
+		"hs": "%.1f m" % float(w["hs"]), "dir": _compass(float(w.get("dir", NAN))),
+		"tm": "%.0f s" % float(w.get("tm", NAN)), "p": "%.0f kW" % float(w.get("power_kw_m", 0.0))})
+
+
+static func _compass(deg: float) -> String:
+	if is_nan(deg):
+		return "?"
+	var names := ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"]
+	return names[int(round(fposmod(deg, 360.0) / 22.5)) % 16]
 
 
 ## Surge now, the flood levels, and the next king tide (looked up every 30 s).
