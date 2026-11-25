@@ -1909,14 +1909,39 @@
       "image": "community_schedule.jpg",
       "image_run": "2026-11-21T13:35:55",
       "image_commit": "af08948"
+    },
+    "waste_recycling": {
+      "id": "waste_recycling",
+      "title": "Waste & recycling",
+      "chapter": "Systems",
+      "summary": "Real packaging from real food products, sorted into typed bins that visibly fill.",
+      "how": [
+        "Library → Waste → a typed bin (PET, cans, glass, card & paper)",
+        "Wire Unpack & Sort Supplies' typed outputs into the bins",
+        "Can Crusher, Glass Crusher and Cardboard Shredder empty them"
+      ],
+      "action": "",
+      "button": "Library → Waste",
+      "key": "",
+      "open_hints": [
+        "Click Library → Waste"
+      ],
+      "world": "burningman",
+      "blurb": "Store-bought food comes from Open Food Facts products, each with its own packaging. Unpacking a delivery sorts the bottles, cans, jars and boxes into typed bins whose piles are drawn from what the store holds, so scrubbing the timeline back empties them. On-site crushers and shredders turn the bins into scrap, cullet and compost feed.",
+      "optional": false,
+      "status": "PASS",
+      "failures": [],
+      "image": "waste_recycling.jpg",
+      "image_run": "2026-11-25T15:27:31",
+      "image_commit": "63a5e94"
     }
   },
   "last_run": {
-    "label": "tour_polish_fix3",
-    "generated": "2026-11-21T13:44:13",
-    "git_commit": "af08948",
-    "passed": 3,
-    "total": 3,
+    "label": "tour_20261125-152357",
+    "generated": "2026-11-25T15:27:31",
+    "git_commit": "63a5e94",
+    "passed": 1,
+    "total": 1,
     "video_secs": null
   }
 }

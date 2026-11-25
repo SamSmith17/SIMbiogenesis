@@ -16,6 +16,11 @@ extends RefCounted
 const VERSION := 1
 const CHECK_IDS := ["water_food", "power", "everyone_stayed", "morale", "no_imports",
 	"no_waste_overflow", "stores_trend", "balanced"]
+## The typed packaging-waste kinds the per-material rows cover (food/waste
+## realism plan Phase 9), in the D4 naming.
+const TYPED_WASTE := ["pet_waste", "hdpe_waste", "film_waste", "mixed_plastic_waste",
+	"alu_waste", "steel_waste", "glass_waste", "cardboard_waste", "paper_waste",
+	"plastic_waste", "packaging_waste"]
 
 
 static func summary(y: Object, design: Dictionary, res: Dictionary, ids: Dictionary, meta: Dictionary) -> Dictionary:
@@ -97,12 +102,37 @@ static func summary(y: Object, design: Dictionary, res: Dictionary, ids: Diction
 	for i in mini(neck.size(), 10):
 		bottlenecks.append(str(neck[i][1]))
 	var tu := time_use(y)
+	# Packaging waste by MATERIAL (Phase 9): the year's arrivals, what still
+	# stands, and the bin space it takes LOOSE (litres via the kind's
+	# representative archetype — the same rule the 3D bins draw by).
+	var wagg: Dictionary = {}   # kind -> [in_kg, end_kg, overflow_kg]
+	for iid in y.acc:
+		var a: Dictionary = y.acc[iid]
+		if a["type"] != "tank" or not TYPED_WASTE.has(str(a["kind"])):
+			continue
+		var w: Array = wagg.get(str(a["kind"]), [0.0, 0.0, 0.0])
+		w[0] += float(a["in"])
+		w[1] += float(a["end"])
+		w[2] += float(a["overflow"])
+		wagg[str(a["kind"])] = w
+	var waste := {"cols": ["kind", "in_kg", "end_kg", "end_loose_l", "overflow_kg"], "rows": []}
+	for k in TYPED_WASTE:
+		if not wagg.has(k):
+			continue
+		var w2: Array = wagg[k]
+		var litres := 0.0
+		var cts := WasteBinBuilder.counts_from_kg(str(k), float(w2[1]))
+		for aid in cts:
+			litres += PackagingArchetypes.loose_l(str(aid)) * int(cts[aid])
+		(waste["rows"] as Array).append([str(k), _r(float(w2[0])), _r(float(w2[1])),
+			_r(litres), _r(float(w2[2]))])
 	var out := {
 		"v": VERSION, "run": str(meta.get("run_id", "")), "design": str(design.get("name", "")),
 		"site": str(meta.get("site_id", "")), "start": str(design.get("_start_text", "")),
 		"days": _r(days), "verdict": "SUSTAINED" if bool(res["sustained"]) else "NOT_SUSTAINED",
 		"fails": fails, "checks": {"cols": ["id", "ok", "detail"], "rows": checks},
 		"kpi": kpi, "bottlenecks": bottlenecks, "stores": stores, "machines": machines,
+		"waste": waste,
 		"people_blocked_h": _round_dict(p["blocked_h"]),
 		"flows": flows(y, did, days),
 		"time_use": tu,
