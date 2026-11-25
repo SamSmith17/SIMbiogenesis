@@ -94,7 +94,7 @@ func status_text() -> String:
 		return "In-game chat stays in game."
 	if not last_error.is_empty():
 		return last_error
-	return "Mirroring in-game chat to %s" % str(_community.get("text_channel_hint", "Discord"))
+	return I18n.f("Mirroring in-game chat to {text_channel_hint}", {"text_channel_hint": str(_community.get("text_channel_hint", "Discord"))})
 
 
 # ── Pump ─────────────────────────────────────────────────────────────────────
@@ -140,7 +140,7 @@ func _on_sent(res: Dictionary, payloads: Array, index: int) -> void:
 			_batcher.requeue_payload(payloads[i] as Dictionary)
 		var wait: float = _batcher.note_429(float(res.get("retry_after", 1.0)),
 			Time.get_ticks_msec() / 1000.0)
-		last_error = "Discord is rate-limiting the relay — pausing %.0fs" % wait
+		last_error = I18n.f("Discord is rate-limiting the relay — pausing {wait}s", {"wait": "%.0f" % wait})
 		# Warn IN GAME, never into the channel we are being throttled by.
 		_push_system(last_error)
 		_in_flight = false

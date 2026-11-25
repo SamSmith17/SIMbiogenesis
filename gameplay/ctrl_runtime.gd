@@ -92,18 +92,18 @@ func _refresh() -> void:
 		lines.append("FAULT")
 		lines.append(str(specs.get("destroyed_reason", "")).left(18))
 	else:
-		lines.append("PV %s" % UiText.num(float(specs.get("dc_delivered_w", 0.0)), "W"))
+		lines.append(I18n.f("PV {dc_delivered_w}", {"dc_delivered_w": UiText.num(float(specs.get("dc_delivered_w", 0.0)), "W")}))
 		var sui: Node = main.get_node_or_null("UILayer/SolarUI")
 		if sui != null and sui.has_method("get_battery_capacity_kwh"):
 			var cap := float(sui.call("get_battery_capacity_kwh"))
 			if cap > 0.0:
-				lines.append("BAT %.0f %%" % (float(sui.get("battery_kwh_stored")) / cap * 100.0))
+				lines.append(I18n.f("BAT {battery_kwh_stored} %", {"battery_kwh_stored": "%.0f" % ((float(sui.get("battery_kwh_stored")) / cap * 100.0))}))
 			if float(specs.get("overload_watts", 0.0)) > 0.0:
 				var apb := tree.root.get_node_or_null("AcPowerBus")
 				var on := true
 				if apb != null:
 					on = bool(apb.get("power_available")) and not bool(apb.get("shutdown_active"))
-				lines.append("AC %s" % (UiText.num(float(sui.get("current_load_kw")) * 1000.0, "W") if on else "OFF"))
+				lines.append(I18n.f("AC {current_load_kw}", {"current_load_kw": (UiText.num(float(sui.get("current_load_kw")) * 1000.0, "W") if on else "OFF")}))
 	text = "\n".join(PackedStringArray(lines))
 	if _screen != null:
 		_screen.text = text

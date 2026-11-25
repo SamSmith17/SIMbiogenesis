@@ -69,7 +69,7 @@ func request_photo_index(lat: float, lon: float, half_extent_m: float,
 		tag: String = "site") -> void:
 	if not is_configured():
 		photo_index_failed.emit.call_deferred(
-			"No Mapillary token — add [mapillary] access_token= to %s" % CONFIG_PATH, tag)
+			I18n.f("No Mapillary token — add [mapillary] access_token= to {config_path}", {"config_path": CONFIG_PATH}), tag)
 		return
 	_site_lat = lat
 	_site_lon = lon
@@ -151,7 +151,7 @@ func _start_next() -> void:
 	_busy = true
 	var headers := PackedStringArray()
 	if str(_job.get("kind", "")) == "index":
-		headers.append("Authorization: OAuth %s" % _access_token())
+		headers.append(I18n.f("Authorization: OAuth {access_token}", {"access_token": _access_token()}))
 	var err := ERR_UNAVAILABLE if SimkitMode.blocks("mapillary") else _http.request(str(_job["url"]), headers)
 	if err != OK:
 		_finish_job_failed("http request error %d" % err)

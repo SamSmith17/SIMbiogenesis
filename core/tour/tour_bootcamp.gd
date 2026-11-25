@@ -131,8 +131,7 @@ static func wire(ctx: TourContext, a: Dictionary, ah: String, b: Dictionary, bh:
 		await ctx.frames(3)
 	if (model.get("connections") as Array).size() > before:
 		return true
-	ctx.note("the %s.%s → %s.%s drag made no wire; added it directly" % [
-		str(a.get("type")), ah, str(b.get("type")), bh])
+	ctx.note(I18n.f("the {type}.{ah} → {type_2}.{bh} drag made no wire; added it directly", {"type": str(a.get("type")), "ah": ah, "type_2": str(b.get("type")), "bh": bh}))
 	var pol := "negative" if ah.to_lower().contains("neg") else "positive"
 	model.call("add_connection", {"scope_id": str(a.get("scope_id", "root")), "polarity": pol,
 		"source_item_id": str(a.get("id")), "source_handle_id": ah,

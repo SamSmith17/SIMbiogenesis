@@ -158,6 +158,4 @@ static func grade_warning(src: String, need: String) -> String:
 	var b := CompositionCatalog.canonical(ResourceKinds.normalize_kind(need))
 	var ga := CompositionCatalog.grade_of(a)
 	var gb := CompositionCatalog.grade_of(b)
-	return "%s is grade %d (%s); this takes grade %d (%s): clean it on the way." % [
-		ResourceKinds.display_name(a), ga, str(CompositionData.GRADES.get(ga, "")),
-		gb, str(CompositionData.GRADES.get(gb, ""))]
+	return I18n.f("{a} is grade {ga} ({ga_2}); this takes grade {gb} ({gb_2}): clean it on the way.", {"a": ResourceKinds.display_name(a), "ga": "%d" % ga, "ga_2": str(CompositionData.GRADES.get(ga, "")), "gb": "%d" % gb, "gb_2": str(CompositionData.GRADES.get(gb, ""))})

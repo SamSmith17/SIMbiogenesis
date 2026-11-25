@@ -275,7 +275,7 @@ static func run(d: Dictionary, id: String, opts: Dictionary = {}) -> Dictionary:
 						stage = "absorb"
 						abs_since = t
 						events.append({"t": t, "key": "charger", "what": "stage",
-							"text": "Charger: constant current done, holding %.1f V (absorb)" % vcv})
+							"text": I18n.f("Charger: constant current done, holding {vcv} V (absorb)", {"vcv": "%.1f" % vcv})})
 		if float(pl["load_a"]) > 0.0 and stop_t < 0.0:
 			want -= float(pl["load_a"])
 		if float(pl["short_ohm"]) > 0.0 and t >= float(pl["short_at"]):
@@ -308,12 +308,12 @@ static func run(d: Dictionary, id: String, opts: Dictionary = {}) -> Dictionary:
 		if not protected and not short_said and float(pl["short_ohm"]) > 0.0 and t >= float(pl["short_at"]):
 			short_said = true
 			events.append({"t": t, "key": "short", "what": "trip",
-				"text": "Shorted: %s A flows and nothing in the battery stops it; only a fuse or breaker would" % UiText.thousands(int(-i_pack))})
+				"text": I18n.f("Shorted: {i_pack} A flows and nothing in the battery stops it; only a fuse or breaker would", {"i_pack": UiText.thousands(int(-i_pack))})})
 		# Lead-acid: the inverter's low-voltage cutoff.
 		if float(pl["lvd_v"]) > 0.0 and stop_t < 0.0 and float(pl["load_a"]) > 0.0 and v_pack <= float(pl["lvd_v"]):
 			stop_t = t
 			events.append({"t": t, "key": "lvd", "what": "trip",
-				"text": "The inverter's low-voltage cutoff stopped the load at %.1f V: nothing in the battery would have" % v_pack})
+				"text": I18n.f("The inverter's low-voltage cutoff stopped the load at {v_pack} V: nothing in the battery would have", {"v_pack": "%.1f" % v_pack})})
 		# Advance the cells.
 		var stored := 0.0
 		var heat := 0.0
@@ -352,12 +352,12 @@ static func run(d: Dictionary, id: String, opts: Dictionary = {}) -> Dictionary:
 				full_at = t
 				st["soc_est"] = 1.0
 				events.append({"t": t, "key": "charger", "what": "done",
-					"text": "Charger: current tapered below %.1f A, it is full and the charger stops" % tail_a})
+					"text": I18n.f("Charger: current tapered below {tail_a} A, it is full and the charger stops", {"tail_a": "%.1f" % tail_a})})
 			else:
 				stage = "float"
 				full_at = t
 				events.append({"t": t, "key": "charger", "what": "stage",
-					"text": "Charger: absorb done, dropping to float (%.2f V a cell)" % v_flt})
+					"text": I18n.f("Charger: absorb done, dropping to float ({v_flt} V a cell)", {"v_flt": "%.2f" % v_flt})})
 		if protected and charger_on and not bool(st["chg"]) and bool(st["trips"]["cell_ov"]) and full_at < 0.0:
 			full_at = t
 		if step_i % every == 0 or step_i == steps:
@@ -456,21 +456,21 @@ static func time_words(s: float) -> String:
 	if s <= 0.0:
 		return "0 s"
 	if s < 0.1:
-		return "%.2f ms" % (s * 1000.0)
+		return I18n.f("{value} ms", {"value": "%.2f" % ((s * 1000.0))})
 	if s < 120.0:
 		return "%.0f s" % s
 	if s < 7200.0:
-		return "%.0f min" % (s / 60.0)
-	return "%d h %02d min" % [int(s / 3600.0), int(fposmod(s, 3600.0) / 60.0)]
+		return I18n.f("{value} min", {"value": "%.0f" % ((s / 60.0))})
+	return I18n.f("{value} h {fposmod} min", {"value": "%d" % int(s / 3600.0), "fposmod": "%02d" % (int(fposmod(s, 3600.0) / 60.0))})
 
 
 static func _summary(id: String, d: Dictionary, led: Dictionary, events: Array, frames: Array,
 		spread_mv: float, t_max: float) -> String:
 	var parts: Array = []
 	if float(led["in_wh"]) > 0.5:
-		parts.append("%.2f kWh in (%.0f Ah)" % [float(led["in_wh"]) * 0.001, float(led["in_ah"])])
+		parts.append(I18n.f("{in_wh} kWh in ({in_ah} Ah)", {"in_wh": "%.2f" % (float(led["in_wh"]) * 0.001), "in_ah": "%.0f" % float(led["in_ah"])}))
 	if float(led["out_wh"]) > 0.5:
-		parts.append("%.2f kWh out (%.0f Ah)" % [float(led["out_wh"]) * 0.001, float(led["out_ah"])])
+		parts.append(I18n.f("{out_wh} kWh out ({out_ah} Ah)", {"out_wh": "%.2f" % (float(led["out_wh"]) * 0.001), "out_ah": "%.0f" % float(led["out_ah"])}))
 	var trips: Array = []
 	for ev in events:
 		if str(ev["what"]) == "trip":
@@ -481,10 +481,10 @@ static func _summary(id: String, d: Dictionary, led: Dictionary, events: Array, 
 		var ip := 0.0
 		for f in frames:
 			ip = maxf(ip, -float(f["i"]))
-		parts.append("peak %s A" % UiText.thousands(int(ip)))
-	parts.append("hottest cell %.0f °C" % t_max)
+		parts.append(I18n.f("peak {ip} A", {"ip": UiText.thousands(int(ip))}))
+	parts.append(I18n.f("hottest cell {t_max} °C", {"t_max": "%.0f" % t_max}))
 	if id == "balance":
-		parts.append("spread at the end %.0f mV" % spread_mv)
+		parts.append(I18n.f("spread at the end {spread_mv} mV", {"spread_mv": "%.0f" % spread_mv}))
 	return "; ".join(PackedStringArray(parts)) + "."
 
 

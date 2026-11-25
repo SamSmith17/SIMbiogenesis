@@ -301,7 +301,7 @@ func _load_profile_list() -> void:
 			var label := HaProfiles.label(p)
 			var when := _ago(int(p.get("last_ok_unix", 0)))
 			var extra := "  ·  %s" % HaUrl.short(str(p.get("url", "")))
-			extra += ("  ·  connected %s" % when) if not when.is_empty() else "  ·  never connected"
+			extra += (I18n.f("  ·  connected {when}", {"when": when})) if not when.is_empty() else "  ·  never connected"
 			if str(p["id"]) == def_id:
 				label += "  (default)"
 			_profile_opt.add_item(label + extra)
@@ -426,7 +426,7 @@ func _refresh_world_row() -> void:
 	_world_opt.clear()
 	_world_ids.clear()
 	var def := s.call("profile", str(s.call("default_profile_id"))) as Dictionary
-	_world_opt.add_item("Default instance (%s)" % (HaProfiles.label(def) if not def.is_empty() else "none yet"))
+	_world_opt.add_item(I18n.f("Default instance ({is_empty})", {"is_empty": (HaProfiles.label(def) if not def.is_empty() else "none yet")}))
 	_world_ids.append("")
 	for p in s.call("profiles"):
 		_world_opt.add_item(HaProfiles.label(p))
@@ -523,7 +523,7 @@ func _set_step(i: int, label: String, done: bool, failed: bool, reached: bool, e
 		col = C_TEXT_S
 	var t := "%s  %s" % [mark, label]
 	if not extra.is_empty() and (done or failed or i == 3):
-		t += "  —  " + (("Home Assistant %s" % extra) if i == 1 else extra)
+		t += "  —  " + ((I18n.f("Home Assistant {extra}", {"extra": extra})) if i == 1 else extra)
 	l.text = t
 	l.add_theme_color_override("font_color", col)
 
@@ -541,8 +541,8 @@ func _refresh_fixes(st: int, info: Dictionary) -> void:
 		c.queue_free()
 	if not sug.is_empty():
 		var v := str(info.get("suggestion_version", ""))
-		_fix_button("Use %s%s" % [HaUrl.short(sug), (" (Home Assistant %s)" % v) if not v.is_empty() else ""],
-			"Home Assistant answered at %s. Save that address on this instance and connect." % sug,
+		_fix_button(I18n.f("Use {sug}{is_empty}", {"sug": HaUrl.short(sug), "is_empty": (" (Home Assistant %s)" % v) if not v.is_empty() else ""}),
+			I18n.f("Home Assistant answered at {sug}. Save that address on this instance and connect.", {"sug": sug}),
 			func() -> void:
 				var s := _svc()
 				if s != null and bool(s.call("use_suggestion")):
@@ -592,7 +592,7 @@ static func _ago(unix: int) -> String:
 	if d < 90:
 		return "just now"
 	if d < 3600 * 2:
-		return "%d min ago" % (d / 60)
+		return I18n.f("{d} min ago", {"d": "%d" % ((d / 60))})
 	if d < 86400 * 2:
-		return "%d h ago" % (d / 3600)
-	return "%d days ago" % (d / 86400)
+		return I18n.f("{d} h ago", {"d": "%d" % ((d / 3600))})
+	return I18n.f("{d} days ago", {"d": "%d" % ((d / 86400))})

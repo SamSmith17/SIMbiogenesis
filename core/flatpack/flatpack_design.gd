@@ -93,7 +93,7 @@ static func _solve(s: Dictionary) -> Dictionary:
 		p["area"] = area
 		p["perimeter"] = perim
 		if not FlatpackProfile.is_simple(tess):
-			warnings.append("%s: its outline crosses itself" % str(p["name"]))
+			warnings.append(I18n.f("{name}: its outline crosses itself", {"name": str(p["name"])}))
 	# Number the parts by cut-list group: A1, A2, B1 …
 	var cut := _cut_list(parts)
 	var letters := "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -119,9 +119,7 @@ static func _solve(s: Dictionary) -> Dictionary:
 	for un in nest["unplaced"]:
 		for p in parts:
 			if str(p["id"]) == str(un):
-				warnings.append("%s (%s) does not fit on a %s sheet" % [str(p["name"]),
-					FlatpackSpec.fmt_size((p["bbox"] as Rect2).size.x, (p["bbox"] as Rect2).size.y),
-					FlatpackSpec.fmt_size(float(m["sheet_w"]), float(m["sheet_h"]))])
+				warnings.append(I18n.f("{name} ({bbox}) does not fit on a {sheet_h} sheet", {"name": str(p["name"]), "bbox": FlatpackSpec.fmt_size((p["bbox"] as Rect2).size.x, (p["bbox"] as Rect2).size.y), "sheet_h": FlatpackSpec.fmt_size(float(m["sheet_w"]), float(m["sheet_h"]))}))
 	for sh in nest["sheets"]:
 		for pl in sh["placements"]:
 			for p in parts:

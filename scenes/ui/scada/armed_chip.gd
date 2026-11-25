@@ -64,8 +64,8 @@ func _refresh() -> void:
 	for l in hub.call("output_links"):
 		if bool(l["enabled"]):
 			n += 1
-	var txt := "ARMED  ·  %s real %s" % [UiText.count(n, "output"), "devices" if n != 1 else "device"]
-	txt = "ARMED  ·  %s driving real devices" % UiText.count(n, "output")
+	var txt := I18n.f("ARMED  ·  {value} real {value_2}", {"value": UiText.count(n, "output"), "value_2": "devices" if n != 1 else "device"})
+	txt = I18n.f("ARMED  ·  {value} driving real devices", {"value": UiText.count(n, "output")})
 	if _chip.text != txt:
 		_chip.text = txt
 		_chip.reset_size()

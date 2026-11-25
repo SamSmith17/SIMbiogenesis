@@ -335,7 +335,7 @@ static func unload_spec_rows(crates: Array, from: Vector2, roster: int,
 				maxi(roster, 1))
 			rows.append({
 				"task_id": tid,
-				"label": "Haul crate — %s" % str(cd2.get("label", "crate")),
+				"label": I18n.f("Haul crate — {label}", {"label": str(cd2.get("label", "crate"))}),
 				"chore_hours": per_crate_h,
 				# ASCENDING per crate, not a flat 1: equal priority + equal
 				# hours ties in available_for's sort, and Godot's sort_custom
@@ -448,7 +448,7 @@ static func _unload_with_forklift(crates: Array, from: Vector2, roster: int,
 			pull_tid = "pull_%d" % i
 			var pull := {
 				"task_id": pull_tid,
-				"label": "Slide to the door — %s" % str(cd2.get("label", "unit")),
+				"label": I18n.f("Slide to the door — {label}", {"label": str(cd2.get("label", "unit"))}),
 				"chore_hours": 0.15, "priority": 1 + i,
 				"min_workers": 2, "max_workers": 4, "exposure": "outdoor",
 				"target": {"kind": "prop", "id": pid},
@@ -463,7 +463,7 @@ static func _unload_with_forklift(crates: Array, from: Vector2, roster: int,
 		var tid := "fork_%d" % i
 		var row3 := {
 			"task_id": tid,
-			"label": "Forklift — %s" % str(cd2.get("label", "unit")),
+			"label": I18n.f("Forklift — {label}", {"label": str(cd2.get("label", "unit"))}),
 			"chore_hours": ForkliftPlanner.trip_hours(pick.distance_to(stg), lift),
 			"priority": 1 + i,
 			"min_workers": 1, "max_workers": 1,

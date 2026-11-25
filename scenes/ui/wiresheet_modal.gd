@@ -282,7 +282,7 @@ func _sync_info(id: String) -> void:
 	var named := false
 	for d in (_lay.get("devices", []) as Array):
 		if str(d["id"]) == id and id != "":
-			parts.append("%s · drag to move it on the page" % str(d["name"]))
+			parts.append(I18n.f("{name} · drag to move it on the page", {"name": str(d["name"])}))
 			named = true
 	if not named:
 		parts.append("Drag a device to move it on the page. Click a run to protect it. Wheel zooms. Shift snaps to 1 mm, Alt is free.")

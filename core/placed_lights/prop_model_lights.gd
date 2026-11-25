@@ -149,7 +149,7 @@ static func _earthship_slots(spec_in: Dictionary) -> Array:
 		var cx := (float(r["x0"]) + float(r["x1"])) * 0.5
 		var cz := (float(r["z0"]) + float(r["z1"])) * 0.5
 		out.append(make_local_point("earthship_room:%d" % i, "omni",
-			"Room %d ceiling bulb" % (i + 1),
+			I18n.f("Room {value} ceiling bulb", {"value": "%d" % ((i + 1))}),
 			Vector3(cx, cy, cz), Vector3.ZERO, "warm_bulb", {
 				"color": "ffd194",
 				"energy": 2.2,
@@ -172,7 +172,7 @@ static func _shower_slots(spec_in: Dictionary) -> Array:
 	for k in int(s["stalls"]):
 		var f := ShowerHouseBuilder.stall_frame(s, k)
 		out.append(make_local_point("shower_stall:%d" % k, "omni",
-			"Stall %d light" % (k + 1),
+			I18n.f("Stall {k} light", {"k": "%d" % ((k + 1))}),
 			Vector3(float(f["x"]), y, float(f["z"])), Vector3.ZERO, "warm_bulb", {
 				"color": "ffd8a8",
 				"energy": 1.8,
@@ -214,7 +214,7 @@ static func _greenhouse_slots(spec_in: Dictionary) -> Array:
 			var inner_r := float(bd["keyhole"]["centre_r"])
 			if outer_r <= 3.5:
 				out.append(make_local_point("gh_bed:%s:0" % bid, "omni",
-					"Grow light (%s)" % bid,
+					I18n.f("Grow light ({bid})", {"bid": bid}),
 					Vector3(float(bd["x"]), ly, float(bd["z"])), Vector3.ZERO, preset, {
 						"color": col, "energy": energy,
 						"range": snappedf(clampf(outer_r * 2.4, 5.0, 12.0), 0.5),
@@ -228,7 +228,7 @@ static func _greenhouse_slots(spec_in: Dictionary) -> Array:
 					var ang := TAU * float(k) / float(count_r)
 					var pos := Vector3(float(bd["x"]) + cos(ang) * rm, ly, float(bd["z"]) + sin(ang) * rm)
 					out.append(make_local_point("gh_bed:%s:%d" % [bid, k], "omni",
-						"Grow light %s.%d" % [bid, k + 1], pos, Vector3.ZERO, preset, {
+						I18n.f("Grow light {bid}.{k}", {"bid": bid, "k": "%d" % (k + 1)}), pos, Vector3.ZERO, preset, {
 							"color": col, "energy": energy,
 							"range": snappedf(clampf(outer_r * 1.5, 6.0, 16.0), 0.5),
 							"show_body": false, "shadow_enabled": false, "fade_m": 85.0,
@@ -241,7 +241,7 @@ static func _greenhouse_slots(spec_in: Dictionary) -> Array:
 			var count := clampi(int(round(L / 4.5)), 1, 4)
 			for k in count:
 				var lx := float(bd["x"]) + (-L * 0.5 + L * (float(k) + 0.5) / float(count))
-				var nm := ("Grow light (%s)" % bid) if count == 1 else ("Grow light %s.%d" % [bid, k + 1])
+				var nm := (I18n.f("Grow light ({bid})", {"bid": bid})) if count == 1 else (I18n.f("Grow light {bid}.{k}", {"bid": bid, "k": "%d" % (k + 1)}))
 				out.append(make_local_point("gh_bed:%s:%d" % [bid, k], "omni", nm,
 					Vector3(lx, ly, float(bd["z"])), Vector3.ZERO, preset, {
 						"color": col, "energy": energy,
@@ -298,7 +298,7 @@ static func quick_presets_for(model_id: String, spec_in: Dictionary, bounds: AAB
 					for k in 4:
 						var a := TAU * float(k) / 4.0
 						var p := Vector3(cos(a) * (throat_r + 0.25), 0.35, sin(a) * (throat_r + 0.25))
-						items.append(make_local_point("", "spot", "Column uplight %d" % (k + 1),
+						items.append(make_local_point("", "spot", I18n.f("Column uplight {k}", {"k": "%d" % ((k + 1))}),
 							p, Vector3(75.0, rad_to_deg(-a), 0.0), "uplight_par", {
 								"color": "ffb870", "energy": 3.5, "range": h * 2.2,
 								"spot_angle": 28.0, "schedule": "dusk_dawn", "shadow_enabled": false,
@@ -324,7 +324,7 @@ static func quick_presets_for(model_id: String, spec_in: Dictionary, bounds: AAB
 						for bi in nb:
 							var bx := fb.position.x + fb.size.x * (float(bi) + 0.5) / float(nb)
 							var bz := fb.position.y + fb.size.y * (float(ci) + 0.5) / float(nc)
-							items.append(make_local_point("", "omni", "Bay %d.%d bulb" % [ci + 1, bi + 1],
+							items.append(make_local_point("", "omni", I18n.f("Bay {ci}.{bi} bulb", {"ci": "%d" % (ci + 1), "bi": "%d" % (bi + 1)}),
 								Vector3(bx, ceil_y, bz), Vector3.ZERO, "warm_bulb", {
 									"color": "ffd194", "energy": 1.35, "range": 6.5,
 									"show_body": true, "shadow_enabled": false,

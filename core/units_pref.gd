@@ -51,7 +51,7 @@ static func dist_m(m: float, decimals: int = 0) -> String:
 
 ## Speed from m/s: "34 mph" / "55 km/h".
 static func speed(mps: float) -> String:
-	return "%.0f km/h" % (mps * 3.6) if metric() else "%.0f mph" % (mps * 2.23694)
+	return I18n.f("{mps} km/h", {"mps": "%.0f" % ((mps * 3.6))}) if metric() else I18n.f("{mps} mph", {"mps": "%.0f" % ((mps * 2.23694))})
 
 
 ## A volume of fuel from litres: "13.2 gal" / "50 L".
@@ -64,7 +64,7 @@ static func fuel_l(litres: float, decimals: int = 1) -> String:
 static func economy_mpg(mpg: float) -> String:
 	if mpg <= 0.0:
 		return "—"
-	return "%.1f L/100 km" % (235.215 / mpg) if metric() else "%.1f mpg" % mpg
+	return I18n.f("{mpg} L/100 km", {"mpg": "%.1f" % ((235.215 / mpg))}) if metric() else I18n.f("{mpg} mpg", {"mpg": "%.1f" % mpg})
 
 
 ## The unit word the trip's distance field takes, and back.

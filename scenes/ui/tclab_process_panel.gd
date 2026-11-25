@@ -495,7 +495,7 @@ func _scenario_note() -> String:
 		return "This design has no vessel, so nothing happens in it. Load the biochar reactor, the plastic retort, the pot still or the brew kettle."
 	var bits: Array = []
 	if sim.bed != null and not sim.bed.is_empty():
-		bits.append("%.0f mm deep round %s." % [sim.bed.height_m * 1000.0, UiText.count(sim.bed.domains.size(), "element")])
+		bits.append(I18n.f("{height_m} mm deep round {domains}.", {"height_m": "%.0f" % (sim.bed.height_m * 1000.0), "domains": UiText.count(sim.bed.domains.size(), "element")}))
 	var outs := 0
 	for b in sim.net["boundaries"]:
 		if str(b["role"]) in ["product", "atmosphere", "outlet"]:
@@ -789,10 +789,10 @@ func _rebuild_control() -> void:
 			virt.append(r)
 			continue
 		grid.add_child(_board_tick(r))
-		grid.add_child(_sensor_name(r, "%s\nRead by: %s" % [str(r["key"]), str(r["note"])]))
+		grid.add_child(_sensor_name(r, I18n.f("{key}\nRead by: {note}", {"key": str(r["key"]), "note": str(r["note"])})))
 		grid.add_child(_sensor_value(r))
 	if not virt.is_empty():
-		var fold := Collapsible.make("Worked out by the model (%d)" % virt.size(), false,
+		var fold := Collapsible.make(I18n.f("Worked out by the model ({virt})", {"virt": "%d" % virt.size()}), false,
 			"Readings with no stock sensor (how far the charge has converted, totals). Rules can use them here; on real hardware they need a Home Assistant template or a different trigger.")
 		fold.name = "model_sensors"
 		box.add_child(fold)
@@ -831,7 +831,7 @@ func _rebuild_control() -> void:
 	for pi in probes.size():
 		var pr: Dictionary = probes[pi]
 		var pr_row := HBoxContainer.new()
-		var pl := _muted("Probe “%s” on %s" % [str(pr.get("name", "")), _part_label(str(pr.get("part", "")))])
+		var pl := _muted(I18n.f("Probe “{name}” on {part}", {"name": str(pr.get("name", "")), "part": _part_label(str(pr.get("part", "")))}))
 		pl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		pr_row.add_child(pl)
 		var idx: int = pi
@@ -857,7 +857,7 @@ func _rebuild_control() -> void:
 		var line := HBoxContainer.new()
 		line.add_theme_constant_override("separation", 6)
 		line.add_child(_board_tick(r3))
-		line.add_child(_sensor_name(r3, "%s\nDriven by: %s" % [str(r3["key"]), str(r3["note"])]))
+		line.add_child(_sensor_name(r3, I18n.f("{key}\nDriven by: {note}", {"key": str(r3["key"]), "note": str(r3["note"])})))
 		sw_fold.body.add_child(line)
 	var ob := Button.new()
 	ob.name = "proc_open_esp"
@@ -939,10 +939,9 @@ func _refresh_board_note() -> void:
 		return
 	var rws := TcProcBoard.rows(sim, proc)
 	var n := TcProcBoard.count_on(rws)
-	var t := "One ESP32 carrying %s. Its entities get the ids the rules use (sensor.%s_…), so the rules run on the real reactor as they do here." % [
-		TcProcBoard.summary(rws), TcProcControl.design_slug(design)]
+	var t := I18n.f("One ESP32 carrying {rws}. Its entities get the ids the rules use (sensor.{design}_…), so the rules run on the real reactor as they do here.", {"rws": TcProcBoard.summary(rws), "design": TcProcControl.design_slug(design)})
 	if n > TcProcBoard.MAX_PARTS:
-		t += " %d parts is more than one board wires: untick some, or split them over two boards." % n
+		t += I18n.f(" {value} parts is more than one board wires: untick some, or split them over two boards.", {"value": "%d" % n})
 	_board_note.text = t
 
 
@@ -996,7 +995,7 @@ func _refresh_control() -> void:
 	if _probe_hint != null:
 		var i := sel_cv if sel_cv >= 0 else sim.vessel_cv
 		var where := str(sim.net["cvs"][i]["label"]) if i >= 0 and i < sim.n_cv else "nothing"
-		var ht := "New probe goes on: %s (click another part in the view to change)" % where
+		var ht := I18n.f("New probe goes on: {where} (click another part in the view to change)", {"where": where})
 		if _probe_hint.text != ht:
 			_probe_hint.text = ht
 
@@ -1134,7 +1133,7 @@ func _refresh_use(node: String = "") -> void:
 		_use_note.text = "A placed reactor's node runs a fixed guess until you use a run here."
 		return
 	var sm: Dictionary = r.get("tc_summary", {})
-	var where := "On %s's graph node now." % node if node != "" else "Saved on the design: a reactor placed from it (or Apply) runs this batch."
+	var where := I18n.f("On {node}'s graph node now.", {"node": node}) if node != "" else "Saved on the design: a reactor placed from it (or Apply) runs this batch."
 	var lab: Array = []
 	if not (proc.get("automations", []) as Array).is_empty():
 		lab = TcProcSummary.world_automations(proc.get("automations", []))["lab_only"]
@@ -1440,7 +1439,7 @@ func _faceplate_for(e: Dictionary) -> Dictionary:
 		num_act = "cvalve:%s" % str(e["part"])
 	elif kind == "pump":
 		num_act = "pumpspeed:%s" % str(e["part"])
-		lines.append(["Moving", "%.1f L/min" % float(sim.pump_lpm.get(str(e["part"]), 0.0))])
+		lines.append(["Moving", I18n.f("{part} L/min", {"part": "%.1f" % (float(sim.pump_lpm.get(str(e["part"]), 0.0)))})])
 	for na in sim.control_acts:
 		if num_act != "" and str(na["act"]) == num_act and str(na["kind"]) == "number":
 			var cur := TcProcControl.value_of(sim, na)
@@ -1530,7 +1529,7 @@ func _refresh_all() -> void:
 
 static func _fmt_t(s: float) -> String:
 	var m := int(s / 60.0)
-	return "%d h %02d min" % [m / 60, m % 60]
+	return I18n.f("{m} h {m_2} min", {"m": "%d" % (m / 60), "m_2": "%02d" % (m % 60)})
 
 
 func _set_tile(id: String, text: String, sub: String = "") -> void:
@@ -1569,13 +1568,13 @@ func _refresh_tiles() -> void:
 	var wood := bool(b["wood"])
 	var end_h := float(proc["duration_h"])
 	if _batch_head != null:
-		_batch_head.set_note("%s of %s" % [_fmt_t(sim.t_s), _fmt_t(end_h * 3600.0)])
+		_batch_head.set_note(I18n.f("{t_s} of {end_h}", {"t_s": _fmt_t(sim.t_s), "end_h": _fmt_t(end_h * 3600.0)}))
 	# What the batch has made and used.
 	if wood:
-		_set_tile("carbon", "%.2f" % float(b["carbon_kg"]), "char is about %d %% carbon" % roundi(TcProcSim.CHAR_C_FRAC * 100.0))
-		_set_tile("co2e", "%.2f" % float(b["co2e_kg"]), "the %d %% that lasts 100 years" % roundi(TcProcSim.CHAR_PERM * 100.0))
+		_set_tile("carbon", "%.2f" % float(b["carbon_kg"]), I18n.f("char is about {char_c_frac} % carbon", {"char_c_frac": "%d" % roundi(TcProcSim.CHAR_C_FRAC * 100.0)}))
+		_set_tile("co2e", "%.2f" % float(b["co2e_kg"]), I18n.f("the {char_perm} % that lasts 100 years", {"char_perm": "%d" % roundi(TcProcSim.CHAR_PERM * 100.0)}))
 		var dry := maxf(float(b.get("feed_dry_kg", 0.0)), 1e-9)
-		_set_tile("char", "%.2f" % float(b["char_kg"]), "%.0f %% of %.1f kg dry wood" % [float(b["char_kg"]) / dry * 100.0, dry])
+		_set_tile("char", "%.2f" % float(b["char_kg"]), I18n.f("{char_kg} % of {dry} kg dry wood", {"char_kg": "%.0f" % (float(b["char_kg"]) / dry * 100.0), "dry": "%.1f" % dry}))
 	else:
 		var why := "no char from this charge" if has_bed else "nothing loaded"
 		_set_tile("carbon", "—", why)
@@ -1583,9 +1582,9 @@ func _refresh_tiles() -> void:
 		_set_tile("char", "—", why)
 	var gl := float(b["gas_nl"])
 	_set_tile("gas", ("%.0f" % gl) if gl >= 10.0 else ("%.1f" % gl),
-		("%.2f MJ of fuel · %.1f MJ/m³" % [float(b["gas_mj"]), float(b["gas_mj"]) / (gl * 0.001)]) if gl > 0.5 else "none yet")
+		(I18n.f("{gas_mj} MJ of fuel · {gas_mj_2} MJ/m³", {"gas_mj": "%.2f" % float(b["gas_mj"]), "gas_mj_2": "%.1f" % (float(b["gas_mj"]) / (gl * 0.001))})) if gl > 0.5 else "none yet")
 	var hw := _heater_w_now()
-	_set_tile("energy", "%.2f" % float(b["heat_kwh"]), ("%s now" % UiText.num(hw, "W")) if hw > 0.0 else "elements off now")
+	_set_tile("energy", "%.2f" % float(b["heat_kwh"]), (I18n.f("{hw} now", {"hw": UiText.num(hw, "W")})) if hw > 0.0 else "elements off now")
 	var has_engine := false
 	for u in sim.units:
 		has_engine = has_engine or str(u["kind"]) == "engine"
@@ -1593,16 +1592,15 @@ func _refresh_tiles() -> void:
 	if has_engine:
 		var share := float(b["gen_kwh"]) / maxf(float(b["heat_kwh"]), 1e-9) * 100.0
 		_set_tile("gen", "%.2f" % float(b["gen_kwh"]),
-			("%.0f W at 48 V now" % (ekw * 1000.0)) if ekw > 0.0 else ("off now · %.0f %% of the heat used" % share))
+			(I18n.f("{ekw} W at 48 V now", {"ekw": "%.0f" % ((ekw * 1000.0))})) if ekw > 0.0 else (I18n.f("off now · {share} % of the heat used", {"share": "%.0f" % share})))
 	else:
 		_set_tile("gen", "—", "no generator on this line")
 	var liq := float(b["vinegar_kg"]) + float(b["tar_kg"])
-	_set_tile("cond", "%.2f" % liq, ("wood vinegar %.2f · tar %.2f" % [float(b["vinegar_kg"]), float(b["tar_kg"])]) if liq > 0.005 else "none yet")
+	_set_tile("cond", "%.2f" % liq, (I18n.f("wood vinegar {vinegar_kg} · tar {tar_kg}", {"vinegar_kg": "%.2f" % float(b["vinegar_kg"]), "tar_kg": "%.2f" % float(b["tar_kg"])})) if liq > 0.005 else "none yet")
 	if has_bed:
 		var loaded_kg := float(b["feed_kg"])
 		var loaded_l := PI * pow(float(sim.net["cvs"][sim.vessel_cv]["r_in_m"]), 2.0) * sim.bed.height_m * 1000.0
-		_set_tile("done", "%.0f" % float(b["done_pct"]), "%.1f of %.1f kg · %.0f of %.0f L" % [float(b["charge_kg"]), loaded_kg,
-			loaded_l * float(b["volume_frac"]), loaded_l])
+		_set_tile("done", "%.0f" % float(b["done_pct"]), I18n.f("{charge_kg} of {loaded_kg} kg · {volume_frac} of {loaded_l} L", {"charge_kg": "%.1f" % float(b["charge_kg"]), "loaded_kg": "%.1f" % loaded_kg, "volume_frac": "%.0f" % (loaded_l * float(b["volume_frac"])), "loaded_l": "%.0f" % loaded_l}))
 	else:
 		_set_tile("done", "—", "nothing loaded")
 	# The process at this moment.
@@ -1612,15 +1610,15 @@ func _refresh_tiles() -> void:
 	for v in r.get("element_t_c", []):
 		es.append("%.0f" % float(v))
 	_set_now("element", "%s °C" % " / ".join(es), not es.is_empty())
-	_set_now("fronts", "%.0f mm / %.0f mm" % [float(r.get("dry_front_mm", 0.0)), float(r.get("pyro_front_mm", 0.0))], has_bed)
+	_set_now("fronts", I18n.f("{dry_front_mm} mm / {pyro_front_mm} mm", {"dry_front_mm": "%.0f" % (float(r.get("dry_front_mm", 0.0))), "pyro_front_mm": "%.0f" % (float(r.get("pyro_front_mm", 0.0)))}), has_bed)
 	var flow := float(r.get("gas_out_l_min", 0.0))
 	var has_out := false
 	for bd in sim.net["boundaries"]:
 		has_out = has_out or str(bd["role"]) == "product"
-	_set_now("gas_flow", ("%.1f L/min · %.1f MJ/m³" % [flow, float(r.get("gas_lhv_mj_nm3", 0.0))]) if float(r.get("gas_out_dry_l_min", 0.0)) > 0.05
-		else "%.1f L/min" % flow, has_out)
+	_set_now("gas_flow", (I18n.f("{flow} L/min · {gas_lhv_mj_nm3} MJ/m³", {"flow": "%.1f" % flow, "gas_lhv_mj_nm3": "%.1f" % (float(r.get("gas_lhv_mj_nm3", 0.0)))})) if float(r.get("gas_out_dry_l_min", 0.0)) > 0.05
+		else I18n.f("{flow} L/min", {"flow": "%.1f" % flow}), has_out)
 	_set_now("holder", "%.0f %% full" % float(r.get("holder_pct", 0.0)), r.has("holder_pct"))
-	_set_now("genset", ("%.0f W at 48 V" % (ekw * 1000.0)) if ekw > 0.0 else "off", has_engine)
+	_set_now("genset", (I18n.f("{ekw} W at 48 V", {"ekw": "%.0f" % ((ekw * 1000.0))})) if ekw > 0.0 else "off", has_engine)
 	var co: Array = r.get("coolant_out_c", [])
 	var cmax := -INF
 	for v2 in co:
@@ -1646,14 +1644,14 @@ func _refresh_card() -> void:
 	if role == "coolant":
 		_card.add_child(FormRow.value("Water", "%.1f °C" % float(st["t_cool_c"])))
 		return
-	_card.add_child(FormRow.value("Gas", "%.0f °C · %+.2f kPa" % [float(st["t_gas_c"]), float(st["p_kpa_g"])]))
+	_card.add_child(FormRow.value("Gas", I18n.f("{t_gas_c} °C · {p_kpa_g} kPa", {"t_gas_c": "%.0f" % float(st["t_gas_c"]), "p_kpa_g": "%+.2f" % float(st["p_kpa_g"])})))
 	_card.add_child(FormRow.value("Wall", "%.0f °C" % float(st["t_wall_c"])))
 	if float(st["liquid_l"]) > 0.0005:
 		var lk: Dictionary = st["liquid_kg"]
 		var bits: Array = []
 		for k in lk.keys():
 			bits.append("%s %.2f" % [TcSpecies.display_name(str(k)).to_lower(), float(lk[k])])
-		_card.add_child(FormRow.value("Liquid", "%.2f L (%s kg)" % [float(st["liquid_l"]), ", ".join(bits)]))
+		_card.add_child(FormRow.value("Liquid", I18n.f("{liquid_l} L ({bits} kg)", {"liquid_l": "%.2f" % float(st["liquid_l"]), "bits": ", ".join(bits)})))
 	var comp: Dictionary = st["composition"]
 	var keys: Array = comp.keys()
 	keys.sort_custom(func(a, b): return float(comp[a]) > float(comp[b]))
@@ -1748,7 +1746,7 @@ func _flush_auto_run(run: Array) -> void:
 		parts.append("%s ×%d" % [str(t).trim_suffix("."), int(counts[t])])
 	var first: Dictionary = run[0]
 	var last: Dictionary = run[-1]
-	_add_event_row("%s–%s  Automations switched %d times" % [_fmt_t(float(first["t_s"])), _fmt_t(float(last["t_s"])), run.size()],
+	_add_event_row(I18n.f("{t_s}–{t_s_2}  Automations switched {run} times", {"t_s": _fmt_t(float(first["t_s"])), "t_s_2": _fmt_t(float(last["t_s"])), "run": "%d" % run.size()}),
 		first, "\n".join(parts))
 
 

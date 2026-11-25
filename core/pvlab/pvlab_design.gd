@@ -107,7 +107,7 @@ static func _group_reports(d: Dictionary) -> Array:
 		var cold := float(t["cold_c"])
 		var isc_hot := isc * (1.0 + float(e["isc_coeff"]) / 100.0 * 40.0)
 		if float(t["max_isc"]) > 0.0 and isc_hot > float(t["max_isc"]):
-			issues.append("short-circuit current %.1f A is over the input's %.1f A" % [isc_hot, float(t["max_isc"])])
+			issues.append(I18n.f("short-circuit current {isc_hot} A is over the input's {max_isc} A", {"isc_hot": "%.1f" % isc_hot, "max_isc": "%.1f" % float(t["max_isc"])}))
 			ok = false
 		out.append({"strings": ids, "count": count, "series": series, "parallel": ids.size(),
 			"voc": float(e["voc"]) * series, "vmp": vmax, "vmp_min": vmin, "isc": isc, "imp": imp,
@@ -169,8 +169,7 @@ static func _bom(d: Dictionary) -> Dictionary:
 		stock_total += pieces
 		var kg := total * float(p2["kg_m"])
 		var cst := pieces * float(p2["cost"])
-		rows.append({"group": "Rack", "item": "%s — %d cuts from %d × %.2f m" % [str(p2["label"]), cuts.size(),
-			pieces, float(p2["stock_m"])], "qty": pieces, "unit": "stock", "length_m": total, "cost": cst, "kg": kg})
+		rows.append({"group": "Rack", "item": I18n.f("{label} — {cuts} cuts from {pieces} × {stock_m} m", {"label": str(p2["label"]), "cuts": "%d" % cuts.size(), "pieces": "%d" % pieces, "stock_m": "%.2f" % float(p2["stock_m"])}), "qty": pieces, "unit": "stock", "length_m": total, "cost": cst, "kg": kg})
 		mass += kg
 		cost += cst
 	for pid in counts:
@@ -253,60 +252,51 @@ static func _checks(d: Dictionary) -> Array:
 	if not bool(fit["fits"]):
 		var g: Vector2 = fit["grid_mm"]
 		var f: Vector2 = fit["face_mm"]
-		out.append({"level": "error", "text": "The cells (%.0f × %.0f mm) do not fit the face inside the frame (%.0f × %.0f mm)." % [
-			g.x, g.y, f.x, f.y]})
+		out.append({"level": "error", "text": I18n.f("The cells ({g} × {y} mm) do not fit the face inside the frame ({f} × {y_2} mm).", {"g": "%.0f" % g.x, "y": "%.0f" % g.y, "f": "%.0f" % f.x, "y_2": "%.0f" % f.y})})
 	if str(e["mode"]) == "datasheet":
 		var dv: Dictionary = e["derived"]
 		var rel := absf(float(dv["wmp"]) - float(e["wmp"])) / maxf(float(e["wmp"]), 1.0)
 		if rel > 0.12:
-			out.append({"level": "warn", "text": "The cells as drawn would make %.0f W; the data sheet says %.0f W. Check the cell size, count or cut." % [
-				float(dv["wmp"]), float(e["wmp"])]})
+			out.append({"level": "warn", "text": I18n.f("The cells as drawn would make {wmp} W; the data sheet says {wmp_2} W. Check the cell size, count or cut.", {"wmp": "%.0f" % float(dv["wmp"]), "wmp_2": "%.0f" % float(e["wmp"])})})
 	var reps: Array = d["group_reports"]
 	for gi in reps.size():
 		var r: Dictionary = reps[gi]
-		var label := "Input %d" % (gi + 1) if reps.size() > 1 else "The array"
+		var label := I18n.f("Input {gi}", {"gi": "%d" % ((gi + 1))}) if reps.size() > 1 else "The array"
 		for i in r["issues"]:
 			var lvl := "error" if str(i).contains("exceeds") or str(i).contains("over the input") else "warn"
 			out.append({"level": lvl, "text": "%s: %s." % [label, str(i)]})
 		if not bool(r["equal"]):
-			out.append({"level": "warn", "text": "%s: its parallel strings differ in length (%.0f–%.0f V at Vmp); the long strings are held at the short ones' voltage." % [
-				label, float(r["vmp_min"]), float(r["vmp"])]})
+			out.append({"level": "warn", "text": I18n.f("{label}: its parallel strings differ in length ({vmp_min}–{vmp} V at Vmp); the long strings are held at the short ones' voltage.", {"label": label, "vmp_min": "%.0f" % float(r["vmp_min"]), "vmp": "%.0f" % float(r["vmp"])})})
 		var t: Dictionary = s["target"]
 		if float(t["max_pv_watts"]) > 0.0 and float(r["wmp"]) > float(t["max_pv_watts"]) * 1.0:
-			out.append({"level": "warn", "text": "%s: %.0f W of modules on a %.0f W input — it clips at midday." % [
-				label, float(r["wmp"]), float(t["max_pv_watts"])]})
+			out.append({"level": "warn", "text": I18n.f("{label}: {wmp} W of modules on a {max_pv_watts} W input — it clips at midday.", {"label": label, "wmp": "%.0f" % float(r["wmp"]), "max_pv_watts": "%.0f" % float(t["max_pv_watts"])})})
 	var unw: Array = d["unwired"]
 	if not unw.is_empty():
-		out.append({"level": "warn", "text": "%d module(s) are not in any string and make nothing." % unw.size()})
+		out.append({"level": "warn", "text": I18n.f("{unw} module(s) are not in any string and make nothing.", {"unw": "%d" % unw.size()})})
 	var wr: Dictionary = d["wiring"]
 	if int(wr["jumpers"]) > 0:
-		out.append({"level": "warn", "text": "%d series link(s) need an extension cable (%.1f m in all): the module leads do not reach." % [
-			int(wr["jumpers"]), float(wr["jumper_m"])]})
+		out.append({"level": "warn", "text": I18n.f("{jumpers} series link(s) need an extension cable ({jumper_m} m in all): the module leads do not reach.", {"jumpers": "%d" % int(wr["jumpers"]), "jumper_m": "%.1f" % float(wr["jumper_m"])})})
 	var sp: Dictionary = d["span"]
 	if sp.has("allowed_m"):
 		out.append({"level": "ok" if bool(sp["ok"]) else "error", "text": str(sp["text"])})
 	var a: Dictionary = s["array"]
 	if str(lay["mount"]) == "tracker":
-		out.append({"level": "ok", "text": "Tracker rows %.2f m apart, ground-coverage ratio %.2f%s." % [
-			float(lay["pitch_m"]), float(lay["gcr"]), " (backtracking)" if bool(s["tracker"]["backtrack"]) else ""]})
+		out.append({"level": "ok", "text": I18n.f("Tracker rows {pitch_m} m apart, ground-coverage ratio {gcr}{backtrack}.", {"pitch_m": "%.2f" % float(lay["pitch_m"]), "gcr": "%.2f" % float(lay["gcr"]), "backtrack": " (backtracking)" if bool(s["tracker"]["backtrack"]) else ""})})
 	elif int(a["rows"]) > 1:
 		var depth := float(lay["module_depth_m"]) * int(a["stack"])
 		var tilt := deg_to_rad(float(a["tilt_deg"]))
 		var need := depth * cos(tilt) + PvGridSnap.shade_gap_m(depth * sin(tilt), float(a["site_lat"]))
 		if float(lay["pitch_m"]) + 0.01 < need:
-			out.append({"level": "warn", "text": "Rows %.2f m apart: closer than %.2f m, so the front rows shade the back ones at winter noon." % [
-				float(lay["pitch_m"]), need]})
+			out.append({"level": "warn", "text": I18n.f("Rows {pitch_m} m apart: closer than {need} m, so the front rows shade the back ones at winter noon.", {"pitch_m": "%.2f" % float(lay["pitch_m"]), "need": "%.2f" % need})})
 	if str(m["type"]) == "flexible" and str(lay["mount"]) in ["ground", "pole", "tracker"]:
 		out.append({"level": "warn", "text": "Flexible modules need a solid backing — on open rails they flex and crack."})
 	var tot_n := (lay["panels"] as Array).size()
-	out.append({"level": "ok", "text": "%s, %s, %s on %s." % [UiText.count(tot_n, "module"),
-		_kw(float(e["wmp"]) * tot_n), UiText.count((d["strings"] as Array).size(), "string"),
-		UiText.count(reps.size(), "input")]})
+	out.append({"level": "ok", "text": I18n.f("{tot_n}, {wmp}, {strings} on {reps}.", {"tot_n": UiText.count(tot_n, "module"), "wmp": _kw(float(e["wmp"]) * tot_n), "strings": UiText.count((d["strings"] as Array).size(), "string"), "reps": UiText.count(reps.size(), "input")})})
 	return out
 
 
 static func _kw(w: float) -> String:
-	return "%.0f W" % w if w < 1000.0 else "%.2f kW" % (w / 1000.0)
+	return "%.0f W" % w if w < 1000.0 else I18n.f("{w} kW", {"w": "%.2f" % ((w / 1000.0))})
 
 
 ## What a crew handles: modules (fragile sheets), each rack member as a

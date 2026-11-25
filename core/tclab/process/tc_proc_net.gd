@@ -423,8 +423,8 @@ static func _cv_label(cv: Dictionary, parts: Dictionary) -> String:
 	match str(cv["role"]):
 		"vessel": return str(names[0]) if not names.is_empty() else "Vessel"
 		"jacket": return "Jacket"
-		"coolant": return "Cooling water · %s" % (str(names[0]) if not names.is_empty() else "")
-		"condenser": return "Condenser · %s" % (str(names[0]) if not names.is_empty() else "")
+		"coolant": return I18n.f("Cooling water · {is_empty}", {"is_empty": (str(names[0]) if not names.is_empty() else "")})
+		"condenser": return I18n.f("Condenser · {is_empty}", {"is_empty": (str(names[0]) if not names.is_empty() else "")})
 	if names.size() == 1:
 		return str(names[0])
 	return "%s + %s" % [str(names[0]), UiText.count(names.size() - 1, "part")]

@@ -906,9 +906,9 @@ func _on_lmb_pressed() -> void:
 			_lock_selection(_gesture.finish_polygon())
 		GestureScript.POLY_POINT:
 			if _gesture.mode == "path":
-				_set_status("Road: %s — Enter to finish" % UiText.count(_gesture.poly_points().size(), "point"))
+				_set_status(I18n.f("Road: {poly_points} — Enter to finish", {"poly_points": UiText.count(_gesture.poly_points().size(), "point")}))
 			else:
-				_set_status("Polygon: %s — Enter to close" % UiText.count(_gesture.poly_points().size(), "point"))
+				_set_status(I18n.f("Polygon: {poly_points} — Enter to close", {"poly_points": UiText.count(_gesture.poly_points().size(), "point")}))
 	_queue_overlay_redraw()
 
 
@@ -984,7 +984,7 @@ func _lock_selection(poly: PackedVector2Array) -> void:
 			var depth := _state.get_param("depth_m", 1.2)
 			if bool(_loader.call("pond_command", _selection_poly, depth,
 					"Sculpted Pond", 0.85, true)):
-				_set_status("Basin carved %.1f m — switch to Rain to fill · Esc clears" % depth)
+				_set_status(I18n.f("Basin carved {depth} m — switch to Rain to fill · Esc clears", {"depth": "%.1f" % depth}))
 				_loader.call("update_sculpt_selection_highlight", _selection_poly)
 				_refresh_basin_preview()
 			else:
@@ -994,8 +994,7 @@ func _lock_selection(poly: PackedVector2Array) -> void:
 			_loader.call("update_sculpt_selection_highlight", _selection_poly)
 			_refresh_basin_preview()
 			if bool(_basin_cache.get("valid", false)):
-				_set_status("Basin locked — hold LMB to %s · Esc clears" % (
-					"fill" if _state.active_tool == "rain" else "drain"))
+				_set_status(I18n.f("Basin locked — hold LMB to {active_tool} · Esc clears", {"active_tool": ( "fill" if _state.active_tool == "rain" else "drain")}))
 			else:
 				var msg := "No closed basin"
 				if _loader.has_method("basin_failure_message"):
@@ -1003,7 +1002,7 @@ func _lock_selection(poly: PackedVector2Array) -> void:
 				_set_status(msg)
 		_:
 			_loader.call("update_sculpt_selection_highlight", _selection_poly)
-			_set_status("Selection locked (%.0f m²) — Esc clears" % area)
+			_set_status(I18n.f("Selection locked ({area} m²) — Esc clears", {"area": "%.0f" % area}))
 	_update_undo_button()
 	_queue_overlay_redraw()
 
@@ -1029,7 +1028,7 @@ func _apply_level_region() -> void:
 	var target := float(_loader.call("ground_height_at", c.x, c.y))
 	var feather := lerpf(24.0, 2.0, _state.get_param("hardness", 0.5))
 	_loader.call("level_region_command", _selection_poly, target, feather)
-	_set_status("Leveled the pad to the centre height · %s" % _volume_summary())
+	_set_status(I18n.f("Leveled the pad to the centre height · {volume_summary}", {"volume_summary": _volume_summary()}))
 	_update_undo_button()
 
 
@@ -1120,17 +1119,17 @@ func _begin_storm() -> bool:
 func _storm_status(wn: Node, now: float) -> String:
 	var reach := float(wn.call("storm_reach_m2", _storm_id))
 	var mmh := _state.get_param("storm_mmh", 40.0)
-	var txt := "Storm %.0f mm/h" % mmh
+	var txt := I18n.f("Storm {mmh} mm/h", {"mmh": "%.0f" % mmh})
 	if reach <= 0.0:
 		var dr: Dictionary = wn.call("drainage")
 		txt += " — no stream drains this ground" if not dr.is_empty() \
 			else " — working out where it drains…"
 	else:
-		txt += " — %.1f ha of it runs off into the streams below" % (reach / 10000.0)
+		txt += I18n.f(" — {reach} ha of it runs off into the streams below", {"reach": "%.1f" % ((reach / 10000.0))})
 	if SimFxRate.is_paused(_loader.get("_main") as Node):
 		txt += " · the clock is paused: run it to watch the water come down"
 	else:
-		txt += " · %.0f min so far" % ((maxf(now, _storm_start_h + STORM_MIN_H) - _storm_start_h) * 60.0)
+		txt += I18n.f(" · {storm_start_h} min so far", {"storm_start_h": "%.0f" % (((maxf(now, _storm_start_h + STORM_MIN_H) - _storm_start_h) * 60.0))})
 	return txt
 
 
@@ -1150,10 +1149,7 @@ func _end_water_modulate() -> void:
 	_refresh_basin_preview()
 	_update_undo_button()
 	if bool(_basin_cache.get("valid", false)):
-		_set_status("Water at %.2f m · %.0f L (%.0f%%)" % [
-			float(_basin_cache.get("level_m", 0.0)),
-			float(_basin_cache.get("stock_l", 0.0)),
-			float(_basin_cache.get("fill_frac", 0.0)) * 100.0])
+		_set_status(I18n.f("Water at {level_m} m · {stock_l} L ({fill_frac}%)", {"level_m": "%.2f" % (float(_basin_cache.get("level_m", 0.0))), "stock_l": "%.0f" % (float(_basin_cache.get("stock_l", 0.0))), "fill_frac": "%.0f" % (float(_basin_cache.get("fill_frac", 0.0)) * 100.0)}))
 	_update_basin_label()
 
 
@@ -1254,9 +1250,8 @@ func _brush_op_name() -> String:
 ## "top 12 m · berm +1.5 m · sides 1:2" for the status line.
 func _ramp_summary() -> String:
 	var h := _state.get_param("height_m", 0.0)
-	var kind := "on grade" if absf(h) < 0.05 else ("berm %+.1f m" % h if h > 0.0 else "channel %.1f m" % h)
-	return "top %.1f m · %s · sides 1:%.1f" % [_state.get_param("width_m", 12.0), kind,
-		_state.get_param("side_run", 2.0)]
+	var kind := "on grade" if absf(h) < 0.05 else (I18n.f("berm {h} m", {"h": "%+.1f" % h}) if h > 0.0 else I18n.f("channel {h} m", {"h": "%.1f" % h}))
+	return I18n.f("top {param} m · {kind} · sides 1:{param_2}", {"param": "%.1f" % _state.get_param("width_m", 12.0), "kind": kind, "param_2": "%.1f" % _state.get_param("side_run", 2.0)})
 
 
 ## First click anchors; second completes the ramp grade / measure readout.
@@ -1265,7 +1260,7 @@ func _gesture_click(world: Vector2) -> void:
 		_gesture_a = world
 		_gesture_has_a = true
 		if _state.active_tool == "ramp":
-			_set_status("Ramp: click the far end (%s)" % _ramp_summary())
+			_set_status(I18n.f("Ramp: click the far end ({ramp_summary})", {"ramp_summary": _ramp_summary()}))
 		else:
 			_set_status("Measure: click the second point")
 		_queue_overlay_redraw()
@@ -1277,7 +1272,7 @@ func _gesture_click(world: Vector2) -> void:
 			_loader.call("ramp_command", Vector3(a.x, 0.0, a.y),
 				Vector3(world.x, 0.0, world.y), _state.get_param("width_m", 12.0),
 				_state.get_param("height_m", 0.0), _state.get_param("side_run", 2.0))
-			_set_status("Ramp graded (%s) — %s" % [_ramp_summary(), _volume_summary()])
+			_set_status(I18n.f("Ramp graded ({ramp_summary}) — {volume_summary}", {"ramp_summary": _ramp_summary(), "volume_summary": _volume_summary()}))
 			_update_undo_button()
 	else:
 		var ya := 0.0
@@ -1287,7 +1282,7 @@ func _gesture_click(world: Vector2) -> void:
 			yb = float(_loader.call("ground_height_at", world.x, world.y))
 		var horiz := a.distance_to(world)
 		var slope_pct := 0.0 if horiz < 0.01 else (yb - ya) / horiz * 100.0
-		_set_status("Distance %.1f m · Δelev %.2f m · slope %.1f%%" % [horiz, yb - ya, slope_pct])
+		_set_status(I18n.f("Distance {horiz} m · Δelev {ya} m · slope {slope_pct}%", {"horiz": "%.1f" % horiz, "ya": "%.2f" % (yb - ya), "slope_pct": "%.1f" % slope_pct}))
 	_queue_overlay_redraw()
 
 
@@ -1565,7 +1560,7 @@ func _do_undo() -> void:
 	elif _is_camp_tool():
 		if _loader.has_method("undo_camps") and bool(_loader.call("undo_camps")):
 			_clear_picked_camp()
-			_set_status("Undid last camp edit — %s" % _camp_totals())
+			_set_status(I18n.f("Undid last camp edit — {camp_totals}", {"camp_totals": _camp_totals()}))
 		else:
 			_set_status("Nothing to undo")
 	elif _is_placement_tool():
@@ -1573,12 +1568,12 @@ func _do_undo() -> void:
 			_clear_picked_place()
 			_refresh_place_readout()
 			_refresh_roster_options()
-			_set_status("Undid last placement edit — %s" % _place_summary_text())
+			_set_status(I18n.f("Undid last placement edit — {place_summary_text}", {"place_summary_text": _place_summary_text()}))
 			_queue_overlay_redraw()
 		else:
 			_set_status("Nothing to undo")
 	elif bool(_loader.call("undo_terrain_sculpt")):
-		_set_status("Undone — %s" % _volume_summary())
+		_set_status(I18n.f("Undone — {volume_summary}", {"volume_summary": _volume_summary()}))
 		if _selection_locked:
 			_refresh_basin_preview()
 	_update_undo_button()
@@ -1611,8 +1606,7 @@ func _volume_summary() -> String:
 	if _loader == null or not _loader.has_method("edit_volume_estimate"):
 		return ""
 	var v: Dictionary = _loader.call("edit_volume_estimate")
-	return "cut %.0f m³ · fill %.0f m³" % [
-		float(v.get("cut_m3", 0.0)), float(v.get("fill_m3", 0.0))]
+	return I18n.f("cut {cut_m3} m³ · fill {fill_m3} m³", {"cut_m3": "%.0f" % (float(v.get("cut_m3", 0.0))), "fill_m3": "%.0f" % (float(v.get("fill_m3", 0.0)))})
 
 
 func _set_status(msg: String) -> void:
@@ -1884,7 +1878,7 @@ func _stamp_veg_at(world: Vector2) -> void:
 		if _loader.has_method("populate_vegetation"):
 			var n := int(_loader.call("populate_vegetation", poly, _scatter_params()))
 			if n > 0:
-				_set_status("Painted %d %s" % [n, _species_label()])
+				_set_status(I18n.f("Painted {value} {species}", {"value": "%d" % n, "species": _species_label()}))
 
 
 ## Region (circle / rect / lasso / polygon) apply for the veg tools.
@@ -1898,14 +1892,14 @@ func _apply_veg_region(poly: PackedVector2Array) -> void:
 			_push_veg_undo("paint")
 			var n := int(_loader.call("populate_vegetation", poly, _scatter_params()))
 			if n > 0:
-				_set_status("Painted %d %s" % [n, _species_label()])
+				_set_status(I18n.f("Painted {value} {species}", {"value": "%d" % n, "species": _species_label()}))
 			else:
 				_set_status("No vegetation placed (~%.0f m2) — widen the area or raise density"
 					% VegetationPaint.polygon_area(poly))
 		"veg_clear":
 			_push_veg_undo("clear")
 			_clear_veg_in(poly)
-			_set_status("Cleared ~%.0f m2" % VegetationPaint.polygon_area(poly))
+			_set_status(I18n.f("Cleared ~{poly} m2", {"poly": "%.0f" % VegetationPaint.polygon_area(poly)}))
 		"veg_detect":
 			_detect_poly = poly.duplicate()
 			_run_detect_preview()
@@ -1949,9 +1943,9 @@ func _place_single_plant_at(p: Vector3) -> void:
 		return
 	_push_veg_undo("place one")
 	if bool(_loader.call("place_single_vegetation", species, p.x, p.z, _scatter_params())):
-		_set_status("Placed 1 %s — click to add more, drag to scatter" % _species_label())
+		_set_status(I18n.f("Placed 1 {species} — click to add more, drag to scatter", {"species": _species_label()}))
 	else:
-		_set_status("Could not place %s (capacity reached?)" % _species_label())
+		_set_status(I18n.f("Could not place {species} (capacity reached?)", {"species": _species_label()}))
 
 
 func _place_hero_at(p: Vector3) -> void:
@@ -1962,7 +1956,7 @@ func _place_hero_at(p: Vector3) -> void:
 	_push_veg_undo("place hero")
 	if bool(_loader.call("place_hero_tree", _state.hero_preset, p.x, p.z,
 			_state.get_param("hero_scale", 1.0), p.y)):
-		_set_status("Placed hero %s" % _state.hero_preset)
+		_set_status(I18n.f("Placed hero {hero_preset}", {"hero_preset": _state.hero_preset}))
 	else:
 		_set_status("Could not place hero tree (limit reached?)")
 	_update_undo_button()
@@ -1982,7 +1976,7 @@ func _pick_plant_at(world_xz: Vector2) -> void:
 		desc = _loader.call("veg_pick_near", world_xz, PICK_RADIUS_M)
 	if desc.is_empty():
 		_picked_plant = {}
-		_set_status("No plant within %.0f m" % PICK_RADIUS_M)
+		_set_status(I18n.f("No plant within {pick_radius_m} m", {"pick_radius_m": "%.0f" % PICK_RADIUS_M}))
 		return
 	_picked_plant = desc
 	var keys := "Del deletes · [ / ] resize"
@@ -2029,7 +2023,7 @@ func _update_veg_hover() -> void:
 	_hover_plant = desc
 	_loader.call("set_veg_hover", desc)
 	if not desc.is_empty() and _picked_plant.is_empty():
-		_set_status("%s — click to tune this tree, Shift+click to select" % _select_label(desc))
+		_set_status(I18n.f("{desc} — click to tune this tree, Shift+click to select", {"desc": _select_label(desc)}))
 
 
 func _clear_veg_hover() -> void:
@@ -2049,7 +2043,7 @@ func _delete_picked_plant() -> void:
 		return
 	_picked_plant = {}
 	_clear_veg_hover()
-	_set_status("Deleted %s — Undo restores it" % _select_label(gone))
+	_set_status(I18n.f("Deleted {gone} — Undo restores it", {"gone": _select_label(gone)}))
 
 
 ## Promote the picked card plant to a hero GLB at the same spot and apparent
@@ -2071,8 +2065,7 @@ func _convert_picked_to_hero() -> void:
 		_set_status("Could not convert (hero limit reached?)")
 		return
 	_picked_plant = _loader.call("pick_plant_at", at, PICK_RADIUS_M)
-	_set_status("Converted to hero %s at %.1f m" % [
-		str(res.get("preset", "")), float(res.get("height_m", 0.0))])
+	_set_status(I18n.f("Converted to hero {preset} at {height_m} m", {"preset": str(res.get("preset", "")), "height_m": "%.1f" % (float(res.get("height_m", 0.0)))}))
 
 
 func _resize_picked_plant(factor: float) -> void:
@@ -2087,7 +2080,7 @@ func _resize_picked_plant(factor: float) -> void:
 	var again: Dictionary = _loader.call("veg_pick_near", at, 0.6)
 	if not again.is_empty():
 		_picked_plant = again
-	_set_status("Resized %s" % _select_label(_picked_plant))
+	_set_status(I18n.f("Resized {picked_plant}", {"picked_plant": _select_label(_picked_plant)}))
 
 
 # --- Detect: plants from the satellite photo ---------------------------------
@@ -2169,9 +2162,9 @@ func _place_detected() -> void:
 	var by: Dictionary = st.get("by_species", {})
 	for sid in by:
 		parts.append(UiText.count(int(by[sid]), VegSpeciesCatalog.label_for(str(sid)).to_lower()))
-	var msg := "Planted %s" % (", ".join(parts) if not parts.is_empty() else "nothing")
+	var msg := I18n.f("Planted {is_empty}", {"is_empty": (", ".join(parts) if not parts.is_empty() else "nothing")})
 	if int(st.get("skipped", 0)) > 0:
-		msg += " · %d skipped (road, building, water or a plant already there)" % int(st["skipped"])
+		msg += I18n.f(" · {skipped} skipped (road, building, water or a plant already there)", {"skipped": "%d" % int(st["skipped"])})
 	_set_status(msg)
 	_set_detect_text(msg)
 	_detect_poly = PackedVector2Array()
@@ -2185,16 +2178,12 @@ func _detect_summary(st: Dictionary) -> String:
 	var area := float(st.get("area_m2", 0.0))
 	var green := float(st.get("green_m2", 0.0))
 	var pct := 100.0 * green / maxf(area, 1.0)
-	var how := "auto cut %.2f" % float(st.get("cut", 0.0))
+	var how := I18n.f("auto cut {cut}", {"cut": "%.2f" % (float(st.get("cut", 0.0)))})
 	if bool(st.get("auto", true)) and not bool(st.get("auto_split", false)):
 		how = "no clear green/ground split — default cut"
 	var res := float(st.get("mpp", INF))
-	var res_txt := (" · photo %.2f m/px" % res) if is_finite(res) else ""
-	return "%s green (%.0f %%) · %s → %s%s · %s · Enter or Plant them" % [
-		UiText.num(green, "m²"), pct, UiText.count(int(st.get("patches", 0)), "patch", "patches"),
-		UiText.count(int(st.get("plants", 0)), "plant"),
-		(" (%d canopy)" % int(st.get("canopy", 0))) if int(st.get("canopy", 0)) > 0 else "",
-		how + res_txt]
+	var res_txt := (I18n.f(" · photo {res} m/px", {"res": "%.2f" % res})) if is_finite(res) else ""
+	return I18n.f("{green} green ({pct} %) · {patches} → {plants}{canopy} · {res} · Enter or Plant them", {"green": UiText.num(green, "m²"), "pct": "%.0f" % pct, "patches": UiText.count(int(st.get("patches", 0)), "patch", "patches"), "plants": UiText.count(int(st.get("plants", 0)), "plant"), "canopy": (" (%d canopy)" % int(st.get("canopy", 0))) if int(st.get("canopy", 0)) > 0 else "", "res": how + res_txt})
 
 
 func _set_detect_text(t: String) -> void:
@@ -2389,7 +2378,7 @@ func _apply_camp_region(poly: PackedVector2Array) -> void:
 		if ids.is_empty():
 			_set_status("Zone too small for one plot — draw it larger or shrink the plot size")
 		else:
-			_set_status("Zone split into %s — %s" % [UiText.count(ids.size(), "plot"), _camp_totals()])
+			_set_status(I18n.f("Zone split into {ids} — {camp_totals}", {"ids": UiText.count(ids.size(), "plot"), "camp_totals": _camp_totals()}))
 	else:
 		_commit_camp_polygon(poly)
 	_update_undo_button()
@@ -2398,7 +2387,7 @@ func _apply_camp_region(poly: PackedVector2Array) -> void:
 func _commit_camp_polygon(poly: PackedVector2Array) -> void:
 	if _state.active_tool == "camp_erase":
 		var n := int(_loader.call("erase_camps_in_polygon", poly))
-		_set_status("Erased from %d camp%s — %s" % [n, "" if n == 1 else "s", _camp_totals()]
+		_set_status(I18n.f("Erased from {value} camp{value_2} — {camp_totals}", {"value": "%d" % n, "value_2": "" if n == 1 else "s", "camp_totals": _camp_totals()})
 			if n > 0 else "No camp there to erase")
 		return
 	var id := str(_loader.call("paint_camp_area", poly, _camp_params()))
@@ -2455,10 +2444,7 @@ func _report_picked_camp() -> void:
 	var info := _picked_camp_info()
 	if info.is_empty():
 		return
-	_set_status("%s — %s, %s, heading %.0f%s" % [str(info.get("name", "")),
-		UiText.count(int(info.get("structures", 0)), "structure"), CampStyles.label(str(info.get("style", ""))),
-		float(info.get("heading_deg", 0.0)),
-		" (auto)" if bool(info.get("heading_auto", false)) else ""])
+	_set_status(I18n.f("{name} — {structures}, {style}, heading {heading_deg}{heading_auto}", {"name": str(info.get("name", "")), "structures": UiText.count(int(info.get("structures", 0)), "structure"), "style": CampStyles.label(str(info.get("style", ""))), "heading_deg": "%.0f" % (float(info.get("heading_deg", 0.0))), "heading_auto": " (auto)" if bool(info.get("heading_auto", false)) else ""}))
 
 
 ## Load the picked camp's settings into the Edit tool's sliders. Setting a
@@ -2536,7 +2522,7 @@ func _delete_picked_camp() -> void:
 	_push_camp_undo()
 	_loader.call("delete_camp_area", _picked_camp)
 	_clear_picked_camp()
-	_set_status("Deleted %s — %s" % [gone, _camp_totals()])
+	_set_status(I18n.f("Deleted {gone} — {camp_totals}", {"gone": gone, "camp_totals": _camp_totals()}))
 
 
 ## Open the vegetation Tune-look modal on the species the toolbar is painting
@@ -2629,8 +2615,7 @@ func _place_summary_text(zone_id: String = "") -> String:
 		UiText.count(int(s.get("roads", 0)), "road"), UiText.count(int(s.get("zones", 0)), "zone"),
 		UiText.count(int(s.get("lots", 0)), "lot"), UiText.count(int(s.get("people", 0)), "person")]
 	if int(s.get("roster", 0)) > 0:
-		txt += " · roster %d/%d placed" % [int(s.get("roster", 0)) - int(s.get("unplaced", 0)),
-			int(s.get("roster", 0))]
+		txt += I18n.f(" · roster {unplaced}/{roster} placed", {"unplaced": "%d" % (int(s.get("roster", 0)) - int(s.get("unplaced", 0))), "roster": "%d" % (int(s.get("roster", 0)))})
 	return txt
 
 
@@ -2642,11 +2627,8 @@ func _zone_readout(zone_id: String) -> String:
 		return ""
 	var st: Dictionary = info.get("stats", {})
 	if st.is_empty():
-		return "%s — %.0f m², not cut yet" % [str(info.get("name", "Zone")), float(info.get("area_m2", 0.0))]
-	return "%s — usable %.0f / %.0f m² · %s · %.0f–%.0f m² (max/min %.2f, Gini %.2f) · ~%s" % [
-		str(info.get("name", "Zone")), float(st.get("usable_m2", 0.0)), float(st.get("raw_m2", 0.0)),
-		UiText.count(int(st.get("lots", 0)), "lot"), float(st.get("usable_min", 0.0)), float(st.get("usable_max", 0.0)),
-		float(st.get("ratio_max_min", 0.0)), float(st.get("gini", 0.0)), UiText.count(int(st.get("capacity_people", 0)), "person")]
+		return I18n.f("{name} — {area_m2} m², not cut yet", {"name": str(info.get("name", "Zone")), "area_m2": "%.0f" % (float(info.get("area_m2", 0.0)))})
+	return I18n.f("{name} — usable {usable_m2} / {raw_m2} m² · {lots} · {usable_min}–{usable_max} m² (max/min {ratio_max_min}, Gini {gini}) · ~{capacity_people}", {"name": str(info.get("name", "Zone")), "usable_m2": "%.0f" % (float(st.get("usable_m2", 0.0))), "raw_m2": "%.0f" % (float(st.get("raw_m2", 0.0))), "lots": UiText.count(int(st.get("lots", 0)), "lot"), "usable_min": "%.0f" % (float(st.get("usable_min", 0.0))), "usable_max": "%.0f" % (float(st.get("usable_max", 0.0))), "ratio_max_min": "%.2f" % (float(st.get("ratio_max_min", 0.0))), "gini": "%.2f" % (float(st.get("gini", 0.0))), "capacity_people": UiText.count(int(st.get("capacity_people", 0)), "person")})
 
 
 # --- Options bar rows -------------------------------------------------------
@@ -2870,9 +2852,7 @@ func _commit_festival_road(pts: PackedVector2Array) -> void:
 		_set_status("Road refused (two points at least, 200 roads at most)")
 		return
 	var info: Dictionary = _loader.call("placement_info", "road", id)
-	_set_status("%s — %.0f m long, %.0f m wide%s" % [str(info.get("name", "Road")),
-		float(info.get("length_m", 0.0)), float(info.get("width_m", 0.0)),
-		" · flattened" if bool(info.get("flattened", false)) else ""])
+	_set_status(I18n.f("{name} — {length_m} m long, {width_m} m wide{flattened}", {"name": str(info.get("name", "Road")), "length_m": "%.0f" % (float(info.get("length_m", 0.0))), "width_m": "%.0f" % (float(info.get("width_m", 0.0))), "flattened": " · flattened" if bool(info.get("flattened", false)) else ""}))
 	_refresh_place_readout()
 	_update_undo_button()
 	_queue_overlay_redraw()
@@ -2894,7 +2874,7 @@ func _apply_placement_region(poly: PackedVector2Array) -> void:
 	var info: Dictionary = _loader.call("placement_info", "zone", id)
 	var roads: Array = info.get("road_ids", [])
 	if roads.is_empty():
-		_set_status("%s drawn with NO road in reach — lots use a plain grid; draw a Road, then Re-cut" % str(info.get("name", "Zone")))
+		_set_status(I18n.f("{name} drawn with NO road in reach — lots use a plain grid; draw a Road, then Re-cut", {"name": str(info.get("name", "Zone"))}))
 	else:
 		_set_status(_zone_readout(id))
 	_refresh_place_readout()
@@ -2951,16 +2931,14 @@ func _pick_place_at(world: Vector2) -> void:
 				if not (info.get("assigned_camp", {}) as Dictionary).is_empty():
 					_push_place_undo()
 					_loader.call("clear_lot_assignment", str(pick["id"]))
-					_set_status("%s cleared" % str(info.get("name", "Lot")))
+					_set_status(I18n.f("{name} cleared", {"name": str(info.get("name", "Lot"))}))
 				else:
 					_set_status("Pick a camp in the roster box, then click a lot")
 			else:
 				_push_place_undo()
 				_loader.call("assign_lot", str(pick["id"]), _place_roster_pick)
 				var info2: Dictionary = _loader.call("placement_info", "lot", str(pick["id"]))
-				_set_status("%s → %s (%d people)" % [str(info2.get("name", "Lot")),
-					str((info2.get("assigned_camp", {}) as Dictionary).get("name", "")),
-					int((info2.get("assigned_camp", {}) as Dictionary).get("headcount", 0))])
+				_set_status(I18n.f("{name} → {name_2} ({headcount} people)", {"name": str(info2.get("name", "Lot")), "name_2": str((info2.get("assigned_camp", {}) as Dictionary).get("name", "")), "headcount": "%d" % (int((info2.get("assigned_camp", {}) as Dictionary).get("headcount", 0)))}))
 			_refresh_place_readout()
 			_update_undo_button()
 		_:
@@ -3003,9 +2981,7 @@ func _report_picked_place() -> void:
 		return
 	match str(_picked_place["kind"]):
 		"road":
-			_set_status("%s — %.0f m, %.0f m wide, %s%s" % [str(info.get("name", "Road")),
-				float(info.get("length_m", 0.0)), float(info.get("width_m", 0.0)),
-				str(info.get("surface", "")), " · flattened" if bool(info.get("flattened", false)) else ""])
+			_set_status(I18n.f("{name} — {length_m} m, {width_m} m wide, {surface}{flattened}", {"name": str(info.get("name", "Road")), "length_m": "%.0f" % (float(info.get("length_m", 0.0))), "width_m": "%.0f" % (float(info.get("width_m", 0.0))), "surface": str(info.get("surface", "")), "flattened": " · flattened" if bool(info.get("flattened", false)) else ""}))
 		"zone":
 			_set_status(_zone_readout(str(_picked_place["id"])))
 		"lot":
@@ -3014,12 +2990,7 @@ func _report_picked_place() -> void:
 			if not ac.is_empty():
 				who = "%s · %s · %s" % [str(ac.get("name", "")),
 					CampStyles.label(str(ac.get("style", ""))), UiText.count(int(ac.get("headcount", 0)), "person")]
-			_set_status("%s (%s) — usable %.0f of %.0f m² · front %.0f m · slope %.1f° · fairness %.2f · %s · %s%s" % [
-				str(info.get("name", "Lot")), str(info.get("size_class", "")),
-				float(info.get("usable_m2", 0.0)), float(info.get("raw_m2", 0.0)),
-				float(info.get("frontage_m", 0.0)), float(info.get("mean_slope_deg", 0.0)),
-				float(info.get("fairness", 0.0)), UiText.count(int(info.get("structures", 0)), "structure"), who,
-				" · LOCKED" if bool(info.get("locked", false)) else ""])
+			_set_status(I18n.f("{name} ({size_class}) — usable {usable_m2} of {raw_m2} m² · front {frontage_m} m · slope {mean_slope_deg}° · fairness {fairness} · {structures} · {who}{locked}", {"name": str(info.get("name", "Lot")), "size_class": str(info.get("size_class", "")), "usable_m2": "%.0f" % (float(info.get("usable_m2", 0.0))), "raw_m2": "%.0f" % (float(info.get("raw_m2", 0.0))), "frontage_m": "%.0f" % (float(info.get("frontage_m", 0.0))), "mean_slope_deg": "%.1f" % (float(info.get("mean_slope_deg", 0.0))), "fairness": "%.2f" % (float(info.get("fairness", 0.0))), "structures": UiText.count(int(info.get("structures", 0)), "structure"), "who": who, "locked": " · LOCKED" if bool(info.get("locked", false)) else ""}))
 
 
 ## Load the picked thing's settings into the Edit tool's controls.
@@ -3201,7 +3172,7 @@ func _delete_picked_place() -> void:
 		_loader.call("delete_festival_road", str(_picked_place["id"]))
 	else:
 		_loader.call("delete_placement_zone", str(_picked_place["id"]))
-	_set_status("Deleted %s" % str(info.get("name", kind)))
+	_set_status(I18n.f("Deleted {name}", {"name": str(info.get("name", kind))}))
 	_clear_picked_place()
 	_refresh_place_readout()
 	_queue_overlay_redraw()
@@ -3212,7 +3183,7 @@ func _cut_all_zones() -> void:
 		return
 	_push_place_undo()
 	var r: Dictionary = _loader.call("subdivide_all_placement_zones")
-	_set_status("Cut %s into %s" % [UiText.count(int(r.get("zones", 0)), "zone"), UiText.count(int(r.get("lots", 0)), "lot")])
+	_set_status(I18n.f("Cut {zones} into {lots}", {"zones": UiText.count(int(r.get("zones", 0)), "zone"), "lots": UiText.count(int(r.get("lots", 0)), "lot")}))
 	_refresh_place_readout()
 	_queue_overlay_redraw()
 
@@ -3287,7 +3258,7 @@ func _add_roster_from_bar() -> void:
 	_place_name_edit.text = ""
 	_place_roster_pick = id
 	_refresh_roster_options()
-	_set_status("%s added to the roster — click a lot, or Auto-assign" % nm)
+	_set_status(I18n.f("{nm} added to the roster — click a lot, or Auto-assign", {"nm": nm}))
 
 
 func _auto_assign() -> void:
@@ -3296,8 +3267,7 @@ func _auto_assign() -> void:
 	_push_place_undo()
 	var res: Dictionary = _loader.call("assign_placement", "")
 	var unplaced: Array = res.get("unplaced", [])
-	_set_status("Auto-assigned — %s unplaced%s" % [UiText.count(unplaced.size(), "camp"),
-		"" if unplaced.is_empty() else ": " + str(res.get("warnings", [""])[0])])
+	_set_status(I18n.f("Auto-assigned — {unplaced} unplaced{warnings}", {"unplaced": UiText.count(unplaced.size(), "camp"), "warnings": "" if unplaced.is_empty() else ": " + str(res.get("warnings", [""])[0])}))
 	_refresh_roster_options()
 	_refresh_place_readout()
 	_queue_overlay_redraw()
@@ -3316,7 +3286,7 @@ func _clear_assignments() -> void:
 		if not ac.is_empty() and not bool(ac.get("manual", false)):
 			_loader.call("clear_lot_assignment", str((l as Dictionary)["lot_id"]))
 			n += 1
-	_set_status("Cleared %s" % UiText.count(n, "automatic assignment"))
+	_set_status(I18n.f("Cleared {value}", {"value": UiText.count(n, "automatic assignment")}))
 	_refresh_roster_options()
 	_refresh_place_readout()
 	_queue_overlay_redraw()
@@ -3371,7 +3341,7 @@ func _draw_placement_overlay() -> void:
 				txt += " " + str(ac.get("name", ""))
 			if bool(ld.get("locked", false)):
 				txt = "🔒 " + txt
-			_overlay.draw_string(font, label_at[0] + Vector2(-10, 4), txt,
+			_overlay.draw_string(font, label_at[0] + Vector2(-10, 4), I18n.t(txt),
 				HORIZONTAL_ALIGNMENT_LEFT, -1, UITheme.FONT_XS, col)
 
 

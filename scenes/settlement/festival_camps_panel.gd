@@ -194,9 +194,9 @@ func _arrival_text() -> String:
 		var ev_a: Dictionary = sd.event_of(SiteDeploySchedule.ACTION_ARRIVE)
 		var ev_l: Dictionary = sd.event_of(SiteDeploySchedule.ACTION_LEAVE)
 		if not ev_a.is_empty():
-			ev_hint += " Arrive at %s." % _hhmm(float(ev_a.get("at_h", 0.0)))
+			ev_hint += I18n.f(" Arrive at {at_h}.", {"at_h": _hhmm(float(ev_a.get("at_h", 0.0)))})
 		if not ev_l.is_empty():
-			ev_hint += " Leave at %s." % _hhmm(float(ev_l.get("at_h", 0.0)))
+			ev_hint += I18n.f(" Leave at {at_h}.", {"at_h": _hhmm(float(ev_l.get("at_h", 0.0)))})
 		if not ev_a.is_empty() and not bool(sd.people_present_at(_now_h())):
 			ev_hint += " Everyone is away until then."
 	if arr.is_empty():
@@ -224,12 +224,12 @@ func _arrival_text() -> String:
 			else:
 				gone += 1
 	if coming > 0:
-		return "%s on the way in · the last parks at %s" % [UiText.count(coming, "vehicle"), _hhmm(last)]
+		return I18n.f("{coming} on the way in · the last parks at {last}", {"coming": UiText.count(coming, "vehicle"), "last": _hhmm(last)})
 	if leaving > 0:
-		return "%s leaving · the last is gone at %s" % [UiText.count(leaving, "vehicle"), _hhmm(last_out)]
+		return I18n.f("{leaving} leaving · the last is gone at {out}", {"leaving": UiText.count(leaving, "vehicle"), "out": _hhmm(last_out)})
 	if gone > 0:
-		return "%s left through the gate." % UiText.count(gone, "vehicle")
-	return "%s came in through the gate." % UiText.count(arr.size(), "vehicle")
+		return I18n.f("{gone} left through the gate.", {"gone": UiText.count(gone, "vehicle")})
+	return I18n.f("{arr} came in through the gate.", {"arr": UiText.count(arr.size(), "vehicle")})
 
 
 static func _hhmm(abs_h: float) -> String:
@@ -419,9 +419,7 @@ func _update_card(d: Dictionary) -> void:
 	if c.is_empty():
 		return
 	var morale := float(d["morale"])
-	(c["head"] as Label).text = "%s · %d of %s%s" % [str(d["name"]), int(d["present"]),
-		UiText.count(int(d["headcount"]), "person", "people"),
-		(" · morale %d %%" % int(round(morale * 100.0))) if morale >= 0.0 else ""]
+	(c["head"] as Label).text = I18n.f("{name} · {present} of {headcount}{morale}", {"name": str(d["name"]), "present": "%d" % int(d["present"]), "headcount": UiText.count(int(d["headcount"]), "person", "people"), "morale": (" · morale %d %%" % int(round(morale * 100.0))) if morale >= 0.0 else ""})
 	var table: GridContainer = c["table"]
 	var meter: Array = d["meter"]
 	var want := (meter.size() + 1) * 5
@@ -450,8 +448,7 @@ func _update_card(d: Dictionary) -> void:
 	for k in (cl.get("kinds", {}) as Dictionary).keys():
 		parts.append("%s %d %%" % [str(CampLoopClosure.LABELS.get(str(k), str(k))),
 			int(round(float(cl["kinds"][k]) * 100.0))])
-	(c["closure"] as Label).text = "Loops closed: %d %%   (%s)" % [int(round(float(cl.get("score", 0.0)) * 100.0)),
-		", ".join(parts)] if not parts.is_empty() else "Loops closed: —"
+	(c["closure"] as Label).text = I18n.f("Loops closed: {score} %   ({parts})", {"score": "%d" % (int(round(float(cl.get("score", 0.0)) * 100.0))), "parts": ", ".join(parts)}) if not parts.is_empty() else "Loops closed: —"
 	_update_vehicle_row(c, d.get("vehicles", {}))
 	# The fixes for the worst loop, rebuilt only when it changes.
 	var sgv := ServiceLocator.graph()

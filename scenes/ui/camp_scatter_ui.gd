@@ -453,7 +453,7 @@ func _handle_mouse_btn(mb: InputEventMouseButton) -> void:
 	if mb.button_index == MOUSE_BUTTON_RIGHT and mb.pressed and _tool == Tool.POLYGON:
 		if _poly_points.size() >= 3:
 			_brush_poly = _poly_points.duplicate()
-			_set_status("Polygon closed (%d pts) · press GENERATE" % _poly_points.size())
+			_set_status(I18n.f("Polygon closed ({poly_points} pts) · press GENERATE", {"poly_points": "%d" % _poly_points.size()}))
 			_poly_draw.queue_redraw()
 		return
 	match _tool:
@@ -485,7 +485,7 @@ func _handle_mouse_btn(mb: InputEventMouseButton) -> void:
 				_selecting = false
 				_poly_draw.queue_redraw()
 				if _lasso_pts.size() >= 3:
-					_set_status("Lasso area selected (%d pts) · press GENERATE" % _lasso_pts.size())
+					_set_status(I18n.f("Lasso area selected ({lasso_pts} pts) · press GENERATE", {"lasso_pts": "%d" % _lasso_pts.size()}))
 		Tool.POLYGON:
 			if mb.pressed:
 				var hit := _pick_world(mb.position)
@@ -493,11 +493,11 @@ func _handle_mouse_btn(mb: InputEventMouseButton) -> void:
 					return
 				if _poly_points.size() >= 3 and hit.distance_to(_poly_points[0]) < 3.0:
 					_brush_poly = _poly_points.duplicate()
-					_set_status("Polygon closed (%d pts) · press GENERATE" % _poly_points.size())
+					_set_status(I18n.f("Polygon closed ({poly_points} pts) · press GENERATE", {"poly_points": "%d" % _poly_points.size()}))
 				else:
 					_poly_points.append(hit)
 					_brush_poly = _poly_points.duplicate()
-					_set_status("Polygon: %s — Enter/RMB to finish" % UiText.count(_poly_points.size(), "point"))
+					_set_status(I18n.f("Polygon: {poly_points} — Enter/RMB to finish", {"poly_points": UiText.count(_poly_points.size(), "point")}))
 				_poly_draw.queue_redraw()
 
 
@@ -625,7 +625,7 @@ func _fetch_brc_auto_area() -> void:
 		return
 	_auto_area = area
 	_poly_draw.queue_redraw()
-	_set_status("BRC Auto: %d-pt city outline · press GENERATE to populate" % area.size())
+	_set_status(I18n.f("BRC Auto: {area}-pt city outline · press GENERATE to populate", {"area": "%d" % area.size()}))
 
 
 func _reset_selection() -> void:
@@ -685,7 +685,7 @@ func _generate() -> void:
 	var n: int = int(_loader.call("generate_camps_in_polygon", poly, params))
 	_set_busy(false)
 	if n > 0:
-		_set_status("Generated %s · adjust seed/params and regenerate anytime" % UiText.count(n, "camp structure"))
+		_set_status(I18n.f("Generated {value} · adjust seed/params and regenerate anytime", {"value": UiText.count(n, "camp structure")}))
 	else:
 		_set_status("No structures placed — area may be outside road network, or no roads loaded")
 

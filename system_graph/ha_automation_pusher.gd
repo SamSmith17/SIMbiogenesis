@@ -16,7 +16,7 @@ func push(automation: Automation, tree: SceneTree) -> Dictionary:
 		f.store_string(yaml)
 		f.close()
 		out.ok = true
-		out.message = "Saved YAML: %s" % file_path
+		out.message = I18n.f("Saved YAML: {file_path}", {"file_path": file_path})
 	else:
 		out.message = "Could not write YAML file"
 
@@ -31,8 +31,8 @@ func push(automation: Automation, tree: SceneTree) -> Dictionary:
 		return out
 	if ha.has_method("call_service_no_target"):
 		ha.call_service_no_target("persistent_notification", "create", {
-			"title": "Godot automation: %s" % automation.alias,
-			"message": "YAML saved in simulator user folder. First lines:\n%s" % yaml.substr(0, min(400, yaml.length())),
+			"title": I18n.f("Godot automation: {alias}", {"alias": automation.alias}),
+			"message": I18n.f("YAML saved in simulator user folder. First lines:\n{yaml}", {"yaml": yaml.substr(0, min(400, yaml.length()))}),
 			"notification_id": "godot_autom_%s" % safe_id,
 		})
 		out.message += " | HA notification sent (check HA Notifications)."

@@ -8,7 +8,7 @@ extends RefCounted
 static func create_sunset_lights_on(device_id: String, offset_minutes: float = 0.0) -> Automation:
 	var auto := Automation.new()
 	auto.automation_id = "sunset_%s_on" % device_id
-	auto.alias = "Turn on %s at sunset" % device_id
+	auto.alias = I18n.f("Turn on {device_id} at sunset", {"device_id": device_id})
 	auto.description = "Automatically turns on lights when the sun sets"
 	
 	var trigger := SunTrigger.new()
@@ -27,7 +27,7 @@ static func create_sunset_lights_on(device_id: String, offset_minutes: float = 0
 static func create_sunrise_lights_off(device_id: String, offset_minutes: float = 0.0) -> Automation:
 	var auto := Automation.new()
 	auto.automation_id = "sunrise_%s_off" % device_id
-	auto.alias = "Turn off %s at sunrise" % device_id
+	auto.alias = I18n.f("Turn off {device_id} at sunrise", {"device_id": device_id})
 	auto.description = "Automatically turns off lights when the sun rises"
 	
 	var trigger := SunTrigger.new()
@@ -53,7 +53,7 @@ static func create_scheduled_device(
 	
 	var auto := Automation.new()
 	auto.automation_id = "schedule_%s_%s_%s" % [device_id, action_str, time_str.replace(":", "")]
-	auto.alias = "Turn %s %s at %s" % [device_id, action_str, time_str]
+	auto.alias = I18n.f("Turn {device_id} {action} at {time}", {"device_id": device_id, "action": action_str, "time": time_str})
 	
 	var trigger := TimeTrigger.new()
 	trigger.at_hour = hour
@@ -207,7 +207,7 @@ static func create_solar_charging_window(
 	# Enable charging at start of solar window
 	var start_auto := Automation.new()
 	start_auto.automation_id = "solar_charge_start_%s" % device_id
-	start_auto.alias = "Start Solar Charging %s" % device_id
+	start_auto.alias = I18n.f("Start Solar Charging {device_id}", {"device_id": device_id})
 	
 	var start_trigger := TimeTrigger.new()
 	start_trigger.at_hour = start_hour
@@ -228,7 +228,7 @@ static func create_solar_charging_window(
 	# Disable charging at end of solar window
 	var end_auto := Automation.new()
 	end_auto.automation_id = "solar_charge_end_%s" % device_id
-	end_auto.alias = "End Solar Charging %s" % device_id
+	end_auto.alias = I18n.f("End Solar Charging {device_id}", {"device_id": device_id})
 	
 	var end_trigger := TimeTrigger.new()
 	end_trigger.at_hour = end_hour

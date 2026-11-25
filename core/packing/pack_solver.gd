@@ -130,7 +130,7 @@ static func solve(container: Dictionary, items: Array, opts: Dictionary = {}) ->
 	if items.size() > MAX_ITEMS:
 		for i in range(MAX_ITEMS, items.size()):
 			(out["overflow"] as Array).append({"item_index": i,
-				"label": str((items[i] as Dictionary).get("label", "item %d" % i)),
+				"label": str((items[i] as Dictionary).get("label", I18n.f("item {value}", {"value": "%d" % i}))),
 				"reason": "item_cap"})
 
 	var placed_vol := 0.0
@@ -179,30 +179,28 @@ static func solve(container: Dictionary, items: Array, opts: Dictionary = {}) ->
 static func warnings_for(res: Dictionary, container: Dictionary) -> Array:
 	var w: Array = []
 	if not bool(res.get("payload_ok", true)):
-		w.append({"code": "payload", "text": "Over the payload: %.0f kg loaded, %.0f kg allowed." % [
-			float(res.get("total_mass_kg", 0.0)), float(container.get("payload_kg", 0.0))]})
+		w.append({"code": "payload", "text": I18n.f("Over the payload: {total_mass_kg} kg loaded, {payload_kg} kg allowed.", {"total_mass_kg": "%.0f" % (float(res.get("total_mass_kg", 0.0))), "payload_kg": "%.0f" % (float(container.get("payload_kg", 0.0)))})})
 	if float(res.get("total_mass_kg", 0.0)) > 0.0:
 		var lf := float(res.get("com_len_frac", 0.5))
 		if lf < CTU_LEN_BAND.x or lf > CTU_LEN_BAND.y:
 			w.append({"code": "cog_length", "text":
-				"Centre of gravity %.0f %% along the length: shift weight toward the middle." % (lf * 100.0)})
+				I18n.f("Centre of gravity {lf} % along the length: shift weight toward the middle.", {"lf": "%.0f" % ((lf * 100.0))})})
 		var wf := float(res.get("com_width_frac", 0.5))
 		if wf < CTU_WIDTH_BAND.x or wf > CTU_WIDTH_BAND.y:
 			w.append({"code": "cog_width", "text":
-				"Centre of gravity %.0f %% across the width: the load leans to one side." % (wf * 100.0)})
+				I18n.f("Centre of gravity {wf} % across the width: the load leans to one side.", {"wf": "%.0f" % ((wf * 100.0))})})
 	if int(res.get("mass_unknown_count", 0)) > 0:
 		w.append({"code": "mass_unknown", "text":
-			"%s with no known mass: the weight checks leave them out." % UiText.count(
-				int(res["mass_unknown_count"]), "item")})
+			I18n.f("{mass_unknown_count} with no known mass: the weight checks leave them out.", {"mass_unknown_count": UiText.count( int(res["mass_unknown_count"]), "item")})})
 	var reasons := {}
 	for o: Dictionary in res.get("overflow", []):
 		reasons[str(o.get("reason", ""))] = int(reasons.get(str(o.get("reason", "")), 0)) + 1
 	if reasons.has("stack"):
-		w.append({"code": "stack", "text": "%s left out: nothing under them can carry the weight." % UiText.count(int(reasons["stack"]), "item")})
+		w.append({"code": "stack", "text": I18n.f("{stack} left out: nothing under them can carry the weight.", {"stack": UiText.count(int(reasons["stack"]), "item")})})
 	if reasons.has("floor"):
-		w.append({"code": "floor", "text": "%s left out: too heavy for the floor rating." % UiText.count(int(reasons["floor"]), "item")})
+		w.append({"code": "floor", "text": I18n.f("{floor} left out: too heavy for the floor rating.", {"floor": UiText.count(int(reasons["floor"]), "item")})})
 	if reasons.has("fork"):
-		w.append({"code": "fork", "text": "%s left out: the forks cannot reach them from the door." % UiText.count(int(reasons["fork"]), "item")})
+		w.append({"code": "fork", "text": I18n.f("{fork} left out: the forks cannot reach them from the door.", {"fork": UiText.count(int(reasons["fork"]), "item")})})
 	return w
 
 
@@ -217,7 +215,7 @@ static func _top_only(item: Dictionary) -> bool:
 ## Places one item; returns "" on success or the overflow reason.
 static func _place(idx: int, item: Dictionary, container: Dictionary, points: Array,
 		placed: Array, ctx: Dictionary, out: Dictionary) -> String:
-	var label := str(item.get("label", "item %d" % idx))
+	var label := str(item.get("label", I18n.f("item {idx}", {"idx": "%d" % idx})))
 	if not ContainerCatalog.fits_through_door(container, item):
 		(out["overflow"] as Array).append({"item_index": idx, "label": label,
 			"reason": "door"})

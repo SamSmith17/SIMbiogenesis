@@ -796,7 +796,7 @@ static func _module_caption(sp: Dictionary) -> String:
 	if w > 0.0:
 		parts.append("%d W" % int(round(w)))
 	if voc > 0.0:
-		parts.append("%s Voc" % _n(voc))
+		parts.append(I18n.f("{voc} Voc", {"voc": _n(voc)}))
 	return " · ".join(parts)
 
 
@@ -807,7 +807,7 @@ static func _battery_caption(sp: Dictionary) -> String:
 	if v > 0.0:
 		parts.append("%s V" % _n(v))
 	if ah > 0.0:
-		parts.append("%s Ah" % _n(ah))
+		parts.append(I18n.f("{ah} Ah", {"ah": _n(ah)}))
 	return " · ".join(parts)
 
 

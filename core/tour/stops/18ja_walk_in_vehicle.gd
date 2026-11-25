@@ -60,7 +60,7 @@ func run(ctx: TourContext) -> void:
 	await ctx.wait(0.8)
 	var focus: Node = ctx.player.get_node_or_null("InteractionFocus")
 	ctx.require(focus != null and bool(focus.call("has_door_focus")), "the crosshair offers the door")
-	ctx.caption("…and %s opens it" % ctx.key_label("interact"), 2.5)
+	ctx.caption(I18n.f("…and {key} opens it", {"key": ctx.key_label("interact")}), 2.5)
 	await ctx.press("interact")
 	await ctx.wait(1.4)
 	ctx.require(bool(walk.call("is_open", door)), "the door opened")

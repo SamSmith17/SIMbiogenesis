@@ -48,7 +48,7 @@ static func _apply_replace(main: Node, package: Dictionary,
 	var mismatch_m := EsimPackageScript.location_mismatch_m(loc, cur_lat, cur_lon)
 	if mismatch_m > 50.0:
 		warnings.append(
-			"Package site is ~%.0f m from this map — props/SoI may not align." % mismatch_m)
+			I18n.f("Package site is ~{mismatch_m} m from this map — props/SoI may not align.", {"mismatch_m": "%.0f" % mismatch_m}))
 
 	var graph_only := bool(options.get("graph_only", false))
 	var layers_applied := false
@@ -113,7 +113,7 @@ static func _apply_ghost(main: Node, package: Dictionary) -> Dictionary:
 	var warnings: Array = result.get("warnings", []) as Array
 	if mismatch_m > 50.0:
 		warnings.append(
-			"Ghost is from a site ~%.0f m away — compare layout only." % mismatch_m)
+			I18n.f("Ghost is from a site ~{mismatch_m} m away — compare layout only.", {"mismatch_m": "%.0f" % mismatch_m}))
 	result["warnings"] = warnings
 	result["location_mismatch_m"] = mismatch_m
 	result["mode"] = "ghost"

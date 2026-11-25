@@ -132,7 +132,7 @@ func _refresh_labels() -> void:
 	if sh.mode() == "current":
 		line = "Today's ESRI drape."
 	elif not shown.is_empty():
-		line = "Showing the %s photo (detail + sharp square; the wide map stays today's)." % str(shown["date"])
+		line = I18n.f("Showing the {date} photo (detail + sharp square; the wide map stays today's).", {"date": str(shown["date"])})
 	if str(cs["status"]) in ["loading", "failed"] or sh.captures().is_empty():
 		line = (line + " " if not line.is_empty() else "") + str(cs["note"])
 	elif sh.mode() == "current":
@@ -147,16 +147,16 @@ func _refresh_labels() -> void:
 	else:
 		var lv := float(g["level_m"])
 		var info: Dictionary = g["level_info"]
-		t = "%s: %s m (NAVD88) on the clock's date" % [str(g["name"]), String.num(lv, 2)]
+		t = I18n.f("{name}: {lv} m (NAVD88) on the clock's date", {"name": str(g["name"]), "lv": String.num(lv, 2)})
 		if not is_nan(float(info.get("ft", NAN))) and str(g["param"]) == LakeGauge.PARAM_NGVD29:
-			t += " — gauge %s ft NGVD29, %+.2f m VERTCON" % [String.num(float(info["ft"]), 2), float(g["shift_m"])]
+			t += I18n.f(" — gauge {ft} ft NGVD29, {shift_m} m VERTCON", {"ft": String.num(float(info["ft"]), 2), "shift_m": "%+.2f" % float(g["shift_m"])})
 		if not bool(info.get("inside", true)) and float(info.get("gap_days", 0.0)) > 1.5:
-			t += ". Outside the record (%s to %s): its nearest reading is held" % [str(g["first"]), str(g["last"])]
+			t += I18n.f(". Outside the record ({first} to {last}): its nearest reading is held", {"first": str(g["first"]), "last": str(g["last"])})
 		var dem := float(g["dem_water_m"])
 		if not is_nan(dem) and lv < dem - 0.05:
-			t += ". That is below the ground model's own lake surface (%s m), so the water is drawn there: the DEM has no ground under it to show a lower shore" % String.num(dem, 2)
+			t += I18n.f(". That is below the ground model's own lake surface ({dem} m), so the water is drawn there: the DEM has no ground under it to show a lower shore", {"dem": String.num(dem, 2)})
 		elif not is_nan(dem):
-			t += ". Levels below the ground model's lake surface (%s m) cannot be drawn" % String.num(dem, 2)
+			t += I18n.f(". Levels below the ground model's lake surface ({dem} m) cannot be drawn", {"dem": String.num(dem, 2)})
 		t += "."
 	_lake_lbl.text = t
 

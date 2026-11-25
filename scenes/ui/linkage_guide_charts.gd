@@ -98,7 +98,7 @@ static func draw_drill_template(c: Control, entry: Dictionary, font: Font,
 	# Overall length caption, centred under the bar.
 	var len_txt := _len_text(total, metric)
 	c.draw_string(font, Vector2(PAD_X, bar_y + BAR_H + LABEL_H - 4.0),
-		len_txt, HORIZONTAL_ALIGNMENT_CENTER, bar_w, UITheme.FONT_XS, UITheme.C_TEXT_M)
+		I18n.t(len_txt), HORIZONTAL_ALIGNMENT_CENTER, bar_w, UITheme.FONT_XS, UITheme.C_TEXT_M)
 
 	var slots := stagger_slots(holes, total, bar_w)
 	var mid := bar_y + BAR_H * 0.5
@@ -115,7 +115,7 @@ static func draw_drill_template(c: Control, entry: Dictionary, font: Font,
 		var text := "%s  %s" % [str(hole.get("name", "")),
 			_len_text(float(hole.get("pos_in", 0.0)), metric)]
 		var ty := bar_y - 7.0 if above else bar_y + BAR_H + LABEL_H - 1.0
-		c.draw_string(font, Vector2(x - 40.0, ty), text,
+		c.draw_string(font, Vector2(x - 40.0, ty), I18n.t(text),
 			HORIZONTAL_ALIGNMENT_CENTER, 80.0, UITheme.FONT_XS, col)
 
 
@@ -278,5 +278,5 @@ static func _len_text(inches: float, metric: bool) -> String:
 		var mm := inches * 25.4
 		if mm >= 1000.0:
 			return "%.2f m" % (mm / 1000.0)
-		return "%.0f mm" % mm
+		return I18n.f("{mm} mm", {"mm": "%.0f" % mm})
 	return "%.2f\"" % inches

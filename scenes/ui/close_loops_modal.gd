@@ -39,8 +39,8 @@ func _fill() -> void:
 		var od: Dictionary = row["open"]
 		var kind := str(od["kind"])
 		var nm := ResourceKinds.display_name(kind)
-		var what := "%s/h with nowhere to go" % ElementLedger.fmt_kg(float(od["kg_h"])) if str(od["side"]) == "sink" \
-			else "%s/h brought in or drawn from a store" % ElementLedger.fmt_kg(float(od["kg_h"]))
+		var what := I18n.f("{kg_h}/h with nowhere to go", {"kg_h": ElementLedger.fmt_kg(float(od["kg_h"]))}) if str(od["side"]) == "sink" \
+			else I18n.f("{kg_h}/h brought in or drawn from a store", {"kg_h": ElementLedger.fmt_kg(float(od["kg_h"]))})
 		_list.add_child(SectionHeader.make(nm, "", what))
 		var plans: Array = row["plans"]
 		if plans.is_empty():
@@ -84,7 +84,7 @@ func _row(od: Dictionary, plans: Array, i: int) -> Control:
 			labs.append(str(sd["label"]))
 			machines += 1
 		else:
-			labs.append("%s (no machine yet)" % str(sd["label"]).trim_prefix("recipe: "))
+			labs.append(I18n.f("{label} (no machine yet)", {"label": str(sd["label"]).trim_prefix("recipe: ")}))
 			gaps += 1
 	var title := Label.new()
 	title.text = " → ".join(labs)

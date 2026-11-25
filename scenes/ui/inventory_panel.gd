@@ -104,8 +104,7 @@ func refresh() -> void:
 	_recipes_box.add_child(SectionHeader.make("Process recipes", "", "what the machines run"))
 	for pr: Dictionary in ProcessRecipeCatalog.all_recipes():
 		_recipes_box.add_child(KVRow.make(str(pr.get("label", "")),
-			"%s · %s of labour" % [UiText.duration(float(pr.get("batch_time_hrs", 0.0))),
-				UiText.duration(float(pr.get("chore_hours", 0.0)))]))
+			I18n.f("{batch_time_hrs} · {chore_hours} of labour", {"batch_time_hrs": UiText.duration(float(pr.get("batch_time_hrs", 0.0))), "chore_hours": UiText.duration(float(pr.get("chore_hours", 0.0)))})))
 
 
 func _build_recipe_card(recipe: Dictionary, inv: PartInventory) -> Control:

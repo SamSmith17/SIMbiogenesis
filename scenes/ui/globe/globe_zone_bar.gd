@@ -74,7 +74,7 @@ static func pop_summary_line(ghi: Node, zone_id: int) -> String:
 	if total <= 0:
 		return hint
 	var pct := roundi(100.0 * float(count) / float(total))
-	return "%s people (%d%% of Earth) · %s" % [compact_pop(count), pct, hint]
+	return I18n.f("{compact_pop} people ({pct}% of Earth) · {hint}", {"compact_pop": compact_pop(count), "pct": "%d" % pct, "hint": hint})
 
 
 func refresh(zone_id: int) -> void:
@@ -101,7 +101,7 @@ func refresh(zone_id: int) -> void:
 				var zid2 := int(zd.get("id", 0))
 				var cnt := int(by_z.get(str(zid2), 0))
 				var pct := roundi(100.0 * float(cnt) / float(total))
-				parts.append("Zone %d (%s): %s (%d%%)" % [zid2, difficulty_of(zid2), compact_pop(cnt), pct])
+				parts.append(I18n.f("Zone {zid2} ({zid2_2}): {cnt} ({pct}%)", {"zid2": "%d" % zid2, "zid2_2": difficulty_of(zid2), "cnt": compact_pop(cnt), "pct": "%d" % pct}))
 			tooltip_text = "World population by Solar Energy Zone — click a band to inspect:\n" + "\n".join(parts)
 	queue_redraw()
 

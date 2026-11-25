@@ -215,8 +215,7 @@ func share_my_design() -> Dictionary:
 		for i in chunks.size():
 			rpc_design_chunk.rpc_id(1, transfer_id, i, chunks[i])
 		rpc_design_end.rpc_id(1, transfer_id)
-	_status("Shared design with session (%s, %s)" % [
-		UiText.count(int(summary.get("item_count", 0)), "node"), UiText.count(int(summary.get("prop_count", 0)), "prop")], "ok")
+	_status(I18n.f("Shared design with session ({item_count}, {prop_count})", {"item_count": UiText.count(int(summary.get("item_count", 0)), "node"), "prop_count": UiText.count(int(summary.get("prop_count", 0)), "prop")}), "ok")
 	return {"ok": true, "transfer_id": transfer_id, "summary": summary, "chunks": chunks.size()}
 
 
@@ -258,8 +257,7 @@ func preview_package(package: Dictionary, offer_id: String = "") -> Dictionary:
 	pending_package = package.duplicate(true)
 	active_offer_id = offer_id
 	offer_changed.emit()
-	_status("Ghost preview · %s · %s" % [
-		UiText.count(int(ghost_graph.get("item_count", 0)), "graph node"), UiText.count(ghost_prop_count, "prop")], "info")
+	_status(I18n.f("Ghost preview · {item_count} · {ghost_prop_count}", {"item_count": UiText.count(int(ghost_graph.get("item_count", 0)), "graph node"), "ghost_prop_count": UiText.count(ghost_prop_count, "prop")}), "info")
 	return {
 		"ok": true,
 		"item_count": int(ghost_graph.get("item_count", 0)),
@@ -298,7 +296,7 @@ func apply_pending(mode: String = "replace") -> Dictionary:
 			result = EsimImporterScript.apply_to_scene(get_tree(), pkg, {"mode": "replace"})
 	_applying = false
 	if bool(result.get("ok", false)):
-		_status("Merged shared design (%s)" % mode, "ok")
+		_status(I18n.f("Merged shared design ({mode})", {"mode": mode}), "ok")
 		# After merge, host/client should push live snapshot.
 		notify_graph_edited("merge")
 		notify_props_edited()
@@ -417,7 +415,7 @@ func _store_offer(transfer_id: String, from_peer: int, from_name: String, pkg: D
 		"package": pkg,
 		"ready": true,
 	}
-	_status("Design offer from %s — open Multiplayer to preview" % from_name, "ok")
+	_status(I18n.f("Design offer from {from_name} — open Multiplayer to preview", {"from_name": from_name}), "ok")
 	offer_changed.emit()
 
 
@@ -426,7 +424,7 @@ func _store_offer(transfer_id: String, from_peer: int, from_name: String, pkg: D
 func set_live_sync_enabled(on: bool) -> void:
 	live_sync_enabled = on
 	sync_changed.emit()
-	_status("Live design sync %s" % ("ON" if on else "OFF"), "info")
+	_status(I18n.f("Live design sync {on}", {"on": ("ON" if on else "OFF")}), "info")
 
 
 func notify_graph_edited(_reason: String = "") -> void:
@@ -564,7 +562,7 @@ func request_lock(target: String) -> Dictionary:
 	if holder != 0 and holder != my_id:
 		var until := int(existing.get("until_ms", 0))
 		if until > Time.get_ticks_msec():
-			return {"ok": false, "error": "Locked by %s" % str(existing.get("name", "peer"))}
+			return {"ok": false, "error": I18n.f("Locked by {name}", {"name": str(existing.get("name", "peer"))})}
 	rpc_lock_claim.rpc(target, str(session().get("display_name")))
 	return {"ok": true}
 
@@ -656,7 +654,7 @@ func _guest_propose() -> void:
 	var lines := MpChangeSet.summarize(pops, gops, _shadow_props, _shadow_graph)
 	if host_policy == POLICY_VIEW:
 		_revert_local(pops, gops)
-		_set_activity("warn", "View only — the host isn't taking changes", "Put back: %s" % _first_line(lines))
+		_set_activity("warn", "View only — the host isn't taking changes", I18n.f("Put back: {lines}", {"lines": _first_line(lines)}))
 		return
 	MpChangeSet.apply_to_index(_shadow_props, pops.get("up", []), pops.get("rm", []))
 	if not gops.is_empty():
@@ -672,9 +670,8 @@ func _guest_propose() -> void:
 func _waiting_text() -> String:
 	var n := my_pending.size()
 	if host_policy == POLICY_AUTO:
-		return "Sending your %s…" % ("change" if n == 1 else "%d changes" % n)
-	return "Waiting for %s to approve %s" % [_host_name(),
-		"your change" if n == 1 else "%d changes" % n]
+		return I18n.f("Sending your {value}…", {"value": ("change" if n == 1 else "%d changes" % n)})
+	return I18n.f("Waiting for {host_name} to approve {value}", {"host_name": _host_name(), "value": "your change" if n == 1 else "%d changes" % n})
 
 
 func _client_apply_full(p: Dictionary) -> void:
@@ -703,8 +700,8 @@ func _client_apply_full(p: Dictionary) -> void:
 	var lost := my_pending.size()
 	my_pending.clear()
 	call_deferred("_settle_after_apply")
-	_set_activity("ok", "In sync with %s's world" % _host_name(),
-		("%d unanswered change(s) were dropped" % lost) if lost > 0 else
+	_set_activity("ok", I18n.f("In sync with {host_name}'s world", {"host_name": _host_name()}),
+		(I18n.f("{lost} unanswered change(s) were dropped", {"lost": "%d" % lost})) if lost > 0 else
 		"%s · %s" % [UiText.count(props.size(), "object"),
 			UiText.count((graph.get("items", []) as Array).size(), "graph node")])
 	review_changed.emit()
@@ -743,14 +740,14 @@ func _client_apply_delta(p: Dictionary) -> void:
 			mine = true
 	if not mine:
 		if not lines.is_empty():
-			_set_activity("info", "%s's change was accepted" % by if not by.is_empty() else "World updated",
+			_set_activity("info", I18n.f("{by}'s change was accepted", {"by": by}) if not by.is_empty() else "World updated",
 				_first_line(lines))
 		else:
 			var n := (pops.get("up", []) as Array).size() + (pops.get("rm", []) as Array).size() \
 				+ (gops.get("items_up", []) as Array).size() + (gops.get("items_rm", []) as Array).size() \
 				+ (gops.get("conns_up", []) as Array).size() + (gops.get("conns_rm", []) as Array).size()
 			if n > 0:
-				_set_activity("info", "Updated from %s" % _host_name(), UiText.count(n, "change"), 2000)
+				_set_activity("info", I18n.f("Updated from {host_name}", {"host_name": _host_name()}), UiText.count(n, "change"), 2000)
 	sync_changed.emit()
 
 
@@ -783,13 +780,13 @@ func _client_proposal_result(p: Dictionary) -> void:
 		if host_policy == POLICY_AUTO:
 			_set_activity("ok", "Saved to the shared world", line, 2000)
 		else:
-			_set_activity("ok", "%s accepted your change" % _host_name(), line)
+			_set_activity("ok", I18n.f("{host_name} accepted your change", {"host_name": _host_name()}), line)
 	else:
 		rejected_count += 1
 		if not entry.is_empty():
 			_revert_local(entry.get("props", {}) as Dictionary, entry.get("graph", {}) as Dictionary)
 		var why := str(p.get("reason", ""))
-		_set_activity("warn", "%s declined your change — put back" % _host_name(),
+		_set_activity("warn", I18n.f("{host_name} declined your change — put back", {"host_name": _host_name()}),
 			line if why.is_empty() else "%s · %s" % [line, why], 6000)
 	if not my_pending.is_empty():
 		_set_activity("busy", _waiting_text(), str(activity.get("text", "")), 0)
@@ -848,7 +845,7 @@ func _host_receive_proposal(peer_id: int, p: Dictionary) -> void:
 		reject_proposal(str(old.get("pid", "")), "Too many changes were waiting")
 	review.append(entry)
 	_show_review_ghosts(entry)
-	_set_activity("busy", "%s wants to change the world" % str(entry["name"]), _first_line(entry["lines"]), 0)
+	_set_activity("busy", I18n.f("{name} wants to change the world", {"name": str(entry["name"])}), _first_line(entry["lines"]), 0)
 	review_changed.emit()
 
 
@@ -871,7 +868,7 @@ func reject_proposal(pid: String, reason: String = "") -> void:
 	_clear_review_ghosts(pid)
 	rejected_count += 1
 	_send("result", {"pid": pid, "ok": false, "reason": reason}, int(entry.get("peer", 0)))
-	_set_activity("info", "Declined %s's change" % str(entry.get("name", "")),
+	_set_activity("info", I18n.f("Declined {name}'s change", {"name": str(entry.get("name", ""))}),
 		_first_line(entry.get("lines", []) as Array), 2500)
 	_after_review_change()
 
@@ -904,7 +901,7 @@ func _host_accept_entry(entry: Dictionary) -> void:
 	_host_publish({"accepted": [pid], "by": str(entry.get("name", "")),
 		"lines": entry.get("lines", [])})
 	_send("result", {"pid": pid, "ok": true}, int(entry.get("peer", 0)))
-	_set_activity("ok", "Accepted %s's change" % str(entry.get("name", "")),
+	_set_activity("ok", I18n.f("Accepted {name}'s change", {"name": str(entry.get("name", ""))}),
 		_first_line(entry.get("lines", []) as Array), 2500)
 
 
@@ -1122,7 +1119,7 @@ func _peer_name(peer_id: int) -> String:
 			var n := str(((peers as Dictionary)[peer_id] as Dictionary).get("name", ""))
 			if not n.is_empty():
 				return n
-	return "Peer %d" % peer_id
+	return I18n.f("Peer {peer_id}", {"peer_id": "%d" % peer_id})
 
 
 # -- transport ----------------------------------------------------------------

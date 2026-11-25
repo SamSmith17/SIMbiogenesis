@@ -32,7 +32,7 @@ static func plan(sharp: PackedVector3Array, kit: PipeKit) -> Dictionary:
 		var d_in := pts[i] - pts[i - 1]
 		var d_out := pts[i + 1] - pts[i]
 		if d_in.length_squared() < 1e-12 or d_out.length_squared() < 1e-12:
-			out["error"] = "zero-length span at corner %d" % i
+			out["error"] = I18n.f("zero-length span at corner {value}", {"value": "%d" % i})
 			return out
 		var turn := rad_to_deg(d_in.normalized().angle_to(d_out.normalized()))
 		if turn < 2.0:
@@ -45,7 +45,7 @@ static func plan(sharp: PackedVector3Array, kit: PipeKit) -> Dictionary:
 			if m > 0.5 and absf(turn - m) <= BEND_TOL_DEG and kit.has_elbow(m):
 				bend = m
 		if bend < 0.0:
-			out["error"] = "unsupported bend %.1f° at corner %d" % [turn, i]
+			out["error"] = I18n.f("unsupported bend {turn}° at corner {value}", {"turn": "%.1f" % turn, "value": "%d" % i})
 			return out
 		corner_bends[i] = bend
 	var parts: Array = []
@@ -81,14 +81,14 @@ static func plan(sharp: PackedVector3Array, kit: PipeKit) -> Dictionary:
 			})
 			centerline.append(straight_end)
 		elif straight_len < -0.01:
-			out["error"] = "span too short for elbow takeout at corner %d" % i
+			out["error"] = I18n.f("span too short for elbow takeout at corner {value}", {"value": "%d" % i})
 			return out
 		if i < pts.size() - 1 and bend_here > 0.5:
 			var d_out := (pts[i + 1] - pts[i]).normalized()
 			var d_in := dir
 			var elbow_xf := _elbow_xform(pts[i], d_in, d_out, take_end, kit, bend_here)
 			if elbow_xf == Transform3D():
-				out["error"] = "bad elbow frame at corner %d" % i
+				out["error"] = I18n.f("bad elbow frame at corner {value}", {"value": "%d" % i})
 				return out
 			parts.append({
 				"kind": "elbow",

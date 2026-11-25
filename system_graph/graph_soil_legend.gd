@@ -138,12 +138,12 @@ func set_radius(r: float) -> void:
 	var b: Array = []
 	for v in BOUNDS_K:
 		b.append(float(v) * k)
-	(_rows["litter"] as Label).text = "Litter & humus  0–%s" % _m(b[0])
-	(_rows["topsoil"] as Label).text = "Topsoil  %s–%s" % [_m(b[0]), _m(b[1])]
-	(_rows["subsoil"] as Label).text = "Iron-rich subsoil  %s–%s" % [_m(b[1]), _m(b[2])]
-	(_rows["till"] as Label).text = "Glacial till & cobbles  %s–%s" % [_m(b[2]), _m(b[3])]
-	(_rows["basalt"] as Label).text = "Columnar basalt  from ~%s" % _m(r * 0.46)
-	(_rows["water"] as Label).text = "Water table  −%s below the centre" % _m(r * WATER_FRAC)
+	(_rows["litter"] as Label).text = I18n.f("Litter & humus  0–{b}", {"b": _m(b[0])})
+	(_rows["topsoil"] as Label).text = I18n.f("Topsoil  {b}–{b_2}", {"b": _m(b[0]), "b_2": _m(b[1])})
+	(_rows["subsoil"] as Label).text = I18n.f("Iron-rich subsoil  {b}–{b_2}", {"b": _m(b[1]), "b_2": _m(b[2])})
+	(_rows["till"] as Label).text = I18n.f("Glacial till & cobbles  {b}–{b_2}", {"b": _m(b[2]), "b_2": _m(b[3])})
+	(_rows["basalt"] as Label).text = I18n.f("Columnar basalt  from ~{r}", {"r": _m(r * 0.46)})
+	(_rows["water"] as Label).text = I18n.f("Water table  −{water_frac} below the centre", {"water_frac": _m(r * WATER_FRAC)})
 	(_rows["channel"] as Label).text = "Percolation channels (flowing)"
 	_note.text = I18n.f("depths drawn ×{k} for legibility", {"k": "%.1f" % k}) if k > 1.01 else "true-scale depths"
 

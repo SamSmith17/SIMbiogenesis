@@ -199,9 +199,7 @@ func _load_from_loader() -> bool:
 	var is_user := bool(info.get("user", false))
 	var stock := float(info.get("stock_l", 0.0))
 	var fill_pct := float(info.get("fill_frac", 0.0)) * 100.0
-	var meta := "%s · rim %.1f m · floor %.1f m · %s (%s)" % [
-		UiText.num(float(info.get("area_m2", 0.0)), "m²"), float(info.get("rim_m", 0.0)),
-		float(info.get("floor_m", 0.0)), UiText.num(stock, "L"), UiText.pct(fill_pct / 100.0)]
+	var meta := I18n.f("{area_m2} · rim {rim_m} m · floor {floor_m} m · {stock} ({fill_pct})", {"area_m2": UiText.num(float(info.get("area_m2", 0.0)), "m²"), "rim_m": "%.1f" % (float(info.get("rim_m", 0.0))), "floor_m": "%.1f" % (float(info.get("floor_m", 0.0))), "stock": UiText.num(stock, "L"), "fill_pct": UiText.pct(fill_pct / 100.0)})
 	if not is_user:
 		# Map ponds are read-only (the level, capacity and fill controls are
 		# disabled); say why so the greyed-out rows don't look broken.
@@ -242,7 +240,7 @@ func _load_from_loader() -> bool:
 	if _max_lbl != null:
 		_max_lbl.text = I18n.f("Basin rim {basin_rim} m — at the rim (inflow spills there)", {
 			"basin_rim": "%.2f" % basin_rim,
-		}) if (is_nan(mx) or mx <= basin_rim + 0.005) else "Basin rim %.2f m — dammed +%.2f m (capacity +%s over the footprint)" % [ basin_rim, mx - basin_rim, UiText.num((mx - basin_rim) * float(info.get("area_m2", 0.0)) * 1000.0, "L")]
+		}) if (is_nan(mx) or mx <= basin_rim + 0.005) else I18n.f("Basin rim {basin_rim} m — dammed +{basin_rim_2} m (capacity +{area_m2} over the footprint)", {"basin_rim": "%.2f" % basin_rim, "basin_rim_2": "%.2f" % (mx - basin_rim), "area_m2": UiText.num((mx - basin_rim) * float(info.get("area_m2", 0.0)) * 1000.0, "L")})
 
 	var on_graph := bool(info.get("on_graph", false))
 	_graph_btn.text = "Remove from graph" if on_graph else "Add to graph"

@@ -490,10 +490,10 @@ func _process_mesh_instance( mi : MeshInstance3D, rng : RandomNumberGenerator, t
 		var status : String = extract.status
 		if albedo_image == null :
 			stats.surfaces_without_image += 1
-			stats.image_diagnostics.append( "surface %d: NO IMAGE - %s" % [ surface_idx, status ] )
+			stats.image_diagnostics.append( I18n.f("surface {surface_idx}: NO IMAGE - {status}", {"surface_idx": "%d" % surface_idx, "status": status}) )
 			continue
 		stats.surfaces_with_image += 1
-		stats.image_diagnostics.append( "surface %d: %s" % [ surface_idx, status ] )
+		stats.image_diagnostics.append( I18n.f("surface {surface_idx}: {status}", {"surface_idx": "%d" % surface_idx, "status": status}) )
 
 		var arrays : Array = mesh.surface_get_arrays( surface_idx )
 		if arrays.size() < Mesh.ARRAY_MAX :
@@ -761,7 +761,7 @@ func _extract_albedo_image( material : Material ) -> Dictionary :
 			result.status = "ShaderMaterial has no albedo_tex parameter"
 			return result
 	else :
-		result.status = "unsupported material type: %s" % material.get_class()
+		result.status = I18n.f("unsupported material type: {class}", {"class": material.get_class()})
 		return result
 
 	# First try the texture's own CPU-side image (works for uncompressed and
@@ -777,7 +777,7 @@ func _extract_albedo_image( material : Material ) -> Dictionary :
 				img = raw_img
 				via = "get_image+decompress"
 			else :
-				get_image_failed_reason = "decompress err %d" % err
+				get_image_failed_reason = I18n.f("decompress err {err}", {"err": "%d" % err})
 		else :
 			img = raw_img
 			via = "get_image"
@@ -793,12 +793,12 @@ func _extract_albedo_image( material : Material ) -> Dictionary :
 			var err : int = fresh.load( src_path )
 			if err == OK :
 				img = fresh
-				via = "source-png fallback at %s" % src_path
+				via = I18n.f("source-png fallback at {src_path}", {"src_path": src_path})
 			else :
-				result.status = "%s; source PNG load failed err %d at %s" % [ get_image_failed_reason, err, src_path ]
+				result.status = I18n.f("{image_failed_reason}; source PNG load failed err {err} at {src_path}", {"image_failed_reason": get_image_failed_reason, "err": "%d" % err, "src_path": src_path})
 				return result
 		else :
-			result.status = "%s; no matching source PNG under %s" % [ get_image_failed_reason, source_texture_search_root ]
+			result.status = I18n.f("{image_failed_reason}; no matching source PNG under {source_texture_search_root}", {"image_failed_reason": get_image_failed_reason, "source_texture_search_root": source_texture_search_root})
 			return result
 
 	if img == null :

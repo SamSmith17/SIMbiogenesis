@@ -429,7 +429,7 @@ func _show_sections() -> void:
 		_empty.queue_free()
 		_empty = null
 	if shown == 0:
-		_empty = EmptyState.make("search", "Nothing in the library matches “%s”." % q if not q.is_empty()
+		_empty = EmptyState.make("search", I18n.f("Nothing in the library matches “{q}”.", {"q": q}) if not q.is_empty()
 			else "Nothing here yet.")
 		_body.add_child(_empty)
 	if _scroll != null:

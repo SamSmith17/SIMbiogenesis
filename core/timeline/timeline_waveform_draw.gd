@@ -11,7 +11,7 @@ static func draw_track_background(canvas : Control, rect : Rect2, bg : Color, bo
 
 static func draw_label(canvas : Control, rect : Rect2, text : String, col : Color, font : Font) -> void:
 	canvas.draw_string(font, Vector2(rect.position.x + 3.0, rect.end.y - 3.0),
-		text, HORIZONTAL_ALIGNMENT_LEFT, int(rect.size.x) - 6, 8,
+		I18n.t(text), HORIZONTAL_ALIGNMENT_LEFT, int(rect.size.x) - 6, 8,
 		Color(col.r, col.g, col.b, 0.82))
 
 
@@ -153,4 +153,4 @@ static func _strip(ops : Array, top : PackedVector2Array, bottom : PackedVector2
 ## A track's scale, small at the right end of the lane ("12 – 31 °F").
 static func draw_range_label(canvas : Control, rect : Rect2, text : String, col : Color, font : Font) -> void:
 	canvas.draw_string(font, Vector2(rect.end.x - 156.0, rect.position.y + 10.0),
-		text, HORIZONTAL_ALIGNMENT_RIGHT, 150, 8, Color(col.r, col.g, col.b, 0.75))
+		I18n.t(text), HORIZONTAL_ALIGNMENT_RIGHT, 150, 8, Color(col.r, col.g, col.b, 0.75))

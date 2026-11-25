@@ -479,7 +479,7 @@ func _update_buzz_meter() -> void:
 	(_buzz_fill.get_surface_override_material(0) as StandardMaterial3D).albedo_color = fc
 	var tc := Color(0.05, 0.12, 0.07, 0.8 * a)
 	(_buzz_track.get_surface_override_material(0) as StandardMaterial3D).albedo_color = tc
-	_buzz_lbl.text = "%d%%%s" % [int(round(frac * 100.0)), "  ↑ %d peaking near" % _buzz_fed if _buzz_fed > 0 else ""]
+	_buzz_lbl.text = "%d%%%s" % [int(round(frac * 100.0)), I18n.f("  ↑ {buzz_fed} peaking near", {"buzz_fed": "%d" % _buzz_fed}) if _buzz_fed > 0 else ""]
 	var lc := NpcPeak.COLOR if _buzz_fed > 0 else Color(0.7, 0.9, 0.74)
 	lc.a = a * 0.95
 	_buzz_lbl.modulate = lc

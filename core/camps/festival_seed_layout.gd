@@ -155,7 +155,7 @@ static func clean_setup(spec: Dictionary) -> Array:
 			style = CampStyles.DEFAULT_STYLE
 		var nm := str(d.get("name", "")).strip_edges()
 		if nm.is_empty():
-			nm = "Camp %d" % (out.size() + 1)
+			nm = I18n.f("Camp {out}", {"out": "%d" % ((out.size() + 1))})
 		out.append({"name": nm, "people": clampi(int(d.get("people", 10)), MIN_HEADCOUNT, MAX_HEADCOUNT),
 			"style": style})
 	return out

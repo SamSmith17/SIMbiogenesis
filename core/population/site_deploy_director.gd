@@ -284,19 +284,19 @@ func status() -> Dictionary:
 			out["manual"] = true
 	if bool(out["active"]):
 		var verb := SiteDeploySchedule.action_verb(str(out["action"]))
-		var txt := "%s the site · %d of %d done" % [verb, int(out["done"]), int(out["total"])]
+		var txt := I18n.f("{verb} the site · {done} of {total} done", {"verb": verb, "done": "%d" % int(out["done"]), "total": "%d" % int(out["total"])})
 		if int(out["pending"]) > 0:
-			txt += " · %s waiting for a crew" % UiText.count(int(out["pending"]), "item")
+			txt += I18n.f(" · {pending} waiting for a crew", {"pending": UiText.count(int(out["pending"]), "item")})
 		if int(out["crews"]) == 0:
 			txt += " · nobody on site yet"
 		else:
 			var away := _away_count(_crews_of_active())
 			if away > 0:
-				txt += " · %s still on the road" % UiText.count(away, "camp")
-			txt += " · %s on it" % UiText.count(int(out["crews"]), "camp")
+				txt += I18n.f(" · {away} still on the road", {"away": UiText.count(away, "camp")})
+			txt += I18n.f(" · {crews} on it", {"crews": UiText.count(int(out["crews"]), "camp")})
 		out["line"] = txt
 	elif bool(out["replaying"]):
-		out["line"] = "%s the site · replaying the crew's work" % SiteDeploySchedule.action_verb(str(out["action"]))
+		out["line"] = I18n.f("{action} the site · replaying the crew's work", {"action": SiteDeploySchedule.action_verb(str(out["action"]))})
 	else:
 		var evs := events()
 		if evs.is_empty():
@@ -309,11 +309,10 @@ func status() -> Dictionary:
 					nxt = e
 					break
 			if not nxt.is_empty():
-				out["line"] = "%s at %s" % [SiteDeploySchedule.action_label(str(nxt.get("action", ""))),
-					ClimelapseExportOptions.timecode_at(float(nxt.get("at_h", 0.0)))]
+				out["line"] = I18n.f("{action} at {at_h}", {"action": SiteDeploySchedule.action_label(str(nxt.get("action", ""))), "at_h": ClimelapseExportOptions.timecode_at(float(nxt.get("at_h", 0.0)))})
 			else:
 				var ph := phase_at(now)
-				out["line"] = "Site %s" % str(ph.get("phase", ""))
+				out["line"] = I18n.f("Site {phase}", {"phase": str(ph.get("phase", ""))})
 	return out
 
 
@@ -359,8 +358,7 @@ func _apply_instant(action: String) -> int:
 	if _dirty:
 		_save()
 	changed.emit()
-	_toast("%s — %s, no crew" % [SiteDeploySchedule.action_label(action).replace(" the site", " the site now"),
-		_count_text(items)], Vector2.INF)
+	_toast(I18n.f("{replace} — {items}, no crew", {"replace": SiteDeploySchedule.action_label(action).replace(" the site", " the site now"), "items": _count_text(items)}), Vector2.INF)
 	return items.size()
 
 
@@ -435,10 +433,9 @@ func _fire(ev: Dictionary, abs_h: float) -> void:
 		"before": before, "done": items.is_empty()})
 	_dirty = true
 	if items.is_empty():
-		_toast("%s — nothing to %s" % [SiteDeploySchedule.action_label(action),
-			"deploy" if action == SiteDeploySchedule.ACTION_DEPLOY else "pack"], Vector2.INF)
+		_toast(I18n.f("{action} — nothing to {action_deploy}", {"action": SiteDeploySchedule.action_label(action), "action_deploy": "deploy" if action == SiteDeploySchedule.ACTION_DEPLOY else "pack"}), Vector2.INF)
 	elif picked.is_empty():
-		_toast("%s — nobody on site yet; the crews start when a camp is here" % SiteDeploySchedule.action_label(action), Vector2.INF)
+		_toast(I18n.f("{action} — nobody on site yet; the crews start when a camp is here", {"action": SiteDeploySchedule.action_label(action)}), Vector2.INF)
 	else:
 		var centre := Vector2.ZERO
 		for it in items:
@@ -447,11 +444,9 @@ func _fire(ev: Dictionary, abs_h: float) -> void:
 		var away := _away_count(picked)
 		if away >= picked.size():
 			var when := _next_arrival_h(picked)
-			_toast("%s — %s; the crews are still on the road%s" % [SiteDeploySchedule.action_label(action),
-				_count_text(items), (", here at %s" % ClimelapseExportOptions.timecode_at(when)) if when < INF else ""], centre)
+			_toast(I18n.f("{action} — {items}; the crews are still on the road{inf}", {"action": SiteDeploySchedule.action_label(action), "items": _count_text(items), "inf": (", here at %s" % ClimelapseExportOptions.timecode_at(when)) if when < INF else ""}), centre)
 		else:
-			_toast("%s — %s, %s on it" % [SiteDeploySchedule.action_label(action), _count_text(items),
-				UiText.count(picked.size(), "camp")], centre)
+			_toast(I18n.f("{action} — {items}, {picked} on it", {"action": SiteDeploySchedule.action_label(action), "items": _count_text(items), "picked": UiText.count(picked.size(), "camp")}), centre)
 
 
 ## Hand out pending work, push camp fractions, record progress traces,
@@ -485,8 +480,7 @@ func _service(abs_h: float) -> void:
 						_bridge.call("set_all_hands", str(iid), true)
 					info["crews"] = picked
 					_dirty = true
-					_toast("%s — %s on it now" % [SiteDeploySchedule.action_label(action),
-						UiText.count(picked.size(), "camp")], Vector2.INF)
+					_toast(I18n.f("{action} — {picked} on it now", {"action": SiteDeploySchedule.action_label(action), "picked": UiText.count(picked.size(), "camp")}), Vector2.INF)
 			var mine: Array = []
 			var pinned: Array = info.get("crews", [])
 			for c in crews_all:
@@ -559,7 +553,7 @@ func _service(abs_h: float) -> void:
 				pd["lost"] = true
 				_dirty = true
 				_clear_construction(item)
-				_toast("Crew work on %s stopped — left as it stands" % str(item.get("label", "a structure")), Vector2.INF)
+				_toast(I18n.f("Crew work on {label} stopped — left as it stands", {"label": str(item.get("label", "a structure"))}), Vector2.INF)
 		if all_done:
 			_complete(info, action, ev_id, abs_h, is_same(info, manual))
 
@@ -576,9 +570,9 @@ func _complete(info: Dictionary, action: String, ev_id: String, abs_h: float, ma
 	_dirty = true
 	_release(info)
 	if manual:
-		_toast("Crew work done — %s" % _count_text(_items_of(info)), Vector2.INF)
+		_toast(I18n.f("Crew work done — {info}", {"info": _count_text(_items_of(info))}), Vector2.INF)
 		return
-	_toast("%s — done" % SiteDeploySchedule.action_label(action), Vector2.INF)
+	_toast(I18n.f("{action} — done", {"action": SiteDeploySchedule.action_label(action)}), Vector2.INF)
 	# Everything is packed and loaded: the vehicles drive out through the
 	# gate — as a LEAVE event on the timeline, which the player can drag or
 	# remove, unless one is already there.
@@ -589,7 +583,7 @@ func _complete(info: Dictionary, action: String, ev_id: String, abs_h: float, ma
 			info["auto_leave"] = lid
 			var n := apply_drive_events(true)
 			if n > 0:
-				_toast("%s leaving through the gate" % UiText.count(n, "vehicle"), Vector2.INF)
+				_toast(I18n.f("{value} leaving through the gate", {"value": UiText.count(n, "vehicle")}), Vector2.INF)
 
 
 func _create_project(iid: String, item: Dictionary, action: String, roster: int) -> String:
@@ -687,7 +681,7 @@ func _undo(ev: Dictionary) -> void:
 		apply_drive_events(true)
 	SiteDeploySchedule.unmark(_rec, id)
 	_dirty = true
-	_toast("Scrubbed back past “%s” — put back as it was" % SiteDeploySchedule.action_label(action), Vector2.INF)
+	_toast(I18n.f("Scrubbed back past “{action}” — put back as it was", {"action": SiteDeploySchedule.action_label(action)}), Vector2.INF)
 
 
 ## A finished event's `after` snapshot is taken once every prop has reached
@@ -1024,8 +1018,7 @@ func _heal_stale(rec: Dictionary, live: Dictionary) -> bool:
 	if not _healed.has(id):
 		_healed[id] = true
 		var entry := ModelCatalog.find(str(rec.get("model_id", "")))
-		_toast("Cleared a stuck build on %s — it is %s again" % [str(entry.get("label", rec.get("model_id", "a structure"))),
-			"a crate" if bool(rec.get("packed", false)) else "standing"], Vector2.INF)
+		_toast(I18n.f("Cleared a stuck build on {model_id} — it is {packed} again", {"model_id": str(entry.get("label", rec.get("model_id", "a structure"))), "packed": "a crate" if bool(rec.get("packed", false)) else "standing"}), Vector2.INF)
 	return true
 
 
@@ -1292,7 +1285,7 @@ func queue_item(kind: String, id: String, action: String, opts: Dictionary = {})
 		if str((it as Dictionary).get("kind", "")) == kind and str((it as Dictionary).get("id", "")) == id:
 			item = it
 	if item.is_empty():
-		out["error"] = "nothing to %s here" % ("deploy" if action == SiteDeploySchedule.ACTION_DEPLOY else "pack")
+		out["error"] = I18n.f("nothing to {action_deploy} here", {"action_deploy": ("deploy" if action == SiteDeploySchedule.ACTION_DEPLOY else "pack")})
 		return out
 	out["site"] = item.get("pos", Vector2.ZERO)
 	var crews_all: Array = _bridge.call("crew_summary") if _bridge.has_method("crew_summary") else []

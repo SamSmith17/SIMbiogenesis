@@ -101,7 +101,7 @@ func _refresh() -> void:
 	var close := int(b.call("peak_building", 0.5)) if b.has_method("peak_building") else 0
 	_sub.text = I18n.f("·  {now} now  ·  {close}{today} today", {
 		"now": "%d" % _now,
-		"close": ("⚡ %d close  ·  " % close) if close > 0 else "",
+		"close": (I18n.f("⚡ {close} close  ·  ", {"close": "%d" % close})) if close > 0 else "",
 		"today": _fmt(_today),
 	})
 	_sub.tooltip_text = "now: at FUCK YES!!!  ·  close: more than halfway charged (the green outline)  ·  today: onsets this sim-day"

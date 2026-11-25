@@ -537,8 +537,8 @@ func _draw_layout(cv: Control, lay: Dictionary, center: Vector2, pan: Vector2, z
 		for idv in idle.slice(0, 12):
 			names.append(str(labels.get(idv, idv)))
 		var more := idle.size() - names.size()
-		var line := "Nothing flowing: " + ", ".join(names) + (" and %d more" % more if more > 0 else "")
-		cv.draw_string(UITheme.font("regular"), at2, line, HORIZONTAL_ALIGNMENT_LEFT, -1, 12,
+		var line := "Nothing flowing: " + ", ".join(names) + (I18n.f(" and {more} more", {"more": "%d" % more}) if more > 0 else "")
+		cv.draw_string(UITheme.font("regular"), at2, I18n.t(line), HORIZONTAL_ALIGNMENT_LEFT, -1, 12,
 			Color(0.62, 0.68, 0.78, 0.8 * alpha))
 
 
@@ -555,7 +555,7 @@ func _pill(cv: Control, at: Vector2, txt: String, col: Color, alpha: float) -> v
 	var ts := f.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
 	var r := Rect2(at - Vector2(ts.x * 0.5 + 5.0, ts.y * 0.5 + 2.0), ts + Vector2(10.0, 4.0))
 	GraphFastDraw.rrect(cv, r, 5.0, Color(0.03, 0.04, 0.08, 0.82 * alpha))
-	cv.draw_string(f, Vector2(r.position.x + 5.0, r.position.y + ts.y * 0.82), txt,
+	cv.draw_string(f, Vector2(r.position.x + 5.0, r.position.y + ts.y * 0.82), I18n.t(txt),
 		HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(col.r, col.g, col.b, alpha))
 
 
@@ -606,9 +606,9 @@ func _draw_header(cv: Control, o: Dictionary) -> void:
 	var box_w := minf(maxf(maxf(tw, row_w + 20.0), 520.0) + 24.0, cv.size.x - 24.0)
 	var box := Rect2(Vector2(x, y), Vector2(box_w, 96.0))
 	GraphFastDraw.rrect(cv, box, 9.0, Color(0.04, 0.06, 0.10, 0.86))
-	cv.draw_string(fnt, Vector2(x + 12.0, y + 22.0), title, HORIZONTAL_ALIGNMENT_LEFT, -1, 15,
+	cv.draw_string(fnt, Vector2(x + 12.0, y + 22.0), I18n.t(title), HORIZONTAL_ALIGNMENT_LEFT, -1, 15,
 		Color(0.94, 0.96, 0.99))
-	cv.draw_string(small, Vector2(x + 12.0, y + 41.0), sub, HORIZONTAL_ALIGNMENT_LEFT, box_w - 24.0, 12,
+	cv.draw_string(small, Vector2(x + 12.0, y + 41.0), I18n.t(sub), HORIZONTAL_ALIGNMENT_LEFT, box_w - 24.0, 12,
 		Color(0.70, 0.76, 0.84))
 	var cx := x + 12.0
 	var cy := y + 52.0
@@ -646,7 +646,7 @@ func _draw_header(cv: Control, o: Dictionary) -> void:
 		shape_items.append(["", "Reset positions"])
 	var n_sel := (o.get("selected_set", {}) as Dictionary).size()
 	if n_sel >= 2:
-		shape_items.append(["group", "Group %d" % n_sel])
+		shape_items.append(["group", I18n.f("Group {n_sel}", {"n_sel": "%d" % n_sel})])
 	for shi in shape_items:
 		var is_reset := str(shi[0]) == ""
 		var is_group := str(shi[0]) == "group"
@@ -678,7 +678,7 @@ func _draw_header(cv: Control, o: Dictionary) -> void:
 		var lw := small.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
 		var lr := Rect2(Vector2(x, box.end.y + 6.0), Vector2(lw + 20.0, 24.0))
 		GraphFastDraw.rrect(cv, lr, 7.0, Color(0.04, 0.06, 0.10, 0.9))
-		cv.draw_string(small, lr.position + Vector2(10.0, 16.0), line, HORIZONTAL_ALIGNMENT_LEFT, -1, 12,
+		cv.draw_string(small, lr.position + Vector2(10.0, 16.0), I18n.t(line), HORIZONTAL_ALIGNMENT_LEFT, -1, 12,
 			Color(color_of.call(str(hr["key"])), 1.0))
 
 
@@ -810,7 +810,7 @@ func _draw_node_card(cv: Control, sr: Rect2, nd: Dictionary, vis: Dictionary, ac
 		var at := Vector2(sr.end.x + 6.0, sr.get_center().y)
 		var pr := Rect2(at - Vector2(0.0, fs * 0.75), Vector2(name_w + 10.0, fs * 1.5))
 		GraphFastDraw.rrect(cv, pr, 5.0, Color(0.03, 0.04, 0.08, 0.78 * a2))
-		cv.draw_string(fnt, Vector2(pr.position.x + 5.0, at.y + fs * 0.36), name,
+		cv.draw_string(fnt, Vector2(pr.position.x + 5.0, at.y + fs * 0.36), I18n.t(name),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(0.93, 0.95, 0.98, a2))
 		return
 	if room < 20.0 or body.size.y < 12.0:
@@ -838,7 +838,7 @@ func _draw_node_card(cv: Control, sr: Rect2, nd: Dictionary, vis: Dictionary, ac
 	cv.draw_string(fnt, Vector2(text_x, name_y), UiText.fit(fnt, name, fs, name_room, "flow_lens"),
 		HORIZONTAL_ALIGNMENT_LEFT, name_room, fs, txt_c)
 	if show_lvl:
-		cv.draw_string(small, Vector2(body.end.x - lvl_w - 8.0, name_y), lvl_txt,
+		cv.draw_string(small, Vector2(body.end.x - lvl_w - 8.0, name_y), I18n.t(lvl_txt),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, sfs, Color(col.lightened(0.45), a2))
 	if two:
 		var vc := Color(accent.lightened(0.45), a2) if value != "" else Color(0.62, 0.68, 0.78, a2)
@@ -933,7 +933,7 @@ func _draw_node_disc(cv: Control, sr: Rect2, nd: Dictionary, vis: Dictionary, ac
 			var t := UiText.pct(level)
 			var fs2 := clampi(int(rr * 0.5), 8, 15)
 			var tw := f2.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs2).x
-			cv.draw_string(f2, c + Vector2(-tw * 0.5, fs2 * 0.36), t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs2,
+			cv.draw_string(f2, c + Vector2(-tw * 0.5, fs2 * 0.36), I18n.t(t), HORIZONTAL_ALIGNMENT_LEFT, -1, fs2,
 				Color(0.96, 0.97, 0.99, a2))
 		var sf := float(nd.get("store_flow", 0.0))
 		if absf(sf) > 0.0 and rr >= 9.0:
@@ -971,7 +971,7 @@ func _draw_node_disc(cv: Control, sr: Rect2, nd: Dictionary, vis: Dictionary, ac
 				return
 	_label_rects.append(pr)
 	GraphFastDraw.rrect(cv, pr, 5.0, Color(0.03, 0.04, 0.08, 0.80 * a2))
-	cv.draw_string(f, Vector2(pr.position.x + 5.0, pc.y + lfs * 0.36), shown,
+	cv.draw_string(f, Vector2(pr.position.x + 5.0, pc.y + lfs * 0.36), I18n.t(shown),
 		HORIZONTAL_ALIGNMENT_LEFT, -1, lfs, Color(0.93, 0.95, 0.98, a2))
 
 

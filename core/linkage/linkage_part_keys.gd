@@ -235,8 +235,8 @@ static func describe_part(obj: Dictionary, kind: String = "") -> String:
 		kind = part_kind(obj)
 	var mi := _num(obj, "module_index", -1)
 	var ai := _num(obj, "array_index", 0)
-	var mod := (", module %d" % (mi + 1)) if mi >= 0 else ""
-	var arr := (", array %d" % (ai + 1)) if ai > 0 else ""
+	var mod := (I18n.f(", module {mi}", {"mi": "%d" % ((mi + 1))})) if mi >= 0 else ""
+	var arr := (I18n.f(", array {ai}", {"ai": "%d" % ((ai + 1))})) if ai > 0 else ""
 	var cap := " (cap)" if bool(obj.get("cap", false)) else ""
 	match kind:
 		"beam":
@@ -252,40 +252,39 @@ static func describe_part(obj: Dictionary, kind: String = "") -> String:
 			var bt := _str(obj, "bolt_type")
 			var base := str(BOLT_TYPE_LABELS.get(bt, "Bolt"))
 			if bt == "rcp-ring":
-				return "%s (beam %d)%s" % [base, _num(obj, "rcp_stack_id", 0) + 1, arr]
+				return I18n.f("{base} (beam {obj}){arr}", {"base": base, "obj": "%d" % (_num(obj, "rcp_stack_id", 0) + 1), "arr": arr})
 			if bt == "rcp-cross":
-				return "%s (beams %d/%d)%s" % [base, _num(obj, "rcp_stack_a", 0) + 1, _num(obj, "rcp_stack_b", 0) + 1, arr]
+				return I18n.f("{base} (beams {obj}/{obj_2}){arr}", {"base": base, "obj": "%d" % (_num(obj, "rcp_stack_a", 0) + 1), "obj_2": "%d" % (_num(obj, "rcp_stack_b", 0) + 1), "arr": arr})
 			var where := _join_nonempty([_str(obj, "ring"), _role(obj)])
 			return base + ((" (%s)" % where) if not where.is_empty() else "") + cap + mod + arr
 		"washer":
 			var where := _join_nonempty([_str(obj, "ring"), _role(obj)])
 			var w := ""
 			if not where.is_empty():
-				w = " (%s, gap %d)" % [where, _num(obj, "gap_index", 0) + 1]
+				w = I18n.f(" ({where}, gap {obj})", {"where": where, "obj": "%d" % (_num(obj, "gap_index", 0) + 1)})
 			return "Washer" + w + cap + mod + arr
 		"bracket":
 			var pr := _str(obj, "pivot_role")
-			return "Bracket (%s %s)%s%s%s" % [_ring(obj), pr if not pr.is_empty() else "outer", cap, mod, arr]
+			return I18n.f("Bracket ({obj} {is_empty}){cap}{mod}{arr}", {"obj": _ring(obj), "is_empty": pr if not pr.is_empty() else "outer", "cap": cap, "mod": mod, "arr": arr})
 		"placement":
-			return "%s assembly (%s)%s%s%s" % [_str(obj, "assembly_id"), _ring(obj), cap, mod, arr]
+			return I18n.f("{obj} assembly ({obj_2}){cap}{mod}{arr}", {"obj": _str(obj, "assembly_id"), "obj_2": _ring(obj), "cap": cap, "mod": mod, "arr": arr})
 		"hwpart":
 			var lbl := _str(obj, "part_label")
 			var pl = obj.get("placement")
-			return "%s in %s" % [lbl if not lbl.is_empty() else _str(obj, "part_id"),
-				describe_part(pl if pl is Dictionary else {}, "placement")]
+			return I18n.f("{obj} in {dictionary}", {"obj": lbl if not lbl.is_empty() else _str(obj, "part_id"), "dictionary": describe_part(pl if pl is Dictionary else {}, "placement")})
 		"panel":
-			return "Solar panel %d" % (_num(obj, "index", 0) + 1)
+			return I18n.f("Solar panel {obj}", {"obj": "%d" % ((_num(obj, "index", 0) + 1))})
 		"wall":
 			var band := _str(obj, "band")
 			var span := _num(obj, "span_index", 0) + 1
 			if band == "floor":
 				return "Floor deck"
 			if band == "roof":
-				return "Shade tarp %d" % span
+				return I18n.f("Shade tarp {span}", {"span": "%d" % span})
 			var what := "Table" if band == "table" else "%s %s" % [
 				"Upper" if band == "upper" else "Lower",
 				"fabric" if _str(obj, "cover_type") == "fabric" else "plywood wall"]
-			return "%s, span %d" % [what, span]
+			return I18n.f("{what}, span {span}", {"what": what, "span": "%d" % span})
 	return "Part" if not kind.is_empty() else "Unknown part"
 
 
@@ -633,7 +632,7 @@ static func selector_label(sel: Dictionary) -> String:
 		"joint":
 			parts.append("Joint")
 		"placement":
-			parts.append("%s assembly" % (str(sel["assemblyId"]) if sel.get("assemblyId") != null else "Hardware"))
+			parts.append(I18n.f("{assemblyid} assembly", {"assemblyid": (str(sel["assemblyId"]) if sel.get("assemblyId") != null else "Hardware")}))
 		"hwpart":
 			parts.append("%s (%s)" % [str(sel.get("partId", "part")) if sel.get("partId") != null else "part",
 				str(sel.get("assemblyId")) if sel.get("assemblyId") != null else "assembly"])
@@ -670,15 +669,15 @@ static func selector_label(sel: Dictionary) -> String:
 				ns.append(str(int(v) + 1))
 			parts.append("modules " + ",".join(ns))
 		elif mi is Dictionary:
-			parts.append("modules %d-%d" % [int(mi.get("min", 0)) + 1, int(mi.get("max", 0)) + 1])
+			parts.append(I18n.f("modules {min}-{max}", {"min": "%d" % (int(mi.get("min", 0)) + 1), "max": "%d" % (int(mi.get("max", 0)) + 1)}))
 		else:
-			parts.append("module %d" % (int(mi) + 1))
+			parts.append(I18n.f("module {mi}", {"mi": "%d" % ((int(mi) + 1))}))
 	elif not (kind in ["panel", "wall", "*"]):
 		parts.append("all modules")
 	if any.call("layerIndex"):
-		parts.append("layer %d" % (int(sel["layerIndex"]) + 1))
+		parts.append(I18n.f("layer {layerindex}", {"layerindex": "%d" % ((int(sel["layerIndex"]) + 1))}))
 	if any.call("patternId"):
-		parts.append("pattern %s" % str(sel["patternId"]))
+		parts.append(I18n.f("pattern {patternid}", {"patternid": str(sel["patternId"])}))
 	if bool(sel.get("cap", false)):
 		parts.append("cap")
 	return " · ".join(parts)

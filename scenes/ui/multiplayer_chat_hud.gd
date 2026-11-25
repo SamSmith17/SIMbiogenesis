@@ -132,7 +132,7 @@ func _register(tuckable: bool) -> void:
 		"order": 20, "priority": 3, "title": "chat", "icon": "users", "tuckable": tuckable,
 		"size": func() -> Vector2: return Vector2(PANEL_W, _panel_height()),
 		"compact": func() -> String:
-			return ("Chat · %s" % UiText.count(_unread, "new message")) if _unread > 0 else "Chat (Enter)",
+			return (I18n.f("Chat · {unread}", {"unread": UiText.count(_unread, "new message")})) if _unread > 0 else "Chat (Enter)",
 	})
 	_registered = true
 
@@ -296,8 +296,7 @@ func _refresh_log() -> void:
 		else:
 			var peer_id := int(m.get("peer_id", 0))
 			var col := RemotePlayerAvatar.color_for_peer(peer_id).to_html(false) if peer_id > 0 else "22d3ee"
-			bb += "[color=#%s]%s[/color]: %s" % [col, _esc(str(m.get("name", "Player"))),
-				_esc(str(m.get("text", "")))]
+			bb += I18n.f("[color=#{col}]{name}[/color]: {text}", {"col": col, "name": _esc(str(m.get("name", "Player"))), "text": _esc(str(m.get("text", "")))})
 	_log.text = bb
 
 

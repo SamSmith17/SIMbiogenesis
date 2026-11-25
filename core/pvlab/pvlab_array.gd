@@ -340,13 +340,13 @@ static func window(e: Dictionary, n: int, t: Dictionary) -> Dictionary:
 	var vmp_hot := vmp * (1.0 + float(e["vmp_coeff"]) / 100.0 * (hot_cell - 25.0))
 	var issues: Array = []
 	if float(t["max_voc"]) > 0.0 and voc_cold > float(t["max_voc"]):
-		issues.append("cold-morning Voc %.0f V exceeds the %.0f V limit at %.0f °C" % [voc_cold, float(t["max_voc"]), cold])
+		issues.append(I18n.f("cold-morning Voc {voc_cold} V exceeds the {max_voc} V limit at {cold} °C", {"voc_cold": "%.0f" % voc_cold, "max_voc": "%.0f" % float(t["max_voc"]), "cold": "%.0f" % cold}))
 	if float(t["startup_v"]) > 0.0 and voc < float(t["startup_v"]):
-		issues.append("string Voc %.0f V never reaches the %.0f V start-up voltage" % [voc, float(t["startup_v"])])
+		issues.append(I18n.f("string Voc {voc} V never reaches the {startup_v} V start-up voltage", {"voc": "%.0f" % voc, "startup_v": "%.0f" % float(t["startup_v"])}))
 	if float(t["mppt_min_v"]) > 0.0 and vmp_hot < float(t["mppt_min_v"]):
-		issues.append("hot-noon Vmp %.0f V falls below the %.0f V MPPT floor" % [vmp_hot, float(t["mppt_min_v"])])
+		issues.append(I18n.f("hot-noon Vmp {vmp_hot} V falls below the {mppt_min_v} V MPPT floor", {"vmp_hot": "%.0f" % vmp_hot, "mppt_min_v": "%.0f" % float(t["mppt_min_v"])}))
 	if float(t["mppt_max_v"]) > 0.0 and vmp > float(t["mppt_max_v"]):
-		issues.append("Vmp %.0f V is above the %.0f V MPPT ceiling (clips)" % [vmp, float(t["mppt_max_v"])])
+		issues.append(I18n.f("Vmp {vmp} V is above the {mppt_max_v} V MPPT ceiling (clips)", {"vmp": "%.0f" % vmp, "mppt_max_v": "%.0f" % float(t["mppt_max_v"])}))
 	return {"n": n, "voc": voc, "vmp": vmp, "voc_cold": voc_cold, "vmp_hot": vmp_hot, "hot_cell_c": hot_cell,
 		"ok": issues.is_empty(), "issues": issues, "margin_v": float(t["max_voc"]) - voc_cold}
 

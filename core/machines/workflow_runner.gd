@@ -170,7 +170,7 @@ static func _tick_chore_transfer(state: Dictionary, step: Dictionary, ctx: Dicti
 	if debit.is_valid() and hours > 0.0 and not bool(debit.call(hours)):
 		state["status"] = STATE_WAITING_CHORE
 		state["waiting"] = {
-			"label": "Needs labor: %s" % str(step.get("label", "transfer")),
+			"label": I18n.f("Needs labor: {label}", {"label": str(step.get("label", "transfer"))}),
 			"chore_hours": hours,
 		}
 		return {"ok": true, "status": STATE_WAITING_CHORE, "waiting": state["waiting"]}

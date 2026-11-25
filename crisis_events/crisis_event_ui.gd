@@ -159,7 +159,7 @@ func _on_event_updated(event) -> void:
 
 func _on_event_resolved(event) -> void:
 	if _current_event == event:
-		_show_achievement("CRISIS AVERTED!", "Nice work! %s extinguished!" % event.event_name)
+		_show_achievement("CRISIS AVERTED!", I18n.f("Nice work! {event_name} extinguished!", {"event_name": event.event_name}))
 		_current_event = null
 		_refresh_restore_button()
 		_hide_alert_after_delay(4.0)
@@ -168,7 +168,7 @@ func _on_event_resolved(event) -> void:
 
 func _on_event_failed(event) -> void:
 	if _current_event == event:
-		_show_alert("CRISIS FAILED", "%s has caused significant damage." % event.event_name)
+		_show_alert("CRISIS FAILED", I18n.f("{event_name} has caused significant damage.", {"event_name": event.event_name}))
 		_current_event = null
 		_refresh_restore_button()
 		_hide_alert_after_delay(3.0)

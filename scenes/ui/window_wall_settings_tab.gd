@@ -90,7 +90,7 @@ func _build() -> void:
 	_hint("Gap is bezel edge to bezel edge. Eye distance is from your eye to the monitor glass, straight ahead. 'Seat eye height' is how far your eye sits above the saved viewpoint's ground point.")
 	var main_items: Array = []
 	for i in WindowWallPrefs.monitor_count():
-		main_items.append("Slot %d%s" % [i + 1, "  (centre)" if i == WindowWallPrefs.monitor_count() / 2 else ""])
+		main_items.append(I18n.f("Slot {value}{monitor_count}", {"value": "%d" % (i + 1), "monitor_count": "  (centre)" if i == WindowWallPrefs.monitor_count() / 2 else ""}))
 	_option("Game window slot", main_items, WindowWallPrefs.main_slot(), func(idx: int) -> void:
 		_write("main_slot", idx))
 	_layout_lbl = _hint("")
@@ -106,7 +106,7 @@ func _build() -> void:
 	var screens := WindowWallView.os_screens()
 	var lines: Array[String] = []
 	for s in screens:
-		lines.append("Screen %d: %d×%d at (%d, %d)" % [int(s["index"]), int(s["w"]), int(s["h"]), int(s["x"]), int(s["y"])])
+		lines.append(I18n.f("Screen {index}: {w}×{h} at ({x}, {y})", {"index": "%d" % int(s["index"]), "w": "%d" % int(s["w"]), "h": "%d" % int(s["h"]), "x": "%d" % int(s["x"]), "y": "%d" % int(s["y"])}))
 	_hint("Detected: " + (", ".join(lines) if not lines.is_empty() else "none"))
 	var btn_row := HBoxContainer.new()
 	btn_row.add_theme_constant_override("separation", 8)
@@ -225,7 +225,7 @@ func _slot_rows(i: int) -> void:
 	scr.add_item("Auto", 0)
 	var screens := WindowWallView.os_screens()
 	for s in screens:
-		scr.add_item("Screen %d (%d×%d at %d,%d)" % [int(s["index"]), int(s["w"]), int(s["h"]), int(s["x"]), int(s["y"])], int(s["index"]) + 1)
+		scr.add_item(I18n.f("Screen {index} ({w}×{h} at {x},{y})", {"index": "%d" % int(s["index"]), "w": "%d" % int(s["w"]), "h": "%d" % int(s["h"]), "x": "%d" % int(s["x"]), "y": "%d" % int(s["y"])}), int(s["index"]) + 1)
 	var cur := int(sc["screen"])
 	scr.selected = clampi(cur + 1, 0, screens.size())
 	scr.item_selected.connect(func(idx: int) -> void: _write_slot(i, "screen", idx - 1))

@@ -550,10 +550,8 @@ func _update_crew_markers() -> void:
 			else Color(0.95, 0.55, 0.25, 0.35)
 		(m["disc_mat"] as StandardMaterial3D).albedo_color = col
 		var lbl := m["label"] as Label3D
-		var crew_txt := "%d/%d — waiting" % [int(mark.get("workers", 0)),
-				int(mark.get("min_workers", 1))] if not quorum \
-			else "%d ppl · %d%%" % [int(mark.get("workers", 0)),
-				int(round(float(mark.get("progress", 0.0)) * 100.0))]
+		var crew_txt := I18n.f("{workers}/{min_workers} — waiting", {"workers": "%d" % (int(mark.get("workers", 0))), "min_workers": "%d" % (int(mark.get("min_workers", 1)))}) if not quorum \
+			else I18n.f("{workers} ppl · {progress}%", {"workers": "%d" % (int(mark.get("workers", 0))), "progress": "%d" % (int(round(float(mark.get("progress", 0.0)) * 100.0)))})
 		lbl.text = "🔨 %s\n%s" % [str(mark.get("label", "")), crew_txt]
 		lbl.modulate = Color(1.0, 0.85, 0.55) if quorum else Color(1.0, 0.7, 0.45)
 

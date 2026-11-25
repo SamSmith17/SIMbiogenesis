@@ -396,10 +396,7 @@ func _refresh_list() -> void:
 	_list.clear()
 	for i in keys.size():
 		var k := keys.key(i)
-		_list.add_item("%d   %s   pan %d°  tilt %d°" % [i + 1,
-			ClimelapsePathView.time_label(_clock(), float(k.get("t", 0.0))),
-			int(round(ClimelapseKeyframes.heading_deg(float(k.get("yaw", 0.0))))),
-			int(round(rad_to_deg(float(k.get("pitch", 0.0)))))])
+		_list.add_item(I18n.f("{value}   {t}   pan {yaw}°  tilt {pitch}°", {"value": "%d" % (i + 1), "t": ClimelapsePathView.time_label(_clock(), float(k.get("t", 0.0))), "yaw": "%d" % (int(round(ClimelapseKeyframes.heading_deg(float(k.get("yaw", 0.0)))))), "pitch": "%d" % (int(round(rad_to_deg(float(k.get("pitch", 0.0))))))}))
 	_sel = clampi(_sel, -1, keys.size() - 1)
 	if _sel >= 0:
 		_list.select(_sel)
@@ -411,8 +408,7 @@ func _refresh_list() -> void:
 	var path := keys.sample_path(clampi(keys.size() * 32, 2, 600))
 	for j in range(1, path.size()):
 		length += ((path[j] as Dictionary)["pos"] as Vector3).distance_to((path[j - 1] as Dictionary)["pos"])
-	_path_lbl.text = "" if ts.size() < 2 else "%s of camera travel over %s of sim time." % [
-		UiText.num(length, "m"), UiText.duration(ts[ts.size() - 1] - ts[0])]
+	_path_lbl.text = "" if ts.size() < 2 else I18n.f("{value} of camera travel over {ts} of sim time.", {"value": UiText.num(length, "m"), "ts": UiText.duration(ts[ts.size() - 1] - ts[0])})
 	_syncing = true
 	_smooth_chk.button_pressed = keys.smooth
 	_smooth_chk.disabled = keys.size() < 3
@@ -462,16 +458,12 @@ func _video_place(keys: ClimelapseKeyframes, t: float) -> String:
 	if total <= 0.0:
 		return ""
 	if ClimelapseExportOptions.key_timing(o, keys) == "spread":
-		return "At %s of the %s video (the path is spread over it)." % [
-			ClimelapseExportOptions.duration_label(keys.progress_of(t) * total),
-			ClimelapseExportOptions.duration_label(total)]
+		return I18n.f("At {total} of the {total_2} video (the path is spread over it).", {"total": ClimelapseExportOptions.duration_label(keys.progress_of(t) * total), "total_2": ClimelapseExportOptions.duration_label(total)})
 	var s := float(o["start_abs"])
 	var e := float(o["end_abs"])
 	if t < s or t > e:
 		return "Outside the export range: the video holds the nearest keyframe."
-	return "At %s of the %s video." % [
-		ClimelapseExportOptions.duration_label((t - s) / maxf(float(o["hours_per_second"]), 1e-6)),
-		ClimelapseExportOptions.duration_label(total)]
+	return I18n.f("At {hours_per_second} of the {total} video.", {"hours_per_second": ClimelapseExportOptions.duration_label((t - s) / maxf(float(o["hours_per_second"]), 1e-6)), "total": ClimelapseExportOptions.duration_label(total)})
 
 
 func _on_fields_changed() -> void:
@@ -560,7 +552,7 @@ func _on_add_key() -> void:
 		_list_sig = ""
 		_refresh_list()
 		_sync_fields()
-		_hint("Keyframe %d added at %s with your view." % [i + 1, ClimelapsePathView.time_label(_clock(), _now())])
+		_hint(I18n.f("Keyframe {value} added at {now} with your view.", {"value": "%d" % (i + 1), "now": ClimelapsePathView.time_label(_clock(), _now())}))
 
 
 func _on_move_to_playhead() -> void:
@@ -670,7 +662,7 @@ func _set_look(on: bool) -> void:
 			_hint("Something else is using the camera; try again when it is done.")
 			return
 		_look = true
-		_hint("Looking through keyframe %d: drag to pan and tilt, the wheel zooms. Esc or Look through again to step back." % (_sel + 1))
+		_hint(I18n.f("Looking through keyframe {sel}: drag to pan and tilt, the wheel zooms. Esc or Look through again to step back.", {"sel": "%d" % ((_sel + 1))}))
 	else:
 		_look = false
 		_look_drag = false
@@ -905,11 +897,10 @@ func _update_drag(r: Dictionary) -> void:
 			ang = deg_to_rad(LightGizmoMath.snap(rad_to_deg(ang), SNAP_DEG))
 		if handle == "ry":
 			yaw += ang
-			_hint("Pan %+.1f° → heading %.1f°  (Shift snaps to %d°)" % [-rad_to_deg(ang),
-				ClimelapseKeyframes.heading_deg(yaw), int(SNAP_DEG)])
+			_hint(I18n.f("Pan {ang}° → heading {yaw}°  (Shift snaps to {snap_deg}°)", {"ang": "%+.1f" % -rad_to_deg(ang), "yaw": "%.1f" % ClimelapseKeyframes.heading_deg(yaw), "snap_deg": "%d" % int(SNAP_DEG)}))
 		else:
 			pitch = clampf(pitch + ang, -ClimelapseKeyframes.MAX_PITCH, ClimelapseKeyframes.MAX_PITCH)
-			_hint("Tilt %.1f°  (Shift snaps to %d°)" % [rad_to_deg(pitch), int(SNAP_DEG)])
+			_hint(I18n.f("Tilt {pitch}°  (Shift snaps to {snap_deg}°)", {"pitch": "%.1f" % rad_to_deg(pitch), "snap_deg": "%d" % int(SNAP_DEG)}))
 	elif handle.length() == 1:
 		var s := LightGizmoMath.axis_param(r["o"], r["d"], o, _drag["axis"])
 		if is_nan(s) or is_nan(float(_drag["s0"])):
@@ -918,7 +909,7 @@ func _update_drag(r: Dictionary) -> void:
 		if snap:
 			d = LightGizmoMath.snap(d, SNAP_M)
 		pos += (_drag["axis"] as Vector3) * d
-		_hint("Move %.2f m  (Shift snaps to %.2f m)" % [absf(d), SNAP_M])
+		_hint(I18n.f("Move {d} m  (Shift snaps to {snap_m} m)", {"d": "%.2f" % absf(d), "snap_m": "%.2f" % SNAP_M}))
 	else:
 		var hit2: Variant = LightGizmoMath.ray_plane(r["o"], r["d"], o, _drag["normal"])
 		if hit2 == null or _drag["hit0"] == null:
@@ -927,7 +918,7 @@ func _update_drag(r: Dictionary) -> void:
 		if snap:
 			delta = LightGizmoMath.snap_vec(delta, SNAP_M)
 		pos += delta
-		_hint("Move %.2f m  (Shift snaps to %.2f m)" % [delta.length(), SNAP_M])
+		_hint(I18n.f("Move {delta} m  (Shift snaps to {snap_m} m)", {"delta": "%.2f" % delta.length(), "snap_m": "%.2f" % SNAP_M}))
 	_write(pos, yaw, pitch, float(kp0["fov"]), false)
 	_sync_fields()
 

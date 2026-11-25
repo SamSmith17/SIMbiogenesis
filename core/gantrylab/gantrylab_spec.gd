@@ -348,7 +348,7 @@ static func is_additive(spec: Dictionary) -> bool:
 static func fmt_mm(v: float) -> String:
 	if absf(v) >= 1000.0:
 		return "%.2f m" % (v / 1000.0)
-	return "%.0f mm" % v
+	return I18n.f("{value} mm", {"value": "%.0f" % v})
 
 
 static func describe(spec: Dictionary) -> String:

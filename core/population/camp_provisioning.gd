@@ -154,5 +154,5 @@ static func stock_summary(stocks: Dictionary, headcount: int) -> String:
 	for k in SUPPLY_KINDS:
 		if not stocks.has(k) or float(daily.get(k, 0.0)) <= 1e-9:
 			continue
-		bits.append("%.1f d of %s" % [float(stocks[k]) / float(daily[k]), str(k)])
+		bits.append(I18n.f("{k} d of {k_2}", {"k": "%.1f" % (float(stocks[k]) / float(daily[k])), "k_2": str(k)}))
 	return " · ".join(bits)

@@ -90,8 +90,7 @@ static func summary_line(p: Dictionary, cap_kwh: float) -> Dictionary:
 	var use := float(p.get("demand_kwh", 0.0))
 	var pct_min := 100.0 * float(p.get("soc_min", 0.0)) / maxf(cap_kwh, 1e-6)
 	var off := float(p.get("ac_off_h", 0.0))
-	var text := "Next %.0f d: make %.1f kWh (solar %.1f) · use %.1f · battery low %.0f %%" % [
-		days, make, float(p.get("solar_kwh", 0.0)), use, pct_min]
+	var text := I18n.f("Next {days} d: make {make} kWh (solar {solar_kwh}) · use {use} · battery low {pct_min} %", {"days": "%.0f" % days, "make": "%.1f" % make, "solar_kwh": "%.1f" % (float(p.get("solar_kwh", 0.0))), "use": "%.1f" % use, "pct_min": "%.0f" % pct_min})
 	if off > 0.05:
-		text += " · AC off %s" % SiteBalance.fmt_hours(off)
+		text += I18n.f(" · AC off {off}", {"off": SiteBalance.fmt_hours(off)})
 	return {"text": text, "tone": "warn" if off > 0.05 else "ok"}

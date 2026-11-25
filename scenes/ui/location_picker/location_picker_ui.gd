@@ -1457,7 +1457,7 @@ func _refresh_worlds_list(select_id: String = "") -> void:
 		_maps_list.add_child(_make_world_row(i))
 	if _continue_btn != null:
 		_continue_btn.disabled = _world_recs.is_empty()
-		_continue_btn.tooltip_text = ("Resume “%s” where you left off." % WorldStore.display_name(_world_recs[0])) \
+		_continue_btn.tooltip_text = (I18n.f("Resume “{world_recs}” where you left off.", {"world_recs": WorldStore.display_name(_world_recs[0])})) \
 			if not _world_recs.is_empty() else "No worlds yet."
 	if _world_recs.is_empty():
 		if _launch_status != null:
@@ -1585,7 +1585,7 @@ func _world_subline(rec: Dictionary) -> String:
 			int(gt.get("year", 0)), int(floor(dt)), int(fmod(dt, 1.0) * 60.0)])
 	var pt := float(rec.get("playtime_s", 0.0))
 	if pt >= 60.0:
-		parts.append("%dh %02dm played" % [int(pt / 3600.0), int(fmod(pt, 3600.0) / 60.0)])
+		parts.append(I18n.f("{pt}h {pt_2}m played", {"pt": "%d" % int(pt / 3600.0), "pt_2": "%02d" % (int(fmod(pt, 3600.0) / 60.0))}))
 	var sm: Dictionary = rec.get("summary", {}) if rec.get("summary", {}) is Dictionary else {}
 	if int(sm.get("peak_total", 0)) > 0:
 		parts.append("⚡ %s" % _format_pop_count(int(sm["peak_total"])))
@@ -1604,11 +1604,11 @@ static func _relative_time(unix: float) -> String:
 	if d < 90.0:
 		return "just now"
 	if d < 3600.0:
-		return "%d min ago" % int(d / 60.0)
+		return I18n.f("{d} min ago", {"d": "%d" % int(d / 60.0)})
 	if d < 86400.0:
-		return "%d h ago" % int(d / 3600.0)
+		return I18n.f("{d} h ago", {"d": "%d" % int(d / 3600.0)})
 	if d < 86400.0 * 14.0:
-		return "%d d ago" % int(d / 86400.0)
+		return I18n.f("{d} d ago", {"d": "%d" % int(d / 86400.0)})
 	var dt := Time.get_datetime_dict_from_unix_time(int(unix))
 	return "%s %d, %d" % [_month_abbr(int(dt.month)), int(dt.day), int(dt.year)]
 
@@ -1699,7 +1699,7 @@ func _duplicate_world(index: int) -> void:
 	if index < 0 or index >= _world_recs.size():
 		return
 	var src: Dictionary = _world_recs[index]
-	var copy := WorldStore.duplicate_world(str(src.get("id", "")), "%s (copy)" % WorldStore.display_name(src))
+	var copy := WorldStore.duplicate_world(str(src.get("id", "")), I18n.f("{src} (copy)", {"src": WorldStore.display_name(src)}))
 	if copy.is_empty():
 		if _launch_status != null:
 			_launch_status.text = "Could not copy that world."
@@ -1896,8 +1896,7 @@ func _refresh_new_world_panel() -> void:
 		bits.append("Built-in map.")
 		_nw_refetch.visible = false
 	if others > 0:
-		bits.append("%d world%s already on this map — a new one starts empty and leaves %s untouched." % [
-			others, "" if others == 1 else "s", "it" if others == 1 else "them"])
+		bits.append(I18n.f("{others} world{others_2} already on this map — a new one starts empty and leaves {others_3} untouched.", {"others": "%d" % others, "others_2": "" if others == 1 else "s", "others_3": "it" if others == 1 else "them"}))
 	_nw_status_lbl.text = "  ".join(bits)
 	if _nw_refetch.visible and _nw_refetch.button_pressed:
 		_nw_warn_lbl.text = ("Re-downloads this map's terrain, imagery and OSM features. %s"

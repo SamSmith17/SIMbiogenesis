@@ -2747,7 +2747,7 @@ func _draw_suggestion() -> void:
 				var p := Vector2(x, r.position.y if is_in else r.end.y)
 				GraphFastDraw.disc(self, p, clampf(4.0 * _zoom, 2.5, 5.0), Color(ResourceKinds.wire_color(str(list[k][0])), 0.9))
 		if gap and r.size.x > 70.0:
-			draw_string(fnt, r.position + Vector2(8.0, r.size.y - 8.0), "a gap to design",
+			draw_string(fnt, r.position + Vector2(8.0, r.size.y - 8.0), I18n.t("a gap to design"),
 				HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 16.0, UITheme.FONT_XS, UITheme.C_WARN)
 
 
@@ -2842,14 +2842,14 @@ func _draw_element_air() -> void:
 		var at := top + Vector2(hs + 3.0, ts.y * 0.35)
 		GraphFastDraw.rrect(self, Rect2(at - Vector2(3.0, ts.y * 0.85), ts + Vector2(6.0, 4.0)), 4.0,
 			Color(0.04, 0.06, 0.10, 0.85))
-		draw_string(fnt, at, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(lc, 0.95))
-	var leg := "Colour: %s · wires sized by what they carry · dotted = the air" % ElementLens.label(element_lens)
+		draw_string(fnt, at, I18n.t(txt), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(lc, 0.95))
+	var leg := I18n.f("Colour: {element_lens} · wires sized by what they carry · dotted = the air", {"element_lens": ElementLens.label(element_lens)})
 	var lf := UITheme.font("semibold")
 	var lts := lf.get_string_size(leg, HORIZONTAL_ALIGNMENT_LEFT, -1, 13)
 	var lr := Rect2(Vector2(12.0, size.y - 84.0), lts + Vector2(22.0, 10.0))
 	GraphFastDraw.rrect(self, lr, 7.0, Color(0.04, 0.06, 0.10, 0.88))
 	draw_rect(Rect2(lr.position + Vector2(6.0, 6.0), Vector2(4.0, lr.size.y - 12.0)), lc)
-	draw_string(lf, lr.position + Vector2(16.0, 5.0 + lts.y * 0.8), leg, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.92, 0.94, 0.97))
+	draw_string(lf, lr.position + Vector2(16.0, 5.0 + lts.y * 0.8), I18n.t(leg), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.92, 0.94, 0.97))
 
 
 func set_domain_filter(shown: Dictionary, include_unwired: bool = domain_include_unwired) -> void:
@@ -4649,13 +4649,13 @@ func _v3_draw_hint() -> void:
 	var fnt := UITheme.font("medium")
 	var fs := UITheme.FONT_XS + 1
 	var label := str(GraphSchema3D.LABELS.get(view_3d_mode(), "3D"))
-	var txt := "%s  ·  Ctrl+drag to orbit  ·  drag a card over its shell  ·  wheel to zoom  ·  Layout ▾ → Flat ring" % label
+	var txt := I18n.f("{label}  ·  Ctrl+drag to orbit  ·  drag a card over its shell  ·  wheel to zoom  ·  Layout ▾ → Flat ring", {"label": label})
 	var tw := fnt.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 	var ph := float(fs) + 12.0
 	var plate := Rect2(Vector2(14.0, size.y - ph - 14.0), Vector2(tw + 20.0, ph))
 	GraphFastDraw.rrect(self, plate, 8.0, Color(UITheme.C_PANEL.r, UITheme.C_PANEL.g, UITheme.C_PANEL.b, 0.90))
 	draw_rect(plate, Color(UITheme.C_BORDER, 0.75), false, 1.0)
-	draw_string(fnt, plate.position + Vector2(10.0, float(fs) + 3.0), txt,
+	draw_string(fnt, plate.position + Vector2(10.0, float(fs) + 3.0), I18n.t(txt),
 		HORIZONTAL_ALIGNMENT_LEFT, -1, fs, UITheme.C_TEXT_S.lightened(0.15))
 
 
@@ -4753,7 +4753,7 @@ func _draw_ring_regions(center: Vector2, font: Font) -> void:
 			var lp := c + Vector2(cos(mid), sin(mid)) * (r + band * 0.75 * _zoom + float(fs))
 			var title := str(rd.get("title", ""))
 			var tw := font.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-			draw_string(font, lp - Vector2(tw * 0.5, -float(fs) * 0.35), title,
+			draw_string(font, lp - Vector2(tw * 0.5, -float(fs) * 0.35), I18n.t(title),
 				HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(col.r, col.g, col.b, 0.9))
 
 
@@ -4787,7 +4787,7 @@ func _title_band_height(node_screen_h: float) -> float:
 func _draw_fitted_label(pos: Vector2, text: String, max_w: float, fsize: int, color: Color) -> void:
 	var fnt := ThemeDB.fallback_font
 	var shown := GraphNodeLabel.ellipsis(fnt, text, max_w, fsize)
-	draw_string(fnt, pos, shown, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, color)
+	draw_string(fnt, pos, I18n.t(shown), HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, color)
 
 
 ## Cubic control points for a wire. BOTH tangents are "the direction from that
@@ -5441,7 +5441,7 @@ func _draw_temp_wire() -> void:
 				_wire_src_resource_kind, str(_wire_snap.get("resource_kind", "")))
 			var fnt := ThemeDB.fallback_font
 			var msg_col := Color(0.98, 0.45, 0.42, 0.95) if not _wire_snap_valid else Color(0.98, 0.78, 0.35, 0.95)
-			draw_string(fnt, snap_pos + Vector2(12.0, -8.0), msg,
+			draw_string(fnt, snap_pos + Vector2(12.0, -8.0), I18n.t(msg),
 				HORIZONTAL_ALIGNMENT_LEFT, -1, 11, msg_col)
 
 
@@ -6234,7 +6234,7 @@ func _draw_flow_scale_legend(origin: Vector2 = Vector2(12.0, 12.0), mult: float 
 	var box := Rect2(origin if origin.y >= 0.0 else Vector2(origin.x, -origin.y - box_sz.y), box_sz)
 	GraphFastDraw.rrect(self, box, 8.0, Color(0.04, 0.06, 0.10, 0.82))
 	draw_string(UITheme.font("semibold"), box.position + Vector2(pad, pad + 10.0),
-		"Flow width · %s" % GraphFlowStyle.label_of(flow_style), HORIZONTAL_ALIGNMENT_LEFT, -1, 11,
+		I18n.f("Flow width · {flow_style}", {"flow_style": GraphFlowStyle.label_of(flow_style)}), HORIZONTAL_ALIGNMENT_LEFT, -1, 11,
 		Color(0.70, 0.76, 0.84))
 	var y := box.position.y + pad + 16.0
 	for r: Dictionary in rows:
@@ -6581,24 +6581,24 @@ func _flows_value_text(it: Dictionary, iid: String, in_by: Dictionary, out_by: D
 	var vi := float(in_by.get("%s|%s" % [iid, kk], 0.0))
 	var vo := float(out_by.get("%s|%s" % [iid, kk], 0.0))
 	if t == "controller" and ac_wired.has(iid):
-		return "AC out %s" % _flow_fmt("electricity", float(ac_out.get(iid, 0.0)))
+		return I18n.f("AC out {iid}", {"iid": _flow_fmt("electricity", float(ac_out.get(iid, 0.0)))})
 	if _is_battery_type(t) or (t == "compound" and _compound_displays_as_battery(it.get("specs", {}) as Dictionary)):
 		if vi > vo + 1.0:
-			return "charging %s" % _flow_fmt(kk, vi - vo)
+			return I18n.f("charging {vo}", {"vo": _flow_fmt(kk, vi - vo)})
 		if vo > vi + 1.0:
-			return "giving %s" % _flow_fmt(kk, vo - vi)
+			return I18n.f("giving {vi}", {"vi": _flow_fmt(kk, vo - vi)})
 		return "holding"
 	if t == "resource":
 		if vi > vo:
-			return "filling %s" % _flow_fmt(kk, vi - vo)
+			return I18n.f("filling {vo}", {"vo": _flow_fmt(kk, vi - vo)})
 		if vo > vi:
-			return "emptying %s" % _flow_fmt(kk, vo - vi)
+			return I18n.f("emptying {vi}", {"vi": _flow_fmt(kk, vo - vi)})
 		return "steady"
 	if _flows_tier(it) == 0 or vi <= 0.0:
-		return "making %s" % _flow_fmt(kk, vo) if vo > 0.0 else ""
+		return I18n.f("making {vo}", {"vo": _flow_fmt(kk, vo)}) if vo > 0.0 else ""
 	if vo <= 0.0 or t in ["appliance", "acload"] or _is_load_group_item(it):
-		return "using %s" % _flow_fmt(kk, vi)
-	return "%s in · %s out" % [_flow_fmt(kk, vi), _flow_fmt(kk, vo)]
+		return I18n.f("using {vi}", {"vi": _flow_fmt(kk, vi)})
+	return I18n.f("{vi} in · {vo} out", {"vi": _flow_fmt(kk, vi), "vo": _flow_fmt(kk, vo)})
 
 
 func _draw_flows_lens() -> void:
@@ -6617,7 +6617,7 @@ func _draw_flows_lens() -> void:
 		var f := UITheme.font("semibold")
 		var msg := "Nothing is flowing in this scope right now." if flows_window == "now" \
 			else "Nothing flowed in this window."
-		draw_string(f, size * 0.5 - Vector2(220.0, 0.0), msg, HORIZONTAL_ALIGNMENT_CENTER, 440.0, 16,
+		draw_string(f, size * 0.5 - Vector2(220.0, 0.0), I18n.t(msg), HORIZONTAL_ALIGNMENT_CENTER, 440.0, 16,
 			Color(0.70, 0.76, 0.84))
 		_flow_lens.draw(self, size * 0.5, _pan, _zoom, _flows_draw_opts())
 		_draw_cache_active = false
@@ -7726,7 +7726,7 @@ func _draw_flow_label(src_pos: Vector2, tgt_pos: Vector2, wps: Array,
 		lerpf(wire_col.g, 1.0, 0.45),
 		lerpf(wire_col.b, 1.0, 0.45), 0.97)
 	draw_string(fnt, Vector2(rect.position.x + pad.x, rect.get_center().y + fs * 0.36),
-		txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, txt_col)
+		I18n.t(txt), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, txt_col)
 
 
 func _bezier_pos(from: Vector2, c1: Vector2, c2: Vector2, to: Vector2, t: float) -> Vector2:
@@ -9212,7 +9212,7 @@ func _draw_globe_lens() -> void:
 		var fnt0 := ThemeDB.fallback_font
 		var msg := "Globe · waiting for the Sphere of Influence…"
 		var w0 := fnt0.get_string_size(msg, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x
-		draw_string(fnt0, size * 0.5 - Vector2(w0 * 0.5, 0.0), msg,
+		draw_string(fnt0, size * 0.5 - Vector2(w0 * 0.5, 0.0), I18n.t(msg),
 				HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.6, 0.78, 0.95, 0.75))
 		return
 	_draw_soi_reveal_fade(Color(C_CANVAS_BG.r, C_CANVAS_BG.g, C_CANVAS_BG.b, 1.0))
@@ -9304,11 +9304,11 @@ func _draw_world_pins() -> void:
 	_draw_pin_labels(labels, fnt)
 	if _pin_drag_locked and _pin_drag_moved and not _pin_drag_id.is_empty():
 		var it := model.get_item(_pin_drag_id)
-		var hint := "Locked — move its %s in 3D" % _pin_lock_reason(it)
+		var hint := I18n.f("Locked — move its {it} in 3D", {"it": _pin_lock_reason(it)})
 		var hw := fnt.get_string_size(hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
 		var hp := _pin_press_pos + Vector2(14.0, 22.0)
 		draw_rect(Rect2(hp - Vector2(6.0, 14.0), Vector2(hw + 12.0, 20.0)), Color(0.25, 0.08, 0.05, 0.9))
-		draw_string(fnt, hp, hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1.0, 0.8, 0.7))
+		draw_string(fnt, hp, I18n.t(hint), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1.0, 0.8, 0.7))
 
 
 ## Pin names (Phase 4): the selected / hovered / dragged pin's always, the
@@ -9363,7 +9363,7 @@ func _draw_pin_labels(labels: Array, fnt: Font) -> void:
 		var c: Color = l[2]
 		draw_rect(box, Color(0.03, 0.06, 0.11, 0.86 if big else 0.72))
 		draw_rect(box, Color(c.r, c.g, c.b, 0.7 if big else 0.45), false, 1.0)
-		draw_string(fnt, box.position + Vector2(6.0, float(fs) + 2.0), text,
+		draw_string(fnt, box.position + Vector2(6.0, float(fs) + 2.0), I18n.t(text),
 				HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(0.92, 0.96, 1.0) if big else Color(0.82, 0.87, 0.94))
 
 
@@ -9401,7 +9401,7 @@ func _pin_drag_readout(item: Dictionary) -> String:
 	var g := _pin_ground_y(GraphSiteLayout.site_xz(item))
 	if is_nan(g) or absf(e - g) < 0.05:
 		return "  · on the ground"
-	return "  · %+.2f m vs ground" % (e - g)
+	return I18n.f("  · {g} m vs ground", {"g": "%+.2f" % ((e - g))})
 
 
 func _globe_pin_at(pos: Vector2) -> String:
@@ -9745,7 +9745,7 @@ func _draw_elev_soil_probe(origin: Vector2, r_px: float, r_m: float, center3: Ve
 	draw_rect(box, Color(0.03, 0.05, 0.09, 0.88))
 	draw_rect(box, Color(swatch.r, swatch.g, swatch.b, 0.9), false, 1.0)
 	draw_rect(Rect2(box.position + Vector2(8.0, 7.0), Vector2(10.0, 10.0)), swatch)
-	draw_string(fnt, box.position + Vector2(24.0, 16.5), text,
+	draw_string(fnt, box.position + Vector2(24.0, 16.5), I18n.t(text),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.92, 0.95, 1.0))
 
 
@@ -10078,7 +10078,7 @@ func _draw_pbi_bar() -> void:
 		var title := UiText.fit(f_title, "%s %s" % [glyph, str(specs.get("name", iid))],
 			TITLE_PX, pw - PILL_PAD * 2.0, "pbi_pill")
 		var value := str(specs.get("display_value", ""))
-		draw_string(f_title, r.position + Vector2(PILL_PAD, 16.0), title,
+		draw_string(f_title, r.position + Vector2(PILL_PAD, 16.0), I18n.t(title),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, TITLE_PX, C_TEXT)
 		if not value.is_empty():
 			draw_string(f_value, r.position + Vector2(PILL_PAD, 31.0),
@@ -10525,7 +10525,7 @@ func _draw_data_source_badge(rect: Rect2, specs: Dictionary) -> void:
 	var fsize_b := _fit_title_font_size(band_h)
 	var cy: float = rect.position.y + band_h * 0.5 + fsize_b * 0.38
 	var pos := Vector2(rect.position.x + rect.size.x - fsize_b - 8.0, cy)
-	draw_string(fnt, pos, icon_str,
+	draw_string(fnt, pos, I18n.t(icon_str),
 		HORIZONTAL_ALIGNMENT_LEFT, -1, fsize_b, icon_col)
 
 
@@ -10580,7 +10580,7 @@ func _draw_icon_as_node(rect: Rect2, specs: Dictionary, border_col: Color,
 	var fs := int(clampf(minf(inner.size.x, inner.size.y) * 0.62, 8.0, 240.0))
 	var isz := fnt.get_string_size(icon, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
 	var pos := inner.position + (inner.size - isz) * 0.5 + Vector2(0.0, fs * 0.72)
-	draw_string(fnt, pos, icon, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(0.95, 0.97, 1.0, 0.96))
+	draw_string(fnt, pos, I18n.t(icon), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(0.95, 0.97, 1.0, 0.96))
 	_draw_generator_caption(rect, specs)
 
 
@@ -10657,16 +10657,16 @@ func _draw_wind_body(rect: Rect2, specs: Dictionary) -> void:
 	# Readouts at right
 	var tx := inner.position.x + inner.size.x * 0.50
 	var y := inner.position.y + fsize
-	draw_string(fnt, Vector2(tx, y), "Out %.0f W" % (out_kw * 1000.0),
+	draw_string(fnt, Vector2(tx, y), I18n.f("Out {out_kw} W", {"out_kw": "%.0f" % ((out_kw * 1000.0))}),
 		HORIZONTAL_ALIGNMENT_LEFT, -1, fsize + 1, C_AMBER if producing else C_TEXT_M)
 	y += fsize + 3.0
 	draw_string(fnt, Vector2(tx, y), "⌀ %.1f m" % float(specs.get("rotor_diameter_m", 2.1)),
 		HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, C_TEXT)
 	y += fsize + 2.0
-	draw_string(fnt, Vector2(tx, y), "hub %.0f m" % float(specs.get("hub_height_m", 10.0)),
+	draw_string(fnt, Vector2(tx, y), I18n.f("hub {hub_height_m} m", {"hub_height_m": "%.0f" % (float(specs.get("hub_height_m", 10.0)))}),
 		HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, C_TEXT)
 	y += fsize + 2.0
-	draw_string(fnt, Vector2(tx, y), "%.0f W max" % float(specs.get("rated_w", 1000.0)),
+	draw_string(fnt, Vector2(tx, y), I18n.f("{rated_w} W max", {"rated_w": "%.0f" % (float(specs.get("rated_w", 1000.0)))}),
 		HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, C_TEXT_M)
 
 
@@ -10695,17 +10695,17 @@ func _draw_hydro_body(rect: Rect2, specs: Dictionary) -> void:
 	# Readouts at right
 	var tx := inner.position.x + inner.size.x * 0.50
 	var y := inner.position.y + fsize
-	draw_string(fnt, Vector2(tx, y), "Out %.0f W" % (out_kw * 1000.0),
+	draw_string(fnt, Vector2(tx, y), I18n.f("Out {out_kw} W", {"out_kw": "%.0f" % ((out_kw * 1000.0))}),
 		HORIZONTAL_ALIGNMENT_LEFT, -1, fsize + 1, C_AMBER if producing else C_TEXT_M)
 	y += fsize + 3.0
-	draw_string(fnt, Vector2(tx, y), "head %.1f m" % float(specs.get("gross_head_m", 25.0)),
+	draw_string(fnt, Vector2(tx, y), I18n.f("head {gross_head_m} m", {"gross_head_m": "%.1f" % (float(specs.get("gross_head_m", 25.0)))}),
 		HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, C_TEXT)
 	y += fsize + 2.0
 	draw_string(fnt, Vector2(tx, y), "%.1f L/s" % float(specs.get("design_flow_lps", 3.0)),
 		HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, C_TEXT)
 	y += fsize + 2.0
 	var kind := str(specs.get("kind", "pelton")).replace("_", "-")
-	draw_string(fnt, Vector2(tx, y), kind,
+	draw_string(fnt, Vector2(tx, y), I18n.t(kind),
 		HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, C_TEXT_M)
 
 
@@ -10738,13 +10738,13 @@ func _draw_panel_body(rect: Rect2, specs: Dictionary) -> void:
 	y  += fsize + 2.0
 	var out_kw: float  = float(specs.get("current_output_kw", 0.0))
 	if out_kw > 0.0001 or wmp > 0.0:
-		draw_string(fnt, Vector2(tx, y), "Out %.0f W" % (out_kw * 1000.0),
+		draw_string(fnt, Vector2(tx, y), I18n.f("Out {out_kw} W", {"out_kw": "%.0f" % ((out_kw * 1000.0))}),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, C_AMBER)
 		y  += fsize + 2.0
 	var voc:  float  = float(specs.get("voc", 0.0))
 	var vmp:  float  = float(specs.get("vmp", 0.0))
 	if voc > 0.0 and y < inner.end.y - 1.0:
-		draw_string(fnt, Vector2(tx, y), "Voc %.0f  Vmp %.0f" % [voc, vmp],
+		draw_string(fnt, Vector2(tx, y), I18n.f("Voc {voc}  Vmp {vmp}", {"voc": "%.0f" % voc, "vmp": "%.0f" % vmp}),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, maxi(8, fsize - 1), C_TEXT_M)
 
 
@@ -10869,7 +10869,7 @@ func _draw_battery_body(rect: Rect2, specs: Dictionary, item_id: String = "",
 	var x := rect.position.x + 8.0
 	var y := rect.position.y + fsize + 4.0
 	var kwh := float(specs.get("kwh", 0.0))
-	draw_string(fnt, Vector2(x, y), "%.0f%%  %.1fkWh" % [soc * 100.0, kwh], HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, Color(0.94, 0.99, 0.95, 1.0))
+	draw_string(fnt, Vector2(x, y), I18n.f("{soc}%  {kwh}kWh", {"soc": "%.0f" % (soc * 100.0), "kwh": "%.1f" % kwh}), HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, Color(0.94, 0.99, 0.95, 1.0))
 	y += fsize + 4.0
 
 	# Battery silhouette: rounded can + top terminal cap.
@@ -10896,12 +10896,12 @@ func _draw_battery_body(rect: Rect2, specs: Dictionary, item_id: String = "",
 	var info_x := reservoir.position.x + 7.0
 	var info_y := body.position.y + fsize
 	var _chem_tag := BatteryChemistry.label(BatteryChemistry.infer(specs))
-	var _v_line := "%.0fV  %.0fAh" % [float(specs.get("voltage", 12.0)), float(specs.get("ah", 0.0))]
+	var _v_line := I18n.f("{voltage}V  {ah}Ah", {"voltage": "%.0f" % (float(specs.get("voltage", 12.0))), "ah": "%.0f" % (float(specs.get("ah", 0.0)))})
 	if not _chem_tag.is_empty():
 		_v_line += "  " + _chem_tag
-	draw_string(fnt, Vector2(info_x, info_y), _v_line, HORIZONTAL_ALIGNMENT_LEFT, -1, maxi(8, fsize - 1), Color(0.80, 0.95, 0.87, 0.96))
+	draw_string(fnt, Vector2(info_x, info_y), I18n.t(_v_line), HORIZONTAL_ALIGNMENT_LEFT, -1, maxi(8, fsize - 1), Color(0.80, 0.95, 0.87, 0.96))
 	info_y += maxi(9, fsize - 1) + 3.0
-	draw_string(fnt, Vector2(info_x, info_y), "Charge %.0f%%" % (soc * 100.0), HORIZONTAL_ALIGNMENT_LEFT, -1, maxi(8, fsize - 1), Color(0.66, 0.93, 0.77, 0.95))
+	draw_string(fnt, Vector2(info_x, info_y), I18n.f("Charge {soc}%", {"soc": "%.0f" % ((soc * 100.0))}), HORIZONTAL_ALIGNMENT_LEFT, -1, maxi(8, fsize - 1), Color(0.66, 0.93, 0.77, 0.95))
 	info_y += maxi(8, fsize - 2) + 5.0
 
 	var cell_view_mode := bool(specs.get("cell_view_mode", false))
@@ -10920,7 +10920,7 @@ func _draw_battery_body(rect: Rect2, specs: Dictionary, item_id: String = "",
 		var cfill := Rect2(Vector2(crect.position.x + 1.0, crect.position.y + crect.size.y - 1.0 - fh), Vector2(crect.size.x - 2.0, fh))
 		_draw_rounded_rect(cfill, Color(0.39, 0.90, 0.62, 0.78), 2)
 	if cell_view_mode:
-		draw_string(fnt, Vector2(info_x, rect.position.y + rect.size.y - 2.0), "Cell detail mode", HORIZONTAL_ALIGNMENT_LEFT, -1, maxi(8, fsize - 2), Color(0.76, 0.96, 0.85, 0.92))
+		draw_string(fnt, Vector2(info_x, rect.position.y + rect.size.y - 2.0), I18n.t("Cell detail mode"), HORIZONTAL_ALIGNMENT_LEFT, -1, maxi(8, fsize - 2), Color(0.76, 0.96, 0.85, 0.92))
 
 
 func _draw_controller_body(body_rect: Rect2, specs: Dictionary, item_id: String = "",
@@ -10933,21 +10933,18 @@ func _draw_controller_body(body_rect: Rect2, specs: Dictionary, item_id: String 
 	var destroyed := bool(specs.get("destroyed", false))
 	if destroyed:
 		name_ = "DESTROYED"
-	draw_string(fnt, Vector2(x, y), name_,
+	draw_string(fnt, Vector2(x, y), I18n.t(name_),
 		HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, Color(1.0, 0.35, 0.35) if destroyed else C_TEXT)
 	# Live current-limit readout (GraphDcElectrical throttle telemetry): amber
 	# when the controller is clipping the array — the tutorial's core feedback.
 	if not destroyed and bool(specs.get("dc_clipped", false)):
 		y += fsize + 3.0
-		draw_string(fnt, Vector2(x, y), "⚡ %.0f W (%.0f V × %.0f A cap)" % [
-				float(specs.get("dc_delivered_w", 0.0)),
-				float(specs.get("dc_bus_v", 0.0)),
-				float(specs.get("max_charge_amps", 0.0))],
+		draw_string(fnt, Vector2(x, y), I18n.f("⚡ {dc_delivered_w} W ({dc_bus_v} V × {max_charge_amps} A cap)", {"dc_delivered_w": "%.0f" % (float(specs.get("dc_delivered_w", 0.0))), "dc_bus_v": "%.0f" % (float(specs.get("dc_bus_v", 0.0))), "max_charge_amps": "%.0f" % (float(specs.get("max_charge_amps", 0.0)))}),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, maxi(8, fsize - 2), Color(0.95, 0.72, 0.20))
 	if destroyed:
 		var reason := str(specs.get("destroyed_reason", "Over-voltage fault"))
 		y += fsize + 4.0
-		draw_string(fnt, Vector2(x, y), reason,
+		draw_string(fnt, Vector2(x, y), I18n.t(reason),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, maxi(8, fsize - 2), C_TEXT_M)
 		var btn_w := minf(full_rect.size.x - 20.0, 88.0)
 		var btn_h := 22.0
@@ -11087,7 +11084,7 @@ func _draw_load_body(rect: Rect2, specs: Dictionary) -> void:
 	var x     := rect.position.x + 10.0
 	var y     := rect.position.y + fsize + 6.0
 	var name_ := specs.get("name", "Load") as String
-	draw_string(fnt, Vector2(x, y), name_,
+	draw_string(fnt, Vector2(x, y), I18n.t(name_),
 		HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, C_TEXT_S)
 	y += fsize + 4.0
 	# Use avg_watts (live) if present, fall back to watts or max_watts
@@ -11104,7 +11101,7 @@ func _draw_load_body(rect: Rect2, specs: Dictionary) -> void:
 		var badge := "● ON" if state == "on" else "○ OFF"
 		var bcol  := Color(0.27, 0.9, 0.42) if state == "on" else C_TEXT_M
 		var bx    := rect.position.x + rect.size.x - 38.0
-		draw_string(fnt, Vector2(bx, y), badge,
+		draw_string(fnt, Vector2(bx, y), I18n.t(badge),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, bcol)
 
 
@@ -11117,7 +11114,7 @@ func _draw_generic_body(rect: Rect2, specs: Dictionary) -> void:
 	var y := inner.position.y + fsize + 6.0
 	var name_ := specs.get("name", "") as String
 	if not name_.is_empty():
-		draw_string(fnt, Vector2(x, y), name_,
+		draw_string(fnt, Vector2(x, y), I18n.t(name_),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, C_TEXT_S)
 
 
@@ -11190,16 +11187,16 @@ func _draw_compound_body(rect: Rect2, specs: Dictionary, item: Dictionary = {}) 
 	var x := rect.position.x + 8.0
 	var y := rect.position.y + fsize + 4.0
 	var summary: String = specs.get("summary", "Nested graph") as String
-	draw_string(fnt, Vector2(x, y), summary,
+	draw_string(fnt, Vector2(x, y), I18n.t(summary),
 		HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, C_TEXT_S)
 	y += fsize + 4.0
 	var child_count: int = int(specs.get("child_count", 0))
 	var port_in: int = int(specs.get("port_in_count", 0))
 	var port_out: int = int(specs.get("port_out_count", 0))
-	draw_string(fnt, Vector2(x, y), "%s inside" % UiText.count(child_count, "node"),
+	draw_string(fnt, Vector2(x, y), I18n.f("{child_count} inside", {"child_count": UiText.count(child_count, "node")}),
 		HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, C_TEXT)
 	y += fsize + 3.0
-	draw_string(fnt, Vector2(x, y), "In %d  Out %d" % [port_in, port_out],
+	draw_string(fnt, Vector2(x, y), I18n.f("In {port_in}  Out {port_out}", {"port_in": "%d" % port_in, "port_out": "%d" % port_out}),
 		HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, C_TEXT_M)
 
 
@@ -11227,27 +11224,26 @@ func _draw_camp_card(rect: Rect2, specs: Dictionary, item_id: String = "") -> vo
 	var morale := float(specs.get("camp_morale", -1.0))
 	var head := "👥 %d" % present
 	if present != n:
-		head += " of %d" % n
+		head += I18n.f(" of {value}", {"value": "%d" % n})
 	var col := C_TEXT
 	if morale >= 0.0:
 		head += " · " + NpcMorale.label(morale)
 		col = NpcMorale.color(morale)
-	draw_string(fnt, Vector2(x, y), head, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, col)
+	draw_string(fnt, Vector2(x, y), I18n.t(head), HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, col)
 	y += fsize + 4.0
 	# Power line (the simplified per-camp model): SOC, in, out, hours left.
 	if specs.has("camp_soc"):
 		var soc := float(specs.get("camp_soc", 0.0))
-		var txt := "⚡ %d%% · %.1f kW in · %.1f kW out" % [int(round(soc * 100.0)),
-			float(specs.get("camp_pv_kw", 0.0)), float(specs.get("camp_load_kw", 0.0))]
+		var txt := I18n.f("⚡ {soc}% · {camp_pv_kw} kW in · {camp_load_kw} kW out", {"soc": "%d" % (int(round(soc * 100.0))), "camp_pv_kw": "%.1f" % (float(specs.get("camp_pv_kw", 0.0))), "camp_load_kw": "%.1f" % (float(specs.get("camp_load_kw", 0.0)))})
 		var hl := float(specs.get("camp_hours_left", -1.0))
 		if hl >= 0.0 and hl < 48.0:
 			txt += " · %.0f h" % hl
 		var pcol := C_TEXT_M if bool(specs.get("camp_ac", true)) else Color(0.95, 0.4, 0.4)
-		draw_string(fnt, Vector2(x, y), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, pcol)
+		draw_string(fnt, Vector2(x, y), I18n.t(txt), HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, pcol)
 		y += fsize + 3.0
 	var open: Array = specs.get("camp_open", [])
 	if open.is_empty():
-		draw_string(fnt, Vector2(x, y), "all loops closed", HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, C_TEXT_M)
+		draw_string(fnt, Vector2(x, y), I18n.t("all loops closed"), HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, C_TEXT_M)
 		return
 	var lines := 0
 	for kind in open:
@@ -11287,7 +11283,7 @@ func _draw_compound_banner(rect: Rect2, specs: Dictionary) -> bool:
 		var gsz := fnt.get_string_size(glyph, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
 		draw_string(fnt, img.position + Vector2(
 			(img.size.x - gsz.x) * 0.5, (img.size.y + gsz.y * 0.55) * 0.5),
-			glyph, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(0.6, 0.7, 0.95, 0.5))
+			I18n.t(glyph), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(0.6, 0.7, 0.95, 0.5))
 	return true
 
 
@@ -11344,7 +11340,7 @@ func _draw_compound_miniature(rect: Rect2, specs: Dictionary, item: Dictionary) 
 	var fnt := ThemeDB.fallback_font
 	var name_s := str(specs.get("name", "Super Node"))
 	var hf := clampf(header - 4.0, 7.0, 13.0)
-	draw_string(fnt, rect.position + Vector2(6.0, hf), name_s,
+	draw_string(fnt, rect.position + Vector2(6.0, hf), I18n.t(name_s),
 		HORIZONTAL_ALIGNMENT_LEFT, rect.size.x - 10.0, int(hf), C_TEXT_S)
 	# Wires first (behind node chips).
 	var centers: Dictionary = {}
@@ -11383,14 +11379,14 @@ func _draw_processor_body(rect: Rect2, specs: Dictionary) -> void:
 	var x := inner.position.x + (inner.size.x * 0.46 if used_preview else 10.0)
 	var y := inner.position.y + fsize + 5.0
 	var name_ := specs.get("name", "Processor") as String
-	draw_string(fnt, Vector2(x, y), name_,
+	draw_string(fnt, Vector2(x, y), I18n.t(name_),
 		HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, C_TEXT_S)
 	y += fsize + 4.0
 	var es: String = str(specs.get("energy_source", "ac"))
 	if es.is_empty() and float(specs.get("watts", 0.0)) > 0.0:
 		es = "ac"
 	if es == "ac":
-		draw_string(fnt, Vector2(x, y), "⚡ AC in (top port)",
+		draw_string(fnt, Vector2(x, y), I18n.t("⚡ AC in (top port)"),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, fsize - 1, C_AMBER)
 		y += fsize + 2.0
 	var watts: float = float(specs.get("watts", specs.get("max_watts", 0.0)))
@@ -11400,7 +11396,7 @@ func _draw_processor_body(rect: Rect2, specs: Dictionary) -> void:
 		y += fsize + 4.0
 	var rate_str: String = specs.get("output_rate", "") as String
 	if not rate_str.is_empty():
-		draw_string(fnt, Vector2(x, y), rate_str,
+		draw_string(fnt, Vector2(x, y), I18n.t(rate_str),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, C_TEXT_M)
 	for dc_o: Variant in (specs.get("outputs", []) as Array):
 		if dc_o is Dictionary and str((dc_o as Dictionary).get("kind", "")) == "dc_electricity":
@@ -11452,7 +11448,7 @@ func _draw_shelly4pm_body(rect: Rect2, specs: Dictionary) -> void:
 		total_w += float(specs.get("c%d_power_w" % ci, 0.0))
 	var y := inner.position.y + fsize + 1.0
 	draw_string(fnt, Vector2(inner.position.x, y),
-		"Total  %.0f W" % total_w,
+		I18n.f("Total  {total_w} W", {"total_w": "%.0f" % total_w}),
 		HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, C_AMBER)
 	y += fsize + 5.0
 
@@ -11485,14 +11481,14 @@ func _draw_shelly4pm_body(rect: Rect2, specs: Dictionary) -> void:
 		# Circuit name (truncated)
 		var name_x := dot_x + dot_r + 5.0
 		var name_short := ci_name if ci_name.length() <= 8 else ci_name.substr(0, 8)
-		draw_string(fnt, Vector2(name_x, y), name_short,
+		draw_string(fnt, Vector2(name_x, y), I18n.t(name_short),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, C_TEXT_S)
 
 		# Power reading (right-aligned)
 		var pw_str  := "%.0fW" % ci_power
 		var pw_col  := C_AMBER if ci_on else C_TEXT_M
 		var pw_x    := inner.end.x - fsize * pw_str.length() * 0.62
-		draw_string(fnt, Vector2(pw_x, y), pw_str,
+		draw_string(fnt, Vector2(pw_x, y), I18n.t(pw_str),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, pw_col)
 
 		# Thin separator line
@@ -11545,7 +11541,7 @@ func _draw_resource_body(rect: Rect2, specs: Dictionary, item: Dictionary = {}) 
 
 	var name_ := specs.get("name", ResourceKinds.display_name(kind)) as String
 	draw_string(fnt, Vector2(inner.position.x, inner.position.y + fsize),
-		name_, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, C_TEXT_S if not is_ghost else C_TEXT_M)
+		I18n.t(name_), HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, C_TEXT_S if not is_ghost else C_TEXT_M)
 
 	var unlimited: bool = bool(specs.get("unlimited_capacity", false))
 	var is_outlet_sink: bool = bool(specs.get("outlet_sink", false))
@@ -11561,7 +11557,7 @@ func _draw_resource_body(rect: Rect2, specs: Dictionary, item: Dictionary = {}) 
 	elif not unlimited and not allow_negative:
 		hub_lbl = "%.0f%%" % (level * 100.0)
 	draw_string(fnt, Vector2(bar_pos.x + 2.0, bar_pos.y + bar_h * 0.5 + fsize * 0.35),
-		hub_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, pct_col)
+		I18n.t(hub_lbl), HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, pct_col)
 
 	var mode_lbl := ""
 	if in_deficit:
@@ -11576,7 +11572,7 @@ func _draw_resource_body(rect: Rect2, specs: Dictionary, item: Dictionary = {}) 
 			UITheme.C_WARN if in_deficit else C_TEXT_M)
 	elif not stock_str.is_empty():
 		draw_string(fnt, Vector2(inner.position.x, bar_pos.y - 3.0),
-			stock_str, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize - 1, C_TEXT_M)
+			I18n.t(stock_str), HORIZONTAL_ALIGNMENT_LEFT, -1, fsize - 1, C_TEXT_M)
 
 	var infl: float = float(specs.get("inflow_rate", 0.0))
 	var outf: float = float(specs.get("outflow_rate", 0.0))
@@ -11610,14 +11606,14 @@ func _draw_catchment_body(rect: Rect2, specs: Dictionary) -> void:
 	var area_lbl := "%.0f m²" % float(specs.get("area_m2", 10.0))
 	if bool(specs.get("use_soi_area", false)):
 		area_lbl = "SoI area"
-	draw_string(fnt, Vector2(x, y), area_lbl,
+	draw_string(fnt, Vector2(x, y), I18n.t(area_lbl),
 		HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, C_TEXT)
 	y += fsize + 3.0
 	if str(specs.get("catchment_kind", "rain")) == "biomass":
-		draw_string(fnt, Vector2(x, y), "legacy · use Grow Bed",
+		draw_string(fnt, Vector2(x, y), I18n.t("legacy · use Grow Bed"),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, fsize - 1, C_TEXT_M)
 	else:
-		draw_string(fnt, Vector2(x, y), "runoff %.0f%%" % (float(specs.get("runoff_coeff", 0.85)) * 100.0),
+		draw_string(fnt, Vector2(x, y), I18n.f("runoff {runoff_coeff}%", {"runoff_coeff": "%.0f" % ((float(specs.get("runoff_coeff", 0.85)) * 100.0))}),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, fsize - 1, C_TEXT_M)
 
 
@@ -11632,24 +11628,24 @@ func _draw_plant_body(rect: Rect2, specs: Dictionary) -> void:
 	var area_lbl := "%.0f m²" % float(specs.get("area_m2", 10.0))
 	if bool(specs.get("use_soi_area", false)):
 		area_lbl = "SoI area"
-	draw_string(fnt, Vector2(x, y), area_lbl,
+	draw_string(fnt, Vector2(x, y), I18n.t(area_lbl),
 		HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, C_TEXT)
 	y += fsize + 3.0
 	var rate := float(specs.get("biomass_kg_h", 0.0))
 	var rate_col := C_AMBER if rate > 0.0001 else C_TEXT_M
 	var rate_str: String
 	if rate >= 0.01:
-		rate_str = "%.2f kg/h" % rate
+		rate_str = I18n.f("{rate} kg/h", {"rate": "%.2f" % rate})
 	elif rate > 0.0001:
 		rate_str = "%.1f g/h" % (rate * 1000.0)
 	else:
 		rate_str = "0 kg/h"
-	draw_string(fnt, Vector2(x, y), rate_str,
+	draw_string(fnt, Vector2(x, y), I18n.t(rate_str),
 		HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, rate_col)
 	y += fsize + 2.0
 	var sun_f := float(specs.get("sunlight_factor", 1.0))
 	if sun_f < 0.995 and y < rect.end.y - 2.0:
-		draw_string(fnt, Vector2(x, y), "shade %.0f%%" % (sun_f * 100.0),
+		draw_string(fnt, Vector2(x, y), I18n.f("shade {sun_f}%", {"sun_f": "%.0f" % ((sun_f * 100.0))}),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, maxi(8, fsize - 1), C_TEXT_M)
 
 
@@ -11935,9 +11931,9 @@ func _draw_empty_state_prompt() -> void:
 	var c := Vector2(size.x * 0.5, size.y * 0.5)
 	var tw := fnt.get_string_size(title, HORIZONTAL_ALIGNMENT_CENTER, -1, 20).x
 	var sw := fnt.get_string_size(sub, HORIZONTAL_ALIGNMENT_CENTER, -1, 13).x
-	draw_string(fnt, c - Vector2(tw * 0.5, 6.0), title, HORIZONTAL_ALIGNMENT_LEFT, -1, 20,
+	draw_string(fnt, c - Vector2(tw * 0.5, 6.0), I18n.t(title), HORIZONTAL_ALIGNMENT_LEFT, -1, 20,
 			Color(0.62, 0.70, 0.82, 0.85))
-	draw_string(fnt, c - Vector2(sw * 0.5, -18.0), sub, HORIZONTAL_ALIGNMENT_LEFT, -1, 13,
+	draw_string(fnt, c - Vector2(sw * 0.5, -18.0), I18n.t(sub), HORIZONTAL_ALIGNMENT_LEFT, -1, 13,
 			Color(0.52, 0.60, 0.72, 0.7))
 
 
@@ -12073,15 +12069,15 @@ func _draw_radial_guides(origin: Vector2, r_px: float) -> void:
 	if wr * s > 4.0:
 		_draw_site_ring(origin, Vector2.ZERO, wr, Color(0.35, 0.95, 1.0, 0.75), 2.5, 96)
 	var fnt := ThemeDB.fallback_font
-	var msg := "Radial · R=%.0f m · Shift+drag prop = face tangent (SoI rim unchanged)" % wr
+	var msg := I18n.f("Radial · R={wr} m · Shift+drag prop = face tangent (SoI rim unchanged)", {"wr": "%.0f" % wr})
 	if not radial_layout_mode:
-		msg = "Working R=%.0f m · enable Radial for auto-yaw · Shift+drag = tangent" % wr
+		msg = I18n.f("Working R={wr} m · enable Radial for auto-yaw · Shift+drag = tangent", {"wr": "%.0f" % wr})
 	# The caption sits under the ring's southern point — wherever the camera
 	# puts it.
 	var cap_at: Variant = _site_point_canvas(origin, Vector2(0.0, r_m))
 	if cap_at is Vector2:
 		draw_string(fnt, (cap_at as Vector2) + Vector2(-140.0, 16.0),
-				msg, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.55, 0.9, 1.0, 0.85))
+				I18n.t(msg), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.55, 0.9, 1.0, 0.85))
 	var iid := _item_drag_id if _item_dragging else selected_item_id
 	if iid.is_empty() or model == null:
 		return
@@ -12290,7 +12286,7 @@ func _draw_prop_radial_preview() -> void:
 	draw_line(cen_cv, prop_cv, col, 2.0, true)
 	draw_circle(prop_cv, 4.0, col)
 	draw_string(ThemeDB.fallback_font, (cen_cv as Vector2) + Vector2(6.0, -6.0),
-			"Radial R=%.0f m · tangent" % radius, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, col)
+			I18n.f("Radial R={radius} m · tangent", {"radius": "%.0f" % radius}), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, col)
 
 
 ## Project a world point to canvas for the radial overlay: through the preview
@@ -12904,11 +12900,10 @@ func _draw_water_network_site(npc_r: Object) -> void:
 				draw_circle(sp as Vector2, rr * 0.45, C_CANVAS_BG)
 	if _wire_dragging and _wire_drag_is_turbine_water():
 		var hint := "Drop on a stream to tap it for this turbine" if hint_fid.is_empty() \
-			else "Release: tap %s as the penstock" % (str(_wire_stream_hit.get("name", "")) \
-				if not str(_wire_stream_hit.get("name", "")).is_empty() else "this stream")
+			else I18n.f("Release: tap {name} as the penstock", {"name": (str(_wire_stream_hit.get("name", "")) if not str(_wire_stream_hit.get("name", "")).is_empty() else "this stream")})
 		var font := ThemeDB.fallback_font
 		var at := _wire_src_pos + Vector2(14.0, -14.0)
-		draw_string(font, at, hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1.0, 0.92, 0.35, 0.95))
+		draw_string(font, at, I18n.t(hint), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1.0, 0.92, 0.35, 0.95))
 
 
 ## Site Plan: the player's imported points of interest (core/poi/) — a pin
@@ -12948,7 +12943,7 @@ func _poi_place_press(screen_pos: Vector2) -> bool:
 		return true
 	var it := model.get_item(str(sel[0]))
 	if it.is_empty() or model.item_has_3d_anchor(it):
-		_ct_flash("%s already has its place in 3D" % GraphPortLabels.node_name(it))
+		_ct_flash(I18n.f("{it} already has its place in 3D", {"it": GraphPortLabels.node_name(it)}))
 		return true
 	var loader := _terrain_loader_node()
 	var world := Vector3.INF
@@ -13005,7 +13000,7 @@ func _draw_poi_site(npc_r: Object) -> void:
 			continue
 		var at := top + Vector2(h * 0.3 + 5.0, 4.0)
 		draw_string_outline(font, at, label, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, 4, ink)
-		draw_string(font, at, label, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.95, 0.96, 0.98, 0.97))
+		draw_string(font, at, I18n.t(label), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.95, 0.96, 0.98, 0.97))
 
 
 func _draw_site_line(npc_r: Object, pts: PackedVector2Array, modes: Array, col: Color, w: float) -> void:
@@ -13657,9 +13652,9 @@ func _draw_unplaced_tray() -> void:
 	draw_rect(tray, Color(0.06, 0.09, 0.16, 0.92), true)
 	draw_rect(tray, Color(0.25, 0.55, 0.85, 0.55), false, 1.5)
 	var fnt := ThemeDB.fallback_font
-	var label := "Unplaced (%d) — drop onto SoI disc (wires show once placed)" % list.size() \
+	var label := I18n.f("Unplaced ({list}) — drop onto SoI disc (wires show once placed)", {"list": "%d" % list.size()}) \
 		if list.size() > 0 else "Unplaced (0)"
-	draw_string(fnt, tray.position + Vector2(10.0, -4.0), label,
+	draw_string(fnt, tray.position + Vector2(10.0, -4.0), I18n.t(label),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.7, 0.85, 1.0, 0.85))
 	# Soft glow on the SoI disc when items wait to be placed.
 	if list.size() > 0:
@@ -13681,9 +13676,9 @@ func _draw_unplaced_tray() -> void:
 			var f2 := ThemeDB.fallback_font
 			var w1 := f2.get_string_size(hint1, HORIZONTAL_ALIGNMENT_CENTER, -1, 15).x
 			var w2 := f2.get_string_size(hint2, HORIZONTAL_ALIGNMENT_CENTER, -1, 12).x
-			draw_string(f2, origin + Vector2(-w1 * 0.5, -6.0), hint1,
+			draw_string(f2, origin + Vector2(-w1 * 0.5, -6.0), I18n.t(hint1),
 					HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.85, 0.93, 1.0, 0.9))
-			draw_string(f2, origin + Vector2(-w2 * 0.5, 16.0), hint2,
+			draw_string(f2, origin + Vector2(-w2 * 0.5, 16.0), I18n.t(hint2),
 					HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.6, 0.78, 0.95, 0.75))
 
 
@@ -13906,7 +13901,7 @@ func _draw_site_plan_chip_label(rect: Rect2, title: String, is_sel: bool) -> voi
 		var ts := fnt.get_string_size(shown, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize)
 		# Centered in the chip so it stays locked when zooming.
 		draw_string(fnt, Vector2(c.x - ts.x * 0.5, c.y + float(fsize) * 0.35),
-				shown, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, Color(0.9, 0.95, 1.0, 0.95))
+				I18n.t(shown), HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, Color(0.9, 0.95, 1.0, 0.95))
 		return
 	# Too small to fit inside — selected only: callout scaled with zoom.
 	if not is_sel:
@@ -13919,7 +13914,7 @@ func _draw_site_plan_chip_label(rect: Rect2, title: String, is_sel: bool) -> voi
 	var call_off := Vector2(
 		maxf(rect.size.x * 0.5, 6.0 * z) + 4.0 * z,
 		-6.0 * z)
-	draw_string(fnt, c + call_off, title,
+	draw_string(fnt, c + call_off, I18n.t(title),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, call_fs, Color(0.95, 0.98, 1.0, 0.95))
 
 
@@ -13927,7 +13922,7 @@ func _site_plan_chip_title(item: Dictionary, specs: Dictionary, itype: String) -
 	if itype == "compound" and str(specs.get("compound_kind", "")) in ["array", "pv_design"]:
 		var n := int(specs.get("array_panel_units", specs.get("panel_count", specs.get("child_count", 0))))
 		if n > 0:
-			return "Array · %d" % n
+			return I18n.f("Array · {value}", {"value": "%d" % n})
 		return "Solar Array"
 	return str(specs.get("name", itype.capitalize()))
 
@@ -14150,7 +14145,7 @@ func _draw_outlined_string(fnt: Font, center_baseline: Vector2, text: String,
 	# One outline pass (it was the string drawn eight times at offsets).
 	var o := maxi(2, int(round(2.8 * _zoom)))
 	draw_string_outline(fnt, origin, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, o, outline)
-	draw_string(fnt, origin, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, fill)
+	draw_string(fnt, origin, I18n.t(text), HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, fill)
 
 
 ## Weather-forecast sun: bright disc + triangular rays (pulse when active).
@@ -14425,7 +14420,7 @@ func _ct_pick_target(pin: String, at: Vector2) -> void:
 	var src_it := model.get_item(_ct_src_item)
 	var tports := _ct_ports(model.get_item(pin), src_it, _ct_src_handle)
 	if tports.is_empty():
-		_ct_flash("No port on %s takes this wire" % GraphPortLabels.node_name(model.get_item(pin)))
+		_ct_flash(I18n.f("No port on {pin} takes this wire", {"pin": GraphPortLabels.node_name(model.get_item(pin))}))
 		return
 	if tports.size() == 1:
 		_ct_commit(pin, str((tports[0] as Dictionary).get("id", "")))
@@ -14441,11 +14436,10 @@ func _ct_offer_place(item_id: String, world: Vector3, at: Vector2, as_source: bo
 	if it.is_empty() or not is_finite(world.x):
 		return
 	if str(it.get("type", "")) == "pbi" or _pin_locked(it):
-		_ct_flash("%s has no place of its own in 3D — it follows its %s" % [
-			GraphPortLabels.node_name(it), _pin_lock_reason(it)])
+		_ct_flash(I18n.f("{it} has no place of its own in 3D — it follows its {it_2}", {"it": GraphPortLabels.node_name(it), "it_2": _pin_lock_reason(it)}))
 		return
 	var menu := _ct_menu_reset()
-	menu.add_separator("%s has no place in 3D yet" % GraphPortLabels.node_name(it))
+	menu.add_separator(I18n.f("{it} has no place in 3D yet", {"it": GraphPortLabels.node_name(it)}))
 	menu.add_item("Place it here", 0)
 	menu.add_item("Cancel", 1)
 	menu.id_pressed.connect(func(i: int) -> void:
@@ -14461,7 +14455,7 @@ func _ct_after_place(item_id: String, at: Vector2, as_source: bool) -> void:
 	if not connect_tool_active or model == null:
 		return
 	if not model.item_has_3d_anchor(model.get_item(item_id)):
-		_ct_flash("Could not place %s there" % GraphPortLabels.node_name(model.get_item(item_id)))
+		_ct_flash(I18n.f("Could not place {item_id} there", {"item_id": GraphPortLabels.node_name(model.get_item(item_id))}))
 		return
 	if as_source:
 		_ct_pick_source(item_id, at)
@@ -14559,18 +14553,17 @@ func _draw_connect_tool() -> void:
 				draw_circle(p2, 4.0, UITheme.C_AMBER)
 			prev2 = p2
 		var src_it := model.get_item(_ct_src_item)
-		hint = "From %s · %s — click ground for a bend, the other node to connect (RMB back · Esc)" % [
-			GraphPortLabels.port_label(src_it, _ct_src_handle), ConduitLength.format(total)]
+		hint = I18n.f("From {ct_src_handle} · {total} — click ground for a bend, the other node to connect (RMB back · Esc)", {"ct_src_handle": GraphPortLabels.port_label(src_it, _ct_src_handle), "total": ConduitLength.format(total)})
 	var hw := fnt.get_string_size(hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
 	var box := Rect2(Vector2((size.x - hw) * 0.5 - 10.0, size.y - 46.0), Vector2(hw + 20.0, 26.0))
 	draw_rect(box, Color(0.03, 0.06, 0.11, 0.9))
 	draw_rect(box, Color(UITheme.C_AMBER, 0.7), false, 1.0)
-	draw_string(fnt, box.position + Vector2(10.0, 18.0), hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.95, 0.92, 0.8))
+	draw_string(fnt, box.position + Vector2(10.0, 18.0), I18n.t(hint), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.95, 0.92, 0.8))
 	if Time.get_ticks_msec() < _ct_flash_until:
 		var fw := fnt.get_string_size(_ct_flash_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
 		var fb := Rect2(Vector2((size.x - fw) * 0.5 - 10.0, size.y - 78.0), Vector2(fw + 20.0, 26.0))
 		draw_rect(fb, Color(0.25, 0.08, 0.05, 0.92))
-		draw_string(fnt, fb.position + Vector2(10.0, 18.0), _ct_flash_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13,
+		draw_string(fnt, fb.position + Vector2(10.0, 18.0), I18n.t(_ct_flash_text), HORIZONTAL_ALIGNMENT_LEFT, -1, 13,
 			Color(1.0, 0.82, 0.72))
 
 
@@ -14793,7 +14786,7 @@ func _draw_lens_run_pills() -> void:
 		GraphCard._sb(self, rect, Color(0.04, 0.06, 0.11, 0.9), int(rect.size.y * 0.5),
 			Color(col.r, col.g, col.b, 0.85 if must else 0.55), 1)
 		draw_string(fnt, Vector2(rect.position.x + pad.x, rect.get_center().y + fs * 0.36),
-			txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs,
+			I18n.t(txt), HORIZONTAL_ALIGNMENT_LEFT, -1, fs,
 			Color(lerpf(col.r, 1.0, 0.45), lerpf(col.g, 1.0, 0.45), lerpf(col.b, 1.0, 0.45), 0.97))
 
 

@@ -22,7 +22,7 @@ static func open(path: String, project_root: String = "res://", space_dir: Strin
 	var base := base_part(path)
 	out["base"] = base
 	if not FileAccess.file_exists(base):
-		out["error"] = "This is part of a bigger pack — %s needs to be in the same folder." % base.get_file()
+		out["error"] = I18n.f("This is part of a bigger pack — {file} needs to be in the same folder.", {"file": base.get_file()})
 		return out
 	var zr := ZIPReader.new()
 	if zr.open(base) != OK:
@@ -30,7 +30,7 @@ static func open(path: String, project_root: String = "res://", space_dir: Strin
 		return out
 	if not zr.file_exists(AssetPackFormat.MANIFEST):
 		zr.close()
-		out["error"] = "This zip is not a SIMbiogenesis asset pack (no %s inside)." % AssetPackFormat.MANIFEST
+		out["error"] = I18n.f("This zip is not a SIMbiogenesis asset pack (no {manifest} inside).", {"manifest": AssetPackFormat.MANIFEST})
 		return out
 	var parsed: Variant = JSON.parse_string(zr.read_file(AssetPackFormat.MANIFEST).get_string_from_utf8())
 	zr.close()
@@ -61,20 +61,20 @@ static func open(path: String, project_root: String = "res://", space_dir: Strin
 	for i in parts.size():
 		var r := ZIPReader.new()
 		if r.open(parts[i]) != OK:
-			out["error"] = "%s could not be opened." % parts[i].get_file()
+			out["error"] = I18n.f("{file} could not be opened.", {"file": parts[i].get_file()})
 			return out
 		for entry in r.get_files():
 			if entry.ends_with("/"):
 				continue
 			if not AssetPackFormat.entry_allowed(entry):
 				r.close()
-				out["error"] = "The pack contains a file that may not be installed: %s" % entry
+				out["error"] = I18n.f("The pack contains a file that may not be installed: {entry}", {"entry": entry})
 				return out
 			if entry == AssetPackFormat.MANIFEST or entry == AssetPackFormat.HASHES:
 				continue
 			if not files.has(entry):
 				r.close()
-				out["error"] = "The pack contains a file its manifest does not list: %s" % entry
+				out["error"] = I18n.f("The pack contains a file its manifest does not list: {entry}", {"entry": entry})
 				return out
 			where[entry] = i
 		if r.file_exists(AssetPackFormat.HASHES):
@@ -84,7 +84,7 @@ static func open(path: String, project_root: String = "res://", space_dir: Strin
 		r.close()
 	for z in files:
 		if not where.has(z):
-			out["error"] = "The pack is incomplete: %s is missing." % str(z)
+			out["error"] = I18n.f("The pack is incomplete: {z} is missing.", {"z": str(z)})
 			return out
 	out["where"] = where
 	out["hashes"] = hashes

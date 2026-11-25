@@ -36,7 +36,7 @@ func run(ctx: TourContext) -> void:
 	if not ctx.require(ui != null, "the prop editor exists"):
 		return
 	ui.call("open_for_prop", str(rec.get("id", "")))
-	ctx.caption("%s — move, rotate, duplicate, delete" % _display_name(ctx, rec), 3.5)
+	ctx.caption(I18n.f("{rec} — move, rotate, duplicate, delete", {"rec": _display_name(ctx, rec)}), 3.5)
 	await ctx.fly([[eye, at + Vector3.UP], [at - f.rotated(Vector3.UP, 0.5) * 8.0 + Vector3.UP * 3.5, at + Vector3.UP]], 4.0)
 	await ctx.hero()
 	await ctx.wait(1.0)

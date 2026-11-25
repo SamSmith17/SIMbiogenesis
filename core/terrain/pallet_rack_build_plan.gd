@@ -287,26 +287,26 @@ static func _install(P: Dictionary, kind: String, ids: Array, crew_min: int, cre
 ## Job labels in words (the build site's progress line shows them).
 static func _frame_name(fk: String) -> String:
 	var b := fk.split(",")
-	return "upright frame %d" % (int(b[1]) + 1) if int(b[0]) == 0 		else "upright frame %d of row %d" % [int(b[1]) + 1, int(b[0]) + 1]
+	return I18n.f("upright frame {b}", {"b": "%d" % ((int(b[1]) + 1))}) if int(b[0]) == 0 		else I18n.f("upright frame {b} of row {b_2}", {"b": "%d" % (int(b[1]) + 1), "b_2": "%d" % (int(b[0]) + 1)})
 
 
 static func _beam_name(bid: String) -> String:
 	var k := (_parse(bid)[1] as String).get_slice(":", 1).split(",")
 	if k.size() < 3:
 		return "a beam"
-	return "a level-%d beam of bay %d" % [int(k[0]) + 1, int(k[2]) + 1]
+	return I18n.f("a level-{k} beam of bay {k_2}", {"k": "%d" % (int(k[0]) + 1), "k_2": "%d" % (int(k[2]) + 1)})
 
 
 static func _cell_name(ck: String) -> String:
 	var b := ck.split(",")
 	if b.size() < 3:
 		return "a bay"
-	return "bay %d, level %d" % [int(b[0]) + 1, int(b[2]) + 1] if b[1] == "0" 		else "bay %d, column %d, level %d" % [int(b[0]) + 1, int(b[1]) + 1, int(b[2]) + 1]
+	return I18n.f("bay {b}, level {b_2}", {"b": "%d" % (int(b[0]) + 1), "b_2": "%d" % (int(b[2]) + 1)}) if b[1] == "0" 		else I18n.f("bay {b}, column {b_2}, level {b_3}", {"b": "%d" % (int(b[0]) + 1), "b_2": "%d" % (int(b[1]) + 1), "b_3": "%d" % (int(b[2]) + 1)})
 
 
 static func _wall_name(wk: String) -> String:
 	var b := wk.split(",")
-	return "the %s wall" % b[0] if b.size() < 2 or b[1] == "0" else "the %s wall, panel %d" % [b[0], int(b[1]) + 1]
+	return I18n.f("the {b} wall", {"b": b[0]}) if b.size() < 2 or b[1] == "0" else I18n.f("the {b} wall, panel {b_2}", {"b": b[0], "b_2": "%d" % (int(b[1]) + 1)})
 
 
 const _ELEMENT_WORDS := {"door": "the door", "window": "the window", "stair": "the stairs",
@@ -462,7 +462,7 @@ static func _plan_racking(P: Dictionary, ids: Array, prev_end: Array) -> Diction
 				else:
 					high.append([bid, cj])
 			var rel := _job(P, "release", [], low_jobs + seat_deps, 0, 0, T_RELEASE_S, [],
-				{"release_of": raised, "label": "release the frames of bay %d, row %d" % [b + 1, r + 1]})
+				{"release_of": raised, "label": I18n.f("release the frames of bay {b}, row {r}", {"b": "%d" % (b + 1), "r": "%d" % (r + 1)})})
 			var hi_chain: Array = [rel]
 			for h in high:
 				var hid: String = h[0]
@@ -979,7 +979,7 @@ static func plan_units(units: Dictionary, crew_n: int, opts: Dictionary = {}) ->
 		var group := "stage:%d" % sk
 		P["group"] = group
 		defaults.append({"group": group, "with_prev": false})
-		labels[group] = "Stage %d · %s" % [si + 1, _piece_words(kind, ids.size(), units[ids[0]].get("words", []))]
+		labels[group] = I18n.f("Stage {si} · {words}", {"si": "%d" % (si + 1), "words": _piece_words(kind, ids.size(), units[ids[0]].get("words", []))})
 		for g in _chunks(ids, per):
 			for id in g:
 				_unit_rec(P, id, kind)
@@ -1024,7 +1024,7 @@ const STRIKE_VERBS := [
 
 static func strike_label(label: String) -> String:
 	if label.begins_with("carry "):
-		return "carry %s back to the yard" % label.trim_prefix("carry ")
+		return I18n.f("carry {trim_prefix} back to the yard", {"trim_prefix": label.trim_prefix("carry ")})
 	for pr in STRIKE_VERBS:
 		if label.begins_with(str(pr[0])):
 			return str(pr[1]) + label.trim_prefix(str(pr[0]))
@@ -2037,7 +2037,5 @@ static func _cf_worker_at(out: Dictionary, s: Dictionary, job: Dictionary, t: fl
 static func summary(tl: Dictionary) -> String:
 	var s := int(tl["makespan"])
 	var b: Array = tl["blocked"]
-	var span := "%d h %02d min" % [s / 3600, (s % 3600) / 60] if s >= 3600 else "%d min" % maxi(1, s / 60)
-	return "crew %d · %s · %s%s" % [int(tl["crew"]), span,
-		UiText.count((tl["jobs"] as Array).size(), "job"),
-		(" · %d can't start" % b.size()) if not b.is_empty() else ""]
+	var span := I18n.f("{value} h {value_2} min", {"value": "%d" % (s / 3600), "value_2": "%02d" % ((s % 3600) / 60)}) if s >= 3600 else I18n.f("{maxi} min", {"maxi": "%d" % maxi(1, s / 60)})
+	return I18n.f("crew {crew} · {span} · {jobs}{is_empty}", {"crew": "%d" % int(tl["crew"]), "span": span, "jobs": UiText.count((tl["jobs"] as Array).size(), "job"), "is_empty": (" · %d can't start" % b.size()) if not b.is_empty() else ""})

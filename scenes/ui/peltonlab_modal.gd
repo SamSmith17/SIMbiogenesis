@@ -160,7 +160,7 @@ func _spec_from_turbine() -> Dictionary:
 	var saved: Dictionary = sp.get("pelton_spec", {}) as Dictionary
 	var s := PeltonLabSpec.resolve(saved if not saved.is_empty() else PeltonLabPresets.classic_spec())
 	if saved.is_empty():
-		s["name"] = "%s wheel" % str(sp.get("name", "Turbine"))
+		s["name"] = I18n.f("{name} wheel", {"name": str(sp.get("name", "Turbine"))})
 		s["jets"]["count"] = clampi(int(sp.get("nozzle_count", 1)), 1, 2)
 		s["jets"]["d_mm"] = float(sp.get("nozzle_diameter_mm", s["jets"]["d_mm"]))
 	return s
@@ -660,7 +660,7 @@ func _bolt_items() -> Array:
 func _shaft_items() -> Array:
 	var out: Array = []
 	for s in PeltonLabParts.SHAFTS:
-		out.append([float(s), "%.0f mm" % float(s)])
+		out.append([float(s), I18n.f("{value} mm", {"value": "%.0f" % float(s)})])
 	return out
 
 
@@ -806,7 +806,7 @@ func _on_match_ratio() -> void:
 	var dr: Dictionary = _spec["drive"]
 	match str(dr["type"]):
 		"direct":
-			_status("A direct drive turns the generator at the wheel's speed — choose a belt or gears to change the ratio (it wants %.2f : 1)." % want)
+			_status(I18n.f("A direct drive turns the generator at the wheel's speed — choose a belt or gears to change the ratio (it wants {want} : 1).", {"want": "%.2f" % want}))
 		"vbelt":
 			dr["driven_d_mm"] = clampf(snappedf(float(dr["driver_d_mm"]) / want, 1.0), 63.0, 1000.0)
 		_:
@@ -896,19 +896,19 @@ func _refresh_numbers() -> void:
 	var rn: Dictionary = _design["runner"]
 	var r: Dictionary = _design["rules"]
 	var rows := [
-		["Water", "%.2f L/s at %.1f m net" % [float(p["q_lps"]), float(p["h_net_m"])]],
+		["Water", I18n.f("{q_lps} L/s at {h_net_m} m net", {"q_lps": "%.2f" % float(p["q_lps"]), "h_net_m": "%.1f" % float(p["h_net_m"])})],
 		["Jet", "%.1f m/s" % float(p["v_jet_ms"])],
-		["Pitch circle", "Ø %.0f mm (m = %.1f)" % [float(rn["pcd_mm"]), float(r["m"])]],
-		["Wheel speed", "%d rpm (runaway %d)" % [int(round(float(p["rpm"]))), int(round(float(p["rpm_runaway"])))]],
-		["Torque", "%.1f N·m (stalled %.0f)" % [float(p["torque_nm"]), float(p["t_stall_nm"])]],
-		["Runner", "%.0f %% (rules × %.2f)" % [float(p["eta_runner"]) * 100.0, float(r["factor"])]],
-		["Generator", "%d rpm, %.0f %%, %.1f V open circuit" % [int(round(float(p["gen_rpm"]))), float(p["gen_eff"]) * 100.0, float(p["v_oc"])]],
+		["Pitch circle", I18n.f("Ø {pcd_mm} mm (m = {m})", {"pcd_mm": "%.0f" % float(rn["pcd_mm"]), "m": "%.1f" % float(r["m"])})],
+		["Wheel speed", I18n.f("{rpm} rpm (runaway {rpm_runaway})", {"rpm": "%d" % (int(round(float(p["rpm"])))), "rpm_runaway": "%d" % (int(round(float(p["rpm_runaway"]))))})],
+		["Torque", I18n.f("{torque_nm} N·m (stalled {t_stall_nm})", {"torque_nm": "%.1f" % float(p["torque_nm"]), "t_stall_nm": "%.0f" % float(p["t_stall_nm"])})],
+		["Runner", I18n.f("{eta_runner} % (rules × {factor})", {"eta_runner": "%.0f" % (float(p["eta_runner"]) * 100.0), "factor": "%.2f" % float(r["factor"])})],
+		["Generator", I18n.f("{gen_rpm} rpm, {gen_eff} %, {v_oc} V open circuit", {"gen_rpm": "%d" % (int(round(float(p["gen_rpm"])))), "gen_eff": "%.0f" % (float(p["gen_eff"]) * 100.0), "v_oc": "%.1f" % float(p["v_oc"])})],
 		["Drive", "%.2f : 1, %.0f %%" % [float(_design["drive"]["ratio"]), float(p["drive_eff"]) * 100.0]],
 		["Water power", UiText.num(float(p["p_hyd_w"]), "W")],
 		["Shaft power", UiText.num(float(p["p_shaft_w"]), "W")],
 		["Electrical", "%s%s" % [UiText.num(float(p["p_elec_w"]), "W"), " (generator's limit)" if bool(p["capped"]) else ""]],
 		["Water to wire", "%.0f %%" % (float(p["water_to_wire"]) * 100.0)],
-		["Weight", "%s (spinning %s)" % [PeltonLabSpec.fmt_kg(float(_design["mass"]["total"])), PeltonLabSpec.fmt_kg(float(_design["mass"]["rotating"]))]],
+		["Weight", I18n.f("{total} (spinning {rotating})", {"total": PeltonLabSpec.fmt_kg(float(_design["mass"]["total"])), "rotating": PeltonLabSpec.fmt_kg(float(_design["mass"]["rotating"]))})],
 	]
 	for row in rows:
 		var k := Label.new()
@@ -1090,7 +1090,7 @@ func _on_save_design() -> void:
 	kept.append({"name": name, "spec": PeltonLabSpec.to_json_safe(_spec)})
 	_library = kept
 	if PeltonLabPresets.save_library(_library):
-		_status("Saved “%s” to your library." % name)
+		_status(I18n.f("Saved “{name}” to your library.", {"name": name}))
 	_refresh_design_list()
 
 
@@ -1142,9 +1142,9 @@ func export_dir() -> String:
 func _on_export() -> void:
 	var r := PeltonLabCam.write_all(_design, export_dir())
 	if bool(r["ok"]):
-		_status("Wrote %s to %s" % [UiText.count((r["files"] as Array).size(), "file"), export_dir()])
+		_status(I18n.f("Wrote {files} to {export_dir}", {"files": UiText.count((r["files"] as Array).size(), "file"), "export_dir": export_dir()}))
 	else:
-		_status("Export failed: %s" % str(r["error"]))
+		_status(I18n.f("Export failed: {error}", {"error": str(r["error"])}))
 
 
 func _on_open_folder() -> void:
@@ -1277,25 +1277,24 @@ class WheelCanvas extends Control:
 		var x0 := size.x * 0.68
 		var y := 20.0
 		var lines := [
-			["Overall Ø", "%.0f mm" % (r_tip * 2.0)],
-			["Pitch circle (PCD)", "%.0f mm" % (pitch * 2.0)],
-			["Cup root circle", "%.0f mm" % (float(rn["root_r_mm"]) * 2.0)],
-			["Cups", "%d × %.0f mm %s" % [z, float(rn["cup_w_mm"]), str(PeltonLabParts.cup_material(str(s["runner"]["cup_material"]))["label"])]],
-			["Cup bolts", "%d per cup, %s, at Ø %s" % [int(s["runner"]["cup_bolts"]), str(s["runner"]["cup_bolt"]).to_upper(),
-				" / ".join((rn["bolt_radii_mm"] as Array).map(func(r): return "%.1f" % (float(r) * 2.0)))]],
-			["Side discs", "2 × Ø %.0f × %.1f mm" % [float(ro["disc_r_mm"]) * 2.0, float(ro["disc_t_mm"])]],
-			["Spacer ring", "Ø %.0f × %.1f mm (the tab)" % [float(ro["spacer_r_mm"]) * 2.0, float(ro["gap_mm"])]],
-			["Hub flange", "Ø %.0f, boss Ø %.0f × %.0f" % [float(ro["flange_d_mm"]), float(ro["boss_d_mm"]), float(ro["boss_len_mm"])]],
-			["Bolt pattern", "%d × %s on Ø %.1f mm" % [n, str(s["hub"]["bolt"]).to_upper(), pr * 2.0]],
-			["Shaft", "Ø %.0f mm%s" % [float(ro["shaft_d_mm"]), " keyed" if bool(s["hub"]["keyway"]) else ""]],
-			["Jet ratio", "PCD / d = %.1f" % float(d["rules"]["m"])],
-			["Max cups", "%d before the tabs touch" % int(d["rules"]["max_cups"])],
+			["Overall Ø", I18n.f("{r_tip} mm", {"r_tip": "%.0f" % ((r_tip * 2.0))})],
+			["Pitch circle (PCD)", I18n.f("{pitch} mm", {"pitch": "%.0f" % ((pitch * 2.0))})],
+			["Cup root circle", I18n.f("{root_r_mm} mm", {"root_r_mm": "%.0f" % ((float(rn["root_r_mm"]) * 2.0))})],
+			["Cups", I18n.f("{z} × {cup_w_mm} mm {label}", {"z": "%d" % z, "cup_w_mm": "%.0f" % float(rn["cup_w_mm"]), "label": str(PeltonLabParts.cup_material(str(s["runner"]["cup_material"]))["label"])})],
+			["Cup bolts", I18n.f("{cup_bolts} per cup, {cup_bolt}, at Ø {bolt_radii_mm}", {"cup_bolts": "%d" % int(s["runner"]["cup_bolts"]), "cup_bolt": str(s["runner"]["cup_bolt"]).to_upper(), "bolt_radii_mm": " / ".join((rn["bolt_radii_mm"] as Array).map(func(r): return "%.1f" % (float(r) * 2.0)))})],
+			["Side discs", I18n.f("2 × Ø {disc_r_mm} × {disc_t_mm} mm", {"disc_r_mm": "%.0f" % (float(ro["disc_r_mm"]) * 2.0), "disc_t_mm": "%.1f" % float(ro["disc_t_mm"])})],
+			["Spacer ring", I18n.f("Ø {spacer_r_mm} × {gap_mm} mm (the tab)", {"spacer_r_mm": "%.0f" % (float(ro["spacer_r_mm"]) * 2.0), "gap_mm": "%.1f" % float(ro["gap_mm"])})],
+			["Hub flange", I18n.f("Ø {flange_d_mm}, boss Ø {boss_d_mm} × {boss_len_mm}", {"flange_d_mm": "%.0f" % float(ro["flange_d_mm"]), "boss_d_mm": "%.0f" % float(ro["boss_d_mm"]), "boss_len_mm": "%.0f" % float(ro["boss_len_mm"])})],
+			["Bolt pattern", I18n.f("{value} × {bolt} on Ø {pr} mm", {"value": "%d" % n, "bolt": str(s["hub"]["bolt"]).to_upper(), "pr": "%.1f" % (pr * 2.0)})],
+			["Shaft", I18n.f("Ø {shaft_d_mm} mm{keyway}", {"shaft_d_mm": "%.0f" % float(ro["shaft_d_mm"]), "keyway": " keyed" if bool(s["hub"]["keyway"]) else ""})],
+			["Jet ratio", I18n.f("PCD / d = {m}", {"m": "%.1f" % float(d["rules"]["m"])})],
+			["Max cups", I18n.f("{max_cups} before the tabs touch", {"max_cups": "%d" % int(d["rules"]["max_cups"])})],
 		]
 		for ln in lines:
 			draw_string(font, Vector2(x0, y), str(ln[0]), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, UITheme.C_TEXT_S)
 			draw_string(font, Vector2(x0, y + 15), str(ln[1]), HORIZONTAL_ALIGNMENT_LEFT, size.x - x0 - 10, 13, UITheme.C_TEXT)
 			y += 36.0
-		draw_string(font, Vector2(12, size.y - 12), "Dashed: the pitch circle — the jet's centreline is tangent to it. Blue: the jets.",
+		draw_string(font, Vector2(12, size.y - 12), I18n.t("Dashed: the pitch circle — the jet's centreline is tangent to it. Blue: the jets."),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, 11, UITheme.C_TEXT_M)
 
 	## Runner angle θ → screen, looking at the wheel from its drive end: θ = 0
@@ -1328,13 +1327,13 @@ class PerfCanvas extends Control:
 			return
 		var h := (size.y - 30.0) * 0.5
 		_chart(Rect2(50, 24, size.x - 110, h - 40), sw["diameter"], float(d["spec"]["runner"]["overall_d_mm"]),
-			"Power and speed against the wheel's overall Ø (mm), %d cups" % int(d["runner"]["cups"]), "mm")
+			I18n.f("Power and speed against the wheel's overall Ø (mm), {cups} cups", {"cups": "%d" % int(d["runner"]["cups"])}), "mm")
 		_chart(Rect2(50, 24 + h, size.x - 110, h - 40), sw["cups"], float(d["runner"]["cups"]),
-			"Power and speed against the number of cups, Ø %.0f mm" % float(d["spec"]["runner"]["overall_d_mm"]), "")
+			I18n.f("Power and speed against the number of cups, Ø {overall_d_mm} mm", {"overall_d_mm": "%.0f" % float(d["spec"]["runner"]["overall_d_mm"])}), "")
 
 	func _chart(r: Rect2, pts: Array, cur: float, title: String, unit: String) -> void:
 		var font := get_theme_default_font()
-		draw_string(font, r.position + Vector2(0, -8), title, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, UITheme.C_TEXT)
+		draw_string(font, r.position + Vector2(0, -8), I18n.t(title), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, UITheme.C_TEXT)
 		draw_rect(r, Color(1, 1, 1, 0.03))
 		if pts.size() < 2:
 			return
@@ -1373,9 +1372,9 @@ class PerfCanvas extends Control:
 			var x := float(pts[i]["x"])
 			draw_string(font, Vector2(px.call(x) - 14, r.end.y + 14), ("%.0f" % x) + unit,
 				HORIZONTAL_ALIGNMENT_LEFT, 60, 10, UITheme.C_TEXT_M)
-		draw_string(font, Vector2(r.position.x + 6, r.position.y + 14), "— electrical W", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, UITheme.C_AMBER)
-		draw_string(font, Vector2(r.position.x + 110, r.position.y + 14), "— wheel rpm", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, UITheme.C_PRIMARY)
-		draw_string(font, Vector2(r.position.x + 200, r.position.y + 14), "● won't build", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, UITheme.C_ERROR)
+		draw_string(font, Vector2(r.position.x + 6, r.position.y + 14), I18n.t("— electrical W"), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, UITheme.C_AMBER)
+		draw_string(font, Vector2(r.position.x + 110, r.position.y + 14), I18n.t("— wheel rpm"), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, UITheme.C_PRIMARY)
+		draw_string(font, Vector2(r.position.x + 200, r.position.y + 14), I18n.t("● won't build"), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, UITheme.C_ERROR)
 
 
 ## The headline numbers and what each folded section holds.
@@ -1388,14 +1387,14 @@ func _refresh_tiles() -> void:
 		{"caption": "Electrical", "value": UiText.num(float(pf["p_elec_w"]), "W"),
 			"tip": "Into the load at this site" + (" (the generator's limit)" if bool(pf["capped"]) else ""),
 			"level": "warn" if bool(pf["capped"]) else ""},
-		{"caption": "Wheel speed", "value": "%d rpm" % int(round(float(pf["rpm"]))),
-			"tip": "Runaway %d rpm" % int(round(float(pf["rpm_runaway"])))},
+		{"caption": "Wheel speed", "value": I18n.f("{rpm} rpm", {"rpm": "%d" % (int(round(float(pf["rpm"]))))}),
+			"tip": I18n.f("Runaway {rpm_runaway} rpm", {"rpm_runaway": "%d" % (int(round(float(pf["rpm_runaway"]))))})},
 		{"caption": "Water to wire", "value": "%.0f %%" % (float(pf["water_to_wire"]) * 100.0),
 			"tip": "Electrical power ÷ the water's power"},
-		{"caption": "Water", "value": "%.1f L/s" % float(pf["q_lps"]), "tip": "At %.1f m net head" % float(pf["h_net_m"])},
-		{"caption": "Pitch circle", "value": "Ø %.0f mm" % float(rn["pcd_mm"]), "tip": "Where the jet meets the cups"},
+		{"caption": "Water", "value": "%.1f L/s" % float(pf["q_lps"]), "tip": I18n.f("At {h_net_m} m net head", {"h_net_m": "%.1f" % float(pf["h_net_m"])})},
+		{"caption": "Pitch circle", "value": I18n.f("Ø {pcd_mm} mm", {"pcd_mm": "%.0f" % float(rn["pcd_mm"])}), "tip": "Where the jet meets the cups"},
 		{"caption": "Weight", "value": PeltonLabSpec.fmt_kg(float(_design["mass"]["total"])),
-			"tip": "Spinning %s" % PeltonLabSpec.fmt_kg(float(_design["mass"]["rotating"]))}])
-	_col.set_summary("Wheel", "Ø %.0f mm, %d cups" % [float(rn["pcd_mm"]), int(_spec["runner"]["cups"])])
-	_col.set_summary("Site", "%.1f m head" % float(_spec["site"]["gross_head_m"]))
-	_col.set_summary("Operating point", "%d rpm, %s" % [int(round(float(pf["rpm"]))), UiText.num(float(pf["p_elec_w"]), "W")])
+			"tip": I18n.f("Spinning {rotating}", {"rotating": PeltonLabSpec.fmt_kg(float(_design["mass"]["rotating"]))})}])
+	_col.set_summary("Wheel", I18n.f("Ø {pcd_mm} mm, {cups} cups", {"pcd_mm": "%.0f" % float(rn["pcd_mm"]), "cups": "%d" % int(_spec["runner"]["cups"])}))
+	_col.set_summary("Site", I18n.f("{gross_head_m} m head", {"gross_head_m": "%.1f" % float(_spec["site"]["gross_head_m"])}))
+	_col.set_summary("Operating point", I18n.f("{rpm} rpm, {p_elec_w}", {"rpm": "%d" % (int(round(float(pf["rpm"])))), "p_elec_w": UiText.num(float(pf["p_elec_w"]), "W")}))

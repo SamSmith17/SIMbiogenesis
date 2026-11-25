@@ -293,9 +293,9 @@ static func check_params(p: Dictionary) -> Array:
 	for k in ["charge_ot", "discharge_ot"]:
 		var t: Dictionary = p.get(k, {})
 		if float(t.get("release", 0.0)) >= float(t.get("trip", 0.0)):
-			out.append("%s release must be below its trip." % WORDS[k])
+			out.append(I18n.f("{k} release must be below its trip.", {"k": WORDS[k]}))
 	for k in ["charge_ut", "discharge_ut"]:
 		var t: Dictionary = p.get(k, {})
 		if float(t.get("release", 0.0)) <= float(t.get("trip", 0.0)):
-			out.append("%s release must be above its trip." % WORDS[k])
+			out.append(I18n.f("{k} release must be above its trip.", {"k": WORDS[k]}))
 	return out

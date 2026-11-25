@@ -508,8 +508,8 @@ func _legend_text() -> String:
 	var polaris : Dictionary = get_reference_star_position("polaris")
 	var pol_txt : String = ""
 	if not polaris.is_empty():
-		pol_txt = "  Polaris alt %.1f° (%s)" % [float(polaris.altitude), "up" if bool(polaris.visible) else "below horizon"]
-	lines.append("LST %02d:%02d%s  ·  %s" % [int(lst_h), int(fmod(lst_h, 1.0) * 60.0), pol_txt, StarSkyMath.registration_summary(registration)])
+		pol_txt = I18n.f("  Polaris alt {altitude}° ({visible})", {"altitude": "%.1f" % float(polaris.altitude), "visible": "up" if bool(polaris.visible) else "below horizon"})
+	lines.append(I18n.f("LST {lst_h}:{lst_h_2}{pol}  ·  {registration}", {"lst_h": "%02d" % int(lst_h), "lst_h_2": "%02d" % (int(fmod(lst_h, 1.0) * 60.0)), "pol": pol_txt, "registration": StarSkyMath.registration_summary(registration)}))
 	var swatches : PackedStringArray = []
 	for star_name in RENDERED_REFERENCE_STARS:
 		var star : Dictionary = REFERENCE_STARS[star_name]

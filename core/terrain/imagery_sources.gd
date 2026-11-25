@@ -85,7 +85,7 @@ static func info(id: String) -> Dictionary:
 		var rel := id.substr(WAYBACK_PREFIX.length()).to_int()
 		var meta: Dictionary = wayback_meta.get(rel, {})
 		return {
-			"label": "Wayback " + str(meta.get("date", "release %d" % rel)),
+			"label": "Wayback " + str(meta.get("date", I18n.f("release {rel}", {"rel": "%d" % rel}))),
 			"url": WaybackCatalog.tile_url_template(rel),
 			"max_zoom": WaybackCatalog.MAX_ZOOM,
 			"native_m": maxf(float(meta.get("res_m", 0.5)), 0.15),

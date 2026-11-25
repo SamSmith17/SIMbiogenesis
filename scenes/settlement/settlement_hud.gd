@@ -531,7 +531,7 @@ func _refresh_festival_panel() -> void:
 	var people := int(st.get("people", 0))
 	var tiers := ""
 	if int(st.get("light", 0)) > 0:
-		tiers = " · %d up close, %d as crowd" % [int(st.get("full", 0)), int(st.get("light", 0))]
+		tiers = I18n.f(" · {full} up close, {light} as crowd", {"full": "%d" % (int(st.get("full", 0))), "light": "%d" % (int(st.get("light", 0)))})
 	_fest_status.text = I18n.f("{people} in {camps}{tiers} · {venues}", {
 		"people": UiText.count(people, "person"),
 		"camps": UiText.count(int(st.get("camps", 0)), "camp"),
@@ -542,7 +542,7 @@ func _refresh_festival_panel() -> void:
 	if _fest_pop_lbl != null and _fest_pop_slider != null and _fest_pop_slider.value <= 0.0:
 		_fest_pop_lbl.text = _pop_text(0.0)
 	if int(st.get("target", 0)) > 0 and int(st.get("natural", 0)) > 0:
-		_fest_status.text += "\nScaled from the camps' own %d to %d." % [int(st["natural"]), int(st["target"])]
+		_fest_status.text += I18n.f("\nScaled from the camps' own {natural} to {target}.", {"natural": "%d" % int(st["natural"]), "target": "%d" % int(st["target"])})
 	if people == 0:
 		_fest_status.text += "\nNobody yet — the sim starts on the next tick (unpause the clock if it is paused)."
 	var tail := PackedStringArray()
@@ -596,8 +596,8 @@ func _on_selection(sel: Dictionary) -> void:
 			_card_title.text = "🔨 %s" % str(sel.get("label", "Work site"))
 			var w := int(sel.get("workers", 0))
 			var mn := int(sel.get("min_workers", 1))
-			_card_body.text = ("%d of %d — waiting" % [w, mn]) if w < mn \
-				else "%d working · %d%%" % [w, int(round(float(sel.get("progress", 0.0)) * 100.0))]
+			_card_body.text = (I18n.f("{w} of {mn} — waiting", {"w": "%d" % w, "mn": "%d" % mn})) if w < mn \
+				else I18n.f("{w} working · {progress}%", {"w": "%d" % w, "progress": "%d" % (int(round(float(sel.get("progress", 0.0)) * 100.0)))})
 			_card_follow.visible = false
 			_card_person.visible = false
 			_card_task.visible = false
@@ -647,7 +647,7 @@ func _refresh() -> void:
 		var ts := float(main.get("time_scale"))
 		_speed_lbl.text = "paused" if ts <= 0.0 else "%d× · %s" % [
 			int(round(ts * 3600.0)),
-			("following %s" % _view.following()) if not _view.following().is_empty() else "watching"]
+			(I18n.f("following {following}", {"following": _view.following()})) if not _view.following().is_empty() else "watching"]
 		if PopTestPrefs.easy_override():
 			_speed_lbl.text += "  · FESTIVAL (each camp's own supply)"
 		elif PopTestPrefs.any_active():
@@ -661,7 +661,7 @@ func _refresh() -> void:
 	if _alarm_lbl != null:
 		_alarm_lbl.text = "" if alarms.is_empty() \
 			else "⚠ %s" % str((alarms[0] as Dictionary).get("text", "")) \
-				+ ("  (+%d more)" % (alarms.size() - 1) if alarms.size() > 1 else "")
+				+ (I18n.f("  (+{alarms} more)", {"alarms": "%d" % ((alarms.size() - 1))}) if alarms.size() > 1 else "")
 	if _feed_box == null:
 		return
 	var entries := lg.recent(FEED_LINES)

@@ -116,8 +116,7 @@ func open(main: Node) -> void:
 		_assign_unassigned_lots(loader)
 		var pop: Dictionary = loader.call("populate_camp_areas")
 		if int(pop.get("changed", 0)) > 0:
-			_note("Populated %s (%s)." % [UiText.count(int(pop["changed"]), "painted camp"),
-				UiText.count(int(pop["people"]), "person", "people")])
+			_note(I18n.f("Populated {changed} ({people}).", {"changed": UiText.count(int(pop["changed"]), "painted camp"), "people": UiText.count(int(pop["people"]), "person", "people")}))
 		var summary: Dictionary = loader.call("camp_population_summary")
 		if int(summary.get("camps", 0)) == 0:
 			_seed_demo_zone(loader, main)
@@ -149,7 +148,7 @@ func open(main: Node) -> void:
 			bridge.call("set_watched_habitat", "")
 	if "time_scale" in main and float(main.get("time_scale")) <= 0.0:
 		main.set("time_scale", DEFAULT_TIME_SCALE)
-		_note("Clock was paused — running at %d×." % int(round(DEFAULT_TIME_SCALE * 3600.0)))
+		_note(I18n.f("Clock was paused — running at {default_time_scale}×.", {"default_time_scale": "%d" % (int(round(DEFAULT_TIME_SCALE * 3600.0)))}))
 	_active = true
 	_opening = false
 	set_process(true)
@@ -189,7 +188,7 @@ func clear_seeded() -> void:
 	var removed := _clear_seeded_records()
 	if removed < 0:
 		return
-	_note("Cleared %s and every festival headcount." % UiText.count(removed, "seeded venue"))
+	_note(I18n.f("Cleared {removed} and every festival headcount.", {"removed": UiText.count(removed, "seeded venue")}))
 	close()
 
 
@@ -260,10 +259,9 @@ func set_target_people(n: int) -> void:
 	if loader != null and loader.has_method("apply_festival_population_target"):
 		var r: Dictionary = loader.call("apply_festival_population_target")
 		if n > 0:
-			_note("Population set to %d (the camps' own total is %d)." % [
-				int(r.get("people", 0)), int(r.get("natural", 0))])
+			_note(I18n.f("Population set to {people} (the camps' own total is {natural}).", {"people": "%d" % (int(r.get("people", 0))), "natural": "%d" % (int(r.get("natural", 0)))}))
 		else:
-			_note("Population back to the camps' own %d." % int(r.get("natural", 0)))
+			_note(I18n.f("Population back to the camps' own {natural}.", {"natural": "%d" % (int(r.get("natural", 0)))}))
 	_refresh_status()
 
 
@@ -314,8 +312,7 @@ func setup_gathering(spec: Dictionary) -> int:
 		for id in new_ids:
 			sgv.call("set_camp_supply", FestivalSeedLayout.lot_id_for_camp(str(id)),
 				{"inputs": supply, "wastes": supply})
-	_note("Set up %s (%s) round the marker." % [UiText.count(placed, "camp"),
-		UiText.count(people, "person", "people")])
+	_note(I18n.f("Set up {placed} ({people}) round the marker.", {"placed": UiText.count(placed, "camp"), "people": UiText.count(people, "person", "people")}))
 	_refresh_status()
 	changed.emit()
 	return placed
@@ -370,8 +367,7 @@ func move_to_marker() -> Vector2:
 		moved_spaces = reg.translate_areas(delta, func(rec: Dictionary) -> bool:
 			return FestivalSeedLayout.is_seeded_space(rec) or not str(rec.get("camp_id", "")).is_empty())
 		_save_registry(main, loader, reg)
-	_note("Moved the festival %.0f m to the marker (%s, %s)." % [delta.length(),
-		UiText.count(int(res.get("camps", 0)), "camp"), UiText.count(moved_spaces, "space")])
+	_note(I18n.f("Moved the festival {delta} m to the marker ({camps}, {moved_spaces}).", {"delta": "%.0f" % delta.length(), "camps": UiText.count(int(res.get("camps", 0)), "camp"), "moved_spaces": UiText.count(moved_spaces, "space")}))
 	_refresh_status()
 	changed.emit()
 	return delta
@@ -414,7 +410,7 @@ func _assign_unassigned_lots(loader: Node) -> void:
 		return
 	var n := int(loader.call("assign_default_lot_camps"))
 	if n > 0:
-		_note("Assigned default camps to %s." % UiText.count(n, "empty lot"))
+		_note(I18n.f("Assigned default camps to {value}.", {"value": UiText.count(n, "empty lot")}))
 
 
 ## No camps anywhere: a road + zone centred on the location MARKER (the
@@ -440,7 +436,7 @@ func _seed_demo_zone(loader: Node, main: Node) -> void:
 		_note("Could not seed a demo zone here (steep or built-up ground).")
 		return
 	_assign_unassigned_lots(loader)
-	_note("Seeded a demo festival zone on the location marker (%d lots)." % DEMO_LOTS)
+	_note(I18n.f("Seeded a demo festival zone on the location marker ({demo_lots} lots).", {"demo_lots": "%d" % DEMO_LOTS}))
 
 
 ## Built-in scenes (Soak / Mars) have no TerrainLoader, so nothing to paint:
@@ -477,8 +473,7 @@ func _seed_fallback_habitats(sgv: Node, main: Node) -> void:
 				],
 			},
 		})
-	_note("No terrain loader here — seeded %d plain camps (%d people) round the marker." % [
-		FALLBACK_HABITATS, FALLBACK_PEOPLE])
+	_note(I18n.f("No terrain loader here — seeded {fallback_habitats} plain camps ({fallback_people} people) round the marker.", {"fallback_habitats": "%d" % FALLBACK_HABITATS, "fallback_people": "%d" % FALLBACK_PEOPLE}))
 
 
 ## Camps to seed venues for and frame: [{id, name, poly, headcount}]. From
@@ -542,7 +537,7 @@ func _seed_venues(main: Node, sgv: Node, loader: Node, camps: Array, only: Array
 			programmed += 1
 	if programmed > 0:
 		_save_registry(main, loader, reg)
-		_note("Gave %s the 20:00–02:00 evening set." % UiText.count(programmed, "stage"))
+		_note(I18n.f("Gave {programmed} the 20:00–02:00 evening set.", {"programmed": UiText.count(programmed, "stage")}))
 	# Enrichment is what the evening IS; a site with no venue of any kind
 	# gets the three. (fire circles need firewood wired in; stages do not.)
 	var has_venue := false
@@ -613,8 +608,7 @@ func _seed_venues(main: Node, sgv: Node, loader: Node, camps: Array, only: Array
 		added += 1
 	if added > 0:
 		_save_registry(main, loader, reg)
-		_note("Seeded %s (%s)." % [UiText.count(added, "venue"), ", ".join(PackedStringArray(missing))
-			if not missing.is_empty() else "beds and kitchens for the camps that had none"])
+		_note(I18n.f("Seeded {added} ({is_empty}).", {"added": UiText.count(added, "venue"), "is_empty": ", ".join(PackedStringArray(missing)) if not missing.is_empty() else "beds and kitchens for the camps that had none"}))
 
 
 ## The burn structure: with no effigy tagged, the BURNABLE placed prop

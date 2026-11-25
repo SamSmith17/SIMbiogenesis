@@ -157,7 +157,7 @@ static func from_burns(burns: Array) -> Array:
 		var bd: Dictionary = b
 		var t := float(bd.get("at_h", 0.0))
 		out.append(make(str(bd.get("id", "")), KIND_BURN, t, t,
-			"Burn: %s" % str(bd.get("label", "structure")), SOURCE_BURN,
+			I18n.f("Burn: {label}", {"label": str(bd.get("label", "structure"))}), SOURCE_BURN,
 			str(bd.get("prop_id", "")), true))
 	return out
 
@@ -207,13 +207,13 @@ static func from_vehicles(arrivals: Array, names: Dictionary = {}) -> Array:
 		var st := float(vd.get("start_h", NAN))
 		var park := float(vd.get("park_h", -INF))
 		if not is_nan(st) and is_finite(park):
-			out.append(make("vin:%s" % vid, KIND_VEHICLE_IN, st, maxf(park, st), "%s drives in" % name,
+			out.append(make("vin:%s" % vid, KIND_VEHICLE_IN, st, maxf(park, st), I18n.f("{name} drives in", {"name": name}),
 				SOURCE_VEHICLE, vid))
 		var leave := float(vd.get("leave_h", INF))
 		if is_finite(leave):
 			var gone := float(vd.get("gone_h", leave))
 			out.append(make("vout:%s" % vid, KIND_VEHICLE_OUT, leave,
-				gone if is_finite(gone) else leave, "%s drives out" % name, SOURCE_VEHICLE, vid))
+				gone if is_finite(gone) else leave, I18n.f("{name} drives out", {"name": name}), SOURCE_VEHICLE, vid))
 	return out
 
 

@@ -108,8 +108,7 @@ func build_flush(now_sec: float = 0.0) -> Array:
 			tail.append("**%s:** %s" % [str(run2["name"]), str(line)])
 		i += 1
 	if _dropped > 0:
-		tail.append("_(%d message%s dropped — chat was faster than Discord allows)_" % [
-			_dropped, "" if _dropped == 1 else "s"])
+		tail.append(I18n.f("_({dropped} message{dropped_2} dropped — chat was faster than Discord allows)_", {"dropped": "%d" % _dropped, "dropped_2": "" if _dropped == 1 else "s"}))
 		_dropped = 0
 	if not tail.is_empty():
 		payloads.append(_payload(session_name, "", "\n".join(tail)))

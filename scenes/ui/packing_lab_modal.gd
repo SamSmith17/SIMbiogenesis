@@ -639,8 +639,8 @@ func _on_deliver() -> void:
 			_set_hint("Could not load it — does this vehicle have a cargo bay?")
 			return
 		var nv := (vres.get("crate_ids", []) as Array).size()
-		_toast("Loaded %s into %s — the crew unloads it when it is parked" % [UiText.count(nv, "crate"), _bay_vehicle_name(vid)])
-		_set_hint("Loaded %s into %s" % [UiText.count(nv, "crate"), _bay_vehicle_name(vid)])
+		_toast(I18n.f("Loaded {nv} into {vid} — the crew unloads it when it is parked", {"nv": UiText.count(nv, "crate"), "vid": _bay_vehicle_name(vid)}))
+		_set_hint(I18n.f("Loaded {nv} into {vid}", {"nv": UiText.count(nv, "crate"), "vid": _bay_vehicle_name(vid)}))
 		return
 	var scene := get_tree().current_scene
 	var player: Node3D = scene.find_child("Player", true, false) as Node3D
@@ -663,8 +663,8 @@ func _on_deliver() -> void:
 		_set_hint("Delivery failed — is this a generated location map?")
 		return
 	var n_crates := (res.get("crate_ids", []) as Array).size()
-	_toast("%s delivered ahead of you — the crew unloads them; Interact on a crate unpacks it" % UiText.count(n_crates, "crate"))
-	_set_hint("Delivered %s 14 m ahead of you" % UiText.count(n_crates, "crate"))
+	_toast(I18n.f("{n_crates} delivered ahead of you — the crew unloads them; Interact on a crate unpacks it", {"n_crates": UiText.count(n_crates, "crate")}))
+	_set_hint(I18n.f("Delivered {n_crates} 14 m ahead of you", {"n_crates": UiText.count(n_crates, "crate")}))
 
 
 func _toast(text: String) -> void:
@@ -742,7 +742,7 @@ func _begin_ghost(unit_idx: int) -> void:
 	_items_node.add_child(_ghost)
 	_ghost_valid = false
 	_tint_ghost(false)
-	_shell.set_mode("Placing %s · aim in the box · click to set it down · R turns · right-click cancels" % str(unit.get("label", "?")))
+	_shell.set_mode(I18n.f("Placing {label} · aim in the box · click to set it down · R turns · right-click cancels", {"label": str(unit.get("label", "?"))}))
 	_update_hint()
 
 
@@ -946,7 +946,7 @@ func _set_hover(idx: int) -> void:
 			_hover_label.text = "%s\n%s%s" % [str(unit.get("label", "?")),
 				PackedSpec.format_dims_short(unit),
 				(" · %s" % UiText.num(m, "kg", 3)) if m > 0.0 else ""]
-		_set_hint("%s — click to take it back out" % str(unit.get("label", "?")))
+		_set_hint(I18n.f("{label} — click to take it back out", {"label": str(unit.get("label", "?"))}))
 	else:
 		if _hover_label != null:
 			_hover_label.visible = false
@@ -1305,14 +1305,14 @@ func _refresh_stats() -> void:
 	var payload := float(_entry.get("payload_kg", 0.0))
 	var fill := placed_vol / vol
 	_set_tile("fill", "%d%%" % roundi(fill * 100.0),
-		"%s of %s placed" % [_placed.size(), _units.size()], fill,
+		I18n.f("{placed} of {units} placed", {"placed": _placed.size(), "units": _units.size()}), fill,
 		UITheme.C_PRIMARY if _remaining.is_empty() or _units.is_empty() else UITheme.C_AMBER)
 	var over := payload > 0.0 and mass > payload
-	var load_sub := "%s lb" % UiText.thousands(roundi(mass * 2.20462))
+	var load_sub := I18n.f("{mass} lb", {"mass": UiText.thousands(roundi(mass * 2.20462))})
 	if payload > 0.0:
-		load_sub += " · payload %s" % UiText.num(payload, "kg", 3)
+		load_sub += I18n.f(" · payload {payload}", {"payload": UiText.num(payload, "kg", 3)})
 	if unknown > 0:
-		load_sub += " · %s unweighed" % UiText.count(unknown, "item")
+		load_sub += I18n.f(" · {unknown} unweighed", {"unknown": UiText.count(unknown, "item")})
 	_set_tile("load", UiText.num(mass, "kg", 3), load_sub,
 		clampf(mass / payload, 0.0, 1.0) if payload > 0.0 else 0.0,
 		UITheme.C_ERROR if over else (UITheme.C_AMBER if payload > 0.0 and mass > payload * 0.85 else UITheme.C_GREEN))
@@ -1321,7 +1321,7 @@ func _refresh_stats() -> void:
 		_warn_box.remove_child(c)
 		c.queue_free()
 	if over:
-		_add_warning(UITheme.C_ERROR, "Over the payload by %s" % UiText.num(mass - payload, "kg", 3))
+		_add_warning(UITheme.C_ERROR, I18n.f("Over the payload by {payload}", {"payload": UiText.num(mass - payload, "kg", 3)}))
 	if mass > 0.0:
 		var com := moment / mass
 		var frac := clampf(com.z / dims.z, 0.0, 1.0)
@@ -1349,7 +1349,7 @@ func _refresh_stats() -> void:
 				heavy += 1
 		_set_tile("axle", UiText.count(pallet_count(), "pallet"), "palletized, then stuffed", 0.0, UITheme.C_PRIMARY)
 		if heavy > 0:
-			_add_warning(UITheme.C_WARN, "%s over the pallet's rating" % UiText.count(heavy, "pallet"))
+			_add_warning(UITheme.C_WARN, I18n.f("{heavy} over the pallet's rating", {"heavy": UiText.count(heavy, "pallet")}))
 	elif not _last_solve.is_empty() and not (_last_solve.get("axle_split", {}) as Dictionary).is_empty():
 		var axle: Dictionary = _last_solve.get("axle_split", {})
 		var f := float(axle.get("front", 0.0))
@@ -1362,7 +1362,7 @@ func _refresh_stats() -> void:
 			_add_warning(UITheme.C_WARN, str(w.get("text", "")))
 		var left := (_last_solve.get("unplaced", []) as Array).size()
 		if left > 0:
-			_add_warning(UITheme.C_WARN, "%s did not fit" % UiText.count(left, "item"))
+			_add_warning(UITheme.C_WARN, I18n.f("{left} did not fit", {"left": UiText.count(left, "item")}))
 
 
 func _add_warning(col: Color, text: String) -> void:
@@ -1388,16 +1388,15 @@ func _refresh_host_facts() -> void:
 		return
 	var dims := _interior_dims()
 	var lines: PackedStringArray = []
-	lines.append("Inside %.2f × %.2f × %.2f m · %s" % [dims.z, dims.x, dims.y,
-		UiText.num(dims.x * dims.y * dims.z, "m³", 3)])
+	lines.append(I18n.f("Inside {z} × {dims} × {y} m · {z_2}", {"z": "%.2f" % dims.z, "dims": "%.2f" % dims.x, "y": "%.2f" % dims.y, "z_2": UiText.num(dims.x * dims.y * dims.z, "m³", 3)}))
 	var door = _entry.get("door")
 	if door is Dictionary:
-		lines.append("Door %.2f × %.2f m" % [float(door["w_m"]), float(door["h_m"])])
+		lines.append(I18n.f("Door {w_m} × {h_m} m", {"w_m": "%.2f" % float(door["w_m"]), "h_m": "%.2f" % float(door["h_m"])}))
 	else:
 		lines.append("Open top — loaded from above")
 	var payload := float(_entry.get("payload_kg", 0.0))
 	if payload > 0.0:
-		lines.append("Payload %s" % UiText.num(payload, "kg", 3))
+		lines.append(I18n.f("Payload {payload}", {"payload": UiText.num(payload, "kg", 3)}))
 	var notes := str(_entry.get("notes", ""))
 	if not notes.is_empty():
 		lines.append(notes)
@@ -1437,7 +1436,7 @@ func _on_save_path_chosen(path: String) -> void:
 		return
 	f.store_string(text)
 	f.close()
-	_set_hint("Manifest saved: %s" % path)
+	_set_hint(I18n.f("Manifest saved: {path}", {"path": path}))
 
 
 func _on_export_lists() -> void:
@@ -1502,7 +1501,7 @@ func _on_add_custom() -> void:
 		_rebuild_units(true)
 	else:
 		_refresh_lists()
-	_set_hint("Added %s — saved for this site" % label)
+	_set_hint(I18n.f("Added {label} — saved for this site", {"label": label}))
 
 
 func _on_clear_custom() -> void:

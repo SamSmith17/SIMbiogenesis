@@ -63,7 +63,7 @@ func _draw() -> void:
 		draw_line(Vector2(plot.position.x, y), Vector2(plot.end.x, y), Color(1, 1, 1, 0.07), 1.0)
 		draw_string(_font, Vector2(4, y + 4), "%s" % String.num(v, 2 if absf(yr.y - yr.x) < 10.0 else 0), HORIZONTAL_ALIGNMENT_LEFT, 48, fs, UITheme.C_TEXT_M)
 	var span_h := _t1 - _t0
-	draw_string(_font, Vector2(plot.position.x, size.y - 4), "%s ago" % UiText.duration(span_h), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, UITheme.C_TEXT_M)
+	draw_string(_font, Vector2(plot.position.x, size.y - 4), I18n.f("{span_h} ago", {"span_h": UiText.duration(span_h)}), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, UITheme.C_TEXT_M)
 	draw_string(_font, Vector2(plot.end.x - 30, size.y - 4), "now", HORIZONTAL_ALIGNMENT_LEFT, -1, fs, UITheme.C_TEXT_M)
 	_line(_twin, plot, yr, UITheme.C_PRIMARY)
 	_line(_real, plot, yr, UITheme.C_AMBER)
@@ -71,7 +71,7 @@ func _draw() -> void:
 	draw_rect(Rect2(lx, plot.position.y + 4, 10, 3), UITheme.C_PRIMARY)
 	draw_string(_font, Vector2(lx + 14, plot.position.y + 10), "twin", HORIZONTAL_ALIGNMENT_LEFT, -1, fs, UITheme.C_TEXT_S)
 	draw_rect(Rect2(lx + 60, plot.position.y + 4, 10, 3), UITheme.C_AMBER)
-	draw_string(_font, Vector2(lx + 74, plot.position.y + 10), "real board", HORIZONTAL_ALIGNMENT_LEFT, -1, fs, UITheme.C_TEXT_S)
+	draw_string(_font, Vector2(lx + 74, plot.position.y + 10), I18n.t("real board"), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, UITheme.C_TEXT_S)
 
 
 func _line(series: Array, plot: Rect2, yr: Vector2, col: Color) -> void:

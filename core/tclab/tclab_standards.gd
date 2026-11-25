@@ -212,9 +212,9 @@ static func size_label(size: String) -> String:
 static func estimates() -> Array:
 	var out := []
 	for s in ELBOW90_ESTIMATE:
-		out.append("2CMP elbow CTF %s" % s)
+		out.append(I18n.f("2CMP elbow CTF {value}", {"value": s}))
 	for s in TEE_ESTIMATE:
-		out.append("7MP tee CTF %s" % s)
+		out.append(I18n.f("7MP tee CTF {value}", {"value": s}))
 	out.append("ferrule rim / taper / hub / groove (drawn)")
 	out.append("45° elbow CTF (from the 90° bend radius)")
 	out.append("reducer length (15° cone)")

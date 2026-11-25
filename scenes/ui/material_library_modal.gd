@@ -530,8 +530,8 @@ func _sync_controls_from_spec() -> void:
 	if _col != null:
 		var src_kind := ParametricMaterialLibrary.active_source_kind(_selected_id)
 		var src_cap := "CC0 PBR" if src_kind == "cc0" else ("Custom" if src_kind == "custom" else "Procedural")
-		var fin_cap := "Metal %.0f%%" % (float(spec.get("metallic", 0.0)) * 100.0) \
-			if float(spec.get("metallic", 0.0)) >= 0.4 else ("Rough %.2f" % float(spec.get("roughness", 0.5)))
+		var fin_cap := I18n.f("Metal {metallic}%", {"metallic": "%.0f" % ((float(spec.get("metallic", 0.0)) * 100.0))}) \
+			if float(spec.get("metallic", 0.0)) >= 0.4 else (I18n.f("Rough {roughness}", {"roughness": "%.2f" % (float(spec.get("roughness", 0.5)))}))
 		_col.set_tiles([
 			{"caption": "Textures", "value": src_cap},
 			{"caption": "Finish", "value": fin_cap},
@@ -581,7 +581,7 @@ func _apply_upload(slot: String, path: String) -> void:
 	var res := ParametricMaterialLibrary.upload_texture(_selected_id, slot, path)
 	if bool(res.get("ok", false)):
 		var sz: Vector2i = res.get("size", Vector2i.ZERO)
-		_set_status("Uploaded %s (%dx%d)" % [slot, sz.x, sz.y])
+		_set_status(I18n.f("Uploaded {slot} ({sz}x{y})", {"slot": slot, "sz": "%d" % sz.x, "y": "%d" % sz.y}))
 	else:
 		_set_status(str(res.get("error", "Upload failed")))
 	_sync_controls_from_spec()
@@ -608,21 +608,21 @@ func _on_files_dropped(files: PackedStringArray) -> void:
 		if bool(res.get("ok", false)):
 			count += 1
 	if count > 0:
-		_set_status("Imported %d dropped texture map%s" % [count, "" if count == 1 else "s"])
+		_set_status(I18n.f("Imported {value} dropped texture map{value_2}", {"value": "%d" % count, "value_2": "" if count == 1 else "s"}))
 		_sync_controls_from_spec()
 		_rebuild_material_list()
 
 
 func _clear_slot(slot: String) -> void:
 	ParametricMaterialLibrary.clear_uploaded_texture(_selected_id, slot)
-	_set_status("Cleared custom %s map" % slot)
+	_set_status(I18n.f("Cleared custom {slot} map", {"slot": slot}))
 	_sync_controls_from_spec()
 	_rebuild_material_list()
 
 
 func _on_reset_current() -> void:
 	ParametricMaterialLibrary.reset_material(_selected_id)
-	_set_status("Reset '%s' to default" % _selected_id)
+	_set_status(I18n.f("Reset '{selected_id}' to default", {"selected_id": _selected_id}))
 	_sync_controls_from_spec()
 	_rebuild_material_list()
 
@@ -641,7 +641,7 @@ func _on_add_custom() -> void:
 	var new_id := ParametricMaterialLibrary.add_custom_material(nm, _selected_id)
 	if _new_name_edit != null:
 		_new_name_edit.text = ""
-	_set_status("Created '%s'" % nm)
+	_set_status(I18n.f("Created '{nm}'", {"nm": nm}))
 	_select_material(new_id)
 
 
@@ -650,7 +650,7 @@ func _on_delete_custom() -> void:
 		return
 	var old_id := _selected_id
 	if ParametricMaterialLibrary.remove_custom_material(old_id):
-		_set_status("Deleted '%s'" % old_id)
+		_set_status(I18n.f("Deleted '{id}'", {"id": old_id}))
 		_select_material("plywood")
 
 

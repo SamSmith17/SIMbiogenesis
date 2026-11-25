@@ -31,9 +31,9 @@ static func compute(spec: Dictionary, res: Dictionary) -> Dictionary:
 			continue
 		var cls := TcStandards.clamp_class(str(jd["size"]))
 		var sz := "½–¾\"" if cls == "mini" else TcStandards.size_label(cls)
-		var gk := "%s %s gasket" % [sz, str(TcStandards.GASKETS[str(jd["gasket"])]["label"])]
+		var gk := I18n.f("{sz} {label} gasket", {"sz": sz, "label": str(TcStandards.GASKETS[str(jd["gasket"])]["label"])})
 		gaskets[gk] = int(gaskets.get(gk, 0)) + 1
-		var ck := "%s %s clamp" % [sz, str(TcStandards.CLAMPS[str(jd["clamp"])]["label"]).get_slice(" (", 0).to_lower()]
+		var ck := I18n.f("{sz} {label} clamp", {"sz": sz, "label": str(TcStandards.CLAMPS[str(jd["clamp"])]["label"]).get_slice(" (", 0).to_lower()})
 		clamps[ck] = int(clamps.get(ck, 0)) + 1
 	var out: Array = []
 	var keys := rows.keys()
@@ -71,6 +71,6 @@ static func to_csv(bom: Dictionary) -> String:
 	for c in bom["cuts"]:
 		lines.append("%s,%s,%.1f" % [c["id"], c["size"], float(c["length_mm"])])
 	lines.append("")
-	lines.append("total mass kg,%.2f" % float(bom["mass_kg"]))
-	lines.append("wetted volume L,%.2f" % float(bom["volume_l"]))
+	lines.append(I18n.f("total mass kg,{mass_kg}", {"mass_kg": "%.2f" % float(bom["mass_kg"])}))
+	lines.append(I18n.f("wetted volume L,{volume_l}", {"volume_l": "%.2f" % float(bom["volume_l"])}))
 	return "\n".join(lines) + "\n"

@@ -848,7 +848,7 @@ func _set_tool(id: String) -> void:
 		_sheet.queue_redraw()
 	if id != "":
 		select_port("")
-		_shell.set_mode("Placing %s · click the unit · Esc to stop" % ConnectorCatalog.label(id))
+		_shell.set_mode(I18n.f("Placing {id} · click the unit · Esc to stop", {"id": ConnectorCatalog.label(id)}))
 		_info_lbl.text = I18n.f("Click a face of the unit to put the {id} there.", {"id": ConnectorCatalog.label(id)})
 		_make_ghost(id)
 	else:
@@ -965,7 +965,7 @@ func _studio_input(e: InputEvent) -> bool:
 			if not mb.shift_pressed:
 				_set_tool("")
 			select_port(id)
-			_status("Added %s." % ConnectorCatalog.label(conn))
+			_status(I18n.f("Added {conn}.", {"conn": ConnectorCatalog.label(conn)}))
 			return true
 		var r := _studio.pick_ray_local(_builder, mb.position)
 		if r.is_empty():
@@ -1030,7 +1030,7 @@ func _port_words(id: String) -> String:
 		if not roles.is_empty():
 			bits.append(", ".join(roles))
 		if float(rt.get("amps", 0.0)) > 0.0:
-			bits.append("rated %s A" % _num(float(rt["amps"])))
+			bits.append(I18n.f("rated {amps} A", {"amps": _num(float(rt["amps"]))}))
 		return " · ".join(bits)
 	return ""
 
@@ -1160,7 +1160,7 @@ func _on_sheet_place(face: String, u: float, v: float) -> void:
 	if not Input.is_key_pressed(KEY_SHIFT):
 		_set_tool("")
 	select_port(id)
-	_status("Added %s." % ConnectorCatalog.label(conn))
+	_status(I18n.f("Added {conn}.", {"conn": ConnectorCatalog.label(conn)}))
 
 
 ## The terminals straight on: the wiring bay with its cover off, else the
@@ -1251,7 +1251,7 @@ func _draw_callouts() -> void:
 			_callouts.draw_line(pt, box.position + Vector2(0, box.size.y), Color(0.85, 0.87, 0.9, 0.8), 1.0, true)
 			_callouts.draw_rect(box, Color(0.05, 0.06, 0.08, 0.85))
 			_callouts.draw_rect(Rect2(box.position, Vector2(3, box.size.y)), col.lightened(0.15))
-			_callouts.draw_string(font, box.position + Vector2(6, fs + 1), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(0.95, 0.96, 0.98))
+			_callouts.draw_string(font, box.position + Vector2(6, fs + 1), I18n.t(text), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(0.95, 0.96, 0.98))
 			_drawn_callouts.append({"text": text, "pos": pt})
 
 
@@ -1391,10 +1391,10 @@ func _sync_texts() -> void:
 		c.queue_free()
 	for i in texts.size():
 		var t: Dictionary = texts[i]
-		var row := FormRow.text_edit("Text %d" % (i + 1), "", func(v: Variant) -> void:
+		var row := FormRow.text_edit(I18n.f("Text {value}", {"value": "%d" % ((i + 1))}), "", func(v: Variant) -> void:
 			_push_undo("text%d" % i)
 			(_spec["texts"][i] as Dictionary)["text"] = str(v)
-			_rebuild_timer = REBUILD_DELAY, "Printed on the %s" % str(t.get("face", "front")), "text_%d" % i)
+			_rebuild_timer = REBUILD_DELAY, I18n.f("Printed on the {face}", {"face": str(t.get("face", "front"))}), "text_%d" % i)
 		(row.control as LineEdit).text = str(t.get("text", ""))
 		_texts_box.add_child(row)
 
@@ -1464,7 +1464,7 @@ func _sync_port_card() -> void:
 		return
 	var conn := str(p["connector"])
 	var e := ConnectorCatalog.entry(conn)
-	(_port_rows["title"] as Label).text = "%s on the %s" % [ConnectorCatalog.label(conn), str(p["face"])]
+	(_port_rows["title"] as Label).text = I18n.f("{conn} on the {face}", {"conn": ConnectorCatalog.label(conn), "face": str(p["face"])})
 	(_port_rows["connector"] as FormRow).set_value(conn)
 	var le := (_port_rows["label"] as FormRow).control as LineEdit
 	if not le.has_focus():
@@ -1575,7 +1575,7 @@ func _refresh_tiles() -> void:
 	var b: Dictionary = _spec["body"]
 	var tiles: Array = []
 	tiles.append({"caption": "Size (mm)", "value": "%.0f × %.0f" % [float(b["w"]), float(b["h"])],
-		"tip": "Width × height; %.0f mm deep" % float(b["d"])})
+		"tip": I18n.f("Width × height; {d} mm deep", {"d": "%.0f" % float(b["d"])})})
 	if float(e["max_voc"]) > 0.0 and int(e["mppt_count"]) > 0:
 		tiles.append({"caption": "PV max", "value": "%s V" % _num(float(e["max_voc"])),
 			"tip": UiText.count(int(e["mppt_count"]), "MPPT input")})
@@ -1583,7 +1583,7 @@ func _refresh_tiles() -> void:
 		tiles.append({"caption": "AC out", "value": UiText.num(float(e["ac_out_w"]), "W"),
 			"tip": "%s V%s" % [_num(float(e["ac_v"])), " split phase" if bool(e["split_phase"]) else ""]})
 	tiles.append({"caption": "Charge", "value": "%s A" % _num(float(e["max_charge_a"])),
-		"tip": "Into a %d V battery" % int(e["system_v"])})
+		"tip": I18n.f("Into a {system_v} V battery", {"system_v": "%d" % int(e["system_v"])})})
 	tiles.append({"caption": "Ports", "value": str((_spec["ports"] as Array).size()),
 		"tip": UiText.count((_design["roles"] as Dictionary).size(), "wiring role")})
 	_col.set_tiles(tiles)
@@ -1601,7 +1601,7 @@ static func _num(v: float) -> String:
 func summary() -> String:
 	var lines: Array = ["%s · %s" % [_spec["name"], CtrlPresets.size_line(_spec)]]
 	var e: Dictionary = _spec["elec"]
-	lines.append("Kind: %s" % CtrlSpec.KIND_WORDS.get(str(e["kind"]), str(e["kind"])))
+	lines.append(I18n.f("Kind: {kind}", {"kind": CtrlSpec.KIND_WORDS.get(str(e["kind"]), str(e["kind"]))}))
 	for k in ["system_v", "max_voc", "mppt_count", "mppt_min_v", "mppt_max_v", "max_input_a", "max_pv_w",
 			"max_charge_a", "ac_out_w", "surge_w", "ac_in_a", "idle_w"]:
 		if float(e.get(k, 0.0)) != 0.0:
@@ -1663,7 +1663,7 @@ func _on_save_design() -> void:
 	var id := "cl_" + nm.to_lower().replace(" ", "_").left(40)
 	if CtrlPresets.save_to_library(id, _spec):
 		_refresh_design_list()
-		_status("Saved “%s” to your library." % nm)
+		_status(I18n.f("Saved “{nm}” to your library.", {"nm": nm}))
 	else:
 		_status("Could not write the library file.")
 
@@ -1772,8 +1772,7 @@ func apply() -> void:
 			lost += 1
 		elif str(c.get("target_item_id", "")) == _bound_graph_id and not ids.has(str(c.get("target_handle_id", ""))):
 			lost += 1
-	_status("Applied to the graph controller: %s.%s" % [UiText.count(handles.size(), "terminal"),
-		(" %s on terminals it no longer has." % UiText.count(lost, "wire")) if lost > 0 else ""])
+	_status(I18n.f("Applied to the graph controller: {handles}.{lost}", {"handles": UiText.count(handles.size(), "terminal"), "lost": (" %s on terminals it no longer has." % UiText.count(lost, "wire")) if lost > 0 else ""}))
 	_refresh_chain()
 
 
@@ -1817,7 +1816,7 @@ func _on_chain_add(what: String) -> void:
 	if model == null:
 		return
 	var nid := PowerChain.add_missing(model as GraphModel, _chain.chain(), what)
-	_status("Added %s to the graph, wired to this controller." % ("a battery bank" if what == "battery" else "a controller") if nid != "" else "Could not add it.")
+	_status(I18n.f("Added {what} to the graph, wired to this controller.", {"what": ("a battery bank" if what == "battery" else "a controller")}) if nid != "" else "Could not add it.")
 	_refresh_chain()
 
 

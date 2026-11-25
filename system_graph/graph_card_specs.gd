@@ -80,7 +80,7 @@ static func _gap(spec: Dictionary, specs: Dictionary) -> void:
 	spec["hero"] = UiText.num(kin, "kg") + "/h"
 	var kout := float(specs.get("gap_out_kg_h", 0.0))
 	var res := float(specs.get("gap_residue_kg_h", 0.0))
-	spec["sub"] = "%s/h out · %s/h left over" % [UiText.num(kout, "kg"), UiText.num(res, "kg")]
+	spec["sub"] = I18n.f("{kout}/h out · {res}/h left over", {"kout": UiText.num(kout, "kg"), "res": UiText.num(res, "kg")})
 	if float(specs.get("gap_short_kg_h", 0.0)) > 0.0 and float(specs.get("gap_short_kg_h", 0.0)) >= 0.005 * kin:
 		spec["footer"] = "Short of an input"
 		spec["footer_color"] = GraphTheme.WARN
@@ -104,7 +104,7 @@ static func _panel(spec: Dictionary, item: Dictionary, specs: Dictionary, ctx: D
 	var offered := maxf(live, float(specs.get("pv_offered_kw", 0.0)) * 1000.0)
 	var wired := _wired(ctx, iid, "positive") and _wired(ctx, iid, "negative")
 	spec["hero"] = UiText.num(live, "W")
-	spec["sub"] = "of %s peak" % UiText.num(rated, "W") if rated > 0.0 else ""
+	spec["sub"] = I18n.f("of {rated} peak", {"rated": UiText.num(rated, "W")}) if rated > 0.0 else ""
 	var held := offered - live
 	spec["bar"] = {"frac": live / rated if rated > 0.0 else 0.0, "color": GraphTheme.accent("panel"),
 		"ghost": offered / rated if rated > 0.0 and held > 1.0 else 0.0,
@@ -116,7 +116,7 @@ static func _panel(spec: Dictionary, item: Dictionary, specs: Dictionary, ctx: D
 		spec["footer_color"] = GraphTheme.TEXT_MUTED
 		spec["dim"] = true
 	elif held > 1.0 and not why.is_empty():
-		spec["footer"] = "%s · %s unused" % [_curtail_reason(why), UiText.num(held, "W")]
+		spec["footer"] = I18n.f("{why} · {held} unused", {"why": _curtail_reason(why), "held": UiText.num(held, "W")})
 		spec["footer_color"] = GraphTheme.WARN if why == "clipping" else GraphTheme.TEXT_DIM
 	elif specs.get("pvlab_sub_lit") is Array and (specs["pvlab_sub_lit"] as Array).has(false):
 		# A designed array's panel: which substrings are shaded (bypassed).
@@ -125,12 +125,12 @@ static func _panel(spec: Dictionary, item: Dictionary, specs: Dictionary, ctx: D
 		for on in subs:
 			if not bool(on):
 				shaded += 1
-		spec["footer"] = "Shade on %d of %s (bypassed)" % [shaded, UiText.count(subs.size(), "substring")]
+		spec["footer"] = I18n.f("Shade on {shaded} of {subs} (bypassed)", {"shaded": "%d" % shaded, "subs": UiText.count(subs.size(), "substring")})
 		spec["footer_color"] = GraphTheme.WARN
 	elif live <= 0.5:
 		spec["footer"] = "No sun on the panel" if voc > 0.0 else "Idle"
 	else:
-		spec["footer"] = "%s open-circuit" % UiText.num(voc, "V") if voc > 0.0 else "Generating"
+		spec["footer"] = I18n.f("{voc} open-circuit", {"voc": UiText.num(voc, "V")}) if voc > 0.0 else "Generating"
 
 
 ## The player-facing reason an array is delivering less than the sun offers.
@@ -193,7 +193,7 @@ static func _controller(spec: Dictionary, specs: Dictionary, ctx: Dictionary = {
 	var why := str(specs.get("dc_curtail", ""))
 	spec["hero"] = UiText.num(delivered, "W")
 	if offered > delivered + 1.0:
-		spec["sub"] = "of %s offered" % UiText.num(offered, "W")
+		spec["sub"] = I18n.f("of {offered} offered", {"offered": UiText.num(offered, "W")})
 	elif offered > 0.0:
 		spec["sub"] = "all the array offers"
 	else:
@@ -205,17 +205,15 @@ static func _controller(spec: Dictionary, specs: Dictionary, ctx: Dictionary = {
 	if not why.is_empty() and cap > delivered + 1.0:
 		# Taking less than it could: the battery is full, so the array is backed
 		# off to what the loads use. Not a fault — the sun is simply not needed.
-		spec["footer"] = "%s · %s not needed" % [_curtail_reason(why), UiText.num(cap - delivered, "W")]
+		spec["footer"] = I18n.f("{why} · {delivered} not needed", {"why": _curtail_reason(why), "delivered": UiText.num(cap - delivered, "W")})
 		if bool(specs.get("dc_clipped", false)) and cap < offered - 1.0:
-			spec["footer"] += " · %s cap" % UiText.num(cap, "W")
+			spec["footer"] += I18n.f(" · {cap} cap", {"cap": UiText.num(cap, "W")})
 		spec["footer_color"] = GraphTheme.TEXT_DIM
 	elif bool(specs.get("dc_clipped", false)) and offered > delivered + 1.0:
-		spec["footer"] = "Clipping %s · %s × %s cap" % [UiText.num(offered - delivered, "W"),
-			UiText.num(bus, "V"), UiText.num(amps, "A")]
+		spec["footer"] = I18n.f("Clipping {delivered} · {bus} × {amps} cap", {"delivered": UiText.num(offered - delivered, "W"), "bus": UiText.num(bus, "V"), "amps": UiText.num(amps, "A")})
 		spec["footer_color"] = GraphTheme.WARN
 	elif bus > 0.0:
-		spec["footer"] = "%s battery bus%s" % [UiText.num(bus, "V"),
-			(" · " + UiText.num(amps, "A") + " max") if amps > 0.0 else ""]
+		spec["footer"] = I18n.f("{bus} battery bus{amps}", {"bus": UiText.num(bus, "V"), "amps": (" · " + UiText.num(amps, "A") + " max") if amps > 0.0 else ""})
 	else:
 		spec["footer"] = "Wire a battery to the bottom terminals"
 		spec["footer_color"] = GraphTheme.TEXT_MUTED
@@ -225,7 +223,7 @@ static func _controller(spec: Dictionary, specs: Dictionary, ctx: Dictionary = {
 	if ac >= 0.0:
 		spec["chip"] = "INVERTER" if spec["chip"] == "CONTROLLER" else spec["chip"]
 		spec["hero"] = UiText.num(ac, "W")
-		spec["sub"] = "AC out · solar in %s" % UiText.num(delivered, "W")
+		spec["sub"] = I18n.f("AC out · solar in {delivered}", {"delivered": UiText.num(delivered, "W")})
 		var rating := float(specs.get("overload_watts", specs.get("max_ac_watts", 0.0)))
 		if rating > 0.0:
 			spec["bar"] = {"frac": clampf(ac / rating, 0.0, 1.0), "color": GraphTheme.accent("controller")}
@@ -262,7 +260,7 @@ static func _has_model(specs: Dictionary) -> bool:
 ## Live watts as the hero, against the nameplate.
 static func _generator_hero(spec: Dictionary, live_w: float, rated_w: float, accent_type: String) -> void:
 	spec["hero"] = UiText.num(maxf(0.0, live_w), "W")
-	spec["sub"] = ("of %s max" % UiText.num(rated_w, "W")) if rated_w > 0.0 else ""
+	spec["sub"] = (I18n.f("of {rated_w} max", {"rated_w": UiText.num(rated_w, "W")})) if rated_w > 0.0 else ""
 	spec["bar"] = {"frac": clampf(live_w / rated_w, 0.0, 1.0) if rated_w > 0.0 else 0.0,
 		"color": GraphTheme.accent(accent_type)}
 
@@ -270,8 +268,7 @@ static func _generator_hero(spec: Dictionary, live_w: float, rated_w: float, acc
 static func _wind(spec: Dictionary, specs: Dictionary) -> void:
 	var w := float(specs.get("current_output_kw", 0.0)) * 1000.0
 	_generator_hero(spec, w, float(specs.get("rated_w", 0.0)), "wind")
-	var rotor := "⌀ %s rotor · hub %s" % [UiText.num(float(specs.get("rotor_diameter_m", 2.1)), "m"),
-		UiText.num(float(specs.get("hub_height_m", 10.0)), "m")]
+	var rotor := I18n.f("⌀ {rotor_diameter_m} rotor · hub {hub_height_m}", {"rotor_diameter_m": UiText.num(float(specs.get("rotor_diameter_m", 2.1)), "m"), "hub_height_m": UiText.num(float(specs.get("hub_height_m", 10.0)), "m")})
 	if w > 0.5:
 		spec["footer"] = rotor
 	else:
@@ -301,8 +298,7 @@ static func _hydro(spec: Dictionary, specs: Dictionary) -> void:
 			spec["chip"] = "OFF"
 			spec["footer"] = "Off — double-click to start"
 	else:
-		spec["footer"] = "head %s · %s" % [UiText.num(float(specs.get("gross_head_m", 25.0)), "m"),
-			"%s L/s" % UiText.num(float(specs.get("design_flow_lps", 3.0)), "")]
+		spec["footer"] = I18n.f("head {gross_head_m} · {design_flow_lps}", {"gross_head_m": UiText.num(float(specs.get("gross_head_m", 25.0)), "m"), "design_flow_lps": "%s L/s" % UiText.num(float(specs.get("design_flow_lps", 3.0)), "")})
 	if _has_model(specs):
 		spec["media"] = "preview"
 
@@ -340,8 +336,7 @@ static func _machine(spec: Dictionary, item: Dictionary, specs: Dictionary, ctx:
 		spec["icon"] = "droplet"
 		spec["accent"] = ResourceKinds.wire_color(str(specs.get("ctl_resource", "water")))
 		spec["hero"] = FlowCtl.state_words(specs)
-		spec["sub"] = "up to %s/h" % UiText.num(float(specs.get("max_rate", 0.0)) * FlowCtl.opening(specs),
-			ResourceKinds.default_unit(str(specs.get("ctl_resource", "water"))))
+		spec["sub"] = I18n.f("up to {ctl_resource}/h", {"ctl_resource": UiText.num(float(specs.get("max_rate", 0.0)) * FlowCtl.opening(specs), ResourceKinds.default_unit(str(specs.get("ctl_resource", "water"))))})
 		var flowing := FlowCtl.is_on(specs) and float(specs.get("ctl_rate", 0.0)) > 0.0
 		if not flowing:
 			spec["hero_color"] = GraphTheme.TEXT_MUTED
@@ -350,7 +345,7 @@ static func _machine(spec: Dictionary, item: Dictionary, specs: Dictionary, ctx:
 				else "The far store is higher than it can lift"
 			spec["footer_color"] = GraphTheme.WARN
 		elif ck == FlowCtl.KIND_PUMP:
-			spec["footer"] = "%s while pumping" % UiText.num(float(specs.get("watts", 0.0)), "W")
+			spec["footer"] = I18n.f("{watts} while pumping", {"watts": UiText.num(float(specs.get("watts", 0.0)), "W")})
 		return
 	if role == "csp_concentrator":
 		spec["chip"] = "CSP"
@@ -358,8 +353,8 @@ static func _machine(spec: Dictionary, item: Dictionary, specs: Dictionary, ctx:
 		spec["accent"] = GraphTheme.accent("panel")
 		var kw := float(specs.get("thermal_output_kw", 0.0))
 		spec["hero"] = UiText.num(kw * 1000.0, "W")
-		spec["sub"] = "%s/h steam" % UiText.num(float(specs.get("steam_kg_h", 0.0)), "kg")
-		spec["footer"] = "%s DNI" % UiText.num(float(specs.get("dni_wm2", 0.0)), "W/m²") if kw > 0.0 \
+		spec["sub"] = I18n.f("{steam_kg_h}/h steam", {"steam_kg_h": UiText.num(float(specs.get("steam_kg_h", 0.0)), "kg")})
+		spec["footer"] = I18n.f("{dni_wm2} DNI", {"dni_wm2": UiText.num(float(specs.get("dni_wm2", 0.0)), "W/m²")}) if kw > 0.0 \
 			else "No direct sun on the trough"
 		if kw <= 0.0:
 			spec["footer_color"] = GraphTheme.TEXT_MUTED
@@ -454,7 +449,7 @@ static func _group(spec: Dictionary, specs: Dictionary, ctx: Dictionary) -> void
 		var bits: PackedStringArray = PackedStringArray()
 		var morale := float(specs.get("camp_morale", -1.0))
 		if present != n:
-			bits.append("of %d" % n)
+			bits.append(I18n.f("of {value}", {"value": "%d" % n}))
 		if morale >= 0.0:
 			bits.append(NpcMorale.label(morale))
 			spec["hero_color"] = NpcMorale.color(morale)
@@ -501,18 +496,18 @@ static func _group(spec: Dictionary, specs: Dictionary, ctx: Dictionary) -> void
 		var t := float(specs["gh_t_air"])
 		spec["hero"] = "%.0f °C" % t
 		spec["hero_color"] = Color(0.45, 0.65, 1.0) if t < 2.0 else (Color(1.0, 0.6, 0.3) if t > 35.0 else GraphTheme.OK)
-		spec["sub"] = "%d %% RH · outside %.0f °C" % [int(specs.get("gh_rh", 0)), float(specs.get("gh_t_out", 0.0))]
+		spec["sub"] = I18n.f("{gh_rh} % RH · outside {gh_t_out} °C", {"gh_rh": "%d" % (int(specs.get("gh_rh", 0))), "gh_t_out": "%.0f" % (float(specs.get("gh_t_out", 0.0)))})
 		var bits: PackedStringArray = PackedStringArray()
 		var vent := int(specs.get("gh_vent_pct", 0))
 		if vent > 0:
-			bits.append("vents %d %%" % vent)
+			bits.append(I18n.f("vents {vent} %", {"vent": "%d" % vent}))
 		if bool(specs.get("gh_fans", false)):
 			bits.append("fans")
 		if bool(specs.get("gh_heater", false)):
 			bits.append("heater")
 		if bool(specs.get("gh_lights", false)):
 			bits.append("lamps")
-		bits.append("light %.0f mol" % float(specs.get("gh_dli", 0.0)))
+		bits.append(I18n.f("light {gh_dli} mol", {"gh_dli": "%.0f" % (float(specs.get("gh_dli", 0.0)))}))
 		spec["footer"] = " · ".join(bits)
 		spec["footer_color"] = GraphTheme.TEXT_MUTED
 		if bool(specs.get("gh_frost", false)):
@@ -586,7 +581,7 @@ static func _group(spec: Dictionary, specs: Dictionary, ctx: Dictionary) -> void
 	else:
 		spec["media"] = "miniature"
 		spec["hero"] = UiText.count(children, "node")
-	spec["footer"] = "%d in · %d out" % [int(specs.get("port_in_count", 0)), int(specs.get("port_out_count", 0))]
+	spec["footer"] = I18n.f("{port_in_count} in · {port_out_count} out", {"port_in_count": "%d" % (int(specs.get("port_in_count", 0))), "port_out_count": "%d" % (int(specs.get("port_out_count", 0)))})
 	spec["footer_color"] = GraphTheme.TEXT_MUTED
 	if bool(specs.get("array_stowed", false)):
 		spec["footer"] = "Stowed · " + str(spec["footer"])

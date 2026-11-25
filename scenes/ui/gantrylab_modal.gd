@@ -855,11 +855,11 @@ func _refresh_header() -> void:
 		var v: Dictionary = _spec["volume"]
 		_col.set_tiles([
 			{"caption": "Work volume", "value": "%.0f L" % float(st["volume_l"]),
-				"tip": "%.0f × %.0f × %.0f mm" % [float(v["x_mm"]), float(v["y_mm"]), float(v["z_mm"])]},
-			{"caption": "Weight", "value": "%.1f kg" % float(st["mass_kg"]), "tip": "Frame, motion, electronics and tool"},
+				"tip": I18n.f("{x_mm} × {y_mm} × {z_mm} mm", {"x_mm": "%.0f" % float(v["x_mm"]), "y_mm": "%.0f" % float(v["y_mm"]), "z_mm": "%.0f" % float(v["z_mm"])})},
+			{"caption": "Weight", "value": I18n.f("{mass_kg} kg", {"mass_kg": "%.1f" % float(st["mass_kg"])}), "tip": "Frame, motion, electronics and tool"},
 			{"caption": "Parts cost", "value": "$%.0f" % float(st["usd"]), "tip": "The bill of materials at catalogue prices"},
 			{"caption": "Power", "value": "%.0f W" % float(st["watts"]), "tip": "What the supply is sized for"}])
-		_col.set_summary("Work volume", "%.0f × %.0f × %.0f mm" % [float(v["x_mm"]), float(v["y_mm"]), float(v["z_mm"])])
+		_col.set_summary("Work volume", I18n.f("{x_mm} × {y_mm} × {z_mm} mm", {"x_mm": "%.0f" % float(v["x_mm"]), "y_mm": "%.0f" % float(v["y_mm"]), "z_mm": "%.0f" % float(v["z_mm"])}))
 		_col.set_summary("Frame", str(_spec["frame"].get("profile", "")) if _spec.get("frame") is Dictionary else "")
 		_col.set_summary("Tool and bed", str(_spec.get("tool", "")) if _spec.get("tool") is String else "")
 		_col.set_summary("Bill of materials", "$%.0f" % float(st["usd"]))
@@ -1256,7 +1256,7 @@ func _on_save_design() -> void:
 		_library.append({"id": id, "name": name, "spec": _spec.duplicate(true)})
 	GantryLabPresets.save_library(_library)
 	_refresh_design_list()
-	_status("Saved \"%s\" to your library." % name)
+	_status(I18n.f("Saved \"{name}\" to your library.", {"name": name}))
 
 
 func _on_forget_design() -> void:
@@ -1369,7 +1369,7 @@ func _describe_hit(hit: Dictionary) -> String:
 		if not mt.is_empty():
 			return mt
 	var asm := str(hit.get("assembly", ""))
-	return "%s%s" % [str(hit["label"]), (" · moves with the %s" % asm) if not asm.is_empty() else " · frame"]
+	return "%s%s" % [str(hit["label"]), (I18n.f(" · moves with the {asm}", {"asm": asm})) if not asm.is_empty() else " · frame"]
 
 
 func _pick_at(pos: Vector2) -> Dictionary:
@@ -1437,7 +1437,7 @@ func _set_jog(j: Vector3, sync_sliders: bool = true) -> void:
 		var val := _jog.x if k == "x" else (_jog.y if k == "y" else _jog.z)
 		if sync_sliders:
 			(row["slider"] as HSlider).set_value_no_signal(val)
-		(row["label"] as Label).text = "%.1f mm" % val
+		(row["label"] as Label).text = I18n.f("{val} mm", {"val": "%.1f" % val})
 	_suppress = false
 	_refresh_motor_readout()
 
@@ -1453,7 +1453,7 @@ func _refresh_motor_readout() -> void:
 		var md: Dictionary = m
 		var spm := float((_design["motors"][mini(i, (_design["motors"] as Array).size() - 1)] as Dictionary)["steps_per_mm"])
 		var mm := float(md["mm"])
-		var txt := "%s  %s mm  (%s steps)" % [str(md["label"]), ("%.1f" % mm) if is_finite(mm) else "out of reach", ("%d" % int(round(mm * spm))) if is_finite(mm) else "—"]
+		var txt := I18n.f("{label}  {mm} mm  ({mm_2} steps)", {"label": str(md["label"]), "mm": ("%.1f" % mm) if is_finite(mm) else "out of reach", "mm_2": ("%d" % int(round(mm * spm))) if is_finite(mm) else "—"})
 		var l := Label.new()
 		l.text = txt
 		l.add_theme_font_override("font", UITheme.font("regular", true))
@@ -1508,7 +1508,7 @@ func _load_sample(id: String) -> void:
 func _on_gcode_file(path: String) -> void:
 	var f := FileAccess.open(path, FileAccess.READ)
 	if f == null:
-		_status("Could not read %s" % path)
+		_status(I18n.f("Could not read {path}", {"path": path}))
 		return
 	_gcode_text = f.get_as_text()
 	_gcode_name = path.get_file()
@@ -1609,7 +1609,7 @@ func _apply_sim_time() -> void:
 	var motor_lines: Array = []
 	for i in mini(mp.size(), mv.size()):
 		var spm := float((_design["motors"][mini(i, (_design["motors"] as Array).size() - 1)] as Dictionary)["steps_per_mm"])
-		motor_lines.append("%-8s %8.1f mm  %6.0f mm/s  %7.0f steps/s" % [str(mp[i]["label"]), float(mp[i]["mm"]), v * float(mv[i]), v * float(mv[i]) * spm])
+		motor_lines.append(I18n.f("{label} {mm} mm  {mv} mm/s  {spm} steps/s", {"label": "%-8s" % str(mp[i]["label"]), "mm": "%8.1f" % float(mp[i]["mm"]), "mv": "%6.0f" % (v * float(mv[i])), "spm": "%7.0f" % (v * float(mv[i]) * spm)}))
 	var est_hr := total / 3600.0
 	_hud.text = I18n.f("{gcode_name} · {sim_t} of {total} · move {i} of {n} (line {line})\nX {pos}  Y {y}  Z {z} mm · {extruding} {value} mm/s (asked {feed}) · {layers}\n{motor_lines}\n{accel_limited_share} · peak {peak_step_hz} steps/s on {motors} · {material}", {
 		"gcode_name": _gcode_name,
@@ -1624,12 +1624,12 @@ func _apply_sim_time() -> void:
 		"extruding": "rapid" if bool(smp["rapid"]) else ("extruding" if bool(smp["extruding"]) else "feed"),
 		"value": "%.0f" % v,
 		"feed": "%.0f" % float(smp["feed"]),
-		"layers": "layer %d of %d" % [_layer_of(pos.z), int(_plan["layers"])] if int(_plan["layers"]) > 0 else "",
+		"layers": I18n.f("layer {z} of {layers}", {"z": "%d" % _layer_of(pos.z), "layers": "%d" % int(_plan["layers"])}) if int(_plan["layers"]) > 0 else "",
 		"motor_lines": "\n".join(motor_lines),
-		"accel_limited_share": "%d %% of moves hit the feed cap, %d %% never reach it (too short for the acceleration)" % [int(100.0 * float(_plan["max_feed_hit_share"])), int(100.0 * float(_plan["accel_limited_share"]))],
+		"accel_limited_share": I18n.f("{max_feed_hit_share} % of moves hit the feed cap, {accel_limited_share} % never reach it (too short for the acceleration)", {"max_feed_hit_share": "%d" % (int(100.0 * float(_plan["max_feed_hit_share"]))), "accel_limited_share": "%d" % (int(100.0 * float(_plan["accel_limited_share"])))}),
 		"peak_step_hz": _fmt_k(float(_plan["peak_step_hz"])),
 		"motors": str((_design["motors"][int(_plan["peak_motor"])] as Dictionary)["label"]) if int(_plan["peak_motor"]) < (_design["motors"] as Array).size() else "?",
-		"material": ("job %s at 1× (%.2f kg of %s)" % [GantryLabMotion.fmt_duration(total), _material_kg(), str(GantryLabParts.tool(str(_spec["tool"]["id"]))["material"])]) if GantryLabSpec.is_additive(_spec) else "job %s at 1×" % GantryLabMotion.fmt_duration(total),
+		"material": (I18n.f("job {total} at 1× ({material_kg} kg of {material})", {"total": GantryLabMotion.fmt_duration(total), "material_kg": "%.2f" % _material_kg(), "material": str(GantryLabParts.tool(str(_spec["tool"]["id"]))["material"])})) if GantryLabSpec.is_additive(_spec) else I18n.f("job {total} at 1×", {"total": GantryLabMotion.fmt_duration(total)}),
 	})
 	if est_hr > 0.0:
 		pass
@@ -1706,7 +1706,7 @@ func _on_send_job() -> void:
 		"line_width_mm": float(tool["nozzle_mm"]), "layer_height_mm": GantryLabBuilder.layer_guess_mm(_plan["moves"], float(tool["nozzle_mm"]))})
 	var ok := bool(job.get("ok", false)) and bool(sgv.call("start_machine_job", iid, job, "gantry_%s" % GantryLabExport.safe_name(_gcode_name), _gcode_name, 1, {}))
 	if ok:
-		_status("Job sent: %s runs %s on the world clock." % [_gcode_name, GantryLabMotion.fmt_duration(float(_plan["total_s"]))])
+		_status(I18n.f("Job sent: {gcode_name} runs {total_s} on the world clock.", {"gcode_name": _gcode_name, "total_s": GantryLabMotion.fmt_duration(float(_plan["total_s"]))}))
 		close()
 	else:
 		_status("The machine refused the job (is one already running?).")
@@ -1737,7 +1737,7 @@ func _write_files(dir: String) -> void:
 	if bool(r["ok"]):
 		_status("Wrote %s to %s" % [UiText.count((r["files"] as Array).size(), "file"), ProjectSettings.globalize_path(dir)])
 	else:
-		_status("Export failed: %s" % str(r["error"]))
+		_status(I18n.f("Export failed: {error}", {"error": str(r["error"])}))
 
 
 func _on_open_folder() -> void:
@@ -1757,7 +1757,7 @@ func _on_crew_build() -> void:
 	if bool(r.get("ok", false)):
 		close()
 	else:
-		_status("The crew can't take it — %s." % str(r.get("error", "")))
+		_status(I18n.f("The crew can't take it — {error}.", {"error": str(r.get("error", ""))}))
 
 
 func _main_node() -> Node:

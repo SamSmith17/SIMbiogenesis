@@ -3179,6 +3179,40 @@ UX streamlining; user's choices: Inter, Lucide, HUD auto-tucks into pills,
     column tucks (lowest priority first) until it fits.
   - A dragged Fun Meter unregisters (its saved position wins).
 - **Timeline size** (2026-10-29): Ctrl+wheel over a data track makes it
+- **Phase 2, second pass (2026-11-23): `tools/i18n/codemod_scan.py`** scans
+  whole files.
+  - It rewrites EVERY `"<words> %…" % <operand>` (dictionary values,
+    arguments, returns, appends) to `I18n.f`, with the same rewrite and
+    formatting as codemod.py.
+  - It wraps the text argument of `draw_string` / `draw_multiline_string`:
+    `I18n.t("…")` for a literal, `I18n.t(x)` for a plain variable. Godot never
+    translates canvas text.
+  - 3,513 rewrites in 461 scripts.
+  - **What it leaves alone:**
+    - files whose name says machine text (`MACHINE_FILE`: YAML, G-code,
+      CSV, SVG / DXF, ICS, saves, HA, simkit, `_samples`, `tc_proc_control`,
+      `csplab_actuators`, `discord_http`);
+    - lines that log, assert, write files, name nodes (`.name =`,
+      `"name":`), use the string as a key (`d["%s" % k]`, `.get(`, `.has(`,
+      meta, `id =`) or compare it (`==`, `!=`, `in`);
+    - templates with no space, `|`, `{`, a path or URL, or a YAML / G-code
+      line (`#`, `;`, `- key:`, `key: `).
+  - ⚠ Its file list is written with CRLF: strip `\r` before passing it to
+    `git checkout`.
+  - `extract.py` also collects display text kept in DATA (`DATA_KEY`:
+    `"label": "…"`, `title = "…"`, `"how": ["…"]`, and ~40 other keys). It
+    skips names with no three-letter word (`WORDY`: "MAX31865 + PT100",
+    "EG4 48V 200Ah") and templates that are only a number and a unit
+    ("{pv_kw} kW"). That brought the POT from 5,226 to 11,594 strings.
+  - **Presets need no stable ids after all.** The data stays English and a
+    Label / Button translates only what it DRAWS (`atr(text)`), so lookups by
+    label, saved unlocks (`preset:<label>`) and rename keys keep working in
+    every language. The plan's ProgressStore migration was dropped. Never
+    replace a data label with its translation.
+  - ⚠ Values put into `I18n.f` are not translated: "{label} sheet cuts"
+    shows the label in English unless the caller passes `I18n.t(label)`.
+  - `po.write` writes a `.tmp` and swaps it in with retries: a Windows lock on
+    a `.po` crashed a two-hour run.
   taller / shorter (`TimelineTrackLayout.track_index_at`, `WHEEL_STEP_PX`
   6, 12–180 px; elsewhere Ctrl+wheel still zooms; the drag on a track's
   bottom edge still works). The bar has three sizes (`set_bar_mode`:

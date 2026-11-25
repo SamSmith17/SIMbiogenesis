@@ -364,5 +364,5 @@ static func phase_name(st: Dictionary) -> String:
 ## "20 min", "6.0 h"
 static func fmt_hours(h: float) -> String:
 	if h < 1.0:
-		return "%d min" % int(round(h * 60.0))
+		return I18n.f("{h} min", {"h": "%d" % (int(round(h * 60.0)))})
 	return "%.1f h" % h

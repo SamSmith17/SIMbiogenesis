@@ -166,7 +166,7 @@ static func _ext_x(cf: Dictionary, turn: int) -> Vector2:
 static func fits(tf: Dictionary, cf: Dictionary, mate: Dictionary) -> Dictionary:
 	var kind := mate_type(cf, tf)
 	if kind.is_empty():
-		return {"ok": false, "why": "%s does not fasten to %s" % [str(cf.get("cls", "?")), str(tf.get("cls", "?"))]}
+		return {"ok": false, "why": I18n.f("{cls} does not fasten to {cls_2}", {"cls": str(cf.get("cls", "?")), "cls_2": str(tf.get("cls", "?"))})}
 	var s_abs := abs_s(tf, mate)
 	match kind:
 		"slot", "butt", "idler":
@@ -214,7 +214,7 @@ static func fits(tf: Dictionary, cf: Dictionary, mate: Dictionary) -> Dictionary
 				if absf(float(a) - w) < 0.001:
 					ok_w = true
 			if not ok_w:
-				return {"ok": false, "why": "the wheels cannot straddle a %.0f mm face" % (w * 1000.0)}
+				return {"ok": false, "why": I18n.f("the wheels cannot straddle a {w} mm face", {"w": "%.0f" % ((w * 1000.0))})}
 			if absf(float(mate.get("lat", 0.0))) > TOL:
 				return {"ok": false, "why": "the plate must sit centred on the face"}
 			if posmod(int(mate.get("turn", 0)), 2) != 0:
@@ -481,11 +481,11 @@ static func _bolt(d: float, len: float, head_face: Vector3, toward_head: Vector3
 
 
 static func _nut(d: float, at: Vector3, up: Vector3) -> Dictionary:
-	return {"kind": "nut", "d": d, "xf": Transform3D(GantryLabDetail.basis_y(up), at), "label": "M%d nyloc nut" % int(round(d * 1000.0))}
+	return {"kind": "nut", "d": d, "xf": Transform3D(GantryLabDetail.basis_y(up), at), "label": I18n.f("M{d} nyloc nut", {"d": "%d" % (int(round(d * 1000.0)))})}
 
 
 static func _tnut(d: float, at: Vector3, out: Vector3, along: Vector3) -> Dictionary:
-	return {"kind": "tnut", "d": d, "xf": Transform3D(GantryLabDetail.basis_yz(out, along.cross(out)), at), "label": "M%d drop-in T-nut" % int(round(d * 1000.0))}
+	return {"kind": "tnut", "d": d, "xf": Transform3D(GantryLabDetail.basis_yz(out, along.cross(out)), at), "label": I18n.f("M{d} drop-in T-nut", {"d": "%d" % (int(round(d * 1000.0)))})}
 
 
 static func _spacer(a: Vector3, axis: Vector3, len: float, label: String, ecc: bool = false) -> Dictionary:
@@ -532,7 +532,7 @@ static func fasteners(wt: Transform3D, tf: Dictionary, cf: Dictionary, mate: Dic
 					out.append(_bolt(d, stock_len(tc + h + eng), head_face, n, "bhcs" if tc > 0.0 else "shcs"))
 					out.append(_tnut(d, p - n * 0.0028, n, along))
 				if h > 0.0005:
-					out.append(_spacer(p, n, h, "Spacer %s mm" % _mm(h)))
+					out.append(_spacer(p, n, h, I18n.f("Spacer {h} mm", {"h": _mm(h)})))
 		"pattern":
 			var cls := str(cf["cls"])
 			for q in holes_on_target(tf, cf, mate):
@@ -563,7 +563,7 @@ static func fasteners(wt: Transform3D, tf: Dictionary, cf: Dictionary, mate: Dic
 					"springs":
 						var sh := GantryLabCatalog.SPRING_H
 						out.append({"kind": "spring_knob", "h": sh, "xf": Transform3D(GantryLabDetail.basis_y(n), p - n * sh), "label": "Bed spring + knob"})
-						out.append({"kind": "bolt_hidden", "label": "M3×%d countersunk" % int(round((sh + tt + 0.016) * 1000.0)), "d": 0.003})
+						out.append({"kind": "bolt_hidden", "label": I18n.f("M3×{tt} countersunk", {"tt": "%d" % (int(round((sh + tt + 0.016) * 1000.0)))}), "d": 0.003})
 		"run":
 			out.append_array(wheels(wt, tf, cf, mate, extra))
 		"idler":
@@ -580,7 +580,7 @@ static func fasteners(wt: Transform3D, tf: Dictionary, cf: Dictionary, mate: Dic
 				out.append(_tnut(0.005, p - n * 0.0028, n, along))
 			out.append(_washer(p + n * (h + stack), n))
 			if h > 0.0005:
-				out.append(_spacer(p, n, h, "Spacer %s mm" % _mm(h)))
+				out.append(_spacer(p, n, h, I18n.f("Spacer {h} mm", {"h": _mm(h)})))
 		"shaft":
 			if bool(cf.get("slide", false)):
 				pass

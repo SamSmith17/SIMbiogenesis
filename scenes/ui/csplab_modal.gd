@@ -217,7 +217,7 @@ func _read_site() -> void:
 	if la != null and lo != null:
 		_lat = float(la)
 		_lon = float(lo)
-		_site_name = "this site (%s)" % _fmt_latlon(_lat, _lon)
+		_site_name = I18n.f("this site ({lon})", {"lon": _fmt_latlon(_lat, _lon)})
 	var y: Variant = m.get("year")
 	var mo: Variant = m.get("month")
 	var dd: Variant = m.get("day")
@@ -949,20 +949,20 @@ func _refresh_results() -> void:
 	var g: Dictionary = d["geo"]
 	var site: Dictionary = _spec["site"]
 	_set_res("aperture", "%s m²" % _num(float(d["A_ap"])))
-	_set_res("receiver", "%s m² · %s× geometric" % [_num(float(d["A_rec"])), _num(float(d["C_g"]))])
-	_set_res("suns", "%s suns (%s× DNI)" % [_num(float(d["suns_mean"])), _num(float(d["C_mean"]))])
-	_set_res("peak", "%s suns" % _num(float(d["suns_peak"])))
-	_set_res("limit", "%s× (%s focus)" % [_num(float(d["C_limit"])), str(g["focus"])])
+	_set_res("receiver", I18n.f("{a_rec} m² · {c_g}× geometric", {"a_rec": _num(float(d["A_rec"])), "c_g": _num(float(d["C_g"]))}))
+	_set_res("suns", I18n.f("{suns_mean} suns ({c_mean}× DNI)", {"suns_mean": _num(float(d["suns_mean"])), "c_mean": _num(float(d["C_mean"]))}))
+	_set_res("peak", I18n.f("{suns_peak} suns", {"suns_peak": _num(float(d["suns_peak"]))}))
+	_set_res("limit", I18n.f("{c_limit}× ({focus} focus)", {"c_limit": _num(float(d["C_limit"])), "focus": str(g["focus"])}))
 	_set_res("optical", UiText.pct(float(d["eta_opt"])))
 	_set_res("intercept", UiText.pct(float(d["intercept"])))
-	_set_res("heat", "%s of %s at %s °C" % [_kw(float(d["q_useful_kw"])), _kw(float(d["q_beam_kw"])), _num(float(site["op_temp_c"]))])
+	_set_res("heat", I18n.f("{q_useful_kw} of {q_beam_kw} at {op_temp_c} °C", {"q_useful_kw": _kw(float(d["q_useful_kw"])), "q_beam_kw": _kw(float(d["q_beam_kw"])), "op_temp_c": _num(float(site["op_temp_c"]))}))
 	_set_res("eta_th", UiText.pct(float(d["eta_th"])))
 	_set_res("stag", "%s °C" % _num(float(d["stagnation_c"])))
 	(_kpi["heat"] as Label).text = _kw(float(d["q_useful_kw"]))
 	(_kpi["optical"] as Label).text = UiText.pct(float(d["eta_opt"]))
-	(_kpi["suns"] as Label).text = "%s suns" % _num(float(d["suns_mean"]))
+	(_kpi["suns"] as Label).text = I18n.f("{suns_mean} suns", {"suns_mean": _num(float(d["suns_mean"]))})
 	(_kpi["stag"] as Label).text = "%s °C" % _num(float(d["stagnation_c"]))
-	_set_res("steam", "%s kg/h" % _num(float(d["steam_kg_h"])) if float(d["steam_kg_h"]) > 0.0 else "below boiling")
+	_set_res("steam", I18n.f("{steam_kg_h} kg/h", {"steam_kg_h": _num(float(d["steam_kg_h"]))}) if float(d["steam_kg_h"]) > 0.0 else "below boiling")
 	var mode := str((_spec["tracking"] as Dictionary)["mode"])
 	var one_axis := mode in ["ns_horizontal", "ew_horizontal", "polar"] and not CspLabSite.is_field(_spec)
 	var cpc := bool(g.get("cpc", false))
@@ -972,15 +972,14 @@ func _refresh_results() -> void:
 	if cpc:
 		var p: Dictionary = g["cpc_prof"]
 		var ta := rad_to_deg(float(g["theta_a"]))
-		_set_res("cpc", "±%s° · %s × %s m · mirror %s m/m" % [_num(ta), _num(float(g["a"]) * 2.0),
-			_num(float(p["height"])), _num(float(p["arc_len"]))])
+		_set_res("cpc", I18n.f("±{ta}° · {a} × {height} m · mirror {arc_len} m/m", {"ta": _num(ta), "a": _num(float(g["a"]) * 2.0), "height": _num(float(p["height"])), "arc_len": _num(float(p["arc_len"]))}))
 		var cols: Array = []
 		for k in [0.5, 0.9, 1.2]:
 			cols.append("%s @%s°" % [UiText.pct(CspLabDesign.across(d, ta * float(k))), "%.0f" % (ta * float(k))])
 		_set_res("accept", " · ".join(PackedStringArray(cols)))
 	(_res_rows["iam"] as FormRow).visible = one_axis
 	if one_axis:
-		_set_res("iam", "%s at 30° · %s at 60°" % [UiText.pct(CspLabDesign.iam(d, 30.0)), UiText.pct(CspLabDesign.iam(d, 60.0))])
+		_set_res("iam", I18n.f("{d} at 30° · {d_2} at 60°", {"d": UiText.pct(CspLabDesign.iam(d, 30.0)), "d_2": UiText.pct(CspLabDesign.iam(d, 60.0))}))
 	for c in _loss_box.get_children():
 		_loss_box.remove_child(c)
 		c.queue_free()
@@ -1058,21 +1057,21 @@ func _refresh_structure() -> void:
 	_struct_box.add_child(SectionHeader.make("What it carries", "wrench"))
 	var lines: Array = [
 		["Mount", str(CspLabSpec.MOUNTS.get(str(st.get("mount", "")), ""))],
-		["Structure", "%s kg of steel (optic %s kg)" % [_num(float(st["mass_kg"])), _num(float(_design["optic_mass_kg"]))]],
-		["Foundations", "%s m³ of concrete (%s kg)" % [_num(float(st.get("concrete_m3", 0.0))), _num(float(st.get("concrete_kg", 0.0)))]],
+		["Structure", I18n.f("{mass_kg} kg of steel (optic {optic_mass_kg} kg)", {"mass_kg": _num(float(st["mass_kg"])), "optic_mass_kg": _num(float(_design["optic_mass_kg"]))})],
+		["Foundations", I18n.f("{concrete_m3} m³ of concrete ({concrete_kg} kg)", {"concrete_m3": _num(float(st.get("concrete_m3", 0.0))), "concrete_kg": _num(float(st.get("concrete_kg", 0.0)))})],
 		["Wind on it", "%s N" % _num(float(loads.get("wind_force_n", 0.0)))],
 		["Base moment", "%s N·m" % _num(float(loads.get("base_moment_nm", 0.0)))],
-		["Stress", "%s MPa (%s of allowed)" % [_num(float(loads.get("stress_mpa", 0.0))), UiText.pct(float(loads.get("utilisation", 0.0)))]],
+		["Stress", I18n.f("{stress_mpa} MPa ({utilisation} of allowed)", {"stress_mpa": _num(float(loads.get("stress_mpa", 0.0))), "utilisation": UiText.pct(float(loads.get("utilisation", 0.0)))})],
 	]
 	if float(st.get("counterweight_kg", 0.0)) > 0.0:
-		lines.append(["Counterweight", "%s kg on %s m arms behind the axis" % [_num(float(st["counterweight_kg"])), _num(float(st.get("cw_arm_m", 0.0)))]])
+		lines.append(["Counterweight", I18n.f("{counterweight_kg} kg on {cw_arm_m} m arms behind the axis", {"counterweight_kg": _num(float(st["counterweight_kg"])), "cw_arm_m": _num(float(st.get("cw_arm_m", 0.0)))})])
 	if loads.has("deflection_mrad"):
-		lines.append(["Pointing sag", "%s mrad in the tracking wind" % _num(float(loads["deflection_mrad"]))])
+		lines.append(["Pointing sag", I18n.f("{deflection_mrad} mrad in the tracking wind", {"deflection_mrad": _num(float(loads["deflection_mrad"]))})])
 	if loads.has("twist_mrad"):
-		lines.append(["Tube twist", "%s mrad at the ends" % _num(float(loads["twist_mrad"]))])
+		lines.append(["Tube twist", I18n.f("{twist_mrad} mrad at the ends", {"twist_mrad": _num(float(loads["twist_mrad"]))})])
 	if not drv.is_empty():
-		lines.append(["Drive", "%s (turns %s, holds %s N·m)" % [str(drv["label"]), _num(float(drv["turn_nm"])), _num(float(drv["hold_nm"]))]])
-		lines.append(["Needs", "turning %s · holding %s N·m" % [_num(float(loads.get("drive_turn_nm", 0.0))), _num(float(loads.get("drive_hold_nm", 0.0)))]])
+		lines.append(["Drive", I18n.f("{label} (turns {turn_nm}, holds {hold_nm} N·m)", {"label": str(drv["label"]), "turn_nm": _num(float(drv["turn_nm"])), "hold_nm": _num(float(drv["hold_nm"]))})])
+		lines.append(["Needs", I18n.f("turning {drive_turn_nm} · holding {drive_hold_nm} N·m", {"drive_turn_nm": _num(float(loads.get("drive_turn_nm", 0.0))), "drive_hold_nm": _num(float(loads.get("drive_hold_nm", 0.0)))})])
 	for l in lines:
 		_struct_box.add_child(FormRow.value(str(l[0]), str(l[1])))
 	var hint := Label.new()
@@ -1091,9 +1090,9 @@ func _refresh_bom() -> void:
 		var r: Dictionary = rv
 		var unit := str(r["unit"])
 		var qty := "%s %s" % [_num(float(r["qty"])), unit] if not unit.is_empty() else "×%d" % int(float(r["qty"]))
-		var txt := "%s · %s kg" % [qty, _num(float(r["kg"]))] if float(r["kg"]) > 0.0 else qty
+		var txt := I18n.f("{qty} · {kg} kg", {"qty": qty, "kg": _num(float(r["kg"]))}) if float(r["kg"]) > 0.0 else qty
 		_bom_box.add_child(FormRow.value(str(r["item"]), txt))
-	_bom_box.add_child(FormRow.value("Total to lift", "%s kg (footings poured on site)" % _num(CspLabDesign.bom_mass(_design))))
+	_bom_box.add_child(FormRow.value("Total to lift", I18n.f("{design} kg (footings poured on site)", {"design": _num(CspLabDesign.bom_mass(_design))})))
 
 
 # ---------------------------------------------------------------------------
@@ -1134,7 +1133,7 @@ func _refresh_now(sun: Dictionary) -> void:
 		_now_box.remove_child(c)
 		c.queue_free()
 	var el := float(sun["el"])
-	var rows: Array = [["Site", _site_name], ["Sun", "az %s°, elevation %s°" % [_num(float(sun["az"])), _num(el)]]]
+	var rows: Array = [["Site", _site_name], ["Sun", I18n.f("az {az}°, elevation {el}°", {"az": _num(float(sun["az"])), "el": _num(el)})]]
 	var pose := _builder.last_pose
 	var angs: Dictionary = pose.get("angles", {}) as Dictionary
 	var at := []
@@ -1150,9 +1149,9 @@ func _refresh_now(sun: Dictionary) -> void:
 		var o := CspLabSite.output_now(_design, _sun, weather, _lat)
 		var src := "measured weather" if bool(weather.get("has_real", false)) else "clear sky (no weather data here)"
 		rows.append(["Direct (DNI)", "%s W/m² (%s)" % [_num(float(o["dni"])), src]])
-		rows.append(["Global (GHI)", "%s W/m², of it diffuse %s W/m²" % [_num(float(o["ghi"])), _num(float(o["dhi"]))]])
+		rows.append(["Global (GHI)", I18n.f("{ghi} W/m², of it diffuse {dhi} W/m²", {"ghi": _num(float(o["ghi"])), "dhi": _num(float(o["dhi"]))})])
 		rows.append(["Optical efficiency", UiText.pct(float(o["eta"]) * float((_design["geo"] as Dictionary)["alpha"]))])
-		rows.append(["Heat now", "%s (steam %s kg/h)" % [_kw(float(o["thermal_kw"])), _num(float(o["steam_kg_h"]))]])
+		rows.append(["Heat now", I18n.f("{thermal_kw} (steam {steam_kg_h} kg/h)", {"thermal_kw": _kw(float(o["thermal_kw"])), "steam_kg_h": _num(float(o["steam_kg_h"]))})])
 		var suns := float(_at_sun.get("mean_suns", 0.0)) * float(o["dni"]) / 1000.0
 		_builder.set_glow(suns)
 		_hover_lbl.text = I18n.f("{hour} · DNI {dni} W/m² · {thermal_kw}", {"hour": _hour_lbl.text, "dni": _num(float(o["dni"])), "thermal_kw": _kw(float(o["thermal_kw"]))})
@@ -1210,14 +1209,13 @@ func describe_member(m: Dictionary) -> String:
 	var length := a.distance_to(b)
 	var mk := str(m.get("mat", ""))
 	if mk == "concrete":
-		return "%s · %s × %s m, %s m deep · %s kg" % [lab, _num(float(m["w"])), _num(float(m["h"])), _num(length - 0.1), _num(float(m["mass"]))]
+		return I18n.f("{lab} · {w} × {h} m, {num} m deep · {mass} kg", {"lab": lab, "w": _num(float(m["w"])), "h": _num(float(m["h"])), "num": _num(length - 0.1), "mass": _num(float(m["mass"]))})
 	if bool(m.get("box", false)):
 		var kg := float(m.get("mass", 0.0))
-		return "%s · %s × %s × %s m%s" % [lab, _num(float(m["w"])), _num(float(m["h"])), _num(length), (" · %s kg" % _num(kg)) if kg > 0.0 else ""]
+		return "%s · %s × %s × %s m%s" % [lab, _num(float(m["w"])), _num(float(m["h"])), _num(length), (I18n.f(" · {kg} kg", {"kg": _num(kg)})) if kg > 0.0 else ""]
 	var mat := CspLabParts.struct_material(str((_spec["structure"] as Dictionary)["material"]))
 	var tp := CspLabStructure.tube_props(float(m["d"]), float(m["t"]))
-	return "%s · Ø%s × %s mm %s · %s m · %s kg" % [lab, _num(float(m["d"]) * 1000.0), _num(float(m["t"]) * 1000.0),
-		str(mat["label"]).to_lower(), _num(length), _num(length * float(tp["A"]) * float(mat["density"]))]
+	return I18n.f("{lab} · Ø{d} × {t} mm {label} · {num} m · {density} kg", {"lab": lab, "d": _num(float(m["d"]) * 1000.0), "t": _num(float(m["t"]) * 1000.0), "label": str(mat["label"]).to_lower(), "num": _num(length), "density": _num(length * float(tp["A"]) * float(mat["density"]))})
 
 
 func _on_play() -> void:
@@ -1316,8 +1314,7 @@ func _refresh_section() -> void:
 	_section.profile = CspLabOptics.section_profile(g, sl)
 	_section.rays = lines
 	_section.mirror = str(g["optic_kind"]) == "mirror"
-	_section.caption = "%s · %d of %d rays land on the receiver" % [
-		"The chosen moment's sun" if _sec_site.button_pressed else "Design point", cap, paths.size()]
+	_section.caption = I18n.f("{button_pressed} · {cap} of {paths} rays land on the receiver", {"button_pressed": "The chosen moment's sun" if _sec_site.button_pressed else "Design point", "cap": "%d" % cap, "paths": "%d" % paths.size()})
 	_section.horizontal = "distance toward the pole (m)" if tower else "across the aperture (m)"
 	_section.queue_redraw()
 
@@ -1444,7 +1441,7 @@ func _fmt_obj(v: float) -> String:
 		"suns":
 			return "%s×" % _num(v)
 		"kw_per_m2":
-			return "%s kW/m²" % _num(v)
+			return I18n.f("{num} kW/m²", {"num": _num(v)})
 	return _kw(v)
 
 
@@ -1492,7 +1489,7 @@ func _on_save_design() -> void:
 		_library.append({"id": "csp_%d" % int(Time.get_unix_time_from_system()), "name": nm, "spec": CspLabSpec.to_json_safe(_spec)})
 	CspLabPresets.save_library(_library)
 	_refresh_design_list()
-	_status("Saved “%s” to your library." % nm)
+	_status(I18n.f("Saved “{nm}” to your library.", {"nm": nm}))
 
 
 func _on_forget_design() -> void:
@@ -1631,7 +1628,7 @@ func export_template() -> String:
 	fa.store_string(svg)
 	fa.close()
 	var abs_path := ProjectSettings.globalize_path(path)
-	_status("Template written: %s (print at 100 %%)." % abs_path)
+	_status(I18n.f("Template written: {abs_path} (print at 100 %).", {"abs_path": abs_path}))
 	return abs_path
 
 
@@ -1661,11 +1658,11 @@ static func _num(v: float) -> String:
 
 
 static func _kw(kw: float) -> String:
-	return "%s W" % _num(kw * 1000.0) if absf(kw) < 1.0 else "%s kW" % _num(kw)
+	return "%s W" % _num(kw * 1000.0) if absf(kw) < 1.0 else I18n.f("{kw} kW", {"kw": _num(kw)})
 
 
 static func _kwh(kwh: float) -> String:
-	return "%s MWh" % _num(kwh / 1000.0) if kwh >= 10000.0 else "%s kWh" % _num(kwh)
+	return I18n.f("{kwh} MWh", {"kwh": _num(kwh / 1000.0)}) if kwh >= 10000.0 else I18n.f("{kwh} kWh", {"kwh": _num(kwh)})
 
 
 # ---------------------------------------------------------------------------
@@ -1872,7 +1869,7 @@ class SectionCanvas:
 			elif pts3.size() >= 2:
 				draw_polyline(pts3, col, width, true)
 		var f := ThemeDB.fallback_font
-		draw_string(f, Vector2(12, 20), caption, HORIZONTAL_ALIGNMENT_LEFT, -1, UITheme.FONT_SM, UITheme.C_TEXT_S)
+		draw_string(f, Vector2(12, 20), I18n.t(caption), HORIZONTAL_ALIGNMENT_LEFT, -1, UITheme.FONT_SM, UITheme.C_TEXT_S)
 		draw_rect(Rect2(Vector2(0, size.y - 22), Vector2(size.x, 22)), Color(0.035, 0.045, 0.07, 0.9))
 		var tail := "   ·   wheel zooms, drag pans, double-click resets" + ("   (×%s)" % str(snappedf(zoom, 0.1)) if absf(zoom - 1.0) > 0.01 else "")
 		draw_string(f, Vector2(12, size.y - 10), "→ " + horizontal + "   ↑ height (m)" + tail, HORIZONTAL_ALIGNMENT_LEFT, -1, UITheme.FONT_XS, UITheme.C_TEXT_M)
@@ -1928,7 +1925,7 @@ class YearCanvas:
 		draw_rect(Rect2(Vector2.ZERO, size), Color(0.035, 0.045, 0.07))
 		var f := ThemeDB.fallback_font
 		if result.is_empty():
-			draw_string(f, Vector2(16, 30), "Run the year to see the heat month by month.", HORIZONTAL_ALIGNMENT_LEFT, -1, UITheme.FONT_MD, UITheme.C_TEXT_M)
+			draw_string(f, Vector2(16, 30), I18n.t("Run the year to see the heat month by month."), HORIZONTAL_ALIGNMENT_LEFT, -1, UITheme.FONT_MD, UITheme.C_TEXT_M)
 			return
 		var heat: PackedFloat64Array = result["monthly_kwh"]
 		var dni: PackedFloat64Array = result["monthly_dni"]
@@ -1961,9 +1958,9 @@ class YearCanvas:
 		draw_polyline(pd, Color(1.0, 0.9, 0.3), 2.5, true)
 		for p in pd:
 			draw_circle(p, 3.0, Color(1.0, 0.9, 0.3))
-		draw_string(f, Vector2(l, 22), "■ heat (kWh)", HORIZONTAL_ALIGNMENT_LEFT, -1, UITheme.FONT_SM, Color(1.0, 0.55, 0.15))
-		draw_string(f, Vector2(l + 120, 22), "— direct beam DNI (kWh/m²)", HORIZONTAL_ALIGNMENT_LEFT, -1, UITheme.FONT_SM, Color(1.0, 0.9, 0.3))
-		draw_string(f, Vector2(l + 340, 22), "— global on the ground, what PV sees (kWh/m²)", HORIZONTAL_ALIGNMENT_LEFT, -1, UITheme.FONT_SM, Color(0.6, 0.65, 0.75))
+		draw_string(f, Vector2(l, 22), I18n.t("■ heat (kWh)"), HORIZONTAL_ALIGNMENT_LEFT, -1, UITheme.FONT_SM, Color(1.0, 0.55, 0.15))
+		draw_string(f, Vector2(l + 120, 22), I18n.t("— direct beam DNI (kWh/m²)"), HORIZONTAL_ALIGNMENT_LEFT, -1, UITheme.FONT_SM, Color(1.0, 0.9, 0.3))
+		draw_string(f, Vector2(l + 340, 22), I18n.t("— global on the ground, what PV sees (kWh/m²)"), HORIZONTAL_ALIGNMENT_LEFT, -1, UITheme.FONT_SM, Color(0.6, 0.65, 0.75))
 		draw_string(f, Vector2(r + 6, t + 10), _short(top2 / 1.15), HORIZONTAL_ALIGNMENT_LEFT, -1, UITheme.FONT_XS, UITheme.C_TEXT_M)
 
 	func _short(v: float) -> String:

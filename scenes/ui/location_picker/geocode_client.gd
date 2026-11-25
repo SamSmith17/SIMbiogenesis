@@ -48,7 +48,7 @@ func search(query: String) -> void:
 	var url: String = BASE + q.uri_encode()
 	var err: Error = _http.request(url, _HEADERS, HTTPClient.METHOD_GET)
 	if err != OK:
-		search_failed.emit("Request failed: %d" % err)
+		search_failed.emit(I18n.f("Request failed: {err}", {"err": "%d" % err}))
 		return
 	_busy = true
 
@@ -64,7 +64,7 @@ func reverse(lat: float, lng: float) -> void:
 	var url := "%s&lat=%.6f&lon=%.6f" % [REVERSE_BASE, lat, lng]
 	var err: Error = _rev_http.request(url, _HEADERS, HTTPClient.METHOD_GET)
 	if err != OK:
-		reverse_failed.emit(lat, lng, "Request failed: %d" % err)
+		reverse_failed.emit(lat, lng, I18n.f("Request failed: {err}", {"err": "%d" % err}))
 
 
 ## Short human label from a Nominatim reverse result: the nearest named

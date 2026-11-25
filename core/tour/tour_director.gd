@@ -251,7 +251,7 @@ func run() -> Dictionary:
 	_baseline(ctx, NAN)
 	var n_intro := intro_count if intro_count > 0 else chosen.size()
 	if cards_on and not chosen.is_empty():
-		captions.show_full("SIMbiogenesis", "A quick tour of what it can do — %s" % UiText.count(n_intro, "feature"), INTRO_HOLD_S * pace)
+		captions.show_full("SIMbiogenesis", I18n.f("A quick tour of what it can do — {n_intro}", {"n_intro": UiText.count(n_intro, "feature")}), INTRO_HOLD_S * pace)
 		await _hold((INTRO_HOLD_S + 1.1) * pace)
 	for s0 in chosen:
 		if _cancelled:
@@ -259,7 +259,7 @@ func run() -> Dictionary:
 		await _run_stop(s0 as TourStop)
 	if cards_on and not chosen.is_empty():
 		ctx.refresh_handles()
-		captions.show_full("That's the tour" if not _cancelled else "Tour ended", "SIMbiogenesis · %s · docs/FEATURES.md" % UiText.count(n_intro, "feature"), OUTRO_HOLD_S * pace)
+		captions.show_full("That's the tour" if not _cancelled else "Tour ended", I18n.f("SIMbiogenesis · {n_intro} · docs/FEATURES.md", {"n_intro": UiText.count(n_intro, "feature")}), OUTRO_HOLD_S * pace)
 		await _hold((OUTRO_HOLD_S + 1.1) * pace)
 	if _prompt != null and is_instance_valid(_prompt):
 		_prompt.visible = _prompt_was
@@ -338,7 +338,7 @@ func _run_stop(stop: TourStop) -> void:
 			break
 		if _clock - t0 > budget:
 			timed_out = true
-			ctx.failures.append("ran past its %.0f s budget" % budget)
+			ctx.failures.append(I18n.f("ran past its {budget} s budget", {"budget": "%.0f" % budget}))
 			break
 		if _cancelled:
 			ctx.failures.append("ended by the player")
@@ -380,7 +380,7 @@ func _run_stop(stop: TourStop) -> void:
 		# harness's FAIL token counter.
 		print("uiaudit %s: %s" % [stop.id, UiAudit.summary_line(ctx.ui_audit)])
 		if audit_mode == "strict" and int(ctx.ui_audit.get("errors", 0)) > 0:
-			ctx.failures.append("UI audit: %s" % UiAudit.summary_line(ctx.ui_audit))
+			ctx.failures.append(I18n.f("UI audit: {ui_audit}", {"ui_audit": UiAudit.summary_line(ctx.ui_audit)}))
 	ctx.refresh_handles()
 	_baseline(ctx, NAN)
 	await ctx.frames(3)

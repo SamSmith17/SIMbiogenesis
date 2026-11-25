@@ -258,7 +258,7 @@ func _aim_at_chain_controller() -> void:
 			tgt[k] = t[k]
 			changed = true
 	if changed:
-		_status("Target: %s, the controller it is wired to." % str(c["name"]))
+		_status(I18n.f("Target: {name}, the controller it is wired to.", {"name": str(c["name"])}))
 
 
 ## Leave for another lab: apply what was changed here first.
@@ -277,7 +277,7 @@ func _on_chain_add(what: String) -> void:
 	if model == null or what == "panels":
 		return
 	var nid := PowerChain.add_missing(model, _chain.chain(), what)
-	_status(("Added %s to the graph, wired in." % ("a controller" if what == "controller" else "a battery bank")) if nid != "" else "Could not add it.")
+	_status((I18n.f("Added {what} to the graph, wired in.", {"what": ("a controller" if what == "controller" else "a battery bank")})) if nid != "" else "Could not add it.")
 	_refresh_chain()
 	_aim_at_chain_controller()
 	_queue_rebuild()
@@ -829,16 +829,16 @@ func _refresh_header() -> void:
 			{"caption": "Peak power", "value": UiText.num(float(t["wired_wmp"]), "W"),
 				"tip": "The wired modules at standard test conditions"},
 			{"caption": "Modules", "value": str(int(t["panels"])), "level": "" if unwired == 0 else "warn",
-				"tip": "All wired into strings" if unwired == 0 else "%d not in a string yet" % unwired},
+				"tip": "All wired into strings" if unwired == 0 else I18n.f("{unwired} not in a string yet", {"unwired": "%d" % unwired})},
 			{"caption": "Footprint", "value": "%.1f × %.1f m" % [float(t["width_m"]), float(t["depth_m"])],
-				"tip": "%.1f m high" % float(t["height_m"])},
+				"tip": I18n.f("{height_m} m high", {"height_m": "%.1f" % float(t["height_m"])})},
 			{"caption": "Weight", "value": DomeLabSpec.fmt_kg(float(t["mass_kg"])), "tip": "Modules, rack and hardware"},
 			{"caption": "Cost", "value": "$%s" % UiText.thousands(int(round(float(t["cost_usd"])))), "tip": "The bill of materials"},
 			{"caption": "Per watt", "value": "$%.2f" % (float(t["cost_usd"]) / maxf(float(t["wmp"]), 1.0)),
 				"tip": "Cost ÷ peak watts"}])
 		_col.set_summary("Bill of materials", "$%s" % UiText.thousands(int(round(float(t["cost_usd"])))))
 		_set_summary("Electrical (data sheet)", PvLabModule.describe(_spec["module"]))
-		_set_summary("Layout and mount", "%d modules" % int(t["panels"]))
+		_set_summary("Layout and mount", I18n.f("{panels} modules", {"panels": "%d" % int(t["panels"])}))
 
 
 func _on_name_changed() -> void:
@@ -971,7 +971,7 @@ func _build_settings_rows() -> void:
 			"Half-cut modules are two halves in parallel: less loss in a shadow along an edge")
 		var bb: Array = []
 		for n in PvLabCells.BUSBARS:
-			bb.append([n, "None (IBC / shingled)" if n == 0 else ("%d busbars" % n if n < 9 else "%d wires (multi-busbar)" % n)])
+			bb.append([n, "None (IBC / shingled)" if n == 0 else (I18n.f("{value} busbars", {"value": "%d" % n}) if n < 9 else I18n.f("{value} wires (multi-busbar)", {"value": "%d" % n}))])
 		_bind_option(_cell_box, "Busbars", "module/cells", "busbars", bb)
 		_bind_spin(_cell_box, "Finger pitch", "module/cells", "finger_pitch_mm", 0.5, 6.0, 0.05, " mm",
 			"The fine lines across a cell")
@@ -1211,36 +1211,20 @@ func _sync_notes() -> void:
 	var m: Dictionary = _spec["module"]
 	var e: Dictionary = _design["elec"]
 	var te: Dictionary = PvLabCells.tech(str(m["cells"]["tech"]))["elec"]
-	_set_note(_cell_box, "cell_note", "One piece: %.1f cm² · Voc %.2f V · Jsc %.1f mA/cm² · Isc %.2f A · %.2f W at STC · %s %.2f %%/°C" % [
-		PvLabModule.piece_area_cm2(m), float(te["voc"]), float(te["jsc"]),
-		float(te["jsc"]) * 0.001 * PvLabModule.piece_area_cm2(m),
-		float(te["voc"]) * float(te["vm"]) * float(te["jsc"]) * 0.001 * PvLabModule.piece_area_cm2(m) * float(te["im"]),
-		"Pmax", float(te["pmax_coeff"])])
+	_set_note(_cell_box, "cell_note", I18n.f("One piece: {m} cm² · Voc {voc} V · Jsc {jsc} mA/cm² · Isc {jsc_2} A · {im} W at STC · {value} {pmax_coeff} %/°C", {"m": "%.1f" % PvLabModule.piece_area_cm2(m), "voc": "%.2f" % float(te["voc"]), "jsc": "%.1f" % float(te["jsc"]), "jsc_2": "%.2f" % (float(te["jsc"]) * 0.001 * PvLabModule.piece_area_cm2(m)), "im": "%.2f" % (float(te["voc"]) * float(te["vm"]) * float(te["jsc"]) * 0.001 * PvLabModule.piece_area_cm2(m) * float(te["im"])), "value": "Pmax", "pmax_coeff": "%.2f" % float(te["pmax_coeff"])}))
 	var fr := PvLabModule.fit_report(m)
 	var g: Vector2 = fr["grid_mm"]
 	var f: Vector2 = fr["face_mm"]
-	_set_note(_layout_box, "fit_note", "Cell grid %.0f × %.0f mm on a face of %.0f × %.0f mm%s · %s in series × %d path(s) · %.2f m² · %s" % [
-		g.x, g.y, f.x, f.y, "" if bool(fr["fits"]) else " — DOES NOT FIT", UiText.count(PvLabModule.series_cells(m), "cell"),
-		PvLabModule.parallel_paths(m), PvLabModule.area_m2(m), DomeLabSpec.fmt_kg(PvLabModule.mass_kg(m))])
+	_set_note(_layout_box, "fit_note", I18n.f("Cell grid {g} × {y} mm on a face of {f} × {y_2} mm{fits} · {m} in series × {m_2} path(s) · {m_3} m² · {m_4}", {"g": "%.0f" % g.x, "y": "%.0f" % g.y, "f": "%.0f" % f.x, "y_2": "%.0f" % f.y, "fits": "" if bool(fr["fits"]) else " — DOES NOT FIT", "m": UiText.count(PvLabModule.series_cells(m), "cell"), "m_2": "%d" % PvLabModule.parallel_paths(m), "m_3": "%.2f" % PvLabModule.area_m2(m), "m_4": DomeLabSpec.fmt_kg(PvLabModule.mass_kg(m))}))
 	var subs := PvLabModule.substrings(m)
-	_set_note(_jbox_box, "sub_note", "%s, each %s per path × %d path(s) · %d shading samples a module" % [
-		UiText.count(subs.size(), "substring"), UiText.count(int(subs[0]["cells"]), "cell"),
-		(subs[0]["paths"] as Array).size(), PvLabModule.sample_points(m).size()])
+	_set_note(_jbox_box, "sub_note", I18n.f("{subs}, each {cells} per path × {paths} path(s) · {m} shading samples a module", {"subs": UiText.count(subs.size(), "substring"), "cells": UiText.count(int(subs[0]["cells"]), "cell"), "paths": "%d" % ((subs[0]["paths"] as Array).size()), "m": "%d" % (PvLabModule.sample_points(m).size())}))
 	var dv: Dictionary = e["derived"]
-	_set_note(_elec_box, "elec_note", "Now: %.1f W · Voc %.2f V · Vmp %.2f V · Isc %.2f A · Imp %.2f A · FF %.2f · %.1f %% efficient\nFrom the cells: %.1f W · Voc %.2f V · Isc %.2f A" % [
-		float(e["wmp"]), float(e["voc"]), float(e["vmp"]), float(e["isc"]), float(e["imp"]),
-		float(e["wmp"]) / maxf(float(e["voc"]) * float(e["isc"]), 0.001),
-		float(e["wmp"]) / (PvLabModule.area_m2(m) * 10.0), float(dv["wmp"]), float(dv["voc"]), float(dv["isc"])])
+	_set_note(_elec_box, "elec_note", I18n.f("Now: {wmp} W · Voc {voc} V · Vmp {vmp} V · Isc {isc} A · Imp {imp} A · FF {isc_2} · {wmp_2} % efficient\nFrom the cells: {wmp_3} W · Voc {voc_2} V · Isc {isc_3} A", {"wmp": "%.1f" % float(e["wmp"]), "voc": "%.2f" % float(e["voc"]), "vmp": "%.2f" % float(e["vmp"]), "isc": "%.2f" % float(e["isc"]), "imp": "%.2f" % float(e["imp"]), "isc_2": "%.2f" % (float(e["wmp"]) / maxf(float(e["voc"]) * float(e["isc"]), 0.001)), "wmp_2": "%.1f" % (float(e["wmp"]) / (PvLabModule.area_m2(m) * 10.0)), "wmp_3": "%.1f" % float(dv["wmp"]), "voc_2": "%.2f" % float(dv["voc"]), "isc_3": "%.2f" % float(dv["isc"])}))
 	var lay: Dictionary = _design["layout"]
-	_set_note(_arr_box, "arr_note", "%s · %.1f × %.1f m footprint · %s high · rows %.2f m apart%s" % [
-		UiText.count((lay["panels"] as Array).size(), "module"), float(_design["totals"]["width_m"]),
-		float(_design["totals"]["depth_m"]), DomeLabSpec.fmt_m(float(lay["height_m"])), float(lay["pitch_m"]),
-		(" · GCR %.2f" % float(lay["gcr"])) if float(lay["gcr"]) > 0.0 else ""])
+	_set_note(_arr_box, "arr_note", I18n.f("{panels} · {width_m} × {depth_m} m footprint · {height_m} high · rows {pitch_m} m apart{gcr}", {"panels": UiText.count((lay["panels"] as Array).size(), "module"), "width_m": "%.1f" % float(_design["totals"]["width_m"]), "depth_m": "%.1f" % float(_design["totals"]["depth_m"]), "height_m": DomeLabSpec.fmt_m(float(lay["height_m"])), "pitch_m": "%.2f" % float(lay["pitch_m"]), "gcr": (" · GCR %.2f" % float(lay["gcr"])) if float(lay["gcr"]) > 0.0 else ""}))
 	var sp: Dictionary = _design["span"]
 	_set_note(_rack_box, "rack_note", str(sp.get("text", "")))
-	_set_note(_string_box, "string_note", "%s on %s · %s" % [UiText.count((_design["strings"] as Array).size(), "string"),
-		UiText.count((_design["groups"] as Array).size(), "input"),
-		"painting: click modules in order" if _painting else "Paint strings to wire them by hand"])
+	_set_note(_string_box, "string_note", I18n.f("{strings} on {groups} · {painting}", {"strings": UiText.count((_design["strings"] as Array).size(), "string"), "groups": UiText.count((_design["groups"] as Array).size(), "input"), "painting": "painting: click modules in order" if _painting else "Paint strings to wire them by hand"}))
 
 
 func _set_note(box: Container, n: String, text: String) -> void:
@@ -1355,7 +1339,7 @@ func _refresh_live() -> void:
 			"p": "%.0f" % float(mpp["p"]),
 			"v": "%.1f" % float(mpp["v"]),
 			"i": "%.2f" % float(mpp["i"]),
-			"shade_test": (" — the test shadow costs %.0f %%" % (loss * 100.0)) if _shade_test != "none" else "",
+			"shade_test": (I18n.f(" — the test shadow costs {loss} %", {"loss": "%.0f" % ((loss * 100.0))})) if _shade_test != "none" else "",
 		})
 		_live_box.add_child(l)
 	var now := _site_now()
@@ -1367,8 +1351,7 @@ func _refresh_live() -> void:
 		nl.text = str(now["text"])
 		_live_box.add_child(nl)
 	var tot: Dictionary = _design["totals"]
-	_live_box.add_child(_small_label("%s of modules · %s wired · module %.0f W, Voc %.2f V" % [
-		_kw(float(tot["wmp"])), _kw(float(tot["wired_wmp"])), float(e["wmp"]), float(e["voc"])]))
+	_live_box.add_child(_small_label(I18n.f("{wmp} of modules · {wired_wmp} wired · module {wmp_2} W, Voc {voc} V", {"wmp": _kw(float(tot["wmp"])), "wired_wmp": _kw(float(tot["wired_wmp"])), "wmp_2": "%.0f" % float(e["wmp"]), "voc": "%.2f" % float(e["voc"])})))
 
 
 func _test_samples_uniform(g: float) -> Array:
@@ -1380,7 +1363,7 @@ func _test_samples_uniform(g: float) -> Array:
 
 
 func _kw(w: float) -> String:
-	return "%.0f W" % w if w < 1000.0 else "%.2f kW" % (w / 1000.0)
+	return "%.0f W" % w if w < 1000.0 else I18n.f("{w} kW", {"w": "%.2f" % ((w / 1000.0))})
 
 
 ## What the placed array makes right now (sun, weather, its own plane), when
@@ -1422,9 +1405,7 @@ func _site_now() -> Dictionary:
 	var model: Dictionary = _design["iv"]
 	for g in _group_strings(_test_samples_uniform(float(poa["total"]))):
 		p += float(PvLabIV.array_mpp(model, g, tc)["p"])
-	return {"text": "Here, now: sun %.0f° up · plane %.0f° toward %.0f° · %.0f W/m² on the modules, cells %.0f °C · %s before shade%s" % [
-		el, tilt, az, float(poa["total"]), tc, _kw(p),
-		(" · %s with the shade it is under" % _kw(p * factor)) if factor < 0.999 else ""]}
+	return {"text": I18n.f("Here, now: sun {el}° up · plane {tilt}° toward {az}° · {total} W/m² on the modules, cells {tc} °C · {p} before shade{factor}", {"el": "%.0f" % el, "tilt": "%.0f" % tilt, "az": "%.0f" % az, "total": "%.0f" % float(poa["total"]), "tc": "%.0f" % tc, "p": _kw(p), "factor": (" · %s with the shade it is under" % _kw(p * factor)) if factor < 0.999 else ""})}
 
 
 func _shade_factor_now() -> float:
@@ -1624,7 +1605,7 @@ func _refresh_list() -> void:
 		add.call("★ " + str(m2["name"]), "$%s" % UiText.thousands(int(round(mine_usd))),
 			{"kind": "module", "spec": m2["spec"], "builtin": false, "id": str(m2["id"])}, str(m2["name"]))
 	if _search_count != null:
-		_search_count.text = "" if q.strip_edges().is_empty() else "%d of %d match" % [int(cnt[0]), int(cnt[1])]
+		_search_count.text = "" if q.strip_edges().is_empty() else I18n.f("{cnt} of {cnt_2} match", {"cnt": "%d" % int(cnt[0]), "cnt_2": "%d" % int(cnt[1])})
 
 
 func _on_entry_activated(idx: int) -> void:
@@ -1652,13 +1633,13 @@ func _on_entry_activated(idx: int) -> void:
 func _on_save_design() -> void:
 	var nm := str(_spec["name"])
 	_save_into("designs", nm, PvLabSpec.to_json_safe(_spec))
-	_status("Saved the array “%s” to your library." % nm)
+	_status(I18n.f("Saved the array “{nm}” to your library.", {"nm": nm}))
 
 
 func _on_save_module() -> void:
 	var nm := str(_spec["module"]["name"])
 	_save_into("modules", nm, PvLabModule.to_json_safe(_spec["module"]))
-	_status("Saved the module “%s” to your library." % nm)
+	_status(I18n.f("Saved the module “{nm}” to your library.", {"nm": nm}))
 
 
 func _save_into(kind: String, nm: String, spec: Dictionary) -> void:
@@ -2018,9 +1999,9 @@ func _describe_module(idx: int) -> String:
 		var st: Array = _design["strings"][si]
 		var k := st.find(idx)
 		if k >= 0:
-			where = "string %d, %d of %d" % [si + 1, k + 1, st.size()]
+			where = I18n.f("string {si}, {k} of {st}", {"si": "%d" % (si + 1), "k": "%d" % (k + 1), "st": "%d" % st.size()})
 	var p: Dictionary = (_design["layout"]["panels"] as Array)[idx]
-	return "Module %d · row %d, %d across, %d up · %s" % [idx + 1, int(p["table"]) + 1, int(p["col"]) + 1, int(p["k"]) + 1, where]
+	return I18n.f("Module {idx} · row {table}, {col} across, {k} up · {where}", {"idx": "%d" % (idx + 1), "table": "%d" % (int(p["table"]) + 1), "col": "%d" % (int(p["col"]) + 1), "k": "%d" % (int(p["k"]) + 1), "where": where})
 
 
 func _on_module_clicked(idx: int) -> void:
@@ -2097,10 +2078,10 @@ func export_dir() -> String:
 func _write_files(dir: String) -> Dictionary:
 	var r := PvLabCam.write_all(_design, dir)
 	if bool(r["ok"]):
-		_status("Wrote %s to %s" % [UiText.count((r["files"] as Array).size(), "file"), dir])
+		_status(I18n.f("Wrote {files} to {dir}", {"files": UiText.count((r["files"] as Array).size(), "file"), "dir": dir}))
 		_export_status.set_meta("last_dir", dir)
 	else:
-		_status("Export failed: %s" % str(r["error"]))
+		_status(I18n.f("Export failed: {error}", {"error": str(r["error"])}))
 	return r
 
 
@@ -2121,7 +2102,7 @@ func _on_crew_build() -> void:
 	if bool(r.get("ok", false)):
 		close()
 	else:
-		_status("The crew can't take it — %s." % str(r.get("error", "")))
+		_status(I18n.f("The crew can't take it — {error}.", {"error": str(r.get("error", ""))}))
 
 
 func _main_node() -> Node:

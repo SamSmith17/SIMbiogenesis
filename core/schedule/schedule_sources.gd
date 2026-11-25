@@ -335,8 +335,7 @@ static func export_ics(h0: float, h1: float, world_key: String = "") -> Dictiona
 		var who: Array = ev.get("who", [])
 		if who.is_empty():
 			return ScheduledEvents.word_of(str(ev.get("kind", "")))
-		return "%s for %s" % [ScheduledEvents.word_of(str(ev.get("kind", ""))),
-			UiText.count(who.size(), "person", "people")]
+		return I18n.f("{kind} for {who}", {"kind": ScheduledEvents.word_of(str(ev.get("kind", ""))), "who": UiText.count(who.size(), "person", "people")})
 	var group := IcsWriter.calendar(all, {"name": "Community schedule", "key": world_key,
 		"tz": tz, "now_unix": now_unix, "desc_of": desc_of})
 	files.append(_write("%s/community.ics" % dir, group))

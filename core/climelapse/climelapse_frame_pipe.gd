@@ -41,7 +41,7 @@ func open(ffmpeg: String, opts: Dictionary, out_path: String) -> String:
 	_frame_bytes = int(opts["width"]) * int(opts["height"]) * 3
 	var d: Dictionary = OS.execute_with_pipe(ffmpeg, ClimelapseExportOptions.ffmpeg_pipe_args(opts, out_path), true)
 	if d.is_empty() or not (d.get("stdio") is FileAccess):
-		return "Could not start ffmpeg (%s)." % ffmpeg
+		return I18n.f("Could not start ffmpeg ({ffmpeg}).", {"ffmpeg": ffmpeg})
 	_io = d["stdio"]
 	_err_io = d.get("stderr") as FileAccess
 	_pid = int(d.get("pid", -1))
@@ -123,9 +123,9 @@ func close(tree: SceneTree) -> Dictionary:
 		_err_io.close()
 		_err_io = null
 	if _write_failed or code != 0:
-		return {"ok": false, "reason": "ffmpeg failed (exit %d, %d frames written): %s" % [code, _frames_written, log]}
+		return {"ok": false, "reason": I18n.f("ffmpeg failed (exit {code}, {frames_written} frames written): {log}", {"code": "%d" % code, "frames_written": "%d" % _frames_written, "log": log})}
 	if not FileAccess.file_exists(_out_path):
-		return {"ok": false, "reason": "ffmpeg finished but %s is missing" % _out_path}
+		return {"ok": false, "reason": I18n.f("ffmpeg finished but {out_path} is missing", {"out_path": _out_path})}
 	return {"ok": true, "reason": "", "frames": _frames_written}
 
 

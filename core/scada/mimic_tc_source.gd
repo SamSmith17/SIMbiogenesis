@@ -237,7 +237,7 @@ static func state(sim: TcProcSim, doc: Dictionary) -> Dictionary:
 			var lpm := float(sim.pump_lpm.get(pp, 0.0))
 			var pon := bool(sim.pump_on.get(pp, false))
 			out["el"]["l%d" % li] = {"running": lpm > 0.01, "open": pon, "warn": pon and lpm <= 0.01,
-				"value": ("%.1f L/min" % lpm) if pon else "off"}
+				"value": (I18n.f("{lpm} L/min", {"lpm": "%.1f" % lpm})) if pon else "off"}
 	# A line that is moving liquid runs full.
 	for ln in sim.lines:
 		if absf(float(ln["lpm"])) > 0.01:

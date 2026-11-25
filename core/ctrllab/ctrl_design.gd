@@ -64,7 +64,7 @@ static func _solve(s: Dictionary) -> Dictionary:
 	for p in (s["ports"] as Array):
 		var face := str(p["face"])
 		if not faces.has(face):
-			checks.append(_chk("error", "%s sits on the wiring bay, but this unit has no bay." % _port_name(p),
+			checks.append(_chk("error", I18n.f("{p} sits on the wiring bay, but this unit has no bay.", {"p": _port_name(p)}),
 				"Turn the wiring bay on, or move the port to a face.", [p["id"]]))
 			continue
 		var f: Dictionary = faces[face]
@@ -178,7 +178,7 @@ static func _checks(d: Dictionary) -> void:
 			if not point_on_face(d, str(p["face"]), c):
 				ok = false
 		if not ok:
-			checks.append(_chk("warn", "%s runs off the %s face." % [_port_name(p), p["face"]],
+			checks.append(_chk("warn", I18n.f("{p} runs off the {face} face.", {"p": _port_name(p), "face": p["face"]}),
 				"Part of the connector hangs over an edge or a rounded corner; move it in.", [p["id"]]))
 	# Overlaps on one face.
 	var ports: Array = d["ports"]
@@ -194,8 +194,8 @@ static func _checks(d: Dictionary) -> void:
 			if (sa == "din_rail" and str(bq["entry"]["mount"]) == "din") or (sb == "din_rail" and str(a["entry"]["mount"]) == "din"):
 				continue
 			if _rect_of(a["corners"]).grow(-0.5).intersects(_rect_of(bq["corners"]).grow(-0.5)):
-				checks.append(_chk("warn", "%s and %s overlap." % [_port_name(a), _port_name(bq)],
-					"Two connectors share the same spot on the %s face." % a["face"], [a["id"], bq["id"]]))
+				checks.append(_chk("warn", I18n.f("{a} and {bq} overlap.", {"a": _port_name(a), "bq": _port_name(bq)}),
+					I18n.f("Two connectors share the same spot on the {face} face.", {"face": a["face"]}), [a["id"], bq["id"]]))
 	# Required roles.
 	var missing: Array = []
 	for r in CtrlRoles.required(e):
@@ -204,7 +204,7 @@ static func _checks(d: Dictionary) -> void:
 			missing.append(CtrlRoles.words(r))
 	if not missing.is_empty():
 		checks.append(_chk("error", "No terminal for: %s." % ", ".join(missing),
-			"A %s needs somewhere to land each of these wires." % str(CtrlSpec.KIND_WORDS.get(kind, kind)).to_lower()))
+			I18n.f("A {kind} needs somewhere to land each of these wires.", {"kind": str(CtrlSpec.KIND_WORDS.get(kind, kind)).to_lower()})))
 	# Connector ratings against the currents they carry.
 	var sys_v := maxf(float(e["system_v"]), 1.0)
 	var bat_a := maxf(float(e["max_charge_a"]), float(e["ac_out_w"]) / (sys_v * 0.85))
@@ -224,7 +224,7 @@ static func _checks(d: Dictionary) -> void:
 			elif str(g).begins_with("pv"):
 				need = maxf(need, pv_a)
 		if need > amps + 0.01:
-			checks.append(_chk("error", "%s is rated %.0f A but carries up to %.0f A." % [_port_name(p), amps, need],
+			checks.append(_chk("error", I18n.f("{p} is rated {amps} A but carries up to {need} A.", {"p": _port_name(p), "amps": "%.0f" % amps, "need": "%.0f" % need}),
 				"Battery terminals carry the charge current or the inverter's draw (AC watts over the battery voltage at 85 %%); PV terminals the MPPT input current.",
 				[p["id"]]))
 	# AC outlets against the inverter's output.
@@ -241,12 +241,12 @@ static func _checks(d: Dictionary) -> void:
 			else:
 				outlet_w += float((ent["rating"] as Dictionary).get("amps", 0.0)) * float(e["ac_v"])
 		if not hardwired and outlet_w > 0.0 and outlet_w < ac_w - 1.0:
-			checks.append(_chk("info", "The outlets take %.0f W of the %.0f W output." % [outlet_w, ac_w],
+			checks.append(_chk("info", I18n.f("The outlets take {outlet_w} W of the {ac_w} W output.", {"outlet_w": "%.0f" % outlet_w, "ac_w": "%.0f" % ac_w}),
 				"Plug-in outlets are limited by their own rating; a unit that delivers more has hard-wire terminals."))
 	# The MPPT window inside the input limit.
 	var voc := float(e["max_voc"])
 	if float(e["mppt_max_v"]) > voc + 0.01 and voc > 0.0:
-		checks.append(_chk("error", "The MPPT window tops out at %.0f V, over the %.0f V input limit." % [e["mppt_max_v"], voc],
+		checks.append(_chk("error", I18n.f("The MPPT window tops out at {mppt_max_v} V, over the {voc} V input limit.", {"mppt_max_v": "%.0f" % e["mppt_max_v"], "voc": "%.0f" % voc}),
 			"The tracking range must sit inside the absolute maximum PV voltage."))
 	if float(e["max_pv_w_per_mppt"]) > 0.0 and float(e["max_pv_w"]) > float(e["max_pv_w_per_mppt"]) * maxi(int(e["mppt_count"]), 1) + 1.0:
 		checks.append(_chk("error", "The PV limit is more than its trackers can take.",
@@ -318,7 +318,7 @@ static func _stats(d: Dictionary) -> Dictionary:
 	var vol_l := float(d["w"]) * float(d["h"]) * float(d["d"]) * 1e-6
 	var mass := float(e["mass_kg"]) if float(e["mass_kg"]) > 0.0 else vol_l * 0.55
 	return {"mass_kg": mass, "mass_estimate": float(e["mass_kg"]) <= 0.0,
-		"size_text": "%d × %d × %d mm" % [int(d["w"]), int(d["h"]), int(d["d"] + d["z0"])],
+		"size_text": I18n.f("{w} × {h} × {z0} mm", {"w": "%d" % int(d["w"]), "h": "%d" % int(d["h"]), "z0": "%d" % int(d["d"] + d["z0"])}),
 		"errors": (d["checks"] as Array).filter(func(c): return str(c["level"]) == "error").size()}
 
 

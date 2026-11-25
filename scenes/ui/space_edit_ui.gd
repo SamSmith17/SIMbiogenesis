@@ -275,14 +275,14 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	_points.append(p)
-	_set_status("%s — click the first corner or right-click to finish." % UiText.count(_points.size(), "corner"))
+	_set_status(I18n.f("{points} — click the first corner or right-click to finish.", {"points": UiText.count(_points.size(), "corner")}))
 	_overlay.queue_redraw()
 	get_viewport().set_input_as_handled()
 
 
 func _finish_area() -> void:
 	if _points.size() < MIN_POINTS:
-		_set_status("An area needs at least %d corners." % MIN_POINTS)
+		_set_status(I18n.f("An area needs at least {min_points} corners.", {"min_points": "%d" % MIN_POINTS}))
 		_cancel_drawing()
 		return
 	var reg := _registry()
@@ -297,8 +297,7 @@ func _finish_area() -> void:
 	if _loader.has_method("save_npc_spaces"):
 		_loader.call("save_npc_spaces")
 	var m2 := SpaceRegistry.polygon_area_m2(poly)
-	_set_status("Added %s — %.0f m². People will gather here." % [
-		SpaceTypes.label(_selected_type()), m2])
+	_set_status(I18n.f("Added {selected_type} — {m2} m². People will gather here.", {"selected_type": SpaceTypes.label(_selected_type()), "m2": "%.0f" % m2}))
 	_cancel_drawing()
 	_refresh_list()
 
@@ -328,7 +327,7 @@ func _refresh_list() -> void:
 			SpaceTypes.icon(str(rec.get("space_type", ""))),
 			SpaceTypes.label(str(rec.get("space_type", ""))),
 			SpaceRegistry.polygon_area_m2(target.get("poly", []) as Array),
-			("cap %d" % cap) if cap > SpaceRegistry.CAPACITY_AUTO else "shared"]
+			(I18n.f("cap {cap}", {"cap": "%d" % cap})) if cap > SpaceRegistry.CAPACITY_AUTO else "shared"]
 		lbl.add_theme_color_override("font_color", C_TEXT)
 		lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(lbl)

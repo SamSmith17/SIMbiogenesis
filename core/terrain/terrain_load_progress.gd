@@ -45,9 +45,9 @@ func configure_for_extents(world_half_m: float, detail_half_m: float) -> void:
 	var world_km := world_half_m * 2.0 / 1000.0
 	var detail_km := detail_half_m * 2.0 / 1000.0
 	_extent_labels = {
-		"base_dem": "Elevation (%.0f km world)" % world_km,
-		"detail_dem": "Hi-res elevation (%.1f km)" % detail_km,
-		"detail_img": "Hi-res imagery (%.1f km)" % detail_km,
+		"base_dem": I18n.f("Elevation ({world_km} km world)", {"world_km": "%.0f" % world_km}),
+		"detail_dem": I18n.f("Hi-res elevation ({detail_km} km)", {"detail_km": "%.1f" % detail_km}),
+		"detail_img": I18n.f("Hi-res imagery ({detail_km} km)", {"detail_km": "%.1f" % detail_km}),
 	}
 
 

@@ -204,7 +204,7 @@ static func label_of(ref: String, params: Dictionary = {}) -> String:
 	if bool(d.get("motor", false)):
 		return str(GantryLabParts.motor(ref)["label"])
 	if d.has("profile"):
-		return "%s, %.0f mm" % [str(d["label"]), float(params.get("len", 0.3)) * 1000.0]
+		return I18n.f("{label}, {len} mm", {"label": str(d["label"]), "len": "%.0f" % (float(params.get("len", 0.3)) * 1000.0)})
 	return str(d["label"])
 
 

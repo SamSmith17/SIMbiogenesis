@@ -87,7 +87,7 @@ func _draw() -> void:
 		var w_label: float = y_max * frac
 		var label_str: String = "%.0f" % w_label
 		draw_string(fnt, Vector2(2, y + 3),
-			label_str, HORIZONTAL_ALIGNMENT_LEFT, PAD_L - 4, fsize, C_TEXT_DIM)
+			I18n.t(label_str), HORIZONTAL_ALIGNMENT_LEFT, PAD_L - 4, fsize, C_TEXT_DIM)
 
 	# X-axis (just bottom border)
 	draw_line(plot_origin + Vector2(0, plot_size.y),
@@ -107,7 +107,7 @@ func _draw() -> void:
 		if i == 0: halign = HORIZONTAL_ALIGNMENT_LEFT
 		elif i == 2: halign = HORIZONTAL_ALIGNMENT_RIGHT
 		draw_string(fnt, Vector2(x - 20, sz.y - 3),
-			ts, halign, 40, fsize, C_TEXT_DIM)
+			I18n.t(ts), halign, 40, fsize, C_TEXT_DIM)
 
 	# Average reference line
 	if _avg_w > 0.0:
@@ -115,7 +115,7 @@ func _draw() -> void:
 		draw_dashed_line(Vector2(plot_origin.x, ya),
 			Vector2(plot_origin.x + plot_size.x, ya), C_AVG, 1.0, 4.0)
 		draw_string(fnt, Vector2(plot_origin.x + plot_size.x - 60, ya - 2),
-			"avg %.0f W" % _avg_w, HORIZONTAL_ALIGNMENT_RIGHT, 56, fsize, C_AVG)
+			I18n.f("avg {avg_w} W", {"avg_w": "%.0f" % _avg_w}), HORIZONTAL_ALIGNMENT_RIGHT, 56, fsize, C_AVG)
 
 	# Now-line
 	if _now_t >= 0.0 and _duration_s > 0.0:
@@ -128,7 +128,7 @@ func _draw() -> void:
 	if n < 2:
 		# Single-sample overlay text
 		draw_string(fnt, plot_origin + Vector2(plot_size.x * 0.5 - 50, plot_size.y * 0.5),
-			"waiting for samples…", HORIZONTAL_ALIGNMENT_CENTER, 100, fsize + 1, C_TEXT_DIM)
+			I18n.t("waiting for samples…"), HORIZONTAL_ALIGNMENT_CENTER, 100, fsize + 1, C_TEXT_DIM)
 		return
 
 	var pts: PackedVector2Array = PackedVector2Array()

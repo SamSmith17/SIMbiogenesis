@@ -139,7 +139,7 @@ static func size_line(s: Dictionary) -> String:
 	if float(e["max_pv_w"]) > 0.0:
 		bits.append(UiText.num(float(e["max_pv_w"]), "W") + " PV")
 	if int(e["mppt_count"]) > 1:
-		bits.append("%d MPPT" % int(e["mppt_count"]))
+		bits.append(I18n.f("{mppt_count} MPPT", {"mppt_count": "%d" % int(e["mppt_count"])}))
 	elif float(e["max_charge_a"]) > 0.0 and str(e["kind"]) in ["mppt", "pwm", "dc_dc"]:
 		bits.append("%.0f A" % float(e["max_charge_a"]))
 	var line := " · ".join(bits)
@@ -430,7 +430,7 @@ static func _wall_hybrid(id: String, name: String, model: String, maker: String,
 		texts.append(_t("bay", bw * 0.38, -bh * 0.27, "PV INPUT", 6.0, WHITE, true))
 		var kos := [["1-1/4", -w * 0.33], ["1", -w * 0.12], ["1", w * 0.08], ["3/4", w * 0.28]]
 		for i in kos.size():
-			ports.append(_p("ko_%d" % i, "knockout", "bottom", kos[i][1], d * 0.25, "", "Knockout %s\"" % kos[i][0],
+			ports.append(_p("ko_%d" % i, "knockout", "bottom", kos[i][1], d * 0.25, "", I18n.f("Knockout {kos}\"", {"kos": kos[i][0]}),
 				{"trade": kos[i][0], "conduit": i == 2}))
 		ports.append(_p("bms", "rj45", "left", d * 0.2, -h * 0.2, "comm_bms", "BMS (CAN / RS485)"))
 		ports.append(_p("rs485", "rj45", "left", d * 0.2, -h * 0.27, "rs485", "RS485 / meter"))
@@ -444,9 +444,9 @@ static func _wall_hybrid(id: String, name: String, model: String, maker: String,
 		# comms; glands for the AC cables.
 		var row: Array = []
 		for m in mppts:
-			row.append([_p("pv%d_p" % (m + 1), "mc4_panel", "bottom", 0.0, d * 0.12, "pv%d" % (m + 1), "PV%d +" % (m + 1),
+			row.append([_p("pv%d_p" % (m + 1), "mc4_panel", "bottom", 0.0, d * 0.12, "pv%d" % (m + 1), I18n.f("PV{m} +", {"m": "%d" % ((m + 1))}),
 				{"sex": "female", "polarity": "+"}), 22.0])
-			row.append([_p("pv%d_n" % (m + 1), "mc4_panel", "bottom", 0.0, d * 0.12, "pv%d" % (m + 1), "PV%d −" % (m + 1),
+			row.append([_p("pv%d_n" % (m + 1), "mc4_panel", "bottom", 0.0, d * 0.12, "pv%d" % (m + 1), I18n.f("PV{m} −", {"m": "%d" % ((m + 1))}),
 				{"sex": "male", "polarity": "-"}), 22.0])
 		row.append([_p("bat_p", "stud", "bottom", 0.0, d * 0.08, "bat", "BAT +", {"stud": stud, "boss_r": 12.0, "polarity": "+"}), 30.0])
 		row.append([_p("bat_n", "stud", "bottom", 0.0, d * 0.08, "bat", "BAT −", {"stud": stud, "boss_r": 12.0, "polarity": "-"}), 30.0])
@@ -886,7 +886,7 @@ static func _station(id: String, name: String, model: String, maker: String, w: 
 	var trackers := maxi(int(e.get("mppt_count", 1)), 1)
 	for m in trackers:
 		ports.append(_p("pv_%d" % (m + 1), "xt60", "right", 0.0, -h * (0.08 + 0.16 * float(m)),
-			"pv%d" % (m + 1), "Solar %d" % (m + 1)))
+			"pv%d" % (m + 1), I18n.f("Solar {m}", {"m": "%d" % ((m + 1))})))
 	ports.append(_p("ac_in", inlet, "left", 0.0, -h * 0.1, "ac_in", "AC charging"))
 	s["ports"] = ports
 	s["texts"] = [_t("front", w * 0.22, h * 0.28, word, minf(h * 0.055, 16.0), [0.9, 0.9, 0.9], true)]

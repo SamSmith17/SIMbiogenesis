@@ -171,7 +171,7 @@ func _spec_from_turbine() -> Dictionary:
 		return saved
 	var vawt := str(sp.get("kind", "hawt")) == "vawt"
 	var s := WindLabPresets.by_id("darrieus_h" if vawt else "air30_class")
-	s["name"] = "%s (designed)" % str(sp.get("name", "Turbine"))
+	s["name"] = I18n.f("{name} (designed)", {"name": str(sp.get("name", "Turbine"))})
 	var d_mm := float(sp.get("rotor_diameter_m", 1.2)) * 1000.0
 	s["rotor"]["d_mm"] = d_mm
 	if vawt:
@@ -899,8 +899,8 @@ func _refresh_header() -> void:
 
 static func _fmt_kwh(e: float) -> String:
 	if e < 10.0:
-		return "%.2f kWh" % e
-	return "%d kWh" % int(round(e))
+		return I18n.f("{e} kWh", {"e": "%.2f" % e})
+	return I18n.f("{e} kWh", {"e": "%d" % (int(round(e)))})
 
 
 func _refresh_numbers() -> void:
@@ -915,18 +915,18 @@ func _refresh_numbers() -> void:
 	var rows := [
 		["Swept area", "%.3f m² (%s)" % [float(_design["area_m2"]), "D × H" if bool(_design["vawt"]) else "π R²"]],
 		["Power in the wind", UiText.num(float(p["p_wind"]), "W")],
-		["Rotor", "Cp %.2f at λ %.2f (best %.2f at λ %.2f)" % [float(p["cp"]), float(p["lam"]), float(cp["cp_max"]), float(cp["lam_opt"])]],
-		["Rotor speed", "%d rpm, %.2f N·m" % [int(round(float(p["rpm"]))), float(p["torque_nm"])]],
+		["Rotor", I18n.f("Cp {cp} at λ {lam} (best {cp_max} at λ {lam_opt})", {"cp": "%.2f" % float(p["cp"]), "lam": "%.2f" % float(p["lam"]), "cp_max": "%.2f" % float(cp["cp_max"]), "lam_opt": "%.2f" % float(cp["lam_opt"])})],
+		["Rotor speed", I18n.f("{rpm} rpm, {torque_nm} N·m", {"rpm": "%d" % (int(round(float(p["rpm"])))), "torque_nm": "%.2f" % float(p["torque_nm"])})],
 		["Drive", "%s, %.2f : 1" % [str(WindLabParts.DRIVES[str(_spec["drive"]["type"])]["label"]), float(_design["ratio"])]],
-		["Generator", "%d rpm, %.1f V, %.2f A" % [int(round(float(p["gen_rpm"]))), float(p["v_dc"]), float(p["i_dc"])]],
+		["Generator", I18n.f("{gen_rpm} rpm, {v_dc} V, {i_dc} A", {"gen_rpm": "%d" % (int(round(float(p["gen_rpm"])))), "v_dc": "%.1f" % float(p["v_dc"]), "i_dc": "%.2f" % float(p["i_dc"])})],
 		["Shaft power", UiText.num(float(p["p_aero"]), "W")],
-		["Into the %s" % str(_spec["load"]["type"]), "%s%s" % [UiText.num(float(p["p_elec"]), "W"), " (pushed up to speed)" if bool(p["assisted"]) else ""]],
+		[I18n.f("Into the {type}", {"type": str(_spec["load"]["type"])}), "%s%s" % [UiText.num(float(p["p_elec"]), "W"), " (pushed up to speed)" if bool(p["assisted"]) else ""]],
 		["Starts turning", "%.1f m/s" % start if is_finite(start) else "never by itself"],
 		["Charges from", "%.1f m/s" % ci if is_finite(ci) else "never"],
-		["Peak", "%s at %.1f m/s (cut-out %.1f)" % [UiText.num(float(_design["peak_w"]), "W"), float(_design["peak_v"]), float(_design["cut_out_ms"])]],
-		["Hub", "%.2f m up: mean wind %.2f m/s" % [float(_design["hub_h_m"]), float(_design["v_mean_hub"])]],
-		["A year", "%s (%.1f W average)" % [_fmt_kwh(float(_design["aep_kwh"])), float(_design["mean_w"])]],
-		["Weight", "%s (rotor %s)" % [WindLabSpec.fmt_kg(float(_design["mass"]["total"])), WindLabSpec.fmt_kg(float(_design["mass"]["rotor"]))]],
+		["Peak", I18n.f("{peak_w} at {peak_v} m/s (cut-out {cut_out_ms})", {"peak_w": UiText.num(float(_design["peak_w"]), "W"), "peak_v": "%.1f" % float(_design["peak_v"]), "cut_out_ms": "%.1f" % float(_design["cut_out_ms"])})],
+		["Hub", I18n.f("{hub_h_m} m up: mean wind {v_mean_hub} m/s", {"hub_h_m": "%.2f" % float(_design["hub_h_m"]), "v_mean_hub": "%.2f" % float(_design["v_mean_hub"])})],
+		["A year", I18n.f("{aep_kwh} ({mean_w} W average)", {"aep_kwh": _fmt_kwh(float(_design["aep_kwh"])), "mean_w": "%.1f" % float(_design["mean_w"])})],
+		["Weight", I18n.f("{total} (rotor {rotor})", {"total": WindLabSpec.fmt_kg(float(_design["mass"]["total"])), "rotor": WindLabSpec.fmt_kg(float(_design["mass"]["rotor"]))})],
 	]
 	for row in rows:
 		var k := Label.new()
@@ -1121,8 +1121,7 @@ func match_gearing() -> Dictionary:
 			_spec["drive"][k] = dr[k]
 	_ladder = b.get("ladder", [])
 	_rebuild_now()
-	_status("Best ratio %.2f : 1 (%s) → %s a year; set to %s %.2f : 1." % [float(b["ratio"]), str(_spec["generator"]["id"]),
-		_fmt_kwh(float(b["aep_kwh"])), str(WindLabParts.DRIVES[str(_spec["drive"]["type"])]["label"]), float(_design["ratio"])])
+	_status(I18n.f("Best ratio {ratio} : 1 ({id}) → {aep_kwh} a year; set to {label} {ratio_2} : 1.", {"ratio": "%.2f" % float(b["ratio"]), "id": str(_spec["generator"]["id"]), "aep_kwh": _fmt_kwh(float(b["aep_kwh"])), "label": str(WindLabParts.DRIVES[str(_spec["drive"]["type"])]["label"]), "ratio_2": "%.2f" % float(_design["ratio"])}))
 	return b
 
 
@@ -1130,7 +1129,7 @@ func rank_generators() -> Array:
 	if _design.is_empty():
 		return []
 	_ranking = WindLabDesign.rank_generators(_spec)
-	_status("Ranked %s at the site's wind." % UiText.count(_ranking.size(), "generator"))
+	_status(I18n.f("Ranked {ranking} at the site's wind.", {"ranking": UiText.count(_ranking.size(), "generator")}))
 	_tabs.current_tab = 4
 	_show_view()
 	_match_canvas.queue_redraw()
@@ -1175,7 +1174,7 @@ func use_world_wind() -> void:
 		return
 	_edit("site", "mean_wind_ms", snappedf(sum / float(n), 0.1))
 	_rebuild_now()
-	_status("Mean wind at 10 m from this world's weather: %.1f m/s." % (sum / float(n)))
+	_status(I18n.f("Mean wind at 10 m from this world's weather: {sum} m/s.", {"sum": "%.1f" % ((sum / float(n)))}))
 
 
 # ---------------------------------------------------------------------------
@@ -1223,7 +1222,7 @@ func _on_save_design() -> void:
 	kept.append({"name": name, "spec": WindLabSpec.to_json_safe(_spec)})
 	_library = kept
 	if WindLabPresets.save_library(_library):
-		_status("Saved “%s” to your library." % name)
+		_status(I18n.f("Saved “{name}” to your library.", {"name": name}))
 	_refresh_design_list()
 
 
@@ -1279,9 +1278,9 @@ func export_dir() -> String:
 func _on_export() -> Dictionary:
 	var r := WindLabCam.write_all(_design, export_dir())
 	if bool(r["ok"]):
-		_status("Wrote %s to %s" % [UiText.count((r["files"] as Array).size(), "file"), export_dir()])
+		_status(I18n.f("Wrote {files} to {export_dir}", {"files": UiText.count((r["files"] as Array).size(), "file"), "export_dir": export_dir()}))
 	else:
-		_status("Export failed: %s" % str(r["error"]))
+		_status(I18n.f("Export failed: {error}", {"error": str(r["error"])}))
 	return r
 
 
@@ -1311,7 +1310,7 @@ func send_part_to_machine(id: String) -> String:
 	var main := _main_node()
 	var prop_id := _nearest_machine(main)
 	if gv == null or prop_id.is_empty():
-		_status("Wrote %s — place a printer, a CNC router or a designed gantry to make it in the world." % path.get_file())
+		_status(I18n.f("Wrote {file} — place a printer, a CNC router or a designed gantry to make it in the world.", {"file": path.get_file()}))
 		return path
 	close()
 	if bool(gv.call("open_print_setup_for_prop", prop_id)):
@@ -1458,31 +1457,31 @@ class BladeCanvas extends Control:
 			draw_circle(c + Vector2(cs.x, -cs.y) * k, 2.5, UITheme.C_AMBER)
 			draw_circle(c + Vector2(ct.x, -ct.y) * k, 2.5, UITheme.C_AMBER)
 		# The wind and the turn.
-		draw_string(font, Vector2(12, 22), "Wind →", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, UITheme.C_TEXT_S)
+		draw_string(font, Vector2(12, 22), I18n.t("Wind →"), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, UITheme.C_TEXT_S)
 		var dirs := "counter-clockwise" if float(d["spin_dir"]) > 0.0 else "clockwise"
 		var x0 := size.x * 0.7
 		var y := 24.0
-		var lines: Array = [["Seen from above", "turns %s" % dirs],
-			["Rotor Ø (tips)", "%.0f mm (%.2f in)" % [R * 2.0, R * 2.0 / WindLabParts.IN]],
-			["Height", "%.0f mm" % float(s["rotor"]["h_mm"])]]
+		var lines: Array = [["Seen from above", I18n.f("turns {dirs}", {"dirs": dirs})],
+			["Rotor Ø (tips)", I18n.f("{r} mm ({in} in)", {"r": "%.0f" % (R * 2.0), "in": "%.2f" % (R * 2.0 / WindLabParts.IN)})],
+			["Height", I18n.f("{h_mm} mm", {"h_mm": "%.0f" % float(s["rotor"]["h_mm"])})]]
 		if not g.is_empty():
-			lines.append_array([["Semicircle S", "%.1f mm (S/D %.2f)" % [float(g["S"]), float(s["rotor"]["s_ratio"])]],
-				["Tail arc L", "%.1f mm (L/R %.2f), %.0f°" % [float(g["L"]), float(s["rotor"]["l_ratio"]), float(s["rotor"]["sweep_deg"])]],
-				["Inner gap e", "%.1f mm from the shaft" % float(g["e"])]])
+			lines.append_array([["Semicircle S", I18n.f("{s} mm (S/D {s_ratio})", {"s": "%.1f" % float(g["S"]), "s_ratio": "%.2f" % float(s["rotor"]["s_ratio"])})],
+				["Tail arc L", I18n.f("{l} mm (L/R {l_ratio}), {sweep_deg}°", {"l": "%.1f" % float(g["L"]), "l_ratio": "%.2f" % float(s["rotor"]["l_ratio"]), "sweep_deg": "%.0f" % float(s["rotor"]["sweep_deg"])})],
+				["Inner gap e", I18n.f("{e} mm from the shaft", {"e": "%.1f" % float(g["e"])})]])
 		var b0: Dictionary = (d["blades"] as Array)[0]
-		lines.append(["Blade unrolled", "%.0f × %.0f mm" % [WindLabAero.poly_len(b0["pts"]), float(s["rotor"]["h_mm"]) / float(s["rotor"]["stages"])]])
+		lines.append(["Blade unrolled", I18n.f("{pts} × {stages} mm", {"pts": "%.0f" % WindLabAero.poly_len(b0["pts"]), "stages": "%.0f" % (float(s["rotor"]["h_mm"]) / float(s["rotor"]["stages"]))})])
 		var blade_part := {}
 		for p in d["parts"]:
 			if str(p["id"]) == "blade":
 				blade_part = p
 		if not blade_part.is_empty():
-			lines.append(["Score lines", "%d per blade" % (blade_part["fold"] as Array).size()])
-		lines.append(["Hub", "%s Ø %.0f mm" % [str(s["rotor"]["hub"]["style"]).replace("_", " "), hub_r * 2.0]])
+			lines.append(["Score lines", I18n.f("{fold} per blade", {"fold": "%d" % ((blade_part["fold"] as Array).size())})])
+		lines.append(["Hub", I18n.f("{style} Ø {hub_r} mm", {"style": str(s["rotor"]["hub"]["style"]).replace("_", " "), "hub_r": "%.0f" % (hub_r * 2.0)})])
 		for ln in lines:
 			draw_string(font, Vector2(x0, y), str(ln[0]), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, UITheme.C_TEXT_S)
 			draw_string(font, Vector2(x0, y + 15), str(ln[1]), HORIZONTAL_ALIGNMENT_LEFT, size.x - x0 - 10, 13, UITheme.C_TEXT)
 			y += 36.0
-		draw_string(font, Vector2(12, size.y - 12), "Dashed: the semicircle's and the tail arc's construction circles; thin ring: the rotor diameter; shaded: the hub disc.",
+		draw_string(font, Vector2(12, size.y - 12), I18n.t("Dashed: the semicircle's and the tail arc's construction circles; thin ring: the rotor diameter; shaded: the hub disc."),
 			HORIZONTAL_ALIGNMENT_LEFT, size.x - 24, 11, UITheme.C_TEXT_M)
 
 	func _draw_foil_vawt(d: Dictionary, font: Font) -> void:
@@ -1508,7 +1507,7 @@ class BladeCanvas extends Control:
 		var y := 24.0
 		var x0 := size.x * 0.7
 		for ln in [["Solidity N·c/D", "%.2f" % float(cp.get("sigma", 0.0))], ["Best λ", "%.2f" % float(cp["lam_opt"])],
-				["Blade Re", "%.0f k" % (float(cp.get("re", 0.0)) / 1000.0)], ["Chord", "%.0f mm" % ch]]:
+				["Blade Re", "%.0f k" % (float(cp.get("re", 0.0)) / 1000.0)], ["Chord", I18n.f("{ch} mm", {"ch": "%.0f" % ch})]]:
 			draw_string(font, Vector2(x0, y), str(ln[0]), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, UITheme.C_TEXT_S)
 			draw_string(font, Vector2(x0, y + 15), str(ln[1]), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, UITheme.C_TEXT)
 			y += 36.0
@@ -1520,7 +1519,7 @@ class BladeCanvas extends Control:
 		var s: Dictionary = d["spec"]
 		var R := float(d["R_m"]) * 1000.0
 		var r0 := Rect2(40, 30, size.x - 80, size.y * 0.42)
-		draw_string(font, r0.position + Vector2(0, -8), "Blade planform (chord along the span), Schmitz optimum at λ %.1f, %d blades" % [float(s["rotor"]["tsr"]), int(s["rotor"]["blades"])],
+		draw_string(font, r0.position + Vector2(0, -8), I18n.f("Blade planform (chord along the span), Schmitz optimum at λ {tsr}, {blades} blades", {"tsr": "%.1f" % float(s["rotor"]["tsr"]), "blades": "%d" % int(s["rotor"]["blades"])}),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, 13, UITheme.C_TEXT)
 		var cmax := 1.0
 		for e in st:
@@ -1541,7 +1540,7 @@ class BladeCanvas extends Control:
 		draw_polyline(poly + PackedVector2Array([poly[0]]), UITheme.C_PRIMARY, 1.5, true)
 		# Twist below.
 		var r1 := Rect2(40, size.y * 0.55, size.x - 80, size.y * 0.32)
-		draw_string(font, r1.position + Vector2(0, -8), "Twist (blade angle to the plane of rotation) and inflow angle", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, UITheme.C_TEXT)
+		draw_string(font, r1.position + Vector2(0, -8), I18n.t("Twist (blade angle to the plane of rotation) and inflow angle"), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, UITheme.C_TEXT)
 		draw_rect(r1, Color(1, 1, 1, 0.03))
 		var amax := 1.0
 		for e in st:
@@ -1560,7 +1559,7 @@ class BladeCanvas extends Control:
 				draw_string(font, Vector2(lt[i].x - 16, r1.end.y + 14), "%.0f" % (float(e2["r_m"]) * 1000.0), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, UITheme.C_TEXT_M)
 				draw_string(font, lt[i] + Vector2(-10, -6), "%.0f°" % float(e2["twist_deg"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, UITheme.C_AMBER)
 				draw_string(font, top[i] + Vector2(-10, -4), "%.0f" % (float(e2["c_m"]) * 1000.0), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, UITheme.C_PRIMARY)
-		draw_string(font, Vector2(40, size.y - 12), "Radius in mm along the bottom; chord (mm, blue) and twist (°, amber; grey = inflow angle φ = ⅔·atan(R/λr)). %s" % str(WindLabAero.hawt_airfoil(s)["label"]),
+		draw_string(font, Vector2(40, size.y - 12), I18n.f("Radius in mm along the bottom; chord (mm, blue) and twist (°, amber; grey = inflow angle φ = ⅔·atan(R/λr)). {label}", {"label": str(WindLabAero.hawt_airfoil(s)["label"])}),
 			HORIZONTAL_ALIGNMENT_LEFT, size.x - 60, 11, UITheme.C_TEXT_M)
 
 	func _dashed(c: Vector2, r: float, col: Color) -> void:
@@ -1591,7 +1590,7 @@ class PowerCanvas extends Control:
 		_gen_chart(d, Rect2(size.x * 0.5 + 40, 28 + h + 6, size.x * 0.5 - 104, h - 36), font)
 
 	func _curve_chart(d: Dictionary, r: Rect2, font: Font) -> void:
-		draw_string(font, r.position + Vector2(0, -8), "Power (W, amber) and rotor rpm (blue) against hub wind; bars: how often it blows that hard here",
+		draw_string(font, r.position + Vector2(0, -8), I18n.t("Power (W, amber) and rotor rpm (blue) against hub wind; bars: how often it blows that hard here"),
 			HORIZONTAL_ALIGNMENT_LEFT, r.size.x, 12, UITheme.C_TEXT)
 		draw_rect(r, Color(1, 1, 1, 0.03))
 		var curve: Array = d["curve"]
@@ -1645,7 +1644,7 @@ class PowerCanvas extends Control:
 
 	func _cp_chart(d: Dictionary, r: Rect2, font: Font) -> void:
 		var cp: Dictionary = d["cp"]
-		draw_string(font, r.position + Vector2(0, -8), "Cp against λ; dots: where it runs", HORIZONTAL_ALIGNMENT_LEFT, r.size.x, 12, UITheme.C_TEXT)
+		draw_string(font, r.position + Vector2(0, -8), I18n.t("Cp against λ; dots: where it runs"), HORIZONTAL_ALIGNMENT_LEFT, r.size.x, 12, UITheme.C_TEXT)
 		draw_rect(r, Color(1, 1, 1, 0.03))
 		var lmax := float(cp["lam_run"]) * 1.05
 		var cmax := maxf(float(cp["cp_max"]) * 1.25, 0.05)
@@ -1661,12 +1660,12 @@ class PowerCanvas extends Control:
 			if bool(p["running"]) and float(p["lam"]) <= lmax:
 				var col := UITheme.C_AMBER.lerp(UITheme.C_ERROR, clampf(float(p["v"]) / 20.0, 0.0, 1.0))
 				draw_circle(Vector2(r.position.x + float(p["lam"]) / lmax * r.size.x, r.end.y - float(p["cp"]) / cmax * r.size.y), 2.5, col)
-		draw_string(font, Vector2(r.position.x + 4, r.position.y + 14), "Cp max %.3f at λ %.2f" % [float(cp["cp_max"]), float(cp["lam_opt"])], HORIZONTAL_ALIGNMENT_LEFT, -1, 11, UITheme.C_TEXT_S)
+		draw_string(font, Vector2(r.position.x + 4, r.position.y + 14), I18n.f("Cp max {cp_max} at λ {lam_opt}", {"cp_max": "%.3f" % float(cp["cp_max"]), "lam_opt": "%.2f" % float(cp["lam_opt"])}), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, UITheme.C_TEXT_S)
 		draw_string(font, Vector2(r.position.x, r.end.y + 14), "0", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, UITheme.C_TEXT_M)
 		draw_string(font, Vector2(r.end.x - 30, r.end.y + 14), "λ %.1f" % lmax, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, UITheme.C_TEXT_M)
 
 	func _gen_chart(d: Dictionary, r: Rect2, font: Font) -> void:
-		draw_string(font, r.position + Vector2(0, -8), "Generator rpm (blue), volts (green), amps (amber)", HORIZONTAL_ALIGNMENT_LEFT, r.size.x, 12, UITheme.C_TEXT)
+		draw_string(font, r.position + Vector2(0, -8), I18n.t("Generator rpm (blue), volts (green), amps (amber)"), HORIZONTAL_ALIGNMENT_LEFT, r.size.x, 12, UITheme.C_TEXT)
 		draw_rect(r, Color(1, 1, 1, 0.03))
 		var curve: Array = d["curve"]
 		var vmax := 25.0
@@ -1688,10 +1687,10 @@ class PowerCanvas extends Control:
 			if pts.size() > 1:
 				draw_polyline(pts, ln[2], 1.8, true)
 		var gen: Dictionary = d["gen"]
-		draw_string(font, Vector2(r.position.x + 4, r.position.y + 14), "top %d rpm · %.0f V · %.1f A · limit %d rpm" % [int(rm), vv, am, int(gen["max_rpm"])],
+		draw_string(font, Vector2(r.position.x + 4, r.position.y + 14), I18n.f("top {rm} rpm · {vv} V · {am} A · limit {max_rpm} rpm", {"rm": "%d" % int(rm), "vv": "%.0f" % vv, "am": "%.1f" % am, "max_rpm": "%d" % int(gen["max_rpm"])}),
 			HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 8, 11, UITheme.C_TEXT_S)
 		if str(gen["kind"]) == "stepper":
-			draw_string(font, Vector2(r.position.x + 4, r.position.y + 30), "a stepper's current levels off near %.1f A (its inductance)" % WindLabGen.current_ceiling(gen),
+			draw_string(font, Vector2(r.position.x + 4, r.position.y + 30), I18n.f("a stepper's current levels off near {gen} A (its inductance)", {"gen": "%.1f" % WindLabGen.current_ceiling(gen)}),
 				HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 8, 10, UITheme.C_TEXT_M)
 
 
@@ -1739,19 +1738,18 @@ class SheetCanvas extends Control:
 				"label": str(WindLabParts.sheet(str(d["spec"]["build"]["sheet"]))["label"]),
 				"sheets_2": " (click for the next)" if sheets.size() > 1 else "",
 			})
-		draw_string(font, Vector2(24, 24), title, HORIZONTAL_ALIGNMENT_LEFT, size.x - 48, 13, UITheme.C_TEXT)
+		draw_string(font, Vector2(24, 24), I18n.t(title), HORIZONTAL_ALIGNMENT_LEFT, size.x - 48, 13, UITheme.C_TEXT)
 		var y := size.y - 66.0
-		draw_string(font, Vector2(24, y), "Red: cut out · blue: cut inside (slots, holes) · green dashed: SCORE one skin and bend toward it",
+		draw_string(font, Vector2(24, y), I18n.t("Red: cut out · blue: cut inside (slots, holes) · green dashed: SCORE one skin and bend toward it"),
 			HORIZONTAL_ALIGNMENT_LEFT, size.x - 48, 11, UITheme.C_TEXT_S)
 		var notes := ""
 		for p in d["parts"]:
 			if not str(p["note"]).is_empty():
 				notes += "%s: %s  " % [str(p["label"]), str(p["note"])]
-		draw_string(font, Vector2(24, y + 18), notes, HORIZONTAL_ALIGNMENT_LEFT, size.x - 48, 11, UITheme.C_TEXT_M)
+		draw_string(font, Vector2(24, y + 18), I18n.t(notes), HORIZONTAL_ALIGNMENT_LEFT, size.x - 48, 11, UITheme.C_TEXT_M)
 		var pr := ""
 		for p in d["prints"]:
-			pr += "%d × %s (%.0f cm³%s)  " % [int(p["qty"]), str(p["label"]), absf(float(p["volume_cm3"])),
-				", %d pieces" % int(p["pieces"]) if int(p["pieces"]) > 1 else ""]
+			pr += I18n.f("{qty} × {label} ({volume_cm3} cm³{pieces})  ", {"qty": "%d" % int(p["qty"]), "label": str(p["label"]), "volume_cm3": "%.0f" % (absf(float(p["volume_cm3"]))), "pieces": ", %d pieces" % int(p["pieces"]) if int(p["pieces"]) > 1 else ""})
 		if not pr.is_empty():
 			draw_string(font, Vector2(24, y + 36), "Printed / routed: " + pr, HORIZONTAL_ALIGNMENT_LEFT, size.x - 48, 11, UITheme.C_PRIMARY)
 
@@ -1794,7 +1792,7 @@ class MatchCanvas extends Control:
 		var font := get_theme_default_font()
 		var ladder: Array = owner_modal.call("ladder")
 		var r := Rect2(56, 34, size.x - 112, size.y * 0.36)
-		draw_string(font, r.position + Vector2(0, -10), "Energy a year against the drive ratio with %s (log scale)" % str(d["gen"]["label"]),
+		draw_string(font, r.position + Vector2(0, -10), I18n.f("Energy a year against the drive ratio with {label} (log scale)", {"label": str(d["gen"]["label"])}),
 			HORIZONTAL_ALIGNMENT_LEFT, r.size.x, 13, UITheme.C_TEXT)
 		draw_rect(r, Color(1, 1, 1, 0.03))
 		if ladder.size() > 1:
@@ -1812,15 +1810,15 @@ class MatchCanvas extends Control:
 				if bool(e.get("best", false)):
 					var bx: float = lx.call(float(e["ratio"]))
 					draw_line(Vector2(bx, r.position.y), Vector2(bx, r.end.y), UITheme.C_GREEN, 1.5)
-					draw_string(font, Vector2(bx + 4, r.position.y + 14), "best %.2f : 1 → %.1f kWh" % [float(e["ratio"]), float(e["aep_kwh"])],
+					draw_string(font, Vector2(bx + 4, r.position.y + 14), I18n.f("best {ratio} : 1 → {aep_kwh} kWh", {"ratio": "%.2f" % float(e["ratio"]), "aep_kwh": "%.1f" % float(e["aep_kwh"])}),
 						HORIZONTAL_ALIGNMENT_LEFT, -1, 11, UITheme.C_GREEN)
 			var cx: float = lx.call(float(d["ratio"]))
 			draw_line(Vector2(cx, r.position.y), Vector2(cx, r.end.y), Color(1, 1, 1, 0.6), 1.5)
-			draw_string(font, Vector2(cx + 4, r.end.y - 6), "now %.2f" % float(d["ratio"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, UITheme.C_TEXT_S)
+			draw_string(font, Vector2(cx + 4, r.end.y - 6), I18n.f("now {ratio}", {"ratio": "%.2f" % float(d["ratio"])}), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, UITheme.C_TEXT_S)
 			for g in [0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 40.0]:
 				draw_string(font, Vector2(lx.call(g) - 8, r.end.y + 14), "%.1f" % g if g < 1.0 else "%d" % int(g), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, UITheme.C_TEXT_M)
 		else:
-			draw_string(font, r.position + Vector2(10, 24), "The rotor turns its generator 1 : 1 with this mount — choose own shaft and bearings to gear it.",
+			draw_string(font, r.position + Vector2(10, 24), I18n.t("The rotor turns its generator 1 : 1 with this mount — choose own shaft and bearings to gear it."),
 				HORIZONTAL_ALIGNMENT_LEFT, r.size.x - 20, 12, UITheme.C_TEXT_S)
 		# The ranking table.
 		var rank: Array = owner_modal.call("ranking")
@@ -1839,7 +1837,7 @@ class MatchCanvas extends Control:
 			if str(e["gen"]) == cur:
 				draw_rect(rr, Color(UITheme.C_PRIMARY, 0.15))
 			var ci := float(e["cut_in_ms"])
-			var vals := [str(e["label"]), "%.2f" % float(e["ratio"]), "%.2f kWh" % float(e["aep_kwh"]), UiText.num(float(e["design_w"]), "W"),
+			var vals := [str(e["label"]), "%.2f" % float(e["ratio"]), I18n.f("{aep_kwh} kWh", {"aep_kwh": "%.2f" % float(e["aep_kwh"])}), UiText.num(float(e["design_w"]), "W"),
 				"%.1f m/s" % float(e["start_ms"]) if is_finite(float(e["start_ms"])) else "never", "%.1f m/s" % ci if is_finite(ci) else "never"]
 			for i in vals.size():
 				draw_string(font, Vector2(cols[i], y + 15), str(vals[i]), HORIZONTAL_ALIGNMENT_LEFT, (cols[i + 1] - cols[i] - 6) if i + 1 < cols.size() else -1, 12,
@@ -1863,14 +1861,14 @@ func _refresh_tiles() -> void:
 	var start := float(_design["start_ms"])
 	var wind := float(_spec["site"]["design_wind_ms"])
 	_col.set_tiles([
-		{"caption": "At %.0f m/s" % wind, "value": UiText.num(float(dp["p_elec"]), "W"), "tip": "Into the load at the design wind"},
-		{"caption": "A year", "value": _fmt_kwh(float(_design["aep_kwh"])), "tip": "%.1f W on average at this site" % float(_design["mean_w"])},
-		{"caption": "Rotor speed", "value": "%d rpm" % int(round(float(dp["rpm"]))), "tip": "At the design wind"},
+		{"caption": I18n.f("At {wind} m/s", {"wind": "%.0f" % wind}), "value": UiText.num(float(dp["p_elec"]), "W"), "tip": "Into the load at the design wind"},
+		{"caption": "A year", "value": _fmt_kwh(float(_design["aep_kwh"])), "tip": I18n.f("{mean_w} W on average at this site", {"mean_w": "%.1f" % float(_design["mean_w"])})},
+		{"caption": "Rotor speed", "value": I18n.f("{rpm} rpm", {"rpm": "%d" % (int(round(float(dp["rpm"]))))}), "tip": "At the design wind"},
 		{"caption": "Starts at", "value": ("%.1f m/s" % start) if is_finite(start) else "Never",
 			"level": "" if is_finite(start) else "error", "tip": "The wind that turns it from rest"},
 		{"caption": "Swept area", "value": "%.2f m²" % float(_design["area_m2"]), "tip": "What the rotor catches"},
 		{"caption": "Weight", "value": WindLabSpec.fmt_kg(float(_design["mass"]["total"])),
-			"tip": "Rotor %s" % WindLabSpec.fmt_kg(float(_design["mass"]["rotor"]))}])
+			"tip": I18n.f("Rotor {rotor}", {"rotor": WindLabSpec.fmt_kg(float(_design["mass"]["rotor"]))})}])
 	_col.set_summary("Rotor", "%.2f m²" % float(_design["area_m2"]))
-	_col.set_summary("Site wind", "%.1f m/s design" % wind)
-	_col.set_summary("At the design wind", "%d rpm, %s" % [int(round(float(dp["rpm"]))), UiText.num(float(dp["p_elec"]), "W")])
+	_col.set_summary("Site wind", I18n.f("{wind} m/s design", {"wind": "%.1f" % wind}))
+	_col.set_summary("At the design wind", I18n.f("{rpm} rpm, {p_elec}", {"rpm": "%d" % (int(round(float(dp["rpm"])))), "p_elec": UiText.num(float(dp["p_elec"]), "W")}))

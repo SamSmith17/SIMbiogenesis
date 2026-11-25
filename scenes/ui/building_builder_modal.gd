@@ -686,7 +686,7 @@ func _sync_controls_from_style() -> void:
 	elif _designer:
 		_shell.set_title("Building builder", "a new building")
 	else:
-		_shell.set_title("Building builder", "OSM %s" % str(tags.get("building", "building")))
+		_shell.set_title("Building builder", I18n.f("OSM {building}", {"building": str(tags.get("building", "building"))}))
 	_syncing = false
 	_refresh_action_labels()
 	_rebuild_inspector()
@@ -1162,8 +1162,7 @@ func _sync_element_list() -> void:
 			continue
 		var d: Dictionary = e
 		var typ := BuildingFeatures.element_type(d)
-		_elem_list.add_item("%s — wall %d, %.2f m along" % [
-			typ.capitalize(), int(d.get("edge", 0)), float(d.get("u_m", 0.0))])
+		_elem_list.add_item(I18n.f("{typ} — wall {edge}, {u_m} m along", {"typ": typ.capitalize(), "edge": "%d" % (int(d.get("edge", 0))), "u_m": "%.2f" % (float(d.get("u_m", 0.0)))}))
 	if _selected_elem >= 0 and _selected_elem < _elem_list.item_count:
 		_elem_list.select(_selected_elem)
 	if _elem_delete != null:
@@ -1323,7 +1322,7 @@ func _arm_tool(tool_id: String) -> void:
 		_ghost_visible(false)
 	if _shell != null:
 		var label := str((_tool_buttons[_armed_tool] as Button).text) if _tool_buttons.has(_armed_tool) else ""
-		_shell.set_mode("Placing %s · click a wall · Esc" % label.to_lower() if _armed_tool != "" else "")
+		_shell.set_mode(I18n.f("Placing {label} · click a wall · Esc", {"label": label.to_lower()}) if _armed_tool != "" else "")
 
 
 func _toggle_night_preview() -> void:

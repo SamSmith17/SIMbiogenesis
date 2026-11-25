@@ -720,7 +720,7 @@ func _bed_tooltip(agent_id: String) -> String:
 	var own := reg.assigned_space_for(agent_id, "sleep")
 	if own.is_empty():
 		return "Assign a bed — sleeps at any free spot today"
-	return "Bed: %s" % _space_display_name(own)
+	return I18n.f("Bed: {own}", {"own": _space_display_name(own)})
 
 
 func _space_display_name(sp: Dictionary) -> String:
@@ -823,7 +823,7 @@ func _day_plan_strip(agent: NpcAgent, assigned_h: float) -> Control:
 		"need_h": "%.1f" % need_h,
 		"chore_h": "%.1f" % chore_h,
 		"free_h": "%.1f" % free_h,
-		"over_h": "  ⚠ OVER-SCHEDULED by %.1f h" % over_h if over_h > 0.01 else "",
+		"over_h": I18n.f("  ⚠ OVER-SCHEDULED by {over_h} h", {"over_h": "%.1f" % over_h}) if over_h > 0.01 else "",
 	})
 	return strip
 
@@ -1024,7 +1024,7 @@ func _refresh_chores() -> void:
 			"chore_hours": "%.1f" % (float(chore.get("chore_hours", 0.0))),
 			"workers": "%d" % workers,
 			"min_w": "%d" % min_w,
-			"max_workers": " (max %d)" % int(chore.get("max_workers", 1)) if int(chore.get("max_workers", 1)) > min_w else "",
+			"max_workers": I18n.f(" (max {max_workers})", {"max_workers": "%d" % (int(chore.get("max_workers", 1)))}) if int(chore.get("max_workers", 1)) > min_w else "",
 		})
 		row.add_child(bar)
 
@@ -1105,7 +1105,7 @@ func _refresh_chores() -> void:
 			# Who is ACTUALLY doing it outranks who it is assigned to.
 			who.text = _name_for(covered)
 			who.tooltip_text = I18n.f("Covering{is_empty}", {
-				"is_empty": ( " for %s" % _name_for(assigned) if not assigned.is_empty() else ""),
+				"is_empty": ( I18n.f(" for {assigned}", {"assigned": _name_for(assigned)}) if not assigned.is_empty() else ""),
 			})
 		elif not assigned.is_empty():
 			who.text = _name_for(assigned)
@@ -1425,7 +1425,7 @@ func _routine_row(idx: int) -> HBoxContainer:
 		var d := float((_draft[idx] as Dictionary).get("end_h", 0.0)) - float((_draft[idx] as Dictionary).get("start_h", 0.0))
 		if d < 0.0:
 			d += 24.0
-		dur.text = ("%d min" % int(round(d * 60.0))) if d < 1.0 else ("%.2f h" % d)
+		dur.text = (I18n.f("{d} min", {"d": "%d" % (int(round(d * 60.0)))})) if d < 1.0 else ("%.2f h" % d)
 
 	# Times are edited in MINUTES past midnight: a 5-minute bathroom block is
 	# unreachable on an hours spinner.
@@ -1503,16 +1503,14 @@ func _update_routine_status() -> void:
 	var gap_h := (1.0 - float(covered) / float(24 * 12)) * 24.0
 	var visits := r.toilet_visits_per_day()
 	var parts: PackedStringArray = PackedStringArray()
-	parts.append("%s, %.0f L flush water per person per day" % [
-		UiText.count(visits, "bathroom visit"), r.water_per_visit_l() * float(visits)])
-	parts.append("sleep %.1f h, work %.1f h" % [
-		r.hours_of(NpcRoutine.SLEEP), r.hours_of(NpcRoutine.WORK)])
+	parts.append(I18n.f("{visits}, {visits_2} L flush water per person per day", {"visits": UiText.count(visits, "bathroom visit"), "visits_2": "%.0f" % (r.water_per_visit_l() * float(visits))}))
+	parts.append(I18n.f("sleep {sleep} h, work {work} h", {"sleep": "%.1f" % r.hours_of(NpcRoutine.SLEEP), "work": "%.1f" % r.hours_of(NpcRoutine.WORK)}))
 	var col := UITheme.C_OK
 	if overlaps > 0:
 		parts.append("blocks overlap - the first listed wins")
 		col = UITheme.C_WARN
 	if gap_h > 0.05:
-		parts.append("%.1f h unscheduled - needs decide then" % gap_h)
+		parts.append(I18n.f("{gap_h} h unscheduled - needs decide then", {"gap_h": "%.1f" % gap_h}))
 		col = UITheme.C_WARN
 	_routine_status.text = "   ".join(parts)
 	_routine_status.add_theme_color_override("font_color", col)

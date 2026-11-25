@@ -98,7 +98,7 @@ static func definition(d: Dictionary, def_id: String) -> Dictionary:
 				# One node per string: the string's voltages, its watts.
 				var wmp := w * float(slen)
 				panels.append({"name": "Roof solar (%d × %s)" % [slen, UiText.num(w, "W")] if slen > 1
-						else "Roof solar %s" % UiText.num(w, "W"),
+						else I18n.f("Roof solar {w}", {"w": UiText.num(w, "W")}),
 					"wmp": wmp, "voc": float(el["voc"]) * float(slen), "vmp": float(el["vmp"]) * float(slen),
 					"imp": w / float(el["vmp"]), "isc": w / float(el["vmp"]) * 1.07, "cost": 0.0})
 				strings.append([panels.size() - 1])
@@ -179,13 +179,13 @@ static func definition(d: Dictionary, def_id: String) -> Dictionary:
 			"direction": "out", "polarity": "resource", "kind": "greywater", "label": "Dump grey", "face": "bottom"})
 	var bits: Array = []
 	if solar_w > 0.0:
-		bits.append("%s solar" % UiText.num(solar_w, "W"))
+		bits.append(I18n.f("{solar_w} solar", {"solar_w": UiText.num(solar_w, "W")}))
 	if has_bat:
-		bits.append("%s battery" % UiText.num(kwh * 1000.0, "Wh"))
+		bits.append(I18n.f("{kwh} battery", {"kwh": UiText.num(kwh * 1000.0, "Wh")}))
 	if not loads.is_empty():
 		bits.append(UiText.count(loads.size(), "load"))
 	if float(sys["water_l"]) > 0.0:
-		bits.append("%d L water" % int(round(float(sys["water_l"]))))
+		bits.append(I18n.f("{water_l} L water", {"water_l": "%d" % (int(round(float(sys["water_l"]))))}))
 	return {
 		"id": def_id, "name": str(d.get("name", "Vehicle")), "icon": "🚐", "rev": 1,
 		"width": 220.0, "height": 150.0,

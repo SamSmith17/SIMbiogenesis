@@ -123,10 +123,10 @@ static func status(model: GraphModel, item: Dictionary, power: Dictionary = {}) 
 			if not bool(sp.get("camp_ac", true)):
 				return {"level": "crit", "text": "no power"}
 			if not open.is_empty():
-				return {"level": "warn", "text": "%d open" % open.size()}
+				return {"level": "warn", "text": I18n.f("{open} open", {"open": "%d" % open.size()})}
 			if soc >= 0.0 and soc < 0.2:
 				return {"level": "warn", "text": "%d%%" % int(round(soc * 100.0))}
-			return {"level": "ok" if people > 0 else "idle", "text": "%d ppl" % people}
+			return {"level": "ok" if people > 0 else "idle", "text": I18n.f("{people} ppl", {"people": "%d" % people})}
 		KIND_VEHICLE:
 			var kwh := 0.0
 			var cap := 0.0

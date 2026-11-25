@@ -155,7 +155,7 @@ func add_custom_track(source : String, channel : String, label : String, color :
 
 ## A Live link's recorded readings (`target_id` = an HaTargets id).
 func add_ha_track(target_id : String, label : String) -> TimelineTrackDef:
-	return add_custom_track("ha", target_id, "HA: %s" % label, Color(0.40, 0.85, 0.95, 1.0))
+	return add_custom_track("ha", target_id, I18n.f("HA: {label}", {"label": label}), Color(0.40, 0.85, 0.95, 1.0))
 
 
 ## Any Home Assistant entity, in its own unit.

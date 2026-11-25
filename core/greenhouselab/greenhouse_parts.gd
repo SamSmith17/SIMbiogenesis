@@ -23,7 +23,7 @@ static func parts(d: Dictionary) -> Array:
 	for b in d["beds"]:
 		var bd: Dictionary = b
 		var id := str(bd["id"])
-		var label := "%s bed %s" % [str(s["name"]), id.trim_prefix("b")]
+		var label := I18n.f("{name} bed {trim_prefix}", {"name": str(s["name"]), "trim_prefix": id.trim_prefix("b")})
 		if bool(bd.get("gantry", false)):
 			out.append({"part": BED_PART + id, "model_id": FarmBotBuilder.MODEL_ID, "x": float(bd["x"]),
 				"y": 0.0, "z": float(bd["z"]), "yaw_deg": 0.0, "label": label + " (FarmBot)",
@@ -47,7 +47,7 @@ static func parts(d: Dictionary) -> Array:
 				ls["length_m"] = float(bd["length_m"])
 				ls["width_m"] = float(bd["width_m"])
 			out.append({"part": LIGHTS_PART + id, "model_id": GrowLightRack.MODEL_ID, "x": float(bd["x"]),
-				"y": 0.0, "z": float(bd["z"]), "yaw_deg": 0.0, "label": "%s lights %s" % [str(s["name"]), id.trim_prefix("b")],
+				"y": 0.0, "z": float(bd["z"]), "yaw_deg": 0.0, "label": I18n.f("{name} lights {trim_prefix}", {"name": str(s["name"]), "trim_prefix": id.trim_prefix("b")}),
 				"extra": {GrowLightRack.KEY: GrowLightRack.resolve(ls)}})
 	return out
 
@@ -73,7 +73,7 @@ static func farmbot_spec_for(s: Dictionary, bd: Dictionary) -> Dictionary:
 		for c in ids:
 			mix.append({"crop": str(c), "share": 1.0 / float(ids.size())})
 	var fs := FarmBotSpec.default_spec()
-	fs["name"] = "%s FarmBot %s" % [str(s["name"]), str(bd["id"])]
+	fs["name"] = I18n.f("{name} FarmBot {id}", {"name": str(s["name"]), "id": str(bd["id"])})
 	fs["crops"]["mix"] = mix
 	if str(bd["kind"]) == "keyhole":
 		fs["kind"] = "radial"

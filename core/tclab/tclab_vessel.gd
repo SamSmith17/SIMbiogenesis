@@ -180,7 +180,7 @@ static func new_port_id(taken: Dictionary) -> String:
 
 
 static func label(p: Dictionary) -> String:
-	var bits := PackedStringArray(["Vessel Ø%d × %d mm" % [roundi(float(p["od_mm"])), roundi(float(p["height_mm"]))]])
+	var bits := PackedStringArray([I18n.f("Vessel Ø{od_mm} × {height_mm} mm", {"od_mm": "%d" % (roundi(float(p["od_mm"]))), "height_mm": "%d" % (roundi(float(p["height_mm"])))})])
 	if str(p["jacket"]) != "none":
 		bits.append("jacketed")
 	return " ".join(bits)

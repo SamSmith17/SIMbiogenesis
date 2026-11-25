@@ -584,13 +584,13 @@ static func _parts(d: Dictionary) -> void:
 					for i in n:
 						var x := x0 + ln * float(i + 1) / float(n + 1)
 						folds.append({"a": Vector2(x, 0.0), "b": Vector2(x, h + (2.0 * tab_h if tabs else 0.0)),
-							"text": "SCORE %.0f°" % ang})
+							"text": I18n.f("SCORE {ang}°", {"ang": "%.0f" % ang})})
 					scored += n
 				else:
 					too_tight = true
 			x0 += ln
 		var outline := _blade_strip_outline(dev, h, tabs, tab_h)
-		var lbl := "BLADE %s %.0f x %.0f MM" % [str(WindLabParts.type_info(t)["label"]).get_slice(" ", 0).to_upper(), dev, h]
+		var lbl := I18n.f("BLADE {label} {dev} x {h} MM", {"label": str(WindLabParts.type_info(t)["label"]).get_slice(" ", 0).to_upper(), "dev": "%.0f" % dev, "h": "%.0f" % h})
 		parts.append({"id": "blade", "label": "Blade", "qty": int(r["blades"]) * int(r["stages"]), "w": dev,
 			"h": h + (2.0 * tab_h if tabs else 0.0), "outside": [FlatpackProfile.make_ring(outline)], "inside": [],
 			"fold": folds, "labels": [{"p": Vector2(dev * 0.5, h * 0.5), "text": lbl, "size": clampf(dev * 0.04, 3.0, 14.0), "rot": 90.0}],
@@ -712,7 +712,7 @@ static func _hub_plate(d: Dictionary, mid: bool, tabs: bool) -> Dictionary:
 		for sx in [-1.0, 1.0]:
 			for sy in [-1.0, 1.0]:
 				inside.append(FlatpackProfile.circle_ring(c + Vector2(sx * hs, sy * hs), float(f["hole"]) * 0.5))
-		note = "Clamp the disc to the motor's face with its four %s screws; the motor body turns with the rotor." % str(f["screw"])
+		note = I18n.f("Clamp the disc to the motor's face with its four {screw} screws; the motor body turns with the rotor.", {"screw": str(f["screw"])})
 	else:
 		var bore := float(gen["shaft_mm"]) if style != "bearings" else float(s["mount"]["shaft_d_mm"])
 		# A flanged shaft hub (set-screw collar): four bolts round the bore.
@@ -721,7 +721,7 @@ static func _hub_plate(d: Dictionary, mid: bool, tabs: bool) -> Dictionary:
 		for i in 4:
 			var a := TAU * (float(i) + 0.5) / 4.0
 			inside.append(FlatpackProfile.circle_ring(c + Vector2(cos(a), sin(a)) * pcd * 0.5, 2.2))
-		note = "Bolt to a flanged shaft hub (Ø %.0f bore, 4 × M4 on Ø %.0f)." % [bore, pcd]
+		note = I18n.f("Bolt to a flanged shaft hub (Ø {bore} bore, 4 × M4 on Ø {pcd}).", {"bore": "%.0f" % bore, "pcd": "%.0f" % pcd})
 	var label := "HUB DISC" if mid else ("END PLATE" if sheet_rotor else "HUB PLATE")
 	var qty := 2
 	if spokes:
@@ -755,8 +755,8 @@ static func _pipe_template(d: Dictionary) -> Dictionary:
 	var pd := float(d["spec"]["rotor"]["pipe_d_mm"])
 	return {"id": "pipe_template", "label": "Pipe cut template", "qty": int(d["spec"]["rotor"]["blades"]), "w": bb.size.x, "h": bb.size.y,
 		"outside": [FlatpackProfile.make_ring(moved)], "inside": [], "fold": [], "labels": [{"p": Vector2(bb.size.x * 0.5, bb.size.y * 0.3),
-			"text": "WRAP ON %.0f MM PIPE, STRAIGHT EDGE ALONG THE PIPE" % pd, "size": 5.0, "rot": 0.0}],
-		"note": "Print at 100 %%, wrap round the %.0f mm pipe with the straight edge along it, trace, cut." % pd}
+			"text": I18n.f("WRAP ON {pd} MM PIPE, STRAIGHT EDGE ALONG THE PIPE", {"pd": "%.0f" % pd}), "size": 5.0, "rot": 0.0}],
+		"note": I18n.f("Print at 100 %, wrap round the {pd} mm pipe with the straight edge along it, trace, cut.", {"pd": "%.0f" % pd})}
 
 
 static func _sub_polyline(pts: PackedVector2Array, a: float, b: float) -> PackedVector2Array:
@@ -918,42 +918,40 @@ static func _bom(d: Dictionary) -> Array:
 	var solid := WindLabParts.solid(str(s["build"]["solid"]))
 	for p in d["prints"]:
 		var kg := absf(float(p["volume_cm3"])) * 1e-6 * float(solid["density"]) * 0.45 * float(p["qty"])
-		out.append(_row(str(p["label"]), int(p["qty"]), "%s, %.0f cm³ each (45 %% infill)" % [str(solid["label"]), absf(float(p["volume_cm3"]))],
+		out.append(_row(str(p["label"]), int(p["qty"]), I18n.f("{label}, {volume_cm3} cm³ each (45 % infill)", {"label": str(solid["label"]), "volume_cm3": "%.0f" % (absf(float(p["volume_cm3"])))}),
 			kg * float(solid["cost_kg"]), kg))
 	var t := str(s["type"])
 	if t == "hawt" and str(s["rotor"]["construction"]) == "pvc_pipe":
 		var len_m := float(s["rotor"]["d_mm"]) * 0.0005 * float(s["rotor"]["blades"]) / 3.0
-		out.append(_row("PVC pipe", 1, "%.0f mm, %.2f m (cut %d blades from it)" % [float(s["rotor"]["pipe_d_mm"]), len_m * 1.1, int(s["rotor"]["blades"])],
+		out.append(_row("PVC pipe", 1, I18n.f("{pipe_d_mm} mm, {len_m} m (cut {blades} blades from it)", {"pipe_d_mm": "%.0f" % float(s["rotor"]["pipe_d_mm"]), "len_m": "%.2f" % (len_m * 1.1), "blades": "%d" % int(s["rotor"]["blades"])}),
 			12.0 * len_m, float(d["mass"]["rotor"])))
 	var gen: Dictionary = d["gen"]
 	out.append(_row("Generator", int(d["gen_count"]), str(gen["label"]), float(gen["cost"]) * float(d["gen_count"]), float(d["mass"]["generator"])))
 	var dr: Dictionary = s["drive"]
 	match str(dr["type"]):
 		"gt2", "htd5":
-			out.append(_row("Timing pulleys", 2, "%d T and %d T, %s" % [int(dr["driver_teeth"]), int(dr["driven_teeth"]),
-				str(WindLabParts.DRIVES[str(dr["type"])]["label"])], 14.0, 0.1))
-			out.append(_row("Timing belt", 1, "%s, closed loop" % str(WindLabParts.DRIVES[str(dr["type"])]["label"]), 8.0, 0.03))
+			out.append(_row("Timing pulleys", 2, I18n.f("{driver_teeth} T and {driven_teeth} T, {label}", {"driver_teeth": "%d" % int(dr["driver_teeth"]), "driven_teeth": "%d" % int(dr["driven_teeth"]), "label": str(WindLabParts.DRIVES[str(dr["type"])]["label"])}), 14.0, 0.1))
+			out.append(_row("Timing belt", 1, I18n.f("{label}, closed loop", {"label": str(WindLabParts.DRIVES[str(dr["type"])]["label"])}), 8.0, 0.03))
 		"spur":
-			out.append(_row("Spur gears", 2, "%d T and %d T, module %.1f" % [int(dr["driver_teeth"]), int(dr["driven_teeth"]),
-				float(WindLabParts.DRIVES["spur"]["module_mm"])], 18.0, 0.2))
+			out.append(_row("Spur gears", 2, I18n.f("{driver_teeth} T and {driven_teeth} T, module {module_mm}", {"driver_teeth": "%d" % int(dr["driver_teeth"]), "driven_teeth": "%d" % int(dr["driven_teeth"]), "module_mm": "%.1f" % float(WindLabParts.DRIVES["spur"]["module_mm"])}), 18.0, 0.2))
 		"planetary":
 			out.append(_row("Planetary gearbox", 1, "%.0f : 1" % float(dr["planetary_ratio"]), 45.0, 0.6))
 	var b: Dictionary = d["bearing"]
 	if not b.is_empty():
-		out.append(_row("Bearings", 2, "%s (%.0f mm)" % [str(b["id"]), float(b["bore"])], 6.0, 0.06))
-		out.append(_row("Shaft", 1, "%.0f mm steel, %s" % [float(s["mount"]["shaft_d_mm"]), WindLabSpec.fmt_len(float(s["rotor"]["h_mm"]) + 200.0)],
+		out.append(_row("Bearings", 2, I18n.f("{id} ({bore} mm)", {"id": str(b["id"]), "bore": "%.0f" % float(b["bore"])}), 6.0, 0.06))
+		out.append(_row("Shaft", 1, I18n.f("{shaft_d_mm} mm steel, {h_mm}", {"shaft_d_mm": "%.0f" % float(s["mount"]["shaft_d_mm"]), "h_mm": WindLabSpec.fmt_len(float(s["rotor"]["h_mm"]) + 200.0)}),
 			8.0, 0.3))
 	var mast := WindLabParts.mast(str(s["mount"]["mast"]))
 	out.append(_row("Mast", 1, "%s, %s" % [str(mast["label"]), WindLabSpec.fmt_len(float(s["mount"]["mast_h_mm"]))],
 		maxf(float(s["mount"]["mast_h_mm"]) * 0.001 * 6.0, 2.0), float(d["mass"]["mast"])))
 	if str(s["mount"]["style"]) == "body_spins":
-		out.append(_row("Shaft coupler", 1, "%.0f mm to the mast's %.0f mm" % [float(gen["shaft_mm"]), float(mast["od"])], 3.0, 0.02))
+		out.append(_row("Shaft coupler", 1, I18n.f("{shaft_mm} mm to the mast's {od} mm", {"shaft_mm": "%.0f" % float(gen["shaft_mm"]), "od": "%.0f" % float(mast["od"])}), 3.0, 0.02))
 	out.append(_row("Rectifier", 1, "%s" % str(WindLabParts.DIODES[str(s["load"]["diode"])]["label"]), 4.0, 0.02))
 	if str(s["load"]["type"]) == "mppt":
-		out.append(_row("MPPT controller", 1, "for %.0f V" % float(s["load"]["battery_v"]), 35.0, 0.2))
+		out.append(_row("MPPT controller", 1, I18n.f("for {battery_v} V", {"battery_v": "%.0f" % float(s["load"]["battery_v"])}), 35.0, 0.2))
 	out.append(_row("Fasteners", 1, "screws, nuts, washers", 4.0 + float(d["mass"]["rotor"]) * 2.0, float(d["mass"]["misc"]) * 0.3))
 	if not bool(d["vawt"]):
-		out.append(_row("Nacelle, yaw bearing, tail", 1, "boom %.0f mm, vane %.0f cm²" % [_tail(d)["boom_mm"], _tail(d)["vane_cm2"]], 25.0, 2.0))
+		out.append(_row("Nacelle, yaw bearing, tail", 1, I18n.f("boom {boom_mm} mm, vane {vane_cm2} cm²", {"boom_mm": "%.0f" % _tail(d)["boom_mm"], "vane_cm2": "%.0f" % _tail(d)["vane_cm2"]}), 25.0, 2.0))
 	return out
 
 
@@ -1007,47 +1005,44 @@ static func _checks(d: Dictionary) -> Array:
 	var vs := float(d["start_ms"])
 	var assist := bool(r.get("start_assist", false))
 	if assist and (is_inf(vs) or vs > vm * 1.4):
-		_check(out, "warn", "It only starts by itself above %s (cogging %.3f N·m at the rotor): the numbers assume it is pushed or motored up to speed, then it runs on." % [
-			"%.1f m/s" % vs if not is_inf(vs) else "any wind", start_torque_nm(d)])
+		_check(out, "warn", I18n.f("It only starts by itself above {vs} (cogging {d} N·m at the rotor): the numbers assume it is pushed or motored up to speed, then it runs on.", {"vs": "%.1f m/s" % vs if not is_inf(vs) else "any wind", "d": "%.3f" % start_torque_nm(d)}))
 	elif is_inf(vs) or vs > 25.0:
-		_check(out, "error", "It will not start on its own: the generator's cogging (%.3f N·m at the rotor) is more than the rotor's standing torque in any wind. Choose a lower-cogging generator or ratio, or tick Start assist." % start_torque_nm(d))
+		_check(out, "error", I18n.f("It will not start on its own: the generator's cogging ({d} N·m at the rotor) is more than the rotor's standing torque in any wind. Choose a lower-cogging generator or ratio, or tick Start assist.", {"d": "%.3f" % start_torque_nm(d)}))
 	elif vs > vm * 1.4:
-		_check(out, "warn", "Starts at %.1f m/s — above the site's mean of %.1f m/s at the hub, so it sits still much of the time." % [vs, vm])
+		_check(out, "warn", I18n.f("Starts at {vs} m/s — above the site's mean of {vm} m/s at the hub, so it sits still much of the time.", {"vs": "%.1f" % vs, "vm": "%.1f" % vm}))
 	else:
-		_check(out, "ok", "Starts turning at %.1f m/s (mean at the hub %.1f m/s)." % [vs, vm])
+		_check(out, "ok", I18n.f("Starts turning at {vs} m/s (mean at the hub {vm} m/s).", {"vs": "%.1f" % vs, "vm": "%.1f" % vm}))
 	# Charging.
 	var ci := float(d["cut_in_ms"])
 	if is_inf(ci):
-		_check(out, "error", "It never puts power into the load below %.0f m/s: at its best speed the generator's voltage does not reach the %s. Raise the ratio, choose a higher-voltage generator, or a lower battery / an MPPT." % [float(d["cut_out_ms"]), _load_word(s)])
+		_check(out, "error", I18n.f("It never puts power into the load below {cut_out_ms} m/s: at its best speed the generator's voltage does not reach the {load_word}. Raise the ratio, choose a higher-voltage generator, or a lower battery / an MPPT.", {"cut_out_ms": "%.0f" % float(d["cut_out_ms"]), "load_word": _load_word(s)}))
 	else:
-		_check(out, "ok" if ci <= maxf(vm * 1.2, 4.0) else "warn", "Charges from %.1f m/s; %s a year (%.1f W average) at a %.1f m/s mean." % [ci, _fmt_kwh(float(d["aep_kwh"])), float(d["mean_w"]), vm])
+		_check(out, "ok" if ci <= maxf(vm * 1.2, 4.0) else "warn", I18n.f("Charges from {ci} m/s; {aep_kwh} a year ({mean_w} W average) at a {vm} m/s mean.", {"ci": "%.1f" % ci, "aep_kwh": _fmt_kwh(float(d["aep_kwh"])), "mean_w": "%.1f" % float(d["mean_w"]), "vm": "%.1f" % vm}))
 	# Over-speed.
 	var dp: Dictionary = d["design"]
 	if float(d["auto_cut_out_ms"]) < 20.0:
 		if str(d["cut_out_why"]) == "power":
-			_check(out, "warn", "Above %.1f m/s it would make more than half again the generator's %s rating — it needs a brake, a dump load or furling there." % [float(d["auto_cut_out_ms"]), UiText.num(float(gen["rated_w"]), "W")])
+			_check(out, "warn", I18n.f("Above {auto_cut_out_ms} m/s it would make more than half again the generator's {rated_w} rating — it needs a brake, a dump load or furling there.", {"auto_cut_out_ms": "%.1f" % float(d["auto_cut_out_ms"]), "rated_w": UiText.num(float(gen["rated_w"]), "W")}))
 		else:
-			_check(out, "warn", "The generator passes its %d rpm limit above %.1f m/s — it needs a brake, a dump load or furling there." % [int(gen["max_rpm"]), float(d["auto_cut_out_ms"])])
+			_check(out, "warn", I18n.f("The generator passes its {max_rpm} rpm limit above {auto_cut_out_ms} m/s — it needs a brake, a dump load or furling there.", {"max_rpm": "%d" % int(gen["max_rpm"]), "auto_cut_out_ms": "%.1f" % float(d["auto_cut_out_ms"])}))
 	# Current.
 	if str(gen["kind"]) == "stepper":
 		var ceil_a := WindLabGen.current_ceiling(gen)
-		_check(out, "info", "A stepper's current levels off at about %.1f A per phase however fast it turns (its inductance) — rated %.1f A, so it cannot overheat as a generator." % [ceil_a, float(gen["amps"])])
+		_check(out, "info", I18n.f("A stepper's current levels off at about {ceil_a} A per phase however fast it turns (its inductance) — rated {amps} A, so it cannot overheat as a generator.", {"ceil_a": "%.1f" % ceil_a, "amps": "%.1f" % float(gen["amps"])}))
 	var max_w := 0.0
 	for p in d["curve"]:
 		if float(p["v"]) <= float(d["cut_out_ms"]):
 			max_w = maxf(max_w, float(p["p_elec"]))
 	if max_w > float(gen["rated_w"]) * float(d["gen_count"]) * 1.05 and str(d["cut_out_why"]) != "power":
-		_check(out, "warn", "At its peak it makes %s, past the generator's %s rating." % [UiText.num(max_w, "W"), UiText.num(float(gen["rated_w"]), "W")])
+		_check(out, "warn", I18n.f("At its peak it makes {max_w}, past the generator's {rated_w} rating.", {"max_w": UiText.num(max_w, "W"), "rated_w": UiText.num(float(gen["rated_w"]), "W")}))
 	# Gearing: where the generator runs at the design wind.
 	if bool(dp["running"]) and float(dp["gen_rpm"]) > 0.0:
-		_check(out, "info", "At %.0f m/s: rotor %d rpm (λ %.2f, Cp %.2f), generator %d rpm, %.1f V, %s." % [float(s["site"]["design_wind_ms"]),
-			int(round(float(dp["rpm"]))), float(dp["lam"]), float(dp["cp"]), int(round(float(dp["gen_rpm"]))), float(dp["v_dc"]),
-			UiText.num(float(dp["p_elec"]), "W")])
+		_check(out, "info", I18n.f("At {design_wind_ms} m/s: rotor {rpm} rpm (λ {lam}, Cp {cp}), generator {gen_rpm} rpm, {v_dc} V, {p_elec}.", {"design_wind_ms": "%.0f" % float(s["site"]["design_wind_ms"]), "rpm": "%d" % (int(round(float(dp["rpm"])))), "lam": "%.2f" % float(dp["lam"]), "cp": "%.2f" % float(dp["cp"]), "gen_rpm": "%d" % (int(round(float(dp["gen_rpm"])))), "v_dc": "%.1f" % float(dp["v_dc"]), "p_elec": UiText.num(float(dp["p_elec"]), "W")}))
 		var lam_ratio := float(dp["lam"]) / maxf(float(d["cp"]["lam_opt"]), 1e-6)
 		if lam_ratio < 0.7:
-			_check(out, "warn", "The generator holds the rotor back (λ %.2f, its best is %.2f): a lower ratio or a lighter load lets it run at its best speed." % [float(dp["lam"]), float(d["cp"]["lam_opt"])])
+			_check(out, "warn", I18n.f("The generator holds the rotor back (λ {lam}, its best is {lam_opt}): a lower ratio or a lighter load lets it run at its best speed.", {"lam": "%.2f" % float(dp["lam"]), "lam_opt": "%.2f" % float(d["cp"]["lam_opt"])}))
 		elif lam_ratio > 1.4:
-			_check(out, "warn", "The rotor runs away from its best speed (λ %.2f vs %.2f): the generator takes too little — a higher ratio or more load." % [float(dp["lam"]), float(d["cp"]["lam_opt"])])
+			_check(out, "warn", I18n.f("The rotor runs away from its best speed (λ {lam} vs {lam_opt}): the generator takes too little — a higher ratio or more load.", {"lam": "%.2f" % float(dp["lam"]), "lam_opt": "%.2f" % float(d["cp"]["lam_opt"])}))
 	# Geometry.
 	if t in ["ugrinsky", "savonius", "lenz2"]:
 		if WindLabAero.blades_clash(d["blades"], float(d["sheet_t_mm"]) + 1.0):
@@ -1055,19 +1050,19 @@ static func _checks(d: Dictionary) -> Array:
 		if t == "ugrinsky":
 			var g: Dictionary = d["ugr"]
 			if float(g["tip_r"]) > float(g["R"]) * 1.02:
-				_check(out, "warn", "The tail arc ends %.0f mm outside the rotor's circle — the rotor is really Ø %.0f mm." % [float(g["tip_r"]) - float(g["R"]), float(g["tip_r"]) * 2.0])
+				_check(out, "warn", I18n.f("The tail arc ends {r} mm outside the rotor's circle — the rotor is really Ø {tip_r} mm.", {"r": "%.0f" % (float(g["tip_r"]) - float(g["R"])), "tip_r": "%.0f" % (float(g["tip_r"]) * 2.0)}))
 			if float(g["e"]) < 0.0:
 				_check(out, "error", "The semicircle is wider than the radius: its inner end crosses the shaft.")
 		if bool(d["too_tight"]):
-			_check(out, "error", "%s will not bend to the blade's tightest curve (needs ≥ %.0f mm radius) and cannot be scored — use corrugated plastic or a thinner sheet." % [str(WindLabParts.sheet(str(s["build"]["sheet"]))["label"]), float(WindLabParts.sheet(str(s["build"]["sheet"]))["free_r_mm"])])
+			_check(out, "error", I18n.f("{label} will not bend to the blade's tightest curve (needs ≥ {free_r_mm} mm radius) and cannot be scored — use corrugated plastic or a thinner sheet.", {"label": str(WindLabParts.sheet(str(s["build"]["sheet"]))["label"]), "free_r_mm": "%.0f" % (float(WindLabParts.sheet(str(s["build"]["sheet"]))["free_r_mm"]))}))
 		elif int(d["scores"]) > 0:
-			_check(out, "ok", "%d score lines per blade set bend the tight curves (facets within %.1f mm of the curve)." % [int(d["scores"]), float(s["build"]["score_tol_mm"])])
+			_check(out, "ok", I18n.f("{scores} score lines per blade set bend the tight curves (facets within {score_tol_mm} mm of the curve).", {"scores": "%d" % int(d["scores"]), "score_tol_mm": "%.1f" % float(s["build"]["score_tol_mm"])}))
 	# Sheets.
 	var un: Array = d["nest"]["unplaced"]
 	if not un.is_empty():
-		_check(out, "error", "%s too big for a %s: choose a bigger sheet or a smaller rotor." % [UiText.count(un.size(), "part"), str(d["nest"]["sheet_label"])])
+		_check(out, "error", I18n.f("{un} too big for a {sheet}: choose a bigger sheet or a smaller rotor.", {"un": UiText.count(un.size(), "part"), "sheet": str(d["nest"]["sheet_label"])}))
 	elif (d["nest"]["sheets"] as Array).size() > 0:
-		_check(out, "ok", "Cut from %s." % UiText.count((d["nest"]["sheets"] as Array).size(), str(d["nest"]["sheet_label"])))
+		_check(out, "ok", I18n.f("Cut from {sheet}.", {"sheet": UiText.count((d["nest"]["sheets"] as Array).size(), str(d["nest"]["sheet_label"]))}))
 	# Mounting.
 	var style := str(s["mount"]["style"])
 	if style == "body_spins":
@@ -1076,7 +1071,7 @@ static func _checks(d: Dictionary) -> Array:
 		else:
 			_check(out, "info", "The motor's shaft is fixed to the mast and its body turns with the rotor, so its leads twist: use a slip ring (or a few turns of slack for a demo).")
 		if float(d["mass"]["rotor"]) > 1.5:
-			_check(out, "warn", "A %s rotor hangs on the stepper's own small bearings — put it on its own shaft and bearings." % WindLabSpec.fmt_kg(float(d["mass"]["rotor"])))
+			_check(out, "warn", I18n.f("A {rotor} rotor hangs on the stepper's own small bearings — put it on its own shaft and bearings.", {"rotor": WindLabSpec.fmt_kg(float(d["mass"]["rotor"]))}))
 	# Tip speed of sheet rotors and blade root of printed propellers.
 	var w_max := 0.0
 	for p in d["curve"]:
@@ -1084,7 +1079,7 @@ static func _checks(d: Dictionary) -> Array:
 			w_max = maxf(w_max, float(p["w"]))
 	var tip := w_max * float(d["R_m"])
 	if t in ["ugrinsky", "savonius", "lenz2"] and tip > 25.0:
-		_check(out, "warn", "The blade tips reach %.0f m/s before cut-out — sheet blades flutter and tear past ~25 m/s; brake it lower." % tip)
+		_check(out, "warn", I18n.f("The blade tips reach {tip} m/s before cut-out — sheet blades flutter and tear past ~25 m/s; brake it lower.", {"tip": "%.0f" % tip}))
 	if t == "hawt" and not (d["prints"] as Array).is_empty():
 		var blade: Dictionary = (d["prints"] as Array)[0]
 		var solid := WindLabParts.solid(str(s["build"]["solid"]))
@@ -1094,10 +1089,10 @@ static func _checks(d: Dictionary) -> Array:
 		var a_root := 0.68 * c0 * tt
 		var m_b := absf(float(blade["volume_cm3"])) * 1e-6 * float(solid["density"]) * 0.45
 		var sig := m_b * w_max * w_max * float(d["R_m"]) * 0.4 / maxf(a_root, 1e-9) / 1e6
-		_check(out, "ok" if sig < float(solid["stress_mpa"]) else "warn", "Blade root: %.1f MPa pull at %d rpm against %.0f MPa allowed in %s." % [sig, int(round(w_max * 60.0 / TAU)), float(solid["stress_mpa"]), str(solid["label"])])
+		_check(out, "ok" if sig < float(solid["stress_mpa"]) else "warn", I18n.f("Blade root: {sig} MPa pull at {tau} rpm against {stress_mpa} MPa allowed in {label}.", {"sig": "%.1f" % sig, "tau": "%d" % (int(round(w_max * 60.0 / TAU))), "stress_mpa": "%.0f" % float(solid["stress_mpa"]), "label": str(solid["label"])}))
 	for p in d["prints"]:
 		if int(p["pieces"]) > 1:
-			_check(out, "info", "%s is %.0f mm long: print it in %d pieces and join them." % [str(p["label"]), float(p["length_mm"]), int(p["pieces"])])
+			_check(out, "info", I18n.f("{label} is {length_mm} mm long: print it in {pieces} pieces and join them.", {"label": str(p["label"]), "length_mm": "%.0f" % float(p["length_mm"]), "pieces": "%d" % int(p["pieces"])}))
 	# The mast, parked, in a storm: the wind on the rotor (drag coefficient
 	# 1.2 on its projected area — the swept area for a vertical axis rotor,
 	# a quarter of it for a propeller's blades and nacelle) and on the mast,
@@ -1108,9 +1103,9 @@ static func _checks(d: Dictionary) -> Array:
 	var surv := float(s["site"].get("survival_ms", 30.0))
 	var how := "guyed" if bool(s["mount"].get("guyed", false)) else "free-standing"
 	if sx < surv:
-		_check(out, "error" if sx < 0.6 * surv else "warn", "The %s mast only holds a %.0f m/s storm (the site's survival wind is %.0f m/s): a stiffer mast, guy wires, or take it down before a storm." % [how, sx, surv])
+		_check(out, "error" if sx < 0.6 * surv else "warn", I18n.f("The {how} mast only holds a {sx} m/s storm (the site's survival wind is {surv} m/s): a stiffer mast, guy wires, or take it down before a storm.", {"how": how, "sx": "%.0f" % sx, "surv": "%.0f" % surv}))
 	else:
-		_check(out, "ok", "The %s mast holds a %.0f m/s storm (site survival %.0f m/s)." % [how, sx, surv])
+		_check(out, "ok", I18n.f("The {how} mast holds a {sx} m/s storm (site survival {surv} m/s).", {"how": how, "sx": "%.0f" % sx, "surv": "%.0f" % surv}))
 	for n in d["cp"]["notes"]:
 		_check(out, "info", str(n))
 	return out
@@ -1136,16 +1131,16 @@ static func mast_survival_ms(d: Dictionary) -> float:
 static func _load_word(s: Dictionary) -> String:
 	match str(s["load"]["type"]):
 		"battery":
-			return "%.0f V battery" % float(s["load"]["battery_v"])
+			return I18n.f("{battery_v} V battery", {"battery_v": "%.0f" % float(s["load"]["battery_v"])})
 		"mppt":
-			return "controller's %.0f V minimum" % float(s["load"]["mppt_min_v"])
+			return I18n.f("controller's {mppt_min_v} V minimum", {"mppt_min_v": "%.0f" % float(s["load"]["mppt_min_v"])})
 	return "load"
 
 
 static func _fmt_kwh(e: float) -> String:
 	if e < 10.0:
-		return "%.1f kWh" % e
-	return "%d kWh" % int(round(e))
+		return I18n.f("{e} kWh", {"e": "%.1f" % e})
+	return I18n.f("{e} kWh", {"e": "%d" % (int(round(e)))})
 
 
 static func worst_level(d: Dictionary) -> String:

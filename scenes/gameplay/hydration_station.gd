@@ -36,7 +36,7 @@ var _glow_light: OmniLight3D = null
 
 func _ready() -> void:
 	super._ready()
-	prompt = "Drink from %s" % display_name
+	prompt = I18n.f("Drink from {display_name}", {"display_name": display_name})
 	max_distance = interaction_radius + 2.0
 	_setup_detection_area()
 	_setup_placeholder_visuals()
@@ -165,7 +165,7 @@ func _on_body_exited(body: Node3D) -> void:
 
 func _show_interaction_prompt() -> void:
 	if _interaction_ui != null and _interaction_ui.has_method("show_action_prompt"):
-		_interaction_ui.show_action_prompt("interact", "Drink from %s" % display_name)
+		_interaction_ui.show_action_prompt("interact", I18n.f("Drink from {display_name}", {"display_name": display_name}))
 
 func _hide_interaction_prompt() -> void:
 	if _interaction_ui != null and _interaction_ui.has_method("hide_prompt"):
@@ -201,5 +201,5 @@ func _play_hydration_effect() -> void:
 
 ## Get interaction prompt text (for compatibility with other systems)
 func get_interaction_prompt() -> String:
-	return "Drink from %s" % display_name
+	return I18n.f("Drink from {display_name}", {"display_name": display_name})
 

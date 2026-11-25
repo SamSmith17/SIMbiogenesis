@@ -865,10 +865,10 @@ func _update_dem_status_label() -> void:
 		return
 	var status: Dictionary = _loader.call("get_detail_dem_status")
 	var label := str(status.get("label", "not loaded yet"))
-	var text := "Detail DEM in use: %s" % label
+	var text := I18n.f("Detail DEM in use: {label}", {"label": label})
 	var reason := str(status.get("miss_reason", ""))
 	if not reason.is_empty():
-		text += "  (1 m rejected: %s)" % _clean_dem_reason(reason)
+		text += I18n.f("  (1 m rejected: {reason})", {"reason": _clean_dem_reason(reason)})
 	_dem_status_lbl.text = text
 	_dem_status_lbl.add_theme_color_override(
 		"font_color", C_OK if bool(status.get("is_best", false)) else C_MUTED)

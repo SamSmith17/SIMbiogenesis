@@ -82,7 +82,7 @@ static func fmt_rate(v: float, id: String) -> String:
 	if id == "energy":
 		return UiText.num(v / 3.6 * 1000.0, "W")
 	if id == "water":
-		return "%s water/h" % UiText.num(v, "L")
+		return I18n.f("{value} water/h", {"value": UiText.num(v, "L")})
 	var kg := ElementLedger.fmt_kg_h(v)
 	# "1.2 kg/h" → "1.2 kg N/h"; "30 g/day" → "30 g N/day"
 	var parts := kg.split("/", true, 1)
@@ -94,7 +94,7 @@ static func fmt_amount(v: float, id: String) -> String:
 	if id == "energy":
 		return UiText.num(v / 3.6 * 1000.0, "Wh")
 	if id == "water":
-		return "%s water" % UiText.num(v, "L")
+		return I18n.f("{value} water", {"value": UiText.num(v, "L")})
 	return "%s %s" % [ElementLedger.fmt_kg(v), id]
 
 

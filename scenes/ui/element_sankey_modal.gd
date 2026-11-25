@@ -141,7 +141,7 @@ func _refresh() -> void:
 			w = {}
 			note = "Nothing recorded over that window yet (the record runs while the clock does), so this is what flows right now."
 		elif span > 0.0 and float(w["hours"]) < span * 0.95:
-			note = "Recorded over %s of sim time so far." % UiText.duration(float(w["hours"]))
+			note = I18n.f("Recorded over {hours} of sim time so far.", {"hours": UiText.duration(float(w["hours"]))})
 	if w.is_empty():
 		w = ElementHistory.from_ledger(led)
 		rate = true
@@ -193,13 +193,11 @@ func _refresh() -> void:
 		for mk in m:
 			var fci := float((m[mk] as Dictionary).get("fci", 0.0))
 			var nl := int((m[mk] as Dictionary).get("loops", 0))
-			note = ("%s: %d %% of what flows cycles back (Finn's cycling index)%s. " % [
-				ElementLens.label(_lens), int(round(fci * 100.0)),
-				(", " + UiText.count(nl, "loop")) if nl > 0 else ", no loops"]) + note
+			note = (I18n.f("{lens}: {fci} % of what flows cycles back (Finn's cycling index){nl}. ", {"lens": ElementLens.label(_lens), "fci": "%d" % (int(round(fci * 100.0))), "nl": (", " + UiText.count(nl, "loop")) if nl > 0 else ", no loops"})) + note
 	_summary.text = _summary_text(w, rate) if _scope == "root" or rate else _cross_text(cross)
 	_note.text = note + ("\n" if not note.is_empty() else "") \
 		+ "Stores drawn on the left give it out; on the right they take it in. Amounts come from each kind's listed make-up; estimates are marked in the inspector."
-	_frame.set_title("Where the %s goes" % ElementLens.label(_lens).to_lower(),
+	_frame.set_title(I18n.f("Where the {lens} goes", {"lens": ElementLens.label(_lens).to_lower()}),
 		"The whole site" if _scope == "root" else "Inside this system")
 
 
@@ -244,9 +242,8 @@ func _cross_text(cross: Dictionary) -> String:
 	var ci := float(cross.get("in", 0.0))
 	var co := float(cross.get("out", 0.0))
 	if ci <= 1e-9 and co <= 1e-9:
-		return "Nothing crosses this system's edge in %s." % ElementLens.label(_lens).to_lower()
-	return "Across this system's edge: %s in · %s out." % [ElementLens.fmt_amount(ci, _lens),
-		ElementLens.fmt_amount(co, _lens)]
+		return I18n.f("Nothing crosses this system's edge in {lens}.", {"lens": ElementLens.label(_lens).to_lower()})
+	return I18n.f("Across this system's edge: {lens} in · {lens_2} out.", {"lens": ElementLens.fmt_amount(ci, _lens), "lens_2": ElementLens.fmt_amount(co, _lens)})
 
 
 func _summary_text(w: Dictionary, rate: bool) -> String:
@@ -262,5 +259,5 @@ func _summary_text(w: Dictionary, rate: bool) -> String:
 		if v > 1e-9:
 			parts.append("%s %s" % [fmt.call(v), p[1]])
 	if parts.is_empty():
-		return "Nothing crosses the site's edge in %s: it moves between stores and machines." % ElementLens.label(_lens).to_lower()
+		return I18n.f("Nothing crosses the site's edge in {lens}: it moves between stores and machines.", {"lens": ElementLens.label(_lens).to_lower()})
 	return "Across the site's edge: " + " · ".join(parts) + "."

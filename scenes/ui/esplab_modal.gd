@@ -456,7 +456,7 @@ func _redo_step() -> void:
 func _refresh_all() -> void:
 	if _shell.name_edit != null and not _shell.name_edit.has_focus():
 		_shell.name_edit.text = str(_spec["name"])
-	_shell.set_subtitle("%s · %s · node %s" % [_design["board_label"], str(EspChips.get_chip(str(_design["chip"]))["label"]), _design["node"]])
+	_shell.set_subtitle(I18n.f("{board} · {label} · node {node}", {"board": _design["board_label"], "label": str(EspChips.get_chip(str(_design["chip"]))["label"]), "node": _design["node"]}))
 	_sync_board_pick()
 	_refresh_in_use()
 	_diagram.call("set_design", _design, _spec)
@@ -561,10 +561,10 @@ func _sync_board_pick() -> void:
 		if EspBoards.pin_state(b, p) in ["free", "caveat", "input_only"]:
 			free += 1
 	var bits := PackedStringArray()
-	bits.append("%s, ESPHome board %s" % [EspChips.get_chip(str(b["chip"]))["label"], b["board"]])
+	bits.append(I18n.f("{label}, ESPHome board {board}", {"label": EspChips.get_chip(str(b["chip"]))["label"], "board": b["board"]}))
 	bits.append(UiText.count(free, "usable GPIO", "usable GPIOs"))
 	if b.has("screen"):
-		bits.append("built-in %s screen (its pins are taken)" % str(b["screen"]))
+		bits.append(I18n.f("built-in {screen} screen (its pins are taken)", {"screen": str(b["screen"])}))
 	if b.has("pin_note"):
 		bits.append(str(b["pin_note"]))
 	_board_note.text = " · ".join(bits)
@@ -642,7 +642,7 @@ func _refresh_in_use() -> void:
 			b.add_theme_color_override("font_color", UITheme.C_AMBER)
 		b.pressed.connect(_select.bind({"kind": "part", "iid": iid}))
 		row.add_child(b)
-		var x := IconButton.make("trash-2", "Remove %s" % str(inst["label"]), remove_part.bind(iid))
+		var x := IconButton.make("trash-2", I18n.f("Remove {label}", {"label": str(inst["label"])}), remove_part.bind(iid))
 		x.name = "remove_%s" % iid
 		row.add_child(x)
 		_in_use.add_child(row)
@@ -733,8 +733,7 @@ func _board_card() -> void:
 	for e in _design["entities"]:
 		if str(e["iid"]) != "":
 			n += 1
-	_card.add_child(_caption("Node %s · %s · %s" % [_design["node"], UiText.count((_spec["parts"] as Array).size(), "part"),
-		UiText.count(n, "entity", "entities")]))
+	_card.add_child(_caption(I18n.f("Node {node} · {parts} · {value}", {"node": _design["node"], "parts": UiText.count((_spec["parts"] as Array).size(), "part"), "value": UiText.count(n, "entity", "entities")})))
 	_card.add_child(_caption("Click a part or a pin in the diagram to see it here. Wi-Fi and the API key go in secrets.yaml (Export files writes a template)."))
 	var diag := CheckBox.new()
 	diag.name = "diagnostics"
@@ -802,7 +801,7 @@ func _part_card(iid: String) -> void:
 		var opts: Array = [["", "Its own switch" if act else "The world here"]]
 		opts.append_array(ch)
 		var k := str(e["k"])
-		var mr := FormRow.option("Follows" if act else "%s from" % str(e["name"]), opts, func(v: Variant) -> void:
+		var mr := FormRow.option("Follows" if act else I18n.f("{name} from", {"name": str(e["name"])}), opts, func(v: Variant) -> void:
 			var s2 := _spec.duplicate(true)
 			for p in s2["parts"]:
 				if str(p["iid"]) == iid:
@@ -812,7 +811,7 @@ func _part_card(iid: String) -> void:
 					else:
 						m[k] = str(v)
 					p["measures"] = m
-			_set_spec(s2), "What the twin's %s reads: the world at the board's spot, or a tank, battery or load on the graph" % str(e["name"]).to_lower(), "measures_%s" % k)
+			_set_spec(s2), I18n.f("What the twin's {name} reads: the world at the board's spot, or a tank, battery or load on the graph", {"name": str(e["name"]).to_lower()}), "measures_%s" % k)
 		FormRow.select_meta(mr.control as OptionButton, str((inst.get("measures", {}) as Dictionary).get(k, "")))
 		_card.add_child(mr)
 	# Where each pin goes.
@@ -824,12 +823,12 @@ func _part_card(iid: String) -> void:
 		var v: Variant = assign.get(label, "")
 		var to := "not connected"
 		if v is int:
-			to = "%s (GPIO%d)" % [EspBoards.label_of(_design["board"], int(v)), int(v)]
+			to = I18n.f("{board} (GPIO{value})", {"board": EspBoards.label_of(_design["board"], int(v)), "value": "%d" % int(v)})
 		elif str(v) != "":
 			to = str(v)
 		var lk := locks.has("%s:%s" % [iid, label])
 		any_lock = any_lock or lk
-		_card.add_child(FormRow.value(label, to + ("  · by hand" if lk else ""), "Pin %s (%s)" % [label, pin[1]]))
+		_card.add_child(FormRow.value(label, to + ("  · by hand" if lk else ""), I18n.f("Pin {label} ({pin})", {"label": label, "pin": pin[1]})))
 	if any_lock:
 		var b := Button.new()
 		b.name = "unlock_part"
@@ -872,7 +871,7 @@ func _pin_card(g: int) -> void:
 		if int(p["gpio"]) == g:
 			st = EspBoards.pin_state(b, p)
 			break
-	_card.add_child(SectionHeader.make("%s · GPIO%d" % [label, g], "plug", str(Diagram.STATE_WORDS.get(st, st))))
+	_card.add_child(SectionHeader.make(I18n.f("{label} · GPIO{g}", {"label": label, "g": "%d" % g}), "plug", str(Diagram.STATE_WORDS.get(st, st))))
 	for f in EspChips.functions_of(str(b["chip"]), g):
 		_card.add_child(_caption("• " + f))
 	var use := EspBoards.board_use(b, g)
@@ -933,9 +932,9 @@ func _refresh_power() -> void:
 		var over := float(p["ma_5v"]) > float(p["usb_ma"])
 		_col.set_tiles([
 			{"caption": "Parts", "value": str((_spec.get("parts", []) as Array).size()), "tip": "Parts wired to the board"},
-			{"caption": "3.3 V rail", "value": "%d mA" % int(p["ma_3v3"]), "tip": "Of the regulator's %d mA" % int(p["reg_ma"]),
+			{"caption": "3.3 V rail", "value": I18n.f("{ma_3v3} mA", {"ma_3v3": "%d" % int(p["ma_3v3"])}), "tip": I18n.f("Of the regulator's {reg_ma} mA", {"reg_ma": "%d" % int(p["reg_ma"])}),
 				"level": "warn" if float(p["ma_3v3"]) > float(p["reg_ma"]) else ""},
-			{"caption": "5 V in", "value": "%d mA" % int(p["ma_5v"]), "level": "warn" if over else "",
+			{"caption": "5 V in", "value": I18n.f("{ma_5v} mA", {"ma_5v": "%d" % int(p["ma_5v"])}), "level": "warn" if over else "",
 				"tip": "More than a USB port gives" if over else "Fine on USB"}])
 	_power_lbl.text = I18n.f("3.3 V rail: {ma_3v3} of {reg_ma} mA (board + 3.3 V parts)\n5 V in: {ma_5v} mA total{usb_ma}", {
 		"ma_3v3": "%d" % int(p["ma_3v3"]),
@@ -984,7 +983,7 @@ func _refresh_bom() -> void:
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		l.add_theme_font_size_override("font_size", UITheme.FONT_SM)
 		_bom_box.add_child(l)
-	_bom_box.add_child(_caption("About $%.0f in parts (single units online)." % float(_design["cost_usd"])))
+	_bom_box.add_child(_caption(I18n.f("About ${cost_usd} in parts (single units online).", {"cost_usd": "%.0f" % float(_design["cost_usd"])})))
 
 
 # ---------------------------------------------------------------------------
@@ -1033,7 +1032,7 @@ func _on_wire_drawn(iid: String, pin_label: String, gpio: int) -> void:
 		if str(p[0]) == pin_label:
 			role = str(p[1])
 	if role in ["vcc", "gnd", "nc", ""]:
-		_set_status("%s %s is power: the tool wires it to the right rail." % [inst.get("label", iid), pin_label])
+		_set_status(I18n.f("{label} {pin} is power: the tool wires it to the right rail.", {"label": inst.get("label", iid), "pin": pin_label}))
 		return
 	var s := _spec.duplicate(true)
 	(s["locks"] as Dictionary)["%s:%s" % [iid, pin_label]] = gpio
@@ -1041,7 +1040,7 @@ func _on_wire_drawn(iid: String, pin_label: String, gpio: int) -> void:
 	_select({"kind": "part", "iid": iid})
 	var a: Variant = ((_design["wire"]["assign"] as Dictionary).get(iid, {}) as Dictionary).get(pin_label, null)
 	if a is int and int(a) == gpio:
-		_set_status("Wired %s %s to %s by hand." % [inst["label"], pin_label, EspBoards.label_of(_design["board"], gpio)])
+		_set_status(I18n.f("Wired {label} {pin} to {board} by hand.", {"label": inst["label"], "pin": pin_label, "board": EspBoards.label_of(_design["board"], gpio)}))
 	else:
 		_set_status("That pin can't take it: see the checks.")
 
@@ -1054,7 +1053,7 @@ func _on_wire_removed(iid: String, pin_label: String) -> void:
 	var s := _spec.duplicate(true)
 	(s["locks"] as Dictionary).erase(key)
 	_set_spec(s)
-	_set_status("Gave %s back to the tool." % pin_label)
+	_set_status(I18n.f("Gave {pin} back to the tool.", {"pin": pin_label}))
 
 
 func _on_rewire_all() -> void:
@@ -1099,7 +1098,7 @@ func _on_save_design() -> void:
 	var s := _spec.duplicate(true)
 	_library = EspPresets.save_design(_library, lab, s)
 	if EspPresets.save_library(_library):
-		_set_status("Saved “%s” to your designs." % lab)
+		_set_status(I18n.f("Saved “{lab}” to your designs.", {"lab": lab}))
 	else:
 		_set_status("Couldn't write the library.")
 	_refresh_designs()
@@ -1111,7 +1110,7 @@ func _on_export() -> void:
 	var yaml_path := dir.path_join(str(_design["node"]) + ".yaml")
 	var f := FileAccess.open(yaml_path, FileAccess.WRITE)
 	if f == null:
-		_set_status("Couldn't write %s." % yaml_path)
+		_set_status(I18n.f("Couldn't write {yaml_path}.", {"yaml_path": yaml_path}))
 		return
 	f.store_string(str(_design["yaml"]))
 	f.close()

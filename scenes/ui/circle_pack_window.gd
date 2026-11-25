@@ -133,7 +133,7 @@ func _rebuild(focus_id: String, fresh: bool) -> void:
 	var hid := int(_view.lay.get("hidden", 0))
 	var bits: Array = []
 	if hid > 0:
-		bits.append("%s left out (nothing to size them by)" % UiText.count(hid, "thing"))
+		bits.append(I18n.f("{hid} left out (nothing to size them by)", {"hid": UiText.count(hid, "thing")}))
 	if str(tree.get("detail", "")) != "":
 		bits.append(str(tree["detail"]))
 	_note.text = " · ".join(bits) if not bits.is_empty() else HINT
@@ -313,12 +313,12 @@ func _refresh_side() -> void:
 	if p >= 0:
 		var pv := float(_view.node(p)["value"])
 		if pv > 0.0:
-			bits.append("%s of %s" % [UiText.pct(float(n["value"]) / pv, 1), str(_view.node(p)["name"])])
+			bits.append(I18n.f("{value} of {name}", {"value": UiText.pct(float(n["value"]) / pv, 1), "name": str(_view.node(p)["name"])}))
 		var tot := float(_view.node(0)["value"])
 		if p != 0 and tot > 0.0:
-			bits.append("%s of the whole" % UiText.pct(float(n["value"]) / tot, 1))
+			bits.append(I18n.f("{value} of the whole", {"value": UiText.pct(float(n["value"]) / tot, 1)}))
 	if not bool(n["leaf"]) and str(n["unit"]) != "node":
-		bits.append("%s inside" % UiText.count(CirclePack.leaf_count(_view.nodes, i), "thing"))
+		bits.append(I18n.f("{nodes} inside", {"nodes": UiText.count(CirclePack.leaf_count(_view.nodes, i), "thing")}))
 	_side_share.text = " · ".join(bits)
 	_side_detail.text = str(n.get("detail", ""))
 	for c in _side_actions.get_children():

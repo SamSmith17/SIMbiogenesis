@@ -637,7 +637,7 @@ func _update_label(state: Dictionary, smp: Dictionary, active: bool, completed: 
 		text = I18n.f("{name} · {progress} %\n{layers}{t} · {value} mm/s {what}\n{speed_factor} left", {
 			"name": str(state.get("name", "Printing")),
 			"progress": "%d" % (int(progress * 100.0)),
-			"layers": ("layer %d of %d · " % [layer, layers]) if layers > 0 else "",
+			"layers": (I18n.f("layer {layer} of {layers} · ", {"layer": "%d" % layer, "layers": "%d" % layers})) if layers > 0 else "",
 			"t": GantryLabMotion.fmt_duration(float(smp.get("t", 0.0))),
 			"value": "%.0f" % v,
 			"what": what,

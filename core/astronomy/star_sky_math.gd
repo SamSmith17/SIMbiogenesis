@@ -321,11 +321,5 @@ static func registration_summary( reg: Dictionary ) -> String :
 	if not bool( reg.get( "sidecar_found", false ) ) :
 		return "no sidecar — assuming plate-carrée defaults (RA 0h at left, north up)"
 	var res : float = float( reg.get( "residual_px", NAN ) )
-	var res_txt : String = "n/a" if is_nan( res ) else "%.1f px" % res
-	return "%s · RA %s · %s · RA0 %.1f° · fit %s" % [
-		str( reg.get( "epoch", "?" ) ),
-		"←" if int( reg.get( "ra_direction", -1 ) ) < 0 else "→",
-		"north up" if bool( reg.get( "north_up", true ) ) else "north DOWN",
-		float( reg.get( "ra_deg_at_u0", 0.0 ) ),
-		res_txt,
-	]
+	var res_txt : String = "n/a" if is_nan( res ) else I18n.f("{res} px", {"res": "%.1f" % res})
+	return I18n.f("{epoch} · RA {ra_direction} · {north_up} · RA0 {ra_deg_at_u0}° · fit {res}", {"epoch": str( reg.get( "epoch", "?" ) ), "ra_direction": "←" if int( reg.get( "ra_direction", -1 ) ) < 0 else "→", "north_up": "north up" if bool( reg.get( "north_up", true ) ) else "north DOWN", "ra_deg_at_u0": "%.1f" % (float( reg.get( "ra_deg_at_u0", 0.0 ) )), "res": res_txt})

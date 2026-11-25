@@ -232,9 +232,9 @@ func dump_processing_histogram() -> void:
 
 	# Build the display/print lines once (shown on the HUD AND echoed to stdout).
 	_hist_lines.clear()
-	_hist_lines.append("nodes %d · proc %d · phys %d" % [total[0], total[1], total[2]])
-	_hist_lines.append("mesh %d (shadow %d) · mm %d" % [special.mesh, special.mesh_shadow, special.multimesh])
-	_hist_lines.append("lights %d (shadow %d) · gi %d · fx %d" % [special.light, special.light_shadow, special.gi, special.particles])
+	_hist_lines.append(I18n.f("nodes {total} · proc {total_2} · phys {total_3}", {"total": "%d" % total[0], "total_2": "%d" % total[1], "total_3": "%d" % total[2]}))
+	_hist_lines.append(I18n.f("mesh {mesh} (shadow {mesh_shadow}) · mm {multimesh}", {"mesh": "%d" % special.mesh, "mesh_shadow": "%d" % special.mesh_shadow, "multimesh": "%d" % special.multimesh}))
+	_hist_lines.append(I18n.f("lights {light} (shadow {light_shadow}) · gi {gi} · fx {particles}", {"light": "%d" % special.light, "light_shadow": "%d" % special.light_shadow, "gi": "%d" % special.gi, "particles": "%d" % special.particles}))
 	_hist_lines.append("— meshes by subsystem —")
 	for row in _top_groups(mesh_owner, 12):
 		_hist_lines.append("%6d  %s" % [row[1], row[0]])
@@ -421,7 +421,7 @@ func _ensure_hud() -> void:
 
 
 func _fmt_ms(v: float) -> String:
-	return "%5.2f ms" % v
+	return I18n.f("{value} ms", {"value": "%5.2f" % v})
 
 
 func _draw_hud() -> void:
@@ -435,7 +435,7 @@ func _draw_hud() -> void:
 	var rows: Array = []
 
 	# Header — overall frame budget (60 fps = 16.67 ms).
-	rows.append(["F3 · Perf", "%d fps  %s" % [int(round(_fps_display)), _fmt_ms(_frame_ms_display)],
+	rows.append(["F3 · Perf", I18n.f("{fps_display} fps  {frame_ms_display}", {"fps_display": "%d" % (int(round(_fps_display))), "frame_ms_display": _fmt_ms(_frame_ms_display)}),
 		_budget_color(_frame_ms_display)])
 	var fpk := maxf(float(_frame_peak[0]), float(_frame_peak[1]))
 	rows.append(["frame peak (2 s)", _fmt_ms(fpk), _budget_color(fpk)])
@@ -469,7 +469,7 @@ func _draw_hud() -> void:
 		var suffix := "  ×%d" % calls if calls > 1 else ""
 		var pka: Array = _peak.get(section, [0.0, 0.0])
 		var pkv := maxf(float(pka[0]), float(pka[1]))
-		var pk_txt := "  pk %.1f" % pkv if pkv > ms * 1.5 and pkv > 0.5 else ""
+		var pk_txt := I18n.f("  pk {pkv}", {"pkv": "%.1f" % pkv}) if pkv > ms * 1.5 and pkv > 0.5 else ""
 		rows.append([section, _fmt_ms(ms) + pk_txt + suffix, _budget_color(maxf(ms * 3.0, pkv))])
 
 	rows.append(["— render —", "", Color(0.6, 0.6, 0.65)])
@@ -498,14 +498,14 @@ func _draw_hud() -> void:
 		c.draw_rect(Rect2(Vector2(hx, 0), Vector2(hw, hh)), Color(0.03, 0.04, 0.06, 0.85))
 		c.draw_rect(Rect2(Vector2(hx, 0), Vector2(hw, hh)), Color(0.7, 0.5, 0.4, 0.5), false, 1.0)
 		var hy := pad + line_h - 4.0
-		c.draw_string(font, Vector2(hx + pad, hy), "F4 · processing nodes",
+		c.draw_string(font, Vector2(hx + pad, hy), I18n.t("F4 · processing nodes"),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(0.95, 0.8, 0.55))
 		hy += line_h
 		for ln: String in _hist_lines:
 			var col := Color(0.85, 0.87, 0.92)
 			if ln.begins_with("—") or ln.begins_with("nodes"):
 				col = Color(0.6, 0.65, 0.72)
-			c.draw_string(font, Vector2(hx + pad, hy), ln, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
+			c.draw_string(font, Vector2(hx + pad, hy), I18n.t(ln), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
 			hy += line_h
 
 

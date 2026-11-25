@@ -75,12 +75,12 @@ func run(ctx: TourContext) -> void:
 		return
 	var start_h := float(specs.get("job_start_abs_hours", 0.0))
 	var dur_h := maxf(float(specs.get("job_duration_hr", 0.0)), 0.01)
-	ctx.note("print job %.1f h" % dur_h)
+	ctx.note(I18n.f("print job {dur_h} h", {"dur_h": "%.1f" % dur_h}))
 	# Close in on the bed, then let the building rise.
 	var bed := at + Vector3.UP * 0.8
 	var near := at - f * 5.5 + r * 2.5 + Vector3.UP * 2.6
 	ctx.place_camera(near, bed)
-	ctx.caption("Printing — %s of beads, layer by layer" % _fmt_h(dur_h), 3.5)
+	ctx.caption(I18n.f("Printing — {dur_h} of beads, layer by layer", {"dur_h": _fmt_h(dur_h)}), 3.5)
 	await _sweep(ctx, start_h, 0.0, PRINT_TO * 0.55, dur_h, 5.0)
 	await ctx.hero(true)
 	ctx.caption("Wet mud dries to its final colour as the walls rise", 3.0)
@@ -89,7 +89,7 @@ func run(ctx: TourContext) -> void:
 
 
 func _fmt_h(h: float) -> String:
-	return "%.0f min" % (h * 60.0) if h < 1.5 else "%.1f h" % h
+	return I18n.f("{h} min", {"h": "%.0f" % ((h * 60.0))}) if h < 1.5 else "%.1f h" % h
 
 
 ## Move the clock through the job from fraction u0 to u1 over `seconds`.

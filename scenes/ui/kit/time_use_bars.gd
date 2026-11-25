@@ -62,7 +62,7 @@ func _draw() -> void:
 	if not show_head:
 		_draw_rows(f, fs, mean, y)
 		return
-	draw_string(f, Vector2(0, 14), "Average day", HORIZONTAL_ALIGNMENT_LEFT, LABEL_W - 6, fs, UITheme.C_TEXT_S)
+	draw_string(f, Vector2(0, 14), I18n.t("Average day"), HORIZONTAL_ALIGNMENT_LEFT, LABEL_W - 6, fs, UITheme.C_TEXT_S)
 	_draw_stack(mean, Rect2(_bar_x0(), 3, _bar_w(), BAR_H), "avg")
 	# Key.
 	var kx := 0.0
@@ -74,7 +74,7 @@ func _draw() -> void:
 		if kx + w + 18 > size.x:
 			break
 		draw_rect(Rect2(kx, 26, 9, 9), NpcTimeUse.COLORS[c])
-		draw_string(f, Vector2(kx + 12, 35), t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, UITheme.C_TEXT_S)
+		draw_string(f, Vector2(kx + 12, 35), I18n.t(t), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, UITheme.C_TEXT_S)
 		kx += w + 22
 	_draw_rows(f, fs, mean, y)
 
@@ -96,7 +96,7 @@ func _draw_rows(f: Font, fs: int, mean: Dictionary, y: float) -> void:
 			if ref >= 0.0:
 				var rx := r.position.x + r.size.x * minf(ref / GROUP_MAX_H, 1.0)
 				draw_line(Vector2(rx, r.position.y - 3), Vector2(rx, r.end.y + 3), UITheme.C_TEXT, 2.0)
-				val += "  (ATUS %s)" % UiText.duration(ref)
+				val += I18n.f("  (ATUS {ref})", {"ref": UiText.duration(ref)})
 			draw_string(f, Vector2(r.end.x + 8, y + 14), val, HORIZONTAL_ALIGNMENT_LEFT, VALUE_W - 8, fs, UITheme.C_TEXT_S)
 			y += ROW_H
 	else:
@@ -105,8 +105,7 @@ func _draw_rows(f: Font, fs: int, mean: Dictionary, y: float) -> void:
 			draw_string(f, Vector2(0, y + 14), str(pd.get("name", pd["id"])), HORIZONTAL_ALIGNMENT_LEFT, LABEL_W - 6, fs, UITheme.C_TEXT)
 			_draw_stack(pd["hours"], Rect2(_bar_x0(), y + 3, _bar_w(), BAR_H), str(pd["id"]))
 			var h: Dictionary = pd["hours"]
-			draw_string(f, Vector2(_bar_x0() + _bar_w() + 8, y + 14), "work %s · sleep %s" % [
-				UiText.duration(float(h.get("work", 0.0))), UiText.duration(float(h.get("sleep", 0.0)))],
+			draw_string(f, Vector2(_bar_x0() + _bar_w() + 8, y + 14), I18n.f("work {work} · sleep {sleep}", {"work": UiText.duration(float(h.get("work", 0.0))), "sleep": UiText.duration(float(h.get("sleep", 0.0)))}),
 				HORIZONTAL_ALIGNMENT_LEFT, VALUE_W - 8, fs, UITheme.C_TEXT_S)
 			y += ROW_H
 
@@ -173,4 +172,4 @@ func _tip(hit: String) -> String:
 			if str(p["id"]) == key:
 				hours = p["hours"]
 				who = str(p.get("name", key))
-	return "%s: %s %s a day" % [who, NpcTimeUse.LABELS[c], UiText.duration(float(hours.get(c, 0.0)))]
+	return I18n.f("{who}: {c} {c_2} a day", {"who": who, "c": NpcTimeUse.LABELS[c], "c_2": UiText.duration(float(hours.get(c, 0.0)))})

@@ -36,7 +36,7 @@ static func feet(m: float) -> float:
 static func format(m: float) -> String:
 	if m <= 0.0:
 		return "—"
-	return "%s m · %s ft" % [_num(m), _num(feet(m))]
+	return I18n.f("{m} m · {m_2} ft", {"m": _num(m), "m_2": _num(feet(m))})
 
 
 static func _num(v: float) -> String:
@@ -59,7 +59,7 @@ static func stock_fit(length_m: float, type_id: String) -> Dictionary:
 		var n := int(ceil(need_ft / stick - 1e-6))
 		var spare := float(n) * stick - need_ft
 		return {"kind": "sticks", "count": n, "stock_ft": stick, "spare_ft": spare, "ok": true,
-			"text": "%s of %d ft (%s ft spare)" % [UiText.count(n, "stick"), int(stick), _num(spare)]}
+			"text": I18n.f("{value} of {stick} ft ({spare} ft spare)", {"value": UiText.count(n, "stick"), "stick": "%d" % int(stick), "spare": _num(spare)})}
 	if not STOCK_FT.has(type_id):
 		return {"kind": "none", "text": "", "ok": true}
 	var sizes: Array = STOCK_FT[type_id]
@@ -69,7 +69,7 @@ static func stock_fit(length_m: float, type_id: String) -> Dictionary:
 		if float(s) >= need_ft:
 			var spare_ft := float(s) - need_ft
 			return {"kind": "stock", "count": 1, "stock_ft": float(s), "spare_ft": spare_ft, "ok": true,
-				"text": "fits a %d ft %s (%s ft spare)" % [int(s), noun, _num(spare_ft)]}
+				"text": I18n.f("fits a {value} ft {noun} ({spare_ft} ft spare)", {"value": "%d" % int(s), "noun": noun, "spare_ft": _num(spare_ft)})}
 	var longest := float(sizes[sizes.size() - 1])
 	var n2 := int(ceil(need_ft / longest - 1e-6))
 	var spare2 := float(n2) * longest - need_ft
@@ -77,7 +77,7 @@ static func stock_fit(length_m: float, type_id: String) -> Dictionary:
 	var over := type_id == "ethernet"
 	return {"kind": "stock", "count": n2, "stock_ft": longest, "spare_ft": spare2, "ok": not over,
 		"text": ("over the 100 m Ethernet limit — needs a switch in between" if over else
-			"needs %s × %d ft (%s ft spare)" % [n2, int(longest), _num(spare2)])}
+			I18n.f("needs {n2} × {longest} ft ({spare2} ft spare)", {"n2": n2, "longest": "%d" % int(longest), "spare2": _num(spare2)}))}
 
 
 ## One line: "23.4 m · 76.8 ft — fits a 100 ft cord (23.2 ft spare)".

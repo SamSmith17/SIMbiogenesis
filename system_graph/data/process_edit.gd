@@ -57,12 +57,12 @@ static func new_item(tool: String, kind: String, scope: String, at: Vector2) -> 
 			specs = {"name": "%s Store" % nm, "resource_kind": k, "capacity_qty": 1000.0,
 				"capacity_unit": ResourceKinds.default_unit(k), "level": 0.0, "cost": 0.0}
 		"pump":
-			specs = FlowCtl.make_specs("%s Pump" % nm, FlowCtl.KIND_PUMP, k, 600.0,
+			specs = FlowCtl.make_specs(I18n.f("{nm} Pump", {"nm": nm}), FlowCtl.KIND_PUMP, k, 600.0,
 				{"watts": 120.0, "max_lift_m": 12.0})
 		"check":
-			specs = FlowCtl.make_specs("%s Check Valve" % nm, FlowCtl.KIND_CHECK, k, 1200.0)
+			specs = FlowCtl.make_specs(I18n.f("{nm} Check Valve", {"nm": nm}), FlowCtl.KIND_CHECK, k, 1200.0)
 		_:
-			specs = FlowCtl.make_specs("%s Valve" % nm, FlowCtl.KIND_VALVE, k, 1200.0)
+			specs = FlowCtl.make_specs(I18n.f("{nm} Valve", {"nm": nm}), FlowCtl.KIND_VALVE, k, 1200.0)
 	specs[SHOW_KEY] = true
 	return {"type": type, "scope_id": scope, "x": at.x, "y": at.y, "width": size.x, "height": size.y, "specs": specs}
 
@@ -176,7 +176,7 @@ static func link(model: GraphModel, from_id: String, to_id: String) -> Dictionar
 	for c in model.get_connections_in_scope(_scope_of(a)):
 		if str(c.get("source_item_id", "")) == from_id and str(c.get("target_item_id", "")) == to_id \
 				and str(c.get("polarity", "")) == "resource":
-			return _res(false, "", "%s already feeds %s." % [an, bn])
+			return _res(false, "", I18n.f("{an} already feeds {bn}.", {"an": an, "bn": bn}))
 	# What the pipe carries: the source's kind, unless the source is still
 	# free to take the target's.
 	var kind := kind_out(a)
@@ -192,7 +192,7 @@ static func link(model: GraphModel, from_id: String, to_id: String) -> Dictionar
 			a = model.get_item(from_id)
 			kind = kb
 	if kind.is_empty():
-		return _res(false, "", "%s has nothing to send down a pipe." % an)
+		return _res(false, "", I18n.f("{an} has nothing to send down a pipe.", {"an": an}))
 	# A machine with several outputs: the first one the target takes.
 	if str(a.get("type", "")) == "processor" and not FlowCtl.is_flowctl(a.get("specs", {})):
 		for o in (a.get("specs", {}) as Dictionary).get("outputs", []):
@@ -206,9 +206,9 @@ static func link(model: GraphModel, from_id: String, to_id: String) -> Dictionar
 	var ah := source_handle(a, kind)
 	var bh := target_handle(b, kind)
 	if ah.is_empty():
-		return _res(false, "", "%s has nothing to send down a pipe." % an)
+		return _res(false, "", I18n.f("{an} has nothing to send down a pipe.", {"an": an}))
 	if bh.is_empty():
-		return _res(false, "", "%s does not take %s." % [bn, ResourceKinds.display_name(kind).to_lower()])
+		return _res(false, "", I18n.f("{bn} does not take {kind}.", {"bn": bn, "kind": ResourceKinds.display_name(kind).to_lower()}))
 	return _res(true, _wire(model, _scope_of(a), a, ah, b, bh, kind))
 
 
@@ -296,14 +296,14 @@ static func link_power(model: GraphModel, from_id: String, to_id: String, handle
 		return _res(false, "", "Those two are in different groups.")
 	var ah := ac_out_handle(a, handles_of)
 	if ah.is_empty():
-		return _res(false, "", "%s has no AC outlet to wire from. Start at an inverter, a panel or a breaker." % _name_of(a))
+		return _res(false, "", I18n.f("{a} has no AC outlet to wire from. Start at an inverter, a panel or a breaker.", {"a": _name_of(a)}))
 	var bh := ac_in_handle(b, handles_of)
 	if bh.is_empty():
-		return _res(false, "", "%s does not take AC power." % _name_of(b))
+		return _res(false, "", I18n.f("{b} does not take AC power.", {"b": _name_of(b)}))
 	for c in model.get_connections_in_scope(_scope_of(a)):
 		if str(c.get("source_item_id", "")) == from_id and str(c.get("target_item_id", "")) == to_id \
 				and str(c.get("polarity", "")) in AC_POLARITIES:
-			return _res(false, "", "%s already powers %s." % [_name_of(a), _name_of(b)])
+			return _res(false, "", I18n.f("{a} already powers {b}.", {"a": _name_of(a), "b": _name_of(b)}))
 	var c2 := {"polarity": "ac", "scope_id": _scope_of(a), "source_item_id": from_id, "source_handle_id": ah,
 		"target_item_id": to_id, "target_handle_id": bh}
 	model.add_connection(c2)
@@ -335,9 +335,9 @@ static func link_data(model: GraphModel, from_id: String, to_id: String, handles
 	var ra := ScadaNet.role_of(a)
 	var rb := ScadaNet.role_of(b)
 	if ra.is_empty():
-		return _res(false, "", "%s is not a network device." % _name_of(a))
+		return _res(false, "", I18n.f("{a} is not a network device.", {"a": _name_of(a)}))
 	if rb.is_empty():
-		return _res(false, "", "%s is not a network device." % _name_of(b))
+		return _res(false, "", I18n.f("{b} is not a network device.", {"b": _name_of(b)}))
 	if ra == ScadaNet.ROLE_BOARD and rb == ScadaNet.ROLE_BOARD:
 		return _res(false, "", "A board does not pass data on to another board. Join each to a switch, an access point or the server.")
 	for c in model.get_connections_in_scope(_scope_of(a)):
@@ -346,13 +346,13 @@ static func link_data(model: GraphModel, from_id: String, to_id: String, handles
 		var s := str(c.get("source_item_id", ""))
 		var t := str(c.get("target_item_id", ""))
 		if (s == from_id and t == to_id) or (s == to_id and t == from_id):
-			return _res(false, "", "%s and %s are already joined." % [_name_of(a), _name_of(b)])
+			return _res(false, "", I18n.f("{a} and {b} are already joined.", {"a": _name_of(a), "b": _name_of(b)}))
 	var ah := _data_port(model, a, rb, handles_of)
 	var bh := _data_port(model, b, ra, handles_of)
 	if ah.is_empty():
-		return _res(false, "", "%s has no free port." % _name_of(a))
+		return _res(false, "", I18n.f("{a} has no free port.", {"a": _name_of(a)}))
 	if bh.is_empty():
-		return _res(false, "", "%s has no free port." % _name_of(b))
+		return _res(false, "", I18n.f("{b} has no free port.", {"b": _name_of(b)}))
 	var c2 := {"polarity": ScadaNet.POLARITY, "scope_id": _scope_of(a), "source_item_id": from_id,
 		"source_handle_id": ah, "target_item_id": to_id, "target_handle_id": bh}
 	model.add_connection(c2)
@@ -371,7 +371,7 @@ static func split_power(model: GraphModel, conn_id: String, rating_a: float = 15
 	var scope := str(c.get("scope_id", _scope_of(a)))
 	var mid := (Vector2(float(a.get("x", 0.0)), float(a.get("y", 0.0))) + Vector2(float(b.get("x", 0.0)), float(b.get("y", 0.0)))) * 0.5
 	var it := {"type": BreakerTrip.TYPE, "scope_id": scope, "x": mid.x, "y": mid.y, "width": 80.0, "height": 90.0,
-		"specs": BreakerTrip.make_specs("Breaker %d A" % int(rating_a), rating_a)}
+		"specs": BreakerTrip.make_specs(I18n.f("Breaker {rating_a} A", {"rating_a": "%d" % int(rating_a)}), rating_a)}
 	model.add_item(it)
 	var first := {"polarity": str(c.get("polarity", "ac")), "scope_id": scope,
 		"source_item_id": str(a["id"]), "source_handle_id": str(c.get("source_handle_id", "")),

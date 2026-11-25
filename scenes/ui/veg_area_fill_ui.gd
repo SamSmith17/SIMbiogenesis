@@ -145,7 +145,7 @@ func _load_from_loader() -> bool:
 		return false
 	_syncing = true
 	var area_m2 := float(info.get("area_m2", 0.0))
-	_drawer.set_title("Fill %s" % str(info.get("kind_label", "area")), _area_text(area_m2))
+	_drawer.set_title(I18n.f("Fill {kind}", {"kind": str(info.get("kind_label", "area"))}), _area_text(area_m2))
 
 	# Re-opening an already-filled area shows what it was filled WITH, so the
 	# drawer reads as the area's state rather than a blank form.
@@ -166,7 +166,7 @@ func _load_from_loader() -> bool:
 
 static func _area_text(area_m2: float) -> String:
 	if area_m2 >= 10000.0:
-		return "%.1f ha" % (area_m2 / 10000.0)
+		return I18n.f("{area_m2} ha", {"area_m2": "%.1f" % ((area_m2 / 10000.0))})
 	return "%.0f m²" % area_m2
 
 

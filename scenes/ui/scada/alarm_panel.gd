@@ -171,7 +171,7 @@ func _build_active() -> void:
 	var sm: Dictionary = _hub.call("alarm_summary")
 	var lbl := Label.new()
 	lbl.name = "active_count"
-	lbl.text = "Nothing in alarm." if list.is_empty() else "%s in alarm, %s to acknowledge." % [UiText.count(int(sm["active"]), "thing"), str(int(sm["unack"]))]
+	lbl.text = "Nothing in alarm." if list.is_empty() else I18n.f("{active} in alarm, {unack} to acknowledge.", {"active": UiText.count(int(sm["active"]), "thing"), "unack": str(int(sm["unack"]))})
 	lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(lbl)
 	var aa := _btn("ack_all", "Acknowledge all", "Says you have seen them. They stay listed while their conditions hold.",
@@ -197,7 +197,7 @@ func _build_active() -> void:
 		row.add_child(tx)
 		var stw := Label.new()
 		var state := str(a["state"])
-		stw.text = {"unack": "New", "acked": "Seen", "rtn": "Cleared"}.get(state, state) + ("  since %s" % _clock(float(a["since_h"])) if not is_nan(float(a["since_h"])) else "")
+		stw.text = {"unack": "New", "acked": "Seen", "rtn": "Cleared"}.get(state, state) + (I18n.f("  since {since_h}", {"since_h": _clock(float(a["since_h"]))}) if not is_nan(float(a["since_h"])) else "")
 		stw.add_theme_color_override("font_color", UITheme.C_WARN if state == "unack" else UITheme.C_TEXT_M)
 		stw.custom_minimum_size.x = 150
 		row.add_child(stw)

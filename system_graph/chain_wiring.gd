@@ -165,7 +165,7 @@ static func _store_card(kind_id: String, terminal: Dictionary, rate: float, id: 
 		return {}
 	var unit := str(ResourceKinds.kind_meta(kind_id).get("unit", "kg"))
 	var cap := maxf(BUFFER_MIN, ceilf(rate * BUFFER_HOURS * 7.0 / 10.0) * 10.0)
-	var nm := "%s store" % ResourceKinds.display_name(kind_id)
+	var nm := I18n.f("{kind_id} store", {"kind_id": ResourceKinds.display_name(kind_id)})
 	return {"id": id, "type": "resource", "label": nm, "width": BUFFER_SIZE.x, "height": BUFFER_SIZE.y,
 		"specs": {"name": nm, "resource_kind": kind_id, "capacity": "%.0f %s" % [cap, unit],
 			"capacity_qty": cap, "capacity_unit": unit, "level": 0.0, "cost": 0.0},
@@ -204,7 +204,7 @@ static func _buffer(buffers: Dictionary, from_id: String, handle: String, kind: 
 		return [str(buffers[key]["id"]), next]
 	var unit := str(ResourceKinds.kind_meta(kind).get("unit", "L"))
 	var cap := maxf(BUFFER_MIN, ceilf(rate * BUFFER_HOURS / 10.0) * 10.0)
-	var nm := "%s buffer" % ResourceKinds.display_name(kind)
+	var nm := I18n.f("{kind} buffer", {"kind": ResourceKinds.display_name(kind)})
 	var card := {"id": NEW + str(next), "type": "resource", "label": nm,
 		"width": BUFFER_SIZE.x, "height": BUFFER_SIZE.y,
 		"specs": {"name": nm, "resource_kind": kind, "capacity": "%.0f %s" % [cap, unit],

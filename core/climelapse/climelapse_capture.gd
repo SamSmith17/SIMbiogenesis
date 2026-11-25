@@ -218,14 +218,14 @@ func _run_capture(loader: Node, opts: Dictionary, camera: ClimelapseCameraRig) -
 
 		var img := svp.get_texture().get_image()
 		if img == null or img.is_empty():
-			reason = "The export viewport returned no image at frame %d." % i
+			reason = I18n.f("The export viewport returned no image at frame {value}.", {"value": "%d" % i})
 			break
 		if img.get_format() != Image.FORMAT_RGB8:
 			img.convert(Image.FORMAT_RGB8)
 		while pipe.queued() >= ClimelapseFramePipe.MAX_QUEUE and not pipe.failed():
 			await tree.process_frame
 		if not pipe.push(img):
-			reason = "ffmpeg stopped taking frames at frame %d." % i
+			reason = I18n.f("ffmpeg stopped taking frames at frame {value}.", {"value": "%d" % i})
 			break
 		manifest.append({"index": i, "abs_h": abs_h})
 		_frames_done = i + 1
@@ -249,10 +249,7 @@ func _run_capture(loader: Node, opts: Dictionary, camera: ClimelapseCameraRig) -
 	_restore_world(main, cc, prev)
 	_write_manifest(out_mp4, opts, camera, manifest)
 	if bool(res.get("ok", false)):
-		_finish(true, out_mp4, "Saved %s (%s, %s at %d fps, %d × %d)" % [out_mp4,
-			UiText.count(manifest.size(), "frame"),
-			ClimelapseExportOptions.duration_label(float(manifest.size()) / float(int(opts["fps"]))),
-			int(opts["fps"]), int(opts["width"]), int(opts["height"])])
+		_finish(true, out_mp4, I18n.f("Saved {out_mp4} ({manifest}, {fps} at {fps_2} fps, {width} × {height})", {"out_mp4": out_mp4, "manifest": UiText.count(manifest.size(), "frame"), "fps": ClimelapseExportOptions.duration_label(float(manifest.size()) / float(int(opts["fps"]))), "fps_2": "%d" % int(opts["fps"]), "width": "%d" % int(opts["width"]), "height": "%d" % int(opts["height"])}))
 	else:
 		_finish(false, out_mp4, str(res.get("reason", "encode failed")))
 

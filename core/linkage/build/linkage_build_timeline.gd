@@ -678,5 +678,4 @@ static func _worker_at(w: Dictionary, jobs: Array, t: float) -> Dictionary:
 ## A one-line readout: "crew 9 · 3 h 10 min · 214 jobs".
 static func summary(tl: Dictionary) -> String:
 	var s := int(tl["makespan"])
-	return "crew %d · %d h %02d min · %s%s" % [int(tl["crew"]), s / 3600, (s % 3600) / 60,
-		UiText.count((tl["jobs"] as Array).size(), "job"), (" · %d blocked" % (tl["blocked"] as Array).size()) if not (tl["blocked"] as Array).is_empty() else ""]
+	return I18n.f("crew {crew} · {value} h {value_2} min · {jobs}{blocked}", {"crew": "%d" % int(tl["crew"]), "value": "%d" % (s / 3600), "value_2": "%02d" % ((s % 3600) / 60), "jobs": UiText.count((tl["jobs"] as Array).size(), "job"), "blocked": (" · %d blocked" % (tl["blocked"] as Array).size()) if not (tl["blocked"] as Array).is_empty() else ""})

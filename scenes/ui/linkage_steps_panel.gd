@@ -187,7 +187,7 @@ func _on_frame(fr: Dictionary) -> void:
 		_step_lbl.text = "No steps"
 		return
 	var g := LinkageBuildSteps.group_of(steps, i)
-	var rep := " (%d of %d alike)" % [int(g["position"]) + 1, int(g["count"])] if int(g["count"]) > 1 else ""
+	var rep := I18n.f(" ({position} of {count} alike)", {"position": "%d" % (int(g["position"]) + 1), "count": "%d" % int(g["count"])}) if int(g["count"]) > 1 else ""
 	_step_lbl.text = I18n.f("Step {value} / {steps}{rep} — {title}", {"value": "%d" % (i + 1), "steps": "%d" % steps.size(), "rep": rep, "title": str(steps[i].get("title", ""))})
 	_sum_lbl.text = str(fr.get("summary", "")) + ("   ·   workbench" if bool(fr.get("bench", false)) else "")
 	# The Lab's FOLD readout follows the step's pose (without re-applying it).

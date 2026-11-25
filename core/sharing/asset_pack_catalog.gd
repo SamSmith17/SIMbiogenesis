@@ -242,7 +242,7 @@ func _build_worlds() -> void:
 				for e in mfiles:
 					msize += entry_size(e)
 				sites[tok] = {"id": mid, "section": AssetPackFormat.SEC_MAPCACHE,
-					"label": "Map data", "sub": "Elevation, aerial imagery, OSM, weather · %s" % tok.replace("_", ", "),
+					"label": "Map data", "sub": I18n.f("Elevation, aerial imagery, OSM, weather · {replace}", {"replace": tok.replace("_", ", ")}),
 					"size": msize, "default_on": true, "files": mfiles, "parents": [], "needs": []}
 			(sites[tok]["parents"] as Array).append(wid)
 			needs.append(mid)

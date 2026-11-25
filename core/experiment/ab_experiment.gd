@@ -64,14 +64,14 @@ func start(main: Node, start_abs: float, end_abs: float, variants: Array) -> Str
 	if end_abs <= start_abs:
 		return "Pick a span that ends after it starts."
 	if end_abs - start_abs > MAX_SPAN_H:
-		return "Pick a span of at most %d days." % int(MAX_SPAN_H / 24.0)
+		return I18n.f("Pick a span of at most {max_span_h} days.", {"max_span_h": "%d" % int(MAX_SPAN_H / 24.0)})
 	if variants.size() < 2:
 		return "Pick two versions to compare."
 	_span = PackedFloat64Array([start_abs, end_abs])
 	_step = CalibrationExperiment.step_for(end_abs - start_abs)
 	var bat := ExperimentEvaluator.battery_of(su)
 	var soc0 := float(su.get("battery_kwh_stored")) if su.get("battery_kwh_stored") != null else 0.5 * float(bat["cap_kwh"])
-	_start_note = "Both start from the battery as it is now (%s)." % UiText.pct(soc0 / maxf(float(bat["cap_kwh"]), 1e-6))
+	_start_note = I18n.f("Both start from the battery as it is now ({cap_kwh}).", {"cap_kwh": UiText.pct(soc0 / maxf(float(bat["cap_kwh"]), 1e-6))})
 	_runs.clear()
 	var host := main.find_child("SystemGraphView", true, false)
 	for v in variants:

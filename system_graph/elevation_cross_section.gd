@@ -112,9 +112,9 @@ static func draw_level_ticks(c: CanvasItem, start_l: Vector2, start_r: Vector2,
 	c.draw_line(break_l, break_r, C_BREAK, 1.5, true)
 	var fnt := ThemeDB.fallback_font
 	var fs := clampi(label_px, 8, 14)
-	c.draw_string(fnt, start_r + Vector2(4, 4), "start (prime)",
+	c.draw_string(fnt, start_r + Vector2(4, 4), I18n.t("start (prime)"),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, fs, C_START)
-	c.draw_string(fnt, break_r + Vector2(4, 4), "break (air)",
+	c.draw_string(fnt, break_r + Vector2(4, 4), I18n.t("break (air)"),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, fs, C_BREAK)
 	if module_rect.size.x > 1.0 and module_rect.size.y > 1.0:
 		c.draw_rect(module_rect, C_MODULE, true)
