@@ -99,7 +99,7 @@ static func draw(ci: CanvasItem, lay: Dictionary, to_px: Callable, scale_px: flo
 			x -= w_px * 0.5
 		elif align == "right":
 			x -= w_px
-		ci.draw_string(f, Vector2(x, at.y + fs * 0.36), text, HORIZONTAL_ALIGNMENT_LEFT, -1, int(round(fs)), t.get("color", Color.WHITE))
+		ci.draw_string(f, Vector2(x, at.y + fs * 0.36), I18n.t(text), HORIZONTAL_ALIGNMENT_LEFT, -1, int(round(fs)), t.get("color", Color.WHITE))
 	# Connectors and pins.
 	var ts := float(lay.get("text_mm", 3.0)) * scale_px
 	var sel := str(opts.get("selected", ""))
@@ -166,7 +166,7 @@ static func draw(ci: CanvasItem, lay: Dictionary, to_px: Callable, scale_px: flo
 	var nm := str(opts.get("name", ""))
 	if nm != "" and scale_px > 0.3:
 		var fs2 := clampi(int(scale_px * 3.4), 9, 15)
-		ci.draw_string(bold, Vector2(pr.position.x, pr.position.y - 6.0), nm, HORIZONTAL_ALIGNMENT_CENTER, pr.size.x, fs2,
+		ci.draw_string(bold, Vector2(pr.position.x, pr.position.y - 6.0), I18n.t(nm), HORIZONTAL_ALIGNMENT_CENTER, pr.size.x, fs2,
 			Color(0.9, 0.92, 0.95) if dark else INK)
 
 

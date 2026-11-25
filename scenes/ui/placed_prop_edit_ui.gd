@@ -622,13 +622,11 @@ func _earthworks_status() -> String:
 	var grade := float(_loader.call("ground_without_structures", x, z))
 	var sm := StructureEarthworks.simple_of(_rec.get(StructureEarthworks.KEY, {}))
 	var floor_y := grade - float(sm["sink_m"]) + float(_rec.get("y_offset", 0.0)) + float(sm["floor_y"])
-	var line := "Ground here %s · floor %s below it" % [UiText.num(grade, "m", 3),
-		UiText.num(grade - floor_y, "m", 2)]
+	var line := I18n.f("Ground here {grade} · floor {floor_y} below it", {"grade": UiText.num(grade, "m", 3), "floor_y": UiText.num(grade - floor_y, "m", 2)})
 	if _loader.has_method("structure_temperature_c"):
 		var t: Array = _loader.call("structure_temperature_c", _rec)
 		if t.size() == 2 and is_finite(float(t[0])):
-			line += "\nInside about %.0f °C, outside %.0f °C (from the soil at that depth; an estimate)" % [
-				float(t[0]), float(t[1])]
+			line += I18n.f("\nInside about {t} °C, outside {t_2} °C (from the soil at that depth; an estimate)", {"t": "%.0f" % float(t[0]), "t_2": "%.0f" % float(t[1])})
 	return line
 
 
@@ -717,7 +715,7 @@ func _on_pv_line_up() -> void:
 	if n == 0:
 		_hint("No other rack feeds this rack's controller")
 	else:
-		_hint("Lined up %s with this one" % UiText.count(n, "rack"))
+		_hint(I18n.f("Lined up {value} with this one", {"value": UiText.count(n, "rack")}))
 
 
 func _sync_pv() -> void:
@@ -770,8 +768,7 @@ func _on_pv_face_equator() -> void:
 	if absf(float(PvArrayBuilder.resolve_spec(_rec.get("pv_array_spec", {}) as Dictionary)["tilt_deg"]) - best) > 0.01:
 		_on_pv_tilt(best)
 	_sync_pv()
-	_hint("Faces %s at %.0f° — the best all-year angle at %s" % [
-		SolarAim.compass_word(SolarAim.equator_azimuth_deg(lat)), best, SolarAim.latitude_text(lat)])
+	_hint(I18n.f("Faces {lat} at {best}° — the best all-year angle at {lat_2}", {"lat": SolarAim.compass_word(SolarAim.equator_azimuth_deg(lat)), "best": "%.0f" % best, "lat_2": SolarAim.latitude_text(lat)}))
 
 
 func _build_fire_section() -> void:
@@ -973,7 +970,7 @@ func _rebuild_dynamic_sections() -> void:
 			var fl: Vector2 = pv.call("get_fuel_litres")
 			if fl.y > 0.0:
 				var near: Dictionary = pv.call("nearest_fuel")
-				var line := "Fuel %s / %s" % [UnitsPref.fuel_l(fl.x, 0), UnitsPref.fuel_l(fl.y, 0)]
+				var line := I18n.f("Fuel {fl} / {y}", {"fl": UnitsPref.fuel_l(fl.x, 0), "y": UnitsPref.fuel_l(fl.y, 0)})
 				if near.is_empty():
 					line += " · no fuel store on the graph"
 				else:
@@ -986,7 +983,7 @@ func _rebuild_dynamic_sections() -> void:
 				fuel_lbl.add_theme_font_size_override("font_size", UITheme.FONT_SM)
 				fuel_lbl.add_theme_color_override("font_color", UITheme.C_TEXT_S)
 				_model_btns.add_child(fuel_lbl)
-				var rb := _button("Refuel", "Top up from the nearest store of its fuel within %.0f m" % PlacedVehicle.REFUEL_REACH_M,
+				var rb := _button("Refuel", I18n.f("Top up from the nearest store of its fuel within {refuel_reach_m} m", {"refuel_reach_m": "%.0f" % PlacedVehicle.REFUEL_REACH_M}),
 					_model_btns, _on_refuel)
 				rb.disabled = near.is_empty() or float(near["d"]) > PlacedVehicle.REFUEL_REACH_M or fl.x >= fl.y - 0.5
 		if not str(_rec.get("towing", "")).is_empty() or not str(_rec.get("hitched_to", "")).is_empty():
@@ -1045,7 +1042,7 @@ func _rebuild_dynamic_sections() -> void:
 	_build_material_fix_row(mid)
 	_resolve_main()
 	var n_lights := PropModelLights.count_for_prop(_main, _prop_id)
-	var ltxt := "Lights & strings… (%d)" % n_lights if n_lights > 0 else "Lights & strings…"
+	var ltxt := I18n.f("Lights & strings… ({n_lights})", {"n_lights": "%d" % n_lights}) if n_lights > 0 else "Lights & strings…"
 	_button(ltxt, "Attach or edit lights and strings on this model in a 3D studio (moves with it; editable with J)",
 		_model_btns, _on_edit_lights)
 	if n_lights > 0:
@@ -1083,9 +1080,9 @@ func _rebuild_dynamic_sections() -> void:
 		if action.is_empty():
 			action = SiteDeploySchedule.ACTION_DEPLOY if bool(_rec.get("packed", false)) else SiteDeploySchedule.ACTION_PACKUP
 		var verb := "build" if action == SiteDeploySchedule.ACTION_DEPLOY else "pack-up"
-		_button("Crew: cancel the %s" % verb, "Stop the crew's job on this one; it stays as it is now (a crate, or standing)",
+		_button(I18n.f("Crew: cancel the {verb}", {"verb": verb}), "Stop the crew's job on this one; it stays as it is now (a crate, or standing)",
 			_model_btns, func() -> void: _on_crew_abandon(false, action))
-		_button("Finish the %s now (no crew)" % verb, "Jump this one to the end of the job at once — a deploy stands it up at its home, a pack-up packs it",
+		_button(I18n.f("Finish the {verb} now (no crew)", {"verb": verb}), "Jump this one to the end of the job at once — a deploy stands it up at its home, a pack-up packs it",
 			_model_btns, func() -> void: _on_crew_abandon(true, action))
 
 
@@ -1376,7 +1373,7 @@ func _update_gizmo_drag(r: Dictionary) -> void:
 		_tf["yaw"] = rot.y
 		_tf["roll"] = rot.z
 		_push_transform(false)
-		_hint("Rotate %.1f°  (Shift snaps to %d°)" % [rad_to_deg(ang), int(SNAP_DEG)])
+		_hint(I18n.f("Rotate {ang}°  (Shift snaps to {snap_deg}°)", {"ang": "%.1f" % rad_to_deg(ang), "snap_deg": "%d" % int(SNAP_DEG)}))
 		return
 	var delta := Vector3.ZERO
 	if handle.length() == 1:
@@ -1407,10 +1404,10 @@ func _update_gizmo_drag(r: Dictionary) -> void:
 			_tf["x"] = float(res["x"])
 			_tf["z"] = float(res["z"])
 			_tf["yaw"] = float(res["yaw"])
-			row_hint = "  · snapped %s" % ("into the row" if str(res.get("kind", "")) == "row" else "a row " + str(res.get("kind", "")))
+			row_hint = I18n.f("  · snapped {kind}", {"kind": ("into the row" if str(res.get("kind", "")) == "row" else "a row " + str(res.get("kind", "")))})
 		_pv_guides = PlacedPropService.draw_snap_guides(_pv_guides, _main, _main, res)
 	_push_transform(false)
-	_hint("Move %.2f m  (Shift snaps to %.2f m · Alt moves freely)%s" % [delta.length(), SNAP_M, row_hint])
+	_hint(I18n.f("Move {delta} m  (Shift snaps to {snap_m} m · Alt moves freely){row_hint}", {"delta": "%.2f" % delta.length(), "snap_m": "%.2f" % SNAP_M, "row_hint": row_hint}))
 
 
 func _end_drag(commit: bool) -> void:
@@ -1527,7 +1524,7 @@ func _sync_fire() -> void:
 		"climb_h": FireTimeline.fmt_hours(float(auto.get("climb_h", 0.0))),
 		"bonfire_h": FireTimeline.fmt_hours(float(auto.get("bonfire_h", 0.0))),
 		"ember_h": FireTimeline.fmt_hours(float(auto.get("ember_h", 0.0))),
-		"mass_kg": ("%d kg" % int(float(auto.get("mass_kg", 0.0)))) if float(auto.get("mass_kg", -1.0)) > 0.0 else "unknown mass",
+		"mass_kg": (I18n.f("{mass_kg} kg", {"mass_kg": "%d" % (int(float(auto.get("mass_kg", 0.0))))})) if float(auto.get("mass_kg", -1.0)) > 0.0 else "unknown mass",
 	})
 	# The date boxes follow the record's ignition time (a flag dragged on the
 	# timeline moves it); with no burn they sit at the playhead until edited.
@@ -1580,35 +1577,26 @@ func _refresh_fire_status() -> void:
 	var line := ""
 	match name:
 		"none":
-			line = "Lit at +%s from now." % FireTimeline.fmt_hours(float(burn["ignited_h"]) - t)
+			line = I18n.f("Lit at +{ignited_h} from now.", {"ignited_h": FireTimeline.fmt_hours(float(burn["ignited_h"]) - t)})
 		"pre-roll":
 			var pre := float(burn.get("preroll_h", 0.0))
 			var stage := str(VenueCrowd.effigy_phase(burn, t).get("stage", ""))
 			var doing := {VenueCrowd.STAGE_GATHER: "the crowd is gathering",
 				VenueCrowd.STAGE_FLOW: "the fire flow is dancing",
 				VenueCrowd.STAGE_SANDMEN: "the sandmen are taking the line"}
-			line = "Lit — %s; flames in %s (gather %s · fire flow %s · sandmen %s)." % [
-				str(doing.get(stage, "the crowd is forming the perimeter")),
-				FireTimeline.fmt_hours(float(st["flame_in_h"])),
-				FireTimeline.fmt_hours(pre * VenueCrowd.GATHER_FRAC),
-				FireTimeline.fmt_hours(pre * (VenueCrowd.FLOW_END_FRAC - VenueCrowd.GATHER_FRAC)),
-				FireTimeline.fmt_hours(pre * (1.0 - VenueCrowd.FLOW_END_FRAC))]
+			line = I18n.f("Lit — {stage}; flames in {flame_in_h} (gather {gather_frac} · fire flow {gather_frac_2} · sandmen {flow_end_frac}).", {"stage": str(doing.get(stage, "the crowd is forming the perimeter")), "flame_in_h": FireTimeline.fmt_hours(float(st["flame_in_h"])), "gather_frac": FireTimeline.fmt_hours(pre * VenueCrowd.GATHER_FRAC), "gather_frac_2": FireTimeline.fmt_hours(pre * (VenueCrowd.FLOW_END_FRAC - VenueCrowd.GATHER_FRAC)), "flow_end_frac": FireTimeline.fmt_hours(pre * (1.0 - VenueCrowd.FLOW_END_FRAC))})
 		"burning":
-			line = "Burning — %d%% up, collapse in %s%s." % [int(float(st["progress"]) * 100.0),
-				FireTimeline.fmt_hours(FireTimeline.climb_h(burn) - float(st["burn_h"])),
-				" (held by the extinguisher)" if bool(st["held"]) else ""]
+			line = I18n.f("Burning — {progress}% up, collapse in {burn_h}{held}.", {"progress": "%d" % (int(float(st["progress"]) * 100.0)), "burn_h": FireTimeline.fmt_hours(FireTimeline.climb_h(burn) - float(st["burn_h"])), "held": " (held by the extinguisher)" if bool(st["held"]) else ""})
 		"collapsing":
 			line = "Collapsing."
 		"bonfire":
-			line = "Bonfire — flames for another %s." % FireTimeline.fmt_hours(
-				FireTimeline.bonfire_h(burn) - float(st["age_h"]))
+			line = I18n.f("Bonfire — flames for another {age_h}.", {"age_h": FireTimeline.fmt_hours( FireTimeline.bonfire_h(burn) - float(st["age_h"]))})
 		"embers":
-			line = "Embers — ash in %s." % FireTimeline.fmt_hours(
-				FireTimeline.bonfire_h(burn) + FireTimeline.ember_h(burn) - float(st["age_h"]))
+			line = I18n.f("Embers — ash in {age_h}.", {"age_h": FireTimeline.fmt_hours( FireTimeline.bonfire_h(burn) + FireTimeline.ember_h(burn) - float(st["age_h"]))})
 		"ash":
 			line = "Burned to ash."
 		"out":
-			line = "Put out %s ago." % FireTimeline.fmt_hours(t - float(burn.get("out_h", t)))
+			line = I18n.f("Put out {out_h} ago.", {"out_h": FireTimeline.fmt_hours(t - float(burn.get("out_h", t)))})
 	_fire_status.text = line
 
 
@@ -2328,7 +2316,7 @@ func _refresh_made_of() -> void:
 		_made_lbl.text = I18n.f("Made of {materials}{est}{c}", {
 			"materials": BuiltStock.describe(o["materials"]),
 			"est": "  (est.)" if bool(o.get("est", false)) else "",
-			"c": (" · holds %s of carbon" % ElementLedger.fmt_kg(c)) if c > 0.05 else "",
+			"c": (I18n.f(" · holds {c} of carbon", {"c": ElementLedger.fmt_kg(c)})) if c > 0.05 else "",
 		})
 	else:
 		_made_lbl.text = "What it is made of is not known."
@@ -2344,7 +2332,7 @@ func _on_salvage() -> void:
 		_salv_btn.text = "Confirm salvage?"
 		_salv_btn.add_theme_color_override("font_color", UITheme.C_WARN)
 		var o := BuiltStock.of_record(_rec)
-		_hint("Click again to take it down: %s go into stores on the graph." % BuiltStock.describe(o.get("materials", {})))
+		_hint(I18n.f("Click again to take it down: {materials} go into stores on the graph.", {"materials": BuiltStock.describe(o.get("materials", {}))}))
 		return
 	_salv_armed = false
 	var pid := _prop_id

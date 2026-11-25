@@ -65,7 +65,7 @@ func _draw() -> void:
 	var pr := _plot_rect()
 	var view_span := _span[1] - _span[0]
 	if view_span <= 0.0 or _items.is_empty():
-		draw_string(font, Vector2(LEFT_W, 24.0), "Run a comparison to see the curves here.",
+		draw_string(font, Vector2(LEFT_W, 24.0), I18n.t("Run a comparison to see the curves here."),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, UITheme.FONT_SM, UITheme.C_TEXT_M)
 		return
 	var min_step := INF
@@ -171,7 +171,7 @@ func _draw_axis(pr: Rect2, font: Font) -> void:
 			if _clock != null:
 				var d: Dictionary = _clock.call("abs_hours_to_date", t)
 				txt = "%d/%d" % [int(d["month"]), int(d["day"])] if is_day else "%02d:00" % int(round(float(d["day_time"])))
-			draw_string(font, Vector2(x + 2.0, y + 13.0), txt, HORIZONTAL_ALIGNMENT_LEFT, -1,
+			draw_string(font, Vector2(x + 2.0, y + 13.0), I18n.t(txt), HORIZONTAL_ALIGNMENT_LEFT, -1,
 				UITheme.FONT_XS, UITheme.C_TEXT_S)
 		t += tick_h
 
@@ -207,7 +207,7 @@ func _draw_hover(pr: Rect2, font: Font) -> void:
 		var tw := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, UITheme.FONT_XS).x
 		var tx := clampf(_hover_x - tw * 0.5, pr.position.x, pr.end.x - tw)
 		draw_rect(Rect2(tx - 4.0, pr.end.y + 1.0, tw + 8.0, AXIS_H - 1.0), UITheme.C_PANEL, true)
-		draw_string(font, Vector2(tx, pr.end.y + 13.0), txt, HORIZONTAL_ALIGNMENT_LEFT, -1,
+		draw_string(font, Vector2(tx, pr.end.y + 13.0), I18n.t(txt), HORIZONTAL_ALIGNMENT_LEFT, -1,
 			UITheme.FONT_XS, UITheme.C_TEXT)
 
 

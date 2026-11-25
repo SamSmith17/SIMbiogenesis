@@ -145,14 +145,14 @@ static func _evaluate_build(goal: Dictionary, ctx: Dictionary) -> Dictionary:
 	var deliv := deliverable(model, flat, analysis)
 	if min_w > 0.0:
 		var d := float(deliv.get("deliverable_w", 0.0))
-		parts.append("Deliverable: %.0f / %.0f W" % [d, min_w])
+		parts.append(I18n.f("Deliverable: {d} / {min_w} W", {"d": "%.0f" % d, "min_w": "%.0f" % min_w}))
 		if d < min_w:
 			met = false
 
 	var min_v := float(goal.get("min_bus_v", 0.0))
 	if min_v > 0.0:
 		var bus := max_bus_voltage(analysis)
-		parts.append("Bank: %.0f V (need %.0f V)" % [bus, min_v])
+		parts.append(I18n.f("Bank: {bus} V (need {min_v} V)", {"bus": "%.0f" % bus, "min_v": "%.0f" % min_v}))
 		if bus < min_v - 0.5:
 			met = false
 
@@ -160,7 +160,7 @@ static func _evaluate_build(goal: Dictionary, ctx: Dictionary) -> Dictionary:
 	var want_p := int(goal.get("parallel", 0))
 	if want_s > 0 and want_p > 0:
 		var ok := array_config_matches(model, flat, want_s, want_p)
-		parts.append("Array: %s %dS%dP" % ["✓" if ok else "need", want_s, want_p])
+		parts.append(I18n.f("Array: {ok} {want_s}S{want_p}P", {"ok": "✓" if ok else "need", "want_s": "%d" % want_s, "want_p": "%d" % want_p}))
 		if not ok:
 			met = false
 
@@ -176,8 +176,8 @@ static func evaluate_run(goal: Dictionary, bake_result: Dictionary) -> Dictionar
 	var util := float(bake_result.get("useful_utilization_pct", 0.0))
 	if min_util > 0.0 and util + 1e-6 < min_util:
 		return {"met": false,
-			"progress": "Clean run, but only %.0f%% of the sun did work (need %.0f%%) — add or automate loads and run again" % [util, min_util]}
-	return {"met": true, "progress": "Clean run — %.0f%% of the sun put to work" % util}
+			"progress": I18n.f("Clean run, but only {util}% of the sun did work (need {min_util}%) — add or automate loads and run again", {"util": "%.0f" % util, "min_util": "%.0f" % min_util})}
+	return {"met": true, "progress": I18n.f("Clean run — {util}% of the sun put to work", {"util": "%.0f" % util})}
 
 
 static func any_destroyed(model: GraphModel) -> bool:
@@ -299,7 +299,7 @@ static func has_block(blocks: Array, kind: String, tag: String) -> bool:
 
 static func _hours_text(h: float) -> String:
 	if h < 1.0:
-		return "%d min" % int(round(h * 60.0))
+		return I18n.f("{h} min", {"h": "%d" % (int(round(h * 60.0)))})
 	return "%.1f h" % h
 
 
@@ -309,13 +309,13 @@ static func _evaluate_process(goal: Dictionary, ctx: Dictionary) -> Dictionary:
 	var what := str(goal.get("read", "level"))
 	var v := read_item(model, item_name, what)
 	if is_nan(v):
-		return {"met": false, "progress": "The %s is gone: restart the level" % item_name}
+		return {"met": false, "progress": I18n.f("The {item_name} is gone: restart the level", {"item_name": item_name})}
 	var gs: Dictionary = ctx.get("gstate", {}) as Dictionary
 	var now := float(ctx.get("now_h", NAN))
 	match str(goal.get("kind", "")):
 		"tag_reach":
 			var want := float(goal.get("value", 0.0))
-			return {"met": v >= want, "progress": "%s: %.0f %% (reach %.0f %%)" % [item_name, v, want]}
+			return {"met": v >= want, "progress": I18n.f("{item_name}: {value} % (reach {want} %)", {"item_name": item_name, "value": "%.0f" % v, "want": "%.0f" % want})}
 		"tag_band_hold":
 			var lo := float(goal.get("lo", 0.0))
 			var hi := float(goal.get("hi", 100.0))
@@ -333,11 +333,11 @@ static func _evaluate_process(goal: Dictionary, ctx: Dictionary) -> Dictionary:
 				gs["since"] = now
 				since = now
 			var held := (now - since) if not is_nan(since) else 0.0
-			var line := "%s: %.0f %% (keep %.0f to %.0f %%)" % [item_name, v, lo, hi]
+			var line := I18n.f("{item_name}: {value} % (keep {lo} to {hi} %)", {"item_name": item_name, "value": "%.0f" % v, "lo": "%.0f" % lo, "hi": "%.0f" % hi})
 			if not block_ok:
-				line += "  ·  add the %s block in Logic, reading this level" % ("on / off" if need == "band" else "PID")
+				line += I18n.f("  ·  add the {need} block in Logic, reading this level", {"need": ("on / off" if need == "band" else "PID")})
 			elif inside:
-				line += "  ·  held %s of %s" % [_hours_text(held), _hours_text(hold)]
+				line += I18n.f("  ·  held {held} of {hold}", {"held": _hours_text(held), "hold": _hours_text(hold)})
 			else:
 				line += "  ·  outside the band"
 			return {"met": block_ok and inside and held >= hold, "progress": line}
@@ -348,7 +348,7 @@ static func _evaluate_process(goal: Dictionary, ctx: Dictionary) -> Dictionary:
 				if r is Dictionary and str(r.get("tag", "")) == tag and str(r.get("op", "")) == ">=":
 					rule_id = str(r.get("id", ""))
 			if rule_id.is_empty():
-				return {"met": false, "progress": "Add a high alarm on the %s (Alarms, then Suggest for this site)" % item_name}
+				return {"met": false, "progress": I18n.f("Add a high alarm on the {item_name} (Alarms, then Suggest for this site)", {"item_name": item_name})}
 			var st := str(((ctx.get("alarm_status", {}) as Dictionary).get(rule_id, {}) as Dictionary).get("state", "normal"))
 			if st == "unack" or st == "rtn":
 				gs["raised"] = true
@@ -357,5 +357,5 @@ static func _evaluate_process(goal: Dictionary, ctx: Dictionary) -> Dictionary:
 			# level never looked while it was still flashing).
 			if st == "acked" or (bool(gs.get("raised", false)) and st != "shelved"):
 				return {"met": true, "progress": "Alarm seen and acknowledged"}
-			return {"met": false, "progress": "%s: %.0f %%. Let time run until the alarm goes off" % [item_name, v]}
+			return {"met": false, "progress": I18n.f("{item_name}: {value} %. Let time run until the alarm goes off", {"item_name": item_name, "value": "%.0f" % v})}
 	return {"met": false, "progress": ""}

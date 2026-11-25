@@ -354,7 +354,7 @@ func _update_camera_status_label() -> void:
 		if _source_camera == null:
 			_set_label_text(tl_status_label, "Sim Camera: Sync waiting for source camera")
 			return
-		_set_label_text(tl_status_label, "Sim Camera: Synced to %s (click panel to take control)" % _source_camera.name)
+		_set_label_text(tl_status_label, I18n.f("Sim Camera: Synced to {name} (click panel to take control)", {"name": _source_camera.name}))
 		return
 	_set_label_text(tl_status_label, "Sim Camera: Free mode (click panel to control)")
 
@@ -511,7 +511,7 @@ func _update_webcam_status() -> void:
 	_update_webcam_feed_label()
 
 	if tr_camera_texture_rect != null and tr_camera_texture_rect.visible and tr_camera_texture_rect.texture != null:
-		_set_label_text(tr_status_label, "Feed Status: Active (%s)" % _get_webcam_feed_display_name())
+		_set_label_text(tr_status_label, I18n.f("Feed Status: Active ({webcam_feed_display_name})", {"webcam_feed_display_name": _get_webcam_feed_display_name()}))
 		_set_placeholder_hint(false)
 		return
 
@@ -694,7 +694,7 @@ func _load_video_file(path: String) -> void:
 
 	var filename := path.get_file()
 	_set_label_text(tr_feed_name_label, filename)
-	_set_label_text(tr_status_label, "Feed Status: Video file — %s (looping)" % filename)
+	_set_label_text(tr_status_label, I18n.f("Feed Status: Video file — {filename} (looping)", {"filename": filename}))
 
 	_save_webcam_config()
 
@@ -756,7 +756,7 @@ func _refresh_available_camera_feeds() -> void:
 	for feed in feeds:
 		var feed_id: int = int(feed.get_id())
 		var feed_name: String = _get_feed_display_name(feed)
-		feed_option_button.add_item("%s (id %d)" % [feed_name, feed_id])
+		feed_option_button.add_item(I18n.f("{feed_name} (id {feed_id})", {"feed_name": feed_name, "feed_id": "%d" % feed_id}))
 		feed_option_button.set_item_metadata(feed_option_button.item_count - 1, feed_id)
 		if feed_id == webcam_feed_id:
 			feed_option_button.select(feed_option_button.item_count - 1)
@@ -830,7 +830,7 @@ func _find_feed_id_by_name(feed_name: String) -> int:
 func _get_feed_display_name(feed) -> String:
 	var feed_name: String = str(feed.get_name()).strip_edges()
 	if feed_name == "":
-		feed_name = "Camera Feed %d" % int(feed.get_id())
+		feed_name = I18n.f("Camera Feed {id}", {"id": "%d" % (int(feed.get_id()))})
 	return feed_name
 
 
@@ -842,7 +842,7 @@ func _get_webcam_feed_display_name() -> String:
 	if _active_webcam_feed_name.strip_edges() != "":
 		return _active_webcam_feed_name
 	if webcam_feed_id >= 0:
-		return "Camera Feed %d" % webcam_feed_id
+		return I18n.f("Camera Feed {webcam_feed_id}", {"webcam_feed_id": "%d" % webcam_feed_id})
 	return "none"
 
 

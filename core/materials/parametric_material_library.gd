@@ -828,9 +828,9 @@ static func set_override(mat_id: String, key: String, value: Variant, persist: b
 static func upload_texture(mat_id: String, slot: String, source_path: String) -> Dictionary:
 	_ensure_loaded()
 	if not MAP_SLOTS.has(slot):
-		return {"ok": false, "error": "Unknown texture slot '%s'" % slot}
+		return {"ok": false, "error": I18n.f("Unknown texture slot '{slot}'", {"slot": slot})}
 	if not has_material(mat_id):
-		return {"ok": false, "error": "Unknown material '%s'" % mat_id}
+		return {"ok": false, "error": I18n.f("Unknown material '{mat_id}'", {"mat_id": mat_id})}
 	var img: Image = null
 	if source_path.begins_with("res://"):
 		var rt := _load_res_texture(source_path)
@@ -843,7 +843,7 @@ static func upload_texture(mat_id: String, slot: String, source_path: String) ->
 		var abs_src := ProjectSettings.globalize_path(source_path) if source_path.begins_with("user://") else source_path
 		img = Image.load_from_file(abs_src)
 	if img == null or img.is_empty():
-		return {"ok": false, "error": "Could not load image from '%s'" % source_path.get_file()}
+		return {"ok": false, "error": I18n.f("Could not load image from '{file}'", {"file": source_path.get_file()})}
 	# Cap oversized uploads to 2048×2048 so an 8K phone photo doesn't consume 256 MB VRAM.
 	if img.get_width() > 2048 or img.get_height() > 2048:
 		var ratio := minf(2048.0 / float(img.get_width()), 2048.0 / float(img.get_height()))
@@ -856,7 +856,7 @@ static func upload_texture(mat_id: String, slot: String, source_path: String) ->
 	var full_user := _store_root.path_join(rel_file)
 	var err := img.save_png(ProjectSettings.globalize_path(full_user))
 	if err != OK:
-		return {"ok": false, "error": "Failed saving texture (%d)" % err}
+		return {"ok": false, "error": I18n.f("Failed saving texture ({err})", {"err": "%d" % err})}
 
 	# Invalidate cached textures for this path so re-uploads update immediately.
 	_user_tex_cache.erase(full_user)

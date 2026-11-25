@@ -324,9 +324,9 @@ static func doc(spec: Dictionary) -> Dictionary:
 	# --- What this frame does not model yet: say so ---------------------------
 	for k in ["x", "y", "z"]:
 		if str(s["axis"][k]["guide"]) != "v_wheel":
-			d["issues"].append({"level": "warn", "text": "%s guide %s is not modelled on the bed-slinger yet: drawn as V-wheels on the slot." % [k.to_upper(), str(GantryLabParts.guide(str(s["axis"][k]["guide"]))["label"])], "parts": [], "note": true})
+			d["issues"].append({"level": "warn", "text": I18n.f("{k} guide {label} is not modelled on the bed-slinger yet: drawn as V-wheels on the slot.", {"k": k.to_upper(), "label": str(GantryLabParts.guide(str(s["axis"][k]["guide"]))["label"])}), "parts": [], "note": true})
 	if str(s["frame"].get("corners", "bracket")) != "bracket":
-		d["issues"].append({"level": "warn", "text": "Corners: %s are not drawn yet; the frame is built with cast corner brackets." % str(GantryLabSpec.CORNER_LABELS.get(str(s["frame"]["corners"]), "")).to_lower(), "parts": [], "note": true})
+		d["issues"].append({"level": "warn", "text": I18n.f("Corners: {corners} are not drawn yet; the frame is built with cast corner brackets.", {"corners": str(GantryLabSpec.CORNER_LABELS.get(str(s["frame"]["corners"]), "")).to_lower()}), "parts": [], "note": true})
 
 	# --- Modules (what the part editor picks first) ----------------------------
 	var base: Array = []
@@ -341,7 +341,7 @@ static func doc(spec: Dictionary) -> Dictionary:
 	GantryLabGen.module(d, "base", "Base frame", base, "")
 	GantryLabGen.module(d, "xaxis", "X axis", ["zplate.L", "zplate.R", "xbeam", "xcar", "tool", "xmplate", "xmotor", "xpulley", "xidler", "xclamp"], "zplate.L")
 	for L in ["L", "R"]:
-		GantryLabGen.module(d, "zdrive.%s" % L, "Z drive (%s)" % ("left" if L == "L" else "right"),
+		GantryLabGen.module(d, "zdrive.%s" % L, I18n.f("Z drive ({l})", {"l": ("left" if L == "L" else "right")}),
 			["ztab.%s" % L, "znut.%s" % L, "zmount.%s" % L, "zmotor.%s" % L, "zcoupler.%s" % L, "zscrew.%s" % L], "zmount.%s" % L)
 	GantryLabGen.twin_modules(d, "zdrive.L", "zdrive.R")
 	GantryLabGen.module(d, "gantry", "Gantry (uprights, X axis, Z drives)", gframe, "upright.L", ["xaxis", "zdrive.L", "zdrive.R"])

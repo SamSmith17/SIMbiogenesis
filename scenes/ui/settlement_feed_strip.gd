@@ -228,7 +228,7 @@ func _status_line() -> String:
 	parts.append("👥 %d" % int(summ.get("count", 0)))
 	parts.append(str(summ.get("morale_label", "")))
 	if working > 0:
-		parts.append("%d working" % working)
+		parts.append(I18n.f("{working} working", {"working": "%d" % working}))
 	var alarms: Array = (_bridge.call("settlement_log") as SettlementLog).open_alarms()
 	if not alarms.is_empty():
 		parts.append("⚠ %d" % alarms.size())

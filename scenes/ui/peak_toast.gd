@@ -166,12 +166,12 @@ func _detail_text() -> String:
 			top = str(v)
 	var at := (" at " + top) if not top.is_empty() else ""
 	if _count == 1:
-		return "%s hit %s%s" % [str(_names[0]) if not _names.is_empty() else "Someone", NpcPeak.LABEL, at]
+		return I18n.f("{is_empty} hit {label}{at}", {"is_empty": str(_names[0]) if not _names.is_empty() else "Someone", "label": NpcPeak.LABEL, "at": at})
 	var who := ""
 	if _names.size() >= 2:
-		who = "%s, %s and %d more" % [_names[0], _names[1], _count - 2] if _count > 2 \
-			else "%s and %s" % [_names[0], _names[1]]
-	return "+%d Peak Experience · %s%s" % [_count, who, at]
+		who = I18n.f("{names}, {names_2} and {count} more", {"names": _names[0], "names_2": _names[1], "count": "%d" % (_count - 2)}) if _count > 2 \
+			else I18n.f("{names} and {names_2}", {"names": _names[0], "names_2": _names[1]})
+	return I18n.f("+{count} Peak Experience · {who}{at}", {"count": "%d" % _count, "who": who, "at": at})
 
 
 func _animate(delta: float) -> void:

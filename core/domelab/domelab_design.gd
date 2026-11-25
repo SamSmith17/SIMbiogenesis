@@ -148,7 +148,7 @@ static func _ribs(geo: Dictionary, edges: Array, s: Dictionary) -> Dictionary:
 	var clist: Array = classes.values()
 	clist.sort_custom(func(x, y): return float(x["arc_len"]) > float(y["arc_len"]))
 	for i in clist.size():
-		(clist[i] as Dictionary)["label"] = "Rib %d" % (i + 1)
+		(clist[i] as Dictionary)["label"] = I18n.f("Rib {value}", {"value": "%d" % ((i + 1))})
 	for r in ribs:
 		for c in clist:
 			if str(c["key"]) == str(r["class_key"]):
@@ -363,35 +363,33 @@ static func _checks(d: Dictionary, warnings: Array) -> Array:
 	if not fc.is_empty():
 		var chi := int(fc["v"]) - int(fc["e"]) + int(fc["f"])
 		if chi != 2:
-			out.append({"level": "error", "text": "The closed surface is not a sphere (V − E + F = %d)" % chi})
+			out.append({"level": "error", "text": I18n.f("The closed surface is not a sphere (V − E + F = {chi})", {"chi": "%d" % chi})})
 	# Struts vs stock.
 	var stock := float(mat.get("stock_m", 3.0))
 	var longest := 0.0
 	for c in d["strut_classes"]:
 		longest = maxf(longest, float(c["cut"]))
 	if longest > stock + 1e-6:
-		out.append({"level": "error", "text": "Strut %s is longer than the %s stock (%s) — raise the frequency or shrink the dome" % [
-			DomeLabSpec.fmt_m(longest), str(mat["label"]), DomeLabSpec.fmt_m(stock)]})
+		out.append({"level": "error", "text": I18n.f("Strut {longest} is longer than the {label} stock ({stock}) — raise the frequency or shrink the dome", {"longest": DomeLabSpec.fmt_m(longest), "label": str(mat["label"]), "stock": DomeLabSpec.fmt_m(stock)})})
 	elif longest > 0.0:
 		var per := int(floor(stock / longest))
-		out.append({"level": "ok", "text": "Longest strut %s cuts %d from each %s length" % [
-			DomeLabSpec.fmt_m(longest), per, DomeLabSpec.fmt_m(stock)]})
+		out.append({"level": "ok", "text": I18n.f("Longest strut {longest} cuts {per} from each {stock} length", {"longest": DomeLabSpec.fmt_m(longest), "per": "%d" % per, "stock": DomeLabSpec.fmt_m(stock)})})
 	# Slenderness (Euler buckling territory above ~200).
 	if longest > 0.0 and sys in ["bolt_stack", "hub"]:
 		var rg := DomeLabMaterials.strut_gyration_mm(mat)
 		var slender := longest * 1000.0 / maxf(rg, 1e-6)
 		if slender > 200.0:
-			out.append({"level": "warn", "text": "Slenderness L/r = %d on the longest strut (over 200): a stouter section or a higher frequency" % int(slender)})
+			out.append({"level": "warn", "text": I18n.f("Slenderness L/r = {slender} on the longest strut (over 200): a stouter section or a higher frequency", {"slender": "%d" % int(slender)})})
 		else:
-			out.append({"level": "ok", "text": "Slenderness L/r = %d" % int(slender)})
+			out.append({"level": "ok", "text": I18n.f("Slenderness L/r = {slender}", {"slender": "%d" % int(slender)})})
 	# Flattened ends need a flattenable section.
 	if (sys == "bolt_stack" or (sys == "hub" and str(s["hub"]["kind"]) == "plate")) and not bool(mat.get("flatten", false)):
-		out.append({"level": "error", "text": "%s cannot be flattened and drilled — use EMT / aluminium tube, or a socket hub" % str(mat["label"])})
+		out.append({"level": "error", "text": I18n.f("{label} cannot be flattened and drilled — use EMT / aluminium tube, or a socket hub", {"label": str(mat["label"])})})
 	if sys == "bolt_stack":
 		var worst := 0.0
 		for c in d["strut_classes"]:
 			worst = maxf(worst, float(c["bend_b"]))
-		out.append({"level": "ok" if worst < 25.0 else "warn", "text": "End bends up to %s (bend the flattened tab, hole side down)" % DomeLabSpec.fmt_deg(worst)})
+		out.append({"level": "ok" if worst < 25.0 else "warn", "text": I18n.f("End bends up to {worst} (bend the flattened tab, hole side down)", {"worst": DomeLabSpec.fmt_deg(worst)})})
 	# Flat bar strain.
 	if sys == "flat_bar":
 		var worst_strain := 0.0
@@ -399,20 +397,19 @@ static func _checks(d: Dictionary, warnings: Array) -> Array:
 			worst_strain = maxf(worst_strain, float(c["strain"]))
 		var allow := float(mat.get("bend_strain", 0.0))
 		if str(mat.get("kind", "")) != "bar":
-			out.append({"level": "error", "text": "%s is not a flat bar — pick a bar section for the flat-bar system" % str(mat["label"])})
+			out.append({"level": "error", "text": I18n.f("{label} is not a flat bar — pick a bar section for the flat-bar system", {"label": str(mat["label"])})})
 		elif allow <= 0.0:
-			out.append({"level": "warn", "text": "%s is cut to its arc, not bent (CNC rib)" % str(mat["label"])})
+			out.append({"level": "warn", "text": I18n.f("{label} is cut to its arc, not bent (CNC rib)", {"label": str(mat["label"])})})
 		elif worst_strain > allow:
-			out.append({"level": "error", "text": "Bending to R %s strains the bar %.1f %% (limit %.1f %%) — thinner bar or a bigger dome" % [
-				DomeLabSpec.fmt_m(float(s["radius_m"])), worst_strain * 100.0, allow * 100.0]})
+			out.append({"level": "error", "text": I18n.f("Bending to R {radius_m} strains the bar {worst_strain} % (limit {allow} %) — thinner bar or a bigger dome", {"radius_m": DomeLabSpec.fmt_m(float(s["radius_m"])), "worst_strain": "%.1f" % (worst_strain * 100.0), "allow": "%.1f" % (allow * 100.0)})})
 		else:
-			out.append({"level": "ok", "text": "Bar strain %.2f %% of %.1f %% allowed" % [worst_strain * 100.0, allow * 100.0]})
+			out.append({"level": "ok", "text": I18n.f("Bar strain {worst_strain} % of {allow} % allowed", {"worst_strain": "%.2f" % (worst_strain * 100.0), "allow": "%.1f" % (allow * 100.0)})})
 	# Hubs.
 	if not (d["hub_types"] as Array).is_empty():
 		var maxv := 0
 		for t in d["hub_types"]:
 			maxv = maxi(maxv, int(t["valence"]))
-		out.append({"level": "ok", "text": "%s, up to %d-way" % [UiText.count((d["hub_types"] as Array).size(), "hub type"), maxv]})
+		out.append({"level": "ok", "text": I18n.f("{hub_types}, up to {maxv}-way", {"hub_types": UiText.count((d["hub_types"] as Array).size(), "hub type"), "maxv": "%d" % maxv})})
 	# Zome rhombi without a diagonal in a strut system.
 	if str(d["family"]) == "zome" and sys in ["bolt_stack", "hub", "flat_bar"] and not bool(s["zome"]["triangulate"]) \
 			and not bool(d["ribs_mode"]) and str(s["face"]["material"]) == "none":
@@ -427,9 +424,9 @@ static func _checks(d: Dictionary, warnings: Array) -> Array:
 			lo = minf(lo, verts[int(id)].y)
 			hi = maxf(hi, verts[int(id)].y)
 		if hi - lo > 0.01:
-			out.append({"level": "warn", "text": "The base is not level (%s between the lowest and highest base hub) — tick Flat base or shim the feet" % DomeLabSpec.fmt_len((hi - lo) * 1000.0)})
+			out.append({"level": "warn", "text": I18n.f("The base is not level ({lo} between the lowest and highest base hub) — tick Flat base or shim the feet", {"lo": DomeLabSpec.fmt_len((hi - lo) * 1000.0)})})
 		else:
-			out.append({"level": "ok", "text": "%s on a level base" % UiText.count(base.size(), "base hub")})
+			out.append({"level": "ok", "text": I18n.f("{base} on a level base", {"base": UiText.count(base.size(), "base hub")})})
 	# Nexorade fit.
 	if sys == "nexorade":
 		var nx: Dictionary = d["nexorade"]
@@ -439,20 +436,17 @@ static func _checks(d: Dictionary, warnings: Array) -> Array:
 		var spread := float(nx.get("max_ecc_mm", 0.0)) - float(nx.get("min_ecc_mm", 0.0))
 		if str(nx.get("mode", "band")) == "rigid":
 			out.append({"level": "ok" if absf(mean - t_mm) < t_mm * 0.25 else "warn",
-				"text": "Engagement %s: slats sit %.1f mm apart on average (slat %.0f mm thick, spread %.1f mm)" % [
-					DomeLabSpec.fmt_deg(float(nx.get("rho_deg", 0.0))), mean, t_mm, spread]})
+				"text": I18n.f("Engagement {rho_deg}: slats sit {mean} mm apart on average (slat {t_mm} mm thick, spread {spread} mm)", {"rho_deg": DomeLabSpec.fmt_deg(float(nx.get("rho_deg", 0.0))), "mean": "%.1f" % mean, "t_mm": "%.0f" % t_mm, "spread": "%.1f" % spread})})
 		else:
-			out.append({"level": "ok", "text": "Engagement %s: each band's end hole sits %.0f %% of its edge from the inboard hole; bands lie on the curve (holes spaced along the arc)" % [
-				DomeLabSpec.fmt_deg(float(nx.get("rho_deg", 0.0))), float(nx.get("engage_frac", 0.0)) * 100.0]})
+			out.append({"level": "ok", "text": I18n.f("Engagement {rho_deg}: each band's end hole sits {engage_frac} % of its edge from the inboard hole; bands lie on the curve (holes spaced along the arc)", {"rho_deg": DomeLabSpec.fmt_deg(float(nx.get("rho_deg", 0.0))), "engage_frac": "%.0f" % (float(nx.get("engage_frac", 0.0)) * 100.0)})})
 		if str(slat.get("kind", "")) != "bar":
-			out.append({"level": "warn", "text": "Nexorade slats are flat bars; %s will not lie over its neighbours" % str(slat["label"])})
+			out.append({"level": "warn", "text": I18n.f("Nexorade slats are flat bars; {label} will not lie over its neighbours", {"label": str(slat["label"])})})
 	# Panels.
 	var pn: Dictionary = d["panels"]
 	if not (pn.get("panels", []) as Array).is_empty():
 		var unpl: Array = pn.get("unplaced", [])
 		if unpl.is_empty():
-			out.append({"level": "ok", "text": "%s nest on %s" % [UiText.count((pn["panels"] as Array).size(), "panel"),
-				UiText.count(int(pn.get("sheets", 0)), "sheet")]})
+			out.append({"level": "ok", "text": I18n.f("{panels} nest on {sheets}", {"panels": UiText.count((pn["panels"] as Array).size(), "panel"), "sheets": UiText.count(int(pn.get("sheets", 0)), "sheet")})})
 		else:
 			out.append({"level": "error", "text": UiText.count(unpl.size(), "panel") + " do not fit the sheet"})
 		if sys == "plate":
@@ -461,25 +455,20 @@ static func _checks(d: Dictionary, warnings: Array) -> Array:
 			var sec := DomeLabPanels.flange_section(0.0, t_mm, fr_mm, float(pn.get("gap_mm", 0.0)), float(pn.get("flange_mm", 40.0)))
 			var bolt := DomeLabMaterials.bolt(str(s["hub"]["bolt"]))
 			if float(sec["run"]) < float(bolt["d_mm"]) * 2.5:
-				out.append({"level": "warn", "text": "The flange's straight run (%s) is short for a %s bolt — widen the flange or tighten the bend" % [
-					DomeLabSpec.fmt_len(float(sec["run"])), str(bolt["label"])]})
+				out.append({"level": "warn", "text": I18n.f("The flange's straight run ({run}) is short for a {label} bolt — widen the flange or tighten the bend", {"run": DomeLabSpec.fmt_len(float(sec["run"])), "label": str(bolt["label"])})})
 			if fr_mm < t_mm * 0.99:
-				out.append({"level": "warn", "text": "A bend radius under the sheet thickness (%s < %s) cracks most steel — use at least 1 × t" % [
-					DomeLabSpec.fmt_len(fr_mm), DomeLabSpec.fmt_len(t_mm)]})
+				out.append({"level": "warn", "text": I18n.f("A bend radius under the sheet thickness ({fr_mm} < {t_mm}) cracks most steel — use at least 1 × t", {"fr_mm": DomeLabSpec.fmt_len(fr_mm), "t_mm": DomeLabSpec.fmt_len(t_mm)})})
 			var nb := (pn.get("bolts3d", []) as Array).size()
 			if nb > 0:
-				out.append({"level": "ok", "text": "%s through the flange pairs (holes drilled per edge, so both plates line up)%s" % [
-					UiText.count(nb, "bolt"), (", " + UiText.count(int(pn.get("anchors", 0)), "floor anchor")) if int(pn.get("anchors", 0)) > 0 else ""]})
+				out.append({"level": "ok", "text": I18n.f("{nb} through the flange pairs (holes drilled per edge, so both plates line up){anchors}", {"nb": UiText.count(nb, "bolt"), "anchors": (", " + UiText.count(int(pn.get("anchors", 0)), "floor anchor")) if int(pn.get("anchors", 0)) > 0 else ""})})
 		if int(pn.get("panes", 0)) > 0 or float(pn.get("open_area_m2", 0.0)) > 0.0:
 			var gl: Dictionary = pn.get("glazing", {})
-			out.append({"level": "ok", "text": "Openings %s%s" % [DomeLabSpec.fmt_area(float(pn.get("open_area_m2", 0.0))),
-				(" glazed with %s (%s, %s of pane)" % [str(gl.get("label", "")), UiText.count(int(pn["panes"]), "pane"),
-					DomeLabSpec.fmt_area(float(pn.get("pane_area_m2", 0.0)))]) if int(pn.get("panes", 0)) > 0 else " (open)"]})
+			out.append({"level": "ok", "text": I18n.f("Openings {open_area_m2}{panes}", {"open_area_m2": DomeLabSpec.fmt_area(float(pn.get("open_area_m2", 0.0))), "panes": (" glazed with %s (%s, %s of pane)" % [str(gl.get("label", "")), UiText.count(int(pn["panes"]), "pane"), DomeLabSpec.fmt_area(float(pn.get("pane_area_m2", 0.0)))]) if int(pn.get("panes", 0)) > 0 else " (open)"})})
 		if sys == "plate" and not bool((pn.get("material", {}) as Dictionary).get("folds", false)):
-			out.append({"level": "warn", "text": "%s does not fold: plates need a sheet that bends (steel, aluminium, HDPE, polycarbonate)" % str(pn["material"]["label"])})
+			out.append({"level": "warn", "text": I18n.f("{label} does not fold: plates need a sheet that bends (steel, aluminium, HDPE, polycarbonate)", {"label": str(pn["material"]["label"])})})
 	# Mass.
 	var bom: Dictionary = d["bom"]
-	out.append({"level": "ok", "text": "About %s all up" % DomeLabSpec.fmt_kg(float(bom.get("mass_kg", 0.0)))})
+	out.append({"level": "ok", "text": I18n.f("About {mass_kg} all up", {"mass_kg": DomeLabSpec.fmt_kg(float(bom.get("mass_kg", 0.0)))})})
 	return out
 
 

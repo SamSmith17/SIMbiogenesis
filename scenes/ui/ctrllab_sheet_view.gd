@@ -155,9 +155,8 @@ func _draw() -> void:
 	var fbold := UITheme.font("semibold")
 	var r: Rect2 = lay["rect"]
 	var pr := Rect2(to_px(Vector2(r.position.x, r.end.y)), r.size * scale_px)
-	var head := "%s  ·  %s × %s mm" % [str(CtrlSheet.FACE_WORDS.get(lay["face"], lay["face"])),
-		_n(r.size.x), _n(r.size.y)]
-	draw_string(fbold, pr.position + Vector2(0, -8), head, HORIZONTAL_ALIGNMENT_LEFT, -1, UITheme.FONT_SM, EDGE)
+	var head := I18n.f("{face}  ·  {r} × {y} mm", {"face": str(CtrlSheet.FACE_WORDS.get(lay["face"], lay["face"])), "r": _n(r.size.x), "y": _n(r.size.y)})
+	draw_string(fbold, pr.position + Vector2(0, -8), I18n.t(head), HORIZONTAL_ALIGNMENT_LEFT, -1, UITheme.FONT_SM, EDGE)
 	# The unit as it looks, its connectors, pins and leads: the shared face
 	# drawer, so this view and the wiring page agree.
 	var drag_port := str(_press.get("port", "#"))
@@ -169,7 +168,7 @@ func _draw() -> void:
 		var br: Rect2 = lay["bay"]
 		var bpr := Rect2(to_px(Vector2(br.position.x, br.end.y)), br.size * scale_px)
 		_dashed_rect(bpr, Color(0.5, 0.53, 0.58))
-		draw_string(UITheme.font("medium"), Vector2(bpr.position.x + 4, bpr.end.y - 6), "Wiring bay", HORIZONTAL_ALIGNMENT_LEFT, -1,
+		draw_string(UITheme.font("medium"), Vector2(bpr.position.x + 4, bpr.end.y - 6), I18n.t("Wiring bay"), HORIZONTAL_ALIGNMENT_LEFT, -1,
 			UITheme.FONT_XS, Color(0.7, 0.73, 0.78))
 	if tool != "" and _hover != Vector2.INF:
 		draw_circle(_hover, 6.0, Color(0.35, 0.85, 1.0, 0.8), false, 2.0, true)

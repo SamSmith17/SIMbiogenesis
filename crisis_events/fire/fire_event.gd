@@ -500,19 +500,15 @@ func get_status_description() -> String:
 				if biggest_fire == null or fire.intensity > biggest_fire.intensity:
 					biggest_fire = fire
 
-		var status := "🔥 FIRE: %s" % UiText.count(fire_count, "node")
+		var status := I18n.f("🔥 FIRE: {fire_count}", {"fire_count": UiText.count(fire_count, "node")})
 		if biggest_fire != null:
-			status += " — %s · tier %d · %s" % [
-				biggest_fire.get_state_text(),
-				biggest_fire.growth_tier,
-				UiText.count(biggest_fire.burning_meshes.size(), "piece"),
-			]
+			status += I18n.f(" — {state_text} · tier {growth_tier} · {burning_meshes}", {"state_text": biggest_fire.get_state_text(), "growth_tier": "%d" % biggest_fire.growth_tier, "burning_meshes": UiText.count(biggest_fire.burning_meshes.size(), "piece")})
 			if not biggest_fire.burn_rec.is_empty():
 				var time_left := FireTimeline.climb_h(biggest_fire.burn_rec) - float(
 					FireTimeline.state_at(biggest_fire.burn_rec, _clock_hours(
 						biggest_fire.get_tree()))["burn_h"])
 				if time_left > 0:
-					status += " — %d min to collapse" % int(time_left * 60)
+					status += I18n.f(" — {time_left} min to collapse", {"time_left": "%d" % int(time_left * 60)})
 		return status
 
 	return super.get_status_description()

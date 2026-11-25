@@ -233,16 +233,16 @@ static func span_label(view_span : float) -> String:
 	if view_span <= 2.0 * HOURS_PER_DAY:
 		return "1 day"
 	if view_span <= 14.0 * HOURS_PER_DAY:
-		return "%d days" % int(round(view_span / HOURS_PER_DAY))
+		return I18n.f("{hours_per_day} days", {"hours_per_day": "%d" % (int(round(view_span / HOURS_PER_DAY)))})
 	if view_span <= 45.0 * HOURS_PER_DAY:
 		return "1 month"
 	if view_span <= 120.0 * HOURS_PER_DAY:
-		return "%d mo" % int(round(view_span / (30.0 * HOURS_PER_DAY)))
+		return I18n.f("{hours_per_day} mo", {"hours_per_day": "%d" % (int(round(view_span / (30.0 * HOURS_PER_DAY))))})
 	if view_span <= 2.5 * HOURS_PER_YEAR:
 		return "1 year"
 	if view_span <= 15.0 * HOURS_PER_YEAR:
-		return "%d yrs" % int(round(view_span / HOURS_PER_YEAR))
-	return "%d yrs" % int(round(view_span / HOURS_PER_YEAR))
+		return I18n.f("{hours_per_year} yrs", {"hours_per_year": "%d" % (int(round(view_span / HOURS_PER_YEAR)))})
+	return I18n.f("{hours_per_year} yrs", {"hours_per_year": "%d" % (int(round(view_span / HOURS_PER_YEAR)))})
 
 
 func _collect_aligned_ticks(win_start : float, win_end : float, interval : float, clock : Variant) -> Array:

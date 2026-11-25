@@ -651,7 +651,7 @@ func _refresh_header() -> void:
 		"spec": ToroidLabSpec.describe(_spec),
 		"height_m": ToroidLabSpec.fmt_m(float(st.get("height_m", 0.0))),
 		"floor_area_m2": ToroidLabSpec.fmt_area(float(st.get("floor_area_m2", 0.0))),
-		"count": ("%.1f kW solar" % (float(so.get("total_w", 0.0)) / 1000.0)) if int(so.get("count", 0)) > 0 else "no panels",
+		"count": (I18n.f("{total_w} kW solar", {"total_w": "%.1f" % ((float(so.get("total_w", 0.0)) / 1000.0))})) if int(so.get("count", 0)) > 0 else "no panels",
 		"mass_kg": ToroidLabSpec.fmt_kg(float(bom.get("mass_kg", 0.0))),
 	})
 
@@ -1009,8 +1009,7 @@ func _sync_settings() -> void:
 	if rl != null:
 		var lines: Array = []
 		for r in fr["rings"]:
-			lines.append("%d · %s at %s — Ø %s%s" % [int(r["index"]), str(r["name"]), ToroidLabSpec.fmt_deg(float(r["deg"])),
-				ToroidLabSpec.fmt_m(float(r["radius_m"]) * 2.0), "" if bool(r["on_node"]) else " (under the ribs)"])
+			lines.append(I18n.f("{index} · {name} at {deg} — Ø {radius_m}{on_node}", {"index": "%d" % int(r["index"]), "name": str(r["name"]), "deg": ToroidLabSpec.fmt_deg(float(r["deg"])), "radius_m": ToroidLabSpec.fmt_m(float(r["radius_m"]) * 2.0), "on_node": "" if bool(r["on_node"]) else " (under the ribs)"}))
 		rl.text = "\n".join(lines)
 	var cn := _canopy_box.find_child("canopy_note", true, false) as Label
 	if cn != null:
@@ -1064,20 +1063,18 @@ func _refresh_parts() -> void:
 		var bend := "straight"
 		if float(c["bend_r_m"]) > 0.0:
 			bend = "R %s × %s" % [ToroidLabSpec.fmt_len(float(c["bend_r_m"]) * 1000.0, units), ToroidLabSpec.fmt_deg(float(c["bend_deg"]))]
-		_parts_box.add_child(_part_button("%s × %d — %s, cut %s, %s" % [lab, int(c["count"]), str(c["desc"]),
-			ToroidLabSpec.fmt_len(float(c["cut_m"]) * 1000.0, units), bend], lab,
-			"chord %s, rise %s" % [ToroidLabSpec.fmt_len(float(c["chord_m"]) * 1000.0, units), ToroidLabSpec.fmt_len(float(c["rise_m"]) * 1000.0, units)]))
+		_parts_box.add_child(_part_button(I18n.f("{lab} × {count} — {desc}, cut {cut_m}, {bend}", {"lab": lab, "count": "%d" % int(c["count"]), "desc": str(c["desc"]), "cut_m": ToroidLabSpec.fmt_len(float(c["cut_m"]) * 1000.0, units), "bend": bend}), lab,
+			I18n.f("chord {chord_m}, rise {rise_m}", {"chord_m": ToroidLabSpec.fmt_len(float(c["chord_m"]) * 1000.0, units), "rise_m": ToroidLabSpec.fmt_len(float(c["rise_m"]) * 1000.0, units)})))
 	var fits: Dictionary = _design["bom"]["fittings"]
 	for ty in fits:
 		var cdef := ToroidLabMaterials.connector(str(ty))
 		_parts_box.add_child(_part_button("%s × %d" % [str(cdef["label"]), int(fits[ty])], str(ty), str(cdef["detail"])))
 	for c in _design["canopy"].get("classes", []):
-		_parts_box.add_child(_part_button("Canopy piece %s × %d — %s × %s" % [str(c["label"]), int(c["count"]),
-			ToroidLabSpec.fmt_len(float(c["w_mm"]), units), ToroidLabSpec.fmt_len(float(c["h_mm"]), units)], str(c["label"]),
+		_parts_box.add_child(_part_button(I18n.f("Canopy piece {label} × {count} — {w_mm} × {h_mm}", {"label": str(c["label"]), "count": "%d" % int(c["count"]), "w_mm": ToroidLabSpec.fmt_len(float(c["w_mm"]), units), "h_mm": ToroidLabSpec.fmt_len(float(c["h_mm"]), units)}), str(c["label"]),
 			"folds " + ", ".join((c["folds"] as Array).map(func(f): return "%s %.0f°" % [str(f[3]), float(f[2])]))))
 	var so: Dictionary = _design["solar"]
 	if int(so["count"]) > 0:
-		_parts_box.add_child(_part_button("Panel × %d — %s" % [int(so["count"]), str(so["model"]["label"])], "panel",
+		_parts_box.add_child(_part_button(I18n.f("Panel × {count} — {label}", {"count": "%d" % int(so["count"]), "label": str(so["model"]["label"])}), "panel",
 			"%dS × %dP" % [int(so["series"]), int(so["parallel"])]))
 
 
@@ -1207,7 +1204,7 @@ func _on_save_design() -> void:
 		_library.append({"id": id, "name": name, "spec": _spec.duplicate(true)})
 	ToroidLabPresets.save_library(_library)
 	_refresh_design_list()
-	_status("Saved “%s” to your library." % name)
+	_status(I18n.f("Saved “{name}” to your library.", {"name": name}))
 
 
 func _on_forget_design() -> void:
@@ -1326,13 +1323,12 @@ func _describe_hit(hit: Dictionary) -> String:
 			var c := ToroidLabDesign.member_class(_design, id)
 			if c.is_empty():
 				return id
-			var bend := "straight" if float(c["bend_r_m"]) <= 0.0 else "bent to R %s through %s" % [
-				ToroidLabSpec.fmt_len(float(c["bend_r_m"]) * 1000.0, units), ToroidLabSpec.fmt_deg(float(c["bend_deg"]))]
-			return "%s · %s · cut %s · %s" % [id, str(c["desc"]), ToroidLabSpec.fmt_len(float(c["cut_m"]) * 1000.0, units), bend]
+			var bend := "straight" if float(c["bend_r_m"]) <= 0.0 else I18n.f("bent to R {bend_r_m} through {bend_deg}", {"bend_r_m": ToroidLabSpec.fmt_len(float(c["bend_r_m"]) * 1000.0, units), "bend_deg": ToroidLabSpec.fmt_deg(float(c["bend_deg"]))})
+			return I18n.f("{id} · {desc} · cut {cut_m} · {bend}", {"id": id, "desc": str(c["desc"]), "cut_m": ToroidLabSpec.fmt_len(float(c["cut_m"]) * 1000.0, units), "bend": bend})
 		"fitting":
 			return "%s · %s" % [str(ToroidLabMaterials.connector(id)["label"]), str(ToroidLabMaterials.connector(id)["detail"])]
 		"canopy":
-			return "Canopy piece %s" % str(hit.get("label", id))
+			return I18n.f("Canopy piece {label}", {"label": str(hit.get("label", id))})
 		"panel":
 			return "%s · %s" % [str(_design["solar"]["model"]["label"]), str(hit.get("label", ""))]
 	return id
@@ -1381,10 +1377,10 @@ func _on_export_dir_selected(dir: String) -> void:
 func _write_files(dir: String) -> Dictionary:
 	var r := ToroidLabCam.write_all(_design, dir)
 	if bool(r["ok"]):
-		_status("Wrote %s to %s" % [UiText.count((r["files"] as Array).size(), "file"), dir])
+		_status(I18n.f("Wrote {files} to {dir}", {"files": UiText.count((r["files"] as Array).size(), "file"), "dir": dir}))
 		_export_status.set_meta("last_dir", dir)
 	else:
-		_status("Export failed: %s" % str(r["error"]))
+		_status(I18n.f("Export failed: {error}", {"error": str(r["error"])}))
 	return r
 
 
@@ -1410,7 +1406,7 @@ func _on_crew_build() -> void:
 	if bool(r.get("ok", false)):
 		close()
 	else:
-		_status("The crew can't take it — %s." % str(r.get("error", "")))
+		_status(I18n.f("The crew can't take it — {error}.", {"error": str(r.get("error", ""))}))
 
 
 func _main_node() -> Node:
@@ -1546,7 +1542,7 @@ class SectionCanvas extends Control:
 		var k := minf((size.x - pad * 2.0) / w_m, (size.y - pad * 2.0) / h_m)
 		var origin := Vector2(pad, size.y - pad)
 		var P := func(rr: float, y: float) -> Vector2: return origin + Vector2(rr * k, -y * k)
-		draw_string(font, Vector2(pad, 26), "Section through one rib — the axis on the left, the ground at the bottom",
+		draw_string(font, Vector2(pad, 26), I18n.t("Section through one rib — the axis on the left, the ground at the bottom"),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, UITheme.FONT_SM, UITheme.C_TEXT)
 		draw_line(P.call(-0.2, 0.0), P.call(w_m, 0.0), Color(0.45, 0.4, 0.32), 2.0)
 		draw_dashed_line(P.call(0.0, 0.0), P.call(0.0, h_m), UITheme.C_TEXT_M, 1.0, 6.0)
@@ -1589,7 +1585,7 @@ class SectionCanvas extends Control:
 			draw_line(rz.call(h["A"]), rz.call(h["B"]), Color(0.9, 0.92, 0.95), 2.0)
 			draw_polyline(PackedVector2Array([rz.call(h["Vi"]), rz.call(h["P"]), rz.call(h["Vo"])]),
 				Color(0.9, 0.92, 0.95, 0.55), 2.0)
-			draw_string(font, (rz.call(h["Vo"]) as Vector2) + Vector2(6, 14), "canopy: seam (solid), mid-bay pleat (faint)",
+			draw_string(font, (rz.call(h["Vo"]) as Vector2) + Vector2(6, 14), I18n.t("canopy: seam (solid), mid-bay pleat (faint)"),
 				HORIZONTAL_ALIGNMENT_LEFT, -1, UITheme.FONT_XS, UITheme.C_TEXT_S)
 		# A panel.
 		var so: Dictionary = d["solar"]
@@ -1603,9 +1599,9 @@ class SectionCanvas extends Control:
 				pl.append(P.call(Vector2(m.x, m.z).length(), m.y))
 			draw_polyline(pl, Color(0.35, 0.55, 1.0), 4.0)
 		# Dimensions.
-		var dims := [[float(st["inner_r_m"]), "inner R %s" % ToroidLabSpec.fmt_len(float(st["inner_r_m"]) * 1000.0, units)],
-			[float(st["base_out_r_m"]), "base R %s" % ToroidLabSpec.fmt_len(float(st["base_out_r_m"]) * 1000.0, units)],
-			[float(st["outer_r_m"]), "outer R %s" % ToroidLabSpec.fmt_len(float(st["outer_r_m"]) * 1000.0, units)]]
+		var dims := [[float(st["inner_r_m"]), I18n.f("inner R {inner_r_m}", {"inner_r_m": ToroidLabSpec.fmt_len(float(st["inner_r_m"]) * 1000.0, units)})],
+			[float(st["base_out_r_m"]), I18n.f("base R {base_out_r_m}", {"base_out_r_m": ToroidLabSpec.fmt_len(float(st["base_out_r_m"]) * 1000.0, units)})],
+			[float(st["outer_r_m"]), I18n.f("outer R {outer_r_m}", {"outer_r_m": ToroidLabSpec.fmt_len(float(st["outer_r_m"]) * 1000.0, units)})]]
 		for i in dims.size():
 			var x := float(dims[i][0])
 			var yy := 14.0 + 14.0 * i
@@ -1640,7 +1636,7 @@ class SheetCanvas extends Control:
 		var cn: Dictionary = d["canopy"]
 		var sheets: Array = (cn.get("nest", {}) as Dictionary).get("sheets", [])
 		if sheets.is_empty():
-			draw_string(font, Vector2(20, 40), "No canopy: turn it on under Origami canopy.", HORIZONTAL_ALIGNMENT_LEFT, -1,
+			draw_string(font, Vector2(20, 40), I18n.t("No canopy: turn it on under Origami canopy."), HORIZONTAL_ALIGNMENT_LEFT, -1,
 				UITheme.FONT_MD, UITheme.C_TEXT_S)
 			return
 		# Sheets that carry the same pieces are drawn once, with their count.
@@ -1666,8 +1662,7 @@ class SheetCanvas extends Control:
 		if absf(custom_minimum_size.y - want_h) > 0.5:
 			custom_minimum_size.y = want_h
 		var hl := str(owner_modal.call("highlight"))
-		draw_string(font, Vector2(pad, 24), "%s · %s sheets · score the green lines, fold to the angle shown" % [
-			str(cn["sheet"]["label"]), str(sheets.size())], HORIZONTAL_ALIGNMENT_LEFT, -1, UITheme.FONT_SM, UITheme.C_TEXT)
+		draw_string(font, Vector2(pad, 24), I18n.f("{label} · {sheets} sheets · score the green lines, fold to the angle shown", {"label": str(cn["sheet"]["label"]), "sheets": str(sheets.size())}), HORIZONTAL_ALIGNMENT_LEFT, -1, UITheme.FONT_SM, UITheme.C_TEXT)
 		for i in n:
 			var g: Dictionary = groups[i]
 			var cx := pad + (i % cols) * (cell_w + pad)
@@ -1701,7 +1696,7 @@ class SheetCanvas extends Control:
 				var pb := Vector2(rect.position.x + b.x * k, rect.end.y - b.y * k)
 				draw_dashed_line(pa, pb, UITheme.C_GREEN, 1.0, 4.0)
 				draw_string(font, (pa + pb) * 0.5 + Vector2(3, 0), str(f["text"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, UITheme.C_GREEN)
-			draw_string(font, rect.position + Vector2(0, -8), "%s × %d sheets" % [str(g["sig"]), int(g["count"])],
+			draw_string(font, rect.position + Vector2(0, -8), I18n.f("{sig} × {count} sheets", {"sig": str(g["sig"]), "count": "%d" % int(g["count"])}),
 				HORIZONTAL_ALIGNMENT_LEFT, int(rect.size.x + pad - 6.0), UITheme.FONT_XS, UITheme.C_AMBER if on else UITheme.C_TEXT_S)
 
 
@@ -1717,11 +1712,11 @@ func _refresh_tiles() -> void:
 		{"caption": "Height", "value": ToroidLabSpec.fmt_m(float(st.get("height_m", 0.0))), "tip": "Ground to the crown"},
 		{"caption": "Floor", "value": ToroidLabSpec.fmt_area(float(st.get("floor_area_m2", 0.0))), "tip": "Covered ground"},
 		{"caption": "Weight", "value": ToroidLabSpec.fmt_kg(float(bom.get("mass_kg", 0.0))), "tip": "Everything in the bill of materials"},
-		{"caption": "Solar", "value": ("%.1f kW" % (float(so.get("total_w", 0.0)) / 1000.0)) if n_pv > 0 else "None",
-			"level": "" if n_pv > 0 else "muted", "tip": "%d panels" % n_pv},
+		{"caption": "Solar", "value": (I18n.f("{total_w} kW", {"total_w": "%.1f" % ((float(so.get("total_w", 0.0)) / 1000.0))})) if n_pv > 0 else "None",
+			"level": "" if n_pv > 0 else "muted", "tip": I18n.f("{n_pv} panels", {"n_pv": "%d" % n_pv})},
 		{"caption": "Tube", "value": ToroidLabSpec.fmt_m(float(bom.get("tube_m", 0.0))), "tip": "Total tube to buy and bend"},
 		{"caption": "Canopy", "value": UiText.count(int(bom.get("sheets", 0)), "sheet"), "tip": "Sheets the canopy is cut from"}])
-	_col.set_summary("Torus", "%s high" % ToroidLabSpec.fmt_m(float(st.get("height_m", 0.0))))
-	_col.set_summary("Solar", ("%d panels" % n_pv) if n_pv > 0 else "no panels")
+	_col.set_summary("Torus", I18n.f("{height_m} high", {"height_m": ToroidLabSpec.fmt_m(float(st.get("height_m", 0.0)))}))
+	_col.set_summary("Solar", (I18n.f("{n_pv} panels", {"n_pv": "%d" % n_pv})) if n_pv > 0 else "no panels")
 	_col.set_summary("Origami canopy", UiText.count(int(bom.get("sheets", 0)), "sheet"))
 	_col.set_summary("Bill of materials", ToroidLabSpec.fmt_kg(float(bom.get("mass_kg", 0.0))))

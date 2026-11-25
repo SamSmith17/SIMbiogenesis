@@ -88,7 +88,7 @@ static func _flatten_container(u: Dictionary, qty: int, depth: int, out: Diction
 			if src.is_empty():
 				continue
 			var esc := src.duplicate()
-			esc["label"] = "%s (loose from %s)" % [esc_label, label]
+			esc["label"] = I18n.f("{esc} (loose from {label})", {"esc": esc_label, "label": label})
 			(out["items"] as Array).append(esc)
 			(out["escaped"] as Array).append({"label": esc_label, "from": label})
 

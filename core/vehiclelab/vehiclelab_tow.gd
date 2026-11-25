@@ -52,14 +52,14 @@ static func tow_check(tow: Dictionary, trailer: Dictionary) -> Array:
 	var tow_kg := float(tow.get("tow_kg", 0.0))
 	var t_mass := float(trailer.get("laden_out_kg", trailer.get("laden_kg", 0.0)))
 	if tow_kg <= 0.0:
-		out.append({"level": "warn", "text": "%s is not rated to tow." % str(tow.get("name", "The tow vehicle"))})
+		out.append({"level": "warn", "text": I18n.f("{name} is not rated to tow.", {"name": str(tow.get("name", "The tow vehicle"))})})
 	elif t_mass > tow_kg:
 		out.append({"level": "warn", "text": "The trailer weighs %d kg loaded; %s is rated to tow %d." %
 			[int(t_mass), str(tow.get("name", "the tow vehicle")), int(tow_kg)]})
 	var gcwr := float(tow.get("gcwr_kg", 0.0))
 	var pair := float(tow.get("laden_kg", 0.0)) + t_mass
 	if gcwr > 0.0 and pair > gcwr:
-		out.append({"level": "warn", "text": "Together %d kg, over the %d kg combination rating." % [int(pair), int(gcwr)]})
+		out.append({"level": "warn", "text": I18n.f("Together {pair} kg, over the {gcwr} kg combination rating.", {"pair": "%d" % int(pair), "gcwr": "%d" % int(gcwr)})})
 	var hc := hitch_class_for(tow_kg)
 	var tongue := float(trailer.get("tongue_kg", 0.0))
 	if tow_kg > 0.0 and tongue > float(hc["tongue_kg"]):

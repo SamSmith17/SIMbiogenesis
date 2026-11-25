@@ -92,7 +92,7 @@ static func add_param(parent: Control, label: String, min_v: float, max_v: float
 	row.add_child(lbl)
 	var name_of := func(v: float) -> String:
 		if not is_nan(auto_below) and v < auto_below:
-			return "%s · auto" % label
+			return I18n.f("{label} · auto", {"label": label})
 		return label
 	lbl.text = name_of.call(start)
 	var use_step := step if step > 0.0 else default_step(min_v, max_v)

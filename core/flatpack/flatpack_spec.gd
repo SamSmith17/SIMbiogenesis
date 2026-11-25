@@ -344,7 +344,7 @@ static func fmt_in(v: float, denom: int = 32) -> String:
 
 static func fmt_len(v_in: float, units: String = "in") -> String:
 	if units == "mm":
-		return "%d mm" % int(round(v_in * 25.4))
+		return I18n.f("{v_in} mm", {"v_in": "%d" % (int(round(v_in * 25.4)))})
 	return fmt_in(v_in)
 
 

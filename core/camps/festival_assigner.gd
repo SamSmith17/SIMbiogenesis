@@ -120,9 +120,7 @@ static func assign(lots: Array, roster: Array, zones_by_id: Dictionary) -> Dicti
 			cands.append([absf(usable - want), lot])
 		if cands.is_empty():
 			out["unplaced"].append(str(entry.get("id", "")))
-			out["warnings"].append("%s (%s, %.0f m²) has no fitting lot" % [
-				str(entry.get("name", entry.get("id", "?"))),
-				str(entry.get("size_class", size_class(want))), want])
+			out["warnings"].append(I18n.f("{id} ({size_class}, {want} m²) has no fitting lot", {"id": str(entry.get("name", entry.get("id", "?"))), "size_class": str(entry.get("size_class", size_class(want))), "want": "%.0f" % want}))
 			continue
 		cands.sort_custom(func(a, b):
 			if absf(float(a[0]) - float(b[0])) > 1e-6:

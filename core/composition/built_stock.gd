@@ -470,7 +470,7 @@ static func rows(st: Dictionary) -> Array:
 	var n := int(st["structures"])
 	var unk := int(st.get("unknown", 0))
 	r.append({"t": "kv", "k": "Structures", "v": UiText.count(n, "structure")
-		+ ((" · %d not known" % unk) if unk > 0 else "")})
+		+ ((I18n.f(" · {unk} not known", {"unk": "%d" % unk})) if unk > 0 else "")})
 	r.append({"t": "kv", "k": "Material in them", "v": ElementLedger.fmt_kg(float(st.get("kg", 0.0)))})
 	var el: Dictionary = st.get("elements", {})
 	if float(el.get("C", 0.0)) > 0.01:
@@ -500,5 +500,5 @@ static func describe(materials: Dictionary, max_n: int = 3) -> String:
 		var rest := 0.0
 		for j2 in range(max_n, rows.size()):
 			rest += float(rows[j2][1])
-		parts.append("%s other" % UiText.num(rest, "kg"))
+		parts.append(I18n.f("{rest} other", {"rest": UiText.num(rest, "kg")}))
 	return ", ".join(parts)

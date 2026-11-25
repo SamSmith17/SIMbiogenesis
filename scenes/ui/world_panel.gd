@@ -227,14 +227,14 @@ func _refresh() -> void:
 		var saved := float(rec.get("last_saved_unix", 0.0))
 		if saved > 0.0:
 			var dt := Time.get_datetime_dict_from_unix_time(int(saved + _utc_offset_s()))
-			bits.append("last saved %02d:%02d" % [int(dt.hour), int(dt.minute)])
+			bits.append(I18n.f("last saved {hour}:{minute}", {"hour": "%02d" % int(dt.hour), "minute": "%02d" % int(dt.minute)}))
 		else:
 			bits.append("not saved yet")
 		if str(rec.get("storage", "")) == WorldPaths.STORAGE_LEGACY:
 			bits.append("original build")
 		var others := WorldStore.worlds_on_map(rec).size() - 1
 		if others > 0:
-			bits.append("%d other world%s on this map" % [others, "" if others == 1 else "s"])
+			bits.append(I18n.f("{others} other world{others_2} on this map", {"others": "%d" % others, "others_2": "" if others == 1 else "s"}))
 		_sub_lbl.text = "  ·  ".join(bits)
 	_refresh_holds()
 
@@ -261,8 +261,7 @@ func _refresh_imagery() -> void:
 	_imagery.show_summary(st)
 	var fell: Array = st.get("fell_back", [])
 	_imagery.set_status("" if fell.is_empty() or str(st.get("mode", "")) == "saved" else
-		"Could not download all of it (offline?) — showing the saved %s imagery for: %s." % [
-		TerrainImageryPlan.tier_name(int(st.get("saved_tier", -1))), ", ".join(PackedStringArray(fell))])
+		I18n.f("Could not download all of it (offline?) — showing the saved {saved_tier} imagery for: {fell}.", {"saved_tier": TerrainImageryPlan.tier_name(int(st.get("saved_tier", -1))), "fell": ", ".join(PackedStringArray(fell))}))
 
 
 func _on_imagery_mode_chosen(mode: String) -> void:
@@ -297,7 +296,7 @@ func _refresh_holds() -> void:
 			if bool(pl.get("is_riding")):
 				where += "  (riding)"
 			rows.append(["You", where])
-	rows.append(["Terrain edits", "%d tile%s" % [int(sm.get("edited_tiles", 0)), "" if int(sm.get("edited_tiles", 0)) == 1 else "s"]])
+	rows.append(["Terrain edits", I18n.f("{edited_tiles} tile{edited_tiles_2}", {"edited_tiles": "%d" % (int(sm.get("edited_tiles", 0))), "edited_tiles_2": "" if int(sm.get("edited_tiles", 0)) == 1 else "s"})])
 	rows.append(["Placed things", str(int(sm.get("props", 0)))])
 	rows.append(["Lights", str(int(sm.get("lights", 0)))])
 	rows.append(["Camps", str(int(sm.get("camps", 0)))])
@@ -352,7 +351,7 @@ func _on_copy_pressed() -> void:
 func _do_copy() -> void:
 	var copy := WorldSession.save_copy(_main, _copy_name.text)
 	_copy_row.visible = false
-	_status.text = ("Copy saved as “%s”. You are still playing this world." % WorldStore.display_name(copy)) \
+	_status.text = (I18n.f("Copy saved as “{copy}”. You are still playing this world.", {"copy": WorldStore.display_name(copy)})) \
 		if not copy.is_empty() else "Could not copy this world."
 	_refresh()
 
@@ -374,6 +373,6 @@ func _on_exit_pressed() -> void:
 
 func _on_adopt_pressed() -> void:
 	var rec := WorldSession.adopt_session(_main)
-	_status.text = ("This session is now the world “%s”." % WorldStore.display_name(rec)) \
+	_status.text = (I18n.f("This session is now the world “{rec}”.", {"rec": WorldStore.display_name(rec)})) \
 		if not rec.is_empty() else "Could not make a world from this session."
 	_refresh()

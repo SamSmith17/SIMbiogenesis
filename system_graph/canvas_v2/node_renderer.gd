@@ -55,5 +55,5 @@ func draw_badge(canvas: CanvasItem, rect: Rect2, label: String, accent: Color,
 	canvas.draw_style_box(sb_glow, bg)
 
 	canvas.draw_string(fnt, bg.position + Vector2(pad.x, pad.y + size.y * 0.82),
-		label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs,
+		I18n.t(label), HORIZONTAL_ALIGNMENT_LEFT, -1, fs,
 		Color(accent.r * 1.35, accent.g * 1.35, accent.b * 1.35, 1.0).clamp())

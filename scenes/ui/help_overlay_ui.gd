@@ -308,7 +308,7 @@ func _apply_search() -> void:
 		_no_match.queue_free()
 		_no_match = null
 	if not any:
-		_no_match = EmptyState.make("search", "No key matches “%s”." % _search.text.strip_edges())
+		_no_match = EmptyState.make("search", I18n.f("No key matches “{search}”.", {"search": _search.text.strip_edges()}))
 		_rows_container.add_child(_no_match)
 		_rows_container.move_child(_no_match, 0)
 
@@ -385,5 +385,5 @@ func _controller_label(action: String) -> String:
 		return "—"
 	for ev in InputMap.action_get_events(action):
 		if ev is InputEventJoypadButton:
-			return "Pad %d" % (ev as InputEventJoypadButton).button_index
+			return I18n.f("Pad {button_index}", {"button_index": "%d" % ((ev as InputEventJoypadButton).button_index)})
 	return "—"

@@ -686,7 +686,7 @@ func _record_picks(beams: Array, parts: Array, assembly: String) -> void:
 			var lo := Vector3(minf(a.x, c.x), minf(a.y, c.y), minf(a.z, c.z)) - Vector3.ONE * r
 			var hi := Vector3(maxf(a.x, c.x), maxf(a.y, c.y), maxf(a.z, c.z)) + Vector3.ONE * r
 			bb = AABB(lo, hi - lo)
-		_picks.append({"kind": "beam", "label": "%s (%s, %.0f mm)" % [str(bd["label"]), str(p["label"]), a.distance_to(c) * 1000.0], "aabb": bb,
+		_picks.append({"kind": "beam", "label": I18n.f("{label} ({label_2}, {c} mm)", {"label": str(bd["label"]), "label_2": str(p["label"]), "c": "%.0f" % (a.distance_to(c) * 1000.0)}), "aabb": bb,
 			"assembly": assembly, "group": str(bd["group"]), "id": str(bd.get("id", ""))})
 	for pt in parts:
 		var pd: Dictionary = pt

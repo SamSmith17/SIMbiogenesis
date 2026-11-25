@@ -254,7 +254,7 @@ func _build_vawt(d: Dictionary, stat: Dictionary, rot: Dictionary, gen_sts: Dict
 		else:
 			for z in heights:
 				add_tris(_st(rot, "hub"), WindLabMesh.ring(disc_r, 0.0, float(z), float(z) + tsh, 64), xf)
-		_pick("Blades (%d × %s)" % [int(r["blades"]) * stages, str(WindLabParts.sheet(str(s["build"]["sheet"]))["label"])],
+		_pick(I18n.f("Blades ({blades} × {label})", {"blades": "%d" % (int(r["blades"]) * stages), "label": str(WindLabParts.sheet(str(s["build"]["sheet"]))["label"])}),
 			AABB(Vector3(-R_mm * MM, yb, -R_mm * MM), Vector3(2 * R_mm * MM, h * MM, 2 * R_mm * MM)))
 	else:
 		# Darrieus / helical: airfoil blades on arms.
@@ -277,7 +277,7 @@ func _build_vawt(d: Dictionary, stat: Dictionary, rot: Dictionary, gen_sts: Dict
 				GantryLabDetail._xf = Transform3D.IDENTITY
 				GantryLabDetail.bar(_st(rot, "frame"), Vector3(cos(a) * hr2 * MM, z2 * MM, -sin(a) * hr2 * MM),
 					Vector3(cos(a) * (R - 10.0) * MM, z2 * MM, -sin(a) * (R - 10.0) * MM), maxf(float(r["chord_mm"]) * 0.5, 25.0) * MM, 5.0 * MM)
-		_pick("Blades (%d × %s %s)" % [nb, str(WindLabParts.airfoil(str(r["airfoil"]))["label"]), str(WindLabParts.solid(str(s["build"]["solid"]))["label"])],
+		_pick(I18n.f("Blades ({nb} × {label} {label_2})", {"nb": "%d" % nb, "label": str(WindLabParts.airfoil(str(r["airfoil"]))["label"]), "label_2": str(WindLabParts.solid(str(s["build"]["solid"]))["label"])}),
 			AABB(Vector3(-R * MM, yb, -R * MM), Vector3(2 * R * MM, h * MM, 2 * R * MM)))
 	# Shaft, generator, drive.
 	var glen := float(gen["len_mm"]) * MM
@@ -290,7 +290,7 @@ func _build_vawt(d: Dictionary, stat: Dictionary, rot: Dictionary, gen_sts: Dict
 			_emit_gen(rot, gen, local, Vector3.DOWN)
 			GantryLabDetail._xf = Transform3D.IDENTITY
 			GantryLabDetail.cyl_y(_st(stat, "alu"), mtop - 0.012, mtop + 0.012, 0.009, 14)
-			_pick("%s (its body turns with the rotor)" % str(gen["label"]), AABB(Vector3(-0.03, face, -0.03), Vector3(0.06, glen, 0.06)))
+			_pick(I18n.f("{label} (its body turns with the rotor)", {"label": str(gen["label"])}), AABB(Vector3(-0.03, face, -0.03), Vector3(0.06, glen, 0.06)))
 		"on_shaft":
 			var face2 := float(lay["gen_face"])
 			_emit_gen(stat, gen, Vector3(0.0, face2, 0.0), Vector3.UP)
@@ -305,7 +305,7 @@ func _build_vawt(d: Dictionary, stat: Dictionary, rot: Dictionary, gen_sts: Dict
 			var bod := float(bg.get("od", 22.0)) * MM
 			for by in [mtop + 0.01, yb - 0.02]:
 				GantryLabDetail.box(_st(stat, "cast"), Vector3(0, float(by), 0), Vector3(bod * 2.2, 0.025, bod * 2.2))
-			_pick("Bearings %s on a Ø %.0f mm shaft" % [str(bg.get("id", "")), sd * 1000.0], AABB(Vector3(-bod, mtop, -bod), Vector3(2 * bod, yb - mtop, 2 * bod)))
+			_pick(I18n.f("Bearings {id} on a Ø {sd} mm shaft", {"id": str(bg.get("id", "")), "sd": "%.0f" % (sd * 1000.0)}), AABB(Vector3(-bod, mtop, -bod), Vector3(2 * bod, yb - mtop, 2 * bod)))
 			var dt := str(s["drive"]["type"])
 			var pd1 := maxf(float(d["driver_pd_mm"]), 40.0) * MM
 			var pd2 := maxf(float(d["driven_pd_mm"]), 15.0) * MM
@@ -379,7 +379,7 @@ func _build_hawt(d: Dictionary, stat: Dictionary, rot: Dictionary, yaw_sts: Dict
 		var vh := sqrt(va / 1.5)
 		var vl := vh * 1.5
 		GantryLabDetail.box(_st(yaw_sts, "vane"), Vector3(0, hub_y + boom * 0.15 + vh * 0.2, boom - vl * 0.4), Vector3(0.004, vh, vl))
-		_pick("Tail vane %.0f cm², boom %.0f mm" % [float(tl["vane_cm2"]), float(tl["boom_mm"])],
+		_pick(I18n.f("Tail vane {vane_cm2} cm², boom {boom_mm} mm", {"vane_cm2": "%.0f" % float(tl["vane_cm2"]), "boom_mm": "%.0f" % float(tl["boom_mm"])}),
 			AABB(Vector3(-0.01, mtop + hub_y, boom - vl), Vector3(0.02, vh * 1.5, vl)))
 	_pick(str(gen["label"]), AABB(Vector3(-gdia * 0.5, mtop + hub_y - gdia * 0.5, front), Vector3(gdia, gdia, glen)))
 	# The rotor on the generator's shaft, in front.
@@ -416,7 +416,7 @@ func _build_hawt(d: Dictionary, stat: Dictionary, rot: Dictionary, yaw_sts: Dict
 			var a1 := TAU * float(k + 1) / 48.0
 			GantryLabDetail.cyl(_st(rot, "frame"), Vector3(cos(a0), sin(a0), 0.0) * R * 0.98, Vector3(cos(a1), sin(a1), 0.0) * R * 0.98, 0.006, 6)
 	var Rm := float(d["R_m"])
-	_pick("Rotor: %d × %s blades, Ø %s" % [nb, str(WindLabAero.hawt_airfoil(s)["label"]), WindLabSpec.fmt_len(float(r["d_mm"]))],
+	_pick(I18n.f("Rotor: {nb} × {label} blades, Ø {d_mm}", {"nb": "%d" % nb, "label": str(WindLabAero.hawt_airfoil(s)["label"]), "d_mm": WindLabSpec.fmt_len(float(r["d_mm"]))}),
 		AABB(Vector3(-Rm, mtop + hub_y - Rm, front - 0.2), Vector3(2 * Rm, 2 * Rm, 0.25)))
 
 

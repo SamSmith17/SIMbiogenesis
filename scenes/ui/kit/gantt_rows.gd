@@ -288,7 +288,7 @@ func _draw() -> void:
 			draw_rect(Rect2(0, y, size.x, h), Color(1, 1, 1, 0.025), true)
 		draw_line(Vector2(0, y + h), Vector2(size.x, y + h), Color(UITheme.C_BORDER, 0.25), 1.0)
 		var lbl := UiText.fit(fnt, str(row.get("label", "")), fs + 1, label_w - 10.0)
-		draw_string(fnt, Vector2(6, y + ROW_PAD + 13), lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, fs + 1, UITheme.C_TEXT)
+		draw_string(fnt, Vector2(6, y + ROW_PAD + 13), I18n.t(lbl), HORIZONTAL_ALIGNMENT_LEFT, -1, fs + 1, UITheme.C_TEXT)
 		var sub := str(row.get("sub", ""))
 		if not sub.is_empty() and h > LANE_H + ROW_PAD * 2.0 - 1.0:
 			draw_string(fnt, Vector2(6, y + ROW_PAD + 26), UiText.fit(fnt, sub, fs - 1, label_w - 10.0),
@@ -342,7 +342,7 @@ func _draw_seg(r: int, i: int, s: Dictionary, fnt: Font, fs: int) -> void:
 			var lum := col.r * 0.299 + col.g * 0.587 + col.b * 0.114
 			var ink := Color(0.05, 0.07, 0.11, 0.96) if lum >= 0.50 else Color(0.95, 0.97, 1.0, 0.96)
 			var txt2 := UiText.fit(fnt, str(s.get("label", "")), fs, rc.size.x - 6.0)
-			draw_string(fnt, Vector2(rc.position.x + 4, rc.position.y + 12), txt2,
+			draw_string(fnt, Vector2(rc.position.x + 4, rc.position.y + 12), I18n.t(txt2),
 				HORIZONTAL_ALIGNMENT_LEFT, -1, fs, ink)
 	if hot or sel:
 		draw_rect(rc.grow(1.0), Color(1, 1, 1, 0.9 if sel else 0.6), false, 1.5)

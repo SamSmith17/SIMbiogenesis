@@ -89,15 +89,12 @@ static func key_matches(key: String, lat: float, lon: float, half_m: float) -> b
 
 ## One line for the Terrain options panel: what a load at these sizes builds.
 static func describe(world_half_m: float, detail_half_m: float, osm_half_m: float) -> String:
-	return "Builds a %s world, a %s hi-res patch and %s of map data." % [
-		format_side(side_from_half(world_half_m)),
-		format_side(side_from_half(detail_half_m)),
-		format_side(side_from_half(osm_half_m))]
+	return I18n.f("Builds a {world_half_m} world, a {detail_half_m} hi-res patch and {osm_half_m} of map data.", {"world_half_m": format_side(side_from_half(world_half_m)), "detail_half_m": format_side(side_from_half(detail_half_m)), "osm_half_m": format_side(side_from_half(osm_half_m))})
 
 
 static func format_side(side_m: float) -> String:
 	if side_m >= 10000.0:
-		return "%.0f km" % (side_m / 1000.0)
+		return I18n.f("{side_m} km", {"side_m": "%.0f" % ((side_m / 1000.0))})
 	if side_m >= 1000.0:
-		return "%s km" % String.num(side_m / 1000.0, 1)
+		return I18n.f("{side_m} km", {"side_m": String.num(side_m / 1000.0, 1)})
 	return "%.0f m" % side_m

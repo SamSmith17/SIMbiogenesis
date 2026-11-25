@@ -155,7 +155,7 @@ func _add_template(tpl_idx: int) -> void:
 		_autos.append(spec)
 		expanded[spec["id"]] = false
 	_commit(true)
-	message.emit("Added %s" % UiText.count((tpl.get("specs", []) as Array).size(), "automation"))
+	message.emit(I18n.f("Added {specs}", {"specs": UiText.count((tpl.get("specs", []) as Array).size(), "automation")}))
 
 
 func _add_custom() -> void:
@@ -559,7 +559,7 @@ func _build_sub_fields(parent: VBoxContainer, kind: String, ai: int, path_base: 
 						add_text_row(parent, "Entity id", eid, patch.call("entity_id"))
 					var o := _option(settable, key)
 					var unit := str(o.get("unit", ""))
-					add_spin_row(parent, "Value" if unit.is_empty() else "Value (%s)" % unit,
+					add_spin_row(parent, "Value" if unit.is_empty() else I18n.f("Value ({unit})", {"unit": unit}),
 						float(sub.get("value", 0.0)),
 						float(o.get("min", -1.0e6)), float(o.get("max", 1.0e6)), float(o.get("step", 0.01)),
 						patch.call("value"))
@@ -836,16 +836,16 @@ static func summarize(aut: Dictionary) -> String:
 			then_s += (" → " if not then_s.is_empty() else "") + piece
 	if then_s.is_empty():
 		then_s = "(no action)"
-	var txt := "When %s  →  %s" % [when_s, then_s]
+	var txt := I18n.f("When {when_s}  →  {then_s}", {"when_s": when_s, "then_s": then_s})
 	if not conds.is_empty():
-		txt += "\nIf: %s" % UiText.count(conds.size(), "condition")
+		txt += I18n.f("\nIf: {conds}", {"conds": UiText.count(conds.size(), "condition")})
 	return txt
 
 
 static func summarize_trigger(t: Dictionary) -> String:
 	match str(t.get("kind", "")):
 		"time":
-			return "time %s" % fmt_hour(float(t.get("at_hour", 0.0)))
+			return I18n.f("time {at_hour}", {"at_hour": fmt_hour(float(t.get("at_hour", 0.0)))})
 		"sun":
 			var event := str(t.get("event", "sunset"))
 			var off := float(t.get("offset_hours", 0.0))
@@ -864,7 +864,7 @@ static func summarize_trigger(t: Dictionary) -> String:
 					friendly = "load W"
 				_:
 					if ent.begins_with("tank.") and ent.ends_with(".level"):
-						friendly = "fill %s" % ent.trim_prefix("tank.").trim_suffix(".level")
+						friendly = I18n.f("fill {trim_suffix}", {"trim_suffix": ent.trim_prefix("tank.").trim_suffix(".level")})
 					elif ent.begins_with("resource.") and ent.ends_with(".level"):
 						friendly = ent.trim_prefix("resource.").trim_suffix(".level") + " fill"
 			var parts: Array = []
@@ -892,7 +892,7 @@ static func summarize_action(a: Dictionary) -> String:
 		"set_value":
 			return "set %s = %s" % [str(a.get("entity_id", "")), String.num(float(a.get("value", 0.0)), 3)]
 		"delay":
-			return "wait %.0fs" % float(a.get("delay_seconds", 0.0))
+			return I18n.f("wait {delay_seconds}s", {"delay_seconds": "%.0f" % (float(a.get("delay_seconds", 0.0)))})
 	return ""
 
 

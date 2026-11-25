@@ -72,7 +72,7 @@ func run(ctx: TourContext) -> void:
 	ctx.require(bool(m.get("analemma_mode")), "analemma mode switched on")
 	ctx.caption("∞: a day per frame, always at solar noon", 3.0)
 	await _until_days(ctx, 200)
-	ctx.caption("The sun's figure-eight for %.1f° N — stars kept up through daylight" % lat, 4.0)
+	ctx.caption(I18n.f("The sun's figure-eight for {lat}° N — stars kept up through daylight", {"lat": "%.1f" % lat}), 4.0)
 	await _until_days(ctx, 380)
 	await ctx.hero()
 	await ctx.wait(1.0)

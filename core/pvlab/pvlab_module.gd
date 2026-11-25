@@ -644,9 +644,7 @@ static func describe(spec: Dictionary) -> String:
 	var s := resolve(spec)
 	var e := electrical(s)
 	var c: Dictionary = s["cells"]
-	return "%.0f W · %d×%d %s %s · %.0f × %.0f mm" % [float(e["wmp"]), int(c["cols"]), int(c["rows"]),
-		str((PvLabCells.CUTS[str(c["cut"])] as Dictionary)["label"]).to_lower(),
-		str(PvLabCells.tech(str(c["tech"]))["label"]), float(s["dims_mm"]["h"]), float(s["dims_mm"]["w"])]
+	return I18n.f("{wmp} W · {cols}×{rows} {label} {label_2} · {h} × {w} mm", {"wmp": "%.0f" % float(e["wmp"]), "cols": "%d" % int(c["cols"]), "rows": "%d" % int(c["rows"]), "label": str((PvLabCells.CUTS[str(c["cut"])] as Dictionary)["label"]).to_lower(), "label_2": str(PvLabCells.tech(str(c["tech"]))["label"]), "h": "%.0f" % float(s["dims_mm"]["h"]), "w": "%.0f" % float(s["dims_mm"]["w"])})
 
 
 static func _merge(defaults: Dictionary, over: Variant) -> Dictionary:

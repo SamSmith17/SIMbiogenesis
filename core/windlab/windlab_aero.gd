@@ -98,7 +98,7 @@ static func cp_model(s: Dictionary, design_v: float = 6.0) -> Dictionary:
 			lam = SAV_LAM
 			var ov := float(r["overlap"])
 			var f_ov := maxf(1.0 - pow((ov - 0.15) / 0.40, 2.0), 0.5)
-			factors.append({"label": "Overlap %.2f (best ~0.15)" % ov, "value": f_ov})
+			factors.append({"label": I18n.f("Overlap {ov} (best ~0.15)", {"ov": "%.2f" % ov}), "value": f_ov})
 			cp *= f_ov
 			if int(r["blades"]) == 3:
 				cp *= 0.82
@@ -111,7 +111,7 @@ static func cp_model(s: Dictionary, design_v: float = 6.0) -> Dictionary:
 			if tw > 0.0:
 				var f_tw := 1.0 - 0.0006 * tw
 				cp *= f_tw
-				factors.append({"label": "Twisted %.0f°" % tw, "value": f_tw})
+				factors.append({"label": I18n.f("Twisted {tw}°", {"tw": "%.0f" % tw}), "value": f_tw})
 			# The worst static torque: a single two-bucket stage has angles it
 			# will not start from; two stages, three buckets or a ≥ 90° twist
 			# are positive all the way round (Blackwell et al. 1977).
@@ -130,7 +130,7 @@ static func cp_model(s: Dictionary, design_v: float = 6.0) -> Dictionary:
 			var cp_paper := float(ts[0]) * float(tl[0]) / 0.181
 			cp = SAV_CP * UGR_GAIN * cp_paper / UGR_REF_CP
 			lam = clampf(float(ts[1]) + (float(tl[1]) - 0.5), 0.4, 0.9)
-			factors.append({"label": "Semicircle S = %.2f D, tail L = %.2f R (paper Cp %.3f)" % [sr, lr, cp_paper], "value": cp_paper / UGR_REF_CP})
+			factors.append({"label": I18n.f("Semicircle S = {sr} D, tail L = {lr} R (paper Cp {cp_paper})", {"sr": "%.2f" % sr, "lr": "%.2f" % lr, "cp_paper": "%.3f" % cp_paper}), "value": cp_paper / UGR_REF_CP})
 			var out_s := maxf(maxf(0.25 - sr, sr - 0.45), 0.0)
 			var out_l := maxf(maxf(0.9 - lr, lr - 1.3), 0.0)
 			if out_s > 0.0 or out_l > 0.0:
@@ -145,19 +145,19 @@ static func cp_model(s: Dictionary, design_v: float = 6.0) -> Dictionary:
 			lam = LENZ_LAM
 			var cf := float(r["chord_frac"])
 			var f_c := maxf(1.0 - pow((cf - 0.30) / 0.25, 2.0), 0.5)
-			factors.append({"label": "Wing chord %.2f D (best ~0.30)" % cf, "value": f_c})
+			factors.append({"label": I18n.f("Wing chord {cf} D (best ~0.30)", {"cf": "%.2f" % cf}), "value": f_c})
 			cp *= f_c
 			var sd := float(r["set_deg"])
 			var f_s := maxf(1.0 - pow((sd - 15.0) / 30.0, 2.0), 0.5)
-			factors.append({"label": "Wing set %.0f° (best ~15°)" % sd, "value": f_s})
+			factors.append({"label": I18n.f("Wing set {sd}° (best ~15°)", {"sd": "%.0f" % sd}), "value": f_s})
 			cp *= f_s
 			var nb := int(r["blades"])
 			if nb != 3:
 				var f_b := 0.9 if nb == 2 else 0.95
 				cp *= f_b
-				factors.append({"label": "%d wings (3 is the design)" % nb, "value": f_b})
+				factors.append({"label": I18n.f("{nb} wings (3 is the design)", {"nb": "%d" % nb}), "value": f_b})
 			cq_start = 0.12 if nb >= 3 else 0.06
-			notes.append("Lenz claims Cp 0.38; small-rotor tests found 0.06–0.09. The designer uses %.2f." % LENZ_CP)
+			notes.append(I18n.f("Lenz claims Cp 0.38; small-rotor tests found 0.06–0.09. The designer uses {lenz_cp}.", {"lenz_cp": "%.2f" % LENZ_CP}))
 		"darrieus_h", "helical":
 			var nb2 := int(r["blades"])
 			var c := float(r["chord_mm"])
@@ -165,19 +165,19 @@ static func cp_model(s: Dictionary, design_v: float = 6.0) -> Dictionary:
 			lam = clampf(1.5 / sqrt(maxf(sigma, 0.02)), 1.6, 7.0)
 			var f_sig := maxf(1.0 - 2.5 * pow(sigma - DAR_SIGMA, 2.0), 0.4)
 			cp = DAR_CP * f_sig
-			factors.append({"label": "Solidity N·c/D = %.2f (best ~%.2f)" % [sigma, DAR_SIGMA], "value": f_sig})
+			factors.append({"label": I18n.f("Solidity N·c/D = {sigma} (best ~{dar_sigma})", {"sigma": "%.2f" % sigma, "dar_sigma": "%.2f" % DAR_SIGMA}), "value": f_sig})
 			var af := WindLabParts.airfoil(str(r["airfoil"]))
 			var re := lam * design_v * c * 0.001 / WindLabParts.AIR_NU
 			var f_re := clampf(0.55 + 0.45 * log(maxf(re, 1.0) / 3.0e4) / log(10.0), 0.35, 1.05)
 			cp *= f_re
-			factors.append({"label": "Blade Reynolds number %s" % _fmt_re(re), "value": f_re})
+			factors.append({"label": I18n.f("Blade Reynolds number {re}", {"re": _fmt_re(re)}), "value": f_re})
 			var f_ld := clampf(pow(float(af["ld"]) / 30.0, 0.15), 0.7, 1.08)
 			cp *= f_ld
 			factors.append({"label": str(af["label"]), "value": f_ld})
 			var bar := float(r["h_mm"]) / maxf(c, 1.0)
 			var f_tip := clampf(1.0 - 1.2 / maxf(bar, 1.0), 0.6, 1.0)
 			cp *= f_tip
-			factors.append({"label": "Blade aspect H/c = %.1f (tip losses)" % bar, "value": f_tip})
+			factors.append({"label": I18n.f("Blade aspect H/c = {bar} (tip losses)", {"bar": "%.1f" % bar}), "value": f_tip})
 			m["sigma"] = sigma
 			m["re"] = re
 			if t == "helical":
@@ -204,7 +204,7 @@ static func cp_model(s: Dictionary, design_v: float = 6.0) -> Dictionary:
 				var f_p := maxf(1.0 - pow(pitch / 25.0, 2.0), 0.2)
 				cp *= f_p
 				lam *= clampf(1.0 - pitch * 0.025, 0.4, 1.5)
-				factors.append({"label": "Pitched %+.0f°" % pitch, "value": f_p})
+				factors.append({"label": I18n.f("Pitched {pitch}°", {"pitch": "%+.0f" % pitch}), "value": f_p})
 			# A twisted blade's root runs at a steep angle, so the standing rotor
 			# makes a little torque (small 3-blade turbines start ~2.5–3.5 m/s).
 			cq_start = 0.03 * float(r["blades"]) / 3.0 * (1.0 + maxf(pitch, 0.0) / 8.0)
@@ -214,7 +214,7 @@ static func cp_model(s: Dictionary, design_v: float = 6.0) -> Dictionary:
 			var nb3 := int(r["blades"])
 			var f_n := clampf(1.0 - absf(float(nb3) - 15.0) * 0.012, 0.8, 1.0)
 			cp *= f_n
-			factors.append({"label": "%d blades" % nb3, "value": f_n})
+			factors.append({"label": I18n.f("{nb3} blades", {"nb3": "%d" % nb3}), "value": f_n})
 			cq_start = 0.45
 	# End plates / hub and aspect ratio for the drag rotors.
 	if t in ["savonius", "ugrinsky", "lenz2"]:
@@ -225,7 +225,7 @@ static func cp_model(s: Dictionary, design_v: float = 6.0) -> Dictionary:
 		if ar < 1.0:
 			var f_ar := clampf(0.7 + 0.3 * ar, 0.7, 1.0)
 			cp *= f_ar
-			factors.append({"label": "Squat rotor H/D %.2f" % ar, "value": f_ar})
+			factors.append({"label": I18n.f("Squat rotor H/D {ar}", {"ar": "%.2f" % ar}), "value": f_ar})
 	cp = clampf(cp, 0.005, BETZ)
 	m["cp_max"] = cp
 	m["lam_opt"] = lam
@@ -336,16 +336,16 @@ static func hawt_cp(s: Dictionary, design_v: float) -> Dictionary:
 	var t2 := 0.57 * lam * lam / (ld * (lam + 1.0 / (2.0 * b)))
 	var cp := maxf(t1 - t2, 0.02)
 	var factors := [
-		{"label": "%d blades at λ %.1f (ideal with tip losses %.3f)" % [int(b), lam, t1], "value": t1 / BETZ},
-		{"label": "%s at Re %s: L/D %.0f (drag costs %.3f)" % [str(af["label"]), _fmt_re(re), ld, t2], "value": cp / maxf(t1, 1e-6)},
+		{"label": I18n.f("{b} blades at λ {lam} (ideal with tip losses {t1})", {"b": "%d" % int(b), "lam": "%.1f" % lam, "t1": "%.3f" % t1}), "value": t1 / BETZ},
+		{"label": I18n.f("{label} at Re {re}: L/D {ld} (drag costs {t2})", {"label": str(af["label"]), "re": _fmt_re(re), "ld": "%.0f" % ld, "t2": "%.3f" % t2}), "value": cp / maxf(t1, 1e-6)},
 	]
 	if str(r["construction"]) == "pvc_pipe":
-		factors.append({"label": "Cut from %s pipe: a curved plate section" % fmt_pipe(float(r["pipe_d_mm"])), "value": 1.0})
+		factors.append({"label": I18n.f("Cut from {pipe_d_mm} pipe: a curved plate section", {"pipe_d_mm": fmt_pipe(float(r["pipe_d_mm"]))}), "value": 1.0})
 	return {"cp": cp, "re": re, "ld_eff": ld, "factors": factors}
 
 
 static func fmt_pipe(d_mm: float) -> String:
-	return "%.0f mm" % d_mm
+	return I18n.f("{d_mm} mm", {"d_mm": "%.0f" % d_mm})
 
 
 static func _hawt_airfoil_id(s: Dictionary) -> String:

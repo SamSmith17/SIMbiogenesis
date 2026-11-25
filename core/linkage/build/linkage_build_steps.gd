@@ -263,7 +263,7 @@ static func duplicate_step(bs: Dictionary, id: String) -> Variant:
 		return null
 	var src: Dictionary = (bs["steps"][i] as Dictionary).duplicate(true)
 	src.erase("id")
-	src["title"] = "%s (copy)" % str(src.get("title", ""))
+	src["title"] = I18n.f("{title} (copy)", {"title": str(src.get("title", ""))})
 	var copy := create_step(str(src.get("kind", "view")), src)
 	(bs["steps"] as Array).insert(i + 1, copy)
 	return copy
@@ -673,12 +673,11 @@ static func bench_summary(groups: Array, opts: Dictionary = {}) -> String:
 	for g in groups:
 		var stock := ""
 		if bool(opts.get("stock", false)):
-			stock = " from %s in stock" % js_fixed(stock_length_for(float(g["length"]), opts.get("stockLengthIn")), 0)
+			stock = I18n.f(" from {stocklengthin} in stock", {"stocklengthin": js_fixed(stock_length_for(float(g["length"]), opts.get("stockLengthIn")), 0)})
 		var labels: PackedStringArray = []
 		for st in g["stackTypes"]:
 			labels.append(stack_type_label(str(st)))
-		lines.append("%d × %s · %s in%s" % [int(g["count"]),
-			"/".join(labels) if not labels.is_empty() else "beam", js_fixed(float(g["length"]), 1), stock])
+		lines.append(I18n.f("{count} × {is_empty} · {length} in{stock}", {"count": "%d" % int(g["count"]), "is_empty": "/".join(labels) if not labels.is_empty() else "beam", "length": js_fixed(float(g["length"]), 1), "stock": stock}))
 	return "\n".join(lines)
 
 
@@ -817,10 +816,10 @@ static func generate_default(data: Dictionary, opts: Dictionary = {}) -> Array:
 		var labels: PackedStringArray = []
 		for st in g["stackTypes"]:
 			labels.append(stack_type_label(str(st)))
-		var offcut := (" (from %s stock, %s offcut)" % [fmt_in(stock), fmt_in(stock - glen)]) if stock > glen + 1e-6 else ""
+		var offcut := (I18n.f(" (from {stock} stock, {glen} offcut)", {"stock": fmt_in(stock), "glen": fmt_in(stock - glen)})) if stock > glen + 1e-6 else ""
 		mk.call("cut", {
-			"title": "Cut %d × %s to %s" % [int(g["count"]), " / ".join(labels), fmt_in(glen)],
-			"notes": "%d pieces of %s × %s stock, %s long%s." % [int(g["count"]), fmt_in(float(g["w"])), fmt_in(float(g["t"])), fmt_in(glen), offcut],
+			"title": I18n.f("Cut {count} × {labels} to {glen}", {"count": "%d" % int(g["count"]), "labels": " / ".join(labels), "glen": fmt_in(glen)}),
+			"notes": I18n.f("{count} pieces of {w} × {t} stock, {glen} long{offcut}.", {"count": "%d" % int(g["count"]), "w": fmt_in(float(g["w"])), "t": fmt_in(float(g["t"])), "glen": fmt_in(glen), "offcut": offcut}),
 			"targets": _selectors_for_beam_set(g["beams"], data, parts),
 			"op": {"stockLengthIn": stock_explicit if (stock_explicit is float or stock_explicit is int) and float(stock_explicit) > 0.0 else null, "kerfIn": 0.125},
 		})
@@ -871,10 +870,8 @@ static func generate_default(data: Dictionary, opts: Dictionary = {}) -> Array:
 				if not throughs.has(tw):
 					throughs.append(tw)
 			mk.call("drill", {
-				"title": "Drill %d × %s (%d hole%s)" % [(pt["beams"] as Array).size(), " / ".join(st_labels),
-					holes.size(), "" if holes.size() == 1 else "s"],
-				"notes": "Holes from the left end: %s. Ø %s through the %s." % [", ".join(pos_txt), fmt_in(dia),
-					" and ".join(PackedStringArray(throughs))],
+				"title": I18n.f("Drill {beams} × {st_labels} ({holes} hole{holes_2})", {"beams": "%d" % ((pt["beams"] as Array).size()), "st_labels": " / ".join(st_labels), "holes": "%d" % holes.size(), "holes_2": "" if holes.size() == 1 else "s"}),
+				"notes": I18n.f("Holes from the left end: {pos}. Ø {dia} through the {throughs}.", {"pos": ", ".join(pos_txt), "dia": fmt_in(dia), "throughs": " and ".join(PackedStringArray(throughs))}),
 				"targets": _selectors_for_beam_set(pt["beams"], data, parts),
 				"op": {"bitDiameterIn": dia if dia != 0.0 else null, "holes": "auto"},
 			})
@@ -941,17 +938,17 @@ static func generate_default(data: Dictionary, opts: Dictionary = {}) -> Array:
 
 	# Bottom assembly
 	each_module.call("bottom-hbeams", func(i, m): return {"kind": "place",
-		"title": "%s: set bottom H-beams" % m,
+		"title": I18n.f("{m}: set bottom H-beams", {"m": m}),
 		"notes": "Stack the bottom horizontal beams with their washers between layers.",
 		"targets": [{"kind": "beam", "stackType": "horizontal-bottom", "moduleIndex": i}],
 		"op": {"approach": "above", "travelIn": 24}})
 	each_module.call("bottom-brackets", func(i, m): return {"close": DOWN, "kind": "place",
-		"title": "%s: fit the bottom brackets" % m,
+		"title": I18n.f("{m}: fit the bottom brackets", {"m": m}),
 		"notes": "Seat the U-brackets on the bottom stack with the hole aligned to the pivot.",
 		"targets": [{"kind": "bracket", "moduleIndex": i, "ring": "bottom"}, {"kind": "placement", "moduleIndex": i, "ring": "bottom"}],
 		"op": {"approach": "above", "travelIn": 12}})
 	each_module.call("bottom-bracket-bolts", func(i, m): return {"close": DOWN, "kind": "fasten",
-		"title": "%s: bolt the bottom ring pivots and brackets" % m,
+		"title": I18n.f("{m}: bolt the bottom ring pivots and brackets", {"m": m}),
 		"notes": "Bolt the H-beam centre pivot, then bolt each bracket down through the bottom H-beam stack.",
 		"targets": [{"kind": "bolt", "boltType": "hstack", "moduleIndex": i, "ring": "bottom"},
 			{"kind": "bolt", "boltType": "hpivot", "moduleIndex": i, "ring": "bottom"},
@@ -960,17 +957,17 @@ static func generate_default(data: Dictionary, opts: Dictionary = {}) -> Array:
 
 	# Top assembly, built on the ground beside the bottom ring as a mirror.
 	each_module.call("top-hbeams", func(i, m): return {"kind": "place",
-		"title": "%s: set top H-beams (mirror of the bottom ring)" % m,
+		"title": I18n.f("{m}: set top H-beams (mirror of the bottom ring)", {"m": m}),
 		"notes": "Build the top ring beside the bottom ring, mirrored, with brackets facing down.",
 		"targets": [{"kind": "beam", "stackType": "horizontal-top", "moduleIndex": i}],
 		"op": {"approach": "above", "travelIn": 24, "parkOffset": parked.duplicate()}})
 	each_module.call("top-brackets", func(i, m): return {"close": DOWN, "kind": "place",
-		"title": "%s: fit the top brackets" % m,
+		"title": I18n.f("{m}: fit the top brackets", {"m": m}),
 		"notes": "Seat the top U-brackets on the top stack, opening downward.",
 		"targets": [{"kind": "bracket", "moduleIndex": i, "ring": "top"}, {"kind": "placement", "moduleIndex": i, "ring": "top"}],
 		"op": {"approach": "above", "travelIn": 12, "parkOffset": parked.duplicate()}})
 	each_module.call("top-bracket-bolts", func(i, m): return {"close": DOWN, "kind": "fasten",
-		"title": "%s: bolt the top ring pivots and brackets" % m,
+		"title": I18n.f("{m}: bolt the top ring pivots and brackets", {"m": m}),
 		"notes": "Bolt the top H-beam centre pivot, then bolt each top bracket through the top H-beam stack.",
 		"targets": [{"kind": "bolt", "boltType": "hstack", "moduleIndex": i, "ring": "top"},
 			{"kind": "bolt", "boltType": "hpivot", "moduleIndex": i, "ring": "top"},
@@ -984,17 +981,17 @@ static func generate_default(data: Dictionary, opts: Dictionary = {}) -> Array:
 			return [{"kind": "beam", "stackType": "fixed-beam", "moduleIndex": i}, {"kind": "beam", "stackType": "fixed-beam-cap", "moduleIndex": i}]
 		return [{"kind": "beam", "stackType": "vertical", "moduleIndex": i}, {"kind": "beam", "stackType": "vertical-cap", "moduleIndex": i}]
 	each_module.call("v-modules", func(i, m): return {"kind": "place",
-		"title": "%s: assemble the V module" % m,
+		"title": I18n.f("{m}: assemble the V module", {"m": m}),
 		"notes": "Stand the fixed uprights." if fixed else "Cross the V-beams in their A/B pattern and align the pivot holes.",
 		"targets": upright_sel.call(i), "op": {"approach": "radial", "travelIn": 30}})
 	each_module.call("v-center-bolts", func(i, m): return {"close": SIDE, "kind": "fasten",
-		"title": "%s: bolt the V module centre pivot" % m,
+		"title": I18n.f("{m}: bolt the V module centre pivot", {"m": m}),
 		"notes": "Insert the centre pivot bolt through the crossing; snug, not torqued.",
 		"targets": [{"kind": "joint", "moduleIndex": i, "ring": "center"}]})
 
 	# Attach V modules to the bottom ring
 	each_module.call("attach-bottom", func(i, m): return {"close": SIDE, "kind": "fasten",
-		"title": "%s: attach the V module to the bottom ring" % m,
+		"title": I18n.f("{m}: attach the V module to the bottom ring", {"m": m}),
 		"notes": "Slide the V-beam ends into the bottom brackets and insert the pivot bolts.",
 		"targets": [{"kind": "bolt", "boltType": "vstack", "moduleIndex": i, "ring": "bottom"}, {"kind": "placement", "moduleIndex": i, "ring": "bottom"}],
 		"op": axes_rl.duplicate(true)})
@@ -1011,7 +1008,7 @@ static func generate_default(data: Dictionary, opts: Dictionary = {}) -> Array:
 
 	# Secure the top brackets to the V modules
 	each_module.call("secure-top", func(i, m): return {"close": SIDE, "kind": "fasten",
-		"title": "%s: secure the top bracket to the V module" % m,
+		"title": I18n.f("{m}: secure the top bracket to the V module", {"m": m}),
 		"notes": "Insert the top pivot bolts and torque every pivot on this module.",
 		"targets": [{"kind": "bolt", "boltType": "vstack", "moduleIndex": i, "ring": "top"}, {"kind": "placement", "moduleIndex": i, "ring": "top"}],
 		"op": axes_rl.duplicate(true)})

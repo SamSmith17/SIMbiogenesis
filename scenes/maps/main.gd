@@ -1440,7 +1440,7 @@ func _unhandled_input( e : InputEvent ) -> void :
 			_toggle_veg_canopy()
 		else :
 			vegetation_shadows_enabled = not vegetation_shadows_enabled
-			show_toast( "Vegetation shadows: %s" % ( "ON" if vegetation_shadows_enabled else "OFF" ),
+			show_toast( I18n.f("Vegetation shadows: {vegetation_shadows_enabled}", {"vegetation_shadows_enabled": ( "ON" if vegetation_shadows_enabled else "OFF" )}),
 				ToastUI.Level.INFO, 2.5 )
 		get_viewport().set_input_as_handled()
 		return
@@ -1537,7 +1537,7 @@ func _on_save_slot( slot_index: int ) -> void :
 	var snap : Dictionary = build_save_snapshot()
 	if not sg.save_manual_slot( slot_index, snap ) :
 		push_warning( "Save/Load: could not write slot %d." % slot_index )
-		show_toast( "Save failed — could not write slot %d." % ( slot_index + 1 ), ToastUI.Level.ERROR )
+		show_toast( I18n.f("Save failed — could not write slot {slot_index}.", {"slot_index": "%d" % (( slot_index + 1 ))}), ToastUI.Level.ERROR )
 
 func _on_delete_slot( slot_index: int ) -> void :
 	var sg : SaveGameService = _save_game_service()
@@ -4919,7 +4919,7 @@ var _veg_canopy_hidden : bool = false
 func _toggle_veg_canopy() -> void :
 	_veg_canopy_hidden = not _veg_canopy_hidden
 	VegetationShadowPolicy.set_canopy_hidden( _veg_canopy_hidden, get_tree() )
-	show_toast( "Trees (canopy): %s" % ( "HIDDEN" if _veg_canopy_hidden else "SHOWN" ),
+	show_toast( I18n.f("Trees (canopy): {veg_canopy_hidden}", {"veg_canopy_hidden": ( "HIDDEN" if _veg_canopy_hidden else "SHOWN" )}),
 		ToastUI.Level.INFO, 2.5 )
 
 
@@ -4936,7 +4936,7 @@ func _cycle_render_scale() -> void :
 	if vp != null :
 		vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
 		vp.scaling_3d_scale = sc
-	show_toast( "3D render scale: %d%%" % int( round( sc * 100.0 ) ), ToastUI.Level.INFO, 2.5 )
+	show_toast( I18n.f("3D render scale: {sc}%", {"sc": "%d" % (int( round( sc * 100.0 ) ))}), ToastUI.Level.INFO, 2.5 )
 
 
 ## Achievement toast when a fabricated part is credited to inventory (+N UP!).
@@ -6018,7 +6018,7 @@ func _notify_ai_inbox() -> void :
 	var inbox := load( "res://core/simkit/simkit_inbox.gd" )
 	var n : int = int( inbox.call( "count" ) ) if inbox != null else 0
 	if n > 0 :
-		show_toast( "%s from your AI tools: open Compare (⧉ on the timeline) → A vs B → From AI tools." % UiText.count( n, "design" ) )
+		show_toast( I18n.f("{value} from your AI tools: open Compare (⧉ on the timeline) → A vs B → From AI tools.", {"value": UiText.count( n, "design" )}) )
 
 
 func open_compare_view( selection: Variant = PackedFloat64Array( [ NAN, NAN ] ), opts: Dictionary = {} ) -> Node :
@@ -6082,7 +6082,7 @@ func ab_test_automation( item_id: String, auto_id: String ) -> void :
 	var alias := ExperimentStore.automation_alias( graph, item_id, auto_id )
 	var store := ExperimentStore.load_from( path )
 	# One fork per automation: asking again refreshes it from the world now.
-	var name := "Without “%s”" % alias
+	var name := I18n.f("Without “{alias}”", {"alias": alias})
 	var fid := store.find_by_name( name )
 	if fid.is_empty() :
 		fid = store.add_fork( name, without, "The world as it is, minus one automation." )
@@ -6136,7 +6136,7 @@ func _on_challenge_won( id: String, result: Dictionary ) -> void :
 		tl.call( "show_challenge_result", id, true, result )
 	var score := float( result.get( "score", 0.0 ) )
 	var extra := " — new best!" if bool( result.get( "new_best", false ) ) else ""
-	show_toast( "Challenge won! Score %.0f%s" % [ score, extra ], ToastUI.Level.OK, 7.0 )
+	show_toast( I18n.f("Challenge won! Score {score}{extra}", {"score": "%.0f" % score, "extra": extra}), ToastUI.Level.OK, 7.0 )
 
 
 func _on_challenge_failed( id: String, reason: String ) -> void :
@@ -6149,7 +6149,7 @@ func _on_challenge_failed( id: String, reason: String ) -> void :
 	if tl != null and tl.has_method( "show_challenge_result" ) :
 		tl.call( "show_challenge_result", id, false, payload )
 	var label := ChallengeDef.reason_label(reason)
-	show_toast("Challenge failed — %s" % label, ToastUI.Level.ERROR, 7.0)
+	show_toast(I18n.f("Challenge failed — {label}", {"label": label}), ToastUI.Level.ERROR, 7.0)
 
 
 func _on_challenge_aborted( _id: String ) -> void :

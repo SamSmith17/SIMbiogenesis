@@ -131,7 +131,7 @@ func _build_ui() -> void:
 
 
 func _build_axis_row(key: String) -> Control:
-	var sec := Collapsible.make("%s axis" % key.to_upper(), true)
+	var sec := Collapsible.make(I18n.f("{key} axis", {"key": key.to_upper()}), true)
 	var box := sec.body
 	box.add_theme_constant_override("separation", 2)
 	var opt := OptionButton.new()

@@ -47,7 +47,7 @@ func run(ctx: TourContext) -> void:
 	var layer: Variant = wn.get("layer")
 	if layer != null and (layer as Object).has_method("setting"):
 		_saved_mode = str(layer.call("setting", "display_mode"))
-	ctx.caption("%s — carved into the land" % str(best.get("name", "Stream")), 3.0)
+	ctx.caption(I18n.f("{name} — carved into the land", {"name": str(best.get("name", "Stream"))}), 3.0)
 	await ctx.orbit(c, 45.0, 32.0, 20.0, 70.0, 4.0)
 	wn.call("set_display_mode", "flow")
 	ctx.caption("Flow view: beads move at the stream's real velocity", 3.0)

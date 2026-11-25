@@ -62,8 +62,7 @@ static func check(spec: Dictionary, lay: Dictionary) -> Array:
 				if seen.has(key):
 					continue
 				seen[key] = true
-				out.append({"level": "error", "text": "%s hits the %s%s." % [_name(res, str(a["id"])), _name(res, str(b["id"])).to_lower() if _name(res, str(b["id"])).length() > 0 else "?",
-					"" if pd["name"] == "home" else " at %s" % pd["name"]], "parts": [str(a["id"]), str(b["id"])]})
+				out.append({"level": "error", "text": I18n.f("{id} hits the {id_2}{name}.", {"id": _name(res, str(a["id"])), "id_2": _name(res, str(b["id"])).to_lower() if _name(res, str(b["id"])).length() > 0 else "?", "name": "" if pd["name"] == "home" else " at %s" % pd["name"]}), "parts": [str(a["id"]), str(b["id"])]})
 				if out.size() >= MAX_ISSUES:
 					return out
 		static_done = true
@@ -212,8 +211,7 @@ static func _check_belt(res: Dictionary, lay: Dictionary, br: Dictionary, solids
 			if seen.has(key):
 				continue
 			seen[key] = true
-			out.append({"level": "error", "text": "The %s runs through the %s%s." % [str(br["name"]), _name(res, str(sd["id"])).to_lower(),
-				"" if pd["name"] == "home" else " at %s" % pd["name"]], "parts": [str(sd["id"])]})
+			out.append({"level": "error", "text": I18n.f("The {name} runs through the {id}{name_2}.", {"name": str(br["name"]), "id": _name(res, str(sd["id"])).to_lower(), "name_2": "" if pd["name"] == "home" else " at %s" % pd["name"]}), "parts": [str(sd["id"])]})
 			if out.size() >= MAX_ISSUES:
 				return
 
@@ -264,7 +262,7 @@ static func _check_crossings(spec: Dictionary, lay: Dictionary, out: Array) -> v
 	for f in flat:
 		var p2: PackedVector2Array = f["p"]
 		if _self_crosses(p2):
-			out.append({"level": "error", "text": "The %s crosses itself — a pulley wraps the wrong way." % str(f["name"]), "parts": []})
+			out.append({"level": "error", "text": I18n.f("The {name} crosses itself — a pulley wraps the wrong way.", {"name": str(f["name"])}), "parts": []})
 	for i in flat.size():
 		for j in range(i + 1, flat.size()):
 			var a: Dictionary = flat[i]
@@ -284,7 +282,7 @@ static func _check_crossings(spec: Dictionary, lay: Dictionary, out: Array) -> v
 			for p in pts_b:
 				pb.append(Vector2(p.dot(u), p.dot(v)))
 			if _polys_cross(a["p"], pb):
-				out.append({"level": "error", "text": "The %s and the %s cross in the same plane." % [str(a["name"]), str(b["name"])], "parts": []})
+				out.append({"level": "error", "text": I18n.f("The {name} and the {name_2} cross in the same plane.", {"name": str(a["name"]), "name_2": str(b["name"])}), "parts": []})
 
 
 static func _seg_x(a: Vector2, b: Vector2, c: Vector2, d: Vector2) -> bool:

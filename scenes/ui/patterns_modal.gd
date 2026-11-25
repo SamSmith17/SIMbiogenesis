@@ -153,7 +153,7 @@ func _engine() -> Object:
 func _date_label(day: int) -> String:
 	var m := _main()
 	if m == null or m.get("clock") == null:
-		return "day %d" % (day + 1)
+		return I18n.f("day {day}", {"day": "%d" % ((day + 1))})
 	var dd: Dictionary = m.get("clock").call("abs_hours_to_date", _day0 + float(day) * 24.0 + 12.0)
 	return "%s %d" % [MONTHS[clampi(int(dd.get("month", 1)) - 1, 0, 11)], int(dd.get("day", 1))]
 
@@ -213,7 +213,7 @@ func _fill_options() -> void:
 	var chans := [["Battery charge", "soc_pct"], ["Solar", "solar_kw"], ["Load", "load_kw"],
 		["Net power (surplus / deficit)", "net_kw"]]
 	for s in _stores:
-		chans.append(["%s fill" % str(s[1]), "store:" + str(s[0])])
+		chans.append([I18n.f("{value} fill", {"value": str(s[1])}), "store:" + str(s[0])])
 	for i in chans.size():
 		_carpet_opt.add_item(str(chans[i][0]))
 		_carpet_opt.set_item_metadata(i, str(chans[i][1]))
@@ -223,7 +223,7 @@ func _fill_options() -> void:
 	_orbit_opt.add_item("Net power")
 	_orbit_opt.set_item_metadata(0, "net_kw")
 	for j in _stores.size():
-		_orbit_opt.add_item("%s fill" % str(_stores[j][1]))
+		_orbit_opt.add_item(I18n.f("{j} fill", {"j": str(_stores[j][1])}))
 		_orbit_opt.set_item_metadata(j + 1, "store:" + str(_stores[j][0]))
 		if "store:" + str(_stores[j][0]) == str(keep_o):
 			_orbit_opt.select(j + 1)

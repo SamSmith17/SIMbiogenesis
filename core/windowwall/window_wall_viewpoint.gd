@@ -106,4 +106,4 @@ func eye(seat_eye_height_m: float) -> Vector3:
 
 
 func describe() -> String:
-	return "(%.1f, %.1f, %.1f) heading %.0f°" % [pos.x, pos.y, pos.z, fposmod(yaw_deg, 360.0)]
+	return I18n.f("({pos}, {y}, {z}) heading {yaw_deg}°", {"pos": "%.1f" % pos.x, "y": "%.1f" % pos.y, "z": "%.1f" % pos.z, "yaw_deg": "%.0f" % fposmod(yaw_deg, 360.0)})

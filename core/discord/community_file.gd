@@ -65,7 +65,7 @@ static func decode(code: String) -> Dictionary:
 	if trimmed.is_empty():
 		return {"ok": false, "error": "Empty community code"}
 	if not trimmed.begins_with(PREFIX):
-		return {"ok": false, "error": "Community code must start with %s" % PREFIX}
+		return {"ok": false, "error": I18n.f("Community code must start with {prefix}", {"prefix": PREFIX})}
 	var compressed := Marshalls.base64_to_raw(trimmed.substr(PREFIX.length()))
 	if compressed.is_empty():
 		return {"ok": false, "error": "Invalid community-code encoding"}
@@ -90,7 +90,7 @@ static func from_json_text(text: String) -> Dictionary:
 static func validate(raw: Dictionary) -> Dictionary:
 	var ver := int(raw.get("v", 0))
 	if ver != VERSION:
-		return {"ok": false, "error": "Unsupported community version %d (need %d)" % [ver, VERSION]}
+		return {"ok": false, "error": I18n.f("Unsupported community version {ver} (need {version})", {"ver": "%d" % ver, "version": "%d" % VERSION})}
 	var kind := str(raw.get("kind", KIND))
 	if kind != KIND:
 		return {"ok": false, "error": "Not a SIMbiogenesis community file"}
@@ -103,14 +103,14 @@ static func validate(raw: Dictionary) -> Dictionary:
 	for key in ["voice_channel_id", "directory_channel_id", "directory_message_id", "client_id", "issuer"]:
 		var v := str(raw.get(key, "")).strip_edges()
 		if not v.is_empty() and not DiscordConfig.is_snowflake(v):
-			return {"ok": false, "error": "%s is not a Discord id" % key}
+			return {"ok": false, "error": I18n.f("{key} is not a Discord id", {"key": key})}
 
 	var roles := _string_array(raw.get("role_ids", []))
 	if roles.size() > MAX_ROLE_IDS:
-		return {"ok": false, "error": "Too many role ids (max %d)" % MAX_ROLE_IDS}
+		return {"ok": false, "error": I18n.f("Too many role ids (max {max_role_ids})", {"max_role_ids": "%d" % MAX_ROLE_IDS})}
 	for r in roles:
 		if not DiscordConfig.is_snowflake(str(r)):
-			return {"ok": false, "error": "role id %s is not a Discord id" % r}
+			return {"ok": false, "error": I18n.f("role id {r} is not a Discord id", {"r": r})}
 
 	# THE load-bearing check: these URLs are write credentials the host POSTs
 	# to. Without this, a pasted community file silently redirects the host's
@@ -198,7 +198,7 @@ static func save_to_disk(raw: Dictionary) -> Dictionary:
 		ProjectSettings.globalize_path(DiscordConfig.COMMUNITY_DIR))
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	if f == null:
-		return {"ok": false, "error": "Could not write %s" % path}
+		return {"ok": false, "error": I18n.f("Could not write {path}", {"path": path})}
 	f.store_string(to_json_text(community))
 	f.close()
 	return {"ok": true, "community": community, "path": path}

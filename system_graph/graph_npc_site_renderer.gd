@@ -207,8 +207,8 @@ func _draw_desire_legend(d: Dictionary) -> void:
 	var box := Rect2(pad, c.size.y - 142.0, bar_w + pad * 2.0, 52.0)
 	c.draw_rect(box, Color(0.04, 0.06, 0.10, 0.82), true)
 	c.draw_rect(box, Color(0.30, 0.38, 0.52, 0.75), false, 1.0)
-	var title := "Desire lines · %s" % str(d.get("channel_label", "all traffic"))
-	c.draw_string(fnt, Vector2(box.position.x + pad, box.position.y + 15.0), title,
+	var title := I18n.f("Desire lines · {channel}", {"channel": str(d.get("channel_label", "all traffic"))})
+	c.draw_string(fnt, Vector2(box.position.x + pad, box.position.y + 15.0), I18n.t(title),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.88, 0.91, 0.94, 0.95))
 	# The ramp itself, sampled the same way the raster is coloured.
 	var bx := box.position.x + pad
@@ -218,9 +218,8 @@ func _draw_desire_legend(d: Dictionary) -> void:
 		var t := float(i) / float(steps - 1)
 		c.draw_rect(Rect2(bx + bar_w * t, by, bar_w / float(steps) + 1.0, bar_h),
 				NpcDesireMap.heat_color(t), true)
-	var foot := "quiet → worn %d m · %s" % [
-			int(round(float(d.get("peak", 0.0)))), str(d.get("window", ""))]
-	c.draw_string(fnt, Vector2(bx, by + bar_h + 13.0), foot,
+	var foot := I18n.f("quiet → worn {peak} m · {window}", {"peak": "%d" % (int(round(float(d.get("peak", 0.0))))), "window": str(d.get("window", ""))})
+	c.draw_string(fnt, Vector2(bx, by + bar_h + 13.0), I18n.t(foot),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.62, 0.70, 0.80, 0.92))
 
 
@@ -286,11 +285,11 @@ func draw_spaces() -> void:
 			var glyph := SpaceTypes.icon(stype)
 			var fs := 11
 			var gw := fnt.get_string_size(glyph, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-			c.draw_string(fnt, screen - Vector2(gw * 0.5, -4.0), glyph,
+			c.draw_string(fnt, screen - Vector2(gw * 0.5, -4.0), I18n.t(glyph),
 					HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(col.r, col.g, col.b, 0.95))
 			var occ := "%d/%d" % [occupied, capacity]
 			var ow := fnt.get_string_size(occ, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x
-			c.draw_string(fnt, screen - Vector2(ow * 0.5, -r - 6.0), occ,
+			c.draw_string(fnt, screen - Vector2(ow * 0.5, -r - 6.0), I18n.t(occ),
 					HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.85, 0.89, 0.94, 0.9))
 
 
@@ -360,17 +359,16 @@ func draw_crew_sites() -> void:
 		if r >= 11.0:
 			var glyph := "🔨"
 			var gw := fnt.get_string_size(glyph, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x
-			c.draw_string(fnt, screen - Vector2(gw * 0.5, -4.0), glyph,
+			c.draw_string(fnt, screen - Vector2(gw * 0.5, -4.0), I18n.t(glyph),
 					HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(col.r, col.g, col.b, 0.95))
 			var head := str(mark.get("label", ""))
-			var crew_txt := "%d/%d ppl — waiting" % [int(mark.get("workers", 0)),
-					int(mark.get("min_workers", 1))] if not quorum \
-					else "%d ppl" % int(mark.get("workers", 0))
+			var crew_txt := I18n.f("{workers}/{min_workers} ppl — waiting", {"workers": "%d" % (int(mark.get("workers", 0))), "min_workers": "%d" % (int(mark.get("min_workers", 1)))}) if not quorum \
+					else I18n.f("{workers} ppl", {"workers": "%d" % (int(mark.get("workers", 0)))})
 			var lw := fnt.get_string_size(head, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x
-			c.draw_string(fnt, screen - Vector2(lw * 0.5, r + 16.0), head,
+			c.draw_string(fnt, screen - Vector2(lw * 0.5, r + 16.0), I18n.t(head),
 					HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.92, 0.88, 0.78, 0.95))
 			var cw := fnt.get_string_size(crew_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x
-			c.draw_string(fnt, screen - Vector2(cw * 0.5, r + 5.0), crew_txt,
+			c.draw_string(fnt, screen - Vector2(cw * 0.5, r + 5.0), I18n.t(crew_txt),
 					HORIZONTAL_ALIGNMENT_LEFT, -1, 10,
 					Color(col.r, col.g, col.b, 0.95))
 	# (Redraws ride the population tick, same as the agent dots.)
@@ -571,7 +569,7 @@ func _draw_agent_groups(dots: Array, s: float) -> void:
 		if n >= 5 and r >= 7.0:
 			var t := str(n)
 			var tw := fnt.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x
-			c.draw_string(fnt, sc + Vector2(-tw * 0.5, 3.5), t, HORIZONTAL_ALIGNMENT_LEFT, -1, 10,
+			c.draw_string(fnt, sc + Vector2(-tw * 0.5, 3.5), I18n.t(t), HORIZONTAL_ALIGNMENT_LEFT, -1, 10,
 					Color(0.04, 0.05, 0.08, 0.95))
 
 

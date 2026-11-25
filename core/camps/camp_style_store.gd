@@ -186,7 +186,7 @@ static func add_variant(data: Dictionary, style_id: String, name: String,
 		n += 1
 	var ve := normalize_entry(entry)
 	ve["id"] = "v%d" % n
-	ve["name"] = name if not name.strip_edges().is_empty() else "Layout %d" % n
+	ve["name"] = name if not name.strip_edges().is_empty() else I18n.f("Layout {value}", {"value": "%d" % n})
 	ve["weight"] = 1.0
 	list.append(ve)
 	return str(ve["id"])
@@ -239,11 +239,11 @@ static func remove_model(data: Dictionary, class_id: String) -> void:
 static func model_warnings(size: Vector3, tris: int) -> Array:
 	var out: Array = []
 	if tris >= VERY_HEAVY_MODEL_TRIS:
-		out.append("Very detailed (%s triangles) — a camp draws it hundreds of times; expect a frame-rate hit" % _k(tris))
+		out.append(I18n.f("Very detailed ({tris} triangles) — a camp draws it hundreds of times; expect a frame-rate hit", {"tris": _k(tris)}))
 	elif tris >= HEAVY_MODEL_TRIS:
-		out.append("Detailed (%s triangles) — fine in small numbers, costly across a big camp" % _k(tris))
+		out.append(I18n.f("Detailed ({tris} triangles) — fine in small numbers, costly across a big camp", {"tris": _k(tris)}))
 	if size.x >= LARGE_MODEL_M:
-		out.append("Large (%.0f m long) — the whole style's spacing grows to fit it" % size.x)
+		out.append(I18n.f("Large ({value} m long) — the whole style's spacing grows to fit it", {"value": "%.0f" % size.x}))
 	return out
 
 
@@ -267,9 +267,9 @@ static func layout_cost(counts: Dictionary, tris: Dictionary, area_m2: float) ->
 	var per_ha := total_tris / ha
 	var warnings: Array = []
 	if per_ha >= float(HEAVY_TRIS_PER_HA):
-		var msg := "About %s triangles per hectare of camp up close" % _k(int(per_ha))
+		var msg := I18n.f("About {per_ha} triangles per hectare of camp up close", {"per_ha": _k(int(per_ha))})
 		if not worst_cls.is_empty() and total_tris > 0.0:
-			msg += " — %d%% of it is %s" % [int(round(100.0 * worst / total_tris)), worst_cls]
+			msg += I18n.f(" — {total_tris}% of it is {worst_cls}", {"total_tris": "%d" % (int(round(100.0 * worst / total_tris))), "worst_cls": worst_cls})
 		warnings.append(msg + ". Lower its share, the density, or use a lighter model.")
 	return {"tris_per_ha": per_ha, "structures_per_ha": float(total_n) / ha, "warnings": warnings}
 

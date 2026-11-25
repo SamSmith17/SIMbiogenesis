@@ -665,8 +665,7 @@ func _flush_peak_log(abs_h: float) -> void:
 		if int(_peak_log_venue[v]) > top_n and not str(v).is_empty():
 			top_n = int(_peak_log_venue[v])
 			top = str(v)
-	var text := "%d %s hit %s%s" % [_peak_log_n, "person" if _peak_log_n == 1 else "people", NpcPeak.LABEL,
-		(" at " + top) if not top.is_empty() else ""]
+	var text := I18n.f("{peak_log_n} {peak_log_n_2} hit {label}{is_empty}", {"peak_log_n": "%d" % _peak_log_n, "peak_log_n_2": "person" if _peak_log_n == 1 else "people", "label": NpcPeak.LABEL, "is_empty": (" at " + top) if not top.is_empty() else ""})
 	settlement_log().add("peak", text, abs_h, SettlementLog.INFO, "",
 		{"title": "Peak Experience", "detail": text})
 	_peak_log_n = 0
@@ -970,9 +969,9 @@ func _ensure_cohort(iid: String, specs: Dictionary, main: Node, registry: SpaceR
 	cohort.agent_departed.connect(
 		func(_aid: String, who: String, reason: String) -> void:
 			var why := _need_text(reason)
-			settlement_log().add("departed", "%s left — %s" % [who, why],
+			settlement_log().add("departed", I18n.f("{who} left — {why}", {"who": who, "why": why}),
 				_last_abs_h, SettlementLog.ALERT, iid,
-				{"title": "%s left" % who, "detail": why}))
+				{"title": I18n.f("{who} left", {"who": who}), "detail": why}))
 	cohort.collapse_warning.connect(
 		func(_risk: float) -> void:
 			settlement_log().add("collapse_warning",
@@ -990,10 +989,10 @@ func _ensure_cohort(iid: String, specs: Dictionary, main: Node, registry: SpaceR
 	cohort.colony_deserted.connect(
 		func(cause: String) -> void:
 			var why2 := _need_text(cause)
-			settlement_log().add("deserted", "Everyone has left — %s" % why2,
+			settlement_log().add("deserted", I18n.f("Everyone has left — {why2}", {"why2": why2}),
 				_last_abs_h, SettlementLog.ALERT, iid,
 				{"title": "Everyone has left",
-					"detail": "%s · fix it, then Reset population" % why2}))
+					"detail": I18n.f("{why2} · fix it, then Reset population", {"why2": why2})}))
 	_cohorts[iid] = cohort
 	_configured_count[iid] = count
 	_invalidate_dots()
@@ -4109,9 +4108,9 @@ func _ensure_engine(iid: String, specs: Dictionary, main: Node) -> NpcPopulation
 	engine.agent_departed.connect(
 		func(_aid: String, who: String, reason: String) -> void:
 			var why := _need_text(reason)
-			settlement_log().add("departed", "%s left — %s" % [who, why],
+			settlement_log().add("departed", I18n.f("{who} left — {why}", {"who": who, "why": why}),
 				_last_abs_h, SettlementLog.ALERT, iid,
-				{"title": "%s left" % who, "detail": why}))
+				{"title": I18n.f("{who} left", {"who": who}), "detail": why}))
 	engine.collapse_warning.connect(
 		func(_risk: float) -> void:
 			settlement_log().add("collapse_warning",
@@ -4130,24 +4129,23 @@ func _ensure_engine(iid: String, specs: Dictionary, main: Node) -> NpcPopulation
 		func(cause: String) -> void:
 			var why2 := _need_text(cause)
 			settlement_log().add("deserted",
-				"Everyone has left — %s" % why2,
+				I18n.f("Everyone has left — {why2}", {"why2": why2}),
 				_last_abs_h, SettlementLog.ALERT, iid,
 				{"title": "Everyone has left",
-					"detail": "%s · fix it, then Reset population" % why2}))
+					"detail": I18n.f("{why2} · fix it, then Reset population", {"why2": why2})}))
 	engine.agent_lost.connect(
 		func(_aid: String, who: String, reason: String) -> void:
 			# The PERISH consequence, and only ever that — stated plainly.
-			settlement_log().add("lost", "%s did not make it — %s" % [who, reason],
+			settlement_log().add("lost", I18n.f("{who} did not make it — {reason}", {"who": who, "reason": reason}),
 				_last_abs_h, SettlementLog.ALERT, iid,
-				{"title": "%s did not make it" % who, "detail": reason}))
+				{"title": I18n.f("{who} did not make it", {"who": who}), "detail": reason}))
 	engine.skill_earned.connect(
 		func(aid: String, who: String, tag: String) -> void:
 			# Apprenticeship made visible: train() reports the crossing exactly
 			# once, so this cannot spam. NOTE severity — good news, not an alarm.
 			# agent_id rides the meta so the chip can open THIS person's ledger.
-			settlement_log().add("skill_earned", "%s qualified: %s" % [
-				who, NpcSkills.label(tag)], _last_abs_h, SettlementLog.NOTE, iid,
-				{"title": "%s qualified" % who, "detail": NpcSkills.label(tag),
+			settlement_log().add("skill_earned", I18n.f("{who} qualified: {tag}", {"who": who, "tag": NpcSkills.label(tag)}), _last_abs_h, SettlementLog.NOTE, iid,
+				{"title": I18n.f("{who} qualified", {"who": who}), "detail": NpcSkills.label(tag),
 					"agent_id": aid}))
 	if _cohorts.has(iid):
 		NpcTierConvert.to_full(_cohorts[iid], engine, _find_registry(main))
@@ -4234,7 +4232,7 @@ func _kitchen_rota_items(iid: String, engine: NpcPopulationEngine, day0: int, da
 		for off in days:
 			var day := day0 + off
 			out.append({"key": "cook|%s|%d" % [str(gid), day], "kind": "cook", "ref": str(gid),
-				"label": "Cook: %s" % name, "family": "cook", "day": day,
+				"label": I18n.f("Cook: {name}", {"name": name}), "family": "cook", "day": day,
 				"hours": float(info["hours"]) * float(batches),
 				"crew": MealJobPlan.crew_for(float(info["servings"])), "min_crew": 1,
 				"window": {"start_h": 6.0, "end_h": 20.0}, "skill": "", "priority": 5})
@@ -4375,7 +4373,7 @@ func _service_machine_chores(iid: String, engine: NpcPopulationEngine, model,
 		var effect: Dictionary = {"op": "recipe_step_done",
 			"item_id": gid, "step_id": step_id}
 		if bool(specs.get("packed_3d", false)) and not prop_id.is_empty():
-			label = "Unpack %s" % str(specs.get("name", "the machine"))
+			label = I18n.f("Unpack {name}", {"name": str(specs.get("name", "the machine"))})
 			effect = {"op": "unpack_prop", "prop_id": prop_id}
 		var opts := {
 			"repeat": "once",
@@ -4474,16 +4472,14 @@ func _service_oncall(iid: String, engine: NpcPopulationEngine, model,
 			rec["assign_at_h"] = abs_h
 			rec["assign_hold_h"] = ONCALL_HOLD_H
 			rec["oncall_named"] = who
-			lg.add("oncall_page", "%s is on call for %s — %s" % [
-				_agent_name(engine, who), str(role.get("label", "the role")),
-				str(rec.get("label", "a machine"))], abs_h, SettlementLog.NOTE, cond)
+			lg.add("oncall_page", I18n.f("{who} is on call for {label} — {label_2}", {"who": _agent_name(engine, who), "label": str(role.get("label", "the role")), "label_2": str(rec.get("label", "a machine"))}), abs_h, SettlementLog.NOTE, cond)
 		# --- escalations: mint the look, latch the alarm, name the name ------
 		var item_specs: Dictionary = \
 			((_model_item_cache.get(iid, {}) as Dictionary).get("specs", {}) as Dictionary)
 		var active: Dictionary = {}
 		var starved: Array = item_specs.get("starved_kinds", []) as Array
 		if not starved.is_empty():
-			active[NpcOnCall.ESC_STARVED] = "The %s supply has run out" % str(starved[0])
+			active[NpcOnCall.ESC_STARVED] = I18n.f("The {starved} supply has run out", {"starved": str(starved[0])})
 		if engine.collapse_risk() >= NpcPopulationEngine.COLLAPSE_WARN_RISK:
 			active[NpcOnCall.ESC_COLLAPSE_RISK] = "People are starting to leave"
 		for cond2 in [NpcOnCall.ESC_STARVED, NpcOnCall.ESC_COLLAPSE_RISK]:
@@ -4499,12 +4495,10 @@ func _service_oncall(iid: String, engine: NpcPopulationEngine, model,
 			wanted[key] = true
 			var who2 := oc.next_responder(role2, ids, engine.labour, engine.skills)
 			if who2.is_empty():
-				lg.latch(alarm_key, "%s — nobody in %s is left to answer" % [
-					str(active[cond2]), str(role2.get("label", "the role"))],
+				lg.latch(alarm_key, I18n.f("{cond2} — nobody in {label} is left to answer", {"cond2": str(active[cond2]), "label": str(role2.get("label", "the role"))}),
 					abs_h, SettlementLog.ALERT, str(cond2))
 				continue
-			lg.latch(alarm_key, "%s — %s is on call" % [
-				str(active[cond2]), _agent_name(engine, who2)],
+			lg.latch(alarm_key, I18n.f("{cond2} — {who2} is on call", {"cond2": str(active[cond2]), "who2": _agent_name(engine, who2)}),
 				abs_h, SettlementLog.ALERT, str(cond2))
 			if not board.find_by_key(key).is_empty():
 				continue
@@ -4521,7 +4515,7 @@ func _service_oncall(iid: String, engine: NpcPopulationEngine, model,
 			# LOOK_HOURS sits under NpcWorkPose.GATE_HOURS, so this classifies
 			# as INSPECT — the responder stands and assesses, which is what is
 			# actually happening.
-			var cid := board.add_chore("Check: %s" % str(active[cond2]).to_lower(),
+			var cid := board.add_chore(I18n.f("Check: {cond2}", {"cond2": str(active[cond2]).to_lower()}),
 				NpcOnCall.LOOK_HOURS, opts)
 			if not cid.is_empty():
 				var rec2 := board.find(cid)
@@ -4540,9 +4534,7 @@ func _service_oncall(iid: String, engine: NpcPopulationEngine, model,
 		if cover.is_empty() or bool(ch.get("covered_logged", false)):
 			continue
 		ch["covered_logged"] = true
-		lg.add("duty_cover", "%s stepped in on %s (%s did not show)" % [
-			_agent_name(engine, cover), str(ch.get("label", "a duty")),
-			_agent_name(engine, str(ch.get("assigned_to", "")))],
+		lg.add("duty_cover", I18n.f("{cover} stepped in on {label} ({assigned_to} did not show)", {"cover": _agent_name(engine, cover), "label": str(ch.get("label", "a duty")), "assigned_to": _agent_name(engine, str(ch.get("assigned_to", "")))}),
 			abs_h, SettlementLog.NOTE, str(ch.get("chore_key", "")))
 
 
@@ -4624,7 +4616,7 @@ func _service_alarms(iid: String, engine: NpcPopulationEngine, abs_h: float) -> 
 			habs.erase(iid)
 		if worst >= ALARM_H and not lg.is_latched(key):
 			var space := SpaceTypes.label(str(NpcAgent.space_of(str(need))))
-			var line := "Nobody can reach a %s — work is backing up" % space
+			var line := I18n.f("Nobody can reach a {space} — work is backing up", {"space": space})
 			# `who` (worst affected) used to be computed and thrown away; naming
 			# the RESPONDER is where it finally goes. The alarm stays up either
 			# way — the fix (tag a space, fix the supply) is the player's.
@@ -4637,9 +4629,9 @@ func _service_alarms(iid: String, engine: NpcPopulationEngine, abs_h: float) -> 
 				var resp := engine.oncall.next_responder(role, ids,
 					engine.labour, engine.skills)
 				if not resp.is_empty():
-					line += " — %s is on call" % _agent_name(engine, resp)
+					line += I18n.f(" — {resp} is on call", {"resp": _agent_name(engine, resp)})
 			if not who.is_empty():
-				line += " (%s has waited longest)" % who
+				line += I18n.f(" ({who} has waited longest)", {"who": who})
 			lg.latch(key, line, abs_h, SettlementLog.ALERT, str(need))
 		elif habs.is_empty():
 			lg.clear_latch(key, "", abs_h, str(need))

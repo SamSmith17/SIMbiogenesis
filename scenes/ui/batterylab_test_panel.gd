@@ -189,7 +189,7 @@ func run_scenario(id: String) -> void:
 		_log.add_item("%s  %s" % [BattSim.time_words(float(ev["t"])), ev["text"]])
 		_log.set_item_metadata(_log.item_count - 1, float(ev["t"]))
 		_log.set_item_custom_fg_color(_log.item_count - 1, c)
-		_log.set_item_tooltip(_log.item_count - 1, "%s — click to jump there" % str(ev["text"]))
+		_log.set_item_tooltip(_log.item_count - 1, I18n.f("{text} — click to jump there", {"text": str(ev["text"])}))
 	if (result["events"] as Array).is_empty():
 		_log.add_item("Nothing tripped.")
 		_log.set_item_metadata(0, 0.0)
@@ -264,14 +264,14 @@ func _show() -> void:
 	var i := float(f["i"])
 	var doing := "resting"
 	if i > 0.05:
-		doing = "charging at %.1f A" % i
+		doing = I18n.f("charging at {value} A", {"value": "%.1f" % i})
 	elif i < -0.05:
-		doing = "discharging at %.1f A" % -i
+		doing = I18n.f("discharging at {value} A", {"value": "%.1f" % -i})
 	var st := ""
 	if not prot:
 		st = "No BMS: nothing can disconnect it."
 		if str(f.get("stage", "")) != "":
-			st += " Charger: %s." % str(f["stage"])
+			st += I18n.f(" Charger: {stage}.", {"stage": str(f["stage"])})
 	elif bool(f["chg"]) and bool(f["dsg"]):
 		st = "Both switches closed."
 	elif not bool(f["chg"]) and not bool(f["dsg"]):
@@ -284,7 +284,7 @@ func _show() -> void:
 	_soc_lbl.text = I18n.f("Charge: {soc} % true · {soc_est} % counted by the BMS", {
 		"soc": "%.0f" % (float(f["soc"]) * 100.0),
 		"soc_est": "%.0f" % (float(f["soc_est"]) * 100.0),
-	}) if prot else "Charge: %.0f %%" % (float(f["soc"]) * 100.0)
+	}) if prot else I18n.f("Charge: {soc} %", {"soc": "%.0f" % ((float(f["soc"]) * 100.0))})
 	frame_changed.emit(f)
 
 
@@ -367,8 +367,8 @@ class Chart extends Control:
 		draw_string(font, Vector2(2, r.end.y), "%.1f V" % vlo, HORIZONTAL_ALIGNMENT_LEFT, 44, 11, UITheme.C_PRIMARY)
 		draw_string(font, Vector2(r.end.x + 4, r.position.y + 10), "%.0f A" % ihi, HORIZONTAL_ALIGNMENT_LEFT, 44, 11, UITheme.C_AMBER)
 		draw_string(font, Vector2(r.end.x + 4, r.end.y), "%.0f A" % ilo, HORIZONTAL_ALIGNMENT_LEFT, 44, 11, UITheme.C_AMBER)
-		draw_string(font, Vector2(r.position.x, size.y - 6), "Pack voltage", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, UITheme.C_PRIMARY)
-		draw_string(font, Vector2(r.position.x + 100, size.y - 6), "Current (+ in)", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, UITheme.C_AMBER)
+		draw_string(font, Vector2(r.position.x, size.y - 6), I18n.t("Pack voltage"), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, UITheme.C_PRIMARY)
+		draw_string(font, Vector2(r.position.x + 100, size.y - 6), I18n.t("Current (+ in)"), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, UITheme.C_AMBER)
 		draw_string(font, Vector2(r.end.x - 80, size.y - 6), BattSim.time_words(dur), HORIZONTAL_ALIGNMENT_RIGHT, 80, 11, UITheme.C_TEXT_S)
 
 
@@ -410,4 +410,4 @@ class Bars extends Control:
 			draw_dashed_line(Vector2(r.position.x, y), Vector2(r.end.x, y), Color(lv[2], 0.85), 1.0, 4.0)
 			draw_string(font, Vector2(2, y + 4), "%.2f" % float(lv[0]), HORIZONTAL_ALIGNMENT_LEFT, 38, 11, lv[2])
 		var spread := (BattSim._max(cv) - BattSim._min(cv)) * 1000.0
-		draw_string(font, Vector2(r.position.x, size.y - 6), "Spread %.0f mV · colour = temperature · outline = balancing" % spread, HORIZONTAL_ALIGNMENT_LEFT, r.size.x, 11, UITheme.C_TEXT_S)
+		draw_string(font, Vector2(r.position.x, size.y - 6), I18n.f("Spread {spread} mV · colour = temperature · outline = balancing", {"spread": "%.0f" % spread}), HORIZONTAL_ALIGNMENT_LEFT, r.size.x, 11, UITheme.C_TEXT_S)

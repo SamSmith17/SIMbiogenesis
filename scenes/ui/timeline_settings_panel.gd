@@ -1159,14 +1159,14 @@ func _xw_refresh_dust_now() -> void:
 	var window := UiText.count(int(ExtremeWeatherPrefs.dust_dry_hours), "hour")
 	if is_finite(rain):
 		if rain >= HazardEvaluators.WIND_DUST_RAIN_TRACE_MM:
-			rain_txt = "%s mm of rain in the last %s" % [UiText.num(rain, "", 2), window]
+			rain_txt = I18n.f("{rain} mm of rain in the last {window}", {"rain": UiText.num(rain, "", 2), "window": window})
 		else:
-			rain_txt = "dry for %s" % window
+			rain_txt = I18n.f("dry for {window}", {"window": window})
 	var verdict := "no dust"
 	if sev > 0.005:
-		verdict = "dust %d%%" % roundi(sev * 100.0)
+		verdict = I18n.f("dust {sev}%", {"sev": "%d" % roundi(sev * 100.0)})
 	var ground := float(d.get("ground", 1.0))
-	var ground_txt := "" if ground >= 0.999 else " · ground x%.2f (wet climate)" % ground
+	var ground_txt := "" if ground >= 0.999 else I18n.f(" · ground x{ground} (wet climate)", {"ground": "%.2f" % ground})
 	_xw_dust_now.text = I18n.f("Now: wind {mph} mph, {rain} → {verdict}{ground}", {"mph": "%.0f" % mph, "rain": rain_txt, "verdict": verdict, "ground": ground_txt})
 
 
@@ -1643,7 +1643,7 @@ func _build_interface_tab(tabs: TabContainer) -> void:
 		var f := float(UiThemeBuilder.SCALE_CHOICES[i])
 		var label := "%d %%" % int(round(f * 100.0))
 		if f <= 0.0:
-			label = "Auto (%d %% here)" % int(round(auto_now * 100.0))
+			label = I18n.f("Auto ({auto_now} % here)", {"auto_now": "%d" % (int(round(auto_now * 100.0)))})
 		opt.add_item(label, i)
 		if is_equal_approx(f, cur):
 			opt.select(i)
@@ -3433,7 +3433,7 @@ func _save_opentopo_key() -> void:
 	cfg.set_value("opentopography", "api_key", key)
 	var err := cfg.save("user://terrain_config.cfg")
 	if err != OK:
-		_set_keys_status("OpenTopography save failed (error %d)." % err, true)
+		_set_keys_status(I18n.f("OpenTopography save failed (error {err}).", {"err": "%d" % err}), true)
 		return
 	_set_keys_status("OpenTopography key saved.", false)
 
@@ -3447,7 +3447,7 @@ func _save_cds_key() -> void:
 	_line_edit_sanitize_guard = false
 	var err := _write_cds_key_config(key)
 	if err != OK:
-		_set_keys_status("CDS key save failed (error %d)." % err, true)
+		_set_keys_status(I18n.f("CDS key save failed (error {err}).", {"err": "%d" % err}), true)
 		return
 	_set_keys_status("CDS key saved. Climate data loads when you open the Record Book.", false)
 
@@ -4064,7 +4064,7 @@ func _build_npc_tab(tabs: TabContainer) -> void:
 	names_row.add_child(names_clear)
 	names_row.add_child(names_status)
 	v.add_child(names_row)
-	_add_hint(v, "Comma-separated names (friends, crew…) added to the %d built-in ones; people are dealt names from the whole list, so yours turn up among everyone else. Names are dealt by a hash of each person, so changing the list re-deals names (people simulated up close pick up their new name when the site reloads)." % NpcAgent.NAME_POOL.size())
+	_add_hint(v, I18n.f("Comma-separated names (friends, crew…) added to the {name_pool} built-in ones; people are dealt names from the whole list, so yours turn up among everyone else. Names are dealt by a hash of each person, so changing the list re-deals names (people simulated up close pick up their new name when the site reloads).", {"name_pool": "%d" % NpcAgent.NAME_POOL.size()}))
 
 	v.add_child(HSeparator.new())
 	_add_section_lbl(v, "Appearance")

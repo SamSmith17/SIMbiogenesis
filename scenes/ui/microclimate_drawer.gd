@@ -448,7 +448,7 @@ func _on_slider_changed() -> void:
 	_value_lbls["fog_vis"].text = "none" if not is_finite(fv) else "%d m" % int(fv)
 	_value_lbls["fog_depth"].text = "%d m" % int(float(_look.get("fog_depth_m", lerpf(5.0, 300.0, pow(_sv("fog_depth"), 1.6)))))
 	var hv := float(_look.get("haze_vis_m", INF))
-	_value_lbls["haze_vis"].text = "none" if not is_finite(hv) else ("%.1f km" % (hv / 1000.0))
+	_value_lbls["haze_vis"].text = "none" if not is_finite(hv) else (I18n.f("{hv} km", {"hv": "%.1f" % ((hv / 1000.0))}))
 	_value_lbls["cloud_add"].text = "%+d %%" % int(round(lerpf(-100.0, 100.0, _sv("cloud_add"))))
 	_value_lbls["dust"].text = "%d %%" % int(_sv("dust") * 100.0)
 	_value_lbls["wind_vis"].text = "×%.2f" % lerpf(0.5, 3.0, _sv("wind_vis"))
@@ -527,7 +527,7 @@ func _on_save_look() -> void:
 	if name.is_empty():
 		name = "Look %d" % (p.looks.size() + 1)
 	p.set_look(name, _look)
-	_commit("Saved look “%s”." % name)
+	_commit(I18n.f("Saved look “{name}”.", {"name": name}))
 
 
 func _ensure_named_look() -> String:
@@ -567,7 +567,7 @@ func _on_make_rule() -> void:
 		return
 	var look_id := _ensure_named_look()
 	var feats: Dictionary = mc.call("features_at", h)
-	var rule := MicroclimateProfile.suggest_rule(feats, look_id, "%s (from %s)" % [look_id, str(feats.get("label", ""))])
+	var rule := MicroclimateProfile.suggest_rule(feats, look_id, I18n.f("{look_id} (from {label})", {"look_id": look_id, "label": str(feats.get("label", ""))}))
 	p.rules.append(rule)
 	_commit("Rule added — the lavender strip on the timeline shows every hour it fires.")
 
@@ -791,7 +791,7 @@ func _obs_row(p: MicroclimateProfile, i: int) -> Control:
 	var l := Label.new()
 	var look: Dictionary = o.get("look", {})
 	var fv := float(look.get("fog_vis_m", INF))
-	l.text = "%s  %s" % [str(o.get("note", "")), ("fog %d m" % int(fv)) if is_finite(fv) else "no fog"]
+	l.text = "%s  %s" % [str(o.get("note", "")), (I18n.f("fog {fv} m", {"fv": "%d" % int(fv)})) if is_finite(fv) else "no fog"]
 	l.add_theme_font_size_override("font_size", UITheme.FONT_SM)
 	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	r.add_child(l)
@@ -904,18 +904,15 @@ func _refresh_readout() -> void:
 	var src := str(f.get("source", "?"))
 	lines.append("[color=#94a3b8]Data:[/color] %s" % {"archive_current": "ERA5 archive (this year)",
 		"archive": "ERA5 archive (last year)", "forecast": "Forecast model", "generated": "Generated weather"}.get(src, src))
-	lines.append("T %s  ·  dew pt %s  ·  gap %s  [color=#94a3b8](valley %s)[/color]" % [
-		_fmt(f.get("t_c"), "%.1f°"), _fmt(f.get("td_c"), "%.1f°"), _fmt(f.get("dep_c"), "%.1f°"), _fmt(f.get("dep_eff_c"), "%.1f°")])
-	lines.append("RH %s  ·  wind %s  ·  sun %s" % [_fmt(f.get("rh"), "%.0f%%"), _fmt(f.get("wind_ms"), "%.1f m/s"), _fmt(f.get("sun_el"), "%.0f°")])
-	lines.append("cloud %s  ·  low %s  ·  model vis %s" % [_fmt_pct(f.get("cloud")), _fmt_pct(f.get("low")),
-		_fmt(f.get("vis_km"), "%.1f km")])
+	lines.append(I18n.f("T {t_c}  ·  dew pt {td_c}  ·  gap {dep_c}  [color=#94a3b8](valley {dep_eff_c})[/color]", {"t_c": _fmt(f.get("t_c"), "%.1f°"), "td_c": _fmt(f.get("td_c"), "%.1f°"), "dep_c": _fmt(f.get("dep_c"), "%.1f°"), "dep_eff_c": _fmt(f.get("dep_eff_c"), "%.1f°")}))
+	lines.append(I18n.f("RH {rh}  ·  wind {wind_ms}  ·  sun {sun_el}", {"rh": _fmt(f.get("rh"), "%.0f%%"), "wind_ms": _fmt(f.get("wind_ms"), "%.1f m/s"), "sun_el": _fmt(f.get("sun_el"), "%.0f°")}))
+	lines.append(I18n.f("cloud {cloud}  ·  low {low}  ·  model vis {vis_km}", {"cloud": _fmt_pct(f.get("cloud")), "low": _fmt_pct(f.get("low")), "vis_km": _fmt(f.get("vis_km"), "%.1f km")}))
 	var auto_f := float(st.get("auto_fog", 0.0))
 	var why := {"ground_cloud": "low cloud on the ground", "model_visibility": "model visibility",
 		"radiation": "calm clear saturated night", "held": "holding until it burns off", "none": "—"}
-	lines.append("[color=#22d3ee]Auto fog[/color] %d%%  [color=#94a3b8](%s)[/color]" % [int(auto_f * 100.0),
-		why.get(str(st.get("auto_source", "none")), str(st.get("auto_source", "")))])
+	lines.append(I18n.f("[color=#22d3ee]Auto fog[/color] {auto_f}%  [color=#94a3b8]({auto_source})[/color]", {"auto_f": "%d" % int(auto_f * 100.0), "auto_source": why.get(str(st.get("auto_source", "none")), str(st.get("auto_source", "")))}))
 	var vis := float(st.get("fog_vis_m", INF))
-	lines.append("[b]Showing:[/b] %s" % (("ground fog %d m, %d m deep" % [int(vis), int(float(st.get("fog_depth_m", 0.0)))]) if is_finite(vis) else "no ground fog"))
+	lines.append(I18n.f("[b]Showing:[/b] {fog_depth_m}", {"fog_depth_m": (("ground fog %d m, %d m deep" % [int(vis), int(float(st.get("fog_depth_m", 0.0)))]) if is_finite(vis) else "no ground fog")}))
 	var names: Array = []
 	for c in st.get("contributors", []):
 		var w := float(c.get("w", 0.0))

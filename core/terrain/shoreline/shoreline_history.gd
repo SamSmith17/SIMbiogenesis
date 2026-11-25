@@ -270,8 +270,7 @@ func _read_metadata(rels: Array, i: int, obs: Array) -> void:
 		_register_meta()
 		_save_captures()
 		_captures_status = "ready"
-		_captures_note = "%s over this site, %s to %s" % [UiText.count(_captures.size(), "capture"),
-			str((_captures[0] as Dictionary)["date"]), str((_captures[-1] as Dictionary)["date"])]
+		_captures_note = I18n.f("{captures} over this site, {date} to {date_2}", {"captures": UiText.count(_captures.size(), "capture"), "date": str((_captures[0] as Dictionary)["date"]), "date_2": str((_captures[-1] as Dictionary)["date"])})
 		print("ShorelineHistory: %d Wayback captures over the site (%d releases changed the centre tile)" % [
 			_captures.size(), rels.size()])
 		changed.emit()
@@ -279,7 +278,7 @@ func _read_metadata(rels: Array, i: int, obs: Array) -> void:
 		return
 	var rid := int(rels[i])
 	var rel: Dictionary = _releases[WaybackCatalog.index_of(_releases, rid)]
-	_captures_note = "Reading capture dates (%d of %d)…" % [i + 1, rels.size()]
+	_captures_note = I18n.f("Reading capture dates ({value} of {rels})…", {"value": "%d" % (i + 1), "rels": "%d" % rels.size()})
 	changed.emit()
 	_query_layer(rel, WaybackCatalog.LAYER_FIRST, func(meta: Dictionary) -> void:
 		if bool(meta.get("ok", false)):
@@ -326,7 +325,7 @@ func _load_cached_captures() -> void:
 			c["release"] = int(c.get("release", -1))
 		_register_meta()
 		_captures_status = "ready"
-		_captures_note = "%s over this site (saved list)" % UiText.count(_captures.size(), "capture")
+		_captures_note = I18n.f("{captures} over this site (saved list)", {"captures": UiText.count(_captures.size(), "capture")})
 		# A week-old list may be missing the newest release: refresh it quietly.
 		if Time.get_unix_time_from_system() - float(FileAccess.get_modified_time(p)) > CATALOG_MAX_AGE_S:
 			_captures_status = "idle"
@@ -397,7 +396,7 @@ func ensure_gauge() -> void:
 			var found := LakeGauge.pick_gauge(LakeGauge.parse_site_rdb(body.get_string_from_utf8()), _lat, _lon) \
 				if ok and code == 200 else {}
 			if found.is_empty():
-				_gauge_fail("no USGS lake gauge within %d km" % int(LakeGauge.SEARCH_RADIUS_KM))
+				_gauge_fail(I18n.f("no USGS lake gauge within {search_radius_km} km", {"search_radius_km": "%d" % int(LakeGauge.SEARCH_RADIUS_KM)}))
 				return
 			_gauge = found
 			_fetch_shift_then_series())
@@ -450,7 +449,7 @@ func _fetch_series() -> void:
 		_apply_level(true)
 		changed.emit()
 		return
-	_gauge_note = "Reading %s's daily levels…" % str(_gauge.get("name", "the gauge"))
+	_gauge_note = I18n.f("Reading {name}'s daily levels…", {"name": str(_gauge.get("name", "the gauge"))})
 	changed.emit()
 	var today := Time.get_date_string_from_system()
 	_fetch(LakeGauge.dv_url(_gauge, today), func(ok: bool, code: int, body: PackedByteArray) -> void:
@@ -461,7 +460,7 @@ func _fetch_series() -> void:
 				_gauge_status = "ready"   # yesterday's copy still stands
 				changed.emit()
 				return
-			_gauge_fail("the gauge's daily values could not be read (%s)" % str(s.get("reason", "")))
+			_gauge_fail(I18n.f("the gauge's daily values could not be read ({reason})", {"reason": str(s.get("reason", ""))}))
 			return
 		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(GAUGE_DIR))
 		var f := FileAccess.open(_series_path(), FileAccess.WRITE)

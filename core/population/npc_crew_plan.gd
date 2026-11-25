@@ -237,7 +237,7 @@ static func recommend_crew(tasks: Array, max_n: int = 32,
 ## output, the documentation half of the swarm-manufacturing direction.
 static func timeline_text(result: Dictionary, width: int = 40) -> String:
 	if not bool(result.get("feasible", false)):
-		return "infeasible (blocked: %s)" % str(result.get("blocked_id", "?"))
+		return I18n.f("infeasible (blocked: {blocked_id})", {"blocked_id": str(result.get("blocked_id", "?"))})
 	var ms := maxf(float(result.get("makespan_s", 0.0)), EPS)
 	var lines: Array = []
 	for row in result.get("timeline", []):
@@ -248,7 +248,7 @@ static func timeline_text(result: Dictionary, width: int = 40) -> String:
 		var b := clampi(maxi(roundi(e / ms * width), a + 1), 0, width)
 		var bar := " ".repeat(a) + "█".repeat(b - a) + " ".repeat(width - b)
 		lines.append("%s| %s  %s" % [bar, _fmt_hm(s), str(r["label"])])
-	lines.append("total %s" % _fmt_hm(ms))
+	lines.append(I18n.f("total {ms}", {"ms": _fmt_hm(ms)}))
 	return "\n".join(lines)
 
 
@@ -371,7 +371,7 @@ static func _append_assemble_tasks(tasks: Array, counts: Dictionary, modules: in
 		var pieces := maxi(int(e.get("per_module_pieces", 0)), 0)
 		tasks.append({
 			"id": id,
-			"label": "Assemble %s" % str(e.get("label", "joint")),
+			"label": I18n.f("Assemble {label}", {"label": str(e.get("label", "joint"))}),
 			"work_s": modules * (pieces * T_HW_PART_S + share),
 			"min_workers": 2, "max_workers": maxi(modules * 2, 2),
 			"deps": ["drill"],

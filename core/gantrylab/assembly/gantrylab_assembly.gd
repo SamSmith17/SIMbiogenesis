@@ -132,7 +132,7 @@ static func build(spec: Dictionary) -> Dictionary:
 			if ok:
 				loops.append(lp)
 			else:
-				doc["issues"] = (doc.get("issues", []) as Array) + [{"level": "warn", "text": "%s has lost a pulley or idler and is not drawn." % str((lp as Dictionary)["name"]), "parts": []}]
+				doc["issues"] = (doc.get("issues", []) as Array) + [{"level": "warn", "text": I18n.f("{name} has lost a pulley or idler and is not drawn.", {"name": str((lp as Dictionary)["name"])}), "parts": []}]
 		doc["loops"] = loops
 		var links: Array = []
 		for lk in doc.get("links", []):
@@ -219,7 +219,7 @@ static func resolve(doc: Dictionary) -> Dictionary:
 			var m2 := {"s": float(inf["s"]), "lat": float(inf["lat"]), "h": float(inf["h"]), "turn": int(inf["turn"]), "anchor": "start"}
 			var ok2 := absf(float(inf["h"])) < 0.0008 and float(inf["err"]) < 0.01 and bool(GantryLabMates.fits(tf2, cf2, m2)["ok"])
 			if not ok2:
-				issues.append({"level": "warn", "text": "%s does not sit on the %s it should bolt to." % [label_of(p), label_of(by_id[to2])], "parts": [id, to2]})
+				issues.append({"level": "warn", "text": I18n.f("{p} does not sit on the {to2} it should bolt to.", {"p": label_of(p), "to2": label_of(by_id[to2])}), "parts": [id, to2]})
 				continue
 			for fz in GantryLabMates.fasteners(world[to2], tf2, cf2, m2, extra):
 				var fd: Dictionary = fz
@@ -249,7 +249,7 @@ static func resolve(doc: Dictionary) -> Dictionary:
 		var off := (dv - ax * dv.dot(ax)).length()
 		var tilt := absf(absf(wb.basis.y.normalized().dot(ax)) - 1.0)
 		if off > 0.0008 or tilt > 0.002:
-			issues.append({"level": "error", "text": "%s is %.1f mm off the %s's axis." % [label_of(by_id[a]), off * 1000.0, label_of(by_id[b])], "parts": [a, b]})
+			issues.append({"level": "error", "text": I18n.f("{a} is {off} mm off the {b}'s axis.", {"a": label_of(by_id[a]), "off": "%.1f" % (off * 1000.0), "b": label_of(by_id[b])}), "parts": [a, b]})
 	# Generations: parts mated through a common parent never clash by design
 	# (a pulley in a plate's pilot hole, a nut in its tab).
 	for id in order:
@@ -350,12 +350,12 @@ static func _place_all(order: Array, by_id: Dictionary, world: Dictionary, issue
 			continue
 		var to := str(m["to"])
 		if not world.has(to):
-			issues.append({"level": "error", "text": "%s is mated to a missing part." % label_of(p), "parts": [id]})
+			issues.append({"level": "error", "text": I18n.f("{p} is mated to a missing part.", {"p": label_of(p)}), "parts": [id]})
 			continue
 		var tf := feature_of(by_id[to], str(m.get("tf", "")))
 		var cf := feature_of(p, str(m.get("f", "")))
 		if tf.is_empty() or cf.is_empty() or GantryLabMates.mate_type(cf, tf).is_empty():
-			issues.append({"level": "error", "text": "%s cannot fasten there." % label_of(p), "parts": [id]})
+			issues.append({"level": "error", "text": I18n.f("{p} cannot fasten there.", {"p": label_of(p)}), "parts": [id]})
 			world[id] = world[to]
 			continue
 		world[id] = GantryLabMates.place(world[to], tf, cf, m)
@@ -491,7 +491,7 @@ static func _resolve_loops(doc: Dictionary, by_id: Dictionary, world: Dictionary
 			var c: Vector3 = b["c"]
 			var off := (c - plane_c).dot(n)
 			if absf(off) > 0.0008:
-				issues.append({"level": "error", "text": "%s: the %s sits %.1f mm out of the belt's plane — the belt would twist." % [str(loop["name"]), label_of(by_id[id]), off * 1000.0], "parts": [id]})
+				issues.append({"level": "error", "text": I18n.f("{name}: the {id} sits {off} mm out of the belt's plane — the belt would twist.", {"name": str(loop["name"]), "id": label_of(by_id[id]), "off": "%.1f" % (off * 1000.0)}), "parts": [id]})
 			nodes.append({"asm": str(asm_of.get(id, "")), "c": c - n * off, "r": float(b["r"]) if str(nd.get("kind", "")) != "clamp" else 0.0,
 				"s": float(nd.get("s", 1.0)), "kind": str(nd.get("kind", "idler")), "part": id})
 			# Idlers spin with their belt.
@@ -1075,7 +1075,7 @@ static func move_group(res: Dictionary, ids: Array, delta: Vector3) -> Dictionar
 		var m: Dictionary = p.get("mate", {})
 		var to := str(m.get("to", ""))
 		if m.is_empty() or to.is_empty() or not res["parts"].has(to):
-			return {"ok": false, "why": "the %s is fixed in place" % label_of(p).to_lower(), "patches": {}}
+			return {"ok": false, "why": I18n.f("the {p} is fixed in place", {"p": label_of(p).to_lower()}), "patches": {}}
 		if moving.has(to):
 			_mark_subtree(res, id, moving)
 			continue
@@ -1092,7 +1092,7 @@ static func move_group(res: Dictionary, ids: Array, delta: Vector3) -> Dictionar
 		if not GantryLabMates.slides_along_y(kind):
 			nm["lat"] = float(inf["lat"])
 		var sn := GantryLabMates.snap(tf, cf, nm, 0.0)
-		var why := "the %s cannot follow: it would leave the %s" % [label_of(p).to_lower(), label_of(res["parts"][to]["part"]).to_lower()]
+		var why := I18n.f("the {p} cannot follow: it would leave the {part}", {"p": label_of(p).to_lower(), "part": label_of(res["parts"][to]["part"]).to_lower()})
 		if sn.is_empty():
 			return {"ok": false, "why": why, "patches": {}}
 		var got := GantryLabMates.place(wt, tf, cf, sn)
@@ -1112,7 +1112,7 @@ static func move_group(res: Dictionary, ids: Array, delta: Vector3) -> Dictionar
 		# One side moving is fine along the shared axis (a nut riding its screw).
 		var ax := ((res["parts"][a]["world"] as Transform3D).basis.y).normalized()
 		if (delta - ax * delta.dot(ax)).length() > 0.0005:
-			return {"ok": false, "why": "the %s would leave the %s's axis — move them together" % [label_of(res["parts"][a]["part"]).to_lower(), label_of(res["parts"][b]["part"]).to_lower()], "patches": {}}
+			return {"ok": false, "why": I18n.f("the {part} would leave the {part_2}'s axis — move them together", {"part": label_of(res["parts"][a]["part"]).to_lower(), "part_2": label_of(res["parts"][b]["part"]).to_lower()}), "patches": {}}
 	return {"ok": true, "why": "", "patches": patches}
 
 
@@ -1125,10 +1125,10 @@ static func drag_module(res: Dictionary, offs: Dictionary, mid: String, ray_o: V
 		return {"ok": false, "why": "no such module", "patches": {}}
 	var anchor := str(mods[mid].get("anchor", ""))
 	if anchor.is_empty() or not res["parts"].has(anchor):
-		return {"ok": false, "why": "the %s does not move as a whole — open it to move its parts" % str(mods[mid]["label"]).to_lower(), "patches": {}}
+		return {"ok": false, "why": I18n.f("the {label} does not move as a whole — open it to move its parts", {"label": str(mods[mid]["label"]).to_lower()}), "patches": {}}
 	var sl := slide(res, offs, anchor, ray_o, ray_d, step)
 	if sl.is_empty():
-		return {"ok": false, "why": "the %s is bolted where it cannot slide" % label_of(res["parts"][anchor]["part"]).to_lower(), "patches": {}}
+		return {"ok": false, "why": I18n.f("the {part} is bolted where it cannot slide", {"part": label_of(res["parts"][anchor]["part"]).to_lower()}), "patches": {}}
 	var p: Dictionary = res["parts"][anchor]["part"]
 	var m: Dictionary = p["mate"]
 	var to := str(m["to"])

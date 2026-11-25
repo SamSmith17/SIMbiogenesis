@@ -140,7 +140,7 @@ func _row(p: Dictionary, key: String, mine: bool) -> Control:
 	row.add_child(_btn("add_%s" % key, "Add to the graph", func() -> void: _add(pack)))
 	var cp := _btn("copy_%s" % key, "Copy code", func() -> void:
 		DisplayServer.clipboard_set(ProcessPack.encode(pack))
-		_say("Share code for \"%s\" copied. Anyone can paste it into this window." % str(pack["name"])))
+		_say(I18n.f("Share code for \"{name}\" copied. Anyone can paste it into this window.", {"name": str(pack["name"])})))
 	cp.tooltip_text = "A share code: text you can paste in a chat."
 	row.add_child(cp)
 	if mine:
@@ -149,7 +149,7 @@ func _row(p: Dictionary, key: String, mine: bool) -> Control:
 		row.add_child(fb)
 		var rm := IconButton.make("trash-2", "Remove it from your list", func() -> void:
 			ProcessLibrary.remove(str(pack["name"]))
-			_say("Removed \"%s\"." % str(pack["name"]))
+			_say(I18n.f("Removed \"{name}\".", {"name": str(pack["name"])}))
 			_rebuild())
 		rm.name = "remove_%s" % key
 		row.add_child(rm)
@@ -179,7 +179,7 @@ func _save_selection() -> void:
 		_say("It could not be written to disk.", true)
 		return
 	_sel_name.text = ""
-	_say("Saved \"%s\": %s." % [took, ProcessPack.describe(pack)])
+	_say(I18n.f("Saved \"{took}\": {pack}.", {"took": took, "pack": ProcessPack.describe(pack)}))
 	_rebuild()
 
 
@@ -190,7 +190,7 @@ func _paste() -> void:
 		return
 	var took := ProcessLibrary.add(res["pack"])
 	_code.text = ""
-	_say("Added \"%s\" to your list: %s. Nothing is in the graph until you press Add to the graph." % [took, ProcessPack.describe(res["pack"])])
+	_say(I18n.f("Added \"{took}\" to your list: {pack}. Nothing is in the graph until you press Add to the graph.", {"took": took, "pack": ProcessPack.describe(res["pack"])}))
 	_rebuild()
 
 

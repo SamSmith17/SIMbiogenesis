@@ -93,7 +93,7 @@ static func derive_job(specs: Dictionary) -> Dictionary:
 		"energy_kwh": avg_kwh * total_hr,
 		"throughput_kg_h": mass / maxf(total_hr, MIN_JOB_HOURS),
 		"part_id": "pp_sheet_%.0fmm" % thick,
-		"part_label": "Recycled Plastic Sheet (1 m² × %.0f mm)" % thick,
+		"part_label": I18n.f("Recycled Plastic Sheet (1 m² × {thick} mm)", {"thick": "%.0f" % thick}),
 	}
 
 

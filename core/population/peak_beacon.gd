@@ -268,4 +268,4 @@ func _draw_arrows() -> void:
 		lp.x = clampf(lp.x, 6.0, vp.x - tw - 6.0)
 		lp.y = clampf(lp.y, 16.0, vp.y - 6.0)
 		_arrows.draw_string_outline(font, lp, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, 4, Color(0, 0, 0, 0.85 * f))
-		_arrows.draw_string(font, lp, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, col)
+		_arrows.draw_string(font, lp, I18n.t(txt), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, col)

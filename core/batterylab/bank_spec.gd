@@ -88,7 +88,7 @@ static func bar_words() -> Dictionary:
 	var out := {"auto": "Sized for the current"}
 	for k in bar_sizes():
 		if k != "auto":
-			out[k] = "%s × %s mm" % [k.get_slice("x", 0), k.get_slice("x", 1)]
+			out[k] = I18n.f("{slice} × {slice_2} mm", {"slice": k.get_slice("x", 0), "slice_2": k.get_slice("x", 1)})
 	return out
 
 

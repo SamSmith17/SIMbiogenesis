@@ -872,8 +872,7 @@ func _refresh_chores() -> void:
 		var skill := str(ch.get("requires_skill", ""))
 		if not skill.is_empty():
 			row.add_child(_small("🎓 %s" % NpcSkills.label(skill), UITheme.C_INFO))
-		row.add_child(_small("crew %d–%d" % [int(ch.get("min_workers", 1)),
-			int(ch.get("max_workers", 1))]))
+		row.add_child(_small(I18n.f("crew {min_workers}–{max_workers}", {"min_workers": "%d" % (int(ch.get("min_workers", 1))), "max_workers": "%d" % (int(ch.get("max_workers", 1)))})))
 		var pri := int(ch.get("priority", 0))
 		if pri != 50:
 			row.add_child(_small("▲ high" if pri < 50 else "▼ low",
@@ -888,7 +887,7 @@ func _refresh_chores() -> void:
 		elif not who.is_empty():
 			row.add_child(_small("→ %s" % _name_for(who)))
 		elif not orphaned.is_empty():
-			var orp := _small("anyone (was %s — left)" % _name_for(orphaned), C_DIM)
+			var orp := _small(I18n.f("anyone (was {orphaned} — left)", {"orphaned": _name_for(orphaned)}), C_DIM)
 			orp.tooltip_text = I18n.f("{orphaned} was assigned but left the settlement", {"orphaned": _name_for(orphaned)})
 			row.add_child(orp)
 		var badge: Array = NpcChoreBoard.system_badge(ch, prj_ids)
@@ -1460,7 +1459,7 @@ func _set_sel_duty(did: String) -> void:
 		_nd_label.text = ""
 		_nd_target = Vector2.INF
 		_nd_where.text = "Where…"
-	_nd_title.text = ("Edit duty — %s" % _nd_label.text) if not _sel_duty.is_empty() \
+	_nd_title.text = (I18n.f("Edit duty — {nd}", {"nd": _nd_label.text})) if not _sel_duty.is_empty() \
 		else "New duty"
 	_nd_add.text = "Apply changes" if not _sel_duty.is_empty() else "Add duty"
 	_nd_add.tooltip_text = ("Applies from the next re-plan — a slot already minted today keeps its card" \
@@ -1728,7 +1727,7 @@ func _on_add_role() -> void:
 		return
 	var label := _new_role_name.text.strip_edges()
 	if label.is_empty():
-		label = "Role %d" % (oc.roles.size() + 1)
+		label = I18n.f("Role {roles}", {"roles": "%d" % ((oc.roles.size() + 1))})
 	# Everyone volunteers by default — an empty role answers nothing, which
 	# reads as the feature not working.
 	oc.add_role(label, [], {"members": _roster_ids()})
@@ -1834,7 +1833,7 @@ func _refresh_person() -> void:
 			"need_h": "%.1f" % need_h,
 			"chore_h": "%.1f" % chore_h,
 			"free_h": "%.1f" % free_h,
-			"over_h": "  ⚠ OVER-SCHEDULED by %.1f h" % over_h if over_h > 0.01 else "",
+			"over_h": I18n.f("  ⚠ OVER-SCHEDULED by {over_h} h", {"over_h": "%.1f" % over_h}) if over_h > 0.01 else "",
 		})
 
 	# The week strip: seven bars, today rightmost.

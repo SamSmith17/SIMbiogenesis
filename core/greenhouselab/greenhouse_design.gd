@@ -144,7 +144,7 @@ static func _bom(s: Dictionary, fr: Dictionary, lay: Dictionary) -> Array:
 		"usd": float((fr["doors"] as Array).size()) * GreenhouseMaterials.DOOR_USD, "kg": 30.0})
 	var nb := int(lay["barrels"]["count"])
 	if nb > 0:
-		rows.append({"item": "Water barrels (%d L)" % int(s["mass"]["litres_each"]), "qty": float(nb), "unit": "",
+		rows.append({"item": I18n.f("Water barrels ({litres_each} L)", {"litres_each": "%d" % int(s["mass"]["litres_each"])}), "qty": float(nb), "unit": "",
 			"usd": float(nb) * GreenhouseMaterials.BARREL_USD, "kg": float(nb) * 9.0})
 	if bool(s["rain"]["gutters"]):
 		var gm := float(s["length_m"]) * (1.0 if str(s["form"]) == "lean_to" else 2.0)

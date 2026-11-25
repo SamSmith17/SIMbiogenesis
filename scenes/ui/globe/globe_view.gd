@@ -925,10 +925,7 @@ func debug_line() -> String:
 	var zmax := 0
 	for k in _selected:
 		zmax = maxi(zmax, k.x)
-	return "centre %.4f, %.4f  alt %.1f km  tilt %.0f  tiles %d (max z %d)  textures %d  pending %d  dl %d  disk %d  failed %d" % [
-		ll[0], ll[1], altitude_km(), cam_tilt, _selected.size(), zmax, _fetcher.texture_count(),
-		_fetcher.pending_count(), int(_fetcher.stats.downloaded), int(_fetcher.stats.from_disk),
-		int(_fetcher.stats.failed)]
+	return I18n.f("centre {ll}, {ll_2}  alt {altitude_km} km  tilt {cam_tilt}  tiles {selected} (max z {zmax})  textures {texture_count}  pending {pending_count}  dl {downloaded}  disk {from_disk}  failed {failed}", {"ll": "%.4f" % ll[0], "ll_2": "%.4f" % ll[1], "altitude_km": "%.1f" % altitude_km(), "cam_tilt": "%.0f" % cam_tilt, "selected": "%d" % _selected.size(), "zmax": "%d" % zmax, "texture_count": "%d" % _fetcher.texture_count(), "pending_count": "%d" % _fetcher.pending_count(), "downloaded": "%d" % int(_fetcher.stats.downloaded), "from_disk": "%d" % int(_fetcher.stats.from_disk), "failed": "%d" % int(_fetcher.stats.failed)})
 
 
 # --- Frame ------------------------------------------------------------------

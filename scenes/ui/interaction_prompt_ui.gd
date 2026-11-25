@@ -120,7 +120,7 @@ func show_custom_ride_prompt(text: String) -> void:
 	show_action_prompt("interact", text)
 
 func show_custom_charge_prompt(vehicle_name: String) -> void:
-	show_action_prompt("charge", "Charge %s" % vehicle_name)
+	show_action_prompt("charge", I18n.f("Charge {vehicle_name}", {"vehicle_name": vehicle_name}))
 
 func show_ride_and_charge_prompt(ride_text: String, vehicle_name: String) -> void:
 	var interact_label := get_action_label("interact")

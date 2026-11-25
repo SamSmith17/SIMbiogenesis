@@ -68,7 +68,7 @@ static func draw_monthly_bars(c: Control, values: PackedFloat32Array, col: Color
 			hv = 0.0
 		var txt := "%s: %s %s" % [MONTHS[hover_idx], (value_fmt % hv), unit]
 		c.draw_string(font, Vector2(pad_l, pad_top - 4.0),
-			txt, HORIZONTAL_ALIGNMENT_RIGHT, plot_w, UITheme.FONT_XS, col.lightened(0.2))
+			I18n.t(txt), HORIZONTAL_ALIGNMENT_RIGHT, plot_w, UITheme.FONT_XS, col.lightened(0.2))
 
 
 # ---------------------------------------------------------------------------
@@ -139,13 +139,9 @@ static func draw_temp_band(c: Control, mean_c: PackedFloat32Array,
 	if mean_pts.size() >= 2:
 		c.draw_polyline(mean_pts, Color(UITheme.C_GOLD, 0.85), 1.5)
 	if hover_idx >= 0 and hover_idx < 12:
-		var txt := "%s  %.0f/%.0f/%.0f°C (lo/mean/hi)" % [
-			MONTHS[hover_idx],
-			(min_c[hover_idx] if not is_nan(min_c[hover_idx]) else 0.0),
-			(mean_c[hover_idx] if not is_nan(mean_c[hover_idx]) else 0.0),
-			(max_c[hover_idx] if not is_nan(max_c[hover_idx]) else 0.0)]
+		var txt := I18n.f("{hover_idx}  {hover_idx_2}/{hover_idx_3}/{hover_idx_4}°C (lo/mean/hi)", {"hover_idx": MONTHS[hover_idx], "hover_idx_2": "%.0f" % ((min_c[hover_idx] if not is_nan(min_c[hover_idx]) else 0.0)), "hover_idx_3": "%.0f" % ((mean_c[hover_idx] if not is_nan(mean_c[hover_idx]) else 0.0)), "hover_idx_4": "%.0f" % ((max_c[hover_idx] if not is_nan(max_c[hover_idx]) else 0.0))})
 		c.draw_string(font, Vector2(pad_l, pad_top - 4.0),
-			txt, HORIZONTAL_ALIGNMENT_RIGHT, plot_w, UITheme.FONT_XS, UITheme.C_GOLD)
+			I18n.t(txt), HORIZONTAL_ALIGNMENT_RIGHT, plot_w, UITheme.FONT_XS, UITheme.C_GOLD)
 
 
 # ---------------------------------------------------------------------------
@@ -178,7 +174,7 @@ static func draw_windrose(c: Control, freq: PackedFloat32Array,
 	for si in card.keys():
 		var ang := float(si) / float(n) * TAU - PI / 2.0
 		var lp := center + Vector2(cos(ang), sin(ang)) * (radius + 10.0)
-		c.draw_string(font, lp - Vector2(4, -4), card[si], HORIZONTAL_ALIGNMENT_LEFT,
+		c.draw_string(font, lp - Vector2(4, -4), I18n.t(card[si]), HORIZONTAL_ALIGNMENT_LEFT,
 			-1, UITheme.FONT_XS, UITheme.C_TEXT_S)
 
 	var half := (TAU / float(n)) * 0.42
@@ -204,7 +200,7 @@ static func draw_windrose(c: Control, freq: PackedFloat32Array,
 		var labels := SiteReportMetrics.sector_labels(n)
 		var txt := "%s  %.0f%%  %.1f m/s" % [
 			labels[hover_idx], freq[hover_idx] * 100.0, mean_ms[hover_idx]]
-		c.draw_string(font, Vector2(4, h - 4), txt, HORIZONTAL_ALIGNMENT_LEFT,
+		c.draw_string(font, Vector2(4, h - 4), I18n.t(txt), HORIZONTAL_ALIGNMENT_LEFT,
 			w - 8, UITheme.FONT_XS, UITheme.C_TEXT_S)
 
 

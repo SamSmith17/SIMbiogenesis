@@ -70,15 +70,14 @@ static func upsert(view: Node, design: Dictionary, tag: String, opts: Dictionary
 	for gi in groups.size():
 		var g: Dictionary = groups[gi]
 		var cid := str(existing.get(gi, ""))
-		var label := arr_name if groups.size() == 1 else "%s · input %d" % [arr_name, gi + 1]
+		var label := arr_name if groups.size() == 1 else I18n.f("{arr_name} · input {gi}", {"arr_name": arr_name, "gi": "%d" % (gi + 1)})
 		var specs := {
 			"name": label, "compound_kind": KIND, "pvlab_tag": tag, "pvlab_group": gi,
 			"bound_prop_id": str(opts.get("prop_id", "")), "panel_count": int(g["count"]),
 			"design_series": int(g["series"]), "design_parallel": int(g["parallel"]),
 			"wmp": float(g["wmp"]), "voc": float(g["voc"]), "vmp": float(g["vmp"]), "isc": float(g["isc"]),
 			"imp": float(g["imp"]),
-			"summary": "%dS × %dP · %s · %.0f V Voc" % [int(g["series"]), int(g["parallel"]),
-				_kw(float(g["wmp"]) * int(g["count"])), float(g["voc"]) * int(g["series"])],
+			"summary": I18n.f("{series}S × {parallel}P · {count} · {series_2} V Voc", {"series": "%d" % int(g["series"]), "parallel": "%d" % int(g["parallel"]), "count": _kw(float(g["wmp"]) * int(g["count"])), "series_2": "%.0f" % (float(g["voc"]) * int(g["series"]))}),
 		}
 		_plane_keys(specs, opts)
 		var cells := GraphSolarArrays.cells_for_design(design, g["strings"] as Array)
@@ -139,7 +138,7 @@ static func remove(view: Node, tag: String) -> bool:
 
 
 static func _kw(w: float) -> String:
-	return "%.0f W" % w if w < 1000.0 else "%.2f kW" % (w / 1000.0)
+	return "%.0f W" % w if w < 1000.0 else I18n.f("{w} kW", {"w": "%.2f" % ((w / 1000.0))})
 
 
 static func _plane_keys(specs: Dictionary, opts: Dictionary) -> void:

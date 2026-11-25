@@ -234,7 +234,7 @@ static func shop_facts(spec: Dictionary, price_usd: float = 0.0) -> Dictionary:
 		"usd": usd, "per_kwh": per, "kwh": kwh, "about": not listed and usd > 0.0,
 		"price": dollars,
 		"per": ("$%s/kWh" % UiText.thousands(int(round(per)))) if usd > 0.0 else "",
-		"detail": "%.1f V · %.0f Ah · %.1f kWh" % [float(e["v_nom"]), float(e["ah"]), kwh],
+		"detail": I18n.f("{v_nom} V · {ah} Ah · {kwh} kWh", {"v_nom": "%.1f" % float(e["v_nom"]), "ah": "%.0f" % float(e["ah"]), "kwh": "%.1f" % kwh}),
 	}
 
 

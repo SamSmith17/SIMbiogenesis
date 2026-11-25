@@ -75,12 +75,7 @@ static func render(record: Dictionary, community: Dictionary = {}) -> String:
 		header = "⚫ **Nobody is playing right now.** Open SIMbiogenesis → Multiplayer → Play together to start a session."
 	else:
 		var map_label := str((host.get("map", {}) as Dictionary).get("label", "a site"))
-		header = "🟢 **%s is hosting** — %s · %d %s online\nJoin from the game: Multiplayer → **Play together**." % [
-			str(host.get("name", "Someone")),
-			map_label,
-			int(host.get("peers", 0)),
-			"player" if int(host.get("peers", 0)) == 1 else "players",
-		]
+		header = I18n.f("🟢 **{name} is hosting** — {map} · {peers} {peers_2} online\nJoin from the game: Multiplayer → **Play together**.", {"name": str(host.get("name", "Someone")), "map": map_label, "peers": "%d" % (int(host.get("peers", 0))), "peers_2": "player" if int(host.get("peers", 0)) == 1 else "players"})
 	var name := str(community.get("name", "")).strip_edges()
 	if not name.is_empty():
 		header = "**%s**\n%s" % [name, header]
@@ -111,7 +106,7 @@ static func parse(content: String) -> Dictionary:
 		return {"ok": false, "error": "directory block is not JSON", "human_text": true}
 	var rec: Dictionary = parsed as Dictionary
 	if int(rec.get("v", 0)) != VERSION:
-		return {"ok": false, "error": "directory version %d" % int(rec.get("v", 0)), "human_text": false}
+		return {"ok": false, "error": I18n.f("directory version {v}", {"v": "%d" % (int(rec.get("v", 0)))}), "human_text": false}
 	var host_v: Variant = rec.get("host", {})
 	rec["host"] = host_block(host_v as Dictionary) if host_v is Dictionary and not (host_v as Dictionary).is_empty() else {}
 	rec["seq"] = int(rec.get("seq", 0))
@@ -197,11 +192,11 @@ static func status_text(record: Dictionary, now_unix: int) -> String:
 	var who := str(host.get("name", "Someone"))
 	if is_stale(record, now_unix):
 		var age := now_unix - int(host.get("hb", now_unix))
-		return "%s's session went quiet %s ago — you can take over." % [who, _ago(age)]
+		return I18n.f("{who}'s session went quiet {age} ago — you can take over.", {"who": who, "age": _ago(age)})
 	var started := int(host.get("started", 0))
 	var map_label := str((host.get("map", {}) as Dictionary).get("label", "a site"))
-	var since := "" if started <= 0 else " · started %s ago" % _ago(now_unix - started)
-	return "%s is hosting %s · %d online%s" % [who, map_label, int(host.get("peers", 0)), since]
+	var since := "" if started <= 0 else I18n.f(" · started {started} ago", {"started": _ago(now_unix - started)})
+	return I18n.f("{who} is hosting {map} · {peers} online{since}", {"who": who, "map": map_label, "peers": "%d" % (int(host.get("peers", 0))), "since": since})
 
 
 static func _ago(seconds: int) -> String:

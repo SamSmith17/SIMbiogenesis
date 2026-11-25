@@ -55,7 +55,7 @@ func _gui_input(event: InputEvent) -> void:
 func _draw() -> void:
 	var font := UITheme.font("regular", true)
 	if steps.is_empty():
-		draw_string(font, Vector2(8, 18), "Nothing to show yet.", HORIZONTAL_ALIGNMENT_LEFT, -1,
+		draw_string(font, Vector2(8, 18), I18n.t("Nothing to show yet."), HORIZONTAL_ALIGNMENT_LEFT, -1,
 			UITheme.FONT_SM, UITheme.C_TEXT_M)
 		return
 	var top := 0.0

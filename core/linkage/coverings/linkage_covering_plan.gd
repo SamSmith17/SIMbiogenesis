@@ -144,20 +144,18 @@ static func bom_items(plan: Dictionary, p: LinkageParams) -> Array:
 		var s: Dictionary = plan["stock"]
 		var what: PackedStringArray = []
 		if int(t["walls"]) > 0:
-			what.append("%d wall%s" % [int(t["walls"]), "" if int(t["walls"]) == 1 else "s"])
+			what.append(I18n.f("{walls} wall{walls_2}", {"walls": "%d" % int(t["walls"]), "walls_2": "" if int(t["walls"]) == 1 else "s"}))
 		if int(t["tables"]) > 0:
-			what.append("%d table%s" % [int(t["tables"]), "" if int(t["tables"]) == 1 else "s"])
+			what.append(I18n.f("{tables} table{tables_2}", {"tables": "%d" % int(t["tables"]), "tables_2": "" if int(t["tables"]) == 1 else "s"}))
 		if int(t["floor_sheets"]) > 0:
 			what.append("floor deck")
 		items.append(LinkageBom._line(int(t["sheets"]),
-			"Plywood sheets %s × %s (%s)" % [fmt_in(float(s["widthIn"])), fmt_in(float(s["lengthIn"])), ", ".join(what)],
+			I18n.f("Plywood sheets {widthin} × {lengthin} ({what})", {"widthin": fmt_in(float(s["widthIn"])), "lengthin": fmt_in(float(s["lengthIn"])), "what": ", ".join(what)}),
 			price(p, "plywoodSheet", 45.0), 0.0, "enclosure", "plywood_sheet"))
 	if float(t["fabric_yards"]) > 0.0:
 		var yards := int(ceil(float(t["fabric_yards"])))
 		items.append(LinkageBom._line(yards,
-			"Fabric, %s roll (%d band%s, %d panel%s)" % [fmt_in(float(plan["fabric_cfg"].get("rollWidthIn", 60.0))),
-				int(t["fabric_bands"]), "" if int(t["fabric_bands"]) == 1 else "s",
-				int(t["fabric_panels"]), "" if int(t["fabric_panels"]) == 1 else "s"],
+			I18n.f("Fabric, {rollwidthin} roll ({fabric_bands} band{fabric_bands_2}, {fabric_panels} panel{fabric_panels_2})", {"rollwidthin": fmt_in(float(plan["fabric_cfg"].get("rollWidthIn", 60.0))), "fabric_bands": "%d" % int(t["fabric_bands"]), "fabric_bands_2": "" if int(t["fabric_bands"]) == 1 else "s", "fabric_panels": "%d" % int(t["fabric_panels"]), "fabric_panels_2": "" if int(t["fabric_panels"]) == 1 else "s"}),
 			price(p, "fabricYard", 8.0), 0.0, "enclosure", "fabric_yard"))
 	if int(t["grommets"]) > 0:
 		items.append(LinkageBom._line(int(t["grommets"]), "Grommets", price(p, "grommet", 0.25), 0.0, "enclosure", "grommet"))
@@ -168,8 +166,7 @@ static func bom_items(plan: Dictionary, p: LinkageParams) -> Array:
 static func file_lines(shape: Dictionary, p: LinkageParams, extra: Array = []) -> Array:
 	var out: Array = [
 		"%s · %s" % [str(shape.get("label", "Covering")), "fabric" if str(shape.get("kind", "")) == "fabric" else "plywood"],
-		"Cuts assume fold angle %.1f° · %d modules · %s" % [rad_to_deg(p.fold_angle), p.modules,
-			Time.get_date_string_from_system()],
+		I18n.f("Cuts assume fold angle {fold_angle}° · {modules} modules · {date_string_from_system}", {"fold_angle": "%.1f" % rad_to_deg(p.fold_angle), "modules": "%d" % p.modules, "date_string_from_system": Time.get_date_string_from_system()}),
 	]
 	out.append_array(extra)
 	return out
@@ -181,19 +178,15 @@ static func entry_svg(entry: Dictionary, p: LinkageParams) -> String:
 	var shape: Dictionary = entry["shape"]
 	if entry.has("pattern"):
 		return LinkageSvgCutFile.fabric_pattern_svg(entry["pattern"], {
-			"title": "%s fabric pattern" % str(shape.get("label", "")),
-			"lines": file_lines(shape, p, ["Finished %s → %s × %s before shrink" % [
-				fmt_in(float(shape["width_bottom_in"])), fmt_in(float(shape["width_top_in"])), fmt_in(float(shape["slant_height_in"]))]])})
+			"title": I18n.f("{label} fabric pattern", {"label": str(shape.get("label", ""))}),
+			"lines": file_lines(shape, p, [I18n.f("Finished {width_bottom_in} → {width_top_in} × {slant_height_in} before shrink", {"width_bottom_in": fmt_in(float(shape["width_bottom_in"])), "width_top_in": fmt_in(float(shape["width_top_in"])), "slant_height_in": fmt_in(float(shape["slant_height_in"]))})])})
 	var nest: Dictionary = entry["nest"]
 	var kind_word := "deep" if str(shape.get("kind", "")) == "table" else "slant"
 	return LinkageSvgCutFile.sheet_cut_svg(nest, {
-		"title": "%s sheet cuts" % str(shape.get("label", "")),
+		"title": I18n.f("{label} sheet cuts", {"label": str(shape.get("label", ""))}),
 		"lines": file_lines(shape, p, [
-			"Trapezoid %s bottom · %s top · %s %s · tilt %.1f°" % [fmt_in(float(shape.get("width_bottom_in", 0.0))),
-				fmt_in(float(shape.get("width_top_in", 0.0))), fmt_in(float(shape.get("slant_height_in", 0.0))), kind_word,
-				float(shape.get("tilt_from_vertical_deg", 0.0))],
-			"%d sheet%s (%s), %d%% used" % [int(nest["sheet_count"]), "" if int(nest["sheet_count"]) == 1 else "s",
-				str(nest["orientation"]), int(roundf(float(nest["utilization"]) * 100.0))]])})
+			I18n.f("Trapezoid {width_bottom_in} bottom · {width_top_in} top · {slant_height_in} {kind_word} · tilt {tilt_from_vertical_deg}°", {"width_bottom_in": fmt_in(float(shape.get("width_bottom_in", 0.0))), "width_top_in": fmt_in(float(shape.get("width_top_in", 0.0))), "slant_height_in": fmt_in(float(shape.get("slant_height_in", 0.0))), "kind_word": kind_word, "tilt_from_vertical_deg": "%.1f" % (float(shape.get("tilt_from_vertical_deg", 0.0)))}),
+			I18n.f("{sheet_count} sheet{sheet_count_2} ({orientation}), {utilization}% used", {"sheet_count": "%d" % int(nest["sheet_count"]), "sheet_count_2": "" if int(nest["sheet_count"]) == 1 else "s", "orientation": str(nest["orientation"]), "utilization": "%d" % (int(roundf(float(nest["utilization"]) * 100.0)))})])})
 
 
 ## File name for an entry's cut file (`coveringEntryFilename`).

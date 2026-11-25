@@ -408,7 +408,7 @@ static func fmt_kg(kg: float) -> String:
 	if a >= 1000.0:
 		return "%s t" % _num(kg / 1000.0)
 	if a >= 1.0 or a == 0.0:
-		return "%s kg" % _num(kg)
+		return I18n.f("{kg} kg", {"kg": _num(kg)})
 	return "%s g" % _num(kg * 1000.0)
 
 
@@ -426,7 +426,7 @@ static func fmt_water_l(kg: float) -> String:
 static func fmt_energy_mj(mj: float) -> String:
 	if absf(mj) >= 3.6:
 		return UiText.num(mj / 3.6 * 1000.0, "Wh")
-	return "%s MJ" % _num(mj)
+	return I18n.f("{mj} MJ", {"mj": _num(mj)})
 
 
 static func _num(v: float) -> String:
@@ -482,7 +482,7 @@ static func rows(led: Dictionary) -> Array:
 		r.append({"t": "kv", "k": "Fuel energy", "v": fmt_energy_mj(mj)})
 	var food := float(st.get("food_mj", 0.0))
 	if food > 0.0:
-		r.append({"t": "kv", "k": "Food energy", "v": "%s kcal" % UiText.thousands(int(round(food * 239.006)))})
+		r.append({"t": "kv", "k": "Food energy", "v": I18n.f("{food} kcal", {"food": UiText.thousands(int(round(food * 239.006)))})})
 	var gases: Dictionary = (led.get("air", {}) as Dictionary).get("gases", {})
 	var gnames: Array = []
 	for g in gases.keys():
@@ -544,9 +544,9 @@ static func unaccounted_text(u: Dictionary) -> String:
 		var v := float(d[k])
 		var nm := str(ELEMENT_NAMES.get(k, k)).to_lower()
 		if v > 0.0:
-			parts.append("makes %s %s from nothing" % [fmt_kg_h(v), nm])
+			parts.append(I18n.f("makes {kg_h} {nm} from nothing", {"kg_h": fmt_kg_h(v), "nm": nm}))
 		else:
-			parts.append("%s %s goes missing" % [fmt_kg_h(-v), nm])
+			parts.append(I18n.f("{kg_h} {nm} goes missing", {"kg_h": fmt_kg_h(-v), "nm": nm}))
 	if d.has("water"):
 		var wv := float(d["water"])
 		parts.append(("%s more water out than in" if wv > 0.0 else "%s of water goes missing") % (UiText.num(absf(wv), "L") + "/h"))

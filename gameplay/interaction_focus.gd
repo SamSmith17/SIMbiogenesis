@@ -744,24 +744,24 @@ func _update_conduit_focus() -> bool:
 		var on_pin := int(pin_focus.get("index", -1)) >= 0 and pin_cid == cid
 		if pipe_pin:
 			_crosshair.set_prompt_text(
-				"Drag: elbow pin · Shift: axis lock · Double-click: remove · Ctrl+click: style · %s%s" % [kind, len_txt])
+				I18n.f("Drag: elbow pin · Shift: axis lock · Double-click: remove · Ctrl+click: style · {kind}{len}", {"kind": kind, "len": len_txt}))
 		elif hang_pin:
 			if on_pin:
 				_crosshair.set_prompt_text(
-					"Drag: move pin · Double-click: remove · %s%s" % [kind, len_txt])
+					I18n.f("Drag: move pin · Double-click: remove · {kind}{len}", {"kind": kind, "len": len_txt}))
 			else:
 				_crosshair.set_prompt_text(
-					"Drag: hang pin · Ctrl+click: style · Double-click pin: remove · %s%s" % [kind, len_txt])
+					I18n.f("Drag: hang pin · Ctrl+click: style · Double-click pin: remove · {kind}{len}", {"kind": kind, "len": len_txt}))
 		elif pin_edit:
 			if on_pin:
 				_crosshair.set_prompt_text(
-					"Drag: move pin · Shift: axis lock · Double-click: remove · %s%s" % [kind, len_txt])
+					I18n.f("Drag: move pin · Shift: axis lock · Double-click: remove · {kind}{len}", {"kind": kind, "len": len_txt}))
 			else:
 				_crosshair.set_prompt_text(
-					"Drag: route pin · Shift: axis lock · Ctrl+click: style · %s%s" % [kind, len_txt])
+					I18n.f("Drag: route pin · Shift: axis lock · Ctrl+click: style · {kind}{len}", {"kind": kind, "len": len_txt}))
 		else:
 			_crosshair.set_prompt_text(
-				"Interact/click: style · %s%s" % [kind, len_txt])
+				I18n.f("Interact/click: style · {kind}{len}", {"kind": kind, "len": len_txt}))
 	return true
 
 
@@ -905,7 +905,7 @@ func _update_building_focus(hit_pos: Vector3) -> bool:
 		var act := "Interact"
 		if _prompt_ui != null and _prompt_ui.has_method("get_action_label"):
 			act = _prompt_ui.get_action_label("interact")
-		_crosshair.set_prompt_text("[%s / Click] Customize building" % act)
+		_crosshair.set_prompt_text(I18n.f("[{act} / Click] Customize building", {"act": act}))
 	return true
 
 
@@ -939,7 +939,7 @@ func _update_veg_focus(hit_pos: Vector3) -> bool:
 			act = _prompt_ui.get_action_label("interact")
 		# Phase 7: this opens the per-area Fill drawer (which still carries a
 		# "Tune look…" button through to the all-of-type edit).
-		_crosshair.set_prompt_text("[%s / Click] Fill %s" % [act, str(pick.get("kind_label", "vegetation"))])
+		_crosshair.set_prompt_text(I18n.f("[{act} / Click] Fill {kind}", {"act": act, "kind": str(pick.get("kind_label", "vegetation"))}))
 	return true
 
 
@@ -974,13 +974,12 @@ func _update_solar_focus(hit_pos: Vector3) -> bool:
 		_crosshair.set_target_active(true)
 	if _crosshair != null and _crosshair.has_method("set_prompt_text"):
 		if bool(info.get("added", false)):
-			_crosshair.set_prompt_text("Solar array added (%s)" % UiText.count(int(info.get("panel_count", 0)), "panel"))
+			_crosshair.set_prompt_text(I18n.f("Solar array added ({panel_count})", {"panel_count": UiText.count(int(info.get("panel_count", 0)), "panel")}))
 		else:
 			var act := "Interact"
 			if _prompt_ui != null and _prompt_ui.has_method("get_action_label"):
 				act = _prompt_ui.get_action_label("interact")
-			_crosshair.set_prompt_text("[%s / Click] Add solar array to graph — %s, %.1f kW" % [
-				act, UiText.count(int(info.get("panel_count", 0)), "panel"), float(info.get("capacity_kw", 0.0))])
+			_crosshair.set_prompt_text(I18n.f("[{act} / Click] Add solar array to graph — {panel_count}, {capacity_kw} kW", {"act": act, "panel_count": UiText.count(int(info.get("panel_count", 0)), "panel"), "capacity_kw": "%.1f" % (float(info.get("capacity_kw", 0.0)))}))
 	return true
 
 
@@ -1010,8 +1009,7 @@ func _update_water_focus(hit_pos: Vector3) -> bool:
 		if _prompt_ui != null and _prompt_ui.has_method("get_action_label"):
 			act = _prompt_ui.get_action_label("interact")
 		var suffix := " ✓ on graph" if bool(pick.get("added", false)) else ""
-		_crosshair.set_prompt_text("[%s / Click] Pond settings — %.0f m²%s" % [
-			act, float(pick.get("area_m2", 0.0)), suffix])
+		_crosshair.set_prompt_text(I18n.f("[{act} / Click] Pond settings — {area_m2} m²{suffix}", {"act": act, "area_m2": "%.0f" % (float(pick.get("area_m2", 0.0))), "suffix": suffix}))
 	return true
 
 
@@ -1032,8 +1030,7 @@ func _update_stream_focus(hit_pos: Vector3) -> bool:
 		var nm := str(pick.get("name", ""))
 		if nm.is_empty():
 			nm = str(pick.get("kind", "stream")).capitalize()
-		_crosshair.set_prompt_text("[%s / Click] Water tools on %s%s" % [act, nm,
-			" (tapped for a penstock)" if bool(pick.get("tapped", false)) else ""])
+		_crosshair.set_prompt_text(I18n.f("[{act} / Click] Water tools on {nm}{tapped}", {"act": act, "nm": nm, "tapped": " (tapped for a penstock)" if bool(pick.get("tapped", false)) else ""}))
 	return true
 
 
@@ -1057,7 +1054,7 @@ func _update_camp_focus(hit_pos: Vector3) -> bool:
 		var act := "Interact"
 		if _prompt_ui != null and _prompt_ui.has_method("get_action_label"):
 			act = _prompt_ui.get_action_label("interact")
-		_crosshair.set_prompt_text("[%s / Click] Tune %s  ·  Ctrl+%s Open in graph" % [act, str(pick.get("name", "camp")), act])
+		_crosshair.set_prompt_text(I18n.f("[{act} / Click] Tune {name}  ·  Ctrl+{act_2} Open in graph", {"act": act, "name": str(pick.get("name", "camp")), "act_2": act}))
 	return true
 
 
@@ -1087,7 +1084,7 @@ func _update_terrace_focus(hit_pos: Vector3) -> bool:
 		if _prompt_ui != null and _prompt_ui.has_method("get_action_label"):
 			act = _prompt_ui.get_action_label("interact")
 		var rec: Dictionary = rt.call("record", id)
-		_crosshair.set_prompt_text("[%s / Click] Edit %s" % [act, str(rec.get("name", "terraces"))])
+		_crosshair.set_prompt_text(I18n.f("[{act} / Click] Edit {name}", {"act": act, "name": str(rec.get("name", "terraces"))}))
 	return true
 
 
@@ -1204,7 +1201,7 @@ func _possession_hint(agent_id: String) -> String:
 		var who := str((peers.get(holder, {}) as Dictionary).get("name", "someone"))
 		if str(mp.get("my_agent_id")) == agent_id:
 			return "[Interact] leave this body"
-		return "played by %s" % who
+		return I18n.f("played by {who}", {"who": who})
 	if bool(mp.call("is_possessing")):
 		return "[Interact] leave your current body first"
 	return "[Interact] play as them"
@@ -1255,10 +1252,10 @@ func _update_ui() -> void:
 						and _prompt_ui.has_method("get_action_label"):
 					# A vehicle: Interact drives, a click edits (two verbs).
 					var nm := str(veh.get("display_name"))
-					lbl = "[%s] Drive %s · [Click] Edit" % [_prompt_ui.get_action_label(_focused.get_action_name()), nm] \
+					lbl = I18n.f("[{action_name}] Drive {nm} · [Click] Edit", {"action_name": _prompt_ui.get_action_label(_focused.get_action_name()), "nm": nm}) \
 						if bool(veh.call("can_mount")) else "%s — on the road · [Click] Edit" % nm
 				elif _prompt_ui != null and _prompt_ui.has_method("get_action_label"):
-					lbl = "[%s / Click] %s" % [_prompt_ui.get_action_label(_focused.get_action_name()), lbl]
+					lbl = I18n.f("[{action_name} / Click] {lbl}", {"action_name": _prompt_ui.get_action_label(_focused.get_action_name()), "lbl": lbl})
 				_crosshair.set_prompt_text(lbl)
 			else:
 				_crosshair.set_prompt_text("")

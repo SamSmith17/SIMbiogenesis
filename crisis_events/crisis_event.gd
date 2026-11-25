@@ -82,11 +82,11 @@ func get_status_description() -> String:
 		EventState.PENDING:
 			return "Event pending"
 		EventState.ACTIVE:
-			return "%s in progress" % event_name
+			return I18n.f("{event_name} in progress", {"event_name": event_name})
 		EventState.RESOLVED:
-			return "%s resolved" % event_name
+			return I18n.f("{event_name} resolved", {"event_name": event_name})
 		EventState.FAILED:
-			return "%s failed" % event_name
+			return I18n.f("{event_name} failed", {"event_name": event_name})
 	return "Unknown state"
 
 

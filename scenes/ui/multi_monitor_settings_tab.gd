@@ -60,7 +60,7 @@ class MonitorMapCanvas extends Control:
 		if screens.is_empty():
 			if f_reg != null:
 				draw_string(f_reg, Vector2(16, size.y * 0.5 + 5.0),
-					"No active OS screens reported (headless or single-window sandbox).",
+					I18n.t("No active OS screens reported (headless or single-window sandbox)."),
 					HORIZONTAL_ALIGNMENT_LEFT, size.x - 32.0, UITheme.FONT_SM, UITheme.C_TEXT_M)
 			return
 		var boxes := MultiMonitorDisplay.layout_diagram_rects(screens, size, 12.0)
@@ -78,15 +78,15 @@ class MonitorMapCanvas extends Control:
 			draw_rect(rect, fill, true)
 			draw_rect(rect, border, false, 2.0 if is_prim else 1.0)
 			if f_semi != null and rect.size.x >= 38.0 and rect.size.y >= 26.0:
-				var num_txt := "Screen %d%s" % [idx + 1, " (P)" if is_por else ""]
-				draw_string(f_semi, rect.position + Vector2(6, 16), num_txt,
+				var num_txt := I18n.f("Screen {idx}{is_por}", {"idx": "%d" % (idx + 1), "is_por": " (P)" if is_por else ""})
+				draw_string(f_semi, rect.position + Vector2(6, 16), I18n.t(num_txt),
 					HORIZONTAL_ALIGNMENT_LEFT, rect.size.x - 10.0, UITheme.FONT_XS, UITheme.C_TEXT)
 			if f_reg != null and rect.size.y >= 44.0:
 				var res_txt := "%d×%d" % [int(b["w"]), int(b["h"])]
-				draw_string(f_reg, rect.position + Vector2(6, 30), res_txt,
+				draw_string(f_reg, rect.position + Vector2(6, 30), I18n.t(res_txt),
 					HORIZONTAL_ALIGNMENT_LEFT, rect.size.x - 10.0, 10, UITheme.C_TEXT_S)
 			if f_reg != null and rect.size.y >= 60.0:
-				draw_string(f_reg, rect.position + Vector2(6, rect.size.y - 8.0), assigned,
+				draw_string(f_reg, rect.position + Vector2(6, rect.size.y - 8.0), I18n.t(assigned),
 					HORIZONTAL_ALIGNMENT_LEFT, rect.size.x - 10.0, 10,
 					UITheme.C_PRIMARY if is_prim else (UITheme.C_GREEN if slot_assignments.has(idx) else UITheme.C_TEXT_M))
 
@@ -216,7 +216,7 @@ func _build() -> void:
 	for s in screens:
 		var sd := s as Dictionary
 		var tag := "Portrait" if bool(sd["is_portrait"]) else "Landscape"
-		scr_items.append("Screen %d — %d×%d (%s)" % [int(sd["index"]) + 1, int(sd["w"]), int(sd["h"]), tag])
+		scr_items.append(I18n.f("Screen {index} — {w}×{h} ({tag})", {"index": "%d" % (int(sd["index"]) + 1), "w": "%d" % int(sd["w"]), "h": "%d" % int(sd["h"]), "tag": tag}))
 	var cur_main_scr := MultiMonitorDisplay.resolve_screen(
 		MultiMonitorPrefs.main_screen_fingerprint(), MultiMonitorPrefs.main_screen(), screens)
 	var sel_scr_opt := (cur_main_scr + 1) if (MultiMonitorPrefs.main_screen() >= 0 and cur_main_scr >= 0) else 0
@@ -249,7 +249,7 @@ func _build() -> void:
 
 	# --- 3. Secondary Monitor Slots ---
 	add_child(HSeparator.new())
-	_section("Secondary Monitor Windows (%d / %d)" % [MultiMonitorPrefs.slot_count(), MultiMonitorPrefs.MAX_MONITORS])
+	_section(I18n.f("Secondary Monitor Windows ({slot_count} / {max_monitors})", {"slot_count": "%d" % MultiMonitorPrefs.slot_count(), "max_monitors": "%d" % MultiMonitorPrefs.MAX_MONITORS}))
 
 	var bar := HFlowContainer.new()
 	bar.add_theme_constant_override("h_separation", 8)
@@ -393,7 +393,7 @@ func _build_slot_card(idx: int, sc: Dictionary, screens: Array, host: MultiMonit
 	r1.add_child(en_chk)
 
 	var name_ed := LineEdit.new()
-	name_ed.text = str(sc.get("label", "Monitor %d" % (idx + 2)))
+	name_ed.text = str(sc.get("label", I18n.f("Monitor {idx}", {"idx": "%d" % ((idx + 2))})))
 	name_ed.placeholder_text = "Monitor nickname"
 	name_ed.custom_minimum_size = Vector2(150, 0)
 	name_ed.text_submitted.connect(func(t: String) -> void:
@@ -566,7 +566,7 @@ func _build_slot_card(idx: int, sc: Dictionary, screens: Array, host: MultiMonit
 	if cur_vid == MultiMonitorCatalog.VIEW_WINDOW_WALL_SLOT:
 		var wall_items: Array[String] = []
 		for wi in WindowWallLayout.MAX_SLOTS:
-			wall_items.append("Wall Slot %d" % (wi + 1))
+			wall_items.append(I18n.f("Wall Slot {wi}", {"wi": "%d" % ((wi + 1))}))
 		var ws_opt := _inline_option(r3, "Wall Panel", wall_items,
 			clampi(int(sc.get("wall_slot", 0)), 0, WindowWallLayout.MAX_SLOTS - 1),
 			func(wi: int) -> void:

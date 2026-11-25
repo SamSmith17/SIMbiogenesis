@@ -290,8 +290,6 @@ static func span_check(lay: Dictionary, rack: Dictionary, module_kg_m2: float) -
 		for i in range(1, xs.size()):
 			span = maxf(span, float(xs[i]) - float(xs[i - 1]))
 	var ok := span <= float(sp["allowed"]) + 1e-6
-	var txt := "%s spans %.2f m between supports; it carries %.0f N/m (%.1f kPa + modules) and is good to %.2f m (%s governs)." % [
-		str(profile(rail_id)["label"]), span, w, float(r["design_load_kpa"]), float(sp["allowed"]),
-		"bending" if float(sp["bending"]) < float(sp["deflection"]) else "deflection L/180"]
+	var txt := I18n.f("{label} spans {span} m between supports; it carries {w} N/m ({design_load_kpa} kPa + modules) and is good to {allowed} m ({deflection} governs).", {"label": str(profile(rail_id)["label"]), "span": "%.2f" % span, "w": "%.0f" % w, "design_load_kpa": "%.1f" % float(r["design_load_kpa"]), "allowed": "%.2f" % float(sp["allowed"]), "deflection": "bending" if float(sp["bending"]) < float(sp["deflection"]) else "deflection L/180"})
 	return {"rail_profile": rail_id, "load_npm": w, "span_m": span, "allowed_m": float(sp["allowed"]),
 		"bending_m": float(sp["bending"]), "deflection_m": float(sp["deflection"]), "ok": ok, "text": txt}

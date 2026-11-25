@@ -135,5 +135,4 @@ func _ac_for(soc: float, floor_kwh: float) -> bool:
 
 
 func report_line(label: String, span_h: float) -> String:
-	return ("%s: %d steps over %.1f h (solar %.0f ms, population %.0f ms, resources %.0f ms)" % [
-		label, steps, span_h, t_solar_us / 1000.0, t_pop_us / 1000.0, t_flow_us / 1000.0])
+	return (I18n.f("{label}: {steps} steps over {span_h} h (solar {t_solar_us} ms, population {t_pop_us} ms, resources {t_flow_us} ms)", {"label": label, "steps": "%d" % steps, "span_h": "%.1f" % span_h, "t_solar_us": "%.0f" % (t_solar_us / 1000.0), "t_pop_us": "%.0f" % (t_pop_us / 1000.0), "t_flow_us": "%.0f" % (t_flow_us / 1000.0)}))

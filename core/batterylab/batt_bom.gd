@@ -40,14 +40,14 @@ static func pack(pd: Dictionary) -> Array:
 	var L: Dictionary = pd["layout"]
 	var links := (L["links"] as Array).size() + (L["ends"] as Array).size()
 	if links > 0:
-		out.append(_row("Links", "%s links" % str(pd["interconnect"]).capitalize(), float(links), "pcs",
+		out.append(_row("Links", I18n.f("{interconnect} links", {"interconnect": str(pd["interconnect"]).capitalize()}), float(links), "pcs",
 			float(c["links"]) / maxf(float(links), 1.0), float(m["links"])))
 	if bool(pd["protected"]) or not (pd["bms"] as Dictionary).is_empty():
 		out.append(_row("BMS", str((pd["bms"] as Dictionary).get("label", "")), 1.0, "pcs", float(c["bms"]), float(m["bms"])))
 	if float(c["wires"]) > 0.0:
 		out.append(_row("Wiring", "Leads and balance harness", 1.0, "set", float(c["wires"]), float(m["wires"])))
 	if float(c["case"]) > 0.0:
-		out.append(_row("Case", "%s case, breaker, terminals" % BattSpec.FORM_WORDS[str(sp["form"])], 1.0, "pcs",
+		out.append(_row("Case", I18n.f("{form} case, breaker, terminals", {"form": BattSpec.FORM_WORDS[str(sp["form"])]}), 1.0, "pcs",
 			float(c["case"]), float(m.get("case", 0.0)) + float(m.get("frame", 0.0))))
 	return out
 
@@ -74,24 +74,24 @@ static func bank(d: Dictionary) -> Dictionary:
 		var r: Dictionary = by[k]
 		var metres := ceilf(float(r["len"]) / CABLE_STOCK_M - 1e-9) * CABLE_STOCK_M
 		var mass := BattElectrical.mass_kg("copper", metres * 1000.0, float(r["mm2"])) * 1.3
-		rows.append(_row("Cable", "%s %s battery cable" % [r["gauge"], r["color"]], metres, "m",
+		rows.append(_row("Cable", I18n.f("{gauge} {color} battery cable", {"gauge": r["gauge"], "color": r["color"]}), metres, "m",
 			BankDesign.CABLE_USD_PER_M_MM2 * float(r["mm2"]), mass,
-			"%d cables, %.2f m measured, rounded up to %.1f m" % [int(r["n"]), float(r["len"]), CABLE_STOCK_M]))
+			I18n.f("{n} cables, {len} m measured, rounded up to {cable_stock_m} m", {"n": "%d" % int(r["n"]), "len": "%.2f" % float(r["len"]), "cable_stock_m": "%.1f" % CABLE_STOCK_M})))
 	for g in lugs:
 		var mm2 := 0.0
 		for w in BattElectrical.WIRES:
 			if str(w[0]) == g:
 				mm2 = float(w[1])
-		rows.append(_row("Cable", "Lugs for %s" % g, float(lugs[g]), "pcs", LUG_USD + LUG_USD_PER_MM2 * mm2, float(lugs[g]) * 0.02))
-		rows.append(_row("Cable", "Heat-shrink for %s" % g, float(lugs[g]), "pcs", SHRINK_USD, 0.0))
+		rows.append(_row("Cable", I18n.f("Lugs for {g}", {"g": g}), float(lugs[g]), "pcs", LUG_USD + LUG_USD_PER_MM2 * mm2, float(lugs[g]) * 0.02))
+		rows.append(_row("Cable", I18n.f("Heat-shrink for {g}", {"g": g}), float(lugs[g]), "pcs", SHRINK_USD, 0.0))
 	var fuse: Dictionary = d["fuse"]
 	if not fuse.is_empty():
-		rows.append(_row("Protection", "%s fuse %.0f A" % [fuse["label"], float(fuse["amps"])], float(d["parallel"]), "pcs",
+		rows.append(_row("Protection", I18n.f("{label} fuse {amps} A", {"label": fuse["label"], "amps": "%.0f" % float(fuse["amps"])}), float(d["parallel"]), "pcs",
 			float(fuse["usd"]), 0.1 * float(d["parallel"])))
-		rows.append(_row("Protection", "%s fuse holder" % fuse["label"], float(d["parallel"]), "pcs",
+		rows.append(_row("Protection", I18n.f("{label} fuse holder", {"label": fuse["label"]}), float(d["parallel"]), "pcs",
 			float(fuse["holder_usd"]), 0.25 * float(d["parallel"])))
 	if bool((d["spec"] as Dictionary)["disconnect"]):
-		rows.append(_row("Protection", "Battery disconnect switch (%.0f A)" % float(e["cont_discharge_a"]), 1.0, "pcs",
+		rows.append(_row("Protection", I18n.f("Battery disconnect switch ({cont_discharge_a} A)", {"cont_discharge_a": "%.0f" % float(e["cont_discharge_a"])}), 1.0, "pcs",
 			DISCONNECT_USD, 0.8))
 	var bars: Dictionary = d["bars"]
 	if str(bars["kind"]) == "distributor":
@@ -101,14 +101,14 @@ static func bank(d: Dictionary) -> Dictionary:
 		var area := float(bars["w"]) * float(bars["t"])
 		var nb := int(bars.get("n", 1))
 		var kg := BattElectrical.mass_kg("copper", bl, area) * 2.0 * float(nb)
-		rows.append(_row("Bus", "Copper busbar %.0f × %.0f mm" % [float(bars["w"]), float(bars["t"])], 2.0 * float(nb), "bars",
+		rows.append(_row("Bus", I18n.f("Copper busbar {w} × {t} mm", {"w": "%.0f" % float(bars["w"]), "t": "%.0f" % float(bars["t"])}), 2.0 * float(nb), "bars",
 			kg / (2.0 * float(nb)) * COPPER_USD_KG * 2.0, kg,
-			"%.0f mm long each, drilled at every landing%s" % [bl, (", %d laid together a pole" % nb) if nb > 1 else ""]))
+			I18n.f("{bl} mm long each, drilled at every landing{nb}", {"bl": "%.0f" % bl, "nb": (", %d laid together a pole" % nb) if nb > 1 else ""})))
 	var fr: Dictionary = d["frame"]
 	match str(d["mount"]):
 		"cabinet":
 			var u := int(fr["u"])
-			rows.append(_row("Mounting", "%dU 19\" cabinet" % u, 1.0, "pcs",
+			rows.append(_row("Mounting", I18n.f("{u}U 19\" cabinet", {"u": "%d" % u}), 1.0, "pcs",
 				MOUNT_USD["cabinet_base"] + MOUNT_USD["cabinet_per_u"] * float(u),
 				MOUNT_KG["cabinet_base"] + MOUNT_KG["cabinet_per_u"] * float(u)))
 		"wall":
@@ -119,7 +119,7 @@ static func bank(d: Dictionary) -> Dictionary:
 			for b in (fr["boxes"] as Array):
 				if str(b["id"]).begins_with("shelf_"):
 					lv += 1
-			rows.append(_row("Mounting", "Battery shelf, %d levels" % lv, 1.0, "pcs",
+			rows.append(_row("Mounting", I18n.f("Battery shelf, {lv} levels", {"lv": "%d" % lv}), 1.0, "pcs",
 				MOUNT_USD["shelf_frame"] + MOUNT_USD["shelf_level"] * float(lv),
 				MOUNT_KG["shelf_frame"] + MOUNT_KG["shelf_level"] * float(lv)))
 		"cart":
@@ -129,7 +129,7 @@ static func bank(d: Dictionary) -> Dictionary:
 	var comms: Array = d["comms"]
 	if not comms.is_empty():
 		rows.append(_row("Comms", "Pack-to-pack comms cable (RJ45)", float(comms.size()), "pcs", COMMS_USD, 0.05 * float(comms.size()),
-			"addresses 1–%d by the DIP switches, terminator on the last" % int(e["packs"])))
+			I18n.f("addresses 1–{packs} by the DIP switches, terminator on the last", {"packs": "%d" % int(e["packs"])})))
 		rows.append(_row("Comms", "Terminator", 1.0, "pcs", 4.0, 0.01))
 	var total := 0.0
 	var mass_t := 0.0

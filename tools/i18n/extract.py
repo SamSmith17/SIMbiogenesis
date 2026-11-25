@@ -71,6 +71,17 @@ HELPER_CALL = re.compile(r"(?<![\w.])(?:_?(?:add|make|labeled|section|hint|tip|l
                          r"note|row|chip|pill|card|toast|notify)\w*|(?:SectionHeader|KVRow|FormRow|IconButton|"
                          r"AlertBanner|EmptyState|ModalFrame|Collapsible|DockShell)\.\w+|show_alert|set_hint|"
                          r"set_mode|set_badge|toast|notify|show_toast|_toast)\((.*)")
+DATA_KEYS = (r"label|title|name|desc|description|blurb|summary|hint|tip|tooltip|caption|subtitle|brief|debrief|"
+             r"detail|details|why|reason|how|verb|words|message|msg|footer|sub|hero|chip|note|help|prompt|headline|"
+             r"goal|intro|outro|lesson|fix|advice|explain|story|card|body|lead|question|answer|unit_label|verdict")
+DATA_KEY = re.compile(r"(?:\"(?:" + DATA_KEYS + r")\"\s*:|(?:^|\s)(?:" + DATA_KEYS + r")\s*=(?!=))")
+MACHINE_DATA_FILE = re.compile(r"(yaml|gcode|_cam|export|csv|_ics|scad|dxf|svg|codec|_samples\.gd|simkit|"
+                               r"harness|/ha/|esp_yaml|_bom\.gd$)", re.I)
+# A word to translate: three letters in a row (lower case, or any non-Latin
+# script). "MAX31865 + PT100" and "EG4 48V 200Ah" are names and stay as they are.
+WORDY = re.compile(r"[a-z]{3}|[^\W\da-zA-Z_]", re.UNICODE)
+PLACEHOLDER = re.compile(r"\{[A-Za-z_]\w*\}|%[-+ 0#]*\d*(?:\.\d+)?[sdif%]")
+HAS_WORD = re.compile(r"[^\W\d_]{2,}", re.UNICODE)
 PROSE = re.compile(r"(\s|^[A-Z]|[.!?…:]$)")
 ID_LIKE = re.compile(r"^[a-z0-9][a-z0-9_.:/-]*$")
 NOISE = re.compile(r"^(print|prints|printerr|push_warning|push_error|assert)\(")
@@ -119,6 +130,8 @@ class Pot:
         plural = gd_unescape(plural)
         if not wanted(msg):
             return
+        if "{" in msg and not WORDY.search(PLACEHOLDER.sub("", msg)):
+            return   # "{pv_kw} kW": a number and a unit, nothing to translate
         key = (ctx, msg)
         e = self.entries.get(key)
         if e is None:
@@ -191,6 +204,23 @@ def scan_gd(path: str, rel: str, pot: Pot, report: dict) -> None:
                     continue
                 if PROSE.search(txt) and not ID_LIKE.match(txt):
                     pot.add(txt, "", ref, note, budget="label")
+        # Display text kept in data: {"label": "Ball Valve"}, title = "…",
+        # "how": ["…", "…"]. Shown later by a Label (which translates its own
+        # text) or by canvas code that asks I18n.t; the data itself stays English.
+        if not MACHINE_DATA_FILE.search(rel):
+            for m in DATA_KEY.finditer(line):
+                rest = line[m.end():]
+                lits = []
+                if rest.lstrip().startswith("["):
+                    seg = rest[:rest.find("]") + 1] if "]" in rest else rest
+                    lits = [x.group(1) for x in re.finditer(STR, seg)]
+                else:
+                    lm = re.match(r"\s*" + STR + r"\s*(?P<tail>.?)", rest)
+                    if lm and lm.group("tail") not in ("%", "+"):
+                        lits = [lm.group(1)]
+                for txt in lits:
+                    if PROSE.search(txt) and not ID_LIKE.match(txt) and wanted(txt) and WORDY.search(txt):
+                        pot.add(txt, "", ref, note, budget="label")
         note = ""
     if unwrapped:
         report["needs_wrapping"][rel] = unwrapped

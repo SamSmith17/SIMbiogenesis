@@ -372,9 +372,7 @@ func _subtitle() -> String:
 	var st: Dictionary = inf.get("stats", {})
 	if st.is_empty():
 		return "cutting the steps…"
-	return "%s · %s · %s of fields" % [TerraceField.crop_label(str(r.get("crop", ""))),
-		UiText.count(int(st.get("steps", 0)), "step"),
-		UiText.num(float(st.get("floor_m2", 0.0)), "m²", 3)]
+	return I18n.f("{crop} · {steps} · {floor_m2} of fields", {"crop": TerraceField.crop_label(str(r.get("crop", ""))), "steps": UiText.count(int(st.get("steps", 0)), "step"), "floor_m2": UiText.num(float(st.get("floor_m2", 0.0)), "m²", 3)})
 
 
 func _refresh_wires() -> void:
@@ -435,15 +433,12 @@ func _refresh_live() -> void:
 	else:
 		var held := float(n.get("water_held_l", 0.0))
 		var cap := float(st.get("cap_l", 0.0))
-		lines.append("Water held: %s of %s" % [UiText.num(held, "L", 3), UiText.num(cap, "L", 3)])
-		lines.append("Intake: %s/h · spilling out: %s/h" % [UiText.num(float(n.get("inflow_lph_live", 0.0)), "L", 3),
-			UiText.num(float(n.get("outflow_lph", 0.0)), "L", 3)])
+		lines.append(I18n.f("Water held: {held} of {cap}", {"held": UiText.num(held, "L", 3), "cap": UiText.num(cap, "L", 3)}))
+		lines.append(I18n.f("Intake: {inflow_lph_live}/h · spilling out: {outflow_lph}/h", {"inflow_lph_live": UiText.num(float(n.get("inflow_lph_live", 0.0)), "L", 3), "outflow_lph": UiText.num(float(n.get("outflow_lph", 0.0)), "L", 3)}))
 		var pct := float(n.get("crop_pct", -1.0))
 		if pct >= 0.0:
-			lines.append("Crop %d%% through its cycle · watered %d%%" % [int(pct),
-				int(roundf(float(n.get("water_factor", 0.0)) * 100.0))])
-			lines.append("Standing: %s · last harvest: %s" % [UiText.num(float(n.get("standing_kg", 0.0)), "kg", 3),
-				UiText.num(float(n.get("last_harvest_kg", 0.0)), "kg", 3)])
+			lines.append(I18n.f("Crop {pct}% through its cycle · watered {water_factor}%", {"pct": "%d" % int(pct), "water_factor": "%d" % (int(roundf(float(n.get("water_factor", 0.0)) * 100.0)))}))
+			lines.append(I18n.f("Standing: {standing_kg} · last harvest: {harvest_kg}", {"standing_kg": UiText.num(float(n.get("standing_kg", 0.0)), "kg", 3), "harvest_kg": UiText.num(float(n.get("last_harvest_kg", 0.0)), "kg", 3)}))
 		else:
 			lines.append("Nothing growing.")
 		lines.append(str(n.get("display_value", "")))
@@ -472,41 +467,25 @@ func _refresh_work(inf: Dictionary) -> void:
 		lines.append("Tractor: " + ms)
 	var led: Dictionary = n.get("farm_ledger", {})
 	if not led.is_empty():
-		var t := "Worked so far: %s (%s of work, %s of food)" % [UiText.num(float(led.get("labour_h", 0.0)), "h", 3),
-			UiText.num(float(led.get("work_kwh", 0.0)) * 1000.0, "Wh", 3),
-			UiText.num(float(led.get("food_kwh", 0.0)) * 1000.0, "Wh", 3)]
+		var t := I18n.f("Worked so far: {labour_h} ({work_kwh} of work, {food_kwh} of food)", {"labour_h": UiText.num(float(led.get("labour_h", 0.0)), "h", 3), "work_kwh": UiText.num(float(led.get("work_kwh", 0.0)) * 1000.0, "Wh", 3), "food_kwh": UiText.num(float(led.get("food_kwh", 0.0)) * 1000.0, "Wh", 3)})
 		if float(led.get("fuel_l", 0.0)) > 0.0:
-			t += " · %s diesel" % UiText.num(float(led["fuel_l"]), "L", 3)
+			t += I18n.f(" · {fuel_l} diesel", {"fuel_l": UiText.num(float(led["fuel_l"]), "L", 3)})
 		lines.append(t)
 		var got := float(led.get("food_kg", 0.0)) + float(led.get("biomass_kg", 0.0))
 		if got > 0.0 or int(led.get("missed", 0)) > 0:
-			lines.append("Brought in %s · %s missed · %s lost waiting" % [UiText.num(got, "kg", 3),
-				UiText.count(int(led.get("missed", 0)), "weeding"),
-				UiText.num(float(led.get("lost_kg", 0.0)), "kg", 2)])
+			lines.append(I18n.f("Brought in {got} · {missed} missed · {lost_kg} lost waiting", {"got": UiText.num(got, "kg", 3), "missed": UiText.count(int(led.get("missed", 0)), "weeding"), "lost_kg": UiText.num(float(led.get("lost_kg", 0.0)), "kg", 2)}))
 	if not season.is_empty():
-		lines.append("A season here: %s by hand (%s of work, %s of food); with machines %s and %s of diesel (%s)" % [
-			UiText.num(float(season["hand_h"]), "h", 3),
-			UiText.num(float(season["work_kwh"]) * 1000.0, "Wh", 3),
-			UiText.num(float(season["food_kwh"]) * 1000.0, "Wh", 3),
-			UiText.num(float(season["machine_op_h"]), "h", 3),
-			UiText.num(float(season["fuel_l"]), "L", 3),
-			UiText.num(float(season["fuel_kwh"]) * 1000.0, "Wh", 3)])
+		lines.append(I18n.f("A season here: {hand_h} by hand ({work_kwh} of work, {food_kwh} of food); with machines {machine_op_h} and {fuel_l} of diesel ({fuel_kwh})", {"hand_h": UiText.num(float(season["hand_h"]), "h", 3), "work_kwh": UiText.num(float(season["work_kwh"]) * 1000.0, "Wh", 3), "food_kwh": UiText.num(float(season["food_kwh"]) * 1000.0, "Wh", 3), "machine_op_h": UiText.num(float(season["machine_op_h"]), "h", 3), "fuel_l": UiText.num(float(season["fuel_l"]), "L", 3), "fuel_kwh": UiText.num(float(season["fuel_kwh"]) * 1000.0, "Wh", 3)}))
 		if float(season.get("establish_h", 0.0)) > 0.0:
-			lines.append("Planting it the first time: %s more" % UiText.num(float(season["establish_h"]), "h", 3))
+			lines.append(I18n.f("Planting it the first time: {establish_h} more", {"establish_h": UiText.num(float(season["establish_h"]), "h", 3)}))
 	if not dig.is_empty() and float(dig.get("vol_m3", 0.0)) > 0.0:
 		var hd: Dictionary = dig["hand"]
 		var sd: Dictionary = dig["skid_steer"]
 		var td: Dictionary = dig["tractor"]
-		lines.append("Cutting it: %s of earth — %s by hand (%s of work, %s of food); skid steer %s and %s of diesel; tractor %s and %s" % [
-			UiText.num(float(dig["vol_m3"]), "m³", 3), UiText.num(float(hd["hours"]), "h", 3),
-			UiText.num(float(hd["work_kwh"]) * 1000.0, "Wh", 3), UiText.num(float(hd["food_kwh"]) * 1000.0, "Wh", 3),
-			UiText.num(float(sd["machine_h"]), "h", 3), UiText.num(float(sd["fuel_l"]), "L", 3),
-			UiText.num(float(td["machine_h"]), "h", 3), UiText.num(float(td["fuel_l"]), "L", 3)])
+		lines.append(I18n.f("Cutting it: {vol_m3} of earth — {hours} by hand ({work_kwh} of work, {food_kwh} of food); skid steer {machine_h} and {fuel_l} of diesel; tractor {machine_h_2} and {fuel_l_2}", {"vol_m3": UiText.num(float(dig["vol_m3"]), "m³", 3), "hours": UiText.num(float(hd["hours"]), "h", 3), "work_kwh": UiText.num(float(hd["work_kwh"]) * 1000.0, "Wh", 3), "food_kwh": UiText.num(float(hd["food_kwh"]) * 1000.0, "Wh", 3), "machine_h": UiText.num(float(sd["machine_h"]), "h", 3), "fuel_l": UiText.num(float(sd["fuel_l"]), "L", 3), "machine_h_2": UiText.num(float(td["machine_h"]), "h", 3), "fuel_l_2": UiText.num(float(td["fuel_l"]), "L", 3)}))
 		var dl: Dictionary = dig.get("ledger", {})
 		if float(dl.get("fuel_l", 0.0)) > 0.0:
-			lines.append("Digging so far: %s of machine, %s of diesel (%s bought in)" % [
-				UiText.num(float(dl.get("machine_h", 0.0)), "h", 3), UiText.num(float(dl["fuel_l"]), "L", 3),
-				UiText.num(float(dl.get("fuel_bought_l", 0.0)), "L", 3)])
+			lines.append(I18n.f("Digging so far: {machine_h} of machine, {fuel_l} of diesel ({fuel_bought_l} bought in)", {"machine_h": UiText.num(float(dl.get("machine_h", 0.0)), "h", 3), "fuel_l": UiText.num(float(dl["fuel_l"]), "L", 3), "fuel_bought_l": UiText.num(float(dl.get("fuel_bought_l", 0.0)), "L", 3)}))
 	_work_lbl.text = "\n".join(lines)
 	var fuel_row: FormRow = _wire_rows.get("fuel_in")
 	if fuel_row != null and fuel_row.visible != TerraceField.wants_fuel(r):
@@ -556,8 +535,7 @@ func _refresh_steps() -> void:
 			sp.add_theme_color_override("font_color", UITheme.C_INFO)
 			row.add_child(sp)
 			_steps_box.add_child(row)
-		(row.get_child(0) as Label).text = "Step %d · %s" % [_step_num(int(p["m"])),
-			UiText.num(float(p["area"]), "m²", 2)]
+		(row.get_child(0) as Label).text = I18n.f("Step {m} · {area}", {"m": "%d" % (_step_num(int(p["m"]))), "area": UiText.num(float(p["area"]), "m²", 2)})
 		(row.get_child(0) as Label).tooltip_text = str(p.get("stage", ""))
 		row.set_meta("m", int(p["m"]))
 		(row.get_child(1) as ProgressBar).value = float(p["fill"])

@@ -907,7 +907,7 @@ func _show_interaction_prompt() -> void:
 		var state_text = "ON" if is_on else "OFF"
 		var il : String = _interaction_ui.get_action_label("interact") if _interaction_ui.has_method("get_action_label") else "O"
 		var ml : String = _interaction_ui.get_action_label("toggle_light_menu") if _interaction_ui.has_method("get_action_label") else "P"
-		_interaction_ui.show_prompt("%s/%s" % [il, ml], "%s (%s) - %s:Toggle %s:Colors" % [display_name, state_text, il, ml])
+		_interaction_ui.show_prompt("%s/%s" % [il, ml], I18n.f("{display_name} ({state_text}) - {il}:Toggle {ml}:Colors", {"display_name": display_name, "state_text": state_text, "il": il, "ml": ml}))
 
 func _hide_interaction_prompt() -> void:
 	if _interaction_ui and _interaction_ui.has_method("hide_prompt"):

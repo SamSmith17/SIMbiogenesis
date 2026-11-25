@@ -275,8 +275,7 @@ func _build_ui() -> void:
 	_io_settings_box.add_child(FormRow.make(OPTS.LABEL_TYPE, _wire_type_opt, "", "", "wire_type"))
 	_fitting_opt = OptionButton.new()
 	for fk: String in ConnectionPortDefs.FITTING_LABELS:
-		_fitting_opt.add_item("%s · %d cm straight out" % [str(ConnectionPortDefs.FITTING_LABELS[fk]),
-			int(round(float(ConnectionPortDefs.FITTING_STUB_M[fk]) * 100.0))])
+		_fitting_opt.add_item(I18n.f("{fk} · {fk_2} cm straight out", {"fk": str(ConnectionPortDefs.FITTING_LABELS[fk]), "fk_2": "%d" % (int(round(float(ConnectionPortDefs.FITTING_STUB_M[fk]) * 100.0)))}))
 		_fitting_opt.set_item_metadata(_fitting_opt.item_count - 1, fk)
 	_fitting_opt.item_selected.connect(_on_fitting_changed)
 	_io_settings_box.add_child(FormRow.make("Fitting", _fitting_opt,
@@ -625,7 +624,7 @@ static func _axis_words(n: Vector3) -> String:
 	for pair: Array in [[Vector3.RIGHT, "+X"], [Vector3.LEFT, "-X"], [Vector3.UP, "up"], [Vector3.DOWN, "down"],
 			[Vector3.BACK, "+Z"], [Vector3.FORWARD, "-Z"]]:
 		if n.normalized().dot(pair[0] as Vector3) > 0.999:
-			return "along %s" % str(pair[1])
+			return I18n.f("along {pair}", {"pair": str(pair[1])})
 	return "at an angle"
 
 
@@ -873,7 +872,7 @@ func _draw_drag_ghost() -> void:
 	var label := str(h.get("label", _drag_handle_id))
 	var font := ThemeDB.fallback_font
 	if font != null:
-		_drag_ghost.draw_string(font, gp + Vector2(22, 5), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 13,
+		_drag_ghost.draw_string(font, gp + Vector2(22, 5), I18n.t(label), HORIZONTAL_ALIGNMENT_LEFT, -1, 13,
 			Color(1, 1, 1, 0.95))
 
 
@@ -1069,7 +1068,7 @@ func _prompt_bind_at_screen(local_pos: Vector2) -> void:
 		var h: Dictionary = d as Dictionary
 		var dir := str(h.get("direction", ""))
 		var prefix := "IN · " if dir == "in" else ("OUT · " if dir == "out" else "")
-		_bind_popup.add_item("↻ %s%s  (move)" % [prefix, str(h.get("label", ""))], id_i)
+		_bind_popup.add_item(I18n.f("↻ {prefix}{label}  (move)", {"prefix": prefix, "label": str(h.get("label", ""))}), id_i)
 		_bind_popup.set_item_metadata(id_i, str(h.get("id", "")))
 		id_i += 1
 	var gp := _vp_container.get_global_transform() * local_pos

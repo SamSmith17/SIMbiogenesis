@@ -38,7 +38,7 @@ func run(ctx: TourContext) -> void:
 	var lab: Variant = ctx.graph.get("_siphon_lab_modal")
 	ctx.require(lab != null and is_instance_valid(lab) and bool((lab as CanvasItem).is_visible_in_tree()),
 		"the Hydro Lab opened")
-	ctx.caption("%s — solved on its routed penstock" % str((pick.get("specs", {}) as Dictionary).get("name", "Turbine")), 3.5)
+	ctx.caption(I18n.f("{name} — solved on its routed penstock", {"name": str((pick.get("specs", {}) as Dictionary).get("name", "Turbine"))}), 3.5)
 	await ctx.wait(3.5)
 	await ctx.hero()
 	await ctx.wait(1.5)

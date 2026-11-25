@@ -606,7 +606,7 @@ func _refresh_list() -> void:
 static func size_line(spec: Dictionary) -> String:
 	var s := GreenhouseSpec.resolve(spec)
 	if str(s["form"]) == "dome":
-		return "dome Ø%s" % UiText.num(float(s["width_m"]), "m", 3)
+		return I18n.f("dome Ø{width_m}", {"width_m": UiText.num(float(s["width_m"]), "m", 3)})
 	return "%s × %s %s" % [UiText.num(float(s["width_m"]), "m", 3), UiText.num(float(s["length_m"]), "m", 3),
 		str(s["form"]).replace("_", "-")]
 
@@ -733,12 +733,12 @@ func _refresh_summary() -> void:
 			var yt: Dictionary = yr["total"]
 			year_tiles = [
 				{"caption": "Coldest night", "value": "%.0f °C" % float(yt["coldest_in"]),
-					"tip": "Inside, over the year at this site (outside %.0f °C)" % float(yt["coldest_out"])},
+					"tip": I18n.f("Inside, over the year at this site (outside {coldest_out} °C)", {"coldest_out": "%.0f" % float(yt["coldest_out"])})},
 				{"caption": "Harvest / yr", "value": UiText.num(float(yt["yield_kg"]), "kg", 3),
 					"tip": "From the Climate tab's year"}]
 		_col.set_tiles(year_tiles + [
 			{"caption": "Floor", "value": UiText.num(float(st["floor_area_m2"]), "m²", 3),
-				"tip": "%s of it in beds" % UiText.pct(float(st["bed_share"]))},
+				"tip": I18n.f("{bed_share} of it in beds", {"bed_share": UiText.pct(float(st["bed_share"]))})},
 			{"caption": "Beds", "value": UiText.num(float(st["bed_area_m2"]), "m²", 3),
 				"tip": UiText.count(int(st["beds"]), "bed")},
 			{"caption": "Vents", "value": UiText.pct(float(st["vent_share"])), "tip": "Vent area ÷ floor (15–25 % is the rule of thumb)"},
@@ -907,8 +907,7 @@ func _refresh_bed_card() -> void:
 		_bed_box.add_child(l)
 		return
 	var id := str(bd["id"])
-	_bed_box.add_child(FormRow.value("Bed", "%s · %s · %s headroom" % [id, UiText.num(float(bd["area_m2"]), "m²", 3),
-		UiText.num(float(bd["headroom_m"]), "m", 2)], "Its area and the clear height over its soil at the low side"))
+	_bed_box.add_child(FormRow.value("Bed", I18n.f("{id} · {area_m2} · {headroom_m} headroom", {"id": id, "area_m2": UiText.num(float(bd["area_m2"]), "m²", 3), "headroom_m": UiText.num(float(bd["headroom_m"]), "m", 2)}), "Its area and the clear height over its soil at the low side"))
 	if str(bd["kind"]) == "rect":
 		_bed_box.add_child(FormRow.spin("Length", 0.4, 60.0, 0.1, " m", func(v: float) -> void: set_bed_field(id, "length_m", v),
 			"", "bed_length"))
@@ -1056,13 +1055,10 @@ func summary() -> String:
 	var s := GreenhouseSpec.resolve(_spec)
 	var st: Dictionary = _design["stats"]
 	var lines: Array = []
-	lines.append("%s — %s, %s tall" % [str(s["name"]), size_line(s), UiText.num(float(st["height_m"]), "m", 2)])
-	lines.append("Floor %s, beds %s (%d), glazing %s, earth-sheltered %s" % [UiText.num(float(st["floor_area_m2"]), "m²", 3),
-		UiText.num(float(st["bed_area_m2"]), "m²", 3), int(st["beds"]), UiText.num(float(st["glazed_m2"]), "m²", 3),
-		UiText.num(float(st["earth_m2"]), "m²", 3)])
-	lines.append("Heat loss %s W/°C, vents %s of the floor, fans %s m³/s, water mass %s L" % [UiText.num(float(st["ua_w_k"]), "", 3),
-		UiText.pct(float(st["vent_share"])), UiText.num(float(st["fan_m3s"]), "", 3), UiText.num(float(st["water_mass_l"]), "", 3)])
-	lines.append("Cost $%s, %s" % [UiText.thousands(int(GreenhouseDesign.cost_usd(_design))), UiText.num(GreenhouseDesign.mass_kg(_design), "kg", 3)])
+	lines.append(I18n.f("{name} — {size_line}, {height_m} tall", {"name": str(s["name"]), "size_line": size_line(s), "height_m": UiText.num(float(st["height_m"]), "m", 2)}))
+	lines.append(I18n.f("Floor {floor_area_m2}, beds {bed_area_m2} ({beds}), glazing {glazed_m2}, earth-sheltered {earth_m2}", {"floor_area_m2": UiText.num(float(st["floor_area_m2"]), "m²", 3), "bed_area_m2": UiText.num(float(st["bed_area_m2"]), "m²", 3), "beds": "%d" % int(st["beds"]), "glazed_m2": UiText.num(float(st["glazed_m2"]), "m²", 3), "earth_m2": UiText.num(float(st["earth_m2"]), "m²", 3)}))
+	lines.append(I18n.f("Heat loss {ua_w_k} W/°C, vents {vent_share} of the floor, fans {fan_m3s} m³/s, water mass {water_mass_l} L", {"ua_w_k": UiText.num(float(st["ua_w_k"]), "", 3), "vent_share": UiText.pct(float(st["vent_share"])), "fan_m3s": UiText.num(float(st["fan_m3s"]), "", 3), "water_mass_l": UiText.num(float(st["water_mass_l"]), "", 3)}))
+	lines.append(I18n.f("Cost ${design}, {design_2}", {"design": UiText.thousands(int(GreenhouseDesign.cost_usd(_design))), "design_2": UiText.num(GreenhouseDesign.mass_kg(_design), "kg", 3)}))
 	for c in _design["checks"]:
 		lines.append("[%s] %s" % [str(c["level"]), str(c["text"])])
 	return "\n".join(lines)
@@ -1115,7 +1111,7 @@ func _site() -> Dictionary:
 	if main != null and main.get("latitude") != null:
 		lat = float(main.get("latitude"))
 		lon = float(main.get("longitude"))
-		where = "this site (%s)" % SitePrivacy.coords(lat, lon, 1)
+		where = I18n.f("this site ({lon})", {"lon": SitePrivacy.coords(lat, lon, 1)})
 	if not _prop_id.is_empty():
 		yaw = float(PlacedPropService.get_prop_record(main, _prop_id).get("yaw", 0.0))
 	return {"lat": lat, "lon": lon, "yaw": yaw, "where": where}
@@ -1231,7 +1227,7 @@ func _show_year() -> void:
 		["Rain off the roof", UiText.num(float(tot["rain_l"]), "L", 3)],
 		["Water the beds use", UiText.num(float(tot["water_l"]), "L", 3)],
 		["Condensation on the glazing", UiText.num(float(tot["cond_l"]), "L", 3)],
-		["Harvest", "%s (%s/m² of bed)" % [UiText.num(float(tot["yield_kg"]), "kg", 3), UiText.num(float(tot["yield_kg_m2"]), "kg", 2)]],
+		["Harvest", I18n.f("{yield_kg} ({yield_kg_m2}/m² of bed)", {"yield_kg": UiText.num(float(tot["yield_kg"]), "kg", 3), "yield_kg_m2": UiText.num(float(tot["yield_kg_m2"]), "kg", 2)})],
 		["Plantings lost to frost", str(int(tot["lost"]))],
 	]
 	for rw in rows:
@@ -1254,9 +1250,9 @@ func _show_year() -> void:
 	for mo in r["months"]:
 		var md: Dictionary = mo
 		grid.add_child(_cell(GreenhouseClimateChart.MONTHS[int(md["month"]) - 1]))
-		grid.add_child(_cell("%.0f to %.0f °C" % [float(md["in_min"]), float(md["in_max"])]))
-		grid.add_child(_cell("%.0f to %.0f °C" % [float(md["out_min"]), float(md["out_max"])]))
-		grid.add_child(_cell("%.0f mol/m²·d" % float(md["dli"])))
+		grid.add_child(_cell(I18n.f("{in_min} to {in_max} °C", {"in_min": "%.0f" % float(md["in_min"]), "in_max": "%.0f" % float(md["in_max"])})))
+		grid.add_child(_cell(I18n.f("{out_min} to {out_max} °C", {"out_min": "%.0f" % float(md["out_min"]), "out_max": "%.0f" % float(md["out_max"])})))
+		grid.add_child(_cell(I18n.f("{dli} mol/m²·d", {"dli": "%.0f" % float(md["dli"])})))
 		grid.add_child(_cell(UiText.num(float(md["vent_h"]), "h", 3)))
 		grid.add_child(_cell(UiText.num(float(md["heater_h"]), "h", 3)))
 		grid.add_child(_cell(UiText.num(float(md["rain_l"]), "L", 2)))

@@ -162,9 +162,9 @@ static func open_hints(s: TourStop) -> PackedStringArray:
 	if not s.action.is_empty():
 		var k := HarnessInput.action_label(s.action)
 		if not k.is_empty():
-			out.append("Press %s" % k)
+			out.append(I18n.f("Press {k}", {"k": k}))
 	if not s.button.is_empty():
-		out.append("Click %s" % s.button)
+		out.append(I18n.f("Click {button}", {"button": s.button}))
 	return out
 
 

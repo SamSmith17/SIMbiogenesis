@@ -578,8 +578,8 @@ func _connect_service_signals() -> void:
 
 
 func _on_weather_fetch_failed(reason: String) -> void:
-	show_toast("Weather data unavailable — %s" % reason, Level.WARN)
+	show_toast(I18n.f("Weather data unavailable — {reason}", {"reason": reason}), Level.WARN)
 
 
 func _on_forecast_fetch_failed(reason: String) -> void:
-	show_toast("Forecast unavailable — %s" % reason, Level.WARN)
+	show_toast(I18n.f("Forecast unavailable — {reason}", {"reason": reason}), Level.WARN)

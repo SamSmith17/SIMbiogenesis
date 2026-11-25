@@ -111,7 +111,7 @@ func refresh_slot_list() -> void:
 			var idx: int = int(d.get("index", 0))
 			var exists: bool = bool(d.get("exists", false))
 			var summary: String = str(d.get("summary", ""))
-			var line := "Slot %d — %s" % [idx + 1, "Empty" if not exists else summary]
+			var line := I18n.f("Slot {idx} — {summary}", {"idx": "%d" % (idx + 1), "summary": "Empty" if not exists else summary})
 			slot_list.add_item(line)
 	if slot_list.item_count > 0:
 		slot_list.select(0)
@@ -159,7 +159,7 @@ func _on_overwrite_canceled() -> void:
 func _do_save_slot(idx: int) -> void:
 	save_slot_requested.emit(idx)
 	refresh_slot_list()
-	show_load_message("Saved to slot %d." % (idx + 1), true)
+	show_load_message(I18n.f("Saved to slot {idx}.", {"idx": "%d" % ((idx + 1))}), true)
 
 
 func _on_load_pressed() -> void:
@@ -169,7 +169,7 @@ func _on_load_pressed() -> void:
 		return
 	var path: String = sg.get_manual_slot_path(idx)
 	if not FileAccess.file_exists(path):
-		show_load_message("Slot %d is empty." % (idx + 1), false)
+		show_load_message(I18n.f("Slot {idx} is empty.", {"idx": "%d" % ((idx + 1))}), false)
 		return
 	load_slot_requested.emit(idx)
 
@@ -189,7 +189,7 @@ func _on_delete_pressed() -> void:
 		return
 	var path: String = sg.get_manual_slot_path(idx)
 	if not FileAccess.file_exists(path):
-		show_load_message("Slot %d is already empty." % (idx + 1), false)
+		show_load_message(I18n.f("Slot {idx} is already empty.", {"idx": "%d" % ((idx + 1))}), false)
 		return
 	_pending_delete_slot = idx
 	confirm_delete.dialog_text = I18n.f("Delete save in slot {idx}? This cannot be undone.", {"idx": "%d" % ((idx + 1))})
@@ -200,7 +200,7 @@ func _on_delete_confirmed() -> void:
 	if _pending_delete_slot >= 0:
 		delete_slot_requested.emit(_pending_delete_slot)
 		refresh_slot_list()
-		show_load_message("Deleted slot %d." % (_pending_delete_slot + 1), true)
+		show_load_message(I18n.f("Deleted slot {pending_delete_slot}.", {"pending_delete_slot": "%d" % ((_pending_delete_slot + 1))}), true)
 	_pending_delete_slot = -1
 
 

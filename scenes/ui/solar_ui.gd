@@ -1193,7 +1193,7 @@ func _format_weather_status_bar() -> String:
 		rain_s = "%.1fmm/h" % rain_rate
 	else:
 		rain_s = "dry"
-	return "☀%.0f W/m²  •  💡%s lux  •  🌧%s  •  🌡%.0f°C  •  💨%.1f m/s%s" % [solar_rad, lux_str, rain_s, temp, wind, live_tag]
+	return I18n.f("☀{solar_rad} W/m²  •  💡{lux} lux  •  🌧{rain_s}  •  🌡{temp}°C  •  💨{wind} m/s{live_tag}", {"solar_rad": "%.0f" % solar_rad, "lux": lux_str, "rain_s": rain_s, "temp": "%.0f" % temp, "wind": "%.1f" % wind, "live_tag": live_tag})
 
 
 func get_weather_cycle_tooltip() -> String:
@@ -1671,7 +1671,7 @@ func _get_link_tooltip(field_name: String, entity_id: String) -> String:
 	if entity_id != "":
 		return "🔗 Linked to: %s\nClick to change" % entity_id
 	else:
-		return "Click to link %s to Home Assistant" % field_name
+		return I18n.f("Click to link {field_name} to Home Assistant", {"field_name": field_name})
 
 # ==================== LIVE MODE INTEGRATION ====================
 
@@ -4080,10 +4080,9 @@ func _ac_shutdown_reason_label() -> String:
 	if _graph_controller_destroyed:
 		return "Controller destroyed — over-voltage fault (reset in graph view)"
 	if _soc_protect_active:
-		return "Battery below %.0f%% — AC off until %.0f%%" % [
-			battery_soc_shutdown_pct, battery_soc_resume_pct]
+		return I18n.f("Battery below {battery_soc_shutdown_pct}% — AC off until {battery_soc_resume_pct}%", {"battery_soc_shutdown_pct": "%.0f" % battery_soc_shutdown_pct, "battery_soc_resume_pct": "%.0f" % battery_soc_resume_pct})
 	if _inverter_lockout_remaining > 0.0:
-		return "Inverter overload — AC off for %.0fs" % ceilf(_inverter_lockout_remaining)
+		return I18n.f("Inverter overload — AC off for {inverter_lockout_remaining}s", {"inverter_lockout_remaining": "%.0f" % ceilf(_inverter_lockout_remaining)})
 	return ""
 
 
@@ -4658,8 +4657,7 @@ func _update_display() -> void:
 			load_value.add_theme_color_override("font_color", Color(0.5, 0.5, 0.5, 1.0))
 		var tip := _get_link_tooltip("load", ha_load_entity)
 		if _load_peak_show_w > shown_kw * 1000.0 + 50.0:
-			tip = "%s\nPeak this step %s (the battery is billed the average, %s)." % [tip,
-				_fmt_power(_load_peak_show_w / 1000.0), _fmt_power(current_load_kw)]
+			tip = I18n.f("{tip}\nPeak this step {load_peak_show_w} (the battery is billed the average, {current_load_kw}).", {"tip": tip, "load_peak_show_w": _fmt_power(_load_peak_show_w / 1000.0), "current_load_kw": _fmt_power(current_load_kw)})
 		load_value.tooltip_text = tip
 	
 	# Battery percent tooltip
@@ -4705,9 +4703,9 @@ func _update_display() -> void:
 	# a battery at its floor.
 	if _alert != null:
 		if _soc_protect_active or _inverter_lockout_remaining > 0.0:
-			_alert.show_alert(AlertBanner.ERROR, "AC is off — %s" % _ac_shutdown_reason_label())
+			_alert.show_alert(AlertBanner.ERROR, I18n.f("AC is off — {ac_shutdown_reason}", {"ac_shutdown_reason": _ac_shutdown_reason_label()}))
 		elif battery_percent_val <= MIN_BATTERY_PERCENT:
-			_alert.show_alert(AlertBanner.WARN, "Battery low — %.0f%% left" % battery_percent_val)
+			_alert.show_alert(AlertBanner.WARN, I18n.f("Battery low — {battery_percent}% left", {"battery_percent": "%.0f" % battery_percent_val}))
 		else:
 			_alert.clear()
 	
@@ -4769,17 +4767,17 @@ func _set_battery_fill(c: Color) -> void:
 static func _fmt_power(kw: float) -> String:
 	if absf(kw) < 1.0:
 		return "%d W" % roundi(kw * 1000.0)
-	return "%.2f kW" % kw
+	return I18n.f("{kw} kW", {"kw": "%.2f" % kw})
 
 
 ## kWh for the TODAY column: Wh under 1 kWh so the dawn count-up shows.
 static func _fmt_energy(kwh: float) -> String:
 	var a := absf(kwh)
 	if a < 1.0:
-		return "%d Wh" % roundi(kwh * 1000.0)
+		return I18n.f("{kwh} Wh", {"kwh": "%d" % roundi(kwh * 1000.0)})
 	if a < 100.0:
-		return "%.1f kWh" % kwh
-	return "%.0f kWh" % kwh
+		return I18n.f("{kwh} kWh", {"kwh": "%.1f" % kwh})
+	return I18n.f("{kwh} kWh", {"kwh": "%.0f" % kwh})
 
 
 ## The hero number (unit printed beside it).
@@ -4818,9 +4816,9 @@ func _update_score_card() -> void:
 		capture_label.add_theme_color_override("font_color", _CAPTURE_DIM)
 		return
 	var pct := clampf(today / possible, 0.0, 1.0) * 100.0
-	var line := "%d%% captured · %s possible" % [floori(pct), _fmt_energy(possible)]
+	var line := I18n.f("{pct}% captured · {possible} possible", {"pct": "%d" % floori(pct), "possible": _fmt_energy(possible)})
 	if clipped >= 0.0005:
-		line += " · %s clipped" % _fmt_energy(clipped)
+		line += I18n.f(" · {clipped} clipped", {"clipped": _fmt_energy(clipped)})
 	capture_label.text = line
 	var col := _CAPTURE_DIM
 	if pct >= 95.0:
@@ -5276,7 +5274,7 @@ func _draw_solar_graph() -> void:
 		solar_graph.draw_string(
 			label_font,
 			Vector2(x_pos + 2, graph_size.y - 2),
-			label_text,
+			I18n.t(label_text),
 			HORIZONTAL_ALIGNMENT_LEFT,
 			-1,
 			font_size,
@@ -5338,11 +5336,11 @@ func get_weather_cycle_caption() -> String:
 		mode_indicator = " 🔄"
 	match weather:
 		WeatherType.CLEAR:
-			return "☀ Clear%s%s" % [mode_indicator, mud_indicator]
+			return I18n.f("☀ Clear{mode_indicator}{mud_indicator}", {"mode_indicator": mode_indicator, "mud_indicator": mud_indicator})
 		WeatherType.PARTLY_CLOUDY:
-			return "⛅ Partly%s%s" % [mode_indicator, mud_indicator]
+			return I18n.f("⛅ Partly{mode_indicator}{mud_indicator}", {"mode_indicator": mode_indicator, "mud_indicator": mud_indicator})
 		WeatherType.CLOUDY:
-			return "☁ Cloudy%s%s" % [mode_indicator, mud_indicator]
+			return I18n.f("☁ Cloudy{mode_indicator}{mud_indicator}", {"mode_indicator": mode_indicator, "mud_indicator": mud_indicator})
 		WeatherType.RAINY:
 			var rain_text := "🌧 %.2f\"" % daily_rain_inches
 			rain_text += mode_indicator

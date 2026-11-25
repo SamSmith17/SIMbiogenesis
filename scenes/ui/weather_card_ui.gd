@@ -329,7 +329,7 @@ func _render_stats() -> void:
 		if is_nan(wind_ms):
 			_wind_lbl.text = "—"
 		else:
-			var spd := "%.0f mph" % (wind_ms * 2.23694) if _use_imperial else "%.1f m/s" % wind_ms
+			var spd := I18n.f("{wind_ms} mph", {"wind_ms": "%.0f" % ((wind_ms * 2.23694))}) if _use_imperial else "%.1f m/s" % wind_ms
 			if not is_nan(wind_deg):
 				spd += " " + _deg_to_compass(wind_deg)
 			_wind_lbl.text = spd
@@ -539,7 +539,7 @@ func _show_tooltip(key: String, anchor: Control) -> void:
 	var mo_name: String = MONTH_NAMES[clampi(month - 1, 0, 11)]
 	var h_int := int(hour)
 	var m_int := int((hour - h_int) * 60.0)
-	var time_str := "%s %d %d · %02d:%02d local" % [mo_name, day, sim_year, h_int, m_int]
+	var time_str := I18n.f("{mo_name} {day} {sim_year} · {h_int}:{m_int} local", {"mo_name": mo_name, "day": "%d" % day, "sim_year": "%d" % sim_year, "h_int": "%02d" % h_int, "m_int": "%02d" % m_int})
 
 	var lat := float(main.get("latitude") if main.get("latitude") != null else 0.0)
 	var lon := float(main.get("longitude") if main.get("longitude") != null else 0.0)
@@ -549,7 +549,7 @@ func _show_tooltip(key: String, anchor: Control) -> void:
 	if stn_name.is_empty():
 		stn_str = "Nearest NWS station:  — (loading…)"
 	else:
-		stn_str = "Nearest NWS station:  %s  (%s)" % [stn_name, stn_icao]
+		stn_str = I18n.f("Nearest NWS station:  {stn_name}  ({stn_icao})", {"stn_name": stn_name, "stn_icao": stn_icao})
 
 	var var_names := {
 		"rad": "SOLAR RADIATION", "temp": "TEMPERATURE",
@@ -590,14 +590,14 @@ func _value_str_for_key(key: String, month: int, day: int, hour: float) -> Strin
 			if is_nan(v): return "—"
 			var d := WeatherService.wind_direction_deg(month, day, hour)
 			var dir_str := "  " + _deg_to_compass(d) if not is_nan(d) else ""
-			return ("%.0f mph  (%.1f m/s)%s" % [v * 2.23694, v, dir_str]) if _use_imperial \
+			return (I18n.f("{value} mph  ({value_2} m/s){dir}", {"value": "%.0f" % (v * 2.23694), "value_2": "%.1f" % v, "dir": dir_str})) if _use_imperial \
 					else ("%.1f m/s%s" % [v, dir_str])
 		"rain":
 			var v := WeatherService.rain_rate_mmh(month, day, hour)
 			if is_nan(v) or v < 0.05: return "dry"
-			return '%.2f"/hr' % (v / 25.4) if _use_imperial else "%.1f mm/h" % v
+			return '%.2f"/hr' % (v / 25.4) if _use_imperial else I18n.f("{value} mm/h", {"value": "%.1f" % v})
 		"rain24":
 			var v := WeatherService.rain_24h_mm(month, day, hour)
 			if is_nan(v): return "—"
-			return '%.2f" (24h)' % (v / 25.4) if _use_imperial else "%.1f mm (24h)" % v
+			return '%.2f" (24h)' % (v / 25.4) if _use_imperial else I18n.f("{value} mm (24h)", {"value": "%.1f" % v})
 	return "—"

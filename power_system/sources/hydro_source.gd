@@ -250,7 +250,7 @@ static func kind_meta(kind: String) -> Dictionary:
 	if KINDS.has(k):
 		return KINDS[k]
 	return {
-		"display": ("Custom (%s)" % kind) if not kind.strip_edges().is_empty() else "Custom",
+		"display": (I18n.f("Custom ({kind})", {"kind": kind})) if not kind.strip_edges().is_empty() else "Custom",
 		"eta_t": 0.70, "head_band": [1.0, 300.0],
 		"has_penstock": true, "pond_drawdown": true,
 	}

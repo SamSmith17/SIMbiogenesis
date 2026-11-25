@@ -53,10 +53,7 @@ func run(ctx: TourContext) -> void:
 		if tl != null and tl.has_method("_render_target_end"):
 			end_abs = float(tl.call("_render_target_end"))
 		var btn := HarnessInput.find_button(ctx.tree().root, "Render")
-		ctx.note("render did not start: refusal='%s' end=%.3f play=%.3f button_disabled=%s shift=%s clock_owner='%s' hold='%s'" % [
-			str(sr.call("refusal", end_abs)), end_abs, float(ctx.main.call("get_absolute_hours")),
-			str(btn.disabled if btn != null else "<no button>"), str(Input.is_key_pressed(KEY_SHIFT)),
-			str(ctx.main.call("clock_is_owned")), str(ctx.main.call("clock_hold_owner"))])
+		ctx.note(I18n.f("render did not start: refusal='{end_abs}' end={end_abs_2} play={call} button_disabled={btn} shift={key_shift} clock_owner='{call_2}' hold='{call_3}'", {"end_abs": str(sr.call("refusal", end_abs)), "end_abs_2": "%.3f" % end_abs, "call": "%.3f" % (float(ctx.main.call("get_absolute_hours"))), "btn": str(btn.disabled if btn != null else "<no button>"), "key_shift": str(Input.is_key_pressed(KEY_SHIFT)), "call_2": str(ctx.main.call("clock_is_owned")), "call_3": str(ctx.main.call("clock_hold_owner"))}))
 	if not ctx.require(bool(sr.call("is_active")) or not sr.cache.is_empty(), "the render started"):
 		return
 	# Catch it mid-render: the progress card and the strip filling in.

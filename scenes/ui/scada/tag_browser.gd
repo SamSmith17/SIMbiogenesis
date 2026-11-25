@@ -110,7 +110,7 @@ func _rebuild() -> void:
 		_note.text = "No tags match." if _hub != null else "No graph is loaded."
 		return
 	_note.text = "%s%s" % [UiText.count(tags.size(), "tag"),
-		" (showing the first %d; search to narrow it)" % ROW_LIMIT if tags.size() > ROW_LIMIT else ""]
+		I18n.f(" (showing the first {row_limit}; search to narrow it)", {"row_limit": "%d" % ROW_LIMIT}) if tags.size() > ROW_LIMIT else ""]
 	var last_group := "\n"
 	var shown := 0
 	for t: Dictionary in tags:
@@ -158,9 +158,9 @@ func _row(t: Dictionary) -> Control:
 				cb.call(t), "Pick %s" % str(t["label"])))
 	else:
 		if str(t.get("kind", "")) == ScadaTags.KIND_SWITCH and bool(t.get("writable", false)):
-			row.add_child(_btn("on", "On", func() -> void: _command(id, 1.0), "Switch %s on" % str(t["label"])))
-			row.add_child(_btn("off", "Off", func() -> void: _command(id, 0.0), "Switch %s off" % str(t["label"])))
-		row.add_child(_btn("track", "Add to timeline", func() -> void: _add_track(t), "Add %s as a timeline track" % str(t["label"])))
+			row.add_child(_btn("on", "On", func() -> void: _command(id, 1.0), I18n.f("Switch {label} on", {"label": str(t["label"])})))
+			row.add_child(_btn("off", "Off", func() -> void: _command(id, 0.0), I18n.f("Switch {label} off", {"label": str(t["label"])})))
+		row.add_child(_btn("track", "Add to timeline", func() -> void: _add_track(t), I18n.f("Add {label} as a timeline track", {"label": str(t["label"])})))
 	_row_nodes[id] = row
 	return row
 

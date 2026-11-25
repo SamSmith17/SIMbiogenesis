@@ -228,9 +228,9 @@ static func summary_line(entry: Dictionary) -> String:
 	var parts: Array[String] = ["%.1f/decade" % float(entry.get("events_per_decade", 0.0))]
 	var worst_year := int(entry.get("worst_year", 0))
 	if worst_year > 0:
-		parts.append("worst %d (%d h)" % [worst_year, int(round(float(entry.get("worst_hours", 0.0))))])
+		parts.append(I18n.f("worst {worst_year} ({worst_hours} h)", {"worst_year": "%d" % worst_year, "worst_hours": "%d" % (int(round(float(entry.get("worst_hours", 0.0)))))}))
 	elif int(entry.get("last_year", 0)) > 0:
-		parts.append("last %d" % int(entry.get("last_year", 0)))
+		parts.append(I18n.f("last {year}", {"year": "%d" % (int(entry.get("last_year", 0)))}))
 	return " · ".join(parts)
 
 

@@ -95,11 +95,9 @@ static func _checks(d: Dictionary) -> Array:
 	var stock := float(tube["stock_m"])
 	for c in fr["classes"]:
 		if str(c["kind"]) != "cable" and float(c["cut_m"]) > stock:
-			out.append({"level": "warn", "text": "%s is %.2f m — longer than a %.2f m stick of %s; splice it with a coupler." % [
-				str(c["label"]), float(c["cut_m"]), stock, str(tube["label"])]})
+			out.append({"level": "warn", "text": I18n.f("{label} is {cut_m} m — longer than a {stock} m stick of {label_2}; splice it with a coupler.", {"label": str(c["label"]), "cut_m": "%.2f" % float(c["cut_m"]), "stock": "%.2f" % stock, "label_2": str(tube["label"])})})
 	if str(tube["fits"]) != "1in":
-		out.append({"level": "ok", "text": "%s takes %s." % [str(tube["label"]),
-			str(ToroidLabMaterials.CONNECTOR_SERIES.get(str(tube["fits"]), "its own fittings"))]})
+		out.append({"level": "ok", "text": I18n.f("{label} takes {fits}.", {"label": str(tube["label"]), "fits": str(ToroidLabMaterials.CONNECTOR_SERIES.get(str(tube["fits"]), "its own fittings"))})})
 	# The canopy has to stay under the ribs and above the ground.
 	var cs: Dictionary = s["canopy"]
 	if bool(cs["enabled"]):
@@ -119,20 +117,15 @@ static func _checks(d: Dictionary) -> Array:
 		elif absf(float(ss["centre_deg"]) - pk) < half:
 			out.append({"level": "ok", "text": "The panels sit above the canopy, over its peak."})
 	# The summary lines.
-	out.append({"level": "ok", "text": "Frame: %d tubes in %d classes, %d fittings, %s of tube in %d stock lengths." % [
-		(fr["members"] as Array).size(), (fr["classes"] as Array).size(), (fr["fittings"] as Array).size(),
-		ToroidLabSpec.fmt_m(float(bom["tube_m"])), int(bom["stock_pieces"])]})
+	out.append({"level": "ok", "text": I18n.f("Frame: {members} tubes in {classes} classes, {fittings} fittings, {tube_m} of tube in {stock_pieces} stock lengths.", {"members": "%d" % ((fr["members"] as Array).size()), "classes": "%d" % ((fr["classes"] as Array).size()), "fittings": "%d" % ((fr["fittings"] as Array).size()), "tube_m": ToroidLabSpec.fmt_m(float(bom["tube_m"])), "stock_pieces": "%d" % int(bom["stock_pieces"])})})
 	if not (cn.get("pieces", []) as Array).is_empty():
 		var unplaced: Array = (cn["nest"] as Dictionary).get("unplaced", [])
 		if not unplaced.is_empty():
-			out.append({"level": "error", "text": "%d canopy pieces do not fit the sheet." % unplaced.size()})
-		out.append({"level": "ok", "text": "Canopy: %d sectors, %d pieces on %d sheets, %d bolts." % [
-			(cn["sectors"] as Array).size(), (cn["sectors"] as Array).size() * 2, int(bom["sheets"]), int(bom["bolts"])]})
+			out.append({"level": "error", "text": I18n.f("{unplaced} canopy pieces do not fit the sheet.", {"unplaced": "%d" % unplaced.size()})})
+		out.append({"level": "ok", "text": I18n.f("Canopy: {sectors} sectors, {sectors_2} pieces on {sheets} sheets, {bolts} bolts.", {"sectors": "%d" % ((cn["sectors"] as Array).size()), "sectors_2": "%d" % ((cn["sectors"] as Array).size() * 2), "sheets": "%d" % int(bom["sheets"]), "bolts": "%d" % int(bom["bolts"])})})
 	if int(so["count"]) > 0:
 		var sm: Dictionary = so["summary"]
-		out.append({"level": "ok", "text": "Solar: %d × %.0f W = %.2f kW, %dS × %dP, string Voc %.1f V (cold ≈ %.0f V)." % [
-			int(so["count"]), float(so["watts_per_panel"]), float(so["total_w"]) / 1000.0, int(so["series"]),
-			int(so["parallel"]), float(sm["string_voc"]), float(sm["string_voc"]) * 1.12]})
+		out.append({"level": "ok", "text": I18n.f("Solar: {count} × {watts_per_panel} W = {total_w} kW, {series}S × {parallel}P, string Voc {string_voc} V (cold ≈ {string_voc_2} V).", {"count": "%d" % int(so["count"]), "watts_per_panel": "%.0f" % float(so["watts_per_panel"]), "total_w": "%.2f" % (float(so["total_w"]) / 1000.0), "series": "%d" % int(so["series"]), "parallel": "%d" % int(so["parallel"]), "string_voc": "%.1f" % float(sm["string_voc"]), "string_voc_2": "%.0f" % (float(sm["string_voc"]) * 1.12)})})
 	return out
 
 

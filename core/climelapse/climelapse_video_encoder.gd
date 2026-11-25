@@ -77,7 +77,7 @@ static func encode_png_sequence(frames_dir: String, fps: int, output_mp4: String
 	for line in output:
 		log += str(line)
 	if err != 0:
-		return {"ok": false, "reason": "ffmpeg failed (exit %d): %s" % [err, log]}
+		return {"ok": false, "reason": I18n.f("ffmpeg failed (exit {err}): {log}", {"err": "%d" % err, "log": log})}
 	if not FileAccess.file_exists(output_mp4):
-		return {"ok": false, "reason": "ffmpeg reported success but MP4 missing: %s" % output_mp4}
+		return {"ok": false, "reason": I18n.f("ffmpeg reported success but MP4 missing: {output_mp4}", {"output_mp4": output_mp4})}
 	return {"ok": true, "reason": "", "path": output_mp4}

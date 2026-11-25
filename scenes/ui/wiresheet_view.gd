@@ -199,10 +199,10 @@ func _center_words(pr: Rect2, title: String, caption: String, font: Font, bold: 
 	if scale_px * title_mm < 2.6 or title == "":
 		return
 	var fs := _fs(title_mm, 8, 15)
-	draw_string(bold, Vector2(pr.position.x, pr.get_center().y + fs * 0.36 - (fs * 0.55 if caption != "" else 0.0)), title,
+	draw_string(bold, Vector2(pr.position.x, pr.get_center().y + fs * 0.36 - (fs * 0.55 if caption != "" else 0.0)), I18n.t(title),
 		HORIZONTAL_ALIGNMENT_CENTER, pr.size.x, fs, ink)
 	if caption != "":
-		draw_string(font, Vector2(pr.position.x, pr.get_center().y + fs * 1.15), caption,
+		draw_string(font, Vector2(pr.position.x, pr.get_center().y + fs * 1.15), I18n.t(caption),
 			HORIZONTAL_ALIGNMENT_CENTER, pr.size.x, maxi(fs - 2, 8), ink)
 
 
@@ -301,11 +301,11 @@ func _draw_panel(d: Dictionary, pr: Rect2, name: String, cap: String, module: St
 		var fs := _fs(3.2, 9, 14)
 		# The module's name and nameplate over the frame (the junction box and
 		# pigtails take the bottom rail), the string's summary once, at the row's head.
-		draw_string(bold, Vector2(pr.position.x, pr.position.y - 5.0), name, HORIZONTAL_ALIGNMENT_CENTER, pr.size.x, maxi(fs - 1, 8), INK)
+		draw_string(bold, Vector2(pr.position.x, pr.position.y - 5.0), I18n.t(name), HORIZONTAL_ALIGNMENT_CENTER, pr.size.x, maxi(fs - 1, 8), INK)
 		if module != "":
-			draw_string(font, Vector2(pr.position.x, pr.position.y - 5.0 - fs), module, HORIZONTAL_ALIGNMENT_CENTER, pr.size.x, maxi(fs - 2, 8), INK_SOFT)
+			draw_string(font, Vector2(pr.position.x, pr.position.y - 5.0 - fs), I18n.t(module), HORIZONTAL_ALIGNMENT_CENTER, pr.size.x, maxi(fs - 2, 8), INK_SOFT)
 		if cap != "" and _string_head(str(d["id"])):
-			draw_string(bold, Vector2(pr.position.x, pr.position.y - 7.0 - fs * 2.0), cap, HORIZONTAL_ALIGNMENT_LEFT, -1, maxi(fs - 1, 8), INK_SOFT)
+			draw_string(bold, Vector2(pr.position.x, pr.position.y - 7.0 - fs * 2.0), I18n.t(cap), HORIZONTAL_ALIGNMENT_LEFT, -1, maxi(fs - 1, 8), INK_SOFT)
 
 
 ## The first module of a string: nothing feeds its positive from another module.
@@ -372,9 +372,9 @@ func _draw_fuse(pr: Rect2, cap: String, state: String, font: Font, bold: Font) -
 	draw_rect(cover, Color(0.75, 0.8, 0.86, 0.7), false, 1.0)
 	if scale_px * 3.2 > 2.6:
 		var fs := _fs(3.4, 8, 14)
-		draw_string(bold, Vector2(cover.position.x, cover.get_center().y + fs * 0.36), cap, HORIZONTAL_ALIGNMENT_CENTER, cover.size.x, fs, Color("#f7f9fb"))
+		draw_string(bold, Vector2(cover.position.x, cover.get_center().y + fs * 0.36), I18n.t(cap), HORIZONTAL_ALIGNMENT_CENTER, cover.size.x, fs, Color("#f7f9fb"))
 		var below := "FUSE" if state == "" else state.to_upper()
-		draw_string(font, Vector2(pr.position.x, pr.end.y + fs + 1.0), below, HORIZONTAL_ALIGNMENT_CENTER, pr.size.x, maxi(fs - 2, 8),
+		draw_string(font, Vector2(pr.position.x, pr.end.y + fs + 1.0), I18n.t(below), HORIZONTAL_ALIGNMENT_CENTER, pr.size.x, maxi(fs - 2, 8),
 			Color("#b91c1c") if state != "" else INK_SOFT)
 
 
@@ -390,7 +390,7 @@ func _draw_breaker(pr: Rect2, cap: String, state: String, font: Font, bold: Font
 		_nut(Vector2(pr.position.x + pr.size.x * sx, pr.get_center().y), maxf(pr.size.y * 0.13, 3.0), Color("#b9bec4"))
 	if scale_px * 3.2 > 2.6:
 		var fs := _fs(3.2, 8, 13)
-		draw_string(bold, Vector2(pr.position.x, pr.end.y - 3.0), cap, HORIZONTAL_ALIGNMENT_CENTER, pr.size.x, fs, Color("#f7f9fb"))
+		draw_string(bold, Vector2(pr.position.x, pr.end.y - 3.0), I18n.t(cap), HORIZONTAL_ALIGNMENT_CENTER, pr.size.x, fs, Color("#f7f9fb"))
 		draw_string(font, Vector2(pr.position.x, pr.end.y + fs + 1.0), "TRIPPED" if tripped else "BREAKER", HORIZONTAL_ALIGNMENT_CENTER, pr.size.x,
 			maxi(fs - 2, 8), Color("#b91c1c") if tripped else INK_SOFT)
 
@@ -427,7 +427,7 @@ func _draw_busbar(pr: Rect2, name: String, bold: Font) -> void:
 		var x := pr.position.x + pr.size.x * (float(i) + 0.5) / float(n)
 		_nut(Vector2(x, pr.get_center().y), maxf(pr.size.y * 0.3, 3.0), Color("#c7ccd2"))
 	if scale_px * 3.0 > 2.6:
-		draw_string(bold, Vector2(pr.position.x, pr.position.y - 6.0), name, HORIZONTAL_ALIGNMENT_CENTER, pr.size.x, _fs(3.0, 8, 13), INK)
+		draw_string(bold, Vector2(pr.position.x, pr.position.y - 6.0), I18n.t(name), HORIZONTAL_ALIGNMENT_CENTER, pr.size.x, _fs(3.0, 8, 13), INK)
 
 
 func _draw_distributor(pr: Rect2, name: String, font: Font, bold: Font) -> void:
@@ -443,7 +443,7 @@ func _draw_distributor(pr: Rect2, name: String, font: Font, bold: Font) -> void:
 		draw_rect(Rect2(win.position.x + win.size.x * 0.2, win.get_center().y - win.size.y * 0.12, win.size.x * 0.6, win.size.y * 0.24), BRASS)
 	if scale_px * 3.0 > 2.6:
 		var fs := _fs(3.0, 8, 13)
-		draw_string(bold, Vector2(pr.position.x, pr.end.y - 2.0), name, HORIZONTAL_ALIGNMENT_CENTER, pr.size.x, fs, Color("#f7f9fb"))
+		draw_string(bold, Vector2(pr.position.x, pr.end.y - 2.0), I18n.t(name), HORIZONTAL_ALIGNMENT_CENTER, pr.size.x, fs, Color("#f7f9fb"))
 
 
 func _draw_shunt(d: Dictionary, pr: Rect2, name: String, font: Font, bold: Font) -> void:
@@ -463,7 +463,7 @@ func _draw_shunt(d: Dictionary, pr: Rect2, name: String, font: Font, bold: Font)
 		var sb := Rect2(pr.get_center().x - pr.size.x * 0.08, pr.end.y - pr.size.y * 0.18, pr.size.x * 0.16, pr.size.y * 0.22)
 		_rrect(sb, 1.0, Color("#1f6f4a"))
 	if scale_px * 3.0 > 2.6:
-		draw_string(font, Vector2(pr.position.x, pr.position.y - 5.0), name, HORIZONTAL_ALIGNMENT_CENTER, pr.size.x, _fs(3.0, 8, 12), INK)
+		draw_string(font, Vector2(pr.position.x, pr.position.y - 5.0), I18n.t(name), HORIZONTAL_ALIGNMENT_CENTER, pr.size.x, _fs(3.0, 8, 12), INK)
 
 
 func _draw_monitor(pr: Rect2, name: String, cap: String, font: Font, bold: Font) -> void:
@@ -478,9 +478,9 @@ func _draw_monitor(pr: Rect2, name: String, cap: String, font: Font, bold: Font)
 	if scale_px * 3.0 > 2.6:
 		var fs := _fs(3.6, 8, 14)
 		draw_string(bold, Vector2(scr.position.x, scr.get_center().y + fs * 0.36), "100 %", HORIZONTAL_ALIGNMENT_CENTER, scr.size.x, fs, Color("#9fd3ff"))
-		draw_string(bold, Vector2(pr.position.x, pr.end.y - 4.0), name, HORIZONTAL_ALIGNMENT_CENTER, pr.size.x, maxi(fs - 2, 8), INK)
+		draw_string(bold, Vector2(pr.position.x, pr.end.y - 4.0), I18n.t(name), HORIZONTAL_ALIGNMENT_CENTER, pr.size.x, maxi(fs - 2, 8), INK)
 		if cap != "":
-			draw_string(font, Vector2(pr.position.x, pr.end.y + fs - 2.0), cap, HORIZONTAL_ALIGNMENT_CENTER, pr.size.x, maxi(fs - 3, 8), INK_SOFT)
+			draw_string(font, Vector2(pr.position.x, pr.end.y + fs - 2.0), I18n.t(cap), HORIZONTAL_ALIGNMENT_CENTER, pr.size.x, maxi(fs - 3, 8), INK_SOFT)
 
 
 # ---------------------------------------------------------------------------
@@ -554,7 +554,7 @@ func _gauge_chip(cd: Dictionary, wire: PackedVector2Array, bold: Font, col: Colo
 	_rrect(chip, 3.0, Color(1, 1, 1, 0.96))
 	draw_rect(Rect2(chip.position, Vector2(3.0, chip.size.y)), col)
 	draw_rect(chip, Color(0.72, 0.76, 0.8), false, 1.0)
-	draw_string(bold, Vector2(chip.position.x + 8.0, chip.end.y - 4.5), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, INK)
+	draw_string(bold, Vector2(chip.position.x + 8.0, chip.end.y - 4.5), I18n.t(text), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, INK)
 	if bool(cd.get("upsized", false)) and not data:
 		draw_circle(Vector2(chip.end.x - 1.0, chip.position.y + 1.0), 3.5, Color("#2e8b57"), true, -1.0, true)
 
@@ -627,5 +627,5 @@ func _draw_checks(font: Font, bold: Font) -> void:
 		_rrect(card, 3.0, Color("#fff7ed") if lv == "warn" else (Color("#fef2f2") if lv == "error" else Color("#f1f5f9")))
 		draw_rect(Rect2(card.position, Vector2(3.0, card.size.y)), bar)
 		draw_rect(card, Color(bar.r, bar.g, bar.b, 0.35), false, 1.0)
-		draw_string(font, Vector2(card.position.x + 12.0, card.end.y - 7.0), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, cc)
+		draw_string(font, Vector2(card.position.x + 12.0, card.end.y - 7.0), I18n.t(text), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, cc)
 		at.y += card.size.y + 6.0

@@ -653,22 +653,17 @@ func _spec_hint(preset: Dictionary) -> String:
 				float(specs.get("wmp",  0.0)),
 				float(specs.get("cost", 0.0))]
 		"battery":
-			return "%.0fV  %.0f Ah  •  $%.0f" % [
-				float(specs.get("voltage", 0.0)),
-				float(specs.get("ah",      0.0)),
-				float(specs.get("cost",    0.0))]
+			return I18n.f("{voltage}V  {ah} Ah  •  ${cost}", {"voltage": "%.0f" % (float(specs.get("voltage", 0.0))), "ah": "%.0f" % (float(specs.get("ah",      0.0))), "cost": "%.0f" % (float(specs.get("cost",    0.0)))})
 		"controller":
 			return "%.0f A  •  $%.0f" % [
 				float(specs.get("max_charge_amps", 0.0)),
 				float(specs.get("cost",            0.0))]
 		"appliance", "acload":
-			return "%.0f W avg" % float(specs.get("avg_watts", specs.get("max_watts", 0.0)))
+			return I18n.f("{max_watts} W avg", {"max_watts": "%.0f" % (float(specs.get("avg_watts", specs.get("max_watts", 0.0))))})
 		"processor":
 			if str(specs.get("role", "")) == "habitat":
 				var n: int = int(specs.get("occupants", 1))
-				return "%d person%s · %.0f L/day" % [
-					n, "s" if n != 1 else "",
-					float(specs.get("occupants", 1.0)) * 2.083 * 24.0]
+				return I18n.f("{value} person{value_2} · {occupants} L/day", {"value": "%d" % n, "value_2": "s" if n != 1 else "", "occupants": "%.0f" % (float(specs.get("occupants", 1.0)) * 2.083 * 24.0)})
 			if str(specs.get("processor_template", "")) == "ibc_biodigester":
 				return "5 gal/d + 1 kg/d → effluent + biogas"
 			if str(specs.get("processor_template", "")) == "home_biogas_2" \

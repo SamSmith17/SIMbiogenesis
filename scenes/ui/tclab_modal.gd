@@ -262,7 +262,7 @@ func load_builtin(id: String) -> void:
 	_sel = {}
 	_set_spec(s, false)
 	_frame()
-	_set_status("Loaded “%s”." % str(_spec["name"]))
+	_set_status(I18n.f("Loaded “{name}”.", {"name": str(_spec["name"])}))
 
 
 func arm_tool(type: String, size: String = "") -> void:
@@ -420,7 +420,7 @@ func _build_centre() -> void:
 	for v in [["Frame", "F"], ["Front", ""], ["Top", ""], ["Side", ""]]:
 		var b := Button.new()
 		b.text = str(v[0])
-		b.tooltip_text = "Frame the assembly (F)" if str(v[0]) == "Frame" else "Look from the %s" % str(v[0]).to_lower()
+		b.tooltip_text = "Frame the assembly (F)" if str(v[0]) == "Frame" else I18n.f("Look from the {value}", {"value": str(v[0]).to_lower()})
 		UITheme.style_button(b)
 		b.pressed.connect(_on_view.bind(str(v[0])))
 		_studio.strip.add_child(b)
@@ -693,8 +693,7 @@ func _update_mode() -> void:
 	var b := TcParts.build(str(_tool["type"]), str(_tool["size"]), _tool["params"])
 	var n := (b["ports"] as Array).size()
 	var port: Dictionary = b["ports"][_ghost_port % n]
-	_shell.set_mode("Placing %s · joins by its %s end (%s) · Tab: next end · R: roll · Esc" % [
-		str(b["label"]), TcParts.kind_word(str(port["kind"])), str(port["id"]).to_upper()])
+	_shell.set_mode(I18n.f("Placing {label} · joins by its {kind} end ({id}) · Tab: next end · R: roll · Esc", {"label": str(b["label"]), "kind": TcParts.kind_word(str(port["kind"])), "id": str(port["id"]).to_upper()}))
 
 
 # ---------------------------------------------------------------------------
@@ -748,7 +747,7 @@ func _studio_input(e: InputEvent) -> bool:
 					_drag = {}
 					_set_spec(s)
 					_select({"kind": "nozzle", "id": ref})
-					_set_status("Moved nozzle %s." % ref.get_slice(":", 1))
+					_set_status(I18n.f("Moved nozzle {slice}.", {"slice": ref.get_slice(":", 1)}))
 				else:
 					_end_drag()
 				_press = {}
@@ -801,7 +800,7 @@ func _update_nozzle_drag(pos: Vector2) -> void:
 			_hover_lbl.text = I18n.f("Nozzle {nid} · {angle_deg}° · {r_mm}", {
 				"nid": nid,
 				"angle_deg": "%d" % roundi(float(ports[i]["angle_deg"])),
-				"r_mm": ("%d mm up" % roundi(float(ports[i]["h_mm"]))) if str(ports[i]["face"]) == "shell" else ("%d mm out" % roundi(float(ports[i]["r_mm"]))),
+				"r_mm": (I18n.f("{h_mm} mm up", {"h_mm": "%d" % (roundi(float(ports[i]["h_mm"])))})) if str(ports[i]["face"]) == "shell" else (I18n.f("{r_mm} mm out", {"r_mm": "%d" % (roundi(float(ports[i]["r_mm"])))})),
 			})
 	_drag["spec"] = TcAssembly.set_part(base, vid, {"params": {"ports": ports}})
 	_design = TcDesign.solve_transient(_drag["spec"])
@@ -907,7 +906,7 @@ func _update_ghost(pos: Vector2) -> void:
 		_ghost.set_meta("ok", want_ok)
 		_studio.holder.add_child(_ghost)
 	_ghost.transform = TcBuilder.to_m(_ghost_xf)
-	_hover_lbl.text = ("Joins %s" % str(op["ref"]) if ok else "Can't join: %s" % why) if not op.is_empty() \
+	_hover_lbl.text = (I18n.f("Joins {ref}", {"ref": str(op["ref"])}) if ok else I18n.f("Can't join: {why}", {"why": why})) if not op.is_empty() \
 		else "On the floor: a new run"
 	_rebuild_markers()
 
@@ -916,7 +915,7 @@ func _place(keep: bool) -> void:
 	if _tool.is_empty():
 		return
 	if not _snap.is_empty() and not bool(_snap.get("ok", false)):
-		_set_status("Can't join here: %s." % str(_snap.get("why", "")))
+		_set_status(I18n.f("Can't join here: {why}.", {"why": str(_snap.get("why", ""))}))
 		return
 	var b := TcParts.build(str(_tool["type"]), str(_tool["size"]), _tool["params"])
 	var ports: Array = b["ports"]
@@ -938,7 +937,7 @@ func _place(keep: bool) -> void:
 		_disarm()
 		_rebuild_studio()
 		_refresh_right()
-	_set_status("Placed a %s." % TcParts.label_of(t).to_lower())
+	_set_status(I18n.f("Placed a {t}.", {"t": TcParts.label_of(t).to_lower()}))
 
 
 func _update_hover(pos: Vector2) -> void:
@@ -1019,8 +1018,8 @@ func _update_drag(pos: Vector2) -> void:
 	_drag["spec"] = TcAssembly.set_root_xf(base, id, xf)
 	_design = TcDesign.solve_transient(_drag["spec"])
 	_rebuild_studio()
-	_hover_lbl.text = ("Drop to join %s" % str(_drag["target"])) if not str(_drag["target"]).is_empty() \
-		else ("Can't join: %s" % str(_snap.get("why", ""))) if not _snap.is_empty() else "Moving %s" % \
+	_hover_lbl.text = (I18n.f("Drop to join {target}", {"target": str(_drag["target"])})) if not str(_drag["target"]).is_empty() \
+		else (I18n.f("Can't join: {why}", {"why": str(_snap.get("why", ""))})) if not _snap.is_empty() else "Moving %s" % \
 		UiText.count((_drag["ids"] as Array).size(), "part")
 
 
@@ -1030,9 +1029,9 @@ func _end_drag() -> void:
 	if not str(_drag["target"]).is_empty():
 		var res: Dictionary = TcDesign.solve(s)["res"]
 		s = TcAssembly.attach(s, res, id, str(_drag["own"]), str(_drag["target"]), 0.0)
-		_set_status("Joined onto %s." % str(_drag["target"]))
+		_set_status(I18n.f("Joined onto {target}.", {"target": str(_drag["target"])}))
 	else:
-		_set_status("Moved %s." % UiText.count((_drag["ids"] as Array).size(), "part"))
+		_set_status(I18n.f("Moved {ids}.", {"ids": UiText.count((_drag["ids"] as Array).size(), "part")}))
 	_drag = {}
 	_snap = {}
 	_set_spec(s)
@@ -1103,8 +1102,8 @@ func _part_card(id: String) -> void:
 		_card.add_child(_param_row(id, ps, params))
 	if str(p["type"]) == "spool" and bool(params.get("fit", false)):
 		var fitted := float((_design["res"].get("fit", {}) as Dictionary).get(id, params["length_mm"]))
-		_card.add_child(FormRow.value("Fitted length", "%.1f mm" % fitted, "What the loop needs this spool to be"))
-	_card.add_child(FormRow.value("Mass", "%.2f kg" % float(b["mass_kg"])))
+		_card.add_child(FormRow.value("Fitted length", I18n.f("{fitted} mm", {"fitted": "%.1f" % fitted}), "What the loop needs this spool to be"))
+	_card.add_child(FormRow.value("Mass", I18n.f("{mass_kg} kg", {"mass_kg": "%.2f" % float(b["mass_kg"])})))
 	_card.add_child(FormRow.value("Holds", "%.2f L" % float(b["volume_l"])))
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 4)
@@ -1191,8 +1190,7 @@ func _joint_card(i: int) -> void:
 	var jd: Dictionary = joints[i]
 	var a := str(jd["a"])
 	var b := str(jd["b"])
-	_card.add_child(SectionHeader.make("%s %s joint" % [TcStandards.size_label(str(jd["size"])),
-		"clamp" if str(jd["kind"]) == "tc" else TcParts.kind_word(str(jd["kind"]))], "link", "%s ↔ %s" % [a, b]))
+	_card.add_child(SectionHeader.make(I18n.f("{size} {kind} joint", {"size": TcStandards.size_label(str(jd["size"])), "kind": "clamp" if str(jd["kind"]) == "tc" else TcParts.kind_word(str(jd["kind"]))}), "link", "%s ↔ %s" % [a, b]))
 	var roll := FormRow.spin("Roll", -180.0, 180.0, 15.0, "°", Callable(),
 		"Turns the far side of this joint about its axis", "joint_roll")
 	roll.set_value(float(jd["roll_deg"]))
@@ -1213,10 +1211,10 @@ func _joint_card(i: int) -> void:
 			TcStandards.CLAMP_SOURCE, "joint_clamp")
 		c.set_value(str(jd["clamp"]))
 		_card.add_child(c)
-		_card.add_child(FormRow.value("Rated", "about %.0f bar (typical)" % TcStandards.clamp_rating_bar(str(jd["clamp"]), str(jd["size"])),
+		_card.add_child(FormRow.value("Rated", I18n.f("about {size} bar (typical)", {"size": "%.0f" % (TcStandards.clamp_rating_bar(str(jd["clamp"]), str(jd["size"])))}),
 			TcStandards.CLAMP_SOURCE))
 	if bool(jd["closing"]):
-		_card.add_child(FormRow.value("Closes a loop", "misses by %.1f mm, %.1f°" % [float(jd["err_mm"]), float(jd["err_deg"])]))
+		_card.add_child(FormRow.value("Closes a loop", I18n.f("misses by {err_mm} mm, {err_deg}°", {"err_mm": "%.1f" % float(jd["err_mm"]), "err_deg": "%.1f" % float(jd["err_deg"])})))
 	var sep := Button.new()
 	sep.text = "Separate"
 	sep.tooltip_text = "Take this joint apart (both sides stay where they are)"
@@ -1241,7 +1239,7 @@ func _port_card(ref: String) -> void:
 	if op.is_empty():
 		return
 	var p: Dictionary = op["port"]
-	_card.add_child(SectionHeader.make("Open end %s" % ref, "circle-dot",
+	_card.add_child(SectionHeader.make(I18n.f("Open end {ref}", {"ref": ref}), "circle-dot",
 		"%s %s" % [TcStandards.size_label(str(p["size"])), TcParts.kind_word(str(p["kind"]))]))
 	var hint := Label.new()
 	hint.text = "Pick a part on the left: it will join here. Or label this end so the world can connect to it."
@@ -1326,7 +1324,7 @@ func _vessel_card(id: String) -> void:
 	var v: Dictionary = TcVessel.resolve(p["params"])
 	var setv := func(key: String) -> Callable:
 		return func(val: Variant) -> void: _set_vessel(id, {key: val})
-	_card.add_child(SectionHeader.make(TcVessel.label(v), "package", "%.1f L · %.1f kg" % [float(pd["built"]["volume_l"]), float(pd["built"]["mass_kg"])]))
+	_card.add_child(SectionHeader.make(TcVessel.label(v), "package", I18n.f("{volume_l} L · {mass_kg} kg", {"volume_l": "%.1f" % float(pd["built"]["volume_l"]), "mass_kg": "%.1f" % float(pd["built"]["mass_kg"])})))
 	var presets: Array = [["", "Start from a preset…"]]
 	for k in TcVessel.PRESETS:
 		presets.append([k, str(TcVessel.PRESETS[k]["label"])])
@@ -1447,9 +1445,9 @@ func _vessel_card(id: String) -> void:
 		var b := Button.new()
 		var where := "%s %d°" % [str(q["face"]), roundi(float(q["angle_deg"]))]
 		if str(q["face"]) == "shell":
-			where += " · %d mm up" % roundi(float(q["h_mm"]))
+			where += I18n.f(" · {h_mm} mm up", {"h_mm": "%d" % (roundi(float(q["h_mm"])))})
 		else:
-			where += " · %d mm out" % roundi(float(q["r_mm"]))
+			where += I18n.f(" · {r_mm} mm out", {"r_mm": "%d" % (roundi(float(q["r_mm"])))})
 		var lab: Dictionary = (_spec.get("labels", {}) as Dictionary).get("%s:%s" % [id, q["id"]], {})
 		b.text = "%s  %s %s · %s%s" % [str(q["id"]), TcStandards.size_label(str(q["size"])),
 			{"tc": "clamp", "npt": "NPT", "weld": "weld"}[str(q["kind"])], where,
@@ -1479,7 +1477,7 @@ func _vessel_card(id: String) -> void:
 				"stub_mm": 12.0 if k2 == "npt" else 30.0})
 			_set_vessel(id, {"ports": ports})
 			_select({"kind": "nozzle", "id": "%s:%s" % [id, nid]})
-			_set_status("Added nozzle %s: drag it where it goes." % nid))
+			_set_status(I18n.f("Added nozzle {nid}: drag it where it goes.", {"nid": nid})))
 		add_n.add_child(b2)
 	_card.add_child(add_n)
 	var row2 := HBoxContainer.new()
@@ -1504,7 +1502,7 @@ func _nozzle_card(ref: String) -> void:
 		return
 	var vid := ref.get_slice(":", 0)
 	var kind := str(q["kind"])
-	_card.add_child(SectionHeader.make("Nozzle %s" % str(q["id"]), "target", "on the vessel · drag its end to move it"))
+	_card.add_child(SectionHeader.make(I18n.f("Nozzle {id}", {"id": str(q["id"])}), "target", "on the vessel · drag its end to move it"))
 	var sizes: Array = []
 	for s in (TcStandards.NPT_SIZES if kind == "npt" else TcStandards.SIZES):
 		sizes.append([str(s), TcStandards.size_label(str(s))])
@@ -1677,9 +1675,9 @@ func _refresh_world() -> void:
 	for q in ports:
 		if not str(q.get("handle_id", "")).is_empty():
 			mapped += 1
-	var t := "%s labelled: each becomes a pipe port on the placed assembly." % UiText.count(ports.size(), "end")
+	var t := I18n.f("{ports} labelled: each becomes a pipe port on the placed assembly.", {"ports": UiText.count(ports.size(), "end")})
 	if not str(_spec.get("binds", "")).is_empty():
-		t += " %d of them %s the %s node's ports." % [mapped, "is" if mapped == 1 else "are", str(_spec["binds"])]
+		t += I18n.f(" {mapped} of them {mapped_2} the {binds} node's ports.", {"mapped": "%d" % mapped, "mapped_2": "is" if mapped == 1 else "are", "binds": str(_spec["binds"])})
 	_world_note.text = t
 
 
@@ -1883,7 +1881,7 @@ func _on_design_picked(i: int) -> void:
 	else:
 		_set_spec(e["spec"])
 		_frame()
-		_set_status("Loaded “%s”." % str(e["library"]))
+		_set_status(I18n.f("Loaded “{library}”.", {"library": str(e["library"])}))
 
 
 func _on_name_submitted(t: String) -> void:
@@ -1898,7 +1896,7 @@ func _on_save_design() -> void:
 		name = "Assembly"
 	_library = TcPresets.save_design(name, _spec)
 	_refresh_design_list()
-	_set_status("Saved “%s” to your library." % name)
+	_set_status(I18n.f("Saved “{name}” to your library.", {"name": name}))
 
 
 func _on_forget_design() -> void:
@@ -1911,7 +1909,7 @@ func _on_forget_design() -> void:
 		return
 	_library = TcPresets.forget_design(str(e["library"]))
 	_refresh_design_list()
-	_set_status("Forgot “%s”." % str(e["library"]))
+	_set_status(I18n.f("Forgot “{library}”.", {"library": str(e["library"])}))
 
 
 func _on_new() -> void:
@@ -1941,7 +1939,7 @@ func _on_place() -> void:
 	var r: Dictionary = PlacedPropService.begin_placement(m, TcBuilder.MODEL_ID, {
 		"record_extra": {"tc_spec": _spec.duplicate(true), "collision_enabled": true}})
 	if not bool(r.get("ok", false)):
-		_set_status("Could not start placing: %s" % str(r.get("error", "no props on this map")))
+		_set_status(I18n.f("Could not start placing: {error}", {"error": str(r.get("error", "no props on this map"))}))
 		return
 	close()
 
@@ -1972,10 +1970,9 @@ func write_recipe_to_bound() -> String:
 func _on_export() -> void:
 	var out := TcExport.write_all(_design)
 	if bool(out["ok"]):
-		_set_status("Wrote %s to %s" % [UiText.count((out["files"] as Array).size(), "file"),
-			ProjectSettings.globalize_path(str(out["dir"]))])
+		_set_status(I18n.f("Wrote {files} to {dir}", {"files": UiText.count((out["files"] as Array).size(), "file"), "dir": ProjectSettings.globalize_path(str(out["dir"]))}))
 	else:
-		_set_status("Export failed: %s" % str(out["error"]))
+		_set_status(I18n.f("Export failed: {error}", {"error": str(out["error"])}))
 
 
 ## The headline numbers and what each folded section holds.
@@ -1991,9 +1988,9 @@ func _refresh_tiles() -> void:
 		{"caption": "Clamp joints", "value": str(int(bom["clamps"])), "tip": "One clamp and one gasket each"},
 		{"caption": "Open ends", "value": str(open_n), "level": "" if open_n == 0 else "warn",
 			"tip": "Ends with nothing on them: cap them, or label what they carry"},
-		{"caption": "Weight", "value": "%.1f kg" % float(st["mass_kg"]), "tip": "Empty"},
+		{"caption": "Weight", "value": I18n.f("{mass_kg} kg", {"mass_kg": "%.1f" % float(st["mass_kg"])}), "tip": "Empty"},
 		{"caption": "Holds", "value": "%.1f L" % float(st["volume_l"]), "tip": "Bore volume of every part"},
-		{"caption": "Longest side", "value": "%.0f mm" % maxf(bb.size.x, maxf(bb.size.y, bb.size.z)),
-			"tip": "%.0f × %.0f × %.0f mm" % [bb.size.x, bb.size.y, bb.size.z]}])
+		{"caption": "Longest side", "value": I18n.f("{z} mm", {"z": "%.0f" % (maxf(bb.size.x, maxf(bb.size.y, bb.size.z)))}),
+			"tip": I18n.f("{bb} × {y} × {z} mm", {"bb": "%.0f" % bb.size.x, "y": "%.0f" % bb.size.y, "z": "%.0f" % bb.size.z})}])
 	_col.set_summary("Parts list", UiText.count(int(st["parts"]), "part"))
 	_col.set_summary("In the world", str(_spec.get("binds", "")) if not str(_spec.get("binds", "")).is_empty() else "just the assembly")

@@ -211,7 +211,7 @@ static func idx_ranges(idx: String, wanted: Dictionary) -> Dictionary:
 
 static func gfs_label(cycle: float, fhour: int) -> String:
 	var d := Time.get_datetime_dict_from_unix_time(int(cycle))
-	return "GFS %04d-%02d-%02d %02dz +%d h" % [d.year, d.month, d.day, d.hour, fhour]
+	return I18n.f("GFS {year}-{month}-{day} {hour}z +{fhour} h", {"year": "%04d" % d.year, "month": "%02d" % d.month, "day": "%02d" % d.day, "hour": "%02d" % d.hour, "fhour": "%d" % fhour})
 
 
 ## A GlobeTileFetcher layer for the satellite image of `date`.
@@ -301,7 +301,7 @@ func _pick_cloud_frame() -> bool:
 	if i < 0:
 		var reason := "Live clouds cover only the last few hours"
 		if not _cloud_times.is_empty():
-			reason += " (%s to %s UTC)" % [iso(_cloud_times[0]).substr(11, 5), iso(_cloud_times[-1]).substr(11, 5)]
+			reason += I18n.f(" ({substr} to {substr_2} UTC)", {"substr": iso(_cloud_times[0]).substr(11, 5), "substr_2": iso(_cloud_times[-1]).substr(11, 5)})
 		_last.clouds = ""
 		clouds_ready.emit({"tex": null, "reason": reason})
 		return false
@@ -383,7 +383,7 @@ func _decode_gfs(key: String, cycle: float, fhour: int) -> void:
 					return GlobeWindField.power_density(GlobeWindField.speed_at(fields.u, fields.v, la, lo)), 1500.0, 0.0),
 				"cycle": cycle, "fhour": fhour, "label": gfs_label(cycle, fhour)}
 		else:
-			info["reason"] = "Wind unreadable (%s)" % err
+			info["reason"] = I18n.f("Wind unreadable ({err})", {"err": err})
 		_finish_gfs.call_deferred(info))
 	_tasks.append(tid)
 
@@ -463,7 +463,7 @@ func _on_gfs_idx(job: Dictionary, idx: String) -> void:
 		if _gfs_parts.has(k):
 			continue
 		var rg: Vector2i = r[k]
-		var hdr := "Range: bytes=%d-%s" % [rg.x, "" if rg.y < 0 else str(rg.y - 1)]
+		var hdr := I18n.f("Range: bytes={rg}-{y}", {"rg": "%d" % rg.x, "y": "" if rg.y < 0 else str(rg.y - 1)})
 		_enqueue({"kind": "gfs_var:" + k, "var": k, "key": job.key, "cycle": job.cycle,
 			"fhour": job.fhour, "url": gfs_url(float(job.cycle), int(job.fhour)), "headers": [hdr]})
 
@@ -486,14 +486,14 @@ func _fail(job: Dictionary, why: String) -> void:
 	var k := str(job.get("kind", ""))
 	if k.begins_with("gfs"):
 		_last.wind = ""
-		wind_ready.emit({"reason": "Wind unavailable (%s)" % why})
+		wind_ready.emit({"reason": I18n.f("Wind unavailable ({why})", {"why": why})})
 		return
 	if k == "clouds" or k == "caps":
 		_last.clouds = ""
-		clouds_ready.emit({"tex": null, "reason": "Clouds unavailable (%s)" % why})
+		clouds_ready.emit({"tex": null, "reason": I18n.f("Clouds unavailable ({why})", {"why": why})})
 	elif k == "rain":
 		_last.rain = ""
-		rain_ready.emit({"tex": null, "reason": "Rain unavailable (%s)" % why})
+		rain_ready.emit({"tex": null, "reason": I18n.f("Rain unavailable ({why})", {"why": why})})
 
 
 ## PNG -> mipmapped Image on a worker; the texture on the main thread.

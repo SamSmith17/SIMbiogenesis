@@ -73,5 +73,4 @@ static func describe(spec: Dictionary) -> String:
 	var a: Dictionary = s["array"]
 	var n := int(a["rows"]) * int(a["cols"]) * int(a["stack"])
 	var e := PvLabModule.electrical(s["module"])
-	return "%d × %.0f W = %.2f kW · %s" % [n, float(e["wmp"]), float(e["wmp"]) * n / 1000.0,
-		str(PvLabRack.MOUNT_LABELS.get(str(a["mount"]), ""))]
+	return I18n.f("{value} × {wmp} W = {wmp_2} kW · {mount}", {"value": "%d" % n, "wmp": "%.0f" % float(e["wmp"]), "wmp_2": "%.2f" % (float(e["wmp"]) * n / 1000.0), "mount": str(PvLabRack.MOUNT_LABELS.get(str(a["mount"]), ""))})

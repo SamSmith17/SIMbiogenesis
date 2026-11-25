@@ -247,7 +247,7 @@ func _make_card(e: Dictionary) -> Control:
 	var who := Label.new()
 	var age := (Time.get_ticks_msec() - int(e.get("ms", 0))) / 1000.0
 	who.text = "%s%s" % [str(e.get("name", "A guest")),
-		"" if age < 5.0 else "  ·  %s ago" % UiText.duration(age / 3600.0)]
+		"" if age < 5.0 else I18n.f("  ·  {age} ago", {"age": UiText.duration(age / 3600.0)})]
 	who.add_theme_color_override("font_color", RemotePlayerAvatar.color_for_peer(peer).lightened(0.2))
 	who.add_theme_font_size_override("font_size", UITheme.FONT_SM)
 	v.add_child(who)
@@ -369,4 +369,4 @@ func _draw() -> void:
 			lp.y = clampf(lp.y, 14.0, vp.y - 4.0)
 			draw_string_outline(font, lp, label, HORIZONTAL_ALIGNMENT_LEFT, -1, UITheme.FONT_XS, 4,
 				Color(0, 0, 0, 0.85))
-			draw_string(font, lp, label, HORIZONTAL_ALIGNMENT_LEFT, -1, UITheme.FONT_XS, col.lightened(0.3))
+			draw_string(font, lp, I18n.t(label), HORIZONTAL_ALIGNMENT_LEFT, -1, UITheme.FONT_XS, col.lightened(0.3))

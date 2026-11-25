@@ -108,7 +108,7 @@ func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0.035, 0.05, 0.085, 1.0))
 	if not has_picture():
 		var f := UITheme.font("medium")
-		draw_string(f, Vector2(0.0, size.y * 0.5), "Nothing flows in this window.",
+		draw_string(f, Vector2(0.0, size.y * 0.5), I18n.t("Nothing flows in this window."),
 			HORIZONTAL_ALIGNMENT_CENTER, size.x, 14, Color(0.65, 0.70, 0.78))
 		return
 	if not _fitted:

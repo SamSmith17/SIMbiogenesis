@@ -1026,7 +1026,7 @@ func _refresh_measurements() -> void:
 	var len_m := float(conn.get("route_length_m", 0.0))
 	var parts := PackedStringArray()
 	if len_m > 0.001:
-		parts.append("Run %s" % ConduitLength.describe(len_m, eff))
+		parts.append(I18n.f("Run {eff}", {"eff": ConduitLength.describe(len_m, eff)}))
 	else:
 		parts.append("Not routed in 3D yet — no measured length")
 	var ends := _end_points(conn)
@@ -1034,13 +1034,13 @@ func _refresh_measurements() -> void:
 		var a: Vector3 = ends[0]
 		var b: Vector3 = ends[1]
 		var straight := a.distance_to(b)
-		parts.append("straight %s" % ConduitLength.format(straight))
+		parts.append(I18n.f("straight {straight}", {"straight": ConduitLength.format(straight)}))
 		var dy := b.y - a.y
 		if absf(dy) >= 0.05:
 			parts.append("%s %.1f m" % ["rises" if dy > 0.0 else "falls", absf(dy)])
 	var loss := float(conn.get("loss_w", 0.0))
 	if loss > 0.05:
-		parts.append("loses %s" % UiText.num(loss, "W"))
+		parts.append(I18n.f("loses {loss}", {"loss": UiText.num(loss, "W")}))
 	_measure_lbl.text = "  ·  ".join(parts)
 	_refresh_specs(conn)
 
@@ -1401,9 +1401,9 @@ func _on_save_named() -> void:
 	var label := _preset_name_edit.text.strip_edges()
 	var type_id := _effective_type_id()
 	if label.is_empty():
-		label = "%s style" % ConduitKinds.display_name(type_id)
+		label = I18n.f("{type_id} style", {"type_id": ConduitKinds.display_name(type_id)})
 	var id := ConduitStylePresets.save_named(label, type_id, _current_style_dict())
-	_status_lbl.text = ("✓ Saved “%s”" % label) if not id.is_empty() else "Save failed"
+	_status_lbl.text = (I18n.f("✓ Saved “{label}”", {"label": label})) if not id.is_empty() else "Save failed"
 	_refresh_named_list()
 
 

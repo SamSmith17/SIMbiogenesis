@@ -988,7 +988,7 @@ func _update_progress() -> void:
 	if alert_svc != null:
 		var queue_sz: Variant = alert_svc.get("_hist_queue")
 		if queue_sz != null and (queue_sz as Array).size() > 0:
-			parts.append("Loading NWS history… (%d remaining)" % (queue_sz as Array).size())
+			parts.append(I18n.f("Loading NWS history… ({array} remaining)", {"array": "%d" % ((queue_sz as Array).size())}))
 	var cps := get_node_or_null("/root/ClimateProjectionService")
 	if cps != null and bool(cps.call("is_fetching")):
 		var src := str(cps.call("get_data_source"))
@@ -1003,16 +1003,14 @@ func _update_progress() -> void:
 		for yr in _proj_yearbook_cache.keys():
 			if int(yr) > cur_year:
 				done += 1
-		parts.append("Computing scenario… (%d/%s)" % [done, UiText.count(total, "year")])
+		parts.append(I18n.f("Computing scenario… ({done}/{total})", {"done": "%d" % done, "total": UiText.count(total, "year")}))
 	if _weather_gen_waiting_training:
 		if WeatherService.is_fetching_training():
-			parts.append("Downloading training archive %d/%d…" % [
-				_training_loaded_count, _training_total_count])
+			parts.append(I18n.f("Downloading training archive {training_loaded_count}/{training_total_count}…", {"training_loaded_count": "%d" % _training_loaded_count, "training_total_count": "%d" % _training_total_count}))
 		elif WeatherService.is_loading_training():
-			parts.append("Loading training archives %d/%d…" % [
-				_training_loaded_count, _training_total_count])
+			parts.append(I18n.f("Loading training archives {training_loaded_count}/{training_total_count}…", {"training_loaded_count": "%d" % _training_loaded_count, "training_total_count": "%d" % _training_total_count}))
 		elif _gen_training_model:
-			parts.append("Training weather model from %s…" % UiText.count(_training_total_count, "year"))
+			parts.append(I18n.f("Training weather model from {training_total_count}…", {"training_total_count": UiText.count(_training_total_count, "year")}))
 	if _weather_gen_active:
 		var mo_names: Array[String] = [
 			"Jan", "Feb", "Mar", "Apr", "May", "Jun",
@@ -1020,14 +1018,14 @@ func _update_progress() -> void:
 		]
 		var mn: String = mo_names[clampi(_gen_progress_month - 1, 0, 11)] \
 			if _gen_progress_month > 0 else "…"
-		parts.append("Generating weather %d — %s…" % [_gen_progress_year, mn])
+		parts.append(I18n.f("Generating weather {gen_progress_year} — {mn}…", {"gen_progress_year": "%d" % _gen_progress_year, "mn": mn}))
 	if _gen_ybook_cache_building:
 		parts.append("Counting generated record breaks…")
 	_progress_lbl.text = "  ".join(parts)
 	_update_compute_button_state()
 	if _status_lbl != null:
 		var ugc := _current_ugc()
-		var zone_str := (" · Zone: %s" % ugc) if not ugc.is_empty() else " · Zone: resolving…"
+		var zone_str := (I18n.f(" · Zone: {ugc}", {"ugc": ugc})) if not ugc.is_empty() else " · Zone: resolving…"
 		var proj_str := ""
 		if cps != null and bool(cps.call("has_projection")):
 			var src := str(cps.call("get_data_source"))
@@ -1261,7 +1259,7 @@ func _draw_chart() -> void:
 		var sc := clampi(int(cps.get("active_scenario")), 0, 3)
 		_chart_canvas.draw_string(font,
 			Vector2(today_x + float(BAR_STRIDE) + 2.0, float(BASELINE_Y) - float(UPPER_CHART_H) + 10.0),
-			sc_names[sc], HORIZONTAL_ALIGNMENT_LEFT, -1, 8,
+			I18n.t(sc_names[sc]), HORIZONTAL_ALIGNMENT_LEFT, -1, 8,
 			Color(C_PRIMARY.r, C_PRIMARY.g, C_PRIMARY.b, 0.65))
 
 	# --- Structural lines ---
@@ -1314,7 +1312,7 @@ func _draw_chart() -> void:
 		var msg_x := float(CHART_MARGIN_LEFT) + float((cur_year - CHART_START_YEAR) * BAR_STRIDE) * 0.5
 		_chart_canvas.draw_string(font,
 			Vector2(msg_x - 120.0, float(BASELINE_Y) - 20.0),
-			"Fetching temperature records…", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, C_TEXT_M)
+			I18n.t("Fetching temperature records…"), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, C_TEXT_M)
 
 
 # ---------------------------------------------------------------------------
@@ -1420,7 +1418,7 @@ func _update_detail(year_idx: int) -> void:
 				var rank := int(gistemp.call("rank_of_year", year))
 				if rank > 0:
 					var ord_s := _ordinal(rank)
-					rank_str = "  [color=#ffd048]Global rank: #%d %s hottest[/color]" % [rank, ord_s]
+					rank_str = I18n.f("  [color=#ffd048]Global rank: #{rank} {ord_s} hottest[/color]", {"rank": "%d" % rank, "ord_s": ord_s})
 	text += "[color=#cfebff][b]%d[/b][/color]%s%s\n" % [year, rank_str, anomaly_str]
 
 	var dates := WeatherService.get_record_dates_for_year(year)
@@ -1429,13 +1427,13 @@ func _update_detail(year_idx: int) -> void:
 	var n_prec:  int = (dates["precip"] as Array).size()
 	if n_highs > 0:
 		var sample_s := _fmt_date_list(dates["highs"] as Array, 6)
-		text += "[color=#ff5544]▲ Record highs (%d):[/color]  %s\n" % [n_highs, sample_s]
+		text += I18n.f("[color=#ff5544]▲ Record highs ({n_highs}):[/color]  {sample_s}\n", {"n_highs": "%d" % n_highs, "sample_s": sample_s})
 	if n_lows > 0:
 		var sample_s := _fmt_date_list(dates["lows"] as Array, 6)
-		text += "[color=#5577ff]▼ Record lows (%d):[/color]  %s\n" % [n_lows, sample_s]
+		text += I18n.f("[color=#5577ff]▼ Record lows ({n_lows}):[/color]  {sample_s}\n", {"n_lows": "%d" % n_lows, "sample_s": sample_s})
 	if n_prec > 0:
 		var sample_s := _fmt_date_list(dates["precip"] as Array, 6)
-		text += "[color=#22dddd]◆ Precip records (%d):[/color]  %s\n" % [n_prec, sample_s]
+		text += I18n.f("[color=#22dddd]◆ Precip records ({n_prec}):[/color]  {sample_s}\n", {"n_prec": "%d" % n_prec, "sample_s": sample_s})
 
 	var ugc := _current_ugc()
 	var alert_svc := get_node_or_null("/root/NwsAlertService")
@@ -1454,7 +1452,7 @@ func _update_detail(year_idx: int) -> void:
 					break
 				parts.append("%s ×%d" % [nm, int(counts[nm])])
 				shown += 1
-			text += "[color=#ff8822]● NWS Alerts (%d):[/color]  %s\n" % [events.size(), ", ".join(parts)]
+			text += I18n.f("[color=#ff8822]● NWS Alerts ({events}):[/color]  {parts}\n", {"events": "%d" % events.size(), "parts": ", ".join(parts)})
 		elif events.size() == 0 and year >= 1986:
 			text += "[color=#666680]● NWS Alerts: none on record[/color]\n"
 

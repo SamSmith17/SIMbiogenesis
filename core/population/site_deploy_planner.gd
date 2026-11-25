@@ -92,7 +92,7 @@ static func _with_return_home(item: Dictionary, rows: Array) -> Array:
 			"handling": str(item.get("handling", ""))}):
 		var park := ForkliftPlanner.park_beside(dest, src)
 		row = {
-			"task_id": "return", "label": "Forklift back to its spot — %s" % label,
+			"task_id": "return", "label": I18n.f("Forklift back to its spot — {label}", {"label": label}),
 			"chore_hours": ForkliftPlanner.trip_hours(src.distance_to(dest), 0.0), "priority": 0,
 			"min_workers": 1, "max_workers": 1, "exposure": "outdoor", "target": target,
 			"carry_to": {"x": dest.x, "z": dest.y}, "forklift_id": fid,
@@ -103,7 +103,7 @@ static func _with_return_home(item: Dictionary, rows: Array) -> Array:
 		}
 	else:
 		row = {
-			"task_id": "return", "label": "Carry back to its spot — %s" % label,
+			"task_id": "return", "label": I18n.f("Carry back to its spot — {label}", {"label": label}),
 			"chore_hours": clampf(src.distance_to(dest) / 4000.0 + 0.1, 0.1, 0.6), "priority": 0,
 			"min_workers": 1, "max_workers": 2, "exposure": "outdoor", "target": target,
 			"carry_to": {"x": dest.x, "z": dest.y},
@@ -124,40 +124,40 @@ static func _deploy_rows(_item: Dictionary, model_id: String, pid: String, h: fl
 		label: String, target: Dictionary, r: int) -> Array:
 	if model_id == PalletRackBuilder.MODEL_ID:
 		return [{
-			"task_id": "unpack", "label": "Lay out the bundles — %s" % label,
+			"task_id": "unpack", "label": I18n.f("Lay out the bundles — {label}", {"label": label}),
 			"chore_hours": maxf(h * 0.2, 0.1), "priority": 1,
 			"min_workers": 1, "max_workers": mini(3, r), "exposure": "outdoor",
 			"target": target,
 		}, {
-			"task_id": "frames", "label": "Raise the frames — %s" % label,
+			"task_id": "frames", "label": I18n.f("Raise the frames — {label}", {"label": label}),
 			"chore_hours": maxf(h * 0.45, 0.15), "priority": 2,
 			"min_workers": mini(4, r), "max_workers": mini(8, maxi(r, 1)),
 			"exposure": "outdoor", "depends_on": ["unpack"], "target": target,
 		}, {
-			"task_id": "decks", "label": "Decks, walls and stairs — %s" % label,
+			"task_id": "decks", "label": I18n.f("Decks, walls and stairs — {label}", {"label": label}),
 			"chore_hours": maxf(h * 0.25, 0.1), "priority": 3,
 			"min_workers": 1, "max_workers": mini(6, r), "exposure": "outdoor",
 			"depends_on": ["frames"], "target": target,
 		}, {
-			"task_id": "finish", "label": "Finish — %s" % label,
+			"task_id": "finish", "label": I18n.f("Finish — {label}", {"label": label}),
 			"chore_hours": maxf(h * 0.1, 0.05), "priority": 4,
 			"min_workers": 1, "max_workers": mini(2, r), "exposure": "outdoor",
 			"depends_on": ["decks"], "target": target,
 			"effect": {"op": "unpack_prop", "prop_id": pid},
 		}]
 	return [{
-		"task_id": "lay_out", "label": "Unpack and lay out — %s" % label,
+		"task_id": "lay_out", "label": I18n.f("Unpack and lay out — {label}", {"label": label}),
 		"chore_hours": maxf(h * 0.25, 0.1), "priority": 1,
 		"min_workers": 1, "max_workers": mini(2, r), "exposure": "outdoor",
 		"target": target,
 	}, {
-		"task_id": "assemble", "label": "Assemble — %s" % label,
+		"task_id": "assemble", "label": I18n.f("Assemble — {label}", {"label": label}),
 		"chore_hours": maxf(h * 0.6, 0.1), "priority": 2,
 		"min_workers": 2 if (h > 3.0 and r >= 2) else 1,
 		"max_workers": clampi(r, 2, 6) if r >= 2 else 1, "exposure": "outdoor",
 		"depends_on": ["lay_out"], "target": target,
 	}, {
-		"task_id": "finish", "label": "Raise and finish — %s" % label,
+		"task_id": "finish", "label": I18n.f("Raise and finish — {label}", {"label": label}),
 		"chore_hours": maxf(h * 0.15, 0.05), "priority": 3,
 		"min_workers": 1, "max_workers": mini(4, r), "exposure": "outdoor",
 		"depends_on": ["assemble"], "target": target,
@@ -173,12 +173,12 @@ static func _packup_rows(item: Dictionary, pid: String, h: float,
 		label: String, target: Dictionary, r: int) -> Array:
 	var p := h * PACKUP_SCALE
 	var rows_p: Array = [{
-		"task_id": "strip", "label": "Take down — %s" % label,
+		"task_id": "strip", "label": I18n.f("Take down — {label}", {"label": label}),
 		"chore_hours": maxf(p * 0.5, 0.1), "priority": 1,
 		"min_workers": 1, "max_workers": mini(4, r), "exposure": "outdoor",
 		"target": target,
 	}, {
-		"task_id": "pack", "label": "Pack — %s" % label,
+		"task_id": "pack", "label": I18n.f("Pack — {label}", {"label": label}),
 		"chore_hours": maxf(p * 0.5, 0.1), "priority": 2,
 		"min_workers": 1, "max_workers": mini(3, r), "exposure": "outdoor",
 		"depends_on": ["strip"], "target": target,
@@ -193,7 +193,7 @@ static func _packup_rows(item: Dictionary, pid: String, h: float,
 		var door := Vector2(float(lo["x"]), float(lo["z"]))
 		var park := ForkliftPlanner.park_beside(door, src)
 		rows_p.append({
-			"task_id": "load_out", "label": "Forklift to the container — %s" % label,
+			"task_id": "load_out", "label": I18n.f("Forklift to the container — {label}", {"label": label}),
 			"chore_hours": ForkliftPlanner.trip_hours(src.distance_to(door), 0.0), "priority": 3,
 			"min_workers": 1, "max_workers": 1, "exposure": "outdoor",
 			"depends_on": ["pack"], "target": target,
@@ -208,7 +208,7 @@ static func _packup_rows(item: Dictionary, pid: String, h: float,
 		})
 	elif lo.has("x") and lo.has("z"):
 		rows_p.append({
-			"task_id": "load_out", "label": "Carry to the container — %s" % label,
+			"task_id": "load_out", "label": I18n.f("Carry to the container — {label}", {"label": label}),
 			"chore_hours": 0.15, "priority": 3,
 			"min_workers": 1, "max_workers": 1, "exposure": "outdoor",
 			"depends_on": ["pack"], "target": target,

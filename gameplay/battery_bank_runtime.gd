@@ -104,19 +104,19 @@ func _refresh() -> void:
 		var p_kw := float(sui.get("current_solar_kw")) - float(sui.get("current_load_kw"))
 		blocked_cold = lim.x == 0.0 and float(sui.get("battery_charge_min_c")) > -INF
 		if p_kw > 0.05:
-			flow = "charging %.1f kW" % minf(p_kw, lim.x)
+			flow = I18n.f("charging {lim} kW", {"lim": "%.1f" % minf(p_kw, lim.x)})
 			if p_kw > lim.x + 0.01 and not blocked_cold:
-				at_limit = "charge held at the BMS's %.1f kW" % lim.x
+				at_limit = I18n.f("charge held at the BMS's {lim} kW", {"lim": "%.1f" % lim.x})
 		elif p_kw < -0.05:
-			flow = "giving %.1f kW" % minf(-p_kw, lim.y)
+			flow = I18n.f("giving {y} kW", {"y": "%.1f" % minf(-p_kw, lim.y)})
 			if -p_kw > lim.y + 0.01:
-				at_limit = "load over the BMS's %.1f kW" % lim.y
+				at_limit = I18n.f("load over the BMS's {y} kW", {"y": "%.1f" % lim.y})
 	var soc := float(specs.get("soc", -1.0))
 	var lines: Array = [str(specs.get("name", "Battery bank"))]
 	if soc >= 0.0:
-		lines.append("%.0f %% · %.1f kWh%s" % [soc * 100.0, float(specs.get("kwh", 0.0)), (" · " + flow) if not flow.is_empty() else ""])
+		lines.append(I18n.f("{soc} % · {kwh} kWh{is_empty}", {"soc": "%.0f" % (soc * 100.0), "kwh": "%.1f" % (float(specs.get("kwh", 0.0))), "is_empty": (" · " + flow) if not flow.is_empty() else ""}))
 	if routed_m > 0.0:
-		lines.append("Main cables %.1f m to the inverter" % routed_m)
+		lines.append(I18n.f("Main cables {routed_m} m to the inverter", {"routed_m": "%.1f" % routed_m}))
 	if blocked_cold:
 		lines.append("Too cold to charge: the BMS holds it off")
 	elif not at_limit.is_empty():

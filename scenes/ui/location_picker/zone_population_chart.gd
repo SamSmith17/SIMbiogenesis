@@ -54,7 +54,7 @@ func _draw() -> void:
 		var yl: float = 8.0 + h * float(ti) / float(div)
 		_dash_line(Vector2(chart_l, yl), Vector2(w, yl), Color(0.3, 0.35, 0.4, 0.35), 1.0, 4.0)
 		var ts: String = str(roundi(tval)) + "%"
-		draw_string(ThemeDB.fallback_font, Vector2(0, yl + 2), ts, HORIZONTAL_ALIGNMENT_RIGHT, int(axis_w - 4), 10, Color(0.85, 0.9, 0.95))
+		draw_string(ThemeDB.fallback_font, Vector2(0, yl + 2), I18n.t(ts), HORIZONTAL_ALIGNMENT_RIGHT, int(axis_w - 4), 10, Color(0.85, 0.9, 0.95))
 	# mu line
 	var mx: float = chart_l + (mean_x / 100.0) * (w - chart_l) if _world > 0 else 0.0
 	_dash_line(Vector2(mx, 8.0), Vector2(mx, 8.0 + h), Color(0.95, 0.6, 0.2, 0.5), 1.0, 3.0)
@@ -79,7 +79,7 @@ func _draw() -> void:
 		var lab: String = "Zone " + str(zi2)
 		var bx2: float = chart_l + i2 * bar_w + bar_w * 0.5
 		var col2: Color = Color(0.95, 0.7, 0.25) if zi2 == _active_id else Color(0.4, 0.45, 0.5)
-		draw_string(ThemeDB.fallback_font, Vector2(bx2 - 10, 8.0 + h + 12), lab, HORIZONTAL_ALIGNMENT_CENTER, 24, 9, col2)
+		draw_string(ThemeDB.fallback_font, Vector2(bx2 - 10, 8.0 + h + 12), I18n.t(lab), HORIZONTAL_ALIGNMENT_CENTER, 24, 9, col2)
 	draw_string(ThemeDB.fallback_font, Vector2(0, size.y - 4), "μ ≈ %.2f" % [mean_zi] + " — " + str(_year), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.45, 0.5, 0.55))
 
 func _dash_line(from: Vector2, to: Vector2, c: Color, w: float, dlen: float) -> void:

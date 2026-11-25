@@ -82,14 +82,14 @@ static func describe(aim: Dictionary, lat_deg: float, tilt_now: float = NAN) -> 
 	match str(aim.get("kind", "")):
 		KIND_FIXED:
 			var best := float(aim.get("tilt_deg", NAN))
-			var face := "faces %s" % compass_word(equator_azimuth_deg(lat_deg))
+			var face := I18n.f("faces {lat_deg}", {"lat_deg": compass_word(equator_azimuth_deg(lat_deg))})
 			if is_nan(tilt_now) or is_nan(best) or absf(tilt_now - best) < 0.5:
-				return "%s at %.0f° (best for %s)" % [face, best if is_nan(tilt_now) else tilt_now, latitude_text(lat_deg)]
-			return "%s at %.0f° (best for %s: %.0f°)" % [face, tilt_now, latitude_text(lat_deg), best]
+				return I18n.f("{face} at {tilt_now}° (best for {lat_deg})", {"face": face, "tilt_now": "%.0f" % (best if is_nan(tilt_now) else tilt_now), "lat_deg": latitude_text(lat_deg)})
+			return I18n.f("{face} at {tilt_now}° (best for {lat_deg}: {best}°)", {"face": face, "tilt_now": "%.0f" % tilt_now, "lat_deg": latitude_text(lat_deg), "best": "%.0f" % best})
 		KIND_TRACKER:
 			return "tracker axis runs north–south"
 		KIND_FLUSH:
-			return "lies in the surface, faces %s on flat ground" % compass_word(equator_azimuth_deg(lat_deg))
+			return I18n.f("lies in the surface, faces {lat_deg} on flat ground", {"lat_deg": compass_word(equator_azimuth_deg(lat_deg))})
 		KIND_TROUGH:
 			return "trough axis runs east–west, tilts to the sun"
 		KIND_DISH:

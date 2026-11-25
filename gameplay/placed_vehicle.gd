@@ -499,7 +499,7 @@ func get_riding_params() -> Dictionary:
 
 func get_interaction_prompt() -> String:
 	if battery_capacity_wh > 0.0 and battery_wh <= 0.0:
-		return "%s — battery flat, charging" % display_name
+		return I18n.f("{display_name} — battery flat, charging", {"display_name": display_name})
 	return interaction_prompt
 
 
@@ -763,14 +763,14 @@ func _tick_tow(delta: float) -> void:
 ## the hitch, a parked trailer close behind ("back up slowly to hitch").
 func dashboard_hint() -> String:
 	if _prop != null and _prop.get_node_or_null("ForkliftRig") != null:
-		return "%s / %s raise and lower the forks" % [_action_key("fork_raise"), _action_key("fork_lower")]
+		return I18n.f("{action_key} / {action_key_2} raise and lower the forks", {"action_key": _action_key("fork_raise"), "action_key_2": _action_key("fork_lower")})
 	if not _tow_id.is_empty() or _design.is_empty() or not _design.has("hitch") or _prop == null:
 		return ""
 	var hitch := VehicleTow.world_xz(_design["hitch"], Vector2(_prop.global_position.x, _prop.global_position.z), _yaw())
 	var near := nearest_coupler(hitch, 20.0)
 	if near.is_empty():
 		return ""
-	return "Trailer %.0f m behind — back up slowly to hitch" % float(near["d"])
+	return I18n.f("Trailer {d} m behind — back up slowly to hitch", {"d": "%.0f" % float(near["d"])})
 
 
 static func _action_key(action: String) -> String:
@@ -884,7 +884,7 @@ func hitch_to(trailer_id: String) -> void:
 		# What the ratings say about the pair (VehicleTow.tow_check): the
 		# first two notes ride the toast.
 		var notes := VehicleTow.tow_check(_design, VehicleDesign.solve(VehicleBuilder.spec_for_record(rec)))
-		var text := "Hitched: %s" % nm
+		var text := I18n.f("Hitched: {nm}", {"nm": nm})
 		for i in mini(notes.size(), 2):
 			text += "\n" + str((notes[i] as Dictionary)["text"])
 		main.call("show_toast", text)

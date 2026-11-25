@@ -637,7 +637,7 @@ static func state(items: Array, conns: Array, net: Dictionary = {}, instruments:
 				words.append("%d m" % int(round(float(c.get("route_length_m", 0.0)))))
 		words.append("%s/h" % UiText.num(rate, unit2, 3) if rate > 1e-6 else "still")
 		if float(c.get("drop_pct", 0.0)) > 0.5:
-			words.append("%s %% lost to the run" % UiText.num(float(c.get("drop_pct", 0.0)), "", 2))
+			words.append(I18n.f("{drop_pct} % lost to the run", {"drop_pct": UiText.num(float(c.get("drop_pct", 0.0)), "", 2)}))
 		pipe[str(c.get("id", ""))] = {"text": " · ".join(words), "warn": float(c.get("drop_pct", 0.0)) > 25.0,
 			"flow": 1 if rate > 1e-6 and bool(c.get("flow_active", rate > 0.0)) else 0,
 			"rate": rate, "fill": col.darkened(0.25) if rate > 1e-6 else col.darkened(0.72), "level": 0.0,
@@ -649,7 +649,7 @@ static func state(items: Array, conns: Array, net: Dictionary = {}, instruments:
 		var ok := bool(ins.get("available", false))
 		el["ins:" + str(ins.get("id", ""))] = {"value": str(ins.get("text", "")), "warn": not ok}
 		pipe["sig:" + str(ins.get("id", ""))] = {"flow": 0, "color": Color(0.357, 0.827, 0.745, 0.75), "warn": not ok,
-			"text": "Signal · %s" % str(ins.get("label", "")), "rate": 0.0, "unit": ""}
+			"text": I18n.f("Signal · {label}", {"label": str(ins.get("label", ""))}), "rate": 0.0, "unit": ""}
 	return {"el": el, "pipe": pipe}
 
 
@@ -668,7 +668,7 @@ static func wire_state(c: Dictionary) -> Dictionary:
 		var fault := ScadaNet.link_fault(c)
 		if not fault.is_empty():
 			warn = true
-			parts.append("too long (works to %d m)" % int((ScadaNet.KINDS[k] as Dictionary)["max_m"]))
+			parts.append(I18n.f("too long (works to {max_m} m)", {"max_m": "%d" % (int((ScadaNet.KINDS[k] as Dictionary)["max_m"]))}))
 		return {"flow": 0, "color": Color(0.357, 0.827, 0.745), "warn": warn, "text": " · ".join(parts), "rate": 0.0, "unit": ""}
 	var pol := str(c.get("polarity", ""))
 	var ct := str(c.get("conduit_type", ""))
@@ -682,12 +682,12 @@ static func wire_state(c: Dictionary) -> Dictionary:
 		parts.append("%s A" % UiText.num(amps, "", 2))
 	var drop := float(c.get("drop_pct", 0.0))
 	if drop > 0.05:
-		parts.append("%s %% drop" % UiText.num(drop, "", 2))
+		parts.append(I18n.f("{drop} % drop", {"drop": UiText.num(drop, "", 2)}))
 		warn = warn or drop > 5.0
 	var over := float(c.get("overload_ratio", 0.0))
 	if over > 1.0:
 		warn = true
-		parts.append("overloaded %d %%" % int(round(over * 100.0)))
+		parts.append(I18n.f("overloaded {over} %", {"over": "%d" % (int(round(over * 100.0)))}))
 	var col := Color(0.941, 0.678, 0.306) if pol in ["ac", "load", "ac_240"] else Color(0.847, 0.329, 0.329)
 	return {"flow": 1 if bool(c.get("flow_active", amps > 0.05)) else 0, "color": col, "warn": warn,
 		"text": " · ".join(parts), "rate": 0.0, "unit": ""}

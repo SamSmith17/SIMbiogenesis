@@ -148,7 +148,7 @@ static func step(st: Dictionary, p: Dictionary, bms: Dictionary, rd: Dictionary,
 				trips[key] = false
 				since[key] = -1.0
 				events.append({"key": key, "what": "release", "value": v,
-					"text": "%s cleared: %s" % [BattBms.WORDS[key], _switch_words(key, "close")]})
+					"text": I18n.f("{key} cleared: {key_2}", {"key": BattBms.WORDS[key], "key_2": _switch_words(key, "close")})})
 	st["chg"] = true
 	st["dsg"] = true
 	for key in trips:
@@ -174,10 +174,10 @@ static func step(st: Dictionary, p: Dictionary, bms: Dictionary, rd: Dictionary,
 static func _switch_words(key: String, verb: String) -> String:
 	match str(BattBms.OPENS.get(key, "both")):
 		"charge":
-			return "the charge switch %ss" % verb
+			return I18n.f("the charge switch {verb}s", {"verb": verb})
 		"discharge":
-			return "the discharge switch %ss" % verb
-	return "both switches %s" % verb
+			return I18n.f("the discharge switch {verb}s", {"verb": verb})
+	return I18n.f("both switches {verb}", {"verb": verb})
 
 
 ## The current the BMS lets through: charge blocked while the charge switch

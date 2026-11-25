@@ -215,7 +215,7 @@ static func seed_earthship_pv(main: Node, prop_id: String) -> bool:
 	var orient: Dictionary = LinkageStructureBuilder.orientation_from_normal(n_world)
 	if sgv.has_method("add_imported_solar_panels"):
 		sgv.call("add_imported_solar_panels", count, float(d["spec"]["pv_watts"]),
-			"%s solar" % str(d["spec"]["name"]), tag, {"tilt_deg": float(orient.get("tilt_deg", 0.0)),
+			I18n.f("{name} solar", {"name": str(d["spec"]["name"])}), tag, {"tilt_deg": float(orient.get("tilt_deg", 0.0)),
 			"azimuth_deg": float(orient.get("azimuth_deg", 180.0)), "panel_w_m": EarthshipDesign.PV_W,
 			"panel_h_m": EarthshipDesign.PV_L, "show_picker": false, "auto_wire": true})
 	return true
@@ -598,7 +598,7 @@ static func placement_hint() -> String:
 			(" (%s)" % on) if not str(on).is_empty() else "",
 			(" · " + aim_line) if not aim_line.is_empty() else ""]
 	if not aim_line.is_empty():
-		return "Aim at terrain · %s — Left click to place, Esc to cancel" % aim_line
+		return I18n.f("Aim at terrain · {aim_line} — Left click to place, Esc to cancel", {"aim_line": aim_line})
 	return "Aim at terrain — Left click to place, Esc to cancel"
 
 
@@ -614,7 +614,7 @@ static func _solar_aim_line() -> String:
 		- float(_ghost_aim["yaw_deg"]) + 180.0, 360.0) - 180.0
 	var kind := str(_ghost_aim["kind"])
 	if absf(turned) > 1.0 and kind in [SolarAim.KIND_FIXED, SolarAim.KIND_TRACKER, SolarAim.KIND_FLUSH]:
-		return "turned %.0f° off the best facing" % turned
+		return I18n.f("turned {turned}° off the best facing", {"turned": "%.0f" % turned})
 	var tilt_now := NAN
 	var rx: Dictionary = _placement_prep.get("record_extra", {}) as Dictionary
 	if _ghost_model_id == PvArrayBuilder.MODEL_ID:
@@ -1315,7 +1315,7 @@ static func seed_toroid_graph(main: Node, prop_id: String) -> bool:
 		opts["parallel"] = int(summary["parallel"])
 	if sgv.has_method("add_imported_solar_panels"):
 		sgv.call("add_imported_solar_panels", count, float(summary.get("watts_per_panel", 100.0)),
-			"%s solar" % str(spec.get("name", "Toroid")), tag, opts)
+			I18n.f("{name} solar", {"name": str(spec.get("name", "Toroid"))}), tag, opts)
 	return true
 
 
@@ -1337,7 +1337,7 @@ static func seed_esplab(main: Node, prop_id: String) -> String:
 	if spec.is_empty():
 		spec = EspPresets.builtin("weather_station")
 		update_prop_record(main, prop_id, {"esp_spec": spec}, false)
-	var name := "ESP · %s" % str(EspSpec.resolve(spec)["name"])
+	var name := I18n.f("ESP · {name}", {"name": str(EspSpec.resolve(spec)["name"])})
 	var w := EspBuilder.power_w(spec)
 	var gid := str(rec.get("graph_item_id", ""))
 	var sgv := _system_graph_view(main)

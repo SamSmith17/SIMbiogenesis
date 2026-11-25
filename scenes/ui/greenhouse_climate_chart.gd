@@ -67,7 +67,7 @@ func _draw() -> void:
 	var imin: PackedFloat32Array = daily.get("in_min", PackedFloat32Array())
 	var font := get_theme_default_font()
 	if imin.is_empty():
-		draw_string(font, Vector2(PAD_L, size.y * 0.5), "Run a year to see the climate inside", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, UITheme.C_TEXT_S)
+		draw_string(font, Vector2(PAD_L, size.y * 0.5), I18n.t("Run a year to see the climate inside"), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, UITheme.C_TEXT_S)
 		return
 	var imax: PackedFloat32Array = daily["in_max"]
 	var omin: PackedFloat32Array = daily["out_min"]
@@ -89,7 +89,7 @@ func _draw() -> void:
 		var x := PAD_L + float(doy) * bw
 		if doy < n:
 			draw_line(Vector2(x, PAD_T), Vector2(x, size.y - PAD_B), Color(1, 1, 1, 0.05), 1.0)
-			draw_string(font, Vector2(x + 2, size.y - 8), MONTHS[m], HORIZONTAL_ALIGNMENT_LEFT, -1, 11, UITheme.C_TEXT_S)
+			draw_string(font, Vector2(x + 2, size.y - 8), I18n.t(MONTHS[m]), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, UITheme.C_TEXT_S)
 		doy += int(GreenhouseYear.DAYS_IN_MONTH[m])
 	# Outside, then inside.
 	for i in n:
@@ -107,15 +107,14 @@ func _draw() -> void:
 		var x := PAD_L + (float(_hover) + 0.5) * bw
 		draw_line(Vector2(x, PAD_T), Vector2(x, size.y - PAD_B), Color(1, 1, 1, 0.4), 1.0)
 		var md := GreenhouseYear.month_day(_hover)
-		var txt := "%s %d · inside %.0f to %.0f °C · outside %.0f to %.0f °C" % [MONTHS[md.x - 1], md.y,
-			imin[_hover], imax[_hover], omin[_hover], omax[_hover]]
+		var txt := I18n.f("{md} {y} · inside {hover} to {hover_2} °C · outside {hover_3} to {hover_4} °C", {"md": MONTHS[md.x - 1], "y": "%d" % md.y, "hover": "%.0f" % imin[_hover], "hover_2": "%.0f" % imax[_hover], "hover_3": "%.0f" % omin[_hover], "hover_4": "%.0f" % omax[_hover]})
 		var dli: PackedFloat32Array = daily.get("dli", PackedFloat32Array())
 		if _hover < dli.size():
-			txt += " · light %.0f mol/m²" % dli[_hover]
+			txt += I18n.f(" · light {hover} mol/m²", {"hover": "%.0f" % dli[_hover]})
 		var tw := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
 		var tx := clampf(x - tw * 0.5, PAD_L, size.x - PAD_R - tw)
 		draw_rect(Rect2(tx - 4, PAD_T, tw + 8, 18), Color(0, 0, 0, 0.7))
-		draw_string(font, Vector2(tx, PAD_T + 13), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, UITheme.C_TEXT)
+		draw_string(font, Vector2(tx, PAD_T + 13), I18n.t(txt), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, UITheme.C_TEXT)
 	# Key.
 	var ky := PAD_T + 2.0
 	if _hover < 0:

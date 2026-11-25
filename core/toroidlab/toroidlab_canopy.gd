@@ -131,8 +131,7 @@ static func build(s: Dictionary, frame: Dictionary) -> Dictionary:
 		var fits := (float(pc["w_mm"]) <= sw + 0.5 and float(pc["h_mm"]) <= sh + 0.5) \
 			or (float(pc["w_mm"]) <= sh + 0.5 and float(pc["h_mm"]) <= sw + 0.5)
 		if not fits:
-			(out["warnings"] as Array).append("Canopy piece %s (%.0f × %.0f mm) does not fit a %.0f × %.0f mm sheet." % [
-				str(pc["label"]), float(pc["w_mm"]), float(pc["h_mm"]), sw, sh])
+			(out["warnings"] as Array).append(I18n.f("Canopy piece {label} ({w_mm} × {h_mm} mm) does not fit a {sw} × {sh} mm sheet.", {"label": str(pc["label"]), "w_mm": "%.0f" % float(pc["w_mm"]), "h_mm": "%.0f" % float(pc["h_mm"]), "sw": "%.0f" % sw, "sh": "%.0f" % sh}))
 		for i in sectors.size():
 			items.append({"id": "%s_%02d" % [str(pc["id"]), i + 1], "w": float(pc["w_mm"]), "h": float(pc["h_mm"]),
 				"rot_ok": true, "piece": str(pc["id"])})

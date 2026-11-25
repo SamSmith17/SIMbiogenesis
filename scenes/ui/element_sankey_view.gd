@@ -123,8 +123,8 @@ func _draw() -> void:
 	var fnt := UITheme.font("medium")
 	var fs := 13
 	if _rects.is_empty():
-		var msg := "Nothing carries %s here yet." % ElementLens.label(lens).to_lower()
-		draw_string(fnt, Vector2(PAD.x, size.y * 0.5), msg, HORIZONTAL_ALIGNMENT_CENTER, size.x - PAD.x * 2.0, 15,
+		var msg := I18n.f("Nothing carries {lens} here yet.", {"lens": ElementLens.label(lens).to_lower()})
+		draw_string(fnt, Vector2(PAD.x, size.y * 0.5), I18n.t(msg), HORIZONTAL_ALIGNMENT_CENTER, size.x - PAD.x * 2.0, 15,
 			UITheme.C_TEXT_S)
 		return
 	for ri in _ribbons.size():
@@ -167,7 +167,7 @@ func _draw() -> void:
 			- fnt.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x - 3.0, cy - fs * 0.7),
 			Vector2(fnt.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x + 6.0, fs * 1.4)), 4.0,
 			Color(0.06, 0.08, 0.13, 0.80))
-		draw_string(fnt, pos, label, align, tw, fs,
+		draw_string(fnt, pos, I18n.t(label), align, tw, fs,
 			UITheme.C_TEXT if id == _hover_node or _hover_node.is_empty() else UITheme.C_TEXT_S)
 
 

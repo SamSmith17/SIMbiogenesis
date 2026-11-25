@@ -730,9 +730,9 @@ func _draw_label(poly: PackedVector2Array, text: String, col: Color, font: Font)
 		return
 	var fs := UITheme.FONT_XS
 	var sz := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
-	draw_string(font, p - Vector2(sz.x * 0.5, -fs * 0.35) + Vector2(1, 1), text,
+	draw_string(font, p - Vector2(sz.x * 0.5, -fs * 0.35) + Vector2(1, 1), I18n.t(text),
 		HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(0, 0, 0, 0.7))
-	draw_string(font, p - Vector2(sz.x * 0.5, -fs * 0.35), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
+	draw_string(font, p - Vector2(sz.x * 0.5, -fs * 0.35), I18n.t(text), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
 
 
 func _rotate_knob(poly: PackedVector2Array) -> Vector2:

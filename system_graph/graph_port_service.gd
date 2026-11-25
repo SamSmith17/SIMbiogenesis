@@ -177,11 +177,11 @@ static func resolved_handles(item: Dictionary, static_handles: Dictionary) -> Ar
 static func format_soc_protection(specs: Dictionary) -> String:
 	var shut := float(specs.get("soc_shutdown_pct", 10.0))
 	var resume := float(specs.get("soc_resume_pct", 20.0))
-	return "SOC protect: OFF <= %.0f%%, ON >= %.0f%%" % [shut, resume]
+	return I18n.f("SOC protect: OFF <= {shut}%, ON >= {resume}%", {"shut": "%.0f" % shut, "resume": "%.0f" % resume})
 
 
 static func format_overload_protection(specs: Dictionary) -> String:
 	var watts := float(specs.get("overload_watts", 3500.0))
 	var delay_s := float(specs.get("overload_duration_s", 10.0))
 	var lockout_s := float(specs.get("overload_lockout_s", 30.0))
-	return "Overload: %.0fW for %.0fs => %.0fs lockout" % [watts, delay_s, lockout_s]
+	return I18n.f("Overload: {watts}W for {delay_s}s => {lockout_s}s lockout", {"watts": "%.0f" % watts, "delay_s": "%.0f" % delay_s, "lockout_s": "%.0f" % lockout_s})

@@ -70,7 +70,7 @@ func run(ctx: TourContext) -> void:
 	var new_h := _new_moon_after(clock, lp, sp, lat, lon, day0)
 	var period := float(clock.get("moon_orbital_period")) if clock.get("moon_orbital_period") != null else 27.321661
 	var lunar_day_h := 24.0 * period / (period - 1.0)
-	ctx.note("new moon near abs hour %.1f · lunar day %.3f h" % [new_h, lunar_day_h])
+	ctx.note(I18n.f("new moon near abs hour {h} · lunar day {lunar_day_h} h", {"h": "%.1f" % new_h, "lunar_day_h": "%.3f" % lunar_day_h}))
 
 	var cam := ctx.tour_camera()
 	cam.fov = LENS_FOV
@@ -102,8 +102,7 @@ func run(ctx: TourContext) -> void:
 		if phase != last_phase:
 			last_phase = phase
 			var dd: Dictionary = clock.call("abs_hours_to_date", t)
-			ctx.caption("%s — %d %% lit · %d-%02d-%02d" % [phase, int(round(lit * 100.0)),
-				int(dd.get("year", 0)), int(dd.get("month", 0)), int(dd.get("day", 0))], 2.4)
+			ctx.caption(I18n.f("{phase} — {lit} % lit · {year}-{month}-{day}", {"phase": phase, "lit": "%d" % (int(round(lit * 100.0))), "year": "%d" % (int(dd.get("year", 0))), "month": "%02d" % (int(dd.get("month", 0))), "day": "%02d" % (int(dd.get("day", 0)))}), 2.4)
 		# Hold the frame, easing the camera toward this day's moon.
 		var span := maxf(HOLD_S * ctx.pace, 0.05)
 		var e := 0.0

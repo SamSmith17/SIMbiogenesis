@@ -219,10 +219,10 @@ static func ago_text(h: float) -> String:
 	if h < 1.0 / 120.0:
 		return "now"
 	if h < 1.0:
-		return "%d min ago" % int(round(h * 60.0))
+		return I18n.f("{h} min ago", {"h": "%d" % (int(round(h * 60.0)))})
 	if h < 48.0:
-		return "%s h ago" % (("%.1f" % h) if h < 10.0 else str(int(round(h))))
-	return "%.1f days ago" % (h / 24.0)
+		return I18n.f("{h} h ago", {"h": (("%.1f" % h) if h < 10.0 else str(int(round(h))))})
+	return I18n.f("{h} days ago", {"h": "%.1f" % ((h / 24.0))})
 
 
 static func value_text(v: float, unit: String, binary: bool) -> String:
@@ -258,7 +258,7 @@ func _draw() -> void:
 			var txt := ago_text(maxf(now - th, 0.0))
 			var al := HORIZONTAL_ALIGNMENT_CENTER if g > 0 and g < 4 else (HORIZONTAL_ALIGNMENT_LEFT if g == 0 else HORIZONTAL_ALIGNMENT_RIGHT)
 			var x0 := gx - 60.0 if g > 0 and g < 4 else (gx if g == 0 else gx - 120.0)
-			draw_string(_font, Vector2(x0, pr.end.y + 16.0), txt, al, 120.0, fs, UITheme.C_TEXT_M)
+			draw_string(_font, Vector2(x0, pr.end.y + 16.0), I18n.t(txt), al, 120.0, fs, UITheme.C_TEXT_M)
 	# Pens.
 	for i in pens.size():
 		var d: PackedFloat32Array = _data[i] if i < _data.size() else PackedFloat32Array()
@@ -311,5 +311,5 @@ func _draw() -> void:
 					draw_circle(Vector2(_hover.x, cy), 3.5, rows[k][1])
 			draw_string(_font, Vector2(lx + (16.0 if k > 0 else 0.0), by), str(rows[k][0]), HORIZONTAL_ALIGNMENT_LEFT, wmax, fs, UITheme.C_TEXT if k > 0 else rows[k][1])
 	if pens.is_empty() and _font != null:
-		draw_string(_font, Vector2(pr.position.x, pr.get_center().y), "No pens yet. Add a tag to see it over time.", HORIZONTAL_ALIGNMENT_CENTER, pr.size.x, 13, UITheme.C_TEXT_M)
+		draw_string(_font, Vector2(pr.position.x, pr.get_center().y), I18n.t("No pens yet. Add a tag to see it over time."), HORIZONTAL_ALIGNMENT_CENTER, pr.size.x, 13, UITheme.C_TEXT_M)
 	_draw_us = Time.get_ticks_usec() - t0

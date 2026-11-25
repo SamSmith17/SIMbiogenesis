@@ -93,7 +93,7 @@ func extract(progress: AssetPackProgress = null) -> Dictionary:
 	for pi in keys:
 		var zr := ZIPReader.new()
 		if zr.open(str(parts[pi])) != OK:
-			result["error"] = "Could not open %s" % str(parts[pi]).get_file()
+			result["error"] = I18n.f("Could not open {file}", {"file": str(parts[pi]).get_file()})
 			return result
 		for z in by_part[pi]:
 			if progress.cancelled():
@@ -233,21 +233,21 @@ func _place(z: String, data: PackedByteArray, backup_dir: String) -> String:
 				DirAccess.make_dir_recursive_absolute(_abs(backup_dir))
 				DirAccess.copy_absolute(dst3, _abs(backup_dir).path_join(name))
 			if cf.save(dst3) != OK:
-				return "Could not write %s" % name
+				return I18n.f("Could not write {name}", {"name": name})
 			result["settings"] = int(result["settings"]) + 1
 			return ""
 		AssetPackFormat.SEC_ART:
 			var dst4 := SafeZip.target_under(_abs(project_root), rest)
 			if dst4.is_empty():
-				return "Unsafe path in pack: %s" % z
+				return I18n.f("Unsafe path in pack: {z}", {"z": z})
 			if FileAccess.file_exists(dst4) and FileAccess.get_size(dst4) == data.size():
 				result["skipped"] = int(result["skipped"]) + 1
 				return ""
 			if not _write_raw(dst4, data):
-				return "Could not write %s into the project folder" % rest
+				return I18n.f("Could not write {rest} into the project folder", {"rest": rest})
 			result["art_files"] = int(result["art_files"]) + 1
 			return ""
-	return "Unknown section in pack: %s" % z
+	return I18n.f("Unknown section in pack: {z}", {"z": z})
 
 
 func _place_library(rest: String, data: PackedByteArray) -> String:
@@ -278,7 +278,7 @@ func _place_library(rest: String, data: PackedByteArray) -> String:
 ## Write a user-data entry (decoding a .cfgjson back into a .cfg).
 func _write_user(dst: String, transport: String, data: PackedByteArray) -> String:
 	if dst.is_empty():
-		return "Unsafe path in pack: %s" % transport
+		return I18n.f("Unsafe path in pack: {transport}", {"transport": transport})
 	if transport.ends_with(AssetPackFormat.CFG_JSON_EXT):
 		var cf := AssetPackPrefs.decode_text(data.get_string_from_utf8())
 		if cf == null:
@@ -287,11 +287,11 @@ func _write_user(dst: String, transport: String, data: PackedByteArray) -> Strin
 		var real := AssetPackFormat.user_name(dst)
 		DirAccess.make_dir_recursive_absolute(real.get_base_dir())
 		if cf.save(real) != OK:
-			return "Could not write %s" % real.get_file()
+			return I18n.f("Could not write {file}", {"file": real.get_file()})
 		result["added"] = int(result["added"]) + 1
 		return ""
 	if not _write_raw(dst, data):
-		return "Could not write %s" % dst.get_file()
+		return I18n.f("Could not write {file}", {"file": dst.get_file()})
 	result["added"] = int(result["added"]) + 1
 	return ""
 

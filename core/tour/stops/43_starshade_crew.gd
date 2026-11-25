@@ -80,7 +80,7 @@ func run(ctx: TourContext) -> void:
 	var eye := at - dir * 16.0 + side * 6.0 + Vector3.UP * 7.0
 	eye.y = maxf(eye.y, ctx.ground_y(eye.x, eye.z) + 3.0)
 	ctx.place_camera(eye, look)
-	ctx.caption("The plan, from the StarShade's own parts — a crew of %d" % CREW, 3.0)
+	ctx.caption(I18n.f("The plan, from the StarShade's own parts — a crew of {crew}", {"crew": "%d" % CREW}), 3.0)
 	await ctx.wait(2.5)
 	var t := 0.0
 	var shot := false

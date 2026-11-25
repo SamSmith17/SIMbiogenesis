@@ -132,7 +132,7 @@ static func build(g: Dictionary, radius: float = 1.0) -> Dictionary:
 	var base := str(g.get("base", "icosa"))
 	var bc := lattice_params(g)
 	if int(g.get("cls", 1)) == 2 and int(g.get("frequency", 3)) % 2 == 1:
-		warnings.append("Class II needs an even frequency; using %dV." % (bc.x * 2))
+		warnings.append(I18n.f("Class II needs an even frequency; using {bc}V.", {"bc": "%d" % ((bc.x * 2))}))
 	var poly := orient(base_polyhedron(base), str(g.get("orientation", "vertex")))
 	var sphere := subdivide(poly, bc)
 	var verts: PackedVector3Array = sphere["verts"]

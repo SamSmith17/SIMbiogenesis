@@ -354,7 +354,7 @@ static func _ensure_loaded() -> void:
 		return
 	_loaded = true
 	if not ResourceLoader.exists(CHARACTER_PATH):
-		_load_error = "character not found: %s" % CHARACTER_PATH
+		_load_error = I18n.f("character not found: {character_path}", {"character_path": CHARACTER_PATH})
 		return
 	_character = load(CHARACTER_PATH) as PackedScene
 	if _character == null:

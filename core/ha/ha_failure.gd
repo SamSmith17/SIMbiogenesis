@@ -63,20 +63,20 @@ static func describe(reason: String, url: String = "", ha: String = "") -> Dicti
 			return {"title": "The token does not look right",
 				"detail": ha, "fix": "token_help"}
 		REFUSED:
-			return {"title": "Nothing is listening at %s" % where,
+			return {"title": I18n.f("Nothing is listening at {where}", {"where": where}),
 				"detail": "Nothing accepted the connection on that port (or the name could not be found). Home Assistant normally listens on port 8123; behind a proxy or add-on it may be port 80 or 443. If the address uses wss://, a self-signed certificate also ends up here.",
 				"fix": "find"}
 		UNREACHABLE:
-			return {"title": "%s did not answer" % where,
+			return {"title": I18n.f("{where} did not answer", {"where": where}),
 				"detail": "Nothing answered within a few seconds. Either nothing is listening on that port (Home Assistant normally uses 8123; behind a proxy or add-on, 80 or 443), the address is wrong, this computer is not on the same network, or a firewall blocks the port.",
 				"fix": "find"}
 		NOT_HA:
 			return {"title": "That is not Home Assistant's WebSocket API",
-				"detail": "Something answered at %s but it did not speak Home Assistant's protocol. Check the port, and that a reverse proxy passes WebSocket connections through." % where,
+				"detail": I18n.f("Something answered at {where} but it did not speak Home Assistant's protocol. Check the port, and that a reverse proxy passes WebSocket connections through.", {"where": where}),
 				"fix": "find"}
 		AUTH_INVALID:
 			return {"title": "Home Assistant rejected the token",
-				"detail": ("Home Assistant said: %s. " % ha if not ha.is_empty() else "") \
+				"detail": (I18n.f("Home Assistant said: {ha}. ", {"ha": ha}) if not ha.is_empty() else "") \
 					+ "Make a new long-lived access token (your profile → Security) and paste the whole of it.",
 				"fix": "token_help"}
 		AUTH_TIMEOUT:

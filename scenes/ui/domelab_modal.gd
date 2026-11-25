@@ -999,14 +999,7 @@ func _sync_settings() -> void:
 			"size_info":
 				var st: Dictionary = _design.get("stats", {})
 				var geo: Dictionary = _design.get("geo", {})
-				(c as Label).text = "Diameter %s · height %s · floor %s · surface %s · %s inside\n%d hubs · %d edges · %d faces%s" % [
-					DomeLabSpec.fmt_m(float(st.get("radius_max_m", 0.0)) * 2.0), DomeLabSpec.fmt_m(float(st.get("height_m", 0.0))),
-					DomeLabSpec.fmt_area(float(st.get("floor_area_m2", 0.0))), DomeLabSpec.fmt_area(float(st.get("surface_m2", 0.0))),
-					"%.0f m³" % float(st.get("volume_m3", 0.0)), int(st.get("vertices", 0)), int(st.get("edges", 0)),
-					int(st.get("faces", 0)),
-					(" · %.0f %% of the sphere" % (float(geo.get("fraction_actual", 1.0)) * 100.0)) if str(_spec["family"]) == "geodesic"
-						else (" · strut %s" % DomeLabSpec.fmt_m(float(geo.get("gen_len_m", 0.0)))
-							+ ((" · %d of %d rows" % [int(geo.get("levels_kept", 0)), int(geo.get("levels_total", 0))]) if str(_spec["family"]) == "helical" else ""))]
+				(c as Label).text = I18n.f("Diameter {radius_max_m} · height {height_m} · floor {floor_area_m2} · surface {surface_m2} · {volume_m3} inside\n{vertices} hubs · {edges} edges · {faces} faces{family}", {"radius_max_m": DomeLabSpec.fmt_m(float(st.get("radius_max_m", 0.0)) * 2.0), "height_m": DomeLabSpec.fmt_m(float(st.get("height_m", 0.0))), "floor_area_m2": DomeLabSpec.fmt_area(float(st.get("floor_area_m2", 0.0))), "surface_m2": DomeLabSpec.fmt_area(float(st.get("surface_m2", 0.0))), "volume_m3": "%.0f m³" % float(st.get("volume_m3", 0.0)), "vertices": "%d" % (int(st.get("vertices", 0))), "edges": "%d" % (int(st.get("edges", 0))), "faces": "%d" % (int(st.get("faces", 0))), "family": (" · %.0f %% of the sphere" % (float(geo.get("fraction_actual", 1.0)) * 100.0)) if str(_spec["family"]) == "geodesic" else (" · strut %s" % DomeLabSpec.fmt_m(float(geo.get("gen_len_m", 0.0))) + ((" · %d of %d rows" % [int(geo.get("levels_kept", 0)), int(geo.get("levels_total", 0))]) if str(_spec["family"]) == "helical" else ""))})
 	var hub: Dictionary = _spec["hub"]
 	var ends: Dictionary = _spec["ends"]
 	var nx: Dictionary = _spec["nexorade"]
@@ -1143,32 +1136,28 @@ func _refresh_parts() -> void:
 		var lab := str(c["label"])
 		var extra := ""
 		if float(c["hole_len"]) > 0.0 and str(_spec["system"]) != "flat_bar":
-			extra = "  bends %s / %s" % [DomeLabSpec.fmt_deg(float(c["bend_a"])), DomeLabSpec.fmt_deg(float(c["bend_b"]))]
+			extra = I18n.f("  bends {bend_a} / {bend_b}", {"bend_a": DomeLabSpec.fmt_deg(float(c["bend_a"])), "bend_b": DomeLabSpec.fmt_deg(float(c["bend_b"]))})
 		elif str(_spec["system"]) == "flat_bar":
-			extra = "  arc, R %s" % (DomeLabSpec.fmt_m(float(c["bend_radius"])) if float(c["bend_radius"]) < INF else "∞")
-		_parts_box.add_child(_part_button("Strut %s × %d — cut %s%s" % [lab, int(c["count"]),
-			DomeLabSpec.fmt_len(float(c["cut"]) * 1000.0, units), extra], lab,
+			extra = I18n.f("  arc, R {bend_radius}", {"bend_radius": (DomeLabSpec.fmt_m(float(c["bend_radius"])) if float(c["bend_radius"]) < INF else "∞")})
+		_parts_box.add_child(_part_button(I18n.f("Strut {lab} × {count} — cut {cut}{extra}", {"lab": lab, "count": "%d" % int(c["count"]), "cut": DomeLabSpec.fmt_len(float(c["cut"]) * 1000.0, units), "extra": extra}), lab,
 			("chord factor %.5f · " % float(cf[lab]) if cf.has(lab) else "") + "node to node %s" % DomeLabSpec.fmt_len(float(c["len"]) * 1000.0, units)))
 	for c in _design["rib_classes"]:
 		var lab := str(c["label"])
-		_parts_box.add_child(_part_button("%s × %d — arc %s, %d segments" % [lab, int(c["count"]),
-			DomeLabSpec.fmt_len(float(c["arc_len"]) * 1000.0, units), int(c["segments"])], lab,
+		_parts_box.add_child(_part_button(I18n.f("{lab} × {count} — arc {arc_len}, {segments} segments", {"lab": lab, "count": "%d" % int(c["count"]), "arc_len": DomeLabSpec.fmt_len(float(c["arc_len"]) * 1000.0, units), "segments": "%d" % int(c["segments"])}), lab,
 			"lapped at " + ", ".join((c["notches"] as Array).map(func(x): return DomeLabSpec.fmt_len(float(x) * 1000.0, units, 0)))))
 	var nx: Dictionary = _design["nexorade"]
 	for c in nx.get("classes", []):
 		var lab := str(c["label"])
-		_parts_box.add_child(_part_button("Slat %s × %d — %s" % [lab, int(c["count"]), DomeLabSpec.fmt_len(float(c["len"]) * 1000.0, units)],
+		_parts_box.add_child(_part_button(I18n.f("Slat {lab} × {count} — {len}", {"lab": lab, "count": "%d" % int(c["count"]), "len": DomeLabSpec.fmt_len(float(c["len"]) * 1000.0, units)}),
 			lab, "holes at " + ", ".join((c["holes"] as Array).map(func(x): return DomeLabSpec.fmt_len(float(x) * 1000.0, units, 0)))))
 	for t in _design["hub_types"]:
 		var lab := str(t["label"])
-		_parts_box.add_child(_part_button("Hub %s × %d — %d-way%s, dip %s" % [lab, int(t["count"]), int(t["valence"]),
-			" base" if bool(t["base"]) else "", DomeLabSpec.fmt_deg(float(t["mean_dip_deg"]))], lab,
+		_parts_box.add_child(_part_button(I18n.f("Hub {lab} × {count} — {valence}-way{base}, dip {mean_dip_deg}", {"lab": lab, "count": "%d" % int(t["count"]), "valence": "%d" % int(t["valence"]), "base": " base" if bool(t["base"]) else "", "mean_dip_deg": DomeLabSpec.fmt_deg(float(t["mean_dip_deg"]))}), lab,
 			"arm gaps " + DomeLabBom._gap_text(t)))
 	var pn: Dictionary = _design["panels"]
 	for c in pn.get("classes", []):
 		var lab := str(c["label"])
-		_parts_box.add_child(_part_button("Panel %s × %d — sides %s" % [lab, int(c["count"]),
-			", ".join((c["sides_mm"] as Array).map(func(x): return DomeLabSpec.fmt_len(float(x), units, 0)))], lab,
+		_parts_box.add_child(_part_button(I18n.f("Panel {lab} × {count} — sides {sides_mm}", {"lab": lab, "count": "%d" % int(c["count"]), "sides_mm": ", ".join((c["sides_mm"] as Array).map(func(x): return DomeLabSpec.fmt_len(float(x), units, 0)))}), lab,
 			("folds " + ", ".join((c["bends"] as Array).map(func(x): return DomeLabSpec.fmt_deg(float(x))))) if str(_spec["system"]) == "plate" else "screwed to the struts"))
 	if _parts_box.get_child_count() == 0:
 		var l := Label.new()
@@ -1195,7 +1184,7 @@ func _refresh_bom() -> void:
 		"stock_pieces": str(bom["stock_pieces"]),
 		"waste_pct": "%.0f" % float(bom["waste_pct"]),
 		"bolts": str(bom["bolts"]),
-		"panels_m2": (" · %s on %s" % [DomeLabSpec.fmt_area(float(bom["panels_m2"])), UiText.count(int(bom["sheets"]), "sheet")]) if float(bom["panels_m2"]) > 0.0 else "",
+		"panels_m2": (I18n.f(" · {panels_m2} on {sheets}", {"panels_m2": DomeLabSpec.fmt_area(float(bom["panels_m2"])), "sheets": UiText.count(int(bom["sheets"]), "sheet")})) if float(bom["panels_m2"]) > 0.0 else "",
 	})
 	_bom_box.add_child(_bom_row(["Qty", "Item", "Detail"], true))
 	for r in bom["rows"]:
@@ -1305,7 +1294,7 @@ func _on_save_design() -> void:
 		_library.append({"id": id, "name": name, "spec": _spec.duplicate(true)})
 	DomeLabPresets.save_library(_library)
 	_refresh_design_list()
-	_status("Saved “%s” to your library." % name)
+	_status(I18n.f("Saved “{name}” to your library.", {"name": name}))
 
 
 func _on_forget_design() -> void:
@@ -1377,22 +1366,20 @@ func _describe_hit(hit: Dictionary) -> String:
 		"strut":
 			var c := DomeLabDesign.strut_class(_design, id)
 			if c.is_empty():
-				return "Strut %s" % id
+				return I18n.f("Strut {id}", {"id": id})
 			var e: Dictionary = _design["edges"][int(hit["edge"])]
-			return "Strut %s · cut %s · node to node %s · dips %s / %s" % [id, DomeLabSpec.fmt_len(float(c["cut"]) * 1000.0, units),
-				DomeLabSpec.fmt_len(float(e["len"]) * 1000.0, units), DomeLabSpec.fmt_deg(rad_to_deg(float(e["dip_a"]))),
-				DomeLabSpec.fmt_deg(rad_to_deg(float(e["dip_b"])))]
+			return I18n.f("Strut {id} · cut {cut} · node to node {len} · dips {dip_a} / {dip_b}", {"id": id, "cut": DomeLabSpec.fmt_len(float(c["cut"]) * 1000.0, units), "len": DomeLabSpec.fmt_len(float(e["len"]) * 1000.0, units), "dip_a": DomeLabSpec.fmt_deg(rad_to_deg(float(e["dip_a"]))), "dip_b": DomeLabSpec.fmt_deg(rad_to_deg(float(e["dip_b"])))})
 		"hub":
 			for h in _design["hubs"]:
 				if int(h["id"]) == int(hit["vertex"]):
-					return "Hub %s · %d-way · vertex %d%s" % [id, int(h["valence"]), int(h["id"]), " · base" if bool(h["base"]) else ""]
-			return "Hub %s" % id
+					return I18n.f("Hub {id} · {valence}-way · vertex {id_2}{base}", {"id": id, "valence": "%d" % int(h["valence"]), "id_2": "%d" % int(h["id"]), "base": " · base" if bool(h["base"]) else ""})
+			return I18n.f("Hub {id}", {"id": id})
 		"slat":
-			return "Slat %s" % id
+			return I18n.f("Slat {id}", {"id": id})
 		"rib":
 			return "%s" % id
 		"panel":
-			return "Panel %s" % str(hit.get("label", id))
+			return I18n.f("Panel {label}", {"label": str(hit.get("label", id))})
 	return id
 
 
@@ -1436,10 +1423,10 @@ func _on_export_dir_selected(dir: String) -> void:
 func _write_files(dir: String) -> void:
 	var r := DomeLabCam.write_all(_design, dir)
 	if bool(r["ok"]):
-		_status("Wrote %s to %s" % [UiText.count((r["files"] as Array).size(), "file"), dir])
+		_status(I18n.f("Wrote {files} to {dir}", {"files": UiText.count((r["files"] as Array).size(), "file"), "dir": dir}))
 		_export_status.set_meta("last_dir", dir)
 	else:
-		_status("Export failed: %s" % str(r["error"]))
+		_status(I18n.f("Export failed: {error}", {"error": str(r["error"])}))
 
 
 func _on_open_folder() -> void:
@@ -1465,7 +1452,7 @@ func _on_crew_build() -> void:
 	if bool(r.get("ok", false)):
 		close()
 	else:
-		_status("The crew can't take it — %s." % str(r.get("error", "")))
+		_status(I18n.f("The crew can't take it — {error}.", {"error": str(r.get("error", ""))}))
 
 
 func _main_node() -> Node:
@@ -1576,7 +1563,7 @@ class SheetCanvas extends Control:
 		if sheets.is_empty():
 			var msg := "No panels: pick a covering under Faces, or the Plates system." if str(d["system"]) != "plate" \
 				else "No plates fit the sheet — a bigger sheet under Fabrication, or a smaller dome."
-			draw_string(font, Vector2(20, 40), msg, HORIZONTAL_ALIGNMENT_LEFT, -1, UITheme.FONT_MD, UITheme.C_TEXT_S)
+			draw_string(font, Vector2(20, 40), I18n.t(msg), HORIZONTAL_ALIGNMENT_LEFT, -1, UITheme.FONT_MD, UITheme.C_TEXT_S)
 			return
 		var sw := float(pn["sheet"]["w"])
 		var sh := float(pn["sheet"]["h"])
@@ -1633,7 +1620,7 @@ class SheetCanvas extends Control:
 				var txt := str(lb["text"])
 				var col := UITheme.C_AMBER if (not hl.is_empty() and txt.begins_with(hl + "-")) else UITheme.C_TEXT
 				var fs := clampi(int(float(lb["size"]) * k * 1.4), 8, 14)
-				draw_string(font, Vector2(r.position.x + p.x * k - 12.0, r.end.y - p.y * k + 4.0), txt,
+				draw_string(font, Vector2(r.position.x + p.x * k - 12.0, r.end.y - p.y * k + 4.0), I18n.t(txt),
 					HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
 			var names: Array = []
 			for pl in sheets[i]["placements"]:
@@ -1642,7 +1629,7 @@ class SheetCanvas extends Control:
 					if str(p["id"]) == pid:
 						names.append(str(p["label"]))
 						break
-			draw_string(font, r.position + Vector2(0, -8), "Sheet %d · %s" % [i + 1, ", ".join(names)],
+			draw_string(font, r.position + Vector2(0, -8), I18n.f("Sheet {value} · {names}", {"value": "%d" % (i + 1), "names": ", ".join(names)}),
 				HORIZONTAL_ALIGNMENT_LEFT, int(r.size.x + pad - 6.0), UITheme.FONT_XS, UITheme.C_TEXT_S)
 
 
@@ -1668,7 +1655,7 @@ class HubCanvas extends Control:
 		var types: Array = d["hub_types"]
 		if types.is_empty():
 			var msg := "Plates and nexorades have no hubs." if str(d["system"]) in ["plate", "nexorade"] else "No hubs."
-			draw_string(font, Vector2(20, 40), msg, HORIZONTAL_ALIGNMENT_LEFT, -1, UITheme.FONT_MD, UITheme.C_TEXT_S)
+			draw_string(font, Vector2(20, 40), I18n.t(msg), HORIZONTAL_ALIGNMENT_LEFT, -1, UITheme.FONT_MD, UITheme.C_TEXT_S)
 			return
 		var hl := str(owner_modal.call("highlight"))
 		var n := types.size()
@@ -1678,8 +1665,7 @@ class HubCanvas extends Control:
 		var cell := Vector2((size.x - pad * (cols + 1)) / cols, (size.y - 30.0 - pad * (rows + 1)) / rows)
 		var rad := minf(cell.x, cell.y) * 0.36
 		var s: Dictionary = d["spec"]
-		draw_string(font, Vector2(pad, 22), "Hub patterns — arm bearings round the hub axis, with each arm's dip below the tangent plane%s" % [
-			" (plate drill templates export as DXF / SVG)" if str(s["hub"]["kind"]) == "plate" and str(s["system"]) == "hub" else ""],
+		draw_string(font, Vector2(pad, 22), I18n.f("Hub patterns — arm bearings round the hub axis, with each arm's dip below the tangent plane{system}", {"system": " (plate drill templates export as DXF / SVG)" if str(s["hub"]["kind"]) == "plate" and str(s["system"]) == "hub" else ""}),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, UITheme.FONT_SM, UITheme.C_TEXT)
 		for i in n:
 			var t: Dictionary = types[i]
@@ -1700,9 +1686,7 @@ class HubCanvas extends Control:
 					HORIZONTAL_ALIGNMENT_LEFT, -1, UITheme.FONT_XS, UITheme.C_TEXT_S)
 				az += deg_to_rad(float(gaps[k]))
 			draw_circle(c, 4.0, UITheme.C_TEXT)
-			draw_string(font, Vector2(cx - cell.x * 0.5 + 4.0, cy + rad + 30.0), "%s × %d — %d-way%s, gaps %s" % [
-				str(t["label"]), int(t["count"]), int(t["valence"]), " (base)" if bool(t["base"]) else "",
-				DomeLabBom._gap_text(t)], HORIZONTAL_ALIGNMENT_LEFT, int(cell.x) - 8, UITheme.FONT_XS,
+			draw_string(font, Vector2(cx - cell.x * 0.5 + 4.0, cy + rad + 30.0), I18n.f("{label} × {count} — {valence}-way{base}, gaps {t}", {"label": str(t["label"]), "count": "%d" % int(t["count"]), "valence": "%d" % int(t["valence"]), "base": " (base)" if bool(t["base"]) else "", "t": DomeLabBom._gap_text(t)}), HORIZONTAL_ALIGNMENT_LEFT, int(cell.x) - 8, UITheme.FONT_XS,
 				UITheme.C_AMBER if on else UITheme.C_TEXT_S)
 
 
@@ -1726,7 +1710,7 @@ func _refresh_tiles() -> void:
 		{"caption": "Checks", "value": "All pass" if bad == 0 else UiText.count(bad, "issue"),
 			"level": "ok" if bad == 0 else "warn", "tip": "See Checks below"}])
 	_col.set_summary("Geometry", DomeLabSpec.describe(_spec))
-	_col.set_summary("Size", "%s high" % DomeLabSpec.fmt_m(float(st.get("height_m", 0.0))))
+	_col.set_summary("Size", I18n.f("{height_m} high", {"height_m": DomeLabSpec.fmt_m(float(st.get("height_m", 0.0)))}))
 	_col.set_summary("Bill of materials", DomeLabSpec.fmt_kg(float(bom.get("mass_kg", 0.0))))
 
 

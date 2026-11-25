@@ -20,7 +20,7 @@ static func validate(raw: Dictionary) -> Dictionary:
 		return {"ok": false, "error": "Empty package"}
 	var export_type := str(raw.get("exportType", ""))
 	if export_type != EXPORT_TYPE:
-		return {"ok": false, "error": "Not an .esim package (exportType=%s)" % export_type}
+		return {"ok": false, "error": I18n.f("Not an .esim package (exportType={export_type})", {"export_type": export_type})}
 	var schema := str(raw.get("schema_version", ""))
 	if schema.is_empty():
 		return {"ok": false, "error": "Missing schema_version"}
@@ -51,10 +51,10 @@ static func validate(raw: Dictionary) -> Dictionary:
 
 static func load_from_path(path: String) -> Dictionary:
 	if path.is_empty() or not FileAccess.file_exists(path):
-		return {"ok": false, "error": "File not found: %s" % path}
+		return {"ok": false, "error": I18n.f("File not found: {path}", {"path": path})}
 	var f := FileAccess.open(path, FileAccess.READ)
 	if f == null:
-		return {"ok": false, "error": "Could not open: %s" % path}
+		return {"ok": false, "error": I18n.f("Could not open: {path}", {"path": path})}
 	return load_from_text(f.get_as_text())
 
 
@@ -72,7 +72,7 @@ static func save_to_path(package: Dictionary, path: String) -> Dictionary:
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(path.get_base_dir()))
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	if f == null:
-		return {"ok": false, "error": "Could not write: %s" % path}
+		return {"ok": false, "error": I18n.f("Could not write: {path}", {"path": path})}
 	f.store_string(JSON.stringify(package, "\t"))
 	f.close()
 	return {"ok": true, "path": path}
@@ -193,7 +193,7 @@ static func encode_share_code(package: Dictionary) -> Dictionary:
 	if raw.size() > MAX_PASTE_RAW_BYTES:
 		return {
 			"ok": false,
-			"error": "Share code too large (%d bytes). Export a .esim file instead." % raw.size(),
+			"error": I18n.f("Share code too large ({raw} bytes). Export a .esim file instead.", {"raw": "%d" % raw.size()}),
 		}
 	var compressed := raw.compress(FileAccess.COMPRESSION_GZIP)
 	var code := PASTE_PREFIX + Marshalls.raw_to_base64(compressed)
@@ -205,7 +205,7 @@ static func decode_share_code(code: String) -> Dictionary:
 	if trimmed.is_empty():
 		return {"ok": false, "error": "Empty share code"}
 	if not trimmed.begins_with(PASTE_PREFIX):
-		return {"ok": false, "error": "Share code must start with %s" % PASTE_PREFIX}
+		return {"ok": false, "error": I18n.f("Share code must start with {paste_prefix}", {"paste_prefix": PASTE_PREFIX})}
 	var b64 := trimmed.substr(PASTE_PREFIX.length())
 	var compressed := Marshalls.base64_to_raw(b64)
 	if compressed.is_empty():
@@ -387,10 +387,7 @@ static func _default_name(location: Dictionary) -> String:
 	var label := str(location.get("label", "")).strip_edges()
 	if not label.is_empty():
 		return label
-	return "Site %.4f, %.4f" % [
-		float(location.get("latitude", 0.0)),
-		float(location.get("longitude", 0.0)),
-	]
+	return I18n.f("Site {latitude}, {longitude}", {"latitude": "%.4f" % (float(location.get("latitude", 0.0))), "longitude": "%.4f" % (float(location.get("longitude", 0.0)))})
 
 
 static func _read_location_label(main: Node) -> String:

@@ -241,7 +241,7 @@ static func state_for(specs: Dictionary) -> Dictionary:
 		state = "fault"
 		match regime:
 			"lift_exceeded": text = "LIFT TOO HIGH — the column lets go"
-			"cavitating": text = "CAVITATING · %s · %.0f W" % [_lps_text(q), p]
+			"cavitating": text = I18n.f("CAVITATING · {q} · {p} W", {"q": _lps_text(q), "p": "%.0f" % p})
 			_: text = "BROKEN — sucking air"
 	elif p > 1.0:
 		state = "generating"

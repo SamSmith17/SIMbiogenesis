@@ -321,7 +321,7 @@ func ensure_default_style(kind: String) -> String:
 	for sid in styles.keys():
 		if str(styles[sid].get("kind", "")) == kind and bool(styles[sid].get("default", false)):
 			return sid
-	var sid := add_style("Default %s" % kind, kind, {})
+	var sid := add_style(I18n.f("Default {kind}", {"kind": kind}), kind, {})
 	styles[sid]["default"] = true
 	return sid
 
@@ -357,7 +357,7 @@ func make_unique(id: String, style_name: String = "") -> String:
 		return ""
 	var kind := str(rec["kind"])
 	var res := resolved(rec)
-	var sid := add_style(style_name if not style_name.is_empty() else "%s (copy)" % style_display_name(str(rec["style_id"])),
+	var sid := add_style(style_name if not style_name.is_empty() else I18n.f("{style_id} (copy)", {"style_id": style_display_name(str(rec["style_id"]))}),
 		kind, res)
 	rec["style_id"] = sid
 	rec["overrides"] = {}

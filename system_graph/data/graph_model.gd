@@ -327,7 +327,7 @@ func move_items(moves: Dictionary) -> void:
 		any = true
 	if not any:
 		return
-	_bump(false, "move_items %s" % str(moves.keys()) if trace_user_rev else "")
+	_bump(false, I18n.f("move_items {moves}", {"moves": str(moves.keys())}) if trace_user_rev else "")
 	changed.emit("update_item")
 
 
@@ -348,8 +348,7 @@ func update_item(item_id: String, updates: Dictionary) -> void:
 			for k in old_specs:
 				if not new_specs.has(k):
 					changed_keys.append("-" + str(k))
-		what = "update_item %s %s changed=%s frame=%d" % [item_id, str(updates.keys()),
-			str(changed_keys), Engine.get_process_frames()]
+		what = I18n.f("update_item {item_id} {updates} changed={changed_keys} frame={process_frames}", {"item_id": item_id, "updates": str(updates.keys()), "changed_keys": str(changed_keys), "process_frames": "%d" % Engine.get_process_frames()})
 	for key: String in updates:
 		item[key] = updates[key]
 	if updates.has("type"):
@@ -556,7 +555,7 @@ func update_connection(conn_id: String, updates: Dictionary) -> void:
 			if not sim_writing:
 				mp_touched_conns[conn_id] = true
 			_bump(_touches_any(updates, STRUCTURAL_CONN_KEYS),
-				("update_connection %s %s" % [conn_id, str(updates.keys())]) if trace_user_rev else "")
+				(I18n.f("update_connection {conn_id} {updates}", {"conn_id": conn_id, "updates": str(updates.keys())})) if trace_user_rev else "")
 			changed.emit("update_connection")
 			return
 

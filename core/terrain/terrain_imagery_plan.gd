@@ -230,5 +230,5 @@ static func vram_bytes(tier: int, lat: float, lon: float, detail_half: float,
 ## "1.2 GB" / "340 MB" for the UI.
 static func format_bytes(b: int) -> String:
 	if b >= 1024 * 1024 * 1024:
-		return "%.1f GB" % (float(b) / 1073741824.0)
-	return "%d MB" % int(round(float(b) / 1048576.0))
+		return I18n.f("{b} GB", {"b": "%.1f" % ((float(b) / 1073741824.0))})
+	return I18n.f("{b} MB", {"b": "%d" % (int(round(float(b) / 1048576.0)))})

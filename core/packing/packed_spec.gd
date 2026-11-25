@@ -449,7 +449,7 @@ static func format_mass(spec: Dictionary) -> String:
 	var m := float(spec.get("mass_kg", MASS_UNKNOWN))
 	if m <= 0.0:
 		return "—"
-	return "%.0f kg (%.0f lb)" % [m, m * 2.20462]
+	return I18n.f("{m} kg ({m_2} lb)", {"m": "%.0f" % m, "m_2": "%.0f" % (m * 2.20462)})
 
 
 static func _ft_in(metres: float) -> String:

@@ -31,7 +31,7 @@ func rescan_feeds() -> Dictionary:
 	if feed_names.is_empty():
 		last_status_message = "No camera feeds detected. Start OBS Virtual Camera, then refresh."
 	else:
-		last_status_message = "Detected %s: %s" % [UiText.count(feed_names.size(), "feed"), ", ".join(feed_names)]
+		last_status_message = I18n.f("Detected {feed_names}: {feed_names_2}", {"feed_names": UiText.count(feed_names.size(), "feed"), "feed_names_2": ", ".join(feed_names)})
 
 	_emit_rescan_result()
 	return _result_dictionary()
@@ -73,7 +73,7 @@ func _on_camera_feeds_updated() -> void:
 	if feed_names.is_empty():
 		last_status_message = "No camera feeds detected. Start OBS Virtual Camera, then refresh."
 	else:
-		last_status_message = "Detected %s: %s" % [UiText.count(feed_names.size(), "feed"), ", ".join(feed_names)]
+		last_status_message = I18n.f("Detected {feed_names}: {feed_names_2}", {"feed_names": UiText.count(feed_names.size(), "feed"), "feed_names_2": ", ".join(feed_names)})
 	feeds_rescan_completed.emit(feed_names.size(), feed_names, last_status_message)
 
 func _collect_feed_names() -> PackedStringArray:
@@ -81,7 +81,7 @@ func _collect_feed_names() -> PackedStringArray:
 	for feed in CameraServer.feeds():
 		var feed_name: String = str(feed.get_name()).strip_edges()
 		if feed_name == "":
-			feed_name = "Camera Feed %d" % int(feed.get_id())
+			feed_name = I18n.f("Camera Feed {id}", {"id": "%d" % (int(feed.get_id()))})
 		names.append(feed_name)
 	return names
 

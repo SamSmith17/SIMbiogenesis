@@ -207,7 +207,7 @@ func _build() -> void:
 func _nav_row(prev_cb: Callable, today_cb: Callable, next_cb: Callable, unit: String) -> Array:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 6)
-	var p := IconButton.make("chevron-left", "Previous %s" % unit, prev_cb)
+	var p := IconButton.make("chevron-left", I18n.f("Previous {unit}", {"unit": unit}), prev_cb)
 	p.flat = false
 	UITheme.style_button(p)
 	row.add_child(p)
@@ -216,7 +216,7 @@ func _nav_row(prev_cb: Callable, today_cb: Callable, next_cb: Callable, unit: St
 	UITheme.style_button(t)
 	t.pressed.connect(today_cb)
 	row.add_child(t)
-	var n := IconButton.make("chevron-right", "Next %s" % unit, next_cb)
+	var n := IconButton.make("chevron-right", I18n.f("Next {unit}", {"unit": unit}), next_cb)
 	n.flat = false
 	UITheme.style_button(n)
 	row.add_child(n)
@@ -604,7 +604,7 @@ func _refresh_day() -> void:
 		var chrono := NpcPersona.chronotype_label(r.persona_of(pid) if r != null else {})
 		var rota_h := float(by.get("shift", 0.0))
 		rows.append({"id": pid, "label": str(p["name"]),
-			"sub": "%s · no shifts" % chrono if rota_h < 1.0 / 60.0 else "%s · rota %s" % [chrono, UiText.duration(rota_h)],
+			"sub": I18n.f("{chrono} · no shifts", {"chrono": chrono}) if rota_h < 1.0 / 60.0 else I18n.f("{chrono} · rota {rota_h}", {"chrono": chrono, "rota_h": UiText.duration(rota_h)}),
 			"t0": t0, "segs": segs})
 	if ps.is_empty():
 		_status.text = "No simulated people here yet: tag a pop-driven habitat on the graph."
@@ -679,8 +679,7 @@ func _add_event(dayo: OptionButton) -> void:
 			ok = ScheduleSources.add_burn(str(_new_target.get_item_metadata(_new_target.selected)), at_h)
 		_:
 			ok = not ScheduleSources.add_deploy(kind, at_h).is_empty()
-	_status.text = ("Added: %s at %s." % [ScheduledEvents.word_of(kind),
-		NpcRoutine.format_hour(_new_hour.value)]) if ok else "Could not add that event."
+	_status.text = (I18n.f("Added: {kind} at {hour}.", {"kind": ScheduledEvents.word_of(kind), "hour": NpcRoutine.format_hour(_new_hour.value)})) if ok else "Could not add that event."
 	_refresh_tab()
 
 
@@ -839,7 +838,7 @@ func _refresh_person() -> void:
 		{"caption": "Camp average", "value": UiText.duration(mean),
 			"tip": "Mean planned hours per person this week"},
 		{"caption": "Sleeps (today)", "value": _sleep_text(rows[0]["segs"] if not rows.is_empty() else []),
-			"tip": "%s, needs %.1f h" % [NpcPersona.chronotype_label(persona), float(persona.get("sleep_need_h", 8.0))]},
+			"tip": I18n.f("{persona}, needs {sleep_need_h} h", {"persona": NpcPersona.chronotype_label(persona), "sleep_need_h": "%.1f" % (float(persona.get("sleep_need_h", 8.0)))})},
 	])
 	_build_profile(persona)
 
@@ -1068,7 +1067,7 @@ func _refresh_work() -> void:
 			who.append(str(names.get(str(a), str(a))))
 		var wtxt := ", ".join(who) if not who.is_empty() else "nobody free — open board"
 		if st == "short":
-			wtxt += "  (short: %d of %d)" % [crew.size(), int(it.get("crew", 1))]
+			wtxt += I18n.f("  (short: {crew} of {crew_2})", {"crew": "%d" % crew.size(), "crew_2": "%d" % (int(it.get("crew", 1)))})
 		cells.append(wtxt)
 		for k in cells.size():
 			var l := Label.new()
@@ -1171,13 +1170,12 @@ func _add_time_use(b: Object, ps: Array) -> void:
 	_balance_box.add_child(tiles)
 	tiles.set_tiles([
 		{"caption": "Work per person a week", "value": UiText.duration(float(tu["work_h_week"])),
-			"tip": "Measured. Up to %s a week (the ATUS adult's paid work and housework) is sustainable, past %s overloaded." % [
-				UiText.duration(NpcTimeUse.SUSTAINABLE_H_WEEK), UiText.duration(NpcTimeUse.OVERLOADED_H_WEEK)],
+			"tip": I18n.f("Measured. Up to {sustainable_h_week} a week (the ATUS adult's paid work and housework) is sustainable, past {overloaded_h_week} overloaded.", {"sustainable_h_week": UiText.duration(NpcTimeUse.SUSTAINABLE_H_WEEK), "overloaded_h_week": UiText.duration(NpcTimeUse.OVERLOADED_H_WEEK)}),
 			"level": "ok" if v == "sustainable" else ("warn" if v == "heavy" else "crit")},
 		{"caption": "The rota plans", "value": UiText.duration(float(tu.get("planned_h_week", 0.0))),
 			"tip": "Per person per week: the recurring work the rota crews (meals, duties, repeating chores)"},
 		{"caption": "Leisure a day", "value": UiText.duration(float(tu["leisure_h_day"])),
-			"tip": "Hanging out, venues and gatherings (ATUS 2025: %s of leisure and sports)" % UiText.duration(5.16)},
+			"tip": I18n.f("Hanging out, venues and gatherings (ATUS 2025: {duration} of leisure and sports)", {"duration": UiText.duration(5.16)})},
 		{"caption": "Measured", "value": ("part of a day · %s" if bool(tu.get("partial", false)) else UiText.count(int(tu["days"]), "day") + " · %s") % UiText.count(int(tu["people"]), "person", "people"),
 			"tip": "Time is counted while the clock runs forward; a jump or a scrub back is not counted. Whole days only once one is complete; a part day leans on its hours (a morning has no night's sleep in it)",
 			"level": "warn" if bool(tu.get("partial", false)) else ""},

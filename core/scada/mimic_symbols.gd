@@ -472,7 +472,7 @@ static func instrument(ci: CanvasItem, c: Vector2, r: float, letters: String, fo
 	if r >= 8.0 and font != null:
 		var fs := int(clampf(r * 0.85, 8.0, 16.0))
 		var sz := font.get_string_size(letters, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
-		ci.draw_string(font, c + Vector2(-sz.x * 0.5, fs * 0.36), letters, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, TEXT)
+		ci.draw_string(font, c + Vector2(-sz.x * 0.5, fs * 0.36), I18n.t(letters), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, TEXT)
 
 
 ## An open end: an arrow along `dir` (out of the pipe). `role`: feed |
@@ -514,7 +514,7 @@ static func tag(ci: CanvasItem, pos: Vector2, text: String, font: Font, fs: int,
 	ci.draw_rect(r, Color(STEEL, 0.45), false, 1.0)
 	if accent.a > 0.0:
 		ci.draw_rect(Rect2(r.position.x, r.position.y + 2.0, 3.0, r.size.y - 4.0), accent)
-	ci.draw_string(font, r.position + Vector2(6.0, fs + 2.0), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
+	ci.draw_string(font, r.position + Vector2(6.0, fs + 2.0), I18n.t(text), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
 	return r
 
 
@@ -644,7 +644,7 @@ static func slider_frac(r: Rect2, x: float) -> float:
 static func _wtext(ci: CanvasItem, font: Font, pos: Vector2, text: String, fs: int, col: Color, width: float = -1.0, align: int = HORIZONTAL_ALIGNMENT_LEFT) -> void:
 	if font == null or fs < 7 or text.is_empty():
 		return
-	ci.draw_string(font, pos, text, align, width, fs, col)
+	ci.draw_string(font, pos, I18n.t(text), align, width, fs, col)
 
 
 ## One widget in its screen rect. `st` = MimicWidgets.state(...).
