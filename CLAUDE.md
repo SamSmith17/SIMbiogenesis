@@ -3312,6 +3312,15 @@ UX streamlining; user's choices: Inter, Lucide, HUD auto-tucks into pills,
     it hung 12 px off the right edge. `--capture=poi` caught it; that capture
     now turns pins ON for its own checks, since the player's `show_pois` pref
     may hide them.
+  - A panel the layout may CLAMP (a column that overflows gives the last
+    panel the room left) must shrink to the rect it is given: Terrain
+    options' scroll kept a minimum from the whole usable height and an
+    estimated 60 px header (really ~83), so with a flood chip above it the
+    panel ran 23 px into the timeline. It now has a `place` callable
+    (`_hud_place`) that sizes its scroll from the rect less the measured
+    non-scroll height. ⚠ The coast checks called a `set_collapsed` that
+    does not exist behind a `has_method` guard, so their UiAudit never saw
+    the panel open: open it with `_set_expanded(true)`.
 - **Modal UX plan, Phase 1 (2026-11-09, `plans/MODAL_UX_PLAN.md`).** The
   audit passing says nothing about crowding, so:
   - **`UiDensity`** (`core/terrain/harness/ui_density.gd`) measures every
@@ -18502,7 +18511,7 @@ first ask); its record rides world.json `terrain_imagery.history`
   fixtures in testdata/) and `tools/checks/shoreline_history_check.gd`
   (Validation list).
 
-## The Coast: sea, tides, seabed, surge (core/coast/, 2026-11-25, F-005 Phases 1, 1b, 3)
+## The Coast: sea, tides, seabed, surge, waves, sea-level rise (core/coast/, 2026-11-25, F-005 Phases 1, 1b, 3, 2, 5)
 
 Plan: `plans/THE_COAST_PLAN.md` (idea F-005). Test world **"Newport Coast"
 `w6b0688653fa9`** (South Beach OR, CO-OPS 9435380), harness alias `newport`;
@@ -18621,12 +18630,94 @@ Plan: `plans/THE_COAST_PLAN.md` (idea F-005). Test world **"Newport Coast"
   0.25 m with the Moon's phase and perigee, in the panel. Surge lane
   `sea_surge` (TimelineSeaChannels); the panel's surge / flood / king-tide
   lines.
-- Gates: `core/coast/coast_selftest.gd` (offline, 159 checks) and
+- **Waves (Phase 2).** Open-Meteo Marine `wave_*`, `swell_wave_*`,
+  `wind_wave_*` (height, mean period, direction FROM), hourly, a whole UTC
+  year a request (`MarineApi.waves_url` / `parse_waves`, `cell_selection=sea`,
+  archive to 1940, the current year to a week ahead), cached
+  `terrain_cache/tides/waves_<lat>_<lon>_<year>.json`, 3 years kept.
+  `wave_state_at(abs_h)` (heights linear between hours), `wave_hs_at`,
+  `wave_power_at`, record key `waves` (Sea and tides → "Waves").
+  - `OceanSpectrum` (pure): each system (swell, wind sea) a JONSWAP (γ 3.3)
+    cut into bands, ≤ 12 Gerstner components, amplitudes scaled so
+    Σa²/2 = Hs²/16 exactly; spread ±10° swell / ±30° wind sea, seeded by the
+    site. Open-Meteo's mean period is taken as the energy period Te, Tp =
+    Te / 0.9 (an ASSUMPTION, said in the file). Wave power
+    ρg²Hs²Te/(64π) W/m (deep water) in the panel and the `sea_wave_power`
+    lane; `sea_hs` lane.
+  - **A second mesh, "SeaWaves"**: a disc of 110 rings × 160 segments
+    (`ring_mesh()`, 0.6 m at the centre, 1 km edge) under the camera, snapped
+    to 4 m, sharing the plane's material through `instance uniform
+    ring_mode`; the far plane discards inside `ring_r`. Vertex: Eckart's
+    k ≈ k0/√tanh(k0h), shoaling Ks = √(cg0/cg) capped 2.2, depth-limited at
+    H ≤ 0.78 h (McCowan), breaking foam from 2Σa/h; depth = the sea's level
+    minus `ground_tex` (the reach mask's own ground samples). Amplitude fades
+    out from 0.55 R. Phases on the CPU in float64 (`OceanSpectrum.phases`),
+    pushed every frame; bands rebuilt only when the sea state moves (Hs
+    0.05 m, Tm 0.2 s, 5°), carrying their phases over so the surf never jumps.
+  - ⚠ **The surf clock is the cosmetic one** (`SimFxRate.rate_for_cap`, cap
+    3), NOT raw sim seconds as the plan said: at the game's usual 36× a 10 s
+    swell would pass in a quarter second. So the surf stands still while
+    paused (and during a video export, which holds the clock) and is not a
+    pure function of the clock.
+  - Far ripples fade with distance (they made a moiré grid from the air).
+  - ⚠ Foam is three rotated octaves of value noise on a SINE-FREE cell hash
+    (`cell_hash`, Hoskins). A `sin(dot(…)) × 43758` hash gave the same
+    shared corner two values once the compiler rewrote `dot(i + offset)`,
+    so the cells showed hard edges; a product of two sines drew a 3 m dot
+    grid on every swell. A wave component shorter than 4–8 vertex spacings
+    (`0.065 × distance`) fades out on the ring so it is never faceted.
+  - Cost on Newport, eye height, 1080p: +1.9 ms GPU (a 1.8 km ring was
+    +3.5 ms: horizon slivers).
+- **Sea-level rise (Phase 5, `SeaLevelScenarios`, pure).**
+  - Trend: NOAA CO-OPS `sealvltrends` (one keyless list of every long-term
+    US gauge, in/decade → mm/yr), as a TwlModel `trend` term from the tide
+    datum epoch's middle (1992). South Beach 1.75 mm/yr.
+  - Scenarios: NOAA 2022 SLR Technical Report per gauge (`slr_projections`,
+    Low … High, relative sea level, cm from 2005, land motion included) and
+    IPCC AR6 Table 9.9 GLOBAL means (SSP1-1.9 … SSP5-8.5 and the
+    low-confidence 8.5 row, baked: ipcc.ch refuses automated fetches; read
+    from the Hong Kong Observatory's copy, checked against the SPM). A
+    `scenario` term adds the curve's change since `HANDOFF_YEAR` 2020; the
+    trend is held from 2020 when a scenario is on, so they meet with no step.
+  - ⚠ The surge residual (gauge − tide) already holds the trend. Measured
+    hours carry a mask, and `SeaLevelService.surge_less_rise` takes the
+    trend + scenario at each measured hour out (`TwlModel.rise_at_utc`,
+    which never uses the fixed year), so tide + rise + surge replays the
+    gauge exactly. Air-pressure hours are left alone.
+  - `TwlModel.msl_year` (record `slr_year`, 0 = the clock's year): the trend
+    and scenario read that year while tides and surge follow the clock —
+    "today's weather on the sea of 2100". `msl_at(abs_h)` is the slow part
+    alone (lane `sea_msl`, read once a day).
+  - Record keys `trend` (default on), `slr` ("" | `noaa:<name>` |
+    `ar6:<ssp>`), `slr_year`. Panel: Sea-level trend, scenario picker,
+    "Year: follow the clock" + a year. Flood levels stay fixed elevations.
+  - Globe: Layer → "Sea-level rise" (`GlobeSeaRise`, overlay mode 2 in
+    globe_surface.gdshader = shade where `overlay_level` is above the value,
+    bands on the water depth; `GlobeView.set_overlay_level`). The layer
+    `core/globe/data/sea_rise.png` (committed, ~0.6 MB, 8192 × 4096) is built
+    by `python tools/globe/sea_rise_build.py` from Terrarium zoom 5: the sea
+    is a full-grid BFS over cells at or below 0 m from a Pacific seed plus
+    seeds for seas behind narrow straits (Black, Marmara, Azov); then a
+    priority flood over land up to 10 m. R = the rise at which the ocean
+    first reaches a cell. Terrarium's land heights are whole metres at this
+    zoom, so each is taken 0.5 m lower. Walled-off basins (Caspian, Dead
+    Sea, Qattara, Death Valley) stay dry; polders already below sea level
+    read as sea; no dikes or land motion. Must import lossless.
+  - ⚠ A coarse block-minimum join bridged the Dead Sea to the Mediterranean
+    through two blocks that each touch low ground: join on the full grid.
+- Gates: `core/coast/coast_selftest.gd` (offline, 233 checks) and
   `tools\harness.ps1 -World newport -RunScript res://tools/checks/coast_check.gd -Label coast -Timeout 1500`
   and `tools\harness.ps1 -World newport -RunScript res://tools/checks/coast_surge_check.gd -Label coast_surge -Timeout 1500`
-  (the 3 January 2022 king tide replayed).
-- Not done: waves (2), sea-level trend and scenarios (5), tsunami (4), marine
-  energy (6); wind setup in the parametric surge; graph nodes' own submersion
+  (the 3 January 2022 king tide replayed) and
+  `tools\harness.ps1 -World newport -RunScript res://tools/checks/coast_waves_check.gd -Label coast_waves -Timeout 1500`
+  (the 27 Dec 2022 storm, 7.7 m, and a calm July morning; GPU on / off) and
+  `tools\harness.ps1 -World newport -RunScript res://tools/checks/coast_slr_check.gd -Label coast_slr -Timeout 1500`
+  (trend + scenario on the king-tide replay, a real click on the year,
+  the shoreline under NOAA High 2150, the Globe layer).
+- Not done: tsunami (4), marine energy (6); a scenario band choice (the
+  likely range is only shown); a regional AR6 lookup (global means abroad);
+  wave refraction toward the shore, an FFT ocean, surf sound; wind setup
+  in the parametric surge; graph nodes' own submersion
   (props only); a tour stop (the tour's three worlds have no sea); the
   click-on-a-photo calibration; a UTC-correct clock.
 

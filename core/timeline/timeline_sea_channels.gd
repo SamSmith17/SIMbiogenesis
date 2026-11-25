@@ -11,6 +11,9 @@ const CHANNELS := [
 	{"id": "sea_twl", "label": "Sea level", "si": "m", "color": Color(0.30, 0.72, 0.95)},
 	{"id": "sea_tide", "label": "Tide (about mean sea level)", "si": "m", "color": Color(0.45, 0.85, 0.85)},
 	{"id": "sea_surge", "label": "Storm surge", "si": "m", "color": Color(0.95, 0.62, 0.40)},
+	{"id": "sea_msl", "label": "Mean sea level (trend + scenario)", "si": "m", "color": Color(0.85, 0.55, 0.95)},
+	{"id": "sea_hs", "label": "Wave height (significant)", "si": "m", "color": Color(0.55, 0.78, 1.0)},
+	{"id": "sea_wave_power", "label": "Wave power", "si": "kW/m", "color": Color(0.70, 0.95, 0.60)},
 ]
 ## The tide is read every 6 minutes inside a bin (NOAA's own interval).
 const NATIVE_H := 0.1
@@ -28,12 +31,20 @@ static func is_sea(id: String) -> bool:
 
 
 ## The value of a channel at local absolute hours `h` (m; NAN without a sea).
-static func value_at(id: String, model: TwlModel, h: float) -> float:
+## `waves` is the coast service (wave_hs_at / wave_power_at) for the wave
+## channels; null elsewhere.
+static func value_at(id: String, model: TwlModel, h: float, waves: Object = null) -> float:
+	if id == "sea_hs" or id == "sea_wave_power":
+		if waves == null:
+			return NAN
+		return float(waves.call("wave_hs_at" if id == "sea_hs" else "wave_power_at", h))
 	if model == null or model.is_blank():
 		return NAN
 	match id:
 		"sea_twl":
 			return model.level_at(h)
+		"sea_msl":
+			return model.msl_at(h)
 		"sea_tide":
 			var t := model.term("tide")
 			if t.is_empty():
@@ -54,8 +65,13 @@ static func value_at(id: String, model: TwlModel, h: float) -> float:
 
 
 ## Exact bins on the anchored grid (TimelineBinning.from_function).
-static func bins_exact(id: String, model: TwlModel, w: float, i0: int, n: int) -> Dictionary:
+static func bins_exact(id: String, model: TwlModel, w: float, i0: int, n: int, waves: Object = null) -> Dictionary:
 	if model == null or model.is_blank():
 		return TimelineBinning.empty(w, i0, n)
-	return TimelineBinning.from_function(func(h: float) -> float: return value_at(id, model, h),
-		NATIVE_H, w, i0, n)
+	# Wave data is hourly: read it once an hour inside a bin.
+	var native := 1.0 if id == "sea_hs" or id == "sea_wave_power" else NATIVE_H
+	if id == "sea_msl":
+		# Mean sea level moves millimetres a year: one reading a day is exact enough.
+		native = 24.0
+	return TimelineBinning.from_function(func(h: float) -> float: return value_at(id, model, h, waves),
+		native, w, i0, n)

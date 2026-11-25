@@ -85,6 +85,14 @@ var _bathy_status := "idle"
 # Storm surge (Phase 3): one hourly series a calendar year (UTC), NAN where
 # nothing is known. year -> {v, obs, ib, at (unix)}.
 const SURGE_KEEP_YEARS := 3
+## Sea-level rise (Phase 5): the gauge's trend and NOAA's scenarios there.
+const TRENDS_PATH := TIDE_DIR + "/coops_sealvltrends_v1.json"
+const SLR_MAX_AGE_S := 180 * 86400
+var _trend: Dictionary = {}     # {mm_yr, err_mm_yr, start_year, end_year, name}
+var _noaa: Dictionary = {}      # SeaLevelScenarios.parse_noaa
+var _slr_for := ""              # the station the two above belong to
+var _slr_busy := false
+var _slr_checked := ""          # station fetched or checked this session
 const SURGE_REFRESH_S := 6 * 3600
 const SURGE_CHECK_S := 2.0
 var _surge: Dictionary = {}
@@ -93,6 +101,28 @@ var _floods: Dictionary = {}    # minor / moderate / major about MSL, source
 var _surge_acc := 0.0
 var _flooded: Array = []        # [{id, label, depth}] props in seawater now
 var _flood_gen := 0
+
+# Waves (Phase 2): the sea state by UTC year (Open-Meteo Marine), turned into
+# Gerstner components on a ring mesh round the camera. year -> {t0, v, at}.
+const WAVE_RING_R := 1000.0
+const WAVE_RINGS := 110
+const WAVE_SEGS := 160
+const WAVE_RING_R0 := 0.6
+## The surf's clock is the cosmetic one (SimFxRate: still when paused, faster
+## when sped up but capped): at the game's usual 36× a 10 s swell would pass
+## in a quarter second.
+const WAVE_CLOCK_CAP := 3.0
+const WAVE_REFRESH_S := 6 * 3600
+var _waves: Dictionary = {}
+var _waves_busy: Dictionary = {}
+var _wave_comps: Array = []
+var _wave_state: Dictionary = {}
+var _wave_sig := ""
+var _wave_t := 0.0
+var _wave_acc := 0.0
+var _ring: MeshInstance3D = null
+var _spill_ground := PackedFloat32Array()
+static var _ring_mesh: ArrayMesh = null
 
 
 func setup(loader: Node, lat: float, lon: float, rec: Dictionary) -> void:
@@ -278,6 +308,7 @@ func _load_cached_tide() -> void:
 				_source = "coops"
 				_status = "ready"
 				_note = ""
+				_load_cached_slr(str(st["id"]))
 				return
 	if src in ["auto", "openmeteo"] and FileAccess.file_exists(_marine_path()):
 		if _use_marine(_read(_marine_path())):
@@ -402,8 +433,11 @@ func _use_station(st: Dictionary, htext: String, dtext: String) -> void:
 	print("SeaLevelService: tide from CO-OPS %s %s (%.1f km), %d constituents, MSL−NAVD88 %s" % [
 		str(st["id"]), str(st.get("name", "")), float(st.get("km", 0.0)), h.size(),
 		"%.3f m" % CoopsApi.datum_shift(_datums) if not is_nan(CoopsApi.datum_shift(_datums)) else "not tied"])
+	if _slr_for != str(st["id"]):
+		_load_cached_slr(str(st["id"]))
 	_rebuild_model()
 	changed.emit()
+	_ensure_slr()
 
 
 func _fetch_marine() -> void:
@@ -495,12 +529,21 @@ func _rebuild_model() -> void:
 			"Tide (NOAA %s)" % str(_station.get("id", "")) if _source == "coops" else "Tide (marine model)"))
 	if absf(calibration_m()) > 1e-6:
 		m.add(TwlModel.term_offset(calibration_m()))
+	var curve := slr_curve()
+	if _trend_on():
+		m.add(TwlModel.term_trend(float(_trend["mm_yr"]), SeaLevelScenarios.TREND_EPOCH, "measured",
+			SeaLevelScenarios.HANDOFF_YEAR if not curve.is_empty() else INF))
+	if not curve.is_empty():
+		m.add(TwlModel.term_scenario(curve["years"], curve["med"], SeaLevelScenarios.HANDOFF_YEAR,
+			"modelled" if str(curve["source"]) == "noaa" else "simplified", str(curve["label"])))
+	if slr_year() > 0:
+		m.msl_year = float(slr_year()) + 0.5
 	if surge_enabled() and _source != "none":
 		var years := _surge.keys()
 		years.sort()
 		for y_v in years:
 			var sy: Dictionary = _surge[y_v]
-			m.add(TwlModel.term_series(CoastSurge.year_t0(int(y_v)), 1.0, sy["v"],
+			m.add(TwlModel.term_series(CoastSurge.year_t0(int(y_v)), 1.0, surge_less_rise(m, int(y_v), sy),
 				"surge_%d" % int(y_v), "measured" if int(sy["obs"]) > 0 else "simplified",
 				"Surge (NOAA observed)" if int(sy["obs"]) > 0 else "Surge (air pressure)"))
 	_model = m
@@ -594,11 +637,157 @@ func status() -> Dictionary:
 		"sea": bool(_coarse.get("sea", false)), "seabed": bool(_coarse.get("seabed", false)),
 		"seabed_tier": str(_coarse.get("seabed_tier", "none")), "bathy": _bathy_status,
 		"spill_ready": _spill_ready, "level_m": _level_m, "active": active(),
-		"surge": surge_status(), "flooded": _flooded.size()}
+		"surge": surge_status(), "flooded": _flooded.size(), "waves": waves_status(),
+		"slr": slr_status()}
 
 
 func signature() -> String:
 	return _model.signature() + "|%s|%d" % [str(active()), _spill_n if _spill_ready else -1]
+
+
+# --------------------------------------------------------- sea-level rise
+
+func trend_enabled() -> bool:
+	return bool(_rec.get("trend", true))
+
+
+func set_trend(on: bool) -> void:
+	_rec = CoastRecord.normalize(_rec.merged({"trend": on}, true))
+	_rebuild_model()
+	changed.emit()
+
+
+func slr_choice() -> String:
+	return str(_rec.get("slr", ""))
+
+
+func set_slr(id: String) -> void:
+	_rec = CoastRecord.normalize(_rec.merged({"slr": id}, true))
+	_rebuild_model()
+	changed.emit()
+
+
+## 0 = the clock's year; else the year the sea is shown at.
+func slr_year() -> int:
+	return int(_rec.get("slr_year", 0))
+
+
+func set_slr_year(y: int) -> void:
+	_rec = CoastRecord.normalize(_rec.merged({"slr_year": y}, true))
+	_rebuild_model()
+	changed.emit()
+
+
+func _noaa_here() -> Dictionary:
+	return _noaa if _slr_for == str(_station.get("id", "-")) else {}
+
+
+func slr_options() -> Array:
+	return SeaLevelScenarios.options(_noaa_here())
+
+
+## The chosen scenario's curve here ({} for none or one not known here).
+func slr_curve() -> Dictionary:
+	var id := slr_choice()
+	if id.is_empty():
+		return {}
+	return SeaLevelScenarios.curve(id, _noaa_here())
+
+
+func _trend_on() -> bool:
+	return trend_enabled() and _source == "coops" and not _trend.is_empty()
+
+
+## The rise (m) the trend and the scenario put on the 1992 tide datum in
+## calendar year `y`, with the scenario's likely range.
+func rise_in_year(y: float) -> Dictionary:
+	var c := slr_curve()
+	var tr := 0.0
+	if _trend_on():
+		var yt := minf(y, SeaLevelScenarios.HANDOFF_YEAR) if not c.is_empty() else y
+		tr = float(_trend["mm_yr"]) * 0.001 * (yt - SeaLevelScenarios.TREND_EPOCH)
+	return {"year": y, "trend_m": tr, "scenario_m": SeaLevelScenarios.rise_after_handoff(c, y, "med"),
+		"total_m": tr + SeaLevelScenarios.rise_after_handoff(c, y, "med"),
+		"lo_m": tr + SeaLevelScenarios.rise_after_handoff(c, y, "lo"),
+		"hi_m": tr + SeaLevelScenarios.rise_after_handoff(c, y, "hi")}
+
+
+func year_now() -> float:
+	return SeaLevelScenarios.year_of_j2000_h(_model.to_utc(_abs_now()))
+
+
+func slr_status() -> Dictionary:
+	var c := slr_curve()
+	var y_now := year_now()
+	var y_show := float(slr_year()) + 0.5 if slr_year() > 0 else y_now
+	return {"trend": _trend, "trend_on": trend_enabled(), "trend_used": _trend_on(),
+		"choice": slr_choice(), "label": str(c.get("label", "")), "source": str(c.get("source", "")),
+		"noaa": not (_noaa_here().get("scenarios", {}) as Dictionary).is_empty(),
+		"year": slr_year(), "year_shown": y_show, "now": rise_in_year(y_now), "shown": rise_in_year(y_show),
+		"busy": _slr_busy}
+
+
+func _load_cached_slr(id: String) -> void:
+	_trend = (SeaLevelScenarios.parse_trends(_read(TRENDS_PATH)) as Dictionary).get(id, {})
+	_noaa = SeaLevelScenarios.parse_noaa(_read(_station_path(id, "slr")))
+	_slr_for = id
+
+
+## The gauge's trend and NOAA's scenarios, fetched once a session (cached
+## 180 days; an older copy is used offline).
+func _ensure_slr() -> void:
+	if _source != "coops" or _slr_busy:
+		return
+	var id := str(_station.get("id", ""))
+	if id.is_empty() or _slr_checked == id:
+		return
+	_slr_busy = true
+	_get_text(CoopsApi.TRENDS_URL, TRENDS_PATH, SLR_MAX_AGE_S, "tides",
+		func(t: String) -> bool: return t.find("SeaLvlTrends") >= 0,
+		func(text: String) -> void: _slr_trends_done(id, text))
+
+
+func _slr_trends_done(id: String, text: String) -> void:
+	var tr := SeaLevelScenarios.parse_trends(text)
+	_get_text(CoopsApi.slr_url(id), _station_path(id, "slr"), SLR_MAX_AGE_S, "tides",
+		func(t2: String) -> bool: return t2.find("SlrProjections") >= 0,
+		func(text2: String) -> void: _slr_done(id, tr, text2))
+
+
+func _slr_done(id: String, tr: Dictionary, text: String) -> void:
+	_slr_busy = false
+	_slr_checked = id
+	if str(_station.get("id", "")) != id:
+		return
+	_trend = tr.get(id, {})
+	_noaa = SeaLevelScenarios.parse_noaa(text)
+	_slr_for = id
+	print("SeaLevelService: %s trend %s, %d NOAA scenarios" % [id,
+		"%.2f mm/yr" % float(_trend["mm_yr"]) if not _trend.is_empty() else "none",
+		(_noaa.get("scenarios", {}) as Dictionary).size()])
+	_rebuild_model()
+	changed.emit()
+
+
+## A year of surge with the trend and scenario at each MEASURED hour taken
+## out: the gauge's reading already holds them, so the total still replays
+## the gauge while the model adds them as their own terms. Air-pressure hours
+## hold no sea-level change and are left alone.
+static func surge_less_rise(m: TwlModel, year: int, sy: Dictionary) -> PackedFloat64Array:
+	var v: PackedFloat64Array = sy["v"]
+	var mask: PackedByteArray = sy.get("mask", PackedByteArray())
+	if mask.size() != v.size() or (m.term("trend").is_empty() and m.term("scenario").is_empty()):
+		return v
+	var out := v.duplicate()
+	var t0 := CoastSurge.year_t0(year)
+	# The rise is linear within a year to well under a millimetre.
+	var r0 := m.rise_at_utc(t0)
+	var r1 := m.rise_at_utc(t0 + float(v.size()))
+	var n := float(maxi(v.size(), 1))
+	for i in out.size():
+		if mask[i] == 1 and not is_nan(out[i]):
+			out[i] -= lerpf(r0, r1, float(i) / n)
+	return out
 
 
 # ------------------------------------------------------------ storm surge
@@ -839,6 +1028,11 @@ func _surge_obs_done(job: Dictionary) -> void:
 		if not is_nan(x):
 			n += 1
 	job["obs"] = n
+	var mask := PackedByteArray()
+	mask.resize(v.size())
+	for i in v.size():
+		mask[i] = 0 if is_nan(v[i]) else 1
+	job["mask"] = mask
 	if n > 0 and not _harcon.is_empty():
 		job["v"] = CoastSurge.residual(v, int(job["year"]), TideHarmonics.prep(_harcon))
 	_surge_pressure(job)
@@ -889,6 +1083,7 @@ func _surge_done(job: Dictionary) -> void:
 		if _surge.has(y):
 			return
 	_surge[y] = {"v": job["v"], "obs": int(job["obs"]), "ib": int(job["ib"]),
+		"mask": job.get("mask", PackedByteArray()),
 		"at": Time.get_unix_time_from_system()}
 	# Keep the years nearest the clock.
 	while _surge.size() > SURGE_KEEP_YEARS:
@@ -933,6 +1128,264 @@ func _get_text(url: String, path: String, max_age: float, kind: String, valid: C
 		cb.call(text), kind)
 
 
+# ------------------------------------------------------------------ waves
+
+func waves_enabled() -> bool:
+	return bool(_rec.get("waves", true))
+
+
+func set_waves(on: bool) -> void:
+	_rec = CoastRecord.normalize(_rec.merged({"waves": on}, true))
+	_rebuild_plane()
+	changed.emit()
+
+
+## {on, years, hs, tm, dir, power_kw_m, components} at the clock's instant.
+func waves_status() -> Dictionary:
+	var keys := _waves.keys()
+	keys.sort()
+	var st := wave_state_at(_abs_now())
+	return {"on": waves_enabled(), "years": keys, "busy": not _waves_busy.is_empty(),
+		"hs": float(st.get("hs", NAN)), "tm": float(st.get("tm", NAN)), "dir": float(st.get("dir", NAN)),
+		"power_kw_m": float(st.get("power_kw_m", NAN)), "components": _wave_comps.size(),
+		"ring": _ring != null and is_instance_valid(_ring) and _ring.visible}
+
+
+## The sea state at a local instant: {hs, tm, dir, hs_s, tm_s, dir_s, hs_w,
+## tm_w, dir_w, power_kw_m} (heights linear between hours, directions the
+## nearer hour); {} where no year is loaded.
+func wave_state_at(abs_h: float) -> Dictionary:
+	var tu := _model.to_utc(abs_h) if not _model.is_blank() else TwlModel.utc_j2000_h(abs_h, round(_lon / 15.0) * 15.0, "us")
+	var y := CoastSurge.year_of(tu)
+	if not _waves.has(y):
+		return {}
+	var w: Dictionary = _waves[y]
+	var vv: Dictionary = w["v"]
+	var hs_arr: PackedFloat32Array = vv["hs"]
+	var f := tu - float(w["t0"])
+	if f < 0.0 or f > float(hs_arr.size() - 1):
+		return {}
+	var i := mini(int(floor(f)), hs_arr.size() - 2)
+	var fr := f - float(i)
+	var near := i if fr < 0.5 else i + 1
+	var out := {}
+	for key in vv:
+		var arr: PackedFloat32Array = vv[key]
+		if str(key).begins_with("dir"):
+			out[key] = arr[near]
+		else:
+			var a := arr[i]
+			var b := arr[i + 1]
+			out[key] = a if is_nan(b) else (b if is_nan(a) else lerpf(a, b, fr))
+	if is_nan(float(out.get("hs", NAN))):
+		return {}
+	out["power_kw_m"] = OceanSpectrum.power_w_per_m(float(out["hs"]), float(out["tm"])) / 1000.0
+	return out
+
+
+func wave_hs_at(abs_h: float) -> float:
+	return float(wave_state_at(abs_h).get("hs", NAN))
+
+
+func wave_power_at(abs_h: float) -> float:
+	return float(wave_state_at(abs_h).get("power_kw_m", NAN))
+
+
+## Changes when a wave year arrives (timeline lanes rebin).
+func wave_signature() -> String:
+	var keys := _waves.keys()
+	keys.sort()
+	return str(keys)
+
+
+## Swell and wind sea as OceanSpectrum systems (the total when the split is
+## missing).
+static func wave_systems(st: Dictionary) -> Array:
+	var out: Array = []
+	var hs_s := float(st.get("hs_s", NAN))
+	var hs_w := float(st.get("hs_w", NAN))
+	if is_finite(hs_s) and hs_s > 0.0:
+		out.append({"hs": hs_s, "tm": float(st.get("tm_s", st.get("tm", 8.0))),
+			"dir_from": float(st.get("dir_s", st.get("dir", 270.0))), "swell": true})
+	if is_finite(hs_w) and hs_w > 0.0:
+		out.append({"hs": hs_w, "tm": float(st.get("tm_w", st.get("tm", 5.0))),
+			"dir_from": float(st.get("dir_w", st.get("dir", 270.0))), "swell": false})
+	if out.is_empty() and is_finite(float(st.get("hs", NAN))):
+		out.append({"hs": float(st["hs"]), "tm": float(st.get("tm", 8.0)),
+			"dir_from": float(st.get("dir", 270.0)), "swell": true})
+	return out
+
+
+func _waves_tick() -> void:
+	if not waves_enabled() or not active():
+		return
+	var tu := _model.to_utc(_abs_now())
+	var y := CoastSurge.year_of(tu)
+	_ensure_wave_year(y)
+	if tu - CoastSurge.year_t0(y) < 48.0:
+		_ensure_wave_year(y - 1)
+	elif CoastSurge.year_t0(y + 1) - tu < 48.0:
+		_ensure_wave_year(y + 1)
+
+
+func _wave_path(year: int) -> String:
+	return "%s/waves_%s_%s_%d.json" % [TIDE_DIR, CoordToken.token(_lat), CoordToken.token(_lon), year]
+
+
+func _ensure_wave_year(year: int) -> void:
+	var sys_y := _sys_year()
+	if _waves_busy.has(year) or year > sys_y or year < 1940:
+		return
+	if _waves.has(year):
+		if year < sys_y or Time.get_unix_time_from_system() - float((_waves[year] as Dictionary).get("at", 0.0)) < WAVE_REFRESH_S:
+			return
+	_waves_busy[year] = true
+	var end := "%04d-12-31" % year
+	if year == sys_y:
+		var d := Time.get_datetime_dict_from_unix_time(int(Time.get_unix_time_from_system()) + 7 * 86400)
+		end = "%04d-%02d-%02d" % [int(d["year"]), int(d["month"]), int(d["day"])] if int(d["year"]) == year else end
+	var age := 1e12 if year < sys_y else float(WAVE_REFRESH_S)
+	_get_text(MarineApi.waves_url(_lat, _lon, "%04d-01-01" % year, end), _wave_path(year), age, "tides",
+		func(t: String) -> bool: return bool(MarineApi.parse_waves(t).get("ok", false)),
+		func(text: String) -> void:
+			_waves_busy.erase(year)
+			var w := MarineApi.parse_waves(text)
+			if not bool(w.get("ok", false)):
+				print("SeaLevelService: no wave data for %d (%s)" % [year, str(w.get("reason", "no answer"))])
+				return
+			w["at"] = Time.get_unix_time_from_system()
+			_waves[year] = w
+			while _waves.size() > SURGE_KEEP_YEARS:
+				var now_y := CoastSurge.year_of(_model.to_utc(_abs_now()))
+				var far := int(_waves.keys()[0])
+				for k in _waves.keys():
+					if absi(int(k) - now_y) > absi(far - now_y):
+						far = int(k)
+				_waves.erase(far)
+			print("SeaLevelService: waves %d — %d hours from the marine model (cell %.3f, %.3f)" % [
+				year, (w["v"]["hs"] as PackedFloat32Array).size(), float(w["lat"]), float(w["lon"])])
+			_wave_sig = ""
+			changed.emit())
+
+
+## Every frame while the ring stands: the wave clock, the ring under the
+## camera and the components' phases.
+func _wave_frame(delta: float) -> void:
+	var main: Node = _loader.get("_main") if _loader != null else null
+	_wave_t += delta * SimFxRate.rate_for_cap(main, WAVE_CLOCK_CAP)
+	_wave_acc += delta
+	if _wave_acc >= 0.5 or _wave_sig.is_empty():
+		_wave_acc = 0.0
+		_update_wave_comps()
+	if not _ring.visible:
+		return
+	var mat := _ring.material_override as ShaderMaterial
+	var cam := _ring.get_viewport().get_camera_3d() if _ring.is_inside_tree() else null
+	if cam != null:
+		var cp := cam.global_position
+		# Snapped, so the vertices do not swim with every step the camera takes.
+		var sx := snappedf(cp.x, 4.0)
+		var sz := snappedf(cp.z, 4.0)
+		_ring.global_position = Vector3(sx, _ring.global_position.y, sz)
+		mat.set_shader_parameter("ring_center", Vector2(sx, sz))
+	var ph := OceanSpectrum.phases(_wave_comps, _wave_t)
+	var wb := PackedVector4Array()
+	wb.resize(12)
+	for i in mini(_wave_comps.size(), 12):
+		var c: Dictionary = _wave_comps[i]
+		wb[i] = Vector4(ph[i], float(c["q"]), float(c["w"]), 0.0)
+	mat.set_shader_parameter("w_b", wb)
+	mat.set_shader_parameter("ripple_time", fposmod(_wave_t, 10000.0))
+
+
+## The sea state now → components (on change only). Phases carry over when
+## the bands are rebuilt, so a new hour of data never jumps the surf.
+func _update_wave_comps() -> void:
+	if _ring == null or not is_instance_valid(_ring):
+		return
+	var st := wave_state_at(_abs_now())
+	var sig := ""
+	if not st.is_empty():
+		sig = "%.2f|%.1f|%.0f|%.2f|%.1f|%.0f" % [
+			snappedf(float(st.get("hs_s", 0.0)), 0.05), snappedf(float(st.get("tm_s", 0.0)), 0.2),
+			snappedf(float(st.get("dir_s", 0.0)), 5.0), snappedf(float(st.get("hs_w", 0.0)), 0.05),
+			snappedf(float(st.get("tm_w", 0.0)), 0.2), snappedf(float(st.get("dir_w", 0.0)), 5.0)]
+	if sig == _wave_sig and not sig.is_empty():
+		return
+	_wave_sig = sig if not sig.is_empty() else "none"
+	_wave_state = st
+	var old := _wave_comps
+	var old_ph := OceanSpectrum.phases(old, _wave_t)
+	_wave_comps = OceanSpectrum.components(wave_systems(st), hash(CoordToken.token(_lat) + CoordToken.token(_lon))) if not st.is_empty() else []
+	if old.size() == _wave_comps.size():
+		for i in _wave_comps.size():
+			var c: Dictionary = _wave_comps[i]
+			c["phase0"] = fposmod(float(old_ph[i]) - float(c["w"]) * _wave_t, TAU)
+	var mat := _ring.material_override as ShaderMaterial
+	var wa := PackedVector4Array()
+	wa.resize(12)
+	for i in mini(_wave_comps.size(), 12):
+		var c: Dictionary = _wave_comps[i]
+		var d: Vector2 = c["dir"]
+		wa[i] = Vector4(d.x, d.y, float(c["k0"]), float(c["a"]))
+	mat.set_shader_parameter("w_a", wa)
+	mat.set_shader_parameter("wave_n", mini(_wave_comps.size(), 12))
+	var on := not _wave_comps.is_empty()
+	_ring.visible = on and _plane != null and _plane.visible
+	mat.set_shader_parameter("ring_r", WAVE_RING_R if _ring.visible else 0.0)
+
+
+func wave_components() -> Array:
+	return _wave_comps
+
+
+## A disc of rings, fine at the centre (0.6 m) and coarse at the edge, the
+## radii in geometric steps; front faces up. Shared by every coast.
+static func ring_mesh() -> ArrayMesh:
+	if _ring_mesh != null:
+		return _ring_mesh
+	var g := pow(WAVE_RING_R / WAVE_RING_R0, 1.0 / float(WAVE_RINGS - 1))
+	# The outer edge circumscribes the far plane's hole (no sliver of gap).
+	var edge := 1.0 / cos(PI / float(WAVE_SEGS))
+	var verts := PackedVector3Array()
+	verts.append(Vector3.ZERO)
+	for r_i in WAVE_RINGS:
+		var r := WAVE_RING_R0 * pow(g, float(r_i))
+		if r_i == WAVE_RINGS - 1:
+			r *= edge
+		for s_i in WAVE_SEGS:
+			var a := TAU * float(s_i) / float(WAVE_SEGS)
+			verts.append(Vector3(r * cos(a), 0.0, r * sin(a)))
+	var idx := PackedInt32Array()
+	var add_tri := func(a: int, b: int, c: int) -> void:
+		var n := (verts[b] - verts[a]).cross(verts[c] - verts[a])
+		# Godot's front face is clockwise seen from the normal side.
+		if n.y < 0.0:
+			idx.append_array([a, b, c])
+		else:
+			idx.append_array([a, c, b])
+	for s_i in WAVE_SEGS:
+		add_tri.call(0, 1 + s_i, 1 + (s_i + 1) % WAVE_SEGS)
+	for r_i in WAVE_RINGS - 1:
+		var b0 := 1 + r_i * WAVE_SEGS
+		var b1 := b0 + WAVE_SEGS
+		for s_i in WAVE_SEGS:
+			var s1 := (s_i + 1) % WAVE_SEGS
+			add_tri.call(b0 + s_i, b1 + s_i, b1 + s1)
+			add_tri.call(b0 + s_i, b1 + s1, b0 + s1)
+	var normals := PackedVector3Array()
+	normals.resize(verts.size())
+	normals.fill(Vector3.UP)
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = verts
+	arr[Mesh.ARRAY_NORMAL] = normals
+	arr[Mesh.ARRAY_INDEX] = idx
+	_ring_mesh = ArrayMesh.new()
+	_ring_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	return _ring_mesh
+
+
 # ---------------------------------------------------------------- the plane
 
 func _center_elev() -> float:
@@ -961,6 +1414,20 @@ func _rebuild_plane() -> void:
 	_plane.layers = WaterBuilder.WATER_RENDER_LAYER
 	_plane.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	terrain.add_child(_plane)
+	_plane.set_instance_shader_parameter("ring_mode", 0.0)
+	if waves_enabled():
+		_ring = MeshInstance3D.new()
+		_ring.name = "SeaWaves"
+		_ring.mesh = ring_mesh()
+		_ring.material_override = mat
+		_ring.layers = WaterBuilder.WATER_RENDER_LAYER
+		_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		# The waves move its vertices up to a few metres: never cull it early.
+		_ring.extra_cull_margin = 16.0
+		_ring.visible = false
+		terrain.add_child(_ring)
+		_ring.set_instance_shader_parameter("ring_mode", 1.0)
+		_wave_sig = ""
 	_push_coarse()
 	_start_spill()
 	_apply_level(true)
@@ -989,6 +1456,10 @@ func _free_plane() -> void:
 		_plane.get_parent().remove_child(_plane)
 		_plane.queue_free()
 	_plane = null
+	if _ring != null and is_instance_valid(_ring):
+		_ring.get_parent().remove_child(_ring)
+		_ring.queue_free()
+	_ring = null
 
 
 func _apply_level(force: bool = false) -> void:
@@ -1003,6 +1474,8 @@ func _apply_level(force: bool = false) -> void:
 		return
 	var y := lv - _center_elev()
 	_plane.position.y = y + WaterBuilder.SURFACE_OFFSET_M
+	if _ring != null and is_instance_valid(_ring):
+		_ring.position.y = _plane.position.y
 	var mat := _plane.material_override as ShaderMaterial
 	if mat != null:
 		mat.set_shader_parameter("spill_level", y)
@@ -1011,6 +1484,8 @@ func _apply_level(force: bool = false) -> void:
 func _process(delta: float) -> void:
 	if _spill_row >= 0:
 		_sample_spill_rows()
+	if _ring != null and is_instance_valid(_ring):
+		_wave_frame(delta)
 	if _reflood_at > 0.0 and Time.get_ticks_msec() / 1000.0 >= _reflood_at:
 		_reflood_at = -1.0
 		_start_spill()
@@ -1026,6 +1501,8 @@ func _process(delta: float) -> void:
 	if _surge_acc >= SURGE_CHECK_S:
 		_surge_acc = 0.0
 		_surge_tick()
+		_ensure_slr()
+		_waves_tick()
 		_flood_scan()
 		_ensure_chip()
 
@@ -1062,6 +1539,7 @@ func _sample_spill_rows() -> void:
 	_spill_row = -1
 	var gen := _spill_gen
 	var h := _spill_h
+	_spill_ground = h
 	var half := _spill_half
 	var sea_y := float(_loader.get("_detail_vertical_offset")) - _center_elev()
 	var coarse := _coarse.duplicate()
@@ -1124,6 +1602,10 @@ func _spill_done(gen: int, sp: PackedFloat32Array) -> void:
 		mat.set_shader_parameter("spill_tex", ImageTexture.create_from_image(img))
 		mat.set_shader_parameter("spill_rect", Vector4(-_spill_half, -_spill_half, 1.0 / size, 1.0 / size))
 		mat.set_shader_parameter("use_spill", true)
+		if _spill_ground.size() == n * n:
+			var gimg := Image.create_from_data(n, n, false, Image.FORMAT_RF, _spill_ground.to_byte_array())
+			mat.set_shader_parameter("ground_tex", ImageTexture.create_from_image(gimg))
+			mat.set_shader_parameter("use_ground", true)
 	print("SeaLevelService: sea reach mask %dx%d at %.1f m over a %.0f m square" % [n, n,
 		2.0 * _spill_half / float(n - 1), 2.0 * _spill_half])
 	_apply_level(true)

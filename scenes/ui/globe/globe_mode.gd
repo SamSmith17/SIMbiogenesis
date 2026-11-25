@@ -47,6 +47,7 @@ const COLOUR_TEMP := 2
 const COLOUR_POWER := 3
 const COLOUR_ATLAS := 4
 const COLOUR_IRRADIANCE := 5
+const COLOUR_SEA_RISE := 6
 ## The time strip, hours either side of now. A year, plus a day for the leap.
 const TIME_SPAN_H := 366.0 * 24.0
 const _PLAY_SPEEDS := [0.0, 1.0, 24.0, 168.0]
@@ -86,6 +87,9 @@ var _wind_info: Dictionary = {}
 var _temp_tex: Texture2D
 var _power_tex: Texture2D
 var _zones_mode: OptionButton
+var _sea_row: HBoxContainer
+var _sea_scen: OptionButton
+var _sea_year: OptionButton
 var _lights_toggle: CheckBox
 var _labels_toggle: CheckBox
 var _legend: HBoxContainer
@@ -806,6 +810,8 @@ func _build_bottom() -> void:
 	_colour_by.add_item("Wind power", COLOUR_POWER)
 	if GlobeSolarAtlas.layer() != null:
 		_colour_by.add_item("Solar atlas (PV output)", COLOUR_ATLAS)
+	if GlobeSeaRise.layer() != null:
+		_colour_by.add_item("Sea-level rise", COLOUR_SEA_RISE)
 	_colour_by.selected = COLOUR_ZONES
 	_colour_by.add_theme_font_size_override("font_size", UITheme.FONT_XS)
 	_style_compact_option(_colour_by)
@@ -844,6 +850,7 @@ func _build_bottom() -> void:
 	_legend.name = "Legend"
 	_legend.add_theme_constant_override("separation", 3)
 	col.add_child(_legend)
+	_build_sea_row(col)
 	_layer_extra_box = VBoxContainer.new()
 	_layer_extra_box.add_theme_constant_override("separation", 1)
 	col.add_child(_layer_extra_box)
@@ -1076,7 +1083,9 @@ func _label(parent: Node, fs: int, c: Color) -> Label:
 func _set_colour(mode: int) -> void:
 	_colour = mode
 	_zones_mode.disabled = mode == COLOUR_NONE
-	_zones_mode.visible = mode != COLOUR_IRRADIANCE
+	_zones_mode.visible = mode != COLOUR_IRRADIANCE and mode != COLOUR_SEA_RISE
+	if _sea_row != null:
+		_sea_row.visible = mode == COLOUR_SEA_RISE
 	_build_legend()
 	_refresh_layer_lines()
 	if _data_lbl != null:
@@ -1131,6 +1140,11 @@ func _apply_colour() -> void:
 		COLOUR_IRRADIANCE:
 			globe.clear_overlay()
 			globe.set_moon_irradiance(true)
+		COLOUR_SEA_RISE:
+			globe.set_overlay(GlobeSeaRise.layer(), GlobeSeaRise.COLORS, GlobeSeaRise.STEPS,
+				GlobeSeaRise.MAX_RISE_M, GlobeSeaRise.MODE_FLOOD, 0.8, 0.0, 0.0, 1.0,
+				GlobeSeaRise.FADE_FAR, GlobeSeaRise.FADE_NEAR)
+			globe.set_overlay_level(sea_rise_m())
 		_:
 			globe.clear_overlay()
 			globe.set_moon_irradiance(false)
@@ -1170,6 +1184,11 @@ func _build_legend() -> void:
 			colors = GlobeSolarAtlas.COLORS
 			labels = _step_labels(GlobeSolarAtlas.STEPS)
 			unit = "kWh/kWp/day from PV"
+		COLOUR_SEA_RISE:
+			colors = GlobeSeaRise.COLORS
+			labels = _step_labels(GlobeSeaRise.STEPS)
+			unit = I18n.f("m of water with the sea {rise} higher ({scen}, {year}; global mean, 5 km bathtub, no defences)", {
+				"rise": "%.2f m" % sea_rise_m(), "scen": sea_rise_label(), "year": "%d" % sea_rise_year()})
 		COLOUR_IRRADIANCE:
 			for w in [0.0, 200.0, 400.0, 600.0, 800.0, 1000.0, 1200.0, 1361.0]:
 				colors.append(irradiance_color(w))
@@ -2153,9 +2172,97 @@ func _on_point_hovered(lat: float, lon: float, on_globe: bool) -> void:
 		var pv := GlobeSolarAtlas.layer_value(lat, lon)
 		if not is_nan(pv):
 			ztxt += " · PV %.2f kWh/kWp/day" % pv
+	if _colour == COLOUR_SEA_RISE:
+		ztxt = sea_rise_text(lat, lon)
 	if globe.primary_body() == "moon":
 		ztxt = " · %.0f W/m²" % MoonGlobe.irradiance_at(lat, lon, globe.current_jd())
 	_hover.text = I18n.f("{lon}{ztxt}{lon_2} · altitude {alt_text}", {"lon": _fmt_ll(lat, lon), "ztxt": ztxt, "lon_2": wind_text(lat, lon), "alt_text": _alt_text()})
+
+
+# --- Sea-level rise layer ----------------------------------------------------
+
+func _build_sea_row(col: VBoxContainer) -> void:
+	_sea_row = HBoxContainer.new()
+	_sea_row.name = "SeaRiseRow"
+	_sea_row.add_theme_constant_override("separation", 5)
+	_sea_row.visible = false
+	col.add_child(_sea_row)
+	_section_label(_sea_row, "Scenario")
+	_sea_scen = OptionButton.new()
+	_sea_scen.name = "SeaRiseScenario"
+	for k in SeaLevelScenarios.AR6_ORDER:
+		_sea_scen.add_item(str(SeaLevelScenarios.AR6[k]["label"]))
+		_sea_scen.set_item_metadata(_sea_scen.item_count - 1, k)
+	_sea_scen.selected = SeaLevelScenarios.AR6_ORDER.find("ssp245")
+	_sea_scen.add_theme_font_size_override("font_size", UITheme.FONT_XS)
+	_style_compact_option(_sea_scen)
+	_sea_scen.tooltip_text = ("IPCC AR6 global mean sea level, median, relative to 1995-2014. "
+		+ "The shaded land is what a sea that much higher reaches on a 5 km grid, walking only "
+		+ "over ground lower than the sea: no dikes, levees or land motion")
+	_sea_scen.item_selected.connect(func(_i: int) -> void: _sea_changed())
+	_sea_row.add_child(_sea_scen)
+	_sea_year = OptionButton.new()
+	_sea_year.name = "SeaRiseYear"
+	for y in GlobeSeaRise.YEARS:
+		_sea_year.add_item("%d" % int(y))
+	_sea_year.selected = GlobeSeaRise.YEARS.find(2100)
+	_sea_year.add_theme_font_size_override("font_size", UITheme.FONT_XS)
+	_style_compact_option(_sea_year)
+	_sea_year.item_selected.connect(func(_i: int) -> void: _sea_changed())
+	_sea_row.add_child(_sea_year)
+
+
+func _sea_changed() -> void:
+	if _colour == COLOUR_SEA_RISE:
+		globe.set_overlay_level(sea_rise_m())
+		_build_legend()
+
+
+func sea_rise_key() -> String:
+	if _sea_scen == null or _sea_scen.selected < 0:
+		return "ssp245"
+	return str(_sea_scen.get_item_metadata(_sea_scen.selected))
+
+
+func sea_rise_year() -> int:
+	if _sea_year == null or _sea_year.selected < 0:
+		return 2100
+	return int(GlobeSeaRise.YEARS[_sea_year.selected])
+
+
+func sea_rise_label() -> String:
+	return str(SeaLevelScenarios.AR6[sea_rise_key()]["label"]).get_slice(" (", 0)
+
+
+func sea_rise_m() -> float:
+	return GlobeSeaRise.rise_m(sea_rise_key(), float(sea_rise_year()))
+
+
+## Choose the scenario and year (harness).
+func set_sea_rise(key: String, year: int) -> void:
+	var i := SeaLevelScenarios.AR6_ORDER.find(key)
+	if i >= 0 and _sea_scen != null:
+		_sea_scen.selected = i
+	var j := GlobeSeaRise.YEARS.find(year)
+	if j >= 0 and _sea_year != null:
+		_sea_year.selected = j
+	_sea_changed()
+
+
+func sea_rise_text(lat: float, lon: float) -> String:
+	var s := GlobeSeaRise.layer_sample(lat, lon)
+	match str(s["state"]):
+		"sea":
+			return " · sea"
+		"floods":
+			var r := float(s["rise_m"])
+			var d := sea_rise_m() - r
+			if d > 0.0:
+				return I18n.f(" · under {d} of water (the sea reaches here at +{r})", {"d": "%.2f m" % d, "r": "%.2f m" % r})
+			return I18n.f(" · dry (the sea reaches here at +{r})", {"r": "%.2f m" % r})
+		"high":
+			return I18n.f(" · more than {m} above the sea", {"m": "%d m" % int(GlobeSeaRise.MAX_RISE_M)})
+	return ""
 
 
 ## " · wind 5.2 m/s from 240° · 12 °C" from the loaded GFS run, or "".

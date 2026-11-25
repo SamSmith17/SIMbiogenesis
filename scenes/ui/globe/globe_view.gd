@@ -628,7 +628,16 @@ func set_overlay(tex: Texture2D, colors: Array, steps: Array, max_value: float,
 		"overlay_steps": st, "overlay_max": max_value, "overlay_mode": mode, "overlay_alpha": alpha,
 		"overlay_offset": offset, "overlay_ramp_lo": ramp_lo, "overlay_ramp_step": ramp_step,
 		"overlay_fade_far": fade_far,
-		"overlay_fade_near": fade_near if fade_near > 0.0 else fade_far * OVERLAY_FADE_RATIO}
+		"overlay_fade_near": fade_near if fade_near > 0.0 else fade_far * OVERLAY_FADE_RATIO,
+		"overlay_level": 0.0}
+	_push_overlay()
+
+
+## Mode 2's threshold (a flood layer's water level, in the layer's units).
+func set_overlay_level(level: float) -> void:
+	if _overlay.is_empty():
+		return
+	_overlay["overlay_level"] = level
 	_push_overlay()
 
 

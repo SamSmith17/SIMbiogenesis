@@ -80,7 +80,23 @@ func _ready() -> void:
 		# that outgrows 260 px must widen the slot, not hang off the screen.
 		"size": func() -> Vector2: return Vector2(maxf(PANEL_W, get_combined_minimum_size().x), _wanted_height()),
 		"compact": func() -> String: return "Terrain options",
+		# The layout may give less height than asked when panels stack above
+		# this one: the scroll must shrink to it, or its minimum holds the
+		# panel at full height and it runs down behind the timeline.
+		"place": func(r: Rect2) -> void: _hud_place(r),
 	})
+
+
+func _hud_place(r: Rect2) -> void:
+	set_anchors_preset(Control.PRESET_TOP_LEFT, true)
+	if _scroll != null and _expanded:
+		# What is not the scroll (header, margins), measured: HEADER_H is
+		# only an estimate and ran ~23 px short.
+		var rest := get_combined_minimum_size().y - _scroll.get_combined_minimum_size().y
+		_scroll.custom_minimum_size = Vector2(0.0, maxf(r.size.y - maxf(rest, 0.0), 0.0))
+	global_position = r.position
+	if not size.is_equal_approx(r.size):
+		size = r.size
 
 
 func bind_loader(loader: Node) -> void:

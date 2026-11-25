@@ -13,7 +13,7 @@ extends SceneTree
 ##   Godot.exe --headless --path . --script core/coast/coast_selftest.gd
 
 ## A runtime error aborts a test function while PASS still prints: count.
-const EXPECTED_CHECKS := 159
+const EXPECTED_CHECKS := 233
 const TD := "res://core/coast/testdata/"
 
 var _pass := 0
@@ -38,6 +38,8 @@ func _initialize() -> void:
 	_test_surge()
 	_test_floods_and_severity()
 	_test_submersion()
+	_test_waves()
+	_test_slr()
 	var total := _pass + _fail
 	if total != EXPECTED_CHECKS:
 		print("FAIL check count %d, expected %d (a test function aborted?)" % [total, EXPECTED_CHECKS])
@@ -576,3 +578,227 @@ func _test_submersion() -> void:
 	_ok(wet.size() == 1 and str((wet[0] as Dictionary)["id"]) == "a", "flood scan: only the wet prop (stowed crates skipped)")
 	svc.free()
 	ld.free()
+
+
+## Waves (Phase 2): the discrete spectrum keeps the sea's energy, dispersion
+## has its deep and shallow limits, Eckart's form tracks the exact root, the
+## power formula by hand, phases wrapped and deterministic, the marine parser
+## on a real week (South Beach, 1–7 January 2022), the ring mesh faces up.
+func _test_waves() -> void:
+	var one := [{"hs": 2.0, "tm": 9.0, "dir_from": 280.0, "swell": true}]
+	var c1 := OceanSpectrum.components(one, 7)
+	_ok(c1.size() >= 3 and c1.size() <= OceanSpectrum.MAX_COMPONENTS, "waves: a sea becomes 3–12 components (%d)" % c1.size())
+	_near(OceanSpectrum.variance(c1), 2.0 * 2.0 / 16.0, 1e-9, "waves: Σa²/2 = Hs²/16")
+	var two := [{"hs": 2.0, "tm": 10.0, "dir_from": 285.0, "swell": true}, {"hs": 1.2, "tm": 5.0, "dir_from": 220.0, "swell": false}]
+	var c2 := OceanSpectrum.components(two, 7)
+	_ok(c2.size() <= OceanSpectrum.MAX_COMPONENTS, "waves: two systems stay within 12 components")
+	_near(OceanSpectrum.variance(c2), (4.0 + 1.44) / 16.0, 1e-9, "waves: two systems keep both energies")
+	_near(OceanSpectrum.hs_total(two), sqrt(4.0 + 1.44), 1e-9, "waves: combined Hs")
+	var c2b := OceanSpectrum.components(two, 7)
+	var same := true
+	for i in c2.size():
+		same = same and is_equal_approx(float(c2[i]["phase0"]), float(c2b[i]["phase0"])) \
+			and (c2[i]["dir"] as Vector2).is_equal_approx(c2b[i]["dir"])
+	_ok(same, "waves: the same site gives the same sea")
+	var c2c := OceanSpectrum.components(two, 8)
+	_ok(not is_equal_approx(float(c2[0]["phase0"]), float(c2c[0]["phase0"])), "waves: another site another pattern")
+	# Waves from the west (280°) travel east: +x.
+	var d0: Vector2 = c1[0]["dir"]
+	_ok(d0.x > 0.8, "waves: from the west they travel east (%.2f, %.2f)" % [d0.x, d0.y])
+	var q_ok := true
+	var kq := 0.0
+	for c_v in c2:
+		var c: Dictionary = c_v
+		q_ok = q_ok and float(c["q"]) >= 0.0 and float(c["q"]) <= 1.0
+		kq += float(c["q"]) * float(c["k0"]) * float(c["a"])
+	_ok(q_ok and kq <= OceanSpectrum.STEEPNESS + 1e-6, "waves: crests sharpen but never loop (Σ Qka %.2f)" % kq)
+	_ok(OceanSpectrum.components([{"hs": 0.0, "tm": 8.0}], 1).is_empty(), "waves: a flat sea has no components")
+	# Peak where it belongs: the strongest band sits near ωp = 2π / (Tm / 0.9).
+	var wp := TAU / (9.0 / OceanSpectrum.TE_OVER_TP)
+	var best := 0
+	for i in c1.size():
+		if float(c1[i]["a"]) > float(c1[best]["a"]):
+			best = i
+	_ok(absf(float(c1[best]["w"]) / wp - 1.0) < 0.25, "waves: the biggest band is at the peak")
+	# Dispersion.
+	var w := TAU / 10.0
+	_near(OceanSpectrum.k_at_depth(w, 2000.0), w * w / OceanSpectrum.G, 1e-12, "dispersion: deep water k = ω²/g")
+	var ksh := OceanSpectrum.k_at_depth(w, 0.5)
+	_near(ksh, w / sqrt(OceanSpectrum.G * 0.5), 0.02 * ksh, "dispersion: shallow water k ≈ ω/√(gh)")
+	var k5 := OceanSpectrum.k_at_depth(w, 5.0)
+	_near(OceanSpectrum.G * k5 * tanh(k5 * 5.0), w * w, 1e-9, "dispersion: the root satisfies ω² = gk tanh(kh)")
+	var worst := 0.0
+	for h in [0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0]:
+		var k := OceanSpectrum.k_at_depth(w, h)
+		worst = maxf(worst, absf(OceanSpectrum.eckart_k(OceanSpectrum.k_deep(w), h) / k - 1.0))
+	_ok(worst < 0.06, "dispersion: Eckart within 6 %% of the exact root (%.1f %%)" % (worst * 100.0))
+	_near(OceanSpectrum.n_factor(OceanSpectrum.k_deep(w), 5000.0), 0.5, 1e-9, "dispersion: n = ½ in deep water")
+	_ok(OceanSpectrum.n_factor(ksh, 0.5) > 0.97, "dispersion: n → 1 in shallow water")
+	_near(OceanSpectrum.shoaling(w, 3000.0), 1.0, 1e-6, "shoaling: none in deep water")
+	var dip := OceanSpectrum.shoaling(w, 15.0)
+	_ok(dip < 1.0 and dip > 0.9, "shoaling: a small dip at intermediate depth (%.3f)" % dip)
+	_ok(OceanSpectrum.shoaling(w, 1.0) > 1.3, "shoaling: waves grow in shallow water (%.2f)" % OceanSpectrum.shoaling(w, 1.0))
+	# Power by hand: 1025 · 9.80665² · 2² · 9 / (64 π) ≈ 17.7 kW/m.
+	var by_hand := 1025.0 * 9.80665 * 9.80665 * 4.0 * 9.0 / (64.0 * PI)
+	_near(OceanSpectrum.power_w_per_m(2.0, 9.0), by_hand, 1e-6, "power: ρg²Hs²Te/(64π)")
+	_ok(by_hand > 17000.0 and by_hand < 18000.0, "power: 2 m, 9 s is about 17.7 kW/m")
+	_near(OceanSpectrum.power_w_per_m(NAN, 9.0), 0.0, 1e-12, "power: no sea, no power")
+	# Phases.
+	var ph := OceanSpectrum.phases(c2, 1.0e7 + 0.37)
+	var in_range := true
+	for v in ph:
+		in_range = in_range and v >= 0.0 and v < TAU + 1e-5
+	_ok(in_range, "phases: wrapped on the CPU however long the clock")
+	_near(OceanSpectrum.height_at(c1, 3.0, -4.0, 12.5), OceanSpectrum.height_at(c1, 3.0, -4.0, 12.5), 0.0, "phases: deterministic")
+	var t_period := TAU / float(c1[0]["w"])
+	var only := [c1[0]]
+	_near(OceanSpectrum.height_at(only, 5.0, 2.0, 100.0), OceanSpectrum.height_at(only, 5.0, 2.0, 100.0 + t_period), 1e-4,
+		"phases: one component repeats after its period")
+	# The marine parser on a real week.
+	var pw := MarineApi.parse_waves(_read("openmeteo_waves_44.63_-124.04_2022_jan.json"))
+	_ok(bool(pw["ok"]) and (pw["v"]["hs"] as PackedFloat32Array).size() == 168, "marine waves: a week parsed")
+	var hs: PackedFloat32Array = pw["v"]["hs"]
+	var mx := 0.0
+	for v in hs:
+		mx = maxf(mx, v)
+	_near(mx, 6.74, 1e-4, "marine waves: the week's biggest sea (6.74 m)")
+	_ok(not bool(MarineApi.parse_waves('{"error":true}').get("ok", true)), "marine waves: an error body refused")
+	var st := {"hs": 3.0, "tm": 9.0, "dir": 270.0, "hs_s": 2.5, "tm_s": 10.0, "dir_s": 280.0, "hs_w": 1.5, "tm_w": 5.0, "dir_w": 230.0}
+	var sys := SeaLevelService.wave_systems(st)
+	_ok(sys.size() == 2 and bool(sys[0]["swell"]) and not bool(sys[1]["swell"]), "marine waves: swell and wind sea apart")
+	_ok(SeaLevelService.wave_systems({"hs": 2.0, "tm": 8.0}).size() == 1, "marine waves: the total when the split is missing")
+	_ok(bool(CoastRecord.sparse({"waves": false}).get("waves", true)) == false and not CoastRecord.sparse({}).has("waves"),
+		"record: waves saved only when off")
+	# The ring mesh.
+	var rm := SeaLevelService.ring_mesh()
+	var arr := rm.surface_get_arrays(0)
+	var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+	_ok(verts.size() == 1 + SeaLevelService.WAVE_RINGS * SeaLevelService.WAVE_SEGS, "ring: %d vertices" % verts.size())
+	var up := true
+	for t in range(0, idx.size(), 3):
+		var n := (verts[idx[t + 1]] - verts[idx[t]]).cross(verts[idx[t + 2]] - verts[idx[t]])
+		up = up and n.y < 0.0
+	_ok(up, "ring: every triangle's front faces up (clockwise)")
+	var rmax := 0.0
+	for v in verts:
+		rmax = maxf(rmax, Vector2(v.x, v.z).length())
+	_ok(rmax >= SeaLevelService.WAVE_RING_R, "ring: the edge covers the far plane's hole (%.0f m)" % rmax)
+	_ok(Vector2(verts[1].x, verts[1].z).length() < 1.0, "ring: under a metre between vertices at the centre")
+
+
+## Sea-level rise (Phase 5): NOAA's trend list and scenarios parsed off real
+## files, the AR6 table, interpolation, the hand-off at 2020, the model's
+## trend + scenario terms and the fixed "show year", the surge hours without
+## the rise, the record keys, the mean-sea-level lane.
+func _test_slr() -> void:
+	var tr := SeaLevelScenarios.parse_trends(_read("coops_sealvltrends_3.json"))
+	_ok(tr.size() == 3 and tr.has("9435380"), "slr: three gauges' trends parsed")
+	_near(float(tr["9435380"]["mm_yr"]), 0.69 * 2.54, 1e-9, "slr: South Beach 0.69 in/decade = 1.75 mm/yr")
+	_ok(int(tr["9435380"]["start_year"]) == 1967 and int(tr["9435380"]["end_year"]) == 2025,
+		"slr: the trend's record years (1967-2025)")
+	var noaa := SeaLevelScenarios.parse_noaa(_read("coops_9435380_slr.json"))
+	var sc: Dictionary = noaa.get("scenarios", {})
+	_ok(bool(noaa.get("ok", false)) and sc.size() == 5, "slr: NOAA's five scenarios at the gauge")
+	var mid: Dictionary = sc.get("Intermediate", {})
+	var ys: PackedFloat64Array = mid.get("years", PackedFloat64Array())
+	var md: PackedFloat64Array = mid.get("med", PackedFloat64Array())
+	_ok(ys.size() == 15 and ys[0] == 2005.0 and md[0] == 0.0, "slr: NOAA curves start at 0 in 2005")
+	_near(SeaLevelScenarios.value_at(ys, md, 2100.0), 0.87, 1e-9, "slr: Intermediate 2100 is 0.87 m (cm read as m)")
+	_ok(not bool(SeaLevelScenarios.parse_noaa("{\"error\":1}").get("ok", true)), "slr: an error body refused")
+	# AR6.
+	var a := SeaLevelScenarios.curve("ar6:ssp245", {})
+	_near(SeaLevelScenarios.value_at(a["years"], a["med"], 2100.0), 0.56, 1e-9, "slr: AR6 SSP2-4.5 2100 median 0.56 m")
+	_near(SeaLevelScenarios.value_at(a["years"], a["med"], 2075.0), 0.20 + 25.0 / 40.0 * 0.28, 1e-9,
+		"slr: linear between the table's years")
+	_near(SeaLevelScenarios.value_at(a["years"], a["med"], 2300.0), 0.92, 1e-9, "slr: held after the last year")
+	_near(SeaLevelScenarios.value_at(a["years"], a["med"], 1950.0), 0.0, 1e-9, "slr: 0 before the first")
+	var sane := true
+	for k in SeaLevelScenarios.AR6_ORDER:
+		var c: Dictionary = SeaLevelScenarios.AR6[k]
+		for i in SeaLevelScenarios.AR6_YEARS.size():
+			sane = sane and float(c["lo"][i]) <= float(c["med"][i]) + 1e-9 and float(c["med"][i]) <= float(c["hi"][i]) + 1e-9
+			if i > 0:
+				sane = sane and float(c["med"][i]) >= float(c["med"][i - 1])
+	_ok(sane, "slr: every AR6 row rises and has low <= median <= high")
+	_ok(SeaLevelScenarios.options(noaa).size() == 12 and SeaLevelScenarios.options({}).size() == 7,
+		"slr: NOAA's five offered only at a gauge, AR6's six everywhere, plus None")
+	var cm := SeaLevelScenarios.curve("noaa:Intermediate", noaa)
+	_near(SeaLevelScenarios.rise_after_handoff(cm, 2019.0), 0.0, 1e-12, "slr: a scenario adds nothing before 2020")
+	_near(SeaLevelScenarios.rise_after_handoff(cm, 2020.0), 0.0, 1e-12, "slr: and nothing at 2020 (no step)")
+	_near(SeaLevelScenarios.rise_after_handoff(cm, 2100.0), 0.82, 1e-9, "slr: Intermediate adds 0.82 m 2020-2100")
+	_ok(SeaLevelScenarios.curve("noaa:Intermediate", {}).is_empty() and SeaLevelScenarios.curve("ar6:nope", {}).is_empty(),
+		"slr: a scenario not known here gives no curve")
+	# The model.
+	var rate := float(tr["9435380"]["mm_yr"])
+	var m := TwlModel.new()
+	m.zone_meridian_deg = 0.0
+	m.dst_rule = "none"
+	m.add(TwlModel.term_datum(1.124, "measured"))
+	m.add(TwlModel.term_trend(rate, SeaLevelScenarios.TREND_EPOCH, "measured", SeaLevelScenarios.HANDOFF_YEAR))
+	m.add(TwlModel.term_scenario(cm["years"], cm["med"], SeaLevelScenarios.HANDOFF_YEAR, "modelled", "NOAA"))
+	var at := func(y: float) -> float: return TwlModel.local_abs_h((y - 2000.0) * 365.2425 * 24.0, 0.0, "none")
+	var trend_2020 := rate * 0.001 * (2020.0 - 1992.0)
+	_near(m.level_at(at.call(2100.0)), 1.124 + trend_2020 + 0.82, 1e-6, "slr: 2100 = datum + trend to 2020 + scenario")
+	_near(m.level_at(at.call(2010.0)), 1.124 + rate * 0.001 * 18.0, 1e-6, "slr: before 2020 the trend alone")
+	_near(m.level_at(at.call(2020.0 + 1e-4)) - m.level_at(at.call(2020.0 - 1e-4)), 0.0, 1e-5, "slr: no step at the hand-off")
+	_near(m.msl_at(at.call(2100.0)), m.level_at(at.call(2100.0)), 1e-9, "slr: with no tide, mean sea level is the level")
+	_ok(m.tier() == "modelled", "slr: a scenario makes the model modelled")
+	var sig0 := m.signature()
+	m.add(TwlModel.term_harmonic([{"name": "M2", "amplitude": 1.0, "phase_GMT": 0.0}], "measured"))
+	var t26: float = at.call(2026.3)
+	var tide26 := TwlModel.eval_term(m.term("tide"), m.to_utc(t26))
+	m.msl_year = 2100.0
+	_near(m.level_at(t26) - tide26, 1.124 + trend_2020 + 0.82, 1e-6, "slr: a fixed year raises today's tide to that year's sea")
+	_near(m.msl_at(t26), 1.124 + trend_2020 + 0.82, 1e-6, "slr: msl_at follows the fixed year too")
+	_ok(m.signature() != sig0, "slr: the fixed year and the tide change the signature")
+	var r26 := m.rise_at_utc(m.to_utc(t26))
+	_near(r26, trend_2020 + SeaLevelScenarios.rise_after_handoff(cm, 2026.3), 1e-5,
+		"slr: rise_at_utc reads the instant's own year, never the fixed one")
+	# Measured surge hours without the rise; air-pressure hours untouched.
+	var y := 2026
+	var t0 := CoastSurge.year_t0(y)
+	var v := PackedFloat64Array()
+	var mask := PackedByteArray()
+	var nh := CoastSurge.hours_in_year(y)
+	v.resize(nh)
+	mask.resize(nh)
+	for i in nh:
+		var measured := i < nh / 2
+		v[i] = 0.30 + (m.rise_at_utc(t0 + float(i)) if measured else 0.0)
+		mask[i] = 1 if measured else 0
+	var out := SeaLevelService.surge_less_rise(m, y, {"v": v, "mask": mask})
+	var worst := 0.0
+	for i in nh:
+		worst = maxf(worst, absf(out[i] - 0.30))
+	_ok(worst < 5e-4, "slr: the gauge's reading less the rise is the surge again (%.2f mm off)" % (worst * 1000.0))
+	var bare := TwlModel.new()
+	_ok(SeaLevelService.surge_less_rise(bare, y, {"v": v, "mask": mask}) == v, "slr: no rise terms, nothing taken out")
+	# Record and lane.
+	var rec := CoastRecord.sparse({"slr": "ar6:ssp585", "slr_year": 2100, "trend": false})
+	_ok(str(rec.get("slr", "")) == "ar6:ssp585" and int(rec.get("slr_year", 0)) == 2100 and rec.get("trend", true) == false,
+		"slr: record saves the scenario, the year and a trend switched off")
+	_ok(not CoastRecord.sparse({}).has("slr") and not CoastRecord.sparse({}).has("trend"), "slr: an untouched world saves nothing")
+	_ok(int(CoastRecord.normalize({"slr_year": 3000})["slr_year"]) == 2150 and int(CoastRecord.normalize({"slr_year": 1500})["slr_year"]) == 1900,
+		"slr: the year is kept within 1900-2150")
+	m.msl_year = NAN
+	_near(TimelineSeaChannels.value_at("sea_msl", m, at.call(2060.0)), m.msl_at(at.call(2060.0)), 1e-12,
+		"slr: the mean-sea-level lane reads msl_at")
+	# The Globe's layer.
+	_near(GlobeSeaRise.rise_m("ssp245", 2100.0), 0.56, 1e-9, "globe slr: SSP2-4.5 in 2100 is +0.56 m")
+	var img := Image.create(4, 2, false, Image.FORMAT_RGB8)
+	img.set_pixel(0, 0, Color(0, 0, 1))
+	img.set_pixel(1, 0, Color(0.1, 1, 0))
+	img.set_pixel(2, 0, Color(0, 0, 0))
+	_ok(str(GlobeSeaRise.sample(img, 45.0, -135.0)["state"]) == "sea", "globe slr: a sea pixel reads sea")
+	var fl := GlobeSeaRise.sample(img, 45.0, -45.0)
+	_ok(str(fl["state"]) == "floods" and absf(float(fl["rise_m"]) - 0.1 * GlobeSeaRise.MAX_RISE_M) < 0.05,
+		"globe slr: a low cell floods at R x MAX_RISE_M")
+	_ok(str(GlobeSeaRise.sample(img, 45.0, 45.0)["state"]) == "high", "globe slr: high ground never floods")
+	if GlobeSeaRise.layer() != null:
+		_ok(str(GlobeSeaRise.layer_sample(43.0, 34.0)["state"]) == "sea", "globe slr: the Black Sea is joined to the ocean")
+		_ok(str(GlobeSeaRise.layer_sample(31.5, 35.5)["state"]) != "sea"
+			and str(GlobeSeaRise.layer_sample(42.0, 51.0)["state"]) != "sea", "globe slr: the Dead Sea and the Caspian are not")
+	else:
+		_ok(false, "globe slr: the baked layer core/globe/data/sea_rise.png")
+		_ok(false, "globe slr: (no layer)")

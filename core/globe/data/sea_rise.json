@@ -1,0 +1,29 @@
+{
+ "source": "AWS Terrain Tiles (Terrarium), zoom 5",
+ "max_rise_m": 10.0,
+ "size": [
+  8192,
+  4096
+ ],
+ "round_m": 0.5,
+ "seeds": [
+  [
+   0.0,
+   -160.0
+  ],
+  [
+   43.0,
+   34.0
+  ],
+  [
+   40.75,
+   28.0
+  ],
+  [
+   46.0,
+   36.5
+  ]
+ ],
+ "built": "2026-11-25",
+ "method": "bathtub with connectivity: priority flood from the world ocean over land <= max_rise_m"
+}

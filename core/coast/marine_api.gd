@@ -57,3 +57,48 @@ static func iso_to_j2000_h(s: String) -> float:
 	var days := TwlModel._days_before_year(y) + doy - 1
 	var hours := float(days) * 24.0 + float(int(hm[0])) + float(int(hm[1])) / 60.0
 	return hours - TwlModel.J2000_ABS_H
+
+
+# ------------------------------------------------------------------- waves
+
+## The sea state (F-005 Phase 2): swell and wind sea, height (m), mean period
+## (s) and the direction they come FROM (°), hourly, for a date range (the
+## archive reaches 1940; the same endpoint carries the forecast a week
+## ahead). `cell_selection=sea` takes the nearest sea cell, not land.
+const WAVES_URL := "https://marine-api.open-meteo.com/v1/marine?latitude=%.4f&longitude=%.4f&hourly=wave_height,wave_period,wave_direction,swell_wave_height,swell_wave_period,swell_wave_direction,wind_wave_height,wind_wave_period,wind_wave_direction&timezone=GMT&start_date=%s&end_date=%s&cell_selection=sea"
+const WAVE_VARS := {"hs": "wave_height", "tm": "wave_period", "dir": "wave_direction",
+	"hs_s": "swell_wave_height", "tm_s": "swell_wave_period", "dir_s": "swell_wave_direction",
+	"hs_w": "wind_wave_height", "tm_w": "wind_wave_period", "dir_w": "wind_wave_direction"}
+
+
+static func waves_url(lat: float, lon: float, start: String, end: String) -> String:
+	return WAVES_URL % [lat, lon, start, end]
+
+
+## {ok, t0 (hours since J2000 UTC), v: {hs, tm, dir, hs_s, …} PackedFloat32Array
+## (NAN for a missing hour), lat, lon (the sea cell used)}.
+static func parse_waves(text: String) -> Dictionary:
+	var d: Variant = JSON.parse_string(text) if not text.strip_edges().is_empty() else null
+	if not (d is Dictionary) or not ((d as Dictionary).get("hourly", null) is Dictionary):
+		return {"ok": false, "reason": "no hourly block"}
+	var hourly: Dictionary = (d as Dictionary)["hourly"]
+	var times: Variant = hourly.get("time", null)
+	if not (times is Array) or (times as Array).is_empty():
+		return {"ok": false, "reason": "no times"}
+	var n := (times as Array).size()
+	var v := {}
+	var good := 0
+	for key in WAVE_VARS:
+		var src: Variant = hourly.get(WAVE_VARS[key], null)
+		var arr := PackedFloat32Array()
+		arr.resize(n)
+		for i in n:
+			var x: Variant = (src as Array)[i] if src is Array and i < (src as Array).size() else null
+			arr[i] = NAN if x == null else float(x)
+			if key == "hs" and x != null:
+				good += 1
+		v[key] = arr
+	if good < 24:
+		return {"ok": false, "reason": "the wave model has no sea here"}
+	return {"ok": true, "t0": iso_to_j2000_h(str((times as Array)[0])), "v": v,
+		"lat": float((d as Dictionary).get("latitude", 0.0)), "lon": float((d as Dictionary).get("longitude", 0.0))}
