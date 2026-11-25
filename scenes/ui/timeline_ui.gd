@@ -998,7 +998,7 @@ var _tracks_subs: Dictionary = {}   # "power" | "weather" | "ha" | "remove" -> P
 
 const TRACK_SOURCE_NAMES := {"live": "live", "sim": "simulated", "observed": "observed CSV",
 	"ha": "Home Assistant link", "ha_entity": "Home Assistant", "weather": "weather",
-	"composition": "water & nutrients", "tag": "tag"}
+	"composition": "water & nutrients", "tag": "tag", "sea": "sea"}
 
 
 func _setup_tracks_menu() -> void:
@@ -1008,7 +1008,7 @@ func _setup_tracks_menu() -> void:
 	_tracks_menu.name = "TracksMenu"
 	add_child(_tracks_menu)
 	_tracks_menu.id_pressed.connect(_on_tracks_menu_id_pressed.bind(_tracks_menu))
-	for key in ["power", "weather", "composition", "ha", "remove"]:
+	for key in ["power", "weather", "composition", "sea", "ha", "remove"]:
 		var sub := PopupMenu.new()
 		sub.name = "Tracks_%s" % key
 		_tracks_menu.add_child(sub)
@@ -1062,6 +1062,14 @@ func _rebuild_tracks_menu() -> void:
 	for cc in TimelineCompositionChannels.CHANNELS:
 		_track_menu_add(comp, str(cc["label"]), {"add_comp": str(cc["id"])})
 	_tracks_menu.add_submenu_node_item("Add water & nutrients track", comp)
+	# The sea at a coastal world (the coast's tide model).
+	var sea: PopupMenu = _tracks_subs["sea"]
+	var coast := _coast_service()
+	var has_sea := coast != null and bool(coast.call("active"))
+	for sc in TimelineSeaChannels.CHANNELS:
+		_track_menu_add(sea, str(sc["label"]) if has_sea else str(sc["label"]) + " (no sea at this site)",
+			{"add_sea": str(sc["id"])}, not has_sea)
+	_tracks_menu.add_submenu_node_item("Add sea track", sea)
 	# Home Assistant: each Live link (in the value's own unit), then any sensor.
 	var ha: PopupMenu = _tracks_subs["ha"]
 	var svc := get_node_or_null("/root/HomeAssistant")
@@ -1126,6 +1134,8 @@ func _on_tracks_menu_id_pressed(id : int, menu : PopupMenu) -> void:
 		_track_layout.add_weather_track(str(meta["add_weather"]))
 	elif meta is Dictionary and meta.has("add_comp"):
 		_track_layout.add_composition_track(str(meta["add_comp"]))
+	elif meta is Dictionary and meta.has("add_sea"):
+		_track_layout.add_sea_track(str(meta["add_sea"]))
 	elif meta is Dictionary and meta.has("add"):
 		var d : Dictionary = meta as Dictionary
 		_track_layout.add_waveform_track(str(d.get("add", "")), str(d.get("source", "live")))
@@ -2463,6 +2473,8 @@ func _draw_waveform_lane(td : TimelineTrackDef, lane_rect : Rect2, win_start : f
 			_draw_weather_lane(td, lane_rect, win_start, span, fnt)
 		TimelineCompositionChannels.SOURCE:
 			_draw_composition_lane(td, lane_rect, win_start, span, fnt)
+		TimelineSeaChannels.SOURCE:
+			_draw_sea_lane(td, lane_rect, win_start, span, fnt)
 		_:
 			_draw_power_lane(td, lane_rect, win_start, span, fnt, solar)
 
@@ -2763,6 +2775,34 @@ func _draw_composition_lane(td : TimelineTrackDef, lane_rect : Rect2, win_start 
 	var msg := "no used water recorded yet (the record runs while the clock does)" \
 		if str(ch["kind"]) == "recovery" else "no stores holding it"
 	_draw_bins_lane(td, lane_rect, bins, win_start, span, axis, str(ch["si"]), msg, fnt)
+
+
+## The terrain loader's coast service (core/coast/), or null off a map.
+func _coast_service() -> Node:
+	var tl := _get_terrain_loader()
+	if tl == null or not tl.has_method("coast"):
+		return null
+	return tl.call("coast")
+
+
+## A sea lane: the coast's TwlModel sampled every 6 minutes (pure in time).
+## The model's signature salts the cache, so a calibration or a new station
+## redraws it.
+func _draw_sea_lane(td : TimelineTrackDef, lane_rect : Rect2, win_start : float, span : float, fnt : Font) -> void:
+	var ch := TimelineSeaChannels.find(td.channel)
+	var coast := _coast_service()
+	if ch.is_empty():
+		return
+	var model : TwlModel = coast.call("model") if coast != null else null
+	var g := _lane_grid(lane_rect, win_start, span, 0.0)
+	var salt := hash(model.signature()) if model != null else 0
+	var chan := td.channel
+	var bins : Dictionary = _lane_bins_cached(td, g, 30.0, func() -> Dictionary:
+		return TimelineSeaChannels.bins_exact(chan, model, float(g["w"]), int(g["i0"]), int(g["n"])), salt)
+	var r := _bins_range(td.id, bins)
+	var axis := _axis_for(r, false)
+	var msg := "no sea at this site" if model == null or model.is_blank() else "no tide data for this site"
+	_draw_bins_lane(td, lane_rect, bins, win_start, span, axis, "m", msg, fnt)
 
 
 ## The weather card's unit switch (ui_prefs.cfg [units] imperial).

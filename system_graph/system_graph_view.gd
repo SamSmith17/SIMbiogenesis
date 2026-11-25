@@ -16255,6 +16255,12 @@ func _weather_sig() -> String:
 	parts.append(str(fs) if fs != null else "-")
 	var series: Variant = ws.get("_forecast_series")
 	parts.append(str((series as Array).size()) if series is Array else "-")
+	# The sea (F-005): a surge year or flood levels arriving changes what a
+	# rendered range integrated (storm-surge hazard, chores under seawater).
+	var ld := _find_terrain_loader(_get_scene_main_node())
+	var cst: Variant = ld.get("_coast") if ld != null else null
+	if cst is Object and is_instance_valid(cst):
+		parts.append(str((cst as Object).call("signature")))
 	return "|".join(PackedStringArray(parts))
 
 

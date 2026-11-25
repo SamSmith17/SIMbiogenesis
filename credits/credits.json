@@ -1592,6 +1592,36 @@
       "share_alike": false,
       "source": "https://kp.gfz.de",
       "status": "verified"
+    },
+    {
+      "attribution_required": true,
+      "attribution_string": "Tides: NOAA CO-OPS (Tides & Currents)",
+      "author": "NOAA National Ocean Service, Center for Operational Oceanographic Products and Services",
+      "category": "data-source",
+      "commercial_ok": true,
+      "id": "noaa-coops-tides",
+      "license": "public-domain-us-gov",
+      "name": "NOAA CO-OPS harmonic constituents and tidal datums (metadata API)",
+      "notes": "stations.json?type=harcon, stations/<id>/harcon.json and datums.json (SeaLevelService, cached under terrain_cache/tides/); fixtures core/coast/testdata/coops_*.json, incl. 48 h of NOAA predictions at 9435380 and 8729840 used to check the predictor.",
+      "role": "The tide at coastal worlds (the sea plane, the tide lane)",
+      "share_alike": false,
+      "source": "https://api.tidesandcurrents.noaa.gov/mdapi/prod/",
+      "status": "verified"
+    },
+    {
+      "attribution_required": true,
+      "attribution_string": "Sea level: Open-Meteo Marine (Open-Meteo.com)",
+      "author": "Open-Meteo",
+      "category": "data-source",
+      "commercial_ok": true,
+      "id": "open-meteo-marine",
+      "license": "CC-BY-4.0",
+      "name": "Open-Meteo Marine sea_level_height_msl",
+      "notes": "Hourly modelled sea level, past 92 days + 8 ahead, fitted to tidal harmonics for coasts with no NOAA station (SeaLevelService); fixture core/coast/testdata/openmeteo_marine_*.json.",
+      "role": "A modelled tide abroad",
+      "share_alike": false,
+      "source": "https://open-meteo.com/en/docs/marine-weather-api",
+      "status": "pending-verification"
     }
   ],
   "field_guide": {

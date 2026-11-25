@@ -10,7 +10,7 @@ extends SceneTree
 ## Carries EXPECTED_CHECKS: a runtime error aborts a test function while the
 ## suite would still print PASS.
 
-const EXPECTED_CHECKS := 35
+const EXPECTED_CHECKS := 36
 const HARNESS_PATH := "res://core/terrain/playtest_harness.gd"
 
 var _checks := 0
@@ -86,10 +86,12 @@ func _test_aliases() -> void:
 		_rec("w_new", "Something, Mount Vernon, WA", 200.0),
 		_rec("w_scr", "copy of Mount Vernon", 999.0, true),
 		_rec("w_wal", "18707, Pataha Creek Road, Lane County, Oregon", 50.0),
+		_rec("w_npt", "Newport Coast", 60.0),
 	]
 	_ok(str(HarnessRegistry.pick_world("mtvernon", recs).get("id", "")) == "w_new", "mtvernon → newest matching world")
 	_ok(str(HarnessRegistry.pick_world("mt_vernon", recs).get("id", "")) == "w_new", "synonym mt_vernon")
 	_ok(str(HarnessRegistry.pick_world("walton", recs).get("id", "")) == "w_wal", "walton → Pataha Creek")
+	_ok(str(HarnessRegistry.pick_world("newport", recs).get("id", "")) == "w_npt", "newport → Newport Coast")
 	_ok(str(HarnessRegistry.pick_world("pataha", recs).get("id", "")) == "w_wal", "synonym pataha")
 	_ok(str(HarnessRegistry.pick_world("w_old", recs).get("id", "")) == "w_old", "exact id wins")
 	_ok(HarnessRegistry.pick_world("atlantis", recs).is_empty(), "unknown alias → nothing")

@@ -459,6 +459,8 @@ func tick_at(model, flow_engine, main: Node, abs_h: float) -> void:
 				return _home_bed_of(main, home_xz, aid),
 			# Fire perimeters a straight-line walk must go round.
 			"no_go": _no_go_circles(),
+			# The sea's reach now (F-005): a chore under the tide waits.
+			"sea_wet": _sea_wet_fn(main),
 			"plan_path": func(from_xz: Vector2, to_xz: Vector2, from_key: String,
 					to_key: String, lane_seed: int) -> Variant:
 				return _plan_path(from_xz, to_xz, from_key, to_key, lane_seed),
@@ -2142,6 +2144,27 @@ func _ensure_restroom_banks(main: Node, registry: SpaceRegistry) -> void:
 
 func _find_terrain_loader(main: Node) -> Node:
 	return main.find_child("TerrainLoader", true, false) if main != null else null
+
+
+## Whether the sea stands at world (x, z) now — the Coast's reach mask
+## (F-005 Phase 3). Callable() on a world with no sea (nothing waits).
+var _sea_loader: WeakRef = null
+var _sea_look_ms := -100000
+
+
+func _sea_wet_fn(main: Node) -> Callable:
+	var ld: Node = _sea_loader.get_ref() as Node if _sea_loader != null else null
+	if ld == null or not is_instance_valid(ld) or (main != null and not main.is_ancestor_of(ld)):
+		ld = null
+		# A scene with no loader is looked for again every 5 s, not every tick.
+		if Time.get_ticks_msec() - _sea_look_ms > 5000:
+			_sea_look_ms = Time.get_ticks_msec()
+			ld = _find_terrain_loader(main)
+		_sea_loader = weakref(ld) if ld != null else null
+	var c: Variant = ld.get("_coast") if ld != null else null
+	if not (c is Object) or not is_instance_valid(c) or not bool((c as Object).call("active")):
+		return Callable()
+	return Callable(c, "wet_at")
 
 
 ## A living vehicle's spots for ONE of its spaces: its sleep space lies on

@@ -80,6 +80,7 @@ var _scratch_rng := RandomNumberGenerator.new()
 ## used to run on every settings-tab open (sometimes twice). Keyed by site +
 ## sim year so relocation/new data recomputes.
 var _climo_cache: Dictionary = {}
+var _coast_loader: WeakRef = null
 var _climo_cache_key := ""
 
 ## hazard id -> Array[{from_abs, to_abs, base, id}], sorted by from_abs.
@@ -345,7 +346,8 @@ func _resolve_hazard(id: String, abs_hours: float, sample: Dictionary) -> Dictio
 	# Layer 2 — measured drivers. Also SHAPES layer 1: a flat six-hour alert box
 	# becomes an hourly curve with a real peak.
 	var measured := 0.0
-	if bool(sample.get("has_data", false)):
+	var surge := id == "storm_surge"
+	if bool(sample.get("has_data", false)) or (surge and sample.has("twl_m")):
 		measured = HazardEvaluators.evaluate(id, sample)
 		if measured > 0.005:
 			source = "aq" if bool(sample.get("has_aq", false)) else "weather"
@@ -368,7 +370,8 @@ func _resolve_hazard(id: String, abs_hours: float, sample: Dictionary) -> Dictio
 	# Layer 3 — climatology synthesis, ONLY where layers 1 and 2 have no DATA
 	# at this instant (not merely no event). Synthesising onto a day we can
 	# actually measure would invent smoke over a verifiably clean sky.
-	if sev <= 0.005 and not bool(sample.get("has_data", false)):
+	# Storm surge is the Coast's sea level: never synthesised.
+	if sev <= 0.005 and not surge and not bool(sample.get("has_data", false)):
 		sev = _climatology_severity(id, abs_hours)
 		if sev > 0.005:
 			source = "climatology"
@@ -467,7 +470,26 @@ func _sample_at(abs_hours: float) -> Dictionary:
 			and is_finite(_dust_ground)) else 1.0
 	if is_finite(_heat_threshold_c):
 		out["heat_threshold_c"] = _heat_threshold_c
+	# The sea (F-005): total water level and flood thresholds.
+	var coast := _coast_service()
+	if coast != null:
+		out.merge(coast.call("hazard_sample", abs_hours) as Dictionary, true)
 	return out
+
+
+## The loader's sea service, only when one exists (never made from here: a
+## world with no sea has none). The loader is found once per Main.
+func _coast_service() -> Object:
+	if _main_node == null or not is_instance_valid(_main_node):
+		return null
+	var ld: Node = _coast_loader.get_ref() as Node if _coast_loader != null else null
+	if ld == null or not is_instance_valid(ld) or not _main_node.is_ancestor_of(ld):
+		ld = _main_node.find_child("TerrainLoader", true, false)
+		_coast_loader = weakref(ld) if ld != null else null
+	if ld == null:
+		return null
+	var c: Variant = ld.get("_coast")
+	return c if c is Object and is_instance_valid(c) else null
 
 
 ## Rain (mm) over the player's dry window (ExtremeWeatherPrefs.dust_dry_hours)
@@ -825,6 +847,10 @@ func _climatology_stats() -> Dictionary:
 		var e := float(loader.call("get_min_elevation_m"))
 		if is_finite(e):
 			out["min_elevation_m"] = e
+	if loader != null and loader.has_method("coast_is_coastal"):
+		var c: Variant = loader.call("coast_is_coastal")
+		if c is bool:
+			out["coastal"] = c
 	_climo_cache = out.duplicate(true)
 	_climo_cache_key = cache_key
 	return out

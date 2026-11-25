@@ -765,6 +765,13 @@ func _step_chore(abs_hours: float, dt_hours: float, ctx: Dictionary) -> Dictiona
 		retry_at[CHORE_ACTIVITY] = abs_hours + RETRY_BACKOFF_H
 		_finish(ctx, false)
 		return {}
+	# The tide (F-005): nobody works where seawater stands. The job waits for
+	# the water to go down, as for bad weather.
+	var sea_wet: Callable = ctx.get("sea_wet", Callable())
+	if sea_wet.is_valid() and bool(sea_wet.call(target_pos.x, target_pos.y)):
+		retry_at[CHORE_ACTIVITY] = abs_hours + RETRY_BACKOFF_H
+		_finish(ctx, false)
+		return {}
 	if (chore.get("row_spine", []) as Array).size() >= 2:
 		# The line moves down the plot as the work gets done.
 		var was := pos
