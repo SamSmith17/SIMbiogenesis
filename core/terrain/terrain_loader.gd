@@ -214,6 +214,16 @@ var _imagery_sharp := ImagerySources.SHARP_SHARPEST
 var _history_rec: Dictionary = {}
 var _shoreline: ShorelineHistory = null
 var _history_deferred := false
+## The sea (SeaLevelService, a child "Coast" made on first use) and the
+## world's record (world.json terrain_imagery.coast). The coarse grid's
+## ocean + the seabed under a DEM's flat sea are worked out in compose.
+var _coast_rec: Dictionary = {}
+var _coast: SeaLevelService = null
+var _coast_coarse: Dictionary = {}
+var _seabed_key := ""
+var _seabed_base := PackedFloat32Array()
+var _seabed_detail_key := ""
+var _seabed_detail := PackedFloat32Array()
 var _imagery_tag_tier := {}
 var _imagery_tag_shown := {}
 ## The cache key each layer was last asked for. A result with another key is
@@ -967,6 +977,13 @@ func _resolve_location() -> void:
 	if _shoreline != null and is_instance_valid(_shoreline):
 		_shoreline.queue_free()
 	_shoreline = null
+	_coast_rec = {}
+	if _coast != null and is_instance_valid(_coast):
+		_coast.queue_free()
+	_coast = null
+	_coast_coarse = {}
+	_seabed_key = ""
+	_seabed_detail_key = ""
 	_imagery_tag_tier.clear()
 	_imagery_tag_shown.clear()
 	_imagery_tag_key.clear()
@@ -984,6 +1001,7 @@ func _resolve_location() -> void:
 		_imagery_mode = "saved" if str(ti.get("mode", "local")) == "saved" and _imagery_saved_tier >= 0 else "local"
 		_imagery_sharp = ImagerySources.sharp_preference(ti.get("sharp", ""))
 		_history_rec = ti.get("history", {}) if ti.get("history", {}) is Dictionary else {}
+		_coast_rec = ti.get("coast", {}) if ti.get("coast", {}) is Dictionary else {}
 		# A download that fails falls back to the imported imagery, else to the
 		# tier this world was last shown at (still on disk from that visit).
 		_imagery_fallback_tier = _imagery_saved_tier if _imagery_saved_tier >= 0 \
@@ -4547,6 +4565,9 @@ func world_imagery_record() -> Dictionary:
 	var hist := _shoreline.record() if _shoreline != null and is_instance_valid(_shoreline) else _history_rec
 	if not hist.is_empty():
 		out["history"] = hist
+	var coast_rec := _coast.record() if _coast != null and is_instance_valid(_coast) else CoastRecord.sparse(_coast_rec)
+	if not coast_rec.is_empty():
+		out["coast"] = coast_rec
 	return out
 
 
@@ -4562,6 +4583,86 @@ func shoreline_history() -> ShorelineHistory:
 	return _shoreline
 
 
+## The sea at a coastal world (core/coast/): the tide-following plane, its
+## reach mask, the queries (wet_at, flood_depth_at, in_intertidal). Made on
+## first ask.
+func coast() -> SeaLevelService:
+	if _coast == null or not is_instance_valid(_coast):
+		_coast = SeaLevelService.new()
+		_coast.name = "Coast"
+		_coast.setup(self, _lat, _lon, _coast_rec)
+		add_child(_coast)
+		_coast.changed.connect(_on_shoreline_changed_for_veg)
+		if not _coast_coarse.is_empty():
+			_coast.set_coarse(_coast_coarse)
+	return _coast
+
+
+## The ocean mask's answer for the hazard profile: true / false once the
+## coarse grid is built, null before.
+func coast_is_coastal() -> Variant:
+	if _coast_coarse.is_empty():
+		return null
+	return bool(_coast_coarse.get("sea", false))
+
+
+## Whether the seabed goes under a DEM's flat sea (the world's coast record).
+func _seabed_wanted() -> bool:
+	var r := CoastRecord.normalize(_coast.record() if _coast != null and is_instance_valid(_coast) else _coast_rec)
+	if r.has("on") and not bool(r["on"]):
+		return false
+	return bool(r.get("seabed", true))
+
+
+## The coarse base grid with a seabed under its flat sea (OceanMask.seabed,
+## blended into the cached Terrarium depths), and what it found about the sea
+## for the coast service. Cached on the grid's contents.
+func _base_with_seabed(grid: PackedFloat32Array) -> PackedFloat32Array:
+	var want := _seabed_wanted()
+	var key := "%d|%d|%s" % [hash(grid), grid.size(), str(want)]
+	if key == _seabed_key:
+		return _seabed_base.duplicate()
+	var half := _built_extent * 0.5 if _built_extent > 0.0 else _half_extent
+	var res: Dictionary
+	if want:
+		res = OceanMask.seabed(grid, MESH_RES, MESH_RES, half, 0.0,
+			SeaLevelService.cached_bathy(_lat, _lon, _half_extent))
+	else:
+		var an := OceanMask.analyse(grid, MESH_RES, MESH_RES, 0.0)
+		res = {"grid": grid, "changed": 0, "sea": an["sea"], "flat": an["flat"], "seeds": an["seeds"],
+			"tier": "none", "bathy_used": false}
+	_seabed_key = key
+	_seabed_base = res["grid"]
+	_coast_coarse = {"seeds": OceanMask.mask_bytes(res["seeds"]), "n": MESH_RES, "half": half,
+		"sea": bool(res["sea"]), "flat": bool(res["flat"]), "seabed": int(res["changed"]) > 0,
+		"seabed_tier": str(res["tier"]), "bathy_used": bool(res["bathy_used"])}
+	if int(res["changed"]) > 0:
+		print("TerrainLoader: seabed under the DEM's flat sea - %d coarse cells (%s%s)" % [
+			int(res["changed"]), str(res["tier"]), ", Terrarium offshore" if bool(res["bathy_used"]) else ""])
+	if _coast != null and is_instance_valid(_coast):
+		_coast.call_deferred("set_coarse", _coast_coarse)
+	elif bool(res["sea"]):
+		call_deferred("coast")
+	return _seabed_base.duplicate()
+
+
+## The raw hi-res DEM with a seabed under its flat sea, blended into the
+## coarse seabed offshore so the two meet at the patch's edge.
+func _detail_with_seabed(grid: PackedFloat32Array) -> PackedFloat32Array:
+	if not _seabed_wanted() or not bool(_coast_coarse.get("flat", false)):
+		return grid.duplicate()
+	var key := "%d|%d|%s" % [hash(grid), grid.size(), _seabed_key]
+	if key == _seabed_detail_key:
+		return _seabed_detail.duplicate()
+	var res := OceanMask.seabed(grid, _detail_elev_cols, _detail_elev_rows, _detail_half_extent, 0.0,
+		{"grid": _seabed_base, "n": MESH_RES, "half": _built_extent * 0.5 if _built_extent > 0.0 else _half_extent})
+	_seabed_detail_key = key
+	_seabed_detail = res["grid"]
+	if int(res["changed"]) > 0:
+		print("TerrainLoader: seabed under the hi-res DEM's flat sea - %d cells" % int(res["changed"]))
+	return _seabed_detail.duplicate()
+
+
 ## The lake's shore band (ShorelineHistory.in_shore) as an extra vegetation
 ## exclusion, (x, z) -> bool; an invalid Callable when there is none yet.
 ## Records what the scatter used, so a mask that lands later can rescatter.
@@ -4569,19 +4670,32 @@ var _veg_shore_sig := ""
 
 
 func _veg_shore_fn() -> Callable:
-	if _shoreline == null or not is_instance_valid(_shoreline) or not _shoreline.shore_ready():
+	var sh: ShorelineHistory = null
+	if _shoreline != null and is_instance_valid(_shoreline) and _shoreline.shore_ready():
+		sh = _shoreline
+	var co: SeaLevelService = null
+	if _coast != null and is_instance_valid(_coast) and not _coast.shore_signature().is_empty():
+		co = _coast
+	if sh == null and co == null:
 		return Callable()
-	var sh := _shoreline
-	return func(x: float, z: float) -> bool: return is_instance_valid(sh) and sh.in_shore(x, z)
+	return func(x: float, z: float) -> bool:
+		if sh != null and is_instance_valid(sh) and sh.in_shore(x, z):
+			return true
+		return co != null and is_instance_valid(co) and co.in_intertidal(x, z)
+
+
+## The lake's shore band and the sea's intertidal band, as one string.
+func _veg_shore_signature() -> String:
+	var a := _shoreline.shore_signature() if _shoreline != null and is_instance_valid(_shoreline) else ""
+	var b := _coast.shore_signature() if _coast != null and is_instance_valid(_coast) else ""
+	return "" if a.is_empty() and b.is_empty() else a + "#" + b
 
 
 ## The reach mask is built over several frames after the water, so the forest
 ## may already be scattered without it: scatter again once, when the band
 ## first appears or changes (never when it goes away).
 func _on_shoreline_changed_for_veg() -> void:
-	if _shoreline == null or not is_instance_valid(_shoreline):
-		return
-	var sig := _shoreline.shore_signature()
+	var sig := _veg_shore_signature()
 	if sig.is_empty() or sig == _veg_shore_sig:
 		return
 	if not _auto_veg_generated or _load_sequence_active or not _built:
@@ -5250,6 +5364,9 @@ func _attach_water() -> void:
 		still_only.append(item)
 	# A gauged lake is drawn by ShorelineHistory's level plane instead.
 	still_only = shoreline_history().filter_still(still_only)
+	# Bays and estuaries are the sea's while the tide-following plane stands.
+	if bool(_coast_coarse.get("sea", false)):
+		still_only = coast().filter_still(still_only)
 	var node := WaterBuilder.build_water_node(
 		still_only, coarse_elev, MESH_RES, _built_extent, _built_center_elev,
 		_detail_surface_grid, detail_res, _detail_extent_m(), _seam_feather_m)
@@ -9098,8 +9215,8 @@ func _begin_osm_vegetation_refetch() -> void:
 
 
 ## Natural DEM + user sculpt edits — no road/site flatten.
-func _compose_base_footing_grid(apply_user_edits: bool = true) -> PackedFloat32Array:
-	var grid := _base_dem_grid.duplicate()
+func _compose_base_footing_grid(apply_user_edits: bool = true, seabed: bool = true) -> PackedFloat32Array:
+	var grid := _base_with_seabed(_base_dem_grid) if seabed else _base_dem_grid.duplicate()
 	if apply_user_edits and _terrain_edits != null:
 		grid = _terrain_edits.apply_to(grid)
 	return grid
@@ -9114,7 +9231,7 @@ func _compose_detail_surface(apply_user_edits: bool = true) -> PackedFloat32Arra
 	if _terrain_edits != null:
 		_terrain_edits.ensure_detail(res, extent)
 	var grid := TerrainBuilder.apply_detail_vertical_offset(
-		_detail_elev_grid.duplicate(), _detail_vertical_offset)
+		_detail_with_seabed(_detail_elev_grid), _detail_vertical_offset)
 	var coarse := _compose_base_footing_grid(false)
 	grid = TerrainBuilder.feather_detail_to_coarse(
 		grid, res, extent, coarse, MESH_RES, _built_extent, _built_center_elev, _seam_feather_m)
@@ -9137,9 +9254,13 @@ func _compose_terrain_grids(apply_user_edits: bool = true) -> Dictionary:
 	_detail_vertical_offset = 0.0
 	_seam_feather_m = TerrainBuilder.DEFAULT_FEATHER_M
 	if _detail_elev_done and not _detail_elev_grid.is_empty():
+		# Measured against the coarse grid WITHOUT its seabed: both DEMs' seas
+		# sit at 0 there, so the seabed (deeper on one grid than the other near
+		# the patch edge) never moves the alignment of the land.
+		var coarse_raw := _compose_base_footing_grid(apply_user_edits, false)
 		_detail_vertical_offset = TerrainBuilder.compute_detail_vertical_offset(
 			_detail_elev_grid, _detail_elev_cols, _detail_extent_m(),
-			coarse_foot, MESH_RES, _built_extent, _built_center_elev)
+			coarse_raw, MESH_RES, _built_extent, _built_center_elev)
 		if absf(_detail_vertical_offset) > 20.0:
 			push_warning("TerrainLoader: detail vertical offset %.1f m — verify DEM cache/sources" \
 				% _detail_vertical_offset)
@@ -9147,7 +9268,7 @@ func _compose_terrain_grids(apply_user_edits: bool = true) -> Dictionary:
 			_detail_elev_grid, _detail_vertical_offset)
 		_seam_feather_m = TerrainBuilder.compute_adaptive_feather_m(
 			aligned, _detail_elev_cols, _detail_extent_m(),
-			coarse_foot, MESH_RES, _built_extent, _built_center_elev)
+			coarse_raw, MESH_RES, _built_extent, _built_center_elev)
 	var detail_surf := _compose_detail_surface(apply_user_edits)
 	var built_visual := coarse_foot
 	var built_collision := coarse_foot
@@ -10217,7 +10338,7 @@ func _auto_veg_ctx() -> Dictionary:
 	# OSM fetch window is smaller than the 30 km terrain shell.
 	var thin_half := maxf(_osm_half_extent, _half_extent)
 	var shore_fn := _veg_shore_fn()
-	_veg_shore_sig = _shoreline.shore_signature() if shore_fn.is_valid() else ""
+	_veg_shore_sig = _veg_shore_signature() if shore_fn.is_valid() else ""
 	return {
 		# A gauged lake's shore band: everything its record ever covered.
 		"exclude_fn": shore_fn,
@@ -12804,6 +12925,8 @@ func _on_terrain_tiles_changed(keys: Array) -> void:
 	var wn := get_node_or_null("WaterNetwork")
 	if wn != null and wn.has_method("on_terrain_tiles_changed"):
 		wn.call("on_terrain_tiles_changed", keys)
+	if _coast != null and is_instance_valid(_coast):
+		_coast.terrain_changed()
 
 
 var _water_redrape_pending := false

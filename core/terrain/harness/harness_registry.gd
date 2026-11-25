@@ -30,6 +30,7 @@ const WORLD_ALIASES := {
 	"mtvernon": ["mount vernon", "mt. vernon", "mt vernon", "faketown"],
 	"walton": ["made up road", "walton"],
 	"burningman": ["black rock city", "burning man"],
+	"newport": ["newport coast"],
 }
 const ALIAS_SYNONYMS := {
 	"mt_vernon": "mtvernon", "mt-vernon": "mtvernon", "mountvernon": "mtvernon",

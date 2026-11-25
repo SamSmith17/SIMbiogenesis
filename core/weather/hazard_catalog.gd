@@ -196,7 +196,9 @@ const HAZARDS: Dictionary = {
 		"icon": "🌊",
 		"blurb": "Wind-driven sea rise floods coastal sites well beyond the normal tide line.",
 		"category": "water",
-		"simulated": false,
+		# Simulated by the Coast (F-005): the sea's total water level against
+		# NOAA's flood thresholds; no sea, no surge.
+		"simulated": true,
 		"vtec": ["SS"],
 		"drivers": ["wind_speed_10m", "coastline"],
 		"default_enabled": true,

@@ -115,7 +115,7 @@ static func from_vtec_history(events_by_year: Dictionary,
 ## offline-testable:
 ##   {annual_precip_mm, max_month_wind_ms, longest_dry_days, summer_max_c,
 ##    winter_min_c, annual_snow_cm, max_rain_24h_mm, hours_above_35c,
-##    latitude, min_elevation_m}
+##    latitude, min_elevation_m, coastal (optional bool: the ocean mask)}
 ## Missing keys degrade to RISK_UNKNOWN for the hazards that need them, which
 ## the UI renders as an empty bar plus "unknown", never as "safe".
 static func from_climatology(stats: Dictionary) -> Dictionary:
@@ -167,9 +167,14 @@ static func from_climatology(stats: Dictionary) -> Dictionary:
 	# at hurricane risk because it happens to sit at 25 degrees.
 	var lat := _num(stats, "latitude")
 	var min_elev := _num(stats, "min_elevation_m")
-	if is_finite(lat) and is_finite(min_elev):
+	var has_mask := stats.has("coastal")
+	if is_finite(lat) and (has_mask or is_finite(min_elev)):
 		var tropical := absf(lat) >= 8.0 and absf(lat) <= 35.0
-		var coastal := min_elev < 10.0
+		# The ocean mask (OceanMask: sea connected to the map's edge) when the
+		# terrain has said; else low ground — but never ground BELOW sea level,
+		# which is an inland basin (Bombay Beach, −72 m, 140 km from the sea).
+		var coastal := bool(stats["coastal"]) if has_mask \
+			else (min_elev < 10.0 and min_elev > -1.0)
 		if tropical and coastal:
 			_set_level(out, "damaging_winds", HazardCatalog.RISK_HIGH)
 			_set_level(out, "storm_surge", HazardCatalog.RISK_HIGH)

@@ -918,6 +918,14 @@ Godot.exe.exe --headless --path . --script core/terrain/terrain_imagery_plan_sel
 # It covers saved -> my quality OFFLINE (the cached layers load at my tier,
 # the rest fall back to the saved copy) -> online -> saved again, and that
 # world.json follows each switch.
+# The Coast (offline — TideHarmonics vs NOAA at two stations and three
+# years, HW/LW timing, no New Year seam, the clock's UTC rule, TwlModel,
+# CO-OPS / Open-Meteo Marine parsers, the harmonic fit, OceanMask incl.
+# Bombay Beach not a coast, the seabed, fine seeds, sea lane bins;
+# EXPECTED_CHECKS):
+Godot.exe.exe --headless --path . --script core/coast/coast_selftest.gd
+# The same on the Newport Coast world (sandbox, network the first time):
+tools\harness.ps1 -World newport -RunScript res://tools/checks/coast_check.gd -Label coast -Timeout 1500
 # Shoreline over time (offline — LakeGauge dv parse / level at a date /
 # VERTCON shift / gauge pick, WaybackCatalog config / tilemap walk /
 # metadata / capture dedupe, the wayback source id + cache key; EXPECTED_CHECKS):
@@ -18493,6 +18501,134 @@ first ask); its record rides world.json `terrain_imagery.history`
 - Gates: `core/terrain/shoreline/shoreline_selftest.gd` (offline, real
   fixtures in testdata/) and `tools/checks/shoreline_history_check.gd`
   (Validation list).
+
+## The Coast: sea, tides, seabed, surge (core/coast/, 2026-11-25, F-005 Phases 1, 1b, 3)
+
+Plan: `plans/THE_COAST_PLAN.md` (idea F-005). Test world **"Newport Coast"
+`w6b0688653fa9`** (South Beach OR, CO-OPS 9435380), harness alias `newport`;
+`tools/sysdesign/create_world.gd --lat= --lon= --label=` makes such a world.
+- **Before this, a coastal world had no sea.** With an OpenTopography key the
+  DEMs flatten the ocean: USGS 3DEP / COP90 / SRTMGL1 at exactly 0 (Newport's
+  USGS sea is 1.12 m BELOW local mean sea level), SRTMGL3 as NoData (47 % of
+  Newport's base grid). It drew as a grey plateau.
+- **The level is a `TwlModel`**: a PURE FUNCTION OF THE SIM CLOCK (terms
+  datum / offset / trend / harmonic / series, summed, in the DEM's datum), so
+  the sea scrubs backwards, time-lapses and has a lane. `blank()` = NAN = no
+  sea. `utc_j2000_h` undoes the clock's zone rule (rounded meridian + US DST
+  everywhere, so the tide jumps an hour at each daylight change like the sun);
+  pinned == `CelestialClock.abs_hours_to_julian_day_utc`. Never hand absolute
+  time to a shader.
+- **`TideHarmonics`**: Σ f·H·cos(V + u − κ) from NOAA harcon, V from Meeus
+  mean elements, f / u from Pugh & Woodworth, ALL evaluated at the instant (no
+  per-year prep, no seam at New Year). Within 2 cm RMS of NOAA's predictions at
+  South Beach and Pensacola in 2015 / 2026 / 2034, highs and lows within 6 min.
+  ~18 µs for 37 constituents (packed arrays; nodal factors memoised on N in the
+  prep dict, so don't share one prep across threads). `fit()` = least squares
+  on 9 constituents + 7 inferred by equilibrium ratio; no Sa / Ssa (a fitted
+  tide has no seasonal cycle).
+- **Sources** (`SeaLevelService`, TerrainLoader child "Coast", `coast()`):
+  the nearest NOAA CO-OPS station within 50 km (`CoopsApi`: harcon + datums,
+  keyless, cached under `terrain_cache/tides/`, 30 / 180 days, older copies
+  used offline), else Open-Meteo Marine `sea_level_height_msl` (`MarineApi`,
+  92 days back + 8 ahead, fitted; RMS 0.25 m vs NOAA off Newport — "modelled"),
+  else MSL. Network kind "tides" (+ "terrain" for the seabed tiles), checks
+  `SimkitMode.blocks` and `ImageryService.offline_for_test`.
+- **Datum**: a CO-OPS tide is about the station's MSL. It goes on NAVD88 with
+  MSL − NAVD88 (+1.124 m at 9435380) only when the hi-res DEM is a USGS rung
+  (`cached_dem_source` begins `opentopo_usgs`); global DEMs are EGM ≈ MSL
+  (shift 0, "estimated"). The loader's `_detail_vertical_offset` is added.
+  Calibration (`calibration_m`, "High tide line here" = MHHW at the player's
+  ground) is an offset term.
+- **Ocean mask** (`OceanMask`, pure): sea = cells at sea level ± 5 cm or NoData,
+  4-connected to the grid's border, AND either a DEM's FLAT sea (≥ 30 % of the
+  seeds flat) or real bathymetry deeper than 150 m. Edge-connected low ground
+  alone is NOT sea: Bombay Beach's grid reaches the Imperial Valley at −40 to
+  −70 m. `HazardRiskProfile` now takes `coastal` from it
+  (`TerrainLoader.coast_is_coastal`); its old `min_elev < 10` fallback no
+  longer counts ground below sea level (Bombay Beach had storm surge LOW).
+- **Seabed (1b)**: in the loader's compose, `_base_with_seabed` /
+  `_detail_with_seabed` put Dean's equilibrium profile h = 0.1·d^(2/3) (to an
+  8 m closure depth, then 1:300 shelf) under a FLAT DEM sea, by distance from
+  the nearest land cell; offshore (1–3 km) it blends into Terrarium depths the
+  service fetches ONCE (`terrain_cache/coast/bathy_*.json`, used from the NEXT
+  load — no mid-session terrain rebuild). Only sea cells move; never higher
+  than the DEM. Real bathymetry (keyless Terrarium DEMs) is left alone.
+  ⚠ `_built_center_elev` is the mean of the RAW base grid (computed before the
+  seabed), and the detail vertical offset / seam feather are measured against
+  the coarse grid WITHOUT its seabed (`_compose_base_footing_grid(.., false)`);
+  either change would move every saved position.
+- **The plane**: one PlaneMesh over the whole map at the level
+  (`ocean_surface.gdshader`: depth-tinted shallows, shoreline foam), masked by
+  LakeSpill's reach mask over `water_height_at` near the site (half
+  clamp(detail + 1000, 1500, 4500) m, ≤ 800², sampled 4 ms a frame, flooded on
+  a worker; seeds must also be coarse ocean, so a polder below sea level at the
+  fine grid's edge stays dry) and by the coarse ocean mask (R8 texture) beyond
+  it — never level-dependent. The spill is level-free: re-flooded only on
+  terrain change (`terrain_changed()`, 2 s debounce) or `_footing_rev`.
+  `core/terrain/water_spill.gdshaderinc` is the reach-mask block shared with
+  the lake plane (terrain_water.gdshader).
+- Bays / lagoons / tidal OSM still bodies are left out of WaterBuilder while
+  the sea stands (`is_tidal_body`). Vegetation keeps off ground the sea reaches
+  at MHHW + 0.5 m (`in_intertidal`, combined with the lake's shore band in
+  `_veg_shore_fn`).
+- Queries: `level_now`, `level_at`, `breakdown_now`, `wet_at` /
+  `wet_at_level`, `flood_depth_at`, `next_extrema`, `status`, `signature`.
+- Record: world.json `terrain_imagery.coast` (`CoastRecord`, sparse; absent
+  `on` = automatic wherever the mask finds sea; `source` auto | coops |
+  openmeteo | none; `station_id`; `calibration_m`; `seabed`).
+- UI: Terrain options → "Sea and tides" (`scenes/ui/coast_panel.gd`); timeline
+  Tracks → Add sea track (`TimelineSeaChannels`, source "sea": sea level, tide
+  alone). Credits: `noaa-coops-tides`, `open-meteo-marine`.
+- **Storm surge (Phase 3, `CoastSurge`, pure).** One hourly `series` term a
+  calendar year (UTC), `surge_<year>`, NAN where nothing is known (reads 0):
+  - at a CO-OPS station the gauge's OWN record: `hourly_height` (verified,
+    datum MSL, two half-year requests; past years cached for good, the current
+    one daily) plus the last 31 days of 6-minute `water_level` where no
+    verified hour is yet, MINUS our tide prediction, so tide + surge replays
+    the gauge exactly (tier "measured");
+  - where there is no reading (elsewhere, or past the gauge's last hour) the
+    inverse barometer, −1 cm per hPa from 1013.25 (Pugh 1987), from Open-Meteo
+    `pressure_msl` (ERA5 archive for the year + the forecast 7 days back / 16
+    ahead, cached under `terrain_cache/tides/pmsl_*`, network kind "weather");
+    no wind setup, so it underestimates hurricanes (tier "simplified", a new
+    TwlModel tier between schematic and modelled).
+  - The years nearest the clock are loaded (`SURGE_KEEP_YEARS` 3; the
+    neighbour too within 48 h of New Year). Each arrival rebuilds the model
+    and invalidates ExtremeWeather. Record key `surge` (default on; Sea and
+    tides → "Storm surge").
+- **Flood levels**: CO-OPS `floodlevels.json` (station datum) about MSL; ONE
+  agency's set, the fuller one, NOS on a tie (at South Beach NWS has no major
+  and NOS's major sits under NWS's moderate). None published: MHHW + 0.3 /
+  0.6 / 1.0 m ("estimated"). In `levels()` as minor / moderate / major (DEM
+  datum) + `flood_source`.
+- **The storm-surge hazard is simulated** (5 simulated now): the director's
+  `_sample_at` merges `coast.hazard_sample(abs_h)` (twl_m + the three bands)
+  when the loader HAS a coast (`_coast`, never made from the director);
+  `CoastSurge.severity` = 0 from 0.3 m under minor, 0.35 at minor, 0.65
+  moderate, 1.0 major; never synthesised by the climatology layer. Profile:
+  spray haze, wind up, shelter at ≥ 0.85.
+- **Consequences, no faults** (faults are F-006): `submersion_m(x, z,
+  y_world)` (0 where the reach mask says dry: behind a berm, under a roof
+  until the sea tops it), `prop_submersion_m(rec)` (ground + y_offset + a
+  record `mount_h_m`), a 2 s scan of placed props (`flooded()`; stowed
+  crates skipped) and the HUD chip (`scenes/ui/coast_flood_chip.gd`,
+  HudLayout top centre, made on the first flood: band + "N things in
+  seawater", tooltip with depths). NPC chores wait while their spot is under
+  seawater (bridge ctx `sea_wet` → engine `_make_ctx` → `NpcAgent._step_chore`,
+  the unsafe-weather backoff). `_weather_sig` includes the coast's
+  signature, so a surge year arriving cuts a rendered range.
+- King tides: `next_king_tide(days)` = the next predicted high over MHHW +
+  0.25 m with the Moon's phase and perigee, in the panel. Surge lane
+  `sea_surge` (TimelineSeaChannels); the panel's surge / flood / king-tide
+  lines.
+- Gates: `core/coast/coast_selftest.gd` (offline, 159 checks) and
+  `tools\harness.ps1 -World newport -RunScript res://tools/checks/coast_check.gd -Label coast -Timeout 1500`
+  and `tools\harness.ps1 -World newport -RunScript res://tools/checks/coast_surge_check.gd -Label coast_surge -Timeout 1500`
+  (the 3 January 2022 king tide replayed).
+- Not done: waves (2), sea-level trend and scenarios (5), tsunami (4), marine
+  energy (6); wind setup in the parametric surge; graph nodes' own submersion
+  (props only); a tour stop (the tour's three worlds have no sea); the
+  click-on-a-photo calibration; a UTC-correct clock.
 
 ## SCADA process designer (core/scada/, 2026-11-15, all 9 phases)
 

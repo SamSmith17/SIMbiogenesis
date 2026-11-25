@@ -253,11 +253,11 @@ func _test_catalog_integrity() -> void:
 			HazardCatalog.notify_threshold(id) > 0.0
 				and HazardCatalog.notify_threshold(id) <= 1.0)
 
-	# The four this pass actually simulates. If a fifth appears here without a
+	# The five simulated (storm surge by the Coast). If another appears here without a
 	# resolver, the director will silently produce nothing for it.
 	var sim := HazardCatalog.simulated_ids()
-	_check("catalog: 4 simulated hazards", sim.size() == 4, "got %s" % str(sim))
-	for id: String in ["wildfire_smoke", "dust_storm", "damaging_winds", "heatwave"]:
+	_check("catalog: 5 simulated hazards", sim.size() == 5, "got %s" % str(sim))
+	for id: String in ["wildfire_smoke", "dust_storm", "damaging_winds", "heatwave", "storm_surge"]:
 		_check("catalog: %s is simulated" % id, HazardCatalog.is_simulated(id))
 	# Blackout is the one hazard with no meteorological observable; it must not
 	# claim VTEC codes or the risk profile will report it as never observed.
@@ -607,11 +607,11 @@ func _test_prefs_roundtrip() -> void:
 	ExtremeWeatherPrefs.set_intensity(NAN)
 	_check("prefs: NaN intensity -> 1.0", _approx(ExtremeWeatherPrefs.intensity, 1.0))
 
-	# is_active gates on BOTH opt-in and "does a resolver exist" — the seven
+	# is_active gates on BOTH opt-in and "does a resolver exist" — the six
 	# unsimulated hazards stay toggleable for the risk display but never render.
-	ExtremeWeatherPrefs.set_enabled("storm_surge", true)
+	ExtremeWeatherPrefs.set_enabled("blizzard", true)
 	_check("prefs: unsimulated hazard is never active",
-		not ExtremeWeatherPrefs.is_active("storm_surge"))
+		not ExtremeWeatherPrefs.is_active("blizzard"))
 	ExtremeWeatherPrefs.set_enabled("wildfire_smoke", true)
 	_check("prefs: simulated + enabled is active",
 		ExtremeWeatherPrefs.is_active("wildfire_smoke"))
@@ -689,7 +689,7 @@ func _test_hazard_profiles() -> void:
 	# An unsimulated hazard has no profile and must degrade to nothing rather
 	# than crash — the seven catalog-only rows all take this path.
 	_check("profile: unsimulated -> blank",
-		not HazardState.is_active(HazardEvaluators.state_for("storm_surge", 1.0)))
+		not HazardState.is_active(HazardEvaluators.state_for("blizzard", 1.0)))
 	_check("profile: unknown id -> blank",
 		not HazardState.is_active(HazardEvaluators.state_for("nope", 1.0)))
 	_check("profile: zero severity -> blank",

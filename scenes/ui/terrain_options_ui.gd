@@ -38,6 +38,9 @@ var _auto_veg_density_spin: SpinBox = null
 ## "Shoreline over time" (archived drape + gauged lake level).
 const _SHORE_PANEL := preload("res://scenes/ui/shoreline_history_panel.gd")
 var _shore_panel: Control = null
+## "Sea and tides" (core/coast/ SeaLevelService).
+const _COAST_PANEL := preload("res://scenes/ui/coast_panel.gd")
+var _coast_panel: Control = null
 var _cache_cb: CheckBox = null
 var _status_lbl: Label = null
 
@@ -89,6 +92,8 @@ func bind_loader(loader: Node) -> void:
 	_maybe_opentopo_hint()
 	if _shore_panel != null:
 		_shore_panel.call("bind", loader)
+	if _coast_panel != null:
+		_coast_panel.call("bind", loader)
 
 
 func set_status(msg: String, kind: String = "info") -> void:
@@ -188,6 +193,9 @@ func _build_ui() -> void:
 	_build_poi_ui(_body)
 	_shore_panel = _SHORE_PANEL.new()
 	_body.add_child(_shore_panel)
+	_coast_panel = _COAST_PANEL.new()
+	_coast_panel.name = "CoastPanel"
+	_body.add_child(_coast_panel)
 
 	_roads_cb = _add_toggle(_body, "Flatten roads",
 		"Level highway corridors on the hi-res DEM grid (the hi-res patch only)", _on_roads_toggled)

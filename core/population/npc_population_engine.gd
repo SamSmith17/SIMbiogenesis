@@ -626,6 +626,8 @@ func _make_ctx(ctx_in: Dictionary) -> Dictionary:
 		"bed_spot_of": ctx_in.get("bed_spot_of", Callable()),
 		"seat_spot_of": ctx_in.get("seat_spot_of", Callable()),
 		"no_go": ctx_in.get("no_go", []),
+		# The sea's reach (F-005): chores under seawater wait.
+		"sea_wet": ctx_in.get("sea_wet", Callable()),
 		# Weather comfort (NpcComfort): this hour's pulls, the shade / warmth
 		# spot finder, and a person's own bed for sheltering in it. Forwarded
 		# here or the full tier never takes cover while the light tier does.

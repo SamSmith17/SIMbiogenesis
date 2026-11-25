@@ -278,6 +278,16 @@ usage; confirm each provider's live attribution string before release.**
   - License: U.S. Government work (public domain) · Attribution: **"Kp: NOAA SWPC · Aurora: NOAA SWPC OVATION"**
   - Status: verified
 
+- **NOAA CO-OPS (Tides & Currents)** — harmonic constituents and tidal datums for the tide at coastal worlds (`noaa-coops-tides`).
+  - Source: https://api.tidesandcurrents.noaa.gov/mdapi/prod/ (stations, harcon, datums; cached under `terrain_cache/tides/`; fixtures in `core/coast/testdata/`, incl. 48 h of NOAA predictions used to check the predictor)
+  - License: U.S. Government work (public domain) · Attribution: **"Tides: NOAA CO-OPS (Tides & Currents)"**
+  - Status: verified
+
+- **Open-Meteo Marine** — modelled hourly sea level (`sea_level_height_msl`), fitted to tidal harmonics for coasts with no NOAA station (`open-meteo-marine`).
+  - Source: https://open-meteo.com/en/docs/marine-weather-api
+  - License: `CC-BY-4.0` · Attribution: **"Sea level: Open-Meteo Marine (Open-Meteo.com)"**
+  - Status: pending-verification
+
 - **GFZ Potsdam Kp index** (Matzka et al. 2021, doi:10.5880/Kp.0001) — the Kp archive since 1932, for the aurora at any past time.
   - Source: https://kp.gfz.de (JSON API, one month per request)
   - License: `CC-BY-4.0` · Attribution: **"Kp: GFZ Potsdam (CC BY 4.0)"**
