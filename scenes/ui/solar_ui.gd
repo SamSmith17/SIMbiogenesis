@@ -246,6 +246,37 @@ var current_aux_generation_kw : float = 0.0
 ## current_aux_generation_kw.
 var current_graph_dc_kw : float = 0.0
 var current_load_kw : float = 0.0
+## F-021: what the battery gives besides the AC delivered (the inverter's idle
+## draw and conversion loss). current_load_kw stays the AC delivered; the
+## battery integrates load + dc. 0 while the world has the DC path off.
+var current_dc_kw : float = 0.0
+var current_idle_kw : float = 0.0
+var current_inv_loss_kw : float = 0.0
+## Per-world switch (decision D1): off on every world saved before F-021
+## (apply_save_state reads an absent key as false), on for new worlds.
+var energy_dc_path : bool = true
+## The player's inverter switch (D4): off = no AC and no idle draw.
+var inverter_switched_on : bool = true
+## The site's inverters as one InverterModel (SystemGraphView sends it);
+## empty = none known.
+var inverter_model : Dictionary = {}
+## The charge controller's MPPT efficiency (D2): with the DC path on, solar
+## that charges the battery never passes the inverter, so the PV chain uses
+## this instead of INVERTER_EFFICIENCY. 0 = not known (MPPT_EFF_DEFAULT).
+var pv_mppt_efficiency : float = 0.0
+const MPPT_EFF_DEFAULT : float = 0.98  # estimate when the controller has none
+## Checks only (tools/bench/dc_energy_pin.gd): the DC path on but neutral
+## (no inverter cost, the PV chain at INVERTER_EFFICIENCY) must reproduce the
+## path-off hashes exactly.
+var dc_neutral_for_test : bool = false
+## F-021 Phase 2: the DC loads the graph sends (GraphDcLoad.compute: direct
+## kW incl. converter losses + controller load terminals with their cut-off),
+## and which load terminals are cut off now ({ctrl id: true}).
+var dc_loads : Dictionary = {}
+var _lvd_cut : Dictionary = {}
+## The render's own copy of the cut (SimBakeStepper steps it).
+var render_lvd_cut : Dictionary = {}
+var current_dc_load_kw : float = 0.0
 var battery_kwh_stored : float = 8.0  # Start at 50% of 16 kWh
 ## Set by apply_save_state: the next graph capacity sync is initialisation (see
 ## apply_from_graph) and must keep the restored kWh.
@@ -338,6 +369,8 @@ var _csv_graph_source_path: String = ""
 signal power_availability_changed(available: bool)
 ## Emitted when low-SOC or inverter overload cuts AC output (true = shutdown active).
 signal ac_shutdown_changed(active: bool, reason: String)
+## F-021: the DC path or the inverter switch changed (settings, cards).
+signal energy_path_changed()
 
 var main_node : Node = null
 var _cached_time_ui : Control = null
@@ -2560,7 +2593,7 @@ func _apply_battery_full_throttle() -> void:
 	# When battery is nearly full (>95%), throttle solar to match load
 	# What the array must cover once the battery takes nothing: the load less
 	# any other generation already feeding the bus.
-	var need_kw : float = maxf(current_load_kw - current_aux_generation_kw - current_graph_dc_kw, 0.0)
+	var need_kw : float = maxf(current_load_kw + current_dc_kw - current_aux_generation_kw - current_graph_dc_kw, 0.0)
 	if battery_percent_val >= 95.0 and _raw_solar_kw > need_kw:
 		# Gradually increase throttling as battery fills
 		var throttle_factor : float = (battery_percent_val - 95.0) / 5.0  # 0 at 95%, 1 at 100%
@@ -2945,7 +2978,7 @@ func _calculate_solar_power() -> void:
 	var temp_factor : float = 1.0 + TEMP_COEFFICIENT * (cell_temp - 25.0)
 	temp_factor = clampf(temp_factor, 0.7, 1.05)
 	
-	var system_efficiency : float = INVERTER_EFFICIENCY * WIRING_LOSSES * MISMATCH_LOSSES * SOILING_FACTOR * DEGRADATION
+	var system_efficiency : float = _pv_chain_eff() * WIRING_LOSSES * MISMATCH_LOSSES * SOILING_FACTOR * DEGRADATION
 	var irradiance_ratio : float = poa_irradiance / STC_IRRADIANCE
 	var dc_power_kw : float = PEAK_CAPACITY_KW * irradiance_ratio * temp_factor
 	
@@ -3106,7 +3139,7 @@ func _compute_solar_kw(sun_el_deg: float, sun_az_deg: float, has_real_ghi: bool,
 	var t_factor : float = clampf(1.0 + TEMP_COEFFICIENT * (t_cell - 25.0), 0.7, 1.05)
 
 	# --- DC → AC output ---
-	var sys_eff : float = INVERTER_EFFICIENCY * WIRING_LOSSES * MISMATCH_LOSSES * SOILING_FACTOR * DEGRADATION
+	var sys_eff : float = _pv_chain_eff() * WIRING_LOSSES * MISMATCH_LOSSES * SOILING_FACTOR * DEGRADATION
 	return clampf(
 		PEAK_CAPACITY_KW * (poa / STC_IRRADIANCE) * t_factor * sys_eff * SYSTEM_CALIBRATION,
 		0.0, INVERTER_MAX_SOLAR_KW)
@@ -3137,7 +3170,7 @@ func _compute_solar_kw_planes(sun_el_deg: float, sun_az_deg: float, has_real_ghi
 			cloud_frac, aod, tilt, az)
 	var t_cell   : float = t_amb + (poa / 800.0) * (NOCT - 20.0)
 	var t_factor : float = clampf(1.0 + TEMP_COEFFICIENT * (t_cell - 25.0), 0.7, 1.05)
-	var sys_eff : float = INVERTER_EFFICIENCY * WIRING_LOSSES * MISMATCH_LOSSES * SOILING_FACTOR * DEGRADATION
+	var sys_eff : float = _pv_chain_eff() * WIRING_LOSSES * MISMATCH_LOSSES * SOILING_FACTOR * DEGRADATION
 	return clampf(
 		PEAK_CAPACITY_KW * (poa / STC_IRRADIANCE) * t_factor * sys_eff * SYSTEM_CALIBRATION,
 		0.0, INVERTER_MAX_SOLAR_KW)
@@ -3502,7 +3535,8 @@ func make_sim_render_evaluator(model: Object) -> Callable:
 			else:
 				load = _modeled_load_at(abs_hours)
 				peak = load
-		return {"solar_kw": solar, "aux_kw": aux, "load_kw": load, "load_peak_kw": peak, "raw_kw": pair.x}
+		return {"solar_kw": solar, "aux_kw": aux, "load_kw": load, "load_peak_kw": peak, "raw_kw": pair.x,
+			"dc_kw": battery_dc_kw(load, render_ac_on, render_lvd_cut)}
 
 
 ## The SimRenderer's cache: while it covers the playhead, `_update_battery`
@@ -3524,12 +3558,14 @@ func prepare_live_timeline_for_render(abs_h: float, model: Object) -> EnergyTime
 	energy_timeline.configure(BATTERY_CAPACITY_KWH, CHARGE_EFFICIENCY, DISCHARGE_EFFICIENCY,
 		min_battery_kwh())
 	if energy_timeline.is_empty():
-		energy_timeline.init_anchor(abs_h, battery_kwh_stored, current_solar_kw, aux_total, current_load_kw)
+		energy_timeline.init_anchor(abs_h, battery_kwh_stored, current_solar_kw, aux_total, current_load_kw,
+			-1.0, -1.0, current_dc_kw)
 	energy_timeline.truncate_after(abs_h)
 	energy_spans.truncate_after_hours(abs_h)
 	_span_mirror_from = energy_timeline.step_of(abs_h)
 	render_aux_kw = maxf(aux_total, 0.0)
-	render_ac_on = not _soc_protect_active
+	render_ac_on = not _soc_protect_active and inverter_switched_on
+	render_lvd_cut = _lvd_cut.duplicate()
 	energy_timeline.set_evaluator(make_sim_render_evaluator(model))
 	return energy_timeline
 
@@ -3541,6 +3577,7 @@ func end_render_evaluator() -> void:
 	energy_timeline.set_evaluator(Callable())
 	render_aux_kw = NAN
 	render_ac_on = true
+	render_lvd_cut = {}
 
 
 ## After a render restores the world to the playhead: re-anchor the forward
@@ -3690,7 +3727,10 @@ func evaluate_inputs_at(abs_hours: float) -> Dictionary:
 		load = float(_observed_series.call("sample_at", abs_hours).get("load_kw", 0.0))
 	else:
 		load = _modeled_load_at(abs_hours)
-	return {"solar_kw": solar, "aux_kw": aux, "load_kw": load, "raw_kw": pair.x}
+	if not inverter_switched_on:
+		load = 0.0
+	return {"solar_kw": solar, "aux_kw": aux, "load_kw": load, "raw_kw": pair.x,
+		"dc_kw": battery_dc_kw(load, inverter_switched_on)}
 
 
 ## Auxiliary generation (wind/hydro + graph DC generation) at an absolute-
@@ -4069,14 +4109,18 @@ func _publish_ac_power_bus(force: bool = false) -> void:
 	if apb.has_method("note_output") and main_node != null and main_node.has_method("get_absolute_hours"):
 		apb.call("note_output", is_ac_output_enabled(), float(main_node.call("get_absolute_hours")))
 	var shut := _soc_protect_active or _inverter_lockout_remaining > 0.0 \
-		or _graph_controller_destroyed
+		or _graph_controller_destroyed or not inverter_switched_on
 	var reason: String = _ac_shutdown_reason
 	if _graph_controller_destroyed and reason.is_empty():
 		reason = "controller_destroyed"
+	if not inverter_switched_on and reason.is_empty():
+		reason = "inverter_off"
 	apb.call("publish", _power_available, is_ac_output_enabled(), reason, shut, force)
 
 
 func _ac_shutdown_reason_label() -> String:
+	if not inverter_switched_on:
+		return I18n.t("Inverter switched off — no AC, no idle draw")
 	if _graph_controller_destroyed:
 		return "Controller destroyed — over-voltage fault (reset in graph view)"
 	if _soc_protect_active:
@@ -4159,10 +4203,19 @@ func _span_inputs(abs_h: float, soc: float) -> Dictionary:
 	else:
 		load = _modeled_load_at(abs_h)
 		peak = load
+	var on := inverter_switched_on
 	if soc <= min_battery_kwh() + 1e-3 and pair.y + aux <= load:
+		on = false
+	if not on:
 		load = 0.0
 		peak = 0.0
-	return {"solar_kw": pair.y, "aux_kw": aux, "load_kw": load, "load_peak_kw": peak, "raw_kw": pair.x}
+	# A stateless input: load terminals are off at or below their cut-off
+	# (no reconnect band here; the live tick and the render keep it).
+	var cut := {}
+	if not (dc_loads.get("terminals", []) as Array).is_empty() and BATTERY_CAPACITY_KWH > 0.0:
+		cut = DcLedger.lvd_step({}, soc / BATTERY_CAPACITY_KWH, dc_loads["terminals"] as Array)
+	return {"solar_kw": pair.y, "aux_kw": aux, "load_kw": load, "load_peak_kw": peak, "raw_kw": pair.x,
+		"dc_kw": battery_dc_kw(load, on, cut)}
 
 
 func _refresh_span_key() -> void:
@@ -4185,7 +4238,10 @@ func _refresh_span_key() -> void:
 		if series is Array:
 			n = (series as Array).size()
 		wx = "%s|%d" % [str(has), n]
-	var key := "%d|%d|%.4f|%s|%s" % [urev, srev, BATTERY_CAPACITY_KWH, str(_clear_sky_override), wx]
+	# F-021: the battery equation (DC path) and the inverter switch change the
+	# curve as surely as a graph edit; the stored minutes must not replay it.
+	var key := "%d|%d|%.4f|%s|%s|%s|%s|%s" % [urev, srev, BATTERY_CAPACITY_KWH, str(_clear_sky_override), wx,
+		str(energy_dc_path), str(inverter_switched_on), str(dc_neutral_for_test)]
 	if _span_key == "":
 		_span_key = key
 		return
@@ -4213,6 +4269,7 @@ func _mirror_tape_into_spans() -> void:
 	var load: PackedFloat32Array = pack["load"]
 	var peak: PackedFloat32Array = pack["peak"]
 	var raw: PackedFloat32Array = pack["raw"]
+	var dcs: PackedFloat32Array = pack.get("dc", PackedFloat32Array())
 	if _span_skip_step == base:
 		if soc.size() <= 1:
 			_span_mirror_from = energy_timeline.last_step() + 1
@@ -4223,8 +4280,9 @@ func _mirror_tape_into_spans() -> void:
 		load = load.slice(1)
 		peak = peak.slice(1)
 		raw = raw.slice(1)
+		dcs = dcs.slice(1)
 		base += 1
-	energy_spans.write_lived_run(base, soc, solar, aux, load, peak, raw)
+	energy_spans.write_lived_run(base, soc, solar, aux, load, peak, raw, dcs)
 	_span_mirror_from = energy_timeline.last_step() + 1
 
 
@@ -4235,11 +4293,11 @@ func _reanchor_after_scrub(abs_h: float, aux_total: float) -> void:
 	if not known.is_empty():
 		energy_timeline.init_anchor(abs_h, float(known["soc_kwh"]), float(known["solar_kw"]),
 			float(known["aux_kw"]), float(known["load_kw"]), float(known["raw_kw"]),
-			float(known["load_peak_kw"]))
+			float(known["load_peak_kw"]), float(known.get("dc_kw", 0.0)))
 		_span_skip_step = -1
 	else:
 		energy_timeline.init_anchor(abs_h, battery_kwh_stored, current_solar_kw, aux_total,
-			current_load_kw, _raw_solar_kw, _timeline_load_peak_kw)
+			current_load_kw, _raw_solar_kw, _timeline_load_peak_kw, current_dc_kw)
 		_span_skip_step = energy_timeline.first_step()
 	# The placeholder minute stays out of the store until the fill integrates it.
 	_span_mirror_from = energy_timeline.last_step() + 1
@@ -4264,7 +4322,7 @@ func _adopt_span_forward(abs_h: float) -> bool:
 		var s := energy_spans.sample_minute(g)
 		energy_timeline.append_known(energy_timeline.time_of_step(g), float(s["soc_kwh"]),
 			float(s["solar_kw"]), float(s["aux_kw"]), float(s["load_kw"]),
-			float(s["raw_kw"]), float(s["load_peak_kw"]))
+			float(s["raw_kw"]), float(s["load_peak_kw"]), float(s.get("dc_kw", 0.0)))
 		g += 1
 	return true
 
@@ -4298,6 +4356,7 @@ func _update_battery(_delta: float) -> void:
 	# output already uses — kept as a separate scalar (see
 	# current_graph_dc_kw) and combined here at point of use.
 	var aux_total := current_aux_generation_kw + current_graph_dc_kw
+	_refresh_dc_draw()
 	# HA only drives the battery while genuinely LIVE. In SIMULATE/PLAYBACK
 	# (including any scrubbing) the reversible EnergyTimeline owns SOC, so the
 	# battery uncharges on rewind instead of being pinned to the live reading.
@@ -4314,7 +4373,7 @@ func _update_battery(_delta: float) -> void:
 			var soc_live : float = (_ha_battery_soc_override / 100.0) * BATTERY_CAPACITY_KWH
 			battery_kwh_stored = soc_live
 			energy_timeline.record_measured(abs_h_live, soc_live,
-				current_solar_kw, aux_total, current_load_kw, _raw_solar_kw)
+				current_solar_kw, aux_total, current_load_kw, _raw_solar_kw, current_dc_kw)
 			_mirror_tape_into_spans()
 		# Update availability
 		var battery_percent_val : float = _ha_battery_soc_override
@@ -4345,7 +4404,7 @@ func _update_battery(_delta: float) -> void:
 	energy_timeline.configure(BATTERY_CAPACITY_KWH, CHARGE_EFFICIENCY, DISCHARGE_EFFICIENCY, min_kwh)
 	if energy_timeline.is_empty():
 		energy_timeline.init_anchor(abs_h, battery_kwh_stored,
-			current_solar_kw, aux_total, current_load_kw, _raw_solar_kw, _timeline_load_peak_kw)
+			current_solar_kw, aux_total, current_load_kw, _raw_solar_kw, _timeline_load_peak_kw, current_dc_kw)
 	# Inside a RENDERED range the timeline is authoritative: the render
 	# integrated the same inputs as a pure function of time, and the live
 	# `current_solar_kw` comes from the scene-sun path (cloud noise, the
@@ -4371,7 +4430,7 @@ func _update_battery(_delta: float) -> void:
 			_reanchor_after_scrub(abs_h, aux_total)
 		elif not _adopt_span_forward(abs_h):
 			# One played step — integrate with the live inputs (held across it).
-			energy_timeline.record_step(abs_h, current_solar_kw, aux_total, current_load_kw, _raw_solar_kw, _timeline_load_peak_kw)
+			energy_timeline.record_step(abs_h, current_solar_kw, aux_total, current_load_kw, _raw_solar_kw, _timeline_load_peak_kw, current_dc_kw)
 	elif abs_h < energy_timeline.start_abs_hours():
 		# Before the tape. Seeking would paint the edge sample backward across
 		# the jump. The span store fills that past from the tape's first minute.
@@ -4388,14 +4447,14 @@ func _update_battery(_delta: float) -> void:
 		# this step from what is happening now. Unchanged inputs keep replaying.
 		var cached := energy_timeline.sample_at(abs_h)
 		var cached_net := float(cached.get("solar_kw", 0.0)) + float(cached.get("aux_kw", 0.0)) \
-			- float(cached.get("load_kw", 0.0))
-		var live_net := current_solar_kw + aux_total - current_load_kw
+			- float(cached.get("load_kw", 0.0)) - float(cached.get("dc_kw", 0.0))
+		var live_net := current_solar_kw + aux_total - current_load_kw - current_dc_kw
 		if absf(cached_net - live_net) > BATTERY_CACHE_DIVERGE_KW:
 			var cut_at := _battery_last_abs_h if abs_h - _battery_last_abs_h <= 1.0 else abs_h
 			energy_timeline.truncate_after(cut_at)
 			energy_spans.truncate_after_hours(cut_at)
 			_span_mirror_from = energy_timeline.step_of(cut_at)
-			energy_timeline.record_step(abs_h, current_solar_kw, aux_total, current_load_kw, _raw_solar_kw, _timeline_load_peak_kw)
+			energy_timeline.record_step(abs_h, current_solar_kw, aux_total, current_load_kw, _raw_solar_kw, _timeline_load_peak_kw, current_dc_kw)
 	# else: paused or moving back inside the cache — pure reversible read.
 	_mirror_tape_into_spans()
 	if not _sim_render_active():
@@ -4431,11 +4490,13 @@ func _apply_playback_readouts(abs_h: float, ps: Dictionary) -> void:
 	var solar := maxf(float(ps.get("solar_kw", 0.0)), 0.0)
 	var aux := maxf(float(ps.get("aux_kw", 0.0)), 0.0)
 	var load := maxf(float(ps.get("load_kw", 0.0)), 0.0)
+	var dc := maxf(float(ps.get("dc_kw", 0.0)), 0.0)
 	_raw_solar_kw = maxf(evaluate_potential_solar_at(abs_h), solar)
-	if battery_kwh_stored >= BATTERY_CAPACITY_KWH - 1e-3 and solar + aux > load:
-		solar = maxf(load - aux, 0.0)
+	if battery_kwh_stored >= BATTERY_CAPACITY_KWH - 1e-3 and solar + aux > load + dc:
+		solar = maxf(load + dc - aux, 0.0)
 	current_solar_kw = solar
 	current_load_kw = load
+	current_dc_kw = dc
 
 
 ## Sum the instantaneous output of all auxiliary EnergySource nodes (wind,
@@ -4942,10 +5003,108 @@ func is_power_available() -> bool:
 	return _power_available
 
 
+# ==================== F-021: THE INVERTER'S BATTERY SIDE ====================
+
+## The inverter model every battery integrator reads: neutral (no cost) while
+## the world has the DC path off, so the old equation holds bit for bit.
+func ledger_inverter() -> Dictionary:
+	if not energy_dc_path or inverter_model.is_empty() or dc_neutral_for_test:
+		return InverterModel.neutral()
+	return inverter_model
+
+
+## What the battery gives besides `ac_kw` of AC delivered (DcLedger): the
+## inverter's own draw and the DC loads, with `cut` load terminals off
+## (the live set when not given).
+func battery_dc_kw(ac_kw: float, ac_on: bool, cut: Variant = null) -> float:
+	var c: Dictionary = _lvd_cut if cut == null else cut as Dictionary
+	return DcLedger.dc_kw(ac_kw, ac_on, ledger_inverter(), DcLedger.dc_loads_kw(dc_loads, c))
+
+
+## The graph's DC loads (SystemGraphView, 4 Hz with the graph closed too).
+func set_dc_loads(info: Dictionary) -> void:
+	dc_loads = info
+	var keep := {}
+	for t in (info.get("terminals", []) as Array):
+		var id := str((t as Dictionary).get("id", ""))
+		if _lvd_cut.has(id):
+			keep[id] = true
+	_lvd_cut = keep
+
+
+## Whether a controller's load output is cut off by its low-voltage disconnect.
+func load_terminal_cut(ctrl_id: String) -> bool:
+	return bool(_lvd_cut.get(ctrl_id, false))
+
+
+## The live split, refreshed before each battery step.
+func _refresh_dc_draw() -> void:
+	if not (dc_loads.get("terminals", []) as Array).is_empty() and BATTERY_CAPACITY_KWH > 0.0:
+		_lvd_cut = DcLedger.lvd_step(_lvd_cut, battery_kwh_stored / BATTERY_CAPACITY_KWH,
+			dc_loads["terminals"] as Array)
+	current_dc_load_kw = DcLedger.dc_loads_kw(dc_loads, _lvd_cut)
+	var b := DcLedger.battery_draw(current_load_kw, is_ac_output_enabled(), ledger_inverter(),
+		current_dc_load_kw)
+	current_dc_kw = float(b["dc_kw"])
+	current_idle_kw = float(b["idle_kw"])
+	current_inv_loss_kw = float(b["inv_loss_kw"])
+
+
+## The PV chain's conversion factor: INVERTER_EFFICIENCY exactly while the
+## DC path is off (the pins rely on it), the MPPT figure while it is on.
+func _pv_chain_eff() -> float:
+	if not energy_dc_path or dc_neutral_for_test:
+		return INVERTER_EFFICIENCY
+	return pv_mppt_efficiency if pv_mppt_efficiency > 0.0 else MPPT_EFF_DEFAULT
+
+
+func set_energy_dc_path(on: bool) -> void:
+	if energy_dc_path == on:
+		return
+	energy_dc_path = on
+	# The battery curve ahead was integrated with the other equation.
+	if main_node != null and main_node.has_method("get_absolute_hours"):
+		var abs_h := float(main_node.call("get_absolute_hours"))
+		energy_timeline.truncate_after(abs_h)
+		energy_spans.truncate_after_hours(abs_h)
+		_span_mirror_from = energy_timeline.step_of(abs_h)
+	_drop_rendered_ranges()
+	_refresh_dc_draw()
+	energy_path_changed.emit()
+
+
+## A rendered range integrated the other battery equation (or the other
+## inverter state): it is no longer this world's future.
+func _drop_rendered_ranges() -> void:
+	var gv := _graph_view()
+	if gv != null and gv.has_method("invalidate_sim_render_all"):
+		gv.call("invalidate_sim_render_all")
+
+
+func set_inverter_switched_on(on: bool) -> void:
+	if inverter_switched_on == on:
+		return
+	inverter_switched_on = on
+	if main_node != null and main_node.has_method("get_absolute_hours"):
+		var abs_h := float(main_node.call("get_absolute_hours"))
+		energy_timeline.truncate_after(abs_h)
+		energy_spans.truncate_after_hours(abs_h)
+		_span_mirror_from = energy_timeline.step_of(abs_h)
+	if not on:
+		current_load_kw = 0.0
+		current_load_now_kw = 0.0
+	_drop_rendered_ranges()
+	_refresh_dc_draw()
+	_publish_ac_power_bus(true)
+	_sync_power_available(get_battery_percent())
+	ac_shutdown_changed.emit(not on, "inverter_off" if not on else "")
+	energy_path_changed.emit()
+
+
 ## True when the inverter may deliver AC (not in low-SOC or overload lockout).
 func is_ac_output_enabled() -> bool:
 	return not _soc_protect_active and _inverter_lockout_remaining <= 0.0 \
-		and not _graph_controller_destroyed
+		and not _graph_controller_destroyed and inverter_switched_on
 
 
 func set_graph_controller_destroyed(active: bool) -> void:
@@ -5491,6 +5650,9 @@ func apply_from_graph(data: Dictionary) -> void:
 		INVERTER_MAX_SOLAR_KW = float(data["pv_limit_kw"])
 	if float(data.get("ac_overload_w", 0.0)) > 0.0:
 		inverter_overload_watts = float(data["ac_overload_w"])
+	# F-021: the site's inverters and the charge controller's MPPT figure.
+	inverter_model = (data.get("inverter", {}) as Dictionary).duplicate() if data.get("inverter") is Dictionary else {}
+	pv_mppt_efficiency = float(data.get("mppt_efficiency", 0.0))
 	PANEL_COUNT = maxi(pc, 0)
 	if pw > 0.0:
 		PANEL_WATTAGE = pw
@@ -5749,6 +5911,8 @@ func collect_save_state() -> Dictionary:
 		hist.append(float(v))
 	return {
 		"battery_kwh_stored": battery_kwh_stored,
+		"energy_dc_path": energy_dc_path,
+		"inverter_switched_on": inverter_switched_on,
 		"last_time": last_time,
 		"_last_energy_day": _last_energy_day,
 		"yesterday_solar_kwh": yesterday_solar_kwh,
@@ -5793,6 +5957,10 @@ func apply_save_state(data: Dictionary) -> void:
 		return
 	battery_kwh_stored = float(data.get("battery_kwh_stored", battery_kwh_stored))
 	_soc_restored_pending = data.has("battery_kwh_stored")
+	# F-021 (D1): a world saved before the DC path existed keeps the old
+	# battery equation until the player switches it on.
+	energy_dc_path = bool(data.get("energy_dc_path", false))
+	set_inverter_switched_on(bool(data.get("inverter_switched_on", true)))
 	last_time = float(data.get("last_time", -1.0))
 	# Re-anchor the reversible SOC cache at the loaded battery level — the next
 	# battery tick rebuilds the timeline forward from this known state.

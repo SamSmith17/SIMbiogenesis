@@ -13,7 +13,7 @@ extends SceneTree
 ## Carries EXPECTED_CHECKS: a Godot runtime error aborts the enclosing test
 ## function while the suite still prints PASS.
 
-const EXPECTED_CHECKS := 90
+const EXPECTED_CHECKS := 93
 
 var _checks := 0
 var _failures := 0
@@ -37,6 +37,7 @@ func _initialize() -> void:
 	_test_sources()
 	_test_store()
 	_test_ab()
+	_test_inverter_rule()
 	_test_resources_in_run()
 	_test_counterfactual()
 	if _checks != EXPECTED_CHECKS:
@@ -363,6 +364,37 @@ func _test_ab() -> void:
 		str(AbExperiment.compare(ea, eb, "soc_end_pct", "higher")["winner"]) == "b")
 	_check("ab: a tie within half a percent", str(AbExperiment.compare({"x": 10.0}, {"x": 10.02}, "x", "lower")["winner"]) == "tie")
 	_check("ab: A switched 6 times, B 3 (off only)", wa.automations.log.size() == 6 and wb.automations.log.size() == 3)
+
+
+## F-021 D4: a controller's rule switches the site inverter. Off from
+## midnight to 06:00 drops every AC load those hours (the fridge: 0.6 kWh a
+## night) and leaves the heater's evenings alone.
+func _test_inverter_rule() -> void:
+	var m := GraphModel.new()
+	m.deserialize(_heater_graph())
+	var sp: Dictionary = (m.get_item("ctrl")["specs"] as Dictionary).duplicate(true)
+	sp["graph_automations"] = [
+		{"id": "inv_off", "alias": "Inverter off at night", "enabled": true,
+			"triggers": [{"kind": "time", "at_hour": 0.0}], "conditions": [],
+			"actions": [{"kind": "scene_node", "command": "turn_off"}]},
+		{"id": "inv_on", "alias": "Inverter on at 6", "enabled": true,
+			"triggers": [{"kind": "time", "at_hour": 6.0}], "conditions": [],
+			"actions": [{"kind": "scene_node", "command": "turn_on"}]}]
+	m.update_item("ctrl", {"specs": sp})
+	var bat := {"cap_kwh": 60.0, "ceff": 0.95, "deff": 0.95, "floor_pct": 10.0, "resume_pct": 20.0}
+	var day0 := 24.0 * 739000.0 + 1.0   # 01:00, so the first night starts with a crossing at 06:00
+	var w := ExperimentWorld.from_graph(m.serialize(), null, null)
+	w.inverter_on = false   # 01:00 is inside the night the rule switched off
+	var r := AbExperiment.make_run(w, bat, day0, day0 + 72.0, 1.0 / 12.0, 50.0)
+	r.step_chunk(1000000)
+	var e := ExperimentScore.energy(r.series)
+	# 01:00 day 0 to 01:00 day 3: off 01-06, 00-06, 00-06, 00-01 = 18 h, so the
+	# fridge gives 0.1 × 54 = 5.4 kWh; the heater's three evenings 22.5.
+	_check("inverter rule: the fridge loses the inverter's off hours",
+		absf(float(e["served_kwh"]) - (5.4 + 22.5)) < 0.05, str(e["served_kwh"]))
+	var cmds: Array = w.automations.log.filter(func(x): return str(x.get("item_id", "")) == "ctrl")
+	_check("inverter rule: on at 06:00 and off at midnight, three times (6 switches)", cmds.size() == 6, str(cmds.size()))
+	_check("inverter rule: off at the end (midnight was the last switch)", not w.inverter_on)
 
 
 ## A pump on a 30 L tank, 10 L/h at 500 W, into a 500 L tank: with the copy's

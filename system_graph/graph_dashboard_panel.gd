@@ -761,6 +761,12 @@ func _refresh_balance() -> void:
 			"stored_kwh": float(su.get("battery_kwh_stored") if su.get("battery_kwh_stored") != null else 0.0),
 			"cap_kwh": float(su.get("BATTERY_CAPACITY_KWH") if su.get("BATTERY_CAPACITY_KWH") != null else 0.0),
 			"floor_pct": float(su.get("battery_soc_shutdown_pct") if su.get("battery_soc_shutdown_pct") != null else 10.0),
+			# F-021: the inverter's own draw (0 while the world has the DC path off).
+			"inv_dc_kw": float(su.get("current_dc_kw") if su.get("current_dc_kw") != null else 0.0),
+			"dc_load_kw": float(su.get("current_dc_load_kw") if su.get("current_dc_load_kw") != null else 0.0),
+			"dc_loads_cut": (su.get("_lvd_cut") as Dictionary).size() if su.get("_lvd_cut") is Dictionary else 0,
+			"idle_kw": float(su.get("current_idle_kw") if su.get("current_idle_kw") != null else 0.0),
+			"inv_loss_kw": float(su.get("current_inv_loss_kw") if su.get("current_inv_loss_kw") != null else 0.0),
 		}
 	if model != null and not snap.is_empty():
 		# What the loads WANT, not what is served (0 while AC is shed).
@@ -920,7 +926,9 @@ func _projection_compute(su: Node, snap: Dictionary, now_h: float) -> Array:
 	var out: Array = []
 	for span: float in [24.0, 168.0]:
 		var p := SiteProjection.project(now_h, span, 1.0, fn, cap,
-				float(snap.get("stored_kwh", 0.0)), 0.95, 0.95, floor_pct, resume_pct)
+				float(snap.get("stored_kwh", 0.0)), 0.95, 0.95, floor_pct, resume_pct,
+				su.call("ledger_inverter") if su.has_method("ledger_inverter") else {},
+				su.get("dc_loads") if su.get("dc_loads") is Dictionary else {})
 		out.append(SiteProjection.summary_line(p, cap))
 	_proj_lines = out
 	# Hours behind the clock are never asked for again.

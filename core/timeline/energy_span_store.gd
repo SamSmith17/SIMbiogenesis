@@ -41,6 +41,8 @@ var _open_load := PackedFloat32Array()
 var _open_peak := PackedFloat32Array()
 var _open_raw := PackedFloat32Array()
 var _open_soc := PackedFloat32Array()
+## The battery's draw besides the AC delivered (F-021; EnergyTimeline._dc).
+var _open_dc := PackedFloat32Array()
 
 var _win0 := NAN
 var _win1 := NAN
@@ -189,19 +191,22 @@ func soc_at_hours(abs_h: float) -> float:
 ## minute index of element 0. Empty arrays are ignored.
 func write_lived_run(base_g: int, soc: PackedFloat32Array, solar: PackedFloat32Array,
 		aux: PackedFloat32Array, load: PackedFloat32Array, peak: PackedFloat32Array,
-		raw: PackedFloat32Array) -> void:
+		raw: PackedFloat32Array, dc: PackedFloat32Array = PackedFloat32Array()) -> void:
 	var n := soc.size()
 	if n <= 0:
 		return
+	if dc.size() != n:
+		dc = PackedFloat32Array()
+		dc.resize(n)
 	_close_open()
 	var b := base_g + n - 1
 	_excise(_mins, base_g, b)
-	_insert_merged(_mins, base_g, b, KIND_LIVED, solar, aux, load, peak, raw, soc)
+	_insert_merged(_mins, base_g, b, KIND_LIVED, solar, aux, load, peak, raw, soc, dc)
 	generation += 1
 
 
 ## Evaluate holes until the budget runs out. `eval` is
-## Callable(abs_h, soc) -> {solar_kw, aux_kw, load_kw, load_peak_kw, raw_kw}.
+## Callable(abs_h, soc) -> {solar_kw, aux_kw, load_kw, load_peak_kw, raw_kw, dc_kw?}.
 ## `limits` is {cap, ceff, deff, min_kwh, max_c, max_d}. Returns how many new
 ## samples were written.
 func pump(budget_us: int, eval: Callable, anchor_h: float, anchor_soc: float,
@@ -441,7 +446,7 @@ func _ensure_minute(g: int, from_soc: float, dir: int, eval: Callable, limits: D
 	var inp := _inputs(eval, _time_of_minute(g), from_soc)
 	var soc := _integrate(from_soc, inp, dir, MINUTE_H, limits)
 	_write_filled_minute(g, float(inp["solar_kw"]), float(inp["aux_kw"]), float(inp["load_kw"]),
-		float(inp["load_peak_kw"]), float(inp["raw_kw"]), soc)
+		float(inp["load_peak_kw"]), float(inp["raw_kw"]), soc, float(inp["dc_kw"]))
 	return {"soc": soc, "wrote": true}
 
 
@@ -451,7 +456,7 @@ func _ensure_hour(h: int, from_soc: float, dir: int, eval: Callable, limits: Dic
 	var inp := _inputs(eval, float(h), from_soc)
 	var soc := _integrate(from_soc, inp, dir, 1.0, limits)
 	_write_filled_hour(h, float(inp["solar_kw"]), float(inp["aux_kw"]), float(inp["load_kw"]),
-		float(inp["load_peak_kw"]), float(inp["raw_kw"]), soc)
+		float(inp["load_peak_kw"]), float(inp["raw_kw"]), soc, float(inp["dc_kw"]))
 	return {"soc": soc, "wrote": true}
 
 
@@ -460,7 +465,7 @@ func _plant_minute(g: int, soc: float, eval: Callable) -> void:
 		return
 	var inp := _inputs(eval, _time_of_minute(g), soc)
 	_write_filled_minute(g, float(inp["solar_kw"]), float(inp["aux_kw"]), float(inp["load_kw"]),
-		float(inp["load_peak_kw"]), float(inp["raw_kw"]), soc)
+		float(inp["load_peak_kw"]), float(inp["raw_kw"]), soc, float(inp["dc_kw"]))
 
 
 func _plant_hour(h: int, soc: float, eval: Callable) -> void:
@@ -468,7 +473,7 @@ func _plant_hour(h: int, soc: float, eval: Callable) -> void:
 		return
 	var inp := _inputs(eval, float(h), soc)
 	_write_filled_hour(h, float(inp["solar_kw"]), float(inp["aux_kw"]), float(inp["load_kw"]),
-		float(inp["load_peak_kw"]), float(inp["raw_kw"]), soc)
+		float(inp["load_peak_kw"]), float(inp["raw_kw"]), soc, float(inp["dc_kw"]))
 
 
 func _inputs(eval: Callable, abs_h: float, soc: float) -> Dictionary:
@@ -485,6 +490,7 @@ func _inputs(eval: Callable, abs_h: float, soc: float) -> Dictionary:
 	return {
 		"solar_kw": solar, "aux_kw": aux, "load_kw": load,
 		"load_peak_kw": peak, "raw_kw": float(d.get("raw_kw", solar)),
+		"dc_kw": maxf(float(d.get("dc_kw", 0.0)), 0.0),
 	}
 
 
@@ -497,7 +503,7 @@ func _integrate(soc: float, inp: Dictionary, dir: int, dt: float, limits: Dictio
 	var max_d := float(limits.get("max_d", INF))
 	var solar := float(inp["solar_kw"])
 	var aux := float(inp["aux_kw"])
-	var load := float(inp["load_kw"])
+	var load := float(inp["load_kw"]) + float(inp.get("dc_kw", 0.0))
 	if dir >= 0:
 		return EnergyTimeline.step_soc_lim(soc, solar, aux, load, dt, cap, ceff, deff, mn, max_c, max_d)
 	return clampf(EnergyTimeline.unstep_soc(soc, solar, aux, load, dt, cap, ceff, deff, mn), 0.0, cap)
@@ -508,38 +514,38 @@ func _integrate(soc: float, inp: Dictionary, dir: int, dt: float, limits: Dictio
 # ---------------------------------------------------------------------------
 
 func _write_filled_minute(g: int, solar: float, aux: float, load: float, peak: float,
-		raw: float, soc: float) -> void:
+		raw: float, soc: float, dc: float = 0.0) -> void:
 	if _minute_covered(g):
 		return
 	if _open_idx >= 0 and _open_idx < _mins.size():
 		var open: Dictionary = _mins[_open_idx]
 		if int(open["kind"]) == KIND_FILLED and int(open["b"]) + 1 == g:
-			_append_open(solar, aux, load, peak, raw, soc)
+			_append_open(solar, aux, load, peak, raw, soc, dc)
 			open["b"] = g
 			return
 		_close_open()
 	var prev := _span_ending_at(_mins, g - 1, KIND_FILLED)
 	if prev >= 0:
 		_adopt_open(prev)
-		_append_open(solar, aux, load, peak, raw, soc)
+		_append_open(solar, aux, load, peak, raw, soc, dc)
 		(_mins[prev] as Dictionary)["b"] = g
 		return
-	var span := _one_span(g, KIND_FILLED, solar, aux, load, peak, raw, soc)
+	var span := _one_span(g, KIND_FILLED, solar, aux, load, peak, raw, soc, dc)
 	var idx := _insert_only(_mins, span)
 	_adopt_open(idx)
 
 
 func _write_filled_hour(h: int, solar: float, aux: float, load: float, peak: float,
-		raw: float, soc: float) -> void:
+		raw: float, soc: float, dc: float = 0.0) -> void:
 	if _covered(_hours, h):
 		return
 	var prev := _span_ending_at(_hours, h - 1, KIND_FILLED)
 	if prev >= 0:
 		var s: Dictionary = _hours[prev]
-		_append_span(s, solar, aux, load, peak, raw, soc)
+		_append_span(s, solar, aux, load, peak, raw, soc, dc)
 		s["b"] = h
 		return
-	_insert_only(_hours, _one_span(h, KIND_FILLED, solar, aux, load, peak, raw, soc))
+	_insert_only(_hours, _one_span(h, KIND_FILLED, solar, aux, load, peak, raw, soc, dc))
 
 
 func _minute_covered(g: int) -> bool:
@@ -557,6 +563,7 @@ func _arm_arrays_from(s: Dictionary) -> void:
 	_open_peak = s["peak"]
 	_open_raw = s["raw"]
 	_open_soc = s["soc"]
+	_open_dc = s["dc"]
 
 
 func _adopt_open(idx: int) -> void:
@@ -564,17 +571,19 @@ func _adopt_open(idx: int) -> void:
 	_arm_arrays_from(_mins[idx])
 
 
-func _append_open(solar: float, aux: float, load: float, peak: float, raw: float, soc: float) -> void:
+func _append_open(solar: float, aux: float, load: float, peak: float, raw: float, soc: float,
+		dc: float = 0.0) -> void:
 	_open_solar.append(solar)
 	_open_aux.append(aux)
 	_open_load.append(load)
 	_open_peak.append(peak)
 	_open_raw.append(raw)
 	_open_soc.append(soc)
+	_open_dc.append(dc)
 
 
 func _append_span(s: Dictionary, solar: float, aux: float, load: float, peak: float,
-		raw: float, soc: float) -> void:
+		raw: float, soc: float, dc: float = 0.0) -> void:
 	var a: PackedFloat32Array = s["solar"]
 	var b: PackedFloat32Array = s["aux"]
 	var c: PackedFloat32Array = s["load"]
@@ -587,12 +596,15 @@ func _append_span(s: Dictionary, solar: float, aux: float, load: float, peak: fl
 	d.append(peak)
 	e.append(raw)
 	f.append(soc)
+	var g: PackedFloat32Array = s["dc"]
+	g.append(dc)
 	s["solar"] = a
 	s["aux"] = b
 	s["load"] = c
 	s["peak"] = d
 	s["raw"] = e
 	s["soc"] = f
+	s["dc"] = g
 
 
 func _flush_open() -> void:
@@ -605,6 +617,7 @@ func _flush_open() -> void:
 	s["peak"] = _open_peak
 	s["raw"] = _open_raw
 	s["soc"] = _open_soc
+	s["dc"] = _open_dc
 
 
 func _close_open() -> void:
@@ -616,6 +629,7 @@ func _close_open() -> void:
 	_open_peak = PackedFloat32Array()
 	_open_raw = PackedFloat32Array()
 	_open_soc = PackedFloat32Array()
+	_open_dc = PackedFloat32Array()
 
 
 func _minute_soc(g: int) -> float:
@@ -742,18 +756,18 @@ func _cut_list(list: Array, keep_through: int) -> bool:
 
 func _insert_merged(list: Array, a: int, b: int, kind: int, solar: PackedFloat32Array,
 		aux: PackedFloat32Array, load: PackedFloat32Array, peak: PackedFloat32Array,
-		raw: PackedFloat32Array, soc: PackedFloat32Array) -> void:
+		raw: PackedFloat32Array, soc: PackedFloat32Array, dc: PackedFloat32Array) -> void:
 	var idx := 0
 	while idx < list.size() and int((list[idx] as Dictionary)["a"]) < a:
 		idx += 1
 	var span := {
 		"a": a, "b": b, "kind": kind,
-		"solar": solar, "aux": aux, "load": load, "peak": peak, "raw": raw, "soc": soc,
+		"solar": solar, "aux": aux, "load": load, "peak": peak, "raw": raw, "soc": soc, "dc": dc,
 	}
 	if idx > 0:
 		var prev: Dictionary = list[idx - 1]
 		if int(prev["kind"]) == kind and int(prev["b"]) + 1 == a:
-			_concat_span(prev, solar, aux, load, peak, raw, soc)
+			_concat_span(prev, solar, aux, load, peak, raw, soc, dc)
 			prev["b"] = b
 			span = prev
 			a = int(prev["a"])
@@ -772,14 +786,15 @@ func _insert_merged(list: Array, a: int, b: int, kind: int, solar: PackedFloat32
 			var rp: PackedFloat32Array = right["peak"]
 			var rr: PackedFloat32Array = right["raw"]
 			var rc: PackedFloat32Array = right["soc"]
-			_concat_span(span, rs, ra, rl, rp, rr, rc)
+			var rd: PackedFloat32Array = right["dc"]
+			_concat_span(span, rs, ra, rl, rp, rr, rc, rd)
 			span["b"] = int(right["b"])
 			list.remove_at(nxt)
 
 
 func _concat_span(s: Dictionary, solar: PackedFloat32Array, aux: PackedFloat32Array,
 		load: PackedFloat32Array, peak: PackedFloat32Array, raw: PackedFloat32Array,
-		soc: PackedFloat32Array) -> void:
+		soc: PackedFloat32Array, dc: PackedFloat32Array) -> void:
 	var a: PackedFloat32Array = s["solar"]
 	var b: PackedFloat32Array = s["aux"]
 	var c: PackedFloat32Array = s["load"]
@@ -792,6 +807,9 @@ func _concat_span(s: Dictionary, solar: PackedFloat32Array, aux: PackedFloat32Ar
 	d.append_array(peak)
 	e.append_array(raw)
 	f.append_array(soc)
+	var g: PackedFloat32Array = s["dc"]
+	g.append_array(dc)
+	s["dc"] = g
 	s["solar"] = a
 	s["aux"] = b
 	s["load"] = c
@@ -810,7 +828,7 @@ func _insert_only(list: Array, span: Dictionary) -> int:
 
 
 func _one_span(g: int, kind: int, solar: float, aux: float, load: float, peak: float,
-		raw: float, soc: float) -> Dictionary:
+		raw: float, soc: float, dc: float = 0.0) -> Dictionary:
 	return {
 		"a": g, "b": g, "kind": kind,
 		"solar": PackedFloat32Array([solar]),
@@ -819,6 +837,7 @@ func _one_span(g: int, kind: int, solar: float, aux: float, load: float, peak: f
 		"peak": PackedFloat32Array([peak]),
 		"raw": PackedFloat32Array([raw]),
 		"soc": PackedFloat32Array([soc]),
+		"dc": PackedFloat32Array([dc]),
 	}
 
 
@@ -833,6 +852,7 @@ func _subspan(s: Dictionary, a: int, b: int) -> Dictionary:
 		"peak": (s["peak"] as PackedFloat32Array).slice(off, off + n),
 		"raw": (s["raw"] as PackedFloat32Array).slice(off, off + n),
 		"soc": (s["soc"] as PackedFloat32Array).slice(off, off + n),
+		"dc": (s["dc"] as PackedFloat32Array).slice(off, off + n),
 	}
 
 
@@ -847,6 +867,7 @@ func _shrink_span(s: Dictionary, a: int, b: int) -> void:
 	s["peak"] = (s["peak"] as PackedFloat32Array).slice(off, off + n)
 	s["raw"] = (s["raw"] as PackedFloat32Array).slice(off, off + n)
 	s["soc"] = (s["soc"] as PackedFloat32Array).slice(off, off + n)
+	s["dc"] = (s["dc"] as PackedFloat32Array).slice(off, off + n)
 
 
 func _span_ending_at(list: Array, g: int, kind: int) -> int:
@@ -876,11 +897,12 @@ func _sample_dict(s: Dictionary, i: int) -> Dictionary:
 	var peak: PackedFloat32Array = s["peak"]
 	var raw: PackedFloat32Array = s["raw"]
 	var soc: PackedFloat32Array = s["soc"]
+	var dc: PackedFloat32Array = s["dc"]
 	if i < 0 or i >= soc.size():
 		return {}
 	return {
 		"soc_kwh": soc[i], "solar_kw": solar[i], "aux_kw": aux[i],
-		"load_kw": load[i], "load_peak_kw": peak[i], "raw_kw": raw[i],
+		"load_kw": load[i], "load_peak_kw": peak[i], "raw_kw": raw[i], "dc_kw": dc[i],
 	}
 
 
@@ -948,6 +970,7 @@ func _accumulate(list: Array, minutes: bool, channel: String, w: float, i0: int,
 		var ld: PackedFloat32Array = span["load"]
 		var peak: PackedFloat32Array = span["peak"]
 		var soc: PackedFloat32Array = span["soc"]
+		var dc: PackedFloat32Array = span["dc"]
 		for k in range(b - a + 1):
 			var idx := a + k
 			if not minutes and _any_minutes_in(idx * 60, idx * 60 + 59):
@@ -956,7 +979,7 @@ func _accumulate(list: Array, minutes: bool, channel: String, w: float, i0: int,
 			var bin := int(floor(t / w)) - i0
 			if bin < 0 or bin >= n:
 				continue
-			var v := _channel_of(channel, solar[k], aux[k], ld[k], soc[k], cap)
+			var v := _channel_of(channel, solar[k], aux[k], ld[k], soc[k], cap, dc[k])
 			var spike := v
 			if load:
 				spike = peak[k]
@@ -971,7 +994,8 @@ func _accumulate(list: Array, minutes: bool, channel: String, w: float, i0: int,
 			cnt[bin] = cnt[bin] + 1
 
 
-func _channel_of(channel: String, solar: float, aux: float, load: float, soc: float, cap: float) -> float:
+func _channel_of(channel: String, solar: float, aux: float, load: float, soc: float, cap: float,
+		dc: float = 0.0) -> float:
 	match channel:
 		"solar_kw":
 			return solar
@@ -983,8 +1007,10 @@ func _channel_of(channel: String, solar: float, aux: float, load: float, soc: fl
 			return soc
 		"soc_pct":
 			return 100.0 * soc / maxf(cap, 0.001)
+		"dc_kw":
+			return dc
 		"net_kw":
-			return solar + aux - load
+			return solar + aux - load - dc
 	return 0.0
 
 

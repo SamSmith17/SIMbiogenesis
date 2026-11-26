@@ -99,7 +99,8 @@ static func forest_density(trees_within: int, radius_m: float = FOREST_RADIUS_M)
 
 ## The whole rule. Inputs (missing keys take the quiet default):
 ##   wind_ms, rain_mmh, stream_v_ms, stream_dist_m (-1 = no stream),
-##   sun_sin_alt, forest (0..1), volume (0..1), paused, first_person.
+##   sun_sin_alt, forest (0..1), volume (0..1), paused, first_person,
+##   covered / enclosed (0..1, Shelter.probe at the listener; 0 = outdoors).
 ## Returns {wind, rain, stream, birds, master, chirps_per_s}: the four
 ## layer GAINS (already × master) and the birdsong scheduler's rate.
 static func levels(inputs: Dictionary) -> Dictionary:
@@ -112,6 +113,14 @@ static func levels(inputs: Dictionary) -> Dictionary:
 	var rain := rain_level(rain_mmh)
 	var stream := stream_level(float(inputs.get("stream_v_ms", 0.0)), float(inputs.get("stream_dist_m", -1.0)))
 	var birds := bird_level(float(inputs.get("sun_sin_alt", -1.0)), float(inputs.get("forest", 0.0)), rain_mmh, wind_ms)
+	var covered := float(inputs.get("covered", 0.0))
+	var enclosed := float(inputs.get("enclosed", 0.0))
+	if covered > 0.0 or enclosed > 0.0:
+		var g := Shelter.gains(covered, enclosed)
+		wind *= float(g["wind_sound"])
+		rain *= float(g["rain_sound"])
+		stream *= float(g["stream_sound"])
+		birds *= float(g["bird_sound"])
 	return {
 		"wind": wind * master, "rain": rain * master, "stream": stream * master, "birds": birds * master,
 		"master": master, "chirps_per_s": birds * BIRD_CHIRPS_PER_S * (1.0 if master > 0.0 else 0.0),

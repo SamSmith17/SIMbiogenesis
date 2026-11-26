@@ -188,6 +188,18 @@ static func _insert_amps(model: GraphModel, c: Dictionary) -> float:
 	if pv:
 		var a := _string_isc(model, _panel_item(model, src, dst))
 		return a if a > 0.0 else 10.0
+	# F-021 Phase 3: a DC load's wire carries the load's most at its voltage;
+	# a wire further up carries what GraphDcLoad measured on it.
+	for id3 in [src, dst]:
+		var it3 := model.get_item(id3)
+		if GraphDcLoad.is_dc_capable(it3):
+			var sp3: Dictionary = it3.get("specs", {}) as Dictionary
+			var v3 := float(sp3.get("dc_v", 12.0))
+			var w3 := float(sp3.get("max_watts", sp3.get("avg_watts", 0.0)))
+			if v3 > 0.0 and w3 > 0.0:
+				return w3 / v3
+	if float(c.get("dc_amps", 0.0)) > 0.0:
+		return float(c["dc_amps"])
 	for id2 in [src, dst]:
 		if PowerChain.kind_of(model, id2) == "controller":
 			var ch := _charge_amps(model, id2)
@@ -197,6 +209,10 @@ static func _insert_amps(model: GraphModel, c: Dictionary) -> float:
 
 
 static func _insert_volts(model: GraphModel, a: String, b: String) -> float:
+	for id0 in [a, b]:
+		var it0 := model.get_item(id0)
+		if GraphDcLoad.is_dc_capable(it0) and float((it0.get("specs", {}) as Dictionary).get("dc_v", 0.0)) > 0.0:
+			return float((it0.get("specs", {}) as Dictionary)["dc_v"])
 	for id in [a, b]:
 		if PowerChain.kind_of(model, id) == "battery":
 			return _bat_volts(model, id)

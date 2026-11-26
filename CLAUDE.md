@@ -21,6 +21,10 @@ commit URLs or tokens).
   write-ups and the harness status matrix (`plans/HARNESS_MATRIX.md`).
   `.gitignore` also catches `*PLAN*.md`, `PHASE*_*.md`, `*_MATRIX.md` and the
   like dropped at the root. Code comments may still cite them by bare name.
+- **Feature ideas live in `plans/FEATURE_IDEAS.md`** (stable IDs `F-0NN`: pitch,
+  approach, cost/payoff, verdict; strategy only). `/idea` explores and records
+  one; `/plan-idea F-0NN` turns it into a detailed `plans/<SLUG>_PLAN.md` via a
+  Plan agent. When the user cites an F-ID, read that entry first.
 - **Documentation that ships goes in `docs/`** (architecture, assets, local
   config, the feature cheat sheet, roadmap, vision, `docs/FEATURES.md` + the tour
   images, `docs/config-templates/`).
@@ -2833,6 +2837,271 @@ one-shot players (deterministic hashes of the gust clock, never randf).
   force the rule through `override_inputs`.
 - **No tour stop**: the tour is hero stills and the bed has no pixels.
   `tools/checks/ambient_bed_probe.gd` is its gate instead (Validation list).
+
+## Optimizer (core/optimizer/, 2026-11-24, F-008 Phase 1)
+
+Plan: `plans/LOCAL_AI_OPTIMIZER_PLAN.md`; measurements `plans/perf_logs/optimizer_phase0.md` / `optimizer_phase1.md`. Phase 1 has NO language model: it finds weak spots and tunes rules with numbers, on the in-game A/B engine.
+- **Pure core**:
+  - `OptimizerGoals`: roles critical | flexible | sheddable (critical by name: fridge, freezer, medical…), presets cautious | balanced | bold, test days 1–7.
+  - `OptimizerVocab`: six rule templates (time_window, soc_shed, solar_surplus, tank_band, temp_gate, disable_rule) with snapped ranges. `catalog_for` lists targets L1… by watts, tanks T1… and rules R1…. Never targets: critical, padlocked, pop-driven, valves / pumps, or anything that MAKES power (`GENERATOR_ROLES`, `turbine_kind`, `hydro_off`).
+  - `OptimizerRule`: idea → automation specs `opt_<hash>_<n>` with origin {by: optimizer}, patches, plain words.
+  - `OptimizerGuard`: validates an idea, then SimkitGuard's automation clean.
+  - `OptimizerTuner`: seeded coordinate search, 12 rounds.
+  - `OptimizerScore`: an idea is kept only if it beats things as they are in EVERY window, the hold-out (the last span again) included, with no critical load served less.
+  - `OptimizerWindows`: next, next from a 30 % battery, last.
+  - `OptimizerDiagnose`: weak spots in words.
+  - `OptimizerGate`: when it may run (idle 120 s, slow frames, a modal, `WorldTaken`).
+  - `OptimizerJournal` (WorldPaths kind `optimizer_journal`) and `OptimizerStore` (`optimizer`: goals, padlocks, ideas).
+- **`OptimizerLoop`** (Main child "Optimizer", `ServiceLocator` `optimizer`):
+  - Stages: baseline → weak spots → ideas → simulating → judging → confirming → done.
+  - Batches run in ExperimentWorld copies (`OptimizerBatch`): screening at 0.25 h steps, confirming at 5 min.
+  - It never claims a FramePacer frame. It yields to one taken, uses 4 ms a frame awake and 20 ms when the window is unfocused or the player is idle (`gate_override` for checks).
+  - **Nothing touches the world until Keep in game**. That saves a "Before optimizer" snapshot fork (≤ 10), writes the rules as ONE undo step and moves `user_rev`.
+- **UI**: `scenes/ui/optimizer/optimizer_dock.gd` (right dock, tool-overlay tier; sections Goal, Ideas waiting, Trying now with the A/B chart, Weak spots, Loads with role + lock, Journal) and `optimizer_pill.gd` (the way in: a HudLayout top-centre pill, `Main.open_optimizer()`).
+  - ⚠ NOT a timeline button: one more button in the timeline's left cluster made every world load crash natively (bisected, not root-caused). Reproduce that before adding anything to the timeline's info row.
+- `ExperimentWorld.track_loads` + `load_summary()` (per-load energy and wanted hours), per-reason machine hours, `GraphAcLoad.item_watts_offline`, `AbExperiment.sim_entry`.
+- ⚠ A share metric (battery %) is averaged over windows, never summed.
+- Fixed with it: the launch hub's globe, freed by a scene change without `close()`, left a static pending HudLayout claim that hid the next world's whole HUD (`GlobeMode` releases it on PREDELETE now).
+- Gates: `core/optimizer/optimizer_selftest.gd` (77) and
+  `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/optimizer_tuner_check.gd -Label optimizer -Timeout 1800` (23, at 1080 and with `-UserArgs @("--window-size=1280x720")`: real clicks on the pill, Start, Keep; Undo restores; the critical load never touched); tour stop `26a_optimizer`.
+- Not done: a Walton frame-cost check, a padlock badge on graph nodes, a language model (Phase 2+).
+
+## Inverter draw from the battery (core/power/, 2026-11-25, F-021 Phase 1)
+
+Plan: `plans/DC_ENERGY_TRACKING_PLAN.md`. The user's choices (D1–D5) all went the
+recommended way. Before this, the battery paid for exactly the AC the loads
+used. An inverter's idle draw and conversion loss were not counted, and solar
+on its way into the battery was derated by the 0.93 inverter figure.
+- **Opt in per world** (D1): SolarUI `energy_dc_path`, saved in its save state.
+  - A save without the key loads with it OFF, so every existing world is unchanged.
+  - New worlds and simkit runs default to ON.
+  - Settings → Solar → "Inverter (this world)" has the box, an "Inverter on"
+    switch (D4), and a line with the idle watts and roughly what they cost a year.
+- **`InverterModel`** (pure): P_dc = P + p0·R + p1·P + p2·P²/R
+  (Schmidt & Sauer 1996; Sandia SAND2007-5036), fitted from a preset's
+  idle watts and peak efficiency. The peak sits at `PEAK_AT` 0.4 of rated, an
+  estimate.
+  - `from_specs` falls back through keys. A preset with neither figure gets
+    1 % of rated idle and 92 % efficiency, flagged `estimate` (D5).
+  - `merge` sums several inverters.
+  - `neutral()` costs exactly 0.
+- **`DcLedger.battery_draw(ac_kw, ac_on, inv, dc_loads_kw)`** is the ONE rule.
+  Every battery integrator calls step_soc with load + `dc_kw`:
+  - SolarUI live, the render evaluator, `SimBakeStepper`
+  - `SimkitYear`, `SiteProjection`, `CampPowerModel` (camps and living
+    vehicles, `_island_inverter`)
+  - `ExperimentEnergyRun` (A/B and calibration)
+
+  With the inverter off or neutral it is 0.0, so old results are bit-identical.
+- **Channels** (D3): `load_kw` stays the AC delivered. EnergyTimeline and
+  EnergySpanStore have a `dc` channel in lockstep with the others, and "net"
+  subtracts it. `sample_at` returns `dc_kw`. SolarUI shows `current_dc_kw`,
+  `current_idle_kw` and `current_inv_loss_kw`.
+- **Solar** (D2): with the path on, PV charging uses the controller's MPPT
+  efficiency (`mppt_efficiency`, default `MPPT_EFF_DEFAULT` 0.98, an estimate)
+  in place of `INVERTER_EFFICIENCY` (`_pv_chain_eff`).
+- **The graph** sends `inverter`: every controller whose AC output is wired,
+  merged (`_controller_power_limits_now`). The sandbox sends {}.
+- **The inverter switch** is ANDed into `is_ac_output_enabled`, with reason
+  "inverter_off". Switching it off saves the idle draw and drops the AC loads.
+  - **Automations switch it (D4, 2026-11-26).** A controller (not a DC-DC
+    converter) now has the inspector's WHEN / IF / THEN cards; Turn on /
+    Turn off / Toggle there switch the SITE inverter (there is one switch,
+    so every AC controller's rules drive it).
+    - Live: the rule's device_path is SystemGraphView's `InverterSwitch`
+      child (`system_graph/inverter_switch_node.gd`, made with the load host;
+      `InspectorPanel.inverter_switch_path`), whose turn_on / turn_off call
+      `SolarUI.set_inverter_switched_on`.
+    - Sim time: `ExperimentWorld.inverter_on` / `SimkitYear.inverter_on`
+      take a controller's command; the energy run reads `inputs_at`'s
+      `inverter_on` (off = no AC served, no idle draw). The pre-render does
+      not run automations at all, as before.
+    - Gates: `experiment_selftest` `_test_inverter_rule` (93) and
+      `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/inverter_rule_check.gd -Label inverter_rule`
+      (10, the live engine at 2 sim-h/s).
+- **Caches**: toggling either switch drops the rendered ranges
+  (`invalidate_sim_render_all`). Both switches are in the span store's
+  `_span_key`, or stored minutes replay the old battery.
+- **Readouts**:
+  - The Site balance card has an "Inverter" row: total (idle + conversion loss).
+  - SiteProjection reports `inverter_kwh`.
+  - The simkit compact KPIs `inverter_kwh` / `inverter_idle_kwh`.
+- **Measured** (Phase 0, a year):
+  - Mount Vernon (one EG4, 50 W idle, 20.8 kWh): 806 kWh more drawn and
+    +294 h of AC off; 181 kWh of it is idle alone.
+  - Closed Loop Ten: 1,425 kWh; its lowest charge goes from 39 % to ~20 %.
+- **Pins** (`tools/bench/dc_energy_pin.gd`, env `DCPIN_DC` = off | neutral | on):
+  - mtvernon off and neutral are both `1a46775875c3f0e4`, on is `b17479f99ee895a9`.
+  - flow_step_bench's state hash is unchanged (873bbca3849e25ca).
+- Gates:
+  - `core/power/dc_ledger_selftest.gd` (37)
+  - `source_physics_selftest` `_test_inverter_losses` (492 checks in all)
+  - `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/inverter_dc_check.gd -Label inverter_dc`
+    (20, real clicks on the two boxes)
+  - tour stop `20j_inverter_draw`
+- Not done: the Compare recalibration of `SYSTEM_CALIBRATION` (D2).
+- **Phase 2 (2026-11-26): DC loads.**
+  - A load with `specs.dc_in` (Inspector → Power from DC → "Runs on DC") gets
+    `dcPositive` / `dcNegative` terminals (`GraphPortService`).
+  - **`GraphDcLoad`** (system_graph/, pure, topology cached on the graph's
+    revisions) traces each one's + leg to the site bank:
+    - straight (a battery, a controller's battery terminal, a DC bus tank,
+      another DC load's +, a closed DC breaker): its watts;
+    - through a DC-DC converter (a controller with `kind: "dc_dc"`, load side
+      out): its watts ÷ `conversion_efficiency` (Orion data sheet 0.87);
+    - through a charge controller's load output (`loadPositive`): its watts,
+      listed per controller for the cut-off.
+
+    A + leg that only reaches a camp's or a vehicle's battery is reported
+    off-bank and not counted.
+  - **A DC-wired load leaves the AC walk** (`_reachable_ac_load_ids`): AC
+    and DC are counted once.
+  - **`GraphAcLoad.dc_item_watts`** is the same draw rule with no AC bus in
+    the way. A Network Designer device with a DC input carries `dc_watts`
+    (its own, no wall adapter).
+  - **Low-voltage cut on load outputs**: `DcLedger.lvd_step` (off at
+    `lvd`, back at `lvr`, SOC fractions).
+    - Thresholds come from `lvd_soc_pct` / `lvr_soc_pct`, else from
+      `lvd_v` / `lvr_v` through the bank chemistry's resting voltage per
+      cell (floored at 5 %), else 20 % / 40 %, flagged as an estimate.
+    - ⚠ A controller's volts are set for a loaded battery and read low at
+      rest: that is why the default is in SOC.
+  - **Every integrator** passes `DcLedger.dc_loads_kw(dc_loads, cut)` into
+    `battery_draw`:
+    - SolarUI live: `dc_loads` comes from the view's 4 Hz DC sync, `_lvd_cut`
+      is stepped in `_refresh_dc_draw`;
+    - the render (`render_lvd_cut`, stepped by SimBakeStepper);
+    - the span store (stateless: off at or below the cut-off);
+    - SimkitYear (`GraphDcLoad.compute` on the copy each step);
+    - SiteProjection (`dc_loads` arg; `dc_loads_kwh`, `dc_cut_h`,
+      `dc_unserved_kwh`);
+    - ExperimentWorld / ExperimentEnergyRun (the input's `dc_loads`).
+  - **Cards**: a DC-DC converter (chip DC-DC, PV / AC terminals hidden) shows
+    its watts out and from the battery and its efficiency; a load output its
+    watts or "cut off: battery low"; a DC load "On the battery (DC)" or "Cut
+    off: battery low" (`_stamp_dc_cards`, sim writes: `dc_fed`, `load_out_w`,
+    `load_cut`, `dcdc_out_w`, `dcdc_in_w`).
+  - **Stand-ins**: `GraphSimLoadHost.set_dc_power` puts DC loads on the
+    bank's power, not the inverter's. The hand-off is inside the sim-write
+    bracket, so a cut-off flipping never moves `user_rev`.
+  - **Readouts and presets**:
+    - SolarUI `current_dc_load_kw`; the Site balance card's "DC loads" row
+      (and "N cut off by low battery"); the inverter row excludes DC loads
+      (snap key `dc_load_kw`); the simkit KPIs `dc_loads_kwh` /
+      `dc_load_cut_h`.
+    - Controllers show load terminals only with `max_load_amps` > 0 or as a
+      DC-DC converter (the Victron 100/20 and Renogy Rover 40A presets gained
+      a 20 A output; Controller Lab `load_a` exports it).
+    - Library: 12 V Fridge / LED Lights / Router (DC) and the Victron Orion
+      12/12-30 (DC-DC).
+  - Pins unchanged (no DC loads on the pinned worlds). Gates:
+    `system_graph/graph_dc_load_selftest.gd` (50) and
+    `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/dc_loads_check.gd -Label dc_loads`
+    (26: a real click on Runs on DC, AC sum drops when DC-wired, a night hour
+    with the inverter off drains the DC loads ÷ 0.95, cut at 30 / held at 45 /
+    back at 50 %, render and projection carry them); tour stop `20k_dc_loads`.
+  - Not done: DC loads' schedules in the render (mean watts), the light A/B
+    "energy only" runs.
+- **Phase 3 (2026-11-26): wire currents, buses, islands.**
+  - The tracer walks BOTH legs (+ to the bank, − back). Each step is
+    [conn id, "load" | "bank"]: "bank" once a DC-DC converter has been
+    passed. The bank's bus voltage (`bank_voltage`: GraphDcElectrical's
+    series sum) is cached with the topology as `v_bank`.
+  - **Currents**: `compute(model, tree, host, losses)` gives each wire
+    I = W ÷ V (the load's watts at its `dc_v` or its converter's
+    `system_voltage` below a converter, the bank-side watts at the bank's
+    voltage above it), summed over the loads sharing the wire. Outputs:
+    `wires` {conn: {amps, volts, loss_w, drop_pct}}, `by_item[...]` volts /
+    amps, and telemetry on the real wires (`dc_amps`, `dc_volts`, `loss_w`,
+    `drop_pct`, `overload_ratio`), as GraphAcLoad does for AC.
+  - **I²R**: only on a typed electrical cable (`conduit_type` with
+    `resistance_ohm_per_m`) with losses on (`losses` −1 = the player's
+    setting, 0 / 1 = forced; a wire's own `simulate_losses` wins). It is
+    added to `direct_kw` (`wire_loss_kw`), so every integrator pays it.
+    ⚠ A kind's resistance is the LOOP's (both conductors) and a DC graph
+    wire is ONE conductor, so each leg takes half, except kinds marked
+    `single_conductor` (the battery cables). Untyped wires lose nothing:
+    the pins are unchanged.
+  - **Islands**: a camp's or vehicle's DC load on its own battery is an
+    `island_loads` entry (never the site's). `_tick_vehicle_power` hands
+    those watts to `CampPowerModel.step` as `spec.dc_load_w`: past the
+    inverter (no cap, no conversion loss), reported as `dc_load_kw`, not
+    `inverter_kw`. Their stand-ins are always powered.
+  - **Wire sheet**: `_insert_amps` sizes a DC load's fuse from the load's
+    max watts ÷ its `dc_v`, a wire further up from its measured `dc_amps`;
+    `_insert_volts` takes the load's `dc_v`. The tracer passes through the
+    sheet's distributor (`combiner`: its inputs and output are one bus).
+  - Gates: `graph_dc_load_selftest` (69: 12.8 V vs 51.2 V, converter bank
+    side, 13.2 W by hand on 20 m of 10 AWG, twice the run twice the loss,
+    a van's fridge as an island, CampPowerModel's DC load, the sheet's
+    fuse) and `dc_loads_check` (+3: 1 A on the router's wire, the
+    converter's bank wire, 0.099 W on a 30 m typed run).
+  - **Cards show the current** (2026-11-26): a running DC load's footer is
+    "On the battery · 1 A at 12 V" (stamps `dc_amps`, `dc_bus_v`), a DC-DC
+    converter's "2 A at 12 V · 87 % efficient" (`dcdc_out_a`).
+  - **DC breakers** (2026-11-26): the Process lens's Breaker tool on a DC
+    line puts the DC `breaker` type in the + wire (the picture draws a + / −
+    pair as one line; a click on the − still lands in the +), named "DC
+    breaker 15 A", `volts` = the line's measured `dc_volts` (else 12).
+    `BreakerTrip.is_dc_breaker` = type `breaker` with a `rating_a`;
+    `is_breaker` includes it, so faceplates, checks and Reset work.
+    `_tick_breakers` trips it from the largest `dc_amps` on its wires × its
+    volts, by the same rules as an AC breaker, and calls
+    `GraphDcLoad.invalidate()` (a trip is a sim write, which moves no
+    revision the topology key reads). The tracer already stops at an open
+    or tripped breaker. A wire that stops carrying reads 0 A again.
+  - Gates: `graph_dc_load_selftest` 77 (cards, the DC breaker in the +, a
+    trip taking the load off the bank), `dc_loads_check` 33 (a live trip on
+    the router's line).
+  - ⚠ Fixed on the way: since the power-signature commit (82c4478) the
+    breaker tick averaged watts over SIM time, so with the clock held a
+    breaker read 0 A and never tripped (`process_wiring_check` failed 6).
+    With no time passed it now reads the instant draw through its output
+    wires (`delivered_watts_indexed`), as before that commit.
+  - Not done: a second integrated bank inside one site.
+
+## Shelter: rain stops at roofs (core/shelter.gd, 2026-11-23, F-007 slice 1)
+
+Rain, snow and fog used to fall straight through every roof (the precipitation
+is camera-following GPU particles with no collision).
+- **Drops stop on the GPU.** `PrecipitationVfx` owns a
+  `GPUParticlesCollisionHeightField3D` ("RoofField", 64 x 120 x 64 m, 1024 px,
+  re-rendered only when it moves, snapped to 4 m, shown only while it rains or
+  snows); rain and snow use `COLLISION_HIDE_ON_CONTACT`. A drop below whatever
+  is drawn overhead (a roof, a deck, a vehicle, the ground) is hidden, so rain
+  stops exactly at the drawn roofs and still falls past a doorway. Nothing has
+  to be tagged except vegetation, which is left out: every veg batch draws on
+  `VegetationRuntime.VEG_RENDER_LAYER` (1 << 17, `tag_vegetation`) and the
+  field's `ROOF_FIELD_MASK` excludes it, so rain falls through canopies. Camp
+  tents are not vegetation and block it. `PrecipitationVfx.roofs_stop_precip`
+  (static) turns it off; `force_kind` / `force_rate` draw rain whatever the
+  weather (checks). Compatibility renderer: no particle collision, rain as
+  before. Measured on Mount Vernon: +0.1 ms GPU while walking. Snow is depth
+  tested now (it drew through walls).
+- **One CPU query, `Shelter.probe(owner, pos, exclude)`** → {covered,
+  enclosed 0..1, source building | structure, roof_y, box}. OSM buildings
+  have no collider, so they are tested by footprint and roof height
+  (`roof_surface_at`); everything else by physics: an up ray, then 16 side
+  rays where a hit counts as a wall only if it is not ground (normal.y < 0.5)
+  and the roof reaches it (a neighbour's wall past a carport's edge is not
+  this room's). `Shelter.gains(covered, enclosed)` is the ONE table of what
+  gets through (precip, rain / wind / stream / bird sound, fog, dust grains).
+- **`ShelterFx`** (Main child "ShelterFx", group `shelter_fx`): probes at the
+  active camera 5 times a second, eases it, and clears the fog inside the
+  room with a negative-density `FogVolume` ("IndoorClear", the room's
+  oriented box: an OSM footprint's box along its longest edge, or the side
+  rays' distances). Readers: `AmbientMix.levels` (inputs `covered` /
+  `enclosed`, via AmbientBed), main.gd's dust grains (`DustSmokeVfx`
+  `keep`). `override` forces an answer.
+- Note the rain volume and the field follow the PLAYER's eye
+  (`SolarUI._get_rain_follow_position`), not a claimed camera.
+- Not done (F-007 slices 2–3): declared protection classes (sealed,
+  insulated, earth-sheltered), NPC exposure from the query, F-006 water
+  ingress, a thermal model, the weather card saying "indoors".
+- Gates: `core/shelter_selftest.gd` (offline, 28) and
+  `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/shelter_rain_check.gd -Label shelter_rain -Timeout 900`
+  (inside an OSM building, a test carport and room, shots with the field on
+  and off, GPU cost).
 
 ## Feature tour (core/tour/ — the show-people-what-it-does harness)
 

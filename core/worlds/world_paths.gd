@@ -69,6 +69,8 @@ const KINDS: Array = [
 	["suggestions", "json"],
 	["scada_history", "json"],
 	["scada_outputs", "json"],
+	["optimizer", "json"],
+	["optimizer_journal", "json"],
 ]
 
 static var _world_id: String = ""

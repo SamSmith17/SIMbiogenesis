@@ -48,12 +48,27 @@ func _initialize() -> void:
 	_test_cnc()
 	_test_mesh_collision_util()
 	_test_aerosol()
+	_test_inverter_losses()
 	if _failures == 0:
 		print("SELFTEST PASS  (%d checks)" % _checks)
 		quit(0)
 	else:
 		print("SELFTEST FAIL  (%d of %d checks failed)" % [_failures, _checks])
 		quit(1)
+
+
+## The inverter's battery side (F-021): the three-term loss model of
+## Schmidt & Sauer (1996) fitted through a data sheet's idle draw and its
+## peak efficiency (InverterModel; DcLedger). Full coverage in
+## core/power/dc_ledger_selftest.gd; these pin the physics here per convention.
+func _test_inverter_losses() -> void:
+	var m := InverterModel.fit(6000.0, 50.0, 0.93)
+	_check("inverter: no-load draw is the idle", _approx(InverterModel.dc_draw_w(m, 0.0, true), 49.999, 50.001))
+	_check("inverter: the peak efficiency is the data sheet's",
+		_approx(InverterModel.efficiency_at(m, InverterModel.PEAK_AT * 6000.0), 0.92999, 0.93001))
+	_check("inverter: a light load loses proportionally more (500 W < 2400 W efficiency)",
+		InverterModel.efficiency_at(m, 500.0) < InverterModel.efficiency_at(m, 2400.0))
+	_check("inverter: neutral costs nothing", DcLedger.dc_kw(2.5, true, InverterModel.neutral()) == 0.0)
 
 
 ## Aerosol attenuation for extreme weather (wildfire smoke, dust storms).

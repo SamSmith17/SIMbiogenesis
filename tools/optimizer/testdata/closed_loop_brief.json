@@ -1,0 +1,28 @@
+{
+ "note": "Hand-written F-008 Phase 0 brief from the Closed Loop Ten graph (w6af22bac295d). Weak spots are illustrative, not measured.",
+ "targets": {
+  "L1": "Rooftop AC (1400 W, on all day)",
+  "L2": "Kitchen (1500 W while cooking)",
+  "L3": "Biochar Reactor (1100 W, a solar dump load)",
+  "L4": "Plastic-to-Fuel Retort (970 W, a solar dump load)",
+  "L5": "PP Injection Molder (1800 W)",
+  "L6": "PP Shredder (600 W, on all day)",
+  "L7": "Atmospheric Water Generator 1 (300 W)",
+  "L8": "Greenhouse exhaust fans (1120 W)",
+  "L9": "Sand Filter + UV (25 W)",
+  "L10": "Urine Nutrient Recovery (100 W)"
+ },
+ "tanks": {
+  "T1": "Drinking Water Day Tank (2000 L, 85 %)",
+  "T2": "Meal Counter (150 meals, 80 %)",
+  "T3": "Rain Cistern (400 000 L, 96 %)",
+  "T4": "Waste Plastic Bin (200 kg, 2 %)",
+  "T5": "Biomass Store (1000 kg, 6 %)"
+ },
+ "rules": {
+  "R1": "Molder: mould parts when there is flake to spare",
+  "R2": "Reactor: run when the battery is full and there is biomass",
+  "R3": "Kitchen: cook when the counter runs low"
+ },
+ "text": "Site: off-grid camp for 10 people in a hot desert, in late spring. Battery 62 kWh, solar 15 kW. Days are clear; nights are warm (22 C), afternoons reach 38 C.\n\nWhat the next 7 days look like with today's rules (simulated):\n- The power goes off 3 nights out of 7, for 2 to 4 hours before dawn. The battery reaches its 10 % floor around 03:00 with the Rooftop AC (L1) and the PP Shredder (L6) still on.\n- 38 kWh of sun goes unused over the week: the battery is full by 11:00 most days and nothing extra is running then.\n- The Kitchen (L2) cooks at 18:00 when the counter runs low, after the sun has gone, taking 4 kWh from the battery each evening.\n- The PP Shredder (L6) runs around the clock though the Waste Plastic Bin (T4) is nearly empty.\n- The Biochar Reactor (L3) rarely runs: the Biomass Store (T5) is low.\n- The greenhouse exhaust fans (L8) are off; a greenhouse reached 41 C on two afternoons.\n\nLoads you may switch: L1 to L10 (listed with their power). Tanks you may read: T1 to T5. Existing rules you may disable: R1 to R3.\n\nSuggest 5 rules that cut the hours with the power off and use more of the midday sun, without leaving the kitchen or the drinking water short."
+}

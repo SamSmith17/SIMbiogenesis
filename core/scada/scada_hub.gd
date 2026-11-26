@@ -1024,18 +1024,7 @@ func _ha() -> Node:
 
 
 func _world_taken() -> String:
-	var view := get_parent()
-	if view == null:
-		return ""
-	if bool(view.get("_sandbox_active")):
-		return "a tutorial sandbox has the graph"
-	if not str(view.get("_fork_edit_id")).is_empty():
-		return "a fork is being edited"
-	if bool(view.get("_ambient_flow_suspended")):
-		return "a render or a challenge has the world"
-	if view.has_method("_mp_is_replica") and bool(view.call("_mp_is_replica")):
-		return "this is a guest's copy of the world"
-	return ""
+	return WorldTaken.reason(get_parent())
 
 
 static func _in_test_run() -> bool:

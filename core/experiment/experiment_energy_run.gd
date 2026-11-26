@@ -22,6 +22,11 @@ var resume_pct := 20.0
 ## Optional: Callable(abs_h, soc_kwh, ac_on) -> void, called before each step
 ## (the sim-time automation evaluator hooks in here).
 var before_step: Callable = Callable()
+## F-021: the site's inverters (an InverterModel; empty = none). The battery
+## gives load + DcLedger.dc_kw(load) — the AC delivered plus idle and loss.
+var inverter: Dictionary = {}
+## F-021 Phase 2: controller load terminals cut off now ({ctrl id: true}).
+var _lvd_cut: Dictionary = {}
 
 var _i := 0
 var _soc := 0.0
@@ -66,13 +71,23 @@ func step_chunk(max_steps: int) -> bool:
 		var raw := maxf(float(inp.get("raw_kw", solar)), solar)
 		var aux := maxf(float(inp.get("aux_kw", 0.0)), 0.0)
 		var demand := maxf(float(inp.get("load_kw", 0.0)), 0.0)
-		var load := demand if _ac_on else 0.0
+		# The inverter switch (a controller's rule, F-021 D4): off serves no AC
+		# and costs no idle draw.
+		var inv_on := bool(inp.get("inverter_on", true))
+		var load := demand if _ac_on and inv_on else 0.0
+		# DC loads (inputs' `dc_loads`, GraphDcLoad) run off the bank whatever
+		# the inverter does; load terminals cut at their low-voltage disconnect.
+		var dcl: Dictionary = inp.get("dc_loads", {}) as Dictionary
+		if not (dcl.get("terminals", []) as Array).is_empty():
+			_lvd_cut = DcLedger.lvd_step(_lvd_cut, _soc / maxf(series.capacity_kwh, 1e-9),
+				dcl["terminals"] as Array)
+		var dc := DcLedger.dc_kw(load, _ac_on and inv_on, inverter, DcLedger.dc_loads_kw(dcl, _lvd_cut))
 		# A full battery curtails the array: the charge controller takes only
 		# what the loads and the remaining headroom can use (SolarUI's
 		# aux-aware battery-full taper), which is also what an inverter's
 		# "PV input power" sensor reports. The SOC is the same either way.
 		var headroom_kw := maxf(series.capacity_kwh - _soc, 0.0) / maxf(dt * ceff, 1e-9)
-		solar = minf(solar, maxf(load - aux + headroom_kw, 0.0))
+		solar = minf(solar, maxf(load + dc - aux + headroom_kw, 0.0))
 		series.put("soc_kwh", _i, _soc)
 		series.put("solar_kw", _i, solar)
 		series.put("raw_kw", _i, raw)
@@ -80,7 +95,8 @@ func step_chunk(max_steps: int) -> bool:
 		series.put("demand_kw", _i, demand)
 		series.put("load_kw", _i, load)
 		series.put("ac", _i, 1.0 if _ac_on else 0.0)
-		_soc = EnergyTimeline.step_soc(_soc, solar, aux, load, dt, series.capacity_kwh,
+		series.put("dc_kw", _i, dc)
+		_soc = EnergyTimeline.step_soc(_soc, solar, aux, load + dc, dt, series.capacity_kwh,
 			ceff, deff, _floor_kwh)
 		# Same hysteresis as SolarUI._apply_soc_hysteresis / SiteProjection.
 		if _ac_on and _soc <= _floor_kwh + 1e-6:

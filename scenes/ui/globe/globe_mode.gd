@@ -274,6 +274,16 @@ func _ready() -> void:
 	globe.grab_focus()
 
 
+## A globe freed without close() (the launch hub's, when a world is started by a
+## plain scene change) must give its HUD claim back: HudLayout keeps claims made
+## with no HUD up as static pending claims, and the next world's HUD adopted
+## this one and hid itself for good. The globe launch transition releases its
+## own and this one at the end of the flight, so skip it while launching.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE and not _closing and not _launching_world:
+		HudLayout.release(MODAL_NAME)
+
+
 func _exit_tree() -> void:
 	if _drape_task >= 0:
 		WorkerThreadPool.wait_for_task_completion(_drape_task)
@@ -2272,8 +2282,7 @@ func wind_text(lat: float, lon: float) -> String:
 	var uu := Grib2Decoder.sample(_wind_info.u, lat, lon)
 	var vv := Grib2Decoder.sample(_wind_info.v, lat, lon)
 	var tc := Grib2Decoder.sample(_wind_info.t, lat, lon) - 273.15
-	return " · wind %.1f m/s from %d° · %d °C" % [sqrt(uu * uu + vv * vv),
-		int(round(GlobeWindField.from_dir_deg(uu, vv))) % 360, int(round(tc))]
+	return I18n.f(" · wind {vv} m/s from {vv_2}° · {tc} °C", {"vv": "%.1f" % sqrt(uu * uu + vv * vv), "vv_2": "%d" % (int(round(GlobeWindField.from_dir_deg(uu, vv))) % 360), "tc": "%d" % (int(round(tc)))})
 
 
 func _alt_text() -> String:
@@ -3006,9 +3015,7 @@ func _refresh_aurora(u: float) -> void:
 	var g := AuroraModel.g_scale(float(k.kp))
 	var src := {"observed": "observed", "forecast": "forecast", "archive": "GFZ archive",
 		"assumed": "quiet, assumed: no data for that time"}
-	_wx_text.aurora = "Aurora: Kp %.1f%s (%s)%s" % [float(k.kp), (" " + g) if not g.is_empty() else "",
-		str(src.get(str(k.source), k.source)),
-		(" · OVATION %s" % _time_text(float(ov.forecast)).get_slice(", ", 1)) if not ov.is_empty() else ""]
+	_wx_text.aurora = I18n.f("Aurora: Kp {kp}{is_empty} ({source}){is_empty_2}", {"kp": "%.1f" % float(k.kp), "is_empty": (" " + g) if not g.is_empty() else "", "source": str(src.get(str(k.source), k.source)), "is_empty_2": (" · OVATION %s" % _time_text(float(ov.forecast)).get_slice(", ", 1)) if not ov.is_empty() else ""})
 	_refresh_layer_lines()
 
 
@@ -3066,10 +3073,8 @@ func _sun_line() -> String:
 		var sub := MoonGlobe.subsolar_latlon(jd)
 		var w := MoonGlobe.irradiance_at(here[0], here[1], jd)
 		var ph := MoonGlobe.phase(jd)
-		return "Sun over %.1f°%s %.0f°%s · here %.0f W/m² · %s %d %%" % [absf(sub[0]), "N" if sub[0] >= 0.0 else "S",
-			absf(sub[1]), "E" if sub[1] >= 0.0 else "W", w, str(ph.name), int(round(float(ph.lit) * 100.0))]
+		return I18n.f("Sun over {sub}°{sub_2} {sub_3}°{sub_4} · here {w} W/m² · {name} {lit} %", {"sub": "%.1f" % absf(sub[0]), "sub_2": "N" if sub[0] >= 0.0 else "S", "sub_3": "%.0f" % absf(sub[1]), "sub_4": "E" if sub[1] >= 0.0 else "W", "w": "%.0f" % w, "name": str(ph.name), "lit": "%d" % (int(round(float(ph.lit) * 100.0)))})
 	var sub_e := GlobeMath.subsolar_point(jd)
 	var elev := GlobeMath.solar_elevation_deg(here[0], here[1], jd)
 	var day := GlobeMath.day_length_hours(here[0], jd)
-	return "Sun overhead %.1f°%s · here elev %.0f° · day %.1f h" % [
-		absf(sub_e[0]), "N" if sub_e[0] >= 0.0 else "S", elev, day]
+	return I18n.f("Sun overhead {sub_e}°{sub_e_2} · here elev {elev}° · day {day} h", {"sub_e": "%.1f" % absf(sub_e[0]), "sub_e_2": "N" if sub_e[0] >= 0.0 else "S", "elev": "%.0f" % elev, "day": "%.1f" % day})

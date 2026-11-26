@@ -82,4 +82,7 @@ static func battery_of(solar_ui: Node) -> Dictionary:
 	if rs != null:
 		out["resume_pct"] = float(rs)
 	out["resume_pct"] = maxf(float(out["resume_pct"]), float(out["floor_pct"]))
+	# F-021: the site's inverters (neutral while the world has the DC path off).
+	if solar_ui.has_method("ledger_inverter"):
+		out["inverter"] = solar_ui.call("ledger_inverter")
 	return out

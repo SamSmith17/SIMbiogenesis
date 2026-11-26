@@ -225,12 +225,17 @@ const CONTROLLERS: Array = [
 	{
 		"type": "controller", "label": "Victron 100/20", "icon": "🎛",
 		"width": 140.0, "height": 120.0,
-		"specs": { "controller_preset": "victron_ss_100_20", "name": "Victron SmartSolar 100/20", "max_voc": 100.0, "max_charge_amps": 20.0, "max_pv_watts":  580.0, "cost": 100.0 },
+		# Load output 20 A (SmartSolar 100/20 has one; its cut-off is set in
+		# VictronConnect, so ours is the flagged 20 % / 40 % estimate).
+		"specs": { "controller_preset": "victron_ss_100_20", "name": "Victron SmartSolar 100/20", "max_voc": 100.0, "max_charge_amps": 20.0, "max_pv_watts":  580.0, "cost": 100.0,
+			"max_load_amps": 20.0 },
 	},
 	{
 		"type": "controller", "label": "Renogy Rover 40A", "icon": "🎛",
 		"width": 140.0, "height": 120.0,
-		"specs": { "controller_preset": "renogy_rover_40", "name": "Renogy Rover 40A MPPT",     "max_voc": 100.0, "max_charge_amps": 40.0, "max_pv_watts": 1040.0, "cost": 160.0 },
+		# Load output 20 A (transcribed, not checked against the data sheet).
+		"specs": { "controller_preset": "renogy_rover_40", "name": "Renogy Rover 40A MPPT",     "max_voc": 100.0, "max_charge_amps": 40.0, "max_pv_watts": 1040.0, "cost": 160.0,
+			"max_load_amps": 20.0 },
 	},
 	{
 		"type": "controller", "label": "PowMR 5000W Hybrid", "icon": "🎛",
@@ -262,6 +267,16 @@ const CONTROLLERS: Array = [
 	# trainer panel but faults on any series pair; 10 A × 12 V bus = the 120 W
 	# lesson. The MPPT 150/30 is the curriculum's "30 A, 150 V" reference unit
 	# (360 / 720 / 1200 W as the bank climbs 12 → 24 → 48 V).
+	# F-021 Phase 2: a DC-DC converter. Its battery side takes the bank, its
+	# load output feeds 12 V loads; the battery pays their watts ÷ 87 %
+	# (Victron Orion-Tr Smart 12/12-30 data sheet, isolated; 30 A out).
+	{
+		"type": "controller", "label": "Victron Orion 12/12-30 (DC-DC)", "icon": "🔁",
+		"width": 140.0, "height": 120.0,
+		"specs": { "controller_preset": "victron_orion_12_12_30", "name": "Victron Orion-Tr Smart 12/12-30",
+			"kind": "dc_dc", "system_voltage": 12, "max_charge_amps": 30.0, "max_voc": 0.0, "max_pv_watts": 0.0,
+			"conversion_efficiency": 0.87, "cost": 246.0 },
+	},
 	{
 		"type": "controller", "label": "Trainer PWM 10A", "icon": "🎓",
 		"width": 140.0, "height": 120.0,
@@ -282,6 +297,27 @@ const APPLIANCES: Array = [
 		"type": "appliance", "label": "Custom Load",     "icon": "⚡",
 		"width": 160.0, "height": 104.0,
 		"specs": { "name": "Custom Load",         "max_watts": 100.0, "avg_watts":   50.0 },
+	},
+	# F-021 Phase 2: loads that run on DC. Wire their DC + / − to the battery
+	# (or a controller's load output, or a DC-DC converter) and they run off
+	# the bank with no inverter in the way.
+	{
+		"type": "appliance", "label": "12 V Fridge (DC)", "icon": "🧊",
+		"width": 160.0, "height": 104.0,
+		"specs": { "name": "12 V Compressor Fridge", "max_watts": 60.0, "avg_watts": 20.0,
+			"dc_in": true, "dc_v": 12.0 },
+	},
+	{
+		"type": "appliance", "label": "12 V LED Lights (DC)", "icon": "💡",
+		"width": 160.0, "height": 104.0,
+		"specs": { "name": "12 V LED Lights", "max_watts": 12.0, "avg_watts": 10.0,
+			"dc_in": true, "dc_v": 12.0, "signature_family": "steady" },
+	},
+	{
+		"type": "appliance", "label": "12 V Router (DC)", "icon": "📶",
+		"width": 160.0, "height": 104.0,
+		"specs": { "name": "12 V Router", "max_watts": 15.0, "avg_watts": 10.0,
+			"dc_in": true, "dc_v": 12.0, "signature_family": "steady" },
 	},
 	{
 		"type": "appliance", "label": "LED Light",       "icon": "💡",

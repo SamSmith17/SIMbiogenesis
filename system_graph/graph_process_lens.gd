@@ -777,7 +777,7 @@ const TOOL_BUTTONS := [
 	["check", "Check valve", "arrow-right-to-line", "A one-way valve. Click a pipe to put it in the line."],
 	["pump", "Pump", "fan", "A pump (needs AC power). Click a pipe to put it in the line."],
 	["pipe", "Pipe", "spline", "Draw a pipe: press on what feeds it, drag to what it feeds, let go."],
-	["breaker", "Breaker", "zap-off", "A 15 A breaker. Click an AC wire to put it in the line."],
+	["breaker", "Breaker", "zap-off", "A 15 A breaker. Click a power wire (AC, or a DC + or −) to put it in the line."],
 	["wire", "Wire", "zap", "Draw an AC wire: press on the supply (an inverter, a panel, a breaker), drag to the load."],
 	["cable", "Cable", "network", "Draw a network cable between two network devices (Wi-Fi from an access point to a board)."],
 ]
@@ -1124,7 +1124,7 @@ func _on_place(at: Vector2, pipe: Dictionary) -> void:
 	if t == "breaker":
 		if pipe.is_empty() or str(pipe.get("style", "")) != MimicGraphSource.LAYER_POWER:
 			if _view != null and _view.has_method("_show_toast"):
-				_view.call("_show_toast", "A breaker goes in an AC wire: click one of the power lines.", 3.5)
+				_view.call("_show_toast", "A breaker goes in a power wire: click one of the power lines.", 3.5)
 			return
 		var rb := _edit(func(m: Object) -> Dictionary: return ProcessEdit.split_power(m as GraphModel, str(pipe["id"])))
 		if bool(rb.get("ok", false)):
