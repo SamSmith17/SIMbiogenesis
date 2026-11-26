@@ -32,7 +32,7 @@ even while old code is migrated incrementally.
 | **World & gameplay** | Embodied 3D twin, player, props, vehicles. | `gameplay/`, `scenes/gameplay/`, `core/terrain/`, `vegetation/`, `core/placed_models/` |
 | **UI / views** | Screens and panels under the Main `UILayer` (CanvasLayer). | `scenes/ui/` (incl. `scenes/ui/location_picker/`), `system_graph/*_view.gd` |
 | **Settlement mode** | The second play mode: full-screen camera on Main, work dock, HUD, space overlay (see CLAUDE.md "Settlement mode"). | `scenes/settlement/` (`settlement_view.gd`, `settlement_camera.gd`, `settlement_hud.gd`, `work_dock.gd`, `space_overlay.gd`) |
-| **Feature subsystems** | Self-contained capabilities, each in its own `core/` dir with a selftest. This is the pattern to copy. | `core/conduits/`, `core/machines/`, `core/scad/`, `core/linkage/`, `core/esim/`, `core/multiplayer/`, `core/report/`, `core/perf/` |
+| **Feature subsystems** | Self-contained capabilities, each in its own `core/` dir with a selftest. This is the pattern to copy. | `core/conduits/`, `core/machines/`, `core/scad/`, `core/linkage/`, `core/esim/`, `core/multiplayer/`, `core/report/`, `core/perf/`, `core/netlab/`, `core/uisp/` |
 
 The **feature subsystems** column is the model for new work: each is a directory
 of `class_name` scripts, offline-testable via `<name>_selftest.gd`, wired into the

@@ -136,6 +136,8 @@ func _ensure_label(model: Node) -> void:
 func _exit_tree() -> void:
 	if _label != null and is_instance_valid(_label):
 		_label.queue_free()
+	if _ring != null and is_instance_valid(_ring):
+		_ring.queue_free()
 
 
 func readings_label() -> Label3D:
@@ -162,6 +164,7 @@ func _refresh() -> void:
 	if key != _spec_key:
 		_bind()
 	powered = _is_powered(main, rec)
+	_apply_measured()
 	var t := _now_h()
 	var src := _probe.source()
 	var node := str(_design.get("node", ""))
@@ -175,6 +178,86 @@ func _refresh() -> void:
 		out[str(e["entity_id"])] = {"text": EspSim.format(e, r), "value": r["value"], "available": r["available"]}
 	latest = out
 	_update_label()
+
+
+## The record's spec `real` map (twin entity -> the real board's entity id).
+func spec_real() -> Dictionary:
+	var main := _main()
+	var rec := PlacedPropService.get_prop_record(main, _prop_id) if main != null else {}
+	var spec: Dictionary = rec.get("esp_spec", {}) as Dictionary if rec.get("esp_spec") is Dictionary else {}
+	return (spec.get("real", {}) as Dictionary).duplicate() if spec.get("real") is Dictionary else {}
+
+
+## The measured Wi-Fi signal of this board (NetObserved's entry), or {}.
+func measured() -> Dictionary:
+	var gid := graph_item_id()
+	var gv := ServiceLocator.graph()
+	if gid == "" or gv == null or not gv.has_method("scada_hub"):
+		return {}
+	var hub: Node = gv.call("scada_hub")
+	if hub == null or not hub.has_method("net_observed"):
+		return {}
+	return (hub.call("net_observed") as Dictionary).get(gid, {}) as Dictionary
+
+
+## The measured line on the label ("" with none) and the ring's colour key
+## (checks).
+var signal_line := ""
+var signal_key := ""
+var _ring: MeshInstance3D = null
+var _ring_mat: StandardMaterial3D = null
+
+
+func _apply_measured() -> void:
+	var m := measured()
+	# The twin's own Wi-Fi reading follows a fresh measured one.
+	if _probe != null:
+		var d := float(m.get("dbm", NAN))
+		if not is_nan(d) and not bool(m.get("stale", false)):
+			_probe.rssi_dbm = d
+			_probe._notes["diag.rssi"] = "measured"
+		else:
+			_probe.rssi_dbm = -60.0
+			_probe._notes["diag.rssi"] = "not modelled"
+	var line := ""
+	var key := ""
+	if not m.is_empty() and str(m.get("entity", "")) != "":
+		var age := NetMeasure.age_words(float(m.get("age_s", NAN)))
+		line = "Wi-Fi " + NetMeasure.badge_text(m) + (("  (" + age + ")") if age != "" else "")
+		if str(m.get("band", "")) != "" or bool(m.get("offline", false)):
+			key = str(m.get("color_key", "off"))
+	if line == signal_line and key == signal_key:
+		return
+	signal_line = line
+	signal_key = key
+	_set_ring(key)
+
+
+func _set_ring(key: String) -> void:
+	if key == "":
+		if _ring != null and is_instance_valid(_ring):
+			_ring.visible = false
+		return
+	if _ring == null or not is_instance_valid(_ring):
+		var tm := TorusMesh.new()
+		tm.inner_radius = 0.34
+		tm.outer_radius = 0.42
+		tm.rings = 32
+		tm.ring_segments = 8
+		_ring_mat = StandardMaterial3D.new()
+		_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_ring_mat.emission_enabled = true
+		_ring = MeshInstance3D.new()
+		_ring.name = "SignalRing"
+		_ring.mesh = tm
+		_ring.material_override = _ring_mat
+		_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_ring.position = Vector3(0.0, 0.05, 0.0)
+		_prop.add_child(_ring)
+	var c := NetMeasure.color_of(key)
+	_ring_mat.albedo_color = c
+	_ring_mat.emission = c
+	_ring.visible = true
 
 
 ## The graph node this board is (its load), "" when it has none.
@@ -210,6 +293,8 @@ func _update_label() -> void:
 			var lv: Dictionary = latest.get(str(e["entity_id"]), {})
 			lines.append("%s  %s" % [e["name"], str(lv.get("text", ""))])
 			n += 1
+	if signal_line != "":
+		lines.append(signal_line)
 	_label.text = "\n".join(lines)
 	_label.modulate = Color(0.8, 0.95, 1.0) if powered else Color(1.0, 0.55, 0.45)
 

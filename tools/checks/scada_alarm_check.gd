@@ -114,6 +114,10 @@ func run(main: Node, _harness: Node) -> Dictionary:
 	_ok(not hi_id.is_empty() and lo_n == 1, "Suggest for this site makes a high and a low for the day tank (%d rules in all)" % rules.size())
 	_ok(panel.call("field", "r_%s_limit" % hi_id) != null, "each rule has its form")
 	_shot(main, "01_rules")
+	# A world toast (e.g. the simkit inbox note 8 s after load) is not this window.
+	var toasts := main.get_node_or_null("UILayer/ToastUI")
+	if toasts != null:
+		toasts.set("visible", false)
 	var audit: Dictionary = UiAudit.run(tree.root)
 	print("scada-alarm: audit (rules) %s" % UiAudit.summary_line(audit))
 	_ok(int(audit.get("errors", 0)) == 0, "UiAudit finds no errors on the rules (%d)" % int(audit.get("errors", 0)))

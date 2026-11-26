@@ -1034,7 +1034,13 @@ func _ready() -> void :
 	var ul_svc := get_node_or_null( "UILayer" )
 	if ul_svc != null :
 		ServiceLocator.provide( ServiceLocator.UI_LAYER, ul_svc )
-	
+	# The UISP connection (Network Designer Phase 5): Main-owned, not an
+	# autoload; reconnects on its own only to an instance that has worked.
+	var uisp := UispService.new()
+	uisp.name = "Uisp"
+	add_child( uisp )
+	ServiceLocator.provide( &"uisp", uisp )
+
 	# Initialize date/time from system clock (only at runtime, not in editor)
 	_init_from_system_time()
 

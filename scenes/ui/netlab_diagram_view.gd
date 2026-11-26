@@ -46,6 +46,10 @@ var selected_cable := ""
 var zoom := 3.0
 var pan := Vector2(20, 20)
 var show_legend := true
+## Measured signal per device uid (NetObserved entries, Phase 4); the badge
+## text each card shows, for checks.
+var measured: Dictionary = {}
+var badges: Dictionary = {}
 
 var _press := Vector2.INF
 var _panning := false
@@ -87,9 +91,17 @@ func _ready() -> void:
 		_zoom_box.add_child(b)
 
 
+## True from a fit until the player zooms or pans: while it holds, a resize
+## (the window, the view being laid out after it opened) fits again, so the
+## first fit at a not-yet-final size never sticks.
+var _auto_fit := false
+
+
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_RESIZED and _zoom_box != null:
 		_zoom_box.position = Vector2(size.x - _zoom_box.get_combined_minimum_size().x - 10.0, 8.0)
+	if (what == NOTIFICATION_RESIZED or what == NOTIFICATION_VISIBILITY_CHANGED) and _auto_fit and is_visible_in_tree():
+		fit.call_deferred()
 
 
 func set_layout(l: Dictionary, refit: bool = false) -> void:
@@ -100,6 +112,7 @@ func set_layout(l: Dictionary, refit: bool = false) -> void:
 
 
 func fit() -> void:
+	_auto_fit = true
 	if lay.is_empty() or size.x < 10.0:
 		return
 	var b: Rect2 = lay["bounds"]
@@ -110,6 +123,7 @@ func fit() -> void:
 
 
 func _zoom_about(at: Vector2, f: float) -> void:
+	_auto_fit = false
 	var before := to_page(at)
 	zoom = clampf(zoom * f, ZOOM_MIN, ZOOM_MAX)
 	pan = at - before * zoom
@@ -186,6 +200,7 @@ func _gui_input(e: InputEvent) -> void:
 		if _press != Vector2.INF and _drag_from.is_empty() and (mm.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0:
 			if _panning or _press.distance_to(mm.position) > 4.0:
 				_panning = true
+				_auto_fit = false
 				pan += mm.relative
 		var pg := to_page(mm.position)
 		_hover_port = NetSheet.port_at(lay, pg, 3.5)
@@ -200,7 +215,11 @@ func _tip() -> String:
 		return "%s · %s\nDrag to another port to run a cable" % [str(lay["devices"][_hover_port["dev"]]["title"]), str(_hover_port["port"])]
 	if _hover_dev != "":
 		var od: Dictionary = lay["devices"][_hover_dev]
-		return "%s\n%s" % [str(od["title"]), str(od["sub"])]
+		var t := "%s\n%s" % [str(od["title"]), str(od["sub"])]
+		var m: Dictionary = measured.get(_hover_dev, {}) as Dictionary
+		if not m.is_empty() and str(m.get("kind", "")) == "board" and str(m.get("entity", "")) != "":
+			t += "\nWi-Fi: %s (%s)\n%s" % [str(m.get("word", "")), NetMeasure.age_words(float(m.get("age_s", NAN))), NetMeasure.TIP]
+		return t
 	return ""
 
 
@@ -319,6 +338,12 @@ func _draw_radio(w: float, fs_s: int) -> void:
 		var col := _level_col(str(rd["level"]), base)
 		if str(rd["level"]) == "":
 			col.a = 0.6
+		# A Wi-Fi fan takes the colour of the board's measured signal.
+		var mk := _measured_key(str(rd.get("db", "")))
+		if mk == "":
+			mk = _measured_key(str(rd.get("da", "")))
+		if str(rd["kind"]) == "wifi" and mk != "":
+			col = Color(NetMeasure.color_of(mk), 0.85)
 		var dash := 2.4 * zoom
 		var acc := 0.0
 		var on := true
@@ -370,6 +395,39 @@ func _draw_cables(w: float, fs_s: int) -> void:
 			draw_rect(Rect2(pr.position.x + pr.size.x * 0.2, pr.position.y, pr.size.x * 0.6, pr.size.y * 0.35), Color(0.85, 0.88, 0.92, 0.7))
 		if str(cd["chip"]) != "":
 			_chip(to_screen(cd.get("chip_at", Vector2.ZERO)), str(cd["chip"]), col, fs_s)
+
+
+## The colour key of a device's measured signal ("" with none).
+func _measured_key(uid: String) -> String:
+	var m: Dictionary = measured.get(uid, {}) as Dictionary
+	if m.is_empty() or str(m.get("kind", "")) != "board" or str(m.get("band", "")) == "":
+		return ""
+	return str(m.get("color_key", "off"))
+
+
+## The measured badge over a card's top right: "-71 dBm · Weak · 3 min ago"
+## for a board, "Home Assistant: connected" for a server; grey when stale.
+func _draw_measured(uid: String, r: Rect2, fs_s: int) -> void:
+	var m: Dictionary = measured.get(uid, {}) as Dictionary
+	if m.is_empty():
+		badges.erase(uid)
+		return
+	var text := ""
+	if str(m.get("kind", "")) == "server":
+		text = str(m.get("word", ""))
+	elif str(m.get("entity", "")) != "":
+		text = NetMeasure.badge_text(m) if str(m.get("band", "")) != "" else str(m.get("short", ""))
+		var age := float(m.get("age_s", NAN))
+		if not is_nan(age) and age >= 60.0:
+			text += " · " + NetMeasure.age_words(age).trim_prefix("measured ")
+	if text == "":
+		badges.erase(uid)
+		return
+	badges[uid] = text
+	var col := NetMeasure.color_of(str(m.get("color_key", "off")))
+	var fsz := maxi(9, fs_s)
+	var sz := _font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fsz)
+	_chip(Vector2(r.end.x - sz.x * 0.5 - 6.0, r.position.y - sz.y * 0.5 - 2.0), text, col, fsz)
 
 
 func _draw_cards(fs: int, fs_s: int) -> void:
@@ -429,6 +487,7 @@ func _draw_cards(fs: int, fs_s: int) -> void:
 				ICONS._rr_line(self, jr.grow(2.5), 2.0, COL_SEL, 1.5)
 				if zoom > 1.2:
 					_chip(ps + Vector2(0, 5.0 * zoom), str(pid), COL_SEL, maxi(8, fs_s - 1))
+		_draw_measured(str(uid), r, fs_s)
 
 
 func _chip(at: Vector2, text: String, col: Color, fs: int) -> void:

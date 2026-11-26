@@ -448,3 +448,114 @@ static func _move_port(spec: Dictionary, link_uid: String, dev: String) -> Dicti
 			mine["port"] = str(pp["id"])
 			return {"applied": true, "reason": "Moved the cable to port %s, which sends no PoE." % str(pp["id"])}
 	return {"applied": false, "reason": ""}
+
+
+# ------------------------------------------------------------------ UISP
+
+## A design from what UISP knows (Phase 5): every device a catalog device
+## (NetCatalog.uisp_model; a stand-in keeps UISP's model name in its label),
+## every data link a link (wireless between two radios = a radio link, to a
+## Wi-Fi client = Wi-Fi, else a cable on the first free ports). Each device's
+## place carries uisp_device_id (and uisp_model), which a share code drops.
+## → {spec, devices, links, stand_ins, skipped (links that could not join)}
+static func import_uisp(devs: Array, links: Array, site_name: String = "") -> Dictionary:
+	var spec := NetSpec.empty("From UISP" + ((": " + site_name) if site_name != "" else ""))
+	var uid_of := {}
+	var stand_ins := 0
+	for d in devs:
+		var dr := d as Dictionary
+		var m := NetCatalog.uisp_model(dr)
+		var label := str(dr.get("name", ""))
+		if not bool(m["exact"]):
+			stand_ins += 1
+			var mn := str(dr.get("model_name", dr.get("model", "")))
+			if mn != "":
+				label = "%s (%s)" % [label if label != "" else "Device", mn]
+		var uid := NetSpec.add_device(spec, str(m["id"]), label)
+		var dv := NetSpec.device(spec, uid)
+		dv["place"]["uisp_device_id"] = str(dr["id"])
+		dv["place"]["uisp_model"] = str(dr.get("model", ""))
+		uid_of[str(dr["id"])] = uid
+	var made := 0
+	var skipped := 0
+	for l in links:
+		var lr := l as Dictionary
+		var a := str(uid_of.get(str(lr.get("a_dev", "")), ""))
+		var b := str(uid_of.get(str(lr.get("b_dev", "")), ""))
+		if a == "" or b == "":
+			skipped += 1
+			continue
+		var kind := ""
+		if str(lr.get("type", "")) in ["wireless", "wifi", "airmax", "airfiber"]:
+			var ra := NetSpec.row_of(NetSpec.device(spec, a))
+			var rb := NetSpec.row_of(NetSpec.device(spec, b))
+			if str(ra.get("class", "")) in NetCatalog.RADIO_LINK and str(rb.get("class", "")) in NetCatalog.RADIO_LINK:
+				kind = "ptp"
+			else:
+				kind = "wifi"
+		var res := NetSpec.connect_devices(spec, a, b, kind)
+		if not bool(res.get("ok", false)) and kind != "":
+			res = NetSpec.connect_devices(spec, a, b, "")
+		if bool(res.get("ok", false)):
+			made += 1
+			var lk := NetSpec.link(spec, str(res["uid"]))
+			if not lk.is_empty():
+				lk["uisp_link_id"] = str(lr.get("id", ""))
+		else:
+			skipped += 1
+	return {"spec": NetSpec.resolve(spec), "devices": devs.size(), "links": made,
+		"stand_ins": stand_ins, "skipped": skipped}
+
+
+## Bind a design's devices to UISP's (Phase 5): a device already bound keeps
+## its binding; else the UISP device of the same name; else the only UISP
+## device that maps to the same catalog model. Writes place.uisp_device_id.
+## → {bound: {uid: uisp id}, ambiguous: [{uid, candidates}], unbound: [uid]}
+static func bind_uisp(spec: Dictionary, devs: Array) -> Dictionary:
+	var bound := {}
+	var ambiguous: Array = []
+	var unbound: Array = []
+	var taken := {}
+	var by_id := {}
+	for d in devs:
+		by_id[str((d as Dictionary)["id"])] = d
+	for dv in spec.get("devices", []):
+		var pl: Dictionary = (dv as Dictionary).get("place", {}) as Dictionary
+		var have := str(pl.get("uisp_device_id", ""))
+		if have != "" and by_id.has(have):
+			bound[str(dv["uid"])] = have
+			taken[have] = true
+	for dv in spec.get("devices", []):
+		var uid := str(dv["uid"])
+		if bound.has(uid):
+			continue
+		var label := str(dv.get("label", "")).strip_edges().to_lower()
+		var by_name: Array = []
+		var by_model: Array = []
+		for d in devs:
+			var id := str(d["id"])
+			if taken.has(id):
+				continue
+			if label != "" and str(d.get("name", "")).strip_edges().to_lower() == label:
+				by_name.append(id)
+			if str(NetCatalog.uisp_model(d)["id"]) == str(dv.get("model", "")):
+				by_model.append(id)
+		var pick := ""
+		if by_name.size() == 1:
+			pick = str(by_name[0])
+		elif by_name.is_empty() and by_model.size() == 1:
+			pick = str(by_model[0])
+		elif by_name.size() > 1 or by_model.size() > 1:
+			ambiguous.append({"uid": uid, "candidates": by_name if by_name.size() > 1 else by_model})
+			continue
+		if pick == "":
+			unbound.append(uid)
+			continue
+		bound[uid] = pick
+		taken[pick] = true
+	for uid in bound:
+		var dv2 := NetSpec.device(spec, str(uid))
+		if not dv2.has("place") or not (dv2["place"] is Dictionary):
+			dv2["place"] = {}
+		dv2["place"]["uisp_device_id"] = str(bound[uid])
+	return {"bound": bound, "ambiguous": ambiguous, "unbound": unbound}

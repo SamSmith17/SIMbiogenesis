@@ -47,7 +47,7 @@ const CATEGORIES := [
 	["Player & controls", ["Player", "Controls", "Drone", "Interface", "Keys"]],
 	["Graphics & sky", ["Lighting", "Environment", "Stars & Planets"]],
 	["Site & hardware", ["Location", "Solar", "Multi-Monitor"]],
-	["Integrations", ["Home Assistant"]],
+	["Integrations", ["Home Assistant", "Network monitoring"]],
 ]
 
 var _timeline: Control = null
@@ -480,6 +480,7 @@ func _build_ui() -> void:
 		_build_stars_planets_tab(tabs)
 		_build_solar_tab(tabs)
 		_build_ha_tab(tabs)
+		_build_uisp_tab(tabs)
 		_build_location_tab(tabs)
 		_build_live_tab(tabs)
 		_build_keys_tab(tabs)
@@ -1388,6 +1389,20 @@ func _build_ha_tab(tabs: TabContainer) -> void:
 	_ha_tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	v.add_child(_ha_tab)
 	_ha_tab.call("bind", self)
+
+
+## Settings → Network monitoring: the UISP connection (Network Designer
+## Phase 5). In a world only: the service is Main's.
+func _build_uisp_tab(tabs: TabContainer) -> void:
+	var v := _make_tab(tabs, "Network monitoring")
+	var script := load("res://scenes/ui/uisp_settings_tab.gd") as Script
+	if script == null:
+		return
+	var t := VBoxContainer.new()
+	t.name = "UispSettingsTab"
+	t.set_script(script)
+	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	v.add_child(t)
 
 
 func _sync_solar_from_snapshot(snap: Dictionary) -> void:

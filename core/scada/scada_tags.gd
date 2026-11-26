@@ -36,6 +36,7 @@ const SOURCE_TC := "tc"
 const SOURCE_HA := "ha"
 const SOURCE_LOGIC := "logic"
 const SOURCE_ALARM := "alarm"
+const SOURCE_NET := "net"
 
 ## Graph item types whose run switch is a tag.
 const SWITCHABLE := ["processor", "appliance", "acload"]
@@ -273,6 +274,27 @@ static func ha_tags(states: Dictionary) -> Array:
 			out.append(make(str(eid), str(eid), "", KIND_BINARY,
 					1.0 if low in ["on", "open", "home"] else 0.0,
 					{"group": "Home Assistant", "source": SOURCE_HA, "text": raw}))
+	return out
+
+
+## The measured network's tags (NetMeasure.tag_rows over a NetObserved
+## snapshot): net.<item>.signal_dbm (dBm) and net.<item>.online (on / off).
+static func net_tags(rows: Array) -> Array:
+	var out: Array = []
+	for r in rows:
+		if not (r is Dictionary):
+			continue
+		var bin := bool(r.get("binary", false))
+		var t := make(str(r.get("id", "")), str(r.get("label", "")), str(r.get("unit", "")),
+				KIND_BINARY if bin else KIND_SENSOR, float(r.get("value", NAN)),
+				{"group": str(r.get("group", "")), "source": SOURCE_NET, "text": str(r.get("text", "")),
+				"item": str(r.get("item", ""))})
+		if not bin:
+			t["lo"] = -100.0
+			t["hi"] = -30.0
+		if str(r.get("kind_hint", "")) != "":
+			t["kind_hint"] = str(r["kind_hint"])
+		out.append(t)
 	return out
 
 

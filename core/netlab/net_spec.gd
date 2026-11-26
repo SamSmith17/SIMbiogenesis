@@ -43,6 +43,8 @@ static func resolve(spec: Dictionary) -> Dictionary:
 			"b": (ll.get("b", {}) as Dictionary).duplicate(), "kind": str(ll.get("kind", "ethernet")),
 			"length_m": float(ll.get("length_m", -1.0)), "outdoor": bool(ll.get("outdoor", false)),
 			"cable": str(ll.get("cable", ""))})
+		if str(ll.get("uisp_link_id", "")) != "":
+			(s["links"].back() as Dictionary)["uisp_link_id"] = str(ll["uisp_link_id"])
 	var lay: Dictionary = spec.get("layout", {}) as Dictionary
 	s["layout"] = {"diagram": (lay.get("diagram", {}) as Dictionary).duplicate(true),
 		"studio": (lay.get("studio", {}) as Dictionary).duplicate(true)}

@@ -9227,8 +9227,38 @@ func _draw_globe_lens() -> void:
 ## The pin pass — shared by the Globe lens and the pin-mode Site Plan /
 ## Elevation. Projects every placed item's WORLD anchor through the live
 ## preview camera.
+## Measured Wi-Fi signal of placed boards (NetObserved, Network Designer
+## Phase 4), read from the SCADA hub at most once a second: {graph item id:
+## colour key}. pin_signal_rings = what the last draw put round each pin.
+var pin_signal_rings: Dictionary = {}
+var _net_meas: Dictionary = {}
+var _net_meas_ms := -100000
+
+
+func _net_measured_keys() -> Dictionary:
+	var now := Time.get_ticks_msec()
+	if now - _net_meas_ms < 1000:
+		return _net_meas
+	_net_meas_ms = now
+	_net_meas = {}
+	var gv := ServiceLocator.graph()
+	var hub: Node = gv.call("scada_hub") if gv != null and gv.has_method("scada_hub") else null
+	if hub == null or not hub.has_method("net_observed"):
+		return _net_meas
+	var snap: Dictionary = hub.call("net_observed")
+	for k: String in snap.keys():
+		if k.begins_with("_"):
+			continue
+		var e: Dictionary = snap[k] as Dictionary
+		if str(e.get("kind", "")) == "board" and str(e.get("band", "")) != "":
+			_net_meas[k] = str(e.get("color_key", "off"))
+	return _net_meas
+
+
 func _draw_world_pins() -> void:
 	_globe_pin_px.clear()
+	pin_signal_rings.clear()
+	var net_keys := _net_measured_keys()
 	if model == null or soi_preview_service == null or not is_instance_valid(soi_preview_service):
 		return
 	var was_cached := _draw_cache_active
@@ -9278,6 +9308,11 @@ func _draw_world_pins() -> void:
 		if locked:
 			# A hollow centre: this pin follows something else.
 			GraphFastDraw.disc(self, head, r * 0.45, Color(0.02, 0.04, 0.08, 0.9))
+		if net_keys.has(iid):
+			# A measured board: its Wi-Fi signal's colour round the head.
+			var nk := str(net_keys[iid])
+			GraphFastDraw.ring(self, head, r + 2.5, NetMeasure.color_of(nk), 2.0)
+			pin_signal_rings[iid] = nk
 		if sel:
 			GraphFastDraw.ring(self, head, r + 4.0, Color(1.0, 1.0, 1.0, 0.9), 1.5)
 		_globe_pin_px[iid] = head
