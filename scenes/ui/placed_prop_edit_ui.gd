@@ -1001,6 +1001,9 @@ func _rebuild_dynamic_sections() -> void:
 	if mid == CtrlBuilder.MODEL_ID:
 		_button("Edit controller…", "The Controller Lab, bound to this unit: shape, colours, every terminal, its numbers on the graph",
 			_model_btns, _on_ctrllab)
+	if mid == NetPlace.DEVICE_MODEL_ID or mid == NetPlace.CABINET_MODEL_ID:
+		_button("Edit network…", "The Network Designer, on the site's network with this device selected",
+			_model_btns, _on_netlab)
 	if mid == BankBuilder.MODEL_ID:
 		_button("Edit battery bank…", "The Battery Lab, bound to this bank: its packs, mount, cables and fuses",
 			_model_btns, _on_batterylab)
@@ -1958,6 +1961,16 @@ func _on_ctrllab() -> void:
 		return
 	close()
 	main.call("open_ctrllab", {"prop_id": pid})
+
+
+func _on_netlab() -> void:
+	var pid := _prop_id
+	var tree := get_tree()
+	var main := tree.current_scene if tree != null else null
+	if main == null or not main.has_method("open_netlab"):
+		return
+	close()
+	main.call("open_netlab", {"prop_id": pid})
 
 
 func _on_esplab() -> void:

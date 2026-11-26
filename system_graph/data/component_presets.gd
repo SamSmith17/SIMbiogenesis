@@ -3270,6 +3270,7 @@ const CATEGORIES: Array = [
 	{ "id": "csp",         "label": "Solar Concentrators",  "icon": "🛰", "presets": CSP_CONCENTRATORS },
 	{ "id": "process_control", "label": "Valves & Pumps",   "icon": "🚰", "presets": FLOW_CONTROLS },
 	{ "id": "network",     "label": "Network",              "icon": "🔀", "presets": NETWORK },
+	{ "id": "network_devices", "label": "Network devices",  "icon": "📡", "presets": [] },
 	{ "id": "tools",       "label": "Tools",                "icon": "🛠", "presets": TOOLS },
 	{ "id": "resources",   "label": "Resource Containers",  "icon": "🪣", "presets": RESOURCES   },
 	{ "id": "catchments",  "label": "Rain Catchment",       "icon": "🌧", "presets": CATCHMENTS  },
@@ -3345,6 +3346,9 @@ static func presets_for_category(cat_id: String) -> Array:
 	if cat_id == "supernodes":
 		for e in component_preset_entries():
 			out.append(e)
+	# The Network Designer's catalog (NetCatalog), one preset a device.
+	if cat_id == "network_devices":
+		out.append_array(NetGraph.library_presets())
 	var overrides: Array = _user_overrides.get(cat_id, []) as Array
 	for up: Variant in overrides:
 		if not (up is Dictionary):

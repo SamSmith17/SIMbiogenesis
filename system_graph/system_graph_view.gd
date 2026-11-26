@@ -15899,6 +15899,29 @@ func apply_shared_graph(blob: Dictionary) -> void:
 	apply_save_state(st)
 
 
+## Network Designer (core/netlab/, plans/NETWORK_DESIGNER_PLAN.md Phase 1):
+## make the graph match a network design, as ONE undo step (a player's edit,
+## so user_rev moves). opts as NetGraph.apply. → NetGraph.apply's result.
+func apply_network_design(spec: Dictionary, opts: Dictionary = {}) -> Dictionary:
+	if model == null:
+		return {}
+	var was := _history_suppress
+	_history_suppress = true
+	var res := NetGraph.apply(model, spec, opts)
+	_history_suppress = was
+	_push_history()
+	_mark_dirty_for_autosave()
+	return res
+
+
+## The site's network as a design (designed nodes, older network nodes and
+## placed boards), for the designer to open on.
+func network_design_from_graph(scope: String = "root", design_id: String = "net") -> Dictionary:
+	if model == null:
+		return NetSpec.empty()
+	return NetGraph.from_graph(model, scope, design_id)
+
+
 ## Multiplayer: merge one change (MpChangeSet graph ops) into the live model
 ## through its own add / update / remove calls — the same path a local edit
 ## takes, so wires, conduits and cards update for just what changed, the undo

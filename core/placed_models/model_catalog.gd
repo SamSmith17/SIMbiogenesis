@@ -207,6 +207,10 @@ static func instantiate(model_id: String, extras: Dictionary = {}) -> Node3D:
 		return EspBuilder.build_node(extras.get("esp_spec", {}) as Dictionary, "EspBoard")
 	if model_id == BankBuilder.MODEL_ID:
 		return BankBuilder.build_node(extras.get("battery_bank_spec", {}) as Dictionary, "BatteryBank")
+	if model_id == NetPlace.DEVICE_MODEL_ID:
+		return NetBuilder.build_device_node(extras.get("net_device_spec", {}) as Dictionary, "NetDevice")
+	if model_id == NetPlace.CABINET_MODEL_ID:
+		return NetBuilder.build_cabinet_node(extras.get("net_cabinet_spec", {}) as Dictionary, "NetCabinet")
 	if model_id == CtrlBuilder.MODEL_ID:
 		var cs: Dictionary = extras.get("controller_spec", {}) as Dictionary
 		if cs.is_empty():
@@ -848,6 +852,13 @@ static func _shipped_models() -> Array[Dictionary]:
 		# (record key controller_spec); one graph controller bound to it
 		# carries its numbers and its terminals as graph handles.
 		{"id": "ctrllab_unit", "label": "Controller / inverter (designed)",
+			"procedural": true, "preserve_scale": true, "category": "tools"},
+		# Network gear from the Network Designer (NetBuilder): one device on a
+		# table or a mast (record key net_device_spec), or a comms cabinet of
+		# several (net_cabinet_spec). Each device binds its graph node by uid.
+		{"id": "netlab_device", "label": "Network device (designed)",
+			"procedural": true, "preserve_scale": true, "category": "tools"},
+		{"id": "netlab_cabinet", "label": "Comms cabinet (designed)",
 			"procedural": true, "preserve_scale": true, "category": "tools"},
 		{"id": "farmbot", "label": "FarmBot bed (designed)",
 			"procedural": true, "preserve_scale": true, "category": "structures"},

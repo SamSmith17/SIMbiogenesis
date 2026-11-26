@@ -294,6 +294,8 @@ func _populate() -> void:
 			"Packs from their cells up: form, chemistry, series and parallel, busbars, BMS and case, exploded and explained.", "", "battery"),
 		_designer("ctrllab", "Controllers & inverters",
 			"Charge controllers, inverters and hybrids: shape, colours, heatsink, every terminal where it really is.", "", "cpu"),
+		_designer("netlab", "Network",
+			"Router, Home Assistant server, uplink, switches, PoE, access points: wired up, powered and costed, with checks that explain.", "", "wifi"),
 		_designer("farmbotlab", "Garden robots (FarmBot)",
 			"A gantry robot on a raised bed of any size: crop mix, packing, its day move by move, labour saved vs cost.", "farmbot", "sprout"),
 		_designer("windlab", "Wind turbines",
@@ -714,6 +716,13 @@ func _activate(e: Dictionary, force_place: bool) -> void:
 				main_esp.call("open_esplab", {})
 			else:
 				_status.text = "The ESP board designer needs a world."
+		"netlab":
+			var main_nl := get_tree().current_scene if get_tree() != null else null
+			if main_nl != null and main_nl.has_method("open_netlab"):
+				close()
+				main_nl.call("open_netlab", {})
+			else:
+				_status.text = "The Network Designer needs a world."
 		"batterylab":
 			var main_bl := get_tree().current_scene if get_tree() != null else null
 			if main_bl != null and main_bl.has_method("open_batterylab"):

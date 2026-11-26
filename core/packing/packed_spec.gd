@@ -166,6 +166,12 @@ const DYNAMIC_MODELS := {
 	# from the record's controller_spec); this is the fallback.
 	"ctrllab_unit": {"w_m": 0.4, "d_m": 0.25, "h_m": 0.55, "mass_kg": 12.0,
 		"form": "crate", "this_side_up": true, "source": "estimated"},
+	# Network Designer gear: sized from the catalog row (NetPlace.packed_spec,
+	# from the record); these are the fallbacks.
+	"netlab_device": {"w_m": 0.3, "d_m": 0.2, "h_m": 0.1, "mass_kg": 1.0,
+		"form": "crate", "source": "estimated"},
+	"netlab_cabinet": {"w_m": 0.55, "d_m": 0.35, "h_m": 0.5, "mass_kg": 8.0,
+		"form": "crate", "this_side_up": true, "source": "estimated"},
 	"batterylab_bank": {"w_m": 0.6, "d_m": 0.5, "h_m": 0.25, "mass_kg": 50.0, "count": 2,
 		"form": "crate", "this_side_up": true, "source": "estimated"},
 	# Computed from the record's rack_spec (PalletRackBuilder.packed_spec_for);
