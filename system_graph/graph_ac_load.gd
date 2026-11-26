@@ -432,10 +432,23 @@ static func _reachable_ac_load_ids(model: GraphModel, flat_conns: Array = []) ->
 			continue
 		if ty in LOAD_TYPES:
 			loads[nid] = true
+			for pd in _poe_neighbors(model, item, flat_conns):
+				queue.append(str(pd))
 		if ty in PASS_THROUGH_TYPES:
 			_enqueue_ac_neighbors(model, nid, queue, flat_conns)
 
 	return loads
+
+
+## PoE (Network Designer, NetPower): a switch or injector that is on powers
+## the devices on its PoE ports, so they are loads reached through it.
+static func _poe_neighbors(model: GraphModel, item: Dictionary, flat_conns: Array) -> Array:
+	if not NetPower.is_pse(item):
+		return []
+	if not _item_is_on(item, item.get("specs", {}) as Dictionary):
+		return []
+	return NetPower.poe_children(item, _ends_index(flat_conns).get(str(item.get("id", "")), []) as Array,
+		model.get_item)
 
 
 ## Every scope inside a living vehicle's graph node (a compound carrying
@@ -807,6 +820,8 @@ static func _collect_signature_loads(model: GraphModel, tree: SceneTree, sim_hos
 			var rec := _coincide_record(nid, it, tree, sim_host, model, next_brs, restore_h)
 			if not rec.is_empty():
 				out.append(rec)
+			for pd in _poe_neighbors(model, it, flat):
+				queue.append([str(pd), next_brs])
 		if ty in PASS_THROUGH_TYPES:
 			for other3 in _ac_neighbor_ids(model, nid, flat):
 				queue.append([str(other3), next_brs])

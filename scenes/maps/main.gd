@@ -975,6 +975,8 @@ var batterylab_ui : Control = null
 const BATTERYLAB_MODAL_SCRIPT := preload( "res://scenes/ui/batterylab_modal.gd" )
 var ctrllab_ui : Control = null
 const CTRLLAB_MODAL_SCRIPT := preload( "res://scenes/ui/ctrllab_modal.gd" )
+var netlab_ui : Control = null
+const NETLAB_MODAL_SCRIPT := preload( "res://scenes/ui/netlab_modal.gd" )
 var material_library_ui : Control = null
 const MATERIAL_LIBRARY_MODAL_SCRIPT := preload( "res://scenes/ui/material_library_modal.gd" )
 const NPC_ANIM_EDITOR_SCRIPT := preload( "res://scenes/ui/npc_anim_editor.gd" )
@@ -5553,6 +5555,38 @@ func open_ctrllab( opts: Dictionary = {} ) -> Control :
 		return null
 	ctrllab_ui.call( "open", opts )
 	return ctrllab_ui
+
+
+## The Network Designer (scenes/ui/netlab_modal.gd), on its own CanvasLayer
+## above the graph.
+func _setup_netlab_ui() -> void :
+	var ui_layer := get_node_or_null( "UILayer" )
+	if ui_layer == null :
+		return
+	var existing_layer := ui_layer.get_node_or_null( "NetLabLayer" )
+	if existing_layer != null :
+		netlab_ui = existing_layer.get_node_or_null( "NetLabModal" ) as Control
+		return
+	var layer := CanvasLayer.new()
+	layer.name = "NetLabLayer"
+	layer.layer = UITheme.LAYER_MODAL + 1
+	ui_layer.add_child( layer )
+	var ui := Control.new()
+	ui.name = "NetLabModal"
+	ui.set_anchors_and_offsets_preset( Control.PRESET_FULL_RECT )
+	ui.set_script( NETLAB_MODAL_SCRIPT )
+	layer.add_child( ui )
+	netlab_ui = ui
+
+
+## Open the Network Designer. opts: {spec, scope, graph_item_id}.
+func open_netlab( opts: Dictionary = {} ) -> Control :
+	if not is_instance_valid( netlab_ui ) :
+		_setup_netlab_ui()
+	if not is_instance_valid( netlab_ui ) :
+		return null
+	netlab_ui.call( "open", opts )
+	return netlab_ui
 
 
 func _setup_material_library_ui() -> void :

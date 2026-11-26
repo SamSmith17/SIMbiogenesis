@@ -6,7 +6,7 @@ extends SceneTree
 ## Carries EXPECTED_CHECKS; --import first.
 ##   godot --headless --path . --script system_graph/scada_net_selftest.gd
 
-const EXPECTED_CHECKS := 31
+const EXPECTED_CHECKS := 37
 
 var _checks := 0
 var _fails := 0
@@ -16,6 +16,7 @@ func _init() -> void:
 	_test_ports_and_domain()
 	_test_reach()
 	_test_checks()
+	_test_designer_roles()
 	if _checks != EXPECTED_CHECKS:
 		_fails += 1
 		print("FAIL check count %d != EXPECTED_CHECKS %d" % [_checks, EXPECTED_CHECKS])
@@ -137,3 +138,24 @@ func _test_checks() -> void:
 	_ok(ScadaNet.checks([], []).is_empty(), "checks: an empty graph")
 	var sw8 := ScadaNet.data_handles(ScadaNet.ROLE_SWITCH, {"ports": 8})
 	_ok(sw8.size() == 8 and float(sw8[0]["rx"]) < float(sw8[7]["rx"]), "an 8-port switch spreads eight ports")
+
+
+## Network Designer roles (Phase 1): routers, uplinks, radio bridges and
+## injectors pass data on; a radio link's length limit is its own; a node
+## with catalog ports gets one handle a port.
+func _test_designer_roles() -> void:
+	var items := [_node("srv", ScadaNet.ROLE_SERVER), _node("rt", ScadaNet.ROLE_ROUTER), _node("br1", ScadaNet.ROLE_BRIDGE),
+		_node("br2", ScadaNet.ROLE_BRIDGE), _node("bd", ScadaNet.ROLE_BOARD), _node("up", ScadaNet.ROLE_UPLINK)]
+	var conns := [_wire("w1", "srv", "rt"), _wire("w2", "rt", "br1"), _wire("w3", "br1", "br2", "air", "air", {"data_kind": "ptp"}),
+		_wire("w4", "br2", "bd"), _wire("w5", "up", "rt")]
+	var r := ScadaNet.reach(items, conns)
+	_ok(bool(r["nodes"]["bd"]["ok"]), "a board behind a router and a radio link is heard")
+	_ok(bool(r["internet"]["bd"]), "and reaches the internet through the uplink")
+	var far := _wire("w3", "br1", "br2", "air", "air", {"data_kind": "ptp", "visible_3d": true, "route_length_m": 9000.0, "max_m": 5000.0})
+	_ok(ScadaNet.link_fault(far) != "", "a radio link past its own range is a fault")
+	_ok(ScadaNet.kind_of(_wire("x", "a", "b", "air", "air")) == "ptp" and ScadaNet.kind_of(_wire("y", "a", "b", "wifi", "wlan")) == "wireless",
+		"radio and Wi-Fi handles read as their kinds")
+	var hs := ScadaNet.data_handles(ScadaNet.ROLE_SWITCH, {"net_ports": [{"id": "p1", "poe_out": {"std": ["af"], "max_w": 15.4}}, {"id": "p2"}]})
+	_ok(hs.size() == 2 and str(hs[0]["id"]) == "p1" and bool(hs[0].get("poe_out", false)), "catalog ports become handles")
+	var legacy := ScadaNet.data_handles(ScadaNet.ROLE_SWITCH, {"ports": 5})
+	_ok(legacy.size() == 5 and str(legacy[0]["id"]) == "data_0", "an older switch keeps its data_N ports")

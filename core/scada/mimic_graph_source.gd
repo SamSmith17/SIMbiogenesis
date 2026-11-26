@@ -585,7 +585,7 @@ static func state(items: Array, conns: Array, net: Dictionary = {}, instruments:
 				d["open"] = on3
 				d["running"] = on3
 				d["value"] = ""
-				if g in ["load", "server", "switch", "ap", "board"]:
+				if g in ["load", "server", "switch", "ap", "board", "router", "uplink", "bridge", "injector", "client"]:
 					d["value"] = "On" if on3 else "Off"
 				if g == "battery" and specs.has("soc"):
 					d["value"] = "%d %%" % int(round(float(specs.get("soc", 0.0)) * (100.0 if float(specs.get("soc", 0.0)) <= 1.0 else 1.0)))

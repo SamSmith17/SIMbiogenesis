@@ -909,6 +909,8 @@ static func mesh_style_override(route_mode: String) -> Dictionary:
 ## Suggested physical kind for a connection (used by the conduit picker "auto physical").
 static func suggested_physical_type(conn: Dictionary) -> String:
 	var pol: String = str(conn.get("polarity", ""))
+	if pol == "data" and str(conn.get("data_kind", "")) != "wifi":
+		return "ethernet"
 	if pol in ["ac", "load", "positive", "negative", "smart_battery"]:
 		return "extension_cord"
 	var rtype: String = str(conn.get("resource_type", ""))

@@ -61,6 +61,9 @@ static func node_name(item: Dictionary) -> String:
 static func port_name(handle_id: String, resource_kind: String = "") -> String:
 	if PORT_NAMES.has(handle_id):
 		return str(PORT_NAMES[handle_id])
+	var net := _net_port_name(handle_id)
+	if not net.is_empty():
+		return net
 	var rk := ""
 	if not resource_kind.is_empty():
 		rk = ResourceKinds.display_name(resource_kind)
@@ -79,3 +82,29 @@ static func port_name(handle_id: String, resource_kind: String = "") -> String:
 ## "Trainer MPPT 150V 30A · PV +" — the one label a port gets everywhere.
 static func port_label(item: Dictionary, handle_id: String, resource_kind: String = "") -> String:
 	return "%s · %s" % [node_name(item), port_name(handle_id, resource_kind)]
+
+
+## Network Designer ports (NetCatalog ids): "Port 3", "WAN", "SFP 1", "Wi-Fi".
+static func _net_port_name(h: String) -> String:
+	match h:
+		"wan":
+			return "WAN"
+		"wifi":
+			return "Wi-Fi out"
+		"wlan":
+			return "Wi-Fi"
+		"air":
+			return "Radio link"
+		"usb":
+			return "USB"
+		"poe":
+			return "PoE in"
+		"lan":
+			return "LAN"
+	if h == "eth0":
+		return "Ethernet"
+	for pre in [["port", "Port"], ["lan", "LAN"], ["sfp", "SFP"], ["eth", "Ethernet"], ["p", "Port"]]:
+		var p := str(pre[0])
+		if h.begins_with(p) and h.length() > p.length() and h.substr(p.length()).is_valid_int():
+			return "%s %d" % [str(pre[1]), h.substr(p.length()).to_int()]
+	return ""

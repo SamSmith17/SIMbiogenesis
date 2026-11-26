@@ -613,6 +613,32 @@ static func device(ci: CanvasItem, r: Rect2, o: Dictionary) -> void:
 			ci.draw_circle(c + Vector2(0, u * 0.6), lw * 1.6, ink)
 			for k in 3:
 				ci.draw_arc(c + Vector2(0, u * 0.6), u * (0.45 + 0.4 * float(k)), -PI * 0.78, -PI * 0.22, 12, ink, lw, true)
+		"router":
+			var rr := Rect2(c - Vector2(u * 1.1, u * 0.35), Vector2(u * 2.2, u * 0.7))
+			ci.draw_rect(rr, ink, false, lw)
+			for k in 2:
+				var ax := c.x + (float(k) - 0.5) * u * 1.4
+				ci.draw_line(Vector2(ax, rr.position.y), Vector2(ax + (float(k) - 0.5) * u * 0.4, rr.position.y - u * 0.6), ink, lw)
+			for k in 3:
+				ci.draw_circle(Vector2(rr.position.x + u * 0.35 + float(k) * u * 0.35, c.y), lw * 0.9, OPEN if on else STEEL)
+		"uplink":
+			ci.draw_arc(c + Vector2(0, u * 0.2), u * 0.85, PI * 1.05, PI * 1.95, 16, ink, lw)
+			ci.draw_line(c + Vector2(0, u * 0.2), c + Vector2(0, u * 0.85), ink, lw)
+			ci.draw_line(c + Vector2(-u * 0.4, u * 0.85), c + Vector2(u * 0.4, u * 0.85), ink, lw)
+			ci.draw_line(c + Vector2(0, u * 0.2), c + Vector2(u * 0.45, -u * 0.35), ink, lw * 0.8)
+		"bridge":
+			ci.draw_rect(Rect2(c - Vector2(u * 1.0, u * 0.4), Vector2(u * 0.5, u * 0.8)), ink, false, lw)
+			ci.draw_rect(Rect2(c + Vector2(u * 0.5, -u * 0.4), Vector2(u * 0.5, u * 0.8)), ink, false, lw)
+			for k in 2:
+				ci.draw_arc(c - Vector2(u * 0.5, 0), u * (0.35 + 0.3 * float(k)), -PI * 0.3, PI * 0.3, 8, ink, lw * 0.8)
+		"injector":
+			var jr := Rect2(c - Vector2(u * 0.8, u * 0.5), Vector2(u * 1.6, u * 1.0))
+			ci.draw_rect(jr, ink, false, lw)
+			ci.draw_polyline(PackedVector2Array([c + Vector2(u * 0.1, -u * 0.4), c + Vector2(-u * 0.2, 0), c + Vector2(u * 0.15, 0), c + Vector2(-u * 0.1, u * 0.4)]), ink, lw)
+		"client":
+			var sr2 := Rect2(c - Vector2(u * 0.9, u * 0.7), Vector2(u * 1.8, u * 1.1))
+			ci.draw_rect(sr2, ink, false, lw)
+			ci.draw_line(Vector2(c.x - u * 1.1, sr2.end.y + u * 0.2), Vector2(c.x + u * 1.1, sr2.end.y + u * 0.2), ink, lw)
 		"board":
 			var br := Rect2(c - Vector2(u * 0.7, u * 0.7), Vector2(u * 1.4, u * 1.4))
 			ci.draw_rect(br, ink, false, lw)

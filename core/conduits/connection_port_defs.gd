@@ -283,6 +283,9 @@ static func resolve_ports_for_prop(main: Node, prop_id: String, model_id: String
 		# A Controller Lab unit's ports are its terminals, one per graph handle.
 		if rec.get("controller_spec") is Dictionary:
 			return _normalize_ports(CtrlDesign.connection_ports(CtrlDesign.solve(rec["controller_spec"] as Dictionary)))
+		# Network gear: a jack per catalog port (a cabinet: every device's).
+		if rec.get("net_device_spec") is Dictionary or rec.get("net_cabinet_spec") is Dictionary:
+			return _normalize_ports(NetPlace.connection_ports(rec))
 		if rec.has("pelton_spec"):
 			dims = {"pelton_spec": rec.get("pelton_spec", {})}
 		elif rec.has("windlab_spec"):
@@ -303,6 +306,11 @@ static func resolve_ports_for_item(item: Dictionary, main: Node) -> Array:
 	var prop_id := str(specs.get("bound_prop_id", ""))
 	var model_id := str(specs.get("model_id", ""))
 	if not prop_id.is_empty():
+		# A comms cabinet holds several graph nodes: each lands on its own jacks.
+		if str(specs.get("net_uid", "")) != "":
+			var rec := _read_prop_record(main, prop_id)
+			if rec.get("net_cabinet_spec") is Dictionary:
+				return _normalize_ports(NetPlace.connection_ports(rec, str(specs["net_uid"])))
 		return resolve_ports_for_prop(main, prop_id, model_id)
 	return _normalize_ports(load_catalog_ports(model_id))
 

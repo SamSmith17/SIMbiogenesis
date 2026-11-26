@@ -115,6 +115,8 @@ static func place_model_at_xz(main: Node, model_id: String, x: float, z: float,
 		Callable(PlacedPropService, "seed_battery_bank").call_deferred(main, prop_id)
 	elif model_id == CtrlBuilder.MODEL_ID:
 		Callable(PlacedPropService, "seed_controller").call_deferred(main, prop_id)
+	elif model_id == NetPlace.DEVICE_MODEL_ID or model_id == NetPlace.CABINET_MODEL_ID:
+		Callable(PlacedPropService, "seed_netgear").call_deferred(main, prop_id)
 	elif VehicleBuilder.handles(model_id):
 		tag_vehicle_spaces(main, prop_id)
 	elif model_id == PvArrayBuilder.MODEL_ID:
@@ -799,6 +801,8 @@ static func _commit_prepped(main: Node, model_id: String, prep: Dictionary,
 		Callable(PlacedPropService, "seed_battery_bank").call_deferred(main, prop_id)
 	elif model_id == CtrlBuilder.MODEL_ID:
 		Callable(PlacedPropService, "seed_controller").call_deferred(main, prop_id)
+	elif model_id == NetPlace.DEVICE_MODEL_ID or model_id == NetPlace.CABINET_MODEL_ID:
+		Callable(PlacedPropService, "seed_netgear").call_deferred(main, prop_id)
 	elif VehicleBuilder.handles(model_id):
 		tag_vehicle_spaces(main, prop_id)
 	elif model_id == PvArrayBuilder.MODEL_ID:
@@ -1477,6 +1481,126 @@ static func seed_controller(main: Node, prop_id: String) -> String:
 	return node_id
 
 
+## Placed network gear (Network Designer, NetPlace): each device the record
+## holds (one, or a cabinet's) binds the graph node with its uid in the
+## record's design; with none, one is made from the catalog. Indoor gear left
+## out in the open is marked `placed_outdoor` (one shelter test, here). Then
+## every Ethernet / fiber wire between two placed devices becomes a routed 3D
+## cable (`visible_3d`); wires inside one cabinet stay short patch leads.
+## Idempotent; returns the graph ids in the record's uid order.
+static func seed_netgear(main: Node, prop_id: String) -> Array:
+	var out: Array = []
+	if main == null or prop_id.is_empty():
+		return out
+	var rec := get_prop_record(main, prop_id)
+	var uids := NetPlace.uids_of(rec)
+	if uids.is_empty():
+		return out
+	var sgv := _system_graph_view(main)
+	var gmodel: Variant = sgv.get("model") if sgv != null else null
+	if gmodel == null:
+		return out
+	var cab: Dictionary = rec.get("net_cabinet_spec", {}) as Dictionary if rec.get("net_cabinet_spec") is Dictionary else {}
+	var one: Dictionary = rec.get("net_device_spec", {}) as Dictionary if rec.get("net_device_spec") is Dictionary else {}
+	var design := str((one if not one.is_empty() else cab).get("design", "net"))
+	var outdoor := _netgear_outdoors(main, prop_id)
+	for u in uids:
+		var uid := str(u)
+		var model_id := str(one.get("model", "")) if not one.is_empty() else str((cab.get("models", {}) as Dictionary).get(uid, ""))
+		var label := str(one.get("label", "")) if not one.is_empty() else str((cab.get("labels", {}) as Dictionary).get(uid, ""))
+		var opts: Dictionary = ((one.get("opts", {}) as Dictionary).duplicate(true)) if not one.is_empty() else {}
+		var gid := ""
+		for it in gmodel.get("items"):
+			var sp: Dictionary = (it as Dictionary).get("specs", {}) as Dictionary
+			if str(sp.get("net_uid", "")) == uid and str(sp.get("net_design", "")) == design:
+				gid = str((it as Dictionary)["id"])
+				break
+		var row := NetCatalog.row(model_id)
+		# A comms cabinet is a weatherproof box: only a lone device is "outside".
+		var in_open := outdoor and cab.is_empty() and not bool(row.get("outdoor", false))
+		if gid == "":
+			var mini := NetSpec.empty(label)
+			mini["id"] = design
+			(mini["devices"] as Array).append({"uid": uid, "model": model_id, "label": label, "opts": opts, "place": {}})
+			var d := NetSolve.solve(mini)
+			if not (d["devices"] as Dictionary).has(uid):
+				continue
+			var ns := NetGraph.node_specs(d, uid, design)
+			ns["model_id"] = NetPlace.CABINET_MODEL_ID if not cab.is_empty() else NetPlace.DEVICE_MODEL_ID
+			ns["current_state"] = "on"
+			if in_open:
+				(ns["net_opts"] as Dictionary)["placed_outdoor"] = true
+			gid = _create_bound_graph_node(main, prop_id, {"node_type": "appliance", "width": 150.0, "height": 96.0,
+				"specs": ns, "label": str(ns["name"])})
+		else:
+			var it2: Dictionary = gmodel.call("get_item", gid)
+			if str((it2.get("specs", {}) as Dictionary).get("bound_prop_id", "")) != prop_id:
+				_create_bound_graph_node(main, prop_id, {"node_type": "appliance", "existing_item_id": gid,
+					"specs": {}, "label": label})
+			var sp2: Dictionary = ((gmodel.call("get_item", gid) as Dictionary).get("specs", {}) as Dictionary).duplicate(true)
+			var no: Dictionary = (sp2.get("net_opts", {}) as Dictionary).duplicate(true)
+			if bool(no.get("placed_outdoor", false)) != in_open:
+				if in_open:
+					no["placed_outdoor"] = true
+				else:
+					no.erase("placed_outdoor")
+				sp2["net_opts"] = no
+				gmodel.call("update_item", gid, {"specs": sp2})
+		if gid != "":
+			out.append(gid)
+	if not out.is_empty() and str(rec.get("graph_item_id", "")) != str(out[0]):
+		update_prop_record(main, prop_id, {"graph_item_id": str(out[0])}, false)
+	route_netgear_cables(main)
+	return out
+
+
+## Every Ethernet / fiber wire between two placed network props drawn as a
+## routed 3D cable; a cabinet's own patch leads stay schematic.
+static func route_netgear_cables(main: Node) -> int:
+	var sgv := _system_graph_view(main)
+	var gmodel: Variant = sgv.get("model") if sgv != null else null
+	if gmodel == null:
+		return 0
+	var prop_of := func(iid: String) -> String:
+		var it: Dictionary = gmodel.call("get_item", iid)
+		var sp: Dictionary = it.get("specs", {}) as Dictionary
+		var mid := str(sp.get("model_id", ""))
+		if mid != NetPlace.DEVICE_MODEL_ID and mid != NetPlace.CABINET_MODEL_ID and str(sp.get("net_uid", "")) == "":
+			return ""
+		return str(sp.get("bound_prop_id", ""))
+	var w := NetPlace.wires_to_route(gmodel.get("connections"), prop_of)
+	var n := 0
+	for cid in w["route"]:
+		var c: Dictionary = gmodel.call("get_connection", str(cid))
+		if not bool(c.get("visible_3d", false)):
+			gmodel.call("update_connection", str(cid), {"visible_3d": true, "conduit_type": "ethernet"})
+			n += 1
+	for cid in w["patch"]:
+		var c2: Dictionary = gmodel.call("get_connection", str(cid))
+		if bool(c2.get("visible_3d", false)) or float(c2.get("net_length_m", 0.0)) != NetPlace.PATCH_M:
+			gmodel.call("update_connection", str(cid), {"visible_3d": false, "net_length_m": NetPlace.PATCH_M})
+	return n
+
+
+## Whether a placed prop stands in the open (no roof over it). Asked once,
+## when it is placed.
+static func _netgear_outdoors(main: Node, prop_id: String) -> bool:
+	var node := PlacedPropRuntime.find_by_prop_id(main, prop_id) as Node3D
+	if node == null or not node.is_inside_tree():
+		return false
+	var ex: Array = []
+	var body := node.get_node_or_null("PropBody") as CollisionObject3D
+	if body != null:
+		ex.append(body.get_rid())
+	# Shelter is looked up by path so this file still compiles without it.
+	const SHELTER_PATH := "res://core/shelter.gd"
+	if not ResourceLoader.exists(SHELTER_PATH):
+		return false
+	var probe: Dictionary = load(SHELTER_PATH).call("probe", node,
+		node.global_position + Vector3(0.0, 1.0, 0.0), ex)
+	return float(probe.get("covered", 0.0)) < 0.5
+
+
 ## Every placed bank whose graph battery is wired to no controller gets its
 ## main cables now (a bank placed before any controller stood waiting).
 static func _wire_waiting_banks(main: Node) -> void:
@@ -2022,7 +2146,7 @@ static func _build_ghost(main: Node, model_id: String) -> Node3D:
 	# must build THAT design, not the builder's default (a concentrator's
 	# ghost was always the default dish).
 	var rec_extra_d: Dictionary = _placement_prep.get("record_extra", {}) as Dictionary
-	for dk in ["battery_bank_spec", "controller_spec", "csplab_spec", "windlab_spec", "pelton_spec", "tc_spec", "esp_spec", "farmbot_spec", "earthship_spec", "building_spec", "greenhouse_spec", "light_rack_spec", "grow_bed_spec"]:
+	for dk in ["net_device_spec", "net_cabinet_spec", "battery_bank_spec", "controller_spec", "csplab_spec", "windlab_spec", "pelton_spec", "tc_spec", "esp_spec", "farmbot_spec", "earthship_spec", "building_spec", "greenhouse_spec", "light_rack_spec", "grow_bed_spec"]:
 		if rec_extra_d.has(dk) and not extras.has(dk):
 			extras[dk] = rec_extra_d[dk]
 	var model := ModelCatalog.instantiate(model_id, extras)
