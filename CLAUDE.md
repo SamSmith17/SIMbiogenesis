@@ -19713,6 +19713,67 @@ Plan: `plans/NETWORK_DESIGNER_PLAN.md` (9 phases; the user's order: wired design
   - ⚠ `_rr` returns a plain rectangle below a 0.3 px radius: duplicate corner points made `draw_colored_polygon` fail ("triangulation failed").
   - Look sheet: `tools/diag/netlab_look_diag.gd` (WINDOWED, APPDATA at a scratch folder; `--only=`, `--cols=`, `--cell=`).
   - Gates: `net_sheet_selftest` 38 (every row a known look and builds, a dish with its reflector, PoE marks, status light, name tags, rounded cables, radio curves); `netlab_designer_check` +6 (zoom button, a card click shows its picture, the studio Names toggle, list pictures; at 1080 and 720).
+- **Phase 4: measured Wi-Fi signal from real ESP boards (2026-11-26).** No propagation model; only what Home Assistant reports.
+  - **`NetMeasure`** (pure): bands per kind. These are rules of thumb, and every tooltip says so (`TIP`).
+    - Wi-Fi client: good ≥ −67, fair to −75, poor to −85, lost below.
+    - airMAX: good ≥ −65, fair to −72, poor below; stronger than −40 is "too strong".
+    - The band is taken from the MEDIAN of the last 5 readings, with ±2 dB hysteresis (`HYST_DB`).
+    - Words: Strong / Good / Weak: it may drop readings / Too weak / Too strong… / Offline (the reading is "unavailable"). A reading over 10 min old is stale and grey.
+    - It also finds a board's entity (`find_entity`): the one saved in the ESP spec's `real` map under `diag.wifi_signal`, else the id the design predicts (`sensor.<node>_wifi_signal`), else the one `_wifi_signal` sensor whose id starts with the node's slug.
+    - It shapes the tags and suggests alarms.
+  - **`NetObserved`** is owned by the SCADA hub and rebuilt in its 1 Hz `refresh()` (`hub.net_observed()`). It returns {graph item id: entry, `_ha_connected`}.
+    - It follows each board's entity (`track_entity`) and asks HA's recorder for its last 72 h once, to seed the median.
+    - A new reading is keyed on time AND value: HA stamps whole seconds.
+    - A Home Assistant server node gets "Home Assistant: connected / not connected".
+    - Never written into the graph (`user_rev` does not move).
+  - **Where it shows:**
+    - The diagram: a badge over each card ("−79 dBm · Weak · 3 min ago"; the server's state), the Wi-Fi fan in the board's colour, and the hover tooltip.
+    - The device card's Measured section: the signal, the reading's age, the Sensor field (`set_signal_entity` writes the spec's `real`), and **Add signal track** (`card_signal_track` → `TimelineUI.add_ha_entity_track`).
+    - In 3D: `EspLabRuntime` adds a label line and a coloured ring at the board's foot (`signal_line`, `signal_key`). The twin's own Wi-Fi reading follows a fresh measured one (`EspWorldProbe.rssi_dbm`, note "measured").
+    - `NetLabDeviceRuntime`: a server's label says whether HA answers.
+    - The lenses' world pins: a coloured ring on measured boards (`graph_canvas.pin_signal_rings`; snapshot read at most once a second).
+  - **Tags:** `net.<item>.signal_dbm` and `net.<item>.online` (source `net`, `ScadaTags.net_tags`). Without HA they read nothing, with the reason as text.
+  - **Alarms:** Suggest adds "<board> signal weak" (≤ −80 dBm for 10 min, medium) and "<server> offline" (high). A `lost` rule on a `net.*` tag is held while HA is not connected.
+  - Fixed on the way:
+    - The modal card was rebuilt only when what it shows changes. Rebuilding it every second freed a button mid-click.
+    - The diagram refits on resize until the player zooms or pans (`_auto_fit`). A first fit at a stale size left a one-device site off screen.
+  - Gates: `Godot.exe.exe --headless --path . --script core/netlab/net_measure_selftest.gd` (69) and `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/netlab_rssi_check.gd -Label netlab_rssi -Timeout 900` (27, also at 720). The second runs against `HaFakeServer`: −58 / −79 / −81 / unavailable, the badge, the 3D ring, the Site Plan ring, a REAL click on Add signal track, a suggested alarm raised, UiAudit.
+
+## UISP (core/uisp/, 2026-11-26, F-020 Phase 5)
+
+Connect to a UISP server, poll its devices and links, import them into the Network Designer, or bind a design to them. Rewritten on the Home Assistant patterns; `parked/uisp/` was reference only.
+- **The user has no UISP yet** (next year; version and Cloud vs self-hosted unknown). Everything is tested against `UispFakeServer` on 127.0.0.1 only. There are no real-URL defaults. The field paths are the parked client's, unverified.
+- **`UispProfiles`** (pure, every function takes its path): saved instances in `user://uisp_settings.cfg`, a SECRET file (`AssetPackFormat.SECRET_FILES`).
+  - Layout: `[profile_<id>]` sections plus `[active] id`. The parked `[uisp] url/token` keys migrate once.
+  - Helpers: `normalize_url` (a bare host gets https; the path is dropped), `api_base` (`<url>/nms/api/v2.1`), `token_problem`, `mark_ok`.
+- **`UispFailure`**: reason codes with words and a fix each. `classify(result, code, body)` covers 401/403, 429, other HTTP errors, and an HTML login page. `retryable` (no for 401, a missing setting, or the login page).
+- **`UispParse`** (pure): every field is read through `first(dict, [candidate paths])`, so field-name drift is absorbed in one place.
+  - `devices` (falls back to the strongest interface's signal), `links` (no link statistics: the weaker device's signal and capacity), `sites`, `series` (any `{x: ms, y}` array, by dotted path).
+  - `shape` keeps the key tree and value types only, for the probe.
+  - Capacities arrive in bit/s and leave in Mbit/s.
+- **`UispService`** is a Main child "Uisp", `ServiceLocator.service(&"uisp")` / `UispService.find()`. It is NOT an autoload and is autoload-free, so the selftest builds it.
+  - States: IDLE → CONNECTING → CONNECTED | FAILED (`info.reason` / `text` / `fix` / `retry_s`). The connection test is `GET /sites`; `/nms/version` is asked for the label only.
+  - Two HTTPRequests, each carrying its own job, so replies are matched exactly; a request starts at most every `min_gap_s` (1 s).
+  - TLS: `client_unsafe()` only when the profile trusts a self-signed certificate.
+  - Polling runs on real-time accumulators: devices + data links every `poll_s` (15–300 s); statistics for `set_bound` devices every 5 min and on `fetch_statistics`.
+  - Back-off 2 → 60 s (a retry keeps the grown back-off); a 429 while connected stretches the next poll. No retry after a 401 or a login page.
+  - Never prints a token or a header; the selftest checks the source. Auto-connect only for a profile that has worked, and off under `--capture` / `--run-script` unless `--uisp-autoconnect`.
+- **Settings → Network monitoring** (`scenes/ui/uisp_settings_tab.gd`; Integrations; in-world only):
+  - Saved instances, address with "Will connect to", token with a shape note, "Trust this server's certificate", "Check every".
+  - Buttons: Save and connect, Disconnect, Check now.
+  - A status card with four steps and the fix in words, plus a site picker when UISP has more than one site.
+  - Node names `uisp_url`, `uisp_token`, `uisp_connect`, ….
+- **Import / bind** (Network Designer):
+  - `NetCatalog.UISP_MODELS` (code → catalog id, case-insensitive) and `UISP_TYPE_FALLBACK`; `uisp_model(row)` → {id, exact}.
+  - `NetAuto.import_uisp(devs, links, site)` → {spec, devices, links, stand_ins, skipped}: a stand-in keeps UISP's model name in its label; wireless between radios = a radio link. Shown in the Designs list as "From UISP" while connected (`import_from_uisp()`).
+  - `NetAuto.bind_uisp(spec, devs)`: an existing binding, then the same name, then the only device of the same model; the rest are ambiguous. The modal's **Bind to UISP** (`uisp_bind`); the device card's **UISP device** picker (`card_uisp`).
+  - The binding lives in the device's `place.uisp_device_id` (links: `uisp_link_id`). `NetGraph` writes it to the node's `specs.uisp_device_id` and reads it back.
+  - NetPack drops it (it keeps only `place.pos`); SimkitGuard drops "device" spec words.
+  - `NetGraph.apply` reads the binding from the spec being applied (`_spec_now`): the solve is cached on a key that leaves `place` out.
+- **Shape probe** (run by the user, never the harness): `godot --headless --path . --script tools/diag/uisp_shape_probe.gd` writes `user://uisp_shape.json` (keys and types only) from the active profile.
+- Gates: `Godot.exe.exe --headless --path . --script core/uisp/uisp_selftest.gd` (75) and `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/uisp_check.gd -Label uisp -Timeout 900` (20, also at 720). The check: real typing and clicks on the settings page, 6 devices / 4 links imported, a real click on Bind to UISP, the third device picked on its card, `uisp_device_id` on the graph nodes, UiAudit.
+- ⚠ GDScript reserves `type` and `signal` as parameter names.
+- Not done: measured links on the diagram / 3D / lenses / timeline / alarms (Phase 6), per-station signal on a PtMP AP, the parked folder marked superseded.
 
 ## Known pre-existing runtime errors (not regressions)
 

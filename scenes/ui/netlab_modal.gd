@@ -137,6 +137,143 @@ func close() -> void:
 	_shell.close()
 
 
+# ---------------------------------------------------------------------------
+# Measured signal (Phase 4: NetObserved on the SCADA hub)
+# ---------------------------------------------------------------------------
+
+var _meas_acc := 0.0
+var _meas_sig := ""
+
+
+func _process(delta: float) -> void:
+	_meas_acc += delta
+	if _meas_acc < 1.0:
+		return
+	_meas_acc = 0.0
+	_refresh_measured()
+
+
+## {device uid: NetObserved entry} for the devices of the design on screen
+## that are on the site's graph (a placed board by its graph id, a designed
+## node by its uid and design).
+func measured() -> Dictionary:
+	var out := {}
+	var v := _view()
+	if v == null or not v.has_method("scada_hub"):
+		return out
+	var hub: Node = v.call("scada_hub")
+	if hub == null or not hub.has_method("net_observed"):
+		return out
+	var snap: Dictionary = hub.call("net_observed")
+	var gm: Variant = v.get("model")
+	for dv in _spec.get("devices", []):
+		var uid := str(dv.get("uid", ""))
+		var gid := str((dv.get("place", {}) as Dictionary).get("graph_item_id", ""))
+		if gid == "" and gm != null:
+			for it in gm.get("items"):
+				var sp: Dictionary = (it as Dictionary).get("specs", {}) as Dictionary
+				if str(sp.get("net_uid", "")) == uid and str(sp.get("net_design", "")) == str(_spec.get("id", "")):
+					gid = str((it as Dictionary)["id"])
+					break
+		if gid != "" and snap.has(gid):
+			var e: Dictionary = (snap[gid] as Dictionary).duplicate()
+			e["gid"] = gid
+			out[uid] = e
+	return out
+
+
+func _refresh_measured() -> void:
+	if not _active or _diagram == null:
+		return
+	var m := measured()
+	_diagram.set("measured", m)
+	_diagram.queue_redraw()
+	# The card is rebuilt only when what it says changes (not every second
+	# the reading ages): a rebuild under the pointer loses hovers and clicks.
+	var sig := _card_sig(m)
+	if sig == _meas_sig:
+		return
+	_meas_sig = sig
+	if _sel_dev != "" and m.has(_sel_dev):
+		_refresh_selection()
+
+
+## What the selected device's Measured section shows, as a key.
+func _card_sig(m: Dictionary) -> String:
+	var sel: Dictionary = m.get(_sel_dev, {}) as Dictionary
+	var d := float(sel.get("dbm", NAN))
+	return "%s|%s|%s|%s|%s|%s" % [_sel_dev, str(sel.get("entity", "")), str(roundi(d)) if not is_nan(d) else "-",
+		str(sel.get("band", "")), str(sel.get("offline", false)), str(sel.get("stale", false))]
+
+
+## Add the selected board's Wi-Fi signal to the timeline (the HA entity
+## track: real time, the recorder's history filled in).
+func add_signal_track(uid: String) -> bool:
+	var e: Dictionary = measured().get(uid, {}) as Dictionary
+	var eid := str(e.get("entity", ""))
+	var tl := ServiceLocator.timeline_ui()
+	if eid == "" or tl == null or not tl.has_method("add_ha_entity_track"):
+		return false
+	tl.call("add_ha_entity_track", eid, "%s Wi-Fi" % str(e.get("name", "Board")))
+	_say("Added %s to the timeline" % eid)
+	return true
+
+
+## Use another entity for a board's signal: saved in its ESP spec's `real`
+## map under the twin id NetMeasure.TWIN_KEY.
+func set_signal_entity(uid: String, eid: String) -> bool:
+	var e: Dictionary = measured().get(uid, {}) as Dictionary
+	var gid := str(e.get("gid", ""))
+	var main := ServiceLocator.main()
+	var v := _view()
+	if gid == "" or main == null or v == null:
+		return false
+	var item: Dictionary = v.get("model").call("get_item", gid)
+	var pid := str((item.get("specs", {}) as Dictionary).get("bound_prop_id", ""))
+	if pid == "":
+		return false
+	var rec := PlacedPropService.get_prop_record(main, pid)
+	var spec: Dictionary = (rec.get("esp_spec", {}) as Dictionary).duplicate(true) if rec.get("esp_spec") is Dictionary else {}
+	var real: Dictionary = (spec.get("real", {}) as Dictionary) if spec.get("real") is Dictionary else {}
+	real[NetMeasure.TWIN_KEY] = eid
+	spec["real"] = real
+	PlacedPropService.update_prop_record(main, pid, {"esp_spec": spec}, false)
+	_meas_sig = ""
+	return true
+
+
+## The measured section of a device card ({} adds nothing).
+func _measured_rows(uid: String) -> void:
+	var all := measured()
+	_meas_sig = _card_sig(all)
+	var m: Dictionary = all.get(uid, {}) as Dictionary
+	if m.is_empty():
+		return
+	_card.add_child(SectionHeader.make("Measured"))
+	if str(m.get("kind", "")) == "server":
+		_card.add_child(FormRow.value("Home Assistant", str(m.get("short", ""))))
+		return
+	var val := FormRow.value("Wi-Fi signal", NetMeasure.badge_text(m) if str(m.get("band", "")) != "" else str(m.get("word", "")))
+	val.name = "card_signal"
+	val.tooltip_text = "%s\n%s" % [str(m.get("word", "")), NetMeasure.TIP]
+	_card.add_child(val)
+	var age := NetMeasure.age_words(float(m.get("age_s", NAN)))
+	if age != "":
+		_card.add_child(FormRow.value("Reading", age + (" (old)" if bool(m.get("stale", false)) else "")))
+	var ent := FormRow.text_edit("Sensor", str(m.get("entity", "")), func(t: String) -> void:
+		if t.strip_edges() != "":
+			set_signal_entity(uid, t.strip_edges()), "Home Assistant's entity for this board's Wi-Fi signal", "card_signal_entity")
+	_card.add_child(ent)
+	var tr := Button.new()
+	tr.name = "card_signal_track"
+	tr.text = "Add signal track"
+	UiIcons.apply(tr, "wifi", "Show this board's Wi-Fi signal on the timeline, with Home Assistant's history")
+	UITheme.style_button(tr)
+	tr.disabled = str(m.get("entity", "")) == ""
+	tr.pressed.connect(func() -> void: add_signal_track(uid), CONNECT_DEFERRED)
+	_card.add_child(tr)
+
+
 func is_open() -> bool:
 	return _active
 
@@ -265,6 +402,13 @@ func _build_left() -> void:
 	UITheme.style_button(forget)
 	forget.pressed.connect(_on_forget)
 	box.add_child(forget)
+	_uisp_btn = Button.new()
+	_uisp_btn.name = "uisp_bind"
+	_uisp_btn.text = "Bind to UISP"
+	UiIcons.apply(_uisp_btn, "link", "Match this design's devices to the devices UISP knows (by name, then by model). Connect in Settings → Network monitoring.")
+	UITheme.style_button(_uisp_btn)
+	_uisp_btn.pressed.connect(func() -> void: bind_to_uisp(), CONNECT_DEFERRED)
+	box.add_child(_uisp_btn)
 	var about := Label.new()
 	about.text = "Start from a design like your camp, or press Design it for me… and say what needs connecting. Every number is the maker's or an estimate; the build list says which."
 	about.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -896,6 +1040,8 @@ func _device_card(uid: String) -> void:
 	var path: Dictionary = (_design.get("paths", {}) as Dictionary).get(uid, {}) as Dictionary
 	if not path.is_empty():
 		_card.add_child(FormRow.value("Reaches", "the server" if bool(path.get("server", false)) else "NOT the server"))
+	_measured_rows(uid)
+	_uisp_row(uid)
 	var place: Dictionary = NetSpec.device(_spec, uid).get("place", {}) as Dictionary
 	var row2 := HBoxContainer.new()
 	if str(place.get("prop_id", "")) != "":
@@ -1186,6 +1332,16 @@ func _refresh_designs() -> void:
 	var site := _site_spec()
 	if not (site.get("devices", []) as Array).is_empty():
 		_entries.append({"name": "On this site", "kind": "site", "spec": site})
+	var u := UispService.find()
+	if u != null and u.is_connected_uisp() and not u.device_rows.is_empty():
+		var site_name := ""
+		for r in u.site_rows:
+			if str(r["id"]) == str(u.profile().get("site_id", "")) or u.site_rows.size() == 1:
+				site_name = str(r["name"])
+		var imp := NetAuto.import_uisp(u.device_rows, u.link_rows, site_name)
+		_entries.append({"name": "From UISP" + ((": " + site_name) if site_name != "" else ""), "kind": "uisp", "spec": imp["spec"],
+			"note": "%s, %s%s" % [UiText.count(int(imp["devices"]), "device"), UiText.count(int(imp["links"]), "link"),
+				(", %d stand-in" % int(imp["stand_ins"])) if int(imp["stand_ins"]) > 0 else ""]})
 	_entries.append_array(_builtins())
 	var lib: Dictionary = _load_json(LIBRARY_PATH)
 	for e in lib.get("designs", []) as Array:
@@ -1195,7 +1351,7 @@ func _refresh_designs() -> void:
 	for e in _entries:
 		var i := _gallery.add_item(str(e["name"]), false)
 		var n := ((e["spec"] as Dictionary).get("devices", []) as Array).size()
-		_gallery.set_item_subtitle(i, UiText.count(n, "device"))
+		_gallery.set_item_subtitle(i, str(e.get("note", UiText.count(n, "device"))))
 
 
 func _on_design_picked(i: int) -> void:
@@ -1206,6 +1362,80 @@ func _on_design_picked(i: int) -> void:
 	_sel_dev = ""
 	_sel_cable = ""
 	_refresh(true)
+
+
+# ---------------------------------------------------------------------------
+# UISP (Phase 5): import and bind
+# ---------------------------------------------------------------------------
+
+var _uisp_btn: Button
+## The last bind's result {bound, ambiguous, unbound} (checks).
+var uisp_bind_result: Dictionary = {}
+
+
+## Open the design UISP describes (the Designs list's "From UISP" entry).
+func import_from_uisp() -> bool:
+	_refresh_designs()
+	for i in _entries.size():
+		if str(_entries[i].get("kind", "")) == "uisp":
+			_on_design_picked(i)
+			return true
+	_say("Connect to UISP first (Settings → Network monitoring)")
+	return false
+
+
+## Bind the design's devices to UISP's: by an existing binding, then the
+## same name, then the only device of the same model. Devices left to pick
+## say so on their card.
+func bind_to_uisp() -> Dictionary:
+	var u := UispService.find()
+	if u == null or not u.is_connected_uisp():
+		_say("Connect to UISP first (Settings → Network monitoring)")
+		return {}
+	_push_undo()
+	uisp_bind_result = NetAuto.bind_uisp(_spec, u.device_rows)
+	var nb := (uisp_bind_result["bound"] as Dictionary).size()
+	var na := (uisp_bind_result["ambiguous"] as Array).size()
+	_say("Bound %s to UISP%s" % [UiText.count(nb, "device"), ("; %d to pick on their cards" % na) if na > 0 else ""])
+	_refresh(false)
+	return uisp_bind_result
+
+
+## Bind one device by hand ("" unbinds).
+func set_uisp_device(uid: String, uisp_id: String) -> void:
+	var dv := NetSpec.device(_spec, uid)
+	if dv.is_empty():
+		return
+	_push_undo()
+	if not (dv.get("place") is Dictionary):
+		dv["place"] = {}
+	if uisp_id == "":
+		(dv["place"] as Dictionary).erase("uisp_device_id")
+	else:
+		dv["place"]["uisp_device_id"] = uisp_id
+	_refresh(false)
+
+
+## The device card's UISP row: which UISP device this is.
+func _uisp_row(uid: String) -> void:
+	var u := UispService.find()
+	if u == null or not u.is_connected_uisp() or u.device_rows.is_empty():
+		return
+	var cur := str((NetSpec.device(_spec, uid).get("place", {}) as Dictionary).get("uisp_device_id", ""))
+	var items: Array = [["", "Not bound"]]
+	var sel := 0
+	for d in u.device_rows:
+		items.append([str(d["id"]), "%s · %s" % [str(d["name"]), str(d.get("model_name", d.get("model", "")))]])
+		if str(d["id"]) == cur:
+			sel = items.size() - 1
+	var amb := false
+	for a in uisp_bind_result.get("ambiguous", []):
+		if str(a["uid"]) == uid:
+			amb = true
+	var o := FormRow.option("UISP device", items, func(v: Variant) -> void: set_uisp_device(uid, str(v)),
+		"Which device in UISP this is" + (" (more than one could be: pick it)" if amb else ""), "card_uisp")
+	(o.control as OptionButton).select(sel)
+	_card.add_child(o)
 
 
 func save_design() -> void:

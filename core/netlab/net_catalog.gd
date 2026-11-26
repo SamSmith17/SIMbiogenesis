@@ -652,3 +652,46 @@ static func _injector(id: String, line: String, model: String, name: String, std
 		[{"via": "ac_adapter", "adapter": "gen_psu_internal", "v": [100.0, 240.0]}],
 		[0.3, 0.5, 1.0], cost, {"poe_budget_w": max_w, "size_mm": [90, 35, 50], "mass_kg": 0.12,
 			"psu_eff": 0.87})
+
+
+# ------------------------------------------------------------------ UISP
+
+## UISP model codes (identification.model) → catalog ids (Phase 5). Codes are
+## as UISP reports them on the user's version; unknown codes fall back by the
+## device's UISP type (uisp_fallback). Transcribed, not verified against a
+## real instance: the shape probe is how the user checks.
+const UISP_MODELS := {
+	"ER-X": "ui_er_x", "ER-X-SFP": "ui_er_x_sfp",
+	"UISP-R": "ui_uisp_r", "UISP-R-PRO": "ui_uisp_r_pro", "UISP-S": "ui_uisp_s", "UISP-S-PLUS": "ui_uisp_s_plus",
+	"UISP-CONSOLE": "ui_uisp_console",
+	"LBE-5AC-GEN2": "ui_lbe_5ac_gen2", "LBE-5AC-LR": "ui_lbe_5ac_lr", "LOCO5AC": "ui_loco5ac",
+	"NBE-5AC-GEN2": "ui_nbe_5ac_gen2", "PBE-5AC-GEN2": "ui_pbe_5ac_gen2", "RP-5AC-GEN2": "ui_rp_5ac_gen2",
+	"AM-5AC21-60": "ui_am_5ac21_60", "LAP-120": "ui_lap_120", "AF60-LR": "ui_af60_lr",
+	"WAVE-NANO": "ui_wave_nano", "WAVE-PICO": "ui_wave_pico", "NS-5AC": "ui_ns_5ac", "PS-5AC": "ui_ps_5ac",
+	"UCG-ULTRA": "ui_ucg_ultra", "UCG-MAX": "ui_ucg_max", "UX": "ui_ux", "UDR": "ui_udr", "UDM-PRO": "ui_udm_pro",
+	"USW-FLEX-MINI": "ui_usw_flex_mini", "USW-LITE-8-POE": "ui_usw_lite_8_poe", "USW-FLEX": "ui_usw_flex",
+	"USW-LITE-16-POE": "ui_usw_lite_16_poe", "USW-24-POE": "ui_usw_24_poe", "USW-ULTRA": "ui_usw_ultra",
+	"U6-PLUS": "ui_u6_plus", "U6+": "ui_u6_plus", "U6-MESH": "ui_u6_mesh", "U7-PRO": "ui_u7_pro",
+	"U6-LITE": "ui_u6_lite", "U6-LR": "ui_u6_lr", "U6-PRO": "ui_u6_pro", "U7-OUTDOOR": "ui_u7_outdoor",
+	"UAP-AC-M": "ui_uap_ac_m", "UBB": "ui_ubb", "INS-3AF-USB": "ui_ins_3af", "INS-3AF": "ui_ins_3af",
+}
+## By UISP device type / role when the model is unknown: a generic of the
+## same class.
+const UISP_TYPE_FALLBACK := {
+	"erouter": "gen_router", "router": "gen_router", "onu": "gen_fiber_ont", "olt": "gen_router",
+	"eswitch": "gen_switch", "uswitch": "gen_switch", "switch": "gen_switch",
+	"uap": "gen_ap_wifi6", "ap": "gen_ap_wifi6",
+	"airmax": "ui_lbe_5ac_gen2", "airfiber": "ui_af60_lr", "wave": "ui_wave_nano", "station": "ui_lbe_5ac_gen2",
+}
+
+
+## The catalog id for a UISP device row ({model, type, role}); `exact` false
+## when it is a stand-in.
+static func uisp_model(row_in: Dictionary) -> Dictionary:
+	var code := str(row_in.get("model", "")).strip_edges().to_upper()
+	if UISP_MODELS.has(code):
+		return {"id": str(UISP_MODELS[code]), "exact": true}
+	for k in [str(row_in.get("type", "")).to_lower(), str(row_in.get("role", "")).to_lower()]:
+		if UISP_TYPE_FALLBACK.has(k):
+			return {"id": str(UISP_TYPE_FALLBACK[k]), "exact": false}
+	return {"id": "gen_router", "exact": false}

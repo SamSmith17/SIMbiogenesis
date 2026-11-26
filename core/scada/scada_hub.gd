@@ -96,6 +96,7 @@ func refresh() -> void:
 	var esp := _esp_tags()
 	tags.append_array(esp)
 	tags.append_array(ScadaTags.ha_tags(_ha_states()))
+	tags.append_array(ScadaTags.net_tags(NetMeasure.tag_rows(_refresh_net_observed())))
 	if not _logic_blocks.is_empty():
 		tags.append_array(ScadaTags.logic_tags(ScadaLogic.tags(_logic_blocks, _logic_status)))
 	if not _alarm_rules.is_empty():
@@ -223,6 +224,37 @@ func _esp_tags() -> Array:
 
 var _net: Dictionary = {}
 var _net_key := ""
+var _net_obs := NetObserved.new()
+
+
+## The measured network (Network Designer Phase 4): NetObserved's snapshot,
+## rebuilt with the tags once a second.
+func net_observed() -> Dictionary:
+	return _net_obs.snapshot()
+
+
+func net_observed_obj() -> NetObserved:
+	return _net_obs
+
+
+func _refresh_net_observed() -> Dictionary:
+	var boards: Array = []
+	if is_inside_tree():
+		for rt in get_tree().get_nodes_in_group(ESP_GROUP):
+			if not is_instance_valid(rt) or not rt.has_method("design"):
+				continue
+			var gid := str(rt.call("graph_item_id")) if rt.has_method("graph_item_id") else ""
+			var d: Dictionary = rt.call("design")
+			boards.append({"gid": gid, "name": str(d.get("friendly", "Board")), "design": d,
+				"real": rt.call("spec_real") if rt.has_method("spec_real") else {}})
+	var servers: Array = []
+	if _model != null:
+		for it in _model.get("items"):
+			var d2 := it as Dictionary
+			if ScadaNet.role_of(d2) == ScadaNet.ROLE_SERVER:
+				servers.append({"gid": str(d2.get("id", "")),
+					"name": str((d2.get("specs", {}) as Dictionary).get("name", d2.get("label", "Server")))})
+	return _net_obs.refresh(boards, servers, _ha(), Time.get_unix_time_from_system())
 
 
 ## Who the server can hear, over the whole graph (cached on its revisions).
@@ -720,6 +752,12 @@ func suggest_alarms() -> int:
 			n += 1
 		made.append("a%d" % n)
 		return "a%d" % n)
+	added.append_array(NetMeasure.suggest_alarms(_book.all(), all + added, func() -> String:
+		var n := 1
+		while not alarm_rule("a%d" % n).is_empty() or ("a%d" % n) in made:
+			n += 1
+		made.append("a%d" % n)
+		return "a%d" % n, ScadaAlarms.make))
 	if added.is_empty():
 		return 0
 	all.append_array(added)
@@ -774,7 +812,19 @@ func alarm_tick() -> void:
 	var h := now_h()
 	if is_nan(h):
 		return
-	var r := ScadaAlarms.step(_alarm_rules, _alarm_state, read_now, h)
+	var rules := _alarm_rules
+	if not bool(_net_obs.snapshot().get("_ha_connected", false)):
+		# Without Home Assistant a measured tag reads nothing: that is not the
+		# board being lost, so "lost" rules on the network wait.
+		rules = []
+		for ar in _alarm_rules:
+			if ar is Dictionary and str(ar.get("tag", "")).begins_with("net.") and str(ar.get("op", "")) == "lost":
+				var off := (ar as Dictionary).duplicate()
+				off["enabled"] = false
+				rules.append(off)
+			else:
+				rules.append(ar)
+	var r := ScadaAlarms.step(rules, _alarm_state, read_now, h)
 	_alarm_state = r["state"]
 	_alarm_status = r["status"]
 	var events: Array = r["events"]

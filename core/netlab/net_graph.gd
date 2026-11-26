@@ -78,6 +78,12 @@ static func node_specs(d: Dictionary, uid: String, design_id: String = "net") ->
 		"wifi_serve": NetCatalog.serves_wifi(r) and not bool(o.get("bridge", false)),
 		"wifi_client": NetCatalog.wifi_client(r), "radio_link": str(r.get("class", "")) in NetCatalog.RADIO_LINK,
 		"net_source": str(r.get("source", ""))}
+	# Bound to a UISP device (Phase 5): kept on the node, never in a share code.
+	# From the spec being applied when given (the solve is cached on a key
+	# that leaves `place` out, so its own spec may hold an older binding).
+	var pl: Dictionary = NetSpec.device(d.get("_spec_now", d["spec"]) as Dictionary, uid).get("place", {}) as Dictionary
+	if str(pl.get("uisp_device_id", "")) != "":
+		s["uisp_device_id"] = str(pl["uisp_device_id"])
 	if float(r.get("poe_budget_w", 0.0)) > 0.0:
 		s["poe_budget_w"] = float(r["poe_budget_w"])
 	if via == "poe":
@@ -143,7 +149,8 @@ static func apply(model: GraphModel, spec_in: Dictionary, opts: Dictionary = {})
 	var spec := NetSpec.resolve(spec_in)
 	var design := str(spec["id"])
 	var scope := str(opts.get("scope", "root"))
-	var d := NetSolve.solve(spec)
+	var d := NetSolve.solve(spec).duplicate()
+	d["_spec_now"] = spec
 	var res := {"added": [], "updated": [], "removed": [], "links_added": 0, "links_removed": 0, "links_kept": 0, "ids": {}}
 	var by_uid := {}
 	for it in model.items:
@@ -366,6 +373,8 @@ static func from_graph(model: GraphModel, scope: String = "root", design_id: Str
 		if uid == "" or NetSpec.device(spec, uid).size() > 0:
 			uid = NetSpec.new_uid(spec, "d")
 		var place := {"graph_item_id": gid}
+		if str(sp.get("uisp_device_id", "")) != "":
+			place["uisp_device_id"] = str(sp["uisp_device_id"])
 		if str(sp.get("bound_prop_id", "")) != "":
 			place["prop_id"] = str(sp["bound_prop_id"])
 		(spec["devices"] as Array).append({"uid": uid, "model": model_id, "label": str(sp.get("name", "")),

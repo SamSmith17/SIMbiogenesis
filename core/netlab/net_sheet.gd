@@ -22,7 +22,7 @@ extends RefCounted
 ## layout(d) → {devices: {uid: {rect, col, ports: {pid: Vector2}, port_poe: {pid: bool},
 ##                               glyph, title, sub, level, powered}},
 ##              cables: [{uid, pts, round, kind, chip, chip_at, level, poe, a, b}],
-##              radio: [{uid, kind wifi|ptp, a: Vector2, b: Vector2, pts (a curve), chip, level}],
+##              radio: [{uid, kind wifi|ptp, a: Vector2, b: Vector2, pts (a curve), chip, level, da, db (device uids)}],
 ##              rail: {y, x0, x1}, bricks: [{uid, rect, label, cord}],
 ##              columns: [{x, w, title}], bounds: Rect2}
 ##
@@ -177,7 +177,7 @@ static func layout(d: Dictionary) -> Dictionary:
 			var ea := _edge_toward(ra, rb.get_center())
 			var eb := _edge_toward(rb, ra.get_center())
 			radio.append({"uid": str(lu), "kind": str(l["kind"]), "a": ea, "b": eb, "pts": _arc(ea, eb),
-				"chip": chip, "level": lvl})
+				"chip": chip, "level": lvl, "da": au, "db": bu})
 			continue
 		var pa := _port_pt(out_devs[au], str(l["a"].get("port", "")))
 		var pb := _port_pt(out_devs[bu], str(l["b"].get("port", "")))

@@ -74,6 +74,7 @@ func _refresh() -> void:
 	var power: Dictionary = reach.get("power", {}) as Dictionary
 	var enforced := bool(reach.get("enforced", false))
 	var nodes: Dictionary = reach.get("nodes", {}) as Dictionary
+	var seen: Dictionary = hub.call("net_observed") if hub != null and hub.has_method("net_observed") else {}
 	lines.clear()
 	var texts: Array = []
 	var all_ok := true
@@ -96,6 +97,14 @@ func _refresh() -> void:
 			if enforced and not nn.is_empty() and not bool(nn.get("ok", true)):
 				t = "Not heard: " + str(nn.get("why", ""))
 				ok = false
+		# What is really there (NetObserved): a server knows whether Home
+		# Assistant answers; a measured board its Wi-Fi signal.
+		var m: Dictionary = seen.get(gid, {}) as Dictionary
+		if not m.is_empty() and ok:
+			if str(m.get("kind", "")) == "server":
+				t += " · " + str(m.get("word", ""))
+			elif str(m.get("entity", "")) != "" and bool(seen.get("_ha_connected", false)):
+				t += " · Wi-Fi " + NetMeasure.badge_text(m)
 		all_ok = all_ok and ok
 		var b := _builder()
 		if b != null:
