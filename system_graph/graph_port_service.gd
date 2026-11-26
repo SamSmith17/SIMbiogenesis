@@ -170,7 +170,27 @@ static func resolved_handles(item: Dictionary, static_handles: Dictionary) -> Ar
 		with_data = with_data.filter(func(h: Variant) -> bool:
 			return not (h is Dictionary and is_equal_approx(float((h as Dictionary).get("ry", 0.0)), 1.0)))
 		with_data.append_array(ScadaNet.data_handles(net_role, specs))
+		if GraphDcLoad.is_dc_capable(item):
+			with_data.append_array(GraphDcLoad.dc_handles())
 		return with_data
+	# A plain controller has a load output only when it is rated for one
+	# (a charge controller's load terminal, a DC-DC converter's output).
+	if itype == "controller":
+		var hs: Array = static_handles.get(itype, []) as Array
+		if str(specs.get("kind", "")) == "dc_dc":
+			# A DC-DC converter: the bank in, its load output out. No PV, no AC.
+			return hs.filter(func(h: Variant) -> bool:
+				var hid := str((h as Dictionary).get("id", ""))
+				return hid.begins_with("battery") or hid.begins_with("load"))
+		if float(specs.get("max_load_amps", 0.0)) > 0.0:
+			return hs
+		return hs.filter(func(h: Variant) -> bool:
+			return not str((h as Dictionary).get("id", "")).begins_with("load"))
+	# A load that runs on DC (F-021): its + and − terminals beside the AC input.
+	if GraphDcLoad.is_dc_capable(item):
+		var with_dc: Array = (static_handles.get(itype, []) as Array).duplicate()
+		with_dc.append_array(GraphDcLoad.dc_handles())
+		return with_dc
 	return static_handles.get(itype, []) as Array
 
 

@@ -596,9 +596,7 @@ static func placement_hint() -> String:
 		var on := str({"building": "on the roof", "prop": "on the structure", "terrain": "on the ground"}.get(host, ""))
 		if bool(_pv_aim.get("pitched", false)):
 			aim_line = "faces down the roof"
-		return "Aim at the ground, a roof or a structure%s%s — R / Shift+R turn, click to place, Esc to cancel" % [
-			(" (%s)" % on) if not str(on).is_empty() else "",
-			(" · " + aim_line) if not aim_line.is_empty() else ""]
+		return I18n.f("Aim at the ground, a roof or a structure{is_empty}{is_empty_2} — R / Shift+R turn, click to place, Esc to cancel", {"is_empty": (" (%s)" % on) if not str(on).is_empty() else "", "is_empty_2": (" · " + aim_line) if not aim_line.is_empty() else ""})
 	if not aim_line.is_empty():
 		return I18n.f("Aim at terrain · {aim_line} — Left click to place, Esc to cancel", {"aim_line": aim_line})
 	return "Aim at terrain — Left click to place, Esc to cancel"
@@ -787,10 +785,10 @@ static func _commit_prepped(main: Node, model_id: String, prep: Dictionary,
 		_auto_tag_toilet_bank(main, prop_id)
 	elif model_id == ShowerHouseBuilder.MODEL_ID:
 		_auto_tag_shower_house(main, prop_id)
-	elif model_id == WasteBinBuilder.MODEL_ID:
-		Callable(PlacedPropService, "seed_waste_bin").call_deferred(main, prop_id)
 	elif model_id == CampKitchenBuilder.MODEL_ID:
 		_auto_tag_space(main, prop_id, "kitchen", SpaceRegistry.CAPACITY_AUTO, "Camp kitchen")
+	elif model_id == WasteBinBuilder.MODEL_ID:
+		Callable(PlacedPropService, "seed_waste_bin").call_deferred(main, prop_id)
 	elif model_id == DomeLabBuilder.MODEL_ID:
 		_auto_tag_dome_space(main, prop_id)
 	elif TcBuilder.handles(model_id):
@@ -1365,6 +1363,8 @@ static func seed_esplab(main: Node, prop_id: String) -> String:
 
 ## A placed battery bank (Battery Lab) is one graph battery bound to the
 ## prop: the bank's voltage, Ah, kWh and its BMS limits (max charge /
+## discharge current, coldest charging temperature), which SolarUI and the
+## bake honour. Re-applying keeps the battery's state of charge.
 ## A placed waste bin is one TYPED WASTE STORE on the graph, bound to the
 ## prop (food/waste realism plan Phase 8) — WasteBinRuntime then draws the
 ## store's item ledger as the visible pile of bottles and cans. A record
@@ -1395,8 +1395,6 @@ static func seed_waste_bin(main: Node, prop_id: String) -> String:
 	return node_id
 
 
-## discharge current, coldest charging temperature), which SolarUI and the
-## bake honour. Re-applying keeps the battery's state of charge.
 static func seed_battery_bank(main: Node, prop_id: String) -> String:
 	if main == null or prop_id.is_empty():
 		return ""

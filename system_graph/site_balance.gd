@@ -9,7 +9,8 @@ extends RefCounted
 ## spill), its net, and how long to full or to the siphon's break level.
 ##
 ## `solar` keys (all optional): solar_kw, graph_dc_kw, aux_kw, load_kw,
-## stored_kwh, cap_kwh, floor_pct.
+## stored_kwh, cap_kwh, floor_pct; F-021: inv_dc_kw (what the battery gives
+## besides the AC delivered), idle_kw, inv_loss_kw. 0 / absent = the old sheet.
 
 const DC_KINDS := ["dc_electricity"]
 
@@ -48,7 +49,12 @@ static func compute(items: Array, solar: Dictionary, extra: Dictionary = {}) -> 
 			maxf(float(solar.get("demand_kw", 0.0)), 0.0))
 	var shed := float(solar.get("demand_kw", 0.0)) > float(solar.get("load_kw", 0.0)) + 0.01
 	var gen_kw := solar_kw + dc_kw
-	var net_kw := gen_kw - load_kw
+	# F-021: the inverter's own draw (idle + conversion loss) comes out of the
+	# battery too. Absent = 0.0, which leaves the old net bit for bit.
+	var inv_kw := maxf(float(solar.get("inv_dc_kw", 0.0)), 0.0)
+	# Phase 2: inv_dc_kw holds the DC loads too; `dc_load_kw` says how much.
+	var dc_load_kw := clampf(float(solar.get("dc_load_kw", 0.0)), 0.0, inv_kw)
+	var net_kw := gen_kw - load_kw - inv_kw
 	var stored := maxf(float(solar.get("stored_kwh", 0.0)), 0.0)
 	var cap := maxf(float(solar.get("cap_kwh", 0.0)), 0.0)
 	var floor_kwh := cap * clampf(float(solar.get("floor_pct", 10.0)), 0.0, 100.0) / 100.0
@@ -62,8 +68,12 @@ static func compute(items: Array, solar: Dictionary, extra: Dictionary = {}) -> 
 		"gens": gens, "solar_kw": solar_kw, "hydro_kw": hydro_kw,
 		"to_bank_kw": dc_kw, "unwired_kw": maxf(hydro_kw - dc_kw, 0.0),
 		"load_kw": load_kw, "gen_kw": gen_kw, "net_kw": net_kw,
+		"inverter_kw": inv_kw - dc_load_kw, "dc_load_kw": dc_load_kw,
+		"idle_kw": maxf(float(solar.get("idle_kw", 0.0)), 0.0),
+		"inv_loss_kw": maxf(float(solar.get("inv_loss_kw", 0.0)), 0.0),
 		"daily_net_kwh": net_kw * 24.0,
-		"load_uncovered": load_kw > gen_kw + 1e-4,
+		"load_uncovered": load_kw + inv_kw > gen_kw + 1e-4,
+		"dc_loads_cut": int(solar.get("dc_loads_cut", 0)),
 		"loads_shed": shed,
 		"stored_kwh": stored, "cap_kwh": cap,
 		"hours_to_empty": hours_to_empty, "hours_to_full": hours_to_full,
@@ -159,6 +169,18 @@ static func rows(b: Dictionary) -> Array:
 	var net := float(e.get("net_kw", 0.0))
 	out.append({"t": "kv", "k": "Making", "v": UiText.num(float(e.get("gen_kw", 0.0)) * 1000.0, "W"), "tone": "muted"})
 	out.append({"t": "kv", "k": "Using", "v": UiText.num(float(e.get("load_kw", 0.0)) * 1000.0, "W"), "tone": "muted"})
+	if float(e.get("inverter_kw", 0.0)) > 1e-6:
+		out.append({"t": "kv", "k": "Inverter",
+			"v": I18n.f("{total} ({idle} idle + {loss} conversion loss)", {
+				"total": UiText.num(float(e.get("inverter_kw", 0.0)) * 1000.0, "W"),
+				"idle": UiText.num(float(e.get("idle_kw", 0.0)) * 1000.0, "W"),
+				"loss": UiText.num(float(e.get("inv_loss_kw", 0.0)) * 1000.0, "W")}), "tone": "muted"})
+	if float(e.get("dc_load_kw", 0.0)) > 1e-6 or int(e.get("dc_loads_cut", 0)) > 0:
+		var v_dc := UiText.num(float(e.get("dc_load_kw", 0.0)) * 1000.0, "W")
+		if int(e.get("dc_loads_cut", 0)) > 0:
+			v_dc += " · " + I18n.f("{n} cut off by low battery", {"n": UiText.count(int(e.get("dc_loads_cut", 0)), "load output")})
+		out.append({"t": "kv", "k": "DC loads", "v": v_dc,
+			"tone": "warn" if int(e.get("dc_loads_cut", 0)) > 0 else "muted"})
 	out.append({"t": "kv", "k": "Net", "v": I18n.f("{net}{net_2} · {daily_net_kwh}{daily_net_kwh_2} kWh/day", {"net": "+" if net >= 0.0 else "", "net_2": UiText.num(net * 1000.0, "W"), "daily_net_kwh": "+" if float(e.get("daily_net_kwh", 0.0)) >= 0.0 else "", "daily_net_kwh_2": UiText.num(float(e.get("daily_net_kwh", 0.0)))}),
 		"tone": "warn" if bool(e.get("load_uncovered", false)) else "ok"})
 	if not bool(e.get("loads_shed", false)) and not bool(e.get("load_uncovered", false)) and net > 1e-4:

@@ -291,6 +291,13 @@ static func graph_specs(d: Dictionary) -> Dictionary:
 		g["inverter_efficiency"] = float(eff["inverter"])
 	if float(e["ac_in_a"]) > 0.0:
 		g["ac_in_amps"] = float(e["ac_in_a"])
+	# F-021 Phase 2: a load output (the graph's load terminals and their cut).
+	if float(e.get("load_a", 0.0)) > 0.0:
+		g["max_load_amps"] = float(e["load_a"])
+	if str(e.get("kind", "")) == "dc_dc":
+		g["kind"] = "dc_dc"
+		if (e["eff"] as Dictionary).has("dc_dc"):
+			g["conversion_efficiency"] = float((e["eff"] as Dictionary)["dc_dc"])
 	if not (e["comms"] as Array).is_empty():
 		g["comms"] = (e["comms"] as Array).duplicate()
 	if str(s.get("id", "")) != "":

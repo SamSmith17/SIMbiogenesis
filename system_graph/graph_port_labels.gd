@@ -24,6 +24,7 @@ const PORT_NAMES := {
 	"acInput": "AC in (grid)", "genInput": "Generator in",
 	"loadPositive": "DC load +", "loadNegative": "DC load −",
 	"dcInPositive": "DC in +", "dcInNegative": "DC in −", "data": "Data",
+	"dcPositive": "DC +", "dcNegative": "DC −",
 	"sunlight_in": "Sunlight in",
 	"wind_in": "Wind in",
 	"power_in": "Power in",

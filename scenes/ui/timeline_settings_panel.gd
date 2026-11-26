@@ -205,6 +205,9 @@ var _solar_inverter_max: HSlider = null
 var _solar_calibration: HSlider = null
 var _solar_high_accuracy: CheckBox = null
 var _solar_shadow_raycast: CheckBox = null
+var _inv_dc_path: CheckBox = null
+var _inv_switch: CheckBox = null
+var _inv_note: Label = null
 var _ha_tab: VBoxContainer = null
 var _center_panel: PanelContainer = null
 var _tabs: TabContainer = null
@@ -1377,18 +1380,15 @@ func _build_solar_tab(tabs: TabContainer) -> void:
 	_add_section_lbl(v, "Physics")
 	_solar_high_accuracy = _add_check(v, "High accuracy physics (Meeus SPA + real GHI)", _on_solar_high_accuracy)
 	_solar_shadow_raycast = _add_check(v, "3D shadow raycast toward sun", _on_solar_shadow_raycast)
-
-
-func _build_ha_tab(tabs: TabContainer) -> void:
-	var v := _make_tab(tabs, "Home Assistant")
-	var script := load("res://scenes/ui/ha_settings_tab.gd") as Script
-	if script == null:
-		return
-	_ha_tab = VBoxContainer.new()
-	_ha_tab.set_script(script)
-	_ha_tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	v.add_child(_ha_tab)
-	_ha_tab.call("bind", self)
+	# F-021: the inverter's own draw, saved with this world.
+	v.add_child(HSeparator.new())
+	_add_section_lbl(v, "Inverter (this world)")
+	_inv_dc_path = _add_check(v, "Count the inverter's own draw (idle and conversion loss)", _on_inv_dc_path)
+	_inv_dc_path.tooltip_text = "The battery pays for the AC it delivers divided by the inverter's efficiency, plus the inverter's idle draw while it is on. Solar that charges the battery passes the charge controller (its MPPT efficiency), not the inverter. Off = the older model, which counted neither."
+	_inv_switch = _add_check(v, "Inverter on", _on_inv_switch)
+	_inv_switch.tooltip_text = "Off: no AC at all and no idle draw. Loads wired to AC go dark."
+	_inv_note = _add_hint(v, "")
+	_refresh_inverter_section()
 
 
 ## Settings → Network monitoring: the UISP connection (Network Designer
@@ -1403,6 +1403,18 @@ func _build_uisp_tab(tabs: TabContainer) -> void:
 	t.set_script(script)
 	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	v.add_child(t)
+
+
+func _build_ha_tab(tabs: TabContainer) -> void:
+	var v := _make_tab(tabs, "Home Assistant")
+	var script := load("res://scenes/ui/ha_settings_tab.gd") as Script
+	if script == null:
+		return
+	_ha_tab = VBoxContainer.new()
+	_ha_tab.set_script(script)
+	_ha_tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	v.add_child(_ha_tab)
+	_ha_tab.call("bind", self)
 
 
 func _sync_solar_from_snapshot(snap: Dictionary) -> void:
@@ -1420,6 +1432,62 @@ func _sync_solar_from_snapshot(snap: Dictionary) -> void:
 		_solar_high_accuracy.button_pressed = bool(snap.get("high_accuracy_physics", false))
 	if _solar_shadow_raycast:
 		_solar_shadow_raycast.button_pressed = bool(snap.get("shadow_raycast", false))
+	_refresh_inverter_section()
+
+
+func _solar_node() -> Node:
+	var tree := get_tree()
+	if tree == null or tree.current_scene == null:
+		return null
+	return tree.current_scene.find_child("SolarUI", true, false)
+
+
+func _refresh_inverter_section() -> void:
+	if _inv_dc_path == null:
+		return
+	var su := _solar_node()
+	var has := su != null and su.has_method("ledger_inverter")
+	_inv_dc_path.disabled = not has
+	_inv_switch.disabled = not has
+	if not has:
+		_inv_note.text = "Open a world to set its inverter."
+		return
+	var was := _syncing
+	_syncing = true
+	_inv_dc_path.set_pressed_no_signal(bool(su.get("energy_dc_path")))
+	_inv_switch.set_pressed_no_signal(bool(su.get("inverter_switched_on")))
+	_syncing = was
+	var m: Dictionary = su.get("inverter_model") as Dictionary
+	if m == null or m.is_empty() or InverterModel.is_neutral(m):
+		_inv_note.text = "No inverter is wired to AC loads on this site."
+		return
+	var idle := float(m.get("idle_w", 0.0))
+	var txt := I18n.f("{n}: {idle} idle (about {kwh} kWh a year left on), {eff} % at its best", {
+		"n": UiText.count(int(m.get("count", 1)), "inverter"), "idle": UiText.num(idle, "W"),
+		"kwh": "%.0f" % (idle * 8.76), "eff": "%.0f" % (100.0 * float(m.get("eff", 0.0)))})
+	if bool(m.get("estimate", false)):
+		txt += " " + I18n.t("(estimated: the data sheet figures are missing)")
+	if not bool(su.get("energy_dc_path")):
+		txt += " " + I18n.t("Not counted while the box above is off.")
+	_inv_note.text = txt
+
+
+func _on_inv_dc_path(on: bool) -> void:
+	if _syncing:
+		return
+	var su := _solar_node()
+	if su != null and su.has_method("set_energy_dc_path"):
+		su.call("set_energy_dc_path", on)
+	_refresh_inverter_section()
+
+
+func _on_inv_switch(on: bool) -> void:
+	if _syncing:
+		return
+	var su := _solar_node()
+	if su != null and su.has_method("set_inverter_switched_on"):
+		su.call("set_inverter_switched_on", on)
+	_refresh_inverter_section()
 
 
 func _sync_ha_from_snapshot(_snap: Dictionary) -> void:

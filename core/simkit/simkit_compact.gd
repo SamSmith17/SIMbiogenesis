@@ -47,6 +47,11 @@ static func summary(y: Object, design: Dictionary, res: Dictionary, ids: Diction
 		"yield_kwh_per_kwp": _r(raw / maxf(kwp, 1e-6)) if kwp > 0.0 else 0,
 		"load_kwh": _r(float(e["load_kwh"])), "load_kwh_day": _r(float(e["load_kwh"]) / maxf(days, 1e-6)),
 		"other_gen_kwh": _r(float(e["aux_kwh"])),
+		# F-021: what the inverter itself took from the battery (idle + loss).
+		"inverter_kwh": _r(float(e.get("inverter_kwh", 0.0))),
+		"inverter_idle_kwh": _r(float(e.get("idle_kwh", 0.0))),
+		"dc_loads_kwh": _r(float(e.get("dc_loads_kwh", 0.0))),
+		"dc_load_cut_h": _r(float(e.get("dc_cut_h", 0.0))),
 		"ac_off_h": _r(float(e["ac_off_h"])), "outages": int(e["ac_off_events"]),
 		"min_soc_pct": _r(float(e["min_soc_pct"])),
 		"people_start": int(design.get("people", 0)),

@@ -102,6 +102,7 @@ const BUILTIN: Dictionary = {
 		"flexible": true,
 		"sag_amount": 0.05,
 		"resistance_ohm_per_m": 0.000256,
+		"single_conductor": true,   # its own resistance, not a loop's (F-021 DC wires)
 		"ampacity_a": 175.0,
 		"nominal_volts": 48.0,
 	},
@@ -114,6 +115,7 @@ const BUILTIN: Dictionary = {
 		"flexible": true,
 		"sag_amount": 0.05,
 		"resistance_ohm_per_m": 0.000256,
+		"single_conductor": true,   # its own resistance, not a loop's (F-021 DC wires)
 		"ampacity_a": 175.0,
 		"nominal_volts": 48.0,
 	},

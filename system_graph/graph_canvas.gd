@@ -144,6 +144,10 @@ const HANDLES := {
 		{"id": "acOutputLeft",     "polarity": "ac",       "rx": 0.0,  "ry": 0.5},
 		{"id": "acOutputTop",      "polarity": "ac",       "rx": 0.5,  "ry": 0.0},
 		{"id": "acOutputBottom",   "polarity": "ac",       "rx": 0.5,  "ry": 1.0},
+		# A charge controller's load output / a DC-DC converter's output (F-021):
+		# shown only on controllers that have one (GraphPortService).
+		{"id": "loadPositive",     "polarity": "positive", "rx": 1.0,  "ry": 0.35},
+		{"id": "loadNegative",     "polarity": "negative", "rx": 1.0,  "ry": 0.65},
 	],
 	"appliance": [
 		{"id": "input",       "polarity": "load", "rx": 0.5, "ry": 0.0},
@@ -11697,8 +11701,8 @@ const _PRIMARY_HANDLES := {
 	"controller":  ["pvPositive", "pvNegative", "batteryPositive", "batteryNegative", "acOutput",
 		"pvPositive2", "pvNegative2", "pvPositive3", "pvNegative3", "pvPositive4", "pvNegative4",
 		"acInput", "genInput", "loadPositive", "loadNegative", "dcInPositive", "dcInNegative", "data"],
-	"appliance":   ["input"],
-	"acload":      ["input"],
+	"appliance":   ["input", "dcPositive", "dcNegative"],
+	"acload":      ["input", "dcPositive", "dcNegative"],
 	"processor":   ["power_in", "energy_in"],
 	"compound":    ["in_ac_1", "in_dc_1", "out_ac_1", "out_dc_1"],
 	"shelly4pm":   ["ac_in", "circuit_0", "circuit_1", "circuit_2", "circuit_3"],

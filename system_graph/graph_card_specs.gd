@@ -181,6 +181,23 @@ static func _battery(spec: Dictionary, specs: Dictionary, ctx: Dictionary) -> vo
 
 
 static func _controller(spec: Dictionary, specs: Dictionary, ctx: Dictionary = {}) -> void:
+	# A DC-DC converter (F-021): what it gives its 12 V loads, and at what cost.
+	if str(specs.get("kind", "")) == "dc_dc":
+		var out_w := float(specs.get("dcdc_out_w", 0.0))
+		var in_w := float(specs.get("dcdc_in_w", 0.0))
+		spec["chip"] = "DC-DC"
+		spec["hero"] = UiText.num(out_w, "W")
+		spec["sub"] = I18n.f("out · {in_w} from the battery", {"in_w": UiText.num(in_w, "W")}) if in_w > 0.0 else "nothing on its output"
+		var cap_w := float(specs.get("max_charge_amps", 0.0)) * float(specs.get("system_voltage", 12.0))
+		if cap_w > 0.0:
+			spec["bar"] = {"frac": clampf(out_w / cap_w, 0.0, 1.0), "color": GraphTheme.accent("controller")}
+		var eff_txt := I18n.f("{eff} % efficient", {"eff": "%.0f" % (100.0 * GraphDcLoad.conversion_efficiency(specs))})
+		var out_a := float(specs.get("dcdc_out_a", 0.0))
+		var sys_v := float(specs.get("system_voltage", 0.0))
+		spec["footer"] = (I18n.f("{a} at {v} · ", {"a": UiText.num(out_a, "A"), "v": UiText.num(sys_v, "V")})
+			if out_a > 0.0 and sys_v > 0.0 else "") + eff_txt
+		spec["footer_color"] = GraphTheme.TEXT_DIM
+		return
 	var name := str(specs.get("name", "")).to_lower()
 	spec["chip"] = "MPPT" if name.contains("mppt") else ("PWM" if name.contains("pwm") else "CONTROLLER")
 	var delivered := maxf(0.0, float(specs.get("dc_delivered_w", 0.0)))
@@ -227,6 +244,13 @@ static func _controller(spec: Dictionary, specs: Dictionary, ctx: Dictionary = {
 		var rating := float(specs.get("overload_watts", specs.get("max_ac_watts", 0.0)))
 		if rating > 0.0:
 			spec["bar"] = {"frac": clampf(ac / rating, 0.0, 1.0), "color": GraphTheme.accent("controller")}
+	# Its load output (F-021): what it feeds, or that the battery is too low.
+	if bool(specs.get("load_cut", false)):
+		spec["footer"] = "Load output cut off: battery low"
+		spec["footer_color"] = GraphTheme.WARN
+	elif specs.has("load_out_w"):
+		spec["footer"] = I18n.f("Load output {w}", {"w": UiText.num(float(specs["load_out_w"]), "W")})
+		spec["footer_color"] = GraphTheme.TEXT_DIM
 
 
 static func _load(spec: Dictionary, specs: Dictionary, ctx: Dictionary = {}) -> void:
@@ -243,7 +267,18 @@ static func _load(spec: Dictionary, specs: Dictionary, ctx: Dictionary = {}) -> 
 	else:
 		spec["sub"] = ("up to " + UiText.num(rated, "W")) if rated > w + 0.5 else ""
 	spec["pill"] = {"text": "ON" if on else "OFF", "color": GraphTheme.OK if on else GraphTheme.TEXT_MUTED}
-	if on:
+	var fed := str(specs.get("dc_fed", ""))
+	if fed == "cut":
+		spec["footer"] = "Cut off: battery low"
+		spec["footer_color"] = GraphTheme.WARN
+	elif on and not fed.is_empty():
+		var amps := float(specs.get("dc_amps", 0.0))
+		var bus_v := float(specs.get("dc_bus_v", 0.0))
+		if amps > 0.0 and bus_v > 0.0:
+			spec["footer"] = I18n.f("On the battery · {a} at {v}", {"a": UiText.num(amps, "A"), "v": UiText.num(bus_v, "V")})
+		else:
+			spec["footer"] = "On the battery (DC)"
+	elif on:
 		spec["footer"] = "Powered"
 	elif str(specs.get("requested_state", "")).to_lower() == "on":
 		spec["footer"] = "Waiting for AC power"

@@ -525,6 +525,7 @@ func _rebuild_for_item(item: Dictionary) -> void:
 				_form_vbox.add_child(reset_btn)
 			_section("Cost")
 			_num_field("Unit Cost ($)",      specs.get("cost", 0.0),            "specs/cost", 0, 99999, 1.0)
+			_build_load_output_section(item, specs)
 			_section("Overload Protection")
 			_num_field("Shutdown above (W)", specs.get("overload_watts",       3500.0), "specs/overload_watts",       100.0, 20000.0, 100.0)
 			_num_field("Duration (s)",       specs.get("overload_duration_s",    10.0), "specs/overload_duration_s",    1.0,   300.0,   1.0)
@@ -535,6 +536,7 @@ func _rebuild_for_item(item: Dictionary) -> void:
 			_text_field("Name",          specs.get("name", ""),       "specs/name")
 			_num_field("Max Power (W)",  specs.get("max_watts", 100.0),"specs/max_watts",  0, 100000, 1.0)
 			_num_field("Avg Power (W)",  specs.get("avg_watts", 50.0), "specs/avg_watts",  0, 100000, 1.0)
+			_build_dc_power_section(item, specs)
 
 		"processor":
 			_section("Specs")
@@ -976,11 +978,8 @@ func _build_composition_section(item: Dictionary) -> void:
 		var din: Dictionary = b["in"]
 		var dout: Dictionary = b["out"]
 		if float(din["kg_h"]) > 0.0 or float(dout["kg_h"]) > 0.0:
-			_readonly_field("Water in / out", "%s / %s per day" % [UiText.num(float(din["water_kg_h"]) * 24.0, "L"),
-				UiText.num(float(dout["water_kg_h"]) * 24.0, "L")])
-			_readonly_field("N in / out", "%s / %s per day" % [
-				ElementLedger.fmt_kg(float((din["elements"] as Dictionary).get("N", 0.0)) * 24.0),
-				ElementLedger.fmt_kg(float((dout["elements"] as Dictionary).get("N", 0.0)) * 24.0)])
+			_readonly_field("Water in / out", I18n.f("{water_kg_h} / {water_kg_h_2} per day", {"water_kg_h": UiText.num(float(din["water_kg_h"]) * 24.0, "L"), "water_kg_h_2": UiText.num(float(dout["water_kg_h"]) * 24.0, "L")}))
+			_readonly_field("N in / out", I18n.f("{n} / {n_2} per day", {"n": ElementLedger.fmt_kg(float((din["elements"] as Dictionary).get("N", 0.0)) * 24.0), "n_2": ElementLedger.fmt_kg(float((dout["elements"] as Dictionary).get("N", 0.0)) * 24.0)}))
 		for u in (led["unaccounted"] as Array).slice(0, 2):
 			_hint_label("⚠ %s: %s" % [str(u["name"]), ElementLedger.unaccounted_text(u)])
 
@@ -1629,15 +1628,12 @@ func _build_pv_window_section(item: Dictionary) -> void:
 	_readonly_field("Voc cold / STC", "%.0f V @ %.0f °C / %.0f V" % [
 			float(rep.get("voc_cold", 0.0)), float(rep.get("cold_c", 0.0)),
 			float(rep.get("voc_stc", 0.0))])
-	_readonly_field("Vmp STC / hot", "%.0f V / %.0f V @ %.0f °C cell" % [
-			float(rep.get("vmp_stc", 0.0)), float(rep.get("vmp_hot", 0.0)),
-			float(rep.get("hot_cell_c", 0.0))])
+	_readonly_field("Vmp STC / hot", I18n.f("{vmp_stc} V / {vmp_hot} V @ {hot_cell_c} °C cell", {"vmp_stc": "%.0f" % (float(rep.get("vmp_stc", 0.0))), "vmp_hot": "%.0f" % (float(rep.get("vmp_hot", 0.0))), "hot_cell_c": "%.0f" % (float(rep.get("hot_cell_c", 0.0)))}))
 	var mmin := float(rep.get("mppt_min_v", 0.0))
 	var mmax := float(rep.get("mppt_max_v", 0.0))
 	if mmin > 0.0 or mmax > 0.0:
 		_readonly_field("MPPT window", "%.0f–%.0f V" % [mmin, mmax])
-	_readonly_field("Voc headroom", "%.0f V under %.0f V" % [
-			float(rep.get("margin_v", 0.0)), float(rep.get("max_voc", 0.0))])
+	_readonly_field("Voc headroom", I18n.f("{margin_v} V under {max_voc} V", {"margin_v": "%.0f" % (float(rep.get("margin_v", 0.0))), "max_voc": "%.0f" % (float(rep.get("max_voc", 0.0)))}))
 	if bool(rep.get("ok", true)):
 		_hint_label(I18n.f("✓ The string stays inside this controller's limits from a {cold_c} °C morning to a hot noon.", {"cold_c": "%.0f" % (float(rep.get("cold_c", 0.0)))}))
 	else:
@@ -1730,6 +1726,9 @@ func _item_supports_automation(item: Dictionary) -> bool:
 	var itype := str(item.get("type", ""))
 	if itype in ["appliance", "acload"]:
 		return true
+	if itype == "controller":
+		# F-021 D4: a controller's rules switch the site inverter on and off.
+		return str((item.get("specs", {}) as Dictionary).get("kind", "")) != "dc_dc"
 	if itype != "processor":
 		return false
 	var specs: Dictionary = item.get("specs", {}) as Dictionary
@@ -2116,7 +2115,10 @@ func _build_load_automation_section(item: Dictionary) -> void:
 	var pre_specs: Dictionary = item.get("specs", {}) as Dictionary
 	var rule_count: int = (pre_specs.get("graph_automations", []) as Array).size()
 	_section(I18n.f("Automation ({rule_count})", {"rule_count": "%d" % rule_count}) if rule_count > 0 else "Automation")
-	_hint_label("Rules run in the simulation. Pick Upstream/Downstream nodes for fill levels and on/off states. Link Home Assistant later under Advanced if you want a live twin.")
+	if str(item.get("type", "")) == "controller":
+		_hint_label("Turn on / Turn off here switch the site's inverter: off saves its idle draw and drops every AC load. The battery keeps feeding DC loads.")
+	else:
+		_hint_label("Rules run in the simulation. Pick Upstream/Downstream nodes for fill levels and on/off states. Link Home Assistant later under Advanced if you want a live twin.")
 
 	var specs: Dictionary = item.get("specs", {}) as Dictionary
 	var autos: Array = (specs.get("graph_automations", []) as Array)
@@ -2503,6 +2505,8 @@ func _sync_engine_from_specs(item: Dictionary, autos: Array) -> void:
 		return
 	var device_path: String = item.get("device_path", "") as String
 	var specs: Dictionary = item.get("specs", {}) as Dictionary
+	if str(item.get("type", "")) == "controller":
+		device_path = inverter_switch_path(get_tree())
 	var ha_entity: String = str(specs.get("ha_entity_id", "")).strip_edges()
 	for s in autos:
 		var spec: Dictionary = s as Dictionary
@@ -2514,6 +2518,19 @@ func _sync_engine_from_specs(item: Dictionary, autos: Array) -> void:
 		var aut := _spec_to_automation(spec, aid, device_path, ha_entity)
 		if aut != null:
 			eng.call("register_automation", aut)
+
+
+## The site inverter switch a controller's rules drive (SystemGraphView's
+## InverterSwitch child), or "" before the view exists.
+static func inverter_switch_path(tree: SceneTree) -> String:
+	if tree == null:
+		return ""
+	var gv: Node = ServiceLocator.graph()
+	if gv == null:
+		var scene := tree.current_scene
+		gv = scene.get_node_or_null("UILayer/SystemGraphView") if scene != null else null
+	var sw: Node = gv.get_node_or_null("InverterSwitch") if gv != null else null
+	return str(sw.get_path()) if sw != null else ""
 
 
 ## Public helper so SystemGraphView can re-register all automations on a
@@ -2841,15 +2858,9 @@ func _build_pp_sheet_press_section(specs: Dictionary) -> void:
 	# Preview mass / cycle from the pure physics helper.
 	var thick := float(specs.get("sheet_thickness_mm", 8.0))
 	var job := _PpSheetPressSource.derive_job(specs)
-	_readonly_field("Sheet mass", "%.2f kg (1 m² × %.1f mm)" % [
-		float(job.get("material_kg", 0.0)), thick])
-	_readonly_field("Cycle time", "%.0f min  (melt %.0f + cool %.0f)" % [
-		float(job.get("duration_hr", 0.0)) * 60.0,
-		float(job.get("melt_hr", 0.0)) * 60.0,
-		float(job.get("cool_hr", 0.0)) * 60.0])
-	_readonly_field("Throughput", "%.1f kg/h  ·  ~%.1f kWh/h avg" % [
-		float(job.get("throughput_kg_h", 0.0)),
-		float(job.get("avg_kwh_per_h", 0.0))])
+	_readonly_field("Sheet mass", I18n.f("{material_kg} kg (1 m² × {thick} mm)", {"material_kg": "%.2f" % (float(job.get("material_kg", 0.0))), "thick": "%.1f" % thick}))
+	_readonly_field("Cycle time", I18n.f("{duration_hr} min  (melt {melt_hr} + cool {cool_hr})", {"duration_hr": "%.0f" % (float(job.get("duration_hr", 0.0)) * 60.0), "melt_hr": "%.0f" % (float(job.get("melt_hr", 0.0)) * 60.0), "cool_hr": "%.0f" % (float(job.get("cool_hr", 0.0)) * 60.0)}))
+	_readonly_field("Throughput", I18n.f("{throughput_kg_h} kg/h  ·  ~{avg_kwh_per_h} kWh/h avg", {"throughput_kg_h": "%.1f" % (float(job.get("throughput_kg_h", 0.0))), "avg_kwh_per_h": "%.1f" % (float(job.get("avg_kwh_per_h", 0.0)))}))
 	var daily_note := str(specs.get("daily_note", ""))
 	if not daily_note.is_empty():
 		_readonly_field("Daily design", daily_note)
@@ -3018,14 +3029,11 @@ func _build_population_section(specs: Dictionary) -> void:
 	var nav: Dictionary = view.call("npc_nav_status") if view != null else {}
 	match str(nav.get("state", "")):
 		"baking":
-			_readonly_field("Wayfinding", "mapping the site… %d%%" % [
-					int(float(nav.get("progress", 0.0)) * 100.0)])
+			_readonly_field("Wayfinding", I18n.f("mapping the site… {progress}%", {"progress": "%d" % (int(float(nav.get("progress", 0.0)) * 100.0))}))
 			_hint_label("People walk straight lines until the map is ready.")
 		"ready":
 			var doors := int(nav.get("doors", 0))
-			_readonly_field("Wayfinding", "ready — %d m grid%s" % [
-					int(float(nav.get("cell_m", 0.0)) * 100.0) / 100,
-					("  ·  %s" % UiText.count(doors, "doorway")) if doors > 0 else ""])
+			_readonly_field("Wayfinding", I18n.f("ready — {cell_m} m grid{doors}", {"cell_m": "%d" % (int(float(nav.get("cell_m", 0.0)) * 100.0) / 100), "doors": ("  ·  %s" % UiText.count(doors, "doorway")) if doors > 0 else ""}))
 	var here := int(summ.get("count", 0))
 	var started := int(summ.get("initial_count", here))
 	var gone := int(summ.get("departures", 0))
@@ -3040,8 +3048,7 @@ func _build_population_section(specs: Dictionary) -> void:
 		_hint_label("Fix the cause first — a new group will walk out the same way. Then press Reset population.")
 		_npc_reset_button()
 		return
-	_readonly_field("Roster", "%d of %d present%s" % [here, started,
-			("  (%d left)" % gone) if gone > 0 else ""])
+	_readonly_field("Roster", I18n.f("{here} of {started} present{gone}", {"here": "%d" % here, "started": "%d" % started, "gone": ("  (%d left)" % gone) if gone > 0 else ""}))
 	# Morale is the headline number — mean band + the spread across bands.
 	_readonly_field("Morale", "%s  (%d%%)" % [
 			str(summ.get("morale_label", "—")),
@@ -3067,8 +3074,7 @@ func _build_population_section(specs: Dictionary) -> void:
 	if not blocked.is_empty():
 		var bparts: PackedStringArray = PackedStringArray()
 		for k in blocked:
-			bparts.append("%d can't get %s" % [int(blocked[k]),
-				str((NpcAgent.ACTIVITY_WORDS.get(str(k), ["", str(k)]) as Array)[1])])
+			bparts.append(I18n.f("{k} can't get {array}", {"k": "%d" % int(blocked[k]), "array": str((NpcAgent.ACTIVITY_WORDS.get(str(k), ["", str(k)]) as Array)[1])}))
 		_readonly_field("Blocked on", ", ".join(bparts))
 	var avg: Dictionary = summ.get("avg_needs", {})
 	var worst: Dictionary = summ.get("worst_needs", {})
@@ -3088,12 +3094,9 @@ func _build_population_section(specs: Dictionary) -> void:
 	var walk_m := float(summ.get("walk_distance_m", 0.0))
 	if walk_m > 1.0:
 		_section("Walking (today, per person)")
-		_readonly_field("Distance", "%.0f m  (+%.0f m climb)" % [
-				walk_m, float(summ.get("walk_climb_m", 0.0))])
-		_readonly_field("Energy", "%.0f kcal — %s" % [
-				float(summ.get("walk_kcal", 0.0)), str(summ.get("walk_label", ""))])
-		_readonly_field("Day budget", "%.1f%% spent walking" % [
-				float(summ.get("walk_overhead", 0.0)) * 100.0])
+		_readonly_field("Distance", I18n.f("{walk_m} m  (+{walk_climb_m} m climb)", {"walk_m": "%.0f" % walk_m, "walk_climb_m": "%.0f" % (float(summ.get("walk_climb_m", 0.0)))}))
+		_readonly_field("Energy", I18n.f("{walk_kcal} kcal — {walk}", {"walk_kcal": "%.0f" % (float(summ.get("walk_kcal", 0.0))), "walk": str(summ.get("walk_label", ""))}))
+		_readonly_field("Day budget", I18n.f("{walk_overhead}% spent walking", {"walk_overhead": "%.1f" % (float(summ.get("walk_overhead", 0.0)) * 100.0)}))
 		# Which space is misplaced, rather than just "the layout is bad".
 		var per_need: Dictionary = summ.get("need_mean_m", {})
 		var worst_need := ""
@@ -3103,8 +3106,7 @@ func _build_population_section(specs: Dictionary) -> void:
 				worst_m = float(per_need[k])
 				worst_need = str(k)
 		if not worst_need.is_empty():
-			_readonly_field("Furthest trip", "%s — %.0f m each way" % [
-					worst_need.capitalize(), worst_m])
+			_readonly_field("Furthest trip", I18n.f("{worst_need} — {worst_m} m each way", {"worst_need": worst_need.capitalize(), "worst_m": "%.0f" % worst_m}))
 			_hint_label("Move the %s closer to cut that." %
 					SpaceTypes.label(str(SpaceTypes.NEED_TO_SPACE.get(worst_need, worst_need))))
 	if float(avg.get("enrichment", 1.0)) > 0.5:
@@ -3215,10 +3217,7 @@ func _build_biodigester_section(specs: Dictionary) -> void:
 	_readonly_field("Gas Storage", "%.0f L (%.2f m³)" % [
 		float(specs.get("gas_storage_l", 700.0)),
 		float(specs.get("gas_storage_l", 700.0)) / 1000.0])
-	_readonly_field("Dimensions", "%.0f × %.0f × %.0f cm" % [
-		float(specs.get("dim_l_cm", 210.0)),
-		float(specs.get("dim_w_cm", 115.0)),
-		float(specs.get("dim_h_cm", 130.0))])
+	_readonly_field("Dimensions", I18n.f("{dim_l_cm} × {dim_w_cm} × {dim_h_cm} cm", {"dim_l_cm": "%.0f" % (float(specs.get("dim_l_cm", 210.0))), "dim_w_cm": "%.0f" % (float(specs.get("dim_w_cm", 115.0))), "dim_h_cm": "%.0f" % (float(specs.get("dim_h_cm", 130.0)))}))
 	var daily_note := str(specs.get("daily_note", ""))
 	if not daily_note.is_empty():
 		_readonly_field("Daily design", daily_note)
@@ -3226,11 +3225,9 @@ func _build_biodigester_section(specs: Dictionary) -> void:
 	_section("Live Telemetry")
 	_readonly_field("Ambient Temp", "%.1f °C" % float(specs.get("ambient_temp_c", 20.0)))
 	_readonly_field("Temp Factor", "%.0f%%" % (float(specs.get("temp_factor", 1.0)) * 100.0))
-	_readonly_field("Feed Load", "%.0f%% of max" % (float(specs.get("feed_fraction", 0.0)) * 100.0))
-	_readonly_field("Biogas", "%.3f m³/h (%.2f m³/day)" % [
-		float(specs.get("biogas_m3_h", 0.0)),
-		float(specs.get("biogas_m3_day", float(specs.get("biogas_m3_h", 0.0)) * 24.0))])
-	_readonly_field("Methane", "%.2f m³/day" % float(specs.get("methane_m3_day", 0.0)))
+	_readonly_field("Feed Load", I18n.f("{feed_fraction}% of max", {"feed_fraction": "%.0f" % ((float(specs.get("feed_fraction", 0.0)) * 100.0))}))
+	_readonly_field("Biogas", I18n.f("{biogas_m3_h} m³/h ({biogas_m3_h_2} m³/day)", {"biogas_m3_h": "%.3f" % (float(specs.get("biogas_m3_h", 0.0))), "biogas_m3_h_2": "%.2f" % (float(specs.get("biogas_m3_day", float(specs.get("biogas_m3_h", 0.0)) * 24.0)))}))
+	_readonly_field("Methane", I18n.f("{methane_m3_day} m³/day", {"methane_m3_day": "%.2f" % (float(specs.get("methane_m3_day", 0.0)))}))
 	_readonly_field("Fertilizer", "%.2f L/h" % float(specs.get("fertilizer_lph", 0.0)))
 	_readonly_field("Cooking Gas", I18n.f("~{cooking_hours_day} h/day (single burner)", {"cooking_hours_day": "%.1f" % (float(specs.get("cooking_hours_day", 0.0)))}))
 
@@ -3437,9 +3434,8 @@ func _build_cartesian_machine_section(item: Dictionary, specs: Dictionary) -> vo
 		_readonly_field("Machine time left", "%.2f h" % (dur * (1.0 - progress)))
 		var mkind := str(specs.get("job_material_kind", ""))
 		if not mkind.is_empty():
-			_readonly_field("Material", "%.3f kg %s" % [
-				float(specs.get("job_material_qty", 0.0)), ResourceKinds.display_name(mkind)])
-		_readonly_field("Energy (job)", "%.2f kWh" % float(specs.get("job_energy_kwh", 0.0)))
+			_readonly_field("Material", I18n.f("{job_material_qty} kg {mkind}", {"job_material_qty": "%.3f" % (float(specs.get("job_material_qty", 0.0))), "mkind": ResourceKinds.display_name(mkind)}))
+		_readonly_field("Energy (job)", I18n.f("{job_energy_kwh} kWh", {"job_energy_kwh": "%.2f" % (float(specs.get("job_energy_kwh", 0.0)))}))
 		var cancel_btn := Button.new()
 		cancel_btn.text = "⏹ Cancel job"
 		cancel_btn.pressed.connect(func():
@@ -3463,8 +3459,7 @@ func _build_cartesian_machine_section(item: Dictionary, specs: Dictionary) -> vo
 		# Staged file summary + Start, if a file was loaded for THIS node.
 		if _pending_job_item_id == iid and not _pending_job_parse.is_empty():
 			var pj := _pending_job_parse
-			_readonly_field("Loaded", "%s • %d pts" % [
-				str(pj.get("kind", "job")).to_upper(), int(pj.get("point_count", 0))])
+			_readonly_field("Loaded", I18n.f("{kind} • {point_count} pts", {"kind": str(pj.get("kind", "job")).to_upper(), "point_count": "%d" % (int(pj.get("point_count", 0)))}))
 			_readonly_field("Est. time", "%s @ 1×" % GantryLabMotion.fmt_duration(float(pj.get("est_time_hr", 0.0)) * 3600.0))
 			if int(pj.get("layers", 0)) > 0:
 				_readonly_field("Layers", str(int(pj.get("layers", 0))))
@@ -4094,8 +4089,7 @@ func _build_stream_intake_section(item: Dictionary, specs: Dictionary) -> void:
 	# authored spring numbers below are not used.
 	var wf_name := str(specs.get("water_feature_name", ""))
 	if not wf_name.is_empty():
-		_readonly_field("Fed by", "%s  (%.1f ha catchment)" % [wf_name,
-			float(specs.get("water_feature_area_m2", 0.0)) / 10000.0])
+		_readonly_field("Fed by", I18n.f("{wf_name}  ({water_feature_area_m2} ha catchment)", {"wf_name": wf_name, "water_feature_area_m2": "%.1f" % (float(specs.get("water_feature_area_m2", 0.0)) / 10000.0)}))
 		_hint_label("This intake stands in a stream on the map, so its supply is that stream's own flow — base flow plus rain on its real catchment. Move it off the stream to use the spring settings below.")
 	# Its ground elevation IS the gross head, so show it here rather than making
 	# the player go and hunt for it.
@@ -5092,6 +5086,72 @@ func _set_spec(item_id: String, key: String, value: Variant) -> void:
 	_model.update_item(item_id, {"specs": specs})
 
 
+## F-021 Phase 2: a load that can run on DC. "Runs on DC" gives it + and −
+## terminals; wired to the battery (straight, through a DC-DC converter or a
+## controller's load output) it runs off the bank and leaves the AC sum.
+func _build_dc_power_section(item: Dictionary, specs: Dictionary) -> void:
+	_section("Power from DC")
+	var iid := str(item.get("id", ""))
+	var row := _row_container()
+	var h: HBoxContainer = row.get_child(0) as HBoxContainer
+	h.add_child(_key_label("Runs on DC"))
+	var cb := CheckBox.new()
+	cb.name = "dc_in"
+	cb.button_pressed = bool(specs.get("dc_in", false))
+	cb.focus_mode = Control.FOCUS_NONE
+	cb.tooltip_text = ("Give it + and − DC terminals. Wired to the battery (straight, through a DC-DC "
+		+ "converter, or a charge controller's load output) it runs off the bank, so it keeps running "
+		+ "with the inverter off and costs no inverter loss. Wired only to AC it stays an AC load.")
+	cb.toggled.connect(func(on: bool) -> void:
+		_commit_field("specs/dc_in", on)
+		_rebuild_current_item())
+	h.add_child(cb)
+	_form_vbox.add_child(row)
+	if not bool(specs.get("dc_in", false)):
+		return
+	_num_field("DC voltage (V)", float(specs.get("dc_v", 12.0)), "specs/dc_v", 3.0, 60.0, 1.0)
+	if _model == null:
+		return
+	var topo := GraphDcLoad.topology(_model)
+	var path: Dictionary = (topo["loads"] as Dictionary).get(iid, {}) as Dictionary
+	if path.is_empty():
+		var why := str((topo["off_bank"] as Dictionary).get(iid, ""))
+		_readonly_field("Fed from", why if not why.is_empty() else "AC (its DC + / − not wired)")
+		return
+	var via := "The battery, directly"
+	var ctrl := str(path.get("terminal", ""))
+	if not ctrl.is_empty():
+		var cit := _model.get_item(ctrl)
+		via = I18n.f("{name}'s load output", {"name": str((cit.get("specs", {}) as Dictionary).get("name", "controller"))})
+	elif not (path.get("converters", []) as Array).is_empty():
+		via = I18n.f("DC-DC converter, {eff} %", {"eff": "%.0f" % (100.0 * float(path.get("eff", 1.0)))})
+	_readonly_field("Fed from", via)
+
+
+## F-021 Phase 2: a charge controller's load output (and a DC-DC converter's
+## output): what cuts it off and brings it back, as the bank's charge.
+func _build_load_output_section(item: Dictionary, specs: Dictionary) -> void:
+	var is_conv := str(specs.get("kind", "")) == "dc_dc"
+	if float(specs.get("max_load_amps", 0.0)) <= 0.0 and not is_conv:
+		return
+	_section("DC-DC converter" if is_conv else "Load output")
+	if is_conv:
+		var ce := GraphDcLoad.conversion_efficiency(specs)
+		_num_field("Efficiency (%)", 100.0 * ce, "specs/conversion_efficiency_pct", 50.0, 100.0, 1.0)
+		return
+	_num_field("Max load (A)", float(specs.get("max_load_amps", 0.0)), "specs/max_load_amps", 0.0, 200.0, 1.0)
+	var lvd := float(specs.get("lvd_soc_pct", 100.0 * GraphDcLoad.LVD_SOC_DEFAULT))
+	var lvr := float(specs.get("lvr_soc_pct", 100.0 * GraphDcLoad.LVR_SOC_DEFAULT))
+	_num_field("Cut off at (% charge)", lvd, "specs/lvd_soc_pct", 0.0, 90.0, 1.0)
+	_num_field("Back on at (% charge)", lvr, "specs/lvr_soc_pct", 5.0, 100.0, 1.0)
+	if not specs.has("lvd_soc_pct") and not specs.has("lvd_v"):
+		_readonly_field("Note", "Estimated cut-off (20 % / 40 %): set the controller's own if you know them.")
+	var tree := get_tree()
+	var su: Node = tree.current_scene.find_child("SolarUI", true, false) if tree != null and tree.current_scene != null else null
+	if su != null and su.has_method("load_terminal_cut") and bool(su.call("load_terminal_cut", str(item.get("id", "")))):
+		_readonly_field("Now", "Cut off: the battery is low")
+
+
 ## A greenhouse's fan / heater / lamp / vent load: the house's controller runs
 ## it unless the player (or a rule writing specs.gh_manual) says on or off.
 func _build_greenhouse_manual_row(item: Dictionary) -> void:
@@ -6078,9 +6138,7 @@ func _build_provision_row(specs: Dictionary) -> void:
 	prow.add_child(shop)
 	_form_vbox.add_child(prow)
 	var req := CampProvisioning.requirements(n)
-	_readonly_field("Needs (%s)" % UiText.count(n, "person"), "%.0f L water · %.1f kg food per day · %s · %s · %s" % [
-		float(req["water_l_day"]), float(req["food_kg_day"]), UiText.count(int(req["restroom_slots"]), "restroom slot"),
-		UiText.count(int(req["kitchen_seats"]), "kitchen seat"), UiText.count(int(req["shower_slots"]), "shower")])
+	_readonly_field(I18n.f("Needs ({value})", {"value": UiText.count(n, "person")}), I18n.f("{water_l_day} L water · {food_kg_day} kg food per day · {restroom_slots} · {kitchen_seats} · {shower_slots}", {"water_l_day": "%.0f" % float(req["water_l_day"]), "food_kg_day": "%.1f" % float(req["food_kg_day"]), "restroom_slots": UiText.count(int(req["restroom_slots"]), "restroom slot"), "kitchen_seats": UiText.count(int(req["kitchen_seats"]), "kitchen seat"), "shower_slots": UiText.count(int(req["shower_slots"]), "shower")}))
 	var imp: Dictionary = specs.get("ideal_import_rates", {})
 	var exp: Dictionary = specs.get("ideal_export_rates", {})
 	if not imp.is_empty() or not exp.is_empty():

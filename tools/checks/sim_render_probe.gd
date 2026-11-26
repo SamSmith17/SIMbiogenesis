@@ -13,6 +13,8 @@ extends RefCounted
 
 const RENDER_H := 24.0
 const TIMEOUT_S := 240.0
+const STABLE_S := 6.0
+const SETTLE_TIMEOUT_S := 90.0
 
 
 func run(main: Node, _harness: Node) -> Dictionary:
@@ -41,6 +43,30 @@ func run(main: Node, _harness: Node) -> Dictionary:
 	print("simrender: weather %s after %.1f s" % [
 		("loaded" if ws != null and bool(ws.call("has_data")) else "NOT loaded"),
 		float(Time.get_ticks_msec() - t_wx) / 1000.0])
+	# The same for everything else the render depends on outside the graph
+	# (_weather_sig: the forecast window, the coast's tide model and surge
+	# years, which arrive after the load on a coastal site): wait until it has
+	# held still for STABLE_S, or a range is dropped mid-replay, correctly.
+	var t_sig := Time.get_ticks_msec()
+	var ld: Node = sgv.call("_find_terrain_loader", main)
+	var cst: Object = ld.get("_coast") if ld != null else null
+	while cst != null and is_instance_valid(cst) and _coast_busy(cst) \
+			and Time.get_ticks_msec() - t_sig < int(SETTLE_TIMEOUT_S * 1000.0):
+		await _wait(tree, 0.25)
+	if cst != null and is_instance_valid(cst):
+		print("simrender: coast %s after %.1f s" % [str((cst.call("status") as Dictionary).get("status", "?")),
+			float(Time.get_ticks_msec() - t_sig) / 1000.0])
+	var sig := str(sgv.call("_weather_sig"))
+	var still_since := t_sig
+	while Time.get_ticks_msec() - still_since < int(STABLE_S * 1000.0) \
+			and Time.get_ticks_msec() - t_sig < int(SETTLE_TIMEOUT_S * 1000.0):
+		await _wait(tree, 0.25)
+		var s := str(sgv.call("_weather_sig"))
+		if s != sig:
+			sig = s
+			still_since = Time.get_ticks_msec()
+	print("simrender: render inputs settled after %.1f s: %s" % [
+		float(Time.get_ticks_msec() - t_sig) / 1000.0, sig])
 	# Name any sim writer that moved user_rev outside the bracket.
 	model.set("trace_user_rev", true)
 
@@ -274,3 +300,21 @@ func _say(label: String, ok: bool, detail: String = "") -> bool:
 
 func _wait(tree: SceneTree, s: float) -> void:
 	await tree.create_timer(s, true, false, true).timeout
+
+
+## The coast is still fetching something that changes what a render
+## integrates: the tide (its map mask not in yet, or a station loading),
+## the reach mask, surge years, or the sea-level trend.
+func _coast_busy(cst: Object) -> bool:
+	var st := str((cst.call("status") as Dictionary).get("status", ""))
+	if st == "loading":
+		return true
+	var coarse: Dictionary = cst.get("_coarse")
+	if coarse.is_empty():
+		return true
+	# The reach mask (which ground the sea floods) is part of the signature.
+	if bool(coarse.get("sea", false)) and bool(cst.call("active")) and not bool(cst.get("_spill_ready")):
+		return true
+	if not (cst.get("_surge_busy") as Dictionary).is_empty() or bool(cst.get("_slr_busy")):
+		return true
+	return false

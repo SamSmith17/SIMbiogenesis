@@ -395,6 +395,7 @@ static func _build_bulk_batch(root: Node3D, slot: String, species: String, recor
 	var vis_end := float(settings.get("grass_visibility_end_m",
 		VegetationRuntime.GRASS_VISIBILITY_END)) if species in VegetationLayer.GRASS_SPECIES \
 		else float(settings.get("auto_visibility_end_m", VISIBILITY_END))
+	VegetationRuntime.tag_vegetation(mi)
 	VegetationRuntime.apply_visibility_range(mi, VISIBILITY_BEGIN, vis_end)
 	root.add_child(mi)
 	_register_multimesh(mi, species)

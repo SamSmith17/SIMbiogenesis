@@ -149,6 +149,17 @@ const LOD_FADE_MARGIN_M := 24.0
 ## Set visibility range + dithered self-fade ON A FRESHLY BUILT node only.
 ## NEVER sweep visibility_range over live nodes at runtime — mass-mutating it
 ## hard-crashed the AMD Vulkan driver (see vegetation_shadow_policy.gd).
+## Render layer every vegetation batch draws on, so systems that capture "what
+## is overhead" can leave plants out: the precipitation's roof heightfield
+## (PrecipitationVfx.ROOF_FIELD_MASK) lets rain fall through canopies. Cameras,
+## lights and the water's reflection probe see every layer below bit 20.
+const VEG_RENDER_LAYER := 1 << 17
+
+
+static func tag_vegetation(mi: VisualInstance3D) -> void:
+	mi.layers = VEG_RENDER_LAYER
+
+
 static func apply_visibility_range(mi: GeometryInstance3D, begin_m: float, end_m: float,
 		margin_m: float = LOD_FADE_MARGIN_M, end_margin_m: float = -1.0) -> void:
 	mi.visibility_range_begin = begin_m
@@ -207,6 +218,8 @@ static func _build_grass_bulk_batches(root: Node3D, species: String, records: Ar
 		mi.multimesh = mm
 		mi.material_override = mat
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		tag_vegetation(mi)
+
 		apply_visibility_range(mi, vis.x, vis.y)
 		root.add_child(mi)
 		var tree := Engine.get_main_loop()
@@ -376,6 +389,8 @@ static func _build_impostor_batch(root: Node3D, species: String, records: Array,
 		mi.material_override = null
 		# A 2-tri billboard casts a plank shadow — never cast from impostors.
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		tag_vegetation(mi)
+
 		apply_visibility_range(mi,
 			range_begin if range_begin >= 0.0 else VISIBILITY_BEGIN, visibility_end_m,
 			margins.x if margins.x >= 0.0 else LOD_FADE_MARGIN_M, margins.y)
@@ -447,6 +462,8 @@ static func _build_canopy_single_batch(root: Node3D, species: String, records: A
 		mi.extra_cull_margin = 2.0
 		mi.material_override = null
 		VegetationShadowPolicy.apply(mi, species)
+		tag_vegetation(mi)
+
 		apply_visibility_range(mi,
 			range_begin if range_begin >= 0.0 else VISIBILITY_BEGIN, visibility_end_m,
 			margins.x if margins.x >= 0.0 else LOD_FADE_MARGIN_M, margins.y)
@@ -763,6 +780,8 @@ static func _build_bulk_batch(root: Node3D, species: String, records: Array,
 	else:
 		mi.material_override = mat
 	VegetationShadowPolicy.apply(mi, species)
+	tag_vegetation(mi)
+
 	apply_visibility_range(mi, VISIBILITY_BEGIN, _visibility_end_for_species(species))
 	root.add_child(mi)
 	var tree := Engine.get_main_loop()

@@ -67,9 +67,23 @@ func step(cursor: float) -> Dictionary:
 	var s: Dictionary = series.call("sample_at", cursor)
 	var soc := float(s.get("soc_kwh", 0.0))
 	var net := float(s.get("solar_kw", 0.0)) + float(s.get("aux_kw", 0.0)) \
-			- float(s.get("load_kw", 0.0))
+			- float(s.get("load_kw", 0.0)) - float(s.get("dc_kw", 0.0))
 	var floor_kwh := float(solar.call("min_battery_kwh"))
 	var ac := _ac_for(soc, floor_kwh)
+	# The player's inverter switch (F-021 D4): switched off, nothing on AC.
+	var inv_on_v: Variant = solar.get("inverter_switched_on")
+	if inv_on_v != null and not bool(inv_on_v):
+		ac = false
+	# F-021 Phase 2: the controller load terminals' low-voltage cut, stepped
+	# on the same SOC (the evaluator reads it for the next step).
+	var dcl_v: Variant = solar.get("dc_loads")
+	if dcl_v is Dictionary and not ((dcl_v as Dictionary).get("terminals", []) as Array).is_empty():
+		var cap_v: Variant = solar.get("BATTERY_CAPACITY_KWH")
+		var cap := maxf(float(cap_v) if cap_v != null else 16.0, 1e-9)
+		var cut_v: Variant = solar.get("render_lvd_cut")
+		var cut: Dictionary = cut_v as Dictionary if cut_v is Dictionary else {}
+		solar.set("render_lvd_cut", DcLedger.lvd_step(cut, soc / cap,
+			(dcl_v as Dictionary)["terminals"] as Array))
 	pot_solar_kwh += float(solar.call("evaluate_potential_solar_at", cursor)) * step_h
 	t_solar_us += Time.get_ticks_usec() - t_solar0
 

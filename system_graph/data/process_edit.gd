@@ -362,8 +362,23 @@ static func link_data(model: GraphModel, from_id: String, to_id: String, handles
 ## Put a breaker in the AC wire `conn_id`: supply → breaker → load.
 static func split_power(model: GraphModel, conn_id: String, rating_a: float = 15.0) -> Dictionary:
 	var c := model.get_connection(conn_id)
-	if c.is_empty() or not (str(c.get("polarity", "")) in AC_POLARITIES):
-		return _res(false, "", "A breaker goes in an AC wire. Show the Power lines and click one.")
+	var pol := str(c.get("polarity", ""))
+	if pol == "negative":
+		# The picture draws a + / − pair as one line: the breaker goes in the +.
+		for o in model.connections:
+			var od: Dictionary = o
+			if str(od.get("polarity", "")) == "positive" and (
+					(str(od.get("source_item_id", "")) == str(c.get("source_item_id", ""))
+						and str(od.get("target_item_id", "")) == str(c.get("target_item_id", "")))
+					or (str(od.get("source_item_id", "")) == str(c.get("target_item_id", ""))
+						and str(od.get("target_item_id", "")) == str(c.get("source_item_id", "")))):
+				c = od
+				conn_id = str(od.get("id", ""))
+				pol = "positive"
+				break
+	var dc := pol in ["positive", "negative"]
+	if c.is_empty() or not (pol in AC_POLARITIES or dc):
+		return _res(false, "", "A breaker goes in a power wire. Show the Power lines and click one.")
 	var a := model.get_item(str(c.get("source_item_id", "")))
 	var b := model.get_item(str(c.get("target_item_id", "")))
 	if a.is_empty() or b.is_empty():
@@ -372,6 +387,15 @@ static func split_power(model: GraphModel, conn_id: String, rating_a: float = 15
 	var mid := (Vector2(float(a.get("x", 0.0)), float(a.get("y", 0.0))) + Vector2(float(b.get("x", 0.0)), float(b.get("y", 0.0)))) * 0.5
 	var it := {"type": BreakerTrip.TYPE, "scope_id": scope, "x": mid.x, "y": mid.y, "width": 80.0, "height": 90.0,
 		"specs": BreakerTrip.make_specs(I18n.f("Breaker {rating_a} A", {"rating_a": "%d" % int(rating_a)}), rating_a)}
+	if dc:
+		# A DC breaker (F-021): the DC tracer passes it while closed; its
+		# volts are the line's (what GraphDcLoad last measured, else 12 V).
+		it["type"] = BreakerTrip.DC_TYPE
+		it["height"] = 100.0
+		var sp: Dictionary = it["specs"]
+		sp["name"] = I18n.f("DC breaker {rating_a} A", {"rating_a": "%d" % int(rating_a)})
+		var v := float(c.get("dc_volts", 0.0))
+		sp["volts"] = v if v > 0.0 else 12.0
 	model.add_item(it)
 	var first := {"polarity": str(c.get("polarity", "ac")), "scope_id": scope,
 		"source_item_id": str(a["id"]), "source_handle_id": str(c.get("source_handle_id", "")),

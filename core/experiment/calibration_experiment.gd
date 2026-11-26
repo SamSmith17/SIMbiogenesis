@@ -175,6 +175,7 @@ func _begin_sims() -> void:
 		r.resume_pct = float(bat["resume_pct"])
 		r.ceff = float(bat["ceff"])
 		r.deff = float(bat["deff"])
+		r.inverter = bat.get("inverter", {}) as Dictionary
 		r.configure(_span[0], _span[1], _step, float(bat["cap_kwh"]), start_soc, w.inputs_at)
 		if str(p[2]) == ExperimentEvaluator.LOAD_MODEL:
 			r.before_step = w.before_step

@@ -149,7 +149,7 @@ static func suggest(model, comp_id: String, sc: Dictionary = {}) -> Array:
 			if not presets.has(c):
 				presets.append(c)
 		rows.append({"kind": str(k), "closed": f, "presets": presets, "plans": plans,
-			"text": "%s %s inside the camp (%d %% closed)" % [verb, LABELS.get(str(k), str(k)), int(round(f * 100.0))]})
+			"text": I18n.f("{verb} {k} inside the camp ({f} % closed)", {"verb": verb, "k": LABELS.get(str(k), str(k)), "f": "%d" % (int(round(f * 100.0)))})})
 	rows.sort_custom(func(a, b) -> bool: return float(a["closed"]) < float(b["closed"]))
 	return rows
 

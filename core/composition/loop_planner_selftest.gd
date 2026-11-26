@@ -5,7 +5,7 @@ extends SceneTree
 ##   Godot --headless --path . --script core/composition/loop_planner_selftest.gd
 ## Carries EXPECTED_CHECKS.
 
-const EXPECTED_CHECKS := 23
+const EXPECTED_CHECKS := 28
 
 var _checks := 0
 var _fails := 0
@@ -146,6 +146,22 @@ func _test_real_library() -> void:
 	var gw := LoopPlanner.plan(lib, "greywater", "sink", 10.0, ctx)
 	_check("greywater: the best plan uses a machine, not a class", not gw.is_empty()
 		and str(gw[0]["steps"][0]["type"]) == "preset", str(gw.slice(0, 1).map(func(x): return _labels(x))))
+	# Typed packaging waste (food/waste realism plan Phase 9): each
+	# material's open loop is closed by its own Phase 4 machine.
+	for pair in [["glass_waste", "Glass Crusher"], ["alu_waste", "Can Crusher & Baler"],
+			["steel_waste", "Can Crusher & Baler"], ["cardboard_waste", "Cardboard Shredder"]]:
+		var tp := LoopPlanner.plan(lib, str(pair[0]), "sink", 1.0, ctx)
+		var hit := false
+		for pl4 in tp:
+			if _labels(pl4).has(str(pair[1])):
+				hit = true
+		_check("%s → %s" % [str(pair[0]), str(pair[1])], hit,
+			str(tp.map(func(x): return _labels(x))))
+	# A typed plastic has no exact-kind machine (the PP Shredder's port is
+	# the plastic_waste umbrella): the shredding CLASS answers for it.
+	var pet := LoopPlanner.plan(lib, "pet_waste", "sink", 1.0, ctx)
+	_check("pet_waste: a plan exists (the shredding class or a machine)", not pet.is_empty(),
+		str(pet.map(func(x): return _labels(x))))
 
 
 func _test_scope() -> void:

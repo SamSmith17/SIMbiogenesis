@@ -2225,8 +2225,7 @@ func _on_deploy_menu(id : int) -> void:
 			var tl7 := _get_terrain_loader()
 			if tl7 != null and tl7.has_method("drive_schedule_gap"):
 				gap = tl7.call("drive_schedule_gap")
-			_notify("Everyone arrives at %s — %s drive in through the gate; each camp is away until then." % [
-				ClimelapseExportOptions.timecode_at(now), UiText.count(int(gap.get("arrivals", 0)), "vehicle")])
+			_notify(I18n.f("Everyone arrives at {now} — {arrivals} drive in through the gate; each camp is away until then.", {"now": ClimelapseExportOptions.timecode_at(now), "arrivals": UiText.count(int(gap.get("arrivals", 0)), "vehicle")}))
 		8:
 			sd.add_event(SiteDeploySchedule.ACTION_LEAVE, now)
 			_notify(I18n.f("Everyone leaves at {now} — the vehicles drive out through the gate from then.", {"now": ClimelapseExportOptions.timecode_at(now)}))
@@ -2795,14 +2794,15 @@ func _draw_sea_lane(td : TimelineTrackDef, lane_rect : Rect2, win_start : float,
 		return
 	var model : TwlModel = coast.call("model") if coast != null else null
 	var g := _lane_grid(lane_rect, win_start, span, 0.0)
-	var salt := hash(model.signature()) if model != null else 0
+	var salt := hash(model.signature() + str(coast.call("wave_signature"))) if model != null else 0
 	var chan := td.channel
 	var bins : Dictionary = _lane_bins_cached(td, g, 30.0, func() -> Dictionary:
-		return TimelineSeaChannels.bins_exact(chan, model, float(g["w"]), int(g["i0"]), int(g["n"])), salt)
+		return TimelineSeaChannels.bins_exact(chan, model, float(g["w"]), int(g["i0"]), int(g["n"]), coast), salt)
 	var r := _bins_range(td.id, bins)
 	var axis := _axis_for(r, false)
-	var msg := "no sea at this site" if model == null or model.is_blank() else "no tide data for this site"
-	_draw_bins_lane(td, lane_rect, bins, win_start, span, axis, "m", msg, fnt)
+	var msg := "no sea at this site" if model == null or model.is_blank() else (
+		"no wave data for this time" if chan in ["sea_hs", "sea_wave_power"] else "no tide data for this site")
+	_draw_bins_lane(td, lane_rect, bins, win_start, span, axis, str(ch.get("si", "m")), msg, fnt)
 
 
 ## The weather card's unit switch (ui_prefs.cfg [units] imperial).
@@ -3543,8 +3543,7 @@ func _on_clim_path_add_pressed() -> void:
 		return
 	if bool(tl.call("add_climelapse_path_waypoint")):
 		var n := int(tl.call("get_climelapse_path_count")) if tl.has_method("get_climelapse_path_count") else 0
-		_notify("Camera keyframe at %s — %s on the CLIM lane." % [
-			ClimelapseExportOptions.timecode_at(_playhead_abs()), UiText.count(n, "keyframe")], 1)
+		_notify(I18n.f("Camera keyframe at {playhead_abs} — {value} on the CLIM lane.", {"playhead_abs": ClimelapseExportOptions.timecode_at(_playhead_abs()), "value": UiText.count(n, "keyframe")}), 1)
 		if _track != null:
 			_track.queue_redraw()
 
@@ -5016,12 +5015,7 @@ func _update_needs_strip() -> void:
 		else:
 			var pct := float(ch.get("closure_pct", 0.0)) * 100.0
 			txt = "%s %s%s" % [icon, letter, glyph]
-			tip = "%s: %s · closure %.0f%% · autonomy %.1f d — click Review" % [
-					kind.capitalize(),
-					_CLOSURE_METRICS_SCRIPT.status_label(st),
-					pct,
-					float(ch.get("autonomy_days", 0.0)),
-			]
+			tip = I18n.f("{kind}: {st} · closure {pct}% · autonomy {autonomy_days} d — click Review", {"kind": kind.capitalize(), "st": _CLOSURE_METRICS_SCRIPT.status_label(st), "pct": "%.0f" % pct, "autonomy_days": "%.1f" % (float(ch.get("autonomy_days", 0.0)))})
 		# Written only when they change: a new text or theme override re-lays
 		# out the whole info row, and this ran every second for every chip
 		# (duplicating the stylebox each time).

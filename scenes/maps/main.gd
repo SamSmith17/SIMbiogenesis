@@ -1057,6 +1057,7 @@ func _ready() -> void :
 	_setup_toast_ui()
 	_setup_help_overlay_ui()
 	_setup_unified_library_ui()
+	_setup_optimizer()
 	_maybe_show_first_run_help()
 	# Designs an AI tool simulated and sent to the game (docs/SIMKIT_MCP.md).
 	if not SimkitMode.active() :
@@ -2405,7 +2406,9 @@ func _update_hazard_vfx( delta : float ) -> void :
 	# blowing.
 	var w2 := _frame_wind_xz( 4.0 )
 	var wind := Vector3( w2.x, 0.0, w2.y ) * float( hz.get( "wind_mult", 1.0 ) )
-	_dust_smoke_vfx.update_frame( delta, hz, wind, cam.global_position )
+	var shelter := get_node_or_null( "ShelterFx" ) as ShelterFx
+	var dust_keep := float( shelter.gains().get( "dust", 1.0 ) ) if shelter != null else 1.0
+	_dust_smoke_vfx.update_frame( delta, hz, wind, cam.global_position, dust_keep )
 	_update_dust_layer( delta, cam, w2 * float( hz.get( "wind_mult", 1.0 ) ) )
 
 
@@ -2549,6 +2552,10 @@ func _setup_environment_vfx() -> void :
 	_precipitation_vfx = PrecipitationVfx.new()
 	_precipitation_vfx.name = "PrecipitationVfx"
 	add_child( _precipitation_vfx )
+	# Shelter at the camera (F-007): rain heard indoors, fog cleared inside.
+	var shelter := ShelterFx.new()
+	shelter.name = "ShelterFx"
+	add_child( shelter )
 	_lightning_vfx = LightningVfx.new()
 	_lightning_vfx.name = "LightningVfx"
 	add_child( _lightning_vfx )
@@ -6042,6 +6049,62 @@ func open_ha_links( target_id: String = "" ) -> void :
 		_ha_links_modal.set_script( script )
 		add_child( _ha_links_modal )
 	_ha_links_modal.call( "open_on", linker, target_id )
+
+
+## The optimizer (F-008, core/optimizer/): a loop that simulates the next
+## days as they are and with changed automations, and keeps what beats them
+## for the player to keep or decline. Its dock and pill live in
+## scenes/ui/optimizer/. Not made under the headless sim kernel.
+var _optimizer : Node = null
+var _optimizer_dock : Control = null
+var _optimizer_pill : Control = null
+
+func _setup_optimizer() -> void :
+	if SimkitMode.active() :
+		return
+	_optimizer = OptimizerLoop.new()
+	_optimizer.name = "Optimizer"
+	add_child( _optimizer )
+	_optimizer.call( "setup", self )
+	var ui := get_node_or_null( "UILayer" )
+	var pill_script := load( "res://scenes/ui/optimizer/optimizer_pill.gd" ) as Script
+	if ui != null and pill_script != null :
+		_optimizer_pill = Button.new()
+		_optimizer_pill.set_script( pill_script )
+		_optimizer_pill.name = "OptimizerPill"
+		ui.add_child( _optimizer_pill )
+		_optimizer_pill.call( "setup", _optimizer, self )
+
+
+func optimizer() -> Node :
+	return _optimizer
+
+
+## Open (or close) the optimizer dock. Returns the dock.
+func open_optimizer( start: bool = false ) -> Control :
+	if _optimizer == null :
+		return null
+	if _optimizer_dock == null or not is_instance_valid( _optimizer_dock ) :
+		var script := load( "res://scenes/ui/optimizer/optimizer_dock.gd" ) as Script
+		var ui := get_node_or_null( "UILayer" )
+		if script == null or ui == null :
+			return null
+		_optimizer_dock = PanelContainer.new()
+		_optimizer_dock.set_script( script )
+		_optimizer_dock.name = "OptimizerDock"
+		ui.add_child( _optimizer_dock )
+		_optimizer_dock.call( "setup", _optimizer, self )
+	_optimizer_dock.call( "open" )
+	if start and not bool( _optimizer.call( "is_running" ) ) :
+		_optimizer.call( "start" )
+	return _optimizer_dock
+
+
+func toggle_optimizer() -> void :
+	if _optimizer_dock != null and is_instance_valid( _optimizer_dock ) and _optimizer_dock.visible :
+		_optimizer_dock.call( "close" )
+	else :
+		open_optimizer()
 
 
 ## ⧉ Compare (scenes/ui/experiment/compare_view.gd): simulate a past span of
