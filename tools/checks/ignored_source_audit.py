@@ -30,6 +30,8 @@ ALLOWED = [
     "main.tscn", "scenes/gameplay/Tree.tscn",
     # Root-level one-off debug scripts (.gitignore "Local debug artifacts").
     "test_script.gd", "test_gltf.gd", "dump_props.gd", "debug_analyzer.gd",
+    # Throwaway diagnostic scripts (.gitignore "Local scratch").
+    "tools/diag/_tmp/",
 ]
 
 

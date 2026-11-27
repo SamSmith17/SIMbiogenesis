@@ -155,3 +155,7 @@ __pycache__/
 
 # Local-only Claude skills (idea workflow); remove to share
 /.claude/skills/
+
+# Local scratch: model run logs and throwaway debug scripts
+local_llm_loop_log.json
+/tools/diag/_tmp/
