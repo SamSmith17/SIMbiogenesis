@@ -145,6 +145,7 @@ static func sim_entry(id: String, label: String, r: ExperimentEnergyRun, w: Expe
 	var en := ExperimentScore.energy(r.series)
 	en.merge(res.get("totals", {}), true)
 	return {"id": id, "label": label, "series": r.series, "energy": en,
+		"fidelity": w.fidelity.duplicate(true),
 		"resources": res,
 		"flows": w.flow_loop_input(float(span[0]), float(span[1])),
 		"automation_rules": w.automations.rules.size(), "automation_log": w.automations.log}

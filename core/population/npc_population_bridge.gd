@@ -21,6 +21,9 @@ const PERSIST_INTERVAL_H := 0.5   # snapshot into specs.pop_state at most 2x/sim
 const PERSIST_PER_TICK := 4
 
 var _engines: Dictionary = {}          # item_id -> NpcPopulationEngine
+## F-022: the world's sim detail caps the full-tier budget (-1 = no cap,
+## 0 = everyone a light crowd but the watched camp). Set by SystemGraphView.
+var fidelity_max_full := -1
 ## Camps the site deployment director has pinned as ALL HANDS (iid -> true):
 ## forced to the full tier, their boards beating the routine's leisure.
 var _all_hands: Dictionary = {}
@@ -361,6 +364,8 @@ func tick_at(model, flow_engine, main: Node, abs_h: float) -> void:
 		ts_mult = absf(float(main.get("time_scale"))) * 3600.0
 	# Settings -> NPCs -> "Simulated in full" (0 = the default budget).
 	var max_full := NpcDisplayPrefs.full_sim() if NpcDisplayPrefs.full_sim() > 0 else CrowdFocus.MAX_FULL_PEOPLE
+	if fidelity_max_full >= 0:
+		max_full = mini(max_full, fidelity_max_full)
 	if not _tiers_frozen:
 		_tiers = CrowdFocus.decide(camps, _viewer_xz, _watched_iid, _tiers, _tier_pending, abs_h,
 			max_full, ts_mult)

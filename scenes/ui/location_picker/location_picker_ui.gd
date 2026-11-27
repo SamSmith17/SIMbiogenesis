@@ -1031,7 +1031,7 @@ func _create_map(opts: Dictionary = {}) -> void:
 	if bool(src["generated"]):
 		map = _register_map_definition(map)
 	var world_name := _nw_name.text.strip_edges() if _nw_name != null else ""
-	var rec := WorldStore.create(map, world_name)
+	var rec := WorldStore.create_for_player(map, world_name)
 	if bool(src["generated"]) and not _pending_bundle_path.is_empty():
 		var prep := BUNDLE_IMPORTER_SCRIPT.queue_for_new_map(
 			_pending_bundle_path, float(map["lat"]), float(map["lon"]), str(map["label"]))

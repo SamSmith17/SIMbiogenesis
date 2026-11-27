@@ -362,7 +362,7 @@ func _on_new_world_pressed() -> void:
 		return
 	WorldSession.save_now(_main, true, true)
 	hide_panel()
-	var fresh := WorldStore.create(rec.get("map", {}), "")
+	var fresh := WorldStore.create_for_player(rec.get("map", {}), "")
 	WorldSession.launch(fresh, {})
 
 

@@ -101,9 +101,9 @@ func next_range_after(t: float) -> Dictionary:
 ## (the new render is the graph's current truth from the playhead on). The
 ## range's end grows with `extend_range` as the render proceeds, so a cancelled
 ## render keeps what it finished.
-func begin_range(a: float, user_rev: int, soc_at_a: float = NAN) -> void:
+func begin_range(a: float, user_rev: int, soc_at_a: float = NAN, tier: String = "full") -> void:
 	truncate_after(a)
-	ranges.append({"a": a, "b": a, "user_rev": user_rev})
+	ranges.append({"a": a, "b": a, "user_rev": user_rev, "tier": tier})
 	_guard_abs_h = a
 	_guard_soc = soc_at_a
 	_last_snapshot = {}
@@ -390,7 +390,7 @@ func _merge_adjacent() -> void:
 	while i < ranges.size() - 1:
 		var cur: Dictionary = ranges[i]
 		var nxt: Dictionary = ranges[i + 1]
-		if float(nxt["a"]) <= float(cur["b"]) + EPS_H and int(nxt["user_rev"]) == int(cur["user_rev"]):
+		if float(nxt["a"]) <= float(cur["b"]) + EPS_H and int(nxt["user_rev"]) == int(cur["user_rev"]) and str(nxt.get("tier", "full")) == str(cur.get("tier", "full")):
 			cur["b"] = maxf(float(cur["b"]), float(nxt["b"]))
 			ranges.remove_at(i + 1)
 		else:

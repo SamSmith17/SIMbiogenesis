@@ -392,8 +392,12 @@ static func _interior(d: Dictionary, s: Dictionary) -> void:
 			(roles["shower"] as Array).append({"pos": Vector3(xc, fy + 0.04, lz), "yaw": 0.0,
 				"kind": "stand"})
 		if provides.has("restroom"):
-			(roles["restroom"] as Array).append({"pos": Vector3(xc, fy, lz), "yaw": 0.0,
-				"kind": "stand"})
+			var rspot := {"pos": Vector3(xc, fy, lz), "yaw": 0.0, "kind": "stand"}
+			# The catalog's plain toilet is a composting one: no water a visit.
+			# (A wet bath's flush toilet keeps the default flush.)
+			if type == "toilet":
+				rspot["flush"] = 0.0
+			(roles["restroom"] as Array).append(rspot)
 		if provides.has("battery"):
 			battery_kwh += float(el.get("kwh", 5.0))
 		if provides.has("water"):

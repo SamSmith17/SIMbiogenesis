@@ -219,7 +219,9 @@ func _on_bake_succeeded(bake_result: Dictionary) -> void:
 				"elapsed_h": float(bake_result.get("elapsed_h", 0.0)),
 				"utilization_pct": util,
 				"attempts": int(bake_result.get("attempts", 1)),
-			})
+				"fidelity": bake_result.get("fidelity", {}),
+			}, str((bake_result.get("fidelity", {}) as Dictionary).get("rank", "full")))
+	result["fidelity"] = bake_result.get("fidelity", {})
 	result["score"] = score
 	result["new_best"] = best > 0.0
 	result["utilization_pct"] = util

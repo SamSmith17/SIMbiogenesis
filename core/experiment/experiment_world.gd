@@ -73,6 +73,12 @@ var _acc_h := 0.0
 ## pays nothing for it; the optimizer turns it on to name the loads behind a
 ## weak spot. On-hours count only while the run's AC is up.
 var track_loads := false
+## F-022: the sim detail this copy runs at (SimFidelity.stamp_for, context
+## "experiment"); its resources step on this grid (0 = every run step, as
+## before tiers). Energy and automations still run every step.
+var fidelity: Dictionary = {}
+var flow_step_h := 0.0
+var _last_flow_t := NAN
 var _item_w: Dictionary = {}     # item id -> W at the last load reading
 var _loads: Dictionary = {}      # item id -> {name, type, on_h, kwh, wanted_h}
 var _loads_t := NAN
@@ -97,6 +103,8 @@ static func from_graph(graph_data: Dictionary, su: Node, clock: Object) -> Exper
 	w.losses_on = ctrl != null and bool(ctrl.get("connector_losses_enabled"))
 	var inv_v: Variant = su.get("inverter_switched_on") if su != null else null
 	w.inverter_on = bool(inv_v) if inv_v != null else true
+	w.set_fidelity_from(su.get_tree().root.find_child("SystemGraphView", true, false)
+		if su != null and su.is_inside_tree() else null)
 	w._normalize_loads()
 	w._snapshot_resources()
 	w.automations = AutomationSim.from_model(w.model)
@@ -119,6 +127,8 @@ func enable_flow(host: Node) -> void:
 	flow = ResourceFlowEngine.new()
 	flow.setup(model, host)
 	flow.connector_losses_override = 1 if losses_on else 0
+	if not fidelity.is_empty():
+		flow.gh_cadence_h = float(SimFidelity.preset(fidelity["levels"] as Dictionary, "experiment")["gh_cadence_h"])
 	_dc_kw = maxf(DcPowerWiring.sum_graph_dc_generation_kw(model), 0.0)
 	_acc.clear()
 	_acc_h = 0.0
@@ -156,6 +166,16 @@ func flow_loop_input(t0: float, t1: float) -> Dictionary:
 ## The live world's graph, copied.
 static func from_live(live_model: GraphModel, su: Node, clock: Object) -> ExperimentWorld:
 	return from_graph(live_model.serialize() if live_model != null else {}, su, clock)
+
+
+## The world's tier, read off the graph view (null / no tiers = Full).
+func set_fidelity_from(gv: Node) -> void:
+	if gv == null or not gv.has_method("sim_fidelity"):
+		fidelity = SimFidelity.stamp_for(SimFidelity.FULL, {}, "experiment")
+		flow_step_h = 0.0
+		return
+	fidelity = SimFidelity.stamp_for(str(gv.call("sim_fidelity")), gv.call("sim_fidelity_custom"), "experiment")
+	flow_step_h = float(SimFidelity.preset(fidelity["levels"] as Dictionary, "experiment")["flow_step_h"])
 
 
 ## A load's state is what the player asked for; whether the inverter serves
@@ -238,8 +258,11 @@ func apply_command(item_id: String, command: String) -> void:
 func before_step(t: float, soc_kwh: float, ac_on: bool) -> void:
 	if track_loads:
 		_account_loads(t, ac_on and inverter_on)
-	if flow != null:
-		var dt := 0.0 if is_nan(_last_t) else maxf(t - _last_t, 0.0)
+	if flow != null and (flow_step_h <= 0.0 or is_nan(_last_flow_t)
+			or SimFidelity.flow_due(t, _last_flow_t, flow_step_h)):
+		var prev_t := _last_flow_t if flow_step_h > 0.0 else _last_t
+		var dt := 0.0 if is_nan(prev_t) else maxf(t - prev_t, 0.0)
+		_last_flow_t = t
 		flow._conn_flow.clear()
 		flow.render_step(t, dt, ac_on and inverter_on)
 		var fv := {}
