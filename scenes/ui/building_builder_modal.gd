@@ -24,9 +24,12 @@ const ROOF_SHAPE_LABELS: Array[String] = [
 ## BuildingBuilder.WallMode i−1. Order must match the WallMode enum.
 const WALL_MODE_LABELS: Array[String] = [
 	"Auto (tags/size)", "Lap siding", "Trailer (ribbed metal)",
-	"Corrugated steel", "Plywood / T1-11", "Stucco / block"]
+	"Corrugated steel", "Plywood / T1-11", "Stucco / block", "Brick",
+	"Board and batten", "Cedar shingle"]
 
 var _loader: Node = null
+var _street_opt: OptionButton = null
+var _street_all_btn: Button = null
 var _active := false
 var _building_idx := -1
 var _record: Dictionary = {}          # centered copy of the building record
@@ -392,6 +395,27 @@ func _build_right(side: VBoxContainer) -> void:
 	_prov_label.add_theme_color_override("font_color", UITheme.C_TEXT_S)
 	side.add_child(_prov_label)
 
+	# F-023: a style is one choice. It sets walls, colours, roof, eaves and
+	# windows together; the sliders below fine-tune this house.
+	side.add_child(SectionHeader.make("Style"))
+	_street_opt = OptionButton.new()
+	_street_opt.name = "StreetStyle"
+	for id in BuildingStylePacks.ids():
+		_street_opt.add_item(BuildingStylePacks.label(id))
+		_street_opt.set_item_metadata(_street_opt.item_count - 1, id)
+		_street_opt.set_item_tooltip(_street_opt.item_count - 1,
+			str(BuildingStylePacks.get_pack(id).get("blurb", "")))
+	_street_opt.item_selected.connect(_on_street_style_selected)
+	side.add_child(FormRow.make("Style", _street_opt,
+		"Walls, colours, roof, eaves and windows in one choice. Pick one, then fine-tune below.",
+		"", "street_style"))
+	_street_all_btn = Button.new()
+	_street_all_btn.name = "StreetStyleAll"
+	_street_all_btn.text = "Use for every house here"
+	_street_all_btn.tooltip_text = "Make this the style of every mapped house in this world. Houses you styled yourself keep their look."
+	_street_all_btn.pressed.connect(_on_street_style_all)
+	side.add_child(_street_all_btn)
+
 	side.add_child(SectionHeader.make("Roof"))
 	_shape_opt = OptionButton.new()
 	for i in ROOF_SHAPE_LABELS.size():
@@ -602,7 +626,8 @@ func _rebuild_preview() -> void:
 	# geometry path the world uses.
 	var flat := PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
 	var mi := BuildingBuilder.build_single_building(
-		_record, _working_style, flat, 2, STUDIO_EXTENT_M, 0.0)
+		_record, _working_style, flat, 2, STUDIO_EXTENT_M, 0.0,
+		PackedFloat32Array(), 0, 0, 0.0, true, _world_pack())
 	if mi != null:
 		_apply_facade_texture_preview(mi)
 		_holder.add_child(mi)
@@ -633,9 +658,16 @@ func _apply_facade_texture_preview(mi: MeshInstance3D) -> void:
 
 func _sync_controls_from_style() -> void:
 	_syncing = true
-	var params := BuildingBuilder.resolve_building_params(_record, _working_style)
+	var params := BuildingBuilder.resolve_building_params(_record, _working_style, _world_pack())
 	var roof: Dictionary = params["roof"]
 	var colors: Dictionary = params["colors"]
+	if _street_opt != null:
+		var sid := str(params.get("street_style", BuildingStylePacks.DEFAULT_ID))
+		for i in _street_opt.item_count:
+			if str(_street_opt.get_item_metadata(i)) == sid:
+				_street_opt.select(i)
+		_street_all_btn.visible = _building_idx >= 0 and _loader != null \
+			and _loader.has_method("set_street_style")
 
 	var override_shape := str(_working_style.get("roof_shape", ""))
 	var sel := ROOF_SHAPE_IDS.find(override_shape)
@@ -663,7 +695,7 @@ func _sync_controls_from_style() -> void:
 	if _depth_slider != null:
 		_depth_slider.value = float(_working_style.get("depth_m", 6.0))
 	if _overhang_slider != null:
-		_overhang_slider.value = float(_working_style.get("overhang_m", 0.0))
+		_overhang_slider.value = float(params.get("overhang_m", _working_style.get("overhang_m", 0.0)))
 	if _stories_slider != null:
 		_stories_slider.value = clampf(round(float(_working_style.get("height_m", 2.8)) / BuildingBuilder.LEVELS_TO_METRES), 1.0, 3.0)
 	if _foundation_opt != null:
@@ -1357,6 +1389,50 @@ func _apply_named_preset(preset_id: String) -> void:
 	_sync_controls_from_style()
 	_sync_element_list()
 	_fit_camera()
+
+
+## The world's street style (what an OSM house looks like before you style it).
+func _world_pack() -> String:
+	if _loader != null and _loader.has_method("get_street_style"):
+		return str(_loader.call("get_street_style"))
+	return BuildingStylePacks.DEFAULT_ID
+
+
+## Pick a style for this house: the look keys it sets are cleared so the
+## style shows; the sliders then fine-tune on top.
+func _on_street_style_selected(idx: int) -> void:
+	if _syncing or _street_opt == null:
+		return
+	var id := str(_street_opt.get_item_metadata(idx))
+	_snapshot_style()
+	for key in ["wall_mode", "wall_color", "roof_color", "roof_shape", "roof_pitch_deg",
+			"overhang_m", "window_grammar"]:
+		_working_style.erase(key)
+	_working_style["street_style"] = id
+	var pack := BuildingStylePacks.get_pack(id)
+	var shape := str(pack.get("roof_shape", ""))
+	if shape != "" and _building_idx < 0:
+		# A designed house has no OSM roof to defer to: take the style's.
+		_working_style["roof_shape"] = shape
+		if shape != "flat":
+			_working_style["roof_pitch_deg"] = float(pack.get("pitch_deg", 28.0))
+	if _building_idx < 0:
+		_working_style["overhang_m"] = float(pack.get("overhang_m", 0.0)) if shape != "flat" else 0.0
+	_sync_controls_from_style()
+	_queue_rebuild()
+
+
+## Every mapped house in the world takes this style (the merged mesh is
+## rebuilt once; no house is pulled out of it).
+func _on_street_style_all() -> void:
+	if _loader == null or not _loader.has_method("set_street_style") or _street_opt == null:
+		return
+	var id := str(_street_opt.get_item_metadata(_street_opt.selected))
+	_loader.call("set_street_style", id)
+	if _working_style.get("street_style", "") == id:
+		_working_style.erase("street_style")
+	_sync_controls_from_style()
+	_queue_rebuild()
 
 
 func _snapshot_style() -> void:

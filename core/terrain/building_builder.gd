@@ -37,6 +37,21 @@ const FLAT_TYPES := ["commercial", "retail", "industrial", "warehouse", "office"
 	"service", "roof", "hangar"]
 ## Typical US residential pitch (~6:12) for defaulted gables.
 const DEFAULT_GABLED_ANGLE_DEG := 28.0
+## Untagged houses (F-023): walls are storeys x STOREY_M + PLATE_M, the roof
+## rises pitch x run on top. A house under ONE_STOREY_MAX_M2 is one storey.
+const STOREY_M := 2.7
+const PLATE_M := 0.3
+const ONE_STOREY_MAX_M2 := 120.0
+const MAX_AUTO_RISE_M := 6.0
+## Small outbuildings OSM marks as such: one low storey.
+const OUTBUILDING_TYPES := ["shed", "hut", "cabin", "garage", "garages", "carport",
+	"static_caravan", "caravan", "bungalow"]
+## Fascia: the roof's edge drops this far below the roof plane at the overhang.
+const FASCIA_M := 0.16
+## Night light chips (one warm point per lit house, F-023).
+const GLOW_SHADER := preload("res://core/terrain/building_glow.gdshader")
+const GLOW_COLOR := Color(1.0, 0.70, 0.40)
+const GLOW_LARGE_M2 := 250.0
 ## `building=yes` heuristic: small, elongated footprints read as houses.
 const GABLED_YES_MAX_AREA_M2 := 350.0
 const GABLED_YES_MIN_ASPECT := 1.2
@@ -44,7 +59,8 @@ const GABLED_YES_MIN_ASPECT := 1.2
 ## Procedural wall material modes — building_wall.gdshader branches on
 ## floor(UV2.x) of the wall surface. LAP (0) is the original lap-board path and
 ## must stay visually identical: meshes with no UV2 read (0,0) and land there.
-enum WallMode { LAP = 0, TRAILER = 1, CORRUGATED = 2, PLYWOOD = 3, STUCCO = 4 }
+enum WallMode { LAP = 0, TRAILER = 1, CORRUGATED = 2, PLYWOOD = 3, STUCCO = 4,
+	BRICK = 5, BATTEN = 6, SHINGLE = 7 }
 ## style["wall_mode"] value meaning "derive from tags/heuristics".
 const WALL_MODE_AUTO := -1
 ## Footprints under this area read as trailer-town stock (mobile homes, plywood
@@ -301,7 +317,8 @@ static func building_tag(poly: PackedVector2Array) -> String:
 ## style overrides, precedence style > OSM tags > defaults. Recognized style
 ## keys: roof_shape, roof_pitch_deg, wall_color / roof_color (Color, [r,g,b,a]
 ## array, or CSS string), height_m, base_y_offset_m, elements.
-static func resolve_building_params(d: Dictionary, style: Dictionary) -> Dictionary:
+static func resolve_building_params(d: Dictionary, style: Dictionary,
+		pack_id: String = BuildingStylePacks.DEFAULT_ID) -> Dictionary:
 	var pts: Variant = d.get("points", PackedVector2Array())
 	var poly: PackedVector2Array = pts if pts is PackedVector2Array else PackedVector2Array()
 	# Normalize the footprint HERE (strip closing point, force CCW) so facade
@@ -332,14 +349,89 @@ static func resolve_building_params(d: Dictionary, style: Dictionary) -> Diction
 	if style.has("skillion_flip") and bool(style["skillion_flip"]):
 		roof["skillion_flip"] = true
 	var stable_tag := building_tag(poly)
+	var hsh := stable_tag.hash()
+	var pack_key := str(style.get("street_style", pack_id))
+	var pack := BuildingStylePacks.get_pack(pack_key)
+	var btype := str(tags.get("building", "")).to_lower()
+	var house := _is_house(btype, poly)
+	# Per-house picks inside the style, each from its own slice of the hash.
+	var h_roof := hsh / 3
+	# The pack's roof shape and pitch, only where OSM said nothing about it.
+	if house and str(roof.get("source", "")) == "default" and not style.has("roof_shape"):
+		var ps := BuildingStylePacks.pick_roof_shape(pack, h_roof)
+		if ps != "":
+			roof["shape"] = ps
+		if str(roof.get("shape", "flat")) != "flat" and not tags.has("roof:angle"):
+			roof["angle_deg"] = clampf(BuildingStylePacks.pick_pitch(pack, hsh / 29), 5.0, 55.0)
+	var flat_roof := str(roof.get("shape", "flat")) in ["flat", ""]
+	var roof_mat := "flat" if flat_roof else "shingle"
+	if not flat_roof:
+		var rm := str(tags.get("roof:material", "")).to_lower()
+		if rm.contains("metal") or rm.contains("tin") or rm.contains("steel"):
+			roof_mat = "metal"
+		elif rm.contains("tile") or rm.contains("clay"):
+			roof_mat = "tile"
+		elif house:
+			roof_mat = BuildingStylePacks.pick_roof_mat(pack, hsh / 31)
+	if style.has("roof_material") and not flat_roof:
+		roof_mat = str(style["roof_material"])
 	var colors := resolve_building_colors(tags, stable_tag)
+	if house and not tags.has("building:colour"):
+		colors["wall"] = BuildingStylePacks.pick_wall_color(pack, hsh, colors["wall"])
+	if house and not tags.has("roof:colour"):
+		colors["roof"] = BuildingStylePacks.pick_roof_color(pack, hsh, colors["roof"], roof_mat)
 	if style.has("wall_color"):
 		colors["wall"] = style_color(style["wall_color"], colors["wall"])
 	if style.has("roof_color"):
 		colors["roof"] = style_color(style["roof_color"], colors["roof"])
 	var wall_mode := resolve_wall_mode(tags, poly)
+	if house and not tags.has("building:material"):
+		var pm := BuildingStylePacks.pick_wall_mode(pack, hsh / 17)
+		if pm >= 0:
+			wall_mode = pm
 	if style.has("wall_mode") and int(style["wall_mode"]) >= 0:
-		wall_mode = clampi(int(style["wall_mode"]), WallMode.LAP, WallMode.STUCCO)
+		wall_mode = clampi(int(style["wall_mode"]), WallMode.LAP, WallMode.SHINGLE)
+	var upper := -1
+	var shutters := -1
+	var trim := 0
+	var chimney := false
+	if house:
+		upper = BuildingStylePacks.pick_upper_mode(pack, hsh / 37, wall_mode)
+		shutters = BuildingStylePacks.pick_shutters(pack, hsh)
+		trim = BuildingStylePacks.pick_trim(pack, hsh)
+		chimney = not flat_roof and BuildingStylePacks.has_chimney(pack, hsh) \
+			and not btype in OUTBUILDING_TYPES
+	if wall_mode in [WallMode.TRAILER, WallMode.CORRUGATED, WallMode.STUCCO]:
+		upper = -1
+	if style.has("upper_wall_mode"):
+		upper = clampi(int(style["upper_wall_mode"]), -1, WallMode.SHINGLE)
+	if style.has("shutters"):
+		shutters = clampi(int(style["shutters"]), -1, 7)
+	if style.has("trim"):
+		trim = clampi(int(style["trim"]), 0, 7)
+	if style.has("chimney"):
+		chimney = bool(style["chimney"]) and not flat_roof
+	# Height: storeys + the roof's real rise, unless OSM or the style gave one.
+	if style_h <= 0.0 and not bool(d.get("height_fixed", false)) \
+			and not height_is_tagged(tags) and not tags.is_empty():
+		var storeys := auto_storeys(tags, poly)
+		if storeys == 1 and house and bool(pack.get("two_storey", false)) \
+				and footprint_area_m2(poly) >= 70.0 and not btype in OUTBUILDING_TYPES \
+				and not tags.has("building:levels"):
+			storeys = 2
+		if storeys > 0:
+			var wall_m := float(storeys) * STOREY_M + PLATE_M
+			if btype in OUTBUILDING_TYPES and not tags.has("building:levels"):
+				wall_m = 2.6
+			var rise := roof_rise_m(roof, poly)
+			roof["wall_m"] = wall_m
+			height_m = wall_m + rise
+	var overhang := float(pack.get("overhang_m", 0.0)) if house and not flat_roof else 0.0
+	if style.has("overhang_m"):
+		overhang = float(style["overhang_m"])
+	var grammar := BuildingStylePacks.grammar_for(pack, btype, hsh / 41)
+	if style.has("window_grammar"):
+		grammar = int(style["window_grammar"])
 	return {
 		"poly": poly,
 		"height_m": height_m,
@@ -349,13 +441,74 @@ static func resolve_building_params(d: Dictionary, style: Dictionary) -> Diction
 			TerrainBuilder.dict_float(style, "base_y_offset_m", 0.0), -5.0, 5.0),
 		"elements": BuildingFeatures.resolve_list(style.get("elements", [])),
 		"wall_mode": wall_mode,
+		"wall_code": wall_mode + 16 * (upper + 1) + 256 * (shutters + 1),
+		"upper_wall_mode": upper,
+		"shutters": shutters,
+		"trim": trim,
+		"roof_material": roof_mat,
+		"chimney": chimney,
 		"wall_seed": float(stable_tag.hash() % 1024) / 1024.0,
 		"foundation": str(style.get("foundation", "slab")),
-		"overhang_m": float(style.get("overhang_m", 0.0)),
+		"overhang_m": clampf(overhang, 0.0, 1.5),
+		"grammar": grammar,
+		"lit": float(style.get("lit_fraction", pack.get("lit", 0.5))),
+		"street_style": pack_key,
 		"corner_trim": bool(style.get("corner_trim", false)),
 		"light_windows": bool(style.get("light_windows", false)),
 		"preview_night": bool(style.get("_preview_night", false)),
 	}
+
+
+## True when OSM gives a height or a storey count.
+static func height_is_tagged(tags: Dictionary) -> bool:
+	return tags.has("height") or tags.has("building:height")
+
+
+## A house-sized residential building the street style dresses.
+static func _is_house(btype: String, poly: PackedVector2Array) -> bool:
+	if btype.is_empty():
+		return false
+	if btype in RESIDENTIAL_TYPES and btype != "residential":
+		return true
+	if btype == "residential":
+		return footprint_area_m2(poly) < GABLED_YES_MAX_AREA_M2
+	if btype in FLAT_TYPES:
+		return false
+	if btype in OUTBUILDING_TYPES:
+		return true
+	return footprint_area_m2(poly) < GABLED_YES_MAX_AREA_M2
+
+
+## Storeys for an untagged-height building: building:levels when mapped, else
+## one storey under ONE_STOREY_MAX_M2 and two above for houses. Big blocks
+## (apartments, commercial, anything not a house) return 0: keep the old
+## DEFAULT_HEIGHT_M.
+static func auto_storeys(tags: Dictionary, poly: PackedVector2Array) -> int:
+	if tags.has("building:levels"):
+		var lv := str(tags["building:levels"]).split("-")[0].split(";")[0].strip_edges().to_float()
+		if not is_nan(lv) and lv > 0.0:
+			return clampi(int(round(lv)), 1, 60)
+	var btype := str(tags.get("building", "")).to_lower()
+	if not _is_house(btype, poly):
+		return 0
+	if btype in OUTBUILDING_TYPES:
+		return 1
+	return 1 if footprint_area_m2(poly) < ONE_STOREY_MAX_M2 else 2
+
+
+## The roof's rise for its shape: pitch x run (the OBB half-width across the
+## ridge), never a slice of the total height. roof_height_m (OSM roof:height)
+## wins.
+static func roof_rise_m(roof: Dictionary, poly: PackedVector2Array) -> float:
+	var shape := str(roof.get("shape", "flat"))
+	if shape in ["flat", ""]:
+		return 0.0
+	var rh := TerrainBuilder.dict_float(roof, "roof_height_m", 0.0)
+	if rh > 0.0:
+		return rh
+	var angle := deg_to_rad(TerrainBuilder.dict_float(roof, "angle_deg", DEFAULT_GABLED_ANGLE_DEG))
+	var run := _obb_half_width(poly, _ridge_axis(poly, roof))
+	return clampf(run * tan(angle), 0.0, MAX_AUTO_RISE_M)
 
 
 ## Wall material mode for a building. OSM material/type tags win; with no tags
@@ -370,7 +523,9 @@ static func resolve_wall_mode(tags: Dictionary, poly: PackedVector2Array) -> int
 		return WallMode.CORRUGATED
 	if mat.contains("wood") or mat.contains("plywood") or mat.contains("timber"):
 		return WallMode.PLYWOOD
-	if mat.contains("concrete") or mat.contains("brick") or mat.contains("stucco") \
+	if mat.contains("brick"):
+		return WallMode.BRICK
+	if mat.contains("concrete") or mat.contains("stucco") \
 			or mat.contains("cement") or mat.contains("plaster") or mat.contains("masonry"):
 		return WallMode.STUCCO
 	var btype := str(tags.get("building", "")).to_lower()
@@ -388,10 +543,16 @@ static func resolve_wall_mode(tags: Dictionary, poly: PackedVector2Array) -> int
 		if pick < 8:
 			return WallMode.PLYWOOD
 		return WallMode.CORRUGATED
-	var pick2 := h % 10
-	if pick2 < 7:
+	var pick2 := h % 20
+	if pick2 < 10:
 		return WallMode.LAP
-	if pick2 < 9:
+	if pick2 < 13:
+		return WallMode.BRICK
+	if pick2 < 15:
+		return WallMode.BATTEN
+	if pick2 < 16:
+		return WallMode.SHINGLE
+	if pick2 < 18:
 		return WallMode.PLYWOOD
 	return WallMode.STUCCO
 
@@ -501,7 +662,8 @@ static func build_buildings_node(buildings: Array, elev: PackedFloat32Array, res
 		terrain_extent_m: float = 0.0,
 		detail_elev: PackedFloat32Array = PackedFloat32Array(), detail_cols: int = 0,
 		detail_rows: int = 0, excluded_indices: Array = [],
-		cast_shadows: bool = true) -> Node3D:
+		cast_shadows: bool = true,
+		pack_id: String = BuildingStylePacks.DEFAULT_ID) -> Node3D:
 	var excluded: Dictionary = {}
 	for i in excluded_indices:
 		excluded[int(i)] = true
@@ -518,6 +680,7 @@ static func build_buildings_node(buildings: Array, elev: PackedFloat32Array, res
 		ordered = _sort_by_distance_to_centre(buildings)
 	_diag_enabled = true
 	_diag_reset()
+	var chips: Array = []
 	var added := 0
 	for item in ordered:
 		if added >= MAX_BUILDINGS:
@@ -536,12 +699,14 @@ static func build_buildings_node(buildings: Array, elev: PackedFloat32Array, res
 			continue
 		if footprint_area_m2(poly) < MIN_FOOTPRINT_AREA_M2:
 			continue
-		var params := resolve_building_params(d, {})
+		var params := resolve_building_params(d, {}, pack_id)
 		if _append_footprint(st_walls, st_roof, poly, params["height_m"],
 				params["roof"], params["colors"], elev, res,
 				height_extent_m, center_elev,
 				detail_elev, detail_cols, detail_rows, detail_foot_extent,
-				0.0, int(params["wall_mode"]), float(params["wall_seed"])):
+				0.0, int(params["wall_mode"]), float(params["wall_seed"]),
+				"slab", [], float(params["overhang_m"]), int(params["grammar"]),
+				float(params["lit"]), chips, params):
 			added += 1
 	if _diag_enabled:
 		print("BuildingBuilder: extruded %d of %d (pitched %d, flat %d, flat-fallback %d); skipped tri_fail=%d too_few=%d no_geom=%d" % [
@@ -567,7 +732,44 @@ static func build_buildings_node(buildings: Array, elev: PackedFloat32Array, res
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast_shadows \
 		else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(mi)
+	var glow := build_glow_node(chips)
+	if glow != null:
+		root.add_child(glow)
 	return root
+
+
+## The street's night lights: one MultiMesh of warm camera-facing points, one
+## per lit house (building_glow.gdshader: dark by day, constant apparent size
+## far away, faded out up close where the shader windows take over).
+static func build_glow_node(chips: Array) -> MultiMeshInstance3D:
+	if chips.is_empty():
+		return null
+	var quad := QuadMesh.new()
+	quad.size = Vector2.ONE
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = quad
+	mm.instance_count = chips.size()
+	var lo := Vector3(INF, INF, INF)
+	var hi := Vector3(-INF, -INF, -INF)
+	for i in chips.size():
+		var p: Vector3 = chips[i][0]
+		var w := float(chips[i][1])
+		mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, p))
+		mm.set_instance_color(i, Color(GLOW_COLOR.r, GLOW_COLOR.g * w, GLOW_COLOR.b * w, 1.0))
+		lo = lo.min(p)
+		hi = hi.max(p)
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = "BuildingGlow"
+	mmi.multimesh = mm
+	var mat := ShaderMaterial.new()
+	mat.shader = GLOW_SHADER
+	mmi.material_override = mat
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mmi.custom_aabb = AABB(lo - Vector3(40, 40, 40), (hi - lo) + Vector3(80, 80, 80))
+	mmi.set_meta("glow_count", chips.size())
+	return mmi
 
 
 ## Order building records by squared distance of their centroid to the map centre
@@ -677,7 +879,7 @@ static func _append_trim(st: SurfaceTool, poly: PackedVector2Array, params: Dict
 				var c: Vector3 = Vector3(p0.x, base_y + hy, p0.y) + dir3 * float(end_u) + out3 * 0.02
 				_trim_box(st, c, dir3, Vector3.UP, out3, 0.06, hy, 0.012, trim_col)
 	var overhang := float(params.get("overhang_m", 0.0))
-	if overhang > 0.02:
+	if overhang > 0.02 and str(roof.get("shape", "flat")) in ["flat", ""]:
 		for i in n:
 			var fr2: Dictionary = _edge_frame(poly, i)
 			if not fr2["ok"]:
@@ -862,8 +1064,9 @@ static func build_single_building(d: Dictionary, style: Dictionary,
 		elev: PackedFloat32Array, res: int, height_extent_m: float, center_elev: float,
 		detail_elev: PackedFloat32Array = PackedFloat32Array(), detail_cols: int = 0,
 		detail_rows: int = 0, detail_extent_m: float = 0.0,
-		cast_shadows: bool = true) -> MeshInstance3D:
-	var params := resolve_building_params(d, style)
+		cast_shadows: bool = true,
+		pack_id: String = BuildingStylePacks.DEFAULT_ID) -> MeshInstance3D:
+	var params := resolve_building_params(d, style, pack_id)
 	var poly: PackedVector2Array = params["poly"]
 	if poly.size() < 3:
 		return null
@@ -882,7 +1085,9 @@ static func build_single_building(d: Dictionary, style: Dictionary,
 			params["roof"], params["colors"], elev, res, height_extent_m, center_elev,
 			detail_elev, detail_cols, detail_rows, detail_foot_extent,
 			float(params["base_offset_m"]), int(params["wall_mode"]),
-			float(params["wall_seed"]), str(params["foundation"]), openings):
+			float(params["wall_seed"]), str(params["foundation"]), openings,
+			float(params["overhang_m"]), int(params["grammar"]), float(params["lit"]),
+			null, params):
 		return null
 	var mi := MeshInstance3D.new()
 	mi.name = "BuildingMesh"
@@ -1187,7 +1392,8 @@ static func _append_footprint(st_walls: SurfaceTool, st_roof: SurfaceTool,
 		detail_cols: int = 0, detail_rows: int = 0, detail_extent_m: float = 0.0,
 		base_offset_m: float = 0.0, wall_mode: int = WallMode.LAP,
 		wall_seed: float = 0.0, foundation: String = "slab",
-		openings: Array = []) -> bool:
+		openings: Array = [], overhang_m: float = 0.0, grammar: int = 0,
+		lit: float = 0.0, chips: Variant = null, look: Dictionary = {}) -> bool:
 	var n := poly.size()
 	if n < 3:
 		_bump("too_few")
@@ -1277,7 +1483,21 @@ static func _append_footprint(st_walls: SurfaceTool, st_roof: SurfaceTool,
 	var used_flat := frame.is_empty()
 	if not used_flat:
 		var pitched_roof: Array = []
-		_emit_pitched_roof(pitched_roof, poly, tri_indices, frame)
+		var roof_poly := poly
+		var roof_tris := tri_indices
+		if overhang_m > 0.02:
+			var ext := _expanded_footprint(poly, overhang_m)
+			if not ext.is_empty():
+				var ext_tris := Geometry2D.triangulate_polygon(ext)
+				if not ext_tris.is_empty():
+					frame["ext"] = overhang_m
+					roof_poly = ext
+					roof_tris = ext_tris
+		_emit_pitched_roof(pitched_roof, roof_poly, roof_tris, frame)
+		if frame.has("ext"):
+			_emit_fascia(pitched_roof, roof_poly, frame)
+		if bool(look.get("chimney", false)):
+			_emit_chimney(wall_faces, frame, base_y, wall_seed)
 		if _count_valid_tris(pitched_roof) == 0:
 			used_flat = true
 			_bump("flat_fallback")
@@ -1289,15 +1509,27 @@ static func _append_footprint(st_walls: SurfaceTool, st_roof: SurfaceTool,
 			skirt_y, top_y, base_y, openings)
 
 	var wall_col: Color = colors.get("wall", Color(0.74, 0.71, 0.67))
-	wall_col.a = 1.0
+	# Wall COLOR.a = the trim colour index (building_wall.gdshader).
+	var trim_i := clampi(int(look.get("trim", 0)), 0, 7)
+	wall_col.a = (float(trim_i) + 0.5) / 8.0 if not look.is_empty() else 1.0
 	var roof_col: Color = colors.get("roof", Color(0.35, 0.33, 0.32))
-	# COLOR.a flags the roof shader per building: 1 = pitched (shingle courses),
-	# 0 = flat (membrane/gravel).
-	roof_col.a = 0.0 if used_flat else 1.0
+	# COLOR.a picks the roof material (building_roof.gdshader): 0 flat
+	# membrane, 0.25 fascia, 0.5 tile, 0.75 metal, 1 shingle.
+	roof_col.a = 0.0 if used_flat else float(BuildingStylePacks.ROOF_MAT_ALPHA.get(
+		str(look.get("roof_material", "shingle")), 1.0))
+	var fascia_col: Color = BuildingStylePacks.TRIM[trim_i]
+	fascia_col.a = 0.25
+	var chim_col := Color(0.55, 0.30, 0.24, wall_col.a)
 
 	# UV2 on walls carries (material mode + 0.5, per-building weathering seed)
 	# for building_wall.gdshader — see WallMode.
-	var wall_uv2 := Vector2(float(wall_mode) + 0.5, wall_seed)
+	var wall_uv2 := Vector2(float(int(look.get("wall_code", wall_mode))) + 0.5, wall_seed)
+	var chim_uv2 := Vector2(float(WallMode.BRICK) + 0.5, wall_seed)
+	# CUSTOM0 for the wall shader's windows: (facade length m, eave height above
+	# base m, window grammar + 0.5, lit fraction). Floors carry length 0.
+	var eave_h := (float(frame["eave_y"]) - base_y) if not used_flat else (top_y - base_y)
+	var g_use := grammar if openings.is_empty() else 0
+	st_walls.set_custom_format(0, SurfaceTool.CUSTOM_RGBA_FLOAT)
 	var emitted := false
 	for f in wall_faces:
 		var a: Vector3 = f[0]
@@ -1307,11 +1539,15 @@ static func _append_footprint(st_walls: SurfaceTool, st_roof: SurfaceTool,
 		if nrm.length_squared() < 1e-10:
 			continue
 		nrm = nrm.normalized()
+		var flen := float(f[6]) if (f as Array).size() > 6 else 0.0
+		var cust := Color(flen, eave_h, float(g_use) + 0.5, lit)
+		var chim := (f as Array).size() > 7
 		for k in 3:
 			st_walls.set_normal(nrm)
-			st_walls.set_color(wall_col)
+			st_walls.set_color(chim_col if chim else wall_col)
 			st_walls.set_uv(f[3 + k])
-			st_walls.set_uv2(wall_uv2)
+			st_walls.set_uv2(chim_uv2 if chim else wall_uv2)
+			st_walls.set_custom(0, cust)
 			st_walls.add_vertex(f[k])
 		emitted = true
 	for f in roof_faces:
@@ -1323,18 +1559,141 @@ static func _append_footprint(st_walls: SurfaceTool, st_roof: SurfaceTool,
 			continue
 		nrm = nrm.normalized()
 		var uvs := _roof_face_uvs(a, b, c, nrm)
+		var rc := fascia_col if (f as Array).size() > 3 else roof_col
 		for k in 3:
 			st_roof.set_normal(nrm)
-			st_roof.set_color(roof_col)
+			st_roof.set_color(rc)
 			st_roof.set_uv(uvs[k])
 			st_roof.set_uv2(_roof_geo_uv(f[k]))
 			st_roof.add_vertex(f[k])
 		emitted = true
 	if emitted:
 		_bump("flat" if used_flat else "pitched")
+		if chips is Array and g_use > 0 and lit > 0.0:
+			_add_glow_chips(chips, poly, base_y, eave_h, wall_seed, lit)
 	else:
 		_bump("no_geom")
 	return emitted
+
+
+## The footprint grown by `d` metres (the roof's outline over the eaves);
+## empty when the offset fails.
+static func _expanded_footprint(poly: PackedVector2Array, d: float) -> PackedVector2Array:
+	var res := Geometry2D.offset_polygon(poly, d, Geometry2D.JOIN_MITER)
+	var best := PackedVector2Array()
+	var best_a := 0.0
+	for r in res:
+		var pr: PackedVector2Array = r
+		var a := footprint_area_m2(pr)
+		if a > best_a:
+			best_a = a
+			best = pr
+	if best.size() < 3 or best_a < footprint_area_m2(poly):
+		return PackedVector2Array()
+	return _ensure_ccw(best)
+
+
+## A vertical fascia board down from the roof's outer edge, split at the
+## creases so its top follows the roof planes.
+static func _emit_fascia(roof_faces: Array, poly: PackedVector2Array, frame: Dictionary) -> void:
+	var creases := _crease_lines(frame)
+	var n := poly.size()
+	for i in n:
+		var j := (i + 1) % n
+		var pts := _split_edge_at_creases(poly[i], poly[j], frame, creases)
+		for k in pts.size() - 1:
+			var q0: Vector2 = pts[k]
+			var q1: Vector2 = pts[k + 1]
+			var h0 := _roof_height_at(q0, frame)
+			var h1 := _roof_height_at(q1, frame)
+			var t0 := Vector3(q0.x, h0, q0.y)
+			var t1 := Vector3(q1.x, h1, q1.y)
+			var b0 := Vector3(q0.x, h0 - FASCIA_M, q0.y)
+			var b1 := Vector3(q1.x, h1 - FASCIA_M, q1.y)
+			roof_faces.append([b0, t0, t1, "fascia"])
+			roof_faces.append([b0, t1, b1, "fascia"])
+
+
+## A brick chimney through one slope near the ridge: a 0.65 m box from below
+## the roof to 0.7 m over the ridge, with a cap. Faces carry slot 7 so the
+## wall pass draws them as brick with no windows or trim.
+static func _emit_chimney(faces: Array, frame: Dictionary, base_y: float, seed: float) -> void:
+	var shape := str(frame.get("shape", ""))
+	if shape in ["skillion", "lean_to", "flat", ""]:
+		return
+	var h := int(seed * 1024.0)
+	var side := 1.0 if h % 2 == 0 else -1.0
+	var along := float(frame["ridge_half_len"]) * (0.55 if h % 3 != 0 else -0.55)
+	var across := float(frame["half_w"]) * 0.32 * side
+	var axis: Vector2 = frame["axis"]
+	var perp: Vector2 = frame["perp"]
+	var c: Vector2 = (frame["center"] as Vector2) + axis * along + perp * across
+	var hw := 0.4
+	var corners := [c + (axis + perp) * hw, c + (axis - perp) * hw,
+		c + (-axis - perp) * hw, c + (-axis + perp) * hw]
+	var low := INF
+	for q in corners:
+		low = minf(low, _roof_height_at(q, frame))
+	var y0 := low - 0.15
+	var y1 := float(frame["top_y"]) + 1.0
+	for i in 4:
+		var q0: Vector2 = corners[i]
+		var q1: Vector2 = corners[(i + 1) % 4]
+		# Outward winding: corners run clockwise in plan seen from above here,
+		# so build each side as q1 -> q0 when needed by checking the normal.
+		var b0 := Vector3(q0.x, y0, q0.y)
+		var b1 := Vector3(q1.x, y0, q1.y)
+		var t0 := Vector3(q0.x, y1, q0.y)
+		var t1 := Vector3(q1.x, y1, q1.y)
+		var mid := (q0 + q1) * 0.5 - c
+		var nrm := (t0 - b0).cross(b1 - b0)
+		var uv_b0 := Vector2(0.0, y0 - base_y)
+		var uv_b1 := Vector2(hw * 2.0, y0 - base_y)
+		var uv_t0 := Vector2(0.0, y1 - base_y)
+		var uv_t1 := Vector2(hw * 2.0, y1 - base_y)
+		if Vector2(nrm.x, nrm.z).dot(mid) >= 0.0:
+			faces.append([b0, t0, t1, uv_b0, uv_t0, uv_t1, 0.0, "chim"])
+			faces.append([b0, t1, b1, uv_b0, uv_t1, uv_b1, 0.0, "chim"])
+		else:
+			faces.append([b1, t1, t0, uv_b1, uv_t1, uv_t0, 0.0, "chim"])
+			faces.append([b1, t0, b0, uv_b1, uv_t0, uv_b0, 0.0, "chim"])
+	var top: Array = []
+	for q in corners:
+		top.append(Vector3((q as Vector2).x, y1, (q as Vector2).y))
+	var tn: Vector3 = ((top[1] as Vector3) - (top[0] as Vector3)).cross((top[2] as Vector3) - (top[0] as Vector3))
+	var uvt := Vector2(0.0, y1 - base_y)
+	if tn.y >= 0.0:
+		faces.append([top[0], top[1], top[2], uvt, uvt, uvt, 0.0, "chim"])
+		faces.append([top[0], top[2], top[3], uvt, uvt, uvt, 0.0, "chim"])
+	else:
+		faces.append([top[0], top[2], top[1], uvt, uvt, uvt, 0.0, "chim"])
+		faces.append([top[0], top[3], top[2], uvt, uvt, uvt, 0.0, "chim"])
+
+
+## One warm point a lit house (more on a big footprint), a hand's width out
+## from the middle of its longest walls at window height. Whether a house is
+## lit is a hash of its seed against the pack's lit fraction.
+static func _add_glow_chips(chips: Array, poly: PackedVector2Array, base_y: float,
+		eave_h: float, seed: float, lit: float) -> void:
+	var n := poly.size()
+	var h := int(seed * 1024.0)
+	if float((h * 7919 + 13) % 1000) / 1000.0 >= lit:
+		return
+	var edges: Array = []
+	for i in n:
+		var j := (i + 1) % n
+		edges.append([poly[i].distance_to(poly[j]), i])
+	edges.sort_custom(func(a: Array, b: Array) -> bool: return a[0] > b[0])
+	var count := 3 if footprint_area_m2(poly) > GLOW_LARGE_M2 else 1
+	var y := base_y + clampf(eave_h * 0.45, 1.2, 2.2)
+	for e_i in mini(count, edges.size()):
+		var i := int(edges[e_i][1])
+		var j := (i + 1) % n
+		var dir := (poly[j] - poly[i]).normalized()
+		var out := Vector2(dir.y, -dir.x)
+		var mid := (poly[i] + poly[j]) * 0.5 + out * 0.35
+		var warm := 0.85 + 0.3 * float((h * (e_i + 3)) % 97) / 97.0
+		chips.append([Vector3(mid.x, y, mid.y), warm])
 
 
 ## Walls straight up to a level roof cap, plus the flat roof triangles. Shared
@@ -1347,6 +1706,7 @@ static func _emit_flat_walls_roof(wall_faces: Array, roof_faces: Array,
 	for i in n:
 		var j := (i + 1) % n
 		var dir := (poly[j] - poly[i]).normalized()
+		var start := wall_faces.size()
 		if openings.is_empty():
 			_wall_quad(wall_faces, poly[i], dir, poly[i], poly[j],
 				skirt_y, top_y, top_y, base_y)
@@ -1355,6 +1715,7 @@ static func _emit_flat_walls_roof(wall_faces: Array, roof_faces: Array,
 				poly[i].distance_to(poly[j]), base_y)
 			_wall_span(wall_faces, poly[i], dir, poly[i], poly[j],
 				skirt_y, top_y, top_y, base_y, holes)
+		_tag_edge_faces(wall_faces, start, poly[i].distance_to(poly[j]))
 	for t in range(0, tri_indices.size(), 3):
 		var r0 := tri_indices[t]
 		var r1 := tri_indices[t + 1]
@@ -1383,6 +1744,7 @@ static func _emit_pitched_walls(wall_faces: Array, poly: PackedVector2Array,
 			holes = BuildingFeatures.holes_on_edge(openings, i,
 				poly[i].distance_to(poly[j]), base_y)
 		var edge_pts := _split_edge_at_creases(poly[i], poly[j], frame, creases)
+		var start := wall_faces.size()
 		for k in edge_pts.size() - 1:
 			var q0: Vector2 = edge_pts[k]
 			var q1: Vector2 = edge_pts[k + 1]
@@ -1392,6 +1754,16 @@ static func _emit_pitched_walls(wall_faces: Array, poly: PackedVector2Array,
 				_wall_quad(wall_faces, poly[i], dir, q0, q1, skirt_y, h0, h1, base_y)
 			else:
 				_wall_span(wall_faces, poly[i], dir, q0, q1, skirt_y, h0, h1, base_y, holes)
+		_tag_edge_faces(wall_faces, start, poly[i].distance_to(poly[j]))
+
+
+## Face records from `start` on belong to one facade of length `length`: the
+## wall shader lays windows out along it (face slot 6).
+static func _tag_edge_faces(faces: Array, start: int, length: float) -> void:
+	for k in range(start, faces.size()):
+		var f: Array = faces[k]
+		if f.size() == 6:
+			f.append(length)
 
 
 ## Pitched roof faces: footprint triangulation split along every crease line so
@@ -1584,6 +1956,9 @@ static func _wall_height_m(total_m: float, roof: Dictionary, poly: PackedVector2
 	var shape := str(roof.get("shape", "flat"))
 	if shape in ["flat", ""]:
 		return total_m
+	var wall_m := TerrainBuilder.dict_float(roof, "wall_m", 0.0)
+	if wall_m > 0.0:
+		return clampf(wall_m, 0.5, total_m)
 	var roof_rise := TerrainBuilder.dict_float(roof, "roof_height_m", 0.0)
 	if roof_rise <= 0.0:
 		var angle := deg_to_rad(TerrainBuilder.dict_float(roof, "angle_deg", 30.0))
@@ -1649,11 +2024,17 @@ static func _roof_height_at(p: Vector2, frame: Dictionary) -> float:
 	var b := rel.dot(frame["perp"] as Vector2)
 	var eave_y := float(frame["eave_y"])
 	if str(frame["shape"]) in ["skillion", "lean_to"]:
-		return eave_y + clampf(b * float(frame["slope"]), 0.0,
-			float(frame["top_y"]) - eave_y)
+		var sext := float(frame.get("ext", 0.0)) * absf(float(frame["slope"]))
+		return eave_y + clampf(b * float(frame["slope"]), -sext,
+			float(frame["top_y"]) - eave_y + sext)
 	var r := float(frame["ridge_half_len"])
+	var ext := float(frame.get("ext", 0.0))
 	var u := maxf(maxf(absf(b), a - r), maxf(-a - r, 0.0))
-	var t := clampf(u / maxf(float(frame["half_w"]), 0.001), 0.0, 1.0)
+	if ext > 0.0 and str(frame["shape"]) in ["gabled", "saltbox"]:
+		# Gable rakes: the planes run on past the gable end wall unchanged.
+		u = absf(b)
+	var hw := maxf(float(frame["half_w"]), 0.001)
+	var t := clampf(u / hw, 0.0, 1.0 + ext / hw)
 	return eave_y + float(frame["rise"]) * (1.0 - t)
 
 

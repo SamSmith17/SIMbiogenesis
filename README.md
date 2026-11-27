@@ -144,40 +144,41 @@ A quick look at every mode — full write-ups with how to open each are in **[do
 </tr>
 <tr>
 <td align="center" valign="top" width="280"><a href="docs/FEATURES.md#building_builder"><img src="docs/tour/building_builder.jpg" width="260" alt="Building builder"></a><br><b>Building builder</b><br><sub>B</sub></td>
+<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#street_houses"><img src="docs/tour/street_houses.jpg" width="260" alt="Houses that read as houses"></a><br><b>Houses that read as houses</b><br><sub>House style</sub></td>
 <td align="center" valign="top" width="280"><a href="docs/FEATURES.md#light_studio"><img src="docs/tour/light_studio.jpg" width="260" alt="Light Studio"></a><br><b>Light Studio</b><br><sub>J</sub></td>
-<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#vehicles"><img src="docs/tour/vehicles.jpg" width="260" alt="Vehicles"></a><br><b>Vehicles</b><br><sub>O</sub></td>
 </tr>
 <tr>
+<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#vehicles"><img src="docs/tour/vehicles.jpg" width="260" alt="Vehicles"></a><br><b>Vehicles</b><br><sub>O</sub></td>
 <td align="center" valign="top" width="280"><a href="docs/FEATURES.md#forklift"><img src="docs/tour/forklift.jpg" width="260" alt="Forklift"></a><br><b>Forklift</b><br><sub>O</sub></td>
 <td align="center" valign="top" width="280"><a href="docs/FEATURES.md#scad_store"><img src="docs/tour/scad_store.jpg" width="260" alt="Parametric hardware store"></a><br><b>Parametric hardware store</b><br><sub>H</sub></td>
-<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#mud_printer"><img src="docs/tour/mud_printer.jpg" width="260" alt="Mud printer"></a><br><b>Mud printer</b><br><sub>U</sub></td>
 </tr>
 <tr>
+<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#mud_printer"><img src="docs/tour/mud_printer.jpg" width="260" alt="Mud printer"></a><br><b>Mud printer</b><br><sub>U</sub></td>
 <td align="center" valign="top" width="280"><a href="docs/FEATURES.md#pallet_rack"><img src="docs/tour/pallet_rack.jpg" width="260" alt="Pallet rack builder"></a><br><b>Pallet rack builder</b><br><sub>P</sub></td>
 <td align="center" valign="top" width="280"><a href="docs/FEATURES.md#flatpack"><img src="docs/tour/flatpack.jpg" width="260" alt="Flat-pack furniture"></a><br><b>Flat-pack furniture</b><br><sub>Flat-pack furniture designer…</sub></td>
-<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#domelab"><img src="docs/tour/domelab.jpg" width="260" alt="Dome & zome designer"></a><br><b>Dome & zome designer</b><br><sub>Dome & zome designer…</sub></td>
 </tr>
 <tr>
+<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#domelab"><img src="docs/tour/domelab.jpg" width="260" alt="Dome & zome designer"></a><br><b>Dome & zome designer</b><br><sub>Dome & zome designer…</sub></td>
 <td align="center" valign="top" width="280"><a href="docs/FEATURES.md#gantrylab"><img src="docs/tour/gantrylab.jpg" width="260" alt="CNC gantry designer"></a><br><b>CNC gantry designer</b><br><sub>CNC gantry designer…</sub></td>
 <td align="center" valign="top" width="280"><a href="docs/FEATURES.md#toroidlab"><img src="docs/tour/toroidlab.jpg" width="260" alt="Toroid designer"></a><br><b>Toroid designer</b><br><sub>Toroid designer…</sub></td>
-<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#pvlab"><img src="docs/tour/pvlab.jpg" width="260" alt="Solar designer"></a><br><b>Solar designer</b><br><sub>Solar designer…</sub></td>
 </tr>
 <tr>
+<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#pvlab"><img src="docs/tour/pvlab.jpg" width="260" alt="Solar designer"></a><br><b>Solar designer</b><br><sub>Solar designer…</sub></td>
 <td align="center" valign="top" width="280"><a href="docs/FEATURES.md#peltonlab"><img src="docs/tour/peltonlab.jpg" width="260" alt="Pelton wheel designer"></a><br><b>Pelton wheel designer</b><br><sub>Pelton wheel designer…</sub></td>
 <td align="center" valign="top" width="280"><a href="docs/FEATURES.md#windlab"><img src="docs/tour/windlab.jpg" width="260" alt="Wind turbine designer"></a><br><b>Wind turbine designer</b><br><sub>Wind turbine designer…</sub></td>
-<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#vehiclelab"><img src="docs/tour/vehiclelab.jpg" width="260" alt="Vehicle designer"></a><br><b>Vehicle designer</b><br><sub>Vehicle designer…</sub></td>
 </tr>
 <tr>
+<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#vehiclelab"><img src="docs/tour/vehiclelab.jpg" width="260" alt="Vehicle designer"></a><br><b>Vehicle designer</b><br><sub>Vehicle designer…</sub></td>
 <td align="center" valign="top" width="280"><a href="docs/FEATURES.md#walk_in_vehicle"><img src="docs/tour/walk_in_vehicle.jpg" width="260" alt="Step inside"></a><br><b>Step inside</b><br><sub>O</sub></td>
 <td align="center" valign="top" width="280"><a href="docs/FEATURES.md#tclab"><img src="docs/tour/tclab.jpg" width="260" alt="Tri-clamp designer"></a><br><b>Tri-clamp designer</b><br><sub>Tri-clamp designer…</sub></td>
-<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#tc_process"><img src="docs/tour/tc_process.jpg" width="260" alt="TC Process Lab"></a><br><b>TC Process Lab</b><br><sub>Process</sub></td>
 </tr>
 <tr>
+<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#tc_process"><img src="docs/tour/tc_process.jpg" width="260" alt="TC Process Lab"></a><br><b>TC Process Lab</b><br><sub>Process</sub></td>
 <td align="center" valign="top" width="280"><a href="docs/FEATURES.md#esplab"><img src="docs/tour/esplab.jpg" width="260" alt="ESP board designer"></a><br><b>ESP board designer</b><br><sub>ESP board designer (ESPHome)…</sub></td>
 <td align="center" valign="top" width="280"><a href="docs/FEATURES.md#earthship"><img src="docs/tour/earthship.jpg" width="260" alt="Earthships and rooms in the ground"></a><br><b>Earthships and rooms in the ground</b><br><sub>Earthship designer…</sub></td>
-<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#greenhouse"><img src="docs/tour/greenhouse.jpg" width="260" alt="Greenhouses"></a><br><b>Greenhouses</b><br><sub>Greenhouse designer…</sub></td>
 </tr>
 <tr>
+<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#greenhouse"><img src="docs/tour/greenhouse.jpg" width="260" alt="Greenhouses"></a><br><b>Greenhouses</b><br><sub>Greenhouse designer…</sub></td>
 <td align="center" valign="top" width="280"><a href="docs/FEATURES.md#battery_lab"><img src="docs/tour/battery_lab.jpg" width="260" alt="Battery Lab"></a><br><b>Battery Lab</b><br><sub>Solar batteries</sub></td>
 <td align="center" valign="top" width="280"><a href="docs/FEATURES.md#controller_lab"><img src="docs/tour/controller_lab.jpg" width="260" alt="Controller Lab"></a><br><b>Controller Lab</b><br><sub>Solar controllers</sub></td>
 </tr>
