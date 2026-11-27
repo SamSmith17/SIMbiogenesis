@@ -14,7 +14,7 @@ extends SceneTree
 ## Run: Godot.exe.exe --headless --path . --import   (once, new class_names)
 ##      Godot.exe.exe --headless --path . --script core/globe/globe_selftest.gd
 
-const EXPECTED_CHECKS := 231
+const EXPECTED_CHECKS := 243
 
 var _fails := 0
 var _checks := 0
@@ -583,12 +583,54 @@ func _test_labels_and_climate() -> void:
 	_check("climate: the cloud line", GlobeClimate.cloud_line(c).contains("68 %") and GlobeClimate.cloud_line(c).contains("clearest Jul"))
 
 
+## F-024: the oval is where the light is, the horizon supplies the viewline.
+## Mount Vernon (53.7 deg magnetic) and Berlin (52.2) see nothing on an ordinary
+## night even right down at the horizon; Kp 5 sits low toward the pole; Kp 9
+## (and the May 2024 storm's 8.3) is overhead. Checked at magnetic midnight,
+## where the oval reaches furthest south.
+func _test_aurora_from_ground(may_sun: Vector3) -> void:
+	_check("aurora: extinction is 1 at the zenith and dims the horizon",
+		absf(AuroraModel.extinction(90.0) - 1.0) < 1e-3 and AuroraModel.extinction(2.0) < 0.1
+		and AuroraModel.extinction(10.0) > 0.4, "%.3f %.3f" % [AuroraModel.extinction(2.0), AuroraModel.extinction(10.0)])
+	for site: Array in [["Mount Vernon", 48.3252, -122.2469], ["Berlin", 52.52, 13.405]]:
+		var lat := float(site[1])
+		var lon := float(site[2])
+		var sun := _midnight_sun(lat, lon)
+		var b := AuroraModel.pole_bearing(lat, lon)
+		var worst := 0.0
+		for kp: float in [0.0, 1.0, 2.0, 3.0]:
+			for e: float in [0.5, 1.0, 2.0, 4.0, 8.0, 15.0, 30.0, 60.0]:
+				worst = maxf(worst, AuroraModel.sky_strength(lat, lon, b, e, kp, sun))
+			worst = maxf(worst, AuroraModel.strength(GlobeMath.to_unit(lat, lon), kp, sun))
+		_check("aurora: %s sees nothing up to Kp 3, not even on the horizon" % site[0],
+			worst < 0.35 * AuroraModel.VISIBLE, "%.3f" % worst)
+		_check("aurora: %s at Kp 2 is not seen" % site[0], AuroraModel.seen_from(lat, lon, 2.0, sun) == "")
+		_check("aurora: %s at Kp 9 is overhead" % site[0], AuroraModel.seen_from(lat, lon, 9.0, sun) == "overhead")
+	var mvsun := _midnight_sun(48.3252, -122.2469)
+	_check("aurora: Mount Vernon at Kp 5 is low toward the pole",
+		AuroraModel.seen_from(48.3252, -122.2469, 5.0, mvsun) == "low toward the pole",
+		AuroraModel.seen_from(48.3252, -122.2469, 5.0, mvsun))
+	_check("aurora: the May 2024 storm (Kp 8.3) is overhead at Mount Vernon",
+		AuroraModel.seen_from(48.3252, -122.2469, 8.3, may_sun) == "overhead")
+	var inc := FileAccess.get_file_as_string("res://core/globe/aurora.gdshaderinc")
+	_check("aurora: the ground sky has its own curtains and no horizon boost",
+		inc.contains("float aur_ground_curtain(") and not inc.contains("inversesqrt") and inc.contains("aur_air_mass"))
+
+
+## A sun direction that puts a site at its own magnetic midnight.
+func _midnight_sun(lat: float, lon: float) -> Vector3:
+	var p := GlobeMath.to_unit(lat, lon)
+	var pole := AuroraModel.pole_dir()
+	return -(p - pole * p.dot(pole)).normalized()
+
+
 func _test_aurora() -> void:
 	# The shader include mirrors AuroraModel's constants.
 	var inc := FileAccess.get_file_as_string("res://core/globe/aurora.gdshaderinc")
 	for pair in [["AUR_EQ_MID0", AuroraModel.EQ_MID0], ["AUR_EQ_PER_KP", AuroraModel.EQ_PER_KP],
 			["AUR_EQ_NOON", AuroraModel.EQ_NOON], ["AUR_WIDTH0", AuroraModel.WIDTH0],
-			["AUR_WIDTH_PER_KP", AuroraModel.WIDTH_PER_KP], ["AUR_OVATION_FULL", AuroraModel.OVATION_FULL], ["AUR_OVATION_MIN", AuroraModel.OVATION_MIN]]:
+			["AUR_WIDTH_PER_KP", AuroraModel.WIDTH_PER_KP], ["AUR_OVATION_FULL", AuroraModel.OVATION_FULL], ["AUR_OVATION_MIN", AuroraModel.OVATION_MIN],
+			["AUR_EXT_K", AuroraModel.EXT_K], ["AUR_VISIBLE", AuroraModel.VISIBLE]]:
 		var rx := RegEx.create_from_string("const float %s = ([0-9.]+);" % pair[0])
 		var mm := rx.search(inc)
 		_check("aurora: shader %s == model" % pair[0], mm != null and absf(float(mm.get_string(1)) - float(pair[1])) < 1e-9)
@@ -596,9 +638,9 @@ func _test_aurora() -> void:
 	_check("aurora: the geomagnetic pole is at 90 mag lat", absf(AuroraModel.mag_lat(pole) - 90.0) < 0.05)
 	_check("aurora: Mount Vernon is ~54 deg magnetic", absf(AuroraModel.mag_lat(GlobeMath.to_unit(48.3252, -122.2469)) - 54.0) < 1.5,
 		"%.2f" % AuroraModel.mag_lat(GlobeMath.to_unit(48.3252, -122.2469)))
-	_check("aurora: the edge at midnight follows Kp", absf(AuroraModel.edge_lat(3.0, 0.0) - 59.4) < 1e-9
-		and absf(AuroraModel.edge_lat(9.0, 0.0) - 46.2) < 1e-9)
-	_check("aurora: the day side edge is EQ_NOON higher", absf(AuroraModel.edge_lat(3.0, PI) - 68.4) < 1e-9)
+	_check("aurora: the edge at midnight follows Kp", absf(AuroraModel.edge_lat(3.0, 0.0) - 60.5) < 1e-9
+		and absf(AuroraModel.edge_lat(9.0, 0.0) - 48.5) < 1e-9)
+	_check("aurora: the day side edge is EQ_NOON higher", absf(AuroraModel.edge_lat(3.0, PI) - 69.5) < 1e-9)
 	# A sun over lon 0 at the equinox: a point at the pole's meridian on the
 	# far side is near magnetic midnight, the one under the sun near noon.
 	var sun := GlobeMath.to_unit(0.0, 0.0)
@@ -629,6 +671,7 @@ func _test_aurora() -> void:
 	var msun := GlobeMath.sun_dir(GlobeMath.jd_from_unix(Time.get_unix_time_from_datetime_string("2024-05-11T07:00:00")))
 	_check("aurora: Kp 9 is overhead at Mount Vernon at night", AuroraModel.seen_from(48.3252, -122.2469, 9.0, msun) == "overhead")
 	_check("aurora: Kp 1 is not seen there", AuroraModel.seen_from(48.3252, -122.2469, 1.0, msun) == "")
+	_test_aurora_from_ground(msun)
 	# Space weather parsers.
 	var g: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://core/globe/testdata/gfz_kp_2024-05-10.json"))
 	var gs := SpaceWeatherService.parse_gfz(g)

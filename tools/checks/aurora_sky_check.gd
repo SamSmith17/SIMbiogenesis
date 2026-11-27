@@ -77,6 +77,20 @@ func run(main: Node, harness: Node) -> Dictionary:
 	await tree.create_timer(1.5).timeout
 	await RenderingServer.frame_post_draw
 	main.get_viewport().get_texture().get_image().save_png("%s/05_quiet_north_low.png" % _dir)
+	# F-024: a Kp 2 night draws nothing even low in the north; Kp 5 shows
+	# low toward the pole. Each shot against the same sky with the aurora off,
+	# from 120 m up: the forest hides Mount Vernon's northern horizon, and the
+	# aurora depends only on the view direction.
+	eye += Vector3(0.0, 120.0, 0.0)
+	var g2 := await _green_vs_off(aur, cam, eye, tree, main, 2.0, 3.0, "06_kp2_north_3deg")
+	_ok(g2 < 0.002, "Kp 2 draws nothing over the northern horizon", "%.4f" % g2)
+	var g5 := await _green_vs_off(aur, cam, eye, tree, main, 5.0, 10.0, "07_kp5_north_10deg")
+	_ok(g5 > 0.003, "Kp 5 shows low in the north", "%.4f" % g5)
+	_ok(str(aur.state().get("seen", "")) == "low toward the pole", "the card says low toward the pole at Kp 5",
+		str(aur.state().get("seen", "")))
+	var g9 := await _green_vs_off(aur, cam, eye, tree, main, 9.0, 60.0, "08_kp9_north_60deg")
+	_ok(g9 > g5, "Kp 9 fills the sky", "%.4f" % g9)
+	aur.kp_override = NAN
 	# Settings off.
 	AuroraSky.set_prefs(false, 1.0)
 	aur.push_now()
@@ -91,6 +105,47 @@ func run(main: Node, harness: Node) -> Dictionary:
 	var ok := _fails.is_empty()
 	print("aurora-sky %s (%d failures)" % ["PASS" if ok else "FAIL", _fails.size()])
 	return {"ok": ok, "failures": _fails}
+
+
+## The largest row-mean green excess (G minus the mean of R and B) a shot at
+## `kp` adds over the same shot with the aurora off, aimed north at `elev`.
+func _green_vs_off(aur: AuroraSky, cam: Camera3D, eye: Vector3, tree: SceneTree, main: Node,
+		kp: float, elev: float, name: String) -> float:
+	_aim(cam, eye, 0.0, elev)
+	aur.kp_override = kp
+	AuroraSky.set_prefs(true, 1.0)
+	aur.push_now()
+	await tree.create_timer(1.2).timeout
+	await RenderingServer.frame_post_draw
+	var on := main.get_viewport().get_texture().get_image()
+	on.save_png("%s/%s.png" % [_dir, name])
+	AuroraSky.set_prefs(false, 1.0)
+	aur.push_now()
+	await tree.create_timer(1.2).timeout
+	await RenderingServer.frame_post_draw
+	var off := main.get_viewport().get_texture().get_image()
+	AuroraSky.set_prefs(true, 1.0)
+	aur.push_now()
+	var a := _green_rows(on)
+	var b := _green_rows(off)
+	var best := 0.0
+	for y in a.size():
+		best = maxf(best, a[y] - b[y])
+	return best
+
+
+## Mean green excess of each row (the aurora is a band, often low).
+func _green_rows(img: Image) -> PackedFloat64Array:
+	var sm := img.duplicate() as Image
+	sm.resize(160, 90, Image.INTERPOLATE_BILINEAR)
+	var rows := PackedFloat64Array()
+	for y in 90:
+		var sum := 0.0
+		for x in 160:
+			var c := sm.get_pixel(x, y)
+			sum += c.g - 0.5 * (c.r + c.b)
+		rows.append(sum / 160.0)
+	return rows
 
 
 ## Bearing from north (clockwise) and elevation, degrees; north is -Z.
