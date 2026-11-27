@@ -5178,7 +5178,8 @@ func _attach_buildings(enable_shadows: bool = true) -> void:
 	var node := BuildingBuilder.build_buildings_node(
 		visible_buildings, _built_grid, MESH_RES, _built_extent, _built_center_elev,
 		_drape, _detail_drape, _detail_extent_m(), _built_extent,
-		_detail_surface_grid, detail_cols, detail_rows, excluded, enable_shadows)
+		_detail_surface_grid, detail_cols, detail_rows, excluded, enable_shadows,
+		get_street_style())
 	if node != null:
 		terrain.add_child(node)
 		_buildings_root = node
@@ -5202,10 +5203,30 @@ func _buildings_attach_signature(enable_shadows: bool = false) -> String:
 	styled_keys.sort()
 	var d_id := _drape.get_instance_id() if _drape != null else 0
 	var dd_id := _detail_drape.get_instance_id() if _detail_drape != null else 0
-	return "%d|%s|%s|%s|%d|%d|%d|%d" % [
+	return "%d|%s|%s|%s|%d|%d|%d|%d|%s" % [
 		_footing_rev, _sink_signature(), str(excl), str(styled_keys),
-		d_id, dd_id, int(enable_shadows), _buildings_data.size()
+		d_id, dd_id, int(enable_shadows), _buildings_data.size(), get_street_style()
 	]
+
+
+## The world's street style (BuildingStylePacks id) for every merged OSM house.
+func get_street_style() -> String:
+	if _building_style_layer == null:
+		return BuildingStylePacks.DEFAULT_ID
+	return _building_style_layer.street_style
+
+
+## Set the street style, save it with the building styles, rebuild the merged
+## mesh. Styled hero buildings keep their own look.
+func set_street_style(id: String) -> bool:
+	if _building_style_layer == null or not BuildingStylePacks.has(id):
+		return false
+	if _building_style_layer.street_style == id:
+		return true
+	_building_style_layer.street_style = id
+	_building_style_layer.save(_lat, _lon)
+	_attach_buildings()
+	return true
 
 
 ## idx -> stable tag for every building carrying a style override. Prop-replaced
@@ -5249,7 +5270,7 @@ func _attach_custom_buildings(terrain: Node, styled: Dictionary,
 			d, style,
 			_built_grid, MESH_RES, _built_extent, _built_center_elev,
 			_detail_surface_grid, detail_cols, detail_rows,
-			_detail_extent_m(), enable_shadows)
+			_detail_extent_m(), enable_shadows, get_street_style())
 		if mi != null:
 			mi.name = "B_%s" % tag
 			_apply_styled_wall_material(mi, style)
@@ -14908,7 +14929,7 @@ func _rebuild_custom_building(building_idx: int, tag: String) -> void:
 		d, style,
 		_built_grid, MESH_RES, _built_extent, _built_center_elev,
 		_detail_surface_grid, detail_cols, detail_rows,
-		_detail_extent_m(), true)
+		_detail_extent_m(), true, get_street_style())
 	if mi != null:
 		mi.name = "B_%s" % tag
 		_apply_styled_wall_material(mi, style)

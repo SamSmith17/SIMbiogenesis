@@ -4,7 +4,10 @@ shader_type spatial;
 // membrane/gravel on flat ones. Mesh contract (BuildingBuilder): UV.x =
 // metres along the eave (course direction), UV.y = true metres up the slope,
 // so courses stay level and square on gables/hips/skillions; COLOR.rgb =
-// per-building roof tint, COLOR.a = 1 pitched / 0 flat; UV2 = geo-registered
+// per-building roof tint, COLOR.a = roof material in quarters: 0 flat
+// membrane, 0.25 fascia board (COLOR.rgb = the trim colour, never the photo),
+// 0.5 clay barrel tile, 0.75 standing-seam metal, 1 asphalt shingle (old
+// meshes carry only 0 and 1, which read as before); UV2 = geo-registered
 // plan position over the central ortho square (0..1 inside the patch — see
 // BuildingBuilder.ORTHO_HALF_EXTENT_M) for sampling the real aerial photo.
 render_mode cull_disabled, diffuse_lambert, specular_schlick_ggx;
@@ -93,7 +96,10 @@ void fragment() {
 		NORMAL = -NORMAL;
 	}
 
+	int mat = int(round(COLOR.a * 4.0));
 	float pitched = step(0.5, COLOR.a);
+	float metal = 0.0;
+	float rough = roof_roughness;
 
 	// Shingle courses: odd courses offset half a tab, per-tab value jitter, a
 	// butt shadow along each course's bottom edge and faint tab gaps.
@@ -120,9 +126,37 @@ void fragment() {
 		* (1.0 + (vnoise(UV * 0.35) - 0.5) * 0.10);
 
 	float shade = mix(membrane, shingle, pitched);
+	if (mat == 2) {
+		// Clay barrel tile: courses 0.33 m up the slope, barrels 0.24 m
+		// across, a dark lap under each course, per-tile colour.
+		float tc = UV.y / 0.33;
+		float tci = floor(tc);
+		float tf = fract(tc);
+		float bx = UV.x / 0.24 + mod(tci, 2.0) * 0.5;
+		float barrel = 0.78 + 0.32 * sin(fract(bx) * PI);
+		float lap = 1.0 - 0.45 * smoothstep(0.16 + fwidth(tc), 0.0, tf);
+		float tj = (hash2(vec2(floor(bx), tci)) - 0.5) * 0.25;
+		float t_det = clamp(fwidth(tc) * 2.0, 0.0, 1.0);
+		shade = mix(barrel * lap * (1.0 + tj), 0.95, t_det);
+		rough = 0.8;
+	} else if (mat == 3) {
+		// Standing-seam metal: a raised seam every 0.45 m, flat pans between.
+		float sx = UV.x / 0.45;
+		float sf = fract(sx);
+		float saa = fwidth(sx) * 1.5 + 1e-4;
+		float seam = 1.0 - smoothstep(0.03, 0.03 + saa, min(sf, 1.0 - sf));
+		float sdet = clamp(saa * 3.0, 0.0, 1.0);
+		shade = mix(1.0 + 0.22 * seam, 1.0, sdet);
+		shade *= 0.96 + 0.08 * vnoise(UV * vec2(0.4, 0.15));
+		metal = 0.55;
+		rough = 0.38;
+	} else if (mat == 1) {
+		shade = 0.96 + 0.06 * vnoise(UV * 4.0);
+		rough = 0.7;
+	}
 	vec3 base_rgb = COLOR.rgb * shade;
 
-	if (use_ortho) {
+	if (use_ortho && mat != 1) {
 		// Remap the hyper-patch geo UV into the bound texture's square, inset
 		// slightly so compressed-mip edge bleed from neighbouring ground pixels
 		// never lands on a roof.
@@ -136,7 +170,7 @@ void fragment() {
 	}
 
 	ALBEDO = base_rgb;
-	ROUGHNESS = roof_roughness;
+	ROUGHNESS = rough;
 	if (snow_amount > 0.001 || snow_depth_m > 0.001) {
 		float depth_t = clamp(snow_depth_m / 1.5, 0.0, 1.0);
 		float up = clamp(v_world_normal.y, 0.0, 1.0);
@@ -146,6 +180,6 @@ void fragment() {
 		ALBEDO = mix(ALBEDO, mix(snow_color, vec3(0.97, 0.99, 1.0), depth_t * 0.4), cov);
 		ROUGHNESS = mix(ROUGHNESS, 0.9, cov);
 	}
-	METALLIC = 0.0;
-	SPECULAR = 0.2;
+	METALLIC = metal;
+	SPECULAR = mat == 3 ? 0.5 : 0.2;
 }

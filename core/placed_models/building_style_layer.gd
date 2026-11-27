@@ -22,6 +22,8 @@ static func create_empty() -> BuildingStyleLayer:
 ## tag (String) -> style Dictionary. Colors are stored as [r, g, b, a] arrays
 ## (VegetationStyleConfig JSON convention) so records round-trip through JSON.
 var styles: Dictionary = {}
+## The world's street style for every merged OSM house (BuildingStylePacks id).
+var street_style: String = "auto"
 
 
 func save_path_for_map(lat: float, lon: float) -> String:
@@ -51,11 +53,15 @@ func load_for_map(lat: float, lon: float) -> bool:
 
 
 func serialize() -> Dictionary:
-	return {"version": VERSION, "styles": styles.duplicate(true)}
+	return {"version": VERSION, "styles": styles.duplicate(true),
+		"street_style": street_style}
 
 
 func deserialize(data: Dictionary) -> void:
 	styles = {}
+	street_style = str(data.get("street_style", "auto"))
+	if not BuildingStylePacks.has(street_style):
+		street_style = "auto"
 	var raw: Variant = data.get("styles", {})
 	if not (raw is Dictionary):
 		return

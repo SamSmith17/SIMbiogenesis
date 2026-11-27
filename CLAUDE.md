@@ -9416,6 +9416,79 @@ doors / windows cut their holes (`rect_minus`). Rules that carry it:
     `yard_side`, part of `plan_for`'s cache key). Mount Vernon's test spot
     is a hillside with the pond in front, so the yard there goes to a side.
 
+**Houses that read as houses (F-023, 2026-11-27).** The merged OSM mesh,
+still two surfaces and no extra nodes per house:
+- **Height** (`BuildingBuilder.resolve_building_params`): a house with no
+  `height` tag gets walls of storeys x `STOREY_M` 2.7 + `PLATE_M` 0.3
+  (`building:levels` when mapped, else one storey under `ONE_STOREY_MAX_M2`
+  120 m², two above; sheds / garages 2.6 m) and its roof rises
+  `roof_rise_m` = pitch x run (OBB half-width, cap 6 m) on top, written as
+  `roof["wall_m"]`, which `_wall_height_m` honours. It used to be an 8 m box
+  with the roof clamped to 30 % of it. Apartments, commercial and non-house
+  types keep 8 m; a tagged height is unchanged. `BuildingFeatures.record_for`
+  sets `height_fixed` so a designed house keeps its own height.
+- **Eaves**: a pitched roof is built over the footprint grown by the overhang
+  (`_expanded_footprint`, `frame["ext"]`; `_roof_height_at` lets the planes run
+  on below the eave, gables use u = |b| so the rakes run past the end wall)
+  plus a `FASCIA_M` board (`_emit_fascia`). The Builder's horizontal eave boxes
+  stay only on flat roofs.
+- **Windows** are painted by `building_wall.gdshader` from CUSTOM0 = (facade
+  length, eave height, window grammar + 0.5, lit fraction), written per wall
+  face (`_tag_edge_faces`, face slot 6). Bays are spread evenly along the
+  facade, rows per 2.8 m storey under the eave, a door in one ground bay of
+  about half the long facades; far away they fade to the bay's average and the
+  light goes. A mesh with no CUSTOM0 (old meshes) draws no windows; a hero
+  house with real openings passes grammar 0.
+- **Night**: lit windows glow from `npc_night` (Main's DaylightModel push). A
+  house's lit state is ONE hash, `(int(seed*1024)*7919+13)%1000/1000 < lit`,
+  used both by the shader and by `_add_glow_chips`, which puts warm points in
+  one MultiMesh `BuildingGlow` (`building_glow.gdshader`: camp-glow recipe,
+  near fade 45-110 m, dark by day). ⚠ Never let a whole wall emit at distance
+  (the first cut averaged the window light over the wall: beige glowing boxes).
+- **Materials and variety (second pass, 2026-11-27).** Wall modes 5 BRICK
+  (running bond, per-brick colour), 6 BATTEN (board and batten), 7 SHINGLE
+  (cedar shake) beside the old five; the wall's UV2.x carries a CODE =
+  mode + 16 x (upper mode + 1) + 256 x (shutter colour + 1): a second
+  material above the first storey or in the gables, with a belly band, and
+  shutters. Wall COLOR.a = (trim index + 0.5) / 8 (`BuildingStylePacks.TRIM`,
+  mirrored by the shader's `trim_color`). The shader also paints corner
+  boards and a frieze on wood walls, shade under the eaves, sills, door
+  panels, a sectional garage door at the end of some wide facades, arched
+  windows (grammar 12), curtains and the odd blue TV window at night, a block
+  foundation in a per-house tone (brick under brick houses) and BASEMENT
+  WINDOWS low in the foundation, which only show where the ground falls away.
+  Roof COLOR.a picks the material in quarters (0 flat, 0.25 fascia in the trim
+  colour, 0.5 clay tile, 0.75 standing-seam metal, 1 shingle; old meshes'
+  0 / 1 read as before); `roof:material` wins. Brick chimneys
+  (`_emit_chimney`, wall faces with slot 7) on a pack's share of pitched
+  houses. Every pick is its own slice of the house's hash
+  (`BuildingStylePacks.weighted`); style keys `upper_wall_mode`, `shutters`,
+  `trim`, `roof_material`, `chimney`, `window_grammar` override per house.
+  Builder wall dropdown lists the new materials.
+- **Styles** (`BuildingStylePacks`): auto, craftsman, ranch, colonial,
+  victorian, cottage, farmhouse, modern, mission, adobe, industrial, trailer;
+  each = weighted wall / upper materials, palettes, roof shape mix + pitch
+  jitter, roof materials, trim / shutter colour sets and share, chimney share,
+  overhang, window grammar (or a weighted mix for auto), lit fraction,
+  `two_storey` (colonial, Victorian). One per world:
+  `BuildingStyleLayer.street_style` (saved in the building-styles file),
+  `TerrainLoader.get_street_style / set_street_style` (rebuilds the merged mesh,
+  part of its signature), Terrain options → House style, Building Builder →
+  Style (per house, `style["street_style"]`) + "Use for every house here".
+  OSM material / colour / roof:shape and the house's own style keys win.
+- Gates: `building_builder_selftest` (275; `_test_street_variety`: a 60-house
+  street varies, the wall code decodes, chimneys over the ridge with outward
+  faces, fascia in the trim colour),
+  `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/street_houses_check.gd -Label street_houses`
+  (19: window channel, chips, most untagged houses under 7.5 m, day / night /
+  air shots, Adobe and Cottage switched and put back; `SHC_STYLES=a,b,...`
+  shoots those styles instead, each with a sunlit close-up, `SHC_NIGHT=0`
+  skips their night shots); tour stop
+  `15b_street_houses`.
+- Not done: painting styles onto neighbourhoods, per-house interior light
+  schedules (lit is fixed per house), roof overhang on the hero house's
+  dormers / wings beyond the main footprint.
+
 **Photoreal buildings (ortho roofs + wall modes + facade textures).** Roof
 surface carries geo-registered **UV2** (plan position / `ORTHO_HALF_EXTENT_M`
 = 500 m square, (0,0) = NW like the terrain drape; fixed constant → mesh never

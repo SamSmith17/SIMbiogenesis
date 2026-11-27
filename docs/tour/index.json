@@ -1934,12 +1934,36 @@
       "image": "waste_recycling.jpg",
       "image_run": "2026-11-25T15:27:31",
       "image_commit": "63a5e94"
+    },
+    "street_houses": {
+      "id": "street_houses",
+      "title": "Houses that read as houses",
+      "chapter": "Build",
+      "summary": "Mapped houses stand at storey height with eaves and windows, light up at night, and take one style for the world.",
+      "how": [
+        "Terrain options → House style",
+        "Or Building Builder → Style → Use for every house here"
+      ],
+      "action": "",
+      "button": "House style",
+      "key": "",
+      "open_hints": [
+        "Click House style"
+      ],
+      "world": "mtvernon",
+      "blurb": "A house OSM gives no height is one storey under 120 m² and two above, with its roof rising at its real pitch. Walls carry painted windows and a door, the roof runs out past the walls as eaves, and at night some windows glow and the street shows a warm light per house from the air. One style per world (craftsman, ranch, colonial, Victorian, cottage, farmhouse, modern, mission, adobe, industrial, trailer park) sets wall materials (siding, brick, board and batten, cedar shingle, stucco), roof shapes and materials (shingle, metal, clay tile), trim, shutters, chimneys and windows; each house varies inside it and OSM tags still win.",
+      "optional": false,
+      "status": "PASS",
+      "failures": [],
+      "image": "street_houses.jpg",
+      "image_run": "2026-11-27T12:33:06",
+      "image_commit": "09950bb"
     }
   },
   "last_run": {
-    "label": "tour_20261125-152357",
-    "generated": "2026-11-25T15:27:31",
-    "git_commit": "63a5e94",
+    "label": "tour_20261127-123043",
+    "generated": "2026-11-27T12:33:06",
+    "git_commit": "09950bb",
     "passed": 1,
     "total": 1,
     "video_secs": null

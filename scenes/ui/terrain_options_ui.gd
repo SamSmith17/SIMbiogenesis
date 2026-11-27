@@ -17,6 +17,7 @@ var _body: VBoxContainer = null
 var _roads_cb: CheckBox = null
 var _sites_cb: CheckBox = null
 var _buildings_cb: CheckBox = null
+var _house_style_opt: OptionButton = null
 var _water_cb: CheckBox = null
 var _camps_cb: CheckBox = null
 var _exclusion_r_spin: SpinBox = null
@@ -219,6 +220,27 @@ func _build_ui() -> void:
 		"Level landuse polygons (parking, industrial yards)", _on_sites_toggled)
 	_buildings_cb = _add_toggle(_body, "Show OSM buildings",
 		"Extrude building footprints inside the hi-res DEM square", _on_buildings_toggled)
+	var hs_row := HBoxContainer.new()
+	hs_row.add_theme_constant_override("separation", 6)
+	_body.add_child(hs_row)
+	var hs_lbl := Label.new()
+	hs_lbl.text = "House style"
+	hs_lbl.add_theme_font_size_override("font_size", UITheme.FONT_XS)
+	hs_lbl.add_theme_color_override("font_color", UITheme.C_TEXT_S)
+	hs_row.add_child(hs_lbl)
+	_house_style_opt = OptionButton.new()
+	_house_style_opt.name = "HouseStyle"
+	_house_style_opt.fit_to_longest_item = false
+	_house_style_opt.clip_text = true
+	_house_style_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_house_style_opt.tooltip_text = "How every mapped house in this world looks: walls, colours, roof, windows and night lights. OSM tags still win. Houses you styled in the Building Builder keep their own look."
+	for id in BuildingStylePacks.ids():
+		_house_style_opt.add_item(BuildingStylePacks.label(id))
+		_house_style_opt.set_item_metadata(_house_style_opt.item_count - 1, id)
+		_house_style_opt.set_item_tooltip(_house_style_opt.item_count - 1,
+			str(BuildingStylePacks.get_pack(id).get("blurb", "")))
+	_house_style_opt.item_selected.connect(_on_house_style_selected)
+	hs_row.add_child(_house_style_opt)
 	_water_cb = _add_toggle(_body, "Show OSM water",
 		"Drape rivers and lakes on terrain", _on_water_toggled)
 	_camps_cb = _add_toggle(_body, "Generate BRC camps",
@@ -655,6 +677,7 @@ func _sync_from_loader() -> void:
 	_set_cb(_roads_cb, bool(opts.get("flatten_roads", false)))
 	_set_cb(_sites_cb, bool(opts.get("flatten_landuse", false)))
 	_set_cb(_buildings_cb, bool(opts.get("show_buildings", true)))
+	_sync_house_style()
 	_set_cb(_water_cb, bool(opts.get("show_water", true)))
 	_set_cb(_camps_cb, bool(opts.get("generate_camps", true)))
 	_set_cb(_near_detail_cb, bool(opts.get("near_field_detail", true)))
@@ -956,6 +979,24 @@ func _on_roads_toggled(on: bool) -> void:
 func _on_sites_toggled(on: bool) -> void:
 	if _loader != null and _loader.has_method("set_flatten_landuse"):
 		_loader.call("set_flatten_landuse", on)
+
+
+func _sync_house_style() -> void:
+	if _house_style_opt == null or _loader == null or not _loader.has_method("get_street_style"):
+		return
+	var id := str(_loader.call("get_street_style"))
+	for i in _house_style_opt.item_count:
+		if str(_house_style_opt.get_item_metadata(i)) == id:
+			_house_style_opt.set_block_signals(true)
+			_house_style_opt.select(i)
+			_house_style_opt.set_block_signals(false)
+			return
+
+
+func _on_house_style_selected(idx: int) -> void:
+	if _loader == null or not _loader.has_method("set_street_style"):
+		return
+	_loader.call("set_street_style", str(_house_style_opt.get_item_metadata(idx)))
 
 
 func _on_buildings_toggled(on: bool) -> void:
