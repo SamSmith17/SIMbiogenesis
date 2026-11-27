@@ -2312,7 +2312,7 @@ func _launch_new_world(base_opts: Dictionary) -> void:
 	var nm := _name_edit.text.strip_edges() if _name_edit != null else ""
 	if _sel_builtin != null:
 		var map_ref := WorldStore.map_ref_from_definition(_sel_builtin, "")
-		var rec := WorldStore.create(map_ref, nm)
+		var rec := WorldStore.create_for_player(map_ref, nm)
 		var err := WorldLauncher.play(get_tree(), rec, base_opts)
 		if err != OK:
 			_status.text = I18n.f("Could not create the world (error {err}).", {"err": "%d" % err})
@@ -2329,7 +2329,7 @@ func _launch_new_world(base_opts: Dictionary) -> void:
 	if _refetch_chk != null and _refetch_chk.visible and _refetch_chk.button_pressed:
 		opts["force_refetch"] = true
 	var map := WorldLauncher.register_map(lat, lon, label, prefer)
-	var new_rec := WorldStore.create(map, nm)
+	var new_rec := WorldStore.create_for_player(map, nm)
 	_start_world_transition(new_rec, opts)
 
 

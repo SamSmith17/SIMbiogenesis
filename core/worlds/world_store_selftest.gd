@@ -26,7 +26,7 @@ extends SceneTree
 ## Run: Godot.exe.exe --headless --path . --script core/worlds/world_store_selftest.gd
 ## (--import first after adding class_names.)
 
-const EXPECTED_CHECKS := 110
+const EXPECTED_CHECKS := 111
 
 var _fails := 0
 var _checks := 0
@@ -291,6 +291,12 @@ func _test_store() -> void:
 	WorldPaths.clear_active()
 	# A brand-new world on the same map starts EMPTY.
 	var fresh := WorldStore.create(rec["map"], "", WorldPaths.STORAGE_DIR, wroot)
+	var wroot_p := wroot + "_tier"
+	var made_p := WorldStore.create_for_player(rec["map"], "made", wroot_p)
+	_check("a world the player makes starts at Engineer (F-022 D3); a plain create has no tier",
+		str(WorldStore.get_world(str(made_p["id"]), wroot_p).get("sim_fidelity", "")) == WorldStore.NEW_WORLD_TIER
+		and not WorldStore.get_world(str(fresh["id"]), wroot).has("sim_fidelity"))
+	WorldStore.remove_tree(wroot_p)
 	_check("new world on the same map: no data", WorldStore.data_files(fresh, wroot).is_empty())
 	_check("worlds_on_map counts all three", WorldStore.worlds_on_map(rec, wroot).size() == 3)
 	# Rename + names.

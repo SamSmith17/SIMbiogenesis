@@ -17,6 +17,8 @@ signal fork_edit_changed(active: bool)
 ## A game load or import replaced the graph while a fork was being edited:
 ## `graph` is the fork as it stood, so its edits are not lost.
 signal fork_edit_interrupted(fork_id: String, graph: Dictionary)
+## The world's sim detail tier changed (F-022): Settings and the timeline chip.
+signal sim_fidelity_changed(tier_id: String)
 
 # ---------------------------------------------------------------------------
 # Mission-control color palette — redirected to UITheme (single source of
@@ -592,6 +594,8 @@ func _ready() -> void:
 	focus_mode = Control.FOCUS_ALL
 	model = GraphModel.new()
 	model.changed.connect(_on_model_changed)
+	# F-022 D3: a world with no saved graph yet starts at its record's tier.
+	_sim_fidelity = _world_record_tier()
 	_history = _HISTORY_SCRIPT.new()
 	_ha_linker = _LINKER_SCRIPT.new()
 	_ha_linker.name = "HAEntityLinker"
@@ -1875,7 +1879,11 @@ func flush_world_state() -> void:
 	if Engine.is_editor_hint():
 		return
 	if _npc_population != null and model != null:
+		# The people's state is sim data: written inside the sim-write bracket,
+		# or every world save (180 s) moved user_rev and cut the rendered ranges.
+		_begin_sim_writes()
 		_npc_population.persist_all_now(model)
+		_end_sim_writes()
 	_autosave_pending = true
 	_flush_graph_autosave()
 
@@ -13259,6 +13267,12 @@ func _open_display_settings() -> void:
 
 const _FLOW_PANEL := preload("res://system_graph/graph_flow_style_panel.gd")
 var _flow_style: Dictionary = {}
+## The world's sim detail tier (F-022, SimFidelity). Saved with the world;
+## a world with nothing saved runs FULL = exactly as before tiers existed.
+var _sim_fidelity: String = SimFidelity.FULL
+## A custom tier's own record ({id, name, levels}), saved with the world so a
+## shared world keeps its levels whatever the opener's library holds.
+var _sim_fidelity_custom: Dictionary = {}
 var _flow_style_panel: PopupPanel = null
 
 
@@ -13277,6 +13291,53 @@ func _flow_style_default() -> Dictionary:
 
 ## Set the graph's flow style (a sparse or full dict). `save_default` also
 ## makes it the default for graphs without their own.
+func sim_fidelity() -> String:
+	return _sim_fidelity
+
+
+func sim_fidelity_custom() -> Dictionary:
+	return _sim_fidelity_custom.duplicate(true)
+
+
+func sim_fidelity_levels() -> Dictionary:
+	return SimFidelity.levels_of(_sim_fidelity, _sim_fidelity_custom)
+
+
+## The flat numbers a runner reads for its context (render | challenge |
+## experiment | simkit | live).
+func sim_fidelity_preset(context: String) -> Dictionary:
+	return SimFidelity.preset(sim_fidelity_levels(), context)
+
+
+## What a result carries (D2).
+func sim_fidelity_stamp() -> Dictionary:
+	return SimFidelity.stamp(_sim_fidelity, _sim_fidelity_custom)
+
+
+func sim_fidelity_label() -> String:
+	return SimFidelity.label(_sim_fidelity, _sim_fidelity_custom)
+
+
+## Set the world's tier. `custom` = the custom tier's record when `tier_id` is
+## "custom:<id>". The rendered ranges were made at the old tier: dropped.
+func set_sim_fidelity(tier_id: String, custom: Dictionary = {}) -> void:
+	var t := SimFidelity.from_string(tier_id)
+	var c := SimFidelity.clean_custom(custom) if t.begins_with(SimFidelity.CUSTOM + ":") and not custom.is_empty() else {}
+	if t.begins_with(SimFidelity.CUSTOM + ":") and c.is_empty():
+		c = SimFidelity.find_custom(t)
+		if c.is_empty():
+			t = SimFidelity.FULL
+	if t == _sim_fidelity and c == _sim_fidelity_custom:
+		return
+	_sim_fidelity = t
+	_sim_fidelity_custom = c
+	_fid_live = {}
+	apply_fidelity_to_engines()
+	invalidate_sim_render_all()
+	_mark_dirty_for_autosave()
+	sim_fidelity_changed.emit(_sim_fidelity)
+
+
 func set_flow_style(style: Dictionary, save_default: bool = true) -> void:
 	_flow_style = GraphFlowStyle.to_sparse(GraphFlowStyle.resolve(style))
 	if save_default:
@@ -16072,6 +16133,39 @@ func _ensure_desire_overlay() -> void:
 	_desire_overlay.call("set_heat", payload.get("texture"))
 
 
+## F-022 Phase 2: the world's tier reaches the flow engine (live step grid,
+## greenhouse cadence) and the people (full-tier budget). LIVE mode (HA is
+## authoritative) and multiplayer replicas step as Full.
+var _fid_live: Dictionary = {}
+
+
+## The tier the active world's record starts it at (D3: a world the player
+## made since tiers is Engineer; every other world has no key = Full). The
+## graph save's own key wins once the world has been saved.
+func _world_record_tier() -> String:
+	var wid := WorldPaths.active_world_id()
+	if wid.is_empty():
+		return SimFidelity.FULL
+	var rec := WorldStore.get_world(wid, WorldPaths.active_root()) if not WorldPaths.active_root().is_empty() else WorldStore.get_world(wid)
+	var t := SimFidelity.from_string(rec.get("sim_fidelity", SimFidelity.FULL))
+	return t if SimFidelity.NAMED.has(t) else SimFidelity.FULL
+
+
+func apply_fidelity_to_engines() -> void:
+	if _fid_live.is_empty():
+		_fid_live = sim_fidelity_preset("live")
+	var live_on := false
+	var sm: Node = get_node_or_null("/root/SimMode")
+	if sm != null and sm.has_method("is_live"):
+		live_on = bool(sm.call("is_live"))
+	var full := live_on or _mp_is_replica()
+	if _resource_flow != null:
+		_resource_flow.set("live_min_step_h", 0.0 if full else float(_fid_live.get("flow_step_h", 0.0)))
+		_resource_flow.set("gh_cadence_h", 0.0 if full else float(_fid_live.get("gh_cadence_h", 0.0)))
+	if _npc_population != null:
+		_npc_population.fidelity_max_full = -1 if full else int(_fid_live.get("people_max_full", -1))
+
+
 func _tick_resource_flow_ambient(delta: float) -> void:
 	# Multiplayer: the HOST owns the simulation. Before this guard every client
 	# independently ran its own flow engine and population sim off its synced
@@ -16088,6 +16182,7 @@ func _tick_resource_flow_ambient(delta: float) -> void:
 		return
 	if _resource_flow == null:
 		return
+	apply_fidelity_to_engines()
 	# Challenge bake/playback: the ChallengeBakeEngine owns the flow engine —
 	# the ambient tick would either rewind tank specs mid-bake (frozen clock →
 	# scrub-read) or double-step them during playback.
@@ -18742,6 +18837,8 @@ func collect_save_state() -> Dictionary:
 		"view_filter": GraphDomainFilter.to_array(_domain_shown),
 		"view_filter_unwired": _domain_unwired,
 		"flow_style": _flow_style.duplicate(),
+		"sim_fidelity": _sim_fidelity,
+		"sim_fidelity_custom": _sim_fidelity_custom.duplicate(true),
 		"flows_channel": str(_graph_canvas.get("flows_channel")) if _graph_canvas != null else "",
 		"flows_window": str(_graph_canvas.get("flows_window")) if _graph_canvas != null else "now",
 		"flows_shape": str(_graph_canvas.get("flows_shape")) if _graph_canvas != null else "column",
@@ -18973,6 +19070,18 @@ func apply_save_state(data: Dictionary, options: Dictionary = {}) -> void:
 		_sync_3d_menu_checks()
 	set_domain_filter(GraphDomainFilter.from_array(data.get("view_filter", [])),
 		bool(data.get("view_filter_unwired", true)))
+	# F-022: absent = FULL (a world from before tiers runs exactly as it did).
+	var sft := SimFidelity.from_string(data.get("sim_fidelity", _world_record_tier()))
+	var sfc: Variant = data.get("sim_fidelity_custom", {})
+	if sft.begins_with(SimFidelity.CUSTOM + ":") and not (sfc is Dictionary and not (sfc as Dictionary).is_empty()):
+		sft = SimFidelity.FULL
+	var sfc_d: Dictionary = SimFidelity.clean_custom(sfc) if sft.begins_with(SimFidelity.CUSTOM + ":") else {}
+	if sft != _sim_fidelity or sfc_d != _sim_fidelity_custom:
+		_sim_fidelity = sft
+		_sim_fidelity_custom = sfc_d
+		_fid_live = {}
+		apply_fidelity_to_engines()
+		sim_fidelity_changed.emit(_sim_fidelity)
 	var fsv: Variant = data.get("flow_style", {})
 	_flow_style = GraphFlowStyle.to_sparse(GraphFlowStyle.resolve(fsv)) \
 		if fsv is Dictionary and not (fsv as Dictionary).is_empty() else {}

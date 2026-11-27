@@ -3042,7 +3042,7 @@ func _update_mode_chips() -> void:
 	_mode_chip.add_theme_color_override("font_color", mcol)
 	if _data_chip != null:
 		var prov := int(_td.call("playhead_provenance"))
-		_data_chip.text = "● " + String(_td.call("provenance_label", prov))
+		_data_chip.text = "● " + String(_td.call("provenance_label", prov)) + _rendered_tier_suffix(prov)
 		var dcol := C_TEXT_S
 		match prov:
 			0: dcol = C_GREEN     # REAL
@@ -3051,6 +3051,28 @@ func _update_mode_chips() -> void:
 			3: dcol = C_GOLD      # RECORDED
 			4: dcol = C_GREEN     # RENDERED (the sim pre-render's cache)
 		_data_chip.add_theme_color_override("font_color", dcol)
+
+
+## F-022: a rendered range made at a coarser sim detail says so on the chip
+## ("● RENDERED · Sketch"); Full says nothing (as before tiers).
+func _rendered_tier_suffix(prov: int) -> String:
+	if prov != 4 or _main == null:
+		return ""
+	var ui_layer := get_parent()
+	var gv: Node = ui_layer.get_node_or_null("SystemGraphView") if ui_layer != null else null
+	if gv == null or not gv.has_method("sim_renderer"):
+		return ""
+	var r: Node = gv.call("sim_renderer")
+	var cache: Object = r.get("cache") if r != null else null
+	if cache == null or not _main.has_method("get_absolute_hours"):
+		return ""
+	var rd: Dictionary = cache.call("range_at", float(_main.call("get_absolute_hours")))
+	var tier := str(rd.get("tier", SimFidelity.FULL))
+	if tier == SimFidelity.FULL:
+		return ""
+	if tier == str(gv.call("sim_fidelity")):
+		return " · " + str(gv.call("sim_fidelity_label"))
+	return " · " + SimFidelity.label(tier)
 
 
 ## 💾 opens the WORLD panel (scenes/ui/world_panel.gd), which replaced the

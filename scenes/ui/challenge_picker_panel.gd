@@ -290,12 +290,16 @@ func _make_card(def: ChallengeDef, lat_lon: Dictionary, active_id: String) -> Pa
 	title.add_theme_font_size_override("font_size", UITheme.FONT_MD)
 	head.add_child(title)
 
+	# F-022: a pre-baked challenge runs at the world's sim detail, so its best
+	# is that tier's board; a realtime one runs live (Full).
+	var rank := _board_rank(def)
 	var best := HighScoreStoreScript.best_score(
 			float(lat_lon.get("lat", 0.0)),
 			float(lat_lon.get("lon", 0.0)),
-			def.id)
+			def.id, rank)
 	var best_lbl := Label.new()
-	best_lbl.text = (I18n.f("Best: {best}", {"best": UiText.thousands(int(round(best)))})) if best > 0.01 else "Best: —"
+	var board := "" if rank == SimFidelity.FULL else " (%s)" % SimFidelity.label(rank)
+	best_lbl.text = (I18n.f("Best{board}: {best}", {"board": board, "best": UiText.thousands(int(round(best)))})) 		if best > 0.01 else I18n.f("Best{board}: —", {"board": board})
 	best_lbl.add_theme_color_override("font_color", C_TEXT_M)
 	best_lbl.add_theme_font_size_override("font_size", UITheme.FONT_XS)
 	head.add_child(best_lbl)
@@ -450,6 +454,17 @@ func _set_picker_visible(on: bool) -> void:
 		_panel.visible = on
 	if on:
 		UiFit.keep_fitted(_panel, PANEL_SIZE)
+
+
+func _board_rank(def: ChallengeDef) -> String:
+	if def == null or not def.is_prebake():
+		return SimFidelity.FULL
+	if _main_node == null:
+		_main_node = _timeline.get("_main") if _timeline != null else null
+	var gv: Node = _main_node.find_child("SystemGraphView", true, false) if _main_node != null else null
+	if gv == null or not gv.has_method("sim_fidelity"):
+		return SimFidelity.FULL
+	return str(SimFidelity.stamp_for(str(gv.call("sim_fidelity")), gv.call("sim_fidelity_custom"), "challenge")["rank"])
 
 
 func _runner() -> Node:

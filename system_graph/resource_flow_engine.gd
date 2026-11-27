@@ -152,6 +152,20 @@ var _gh_state: Dictionary = {}
 var _gh_models: Dictionary = {}
 var _gh_climate: Dictionary = {}
 var _gh_last_h: Dictionary = {}
+## F-022 Phase 2 (plans/SIM_FIDELITY_PLAN.md). Set by SystemGraphView from
+## the world's sim detail tier; 0 = Full = exactly as before tiers.
+## live_min_step_h: the live tick steps the resources only on this grid
+## (absolute hours); between grid instants tanks HOLD their last value (D5).
+var live_min_step_h := 0.0
+## gh_cadence_h: a greenhouse's climate is solved only when this grid is
+## crossed (live and offline alike); its outputs hold between solves and the
+## next solve's dt covers the gap.
+var gh_cadence_h := 0.0
+## People demand set by the ticks between coarse live steps, time-weighted,
+## so a step bills the mean, not the last tick's (as SimBakeStepper does).
+var _live_dem_acc: Dictionary = {}
+var _live_dem_h := 0.0
+var _live_dem_t := -1.0
 
 ## Terraced fields (a plant with specs.terrace_id, TerraceField): per node the
 ## water in each paddy (L, highest first), the crop standing in the field
@@ -825,6 +839,21 @@ func tick(delta: float) -> void:
 	if abs_hours < 0.0:
 		return
 
+	# F-022: a coarse live tier steps only on its grid. Between grid instants
+	# nothing moves (tanks hold, wire flows keep their last values); the
+	# people's demand of every tick is folded into the next step's mean.
+	var coarse := live_min_step_h > 0.0 and _last_abs_hours >= 0.0 \
+			and abs_hours >= _last_abs_hours - 1e-6
+	if coarse:
+		_live_demand_accumulate(abs_hours)
+		var target := SimFidelity.grid_point(abs_hours, live_min_step_h)
+		if target <= _last_abs_hours + 1e-9:
+			return
+		abs_hours = target
+	elif live_min_step_h <= 0.0 and not _live_dem_acc.is_empty():
+		_live_dem_acc.clear()
+		_live_dem_h = 0.0
+
 	_conn_flow.clear()
 	if _model != null:
 		for conn: Dictionary in _model.connections:
@@ -843,8 +872,14 @@ func tick(delta: float) -> void:
 		_refresh_hydro_telemetry_readonly()
 	else:
 		if dt_hours > 0.0:
+			var last_dem: Dictionary = {}
+			if coarse:
+				last_dem = _live_demand_apply_mean()
 			_simulate_step(abs_hours, dt_hours)
 			_ledger_step(dt_hours)
+			if coarse:
+				for iid in last_dem:
+					_habitat_demand[iid] = last_dem[iid]
 		else:
 			_read_all_tanks_at(abs_hours)
 			# Clock frozen (Elev noon-lock / pause) — Test Inflow still fills
@@ -874,6 +909,48 @@ func step_at(abs_hours: float, dt_hours: float) -> void:
 	else:
 		_read_all_tanks_at(abs_hours)
 	_last_abs_hours = abs_hours
+
+
+## Time-weight the people's demand set since the last call (F-022 live).
+func _live_demand_accumulate(abs_hours: float) -> void:
+	if _live_dem_t < 0.0 or abs_hours < _live_dem_t:
+		_live_dem_t = abs_hours
+		return
+	var w := abs_hours - _live_dem_t
+	_live_dem_t = abs_hours
+	if w <= 0.0 or _habitat_demand.is_empty():
+		return
+	_live_dem_h += w
+	for iid in _habitat_demand:
+		var rates: Variant = _habitat_demand[iid]
+		if not (rates is Dictionary):
+			continue
+		var a: Dictionary = _live_dem_acc.get(iid, {})
+		for k in rates:
+			var v: Variant = (rates as Dictionary)[k]
+			if v is float or v is int:
+				a[k] = float(a.get(k, 0.0)) + float(v) * w
+		_live_dem_acc[iid] = a
+
+
+## Put the time-weighted mean demand in place for one coarse step; returns
+## the latest values so the caller can put them back after the step.
+func _live_demand_apply_mean() -> Dictionary:
+	var last := {}
+	if _live_dem_h > 1e-9:
+		for iid in _live_dem_acc:
+			var cur: Variant = _habitat_demand.get(iid, null)
+			if not (cur is Dictionary):
+				continue
+			last[iid] = cur
+			var mean := (cur as Dictionary).duplicate()
+			var a: Dictionary = _live_dem_acc[iid]
+			for k in a:
+				mean[k] = float(a[k]) / _live_dem_h
+			_habitat_demand[iid] = mean
+	_live_dem_acc.clear()
+	_live_dem_h = 0.0
+	return last
 
 
 func _get_abs_hours() -> float:
@@ -1728,6 +1805,9 @@ func _process_greenhouse(item: Dictionary, dt_hours: float, abs_hours: float) ->
 	if not _gh_state.has(cid) or last < 0.0 or abs_hours - last > 6.0:
 		_gh_state[cid] = GreenhouseClimate.initial_state(m, t_out, rh_out, doy)
 	elif abs_hours < last - 1e-4:
+		return
+	elif gh_cadence_h > 0.0 and not SimFidelity.flow_due(abs_hours, last, gh_cadence_h):
+		# F-022: solved on its own grid; the climate and loads hold until then.
 		return
 	var dt := clampf(abs_hours - last, 0.0, 6.0) if last >= 0.0 else dt_hours
 	_gh_last_h[cid] = abs_hours

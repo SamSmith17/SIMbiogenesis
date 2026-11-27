@@ -1586,6 +1586,7 @@ func _add_key_row(parent: Control, label_text: String, placeholder: String,
 
 func _build_gameplay_tab(tabs: TabContainer) -> void:
 	var v := _make_tab(tabs, "Gameplay")
+	_build_sim_detail_section(v)
 	_add_section_lbl(v, "Simulation rules")
 	_survival        = _add_check(v, "Survival mechanics active", _on_survival)
 	_survival_status = _add_status_label(v, "")
@@ -1623,6 +1624,184 @@ func _build_gameplay_tab(tabs: TabContainer) -> void:
 	reset_routes.focus_mode = Control.FOCUS_NONE
 	reset_routes.pressed.connect(_on_reset_all_autoroutes)
 	v.add_child(reset_routes)
+
+
+# ---------------------------------------------------------------------------
+# Sim detail (F-022): the world's tier, every system's level, custom tiers.
+# ---------------------------------------------------------------------------
+
+var _sf_tier_opt: OptionButton = null
+var _sf_tier_ids: Array = []
+var _sf_rows: Dictionary = {}     # system id -> OptionButton
+var _sf_hints: Dictionary = {}    # system id -> Label
+var _sf_summary: Label = null
+var _sf_name: LineEdit = null
+var _sf_syncing := false
+
+
+func _sf_graph_view() -> Node:
+	var mn := SimSettingsController.main_node if is_instance_valid(SimSettingsController) else null
+	return mn.find_child("SystemGraphView", true, false) if mn != null else null
+
+
+func _build_sim_detail_section(v: VBoxContainer) -> void:
+	_add_section_lbl(v, "Sim detail (this world)")
+	_sf_tier_opt = _add_option(v, "Tier", [], func(i: int) -> void: _on_sf_tier(i))
+	_sf_tier_opt.name = "sim_detail_tier"
+	_sf_summary = _add_hint(v, "")
+	_sf_summary.set_meta("keep_wrap", true)
+	for sys in SimFidelity.SYSTEMS:
+		var sd: Dictionary = sys
+		var sid := str(sd["id"])
+		var labels: Array = []
+		for l in sd["levels"] as Array:
+			labels.append(str((l as Dictionary)["label"]))
+		var opt := _add_option(v, str(sd["label"]), labels, func(i: int) -> void: _on_sf_level(sid, i))
+		opt.name = "sim_detail_" + sid
+		_sf_rows[sid] = opt
+		var h := _add_hint(v, "")
+		h.set_meta("keep_wrap", true)
+		_sf_hints[sid] = h
+	var save_row := HBoxContainer.new()
+	save_row.add_theme_constant_override("separation", 6)
+	_sf_name = LineEdit.new()
+	_sf_name.placeholder_text = "Name for these settings"
+	_sf_name.custom_minimum_size = Vector2(220, 0)
+	_sf_name.name = "sim_detail_name"
+	save_row.add_child(_sf_name)
+	var save_btn := Button.new()
+	save_btn.text = "Save as tier"
+	save_btn.name = "sim_detail_save"
+	save_btn.tooltip_text = "Keep these levels as one of your own tiers (every world can use it)"
+	save_btn.focus_mode = Control.FOCUS_NONE
+	save_btn.pressed.connect(_on_sf_save)
+	save_row.add_child(save_btn)
+	var forget_btn := Button.new()
+	forget_btn.text = "Forget"
+	forget_btn.name = "sim_detail_forget"
+	forget_btn.tooltip_text = "Remove the selected tier of yours from your library"
+	forget_btn.focus_mode = Control.FOCUS_NONE
+	forget_btn.pressed.connect(_on_sf_forget)
+	save_row.add_child(forget_btn)
+	v.add_child(save_row)
+	var live := _add_hint(v, "These levels apply to live play, Render, challenges, Compare and design runs (Live mode with Home Assistant always runs full detail). Results are kept apart per tier.")
+	live.set_meta("keep_wrap", true)
+	var gv := _sf_graph_view()
+	if gv != null and gv.has_signal("sim_fidelity_changed") and not gv.is_connected("sim_fidelity_changed", _sf_refresh_any):
+		gv.connect("sim_fidelity_changed", _sf_refresh_any)
+	_sf_refresh()
+
+
+func _sf_refresh_any(_t: Variant = null) -> void:
+	_sf_refresh()
+
+
+func _sf_refresh() -> void:
+	if _sf_tier_opt == null:
+		return
+	_sf_syncing = true
+	var gv := _sf_graph_view()
+	var cur := str(gv.call("sim_fidelity")) if gv != null and gv.has_method("sim_fidelity") else SimFidelity.FULL
+	var cur_custom: Dictionary = gv.call("sim_fidelity_custom") if gv != null and gv.has_method("sim_fidelity_custom") else {}
+	var levels := SimFidelity.levels_of(cur, cur_custom)
+	_sf_tier_opt.clear()
+	_sf_tier_ids.clear()
+	for t in SimFidelity.NAMED:
+		_sf_tier_opt.add_item(SimFidelity.label(str(t)))
+		_sf_tier_ids.append(str(t))
+	for c in SimFidelity.load_library():
+		_sf_tier_opt.add_item(str((c as Dictionary)["name"]))
+		_sf_tier_ids.append(str((c as Dictionary)["id"]))
+	if cur.begins_with(SimFidelity.CUSTOM + ":") and not _sf_tier_ids.has(cur):
+		_sf_tier_opt.add_item(str(cur_custom.get("name", "Custom")) + " (this world)")
+		_sf_tier_ids.append(cur)
+	_sf_tier_opt.select(maxi(_sf_tier_ids.find(cur), 0))
+	for sid in _sf_rows:
+		var opt: OptionButton = _sf_rows[sid]
+		opt.select(SimFidelity.level_index(str(sid), str(levels[sid])))
+		var lvl := SimFidelity.level(str(sid), str(levels[sid]))
+		var h: Label = _sf_hints[sid]
+		var where := "" if not (SimFidelity.APPLIED_IN.get(sid, []) as Array).is_empty() else " (not used yet)"
+		h.text = str(lvl.get("hint", "")) + where
+	var rank := SimFidelity.rank_tier(levels)
+	var blurb := str(SimFidelity.BLURBS.get(cur, ""))
+	if blurb.is_empty():
+		if rank != SimFidelity.CUSTOM:
+			blurb = "Your own levels. Results rank with %s." % SimFidelity.label(rank)
+		else:
+			blurb = "Your own levels, coarser than Sketch somewhere: results go on their own Custom board."
+	_sf_summary.text = blurb
+	_sf_syncing = false
+
+
+func _on_sf_tier(i: int) -> void:
+	if _sf_syncing or i < 0 or i >= _sf_tier_ids.size():
+		return
+	var gv := _sf_graph_view()
+	if gv == null or not gv.has_method("set_sim_fidelity"):
+		return
+	var id := str(_sf_tier_ids[i])
+	var custom: Dictionary = {}
+	if id.begins_with(SimFidelity.CUSTOM + ":"):
+		custom = SimFidelity.find_custom(id)
+		if custom.is_empty():
+			custom = gv.call("sim_fidelity_custom")
+	gv.call("set_sim_fidelity", id, custom)
+	_sf_refresh()
+
+
+func _on_sf_level(sid: String, i: int) -> void:
+	if _sf_syncing:
+		return
+	var gv := _sf_graph_view()
+	if gv == null or not gv.has_method("set_sim_fidelity"):
+		return
+	var levels: Dictionary = gv.call("sim_fidelity_levels")
+	var ids := SimFidelity.level_ids(sid)
+	if i < 0 or i >= ids.size():
+		return
+	levels[sid] = ids[i]
+	# Back on a named tier's exact levels: that tier, not a custom copy.
+	for t in SimFidelity.NAMED:
+		if SimFidelity.levels_of(str(t)) == SimFidelity.clean_levels(levels):
+			gv.call("set_sim_fidelity", str(t))
+			_sf_refresh()
+			return
+	var cur := str(gv.call("sim_fidelity"))
+	var cur_c: Dictionary = gv.call("sim_fidelity_custom")
+	var id := cur if cur.begins_with(SimFidelity.CUSTOM + ":") else SimFidelity.CUSTOM + ":world"
+	var tname := str(cur_c.get("name", "Custom")) if cur.begins_with(SimFidelity.CUSTOM + ":") else "Custom"
+	gv.call("set_sim_fidelity", id, {"id": id, "name": tname, "levels": levels})
+	_sf_refresh()
+
+
+func _on_sf_save() -> void:
+	var gv := _sf_graph_view()
+	if gv == null or not gv.has_method("set_sim_fidelity"):
+		return
+	var tname := _sf_name.text.strip_edges() if _sf_name != null else ""
+	if tname.is_empty():
+		tname = "My tier"
+	var t := SimFidelity.save_custom(tname, gv.call("sim_fidelity_levels"))
+	gv.call("set_sim_fidelity", str(t["id"]), t)
+	if _sf_name != null:
+		_sf_name.text = ""
+	_sf_refresh()
+
+
+func _on_sf_forget() -> void:
+	var gv := _sf_graph_view()
+	if gv == null:
+		return
+	var cur := str(gv.call("sim_fidelity"))
+	if not cur.begins_with(SimFidelity.CUSTOM + ":") or SimFidelity.find_custom(cur).is_empty():
+		return
+	SimFidelity.forget_custom(cur)
+	# The world keeps running at those levels as its own (unsaved) copy.
+	var c: Dictionary = gv.call("sim_fidelity_custom")
+	c["id"] = SimFidelity.CUSTOM + ":world"
+	gv.call("set_sim_fidelity", str(c["id"]), c)
+	_sf_refresh()
 
 
 ## Sound: on the Interface page (it used to sit in the middle of Gameplay).
