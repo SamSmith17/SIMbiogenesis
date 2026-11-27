@@ -613,7 +613,11 @@ static func _run_cards_aurora(h: Node, gm: GlobeMode, shots_dir: String) -> int:
 	gm.select_point(MV_LAT, MV_LON)
 	await tree.process_frame
 	t = gm.layer_text()
-	fails += _report("card: the aurora line says it was overhead", t.contains("Aurora: Kp 8.3") and t.contains("overhead"), t.replace("\n", " | "))
+	# 03:00 UTC is 20:00 at Mount Vernon, an hour and more before magnetic
+	# midnight: the storm is high in the sky there then and overhead later that
+	# night (aurora_sky_check pins 23:30).
+	fails += _report("card: the aurora line says it was seen high or overhead", t.contains("Aurora: Kp 8.3")
+		and (t.contains("overhead") or t.contains("high in the sky")), t.replace("\n", " | "))
 	# Now: OVATION.
 	gm.globe.time_provider = tp
 	waited = 0

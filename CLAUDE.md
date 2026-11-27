@@ -8484,29 +8484,55 @@ figshare bot check and its tiles are an undocumented staging server).
     keyless, 0.5° cells cached in user://globe_cache/power/; mean wind
     power at 100 m = log law from 50 m + a Rayleigh spread).
   - **Aurora.** `AuroraModel` (pure) is a Kp-driven oval in a centred-dipole
-    frame (pole 80.8° N 72.6° W, IGRF epoch 2025): equatorward edge at
-    magnetic midnight 66 − 2.2·Kp, 9° higher at noon, wider and brighter
-    toward midnight — fit to the usual Kp rules of thumb, not physics.
+    frame (pole 80.8° N 72.6° W, IGRF epoch 2025): equatorward EMISSION edge
+    at magnetic midnight 66.5 − 2·Kp, 9° higher at noon, wider and brighter
+    toward midnight — a simplified shape, not physics.
     `core/globe/aurora.gdshaderinc` is its MIRROR (globe_selftest reads its
-    constants) and adds curtains (folds along the oval + fine rays).
+    constants, incl. `EXT_K` and `VISIBLE`).
+    - ⚠ **The "Kp → how far south" rule of thumb (Kp 3 → 59°) is a VIEWLINE,
+      not where the light is** (F-024, 2026-11-27). Used as the emission
+      edge (66 − 2.2·Kp) with a horizon that reaches ~9° further, Mount
+      Vernon (53.7° magnetic) and Berlin (52.2°) had a horizon aurora on
+      every Kp 2 night. The oval moved poleward; looking along the horizon
+      supplies the viewline.
+    - From the ground: `sky_strength(lat, lon, bearing, elev, kp, sun)` =
+      the oval where the ray reaches 110 km × `extinction(elev)`
+      (exp(−0.15·(air mass − 1)), Kasten & Young). `seen_from` = overhead,
+      then toward the pole at 30°, then at 4 / 8 / 15° (`LOW_ELEVS`), all
+      with extinction. Mount Vernon: nothing up to Kp 3 even at 0.5°, low
+      toward the pole at Kp 5, overhead at Kp 8.3 (May 2024) and 9.
+    - The ground sky has its OWN curtains (`aur_ground_curtain`, used only
+      by `aurora_sky`): two sets of thin sheets inside the shared band
+      (0.85° and 1.9° apart in magnetic latitude), folded along magnetic
+      longitude on a tens-of-seconds scale, fine field-aligned rays,
+      patches that pulse; a sheet widens toward the horizon so far
+      curtains do not flicker (the sky shader has no derivatives). Six
+      heights 100–260 km (green peak ~112 km with a sharp lower border, red
+      above 200). No horizon boost: extinction dims the last degrees, and a
+      sky fainter than `VISIBLE` (smoothstep from 0.35×) draws nothing. The
+      brightness floor is gone (`(Kp + 0.5)/5` clamped at 0). The globe's
+      shells (`aurora_at`) and curtain sheets (`aur_fold`, `aurora_band`)
+      are unchanged and follow the same oval.
     `SpaceWeatherService` (autoload `SpaceWeather`): Kp from NOAA SWPC (last
     week + 3-day forecast, 30 min refresh), older from GFZ Potsdam (one
     month per request, cached in user://globe_cache/kp/), beyond the
     forecast an assumed quiet Kp 2 (said so); the OVATION nowcast near the
-    present (10 min refresh; below 5 % is not drawn). Globe: two additive
+    present (10 min refresh; below 5 % is not drawn). The aurora follows
+    the SIM clock, so a historical storm stays a storm. Globe: two additive
     shells (green ~110 km, red ~230 km) on the night side, "Aurora" toggle
     (`[globe] aurora`). Ground: `AuroraSky` (Main child) pushes the sky
-    shader's aurora uniforms twice a second from the sim clock; the sky
-    follows each ray to 105 / 150 / 230 km and reads the oval at the point
-    below, so a distant oval sits low on the poleward horizon and a storm
-    fills the sky; drawn after dark, under cirrus and clouds. Settings →
-    Stars & Planets → Aurora (`[aurora] sky`, `brightness`). ⚠ Emission
-    colours are LINEAR: a little red or blue in the green turns it grey
-    when dim (the first cut read as grey fog).
-  - Checks: `--capture=globe` (61), `tools\harness.ps1 -World mtvernon
+    shader's aurora uniforms twice a second from the sim clock; drawn after
+    dark, under cirrus and clouds. Settings → Stars & Planets → Aurora
+    (`[aurora] sky`, `brightness`). ⚠ Emission colours are LINEAR: a little
+    red or blue in the green turns it grey when dim (the first cut read as
+    grey fog).
+  - Checks: `globe_selftest` (243, `_test_aurora_from_ground`),
+    `--capture=globe` (61), `tools\harness.ps1 -World mtvernon
     -RunScript res://tools/checks/aurora_sky_check.gd -Label aurora_sky`
     (the 10–11 May 2024 storm from the GFZ archive: overhead, shots north,
-    up and south; a quiet night not seen; Settings off).
+    up and south; a quiet night not seen; forced Kp 2 / 5 / 9 shots, each
+    against the same sky with the aurora off: nothing at Kp 2 at 3°, green
+    low in the north at Kp 5, more at Kp 9; Settings off).
 
 ## Headless sim kernel + the AI simulation server (core/simkit/, tools/simkit_mcp/, 2026-11-11)
 

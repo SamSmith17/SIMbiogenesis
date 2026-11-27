@@ -11,19 +11,27 @@ extends RefCounted
 ##   POLE_LON (IGRF-14, epoch 2025: 80.8° N, 72.6° W). Magnetic latitude
 ##   from the dipole axis; magnetic local time from the angle round the axis
 ##   between the point and the sub-solar point (noon = toward the Sun).
-## - The oval (both hemispheres, mirrored): its equatorward edge at magnetic
-##   midnight is EQ_MID0 − EQ_PER_KP·Kp (Kp 3 → 59°, Kp 6 → 53°, Kp 9 →
-##   46°: the usual "Kp → how far south" rule of thumb), EQ_NOON higher on
-##   the day side; its width grows with Kp and is thinnest at noon; it is
-##   brightest toward midnight. This is a simplified Feldstein-oval shape fit
-##   to those rules of thumb, not a physics model — for the real thing near
-##   the present the layer uses NOAA SWPC's OVATION nowcast instead.
+## - The oval (both hemispheres, mirrored): its equatorward EMISSION edge at
+##   magnetic midnight is EQ_MID0 − EQ_PER_KP·Kp (Kp 2 → 62.5°, Kp 5 →
+##   56.5°, Kp 9 → 48.5°), EQ_NOON higher on the day side; its width grows with Kp
+##   and is thinnest at noon; it is brightest toward midnight. The usual
+##   "Kp → how far south can you see it" rule of thumb (Kp 3 → 59°, Kp 9 →
+##   46°) is a VIEWLINE: someone that far south sees the edge low over the
+##   poleward horizon, ~8–10° of latitude away. Looking along the horizon
+##   (`sky_strength`) supplies that distance, so the oval itself sits poleward
+##   of the rule of thumb (F-024: with the viewline used as the emission edge,
+##   Mount Vernon at 53.7° magnetic had a horizon aurora on every Kp 2 night).
+##   A simplified Feldstein-oval shape, not a physics model — near the present
+##   the layer uses NOAA SWPC's OVATION nowcast instead.
+## - From the ground the light is dimmed by the air it crosses:
+##   exp(−EXT_K·(air mass − 1)), Kasten & Young 1989 air mass, so the last
+##   few degrees over the horizon fade instead of brightening.
 ## - Strength ~0..1.5; ~0.2 is about where a dark-sky eye starts to see it.
 
 const POLE_LAT := 80.8
 const POLE_LON := -72.6
-const EQ_MID0 := 66.0
-const EQ_PER_KP := 2.2
+const EQ_MID0 := 66.5
+const EQ_PER_KP := 2.0
 const EQ_NOON := 9.0
 const WIDTH0 := 4.0
 const WIDTH_PER_KP := 0.6
@@ -36,6 +44,11 @@ const VISIBLE := 0.2
 const OVATION_FULL := 30.0
 ## OVATION probability (%) below which nothing is drawn.
 const OVATION_MIN := 5.0
+## Extinction toward the horizon, per air mass beyond the zenith's (natural
+## log; ~0.16 mag per air mass, a clear rural night with some haze).
+const EXT_K := 0.15
+## Elevations (degrees) `seen_from` looks at low over the poleward horizon.
+const LOW_ELEVS := [4.0, 8.0, 15.0]
 
 
 static func pole_dir() -> Vector3:
@@ -75,7 +88,7 @@ static func strength(p: Vector3, kp: float, sun: Vector3, pole: Vector3 = pole_d
 	var w := width(kp, phi)
 	var c := edge_lat(kp, phi) + 0.5 * w
 	var x := (ml - c) / (0.5 * w)
-	var bright := clampf((kp + 0.5) / 5.0, 0.15, 1.6) * (0.55 + 0.45 * cos(phi))
+	var bright := clampf((kp + 0.5) / 5.0, 0.0, 1.6) * (0.55 + 0.45 * cos(phi))
 	return bright * exp(-2.0 * x * x)
 
 
@@ -98,25 +111,52 @@ static func offset(p: Vector3, bearing_deg: float, km: float) -> Vector3:
 	return (p * cos(g) + (north * cos(b) + east * sin(b)) * sin(g)).normalized()
 
 
-## Can the aurora be seen from here: "overhead", "high in the sky",
-## "low toward the pole" or "" — from the strength overhead and at the
-## ground points a 10° and a 30° ray toward the magnetic pole reach.
-static func seen_from(lat: float, lon: float, kp: float, sun: Vector3) -> String:
+## Kasten & Young (1989) relative air mass at an elevation (degrees).
+static func air_mass(elev_deg: float) -> float:
+	var e := maxf(elev_deg, 0.0)
+	return 1.0 / (sin(deg_to_rad(e)) + 0.50572 * pow(e + 6.07995, -1.6364))
+
+
+## The share of the aurora's light that reaches the ground at this elevation,
+## relative to the zenith.
+static func extinction(elev_deg: float) -> float:
+	return exp(-EXT_K * (air_mass(elev_deg) - 1.0))
+
+
+## Bearing (degrees from north, clockwise) from a site toward its magnetic
+## pole (the north one in the northern magnetic hemisphere).
+static func pole_bearing(lat: float, lon: float, pole: Vector3 = pole_dir()) -> float:
 	var p := GlobeMath.to_unit(lat, lon)
-	var pole := pole_dir()
-	if strength(p, kp, sun, pole) >= VISIBLE:
-		return "overhead"
-	var toward := 0.0 if mag_lat(p, pole) >= 0.0 else 180.0
-	var north := GlobeMath.north_at(lat, lon)
-	var east := GlobeMath.east_at(lon)
 	var target := pole if mag_lat(p, pole) >= 0.0 else -pole
 	var t := target - p * target.dot(p)
-	if t.length() > 1e-6:
-		toward = wrapf(rad_to_deg(atan2(t.dot(east), t.dot(north))), 0.0, 360.0)
-	if strength(offset(p, toward, ground_km(30.0)), kp, sun, pole) >= VISIBLE:
+	if t.length() < 1e-6:
+		return 0.0
+	return wrapf(rad_to_deg(atan2(t.dot(GlobeMath.east_at(lon)), t.dot(GlobeMath.north_at(lat, lon)))), 0.0, 360.0)
+
+
+## How bright the aurora looks from a site in a sky direction (bearing and
+## elevation, degrees): the oval where the ray reaches the green line's
+## height, dimmed by the air. Overhead (elevation 90) is the site's own.
+## The ground sky (aurora_sky in aurora.gdshaderinc) does the same per pixel.
+static func sky_strength(lat: float, lon: float, bearing_deg: float, elev_deg: float, kp: float,
+		sun: Vector3, pole: Vector3 = pole_dir()) -> float:
+	var q := offset(GlobeMath.to_unit(lat, lon), bearing_deg, ground_km(elev_deg))
+	return strength(q, kp, sun, pole) * extinction(elev_deg)
+
+
+## Can the aurora be seen from here: "overhead", "high in the sky",
+## "low toward the pole" or "" — from the strength overhead, then toward the
+## magnetic pole at 30° and low down (LOW_ELEVS), each dimmed by the air.
+static func seen_from(lat: float, lon: float, kp: float, sun: Vector3) -> String:
+	var pole := pole_dir()
+	if strength(GlobeMath.to_unit(lat, lon), kp, sun, pole) >= VISIBLE:
+		return "overhead"
+	var toward := pole_bearing(lat, lon, pole)
+	if sky_strength(lat, lon, toward, 30.0, kp, sun, pole) >= VISIBLE:
 		return "high in the sky"
-	if strength(offset(p, toward, ground_km(8.0)), kp, sun, pole) >= VISIBLE:
-		return "low toward the pole"
+	for e: float in LOW_ELEVS:
+		if sky_strength(lat, lon, toward, e, kp, sun, pole) >= VISIBLE:
+			return "low toward the pole"
 	return ""
 
 
