@@ -742,12 +742,14 @@ func _sleep_window(i: int, t: float, ctx: Dictionary) -> Vector2:
 
 
 func _pick(i: int, hour: float, sleep_start: float = NpcAgent.SLEEP_START_H,
-		early_bar: float = -1.0, stay_up: bool = false) -> String:
+		early_bar: float = -1.0, stay_up: bool = false, exclude: Dictionary = {}) -> String:
 	if early_bar < 0.0:
 		early_bar = float(NpcAgent.THRESHOLD["sleep"])
 	var best := ""
 	var best_v := 0.0
 	for n in NpcAgent.CRITICAL_NEEDS:
+		if exclude.has(n):
+			continue
 		var v := _need(i, str(n))
 		if n == "sleep":
 			var in_window := NpcRoutine.in_sleep_window(hour, sleep_start, _wake_base)
@@ -805,6 +807,16 @@ func _decide(i: int, t: float, ctx: Dictionary) -> void:
 	if not need.is_empty():
 		if _go_for_need(i, t, need, ctx, hour):
 			return
+		# Blocked: the person's OTHER urgent needs still get seen to (water
+		# gone, they still sleep, eat and use the toilet; NpcAgent._step_idle).
+		var tried: Dictionary = {need: true}
+		while NpcAgent.CRITICAL_NEEDS.has(need):
+			need = _pick(i, hour, sleep_start, NpcAgent.STAY_UP_BAR if attending else bed_bar, attending, tried)
+			if need.is_empty() or not NpcAgent.CRITICAL_NEEDS.has(need):
+				break
+			if _go_for_need(i, t, need, ctx, hour):
+				return
+			tried[need] = true
 		# Blocked: retry later, the need keeps rising.
 		next_h[i] = t + NpcAgent.RETRY_BACKOFF_H + _rand(i) * 0.2
 		return

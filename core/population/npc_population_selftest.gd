@@ -1086,6 +1086,25 @@ func _test_enrichment_ceiling() -> void:
 			and not agent._wants_enrichment(ctx))
 	agent.needs["hygiene"] = 0.0
 
+	# A blocked critical need must not freeze the others (Closed Loop v9,
+	# 2026-11-27: the water point was gone and people stood with bladder and
+	# sleep at 1.0 instead of using the toilet and going to bed).
+	var dry := SpaceRegistry.create_empty()
+	dry.set_space_type({"kind": "prop", "prop_id": "loo"}, "restroom", 4)
+	var dry_pos := func(space: Dictionary) -> Variant:
+		return Vector2(15, 0) if str((space.get("target", {}) as Dictionary).get("prop_id", "")) == "loo" else null
+	var stuck := NpcAgent.make("dry_1", Vector2.ZERO)
+	for k in stuck.needs:
+		stuck.needs[k] = 0.0
+	stuck.needs["thirst"] = 1.0
+	stuck.needs["bladder"] = 0.95
+	var dctx := {"registry": dry, "pos_of": dry_pos, "hour_of_day": 12.0, "abs_hours": 100.0}
+	stuck._step_idle(100.0, dctx)
+	_check("thirst blocked: still goes to the toilet",
+			stuck.state == NpcAgent.State.TRAVELING and stuck.activity == "bladder",
+			"state=%d activity=%s" % [stuck.state, stuck.activity])
+	_check("thirst still marked blocked", stuck.is_blocked("thirst"))
+
 	# Social clustering: an occupied fire outscores an empty nearer one.
 	var social := SpaceRegistry.create_empty()
 	var near_id := social.set_space_type({"kind": "prop", "prop_id": "near"}, "fire_circle", 10)

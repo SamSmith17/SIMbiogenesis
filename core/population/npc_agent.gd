@@ -1200,14 +1200,30 @@ func _step_idle(abs_hours: float, ctx: Dictionary) -> void:
 	# unrelated tier having failed. Needs still outrank the schedule: a
 	# desperately thirsty person leaves their work block.
 	var need := _pick(ctx)
-	if not need.is_empty():
+	# A critical need that cannot be met right now (no water point free, the
+	# store dry, still backing off) must not stop the person seeing to their
+	# OTHER urgent needs: with water gone a person still sleeps, eats and
+	# uses the toilet. Taking only the top need froze whole camps with every
+	# need at 1.0 the moment one of them was blocked (Closed Loop Ten,
+	# 2026-11-27). Try the next one down, each on its own backoff.
+	var tried_critical := false
+	var tried: Dictionary = {}
+	while not need.is_empty():
 		if abs_hours >= float(retry_at.get(need, 0.0)):
 			_begin_need(need, abs_hours, ctx)
 		if state != State.IDLE:
 			return   # actually went somewhere — done for this tick
-		if CRITICAL_NEEDS.has(need):
-			return   # tier 1 still absorbs, by design
-		# Tier 2 is blocked or backed off: go be useful instead of freezing.
+		if not CRITICAL_NEEDS.has(need):
+			break
+		tried_critical = true
+		tried[need] = true
+		need = _pick(ctx, tried)
+		if not need.is_empty() and not CRITICAL_NEEDS.has(need):
+			break   # only critical needs are worth a second try here
+	if tried_critical:
+		return   # tier 1 still absorbs, by design
+	if not need.is_empty():
+		pass   # Tier 2 is blocked or backed off: go be useful instead of freezing.
 	# Tier 2.5: the daily routine. This is what stops people idling wherever
 	# they last finished — without somewhere to be next, and with space
 	# selection preferring the NEAREST match, everyone pooled at the restroom.
@@ -2181,10 +2197,13 @@ func _has_free_time(ctx: Dictionary) -> bool:
 ## at 1.00 would out-score thirst at 0.99, the agent would start a shower, get
 ## interrupted by the desperate thirst, and repeat forever — dying of thirst
 ## while trying to wash.
-func _pick(ctx: Dictionary) -> String:
+## `exclude`: needs already tried this tick (see _step_idle).
+func _pick(ctx: Dictionary, exclude: Dictionary = {}) -> String:
 	var best := ""
 	var best_score := 0.0
 	for n in CRITICAL_NEEDS:
+		if exclude.has(n):
+			continue
 		var v := float(needs.get(n, 0.0))
 		if n == "sleep":
 			var in_window := NpcRoutine.in_sleep_window(_hour(ctx), _sleep_start(ctx), _wake_base(ctx))
