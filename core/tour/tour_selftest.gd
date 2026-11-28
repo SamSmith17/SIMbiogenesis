@@ -18,8 +18,8 @@ extends SceneTree
 ## function leaves the count short and fails the suite even though PASS lines
 ## printed (the trap EXPECTED_CHECKS exists for elsewhere).
 
-const FIXED_CHECKS := 27
-const PER_STOP_CHECKS := 10
+const FIXED_CHECKS := 41
+const PER_STOP_CHECKS := 11
 
 var _checks := 0
 var _fails := 0
@@ -31,6 +31,7 @@ func _initialize() -> void:
 	_test_labels()
 	_test_template()
 	_test_path()
+	_test_clear_views()
 	var expected := FIXED_CHECKS + PER_STOP_CHECKS * stops.size()
 	_check(_checks + 1 == expected, "check count %d == expected %d" % [_checks + 1, expected])
 	print("tour_selftest: %d checks, %d failed — %s" % [_checks, _fails, "PASS" if _fails == 0 else "FAIL"])
@@ -71,6 +72,8 @@ func _test_stops() -> Array:
 		_check(s.chapter in TourStop.CHAPTERS, "%s: chapter '%s' is known" % [s.id, s.chapter])
 		_check(HarnessRegistry.WORLD_ALIASES.has(s.world), "%s: world '%s' is a harness world" % [s.id, s.world])
 		_check(s.budget_s >= 10.0 and s.budget_s <= 180.0, "%s: budget %.0f s in range" % [s.id, s.budget_s])
+		_check(_is_iso_date(s.added) and (s.updated.is_empty() or (_is_iso_date(s.updated) and s.updated >= s.added)),
+			"%s: added '%s' / updated '%s' are ISO dates, updated not before added" % [s.id, s.added, s.updated])
 		var action_ok := s.action.is_empty() or ProjectSettings.has_setting("input/" + s.action)
 		var has_way := not s.action.is_empty() or not s.button.is_empty()
 		_check(action_ok and has_way and (is_nan(s.hour) or (s.hour >= 0.0 and s.hour <= 24.0)),
@@ -107,8 +110,27 @@ func _test_select(stops: Array) -> void:
 	else:
 		var sel := TourCatalog.select(stops, PackedStringArray([(opt_named[0] as TourStop).id]), PackedStringArray(), "", false)
 		_check(sel.size() == 1, "naming an optional stop selects it")
+	# What's New: only stops dated on or after `since`.
+	var probe: Array = []
+	for d in ["2026-01-01", "2026-06-01", "2026-06-20"]:
+		var p := TourStop.new()
+		p.id = "p" + d
+		p.added = d
+		probe.append(p)
+	probe[2].updated = "2026-09-01"
+	var none := PackedStringArray()
+	var recent := TourCatalog.select(probe, none, none, "", false, "2026-05-01")
+	_check(recent.size() == 2, "since keeps stops added or updated on or after it (%d)" % recent.size())
+	_check((recent[1] as TourStop).id == "p2026-06-20", "an `updated` date counts as new")
+	var named := TourCatalog.select(probe, PackedStringArray(["p2026-01-01"]), none, "", false, "2026-05-01")
+	_check(named.size() == 1, "naming an old stop selects it despite since")
+	_check(TourCatalog.since_days("2026-11-27", 30) == "2026-10-28", "since_days counts back 30 days (%s)" % TourCatalog.since_days("2026-11-27", 30))
 	var worlds := TourCatalog.worlds_of(stops)
 	_check(worlds.size() >= 1 and worlds[0] == (stops[0] as TourStop).world, "worlds_of lists first-use order")
+
+
+func _is_iso_date(d: String) -> bool:
+	return d.length() == 10 and d[4] == "-" and d[7] == "-" and d.replace("-", "").is_valid_int()
 
 
 func _test_labels() -> void:
@@ -187,3 +209,67 @@ func _test_path() -> void:
 		mono = mono and e >= last - 1e-9
 		last = e
 	_check(mono and TourPath.ease_trapezoid(0.05) < 0.05, "the ease never goes back and starts slow")
+
+
+## A stand-in for TerrainLoader: one tree (a vertical cylinder) and the calls the
+## clear-view code makes. `everywhere` makes the whole map a wall of trees.
+class FakeLoader extends Node:
+	var tree_xz := Vector2(0.0, -10.0)
+	var tree_r := 2.0
+	var tree_h := 30.0
+	var everywhere := false
+	var hidden := false
+
+	func veg_block_between(from: Vector3, to: Vector3) -> Dictionary:
+		if hidden:
+			return {}
+		var n := 200
+		var seg_len := from.distance_to(to)
+		for i in n + 1:
+			var p := from.lerp(to, float(i) / float(n))
+			if everywhere or (Vector2(p.x, p.z).distance_to(tree_xz) < tree_r and p.y < tree_h):
+				return {"t": seg_len * float(i) / float(n)}
+		return {}
+
+	func ground_height_at(_x: float, _z: float) -> float:
+		return 0.0
+
+	func set_vegetation_hidden_transient(h: bool) -> void:
+		hidden = h
+
+
+func _test_clear_views() -> void:
+	var fl := FakeLoader.new()
+	var ctx := TourContext.new()
+	ctx.loader = fl
+	var eye := Vector3(0.0, 2.0, 0.0)
+	var look := Vector3(0.0, 2.0, -40.0)
+	_check(not ctx.view_blocker(eye, look).is_empty(), "a tree on the line blocks the view")
+	var off := ctx.clear_offset(eye, look)
+	_check(off != Vector3.ZERO and ctx.view_blocker(eye + off, look).is_empty(),
+		"clear_offset finds a position with a clear view (moved %.1f m)" % off.length())
+	_check(ctx.clear_offset(Vector3(30.0, 2.0, 0.0), Vector3(30.0, 2.0, -40.0)) == Vector3.ZERO,
+		"a view with no tree on it is not moved")
+	fl.everywhere = true
+	var none := ctx.clear_offset(eye, look)
+	_check(none == Vector3.ZERO and not fl.hidden, "when nothing clears the view it is left alone by default")
+	var st := TourStop.new()
+	st.hide_trees_if_blocked = true
+	ctx.stop = st
+	ctx.clear_offset(eye, look)
+	_check(fl.hidden and ctx.veg_hidden_by_tour, "a stop that asks gets the vegetation hidden")
+	fl.everywhere = false
+	fl.hidden = false
+	ctx.veg_hidden_by_tour = false
+	ctx.stop = null
+	# Trees in the last stretch before the subject are its surroundings, not a blocker.
+	fl.tree_xz = Vector2(0.0, -37.0)
+	_check(ctx.view_blocker(eye, look).is_empty(), "a tree right at the subject does not count as foreground")
+	fl.tree_xz = Vector2(0.0, -10.0)
+	var offs := ctx.path_offsets(func(u: float) -> Array:
+		return [Vector3(lerpf(-20.0, 20.0, u), 2.0, 0.0), Vector3(lerpf(-20.0, 20.0, u), 2.0, -40.0)], 20)
+	_check(offs.size() == 21, "path_offsets samples n+1 points (%d)" % offs.size())
+	_check(offs[10].length() > 0.0 and offs[0] == Vector3.ZERO, "only the blocked stretch of a path is moved")
+	_check(TourContext.offset_at(offs, 0.5) == offs[10], "offset_at reads the sampled offset")
+	_check(TourContext.offset_at(PackedVector3Array(), 0.5) == Vector3.ZERO, "no offsets means no move")
+	fl.free()

@@ -60,6 +60,8 @@ var _class_cache: Dictionary = {}
 ## REVEAL_MIN_WAIT_S or more, a camera move, a caption, a hero shot), or after
 ## TourDirector.REVEAL_MAX_S at the latest.
 const REVEAL_S := 0.5
+## Set by the director from its transition style (REVEAL_S is the "dip" value).
+var reveal_s := REVEAL_S
 const REVEAL_MIN_WAIT_S := 0.3
 var revealed := false
 
@@ -69,7 +71,7 @@ func reveal() -> void:
 		return
 	revealed = true
 	if captions != null:
-		captions.reveal(REVEAL_S)
+		captions.reveal(reveal_s)
 
 
 func tree() -> SceneTree:
@@ -129,12 +131,14 @@ func frames(n: int = 1) -> void:
 
 
 ## Hold InputMap actions down for `seconds` (walk, drive, fly the drone).
-func hold(actions: Array, seconds: float) -> void:
+## Press actions for `seconds`. `strength` (0..1) scales an analogue action: a look action at
+## 0.25 turns a quarter as fast, which is how a flight pans slowly instead of twirling.
+func hold(actions: Array, seconds: float, strength: float = 1.0) -> void:
 	if cancelled:
 		return
 	for a in actions:
 		if InputMap.has_action(str(a)):
-			Input.action_press(str(a))
+			Input.action_press(str(a), strength)
 			_held.append(str(a))
 	await wait(seconds)
 	release_held()
@@ -144,6 +148,26 @@ func release_held() -> void:
 	for a in _held:
 		Input.action_release(a)
 	_held.clear()
+
+
+## Show or hide the player's own body (a drone shot that would otherwise show a
+## headless figure: the head is hidden for first-person views and stays hidden while the
+## camera is the drone's). The baseline shows it again.
+func set_player_visible(shown: bool) -> void:
+	if player != null and player.has_method("set_body_visible"):
+		player.call("set_body_visible", shown)
+
+
+## Show a run of a designer's presets in quick succession: `load_fn(id)` loads one (e.g.
+## `func(id): ui.call("load_builtin", id)`), each stays `each_s` seconds with its name as a
+## caption. The designers' variety, fast, instead of a paragraph per preset.
+func sweep_presets(ids: Array, load_fn: Callable, each_s: float = 1.1) -> void:
+	for pid in ids:
+		if cancelled:
+			return
+		load_fn.call(str(pid))
+		caption(UiText.from_id(str(pid)), each_s + 0.5)
+		await wait(each_s)
 
 
 # -- words --------------------------------------------------------------------
@@ -253,7 +277,7 @@ func _grab(hide_hud: bool) -> Image:
 	# or the video flashes the scene for the grab's two frames.
 	if not revealed:
 		reveal()
-		await wait(REVEAL_S)
+		await wait(reveal_s)
 	# A camera that just stopped moving is still smeared by TAA for a few
 	# frames; let it converge before the README image is taken.
 	await wait(0.35)
@@ -487,11 +511,184 @@ func tour_camera() -> Camera3D:
 	return _cam
 
 
+## Place the tour camera. With `clear_views` (the default) a view whose line to `look`
+## is blocked by vegetation is nudged up / aside / closer until it is clear
+## (see clear_offset), so a stop never has to know where the trees are.
 func place_camera(pos: Vector3, look: Vector3) -> void:
+	if clear_views:
+		pos += clear_offset(pos, look, true)
+	_place_raw(pos, look)
+
+
+func _place_raw(pos: Vector3, look: Vector3) -> void:
 	var cam := tour_camera()
 	cam.global_position = pos
 	if (look - pos).length() > 1e-3:
 		cam.look_at(look, Vector3.UP if absf((look - pos).normalized().y) < 0.99 else Vector3.FORWARD)
+
+
+# -- clear views ----------------------------------------------------------------
+## A shot is "clear" when five rays from the eye (to the look point and to four
+## points round it, `spread` apart) pass through no plant before reaching it.
+## The plants are the vegetation pick cylinders (TerrainLoader.veg_block_between),
+## so this knows every tree, painted or generated, on any map.
+
+## Turn off to place cameras exactly where a stop asks (the director's `clear_views`).
+var clear_views := true
+## Vegetation was hidden for this stop because no clear view existed (restored by the
+## director's baseline).
+var veg_hidden_by_tour := false
+## How many camera placements were nudged, and the largest move (metres).
+var clear_moves := 0
+var clear_max_m := 0.0
+var _clear_last := Vector3.ZERO
+var _warned_blocked := false
+## Candidate offsets (sideways, up, towards the subject as a share of the distance),
+## cheapest first. Sideways is tried both ways.
+const CLEAR_UP := [0.0, 2.0, 4.0, 7.0, 11.0, 16.0, 24.0]
+const CLEAR_SIDE := [0.0, 3.0, 6.0, 10.0, 16.0]
+const CLEAR_IN := [0.0, 0.2, 0.4]
+## The share of the way to the subject that counts as foreground.
+const FOREGROUND := 0.55
+var _clear_cands: Array = []
+
+
+func _veg_loader() -> Node:
+	if loader != null and loader.has_method("veg_block_between"):
+		return loader
+	return null
+
+
+## The first plant between the eye and the shot, over five rays; {} = clear.
+func view_blocker(eye: Vector3, look: Vector3) -> Dictionary:
+	var ld := _veg_loader()
+	if ld == null:
+		return {}
+	var d := look - eye
+	var dist := d.length()
+	if dist < 0.5:
+		return {}
+	var f := d / dist
+	var right := f.cross(Vector3.UP)
+	if right.length() < 0.05:
+		right = Vector3.RIGHT
+	right = right.normalized()
+	var up := right.cross(f).normalized()
+	var spread := clampf(dist * 0.1, 0.5, 6.0)
+	for target in [look, look + right * spread, look - right * spread, look + up * spread, look - up * spread]:
+		var rd: float = (target - eye).length()
+		var h: Dictionary = ld.call("veg_block_between", eye, target)
+		# Only the FOREGROUND blocks a shot: a tree in the first 55 % of the way (and not
+		# right at the subject). The forest the subject stands in is the picture.
+		if not h.is_empty() and float(h["t"]) < minf(rd * FOREGROUND, rd - maxf(1.5, spread)):
+			return h
+	return {}
+
+
+func _candidates() -> Array:
+	if not _clear_cands.is_empty():
+		return _clear_cands
+	for u in CLEAR_UP:
+		for s in CLEAR_SIDE:
+			for i in CLEAR_IN:
+				for sgn in ([1.0] if s == 0.0 else [1.0, -1.0]):
+					_clear_cands.append([float(u) + float(s) + float(i) * 20.0, Vector3(float(s) * sgn, float(u), float(i))])
+	_clear_cands.sort_custom(func(a: Array, b: Array) -> bool: return float(a[0]) < float(b[0]))
+	return _clear_cands
+
+
+## The smallest move (world offset) that makes the view from `pos` to `look` clear;
+## ZERO when it already is, or when no map vegetation is there to ask.
+## `sticky` tries the last offset first, so a stop that places the camera every frame
+## keeps one steady nudge instead of flipping between candidates.
+func clear_offset(pos: Vector3, look: Vector3, sticky: bool = false) -> Vector3:
+	if _veg_loader() == null or view_blocker(pos, look).is_empty():
+		if sticky:
+			_clear_last = Vector3.ZERO
+		return Vector3.ZERO
+	if sticky and _clear_last != Vector3.ZERO and view_blocker(pos + _clear_last, look).is_empty():
+		return _clear_last
+	var to_look := look - pos
+	var right := to_look.cross(Vector3.UP)
+	right = right.normalized() if right.length() > 0.05 else Vector3.RIGHT
+	for c in _candidates():
+		var v: Vector3 = c[1]
+		var off := Vector3.UP * v.y + right * v.x + to_look * v.z
+		var p := pos + off
+		# Never under the ground.
+		if p.y < ground_y(p.x, p.z) + 1.7:
+			continue
+		if view_blocker(p, look).is_empty():
+			clear_moves += 1
+			clear_max_m = maxf(clear_max_m, off.length())
+			if sticky:
+				_clear_last = off
+			return off
+	# Nothing clears it. A stop that asked for it gets the trees hidden (restored by the
+	# director); otherwise the shot stays as asked and the manifest says so.
+	if stop != null and stop.hide_trees_if_blocked:
+		if not veg_hidden_by_tour:
+			veg_hidden_by_tour = true
+			notes.append("no camera position cleared the trees: vegetation hidden for this stop")
+			loader.call("set_vegetation_hidden_transient", true)
+	elif not _warned_blocked:
+		_warned_blocked = true
+		notes.append("view partly blocked by trees and no nearby position clears it")
+	return Vector3.ZERO
+
+
+## Put the saved vegetation preference back (after a stop that had to hide it).
+func restore_vegetation() -> void:
+	if veg_hidden_by_tour and loader != null and loader.has_method("restore_vegetation_visibility"):
+		loader.call("restore_vegetation_visibility")
+	veg_hidden_by_tour = false
+
+
+## Offsets along a path the camera is about to fly: `sampler(u) -> [pos, look]` for u in
+## 0..1, tested at n+1 points, then dilated by a sample either side and smoothed, so the
+## camera glides up over a tree line and back instead of jumping. Never smaller than
+## what a sample itself needs. Returns [] when the whole path is clear.
+func path_offsets(sampler: Callable, n: int = 24) -> PackedVector3Array:
+	var offs := PackedVector3Array()
+	if not clear_views or _veg_loader() == null:
+		return offs
+	var raw: Array = []
+	var any := false
+	for i in n + 1:
+		var pl: Array = sampler.call(float(i) / float(n))
+		var o := clear_offset(pl[0], pl[1], false)
+		raw.append(o)
+		any = any or o != Vector3.ZERO
+	if not any:
+		return offs
+	var dil: Array = []
+	for i in n + 1:
+		var best := raw[i] as Vector3
+		for j in [i - 1, i + 1]:
+			if j >= 0 and j <= n and (raw[j] as Vector3).length_squared() > best.length_squared():
+				best = raw[j]
+		dil.append(best)
+	for _pass in 2:
+		var sm: Array = []
+		for i in n + 1:
+			var a := dil[maxi(i - 1, 0)] as Vector3
+			var c := dil[i] as Vector3
+			var b := dil[mini(i + 1, n)] as Vector3
+			sm.append(a * 0.25 + c * 0.5 + b * 0.25)
+		dil = sm
+	for i in n + 1:
+		var need := raw[i] as Vector3
+		var got := dil[i] as Vector3
+		offs.append(got if got.length_squared() >= need.length_squared() else need)
+	return offs
+
+
+static func offset_at(offs: PackedVector3Array, u: float) -> Vector3:
+	if offs.is_empty():
+		return Vector3.ZERO
+	var f := clampf(u, 0.0, 1.0) * float(offs.size() - 1)
+	var i := mini(int(f), offs.size() - 2)
+	return offs[i].lerp(offs[i + 1], f - float(i))
 
 
 ## Fly the tour camera through [pos, look] pairs over `seconds`: a smooth
@@ -522,13 +719,18 @@ func fly(points: Array, seconds: float) -> void:
 	var total := dd[dd.size() - 1]
 	var accel := 0.5 if pos.size() == 2 else 0.25
 	var dur := maxf(seconds * pace, 0.05)
+	var offs := path_offsets(func(u: float) -> Array:
+		var su := TourPath.param_at(table, total * TourPath.ease_trapezoid(u, accel))
+		return [TourPath.at(pos, su), TourPath.at(look, su)])
 	var t := 0.0
 	while t < dur and not cancelled:
-		var s := TourPath.param_at(table, total * TourPath.ease_trapezoid(t / dur, accel))
-		place_camera(TourPath.at(pos, s), TourPath.at(look, s))
+		var fu := clampf(t / dur, 0.0, 1.0)
+		var s := TourPath.param_at(table, total * TourPath.ease_trapezoid(fu, accel))
+		_place_raw(TourPath.at(pos, s) + offset_at(offs, fu), TourPath.at(look, s))
 		await tree().process_frame
 		t += host.get_process_delta_time()
-	place_camera(pos[pos.size() - 1], look[look.size() - 1])
+	var end_off := offset_at(offs, 1.0)
+	_place_raw(pos[pos.size() - 1] + end_off, look[look.size() - 1])
 
 
 ## [eye, look point `look_dist` ahead] of the camera on screen now, or [].
@@ -563,15 +765,19 @@ func orbit(center: Vector3, radius: float, height: float, deg_a: float, deg_b: f
 	reveal()
 	var dur := maxf(seconds * pace, 0.05)
 	var blend_s := minf(ORBIT_BLEND_S, dur * 0.5)
+	var orbit_pos := func(ou: float) -> Vector3:
+		var a0 := deg_to_rad(lerpf(deg_a, deg_b, smoothstep(0.0, 1.0, ou)))
+		var p0 := center + Vector3(sin(a0) * radius, height, -cos(a0) * radius)
+		var gy0 := ground_y(p0.x, p0.z) + 2.0
+		if p0.y < gy0:
+			p0.y = gy0
+		return p0
+	var offs := path_offsets(func(ou: float) -> Array: return [orbit_pos.call(ou), center])
 	var t := 0.0
 	while not cancelled:
 		var u := clampf(t / dur, 0.0, 1.0)
-		var a := deg_to_rad(lerpf(deg_a, deg_b, smoothstep(0.0, 1.0, u)))
-		var p := center + Vector3(sin(a) * radius, height, -cos(a) * radius)
-		var gy := ground_y(p.x, p.z) + 2.0
-		if p.y < gy:
-			p.y = gy
-		place_camera(p, center)
+		var p: Vector3 = (orbit_pos.call(u) as Vector3) + offset_at(offs, u)
+		_place_raw(p, center)
 		if blend and t < blend_s:
 			var w := smoothstep(0.0, 1.0, t / blend_s)
 			var to := _cam.global_transform
@@ -584,6 +790,7 @@ func orbit(center: Vector3, radius: float, height: float, deg_a: float, deg_b: f
 
 
 func release_camera() -> void:
+	_clear_last = Vector3.ZERO
 	if main != null:
 		main.call("pop_camera_claim", CAM_CLAIM)
 	if _cam != null and is_instance_valid(_cam):

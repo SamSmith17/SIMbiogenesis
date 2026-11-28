@@ -8,6 +8,7 @@ var _before := ""
 
 func _init() -> void:
 	id = "street_houses"
+	added = "2026-11-27"
 	title = "Houses that read as houses"
 	chapter = "Build"
 	summary = "Mapped houses stand at storey height with eaves and windows, light up at night, and take one style for the world."

@@ -3,6 +3,7 @@ extends TourStop
 
 func _init() -> void:
 	id = "globe_mode"
+	added = "2026-11-05"
 	title = "Globe mode"
 	chapter = "World"
 	summary = "A 3D Earth with live clouds, rain, wind and solar zones — fly out from your site and back down."
@@ -39,10 +40,14 @@ func run(ctx: TourContext) -> void:
 		return
 	var lat := float(ctx.main.get("latitude"))
 	var lon := float(ctx.main.get("longitude"))
-	gm.globe.look_at_point(lat, lon, 0.004)
-	await ctx.wait(2.0)
+	# Lead with "you are here": the whole Earth, then straight down onto the site.
+	gm.globe.look_at_point(lat, lon, 3.2)
+	await ctx.wait(1.0)
+	ctx.caption("You are here", 3.0)
+	gm.globe.fly_to(lat, lon, 0.004, 3.5)
+	await _await_flight(ctx, gm, 6.0)
 	ctx.caption("Your site, with its Sphere of Influence", 3.0)
-	await ctx.wait(3.0)
+	await ctx.wait(2.0)
 	for tn in ["RainToggle", "CloudsToggle", "WindToggle"]:
 		var tb := gm.find_child(tn, true, false) as CheckBox
 		if tb != null and not tb.button_pressed:

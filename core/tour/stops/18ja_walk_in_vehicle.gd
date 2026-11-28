@@ -8,6 +8,7 @@ var _vid := ""
 
 func _init() -> void:
 	id = "walk_in_vehicle"
+	added = "2026-11-08"
 	title = "Step inside"
 	chapter = "Build"
 	summary = "Open a van's or a bus's door and walk through the rooms you designed."

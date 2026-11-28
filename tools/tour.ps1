@@ -48,7 +48,16 @@ param(
 	[ValidateSet("off", "report", "strict")][string]$Audit = "report",
 	# The game's language for the run (locale/<code>.po), e.g. es, zh_Hans, ar, hi,
 	# or en_XA / ar_XB (pseudo-locales). Harness runs are English otherwise.
-	[string]$Locale = ""
+	[string]$Locale = "",
+	[ValidateSet("dip", "quick", "cut")][string]$Transition = "dip",
+	[switch]$WhatsNew,
+	# Place cameras exactly where a stop asks (default: nudged out of the trees)
+	[switch]$NoClearViews,
+	# Stops per Godot process. A long pass (46 stops on Burning Man) died natively part-way
+	# through a recording, so a world is split into passes of at most this many (0 = never split).
+	[int]$ChunkSize = 18,
+	[int]$Days = 30,
+	[string]$Since = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -68,6 +77,7 @@ $wantStops = Split-List $Stops
 $wantChapters = Split-List $Chapters
 if (-not $Pace) { $Pace = @{ stills = "fast"; live = "slow"; record = "normal" }[$Mode] }
 if (-not $Resolution) { $Resolution = $(if ($Mode -eq "stills") { "1600x900" } else { "1920x1080" }) }
+if ($WhatsNew -and -not $Since) { $Since = (Get-Date).AddDays(-$Days).ToString("yyyy-MM-dd") }
 if (-not $Label) { $Label = "tour_" + (Get-Date -Format "yyyyMMdd-HHmmss") }
 
 # --- Which stops, on which worlds (parsed from the stop files, same rules as
@@ -80,6 +90,7 @@ foreach ($f in (Get-ChildItem -LiteralPath $StopsDir -Filter "*.gd" | Where-Obje
 	$id = & $get "id"
 	if (-not $id) { $id = ($f.BaseName -replace "^\d+_", "") }
 	$catalog += [pscustomobject]@{
+		date = $(if ((& $get "updated")) { & $get "updated" } else { & $get "added" });
 		order = $order; id = $id; chapter = (& $get "chapter"); world = (& $get "world");
 		optional = ($txt -match "(?m)^\s*optional\s*=\s*true")
 	}
@@ -89,8 +100,10 @@ $chosen = @($catalog | Where-Object {
 	$named = $wantStops -contains $_.id.ToLower()
 	(($wantStops.Count -eq 0) -or $named) -and
 	(($wantChapters.Count -eq 0) -or ($wantChapters -contains $_.chapter.ToLower())) -and
-	((-not $_.optional) -or $IncludeOptional -or $named)
+	((-not $_.optional) -or $IncludeOptional -or $named) -and
+	((-not $Since) -or $named -or ($_.date -and $_.date -ge $Since))
 })
+if ($chosen.Count -eq 0 -and $Since) { throw "no stops are dated on or after $Since (set 'updated' in a stop file when its feature changes, or pass -Days / -Since)" }
 if ($chosen.Count -eq 0) { throw "no tour stops match (known: $(($catalog | ForEach-Object { $_.id }) -join ', '))" }
 foreach ($s in $wantStops) { if (-not ($catalog | Where-Object { $_.id -eq $s })) { Write-Step "WARNING: no stop named '$s'" } }
 $worlds = @()
@@ -121,24 +134,38 @@ $outRoot = Join-Path $RealUser ("screenshots\" + $Label)
 New-Item -ItemType Directory -Force -Path $outRoot | Out-Null
 $passes = @()
 $worstCode = 0
-foreach ($w in $worlds) {
-	$ids = @($chosen | Where-Object { $_.world -eq $w } | ForEach-Object { $_.id })
-	$sub = "$Label/$w"
-	$extra = @("--tour-world=$w", "--tour-stops=$($ids -join ',')", "--tour-pace=$Pace", "--tour-intro-count=$($chosen.Count)", "--tour-audit=$Audit")
+$jobs = @()
+foreach ($w0 in $worlds) {
+	$wids = @($chosen | Where-Object { $_.world -eq $w0 } | ForEach-Object { $_.id })
+	$n = 1
+	for ($i = 0; $i -lt $wids.Count; $i += $(if ($ChunkSize -gt 0) { $ChunkSize } else { $wids.Count })) {
+		$take = $(if ($ChunkSize -gt 0) { [Math]::Min($ChunkSize, $wids.Count - $i) } else { $wids.Count })
+		$jobs += [pscustomobject]@{ world = $w0; key = $(if ($n -eq 1) { $w0 } else { "${w0}_$n" }); ids = @($wids[$i..($i + $take - 1)]) }
+		$n++
+	}
+}
+foreach ($job in $jobs) {
+	$w = $job.world
+	$key = $job.key
+	$ids = $job.ids
+	$sub = "$Label/$key"
+	$extra = @("--tour-world=$w", "--tour-stops=$($ids -join ',')", "--tour-pace=$Pace", "--tour-intro-count=$($chosen.Count)", "--tour-audit=$Audit", "--tour-transition=$Transition")
+	if ($Since) { $extra += "--tour-since=$Since" }
+	if ($NoClearViews) { $extra += "--tour-no-clear" }
 	if ($IncludeOptional) { $extra += "--tour-include-optional" }
 	if ($NoCards) { $extra += "--tour-no-cards" }
 	if ($Locale) { $extra += "--locale=$Locale" }
 	$engine = @()
 	$movie = ""
 	if ($Mode -eq "record") {
-		$movie = Join-Path $outRoot "$w.avi"
+		$movie = Join-Path $outRoot "$key.avi"
 		$engine = @("--write-movie", $movie, "--fixed-fps", "$Fps")
 		$extra += "--tour-movie-fps=$Fps"
 	}
 	# Budgets: the stops' own plus load time; Movie Maker renders slower than real time.
 	$t = $Timeout
 	if ($t -le 0) { $t = [int](900 + 75 * $ids.Count * $(if ($Mode -eq "record") { 3 } else { 1 })) }
-	Write-Step "pass ${w}: $($ids.Count) stop(s)"
+	Write-Step "pass ${key}: $($ids.Count) stop(s)"
 	# The project opens MAXIMIZED, which overrides --resolution; the harness
 	# resizes the window itself from this (Godot hides --resolution from scripts).
 	$extra += "--window-size=$Resolution"
@@ -151,7 +178,7 @@ foreach ($w in $worlds) {
 	# pass that died mid-tour reads as a clean run.
 	if ($code -lt 0) { $code = 5 }
 	if ($code -gt $worstCode) { $worstCode = $code }
-	$passes += [pscustomobject]@{ world = $w; dir = (Join-Path $outRoot $w); movie = $movie; code = $code }
+	$passes += [pscustomobject]@{ world = $key; dir = (Join-Path $outRoot $key); movie = $movie; code = $code }
 }
 
 # --- Merge the manifests in tour (file) order ---------------------------------------

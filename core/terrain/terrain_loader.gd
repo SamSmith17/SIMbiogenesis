@@ -12044,6 +12044,43 @@ func veg_pick_near(world_xz: Vector2, radius_m: float = 6.0) -> Dictionary:
 		float(best["x"]), float(best["z"]), h, clampf(h * 0.28, 0.5, 9.0))
 
 
+## Framing a shot (the feature tour): the first plant the segment from -> to passes
+## through, {} when nothing visible stands in the way. {t, x, z, h, r, label...}.
+## Plants are the pick cylinders (ground to full height, crown radius), so a
+## ray under a high canopy reads as blocked: conservative on purpose. A plant
+## wholly beyond the end point does not count. Nothing blocks while the
+## vegetation is hidden.
+func veg_block_between(from: Vector3, to: Vector3) -> Dictionary:
+	var seg := to - from
+	var seg_len := seg.length()
+	if _veg_hidden or seg_len < 0.05 or _main == null:
+		return {}
+	_veg_pick.rebuild_if_changed(_veg_pick_sources(), Callable(self, "_veg_plant_height"))
+	if _veg_pick.count() == 0:
+		return {}
+	# terrain_t = the segment's length: the picker drops plants beyond it.
+	var hit := _veg_pick.pick(from, seg / seg_len, seg_len, Callable(self, "_ground_height_at"))
+	if hit.is_empty() or float(hit["t"]) >= seg_len:
+		return {}
+	return hit
+
+
+## Hide or show the vegetation WITHOUT saving the choice (a tour shot that
+## cannot be framed clear of trees). `restore_vegetation_visibility` puts the
+## saved preference back.
+func set_vegetation_hidden_transient(hidden: bool) -> void:
+	_veg_hidden = hidden
+	_litter_pushed = -1.0
+	_apply_vegetation_visibility()
+	_push_floor_moss()
+
+
+func restore_vegetation_visibility() -> void:
+	var want_hidden := not bool(_terrain_config().get("show_vegetation", true))
+	if _veg_hidden != want_hidden:
+		set_vegetation_hidden_transient(want_hidden)
+
+
 func _veg_describe(source: String, kind: String, slot: String, index: int,
 		x: float, z: float, h: float, r: float) -> Dictionary:
 	var species := slot if kind == "hero" else _veg_species_of(source, slot)

@@ -7,6 +7,7 @@ extends TourStop
 
 func _init() -> void:
 	id = "gantrylab"
+	added = "2026-10-25"
 	title = "CNC gantry designer"
 	chapter = "Build"
 	summary = "Design a 3D printer, router, laser or plotter from V-slot extrusion: seven kinematics, real parts, the motor maths, G-code played at true speed, a priced BOM and a Klipper / Marlin / grbl config."
@@ -18,7 +19,7 @@ func _init() -> void:
 		"Checks: step rate, torque, belt stretch, gantry sag, screw whip, delta reach; Files: printer.cfg, Configuration.h, grbl $, BOM, cut list"])
 	button = "CNC gantry designer…"
 	world = "burningman"
-	budget_s = 50.0
+	budget_s = 40.0
 	hour = 14.0
 	blurb = ("A parametric designer for CNC gantries in the OpenBuilds / RepRap vocabulary: V-slot 2020 to " +
 		"C-Beam, V-wheels or linear rails, GT2 belts, lead and ball screws, NEMA 17 to 34, the boards from " +
@@ -44,34 +45,40 @@ func run(ctx: TourContext) -> void:
 	if not ctx.require(ui != null and is_instance_valid(ui) and bool((ui as CanvasItem).visible), "the designer opened"):
 		return
 	ui.call("load_builtin", "corexy_300")
+	ui.call("_edit", "frame", "enclosed", false)
 	ctx.caption("A Voron-class CoreXY: two fixed motors share one belt loop, nothing heavy moves with the head", 3.0)
-	await ctx.wait(3.0)
-	ui.call("set_tab", 1)
-	ctx.caption("Jog it: A = X + Y, B = X − Y — a pure X move turns both motors together", 1.0)
-	for i in 12:
-		ui.call("jog", Vector3(20.0 + 22.0 * i, 150.0, 40.0))
-		await ctx.wait(0.18)
-	for i in 10:
-		ui.call("jog", Vector3(262.0, 150.0 - 13.0 * i, 40.0))
-		await ctx.wait(0.18)
+	await ctx.wait(2.5)
 	ui.call("set_tab", 2)
 	ui.call("load_sample", "cube")
 	ui.call("sim_play", true)
-	ctx.caption("A calibration cube through the motion planner at true speed: every corner slows to the jerk limit", 4.0)
-	await ctx.wait(4.0)
+	ctx.caption("A calibration cube through the motion planner at true speed: every corner slows to the jerk limit", 3.5)
+	await ctx.wait(3.5)
 	ui.call("sim_play", false)
 	ui.call("load_builtin", "kossel_mini")
-	ui.call("set_tab", 1)
-	ctx.caption("A delta: three carriages climb their towers, six arms, every move is all three motors", 1.0)
-	for i in 16:
-		var a := TAU * float(i) / 16.0
-		ui.call("jog", Vector3(cos(a) * 60.0, sin(a) * 60.0, 60.0))
-		await ctx.wait(0.16)
+	ui.call("_edit", "frame", "enclosed", false)
+	ui.call("set_tab", 2)
+	ui.call("load_sample", "vase")
+	# Frame the bed: the run panel covers the bottom of the view, so aim below the middle
+	# and come in closer.
+	ui.call("_frame_camera")
+	var tgt: Vector3 = ui.get("_target")
+	ui.set("_target", tgt + Vector3(0.0, -0.2, 0.0))
+	ui.set("_dist", float(ui.get("_dist")) * 0.85)
+	ui.call("_update_camera")
+	ui.set("_sim_speed", 100.0)
+	ui.call("sim_play", true)
+	ctx.caption("A delta printing a spiral vase: three carriages on their towers, every move uses all three motors", 4.5)
+	await ctx.wait(4.5)
+	await ctx.shot("delta_vase")
+	ui.set("_sim_speed", 1.0)
+	ui.call("sim_play", false)
 	ui.call("load_builtin", "lead_750")
+	ui.call("_edit", "frame", "enclosed", false)
 	ui.call("set_tab", 0)
 	ctx.caption("A C-Beam router on lead screws: built heavy, because a cutter pushes back", 2.5)
 	await ctx.wait(2.5)
 	ui.call("load_builtin", "corexy_300")
+	ui.call("_edit", "frame", "enclosed", false)
 	ui.call("set_tab", 0)
 	await ctx.wait(1.0)
 	await ctx.hero()

@@ -3,6 +3,7 @@ extends TourStop
 
 func _init() -> void:
 	id = "challenges"
+	added = "2026-10-16"
 	title = "Challenges"
 	chapter = "Systems"
 	summary = "Keep the lights on through a real day, month or year — computed in seconds."

@@ -3,6 +3,7 @@ extends TourStop
 
 func _init() -> void:
 	id = "community_schedule"
+	added = "2026-11-14"
 	title = "Community schedule"
 	chapter = "People"
 	summary = "Everyone's day, the week's events and the rota on one calendar, exported as .ics."

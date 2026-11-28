@@ -8,6 +8,7 @@ extends TourStop
 
 func _init() -> void:
 	id = "controller_lab"
+	added = "2026-11-22"
 	title = "Controller Lab"
 	chapter = "Build"
 	summary = "Design charge controllers, inverters and hybrids down to their wiring bay and terminals, and inspect the solar chain's wiring sheet."

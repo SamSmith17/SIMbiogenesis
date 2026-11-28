@@ -10,6 +10,7 @@ var _pid := ""
 
 func _init() -> void:
 	id = "greenhouse"
+	added = "2026-11-14"
 	title = "Greenhouses"
 	chapter = "Build"
 	summary = "Design a greenhouse (gable, lean-to, hoop, gothic arch or dome), lay out its beds and crops, add lamps, vents, fans, water barrels and gutters, see a year of the climate inside, and place it: the beds move with the house, and on the graph it is one node that runs its own temperature and humidity."
@@ -60,6 +61,7 @@ func run(ctx: TourContext) -> void:
 	var spec: Dictionary = (gp.call("builtin", "gable_pc")["spec"] as Dictionary).duplicate(true)
 	spec["lights"]["on"] = true
 	spec["beds"]["lights"] = true
+	spec["beds"]["gantry"] = true
 	modal.call("close")
 	await ctx.wait(0.5)
 	var start := ctx.player_xz()
@@ -75,7 +77,16 @@ func run(ctx: TourContext) -> void:
 	await ctx.fly([[Vector3(at3.x + 11.0, grade + 7.0, at3.z + 13.0), Vector3(at3.x, grade + 1.0, at3.z)]], 3.0)
 	await ctx.wait(1.5)
 	await ctx.hero(true)
-	await ctx.wait(1.0)
+	# Inside: the FarmBots at work under the grow lamps, on the clock.
+	ctx.caption("Inside: FarmBot gantries tend the beds under grow lamps", 3.5)
+	var inside := Vector3(at3.x - 3.5, grade + 1.9, at3.z)
+	ctx.place_camera(inside, Vector3(at3.x + 4.0, grade + 0.7, at3.z))
+	ctx.set_hour(10.0)
+	ctx.clear_sky(true)
+	ctx.run_clock(400.0)
+	await ctx.wait(8.0)
+	ctx.run_clock(0.0)
+	await ctx.shot("farmbots", true)
 
 
 func teardown(ctx: TourContext) -> void:

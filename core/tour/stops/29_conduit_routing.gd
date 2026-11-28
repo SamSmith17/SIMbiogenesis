@@ -13,6 +13,7 @@ var _labels_before := false
 
 func _init() -> void:
 	id = "conduit_routing"
+	added = "2026-10-16"
 	title = "3D pipe and cable routing"
 	chapter = "Systems"
 	summary = "Join machines with real runs: square, with proper bends, round what is in the way."

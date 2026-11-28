@@ -3,6 +3,7 @@ extends TourStop
 
 func _init() -> void:
 	id = "prop_editor"
+	added = "2026-10-16"
 	title = "Placed things and the prop editor"
 	chapter = "Build"
 	summary = "Place real equipment from the library and move it with a gumball."

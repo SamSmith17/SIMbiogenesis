@@ -22,8 +22,8 @@
       "status": "PASS",
       "failures": [],
       "image": "arrival.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "drone_view": {
       "id": "drone_view",
@@ -46,8 +46,8 @@
       "status": "PASS",
       "failures": [],
       "image": "drone_view.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "third_person": {
       "id": "third_person",
@@ -70,8 +70,8 @@
       "status": "PASS",
       "failures": [],
       "image": "third_person.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "day_night": {
       "id": "day_night",
@@ -94,8 +94,8 @@
       "status": "PASS",
       "failures": [],
       "image": "day_night.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "night_sky": {
       "id": "night_sky",
@@ -119,8 +119,8 @@
       "status": "PASS",
       "failures": [],
       "image": "night_sky.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "weather": {
       "id": "weather",
@@ -144,8 +144,8 @@
       "status": "PASS",
       "failures": [],
       "image": "weather.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "location_picker": {
       "id": "location_picker",
@@ -194,8 +194,8 @@
       "status": "PASS",
       "failures": [],
       "image": "terrain_sculpt.jpg",
-      "image_run": "2026-11-21T13:44:13",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "vegetation": {
       "id": "vegetation",
@@ -219,8 +219,8 @@
       "status": "PASS",
       "failures": [],
       "image": "vegetation.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "camps": {
       "id": "camps",
@@ -244,8 +244,8 @@
       "status": "PASS",
       "failures": [],
       "image": "camps.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "water": {
       "id": "water",
@@ -270,8 +270,8 @@
       "status": "PASS",
       "failures": [],
       "image": "water.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "prop_editor": {
       "id": "prop_editor",
@@ -295,8 +295,8 @@
       "status": "PASS",
       "failures": [],
       "image": "prop_editor.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "building_builder": {
       "id": "building_builder",
@@ -320,8 +320,8 @@
       "status": "PASS",
       "failures": [],
       "image": "building_builder.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "light_studio": {
       "id": "light_studio",
@@ -345,8 +345,8 @@
       "status": "PASS",
       "failures": [],
       "image": "light_studio.jpg",
-      "image_run": "2026-11-21T13:44:13",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "vehicles": {
       "id": "vehicles",
@@ -371,8 +371,8 @@
       "status": "PASS",
       "failures": [],
       "image": "vehicles.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "scad_store": {
       "id": "scad_store",
@@ -395,8 +395,8 @@
       "status": "PASS",
       "failures": [],
       "image": "scad_store.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "graph_freeform": {
       "id": "graph_freeform",
@@ -414,14 +414,14 @@
       "open_hints": [
         "Press G"
       ],
-      "world": "mtvernon",
+      "world": "closedloop",
       "blurb": "The graph is the core game surface: a schematic of the resource flows on the site. Solar strings are checked against the controller's voltage window, batteries form real series/parallel banks, water moves through tanks, ponds and turbines, and it all keeps simulating with the graph closed.",
       "optional": false,
       "status": "PASS",
       "failures": [],
       "image": "graph_freeform.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "site_plan": {
       "id": "site_plan",
@@ -445,8 +445,8 @@
       "status": "PASS",
       "failures": [],
       "image": "site_plan.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "elevation": {
       "id": "elevation",
@@ -470,8 +470,8 @@
       "status": "PASS",
       "failures": [],
       "image": "elevation.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "globe": {
       "id": "globe",
@@ -495,8 +495,8 @@
       "status": "PASS",
       "failures": [],
       "image": "globe.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "snowglobe": {
       "id": "snowglobe",
@@ -519,8 +519,8 @@
       "status": "PASS",
       "failures": [],
       "image": "snowglobe.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "hydro_lab": {
       "id": "hydro_lab",
@@ -543,8 +543,8 @@
       "status": "PASS",
       "failures": [],
       "image": "hydro_lab.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "site_report": {
       "id": "site_report",
@@ -567,8 +567,8 @@
       "status": "PASS",
       "failures": [],
       "image": "site_report.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "bootcamp": {
       "id": "bootcamp",
@@ -591,8 +591,8 @@
       "status": "PASS",
       "failures": [],
       "image": "bootcamp.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:51:04",
+      "image_commit": "1318134"
     },
     "challenges": {
       "id": "challenges",
@@ -615,8 +615,8 @@
       "status": "PASS",
       "failures": [],
       "image": "challenges.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "festival_mode": {
       "id": "festival_mode",
@@ -640,8 +640,8 @@
       "status": "PASS",
       "failures": [],
       "image": "festival_mode.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "settlement_view": {
       "id": "settlement_view",
@@ -665,8 +665,8 @@
       "status": "PASS",
       "failures": [],
       "image": "settlement_view.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "effigy_burn": {
       "id": "effigy_burn",
@@ -689,8 +689,8 @@
       "status": "PASS",
       "failures": [],
       "image": "effigy_burn.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "npc_anim_editor": {
       "id": "npc_anim_editor",
@@ -713,8 +713,8 @@
       "status": "PASS",
       "failures": [],
       "image": "npc_anim_editor.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "linkage_lab": {
       "id": "linkage_lab",
@@ -738,8 +738,8 @@
       "status": "PASS",
       "failures": [],
       "image": "linkage_lab.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "packing_lab": {
       "id": "packing_lab",
@@ -749,6 +749,7 @@
       "how": [
         "Press Q for the Packing Lab (or Site Report → packing card)",
         "Pick a truck, trailer or container; Auto-pack, or place boxes by hand",
+        "Load: Pallets palletizes the loose gear first; Export lists writes printable packing lists",
         "🚚 Deliver kit drops the packed crates on the site"
       ],
       "action": "toggle_packing_lab",
@@ -758,13 +759,13 @@
         "Press Q"
       ],
       "world": "burningman",
-      "blurb": "Everything on the site has a packed shipping size and mass. The Lab packs the site's cargo into U-Haul, trailer and ISO container interiors with door apertures and payload limits, and reports the load's centre of mass.",
+      "blurb": "Everything on the site has a packed shipping size and mass. The Lab packs the site's cargo into U-Haul, trailer and ISO container interiors with door apertures and payload limits, and reports the load's centre of mass. It can palletize the small gear first and writes printable packing lists with a label per piece.",
       "optional": false,
       "status": "PASS",
       "failures": [],
       "image": "packing_lab.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "multiplayer": {
       "id": "multiplayer",
@@ -787,8 +788,8 @@
       "status": "PASS",
       "failures": [],
       "image": "multiplayer.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "planets": {
       "id": "planets",
@@ -811,8 +812,8 @@
       "status": "PASS",
       "failures": [],
       "image": "planets.jpg",
-      "image_run": "2026-11-21T13:44:13",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "moon_phases": {
       "id": "moon_phases",
@@ -836,8 +837,8 @@
       "status": "PASS",
       "failures": [],
       "image": "moon_phases.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "analemma": {
       "id": "analemma",
@@ -861,8 +862,8 @@
       "status": "PASS",
       "failures": [],
       "image": "analemma.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "mud_printer": {
       "id": "mud_printer",
@@ -886,8 +887,8 @@
       "status": "PASS",
       "failures": [],
       "image": "mud_printer.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "pallet_rack": {
       "id": "pallet_rack",
@@ -913,8 +914,8 @@
       "status": "PASS",
       "failures": [],
       "image": "pallet_rack.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "graph_tools": {
       "id": "graph_tools",
@@ -932,14 +933,14 @@
       "open_hints": [
         "Press G"
       ],
-      "world": "mtvernon",
+      "world": "closedloop",
       "blurb": "Tidy is a force layout whose direction comes from the ports — inputs on top, outputs below — so sources settle above controllers above storage above loads, solar arrays move as one block, and pinned nodes stay put. Show-only views hide every node and wire outside the chosen kinds of flow without removing anything, and the library's In the world drawer lists what is placed on the site but not yet on the graph.",
       "optional": false,
       "status": "PASS",
       "failures": [],
       "image": "graph_tools.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "conduit_routing": {
       "id": "conduit_routing",
@@ -964,8 +965,8 @@
       "status": "PASS",
       "failures": [],
       "image": "conduit_routing.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "wind_turbines": {
       "id": "wind_turbines",
@@ -989,8 +990,8 @@
       "status": "PASS",
       "failures": [],
       "image": "wind_turbines.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "csp_heliostats": {
       "id": "csp_heliostats",
@@ -1014,13 +1015,13 @@
       "status": "PASS",
       "failures": [],
       "image": "csp_heliostats.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "starshade_crew": {
       "id": "starshade_crew",
       "title": "StarShade: built by the crew",
-      "chapter": "People",
+      "chapter": "Labs",
       "summary": "Twelve people put a StarShade up from its real parts, folded, then open it.",
       "how": [
         "Place a StarShade (Linkage Lab → Place in world)",
@@ -1039,8 +1040,8 @@
       "status": "PASS",
       "failures": [],
       "image": "starshade_crew.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "home_assistant": {
       "id": "home_assistant",
@@ -1064,8 +1065,8 @@
       "status": "PASS",
       "failures": [],
       "image": "home_assistant.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "flatpack": {
       "id": "flatpack",
@@ -1091,8 +1092,8 @@
       "status": "PASS",
       "failures": [],
       "image": "flatpack.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:51:04",
+      "image_commit": "1318134"
     },
     "domelab": {
       "id": "domelab",
@@ -1120,8 +1121,8 @@
       "status": "PASS",
       "failures": [],
       "image": "domelab.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:51:04",
+      "image_commit": "1318134"
     },
     "gantrylab": {
       "id": "gantrylab",
@@ -1148,8 +1149,8 @@
       "status": "PASS",
       "failures": [],
       "image": "gantrylab.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:51:04",
+      "image_commit": "1318134"
     },
     "toroidlab": {
       "id": "toroidlab",
@@ -1176,8 +1177,8 @@
       "status": "PASS",
       "failures": [],
       "image": "toroidlab.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:51:04",
+      "image_commit": "1318134"
     },
     "pvlab": {
       "id": "pvlab",
@@ -1204,8 +1205,8 @@
       "status": "PASS",
       "failures": [],
       "image": "pvlab.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:51:04",
+      "image_commit": "1318134"
     },
     "render_sim": {
       "id": "render_sim",
@@ -1229,8 +1230,8 @@
       "status": "PASS",
       "failures": [],
       "image": "render_sim.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "arrive_at_camp": {
       "id": "arrive_at_camp",
@@ -1255,8 +1256,8 @@
       "status": "PASS",
       "failures": [],
       "image": "arrive_at_camp.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "globe_mode": {
       "id": "globe_mode",
@@ -1280,8 +1281,8 @@
       "status": "PASS",
       "failures": [],
       "image": "globe_mode.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "tc_process": {
       "id": "tc_process",
@@ -1307,8 +1308,8 @@
       "status": "PASS",
       "failures": [],
       "image": "tc_process.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:51:04",
+      "image_commit": "1318134"
     },
     "esplab": {
       "id": "esplab",
@@ -1334,8 +1335,8 @@
       "status": "PASS",
       "failures": [],
       "image": "esplab.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:51:04",
+      "image_commit": "1318134"
     },
     "peltonlab": {
       "id": "peltonlab",
@@ -1362,8 +1363,8 @@
       "status": "PASS",
       "failures": [],
       "image": "peltonlab.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "windlab": {
       "id": "windlab",
@@ -1390,8 +1391,8 @@
       "status": "PASS",
       "failures": [],
       "image": "windlab.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:51:04",
+      "image_commit": "1318134"
     },
     "vehiclelab": {
       "id": "vehiclelab",
@@ -1421,8 +1422,8 @@
       "status": "PASS",
       "failures": [],
       "image": "vehiclelab.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:51:04",
+      "image_commit": "1318134"
     },
     "tclab": {
       "id": "tclab",
@@ -1448,8 +1449,8 @@
       "status": "PASS",
       "failures": [],
       "image": "tclab.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:51:04",
+      "image_commit": "1318134"
     },
     "intermodal_units": {
       "id": "intermodal_units",
@@ -1473,8 +1474,8 @@
       "status": "PASS",
       "failures": [],
       "image": "intermodal_units.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "graph_ring_3d": {
       "id": "graph_ring_3d",
@@ -1492,14 +1493,14 @@
       "open_hints": [
         "Press G"
       ],
-      "world": "mtvernon",
+      "world": "closedloop",
       "blurb": "The ring arrangement seen in space. As nested spheres the graph reads as a cell: the machines spread evenly over an outer membrane, one band per system, the stores they share on an inner nucleus, each toward the machines it is wired to, the people at the centre and the wires running through the inside. As a torus the machines run round its outer circumference at their ring angles and the stores round its inner edge. Ctrl+drag orbits; nothing about the flat graph changes.",
       "optional": false,
       "status": "PASS",
       "failures": [],
       "image": "graph_ring_3d.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "earthship": {
       "id": "earthship",
@@ -1545,14 +1546,14 @@
       "open_hints": [
         "Press G"
       ],
-      "world": "mtvernon",
+      "world": "closedloop",
       "blurb": "A site is a heat engine: sunlight comes in, does work and leaves as heat. The torus shape of the Flows lens draws that. Everything that only handles electricity stands on a central axis, sources at the top, and what is used leaves the bottom as heat. Everything that handles water, food or nutrients sits on one of two lobes. Each closed loop gets its own shell, smaller loops inside bigger ones, and round every shell the flow runs down beside the axis and back up the far side. Wires from the axis out to a machine are the work that keeps its loop turning.",
       "optional": false,
       "status": "PASS",
       "failures": [],
       "image": "flow_torus.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "terraces": {
       "id": "terraces",
@@ -1571,14 +1572,14 @@
         "Press T",
         "Click Terrace"
       ],
-      "world": "mtvernon",
+      "world": "walton",
       "blurb": "The Terrace tool cuts a slope into level steps that follow its contours. Each step is a paddy behind a low bund: water pumped to the top fills it and spills to the next, down to the bottom. Rice, reeds or taro grow in flooded steps, potatoes or sorghum in dry ones, and each field is one node on the systems graph that takes water and gives a harvest.",
       "optional": false,
       "status": "PASS",
       "failures": [],
       "image": "terraces.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "forklift": {
       "id": "forklift",
@@ -1597,14 +1598,14 @@
         "Press O",
         "Click Library → Vehicles"
       ],
-      "world": "burningman",
+      "world": "walton",
       "blurb": "A 2.5 t counterbalance forklift with a working mast. Drive the forks under a pallet and lift it, or let a crew run a delivery: heavy crates come off the container on the forks while the light ones are carried by hand.",
       "optional": false,
       "status": "PASS",
       "failures": [],
       "image": "forklift.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "walk_in_vehicle": {
       "id": "walk_in_vehicle",
@@ -1629,8 +1630,8 @@
       "status": "PASS",
       "failures": [],
       "image": "walk_in_vehicle.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:51:04",
+      "image_commit": "1318134"
     },
     "greenhouse": {
       "id": "greenhouse",
@@ -1657,8 +1658,8 @@
       "status": "PASS",
       "failures": [],
       "image": "greenhouse.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:51:04",
+      "image_commit": "1318134"
     },
     "battery_lab": {
       "id": "battery_lab",
@@ -1684,8 +1685,8 @@
       "status": "PASS",
       "failures": [],
       "image": "battery_lab.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:51:04",
+      "image_commit": "1318134"
     },
     "controller_lab": {
       "id": "controller_lab",
@@ -1710,8 +1711,8 @@
       "status": "PASS",
       "failures": [],
       "image": "controller_lab.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "festival_systems": {
       "id": "festival_systems",
@@ -1735,8 +1736,8 @@
       "status": "PASS",
       "failures": [],
       "image": "festival_systems.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "element_lens": {
       "id": "element_lens",
@@ -1754,14 +1755,14 @@
       "open_hints": [
         "Press G"
       ],
-      "world": "walton",
+      "world": "closedloop",
       "blurb": "Every kind of resource is made of something: urine of water, urea and salts; food of protein, fat and starch; down to carbon, nitrogen, phosphorus and potassium. Colour the graph by one of them and each wire shows how much of it it carries, with dotted stubs where people breathe it out or plants take it from the air. Where it goes follows it through the site as a Sankey, over the hours the clock has run, and the timeline can track what the stores hold and how much used water comes back clean.",
       "optional": false,
       "status": "PASS",
       "failures": [],
       "image": "element_lens.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "flow_lens": {
       "id": "flow_lens",
@@ -1779,14 +1780,14 @@
       "open_hints": [
         "Press G"
       ],
-      "world": "mtvernon",
+      "world": "closedloop",
       "blurb": "Every wire is drawn as a ribbon as wide as what it carries, measured against the biggest flow of the same resource on screen, so watts and litres each keep their own scale (the legend says what a width means). Streaks move faster where more flows and never strobe at speed. The Flows lens lays the scope out as a Sankey that can loop: the main stream runs down the page, and what cycles back, water reused, nutrients returned to the beds, runs up the sides like field lines, with how much of each resource cycles (Finn's cycling index) in the header.",
       "optional": false,
       "status": "PASS",
       "failures": [],
       "image": "flow_lens.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "circle_pack": {
       "id": "circle_pack",
@@ -1805,14 +1806,14 @@
       "open_hints": [
         "Press G"
       ],
-      "world": "mtvernon",
+      "world": "closedloop",
       "blurb": "Every group on the graph, the camps and vehicles with their own systems, a solar array's strings of panels, as circles inside circles. Click one to fly into it, right-click to come back out; size them one each, by rated power or by mass. The same view shows what the stores hold, each store split into what it is made of down to the elements, and what the site's structures are built from, down to their parts.",
       "optional": false,
       "status": "PASS",
       "failures": [],
       "image": "circle_pack.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "process_control": {
       "id": "process_control",
@@ -1830,14 +1831,14 @@
       "open_hints": [
         "Press G"
       ],
-      "world": "mtvernon",
+      "world": "closedloop",
       "blurb": "The Process lens draws the piped part of the graph as tanks, pipes, valves and pumps. Click anything for its faceplate. Control blocks (on / off bands, PID loops, interlocks, sequences) run on the site's clock; alarms flash until acknowledged; gauges, buttons and trends can be set down on the picture and on extra screens. Templates drop in a whole process and can be shared as a code. With Home Assistant connected, in Live mode and armed, the same tags can drive real devices.",
       "optional": false,
       "status": "PASS",
       "failures": [],
       "image": "process_control.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "bootcamp_overcharge": {
       "id": "bootcamp_overcharge",
@@ -1859,8 +1860,8 @@
       "status": "PASS",
       "failures": [],
       "image": "bootcamp_overcharge.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "bootcamp_controller": {
       "id": "bootcamp_controller",
@@ -1882,8 +1883,8 @@
       "status": "PASS",
       "failures": [],
       "image": "bootcamp_controller.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "community_schedule": {
       "id": "community_schedule",
@@ -1907,8 +1908,8 @@
       "status": "PASS",
       "failures": [],
       "image": "community_schedule.jpg",
-      "image_run": "2026-11-21T13:35:55",
-      "image_commit": "af08948"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "waste_recycling": {
       "id": "waste_recycling",
@@ -1932,8 +1933,8 @@
       "status": "PASS",
       "failures": [],
       "image": "waste_recycling.jpg",
-      "image_run": "2026-11-25T15:27:31",
-      "image_commit": "63a5e94"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
     },
     "street_houses": {
       "id": "street_houses",
@@ -1956,16 +1957,344 @@
       "status": "PASS",
       "failures": [],
       "image": "street_houses.jpg",
-      "image_run": "2026-11-27T12:33:06",
-      "image_commit": "09950bb"
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
+    },
+    "aurora": {
+      "id": "aurora",
+      "title": "Aurora from the ground",
+      "chapter": "World",
+      "summary": "The northern lights where the real auroral oval puts them, for any night and Kp.",
+      "how": [
+        "Scrub the timeline to a night of a geomagnetic storm (May 2024 is one)",
+        "Settings → Stars & Planets → Aurora sets it on or off and its brightness",
+        "The Kp comes from NOAA and GFZ Potsdam for the clock's date"
+      ],
+      "action": "",
+      "button": "Settings → Stars & Planets → Aurora",
+      "key": "",
+      "open_hints": [
+        "Click Settings → Stars & Planets → Aurora"
+      ],
+      "world": "burningman",
+      "blurb": "A Kp-driven auroral oval in the geomagnetic frame decides where the light is; from the ground the sky is drawn as folded curtains of green with red above, dimmed through the air near the horizon. The Kp is the real one for the clock's date (NOAA's last week and forecast, GFZ Potsdam's archive), so a historical storm replays as a storm. The tour forces the Kp (demo data).",
+      "optional": false,
+      "status": "PASS",
+      "failures": [],
+      "image": "aurora.jpg",
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
+    },
+    "patterns": {
+      "id": "patterns",
+      "title": "Patterns",
+      "chapter": "Systems",
+      "summary": "Days side by side: a carpet plot, the battery's orbit and where the energy went.",
+      "how": [
+        "Click 🗓 on the timeline (render a few days ahead first, or let them play)",
+        "Carpet: a row a day, a column an hour; pick battery, solar, load, net or any store",
+        "Phase orbit and the energy budget below it"
+      ],
+      "action": "",
+      "button": "🗓 Patterns",
+      "key": "",
+      "open_hints": [
+        "Click 🗓 Patterns"
+      ],
+      "world": "mtvernon",
+      "blurb": "Patterns reads the recorded days and lays them out so a habit shows: a carpet plot of any channel by day and hour, the battery's charge against a store or net power as a phase orbit with its day-to-day drift in words, and the window's energy budget as a waterfall beside the energy Sankey.",
+      "optional": false,
+      "status": "PASS",
+      "failures": [],
+      "image": "patterns.jpg",
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
+    },
+    "food_shopping": {
+      "id": "food_shopping",
+      "title": "Shopping for real food",
+      "chapter": "Systems",
+      "summary": "Plan the food for N people for N days: real products, cost, calories and the waste they leave.",
+      "how": [
+        "Select a Supply Store on the graph → Shopping list…",
+        "Type the people and days, pick a menu, Plan the list",
+        "Order lands the products in the store; their packaging goes to the typed bins"
+      ],
+      "action": "",
+      "button": "Shopping list…",
+      "key": "",
+      "open_hints": [
+        "Click Shopping list…"
+      ],
+      "world": "burningman",
+      "blurb": "Store-bought food is real products from Open Food Facts, each with its price estimate, calories, nutrients and packaging. The shopping list plans what to buy for the people and days you type, totals its cost and kcal, and says how much plastic, metal, glass and card it will leave. Ordering puts the products in the store, and people eat them by their calories.",
+      "optional": false,
+      "status": "PASS",
+      "failures": [],
+      "image": "food_shopping.jpg",
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
+    },
+    "linkage_hardware": {
+      "id": "linkage_hardware",
+      "title": "Joints and build steps",
+      "chapter": "Labs",
+      "summary": "Every joint's real hardware, then the build played step by step: cut, drill, place, fasten.",
+      "how": [
+        "In the Linkage Lab, 🔩 opens Hardware Detail: tabs per joint, explode, click a part",
+        "🎬 Steps opens the build sequence: play it, or click a step",
+        "Save to design keeps the sequence with the structure"
+      ],
+      "action": "",
+      "button": "Linkage Lab → 🔩 / 🎬 Steps",
+      "key": "",
+      "open_hints": [
+        "Click Linkage Lab → 🔩 / 🎬 Steps"
+      ],
+      "world": "burningman",
+      "blurb": "Hardware Detail shows each joint as it is built: the bracket, the bolt, the washers and spacers in their real order, seated on every joint of the frame, exploded to read the stack, each part editable along its own axis. The step player runs the design's build sequence on the structure itself: beams cut at the bench with the saw out, holes drilled where the bolts go, parts brought in and fastened joint by joint.",
+      "optional": false,
+      "status": "PASS",
+      "failures": [],
+      "image": "linkage_hardware.jpg",
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
+    },
+    "projection_mapping": {
+      "id": "projection_mapping",
+      "title": "Projection mapping",
+      "chapter": "Labs",
+      "summary": "Throw the world onto a wall: corner-pin each picture onto the surface it lands on.",
+      "how": [
+        "Press I for the projection canvas, F9 to warp it, F10 to calibrate",
+        "Drag each quad's corners onto the wall's corners (Tab picks the next quad)",
+        "Press Z for the POV warp: your own view in four quads"
+      ],
+      "action": "toggle_projection_canvas",
+      "button": "",
+      "key": "I",
+      "open_hints": [
+        "Press I"
+      ],
+      "world": "burningman",
+      "blurb": "For a projector pointed at a wall, a dome or a stage set: the canvas puts the sim camera beside a live camera feed or a timelapse locked to the sim clock, and each picture gets a true perspective corner pin, so a quad dragged onto a slanted surface stays straight along its diagonals. The POV warp does the same for the player's own view in four quads.",
+      "optional": false,
+      "status": "PASS",
+      "failures": [],
+      "image": "projection_mapping.jpg",
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
+    },
+    "languages": {
+      "id": "languages",
+      "title": "Languages",
+      "chapter": "Labs",
+      "summary": "The interface in Spanish, Chinese, Arabic (right to left) or Hindi, switched live.",
+      "how": [
+        "Settings → Interface → Language",
+        "Auto follows the computer's language",
+        "Switching is live: nothing restarts"
+      ],
+      "action": "",
+      "button": "Settings → Interface → Language",
+      "key": "",
+      "open_hints": [
+        "Click Settings → Interface → Language"
+      ],
+      "world": "burningman",
+      "blurb": "Every label the game draws goes through one translation layer with English as the key. Spanish, Simplified Chinese, Arabic and Hindi are in, with layouts mirrored for right-to-left; each translation was made by a local open model and checked by translating it back. Switching is live.",
+      "optional": false,
+      "status": "PASS",
+      "failures": [],
+      "image": "languages.jpg",
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
+    },
+    "time_use": {
+      "id": "time_use",
+      "title": "How their days are spent",
+      "chapter": "People",
+      "summary": "Every person's day measured as they live it: sleep, work, meals, queues, idle, beside real survey data.",
+      "how": [
+        "Run the clock: the time is measured as people live it",
+        "Community schedule → Balance: tiles, the average day, a bar per person",
+        "Site Report → Time use; the dashboard's work line"
+      ],
+      "action": "",
+      "button": "Community schedule → Balance",
+      "key": "",
+      "open_hints": [
+        "Click Community schedule → Balance"
+      ],
+      "world": "closedloop",
+      "blurb": "Each person's time is counted by what they are doing at every tick: sleeping, at the toilet, washing, eating, working, walking, queueing, at a venue, socialising or standing idle. Whole days are compared with the American Time Use Survey, and the work per person a week is judged sustainable or not, beside what the rota plans.",
+      "optional": false,
+      "status": "PASS",
+      "failures": [],
+      "image": "time_use.jpg",
+      "image_run": "2026-11-27T22:51:04",
+      "image_commit": "1318134"
+    },
+    "inverter_draw": {
+      "id": "inverter_draw",
+      "title": "What the inverter costs the battery",
+      "chapter": "Systems",
+      "summary": "The battery pays for AC divided by the inverter's efficiency, plus its idle draw.",
+      "how": [
+        "Settings → Solar → Inverter (this world)",
+        "Tick \"Count the inverter's own draw\"",
+        "Untick \"Inverter on\" to save its idle draw when nothing needs AC"
+      ],
+      "action": "",
+      "button": "Settings → Solar",
+      "key": "",
+      "open_hints": [
+        "Click Settings → Solar"
+      ],
+      "world": "mtvernon",
+      "blurb": "An inverter takes more from the battery than it delivers: its idle draw (tens of watts, around the clock while it is on) and a conversion loss that grows with the load, fitted from each preset's data sheet. Solar that charges the battery passes the charge controller, not the inverter. Switching the inverter off at night saves its idle draw; worlds made before this keep the older model until it is switched on.",
+      "optional": false,
+      "status": "PASS",
+      "failures": [],
+      "image": "inverter_draw.jpg",
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
+    },
+    "dc_loads": {
+      "id": "dc_loads",
+      "title": "Loads that run straight off the battery",
+      "chapter": "Systems",
+      "summary": "Wire a load's DC terminals to the bank and it runs with the inverter off.",
+      "how": [
+        "Inspector → Power from DC → tick \"Runs on DC\"",
+        "Wire its DC + / − to the battery, a DC-DC converter or a charge controller's load output",
+        "Library: 12 V Fridge, 12 V LED Lights, 12 V Router, Victron Orion (DC-DC)"
+      ],
+      "action": "",
+      "button": "Runs on DC",
+      "key": "",
+      "open_hints": [
+        "Click Runs on DC"
+      ],
+      "world": "mtvernon",
+      "blurb": "A 12 V fridge or router wired to the bank never passes the inverter: it keeps running with the inverter switched off at night, and costs the battery only its own watts, or its watts ÷ a DC-DC converter's efficiency. On a charge controller's load output it is cut off when the bank runs low and comes back once it has recharged.",
+      "optional": false,
+      "status": "PASS",
+      "failures": [],
+      "image": "dc_loads.jpg",
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
+    },
+    "optimizer": {
+      "id": "optimizer",
+      "title": "Optimizer",
+      "chapter": "Systems",
+      "summary": "Tries changes to your automations over the next days and keeps the ones that beat things as they are.",
+      "how": [
+        "Click Optimizer on the timeline",
+        "Press Start",
+        "Keep in game, Decline or Test again"
+      ],
+      "action": "",
+      "button": "Optimizer",
+      "key": "",
+      "open_hints": [
+        "Click Optimizer"
+      ],
+      "world": "mtvernon",
+      "blurb": "The optimizer simulates the next days of the site as it is, finds the weak spots (outages, wasted sun, blocked machines) and tries changed automations against them — retuning your rules and testing new ones — in copies of the world. An idea is kept only if it beats things as they are on average, is no worse in any test, and holds on last week's weather too. Nothing changes in your world until you keep it, and that is one undo step.",
+      "optional": false,
+      "status": "PASS",
+      "failures": [],
+      "image": "optimizer.jpg",
+      "image_run": "2026-11-27T22:40:21",
+      "image_commit": "1318134"
+    },
+    "solar_tracking": {
+      "id": "solar_tracking",
+      "title": "Trackers vs fixed racks",
+      "chapter": "Build",
+      "summary": "Place a designed array in the world and watch a single-axis tracker follow the sun while a fixed rack stands still.",
+      "how": [
+        "Solar designer → Place in world",
+        "Trackers turn their rows to the sun and back-track so no row shades the next",
+        "The graph's solar numbers follow the real angles through the day"
+      ],
+      "action": "",
+      "button": "Solar designer → Place in world",
+      "key": "",
+      "open_hints": [
+        "Click Solar designer → Place in world"
+      ],
+      "world": "burningman",
+      "blurb": "A designed array is a real object in the world. A fixed rack faces one way all day; the tracker turns its rows east to west with the sun and backtracks at the ends of the day so no row shades the next, which is why it makes more power on the same ground.",
+      "optional": false,
+      "status": "PASS",
+      "failures": [],
+      "image": "solar_tracking.jpg",
+      "image_run": "2026-11-27T22:51:04",
+      "image_commit": "1318134"
+    },
+    "farmbot": {
+      "id": "farmbot",
+      "title": "Garden robots (FarmBot)",
+      "chapter": "Build",
+      "summary": "Lay out a raised bed of any size with a gantry robot: pick the crops and how they pack, and watch the robot's day: watering, seeding, weeding, photos.",
+      "how": [
+        "Library → Structures → Garden robots (FarmBot)",
+        "Pick a design, or change the bed size, the crop mix and the packing",
+        "Play the day: the gantry moves axis by axis like the real firmware",
+        "See hours saved a year and the payback against doing it by hand"
+      ],
+      "action": "",
+      "button": "Garden robots (FarmBot)",
+      "key": "",
+      "open_hints": [
+        "Click Garden robots (FarmBot)"
+      ],
+      "world": "burningman",
+      "blurb": "A FarmBot-style gantry robot on a raised bed of any size. The designer lays out the crops by their real spacing, in rows, blocks or interleaved, hex or square packed, then plays the robot's day move by move with the real firmware's per-axis motion: watering, seeding, weeding and photo surveys, and tells you the hours saved and the payback against the same work by hand.",
+      "optional": false,
+      "status": "PASS",
+      "failures": [],
+      "image": "farmbot.jpg",
+      "image_run": "2026-11-27T22:51:04",
+      "image_commit": "1318134"
+    },
+    "netlab": {
+      "id": "netlab",
+      "title": "Network Designer",
+      "chapter": "Build",
+      "summary": "Design the camp's network: internet uplink, router, Home Assistant server, switches, PoE and access points, wired up, powered and costed, with checks that explain and fix.",
+      "how": [
+        "Library → Designers → Network",
+        "Design it for me…: say how the camp gets online and what needs connecting",
+        "Add device, then drag from a port to another port to run a cable",
+        "Checks: Why? explains, Fix lets the designer solve it",
+        "Apply to site: every device becomes a load on the graph, its watts on the battery"
+      ],
+      "action": "",
+      "button": "Network",
+      "key": "",
+      "open_hints": [
+        "Click Network"
+      ],
+      "world": "burningman",
+      "blurb": "A reduced set of the Ubiquiti gear camps actually use (UniFi and UISP), Starlink, LTE and generic routers, switches, servers and boards. The designer works out which port powers what over PoE (and refuses passive 24 V into a plain port), every switch's PoE budget, what each device draws at the wall through its adapter, what reaches the server and the internet, and what one failure takes down. The diagram reads like a maker's wiring sheet; the studio stands the gear on a shelf and a mast; the build list prices it. Applied to the site, the network is a load on the graph like any other.",
+      "optional": false,
+      "status": "PASS",
+      "failures": [],
+      "image": "netlab.jpg",
+      "image_run": "2026-11-27T22:51:04",
+      "image_commit": "1318134"
     }
   },
   "last_run": {
-    "label": "tour_20261127-123043",
-    "generated": "2026-11-27T12:33:06",
-    "git_commit": "09950bb",
-    "passed": 1,
-    "total": 1,
+    "label": "tour_full_v3_redo",
+    "generated": "2026-11-27T22:51:04",
+    "git_commit": "1318134",
+    "passed": 18,
+    "total": 18,
     "video_secs": null
   }
 }

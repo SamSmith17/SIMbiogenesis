@@ -5,6 +5,8 @@ extends TourStop
 
 func _init() -> void:
 	id = "inverter_draw"
+	added = "2026-11-26"
+	keep_ui = PackedStringArray(["hud", "timeline"])
 	title = "What the inverter costs the battery"
 	chapter = "Systems"
 	summary = "The battery pays for AC divided by the inverter's efficiency, plus its idle draw."

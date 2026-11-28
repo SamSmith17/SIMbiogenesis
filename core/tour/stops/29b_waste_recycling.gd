@@ -18,6 +18,7 @@ var _clock: Dictionary = {}
 
 func _init() -> void:
 	id = "waste_recycling"
+	added = "2026-11-25"
 	title = "Waste & recycling"
 	chapter = "Systems"
 	summary = "Real packaging from real food products, sorted into typed bins that visibly fill."

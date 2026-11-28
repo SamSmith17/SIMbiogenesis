@@ -3,6 +3,7 @@ extends TourStop
 
 func _init() -> void:
 	id = "festival_systems"
+	added = "2026-11-05"
 	title = "A festival of systems"
 	chapter = "Systems"
 	summary = "Every camp and vehicle is its own power system: see them all at once, then scroll into one."

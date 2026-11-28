@@ -3,6 +3,7 @@ extends TourStop
 
 func _init() -> void:
 	id = "npc_anim_editor"
+	added = "2026-10-16"
 	title = "NPC animation editor"
 	chapter = "People"
 	summary = "Key-frame how people saw, drill, lift and carry — with the tool in their hands."
