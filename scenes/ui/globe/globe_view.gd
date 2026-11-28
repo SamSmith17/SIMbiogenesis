@@ -60,6 +60,10 @@ const CAP_SEGMENTS := 96
 const MESH_CACHE := 700
 const RESELECT_S := 0.35
 const CLICK_PX := 5.0
+## Axis spin (axis_spin_deg_s) is full at this camera range, in body radii
+## above the surface, and gone by AXIS_SPIN_RANGE_OFF, so a close site stays put.
+const AXIS_SPIN_RANGE_FULL := 1.2
+const AXIS_SPIN_RANGE_OFF := 0.25
 
 var max_zoom := 17
 var tile_budget := GlobeQuadtree.DEFAULT_MAX_TILES
@@ -72,6 +76,10 @@ var base_layer := "esri"
 var time_provider: Callable
 ## While a time strip is playing or being dragged, the Sun is read every frame.
 var sun_continuous := false
+## Westward yaw of the orbit point, degrees per second, while the time strip
+## plays (one turn per solar day at 1 h/s). Zero when paused. Eased out as
+## the camera comes down so a close site stays put.
+var axis_spin_deg_s := 0.0
 ## "earth" or "moon": which body sits at the origin, under the camera.
 var _body := "earth"
 ## "moon" or "earth" when the pointer is on the companion, else "".
@@ -1002,6 +1010,13 @@ func _step_motion(dt: float) -> void:
 		_target = _target.rotated(_spin_axis, _spin_rate * dt).normalized()
 		_spin_rate *= exp(-dt * 4.0)
 		_cam_dirty = true
+	elif absf(axis_spin_deg_s) > 1e-4 and not _dragging:
+		# Turn the body on its axis under a fixed Sun. A fling's own inertia
+		# (the branch above) owns the view until it dies away.
+		var scale := smoothstep(AXIS_SPIN_RANGE_OFF, AXIS_SPIN_RANGE_FULL, cam_range)
+		if scale > 0.001:
+			_target = _target.rotated(Vector3.UP, deg_to_rad(axis_spin_deg_s) * scale * dt).normalized()
+			_cam_dirty = true
 	if _range_goal > 0.0:
 		var k := 1.0 - exp(-dt * 14.0)
 		var nr := exp(lerpf(log(cam_range), log(_range_goal), k))
