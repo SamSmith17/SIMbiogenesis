@@ -16,8 +16,11 @@ extends Control
 ##   1998) and the satellite image of the day (MODIS, since 2000), all at the
 ##   globe's time. A strip scrubs a year either side of now (the sim clock
 ##   in-game, the wall clock on the hub) without moving the world's clock.
-##   Play runs that strip. Sun, moon and planet paths match the first-person
-##   analemma. Earth / Moon swaps which body the view orbits; the Moon stands
+##   Play runs that strip. The launch hub opens already playing at the
+##   slowest speed (1 h/s), and the view yaws with that day so the Earth
+##   turns on its axis; in-game the strip stays paused on the sim clock.
+##   Sun, moon and planet paths match the first-person analemma. Earth / Moon
+##   swaps which body the view orbits; the Moon stands
 ##   at its true distance, so from the Earth it is the small disc it really
 ##   is, and from the Moon the Earth hangs over the horizon.
 ## - In-game it opens on the running world's site, marked "You are here".
@@ -50,8 +53,12 @@ const COLOUR_IRRADIANCE := 5
 const COLOUR_SEA_RISE := 6
 ## The time strip, hours either side of now. A year, plus a day for the leap.
 const TIME_SPAN_H := 366.0 * 24.0
+## Pause, then 1 hour, 1 day, 7 days per second. The hub opens on index 1.
 const _PLAY_SPEEDS := [0.0, 1.0, 24.0, 168.0]
 const _PLAY_LABELS := ["Play", "1 h/s", "1 d/s", "7 d/s"]
+## Westward yaw of the orbit point per simulated hour: one turn per solar day,
+## so a playing clock spins the Earth under a fixed Sun.
+const _DAY_YAW_DEG_PER_H := -360.0 / 24.0
 ## 2 m air temperature, °C: edges every 12 °C, blue to red.
 const TEMP_COLORS := [Color("#2c3e9e"), Color("#4f9bd9"), Color("#bfe6f2"), Color("#f7e08b"),
 	Color("#f39a4b"), Color("#c8303b")]
@@ -271,6 +278,10 @@ func _ready() -> void:
 	HudLayout.claim_modal(MODAL_NAME)
 	resized.connect(_layout_floating_panels)
 	call_deferred("_layout_floating_panels")
+	# The launch hub should not open on a still Earth. In-game stays paused
+	# so the strip keeps reading the sim clock.
+	if not _in_game:
+		_set_play(_PLAY_SPEEDS[1])
 	globe.grab_focus()
 
 
@@ -971,10 +982,10 @@ func _build_time_bar() -> void:
 		_time_lbl.text = _time_text(globe_unix()))
 	_time_slider.drag_started.connect(func() -> void:
 		_time_dragging = true
-		globe.sun_continuous = true)
+		_apply_play_motion())
 	_time_slider.drag_ended.connect(func(_changed: bool) -> void:
 		_time_dragging = false
-		globe.sun_continuous = _play_h_per_s != 0.0)
+		_apply_play_motion())
 	trow.add_child(_time_slider)
 	var fwd := IconButton.make("fast-forward", "A day on", func() -> void: set_time_offset_h(_time_offset_h + 24.0))
 	trow.add_child(fwd)
@@ -2881,8 +2892,18 @@ func _set_play(hours_per_s: float) -> void:
 	if _play_btn_time != null:
 		_play_btn_time.text = label
 		_play_btn_time.icon = UiIcons.icon("pause" if hours_per_s != 0.0 else "play", 16)
-	if globe != null:
-		globe.sun_continuous = hours_per_s != 0.0
+	_apply_play_motion()
+
+
+## Sun every frame while the strip plays or is dragged, and a polar yaw that
+## matches the day so the body turns on its axis. The yaw holds still while
+## the slider is dragged.
+func _apply_play_motion() -> void:
+	if globe == null:
+		return
+	var playing := _play_h_per_s != 0.0 and not _time_dragging
+	globe.sun_continuous = playing or _time_dragging
+	globe.axis_spin_deg_s = _play_h_per_s * _DAY_YAW_DEG_PER_H if playing else 0.0
 
 
 func _sync_paths(_on: bool = false) -> void:
