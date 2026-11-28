@@ -3,6 +3,8 @@ extends TourStop
 
 func _init() -> void:
 	id = "optimizer"
+	added = "2026-11-26"
+	keep_ui = PackedStringArray(["hud"])
 	title = "Optimizer"
 	chapter = "Systems"
 	summary = "Tries changes to your automations over the next days and keeps the ones that beat things as they are."

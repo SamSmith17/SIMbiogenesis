@@ -3,6 +3,7 @@ extends TourStop
 
 func _init() -> void:
 	id = "linkage_lab"
+	added = "2026-10-16"
 	title = "Linkage Lab"
 	chapter = "Labs"
 	summary = "Design folding scissor-linkage structures — shade, domes, arches — and fold them."

@@ -7,6 +7,7 @@ const IDS := ["tour_dc_conv", "tour_dc_router", "tour_dc_fridge"]
 
 func _init() -> void:
 	id = "dc_loads"
+	added = "2026-11-26"
 	title = "Loads that run straight off the battery"
 	chapter = "Systems"
 	summary = "Wire a load's DC terminals to the bank and it runs with the inverter off."

@@ -3,6 +3,7 @@ extends TourStop
 
 func _init() -> void:
 	id = "location_picker"
+	added = "2026-10-16"
 	title = "Choose a location"
 	chapter = "World"
 	summary = "A world map with solar resource data — click anywhere to build a site there."
@@ -12,6 +13,8 @@ func _init() -> void:
 	action = "toggle_location_picker"
 	world = "burningman"
 	budget_s = 30.0
+	# Left out of the tour for now (the globe covers choosing a place); name it with -Stops.
+	optional = true
 	hour = 11.0
 	blurb = ("The picker shows the NASA POWER solar-irradiance grid over a world map. " +
 		"Any coordinate becomes a playable map: elevation, imagery and OSM content are " +

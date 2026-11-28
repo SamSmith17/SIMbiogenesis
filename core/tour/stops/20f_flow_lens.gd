@@ -12,6 +12,7 @@ var _view_was := ""
 
 func _init() -> void:
 	id = "flow_lens"
+	added = "2026-11-12"
 	title = "Flows: a Sankey that can loop"
 	chapter = "Systems"
 	summary = "Wires as wide as what they carry, and a lens that lays the graph out as a loop Sankey."
@@ -19,7 +20,7 @@ func _init() -> void:
 		"Click the Flows lens: sources on top, returns up the sides",
 		"Hover a return to light its loop; pick a resource or a time window at the top"])
 	action = "system_graph_toggle"
-	world = "mtvernon"
+	world = "closedloop"
 	budget_s = 45.0
 	hour = 13.0
 	blurb = ("Every wire is drawn as a ribbon as wide as what it carries, measured against the " +
@@ -37,7 +38,7 @@ func run(ctx: TourContext) -> void:
 	var g := ctx.graph
 	_style_was = g.call("flow_style")
 	_view_was = str(g.get("_graph_view_mode"))
-	ctx.run_clock(60.0)
+	ctx.run_clock(900.0)
 	g.call("set_flow_style", {"preset": "sankey"}, false)
 	ctx.caption("Each wire as wide as what it carries, in its own resource's scale", 3.5)
 	await ctx.wait(2.5)

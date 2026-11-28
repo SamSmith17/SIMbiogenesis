@@ -7,6 +7,7 @@ extends TourStop
 
 func _init() -> void:
 	id = "domelab"
+	added = "2026-10-25"
 	title = "Dome & zome designer"
 	chapter = "Build"
 	summary = "Design geodesic domes, zomes and helical zomes in conduit, hubs, flat bars, rotegrity slats or folded, bolted plates with windows; get the strut schedule, hub templates and cut files."

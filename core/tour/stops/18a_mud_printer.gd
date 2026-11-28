@@ -16,6 +16,7 @@ var _clock := {}
 
 func _init() -> void:
 	id = "mud_printer"
+	added = "2026-10-16"
 	title = "Mud printer"
 	chapter = "Build"
 	summary = "A gantry printer for mud and clay: design a building, slice it, and watch it print."

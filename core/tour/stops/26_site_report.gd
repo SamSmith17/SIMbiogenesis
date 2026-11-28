@@ -3,6 +3,7 @@ extends TourStop
 
 func _init() -> void:
 	id = "site_report"
+	added = "2026-10-16"
 	title = "Site Report"
 	chapter = "Systems"
 	summary = "A month-by-month year of sun, wind, rain, temperature and your system's output."

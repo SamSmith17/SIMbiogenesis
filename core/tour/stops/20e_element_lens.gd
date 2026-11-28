@@ -11,6 +11,7 @@ var _lens_was := ""
 
 func _init() -> void:
 	id = "element_lens"
+	added = "2026-11-10"
 	title = "Where the nitrogen goes"
 	chapter = "Systems"
 	summary = "Colour every wire by the element it carries and follow it through the site."
@@ -18,7 +19,7 @@ func _init() -> void:
 		"Show ▾ → Where it goes… follows it from source to sink",
 		"Timeline → Tracks ▾ → Add water & nutrients track"])
 	action = "system_graph_toggle"
-	world = "walton"
+	world = "closedloop"
 	budget_s = 50.0
 	hour = 13.0
 	blurb = ("Every kind of resource is made of something: urine of water, urea and salts; " +

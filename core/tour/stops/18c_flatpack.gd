@@ -7,6 +7,7 @@ extends TourStop
 
 func _init() -> void:
 	id = "flatpack"
+	added = "2026-10-24"
 	title = "Flat-pack furniture"
 	chapter = "Build"
 	summary = "Design slotted plywood furniture, see it nested on 4×8 sheets, and export DXF / SVG cut files."
@@ -55,6 +56,7 @@ func run(ctx: TourContext) -> void:
 	ui.call("load_builtin", "daybed")
 	ui.call("set_tab", 0)
 	await ctx.wait(1.0)
+	await ctx.sweep_presets(["loveseat", "bench", "stool", "table", "chair", "long_bench", "daybed"], func(pid: String) -> void: ui.call("load_builtin", pid))
 	await ctx.hero()
 	await ctx.wait(1.0)
 

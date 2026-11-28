@@ -9,6 +9,7 @@ extends TourStop
 
 func _init() -> void:
 	id = "tclab"
+	added = "2026-11-06"
 	title = "Tri-clamp designer"
 	chapter = "Build"
 	summary = "Snap standard tri-clamp fittings together into process runs, design vessels with nozzles you drag round the shell, and place the result — like the biochar reactor and its condenser — on the map with its ends as pipe ports."

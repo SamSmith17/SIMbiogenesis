@@ -3,6 +3,7 @@ extends TourStop
 
 func _init() -> void:
 	id = "globe"
+	added = "2026-10-16"
 	title = "Globe lens"
 	chapter = "Systems"
 	summary = "The Sphere of Influence as a snowglobe you orbit inside the graph."

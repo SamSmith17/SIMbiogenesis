@@ -5,6 +5,7 @@ var _camp_id := ""
 
 func _init() -> void:
 	id = "camps"
+	added = "2026-10-16"
 	title = "Painted camps"
 	chapter = "Build"
 	summary = "Paint where people camp and the area fills with tents, shade and vehicles."

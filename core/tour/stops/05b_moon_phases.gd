@@ -37,6 +37,7 @@ var _shot_phase := ""
 
 func _init() -> void:
 	id = "moon_phases"
+	added = "2026-10-16"
 	title = "Moon phases"
 	chapter = "World"
 	summary = "The real moon: where it stands and how much of it is lit, for any date."
@@ -83,6 +84,7 @@ func run(ctx: TourContext) -> void:
 	var shot := false
 	var full_t := NAN
 	var t_guess := _transit_near(lp, lat, lon, clock, new_h)
+	var t_prev := new_h
 	for k in STEPS + 1:
 		if ctx.cancelled:
 			break
@@ -93,6 +95,8 @@ func run(ctx: TourContext) -> void:
 		var yaw := atan2(-md.x, -md.z)
 		var pitch := clampf(rad_to_deg(asin(clampf(md.y, -1.0, 1.0))) - PITCH_BELOW_MOON_DEG,
 			PITCH_MIN_DEG, PITCH_MAX_DEG)
+		if k == 0:
+			t_prev = t
 		if is_nan(look_yaw):
 			look_yaw = yaw
 			look_pitch = pitch
@@ -108,12 +112,17 @@ func run(ctx: TourContext) -> void:
 		var e := 0.0
 		while e < span and not ctx.cancelled:
 			var dt := ctx.host.get_process_delta_time()
+			# Glide the clock from the last transit to this one, so the phase waxes and
+			# wanes continuously instead of in one-day steps.
+			m.call("set_absolute_hours", lerpf(t_prev, t, smoothstep(0.0, 1.0, clampf(e / span, 0.0, 1.0))))
 			var a := 1.0 - exp(-dt * 9.0)
 			look_yaw = lerp_angle(look_yaw, yaw, a)
 			look_pitch = lerpf(look_pitch, pitch, a)
 			_aim(ctx, eye, look_yaw, look_pitch)
 			await ctx.tree().process_frame
 			e += dt
+		t_prev = t
+		m.call("set_absolute_hours", t)
 		if phase != str(_shot_phase) and phase in ["Waxing crescent", "First quarter", "Full moon", "Last quarter"]:
 			_shot_phase = phase
 			await ctx.shot(phase.to_lower().replace(" ", "_"))

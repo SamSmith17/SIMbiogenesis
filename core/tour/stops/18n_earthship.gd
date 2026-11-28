@@ -10,6 +10,7 @@ var _pid := ""
 
 func _init() -> void:
 	id = "earthship"
+	added = "2026-11-10"
 	title = "Earthships and rooms in the ground"
 	chapter = "Build"
 	summary = "Design an Earthship, place it, and walk down into it: the ground opens over its rooms, earth is piled against its back to the roof, and the front is dug down to the floor."

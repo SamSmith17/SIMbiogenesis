@@ -13,6 +13,7 @@ var _labels := -1
 
 func _init() -> void:
 	id = "planets"
+	added = "2026-10-16"
 	title = "Planets"
 	chapter = "World"
 	summary = "Mercury to Saturn where they really are tonight, with name tags."

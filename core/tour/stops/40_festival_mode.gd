@@ -3,6 +3,7 @@ extends TourStop
 
 func _init() -> void:
 	id = "festival_mode"
+	added = "2026-10-16"
 	title = "Festival mode"
 	chapter = "People"
 	summary = "One button: every painted camp gets people, venues are seeded, and the crowd comes alive."

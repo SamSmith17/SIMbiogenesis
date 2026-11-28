@@ -18,6 +18,7 @@ var _saved := {}
 
 func _init() -> void:
 	id = "analemma"
+	added = "2026-10-16"
 	title = "Analemma mode"
 	chapter = "World"
 	summary = "A day per frame at solar noon: the sun's figure-eight, a year of leaves, the planets and the moon."
@@ -47,7 +48,8 @@ func run(ctx: TourContext) -> void:
 	m.set("show_moon_path", false)
 	m.set("show_planet_paths", false)
 	m.set("analemma_type", 0)
-	m.call("set_analemma_star_reveal", 0.75)
+	# Noon sky first (no stars): the sun path alone, then the night is brought in.
+	m.call("set_analemma_star_reveal", 0.0)
 	ctx.clear_sky(true)
 	var lat := float(m.get("latitude"))
 	var clock: Variant = m.get("clock")
@@ -60,19 +62,24 @@ func run(ctx: TourContext) -> void:
 	var flat := Vector3(sd.x, 0.0, sd.z)
 	flat = flat.normalized() if flat.length() > 1e-3 else Vector3.BACK
 	var sky_dir := _sky_dir(flat, lat)
-	var eye := ctx.player.global_position + Vector3.UP * 40.0
+	# Low and wide: the whole figure-eight AND the trees round the horizon in one frame.
+	var eye := ctx.player.global_position + Vector3.UP * 2.5
+	var low_dir := _sky_dir(flat, lat, 14.0)
 	ctx.hud(false)
 	var cam := ctx.tour_camera()
-	cam.fov = 78.0
-	ctx.place_camera(eye, eye + sky_dir * 100.0)
+	cam.fov = 100.0
+	ctx.place_camera(eye, eye + low_dir * 100.0)
 	m.set("time_scale", 0.0)
 
 	# 1 — the sun's figure-eight, a full year.
 	m.set("analemma_mode", true)
 	ctx.require(bool(m.get("analemma_mode")), "analemma mode switched on")
 	ctx.caption("∞: a day per frame, always at solar noon", 3.0)
-	await _until_days(ctx, 200)
-	ctx.caption(I18n.f("The sun's figure-eight for {lat}° N — stars kept up through daylight", {"lat": "%.1f" % lat}), 4.0)
+	await _until_days(ctx, 190)
+	m.set("show_moon_path", true)
+	ctx.caption("Halfway through the year the moon's path joins it", 3.0)
+	await _until_days(ctx, 215)
+	ctx.caption(I18n.f("The sun's figure-eight for {lat}° N", {"lat": "%.1f" % lat}), 4.0)
 	await _until_days(ctx, 380)
 	await ctx.hero()
 	await ctx.wait(1.0)
@@ -102,37 +109,32 @@ func run(ctx: TourContext) -> void:
 			await ctx.frames(1)
 			t += ctx.host.get_process_delta_time()
 
-	# 3 — planet paths at the same noons.
-	cam.fov = 78.0
+	# 3 — the sky darkens: stars, planets and their paths come in for a second year.
+	cam.fov = 100.0
 	ctx.place_camera(eye, eye + sky_dir * 100.0)
+	m.set("show_moon_path", false)
+	var pl: Variant = m.call("get_planet_system") if m.has_method("get_planet_system") else null
+	if pl != null:
+		_saved["labels"] = pl.get("planet_labels_mode")
+		pl.set("planet_labels_mode", 2)
+	var rv := 0.0
+	while rv < 1.0 and not ctx.cancelled:
+		rv = minf(rv + ctx.host.get_process_delta_time() / 2.5, 1.0)
+		m.call("set_analemma_star_reveal", rv * 0.9)
+		await ctx.frames(1)
 	m.set("show_planet_paths", true)
 	ctx.caption("Planet paths, sampled at the same noons: Venus and Mercury loop round the sun", 4.0)
 	var d1 := int(m.get(DAY_INDEX))
 	await _until_days(ctx, d1 + 420)
 	await ctx.shot("planet_paths", true)
 
-	# 4 — the lunar analemma: the moon at each transit.
-	m.set("show_planet_paths", false)
-	m.set("analemma_mode", false)
-	m.set("analemma_type", 1)
-	m.set("show_sun_path", false)
-	m.set("show_moon_path", true)
-	m.set("analemma_mode", true)
-	await ctx.frames(2)
-	var md: Vector3 = clock.call("get_moon_direction") if clock != null else sky_dir
-	var mflat := Vector3(md.x, 0.0, md.z)
-	mflat = mflat.normalized() if mflat.length() > 1e-3 else flat
-	ctx.place_camera(eye, eye + _sky_dir(mflat, lat) * 100.0)
-	ctx.caption("Lunar mode: the moon caught at each transit draws its own analemma", 4.0)
-	await _until_days(ctx, 120)
-	await ctx.shot("lunar", true)
 	await ctx.wait(1.0)
 
 
 ## A view direction toward `flat` (horizontal) at the analemma's middle
 ## altitude (90° − |lat|).
-func _sky_dir(flat: Vector3, lat: float) -> Vector3:
-	var mid_alt := deg_to_rad(clampf(90.0 - absf(lat), 5.0, 85.0))
+func _sky_dir(flat: Vector3, lat: float, lower_deg: float = 0.0) -> Vector3:
+	var mid_alt := deg_to_rad(clampf(90.0 - absf(lat) - lower_deg, 5.0, 85.0))
 	return (flat * cos(mid_alt) + Vector3.UP * sin(mid_alt)).normalized()
 
 
@@ -212,6 +214,10 @@ func teardown(ctx: TourContext) -> void:
 	for k in ["analemma_type", "show_sun_path", "show_moon_path", "show_planet_paths"]:
 		if _saved.has(k):
 			m.set(k, _saved[k])
+	if _saved.has("labels"):
+		var pl2: Variant = m.call("get_planet_system") if m.has_method("get_planet_system") else null
+		if pl2 != null:
+			pl2.set("planet_labels_mode", _saved["labels"])
 	if _saved.has("reveal"):
 		m.call("set_analemma_star_reveal", float(_saved["reveal"]))
 	_saved = {}

@@ -6,10 +6,12 @@ extends TourStop
 
 var _ids: Array = []
 var _clock: Dictionary = {}
+var _arrive_ev := ""
 
 
 func _init() -> void:
 	id = "arrive_at_camp"
+	added = "2026-11-02"
 	title = "Arrive at camp"
 	chapter = "People"
 	summary = "Vehicles drive in through the site gate with their cargo; the camp's crew unloads them."
@@ -56,6 +58,11 @@ func run(ctx: TourContext) -> void:
 	_ids.append_array(res.get("crate_ids", []))
 	ctx.require(not (res.get("crate_ids", []) as Array).is_empty(), "a kit is loaded in its bay")
 	var now := float(ctx.main.call("get_absolute_hours"))
+	# The people arrive with their vehicles: an ARRIVE event just ahead of the clock sends every
+	# camp away until then (the site stands empty), and they appear as the first vehicles park.
+	var dir: Variant = ctx.graph.call("site_deploy") if ctx.graph != null and ctx.graph.has_method("site_deploy") else null
+	if dir != null:
+		_arrive_ev = str(dir.call("add_event", "arrive", now + 1.0 / 60.0))
 	ctx.loader.call("schedule_vehicle_arrivals", now + 1.0 / 60.0)
 	var arr: Dictionary = ctx.prop_record(vid).get("arrival", {})
 	if not ctx.require(not arr.is_empty(), "the truck is given an arrival through the gate"):
@@ -63,7 +70,7 @@ func run(ctx: TourContext) -> void:
 	var t0 := float(arr["start_h"])
 	var dur := float(vd.call("duration_h", arr))
 	ctx.run_clock(0.0)
-	ctx.caption("A camp's truck comes in through the site gate…", 3.0)
+	ctx.caption("The site is empty — then a camp's truck comes in through the gate…", 3.0)
 	var steps := 90
 	for k in steps + 1:
 		var t := t0 + dur * float(k) / float(steps)
@@ -75,7 +82,7 @@ func run(ctx: TourContext) -> void:
 		ctx.place_camera(Vector3(behind.x, ctx.ground_y(behind.x, behind.y) + 7.0, behind.y),
 			Vector3(p.x, ctx.ground_y(p.x, p.y) + 1.5, p.y))
 		await ctx.wait(0.08)
-	ctx.caption("…parks in its spot, nose first", 2.5)
+	ctx.caption("…parks in its spot, and the people arrive with it", 2.5)
 	ctx.main.call("set_absolute_hours", t0 + dur + 1.0 / 60.0)
 	ctx.place_camera(park + Vector3(12.0, 6.0, 12.0), park + Vector3(0.0, 1.5, 0.0))
 	await ctx.wait(1.5)
@@ -87,6 +94,11 @@ func run(ctx: TourContext) -> void:
 
 
 func teardown(ctx: TourContext) -> void:
+	if not _arrive_ev.is_empty() and ctx.graph != null and ctx.graph.has_method("site_deploy"):
+		var dir: Variant = ctx.graph.call("site_deploy")
+		if dir != null:
+			dir.call("remove_event", _arrive_ev)
+	_arrive_ev = ""
 	if ctx.loader != null:
 		ctx.loader.call("clear_vehicle_arrivals")
 		for pid in _ids:

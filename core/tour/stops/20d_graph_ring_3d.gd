@@ -13,6 +13,7 @@ var _view3d := {}
 
 func _init() -> void:
 	id = "graph_ring_3d"
+	added = "2026-11-10"
 	title = "The ring in 3D: a cell, or a torus"
 	chapter = "Systems"
 	summary = "See the ring arrangement as nested spheres or a torus and orbit it with Ctrl+drag."
@@ -20,7 +21,7 @@ func _init() -> void:
 		"Ctrl+drag to orbit, drag a card to move it over its shell",
 		"Double-click a group to open it; Esc comes back out"])
 	action = "system_graph_toggle"
-	world = "mtvernon"
+	world = "closedloop"
 	budget_s = 45.0
 	hour = 14.0
 	blurb = ("The ring arrangement seen in space. As nested spheres the graph reads as a cell: " +

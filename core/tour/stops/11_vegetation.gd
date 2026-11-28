@@ -5,6 +5,7 @@ var _saved_month := -1
 
 func _init() -> void:
 	id = "vegetation"
+	added = "2026-10-16"
 	title = "Forests, seasons and growth"
 	chapter = "Build"
 	summary = "OSM forests become real trees that change with the seasons; paint your own."

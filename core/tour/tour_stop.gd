@@ -48,6 +48,19 @@ var optional := false
 var hour := 14.0
 ## Two to four sentences for docs/FEATURES.md.
 var blurb := ""
+## ISO dates (YYYY-MM-DD) for the "What's New" tour: when the stop was added, and when
+## the feature it shows last changed in a way worth showing again. Bump `updated` when
+## you ship a notable improvement to the feature; empty `updated` = `added`.
+## When no camera position gets the trees out of the way, hide the vegetation for this
+## stop. Off by default: most stops are better with a slightly obstructed view than with
+## a bare landscape, and a stop ABOUT vegetation must never set it.
+var hide_trees_if_blocked := false
+## HUD this stop keeps (everything else the tour hides: the weather card, scoreboard,
+## terrain options, chips, toasts, and the timeline bar). "hud" = leave those panels,
+## "timeline" = keep the compact timeline bar. Set for stops about them.
+var keep_ui: PackedStringArray = PackedStringArray()
+var added := ""
+var updated := ""
 
 
 func setup(_ctx: TourContext) -> void:
@@ -62,9 +75,15 @@ func teardown(_ctx: TourContext) -> void:
 	pass
 
 
+## The date the stop last counts as new: `updated`, else `added` ("" = unknown).
+func updated_or_added() -> String:
+	return updated if not updated.is_empty() else added
+
+
 func meta() -> Dictionary:
 	return {
 		"id": id, "title": title, "chapter": chapter, "summary": summary,
 		"how": Array(how), "action": action, "button": button, "world": world,
 		"budget_s": budget_s, "optional": optional, "blurb": blurb,
+		"added": added, "updated": updated_or_added(),
 	}

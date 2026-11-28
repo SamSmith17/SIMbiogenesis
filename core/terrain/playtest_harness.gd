@@ -159,6 +159,9 @@ var _tour_cards := true
 var _tour_movie_fps := 0
 var _tour_intro_count := 0
 var _tour_audit := "report"
+var _tour_transition := "dip"
+var _tour_since := ""
+var _tour_clear := true
 
 ## --- Harness run contract (tools/harness.ps1) ---------------------------------
 ## A capture / fix-script run writes into a SANDBOX copy of the user data dir
@@ -610,6 +613,12 @@ func _parse_args(args: PackedStringArray) -> void:
 			_tour_movie_fps = a.get_slice("=", 1).to_int()
 		elif a.begins_with("--tour-audit="):
 			_tour_audit = a.get_slice("=", 1).strip_edges().to_lower()
+		elif a.begins_with("--tour-transition="):
+			_tour_transition = a.get_slice("=", 1).strip_edges().to_lower()
+		elif a == "--tour-no-clear":
+			_tour_clear = false
+		elif a.begins_with("--tour-since="):
+			_tour_since = a.get_slice("=", 1).strip_edges()
 		elif a.begins_with("--tour-intro-count="):
 			_tour_intro_count = a.get_slice("=", 1).to_int()
 	if not _run_script_path.is_empty() and not ("script" in _chain):
@@ -6100,6 +6109,9 @@ func _run_tour_capture() -> void:
 	director.cards_on = _tour_cards
 	director.movie_fps_hint = _tour_movie_fps
 	director.intro_count = _tour_intro_count
+	director.transition = _tour_transition if TourDirector.STYLES.has(_tour_transition) else "dip"
+	director.since = _tour_since
+	director.clear_views = _tour_clear
 	director.audit_mode = _tour_audit if _tour_audit in ["off", "report", "strict"] else "report"
 	director.report = _report
 	add_child(director)

@@ -7,6 +7,7 @@ extends TourStop
 
 func _init() -> void:
 	id = "bootcamp"
+	added = "2026-10-16"
 	title = "Solar Bootcamp"
 	chapter = "Systems"
 	summary = "Twelve short levels that teach DC electrics by letting you blow things up. Level 1: a short circuit."

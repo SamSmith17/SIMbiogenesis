@@ -5,6 +5,7 @@ var _prop_id := ""
 
 func _init() -> void:
 	id = "effigy_burn"
+	added = "2026-10-16"
 	title = "The burn"
 	chapter = "People"
 	summary = "Light the effigy: the crowd gathers in rings, the fire climbs, it falls, they circle."
@@ -44,24 +45,25 @@ func run(ctx: TourContext) -> void:
 	var dark := ctx.hour_for_sun(-14.0, true)
 	if not is_nan(dark):
 		ctx.set_hour(dark)
+	# The whole burn in about 25 seconds, no captions and no pauses: gathering, fire
+	# dancers and sandmen, the climb, the fall, the circle, the embers. ~330x the clock.
 	ctx.settle_cam(at, 70.0, true)
-	await ctx.wait(1.0)
-	ctx.run_clock(120.0)
+	await ctx.wait(0.4)
+	ctx.run_clock(330.0)
 	var now_h := float(ctx.main.call("get_absolute_hours"))
 	ctx.loader.call("set_prop_burn_record", _prop_id, ft.call("make", now_h,
-		{"climb_h": 0.35, "bonfire_h": 1.0, "ember_h": 0.5, "mass_kg": 600.0,
+		{"climb_h": 0.35, "bonfire_h": 0.4, "ember_h": 0.25, "mass_kg": 600.0,
 			"height_m": 8.0, "footprint_r_m": 3.0, "preroll_h": 0.15}))
 	fn.call("sync_prop_fires", ctx.main, ctx.loader)
-	ctx.caption("Lit: the crowd gathers in rings outside the perimeter", 3.5)
-	await ctx.wait(4.5)
-	ctx.settle_cam(at, 45.0)
-	ctx.caption("Fire dancers inside the line, sandmen holding it", 3.0)
-	await ctx.wait(4.0)
-	ctx.caption("The fire climbs…", 2.5)
-	await ctx.wait(4.0)
-	await ctx.hero()
-	ctx.caption("…the fall, and the circle", 3.0)
 	await ctx.wait(6.0)
+	ctx.settle_cam(at, 50.0)
+	await ctx.wait(6.0)
+	ctx.settle_cam(at, 36.0)
+	await ctx.wait(3.0)
+	await ctx.hero()
+	await ctx.wait(3.0)
+	ctx.settle_cam(at, 55.0)
+	await ctx.wait(7.0)
 
 
 func teardown(ctx: TourContext) -> void:

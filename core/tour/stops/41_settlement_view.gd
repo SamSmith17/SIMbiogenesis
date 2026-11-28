@@ -3,6 +3,7 @@ extends TourStop
 
 func _init() -> void:
 	id = "settlement_view"
+	added = "2026-10-16"
 	title = "Settlement view"
 	chapter = "People"
 	summary = "Watch the community work: one camera from eye level up to the whole site."

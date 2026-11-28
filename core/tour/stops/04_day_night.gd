@@ -3,6 +3,8 @@ extends TourStop
 
 func _init() -> void:
 	id = "day_night"
+	added = "2026-10-16"
+	keep_ui = PackedStringArray(["hud", "timeline"])
 	title = "Time, sun and sky"
 	chapter = "World"
 	summary = "Scrub the clock: the real sun path, sunsets and twilight for the site's date."
@@ -19,23 +21,43 @@ func _init() -> void:
 
 
 func run(ctx: TourContext) -> void:
-	var set_h := ctx.hour_for_sun(1.5, true)
+	# A whole day, 24 h in one continuous sweep with labels, no pauses. Camera: low on the
+	# site, looking toward the noon sun so the whole arc crosses the frame.
+	var rise_h := ctx.hour_for_sun(0.0, false)
+	var set_h := ctx.hour_for_sun(0.0, true)
+	if is_nan(rise_h):
+		rise_h = 6.0
 	if is_nan(set_h):
-		set_h = 19.0
-	# Look toward the setting sun.
-	ctx.set_hour(set_h)
+		set_h = 18.0
+	ctx.set_hour(12.0)
 	var clock: Variant = ctx.main.get("clock")
-	var sd: Vector3 = clock.call("get_sun_direction") if clock != null else Vector3(-1, 0, 0)
-	var flat := Vector3(sd.x, 0.0, sd.z).normalized() if Vector2(sd.x, sd.z).length() > 1e-3 else Vector3.LEFT
+	var sd: Vector3 = clock.call("get_sun_direction") if clock != null else Vector3(0, 0, -1)
+	var flat := Vector3(sd.x, 0.0, sd.z)
+	flat = flat.normalized() if flat.length() > 1e-3 else Vector3.FORWARD
 	var p := ctx.player.global_position
-	var eye := p + Vector3.UP * 14.0 - flat * 30.0
-	ctx.place_camera(eye, eye + flat * 100.0 + Vector3.UP * 6.0)
-	ctx.set_hour(set_h - 3.0)
+	var eye := p + Vector3.UP * 6.0 - flat * 20.0
+	ctx.place_camera(eye, eye + flat * 100.0 + Vector3.UP * 38.0)
+	var start_h := fposmod(rise_h - 1.0, 24.0)
+	ctx.set_hour(start_h)
 	await ctx.frames(2)
-	ctx.caption("Afternoon to sunset, on the site's real date", 3.0)
-	await ctx.scrub(set_h - 3.0, set_h - 0.05, 6.0)
-	await ctx.wait(0.4)
-	await ctx.hero(true)
-	ctx.caption("…and into twilight", 2.5)
-	await ctx.scrub(set_h - 0.05, set_h + 1.2, 4.0)
-	await ctx.wait(0.8)
+	_labels(ctx, [[rise_h, "Sunrise"], [12.0, "Noon"], [set_h, "Sunset"], [fposmod(set_h + 2.0, 24.0), "Twilight"], [0.0, "Midnight"]])
+	await ctx.scrub(start_h, fposmod(start_h - 0.01, 24.0), 22.0)
+
+
+## Show a caption as the clock passes each hour (concurrent with the sweep). The noon label also
+## takes the stop's hero shot.
+func _labels(ctx: TourContext, marks: Array) -> void:
+	var shown := {}
+	while not ctx.cancelled and shown.size() < marks.size():
+		var cur := float(ctx.main.get("day_time"))
+		for i in marks.size():
+			if shown.has(i):
+				continue
+			var h := float((marks[i] as Array)[0])
+			var d := absf(fposmod(cur - h + 12.0, 24.0) - 12.0)
+			if d < 0.3:
+				shown[i] = true
+				ctx.caption(str((marks[i] as Array)[1]), 2.0)
+				if str((marks[i] as Array)[1]) == "Noon":
+					await ctx.hero(true)
+		await ctx.tree().process_frame

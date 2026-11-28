@@ -3,6 +3,7 @@ extends TourStop
 
 func _init() -> void:
 	id = "multiplayer"
+	added = "2026-10-16"
 	title = "Play together"
 	chapter = "Labs"
 	summary = "Host or join a shared world; Discord sign-in, chat and live design sync."

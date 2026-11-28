@@ -7,6 +7,7 @@ extends TourStop
 
 func _init() -> void:
 	id = "netlab"
+	added = "2026-11-26"
 	title = "Network Designer"
 	chapter = "Build"
 	summary = "Design the camp's network: internet uplink, router, Home Assistant server, switches, PoE and access points, wired up, powered and costed, with checks that explain and fix."

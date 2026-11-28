@@ -3,6 +3,8 @@ extends TourStop
 
 func _init() -> void:
 	id = "render_sim"
+	added = "2026-10-17"
+	keep_ui = PackedStringArray(["hud", "timeline"])
 	title = "Render the simulation ahead"
 	chapter = "Systems"
 	summary = "Pre-compute the next day of the whole site, then play it back from the cache."

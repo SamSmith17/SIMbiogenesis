@@ -3,6 +3,7 @@ extends TourStop
 
 func _init() -> void:
 	id = "hydro_lab"
+	added = "2026-10-16"
 	title = "Hydro Lab"
 	chapter = "Systems"
 	summary = "Design a micro-hydro turbine on its real penstock: head, flow, jet, speed, watts."

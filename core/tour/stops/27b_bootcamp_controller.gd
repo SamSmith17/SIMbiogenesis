@@ -6,6 +6,7 @@ extends TourStop
 
 func _init() -> void:
 	id = "bootcamp_controller"
+	added = "2026-10-31"
 	title = "Bootcamp 3: You've Got Power… Some of It"
 	chapter = "Systems"
 	summary = "Do it right through a charge controller, then see how much of the panel it can use."

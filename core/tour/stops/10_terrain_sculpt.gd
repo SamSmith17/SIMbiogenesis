@@ -5,6 +5,7 @@ var _undos := 0
 
 func _init() -> void:
 	id = "terrain_sculpt"
+	added = "2026-10-16"
 	title = "Terrain sculpting"
 	chapter = "Build"
 	summary = "Raise, lower, smooth, level pads, cut ramps and dig ponds at 1.5 m resolution."

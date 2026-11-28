@@ -30,6 +30,21 @@ const TEARDOWN_BUDGET_S := 20.0
 ## the camp) and cut to the demo.
 const DIP_S := 0.45
 const REVEAL_MAX_S := 2.2
+## Transition styles (option `transition`):
+##   dip    the curtain above: fade to black, setup out of sight, slow lift (default, as before)
+##   quick  the same curtain, much shorter fades; the title card overlaps the first
+##          moves of the demo, so nothing sits on black or on a still card
+##   cut    no fades at all (black only for the frames the reset needs)
+## The reset between stops is hidden behind the black in every style, so even
+## "cut" shows a short black while the teardown runs; the styles trim every wait
+## around it. `dip_s` fades out, `reveal_s` lifts, `lead_s` is how long the title
+## card has the screen to itself, `card_s` how long it stays, `reveal_max_s` the
+## latest a slow stop may keep the curtain down, `bookend_s` the opening / closing card.
+const STYLES := {
+	"dip": {"dip_s": 0.45, "reveal_s": 0.5, "lead_s": 0.7, "card_s": 2.6, "reveal_max_s": 2.2, "bookend_s": 3.0},
+	"quick": {"dip_s": 0.15, "reveal_s": 0.2, "lead_s": 0.15, "card_s": 1.6, "reveal_max_s": 0.9, "bookend_s": 1.6},
+	"cut": {"dip_s": 0.0, "reveal_s": 0.0, "lead_s": 0.1, "card_s": 1.4, "reveal_max_s": 0.5, "bookend_s": 1.2},
+}
 ## The timeline bar during the tour: compact (the ruler + clips lane). The
 ## sandbox copies the player's tracks, and a full bar of seven data tracks
 ## took 27 % of the frame. TimelineUI.BAR_COMPACT.
@@ -55,6 +70,12 @@ var intro_count := 0
 ## UI audit at every hero shot: "off", "report" (findings logged, never a
 ## FAIL) or "strict" (any ERROR finding fails the stop).
 var audit_mode := "report"
+## Transition style: "dip" | "quick" | "cut" (see STYLES).
+var transition := "dip"
+## Nudge cameras out of the trees (TourContext.clear_offset). Off = exactly where a stop asks.
+var clear_views := true
+## "What's New" selection: only stops dated on or after this (YYYY-MM-DD, "" = all).
+var since := ""
 ## In-game "Show me around": no harness, Esc ends the tour after the current
 ## stop (ui_cancel reaches the director only when no modal took it).
 var live := false
@@ -67,6 +88,14 @@ var captions: TourCaptions = null
 ## (TourContext.graph_sidebars / graph_select). Reset by every baseline; the
 ## player's own state comes back when the tour ends.
 var sidebars_open := [false, false]
+## Chrome panels hidden for the tour (HudLayout ids): general HUD that is about the game,
+## not the feature on screen. A stop's `keep_ui` ("hud") shows them again. The panels a
+## feature owns (settlement HUD, work dock, ride dashboard, render card, alarms) stay.
+const CHROME_IDS := ["weather", "scoreboard", "terrain_options", "optimizer_pill", "fun_meter",
+	"hazard", "festival_vibe", "peak_score", "coast_flood", "toasts", "settlement_feed",
+	"multiplayer_sync", "multiplayer_chat", "interaction_prompt"]
+const UI_CLAIM := "feature_tour"
+var _tab_hidden := false
 var _graph: Node = null
 var _sidebars_was := []
 var _timeline: Node = null
@@ -98,6 +127,11 @@ const WORLD_STARTS := {
 	"mtvernon": {"x": -16.0, "z": -7.6, "yaw_deg": 180.0},
 	"walton": {"x": 808.5, "z": 214.0, "yaw_deg": 180.0},
 }
+
+
+## One value of the active transition style.
+func _style(key: String) -> float:
+	return float((STYLES.get(transition, STYLES["dip"]) as Dictionary)[key])
 
 
 func _ready() -> void:
@@ -139,6 +173,61 @@ func _process(delta: float) -> void:
 	if _prompt != null and is_instance_valid(_prompt) and _prompt.visible:
 		_prompt.visible = false
 	_hold_sidebars()
+	_hold_ui()
+
+
+## Hide (or keep) the chrome for the stop about to run: the HUD claim and the timeline
+## bar (hidden, tab and all, unless the stop keeps it; compact when it does).
+func _apply_ui(ctx: TourContext, stop: TourStop) -> void:
+	var keep: PackedStringArray = stop.keep_ui if stop != null else PackedStringArray()
+	var hl := ctx.klass("HudLayout")
+	if hl != null:
+		if "hud" in keep:
+			hl.call("release", UI_CLAIM)
+		else:
+			hl.call("claim", UI_CLAIM, {"hide_ids": CHROME_IDS})
+	if _timeline != null and is_instance_valid(_timeline) and _timeline.has_method("set_bar_mode"):
+		var show_bar := "timeline" in keep
+		_timeline.call("set_bar_mode", TOUR_BAR_MODE if show_bar else 2, false)
+		_tab_hidden = not show_bar
+
+
+## The hidden bar leaves a small "Timeline" tab; the tour hides that too.
+func _hold_ui() -> void:
+	if _tab_hidden and _timeline != null and is_instance_valid(_timeline):
+		var tab: Variant = _timeline.get("_bar_tab")
+		if tab is CanvasItem and (tab as CanvasItem).visible:
+			(tab as CanvasItem).visible = false
+
+
+func _release_ui(ctx: TourContext) -> void:
+	var hl := ctx.klass("HudLayout")
+	if hl != null:
+		hl.call("release", UI_CLAIM)
+	_tab_hidden = false
+
+
+## A world whose deploy schedule says everybody has already left (Walton's ARRIVE and LEAVE
+## events are in the past at tour time) shows an empty site. In a harness run (the sandbox
+## copy, never a live in-game tour) the drive events are dropped so the people are on site.
+func _ensure_people(ctx: TourContext) -> void:
+	if live or ctx.graph == null or not ctx.graph.has_method("site_deploy"):
+		return
+	var dir: Variant = ctx.graph.call("site_deploy")
+	if dir == null or ctx.main == null:
+		return
+	var now_h := float(ctx.main.call("get_absolute_hours"))
+	if bool(dir.call("people_present_at", now_h)):
+		return
+	var dropped := 0
+	for e in (dir.call("events") as Array):
+		var ed := e as Dictionary
+		var act := str(ed.get("action", ""))
+		if act == "arrive" or act == "leave":
+			if bool(dir.call("remove_event", str(ed.get("id", "")))):
+				dropped += 1
+	if dropped > 0:
+		print("tour: the site's people were away; dropped %d arrive/leave event(s) in this sandbox" % dropped)
 
 
 func _hold_sidebars() -> void:
@@ -202,7 +291,7 @@ func run() -> Dictionary:
 	captions.name = "TourCaptions"
 	add_child(captions)
 	var all := TourCatalog.all_stops()
-	var chosen := TourCatalog.select(all, stop_ids, chapters, world_alias, include_optional)
+	var chosen := TourCatalog.select(all, stop_ids, chapters, world_alias, include_optional, since)
 	print("tour: %d of %d stop(s) on %s — %s" % [chosen.size(), all.size(),
 		world_alias if not world_alias.is_empty() else "any world",
 		", ".join(chosen.map(func(s: TourStop) -> String: return s.id))])
@@ -249,21 +338,29 @@ func run() -> Dictionary:
 	if cards_on:
 		captions.dip_to_black(0.0)
 	_baseline(ctx, NAN)
+	_apply_ui(ctx, null)
+	_ensure_people(ctx)
 	var n_intro := intro_count if intro_count > 0 else chosen.size()
 	if cards_on and not chosen.is_empty():
-		captions.show_full("SIMbiogenesis", I18n.f("A quick tour of what it can do — {n_intro}", {"n_intro": UiText.count(n_intro, "feature")}), INTRO_HOLD_S * pace)
-		await _hold((INTRO_HOLD_S + 1.1) * pace)
+		var intro_title := "SIMbiogenesis"
+		var intro_sub := I18n.f("A quick tour of what it can do — {n_intro}", {"n_intro": UiText.count(n_intro, "feature")})
+		if not since.is_empty():
+			intro_title = "What's new"
+			intro_sub = I18n.f("Since {since} — {n_intro}", {"since": since, "n_intro": UiText.count(n_intro, "feature")})
+		captions.show_full(intro_title, intro_sub, _style("bookend_s") * pace)
+		await _hold((_style("bookend_s") + 1.1) * pace)
 	for s0 in chosen:
 		if _cancelled:
 			break
 		await _run_stop(s0 as TourStop)
 	if cards_on and not chosen.is_empty():
 		ctx.refresh_handles()
-		captions.show_full("That's the tour" if not _cancelled else "Tour ended", I18n.f("SIMbiogenesis · {n_intro} · docs/FEATURES.md", {"n_intro": UiText.count(n_intro, "feature")}), OUTRO_HOLD_S * pace)
-		await _hold((OUTRO_HOLD_S + 1.1) * pace)
+		captions.show_full("That's the tour" if not _cancelled else "Tour ended", I18n.f("SIMbiogenesis · {n_intro} · docs/FEATURES.md", {"n_intro": UiText.count(n_intro, "feature")}), _style("bookend_s") * pace)
+		await _hold((_style("bookend_s") + 1.1) * pace)
 	if _prompt != null and is_instance_valid(_prompt):
 		_prompt.visible = _prompt_was
 	_prompt = null
+	_release_ui(ctx)
 	if _timeline != null and is_instance_valid(_timeline) and _bar_mode_was >= 0:
 		_timeline.call("set_bar_mode", _bar_mode_was, false)
 	if _graph != null and is_instance_valid(_graph) and not _sidebars_was.is_empty():
@@ -305,6 +402,8 @@ func _make_ctx() -> TourContext:
 	ctx.host = self
 	ctx.captions = captions
 	ctx.pace = pace
+	ctx.reveal_s = _style("reveal_s")
+	ctx.clear_views = clear_views
 	ctx.audit_mode = audit_mode
 	return ctx
 
@@ -316,6 +415,7 @@ func _run_stop(stop: TourStop) -> void:
 	ctx.stop_dir = "%s/stops/%s" % [shots_dir, stop.id]
 	DirAccess.make_dir_recursive_absolute(ctx.stop_dir)
 	_baseline(ctx, stop.hour)
+	_apply_ui(ctx, stop)
 	await ctx.frames(2)
 	UiAudit.reset_canvas_truncations()
 	var err0 := _script_error_count()
@@ -324,14 +424,14 @@ func _run_stop(stop: TourStop) -> void:
 	var hints := TourContext.open_hints(stop)
 	print("tour: ▶ %s — %s" % [stop.id, stop.title])
 	if cards_on:
-		captions.show_card(stop.chapter, stop.title, stop.summary, hints, CARD_HOLD_S * pace)
-	await _hold(CARD_LEAD_S * pace)
+		captions.show_card(stop.chapter, stop.title, stop.summary, hints, _style("card_s") * pace)
+	await _hold(_style("lead_s") * pace)
 	var done := [false]
 	_body(stop, ctx, done)
 	var budget := stop.budget_s * maxf(pace, 0.5)
 	var timed_out := false
 	while not done[0]:
-		if not ctx.revealed and _clock - t0 > REVEAL_MAX_S:
+		if not ctx.revealed and _clock - t0 > _style("reveal_max_s"):
 			ctx.reveal()
 		if _script_error_count() > err0:
 			ctx.failures.append("a script error was raised during the stop")
@@ -355,9 +455,9 @@ func _run_stop(stop: TourStop) -> void:
 	if cards_on:
 		if not ctx.revealed:
 			ctx.reveal()
-		captions.fade_words(DIP_S)
-		captions.dip_to_black(DIP_S)
-		var dip_end := _clock + DIP_S + 0.05
+		captions.fade_words(_style("dip_s"))
+		captions.dip_to_black(_style("dip_s"))
+		var dip_end := _clock + _style("dip_s") + 0.05
 		while _clock < dip_end:
 			await get_tree().process_frame
 	else:
@@ -372,6 +472,9 @@ func _run_stop(stop: TourStop) -> void:
 	if not tdone[0]:
 		ctx.failures.append("teardown did not finish")
 	ctx.hud_restore()
+	ctx.restore_vegetation()
+	if ctx.clear_moves > 0:
+		ctx.notes.append("clear view: %d camera placement(s) moved, up to %.1f m" % [ctx.clear_moves, ctx.clear_max_m])
 	if ctx.hero_png.is_empty():
 		ctx.failures.append("no hero screenshot")
 	if not ctx.ui_audit.is_empty():
@@ -465,6 +568,7 @@ func _baseline(ctx: TourContext, hour: float) -> void:
 		sv.call("close")
 	var p := ctx.player
 	if p != null:
+		ctx.set_player_visible(true)
 		if bool(p.get("is_fpv_drone_mode")) and p.has_method("toggle_remote_drone_view"):
 			p.call("toggle_remote_drone_view")
 		if bool(p.get("is_riding")) and p.has_method("_dismount_vehicle"):

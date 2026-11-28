@@ -109,23 +109,24 @@ A quick look at every mode — full write-ups with how to open each are in **[do
 
 <table>
 <tr>
+<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#globe_mode"><img src="docs/tour/globe_mode.jpg" width="260" alt="Globe mode"></a><br><b>Globe mode</b><br><sub>Shift+L</sub></td>
 <td align="center" valign="top" width="280"><a href="docs/FEATURES.md#arrival"><img src="docs/tour/arrival.jpg" width="260" alt="Any place on Earth"></a><br><b>Any place on Earth</b><br><sub>Play → pick a world</sub></td>
 <td align="center" valign="top" width="280"><a href="docs/FEATURES.md#drone_view"><img src="docs/tour/drone_view.jpg" width="260" alt="Survey drone"></a><br><b>Survey drone</b><br><sub>Tab</sub></td>
-<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#third_person"><img src="docs/tour/third_person.jpg" width="260" alt="Third person"></a><br><b>Third person</b><br><sub>F5</sub></td>
 </tr>
 <tr>
+<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#third_person"><img src="docs/tour/third_person.jpg" width="260" alt="Third person"></a><br><b>Third person</b><br><sub>F5</sub></td>
 <td align="center" valign="top" width="280"><a href="docs/FEATURES.md#day_night"><img src="docs/tour/day_night.jpg" width="260" alt="Time, sun and sky"></a><br><b>Time, sun and sky</b><br><sub>the timeline</sub></td>
 <td align="center" valign="top" width="280"><a href="docs/FEATURES.md#night_sky"><img src="docs/tour/night_sky.jpg" width="260" alt="The real night sky"></a><br><b>The real night sky</b><br><sub>Home</sub></td>
-<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#planets"><img src="docs/tour/planets.jpg" width="260" alt="Planets"></a><br><b>Planets</b><br><sub>Settings → Planets</sub></td>
 </tr>
 <tr>
+<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#planets"><img src="docs/tour/planets.jpg" width="260" alt="Planets"></a><br><b>Planets</b><br><sub>Settings → Planets</sub></td>
 <td align="center" valign="top" width="280"><a href="docs/FEATURES.md#moon_phases"><img src="docs/tour/moon_phases.jpg" width="260" alt="Moon phases"></a><br><b>Moon phases</b><br><sub>the timeline</sub></td>
 <td align="center" valign="top" width="280"><a href="docs/FEATURES.md#analemma"><img src="docs/tour/analemma.jpg" width="260" alt="Analemma mode"></a><br><b>Analemma mode</b><br><sub>∞ on the timeline speed control</sub></td>
-<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#weather"><img src="docs/tour/weather.jpg" width="260" alt="Weather and extreme events"></a><br><b>Weather and extreme events</b><br><sub>Settings -> Extreme Weather</sub></td>
 </tr>
 <tr>
+<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#aurora"><img src="docs/tour/aurora.jpg" width="260" alt="Aurora from the ground"></a><br><b>Aurora from the ground</b><br><sub>Settings → Stars & Planets → Aurora</sub></td>
+<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#weather"><img src="docs/tour/weather.jpg" width="260" alt="Weather and extreme events"></a><br><b>Weather and extreme events</b><br><sub>Settings -> Extreme Weather</sub></td>
 <td align="center" valign="top" width="280"><a href="docs/FEATURES.md#location_picker"><img src="docs/tour/location_picker.jpg" width="260" alt="Choose a location"></a><br><b>Choose a location</b><br><sub>L</sub></td>
-<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#globe_mode"><img src="docs/tour/globe_mode.jpg" width="260" alt="Globe mode"></a><br><b>Globe mode</b><br><sub>Shift+L</sub></td>
 </tr>
 </table>
 
@@ -164,23 +165,28 @@ A quick look at every mode — full write-ups with how to open each are in **[do
 </tr>
 <tr>
 <td align="center" valign="top" width="280"><a href="docs/FEATURES.md#pvlab"><img src="docs/tour/pvlab.jpg" width="260" alt="Solar designer"></a><br><b>Solar designer</b><br><sub>Solar designer…</sub></td>
+<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#solar_tracking"><img src="docs/tour/solar_tracking.jpg" width="260" alt="Trackers vs fixed racks"></a><br><b>Trackers vs fixed racks</b><br><sub>Solar designer → Place in world</sub></td>
 <td align="center" valign="top" width="280"><a href="docs/FEATURES.md#peltonlab"><img src="docs/tour/peltonlab.jpg" width="260" alt="Pelton wheel designer"></a><br><b>Pelton wheel designer</b><br><sub>Pelton wheel designer…</sub></td>
-<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#windlab"><img src="docs/tour/windlab.jpg" width="260" alt="Wind turbine designer"></a><br><b>Wind turbine designer</b><br><sub>Wind turbine designer…</sub></td>
 </tr>
 <tr>
+<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#windlab"><img src="docs/tour/windlab.jpg" width="260" alt="Wind turbine designer"></a><br><b>Wind turbine designer</b><br><sub>Wind turbine designer…</sub></td>
 <td align="center" valign="top" width="280"><a href="docs/FEATURES.md#vehiclelab"><img src="docs/tour/vehiclelab.jpg" width="260" alt="Vehicle designer"></a><br><b>Vehicle designer</b><br><sub>Vehicle designer…</sub></td>
 <td align="center" valign="top" width="280"><a href="docs/FEATURES.md#walk_in_vehicle"><img src="docs/tour/walk_in_vehicle.jpg" width="260" alt="Step inside"></a><br><b>Step inside</b><br><sub>O</sub></td>
-<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#tclab"><img src="docs/tour/tclab.jpg" width="260" alt="Tri-clamp designer"></a><br><b>Tri-clamp designer</b><br><sub>Tri-clamp designer…</sub></td>
 </tr>
 <tr>
+<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#tclab"><img src="docs/tour/tclab.jpg" width="260" alt="Tri-clamp designer"></a><br><b>Tri-clamp designer</b><br><sub>Tri-clamp designer…</sub></td>
 <td align="center" valign="top" width="280"><a href="docs/FEATURES.md#tc_process"><img src="docs/tour/tc_process.jpg" width="260" alt="TC Process Lab"></a><br><b>TC Process Lab</b><br><sub>Process</sub></td>
 <td align="center" valign="top" width="280"><a href="docs/FEATURES.md#esplab"><img src="docs/tour/esplab.jpg" width="260" alt="ESP board designer"></a><br><b>ESP board designer</b><br><sub>ESP board designer (ESPHome)…</sub></td>
-<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#earthship"><img src="docs/tour/earthship.jpg" width="260" alt="Earthships and rooms in the ground"></a><br><b>Earthships and rooms in the ground</b><br><sub>Earthship designer…</sub></td>
 </tr>
 <tr>
+<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#earthship"><img src="docs/tour/earthship.jpg" width="260" alt="Earthships and rooms in the ground"></a><br><b>Earthships and rooms in the ground</b><br><sub>Earthship designer…</sub></td>
 <td align="center" valign="top" width="280"><a href="docs/FEATURES.md#greenhouse"><img src="docs/tour/greenhouse.jpg" width="260" alt="Greenhouses"></a><br><b>Greenhouses</b><br><sub>Greenhouse designer…</sub></td>
+<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#farmbot"><img src="docs/tour/farmbot.jpg" width="260" alt="Garden robots (FarmBot)"></a><br><b>Garden robots (FarmBot)</b><br><sub>Garden robots (FarmBot)</sub></td>
+</tr>
+<tr>
 <td align="center" valign="top" width="280"><a href="docs/FEATURES.md#battery_lab"><img src="docs/tour/battery_lab.jpg" width="260" alt="Battery Lab"></a><br><b>Battery Lab</b><br><sub>Solar batteries</sub></td>
 <td align="center" valign="top" width="280"><a href="docs/FEATURES.md#controller_lab"><img src="docs/tour/controller_lab.jpg" width="260" alt="Controller Lab"></a><br><b>Controller Lab</b><br><sub>Solar controllers</sub></td>
+<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#netlab"><img src="docs/tour/netlab.jpg" width="260" alt="Network Designer"></a><br><b>Network Designer</b><br><sub>Network</sub></td>
 </tr>
 </table>
 
@@ -204,30 +210,37 @@ A quick look at every mode — full write-ups with how to open each are in **[do
 </tr>
 <tr>
 <td align="center" valign="top" width="280"><a href="docs/FEATURES.md#process_control"><img src="docs/tour/process_control.jpg" width="260" alt="Process control: valves, loops, alarms"></a><br><b>Process control: valves, loops, alarms</b><br><sub>G</sub></td>
+<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#inverter_draw"><img src="docs/tour/inverter_draw.jpg" width="260" alt="What the inverter costs the battery"></a><br><b>What the inverter costs the battery</b><br><sub>Settings → Solar</sub></td>
+<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#dc_loads"><img src="docs/tour/dc_loads.jpg" width="260" alt="Loads that run straight off the battery"></a><br><b>Loads that run straight off the battery</b><br><sub>Runs on DC</sub></td>
+</tr>
+<tr>
 <td align="center" valign="top" width="280"><a href="docs/FEATURES.md#site_plan"><img src="docs/tour/site_plan.jpg" width="260" alt="Site Plan lens"></a><br><b>Site Plan lens</b><br><sub>G</sub></td>
 <td align="center" valign="top" width="280"><a href="docs/FEATURES.md#elevation"><img src="docs/tour/elevation.jpg" width="260" alt="Elevation lens"></a><br><b>Elevation lens</b><br><sub>G</sub></td>
+<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#globe"><img src="docs/tour/globe.jpg" width="260" alt="Globe lens"></a><br><b>Globe lens</b><br><sub>G</sub></td>
 </tr>
 <tr>
-<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#globe"><img src="docs/tour/globe.jpg" width="260" alt="Globe lens"></a><br><b>Globe lens</b><br><sub>G</sub></td>
 <td align="center" valign="top" width="280"><a href="docs/FEATURES.md#snowglobe"><img src="docs/tour/snowglobe.jpg" width="260" alt="Full-screen globe"></a><br><b>Full-screen globe</b><br><sub>SoI marker / full globe</sub></td>
 <td align="center" valign="top" width="280"><a href="docs/FEATURES.md#hydro_lab"><img src="docs/tour/hydro_lab.jpg" width="260" alt="Hydro Lab"></a><br><b>Hydro Lab</b><br><sub>Inspector → Open Hydro Lab</sub></td>
-</tr>
-<tr>
 <td align="center" valign="top" width="280"><a href="docs/FEATURES.md#site_report"><img src="docs/tour/site_report.jpg" width="260" alt="Site Report"></a><br><b>Site Report</b><br><sub>K</sub></td>
-<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#bootcamp"><img src="docs/tour/bootcamp.jpg" width="260" alt="Solar Bootcamp"></a><br><b>Solar Bootcamp</b><br><sub>🎓 Bootcamp</sub></td>
-<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#bootcamp_overcharge"><img src="docs/tour/bootcamp_overcharge.jpg" width="260" alt="Bootcamp 2: Panels Push Too Hard"></a><br><b>Bootcamp 2: Panels Push Too Hard</b><br><sub>🎓 Bootcamp</sub></td>
 </tr>
 <tr>
+<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#optimizer"><img src="docs/tour/optimizer.jpg" width="260" alt="Optimizer"></a><br><b>Optimizer</b><br><sub>Optimizer</sub></td>
+<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#patterns"><img src="docs/tour/patterns.jpg" width="260" alt="Patterns"></a><br><b>Patterns</b><br><sub>🗓 Patterns</sub></td>
+<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#bootcamp"><img src="docs/tour/bootcamp.jpg" width="260" alt="Solar Bootcamp"></a><br><b>Solar Bootcamp</b><br><sub>🎓 Bootcamp</sub></td>
+</tr>
+<tr>
+<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#bootcamp_overcharge"><img src="docs/tour/bootcamp_overcharge.jpg" width="260" alt="Bootcamp 2: Panels Push Too Hard"></a><br><b>Bootcamp 2: Panels Push Too Hard</b><br><sub>🎓 Bootcamp</sub></td>
 <td align="center" valign="top" width="280"><a href="docs/FEATURES.md#bootcamp_controller"><img src="docs/tour/bootcamp_controller.jpg" width="260" alt="Bootcamp 3: You've Got Power… Some of It"></a><br><b>Bootcamp 3: You've Got Power… Some of It</b><br><sub>🎓 Bootcamp</sub></td>
 <td align="center" valign="top" width="280"><a href="docs/FEATURES.md#challenges"><img src="docs/tour/challenges.jpg" width="260" alt="Challenges"></a><br><b>Challenges</b><br><sub>🎯</sub></td>
-<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#conduit_routing"><img src="docs/tour/conduit_routing.jpg" width="260" alt="3D pipe and cable routing"></a><br><b>3D pipe and cable routing</b><br><sub>Shift+R</sub></td>
 </tr>
 <tr>
+<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#conduit_routing"><img src="docs/tour/conduit_routing.jpg" width="260" alt="3D pipe and cable routing"></a><br><b>3D pipe and cable routing</b><br><sub>Shift+R</sub></td>
+<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#food_shopping"><img src="docs/tour/food_shopping.jpg" width="260" alt="Shopping for real food"></a><br><b>Shopping for real food</b><br><sub>Shopping list…</sub></td>
 <td align="center" valign="top" width="280"><a href="docs/FEATURES.md#waste_recycling"><img src="docs/tour/waste_recycling.jpg" width="260" alt="Waste & recycling"></a><br><b>Waste & recycling</b><br><sub>Library → Waste</sub></td>
+</tr>
+<tr>
 <td align="center" valign="top" width="280"><a href="docs/FEATURES.md#wind_turbines"><img src="docs/tour/wind_turbines.jpg" width="260" alt="Wind turbines"></a><br><b>Wind turbines</b><br><sub>U</sub></td>
 <td align="center" valign="top" width="280"><a href="docs/FEATURES.md#csp_heliostats"><img src="docs/tour/csp_heliostats.jpg" width="260" alt="Concentrated solar: troughs and heliostats"></a><br><b>Concentrated solar: troughs and heliostats</b><br><sub>U</sub></td>
-</tr>
-<tr>
 <td align="center" valign="top" width="280"><a href="docs/FEATURES.md#home_assistant"><img src="docs/tour/home_assistant.jpg" width="260" alt="Home Assistant live links"></a><br><b>Home Assistant live links</b><br><sub>HA</sub></td>
 </tr>
 </table>
@@ -242,11 +255,11 @@ A quick look at every mode — full write-ups with how to open each are in **[do
 </tr>
 <tr>
 <td align="center" valign="top" width="280"><a href="docs/FEATURES.md#effigy_burn"><img src="docs/tour/effigy_burn.jpg" width="260" alt="The burn"></a><br><b>The burn</b><br><sub>Prop editor → Fire</sub></td>
-<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#starshade_crew"><img src="docs/tour/starshade_crew.jpg" width="260" alt="StarShade: built by the crew"></a><br><b>StarShade: built by the crew</b><br><sub>Rehearse build (prop editor)</sub></td>
 <td align="center" valign="top" width="280"><a href="docs/FEATURES.md#npc_anim_editor"><img src="docs/tour/npc_anim_editor.jpg" width="260" alt="NPC animation editor"></a><br><b>NPC animation editor</b><br><sub>⚙ → NPC → Animation editor…</sub></td>
+<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#community_schedule"><img src="docs/tour/community_schedule.jpg" width="260" alt="Community schedule"></a><br><b>Community schedule</b><br><sub>Community schedule</sub></td>
 </tr>
 <tr>
-<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#community_schedule"><img src="docs/tour/community_schedule.jpg" width="260" alt="Community schedule"></a><br><b>Community schedule</b><br><sub>Community schedule</sub></td>
+<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#time_use"><img src="docs/tour/time_use.jpg" width="260" alt="How their days are spent"></a><br><b>How their days are spent</b><br><sub>Community schedule → Balance</sub></td>
 </tr>
 </table>
 
@@ -255,11 +268,17 @@ A quick look at every mode — full write-ups with how to open each are in **[do
 <table>
 <tr>
 <td align="center" valign="top" width="280"><a href="docs/FEATURES.md#linkage_lab"><img src="docs/tour/linkage_lab.jpg" width="260" alt="Linkage Lab"></a><br><b>Linkage Lab</b><br><sub>N</sub></td>
-<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#packing_lab"><img src="docs/tour/packing_lab.jpg" width="260" alt="Packing Lab"></a><br><b>Packing Lab</b><br><sub>Q</sub></td>
-<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#intermodal_units"><img src="docs/tour/intermodal_units.jpg" width="260" alt="Intermodal units"></a><br><b>Intermodal units</b><br><sub>Library → Structures → Intermodal unit designer…</sub></td>
+<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#starshade_crew"><img src="docs/tour/starshade_crew.jpg" width="260" alt="StarShade: built by the crew"></a><br><b>StarShade: built by the crew</b><br><sub>Rehearse build (prop editor)</sub></td>
+<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#linkage_hardware"><img src="docs/tour/linkage_hardware.jpg" width="260" alt="Joints and build steps"></a><br><b>Joints and build steps</b><br><sub>Linkage Lab → 🔩 / 🎬 Steps</sub></td>
 </tr>
 <tr>
+<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#packing_lab"><img src="docs/tour/packing_lab.jpg" width="260" alt="Packing Lab"></a><br><b>Packing Lab</b><br><sub>Q</sub></td>
+<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#intermodal_units"><img src="docs/tour/intermodal_units.jpg" width="260" alt="Intermodal units"></a><br><b>Intermodal units</b><br><sub>Library → Structures → Intermodal unit designer…</sub></td>
 <td align="center" valign="top" width="280"><a href="docs/FEATURES.md#multiplayer"><img src="docs/tour/multiplayer.jpg" width="260" alt="Play together"></a><br><b>Play together</b><br><sub>Multiplayer</sub></td>
+</tr>
+<tr>
+<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#projection_mapping"><img src="docs/tour/projection_mapping.jpg" width="260" alt="Projection mapping"></a><br><b>Projection mapping</b><br><sub>I</sub></td>
+<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#languages"><img src="docs/tour/languages.jpg" width="260" alt="Languages"></a><br><b>Languages</b><br><sub>Settings → Interface → Language</sub></td>
 </tr>
 </table>
 

@@ -3232,6 +3232,45 @@ from the same metadata. **A new player-facing feature gets a tour stop.**
     parts) or the coordinates at 3 dp are on screen.
   - A new UI that prints the site label or lat/lon must use those two
     helpers. Selftest: `core/site_privacy_selftest.gd`.
+- **Tour v2 (2026-11-27, F-026 slices 1-3; the promo reel is not built).**
+  - **What's New:** stops carry `added` / `updated` ISO dates (`TourStop`;
+    `added` was seeded from git, bump `updated` when a feature is notably
+    improved). `tools\tour.ps1 -WhatsNew [-Days 30 | -Since YYYY-MM-DD]` keeps
+    only stops dated on or after it (`TourCatalog.select(..., since)`; a stop
+    named with `-Stops` always stays); the opening card says "What's new".
+  - **Transitions:** `-Transition dip|quick|cut` (`TourDirector.STYLES`: fade,
+    reveal, card lead / hold, curtain limit, intro / outro hold). `dip` is the
+    old curtain and the default. The reset between stops still happens behind
+    black, so even `cut` shows a short black.
+  - **Clear views:** `TourContext.place_camera` / `fly` / `orbit` ask
+    `TerrainLoader.veg_block_between` (the V-select pick cylinders, painted AND
+    generated trees; five rays eye to shot) and nudge the camera up / aside /
+    in until clear (`clear_offset`; flights and orbits sample the path and
+    glide, `path_offsets`); only FOREGROUND trees count (first 55 % of the way). If no position clears it, the shot is left and noted, or, for a stop with `hide_trees_if_blocked = true`, the trees are hidden for
+    that stop (`set_vegetation_hidden_transient`, put back by the director).
+    Moves are noted in the manifest ("clear view: ..."). `-NoClearViews` turns
+    it off. Only vegetation is tested, not buildings or props.
+  - **Chrome hidden (2026-11-27):** the director hides the weather card, scoreboard,
+    terrain options, optimizer pill, chips, toasts (`TourDirector.CHROME_IDS`, a
+    HudLayout claim with the new `hide_ids` key) and the whole timeline bar, tab
+    included, for every stop. A stop shows them again with
+    `keep_ui = PackedStringArray(["hud", "timeline"])` (set on day_night, weather,
+    render_sim, inverter_draw, optimizer, home_assistant). Graph side panels stay
+    collapsed unless a stop asks (`ctx.graph_sidebars`).
+- **Tour v3 (2026-11-28, plans/TOUR_V3_PLAN.md, Phase 1 of 5).** New stops
+  `05d_aurora` (Kp forced: demo data), `26b_patterns`, `29a_food_shopping`
+  (the waste stop moved to `29b`), `45b_time_use` (Closed Loop Ten lives a day
+  at 1700× on festival mode's easy supplies; above ~1800× the ambient tick
+  passes `NpcTimeUse.MAX_STEP_H` and nothing is counted), `50b_linkage_hardware`,
+  `53a_projection_mapping`, `54_languages` (I18n.apply, the start locale put
+  back); Packing Lab palletizes and writes packing lists. Stills budgets are
+  `budget_s × pace` (0.55): a stop that waits on real time needs headroom.
+- ⚠ **World aliases match by name substring**, most recently played first:
+  a fork whose name contains the world's ("… Closed Loop Ten v9 (AI design)")
+  won `closedloop` after it was played, and a `-Persist` fix landed in the
+  fork. `HarnessRegistry.pick_world` now prefers an exact NAME match
+  (`closedloop` lists the full name first). For `-Persist`, name the world
+  by id.
 - `HarnessInput` (`core/terrain/harness/harness_input.gd`) is the shared
   real-input toolkit the tour uses (mouse press/move/click/drag, key, action
   press through its bound event, action/event labels, find_button); the
@@ -20000,7 +20039,7 @@ that fill (no stray litter).
   store; a store holding MORE kg than its ledger is left alone (items are
   never invented). ⚠ So a ledger must never claim kg its tank does not hold:
   a check or stop that records items sets the tank level first
-  (`waste_bin_check`, tour stop `29a_waste_recycling`), or the first step
+  (`waste_bin_check`, tour stop `29b_waste_recycling`), or the first step
   empties the ledger.
 - **Unpack & Sort v2** (`role: "unpack"` in `_process_processor`): draws items
   from the source store's ledger, food out = their net mass, each item's
@@ -20041,7 +20080,7 @@ that fill (no stray litter).
   `core/placed_models/waste_bin_selftest.gd` (23), and on Mount Vernon
   `tools/checks/food_shopping_check.gd` (also at 720),
   `tools/checks/waste_bin_check.gd`, `tools/checks/waste_loop_check.gd`;
-  tour stop `29a_waste_recycling` (burningman).
+  tour stop `29b_waste_recycling` (burningman).
 - Not done: per-person nutrition coupled to health (D2: report-only), live
   prices, stray litter, bales drawn by the crushers.
 

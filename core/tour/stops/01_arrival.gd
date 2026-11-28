@@ -3,6 +3,7 @@ extends TourStop
 
 func _init() -> void:
 	id = "arrival"
+	added = "2026-10-16"
 	title = "Any place on Earth"
 	chapter = "World"
 	summary = "Real terrain, aerial imagery and OpenStreetMap buildings for the site you pick."

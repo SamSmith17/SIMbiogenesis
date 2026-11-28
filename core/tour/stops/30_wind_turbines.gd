@@ -9,6 +9,7 @@ var _placed: PackedStringArray = PackedStringArray()
 
 func _init() -> void:
 	id = "wind_turbines"
+	added = "2026-10-16"
 	title = "Wind turbines"
 	chapter = "Systems"
 	summary = "HAWTs and VAWTs that spin and yaw on the site's real wind and feed the graph."

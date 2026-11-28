@@ -8,6 +8,7 @@ extends TourStop
 
 func _init() -> void:
 	id = "battery_lab"
+	added = "2026-11-19"
 	title = "Battery Lab"
 	chapter = "Build"
 	summary = "Build a solar battery from its cells and a bank from its packs; watch the BMS protect it on a test bench, then place the bank and its limits drive the live sim."
@@ -52,6 +53,7 @@ func run(ctx: TourContext) -> void:
 	ui.call("edit_bank", "parallel", 4)
 	ctx.caption("Four packs in a cabinet: cables sized, a Class T fuse per string for 17,000 A of fault current", 3.0)
 	await ctx.wait(1.5)
+	await ctx.sweep_presets(["wall_48v_314", "diy_16s_280", "eg4_wall_280", "agm_12v_100", "rack_48v_105"], func(pid: String) -> void: ui.call("load_builtin", pid))
 	await ctx.hero()
 	await ctx.wait(1.5)
 	var bp: Variant = ui.call("bank_panel")
