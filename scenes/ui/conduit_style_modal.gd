@@ -134,6 +134,7 @@ func open(conn_id: String, model: GraphModel, main: Node) -> void:
 	set_process(true)
 	UiFit.keep_fitted(_panel, WANT_SIZE)
 	CursorController.request_modal(MODAL_NAME, Callable(self, "close"))
+	preload("res://scenes/ui/kit/studio_site.gd").adopt_tree(self)
 
 
 ## Done / Esc: keep what was set. The visit is one undo step.

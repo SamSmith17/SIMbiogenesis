@@ -596,6 +596,12 @@ func _refresh_face() -> void:
 	_face.call("set_state", str(fp.get("state", "")), fp.get("state_color", UITheme.C_TEXT))
 
 
+## What the faceplate of a node shows ({} = it has none). Public so the
+## arena station can open the same card without switching to this lens.
+func faceplate_dict(id: String) -> Dictionary:
+	return _faceplate_for(id)
+
+
 ## What the faceplate of a node shows ({} = it has none). A node drawn
 ## from its model also gets the picture's view to switch.
 func _faceplate_for(id: String) -> Dictionary:

@@ -408,8 +408,20 @@ Godot.exe.exe --headless --path . --script core/population/meal_job_selftest.gd
 # and recycling hosts — crushers keep a graph preset id and place no mesh —
 # power and server hosts, designer-only runs, and extra_w_applied.
 # Phase 6 adds a host shell: an issue when no prop is chosen, and the
-# prop id round-trips. EXPECTED_CHECKS 47):
+# prop id round-trips. The designer pass adds layout editing (add in a
+# free spot, move, turn, remove, checks, room size, picking, dining tables
+# with chairs facing them) and the one "where do I eat" rule (a free seat
+# in a dining room beats standing at the kitchen). EXPECTED_CHECKS 63):
 Godot.exe.exe --headless --path . --script core/spaces/space_design_selftest.gd
+# The designer with REAL input (sandbox; run at 720 too): all nine room
+# types open with their own title and pass UiAudit; a kitchen stove is
+# clicked, dragged, turned (R), removed (Del) and brought back (Ctrl+Z); a
+# fridge is added; the shed is cut away; a design is saved (library file
+# restored); dining seats and restroom stalls follow their rows; a placed
+# dining room's chairs face their tables; Apply moves and removes a
+# workshop's owned props:
+tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/spaces_designer_check.gd -Label spaces_designer -Timeout 900
+tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/spaces_designer_check.gd -Label spaces_designer_720 -UserArgs @("--window-size=1280x720") -Timeout 900
 # The same on Mount Vernon (sandbox): a two-prep camp kitchen, a kitchen with
 # no space_spec still on the default stations, Library → Spaces → the kitchen
 # card, UiAudit. Run it again at 720. Removes the props:
@@ -479,6 +491,11 @@ Godot.exe.exe --headless --path . --script core/population/npc_peak_selftest.gd
 # NpcStickMocap.solve_points on synthetic poses, and with the NPC pack
 # installed the seamless fade back to the procedural pose. EXPECTED_CHECKS):
 Godot.exe.exe --headless --path . --script core/population/npc_mocap_selftest.gd
+# Arena board (offline — ArenaPalette hues, ArenaBoard over a ClosureMetrics
+# dict: idle does not block, warn does not block, critical does, empty site
+# stays dark, every ring stays a full circle, structure and information stay
+# present and unscored):
+Godot.exe.exe --headless --path . --script core/arenas/arena_board_selftest.gd
 # Cosmetic clock self-test (offline — SimFxRate, core/sim_fx_rate.gd: the ONE
 # rate curve fire, crowd figures and placed lights animate on — 0 when paused
 # or scrubbing back, linear below 1x, sqrt above, capped per system; the
@@ -2877,6 +2894,57 @@ one-shot players (deterministic hashes of the gust clock, never randf).
   force the rule through `override_inputs`.
 - **No tour stop**: the tour is hero stills and the bed has no pixels.
   `tools/checks/ambient_bed_probe.gd` is its gate instead (Validation list).
+
+## Spaces designer (core/spaces/, 2026-11-28, F-031 + audit pass)
+
+Plan: `plans/SPACES_DESIGNER_PLAN.md`. Library → Spaces opens ONE designer
+(`scenes/ui/spaces_modal.gd`, node `spaces_designer`, on DesignerShell) for
+kitchen, dining, shower, restroom, laundry, workshop, recycling, power and
+server rooms. Record key `space_spec` (`SpaceDesign`: type, shell none | shed
+| area | host, fixtures, hosts, params).
+- **Fixtures** (`SpaceFixtureCatalog`): every row has `size` [w, d, h],
+  `look`, `icon`, `tip`. A kitchen fixture (`stand` true) is recorded where
+  the COOK stands, its body 0.5 m on the way they face
+  (`body_centre`, `facing`; the serving table faces the diners, +Z). Every
+  other fixture's x/z is its own middle. `yaw_deg` turns both.
+  `SpaceRoomBuilder.draw_fixture` is the one drawing of a fixture (the camp
+  kitchen uses it too); a room is ONE mesh with a surface per colour.
+- **Editing** (all pure, in `SpaceDesign`): `add_fixture` (a free spot; a
+  kitchen fixture never lands where a cook stands), `set_item_pose`,
+  `remove_item`, `pick(spec, origin, dir)`, `item_boxes`, `room_size`,
+  `checks(spec)` → [{level, text, ids}] (a missing meal counter, two things
+  on one patch, something on a cook's spot, a host with no prop),
+  `set_dining(spec, seats, per_table)` (tables in a grid, chairs facing
+  them). The player's designs: `user://spaces_library.json`.
+- **The modal**: click selects, drag moves on the floor (5 cm snap, Ctrl
+  25 cm), R / Shift+R turn, Del removes, F frames, Ctrl+Z / Ctrl+Y;
+  palette buttons `add_<catalog id>`; a Selected card (`sel_x`, `sel_z`,
+  `sel_remove`); per-type rows (stalls, rows, style, seats, …);
+  `match_site` (refuses when nobody lives near); strip buttons `show_walls`
+  (the shed cut to 0.9 m), `show_runs`, `view_plan`, `view_frame`; footer
+  `save_design`, `place_world`, `apply_placed`. A shed is sized to its
+  contents (`SHED_MARGIN`). A shower house and a toilet bank are buildings
+  already and get no shed option. `set_shell("none" | "shed" | "host")`.
+- **Owned props follow Apply**: `SpaceHosts.sync(main, room_id)` deletes
+  owned children the design no longer lists, moves the ones whose pose
+  changed, places the new ones. Wall units (a controller) hang at
+  `WALL_MOUNT_Y`.
+- **Where people eat**: `SpaceRegistry.nearest_for_need(need, …)` picks
+  across every type that serves the need (hunger: kitchen, dining, vendor);
+  a dining room with a free seat counts `SEAT_PREFERENCE_M` 40 m closer.
+  Both tiers use it. ⚠ The full tier used to look for kitchens only, so
+  nobody ever sat in a dining room.
+- **Eaters stand on the diners' side**: `PlacedPropService._tag_camp_kitchen`
+  tags the kitchen space with an `anchor` 2 m out from the serving table
+  (outside the door for a shed), so they are not among the cooks.
+- **A kitchen missing a counter says so**: the bridge logs "kitchen_blocked"
+  once (`kitchen_blocked(gid)`) and `KitchenSite` shows the reason over it.
+  It used to skip the step silently.
+- Not built: diners gathering when a meal is served, any laundry behaviour,
+  walls that stop people (a tagged room is nav-passable), small appliances
+  as their own recipe steps (they count as prep spots), a tour stop and a
+  modal-audit entry for the designer. A dining room placed before this pass
+  keeps outward-facing chairs until it is applied again.
 
 ## Optimizer (core/optimizer/, 2026-11-24, F-008 Phase 1)
 

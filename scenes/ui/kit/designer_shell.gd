@@ -693,6 +693,8 @@ func open() -> void:
 		UITheme.animate_open(panel, _backdrop)
 	if not get_viewport().size_changed.is_connected(_apply_layout):
 		get_viewport().size_changed.connect(_apply_layout)
+	# Studios under this shell open on the live site when a world is running.
+	preload("res://scenes/ui/kit/studio_site.gd").adopt_tree(self)
 
 
 func close() -> void:

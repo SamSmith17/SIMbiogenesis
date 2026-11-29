@@ -1288,22 +1288,11 @@ func _go_for_need(i: int, t: float, need: String, ctx: Dictionary, hour: float,
 		_mark_blocked(i, need)
 		return false
 	var best: Dictionary = {}
-	var best_d := INF
 	var exists := false
-	for stype in SpaceTypes.spaces_for_need(need):
-		if registry.spaces_of_type(str(stype)).is_empty():
-			continue
-		exists = true
-		var s := registry.nearest_space_by(str(stype), here, Callable(), true, ids[i])
-		if s.is_empty():
-			continue
-		var p: Variant = registry.cached_position(str(s["id"]))
-		if not (p is Vector2):
-			continue
-		var d := (p as Vector2).distance_squared_to(here)
-		if d < best_d:
-			best_d = d
-			best = s
+	# The same choice the full tier makes (a free seat at a table preferred).
+	exists = registry.any_for_need(need)
+	if exists:
+		best = registry.nearest_for_need(need, here, Callable(), true, ids[i])
 	if best.is_empty():
 		if not exists:
 			if ideal:

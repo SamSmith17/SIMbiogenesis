@@ -7,14 +7,14 @@ extends TourStop
 func _init() -> void:
 	id = "farmbot"
 	added = "2026-11-27"
-	title = "Garden robots (FarmBot)"
+	title = "GrowBots"
 	chapter = "Build"
 	summary = "Lay out a raised bed of any size with a gantry robot: pick the crops and how they pack, and watch the robot's day: watering, seeding, weeding, photos."
-	how = PackedStringArray(["Library → Structures → Garden robots (FarmBot)",
+	how = PackedStringArray(["Library → Designers → GrowBots",
 		"Pick a design, or change the bed size, the crop mix and the packing",
 		"Play the day: the gantry moves axis by axis like the real firmware",
 		"See hours saved a year and the payback against doing it by hand"])
-	button = "Garden robots (FarmBot)"
+	button = "GrowBots"
 	world = "burningman"
 	budget_s = 60.0
 	hour = 11.0

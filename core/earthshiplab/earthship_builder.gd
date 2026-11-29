@@ -190,7 +190,12 @@ static func build_plants(d: Dictionary) -> Node3D:
 				else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mmi.visibility_range_end = 90.0
 		mmi.visibility_range_end_margin = 10.0
-		mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		# NO fade (a hard cut with hysteresis): FADE_SELF on these MultiMeshes,
+		# seen through the greenhouse glazing, hung the GPU (Vulkan device lost,
+		# AMD) within seconds — the Earthship tour stop's native crash, bisected
+		# 2026-11-28 with tools/diag earthship_view_probe. Pinned in
+		# earthship_selftest.
+		mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 		mmi.set_meta("skip_prop_collision", true)
 		root.add_child(mmi)
 		count += list.size()

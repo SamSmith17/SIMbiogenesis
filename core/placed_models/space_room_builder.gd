@@ -2,9 +2,14 @@ class_name SpaceRoomBuilder
 extends RefCounted
 
 ## A designed room that is not already a toilet bank, a shower house or a
-## camp kitchen: dining and laundry, and the generated shed any of those
-## can wear. Fixtures merge to a handful of meshes. The shed is four walls
-## with a door gap on +Z and a roof, two materials.
+## camp kitchen: dining and laundry, the floor of a workshop / power / server
+## room, and the generated shed any of those can wear. Fixtures are drawn
+## from SpaceFixtureCatalog (size + look) at their own pose and merged into
+## one mesh per colour. The shed is a floor, four walls with a door gap on
+## +Z and a roof, sized round what stands in it (SpaceDesign.room_size).
+##
+## `cutaway` (a build option, never saved) leaves the roof off and the walls
+## low, so the designer can see and edit what is inside.
 ##
 ## Moving an area polygon does not move a prop standing in it (the prop is
 ## not parented to the area). A later pass can parent it.
@@ -18,50 +23,34 @@ const SHED_H := 2.6
 const WALL_T := 0.08
 const DOOR_W := 0.9
 const DOOR_H := 2.05
+const CUTAWAY_H := 0.9
 
 const WOOD := Color(0.45, 0.32, 0.18)
+const WOOD_LIGHT := Color(0.66, 0.52, 0.34)
 const CLOTH := Color(0.55, 0.38, 0.22)
 const STEEL := Color(0.62, 0.64, 0.66)
+const DARK := Color(0.16, 0.16, 0.17)
 const WHITE := Color(0.9, 0.9, 0.88)
 const WALL := Color(0.72, 0.68, 0.60)
 const ROOF := Color(0.42, 0.40, 0.38)
+const FLOOR := Color(0.50, 0.44, 0.36)
+const TOP := Color(0.74, 0.72, 0.68)
 
 
 static func build_node(spec: Dictionary = {}, node_name: String = "SpaceRoom") -> Node3D:
-	var s := SpaceDesign.normalize(spec.get("space_spec", spec) if spec.has("space_spec") else spec)
+	var raw: Dictionary = spec.get("space_spec", spec) if spec.has("space_spec") else spec
+	var cutaway := bool(spec.get("cutaway", false)) or bool(raw.get("cutaway", false))
+	var s := SpaceDesign.normalize(raw)
 	var derived := SpaceDesign.derive(s)
 	var root := Node3D.new()
 	root.name = node_name
 	var buckets := {}
 	var ty := str(s["type"])
-	if ty == "dining":
-		_add_box(buckets, WOOD, Vector3(1.4, 0.04, 0.8), Vector3(0, 0.74, 0))
-		_add_box(buckets, WOOD, Vector3(0.08, 0.72, 0.08), Vector3(0, 0.36, 0))
-		for seat in derived["seats"]:
-			var p: Vector3 = (seat as Dictionary)["pos"]
-			_add_box(buckets, CLOTH, Vector3(0.42, 0.05, 0.42), Vector3(p.x, SEAT_H, p.z))
-			_add_box(buckets, WOOD, Vector3(0.42, 0.4, 0.04), Vector3(p.x, SEAT_H + 0.28, p.z))
-	elif ty == "laundry":
-		for f in s["fixtures"]:
-			var fd: Dictionary = f
-			var at := Vector3(float(fd["x"]), 0.0, float(fd["z"]))
-			var cat := str(fd["catalog"])
-			if cat == "folding_table":
-				_add_box(buckets, WOOD, Vector3(1.2, 0.04, 0.6), at + Vector3(0, 0.75, 0))
-			elif cat == "dryer":
-				_add_box(buckets, STEEL, Vector3(0.6, 0.85, 0.62), at + Vector3(0, 0.45, 0))
-			else:
-				_add_box(buckets, WHITE, Vector3(0.6, 0.85, 0.62), at + Vector3(0, 0.45, 0))
+	for f in s["fixtures"]:
+		draw_fixture(buckets, f)
 	if str(s["shell"]) == "shed":
-		add_shed(root, buckets, false)
-	for key in buckets.keys():
-		var b: Dictionary = buckets[key]
-		var st: SurfaceTool = b["st"]
-		var mi := MeshInstance3D.new()
-		mi.name = "RoomMesh"
-		mi.mesh = st.commit()
-		mi.material_override = _mat(b["color"])
-		root.add_child(mi)
+		add_shed(root, buckets, false, SpaceDesign.room_size(s), cutaway)
+	commit(root, buckets, "RoomMesh")
 	var seats: Array = derived.get("seats", [])
 	if not seats.is_empty():
 		root.set_meta("seat_spots", seats)
@@ -70,26 +59,107 @@ static func build_node(spec: Dictionary = {}, node_name: String = "SpaceRoom") -
 	return root
 
 
-## Walls and a roof parented on `root`, drawn into `buckets` when given so
-## they share the room's merge. `commit` writes the meshes here (a camp
-## kitchen that already merged its counters). A room builder passes false
-## and commits the shared buckets itself, including an empty room.
-static func add_shed(root: Node3D, buckets: Dictionary = {}, commit: bool = true) -> void:
-	for piece in _shed_pieces():
-		var pd: Dictionary = piece
-		_add_box(buckets, pd["color"], pd["size"], pd["at"])
-	root.set_meta("door_axis", "+Z")
-	root.set_meta("door_gap", _door_gap())
-	if not commit:
+## ONE MeshInstance3D, a surface per colour bucket, parented on `root`.
+static func commit(root: Node3D, buckets: Dictionary, mesh_name: String) -> void:
+	if buckets.is_empty():
 		return
+	var mesh := ArrayMesh.new()
 	for key in buckets.keys():
 		var b: Dictionary = buckets[key]
 		var st: SurfaceTool = b["st"]
-		var mi := MeshInstance3D.new()
-		mi.name = "Shed"
-		mi.mesh = st.commit()
-		mi.material_override = _mat(b["color"])
-		root.add_child(mi)
+		st.commit(mesh)
+		mesh.surface_set_material(mesh.get_surface_count() - 1, _mat(b["color"]))
+	var mi := MeshInstance3D.new()
+	mi.name = mesh_name
+	mi.mesh = mesh
+	root.add_child(mi)
+
+
+## Draw one fixture record into the buckets, at its pose. Local frame: the
+## fixture's middle on the floor, its user on +Z facing -Z (a serving table
+## is used from -Z, facing the diners).
+static func draw_fixture(buckets: Dictionary, fix: Dictionary) -> void:
+	var cat := str(fix.get("catalog", ""))
+	var row := SpaceFixtureCatalog.row(cat)
+	if row.is_empty():
+		return
+	var size := SpaceFixtureCatalog.size_of(cat)
+	var w := size.x
+	var d := size.y
+	var h := size.z
+	var yaw := deg_to_rad(float(fix.get("yaw_deg", 0.0)))
+	var xf := Transform3D(Basis(Vector3.UP, yaw), SpaceFixtureCatalog.body_centre(fix))
+	match str(row.get("look", "")):
+		"chair":
+			_box(buckets, xf, CLOTH, Vector3(w, 0.05, d), Vector3(0, SEAT_H, 0))
+			_box(buckets, xf, WOOD, Vector3(w, 0.46, 0.04), Vector3(0, SEAT_H + 0.25, d * 0.5 - 0.02))
+			for lx in [-1.0, 1.0]:
+				for lz in [-1.0, 1.0]:
+					_box(buckets, xf, WOOD, Vector3(0.04, SEAT_H - 0.03, 0.04),
+						Vector3(lx * (w * 0.5 - 0.03), (SEAT_H - 0.03) * 0.5, lz * (d * 0.5 - 0.03)))
+		"bench":
+			_box(buckets, xf, WOOD_LIGHT, Vector3(w, 0.05, d), Vector3(0, SEAT_H, 0))
+			for lx in [-1.0, 1.0]:
+				_box(buckets, xf, WOOD, Vector3(0.06, SEAT_H - 0.03, d * 0.9),
+					Vector3(lx * (w * 0.5 - 0.2), (SEAT_H - 0.03) * 0.5, 0))
+		"table":
+			_box(buckets, xf, WOOD_LIGHT, Vector3(w, 0.05, d), Vector3(0, h - 0.025, 0))
+			for lx in [-1.0, 1.0]:
+				for lz in [-1.0, 1.0]:
+					_box(buckets, xf, WOOD, Vector3(0.07, h - 0.05, 0.07),
+						Vector3(lx * (w * 0.5 - 0.1), (h - 0.05) * 0.5, lz * (d * 0.5 - 0.1)))
+		"washer", "dryer":
+			_box(buckets, xf, WHITE if str(row["look"]) == "washer" else STEEL, Vector3(w, h, d), Vector3(0, h * 0.5, 0))
+			_box(buckets, xf, DARK, Vector3(0.34, 0.34, 0.02), Vector3(0, h * 0.55, d * 0.5 + 0.01))
+			_box(buckets, xf, DARK, Vector3(w * 0.8, 0.05, 0.02), Vector3(0, h - 0.07, d * 0.5 + 0.01))
+		"line":
+			for lx in [-1.0, 1.0]:
+				_box(buckets, xf, WOOD, Vector3(0.06, h, 0.06), Vector3(lx * w * 0.5, h * 0.5, 0))
+				_box(buckets, xf, WOOD, Vector3(0.06, 0.06, 0.5), Vector3(lx * w * 0.5, h - 0.03, 0))
+			for lz in [-0.2, 0.0, 0.2]:
+				_box(buckets, xf, WHITE, Vector3(w, 0.012, 0.012), Vector3(0, h - 0.04, lz))
+			_box(buckets, xf, CLOTH, Vector3(0.7, 0.9, 0.02), Vector3(-0.5, h - 0.5, 0.2))
+			_box(buckets, xf, WHITE, Vector3(0.5, 0.6, 0.02), Vector3(0.45, h - 0.35, -0.2))
+		"fridge":
+			_box(buckets, xf, WHITE, Vector3(w, h, d), Vector3(0, h * 0.5, 0))
+			_box(buckets, xf, STEEL, Vector3(0.03, 0.5, 0.03), Vector3(w * 0.5 - 0.08, h * 0.6, d * 0.5 + 0.02))
+		_:
+			# Kitchen counters: a cabinet with a top, and what marks its job.
+			var look := str(row.get("look", "counter"))
+			_box(buckets, xf, WOOD, Vector3(w, h - 0.04, d - 0.05), Vector3(0, (h - 0.04) * 0.5, 0))
+			_box(buckets, xf, TOP, Vector3(w + 0.04, 0.04, d + 0.02), Vector3(0, h - 0.02, 0))
+			if look == "stove":
+				_box(buckets, xf, DARK, Vector3(w * 0.75, 0.06, d * 0.7), Vector3(0, h + 0.03, 0))
+				for lx in [-1.0, 1.0]:
+					_box(buckets, xf, STEEL, Vector3(0.24, 0.02, 0.24), Vector3(lx * w * 0.2, h + 0.07, 0))
+			elif look == "sink":
+				_box(buckets, xf, STEEL, Vector3(w * 0.55, 0.05, d * 0.6), Vector3(0, h + 0.005, 0))
+				_box(buckets, xf, STEEL, Vector3(0.03, 0.26, 0.03), Vector3(0, h + 0.13, -d * 0.3))
+				_box(buckets, xf, STEEL, Vector3(0.03, 0.03, 0.18), Vector3(0, h + 0.25, -d * 0.3 + 0.08))
+			elif look == "store":
+				for lx in [-1.0, 1.0]:
+					_box(buckets, xf, WOOD_LIGHT, Vector3(0.36, 0.24, 0.3), Vector3(lx * 0.24, h + 0.12, 0))
+				_box(buckets, xf, WOOD, Vector3(w, 0.5, 0.04), Vector3(0, h + 0.25, -d * 0.5 + 0.02))
+			elif look == "appliance":
+				_box(buckets, xf, STEEL, Vector3(0.26, 0.24, 0.26), Vector3(0, h + 0.12, 0))
+				_box(buckets, xf, DARK, Vector3(0.18, 0.1, 0.02), Vector3(0, h + 0.12, 0.14))
+
+
+## A floor, walls and a roof parented on `root`, drawn into `buckets` when
+## given so they share the room's merge. `commit_now` writes the meshes here
+## (a camp kitchen that already merged its counters). `size` is the floor's
+## width and depth. `cutaway` leaves the roof and the lintel off and keeps
+## the walls knee high.
+static func add_shed(root: Node3D, buckets: Dictionary = {}, commit_now: bool = true,
+		size: Vector2 = Vector2(SHED_W, SHED_D), cutaway: bool = false) -> void:
+	for piece in _shed_pieces(size, cutaway):
+		var pd: Dictionary = piece
+		_box(buckets, Transform3D.IDENTITY, pd["color"], pd["size"], pd["at"])
+	root.set_meta("door_axis", "+Z")
+	root.set_meta("door_gap", _door_gap(size))
+	root.set_meta("shed_size", size)
+	if commit_now:
+		commit(root, buckets, "Shed")
 
 
 ## The standing gap on +Z is not inside a wall or the lintel. A merged
@@ -97,37 +167,48 @@ static func add_shed(root: Node3D, buckets: Dictionary = {}, commit: bool = true
 static func door_gap_clear(root: Node3D) -> bool:
 	if root == null or str(root.get_meta("door_axis", "")) != "+Z":
 		return false
-	var gap := _door_gap()
-	for piece in _shed_pieces():
+	var size: Vector2 = root.get_meta("shed_size", Vector2(SHED_W, SHED_D))
+	var gap := _door_gap(size)
+	for piece in _shed_pieces(size, false):
 		var pd: Dictionary = piece
-		var size: Vector3 = pd["size"]
+		if str(pd.get("part", "")) == "floor":
+			continue
+		var psize: Vector3 = pd["size"]
 		var at: Vector3 = pd["at"]
-		var box := AABB(at - size * 0.5, size)
+		var box := AABB(at - psize * 0.5, psize)
 		if box.has_point(gap):
 			return false
 	return true
 
 
-static func _door_gap() -> Vector3:
-	return Vector3(0.0, 1.0, SHED_D * 0.5)
+static func _door_gap(size: Vector2 = Vector2(SHED_W, SHED_D)) -> Vector3:
+	return Vector3(0.0, 1.0, size.y * 0.5)
 
 
-static func _shed_pieces() -> Array:
-	var half_w := SHED_W * 0.5
-	var half_d := SHED_D * 0.5
-	var h := SHED_H
-	var side_w := (SHED_W - DOOR_W) * 0.5
+static func _shed_pieces(size: Vector2 = Vector2(SHED_W, SHED_D), cutaway: bool = false) -> Array:
+	var half_w := size.x * 0.5
+	var half_d := size.y * 0.5
+	var h := CUTAWAY_H if cutaway else SHED_H
+	var side_w := (size.x - DOOR_W) * 0.5
 	var side_x := DOOR_W * 0.5 + side_w * 0.5
-	var lintel_h := h - DOOR_H
-	return [
-		{"color": WALL, "size": Vector3(WALL_T, h, SHED_D), "at": Vector3(-half_w, h * 0.5, 0)},
-		{"color": WALL, "size": Vector3(WALL_T, h, SHED_D), "at": Vector3(half_w, h * 0.5, 0)},
-		{"color": WALL, "size": Vector3(SHED_W, h, WALL_T), "at": Vector3(0, h * 0.5, -half_d)},
+	var out: Array = [
+		{"part": "floor", "color": FLOOR, "size": Vector3(size.x, 0.04, size.y), "at": Vector3(0, 0.02, 0)},
+		{"color": WALL, "size": Vector3(WALL_T, h, size.y), "at": Vector3(-half_w, h * 0.5, 0)},
+		{"color": WALL, "size": Vector3(WALL_T, h, size.y), "at": Vector3(half_w, h * 0.5, 0)},
+		{"color": WALL, "size": Vector3(size.x, h, WALL_T), "at": Vector3(0, h * 0.5, -half_d)},
 		{"color": WALL, "size": Vector3(side_w, h, WALL_T), "at": Vector3(-side_x, h * 0.5, half_d)},
 		{"color": WALL, "size": Vector3(side_w, h, WALL_T), "at": Vector3(side_x, h * 0.5, half_d)},
-		{"color": WALL, "size": Vector3(DOOR_W, lintel_h, WALL_T), "at": Vector3(0, DOOR_H + lintel_h * 0.5, half_d)},
-		{"color": ROOF, "size": Vector3(SHED_W + 0.2, 0.06, SHED_D + 0.2), "at": Vector3(0, h, 0)},
 	]
+	if cutaway:
+		return out
+	var lintel_h := SHED_H - DOOR_H
+	out.append({"color": WALL, "size": Vector3(DOOR_W, lintel_h, WALL_T), "at": Vector3(0, DOOR_H + lintel_h * 0.5, half_d)})
+	# Door frame, so the way in reads from across a camp.
+	for sx in [-1.0, 1.0]:
+		out.append({"color": WOOD, "size": Vector3(0.07, DOOR_H, WALL_T + 0.04),
+			"at": Vector3(sx * (DOOR_W * 0.5 + 0.035), DOOR_H * 0.5, half_d)})
+	out.append({"color": ROOF, "size": Vector3(size.x + 0.5, 0.06, size.y + 0.5), "at": Vector3(0, SHED_H + 0.03, 0)})
+	return out
 
 
 static func merged_aabb(root: Node3D) -> AABB:
@@ -152,10 +233,15 @@ static func _bucket(buckets: Dictionary, color: Color) -> SurfaceTool:
 	return (buckets[key] as Dictionary)["st"]
 
 
-static func _add_box(buckets: Dictionary, color: Color, size: Vector3, at: Vector3) -> void:
+## A box of `size` whose middle is `at` in the frame `xf`.
+static func _box(buckets: Dictionary, xf: Transform3D, color: Color, size: Vector3, at: Vector3) -> void:
 	var box := BoxMesh.new()
 	box.size = size
-	_bucket(buckets, color).append_from(box, 0, Transform3D(Basis(), at))
+	_bucket(buckets, color).append_from(box, 0, xf * Transform3D(Basis(), at))
+
+
+static func _add_box(buckets: Dictionary, color: Color, size: Vector3, at: Vector3) -> void:
+	_box(buckets, Transform3D.IDENTITY, color, size, at)
 
 
 static func _mat(color: Color) -> StandardMaterial3D:

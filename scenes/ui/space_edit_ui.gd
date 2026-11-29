@@ -342,7 +342,9 @@ func _refresh_list() -> void:
 		var stype := str(rec.get("space_type", ""))
 		if stype in ["kitchen", "dining", "laundry", "restroom", "shower"]:
 			var design := Button.new()
-			design.text = "Design"
+			design.text = "Design…"
+			design.tooltip_text = "Lay out the room that stands in this area"
+			UITheme.style_button(design)
 			design.pressed.connect(func() -> void: _design_area(sid, stype))
 			row.add_child(design)
 		var del := Button.new()

@@ -177,6 +177,9 @@ var _waiting_machines: Array = []
 ## Kitchens (role "kitchen" processors) seen this tick, and the habitat each
 ## one cooks for (the nearest camp's home): {gid: item}, {gid: iid}.
 var _kitchens: Dictionary = {}
+## Kitchens whose layout lacks a counter the waiting meal step needs:
+## gid -> the reason in words (KitchenSite shows it over the kitchen).
+var _kitchen_blocked: Dictionary = {}
 var _kitchen_owner: Dictionary = {}
 ## Light camps waiting for their slice of a frame (see _drain_light_queue).
 ## Ticking ~37 camps in the one tick frame was the 15-18 ms crowd_sim spike.
@@ -4268,6 +4271,11 @@ func kitchen_cooks(gid: String, abs_h: float) -> Array:
 ## the board at this kitchen (the first one live), how far along, its crew
 ## size and who is DOING it within `radius_m` of `center`. {found: false}
 ## when nothing is being cooked.
+## Why this kitchen's waiting meal step cannot be worked ("" = it can).
+func kitchen_blocked(gid: String) -> String:
+	return str(_kitchen_blocked.get(gid, ""))
+
+
 func kitchen_status(gid: String, center: Vector2, radius_m: float) -> Dictionary:
 	var it: Dictionary = _kitchens.get(gid, {})
 	if it.is_empty():
@@ -4411,8 +4419,27 @@ func _service_machine_chores(iid: String, engine: NpcPopulationEngine, model,
 			if not prop_id.is_empty():
 				krec = PlacedPropService.get_prop_record(main, prop_id)
 			var kstations := SpaceDesign.stations_for_record(krec)
-			if not MealJobPlan.missing_primary(meal_step, kstations).is_empty():
+			var miss := MealJobPlan.missing_primary(meal_step, kstations)
+			if not miss.is_empty():
+				# No stove (or store, prep counter, sink, serving table): the step
+				# cannot be worked. Say so once, on the feed and over the kitchen,
+				# instead of leaving the meal silently waiting.
+				var words := {"store": "store shelves", "prep": "prep counter", "stove": "stove",
+					"wash": "sink", "serve": "serving table"}
+				var names: Array = []
+				for m in miss:
+					names.append(str(words.get(str(m), m)))
+				var why := I18n.f("No {what}: the kitchen cannot {step}", {
+					"what": " or ".join(PackedStringArray(names)),
+					"step": {"prep": "prep the meal", "cook": "cook", "serve": "serve"}.get(meal_step, "work")})
+				if str(_kitchen_blocked.get(gid, "")) != why:
+					_kitchen_blocked[gid] = why
+					settlement_log().add("kitchen_blocked",
+						I18n.f("{name}: {why}. Add one in its designer.", {
+							"name": str(specs.get("name", "Kitchen")), "why": why.to_lower()}),
+						_abs_h, SettlementLog.ALERT, gid)
 				continue
+			_kitchen_blocked.erase(gid)
 			var info := MealJobPlan.recipe_info(specs)
 			var crew := MealJobPlan.crew_for(float(info["servings"]))
 			for st in info["steps"]:

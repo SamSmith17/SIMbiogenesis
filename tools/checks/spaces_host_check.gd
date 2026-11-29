@@ -68,6 +68,10 @@ func run(main: Node, _harness: Node) -> Dictionary:
 	if sit != null:
 		await HI.click(vp, HI.center_of(sit))
 		await _frames(tree, 6)
+	elif modal != null and modal.has_method("set_shell"):
+		# The designer picks where a room stands from one dropdown now.
+		modal.call("set_shell", "host")
+		await _frames(tree, 6)
 	var note := modal.find_child("host_note", true, false) if modal != null else null
 	_ok(note != null and note.is_visible_in_tree(), "the designer says the frame is the whole prop")
 	_audit(vp)

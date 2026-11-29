@@ -7,7 +7,7 @@ extends SceneTree
 ##
 ##   Godot --headless --path . --script core/spaces/space_design_selftest.gd
 
-const EXPECTED_CHECKS := 47
+const EXPECTED_CHECKS := 63
 
 var _checks := 0
 var _failed := 0
@@ -23,6 +23,8 @@ func _initialize() -> void:
 	_test_shed_and_registry()
 	_test_hosts()
 	_test_occupy()
+	_test_layout_editing()
+	_test_people_choose()
 	if _checks != EXPECTED_CHECKS:
 		_failed += 1
 		print("  FAIL: ran %d checks, expected %d (a test function aborted?)" % [_checks, EXPECTED_CHECKS])
@@ -192,7 +194,7 @@ func _test_rooms() -> void:
 	_check("a matched shower stays a param view",
 		str(shower["layout"]) != "fixtures" and int((shower["params"] as Dictionary)["stalls"]) == 2)
 	var a := ShowerHouseBuilder.resolve(SpaceDesign.builder_spec(SpaceDesign.preset("camp_4")))
-	var b := ShowerHouseBuilder.resolve((ShowerHouseModal.BUILTINS[0] as Dictionary)["spec"])
+	var b := ShowerHouseBuilder.resolve({"stalls": 4, "rows": 1, "style": "timber", "heater": "solar", "color": 0, "stall_lights": true})
 	_check("the 4-stall shower matches the shower builder's builtin", str(a) == str(b))
 	var hand := {"stalls": 4, "rows": 1, "style": "porta", "wash": true, "color": 0}
 	_check("a porta bank's stall spots match the toilet builder",
@@ -312,3 +314,123 @@ func _test_occupy() -> void:
 		is_equal_approx(float(again["host_x"]), 1.5) and is_equal_approx(float(again["host_yaw_deg"]), 90.0))
 	var dumped := JSON.stringify(SpaceDesign.derive(sat))
 	_check("occupy does not pull in an Earthship", not dumped.contains("earthship"))
+
+
+## Seats face their table, benches seat three, a turned stove turns its cook,
+## the checks name what is missing, and the editing helpers keep things apart.
+func _test_layout_editing() -> void:
+	var hall := SpaceDesign.preset("dining_hall")
+	var seats: Array = SpaceDesign.derive(hall)["seats"]
+	var tables: Array = []
+	for f in hall["fixtures"]:
+		if str((f as Dictionary)["catalog"]) == "table":
+			tables.append(Vector3(float(f["x"]), 0.0, float(f["z"])))
+	var facing_ok := seats.size() == 32
+	for seat in seats:
+		var p: Vector3 = (seat as Dictionary)["pos"]
+		var yaw := float((seat as Dictionary)["yaw"])
+		var look := Vector3(-sin(yaw), 0.0, -cos(yaw))
+		var nearest := Vector3.INF
+		for t in tables:
+			if nearest == Vector3.INF or (t as Vector3).distance_to(p) < nearest.distance_to(p):
+				nearest = t
+		var to_table := Vector3(nearest.x - p.x, 0.0, nearest.z - p.z).normalized()
+		if look.dot(to_table) < 0.7:
+			facing_ok = false
+	_check("32 diners each face the table they sit at", facing_ok, "%d seats" % seats.size())
+	var clean := true
+	for id in ["camp_kitchen", "camp_kitchen_two_prep", "camp_kitchen_full", "dining_4", "dining_12",
+			"dining_benches", "dining_hall", "laundry_pair", "power_room", "server_room"]:
+		for c in SpaceDesign.checks(SpaceDesign.preset(id)):
+			if str((c as Dictionary)["level"]) != "info":
+				clean = false
+				print("    %s: %s" % [id, str((c as Dictionary)["text"])])
+	_check("every built-in layout passes its own checks", clean)
+	_check("two picnic tables with benches seat twelve",
+		(SpaceDesign.derive(SpaceDesign.preset("dining_benches"))["seats"] as Array).size() == 12)
+	var size := SpaceDesign.room_size(hall)
+	var shed := SpaceRoomBuilder.build_node(hall)
+	_check("the mess hall's shed grows round its tables and keeps its door",
+		size.x > SpaceRoomBuilder.SHED_W and SpaceRoomBuilder.door_gap_clear(shed)
+		and shed.find_children("*", "MeshInstance3D", true, false).size() == 1,
+		"%.1f x %.1f" % [size.x, size.y])
+	shed.free()
+	var open_cut := SpaceRoomBuilder.build_node({"space_spec": hall, "cutaway": true})
+	_check("the designer's cutaway shed has no roof over the tables",
+		SpaceRoomBuilder.merged_aabb(open_cut).size.y < 1.2)
+	open_cut.free()
+	var k := SpaceDesign.preset("camp_kitchen")
+	var no_stove := SpaceDesign.remove_item(k, "fx_stove")
+	var errs := 0
+	for c in SpaceDesign.checks(no_stove):
+		if str((c as Dictionary)["level"]) == "error" and str((c as Dictionary)["text"]).contains("stove"):
+			errs += 1
+	_check("a kitchen with no stove says so once, as an error",
+		errs == 1 and (no_stove["fixtures"] as Array).size() == 4)
+	var more := SpaceDesign.add_fixture(k, "fridge")
+	more = SpaceDesign.add_fixture(more, "counter_prep")
+	var overlaps := 0
+	for c in SpaceDesign.checks(more):
+		if str((c as Dictionary)["text"]).contains("same spot"):
+			overlaps += 1
+	_check("added fixtures land on free floor", overlaps == 0 and (more["fixtures"] as Array).size() == 7)
+	var moved := SpaceDesign.set_item_pose(k, "fx_stove", 3.5, -2.0, 90.0)
+	var body := SpaceFixtureCatalog.body_centre(SpaceDesign.item_by_id(moved, "fx_stove"))
+	var st: Dictionary = SpaceDesign.derive(moved)["stations"]
+	var pose: Dictionary = st["stove"]
+	var cook_dir := ((pose["face"] as Vector3) - (pose["pos"] as Vector3)).normalized()
+	_check("a moved stove's body stands where it was put",
+		absf(body.x - 3.5) < 1e-4 and absf(body.z + 2.0) < 1e-4)
+	_check("its cook stands half a metre off and faces it",
+		absf((pose["pos"] as Vector3).distance_to(body) - 0.5) < 1e-3
+		and cook_dir.dot((body - (pose["pos"] as Vector3)).normalized()) > 0.99)
+	var hit := SpaceDesign.pick(moved, Vector3(3.5, 6.0, -2.0), Vector3.DOWN)
+	_check("a ray straight down on the stove picks it", str(hit.get("id", "")) == "fx_stove")
+	var shop := SpaceDesign.preset("workshop_bay")
+	for m in ["pp_shredder", "pp_sheet_press", "waste_bin", "trash_printer", "gantry_machine"]:
+		shop = SpaceDesign.add_host(shop, str(m))
+	var host_overlaps := 0
+	for c in SpaceDesign.checks(shop):
+		if str((c as Dictionary)["text"]).contains("same spot"):
+			host_overlaps += 1
+	var ids := {}
+	for h in shop["hosts"]:
+		ids[str((h as Dictionary)["id"])] = true
+	_check("five machines in a workshop get their own floor and their own ids",
+		host_overlaps == 0 and ids.size() == 5)
+	var kitchen_node := CampKitchenBuilder.build_node({"space_spec": moved})
+	_check("a laid-out kitchen is one merged mesh",
+		kitchen_node.find_children("*", "MeshInstance3D", true, false).size() == 1)
+	kitchen_node.free()
+
+
+## Hungry people take a free seat at a table before standing at the kitchen,
+## and fall back to the kitchen when every seat is taken.
+func _test_people_choose() -> void:
+	var reg := SpaceRegistry.create_empty()
+	var kitchen := reg.set_space_type({"kind": "area", "poly": [[8, -2], [12, -2], [12, 2], [8, 2]]},
+		"kitchen", 0, "Kitchen")
+	var dining := reg.set_space_type({"kind": "area", "poly": [[28, -2], [32, -2], [32, 2], [28, 2]]},
+		"dining", 1, "Dining")
+	var pos_of := func(space: Dictionary) -> Variant:
+		return SpaceRegistry.area_interior_point((space.get("target", {}) as Dictionary).get("poly", []))
+	var first := reg.nearest_for_need("hunger", Vector2.ZERO, pos_of, true, "a")
+	_check("a free seat 30 m away beats standing at a kitchen 10 m away",
+		str(first.get("id", "")) == dining)
+	reg.claim(dining, "a")
+	var second := reg.nearest_for_need("hunger", Vector2.ZERO, pos_of, true, "b")
+	_check("with every seat taken the next person eats at the kitchen",
+		str(second.get("id", "")) == kitchen)
+	var only := SpaceRegistry.create_empty()
+	var k2 := only.set_space_type({"kind": "area", "poly": [[8, -2], [12, -2], [12, 2], [8, 2]]},
+		"kitchen", 0, "Kitchen")
+	_check("with only a kitchen tagged the choice is the plain nearest kitchen",
+		str(only.nearest_for_need("hunger", Vector2.ZERO, pos_of, true, "a").get("id", "")) == k2
+		and str(only.nearest_space_by("kitchen", Vector2.ZERO, pos_of, true, "a").get("id", "")) == k2)
+	var far := SpaceRegistry.create_empty()
+	var k3 := far.set_space_type({"kind": "area", "poly": [[8, -2], [12, -2], [12, 2], [8, 2]]},
+		"kitchen", 0, "Kitchen")
+	far.set_space_type({"kind": "area", "poly": [[98, -2], [102, -2], [102, 2], [98, 2]]},
+		"dining", 4, "Far dining")
+	_check("a table 100 m off does not pull people past the kitchen",
+		str(far.nearest_for_need("hunger", Vector2.ZERO, pos_of, true, "a").get("id", "")) == k3)

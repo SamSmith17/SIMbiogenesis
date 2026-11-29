@@ -441,16 +441,8 @@ func _build_studio_world() -> void:
 	gmat.roughness = 0.95
 	ground.material_override = gmat
 	_studio.add_child(ground)
-	var person := MeshInstance3D.new()
-	var cap := CapsuleMesh.new()
-	cap.radius = 0.2
-	cap.height = 1.75
-	person.mesh = cap
+	var person := ScaleFigure.make()
 	person.position = Vector3(0, 0.875, 0)
-	var pm := StandardMaterial3D.new()
-	pm.albedo_color = Color(0.45, 0.48, 0.55)
-	person.material_override = pm
-	person.name = "ScalePerson"
 	_studio.add_child(person)
 	_holder = Node3D.new()
 	_holder.name = "Holder"

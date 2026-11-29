@@ -101,7 +101,7 @@ static func place_model_at_xz(main: Node, model_id: String, x: float, z: float,
 		_auto_tag_shower_house(main, prop_id)
 	elif model_id == CampKitchenBuilder.MODEL_ID:
 		if str(get_prop_record(main, prop_id).get("area_for", "")).is_empty():
-			_auto_tag_space(main, prop_id, "kitchen", SpaceRegistry.CAPACITY_AUTO, "Camp kitchen")
+			_tag_camp_kitchen(main, prop_id)
 	elif model_id == SpaceRoomBuilder.MODEL_ID:
 		_tag_space_room(main, prop_id)
 	elif model_id == WasteBinBuilder.MODEL_ID:
@@ -793,7 +793,7 @@ static func _commit_prepped(main: Node, model_id: String, prep: Dictionary,
 		_auto_tag_shower_house(main, prop_id)
 	elif model_id == CampKitchenBuilder.MODEL_ID:
 		if str(get_prop_record(main, prop_id).get("area_for", "")).is_empty():
-			_auto_tag_space(main, prop_id, "kitchen", SpaceRegistry.CAPACITY_AUTO, "Camp kitchen")
+			_tag_camp_kitchen(main, prop_id)
 	elif model_id == SpaceRoomBuilder.MODEL_ID:
 		_tag_space_room(main, prop_id)
 	elif model_id == WasteBinBuilder.MODEL_ID:
@@ -892,6 +892,30 @@ static func _auto_tag_space(main: Node, prop_id: String, space_type: String, cap
 	_tag_target(main, {"kind": "prop", "prop_id": prop_id}, space_type, capacity, label)
 
 
+## A camp kitchen is where people come to eat. They gather on the DINERS'
+## side of the serving table (in front of the door when the kitchen is in a
+## shed), not among the cooks: the space's anchor is that spot in the prop's
+## frame. The cooks' stations are the layout's, not this space.
+static func _tag_camp_kitchen(main: Node, prop_id: String) -> void:
+	var rec := get_prop_record(main, prop_id)
+	var z := MealJobPlan.SERVE_TABLE_Z + 1.5
+	var x := 0.0
+	var spec: Variant = rec.get("space_spec", {})
+	if spec is Dictionary and not (spec as Dictionary).is_empty():
+		var room := SpaceDesign.normalize(spec)
+		var serve: Variant = (SpaceDesign.derive(room)["stations"] as Dictionary).get("serve", null)
+		if str(room["shell"]) == "shed":
+			z = SpaceDesign.room_size(room).y * 0.5 + 1.5
+		elif serve is Dictionary:
+			var sp: Vector3 = (serve as Dictionary)["pos"]
+			var face: Vector3 = (serve as Dictionary).get("face", sp + Vector3(0, 0, 1))
+			var dir := Vector3(face.x - sp.x, 0.0, face.z - sp.z).normalized()
+			x = sp.x + dir.x * 2.0
+			z = sp.z + dir.z * 2.0
+	_tag_target(main, {"kind": "prop", "prop_id": prop_id, "anchor": [x, z]},
+		"kitchen", SpaceRegistry.CAPACITY_AUTO, "Camp kitchen")
+
+
 ## A toilet bank is a restroom with one stall per toilet — unless it was
 ## placed FOR a restroom area (`restroom_for`), which is then the space.
 static func _auto_tag_toilet_bank(main: Node, prop_id: String) -> void:
@@ -928,7 +952,7 @@ static func _tag_space_room(main: Node, prop_id: String) -> void:
 		_tag_target(main, {"kind": "prop", "prop_id": prop_id, "role": "dining"},
 			"dining", maxi(seats.size(), 1), str(spec.get("name", "Dining")))
 	elif ty == "kitchen":
-		_auto_tag_space(main, prop_id, "kitchen", SpaceRegistry.CAPACITY_AUTO, "Camp kitchen")
+		_tag_camp_kitchen(main, prop_id)
 
 
 ## A living vehicle is a home: its beds are a sleep space (people lie ON them,

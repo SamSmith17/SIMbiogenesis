@@ -122,6 +122,7 @@ func open(view: Node, item_id: String, runtime: CncMachineRuntime, specs: Dictio
 		_canvas.queue_redraw()
 	visible = true
 	CursorController.request_modal(MODAL_NAME, Callable(self, "close"))
+	preload("res://scenes/ui/kit/studio_site.gd").adopt_tree(self)
 	_schedule_rebuild()
 
 

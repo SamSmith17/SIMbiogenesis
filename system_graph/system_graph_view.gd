@@ -360,6 +360,10 @@ var _mode_chip_btns: Dictionary = {}  # mode_id -> Button
 var _designate_menu: MenuButton = null
 var _site_designate_mode: String = ""  # "" | "catchment" | "crop"
 var _graph_view_mode: String = GraphSiteLayout.VIEW_FREEFORM
+## Arenas lens: the mode and sidebar flags to write back on leave and on save.
+## Empty unless the flag is up. Not a canvas view mode.
+var _arenas_stash: Array = []
+var _arena_flag: Control = null
 ## Freeform-only: show orbitable SoI snowglobe behind the abstract graph.
 var _freeform_soi_bubble: bool = false
 ## Elevation-only: full 3D snowglobe cross-section behind the 2D profile.
@@ -2812,23 +2816,25 @@ func _apply_layout() -> void:
 	var left_w  := SIDEBAR_L_W if _sidebar_l_open else 0.0
 	var right_w := SIDEBAR_R_W if _sidebar_r_open else 0.0
 	var siphon_dock := _graph_view_mode == GraphSiteLayout.VIEW_SIPHON
+	var arena_dock := _graph_view_mode == GraphSiteLayout.VIEW_ARENAS
 	# Phase 2 Hydro Lab is a full-bleed overlay — don't reserve SIPHON_LAB_W or
-	# leave the left telemetry dock stealing CT width.
-	if siphon_dock:
+	# leave the left telemetry dock stealing CT width. The arena flag is the
+	# same kind of overlay: sidebars fold, and the flag fills under the top bar.
+	if siphon_dock or arena_dock:
 		left_w = 0.0
 		right_w = 0.0
 	var timeline_inset := _timeline_bottom_inset()
 
 	# Left sidebar — stop above the timeline bar so its items are never hidden
 	if _left_sidebar:
-		_left_sidebar.visible = _sidebar_l_open and not siphon_dock
+		_left_sidebar.visible = _sidebar_l_open and not siphon_dock and not arena_dock
 		_anchor(_left_sidebar,
 			0.0, 0.0, 0.0, 1.0,
 			0.0, TOPBAR_H, SIDEBAR_L_W, -timeline_inset)
 
 	# Left collapse tab: immediately right of sidebar's right edge
 	if _left_toggle:
-		_left_toggle.visible = not siphon_dock
+		_left_toggle.visible = not siphon_dock and not arena_dock
 		_anchor(_left_toggle,
 			0.0, 0.5, 0.0, 0.5,
 			left_w, -20.0, left_w + TOGGLE_W, 20.0)
@@ -2836,14 +2842,14 @@ func _apply_layout() -> void:
 
 	# Right sidebar — stop above the timeline bar
 	if _right_sidebar:
-		_right_sidebar.visible = _sidebar_r_open and not siphon_dock
+		_right_sidebar.visible = _sidebar_r_open and not siphon_dock and not arena_dock
 		_anchor(_right_sidebar,
 			1.0, 0.0, 1.0, 1.0,
 			-SIDEBAR_R_W, TOPBAR_H, 0.0, -timeline_inset)
 
 	# Right collapse tab: immediately left of sidebar's left edge
 	if _right_toggle:
-		_right_toggle.visible = not siphon_dock
+		_right_toggle.visible = not siphon_dock and not arena_dock
 		_anchor(_right_toggle,
 			1.0, 0.5, 1.0, 0.5,
 			-(right_w + TOGGLE_W), -20.0, -right_w, 20.0)
@@ -2862,6 +2868,12 @@ func _apply_layout() -> void:
 		# Keep model reference in sync whenever layout is re-applied
 		_graph_canvas.set("model", model)
 		_graph_canvas.set("active_scope_id", _active_scope_id)
+	if _arena_flag != null and is_instance_valid(_arena_flag):
+		_arena_flag.visible = arena_dock
+		if arena_dock:
+			_anchor(_arena_flag,
+				0.0, 0.0, 1.0, 1.0,
+				0.0, TOPBAR_H, 0.0, -bottom_offset)
 	if _siphon_lab_modal != null and is_instance_valid(_siphon_lab_modal):
 		_apply_siphon_lab_layout()
 	if _soi_preview != null and _soi_preview.has_method("mark_layout_dirty"):
@@ -3124,6 +3136,8 @@ func _build_topbar() -> Control:
 				+ "Torus to see energy run down a central axis while the loops it "
 				+ "drives turn on either side. Drag a node to move it; hover a "
 				+ "return to light its whole loop; double-click a group to go in."],
+		["arenas", "Arenas",
+				"Arenas — the site as six rings. Tap a ring for that station."],
 	]:
 		var b := _make_mode_chip(str(pair[0]), str(pair[1]))
 		b.tooltip_text = str(pair[2]) + "\nTime keeps running in every lens — use the timeline."
@@ -4034,6 +4048,8 @@ func _on_mode_chip_pressed(mode_id: String) -> void:
 			_apply_graph_view_mode(GraphSiteLayout.VIEW_FLOWS)
 		"process":
 			_apply_graph_view_mode(GraphSiteLayout.VIEW_PROCESS)
+		"arenas":
+			_apply_graph_view_mode(GraphSiteLayout.VIEW_ARENAS)
 
 
 ## Full-screen globe (the map pin's view). It renders through the ROOT viewport,
@@ -4126,7 +4142,95 @@ func _reapply_current_graph_view_mode() -> void:
 	_apply_graph_view_mode(_graph_view_mode)
 
 
+func _enter_arena_lens() -> void:
+	if _graph_view_mode == GraphSiteLayout.VIEW_ARENAS:
+		_sync_view_mode_menu_checks()
+		_apply_layout()
+		return
+	_arenas_stash = [_sidebar_l_open, _sidebar_r_open, _graph_view_mode]
+	_sidebar_l_open = false
+	_sidebar_r_open = false
+	_graph_view_mode = GraphSiteLayout.VIEW_ARENAS
+	if _graph_canvas != null:
+		_graph_canvas.visible = false
+		var lens: Node = _graph_canvas.call("process_lens")
+		if lens != null and lens.has_method("set_active"):
+			lens.call("set_active", false)
+	_ensure_arena_flag()
+	_sync_view_mode_menu_checks()
+	_apply_layout()
+
+
+## Put the canvas back and restore the sidebars. The mode string is set back
+## to the lens we came from so the caller's was-site / was-elevation checks
+## still see that lens.
+func _leave_arena_lens() -> void:
+	var back := GraphSiteLayout.VIEW_FREEFORM
+	if _arenas_stash.size() == 3:
+		_sidebar_l_open = bool(_arenas_stash[0])
+		_sidebar_r_open = bool(_arenas_stash[1])
+		back = str(_arenas_stash[2])
+	_arenas_stash = []
+	if _arena_flag != null and is_instance_valid(_arena_flag):
+		if _arena_flag.has_method("dismiss_top"):
+			while bool(_arena_flag.call("dismiss_top")):
+				pass
+		_arena_flag.visible = false
+	if _graph_canvas != null:
+		_graph_canvas.visible = true
+	_graph_view_mode = back
+
+
+func _ensure_arena_flag() -> void:
+	if _arena_flag != null and is_instance_valid(_arena_flag):
+		return
+	_arena_flag = Control.new()
+	_arena_flag.set_script(load("res://scenes/ui/arenas/arena_flag.gd"))
+	_arena_flag.name = "ArenaFlag"
+	add_child(_arena_flag)
+	_arena_flag.call("bind", self)
+
+
+## Item dicts the arena board's worst-item pick reads. The live model array;
+## the board does not write it.
+func arena_items() -> Array:
+	return model.items if model != null else []
+
+
+## A 24 h slice for the station trace. Empty when that timeline has no samples.
+func arena_slice(domain: String, item_id: String) -> Dictionary:
+	var now := _closure_abs_hours()
+	var t0 := now - 24.0
+	if domain == "energy":
+		if is_instance_valid(_solar_ui):
+			var et: Variant = _solar_ui.get("energy_timeline")
+			if et != null and et.has_method("channel_slice"):
+				return et.call("channel_slice", "soc_kwh", t0, now)
+		return {}
+	if item_id.is_empty() or _resource_flow == null or not _resource_flow.has_method("get_timeline"):
+		return {}
+	var tl: Variant = _resource_flow.call("get_timeline", item_id)
+	if tl == null or not tl.has_method("pct_slice") or bool(tl.call("is_empty")):
+		return {}
+	return tl.call("pct_slice", t0, now)
+
+
+## The process faceplate for an item, without leaving the Arenas lens.
+func arena_faceplate(item_id: String) -> Dictionary:
+	if _graph_canvas == null or not _graph_canvas.has_method("ensure_process_lens"):
+		return {}
+	var lens: Node = _graph_canvas.call("ensure_process_lens", self)
+	if lens != null and lens.has_method("faceplate_dict"):
+		return lens.call("faceplate_dict", item_id)
+	return {}
+
+
 func _apply_graph_view_mode(mode: String, opts: Dictionary = {}) -> void:
+	if mode == GraphSiteLayout.VIEW_ARENAS:
+		_enter_arena_lens()
+		return
+	if _graph_view_mode == GraphSiteLayout.VIEW_ARENAS:
+		_leave_arena_lens()
 	var was_elev := _graph_view_mode == GraphSiteLayout.VIEW_ELEVATION
 	var was_site := _graph_view_mode == GraphSiteLayout.VIEW_SITE
 	var entering_elev := mode == GraphSiteLayout.VIEW_ELEVATION and not was_elev
@@ -5414,6 +5518,8 @@ func _sync_view_mode_menu_checks() -> void:
 				on = _graph_view_mode == GraphSiteLayout.VIEW_FLOWS
 			"process":
 				on = _graph_view_mode == GraphSiteLayout.VIEW_PROCESS
+			"arenas":
+				on = _graph_view_mode == GraphSiteLayout.VIEW_ARENAS
 			"globe":
 				on = _graph_view_mode == GraphSiteLayout.VIEW_GLOBE
 		btn.set_pressed_no_signal(on)
@@ -16707,6 +16813,12 @@ func _input(event: InputEvent) -> void:
 						and bool((_graph_canvas.call("process_lens") as Object).call("dismiss_faceplate")):
 					get_viewport().set_input_as_handled()
 					return
+				if visible and ke.keycode == KEY_ESCAPE \
+						and _graph_view_mode == GraphSiteLayout.VIEW_ARENAS \
+						and _arena_flag != null and _arena_flag.has_method("dismiss_top"):
+					_arena_flag.call("dismiss_top")
+					get_viewport().set_input_as_handled()
+					return
 				if visible and ke.keycode == KEY_ESCAPE and _operator_mode:
 					set_operator_mode(false)
 					get_viewport().set_input_as_handled()
@@ -18817,17 +18929,24 @@ func collect_save_state() -> Dictionary:
 
 	var graph_blob: Dictionary = model.serialize() if model != null else {}
 	# Never persist foreign .esim ghost overlay into autosave / game saves.
+	var save_sidebar_l := _sidebar_l_open
+	var save_sidebar_r := _sidebar_r_open
+	var save_view_mode := _graph_view_mode
+	if _graph_view_mode == GraphSiteLayout.VIEW_ARENAS and _arenas_stash.size() == 3:
+		save_sidebar_l = bool(_arenas_stash[0])
+		save_sidebar_r = bool(_arenas_stash[1])
+		save_view_mode = str(_arenas_stash[2])
 	var state := {
 		"graph":               graph_blob,
-		"sidebar_l_open":      _sidebar_l_open,
-		"sidebar_r_open":      _sidebar_r_open,
+		"sidebar_l_open":      save_sidebar_l,
+		"sidebar_r_open":      save_sidebar_r,
 		"mode":                _mode,
 		"active_scope_id":     _active_scope_id,
 		"scope_trail":         _scope_trail.duplicate(),
 		"canvas_pan_x":        pan.x,
 		"canvas_pan_y":        pan.y,
 		"canvas_zoom":         zoom,
-		"view_mode":           _graph_view_mode,
+		"view_mode":           save_view_mode,
 		"freeform_soi_bubble": _freeform_soi_bubble,
 		"layout_live": _layout_live,
 		"layout_schema": _layout_schema,
@@ -19111,6 +19230,8 @@ func apply_save_state(data: Dictionary, options: Dictionary = {}) -> void:
 	# graph can't boot into a Lab that carries no item id.
 	if restored_view == GraphSiteLayout.VIEW_SIPHON:
 		restored_view = GraphSiteLayout.VIEW_ELEVATION
+	elif restored_view == GraphSiteLayout.VIEW_ARENAS:
+		restored_view = GraphSiteLayout.VIEW_FREEFORM
 	_restore_view_cams(data, restored_view)
 	if restored_view in [GraphSiteLayout.VIEW_FREEFORM, GraphSiteLayout.VIEW_SITE,
 			GraphSiteLayout.VIEW_ELEVATION]:

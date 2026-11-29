@@ -154,6 +154,7 @@ func open(runtime: Node, item_id: String, view: Node, specs: Dictionary) -> void
 	visible = true
 	set_process(true)
 	CursorController.request_modal(MODAL_NAME, Callable(self, "close"))
+	preload("res://scenes/ui/kit/studio_site.gd").adopt_tree(self)
 	if _job.is_empty():
 		_status.text = "Load an STL to slice it, or a G-code file to run it as written."
 

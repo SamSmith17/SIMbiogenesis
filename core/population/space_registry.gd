@@ -524,6 +524,49 @@ func nearest_space_by(space_type: String, pos: Vector2, pos_of: Callable,
 	return best
 
 
+## A free chair is worth this much extra walk: someone who is hungry goes
+## to a seat at a table in preference to standing at the kitchen, unless the
+## table is a long way further (an estimate, tune here).
+const SEAT_PREFERENCE_M := 40.0
+
+
+## The space that meets `need`, across every type that can (hunger: the
+## kitchen, a dining room, a vendor). Each type's nearest by
+## `nearest_space_by`; among them the nearest wins, with a dining room that
+## has a free seat counted SEAT_PREFERENCE_M closer. With one type tagged
+## this is exactly `nearest_space_by` for it. Both population tiers ask
+## this, so they choose alike.
+func nearest_for_need(need: String, pos: Vector2, pos_of: Callable,
+		require_free: bool = true, agent_id: String = "",
+		live_check: Callable = Callable(), spread: bool = true) -> Dictionary:
+	var best: Dictionary = {}
+	var best_d := INF
+	for stype in SpaceTypes.spaces_for_need(need):
+		if spaces_of_type(str(stype)).is_empty():
+			continue
+		var s := nearest_space_by(str(stype), pos, pos_of, require_free, agent_id, live_check, spread)
+		if s.is_empty():
+			continue
+		var p: Variant = _position_for(s, pos_of)
+		if not (p is Vector2):
+			continue
+		var d := ((p as Vector2) - pos).length()
+		if str(stype) == "dining" and has_free_capacity(str(s.get("id", ""))):
+			d -= SEAT_PREFERENCE_M
+		if d < best_d:
+			best_d = d
+			best = s
+	return best
+
+
+## True when any space of a type that can meet `need` is tagged.
+func any_for_need(need: String) -> bool:
+	for stype in SpaceTypes.spaces_for_need(need):
+		if not spaces_of_type(str(stype)).is_empty():
+			return true
+	return false
+
+
 ## Runtime convenience: nearest_space_by with the live-world resolver.
 func nearest_space(space_type: String, pos: Vector2, main: Node,
 		require_free: bool = true) -> Dictionary:
