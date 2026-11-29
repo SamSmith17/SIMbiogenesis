@@ -32,6 +32,9 @@ static func resolve(spec: Dictionary) -> Dictionary:
 
 
 static func build_node(spec: Dictionary = {}, node_name: String = "CampKitchen") -> Node3D:
+	var space: Variant = spec.get("space_spec", {})
+	if space is Dictionary and not (space as Dictionary).is_empty():
+		return _build_spaced(spec, node_name)
 	var s := resolve(spec)
 	var root := Node3D.new()
 	root.name = node_name
@@ -84,6 +87,94 @@ static func build_node(spec: Dictionary = {}, node_name: String = "CampKitchen")
 	root.set_meta("stations", st)
 	root.set_meta("kitchen", true)
 	return root
+
+
+## A space_spec kitchen: one merged mesh per material, stations from the
+## layout. The no-spec path above stays one node per box.
+static func _build_spaced(spec: Dictionary, node_name: String) -> Node3D:
+	var s := resolve(spec)
+	var derived := SpaceDesign.derive(spec.get("space_spec", {}))
+	var stations: Dictionary = derived.get("stations", {})
+	var root := Node3D.new()
+	root.name = node_name
+	var buckets := {}
+	var top := MealJobPlan.COUNTER_TOP
+	for key in stations.keys():
+		var ks := str(key)
+		if ks == CrewJobPlan.START or _is_station_alias(stations, ks):
+			continue
+		var pose: Dictionary = stations[ks]
+		var kind := MealJobPlan.station_kind(ks)
+		var primary := true
+		if pose.has("primary"):
+			primary = bool(pose["primary"])
+		var centre := _counter_centre(pose)
+		var w := 1.0
+		if kind == "prep":
+			w = 1.5
+		elif kind == "serve":
+			w = 2.0
+		if not primary:
+			w = 0.45
+		_add_box(buckets, WOOD, Vector3(w, top - 0.04, 0.55), centre + Vector3(0, (top - 0.04) * 0.5, 0))
+		_add_box(buckets, TOP, Vector3(w, 0.04, 0.6), centre + Vector3(0, top - 0.02, 0))
+		if not primary:
+			_add_box(buckets, STEEL, Vector3(0.28, 0.22, 0.28), centre + Vector3(0, top + 0.11, 0))
+		elif kind == "stove":
+			_add_box(buckets, DARK, Vector3(0.7, 0.08, 0.45), centre + Vector3(0, top + 0.04, 0))
+		elif kind == "wash":
+			_add_box(buckets, STEEL, Vector3(0.5, 0.06, 0.35), centre + Vector3(0, top + 0.02, 0))
+	if bool(s["canopy"]):
+		for corner in [Vector2(-1, -1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, 1)]:
+			var p := Vector3(corner.x * W * 0.5, CANOPY_H * 0.5, corner.y * D * 0.5 + 0.1)
+			_add_box(buckets, DARK, Vector3(0.06, CANOPY_H, 0.06), p)
+		_add_box(buckets, CANVAS, Vector3(W + 0.2, 0.03, D + 0.2), Vector3(0, CANOPY_H, 0.1))
+	for key in buckets.keys():
+		var b: Dictionary = buckets[key]
+		var st: SurfaceTool = b["st"]
+		var mi := MeshInstance3D.new()
+		mi.mesh = st.commit()
+		mi.material_override = _mat(b["color"])
+		if key == CANVAS.to_html():
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		root.add_child(mi)
+	root.set_meta("stations", stations)
+	root.set_meta("kitchen", true)
+	root.set_meta("extra_w", float(derived.get("extra_w", 0.0)))
+	var room: Dictionary = spec.get("space_spec", {})
+	if str(room.get("shell", "")) == "shed":
+		SpaceRoomBuilder.add_shed(root)
+	return root
+
+
+static func _is_station_alias(stations: Dictionary, key: String) -> bool:
+	if key.find("#") >= 0:
+		return false
+	return stations.has("%s#0" % key)
+
+
+static func _counter_centre(pose: Dictionary) -> Vector3:
+	var pos: Vector3 = pose.get("pos", Vector3.ZERO)
+	var face: Vector3 = pose.get("face", pos + Vector3(0, 0, -1))
+	var dir := Vector3(face.x - pos.x, 0.0, face.z - pos.z)
+	if dir.length() < 0.01:
+		dir = Vector3(0, 0, -1)
+	return Vector3(pos.x, 0.0, pos.z) + dir.normalized() * 0.5
+
+
+static func _bucket(buckets: Dictionary, color: Color) -> SurfaceTool:
+	var key := color.to_html()
+	if not buckets.has(key):
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		buckets[key] = {"st": st, "color": color}
+	return (buckets[key] as Dictionary)["st"]
+
+
+static func _add_box(buckets: Dictionary, color: Color, size: Vector3, at: Vector3) -> void:
+	var box := BoxMesh.new()
+	box.size = size
+	_bucket(buckets, color).append_from(box, 0, Transform3D(Basis(), at))
 
 
 static func _counter(root: Node3D, at: Vector3, w: float, top: float) -> void:

@@ -949,7 +949,7 @@ static func model_extras(rec: Dictionary) -> Dictionary:
 	# Without these a placed 8-stall toilet bank (or a festival's shower
 	# house) built the default four — and a typed waste bin the default PET
 	# wheelie (the Phase 8 silent-default trap, named in the plan).
-	for key in ["toilet_spec", "shower_spec", "kitchen_spec", "bin_spec"]:
+	for key in ["toilet_spec", "shower_spec", "kitchen_spec", "bin_spec", "space_spec"]:
 		if rec.has(key):
 			extras[key] = rec.get(key, {})
 	if rec.has("tank_spec"):

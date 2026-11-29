@@ -120,6 +120,9 @@ const CURATED_MODELS := {
 	# 5 x 3.4 m shade, packed into crates (~180 kg, an estimate).
 	"camp_kitchen": {"w_m": 2.0, "d_m": 1.0, "h_m": 1.0, "mass_kg": 180.0,
 		"form": "crate", "source": "estimated"},
+	# A dining table and chairs, or a washer and dryer, packed as crates.
+	"space_room": {"w_m": 1.6, "d_m": 0.9, "h_m": 0.8, "mass_kg": 80.0,
+		"form": "crate", "source": "estimated"},
 	# Firepit: a 1.1 m steel ring, ~35 kg, ships as itself (logs not included).
 	"firepit": {"w_m": 1.12, "d_m": 1.12, "h_m": 0.38, "mass_kg": 35.0,
 		"form": "crate", "source": "estimated"},

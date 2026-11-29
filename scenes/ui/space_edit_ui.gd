@@ -304,6 +304,13 @@ func _finish_area() -> void:
 
 # --- list -------------------------------------------------------------------
 
+func _design_area(space_id: String, space_type: String) -> void:
+	var tree := get_tree()
+	load("res://scenes/ui/spaces_modal.gd").call("open", tree, {
+		"type": space_type, "space_id": space_id, "shell": "area",
+	})
+
+
 func _refresh_list() -> void:
 	if _list == null:
 		return
@@ -331,9 +338,15 @@ func _refresh_list() -> void:
 		lbl.add_theme_color_override("font_color", C_TEXT)
 		lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(lbl)
+		var sid := str(rec.get("id", ""))
+		var stype := str(rec.get("space_type", ""))
+		if stype in ["kitchen", "dining", "laundry", "restroom", "shower"]:
+			var design := Button.new()
+			design.text = "Design"
+			design.pressed.connect(func() -> void: _design_area(sid, stype))
+			row.add_child(design)
 		var del := Button.new()
 		del.text = "Delete"
-		var sid := str(rec.get("id", ""))
 		del.pressed.connect(func() -> void: _delete_space(sid))
 		row.add_child(del)
 		_list.add_child(row)

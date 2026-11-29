@@ -399,6 +399,46 @@ Godot.exe.exe --headless --path . --script core/schedule/schedule_selftest.gd
 # camp kitchen's stations; meal_prep's recipe reading; the rota crewing a
 # day's cooking; EXPECTED_CHECKS):
 Godot.exe.exe --headless --path . --script core/population/meal_job_selftest.gd
+# Spaces designer (offline — SpaceDesign: camp kitchen stations match
+# MealJobPlan.default_stations, two prep counters split the chops, a missing
+# stove blocks that step, laundry fixtures emit nothing, temp library round
+# trip, the laid-out mesh stays within 8 MeshInstance3D. Phases 2–3 add dining
+# seats, shower/restroom stall counts against the existing builders, a shed
+# door on +Z, and a registry round trip of room_prop. Phases 4–5 add workshop
+# and recycling hosts — crushers keep a graph preset id and place no mesh —
+# power and server hosts, designer-only runs, and extra_w_applied.
+# Phase 6 adds a host shell: an issue when no prop is chosen, and the
+# prop id round-trips. EXPECTED_CHECKS 47):
+Godot.exe.exe --headless --path . --script core/spaces/space_design_selftest.gd
+# The same on Mount Vernon (sandbox): a two-prep camp kitchen, a kitchen with
+# no space_spec still on the default stations, Library → Spaces → the kitchen
+# card, UiAudit. Run it again at 720. Removes the props:
+tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/spaces_kitchen_check.gd -Label spaces_kitchen
+tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/spaces_kitchen_check.gd -Label spaces_kitchen_720 -UserArgs @("--window-size=1280x720")
+# Phases 2–3 on a real world (sandbox): Match changes the open shower spec
+# only, Apply writes the stall count, a dining room is a dining space, laundry
+# tags nothing, a shed kitchen tags like a camp kitchen, a drawn restroom hosts
+# one prop and does not grow a second bank, and moving the polygon leaves the
+# prop. Walton still has its kitchen areas. UiAudit at both sizes. Removes
+# what it placed:
+tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/spaces_rooms_check.gd -Label spaces_rooms
+tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/spaces_rooms_check.gd -Label spaces_rooms_720 -UserArgs @("--window-size=1280x720")
+tools\harness.ps1 -World walton -RunScript res://tools/checks/spaces_rooms_check.gd -Label spaces_rooms_walton
+# Phases 4–5 on Mount Vernon (sandbox): a workshop owns a waste bin and a
+# shredder (they follow the room and are deleted with it; no crusher mesh).
+# A power room owns a controller and a bank, two graph nodes, and no Services
+# node on the prop. The designer draws Services while it is open. A lone
+# network device is outdoors; the cabinet is not. A shed's generated body is
+# not shelter. UiAudit at both sizes. Removes what it placed:
+tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/spaces_workshop_check.gd -Label spaces_workshop -Timeout 900
+tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/spaces_power_check.gd -Label spaces_power -Timeout 900
+tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/spaces_power_check.gd -Label spaces_power_720 -UserArgs @("--window-size=1280x720") -Timeout 900
+# Phase 6 on Mount Vernon (sandbox): a room sits in a prop's frame and is
+# not owned by it. Moving the prop carries the room. Deleting the prop
+# leaves the room, with mount_host cleared. The designer says a rack bay
+# is not its own spot. UiAudit at both sizes. Removes what it placed:
+tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/spaces_host_check.gd -Label spaces_host -Timeout 900
+tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/spaces_host_check.gd -Label spaces_host_720 -UserArgs @("--window-size=1280x720") -Timeout 900
 # Time use (offline — NpcTimeUse: both tiers' category maps, tick
 # accounting (first tick, a jump, a scrub back), whole days preferred over a
 # part day, per person / per camp, ATUS groups, verdicts, rota demand;

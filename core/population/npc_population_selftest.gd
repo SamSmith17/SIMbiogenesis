@@ -144,7 +144,7 @@ func _test_festival_spaces() -> void:
 		_check("enrichment type %s has a kind" % t, SpaceTypes.ENRICHMENT_KIND.has(t))
 		_check("enrichment type %s is a venue" % t, SpaceTypes.is_venue(str(t)))
 	_check("hunger can be served by a vendor too",
-		SpaceTypes.spaces_for_need("hunger") == ["kitchen", "vendor"])
+		SpaceTypes.spaces_for_need("hunger") == ["kitchen", "dining", "vendor"])
 	_check("a bank of portapotties is still a restroom", SpaceTypes.is_valid("restroom")
 		and not SpaceTypes.is_venue("restroom"))
 
@@ -4556,7 +4556,7 @@ func _test_space_tag_row() -> void:
 	_check("tag row accepts an area target", row.visible)
 
 	# Every taggable type must be offered, enrichment included.
-	_check("all space types are offered", SpaceTypes.TYPES.size() == 17,
+	_check("all space types are offered", SpaceTypes.TYPES.size() == 18,
 			"%d types" % SpaceTypes.TYPES.size())
 	for t in SpaceTypes.TYPES:
 		_check("type is valid: %s" % t, SpaceTypes.is_valid(str(t)))

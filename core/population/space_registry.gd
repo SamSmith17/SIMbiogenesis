@@ -251,7 +251,7 @@ func set_space_fields(space_id: String, patch: Dictionary) -> bool:
 		match str(k):
 			"capacity", "label", "draw", "units", "graph_item_id", "program", "facing_deg", \
 					"layout", "perform_h_m", "crowd_gap_m", "music", "festival_seeded", "camp_id", \
-					"bank_prop":
+					"bank_prop", "room_prop":
 				rec[str(k)] = patch[k]
 	_normalized(rec)
 	revision += 1
@@ -291,7 +291,8 @@ func set_space_type_of(space_id: String, space_type: String) -> bool:
 
 ## Move every AREA space by `delta` (world metres) — the ones `pick(rec)`
 ## accepts. Returns how many moved. Prop / building targets stay with their
-## objects.
+## objects. A designed room remembered as `room_prop` is not parented to the
+## polygon, so the polygon moves and the prop stays where it was placed.
 func translate_areas(delta: Vector2, pick: Callable) -> int:
 	var n := 0
 	for item in spaces:

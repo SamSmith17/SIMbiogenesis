@@ -955,6 +955,15 @@ func _rebuild_dynamic_sections() -> void:
 	if mid == ShowerHouseBuilder.MODEL_ID:
 		_button("Edit shower house…", "The shower house designer, bound to this house (stalls, roof tank, lights)",
 			_model_btns, _on_shower_house)
+	if mid == ToiletBankBuilder.MODEL_ID:
+		_button("Edit restroom…", "Stalls and style, bound to this bank",
+			_model_btns, _on_restroom)
+	if mid == CampKitchenBuilder.MODEL_ID:
+		_button("Edit kitchen…", "Counters the cooks stand at",
+			_model_btns, _on_kitchen)
+	if mid == SpaceRoomBuilder.MODEL_ID:
+		_button("Edit room…", "The room designer, bound to this room",
+			_model_btns, _on_space_room)
 	if mid == GreenhouseBuilder.MODEL_ID:
 		_button("Edit greenhouse…", "The greenhouse designer, bound to this one (its beds, gantries and lights follow the design)",
 			_model_btns, _on_greenhouse)
@@ -1014,7 +1023,7 @@ func _rebuild_dynamic_sections() -> void:
 		_button("Edit tri-clamp assembly…", "The tri-clamp designer, bound to this assembly: vessels, fittings, ports",
 			_model_btns, _on_tclab)
 	if mid == FarmBotBuilder.MODEL_ID:
-		_button("Edit FarmBot…", "The FarmBot designer, bound to this bed: size, crops, packing, schedule, cost",
+		_button("Edit GrowBots…", "GrowBots, bound to this bed: size, crops, packing, schedule, cost",
 			_model_btns, _on_farmbotlab)
 	if mid == CspLabBuilder.MODEL_ID:
 		_button("Design concentrator…", "The solar concentrator designer, bound to this concentrator: optic, receiver, tracking, structure",
@@ -1858,10 +1867,30 @@ func _on_earthship() -> void:
 
 func _on_shower_house() -> void:
 	var pid := _prop_id
-	var spec: Variant = _rec.get("shower_spec", {})
 	var tree := get_tree()
 	close()
-	ShowerHouseModal.open(tree, {"spec": spec if spec is Dictionary else {}, "prop_id": pid})
+	load("res://scenes/ui/spaces_modal.gd").call("open", tree, {"type": "shower", "prop_id": pid})
+
+
+func _on_restroom() -> void:
+	var pid := _prop_id
+	var tree := get_tree()
+	close()
+	load("res://scenes/ui/spaces_modal.gd").call("open", tree, {"type": "restroom", "prop_id": pid})
+
+
+func _on_kitchen() -> void:
+	var pid := _prop_id
+	var tree := get_tree()
+	close()
+	load("res://scenes/ui/spaces_modal.gd").call("open", tree, {"type": "kitchen", "prop_id": pid})
+
+
+func _on_space_room() -> void:
+	var pid := _prop_id
+	var tree := get_tree()
+	close()
+	load("res://scenes/ui/spaces_modal.gd").call("open", tree, {"prop_id": pid})
 
 
 func _on_edit_lights() -> void:
