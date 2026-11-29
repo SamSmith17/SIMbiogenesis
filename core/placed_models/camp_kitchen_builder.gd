@@ -89,61 +89,43 @@ static func build_node(spec: Dictionary = {}, node_name: String = "CampKitchen")
 	return root
 
 
-## A space_spec kitchen: one merged mesh per material, stations from the
-## layout. The no-spec path above stays one node per box.
+## A space_spec kitchen: the layout's own fixtures, each at its pose, in one
+## merged mesh; stations from the layout. The no-spec path above stays one
+## node per box. In a shed the canopy is left off (the shed is the roof).
 static func _build_spaced(spec: Dictionary, node_name: String) -> Node3D:
 	var s := resolve(spec)
-	var derived := SpaceDesign.derive(spec.get("space_spec", {}))
+	var room: Dictionary = spec.get("space_spec", {})
+	var derived := SpaceDesign.derive(room)
 	var stations: Dictionary = derived.get("stations", {})
 	var root := Node3D.new()
 	root.name = node_name
 	var buckets := {}
-	var top := MealJobPlan.COUNTER_TOP
-	for key in stations.keys():
-		var ks := str(key)
-		if ks == CrewJobPlan.START or _is_station_alias(stations, ks):
-			continue
-		var pose: Dictionary = stations[ks]
-		var kind := MealJobPlan.station_kind(ks)
-		var primary := true
-		if pose.has("primary"):
-			primary = bool(pose["primary"])
-		var centre := _counter_centre(pose)
-		var w := 1.0
-		if kind == "prep":
-			w = 1.5
-		elif kind == "serve":
-			w = 2.0
-		if not primary:
-			w = 0.45
-		_add_box(buckets, WOOD, Vector3(w, top - 0.04, 0.55), centre + Vector3(0, (top - 0.04) * 0.5, 0))
-		_add_box(buckets, TOP, Vector3(w, 0.04, 0.6), centre + Vector3(0, top - 0.02, 0))
-		if not primary:
-			_add_box(buckets, STEEL, Vector3(0.28, 0.22, 0.28), centre + Vector3(0, top + 0.11, 0))
-		elif kind == "stove":
-			_add_box(buckets, DARK, Vector3(0.7, 0.08, 0.45), centre + Vector3(0, top + 0.04, 0))
-		elif kind == "wash":
-			_add_box(buckets, STEEL, Vector3(0.5, 0.06, 0.35), centre + Vector3(0, top + 0.02, 0))
-	if bool(s["canopy"]):
+	for f in derived.get("fixtures", []):
+		SpaceRoomBuilder.draw_fixture(buckets, f)
+	var shed := str(room.get("shell", "")) == "shed"
+	var size := SpaceDesign.room_size(room)
+	var cutaway := bool(spec.get("cutaway", false)) or bool(room.get("cutaway", false))
+	if shed:
+		SpaceRoomBuilder.add_shed(root, buckets, false, size, cutaway)
+	elif bool(s["canopy"]) and cutaway:
+		# The designer looks down into the kitchen: corner posts only.
+		var pw := maxf(W, size.x - 1.0)
+		var pd := maxf(D, size.y - 1.0)
 		for corner in [Vector2(-1, -1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, 1)]:
-			var p := Vector3(corner.x * W * 0.5, CANOPY_H * 0.5, corner.y * D * 0.5 + 0.1)
-			_add_box(buckets, DARK, Vector3(0.06, CANOPY_H, 0.06), p)
-		_add_box(buckets, CANVAS, Vector3(W + 0.2, 0.03, D + 0.2), Vector3(0, CANOPY_H, 0.1))
-	for key in buckets.keys():
-		var b: Dictionary = buckets[key]
-		var st: SurfaceTool = b["st"]
-		var mi := MeshInstance3D.new()
-		mi.mesh = st.commit()
-		mi.material_override = _mat(b["color"])
-		if key == CANVAS.to_html():
-			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-		root.add_child(mi)
+			SpaceRoomBuilder._add_box(buckets, DARK, Vector3(0.06, 1.0, 0.06),
+				Vector3(corner.x * pw * 0.5, 0.5, corner.y * pd * 0.5 + 0.1))
+	elif bool(s["canopy"]):
+		# The shade covers the whole layout, never less than the stock one.
+		var cw := maxf(W, size.x - 1.0)
+		var cd := maxf(D, size.y - 1.0)
+		for corner in [Vector2(-1, -1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, 1)]:
+			var p := Vector3(corner.x * cw * 0.5, CANOPY_H * 0.5, corner.y * cd * 0.5 + 0.1)
+			SpaceRoomBuilder._add_box(buckets, DARK, Vector3(0.06, CANOPY_H, 0.06), p)
+		SpaceRoomBuilder._add_box(buckets, CANVAS, Vector3(cw + 0.2, 0.03, cd + 0.2), Vector3(0, CANOPY_H, 0.1))
+	SpaceRoomBuilder.commit(root, buckets, "KitchenMesh")
 	root.set_meta("stations", stations)
 	root.set_meta("kitchen", true)
 	root.set_meta("extra_w", float(derived.get("extra_w", 0.0)))
-	var room: Dictionary = spec.get("space_spec", {})
-	if str(room.get("shell", "")) == "shed":
-		SpaceRoomBuilder.add_shed(root)
 	return root
 
 

@@ -160,14 +160,16 @@ func run(main: Node, _harness: Node) -> Dictionary:
 		var shown: Dictionary = modal.call("current_spec")
 		_ok(str(shown.get("name", "")) == "4-stall timber shower house", "the first shower is the 4-stall house",
 			str(shown.get("name", "")))
-		var match_btn := _button(modal, I18n.t("Match to the site"))
+		var match_btn := modal.find_child("match_site", true, false) as Button
 		_ok(match_btn != null and match_btn.visible, "Match is on the shower")
 		if match_btn != null:
 			await HI.click(vp, HI.center_of(match_btn))
 			await _frames(tree, 6)
 		var matched: Dictionary = modal.call("current_spec")
+		# With nobody living near, Match says so and leaves the layout alone.
+		var people := SpaceDesign.headcount_at(main, Vector2(origin.x, origin.z))
 		var expect := int(SpaceDesign.match_counts("shower",
-			CampProvisioning.requirements(SpaceDesign.headcount_at(main, Vector2(origin.x, origin.z))))["stalls"])
+			CampProvisioning.requirements(people))["stalls"]) if people > 0 else 4
 		_ok(int((matched.get("params", {}) as Dictionary).get("stalls", -1)) == expect,
 			"Match writes the site's stall count into the spec",
 			"spec %s expected %d" % [str((matched.get("params", {}) as Dictionary).get("stalls", -1)), expect])
@@ -183,10 +185,11 @@ func run(main: Node, _harness: Node) -> Dictionary:
 	modal = load("res://scenes/ui/spaces_modal.gd").call("open", tree, {"type": "shower", "prop_id": shower_id})
 	await _frames(tree, 8)
 	if modal != null:
-		var match_btn2 := _button(modal, I18n.t("Match to the site"))
 		var apply_btn := _button(modal, I18n.t("Apply"))
-		if match_btn2 != null:
-			await HI.click(vp, HI.center_of(match_btn2))
+		# The designer's own Stalls box (the placed house has four).
+		var srow: FormRow = (modal.get("_rows") as Dictionary).get("stalls")
+		if srow != null:
+			(srow.control as SpinBox).value = 6.0
 			await _frames(tree, 4)
 		var want := int((modal.call("current_spec").get("params", {}) as Dictionary).get("stalls", 0))
 		_ok(apply_btn != null and apply_btn.visible, "Apply is offered on the placed shower")

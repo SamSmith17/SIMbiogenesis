@@ -231,6 +231,7 @@ func open(config: Dictionary = {}) -> void:
 	set_process(true)
 	CursorController.request_modal(MODAL_NAME, Callable(self, "close"))
 	HudLayout.claim_modal(MODAL_NAME)
+	preload("res://scenes/ui/kit/studio_site.gd").adopt_tree(self)
 	_update_place_buttons()
 	_apply_params(true)
 	_sync_controls()

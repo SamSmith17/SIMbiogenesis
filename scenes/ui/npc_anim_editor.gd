@@ -792,6 +792,8 @@ func _apply_pose(fig: NpcSimpleFigure, t: float, drive_tool: bool = true) -> voi
 		# only the live figure moves the real tool.
 		var tp := FabContextRig.tool_at(_rig, u)
 		tool_xf = tp["xform"]
+		# The body steps along to each hole, so the arm reaches forward, not across.
+		fig.position = FabContextRig.body_offset(_rig, tool_xf.origin.x)
 		if drive_tool:
 			_tool.global_transform = tool_xf
 			FabToolCatalog.set_spin(_tool, float(tp["spin"]))

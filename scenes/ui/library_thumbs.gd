@@ -9,6 +9,7 @@ extends RefCounted
 const KINDS: Array[String] = [
 	"building_designer", "batterylab", "ctrllab", "netlab", "mud_building",
 	"materials", "linkage_lab", "esplab", "windlab", "peltonlab", "farmbotlab",
+	"spaces_dining", "spaces_laundry", "spaces_power", "spaces_server",
 ]
 
 const SOAK_PRESET := "res://core/linkage/presets/ll_starshade_v1_soak_2026.json"
@@ -44,6 +45,14 @@ static func build(kind: String) -> Node3D:
 			return _pelton()
 		"farmbotlab":
 			return _growbots()
+		"spaces_dining":
+			return SpaceRoomBuilder.build_node(SpaceDesign.preset("dining_12"), "Dining")
+		"spaces_laundry":
+			return SpaceRoomBuilder.build_node(SpaceDesign.preset("laundry_pair"), "Laundry")
+		"spaces_power":
+			return BankBuilder.build_node(BankSpec.of_pack(BattPresets.builtin("rack_48v_105"), 1, 2), "Bank")
+		"spaces_server":
+			return _router()
 	return null
 
 

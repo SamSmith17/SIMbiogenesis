@@ -159,7 +159,7 @@ func _input(e: InputEvent) -> void:
 # ---------------------------------------------------------------------------
 
 func _build_ui() -> void:
-	_shell = DesignerShell.create("FarmBot designer", "sprout", {
+	_shell = DesignerShell.create("GrowBots", "sprout", {
 		"name_id": MODAL_NAME, "want": WANT, "name_edit": true, "undo": true,
 		"left_label": "Designs", "left_w": 240.0, "right_w": 420.0})
 	add_child(_shell)

@@ -111,6 +111,15 @@ static func _add_bench_beam(rig: Dictionary, item: Dictionary, length_in: float)
 		"color": Color(0.86, 0.7, 0.5), "xform": Transform3D(Basis(), centre)})
 
 
+## Where the worker's body stands (a sideways offset in metres) while the tool is at `tool_x`:
+## a drill follows its holes so the arm never crosses the body to reach the next one. The
+## body takes the hole's x (the tool's world x) and the arm just reaches forward.
+static func body_offset(rig: Dictionary, tool_x: float) -> Vector3:
+	if str(rig.get("kind", "")) == "drill":
+		return Vector3(tool_x, 0.0, 0.0)
+	return Vector3.ZERO
+
+
 ## A carried beam's grip sockets (FabToolCatalog hand frame), part-local metres.
 static func beam_sockets() -> Dictionary:
 	var hb := FabToolCatalog.hand_basis(Vector3(1, 0, 0), Vector3(0, 0.35, -1))

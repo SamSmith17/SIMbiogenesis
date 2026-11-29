@@ -408,11 +408,6 @@ func _dress_studio() -> void:
 	if _studio.fill_light != null:
 		_studio.fill_light.rotation_degrees = Vector3(-18, -60, 0)
 		_studio.fill_light.light_energy = 0.5
-	if _studio.person != null:
-		var pm := _studio.person.material_override as StandardMaterial3D
-		if pm != null:
-			pm.albedo_color = Color(0.20, 0.22, 0.26)
-			pm.roughness = 0.9
 
 
 # --- design thumbnails ----------------------------------------------------------------

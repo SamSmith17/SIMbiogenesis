@@ -47,6 +47,7 @@ var _rigs: Dictionary = {}
 var _fx_t := 0.0
 var _furniture: Node3D = null
 var _label: Label3D = null
+var _blocked_label: Label3D = null
 
 
 static func attach(prop: PlacedProp, rec: Dictionary) -> void:
@@ -130,8 +131,11 @@ func _process(delta: float) -> void:
 		_poll_status()
 	if _tl.is_empty() or not bool(_status.get("found", false)):
 		_set_active(false)
+		_show_blocked()
 		return
 	_set_active(true)
+	if _blocked_label != null:
+		_blocked_label.visible = false
 	var rate := SimFxRate.rate(_main, SimFxRate.SYS_NPC) if _main != null else 1.0
 	_fx_t += delta * maxf(rate, 0.0)
 	_t_disp = lerpf(_t_disp, _t_target, clampf(delta / EASE_S, 0.0, 1.0))
@@ -371,6 +375,34 @@ func _rig(kind: String) -> Dictionary:
 	if not _rigs.has(kind):
 		_rigs[kind] = FabContextRig.setup(kind)
 	return _rigs[kind]
+
+
+## A layout with no stove (or another counter the meal needs) says so over
+## the kitchen, in amber, instead of standing there with nobody cooking.
+func _show_blocked() -> void:
+	var why := ""
+	var b := _bridge()
+	if b != null and b.has_method("kitchen_blocked"):
+		why = str(b.call("kitchen_blocked", _gid))
+	if why.is_empty():
+		if _blocked_label != null:
+			_blocked_label.visible = false
+		return
+	if _blocked_label == null:
+		_blocked_label = Label3D.new()
+		_blocked_label.name = "Blocked"
+		_blocked_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		_blocked_label.no_depth_test = true
+		_blocked_label.fixed_size = true
+		_blocked_label.pixel_size = 0.0007
+		_blocked_label.font_size = 24
+		_blocked_label.outline_size = 8
+		_blocked_label.modulate = Color(1.0, 0.72, 0.3)
+		_blocked_label.position = Vector3(0, 2.9, 0)
+		add_child(_blocked_label)
+	_blocked_label.visible = true
+	if _blocked_label.text != why:
+		_blocked_label.text = why
 
 
 func _update_label(st: Dictionary) -> void:

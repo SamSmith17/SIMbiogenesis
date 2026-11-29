@@ -12,6 +12,8 @@ extends RefCounted
 ## unless something asks for that path.
 
 const VERSION := 1
+const DINING_MAX_SEATS := 120
+const LIBRARY_PATH := "user://spaces_library.json"
 const PORT_IDS: Array[String] = ["power_in", "water_in", "waste_out"]
 const PORT_KINDS: Dictionary = {"power_in": "power", "water_in": "water", "waste_out": "waste"}
 
@@ -19,8 +21,8 @@ const PORT_KINDS: Dictionary = {"power_in": "power", "water_in": "water", "waste
 const GALLERY_IDS: Array[String] = ["camp_kitchen"]
 
 const GALLERY_BY_TYPE: Dictionary = {
-	"kitchen": ["camp_kitchen"],
-	"dining": ["dining_4"],
+	"kitchen": ["camp_kitchen", "camp_kitchen_two_prep", "camp_kitchen_full"],
+	"dining": ["dining_4", "dining_12", "dining_benches", "dining_hall"],
 	"laundry": ["laundry_pair"],
 	"shower": ["camp_4", "two_stall", "tin_6", "festival_8", "festival_12"],
 	"restroom": ["porta_4", "compost_4"],
@@ -80,7 +82,15 @@ static func preset(id: String) -> Dictionary:
 		"camp_kitchen_two_prep":
 			return _kitchen_preset("Camp kitchen, two prep counters", true)
 		"dining_4":
-			return _dining("Dining for four", 4, "none")
+			return _dining("Table for four", 4, "none", 4)
+		"dining_12":
+			return _dining("Two tables, twelve seats", 12, "none", 6)
+		"dining_hall":
+			return _dining("Mess hall for 32", 32, "shed", 8)
+		"dining_benches":
+			return _picnic("Picnic benches for 12", 2)
+		"camp_kitchen_full":
+			return _kitchen_full()
 		"laundry_pair":
 			return _laundry()
 		"porta_4":
@@ -95,8 +105,8 @@ static func preset(id: String) -> Dictionary:
 			return _host_room("recycling", "Recycling floor", "shed", _crusher_hosts())
 		"power_room":
 			return _host_room("power", "Power room", "shed", [
-				_host("ctl", "ctrllab_unit", -1.2, "generic_mppt_150_50"),
-				_host("bank", "batterylab_bank", 1.2, "rack_48v_105"),
+				_host("ctl", "ctrllab_unit", -1.2, "generic_mppt_150_50", WALL_MOUNT_Y, -1.8),
+				_host("bank", "batterylab_bank", 1.0, "rack_48v_105", 0.0, -0.85),
 			])
 		"server_room":
 			return _host_room("server", "Server room", "shed", [
@@ -124,27 +134,62 @@ static func _kitchen_preset(name: String, two_prep: bool) -> Dictionary:
 		fixtures.append(_fixture(str(row[0]), str(row[1]), p))
 	if two_prep:
 		var prep: Vector3 = (st["prep"] as Dictionary)["pos"]
-		fixtures.append(_fixture("fx_prep2", "counter_prep", prep + Vector3(-1.6, 0.0, 0.0)))
+		fixtures.append(_fixture("fx_prep2", "counter_prep", prep + Vector3(-2.6, 0.0, 0.0)))
 	return normalize({
 		"version": VERSION, "type": "kitchen", "shell": "none", "name": name,
 		"fixtures": fixtures, "hosts": [],
 	})
 
 
-static func _dining(name: String, seats: int, shell: String) -> Dictionary:
-	var n := maxi(seats, 1)
+## Tables in a grid, chairs down both long sides (and one at each end of an
+## eight-seat table), every chair facing its table. `per_table` is 4, 6 or 8.
+## The last table takes the remainder. A seat's yaw turns -Z onto the way
+## the sitter faces (the seat_spots convention every body reads).
+static func _dining(name: String, seats: int, shell: String, per_table: int = 6) -> Dictionary:
+	var n := clampi(seats, 1, DINING_MAX_SEATS)
+	var per := 6
+	if per_table <= 4:
+		per = 4
+	elif per_table >= 8:
+		per = 8
+	var tables := int(ceil(float(n) / float(per)))
+	var cols := int(ceil(sqrt(float(tables))))
+	var rows := int(ceil(float(tables) / float(cols)))
+	var pitch_x := (3.6 if per == 8 else 3.0)
+	var pitch_z := 3.0
 	var fixtures: Array = []
-	for i in n:
-		var ang := TAU * float(i) / float(n)
-		var at := Vector3(sin(ang) * 0.9, 0.0, cos(ang) * 0.9)
-		var yaw := rad_to_deg(atan2(-sin(ang), -cos(ang)))
-		var fx := _fixture("seat_%d" % i, "chair", at)
-		fx["yaw_deg"] = yaw
-		fixtures.append(fx)
+	var left := n
+	for t in tables:
+		var cx := (float(t % cols) - float(cols - 1) * 0.5) * pitch_x
+		var cz := (float(t / cols) - float(rows - 1) * 0.5) * pitch_z
+		fixtures.append(_fixture("table_%d" % t, "table", Vector3(cx, 0.0, cz)))
+		var here := mini(left, per)
+		left -= here
+		var spots := _table_spots(per)
+		for k in here:
+			var sp: Array = spots[k]
+			var fx := _fixture("seat_%d_%d" % [t, k], "chair", Vector3(cx + float(sp[0]), 0.0, cz + float(sp[1])))
+			fx["yaw_deg"] = float(sp[2])
+			fixtures.append(fx)
 	return normalize({
 		"version": VERSION, "type": "dining", "shell": shell, "name": name,
-		"params": {"seats": n}, "fixtures": fixtures, "hosts": [],
+		"params": {"seats": n, "per_table": per}, "fixtures": fixtures, "hosts": [],
 	})
+
+
+## Chair places round one 1.8 x 0.8 m table: [dx, dz, yaw_deg], filled in an
+## order that seats people opposite each other first.
+static func _table_spots(per: int) -> Array:
+	var near := 0.72
+	var side: Array = [-0.6, 0.0, 0.6] if per >= 6 else [-0.4, 0.4]
+	var out: Array = []
+	for dx in side:
+		out.append([dx, near, 0.0])
+		out.append([dx, -near, 180.0])
+	if per >= 8:
+		out.append([-1.25, 0.0, -90.0])
+		out.append([1.25, 0.0, 90.0])
+	return out
 
 
 static func _laundry() -> Dictionary:
@@ -157,6 +202,35 @@ static func _laundry() -> Dictionary:
 		],
 		"hosts": [],
 	})
+
+
+static func _picnic(name: String, tables: int) -> Dictionary:
+	var fixtures: Array = []
+	for t in tables:
+		var cx := (float(t) - float(tables - 1) * 0.5) * 2.6
+		fixtures.append(_fixture("table_%d" % t, "table", Vector3(cx, 0.0, 0.0)))
+		var a := _fixture("bench_%d_a" % t, "bench", Vector3(cx, 0.0, 0.68))
+		var b := _fixture("bench_%d_b" % t, "bench", Vector3(cx, 0.0, -0.68))
+		b["yaw_deg"] = 180.0
+		fixtures.append(a)
+		fixtures.append(b)
+	return normalize({
+		"version": VERSION, "type": "dining", "shell": "none", "name": name,
+		"params": {}, "fixtures": fixtures, "hosts": [],
+	})
+
+
+## A camp kitchen for a big crew: two prep counters, a fridge and a coffee
+## maker beside the standard five.
+static func _kitchen_full() -> Dictionary:
+	var spec := _kitchen_preset("Crew kitchen, two prep counters and a fridge", true)
+	var fixtures: Array = spec["fixtures"]
+	var st := MealJobPlan.default_stations()
+	var wash: Vector3 = (st["wash"] as Dictionary)["pos"]
+	fixtures.append(_fixture("fx_coffee", "coffee_maker", wash + Vector3(1.0, 0.0, 0.0)))
+	fixtures.append(_fixture("fx_fridge", "fridge", Vector3(-4.7, 0.0, -0.6)))
+	spec["fixtures"] = fixtures
+	return normalize(spec)
 
 
 static func _host_room(room_type: String, name: String, shell: String, hosts: Array) -> Dictionary:
@@ -181,10 +255,15 @@ static func _crusher_hosts() -> Array:
 	return out
 
 
-static func _host(id: String, model_id: String, x: float, library_id: String) -> Dictionary:
+## A controller hangs on the wall at chest height, not on the floor.
+const WALL_MOUNT_Y := 1.1
+
+
+static func _host(id: String, model_id: String, x: float, library_id: String,
+		y: float = 0.0, z: float = 0.0) -> Dictionary:
 	return {
 		"id": id, "model_id": model_id, "graph_preset_id": "", "library_id": library_id,
-		"prop_id": "", "x": x, "y": 0.0, "z": 0.0, "yaw_deg": 0.0,
+		"prop_id": "", "x": x, "y": y, "z": z, "yaw_deg": 0.0,
 		"serviceable": true, "params": {},
 	}
 
@@ -316,11 +395,18 @@ static func derive(spec: Dictionary) -> Dictionary:
 		if emits.is_empty():
 			continue
 		if emits == "seat":
-			seats.append({
-				"pos": Vector3(float(fd["x"]), 0.45, float(fd["z"])),
-				"yaw": deg_to_rad(float(fd["yaw_deg"])),
-				"kind": "sit",
-			})
+			# A bench seats several, side by side along its length.
+			var places := maxi(int(row.get("seats", 1)), 1)
+			var yaw := deg_to_rad(float(fd["yaw_deg"]))
+			var along := Basis(Vector3.UP, yaw) * Vector3.RIGHT
+			var span := SpaceFixtureCatalog.size_of(str(fd["catalog"])).x
+			for k in places:
+				var off := (float(k) - float(places - 1) * 0.5) * (span / float(places))
+				seats.append({
+					"pos": Vector3(float(fd["x"]), SEAT_H, float(fd["z"])) + along * off,
+					"yaw": yaw,
+					"kind": "sit",
+				})
 			continue
 		if not by.has(emits):
 			by[emits] = []
@@ -343,6 +429,307 @@ static func derive(spec: Dictionary) -> Dictionary:
 		"ports": ports, "fixtures": s["fixtures"], "seats": seats, "issues": issues}
 
 
+const SEAT_H := 0.45
+
+## What the designer shows under Checks: [{level error|warn|info, text, ids}].
+## A kitchen names every meal step a missing counter stops. Overlapping
+## fixtures and seats nobody can pull out are warnings.
+static func checks(spec: Dictionary) -> Array:
+	var s := normalize(spec)
+	var d := derive(s)
+	var out: Array = []
+	for issue in d["issues"]:
+		out.append({"level": "error", "text": str(issue), "ids": []})
+	var ty := str(s["type"])
+	if ty == "kitchen":
+		var words := {"store": "store shelves", "prep": "prep counter", "stove": "stove",
+			"wash": "sink", "serve": "serving table"}
+		var steps := {MealJobPlan.STEP_PREP: "Prep", MealJobPlan.STEP_COOK: "Cooking",
+			MealJobPlan.STEP_SERVE: "Serving"}
+		var gone := {}
+		for step in [MealJobPlan.STEP_PREP, MealJobPlan.STEP_COOK, MealJobPlan.STEP_SERVE]:
+			for kind in MealJobPlan.missing_primary(str(step), d["stations"]):
+				if not gone.has(kind):
+					gone[kind] = []
+				(gone[kind] as Array).append(str(steps[step]))
+		for kind in gone.keys():
+			out.append({"level": "error", "ids": [],
+				"text": "No %s: %s will not run." % [str(words.get(kind, kind)),
+					" and ".join(PackedStringArray(gone[kind])).to_lower().capitalize()]})
+	elif ty == "dining":
+		if (d["seats"] as Array).is_empty():
+			out.append({"level": "error", "text": "No seats: nobody can eat here.", "ids": []})
+	elif ty == "power":
+		var has_ctl := false
+		var has_bank := false
+		for h in s["hosts"]:
+			has_ctl = has_ctl or str((h as Dictionary)["model_id"]) == "ctrllab_unit"
+			has_bank = has_bank or str((h as Dictionary)["model_id"]) == "batterylab_bank"
+		if not has_ctl:
+			out.append({"level": "warn", "text": "No controller or inverter in the room.", "ids": []})
+		if not has_bank:
+			out.append({"level": "warn", "text": "No battery bank in the room.", "ids": []})
+	elif is_host_room(ty) and (s["hosts"] as Array).is_empty():
+		out.append({"level": "info", "text": "The room is empty. Add a machine.", "ids": []})
+	var boxes := item_boxes(s)
+	# Something standing where a cook has to stand.
+	for f in s["fixtures"]:
+		var fd: Dictionary = f
+		var row := SpaceFixtureCatalog.row(str(fd["catalog"]))
+		if not bool(row.get("stand", false)):
+			continue
+		var at := Vector3(float(fd["x"]), 0.0, float(fd["z"]))
+		for box in boxes:
+			if str((box as Dictionary)["id"]) == str(fd["id"]):
+				continue
+			if _point_in_box(at, box, 0.1):
+				out.append({"level": "warn", "ids": [str((box as Dictionary)["id"]), str(fd["id"])],
+					"text": "%s stands where the cook at the %s has to stand." % [
+						str((box as Dictionary)["label"]), str(row.get("label", "counter")).to_lower()]})
+	# Two things on one patch of floor.
+	for i in boxes.size():
+		for j in range(i + 1, boxes.size()):
+			var a: Dictionary = boxes[i]
+			var b: Dictionary = boxes[j]
+			if _boxes_overlap(a, b):
+				out.append({"level": "warn", "ids": [str(a["id"]), str(b["id"])],
+					"text": "%s and %s stand on the same spot." % [str(a["label"]), str(b["label"])]})
+				if out.size() > 12:
+					return out
+	return out
+
+
+## Every fixture and host as a floor box: {id, kind fixture|host, label,
+## centre (Vector3, room frame), size (Vector3), yaw (radians)}. The
+## designer picks, drags and outlines with these, and the shed is sized
+## round them.
+static func item_boxes(spec: Dictionary) -> Array:
+	var s := normalize(spec)
+	var out: Array = []
+	for f in s["fixtures"]:
+		var fd: Dictionary = f
+		var row := SpaceFixtureCatalog.row(str(fd["catalog"]))
+		if row.is_empty():
+			continue
+		out.append({"id": str(fd["id"]), "kind": "fixture", "label": str(row.get("label", fd["catalog"])),
+			"centre": SpaceFixtureCatalog.body_centre(fd),
+			"size": SpaceFixtureCatalog.size_of(str(fd["catalog"])),
+			"yaw": deg_to_rad(float(fd["yaw_deg"]))})
+	for h in s["hosts"]:
+		var hd: Dictionary = h
+		out.append({"id": str(hd["id"]), "kind": "host", "label": host_label(hd),
+			"centre": Vector3(float(hd["x"]), 0.0, float(hd["z"])),
+			"size": host_size(hd), "yaw": deg_to_rad(float(hd["yaw_deg"])),
+			"wall": float(hd["y"]) > 0.5})
+	return out
+
+
+## Rough floor boxes of the machines a room can own, in metres (estimates,
+## for the designer's layout only; the placed model is the real size).
+const HOST_SIZES: Dictionary = {
+	"gantry_machine": [0.9, 0.9, 0.9], "trash_printer": [0.9, 0.7, 1.15],
+	"mud_printer": [2.6, 2.6, 2.4], "pp_shredder": [0.7, 0.7, 1.05],
+	"pp_beam_extruder": [1.3, 0.6, 1.1], "pp_sheet_press": [1.3, 1.3, 1.25],
+	"waste_bin": [0.6, 0.75, 1.1], "ctrllab_unit": [0.6, 0.35, 1.5],
+	"batterylab_bank": [0.7, 0.9, 1.3], "netlab_device": [0.9, 0.7, 0.9],
+	"netlab_cabinet": [0.7, 0.5, 1.7],
+}
+
+
+static func host_size(h: Dictionary) -> Vector3:
+	var a: Array = HOST_SIZES.get(str(h.get("model_id", "")), [0.8, 0.8, 1.0])
+	return Vector3(float(a[0]), float(a[1]), float(a[2]))
+
+
+static func host_label(h: Dictionary) -> String:
+	var label := str(h.get("label", ""))
+	if not label.is_empty():
+		return label
+	var mid := str(h.get("model_id", ""))
+	var cat: Dictionary = ModelCatalog.find(mid)
+	return str(cat.get("label", mid))
+
+
+## Where the cooks stand: each kitchen fixture's recorded spot.
+static func _stand_points(spec: Dictionary) -> Array:
+	var out: Array = []
+	for f in spec.get("fixtures", []):
+		var fd: Dictionary = f
+		if bool(SpaceFixtureCatalog.row(str(fd.get("catalog", ""))).get("stand", false)):
+			out.append(Vector3(float(fd.get("x", 0.0)), 0.0, float(fd.get("z", 0.0))))
+	return out
+
+
+static func _point_in_box(p: Vector3, box: Dictionary, grow: float) -> bool:
+	var c: Vector3 = box["centre"]
+	var size: Vector3 = box["size"]
+	var local := Basis(Vector3.UP, -float(box["yaw"])) * (Vector3(p.x, 0.0, p.z) - Vector3(c.x, 0.0, c.z))
+	return absf(local.x) <= size.x * 0.5 + grow and absf(local.z) <= size.y * 0.5 + grow
+
+
+static func _boxes_overlap(a: Dictionary, b: Dictionary) -> bool:
+	var ca := _box_corners(a, 0.04)
+	var cb := _box_corners(b, 0.04)
+	return not Geometry2D.intersect_polygons(ca, cb).is_empty()
+
+
+static func _box_corners(box: Dictionary, shrink: float = 0.0) -> PackedVector2Array:
+	var c: Vector3 = box["centre"]
+	var size: Vector3 = box["size"]
+	var hx := maxf(size.x * 0.5 - shrink, 0.02)
+	var hz := maxf(size.y * 0.5 - shrink, 0.02)
+	var rot := Basis(Vector3.UP, float(box["yaw"]))
+	var out := PackedVector2Array()
+	for corner in [Vector3(-hx, 0, -hz), Vector3(hx, 0, -hz), Vector3(hx, 0, hz), Vector3(-hx, 0, hz)]:
+		var w: Vector3 = c + rot * corner
+		out.append(Vector2(w.x, w.z))
+	return out
+
+
+## The floor rectangle everything stands in (room frame, centred on the
+## origin so the door stays on +Z): Vector2(width, depth), never smaller
+## than the standard shed.
+static func room_size(spec: Dictionary) -> Vector2:
+	var hx := SpaceRoomBuilder.SHED_W * 0.5
+	var hz := SpaceRoomBuilder.SHED_D * 0.5
+	for box in item_boxes(spec):
+		# A wall unit hangs ON the wall: no walking room behind it.
+		var margin := 0.03 if bool((box as Dictionary).get("wall", false)) else SHED_MARGIN
+		for p in _box_corners(box):
+			hx = maxf(hx, absf(p.x) + margin)
+			hz = maxf(hz, absf(p.y) + margin)
+	return Vector2(snappedf(hx * 2.0, 0.2), snappedf(hz * 2.0, 0.2))
+
+
+const SHED_MARGIN := 0.7
+
+
+## The item under a ray in the room frame: {id, kind, t} or {}. Boxes are
+## the fixtures' own, floor to top.
+static func pick(spec: Dictionary, origin: Vector3, dir: Vector3) -> Dictionary:
+	var best := {}
+	var best_t := INF
+	for box in item_boxes(spec):
+		var c: Vector3 = box["centre"]
+		var size: Vector3 = box["size"]
+		var inv := Basis(Vector3.UP, -float(box["yaw"]))
+		var o := inv * (origin - c)
+		var d := inv * dir
+		var half := Vector3(maxf(size.x, 0.3) * 0.5, maxf(size.z, 0.3) * 0.5, maxf(size.y, 0.3) * 0.5)
+		var bb := AABB(Vector3(-half.x, 0.0, -half.z), Vector3(half.x * 2.0, half.y * 2.0, half.z * 2.0))
+		var hit: Variant = bb.intersects_ray(o, d)
+		if hit == null:
+			continue
+		var t := ((hit as Vector3) - o).length()
+		if t < best_t:
+			best_t = t
+			best = {"id": str(box["id"]), "kind": str(box["kind"]), "t": t}
+	return best
+
+
+# --- editing (each returns the normalized spec) ---------------------------------
+
+## Add a catalog fixture in the first free spot along the room's front.
+static func add_fixture(spec: Dictionary, catalog: String) -> Dictionary:
+	var s := normalize(spec)
+	var row := SpaceFixtureCatalog.row(catalog)
+	if row.is_empty():
+		return s
+	var used := {}
+	for f in s["fixtures"]:
+		used[str((f as Dictionary)["id"])] = true
+	var n := 0
+	while used.has("fx_%s_%d" % [catalog, n]):
+		n += 1
+	var fx := _fixture("fx_%s_%d" % [catalog, n], catalog, Vector3.ZERO)
+	var at := _free_spot(s, fx)
+	fx["x"] = at.x
+	fx["z"] = at.z
+	(s["fixtures"] as Array).append(fx)
+	return normalize(s)
+
+
+## The first place a new item does not overlap anything: a row along the
+## standing line, then rows behind it.
+static func _free_spot(spec: Dictionary, fx: Dictionary) -> Vector3:
+	var boxes := item_boxes(spec)
+	var size := SpaceFixtureCatalog.size_of(str(fx["catalog"]))
+	var stand := bool(SpaceFixtureCatalog.row(str(fx["catalog"])).get("stand", false))
+	var z0 := MealJobPlan.COOK_Z if stand else 0.0
+	# A fridge joins the counter row; it does not stand where the cooks walk.
+	if not stand and str(spec.get("type", "")) == "kitchen":
+		z0 = MealJobPlan.COUNTER_Z
+	for ring in 6:
+		for step in 40:
+			var sx := float((step + 1) / 2) * 0.4 * (1.0 if step % 2 == 0 else -1.0)
+			var z := z0 + float(ring) * 1.6
+			var probe := fx.duplicate()
+			probe["x"] = sx
+			probe["z"] = z
+			var box := {"centre": SpaceFixtureCatalog.body_centre(probe), "size": size, "yaw": 0.0}
+			var clear := true
+			for other in boxes:
+				if _boxes_overlap(box, other):
+					clear = false
+					break
+			# Nor on the spot a cook stands at.
+			for sp in _stand_points(spec):
+				if _point_in_box(sp, box, 0.25):
+					clear = false
+					break
+			if clear:
+				return Vector3(sx, 0.0, z)
+	return Vector3(0.0, 0.0, z0 + 9.6)
+
+
+static func remove_item(spec: Dictionary, id: String) -> Dictionary:
+	var s := normalize(spec)
+	for key in ["fixtures", "hosts"]:
+		var keep: Array = []
+		for it in s[key]:
+			if str((it as Dictionary)["id"]) != id:
+				keep.append(it)
+		s[key] = keep
+	return s
+
+
+## Move or turn one fixture or host. x / z are where its BODY should stand
+## (a kitchen fixture's record is the cook's spot, half a metre back).
+static func set_item_pose(spec: Dictionary, id: String, body_x: float, body_z: float,
+		yaw_deg: float) -> Dictionary:
+	var s := normalize(spec)
+	for key in ["fixtures", "hosts"]:
+		for it in s[key]:
+			var d: Dictionary = it
+			if str(d["id"]) != id:
+				continue
+			d["yaw_deg"] = wrapf(yaw_deg, -180.0, 180.0)
+			d["x"] = body_x
+			d["z"] = body_z
+			if key == "fixtures":
+				var off := SpaceFixtureCatalog.body_centre(d) - Vector3(body_x, 0.0, body_z)
+				d["x"] = body_x - off.x
+				d["z"] = body_z - off.z
+			return s
+	return s
+
+
+static func item_by_id(spec: Dictionary, id: String) -> Dictionary:
+	for key in ["fixtures", "hosts"]:
+		for it in spec.get(key, []):
+			if str((it as Dictionary).get("id", "")) == id:
+				var d: Dictionary = (it as Dictionary).duplicate(true)
+				d["_kind"] = "fixture" if key == "fixtures" else "host"
+				return d
+	return {}
+
+
+## A dining room rebuilt for `seats` seats at tables of `per_table`.
+static func set_dining(spec: Dictionary, seats: int, per_table: int) -> Dictionary:
+	var s := normalize(spec)
+	return _dining(str(s["name"]), seats, str(s["shell"]), per_table)
+
+
 ## The room's frame in the host prop's frame. The host is the whole prop.
 static func host_offset_xf(spec: Dictionary) -> Transform3D:
 	var s := normalize(spec)
@@ -358,15 +745,16 @@ static func _pose_for(fix: Dictionary, emits: String, primary: bool) -> Dictiona
 	var base := MealJobPlan.default_stations()
 	if base.has(emits):
 		var bp: Vector3 = (base[emits] as Dictionary)["pos"]
-		if bp.distance_to(pos) < 1e-4:
+		if bp.distance_to(pos) < 1e-4 and absf(float(fix.get("yaw_deg", 0.0))) < 0.01:
 			var copy: Dictionary = (base[emits] as Dictionary).duplicate()
 			if not primary:
 				copy["primary"] = false
 			return copy
-	var face := Vector3(pos.x, 0.0, MealJobPlan.COUNTER_Z - 1.0)
-	if emits == "serve":
-		face = Vector3(pos.x, 0.0, MealJobPlan.SERVER_Z + 1.0)
-	var pose := {"pos": pos, "face": face, "side": Vector3.RIGHT}
+	# The cook faces the fixture, whichever way it was turned.
+	var dir := SpaceFixtureCatalog.facing(fix)
+	var yaw := deg_to_rad(float(fix.get("yaw_deg", 0.0)))
+	var pose := {"pos": pos, "face": Vector3(pos.x, 0.0, pos.z) + dir * 1.5,
+		"side": (Basis(Vector3.UP, yaw) * Vector3.RIGHT).normalized()}
 	if not primary:
 		pose["primary"] = false
 	return pose
@@ -395,7 +783,8 @@ static func apply_match(spec: Dictionary, patch: Dictionary) -> Dictionary:
 		(s["params"] as Dictionary)["stalls"] = int(patch["stalls"])
 		return normalize(s)
 	if patch.has("seats") and str(s["type"]) == "dining":
-		return _dining(str(s["name"]), int(patch["seats"]), str(s["shell"]))
+		return _dining(str(s["name"]), int(patch["seats"]), str(s["shell"]),
+			int((s["params"] as Dictionary).get("per_table", 6)))
 	return s
 
 
@@ -521,12 +910,39 @@ static func add_host(spec: Dictionary, which: String) -> Dictionary:
 		elif which == "batterylab_bank":
 			lib = "rack_48v_105"
 		entry = {"id": "h%d" % (s["hosts"] as Array).size(), "model_id": which,
-			"library_id": lib, "serviceable": true}
+			"library_id": lib, "serviceable": true,
+			"y": WALL_MOUNT_Y if which == "ctrllab_unit" else 0.0}
 	else:
 		return s
-	var n := (s["hosts"] as Array).size()
-	entry["x"] = -1.6 + float(n) * 1.4
-	entry["z"] = 0.4
+	var used := {}
+	for h in s["hosts"]:
+		used[str((h as Dictionary)["id"])] = true
+	var n := 0
+	var base := str(entry["id"])
+	while used.has(str(entry["id"])):
+		n += 1
+		entry["id"] = "%s_%d" % [base, n]
+	var size := host_size(entry)
+	var boxes := item_boxes(s)
+	var at := Vector3(0.0, 0.0, 0.4)
+	var found := false
+	for ring in 5:
+		for step in 30:
+			var sx := float((step + 1) / 2) * 0.5 * (1.0 if step % 2 == 0 else -1.0)
+			var probe := {"centre": Vector3(sx, 0.0, -0.6 + float(ring) * 1.8), "size": size, "yaw": 0.0}
+			var clear := true
+			for other in boxes:
+				if _boxes_overlap(probe, other):
+					clear = false
+					break
+			if clear:
+				at = probe["centre"]
+				found = true
+				break
+		if found:
+			break
+	entry["x"] = at.x
+	entry["z"] = at.z
 	(s["hosts"] as Array).append(entry)
 	return normalize(s)
 
@@ -543,7 +959,7 @@ static func host_local(entry: Dictionary) -> Transform3D:
 ## same marker so a run still has an end.
 static func door_point(spec: Dictionary) -> Vector3:
 	var s := normalize(spec)
-	var z := SpaceRoomBuilder.SHED_D * 0.5 if str(s["shell"]) == "shed" else 2.0
+	var z := room_size(s).y * 0.5 if str(s["shell"]) == "shed" else 2.0
 	return Vector3(0.0, 0.15, z)
 
 
@@ -556,7 +972,7 @@ static func runs(spec: Dictionary) -> Array:
 	for f in s["fixtures"]:
 		var fd: Dictionary = f
 		var row := SpaceFixtureCatalog.row(str(fd["catalog"]))
-		var at := Vector3(float(fd["x"]), float(fd["y"]), float(fd["z"]))
+		var at := SpaceFixtureCatalog.body_centre(fd) + Vector3(0.0, 0.05, 0.0)
 		for u in row.get("uses", []):
 			out.append({"from": str(fd["id"]), "to": "door", "kind": str(u), "a": at, "b": door})
 	for h in s["hosts"]:

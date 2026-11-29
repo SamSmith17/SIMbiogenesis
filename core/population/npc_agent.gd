@@ -1383,8 +1383,12 @@ func _begin_need(need: String, abs_hours: float, ctx: Dictionary) -> void:
 		var ch: Variant = ctx.get("camp_home", null)
 		if ch is Vector2:
 			from = ch
-	var space := registry.nearest_space_by(space_type, from, pos_of, true, id,
+	# Every type that can meet the need (hunger: kitchen, a dining room, a
+	# vendor), with a free seat at a table preferred (SpaceRegistry).
+	var space := registry.nearest_for_need(need, from, pos_of, true, id,
 		ctx.get("agent_live", Callable()), spread)
+	if not space.is_empty():
+		space_type = str(space.get("space_type", space_type))
 	if space.is_empty():
 		if ideal:
 			_begin_virtual_need(need)

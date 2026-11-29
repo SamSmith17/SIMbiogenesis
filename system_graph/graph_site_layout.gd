@@ -34,6 +34,9 @@ const VIEW_FLOWS := "flows"
 ## The scope as a process picture: stores, machines, valves and pumps on
 ## their pipes (GraphProcessLens + MimicCanvas).
 const VIEW_PROCESS := "process"
+## Arenas — the six-ring flag. A session lens only: it is not a canvas
+## view mode and is never written into the graph save.
+const VIEW_ARENAS := "arenas"
 
 ## Floor on the Hydro Lab cross-section's ortho height, in metres. A CAMERA limit
 ## (5 cm frames a 25 mm nozzle), not a framing preference — it lives here because

@@ -39,6 +39,9 @@ static func mount_missing(main: Node, room_id: String) -> Array:
 		var world := host_xf * SpaceDesign.host_local(h)
 		var extra := _record_extra(h)
 		extra["yaw"] = host_yaw + float(h["yaw_deg"])
+		# A wall unit hangs at its height in the room (a controller).
+		if absf(float(h["y"])) > 0.01:
+			extra["y_offset"] = float(h["y"])
 		var res: Dictionary = PlacedPropService.place_model_at_xz(main, model_id,
 			world.origin.x, world.origin.z, extra)
 		if not bool(res.get("ok", false)):
@@ -53,6 +56,70 @@ static func mount_missing(main: Node, room_id: String) -> Array:
 	if changed:
 		PlacedPropService.update_prop_record(main, room_id, {"space_spec": SpaceDesign.normalize(spec)}, false)
 	return placed
+
+
+## Bring a placed room's children in line with its layout after an edit:
+## a machine the layout no longer lists is deleted, and one that was moved
+## or turned in the designer is moved in the world. Then `mount_missing`
+## places what is new. Returns {moved, removed, placed}.
+static func sync(main: Node, room_id: String) -> Dictionary:
+	var out := {"moved": 0, "removed": 0, "placed": 0}
+	if main == null or room_id.is_empty():
+		return out
+	var rec := PlacedPropService.get_prop_record(main, room_id)
+	if rec.is_empty() or not (rec.get("space_spec") is Dictionary):
+		return out
+	var spec: Dictionary = SpaceDesign.normalize(rec["space_spec"])
+	var keep := {}
+	for h in spec["hosts"]:
+		var pid := str((h as Dictionary)["prop_id"])
+		if not pid.is_empty():
+			keep[pid] = h
+	var loader := TerrainSurfaceQuery.find_terrain_loader(main)
+	var gone: Array = []
+	for child in PlacedPropService.mp_records(main):
+		if not (child is Dictionary):
+			continue
+		var cd: Dictionary = child
+		if PlacedPropHosts.host_of(cd) != room_id or not PlacedPropHosts.is_owned(cd):
+			continue
+		if not keep.has(str(cd.get("id", ""))):
+			gone.append(str(cd.get("id", "")))
+	for cid in gone:
+		if loader != null and loader.has_method("delete_prop_by_id"):
+			loader.call("delete_prop_by_id", cid)
+			out["removed"] = int(out["removed"]) + 1
+	var room_xf := PlacedPropHosts.record_frame(main, rec)
+	for pid in keep.keys():
+		var crec := PlacedPropService.get_prop_record(main, str(pid))
+		if crec.is_empty():
+			continue
+		var want := room_xf * SpaceDesign.host_local(keep[pid])
+		var now := PlacedPropHosts.record_frame(main, crec)
+		var turned := absf(angle_difference(want.basis.get_euler().y, now.basis.get_euler().y))
+		if Vector2(want.origin.x - now.origin.x, want.origin.z - now.origin.z).length() < 0.03 and turned < 0.01:
+			continue
+		var patch := PlacedPropHosts.child_patch(main, crec, want)
+		PlacedPropService.update_prop_record(main, str(pid), patch, true)
+		PlacedPropHosts.attach(main, str(pid), room_id, true)
+		out["moved"] = int(out["moved"]) + 1
+	out["placed"] = mount_missing(main, room_id).size()
+	return out
+
+
+## Host rows whose machine the player has since deleted in the world. The
+## designer drops them when it opens on a placed room, so the layout shows
+## what is really there.
+static func prune_deleted(main: Node, spec: Dictionary) -> Dictionary:
+	var s := SpaceDesign.normalize(spec)
+	var keep: Array = []
+	for h in s["hosts"]:
+		var pid := str((h as Dictionary)["prop_id"])
+		if not pid.is_empty() and PlacedPropService.get_prop_record(main, pid).is_empty():
+			continue
+		keep.append(h)
+	s["hosts"] = keep
+	return s
 
 
 static func _seed(main: Node, model_id: String, prop_id: String) -> void:

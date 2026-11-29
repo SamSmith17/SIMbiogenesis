@@ -155,6 +155,7 @@ func open(p: LinkageParams) -> void:
 	set_meta("ui_modal", true)  # UiAudit.MODAL_META
 	CursorController.request_modal(MODAL_NAME, Callable(self, "close"))
 	HudLayout.claim_modal(MODAL_NAME)
+	preload("res://scenes/ui/kit/studio_site.gd").adopt_tree(self)
 
 
 func close() -> void:

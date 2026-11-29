@@ -1047,7 +1047,16 @@ func process_lens() -> Control:
 ## Show / hide the Process lens with the view mode. `view` = the graph view.
 func sync_process_lens(view: Node) -> void:
 	var on := view_mode == GraphSiteLayout.VIEW_PROCESS
-	if on and _process_lens == null:
+	if on:
+		ensure_process_lens(view)
+	if _process_lens != null and bool(_process_lens.call("is_active")) != on:
+		_process_lens.call("set_active", on)
+
+
+## Build the Process lens without showing it, so another view can ask for a
+## faceplate. Creating it does not change `view_mode` and does not activate it.
+func ensure_process_lens(view: Node) -> Control:
+	if _process_lens == null:
 		_process_lens = Control.new()
 		_process_lens.set_script(load("res://system_graph/graph_process_lens.gd"))
 		add_child(_process_lens)
@@ -1064,8 +1073,7 @@ func sync_process_lens(view: Node) -> void:
 		if not _process_icons_pending.is_empty():
 			_process_lens.call("set_icons_data", _process_icons_pending)
 			_process_icons_pending = {}
-	if _process_lens != null and bool(_process_lens.call("is_active")) != on:
-		_process_lens.call("set_active", on)
+	return _process_lens
 
 
 var _process_pins_pending: Dictionary = {}

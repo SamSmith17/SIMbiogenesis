@@ -4,7 +4,7 @@ extends SceneTree
 ## ones with a chosen subject actually carry that subject. Headless: no pixels.
 ## EXPECTED_CHECKS because a runtime error aborts the function while PASS prints.
 
-const EXPECTED_CHECKS := 20
+const EXPECTED_CHECKS := 24
 const Thumbs := preload("res://scenes/ui/library_thumbs.gd")
 
 var checks := 0
