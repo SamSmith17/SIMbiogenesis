@@ -23,6 +23,10 @@ func _init() -> void:
 	button = "Earthship designer…"
 	world = "burningman"
 	budget_s = 50.0
+	# Out of the tour for now (2026-11-28): about 1 run in 4 crashes natively
+	# here (GPU page fault, AMD Vulkan) with a moving camera near the Earthship.
+	# Still runs when named: tools/tour.ps1 -Mode stills -Stops earthship
+	optional = true
 	hour = 10.5
 	blurb = ("Earthships are built into the ground: walls of rammed tyres, the back and ends " +
 		"buried to the roof, a sloped wall of glass facing the sun. The designer draws one from a few " +
