@@ -100,7 +100,10 @@ static func place_model_at_xz(main: Node, model_id: String, x: float, z: float,
 	elif model_id == ShowerHouseBuilder.MODEL_ID:
 		_auto_tag_shower_house(main, prop_id)
 	elif model_id == CampKitchenBuilder.MODEL_ID:
-		_auto_tag_space(main, prop_id, "kitchen", SpaceRegistry.CAPACITY_AUTO, "Camp kitchen")
+		if str(get_prop_record(main, prop_id).get("area_for", "")).is_empty():
+			_auto_tag_space(main, prop_id, "kitchen", SpaceRegistry.CAPACITY_AUTO, "Camp kitchen")
+	elif model_id == SpaceRoomBuilder.MODEL_ID:
+		_tag_space_room(main, prop_id)
 	elif model_id == WasteBinBuilder.MODEL_ID:
 		Callable(PlacedPropService, "seed_waste_bin").call_deferred(main, prop_id)
 	elif model_id == DomeLabBuilder.MODEL_ID:
@@ -127,6 +130,9 @@ static func place_model_at_xz(main: Node, model_id: String, x: float, z: float,
 	Callable(PlacedPropService, "apply_catalog_earthworks").call_deferred(main, prop_id)
 	PropModelLights.sync_prop(main, prop_id)
 	_notify_mp_props_edited()
+	SpaceHosts.mount_on_prop(main, prop_id)
+	if model_id == SpaceRoomBuilder.MODEL_ID:
+		SpaceHosts.mount_missing(main, prop_id)
 	return {"ok": true, "prop_id": prop_id, "x": x, "z": z, "ground_y": gy}
 
 
@@ -786,7 +792,10 @@ static func _commit_prepped(main: Node, model_id: String, prep: Dictionary,
 	elif model_id == ShowerHouseBuilder.MODEL_ID:
 		_auto_tag_shower_house(main, prop_id)
 	elif model_id == CampKitchenBuilder.MODEL_ID:
-		_auto_tag_space(main, prop_id, "kitchen", SpaceRegistry.CAPACITY_AUTO, "Camp kitchen")
+		if str(get_prop_record(main, prop_id).get("area_for", "")).is_empty():
+			_auto_tag_space(main, prop_id, "kitchen", SpaceRegistry.CAPACITY_AUTO, "Camp kitchen")
+	elif model_id == SpaceRoomBuilder.MODEL_ID:
+		_tag_space_room(main, prop_id)
 	elif model_id == WasteBinBuilder.MODEL_ID:
 		Callable(PlacedPropService, "seed_waste_bin").call_deferred(main, prop_id)
 	elif model_id == DomeLabBuilder.MODEL_ID:
@@ -819,6 +828,9 @@ static func _commit_prepped(main: Node, model_id: String, prep: Dictionary,
 		on_committed.call_deferred(prop_id)
 	if not from_ghost:
 		_notify_mp_props_edited()
+	SpaceHosts.mount_on_prop(main, prop_id)
+	if model_id == SpaceRoomBuilder.MODEL_ID:
+		SpaceHosts.mount_missing(main, prop_id)
 	return prop_id
 
 
@@ -884,7 +896,7 @@ static func _auto_tag_space(main: Node, prop_id: String, space_type: String, cap
 ## placed FOR a restroom area (`restroom_for`), which is then the space.
 static func _auto_tag_toilet_bank(main: Node, prop_id: String) -> void:
 	var rec := get_prop_record(main, prop_id)
-	if not str(rec.get("restroom_for", "")).is_empty():
+	if not str(rec.get("restroom_for", "")).is_empty() or not str(rec.get("area_for", "")).is_empty():
 		return
 	var spec := ToiletBankBuilder.resolve(rec.get("toilet_spec", {}) as Dictionary)
 	_auto_tag_space(main, prop_id, "restroom", int(spec["stalls"]), "Toilets")
@@ -894,10 +906,29 @@ static func _auto_tag_toilet_bank(main: Node, prop_id: String) -> void:
 ## placed FOR a shower area (`showers_for`), which is then the space.
 static func _auto_tag_shower_house(main: Node, prop_id: String) -> void:
 	var rec := get_prop_record(main, prop_id)
-	if not str(rec.get("showers_for", "")).is_empty():
+	if not str(rec.get("showers_for", "")).is_empty() or not str(rec.get("area_for", "")).is_empty():
 		return
 	var spec := ShowerHouseBuilder.resolve(rec.get("shower_spec", {}) as Dictionary)
 	_auto_tag_space(main, prop_id, "shower", int(spec["stalls"]), "Shower house")
+
+
+## A dining room is a second target on the prop (role "dining"), capacity
+## equal to the chair count. Laundry places furniture and tags nothing.
+## A room placed for an area (`area_for`) does not add a second space.
+static func _tag_space_room(main: Node, prop_id: String) -> void:
+	var rec := get_prop_record(main, prop_id)
+	if rec.is_empty() or not str(rec.get("area_for", "")).is_empty():
+		return
+	var spec: Dictionary = rec.get("space_spec", {})
+	if spec.is_empty():
+		return
+	var ty := str(SpaceDesign.normalize(spec)["type"])
+	if ty == "dining":
+		var seats: Array = SpaceDesign.derive(spec).get("seats", [])
+		_tag_target(main, {"kind": "prop", "prop_id": prop_id, "role": "dining"},
+			"dining", maxi(seats.size(), 1), str(spec.get("name", "Dining")))
+	elif ty == "kitchen":
+		_auto_tag_space(main, prop_id, "kitchen", SpaceRegistry.CAPACITY_AUTO, "Camp kitchen")
 
 
 ## A living vehicle is a home: its beds are a sleep space (people lie ON them,
@@ -1501,6 +1532,9 @@ static func seed_netgear(main: Node, prop_id: String) -> Array:
 	var cab: Dictionary = rec.get("net_cabinet_spec", {}) as Dictionary if rec.get("net_cabinet_spec") is Dictionary else {}
 	var one: Dictionary = rec.get("net_device_spec", {}) as Dictionary if rec.get("net_device_spec") is Dictionary else {}
 	var design := str((one if not one.is_empty() else cab).get("design", "net"))
+	# -1 = the prop node is not in the tree yet. Leaving the flag alone beats
+	# erasing it: a rebuild can free the node between this call and the deferred
+	# one, and "not probed" is not "indoors".
 	var outdoor := _netgear_outdoors(main, prop_id)
 	for u in uids:
 		var uid := str(u)
@@ -1515,7 +1549,8 @@ static func seed_netgear(main: Node, prop_id: String) -> Array:
 				break
 		var row := NetCatalog.row(model_id)
 		# A comms cabinet is a weatherproof box: only a lone device is "outside".
-		var in_open := outdoor and cab.is_empty() and not bool(row.get("outdoor", false))
+		var probed := outdoor >= 0.0
+		var in_open := probed and outdoor > 0.0 and cab.is_empty() and not bool(row.get("outdoor", false))
 		if gid == "":
 			var mini := NetSpec.empty(label)
 			mini["id"] = design
@@ -1536,14 +1571,15 @@ static func seed_netgear(main: Node, prop_id: String) -> Array:
 				_create_bound_graph_node(main, prop_id, {"node_type": "appliance", "existing_item_id": gid,
 					"specs": {}, "label": label})
 			var sp2: Dictionary = ((gmodel.call("get_item", gid) as Dictionary).get("specs", {}) as Dictionary).duplicate(true)
-			var no: Dictionary = (sp2.get("net_opts", {}) as Dictionary).duplicate(true)
-			if bool(no.get("placed_outdoor", false)) != in_open:
-				if in_open:
-					no["placed_outdoor"] = true
-				else:
-					no.erase("placed_outdoor")
-				sp2["net_opts"] = no
-				gmodel.call("update_item", gid, {"specs": sp2})
+			if probed:
+				var no: Dictionary = (sp2.get("net_opts", {}) as Dictionary).duplicate(true)
+				if bool(no.get("placed_outdoor", false)) != in_open:
+					if in_open:
+						no["placed_outdoor"] = true
+					else:
+						no.erase("placed_outdoor")
+					sp2["net_opts"] = no
+					gmodel.call("update_item", gid, {"specs": sp2})
 		if gid != "":
 			out.append(gid)
 	if not out.is_empty() and str(rec.get("graph_item_id", "")) != str(out[0]):
@@ -1580,23 +1616,36 @@ static func route_netgear_cables(main: Node) -> int:
 	return n
 
 
-## Whether a placed prop stands in the open (no roof over it). Asked once,
-## when it is placed.
-static func _netgear_outdoors(main: Node, prop_id: String) -> bool:
+## 1 when the prop stands in the open, 0 when a roof covers it, -1 when the
+## node is not in the tree yet (the caller leaves the flag alone).
+static func _netgear_outdoors(main: Node, prop_id: String) -> float:
 	var node := PlacedPropRuntime.find_by_prop_id(main, prop_id) as Node3D
 	if node == null or not node.is_inside_tree():
-		return false
+		return -1.0
 	var ex: Array = []
 	var body := node.get_node_or_null("PropBody") as CollisionObject3D
 	if body != null:
 		ex.append(body.get_rid())
+	# The room's generated body is the shed mesh. A shed is not shelter — the
+	# cabinet is what makes network gear weatherproof — so those bodies are
+	# skipped. A house roof still counts.
+	var props := node.get_parent()
+	if props != null:
+		for c in props.get_children():
+			if not (c is PlacedProp):
+				continue
+			if str((c as PlacedProp).model_id) != SpaceRoomBuilder.MODEL_ID:
+				continue
+			var shed := c.get_node_or_null("PropBody") as CollisionObject3D
+			if shed != null:
+				ex.append(shed.get_rid())
 	# Shelter is looked up by path so this file still compiles without it.
 	const SHELTER_PATH := "res://core/shelter.gd"
 	if not ResourceLoader.exists(SHELTER_PATH):
-		return false
+		return -1.0
 	var probe: Dictionary = load(SHELTER_PATH).call("probe", node,
 		node.global_position + Vector3(0.0, 1.0, 0.0), ex)
-	return float(probe.get("covered", 0.0)) < 0.5
+	return 0.0 if float(probe.get("covered", 0.0)) >= 0.5 else 1.0
 
 
 ## Every placed bank whose graph battery is wired to no controller gets its
@@ -2144,7 +2193,7 @@ static func _build_ghost(main: Node, model_id: String) -> Node3D:
 	# must build THAT design, not the builder's default (a concentrator's
 	# ghost was always the default dish).
 	var rec_extra_d: Dictionary = _placement_prep.get("record_extra", {}) as Dictionary
-	for dk in ["net_device_spec", "net_cabinet_spec", "battery_bank_spec", "controller_spec", "csplab_spec", "windlab_spec", "pelton_spec", "tc_spec", "esp_spec", "farmbot_spec", "earthship_spec", "building_spec", "greenhouse_spec", "light_rack_spec", "grow_bed_spec"]:
+	for dk in ["net_device_spec", "net_cabinet_spec", "battery_bank_spec", "controller_spec", "csplab_spec", "windlab_spec", "pelton_spec", "tc_spec", "esp_spec", "farmbot_spec", "earthship_spec", "building_spec", "greenhouse_spec", "light_rack_spec", "grow_bed_spec", "space_spec", "kitchen_spec", "shower_spec", "toilet_spec"]:
 		if rec_extra_d.has(dk) and not extras.has(dk):
 			extras[dk] = rec_extra_d[dk]
 	var model := ModelCatalog.instantiate(model_id, extras)

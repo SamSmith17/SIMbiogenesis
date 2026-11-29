@@ -8,6 +8,7 @@ class_name UnifiedLibraryModal
 
 const MODAL_NAME := "unified_library"
 const SCRIPT_PATH := "res://scenes/ui/unified_library_modal.gd"
+const _THUMBS := preload("res://scenes/ui/library_thumbs.gd")
 
 const C_BG := UITheme.C_BG
 const C_PANEL := UITheme.C_PANEL
@@ -34,6 +35,7 @@ var _thumbs: ThumbRenderer = null
 ## The page's sections, in order. `big` cards carry a picture on top.
 const SECTIONS := [
 	{"id": "Designers", "icon": "pencil", "big": true, "note": "Make your own, then place it"},
+	{"id": "Spaces", "icon": "flame", "big": true, "note": "Rooms people work and wash in"},
 	{"id": "Structures", "icon": "box", "big": true, "note": "Ready-made things to place in the world"},
 	{"id": "Vehicles", "icon": "truck", "big": true, "note": "Place one, walk up and drive"},
 	{"id": "Graph nodes", "icon": "workflow", "big": false, "note": "Parts of the systems graph"},
@@ -296,7 +298,7 @@ func _populate() -> void:
 			"Charge controllers, inverters and hybrids: shape, colours, heatsink, every terminal where it really is.", "", "cpu"),
 		_designer("netlab", "Network",
 			"Router, Home Assistant server, uplink, switches, PoE, access points: wired up, powered and costed, with checks that explain.", "", "wifi"),
-		_designer("farmbotlab", "Garden robots (FarmBot)",
+		_designer("farmbotlab", "GrowBots",
 			"A gantry robot on a raised bed of any size: crop mix, packing, its day move by move, labour saved vs cost.", "farmbot", "sprout"),
 		_designer("windlab", "Wind turbines",
 			"Seven rotor types, generator matching, power curve, cut and print files.", "windlab_turbine", "wind"),
@@ -313,9 +315,6 @@ func _populate() -> void:
 		_designer("earthship", "Earthships",
 			"Tyre-wall rooms sunk into the ground behind a sloped greenhouse; digs and berms the site.",
 			EarthshipBuilder.MODEL_ID, "house"),
-		_designer("shower_house", "Shower houses",
-			"Slatted timber or tin shower houses with curtained stalls, roof water tank and per-stall lights.",
-			ShowerHouseBuilder.MODEL_ID, "waves"),
 		_designer("intermodal", "Containers and pallets",
 			"Containers, pallets, IBC totes, drums and rack bays to place or pack into.", "cargo_container", "package"),
 		_designer("vehiclelab", "Living vehicles",
@@ -326,6 +325,29 @@ func _populate() -> void:
 			"Tune plywood, lumber, powder coat, metals, glass and plastics, or upload your own PBR textures.", "", "layers"),
 	]
 	_entries["Designers"] = designers
+	_entries["Spaces"] = [
+		{"kind": "spaces_kitchen", "label": "Camp kitchen", "icon": "flame", "verb": "Design…",
+			"pic_model": CampKitchenBuilder.MODEL_ID,
+			"detail": "Lay out the counters a meal is cooked at. A stove is required to cook."},
+		{"kind": "spaces_dining", "label": "Dining room", "icon": "flame", "verb": "Design…",
+			"detail": "A table and chairs. People can eat here as well as in a kitchen."},
+		{"kind": "spaces_laundry", "label": "Laundry", "icon": "package", "verb": "Design…",
+			"detail": "A washer, a dryer and a folding table. Nothing is billed."},
+		{"kind": "spaces_restroom", "label": "Restroom", "icon": "box", "verb": "Design…",
+			"pic_model": ToiletBankBuilder.MODEL_ID,
+			"detail": "Portable or composting stalls. Match sizes them to the people on site."},
+		{"kind": "spaces_shower", "label": "Shower house", "icon": "waves", "verb": "Design…",
+			"pic_model": ShowerHouseBuilder.MODEL_ID,
+			"detail": "Curtained stalls and a roof tank. Match sizes them to the people on site."},
+		{"kind": "spaces_workshop", "label": "Workshop", "icon": "box", "verb": "Design…",
+			"detail": "A room that owns gantries, printers, shredders and bins. People still walk to each machine."},
+		{"kind": "spaces_recycling", "label": "Recycling floor", "icon": "package", "verb": "Design…",
+			"detail": "The same machines. Crushers have no mesh: add their graph preset."},
+		{"kind": "spaces_power", "label": "Power room", "icon": "sun", "verb": "Design…",
+			"detail": "A controller and a battery bank from the labs. Each keeps its own graph node."},
+		{"kind": "spaces_server", "label": "Server room", "icon": "box", "verb": "Design…",
+			"detail": "Network gear from the lab. A lone device counts as outdoors; the cabinet is the weatherproof choice."},
+	]
 
 	var structs: Array = [
 		{"kind": "starshade_place", "label": "StarShade", "detail": "The folding solar canopy.",
@@ -487,8 +509,10 @@ func _picture(e: Dictionary, size: Vector2, icon_px: int) -> Control:
 	ico.modulate = Color(C_TEXT_S, 0.55)
 	ico.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	holder.add_child(ico)
+	var kind := str(e.get("kind", ""))
 	var mid := str(e.get("pic_model", ""))
-	if not mid.is_empty() and _thumbs != null:
+	var custom := _THUMBS.has(kind)
+	if _thumbs != null and (custom or not mid.is_empty()):
 		var tr := TextureRect.new()
 		tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
@@ -496,9 +520,16 @@ func _picture(e: Dictionary, size: Vector2, icon_px: int) -> Control:
 		holder.add_child(tr)
 		# The icon stays under the picture until it lands (or if nothing draws).
 		tr.draw.connect(func() -> void: ico.visible = tr.texture == null)
+		var key := "model:%s" % mid
 		var build := func() -> Node3D:
 			return ModelCatalog.instantiate(mid)
-		_thumbs.request("model:%s" % mid, build, tr)
+		if custom:
+			# Own cache key, so a designer's picture does not replace the
+			# structure card that shares the same model id.
+			key = "designer:%s" % kind
+			build = func() -> Node3D:
+				return _THUMBS.build(kind)
+		_thumbs.request(key, build, tr)
 	return holder
 
 
@@ -659,7 +690,13 @@ func _activate(e: Dictionary, force_place: bool) -> void:
 		"shower_house":
 			var sh_tree: SceneTree = get_tree()
 			close()
-			ShowerHouseModal.open(sh_tree)
+			load("res://scenes/ui/spaces_modal.gd").call("open", sh_tree, {"type": "shower"})
+		"spaces_kitchen", "spaces_dining", "spaces_laundry", "spaces_restroom", "spaces_shower", \
+		"spaces_workshop", "spaces_recycling", "spaces_power", "spaces_server":
+			var sp_tree: SceneTree = get_tree()
+			var room := str(e.get("kind", "")).trim_prefix("spaces_")
+			close()
+			load("res://scenes/ui/spaces_modal.gd").call("open", sp_tree, {"type": room})
 		"intermodal":
 			var ims: GDScript = load("res://scenes/ui/intermodal_unit_modal.gd")
 			if ims != null:
@@ -751,7 +788,7 @@ func _activate(e: Dictionary, force_place: bool) -> void:
 				close()
 				main_fb.call("open_farmbotlab", {})
 			else:
-				_status.text = "The FarmBot designer needs a world."
+				_status.text = "GrowBots needs a world."
 		"csplab":
 			# Hosted by Main, so it opens on every map (no location needed).
 			var main_cs := get_tree().current_scene if get_tree() != null else null

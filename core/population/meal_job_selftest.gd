@@ -7,7 +7,7 @@ extends SceneTree
 ##
 ##   Godot --headless --path . --script core/population/meal_job_selftest.gd
 
-const EXPECTED_CHECKS := 27
+const EXPECTED_CHECKS := 30
 
 var _checks := 0
 var _failed := 0
@@ -133,6 +133,42 @@ func _test_meal_plan() -> void:
 	var sim: Array = (ck["jobs"] as Array).filter(func(j): return bool(j["unattended"]))
 	_check("the simmer runs by itself", sim.size() == 1 and (sim[0]["crew"] as Array).is_empty()
 		and float(ck["makespan"]) > MealJobPlan.SIMMER_S)
+	var two := _two_prep_stations()
+	var tp := MealJobPlan.build(MealJobPlan.STEP_PREP, 32.0, 3, {"stations": two})
+	var tchops: Array = (tp["jobs"] as Array).filter(func(j): return str(j["kind"]) == "chop")
+	_check("two prep counters: the chops stand at prep#0 and prep#1",
+		tchops.size() >= 2 and str(tchops[0]["station"]) == "prep#0" and str(tchops[1]["station"]) == "prep#1")
+	var overlap_t := maxf(float(tchops[0]["t0"]), float(tchops[1]["t0"])) + 0.05
+	var both := overlap_t < float(tchops[0]["t1"]) and overlap_t < float(tchops[1]["t1"])
+	var at := CrewJobPlan.state_at(tp, overlap_t)
+	var spots: Array = []
+	for w in at["workers"]:
+		if str(w["activity"]) != "work":
+			continue
+		if int(w["job"]) == int(tchops[0]["id"]) or int(w["job"]) == int(tchops[1]["id"]):
+			spots.append(w["pos"])
+	var apart := spots.size() == 2 and Vector2(spots[0].x, spots[0].z).distance_to(
+		Vector2(spots[1].x, spots[1].z)) > CrewJobPlan.SIDE_STEP_M
+	_check("those two cooks stand farther apart than a side-step", both and apart)
+	var no_stove: Dictionary = MealJobPlan.default_stations().duplicate()
+	no_stove.erase("stove")
+	var blocked := MealJobPlan.build(MealJobPlan.STEP_COOK, 16.0, 1, {"stations": no_stove})
+	_check("no stove: the cook step is not scheduled",
+		(blocked["jobs"] as Array).is_empty() and float(blocked["makespan"]) == 0.0
+		and (blocked["blocked"] as Array).has("missing:stove"))
+
+
+func _two_prep_stations() -> Dictionary:
+	var base := MealJobPlan.default_stations()
+	var by := {}
+	for kind in ["store", "prep", "stove", "wash", "serve"]:
+		by[kind] = [(base[kind] as Dictionary).duplicate()]
+	var extra: Dictionary = (base["prep"] as Dictionary).duplicate()
+	var p: Vector3 = extra["pos"]
+	extra["pos"] = p + Vector3(-1.6, 0.0, 0.0)
+	extra["face"] = Vector3(extra["pos"].x, 0.0, MealJobPlan.COUNTER_Z - 1.0)
+	(by["prep"] as Array).append(extra)
+	return MealJobPlan.expand_stations(by)
 
 
 func _test_progress_map() -> void:

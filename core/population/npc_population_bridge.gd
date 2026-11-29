@@ -1950,6 +1950,10 @@ func _resolve_seat_spots(main: Node, registry: SpaceRegistry) -> void:
 		# AREA by its shower house.
 		if prop_id.is_empty() and stalled:
 			prop_id = str(space.get("bank_prop", ""))
+			if prop_id.is_empty():
+				prop_id = str(space.get("room_prop", ""))
+		elif prop_id.is_empty() and stype == "dining":
+			prop_id = str(space.get("room_prop", ""))
 		if prop_id.is_empty():
 			if stalled:
 				registry.set_stalls(sid, 0)
@@ -1972,6 +1976,8 @@ func _resolve_seat_spots(main: Node, registry: SpaceRegistry) -> void:
 			_bank_space[prop_id] = sid
 		elif VehicleBuilder.handles(prop.model_id):
 			spots = vehicle_spots(prop, str(tgt.get("role", "")), stype)
+		elif prop.model_id == SpaceRoomBuilder.MODEL_ID or stype == "dining":
+			spots = furniture_spots(prop)
 		elif stype == "restroom":
 			# Any other prop tagged a restroom (a player's own portable-toilet
 			# model, a privy): `units` stalls inside its footprint.
@@ -2124,7 +2130,10 @@ func _ensure_restroom_banks(main: Node, registry: SpaceRegistry) -> void:
 		if stype != "restroom" and stype != "shower":
 			continue
 		var tgt: Dictionary = space.get("target", {})
-		if str(tgt.get("kind", "")) != "area" or space.has("bank_prop"):
+		# room_prop is a designed room the player put in the area. Do not
+		# also drop a toilet bank or a shower house on top of it.
+		if str(tgt.get("kind", "")) != "area" or space.has("bank_prop") \
+				or not str(space.get("room_prop", "")).is_empty():
 			continue
 		var sid := str(space.get("id", ""))
 		var p: Variant = registry.cached_position(sid)
@@ -4397,6 +4406,13 @@ func _service_machine_chores(iid: String, engine: NpcPopulationEngine, model,
 		# A meal step is a small crew job (MealJobPlan): several cooks at
 		# once, the rota's cooks for the day getting first refusal.
 		if str(specs.get("role", "")) == "kitchen" and effect.get("op", "") == "recipe_step_done":
+			var meal_step := MealJobPlan.step_kind(step_id, label)
+			var krec := {}
+			if not prop_id.is_empty():
+				krec = PlacedPropService.get_prop_record(main, prop_id)
+			var kstations := SpaceDesign.stations_for_record(krec)
+			if not MealJobPlan.missing_primary(meal_step, kstations).is_empty():
+				continue
 			var info := MealJobPlan.recipe_info(specs)
 			var crew := MealJobPlan.crew_for(float(info["servings"]))
 			for st in info["steps"]:

@@ -171,6 +171,10 @@ func _poll_status() -> void:
 
 
 func _stations() -> Dictionary:
+	if _prop != null and _main != null:
+		var rec := PlacedPropService.get_prop_record(_main, _prop.prop_id)
+		if rec.has("space_spec"):
+			return SpaceDesign.stations_for_record(rec)
 	if _model != null and _model.has_meta("stations"):
 		return _model.get_meta("stations")
 	return MealJobPlan.default_stations()

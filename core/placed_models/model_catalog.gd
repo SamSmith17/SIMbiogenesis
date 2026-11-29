@@ -266,7 +266,12 @@ static func instantiate(model_id: String, extras: Dictionary = {}) -> Node3D:
 	if model_id == WasteBinBuilder.MODEL_ID:
 		return WasteBinBuilder.build_node(extras.get("bin_spec", {}) as Dictionary)
 	if model_id == CampKitchenBuilder.MODEL_ID:
-		return CampKitchenBuilder.build_node(extras.get("kitchen_spec", {}) as Dictionary)
+		var ks: Dictionary = (extras.get("kitchen_spec", {}) as Dictionary).duplicate()
+		if extras.has("space_spec"):
+			ks["space_spec"] = extras["space_spec"]
+		return CampKitchenBuilder.build_node(ks)
+	if model_id == SpaceRoomBuilder.MODEL_ID:
+		return SpaceRoomBuilder.build_node(extras)
 	if model_id == SiteGateBuilder.MODEL_ID:
 		return SiteGateBuilder.build_node(extras)
 	if model_id == ForkliftBuilder.MODEL_ID:
@@ -617,6 +622,12 @@ static func _shipped_models() -> Array[Dictionary]:
 		{"id": "camp_kitchen", "label": "Camp kitchen",
 			"procedural": true, "preserve_scale": true, "category": "structures",
 			"target_height_m": 2.4},
+		# Procedural room: dining chairs or a laundry pair, optionally inside
+		# a shed (SpaceRoomBuilder). A toilet bank and a shower house stay
+		# their own models. Placing a dining room tags a dining space.
+		{"id": "space_room", "label": "Room",
+			"procedural": true, "preserve_scale": true, "category": "structures",
+			"target_height_m": 2.6},
 		# Procedural SITE GATE: where the camp's living vehicles drive in
 		# (VehicleDrive, TerrainLoader.schedule_vehicle_arrivals). Vehicles
 		# pass through it heading its forward (-Z).
