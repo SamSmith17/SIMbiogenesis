@@ -20,7 +20,7 @@ func _init() -> void:
 		"Site Report → Time use; the dashboard's work line"])
 	button = "Community schedule → Balance"
 	world = "closedloop"
-	budget_s = 200.0
+	budget_s = 180.0
 	hour = 23.5
 	blurb = ("Each person's time is counted by what they are doing at every tick: " +
 		"sleeping, at the toilet, washing, eating, working, walking, queueing, at a " +

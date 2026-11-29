@@ -60,10 +60,6 @@ func run(ctx: TourContext) -> void:
 	await ctx.wait(2.0)
 	if not ctx.require(not _pid.is_empty(), "an Earthship is placed"):
 		return
-	var _cut := OS.get_environment("ECP_CUT")
-	if _cut == "place":
-		await ctx.wait(20.0)
-		return
 	var d: Dictionary = ed.call("solve", spec)
 	var fr: Dictionary = d["frame"]
 	var grade := ctx.ground_y(at3.x, at3.z + float(fr["z_front"]) + 12.0)
@@ -73,13 +69,7 @@ func run(ctx: TourContext) -> void:
 	ctx.caption("Placed: the ground opens over the rooms, earth climbs the back to the roof", 3.0)
 	await ctx.fly([[Vector3(at3.x + 16.0, grade + 11.0, at3.z + 24.0), Vector3(at3.x, grade, at3.z - 1.0)]], 3.0)
 	await ctx.wait(1.5)
-	if _cut == "noshot":
-		await ctx.wait(20.0)
-		return
 	await ctx.shot("earthship_outside", true)
-	if _cut == "outside":
-		await ctx.wait(20.0)
-		return
 	ctx.release_camera()
 	ctx.player.global_position = Vector3(ex, grade + 0.4, at3.z + ramp_top)
 	ctx.player.velocity = Vector3.ZERO
@@ -96,9 +86,6 @@ func run(ctx: TourContext) -> void:
 	await ctx.wait(0.8)
 	ctx.caption("The greenhouse: glass to the sun, the rooms behind, below the ground outside", 3.5)
 	await ctx.turn_player(-12.0, 2.0)
-	if _cut == "nohero":
-		await ctx.wait(20.0)
-		return
 	await ctx.hero(true)
 	await ctx.wait(1.0)
 
