@@ -114,7 +114,25 @@ static func _props(view: Node, main: Node, rows: Array) -> void:
 		var pos := Vector3(float(r.get("x", 0.0)), float(r.get("y", 0.0)), float(r.get("z", 0.0)))
 		var nm := str(ModelCatalog.find(mid).get("label", mid.capitalize()))
 		var add := Callable()
-		if mid == PvArrayBuilder.MODEL_ID and view.has_method("bind_pv_array_prop"):
+		# A placed STRUCTURE design (dome, rack, room, Linkage frame…) joins
+		# the graph as its structure node; a Linkage frame or a toroid keeps
+		# its solar array too (plan "One library").
+		var did := DesignerRegistry.for_record(r)
+		var sdesign := not did.is_empty() and DesignerRegistry.kind_of(did) == "structure" \
+			and r.get(str(DesignerRegistry.info(did).get("key", ""))) is Dictionary
+		if sdesign:
+			var spec_v: Variant = r.get(str(DesignerRegistry.info(did).get("key", "")))
+			var label := str(r.get("label", (spec_v as Dictionary).get("name", "")))
+			nm = "%s · %s" % [label, str(DesignerRegistry.info(did).get("label", ""))] if not label.is_empty() \
+				else str(DesignerRegistry.info(did).get("label", nm))
+		if sdesign and view.has_method("add_structure_node_for_prop"):
+			add = func() -> bool:
+				if mid == LinkageStructureBuilder.MODEL_ID:
+					PlacedPropService.seed_linkage_graph(main, pid)
+				elif mid == ToroidLabBuilder.MODEL_ID:
+					PlacedPropService.seed_toroid_graph(main, pid)
+				return not str(view.call("add_structure_node_for_prop", pid, r, did)).is_empty()
+		elif mid == PvArrayBuilder.MODEL_ID and view.has_method("bind_pv_array_prop"):
 			add = func() -> bool: return not str(view.call("bind_pv_array_prop", pid)).is_empty()
 		elif mid == LinkageStructureBuilder.MODEL_ID:
 			add = func() -> bool:

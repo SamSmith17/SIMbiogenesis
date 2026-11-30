@@ -36,6 +36,7 @@ const ACCENTS := {
 	"processor": Color(0.70, 0.58, 0.95),
 	"resource": Color(0.30, 0.66, 0.98),
 	"compound": Color(0.56, 0.62, 0.78),
+	"structure": Color(0.78, 0.66, 0.48),
 }
 
 const ICONS := {
@@ -43,6 +44,7 @@ const ICONS := {
 	"battery": "battery", "smartbattery": "battery", "controller": "cpu",
 	"appliance": "plug", "acload": "plug", "processor": "hammer",
 	"resource": "droplet", "compound": "layers",
+	"structure": "house",
 }
 
 ## Small-caps type chip text per type ("" = no chip).
@@ -50,6 +52,7 @@ const CHIPS := {
 	"panel": "PV", "wind": "WIND", "hydro": "HYDRO", "battery": "BATTERY",
 	"smartbattery": "BATTERY", "controller": "CONTROLLER", "appliance": "LOAD",
 	"acload": "LOAD", "processor": "MACHINE", "compound": "GROUP",
+	"structure": "STRUCTURE",
 }
 
 

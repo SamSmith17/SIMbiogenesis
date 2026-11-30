@@ -32,6 +32,13 @@ static func resolved_handles(item: Dictionary, static_handles: Dictionary) -> Ar
 				custom = item.get("handles", []) as Array
 		return custom
 	var itype: String = str(item.get("type", ""))
+	if itype == "structure":
+		# A designed structure has no power or flow of its own; a roof that
+		# catches rain gives it one water outlet (the structure's rain store).
+		var sspecs: Dictionary = item.get("specs", {}) as Dictionary
+		if float(sspecs.get("roof_m2", 0.0)) > 0.0:
+			return [{"id": "water_out", "polarity": "resource", "resource_kind": "water", "rx": 0.5, "ry": 1.0}]
+		return []
 	var specs: Dictionary = (item.get("specs", {}) as Dictionary).duplicate(true)
 	if itype == "processor":
 		ResourceKinds.new().migrate_processor_specs(specs)

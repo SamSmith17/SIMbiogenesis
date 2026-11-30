@@ -24,7 +24,7 @@ extends RefCounted
 ## ports keep their places on the circle.
 
 const TYPES := ["panel", "battery", "smartbattery", "controller", "appliance", "acload",
-	"wind", "hydro", "processor", "resource", "compound"]
+	"wind", "hydro", "processor", "resource", "compound", "structure"]
 
 
 static func handles(itype: String) -> bool:
@@ -67,6 +67,8 @@ static func for_item(item: Dictionary, ctx: Dictionary) -> Dictionary:
 			_tank(spec, item, specs)
 		"compound":
 			_group(spec, specs, ctx)
+		"structure":
+			_structure(spec, specs)
 	return spec
 
 
@@ -89,6 +91,39 @@ static func _gap(spec: Dictionary, specs: Dictionary) -> void:
 	else:
 		spec["footer"] = "Nothing coming in yet"
 		spec["footer_color"] = GraphTheme.TEXT_MUTED
+
+
+## A designed structure (dome, rack, furniture, building, room, container):
+## its picture, who it sleeps or how big it is, what it cost.
+static func _structure(spec: Dictionary, specs: Dictionary) -> void:
+	if _has_model(specs):
+		spec["media"] = "preview"
+	var kind := str(specs.get("structure_kind", ""))
+	if not kind.is_empty():
+		spec["chip"] = kind.to_upper()
+	var sleeps := int(specs.get("sleeps", 0))
+	var floor_m2 := float(specs.get("floor_m2", 0.0))
+	if sleeps > 0:
+		spec["hero"] = I18n.f("Sleeps {n}", {"n": str(sleeps)})
+	elif floor_m2 > 0.0:
+		spec["hero"] = UiText.num(floor_m2, "m²")
+	else:
+		spec["hero"] = ""
+	var bits: Array = []
+	if sleeps > 0 and floor_m2 > 0.0:
+		bits.append(UiText.num(floor_m2, "m²"))
+	var cost := float(specs.get("cost_usd", 0.0))
+	if cost > 0.0:
+		bits.append("$" + UiText.thousands(roundi(cost)))
+	var kg := float(specs.get("packed_mass_kg", 0.0))
+	if kg > 0.0:
+		bits.append(I18n.f("packs to {kg}", {"kg": UiText.num(kg, "kg")}))
+	spec["sub"] = " · ".join(bits)
+	if str(specs.get("bound_prop_id", "")).is_empty():
+		spec["footer"] = "Not placed yet"
+		spec["footer_color"] = GraphTheme.TEXT_MUTED
+	else:
+		spec["footer"] = "Standing on the site"
 
 
 static func _wired(ctx: Dictionary, iid: String, handle: String) -> bool:
