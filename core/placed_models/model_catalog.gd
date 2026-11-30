@@ -205,6 +205,8 @@ static func instantiate(model_id: String, extras: Dictionary = {}) -> Node3D:
 		return TcBuilder.build_node(tc_spec, "TriClampAssembly", {"pieces": bool(extras.get("pieces", false))})
 	if EspBuilder.handles(model_id):
 		return EspBuilder.build_node(extras.get("esp_spec", {}) as Dictionary, "EspBoard")
+	if model_id == DisplayBuilder.MODEL_ID:
+		return DisplayBuilder.build_node(extras.get("display_spec", {}) as Dictionary, "Display")
 	if model_id == BankBuilder.MODEL_ID:
 		return BankBuilder.build_node(extras.get("battery_bank_spec", {}) as Dictionary, "BatteryBank")
 	if model_id == NetPlace.DEVICE_MODEL_ID:
@@ -847,6 +849,11 @@ static func _shipped_models() -> Array[Dictionary]:
 		# board on a stake with its parts (record key esp_spec); its runtime
 		# (EspLabRuntime) is the board's twin reading the world.
 		{"id": "esplab_board", "label": "ESP sensor board (designed)",
+			"procedural": true, "preserve_scale": true, "category": "tools"},
+		# A screen or projector from the Display Lab (DisplayBuilder; record key
+		# display_spec). Its runtime (DisplayLabRuntime) lights the screen and the
+		# room, and lays a projector's picture on the wall it faces.
+		{"id": "displaylab_display", "label": "Screen or projector (designed)",
 			"procedural": true, "preserve_scale": true, "category": "tools"},
 		{"id": "csplab_concentrator", "label": "Solar concentrator (designed)",
 			"procedural": true, "preserve_scale": true, "category": "structures"},

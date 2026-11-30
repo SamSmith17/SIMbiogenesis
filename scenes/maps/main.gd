@@ -977,6 +977,8 @@ var ctrllab_ui : Control = null
 const CTRLLAB_MODAL_SCRIPT := preload( "res://scenes/ui/ctrllab_modal.gd" )
 var netlab_ui : Control = null
 const NETLAB_MODAL_SCRIPT := preload( "res://scenes/ui/netlab_modal.gd" )
+var displaylab_ui : Control = null
+const DISPLAYLAB_MODAL_SCRIPT := preload( "res://scenes/ui/displaylab_modal.gd" )
 var material_library_ui : Control = null
 const MATERIAL_LIBRARY_MODAL_SCRIPT := preload( "res://scenes/ui/material_library_modal.gd" )
 const NPC_ANIM_EDITOR_SCRIPT := preload( "res://scenes/ui/npc_anim_editor.gd" )
@@ -5600,6 +5602,38 @@ func open_netlab( opts: Dictionary = {} ) -> Control :
 		return null
 	netlab_ui.call( "open", opts )
 	return netlab_ui
+
+
+## The Display Lab (scenes/ui/displaylab_modal.gd), on its own CanvasLayer
+## above the graph.
+func _setup_displaylab_ui() -> void :
+	var ui_layer := get_node_or_null( "UILayer" )
+	if ui_layer == null :
+		return
+	var existing_layer := ui_layer.get_node_or_null( "DisplayLabLayer" )
+	if existing_layer != null :
+		displaylab_ui = existing_layer.get_node_or_null( "DisplayLabModal" ) as Control
+		return
+	var layer := CanvasLayer.new()
+	layer.name = "DisplayLabLayer"
+	layer.layer = UITheme.LAYER_MODAL + 1
+	ui_layer.add_child( layer )
+	var ui := Control.new()
+	ui.name = "DisplayLabModal"
+	ui.set_anchors_and_offsets_preset( Control.PRESET_FULL_RECT )
+	ui.set_script( DISPLAYLAB_MODAL_SCRIPT )
+	layer.add_child( ui )
+	displaylab_ui = ui
+
+
+## Open the Display Lab. opts: {rig, spec, prop_id, graph_item_id}.
+func open_displaylab( opts: Dictionary = {} ) -> Control :
+	if not is_instance_valid( displaylab_ui ) :
+		_setup_displaylab_ui()
+	if not is_instance_valid( displaylab_ui ) :
+		return null
+	displaylab_ui.call( "open", opts )
+	return displaylab_ui
 
 
 func _setup_material_library_ui() -> void :
