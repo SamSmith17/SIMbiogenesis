@@ -30,6 +30,9 @@ var _body: VBoxContainer = null
 var _scroll: ScrollContainer = null
 var _empty: Control = null
 var _status: Label = null
+## Library page showing one designer's designs ("" = everything). Typing or
+## a section chip clears it.
+var _designer_only := ""
 var _thumbs: ThumbRenderer = null
 
 ## The page's sections, in order. `big` cards carry a picture on top.
@@ -38,7 +41,7 @@ const SECTIONS := [
 	{"id": "Spaces", "icon": "house", "big": true, "note": "Rooms people cook, eat, wash and work in"},
 	{"id": "Structures", "icon": "box", "big": true, "note": "Ready-made things to place in the world"},
 	{"id": "Vehicles", "icon": "truck", "big": true, "note": "Place one, walk up and drive"},
-	{"id": "Graph nodes", "icon": "workflow", "big": false, "note": "Parts of the systems graph"},
+	{"id": "Library", "icon": "layers", "big": false, "note": "Everything you can add: graph parts and every designer's designs, as one list"},
 	{"id": "Vegetation", "icon": "trees", "big": false, "note": "Paint plants and tune how they look"},
 	{"id": "Buildings", "icon": "house", "big": false, "note": "The map's buildings"},
 ]
@@ -46,15 +49,15 @@ const CARD_W := 232.0
 const PIC_H := 124.0
 const ROW_W := 352.0
 
-## A picture for each graph category with no 3D model.
-const CATEGORY_ICONS := {
-	"pbis": "globe", "my_components": "layers", "supernodes": "layers", "panels": "sun",
-	"wind": "wind", "hydro": "waves", "batteries": "battery", "controllers": "cpu",
-	"appliances": "plug", "habitats": "users", "processors": "workflow", "csp": "sun",
-	"tools": "wrench", "resources": "droplet", "catchments": "cloud-rain", "plants": "sprout",
-	"monitors": "gauge",
+## Designer card kind → DesignerRegistry id (its presets in the Library).
+const DESIGNER_IDS := {
+	"building_designer": "building", "pallet_rack": "pallet_rack", "flatpack": "flatpack",
+	"domelab": "domelab", "toroidlab": "toroidlab", "linkage_lab": "linkage", "pvlab": "pvlab",
+	"csplab": "csplab", "batterylab": "batterylab", "ctrllab": "ctrllab", "netlab": "netlab",
+	"farmbotlab": "farmbotlab", "windlab": "windlab", "peltonlab": "peltonlab", "gantrylab": "gantrylab",
+	"tclab": "tclab", "esplab": "esplab", "greenhouse": "greenhouse", "earthship": "earthship",
+	"intermodal": "intermodal", "vehiclelab": "vehiclelab",
 }
-
 
 func _ready() -> void:
 	visible = false
@@ -104,6 +107,7 @@ func open(tab: String = "") -> void:
 				break
 	if _search != null:
 		_search.text = ""
+	_set_designer_only("")
 	_show_sections()
 	if _search != null:
 		_search.grab_focus()
@@ -172,7 +176,9 @@ func _build_ui() -> void:
 	_search.clear_button_enabled = true
 	_search.right_icon = UiIcons.icon("search", 14)
 	_search.custom_minimum_size.x = 420
-	_search.text_changed.connect(func(_t: String) -> void: _show_sections())
+	_search.text_changed.connect(func(_t: String) -> void:
+		_set_designer_only("")
+		_show_sections())
 	header.add_child(_search)
 	var gap := Control.new()
 	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -192,6 +198,7 @@ func _build_ui() -> void:
 		b.pressed.connect(func() -> void:
 			_section = sid
 			_search.text = ""
+			_set_designer_only("")
 			_show_sections())
 		chips.add_child(b)
 		_chips[sid] = b
@@ -214,7 +221,24 @@ func _build_ui() -> void:
 
 
 func _designer(kind: String, label: String, detail: String, model_id: String, icon: String = "pencil") -> Dictionary:
-	return {"kind": kind, "label": label, "detail": detail, "pic_model": model_id, "icon": icon, "verb": "Design…"}
+	var e := {"kind": kind, "label": label, "detail": detail, "pic_model": model_id, "icon": icon, "verb": "Design…"}
+	var did := str(DESIGNER_IDS.get(kind, ""))
+	if not did.is_empty():
+		e["designer_id"] = did
+		e["presets_n"] = DesignerRegistry.presets(did).size()
+	return e
+
+
+## The words under a Library card with no blurb.
+func _lib_detail(e: Dictionary) -> String:
+	if str(e.get("coverage", "")) == "none":
+		var miss := str(e.get("missing", ""))
+		return I18n.f("No 3D model yet · needs {designer}", {"designer": str(LibraryCatalog.MISSING_WORDS.get(miss, miss))}) \
+			if not miss.is_empty() else "No 3D model yet"
+	var did := str(e.get("designer", ""))
+	if not did.is_empty():
+		return str(DesignerRegistry.info(did).get("label", did))
+	return LibraryCatalog.category_label(str(e.get("category", "")))
 
 
 func _populate() -> void:
@@ -234,28 +258,22 @@ func _populate() -> void:
 			"detail": "The building under the crosshair (B), or start a new house."},
 	]
 
-	var graph: Array = []
-	for cat in ComponentPresets.CATEGORIES:
-		var cid := str(cat.get("id", ""))
-		var clabel := str(cat.get("label", cid))
-		for p in ComponentPresets.presets_for_category(cid):
-			if not (p is Dictionary):
-				continue
-			var pd: Dictionary = p
-			var specs: Dictionary = pd.get("specs", {}) as Dictionary
-			var mid := str(specs.get("model_id", ""))
-			graph.append({
-				"kind": "graph_preset",
-				"label": str(pd.get("label", "?")),
-				"group": clabel,
-				"detail": _graph_detail(pd, clabel),
-				"preset": pd,
-				"model_id": mid,
-				"pic_model": mid,
-				"icon": str(CATEGORY_ICONS.get(cid, "workflow")),
-				"verb": "Add to graph",
-			})
-	_entries["Graph nodes"] = graph
+	var lib: Array = []
+	for le in LibraryCatalog.listed():
+		var led: Dictionary = le
+		var cat_lbl := LibraryCatalog.category_label(str(led["category"]))
+		var place_first := (led.get("preset", {}) as Dictionary).is_empty()
+		lib.append({
+			"kind": "lib_entry", "entry": led,
+			"label": str(led["label"]),
+			"group": "%s · %s" % [cat_lbl, str(led.get("group", ""))] if str(led.get("group", "")) != cat_lbl else cat_lbl,
+			"detail": str(led.get("detail", "")) if not str(led.get("detail", "")).is_empty() else _lib_detail(led),
+			"model_id": str(led.get("model_id", "")),
+			"designer": str(led.get("designer", "")),
+			"icon": LibraryCatalog.category_icon(str(led["category"])),
+			"verb": "Place" if place_first else "Add to graph",
+		})
+	_entries["Library"] = lib
 
 	var veg: Array = [
 		{"kind": "veg_paint", "label": "Paint vegetation", "verb": "Open", "icon": "sprout",
@@ -364,6 +382,8 @@ func _populate() -> void:
 			continue
 		seen[mid] = true
 		var cat := str(m.get("category", ""))
+		if not DesignerRegistry.for_model(mid).is_empty() and PlacedVehicle.profile_for_model(mid).is_empty():
+			continue
 		if not PlacedVehicle.profile_for_model(mid).is_empty():
 			vehicles.append({
 				"kind": "structure",
@@ -391,15 +411,9 @@ func _populate() -> void:
 	_status.text = ""
 
 
-func _graph_detail(preset: Dictionary, category: String) -> String:
-	var specs: Dictionary = preset.get("specs", {}) as Dictionary
-	var bits: PackedStringArray = [category]
-	if not str(specs.get("model_id", "")).is_empty():
-		bits.append("has a 3D model")
-	return " · ".join(bits)
-
-
 func _entry_matches(e: Dictionary, q: String) -> bool:
+	if e.has("entry") and LibraryCatalog.matches(e["entry"] as Dictionary, q):
+		return true
 	for key in ["label", "detail", "model_id", "species", "kind", "group"]:
 		if q in str(e.get(key, "")).to_lower():
 			return true
@@ -423,6 +437,8 @@ func _show_sections() -> void:
 		var sid := str(sec["id"])
 		(_chips[sid] as Button).set_pressed_no_signal(q.is_empty() and sid == _section)
 		var want := sid == _section if q.is_empty() else true
+		if not _designer_only.is_empty():
+			want = sid == "Library"
 		if not want:
 			if _sections.has(sid):
 				((_sections[sid] as Dictionary)["box"] as Control).visible = false
@@ -433,6 +449,8 @@ func _show_sections() -> void:
 		for card in st["cards"]:
 			var e: Dictionary = (card as Control).get_meta("entry")
 			var ok := true
+			if not _designer_only.is_empty():
+				ok = str(((e.get("entry", {}) as Dictionary)).get("designer", "")) == _designer_only
 			for w in words:
 				if not _entry_matches(e, w):
 					ok = false
@@ -510,6 +528,18 @@ func _picture(e: Dictionary, size: Vector2, icon_px: int) -> Control:
 	ico.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	holder.add_child(ico)
 	var kind := str(e.get("kind", ""))
+	if kind == "lib_entry":
+		var le: Dictionary = e["entry"]
+		var lkey := LibraryCatalog.thumb_key(le)
+		if _thumbs != null and not lkey.is_empty():
+			var ltr := TextureRect.new()
+			ltr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			ltr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			ltr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			holder.add_child(ltr)
+			ltr.draw.connect(func() -> void: ico.visible = ltr.texture == null)
+			_thumbs.request(lkey, LibraryCatalog.model_builder(le), ltr)
+		return holder
 	var mid := str(e.get("pic_model", ""))
 	var custom := _THUMBS.has(kind)
 	if _thumbs != null and (custom or not mid.is_empty()):
@@ -566,14 +596,51 @@ func _make_card(e: Dictionary, big: bool) -> Control:
 	detail.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var verbs := HBoxContainer.new()
 	verbs.add_theme_constant_override("separation", UITheme.SPACE_XS)
-	var main_verb := _verb_button(str(e.get("verb", "Open")), true, func() -> void: _activate(e, false))
+	# A row card (not big) keeps its name: the main verb is short and Place /
+	# Edit are icons with their words in the tooltip.
+	var verb_text := str(e.get("verb", "Open"))
+	if not big and verb_text == "Add to graph":
+		verb_text = "Add"
+	var main_verb := _verb_button(verb_text, true, func() -> void: _activate(e, false))
 	main_verb.name = "verb"
+	if verb_text != str(e.get("verb", "Open")):
+		main_verb.tooltip_text = "Add it to the graph"
 	verbs.add_child(main_verb)
-	if str(e.get("kind", "")) == "graph_preset" and _entry_can_place(e):
-		var pb := _verb_button("Place", false, func() -> void: _activate(e, true))
-		pb.name = "place"
-		pb.tooltip_text = "Place it in the world; its node joins the graph"
-		verbs.add_child(pb)
+	if str(e.get("kind", "")) == "lib_entry":
+		var le2: Dictionary = e["entry"]
+		if not (le2.get("preset", {}) as Dictionary).is_empty() and _entry_can_place(e):
+			var place_tip := "Place it in the world; its node joins the graph"
+			var on_place := func() -> void: _activate(e, true)
+			var pb: Button = null
+			if big:
+				pb = _verb_button("Place", false, on_place)
+			else:
+				pb = IconButton.make("map-pin", place_tip, on_place)
+				pb.flat = false
+				UITheme.style_button(pb)
+			pb.name = "place"
+			pb.tooltip_text = place_tip
+			verbs.add_child(pb)
+		if not str(le2.get("designer", "")).is_empty():
+			var edit_tip := I18n.f("Open it in the designer ({designer})",
+				{"designer": str(DesignerRegistry.info(str(le2["designer"])).get("label", ""))})
+			var on_edit := func() -> void: _edit_lib_entry(le2)
+			var eb: Button = null
+			if big:
+				eb = _verb_button("Edit…", false, on_edit)
+			else:
+				eb = IconButton.make("pencil", edit_tip, on_edit)
+				eb.flat = false
+				UITheme.style_button(eb)
+			eb.name = "edit"
+			eb.tooltip_text = edit_tip
+			verbs.add_child(eb)
+	if int(e.get("presets_n", 0)) > 0:
+		var np := _verb_button(I18n.f("{n} designs", {"n": str(int(e["presets_n"]))}), false,
+			func() -> void: _show_designer_presets(str(e["designer_id"])))
+		np.name = "presets"
+		np.tooltip_text = "See this designer's designs in the Library"
+		verbs.add_child(np)
 	if big:
 		var col := VBoxContainer.new()
 		col.add_theme_constant_override("separation", UITheme.SPACE_XS)
@@ -628,10 +695,8 @@ func _entry_can_place(e: Dictionary) -> bool:
 	var kind := str(e.get("kind", ""))
 	if kind in ["structure", "starshade_place"]:
 		return true
-	if kind == "graph_preset":
-		# Any non-component graph preset can be placed (a bespoke GLB if it has
-		# one, else a gray-box placeholder).
-		return not _preset_is_component(e.get("preset", {}) as Dictionary)
+	if kind == "lib_entry":
+		return not _preset_is_component((e["entry"] as Dictionary).get("preset", {}) as Dictionary)
 	return false
 
 
@@ -653,14 +718,17 @@ func _activate(e: Dictionary, force_place: bool) -> void:
 			if _loader != null and _loader.has_method("get_building_focus_idx"):
 				bidx = int(_loader.call("get_building_focus_idx"))
 			_open_building(bidx if bidx >= 0 else -1)
-		"graph_preset":
-			var preset: Dictionary = e.get("preset", {}) as Dictionary
-			# Place button, or double-click on any placeable preset (bespoke GLB
-			# or gray-box placeholder) → world placement.
-			if force_place:
-				_place_graph_preset(preset)
+		"lib_entry":
+			var le3: Dictionary = e["entry"]
+			var why := ""
+			if force_place or (le3.get("preset", {}) as Dictionary).is_empty():
+				why = LibraryActions.place(get_tree(), le3)
 			else:
-				_spawn_graph_preset(preset)
+				why = LibraryActions.add_to_graph(get_tree(), le3)
+			if why.is_empty():
+				close()
+			else:
+				_status.text = why
 		"veg_paint":
 			_open_veg_paint()
 		"veg_tune", "veg_species":
@@ -837,6 +905,49 @@ func _activate(e: Dictionary, force_place: bool) -> void:
 			_status.text = "Unknown entry"
 
 
+func _edit_lib_entry(le: Dictionary) -> void:
+	var tree := get_tree()
+	close()
+	var why := LibraryActions.edit(tree, le)
+	if not why.is_empty():
+		open("Library")
+		_status.text = why
+
+
+## The Library page showing one designer's designs.
+func _show_designer_presets(designer_id: String) -> void:
+	_section = "Library"
+	if _search != null:
+		_search.set_block_signals(true)
+		_search.text = ""
+		_search.set_block_signals(false)
+	_set_designer_only(designer_id)
+	_show_sections()
+
+
+## Open on one designer's designs (a designer's "Find in library").
+func show_designer(designer_id: String) -> void:
+	_show_designer_presets(designer_id)
+
+
+func designer_only() -> String:
+	return _designer_only
+
+
+func _set_designer_only(designer_id: String) -> void:
+	_designer_only = designer_id
+	if _status == null:
+		return
+	if designer_id.is_empty():
+		if _status.has_meta("designer_note"):
+			_status.text = ""
+			_status.remove_meta("designer_note")
+		return
+	_status.set_meta("designer_note", true)
+	_status.text = I18n.f("Showing the {designer} designs · type or pick a section to see everything",
+		{"designer": str(DesignerRegistry.info(designer_id).get("label", designer_id))})
+
+
 func _open_building(building_idx: int) -> void:
 	if _loader != null and _loader.has_method("open_building_builder"):
 		_loader.call("open_building_builder", building_idx)
@@ -872,36 +983,6 @@ func _place_structure(model_id: String) -> void:
 	if model_id.is_empty():
 		_status.text = "Missing model id"
 		return
-	if model_id == PalletRackBuilder.MODEL_ID:
-		if _loader != null and _loader.has_method("open_pallet_rack_builder"):
-			_loader.call("open_pallet_rack_builder")
-			close()
-			return
-	if model_id == FlatpackBuilder.MODEL_ID:
-		if _loader != null and _loader.has_method("open_flatpack_designer"):
-			_loader.call("open_flatpack_designer")
-			close()
-			return
-	if model_id == DomeLabBuilder.MODEL_ID:
-		if _loader != null and _loader.has_method("open_domelab"):
-			_loader.call("open_domelab")
-			close()
-			return
-	if model_id == ToroidLabBuilder.MODEL_ID:
-		if _loader != null and _loader.has_method("open_toroidlab"):
-			_loader.call("open_toroidlab")
-			close()
-			return
-	if model_id == PvLabBuilder.MODEL_ID or model_id == PvArrayBuilder.MODEL_ID:
-		if _loader != null and _loader.has_method("open_pvlab"):
-			_loader.call("open_pvlab")
-			close()
-			return
-	if model_id == GantryLabBuilder.MODEL_ID:
-		if _loader != null and _loader.has_method("open_gantrylab"):
-			_loader.call("open_gantrylab")
-			close()
-			return
 	if _loader != null and _loader.has_method("begin_structure_placement"):
 		if bool(_loader.call("begin_structure_placement", model_id)):
 			close()
@@ -921,55 +1002,3 @@ func _place_structure(model_id: String) -> void:
 	elif _loader != null and _loader.has_method("notify_external_placement_started"):
 		_loader.call("notify_external_placement_started", r)
 	close()
-
-
-func _spawn_graph_preset(preset: Dictionary) -> void:
-	if preset.is_empty():
-		return
-	var sgv := _find_system_graph()
-	if sgv == null:
-		_status.text = "System graph missing from scene"
-		return
-	if not bool(sgv.visible):
-		if sgv.has_method("toggle"):
-			sgv.call("toggle")
-		elif sgv.has_method("set_open"):
-			sgv.call("set_open", true)
-	if sgv.has_method("_spawn_at_canvas_center"):
-		sgv.call("_spawn_at_canvas_center", preset)
-		_status.text = I18n.f("Spawned {label} on the graph", {"label": str(preset.get("label", "?"))})
-		close()
-		return
-	_status.text = "Could not spawn graph preset"
-
-
-func _place_graph_preset(preset: Dictionary) -> void:
-	if preset.is_empty():
-		return
-	# Components can't be placed as a single prop — spawn the subgraph instead.
-	if _preset_is_component(preset):
-		_spawn_graph_preset(preset)
-		return
-	var sgv := _find_system_graph()
-	# Route through the graph view (defaults an empty model_id to a gray-box
-	# placeholder + binds the spawned node to the placed prop — F/D).
-	if sgv != null and sgv.has_method("_on_lib_place_model_requested"):
-		sgv.call("_on_lib_place_model_requested", preset)
-		close()
-		return
-	# Fallback: only a real GLB can be placed without the graph view.
-	var specs: Dictionary = preset.get("specs", {}) as Dictionary
-	if str(specs.get("model_id", "")).is_empty():
-		_spawn_graph_preset(preset)
-		return
-	_place_structure(str(specs.get("model_id", "")))
-
-
-func _find_system_graph() -> Node:
-	var main := get_tree().current_scene if get_tree() != null else null
-	if main == null:
-		return null
-	var sgv := ServiceLocator.graph()
-	if sgv == null:
-		sgv = main.find_child("SystemGraphView", true, false)
-	return sgv

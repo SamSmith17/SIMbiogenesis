@@ -940,38 +940,19 @@ func _rebuild_dynamic_sections() -> void:
 
 	if ModelCatalog.is_starshade_model(mid):
 		_button("StarShade design…", "Swap the design and reseed its graph", _model_btns, _on_starshade)
-	if mid == PalletRackBuilder.MODEL_ID:
-		_button("Edit rack…", "The parametric pallet-rack builder, bound to this rack", _model_btns, _on_pallet_rack)
-	if mid == BuildingFeatures.MODEL_ID:
-		_button("Edit building…", "The building designer, bound to this house", _model_btns, _on_building)
-	if mid == FlatpackBuilder.MODEL_ID:
-		_button("Edit furniture…", "The flat-pack furniture designer, bound to this piece", _model_btns,
-			_on_flatpack)
-	if mid == DomeLabBuilder.MODEL_ID:
-		_button("Edit dome…", "The dome & zome designer, bound to this structure", _model_btns, _on_domelab)
-	if mid == EarthshipBuilder.MODEL_ID:
-		_button("Edit Earthship…", "The Earthship designer, bound to this one (its earthworks follow the design)",
-			_model_btns, _on_earthship)
-	if mid == ShowerHouseBuilder.MODEL_ID:
-		_button("Edit shower house…", "The shower house designer, bound to this house (stalls, roof tank, lights)",
-			_model_btns, _on_shower_house)
-	if mid == ToiletBankBuilder.MODEL_ID:
-		_button("Edit restroom…", "Stalls and style, bound to this bank",
-			_model_btns, _on_restroom)
-	if mid == CampKitchenBuilder.MODEL_ID:
-		_button("Edit kitchen…", "Counters the cooks stand at",
-			_model_btns, _on_kitchen)
-	if mid == SpaceRoomBuilder.MODEL_ID:
-		_button("Edit room…", "The room designer, bound to this room",
-			_model_btns, _on_space_room)
-	if mid == GreenhouseBuilder.MODEL_ID:
-		_button("Edit greenhouse…", "The greenhouse designer, bound to this one (its beds, gantries and lights follow the design)",
-			_model_btns, _on_greenhouse)
-	elif not str(_rec.get(GreenhouseParts.KEY, "")).is_empty():
+	# ONE "Edit in <designer>…" for whatever designer made it (plan "One
+	# library"): DesignerRegistry names the designer, `_open_designer` opens
+	# it bound to this prop.
+	var did := _designer_for_record()
+	if not did.is_empty():
+		var dinfo := DesignerRegistry.info(did)
+		var eb := _button(I18n.f("Edit in {designer}…", {"designer": str(dinfo.get("label", did))}),
+			"Open its designer on this one. Apply rebuilds it here.", _model_btns, _on_open_designer)
+		eb.name = "edit_in_designer"
+	if mid != GreenhouseBuilder.MODEL_ID and not str(_rec.get(GreenhouseParts.KEY, "")).is_empty():
 		_button("Edit its greenhouse…", "This is part of a greenhouse: open the designer on the house it stands in",
 			_model_btns, _on_greenhouse)
 	if VehicleBuilder.handles(mid):
-		_button("Edit vehicle…", "The vehicle designer, bound to this vehicle", _model_btns, _on_vehiclelab)
 		var pv := prop.get_node_or_null("PlacedVehicle") if prop != null else null
 		# Fuel: the tank, the nearest store of its fuel and whether it is in
 		# reach (a vehicle tops up from one within 12 m on getting in / out).
@@ -1000,48 +981,14 @@ func _rebuild_dynamic_sections() -> void:
 		elif pv != null and pv.has_method("hitch_nearest"):
 			_button("Hitch nearest trailer", "Hitch the nearest unhitched trailer whose coupler is within 20 m of this vehicle's hitch",
 				_model_btns, _on_hitch_nearest)
-	if mid == ToroidLabBuilder.MODEL_ID:
-		_button("Edit toroid…", "The toroid designer, bound to this structure", _model_btns, _on_toroidlab)
-	if mid == PeltonLabBuilder.MODEL_ID:
-		_button("Edit Pelton wheel…", "The Pelton wheel designer, bound to this turbine", _model_btns, _on_peltonlab)
-	if mid == WindLabBuilder.MODEL_ID or mid == "vawt" or mid == "small_hawt":
-		_button("Design wind turbine…", "The wind turbine designer, bound to this turbine: rotor, gearing, generator, power curve",
-			_model_btns, _on_windlab)
-	if mid == CtrlBuilder.MODEL_ID:
-		_button("Edit controller…", "The Controller Lab, bound to this unit: shape, colours, every terminal, its numbers on the graph",
-			_model_btns, _on_ctrllab)
-	if mid == NetPlace.DEVICE_MODEL_ID or mid == NetPlace.CABINET_MODEL_ID:
-		_button("Edit network…", "The Network Designer, on the site's network with this device selected",
-			_model_btns, _on_netlab)
-	if mid == BankBuilder.MODEL_ID:
-		_button("Edit battery bank…", "The Battery Lab, bound to this bank: its packs, mount, cables and fuses",
-			_model_btns, _on_batterylab)
-	if EspBuilder.handles(mid):
-		_button("Edit board…", "The ESP board designer, bound to this board: parts, wiring, what it measures, ESPHome YAML",
-			_model_btns, _on_esplab)
-	if TcBuilder.handles(mid):
-		_button("Edit tri-clamp assembly…", "The tri-clamp designer, bound to this assembly: vessels, fittings, ports",
-			_model_btns, _on_tclab)
-	if mid == FarmBotBuilder.MODEL_ID:
-		_button("Edit GrowBots…", "GrowBots, bound to this bed: size, crops, packing, schedule, cost",
-			_model_btns, _on_farmbotlab)
-	if mid == CspLabBuilder.MODEL_ID:
-		_button("Design concentrator…", "The solar concentrator designer, bound to this concentrator: optic, receiver, tracking, structure",
-			_model_btns, _on_csplab)
-	if mid == PvLabBuilder.MODEL_ID:
-		_button("Edit solar array…", "The Solar designer, bound to this array: modules, rack, strings", _model_btns,
-			_on_pvlab)
 	if mid == PvArrayBuilder.MODEL_ID:
 		_button("Open in Solar designer…", "Turn this rack into a designed array (its modules, rack and strings, editable) and open it",
 			_model_btns, _on_pv_array_convert)
-	if mid == GantryLabBuilder.MODEL_ID:
-		_button("Edit gantry…", "The CNC gantry designer, bound to this machine (simulate and send jobs there)", _model_btns, _on_gantrylab)
 	if prop != null and (prop.get_node_or_null("CncMachineRuntime") != null or prop.get_node_or_null("GantryRuntime") != null):
 		_button("Print…", "Slice an STL or load G-code, watch the planned motion on the bed, export G-code, start the print", _model_btns, _on_print_setup)
 	if mid == LinkageStructureBuilder.MODEL_ID:
 		var deployed := bool(_rec.get("linkage_deployed", false))
 		_button("Stow" if deployed else "Deploy", "Fold / unfold the structure (3 s)", _model_btns, _on_linkage_toggle)
-		_button("Edit in Linkage Lab…", "The designer, bound to this structure", _model_btns, _on_edit_linkage)
 		_button("Build guide…", "BOM, cut list, drill templates, crew plan", _model_btns, _on_build_guide)
 		_build_rehearsal_row()
 		if not bool(_rec.get("packed", false)):
@@ -2062,6 +2009,64 @@ func _on_print_setup() -> void:
 	if gv != null and gv.has_method("open_print_setup_for_prop"):
 		close()
 		gv.call("open_print_setup_for_prop", pid)
+
+
+## Which designer made this prop: the registry, plus the shipped wind GLBs
+## (the wind designer takes them on) and the network cabinet.
+func _designer_for_record() -> String:
+	var mid := str(_rec.get("model_id", ""))
+	if mid == "vawt" or mid == "small_hawt":
+		return "windlab"
+	if mid == NetPlace.CABINET_MODEL_ID:
+		return "netlab"
+	if mid == PvArrayBuilder.MODEL_ID:
+		return ""  # its own "Open in Solar designer…" converts it first
+	return DesignerRegistry.for_record(_rec)
+
+
+## Each designer's own bound opener (they carry the per-designer details:
+## the room type, the greenhouse of a part, the wind GLB kept), else the
+## registry's.
+func _on_open_designer() -> void:
+	var did := _designer_for_record()
+	var mid := str(_rec.get("model_id", ""))
+	match did:
+		"pallet_rack": _on_pallet_rack()
+		"building": _on_building()
+		"flatpack": _on_flatpack()
+		"domelab": _on_domelab()
+		"earthship": _on_earthship()
+		"greenhouse": _on_greenhouse()
+		"vehiclelab": _on_vehiclelab()
+		"toroidlab": _on_toroidlab()
+		"peltonlab": _on_peltonlab()
+		"windlab": _on_windlab()
+		"ctrllab": _on_ctrllab()
+		"netlab": _on_netlab()
+		"batterylab": _on_batterylab()
+		"esplab": _on_esplab()
+		"tclab": _on_tclab()
+		"farmbotlab": _on_farmbotlab()
+		"csplab": _on_csplab()
+		"pvlab", "pv_module": _on_pvlab()
+		"gantrylab": _on_gantrylab()
+		"linkage": _on_edit_linkage()
+		"spaces":
+			if mid == ShowerHouseBuilder.MODEL_ID:
+				_on_shower_house()
+			elif mid == ToiletBankBuilder.MODEL_ID:
+				_on_restroom()
+			elif mid == CampKitchenBuilder.MODEL_ID:
+				_on_kitchen()
+			else:
+				_on_space_room()
+		_:
+			var key := str(DesignerRegistry.info(did).get("key", ""))
+			var ctx := {"prop_id": _prop_id}
+			if _rec.get(key) is Dictionary:
+				ctx["spec"] = (_rec[key] as Dictionary).duplicate(true)
+			close()
+			DesignerRegistry.open(did, get_tree(), ctx)
 
 
 func _on_linkage_toggle() -> void:

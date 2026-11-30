@@ -87,8 +87,41 @@ static func place_model_at_xz(main: Node, model_id: String, x: float, z: float,
 		layer.update_prop(prop_id, extra.duplicate(true))
 	_save_layer(main, layer)
 	_rebuild_scene_props(main, layer)
+	_after_place(main, model_id, prop_id, {})
+	Callable(PlacedPropService, "apply_catalog_earthworks").call_deferred(main, prop_id)
+	PropModelLights.sync_prop(main, prop_id)
+	_notify_mp_props_edited()
+	SpaceHosts.mount_on_prop(main, prop_id)
+	if model_id == SpaceRoomBuilder.MODEL_ID:
+		SpaceHosts.mount_missing(main, prop_id)
+	return {"ok": true, "prop_id": prop_id, "x": x, "z": z, "ground_y": gy}
+
+
+## What happens once a prop stands, the same from every way of placing one
+## (the ghost's commit, an exact placement, a library row, a designer's own
+## Place button): its spaces are tagged and its graph node bound or made.
+## A seeder binds the record's `graph_item_id` when it has one and never
+## makes a second node. A designed structure with no node of its own gets a
+## structure node (plan "One library").
+static func _after_place(main: Node, model_id: String, prop_id: String, seed_prep: Dictionary) -> void:
 	if ModelCatalog.is_starshade_model(model_id):
-		_trigger_starshade_graph_seed(main, {}, prop_id)
+		_trigger_starshade_graph_seed(main, seed_prep, prop_id)
+	elif model_id == LinkageStructureBuilder.MODEL_ID:
+		# Deferred so the prop's global_transform has propagated (azimuth is
+		# derived from the world-space panel normal).
+		Callable(PlacedPropService, "seed_linkage_graph").call_deferred(main, prop_id)
+	elif model_id == PalletRackBuilder.MODEL_ID:
+		# A rack with a sloped solar array owns a graph array, like a linkage.
+		Callable(PlacedPropService, "seed_pallet_rack_graph").call_deferred(main, prop_id)
+	elif model_id == ToroidLabBuilder.MODEL_ID:
+		# A toroid's panel ring is a graph array, like a linkage structure's.
+		Callable(PlacedPropService, "seed_toroid_graph").call_deferred(main, prop_id)
+	elif model_id == PvLabBuilder.MODEL_ID:
+		# A designed array is one graph array per MPPT input, its strings inside.
+		Callable(PlacedPropService, "seed_pvlab_graph").call_deferred(main, prop_id)
+	elif model_id == GantryLabBuilder.MODEL_ID:
+		# A designed gantry is a cartesian_machine processor on the graph.
+		Callable(PlacedPropService, "seed_gantry_graph").call_deferred(main, prop_id)
 	elif model_id == BedBuilder.MODEL_ID:
 		_auto_tag_bed_space(main, prop_id)
 	elif model_id == FlatpackBuilder.MODEL_ID:
@@ -109,8 +142,6 @@ static func place_model_at_xz(main: Node, model_id: String, x: float, z: float,
 	elif model_id == DomeLabBuilder.MODEL_ID:
 		_auto_tag_dome_space(main, prop_id)
 	elif TcBuilder.handles(model_id):
-		# Stamp its design and bind its graph node (deferred: the record and
-		# the node are settled).
 		Callable(PlacedPropService, "seed_tclab").call_deferred(main, prop_id)
 	elif EspBuilder.handles(model_id):
 		Callable(PlacedPropService, "seed_esplab").call_deferred(main, prop_id)
@@ -127,13 +158,32 @@ static func place_model_at_xz(main: Node, model_id: String, x: float, z: float,
 		var sgv_pv := _system_graph_view(main)
 		if sgv_pv != null and sgv_pv.has_method("bind_pv_array_prop"):
 			Callable(sgv_pv, "bind_pv_array_prop").call_deferred(prop_id)
-	Callable(PlacedPropService, "apply_catalog_earthworks").call_deferred(main, prop_id)
-	PropModelLights.sync_prop(main, prop_id)
-	_notify_mp_props_edited()
-	SpaceHosts.mount_on_prop(main, prop_id)
-	if model_id == SpaceRoomBuilder.MODEL_ID:
-		SpaceHosts.mount_missing(main, prop_id)
-	return {"ok": true, "prop_id": prop_id, "x": x, "z": z, "ground_y": gy}
+	if not str(DesignerRegistry.for_model(model_id)).is_empty():
+		Callable(PlacedPropService, "ensure_structure_node").call_deferred(main, prop_id)
+
+
+## A placed design whose designer makes a STRUCTURE (dome, toroid, rack,
+## flat-pack, building, room, intermodal unit, Linkage frame) and that has no
+## graph node yet gets one, bound to the prop. Other kinds make their own.
+static func ensure_structure_node(main: Node, prop_id: String) -> void:
+	var rec := get_prop_record(main, prop_id)
+	if rec.is_empty():
+		return
+	var did := DesignerRegistry.for_record(rec)
+	if did.is_empty() or DesignerRegistry.kind_of(did) != "structure":
+		return
+	# Only a design placed as one: a toilet bank a restroom area set down
+	# (its spec is the stalls, not a room design) is not a structure node.
+	if not (rec.get(str(DesignerRegistry.info(did).get("key", ""))) is Dictionary):
+		return
+	var sgv := _system_graph_view(main)
+	if sgv == null or not sgv.has_method("add_structure_node_for_prop"):
+		return
+	var gid := str(rec.get("graph_item_id", ""))
+	var model = sgv.get("model")
+	if not gid.is_empty() and model != null and not (model.call("get_item", gid) as Dictionary).is_empty():
+		return
+	sgv.call("add_structure_node_for_prop", prop_id, rec, did)
 
 
 ## A catalog model that comes with earthworks (key `earthworks` on its entry:
@@ -763,60 +813,7 @@ static func _commit_prepped(main: Node, model_id: String, prep: Dictionary,
 	if prop != null and not ibc.is_empty() and main.get_tree() != null:
 		BUNDLE_IMPORTER_SCRIPT.attach_ibc_to_imported_canopy(
 			main.get_tree(), model_id, ibc)
-	if ModelCatalog.is_starshade_model(model_id):
-		_trigger_starshade_graph_seed(main, seed_prep, prop_id)
-	elif model_id == LinkageStructureBuilder.MODEL_ID:
-		# Deferred so the prop's global_transform has propagated (azimuth is
-		# derived from the world-space panel normal).
-		Callable(PlacedPropService, "seed_linkage_graph").call_deferred(main, prop_id)
-	elif model_id == PalletRackBuilder.MODEL_ID:
-		# A rack with a sloped solar array owns a graph array, like a linkage.
-		Callable(PlacedPropService, "seed_pallet_rack_graph").call_deferred(main, prop_id)
-	elif model_id == ToroidLabBuilder.MODEL_ID:
-		# A toroid's panel ring is a graph array, like a linkage structure's.
-		Callable(PlacedPropService, "seed_toroid_graph").call_deferred(main, prop_id)
-	elif model_id == PvLabBuilder.MODEL_ID:
-		# A designed array is one graph array per MPPT input, its strings inside.
-		Callable(PlacedPropService, "seed_pvlab_graph").call_deferred(main, prop_id)
-	elif model_id == GantryLabBuilder.MODEL_ID:
-		# A designed gantry is a cartesian_machine processor on the graph.
-		Callable(PlacedPropService, "seed_gantry_graph").call_deferred(main, prop_id)
-	elif model_id == BedBuilder.MODEL_ID:
-		_auto_tag_bed_space(main, prop_id)
-	elif model_id == FlatpackBuilder.MODEL_ID:
-		tag_flatpack_space(main, prop_id)
-	elif model_id == FirepitBuilder.MODEL_ID:
-		_auto_tag_space(main, prop_id, "fire_circle", SpaceRegistry.CAPACITY_AUTO, "Firepit")
-	elif model_id == ToiletBankBuilder.MODEL_ID:
-		_auto_tag_toilet_bank(main, prop_id)
-	elif model_id == ShowerHouseBuilder.MODEL_ID:
-		_auto_tag_shower_house(main, prop_id)
-	elif model_id == CampKitchenBuilder.MODEL_ID:
-		if str(get_prop_record(main, prop_id).get("area_for", "")).is_empty():
-			_tag_camp_kitchen(main, prop_id)
-	elif model_id == SpaceRoomBuilder.MODEL_ID:
-		_tag_space_room(main, prop_id)
-	elif model_id == WasteBinBuilder.MODEL_ID:
-		Callable(PlacedPropService, "seed_waste_bin").call_deferred(main, prop_id)
-	elif model_id == DomeLabBuilder.MODEL_ID:
-		_auto_tag_dome_space(main, prop_id)
-	elif TcBuilder.handles(model_id):
-		Callable(PlacedPropService, "seed_tclab").call_deferred(main, prop_id)
-	elif EspBuilder.handles(model_id):
-		Callable(PlacedPropService, "seed_esplab").call_deferred(main, prop_id)
-	elif model_id == BankBuilder.MODEL_ID:
-		Callable(PlacedPropService, "seed_battery_bank").call_deferred(main, prop_id)
-	elif model_id == CtrlBuilder.MODEL_ID:
-		Callable(PlacedPropService, "seed_controller").call_deferred(main, prop_id)
-	elif model_id == NetPlace.DEVICE_MODEL_ID or model_id == NetPlace.CABINET_MODEL_ID:
-		Callable(PlacedPropService, "seed_netgear").call_deferred(main, prop_id)
-	elif VehicleBuilder.handles(model_id):
-		tag_vehicle_spaces(main, prop_id)
-	elif model_id == PvArrayBuilder.MODEL_ID:
-		# Bind (or create) its graph array — deferred so the record is settled.
-		var sgv_pv := _system_graph_view(main)
-		if sgv_pv != null and sgv_pv.has_method("bind_pv_array_prop"):
-			Callable(sgv_pv, "bind_pv_array_prop").call_deferred(prop_id)
+	_after_place(main, model_id, prop_id, seed_prep)
 	Callable(PlacedPropService, "apply_catalog_earthworks").call_deferred(main, prop_id)
 	PropModelLights.sync_prop(main, prop_id)
 	# Keep any bound graph node's site/elevation coords in sync with the 3D twin.
@@ -1571,6 +1568,17 @@ static func seed_netgear(main: Node, prop_id: String) -> Array:
 			if str(sp.get("net_uid", "")) == uid and str(sp.get("net_design", "")) == design:
 				gid = str((it as Dictionary)["id"])
 				break
+		# A device placed from the library already has its node (the place
+		# path made it, bound to this prop): adopt it as this uid's node.
+		if gid == "" and cab.is_empty():
+			var bound := str(rec.get("graph_item_id", ""))
+			var bit: Dictionary = gmodel.call("get_item", bound) if not bound.is_empty() else {}
+			if not bit.is_empty():
+				var bsp: Dictionary = (bit.get("specs", {}) as Dictionary).duplicate(true)
+				bsp["net_uid"] = uid
+				bsp["net_design"] = design
+				gmodel.call("update_item", bound, {"specs": bsp})
+				gid = bound
 		var row := NetCatalog.row(model_id)
 		# A comms cabinet is a weatherproof box: only a lone device is "outside".
 		var probed := outdoor >= 0.0
@@ -1941,6 +1949,14 @@ static func seed_pvlab_graph(main: Node, prop_id: String) -> bool:
 		return false
 	var tag := pvlab_array_tag(prop_id)
 	var rec := get_prop_record(main, prop_id)
+	# One panel placed from the library: its panel node is the graph side
+	# (bound by the place path); no designed array is made beside it.
+	var bound := str(rec.get("graph_item_id", ""))
+	var gm: Variant = sgv.get("model")
+	if not bound.is_empty() and gm != null:
+		var bit: Dictionary = gm.call("get_item", bound)
+		if str(bit.get("type", "")) == "panel":
+			return true
 	var spec: Variant = rec.get("pvlab_spec")
 	if not (spec is Dictionary) or bool(rec.get("packed", false)):
 		sgv.call("remove_designed_solar_array", tag)

@@ -7,7 +7,7 @@ extends Node
 ## `build` returns the Node3D to shoot (called only on a cache miss),
 ## `target` is the TextureRect that gets the picture. A request whose target
 ## was freed meanwhile is dropped. Nothing renders headless or while the
-## owner is hidden. (DesignGallery keeps its own, older copy of this studio.)
+## owner is hidden. DesignGallery and the library views share it.
 
 const THUMB_PX := Vector2i(320, 200)
 const CACHE_DIR := "user://thumb_cache"

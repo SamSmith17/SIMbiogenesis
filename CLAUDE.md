@@ -262,6 +262,10 @@ Godot.exe.exe --headless --path . --script core/camera_claims_selftest.gd
 # prefs round-trip against a TEMP path, and the viewpoint JSON. Carries
 # EXPECTED_CHECKS (a runtime error aborts a test function while PASS prints):
 Godot.exe.exe --headless --path . --script core/windowwall/window_wall_selftest.gd
+# Display Lab (offline - core/displaylab/, F-032 Phase 0): the plan's hand cases 1-9 (flat-wall throw,
+# panel size and watts, one / three / four projectors on a sphere incl. the analytic L = 4R uncovered
+# fraction, three never cover, the Camera3D frustum contract), poses and catalog. EXPECTED_CHECKS; --import first:
+Godot.exe.exe --headless --path . --script core/displaylab/displaylab_selftest.gd
 # Points of interest / KML import (offline — core/poi/): KmlPoiParser over the
 # shipped Google Earth export of the Mount Vernon property (testdata/
 # compoundity.kml: 11 pins + 4 lines, CDATA HTML descriptions, CascadingStyle
@@ -2894,6 +2898,161 @@ one-shot players (deterministic hashes of the gust clock, never randf).
   force the rule through `override_inputs`.
 - **No tour stop**: the tour is hero stills and the bed has no pixels.
   `tools/checks/ambient_bed_probe.gd` is its gate instead (Validation list).
+
+## One library: graph presets and designers as one system (2026-11-29)
+
+Plan: `~/.claude/plans/in-the-development-of-sunny-owl-of-e57c2630-694a-45e3-b77c-67ca8bc14fc3.md`.
+The graph sidebar's library and the U Library are two views of ONE catalog,
+and every designer's presets are in it. User's choices:
+- structure-only designs become **structure nodes**;
+- models come from the current designers, and what none can make is flagged
+  and grouped (missing designers recorded as F-033…F-039);
+- abstract nodes left the library;
+- the **designer is the source** where it overlaps a graph preset, old labels
+  kept as aliases;
+- one catalog, two views: the U modal's Graph nodes section is gone.
+
+- **`DesignerRegistry`** (`core/designers/designer_registry.gd`, static,
+  autoload-free) is the contract over 23 designers: id, label, icon, record
+  key, model id, kind (`node` energy / machine, `system` that seeds its own
+  nodes, `structure`), catalog category and group.
+  - Presets: `builtins(id)` / `library(id)` / `presets(id)` normalised to
+    `{id, label, blurb, spec, model?, alias?, price_usd?}`. Batteries are a
+    1×1 bank of each pack (`BankSpec.of_pack`), PV modules a one-module
+    array, NetLab rows one device.
+  - `library_rev()` hashes the library files' modified times.
+  - `model_of`, `model_extras`, `build(id, spec, entry)`.
+  - `graph_preset(id, entry)` is the designer's graph node: Controller /
+    Battery Lab graph specs, `ComponentPresets.designed_*_preset`, gantry,
+    tri-clamp binds, NetGraph; a structure designer gets a `structure`
+    preset. Every preset carries `model_id` and `design_ref {designer,
+    preset_id}`.
+  - Ownership: `for_specs` / `for_item` / `for_record` / `for_model` (spec
+    key, `design_ref`, `controller_preset`, `battery_preset`, model id prefix).
+  - `open(id, tree, ctx)` is THE routing to every designer (`spec`,
+    `prop_id`, `graph_item_id`).
+- **`LibraryCatalog`** (`core/library/library_catalog.gd`) is a VIEW only: it
+  never edits `ComponentPresets`, so everything that looks presets up by
+  label (simkit, tutorial palettes, unlocks, GraphWorldInventory) is
+  unchanged.
+  - `entries()` is cached on the registry's `library_rev` and the user
+    presets file. An entry is `{id, label, detail, category, group, source,
+    designer, kind, preset, design, model_id, model_extras, coverage
+    designer | shipped | none, missing, aliases, hidden, search}`. Ids:
+    `cp:<label>`, `<designer>:<preset>`, `yours:<designer>:<id>`.
+  - 14 categories (`CATEGORIES`).
+  - Graph presets a designer stands for are hidden and aliased to the
+    designer entry (`resolve(label)` finds either).
+  - `HIDDEN_LABELS` are the abstract nodes: PBIs, Population, SoI
+    catchments, imports, design gap, the "(designed)" templates.
+  - Graph presets a designer can draw get that model: TC vessels / parts for
+    distillers, filters, pumps, valves, the genset; intermodal units for
+    tanks; waste bins; the camp kitchen; grow beds; WindLab rotors; NetCatalog
+    devices; the nearest Battery Lab pack.
+  - What none can draw is `coverage: none` with a `missing` group
+    (`MISSING`, words in `MISSING_WORDS`).
+  - Coverage on 2026-11-29: designer 438, shipped 21, none 53, hidden 107.
+  - `thumb_key(e)` / `model_builder(e)` feed `ThumbRenderer`.
+- **One thumbnail renderer**: `DesignGallery` now renders through
+  `ThumbRenderer` (its own studio is gone), so every gallery, the sidebar
+  and the U modal share `user://thumb_cache/v1/<id>/`.
+- **Sidebar** (`library_panel.gd`), outside a tutorial palette:
+  - Rows have a 56×40 thumbnail (requested when a category opens), the
+    name, a spec hint and who made it.
+  - Each row has Place (map pin) and Edit (pencil); click or drag adds the
+    node.
+  - Filter chips: All · Has 3D · Yours · No 3D model yet (`filter_<mode>`).
+  - The search matches every word against label, aliases, category,
+    designer and spec words, hides whole rows, and hides the "In the world"
+    drawer while it runs.
+  - Hooks: `entry_button(id)`, `reveal_entry(id)`, `thumbnails_pending()`.
+  - With a tutorial palette the legacy ComponentPresets list is kept.
+- **U modal**: section "Library" (`lib_entry` cards: Place / Edit… /
+  thumbnail); a designer card shows "N designs" that filters to them. Its
+  six "this model opens a designer" special cases are gone.
+- **`LibraryActions`** (`scenes/ui/library_actions.gd`) is what an entry
+  DOES from either view:
+  - `placeable_preset(e)` (a system entry gets a synthesized structure
+    preset);
+  - `add_to_graph`;
+  - `place(tree, e, at_world)`, through
+    `SystemGraphView._on_lib_place_model_requested(preset, "", at_world,
+    no_graph_node)` (a system makes its own nodes);
+  - `edit`.
+
+  The handler copies every registry record key from the preset's specs onto
+  the record (`_record_design_keys()`).
+  `SystemGraphView.place_design(designer_id, spec, label)` replaced the
+  four `place_designed_*` bodies (they are one-line delegates now).
+- **One post-placement hook**: `PlacedPropService._after_place(main,
+  model_id, prop_id, seed_prep)` is the one dispatch, from both
+  `place_model_at_xz` and `_commit_prepped` (they had drifted: only the
+  ghost commit seeded linkage, rack, toroid, PvLab and gantry).
+  - Seeders bind the record's `graph_item_id` and never make a second node
+    (`seed_netgear` adopts it; `seed_pvlab_graph` keeps a bound panel).
+  - `ensure_structure_node` (deferred) gives a placed STRUCTURE design that
+    has no node one: `SystemGraphView.add_structure_node_for_prop`, at root,
+    bound both ways. It does this only when the record carries the
+    designer's own spec key, so a toilet bank a restroom area sets down
+    gets none. Deleting the prop removes it (`remove_items_bound_to_prop`).
+- **Structure node** (type `structure`):
+  - GraphTheme timber accent, house icon, chip "STRUCTURE" (the card's chip
+    is the `structure_kind`). Canvas size 190×150, `_type_title`.
+  - `GraphCardSpecs._structure`: model picture, sleeps or floor m², cost,
+    packed mass, "Not placed yet" / "Standing on the site".
+  - Ports: none; a `water_out` when the design has `roof_m2`
+    (`GraphPortService`).
+  - Inspector: a "Structure" section and Place in 3D.
+  - Its cost is the display key `cost_usd`, never `specs.cost`, so
+    `GraphModel.total_cost` + `SiteCost` do not count it twice.
+  - Outside every energy and flow walk (no AC / DC / flow ports).
+- **One Design button**: `inspector_panel._build_design_button` is ONE
+  "Design in <designer>…" for every node `DesignerRegistry.for_item` names.
+  - Windlab and peltonlab open through the graph view's
+    `open_wind_designer` / `open_pelton_designer`; the rest through
+    `DesignerRegistry.open` with `graph_item_id`, `prop_id` and `spec`.
+  - Button names: `design_controller`, `design_battery`, else `design_node`.
+  - The three per-type buttons it replaced are gone.
+  - The prop editor has one **Edit in <designer>…** (`edit_in_designer`,
+    `_designer_for_record`: the registry, plus the shipped wind GLBs and the
+    network cabinet) routed to each designer's own bound opener
+    (`_on_open_designer`). Its other rows (StarShade, a greenhouse part's
+    house, fuel / hitch, Open in Solar designer, Print) stay.
+- **Find in library**: `DesignerShell.open` adds a header button
+  (`find_in_library`) on any designer that `DesignerRegistry.for_modal_node`
+  recognises (`MODALS`: modal script file → designer). It closes the designer
+  and opens the U Library on that designer's designs only
+  (`LibraryActions.show_designer`, `unified_library_modal.show_designer` /
+  `designer_only`; typing or a section chip clears it).
+- **Saved designs appear at once**: `LibraryCatalog.rev()` moves when a
+  designer saves; the sidebar checks it once a second while shown and on
+  being shown again, and rebuilds (its `ThumbRenderer` survives a rebuild).
+- **The world drawer** offers a placed structure design as
+  "<name> · <designer>"; Add makes its structure node (and a Linkage frame's
+  or toroid's solar array).
+- **Grouping**: `LibraryCatalog._grouped` keeps every group one run in its
+  category (designer entries had split "Solar panels" and "Wind" in two);
+  the sidebar hides a group heading with no match while searching and never
+  repeats the category's name as a heading. U Library row cards keep their
+  name: "Add", with Place and Edit as icons.
+- **People** are added from the graph top bar's Structure cluster (`add_people`,
+  the Population preset), since Population left the library.
+- Gates: `core/library/library_catalog_selftest.gd` (2059 checks with an empty
+  library; a floor of 2000, since saved designs add entries) and
+  `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/library_integration_check.gd -Label library -Timeout 900`
+  (also at 720: a real search + drag of the EG4 row, a dome placed with its
+  structure node, a real click on Design…, Find in library showing only dome
+  designs, the prop editor's one Edit button, the world drawer adding it back,
+  a design saved to the dome library appearing under Yours, the U Library
+  card's picture, UiAudit, People).
+- The harness now ignores saved section folds in EVERY run, scripts too
+  (`_apply_test_baseline` sets `Collapsible.ignore_saved` before its early
+  return; it used to be set after Main had built the Settings panel with the
+  player's folds, and `library_settings_check` failed on the author's).
+- Not done:
+  - The parity table's two accepted differences: AGM SOC; the network
+    generics' watts and cost now come from NetCatalog.
+  - The seven missing designers (F-033…F-039).
 
 ## Spaces designer (core/spaces/, 2026-11-28, F-031 + audit pass)
 
@@ -20270,6 +20429,15 @@ Plan: `plans/NETWORK_DESIGNER_PLAN.md` (9 phases; the user's order: wired design
     - The modal card was rebuilt only when what it shows changes. Rebuilding it every second freed a button mid-click.
     - The diagram refits on resize until the player zooms or pans (`_auto_fit`). A first fit at a stale size left a one-device site off screen.
   - Gates: `Godot.exe.exe --headless --path . --script core/netlab/net_measure_selftest.gd` (69) and `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/netlab_rssi_check.gd -Label netlab_rssi -Timeout 900` (27, also at 720). The second runs against `HaFakeServer`: −58 / −79 / −81 / unavailable, the badge, the 3D ring, the Site Plan ring, a REAL click on Add signal track, a suggested alarm raised, UiAudit.
+
+## Display Lab (core/displaylab/, 2026-11-30, F-032 Phase 0)
+
+Plan: `plans/DISPLAY_LAB_PLAN.md`. Phase 0 is in: the PURE solver only (no modal, prop, graph node, registry row or tour stop yet). Files: `DisplaySpec` (the `display_spec` record, defaults, resolve, key_of, watts / lumens), `DisplayCatalog` (7 panels, 5 projectors, 4 built-in rigs; every row `source: "estimate", verify: true`), `DisplayThrow` (pixel rays, flat-wall throw, the Camera3D frustum form, simplified lux), `DisplayRig` (the `display_rig`, projector poses: aim auto | level) and `DisplayCoverage` (the Fibonacci-sample solver, pixel pass, coverage image).
+- **Conventions** (pinned by the selftest): throw ratio TR = D / W; aspect a = res_w / res_h; slopes in the projector frame (forward -Z, up +Y) sx = 1 / (2 TR), sy = sx / a; `offset_v` = (image centre above the lens axis) / (half image height), so 1.0 puts the bottom edge on the axis; pixel ray d = (sx (u + offset_h), sy (v + offset_v), -1). The Camera3D form is `size = near / TR`, `offset = near (sx offset_h, sy offset_v)` under KEEP_WIDTH (checked against `Projection.create_frustum_aspect(..., true)`, with a `false` negative pin). Lux is "simplified": E = (lumens / A1) r^3 cos / s^2, Lambertian gain 1, no hotspot, no room light. The sphere frame is GlobeMath's; a rig's sphere centre is (0, centre_y_m, 0) and a projector's pose is where its LENS is (azimuth = longitude, elevation = latitude, distance from the sphere CENTRE).
+- **Three projectors never cover a sphere**: a point is lit only if it faces the lens ((P - X) . n > 0), one lens sees under half, and three directions always have a u with u . p_i <= 0, so a region round R u stays dark (`DisplayCoverage.separating_dir`). Four (a tetrahedron at L >= 3R) can. With three, put the dark spot where it does not matter (all above the equator = the bottom, on the stand).
+- ⚠ The plan's placeholder rig has a "level" aim, but a UST's image starts far above its lens, so a level body at +15 elevation throws everything over the sphere. `DisplayRig.default_rig()` uses aim "auto" instead (63.6 % of the sphere is then dark, 37 % of the pixels spill: it is a placeholder). `level` stays supported: the body is level and the height is `level_mount_height = c_y - sy offset_v d_centre` (d_centre horizontal).
+- **Timings** (headless, GDScript, 3-laser placeholder): `solve` 13 / 17 / 19 ms at n = 4000 / 8000 / 20000 with the default 128-wide pixel grid (5.5 / 6.6 / 11 ms with a 32 grid); `pixel_hits` 192x108 10 ms; `coverage_image` 256x128 55 ms. So no worker thread is needed for the studio; if one is used, call `fibonacci_points(n)` on the main thread first (static cache).
+- Gate: `Godot.exe.exe --headless --path . --script core/displaylab/displaylab_selftest.gd` (83 checks; the plan's hand cases 1-9, poses, catalog; --import first).
 
 ## UISP (core/uisp/, 2026-11-26, F-020 Phase 5)
 

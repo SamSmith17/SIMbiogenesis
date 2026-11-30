@@ -357,6 +357,7 @@ func _rebuild_for_item(item: Dictionary) -> void:
 	# A gap node's brief is the point of it: first, above its ports.
 	if itype == "processor" and DesignGap.is_gap(specs):
 		_build_gap_section(item, specs)
+	_build_design_button(item)
 
 	match itype:
 		"panel":
@@ -408,16 +409,6 @@ func _rebuild_for_item(item: Dictionary) -> void:
 			_num_field("Unit Cost ($)",      specs.get("cost", 0.0),             "specs/cost", 0, 99999, 1.0)
 
 		"wind":
-			var wl_btn := Button.new()
-			wl_btn.text = "Design wind turbine…"
-			wl_btn.tooltip_text = ("Choose a rotor (Ugrinsky, Savonius, Lenz2, Darrieus, helical, propeller), size it, "
-					+ "match the gearing and generator and see the power curve. Apply writes it onto this turbine.")
-			var wl_id := str(item.get("id", ""))
-			wl_btn.pressed.connect(func() -> void:
-				var gv := ServiceLocator.graph()
-				if gv != null and gv.has_method("open_wind_designer"):
-					gv.call("open_wind_designer", wl_id))
-			_form_vbox.add_child(wl_btn)
 			if specs.get("power_curve_w", null) is Array and not (specs.get("power_curve_w") as Array).is_empty():
 				_section("Designed")
 				_readonly_field("Generator", str(specs.get("generator", "—")))
@@ -449,18 +440,6 @@ func _rebuild_for_item(item: Dictionary) -> void:
 		# _build_siphon_hydro_section via the processor branch below.
 
 		"battery", "smartbattery":
-			var bl_btn := Button.new()
-			bl_btn.name = "design_battery"
-			bl_btn.text = "Design this battery…"
-			bl_btn.tooltip_text = ("Build it from its cells in the Battery Lab: chemistry, series and parallel, BMS, case, "
-					+ "and the bank (cabinet, wall, cables, fuses). Apply writes it back here with its BMS limits.")
-			var bl_id := str(item.get("id", ""))
-			bl_btn.pressed.connect(func() -> void:
-				var tree := get_tree()
-				var main := tree.current_scene if tree != null else null
-				if main != null and main.has_method("open_batterylab"):
-					main.call("open_batterylab", {"graph_item_id": bl_id}))
-			_form_vbox.add_child(bl_btn)
 			if specs.has("max_charge_a"):
 				_section("Designed (Battery Lab)")
 				_readonly_field("BMS limits", I18n.f("{max_charge_a} A charge · {max_discharge_a} A discharge", {"max_charge_a": "%.0f" % (float(specs.get("max_charge_a", 0.0))), "max_discharge_a": "%.0f" % (float(specs.get("max_discharge_a", 0.0)))}))
@@ -482,18 +461,6 @@ func _rebuild_for_item(item: Dictionary) -> void:
 			_build_battery_cells_section(item)
 
 		"controller":
-			var cl_btn := Button.new()
-			cl_btn.name = "design_controller"
-			cl_btn.text = "Design this controller…"
-			cl_btn.tooltip_text = ("Build it in the Controller Lab: its shape, colours and every terminal where it really is. "
-					+ "Apply writes its numbers and its terminals (a second MPPT, grid and generator inputs, data) back here.")
-			var cl_id := str(item.get("id", ""))
-			cl_btn.pressed.connect(func() -> void:
-				var tree := get_tree()
-				var main := tree.current_scene if tree != null else null
-				if main != null and main.has_method("open_ctrllab"):
-					main.call("open_ctrllab", {"graph_item_id": cl_id}))
-			_form_vbox.add_child(cl_btn)
 			if specs.get("controller_spec") is Dictionary:
 				_section("Designed (Controller Lab)")
 				var cspec: Dictionary = specs["controller_spec"]
@@ -751,6 +718,18 @@ func _rebuild_for_item(item: Dictionary) -> void:
 				_text_field(I18n.f("Ch {ci} Name", {"ci": "%d" % ci}),
 					specs.get("c%d_name" % ci, "Circuit %d" % ci), "specs/c%d_name" % ci)
 
+		"structure":
+			_section("Structure")
+			_text_field("Name", specs.get("name", ""), "specs/name")
+			var sk := str(specs.get("structure_kind", ""))
+			if not sk.is_empty():
+				_readonly_field("Made in", str(DesignerRegistry.info(sk).get("label", sk)))
+			if int(specs.get("sleeps", 0)) > 0:
+				_readonly_field("Sleeps", str(int(specs.get("sleeps", 0))))
+			if float(specs.get("floor_m2", 0.0)) > 0.0:
+				_readonly_field("Floor", UiText.num(float(specs.get("floor_m2", 0.0)), "m²"))
+			_hint_label("A structure has no power or flow of its own. Place it to stand it on the site.")
+
 		_:
 			_section("Specs")
 			_text_field("Name", specs.get("name", ""), "specs/name")
@@ -780,7 +759,7 @@ func _rebuild_for_item(item: Dictionary) -> void:
 	# power conduits can anchor to the world mesh.
 	var has_model_id := not str((item.get("specs", {}) as Dictionary).get("model_id", "")).is_empty()
 	if itype in ["panel", "plant", "wind", "hydro", "processor", "resource", "catchment",
-			"appliance", "acload", "battery", "smartbattery", "controller"] \
+			"appliance", "acload", "battery", "smartbattery", "controller", "structure"] \
 			or (itype == "compound" and has_model_id):
 		_build_scene_link_section(item)
 
@@ -6073,6 +6052,44 @@ func _build_battery_cells_section(item: Dictionary) -> void:
 # Helpers
 # ---------------------------------------------------------------------------
 
+## ONE "Design…" button for any node a designer makes (plan "One library"):
+## DesignerRegistry.for_item says which, the button opens it on this node
+## (its graph node for the energy labs, its placed prop for the rest). The
+## button is named so the checks find it: design_controller, design_battery,
+## else design_node.
+func _build_design_button(item: Dictionary) -> void:
+	var did := DesignerRegistry.for_item(item)
+	if did.is_empty():
+		return
+	var info := DesignerRegistry.info(did)
+	var specs: Dictionary = item.get("specs", {}) as Dictionary
+	var btn := Button.new()
+	btn.name = {"ctrllab": "design_controller", "batterylab": "design_battery"}.get(did, "design_node")
+	btn.text = I18n.f("Design in {designer}…", {"designer": str(info.get("label", did))})
+	btn.tooltip_text = "Open its designer on this node. Apply writes the design back here."
+	var gid := str(item.get("id", ""))
+	var prop_id := str(specs.get("bound_prop_id", ""))
+	var key := str(info.get("key", ""))
+	var spec: Dictionary = (specs[key] as Dictionary).duplicate(true) if specs.get(key) is Dictionary else {}
+	btn.pressed.connect(func() -> void:
+		var gv := ServiceLocator.graph()
+		if did == "windlab" and gv != null and gv.has_method("open_wind_designer"):
+			gv.call("open_wind_designer", gid)
+			return
+		if did == "peltonlab" and gv != null and gv.has_method("open_pelton_designer"):
+			gv.call("open_pelton_designer", gid)
+			return
+		var ctx := {"graph_item_id": gid}
+		if not prop_id.is_empty():
+			ctx["prop_id"] = prop_id
+		if not spec.is_empty():
+			ctx["spec"] = spec
+		var why := DesignerRegistry.open(did, get_tree(), ctx)
+		if not why.is_empty():
+			push_warning("Design: " + why))
+	_form_vbox.add_child(btn)
+
+
 func _type_icon(itype: String) -> String:
 	match itype:
 		"panel":                return "☀"
@@ -6088,6 +6105,7 @@ func _type_icon(itype: String) -> String:
 		"breaker_panel":        return "🔌"
 		"plant":                return "🌱"
 		"catchment":            return "🌧"
+		"structure":            return "🏗"
 		_:                      return ""
 
 

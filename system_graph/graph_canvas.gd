@@ -67,6 +67,7 @@ const NODE_BORDER_COLORS := {
 	"hydro":        Color(0.250, 0.620, 0.950, 1.0),  # water blue — hydro turbine
 	"catchment":    Color(0.200, 0.550, 0.900, 1.0),
 	"plant":        Color(0.290, 0.720, 0.360, 1.0),  # leaf green — grow bed
+	"structure":    Color(0.780, 0.660, 0.480, 1.0),  # timber — a designed structure
 }
 const C_SELECTED_BORDER := Color(0.133, 0.827, 0.933, 1.0)   # cyan ring (SolarUI primary)
 const C_ACTIVE_LOAD_GLOW := Color(0.149, 0.902, 0.467, 0.22)   # soft green when load is ON
@@ -94,6 +95,7 @@ const NODE_SIZES := {
 	"hydro":         [160, 138],
 	"catchment":     [140, 112],
 	"plant":         [170, 140],
+	"structure":     [190, 150],
 }
 const NODE_SIZE_DEFAULT := [158, 118]
 
@@ -14104,6 +14106,7 @@ func _type_title(itype: String, specs: Dictionary) -> String:
 		"appliance", "acload": return "LOAD"
 		"shelly4pm":    return "SHELLY PRO 4PM"
 		"spiderbox":    return "SPIDERBOX"
+		"structure":    return "STRUCTURE"
 		"breaker_panel": return "BREAKER PANEL"
 		"breaker":      return "BREAKER"
 		"combiner":     return "COMBINER"

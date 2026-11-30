@@ -139,6 +139,12 @@ func _on_viewport_exit() -> void:
 # --- Enter / leave ------------------------------------------------------------
 
 func _enter() -> void:
+	# A studio whose viewport has no live world (a designer closed and opened
+	# again within a frame) cannot move onto the site this time: the engine
+	# errors on a viewport with no scenario. It stays in the studio.
+	var w := _viewport.find_world_3d() if _viewport != null and _viewport.is_inside_tree() else null
+	if w == null or not w.scenario.is_valid():
+		return
 	# Lift cameras off the studio while it is still at the origin, so the
 	# move onto the site carries the subject and not the cameras. Designer
 	# aim calls keep writing origin-space numbers; _apply_view adds the site.

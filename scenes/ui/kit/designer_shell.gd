@@ -695,6 +695,31 @@ func open() -> void:
 		get_viewport().size_changed.connect(_apply_layout)
 	# Studios under this shell open on the live site when a world is running.
 	preload("res://scenes/ui/kit/studio_site.gd").adopt_tree(self)
+	_add_find_in_library()
+
+
+## "Find in library": every designer's header has one button that closes the
+## designer and shows its designs in the Library (plan "One library").
+func _add_find_in_library() -> void:
+	if _header.find_child("find_in_library", false, false) != null:
+		return
+	var did := DesignerRegistry.for_modal_node(self)
+	if did.is_empty() or DesignerRegistry.presets(did).is_empty():
+		return
+	var b := IconButton.make("layers", "Find its designs in the Library (closes the designer)", func() -> void:
+		var tree := get_tree()
+		var owner_node := get_parent()
+		while owner_node != null and not owner_node.has_method("close"):
+			owner_node = owner_node.get_parent()
+		if owner_node != null and owner_node != self:
+			owner_node.call("close")
+		else:
+			close()
+		LibraryActions.show_designer(tree, did), "Library")
+	b.name = "find_in_library"
+	b.flat = false
+	UITheme.style_button(b)
+	add_header_widget(b)
 
 
 func close() -> void:

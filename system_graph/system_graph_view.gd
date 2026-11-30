@@ -2985,6 +2985,14 @@ func _build_topbar() -> Control:
 		+ "as a grid: one row per series string. Alt-drag a panel to move it without snapping.")
 	cp.id_pressed.connect(_on_combine_menu_id)
 	struct_row.add_child(_combine_menu)
+	# People are not a library part any more (plan "One library"): they are
+	# added here, as a habitat with its supplies.
+	var people_btn := _make_topbar_btn("People")
+	people_btn.name = "add_people"
+	people_btn.tooltip_text = "Add people: a habitat whose people eat, drink, wash and work"
+	UiIcons.apply(people_btn, "users")
+	people_btn.pressed.connect(_on_add_people_pressed)
+	struct_row.add_child(people_btn)
 
 	_layout_menu = _make_topbar_menu_btn("Layout ▾")
 	_layout_menu.tooltip_text = (
@@ -3487,6 +3495,14 @@ func _build_topbar() -> Control:
 
 ## A captioned cluster of top-bar controls: a quiet frame with the cluster's
 ## name in small caps above its buttons. Returns the row to fill.
+## Top bar → People: the Population preset at the canvas centre.
+func _on_add_people_pressed() -> void:
+	for p in ComponentPresets.HABITATS:
+		if str((p as Dictionary).get("label", "")) == "Population":
+			_spawn_at_canvas_center((p as Dictionary).duplicate(true))
+			return
+
+
 func _topbar_cluster(parent: Control, title: String, tip: String) -> HBoxContainer:
 	var pc := PanelContainer.new()
 	pc.name = "Cluster" + title
@@ -5053,9 +5069,23 @@ func apply_wind_design(item_id: String, spec: Dictionary, swap_model: bool = tru
 
 ## Place a new concentrator built to a design, with its graph node.
 func place_designed_csp(spec: Dictionary) -> bool:
-	var preset := ComponentPresets.designed_csp_preset(spec)
+	return place_design("csplab", spec)
+
+
+## Place any designer's design in the world with its graph node: the one
+## library path (DesignerRegistry.graph_preset → the place handler), the same
+## as a library row's Place.
+func place_design(designer_id: String, spec: Dictionary, label: String = "") -> bool:
+	var entry := {"id": "", "spec": spec,
+		"label": label if not label.is_empty() else str(spec.get("name", ""))}
+	var preset := DesignerRegistry.graph_preset(designer_id, entry)
 	if preset.is_empty():
 		return false
+	if designer_id == "farmbotlab":
+		# The bed is sown when it is placed: it comes up over its establishment.
+		var main := get_tree().current_scene if get_tree() != null else null
+		if main != null and main.has_method("get_absolute_hours"):
+			(preset["specs"] as Dictionary)["planted_abs_h"] = float(main.call("get_absolute_hours"))
 	_on_lib_place_model_requested(preset)
 	return true
 
@@ -5077,15 +5107,7 @@ func apply_csp_design(item_id: String, spec: Dictionary) -> void:
 
 ## Place a new FarmBot bed built to a design, with its food node.
 func place_designed_farmbot(spec: Dictionary) -> bool:
-	var preset := ComponentPresets.designed_farmbot_preset(spec)
-	if preset.is_empty():
-		return false
-	# The bed is sown when it is placed: it comes up over its establishment.
-	var main := get_tree().current_scene if get_tree() != null else null
-	if main != null and main.has_method("get_absolute_hours"):
-		(preset["specs"] as Dictionary)["planted_abs_h"] = float(main.call("get_absolute_hours"))
-	_on_lib_place_model_requested(preset)
-	return true
+	return place_design("farmbotlab", spec)
 
 
 ## Write a FarmBot design onto its placed bed's graph node (area, price, name).
@@ -5108,21 +5130,13 @@ func apply_farmbot_design(item_id: String, spec: Dictionary) -> void:
 
 ## Place a new turbine built to a design, with its graph node.
 func place_designed_wind(spec: Dictionary) -> bool:
-	var preset := ComponentPresets.designed_wind_preset(spec)
-	if preset.is_empty():
-		return false
-	_on_lib_place_model_requested(preset)
-	return true
+	return place_design("windlab", spec)
 
 
 ## Place a new turbine built to a design, with its graph node (the library's
 ## "Pelton (designed)" preset carrying the wheel).
 func place_designed_pelton(spec: Dictionary) -> bool:
-	var preset := ComponentPresets.designed_pelton_preset(spec)
-	if preset.is_empty():
-		return false
-	_on_lib_place_model_requested(preset)
-	return true
+	return place_design("peltonlab", spec)
 
 
 # ---------------------------------------------------------------------------
@@ -6853,7 +6867,7 @@ func _on_lib_custom_component_created(preset: Dictionary) -> void:
 ## `existing_item_id` (inspector "Place in 3D"): bind the already-on-canvas node
 ## instead of minting a duplicate unconnected twin.
 func _on_lib_place_model_requested(preset: Dictionary, existing_item_id: String = "",
-		at_world: Vector3 = Vector3.INF) -> void:
+		at_world: Vector3 = Vector3.INF, no_graph_node: bool = false) -> void:
 	var specs: Dictionary = (preset.get("specs", {}) as Dictionary).duplicate(true)
 	var ptype_early := str(preset.get("type", "wind"))
 	var model_id_early := str(specs.get("model_id", ""))
@@ -6971,6 +6985,14 @@ func _on_lib_place_model_requested(preset: Dictionary, existing_item_id: String 
 		var bd := maxf(box_footprint.y, 0.3)
 		record_extra["box_spec"] = {
 			"w_m": bw, "d_m": bd, "h_m": maxf(1.0, minf(bw, bd))}
+	# Every design a preset carries goes on the record (one library: a
+	# controller, bank, board, assembly, dome, room … placed from a library
+	# row draws and seeds exactly like one placed from its designer).
+	for dk in _record_design_keys():
+		if specs.get(dk) is Dictionary and not record_extra.has(dk):
+			record_extra[dk] = (specs[dk] as Dictionary).duplicate(true)
+	if record_extra.has(GreenhouseSpec.KEY) or record_extra.has(EarthshipSpec.KEY) 			or record_extra.has("domelab_spec") or record_extra.has("rack_spec"):
+		record_extra["collision_enabled"] = true
 	var graph_link := {
 		"node_type": ptype,
 		"label": str(preset.get("label", "Wind Turbine")),
@@ -6987,7 +7009,7 @@ func _on_lib_place_model_requested(preset: Dictionary, existing_item_id: String 
 	var prep := {
 		"ok": true,
 		"model_id": model_id,
-		"graph_link": graph_link,
+		"graph_link": {} if no_graph_node else graph_link,
 		"record_extra": record_extra,
 	}
 	# `at_world` (the lens "Place it here"): commit straight at that ground
@@ -7023,6 +7045,22 @@ func _on_lib_place_model_requested(preset: Dictionary, existing_item_id: String 
 		var ppui := main.get_node_or_null("UILayer/PlacedPropsUI")
 		if ppui != null and ppui.has_method("notify_bundle_imported"):
 			ppui.call("notify_bundle_imported", r)
+
+
+## Record keys a preset's specs may carry for its model (DesignerRegistry's
+## design keys plus the shipped procedural models' own).
+static func _record_design_keys() -> Array:
+	var out: Array = []
+	for r in DesignerRegistry.DESIGNERS:
+		var k := str((r as Dictionary)["key"])
+		if not out.has(k):
+			out.append(k)
+	for k in ["bin_spec", "kitchen_spec", "shower_spec", "toilet_spec", "tank_spec"]:
+		out.append(k)
+	# Already written above with their own conversions.
+	for k in ["gantry_spec", "windlab_spec", "farmbot_spec", "csplab_spec", "pelton_spec", "grow_bed_spec"]:
+		out.erase(k)
+	return out
 
 
 ## Cached: 42 call sites, several on per-tick paths (the pond push, the
@@ -7226,6 +7264,59 @@ func bind_pv_array_prop(prop_id: String) -> String:
 	if str(rec.get("graph_item_id", "")) != iid:
 		PlacedPropService.update_prop_record(main, prop_id, {"graph_item_id": iid}, false)
 	_sync_solar_ui_from_graph()
+	_schedule_graph_autosave()
+	return iid
+
+
+## A placed design that is only a structure (a dome, a rack, furniture, a
+## building, a room, a container, a Linkage frame) gets a `structure` node
+## bound to its prop, so the graph lists everything standing on the site.
+## The node carries the design's numbers for its card; it has no power or
+## flow of its own. Returns the node's id, or "".
+func add_structure_node_for_prop(prop_id: String, rec: Dictionary, designer_id: String) -> String:
+	var main := _get_scene_main_node()
+	if model == null or main == null or prop_id.is_empty() or rec.is_empty():
+		return ""
+	var info := DesignerRegistry.info(designer_id)
+	var key := str(info.get("key", ""))
+	var spec: Dictionary = rec.get(key, {}) if rec.get(key) is Dictionary else {}
+	var label := str(rec.get("label", ""))
+	if label.is_empty():
+		label = str(spec.get("name", info.get("label", "Structure")))
+	var preset := DesignerRegistry.graph_preset(designer_id, {"spec": spec, "label": label})
+	if preset.is_empty() or str(preset.get("type", "")) != "structure":
+		return ""
+	var sp: Dictionary = (preset.get("specs", {}) as Dictionary).duplicate(true)
+	sp["name"] = label
+	sp["model_id"] = str(rec.get("model_id", sp.get("model_id", "")))
+	sp["bound_prop_id"] = prop_id
+	if not key.is_empty() and not spec.is_empty():
+		sp[key] = spec.duplicate(true)
+	var soi := get_node_or_null("/root/SoiService")
+	var center := Vector3.ZERO
+	if soi != null and soi.has_method("world_center"):
+		center = soi.call("world_center")
+	var site := GraphSiteLayout.world_xz_to_site(Vector2(float(rec.get("x", 0.0)), float(rec.get("z", 0.0))), center)
+	var dims := Vector2(190.0, 150.0)
+	var pos := Vector2.ZERO
+	if _graph_canvas != null:
+		var gc := _graph_canvas as Control
+		pos = (-(gc.get("_pan") as Vector2)) / maxf(float(gc.get("_zoom")), 0.001) - dims * 0.5
+	var scope := "root"
+	pos = _GRAPH_LAYOUT_SCRIPT.nudge_spawn_position(pos, dims, model.get_items_in_scope(scope))
+	var iid := model.generate_item_id()
+	var was := _history_suppress
+	_history_suppress = true
+	model.add_item({
+		"id": iid, "type": "structure",
+		"x": pos.x, "y": pos.y,
+		"width": dims.x, "height": dims.y,
+		"scope_id": scope,
+		"site_x_m": site.x, "site_z_m": site.y,
+		"specs": sp, "is_virtual": false,
+	})
+	_history_suppress = was
+	PlacedPropService.update_prop_record(main, prop_id, {"graph_item_id": iid}, false)
 	_schedule_graph_autosave()
 	return iid
 
