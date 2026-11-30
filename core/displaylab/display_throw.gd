@@ -100,3 +100,65 @@ static func intensity(spec: Dictionary, lumens: float, d_local: Vector3) -> floa
 	var k := -d_local.z
 	var r2 := (d_local.x * d_local.x + d_local.y * d_local.y) / (k * k) + 1.0
 	return lumens / float(l["a1"]) * r2 * sqrt(r2)
+
+
+## Where the image's four corners land on a flat surface, in world space.
+## `xf` is the LENS transform (origin = the lens point, basis = the projector
+## frame: forward -Z, up +Y); `plane` the surface. Order: bottom-left,
+## bottom-right, top-right, top-left as the projector sees them (uv (-1, -1),
+## (1, -1), (1, 1), (-1, 1)). Empty when any corner ray runs parallel to the
+## plane or away from it. Shared by the placed projector (DisplayLabRuntime)
+## and the selftest, so the drawn patch and the throw numbers cannot drift.
+static func patch_corners(xf: Transform3D, spec: Dictionary, plane: Plane) -> PackedVector3Array:
+	var out := PackedVector3Array()
+	for uv in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]:
+		var p: Variant = ray_plane(xf, spec, uv, plane)
+		if p == null:
+			return PackedVector3Array()
+		out.append(p as Vector3)
+	return out
+
+
+## The world point pixel `uv` lands on `plane`; null when the ray misses it.
+static func ray_plane(xf: Transform3D, spec: Dictionary, uv: Vector2, plane: Plane) -> Variant:
+	var d := xf.basis * ray_dir(spec, uv)
+	var denom := plane.normal.dot(d)
+	if absf(denom) < 1e-9:
+		return null
+	var t := (plane.d - plane.normal.dot(xf.origin)) / denom
+	if t <= 1e-6:
+		return null
+	return xf.origin + d * t
+
+
+## Simplified lux on a surface point `p` (world) whose normal is `n`, lit
+## through the lens at `xf` with `lumens`: E = I(d) cos(theta) / s^2. On a
+## perpendicular wall this is exactly lumens / area. 0 behind the lens.
+static func lux_at(xf: Transform3D, spec: Dictionary, lumens: float, p: Vector3, n: Vector3) -> float:
+	var w := p - xf.origin
+	var s2 := w.length_squared()
+	if s2 < 1e-12:
+		return 0.0
+	var local := xf.basis.inverse() * w
+	var cand := intensity(spec, lumens, local)
+	if cand <= 0.0:
+		return 0.0
+	var cosv := absf(n.normalized().dot(w / sqrt(s2)))
+	return cand * cosv / s2
+
+
+## The smallest cone (roughly) that holds the whole off-axis frustum, in the
+## projector frame: {axis (unit), half_angle_deg}. The axis is the mean of the
+## four unit corner rays; the angle reaches the farthest corner.
+static func cone_of(spec: Dictionary) -> Dictionary:
+	var dirs: Array = []
+	var axis := Vector3.ZERO
+	for uv in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]:
+		var d := ray_dir(spec, uv).normalized()
+		dirs.append(d)
+		axis += d
+	axis = axis.normalized() if axis.length_squared() > 1e-12 else Vector3(0, 0, -1)
+	var worst := 0.0
+	for d in dirs:
+		worst = maxf(worst, acos(clampf(axis.dot(d as Vector3), -1.0, 1.0)))
+	return {"axis": axis, "half_angle_deg": rad_to_deg(worst)}

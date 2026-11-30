@@ -247,6 +247,7 @@ static func _build_prop(rec: Dictionary, ground_y_at: Callable) -> PlacedProp:
 		BatteryBankRuntime.attach(prop, rec)
 		CtrlRuntime.attach(prop, rec)
 		NetLabDeviceRuntime.attach(prop, rec)
+		DisplayLabRuntime.attach(prop, rec)
 		PalletRackBuildSite.attach(prop, rec)
 		_maybe_attach_stream_intake_flow(prop, rec)
 		_maybe_attach_firepit_fire(prop, rec)
@@ -314,6 +315,8 @@ static func packed_spec_for_record(rec: Dictionary) -> Dictionary:
 		return BankDesign.packed_spec(BankDesign.solve(rec.get("battery_bank_spec") as Dictionary))
 	if rec.get("controller_spec") is Dictionary:
 		return CtrlDesign.packed_spec(CtrlDesign.solve(rec.get("controller_spec") as Dictionary))
+	if rec.get("display_spec") is Dictionary:
+		return PackedSpec.normalize(DisplayBuilder.packed_spec(rec.get("display_spec") as Dictionary))
 	if rec.get("net_device_spec") is Dictionary or rec.get("net_cabinet_spec") is Dictionary:
 		return PackedSpec.normalize(NetPlace.packed_spec(rec))
 	if rec.get("linkage_spec") is Dictionary:
@@ -981,6 +984,10 @@ static func model_extras(rec: Dictionary) -> Dictionary:
 		extras["battery_bank_spec"] = rec.get("battery_bank_spec", {})
 	if rec.has("controller_spec"):
 		extras["controller_spec"] = rec.get("controller_spec", {})
+	# Without this every placed screen was the default 55" TV, whatever was
+	# picked in the Display Lab.
+	if rec.has("display_spec"):
+		extras["display_spec"] = rec.get("display_spec", {})
 	if rec.has("net_device_spec"):
 		extras["net_device_spec"] = rec.get("net_device_spec", {})
 	if rec.has("net_cabinet_spec"):

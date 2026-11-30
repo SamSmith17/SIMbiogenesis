@@ -175,6 +175,10 @@ const DYNAMIC_MODELS := {
 		"form": "crate", "source": "estimated"},
 	"netlab_cabinet": {"w_m": 0.55, "d_m": 0.35, "h_m": 0.5, "mass_kg": 8.0,
 		"form": "crate", "this_side_up": true, "source": "estimated"},
+	# A Display Lab screen or projector in its carton (DisplayBuilder.packed_spec,
+	# from the record's display_spec); this fallback is the default 55" TV.
+	"displaylab_display": {"w_m": 1.35, "d_m": 0.2, "h_m": 0.85, "mass_kg": 16.5,
+		"form": "crate", "this_side_up": true, "source": "estimated"},
 	"batterylab_bank": {"w_m": 0.6, "d_m": 0.5, "h_m": 0.25, "mass_kg": 50.0, "count": 2,
 		"form": "crate", "this_side_up": true, "source": "estimated"},
 	# Computed from the record's rack_spec (PalletRackBuilder.packed_spec_for);

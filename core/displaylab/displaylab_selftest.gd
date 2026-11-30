@@ -3,13 +3,15 @@ extends SceneTree
 ## F-032 Display Lab Phase 0 (offline): the display_spec record, the catalog,
 ## the flat-wall throw maths, the rig poses and the pure coverage solver, pinned
 ## by the nine hand cases of plans/DISPLAY_LAB_PLAN.md (numbered below).
+## Phase 2a: the placed model (DisplayBuilder), the photo maps, the patterns
+## and the projector's patch on a flat wall.
 ##
 ## Carries EXPECTED_CHECKS because a Godot runtime error aborts the enclosing
 ## test function while the suite still prints PASS.
 ##   Godot.exe.exe --headless --path . --import   (once, new class_names)
 ##   Godot.exe.exe --headless --path . --script core/displaylab/displaylab_selftest.gd
 
-const EXPECTED_CHECKS := 83
+const EXPECTED_CHECKS := 128
 const N := 20000       # 3-decimal pins at +-0.002
 
 var _checks := 0
@@ -30,6 +32,11 @@ func _initialize() -> void:
 	_test_spec()
 	_test_catalog()
 	_test_coverage_misc()
+	_test_studio_contracts()
+	_test_builder()
+	_test_photo()
+	_test_patterns()
+	_test_patch()
 	_timings()
 	if _checks != EXPECTED_CHECKS:
 		_fails += 1
@@ -349,6 +356,311 @@ func _test_coverage_misc() -> void:
 	_ok(absf(u.dot(Vector3(1, 0, 0))) < 1e-6 and absf(u.dot(Vector3(0, 1, 0))) < 1e-6, "separating_dir of a coplanar triple is the plane normal")
 	var u4 := DisplayCoverage.separating_dir([Vector3(1, 1, 1), Vector3(1, -1, -1), Vector3(-1, 1, -1), Vector3(-1, -1, 1)])
 	_ok(u4 == Vector3.ZERO, "four tetrahedral directions have no separating direction")
+
+
+## The contracts the Phase 1 studio leans on: the 3D sphere's UV mapping (so the
+## coverage map lines up with the drawn sphere) and the map's pixels against
+## `DisplayCoverage.sees` at the same latitude / longitude.
+func _test_studio_contracts() -> void:
+	# SphereMesh: u = longitude / 360 (0 on +Z toward +X), v = (90 - lat) / 180.
+	# The studio's material offsets u by 0.5 because the image starts at -180.
+	var sm := SphereMesh.new()
+	sm.radius = 1.0
+	sm.height = 2.0
+	sm.radial_segments = 64
+	sm.rings = 32
+	var arr := sm.get_mesh_arrays()
+	var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var uvs: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV]
+	var worst := 0.0
+	for k in vs.size():
+		var ll := GlobeMath.to_latlon(vs[k])
+		if absf(ll[0]) > 89.0:
+			continue
+		var du := absf(uvs[k].x - fposmod(ll[1] / 360.0, 1.0))
+		du = minf(du, 1.0 - du)
+		worst = maxf(worst, maxf(du, absf(uvs[k].y - (90.0 - ll[0]) / 180.0)))
+	_ok(worst < 1e-5, "SphereMesh uv is (lon / 360, (90 - lat) / 180), worst error %s" % str(worst))
+	# The image's pixels are the count of projectors that see that lat / lon.
+	var bad := 0
+	var tested := 0
+	for rg in [DisplayRig.ring("r", 1.0, _ref_spec(), 3, 0.0, 2.0), DisplayRig.resolve(DisplayRig.default_rig()),
+			DisplayRig.resolve(DisplayRig.tetrahedron("t", 1.0, _ref_spec(), 2.0))]:
+		var rr := DisplayRig.resolve(rg)
+		var w := 64
+		var h := 32
+		var img := DisplayCoverage.coverage_image(rr, w, h)
+		var c := DisplayRig.sphere_centre(rr)
+		var r := DisplayRig.sphere_radius(rr)
+		for y in range(1, h, 3):
+			for x in range(0, w, 5):
+				var lat := 90.0 - 180.0 * (float(y) + 0.5) / float(h)
+				var lon := -180.0 + 360.0 * (float(x) + 0.5) / float(w)
+				var cnt := 0
+				for i in (rr["projectors"] as Array).size():
+					var xf := DisplayRig.projector_xform(rr, i)
+					if DisplayCoverage.sees(xf, ((rr["projectors"] as Array)[i] as Dictionary)["spec"], c, r, c + GlobeMath.to_unit(lat, lon) * r) >= 0.0:
+						cnt += 1
+				var px := img.get_pixel(x, y)
+				var got := 0 if (px.r > 0.8 and px.g < 0.3) else (1 if px.b > 0.9 else (2 if px.b < 0.2 and px.g > 0.6 else 3))
+				tested += 1
+				if got != mini(cnt, 3):
+					bad += 1
+	_ok(bad == 0 and tested > 100, "coverage_image pixels match sees() at their lat / lon (%d of %d differ)" % [bad, tested])
+	# The dark direction is a red pixel of the same map.
+	var def_rig := DisplayRig.default_rig()
+	var res := DisplayCoverage.solve(def_rig, 8000)
+	var dl: PackedFloat64Array = res["dark_latlon"]
+	var dimg := DisplayCoverage.coverage_image(def_rig, 256, 128)
+	var dx := clampi(int((float(dl[1]) + 180.0) / 360.0 * 256.0), 0, 255)
+	var dy := clampi(int((90.0 - float(dl[0])) / 180.0 * 128.0), 0, 127)
+	var dp := dimg.get_pixel(dx, dy)
+	_ok(dp.r > 0.8 and dp.g < 0.3, "the dark direction is red on the coverage map")
+
+# ------------------------------------------------------------------ Phase 2a
+
+func _mesh_count(n: Node) -> int:
+	var c := 0
+	for m in n.find_children("*", "MeshInstance3D", true, false):
+		if (m as MeshInstance3D).mesh != null:
+			c += 1
+	return c
+
+
+## The lowest drawn point of a model built from primitives (local frame).
+func _lowest_y(root: Node3D) -> float:
+	var low := INF
+	for m in root.find_children("*", "MeshInstance3D", true, false):
+		var mi := m as MeshInstance3D
+		if mi.mesh == null:
+			continue
+		var bb: AABB = mi.transform * mi.mesh.get_aabb()
+		low = minf(low, bb.position.y)
+	return low
+
+
+func _w75() -> float:
+	return WindowWallLayout.monitor_size_m(75.0, 16.0, 9.0).x
+
+
+## The placed model: the lit face is exactly the panel's size, every catalog
+## row builds, nothing hangs under the ground, the shipping box is sane.
+func _test_builder() -> void:
+	var size_bad := []
+	var mesh_bad := []
+	var low_bad := []
+	var pack_bad := []
+	var meta_bad := []
+	for r in DisplayCatalog.all():
+		var d := r as Dictionary
+		var id := str(d["id"])
+		var s := DisplayCatalog.spec_of(id)
+		var root := DisplayBuilder.build_node(s, "T")
+		if _mesh_count(root) <= 0:
+			mesh_bad.append(id)
+		if absf(_lowest_y(root)) > 1e-4:
+			low_bad.append("%s %.4f" % [id, _lowest_y(root)])
+		var screen := root.get_node_or_null(DisplayBuilder.SCREEN_NODE) as MeshInstance3D
+		if str(d["kind"]) == "panel":
+			var want := DisplaySpec.panel_size_m(s)
+			var got := Vector2.ZERO
+			if screen != null and screen.mesh is QuadMesh:
+				got = (screen.mesh as QuadMesh).size
+			if absf(got.x - want.x) > 0.001 or absf(got.y - want.y) > 0.001:
+				size_bad.append(id)
+			if screen == null or str(root.get_meta("display_screen", "")) != DisplayBuilder.SCREEN_NODE \
+					or not (screen.material_override is ShaderMaterial) \
+					or not screen.position.is_equal_approx(DisplayBuilder.lens_local(s)):
+				meta_bad.append(id)
+		else:
+			if screen != null or not root.has_meta("display_lens") \
+					or not (root.get_meta("display_lens") as Vector3).is_equal_approx(DisplayBuilder.lens_local(s)) \
+					or root.get_node_or_null(DisplayBuilder.LENS_NODE) == null:
+				meta_bad.append(id)
+		var ps := PackedSpec.normalize(DisplayBuilder.packed_spec(s))
+		var ok := float(ps.get("w_m", 0.0)) > 0.05 and float(ps.get("d_m", 0.0)) > 0.02 and float(ps.get("h_m", 0.0)) > 0.02 \
+				and float(ps.get("mass_kg", 0.0)) > 0.1 and float(ps.get("mass_kg", 0.0)) < 200.0
+		if str(d["kind"]) == "panel":
+			var sz := DisplaySpec.panel_size_m(s)
+			ok = ok and float(ps["w_m"]) >= sz.x and float(ps["h_m"]) >= sz.y
+		if not ok:
+			pack_bad.append(id)
+		root.free()
+	_ok(size_bad.is_empty(), "every panel's Screen is its panel_size_m within 1 mm: %s" % str(size_bad))
+	_ok(mesh_bad.is_empty(), "every catalog row builds meshes: %s" % str(mesh_bad))
+	_ok(low_bad.is_empty(), "every model stands on y = 0: %s" % str(low_bad))
+	_ok(meta_bad.is_empty(), "screen / lens metas and nodes are where the builder says: %s" % str(meta_bad))
+	_ok(pack_bad.is_empty(), "every row's shipping box is sane: %s" % str(pack_bad))
+	_near(float(DisplayBuilder.packed_spec(DisplayCatalog.spec_of("panel_55_4k"))["mass_kg"]), 16.5, 1e-6, "a boxed 55in TV is 0.3 kg per inch")
+	# A 75" spec is a 75" screen (the model_extras trap, at the builder).
+	var s75 := DisplayCatalog.spec_of("panel_55_4k")
+	(s75["panel"] as Dictionary)["diag_in"] = 75.0
+	var r75 := DisplayBuilder.build_node(s75, "T75")
+	var q75 := (r75.get_node(DisplayBuilder.SCREEN_NODE) as MeshInstance3D).mesh as QuadMesh
+	_near(q75.size.x, _w75(), 0.001, "a 75in spec builds a 75in screen")
+	r75.free()
+	# Mounts: a wall panel has no stand and still stands on y = 0.
+	var wall := DisplayCatalog.spec_of("panel_55_4k")
+	wall["mount"] = "wall"
+	var rw := DisplayBuilder.build_node(wall, "TW")
+	_ok(rw.get_node_or_null("Bracket") != null and rw.get_node_or_null("Foot") == null and absf(_lowest_y(rw)) < 1e-4, "a wall mount has a bracket, no feet, and sits on y = 0")
+	rw.free()
+	# Lit state: on = emission and a light; off = neither; brightness scales.
+	var tv := DisplayCatalog.spec_of("panel_55_4k")
+	var rt := DisplayBuilder.build_node(tv, "TV")
+	rt.add_child(DisplayBuilder.make_light(tv))
+	var on := DisplayBuilder.apply_state(rt, tv, true, 1.0)
+	var lt := rt.get_node(DisplayBuilder.LIGHT_NODE) as Light3D
+	var mat := (rt.get_node(DisplayBuilder.SCREEN_NODE) as MeshInstance3D).material_override as ShaderMaterial
+	_ok(float(on["screen_energy"]) > 0.0 and float(mat.get_shader_parameter("energy")) == float(on["screen_energy"]) \
+			and lt is OmniLight3D and lt.visible and lt.light_energy > 0.0 and lt.distance_fade_enabled, "a lit panel emits and its omni light is on")
+	_near(float(on["screen_energy"]), 350.0 / DisplayPhoto.NITS_REF, 1e-6, "a 350-nit TV at night emits nits / NITS_REF")
+	var off := DisplayBuilder.apply_state(rt, tv, false, 1.0)
+	_ok(float(off["screen_energy"]) == 0.0 and float(mat.get_shader_parameter("energy")) == 0.0 and lt.light_energy == 0.0 and not lt.visible, "switched off: no emission, no light")
+	var dim := tv.duplicate(true)
+	dim["brightness"] = 0.5
+	var half := DisplayBuilder.apply_state(rt, dim, true, 1.0)
+	_ok(float(half["screen_energy"]) < float(on["screen_energy"]) and float(half["light_energy"]) < float(on["light_energy"]) and float(half["light_energy"]) > 0.0, "half brightness is dimmer")
+	_ok(float(DisplayBuilder.apply_state(rt, tv, true, 0.0)["screen_energy"]) < float(on["screen_energy"]), "by day the same screen reads dimmer")
+	rt.free()
+	# A projector's light: a spot at the lens whose cone holds the frustum.
+	var ust := DisplayCatalog.spec_of("proj_ust_laser")
+	var sp := DisplayBuilder.make_light(ust) as SpotLight3D
+	var cone := DisplayThrow.cone_of(ust)
+	var holds := sp != null and sp.position.is_equal_approx(DisplayBuilder.lens_local(ust))
+	if sp != null:
+		var axis := -sp.basis.z
+		for uv in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]:
+			var ang := rad_to_deg(acos(clampf(axis.dot(DisplayThrow.ray_dir(ust, uv).normalized()), -1.0, 1.0)))
+			if ang > sp.spot_angle + 1e-3:
+				holds = false
+		holds = holds and sp.spot_angle <= float(cone["half_angle_deg"]) + 1.01 and sp.spot_angle < 89.5
+		sp.free()
+	_ok(holds, "the projector's spot sits at the lens and its cone just holds the four corner rays")
+	# The catalog entry and its forwarding (the record's spec reaches the model).
+	_ok(not ModelCatalog.find(DisplayBuilder.MODEL_ID).is_empty() and PackedSpec.DYNAMIC_MODELS.has(DisplayBuilder.MODEL_ID), "the model is in the catalog and has a packing decision")
+	var rec := {"id": "t1", "model_id": DisplayBuilder.MODEL_ID, "display_spec": s75}
+	var inst := ModelCatalog.instantiate(DisplayBuilder.MODEL_ID, PlacedPropRuntime.model_extras(rec))
+	var got_w := -1.0
+	if inst != null and inst.get_node_or_null(DisplayBuilder.SCREEN_NODE) != null:
+		got_w = ((inst.get_node(DisplayBuilder.SCREEN_NODE) as MeshInstance3D).mesh as QuadMesh).size.x
+	_near(got_w, _w75(), 0.001, "a record's display_spec reaches the placed model (a 75in record is a 75in screen)")
+	if inst != null:
+		inst.free()
+	var pr := PlacedPropRuntime.packed_spec_for_record(rec)
+	_ok(float(pr.get("mass_kg", 0.0)) > 20.0 and float(pr.get("w_m", 0.0)) > 1.6, "a record's packed spec is its own display's box")
+	_ok(DisplayLabRuntime.node_name_for("p_1") != DisplayLabRuntime.node_name_for("p_2") and DisplayLabRuntime.node_name_for("p_1").begins_with("DisplayRuntime_"), "each display's runtime has its own node name")
+
+
+## The artistic maps: monotonic, finite, on their anchors.
+func _test_photo() -> void:
+	_near(DisplayPhoto.screen_energy(250.0, 1.0), 1.0, 1e-9, "a 250-nit screen is emission 1.0")
+	_near(DisplayPhoto.light_energy(800.0), 1.4, 1e-9, "800 lumens is the J bulb's energy 1.4")
+	_near(DisplayPhoto.patch_emission(1736.1), 1736.1 * 0.8 / PI / 250.0, 1e-9, "hand case 1's lux on a matte wall")
+	var mono := true
+	var prev_s := -1.0
+	var prev_l := -1.0
+	var prev_p := -1.0
+	for k in 60:
+		var x := pow(1.25, float(k))
+		var a := DisplayPhoto.screen_energy(x, 1.0)
+		var b := DisplayPhoto.light_energy(x)
+		var c := DisplayPhoto.patch_emission(x)
+		if a < prev_s or b < prev_l or c < prev_p or not (is_finite(a) and is_finite(b) and is_finite(c)):
+			mono = false
+		prev_s = a
+		prev_l = b
+		prev_p = c
+	_ok(mono, "the three maps never fall as the input rises")
+	var finite := true
+	for bad in [NAN, INF, -INF, -5.0, 0.0, 1e30]:
+		var x2 := float(bad)
+		for v in [DisplayPhoto.screen_energy(x2, 1.0), DisplayPhoto.screen_energy(350.0, x2), DisplayPhoto.light_energy(x2),
+				DisplayPhoto.patch_emission(x2), DisplayPhoto.light_range_m(x2), DisplayPhoto.screen_exposure(x2), DisplayPhoto.patch_exposure(x2)]:
+			if not is_finite(float(v)) or float(v) < 0.0:
+				finite = false
+	_ok(finite, "no input gives NaN, infinity or a negative")
+	_ok(DisplayPhoto.screen_energy(1e9, 1.0) <= DisplayPhoto.ENERGY_MAX and DisplayPhoto.light_energy(1e12) <= DisplayPhoto.LIGHT_ENERGY_MAX, "the maps are capped")
+	_ok(DisplayPhoto.screen_energy(350.0, 0.5) < DisplayPhoto.screen_energy(350.0, 1.0) and DisplayPhoto.screen_energy(350.0, 0.0) == 0.0, "brightness scales the screen")
+	_ok(DisplayPhoto.screen_exposure(0.0) < 1.0 and DisplayPhoto.screen_exposure(1.0) == 1.0 and DisplayPhoto.patch_exposure(0.0) < DisplayPhoto.screen_exposure(0.0), "by day a screen is dimmer and a projected picture washes out more")
+	# A TV is not a floodlight: its room light is about one bulb's.
+	var tv_e := DisplayPhoto.light_energy(DisplayBuilder.room_lumens(DisplayCatalog.spec_of("panel_55_4k")))
+	_ok(tv_e > 0.3 and tv_e < 2.0, "a 55in TV lights the room about like one bulb (energy %.2f)" % tv_e)
+
+
+func _test_patterns() -> void:
+	var ok := true
+	for id in DisplayPatterns.IDS:
+		var img := DisplayPatterns.image(str(id))
+		var m := DisplayPatterns.mean_luma(str(id))
+		if img.get_width() != DisplayPatterns.W or img.get_height() != DisplayPatterns.H or m <= 0.01 or m >= 0.99:
+			ok = false
+		if not is_same(DisplayPatterns.texture(str(id)), DisplayPatterns.texture(str(id))):
+			ok = false
+	_ok(ok, "every pattern builds at 320 x 180, is neither black nor white, and is cached")
+	_ok(DisplayPatterns.normalize("nope") == "bars" and DisplayBuilder.pattern_of({"feed": {"kind": "pattern", "id": "grid"}}) == "grid" \
+			and DisplayBuilder.pattern_of({"feed": {"kind": "webcam", "id": "x"}}) == "bars", "an unknown pattern or a live feed shows the bars")
+	_ok(DisplayPatterns.color_at("bars", 0.05, 0.3).is_equal_approx(Color(0.75, 0.75, 0.75)) and DisplayPatterns.color_at("bars", 0.95, 0.3).b > 0.7, "the bars run grey to blue")
+
+
+## The projector's picture on a flat wall: hand case 1, and the patch mesh.
+func _test_patch() -> void:
+	var spec := DisplaySpec.resolve({"kind": "projector", "res": [1920, 1080],
+			"projector": {"throw_ratio": 0.25, "offset_v": 2.0, "lumens": 2500.0}})
+	var im := DisplayThrow.image_on_wall(spec, 0.40)
+	var wall := Plane(Vector3(0, 0, 1), Vector3(0, 0, -0.40))
+	var c := DisplayThrow.patch_corners(Transform3D.IDENTITY, spec, wall)
+	var want: Array[Vector3] = [Vector3(-0.8, 0.45, -0.4), Vector3(0.8, 0.45, -0.4), Vector3(0.8, 1.35, -0.4), Vector3(-0.8, 1.35, -0.4)]
+	var worst := INF if c.size() != 4 else 0.0
+	for k in c.size():
+		worst = maxf(worst, c[k].distance_to(want[k]))
+	_ok(worst < 0.001, "case 1 patch corners on the wall at 0.40 m (worst %.5f m)" % worst)
+	_ok(c.size() == 4 and absf(c[1].x - c[0].x - float(im["w_m"])) < 0.001 and absf(c[3].y - c[0].y - float(im["h_m"])) < 0.001 \
+			and absf(c[0].y - float(im["bottom_m"])) < 0.001 and absf(c[2].y - float(im["top_m"])) < 0.001, "the patch is image_on_wall's rectangle")
+	# Moved and turned: the corners move with the lens transform.
+	var xf := Transform3D(Basis(Vector3.UP, 0.7), Vector3(3.0, 1.2, -5.0))
+	var wall2 := Plane(xf.basis * Vector3(0, 0, 1), xf * Vector3(0, 0, -0.40))
+	var c2 := DisplayThrow.patch_corners(xf, spec, wall2)
+	var worst2 := INF if c2.size() != 4 else 0.0
+	for k in c2.size():
+		worst2 = maxf(worst2, c2[k].distance_to(xf * want[k]))
+	_ok(worst2 < 0.001, "the corners follow the lens transform (worst %.5f m)" % worst2)
+	_ok(DisplayThrow.patch_corners(Transform3D.IDENTITY, spec, Plane(Vector3(0, 0, 1), Vector3(0, 0, 0.40))).is_empty(), "a wall behind the lens gets no patch")
+	# Lux on the perpendicular wall is lumens / area everywhere (case 1: 1736.1).
+	_near(DisplayThrow.lux_at(Transform3D.IDENTITY, spec, 2500.0, Vector3(0.0, 0.9, -0.4), Vector3(0, 0, 1)), 1736.1, 0.1, "simplified lux at the picture's middle")
+	_near(DisplayThrow.lux_at(Transform3D.IDENTITY, spec, 2500.0, want[2], Vector3(0, 0, 1)), 1736.1, 0.1, "and at a corner (a perpendicular wall is evenly lit)")
+	# The grid and its mesh.
+	var grid := DisplayBuilder.patch_grid_on_plane(Transform3D.IDENTITY, spec, wall)
+	var gc := DisplayBuilder.patch_grid_corners(grid)
+	var same := gc.size() == 4 and c.size() == 4
+	if same:
+		for k in 4:
+			if gc[k].distance_to(c[k]) > 1e-5:
+				same = false
+	_ok(same, "the grid's corners are patch_corners")
+	var mesh := DisplayBuilder.patch_mesh(grid, Vector3(0.0, 0.9, -0.4))
+	var arr := mesh.surface_get_arrays(0)
+	var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var ns: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+	var ix: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+	var u2: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV2]
+	var uv: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV]
+	_ok(vs.size() == (DisplayBuilder.PATCH_COLS + 1) * (DisplayBuilder.PATCH_ROWS + 1) and ix.size() == DisplayBuilder.PATCH_COLS * DisplayBuilder.PATCH_ROWS * 6, "the patch mesh is the grid")
+	# 5 mm off the wall, toward the lens (+Z here); emission from the lux.
+	_near(vs[0].z, DisplayBuilder.PATCH_OFFSET_M, 1e-6, "the patch stands 5 mm off the wall")
+	_near(u2[0].x, DisplayPhoto.patch_emission(1736.1), 1e-3, "each vertex carries patch_emission(lux)")
+	# Clockwise seen from the projector: Godot's front face is clockwise, so
+	# cross(b - a, c - a) points AWAY from the viewer the face is turned to.
+	var cw := true
+	for t in range(0, ix.size(), 3):
+		var a := vs[ix[t]]
+		var b := vs[ix[t + 1]]
+		var cc := vs[ix[t + 2]]
+		if (b - a).cross(cc - a).dot(ns[ix[t]]) >= 0.0:
+			cw = false
+	_ok(cw, "the patch's triangles are clockwise seen from the projector")
+	# The picture is upright: the bottom-left vertex shows the texture's bottom-left.
+	_ok(uv[0].is_equal_approx(Vector2(0, 1)) and uv[uv.size() - 1].is_equal_approx(Vector2(1, 0)), "the picture is the right way up")
 
 
 ## Printed, not checked: how long solve takes.
