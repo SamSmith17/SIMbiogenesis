@@ -1042,6 +1042,11 @@ func _ready() -> void :
 	uisp.name = "Uisp"
 	add_child( uisp )
 	ServiceLocator.provide( &"uisp", uisp )
+	# What placed screens and projectors show (Display Lab Phase 3): one source
+	# per feed, run only while a powered display showing it is watched.
+	var display_feeds := DisplayFeedBus.new()
+	display_feeds.name = "DisplayFeeds"
+	add_child( display_feeds )
 
 	# Initialize date/time from system clock (only at runtime, not in editor)
 	_init_from_system_time()

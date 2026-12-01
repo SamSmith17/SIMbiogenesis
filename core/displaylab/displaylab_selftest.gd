@@ -11,7 +11,7 @@ extends SceneTree
 ##   Godot.exe.exe --headless --path . --import   (once, new class_names)
 ##   Godot.exe.exe --headless --path . --script core/displaylab/displaylab_selftest.gd
 
-const EXPECTED_CHECKS := 128
+const EXPECTED_CHECKS := 180
 const N := 20000       # 3-decimal pins at +-0.002
 
 var _checks := 0
@@ -37,6 +37,8 @@ func _initialize() -> void:
 	_test_photo()
 	_test_patterns()
 	_test_patch()
+	_test_registry_row()
+	_test_feed()
 	_timings()
 	if _checks != EXPECTED_CHECKS:
 		_fails += 1
@@ -604,6 +606,35 @@ func _test_patterns() -> void:
 
 
 ## The projector's picture on a flat wall: hand case 1, and the patch mesh.
+## Phase 2b: the Screens and projectors row in the one library, and the graph
+## preset a design becomes (watts = sheet x brightness, max = full).
+func _test_registry_row() -> void:
+	var row := DesignerRegistry.info("displaylab")
+	_ok(str(row.get("key", "")) == "display_spec" and str(row.get("model", "")) == DisplayBuilder.MODEL_ID, "registry row keys display_spec / displaylab_display")
+	var bi := DesignerRegistry.builtins("displaylab")
+	var tv: Dictionary = {}
+	var rigs_in := false
+	for e in bi:
+		var ed := e as Dictionary
+		if str(ed["id"]) == "panel_55_4k":
+			tv = ed
+		if str(ed["id"]).begins_with("rig_"):
+			rigs_in = true
+	_ok(bi.size() == DisplayCatalog.all().size() - 1 and not rigs_in, "built-ins are the catalog rows (no rigs, no reference lens)")
+	_ok(str(tv.get("alias", "")) == "TV (LED 55\")", "the 55 inch row stands for the old TV preset")
+	var p := DesignerRegistry.graph_preset("displaylab", tv)
+	var sp: Dictionary = p.get("specs", {}) as Dictionary
+	_ok(str(p.get("type", "")) == "appliance", "graph preset is an appliance")
+	_near(float(sp.get("avg_watts", 0.0)), 80.0, 1e-9, "graph preset 80 W at brightness 1")
+	_near(float(sp.get("max_watts", 0.0)), 80.0, 1e-9, "graph preset max 80 W")
+	var half: Dictionary = (tv["spec"] as Dictionary).duplicate(true)
+	half["brightness"] = 0.5
+	var p2 := DesignerRegistry.graph_preset("displaylab", {"id": "panel_55_4k", "label": "TV", "spec": half})
+	_near(float((p2["specs"] as Dictionary).get("avg_watts", 0.0)), 56.0, 1e-9, "graph preset 56 W at brightness 0.5")
+	_ok(DesignerRegistry.for_specs(sp) == "displaylab" and str((sp["design_ref"] as Dictionary)["designer"]) == "displaylab", "the node's design_ref names the designer")
+	_ok(DesignerRegistry.for_model(DisplayBuilder.MODEL_ID) == "displaylab", "the model belongs to the designer")
+
+
 func _test_patch() -> void:
 	var spec := DisplaySpec.resolve({"kind": "projector", "res": [1920, 1080],
 			"projector": {"throw_ratio": 0.25, "offset_v": 2.0, "lumens": 2500.0}})
@@ -661,6 +692,120 @@ func _test_patch() -> void:
 	_ok(cw, "the patch's triangles are clockwise seen from the projector")
 	# The picture is upright: the bottom-left vertex shows the texture's bottom-left.
 	_ok(uv[0].is_equal_approx(Vector2(0, 1)) and uv[uv.size() - 1].is_equal_approx(Vector2(1, 0)), "the picture is the right way up")
+
+
+## 8-bit colours: within a hair of the colour asked.
+func _col_near(a: Color, b: Color) -> bool:
+	return absf(a.r - b.r) < 0.01 and absf(a.g - b.g) < 0.01 and absf(a.b - b.b) < 0.01
+
+
+class FakeFeed extends RefCounted:
+	var fid := 0
+	var nm := ""
+
+	func _init(i: int, n: String) -> void:
+		fid = i
+		nm = n
+
+	func get_id() -> int:
+		return fid
+
+	func get_name() -> String:
+		return nm
+
+
+## Phase 3: the feed rules (DisplayFeed), the equirect grid against the
+## shader's own uv convention, DisplaySpec filling the feed, and the camera
+## pick the projection canvas and the webcam source share.
+func _test_feed() -> void:
+	_ok(DisplayFeed.KINDS.size() == 7 and DisplayFeed.KINDS.has("simcam") and DisplayFeed.KINDS.has("snapshot"), "seven feed kinds")
+	var p0 := DisplayFeed.parse({})
+	_ok(str(p0["kind"]) == "pattern" and str(p0["id"]) == "bars" and (p0["opts"] as Dictionary).is_empty(), "an empty feed is the bars pattern")
+	_ok(str(DisplayFeed.parse({"kind": "nope"})["kind"]) == "pattern", "an unknown kind is a pattern")
+	_ok(str(DisplayFeed.parse({"kind": "globe", "id": "zzz"})["id"]) == "grid", "an unknown map layer is the grid")
+	_ok(not (DisplayFeed.parse({"kind": "simcam", "opts": {"xf": [1, 2, 3]}})["opts"] as Dictionary).has("xf"), "a bad sim-camera view is dropped")
+	var pf := DisplayFeed.parse({"kind": "clip", "id": "user://a.ogv", "opts": {"loop": true}})
+	_ok(DisplayFeed.parse(pf) == pf, "parse is idempotent")
+	# Keys: one source per key.
+	var xa := DisplayFeed.xf_to_array(Transform3D(Basis.IDENTITY, Vector3(1.2, 1.5, -3.0)))
+	var k1 := DisplayFeed.key_of({"kind": "simcam", "opts": {"xf": xa}})
+	var k2 := DisplayFeed.key_of({"opts": {"xf": xa.duplicate()}, "kind": "simcam", "id": ""})
+	_ok(k1 == k2, "the same feed (any key order) shares a key")
+	var xb := xa.duplicate()
+	xb[9] = 2.0
+	_ok(DisplayFeed.key_of({"kind": "simcam", "opts": {"xf": xb}}) != k1, "a different sim-camera view is a different key")
+	_ok(DisplayFeed.key_of({"kind": "clip", "id": "a.ogv"}) != DisplayFeed.key_of({"kind": "clip", "id": "b.ogv"}), "a different clip is a different key")
+	_ok(DisplayFeed.key_of({"kind": "pattern", "id": "grid"}) != DisplayFeed.key_of({"kind": "pattern", "id": "logo"}), "a different pattern is a different key")
+	_ok(DisplayFeed.key_of({"kind": "status", "id": "bars"}) == DisplayFeed.key_of({"kind": "status"}), "a status board has no id to tell two apart")
+	# The rate table: [near 5 m, far 15 m, beyond 30 m, unpowered, switched off, off screen].
+	var table := {
+		"pattern": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+		"globe": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+		"snapshot": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+		"status": [1.0, 1.0, 0.0, 0.0, 0.0, 0.0],
+		"simcam": [10.0, 2.0, 0.0, 0.0, 0.0, 0.0],
+		"webcam": [DisplayFeed.NATIVE_HZ, DisplayFeed.NATIVE_HZ, 0.0, 0.0, 0.0, 0.0],
+		"clip": [DisplayFeed.NATIVE_HZ, DisplayFeed.NATIVE_HZ, 0.0, 0.0, 0.0, 0.0],
+	}
+	for kind in table:
+		var got := [
+			DisplayFeed.rate_hz(kind, true, true, 5.0, true), DisplayFeed.rate_hz(kind, true, true, 15.0, true),
+			DisplayFeed.rate_hz(kind, true, true, 30.0, true), DisplayFeed.rate_hz(kind, false, true, 5.0, true),
+			DisplayFeed.rate_hz(kind, true, false, 5.0, true), DisplayFeed.rate_hz(kind, true, true, 5.0, false)]
+		_ok(got == table[kind], "rate_hz table for %s: %s" % [kind, str(got)])
+	_ok(DisplayFeed.rate_hz("simcam", true, true, 8.0, true) == 10.0 and DisplayFeed.rate_hz("simcam", true, true, 8.01, true) == 2.0, "a sim camera is full rate to 8 m, slow past it")
+	_ok(DisplayFeed.rate_hz("simcam", true, true, 25.0, true) == 2.0 and DisplayFeed.rate_hz("simcam", true, true, 25.01, true) == 0.0, "and not at all past 25 m")
+	# The view in the record.
+	var xf := Transform3D(Basis(Vector3.UP, 0.7), Vector3(3.0, 1.25, -4.5))
+	var back: Variant = DisplayFeed.xf_from_array(DisplayFeed.xf_to_array(xf))
+	_ok(back is Transform3D and (back as Transform3D).origin.distance_to(xf.origin) < 2e-3 and (back as Transform3D).basis.x.distance_to(xf.basis.x) < 2e-3 and (back as Transform3D).basis.z.distance_to(xf.basis.z) < 2e-3, "a view round-trips through its 12 floats")
+	_ok(DisplayFeed.xf_from_array([1.0]) == null and DisplayFeed.xf_from_array("x") == null, "a bad view is null")
+	var screen := Transform3D(Basis(Vector3.UP, PI * 0.5), Vector3(0, 1.0, 0))
+	var fr := DisplayFeed.front_xf(screen, 2.0)
+	var screen_fwd := screen.basis.z.normalized()
+	_ok(fr.origin.is_equal_approx(screen.origin + screen_fwd * 2.0) and (-fr.basis.z).is_equal_approx(screen_fwd), "a screen's front view stands 2 m ahead, looking away")
+	_ok((DisplayFeed.with_front({"kind": "simcam"}, screen)["opts"] as Dictionary).has("xf") and not (DisplayFeed.with_front({"kind": "status"}, screen)["opts"] as Dictionary).has("xf"), "only a sim camera gets a front view")
+	# The equirect grid and the shader's own uv convention.
+	var gw := 512
+	var gh := 256
+	var g := DisplayFeed.equirect_grid(gw, gh)
+	_ok(g.get_width() == gw and g.get_height() == gh, "the grid has the size asked")
+	_ok(_col_near(g.get_pixel(gw / 2, gh / 2), DisplayFeed.GRID_EQUATOR), "lat 0 / lon 0 (u 0.5, v 0.5) is the equator mark")
+	var y15 := int(DisplayFeed.uv_of_lonlat(0.0, 15.0).y * float(gh))
+	_ok(_col_near(g.get_pixel(gw / 2, y15), DisplayFeed.GRID_LON0), "the 0 meridian is green")
+	_ok(_col_near(g.get_pixel(int(DisplayFeed.uv_of_lonlat(90.0, 0.0).x * float(gw)), y15), DisplayFeed.GRID_LON90), "90 E is magenta (east is to the right)")
+	_ok(_col_near(g.get_pixel(int(DisplayFeed.uv_of_lonlat(-90.0, 0.0).x * float(gw)), y15), DisplayFeed.GRID_LINE), "90 W is an ordinary line")
+	_ok(_col_near(g.get_pixel(int(DisplayFeed.uv_of_lonlat(15.0, 0.0).x * float(gw)), y15), DisplayFeed.GRID_BG), "between the lines is the background")
+	_ok(_col_near(g.get_pixel(int(DisplayFeed.uv_of_lonlat(40.0, 0.0).x * float(gw)), int(DisplayFeed.uv_of_lonlat(0.0, 30.0).y * float(gh))), DisplayFeed.GRID_LINE), "a parallel every 30 degrees")
+	# globe_eq_uv, mirrored line for line, against uv_of_lonlat on the globe's own frame.
+	var worst := 0.0
+	for ll in [[0.0, 0.0], [90.0, 0.0], [-90.0, 20.0], [150.0, -45.0], [-170.0, 60.0], [33.0, -80.0]]:
+		var n := GlobeMath.to_unit(float(ll[1]), float(ll[0]))
+		var shader_uv := Vector2(atan2(n.x, n.z) / TAU + 0.5, 0.5 - asin(clampf(n.y, -1.0, 1.0)) / PI)
+		var mine := DisplayFeed.uv_of_lonlat(float(ll[0]), float(ll[1]))
+		worst = maxf(worst, maxf(absf(shader_uv.x - mine.x), absf(shader_uv.y - mine.y)))
+	_ok(worst < 1e-6, "uv_of_lonlat matches globe_eq_uv on GlobeMath's frame (worst %.8f)" % worst)
+	var inc := FileAccess.get_file_as_string("res://scenes/ui/globe/globe_eq.gdshaderinc")
+	_ok(inc.contains("atan(n.x, n.z) / (2.0 * PI) + 0.5") and inc.contains("0.5 - asin(clamp(n.y, -1.0, 1.0)) / PI"), "the shader still has the formula this file mirrors")
+	# The no-signal card and the data-layer colours.
+	_ok(DisplayFeed.no_signal_image(32, 18).get_size() == Vector2i(32, 18), "the no-signal card")
+	var raw := Image.create(2, 1, false, Image.FORMAT_RGBA8)
+	raw.set_pixel(0, 0, Color(1.0, 0.0, 0.0, 1.0))
+	raw.set_pixel(1, 0, Color(1.0, 1.0, 0.0, 1.0))
+	var painted := DisplayFeed.colorize_layer(raw)
+	_ok(painted.get_pixel(0, 0).b > painted.get_pixel(0, 0).r and painted.get_pixel(1, 0).r > 0.9, "a layer: no data is dark blue, high values bright")
+	# The spec fills the feed.
+	_ok(str((DisplaySpec.resolve({"kind": "panel"})["feed"] as Dictionary)["kind"]) == "pattern", "a record with no feed shows a pattern")
+	var rs := DisplaySpec.resolve({"kind": "projector", "feed": {"kind": "status"}})["feed"] as Dictionary
+	_ok(str(rs["kind"]) == "status" and str(rs["id"]) == "" and rs["opts"] is Dictionary, "a live feed named with no id has none")
+	_ok(str((DisplaySpec.resolve({"kind": "panel", "feed": {"kind": "pattern", "id": "logo"}})["feed"] as Dictionary)["id"]) == "logo", "a pattern keeps its id")
+	# The camera pick (the projection canvas's rule, shared with the webcam source).
+	var obs := [FakeFeed.new(3, "Integrated Webcam"), FakeFeed.new(7, "OBS Virtual Camera")]
+	_ok(CameraFeedPick.pick(obs) == 7, "the OBS virtual camera is picked first")
+	_ok(CameraFeedPick.pick(obs, 3) == 3, "a saved camera id wins when it exists")
+	_ok(CameraFeedPick.pick(obs, 99, "integrated webcam") == 3, "a saved name finds its camera")
+	_ok(CameraFeedPick.pick([FakeFeed.new(4, "USB cam")]) == 4 and CameraFeedPick.pick([FakeFeed.new(4, "USB cam")], -1, "", false) == -1, "without OBS, the first camera (unless told not to)")
+	_ok(CameraFeedPick.pick([]) == -1 and CameraFeedPick.find_by_id(obs, 5) == null, "no cameras is -1")
 
 
 ## Printed, not checked: how long solve takes.

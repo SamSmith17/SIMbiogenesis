@@ -68,6 +68,12 @@ static func resolve(spec: Dictionary) -> Dictionary:
 		else:
 			d[k] = v
 	d["kind"] = kind
+	# A live feed named without an id has none (the default's "bars" is the
+	# test picture's id, not a camera name or a clip path).
+	var fdict: Dictionary = d["feed"] if d.get("feed") is Dictionary else {}
+	if str(fdict.get("kind", "pattern")) != "pattern" and not (spec.get("feed") is Dictionary and (spec["feed"] as Dictionary).has("id")):
+		fdict["id"] = ""
+	d["feed"] = fdict
 	var res: Array = d["res"] if d.get("res") is Array and (d["res"] as Array).size() >= 2 else [1920, 1080]
 	d["res"] = [maxi(int(res[0]), 1), maxi(int(res[1]), 1)]
 	if not (spec.get("aspect") is Array and (spec["aspect"] as Array).size() >= 2) and spec.get("res") is Array:

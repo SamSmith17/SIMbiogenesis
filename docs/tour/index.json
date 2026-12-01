@@ -2287,14 +2287,41 @@
       "image": "netlab.jpg",
       "image_run": "2026-11-27T22:51:04",
       "image_commit": "1318134"
+    },
+    "displaylab": {
+      "id": "displaylab",
+      "title": "Display Lab",
+      "chapter": "Build",
+      "summary": "Screens and projectors designed from their spec sheets: what a projector rig lights on a sphere, the picture size a throw gives, a TV glowing in the dark, and its watts on the graph.",
+      "how": [
+        "Library → Designers → Screens and projectors",
+        "Sphere: add projectors round it; the studio marks the dark spot nothing lights",
+        "Display: pick a screen or projector, set its brightness, see it lit at night",
+        "Place in world: a screen glows and lights the room; a projector throws its picture on the wall",
+        "Its graph node bills the sheet watts at the brightness you set"
+      ],
+      "action": "",
+      "button": "Display Lab",
+      "key": "",
+      "open_hints": [
+        "Click Display Lab"
+      ],
+      "world": "burningman",
+      "blurb": "Numbers come from the spec sheet you type in (the built-ins are estimates and say so): throw ratio, lens shift, lumens, watts. The Sphere tab solves how much of a globe a ring of projectors covers and names the dark spot; the Flat wall tab gives the picture size and light at a distance; the Display tab lights one screen the way the game would. Placed, a screen is an appliance on the graph drawing its watts scaled by brightness, and a projector's picture lands on whatever it faces.",
+      "optional": false,
+      "status": "PASS",
+      "failures": [],
+      "image": "displaylab.jpg",
+      "image_run": "2026-11-30T16:07:27",
+      "image_commit": "1dffab7"
     }
   },
   "last_run": {
-    "label": "tour_full_v3_redo",
-    "generated": "2026-11-27T22:51:04",
-    "git_commit": "1318134",
-    "passed": 18,
-    "total": 18,
+    "label": "tour_20261130-160431",
+    "generated": "2026-11-30T16:07:27",
+    "git_commit": "1dffab7",
+    "passed": 1,
+    "total": 1,
     "video_secs": null
   }
 }

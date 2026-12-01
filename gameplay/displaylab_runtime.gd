@@ -31,6 +31,14 @@ extends Node
 ## `power_consumers` group (solar_bridge would count it twice, the
 ## string-light trap).
 ##
+## FEED (Phase 3). `display_spec.feed` says what it shows. A pattern is the
+## built-in test picture; anything else is a source on the DisplayFeedBus
+## (a Main child, found through ServiceLocator): the runtime `acquire`s it,
+## puts the bus's texture on the screen and the projector's patch, and every
+## poll tells the bus how hard it is being watched (DisplayFeed.rate_hz: lit,
+## within 25 m of the active camera, on screen). Released on exit. A simcam
+## with no fixed view looks out from 2 m in front of the screen.
+##
 ## Autoload-free: PlacedPropRuntime names this class, and selftests load that
 ## under --script.
 
@@ -70,6 +78,13 @@ var _patch_mode := ""
 var _patch_reason := ""
 var _patch_sig := 0
 var _casts := 0
+var _path_gid := ""
+var _feed: Dictionary = {}
+var _feed_key := ""
+var _feed_tex: Texture2D = null
+var _feed_hz := 0.0
+var _feed_dist := INF
+var _feed_on_screen := false
 
 
 static func node_name_for(prop_id: String) -> String:
@@ -236,6 +251,10 @@ func _want_lit(rec: Dictionary, main: Node) -> bool:
 	return PlacedLightPower.graph_item_on(gid) and PlacedLightPower.ac_available(main)
 
 
+func _exit_tree() -> void:
+	_release_feed()
+
+
 func _refresh(force: bool) -> void:
 	if _model == null or not is_instance_valid(_model) or not is_inside_tree():
 		return
@@ -252,6 +271,7 @@ func _refresh(force: bool) -> void:
 			_recast_in = 0.0
 			if _patch_mat != null:
 				_patch_mat.set_shader_parameter("tex", DisplayPatterns.texture(DisplayBuilder.pattern_of(_spec)))
+	_assert_device_path(str(rec.get("graph_item_id", "")))
 	var want := _want_lit(rec, main)
 	var night := PlacedLightPower.night_factor(main)
 	if want != _lit or absf(night - _night) > 0.02:
@@ -260,14 +280,168 @@ func _refresh(force: bool) -> void:
 	if not xf.is_equal_approx(_last_xf):
 		_last_xf = xf
 		_recast_in = 0.0
+	if _sync_feed(want):
+		changed = true
 	if not changed:
 		return
 	if want and not _lit:
 		_recast_in = 0.0
 	_lit = want
 	_night = night
-	_state = DisplayBuilder.apply_state(_model, _spec, _lit, _night)
+	_state = DisplayBuilder.apply_state(_model, _spec, _lit, _night, _feed_tex)
+	_apply_patch_tex()
 	_sync_patch()
+
+
+# ---------------------------------------------------------------------------
+# The feed
+# ---------------------------------------------------------------------------
+
+func _consumer_id() -> String:
+	return "display:" + _prop_id
+
+
+func _screen_xf() -> Transform3D:
+	var screen := _model.get_node_or_null(DisplayBuilder.SCREEN_NODE) as Node3D
+	return screen.global_transform if screen != null else _model.global_transform
+
+
+## The point the display is looked at by: a screen's middle, a projector's
+## picture (its patch) or its lens.
+func _watch_point() -> Vector3:
+	if is_projector():
+		var c := patch_corners()
+		if c.size() == 4:
+			return (c[0] + c[1] + c[2] + c[3]) * 0.25
+		return lens_xf().origin
+	return _screen_xf().origin
+
+
+## Is the display where a watcher would see it: the active camera's distance
+## to it and whether it is in view (a screen seen from behind is not).
+func _watching() -> Dictionary:
+	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
+	if cam == null or _model == null or not _prop.is_visible_in_tree():
+		return {"dist": INF, "on": false}
+	var p := _watch_point()
+	var d := cam.global_position.distance_to(p)
+	var on := cam.is_position_in_frustum(p)
+	if on and not is_projector():
+		on = _screen_xf().basis.z.dot(cam.global_position - p) > 0.0
+	return {"dist": d, "on": on}
+
+
+## Bring the bus in line with the spec's feed and how it is watched. Returns
+## true when the picture's texture changed (the caller redraws the screen).
+func _sync_feed(powered: bool) -> bool:
+	var f := DisplayFeed.parse(_spec.get("feed"))
+	var kind := str(f["kind"])
+	var bus: DisplayFeedBus = DisplayFeedBus.find() if kind != "pattern" else null
+	if kind == "pattern" or bus == null:
+		if _feed_key != "":
+			_release_feed()
+			return true
+		return false
+	f = DisplayFeed.with_front(f, _screen_xf())
+	var key := DisplayFeed.key_of(f)
+	var changed := false
+	var cid := _consumer_id()
+	if key != _feed_key:
+		bus.release(cid)
+		_feed_tex = bus.acquire(f, cid)
+		_feed = f
+		_feed_key = key
+		changed = true
+	else:
+		var t := bus.texture_of(cid)
+		if t != _feed_tex:
+			_feed_tex = t
+			changed = true
+	var w := _watching()
+	_feed_dist = float(w["dist"])
+	_feed_on_screen = bool(w["on"])
+	var on_flag := not (_spec.has("on") and not bool(_spec.get("on", true)))
+	_feed_hz = DisplayFeed.rate_hz(kind, powered, on_flag, _feed_dist, _feed_on_screen)
+	bus.set_demand(cid, _feed_hz)
+	return changed
+
+
+func _release_feed() -> void:
+	if _feed_key != "":
+		var bus := DisplayFeedBus.find()
+		if bus != null:
+			bus.release(_consumer_id())
+	_feed_key = ""
+	_feed_tex = null
+	_feed = {}
+	_feed_hz = 0.0
+	if _model != null and is_instance_valid(_model):
+		var screen := _model.get_node_or_null(DisplayBuilder.SCREEN_NODE) as MeshInstance3D
+		if screen != null and screen.material_override is ShaderMaterial:
+			(screen.material_override as ShaderMaterial).set_shader_parameter("tex", DisplayPatterns.texture(DisplayBuilder.pattern_of(_spec)))
+	_apply_patch_tex()
+
+
+func _apply_patch_tex() -> void:
+	if _patch_mat != null:
+		_patch_mat.set_shader_parameter("tex", _feed_tex if _feed_tex != null else DisplayPatterns.texture(DisplayBuilder.pattern_of(_spec)))
+
+
+## The feed this display asks the bus for ({} while it shows a pattern).
+func feed() -> Dictionary:
+	return _feed
+
+
+func feed_key() -> String:
+	return _feed_key
+
+
+func feed_texture() -> Texture2D:
+	return _feed_tex
+
+
+## The demand it last told the bus (Hz; DisplayFeed.NATIVE_HZ = keep running).
+func feed_demand() -> float:
+	return _feed_hz
+
+
+## {dist, on_screen} as last judged (checks).
+func feed_watch() -> Dictionary:
+	return {"dist": _feed_dist, "on_screen": _feed_on_screen}
+
+
+## The texture the screen's material is drawing now (null for a projector).
+func screen_texture() -> Texture2D:
+	if _model == null or not is_instance_valid(_model):
+		return null
+	var screen := _model.get_node_or_null(DisplayBuilder.SCREEN_NODE) as MeshInstance3D
+	if screen != null and screen.material_override is ShaderMaterial:
+		return (screen.material_override as ShaderMaterial).get_shader_parameter("tex") as Texture2D
+	return null
+
+
+## The bound graph node bills what get_current_power() says through its
+## scene_device_path. seed_display writes it; this re-asserts it only when it
+## differs (a rebuilt prop, a node placed from the graph), once per binding.
+func _assert_device_path(gid: String) -> void:
+	if gid.is_empty() or gid == _path_gid:
+		return
+	var gv := ServiceLocator.graph()
+	if gv == null or not is_instance_valid(gv):
+		return
+	var model: Variant = gv.get("model")
+	if model == null:
+		return
+	var item: Dictionary = model.call("get_item", gid)
+	if item.is_empty():
+		return
+	_path_gid = gid
+	var specs: Dictionary = (item.get("specs", {}) as Dictionary).duplicate(true)
+	var want := str(get_path())
+	if str(specs.get("scene_device_path", "")) == want:
+		return
+	specs["scene_device_path"] = want
+	model.call("update_item", gid, {"specs": specs})
 
 
 func _sync_patch() -> void:

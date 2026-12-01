@@ -119,7 +119,7 @@ const PROCESSOR_CATEGORY := {
 ## What no current designer can model, by the designer that would
 ## (plan Phase 8). Matched on the graph label.
 const MISSING := {
-	"appliances": ["Space Heater", "Window AC", "Mini-Split AC", "Water Heater", "TV (LED 55\")",
+	"appliances": ["Space Heater", "Window AC", "Mini-Split AC", "Water Heater",
 		"EV Charger L2", "EUC/Ebike Charger", "Phone Charger", "Custom Load", "Refrigerator",
 		"12 V Fridge (DC)", "LED Light",
 		"Patio String Lights", "LED Strip (12 V)", "Fairy Lights", "12 V LED Lights (DC)"],

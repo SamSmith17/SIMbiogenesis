@@ -48,6 +48,8 @@ const DESIGNERS: Array = [
 		"model": "esplab_board", "kind": "node", "cat": "network", "group": "Sensor boards"},
 	{"id": "netlab", "label": "Network devices", "icon": "wifi", "emoji": "🔀", "key": "net_device_spec",
 		"model": "netlab_device", "kind": "node", "cat": "network", "group": "Network devices"},
+	{"id": "displaylab", "label": "Screens and projectors", "icon": "monitor", "emoji": "📺", "key": "display_spec",
+		"model": "displaylab_display", "kind": "node", "cat": "loads", "group": "Screens and projectors"},
 	{"id": "farmbotlab", "label": "GrowBots", "icon": "sprout", "emoji": "🤖", "key": "farmbot_spec",
 		"model": "farmbot", "kind": "node", "cat": "food", "group": "GrowBots"},
 	{"id": "greenhouse", "label": "Greenhouses", "icon": "sprout", "emoji": "🏡", "key": "greenhouse_spec",
@@ -82,7 +84,7 @@ const LIBRARY_FILES: Array[String] = [
 	"user://greenhouselab_library.json", "user://peltonlab_library.json", "user://pvlab_library.json",
 	"user://tclab_library.json", "user://toroidlab_library.json", "user://vehiclelab_library.json",
 	"user://windlab_library.json", "user://intermodal_units.json", "user://spaces_library.json",
-	"user://pallet_rack_library.json",
+	"user://pallet_rack_library.json", "user://displaylab_library.json",
 ]
 
 const LINKAGE_DIR := "res://core/linkage/presets/"
@@ -171,6 +173,16 @@ static func builtins(id: String) -> Array:
 				out.append({"id": str(rd["id"]), "label": str(rd.get("name", rd["id"])),
 					"blurb": "%s %s" % [str(rd.get("brand", "")), str(rd.get("class", ""))],
 					"spec": NetPlace.device_record(nspec, uid)})
+		"displaylab":
+			# Screens and projectors; the rigs are studies, not library entries.
+			for r in DisplayCatalog.all():
+				var dr: Dictionary = r
+				if str(dr["id"]) == "proj_ref_030":
+					continue
+				var dspec := DisplaySpec.resolve(dr["spec"] as Dictionary)
+				out.append({"id": str(dr["id"]), "label": str(dr["name"]),
+					"blurb": "%s · %s W (estimated)" % [str(dr.get("group", "")), UiText.thousands(roundi(float(dspec.get("sheet_w", 0.0))))],
+					"spec": dspec, "alias": str(dr.get("alias", ""))})
 		"farmbotlab":
 			var fb: Dictionary = FarmBotPresets.builtins()
 			for k in fb:
@@ -248,6 +260,15 @@ static func library(id: String) -> Array:
 			raw = GantryLabPresets.load_library()
 		"esplab":
 			raw = EspPresets.load_library()
+		"displaylab":
+			var dlib := _read_json("user://displaylab_library.json")
+			for de in dlib.get("designs", []) as Array:
+				if de is Dictionary and str((de as Dictionary).get("kind", "")) == "display" \
+						and (de as Dictionary).get("spec") is Dictionary:
+					var dd: Dictionary = de
+					out.append({"id": str(dd.get("id", "")), "label": str(dd.get("name", dd.get("id", ""))),
+						"blurb": "", "spec": DisplaySpec.resolve(dd["spec"] as Dictionary)})
+			return out
 		"farmbotlab":
 			raw = FarmBotPresets.load_library()
 		"greenhouse":
@@ -376,6 +397,12 @@ static func graph_preset(id: String, entry: Dictionary) -> Dictionary:
 			p = {"type": "appliance", "specs": {"name": str(EspSpec.resolve(spec).get("name", label)),
 				"avg_watts": w, "max_watts": w * 1.5, "esp_spec": spec,
 				"requested_state": "on", "current_state": "on"}}
+		"displaylab":
+			var ds := DisplaySpec.resolve(spec)
+			var br := float(ds.get("brightness", 1.0))
+			p = {"type": "appliance", "specs": {"name": str(ds.get("name", label)),
+				"avg_watts": DisplaySpec.watts_at(ds, br), "max_watts": DisplaySpec.watts_at(ds, 1.0),
+				"display_spec": ds, "requested_state": "on", "current_state": "on"}}
 		"netlab":
 			p = NetGraph.preset(str(entry.get("id", "")))
 			if not p.is_empty():
@@ -389,7 +416,7 @@ static func graph_preset(id: String, entry: Dictionary) -> Dictionary:
 	var sp: Dictionary = p.get("specs", {}) as Dictionary
 	if not label.is_empty():
 		p["label"] = label
-		if str(sp.get("name", "")).is_empty() or id in ["ctrllab", "batterylab", "pv_module", "netlab"]:
+		if str(sp.get("name", "")).is_empty() or id in ["ctrllab", "batterylab", "pv_module", "netlab", "displaylab"]:
 			sp["name"] = label
 	if str(p.get("icon", "")).is_empty():
 		p["icon"] = str(row.get("emoji", "⚙"))
@@ -447,6 +474,7 @@ const MODALS := {
 	"farmbotlab_modal.gd": "farmbotlab", "flatpack_designer_modal.gd": "flatpack",
 	"gantrylab_modal.gd": "gantrylab", "greenhouselab_modal.gd": "greenhouse",
 	"intermodal_unit_modal.gd": "intermodal", "netlab_modal.gd": "netlab",
+		"displaylab_modal.gd": "displaylab",
 	"pallet_rack_builder_modal.gd": "pallet_rack", "peltonlab_modal.gd": "peltonlab",
 	"pvlab_modal.gd": "pvlab", "shower_house_modal.gd": "spaces", "spaces_modal.gd": "spaces",
 	"tclab_modal.gd": "tclab", "toroidlab_modal.gd": "toroidlab", "vehiclelab_modal.gd": "vehiclelab",
@@ -571,7 +599,8 @@ static func open(id: String, tree: SceneTree, ctx: Dictionary = {}) -> String:
 			return ""
 	var fn := {"windlab": "open_windlab", "tclab": "open_tclab", "esplab": "open_esplab",
 		"netlab": "open_netlab", "batterylab": "open_batterylab", "ctrllab": "open_ctrllab",
-		"farmbotlab": "open_farmbotlab", "csplab": "open_csplab", "peltonlab": "open_peltonlab"}
+		"farmbotlab": "open_farmbotlab", "csplab": "open_csplab", "peltonlab": "open_peltonlab",
+		"displaylab": "open_displaylab"}
 	if fn.has(id):
 		if main == null or not main.has_method(str(fn[id])):
 			return "This designer needs a world."

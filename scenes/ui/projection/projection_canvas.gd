@@ -800,38 +800,21 @@ func _validate_saved_webcam_feed_id() -> void:
 	webcam_feed_id = -1
 
 
+# The choice itself lives in CameraFeedPick (the Display Lab's webcam feed uses it too).
 func _find_preferred_obs_feed_id() -> int:
-	var feeds: Array = CameraServer.feeds()
-	for feed in feeds:
-		var feed_name: String = str(feed.get_name()).to_lower()
-		for pattern in obs_camera_name_patterns:
-			if feed_name.contains(pattern.to_lower()):
-				return int(feed.get_id())
-	return -1
+	return CameraFeedPick.find_obs(CameraServer.feeds(), obs_camera_name_patterns)
 
 
 func _find_feed_by_id(feed_id: int):
-	for feed in CameraServer.feeds():
-		if int(feed.get_id()) == feed_id:
-			return feed
-	return null
+	return CameraFeedPick.find_by_id(CameraServer.feeds(), feed_id)
 
 
 func _find_feed_id_by_name(feed_name: String) -> int:
-	var target := feed_name.strip_edges().to_lower()
-	if target == "":
-		return -1
-	for feed in CameraServer.feeds():
-		if _get_feed_display_name(feed).to_lower() == target:
-			return int(feed.get_id())
-	return -1
+	return CameraFeedPick.find_by_name(CameraServer.feeds(), feed_name)
 
 
 func _get_feed_display_name(feed) -> String:
-	var feed_name: String = str(feed.get_name()).strip_edges()
-	if feed_name == "":
-		feed_name = I18n.f("Camera Feed {id}", {"id": "%d" % (int(feed.get_id()))})
-	return feed_name
+	return CameraFeedPick.display_name(feed)
 
 
 func _get_available_camera_feed_count() -> int:

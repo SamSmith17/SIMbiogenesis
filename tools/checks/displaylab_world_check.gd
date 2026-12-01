@@ -22,6 +22,15 @@ extends RefCounted
 ## not-flat path: a patch over a grid of hits). Switching off (the runtime's
 ## set_on, then the record's display_spec.on on the poll): no emission, no
 ## light, no patch, 0 W. UiAudit on the modal; shots; everything deleted.
+##
+## Phase 2b (graph watts, _graph_block): the placed TV has ONE bound graph
+## appliance (bound both ways, its scene_device_path = the runtime), which the
+## graph reads at 80 W; the lab opened on it shows Apply to placed display and
+## a Brightness slider, and a REAL click on Apply at 50 % re-rates it to 56 W
+## in one graph undo step; the node switched off darkens the screen and reads
+## 0 W; Library -> Designers -> Screens and projectors opens the lab by REAL
+## clicks; the inspector's "Design in Screens and projectors..." opens it on
+## that spec; deleting the prop removes the node.
 
 var _fails: Array = []
 var _dir := ""
@@ -347,6 +356,10 @@ func run(main: Node, harness: Node) -> Dictionary:
 	await _wait(tree, 1.2)
 	_ok(rt.is_lit() and rt.screen_energy() > 0.0 and rt.light_energy() > 0.0, "the record switched back on is picked up by the poll")
 
+	await _graph_block(main, loader, player, vp, tv_id, placed)
+	_stand(main, player, base + Vector2(0.0, 6.0), b3)
+	await _settle(tree, 10)
+
 	# --- A 75" spec: the ghost and the placed screen are both 75".
 	ui = main.call("open_displaylab", {"tab": 2})
 	await _settle(tree, 16)
@@ -519,6 +532,159 @@ func run(main: Node, harness: Node) -> Dictionary:
 			await _settle(tree, 30)
 			await _shot(vp, "05_projector_on_container")
 	return await _finish(main, loader, placed, toasts, was)
+
+
+func _items_bound(model: GraphModel, pid: String) -> Array:
+	var out: Array = []
+	for it in model.items:
+		if str(((it as Dictionary).get("specs", {}) as Dictionary).get("bound_prop_id", "")) == pid:
+			out.append(it)
+	return out
+
+
+## The graph's undo depth (-1 when it cannot be read).
+func _history_size(sgv: Node) -> int:
+	var h: Variant = sgv.get("_history")
+	if h is Object and (h as Object).has_method("size"):
+		return int((h as Object).call("size"))
+	if h is Object and (h as Object).get("_stack") is Array:
+		return ((h as Object).get("_stack") as Array).size()
+	return -1
+
+
+## Phase 2b: the placed TV on the graph, the lab bound to it, the library.
+func _graph_block(main: Node, loader: Node, player: Node3D, vp: Viewport, tv_id: String, placed: Array) -> void:
+	var tree := main.get_tree()
+	var sgv := ServiceLocator.graph()
+	var model: GraphModel = sgv.get("model") if sgv != null else null
+	_ok(model != null, "the graph is there")
+	if model == null:
+		return
+	var rec := PlacedPropService.get_prop_record(main, tv_id)
+	var gid := str(rec.get("graph_item_id", ""))
+	var bound := _items_bound(model, tv_id)
+	_ok(bound.size() == 1 and str((bound[0] as Dictionary).get("id", "")) == gid and gid != "", "the placed TV has ONE bound graph node, named by its record (%s)" % gid)
+	var item := model.get_item(gid)
+	var specs: Dictionary = item.get("specs", {}) as Dictionary
+	_ok(str(item.get("type", "")) == "appliance" and str(specs.get("bound_prop_id", "")) == tv_id and specs.get("display_spec") is Dictionary,
+		"it is an appliance carrying the display_spec, bound to the prop")
+	var rt := _runtime(main, tv_id)
+	_ok(rt != null and str(specs.get("scene_device_path", "")) == str(rt.get_path()), "its scene_device_path is the runtime node (%s)" % str(specs.get("scene_device_path", "")))
+	_ok(absf(float(specs.get("avg_watts", 0.0)) - 80.0) < 0.01 and absf(float(specs.get("max_watts", 0.0)) - 80.0) < 0.01, "billed 80 W at brightness 1")
+	rt.refresh_now()
+	_ok(absf(GraphAcLoad.item_draw_watts(model, item, tree) - 80.0) < 0.5, "the graph reads 80 W (%.1f)" % GraphAcLoad.item_draw_watts(model, item, tree))
+
+	# The lab opened on it: bound, Apply offered, a Brightness slider.
+	var ui: Control = main.call("open_displaylab", {"prop_id": tv_id})
+	await _settle(tree, 16)
+	_ok(str(ui.call("bound_prop_id")) == tv_id and str(ui.call("bound_graph_item_id")) == gid and int(ui.call("tab")) == 2, "the lab opens on the placed display, on the Display tab")
+	var apply_btn := ui.find_child("apply_placed", true, false) as Button
+	_ok(apply_btn != null and apply_btn.is_visible_in_tree(), "Apply to placed display is offered")
+	# FormRow names its CONTROL by the id (the HSlider), not the row.
+	var bsl := ui.find_child("d_brightness", true, false) as HSlider
+	_ok(bsl != null, "the Display tab has a Brightness slider")
+	if bsl != null and apply_btn != null:
+		_reveal(bsl)
+		await _settle(tree, 4)
+		bsl.value = 50.0
+		await _settle(tree, 4)
+		_ok(absf(float((ui.call("display") as Dictionary).get("brightness", 1.0)) - 0.5) < 0.001, "the slider writes display_spec.brightness")
+		var h0 := _history_size(sgv)
+		await _click(tree, vp, apply_btn)
+		await _wait(tree, 1.2)
+		var h1 := _history_size(sgv)
+		rec = PlacedPropService.get_prop_record(main, tv_id)
+		_ok(absf(float((rec.get("display_spec", {}) as Dictionary).get("brightness", 1.0)) - 0.5) < 0.001, "Apply wrote the record's brightness")
+		item = model.get_item(gid)
+		specs = item.get("specs", {}) as Dictionary
+		_ok(absf(float(specs.get("avg_watts", 0.0)) - 56.0) < 0.01 and absf(float(specs.get("max_watts", 0.0)) - 80.0) < 0.01, "the node now bills 56 W (max 80)")
+		if h0 >= 0:
+			_ok(h1 - h0 <= 1, "one graph undo step (%d -> %d)" % [h0, h1])
+		rt = _runtime(main, tv_id)
+		_ok(_items_bound(model, tv_id).size() == 1, "still ONE node after Apply")
+		_ok(rt != null and str(specs.get("scene_device_path", "")) == str(rt.get_path()), "its path still names the (rebuilt) runtime")
+		rt.refresh_now()
+		await _wait(tree, 0.7)
+		_ok(absf(GraphAcLoad.item_draw_watts(model, item, tree) - 56.0) < 0.5, "the graph reads 56 W at half brightness (%.1f)" % GraphAcLoad.item_draw_watts(model, item, tree))
+		# Switched off on the graph: dark and 0 W.
+		var off_specs := specs.duplicate(true)
+		off_specs["requested_state"] = "off"
+		off_specs["current_state"] = "off"
+		model.update_item(gid, {"specs": off_specs})
+		await _wait(tree, 1.0)
+		rt = _runtime(main, tv_id)
+		_ok(not rt.is_lit() and rt.screen_energy() == 0.0 and rt.get_current_power() == 0.0, "the node switched off: screen dark, 0 W")
+		_ok(GraphAcLoad.item_draw_watts(model, model.get_item(gid), tree) == 0.0, "the graph reads 0 W")
+		off_specs["requested_state"] = "on"
+		off_specs["current_state"] = "on"
+		model.update_item(gid, {"specs": off_specs})
+		await _wait(tree, 1.0)
+		_ok(rt.is_lit() and rt.get_current_power() > 50.0, "switched back on it lights again (%.1f W)" % rt.get_current_power())
+	if ui.has_method("close"):
+		ui.call("close")
+	await _settle(tree, 6)
+
+	# The inspector's Design button opens the lab on that spec.
+	sgv.call("open_graph_view")
+	await _settle(tree, 8)
+	var canvas: Control = sgv.get("_graph_canvas")
+	canvas.call("_select_item", gid)
+	await _settle(tree, 10)
+	var insp: Control = sgv.get("_inspector_panel")
+	var dbtn: Button = insp.find_child("design_node", true, false) as Button if insp != null else null
+	_ok(dbtn != null and dbtn.is_visible_in_tree() and dbtn.text.contains("Screens and projectors"), "the inspector has the Design in Screens and projectors button (%s)" % (dbtn.text if dbtn != null else "none"))
+	if dbtn != null:
+		await HarnessInput.click(vp, HarnessInput.center_of(dbtn))
+		await _settle(tree, 20)
+		var ui2: Control = main.get("displaylab_ui")
+		_ok(ui2 != null and bool(ui2.call("is_open")) and str(ui2.call("bound_graph_item_id")) == gid and int(ui2.call("tab")) == 2
+			and str((ui2.call("display") as Dictionary).get("preset_id", "")) == "panel_55_4k"
+			and absf(float((ui2.call("display") as Dictionary).get("brightness", 1.0)) - 0.5) < 0.001,
+			"a real click on it opens the lab on that spec (55 inch, 50 %)")
+		if ui2 != null and bool(ui2.call("is_open")):
+			ui2.call("close")
+	sgv.call("close_graph_view")
+	await _settle(tree, 8)
+
+	# Library -> Designers -> Screens and projectors, by real clicks.
+	main.call("open_unified_library")
+	await _settle(tree, 8)
+	var lib: Control = main.get("unified_library_ui")
+	_ok(lib != null and lib.visible, "the Library opens")
+	if lib != null:
+		var chip := lib.find_child("section_designers", true, false) as Button
+		if chip != null:
+			await HarnessInput.click(vp, HarnessInput.center_of(chip))
+			await _settle(tree, 8)
+		var card: Control = lib.call("card_for", "Screens and projectors")
+		_ok(card != null and card.is_visible_in_tree(), "Screens and projectors is a card in Designers")
+		if card != null:
+			var verb := card.find_child("verb", true, false) as Button
+			if verb != null:
+				await _click(tree, vp, verb)
+				await _settle(tree, 20)
+		var ui3: Control = main.get("displaylab_ui")
+		_ok(ui3 != null and bool(ui3.call("is_open")) and not lib.visible, "its click opens the Display Lab")
+		if ui3 != null and bool(ui3.call("is_open")):
+			ui3.call("close")
+		if lib.visible:
+			lib.call("close")
+	await _settle(tree, 6)
+
+	# A second display: one node, and deleting the prop removes it.
+	var r2: Dictionary = PlacedPropService.place_model_at_xz(main, DisplayBuilder.MODEL_ID, player.global_position.x + 3.0, player.global_position.z + 3.0,
+		{"display_spec": DisplayCatalog.spec_of("panel_24_1080"), "collision_enabled": true})
+	var pid2 := str(r2.get("prop_id", ""))
+	_ok(bool(r2.get("ok", false)) and pid2 != "", "a second display is placed")
+	if pid2 != "":
+		placed.append(pid2)
+		await _settle(tree, 20)
+		var nodes2 := _items_bound(model, pid2)
+		_ok(nodes2.size() == 1 and absf(float(((nodes2[0] as Dictionary)["specs"] as Dictionary).get("avg_watts", 0.0)) - 20.0) < 0.01, "it has one node billing its 20 W")
+		loader.call("delete_prop_by_id", pid2)
+		placed.erase(pid2)
+		await _settle(tree, 10)
+		_ok(_items_bound(model, pid2).is_empty(), "deleting the prop removes its graph node")
 
 
 func _finish(main: Node, loader: Node, placed: Array, toasts: Node, was: Dictionary) -> Dictionary:

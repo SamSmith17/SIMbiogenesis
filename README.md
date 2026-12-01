@@ -188,6 +188,9 @@ A quick look at every mode — full write-ups with how to open each are in **[do
 <td align="center" valign="top" width="280"><a href="docs/FEATURES.md#controller_lab"><img src="docs/tour/controller_lab.jpg" width="260" alt="Controller Lab"></a><br><b>Controller Lab</b><br><sub>Solar controllers</sub></td>
 <td align="center" valign="top" width="280"><a href="docs/FEATURES.md#netlab"><img src="docs/tour/netlab.jpg" width="260" alt="Network Designer"></a><br><b>Network Designer</b><br><sub>Network</sub></td>
 </tr>
+<tr>
+<td align="center" valign="top" width="280"><a href="docs/FEATURES.md#displaylab"><img src="docs/tour/displaylab.jpg" width="260" alt="Display Lab"></a><br><b>Display Lab</b><br><sub>Display Lab</sub></td>
+</tr>
 </table>
 
 **Systems** — The resource-flow graph and the tools that design it.
