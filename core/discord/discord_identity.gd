@@ -223,8 +223,8 @@ func status_text() -> String:
 	if not is_signed_in():
 		return "Not signed in to Discord"
 	if http != null and bool(http.get("offline")):
-		return "Signed in as %s (Discord unreachable)" % display_name()
-	return "Signed in as %s" % display_name()
+		return I18n.f("Signed in as {display_name} (Discord unreachable)", {"display_name": display_name()})
+	return I18n.f("Signed in as {display_name}", {"display_name": display_name()})
 
 
 # ── Loopback callback server ─────────────────────────────────────────────────
@@ -311,7 +311,7 @@ func _handle_callback(parsed: Dictionary) -> void:
 	var err := str(parsed.get("error", ""))
 	if not err.is_empty():
 		_end_sign_in()
-		sign_in_failed.emit("Discord sign-in declined (%s)" % err)
+		sign_in_failed.emit(I18n.f("Discord sign-in declined ({err})", {"err": err}))
 		return
 	if str(parsed.get("state", "")) != _state:
 		# CSRF guard: a callback we did not initiate.

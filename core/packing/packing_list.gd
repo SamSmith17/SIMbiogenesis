@@ -198,7 +198,7 @@ static func _card(row: Dictionary, container: String, on_pallet: String) -> Dict
 
 static func to_csv(doc: Dictionary) -> String:
 	var lines: PackedStringArray = []
-	lines.append("Packing list,%s" % PackManifestExport._csv_cell(str(doc.get("name", ""))))
+	lines.append(I18n.f("Packing list,{name}", {"name": PackManifestExport._csv_cell(str(doc.get("name", "")))}))
 	for s: Variant in doc.get("spaces", []):
 		var sp := s as Dictionary
 		lines.append("")
@@ -221,9 +221,7 @@ static func to_csv(doc: Dictionary) -> String:
 				PackManifestExport._csv_cell(" / ".join(PackedStringArray(rd["notes"])))])
 		for r: Variant in sp.get("not_loaded", []):
 			var rd := r as Dictionary
-			lines.append("NOT LOADED,,%s,%s,%s,%s," % [rd["id"],
-				PackManifestExport._csv_cell(str(rd["label"])),
-				PackManifestExport._dims_cm(rd["size_m"]), _kg(float(rd["mass_kg"]))])
+			lines.append(I18n.f("NOT LOADED,,{id},{label},{size_m},{mass_kg},", {"id": rd["id"], "label": PackManifestExport._csv_cell(str(rd["label"])), "size_m": PackManifestExport._dims_cm(rd["size_m"]), "mass_kg": _kg(float(rd["mass_kg"]))}))
 	return "\n".join(lines) + "\n"
 
 
@@ -238,12 +236,12 @@ static func _esc(s: String) -> String:
 ## A page to print: one table per space, then cut-out label cards.
 static func to_html(doc: Dictionary) -> String:
 	var h: PackedStringArray = []
-	h.append("<!doctype html><html><head><meta charset=\"utf-8\"><title>%s</title>" % _esc(str(doc.get("name", ""))))
+	h.append(I18n.f("<!doctype html><html><head><meta charset=\"utf-8\"><title>{name}</title>", {"name": _esc(str(doc.get("name", "")))}))
 	h.append("<style>body{font-family:sans-serif;font-size:12px}table{border-collapse:collapse;margin:8px 0 18px}"
 		+ "td,th{border:1px solid #888;padding:3px 6px}th{background:#eee}.cards{display:flex;flex-wrap:wrap;gap:8px}"
 		+ ".card{border:2px solid #000;width:6.5cm;padding:6px;page-break-inside:avoid}.id{font-size:22px;font-weight:bold}"
 		+ ".n{font-weight:bold;color:#b00}h2{page-break-before:auto}</style></head><body>")
-	h.append("<h1>Packing list — %s</h1>" % _esc(str(doc.get("name", ""))))
+	h.append(I18n.f("<h1>Packing list — {name}</h1>", {"name": _esc(str(doc.get("name", "")))}))
 	for s: Variant in doc.get("spaces", []):
 		var sp := s as Dictionary
 		h.append("<h2>%s %s — %s</h2>" % [_esc(str(sp["kind"]).capitalize()), _esc(str(sp["id"])), _esc(str(sp["label"]))])
@@ -256,25 +254,15 @@ static func to_html(doc: Dictionary) -> String:
 		h.append("<table><tr><th>Seq</th><th>Unload</th><th>ID</th><th>Item</th><th>Size</th><th>kg</th><th>Notes</th></tr>")
 		for r: Variant in sp["rows"]:
 			var rd := r as Dictionary
-			h.append("<tr><td>%d</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td class=\"n\">%s</td></tr>" % [
-				int(rd.get("load_seq", rd.get("layer_seq", 0))), str(rd.get("unload_seq", "")),
-				_esc(str(rd["id"])), _esc(str(rd["label"])),
-				_esc(PackManifestExport._dims_cm(rd["size_m"])), _kg(float(rd["mass_kg"])),
-				_esc(" · ".join(PackedStringArray(rd["notes"])))])
+			h.append(I18n.f("<tr><td>{layer_seq}</td><td>{unload_seq}</td><td>{id}</td><td>{label}</td><td>{size_m}</td><td>{mass_kg}</td><td class=\"n\">{notes}</td></tr>", {"layer_seq": "%d" % (int(rd.get("load_seq", rd.get("layer_seq", 0)))), "unload_seq": str(rd.get("unload_seq", "")), "id": _esc(str(rd["id"])), "label": _esc(str(rd["label"])), "size_m": _esc(PackManifestExport._dims_cm(rd["size_m"])), "mass_kg": _kg(float(rd["mass_kg"])), "notes": _esc(" · ".join(PackedStringArray(rd["notes"])))}))
 		for r: Variant in sp.get("not_loaded", []):
 			var rd := r as Dictionary
-			h.append("<tr><td colspan=\"2\" class=\"n\">NOT LOADED</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td></td></tr>" % [
-				_esc(str(rd["id"])), _esc(str(rd["label"])),
-				_esc(PackManifestExport._dims_cm(rd["size_m"])), _kg(float(rd["mass_kg"]))])
-		h.append("</table><p>Total %s kg</p>" % _kg(float(sp.get("total_kg", 0.0))))
+			h.append(I18n.f("<tr><td colspan=\"2\" class=\"n\">NOT LOADED</td><td>{id}</td><td>{label}</td><td>{size_m}</td><td>{mass_kg}</td><td></td></tr>", {"id": _esc(str(rd["id"])), "label": _esc(str(rd["label"])), "size_m": _esc(PackManifestExport._dims_cm(rd["size_m"])), "mass_kg": _kg(float(rd["mass_kg"]))}))
+		h.append(I18n.f("</table><p>Total {total_kg} kg</p>", {"total_kg": _kg(float(sp.get("total_kg", 0.0)))}))
 	h.append("<h2>Labels</h2><div class=\"cards\">")
 	for c: Variant in doc.get("cards", []):
 		var cd := c as Dictionary
-		h.append("<div class=\"card\"><div class=\"id\">%s</div><div>%s</div><div>%s</div><div>%s kg%s</div><div class=\"n\">%s</div></div>" % [
-			_esc(str(cd["id"])), _esc(str(cd["label"])), _esc(str(cd["where"])),
-			_kg(float(cd["mass_kg"])),
-			(" · unload #%d" % int(cd["unload_seq"])) if int(cd["unload_seq"]) > 0 else "",
-			_esc(" · ".join(PackedStringArray(cd["notes"])))])
+		h.append(I18n.f("<div class=\"card\"><div class=\"id\">{id}</div><div>{label}</div><div>{where}</div><div>{mass_kg} kg{unload_seq}</div><div class=\"n\">{notes}</div></div>", {"id": _esc(str(cd["id"])), "label": _esc(str(cd["label"])), "where": _esc(str(cd["where"])), "mass_kg": _kg(float(cd["mass_kg"])), "unload_seq": (" · unload #%d" % int(cd["unload_seq"])) if int(cd["unload_seq"]) > 0 else "", "notes": _esc(" · ".join(PackedStringArray(cd["notes"])))}))
 	h.append("</div></body></html>")
 	return "\n".join(h)
 

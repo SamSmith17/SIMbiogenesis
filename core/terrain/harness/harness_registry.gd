@@ -30,11 +30,17 @@ const WORLD_ALIASES := {
 	"mtvernon": ["mount vernon", "mt. vernon", "mt vernon", "mcmurray"],
 	"walton": ["pataha creek", "walton"],
 	"burningman": ["black rock city", "burning man"],
+	"newport": ["newport coast"],
+	# Bombay Beach - Closed Loop Ten: the richest graph (people, greenhouses, reactor, waste loop).
+	# The full name first: a fork ("… Closed Loop Ten v9 (AI design)") contains
+	# the short needle too, and the most recently played one used to win.
+	"closedloop": ["bombay beach - closed loop ten", "closed loop ten"],
 }
 const ALIAS_SYNONYMS := {
 	"mt_vernon": "mtvernon", "mt-vernon": "mtvernon", "mountvernon": "mtvernon",
 	"mount_vernon": "mtvernon", "mount-vernon": "mtvernon",
 	"walton_or": "walton", "walton-or": "walton", "pataha": "walton",
+	"closed_loop": "closedloop", "closed-loop": "closedloop", "closedloopten": "closedloop",
 	"burning_man": "burningman", "burning-man": "burningman", "brc": "burningman",
 }
 
@@ -152,6 +158,21 @@ static func pick_world(alias: String, records: Array) -> Dictionary:
 			return r
 	var key := canonical_alias(raw)
 	var needles: Array = WORLD_ALIASES.get(key, [raw.to_lower()])
+	# A world whose NAME is exactly a needle beats every substring match.
+	for n in needles:
+		var exact := {}
+		var exact_t := -INF
+		for r in records:
+			var rec: Dictionary = r
+			if bool(rec.get("scratch", false)):
+				continue
+			if str(rec.get("name", "")).strip_edges().to_lower() == str(n):
+				var t0 := float(rec.get("last_played_unix", 0.0))
+				if t0 > exact_t:
+					exact_t = t0
+					exact = rec
+		if not exact.is_empty():
+			return exact
 	for n in needles:
 		var best := {}
 		var best_t := -INF

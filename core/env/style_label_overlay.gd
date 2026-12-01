@@ -263,7 +263,7 @@ func _draw_items(ci: Control) -> void:
 		var ol := int(it["outline"])
 		if ol > 0 and (it["ocol"] as Color).a > 0.01:
 			font.draw_multiline_string_outline(ci.get_canvas_item(), pos, text, halign, w, px, -1, ol, it["ocol"])
-		font.draw_multiline_string(ci.get_canvas_item(), pos, text, halign, w, px, -1, it["col"])
+		font.draw_multiline_string(ci.get_canvas_item(), pos, I18n.t(text), halign, w, px, -1, it["col"])
 
 
 class _Canvas extends Control:

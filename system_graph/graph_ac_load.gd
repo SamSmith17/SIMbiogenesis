@@ -60,6 +60,28 @@ static func _compute_watts(model: GraphModel, tree: SceneTree, sim_host: Node, l
 	return maxf(0.0, total)
 
 
+## The same draw as compute_watts_offline, per reachable item ({item id: W};
+## a load-group compound counts as one). Losses on the wires are left out.
+## For per-load accounting in a simulated copy (ExperimentWorld).
+static func item_watts_offline(model: GraphModel) -> Dictionary:
+	var out := {}
+	if model == null:
+		return out
+	var flat := GraphNesting.flat_connections_cached(model)
+	for iid: String in _reachable_ac_load_ids(model, flat).keys():
+		var item: Dictionary = model.get_item(iid)
+		if item.is_empty() or bool(item.get("is_ghost", false)):
+			continue
+		var w := 0.0
+		if str(item.get("type", "")) == "compound" \
+				and str((item.get("specs", {}) as Dictionary).get("compound_kind", "")) == "load_group":
+			w = sum_load_group_watts(model, item, null, null)
+		else:
+			w = _item_draw_watts(iid, item, null, null, model)
+		out[iid] = maxf(w, 0.0)
+	return out
+
+
 ## What the wired AC loads WANT (W), independent of whether the inverter is
 ## serving them right now: every reachable load the player switched on
 ## (requested_state not "off"), at its rated/average draw. `compute_watts`
@@ -431,11 +453,28 @@ static func _reachable_ac_load_ids(model: GraphModel, flat_conns: Array = []) ->
 			_enqueue_ac_neighbors(model, nid, queue, flat_conns)
 			continue
 		if ty in LOAD_TYPES:
+			# F-021 Phase 2: a load wired to the battery on its DC terminals
+			# runs off the bank, not the inverter (GraphDcLoad counts it).
+			if GraphDcLoad.is_dc_capable(item) and GraphDcLoad.is_dc_path(model, nid):
+				continue
 			loads[nid] = true
+			for pd in _poe_neighbors(model, item, flat_conns):
+				queue.append(str(pd))
 		if ty in PASS_THROUGH_TYPES:
 			_enqueue_ac_neighbors(model, nid, queue, flat_conns)
 
 	return loads
+
+
+## PoE (Network Designer, NetPower): a switch or injector that is on powers
+## the devices on its PoE ports, so they are loads reached through it.
+static func _poe_neighbors(model: GraphModel, item: Dictionary, flat_conns: Array) -> Array:
+	if not NetPower.is_pse(item):
+		return []
+	if not _item_is_on(item, item.get("specs", {}) as Dictionary):
+		return []
+	return NetPower.poe_children(item, _ends_index(flat_conns).get(str(item.get("id", "")), []) as Array,
+		model.get_item)
 
 
 ## Every scope inside a living vehicle's graph node (a compound carrying
@@ -606,6 +645,23 @@ static func connection_delivered_watts(
 	if sim_host == null and tree != null:
 		sim_host = _find_sim_load_host(tree)
 	return _connection_delivered_watts(model, conn, tree, sim_host)
+
+
+## A DC load's draw (W): the same on / off, scene-device and schedule rules
+## as an AC load, with no AC bus in the way (F-021 Phase 2, GraphDcLoad).
+static func dc_item_watts(model: GraphModel, item: Dictionary, tree: SceneTree,
+		sim_host: Node = null) -> float:
+	if item.is_empty():
+		return 0.0
+	var iid := str(item.get("id", ""))
+	var classified := _classify_draw(iid, item, tree, sim_host, model)
+	match str(classified.get("kind", "")):
+		"off":
+			return 0.0
+		"fixed":
+			return maxf(float(classified.get("w", 0.0)), 0.0)
+	return maxf(PowerSignature.mean_watts(classified.get("specs", {}) as Dictionary,
+		float(classified.get("level_w", -1.0))), 0.0)
 
 
 static func _item_draw_watts(
@@ -807,6 +863,8 @@ static func _collect_signature_loads(model: GraphModel, tree: SceneTree, sim_hos
 			var rec := _coincide_record(nid, it, tree, sim_host, model, next_brs, restore_h)
 			if not rec.is_empty():
 				out.append(rec)
+			for pd in _poe_neighbors(model, it, flat):
+				queue.append([str(pd), next_brs])
 		if ty in PASS_THROUGH_TYPES:
 			for other3 in _ac_neighbor_ids(model, nid, flat):
 				queue.append([str(other3), next_brs])

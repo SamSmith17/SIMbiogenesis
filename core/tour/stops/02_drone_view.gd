@@ -3,6 +3,7 @@ extends TourStop
 
 func _init() -> void:
 	id = "drone_view"
+	added = "2026-10-16"
 	title = "Survey drone"
 	chapter = "World"
 	summary = "Take off from where you stand and fly the site."
@@ -21,14 +22,19 @@ func run(ctx: TourContext) -> void:
 	var ok := bool(ctx.player.call("toggle_remote_drone_view"))
 	if not ctx.require(ok and bool(ctx.player.get("is_fpv_drone_mode")), "the drone took off"):
 		return
+	# Seen from the drone the player's body is a headless figure: hide it.
+	ctx.set_player_visible(false)
 	await ctx.hold(["drone_ascend"], 2.2)
 	ctx.caption("Fly anywhere on the map", 3.0)
 	await ctx.hold(["move_forward", "drone_ascend"], 2.0)
 	await ctx.hold(["move_forward"], 2.5)
 	await ctx.hero(true)
-	await ctx.hold(["move_forward", "look_right"], 2.0)
+	# A slow pan tilted down over the site, not a twirl.
+	ctx.caption("Look down on the whole site", 3.5)
+	await ctx.hold(["look_right", "look_down"], 4.5, 0.22)
 
 
 func teardown(ctx: TourContext) -> void:
+	ctx.set_player_visible(true)
 	if bool(ctx.player.get("is_fpv_drone_mode")):
 		ctx.player.call("toggle_remote_drone_view")

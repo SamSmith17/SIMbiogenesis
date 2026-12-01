@@ -25,6 +25,11 @@ var _pending_telemetry_sync: bool = false
 ## one of these scopes never takes the site inverter's state.
 var _vehicle_ac: Dictionary = {}
 var _site_ac: bool = true
+## F-021 Phase 2: a load wired to the battery on its DC terminals runs off the
+## bank, not the inverter: item id -> power up (its controller load terminal
+## not cut off). The view sets it (set_dc_power); such a proxy never takes
+## the inverter's state.
+var _dc_power: Dictionary = {}
 
 
 func setup(model: RefCounted) -> void:
@@ -53,7 +58,26 @@ func _hook_ac_bus() -> void:
 func fan_ac_available(available: bool) -> void:
 	_site_ac = available
 	_fan(func(item_id: String) -> Variant:
+		if _dc_power.has(item_id):
+			return null
 		return null if _vehicle_scope_of(item_id) != "" else available)
+
+
+## The DC loads' power: {item id: up}. Items no longer listed go back to the
+## AC they are on; only the proxies whose power moved are touched.
+func set_dc_power(map: Dictionary) -> void:
+	var changed: Array = []
+	for id: String in map.keys():
+		if not _dc_power.has(id) or bool(_dc_power[id]) != bool(map[id]):
+			changed.append(id)
+	for id: String in _dc_power.keys():
+		if not map.has(id):
+			changed.append(id)
+	_dc_power = map.duplicate()
+	if changed.is_empty():
+		return
+	_fan(func(item_id: String) -> Variant:
+		return ac_for(item_id) if changed.has(item_id) else null)
 
 
 ## The view's vehicle power step: each vehicle scope's AC. Only the proxies
@@ -79,6 +103,8 @@ func set_vehicle_ac(scope_ac: Dictionary) -> void:
 
 ## The AC a proxy runs on: its vehicle's when it is in one, else the site's.
 func ac_for(item_id: String) -> bool:
+	if _dc_power.has(item_id):
+		return bool(_dc_power[item_id])
 	var s := _vehicle_scope_of(item_id)
 	return bool(_vehicle_ac.get(s, true)) if s != "" else _site_ac
 

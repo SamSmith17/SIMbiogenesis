@@ -968,8 +968,7 @@ func _on_fit_to_sheets() -> void:
 	p["arm_h"] = clampf(floor((sw - 2.0 * margin - gap) * 0.5 * 8.0) / 8.0, 14.0, 36.0)
 	p["brace_len"] = clampf(floor((sw - 2.0 * margin - gap) * 0.5 * 8.0) / 8.0, 12.0, 30.0)
 	_queue_rebuild()
-	_status("Sized for %s sheets with %s between parts." % [FlatpackSpec.fmt_size(sw, float(m["sheet_h"])),
-		FlatpackSpec.fmt_in(gap)])
+	_status(I18n.f("Sized for {sheet_h} sheets with {gap} between parts.", {"sheet_h": FlatpackSpec.fmt_size(sw, float(m["sheet_h"])), "gap": FlatpackSpec.fmt_in(gap)}))
 
 
 # ---------------------------------------------------------------------------
@@ -1069,8 +1068,7 @@ func _refresh_warnings() -> void:
 	for c in clashes:
 		var a := FlatpackDesign.part(_design, str(c["a"]))
 		var b := FlatpackDesign.part(_design, str(c["b"]))
-		_warn_line("%s and %s run into each other (%s)" % [str(a.get("name", c["a"])), str(b.get("name", c["b"])),
-			FlatpackSpec.fmt_in(float(c["length_in"]), 8)], UITheme.C_ERROR)
+		_warn_line(I18n.f("{a} and {b} run into each other ({length_in})", {"a": str(a.get("name", c["a"])), "b": str(b.get("name", c["b"])), "length_in": FlatpackSpec.fmt_in(float(c["length_in"]), 8)}), UITheme.C_ERROR)
 	for x in w:
 		_warn_line(str(x), UITheme.C_WARN)
 
@@ -1179,7 +1177,7 @@ func _on_save_design() -> void:
 	if not id.is_empty():
 		_library.append({"id": id, "name": name, "spec": _spec.duplicate(true)})
 	if FlatpackPresets.save_library(_library):
-		_status("Saved “%s” to your library." % name)
+		_status(I18n.f("Saved “{name}” to your library.", {"name": name}))
 	else:
 		_status("Could not write the library file.")
 	_refresh_design_list()
@@ -1318,10 +1316,10 @@ func _on_export_dir_selected(dir: String) -> void:
 func _write_files(dir: String) -> void:
 	var r := FlatpackCam.write_all(_design, dir)
 	if bool(r["ok"]):
-		_status("Wrote %s to %s" % [UiText.count((r["files"] as Array).size(), "file"), dir])
+		_status(I18n.f("Wrote {files} to {dir}", {"files": UiText.count((r["files"] as Array).size(), "file"), "dir": dir}))
 		_export_status.set_meta("last_dir", dir)
 	else:
-		_status("Export failed: %s" % str(r["error"]))
+		_status(I18n.f("Export failed: {error}", {"error": str(r["error"])}))
 
 
 func _on_open_folder() -> void:
@@ -1347,7 +1345,7 @@ func _on_crew_build() -> void:
 	if bool(r.get("ok", false)):
 		close()
 	else:
-		_status("The crew can't take it — %s." % str(r.get("error", "")))
+		_status(I18n.f("The crew can't take it — {error}.", {"error": str(r.get("error", ""))}))
 
 
 func _main_node() -> Node:
@@ -1530,12 +1528,11 @@ class SheetCanvas extends Control:
 				var label := str(p.get("label", ""))
 				var fs := 12
 				var tw := font.get_string_size(label, HORIZONTAL_ALIGNMENT_CENTER, -1, fs).x
-				draw_string(font, c + Vector2(-tw * 0.5, fs * 0.35), label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs,
+				draw_string(font, c + Vector2(-tw * 0.5, fs * 0.35), I18n.t(label), HORIZONTAL_ALIGNMENT_LEFT, -1, fs,
 					Color(0.25, 0.18, 0.10))
 			var nest: Dictionary = d["nest"]
 			var pct := used / maxf(float(nest["sheet_w"]) * float(nest["sheet_h"]), 1.0)
-			draw_string(font, r.position + Vector2(0, -10), "Sheet %d · %d%% used" % [int(sh["index"]) + 1,
-				int(round(pct * 100.0))], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.82, 0.86, 0.92))
+			draw_string(font, r.position + Vector2(0, -10), I18n.f("Sheet {index} · {pct}% used", {"index": "%d" % (int(sh["index"]) + 1), "pct": "%d" % (int(round(pct * 100.0)))}), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.82, 0.86, 0.92))
 
 	func _part_at(pos: Vector2) -> String:
 		if owner_modal == null:
@@ -1663,8 +1660,8 @@ class ProfileCanvas extends Control:
 			var tw := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
 			var mid_x := (_to_c(pts[0]).x + _to_c(pts[1]).x) * 0.5
 			var at := c + (Vector2(-tw - 12.0, -8.0) if c.x < mid_x else Vector2(12.0, -8.0))
-			draw_string(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.82, 0.86, 0.92))
-		draw_string(font, Vector2(12, 20), "Drag the orange points to reshape the sides. The seat and back (cyan) follow the Size settings.",
+			draw_string(font, at, I18n.t(text), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.82, 0.86, 0.92))
+		draw_string(font, Vector2(12, 20), I18n.t("Drag the orange points to reshape the sides. The seat and back (cyan) follow the Size settings."),
 			HORIZONTAL_ALIGNMENT_LEFT, size.x - 24.0, 12, Color(0.58, 0.64, 0.72))
 
 	func _handle_at(pos: Vector2) -> String:
@@ -1714,7 +1711,6 @@ func _refresh_tiles() -> void:
 		{"caption": "High", "value": FlatpackSpec.fmt_in(size.y, 8), "tip": "Overall height"},
 		{"caption": "Parts", "value": str(int(bom.get("parts", 0))), "tip": "Pieces to cut"},
 		{"caption": "Sheets", "value": str(int(bom.get("sheets", 0))), "tip": "Plywood sheets the parts nest onto"},
-		{"caption": "Weight", "value": "%.0f kg" % float(bom.get("mass_kg", 0.0)), "tip": "All the parts"}])
+		{"caption": "Weight", "value": I18n.f("{mass_kg} kg", {"mass_kg": "%.0f" % (float(bom.get("mass_kg", 0.0)))}), "tip": "All the parts"}])
 	_col.set_summary("Size", _fmt_size3(size))
-	_col.set_summary("Cut list", "%s on %s" % [UiText.count(int(bom.get("parts", 0)), "part"),
-		UiText.count(int(bom.get("sheets", 0)), "sheet")])
+	_col.set_summary("Cut list", I18n.f("{parts} on {sheets}", {"parts": UiText.count(int(bom.get("parts", 0)), "part"), "sheets": UiText.count(int(bom.get("sheets", 0)), "sheet")}))

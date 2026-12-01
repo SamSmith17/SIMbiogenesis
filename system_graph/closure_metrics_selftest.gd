@@ -161,6 +161,8 @@ func _test_score_formula() -> void:
 func _test_high_score_store() -> void:
 	var lat := 33.123456
 	var lon := -115.654321
+	# A TEMP folder: this test used to write into the player's user://scores.
+	HighScoreStoreScript.root_override = OS.get_temp_dir().path_join("hs_selftest_%d" % Time.get_ticks_usec())
 	var path := HighScoreStoreScript.path_for(lat, lon)
 	if FileAccess.file_exists(path):
 		DirAccess.remove_absolute(path)
@@ -171,8 +173,18 @@ func _test_high_score_store() -> void:
 	var c: float = HighScoreStoreScript.record_if_best(lat, lon, "test", 150.0)
 	_check("higher score recorded", c == 150.0, "c=%.1f" % c)
 	_check("best is 150", HighScoreStoreScript.best_score(lat, lon, "test") == 150.0)
+	# F-022: each sim detail board keeps its own best; Full is the plain key.
+	var sk: float = HighScoreStoreScript.record_if_best(lat, lon, "test", 90.0, {}, "sketch")
+	_check("a sketch score goes on its own board", sk == 90.0 and HighScoreStoreScript.best_score(lat, lon, "test", "sketch") == 90.0)
+	_check("a sketch score leaves the full best alone", HighScoreStoreScript.best_score(lat, lon, "test") == 150.0
+		and HighScoreStoreScript.best_score(lat, lon, "test", "full") == 150.0)
+	_check("a full score never shows on the engineer board", HighScoreStoreScript.best_score(lat, lon, "test", "engineer") == 0.0)
+	_check("board keys", HighScoreStoreScript.entry_key("", "full") == "freeplay"
+		and HighScoreStoreScript.entry_key("x", "custom") == "x@custom")
 	if FileAccess.file_exists(path):
 		DirAccess.remove_absolute(path)
+	DirAccess.remove_absolute(HighScoreStoreScript.root_override)
+	HighScoreStoreScript.root_override = ""
 
 
 func _test_energy_round_trip_efficiency() -> void:

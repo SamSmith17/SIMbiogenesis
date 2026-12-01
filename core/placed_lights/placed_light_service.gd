@@ -496,7 +496,7 @@ static func duplicate_ids(main: Node, ids: Array, delta: Vector3) -> Array:
 		if src.is_empty():
 			continue
 		if (src.get("group_ids", []) as Array).is_empty():
-			layer.add_group("%s set" % layer.style_display_name(str(src.get("style_id", ""))), [str(id)])
+			layer.add_group(I18n.f("{style_id} set", {"style_id": layer.style_display_name(str(src.get("style_id", "")))}), [str(id)])
 		var nid := layer.duplicate_light(str(id), delta)
 		if not nid.is_empty():
 			out.append(nid)

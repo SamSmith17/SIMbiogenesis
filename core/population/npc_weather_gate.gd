@@ -203,4 +203,4 @@ static func describe(weather: Dictionary, exposure: String = EXPOSURE_OUTDOOR) -
 		worst = "wind"
 	else:
 		worst = "rain"
-	return "%s slowing work (%d%%)" % [worst, int(round(p * 100.0))]
+	return I18n.f("{worst} slowing work ({p}%)", {"worst": worst, "p": "%d" % (int(round(p * 100.0)))})

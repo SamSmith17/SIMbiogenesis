@@ -323,7 +323,7 @@ func view_node() -> Node:
 
 func _mount_view(view_id: String, slot_cfg: Dictionary) -> void:
 	if _main == null or not is_instance_valid(_main):
-		_mount_placeholder("Open a world first to activate %s." % MultiMonitorCatalog.label_of(view_id))
+		_mount_placeholder(I18n.f("Open a world first to activate {view_id}.", {"view_id": MultiMonitorCatalog.label_of(view_id)}))
 		return
 
 	if MultiMonitorCatalog.is_system_graph_variant(view_id):
@@ -376,7 +376,7 @@ func _mount_view(view_id: String, slot_cfg: Dictionary) -> void:
 		MultiMonitorCatalog.VIEW_PROJECTION_CANVAS:
 			_mount_projection_canvas()
 		_:
-			_mount_placeholder("Unknown view: %s" % view_id)
+			_mount_placeholder(I18n.f("Unknown view: {view_id}", {"view_id": view_id}))
 
 
 func _mount_system_graph(view_id: String) -> void:
@@ -471,7 +471,7 @@ func _find_placed_tc_prop(needle: String) -> String:
 func _mount_designer_script(script_path: String, opts: Dictionary, needs_loader: bool = false) -> void:
 	var scr := load(script_path) as Script
 	if scr == null:
-		_mount_placeholder("Could not load %s." % script_path.get_file())
+		_mount_placeholder(I18n.f("Could not load {file}.", {"file": script_path.get_file()}))
 		return
 	var ui := Control.new()
 	ui.name = "MonitorDesignerModal"

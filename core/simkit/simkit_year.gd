@@ -49,11 +49,18 @@ var shutdown_kwh := 1.6
 var resume_kwh := 3.2
 var ac_on := true
 var dc_kw := 0.0
+## F-021: the site's inverters (SolarUI.ledger_inverter at begin; neutral
+## while the world has the DC path off) and the player's inverter switch.
+var inverter: Dictionary = {}
+var inverter_on := true
+## F-021 Phase 2: controller load terminals cut off now ({ctrl id: true}).
+var lvd_cut := {}
 
 # Accounting.
 var acc := {}             # item id -> dict
 var energy := {"solar_kwh": 0.0, "raw_kwh": 0.0, "load_kwh": 0.0, "aux_kwh": 0.0,
-	"ac_off_h": 0.0, "min_soc_pct": 100.0, "curtailed_kwh": 0.0, "ac_off_events": 0}
+	"ac_off_h": 0.0, "min_soc_pct": 100.0, "curtailed_kwh": 0.0, "ac_off_events": 0,
+	"inverter_kwh": 0.0, "idle_kwh": 0.0, "dc_loads_kwh": 0.0, "dc_cut_h": 0.0}
 var people := {"min_present": 9999, "min_morale": 1.0, "morale_sum": 0.0, "samples": 0,
 	"departures": 0, "starved_h": {}, "blocked_h": {}, "ideal_import": {}, "ideal_export": {}}
 var daily: Array = []     # one row per sim day
@@ -75,6 +82,10 @@ var _conn_ends := {}
 ## Per wire over the whole run: conn id -> [kind, total qty] (the engine's
 ## per-wire flows × dt). The report's "flows" block and its loop metrics.
 var conn_tot := {}
+## Optional observer, called once per step with the energy inputs
+## {t0, dt, solar_kw, raw_kw, demand_kw, aux_kw, ac_on}. Measurement tools
+## (F-021 Phase 0) run shadow batteries off it; nothing in the game sets it.
+var on_step: Callable = Callable()
 var _live_engine: Node = null
 var _live_engine_was := false
 
@@ -120,6 +131,10 @@ func begin(p_main: Node, p_sgv: Node, opts: Dictionary) -> String:
 	resume_kwh = cap_kwh * (float(rs) if rs != null else 20.0) / 100.0
 	soc = clampf(cap_kwh * float(opts.get("start_soc", 0.8)), floor_kwh, cap_kwh)
 	ac_on = soc > shutdown_kwh + 1e-6
+	if solar.has_method("ledger_inverter"):
+		inverter = solar.call("ledger_inverter")
+	var inv_on_v: Variant = solar.get("inverter_switched_on")
+	inverter_on = bool(inv_on_v) if inv_on_v != null else true
 
 	automations = AutomationSim.from_model(model)
 	logic = ScadaLogicRun.from_data({"blocks": opts.get("logic", [])})
@@ -132,7 +147,7 @@ func begin(p_main: Node, p_sgv: Node, opts: Dictionary) -> String:
 			_pop_driven = true
 	flow.call("clear_timelines")
 	sgv.call("_begin_sim_writes")
-	flow.call("render_step", start_abs, 0.0, ac_on)
+	flow.call("render_step", start_abs, 0.0, ac_on and inverter_on)
 	sgv.call("_end_sim_writes")
 	_seed_acc()
 	_conn_flow = flow.get("_conn_flow")
@@ -209,11 +224,25 @@ func _step() -> void:
 	var solar_kw := maxf(pair.y, 0.0)
 	var raw_kw := maxf(pair.x, solar_kw)
 	var demand_kw := GraphAcLoad.compute_watts_offline(model, false) / 1000.0
-	var load_kw := demand_kw if ac_on else 0.0
+	var ac_was := ac_on
+	var serving := ac_on and inverter_on
+	var load_kw := demand_kw if serving else 0.0
 	var aux_kw := maxf(dc_kw, 0.0)
+	# DC loads run off the bank (GraphDcLoad, the copy's own on / off);
+	# controller load terminals cut at their low-voltage disconnect.
+	var dcl := GraphDcLoad.compute(model)
+	if not (dcl.get("terminals", []) as Array).is_empty():
+		lvd_cut = DcLedger.lvd_step(lvd_cut, soc / cap_kwh, dcl["terminals"] as Array)
+	var drew := DcLedger.battery_draw(load_kw, serving, inverter, DcLedger.dc_loads_kw(dcl, lvd_cut))
+	var inv_kw := float(drew["dc_kw"])
 	var headroom_kw := maxf(cap_kwh - soc, 0.0) / maxf(dt * ceff, 1e-9)
-	var used_solar := minf(solar_kw, maxf(load_kw - aux_kw + headroom_kw, 0.0))
-	soc = EnergyTimeline.step_soc(soc, used_solar, aux_kw, load_kw, dt, cap_kwh, ceff, deff, floor_kwh)
+	var used_solar := minf(solar_kw, maxf(load_kw + inv_kw - aux_kw + headroom_kw, 0.0))
+	soc = EnergyTimeline.step_soc(soc, used_solar, aux_kw, load_kw + inv_kw, dt, cap_kwh, ceff, deff, floor_kwh)
+	energy["inverter_kwh"] += (inv_kw - float(drew["dc_load_kw"])) * dt
+	energy["dc_loads_kwh"] += float(drew["dc_load_kw"]) * dt
+	if not lvd_cut.is_empty():
+		energy["dc_cut_h"] += dt
+	energy["idle_kwh"] += float(drew["idle_kw"]) * dt
 	energy["solar_kwh"] += used_solar * dt
 	energy["raw_kwh"] += raw_kw * dt
 	energy["curtailed_kwh"] += (raw_kw - used_solar) * dt
@@ -228,6 +257,9 @@ func _step() -> void:
 		_event(t1, "power", "AC shed: battery at %.0f %%" % (100.0 * soc / cap_kwh))
 	elif not ac_on and soc >= resume_kwh - 1e-6:
 		ac_on = true
+	if on_step.is_valid():
+		on_step.call({"t0": t0, "dt": dt, "solar_kw": solar_kw, "raw_kw": raw_kw,
+			"demand_kw": demand_kw, "aux_kw": aux_kw, "ac_on": ac_was})
 
 	# 2. The clock every clock-reading tick sees.
 	main.call("set_absolute_hours", t1)
@@ -284,7 +316,7 @@ func _step() -> void:
 	# 6. Resources with the AC state the battery just had.
 	var tf0 := Time.get_ticks_usec()
 	_conn_flow.clear()
-	flow.call("render_step", t1, dt, ac_on)
+	flow.call("render_step", t1, dt, ac_on and inverter_on)
 	t_flow_us += Time.get_ticks_usec() - tf0
 	# Gross throughput per store: the engine's own per-wire flows of this
 	# step (a tank's timeline keeps only the NET). A batch's frontloaded
@@ -316,6 +348,13 @@ func _apply_command(item_id: String, command: Variant) -> void:
 	if it.is_empty():
 		return
 	var sp: Dictionary = it.get("specs", {})
+	if str(it.get("type", "")) == "controller":
+		# A controller's rule switches the site inverter (F-021 D4).
+		match str(command):
+			"turn_on": inverter_on = true
+			"turn_off": inverter_on = false
+			"toggle": inverter_on = not inverter_on
+		return
 	var on := str(sp.get("requested_state", sp.get("current_state", "off"))).to_lower() == "on"
 	match str(command):
 		"turn_on": on = true

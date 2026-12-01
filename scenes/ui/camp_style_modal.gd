@@ -450,7 +450,7 @@ func _rebuild_rows() -> void:
 		c.queue_free()
 	CampStyleStore.apply(_draft)
 	var res := _resolved()
-	_shell.set_title("Camp look", ("%s — this camp" % str(_camp.get("name", "Camp"))) if is_camp_mode()
+	_shell.set_title("Camp look", (I18n.f("{name} — this camp", {"name": str(_camp.get("name", "Camp"))})) if is_camp_mode()
 		else CampStyles.label(_style_id))
 	for c in _left_box.get_children():
 		_left_box.remove_child(c)
@@ -561,14 +561,14 @@ func _build_selection_rows() -> void:
 		row.add_theme_constant_override("separation", 6)
 		_target.add_child(row)
 		if removed > 0:
-			_button(row, "Restore removed (%d)" % removed, "Bring back every removed element",
+			_button(row, I18n.f("Restore removed ({removed})", {"removed": "%d" % removed}), "Bring back every removed element",
 				func() -> void:
 					for k in _edits.keys():
 						if bool((_edits[k] as Dictionary).get("removed", false)):
 							_edits.erase(k)
 					_queue_rebuild()
 					_rebuild_rows())
-		_button(row, "Clear all hand edits (%d)" % _edits.size(),
+		_button(row, I18n.f("Clear all hand edits ({edits})", {"edits": "%d" % _edits.size()}),
 			"Put every element back as the layout placed it", func() -> void:
 				_edits.clear()
 				_selected_key = ""
@@ -578,7 +578,7 @@ func _build_selection_rows() -> void:
 
 ## Layouts: several saved looks under one style, mixed by chance.
 func _build_layout_rows() -> void:
-	_section("Layouts in %s" % CampStyles.label(_style_id))
+	_section(I18n.f("Layouts in {style_id}", {"style_id": CampStyles.label(_style_id)}))
 	var list := CampStyles.variants(_style_id)
 	var opt := OptionButton.new()
 	opt.name = "camp_layout"
@@ -767,7 +767,7 @@ func _model_row(class_id: String, model: Dictionary, mix: Dictionary) -> void:
 	IconButton.style(rm_btn, "trash-2", "Remove this model from every camp style")
 	var tid := CampStyles.MODEL_TEMPLATE_PREFIX + class_id
 	v.add_child(FormRow.slider("Share", 0.0, 8.0, float(mix.get(tid, 0.0)), 0.25, "", _mix_setter(tid),
-		"This model's weight in the %s mix (0 = not used here)" % CampStyles.label(_style_id)))
+		I18n.f("This model's weight in the {style_id} mix (0 = not used here)", {"style_id": CampStyles.label(_style_id)})))
 	for w in CampStyleStore.model_warnings(Vector3(float(sz[0]), float(sz[1]), float(sz[2])),
 			int(model["tris"])):
 		var wl := Label.new()
@@ -913,9 +913,9 @@ func _rebuild_save_row() -> void:
 		_shell.add_button("This camp" + mark, DesignerShell.PRIMARY, _save_to_camp,
 			"Keep these settings and hand edits on this one camp")
 	if _loader != null and _loader.has_method("save_map_camp_style"):
-		_shell.add_button("All %s here" % CampStyles.label(_style_id),
+		_shell.add_button(I18n.f("All {style_id} here", {"style_id": CampStyles.label(_style_id)}),
 			DesignerShell.SECONDARY if is_camp_mode() else DesignerShell.PRIMARY, _save_to_map,
-			"Apply the changed settings to every %s camp on THIS map" % CampStyles.label(_style_id))
+			I18n.f("Apply the changed settings to every {style_id} camp on THIS map", {"style_id": CampStyles.label(_style_id)}))
 	_shell.add_button("Global baseline", DesignerShell.SECONDARY, _save_to_global,
 		"Make this the %s look for every map (the starting point for new camps)" \
 			% CampStyles.variant_name(_style_id, _variant_id) if not _variant_id.is_empty() \

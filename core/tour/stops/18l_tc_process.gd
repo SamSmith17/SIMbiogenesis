@@ -9,6 +9,7 @@ extends TourStop
 
 func _init() -> void:
 	id = "tc_process"
+	added = "2026-11-07"
 	title = "TC Process Lab"
 	chapter = "Build"
 	summary = "Run what happens inside a tri-clamp assembly: heat a charge, watch it dry, pyrolyse, boil and distil, see the gas and liquids move, and automate it with the same rules as Home Assistant."

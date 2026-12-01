@@ -21,6 +21,10 @@ commit URLs or tokens).
   write-ups and the harness status matrix (`plans/HARNESS_MATRIX.md`).
   `.gitignore` also catches `*PLAN*.md`, `PHASE*_*.md`, `*_MATRIX.md` and the
   like dropped at the root. Code comments may still cite them by bare name.
+- **Feature ideas live in `plans/FEATURE_IDEAS.md`** (stable IDs `F-0NN`: pitch,
+  approach, cost/payoff, verdict; strategy only). `/idea` explores and records
+  one; `/plan-idea F-0NN` turns it into a detailed `plans/<SLUG>_PLAN.md` via a
+  Plan agent. When the user cites an F-ID, read that entry first.
 - **Documentation that ships goes in `docs/`** (architecture, assets, local
   config, the feature cheat sheet, roadmap, vision, `docs/FEATURES.md` + the tour
   images, `docs/config-templates/`).
@@ -258,6 +262,52 @@ Godot.exe.exe --headless --path . --script core/camera_claims_selftest.gd
 # prefs round-trip against a TEMP path, and the viewpoint JSON. Carries
 # EXPECTED_CHECKS (a runtime error aborts a test function while PASS prints):
 Godot.exe.exe --headless --path . --script core/windowwall/window_wall_selftest.gd
+# Display Lab (offline - core/displaylab/, F-032 Phase 0): the plan's hand cases 1-9 (flat-wall throw,
+# panel size and watts, one / three / four projectors on a sphere incl. the analytic L = 4R uncovered
+# fraction, three never cover, the Camera3D frustum contract), poses and catalog, plus the studio's
+# contracts (SphereMesh UV, coverage_image pixels vs sees()); Phase 2a: every catalog row built by
+# DisplayBuilder with its Screen at the spec's size and nothing under the ground, lit / off / day states,
+# model_extras reaching the model, DisplayPhoto, the test patterns, DisplayThrow.patch_corners on hand
+# case 1 and the patch mesh's winding; Phase 2b: the registry row and the graph preset (80 W / 56 W).
+# Phase 3: the feed rules (DisplayFeed: parse, share keys, the rate_hz table, the equirect grid pinned to
+# globe_eq_uv, DisplaySpec filling the feed) and the camera pick. EXPECTED_CHECKS (180); --import first:
+Godot.exe.exe --headless --path . --script core/displaylab/displaylab_selftest.gd
+# The Display Lab coverage studio (F-032 Phase 1) on a real world (sandbox): REAL clicks on the rigs, P2, the
+# tabs and Add / Remove, a REAL drag of projector 2's elevation slider, hand case 1 typed (72.3", 1736 lx),
+# UiAudit on both tabs, Esc. Run it at 1080 and with the 720 window too:
+tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/displaylab_coverage_check.gd -Label displaylab_cov -Timeout 900
+tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/displaylab_coverage_check.gd -Label displaylab_cov_720 -UserArgs @("--window-size=1280x720") -Timeout 900
+# Display Lab screens and projectors in the world (F-032 Phase 2a; sandbox, at night): REAL clicks on the
+# Display tab, the 55" TV, Place in world and the ground; the placed TV emits, lights the ground (two frames
+# compared) and reports 80 W; a 75" spec gives a 75" ghost and placed screen; the UST projector's patch on a
+# flat wall within 5 cm of DisplayThrow.patch_corners, following a move, not recast per frame; a container's
+# corrugated side; off = no emission, light, patch or watts. Phase 2b: the TV's ONE bound graph node read at
+# 80 W by GraphAcLoad, the lab opened on it, a Brightness slider + a REAL click on Apply -> 56 W in one undo
+# step, the node off = dark and 0 W, the inspector's Design button, Library -> Designers -> Screens and
+# projectors, delete removes the node. Shots under screenshots\displaylab_world\:
+tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/displaylab_world_check.gd -Label displaylab_world -Timeout 900
+tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/displaylab_world_check.gd -Label displaylab_world_720 -UserArgs @("--window-size=1280x720") -Timeout 900
+# Display Lab FEEDS (F-032 Phase 3; sandbox): three TVs placed through the Lab (REAL clicks on d_feed, Place in
+# world, the world): a status board read about once a second, two TVs on ONE sim-camera view = one source; the
+# camera renders near and facing, and is frozen (demand 0, UPDATE_DISABLED, 0 live viewports) 45 m off, turned
+# away or switched off; the globe grid's middle pixel is the equator mark; webcam / clip only when the machine
+# has a camera / user://displaylab_test.ogv (a printed "not tested" note otherwise); the Lab's feed rows, the
+# studio as a bus consumer, a REAL click on the snapshot button, UiAudit:
+tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/displaylab_feeds_check.gd -Label displaylab_feeds -Timeout 900
+tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/displaylab_feeds_check.gd -Label displaylab_feeds_720 -UserArgs @("--window-size=1280x720") -Timeout 900
+# Display Lab sphere warp (offline - F-032 Phase 4, DisplayWarp): pixel -> sphere -> pixel, the spin sign
+# (spin +90 shows 90 W at the point facing +Z), the tilt, edge-blend weights (sum to one or all zero; one
+# where a projector is alone) against DisplayCoverage, a projector's frame, the frames summed in linear
+# light giving the map back, the shader's constants parsed from display_warp.gdshaderinc. EXPECTED_CHECKS
+# (63); --import first:
+Godot.exe.exe --headless --path . --script core/displaylab/display_warp_selftest.gd
+# The same in the Lab (sandbox, REAL clicks on a rig, the mode chips, Play / Pause, the tabs, Render full
+# frame): each projector's GPU frame against DisplayWarp.frame_image, the warp shader against a Camera3D at
+# the lens (KEEP_WIDTH frustum, a globe mesh, no warp shader), Difference black where squarely lit and
+# bright with a 20 degree disagreement, on the tetrahedral rig and on the tilted placeholder rig; the
+# previews at most 20 a second and UPDATE_DISABLED when paused, on the Flat wall tab and closed; UiAudit:
+tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/displaylab_sphere_check.gd -Label displaylab_sphere -Timeout 900
+tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/displaylab_sphere_check.gd -Label displaylab_sphere_720 -UserArgs @("--window-size=1280x720") -Timeout 900
 # Points of interest / KML import (offline — core/poi/): KmlPoiParser over the
 # shipped Google Earth export of the Mount Vernon property (testdata/
 # compoundity.kml: 11 pins + 4 lines, CDATA HTML descriptions, CascadingStyle
@@ -395,6 +445,58 @@ Godot.exe.exe --headless --path . --script core/schedule/schedule_selftest.gd
 # camp kitchen's stations; meal_prep's recipe reading; the rota crewing a
 # day's cooking; EXPECTED_CHECKS):
 Godot.exe.exe --headless --path . --script core/population/meal_job_selftest.gd
+# Spaces designer (offline — SpaceDesign: camp kitchen stations match
+# MealJobPlan.default_stations, two prep counters split the chops, a missing
+# stove blocks that step, laundry fixtures emit nothing, temp library round
+# trip, the laid-out mesh stays within 8 MeshInstance3D. Phases 2–3 add dining
+# seats, shower/restroom stall counts against the existing builders, a shed
+# door on +Z, and a registry round trip of room_prop. Phases 4–5 add workshop
+# and recycling hosts — crushers keep a graph preset id and place no mesh —
+# power and server hosts, designer-only runs, and extra_w_applied.
+# Phase 6 adds a host shell: an issue when no prop is chosen, and the
+# prop id round-trips. The designer pass adds layout editing (add in a
+# free spot, move, turn, remove, checks, room size, picking, dining tables
+# with chairs facing them) and the one "where do I eat" rule (a free seat
+# in a dining room beats standing at the kitchen). EXPECTED_CHECKS 63):
+Godot.exe.exe --headless --path . --script core/spaces/space_design_selftest.gd
+# The designer with REAL input (sandbox; run at 720 too): all nine room
+# types open with their own title and pass UiAudit; a kitchen stove is
+# clicked, dragged, turned (R), removed (Del) and brought back (Ctrl+Z); a
+# fridge is added; the shed is cut away; a design is saved (library file
+# restored); dining seats and restroom stalls follow their rows; a placed
+# dining room's chairs face their tables; Apply moves and removes a
+# workshop's owned props:
+tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/spaces_designer_check.gd -Label spaces_designer -Timeout 900
+tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/spaces_designer_check.gd -Label spaces_designer_720 -UserArgs @("--window-size=1280x720") -Timeout 900
+# The same on Mount Vernon (sandbox): a two-prep camp kitchen, a kitchen with
+# no space_spec still on the default stations, Library → Spaces → the kitchen
+# card, UiAudit. Run it again at 720. Removes the props:
+tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/spaces_kitchen_check.gd -Label spaces_kitchen
+tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/spaces_kitchen_check.gd -Label spaces_kitchen_720 -UserArgs @("--window-size=1280x720")
+# Phases 2–3 on a real world (sandbox): Match changes the open shower spec
+# only, Apply writes the stall count, a dining room is a dining space, laundry
+# tags nothing, a shed kitchen tags like a camp kitchen, a drawn restroom hosts
+# one prop and does not grow a second bank, and moving the polygon leaves the
+# prop. Walton still has its kitchen areas. UiAudit at both sizes. Removes
+# what it placed:
+tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/spaces_rooms_check.gd -Label spaces_rooms
+tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/spaces_rooms_check.gd -Label spaces_rooms_720 -UserArgs @("--window-size=1280x720")
+tools\harness.ps1 -World walton -RunScript res://tools/checks/spaces_rooms_check.gd -Label spaces_rooms_walton
+# Phases 4–5 on Mount Vernon (sandbox): a workshop owns a waste bin and a
+# shredder (they follow the room and are deleted with it; no crusher mesh).
+# A power room owns a controller and a bank, two graph nodes, and no Services
+# node on the prop. The designer draws Services while it is open. A lone
+# network device is outdoors; the cabinet is not. A shed's generated body is
+# not shelter. UiAudit at both sizes. Removes what it placed:
+tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/spaces_workshop_check.gd -Label spaces_workshop -Timeout 900
+tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/spaces_power_check.gd -Label spaces_power -Timeout 900
+tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/spaces_power_check.gd -Label spaces_power_720 -UserArgs @("--window-size=1280x720") -Timeout 900
+# Phase 6 on Mount Vernon (sandbox): a room sits in a prop's frame and is
+# not owned by it. Moving the prop carries the room. Deleting the prop
+# leaves the room, with mount_host cleared. The designer says a rack bay
+# is not its own spot. UiAudit at both sizes. Removes what it placed:
+tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/spaces_host_check.gd -Label spaces_host -Timeout 900
+tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/spaces_host_check.gd -Label spaces_host_720 -UserArgs @("--window-size=1280x720") -Timeout 900
 # Time use (offline — NpcTimeUse: both tiers' category maps, tick
 # accounting (first tick, a jump, a scrub back), whole days preferred over a
 # part day, per person / per camp, ATUS groups, verdicts, rota demand;
@@ -435,6 +537,11 @@ Godot.exe.exe --headless --path . --script core/population/npc_peak_selftest.gd
 # NpcStickMocap.solve_points on synthetic poses, and with the NPC pack
 # installed the seamless fade back to the procedural pose. EXPECTED_CHECKS):
 Godot.exe.exe --headless --path . --script core/population/npc_mocap_selftest.gd
+# Arena board (offline — ArenaPalette hues, ArenaBoard over a ClosureMetrics
+# dict: idle does not block, warn does not block, critical does, empty site
+# stays dark, every ring stays a full circle, structure and information stay
+# present and unscored):
+Godot.exe.exe --headless --path . --script core/arenas/arena_board_selftest.gd
 # Cosmetic clock self-test (offline — SimFxRate, core/sim_fx_rate.gd: the ONE
 # rate curve fire, crowd figures and placed lights animate on — 0 when paused
 # or scrubbing back, linear below 1x, sqrt above, capped per system; the
@@ -918,6 +1025,14 @@ Godot.exe.exe --headless --path . --script core/terrain/terrain_imagery_plan_sel
 # It covers saved -> my quality OFFLINE (the cached layers load at my tier,
 # the rest fall back to the saved copy) -> online -> saved again, and that
 # world.json follows each switch.
+# The Coast (offline — TideHarmonics vs NOAA at two stations and three
+# years, HW/LW timing, no New Year seam, the clock's UTC rule, TwlModel,
+# CO-OPS / Open-Meteo Marine parsers, the harmonic fit, OceanMask incl.
+# Bombay Beach not a coast, the seabed, fine seeds, sea lane bins;
+# EXPECTED_CHECKS):
+Godot.exe.exe --headless --path . --script core/coast/coast_selftest.gd
+# The same on the Newport Coast world (sandbox, network the first time):
+tools\harness.ps1 -World newport -RunScript res://tools/checks/coast_check.gd -Label coast -Timeout 1500
 # Shoreline over time (offline — LakeGauge dv parse / level at a date /
 # VERTCON shift / gauge pick, WaybackCatalog config / tilemap walk /
 # metadata / capture dedupe, the wayback source id + cache key; EXPECTED_CHECKS):
@@ -2826,6 +2941,494 @@ one-shot players (deterministic hashes of the gust clock, never randf).
 - **No tour stop**: the tour is hero stills and the bed has no pixels.
   `tools/checks/ambient_bed_probe.gd` is its gate instead (Validation list).
 
+## One library: graph presets and designers as one system (2026-11-29)
+
+Plan: `~/.claude/plans/in-the-development-of-sunny-owl-of-e57c2630-694a-45e3-b77c-67ca8bc14fc3.md`.
+The graph sidebar's library and the U Library are two views of ONE catalog,
+and every designer's presets are in it. User's choices:
+- structure-only designs become **structure nodes**;
+- models come from the current designers, and what none can make is flagged
+  and grouped (missing designers recorded as F-033…F-039);
+- abstract nodes left the library;
+- the **designer is the source** where it overlaps a graph preset, old labels
+  kept as aliases;
+- one catalog, two views: the U modal's Graph nodes section is gone.
+
+- **`DesignerRegistry`** (`core/designers/designer_registry.gd`, static,
+  autoload-free) is the contract over 23 designers: id, label, icon, record
+  key, model id, kind (`node` energy / machine, `system` that seeds its own
+  nodes, `structure`), catalog category and group.
+  - Presets: `builtins(id)` / `library(id)` / `presets(id)` normalised to
+    `{id, label, blurb, spec, model?, alias?, price_usd?}`. Batteries are a
+    1×1 bank of each pack (`BankSpec.of_pack`), PV modules a one-module
+    array, NetLab rows one device.
+  - `library_rev()` hashes the library files' modified times.
+  - `model_of`, `model_extras`, `build(id, spec, entry)`.
+  - `graph_preset(id, entry)` is the designer's graph node: Controller /
+    Battery Lab graph specs, `ComponentPresets.designed_*_preset`, gantry,
+    tri-clamp binds, NetGraph; a structure designer gets a `structure`
+    preset. Every preset carries `model_id` and `design_ref {designer,
+    preset_id}`.
+  - Ownership: `for_specs` / `for_item` / `for_record` / `for_model` (spec
+    key, `design_ref`, `controller_preset`, `battery_preset`, model id prefix).
+  - `open(id, tree, ctx)` is THE routing to every designer (`spec`,
+    `prop_id`, `graph_item_id`).
+- **`LibraryCatalog`** (`core/library/library_catalog.gd`) is a VIEW only: it
+  never edits `ComponentPresets`, so everything that looks presets up by
+  label (simkit, tutorial palettes, unlocks, GraphWorldInventory) is
+  unchanged.
+  - `entries()` is cached on the registry's `library_rev` and the user
+    presets file. An entry is `{id, label, detail, category, group, source,
+    designer, kind, preset, design, model_id, model_extras, coverage
+    designer | shipped | none, missing, aliases, hidden, search}`. Ids:
+    `cp:<label>`, `<designer>:<preset>`, `yours:<designer>:<id>`.
+  - 14 categories (`CATEGORIES`).
+  - Graph presets a designer stands for are hidden and aliased to the
+    designer entry (`resolve(label)` finds either).
+  - `HIDDEN_LABELS` are the abstract nodes: PBIs, Population, SoI
+    catchments, imports, design gap, the "(designed)" templates.
+  - Graph presets a designer can draw get that model: TC vessels / parts for
+    distillers, filters, pumps, valves, the genset; intermodal units for
+    tanks; waste bins; the camp kitchen; grow beds; WindLab rotors; NetCatalog
+    devices; the nearest Battery Lab pack.
+  - What none can draw is `coverage: none` with a `missing` group
+    (`MISSING`, words in `MISSING_WORDS`).
+  - Coverage on 2026-11-29: designer 438, shipped 21, none 53, hidden 107.
+  - `thumb_key(e)` / `model_builder(e)` feed `ThumbRenderer`.
+- **One thumbnail renderer**: `DesignGallery` now renders through
+  `ThumbRenderer` (its own studio is gone), so every gallery, the sidebar
+  and the U modal share `user://thumb_cache/v1/<id>/`.
+- **Sidebar** (`library_panel.gd`), outside a tutorial palette:
+  - Rows have a 56×40 thumbnail (requested when a category opens), the
+    name, a spec hint and who made it.
+  - Each row has Place (map pin) and Edit (pencil); click or drag adds the
+    node.
+  - Filter chips: All · Has 3D · Yours · No 3D model yet (`filter_<mode>`).
+  - The search matches every word against label, aliases, category,
+    designer and spec words, hides whole rows, and hides the "In the world"
+    drawer while it runs.
+  - Hooks: `entry_button(id)`, `reveal_entry(id)`, `thumbnails_pending()`.
+  - With a tutorial palette the legacy ComponentPresets list is kept.
+- **U modal**: section "Library" (`lib_entry` cards: Place / Edit… /
+  thumbnail); a designer card shows "N designs" that filters to them. Its
+  six "this model opens a designer" special cases are gone.
+- **`LibraryActions`** (`scenes/ui/library_actions.gd`) is what an entry
+  DOES from either view:
+  - `placeable_preset(e)` (a system entry gets a synthesized structure
+    preset);
+  - `add_to_graph`;
+  - `place(tree, e, at_world)`, through
+    `SystemGraphView._on_lib_place_model_requested(preset, "", at_world,
+    no_graph_node)` (a system makes its own nodes);
+  - `edit`.
+
+  The handler copies every registry record key from the preset's specs onto
+  the record (`_record_design_keys()`).
+  `SystemGraphView.place_design(designer_id, spec, label)` replaced the
+  four `place_designed_*` bodies (they are one-line delegates now).
+- **One post-placement hook**: `PlacedPropService._after_place(main,
+  model_id, prop_id, seed_prep)` is the one dispatch, from both
+  `place_model_at_xz` and `_commit_prepped` (they had drifted: only the
+  ghost commit seeded linkage, rack, toroid, PvLab and gantry).
+  - Seeders bind the record's `graph_item_id` and never make a second node
+    (`seed_netgear` adopts it; `seed_pvlab_graph` keeps a bound panel).
+  - `ensure_structure_node` (deferred) gives a placed STRUCTURE design that
+    has no node one: `SystemGraphView.add_structure_node_for_prop`, at root,
+    bound both ways. It does this only when the record carries the
+    designer's own spec key, so a toilet bank a restroom area sets down
+    gets none. Deleting the prop removes it (`remove_items_bound_to_prop`).
+- **Structure node** (type `structure`):
+  - GraphTheme timber accent, house icon, chip "STRUCTURE" (the card's chip
+    is the `structure_kind`). Canvas size 190×150, `_type_title`.
+  - `GraphCardSpecs._structure`: model picture, sleeps or floor m², cost,
+    packed mass, "Not placed yet" / "Standing on the site".
+  - Ports: none; a `water_out` when the design has `roof_m2`
+    (`GraphPortService`).
+  - Inspector: a "Structure" section and Place in 3D.
+  - Its cost is the display key `cost_usd`, never `specs.cost`, so
+    `GraphModel.total_cost` + `SiteCost` do not count it twice.
+  - Outside every energy and flow walk (no AC / DC / flow ports).
+- **One Design button**: `inspector_panel._build_design_button` is ONE
+  "Design in <designer>…" for every node `DesignerRegistry.for_item` names.
+  - Windlab and peltonlab open through the graph view's
+    `open_wind_designer` / `open_pelton_designer`; the rest through
+    `DesignerRegistry.open` with `graph_item_id`, `prop_id` and `spec`.
+  - Button names: `design_controller`, `design_battery`, else `design_node`.
+  - The three per-type buttons it replaced are gone.
+  - The prop editor has one **Edit in <designer>…** (`edit_in_designer`,
+    `_designer_for_record`: the registry, plus the shipped wind GLBs and the
+    network cabinet) routed to each designer's own bound opener
+    (`_on_open_designer`). Its other rows (StarShade, a greenhouse part's
+    house, fuel / hitch, Open in Solar designer, Print) stay.
+- **Find in library**: `DesignerShell.open` adds a header button
+  (`find_in_library`) on any designer that `DesignerRegistry.for_modal_node`
+  recognises (`MODALS`: modal script file → designer). It closes the designer
+  and opens the U Library on that designer's designs only
+  (`LibraryActions.show_designer`, `unified_library_modal.show_designer` /
+  `designer_only`; typing or a section chip clears it).
+- **Saved designs appear at once**: `LibraryCatalog.rev()` moves when a
+  designer saves; the sidebar checks it once a second while shown and on
+  being shown again, and rebuilds (its `ThumbRenderer` survives a rebuild).
+- **The world drawer** offers a placed structure design as
+  "<name> · <designer>"; Add makes its structure node (and a Linkage frame's
+  or toroid's solar array).
+- **Grouping**: `LibraryCatalog._grouped` keeps every group one run in its
+  category (designer entries had split "Solar panels" and "Wind" in two);
+  the sidebar hides a group heading with no match while searching and never
+  repeats the category's name as a heading. U Library row cards keep their
+  name: "Add", with Place and Edit as icons.
+- **People** are added from the graph top bar's Structure cluster (`add_people`,
+  the Population preset), since Population left the library.
+- Gates: `core/library/library_catalog_selftest.gd` (2059 checks with an empty
+  library; a floor of 2000, since saved designs add entries) and
+  `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/library_integration_check.gd -Label library -Timeout 900`
+  (also at 720: a real search + drag of the EG4 row, a dome placed with its
+  structure node, a real click on Design…, Find in library showing only dome
+  designs, the prop editor's one Edit button, the world drawer adding it back,
+  a design saved to the dome library appearing under Yours, the U Library
+  card's picture, UiAudit, People).
+- The harness now ignores saved section folds in EVERY run, scripts too
+  (`_apply_test_baseline` sets `Collapsible.ignore_saved` before its early
+  return; it used to be set after Main had built the Settings panel with the
+  player's folds, and `library_settings_check` failed on the author's).
+- Not done:
+  - The parity table's two accepted differences: AGM SOC; the network
+    generics' watts and cost now come from NetCatalog.
+  - The seven missing designers (F-033…F-039).
+
+## Spaces designer (core/spaces/, 2026-11-28, F-031 + audit pass)
+
+Plan: `plans/SPACES_DESIGNER_PLAN.md`. Library → Spaces opens ONE designer
+(`scenes/ui/spaces_modal.gd`, node `spaces_designer`, on DesignerShell) for
+kitchen, dining, shower, restroom, laundry, workshop, recycling, power and
+server rooms. Record key `space_spec` (`SpaceDesign`: type, shell none | shed
+| area | host, fixtures, hosts, params).
+- **Fixtures** (`SpaceFixtureCatalog`): every row has `size` [w, d, h],
+  `look`, `icon`, `tip`. A kitchen fixture (`stand` true) is recorded where
+  the COOK stands, its body 0.5 m on the way they face
+  (`body_centre`, `facing`; the serving table faces the diners, +Z). Every
+  other fixture's x/z is its own middle. `yaw_deg` turns both.
+  `SpaceRoomBuilder.draw_fixture` is the one drawing of a fixture (the camp
+  kitchen uses it too); a room is ONE mesh with a surface per colour.
+- **Editing** (all pure, in `SpaceDesign`): `add_fixture` (a free spot; a
+  kitchen fixture never lands where a cook stands), `set_item_pose`,
+  `remove_item`, `pick(spec, origin, dir)`, `item_boxes`, `room_size`,
+  `checks(spec)` → [{level, text, ids}] (a missing meal counter, two things
+  on one patch, something on a cook's spot, a host with no prop),
+  `set_dining(spec, seats, per_table)` (tables in a grid, chairs facing
+  them). The player's designs: `user://spaces_library.json`.
+- **The modal**: click selects, drag moves on the floor (5 cm snap, Ctrl
+  25 cm), R / Shift+R turn, Del removes, F frames, Ctrl+Z / Ctrl+Y;
+  palette buttons `add_<catalog id>`; a Selected card (`sel_x`, `sel_z`,
+  `sel_remove`); per-type rows (stalls, rows, style, seats, …);
+  `match_site` (refuses when nobody lives near); strip buttons `show_walls`
+  (the shed cut to 0.9 m), `show_runs`, `view_plan`, `view_frame`; footer
+  `save_design`, `place_world`, `apply_placed`. A shed is sized to its
+  contents (`SHED_MARGIN`). A shower house and a toilet bank are buildings
+  already and get no shed option. `set_shell("none" | "shed" | "host")`.
+- **Owned props follow Apply**: `SpaceHosts.sync(main, room_id)` deletes
+  owned children the design no longer lists, moves the ones whose pose
+  changed, places the new ones. Wall units (a controller) hang at
+  `WALL_MOUNT_Y`.
+- **Where people eat**: `SpaceRegistry.nearest_for_need(need, …)` picks
+  across every type that serves the need (hunger: kitchen, dining, vendor);
+  a dining room with a free seat counts `SEAT_PREFERENCE_M` 40 m closer.
+  Both tiers use it. ⚠ The full tier used to look for kitchens only, so
+  nobody ever sat in a dining room.
+- **Eaters stand on the diners' side**: `PlacedPropService._tag_camp_kitchen`
+  tags the kitchen space with an `anchor` 2 m out from the serving table
+  (outside the door for a shed), so they are not among the cooks.
+- **A kitchen missing a counter says so**: the bridge logs "kitchen_blocked"
+  once (`kitchen_blocked(gid)`) and `KitchenSite` shows the reason over it.
+  It used to skip the step silently.
+- Not built: diners gathering when a meal is served, any laundry behaviour,
+  walls that stop people (a tagged room is nav-passable), small appliances
+  as their own recipe steps (they count as prep spots), a tour stop and a
+  modal-audit entry for the designer. A dining room placed before this pass
+  keeps outward-facing chairs until it is applied again.
+
+## Optimizer (core/optimizer/, 2026-11-24, F-008 Phase 1)
+
+Plan: `plans/LOCAL_AI_OPTIMIZER_PLAN.md`; measurements `plans/perf_logs/optimizer_phase0.md` / `optimizer_phase1.md`. Phase 1 has NO language model: it finds weak spots and tunes rules with numbers, on the in-game A/B engine.
+- **Pure core**:
+  - `OptimizerGoals`: roles critical | flexible | sheddable (critical by name: fridge, freezer, medical…), presets cautious | balanced | bold, test days 1–7.
+  - `OptimizerVocab`: six rule templates (time_window, soc_shed, solar_surplus, tank_band, temp_gate, disable_rule) with snapped ranges. `catalog_for` lists targets L1… by watts, tanks T1… and rules R1…. Never targets: critical, padlocked, pop-driven, valves / pumps, or anything that MAKES power (`GENERATOR_ROLES`, `turbine_kind`, `hydro_off`).
+  - `OptimizerRule`: idea → automation specs `opt_<hash>_<n>` with origin {by: optimizer}, patches, plain words.
+  - `OptimizerGuard`: validates an idea, then SimkitGuard's automation clean.
+  - `OptimizerTuner`: seeded coordinate search, 12 rounds.
+  - `OptimizerScore`: an idea is kept only if it beats things as they are in EVERY window, the hold-out (the last span again) included, with no critical load served less.
+  - `OptimizerWindows`: next, next from a 30 % battery, last.
+  - `OptimizerDiagnose`: weak spots in words.
+  - `OptimizerGate`: when it may run (idle 120 s, slow frames, a modal, `WorldTaken`).
+  - `OptimizerJournal` (WorldPaths kind `optimizer_journal`) and `OptimizerStore` (`optimizer`: goals, padlocks, ideas).
+- **`OptimizerLoop`** (Main child "Optimizer", `ServiceLocator` `optimizer`):
+  - Stages: baseline → weak spots → ideas → simulating → judging → confirming → done.
+  - Batches run in ExperimentWorld copies (`OptimizerBatch`): screening at 0.25 h steps, confirming at 5 min.
+  - It never claims a FramePacer frame. It yields to one taken, uses 4 ms a frame awake and 20 ms when the window is unfocused or the player is idle (`gate_override` for checks).
+  - **Nothing touches the world until Keep in game**. That saves a "Before optimizer" snapshot fork (≤ 10), writes the rules as ONE undo step and moves `user_rev`.
+- **UI**: `scenes/ui/optimizer/optimizer_dock.gd` (right dock, tool-overlay tier; sections Goal, Ideas waiting, Trying now with the A/B chart, Weak spots, Loads with role + lock, Journal) and `optimizer_pill.gd` (the way in: a HudLayout top-centre pill, `Main.open_optimizer()`).
+  - ⚠ NOT a timeline button: one more button in the timeline's left cluster made every world load crash natively (bisected, not root-caused). Reproduce that before adding anything to the timeline's info row.
+- `ExperimentWorld.track_loads` + `load_summary()` (per-load energy and wanted hours), per-reason machine hours, `GraphAcLoad.item_watts_offline`, `AbExperiment.sim_entry`.
+- ⚠ A share metric (battery %) is averaged over windows, never summed.
+- Fixed with it: the launch hub's globe, freed by a scene change without `close()`, left a static pending HudLayout claim that hid the next world's whole HUD (`GlobeMode` releases it on PREDELETE now).
+- Gates: `core/optimizer/optimizer_selftest.gd` (77) and
+  `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/optimizer_tuner_check.gd -Label optimizer -Timeout 1800` (23, at 1080 and with `-UserArgs @("--window-size=1280x720")`: real clicks on the pill, Start, Keep; Undo restores; the critical load never touched); tour stop `26a_optimizer`.
+- Not done: a Walton frame-cost check, a padlock badge on graph nodes, a language model (Phase 2+).
+
+## Sim fidelity tiers (F-022, 2026-11-26, Phases 0-2)
+
+Plan: `plans/SIM_FIDELITY_PLAN.md`. Sketch / Engineer / Full saved per world, results carry their tier, per-system levels + custom tiers (D9). `SimFidelity` (core/fidelity/, pure): systems with levels (most detailed first), built-in tiers, custom tiers (`user://sim_tiers.json`, `library_path_override` for tests), `rank_tier` (the most detailed named tier a level set meets on every system, else "custom"), `stamp_for(tier, custom, context)`, the grid rule `flow_due` / `grid_point`. The world saves `sim_fidelity` + `sim_fidelity_custom` beside `graph` (missing = Full). Phase 1 applies only the resources step and logic cadence, only offline: SimRenderer, the challenge bake, ExperimentWorld, simkit (`step = max(today, tier)`, so Full = today exactly). Scores keep one board per rank (`HighScoreStore.entry_key`, Full = the plain key; `root_override` for tests). Settings → Gameplay → "Sim detail (this world)". Check: `tools\harness.ps1 -World w6af22bac295d -RunScript res://tools/checks/sim_fidelity_check.gd -Label sim_fidelity -Timeout 2400`; selftest `core/fidelity/sim_fidelity_selftest.gd`.
+- **Renders and challenge bakes run the graph's automations in sim time** (2026-11-26): `SimBakeStepper.begin_automations` builds an `AutomationSim` from the model (simkit's context: tank levels, node states, battery %, solar / load W, outdoor temp, weekday) and pauses the live AutomationEngine until `end_automations` (SimRenderer `_finish`, ChallengeBakeEngine `_release_world`). Rules write specs only (restored after the render; load proxies untouched); a controller rule switches the stepper's own `auto_inverter_on`. Before this the live engine switched loads on the WALL clock during a render, so a render's result depended on how long it took.
+- **Phase 2: the live levers.** `SimFidelity.preset(levels, "live")` now carries `flow_step_h`, `gh_cadence_h` and `people_max_full` (APPLIED_IN: flow step and greenhouse everywhere, people in live / render / challenge / simkit). `SystemGraphView.apply_fidelity_to_engines()` (every ambient tick, and on a tier change) sets them on the flow engine and the NPC bridge; LIVE mode (HA) and multiplayer replicas run Full.
+  - Live flow step: `ResourceFlowEngine.live_min_step_h`. `tick()` steps only when the clock crosses the tier's grid (`grid_point`), stepping TO the grid instant; between, nothing moves (tanks and wire flows hold, D5). The people's demand of every tick in between is time-weighted and the step bills the mean (`_live_demand_accumulate` / `_apply_mean`). A scrub back is the old read. Measured on Closed Loop Ten, 30 s at 60×: Full 100 steps / 2350 ms of flow_engine, Engineer 6 / 80 ms, Sketch 2 / 31 ms.
+  - Greenhouse cadence: `ResourceFlowEngine.gh_cadence_h` (Engineer and Sketch: 0.25 h, live and offline). The climate is solved only when its 15-min grid is crossed; it and its loads hold between, and the next solve's dt covers the gap. The "baked" level runs this schedule until Phase 4. Cold night, 1-min steps: 48 solves instead of 720, inside air within 1 °C.
+  - People budget: `NpcPopulationBridge.fidelity_max_full` caps CrowdFocus's full-tier budget ("budgeted" 60, "light" 0; the watched camp stays full). No built-in tier uses it (Phase 0: light cut load 72 % on a working camp); it is the player's custom-tier option.
+  - ⚠ The grid rule's tolerance is in STEPS (`GRID_EPS` 1e-6): at real absolute hours (~1.8e7) t/step is ~2e8 and a 1e-9 tolerance read a grid instant as the one before it.
+- **New worlds start at Engineer** (D3): `WorldStore.create_for_player` stamps world.json `sim_fidelity` = `NEW_WORLD_TIER`; `SystemGraphView._world_record_tier()` is the fallback when the graph save has no tier. Old worlds, migrated maps and harness scratch worlds (plain `create`) run Full.
+- ⚠ **Comparing two renders: warm up first.** The first render after a load starts from the untouched people; later ones from the snapshot a render restores (plans and seats re-made), which bills ~20 % different water on Closed Loop Ten whatever the tier. `sim_fidelity_check` renders 30 min first. `tools/diag/fidelity_outflow_diag.gd` (FOD_TIERS, FOD_TANK, FOD_RESET_PREFS) splits a store's draw by wire, activity and toilet.
+- A living vehicle's composting toilet ("toilet" element) bills no flush (its restroom role spot carries flush 0.0); before, every visit billed the default 6 L.
+- **World saves no longer move `user_rev`** (2026-11-26, pre-existing): `flush_world_state` wrote every habitat's `pop_state` outside the sim-write bracket, so each 180 s world save cut the rendered ranges.
+- **Pins that must not move at Full:** Closed Loop Ten `tools\harness.ps1 -World w6af22bac295d -RunScript res://tools/bench/fidelity_pin.gd -Label fidpin` = **36e6d6e78e463c7b** (24 h of render_step at 1 min, tanks + wires + greenhouse telemetry + `_gh_state`, run twice in-process); plus flow_step_bench 873bbca3849e25ca and dc_energy_pin off 1a46775875c3f0e4 / on b17479f99ee895a9 (Mount Vernon has no greenhouse).
+- **Measure:** `tools\harness.ps1 -World <w> -RunScript res://tools/diag/fidelity_measure.gd -Timeout 2400` (env `FID_SPAN_H`, `FID_SKIP=A,B,C,D,E,G`, `FID_FESTIVAL=1`): pre-render per variant (base / light tier / rates), flow at 1–60 min steps, the live high-accuracy switch, greenhouse cadence + the sun-gain share of a call, logic cost.
+- What it found: solar <1 % of cost (not a tier lever); flow step size the cheapest lever; greenhouse cost ~75 % engine overhead round the climate call, sun gains 90 % of the call; neither the light people tier (load −72 %) nor rates (−21 %) is ballpark on a working camp.
+
+## Inverter draw from the battery (core/power/, 2026-11-25, F-021 Phase 1)
+
+Plan: `plans/DC_ENERGY_TRACKING_PLAN.md`. The user's choices (D1–D5) all went the
+recommended way. Before this, the battery paid for exactly the AC the loads
+used. An inverter's idle draw and conversion loss were not counted, and solar
+on its way into the battery was derated by the 0.93 inverter figure.
+- **Opt in per world** (D1): SolarUI `energy_dc_path`, saved in its save state.
+  - A save without the key loads with it OFF, so every existing world is unchanged.
+  - New worlds and simkit runs default to ON.
+  - Settings → Solar → "Inverter (this world)" has the box, an "Inverter on"
+    switch (D4), and a line with the idle watts and roughly what they cost a year.
+- **`InverterModel`** (pure): P_dc = P + p0·R + p1·P + p2·P²/R
+  (Schmidt & Sauer 1996; Sandia SAND2007-5036), fitted from a preset's
+  idle watts and peak efficiency. The peak sits at `PEAK_AT` 0.4 of rated, an
+  estimate.
+  - `from_specs` falls back through keys. A preset with neither figure gets
+    1 % of rated idle and 92 % efficiency, flagged `estimate` (D5).
+  - `merge` sums several inverters.
+  - `neutral()` costs exactly 0.
+- **`DcLedger.battery_draw(ac_kw, ac_on, inv, dc_loads_kw)`** is the ONE rule.
+  Every battery integrator calls step_soc with load + `dc_kw`:
+  - SolarUI live, the render evaluator, `SimBakeStepper`
+  - `SimkitYear`, `SiteProjection`, `CampPowerModel` (camps and living
+    vehicles, `_island_inverter`)
+  - `ExperimentEnergyRun` (A/B and calibration)
+
+  With the inverter off or neutral it is 0.0, so old results are bit-identical.
+- **Channels** (D3): `load_kw` stays the AC delivered. EnergyTimeline and
+  EnergySpanStore have a `dc` channel in lockstep with the others, and "net"
+  subtracts it. `sample_at` returns `dc_kw`. SolarUI shows `current_dc_kw`,
+  `current_idle_kw` and `current_inv_loss_kw`.
+- **Solar** (D2): with the path on, PV charging uses the controller's MPPT
+  efficiency (`mppt_efficiency`, default `MPPT_EFF_DEFAULT` 0.98, an estimate)
+  in place of `INVERTER_EFFICIENCY` (`_pv_chain_eff`).
+- **The graph** sends `inverter`: every controller whose AC output is wired,
+  merged (`_controller_power_limits_now`). The sandbox sends {}.
+- **The inverter switch** is ANDed into `is_ac_output_enabled`, with reason
+  "inverter_off". Switching it off saves the idle draw and drops the AC loads.
+  - **Automations switch it (D4, 2026-11-26).** A controller (not a DC-DC
+    converter) now has the inspector's WHEN / IF / THEN cards; Turn on /
+    Turn off / Toggle there switch the SITE inverter (there is one switch,
+    so every AC controller's rules drive it).
+    - Live: the rule's device_path is SystemGraphView's `InverterSwitch`
+      child (`system_graph/inverter_switch_node.gd`, made with the load host;
+      `InspectorPanel.inverter_switch_path`), whose turn_on / turn_off call
+      `SolarUI.set_inverter_switched_on`.
+    - Sim time: `ExperimentWorld.inverter_on` / `SimkitYear.inverter_on`
+      take a controller's command; the energy run reads `inputs_at`'s
+      `inverter_on` (off = no AC served, no idle draw). The pre-render does
+      not run automations at all, as before.
+    - Gates: `experiment_selftest` `_test_inverter_rule` (93) and
+      `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/inverter_rule_check.gd -Label inverter_rule`
+      (10, the live engine at 2 sim-h/s).
+- **Caches**: toggling either switch drops the rendered ranges
+  (`invalidate_sim_render_all`). Both switches are in the span store's
+  `_span_key`, or stored minutes replay the old battery.
+- **Readouts**:
+  - The Site balance card has an "Inverter" row: total (idle + conversion loss).
+  - SiteProjection reports `inverter_kwh`.
+  - The simkit compact KPIs `inverter_kwh` / `inverter_idle_kwh`.
+- **Measured** (Phase 0, a year):
+  - Mount Vernon (one EG4, 50 W idle, 20.8 kWh): 806 kWh more drawn and
+    +294 h of AC off; 181 kWh of it is idle alone.
+  - Closed Loop Ten: 1,425 kWh; its lowest charge goes from 39 % to ~20 %.
+- **Pins** (`tools/bench/dc_energy_pin.gd`, env `DCPIN_DC` = off | neutral | on):
+  - mtvernon off and neutral are both `1a46775875c3f0e4`, on is `b17479f99ee895a9`.
+  - flow_step_bench's state hash is unchanged (873bbca3849e25ca).
+- Gates:
+  - `core/power/dc_ledger_selftest.gd` (37)
+  - `source_physics_selftest` `_test_inverter_losses` (492 checks in all)
+  - `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/inverter_dc_check.gd -Label inverter_dc`
+    (20, real clicks on the two boxes)
+  - tour stop `20j_inverter_draw`
+- Not done: the Compare recalibration of `SYSTEM_CALIBRATION` (D2).
+- **Phase 2 (2026-11-26): DC loads.**
+  - A load with `specs.dc_in` (Inspector → Power from DC → "Runs on DC") gets
+    `dcPositive` / `dcNegative` terminals (`GraphPortService`).
+  - **`GraphDcLoad`** (system_graph/, pure, topology cached on the graph's
+    revisions) traces each one's + leg to the site bank:
+    - straight (a battery, a controller's battery terminal, a DC bus tank,
+      another DC load's +, a closed DC breaker): its watts;
+    - through a DC-DC converter (a controller with `kind: "dc_dc"`, load side
+      out): its watts ÷ `conversion_efficiency` (Orion data sheet 0.87);
+    - through a charge controller's load output (`loadPositive`): its watts,
+      listed per controller for the cut-off.
+
+    A + leg that only reaches a camp's or a vehicle's battery is reported
+    off-bank and not counted.
+  - **A DC-wired load leaves the AC walk** (`_reachable_ac_load_ids`): AC
+    and DC are counted once.
+  - **`GraphAcLoad.dc_item_watts`** is the same draw rule with no AC bus in
+    the way. A Network Designer device with a DC input carries `dc_watts`
+    (its own, no wall adapter).
+  - **Low-voltage cut on load outputs**: `DcLedger.lvd_step` (off at
+    `lvd`, back at `lvr`, SOC fractions).
+    - Thresholds come from `lvd_soc_pct` / `lvr_soc_pct`, else from
+      `lvd_v` / `lvr_v` through the bank chemistry's resting voltage per
+      cell (floored at 5 %), else 20 % / 40 %, flagged as an estimate.
+    - ⚠ A controller's volts are set for a loaded battery and read low at
+      rest: that is why the default is in SOC.
+  - **Every integrator** passes `DcLedger.dc_loads_kw(dc_loads, cut)` into
+    `battery_draw`:
+    - SolarUI live: `dc_loads` comes from the view's 4 Hz DC sync, `_lvd_cut`
+      is stepped in `_refresh_dc_draw`;
+    - the render (`render_lvd_cut`, stepped by SimBakeStepper);
+    - the span store (stateless: off at or below the cut-off);
+    - SimkitYear (`GraphDcLoad.compute` on the copy each step);
+    - SiteProjection (`dc_loads` arg; `dc_loads_kwh`, `dc_cut_h`,
+      `dc_unserved_kwh`);
+    - ExperimentWorld / ExperimentEnergyRun (the input's `dc_loads`).
+  - **Cards**: a DC-DC converter (chip DC-DC, PV / AC terminals hidden) shows
+    its watts out and from the battery and its efficiency; a load output its
+    watts or "cut off: battery low"; a DC load "On the battery (DC)" or "Cut
+    off: battery low" (`_stamp_dc_cards`, sim writes: `dc_fed`, `load_out_w`,
+    `load_cut`, `dcdc_out_w`, `dcdc_in_w`).
+  - **Stand-ins**: `GraphSimLoadHost.set_dc_power` puts DC loads on the
+    bank's power, not the inverter's. The hand-off is inside the sim-write
+    bracket, so a cut-off flipping never moves `user_rev`.
+  - **Readouts and presets**:
+    - SolarUI `current_dc_load_kw`; the Site balance card's "DC loads" row
+      (and "N cut off by low battery"); the inverter row excludes DC loads
+      (snap key `dc_load_kw`); the simkit KPIs `dc_loads_kwh` /
+      `dc_load_cut_h`.
+    - Controllers show load terminals only with `max_load_amps` > 0 or as a
+      DC-DC converter (the Victron 100/20 and Renogy Rover 40A presets gained
+      a 20 A output; Controller Lab `load_a` exports it).
+    - Library: 12 V Fridge / LED Lights / Router (DC) and the Victron Orion
+      12/12-30 (DC-DC).
+  - Pins unchanged (no DC loads on the pinned worlds). Gates:
+    `system_graph/graph_dc_load_selftest.gd` (50) and
+    `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/dc_loads_check.gd -Label dc_loads`
+    (26: a real click on Runs on DC, AC sum drops when DC-wired, a night hour
+    with the inverter off drains the DC loads ÷ 0.95, cut at 30 / held at 45 /
+    back at 50 %, render and projection carry them); tour stop `20k_dc_loads`.
+  - Not done: DC loads' schedules in the render (mean watts), the light A/B
+    "energy only" runs.
+- **Phase 3 (2026-11-26): wire currents, buses, islands.**
+  - The tracer walks BOTH legs (+ to the bank, − back). Each step is
+    [conn id, "load" | "bank"]: "bank" once a DC-DC converter has been
+    passed. The bank's bus voltage (`bank_voltage`: GraphDcElectrical's
+    series sum) is cached with the topology as `v_bank`.
+  - **Currents**: `compute(model, tree, host, losses)` gives each wire
+    I = W ÷ V (the load's watts at its `dc_v` or its converter's
+    `system_voltage` below a converter, the bank-side watts at the bank's
+    voltage above it), summed over the loads sharing the wire. Outputs:
+    `wires` {conn: {amps, volts, loss_w, drop_pct}}, `by_item[...]` volts /
+    amps, and telemetry on the real wires (`dc_amps`, `dc_volts`, `loss_w`,
+    `drop_pct`, `overload_ratio`), as GraphAcLoad does for AC.
+  - **I²R**: only on a typed electrical cable (`conduit_type` with
+    `resistance_ohm_per_m`) with losses on (`losses` −1 = the player's
+    setting, 0 / 1 = forced; a wire's own `simulate_losses` wins). It is
+    added to `direct_kw` (`wire_loss_kw`), so every integrator pays it.
+    ⚠ A kind's resistance is the LOOP's (both conductors) and a DC graph
+    wire is ONE conductor, so each leg takes half, except kinds marked
+    `single_conductor` (the battery cables). Untyped wires lose nothing:
+    the pins are unchanged.
+  - **Islands**: a camp's or vehicle's DC load on its own battery is an
+    `island_loads` entry (never the site's). `_tick_vehicle_power` hands
+    those watts to `CampPowerModel.step` as `spec.dc_load_w`: past the
+    inverter (no cap, no conversion loss), reported as `dc_load_kw`, not
+    `inverter_kw`. Their stand-ins are always powered.
+  - **Wire sheet**: `_insert_amps` sizes a DC load's fuse from the load's
+    max watts ÷ its `dc_v`, a wire further up from its measured `dc_amps`;
+    `_insert_volts` takes the load's `dc_v`. The tracer passes through the
+    sheet's distributor (`combiner`: its inputs and output are one bus).
+  - Gates: `graph_dc_load_selftest` (69: 12.8 V vs 51.2 V, converter bank
+    side, 13.2 W by hand on 20 m of 10 AWG, twice the run twice the loss,
+    a van's fridge as an island, CampPowerModel's DC load, the sheet's
+    fuse) and `dc_loads_check` (+3: 1 A on the router's wire, the
+    converter's bank wire, 0.099 W on a 30 m typed run).
+  - **Cards show the current** (2026-11-26): a running DC load's footer is
+    "On the battery · 1 A at 12 V" (stamps `dc_amps`, `dc_bus_v`), a DC-DC
+    converter's "2 A at 12 V · 87 % efficient" (`dcdc_out_a`).
+  - **DC breakers** (2026-11-26): the Process lens's Breaker tool on a DC
+    line puts the DC `breaker` type in the + wire (the picture draws a + / −
+    pair as one line; a click on the − still lands in the +), named "DC
+    breaker 15 A", `volts` = the line's measured `dc_volts` (else 12).
+    `BreakerTrip.is_dc_breaker` = type `breaker` with a `rating_a`;
+    `is_breaker` includes it, so faceplates, checks and Reset work.
+    `_tick_breakers` trips it from the largest `dc_amps` on its wires × its
+    volts, by the same rules as an AC breaker, and calls
+    `GraphDcLoad.invalidate()` (a trip is a sim write, which moves no
+    revision the topology key reads). The tracer already stops at an open
+    or tripped breaker. A wire that stops carrying reads 0 A again.
+  - Gates: `graph_dc_load_selftest` 77 (cards, the DC breaker in the +, a
+    trip taking the load off the bank), `dc_loads_check` 33 (a live trip on
+    the router's line).
+  - ⚠ Fixed on the way: since the power-signature commit (82c4478) the
+    breaker tick averaged watts over SIM time, so with the clock held a
+    breaker read 0 A and never tripped (`process_wiring_check` failed 6).
+    With no time passed it now reads the instant draw through its output
+    wires (`delivered_watts_indexed`), as before that commit.
+  - Not done: a second integrated bank inside one site.
+
+## Shelter: rain stops at roofs (core/shelter.gd, 2026-11-23, F-007 slice 1)
+
+Rain, snow and fog used to fall straight through every roof (the precipitation
+is camera-following GPU particles with no collision).
+- **Drops stop on the GPU.** `PrecipitationVfx` owns a
+  `GPUParticlesCollisionHeightField3D` ("RoofField", 64 x 120 x 64 m, 1024 px,
+  re-rendered only when it moves, snapped to 4 m, shown only while it rains or
+  snows); rain and snow use `COLLISION_HIDE_ON_CONTACT`. A drop below whatever
+  is drawn overhead (a roof, a deck, a vehicle, the ground) is hidden, so rain
+  stops exactly at the drawn roofs and still falls past a doorway. Nothing has
+  to be tagged except vegetation, which is left out: every veg batch draws on
+  `VegetationRuntime.VEG_RENDER_LAYER` (1 << 17, `tag_vegetation`) and the
+  field's `ROOF_FIELD_MASK` excludes it, so rain falls through canopies. Camp
+  tents are not vegetation and block it. `PrecipitationVfx.roofs_stop_precip`
+  (static) turns it off; `force_kind` / `force_rate` draw rain whatever the
+  weather (checks). Compatibility renderer: no particle collision, rain as
+  before. Measured on Mount Vernon: +0.1 ms GPU while walking. Snow is depth
+  tested now (it drew through walls).
+- **One CPU query, `Shelter.probe(owner, pos, exclude)`** → {covered,
+  enclosed 0..1, source building | structure, roof_y, box}. OSM buildings
+  have no collider, so they are tested by footprint and roof height
+  (`roof_surface_at`); everything else by physics: an up ray, then 16 side
+  rays where a hit counts as a wall only if it is not ground (normal.y < 0.5)
+  and the roof reaches it (a neighbour's wall past a carport's edge is not
+  this room's). `Shelter.gains(covered, enclosed)` is the ONE table of what
+  gets through (precip, rain / wind / stream / bird sound, fog, dust grains).
+- **`ShelterFx`** (Main child "ShelterFx", group `shelter_fx`): probes at the
+  active camera 5 times a second, eases it, and clears the fog inside the
+  room with a negative-density `FogVolume` ("IndoorClear", the room's
+  oriented box: an OSM footprint's box along its longest edge, or the side
+  rays' distances). Readers: `AmbientMix.levels` (inputs `covered` /
+  `enclosed`, via AmbientBed), main.gd's dust grains (`DustSmokeVfx`
+  `keep`). `override` forces an answer.
+- Note the rain volume and the field follow the PLAYER's eye
+  (`SolarUI._get_rain_follow_position`), not a claimed camera.
+- Not done (F-007 slices 2–3): declared protection classes (sealed,
+  insulated, earth-sheltered), NPC exposure from the query, F-006 water
+  ingress, a thermal model, the weather card saying "indoors".
+- Gates: `core/shelter_selftest.gd` (offline, 28) and
+  `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/shelter_rain_check.gd -Label shelter_rain -Timeout 900`
+  (inside an OSM building, a test carport and room, shots with the field on
+  and off, GPU cost).
+
 ## Feature tour (core/tour/ — the show-people-what-it-does harness)
 
 A recordable visual tour of every mode: a title card per feature (chapter,
@@ -2938,6 +3541,45 @@ from the same metadata. **A new player-facing feature gets a tour stop.**
     parts) or the coordinates at 3 dp are on screen.
   - A new UI that prints the site label or lat/lon must use those two
     helpers. Selftest: `core/site_privacy_selftest.gd`.
+- **Tour v2 (2026-11-27, F-026 slices 1-3; the promo reel is not built).**
+  - **What's New:** stops carry `added` / `updated` ISO dates (`TourStop`;
+    `added` was seeded from git, bump `updated` when a feature is notably
+    improved). `tools\tour.ps1 -WhatsNew [-Days 30 | -Since YYYY-MM-DD]` keeps
+    only stops dated on or after it (`TourCatalog.select(..., since)`; a stop
+    named with `-Stops` always stays); the opening card says "What's new".
+  - **Transitions:** `-Transition dip|quick|cut` (`TourDirector.STYLES`: fade,
+    reveal, card lead / hold, curtain limit, intro / outro hold). `dip` is the
+    old curtain and the default. The reset between stops still happens behind
+    black, so even `cut` shows a short black.
+  - **Clear views:** `TourContext.place_camera` / `fly` / `orbit` ask
+    `TerrainLoader.veg_block_between` (the V-select pick cylinders, painted AND
+    generated trees; five rays eye to shot) and nudge the camera up / aside /
+    in until clear (`clear_offset`; flights and orbits sample the path and
+    glide, `path_offsets`); only FOREGROUND trees count (first 55 % of the way). If no position clears it, the shot is left and noted, or, for a stop with `hide_trees_if_blocked = true`, the trees are hidden for
+    that stop (`set_vegetation_hidden_transient`, put back by the director).
+    Moves are noted in the manifest ("clear view: ..."). `-NoClearViews` turns
+    it off. Only vegetation is tested, not buildings or props.
+  - **Chrome hidden (2026-11-27):** the director hides the weather card, scoreboard,
+    terrain options, optimizer pill, chips, toasts (`TourDirector.CHROME_IDS`, a
+    HudLayout claim with the new `hide_ids` key) and the whole timeline bar, tab
+    included, for every stop. A stop shows them again with
+    `keep_ui = PackedStringArray(["hud", "timeline"])` (set on day_night, weather,
+    render_sim, inverter_draw, optimizer, home_assistant). Graph side panels stay
+    collapsed unless a stop asks (`ctx.graph_sidebars`).
+- **Tour v3 (2026-11-28, plans/TOUR_V3_PLAN.md, Phase 1 of 5).** New stops
+  `05d_aurora` (Kp forced: demo data), `26b_patterns`, `29a_food_shopping`
+  (the waste stop moved to `29b`), `45b_time_use` (Closed Loop Ten lives a day
+  at 1700× on festival mode's easy supplies; above ~1800× the ambient tick
+  passes `NpcTimeUse.MAX_STEP_H` and nothing is counted), `50b_linkage_hardware`,
+  `53a_projection_mapping`, `54_languages` (I18n.apply, the start locale put
+  back); Packing Lab palletizes and writes packing lists. Stills budgets are
+  `budget_s × pace` (0.55): a stop that waits on real time needs headroom.
+- ⚠ **World aliases match by name substring**, most recently played first:
+  a fork whose name contains the world's ("… Closed Loop Ten v9 (AI design)")
+  won `closedloop` after it was played, and a `-Persist` fix landed in the
+  fork. `HarnessRegistry.pick_world` now prefers an exact NAME match
+  (`closedloop` lists the full name first). For `-Persist`, name the world
+  by id.
 - `HarnessInput` (`core/terrain/harness/harness_input.gd`) is the shared
   real-input toolkit the tour uses (mouse press/move/click/drag, key, action
   press through its bound event, action/event labels, find_button); the
@@ -3096,6 +3738,40 @@ Phase 0 is in. No real language ships yet.
     `tools/i18n/compile_check.gd` (`-- --list=<file of res-relative paths>`).
   - `extract.py` now decodes GDScript backslash-u escapes: the msgid held
     "u2033" and never matched at runtime.
+- **Phase 2, second pass (2026-11-23): `tools/i18n/codemod_scan.py`** scans
+  whole files.
+  - It rewrites EVERY `"<words> %…" % <operand>` (dictionary values,
+    arguments, returns, appends) to `I18n.f`, with the same rewrite and
+    formatting as codemod.py.
+  - It wraps the text argument of `draw_string` / `draw_multiline_string`:
+    `I18n.t("…")` for a literal, `I18n.t(x)` for a plain variable. Godot never
+    translates canvas text.
+  - 3,513 rewrites in 461 scripts.
+  - **What it leaves alone:**
+    - files whose name says machine text (`MACHINE_FILE`: YAML, G-code,
+      CSV, SVG / DXF, ICS, saves, HA, simkit, `_samples`, `tc_proc_control`,
+      `csplab_actuators`, `discord_http`);
+    - lines that log, assert, write files, name nodes (`.name =`,
+      `"name":`), use the string as a key (`d["%s" % k]`, `.get(`, `.has(`,
+      meta, `id =`) or compare it (`==`, `!=`, `in`);
+    - templates with no space, `|`, `{`, a path or URL, or a YAML / G-code
+      line (`#`, `;`, `- key:`, `key: `).
+  - ⚠ Its file list is written with CRLF: strip `\r` before passing it to
+    `git checkout`.
+  - `extract.py` also collects display text kept in DATA (`DATA_KEY`:
+    `"label": "…"`, `title = "…"`, `"how": ["…"]`, and ~40 other keys). It
+    skips names with no three-letter word (`WORDY`: "MAX31865 + PT100",
+    "EG4 48V 200Ah") and templates that are only a number and a unit
+    ("{pv_kw} kW"). That brought the POT from 5,226 to 11,594 strings.
+  - **Presets need no stable ids after all.** The data stays English and a
+    Label / Button translates only what it DRAWS (`atr(text)`), so lookups by
+    label, saved unlocks (`preset:<label>`) and rename keys keep working in
+    every language. The plan's ProgressStore migration was dropped. Never
+    replace a data label with its translation.
+  - ⚠ Values put into `I18n.f` are not translated: "{label} sheet cuts"
+    shows the label in English unless the caller passes `I18n.t(label)`.
+  - `po.write` writes a `.tmp` and swaps it in with retries: a Windows lock on
+    a `.po` crashed a two-hour run.
 
 ## UI foundation — theme, font, icons, text, HUD layout, audit (2026-10-13)
 
@@ -3304,6 +3980,15 @@ UX streamlining; user's choices: Inter, Lucide, HUD auto-tucks into pills,
     it hung 12 px off the right edge. `--capture=poi` caught it; that capture
     now turns pins ON for its own checks, since the player's `show_pois` pref
     may hide them.
+  - A panel the layout may CLAMP (a column that overflows gives the last
+    panel the room left) must shrink to the rect it is given: Terrain
+    options' scroll kept a minimum from the whole usable height and an
+    estimated 60 px header (really ~83), so with a flood chip above it the
+    panel ran 23 px into the timeline. It now has a `place` callable
+    (`_hud_place`) that sizes its scroll from the rect less the measured
+    non-scroll height. ⚠ The coast checks called a `set_collapsed` that
+    does not exist behind a `has_method` guard, so their UiAudit never saw
+    the panel open: open it with `_set_expanded(true)`.
 - **Modal UX plan, Phase 1 (2026-11-09, `plans/MODAL_UX_PLAN.md`).** The
   audit passing says nothing about crowding, so:
   - **`UiDensity`** (`core/terrain/harness/ui_density.gd`) measures every
@@ -8164,29 +8849,55 @@ figshare bot check and its tiles are an undocumented staging server).
     keyless, 0.5° cells cached in user://globe_cache/power/; mean wind
     power at 100 m = log law from 50 m + a Rayleigh spread).
   - **Aurora.** `AuroraModel` (pure) is a Kp-driven oval in a centred-dipole
-    frame (pole 80.8° N 72.6° W, IGRF epoch 2025): equatorward edge at
-    magnetic midnight 66 − 2.2·Kp, 9° higher at noon, wider and brighter
-    toward midnight — fit to the usual Kp rules of thumb, not physics.
+    frame (pole 80.8° N 72.6° W, IGRF epoch 2025): equatorward EMISSION edge
+    at magnetic midnight 66.5 − 2·Kp, 9° higher at noon, wider and brighter
+    toward midnight — a simplified shape, not physics.
     `core/globe/aurora.gdshaderinc` is its MIRROR (globe_selftest reads its
-    constants) and adds curtains (folds along the oval + fine rays).
+    constants, incl. `EXT_K` and `VISIBLE`).
+    - ⚠ **The "Kp → how far south" rule of thumb (Kp 3 → 59°) is a VIEWLINE,
+      not where the light is** (F-024, 2026-11-27). Used as the emission
+      edge (66 − 2.2·Kp) with a horizon that reaches ~9° further, Mount
+      Vernon (53.7° magnetic) and Berlin (52.2°) had a horizon aurora on
+      every Kp 2 night. The oval moved poleward; looking along the horizon
+      supplies the viewline.
+    - From the ground: `sky_strength(lat, lon, bearing, elev, kp, sun)` =
+      the oval where the ray reaches 110 km × `extinction(elev)`
+      (exp(−0.15·(air mass − 1)), Kasten & Young). `seen_from` = overhead,
+      then toward the pole at 30°, then at 4 / 8 / 15° (`LOW_ELEVS`), all
+      with extinction. Mount Vernon: nothing up to Kp 3 even at 0.5°, low
+      toward the pole at Kp 5, overhead at Kp 8.3 (May 2024) and 9.
+    - The ground sky has its OWN curtains (`aur_ground_curtain`, used only
+      by `aurora_sky`): two sets of thin sheets inside the shared band
+      (0.85° and 1.9° apart in magnetic latitude), folded along magnetic
+      longitude on a tens-of-seconds scale, fine field-aligned rays,
+      patches that pulse; a sheet widens toward the horizon so far
+      curtains do not flicker (the sky shader has no derivatives). Six
+      heights 100–260 km (green peak ~112 km with a sharp lower border, red
+      above 200). No horizon boost: extinction dims the last degrees, and a
+      sky fainter than `VISIBLE` (smoothstep from 0.35×) draws nothing. The
+      brightness floor is gone (`(Kp + 0.5)/5` clamped at 0). The globe's
+      shells (`aurora_at`) and curtain sheets (`aur_fold`, `aurora_band`)
+      are unchanged and follow the same oval.
     `SpaceWeatherService` (autoload `SpaceWeather`): Kp from NOAA SWPC (last
     week + 3-day forecast, 30 min refresh), older from GFZ Potsdam (one
     month per request, cached in user://globe_cache/kp/), beyond the
     forecast an assumed quiet Kp 2 (said so); the OVATION nowcast near the
-    present (10 min refresh; below 5 % is not drawn). Globe: two additive
+    present (10 min refresh; below 5 % is not drawn). The aurora follows
+    the SIM clock, so a historical storm stays a storm. Globe: two additive
     shells (green ~110 km, red ~230 km) on the night side, "Aurora" toggle
     (`[globe] aurora`). Ground: `AuroraSky` (Main child) pushes the sky
-    shader's aurora uniforms twice a second from the sim clock; the sky
-    follows each ray to 105 / 150 / 230 km and reads the oval at the point
-    below, so a distant oval sits low on the poleward horizon and a storm
-    fills the sky; drawn after dark, under cirrus and clouds. Settings →
-    Stars & Planets → Aurora (`[aurora] sky`, `brightness`). ⚠ Emission
-    colours are LINEAR: a little red or blue in the green turns it grey
-    when dim (the first cut read as grey fog).
-  - Checks: `--capture=globe` (61), `tools\harness.ps1 -World mtvernon
+    shader's aurora uniforms twice a second from the sim clock; drawn after
+    dark, under cirrus and clouds. Settings → Stars & Planets → Aurora
+    (`[aurora] sky`, `brightness`). ⚠ Emission colours are LINEAR: a little
+    red or blue in the green turns it grey when dim (the first cut read as
+    grey fog).
+  - Checks: `globe_selftest` (243, `_test_aurora_from_ground`),
+    `--capture=globe` (61), `tools\harness.ps1 -World mtvernon
     -RunScript res://tools/checks/aurora_sky_check.gd -Label aurora_sky`
     (the 10–11 May 2024 storm from the GFZ archive: overhead, shots north,
-    up and south; a quiet night not seen; Settings off).
+    up and south; a quiet night not seen; forced Kp 2 / 5 / 9 shots, each
+    against the same sky with the aurora off: nothing at Kp 2 at 3°, green
+    low in the north at Kp 5, more at Kp 9; Settings off).
 
 ## Headless sim kernel + the AI simulation server (core/simkit/, tools/simkit_mcp/, 2026-11-11)
 
@@ -9095,6 +9806,79 @@ doors / windows cut their holes (`rect_minus`). Rules that carry it:
     of the rack (front unless another is clearly flatter; plan opt
     `yard_side`, part of `plan_for`'s cache key). Mount Vernon's test spot
     is a hillside with the pond in front, so the yard there goes to a side.
+
+**Houses that read as houses (F-023, 2026-11-27).** The merged OSM mesh,
+still two surfaces and no extra nodes per house:
+- **Height** (`BuildingBuilder.resolve_building_params`): a house with no
+  `height` tag gets walls of storeys x `STOREY_M` 2.7 + `PLATE_M` 0.3
+  (`building:levels` when mapped, else one storey under `ONE_STOREY_MAX_M2`
+  120 m², two above; sheds / garages 2.6 m) and its roof rises
+  `roof_rise_m` = pitch x run (OBB half-width, cap 6 m) on top, written as
+  `roof["wall_m"]`, which `_wall_height_m` honours. It used to be an 8 m box
+  with the roof clamped to 30 % of it. Apartments, commercial and non-house
+  types keep 8 m; a tagged height is unchanged. `BuildingFeatures.record_for`
+  sets `height_fixed` so a designed house keeps its own height.
+- **Eaves**: a pitched roof is built over the footprint grown by the overhang
+  (`_expanded_footprint`, `frame["ext"]`; `_roof_height_at` lets the planes run
+  on below the eave, gables use u = |b| so the rakes run past the end wall)
+  plus a `FASCIA_M` board (`_emit_fascia`). The Builder's horizontal eave boxes
+  stay only on flat roofs.
+- **Windows** are painted by `building_wall.gdshader` from CUSTOM0 = (facade
+  length, eave height, window grammar + 0.5, lit fraction), written per wall
+  face (`_tag_edge_faces`, face slot 6). Bays are spread evenly along the
+  facade, rows per 2.8 m storey under the eave, a door in one ground bay of
+  about half the long facades; far away they fade to the bay's average and the
+  light goes. A mesh with no CUSTOM0 (old meshes) draws no windows; a hero
+  house with real openings passes grammar 0.
+- **Night**: lit windows glow from `npc_night` (Main's DaylightModel push). A
+  house's lit state is ONE hash, `(int(seed*1024)*7919+13)%1000/1000 < lit`,
+  used both by the shader and by `_add_glow_chips`, which puts warm points in
+  one MultiMesh `BuildingGlow` (`building_glow.gdshader`: camp-glow recipe,
+  near fade 45-110 m, dark by day). ⚠ Never let a whole wall emit at distance
+  (the first cut averaged the window light over the wall: beige glowing boxes).
+- **Materials and variety (second pass, 2026-11-27).** Wall modes 5 BRICK
+  (running bond, per-brick colour), 6 BATTEN (board and batten), 7 SHINGLE
+  (cedar shake) beside the old five; the wall's UV2.x carries a CODE =
+  mode + 16 x (upper mode + 1) + 256 x (shutter colour + 1): a second
+  material above the first storey or in the gables, with a belly band, and
+  shutters. Wall COLOR.a = (trim index + 0.5) / 8 (`BuildingStylePacks.TRIM`,
+  mirrored by the shader's `trim_color`). The shader also paints corner
+  boards and a frieze on wood walls, shade under the eaves, sills, door
+  panels, a sectional garage door at the end of some wide facades, arched
+  windows (grammar 12), curtains and the odd blue TV window at night, a block
+  foundation in a per-house tone (brick under brick houses) and BASEMENT
+  WINDOWS low in the foundation, which only show where the ground falls away.
+  Roof COLOR.a picks the material in quarters (0 flat, 0.25 fascia in the trim
+  colour, 0.5 clay tile, 0.75 standing-seam metal, 1 shingle; old meshes'
+  0 / 1 read as before); `roof:material` wins. Brick chimneys
+  (`_emit_chimney`, wall faces with slot 7) on a pack's share of pitched
+  houses. Every pick is its own slice of the house's hash
+  (`BuildingStylePacks.weighted`); style keys `upper_wall_mode`, `shutters`,
+  `trim`, `roof_material`, `chimney`, `window_grammar` override per house.
+  Builder wall dropdown lists the new materials.
+- **Styles** (`BuildingStylePacks`): auto, craftsman, ranch, colonial,
+  victorian, cottage, farmhouse, modern, mission, adobe, industrial, trailer;
+  each = weighted wall / upper materials, palettes, roof shape mix + pitch
+  jitter, roof materials, trim / shutter colour sets and share, chimney share,
+  overhang, window grammar (or a weighted mix for auto), lit fraction,
+  `two_storey` (colonial, Victorian). One per world:
+  `BuildingStyleLayer.street_style` (saved in the building-styles file),
+  `TerrainLoader.get_street_style / set_street_style` (rebuilds the merged mesh,
+  part of its signature), Terrain options → House style, Building Builder →
+  Style (per house, `style["street_style"]`) + "Use for every house here".
+  OSM material / colour / roof:shape and the house's own style keys win.
+- Gates: `building_builder_selftest` (275; `_test_street_variety`: a 60-house
+  street varies, the wall code decodes, chimneys over the ridge with outward
+  faces, fascia in the trim colour),
+  `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/street_houses_check.gd -Label street_houses`
+  (19: window channel, chips, most untagged houses under 7.5 m, day / night /
+  air shots, Adobe and Cottage switched and put back; `SHC_STYLES=a,b,...`
+  shoots those styles instead, each with a sunlit close-up, `SHC_NIGHT=0`
+  skips their night shots); tour stop
+  `15b_street_houses`.
+- Not done: painting styles onto neighbourhoods, per-house interior light
+  schedules (lit is fixed per house), roof overhang on the hero house's
+  dormers / wings beyond the main footprint.
 
 **Photoreal buildings (ortho roofs + wall modes + facade textures).** Roof
 surface carries geo-registered **UV2** (plan position / `ORTHO_HALF_EXTENT_M`
@@ -18494,6 +19278,216 @@ first ask); its record rides world.json `terrain_imagery.history`
   fixtures in testdata/) and `tools/checks/shoreline_history_check.gd`
   (Validation list).
 
+## The Coast: sea, tides, seabed, surge, waves, sea-level rise (core/coast/, 2026-11-25, F-005 Phases 1, 1b, 3, 2, 5)
+
+Plan: `plans/THE_COAST_PLAN.md` (idea F-005). Test world **"Newport Coast"
+`w6b0688653fa9`** (South Beach OR, CO-OPS 9435380), harness alias `newport`;
+`tools/sysdesign/create_world.gd --lat= --lon= --label=` makes such a world.
+- **Before this, a coastal world had no sea.** With an OpenTopography key the
+  DEMs flatten the ocean: USGS 3DEP / COP90 / SRTMGL1 at exactly 0 (Newport's
+  USGS sea is 1.12 m BELOW local mean sea level), SRTMGL3 as NoData (47 % of
+  Newport's base grid). It drew as a grey plateau.
+- **The level is a `TwlModel`**: a PURE FUNCTION OF THE SIM CLOCK (terms
+  datum / offset / trend / harmonic / series, summed, in the DEM's datum), so
+  the sea scrubs backwards, time-lapses and has a lane. `blank()` = NAN = no
+  sea. `utc_j2000_h` undoes the clock's zone rule (rounded meridian + US DST
+  everywhere, so the tide jumps an hour at each daylight change like the sun);
+  pinned == `CelestialClock.abs_hours_to_julian_day_utc`. Never hand absolute
+  time to a shader.
+- **`TideHarmonics`**: Σ f·H·cos(V + u − κ) from NOAA harcon, V from Meeus
+  mean elements, f / u from Pugh & Woodworth, ALL evaluated at the instant (no
+  per-year prep, no seam at New Year). Within 2 cm RMS of NOAA's predictions at
+  South Beach and Pensacola in 2015 / 2026 / 2034, highs and lows within 6 min.
+  ~18 µs for 37 constituents (packed arrays; nodal factors memoised on N in the
+  prep dict, so don't share one prep across threads). `fit()` = least squares
+  on 9 constituents + 7 inferred by equilibrium ratio; no Sa / Ssa (a fitted
+  tide has no seasonal cycle).
+- **Sources** (`SeaLevelService`, TerrainLoader child "Coast", `coast()`):
+  the nearest NOAA CO-OPS station within 50 km (`CoopsApi`: harcon + datums,
+  keyless, cached under `terrain_cache/tides/`, 30 / 180 days, older copies
+  used offline), else Open-Meteo Marine `sea_level_height_msl` (`MarineApi`,
+  92 days back + 8 ahead, fitted; RMS 0.25 m vs NOAA off Newport — "modelled"),
+  else MSL. Network kind "tides" (+ "terrain" for the seabed tiles), checks
+  `SimkitMode.blocks` and `ImageryService.offline_for_test`.
+- **Datum**: a CO-OPS tide is about the station's MSL. It goes on NAVD88 with
+  MSL − NAVD88 (+1.124 m at 9435380) only when the hi-res DEM is a USGS rung
+  (`cached_dem_source` begins `opentopo_usgs`); global DEMs are EGM ≈ MSL
+  (shift 0, "estimated"). The loader's `_detail_vertical_offset` is added.
+  Calibration (`calibration_m`, "High tide line here" = MHHW at the player's
+  ground) is an offset term.
+- **Ocean mask** (`OceanMask`, pure): sea = cells at sea level ± 5 cm or NoData,
+  4-connected to the grid's border, AND either a DEM's FLAT sea (≥ 30 % of the
+  seeds flat) or real bathymetry deeper than 150 m. Edge-connected low ground
+  alone is NOT sea: Bombay Beach's grid reaches the Imperial Valley at −40 to
+  −70 m. `HazardRiskProfile` now takes `coastal` from it
+  (`TerrainLoader.coast_is_coastal`); its old `min_elev < 10` fallback no
+  longer counts ground below sea level (Bombay Beach had storm surge LOW).
+- **Seabed (1b)**: in the loader's compose, `_base_with_seabed` /
+  `_detail_with_seabed` put Dean's equilibrium profile h = 0.1·d^(2/3) (to an
+  8 m closure depth, then 1:300 shelf) under a FLAT DEM sea, by distance from
+  the nearest land cell; offshore (1–3 km) it blends into Terrarium depths the
+  service fetches ONCE (`terrain_cache/coast/bathy_*.json`, used from the NEXT
+  load — no mid-session terrain rebuild). Only sea cells move; never higher
+  than the DEM. Real bathymetry (keyless Terrarium DEMs) is left alone.
+  ⚠ `_built_center_elev` is the mean of the RAW base grid (computed before the
+  seabed), and the detail vertical offset / seam feather are measured against
+  the coarse grid WITHOUT its seabed (`_compose_base_footing_grid(.., false)`);
+  either change would move every saved position.
+- **The plane**: one PlaneMesh over the whole map at the level
+  (`ocean_surface.gdshader`: depth-tinted shallows, shoreline foam), masked by
+  LakeSpill's reach mask over `water_height_at` near the site (half
+  clamp(detail + 1000, 1500, 4500) m, ≤ 800², sampled 4 ms a frame, flooded on
+  a worker; seeds must also be coarse ocean, so a polder below sea level at the
+  fine grid's edge stays dry) and by the coarse ocean mask (R8 texture) beyond
+  it — never level-dependent. The spill is level-free: re-flooded only on
+  terrain change (`terrain_changed()`, 2 s debounce) or `_footing_rev`.
+  `core/terrain/water_spill.gdshaderinc` is the reach-mask block shared with
+  the lake plane (terrain_water.gdshader).
+- Bays / lagoons / tidal OSM still bodies are left out of WaterBuilder while
+  the sea stands (`is_tidal_body`). Vegetation keeps off ground the sea reaches
+  at MHHW + 0.5 m (`in_intertidal`, combined with the lake's shore band in
+  `_veg_shore_fn`).
+- Queries: `level_now`, `level_at`, `breakdown_now`, `wet_at` /
+  `wet_at_level`, `flood_depth_at`, `next_extrema`, `status`, `signature`.
+- Record: world.json `terrain_imagery.coast` (`CoastRecord`, sparse; absent
+  `on` = automatic wherever the mask finds sea; `source` auto | coops |
+  openmeteo | none; `station_id`; `calibration_m`; `seabed`).
+- UI: Terrain options → "Sea and tides" (`scenes/ui/coast_panel.gd`); timeline
+  Tracks → Add sea track (`TimelineSeaChannels`, source "sea": sea level, tide
+  alone). Credits: `noaa-coops-tides`, `open-meteo-marine`.
+- **Storm surge (Phase 3, `CoastSurge`, pure).** One hourly `series` term a
+  calendar year (UTC), `surge_<year>`, NAN where nothing is known (reads 0):
+  - at a CO-OPS station the gauge's OWN record: `hourly_height` (verified,
+    datum MSL, two half-year requests; past years cached for good, the current
+    one daily) plus the last 31 days of 6-minute `water_level` where no
+    verified hour is yet, MINUS our tide prediction, so tide + surge replays
+    the gauge exactly (tier "measured");
+  - where there is no reading (elsewhere, or past the gauge's last hour) the
+    inverse barometer, −1 cm per hPa from 1013.25 (Pugh 1987), from Open-Meteo
+    `pressure_msl` (ERA5 archive for the year + the forecast 7 days back / 16
+    ahead, cached under `terrain_cache/tides/pmsl_*`, network kind "weather");
+    no wind setup, so it underestimates hurricanes (tier "simplified", a new
+    TwlModel tier between schematic and modelled).
+  - The years nearest the clock are loaded (`SURGE_KEEP_YEARS` 3; the
+    neighbour too within 48 h of New Year). Each arrival rebuilds the model
+    and invalidates ExtremeWeather. Record key `surge` (default on; Sea and
+    tides → "Storm surge").
+- **Flood levels**: CO-OPS `floodlevels.json` (station datum) about MSL; ONE
+  agency's set, the fuller one, NOS on a tie (at South Beach NWS has no major
+  and NOS's major sits under NWS's moderate). None published: MHHW + 0.3 /
+  0.6 / 1.0 m ("estimated"). In `levels()` as minor / moderate / major (DEM
+  datum) + `flood_source`.
+- **The storm-surge hazard is simulated** (5 simulated now): the director's
+  `_sample_at` merges `coast.hazard_sample(abs_h)` (twl_m + the three bands)
+  when the loader HAS a coast (`_coast`, never made from the director);
+  `CoastSurge.severity` = 0 from 0.3 m under minor, 0.35 at minor, 0.65
+  moderate, 1.0 major; never synthesised by the climatology layer. Profile:
+  spray haze, wind up, shelter at ≥ 0.85.
+- **Consequences, no faults** (faults are F-006): `submersion_m(x, z,
+  y_world)` (0 where the reach mask says dry: behind a berm, under a roof
+  until the sea tops it), `prop_submersion_m(rec)` (ground + y_offset + a
+  record `mount_h_m`), a 2 s scan of placed props (`flooded()`; stowed
+  crates skipped) and the HUD chip (`scenes/ui/coast_flood_chip.gd`,
+  HudLayout top centre, made on the first flood: band + "N things in
+  seawater", tooltip with depths). NPC chores wait while their spot is under
+  seawater (bridge ctx `sea_wet` → engine `_make_ctx` → `NpcAgent._step_chore`,
+  the unsafe-weather backoff). `_weather_sig` includes the coast's
+  signature, so a surge year arriving cuts a rendered range.
+- King tides: `next_king_tide(days)` = the next predicted high over MHHW +
+  0.25 m with the Moon's phase and perigee, in the panel. Surge lane
+  `sea_surge` (TimelineSeaChannels); the panel's surge / flood / king-tide
+  lines.
+- **Waves (Phase 2).** Open-Meteo Marine `wave_*`, `swell_wave_*`,
+  `wind_wave_*` (height, mean period, direction FROM), hourly, a whole UTC
+  year a request (`MarineApi.waves_url` / `parse_waves`, `cell_selection=sea`,
+  archive to 1940, the current year to a week ahead), cached
+  `terrain_cache/tides/waves_<lat>_<lon>_<year>.json`, 3 years kept.
+  `wave_state_at(abs_h)` (heights linear between hours), `wave_hs_at`,
+  `wave_power_at`, record key `waves` (Sea and tides → "Waves").
+  - `OceanSpectrum` (pure): each system (swell, wind sea) a JONSWAP (γ 3.3)
+    cut into bands, ≤ 12 Gerstner components, amplitudes scaled so
+    Σa²/2 = Hs²/16 exactly; spread ±10° swell / ±30° wind sea, seeded by the
+    site. Open-Meteo's mean period is taken as the energy period Te, Tp =
+    Te / 0.9 (an ASSUMPTION, said in the file). Wave power
+    ρg²Hs²Te/(64π) W/m (deep water) in the panel and the `sea_wave_power`
+    lane; `sea_hs` lane.
+  - **A second mesh, "SeaWaves"**: a disc of 110 rings × 160 segments
+    (`ring_mesh()`, 0.6 m at the centre, 1 km edge) under the camera, snapped
+    to 4 m, sharing the plane's material through `instance uniform
+    ring_mode`; the far plane discards inside `ring_r`. Vertex: Eckart's
+    k ≈ k0/√tanh(k0h), shoaling Ks = √(cg0/cg) capped 2.2, depth-limited at
+    H ≤ 0.78 h (McCowan), breaking foam from 2Σa/h; depth = the sea's level
+    minus `ground_tex` (the reach mask's own ground samples). Amplitude fades
+    out from 0.55 R. Phases on the CPU in float64 (`OceanSpectrum.phases`),
+    pushed every frame; bands rebuilt only when the sea state moves (Hs
+    0.05 m, Tm 0.2 s, 5°), carrying their phases over so the surf never jumps.
+  - ⚠ **The surf clock is the cosmetic one** (`SimFxRate.rate_for_cap`, cap
+    3), NOT raw sim seconds as the plan said: at the game's usual 36× a 10 s
+    swell would pass in a quarter second. So the surf stands still while
+    paused (and during a video export, which holds the clock) and is not a
+    pure function of the clock.
+  - Far ripples fade with distance (they made a moiré grid from the air).
+  - ⚠ Foam is three rotated octaves of value noise on a SINE-FREE cell hash
+    (`cell_hash`, Hoskins). A `sin(dot(…)) × 43758` hash gave the same
+    shared corner two values once the compiler rewrote `dot(i + offset)`,
+    so the cells showed hard edges; a product of two sines drew a 3 m dot
+    grid on every swell. A wave component shorter than 4–8 vertex spacings
+    (`0.065 × distance`) fades out on the ring so it is never faceted.
+  - Cost on Newport, eye height, 1080p: +1.9 ms GPU (a 1.8 km ring was
+    +3.5 ms: horizon slivers).
+- **Sea-level rise (Phase 5, `SeaLevelScenarios`, pure).**
+  - Trend: NOAA CO-OPS `sealvltrends` (one keyless list of every long-term
+    US gauge, in/decade → mm/yr), as a TwlModel `trend` term from the tide
+    datum epoch's middle (1992). South Beach 1.75 mm/yr.
+  - Scenarios: NOAA 2022 SLR Technical Report per gauge (`slr_projections`,
+    Low … High, relative sea level, cm from 2005, land motion included) and
+    IPCC AR6 Table 9.9 GLOBAL means (SSP1-1.9 … SSP5-8.5 and the
+    low-confidence 8.5 row, baked: ipcc.ch refuses automated fetches; read
+    from the Hong Kong Observatory's copy, checked against the SPM). A
+    `scenario` term adds the curve's change since `HANDOFF_YEAR` 2020; the
+    trend is held from 2020 when a scenario is on, so they meet with no step.
+  - ⚠ The surge residual (gauge − tide) already holds the trend. Measured
+    hours carry a mask, and `SeaLevelService.surge_less_rise` takes the
+    trend + scenario at each measured hour out (`TwlModel.rise_at_utc`,
+    which never uses the fixed year), so tide + rise + surge replays the
+    gauge exactly. Air-pressure hours are left alone.
+  - `TwlModel.msl_year` (record `slr_year`, 0 = the clock's year): the trend
+    and scenario read that year while tides and surge follow the clock —
+    "today's weather on the sea of 2100". `msl_at(abs_h)` is the slow part
+    alone (lane `sea_msl`, read once a day).
+  - Record keys `trend` (default on), `slr` ("" | `noaa:<name>` |
+    `ar6:<ssp>`), `slr_year`. Panel: Sea-level trend, scenario picker,
+    "Year: follow the clock" + a year. Flood levels stay fixed elevations.
+  - Globe: Layer → "Sea-level rise" (`GlobeSeaRise`, overlay mode 2 in
+    globe_surface.gdshader = shade where `overlay_level` is above the value,
+    bands on the water depth; `GlobeView.set_overlay_level`). The layer
+    `core/globe/data/sea_rise.png` (committed, ~0.6 MB, 8192 × 4096) is built
+    by `python tools/globe/sea_rise_build.py` from Terrarium zoom 5: the sea
+    is a full-grid BFS over cells at or below 0 m from a Pacific seed plus
+    seeds for seas behind narrow straits (Black, Marmara, Azov); then a
+    priority flood over land up to 10 m. R = the rise at which the ocean
+    first reaches a cell. Terrarium's land heights are whole metres at this
+    zoom, so each is taken 0.5 m lower. Walled-off basins (Caspian, Dead
+    Sea, Qattara, Death Valley) stay dry; polders already below sea level
+    read as sea; no dikes or land motion. Must import lossless.
+  - ⚠ A coarse block-minimum join bridged the Dead Sea to the Mediterranean
+    through two blocks that each touch low ground: join on the full grid.
+- Gates: `core/coast/coast_selftest.gd` (offline, 233 checks) and
+  `tools\harness.ps1 -World newport -RunScript res://tools/checks/coast_check.gd -Label coast -Timeout 1500`
+  and `tools\harness.ps1 -World newport -RunScript res://tools/checks/coast_surge_check.gd -Label coast_surge -Timeout 1500`
+  (the 3 January 2022 king tide replayed) and
+  `tools\harness.ps1 -World newport -RunScript res://tools/checks/coast_waves_check.gd -Label coast_waves -Timeout 1500`
+  (the 27 Dec 2022 storm, 7.7 m, and a calm July morning; GPU on / off) and
+  `tools\harness.ps1 -World newport -RunScript res://tools/checks/coast_slr_check.gd -Label coast_slr -Timeout 1500`
+  (trend + scenario on the king-tide replay, a real click on the year,
+  the shoreline under NOAA High 2150, the Globe layer).
+- Not done: tsunami (4), marine energy (6); a scenario band choice (the
+  likely range is only shown); a regional AR6 lookup (global means abroad);
+  wave refraction toward the shore, an FFT ocean, surf sound; wind setup
+  in the parametric surge; graph nodes' own submersion
+  (props only); a tour stop (the tour's three worlds have no sea); the
+  click-on-a-photo calibration; a UTC-correct clock.
+
 ## SCADA process designer (core/scada/, 2026-11-15, all 9 phases)
 
 Plan: `plans/SCADA_PROCESS_PLAN.md`. Goal: design whole processes (equipment,
@@ -19312,6 +20306,269 @@ Power / Network layers, breakers, wiring tools, checks, instruments). Phase 4 (c
   `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/scada_tags_check.gd -Label scada_tags`
   (26: tags on a real world, the context agrees, a switch command, history
   and scrub back, a REAL click on Add to timeline, the lane fills, UiAudit).
+
+## Food and packaging waste (core/food/, 2026-11-25, all 10 phases)
+
+Plan: `plans/FOOD_WASTE_REALISM_PLAN.md`. Store-bought food is REAL products
+(Open Food Facts) with cost, calories, nutrients and per-item packaging;
+the packaging becomes typed waste that on-site machines recycle; bins fill
+in 3D. User's choices: a bundled catalog plus a live OFF fetch, calorie-driven
+eating in both tiers, the full waste material set with new machines, bins
+that fill (no stray litter).
+- **Products** (`FoodProducts`, static): the shipped
+  `core/food/data/food_catalog.json` + the player's `user://food_products.json`
+  (rev-cached). `parse_off_product` (pure, OFF v2 → record), `composition_for`,
+  `kcal_per_kg`, `waste_items_for`, `gross_g`. The catalog is built by
+  `tools/food/build_catalog.gd` from cached OFF replies (`tools/food/cache/`,
+  gitignored, filled by `fetch_products.py`, in the res-path baseline) through
+  the game's OWN parser. Prices are cited category estimates
+  (`tools/food/category_prices.json`, `est`). ODbL: CREDITS
+  `data-openfoodfacts`.
+- **Packaging** (`PackagingArchetypes`): shape × material → `{mass_g, loose_l,
+  crushed_l, waste_kind, mesh_id, src, est}` (OFF carries no weights, so this
+  table IS the estimate layer); `map_off(shape, material, qty)`. `ids()` is
+  SORTED: "the kind's first archetype" means alphabetical.
+- **OffService** (autoload): lazy HTTP, 15 / 10 req/min buckets,
+  `user://food_cache/`, a generic UA (never the player's email), every fetch
+  gated by `SimkitMode.blocks("food_products")`.
+- **Waste kinds** (D4): `pet_waste`, `hdpe_waste`, `film_waste`,
+  `mixed_plastic_waste`, `alu_waste`, `steel_waste`, `glass_waste`,
+  `cardboard_waste`, `paper_waste`; `plastic_waste` / `packaging_waste` stay
+  as legacy umbrellas. Typed plastics carry `family: plastic`, so the PP
+  Shredder takes them unchanged. Machines: Can Crusher & Baler (one port per
+  metal), Glass Crusher, Cardboard Shredder; typed bins in the waste category.
+- **Item ledgers** (`StoreItemLedger`, one per packaged / typed-waste store,
+  owned by the flow engine): an append-only event log (truncated on a scrub
+  back, in `internal_state_snapshot`), `counts_at`, `kg_at`,
+  `kcal_per_kg_at`, `take_fifo` (bins: arrival order) and `take_mixed` (a
+  larder: each product by its share of everything it held; `take_fifo` there
+  unpacked months of pasta before one glass jar). Kg stays the graph's
+  authority. `_reconcile_item_ledgers` (after tanks integrate) removes whole
+  items oldest first when an ordinary machine draws kg out of a ledgered
+  store; a store holding MORE kg than its ledger is left alone (items are
+  never invented). ⚠ So a ledger must never claim kg its tank does not hold:
+  a check or stop that records items sets the tank level first
+  (`waste_bin_check`, tour stop `29b_waste_recycling`), or the first step
+  empties the ledger.
+- **Unpack & Sort v2** (`role: "unpack"` in `_process_processor`): draws items
+  from the source store's ledger, food out = their net mass, each item's
+  packaging into the wired typed bins as items + kg. With no ledger it falls
+  back to the v1 bulk split (0.88 / 0.04 / 0.08). Supply Stores' preset
+  `manifest` seeds a staples basket scaled to the store's kg;
+  `ledger_add_items(iid, manifest, h)` lands a delivery or an order.
+- **Calorie-driven eating** (both tiers, one formula:
+  `NpcAgent.food_draw_rate(ctx)`, `meal_residual(ctx)`): raw food is drawn
+  by kcal ÷ the store's stamped `kcal_per_kg` (fallback 1666 kcal/kg = the
+  old 1.5 kg/day); a meal satisfies hunger by `kcal_per_meal / (daily/3)`
+  (unknown kcal = 1.0, the old behaviour). `NpcMetabolism.daily_kcal`,
+  `CampProvisioning.kcal_per_person_day`. The tier equivalence pins hold.
+- **Shopping** (`ShoppingPlan`, pure; `scenes/ui/food_shopping_panel.gd`,
+  `SystemGraphView.open_food_shopping(store_id)`, from the Supply Store
+  inspector and the habitat Provision row): people × days × menu → lines,
+  cost, kcal, predicted waste by material, report-only nutrition; Export,
+  Order (a USER edit: stamps the manifest, credits the tank, posts the cost to
+  `SiteCost` / Site balance).
+- **Bins** (`WasteBinBuilder`, model `waste_bin`, record key `bin_spec`
+  {kind, style}; `WasteItemMeshes`; `WasteBinRuntime` on the prop): a
+  MultiMesh per mesh family, placed deterministically from
+  hash(store, mesh, index), layered by cumulative loose litres, capped at
+  `MAX_PER_MESH` 256 drawn, "Overflowing" past the rim. Counts come from the
+  ledger at the clock (scrub back = the pile falls), else
+  `counts_from_kg` (an umbrella kind draws as `UMBRELLA_KIND`'s typed
+  stand-in). Placing one binds its own store (`seed_waste_bin`).
+  A piece's wall margin is its mesh's sideways reach (`_reach`), never its
+  height: flat boxes used to poke through the walls.
+- **The world** (Phase 9): `core/simkit/designs/bombay_ten_v12.json` (v11 +
+  manifest supplies → Unpack v2 → typed bins → crushers / shredders on
+  automations at 70 % / 5 %), SUSTAINED with rates and agents; the compact
+  report's `waste` rows (in / end kg, end loose litres, overflow) and
+  `CampLoopClosure` suggesting each material's machine.
+- Gates: `core/food/food_products_selftest.gd` (94),
+  `core/food/store_item_ledger_selftest.gd` (42),
+  `core/food/shopping_plan_selftest.gd` (27),
+  `core/placed_models/waste_bin_selftest.gd` (23), and on Mount Vernon
+  `tools/checks/food_shopping_check.gd` (also at 720),
+  `tools/checks/waste_bin_check.gd`, `tools/checks/waste_loop_check.gd`;
+  tour stop `29b_waste_recycling` (burningman).
+- Not done: per-person nutrition coupled to health (D2: report-only), live
+  prices, stray litter, bales drawn by the crushers.
+
+## Network Designer (core/netlab/, 2026-11-25, F-020 Phases 0-3)
+
+Plan: `plans/NETWORK_DESIGNER_PLAN.md` (9 phases; the user's order: wired designer first, then measured RSSI over HA and UISP, UniFi and radio modelling last). Phase 0 = the pure model, nothing wired into the game yet.
+- `NetCatalog`: ~45 rows, a reduced Ubiquiti set (EdgeRouter X / X-SFP, UISP router / switch / console, airMAX LiteBeam / NanoStation / NanoBeam / PowerBeam / Rocket / LiteAP, airFiber 60 LR, Wave, UniFi gateways / switches / U6+ / U6 Mesh / U7 Pro, injectors, the Instant 802.3af adapter) plus generic classes (Starlink, 4G/5G, fiber, routers, switches, APs, Pi, mini PC, rack server, laptop, "this computer", ESP board, camera). Every number is transcribed or estimated, not verified (`source`, `verify` per row; a datasheet pass is due before the tour stop). `power_in` is a LIST of inputs so F-021 (DC energy tracking) can move a device onto a DC bus later; for now DC gear counts as an AC load through its adapter.
+- `NetPoe`: af / at / bt3 / bt4 and passive 24 / 27 / 48 V; `compat` = what a PSE port does to a device (powered, too little, handshake fails, damages it); cable I²R loss over two pairs.
+- `NetSpec` (design document, layout never in `key_of`), `NetSolve.solve` (LRU 32: PoE cascades through powered PSEs, budgets incl. a PoE-powered switch's budget from its input, wall draw through adapter efficiency, reach to the server and the internet, single points of failure, `NetBom`), `NetChecks` (plain-word checks with a why and a fix), `NetAuto` (deterministic propose + fix), `NetRf` (a stub: radio coverage is not modelled).
+- Gate: `Godot.exe.exe --headless --path . --script core/netlab/netlab_selftest.gd` (135); probe `tools/diag/netlab_probe.gd`.
+- **Phase 1, the graph side.** "The graph is the site's network": `NetGraph.apply(model, spec, {scope, origin, ac_from})` diffs by `specs.net_uid` / `net_design` / wire `net_link_uid` (idempotent; keeps ids, positions and every other wire; owns every data wire between two of its nodes), `NetGraph.from_graph` reads designed nodes back and older `net_role` nodes and placed ESP boards as generics bound by `place.graph_item_id` (never copied; a placed board keeps its name and watts). `SystemGraphView.apply_network_design` = one undo step; `network_design_from_graph`.
+  - Nodes are `appliance` loads with `net_ports` (one data handle a catalog port, plus `wifi` / `wlan` / `air` / `usb`), `power_via`, `poe_port` + `poe_in` (a PD), `poe_budget_w`. Graph watts = load ÷ adapter efficiency − what it sends on over PoE, so the nodes add up to NetSolve's wall draw and a PoE device is counted once.
+  - **PoE on the graph is inferred from the two ends' ports** (`NetPower.powers`), so a cable drawn with the Process lens Cable tool powers a device as a designed one does. The only core hooks: `GraphAcLoad`'s two load walks follow `NetPower.poe_children` from a PSE that is on (`_poe_neighbors`); `ScadaNet.reach` asks `NetPower.pd_source` ("no power: its PoE switch is off" / "… not on a PoE port"). Data wires carry no I²R loss (the solver's static estimate is in the node watts).
+  - ScadaNet gained roles router / uplink / bridge / injector / client (`FORWARDERS`), kinds fiber / ptp (the wire's own `max_m`) / usb, `reach().internet` and `.power`. Library category "Network devices" (`NetGraph.library_presets`). `gen_ap_wifi6` also takes a 12 V adapter, so an older AP read back keeps its power.
+  - Gates: `core/netlab/net_graph_selftest.gd` (50), `system_graph/scada_net_selftest.gd` (37), `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/netlab_graph_check.gd -Label netlab_graph -Timeout 900`.
+- **Phase 2, the modal.** Library → Designers → Network, `Main.open_netlab({spec, scope})` (layer `NetLabLayer`), `scenes/ui/netlab_modal.gd` on DesignerShell. Opens on the site's network (`network_design_from_graph`), else `user://netlab_draft.json` (saved on close), else the first built-in.
+  - Left: designs (On this site, four built-ins made by `NetAuto.propose`, yours in `user://netlab_library.json`). Header: Add device (flyout by class, buttons `dev_<model>`) and Design it for me… (wizard: internet, gear family, how many of each; button `wiz_design`). Right: tiles (wall W, Wh a day, $, PoE used, cable, problems), Checks with Why? / Fix (`NetAuto.fix`) / Show it, the selected device or cable card. Footer: Save design, Share code (flyout: copy, paste + Open), Export files (`user://netlab_designs/<name>/` diagram.svg, bom.csv, design.json), Apply to site (wall-powered gear wired to the scope's first controller).
+  - **Diagram** (`scenes/ui/netlab_diagram_view.gd`, preloaded) draws `NetSheet.layout(d)`: page mm, y DOWN, five columns (Internet, Router, Switches & PoE, Radio links & APs, Things), cables in lanes in the gaps (orthogonal, never through a box), radio links dashed, each wall adapter in its own slot on the mains rail. Automatic only: a device cannot be moved by hand. Wheel zooms, drag pans, click selects (cable picks are nearest-first), port-to-port drag = a cable, Delete / Ctrl+Z / F. `NetSheet.svg` is the same picture for export. ⚠ `lay` is in PAGE units: a check clicks `get_global_transform() * to_screen(p)`.
+  - **Studio** (`NetBuilder`, a Node3D): indoor gear on a three-shelf unit in diagram column order, outdoor gear up a mast at x 1.15, every device at its `size_mm` with a jack per port (PoE ports amber), patch cables as sagging tubes (PoE yellow), Wi-Fi / radio as dashed glowing lines, bricks and cords to a floor strip. Jack-to-jack drag = a cable. `pick_jack` / `pick_device` take rays in the builder's LOCAL frame.
+  - **Share codes** (`NetPack`): "SMNET1:" + base64(gzip(JSON)) + ":size"; `clean` keeps catalog models, `OPT_KEYS`, known link kinds and cables, never graph / prop ids, addresses or Wi-Fi names; the gzip magic is checked before `decompress` (a damaged code otherwise prints an engine error).
+  - The Process lens draws router / uplink / bridge / injector / client glyphs (`MimicSymbols`); `GraphPortLabels` names catalog ports (WAN, Port 3, SFP 1, Wi-Fi); `ConduitKinds.suggested_physical_type` gives a data wire `ethernet`. Icons `wifi`, `server`, `network` added.
+  - Gates: `core/netlab/net_sheet_selftest.gd` (26: layout, picking, SVG, codes, the studio), `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/netlab_designer_check.gd -Label netlab -Timeout 900` (30, also with `-UserArgs @("--window-size=1280x720")`: real clicks on a built-in, Add device + Ctrl+Z / Ctrl+Y, a cable clicked + Delete + port-to-port drag, the tabs, Fix, the wizard, share code, export, save, Apply to site); modal audit entry `netlab`; tour stop `18r_netlab` (burningman).
+  - Not done: moving devices in the diagram, the catalog datasheet pass.
+- **Phase 3, gear in the world.** `NetPlace` (pure) is the one rule for a placed device (on a 0.72 m table, or at the top of a 2.4 m mast with a weighted base and ground clamp for pole / roof gear and dishes; option `mount` overrides) and a comms cabinet (a box on a post, devices stacked top down, door open), their jacks, the records, which wires get routed and packing. `NetBuilder.build_device_node` / `build_cabinet_node` draw from it, so the drawn jacks ARE the conduit ports (selftest-pinned).
+  - Catalog `netlab_device` (record key `net_device_spec` {model, uid, label, opts, design}) and `netlab_cabinet` (`net_cabinet_spec` {uids, models, labels, design, form}); both forwarded by `model_extras` and the placement ghost, PackedSpec dynamic (`NetPlace.packed_spec`).
+  - `PlacedPropService.seed_netgear` (both placement chains, deferred): each uid binds the graph node with that `net_uid` in the record's design (else makes one from `NetGraph.node_specs`), a lone indoor device in the open (one `Shelter.probe`, own body excluded) gets `placed_outdoor` (a cabinet does not), then `route_netgear_cables`: every Ethernet / fiber wire between two placed props becomes `visible_3d` `ethernet`; wires inside one cabinet stay 0.5 m patch leads. A cabinet's several nodes each land on their own jacks (`resolve_ports_for_item` filters by `net_uid`).
+  - `NetGraph.from_graph` takes a routed run's `route_length_m` over the design's length and writes `place.prop_id`, so `ethernet_100m` reads the real run.
+  - Designer: the device card's Place in world / Place again / Show in world; footer **Place a cabinet** (the indoor gear with no place); both Apply first, then `begin_placement`. Opening with `{prop_id}` selects that device; the prop editor's "Edit network…".
+  - `NetLabDeviceRuntime` (gameplay/): a 1 Hz label over the prop per device ("PoE 6 W", "Outlet 9 W", "No power: its PoE switch is off", "Not heard: …") from the hub's `net_reach()` power / nodes, parented to the PROP.
+  - ⚠ ScadaNet's Wi-Fi kind is `wireless` (`kind_of` maps a `data_kind` "wifi" to it).
+  - Gates: `core/netlab/net_place_selftest.gd` (28), `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/netlab_world_check.gd -Label netlab_world -Timeout 900` (23, also at 720: a REAL click on Place a cabinet, the ghost is the cabinet, three nodes bound to it, an AP on a mast, the routed run measured then stretched past 100 m and flagged, the site's load up by the network's watts, the AP's label "No power" with its switch off, opening on a placed device, delete).
+  - Not done: a reviewed in-world look (the check's shot misses the gear), the save / load round trip of placed gear checked against the world fingerprint, the wizard using placed positions, a tour stop for the placed gear.
+- **Look pass (2026-11-26).**
+  - **Catalog:** 73 rows. Added: UDR, UDM-Pro, UCG-Max, USW-Lite-16-PoE, USW-24-PoE, USW-Ultra, U6-Lite / LR / Pro, U7-Outdoor, AC Mesh, Building Bridge, G5 Bullet, G4 Instant, NanoStation 5AC, PrismStation, MikroTik hAP ax2, TP-Link TL-SG1008P, GL.iNet Beryl AX, Home Assistant Green / Yellow, a 2-bay NAS, Olimex ESP32-POE, a tablet and a phone hotspot. Every row has a real `size_mm`. `_d`'s `extra` may set `brand`; generic gear defaults to a dark body.
+  - **`NetLook`** (pure) is the ONE description of how a device looks, read by the 3D builder AND the 2D icons. `of(row)` gives: `shape` (`SHAPES`: desk, rack, cube, puck, tall_puck, dish, panel, sector, starlink, modem, brick, sbc, minipc, nas, tower, laptop, tablet, board, camera, …), body / face / trim colours, the status LED colour (UniFi blue, generic green), `led_ring`, `antennas`, `dish_mm`, `screen`, `vents`, `bays`, `text`. The shape is inferred from class, antenna, mount and wifi unless a row's `look.shape` says otherwise; a row's `look` keys win. `led_for(look, state)` maps ok / warn / error / off to a colour.
+  - **`NetBuilder._device`** draws each shape from primitives:
+    - rounded boxes (`_rbox`), front faces, jacks with link and activity LEDs (lit when the port is cabled, `dv.lit`), PoE marks (`PoeMark_<pid>`), SFP cages, vents;
+    - printed model text (`_print`, a flat Label3D);
+    - reflector + radio for a dish, a UniFi light ring, antennas on a modem, the Starlink plate on its stand, laptop lid, PCB parts, a bullet camera;
+    - a mast clamp (`MAST_SHAPES`).
+
+    `set_status(uid, state)` relights one device's status material; `NetLabDeviceRuntime` sets it from the hub's power / reach (out = no power, amber = not heard). Floating name tags: `set_label_mode("all" | "selected" | "none")` + `set_selected` (the studio's **Names** toggle; placed gear: none). Indoor gear fills the eye-level shelf first; `gear_bounds(indoor_only)` is what the studio frames.
+  - **2D** (`scenes/ui/netlab_icon_draw.gd`, preloaded): `draw(ci, rect, look, state, {ports, poe, lit, size_mm})` draws the same shape as a shaded front view.
+    - Diagram cards (`BOX_H` 34, `BOX_MIN_W` 96, `ICON` 24) carry the picture, the title, `model · W` and a power pill (`_how`: PoE+ / USB-C / Outlet …, amber for PoE).
+    - Cables draw from `round` (`NetSheet.fillet`, `CORNER_R` 2.6) with a dark casing and plug ends; the square `pts` stay for hit tests. Fiber is cyan.
+    - Radio links are dashed arcs (`pts`), with one Wi-Fi chip per access point.
+    - Power: bricks on a drawn power strip.
+    - The view also has column bands, a dot grid, a one-row legend along the bottom, and zoom buttons (`zoom_in` / `zoom_out` / `zoom_fit`).
+  - **Modal:**
+    - Add device rows have a picture (`pic`), the name and brand · price (the search reads the tooltip too).
+    - The device card leads with a picture header (`card_pic`) and tags (class, outdoor + IP rating, Wi-Fi bands, PoE powered, estimated numbers).
+    - Checks are coloured cards.
+    - The build list is a table grouped by kind, with device pictures.
+  - ⚠ `_rr` returns a plain rectangle below a 0.3 px radius: duplicate corner points made `draw_colored_polygon` fail ("triangulation failed").
+  - Look sheet: `tools/diag/netlab_look_diag.gd` (WINDOWED, APPDATA at a scratch folder; `--only=`, `--cols=`, `--cell=`).
+  - Gates: `net_sheet_selftest` 38 (every row a known look and builds, a dish with its reflector, PoE marks, status light, name tags, rounded cables, radio curves); `netlab_designer_check` +6 (zoom button, a card click shows its picture, the studio Names toggle, list pictures; at 1080 and 720).
+- **Phase 4: measured Wi-Fi signal from real ESP boards (2026-11-26).** No propagation model; only what Home Assistant reports.
+  - **`NetMeasure`** (pure): bands per kind. These are rules of thumb, and every tooltip says so (`TIP`).
+    - Wi-Fi client: good ≥ −67, fair to −75, poor to −85, lost below.
+    - airMAX: good ≥ −65, fair to −72, poor below; stronger than −40 is "too strong".
+    - The band is taken from the MEDIAN of the last 5 readings, with ±2 dB hysteresis (`HYST_DB`).
+    - Words: Strong / Good / Weak: it may drop readings / Too weak / Too strong… / Offline (the reading is "unavailable"). A reading over 10 min old is stale and grey.
+    - It also finds a board's entity (`find_entity`): the one saved in the ESP spec's `real` map under `diag.wifi_signal`, else the id the design predicts (`sensor.<node>_wifi_signal`), else the one `_wifi_signal` sensor whose id starts with the node's slug.
+    - It shapes the tags and suggests alarms.
+  - **`NetObserved`** is owned by the SCADA hub and rebuilt in its 1 Hz `refresh()` (`hub.net_observed()`). It returns {graph item id: entry, `_ha_connected`}.
+    - It follows each board's entity (`track_entity`) and asks HA's recorder for its last 72 h once, to seed the median.
+    - A new reading is keyed on time AND value: HA stamps whole seconds.
+    - A Home Assistant server node gets "Home Assistant: connected / not connected".
+    - Never written into the graph (`user_rev` does not move).
+  - **Where it shows:**
+    - The diagram: a badge over each card ("−79 dBm · Weak · 3 min ago"; the server's state), the Wi-Fi fan in the board's colour, and the hover tooltip.
+    - The device card's Measured section: the signal, the reading's age, the Sensor field (`set_signal_entity` writes the spec's `real`), and **Add signal track** (`card_signal_track` → `TimelineUI.add_ha_entity_track`).
+    - In 3D: `EspLabRuntime` adds a label line and a coloured ring at the board's foot (`signal_line`, `signal_key`). The twin's own Wi-Fi reading follows a fresh measured one (`EspWorldProbe.rssi_dbm`, note "measured").
+    - `NetLabDeviceRuntime`: a server's label says whether HA answers.
+    - The lenses' world pins: a coloured ring on measured boards (`graph_canvas.pin_signal_rings`; snapshot read at most once a second).
+  - **Tags:** `net.<item>.signal_dbm` and `net.<item>.online` (source `net`, `ScadaTags.net_tags`). Without HA they read nothing, with the reason as text.
+  - **Alarms:** Suggest adds "<board> signal weak" (≤ −80 dBm for 10 min, medium) and "<server> offline" (high). A `lost` rule on a `net.*` tag is held while HA is not connected.
+  - Fixed on the way:
+    - The modal card was rebuilt only when what it shows changes. Rebuilding it every second freed a button mid-click.
+    - The diagram refits on resize until the player zooms or pans (`_auto_fit`). A first fit at a stale size left a one-device site off screen.
+  - Gates: `Godot.exe.exe --headless --path . --script core/netlab/net_measure_selftest.gd` (69) and `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/netlab_rssi_check.gd -Label netlab_rssi -Timeout 900` (27, also at 720). The second runs against `HaFakeServer`: −58 / −79 / −81 / unavailable, the badge, the 3D ring, the Site Plan ring, a REAL click on Add signal track, a suggested alarm raised, UiAudit.
+
+## Display Lab (core/displaylab/, 2026-11-30, F-032 Phases 0, 1, 2a, 2b, 3, 4)
+
+Plan: `plans/DISPLAY_LAB_PLAN.md`. Phase 0 (the PURE solver), Phase 1 (the coverage studio) and Phase 2a (placed screens and projectors, below) are in, and Phase 2b (below: graph node, registry row, library entry, tour stop) (Phase 2b). Files: `DisplaySpec` (the `display_spec` record, defaults, resolve, key_of, watts / lumens), `DisplayCatalog` (7 panels, 5 projectors, 4 built-in rigs; every row `source: "estimate", verify: true`), `DisplayThrow` (pixel rays, flat-wall throw, the Camera3D frustum form, simplified lux), `DisplayRig` (the `display_rig`, projector poses: aim auto | level) and `DisplayCoverage` (the Fibonacci-sample solver, pixel pass, coverage image).
+- **Conventions** (pinned by the selftest): throw ratio TR = D / W; aspect a = res_w / res_h; slopes in the projector frame (forward -Z, up +Y) sx = 1 / (2 TR), sy = sx / a; `offset_v` = (image centre above the lens axis) / (half image height), so 1.0 puts the bottom edge on the axis; pixel ray d = (sx (u + offset_h), sy (v + offset_v), -1). The Camera3D form is `size = near / TR`, `offset = near (sx offset_h, sy offset_v)` under KEEP_WIDTH (checked against `Projection.create_frustum_aspect(..., true)`, with a `false` negative pin). Lux is "simplified": E = (lumens / A1) r^3 cos / s^2, Lambertian gain 1, no hotspot, no room light. The sphere frame is GlobeMath's; a rig's sphere centre is (0, centre_y_m, 0) and a projector's pose is where its LENS is (azimuth = longitude, elevation = latitude, distance from the sphere CENTRE).
+- **Three projectors never cover a sphere**: a point is lit only if it faces the lens ((P - X) . n > 0), one lens sees under half, and three directions always have a u with u . p_i <= 0, so a region round R u stays dark (`DisplayCoverage.separating_dir`). Four (a tetrahedron at L >= 3R) can. With three, put the dark spot where it does not matter (all above the equator = the bottom, on the stand).
+- ⚠ The plan's placeholder rig has a "level" aim, but a UST's image starts far above its lens, so a level body at +15 elevation throws everything over the sphere. `DisplayRig.default_rig()` uses aim "auto" instead (63.6 % of the sphere is then dark, 37 % of the pixels spill: it is a placeholder). `level` stays supported: the body is level and the height is `level_mount_height = c_y - sy offset_v d_centre` (d_centre horizontal).
+- **Timings** (headless, GDScript, 3-laser placeholder): `solve` 13 / 17 / 19 ms at n = 4000 / 8000 / 20000 with the default 128-wide pixel grid (5.5 / 6.6 / 11 ms with a 32 grid); `pixel_hits` 192x108 10 ms; `coverage_image` 256x128 55 ms. So no worker thread is needed for the studio; if one is used, call `fibonacci_points(n)` on the main thread first (static cache).
+- Gate: `Godot.exe.exe --headless --path . --script core/displaylab/displaylab_selftest.gd` (128 checks with Phase 2a; the plan's hand cases 1-9, poses, catalog, and the studio's contracts: SphereMesh's UV is (lon / 360, (90 - lat) / 180), the coverage image's pixels equal `sees()` at their lat / lon, the dark direction is a red pixel; --import first).
+- **Phase 1: the coverage studio** (`scenes/ui/displaylab_modal.gd`, `Main.open_displaylab({rig, spec, prop_id, graph_item_id})`, layer `DisplayLabLayer` = LAYER_MODAL + 1, modal audit entry `displaylab`; icons `monitor` / `projector` added). DesignerShell + StudioViewport + FormRow + DesignerColumn, like the Network Designer. Every number is Phase 0's.
+  - **Left:** designs: the catalog's four rigs and "Yours" (`user://displaylab_library.json` `{v:1, designs:[{id, name, kind:"rig"|"display", spec}]}`; only `kind: "rig"` is listed now). Draft saved on close (`user://displaylab_draft.json`).
+  - **Centre**, two tabs (buttons `tab_sphere`, `tab_wall` above the view, with `sel_p0..` projector buttons and Fit): **Sphere** = a StudioViewport with the sphere painted by `coverage_image` (unshaded; SphereMesh's u is lon / 360 from +Z toward +X, so the material offsets u by 0.5 because the image starts at -180), each projector as a small body at `projector_xform` with frustum lines from the lens to where its four corner rays and the image's outline hit the sphere (a miss runs to a fixed depth), and a magenta marker + label at `dark_dir`. **Flat wall** = `WallView` (an inner class: front and side elevation of the SELECTED projector's image at `wall_distance`, or `wall_width` typed: the distance follows), `labels()` / `wall_numbers()` for the harness.
+  - **Right:** tiles (Uncovered, Overlap, Lux per cap, Pixels on sphere), Notes (plain words: "Three projectors always leave a dark region: the biggest is at the bottom (on the stand), near 68° S ..."; spill; pixel size; "Lux is simplified"; the "Estimated numbers - replace with your spec sheets" line + header badge while any row is `source: "estimate"`), Sphere rows (`sphere_diameter`, `sphere_centre_y`), one Collapsible card per projector (`p<i>_card`, one open at a time = the selected one; fields `p<i>_preset`, `_throw`, `_offset_v` / `_offset_h` in % (offset 1.0 = 100 %), `_lumens`, `_sheet_w`, `_res_w` / `_res_h`, `_azimuth`, `_elevation` (slider), `_distance`, `_aim`, `_remove`; `add_projector`, at most four). Editing a spec field marks that projector's numbers `source: "user"`.
+  - **Solving** is on the main thread: while a value drags, at most every 150 ms with n = 4000 and a 128 x 64 image; after 350 ms of quiet once more at n = 20000 and 256 x 128 (`solve_now()` does that at once). The projector bodies and lines follow every edit at once; only the sphere's texture waits for a solve. Undo / redo are whole-rig snapshots (Ctrl+Z / Ctrl+Y; the same path inside 0.6 s is one step).
+  - **API for checks:** `set_field(path, value)` (`"p0.spec.projector.offset_v"`, `"p1.pose.elevation_deg"`, `"p0.preset"`, `"sphere.diameter_m"`, `"wall.distance_m"`, virtual `spec.res_w` / `res_h`), `select_projector(i)`, `set_tab(i)`, `solve_now()`, `result()`, `rig()`, `tiles()`, `wall_labels()`, `wall_numbers()`, `add_projector()` / `remove_projector(i)`, `save_design()`, `export_files()` (`user://displaylab_designs/<name>/coverage.json` + `coverage.png`).
+  - ⚠ On the placeholder rig the three caps do not overlap, so moving one projector's ELEVATION moves the dark spot by tens of degrees (-68° to -11° at -90°) while the Uncovered tile stays 63.6 %: the check asserts the dark latitude for the drag and the tile on a rig change.
+  - Gate: `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/displaylab_coverage_check.gd -Label displaylab_cov -Timeout 900` (about 50 checks, also with `-UserArgs @("--window-size=1280x720")`: real clicks on the rigs, P2, the tabs, Add / Remove; a real drag of projector 2's elevation slider; hand case 1 typed into the fields (72.3", 1736 lx); UiAudit on both tabs; Esc).
+- **Phase 2a: a placed screen glows, a placed projector throws a picture** (2026-11-30). Model id `displaylab_display` (`DisplayBuilder.MODEL_ID`, catalog category tools, procedural), record key `display_spec` (forwarded by `PlacedPropRuntime.model_extras` AND the placement ghost's key list; PackedSpec dynamic: `DisplayBuilder.packed_spec`). No graph node, registry row, library entry or tour stop yet (Phase 2b): a placed display is lit for free unless its record has a `graph_item_id`.
+  - **Frame** (`DisplayBuilder`, pure, autoload-free): origin on the ground under the body, nothing below y = 0. A PANEL's `Screen` (a QuadMesh of exactly `DisplaySpec.panel_size_m`, `skip_prop_collision`) faces +Z; a PROJECTOR throws along -Z from `lens_local(spec)` (node `Lens`). `build_node(spec)` = a slim bezel + stand by size and mount (two feet from 40", a pedestal under it, a bracket on a wall mount), or a projector body by class (`projector_dims`: ust under TR 0.4, pico under 1000 lm, else std). Metas `display_kind`, `display_screen_size`, `display_lens`. `make_light(spec)` = the room light (node `DisplayLight`): an OmniLight3D in front of a screen, a SpotLight3D at a projector's lens along `DisplayThrow.cone_of` (the cone that holds the image's four corners), distance-faded at 90 m. `apply_state(root, spec, on, night)` is the ONE place a display is lit (the placed runtime and the Lab's Display tab both call it).
+  - **Brightness is artistic, in one table** (`DisplayPhoto`, pure): screen emission = nits / 250 x brightness (cap 16) x 0.6 by day; a display's light energy = 1.4 x sqrt(lumens / 800) (cap 8), lumens x the pattern's mean luminance; the patch's emission = lux x 0.8 / pi / 250, x 0.2 by day. Tuned against Main's glow (threshold 0.6 at night, 1.5 by day): a 350-nit TV blooms at night and not at noon. The lux is Phase 0's simplified figure.
+  - **The feed** is a built-in test pattern (`DisplayPatterns`: bars | grid | logo, 320 x 180, cached; `feed.id` on the spec). `display_screen.gdshader` (emissive, dimmer off axis) and `display_patch.gdshader` (additive, unshaded, `fog_disabled`, a soft edge; emission per vertex in UV2.x) are in `scenes/ui/displaylab/`. No instance uniforms: one material per display.
+  - **`DisplayLabRuntime`** (gameplay/, attached by PlacedPropRuntime; node `DisplayRuntime_<prop id>`, group `displaylab_runtimes`, NOT a `power_consumers` member): polls its record twice a second. Lit = `display_spec.on` is not false AND, with a `graph_item_id`, `PlacedLightPower.graph_item_on` + `ac_available`. `set_on(on)` writes `display_spec.on` on the record. `get_current_power()` = `DisplaySpec.watts_at` while lit, else 0. Check API: `is_lit`, `screen_energy`, `light`, `light_energy`, `lens_xf`, `has_patch`, `patch_corners` (BL, BR, TR, TL), `patch_mode`, `patch_reason`, `patch_node`, `cast_count`, `recast_now`, `refresh_now`.
+  - **The projector patch rule.** Physics rays from the lens, 30 m, its own body excluded: the centre and the four corners first. All five on one plane (2 cm + 1 % of the distance, normals agreeing) = mode `plane`: an 8 x 6 grid laid out analytically on that plane (`DisplayBuilder.patch_grid_on_plane`, the same maths as the new pure `DisplayThrow.patch_corners(xf, spec, plane)`), so the picture is exactly the size the Flat wall tab says. Otherwise a 7 x 5 grid of rays = mode `grid` (every ray must hit, none on the ground, neighbours at like depths). Anything else draws NO patch and says why (`patch_reason`, a label over the projector): nothing in front, part of the picture misses, it points at the ground, it falls across several surfaces. The mesh sits 5 mm off the surface with the simplified lux per vertex. Rays are cast on spawn, when the prop moves, when the spec changes and every 2 s while lit, never per frame.
+  - ⚠ **Map buildings have no collider**, so a projector cannot throw onto an OSM wall yet: it needs a placed prop (a rack wall, a container, a screen) or a designed building. The world check stands a big switched-off panel up as its wall for that reason.
+  - **`SpotLight3D.light_projector` + a ViewportTexture: NOT TESTED** (the spike needs a renderer; headless has none). The projector atlas is expected to copy a texture only when it changes, which a render target never reports, so the room light is an UNTEXTURED spot and the patch carries the picture. A static frame mask as `light_projector` (MoverGobo shows an ImageTexture works) is a possible follow-up and needs a windowed look at its orientation.
+  - **The Lab's Display tab** (third tab, `tab_display`; the Sphere / Flat wall tabs and their control names are unchanged): one screen or projector, built by `DisplayBuilder` and lit by `apply_state` in an evening studio with the game's glow; a projector throws on a preview wall at `d_wall`. Right column section `display_section`: pick buttons `d_pick_<catalog id>`, rows `d_diag`, `d_nits`, `d_throw`, `d_offset_v`, `d_lumens`, `d_sheet_w`, `d_mount`, `d_pattern`, `d_wall`, `d_night`, `d_on`. Footer **Place in world** (`place_world`, live on the Display tab only) = `PlacedPropService.begin_placement(main, MODEL_ID, {record_extra: {display_spec}})`, then the Lab closes. API: `display()`, `display_node()`, `display_state()`, `set_display_preset(id)`, `set_display_field(path, value)` (spec paths + `preview.wall_m` / `preview.night` / `preview.on`), `place_in_world()`; `open({display, tab})`. Undo snapshots hold the rig and the display.
+  - A placed prop's yaw is 0 (R turns only solar ghosts): turn a display with the prop editor's gumball. A screen then faces +Z (south), a projector throws north.
+  - **Phase 2b: graph watts and the One Library** (2026-11-30).
+  - **`DesignerRegistry` row `displaylab`** ("Screens and projectors", `display_spec`, model `displaylab_display`, kind node, category loads, icon `monitor`, `MODALS` + the open map -> `Main.open_displaylab`). Built-ins = every `DisplayCatalog.all()` row but the `proj_ref_030` reference lens (rigs are studies, not entries); the 55" row's `alias "TV (LED 55\")"` stands for the old graph preset (it is no longer in `LibraryCatalog.MISSING["appliances"]`). The player's `user://displaylab_library.json` entries of `kind: "display"` are "Yours" (the lab's Save design on the Display tab writes one; rigs stay `kind: "rig"`). The U Library's Designers section has the card (`DESIGNER_IDS` + `_activate`).
+  - **The graph preset** is an `appliance` with `avg_watts = DisplaySpec.watts_at(spec, brightness)`, `max_watts` at 1, `display_spec`, `model_id`, `design_ref`.
+  - **`PlacedPropService.seed_display`** (from `_after_place`, deferred; copy of `seed_esplab`): binds the record's `graph_item_id` or makes ONE node, both ways (`bound_prop_id`), and writes `scene_device_path` = `<prop path>/DisplayRuntime_<id>` (`display_runtime_path`), so `GraphAcLoad` bills `get_current_power()` (0 while dark). `DisplayLabRuntime._assert_device_path` re-asserts it once per binding if it differs. Re-running it re-rates the node in ONE `update_item` = one undo step. Delete goes through `remove_items_bound_to_prop`. The runtime stays out of `power_consumers`.
+  - **The lab**: a Brightness slider (`d_brightness`, writes `display_spec.brightness`; the old "Brightness" nits row is now "Peak luminance"), and when opened with `prop_id` / `graph_item_id` (the inspector's one Design button, the prop editor's Edit button) it loads the placed spec, opens on the Display tab and offers **Apply to placed display** (`apply_placed`: `update_prop_record(display_spec, rebuild)` then `seed_display`; "Place in world" reads "Place a copy"). A spec handed over with no rig (the library's Edit) is the Display tab's screen.
+  - Tour stop `18s_displaylab` (burningman, 21:30). Gates: the selftest (137), `library_catalog_selftest` (2122), and the world check's `_graph_block`.
+- **Phase 3: feeds** (2026-11-30). `display_spec.feed` = `{kind, id, opts}` (`DisplayFeed`, pure): `pattern` (the test picture, today's default), `webcam`, `clip` (.ogv), `simcam`, `globe`, `status`, `snapshot`. No migration: a record with no feed shows its pattern.
+  - **`DisplayFeedBus`** (gameplay/, Main child "DisplayFeeds", ServiceLocator key `display_feeds`, `DisplayFeedBus.find()`; NOT an autoload): `acquire(feed, consumer_id) -> Texture2D`, `set_demand(id, hz)`, `release(id)`, `texture_of(id)` / `texture(key)`, `stats()` {live_viewports, viewports, sources, consumers, per_source {kind, frames, rate, consumers, live, paused, freed}}. ONE source per `DisplayFeed.key_of` (same feed = one source; a simcam with no `opts.xf` is "this prop's front", filled in by the runtime, so it is per display; two displays sharing an explicit `xf` share a camera). A consumer re-reads `texture_of` each poll: a clip's video texture appears when it starts and a freed camera becomes a still.
+  - **Nothing runs unwatched.** A source's rate = the highest demand; at 0 its viewport is UPDATE_DISABLED, a clip is paused and a camera feed deactivated after 5 s, and after 60 s a viewport / player is given back (a camera or board keeps its last frame as a still). With demand a viewport renders UPDATE_ONCE at the rate; only the status board takes a `FramePacer.claim("display_feeds")` turn (its refresh is script work). A sim camera's render is GPU work and skips the pacer: through it, it ran at a quarter of the asked rate. Bare SubViewports under the bus, never under a SubViewportContainer (no mode to re-assert). Caps: 2 live sim cameras at <= 480 x 270 (a third renders one frame, then holds it).
+  - **Rate table** (`DisplayFeed.rate_hz(kind, powered, on, dist_m, on_screen)`): everything 0 unless powered, on, on screen and within 25 m. simcam 10 Hz to 8 m, 2 Hz to 25 m; status 1 Hz; webcam / clip `NATIVE_HZ` (1000 = keep running); pattern / globe / snapshot static (0). `DisplayLabRuntime` asks twice a second (distance to the active camera, `is_position_in_frustum` on the screen's middle, a screen seen from behind is not on screen) and releases on exit.
+  - **Sources:** webcam = a `CameraTexture` on the feed `CameraFeedPick` chooses (extracted from projection_canvas, which calls it: OBS virtual camera first, then the first camera; no camera = a dark "no signal" card, retried every 2 s); clip = a hidden, muted `VideoStreamPlayer` read through `get_video_texture()` (no viewport; loops; NOT the plan's 2D SubViewport); simcam = a `Camera3D` in a SubViewport sharing the root `world_3d`, environment / attributes / cull mask copied from the active camera; globe = `DisplayFeed.equirect_grid` (lat / lon lines every 30 deg, equator amber, 0 meridian green, 90 E magenta; convention of globe_eq.gdshaderinc, pinned), or the Solar Atlas / GHI layers painted by `colorize_layer` at 1024 x 512 (pvout loaded only when chosen, resized and painted on a worker; the grid stands in meanwhile); status = `scenes/ui/displaylab/display_status_view.gd` (battery %, solar W, load W, sim clock, open alarms, a wall-clock "read" line) in a 512 x 288 2D SubViewport, refreshed by the bus at 1 Hz; snapshot = `user://displaylab_snapshots/<prop id | design>.png`, written by the Lab's `d_snapshot` button (`bus.capture_graph_snapshot`: hides the Lab, opens the graph if shut, reads the ROOT viewport, crops to the graph's rectangle, shuts it again; never a live graph Control).
+  - **The Lab:** the Display tab's `d_feed` list ("Shows"), `d_pattern` (pattern only), `d_clip` (path, Enter), `d_globe` (layer), `d_snapshot`; API `set_display_feed(kind, id, opts)`, `snapshot_graph()`. The studio is the bus consumer `displaylab:studio` while the tab is open and visible, released on close. `DisplayBuilder.apply_state(..., feed_tex)` takes the live texture. Runtime API for checks: `feed_key`, `feed_texture`, `feed_demand`, `feed_watch`, `screen_texture`.
+  - Not done: the phase's frame-spike bench with two near sim cameras (`tools/bench/frame_spike_bench.gd` was not run), the room light and mean colour of a live feed (they follow the bars pattern's), sound from a clip.
+- **Phase 4: the sphere warp** (2026-11-30). A design tool only: no fullscreen windows, no export.
+  - **`DisplayWarp`** (pure) is the CPU mirror of `scenes/ui/displaylab/display_warp.gdshaderinc`, which the two shaders include (`display_sphere_warp.gdshader` = one projector's frame, canvas_item; `display_sphere_view.gdshader` = the studio sphere, spatial). Edit both; the warp selftest parses the include's constants.
+  - Per output pixel: its ray through the lens → the first hit on the sphere (`hit`) → the map's lat / lon there (`latlon_at`: Rx(−tilt), then lon − spin) → the equirect's colour × the projector's blend weight.
+  - **Spin sign:** the sphere stays still and the map turns EAST with a positive spin (from +Z toward +X, the way the Earth turns). A point samples the map at its own longitude − spin, so at spin +90° the point facing +Z shows 90° W.
+  - **Tilt:** the map's north pole is Rx(tilt)·(+Y) = (0, cos t, sin t), toward +Z. `sphere.tilt_deg` has no field in the Lab yet (`set_field("sphere.tilt_deg", v)`).
+  - **Weights:** s_k = smoothstep(0, ramp, min(1 − |u_k|, 1 − |v_k|)) × smoothstep(graze_cos, graze_cos + 0.1, cos θ_k); w_k = s_k / Σs; all zero where Σs ≤ 1e-4. `display_rig.blend` = {ramp 0.15, graze_cos 0.15}, `display_rig.globe` = {layer grid | pvout | ghi, spin_deg_per_s 10}; `DisplayRig.resolve` fills and clamps them.
+  - Light adds linearly: a frame stores encode(linear(map) × w), the sphere shows encode(Σ linear(frame_k)) (`reconstruct`).
+  - ⚠ The grazing cut-off makes the warp's covered area a little smaller than `DisplayCoverage`'s lit area. The tetrahedral rig at 4 radii is lit all over, but four small patches arrive at cos 0.09 and are dropped (0.6 % of the sphere, red through the lasers).
+  - ⚠ Where one projector covers a point alone its weight is 1 right up to the cut-off, so its frame goes from full to nothing there. Near the limb the whole grazing band is a pixel or two wide in a 384-pixel frame. Checks compare only where `DisplayWarp.squareness(rig, x)` ≥ 0.5 (the smallest cos θ among the projectors that light the point).
+  - `pixel_of` is `hit`'s inverse in float64 (1e-6); `DisplayThrow.project` on float32 vectors agrees to ~3e-6.
+  - **The Sphere tab** has mode chips `sphere_mode_coverage` (the old map, the default on every open), `sphere_mode_audience`, `sphere_mode_lasers`, `sphere_mode_difference`. The globe modes also show `sphere_play`, `sphere_spin` (°/s), `sphere_layer`, `sphere_full_frame` and the frames row `laser_frames` (`laser_frame_<i>`, click selects the projector).
+    - Audience = the map at lon − spin. Through the lasers = every frame that lights a point, sampled and summed; red where the warp puts nothing. Difference = |audience − lasers|.
+    - Through the lasers is drawn from the 384-pixel previews, so a lens that spills most of its pixels looks soft. Render full frame writes `user://displaylab_designs/<name>/laser_<n>.png` (n from 1) at the projector's resolution, one viewport at a time, then frees it.
+    - The map comes from the feed bus (consumer `displaylab:sphere`, a globe feed), else the built-in grid.
+    - Right column: "Edge blend" (`blend_ramp` in %, `blend_graze` as the flattest angle in degrees). The notes say how much of the sphere the blend uses.
+  - **Perf rules:** each preview is a bare SubViewport (384 wide at the projector's aspect, 2D only), never under a SubViewportContainer. They are UPDATE_DISABLED unless the Sphere tab shows a globe mode. When the rig, the map or the spin changed they draw UPDATE_ONCE, at most 20 times a second, with no FramePacer turn (GPU work; through the pacer they froze while the studio stood on site at a low frame rate), and are set back to DISABLED the next frame. Leaving the tab or closing pauses the spin and switches them off. One new viewport a frame.
+  - The previews are children of the STUDIO's viewport: the engine draws a viewport's children before it, so the sphere never samples a frame older than its own spin.
+  - API for checks: `set_sphere_mode`, `sphere_mode`, `set_spin_playing`, `set_spin_deg`, `spin_deg`, `set_sphere_layer`, `redraw_frames_now`, `warp_stats` {frames, live, viewports, mode, playing, spin_deg}, `laser_frame_image(i)`, `laser_viewport(i)`, `sphere_equirect_image`, `sphere_point_at_pixel`, `warp_unused_frac`, `render_full_frame(i)`; check-only `debug_set_equirect`, `debug_ray_frame(i, blend)`, `debug_camera_frame(i)`, `debug_set_view_spin_offset`.
+  - ⚠ The two shaders cannot be compiled headless (no renderer): a shader error shows as black frames in the sphere check.
+  - ⚠ A SubViewport's `render_target_update_mode` is not relied on to fall back from UPDATE_ONCE by itself: the Lab sets DISABLED the frame after.
+  - Not built: a fullscreen window per projector, a warp-file export, the SoI snowglobe as a source, a tilt field, lux flattening across caps, black-level compensation in overlaps, the tour stop showing the globe modes.
+- Gates: the selftest (128 checks: every catalog row builds with its Screen at the spec's size, nothing under the ground, lit / off / day states, the spot cone, `model_extras` reaching the model, DisplayPhoto anchors, patterns, hand case 1 through `patch_corners` and the patch mesh's winding) and `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/displaylab_world_check.gd -Label displaylab_world -Timeout 900` (also with `-UserArgs @("--window-size=1280x720")`; at night: REAL clicks on the Display tab, the 55" TV, Place in world and the ground; the placed TV emits, lights, reports 80 W, the ground is brighter with it on; a 75" spec gives a 75" ghost and a 75" placed screen; the UST projector 0.5 m from a flat wall has its patch corners within 5 cm of `DisplayThrow.patch_corners`, moves with the projector, is not recast per frame; a container's corrugated side; off = no emission, light, patch or watts).
+
+## UISP (core/uisp/, 2026-11-26, F-020 Phase 5)
+
+Connect to a UISP server, poll its devices and links, import them into the Network Designer, or bind a design to them. Rewritten on the Home Assistant patterns; `parked/uisp/` was reference only.
+- **The user has no UISP yet** (next year; version and Cloud vs self-hosted unknown). Everything is tested against `UispFakeServer` on 127.0.0.1 only. There are no real-URL defaults. The field paths are the parked client's, unverified.
+- **`UispProfiles`** (pure, every function takes its path): saved instances in `user://uisp_settings.cfg`, a SECRET file (`AssetPackFormat.SECRET_FILES`).
+  - Layout: `[profile_<id>]` sections plus `[active] id`. The parked `[uisp] url/token` keys migrate once.
+  - Helpers: `normalize_url` (a bare host gets https; the path is dropped), `api_base` (`<url>/nms/api/v2.1`), `token_problem`, `mark_ok`.
+- **`UispFailure`**: reason codes with words and a fix each. `classify(result, code, body)` covers 401/403, 429, other HTTP errors, and an HTML login page. `retryable` (no for 401, a missing setting, or the login page).
+- **`UispParse`** (pure): every field is read through `first(dict, [candidate paths])`, so field-name drift is absorbed in one place.
+  - `devices` (falls back to the strongest interface's signal), `links` (no link statistics: the weaker device's signal and capacity), `sites`, `series` (any `{x: ms, y}` array, by dotted path).
+  - `shape` keeps the key tree and value types only, for the probe.
+  - Capacities arrive in bit/s and leave in Mbit/s.
+- **`UispService`** is a Main child "Uisp", `ServiceLocator.service(&"uisp")` / `UispService.find()`. It is NOT an autoload and is autoload-free, so the selftest builds it.
+  - States: IDLE → CONNECTING → CONNECTED | FAILED (`info.reason` / `text` / `fix` / `retry_s`). The connection test is `GET /sites`; `/nms/version` is asked for the label only.
+  - Two HTTPRequests, each carrying its own job, so replies are matched exactly; a request starts at most every `min_gap_s` (1 s).
+  - TLS: `client_unsafe()` only when the profile trusts a self-signed certificate.
+  - Polling runs on real-time accumulators: devices + data links every `poll_s` (15–300 s); statistics for `set_bound` devices every 5 min and on `fetch_statistics`.
+  - Back-off 2 → 60 s (a retry keeps the grown back-off); a 429 while connected stretches the next poll. No retry after a 401 or a login page.
+  - Never prints a token or a header; the selftest checks the source. Auto-connect only for a profile that has worked, and off under `--capture` / `--run-script` unless `--uisp-autoconnect`.
+- **Settings → Network monitoring** (`scenes/ui/uisp_settings_tab.gd`; Integrations; in-world only):
+  - Saved instances, address with "Will connect to", token with a shape note, "Trust this server's certificate", "Check every".
+  - Buttons: Save and connect, Disconnect, Check now.
+  - A status card with four steps and the fix in words, plus a site picker when UISP has more than one site.
+  - Node names `uisp_url`, `uisp_token`, `uisp_connect`, ….
+- **Import / bind** (Network Designer):
+  - `NetCatalog.UISP_MODELS` (code → catalog id, case-insensitive) and `UISP_TYPE_FALLBACK`; `uisp_model(row)` → {id, exact}.
+  - `NetAuto.import_uisp(devs, links, site)` → {spec, devices, links, stand_ins, skipped}: a stand-in keeps UISP's model name in its label; wireless between radios = a radio link. Shown in the Designs list as "From UISP" while connected (`import_from_uisp()`).
+  - `NetAuto.bind_uisp(spec, devs)`: an existing binding, then the same name, then the only device of the same model; the rest are ambiguous. The modal's **Bind to UISP** (`uisp_bind`); the device card's **UISP device** picker (`card_uisp`).
+  - The binding lives in the device's `place.uisp_device_id` (links: `uisp_link_id`). `NetGraph` writes it to the node's `specs.uisp_device_id` and reads it back.
+  - NetPack drops it (it keeps only `place.pos`); SimkitGuard drops "device" spec words.
+  - `NetGraph.apply` reads the binding from the spec being applied (`_spec_now`): the solve is cached on a key that leaves `place` out.
+- **Shape probe** (run by the user, never the harness): `godot --headless --path . --script tools/diag/uisp_shape_probe.gd` writes `user://uisp_shape.json` (keys and types only) from the active profile.
+- Gates: `Godot.exe.exe --headless --path . --script core/uisp/uisp_selftest.gd` (75) and `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/uisp_check.gd -Label uisp -Timeout 900` (20, also at 720). The check: real typing and clicks on the settings page, 6 devices / 4 links imported, a real click on Bind to UISP, the third device picked on its card, `uisp_device_id` on the graph nodes, UiAudit.
+- ⚠ GDScript reserves `type` and `signal` as parameter names.
+- Not done: measured links on the diagram / 3D / lenses / timeline / alarms (Phase 6), per-station signal on a PtMP AP, the parked folder marked superseded.
 
 ## Known pre-existing runtime errors (not regressions)
 

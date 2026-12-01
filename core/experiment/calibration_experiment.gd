@@ -77,7 +77,7 @@ func start(main: Node, start_abs: float, end_abs: float, opts: Dictionary = {}) 
 	if end_abs <= start_abs:
 		return "Pick a span that ends after it starts."
 	if end_abs - start_abs > MAX_SPAN_H:
-		return "Pick a span of at most %d days." % int(MAX_SPAN_H / 24.0)
+		return I18n.f("Pick a span of at most {max_span_h} days.", {"max_span_h": "%d" % int(MAX_SPAN_H / 24.0)})
 	var now_abs := SiteTime.unix_to_site_abs(_clock, Time.get_unix_time_from_system())
 	if str(opts.get("source", SOURCE_HA)) == SOURCE_HA and start_abs >= now_abs:
 		return "Reality has not happened yet for that span — pick one in the past."
@@ -175,6 +175,7 @@ func _begin_sims() -> void:
 		r.resume_pct = float(bat["resume_pct"])
 		r.ceff = float(bat["ceff"])
 		r.deff = float(bat["deff"])
+		r.inverter = bat.get("inverter", {}) as Dictionary
 		r.configure(_span[0], _span[1], _step, float(bat["cap_kwh"]), start_soc, w.inputs_at)
 		if str(p[2]) == ExperimentEvaluator.LOAD_MODEL:
 			r.before_step = w.before_step
@@ -206,7 +207,7 @@ func _process(_delta: float) -> void:
 	for e in _runs:
 		f += (e["run"] as ExperimentEnergyRun).progress()
 	f = f / maxf(float(_runs.size()), 1.0)
-	progress.emit(f, "Simulating %s…" % UiText.duration(_span[1] - _span[0]))
+	progress.emit(f, I18n.f("Simulating {span}…", {"span": UiText.duration(_span[1] - _span[0])}))
 	if all_done:
 		set_process(false)
 		_running = false

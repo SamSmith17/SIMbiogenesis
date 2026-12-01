@@ -205,8 +205,14 @@ static func instantiate(model_id: String, extras: Dictionary = {}) -> Node3D:
 		return TcBuilder.build_node(tc_spec, "TriClampAssembly", {"pieces": bool(extras.get("pieces", false))})
 	if EspBuilder.handles(model_id):
 		return EspBuilder.build_node(extras.get("esp_spec", {}) as Dictionary, "EspBoard")
+	if model_id == DisplayBuilder.MODEL_ID:
+		return DisplayBuilder.build_node(extras.get("display_spec", {}) as Dictionary, "Display")
 	if model_id == BankBuilder.MODEL_ID:
 		return BankBuilder.build_node(extras.get("battery_bank_spec", {}) as Dictionary, "BatteryBank")
+	if model_id == NetPlace.DEVICE_MODEL_ID:
+		return NetBuilder.build_device_node(extras.get("net_device_spec", {}) as Dictionary, "NetDevice")
+	if model_id == NetPlace.CABINET_MODEL_ID:
+		return NetBuilder.build_cabinet_node(extras.get("net_cabinet_spec", {}) as Dictionary, "NetCabinet")
 	if model_id == CtrlBuilder.MODEL_ID:
 		var cs: Dictionary = extras.get("controller_spec", {}) as Dictionary
 		if cs.is_empty():
@@ -262,7 +268,12 @@ static func instantiate(model_id: String, extras: Dictionary = {}) -> Node3D:
 	if model_id == WasteBinBuilder.MODEL_ID:
 		return WasteBinBuilder.build_node(extras.get("bin_spec", {}) as Dictionary)
 	if model_id == CampKitchenBuilder.MODEL_ID:
-		return CampKitchenBuilder.build_node(extras.get("kitchen_spec", {}) as Dictionary)
+		var ks: Dictionary = (extras.get("kitchen_spec", {}) as Dictionary).duplicate()
+		if extras.has("space_spec"):
+			ks["space_spec"] = extras["space_spec"]
+		return CampKitchenBuilder.build_node(ks)
+	if model_id == SpaceRoomBuilder.MODEL_ID:
+		return SpaceRoomBuilder.build_node(extras)
 	if model_id == SiteGateBuilder.MODEL_ID:
 		return SiteGateBuilder.build_node(extras)
 	if model_id == ForkliftBuilder.MODEL_ID:
@@ -613,6 +624,12 @@ static func _shipped_models() -> Array[Dictionary]:
 		{"id": "camp_kitchen", "label": "Camp kitchen",
 			"procedural": true, "preserve_scale": true, "category": "structures",
 			"target_height_m": 2.4},
+		# Procedural room: dining chairs or a laundry pair, optionally inside
+		# a shed (SpaceRoomBuilder). A toilet bank and a shower house stay
+		# their own models. Placing a dining room tags a dining space.
+		{"id": "space_room", "label": "Room",
+			"procedural": true, "preserve_scale": true, "category": "structures",
+			"target_height_m": 2.6},
 		# Procedural SITE GATE: where the camp's living vehicles drive in
 		# (VehicleDrive, TerrainLoader.schedule_vehicle_arrivals). Vehicles
 		# pass through it heading its forward (-Z).
@@ -833,6 +850,11 @@ static func _shipped_models() -> Array[Dictionary]:
 		# (EspLabRuntime) is the board's twin reading the world.
 		{"id": "esplab_board", "label": "ESP sensor board (designed)",
 			"procedural": true, "preserve_scale": true, "category": "tools"},
+		# A screen or projector from the Display Lab (DisplayBuilder; record key
+		# display_spec). Its runtime (DisplayLabRuntime) lights the screen and the
+		# room, and lays a projector's picture on the wall it faces.
+		{"id": "displaylab_display", "label": "Screen or projector (designed)",
+			"procedural": true, "preserve_scale": true, "category": "tools"},
 		{"id": "csplab_concentrator", "label": "Solar concentrator (designed)",
 			"procedural": true, "preserve_scale": true, "category": "structures"},
 		# Procedural garden robot on its raised bed (FarmBotBuilder): the
@@ -848,6 +870,13 @@ static func _shipped_models() -> Array[Dictionary]:
 		# (record key controller_spec); one graph controller bound to it
 		# carries its numbers and its terminals as graph handles.
 		{"id": "ctrllab_unit", "label": "Controller / inverter (designed)",
+			"procedural": true, "preserve_scale": true, "category": "tools"},
+		# Network gear from the Network Designer (NetBuilder): one device on a
+		# table or a mast (record key net_device_spec), or a comms cabinet of
+		# several (net_cabinet_spec). Each device binds its graph node by uid.
+		{"id": "netlab_device", "label": "Network device (designed)",
+			"procedural": true, "preserve_scale": true, "category": "tools"},
+		{"id": "netlab_cabinet", "label": "Comms cabinet (designed)",
 			"procedural": true, "preserve_scale": true, "category": "tools"},
 		{"id": "farmbot", "label": "FarmBot bed (designed)",
 			"procedural": true, "preserve_scale": true, "category": "structures"},

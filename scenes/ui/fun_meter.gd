@@ -137,7 +137,7 @@ func _draw() -> void:
 	var c := Vector2(W * 0.5, 34.0 + R)
 	var font := get_theme_default_font()
 	# Title.
-	draw_string(font, Vector2(0.0, 16.0), "FUN METER", HORIZONTAL_ALIGNMENT_CENTER, W, 11,
+	draw_string(font, Vector2(0.0, 16.0), I18n.t("FUN METER"), HORIZONTAL_ALIGNMENT_CENTER, W, 11,
 		Color(0.75, 0.8, 0.85, 0.9))
 	# The bands, each as wide as its morale range.
 	for band in NpcMorale.BANDS:
@@ -170,9 +170,9 @@ func _draw() -> void:
 		_tick(c, f, Color(0.04, 0.05, 0.06, 0.95))
 	_tick(c, ZONE_FY, Color(0.9, 1.0, 0.9, 0.95))
 	# End labels.
-	draw_string(font, c + Vector2(-R - 4.0, 16.0), "FUCK THIS", HORIZONTAL_ALIGNMENT_LEFT, -1, 9,
+	draw_string(font, c + Vector2(-R - 4.0, 16.0), I18n.t("FUCK THIS"), HORIZONTAL_ALIGNMENT_LEFT, -1, 9,
 		Color(0.93, 0.45, 0.4, 0.9))
-	draw_string(font, c + Vector2(R - 46.0, 16.0), "FUCK YES", HORIZONTAL_ALIGNMENT_LEFT, -1, 9,
+	draw_string(font, c + Vector2(R - 46.0, 16.0), I18n.t("FUCK YES"), HORIZONTAL_ALIGNMENT_LEFT, -1, 9,
 		FY_GREEN)
 	# The needle (with a shiver while anyone peaks).
 	var shiver := sin(_t * 31.0) * 0.004 * clampf(float(_peaking) / 10.0, 0.0, 1.0)
@@ -188,10 +188,10 @@ func _draw() -> void:
 	var lc: Color = FY_GREEN if in_fy else NpcMorale.color(_score if not is_nan(_score) else 0.0)
 	draw_string_outline(font, Vector2(0.0, c.y + 30.0), label, HORIZONTAL_ALIGNMENT_CENTER, W, 17, 4,
 		Color(0.0, 0.0, 0.0, 0.85))
-	draw_string(font, Vector2(0.0, c.y + 30.0), label, HORIZONTAL_ALIGNMENT_CENTER, W, 17, lc)
+	draw_string(font, Vector2(0.0, c.y + 30.0), I18n.t(label), HORIZONTAL_ALIGNMENT_CENTER, W, 17, lc)
 	var arrow := "▲" if _trend > FestivalVibe.TREND_EPS else ("▼" if _trend < -FestivalVibe.TREND_EPS else "")
-	var sub := "%.2f %s  ·  %d peaking of %d" % [_score if not is_nan(_score) else 0.0, arrow, _peaking, _people]
-	draw_string(font, Vector2(0.0, c.y + 47.0), sub, HORIZONTAL_ALIGNMENT_CENTER, W, 11,
+	var sub := I18n.f("{score} {arrow}  ·  {peaking} peaking of {people}", {"score": "%.2f" % (_score if not is_nan(_score) else 0.0), "arrow": arrow, "peaking": "%d" % _peaking, "people": "%d" % _people})
+	draw_string(font, Vector2(0.0, c.y + 47.0), I18n.t(sub), HORIZONTAL_ALIGNMENT_CENTER, W, 11,
 		Color(0.8, 0.85, 0.9, 0.9))
 
 

@@ -69,7 +69,7 @@ static func palletize(units: Array, pallet: Dictionary, opts: Dictionary = {}) -
 			local.append({"unit": src, "label": str(u.get("label", "")),
 				"pos": pos + Vector3(0, deck, 0), "size": size})
 		var unit := {
-			"label": "Pallet %d" % n,
+			"label": I18n.f("Pallet {value}", {"value": "%d" % n}),
 			"w_m": float(ext.get("w_m", 1.0)),
 			"d_m": float(ext.get("l_m", 1.2)),
 			"h_m": deck + top,

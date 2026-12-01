@@ -501,8 +501,8 @@ static func _poly_aabb(pts: Array) -> AABB:
 
 static func _link_words(lk: Dictionary) -> String:
 	if not lk.has("from"):
-		return " (pack %s)" % ("negative" if str(lk.get("which", "")) == "neg" else "positive")
-	return " joining groups %d and %d" % [int(lk["from"]) + 1, int(lk["to"]) + 1]
+		return I18n.f(" (pack {which})", {"which": ("negative" if str(lk.get("which", "")) == "neg" else "positive")})
+	return I18n.f(" joining groups {from} and {to}", {"from": "%d" % (int(lk["from"]) + 1), "to": "%d" % (int(lk["to"]) + 1)})
 
 
 func _fitting(parent: Node3D, f: Dictionary, box: Mesh, cyl: Mesh, parts: Array) -> void:
@@ -545,7 +545,7 @@ func _fitting(parent: Node3D, f: Dictionary, box: Mesh, cyl: Mesh, parts: Array)
 			_breaker_studs(bg)
 			if not bg.is_empty():
 				_single(str(f["id"]) + "_studs", bg.commit(), null, Transform3D.IDENTITY, dir, parent)
-			label = "Breaker %.0f A" % float(f.get("amps", 0.0))
+			label = I18n.f("Breaker {amps} A", {"amps": "%.0f" % (float(f.get("amps", 0.0)))})
 		"display":
 			_single(str(f["id"]) + "_bezel", box, _mat(Color(0.06, 0.06, 0.07)), box_xf(c - Vector3(0, 0, 0.6), s + Vector3(8, 8, 0.4)), dir, parent)
 			_single(str(f["id"]), box, _mat(Color(0.12, 0.38, 0.72), 0.0, 0.25, false, 0.6), box_xf(c, s), dir, parent)
@@ -555,7 +555,7 @@ func _fitting(parent: Node3D, f: Dictionary, box: Mesh, cyl: Mesh, parts: Array)
 			var pg := BattParts.Geo.new()
 			BattParts.abox(pg, c - Vector3(0, 0, s.z * 0.2), Vector3(s.x * 1.35, s.y * 1.35, 1.2), Color(0.12, 0.12, 0.13), "plastic")
 			_single(str(f["id"]) + "_flange", pg.commit(), null, Transform3D.IDENTITY, dir, parent)
-			label = "%s port" % str(f.get("label", ""))
+			label = I18n.f("{label} port", {"label": str(f.get("label", ""))})
 		"shunt":
 			_single(str(f["id"]), box, _mat(C_BLACK, 0.0, 0.5), box_xf(c, s), dir, parent)
 			_single(str(f["id"]) + "_bar", box, _mat(C_COPPER, 0.8, 0.3), box_xf(c + Vector3(0, s.y * 0.5 + 2.0, 0), Vector3(s.x, 4, 12)), dir, parent)
@@ -1512,22 +1512,22 @@ func callouts() -> Array:
 	var p := int(d["spec"]["parallel"])
 	var out: Array = []
 	var want: Array = [
-		["cell_0_0", "A cell", "%s: %.1f V and %.0f Ah. Every cell in the pack is the same." % [cell["label"], float(cell["nominal_v"]), float(cell["ah"])]],
+		["cell_0_0", "A cell", I18n.f("{label}: {nominal_v} V and {ah} Ah. Every cell in the pack is the same.", {"label": cell["label"], "nominal_v": "%.1f" % float(cell["nominal_v"]), "ah": "%.0f" % float(cell["ah"])})],
 	]
 	if p > 1:
-		want.append(["cell_0_1", "Cells in parallel", "%d cells side by side share one voltage and add their amp-hours: %d × %.0f Ah = %.0f Ah." % [p, p, float(cell["ah"]), float(e["ah"])]])
+		want.append(["cell_0_1", "Cells in parallel", I18n.f("{p} cells side by side share one voltage and add their amp-hours: {p_2} × {ah} Ah = {ah_2} Ah.", {"p": "%d" % p, "p_2": "%d" % p, "ah": "%.0f" % float(cell["ah"]), "ah_2": "%.0f" % float(e["ah"])})])
 	if s > 1:
 		var lk := "link_0"
-		want.append([lk, "A series link", "Joins one group's negative to the next group's positive, so their voltages add: %d × %.1f V = %.1f V." % [s, float(cell["nominal_v"]), float(e["v_nom"])]])
+		want.append([lk, "A series link", I18n.f("Joins one group's negative to the next group's positive, so their voltages add: {value} × {nominal_v} V = {v_nom} V.", {"value": "%d" % s, "nominal_v": "%.1f" % float(cell["nominal_v"]), "v_nom": "%.1f" % float(e["v_nom"])})])
 	if bool(d["protected"]):
-		want.append(["tap_B1", "A balance lead", "One thin wire to every joint, so the BMS can read each cell's voltage (%d leads)." % (s + 1)])
+		want.append(["tap_B1", "A balance lead", I18n.f("One thin wire to every joint, so the BMS can read each cell's voltage ({value} leads).", {"value": "%d" % ((s + 1))})])
 		want.append(["bms", "The BMS", "Watches every cell and the current, and opens the charge or discharge switch when something is out of bounds."])
 		want.append(["ntc_0", "Temperature sensor", "Lithium must not be charged below freezing; the BMS reads these to know."])
 	if not (d["layout"]["terminals"] as Dictionary).is_empty():
 		var tid := "term_pos"
 		if part(tid).is_empty():
 			tid = "post_pos"
-		want.append([tid, "Positive terminal", "Where the pack's %.1f V comes out. Up to %.0f A continuous." % [float(e["v_nom"]), float(e["cont_discharge_a"])]])
+		want.append([tid, "Positive terminal", I18n.f("Where the pack's {v_nom} V comes out. Up to {cont_discharge_a} A continuous.", {"v_nom": "%.1f" % float(e["v_nom"]), "cont_discharge_a": "%.0f" % float(e["cont_discharge_a"])})])
 	if not part("breaker").is_empty():
 		want.append(["breaker", "The breaker", "Opens if the current gets dangerously high, and is the pack's off switch."])
 	var n := 1

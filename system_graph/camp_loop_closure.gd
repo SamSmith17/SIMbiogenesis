@@ -28,9 +28,28 @@ const CLOSERS := {
 	"biomass": ["Garden Plot (50 m²)"],
 	"greywater": ["Greywater Filter"],
 	"blackwater": ["Compost Digester", "IBC Biodigester"],
+	# Typed packaging waste (food/waste realism plan Phase 9): each
+	# material's own machine. These only show where a camp carries the
+	# need (a supply-store camp with an unpack) — habitats never make
+	# typed waste, so ordinary camps are untouched.
+	"pet_waste": ["PP Shredder"],
+	"hdpe_waste": ["PP Shredder"],
+	"film_waste": ["PP Shredder"],
+	"mixed_plastic_waste": ["PP Shredder"],
+	"plastic_waste": ["PP Shredder"],
+	"alu_waste": ["Can Crusher & Baler"],
+	"steel_waste": ["Can Crusher & Baler"],
+	"glass_waste": ["Glass Crusher"],
+	"cardboard_waste": ["Cardboard Shredder"],
+	"paper_waste": ["Cardboard Shredder"],
 }
 const LABELS := {"water": "water", "food": "food", "biomass": "firewood",
-	"greywater": "greywater", "blackwater": "blackwater"}
+	"greywater": "greywater", "blackwater": "blackwater",
+	"pet_waste": "PET bottles", "hdpe_waste": "HDPE plastic",
+	"film_waste": "plastic film", "mixed_plastic_waste": "mixed plastics",
+	"plastic_waste": "waste plastic",
+	"alu_waste": "aluminium cans", "steel_waste": "steel cans",
+	"glass_waste": "glass", "cardboard_waste": "cardboard", "paper_waste": "paper"}
 
 
 ## {kinds: {kind: 0..1}, need: {kind: rate}, local: {kind: rate}, score: 0..1,
@@ -130,7 +149,7 @@ static func suggest(model, comp_id: String, sc: Dictionary = {}) -> Array:
 			if not presets.has(c):
 				presets.append(c)
 		rows.append({"kind": str(k), "closed": f, "presets": presets, "plans": plans,
-			"text": "%s %s inside the camp (%d %% closed)" % [verb, LABELS.get(str(k), str(k)), int(round(f * 100.0))]})
+			"text": I18n.f("{verb} {k} inside the camp ({f} % closed)", {"verb": verb, "k": LABELS.get(str(k), str(k)), "f": "%d" % (int(round(f * 100.0)))})})
 	rows.sort_custom(func(a, b) -> bool: return float(a["closed"]) < float(b["closed"]))
 	return rows
 

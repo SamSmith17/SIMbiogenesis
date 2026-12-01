@@ -42,14 +42,14 @@ static func run(h: Node, shots_dir: String) -> int:
 	fails += await _settle_and_shoot(h, gv, shots_dir, "02_night_side")
 	var sun := gv.sun_direction()
 	fails += _report("night side faces away from the Sun",
-		sun.dot(GlobeMath.to_unit(30.0, 80.0)) < -0.2, "dot %.2f" % sun.dot(GlobeMath.to_unit(30.0, 80.0)))
+		sun.dot(GlobeMath.to_unit(30.0, 80.0)) < -0.2, I18n.f("dot {to_unit}", {"to_unit": "%.2f" % (sun.dot(GlobeMath.to_unit(30.0, 80.0)))}))
 
 	gv.fly_to(MV_LAT, MV_LON, 0.02)
 	var waited := 0
 	while gv.is_flying() and waited < 600:
 		await tree.process_frame
 		waited += 1
-	fails += _report("fly-to arrives", not gv.is_flying(), "%d frames" % waited)
+	fails += _report("fly-to arrives", not gv.is_flying(), I18n.f("{waited} frames", {"waited": "%d" % waited}))
 	var c := gv.center_latlon()
 	fails += _report("fly-to lands on the target",
 		absf(c[0] - MV_LAT) < 1e-3 and absf(c[1] - MV_LON) < 1e-3, "%.5f, %.5f" % [c[0], c[1]])
@@ -66,13 +66,13 @@ static func run(h: Node, shots_dir: String) -> int:
 	var back := gv.pick(sp) if sp != Vector2.INF else PackedFloat64Array()
 	var ok_rt := back.size() == 2 and absf(back[0] - MV_LAT) < 1e-4 and absf(back[1] - MV_LON) < 1e-4
 	fails += _report("lat/lon -> screen -> pick round trip < 1e-4 deg", ok_rt,
-		str(back) if back.size() == 2 else "missed at %s" % str(sp))
+		str(back) if back.size() == 2 else I18n.f("missed at {sp}", {"sp": str(sp)}))
 	# Frame time at the site.
 	var t0 := Time.get_ticks_usec()
 	for _f in 120:
 		await tree.process_frame
 	var ms := float(Time.get_ticks_usec() - t0) / 120000.0
-	fails += _report("site view frame time < 33 ms", ms < 33.0, "%.1f ms" % ms)
+	fails += _report("site view frame time < 33 ms", ms < 33.0, I18n.f("{ms} ms", {"ms": "%.1f" % ms}))
 
 	# Real input on the hub's viewport.
 	var vp := h.get_viewport()
@@ -83,7 +83,7 @@ static func run(h: Node, shots_dir: String) -> int:
 		await tree.process_frame
 	var after := gv.center_latlon()
 	var moved_km := GlobeMath.great_circle_km(before[0], before[1], after[0], after[1])
-	fails += _report("a real drag turns the globe", moved_km > 1.0, "%.2f km" % moved_km)
+	fails += _report("a real drag turns the globe", moved_km > 1.0, I18n.f("{moved_km} km", {"moved_km": "%.2f" % moved_km}))
 	var here := gv.pick(mid - gv.get_global_rect().position)
 	await HarnessInput.click(vp, mid)
 	for _f in 3:
@@ -116,7 +116,7 @@ static func run(h: Node, shots_dir: String) -> int:
 	fails += await _settle_and_shoot(h, gv, shots_dir, "06_pole")
 	var fetch := gv.tile_fetcher()
 	fails += _report("few tile failures", int(fetch.stats.failed) <= 12,
-		"downloaded %d, from disk %d, failed %d" % [int(fetch.stats.downloaded), int(fetch.stats.from_disk), int(fetch.stats.failed)])
+		I18n.f("downloaded {downloaded}, from disk {from_disk}, failed {failed}", {"downloaded": "%d" % int(fetch.stats.downloaded), "from_disk": "%d" % int(fetch.stats.from_disk), "failed": "%d" % int(fetch.stats.failed)}))
 	layer.queue_free()
 	for _f in 3:
 		await tree.process_frame
@@ -201,7 +201,7 @@ static func _run_mode(h: Node, shots_dir: String) -> int:
 	while not gm.globe.has_overlay() and waited < 1200:
 		await tree.process_frame
 		waited += 1
-	fails += _report("mode: the solar zones layer is on", gm.globe.has_overlay(), "%d frames" % waited)
+	fails += _report("mode: the solar zones layer is on", gm.globe.has_overlay(), I18n.f("{waited} frames", {"waited": "%d" % waited}))
 	fails += _report("mode: saved worlds are pins", gm.world_count() > 0, "%d" % gm.world_count())
 	await _settle_and_shoot(h, gm.globe, shots_dir, "07_mode_zones")
 
@@ -220,7 +220,7 @@ static func _run_mode(h: Node, shots_dir: String) -> int:
 		await tree.process_frame
 		waited += 1
 	fails += _report("mode: search flies there", not gm.globe.is_flying()
-		and gm.globe.altitude_km() < 200.0, "%.1f km" % gm.globe.altitude_km())
+		and gm.globe.altitude_km() < 200.0, I18n.f("{altitude_km} km", {"altitude_km": "%.1f" % gm.globe.altitude_km()}))
 	await _settle_and_shoot(h, gm.globe, shots_dir, "08_mode_search")
 
 	# A world pin near the target (the sandbox has the mtvernon world).
@@ -254,7 +254,7 @@ static func _run_mode(h: Node, shots_dir: String) -> int:
 	if ok_card:
 		var ghi := tree.root.get_node_or_null("GhiService")
 		var g := float(ghi.call("ghi_kwh_per_m2_day", gm._sel[0], gm._sel[1])) if ghi != null else NAN
-		zone_ok = gm._card_zone.text.contains("%.1f kWh" % g)
+		zone_ok = gm._card_zone.text.contains(I18n.f("{g} kWh", {"g": "%.1f" % g}))
 	fails += _report("mode: a click on open ground offers Create world here", ok_card, str(gm._sel))
 	fails += _report("mode: the card's kWh is the picker's own number", zone_ok, gm._card_zone.text)
 
@@ -278,7 +278,7 @@ static func _run_mode(h: Node, shots_dir: String) -> int:
 		var fd: Dictionary = f
 		print("    %s %s %s %s %s" % [fd.get("severity", ""), fd.get("kind", ""), str(fd.get("path", "")).get_file(),
 			str(fd.get("text", fd.get("detail", ""))).left(80), str(fd.get("rect", []))])
-	fails += _report("mode: UI audit clean", int(res.get("errors", 0)) == 0, "%d error(s)" % int(res.get("errors", 0)))
+	fails += _report("mode: UI audit clean", int(res.get("errors", 0)) == 0, I18n.f("{errors} error(s)", {"errors": "%d" % (int(res.get("errors", 0)))}))
 	for _i in 3:
 		if not is_instance_valid(gm):
 			break
@@ -327,7 +327,7 @@ static func _run_weather(h: Node, gm: GlobeMode, shots_dir: String) -> int:
 		waited += 1
 	dt = (gm.find_child("DataTimes", true, false) as Label).text
 	fails += _report("wind: the GFS run for the globe's time (12z +3 h)", dt.contains("Wind GFS 2026-03-20 12z +3 h"), dt)
-	fails += _report("wind: streamlines drawn", gm.wind_line_segments() > 10000, "%d segments" % gm.wind_line_segments())
+	fails += _report("wind: streamlines drawn", gm.wind_line_segments() > 10000, I18n.f("{wind_line_segments} segments", {"wind_line_segments": "%d" % gm.wind_line_segments()}))
 	var wt := gm.wind_text(MV_LAT, MV_LON)
 	fails += _report("wind: the hover readout names wind and temperature", wt.contains("m/s from") and wt.contains("°C"), wt)
 	await _click_toggle(vp, gm.find_child("RainToggle", true, false) as CheckBox)
@@ -357,7 +357,7 @@ static func _run_weather(h: Node, gm: GlobeMode, shots_dir: String) -> int:
 		await tree.process_frame
 		waited += 1
 	dt = (gm.find_child("DataTimes", true, false) as Label).text
-	fails += _report("weather: live clouds load at the real time", gm.globe.has_clouds(), "%s (%d frames)" % [dt, waited])
+	fails += _report("weather: live clouds load at the real time", gm.globe.has_clouds(), I18n.f("{dt} ({waited} frames)", {"dt": dt, "waited": "%d" % waited}))
 	fails += _report("weather: back on the everyday imagery", gm.globe.base_layer == "esri", gm.globe.base_layer)
 	gm.globe.look_at_point(10.0, 130.0, 2.6)
 	await _settle_and_shoot(h, gm.globe, shots_dir, "11_mode_live_clouds")
@@ -397,16 +397,16 @@ static func _run_local(h: Node, gm: GlobeMode, shots_dir: String) -> int:
 	while not landed[0] and waited < 1200:
 		await tree.process_frame
 		waited += 1
-	fails += _report("local: fly in lands and then hands over", landed[0], "%d frames" % waited)
+	fails += _report("local: fly in lands and then hands over", landed[0], I18n.f("{waited} frames", {"waited": "%d" % waited}))
 	fails += _report("local: the card stops saying Flying in", not gm._status.text.begins_with("Flying"), gm._status.text)
 	fails += _report("local: it lands low and leaning", gm.globe.altitude_km() < 3.0 and gm.globe.cam_tilt > 40.0,
-		"%.2f km, tilt %.0f" % [gm.globe.altitude_km(), gm.globe.cam_tilt])
+		I18n.f("{altitude_km} km, tilt {cam_tilt}", {"altitude_km": "%.2f" % gm.globe.altitude_km(), "cam_tilt": "%.0f" % gm.globe.cam_tilt}))
 	waited = 0
 	while not gm.globe.drape_on(1) and waited < 600:
 		await tree.process_frame
 		waited += 1
 	fails += _report("local: the world's own photos drape the globe", gm.drape_world() == "48.3252,-122.2469"
-		and gm.globe.drape_on(0) and gm.globe.drape_on(1), "%s (%d frames)" % [gm.drape_world(), waited])
+		and gm.globe.drape_on(0) and gm.globe.drape_on(1), I18n.f("{drape_world} ({waited} frames)", {"drape_world": gm.drape_world(), "waited": "%d" % waited}))
 	await _settle_and_shoot(h, gm.globe, shots_dir, "14_fly_in")
 	gm.globe.cam_tilt = 0.0
 	gm.globe.look_at_point(MV_LAT, MV_LON, 0.0004)
@@ -487,9 +487,8 @@ static func _run_perf(h: Node, gm: GlobeMode) -> int:
 		var vram := float(Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED)) / 1048576.0
 		var tiles := gv.selected_tiles().size()
 		var tex := gv.tile_fetcher().texture_count()
-		var detail := "frame %.1f ms (p95 %.1f), globe GPU %.2f ms, %d tiles, %d textures, VRAM %.0f MB" % [
-			f_med, ft[int(ft.size() * 0.95)], g_med, tiles, tex, vram]
-		fails += _report("perf %s: within budget" % str(v[0]), f_med < PERF_FRAME_MS and g_med < PERF_GPU_MS
+		var detail := I18n.f("frame {f_med} ms (p95 {ft}), globe GPU {g_med} ms, {tiles} tiles, {tex} textures, VRAM {vram} MB", {"f_med": "%.1f" % f_med, "ft": "%.1f" % ft[int(ft.size() * 0.95)], "g_med": "%.2f" % g_med, "tiles": "%d" % tiles, "tex": "%d" % tex, "vram": "%.0f" % vram})
+		fails += _report(I18n.f("perf {value}: within budget", {"value": str(v[0])}), f_med < PERF_FRAME_MS and g_med < PERF_GPU_MS
 			and tiles <= GlobeQuadtree.DEFAULT_MAX_TILES
 			and tex <= GlobeTileFetcher.MAX_TEXTURES + GlobeTileFetcher.DECODES_PER_FRAME and vram < PERF_VRAM_MB, detail)
 	RenderingServer.viewport_set_measure_render_time(rid, false)
@@ -549,7 +548,7 @@ static func _run_cards_aurora(h: Node, gm: GlobeMode, shots_dir: String) -> int:
 	for n in names:
 		longest = maxi(longest, n.length())
 	fails += _report("labels: world pin names are short", not names.is_empty() and longest <= GlobeMode.PIN_NAME_MAX,
-		"%d shown, longest %d: %s" % [names.size(), longest, ", ".join(names)])
+		I18n.f("{names} shown, longest {longest}: {names_2}", {"names": "%d" % names.size(), "longest": "%d" % longest, "names_2": ", ".join(names)}))
 	await _click_toggle(vp, lt)
 	for _f in 3:
 		await tree.process_frame
@@ -614,7 +613,11 @@ static func _run_cards_aurora(h: Node, gm: GlobeMode, shots_dir: String) -> int:
 	gm.select_point(MV_LAT, MV_LON)
 	await tree.process_frame
 	t = gm.layer_text()
-	fails += _report("card: the aurora line says it was overhead", t.contains("Aurora: Kp 8.3") and t.contains("overhead"), t.replace("\n", " | "))
+	# 03:00 UTC is 20:00 at Mount Vernon, an hour and more before magnetic
+	# midnight: the storm is high in the sky there then and overhead later that
+	# night (aurora_sky_check pins 23:30).
+	fails += _report("card: the aurora line says it was seen high or overhead", t.contains("Aurora: Kp 8.3")
+		and (t.contains("overhead") or t.contains("high in the sky")), t.replace("\n", " | "))
 	# Now: OVATION.
 	gm.globe.time_provider = tp
 	waited = 0

@@ -11,7 +11,7 @@ extends SceneTree
 ## Carries EXPECTED_CHECKS (a runtime error aborts a test function while
 ## PASS would still print).
 
-const EXPECTED_CHECKS := 21
+const EXPECTED_CHECKS := 23
 
 var _checks := 0
 var _failed := 0
@@ -123,6 +123,22 @@ func _test_honesty() -> void:
 		ok, "top base %.3f of rim %.3f" % [top, rim])
 	_check("…and the pile really fills most of the bin", top > rim * 0.75,
 		"%.3f" % top)
+	# Every piece stays INSIDE the walls at any spin: the corners of each
+	# item's mesh, transformed, inside the interior plan (flat card boxes
+	# used to poke through the wall).
+	var inside := true
+	var worst := ""
+	for aid in ["card_box_large", "card_box_small", "glass_bottle_750", "pet_bottle_2l"]:
+		for it2 in WasteBinBuilder.layout("w", {aid: 60}, inter, 360.0):
+			var d2 := it2 as Dictionary
+			var xf := d2["xform"] as Transform3D
+			var bb := WasteItemMeshes.mesh(str(d2["mesh_id"])).get_aabb()
+			for ci in 8:
+				var p3: Vector3 = xf * bb.get_endpoint(ci)
+				if absf(p3.x) > float(inter["w"]) * 0.5 + 1e-4 or absf(p3.z) > float(inter["d"]) * 0.5 + 1e-4:
+					inside = false
+					worst = "%s at %s" % [aid, p3]
+	_check("every piece's corners stay inside the walls", inside, worst)
 	# 400 of them = 460 L: past capacity the heap climbs over the rim.
 	var over := WasteBinBuilder.layout("s", {"pet_bottle_500": 400}, inter, 360.0)
 	var any_over := false
@@ -146,6 +162,8 @@ func _test_fallback() -> void:
 	_check("an unknown kind or no kg = an empty pile",
 		WasteBinBuilder.counts_from_kg("steel_waste", 0.0).is_empty()
 			and WasteBinBuilder.counts_from_kg("unobtainium", 3.0).is_empty())
+	_check("an umbrella kind draws as its typed stand-in",
+		int(WasteBinBuilder.counts_from_kg("plastic_waste", 1.8).get("plastic_tray", 0)) == 100)
 	_check("every typed bin kind has a store capacity",
 		WasteBinBuilder.KIND_CAPACITY_KG.size() == 10)
 	var node := WasteBinBuilder.build_node({"kind": "alu_waste"})

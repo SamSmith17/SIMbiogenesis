@@ -178,7 +178,7 @@ func _refresh_status() -> void:
 		var extra := ""
 		for tag in ScadaLogic.tags_used(_block())["writes"]:
 			if notes.has(tag):
-				extra = "  ·  cannot write %s: %s" % [_tag_label(str(tag)), str(notes[tag])]
+				extra = I18n.f("  ·  cannot write {tag}: {tag_2}", {"tag": _tag_label(str(tag)), "tag_2": str(notes[tag])})
 		_status.text = str(s2.get("text", "")) + extra
 
 
@@ -612,7 +612,7 @@ func _add_step() -> void:
 
 
 func _build_step(i: int, s: Dictionary) -> void:
-	_form.add_child(SectionHeader.make("Step %d" % (i + 1)))
+	_form.add_child(SectionHeader.make(I18n.f("Step {value}", {"value": "%d" % ((i + 1))})))
 	var head := HBoxContainer.new()
 	head.add_theme_constant_override("separation", 6)
 	var nm := LineEdit.new()

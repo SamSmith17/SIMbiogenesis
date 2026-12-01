@@ -247,7 +247,7 @@ static func capture_label(c: Dictionary) -> String:
 
 ## Attribution for one capture: Wayback + the release + the capture's provider.
 static func attribution(c: Dictionary) -> String:
-	var s := "Imagery © Esri World Imagery Wayback (release %s)" % str(c.get("release_date", "?"))
+	var s := I18n.f("Imagery © Esri World Imagery Wayback (release {release_date})", {"release_date": str(c.get("release_date", "?"))})
 	if not str(c.get("provider", "")).is_empty():
-		s += ", %s capture %s" % [str(c["provider"]), str(c.get("date", ""))]
+		s += I18n.f(", {provider} capture {date}", {"provider": str(c["provider"]), "date": str(c.get("date", ""))})
 	return s

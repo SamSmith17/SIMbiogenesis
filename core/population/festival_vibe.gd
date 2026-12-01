@@ -74,16 +74,16 @@ static func compute(summaries: Array, queueing: int = 0) -> Dictionary:
 ## One line for a chip: "VIBE ● Pretty Good 0.74 ▲ — 38 queueing at restrooms".
 static func headline(v: Dictionary, trend: float = 0.0) -> String:
 	var arrow := "▲" if trend > TREND_EPS else ("▼" if trend < -TREND_EPS else "")
-	var txt := "VIBE ● %s %.2f %s" % [str(v.get("label", "")), float(v.get("score", 0.0)), arrow]
+	var txt := I18n.f("VIBE ● {label} {score} {arrow}", {"label": str(v.get("label", "")), "score": "%.2f" % (float(v.get("score", 0.0))), "arrow": arrow})
 	var reasons: Array = []
 	var comps: Array = v.get("components", [])
 	if not comps.is_empty():
 		var c: Dictionary = comps[0]
-		reasons.append("%d blocked on %s" % [int(c["people"]), str(c["need"])])
+		reasons.append(I18n.f("{people} blocked on {need}", {"people": "%d" % int(c["people"]), "need": str(c["need"])}))
 	if int(v.get("queueing", 0)) > 0:
-		reasons.append("%d queueing" % int(v["queueing"]))
+		reasons.append(I18n.f("{queueing} queueing", {"queueing": "%d" % int(v["queueing"])}))
 	if int(v.get("departures", 0)) > 0:
-		reasons.append("%d left" % int(v["departures"]))
+		reasons.append(I18n.f("{departures} left", {"departures": "%d" % int(v["departures"])}))
 	if not reasons.is_empty():
 		txt += " — " + ", ".join(reasons)
 	return txt.strip_edges()

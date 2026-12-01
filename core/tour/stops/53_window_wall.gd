@@ -3,6 +3,7 @@ extends TourStop
 
 func _init() -> void:
 	id = "window_wall"
+	added = "2026-10-16"
 	title = "Window Wall"
 	chapter = "Labs"
 	summary = "Several monitors become windows onto the world, with one physically correct view."

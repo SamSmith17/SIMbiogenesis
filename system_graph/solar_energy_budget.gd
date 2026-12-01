@@ -73,9 +73,9 @@ static func compute(model: GraphModel) -> Dictionary:
 ## Human-readable flux string matching PBI display conventions.
 static func format_kw(kw: float) -> String:
 	if kw >= 1000.0:
-		return "%.2f MW" % (kw / 1000.0)
+		return I18n.f("{kw} MW", {"kw": "%.2f" % ((kw / 1000.0))})
 	if kw >= 1.0:
-		return "%.1f kW" % kw
+		return I18n.f("{kw} kW", {"kw": "%.1f" % kw})
 	if kw >= 0.001:
 		return "%.0f W" % (kw * 1000.0)
 	return "0 W"

@@ -229,7 +229,7 @@ static func _sofa(s: Dictionary) -> Dictionary:
 				break
 			shift -= 1.0
 		if sol.is_empty():
-			warnings.append("the back cannot reach its braces at %d°" % int(pd[1]))
+			warnings.append(I18n.f("the back cannot reach its braces at {pd}°", {"pd": "%d" % int(pd[1])}))
 			continue
 		var frames := {}
 		frames["back"] = sol["back"]
@@ -246,8 +246,7 @@ static func _sofa(s: Dictionary) -> Dictionary:
 				{"open": -Y, "pose": pid}))
 		var zp := float(sol["zp"])
 		if zp < deck_z0 + 1.0 or zp > deck_z0 + dd - 12.0:
-			warnings.append("at %d° the back stands %s from the deck's back edge" % [
-				int(pd[1]), FlatpackSpec.fmt_in(zp - deck_z0)])
+			warnings.append(I18n.f("at {pd}° the back stands {deck_z0} from the deck's back edge", {"pd": "%d" % int(pd[1]), "deck_z0": FlatpackSpec.fmt_in(zp - deck_z0)}))
 		poses.append({"id": pid, "label": FlatpackSpec.POSE_LABELS[pid], "frames": frames,
 			"hidden": [], "seat_depth": D + ov - zp})
 		if first_frames.is_empty():

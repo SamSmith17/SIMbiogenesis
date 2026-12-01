@@ -148,7 +148,7 @@ func _draw() -> void:
 			if not bt.is_empty() and bt_room >= 36.0:
 				var bt_fit := _fit(f_text, bt, bt_room, 10)
 				var btw := f_text.get_string_size(bt_fit, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x
-				draw_string(f_text, Vector2(tx + inner_w - btw, ly), bt_fit,
+				draw_string(f_text, Vector2(tx + inner_w - btw, ly), I18n.t(bt_fit),
 						HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(tone.r, tone.g, tone.b, 0.95))
 			# Row 2: value + unit on one baseline.
 			var value := str(td.get("value", "—"))

@@ -169,11 +169,11 @@ static func _checks(s: Dictionary, d: Dictionary) -> Array:
 			worst = str(md["label"])
 	var max_hz := float(board["max_step_hz"])
 	if worst_hz > max_hz:
-		out.append({"level": "error", "text": "%s needs %s steps/s at %.0f mm/s; the %s manages %s. Lower the microsteps, use a bigger pulley or a 32-bit board." % [worst, _khz(worst_hz), max_feed, str(board["label"]), _khz(max_hz)]})
+		out.append({"level": "error", "text": I18n.f("{worst} needs {worst_hz} steps/s at {max_feed} mm/s; the {label} manages {max_hz}. Lower the microsteps, use a bigger pulley or a 32-bit board.", {"worst": worst, "worst_hz": _khz(worst_hz), "max_feed": "%.0f" % max_feed, "label": str(board["label"]), "max_hz": _khz(max_hz)})})
 	elif worst_hz > max_hz * 0.6:
-		out.append({"level": "warn", "text": "%s runs at %s steps/s at full feed, %.0f %% of what the %s can do." % [worst, _khz(worst_hz), 100.0 * worst_hz / max_hz, str(board["label"])]})
+		out.append({"level": "warn", "text": I18n.f("{worst} runs at {worst_hz} steps/s at full feed, {max_hz} % of what the {label} can do.", {"worst": worst, "worst_hz": _khz(worst_hz), "max_hz": "%.0f" % (100.0 * worst_hz / max_hz), "label": str(board["label"])})})
 	else:
-		out.append({"level": "ok", "text": "Step rate: %s at most on %s, the %s can do %s." % [_khz(worst_hz), worst, str(board["label"]), _khz(max_hz)]})
+		out.append({"level": "ok", "text": I18n.f("Step rate: {worst_hz} at most on {worst}, the {label} can do {max_hz}.", {"worst_hz": _khz(worst_hz), "worst": worst, "label": str(board["label"]), "max_hz": _khz(max_hz)})})
 	# Acceleration vs torque, per moving mass.
 	for m in d["motors"]:
 		var md: Dictionary = m
@@ -182,7 +182,7 @@ static func _checks(s: Dictionary, d: Dictionary) -> Array:
 			continue
 		var acc := float(md["accel_capable"])
 		if acc < accel:
-			out.append({"level": "warn" if acc > accel * 0.5 else "error", "text": "%s can give %.1f kg about %.0f mm/s², below the %.0f mm/s² asked for: a lighter head, a bigger motor, or a smaller pulley." % [str(md["label"]), float(md["moving_kg"]), acc, accel]})
+			out.append({"level": "warn" if acc > accel * 0.5 else "error", "text": I18n.f("{label} can give {moving_kg} kg about {acc} mm/s², below the {accel} mm/s² asked for: a lighter head, a bigger motor, or a smaller pulley.", {"label": str(md["label"]), "moving_kg": "%.1f" % float(md["moving_kg"]), "acc": "%.0f" % acc, "accel": "%.0f" % accel})})
 	# Z lifting its load.
 	for m in d["motors"]:
 		var md: Dictionary = m
@@ -190,14 +190,14 @@ static func _checks(s: Dictionary, d: Dictionary) -> Array:
 			var zmass := float(moving["z"])
 			var force := float(md["force_n"])
 			if force < zmass * 9.81 * 1.5:
-				out.append({"level": "error" if force < zmass * 9.81 else "warn", "text": "Z lifts %.1f kg (%.0f N) with %.0f N of usable force: it will skip steps. A finer lead, a bigger motor or more Z motors." % [zmass, zmass * 9.81, force]})
+				out.append({"level": "error" if force < zmass * 9.81 else "warn", "text": I18n.f("Z lifts {zmass} kg ({zmass_2} N) with {force} N of usable force: it will skip steps. A finer lead, a bigger motor or more Z motors.", {"zmass": "%.1f" % zmass, "zmass_2": "%.0f" % (zmass * 9.81), "force": "%.0f" % force})})
 			else:
-				out.append({"level": "ok", "text": "Z lifts %.1f kg with %.0f N in hand (%.0f N needed)." % [zmass, force, zmass * 9.81]})
+				out.append({"level": "ok", "text": I18n.f("Z lifts {zmass} kg with {force} N in hand ({zmass_2} N needed).", {"zmass": "%.1f" % zmass, "force": "%.0f" % force, "zmass_2": "%.0f" % (zmass * 9.81)})})
 			var z_dr := GantryLabParts.drive(str(s["axis"]["z"]["drive"]))
 			if str(s["axis"]["z"]["drive"]) == "leadscrew_t8_8" and zmass > 4.0:
-				out.append({"level": "warn", "text": "A 4-start Tr8×8 screw back-drives: the %.1f kg %s sinks when the motors are off. Tr8×2, a worm, or a brake." % [zmass, "bed" if kin != "bedslinger" else "X beam"]})
+				out.append({"level": "warn", "text": I18n.f("A 4-start Tr8×8 screw back-drives: the {zmass} kg {kin} sinks when the motors are off. Tr8×2, a worm, or a brake.", {"zmass": "%.1f" % zmass, "kin": "bed" if kin != "bedslinger" else "X beam"})})
 			if str(z_dr["kind"]) == "belt" and kin != "corexz":
-				out.append({"level": "warn", "text": "A belt-driven Z holds the %.1f kg %s on the motors alone; they drop it when powered down." % [zmass, "bed"]})
+				out.append({"level": "warn", "text": I18n.f("A belt-driven Z holds the {zmass} kg {value} on the motors alone; they drop it when powered down.", {"zmass": "%.1f" % zmass, "value": "bed"})})
 	# Belt stretch under the acceleration force on the moving mass.
 	var x_dr := GantryLabParts.drive(str(s["axis"]["x"]["drive"]))
 	if str(x_dr["kind"]) == "belt":
@@ -208,13 +208,13 @@ static func _checks(s: Dictionary, d: Dictionary) -> Array:
 		var stretch := GantryLabKinematics.belt_stretch_mm(x_dr, f_n, span_m)
 		var tol := sag_tol_mm(s)
 		if stretch > tol:
-			out.append({"level": "warn", "text": "The %s stretches %.2f mm under %.0f N of acceleration over %.1f m of belt: ringing and corner bulge. A wider belt, less acceleration, or input shaping." % [str(x_dr["label"]), stretch, f_n, span_m]})
+			out.append({"level": "warn", "text": I18n.f("The {label} stretches {stretch} mm under {f_n} N of acceleration over {span_m} m of belt: ringing and corner bulge. A wider belt, less acceleration, or input shaping.", {"label": str(x_dr["label"]), "stretch": "%.2f" % stretch, "f_n": "%.0f" % f_n, "span_m": "%.1f" % span_m})})
 		else:
-			var stretch_txt := ("%.0f µm" % (stretch * 1000.0)) if stretch < 0.1 else ("%.2f mm" % stretch)
-			out.append({"level": "ok", "text": "Belt stretch %s under %.0f N on %.1f m of %s." % [stretch_txt, f_n, span_m, str(x_dr["label"])]})
+			var stretch_txt := ("%.0f µm" % (stretch * 1000.0)) if stretch < 0.1 else (I18n.f("{stretch} mm", {"stretch": "%.2f" % stretch}))
+			out.append({"level": "ok", "text": I18n.f("Belt stretch {stretch} under {f_n} N on {span_m} m of {label}.", {"stretch": stretch_txt, "f_n": "%.0f" % f_n, "span_m": "%.1f" % span_m, "label": str(x_dr["label"])})})
 		var hz := float(d["stats"]["ringing_hz"])
 		if hz > 0.0:
-			out.append({"level": "ok", "text": "The toolhead rings at about %.0f Hz on its belts — the frequency input shaping is tuned to." % hz})
+			out.append({"level": "ok", "text": I18n.f("The toolhead rings at about {hz} Hz on its belts — the frequency input shaping is tuned to.", {"hz": "%.0f" % hz})})
 	# Gantry sag: the X beam simply supported, carriage weight + cutting force at mid-span.
 	var cut_n := float(CUT_FORCE_N.get(str(s["tool"]["id"]), 0.0))
 	var span_x := float(lay["spans"].get("x_beam_m", 0.0))
@@ -226,24 +226,24 @@ static func _checks(s: Dictionary, d: Dictionary) -> Array:
 		var sag := GantryLabKinematics.beam_sag_m(f_n, span_x, i_m4) * 1000.0
 		var tol := sag_tol_mm(s)
 		if sag > tol:
-			out.append({"level": "warn" if sag < tol * 4.0 else "error", "text": "The %.2f m %s X beam sags %.2f mm under %.0f N at mid-span (tolerance %.2f mm): a deeper profile (2060, C-Beam) or a shorter span." % [span_x, str(GantryLabParts.profile(gf)["label"]), sag, f_n, tol]})
+			out.append({"level": "warn" if sag < tol * 4.0 else "error", "text": I18n.f("The {span_x} m {label} X beam sags {sag} mm under {f_n} N at mid-span (tolerance {tol} mm): a deeper profile (2060, C-Beam) or a shorter span.", {"span_x": "%.2f" % span_x, "label": str(GantryLabParts.profile(gf)["label"]), "sag": "%.2f" % sag, "f_n": "%.0f" % f_n, "tol": "%.2f" % tol})})
 		else:
-			var sag_txt := ("%.0f µm" % (sag * 1000.0)) if sag < 0.1 else ("%.2f mm" % sag)
-			out.append({"level": "ok", "text": "X beam sag %s under %.0f N over %.2f m of %s." % [sag_txt, f_n, span_x, str(GantryLabParts.profile(gf)["label"])]})
+			var sag_txt := ("%.0f µm" % (sag * 1000.0)) if sag < 0.1 else (I18n.f("{sag} mm", {"sag": "%.2f" % sag}))
+			out.append({"level": "ok", "text": I18n.f("X beam sag {sag} under {f_n} N over {span_x} m of {label}.", {"sag": sag_txt, "f_n": "%.0f" % f_n, "span_x": "%.2f" % span_x, "label": str(GantryLabParts.profile(gf)["label"])})})
 	if kin == "router":
 		var pf := str(s["frame"]["profile"])
 		var span_y := float(lay["spans"].get("y_rail_m", 0.0))
 		var f_n := float(moving["y"]) * 9.81 * 0.5 + cut_n * 0.5
 		var sag := GantryLabKinematics.beam_sag_m(f_n, span_y, GantryLabParts.profile_i_m4(pf, true)) * 1000.0
 		if sag > 0.05:
-			out.append({"level": "warn", "text": "Each %.2f m %s Y rail sags %.2f mm under half the gantry: add a mid-span leg or use C-Beam." % [span_y, str(GantryLabParts.profile(pf)["label"]), sag]})
+			out.append({"level": "warn", "text": I18n.f("Each {span_y} m {label} Y rail sags {sag} mm under half the gantry: add a mid-span leg or use C-Beam.", {"span_y": "%.2f" % span_y, "label": str(GantryLabParts.profile(pf)["label"]), "sag": "%.2f" % sag})})
 		var z_col := float(lay["spans"].get("z_col_m", 0.3))
 		var gf := str(s["frame"]["gantry_profile"])
 		var tip := GantryLabKinematics.cantilever_sag_m(cut_n, z_col, GantryLabParts.profile_i_m4(gf, false)) * 1000.0
 		if tip > 0.05:
-			out.append({"level": "warn", "text": "The gantry uprights flex %.2f mm at the cutter under %.0f N of cutting force: brace them, or shorten the Z (%.0f mm of clearance is generous)." % [tip, cut_n, vz]})
+			out.append({"level": "warn", "text": I18n.f("The gantry uprights flex {tip} mm at the cutter under {cut_n} N of cutting force: brace them, or shorten the Z ({vz} mm of clearance is generous).", {"tip": "%.2f" % tip, "cut_n": "%.0f" % cut_n, "vz": "%.0f" % vz})})
 		if str(s["axis"]["x"]["guide"]) == "v_wheel" and cut_n >= 100.0:
-			out.append({"level": "warn", "text": "A %s on V-wheels chatters: linear rails (HGR15) for aluminium." % str(tool["label"])})
+			out.append({"level": "warn", "text": I18n.f("A {label} on V-wheels chatters: linear rails (HGR15) for aluminium.", {"label": str(tool["label"])})})
 	# Lead-screw whip.
 	for m in d["motors"]:
 		var md: Dictionary = m
@@ -253,54 +253,54 @@ static func _checks(s: Dictionary, d: Dictionary) -> Array:
 			if kin == "router" and str(md["key"]) == "z":
 				want = minf(max_feed, z_feed_mm_s(s))
 			if sc < want:
-				out.append({"level": "warn", "text": "%s's %s whips past %.0f mm/s (critical speed); you asked for %.0f. A bigger screw, a shorter axis or a belt." % [str(md["label"]), str(md["drive"]), sc, want]})
+				out.append({"level": "warn", "text": I18n.f("{label}'s {drive} whips past {sc} mm/s (critical speed); you asked for {want}. A bigger screw, a shorter axis or a belt.", {"label": str(md["label"]), "drive": str(md["drive"]), "sc": "%.0f" % sc, "want": "%.0f" % want})})
 	# Resolution vs the tool.
 	var res_worst := 0.0
 	for m in d["motors"]:
 		res_worst = maxf(res_worst, float((m as Dictionary)["resolution_um"]))
 	var nozzle_um := float(tool["nozzle_mm"]) * 1000.0
 	if res_worst > nozzle_um * 0.25:
-		out.append({"level": "warn", "text": "Coarsest motor step %.0f µm against a %.0f µm line: more microsteps or a finer drive." % [res_worst, nozzle_um]})
+		out.append({"level": "warn", "text": I18n.f("Coarsest motor step {res_worst} µm against a {nozzle_um} µm line: more microsteps or a finer drive.", {"res_worst": "%.0f" % res_worst, "nozzle_um": "%.0f" % nozzle_um})})
 	else:
-		out.append({"level": "ok", "text": "Finest commandable move %.1f µm; the line is %.0f µm wide." % [res_worst, nozzle_um]})
+		out.append({"level": "ok", "text": I18n.f("Finest commandable move {res_worst} µm; the line is {nozzle_um} µm wide.", {"res_worst": "%.1f" % res_worst, "nozzle_um": "%.0f" % nozzle_um})})
 	# Delta geometry.
 	if kin == "delta":
 		var r: Dictionary = d["stats"]["delta"]
 		var need := vx * 0.5
 		if float(r["reach_mm"]) < need:
-			out.append({"level": "error", "text": "The arms reach %.0f mm from the centre with every arm ≥ %.0f° above horizontal; the bed asks for %.0f. Longer arms or a smaller delta radius." % [float(r["reach_mm"]), GantryLabKinematics.DELTA_MIN_ARM_DEG, need]})
+			out.append({"level": "error", "text": I18n.f("The arms reach {reach_mm} mm from the centre with every arm ≥ {delta_min_arm_deg}° above horizontal; the bed asks for {need}. Longer arms or a smaller delta radius.", {"reach_mm": "%.0f" % float(r["reach_mm"]), "delta_min_arm_deg": "%.0f" % GantryLabKinematics.DELTA_MIN_ARM_DEG, "need": "%.0f" % need})})
 		else:
-			out.append({"level": "ok", "text": "Arms reach %.0f mm (bed radius %.0f), %.0f° at the centre; the arms cost %.0f mm of tower height." % [float(r["reach_mm"]), need, float(r["centre_arm_deg"]), float(r["arm_lost_mm"])]})
+			out.append({"level": "ok", "text": I18n.f("Arms reach {reach_mm} mm (bed radius {need}), {centre_arm_deg}° at the centre; the arms cost {arm_lost_mm} mm of tower height.", {"reach_mm": "%.0f" % float(r["reach_mm"]), "need": "%.0f" % need, "centre_arm_deg": "%.0f" % float(r["centre_arm_deg"]), "arm_lost_mm": "%.0f" % float(r["arm_lost_mm"])})})
 		var ratio := float(s["delta"]["arm_mm"]) / maxf(float(r["delta_radius_mm"]), 1.0)
 		if ratio < 1.4 or ratio > 2.4:
-			out.append({"level": "warn", "text": "Arm length is %.2f × the delta radius; 1.5–2.0 keeps the effector stiff across the bed." % ratio})
+			out.append({"level": "warn", "text": I18n.f("Arm length is {ratio} × the delta radius; 1.5–2.0 keeps the effector stiff across the bed.", {"ratio": "%.2f" % ratio})})
 	# H-bot racking.
 	if kin == "hbot":
 		var f_n := float(moving["y"]) * accel * 0.001
 		var nm := GantryLabKinematics.hbot_racking_nm(f_n, vx * 0.001 + 0.2)
 		if nm > 1.5:
-			out.append({"level": "warn", "text": "An X move twists the H-bot gantry with %.1f N·m: either stiff Y rails (MGN12 on both sides) or CoreXY, whose two belts cancel it." % nm})
+			out.append({"level": "warn", "text": I18n.f("An X move twists the H-bot gantry with {nm} N·m: either stiff Y rails (MGN12 on both sides) or CoreXY, whose two belts cancel it.", {"nm": "%.1f" % nm})})
 		else:
-			out.append({"level": "ok", "text": "H-bot racking %.2f N·m: fine at this size and acceleration." % nm})
+			out.append({"level": "ok", "text": I18n.f("H-bot racking {nm} N·m: fine at this size and acceleration.", {"nm": "%.2f" % nm})})
 	# Driver count.
 	var need_drivers := int(d["bom"]["motors"])
 	if need_drivers > int(board["drivers"]):
-		out.append({"level": "error", "text": "%d motors on a board with %d driver slots (%s)." % [need_drivers, int(board["drivers"]), str(board["label"])]})
+		out.append({"level": "error", "text": I18n.f("{need_drivers} motors on a board with {drivers} driver slots ({label}).", {"need_drivers": "%d" % need_drivers, "drivers": "%d" % int(board["drivers"]), "label": str(board["label"])})})
 	# Voltage.
 	if int(e["volts"]) == 12 and max_feed > 120.0:
-		out.append({"level": "warn", "text": "12 V runs out of torque above ~120 mm/s (the motor's inductance limits the current rise); 24 V for %.0f mm/s." % max_feed})
+		out.append({"level": "warn", "text": I18n.f("12 V runs out of torque above ~120 mm/s (the motor's inductance limits the current rise); 24 V for {max_feed} mm/s.", {"max_feed": "%.0f" % max_feed})})
 	# Bed slinger inertia.
 	if kin == "bedslinger" and vy > 300.0:
-		out.append({"level": "warn", "text": "A %.0f mm bed-slinger throws %.1f kg of bed on every Y move; past 300 mm the inertia wins — consider CoreXY." % [vy, float(moving["y"])]})
+		out.append({"level": "warn", "text": I18n.f("A {vy} mm bed-slinger throws {y} kg of bed on every Y move; past 300 mm the inertia wins — consider CoreXY.", {"vy": "%.0f" % vy, "y": "%.1f" % float(moving["y"])})})
 	# Frame profile vs size.
 	var pf := str(s["frame"]["profile"])
 	if pf == "2020" and maxf(vx, vy) > 350.0:
-		out.append({"level": "warn", "text": "2020 over %.0f mm twists; 2040 on the long edges, or 4040." % maxf(vx, vy)})
+		out.append({"level": "warn", "text": I18n.f("2020 over {vy} mm twists; 2040 on the long edges, or 4040.", {"vy": "%.0f" % maxf(vx, vy)})})
 	# Tool feed.
 	if max_feed > float(tool["max_feed_mm_s"]):
-		out.append({"level": "ok", "text": "The %s itself tops out near %.0f mm/s; the machine's %.0f mm/s is for travel moves." % [str(tool["label"]), float(tool["max_feed_mm_s"]), max_feed]})
+		out.append({"level": "ok", "text": I18n.f("The {label} itself tops out near {max_feed_mm_s} mm/s; the machine's {max_feed} mm/s is for travel moves.", {"label": str(tool["label"]), "max_feed_mm_s": "%.0f" % float(tool["max_feed_mm_s"]), "max_feed": "%.0f" % max_feed})})
 	# Power.
-	out.append({"level": "ok", "text": "Draws %.0f W flat out: motors %.0f W, %s %.0f W, bed %.0f W." % [float(d["bom"]["watts"]), float(d["bom"]["motor_watts"]), str(tool["label"]), float(tool["watts"]), float(d["bom"]["bed_watts"])]})
+	out.append({"level": "ok", "text": I18n.f("Draws {watts} W flat out: motors {motor_watts} W, {label} {watts_2} W, bed {bed_watts} W.", {"watts": "%.0f" % float(d["bom"]["watts"]), "motor_watts": "%.0f" % float(d["bom"]["motor_watts"]), "label": str(tool["label"]), "watts_2": "%.0f" % float(tool["watts"]), "bed_watts": "%.0f" % float(d["bom"]["bed_watts"])})})
 	# The assembly: mates that do not hold, parts that collide through the
 	# travel, belts that cross or run through parts.
 	if lay.has("assembly"):
@@ -373,7 +373,7 @@ static func graph_preset(s: Dictionary, d: Dictionary) -> Dictionary:
 		"job_material_qty": 0.0, "job_energy_kwh": 0.0, "job_progress": 0.0,
 		"job_part_id": "", "job_part_label": "", "job_part_count": 1,
 		"print_mesh_path": "", "print_offset_x": 0.0, "print_offset_z": 0.0, "print_scale": 1.0,
-		"daily_note": "%s. Designed in the gantry lab; load G-code here or send a job from the lab's Simulate tab." % GantryLabSpec.describe(s),
+		"daily_note": I18n.f("{describe}. Designed in the gantry lab; load G-code here or send a job from the lab's Simulate tab.", {"describe": GantryLabSpec.describe(s)}),
 		"inputs": inputs,
 		"outputs": [{"kind": "finished_part", "rate": 0.0, "unit": "units/h"}],
 		"model_id": "gantry_machine",
@@ -396,7 +396,7 @@ static func parts_for_packing(d: Dictionary) -> Array:
 			continue
 		var w := maxf(float(pf.get("w_mm", 20.0)) * 0.001, 0.01)
 		var h := maxf(float(pf.get("h_mm", 20.0)) * 0.001, 0.01)
-		out.append(PackKitter.part("%s × %d mm" % [str(pf.get("label", "Extrusion")), int(c["len_mm"])],
+		out.append(PackKitter.part(I18n.f("{label} × {len_mm} mm", {"label": str(pf.get("label", "Extrusion")), "len_mm": "%d" % int(c["len_mm"])}),
 			"stick", l, w, h, float(pf.get("kg_m", 0.5)) * l, q, {"group": "extrusion"}))
 	for r in bom.get("rows", []):
 		var cat := str(r.get("cat", ""))

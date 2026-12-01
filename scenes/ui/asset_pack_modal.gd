@@ -463,7 +463,7 @@ func _refresh_totals() -> void:
 	var parts := int(ceil(float(bytes) / float(AssetPackFormat.PART_MAX_BYTES)))
 	var txt := "%s · %s" % [UiText.count(worlds, "world"), AssetPackFormat.human_size(bytes)]
 	if parts > 1:
-		txt += " · saved as %d files (send all of them)" % parts
+		txt += I18n.f(" · saved as {parts} files (send all of them)", {"parts": "%d" % parts})
 	_total_lbl.text = txt
 	if _export_btn != null and is_instance_valid(_export_btn):
 		_export_btn.disabled = bytes <= 0
@@ -512,7 +512,7 @@ func _start_export(path: String) -> void:
 	var resolved := _catalog.resolve(_sel)
 	var meta := AssetPackWriter.build_meta(resolved, creator)
 	var entries: Array = resolved["entries"]
-	_show_progress("Packing %s…" % AssetPackFormat.human_size(int(resolved["bytes"])))
+	_show_progress(I18n.f("Packing {bytes}…", {"bytes": AssetPackFormat.human_size(int(resolved["bytes"]))}))
 	_job.set_meta("kind", "export")
 	_job.start(func(prog: AssetPackProgress) -> Variant:
 		return AssetPackWriter.write(p, entries, meta, prog))
@@ -522,12 +522,11 @@ func _export_done(r: Dictionary) -> void:
 	_clear(_done_box)
 	if not bool(r.get("ok", false)):
 		_done_box.add_child(_alert(AlertBanner.ERROR if str(r.get("error", "")) != "Cancelled" else AlertBanner.INFO,
-			"Not saved: %s" % str(r.get("error", "unknown error"))))
+			I18n.f("Not saved: {error}", {"error": str(r.get("error", "unknown error"))})))
 		_set_view(View.DONE)
 		return
 	var parts: Array = r.get("parts", [])
-	_done_box.add_child(_alert(AlertBanner.OK, "Saved %s (%s)." % [UiText.count(parts.size(), "file"),
-		AssetPackFormat.human_size(int(r.get("bytes", 0)))]))
+	_done_box.add_child(_alert(AlertBanner.OK, I18n.f("Saved {parts} ({bytes}).", {"parts": UiText.count(parts.size(), "file"), "bytes": AssetPackFormat.human_size(int(r.get("bytes", 0)))})))
 	for pth in parts:
 		var l := Label.new()
 		l.text = ProjectSettings.globalize_path(str(pth))
@@ -585,7 +584,7 @@ func _open_pack(path: String) -> void:
 	_show_tab(View.IMPORT)
 	var box: VBoxContainer = _boxes[View.IMPORT]
 	_clear(box)
-	box.add_child(_muted("Reading %s…" % path.get_file()))
+	box.add_child(_muted(I18n.f("Reading {file}…", {"file": path.get_file()})))
 	_job.set_meta("kind", "read")
 	_job.start(func(_p: AssetPackProgress) -> Variant:
 		return AssetPackReader.open(path))
@@ -698,7 +697,7 @@ func _import_world_row(w: Dictionary) -> Control:
 	if site != nm.text:
 		bits.append(site)
 	if hours >= 0.1:
-		bits.append("%.1f h played" % hours)
+		bits.append(I18n.f("{hours} h played", {"hours": "%.1f" % hours}))
 	if not bits.is_empty():
 		var sub := _muted(" · ".join(PackedStringArray(bits)))
 		sub.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -749,15 +748,15 @@ func _install_done(_extract_result: Variant) -> void:
 	_clear(_done_box)
 	if not bool(r.get("ok", false)):
 		_done_box.add_child(_alert(AlertBanner.ERROR if str(r.get("error", "")) != "Cancelled" else AlertBanner.INFO,
-			"Not installed: %s" % str(r.get("error", "unknown error"))))
+			I18n.f("Not installed: {error}", {"error": str(r.get("error", "unknown error"))})))
 		_set_view(View.DONE)
 		return
 	get_tree().call_group("world_list_listeners", "refresh_world_list")
 	var lines: Array[String] = []
 	var worlds: Array = r.get("worlds", [])
-	lines.append("Installed %s." % UiText.count(worlds.size(), "world"))
+	lines.append(I18n.f("Installed {worlds}.", {"worlds": UiText.count(worlds.size(), "world")}))
 	if int(r.get("catalog_added", 0)) > 0:
-		lines.append("%s added to your library." % UiText.count(int(r["catalog_added"]), "model"))
+		lines.append(I18n.f("{catalog_added} added to your library.", {"catalog_added": UiText.count(int(r["catalog_added"]), "model")}))
 	if int(r.get("kept_both", 0)) > 0:
 		lines.append("%s you both had but that differ: theirs were saved beside yours." \
 			% UiText.count(int(r["kept_both"]), "file"))
@@ -765,8 +764,7 @@ func _install_done(_extract_result: Variant) -> void:
 		lines.append("Kept your own %s (their worlds still carry their copy)." \
 			% UiText.count(int(r["kept_yours"]), "preset library", "preset libraries"))
 	if int(r.get("settings", 0)) > 0:
-		lines.append("Applied %s; your previous ones are in %s." % [UiText.count(int(r["settings"]), "settings file"),
-			ProjectSettings.globalize_path(str(r.get("backup_dir", "")))])
+		lines.append(I18n.f("Applied {settings}; your previous ones are in {backup_dir}.", {"settings": UiText.count(int(r["settings"]), "settings file"), "backup_dir": ProjectSettings.globalize_path(str(r.get("backup_dir", "")))}))
 	_done_box.add_child(_alert(AlertBanner.OK, " ".join(PackedStringArray(lines))))
 	var damaged: Array = r.get("damaged", [])
 	if not damaged.is_empty():

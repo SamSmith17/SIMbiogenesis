@@ -132,7 +132,7 @@ static func _judge(r: Dictionary) -> void:
 		score += 50.0
 	elif float(r["soc"]) >= 0.0 and float(r["soc"]) < SOC_WARN:
 		level = _worse(level, "warn")
-		reasons.append("battery %d %%" % int(round(float(r["soc"]) * 100.0)))
+		reasons.append(I18n.f("battery {soc} %", {"soc": "%d" % (int(round(float(r["soc"]) * 100.0)))}))
 		score += 10.0 + (SOC_WARN - float(r["soc"])) * 50.0
 	for pair: Array in [["water", "water_days"], ["food", "food_days"]]:
 		var d := float(r[pair[1]])
@@ -199,8 +199,8 @@ static func fmt_days(d: float) -> String:
 	if d < 0.1:
 		return "empty"
 	if d < 1.0:
-		return "%d h left" % int(round(d * 24.0))
-	return "%.1f days" % d
+		return I18n.f("{d} h left", {"d": "%d" % (int(round(d * 24.0)))})
+	return I18n.f("{d} days", {"d": "%.1f" % d})
 
 
 ## "full now", "full in 5 h", "full in 2.4 days", "room to spare".
@@ -210,8 +210,8 @@ static func fmt_full(d: float) -> String:
 	if d < 0.05:
 		return "full now"
 	if d < 1.0:
-		return "full in %d h" % maxi(1, int(round(d * 24.0)))
-	return "full in %.1f days" % d
+		return I18n.f("full in {d} h", {"d": "%d" % (maxi(1, int(round(d * 24.0))))})
+	return I18n.f("full in {d} days", {"d": "%.1f" % d})
 
 
 static func sorted(rows: Array, key: String, descending: bool = true) -> Array:

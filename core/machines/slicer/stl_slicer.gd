@@ -74,7 +74,7 @@ const MIN_LOOP_W := 1.5
 static func slice_file(path: String, settings: Dictionary = {}) -> Dictionary:
 	var tris := StlLoader.load_triangles(path)
 	if tris.is_empty():
-		return {"ok": false, "error": "no triangles in %s" % path.get_file()}
+		return {"ok": false, "error": I18n.f("no triangles in {file}", {"file": path.get_file()})}
 	return slice_triangles(tris, settings)
 
 
@@ -212,8 +212,7 @@ static func slice_triangles(tris: Array, settings_in: Dictionary = {}) -> Dictio
 			# Never a partial print: the whole height or nothing, with the
 			# numbers that say what to change.
 			var est := int(float(em.moves.size()) * float(n_layers) / float(li + 1))
-			return {"ok": false, "too_many_moves": true, "error": "this print needs about %s moves (the limit is %s) — raise the layer height or the line width, lower the infill, or scale it down" % [
-				UiText.thousands(est), UiText.thousands(max_moves)]}
+			return {"ok": false, "too_many_moves": true, "error": I18n.f("this print needs about {est} moves (the limit is {max_moves}) — raise the layer height or the line width, lower the infill, or scale it down", {"est": UiText.thousands(est), "max_moves": UiText.thousands(max_moves)})}
 	if progress.is_valid():
 		progress.call(1.0)
 	if em.moves.is_empty():

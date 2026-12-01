@@ -290,12 +290,16 @@ func _make_card(def: ChallengeDef, lat_lon: Dictionary, active_id: String) -> Pa
 	title.add_theme_font_size_override("font_size", UITheme.FONT_MD)
 	head.add_child(title)
 
+	# F-022: a pre-baked challenge runs at the world's sim detail, so its best
+	# is that tier's board; a realtime one runs live (Full).
+	var rank := _board_rank(def)
 	var best := HighScoreStoreScript.best_score(
 			float(lat_lon.get("lat", 0.0)),
 			float(lat_lon.get("lon", 0.0)),
-			def.id)
+			def.id, rank)
 	var best_lbl := Label.new()
-	best_lbl.text = ("Best: %s" % UiText.thousands(int(round(best)))) if best > 0.01 else "Best: —"
+	var board := "" if rank == SimFidelity.FULL else " (%s)" % SimFidelity.label(rank)
+	best_lbl.text = (I18n.f("Best{board}: {best}", {"board": board, "best": UiText.thousands(int(round(best)))})) 		if best > 0.01 else I18n.f("Best{board}: —", {"board": board})
 	best_lbl.add_theme_color_override("font_color", C_TEXT_M)
 	best_lbl.add_theme_font_size_override("font_size", UITheme.FONT_XS)
 	head.add_child(best_lbl)
@@ -362,18 +366,18 @@ func _build_result_content(challenge_id: String, won: bool, payload: Dictionary)
 		if bool(payload.get("new_best", false)):
 			lines.append("[center][color=#26e577]New personal best![/color][/center]")
 		lines.append("")
-		lines.append("Mean closure: [b]%.0f%%[/b]" % (float(metrics.get("mean_closure_pct", 0.0)) * 100.0))
-		lines.append("Autonomy: [b]%.1f[/b] person-days" % float(metrics.get("autonomy_person_days", 0.0)))
+		lines.append(I18n.f("Mean closure: [b]{mean_closure_pct}%[/b]", {"mean_closure_pct": "%.0f" % ((float(metrics.get("mean_closure_pct", 0.0)) * 100.0))}))
+		lines.append(I18n.f("Autonomy: [b]{autonomy_person_days}[/b] person-days", {"autonomy_person_days": "%.1f" % (float(metrics.get("autonomy_person_days", 0.0)))}))
 		if payload.has("utilization_pct"):
 			lines.append("PV utilization: [b]%.0f%%[/b] of what the sky offered" %
 				float(payload.get("utilization_pct", 0.0)))
 		if int(payload.get("attempts", 0)) > 1:
-			lines.append("Cleared on attempt [b]%d[/b]" % int(payload.get("attempts", 1)))
+			lines.append(I18n.f("Cleared on attempt [b]{attempts}[/b]", {"attempts": "%d" % (int(payload.get("attempts", 1)))}))
 	else:
 		var reason := str(payload.get("reason", ""))
 		lines.append(ChallengeDefScript.reason_label(reason))
 		if metrics.has("mean_closure_pct"):
-			lines.append("Closure at fail: %.0f%%" % (float(metrics.get("mean_closure_pct", 0.0)) * 100.0))
+			lines.append(I18n.f("Closure at fail: {mean_closure_pct}%", {"mean_closure_pct": "%.0f" % ((float(metrics.get("mean_closure_pct", 0.0)) * 100.0))}))
 		if def != null and def.is_prebake():
 			lines.append("")
 			lines.append("[color=#94a3b8]The timeline is parked at the breakpoint. " +
@@ -452,6 +456,17 @@ func _set_picker_visible(on: bool) -> void:
 		UiFit.keep_fitted(_panel, PANEL_SIZE)
 
 
+func _board_rank(def: ChallengeDef) -> String:
+	if def == null or not def.is_prebake():
+		return SimFidelity.FULL
+	if _main_node == null:
+		_main_node = _timeline.get("_main") if _timeline != null else null
+	var gv: Node = _main_node.find_child("SystemGraphView", true, false) if _main_node != null else null
+	if gv == null or not gv.has_method("sim_fidelity"):
+		return SimFidelity.FULL
+	return str(SimFidelity.stamp_for(str(gv.call("sim_fidelity")), gv.call("sim_fidelity_custom"), "challenge")["rank"])
+
+
 func _runner() -> Node:
 	if _main_node == null:
 		_main_node = _timeline.get("_main") if _timeline != null else null
@@ -479,7 +494,7 @@ static func _format_duration(hours: float) -> String:
 
 static func _win_hint(def: ChallengeDef) -> String:
 	if def.min_water_closure_pct > 0.0:
-		return "Win: water closure ≥ %.0f%%" % (def.min_water_closure_pct * 100.0)
+		return I18n.f("Win: water closure ≥ {min_water_closure_pct}%", {"min_water_closure_pct": "%.0f" % ((def.min_water_closure_pct * 100.0))})
 	if def.track_ac_availability:
 		return "Win: keep AC up · no starvation"
 	if not def.fail_on_kinds.is_empty():

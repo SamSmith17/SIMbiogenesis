@@ -235,17 +235,16 @@ static func checks(s: Dictionary, fr: Dictionary, beds: Array, barrels: Dictiona
 			need = maxf(need, float(s["lights"]["hang_m"]) + 0.1)
 		if float(bd["headroom_m"]) < need:
 			out.append({"level": "warn", "ids": [str(bd["id"])],
-				"text": "Bed %s: %.1f m over the soil at its low side, its crops want %.1f m." % [
-					str(bd["id"]), float(bd["headroom_m"]), need],
+				"text": I18n.f("Bed {id}: {headroom_m} m over the soil at its low side, its crops want {need} m.", {"id": str(bd["id"]), "headroom_m": "%.1f" % float(bd["headroom_m"]), "need": "%.1f" % need}),
 				"why": "Tall crops and light racks need clear air under the glazing; move tall crops to the middle or raise the eaves."})
 		if bool(bd.get("gantry", false)):
 			if str(bd["kind"]) == "rect" and float(bd["length_m"]) > GANTRY_MAX_LEN + 0.01:
 				out.append({"level": "warn", "ids": [str(bd["id"])],
-					"text": "Bed %s is longer than a FarmBot track (12 m)." % str(bd["id"]),
+					"text": I18n.f("Bed {id} is longer than a FarmBot track (12 m).", {"id": str(bd["id"])}),
 					"why": "FarmBot sells tracks up to the Genesis XL; longer beds need two gantries."})
 			if float(bd["width_m"]) < GANTRY_MIN_W:
 				out.append({"level": "warn", "ids": [str(bd["id"])],
-					"text": "Bed %s is too narrow for a gantry." % str(bd["id"]),
+					"text": I18n.f("Bed {id} is too narrow for a gantry.", {"id": str(bd["id"])}),
 					"why": "The gantry's cross slide needs at least 0.6 m between its tracks."})
 	var floor_a := float(fr["floor_area_m2"])
 	var vent_a := 0.0
@@ -255,12 +254,11 @@ static func checks(s: Dictionary, fr: Dictionary, beds: Array, barrels: Dictiona
 	var fan_m3s := float(fans) * float(GreenhouseMaterials.fan(str(s["fans"]["kind"]))["m3s"])
 	if vent_a < 0.15 * floor_a and fan_m3s < GreenhouseMaterials.FAN_M3S_PER_M2 * floor_a * 0.5:
 		out.append({"level": "warn",
-			"text": "Vents are %d %% of the floor and the fans are small: it will overheat on sunny days." % int(round(100.0 * vent_a / maxf(floor_a, 0.01))),
+			"text": I18n.f("Vents are {floor_a} % of the floor and the fans are small: it will overheat on sunny days.", {"floor_a": "%d" % (int(round(100.0 * vent_a / maxf(floor_a, 0.01))))}),
 			"why": "Natural ventilation wants vents of 15-25 % of the floor area; fans about 0.04 m³/s per m² (NGMA)."})
 	var fr_span := float(GreenhouseMaterials.frame(str(s["frame"]))["max_span_m"])
 	if str(fr["form"]) != "dome" and float(s["width_m"]) > fr_span:
-		out.append({"level": "warn", "text": "%s spans %.1f m at most; this house is %.1f m wide." % [
-			str(GreenhouseMaterials.frame(str(s["frame"]))["label"]), fr_span, float(s["width_m"])],
+		out.append({"level": "warn", "text": I18n.f("{label} spans {fr_span} m at most; this house is {width_m} m wide.", {"label": str(GreenhouseMaterials.frame(str(s["frame"]))["label"]), "fr_span": "%.1f" % fr_span, "width_m": "%.1f" % float(s["width_m"])}),
 			"why": "Wider houses need a heavier hoop or a truss to carry snow and wind."})
 	if str(fr["form"]) == "lean_to" and float(s["ground"]["sink_m"]) == 0.0 and int(barrels["count"]) == 0 \
 			and float(GreenhouseMaterials.wall(str(s["back_wall"]))["cap_kj_m2k"]) < 100.0:

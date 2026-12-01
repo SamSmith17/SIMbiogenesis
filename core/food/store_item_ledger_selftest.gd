@@ -1,13 +1,14 @@
 extends SceneTree
 ## Offline selftest for StoreItemLedger (plans/FOOD_WASTE_REALISM_PLAN.md
-## Phase 5): hand-pinned reads, FIFO determinism, truncation, snapshot and
-## persistence round trips, the density fold, the MAX_EVENTS fold into the
-## baseline, and a random-operation fuzz against a naive reference
-## (the resource_timeline_selftest pattern).
+## Phase 5): hand-pinned reads, FIFO + MIXED draw determinism (take_mixed:
+## every product in its stock's ratio — the shelf draw the unpack uses),
+## truncation, snapshot and persistence round trips, the density fold, the
+## MAX_EVENTS fold into the baseline, and a random-operation fuzz against a
+## naive reference (the resource_timeline_selftest pattern).
 ##
 ## Run: Godot.exe.exe --headless --path . --script core/food/store_item_ledger_selftest.gd
 
-const EXPECTED_CHECKS := 37
+const EXPECTED_CHECKS := 42
 
 var _fails := 0
 var _checks := 0
@@ -115,6 +116,51 @@ func _test_fifo() -> void:
 	_check("taking everything empties the ledger", led.total_count_at(3.0) == 0)
 	_check("the taken kg is the ledger's kg", _near(total, 4.0 * 0.47 + 3.0 * 1.038 + 10.0, 1e-9))
 	_check("kg returns to zero", _near(led.kg_at(3.0), 0.0, 1e-9))
+
+	# --- take_mixed: the shelf draw (every product in its stock's ratio) ---
+	var kg_of2 := Callable(self, "_kg_of")
+	var mled := StoreItemLedger.new()
+	mled.set_baseline(0.0, {"cola": 20, "beans": 40}, 20.0 * 1.038 + 40.0 * 0.47)
+	# A 3.41 kg draw holds cola and beans at the SAME remaining share:
+	# cola 1.038, beans .47, beans .47, cola 1.038 (tie -> arrival order),
+	# then beans no longer fits 0.394.
+	var mt := mled.take_mixed(1.0, 3.41, kg_of2)
+	var mcount := {}
+	for e2 in mt:
+		mcount[str(e2["id"])] = int(e2["count"])
+	_check("mixed draws both products in ratio", int(mcount.get("cola", 0)) == 2
+			and int(mcount.get("beans", 0)) == 2, str(mt))
+	_check("mixed is deterministic", str(mled.take_mixed(1.0, 3.41, kg_of2)) == str(mt))
+	# Equal shares after the draw (repeat draws keep them locked together).
+	var drawn := {"cola": 0, "beans": 0}
+	var left := {"cola": 20, "beans": 40}
+	for k in 8:
+		var step := mled.take_mixed(1.0 + float(k), 3.0, kg_of2)
+		for e3 in step:
+			var id3 := str(e3["id"])
+			drawn[id3] = int(drawn[id3]) + int(e3["count"])
+			left[id3] = int(left[id3]) - int(e3["count"])
+			mled.record(1.0 + float(k), id3, -int(e3["count"]), -float(e3["kg"]))
+	var r_cola := float(left["cola"]) / 20.0
+	var r_beans := float(left["beans"]) / 40.0
+	_check("mixed keeps the remaining shares together over repeated draws",
+			absf(r_cola - r_beans) < 0.12, "cola %.2f beans %.2f" % [r_cola, r_beans])
+	# The chosen id's unit outweighing the budget STOPS the draw (banks the
+	# allowance) — never skips to a smaller item, or big products starve.
+	var sled := StoreItemLedger.new()
+	sled.set_baseline(0.0, {"sack": 4, "beans": 4}, 20.0 + 1.88)
+	_check("mixed stops when the due item outweighs the budget",
+			sled.take_mixed(1.0, 1.0, kg_of2).is_empty())
+	# An item delivered later (an event, not the baseline) joins the rotation.
+	var dled := StoreItemLedger.new()
+	dled.set_baseline(0.0, {"beans": 10}, 4.7)
+	dled.record(1.0, "cola", 10, 10.38)
+	var dt := dled.take_mixed(2.0, 6.0, kg_of2)
+	var dcount := {}
+	for e4 in dt:
+		dcount[str(e4["id"])] = int(e4["count"])
+	_check("mixed rotates a later delivery in too", int(dcount.get("beans", 0)) > 0
+			and int(dcount.get("cola", 0)) > 0, str(dt))
 
 
 func _test_density() -> void:

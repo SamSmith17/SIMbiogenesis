@@ -1132,7 +1132,7 @@ func _pool_step(i: int, dt: float) -> void:
 	gas[i] = g
 	(react_rate[i] as Dictionary)["boiling"] = boiled / dt
 	if boiled > 0.0 and str(net["cvs"][i]["role"]) == "vessel":
-		_event("boil_%d" % i, "%s is boiling." % str(net["cvs"][i]["label"]))
+		_event("boil_%d" % i, I18n.f("{label} is boiling.", {"label": str(net["cvs"][i]["label"])}))
 
 
 ## Bubble point of a liquid mixture at p: {t_k, y: {species index: mole frac}}.
@@ -1508,7 +1508,7 @@ func _flow_step(dt: float) -> void:
 					relief_open[li] = false
 			elif gauge > set_pa:
 				relief_open[li] = true
-				_event("relief_%d" % li, "The relief valve lifted at %.2f bar." % (gauge / 1e5))
+				_event("relief_%d" % li, I18n.f("The relief valve lifted at {e5} bar.", {"e5": "%.2f" % ((gauge / 1e5))}))
 			if not relief_open[li]:
 				continue
 		var c_mol := maxf(p_cv[a], 1000.0) / (TcSpecies.R * maxf(gas_t(a), 200.0))

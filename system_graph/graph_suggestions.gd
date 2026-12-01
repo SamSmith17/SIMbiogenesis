@@ -119,8 +119,8 @@ static func _gap_entry(st: Dictionary) -> Dictionary:
 	for g in st.get("gives", []):
 		outs.append({"kind": str(g), "rate": 0.0})
 	var label := str(st.get("label", "")).trim_prefix("recipe: ")
-	var specs := DesignGap.make_specs("Gap: %s" % label, ins, outs, {"gap_class": str(st.get("class", ""))})
-	return {"type": "processor", "label": "Gap: %s" % label, "gap": true, "width": GAP_SIZE.x,
+	var specs := DesignGap.make_specs(I18n.f("Gap: {label}", {"label": label}), ins, outs, {"gap_class": str(st.get("class", ""))})
+	return {"type": "processor", "label": I18n.f("Gap: {label}", {"label": label}), "gap": true, "width": GAP_SIZE.x,
 		"height": GAP_SIZE.y, "specs": specs}
 
 
@@ -130,7 +130,7 @@ static func _gap_entry(st: Dictionary) -> Dictionary:
 static func gap_plan(open: Dictionary) -> Dictionary:
 	var kind := str(open.get("kind", ""))
 	var sink := str(open.get("side", "sink")) == "sink"
-	var label := ("close the %s loop" % kind_word(kind)) if sink else ("make %s here" % kind_word(kind))
+	var label := (I18n.f("close the {kind} loop", {"kind": kind_word(kind)})) if sink else (I18n.f("make {kind} here", {"kind": kind_word(kind)}))
 	return {"side": str(open.get("side", "sink")), "kind": kind, "kg_h": float(open.get("kg_h", 0.0)),
 		"closes": 1.0, "complete": false, "adds": {}, "needs": [], "still_open": [],
 		"steps": [{"id": "gap:" + kind, "type": "gap", "label": label, "class": "",
@@ -142,7 +142,7 @@ static func chip_text(open: Dictionary, plan: Dictionary, machines: int, gaps: i
 	var kind := str(open.get("kind", ""))
 	var nm := kind_word(kind)
 	var parts := PackedStringArray()
-	parts.append(("Close the %s loop" % nm) if str(open.get("side", "")) == "sink" else ("Make %s here" % nm))
+	parts.append((I18n.f("Close the {nm} loop", {"nm": nm})) if str(open.get("side", "")) == "sink" else (I18n.f("Make {nm} here", {"nm": nm})))
 	if machines > 0 or gaps == 0:
 		parts.append(UiText.count(machines, "machine") + ((" and " + UiText.count(tanks, "tank")) if tanks > 0 else ""))
 	elif tanks > 0:
@@ -154,9 +154,9 @@ static func chip_text(open: Dictionary, plan: Dictionary, machines: int, gaps: i
 	var cost := float(adds.get("cost", 0.0))
 	if cost >= 1.0:
 		parts.append("$" + UiText.thousands(int(round(cost))))
-	parts.append("closes %s of it" % UiText.pct(float(plan.get("closes", 0.0))))
+	parts.append(I18n.f("closes {closes} of it", {"closes": UiText.pct(float(plan.get("closes", 0.0)))}))
 	if gaps > 0:
-		parts.append("%s for what no machine does yet" % UiText.count(gaps, "gap node"))
+		parts.append(I18n.f("{gaps} for what no machine does yet", {"gaps": UiText.count(gaps, "gap node")}))
 	var needs: Array = plan.get("needs", [])
 	if not needs.is_empty():
 		var nk := PackedStringArray()

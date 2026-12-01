@@ -72,19 +72,19 @@ static func _checks(s: Dictionary, res: Dictionary, clashes: Array) -> Array:
 		var pa: String = TcAssembly.split_ref(str(jd["a"]))[0]
 		var pb: String = TcAssembly.split_ref(str(jd["b"]))[0]
 		if not bool(jd["ok"]):
-			out.append({"level": "error", "text": "These two ends cannot be joined: %s." % str(jd["why"]),
+			out.append({"level": "error", "text": I18n.f("These two ends cannot be joined: {why}.", {"why": str(jd["why"])}),
 				"why": "Clamp faces only seal on a face of the same clamp size; threads only on their own size.",
 				"ids": [pa, pb]})
 		elif bool(jd["closing"]) and (float(jd["err_mm"]) > TcAssembly.CLOSE_OK_MM or float(jd["err_deg"]) > TcAssembly.CLOSE_OK_DEG):
 			out.append({"level": "warn",
-				"text": "A loop does not close: the faces miss by %.1f mm and %.1f°." % [float(jd["err_mm"]), float(jd["err_deg"])],
+				"text": I18n.f("A loop does not close: the faces miss by {err_mm} mm and {err_deg}°.", {"err_mm": "%.1f" % float(jd["err_mm"]), "err_deg": "%.1f" % float(jd["err_deg"])}),
 				"why": "A run that comes back on itself has to meet exactly or it will not clamp up. Tick Fit length on a spool in the loop, or change a part.",
 				"ids": [pa, pb]})
 	var names := {}
 	for id in res.get("order", []):
 		names[id] = str(res["parts"][id]["built"]["label"])
 	for c in clashes:
-		out.append({"level": "warn", "text": "%s runs into %s (%.0f mm)." % [names.get(c[0], c[0]), names.get(c[1], c[1]), float(c[2])],
+		out.append({"level": "warn", "text": I18n.f("{c} runs into {c_2} ({c_3} mm).", {"c": names.get(c[0], c[0]), "c_2": names.get(c[1], c[1]), "c_3": "%.0f" % float(c[2])}),
 			"why": "Two parts take the same space. Turn one (its joint's roll), or move the run.",
 			"ids": [c[0], c[1]]})
 	var bar := float(s.get("design_bar", 0.0))
@@ -99,8 +99,7 @@ static func _checks(s: Dictionary, res: Dictionary, clashes: Array) -> Array:
 				low = r
 				low_j = jd
 		if not low_j.is_empty() and low < bar:
-			out.append({"level": "error", "text": "The %s clamps are rated about %.0f bar, under the %.1f bar design pressure." % [
-					TcStandards.size_label(str(low_j["size"])), low, bar],
+			out.append({"level": "error", "text": I18n.f("The {size} clamps are rated about {low} bar, under the {bar} bar design pressure.", {"size": TcStandards.size_label(str(low_j["size"])), "low": "%.0f" % low, "bar": "%.1f" % bar}),
 				"why": "Clamp ratings fall with size and temperature (these are typical figures — check the clamp's own sheet). Use bolted high-pressure clamps or lower the pressure.",
 				"ids": [TcAssembly.split_ref(str(low_j["a"]))[0]]})
 	var tc := float(s.get("design_c", 0.0))
@@ -110,8 +109,7 @@ static func _checks(s: Dictionary, res: Dictionary, clashes: Array) -> Array:
 				continue
 			var g: Dictionary = TcStandards.GASKETS[str(jd["gasket"])]
 			if tc > float(g["t_max_c"]) or tc < float(g["t_min_c"]):
-				out.append({"level": "warn", "text": "%s gaskets are good for %.0f to %.0f °C, not %.0f °C." % [
-						str(g["label"]), float(g["t_min_c"]), float(g["t_max_c"]), tc],
+				out.append({"level": "warn", "text": I18n.f("{label} gaskets are good for {t_min_c} to {t_max_c} °C, not {tc} °C.", {"label": str(g["label"]), "t_min_c": "%.0f" % float(g["t_min_c"]), "t_max_c": "%.0f" % float(g["t_max_c"]), "tc": "%.0f" % tc}),
 					"why": "Typical ranges — PTFE or silicone take steam and hot vapour.",
 					"ids": [TcAssembly.split_ref(str(jd["a"]))[0]]})
 				break
@@ -126,12 +124,12 @@ static func _checks(s: Dictionary, res: Dictionary, clashes: Array) -> Array:
 		var la := str(TcFlowPaths.TYPE_RULES.get(str(type_of.get(pa, "")), ""))
 		var lb := str(TcFlowPaths.TYPE_RULES.get(str(type_of.get(pb, "")), ""))
 		if la in LINK_RULES and lb in LINK_RULES and not str(jd2["a"]).ends_with(":stem") and not str(jd2["b"]).ends_with(":stem"):
-			out.append({"level": "warn", "text": "%s is clamped straight to %s." % [TcParts.label_of(str(type_of[pa])), TcParts.label_of(str(type_of[pb])).to_lower()],
+			out.append({"level": "warn", "text": I18n.f("{pa} is clamped straight to {pb}.", {"pa": TcParts.label_of(str(type_of[pa])), "pb": TcParts.label_of(str(type_of[pb])).to_lower()}),
 				"why": "Process mode needs a length of pipe between a pump and a valve, or between two valves: put a short spool between them, or neither will carry anything there.",
 				"ids": [pa, pb]})
 	var n_open := (res.get("open", []) as Array).size()
 	if n_open > 0:
-		out.append({"level": "info", "text": "%s still open." % UiText.count(n_open, "port"),
+		out.append({"level": "info", "text": I18n.f("{n_open} still open.", {"n_open": UiText.count(n_open, "port")}),
 			"why": "Cap an end, or label it as an inlet or outlet so the world can connect to it.", "ids": []})
 	return out
 
@@ -318,7 +316,7 @@ static func parts_for_packing(d: Dictionary) -> Array:
 			clamps[cls] = int(clamps.get(cls, 0)) + 1
 	for cls in clamps:
 		var f := float(TcStandards.tube(cls)["flange"]) * 0.001
-		out.append(PackKitter.part("%s clamp + gasket" % TcStandards.size_label(cls), "loose",
+		out.append(PackKitter.part(I18n.f("{cls} clamp + gasket", {"cls": TcStandards.size_label(cls)}), "loose",
 			f * 1.6, f * 1.2, 0.03, clamp_kg(cls) + 0.02, int(clamps[cls])))
 	return out
 

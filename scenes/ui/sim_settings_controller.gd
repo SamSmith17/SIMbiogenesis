@@ -935,8 +935,8 @@ func get_dst_status_text() -> String:
 		return ""
 	var is_dst: bool = main_node.is_dst_active()
 	if bool(main_node.get("auto_dst")):
-		return "DST: %s (auto)" % ("ON" if is_dst else "OFF")
-	return "DST: %s (manual)" % ("ON" if is_dst else "OFF")
+		return I18n.f("DST: {is_dst} (auto)", {"is_dst": ("ON" if is_dst else "OFF")})
+	return I18n.f("DST: {is_dst} (manual)", {"is_dst": ("ON" if is_dst else "OFF")})
 
 
 func get_latitude_hint(lat: float) -> String:

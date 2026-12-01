@@ -604,10 +604,10 @@ const ACTIVITY_WORDS := {
 static func activity_words(key: String) -> String:
 	if key.begins_with("-> "):
 		var w: Array = ACTIVITY_WORDS.get(key.substr(3), [])
-		return "on the way to %s" % (str(w[1]) if w.size() > 1 else key.substr(3))
+		return I18n.f("on the way to {substr}", {"substr": (str(w[1]) if w.size() > 1 else key.substr(3))})
 	if key.begins_with("queue "):
 		var q: Array = ACTIVITY_WORDS.get(key.substr(6), [])
-		return "queueing for %s" % (str(q[1]) if q.size() > 1 else key.substr(6))
+		return I18n.f("queueing for {substr}", {"substr": (str(q[1]) if q.size() > 1 else key.substr(6))})
 	var d: Array = ACTIVITY_WORDS.get(key, [])
 	return str(d[0]) if not d.is_empty() else key.replace("_", " ")
 
@@ -762,6 +762,13 @@ func _step_chore(abs_hours: float, dt_hours: float, ctx: Dictionary) -> Dictiona
 	var weather: Dictionary = ctx.get("weather", {})
 	if NpcWeatherGate.is_unsafe(weather, exposure):
 		# Conditions stopped the job: it backs up until the weather turns.
+		retry_at[CHORE_ACTIVITY] = abs_hours + RETRY_BACKOFF_H
+		_finish(ctx, false)
+		return {}
+	# The tide (F-005): nobody works where seawater stands. The job waits for
+	# the water to go down, as for bad weather.
+	var sea_wet: Callable = ctx.get("sea_wet", Callable())
+	if sea_wet.is_valid() and bool(sea_wet.call(target_pos.x, target_pos.y)):
 		retry_at[CHORE_ACTIVITY] = abs_hours + RETRY_BACKOFF_H
 		_finish(ctx, false)
 		return {}
@@ -1376,8 +1383,12 @@ func _begin_need(need: String, abs_hours: float, ctx: Dictionary) -> void:
 		var ch: Variant = ctx.get("camp_home", null)
 		if ch is Vector2:
 			from = ch
-	var space := registry.nearest_space_by(space_type, from, pos_of, true, id,
+	# Every type that can meet the need (hunger: kitchen, a dining room, a
+	# vendor), with a free seat at a table preferred (SpaceRegistry).
+	var space := registry.nearest_for_need(need, from, pos_of, true, id,
 		ctx.get("agent_live", Callable()), spread)
+	if not space.is_empty():
+		space_type = str(space.get("space_type", space_type))
 	if space.is_empty():
 		if ideal:
 			_begin_virtual_need(need)
@@ -2479,7 +2490,7 @@ func status_line() -> String:
 							return "circling the fire"
 						VenueCrowd.POSE_SIT, VenueCrowd.POSE_LIE:
 							return "watching the burn"
-					return ("%s (Effigy)" % _venue_label) if not _venue_label.is_empty() \
+					return (I18n.f("{venue} (Effigy)", {"venue": _venue_label})) if not _venue_label.is_empty() \
 						else "at the effigy"
 				if target_space_type == "stage" and venue_pose == VenueCrowd.POSE_RAVE:
 					return "raving (Bass Stage)"
@@ -2501,7 +2512,7 @@ func status_line() -> String:
 				return "wandering" if _wandering else "joining friends"
 			var dest := target_space_type if not target_space_type.is_empty() \
 					else _space_of(activity)
-			return "heading to %s" % SpaceTypes.label(dest)
+			return I18n.f("heading to {dest}", {"dest": SpaceTypes.label(dest)})
 	# What they CANNOT GET wins over what they merely want most. Reporting
 	# _worst_need() here blamed whichever need happened to be highest — on a
 	# site with no fire circle that is enrichment pinned at 1.0 — while the
@@ -2509,10 +2520,10 @@ func status_line() -> String:
 	# invisible for exactly this reason.
 	var stuck := blocking_need()
 	if not stuck.is_empty():
-		return "waiting — no %s" % SpaceTypes.label(_space_of(stuck))
+		return I18n.f("waiting — no {stuck}", {"stuck": SpaceTypes.label(_space_of(stuck))})
 	var top := _worst_need()
 	if not top.is_empty() and float(needs.get(top, 0.0)) >= float(THRESHOLD.get(top, 1.0)):
-		return "waiting — needs %s" % SpaceTypes.label(_space_of(top))
+		return I18n.f("waiting — needs {top}", {"top": SpaceTypes.label(_space_of(top))})
 	return "idle"
 
 

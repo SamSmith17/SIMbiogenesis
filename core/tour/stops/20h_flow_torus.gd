@@ -12,6 +12,7 @@ var _pins_was := {}
 
 func _init() -> void:
 	id = "flow_torus"
+	added = "2026-11-17"
 	title = "Flows as a torus"
 	chapter = "Systems"
 	summary = "Sunlight down the middle, heat out the bottom, and the loops it drives turning either side."
@@ -19,7 +20,7 @@ func _init() -> void:
 		"Click Torus in its header (Column goes back)",
 		"Drag a node to move it along its shell; right-click puts it back"])
 	action = "system_graph_toggle"
-	world = "mtvernon"
+	world = "closedloop"
 	budget_s = 40.0
 	hour = 13.0
 	blurb = ("A site is a heat engine: sunlight comes in, does work and leaves as heat. The " +
@@ -41,7 +42,7 @@ func run(ctx: TourContext) -> void:
 		return
 	_shape_was = str(canvas.get("flows_shape"))
 	_pins_was = canvas.call("flows_pins_data")
-	ctx.run_clock(60.0)
+	ctx.run_clock(900.0)
 	g.call("_on_mode_chip_pressed", "flows")
 	canvas.call("set_flows_shape", "column")
 	ctx.caption("The Flows lens: the graph as a Sankey that can loop", 3.0)

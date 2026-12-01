@@ -221,7 +221,7 @@ func prompt_for(door: int) -> String:
 			what = "rear doors"
 		"slider", "sliding_step":
 			what = "sliding door"
-	return "%s the %s" % ["Shut" if is_open(door) else "Open", what]
+	return I18n.f("{door} the {what}", {"door": "Shut" if is_open(door) else "Open", "what": what})
 
 
 func toggle(door: int) -> void:

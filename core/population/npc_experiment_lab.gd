@@ -138,7 +138,7 @@ static func variants_for(setup: Dictionary) -> Array:
 			"window": {"start_h": 6.0, "end_h": 20.0}}})
 	for strat in ["round_trip", "brigade"]:
 		out.append({"id": "haul_%s" % strat,
-			"label": "Haul: %s" % strat.replace("_", " "), "group": "haul",
+			"label": I18n.f("Haul: {replace}", {"replace": strat.replace("_", " ")}), "group": "haul",
 			"na": not is_delivery,
 			"apply": {"roster": roster, "haul": strat}})
 	return out
@@ -155,10 +155,10 @@ static func infeasible_reason(setup: Dictionary, roster: int) -> String:
 		need = maxi(need, int(cd.get("min_workers", 1)))
 		labour += float(cd.get("chore_hours", 0.0))
 	if need > roster:
-		return "needs %d+ hands" % need
+		return I18n.f("needs {need}+ hands", {"need": "%d" % need})
 	# ~6 workable hours per person per day under the default routine.
 	if labour > float(roster) * 6.0 * (MAX_SIM_H / 24.0):
-		return "more than %d days of work at this crew size" % int(MAX_SIM_H / 24.0)
+		return I18n.f("more than {max_sim_h} days of work at this crew size", {"max_sim_h": "%d" % int(MAX_SIM_H / 24.0)})
 	return ""
 
 

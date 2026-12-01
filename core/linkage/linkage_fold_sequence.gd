@@ -70,7 +70,7 @@ static func deploy_order(radial_plan: Dictionary) -> Array:
 		var label := "Structure"
 		if multi:
 			label = "Center" if bool(sl.get("is_center", false)) \
-				else "Copy %d" % (int(sl.get("ring_index", sl["slot"])) + 1)
+				else I18n.f("Copy {slot}", {"slot": "%d" % ((int(sl.get("ring_index", sl["slot"])) + 1))})
 		out.append({"order": out.size(), "slot": int(sl["slot"]),
 			"is_center": bool(sl.get("is_center", false)), "label": label})
 	return out

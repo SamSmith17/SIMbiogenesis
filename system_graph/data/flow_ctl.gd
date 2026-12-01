@@ -143,7 +143,7 @@ static func state_words(specs: Dictionary) -> String:
 	if blk == BLOCK_UPHILL:
 		return "Open, but uphill: needs a pump"
 	var o := opening(specs)
-	return "Open" if o >= 0.999 else "%d %% open" % int(round(o * 100.0))
+	return "Open" if o >= 0.999 else I18n.f("{o} % open", {"o": "%d" % (int(round(o * 100.0)))})
 
 
 ## [on word, off word, do-on word, do-off word] for buttons and faceplates.

@@ -28,7 +28,7 @@ static func ensure_generated(map: Dictionary, prefer_label: bool = false,
 		md.longitude = lon
 	if prefer_label or md.display_name.is_empty() or md.display_name == "Map":
 		md.display_name = str(map.get("label", "Map"))
-	md.description = "Location map for %s.\nTerrain + imagery from open data." % md.display_name
+	md.description = I18n.f("Location map for {display_name}.\nTerrain + imagery from open data.", {"display_name": md.display_name})
 	md.load_from_cache = true
 	md.touch_last_loaded()
 	var meta := TerrainCacheSettings.get_meta_extents(lat, lon)

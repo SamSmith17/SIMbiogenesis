@@ -102,6 +102,7 @@ const BUILTIN: Dictionary = {
 		"flexible": true,
 		"sag_amount": 0.05,
 		"resistance_ohm_per_m": 0.000256,
+		"single_conductor": true,   # its own resistance, not a loop's (F-021 DC wires)
 		"ampacity_a": 175.0,
 		"nominal_volts": 48.0,
 	},
@@ -114,6 +115,7 @@ const BUILTIN: Dictionary = {
 		"flexible": true,
 		"sag_amount": 0.05,
 		"resistance_ohm_per_m": 0.000256,
+		"single_conductor": true,   # its own resistance, not a loop's (F-021 DC wires)
 		"ampacity_a": 175.0,
 		"nominal_volts": 48.0,
 	},
@@ -909,6 +911,8 @@ static func mesh_style_override(route_mode: String) -> Dictionary:
 ## Suggested physical kind for a connection (used by the conduit picker "auto physical").
 static func suggested_physical_type(conn: Dictionary) -> String:
 	var pol: String = str(conn.get("polarity", ""))
+	if pol == "data" and str(conn.get("data_kind", "")) != "wifi":
+		return "ethernet"
 	if pol in ["ac", "load", "positive", "negative", "smart_battery"]:
 		return "extension_cord"
 	var rtype: String = str(conn.get("resource_type", ""))

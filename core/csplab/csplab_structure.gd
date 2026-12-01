@@ -667,12 +667,12 @@ static func _loads(d: Dictionary, out: Dictionary, mat: Dictionary, dm: float, w
 			loads["drive_hold_nm"] = hold
 			_stress_check(checks, util, "Pedestal post", sigma, fy)
 			if defl > slope * 0.5:
-				checks.append({"level": "warn", "text": "The post bends %.1f mrad in the tracking wind — more than half the surface error. Use a stiffer post." % defl,
+				checks.append({"level": "warn", "text": I18n.f("The post bends {defl} mrad in the tracking wind — more than half the surface error. Use a stiffer post.", {"defl": "%.1f" % defl}),
 					"why": "A pointing error moves the whole focal spot; a mirror doubles it."})
 			var swing := float(out.get("swing_r", 0.0))
 			if swing > ped + 0.05:
 				var min_el := rad_to_deg(asin(clampf(ped / maxf(swing, 1e-6), 0.0, 1.0)))
-				checks.append({"level": "warn", "text": "The optic reaches %.2f m from the axis but the axis is %.2f m up: it can't point below ~%.0f° without hitting the ground." % [swing, ped, 90.0 - min_el],
+				checks.append({"level": "warn", "text": I18n.f("The optic reaches {swing} m from the axis but the axis is {ped} m up: it can't point below ~{min_el}° without hitting the ground.", {"swing": "%.2f" % swing, "ped": "%.2f" % ped, "min_el": "%.0f" % (90.0 - min_el)}),
 					"why": "Raise the axis height above the swing radius, or accept a later start in the morning."})
 		"torque_tube":
 			var w := float(g["a"]) * 2.0
@@ -704,7 +704,7 @@ static func _loads(d: Dictionary, out: Dictionary, mat: Dictionary, dm: float, w
 			_stress_check(checks, util_p, "Pylon", sig_p, fy)
 			_stress_check(checks, util_t, "Torque tube (shear)", tau, fy / sqrt(3.0))
 			if twist > slope:
-				checks.append({"level": "warn", "text": "The torque tube twists %.1f mrad at its ends in the tracking wind (surface error is %.1f): the end modules aim off. Use a bigger tube or a drive at each end." % [twist, slope],
+				checks.append({"level": "warn", "text": I18n.f("The torque tube twists {twist} mrad at its ends in the tracking wind (surface error is {slope}): the end modules aim off. Use a bigger tube or a drive at each end.", {"twist": "%.1f" % twist, "slope": "%.1f" % slope}),
 					"why": "Twist rotates the far mirror modules about the axis, which a mirror doubles into a focal-line error."})
 		"row_frame":
 			var w2 := float(g["w"])
@@ -741,10 +741,9 @@ static func _loads(d: Dictionary, out: Dictionary, mat: Dictionary, dm: float, w
 			_stress_check(checks, sig_b / (fy / SAFETY), "Top beam", sig_b, fy)
 			var y_rec2 := float(out.get("receiver_height_m", 0.0))
 			if y_rec2 < 0.12:
-				checks.append({"level": "error", "text": "The focus is %.2f m below the frame: with the frame %.2f m high the receiver would be under the ground. Raise the frame to at least %.2f m." % [
-					ped - y_rec2, ped, ped - y_rec2 + 0.4],
+				checks.append({"level": "error", "text": I18n.f("The focus is {y_rec2} m below the frame: with the frame {ped} m high the receiver would be under the ground. Raise the frame to at least {y_rec2_2} m.", {"y_rec2": "%.2f" % (ped - y_rec2), "ped": "%.2f" % ped, "y_rec2_2": "%.2f" % (ped - y_rec2 + 0.4)}),
 					"why": "A level lens focuses straight down, a focal length under the film."})
-			checks.append({"level": "info", "text": "Holds %.0f kg of water %.2f m up; the receiver stands %.2f m above the ground under it." % [optic_kg, ped, y_rec2],
+			checks.append({"level": "info", "text": I18n.f("Holds {optic_kg} kg of water {ped} m up; the receiver stands {y_rec2} m above the ground under it.", {"optic_kg": "%.0f" % optic_kg, "ped": "%.2f" % ped, "y_rec2": "%.2f" % y_rec2}),
 				"why": "Pour the water slowly and evenly: the film sags into the lens as it fills."})
 		"lattice_tower", "monopole":
 			var H2 := float(g["H"])
@@ -776,7 +775,7 @@ static func _loads(d: Dictionary, out: Dictionary, mat: Dictionary, dm: float, w
 	var drv: Dictionary = out.get("drive", {}) as Dictionary
 	if not drv.is_empty():
 		if float(drv["turn_nm"]) < float(loads.get("drive_turn_nm", 0.0)) or float(drv["hold_nm"]) < float(loads.get("drive_hold_nm", 0.0)):
-			checks.append({"level": "error", "text": "The %s can't turn or hold this in the wind (needs %.0f N·m turning, %.0f N·m holding)." % [str(drv["label"]), float(loads.get("drive_turn_nm", 0.0)), float(loads.get("drive_hold_nm", 0.0))],
+			checks.append({"level": "error", "text": I18n.f("The {label} can't turn or hold this in the wind (needs {drive_turn_nm} N·m turning, {drive_hold_nm} N·m holding).", {"label": str(drv["label"]), "drive_turn_nm": "%.0f" % (float(loads.get("drive_turn_nm", 0.0))), "drive_hold_nm": "%.0f" % (float(loads.get("drive_hold_nm", 0.0)))}),
 				"why": "Choose a bigger drive, or Auto picks the smallest that holds."})
 		if not bool(drv.get("powered", true)) and t != "tower" and str((spec["tracking"] as Dictionary)["mode"]) != "fixed":
 			checks.append({"level": "info", "text": "A hand-crank drive means someone re-aims it every 10–20 min (a point focus) or hour (a trough).",
@@ -793,8 +792,8 @@ static func _drive(pick: String, turn: float, hold: float) -> Dictionary:
 
 static func _stress_check(checks: Array, util: float, what: String, sigma: float, fy: float) -> void:
 	if util > 1.0:
-		checks.append({"level": "error", "text": "%s overstressed: %.0f MPa against %.0f allowed (×%.1f safety). Use a bigger section or a stronger material." % [what, sigma / 1e6, fy / SAFETY / 1e6, SAFETY],
+		checks.append({"level": "error", "text": I18n.f("{what} overstressed: {e6} MPa against {e6_2} allowed (×{safety} safety). Use a bigger section or a stronger material.", {"what": what, "e6": "%.0f" % (sigma / 1e6), "e6_2": "%.0f" % (fy / SAFETY / 1e6), "safety": "%.1f" % SAFETY}),
 			"why": "Survival wind (stowed) or tracking wind (face-on), whichever is worse."})
 	elif util > 0.8:
-		checks.append({"level": "warn", "text": "%s at %.0f %% of its allowed stress." % [what, util * 100.0],
+		checks.append({"level": "warn", "text": I18n.f("{what} at {util} % of its allowed stress.", {"what": what, "util": "%.0f" % (util * 100.0)}),
 			"why": "Little margin for gusts, corrosion or a stuck stow."})

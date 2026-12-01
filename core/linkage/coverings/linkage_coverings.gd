@@ -439,7 +439,7 @@ static func solve_span_plane(lu: Dictionary, ru: Dictionary, lean: String, custo
 			planarity = maxf(planarity, absf(((q as Vector3) - origin).dot(n)))
 		if planarity > PLANARITY_WARN_IN:
 			warnings.append({"code": "non-planar",
-				"message": "Guide beams are not coplanar (off by %.2f in); using a best-fit plane." % planarity})
+				"message": I18n.f("Guide beams are not coplanar (off by {planarity} in); using a best-fit plane.", {"planarity": "%.2f" % planarity})})
 	else:
 		origin = ((l_l["pivot_bot"] as Vector3) + (l_r["pivot_bot"] as Vector3)) * 0.5
 		var nh := Vector3.UP.cross(u0).normalized()
@@ -462,7 +462,7 @@ static func solve_span_plane(lu: Dictionary, ru: Dictionary, lean: String, custo
 		v = -v
 	var tilt := rad_to_deg(asin(clampf(n.y, -1.0, 1.0)))
 	if absf(tilt) > MAX_TILT_DEG:
-		warnings.append({"code": "too-flat", "message": "Wall plane is tilted %.0f° from vertical; span skipped." % tilt})
+		warnings.append({"code": "too-flat", "message": I18n.f("Wall plane is tilted {tilt}° from vertical; span skipped.", {"tilt": "%.0f" % tilt})})
 		return {"plane": {}, "planarity_error_in": planarity, "tilt_from_vertical_deg": tilt, "guide": guide, "warnings": warnings}
 	return {"plane": {"origin": origin, "n": n, "u": u, "v": v}, "planarity_error_in": planarity,
 		"tilt_from_vertical_deg": tilt, "guide": guide, "warnings": warnings}
@@ -822,7 +822,7 @@ static func compute(beams: Array, p: LinkageParams, floor_top_y: float = NAN) ->
 			shape["edge_bevel_deg"] = _r(float(info["dihedral_to_next_deg"]) / 2.0, 2) if info["dihedral_to_next_deg"] != null else null
 			shape["planarity_error_in"] = info["planarity_error_in"]
 			shape["lean"] = info["lean"]
-			shape["label"] = "Span %d · %s" % [int(span["index"]) + 1, "Lower" if bd["band"] == "lower" else "Upper"]
+			shape["label"] = I18n.f("Span {index} · {band}", {"index": "%d" % (int(span["index"]) + 1), "band": "Lower" if bd["band"] == "lower" else "Upper"})
 			pick_quads.append({"span_index": int(span["index"]), "band": bd["band"], "corners": shape["corners"], "type": bd["type"]})
 			if str(bd["type"]) == "none":
 				continue
@@ -854,8 +854,7 @@ static func compute(beams: Array, p: LinkageParams, floor_top_y: float = NAN) ->
 						worst = dd
 			if worst > 0.0:
 				var w := {"span_index": int(span["index"]), "band": bd["band"], "code": "beam-protrudes",
-					"message": "A horizontal beam pokes %.1f in through the %s covering of span %d. Raise Bottom or change Mount." % [
-						worst, bd["band"], int(span["index"]) + 1]}
+					"message": I18n.f("A horizontal beam pokes {worst} in through the {band} covering of span {index}. Raise Bottom or change Mount.", {"worst": "%.1f" % worst, "band": bd["band"], "index": "%d" % (int(span["index"]) + 1)})}
 				(shape["warnings"] as Array).append(w)
 				warnings.append(w)
 			if bd["band"] == "lower":
@@ -880,10 +879,10 @@ static func compute(beams: Array, p: LinkageParams, floor_top_y: float = NAN) ->
 				table["band"] = "table"
 				table["kind"] = "table"
 				table["cover_type"] = "table"
-				table["label"] = "Span %d · Table" % (int(span["index"]) + 1)
+				table["label"] = I18n.f("Span {index} · Table", {"index": "%d" % ((int(span["index"]) + 1))})
 				if lower_wall.is_empty():
 					var w2 := {"span_index": int(span["index"]), "band": "table", "code": "table-unsupported",
-						"message": "Table on span %d has no plywood lower wall to rest on." % (int(span["index"]) + 1)}
+						"message": I18n.f("Table on span {index} has no plywood lower wall to rest on.", {"index": "%d" % ((int(span["index"]) + 1))})}
 					(table["warnings"] as Array).append(w2)
 					warnings.append(w2)
 				shapes.append(table)
@@ -893,7 +892,7 @@ static func compute(beams: Array, p: LinkageParams, floor_top_y: float = NAN) ->
 			totals["spans_covered"] = int(totals["spans_covered"]) + 1
 	if not bool(sp["closed"]) and n_up >= 3:
 		warnings.append({"span_index": 0, "band": null, "code": "ring-open",
-			"message": "Ring is open (%.1f° off); span 1 is unavailable until the ring closes." % float(sp["closure_error_deg"])})
+			"message": I18n.f("Ring is open ({closure_error_deg}° off); span 1 is unavailable until the ring closes.", {"closure_error_deg": "%.1f" % float(sp["closure_error_deg"])})})
 	for k in ["plywood_area_in2", "fabric_area_in2", "table_area_in2"]:
 		totals[k] = _r(float(totals[k]), 1)
 	return {

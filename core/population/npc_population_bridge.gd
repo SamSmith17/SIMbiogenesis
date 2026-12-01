@@ -21,6 +21,9 @@ const PERSIST_INTERVAL_H := 0.5   # snapshot into specs.pop_state at most 2x/sim
 const PERSIST_PER_TICK := 4
 
 var _engines: Dictionary = {}          # item_id -> NpcPopulationEngine
+## F-022: the world's sim detail caps the full-tier budget (-1 = no cap,
+## 0 = everyone a light crowd but the watched camp). Set by SystemGraphView.
+var fidelity_max_full := -1
 ## Camps the site deployment director has pinned as ALL HANDS (iid -> true):
 ## forced to the full tier, their boards beating the routine's leisure.
 var _all_hands: Dictionary = {}
@@ -174,6 +177,9 @@ var _waiting_machines: Array = []
 ## Kitchens (role "kitchen" processors) seen this tick, and the habitat each
 ## one cooks for (the nearest camp's home): {gid: item}, {gid: iid}.
 var _kitchens: Dictionary = {}
+## Kitchens whose layout lacks a counter the waiting meal step needs:
+## gid -> the reason in words (KitchenSite shows it over the kitchen).
+var _kitchen_blocked: Dictionary = {}
 var _kitchen_owner: Dictionary = {}
 ## Light camps waiting for their slice of a frame (see _drain_light_queue).
 ## Ticking ~37 camps in the one tick frame was the 15-18 ms crowd_sim spike.
@@ -361,6 +367,8 @@ func tick_at(model, flow_engine, main: Node, abs_h: float) -> void:
 		ts_mult = absf(float(main.get("time_scale"))) * 3600.0
 	# Settings -> NPCs -> "Simulated in full" (0 = the default budget).
 	var max_full := NpcDisplayPrefs.full_sim() if NpcDisplayPrefs.full_sim() > 0 else CrowdFocus.MAX_FULL_PEOPLE
+	if fidelity_max_full >= 0:
+		max_full = mini(max_full, fidelity_max_full)
 	if not _tiers_frozen:
 		_tiers = CrowdFocus.decide(camps, _viewer_xz, _watched_iid, _tiers, _tier_pending, abs_h,
 			max_full, ts_mult)
@@ -459,6 +467,8 @@ func tick_at(model, flow_engine, main: Node, abs_h: float) -> void:
 				return _home_bed_of(main, home_xz, aid),
 			# Fire perimeters a straight-line walk must go round.
 			"no_go": _no_go_circles(),
+			# The sea's reach now (F-005): a chore under the tide waits.
+			"sea_wet": _sea_wet_fn(main),
 			"plan_path": func(from_xz: Vector2, to_xz: Vector2, from_key: String,
 					to_key: String, lane_seed: int) -> Variant:
 				return _plan_path(from_xz, to_xz, from_key, to_key, lane_seed),
@@ -663,8 +673,7 @@ func _flush_peak_log(abs_h: float) -> void:
 		if int(_peak_log_venue[v]) > top_n and not str(v).is_empty():
 			top_n = int(_peak_log_venue[v])
 			top = str(v)
-	var text := "%d %s hit %s%s" % [_peak_log_n, "person" if _peak_log_n == 1 else "people", NpcPeak.LABEL,
-		(" at " + top) if not top.is_empty() else ""]
+	var text := I18n.f("{peak_log_n} {peak_log_n_2} hit {label}{is_empty}", {"peak_log_n": "%d" % _peak_log_n, "peak_log_n_2": "person" if _peak_log_n == 1 else "people", "label": NpcPeak.LABEL, "is_empty": (" at " + top) if not top.is_empty() else ""})
 	settlement_log().add("peak", text, abs_h, SettlementLog.INFO, "",
 		{"title": "Peak Experience", "detail": text})
 	_peak_log_n = 0
@@ -968,9 +977,9 @@ func _ensure_cohort(iid: String, specs: Dictionary, main: Node, registry: SpaceR
 	cohort.agent_departed.connect(
 		func(_aid: String, who: String, reason: String) -> void:
 			var why := _need_text(reason)
-			settlement_log().add("departed", "%s left — %s" % [who, why],
+			settlement_log().add("departed", I18n.f("{who} left — {why}", {"who": who, "why": why}),
 				_last_abs_h, SettlementLog.ALERT, iid,
-				{"title": "%s left" % who, "detail": why}))
+				{"title": I18n.f("{who} left", {"who": who}), "detail": why}))
 	cohort.collapse_warning.connect(
 		func(_risk: float) -> void:
 			settlement_log().add("collapse_warning",
@@ -988,10 +997,10 @@ func _ensure_cohort(iid: String, specs: Dictionary, main: Node, registry: SpaceR
 	cohort.colony_deserted.connect(
 		func(cause: String) -> void:
 			var why2 := _need_text(cause)
-			settlement_log().add("deserted", "Everyone has left — %s" % why2,
+			settlement_log().add("deserted", I18n.f("Everyone has left — {why2}", {"why2": why2}),
 				_last_abs_h, SettlementLog.ALERT, iid,
 				{"title": "Everyone has left",
-					"detail": "%s · fix it, then Reset population" % why2}))
+					"detail": I18n.f("{why2} · fix it, then Reset population", {"why2": why2})}))
 	_cohorts[iid] = cohort
 	_configured_count[iid] = count
 	_invalidate_dots()
@@ -1944,6 +1953,10 @@ func _resolve_seat_spots(main: Node, registry: SpaceRegistry) -> void:
 		# AREA by its shower house.
 		if prop_id.is_empty() and stalled:
 			prop_id = str(space.get("bank_prop", ""))
+			if prop_id.is_empty():
+				prop_id = str(space.get("room_prop", ""))
+		elif prop_id.is_empty() and stype == "dining":
+			prop_id = str(space.get("room_prop", ""))
 		if prop_id.is_empty():
 			if stalled:
 				registry.set_stalls(sid, 0)
@@ -1966,6 +1979,8 @@ func _resolve_seat_spots(main: Node, registry: SpaceRegistry) -> void:
 			_bank_space[prop_id] = sid
 		elif VehicleBuilder.handles(prop.model_id):
 			spots = vehicle_spots(prop, str(tgt.get("role", "")), stype)
+		elif prop.model_id == SpaceRoomBuilder.MODEL_ID or stype == "dining":
+			spots = furniture_spots(prop)
 		elif stype == "restroom":
 			# Any other prop tagged a restroom (a player's own portable-toilet
 			# model, a privy): `units` stalls inside its footprint.
@@ -2118,7 +2133,10 @@ func _ensure_restroom_banks(main: Node, registry: SpaceRegistry) -> void:
 		if stype != "restroom" and stype != "shower":
 			continue
 		var tgt: Dictionary = space.get("target", {})
-		if str(tgt.get("kind", "")) != "area" or space.has("bank_prop"):
+		# room_prop is a designed room the player put in the area. Do not
+		# also drop a toilet bank or a shower house on top of it.
+		if str(tgt.get("kind", "")) != "area" or space.has("bank_prop") \
+				or not str(space.get("room_prop", "")).is_empty():
 			continue
 		var sid := str(space.get("id", ""))
 		var p: Variant = registry.cached_position(sid)
@@ -2142,6 +2160,27 @@ func _ensure_restroom_banks(main: Node, registry: SpaceRegistry) -> void:
 
 func _find_terrain_loader(main: Node) -> Node:
 	return main.find_child("TerrainLoader", true, false) if main != null else null
+
+
+## Whether the sea stands at world (x, z) now — the Coast's reach mask
+## (F-005 Phase 3). Callable() on a world with no sea (nothing waits).
+var _sea_loader: WeakRef = null
+var _sea_look_ms := -100000
+
+
+func _sea_wet_fn(main: Node) -> Callable:
+	var ld: Node = _sea_loader.get_ref() as Node if _sea_loader != null else null
+	if ld == null or not is_instance_valid(ld) or (main != null and not main.is_ancestor_of(ld)):
+		ld = null
+		# A scene with no loader is looked for again every 5 s, not every tick.
+		if Time.get_ticks_msec() - _sea_look_ms > 5000:
+			_sea_look_ms = Time.get_ticks_msec()
+			ld = _find_terrain_loader(main)
+		_sea_loader = weakref(ld) if ld != null else null
+	var c: Variant = ld.get("_coast") if ld != null else null
+	if not (c is Object) or not is_instance_valid(c) or not bool((c as Object).call("active")):
+		return Callable()
+	return Callable(c, "wet_at")
 
 
 ## A living vehicle's spots for ONE of its spaces: its sleep space lies on
@@ -4086,9 +4125,9 @@ func _ensure_engine(iid: String, specs: Dictionary, main: Node) -> NpcPopulation
 	engine.agent_departed.connect(
 		func(_aid: String, who: String, reason: String) -> void:
 			var why := _need_text(reason)
-			settlement_log().add("departed", "%s left — %s" % [who, why],
+			settlement_log().add("departed", I18n.f("{who} left — {why}", {"who": who, "why": why}),
 				_last_abs_h, SettlementLog.ALERT, iid,
-				{"title": "%s left" % who, "detail": why}))
+				{"title": I18n.f("{who} left", {"who": who}), "detail": why}))
 	engine.collapse_warning.connect(
 		func(_risk: float) -> void:
 			settlement_log().add("collapse_warning",
@@ -4107,24 +4146,23 @@ func _ensure_engine(iid: String, specs: Dictionary, main: Node) -> NpcPopulation
 		func(cause: String) -> void:
 			var why2 := _need_text(cause)
 			settlement_log().add("deserted",
-				"Everyone has left — %s" % why2,
+				I18n.f("Everyone has left — {why2}", {"why2": why2}),
 				_last_abs_h, SettlementLog.ALERT, iid,
 				{"title": "Everyone has left",
-					"detail": "%s · fix it, then Reset population" % why2}))
+					"detail": I18n.f("{why2} · fix it, then Reset population", {"why2": why2})}))
 	engine.agent_lost.connect(
 		func(_aid: String, who: String, reason: String) -> void:
 			# The PERISH consequence, and only ever that — stated plainly.
-			settlement_log().add("lost", "%s did not make it — %s" % [who, reason],
+			settlement_log().add("lost", I18n.f("{who} did not make it — {reason}", {"who": who, "reason": reason}),
 				_last_abs_h, SettlementLog.ALERT, iid,
-				{"title": "%s did not make it" % who, "detail": reason}))
+				{"title": I18n.f("{who} did not make it", {"who": who}), "detail": reason}))
 	engine.skill_earned.connect(
 		func(aid: String, who: String, tag: String) -> void:
 			# Apprenticeship made visible: train() reports the crossing exactly
 			# once, so this cannot spam. NOTE severity — good news, not an alarm.
 			# agent_id rides the meta so the chip can open THIS person's ledger.
-			settlement_log().add("skill_earned", "%s qualified: %s" % [
-				who, NpcSkills.label(tag)], _last_abs_h, SettlementLog.NOTE, iid,
-				{"title": "%s qualified" % who, "detail": NpcSkills.label(tag),
+			settlement_log().add("skill_earned", I18n.f("{who} qualified: {tag}", {"who": who, "tag": NpcSkills.label(tag)}), _last_abs_h, SettlementLog.NOTE, iid,
+				{"title": I18n.f("{who} qualified", {"who": who}), "detail": NpcSkills.label(tag),
 					"agent_id": aid}))
 	if _cohorts.has(iid):
 		NpcTierConvert.to_full(_cohorts[iid], engine, _find_registry(main))
@@ -4211,7 +4249,7 @@ func _kitchen_rota_items(iid: String, engine: NpcPopulationEngine, day0: int, da
 		for off in days:
 			var day := day0 + off
 			out.append({"key": "cook|%s|%d" % [str(gid), day], "kind": "cook", "ref": str(gid),
-				"label": "Cook: %s" % name, "family": "cook", "day": day,
+				"label": I18n.f("Cook: {name}", {"name": name}), "family": "cook", "day": day,
 				"hours": float(info["hours"]) * float(batches),
 				"crew": MealJobPlan.crew_for(float(info["servings"])), "min_crew": 1,
 				"window": {"start_h": 6.0, "end_h": 20.0}, "skill": "", "priority": 5})
@@ -4233,6 +4271,11 @@ func kitchen_cooks(gid: String, abs_h: float) -> Array:
 ## the board at this kitchen (the first one live), how far along, its crew
 ## size and who is DOING it within `radius_m` of `center`. {found: false}
 ## when nothing is being cooked.
+## Why this kitchen's waiting meal step cannot be worked ("" = it can).
+func kitchen_blocked(gid: String) -> String:
+	return str(_kitchen_blocked.get(gid, ""))
+
+
 func kitchen_status(gid: String, center: Vector2, radius_m: float) -> Dictionary:
 	var it: Dictionary = _kitchens.get(gid, {})
 	if it.is_empty():
@@ -4352,7 +4395,7 @@ func _service_machine_chores(iid: String, engine: NpcPopulationEngine, model,
 		var effect: Dictionary = {"op": "recipe_step_done",
 			"item_id": gid, "step_id": step_id}
 		if bool(specs.get("packed_3d", false)) and not prop_id.is_empty():
-			label = "Unpack %s" % str(specs.get("name", "the machine"))
+			label = I18n.f("Unpack {name}", {"name": str(specs.get("name", "the machine"))})
 			effect = {"op": "unpack_prop", "prop_id": prop_id}
 		var opts := {
 			"repeat": "once",
@@ -4371,6 +4414,32 @@ func _service_machine_chores(iid: String, engine: NpcPopulationEngine, model,
 		# A meal step is a small crew job (MealJobPlan): several cooks at
 		# once, the rota's cooks for the day getting first refusal.
 		if str(specs.get("role", "")) == "kitchen" and effect.get("op", "") == "recipe_step_done":
+			var meal_step := MealJobPlan.step_kind(step_id, label)
+			var krec := {}
+			if not prop_id.is_empty():
+				krec = PlacedPropService.get_prop_record(main, prop_id)
+			var kstations := SpaceDesign.stations_for_record(krec)
+			var miss := MealJobPlan.missing_primary(meal_step, kstations)
+			if not miss.is_empty():
+				# No stove (or store, prep counter, sink, serving table): the step
+				# cannot be worked. Say so once, on the feed and over the kitchen,
+				# instead of leaving the meal silently waiting.
+				var words := {"store": "store shelves", "prep": "prep counter", "stove": "stove",
+					"wash": "sink", "serve": "serving table"}
+				var names: Array = []
+				for m in miss:
+					names.append(str(words.get(str(m), m)))
+				var why := I18n.f("No {what}: the kitchen cannot {step}", {
+					"what": " or ".join(PackedStringArray(names)),
+					"step": {"prep": "prep the meal", "cook": "cook", "serve": "serve"}.get(meal_step, "work")})
+				if str(_kitchen_blocked.get(gid, "")) != why:
+					_kitchen_blocked[gid] = why
+					settlement_log().add("kitchen_blocked",
+						I18n.f("{name}: {why}. Add one in its designer.", {
+							"name": str(specs.get("name", "Kitchen")), "why": why.to_lower()}),
+						_abs_h, SettlementLog.ALERT, gid)
+				continue
+			_kitchen_blocked.erase(gid)
 			var info := MealJobPlan.recipe_info(specs)
 			var crew := MealJobPlan.crew_for(float(info["servings"]))
 			for st in info["steps"]:
@@ -4451,16 +4520,14 @@ func _service_oncall(iid: String, engine: NpcPopulationEngine, model,
 			rec["assign_at_h"] = abs_h
 			rec["assign_hold_h"] = ONCALL_HOLD_H
 			rec["oncall_named"] = who
-			lg.add("oncall_page", "%s is on call for %s — %s" % [
-				_agent_name(engine, who), str(role.get("label", "the role")),
-				str(rec.get("label", "a machine"))], abs_h, SettlementLog.NOTE, cond)
+			lg.add("oncall_page", I18n.f("{who} is on call for {label} — {label_2}", {"who": _agent_name(engine, who), "label": str(role.get("label", "the role")), "label_2": str(rec.get("label", "a machine"))}), abs_h, SettlementLog.NOTE, cond)
 		# --- escalations: mint the look, latch the alarm, name the name ------
 		var item_specs: Dictionary = \
 			((_model_item_cache.get(iid, {}) as Dictionary).get("specs", {}) as Dictionary)
 		var active: Dictionary = {}
 		var starved: Array = item_specs.get("starved_kinds", []) as Array
 		if not starved.is_empty():
-			active[NpcOnCall.ESC_STARVED] = "The %s supply has run out" % str(starved[0])
+			active[NpcOnCall.ESC_STARVED] = I18n.f("The {starved} supply has run out", {"starved": str(starved[0])})
 		if engine.collapse_risk() >= NpcPopulationEngine.COLLAPSE_WARN_RISK:
 			active[NpcOnCall.ESC_COLLAPSE_RISK] = "People are starting to leave"
 		for cond2 in [NpcOnCall.ESC_STARVED, NpcOnCall.ESC_COLLAPSE_RISK]:
@@ -4476,12 +4543,10 @@ func _service_oncall(iid: String, engine: NpcPopulationEngine, model,
 			wanted[key] = true
 			var who2 := oc.next_responder(role2, ids, engine.labour, engine.skills)
 			if who2.is_empty():
-				lg.latch(alarm_key, "%s — nobody in %s is left to answer" % [
-					str(active[cond2]), str(role2.get("label", "the role"))],
+				lg.latch(alarm_key, I18n.f("{cond2} — nobody in {label} is left to answer", {"cond2": str(active[cond2]), "label": str(role2.get("label", "the role"))}),
 					abs_h, SettlementLog.ALERT, str(cond2))
 				continue
-			lg.latch(alarm_key, "%s — %s is on call" % [
-				str(active[cond2]), _agent_name(engine, who2)],
+			lg.latch(alarm_key, I18n.f("{cond2} — {who2} is on call", {"cond2": str(active[cond2]), "who2": _agent_name(engine, who2)}),
 				abs_h, SettlementLog.ALERT, str(cond2))
 			if not board.find_by_key(key).is_empty():
 				continue
@@ -4498,7 +4563,7 @@ func _service_oncall(iid: String, engine: NpcPopulationEngine, model,
 			# LOOK_HOURS sits under NpcWorkPose.GATE_HOURS, so this classifies
 			# as INSPECT — the responder stands and assesses, which is what is
 			# actually happening.
-			var cid := board.add_chore("Check: %s" % str(active[cond2]).to_lower(),
+			var cid := board.add_chore(I18n.f("Check: {cond2}", {"cond2": str(active[cond2]).to_lower()}),
 				NpcOnCall.LOOK_HOURS, opts)
 			if not cid.is_empty():
 				var rec2 := board.find(cid)
@@ -4517,9 +4582,7 @@ func _service_oncall(iid: String, engine: NpcPopulationEngine, model,
 		if cover.is_empty() or bool(ch.get("covered_logged", false)):
 			continue
 		ch["covered_logged"] = true
-		lg.add("duty_cover", "%s stepped in on %s (%s did not show)" % [
-			_agent_name(engine, cover), str(ch.get("label", "a duty")),
-			_agent_name(engine, str(ch.get("assigned_to", "")))],
+		lg.add("duty_cover", I18n.f("{cover} stepped in on {label} ({assigned_to} did not show)", {"cover": _agent_name(engine, cover), "label": str(ch.get("label", "a duty")), "assigned_to": _agent_name(engine, str(ch.get("assigned_to", "")))}),
 			abs_h, SettlementLog.NOTE, str(ch.get("chore_key", "")))
 
 
@@ -4601,7 +4664,7 @@ func _service_alarms(iid: String, engine: NpcPopulationEngine, abs_h: float) -> 
 			habs.erase(iid)
 		if worst >= ALARM_H and not lg.is_latched(key):
 			var space := SpaceTypes.label(str(NpcAgent.space_of(str(need))))
-			var line := "Nobody can reach a %s — work is backing up" % space
+			var line := I18n.f("Nobody can reach a {space} — work is backing up", {"space": space})
 			# `who` (worst affected) used to be computed and thrown away; naming
 			# the RESPONDER is where it finally goes. The alarm stays up either
 			# way — the fix (tag a space, fix the supply) is the player's.
@@ -4614,9 +4677,9 @@ func _service_alarms(iid: String, engine: NpcPopulationEngine, abs_h: float) -> 
 				var resp := engine.oncall.next_responder(role, ids,
 					engine.labour, engine.skills)
 				if not resp.is_empty():
-					line += " — %s is on call" % _agent_name(engine, resp)
+					line += I18n.f(" — {resp} is on call", {"resp": _agent_name(engine, resp)})
 			if not who.is_empty():
-				line += " (%s has waited longest)" % who
+				line += I18n.f(" ({who} has waited longest)", {"who": who})
 			lg.latch(key, line, abs_h, SettlementLog.ALERT, str(need))
 		elif habs.is_empty():
 			lg.clear_latch(key, "", abs_h, str(need))

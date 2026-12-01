@@ -133,7 +133,7 @@ func _rebuild() -> void:
 		b.pressed.connect(_pick.bind(eid, str(r.get("name", eid))))
 		_list.add_child(b)
 	_note.text = "%s%s" % [UiText.count(hits.size(), "sensor"),
-		(" (showing %d — search to narrow)" % ROW_LIMIT) if hits.size() > ROW_LIMIT else ""]
+		(I18n.f(" (showing {row_limit} — search to narrow)", {"row_limit": "%d" % ROW_LIMIT})) if hits.size() > ROW_LIMIT else ""]
 
 
 func _pick(eid: String, label: String) -> void:

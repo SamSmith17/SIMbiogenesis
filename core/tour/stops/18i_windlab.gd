@@ -8,6 +8,7 @@ extends TourStop
 
 func _init() -> void:
 	id = "windlab"
+	added = "2026-10-29"
 	title = "Wind turbine designer"
 	chapter = "Build"
 	summary = "Design a small wind turbine — Ugrinsky, Savonius, Lenz2, Darrieus, helical, a propeller or a farm windmill — and see its power curve, the wind it starts in, the gearing and generator that suit your site, and the sheets to cut and score or the blades to print."
@@ -66,6 +67,7 @@ func run(ctx: TourContext) -> void:
 	ui.call("set_spec", presets.call("lawn_sign_spec"))
 	ui.call("_frame_camera")
 	await ctx.wait(1.0)
+	await ctx.sweep_presets(["oil_drum", "lenz2", "darrieus", "helical", "hawt_pvc", "lawn_sign"], _load_wind.bind(ui, presets))
 	await ctx.hero()
 	await ctx.wait(1.0)
 
@@ -77,3 +79,8 @@ func teardown(ctx: TourContext) -> void:
 	var ui: Variant = main.get("windlab_ui")
 	if ui != null and is_instance_valid(ui):
 		ui.call("close")
+
+
+func _load_wind(pid: String, ui: Variant, presets: Script) -> void:
+	ui.call("set_spec", presets.call("%s_spec" % pid))
+	ui.call("_frame_camera")

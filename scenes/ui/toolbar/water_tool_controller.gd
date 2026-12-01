@@ -324,21 +324,17 @@ func _update_readout() -> void:
 		if id.begins_with("dc_"):
 			var ch: Dictionary = wn.call("derived_channel", id)
 			if not ch.is_empty():
-				_status("Drainage line · order %d · catchment %.1f ha — Edit: click to pick, drag to promote" % [
-					int(ch.get("order", 1)), float(ch.get("area_m2", 0.0)) / 10000.0])
+				_status(I18n.f("Drainage line · order {order} · catchment {area_m2} ha — Edit: click to pick, drag to promote", {"order": "%d" % (int(ch.get("order", 1))), "area_m2": "%.1f" % (float(ch.get("area_m2", 0.0)) / 10000.0)}))
 		return
 	var c: Vector3 = _cursor_world
 	var st: Dictionary = wn.call("state_near", id, Vector2(c.x, c.z))
 	if st.is_empty():
 		return
 	var f: Dictionary = wn.call("feature", id)
-	var msg := "%s · Q %s · depth %.2f m · %.2f m/s" % [
-		str(f.get("name", id)), _fmt_q(float(st.get("q_lps", 0.0))),
-		float(st.get("depth_m", 0.0)), float(st.get("velocity_ms", 0.0))]
+	var msg := I18n.f("{name} · Q {q_lps} · depth {depth_m} m · {velocity_ms} m/s", {"name": str(f.get("name", id)), "q_lps": _fmt_q(float(st.get("q_lps", 0.0))), "depth_m": "%.2f" % (float(st.get("depth_m", 0.0))), "velocity_ms": "%.2f" % (float(st.get("velocity_ms", 0.0)))})
 	if st.has("run"):
 		var run: Dictionary = st["run"]
-		msg += " · %s ⌀%.2f m, holds %s" % [str(run["mode"]), float(run["d"]),
-			_fmt_q(float(run["capacity_lps"]))]
+		msg += I18n.f(" · {mode} ⌀{d} m, holds {capacity_lps}", {"mode": str(run["mode"]), "d": "%.2f" % float(run["d"]), "capacity_lps": _fmt_q(float(run["capacity_lps"]))})
 		if bool(run.get("surcharged", false)):
 			msg += " · ⚠ SURCHARGED — needs a bigger barrel"
 		if float(run.get("min_cover_m", 1.0)) < BuriedWaterBuilder.MIN_COVER_M:
@@ -389,7 +385,7 @@ func _handle_key(key: InputEventKey) -> bool:
 			return true
 		if key.keycode == KEY_BACKSPACE and not _draw_pts.is_empty():
 			_draw_pts.remove_at(_draw_pts.size() - 1)
-			_status("Draw: %s" % UiText.count(_draw_pts.size(), "point"))
+			_status(I18n.f("Draw: {draw_pts}", {"draw_pts": UiText.count(_draw_pts.size(), "point")}))
 			return true
 	if tool == "water_edit" and (key.keycode == KEY_DELETE or key.keycode == KEY_BACKSPACE):
 		if str(_hover.get("kind", "")) == "pin" and str(_hover.get("id", "")) == _picked:
@@ -416,7 +412,7 @@ func _on_press(mb: InputEventMouseButton) -> void:
 			if _cursor_world is Vector3:
 				var c: Vector3 = _cursor_world
 				_draw_pts.append(Vector2(c.x, c.z))
-				_status("Draw: %s — Enter or double-click to finish, Backspace drops one" % UiText.count(_draw_pts.size(), "point"))
+				_status(I18n.f("Draw: {draw_pts} — Enter or double-click to finish, Backspace drops one", {"draw_pts": UiText.count(_draw_pts.size(), "point")}))
 		"water_span":
 			if str(_hover.get("kind", "")) == "line" and not str(_hover["id"]).begins_with("dc_") \
 					and _span_mode == WaterFeatureLayer.MODE_PENSTOCK:
@@ -428,7 +424,7 @@ func _on_press(mb: InputEventMouseButton) -> void:
 				wn.call("commit")
 				_picked = nid
 				_lines_dirty = true
-				_status("Span %d → %s (re-carving…)" % [int(_hover["index"]) + 1, _span_mode])
+				_status(I18n.f("Span {index} → {span_mode} (re-carving…)", {"index": "%d" % (int(_hover["index"]) + 1), "span_mode": _span_mode}))
 				ui.call("_update_undo_button")
 		"water_edit":
 			_press = {"px": mouse, "hover": _hover.duplicate(), "ctrl": mb.ctrl_pressed}
@@ -494,8 +490,7 @@ func _make_penstock_run(id: String, seg: int) -> void:
 	if ld != null and ld.has_method("ground_height_at"):
 		drop = float(ld.call("ground_height_at", pts[seg].x, pts[seg].y)) \
 			- float(ld.call("ground_height_at", pts[exit_i].x, pts[exit_i].y))
-	_status("%s → penstock: %s, %.0f m of head%s. Open the Hydro Lab on the turbine to see it run." % [
-		fname, UiText.count(exit_i - seg, "span"), maxf(drop, 0.0), " — PowerSpout seated at the stream's end" if seated else ""])
+	_status(I18n.f("{fname} → penstock: {seg}, {drop} m of head{seated}. Open the Hydro Lab on the turbine to see it run.", {"fname": fname, "seg": UiText.count(exit_i - seg, "span"), "drop": "%.0f" % maxf(drop, 0.0), "seated": " — PowerSpout seated at the stream's end" if seated else ""}))
 
 
 ## Select a stream from outside (the crosshair's Interact on a creek).
@@ -507,8 +502,7 @@ func pick_feature(id: String) -> void:
 	if ui != null:
 		ui.call("_rebuild_options_bar")
 	var f: Dictionary = network().call("feature", id) if network() != null else {}
-	_status("%s picked — drag pins to edit, or use the Culvert tool's Penstock chip to tap it for a turbine" % (
-		str(f.get("name", "")) if not str(f.get("name", "")).is_empty() else "Stream"))
+	_status(I18n.f("{name} picked — drag pins to edit, or use the Culvert tool's Penstock chip to tap it for a turbine", {"name": ( str(f.get("name", "")) if not str(f.get("name", "")).is_empty() else "Stream")}))
 
 
 func _on_release() -> void:
@@ -658,8 +652,7 @@ func _trace_at_cursor() -> void:
 	var ld := loader()
 	var drop := float(ld.call("ground_height_at", path[0].x, path[0].y)) \
 		- float(ld.call("ground_height_at", path[path.size() - 1].x, path[path.size() - 1].y))
-	_status("Traced %.0f m, falls %.1f m — Edit to reshape it" % [
-		StreamNetwork.polyline_length(path), drop])
+	_status(I18n.f("Traced {path} m, falls {drop} m — Edit to reshape it", {"path": "%.0f" % StreamNetwork.polyline_length(path), "drop": "%.1f" % drop}))
 	ui.call("_update_undo_button")
 
 
@@ -674,7 +667,7 @@ func _finish_draw() -> void:
 	_picked = str(r["id"])
 	_draw_pts = PackedVector2Array()
 	_lines_dirty = true
-	_status("Stream added%s — carving…" % (" (reversed to run downhill)" if bool(r["reversed"]) else ""))
+	_status(I18n.f("Stream added{reversed} — carving…", {"reversed": (" (reversed to run downhill)" if bool(r["reversed"]) else "")}))
 	ui.call("_update_undo_button")
 
 
@@ -779,7 +772,7 @@ func build_rows(box: Container) -> void:
 				ui.call("_rebuild_options_bar"))
 		"water_span":
 			for m in WaterFeatureLayer.MODES:
-				var tip := "Click a span to make it: %s" % m
+				var tip := I18n.f("Click a span to make it: {m}", {"m": m})
 				if m == WaterFeatureLayer.MODE_PENSTOCK:
 					tip = ("Click a span: from there DOWN to your PowerSpout the stream becomes its "
 						+ "penstock (intake at the span's upstream end, pipe along the creek, "
@@ -858,7 +851,7 @@ func _build_view_rows(box: Container, wn: Node) -> void:
 	var lay: WaterFeatureLayer = wn.get("layer")
 	var cur := str(lay.setting("display_mode"))
 	for m in [["off", "Off"], ["osm", "Mapped"], ["all", "All streams"], ["flow", "Flow view"]]:
-		var b := _chip(box, String(m[1]), cur == String(m[0]), "Water display: %s" % m[1])
+		var b := _chip(box, String(m[1]), cur == String(m[0]), I18n.f("Water display: {m}", {"m": m[1]}))
 		var mode: String = m[0]
 		b.pressed.connect(func() -> void:
 			wn.call("set_display_mode", mode)
@@ -940,7 +933,7 @@ static func _range_of(pair: Variant) -> Range:
 
 func _kind_chips(box: Container, current: String, on_pick: Callable) -> void:
 	for k in KIND_CHOICES:
-		var b := _chip(box, String(k).capitalize(), k == current, "Kind: %s (sets the default cross-section)" % k)
+		var b := _chip(box, String(k).capitalize(), k == current, I18n.f("Kind: {k} (sets the default cross-section)", {"k": k}))
 		b.pressed.connect(func() -> void: on_pick.call(k))
 
 

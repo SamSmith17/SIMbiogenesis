@@ -176,7 +176,8 @@ func start(end_abs: float) -> Dictionary:
 	_flow.call("seek_all_tanks", _start_abs)
 	_flow.call("truncate_timelines_after", _start_abs)
 	var soc_a := float((series.call("sample_at", _start_abs) as Dictionary).get("soc_kwh", NAN))
-	cache.begin_range(_start_abs, int(model.get("user_rev")), soc_a)
+	var stamp: Dictionary = _gv.call("sim_fidelity_stamp") if _gv.has_method("sim_fidelity_stamp") else SimFidelity.stamp(SimFidelity.FULL)
+	cache.begin_range(_start_abs, int(model.get("user_rev")), soc_a, str(stamp.get("tier", SimFidelity.FULL)))
 	cache.capture(model, _flow.call("conn_flow_snapshot"), _start_abs, _flow_snapshot)
 	_gv.call("_end_sim_writes")
 
@@ -189,9 +190,21 @@ func start(end_abs: float) -> Dictionary:
 	_stepper.model = model
 	_stepper.series = series
 	_stepper.cache = cache
-	_stepper.step_h = float(series.get("step_hours"))
+	# F-022: the world's tier may step the resources coarser (Full = the
+	# timeline's own 1-minute grid, exactly as before). The battery is still
+	# filled minute by minute (SimBakeStepper fills the series to the cursor).
+	var fp: Dictionary = _gv.call("sim_fidelity_preset", "render") if _gv.has_method("sim_fidelity_preset") else {}
+	_stepper.step_h = SimFidelity.step_for(float(series.get("step_hours")), fp)
+	_stepper.logic_step_h = float(fp.get("logic_step_h", 0.0))
+	# People are ticked on the timeline's own 1-minute grid at every tier, as
+	# Full ticks them: ticked once per 5- or 15-minute step they billed ~28 %
+	# less water on Closed Loop Ten (tools/diag/fidelity_outflow_diag.gd). The
+	# step bills their mean demand. Full: one tick per step, as before.
+	_stepper.pop_substep_h = float(series.get("step_hours"))
+	_stepper.fidelity = stamp
 	_stepper.couple_dc_aux = true
 	_stepper.ac_rule = SimBakeStepper.AcRule.HYSTERESIS
+	_stepper.begin_automations()
 	_steps_done = 0
 	_t_started_ms = Time.get_ticks_msec()
 	_active = true
@@ -236,6 +249,8 @@ func _process(_delta: float) -> void:
 
 func _finish(completed: bool) -> void:
 	var model: Object = _gv.get("model")
+	if _stepper != null:
+		_stepper.end_automations()
 	# Make sure the range covers exactly what was stepped, with a final keyframe.
 	_gv.call("_begin_sim_writes")
 	if _cursor > _start_abs + 1e-9:

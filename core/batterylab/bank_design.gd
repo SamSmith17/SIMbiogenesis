@@ -315,7 +315,7 @@ static func _solve(b: Dictionary) -> Dictionary:
 			var c2: Dictionary = packs[j * N + s + 1]
 			var cb := _cable("series_%d_%d" % [j, s], "series",
 				_end(term_kind, a["out_neg"], term_n, term_stud), _end(term_kind, c2["out_pos"], term_n, term_stud),
-				w_str, i_string, "black", "%s − to %s +" % [_pname(a), _pname(c2)])
+				w_str, i_string, "black", I18n.f("{a} − to {c2} +", {"a": _pname(a), "c2": _pname(c2)}))
 			_size_for_drop(cb, v_bank)
 			cables.append(cb)
 			rs += float(cb["r_ohm"])
@@ -340,10 +340,10 @@ static func _solve(b: Dictionary) -> Dictionary:
 			elif str(fz["mount"]) == "bar":
 				pb_end = _end("stud", fz["in"], nf, float(fz["stud"]), down_hint)
 		var cp := _cable("str_pos_%d" % j, "pos", pa, pb_end, w_str, i_string,
-			"red", "String %d + to the %s" % [j + 1, "distributor" if bus == "distributor" else "positive bar"])
+			"red", I18n.f("String {j} + to the {bus}", {"j": "%d" % (j + 1), "bus": "distributor" if bus == "distributor" else "positive bar"}))
 		var cn := _cable("str_neg_%d" % j, "neg", _end(term_kind, last["out_neg"], term_n, term_stud, up_hint),
 			_end("stud", land_n, nf, BAR_STUD_MM, down_hint_n), w_str, i_string,
-			"black", "String %d − to the %s" % [j + 1, "distributor" if bus == "distributor" else "negative bar"])
+			"black", I18n.f("String {j} − to the {bus}", {"j": "%d" % (j + 1), "bus": "distributor" if bus == "distributor" else "negative bar"}))
 		_size_for_drop(cp, v_bank)
 		_size_for_drop(cn, v_bank)
 		cables.append(cp)
@@ -566,7 +566,7 @@ static func _withstand(cables: Array, bars: Dictionary, fuse: Dictionary, i_sc: 
 
 
 static func _pname(p: Dictionary) -> String:
-	return "pack %d" % (int(p["k"]) + 1)
+	return I18n.f("pack {k}", {"k": "%d" % ((int(p["k"]) + 1))})
 
 
 ## One end of a cable: a ring lug on a stud ("stud"), a clamp round an SAE
@@ -1071,44 +1071,43 @@ static func _checks(d: Dictionary) -> Array:
 		for st in (d["strings"] as Array):
 			if float(st["share"]) > float((d["strings"] as Array)[worst]["share"]):
 				worst = int(st["j"])
-		out.append({"level": "warn", "text": "The strings don't share evenly: %.0f %% to %.0f %% of the current." % [
-			float(e["min_share"]) * 100.0, float(e["max_share"]) * 100.0],
-			"why": ("Current takes the path of least resistance. String %d's cables are shortest, so it works hardest and wears first. " % (worst + 1)) + ("Cut every string's cables to the same length (Wiring: same length)." if str(d["bus"]) == "distributor" else "Take the + off one end of the bus and the − off the other (Wiring: diagonal), or cut every string's cables to the same length."),
+		out.append({"level": "warn", "text": I18n.f("The strings don't share evenly: {min_share} % to {max_share} % of the current.", {"min_share": "%.0f" % (float(e["min_share"]) * 100.0), "max_share": "%.0f" % (float(e["max_share"]) * 100.0)}),
+			"why": (I18n.f("Current takes the path of least resistance. String {worst}'s cables are shortest, so it works hardest and wears first. ", {"worst": "%d" % ((worst + 1))})) + ("Cut every string's cables to the same length (Wiring: same length)." if str(d["bus"]) == "distributor" else "Take the + off one end of the bus and the − off the other (Wiring: diagonal), or cut every string's cables to the same length."),
 			"ids": ["str_pos_%d" % worst]})
 	var fuse: Dictionary = d["fuse"]
 	if fuse.is_empty():
 		out.append({"level": "error" if bool(pd["lithium"]) else "warn", "text": "No fuse on the strings.",
-			"why": "A shorted cable can draw thousands of amps from a bank (%s A here) and start a fire before anything else reacts. Fit a fuse at each string's positive." % UiText.thousands(int(e["i_sc"])), "ids": []})
+			"why": I18n.f("A shorted cable can draw thousands of amps from a bank ({i_sc} A here) and start a fire before anything else reacts. Fit a fuse at each string's positive.", {"i_sc": UiText.thousands(int(e["i_sc"]))}), "ids": []})
 	else:
 		if float(fuse["ka"]) * 1000.0 < float(e["i_sc"]):
 			if str(fuse["type"]) == "class_t":
-				out.append({"level": "warn", "text": "The bank's fault current (%s A) is above even a Class T fuse's 20 kA." % UiText.thousands(int(e["i_sc"])),
+				out.append({"level": "warn", "text": I18n.f("The bank's fault current ({i_sc} A) is above even a Class T fuse's 20 kA.", {"i_sc": UiText.thousands(int(e["i_sc"]))}),
 					"why": "A short on the bus is fed by every string at once. Split the bank into two banks with their own main fuse, or use a DC breaker rated for this fault current at the bus.",
 					"ids": ["fuse_0"]})
 			else:
-				out.append({"level": "error", "text": "The %s fuses can't interrupt this bank's fault current." % fuse["label"],
-					"why": "The bank can push about %s A into a short; a %s fuse is rated to break %.0f kA. Above that it can arc on and not clear. Use Class T." % [UiText.thousands(int(e["i_sc"])), fuse["label"], float(fuse["ka"])],
+				out.append({"level": "error", "text": I18n.f("The {label} fuses can't interrupt this bank's fault current.", {"label": fuse["label"]}),
+					"why": I18n.f("The bank can push about {i_sc} A into a short; a {label} fuse is rated to break {ka} kA. Above that it can arc on and not clear. Use Class T.", {"i_sc": UiText.thousands(int(e["i_sc"])), "label": fuse["label"], "ka": "%.0f" % float(fuse["ka"])}),
 					"ids": ["fuse_0"]})
 		if float(fuse["v"]) < float(e["v_max"]):
-			out.append({"level": "error", "text": "The %s fuses are rated for %.0f V DC; the bank charges to %.1f V." % [fuse["label"], float(fuse["v"]), float(e["v_max"])],
+			out.append({"level": "error", "text": I18n.f("The {label} fuses are rated for {v} V DC; the bank charges to {v_max} V.", {"label": fuse["label"], "v": "%.0f" % float(fuse["v"]), "v_max": "%.1f" % float(e["v_max"])}),
 				"why": "A fuse used above its voltage rating may not put out the arc when it blows.", "ids": ["fuse_0"]})
 	# The bus: does it carry the bank's current?
 	var bars: Dictionary = d["bars"]
 	var i_need := maxf(float(e["cont_discharge_a"]), float(e["cont_charge_a"]))
 	if str(bars["kind"]) == "distributor":
 		if i_need > DIST_RATING_A:
-			out.append({"level": "error", "text": "The distributor's %.0f A bus can't carry this bank's %.0f A." % [DIST_RATING_A, i_need],
+			out.append({"level": "error", "text": I18n.f("The distributor's {dist_rating_a} A bus can't carry this bank's {i_need} A.", {"dist_rating_a": "%.0f" % DIST_RATING_A, "i_need": "%.0f" % i_need}),
 				"why": "A distributor box is sold with a current rating for its own bars. Use a busbar pair sized for the bank, or split the bank.",
 				"ids": ["distributor"]})
 	else:
 		var ba := float(bars["amps"])
-		var bar_words := "%s%.0f × %.0f mm" % [("%d × " % int(bars["n"])) if int(bars["n"]) > 1 else "", float(bars["w"]), float(bars["t"])]
+		var bar_words := I18n.f("{n}{w} × {t} mm", {"n": ("%d × " % int(bars["n"])) if int(bars["n"]) > 1 else "", "w": "%.0f" % float(bars["w"]), "t": "%.0f" % float(bars["t"])})
 		if ba < i_need:
-			out.append({"level": "error", "text": "The busbars (%s) carry about %.0f A; the bank can push %.0f A." % [bar_words, ba, i_need],
+			out.append({"level": "error", "text": I18n.f("The busbars ({bar_words}) carry about {ba} A; the bank can push {i_need} A.", {"bar_words": bar_words, "ba": "%.0f" % ba, "i_need": "%.0f" % i_need}),
 				"why": "Near the take-off every string's current is on the bar at once. A bar run past its rating gets hot (DIN 43671 rates bars for a 30 K rise). Use a bigger bar, or more bars laid together.",
 				"ids": ["bar_pos"]})
 		elif ba < i_need * 1.25:
-			out.append({"level": "warn", "text": "The busbars (%s) have little margin: %.0f A for a %.0f A bank." % [bar_words, ba, i_need],
+			out.append({"level": "warn", "text": I18n.f("The busbars ({bar_words}) have little margin: {ba} A for a {i_need} A bank.", {"bar_words": bar_words, "ba": "%.0f" % ba, "i_need": "%.0f" % i_need}),
 				"why": "Battery circuits are sized at 125 % of the continuous current (NEC 690.8 practice). A size up gives the bus that margin.",
 				"ids": ["bar_pos"]})
 		if int(bars["n"]) >= BankSpec.MAX_STACK and ba < i_need:
@@ -1117,15 +1116,13 @@ static func _checks(d: Dictionary) -> Array:
 	var ws: Dictionary = d.get("withstand", {})
 	if not fuse.is_empty() and not ws.is_empty() and not bool(ws["ok"]):
 		var on_bar := str(ws["worst"]).begins_with("bar")
-		out.append({"level": "warn", "text": "A short on the bus would overheat the %s before the fuses blow." % ("busbars" if on_bar else "string cables"),
-			"why": "Each %s fuse sees %s A and takes about %s to blow; that needs %.0f mm² of copper and the %s has %.0f mm² (S = I√t / k, IEC 60364-5-54). Faster fuses (Class T) or a heavier %s." % [
-				fuse["label"], UiText.thousands(int(ws.get("i_string", 0.0))), BattSim.time_words(float(ws["t_clear"])),
-				float(ws["need_mm2"]), "bar" if on_bar else "cable", float(ws["have_mm2"]), "bar" if on_bar else "cable"],
+		out.append({"level": "warn", "text": I18n.f("A short on the bus would overheat the {on_bar} before the fuses blow.", {"on_bar": ("busbars" if on_bar else "string cables")}),
+			"why": I18n.f("Each {label} fuse sees {i_string} A and takes about {t_clear} to blow; that needs {need_mm2} mm² of copper and the {on_bar} has {have_mm2} mm² (S = I√t / k, IEC 60364-5-54). Faster fuses (Class T) or a heavier {on_bar_2}.", {"label": fuse["label"], "i_string": UiText.thousands(int(ws.get("i_string", 0.0))), "t_clear": BattSim.time_words(float(ws["t_clear"])), "need_mm2": "%.0f" % float(ws["need_mm2"]), "on_bar": "bar" if on_bar else "cable", "have_mm2": "%.0f" % float(ws["have_mm2"]), "on_bar_2": "bar" if on_bar else "cable"}),
 			"ids": [str(ws["worst"])]})
 	for cb in (d["cables"] as Array):
 		if float(cb["drop_pct"]) > DROP_MAX * 100.0 + 0.05 and str(cb["kind"]) == "main":
-			out.append({"level": "warn", "text": "The run to the inverter loses %.1f %% at full current." % float(cb["drop_pct"]),
-				"why": "Even the biggest cable in the table drops more than 1 %% over %.1f m: move the bank closer to the inverter." % (float(cb["len_mm"]) * 0.001),
+			out.append({"level": "warn", "text": I18n.f("The run to the inverter loses {drop_pct} % at full current.", {"drop_pct": "%.1f" % float(cb["drop_pct"])}),
+				"why": I18n.f("Even the biggest cable in the table drops more than 1 % over {len_mm} m: move the bank closer to the inverter.", {"len_mm": "%.1f" % ((float(cb["len_mm"]) * 0.001))}),
 				"ids": [str(cb["id"])]})
 			break
 	var tight: Array = []
@@ -1137,21 +1134,20 @@ static func _checks(d: Dictionary) -> Array:
 		for cb in (d["cables"] as Array):
 			if str(cb["id"]) == tight[0]:
 				c0 = cb
-		out.append({"level": "warn", "text": "%s bent tighter than %s cable should go." % [UiText.count(tight.size(), "cable"), str(c0.get("gauge", ""))],
-			"why": "Fine-strand battery cable wants a bend of about 5 × its diameter (%.0f mm for %s); bent tighter, the strands and the jacket are strained at the lug. Space the packs or the bus further apart, or use a smaller cable per string." % [float(c0.get("r_bend", 0.0)), str(c0.get("gauge", ""))],
+		out.append({"level": "warn", "text": I18n.f("{tight} bent tighter than {gauge} cable should go.", {"tight": UiText.count(tight.size(), "cable"), "gauge": str(c0.get("gauge", ""))}),
+			"why": I18n.f("Fine-strand battery cable wants a bend of about 5 × its diameter ({r_bend} mm for {gauge}); bent tighter, the strands and the jacket are strained at the lug. Space the packs or the bus further apart, or use a smaller cable per string.", {"r_bend": "%.0f" % (float(c0.get("r_bend", 0.0))), "gauge": str(c0.get("gauge", ""))}),
 			"ids": tight})
 	var mount := str(d["mount"])
 	var pm := float(pd["mass_kg"])
 	if mount == "wall" and pm > 70.0:
-		out.append({"level": "warn", "text": "Each pack weighs %.0f kg: heavy for wall brackets." % pm,
+		out.append({"level": "warn", "text": I18n.f("Each pack weighs {pm} kg: heavy for wall brackets.", {"pm": "%.0f" % pm}),
 			"why": "Wall brackets lag-bolted into two studs are commonly good for 70–90 kg (an estimate). Stand heavier packs on the floor or a stand.", "ids": []})
 	if mount == "cabinet" and int(d["frame"]["u"]) > 42:
-		out.append({"level": "error", "text": "%d packs don't fit one 42U cabinet." % int(e["packs"]),
+		out.append({"level": "error", "text": I18n.f("{packs} packs don't fit one 42U cabinet.", {"packs": "%d" % int(e["packs"])}),
 			"why": "Split them into two cabinets, or use bigger packs.", "ids": []})
 	if not bool(pd["lithium"]):
 		var cells := int(pd["electrical"]["cells_series"]) * int(e["packs"])
-		out.append({"level": "info", "text": "Ventilate: %.2f m³/h of air while charging." % BattChem.ventilation_m3h(
-			str(pd["chem"]), cells, float(pd["electrical"]["ah"]), "boost"),
+		out.append({"level": "info", "text": I18n.f("Ventilate: {ah} m³/h of air while charging.", {"ah": "%.2f" % (BattChem.ventilation_m3h( str(pd["chem"]), cells, float(pd["electrical"]["ah"]), "boost"))}),
 			"why": "Lead-acid gives off hydrogen near full charge (IEC 62485-2). Keep the space vented and sparks away.", "ids": []})
 	if float(e["v_max"]) > 60.0:
 		out.append({"level": "info", "text": "Above 60 V DC: treat it as a shock hazard.",
@@ -1160,7 +1156,7 @@ static func _checks(d: Dictionary) -> Array:
 	var fp: AABB = d["bounds"]
 	var area := maxf(fp.size.x * fp.size.z * 1e-6, 0.05)
 	if mass / area > 1200.0:
-		out.append({"level": "info", "text": "%.0f kg on %.2f m² (%.0f kg/m²): check the floor." % [mass, area, mass / area],
+		out.append({"level": "info", "text": I18n.f("{mass} kg on {area} m² ({area_2} kg/m²): check the floor.", {"mass": "%.0f" % mass, "area": "%.2f" % area, "area_2": "%.0f" % (mass / area)}),
 			"why": "A typical home floor is designed for about 200 kg/m² spread out (an estimate); a heavy bank on a small footprint may need a slab.", "ids": []})
 	return out
 

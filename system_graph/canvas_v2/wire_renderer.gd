@@ -25,7 +25,7 @@ func draw_legend(canvas: CanvasItem, origin: Vector2, entries: Array[Dictionary]
 
 	# Title
 	canvas.draw_string(fnt, origin + Vector2(10.0, 16.0),
-		"WIRE TYPES", HORIZONTAL_ALIGNMENT_LEFT, -1, 10,
+		I18n.t("WIRE TYPES"), HORIZONTAL_ALIGNMENT_LEFT, -1, 10,
 		Color(0.58, 0.64, 0.72, 0.90))
 
 	for i in range(entries.size()):
@@ -38,4 +38,4 @@ func draw_legend(canvas: CanvasItem, origin: Vector2, entries: Array[Dictionary]
 		canvas.draw_circle(Vector2(origin.x + 12.0, y - 4.0), 5.5, Color(col.r, col.g, col.b, 0.22))
 		canvas.draw_circle(Vector2(origin.x + 12.0, y - 4.0), 4.0, col)
 		canvas.draw_circle(Vector2(origin.x + 12.0, y - 4.0), 2.0, Color(1.0, 1.0, 1.0, 0.45))
-		canvas.draw_string(fnt, Vector2(origin.x + 24.0, y), lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, LEGEND_TEXT)
+		canvas.draw_string(fnt, Vector2(origin.x + 24.0, y), I18n.t(lbl), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, LEGEND_TEXT)

@@ -196,8 +196,8 @@ static func doc(spec: Dictionary) -> Dictionary:
 			var M := "A" if side < 0 else "B"
 			var mx_ := side * (-x_la) if side > 0 and kin == "hbot" else (x_la if side < 0 else -x_lb)
 			GantryLabGen.mate_at(d, "mount.%s" % M, mount_ref, {}, xbT, back_out, "base", Vector3(mx_, back_line, GantryLabGen.feat_world(d, xbT, back_out).origin.z),
-				{Vector3.RIGHT: Vector3.DOWN, Vector3.UP: Vector3.BACK}, {}, {"label": "Motor %s mount" % M})
-			GantryLabGen.mate(d, "motor.%s" % M, xm, {"shaft": 0.024}, "mount.%s" % M, "motor", "face", {"turn": 0}, {"label": "Motor %s" % M})
+				{Vector3.RIGHT: Vector3.DOWN, Vector3.UP: Vector3.BACK}, {}, {"label": I18n.f("Motor {m} mount", {"m": M})})
+			GantryLabGen.mate(d, "motor.%s" % M, xm, {"shaft": 0.024}, "mount.%s" % M, "motor", "face", {"turn": 0}, {"label": I18n.f("Motor {m}", {"m": M})})
 		if kin == "hbot":
 			GantryLabGen.twins(d, "mount.A", "mount.B")
 			GantryLabGen.twins(d, "motor.A", "motor.B")
@@ -240,7 +240,7 @@ static func doc(spec: Dictionary) -> Dictionary:
 			var zrun := (line_f if M == "A" else line_b) - ri
 			var row := g0 + roundf((deck - g0) / GantryLabCatalog.GRID) * GantryLabCatalog.GRID
 			GantryLabGen.mate_at(d, "clamp.%s" % M, "belt_clamp", {"h": (zrun - car_back) + 0.003, "w": 0.014, "d": 0.008, "grip": Vector2(0.0, -(deck - row))},
-				"xcar", "back", "mount", Vector3(-vx * 0.5, row, car_back), {Vector3.RIGHT: Vector3.RIGHT, Vector3.UP: Vector3.BACK}, {}, {"label": "Belt %s clamp" % M})
+				"xcar", "back", "mount", Vector3(-vx * 0.5, row, car_back), {Vector3.RIGHT: Vector3.RIGHT, Vector3.UP: Vector3.BACK}, {}, {"label": I18n.f("Belt {m} clamp", {"m": M})})
 		var _r := r
 		if hbot:
 			d["loops"].append({"name": "Belt", "motor": 0, "sign": 1.0, "belt_w": bw_x, "nodes": [
@@ -315,14 +315,14 @@ static func doc(spec: Dictionary) -> Dictionary:
 		_wheel_bed(d, s, {"cx": cx, "cz": cz, "wf": wf, "hf": hf, "y_top": y_top, "y_bot": y_bot, "arm0": arm0, "B": B, "bed_kind": bed_kind,
 			"zm": zm, "mi_z": mi_z, "z_lead": z_lead, "z_count": z_count})
 		if z_guide != "v_wheel":
-			d["issues"].append({"level": "warn", "text": "Z guide %s is not modelled on this frame yet: the bed is drawn on V-wheels. Round shafts (8 / 10 / 12 mm) are." % str(GantryLabParts.guide(z_guide)["label"]), "parts": [], "note": true})
+			d["issues"].append({"level": "warn", "text": I18n.f("Z guide {label} is not modelled on this frame yet: the bed is drawn on V-wheels. Round shafts (8 / 10 / 12 mm) are.", {"label": str(GantryLabParts.guide(z_guide)["label"])}), "parts": [], "note": true})
 	if int(s["axis"]["z"]["motors"]) > 2:
-		d["issues"].append({"level": "warn", "text": "%d Z motors: this frame draws two (one per side); three- and four-point beds are not modelled yet." % int(s["axis"]["z"]["motors"]), "parts": [], "note": true})
+		d["issues"].append({"level": "warn", "text": I18n.f("{motors} Z motors: this frame draws two (one per side); three- and four-point beds are not modelled yet.", {"motors": "%d" % int(s["axis"]["z"]["motors"])}), "parts": [], "note": true})
 	if str(s["frame"].get("corners", "bracket")) != "bracket":
-		d["issues"].append({"level": "warn", "text": "Corners: %s are not drawn yet; the frame is built with cast corner brackets." % str(GantryLabSpec.CORNER_LABELS.get(str(s["frame"]["corners"]), "")).to_lower(), "parts": [], "note": true})
+		d["issues"].append({"level": "warn", "text": I18n.f("Corners: {corners} are not drawn yet; the frame is built with cast corner brackets.", {"corners": str(GantryLabSpec.CORNER_LABELS.get(str(s["frame"]["corners"]), "")).to_lower()}), "parts": [], "note": true})
 	for k in ["x", "y"]:
 		if str(s["axis"][k]["guide"]) != "v_wheel":
-			d["issues"].append({"level": "warn", "text": "%s guide %s is not modelled on the V-slot frame yet: drawn as V-wheels on the slot." % [k.to_upper(), str(GantryLabParts.guide(str(s["axis"][k]["guide"]))["label"])], "parts": [], "note": true})
+			d["issues"].append({"level": "warn", "text": I18n.f("{k} guide {label} is not modelled on the V-slot frame yet: drawn as V-wheels on the slot.", {"k": k.to_upper(), "label": str(GantryLabParts.guide(str(s["axis"][k]["guide"]))["label"])}), "parts": [], "note": true})
 
 	# --- Electronics, extruder, spool ------------------------------------------
 	_extras(d, s, tool_id, cx, cz, wf, hf, H, FOOT_H)
@@ -604,11 +604,11 @@ static func _modules(d: Dictionary, kin: String, shared: bool, rod: bool, z_coun
 		GantryLabGen.module(d, "drive.Y", "Y drive", ["ymount", "ymotor", "ypulley"], "ymount")
 	for L in ["L", "R"]:
 		var lbl := "left" if L == "L" else "right"
-		GantryLabGen.module(d, "zdrive.%s" % L, "Z drive (%s)" % lbl, ["zmount.%s" % L, "zmotor.%s" % L, "zcoupler.%s" % L, "zscrew.%s" % L, "znut.%s" % L, "ztab.%s" % L], "zmount.%s" % L)
+		GantryLabGen.module(d, "zdrive.%s" % L, I18n.f("Z drive ({lbl})", {"lbl": lbl}), ["zmount.%s" % L, "zmotor.%s" % L, "zcoupler.%s" % L, "zscrew.%s" % L, "znut.%s" % L, "ztab.%s" % L], "zmount.%s" % L)
 		if rod:
-			GantryLabGen.module(d, "zguide.%s" % L, "Z guide shafts (%s)" % lbl, ["skbF.%s" % L, "skbB.%s" % L, "rodF.%s" % L, "rodB.%s" % L, "sktF.%s" % L, "sktB.%s" % L], "skbF.%s" % L)
-			GantryLabGen.module(d, "zcarr.%s" % L, "Z carriage (%s)" % lbl, ["zcar.%s" % L, "brg0.%s" % L, "brg1.%s" % L], "zcar.%s" % L)
-			GantryLabGen.module(d, "zaxis.%s" % L, "Z axis (%s)" % lbl, [], "zmount.%s" % L if (L == "L" or z_count >= 2) else "skbF.%s" % L,
+			GantryLabGen.module(d, "zguide.%s" % L, I18n.f("Z guide shafts ({lbl})", {"lbl": lbl}), ["skbF.%s" % L, "skbB.%s" % L, "rodF.%s" % L, "rodB.%s" % L, "sktF.%s" % L, "sktB.%s" % L], "skbF.%s" % L)
+			GantryLabGen.module(d, "zcarr.%s" % L, I18n.f("Z carriage ({lbl})", {"lbl": lbl}), ["zcar.%s" % L, "brg0.%s" % L, "brg1.%s" % L], "zcar.%s" % L)
+			GantryLabGen.module(d, "zaxis.%s" % L, I18n.f("Z axis ({lbl})", {"lbl": lbl}), [], "zmount.%s" % L if (L == "L" or z_count >= 2) else "skbF.%s" % L,
 				["zdrive.%s" % L, "zguide.%s" % L, "zcarr.%s" % L])
 	for pre in (["zdrive", "zguide", "zcarr", "zaxis"] if rod else ["zdrive"]):
 		GantryLabGen.twin_modules(d, "%s.L" % pre, "%s.R" % pre)

@@ -193,7 +193,7 @@ static func from_batch_specs(specs: Dictionary, item_name: String = "") -> Dicti
 		label = "Batch Cycle"
 	return normalize({
 		"id": EPHEMERAL_ID,
-		"label": "%s (legacy batch)" % label,
+		"label": I18n.f("{label} (legacy batch)", {"label": label}),
 		"compatible_roles": [],
 		"batch_time_hrs": float(specs.get("batch_time_hrs", 1.0)),
 		"failure_mode": str(specs.get("batch_failure_mode", "pause_and_resume")),

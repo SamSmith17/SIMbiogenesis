@@ -154,6 +154,7 @@ func open(runtime: Node, item_id: String, view: Node, specs: Dictionary) -> void
 	visible = true
 	set_process(true)
 	CursorController.request_modal(MODAL_NAME, Callable(self, "close"))
+	preload("res://scenes/ui/kit/studio_site.gd").adopt_tree(self)
 	if _job.is_empty():
 		_status.text = "Load an STL to slice it, or a G-code file to run it as written."
 
@@ -1021,7 +1022,7 @@ func _refresh_estimate() -> void:
 	var bmax: Vector3 = _job.get("bounds_max", Vector3.ZERO)
 	var sz := bmax - bmin
 	var kg := _player.material_kg(_specs)
-	var mat_txt := ("%.0f g" % (kg * 1000.0)) if kg < 1.0 else ("%.2f kg" % kg)
+	var mat_txt := ("%.0f g" % (kg * 1000.0)) if kg < 1.0 else (I18n.f("{kg} kg", {"kg": "%.2f" % kg}))
 	if _caps != null and _caps.print_persist:
 		mat_txt = "%.1f L" % (float(_job.get("volume_mm3", 0.0)) / 1_000_000.0)
 	var speed_factor := maxf(float(_specs.get("speed_factor", 1.0)), 0.05)
@@ -1031,7 +1032,7 @@ func _refresh_estimate() -> void:
 	var bed := _caps.bed_rect_mm()
 	var fits := bmin.x >= bed.position.x - 0.5 and bmin.y >= bed.position.y - 0.5 and bmax.x <= bed.end.x + 0.5 and bmax.y <= bed.end.y + 0.5 and bmax.z <= _caps.work_z_mm + 0.5
 	if _roads != null and _roads.is_merged():
-		warn += "\n(drawn simplified: %s roads stand for its curves)" % UiText.thousands(_roads.road_count())
+		warn += I18n.f("\n(drawn simplified: {road_count} roads stand for its curves)", {"road_count": UiText.thousands(_roads.road_count())})
 	_est_lbl.text = I18n.f("{layers} · {moves} · {sz} × {y} × {z} mm{fits}\n{mat} of material · {total_s} at 1×{speed_factor}{warn}", {
 		"layers": UiText.count(int(_job.get("layers", 0)), "layer"),
 		"moves": UiText.count(PrintMoves.count(_job["moves"]), "move"),
@@ -1041,7 +1042,7 @@ func _refresh_estimate() -> void:
 		"fits": "" if fits else "  — OFF THE BED",
 		"mat": mat_txt,
 		"total_s": GantryLabMotion.fmt_duration(_player.total_s),
-		"speed_factor": (" (%s on this machine)" % GantryLabMotion.fmt_duration(_player.total_s / speed_factor)) if absf(speed_factor - 1.0) > 0.01 else "",
+		"speed_factor": (I18n.f(" ({speed_factor} on this machine)", {"speed_factor": GantryLabMotion.fmt_duration(_player.total_s / speed_factor)})) if absf(speed_factor - 1.0) > 0.01 else "",
 		"warn": warn,
 	})
 
@@ -1171,7 +1172,7 @@ func _apply_sim_time() -> void:
 		"what": what,
 		"value": "%.0f" % v,
 		"feed": "%.0f" % float(smp["feed"]),
-		"layers": (" · layer %d of %d" % [layer, layers]) if layers > 0 else "",
+		"layers": (I18n.f(" · layer {layer} of {layers}", {"layer": "%d" % layer, "layers": "%d" % layers})) if layers > 0 else "",
 		"max_feed_hit_share": "%d" % (int(100.0 * float(plan.get("max_feed_hit_share", 0.0)))),
 		"accel_limited_share": "%d" % (int(100.0 * float(plan.get("accel_limited_share", 0.0)))),
 	})
@@ -1292,7 +1293,7 @@ func _on_export_pressed() -> void:
 
 func _on_export_path(path: String) -> void:
 	var written := export_gcode(path)
-	_status.text = ("Wrote %s" % path) if not written.is_empty() else "Could not write %s" % path
+	_status.text = (I18n.f("Wrote {path}", {"path": path})) if not written.is_empty() else I18n.f("Could not write {path}", {"path": path})
 
 
 ## The job as G-code at `path` (the mud printer's GRBL relay dialect, else

@@ -401,7 +401,7 @@ func finish_string() -> void:
 	for it in _items:
 		if str((it as Dictionary).get("kind", "")) == "string":
 			n_str += 1
-	var item := PropModelLights.make_local_string("", "String %d" % n_str, pts, "patio")
+	var item := PropModelLights.make_local_string("", I18n.f("String {n}", {"n": "%d" % n_str}), pts, "patio")
 	_items.append(item)
 	_selected_idx = _items.size() - 1
 	_set_tool("select")
@@ -894,7 +894,7 @@ func handle_viewport_event(event: InputEvent, camera: Camera3D, vp_container: Co
 	match _tool:
 		"omni":
 			var item := PropModelLights.make_local_point("", "omni",
-				"Omni %d" % (_items.size() + 1), lpos, Vector3.ZERO, "warm_bulb",
+				I18n.f("Omni {items}", {"items": "%d" % ((_items.size() + 1))}), lpos, Vector3.ZERO, "warm_bulb",
 				{"schedule": "dusk_dawn"})
 			_items.append(item)
 			_selected_idx = _items.size() - 1
@@ -905,7 +905,7 @@ func handle_viewport_event(event: InputEvent, camera: Camera3D, vp_container: Co
 			var aim_to := lpos + (lnrm if lnrm.length_squared() > 0.2 else Vector3.DOWN)
 			var rot := LightGizmoMath.aim_rotation(lpos, aim_to)
 			var sitem := PropModelLights.make_local_point("", "spot",
-				"Spot %d" % (_items.size() + 1), lpos, rot, "flood_4000k", {
+				I18n.f("Spot {items}", {"items": "%d" % ((_items.size() + 1))}), lpos, rot, "flood_4000k", {
 					"energy": 2.4, "range": 12.0, "spot_angle": 38.0,
 					"show_body": true, "shadow_enabled": false, "fade_m": 65.0,
 					"schedule": "dusk_dawn"})

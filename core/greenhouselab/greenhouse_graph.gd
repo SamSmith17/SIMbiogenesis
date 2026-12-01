@@ -68,7 +68,7 @@ static func definition(d: Dictionary, def_id: String, parts: Dictionary = {}) ->
 		conns.append(_rc("roof", "output", "tank", "input", "water"))
 	if int(st["barrels"]) > 0:
 		items.append({"local_id": "barrels", "type": "resource", "dx": -460.0, "dy": 200.0,
-			"specs": _tank("Water barrels (%d)" % int(st["barrels"]), "water", float(st["water_mass_l"]), "L", 1.0, "barrels")})
+			"specs": _tank(I18n.f("Water barrels ({barrels})", {"barrels": "%d" % int(st["barrels"])}), "water", float(st["water_mass_l"]), "L", 1.0, "barrels")})
 	# --- harvest + residue -------------------------------------------------
 	items.append({"local_id": "harvest", "type": "resource", "dx": 0.0, "dy": 380.0,
 		"specs": _tank("Harvest", "food", HARVEST_KG, "kg", 0.0, "harvest")})
@@ -174,7 +174,7 @@ static func _bed_name(b: Dictionary) -> String:
 		for id in ids:
 			names.append(str(GardenCrops.CROPS.get(str(id), {}).get("label", UiText.from_id(str(id)))))
 		what = " + ".join(names)
-	return "Bed %s · %s" % [str(b["id"]), what]
+	return I18n.f("Bed {id} · {what}", {"id": str(b["id"]), "what": what})
 
 
 static func _tank(name: String, kind: String, cap: float, unit: String, level: float, role: String) -> Dictionary:

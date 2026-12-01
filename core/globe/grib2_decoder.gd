@@ -77,7 +77,7 @@ static func decode(bytes: PackedByteArray) -> Dictionary:
 		out.error = "not a GRIB message"
 		return out
 	if bytes[7] != 2:
-		out.error = "GRIB edition %d (only 2)" % bytes[7]
+		out.error = I18n.f("GRIB edition {bytes} (only 2)", {"bytes": "%d" % bytes[7]})
 		return out
 	var total := _u(bytes, 8, 8)
 	var o := 16
@@ -100,7 +100,7 @@ static func decode(bytes: PackedByteArray) -> Dictionary:
 			3:
 				var tmpl := _u(bytes, o + 12, 2)
 				if tmpl != 0:
-					out.error = "grid template 3.%d (only 3.0)" % tmpl
+					out.error = I18n.f("grid template 3.{tmpl} (only 3.0)", {"tmpl": "%d" % tmpl})
 					return out
 				out.npts = _u(bytes, o + 6, 4)
 				out.ni = _u(bytes, o + 30, 4)
@@ -147,7 +147,7 @@ static func decode(bytes: PackedByteArray) -> Dictionary:
 				return out
 			ints = res.ints
 		_:
-			out.error = "data template 5.%d (only 5.0 / 5.2 / 5.3)" % tmpl5
+			out.error = I18n.f("data template 5.{tmpl5} (only 5.0 / 5.2 / 5.3)", {"tmpl5": "%d" % tmpl5})
 			return out
 	var scale_e := pow(2.0, float(e))
 	var scale_d := pow(10.0, float(-d))
@@ -248,7 +248,7 @@ static func _unpack_complex(b: PackedByteArray, s5: int, s7: int, n: int, nbits:
 			ints[k] = ref + (br.read(w) if w > 0 else 0)
 			k += 1
 	if k != n:
-		return {"error": "group lengths add up to %d, not %d" % [k, n]}
+		return {"error": I18n.f("group lengths add up to {k}, not {value}", {"k": "%d" % k, "value": "%d" % n})}
 	if order == 1:
 		ints[0] = ival1
 		for i in range(1, n):

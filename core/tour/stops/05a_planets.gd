@@ -13,6 +13,7 @@ var _labels := -1
 
 func _init() -> void:
 	id = "planets"
+	added = "2026-10-16"
 	title = "Planets"
 	chapter = "World"
 	summary = "Mercury to Saturn where they really are tonight, with name tags."
@@ -97,8 +98,7 @@ func run(ctx: TourContext) -> void:
 		(tags as CanvasLayer).visible = true
 	ctx.place_camera(eye, eye + c * 100.0)
 	var dd: Dictionary = (m.get("clock") as Object).call("abs_hours_to_date", best_t)
-	ctx.note("%d planet(s) up on %d-%02d-%02d: %s" % [best_n, int(dd.get("year", 0)),
-		int(dd.get("month", 0)), int(dd.get("day", 0)), ", ".join(names)])
+	ctx.note(I18n.f("{best_n} planet(s) up on {year}-{month}-{day}: {names}", {"best_n": "%d" % best_n, "year": "%d" % (int(dd.get("year", 0))), "month": "%02d" % (int(dd.get("month", 0))), "day": "%02d" % (int(dd.get("day", 0))), "names": ", ".join(names)}))
 	ctx.caption("%s — tonight's planets, from their own orbits" % ", ".join(names), 3.5)
 	ctx.run_clock(300.0)
 	await ctx.wait(3.0)

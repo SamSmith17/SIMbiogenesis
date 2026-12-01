@@ -367,7 +367,7 @@ static func _fuse_anl(k: K, b: Vector3, o: Dictionary) -> void:
 	k.box(Vector3(0, 0, 19.2), Vector3(22.0, 12.0, 0.4), Color(0.85, 0.85, 0.9, 1.0), "plastic")
 	for s in [-1.0, 1.0]:
 		BattParts.threaded_stud(k.g, k.P(Vector3(s * 38.0, 0, 19.0)), k.D(Vector3.BACK), 8.0, 14.0, ConnectorCatalog.C_STEEL)
-	k.label("ANL %d" % int(o.get("amps", 200)), Vector3(0, -15.0, 16.2), 4.0)
+	k.label(I18n.f("ANL {amps}", {"amps": "%d" % (int(o.get("amps", 200)))}), Vector3(0, -15.0, 16.2), 4.0)
 
 
 # ---------------------------------------------------------------------------

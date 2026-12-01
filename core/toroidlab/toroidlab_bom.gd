@@ -34,13 +34,9 @@ static func compute(d: Dictionary) -> Dictionary:
 			cuts.append(cut)
 		var bend := ""
 		if float(c["bend_r_m"]) > 0.0:
-			bend = ", bend to R %s through %s (chord %s, rise %s)" % [
-				ToroidLabSpec.fmt_len(float(c["bend_r_m"]) * 1000.0, units),
-				ToroidLabSpec.fmt_deg(float(c["bend_deg"])),
-				ToroidLabSpec.fmt_len(float(c["chord_m"]) * 1000.0, units),
-				ToroidLabSpec.fmt_len(float(c["rise_m"]) * 1000.0, units)]
+			bend = I18n.f(", bend to R {bend_r_m} through {bend_deg} (chord {chord_m}, rise {rise_m})", {"bend_r_m": ToroidLabSpec.fmt_len(float(c["bend_r_m"]) * 1000.0, units), "bend_deg": ToroidLabSpec.fmt_deg(float(c["bend_deg"])), "chord_m": ToroidLabSpec.fmt_len(float(c["chord_m"]) * 1000.0, units), "rise_m": ToroidLabSpec.fmt_len(float(c["rise_m"]) * 1000.0, units)})
 		rows.append({"qty": cnt, "unit": "pcs", "item": "%s %s" % [str(c["label"]), str(c["desc"])],
-			"detail": "cut %s%s" % [ToroidLabSpec.fmt_len(cut * 1000.0, units), bend], "kg": kg, "group": "tube"})
+			"detail": I18n.f("cut {units}{bend}", {"units": ToroidLabSpec.fmt_len(cut * 1000.0, units), "bend": bend}), "kg": kg, "group": "tube"})
 	# Stock lengths, first-fit decreasing with the kerf.
 	var stock := float(tube["stock_m"])
 	var kerf := float(s["fabrication"]["kerf_mm"]) * 0.001
@@ -66,8 +62,7 @@ static func compute(d: Dictionary) -> Dictionary:
 	if stock_pieces > 0:
 		waste = maxf(0.0, 1.0 - tube_m / (stock_pieces * stock)) * 100.0
 	rows.push_front({"qty": stock_pieces, "unit": "sticks", "item": str(tube["label"]),
-		"detail": "%s lengths%s" % [ToroidLabSpec.fmt_len(stock * 1000.0, units),
-			(" — %d pieces are longer than a stick and need a splice" % over) if over > 0 else ""],
+		"detail": I18n.f("{units} lengths{over}", {"units": ToroidLabSpec.fmt_len(stock * 1000.0, units), "over": (" — %d pieces are longer than a stick and need a splice" % over) if over > 0 else ""}),
 		"kg": 0.0, "group": "stock"})
 	# --- fittings ----------------------------------------------------------------
 	var fit_counts := {}
@@ -101,7 +96,7 @@ static func compute(d: Dictionary) -> Dictionary:
 		var kg := L * float(cb["kg_m"])
 		mass += kg
 		rows.append({"qty": int(ceil(L)), "unit": "m", "item": str(cb["label"]),
-			"detail": "%.1f m of lines + 10 %% and 0.3 m a line for the eyes" % float(by_cable[id]), "kg": kg, "group": "cable"})
+			"detail": I18n.f("{id} m of lines + 10 % and 0.3 m a line for the eyes", {"id": "%.1f" % float(by_cable[id])}), "kg": kg, "group": "cable"})
 	if lines > 0:
 		rows.append({"qty": lines, "unit": "pcs", "item": "Turnbuckle (hook / eye)", "detail": "one a line, to tension it",
 			"kg": lines * 0.08, "group": "cable"})
@@ -121,8 +116,7 @@ static func compute(d: Dictionary) -> Dictionary:
 		for c in cn["classes"]:
 			pieces += int(c["count"])
 		rows.append({"qty": sheets, "unit": "sheets", "item": str(mat["label"]),
-			"detail": "%d pieces, cut, scored and folded (%s of sheet in the pieces)" % [pieces,
-				ToroidLabSpec.fmt_area(float(cn["area_m2"]))], "kg": kg, "group": "canopy"})
+			"detail": I18n.f("{pieces} pieces, cut, scored and folded ({area_m2} of sheet in the pieces)", {"pieces": "%d" % pieces, "area_m2": ToroidLabSpec.fmt_area(float(cn["area_m2"]))}), "kg": kg, "group": "canopy"})
 		bolts = int(cn["bolts"])
 		if bolts > 0:
 			var bolt := DomeLabMaterials.bolt(str(s["canopy"]["bolt"]))
@@ -130,8 +124,8 @@ static func compute(d: Dictionary) -> Dictionary:
 			var Lb := DomeLabMaterials.bolt_length_mm(bolt, need)
 			var kgb := bolts * float(bolt["kg_each"])
 			mass += kgb
-			rows.append({"qty": bolts, "unit": "pcs", "item": "%s × %d mm bolt, 2 fender washers, nyloc" % [str(bolt["label"]), Lb],
-				"detail": "%d through each seam's flanges" % int(s["canopy"]["bolts_per_seam"]), "kg": kgb, "group": "canopy"})
+			rows.append({"qty": bolts, "unit": "pcs", "item": I18n.f("{label} × {lb} mm bolt, 2 fender washers, nyloc", {"label": str(bolt["label"]), "lb": "%d" % Lb}),
+				"detail": I18n.f("{bolts_per_seam} through each seam's flanges", {"bolts_per_seam": "%d" % int(s["canopy"]["bolts_per_seam"])}), "kg": kgb, "group": "canopy"})
 		var sectors := (cn["sectors"] as Array).size()
 		rows.append({"qty": sectors * 4, "unit": "pcs", "item": "Canopy hanger (zip tie or clip to the rib)",
 			"detail": "two at each seam's corners", "kg": 0.0, "group": "canopy"})
@@ -143,15 +137,14 @@ static func compute(d: Dictionary) -> Dictionary:
 		var kg := float(pm["kg"]) * npan
 		mass += kg
 		rows.append({"qty": npan, "unit": "pcs", "item": str(pm["label"]),
-			"detail": "%s total, %dS × %dP" % ["%.1f kW" % (float(so["total_w"]) / 1000.0), int(so["series"]),
-				int(so["parallel"])], "kg": kg, "group": "solar"})
+			"detail": I18n.f("{total_w} total, {series}S × {parallel}P", {"total_w": "%.1f kW" % (float(so["total_w"]) / 1000.0), "series": "%d" % int(so["series"]), "parallel": "%d" % int(so["parallel"])}), "kg": kg, "group": "solar"})
 		rows.append({"qty": npan * 4, "unit": "pcs", "item": "Panel mount (grommet tie / clamp to the ribs)",
 			"detail": "four a panel", "kg": npan * 4 * 0.02, "group": "solar"})
 		mass += npan * 4 * 0.02
 		var par := int(so["parallel"])
 		if par > 1:
-			rows.append({"qty": 1, "unit": "pair", "item": "MC4 %d-to-1 branch connectors" % par,
-				"detail": "combine the %d strings" % par, "kg": 0.1, "group": "solar"})
+			rows.append({"qty": 1, "unit": "pair", "item": I18n.f("MC4 {par}-to-1 branch connectors", {"par": "%d" % par}),
+				"detail": I18n.f("combine the {par} strings", {"par": "%d" % par}), "kg": 0.1, "group": "solar"})
 	return {"rows": rows, "mass_kg": mass, "tube_m": tube_m, "stock_pieces": stock_pieces, "stock_m": stock,
 		"waste_pct": waste, "fittings": fit_counts, "cable_m": cable_m, "sheets": sheets, "bolts": bolts,
 		"panels": npan}
@@ -187,49 +180,38 @@ static func cut_sheet_text(d: Dictionary) -> String:
 	var L := func(m: float) -> String: return ToroidLabSpec.fmt_len(m * 1000.0, units)
 	var o := "%s\n%s\n\n" % [str(d["name"]), ToroidLabSpec.describe(s)]
 	o += "TORUS\n"
-	o += "  major radius %s, minor radius %s, centre %s above the ground, %d ribs (%s apart)\n" % [
-		L.call(float(fr["R"])), L.call(float(fr["r"])), L.call(float(fr["hc"])), int(fr["n"]),
-		ToroidLabSpec.fmt_deg(360.0 / int(fr["n"]))]
+	o += I18n.f("  major radius {r}, minor radius {r_2}, centre {hc} above the ground, {n} ribs ({n_2} apart)\n", {"r": L.call(float(fr["R"])), "r_2": L.call(float(fr["r"])), "hc": L.call(float(fr["hc"])), "n": "%d" % int(fr["n"]), "n_2": ToroidLabSpec.fmt_deg(360.0 / int(fr["n"]))})
 	o += "  outer Ø %s, inner Ø at the ground %s, throat Ø %s, height %s\n" % [L.call(float(st["outer_r_m"]) * 2.0),
 		L.call(float(st["inner_r_m"]) * 2.0), L.call(float(st["throat_r_m"]) * 2.0), L.call(float(st["height_m"]))]
-	o += "  ground cut at %s below the minor circle's equator; inner top ring at %s\n\n" % [
-		ToroidLabSpec.fmt_deg(float(fr["ground_deg"])), ToroidLabSpec.fmt_deg(float(fr["inner_top_deg"]))]
+	o += I18n.f("  ground cut at {ground_deg} below the minor circle's equator; inner top ring at {inner_top_deg}\n\n", {"ground_deg": ToroidLabSpec.fmt_deg(float(fr["ground_deg"])), "inner_top_deg": ToroidLabSpec.fmt_deg(float(fr["inner_top_deg"]))})
 	o += "RINGS (angle on the minor circle from the outer equator)\n"
 	for ring in fr["rings"]:
-		o += "  %d  %-20s %7s  Ø %s at %s high%s\n" % [int(ring["index"]), str(ring["name"]),
-			ToroidLabSpec.fmt_deg(float(ring["deg"])), L.call(float(ring["radius_m"]) * 2.0), L.call(float(ring["y"])),
-			"" if bool(ring["on_node"]) else "  (passes under the ribs, crossover clamps)"]
-	o += "\nCUT LIST — %s\n" % str(ToroidLabMaterials.tube(str(s["tube"]["material"]))["label"])
+		o += I18n.f("  {index}  {name} {deg}  Ø {radius_m} at {y} high{on_node}\n", {"index": "%d" % int(ring["index"]), "name": "%-20s" % str(ring["name"]), "deg": "%7s" % (ToroidLabSpec.fmt_deg(float(ring["deg"]))), "radius_m": L.call(float(ring["radius_m"]) * 2.0), "y": L.call(float(ring["y"])), "on_node": "" if bool(ring["on_node"]) else "  (passes under the ribs, crossover clamps)"})
+	o += I18n.f("\nCUT LIST — {label}\n", {"label": str(ToroidLabMaterials.tube(str(s["tube"]["material"]))["label"])})
 	for c in fr["classes"]:
 		var bend := "straight"
 		if float(c["bend_r_m"]) > 0.0:
 			bend = "R %s × %s, chord %s, rise %s" % [L.call(float(c["bend_r_m"])), ToroidLabSpec.fmt_deg(float(c["bend_deg"])),
 				L.call(float(c["chord_m"])), L.call(float(c["rise_m"]))]
-		o += "  %-4s × %3d  %-26s cut %-18s %s\n" % [str(c["label"]), int(c["count"]), str(c["desc"]),
-			L.call(float(c["cut_m"])), bend]
-	o += "  %d stock lengths, %.0f %% waste, %s of tube\n\n" % [int(bom["stock_pieces"]), float(bom["waste_pct"]),
-		L.call(float(bom["tube_m"]))]
+		o += I18n.f("  {label} × {count}  {desc} cut {cut_m} {bend}\n", {"label": "%-4s" % str(c["label"]), "count": "%3d" % int(c["count"]), "desc": "%-26s" % str(c["desc"]), "cut_m": "%-18s" % (L.call(float(c["cut_m"]))), "bend": bend})
+	o += I18n.f("  {stock_pieces} stock lengths, {waste_pct} % waste, {tube_m} of tube\n\n", {"stock_pieces": "%d" % int(bom["stock_pieces"]), "waste_pct": "%.0f" % float(bom["waste_pct"]), "tube_m": L.call(float(bom["tube_m"]))})
 	o += "FITTINGS\n"
 	for ty in bom["fittings"]:
 		o += "  %-24s × %d\n" % [str(ToroidLabMaterials.connector(str(ty))["label"]), int(bom["fittings"][ty])]
 	var cn: Dictionary = d["canopy"]
 	if not (cn.get("pieces", []) as Array).is_empty():
-		o += "\nCANOPY — %s, %d sheets\n" % [str(cn["material"]["label"]), int(bom["sheets"])]
+		o += I18n.f("\nCANOPY — {label}, {sheets} sheets\n", {"label": str(cn["material"]["label"]), "sheets": "%d" % int(bom["sheets"])})
 		for p in cn["pieces"]:
-			o += "  %s × %d  %s × %s, seam %s\n" % [str(p["label"]), (cn["sectors"] as Array).size(),
-				ToroidLabSpec.fmt_len(float(p["w_mm"]), units), ToroidLabSpec.fmt_len(float(p["h_mm"]), units),
-				ToroidLabSpec.fmt_len(float(p["len_ab_mm"]), units)]
+			o += I18n.f("  {label} × {sectors}  {w_mm} × {h_mm}, seam {len_ab_mm}\n", {"label": str(p["label"]), "sectors": "%d" % ((cn["sectors"] as Array).size()), "w_mm": ToroidLabSpec.fmt_len(float(p["w_mm"]), units), "h_mm": ToroidLabSpec.fmt_len(float(p["h_mm"]), units), "len_ab_mm": ToroidLabSpec.fmt_len(float(p["len_ab_mm"]), units)})
 			for f in p["fold"]:
 				o += "        score: %-8s %s\n" % [str(f[3]), ToroidLabSpec.fmt_deg(float(f[2]))]
-		o += "  %d bolts (%d a seam)\n" % [int(bom["bolts"]), int(s["canopy"]["bolts_per_seam"])]
+		o += I18n.f("  {bolts} bolts ({bolts_per_seam} a seam)\n", {"bolts": "%d" % int(bom["bolts"]), "bolts_per_seam": "%d" % int(s["canopy"]["bolts_per_seam"])})
 	var so: Dictionary = d["solar"]
 	if int(so["count"]) > 0:
 		var sm: Dictionary = so["summary"]
-		o += "\nSOLAR — %d × %s = %.0f W, %dS × %dP, string Voc %.1f V, Vmp %.1f V\n" % [int(so["count"]),
-			str(so["model"]["label"]), float(so["total_w"]), int(so["series"]), int(so["parallel"]),
-			float(sm["string_voc"]), float(sm["string_vmp"])]
+		o += I18n.f("\nSOLAR — {count} × {label} = {total_w} W, {series}S × {parallel}P, string Voc {string_voc} V, Vmp {string_vmp} V\n", {"count": "%d" % int(so["count"]), "label": str(so["model"]["label"]), "total_w": "%.0f" % float(so["total_w"]), "series": "%d" % int(so["series"]), "parallel": "%d" % int(so["parallel"]), "string_voc": "%.1f" % float(sm["string_voc"]), "string_vmp": "%.1f" % float(sm["string_vmp"])})
 	o += "\nBUILD ORDER\n"
 	for i in (d["order"] as Array).size():
 		o += "  %d. %s\n" % [i + 1, str(d["order"][i])]
-	o += "\nMASS %s\n" % ToroidLabSpec.fmt_kg(float(bom["mass_kg"]))
+	o += I18n.f("\nMASS {mass_kg}\n", {"mass_kg": ToroidLabSpec.fmt_kg(float(bom["mass_kg"]))})
 	return o

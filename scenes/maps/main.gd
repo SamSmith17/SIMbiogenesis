@@ -975,6 +975,10 @@ var batterylab_ui : Control = null
 const BATTERYLAB_MODAL_SCRIPT := preload( "res://scenes/ui/batterylab_modal.gd" )
 var ctrllab_ui : Control = null
 const CTRLLAB_MODAL_SCRIPT := preload( "res://scenes/ui/ctrllab_modal.gd" )
+var netlab_ui : Control = null
+const NETLAB_MODAL_SCRIPT := preload( "res://scenes/ui/netlab_modal.gd" )
+var displaylab_ui : Control = null
+const DISPLAYLAB_MODAL_SCRIPT := preload( "res://scenes/ui/displaylab_modal.gd" )
 var material_library_ui : Control = null
 const MATERIAL_LIBRARY_MODAL_SCRIPT := preload( "res://scenes/ui/material_library_modal.gd" )
 const NPC_ANIM_EDITOR_SCRIPT := preload( "res://scenes/ui/npc_anim_editor.gd" )
@@ -1032,7 +1036,18 @@ func _ready() -> void :
 	var ul_svc := get_node_or_null( "UILayer" )
 	if ul_svc != null :
 		ServiceLocator.provide( ServiceLocator.UI_LAYER, ul_svc )
-	
+	# The UISP connection (Network Designer Phase 5): Main-owned, not an
+	# autoload; reconnects on its own only to an instance that has worked.
+	var uisp := UispService.new()
+	uisp.name = "Uisp"
+	add_child( uisp )
+	ServiceLocator.provide( &"uisp", uisp )
+	# What placed screens and projectors show (Display Lab Phase 3): one source
+	# per feed, run only while a powered display showing it is watched.
+	var display_feeds := DisplayFeedBus.new()
+	display_feeds.name = "DisplayFeeds"
+	add_child( display_feeds )
+
 	# Initialize date/time from system clock (only at runtime, not in editor)
 	_init_from_system_time()
 
@@ -1049,6 +1064,7 @@ func _ready() -> void :
 	_setup_toast_ui()
 	_setup_help_overlay_ui()
 	_setup_unified_library_ui()
+	_setup_optimizer()
 	_maybe_show_first_run_help()
 	# Designs an AI tool simulated and sent to the game (docs/SIMKIT_MCP.md).
 	if not SimkitMode.active() :
@@ -1440,7 +1456,7 @@ func _unhandled_input( e : InputEvent ) -> void :
 			_toggle_veg_canopy()
 		else :
 			vegetation_shadows_enabled = not vegetation_shadows_enabled
-			show_toast( "Vegetation shadows: %s" % ( "ON" if vegetation_shadows_enabled else "OFF" ),
+			show_toast( I18n.f("Vegetation shadows: {vegetation_shadows_enabled}", {"vegetation_shadows_enabled": ( "ON" if vegetation_shadows_enabled else "OFF" )}),
 				ToastUI.Level.INFO, 2.5 )
 		get_viewport().set_input_as_handled()
 		return
@@ -1537,7 +1553,7 @@ func _on_save_slot( slot_index: int ) -> void :
 	var snap : Dictionary = build_save_snapshot()
 	if not sg.save_manual_slot( slot_index, snap ) :
 		push_warning( "Save/Load: could not write slot %d." % slot_index )
-		show_toast( "Save failed — could not write slot %d." % ( slot_index + 1 ), ToastUI.Level.ERROR )
+		show_toast( I18n.f("Save failed — could not write slot {slot_index}.", {"slot_index": "%d" % (( slot_index + 1 ))}), ToastUI.Level.ERROR )
 
 func _on_delete_slot( slot_index: int ) -> void :
 	var sg : SaveGameService = _save_game_service()
@@ -2397,7 +2413,9 @@ func _update_hazard_vfx( delta : float ) -> void :
 	# blowing.
 	var w2 := _frame_wind_xz( 4.0 )
 	var wind := Vector3( w2.x, 0.0, w2.y ) * float( hz.get( "wind_mult", 1.0 ) )
-	_dust_smoke_vfx.update_frame( delta, hz, wind, cam.global_position )
+	var shelter := get_node_or_null( "ShelterFx" ) as ShelterFx
+	var dust_keep := float( shelter.gains().get( "dust", 1.0 ) ) if shelter != null else 1.0
+	_dust_smoke_vfx.update_frame( delta, hz, wind, cam.global_position, dust_keep )
 	_update_dust_layer( delta, cam, w2 * float( hz.get( "wind_mult", 1.0 ) ) )
 
 
@@ -2541,6 +2559,10 @@ func _setup_environment_vfx() -> void :
 	_precipitation_vfx = PrecipitationVfx.new()
 	_precipitation_vfx.name = "PrecipitationVfx"
 	add_child( _precipitation_vfx )
+	# Shelter at the camera (F-007): rain heard indoors, fog cleared inside.
+	var shelter := ShelterFx.new()
+	shelter.name = "ShelterFx"
+	add_child( shelter )
 	_lightning_vfx = LightningVfx.new()
 	_lightning_vfx.name = "LightningVfx"
 	add_child( _lightning_vfx )
@@ -4919,7 +4941,7 @@ var _veg_canopy_hidden : bool = false
 func _toggle_veg_canopy() -> void :
 	_veg_canopy_hidden = not _veg_canopy_hidden
 	VegetationShadowPolicy.set_canopy_hidden( _veg_canopy_hidden, get_tree() )
-	show_toast( "Trees (canopy): %s" % ( "HIDDEN" if _veg_canopy_hidden else "SHOWN" ),
+	show_toast( I18n.f("Trees (canopy): {veg_canopy_hidden}", {"veg_canopy_hidden": ( "HIDDEN" if _veg_canopy_hidden else "SHOWN" )}),
 		ToastUI.Level.INFO, 2.5 )
 
 
@@ -4936,7 +4958,7 @@ func _cycle_render_scale() -> void :
 	if vp != null :
 		vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
 		vp.scaling_3d_scale = sc
-	show_toast( "3D render scale: %d%%" % int( round( sc * 100.0 ) ), ToastUI.Level.INFO, 2.5 )
+	show_toast( I18n.f("3D render scale: {sc}%", {"sc": "%d" % (int( round( sc * 100.0 ) ))}), ToastUI.Level.INFO, 2.5 )
 
 
 ## Achievement toast when a fabricated part is credited to inventory (+N UP!).
@@ -5555,6 +5577,70 @@ func open_ctrllab( opts: Dictionary = {} ) -> Control :
 	return ctrllab_ui
 
 
+## The Network Designer (scenes/ui/netlab_modal.gd), on its own CanvasLayer
+## above the graph.
+func _setup_netlab_ui() -> void :
+	var ui_layer := get_node_or_null( "UILayer" )
+	if ui_layer == null :
+		return
+	var existing_layer := ui_layer.get_node_or_null( "NetLabLayer" )
+	if existing_layer != null :
+		netlab_ui = existing_layer.get_node_or_null( "NetLabModal" ) as Control
+		return
+	var layer := CanvasLayer.new()
+	layer.name = "NetLabLayer"
+	layer.layer = UITheme.LAYER_MODAL + 1
+	ui_layer.add_child( layer )
+	var ui := Control.new()
+	ui.name = "NetLabModal"
+	ui.set_anchors_and_offsets_preset( Control.PRESET_FULL_RECT )
+	ui.set_script( NETLAB_MODAL_SCRIPT )
+	layer.add_child( ui )
+	netlab_ui = ui
+
+
+## Open the Network Designer. opts: {spec, scope, graph_item_id}.
+func open_netlab( opts: Dictionary = {} ) -> Control :
+	if not is_instance_valid( netlab_ui ) :
+		_setup_netlab_ui()
+	if not is_instance_valid( netlab_ui ) :
+		return null
+	netlab_ui.call( "open", opts )
+	return netlab_ui
+
+
+## The Display Lab (scenes/ui/displaylab_modal.gd), on its own CanvasLayer
+## above the graph.
+func _setup_displaylab_ui() -> void :
+	var ui_layer := get_node_or_null( "UILayer" )
+	if ui_layer == null :
+		return
+	var existing_layer := ui_layer.get_node_or_null( "DisplayLabLayer" )
+	if existing_layer != null :
+		displaylab_ui = existing_layer.get_node_or_null( "DisplayLabModal" ) as Control
+		return
+	var layer := CanvasLayer.new()
+	layer.name = "DisplayLabLayer"
+	layer.layer = UITheme.LAYER_MODAL + 1
+	ui_layer.add_child( layer )
+	var ui := Control.new()
+	ui.name = "DisplayLabModal"
+	ui.set_anchors_and_offsets_preset( Control.PRESET_FULL_RECT )
+	ui.set_script( DISPLAYLAB_MODAL_SCRIPT )
+	layer.add_child( ui )
+	displaylab_ui = ui
+
+
+## Open the Display Lab. opts: {rig, spec, prop_id, graph_item_id}.
+func open_displaylab( opts: Dictionary = {} ) -> Control :
+	if not is_instance_valid( displaylab_ui ) :
+		_setup_displaylab_ui()
+	if not is_instance_valid( displaylab_ui ) :
+		return null
+	displaylab_ui.call( "open", opts )
+	return displaylab_ui
+
+
 func _setup_material_library_ui() -> void :
 	var ui_layer := get_node_or_null( "UILayer" )
 	if ui_layer == null :
@@ -6004,6 +6090,62 @@ func open_ha_links( target_id: String = "" ) -> void :
 	_ha_links_modal.call( "open_on", linker, target_id )
 
 
+## The optimizer (F-008, core/optimizer/): a loop that simulates the next
+## days as they are and with changed automations, and keeps what beats them
+## for the player to keep or decline. Its dock and pill live in
+## scenes/ui/optimizer/. Not made under the headless sim kernel.
+var _optimizer : Node = null
+var _optimizer_dock : Control = null
+var _optimizer_pill : Control = null
+
+func _setup_optimizer() -> void :
+	if SimkitMode.active() :
+		return
+	_optimizer = OptimizerLoop.new()
+	_optimizer.name = "Optimizer"
+	add_child( _optimizer )
+	_optimizer.call( "setup", self )
+	var ui := get_node_or_null( "UILayer" )
+	var pill_script := load( "res://scenes/ui/optimizer/optimizer_pill.gd" ) as Script
+	if ui != null and pill_script != null :
+		_optimizer_pill = Button.new()
+		_optimizer_pill.set_script( pill_script )
+		_optimizer_pill.name = "OptimizerPill"
+		ui.add_child( _optimizer_pill )
+		_optimizer_pill.call( "setup", _optimizer, self )
+
+
+func optimizer() -> Node :
+	return _optimizer
+
+
+## Open (or close) the optimizer dock. Returns the dock.
+func open_optimizer( start: bool = false ) -> Control :
+	if _optimizer == null :
+		return null
+	if _optimizer_dock == null or not is_instance_valid( _optimizer_dock ) :
+		var script := load( "res://scenes/ui/optimizer/optimizer_dock.gd" ) as Script
+		var ui := get_node_or_null( "UILayer" )
+		if script == null or ui == null :
+			return null
+		_optimizer_dock = PanelContainer.new()
+		_optimizer_dock.set_script( script )
+		_optimizer_dock.name = "OptimizerDock"
+		ui.add_child( _optimizer_dock )
+		_optimizer_dock.call( "setup", _optimizer, self )
+	_optimizer_dock.call( "open" )
+	if start and not bool( _optimizer.call( "is_running" ) ) :
+		_optimizer.call( "start" )
+	return _optimizer_dock
+
+
+func toggle_optimizer() -> void :
+	if _optimizer_dock != null and is_instance_valid( _optimizer_dock ) and _optimizer_dock.visible :
+		_optimizer_dock.call( "close" )
+	else :
+		open_optimizer()
+
+
 ## ⧉ Compare (scenes/ui/experiment/compare_view.gd): simulate a past span of
 ## this world and lay it over what really happened. `selection` is the
 ## timeline's Ctrl-drag range (NAN = none). One window at a time.
@@ -6018,7 +6160,7 @@ func _notify_ai_inbox() -> void :
 	var inbox := load( "res://core/simkit/simkit_inbox.gd" )
 	var n : int = int( inbox.call( "count" ) ) if inbox != null else 0
 	if n > 0 :
-		show_toast( "%s from your AI tools: open Compare (⧉ on the timeline) → A vs B → From AI tools." % UiText.count( n, "design" ) )
+		show_toast( I18n.f("{value} from your AI tools: open Compare (⧉ on the timeline) → A vs B → From AI tools.", {"value": UiText.count( n, "design" )}) )
 
 
 func open_compare_view( selection: Variant = PackedFloat64Array( [ NAN, NAN ] ), opts: Dictionary = {} ) -> Node :
@@ -6082,7 +6224,7 @@ func ab_test_automation( item_id: String, auto_id: String ) -> void :
 	var alias := ExperimentStore.automation_alias( graph, item_id, auto_id )
 	var store := ExperimentStore.load_from( path )
 	# One fork per automation: asking again refreshes it from the world now.
-	var name := "Without “%s”" % alias
+	var name := I18n.f("Without “{alias}”", {"alias": alias})
 	var fid := store.find_by_name( name )
 	if fid.is_empty() :
 		fid = store.add_fork( name, without, "The world as it is, minus one automation." )
@@ -6136,7 +6278,7 @@ func _on_challenge_won( id: String, result: Dictionary ) -> void :
 		tl.call( "show_challenge_result", id, true, result )
 	var score := float( result.get( "score", 0.0 ) )
 	var extra := " — new best!" if bool( result.get( "new_best", false ) ) else ""
-	show_toast( "Challenge won! Score %.0f%s" % [ score, extra ], ToastUI.Level.OK, 7.0 )
+	show_toast( I18n.f("Challenge won! Score {score}{extra}", {"score": "%.0f" % score, "extra": extra}), ToastUI.Level.OK, 7.0 )
 
 
 func _on_challenge_failed( id: String, reason: String ) -> void :
@@ -6149,7 +6291,7 @@ func _on_challenge_failed( id: String, reason: String ) -> void :
 	if tl != null and tl.has_method( "show_challenge_result" ) :
 		tl.call( "show_challenge_result", id, false, payload )
 	var label := ChallengeDef.reason_label(reason)
-	show_toast("Challenge failed — %s" % label, ToastUI.Level.ERROR, 7.0)
+	show_toast(I18n.f("Challenge failed — {label}", {"label": label}), ToastUI.Level.ERROR, 7.0)
 
 
 func _on_challenge_aborted( _id: String ) -> void :

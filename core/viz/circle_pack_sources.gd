@@ -146,7 +146,7 @@ static func _array_strings(arr: Dictionary, panels: Array, size_by: String, unit
 		var c := GraphSolarArrays.string_color(int(si))
 		out.append({"id": "%s:string%d" % [str(arr.get("id", "")), int(si)], "name": "String %d" % (int(si) + 1),
 			"children": by[si], "unit": unit, "color": c,
-			"detail": "%s in series" % UiText.count((by[si] as Array).size(), "panel")})
+			"detail": I18n.f("{array} in series", {"array": UiText.count((by[si] as Array).size(), "panel")})})
 	return out
 
 
@@ -234,7 +234,7 @@ static func composition(kind: String, qty_kg: float = 1.0) -> Dictionary:
 			if m <= 0.0:
 				continue
 			ek.append({"id": "%s/%s" % [str(cid), str(e)], "name": str(ELEMENT_NAMES.get(e, e)), "value": m,
-				"unit": "kg", "color": element_color(str(e)), "detail": "%s in %s" % [str(e), CompositionCatalog.component_name(str(cid))]})
+				"unit": "kg", "color": element_color(str(e)), "detail": I18n.f("{e} in {cid}", {"e": str(e), "cid": CompositionCatalog.component_name(str(cid))})})
 		var cname := CompositionCatalog.component_name(str(cid)).capitalize()
 		if ek.is_empty():
 			kids.append({"id": str(cid), "name": cname, "value": f * qty_kg, "unit": "kg", "color": col,
@@ -277,7 +277,7 @@ static func stores(model: GraphModel, scope: String = "root", level_of: Callable
 		var comp := composition(kind, kg)
 		var kids: Array = comp.get("children", []) as Array
 		var node := {"id": str(d["id"]), "name": _item_name(d), "unit": "kg",
-			"detail": "%s · %s full" % [ResourceKinds.display_name(kind), UiText.pct(lv)],
+			"detail": I18n.f("{kind} · {lv} full", {"kind": ResourceKinds.display_name(kind), "lv": UiText.pct(lv)}),
 			"data": {"item_id": str(d["id"])}}
 		if kids.is_empty() or not CompositionCatalog.is_known(kind):
 			node["value"] = kg
@@ -339,7 +339,7 @@ static func built(records: Array, by: String = "structure") -> Dictionary:
 				"data": {"prop_id": str(rd2["id"])}, "color": Color(0.55, 0.62, 0.78)})
 	var unk := int(st.get("unknown", 0))
 	return {"id": "built:" + by, "name": "What the site is built from", "children": kids, "unit": "kg",
-		"detail": ("%s not known" % UiText.count(unk, "structure")) if unk > 0 else ""}
+		"detail": (I18n.f("{unk} not known", {"unk": UiText.count(unk, "structure")})) if unk > 0 else ""}
 
 
 static func _record_name(rd: Dictionary) -> String:
@@ -382,7 +382,7 @@ static func parts(rec: Dictionary) -> Dictionary:
 		var lbl := str(pd.get("label", "part"))
 		(by_m[m] as Array).append({"id": "%s/%d" % [m, (by_m[m] as Array).size()],
 			"name": lbl if q <= 1 else "%s × %d" % [lbl, q], "value": float(pd.get("kg", 0.0)) * float(q),
-			"unit": "kg", "detail": ("%s each" % ElementLedger.fmt_kg(float(pd.get("kg", 0.0)))) if q > 1 else ""})
+			"unit": "kg", "detail": (I18n.f("{kg} each", {"kg": ElementLedger.fmt_kg(float(pd.get("kg", 0.0)))})) if q > 1 else ""})
 	for i in order.size():
 		var m2 := str(order[i])
 		kids.append({"id": "mat:" + m2, "name": _material_name(m2), "children": by_m[m2], "unit": "kg",

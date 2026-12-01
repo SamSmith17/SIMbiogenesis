@@ -153,12 +153,12 @@ static func summary(f: Dictionary) -> String:
 	if f.is_empty():
 		return ""
 	var pot := float(f.get("potential", 0.0)) + float(f.get("aux", 0.0))
-	var parts: Array = ["%s did work" % kwh(float(f.get("load", 0.0)))]
+	var parts: Array = [I18n.f("{load} did work", {"load": kwh(float(f.get("load", 0.0)))})]
 	if float(f.get("not_used", 0.0)) >= 0.05:
-		parts.append("%s was not used" % kwh(float(f.get("not_used", 0.0))))
+		parts.append(I18n.f("{not_used} was not used", {"not_used": kwh(float(f.get("not_used", 0.0)))}))
 	if float(f.get("kept", 0.0)) >= 0.05:
-		parts.append("%s was kept in the battery" % kwh(float(f.get("kept", 0.0))))
-	return "Of %s on offer, %s." % [kwh(pot), ", ".join(parts)]
+		parts.append(I18n.f("{kept} was kept in the battery", {"kept": kwh(float(f.get("kept", 0.0)))}))
+	return I18n.f("Of {pot} on offer, {parts}.", {"pot": kwh(pot), "parts": ", ".join(parts)})
 
 
 ## Energy in words, scaled: "640 Wh", "12.4 kWh".

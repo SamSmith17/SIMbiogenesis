@@ -191,12 +191,12 @@ func _apply_locks() -> void:
 			continue
 		var why := _lock_problem(g, role, part)
 		if why != "":
-			_check("error", "%s %s can't go on %s" % [str(inst["label"]), label, EspBoards.label_of(_board, g)],
+			_check("error", I18n.f("{label} {label_2} can't go on {g}", {"label": str(inst["label"]), "label_2": label, "g": EspBoards.label_of(_board, g)}),
 				why + " The tool wired it elsewhere.", [iid])
 			continue
 		var bus := EspParts.is_bus_role(str(part["iface"]), role)
 		if not bus and not _is_free(g):
-			_check("error", "%s is wired twice" % EspBoards.label_of(_board, g),
+			_check("error", I18n.f("{g} is wired twice", {"g": EspBoards.label_of(_board, g)}),
 				"Two parts' signals were dragged onto the same pin; only a bus (I2C, SPI, 1-Wire) may share a pin.", [iid])
 			continue
 		if bus:
@@ -209,18 +209,18 @@ func _lock_problem(g: int, role: String, part: Dictionary) -> String:
 	if not _header.has(g):
 		return "That pin isn't on this board's header."
 	if EspChips.is_flash(_chip, g):
-		return "GPIO%d is wired to the flash chip; using it crashes the board." % g
+		return I18n.f("GPIO{g} is wired to the flash chip; using it crashes the board.", {"g": "%d" % g})
 	if EspChips.is_usb(_chip, g):
-		return "GPIO%d is USB; ESPHome's console uses it." % g
+		return I18n.f("GPIO{g} is USB; ESPHome's console uses it.", {"g": "%d" % g})
 	var res := str((_board.get("reserved", {}) as Dictionary).get(g, ""))
 	if res != "":
-		return "The board already uses GPIO%d (%s)." % [g, res]
+		return I18n.f("The board already uses GPIO{g} ({res}).", {"g": "%d" % g, "res": res})
 	if _role_out(role) and EspChips.is_input_only(_chip, g):
-		return "GPIO%d is input-only; it can't drive %s." % [g, role.to_upper()]
+		return I18n.f("GPIO{g} is input-only; it can't drive {role}.", {"g": "%d" % g, "role": role.to_upper()})
 	if str(part.get("iface", "")) == "adc" and role == "aout" and not EspChips.is_adc(_chip, g, true):
-		return "GPIO%d can't read an analog voltage with Wi-Fi on." % g
+		return I18n.f("GPIO{g} can't read an analog voltage with Wi-Fi on.", {"g": "%d" % g})
 	if role != "aout" and (_chip.get("analog_only", []) as Array).has(g):
-		return "%s only reads an analog voltage; it can't carry a digital signal." % EspChips.pin_name(str(_chip_id), g)
+		return I18n.f("{g} only reads an analog voltage; it can't carry a digital signal.", {"g": EspChips.pin_name(str(_chip_id), g)})
 	return ""
 
 
@@ -264,7 +264,7 @@ func _power_pins() -> void:
 						_assign[iid][label] = "5V"
 					else:
 						_assign[iid][label] = ""
-						_check("error", "%s needs 5 V" % str(inst["label"]),
+						_check("error", I18n.f("{label} needs 5 V", {"label": str(inst["label"])}),
 							"This board has no 5 V pin. Power it from a separate 5 V supply with a shared GND.", [iid])
 				else:
 					_assign[iid][label] = "3V3"
@@ -295,9 +295,8 @@ func _wire_i2c() -> void:
 				placed = _try_address(inst, part, nb)
 			if not placed:
 				var other := _addr_holder(part)
-				_check("error", "%s has no free I2C address" % str(inst["label"]),
-					"Its addresses (%s) are taken%s, and this chip has no other I2C bus. Change the address on one board (%s) or use a different part." % [
-						_hex_list(part.get("addr", [])), (" by " + other) if other != "" else "", str(part.get("addr_note", "no address pin"))], [iid])
+				_check("error", I18n.f("{label} has no free I2C address", {"label": str(inst["label"])}),
+					I18n.f("Its addresses ({addr}) are taken{other}, and this chip has no other I2C bus. Change the address on one board ({addr_note}) or use a different part.", {"addr": _hex_list(part.get("addr", [])), "other": (" by " + other) if other != "" else "", "addr_note": str(part.get("addr_note", "no address pin"))}), [iid])
 		# The bus pins on the instance.
 		if _i2c_of.has(iid):
 			var bus := _bus("i2c", str(_i2c_of[iid]))
@@ -310,7 +309,7 @@ func _wire_i2c() -> void:
 	for b in _buses["i2c"]:
 		n += (b["members"] as Array).size()
 	if n > 4:
-		_check("info", "%d I2C breakouts share the bus" % n,
+		_check("info", I18n.f("{value} I2C breakouts share the bus", {"value": "%d" % n}),
 			"Each breakout usually carries its own 4.7-10 kΩ pull-ups; with many in parallel the bus gets stiff. If readings fail, remove pull-ups from all but one board.", [])
 
 
@@ -481,7 +480,7 @@ func _wire_spi() -> void:
 		if g < 0:
 			g = _best(_ctrl_pins(routing, ctrl, role), role != "miso", false)
 		if g < 0:
-			_check("error", "No free pin for SPI %s" % role.to_upper(), "Every pin that could carry it is taken.", [])
+			_check("error", I18n.f("No free pin for SPI {role}", {"role": role.to_upper()}), "Every pin that could carry it is taken.", [])
 			continue
 		bus[role] = g
 		_mark_bus_pin(g, "spi_a", role.to_upper())
@@ -508,9 +507,8 @@ func _wire_uart() -> void:
 		var iid := str(inst["iid"])
 		var use := str((part.get("uart", {}) as Dictionary).get("use", "both"))
 		if (_buses["uart"] as Array).size() >= free and not software:
-			_check("error", "No UART left for %s" % str(inst["label"]),
-				"%s has %d hardware UART%s free for parts (the console uses one). Remove a serial part or use a bigger chip." % [
-					str(_chip["label"]), free, "" if free == 1 else "s"], [iid])
+			_check("error", I18n.f("No UART left for {label}", {"label": str(inst["label"])}),
+				I18n.f("{label} has {free} hardware UART{free_2} free for parts (the console uses one). Remove a serial part or use a bigger chip.", {"label": str(_chip["label"]), "free": "%d" % free, "free_2": "" if free == 1 else "s"}), [iid])
 			continue
 		var ctrl := -1
 		var locked := {}
@@ -522,7 +520,7 @@ func _wire_uart() -> void:
 		if routing is Array:
 			ctrl = _pick_controller(routing, ["tx", "rx"], locked, 0)
 			if ctrl < 0:
-				_check("error", "No UART left for %s" % str(inst["label"]), "Both of the chip's UARTs are in use.", [iid])
+				_check("error", I18n.f("No UART left for {label}", {"label": str(inst["label"])}), "Both of the chip's UARTs are in use.", [iid])
 				continue
 		var bus := {"id": "uart_%s" % iid, "baud": int((part.get("uart", {}) as Dictionary).get("baud", 9600)),
 			"members": [iid], "ctrl": ctrl}
@@ -540,7 +538,7 @@ func _wire_uart() -> void:
 			if g < 0:
 				g = _best(_ctrl_pins(routing, ctrl, board_role), board_role == "tx", false)
 			if g < 0:
-				_check("error", "No free pin for %s %s" % [str(inst["label"]), label], "Every pin that could carry it is taken.", [iid])
+				_check("error", I18n.f("No free pin for {label} {label_2}", {"label": str(inst["label"]), "label_2": label}), "Every pin that could carry it is taken.", [iid])
 				continue
 			bus[board_role] = g
 			_assign[iid][label] = g
@@ -548,8 +546,8 @@ func _wire_uart() -> void:
 		(_buses["uart"] as Array).append(bus)
 		_uart_of[iid] = str(bus["id"])
 		if software and (_buses["uart"] as Array).size() == 1:
-			_check("info", "%s uses a software serial port" % str(inst["label"]),
-				"The ESP8266's one real UART is the USB console. ESPHome talks to this part with software serial, which is fine at %d baud." % int(bus["baud"]), [iid])
+			_check("info", I18n.f("{label} uses a software serial port", {"label": str(inst["label"])}),
+				I18n.f("The ESP8266's one real UART is the USB console. ESPHome talks to this part with software serial, which is fine at {baud} baud.", {"baud": "%d" % int(bus["baud"])}), [iid])
 
 
 # ------------------------------------------------------------------ 1-Wire
@@ -581,10 +579,10 @@ func _wire_onewire() -> void:
 				_assign[iid][str(p[0])] = g
 	(_buses["one_wire"] as Array).append(bus)
 	_check("info", "The 1-Wire line needs one 4.7 kΩ pull-up",
-		"Fit a 4.7 kΩ resistor from %s to 3V3 (modules with a little PCB usually have it)." % EspBoards.label_of(_board, g),
+		I18n.f("Fit a 4.7 kΩ resistor from {g} to 3V3 (modules with a little PCB usually have it).", {"g": EspBoards.label_of(_board, g)}),
 		[str(members[0]["iid"])])
 	if members.size() > 1:
-		_check("info", "%d DS18B20s share one wire" % members.size(),
+		_check("info", I18n.f("{members} DS18B20s share one wire", {"members": "%d" % members.size()}),
 			"Each probe has its own 64-bit address. Flash the board once, read the addresses from its log, and add `address:` to each sensor in the YAML.", [])
 
 
@@ -614,8 +612,8 @@ func _wire_singles() -> void:
 			var g := _best(_header, dir_out, pull, analog, irq)
 			if g < 0:
 				var what := "an analog pin that works with Wi-Fi on" if analog else "a free GPIO"
-				_check("error", "No pin for %s %s" % [str(inst["label"]), label],
-					"The board has no %s left. Remove a part or pick a bigger board." % what, [iid])
+				_check("error", I18n.f("No pin for {label} {label_2}", {"label": str(inst["label"]), "label_2": label}),
+					I18n.f("The board has no {what} left. Remove a part or pick a bigger board.", {"what": what}), [iid])
 				_assign[iid][label] = ""
 				continue
 			_take(g, iid, label)
@@ -624,12 +622,12 @@ func _wire_singles() -> void:
 			if role == "led" and _chip_id.begins_with("esp32"):
 				rmt_left -= 1
 		if iface == "pulse" and pulse_units == 0 and _chip_id.begins_with("esp32"):
-			_check("info", "%s counts pulses in software" % str(inst["label"]),
-				"The %s has no pulse-counter hardware; ESPHome counts on interrupts instead (use_pcnt: false), fine below a few kHz." % str(_chip["label"]), [iid])
+			_check("info", I18n.f("{label} counts pulses in software", {"label": str(inst["label"])}),
+				I18n.f("The {label} has no pulse-counter hardware; ESPHome counts on interrupts instead (use_pcnt: false), fine below a few kHz.", {"label": str(_chip["label"])}), [iid])
 	if pulse_units > 0 and pulses > pulse_units:
-		_check("error", "Too many pulse counters", "%s has %d counter units." % [str(_chip["label"]), pulse_units], [])
+		_check("error", "Too many pulse counters", I18n.f("{label} has {pulse_units} counter units.", {"label": str(_chip["label"]), "pulse_units": "%d" % pulse_units}), [])
 	if _chip_id.begins_with("esp32") and rmt_left < 0:
-		_check("error", "Too many LED strips", "%s has %d RMT channels." % [str(_chip["label"]), int(_chip.get("rmt", 0))], [])
+		_check("error", "Too many LED strips", I18n.f("{label} has {rmt} RMT channels.", {"label": str(_chip["label"]), "rmt": "%d" % (int(_chip.get("rmt", 0)))}), [])
 
 
 # ------------------------------------------------------------------ checks
@@ -639,20 +637,20 @@ func _electrical_checks() -> void:
 		var strap := EspChips.strapping_note(_chip, int(g))
 		var owners: Array = _used[g]
 		if strap != "" and not owners.is_empty():
-			_check("warn", "%s is a strapping pin" % EspBoards.label_of(_board, int(g)),
-				"GPIO%d %s. Whatever is wired here must not hold it the wrong way while the board resets." % [int(g), strap],
+			_check("warn", I18n.f("{g} is a strapping pin", {"g": EspBoards.label_of(_board, int(g))}),
+				I18n.f("GPIO{g} {strap}. Whatever is wired here must not hold it the wrong way while the board resets.", {"g": "%d" % int(g), "strap": strap}),
 				_owner_ids(owners))
 		var bu := EspBoards.board_use(_board, int(g))
 		if bu != "" and not owners.is_empty():
-			_check("info", "%s is also the %s" % [EspBoards.label_of(_board, int(g)), bu],
-				"It still works; the %s will react to this signal." % bu, _owner_ids(owners))
+			_check("info", I18n.f("{g} is also the {bu}", {"g": EspBoards.label_of(_board, int(g)), "bu": bu}),
+				I18n.f("It still works; the {bu} will react to this signal.", {"bu": bu}), _owner_ids(owners))
 	for inst in _parts():
 		var part := _part_of(inst)
 		var iid := str(inst["iid"])
 		var only: Array = part.get("chips", [])
 		if not only.is_empty() and not only.any(func(c): return _chip_id.begins_with(str(c))):
-			_check("error", "%s needs an ESP32-family board" % str(inst["label"]),
-				"ESPHome drives it only through the ESP32's own hardware (the %s has none for it). Pick an ESP32, S2, S3, C3 or C6 board." % str(_chip["label"]), [iid])
+			_check("error", I18n.f("{label} needs an ESP32-family board", {"label": str(inst["label"])}),
+				I18n.f("ESPHome drives it only through the ESP32's own hardware (the {label} has none for it). Pick an ESP32, S2, S3, C3 or C6 board.", {"label": str(_chip["label"])}), [iid])
 		var a: Dictionary = _assign[iid]
 		for p in part.get("pins", []):
 			var role := str(p[1])
@@ -662,30 +660,29 @@ func _electrical_checks() -> void:
 				continue
 			var into_board := role in ["out", "tx", "pulse", "data", "aout", "miso"]
 			if bool(part.get("logic5", false)) and into_board:
-				_check("warn", "%s %s sends 5 V into a 3.3 V pin" % [str(inst["label"]), label],
-					"The %s is not 5 V tolerant. Put a divider on %s (1 kΩ in series, 2 kΩ to GND) or a level shifter." % [
-						str(_chip["label"]), label], [iid])
+				_check("warn", I18n.f("{label} {label_2} sends 5 V into a 3.3 V pin", {"label": str(inst["label"]), "label_2": label}),
+					I18n.f("The {label} is not 5 V tolerant. Put a divider on {label_2} (1 kΩ in series, 2 kΩ to GND) or a level shifter.", {"label": str(_chip["label"]), "label_2": label}), [iid])
 			if _needs_pull(part, role) and (_chip.get("no_pull", []) as Array).has(int(g)):
-				_check("warn", "%s has no internal pull-up" % EspBoards.label_of(_board, int(g)),
-					"Add a 10 kΩ resistor from %s to 3V3 for the %s." % [EspBoards.label_of(_board, int(g)), str(inst["label"])], [iid])
+				_check("warn", I18n.f("{g} has no internal pull-up", {"g": EspBoards.label_of(_board, int(g))}),
+					I18n.f("Add a 10 kΩ resistor from {g} to 3V3 for the {label}.", {"g": EspBoards.label_of(_board, int(g)), "label": str(inst["label"])}), [iid])
 		if str(part.get("iface", "")) == "led" and str(part.get("supply", "")) == "5v":
-			_check("info", "%s data is 3.3 V into a 5 V strip" % str(inst["label"]),
+			_check("info", I18n.f("{label} data is 3.3 V into a 5 V strip", {"label": str(inst["label"])}),
 				"It usually works; a 74AHCT125 level shifter (or a sacrificial first LED) makes it reliable.", [iid])
 		if str(part.get("iface", "")) == "adc" and _chip_id == "esp8266":
-			_check("info", "A0 reads 0-%.1f V" % float(_board.get("a0_scale", 1.0)),
+			_check("info", I18n.f("A0 reads 0-{a0_scale} V", {"a0_scale": "%.1f" % (float(_board.get("a0_scale", 1.0)))}),
 				"The board's divider scales A0; the YAML multiplies it back so the reading is in volts.", [iid])
 		var mu := float(part.get("min_update", 0.0))
 		var upd := float(inst.get("update_s", -1.0))
 		if mu > 0.0 and upd > 0.0 and upd < mu:
-			_check("warn", "%s can't update faster than every %d s" % [str(inst["label"]), int(mu)],
+			_check("warn", I18n.f("{label} can't update faster than every {mu} s", {"label": str(inst["label"]), "mu": "%d" % int(mu)}),
 				"Faster reads return errors.", [iid])
 	var pb := _power_budget()
 	if float(pb["ma_3v3"]) > float(pb["reg_ma"]):
-		_check("warn", "The 3V3 regulator is overloaded (%d of %d mA)" % [int(pb["ma_3v3"]), int(pb["reg_ma"])],
+		_check("warn", I18n.f("The 3V3 regulator is overloaded ({ma_3v3} of {reg_ma} mA)", {"ma_3v3": "%d" % int(pb["ma_3v3"]), "reg_ma": "%d" % int(pb["reg_ma"])}),
 			"Peak draw on 3V3 exceeds what the board's regulator gives. Move power-hungry parts to 5 V or a separate supply.", [])
 	if float(pb["ma_5v"]) > USB_MA:
-		_check("warn", "More than a USB port gives (%d mA)" % int(pb["ma_5v"]),
-			"Powered from USB the board gets 500 mA. Use a 5 V supply of at least %d mA." % int(ceilf(float(pb["ma_5v"]) * 1.25 / 100.0) * 100), [])
+		_check("warn", I18n.f("More than a USB port gives ({ma_5v} mA)", {"ma_5v": "%d" % int(pb["ma_5v"])}),
+			I18n.f("Powered from USB the board gets 500 mA. Use a 5 V supply of at least {ma_5v} mA.", {"ma_5v": "%d" % (int(ceilf(float(pb["ma_5v"]) * 1.25 / 100.0) * 100))}), [])
 
 
 func _owner_ids(owners: Array) -> Array:

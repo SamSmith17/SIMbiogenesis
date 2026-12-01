@@ -1755,7 +1755,7 @@ static func fuse_transform(spec_a: Dictionary, xf_a: Transform3D, spec_b: Dictio
 	var yaw := snap_quarter_deg(raw_yaw)
 	var dyaw := absf(wrapf(raw_yaw - yaw, -180.0, 180.0))
 	if dyaw > yaw_tol_deg:
-		return {"ok": false, "reason": "the racks are not square to each other (%d degrees off)" % int(round(dyaw))}
+		return {"ok": false, "reason": I18n.f("the racks are not square to each other ({dyaw} degrees off)", {"dyaw": "%d" % (int(round(dyaw)))})}
 	var base := Transform3D(Basis(Vector3.UP, deg_to_rad(yaw)), Vector3(rel.origin.x, 0.0, rel.origin.z))
 	var pa := build_post_points(spec_a)
 	var pb: Array = []
@@ -2002,7 +2002,7 @@ static func _emit_pitched_roof(g: _Geom, s: Dictionary, L: Dictionary, li: int) 
 	var top: float = G.top
 	var along_z: bool = G.along_z
 	var lid := "deck:%d" % li
-	var llabel := "Roof deck · pitched %s°" % fmt_num(float(s["roof_pitch_deg"]))
+	var llabel := I18n.f("Roof deck · pitched {roof_pitch_deg}°", {"roof_pitch_deg": fmt_num(float(s["roof_pitch_deg"]))})
 	# Packing (and purlins): a group, each block and purlin its own part
 	# ("packing:<li>:<k>") so a crew sets them one by one.
 	var ppath: Array = [lid, "packing:%d" % li]
@@ -2010,7 +2010,7 @@ static func _emit_pitched_roof(g: _Geom, s: Dictionary, L: Dictionary, li: int) 
 	var pov := g.begin(ppath, plab)
 	var pk := [0]
 	var piece := func() -> SurfaceTool:
-		var ov2 := g.begin(ppath + ["packing:%d:%d" % [li, pk[0]]], plab + ["Packing %d" % (pk[0] + 1)])
+		var ov2 := g.begin(ppath + ["packing:%d:%d" % [li, pk[0]]], plab + [I18n.f("Packing {pk}", {"pk": "%d" % ((pk[0] + 1))})])
 		pk[0] += 1
 		return g.surf(ov2, g.lumber)
 	if not bool(pov.get("hidden", false)):
@@ -2051,7 +2051,7 @@ static func _emit_pitched_roof(g: _Geom, s: Dictionary, L: Dictionary, li: int) 
 	var nrm: Vector3 = G.n
 	for k in range(n_r):
 		var a := lerpf(a_lo + RAFTER_W, a_hi - RAFTER_W, float(k) / float(n_r - 1))
-		var rov := g.begin([lid, "joist:roof:%d" % k], [llabel, "Rafter %d" % (k + 1)])
+		var rov := g.begin([lid, "joist:roof:%d" % k], [llabel, I18n.f("Rafter {k}", {"k": "%d" % ((k + 1))})])
 		if bool(rov.get("hidden", false)):
 			continue
 		var p0 := _roof_point(G, float(G.f_lo), a)
@@ -2079,7 +2079,7 @@ static func _emit_pitched_roof(g: _Geom, s: Dictionary, L: Dictionary, li: int) 
 			var hp := _roof_point(G, fm, am)
 			if _in_notch(notch, hp.x, hp.z):
 				continue
-			var sov := g.begin([lid, "ply:roof:%d,%d" % [i, j]], [llabel, "Sheet %d" % n_sheet])
+			var sov := g.begin([lid, "ply:roof:%d,%d" % [i, j]], [llabel, I18n.f("Sheet {n_sheet}", {"n_sheet": "%d" % n_sheet})])
 			if bool(sov.get("hidden", false)):
 				continue
 			_emit_obox(g.surf(sov, g.ply), hp + nrm * (RAFTER_D + PLY_T * 0.5), sv, nrm,
@@ -2263,7 +2263,7 @@ static func _emit_structure(g: _Geom, s: Dictionary, m: Dictionary) -> void:
 			if _post_shared(p0) and _post_shared(p1):
 				continue
 			var pov := g.begin([FRAMES_ID, "post:%d,%d" % [r, bx]],
-				["Uprights", "Upright %d, rack row %d" % [bx + 1, r + 1]])
+				["Uprights", I18n.f("Upright {bx}, rack row {r}", {"bx": "%d" % (bx + 1), "r": "%d" % (r + 1)})])
 			if bool(pov.get("hidden", false)):
 				continue
 			_emit_frame(g, x, zf, zf + frame_depth, height, g.surf(pov, g.frame, true))
@@ -2375,15 +2375,13 @@ static func _cell_path(s: Dictionary, L: Dictionary, b: int, c: int, li: int) ->
 	var levels: Array = L.levels
 	var lv: Dictionary = levels[li]
 	var ids: Array = ["deck:%d" % li]
-	var labels: Array = ["Roof deck" if bool(lv["roof"]) else "Level %d deck · %s" % [li + 1,
-		fmt_ft(float(lv["y"]) / FT)]]
+	var labels: Array = ["Roof deck" if bool(lv["roof"]) else I18n.f("Level {li} deck · {y}", {"li": "%d" % (li + 1), "y": fmt_ft(float(lv["y"]) / FT)})]
 	if int(L.cols) > 1:
 		ids.append("strip:%d,%d" % [c, li])
-		labels.append("Column %d" % (c + 1))
+		labels.append(I18n.f("Column {c}", {"c": "%d" % ((c + 1))}))
 	var kind := str(_resolve_cell(s, b, c, li, lv, bool(s["decked"]))["kind"])
 	ids.append("cell:" + _cell_key(b, c, li))
-	labels.append("Bay %d%s" % [b + 1, " (steps)" if kind == "step" or kind == "stepped"
-		else (" (no deck)" if kind == "none" else "")])
+	labels.append(I18n.f("Bay {b}{kind}", {"b": "%d" % (b + 1), "kind": " (steps)" if kind == "step" or kind == "stepped" else (" (no deck)" if kind == "none" else "")}))
 	return [ids, labels]
 
 
@@ -2436,7 +2434,7 @@ static func _emit_joists_span(g: _Geom, s: Dictionary, x_a: float, x_b: float,
 		var st := g.lumber
 		if not cp.is_empty():
 			var ov := g.begin((cp[0] as Array) + ["joist:%s:%d" % [key, i]],
-				(cp[1] as Array) + ["Joist %d" % (i + 1)])
+				(cp[1] as Array) + [I18n.f("Joist {value}", {"value": "%d" % ((i + 1))})])
 			if bool(ov.get("hidden", false)):
 				continue
 			st = g.surf(ov, g.lumber)
@@ -2496,7 +2494,7 @@ static func _emit_stairs(g: _Geom, x_a: float, x_b: float, z_a: float,
 		var ply := g.ply
 		if not cp.is_empty():
 			var ov := g.begin((cp[0] as Array) + ["tread:%s:%d" % [key, s_i]],
-				(cp[1] as Array) + ["Step %d" % (s_i + 1)])
+				(cp[1] as Array) + [I18n.f("Step {s_i}", {"s_i": "%d" % ((s_i + 1))})])
 			if bool(ov.get("hidden", false)):
 				continue
 			lum = g.surf(ov, g.lumber)
@@ -2544,7 +2542,7 @@ static func _emit_ply_field(g: _Geom, x_a: float, x_b: float, z_a: float, z_b: f
 			if not part.is_empty():
 				var pid := "ply:%s:%d,%d" % [str(part[2]), ix, iz]
 				var ov := g.begin((part[0] as Array) + [pid],
-					(part[1] as Array) + ["Sheet %d" % (iz * nx + ix + 1)])
+					(part[1] as Array) + [I18n.f("Sheet {ix}", {"ix": "%d" % ((iz * nx + ix + 1))})])
 				if bool(ov.get("hidden", false)):
 					continue
 				sst = g.surf(ov, g.ply)
@@ -2708,7 +2706,7 @@ static func _emit_walls(g: _Geom, s: Dictionary, m: Dictionary, _x0: float, _z0:
 		var along_x := bool(f[5])
 		var fixed := float(f[3])
 		var wid := "wallface:" + str(f[0])
-		var wlabel := "%s wall" % str(OPTION_LABELS.get(str(f[0]), str(f[0])))
+		var wlabel := I18n.f("{f} wall", {"f": str(OPTION_LABELS.get(str(f[0]), str(f[0])))})
 		var n_sheet := 0
 		for sh0 in _wall_face_sheets(f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8], f[9]):
 			n_sheet += 1
@@ -2716,7 +2714,7 @@ static func _emit_walls(g: _Geom, s: Dictionary, m: Dictionary, _x0: float, _z0:
 			var sh := _sized_sheet(s, wkey, sh0, along_x, fixed)
 			if sh.is_empty():
 				continue
-			var wov := g.begin([wid, "wall:" + wkey], [wlabel, "Sheet %d" % n_sheet],
+			var wov := g.begin([wid, "wall:" + wkey], [wlabel, I18n.f("Sheet {n_sheet}", {"n_sheet": "%d" % n_sheet})],
 				deleted.has(wkey))
 			if bool(wov.get("hidden", false)):
 				continue
@@ -3344,7 +3342,7 @@ static func floor_options(spec: Dictionary) -> Array:
 	var lv: Array = L.levels
 	for i in lv.size():
 		var y_ft := _floor_y(L, i) / FT
-		var name := "Roof" if bool(lv[i]["roof"]) else "Level %d" % (i + 1)
+		var name := "Roof" if bool(lv[i]["roof"]) else I18n.f("Level {value}", {"value": "%d" % ((i + 1))})
 		out.append({"floor": i, "label": "%s · %s" % [name, fmt_ft(y_ft)], "y_ft": y_ft})
 	return out
 
@@ -3478,56 +3476,51 @@ static func element_label(e: Dictionary, spec: Dictionary = {}) -> String:
 	var face := str(OPTION_LABELS.get(str(e.get("face", "")), "")).to_lower()
 	match t:
 		"door":
-			return "%s · %s, %s wall" % [str(OPTION_LABELS.get(str(e.get("style", "")), name)),
-				fmt_ft(float(e.get("width_ft", 3.0))), face]
+			return I18n.f("{style} · {width_ft}, {face} wall", {"style": str(OPTION_LABELS.get(str(e.get("style", "")), name)), "width_ft": fmt_ft(float(e.get("width_ft", 3.0))), "face": face})
 		"window":
-			return "Window · %s wall" % face
+			return I18n.f("Window · {face} wall", {"face": face})
 		"stair":
 			var shape := str(e.get("shape", "straight"))
 			var kind := str({"landing": "Stairs with a landing", "l": "L stairs", "u": "U stairs",
 				"wrap": "Wrap-round stairs"}.get(shape, "Stairs"))
 			if str(e.get("run", "")) == "inside":
-				return "%s inside · bay %d, column %d, up to %s" % [kind, int(e.get("bay", 0)) + 1,
-					int(e.get("col", 0)) + 1, _floor_name(spec, int(e.get("to_level", 0)))]
-			return "%s · %s face, up to %s" % [kind, face, _floor_name(spec, int(e.get("to_level", 0)))]
+				return I18n.f("{kind} inside · bay {bay}, column {col}, up to {to_level}", {"kind": kind, "bay": "%d" % (int(e.get("bay", 0)) + 1), "col": "%d" % (int(e.get("col", 0)) + 1), "to_level": _floor_name(spec, int(e.get("to_level", 0)))})
+			return I18n.f("{kind} · {face} face, up to {to_level}", {"kind": kind, "face": face, "to_level": _floor_name(spec, int(e.get("to_level", 0)))})
 		"bench":
 			var bb0 := int(e.get("bay0", 0)) + 1
 			var bnb := int(e.get("bays", 1))
-			return "Workbench · rack row %d, %s, %s high" % [int(e.get("row", 0)) + 1,
-				("bay %d" % bb0) if bnb == 1 else ("bays %d–%d" % [bb0, bb0 + bnb - 1]),
-				fmt_ft(float(e.get("height_in", 36.0)) / 12.0)]
+			return I18n.f("Workbench · rack row {row}, {bnb}, {height_in} high", {"row": "%d" % (int(e.get("row", 0)) + 1), "bnb": ("bay %d" % bb0) if bnb == 1 else ("bays %d–%d" % [bb0, bb0 + bnb - 1]), "height_in": fmt_ft(float(e.get("height_in", 36.0)) / 12.0)})
 		"lean_to":
-			return "%s · %s face" % [str(OPTION_LABELS.get(str(e.get("surface", "")), name)), face]
+			return I18n.f("{surface} · {face} face", {"surface": str(OPTION_LABELS.get(str(e.get("surface", "")), name)), "face": face})
 		"railing":
-			return "Railing · %s" % _floor_name(spec, int(e.get("floor", 0)))
+			return I18n.f("Railing · {floor}", {"floor": _floor_name(spec, int(e.get("floor", 0)))})
 		"ladder":
-			return "Ladder · %s face, up to %s" % [face, _floor_name(spec, int(e.get("to_level", 0)))]
+			return I18n.f("Ladder · {face} face, up to {to_level}", {"face": face, "to_level": _floor_name(spec, int(e.get("to_level", 0)))})
 		"stepped":
 			if str(e.get("mode", "bay")) == "bay":
-				return "Steps · bay %d, column %d, up to %s" % [int(e.get("bay", 0)) + 1,
-					int(e.get("col", 0)) + 1, _floor_name(spec, int(e.get("level", 0)))]
-			return "Big steps · %s face, up to %s" % [face, _floor_name(spec, int(e.get("to_level", 0)))]
+				return I18n.f("Steps · bay {bay}, column {col}, up to {level}", {"bay": "%d" % (int(e.get("bay", 0)) + 1), "col": "%d" % (int(e.get("col", 0)) + 1), "level": _floor_name(spec, int(e.get("level", 0)))})
+			return I18n.f("Big steps · {face} face, up to {to_level}", {"face": face, "to_level": _floor_name(spec, int(e.get("to_level", 0)))})
 		"open_bay":
 			var ob0 := int(e.get("bay0", 0)) + 1
 			var onb := int(e.get("bays", 1))
-			var where := ("bay %d" % ob0) if onb == 1 else ("bays %d–%d" % [ob0, ob0 + onb - 1])
+			var where := (I18n.f("bay {ob0}", {"ob0": "%d" % ob0})) if onb == 1 else (I18n.f("bays {ob0}–{onb}", {"ob0": "%d" % ob0, "onb": "%d" % (ob0 + onb - 1)}))
 			var above := "the ground up" if int(e.get("floor", 0)) < 0 \
 				else "above " + _floor_name(spec, int(e.get("floor", 0)))
-			return "Open bay · %s, %s" % [where, above]
+			return I18n.f("Open bay · {where}, {above}", {"where": where, "above": above})
 		"courtyard":
 			var b0 := int(e.get("bay0", 0)) + 1
 			var nb := int(e.get("bays", 1))
-			return "Courtyard · %s" % (("bay %d" % b0) if nb == 1 else ("bays %d–%d" % [b0, b0 + nb - 1]))
+			return I18n.f("Courtyard · {nb}", {"nb": (("bay %d" % b0) if nb == 1 else ("bays %d–%d" % [b0, b0 + nb - 1]))})
 	return name
 
 
 static func _floor_name(spec: Dictionary, floor_i: int) -> String:
 	if spec.is_empty():
-		return "level %d" % (floor_i + 1)
+		return I18n.f("level {floor_i}", {"floor_i": "%d" % ((floor_i + 1))})
 	for o in floor_options(spec):
 		if int(o["floor"]) == floor_i:
 			return str(o["label"]).get_slice(" · ", 0)
-	return "level %d" % (floor_i + 1)
+	return I18n.f("level {floor_i}", {"floor_i": "%d" % ((floor_i + 1))})
 
 
 ## The element mirrored onto the opposite face (same height, mirrored position).
@@ -4270,7 +4263,7 @@ static func _emit_stepped(g: _Geom, s: Dictionary, L: Dictionary, e: Dictionary)
 	var am := (a0 + a1) * 0.5
 	var key := str(e.get("id", ""))
 	for k in range(1, n):
-		var sov := g.begin([eid, "tread:%s:%d" % [key, k - 1]], [elab, "Step %d" % k])
+		var sov := g.begin([eid, "tread:%s:%d" % [key, k - 1]], [elab, I18n.f("Step {k}", {"k": "%d" % k})])
 		if bool(sov.get("hidden", false)):
 			continue
 		var lum := g.surf(sov, g.lumber)
@@ -4404,7 +4397,7 @@ static func _emit_lean_to(g: _Geom, s: Dictionary, L: Dictionary, e: Dictionary)
 		var a0: float = sg["a0"]
 		var a1: float = sg["a1"]
 		var bid := "%s:%d" % [eid, int(sg["i"])]
-		var blab := "Bay %d · %s" % [int(sg["i"]) + 1, str(OPTION_LABELS.get(str(sg["surface"]), ""))]
+		var blab := I18n.f("Bay {i} · {surface}", {"i": "%d" % (int(sg["i"]) + 1), "surface": str(OPTION_LABELS.get(str(sg["surface"]), ""))})
 		var bov := g.begin([eid, bid], [elab, blab])
 		if g.record:
 			var half := Vector3((a1 - a0) * 0.5, 0.18, slen * 0.5)
@@ -4436,7 +4429,7 @@ static func _emit_lean_to(g: _Geom, s: Dictionary, L: Dictionary, e: Dictionary)
 	var fpath: Array = [eid, eid + ":frame"]
 	var flab: Array = [elab, "Rafters and legs"]
 	for ri in raf.size():
-		var rov := g.begin(fpath + ["%s:frame:%d" % [eid, ri]], flab + ["Rafter %d" % (ri + 1)])
+		var rov := g.begin(fpath + ["%s:frame:%d" % [eid, ri]], flab + [I18n.f("Rafter {ri}", {"ri": "%d" % ((ri + 1))})])
 		if bool(rov.get("hidden", false)):
 			continue
 		var lum := g.surf(rov, g.lumber)
@@ -4484,7 +4477,7 @@ static func _emit_lean_to(g: _Geom, s: Dictionary, L: Dictionary, e: Dictionary)
 					for r in int(lay["nr"]):
 						for c in int(lay["nc"]):
 							var mov := g.begin(pre + ["%s:m%d,%d" % [bid, r, c]],
-								pre_l + ["Panel %d" % (r * int(lay["nc"]) + c + 1)])
+								pre_l + [I18n.f("Panel {nc}", {"nc": "%d" % ((r * int(lay["nc"]) + c + 1))})])
 							if bool(mov.get("hidden", false)):
 								continue
 							var pc := _pv_center(lay, r, c)
@@ -4534,7 +4527,7 @@ static func _emit_lean_to(g: _Geom, s: Dictionary, L: Dictionary, e: Dictionary)
 			var a_end: float = a_ends[ei]
 			var door: Dictionary = doors.get(a_end, {})
 			_emit_end_wall_sheets(g, G, a_end, o_wall, door, ends == "glazing", epath, elabs,
-				"%s:ends:%d" % [eid, ei], "%s end" % ("First" if ei == 0 else "Second"))
+				"%s:ends:%d" % [eid, ei], I18n.f("{ei} end", {"ei": ("First" if ei == 0 else "Second")}))
 			if not door.is_empty():
 				var dov := g.begin(epath + ["%s:ends:d%d" % [eid, ei]], elabs + ["Door"])
 				if not bool(dov.get("hidden", false)):
@@ -4637,7 +4630,7 @@ static func _emit_end_wall_sheets(g: _Geom, G: Dictionary, a_end: float, o_wall:
 						pieces.append(q)
 			for pk in pieces.size():
 				var pid := "%s,%d,%d" % [sid, ci, rj] if pk == 0 else "%s,%d,%d,%d" % [sid, ci, rj, pk]
-				var ov := g.begin(pre + [pid], pre_l + ["%s · sheet %d" % [end_label, ci * nrow + rj + 1]])
+				var ov := g.begin(pre + [pid], pre_l + [I18n.f("{end} · sheet {rj}", {"end": end_label, "rj": "%d" % (ci * nrow + rj + 1)})])
 				if bool(ov.get("hidden", false)):
 					continue
 				var st: SurfaceTool = g.glass if glass else g.surf(ov, g.ply)
@@ -4744,7 +4737,7 @@ static func _emit_lean_bridge(g: _Geom, G: Dictionary, raf: Array, amin: float, 
 				Vector3(span_a, RAFTER_D, RAFTER_W))
 		g.counts["lumber"] += 1
 	for ri in raf.size():
-		var jov := g.begin(bpath + ["%s:bridge:j%d" % [eid, ri]], blab + ["Joist %d" % (ri + 1)])
+		var jov := g.begin(bpath + ["%s:bridge:j%d" % [eid, ri]], blab + [I18n.f("Joist {ri}", {"ri": "%d" % ((ri + 1))})])
 		if not bool(jov.get("hidden", false)):
 			var a := clampf(float(raf[ri]), amin + RAFTER_W * 0.5, amax - RAFTER_W * 0.5)
 			_emit_face_box(g.surf(jov, g.lumber), fr, a, jy, o_face + span_o * 0.5,
@@ -4755,7 +4748,7 @@ static func _emit_lean_bridge(g: _Geom, G: Dictionary, raf: Array, amin: float, 
 		var post_h := jy - RAFTER_D * 0.5
 		var n := maxi(1, int(ceil(span_a / (8.0 * FT))))
 		for k in range(n + 1):
-			var pov := g.begin(bpath + ["%s:bridge:p%d" % [eid, k]], blab + ["Post %d" % (k + 1)])
+			var pov := g.begin(bpath + ["%s:bridge:p%d" % [eid, k]], blab + [I18n.f("Post {k}", {"k": "%d" % ((k + 1))})])
 			if not bool(pov.get("hidden", false)):
 				var a := lerpf(amin + LEG_W * 0.5, amax - LEG_W * 0.5, float(k) / float(n))
 				_emit_face_box(g.surf(pov, g.lumber), fr, a, post_h * 0.5, o_end - RAFTER_W - LEG_W * 0.5,
@@ -4774,7 +4767,7 @@ static func _emit_lean_bridge(g: _Geom, G: Dictionary, raf: Array, amin: float, 
 				if sw <= 0.01 or sl <= 0.01:
 					continue
 				var cov := g.begin(bpath + ["%s:bridge:c%d,%d" % [eid, ia, io]],
-					blab + ["Cover sheet %d" % (io * na + ia + 1)])
+					blab + [I18n.f("Cover sheet {ia}", {"ia": "%d" % ((io * na + ia + 1))})])
 				if bool(cov.get("hidden", false)):
 					continue
 				var st: SurfaceTool = g.glass if cover == "glazing" else g.surf(cov, g.ply)
@@ -4836,7 +4829,7 @@ static func _emit_slope_sheets(g: _Geom, st: SurfaceTool, G: Dictionary, a0: flo
 			var sst := st
 			if not pre.is_empty():
 				var ov := g.begin(pre + ["%s:s%d,%d" % [bid, ia, si]],
-					pre_l + ["Sheet %d" % (si * na + ia + 1)])
+					pre_l + [I18n.f("Sheet {ia}", {"ia": "%d" % ((si * na + ia + 1))})])
 				if bool(ov.get("hidden", false)):
 					continue
 				if paintable:
@@ -5015,7 +5008,7 @@ static func _emit_railing(g: _Geom, s: Dictionary, L: Dictionary, e: Dictionary)
 	var runs := _railing_runs(s, L, e)
 	for k in runs.size():
 		var r: Dictionary = runs[k]
-		var ov := g.begin([eid, "%s:r%d" % [eid, k]], [elab, "Rail %d" % (k + 1)])
+		var ov := g.begin([eid, "%s:r%d" % [eid, k]], [elab, I18n.f("Rail {k}", {"k": "%d" % ((k + 1))})])
 		if bool(ov.get("hidden", false)):
 			continue
 		_emit_rail_run(g, r["a"], r["b"], float(r["h"]), g.surf(ov, g.lumber))

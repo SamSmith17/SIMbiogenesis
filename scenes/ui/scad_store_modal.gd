@@ -83,6 +83,7 @@ func open(_arg: String = "") -> void:
 		CursorController.request_modal(MODAL_NAME, Callable(self, "close"))
 		HudLayout.claim_modal(MODAL_NAME)
 	set_process(true)
+	preload("res://scenes/ui/kit/studio_site.gd").adopt_tree(self)
 
 
 func close() -> void:

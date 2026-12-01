@@ -14,7 +14,7 @@ extends RefCounted
 ## Pure data; the experiment's sims and its observed builder both fill one,
 ## the score and the charts both read one, so they compare like for like.
 
-const CHANNELS := ["soc_kwh", "solar_kw", "raw_kw", "aux_kw", "demand_kw", "load_kw", "ac"]
+const CHANNELS := ["soc_kwh", "solar_kw", "raw_kw", "aux_kw", "demand_kw", "load_kw", "ac", "dc_kw"]
 
 var label := ""
 var start_abs := 0.0

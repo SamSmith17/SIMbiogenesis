@@ -116,7 +116,7 @@ func _draw() -> void:
 	var font := UITheme.font("regular", true)
 	var r := _plot_rect()
 	if _tex == null:
-		draw_string(font, r.position + Vector2(8, 20), "No days recorded yet.",
+		draw_string(font, r.position + Vector2(8, 20), I18n.t("No days recorded yet."),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, UITheme.FONT_SM, UITheme.C_TEXT_M)
 		return
 	# Nearest filter: cells stay crisp at any size.
@@ -148,9 +148,9 @@ func _draw() -> void:
 	var fmt: Callable = opts.get("fmt", Callable())
 	var hi_t: String = str(fmt.call(_range.y)) if fmt.is_valid() else "%.3g" % _range.y
 	var lo_t: String = str(fmt.call(_range.x)) if fmt.is_valid() else "%.3g" % _range.x
-	draw_string(font, Vector2(kx + 13.0, r.position.y + 9.0), hi_t, HORIZONTAL_ALIGNMENT_LEFT, PAD_R - 24.0,
+	draw_string(font, Vector2(kx + 13.0, r.position.y + 9.0), I18n.t(hi_t), HORIZONTAL_ALIGNMENT_LEFT, PAD_R - 24.0,
 		UITheme.FONT_XS, UITheme.C_TEXT_S)
-	draw_string(font, Vector2(kx + 13.0, r.end.y), lo_t, HORIZONTAL_ALIGNMENT_LEFT, PAD_R - 24.0,
+	draw_string(font, Vector2(kx + 13.0, r.end.y), I18n.t(lo_t), HORIZONTAL_ALIGNMENT_LEFT, PAD_R - 24.0,
 		UITheme.FONT_XS, UITheme.C_TEXT_S)
 	# Hover: outline the cell and say what it holds.
 	if _hover.x >= 0:
@@ -169,5 +169,5 @@ func _draw() -> void:
 		var by := clampf(cell.position.y - 22.0, 0.0, size.y - 20.0)
 		draw_rect(Rect2(bx, by, tw, 20.0), Color(UITheme.C_BG, 0.94))
 		draw_rect(Rect2(bx, by, tw, 20.0), UITheme.C_BORDER, false, 1.0)
-		draw_string(font, Vector2(bx + 6.0, by + 14.0), txt, HORIZONTAL_ALIGNMENT_LEFT, -1,
+		draw_string(font, Vector2(bx + 6.0, by + 14.0), I18n.t(txt), HORIZONTAL_ALIGNMENT_LEFT, -1,
 			UITheme.FONT_SM, UITheme.C_TEXT)

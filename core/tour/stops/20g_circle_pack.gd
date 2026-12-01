@@ -8,6 +8,7 @@ extends TourStop
 
 func _init() -> void:
 	id = "circle_pack"
+	added = "2026-11-13"
 	title = "Circles inside circles"
 	chapter = "Systems"
 	summary = "Everything nested on the site (groups, arrays and their strings, stores and what they hold) as zoomable circles."
@@ -16,7 +17,7 @@ func _init() -> void:
 		"Size by one each, rated power or mass; tabs for what the stores hold and what the site is built from",
 		"A group's inspector has See inside as circles; a store's has its make-up"])
 	action = "system_graph_toggle"
-	world = "mtvernon"
+	world = "closedloop"
 	budget_s = 45.0
 	hour = 13.0
 	blurb = ("Every group on the graph, the camps and vehicles with their own systems, a solar " +

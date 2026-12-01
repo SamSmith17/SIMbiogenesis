@@ -124,6 +124,24 @@ static func build_node(spec: Dictionary, node_name: String = "WasteBin") -> Node
 	return root
 
 
+static var _reach_cache: Dictionary = {}
+
+## How far an item can reach sideways from its centre at any yaw / tilt:
+## half the diagonal of its mesh's two largest extents.
+static func _reach(mesh_id: String) -> float:
+	if _reach_cache.has(mesh_id):
+		return float(_reach_cache[mesh_id])
+	var r := 0.05
+	var m := WasteItemMeshes.mesh(mesh_id)
+	if m != null:
+		var sz := m.get_aabb().size
+		var e := [sz.x, sz.y, sz.z]
+		e.sort()
+		r = 0.5 * Vector2(float(e[1]), float(e[2])).length()
+	_reach_cache[mesh_id] = r
+	return r
+
+
 static func _part(st: SurfaceTool, size: Vector3, at: Vector3) -> void:
 	var b := BoxMesh.new()
 	b.size = size
@@ -166,7 +184,10 @@ static func layout(store_id: String, counts: Dictionary, inter: Dictionary,
 			var u3 := NpcHash.unit01(key, "yaw")
 			var u4 := NpcHash.unit01(key, "roll")
 			var y := floor_y + half + v * per_l
-			var margin := minf(0.1 + half, w * 0.45)
+			# Keep the item's whole FOOTPRINT inside the walls whatever its
+			# spin: half_h is a height (a flat card box is 15 mm tall and
+			# 0.3 m across, and its corners came through the wall).
+			var margin := minf(0.02 + _reach(mesh_id), w * 0.45)
 			var pos := Vector3((u1 - 0.5) * (w - 2.0 * margin),
 				y, (u2 - 0.5) * (d - 2.0 * margin))
 			var basis := Basis(Vector3.UP, u3 * TAU)
@@ -181,11 +202,16 @@ static func layout(store_id: String, counts: Dictionary, inter: Dictionary,
 	return out
 
 
+## The legacy umbrella kinds have no archetype of their own: drawn (and
+## measured in litres) as the typed kind they mostly stand for.
+const UMBRELLA_KIND := {"plastic_waste": "mixed_plastic_waste", "packaging_waste": "cardboard_waste"}
+
 ## Fallback counts for a store with kg but no item ledger (an old save, a
 ## bulk-mode unpack): the bin's kind drawn as its representative archetype.
 static func counts_from_kg(kind: String, kg: float) -> Dictionary:
 	if kg <= 0.001:
 		return {}
+	kind = str(UMBRELLA_KIND.get(kind, kind))
 	var rep := ""
 	for aid in PackagingArchetypes.ids():
 		if PackagingArchetypes.waste_kind(aid) == kind:

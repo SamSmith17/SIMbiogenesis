@@ -998,7 +998,7 @@ var _tracks_subs: Dictionary = {}   # "power" | "weather" | "ha" | "remove" -> P
 
 const TRACK_SOURCE_NAMES := {"live": "live", "sim": "simulated", "observed": "observed CSV",
 	"ha": "Home Assistant link", "ha_entity": "Home Assistant", "weather": "weather",
-	"composition": "water & nutrients", "tag": "tag"}
+	"composition": "water & nutrients", "tag": "tag", "sea": "sea"}
 
 
 func _setup_tracks_menu() -> void:
@@ -1008,7 +1008,7 @@ func _setup_tracks_menu() -> void:
 	_tracks_menu.name = "TracksMenu"
 	add_child(_tracks_menu)
 	_tracks_menu.id_pressed.connect(_on_tracks_menu_id_pressed.bind(_tracks_menu))
-	for key in ["power", "weather", "composition", "ha", "remove"]:
+	for key in ["power", "weather", "composition", "sea", "ha", "remove"]:
 		var sub := PopupMenu.new()
 		sub.name = "Tracks_%s" % key
 		_tracks_menu.add_child(sub)
@@ -1062,6 +1062,14 @@ func _rebuild_tracks_menu() -> void:
 	for cc in TimelineCompositionChannels.CHANNELS:
 		_track_menu_add(comp, str(cc["label"]), {"add_comp": str(cc["id"])})
 	_tracks_menu.add_submenu_node_item("Add water & nutrients track", comp)
+	# The sea at a coastal world (the coast's tide model).
+	var sea: PopupMenu = _tracks_subs["sea"]
+	var coast := _coast_service()
+	var has_sea := coast != null and bool(coast.call("active"))
+	for sc in TimelineSeaChannels.CHANNELS:
+		_track_menu_add(sea, str(sc["label"]) if has_sea else str(sc["label"]) + " (no sea at this site)",
+			{"add_sea": str(sc["id"])}, not has_sea)
+	_tracks_menu.add_submenu_node_item("Add sea track", sea)
 	# Home Assistant: each Live link (in the value's own unit), then any sensor.
 	var ha: PopupMenu = _tracks_subs["ha"]
 	var svc := get_node_or_null("/root/HomeAssistant")
@@ -1126,6 +1134,8 @@ func _on_tracks_menu_id_pressed(id : int, menu : PopupMenu) -> void:
 		_track_layout.add_weather_track(str(meta["add_weather"]))
 	elif meta is Dictionary and meta.has("add_comp"):
 		_track_layout.add_composition_track(str(meta["add_comp"]))
+	elif meta is Dictionary and meta.has("add_sea"):
+		_track_layout.add_sea_track(str(meta["add_sea"]))
 	elif meta is Dictionary and meta.has("add"):
 		var d : Dictionary = meta as Dictionary
 		_track_layout.add_waveform_track(str(d.get("add", "")), str(d.get("source", "live")))
@@ -1538,7 +1548,7 @@ func _update_track_edge_labels() -> void:
 		_track.tooltip_text = (
 			"Drag: scrub  •  Ctrl-drag: render range  •  Wheel: zoom  •  Alt/MMB-drag: pan\n"
 			+ "Drag track bottom edge to resize  •  Tracks button: add/hide channels\n"
-			+ "White = NOW  •  View: %s  •  Alt+Right-click: re-center on playhead" % zoom_lbl
+			+ I18n.f("White = NOW  •  View: {zoom}  •  Alt+Right-click: re-center on playhead", {"zoom": zoom_lbl})
 		)
 
 ## "Mon D" for an absolute-hours value (uses the sim clock calendar).
@@ -1667,7 +1677,7 @@ func _draw_track_inner() -> void:
 			var lbl : String = _track_view.format_tick_label(float(t_major), major_iv, clk)
 			if not lbl.is_empty():
 				_track.draw_string(fnt, Vector2(tx + 2.0, groove_y - 7.0),
-					lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 8, C_TEXT_M)
+					I18n.t(lbl), HORIZONTAL_ALIGNMENT_LEFT, -1, 8, C_TEXT_M)
 
 	PerfSpan.begin("tl_draw_mc")
 	_draw_microclimate_strip(win_start, span, w, groove_y)
@@ -1912,7 +1922,7 @@ func _draw_deploy_flags(lane_rect : Rect2, lane_y : float, win_start : float, sp
 		_track.draw_line(Vector2(x, lane_y), Vector2(x, lane_rect.end.y),
 			Color(col.r, col.g, col.b, a), 1.5 if fired else 1.0)
 		if is_burn:
-			txt = "🔥 BURN %s" % str(ev.get("label", ""))
+			txt = I18n.f("🔥 BURN {label}", {"label": str(ev.get("label", ""))})
 		var tw := fnt.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 7).x + 6.0
 		var tag := Rect2(x, lane_y, tw, band_h)
 		_track.draw_rect(tag, Color(col.r, col.g, col.b, 0.85 if fired else 0.55), true)
@@ -1922,7 +1932,7 @@ func _draw_deploy_flags(lane_rect : Rect2, lane_y : float, win_start : float, sp
 				and int(st_active.get("total", 0)) > 0:
 			var frac := clampf(float(st_active.get("done", 0)) / float(st_active.get("total", 1)), 0.0, 1.0)
 			_track.draw_rect(Rect2(x, lane_y + band_h - 2.0, tw * frac, 2.0), Color(1.0, 1.0, 1.0, 0.9), true)
-		_track.draw_string(fnt, Vector2(x + 3.0, lane_y + band_h * 0.8), txt,
+		_track.draw_string(fnt, Vector2(x + 3.0, lane_y + band_h * 0.8), I18n.t(txt),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, 7, Color(0.08, 0.08, 0.1, 0.95))
 
 
@@ -2011,10 +2021,10 @@ func _open_burn_menu(flag_id : String, screen_at : Vector2) -> void:
 	_deploy_menu_ids.clear()
 	_deploy_menu_ids.append(flag_id)
 	var tc := ClimelapseExportOptions.timecode_at(_deploy_event_time(flag_id))
-	_deploy_menu.add_item("Burn at %s" % tc, 99)
+	_deploy_menu.add_item(I18n.f("Burn at {tc}", {"tc": tc}), 99)
 	_deploy_menu.set_item_disabled(0, true)
 	_deploy_menu.add_item("Jump the playhead here", 10)
-	_deploy_menu.add_item("Move to the playhead (%s)" % ClimelapseExportOptions.timecode_at(_playhead_abs()), 11)
+	_deploy_menu.add_item(I18n.f("Move to the playhead ({playhead_abs})", {"playhead_abs": ClimelapseExportOptions.timecode_at(_playhead_abs())}), 11)
 	_deploy_menu.add_separator()
 	_deploy_menu.add_item("Cancel this burn", 12)
 	_deploy_menu.popup(Rect2i(Vector2i(screen_at), Vector2i.ZERO))
@@ -2047,7 +2057,7 @@ func _refresh_deploy_chip(sd : SiteDeployDirector) -> void:
 	_deploy_chip_sig = sig
 	# Text written only on change (a per-frame set_text crashed the engine
 	# once; see the graph top bar).
-	var txt := "Deploy ●" if active else ("Deploy" if n == 0 else "Deploy %d" % n)
+	var txt := "Deploy ●" if active else ("Deploy" if n == 0 else I18n.f("Deploy {value}", {"value": "%d" % n}))
 	if _deploy_chip.text != txt:
 		_deploy_chip.text = txt
 	_deploy_chip.add_theme_color_override("font_color", UITheme.C_OK if active else UITheme.C_TEXT)
@@ -2082,18 +2092,18 @@ func _open_deploy_menu(sd : SiteDeployDirector, flag_id : String, screen_at : Ve
 		_deploy_menu.set_item_disabled(0, true)
 		_deploy_menu_ids.append(flag_id)
 		_deploy_menu.add_item("Jump the playhead here", 10)
-		_deploy_menu.add_item("Move to the playhead (%s)" % tc, 11)
+		_deploy_menu.add_item(I18n.f("Move to the playhead ({tc})", {"tc": tc}), 11)
 		_deploy_menu.add_separator()
 		_deploy_menu.add_item("Remove this event", 12)
 	else:
 		# The order of a festival: everyone arrives, the site is deployed,
 		# the site is packed up, everyone leaves. Each at the playhead.
-		_deploy_menu.add_item("Everyone arrives at the playhead (%s)" % tc, 7)
+		_deploy_menu.add_item(I18n.f("Everyone arrives at the playhead ({tc})", {"tc": tc}), 7)
 		_deploy_menu.set_item_tooltip(_deploy_menu.item_count - 1,
 			"The vehicles drive in through the site gate from this hour (one every few minutes) and every camp's people are away until then; a camp with a vehicle arrives with it. One ARRIVE on the timeline: setting another retimes it.")
-		_deploy_menu.add_item("Deploy the site at the playhead (%s)" % tc, 1)
-		_deploy_menu.add_item("Pack up the site at the playhead (%s)" % tc, 2)
-		_deploy_menu.add_item("Everyone leaves at the playhead (%s)" % tc, 8)
+		_deploy_menu.add_item(I18n.f("Deploy the site at the playhead ({tc})", {"tc": tc}), 1)
+		_deploy_menu.add_item(I18n.f("Pack up the site at the playhead ({tc})", {"tc": tc}), 2)
+		_deploy_menu.add_item(I18n.f("Everyone leaves at the playhead ({tc})", {"tc": tc}), 8)
 		_deploy_menu.set_item_tooltip(_deploy_menu.item_count - 1,
 			"The vehicles drive out through the gate from this hour, the one nearest it last, and the camps are away once they are gone. A Pack-up adds one by itself when its crews finish.")
 		var evs : Array = sd.events()
@@ -2110,12 +2120,12 @@ func _open_deploy_menu(sd : SiteDeployDirector, flag_id : String, screen_at : Ve
 		_deploy_menu.add_separator()
 		var inv_d : int = sd.inventory(SiteDeploySchedule.ACTION_DEPLOY).size()
 		var inv_p : int = sd.inventory(SiteDeploySchedule.ACTION_PACKUP).size()
-		_deploy_menu.add_item("Pack everything now, no crew (%s)" % UiText.count(inv_p, "item"), 3)
-		_deploy_menu.add_item("Deploy everything now, no crew (%s)" % UiText.count(inv_d, "item"), 4)
+		_deploy_menu.add_item(I18n.f("Pack everything now, no crew ({inv_p})", {"inv_p": UiText.count(inv_p, "item")}), 3)
+		_deploy_menu.add_item(I18n.f("Deploy everything now, no crew ({inv_d})", {"inv_d": UiText.count(inv_d, "item")}), 4)
 		_deploy_menu.add_item("Open the crew's projects…", 6)
 		var stuck : int = sd.stuck_count()
 		if stuck > 0:
-			_deploy_menu.add_item("Fix stuck builds (%s)" % UiText.count(stuck, "structure"), 30)
+			_deploy_menu.add_item(I18n.f("Fix stuck builds ({stuck})", {"stuck": UiText.count(stuck, "structure")}), 30)
 			_deploy_menu.set_item_tooltip(_deploy_menu.item_count - 1,
 				"A structure left half-built with no crew job behind it (its camp cleared, the schedule cleared, an older save) becomes a plain crate or a standing structure again, so it can be packed and deployed.")
 		# The gate the vehicles drive through (TerrainLoader.site_gate).
@@ -2145,7 +2155,7 @@ var _deploy_confirm : ConfirmationDialog = null
 func _confirm_instant(sd : SiteDeployDirector, action : String) -> void:
 	var n : int = sd.inventory(action).size()
 	if n == 0:
-		_notify("Nothing to %s." % ("deploy" if action == SiteDeploySchedule.ACTION_DEPLOY else "pack"))
+		_notify(I18n.f("Nothing to {action_deploy}.", {"action_deploy": ("deploy" if action == SiteDeploySchedule.ACTION_DEPLOY else "pack")}))
 		return
 	if _deploy_confirm == null:
 		_deploy_confirm = ConfirmationDialog.new()
@@ -2196,10 +2206,10 @@ func _on_deploy_menu(id : int) -> void:
 	match id:
 		1:
 			sd.add_event(SiteDeploySchedule.ACTION_DEPLOY, now)
-			_notify("Deploy the site at %s — the crews start when the clock gets there." % ClimelapseExportOptions.timecode_at(now))
+			_notify(I18n.f("Deploy the site at {now} — the crews start when the clock gets there.", {"now": ClimelapseExportOptions.timecode_at(now)}))
 		2:
 			sd.add_event(SiteDeploySchedule.ACTION_PACKUP, now)
-			_notify("Pack up the site at %s — the crews start when the clock gets there." % ClimelapseExportOptions.timecode_at(now))
+			_notify(I18n.f("Pack up the site at {now} — the crews start when the clock gets there.", {"now": ClimelapseExportOptions.timecode_at(now)}))
 		3:
 			_confirm_instant(sd, SiteDeploySchedule.ACTION_PACKUP)
 		4:
@@ -2215,11 +2225,10 @@ func _on_deploy_menu(id : int) -> void:
 			var tl7 := _get_terrain_loader()
 			if tl7 != null and tl7.has_method("drive_schedule_gap"):
 				gap = tl7.call("drive_schedule_gap")
-			_notify("Everyone arrives at %s — %s drive in through the gate; each camp is away until then." % [
-				ClimelapseExportOptions.timecode_at(now), UiText.count(int(gap.get("arrivals", 0)), "vehicle")])
+			_notify(I18n.f("Everyone arrives at {now} — {arrivals} drive in through the gate; each camp is away until then.", {"now": ClimelapseExportOptions.timecode_at(now), "arrivals": UiText.count(int(gap.get("arrivals", 0)), "vehicle")}))
 		8:
 			sd.add_event(SiteDeploySchedule.ACTION_LEAVE, now)
-			_notify("Everyone leaves at %s — the vehicles drive out through the gate from then." % ClimelapseExportOptions.timecode_at(now))
+			_notify(I18n.f("Everyone leaves at {now} — the vehicles drive out through the gate from then.", {"now": ClimelapseExportOptions.timecode_at(now)}))
 		22, 23, 24:
 			var tl2 := _get_terrain_loader()
 			if tl2 == null:
@@ -2246,7 +2255,7 @@ func _on_deploy_menu(id : int) -> void:
 				_notify("The vehicles are simply here, and so is everyone.")
 		30:
 			var n30 : int = sd.fix_stuck()
-			_notify("%s put back as a crate or a standing structure." % UiText.count(n30, "stuck structure"))
+			_notify(I18n.f("{n30} put back as a crate or a standing structure.", {"n30": UiText.count(n30, "stuck structure")}))
 		10, 11, 12:
 			if _deploy_menu_ids.is_empty():
 				return
@@ -2357,7 +2366,7 @@ func _on_clim_lane_right_click(p : Vector2) -> void:
 	var keys : ClimelapseKeyframes = tl.call("climelapse_keys")
 	if _clim_key_menu_idx >= 0:
 		var k : Dictionary = keys.key(_clim_key_menu_idx)
-		_clim_key_menu.add_item("Camera keyframe · %s" % ClimelapseExportOptions.timecode_at(float(k.get("t", 0.0))), 99)
+		_clim_key_menu.add_item(I18n.f("Camera keyframe · {t}", {"t": ClimelapseExportOptions.timecode_at(float(k.get("t", 0.0)))}), 99)
 		_clim_key_menu.set_item_disabled(0, true)
 		_clim_key_menu.add_item("Jump the playhead here", 1)
 		_clim_key_menu.add_item("Preview from here", 2)
@@ -2366,13 +2375,13 @@ func _on_clim_lane_right_click(p : Vector2) -> void:
 		_clim_key_menu.add_separator()
 		_clim_key_menu.add_item("Delete keyframe", 4)
 	else:
-		_clim_key_menu.add_item("Key the current view here (%s)" % ClimelapseExportOptions.timecode_at(_clim_key_menu_t), 5)
+		_clim_key_menu.add_item(I18n.f("Key the current view here ({clim_key_menu_t})", {"clim_key_menu_t": ClimelapseExportOptions.timecode_at(_clim_key_menu_t)}), 5)
 		_clim_key_menu.add_item("Key the current view at the playhead", 6)
 		if keys.size() > 0:
 			_clim_key_menu.add_item("Preview the keyframed shot", 8)
 			_clim_key_menu.add_item("Edit camera path…", 9)
 			_clim_key_menu.add_separator()
-			_clim_key_menu.add_item("Clear all %s" % UiText.count(keys.size(), "keyframe"), 7)
+			_clim_key_menu.add_item(I18n.f("Clear all {value}", {"value": UiText.count(keys.size(), "keyframe")}), 7)
 	var screen := _track.get_screen_transform() * p
 	_clim_key_menu.popup(Rect2i(Vector2i(screen), Vector2i.ZERO))
 	_track.queue_redraw()
@@ -2463,6 +2472,8 @@ func _draw_waveform_lane(td : TimelineTrackDef, lane_rect : Rect2, win_start : f
 			_draw_weather_lane(td, lane_rect, win_start, span, fnt)
 		TimelineCompositionChannels.SOURCE:
 			_draw_composition_lane(td, lane_rect, win_start, span, fnt)
+		TimelineSeaChannels.SOURCE:
+			_draw_sea_lane(td, lane_rect, win_start, span, fnt)
 		_:
 			_draw_power_lane(td, lane_rect, win_start, span, fnt, solar)
 
@@ -2576,7 +2587,7 @@ func _draw_bins_lane(td : TimelineTrackDef, lane_rect : Rect2, bins : Dictionary
 	if is_nan(axis.x):
 		if not empty_msg.is_empty():
 			_track.draw_string(fnt, Vector2(lane_rect.position.x + 140.0, lane_rect.position.y + lane_rect.size.y * 0.5 + 4.0),
-				empty_msg, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.6, 0.65, 0.72, 0.8))
+				I18n.t(empty_msg), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.6, 0.65, 0.72, 0.8))
 		return
 	TimelineWaveformDraw.draw_bins_cached(_track, lane_rect, bins, win_start, span, axis.x, axis.y, td.color,
 		_lane_draw_of(td.id).get_or_add("geo", {}))
@@ -2702,7 +2713,7 @@ func _draw_ha_entity_lane(td : TimelineTrackDef, lane_rect : Rect2, win_start : 
 	if not bool(svc.call("is_authed")):
 		msg = "Home Assistant is not connected"
 	elif row.is_empty() and int(svc.call("catalog_size")) > 0:
-		msg = "%s is not in your Home Assistant" % td.channel
+		msg = I18n.f("{channel} is not in your Home Assistant", {"channel": td.channel})
 	_draw_bins_lane(td, lane_rect, bins, win_start, span, axis, "bool" if binary else unit, msg, fnt)
 
 
@@ -2763,6 +2774,35 @@ func _draw_composition_lane(td : TimelineTrackDef, lane_rect : Rect2, win_start 
 	var msg := "no used water recorded yet (the record runs while the clock does)" \
 		if str(ch["kind"]) == "recovery" else "no stores holding it"
 	_draw_bins_lane(td, lane_rect, bins, win_start, span, axis, str(ch["si"]), msg, fnt)
+
+
+## The terrain loader's coast service (core/coast/), or null off a map.
+func _coast_service() -> Node:
+	var tl := _get_terrain_loader()
+	if tl == null or not tl.has_method("coast"):
+		return null
+	return tl.call("coast")
+
+
+## A sea lane: the coast's TwlModel sampled every 6 minutes (pure in time).
+## The model's signature salts the cache, so a calibration or a new station
+## redraws it.
+func _draw_sea_lane(td : TimelineTrackDef, lane_rect : Rect2, win_start : float, span : float, fnt : Font) -> void:
+	var ch := TimelineSeaChannels.find(td.channel)
+	var coast := _coast_service()
+	if ch.is_empty():
+		return
+	var model : TwlModel = coast.call("model") if coast != null else null
+	var g := _lane_grid(lane_rect, win_start, span, 0.0)
+	var salt := hash(model.signature() + str(coast.call("wave_signature"))) if model != null else 0
+	var chan := td.channel
+	var bins : Dictionary = _lane_bins_cached(td, g, 30.0, func() -> Dictionary:
+		return TimelineSeaChannels.bins_exact(chan, model, float(g["w"]), int(g["i0"]), int(g["n"]), coast), salt)
+	var r := _bins_range(td.id, bins)
+	var axis := _axis_for(r, false)
+	var msg := "no sea at this site" if model == null or model.is_blank() else (
+		"no wave data for this time" if chan in ["sea_hs", "sea_wave_power"] else "no tide data for this site")
+	_draw_bins_lane(td, lane_rect, bins, win_start, span, axis, str(ch.get("si", "m")), msg, fnt)
 
 
 ## The weather card's unit switch (ui_prefs.cfg [units] imperial).
@@ -3002,7 +3042,7 @@ func _update_mode_chips() -> void:
 	_mode_chip.add_theme_color_override("font_color", mcol)
 	if _data_chip != null:
 		var prov := int(_td.call("playhead_provenance"))
-		_data_chip.text = "● " + String(_td.call("provenance_label", prov))
+		_data_chip.text = "● " + String(_td.call("provenance_label", prov)) + _rendered_tier_suffix(prov)
 		var dcol := C_TEXT_S
 		match prov:
 			0: dcol = C_GREEN     # REAL
@@ -3011,6 +3051,28 @@ func _update_mode_chips() -> void:
 			3: dcol = C_GOLD      # RECORDED
 			4: dcol = C_GREEN     # RENDERED (the sim pre-render's cache)
 		_data_chip.add_theme_color_override("font_color", dcol)
+
+
+## F-022: a rendered range made at a coarser sim detail says so on the chip
+## ("● RENDERED · Sketch"); Full says nothing (as before tiers).
+func _rendered_tier_suffix(prov: int) -> String:
+	if prov != 4 or _main == null:
+		return ""
+	var ui_layer := get_parent()
+	var gv: Node = ui_layer.get_node_or_null("SystemGraphView") if ui_layer != null else null
+	if gv == null or not gv.has_method("sim_renderer"):
+		return ""
+	var r: Node = gv.call("sim_renderer")
+	var cache: Object = r.get("cache") if r != null else null
+	if cache == null or not _main.has_method("get_absolute_hours"):
+		return ""
+	var rd: Dictionary = cache.call("range_at", float(_main.call("get_absolute_hours")))
+	var tier := str(rd.get("tier", SimFidelity.FULL))
+	if tier == SimFidelity.FULL:
+		return ""
+	if tier == str(gv.call("sim_fidelity")):
+		return " · " + str(gv.call("sim_fidelity_label"))
+	return " · " + SimFidelity.label(tier)
 
 
 ## 💾 opens the WORLD panel (scenes/ui/world_panel.gd), which replaced the
@@ -3243,7 +3305,7 @@ func _build_left_cluster() -> Control:
 	needs.add_theme_constant_override("separation", 2)
 	for kind: String in ["energy", "water", "food", "waste"]:
 		var chip := _mk_chip_btn("", _on_needs_chip_pressed.bind(kind),
-				"%s — place a Habitat and tanks to track it" % kind.capitalize())
+				I18n.f("{kind} — place a Habitat and tanks to track it", {"kind": kind.capitalize()}))
 		chip.add_theme_font_size_override("font_size", 11)
 		chip.name = "Needs_%s" % kind
 		needs.add_child(chip)
@@ -3503,8 +3565,7 @@ func _on_clim_path_add_pressed() -> void:
 		return
 	if bool(tl.call("add_climelapse_path_waypoint")):
 		var n := int(tl.call("get_climelapse_path_count")) if tl.has_method("get_climelapse_path_count") else 0
-		_notify("Camera keyframe at %s — %s on the CLIM lane." % [
-			ClimelapseExportOptions.timecode_at(_playhead_abs()), UiText.count(n, "keyframe")], 1)
+		_notify(I18n.f("Camera keyframe at {playhead_abs} — {value} on the CLIM lane.", {"playhead_abs": ClimelapseExportOptions.timecode_at(_playhead_abs()), "value": UiText.count(n, "keyframe")}), 1)
 		if _track != null:
 			_track.queue_redraw()
 
@@ -3663,7 +3724,7 @@ func _update_clim_progress_dialog() -> void:
 	_clim_cancel_btn.text = "Close"
 	if result != _clim_last_reported_result:
 		_clim_last_reported_result = result
-		_notify(("Video exported — %s" % msg) if result == "ok" else ("Export failed — %s" % msg),
+		_notify((I18n.f("Video exported — {msg}", {"msg": msg})) if result == "ok" else (I18n.f("Export failed — {msg}", {"msg": msg})),
 			1 if result == "ok" else 3)
 
 
@@ -4972,16 +5033,11 @@ func _update_needs_strip() -> void:
 		var tip := ""
 		if st == "idle":
 			txt = "%s %s %s" % [icon, letter, glyph]
-			tip = "%s — inactive (place a Habitat / tanks)" % kind.capitalize()
+			tip = I18n.f("{kind} — inactive (place a Habitat / tanks)", {"kind": kind.capitalize()})
 		else:
 			var pct := float(ch.get("closure_pct", 0.0)) * 100.0
 			txt = "%s %s%s" % [icon, letter, glyph]
-			tip = "%s: %s · closure %.0f%% · autonomy %.1f d — click Review" % [
-					kind.capitalize(),
-					_CLOSURE_METRICS_SCRIPT.status_label(st),
-					pct,
-					float(ch.get("autonomy_days", 0.0)),
-			]
+			tip = I18n.f("{kind}: {st} · closure {pct}% · autonomy {autonomy_days} d — click Review", {"kind": kind.capitalize(), "st": _CLOSURE_METRICS_SCRIPT.status_label(st), "pct": "%.0f" % pct, "autonomy_days": "%.1f" % (float(ch.get("autonomy_days", 0.0)))})
 		# Written only when they change: a new text or theme override re-lays
 		# out the whole info row, and this ran every second for every chip
 		# (duplicating the stylebox each time).
@@ -5157,7 +5213,7 @@ func _update_track_alert_tooltip(mouse_pos: Vector2) -> void:
 	_tip_val_lbl.text = event_name
 	_tip_time_lbl.text = time_str
 	_tip_src_lbl.text  = "National Weather Service Watch/Warning/Advisory"
-	_tip_stn_lbl.text  = ("+%d more alert%s at this time" % [nearby.size() - 1, "s" if nearby.size() > 2 else ""]) \
+	_tip_stn_lbl.text  = (I18n.f("+{nearby} more alert{nearby_2} at this time", {"nearby": "%d" % (nearby.size() - 1), "nearby_2": "s" if nearby.size() > 2 else ""})) \
 		if nearby.size() > 1 else ""
 	_wx_tooltip_panel.visible = true
 	_wx_tooltip_panel.reset_size()

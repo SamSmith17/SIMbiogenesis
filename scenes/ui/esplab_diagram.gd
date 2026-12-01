@@ -468,7 +468,7 @@ func _chip1_text(p: Dictionary) -> String:
 			return "GP%d" % g
 		if (_chip.get("analog_only", []) as Array).has(g):
 			return "A0"
-		return "GPIO %d" % g
+		return I18n.f("GPIO {g}", {"g": "%d" % g})
 	match str(p["kind"]):
 		"3v3":
 			return "3.3V"
@@ -532,7 +532,7 @@ func _text(p: Vector2, s: String, px: float, col: Color, align: int = HORIZONTAL
 	if width > 0.0 and align == HORIZONTAL_ALIGNMENT_LEFT:
 		s = _fit(s, fs, w, font)
 		w = -1.0
-	draw_string(font, sp, s, align, w, fs, col)
+	draw_string(font, sp, I18n.t(s), align, w, fs, col)
 
 
 ## Shorten a string with an ellipsis to fit `w` screen px.
@@ -765,7 +765,7 @@ func _draw_legend() -> void:
 		x += w + 4.0
 		var words := str(it[2])
 		if words != "":
-			draw_string(_font, Vector2(x, y + 10), words, HORIZONTAL_ALIGNMENT_LEFT, -1, UITheme.FONT_XS, UITheme.C_TEXT_S)
+			draw_string(_font, Vector2(x, y + 10), I18n.t(words), HORIZONTAL_ALIGNMENT_LEFT, -1, UITheme.FONT_XS, UITheme.C_TEXT_S)
 			x += _font.get_string_size(words, HORIZONTAL_ALIGNMENT_LEFT, -1, UITheme.FONT_XS).x
 		x += 10.0
 
@@ -953,7 +953,7 @@ func _update_hover(s: Vector2) -> void:
 		if g >= 0:
 			var f := EspChips.functions_of(str(_board["chip"]), g)
 			var use := EspBoards.board_use(_board, g)
-			t = "%s (GPIO%d): %s%s" % [p["label"], g, ", ".join(f), ("; board: " + use) if use != "" else ""]
+			t = I18n.f("{label} (GPIO{g}): {f}{use}", {"label": p["label"], "g": "%d" % g, "f": ", ".join(f), "use": ("; board: " + use) if use != "" else ""})
 		else:
 			t = "%s: %s" % [p["label"], STATE_WORDS.get(str(p["kind"]), str(p["kind"]))]
 	else:
@@ -964,12 +964,11 @@ func _update_hover(s: Vector2) -> void:
 			for pin in c["part"]["pins"]:
 				if str(pin[0]) == str(pp["label"]):
 					role = str(pin[1])
-			t = "%s %s (%s): drag it onto a board pin to wire it by hand" % [c["label"], pp["label"], role]
+			t = I18n.f("{label} {label_2} ({role}): drag it onto a board pin to wire it by hand", {"label": c["label"], "label_2": pp["label"], "role": role})
 		else:
 			var w := _hit_wire(s)
 			if not w.is_empty():
-				t = "%s %s → %s%s · double-click to give it back to the tool" % [
-					_cards[w["iid"]]["label"], w["label"], w["net"], " (wired by hand)" if bool(w["locked"]) else ""]
+				t = I18n.f("{label} {label_2} → {net}{locked} · double-click to give it back to the tool", {"label": _cards[w["iid"]]["label"], "label_2": w["label"], "net": w["net"], "locked": " (wired by hand)" if bool(w["locked"]) else ""})
 	if t != _hover_text:
 		_hover_text = t
 		hover_changed.emit(t)

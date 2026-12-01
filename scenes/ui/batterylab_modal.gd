@@ -648,7 +648,7 @@ static func _items(table: String) -> Array:
 			var g: Array = []
 			for k in BattSpec.BCI_GROUPS.keys():
 				var s: Array = BattSpec.BCI_GROUPS[k]
-				g.append([str(k), "Group %s (%d × %d × %d mm)" % [k, int(s[0]), int(s[2]), int(s[1])]])
+				g.append([str(k), I18n.f("Group {k} ({value} × {value_2} × {value_3} mm)", {"k": k, "value": "%d" % int(s[0]), "value_2": "%d" % int(s[2]), "value_3": "%d" % int(s[1])})])
 			return g
 		"orients":
 			return [["auto", "Chosen for the form"], ["up", "Upright, terminals up"], ["side", "On their side"]]
@@ -870,32 +870,30 @@ func _refresh_results() -> void:
 	var L: Dictionary = d["layout"]
 	var sz: Vector3 = (L["bounds"] as AABB).size
 	var chem := str(d["chem"])
-	_shell.set_subtitle("%s · %s · %dS%dP · %s" % [BattSpec.FORM_WORDS[str(_spec["form"])], cell["label"],
-		int(_spec["series"]), int(_spec["parallel"]), BattChem.long_name(chem)])
+	_shell.set_subtitle(I18n.f("{form} · {label} · {series}S{parallel}P · {chem}", {"form": BattSpec.FORM_WORDS[str(_spec["form"])], "label": cell["label"], "series": "%d" % int(_spec["series"]), "parallel": "%d" % int(_spec["parallel"]), "chem": BattChem.long_name(chem)}))
 	_set_tiles()
 	# The cell's sheet.
 	var b := BattCells.box_mm(cell)
-	_val("cell_v", "%.1f V%s" % [float(cell["nominal_v"]), (" (%d × 2 V cells)" % BattCells.cells_inside(cell)) if BattCells.cells_inside(cell) > 1 else ""])
-	_val("cell_ah", "%.1f Ah at %.0f h" % [float(cell["ah"]), float(cell["rate_h"])])
-	_val("cell_size", ("Ø%.1f × %.1f mm" % [float(cell["d_mm"]), float(cell["h_mm"])]) if str(cell["format"]) == "cylindrical"
-		else "%.0f × %.0f × %.0f mm" % [b.x, b.y, b.z])
-	_val("cell_mass", "%.2f kg · %.0f Wh/kg" % [float(cell["mass_kg"]), BattCells.wh_per_kg(cell)])
-	_val("cell_c", "%sC charge / %sC discharge" % [_c(float(cell["charge_c"])), _c(float(cell["discharge_c"]))])
+	_val("cell_v", "%.1f V%s" % [float(cell["nominal_v"]), (I18n.f(" ({cell} × 2 V cells)", {"cell": "%d" % BattCells.cells_inside(cell)})) if BattCells.cells_inside(cell) > 1 else ""])
+	_val("cell_ah", I18n.f("{ah} Ah at {rate_h} h", {"ah": "%.1f" % float(cell["ah"]), "rate_h": "%.0f" % float(cell["rate_h"])}))
+	_val("cell_size", (I18n.f("Ø{d_mm} × {h_mm} mm", {"d_mm": "%.1f" % float(cell["d_mm"]), "h_mm": "%.1f" % float(cell["h_mm"])})) if str(cell["format"]) == "cylindrical"
+		else I18n.f("{b} × {y} × {z} mm", {"b": "%.0f" % b.x, "y": "%.0f" % b.y, "z": "%.0f" % b.z}))
+	_val("cell_mass", I18n.f("{mass_kg} kg · {cell} Wh/kg", {"mass_kg": "%.2f" % float(cell["mass_kg"]), "cell": "%.0f" % BattCells.wh_per_kg(cell)}))
+	_val("cell_c", I18n.f("{charge_c}C charge / {discharge_c}C discharge", {"charge_c": _c(float(cell["charge_c"])), "discharge_c": _c(float(cell["discharge_c"]))}))
 	_val("cell_ir", "%.2f mΩ" % float(cell["ir_mohm"]))
-	_val("cell_life", "%s cycles at %d %%" % [UiText.thousands(int(BattCells.cycles_at_dod(cell, float(e["dod"])))), int(roundf(float(e["dod"]) * 100.0))])
+	_val("cell_life", I18n.f("{dod} cycles at {dod_2} %", {"dod": UiText.thousands(int(BattCells.cycles_at_dod(cell, float(e["dod"])))), "dod_2": "%d" % (int(roundf(float(e["dod"]) * 100.0)))}))
 	_val("cell_src", str(cell["source"]))
 	# BMS.
 	var bms: Dictionary = d["bms"]
 	if bool(d["protected"]):
 		var p: Dictionary = d["bms_params"]
 		var bal := BattBms.balance_for(str(d["bms_id"]), chem)
-		_val("bms_rating", "%.0f A / %.0f A peak" % [float(bms["cont_a"]), float(bms["peak_a"])])
-		_val("bms_cells", "%d–%d in series" % [int(bms["s_min"]), int(bms["s_max"])])
-		_val("bms_balance", "%s %s from %.2f V" % [str(bal["kind"]).capitalize(),
-			("%.1f A" % float(bal["a"])) if float(bal["a"]) >= 1.0 else ("%.0f mA" % (float(bal["a"]) * 1000.0)), float(bal["start_v"])])
+		_val("bms_rating", I18n.f("{cont_a} A / {peak_a} A peak", {"cont_a": "%.0f" % float(bms["cont_a"]), "peak_a": "%.0f" % float(bms["peak_a"])}))
+		_val("bms_cells", I18n.f("{s_min}–{s_max} in series", {"s_min": "%d" % int(bms["s_min"]), "s_max": "%d" % int(bms["s_max"])}))
+		_val("bms_balance", I18n.f("{kind} {a} from {start_v} V", {"kind": str(bal["kind"]).capitalize(), "a": ("%.1f A" % float(bal["a"])) if float(bal["a"]) >= 1.0 else ("%.0f mA" % (float(bal["a"]) * 1000.0)), "start_v": "%.2f" % float(bal["start_v"])}))
 		_val("bms_ov", "%.2f V → %.2f V" % [float(p["cell_ov"]["trip"]), float(p["cell_ov"]["release"])])
 		_val("bms_uv", "%.2f V → %.2f V" % [float(p["cell_uv"]["trip"]), float(p["cell_uv"]["release"])])
-		_val("bms_temp", "%.0f to %.0f °C" % [float(p["charge_ut"]["trip"]), float(p["charge_ot"]["trip"])])
+		_val("bms_temp", I18n.f("{trip} to {trip_2} °C", {"trip": "%.0f" % float(p["charge_ut"]["trip"]), "trip_2": "%.0f" % float(p["charge_ot"]["trip"])}))
 		_val("bms_comms", ", ".join(PackedStringArray(bms.get("comms", []))) if not (bms.get("comms", []) as Array).is_empty() else "none")
 	else:
 		var none := "a monitor only" if not bms.is_empty() else "none (lead-acid)"
@@ -903,25 +901,25 @@ func _refresh_results() -> void:
 			_val(k, none if k == "bms_rating" else "—")
 	# Electrical detail.
 	_val("e_range", "%.1f – %.1f V" % [float(e["v_min"]), float(e["v_max"])])
-	_val("e_charge", ("%.1f V absorb / %.1f V float" % [float(e["v_absorb"]), float(e["v_float"])]) if float(e["v_float"]) > 0.0
-		else "%.1f V (CC-CV, no float)" % float(e["v_absorb"]))
-	_val("e_current", "%.0f A out / %.0f A in · %.0f A peak" % [float(e["cont_discharge_a"]), float(e["cont_charge_a"]), float(e["peak_a"])])
+	_val("e_charge", (I18n.f("{v_absorb} V absorb / {v_float} V float", {"v_absorb": "%.1f" % float(e["v_absorb"]), "v_float": "%.1f" % float(e["v_float"])})) if float(e["v_float"]) > 0.0
+		else I18n.f("{v_absorb} V (CC-CV, no float)", {"v_absorb": "%.1f" % float(e["v_absorb"])}))
+	_val("e_current", I18n.f("{cont_discharge_a} A out / {cont_charge_a} A in · {peak_a} A peak", {"cont_discharge_a": "%.0f" % float(e["cont_discharge_a"]), "cont_charge_a": "%.0f" % float(e["cont_charge_a"]), "peak_a": "%.0f" % float(e["peak_a"])}))
 	_val("e_limit", _limit_word(str(e["limit_by"])))
-	_val("e_r", "%.2f mΩ (cells %.2f)" % [float(e["r_ohm"]) * 1000.0, float(e["r_cells"]) * 1000.0])
-	_val("e_sag", "%.2f V lower · %.0f W of heat" % [float(e["sag_v"]), float(e["heat_w"])])
+	_val("e_r", I18n.f("{r_ohm} mΩ (cells {r_cells})", {"r_ohm": "%.2f" % (float(e["r_ohm"]) * 1000.0), "r_cells": "%.2f" % (float(e["r_cells"]) * 1000.0)}))
+	_val("e_sag", I18n.f("{sag_v} V lower · {heat_w} W of heat", {"sag_v": "%.2f" % float(e["sag_v"]), "heat_w": "%.0f" % float(e["heat_w"])}))
 	_val("e_crate", "%sC" % _c(float(e["c_rate"])))
-	_val("e_life", "%s cycles · %s kWh" % [UiText.thousands(int(e["cycles"])), UiText.thousands(int(e["lifetime_kwh"]))])
+	_val("e_life", I18n.f("{cycles} cycles · {lifetime_kwh} kWh", {"cycles": UiText.thousands(int(e["cycles"])), "lifetime_kwh": UiText.thousands(int(e["lifetime_kwh"]))}))
 	var bus: Dictionary = d["bus"]
 	var ic := str(d["interconnect"])
 	var lk := ""
 	match ic:
 		"busbar":
-			lk = "%s busbar %.0f × %.1f mm" % [str(bus["material"]).capitalize(), float(bus["w"]), float(bus["t"])]
+			lk = I18n.f("{material} busbar {w} × {t} mm", {"material": str(bus["material"]).capitalize(), "w": "%.0f" % float(bus["w"]), "t": "%.1f" % float(bus["t"])})
 		"nickel":
-			lk = "Nickel strip %.0f × %.2f mm, %d per joint" % [float(BattElectrical.STRIP[0]), float(BattElectrical.STRIP[1]), int(bus["strips"])]
+			lk = I18n.f("Nickel strip {strip} × {strip_2} mm, {strips} per joint", {"strip": "%.0f" % float(BattElectrical.STRIP[0]), "strip_2": "%.2f" % float(BattElectrical.STRIP[1]), "strips": "%d" % int(bus["strips"])})
 		_:
 			lk = "Cables"
-	_val("e_links", "%s · %d joints" % [lk, (L["links"] as Array).size()])
+	_val("e_links", I18n.f("{lk} · {links} joints", {"lk": lk, "links": "%d" % ((L["links"] as Array).size())}))
 	var lead_len := 0.0
 	for ld in (L["leads"] as Array):
 		lead_len += float(ld["len_mm"])
@@ -930,16 +928,16 @@ func _refresh_results() -> void:
 	var h_len := 0.0
 	for h in (L["harness"] as Array):
 		h_len += float(h["len_mm"])
-	_val("e_harness", ("%d × 22 AWG · %.2f m" % [(L["harness"] as Array).size(), h_len * 0.001]) if h_len > 0.0 else "none")
+	_val("e_harness", (I18n.f("{harness} × 22 AWG · {h_len} m", {"harness": "%d" % ((L["harness"] as Array).size()), "h_len": "%.2f" % (h_len * 0.001)})) if h_len > 0.0 else "none")
 	_val("e_peukert", ("%.0f Ah" % float(e["peukert_c5_ah"])) if e.has("peukert_c5_ah") else "—")
 	var m: Dictionary = d["mass"]
-	_val("m_total", "%.1f kg" % float(d["mass_kg"]))
-	_val("m_split", "%.1f kg cells · %.1f kg the rest" % [float(m["cells"]), float(d["mass_kg"]) - float(m["cells"])])
-	_val("m_size", "%.0f × %.0f × %.0f mm" % [sz.x, sz.y, sz.z])
+	_val("m_total", I18n.f("{mass_kg} kg", {"mass_kg": "%.1f" % float(d["mass_kg"])}))
+	_val("m_split", I18n.f("{cells} kg cells · {cells_2} kg the rest", {"cells": "%.1f" % float(m["cells"]), "cells_2": "%.1f" % (float(d["mass_kg"]) - float(m["cells"]))}))
+	_val("m_size", I18n.f("{sz} × {y} × {z} mm", {"sz": "%.0f" % sz.x, "y": "%.0f" % sz.y, "z": "%.0f" % sz.z}))
 	_val("c_total", "$%s" % UiText.thousands(int(d["cost_usd"])))
-	_val("c_kwh", "$%.0f per kWh" % float(d["usd_per_kwh"]))
+	_val("c_kwh", I18n.f("${usd_per_kwh} per kWh", {"usd_per_kwh": "%.0f" % float(d["usd_per_kwh"])}))
 	var vol_l := sz.x * sz.y * sz.z * 1e-6
-	_val("m_density", "%.0f Wh/kg · %.0f Wh/L" % [float(e["wh"]) / maxf(float(d["mass_kg"]), 0.001), float(e["wh"]) / maxf(vol_l, 0.001)])
+	_val("m_density", I18n.f("{mass_kg} Wh/kg · {wh} Wh/L", {"mass_kg": "%.0f" % (float(e["wh"]) / maxf(float(d["mass_kg"]), 0.001)), "wh": "%.0f" % (float(e["wh"]) / maxf(vol_l, 0.001))}))
 	_col.set_summary("Form factor", BattSpec.FORM_WORDS[str(_spec["form"])])
 	_col.set_summary("Chemistry & cell", str(cell["label"]))
 	_col.set_summary("Series × parallel", "%dS%dP" % [int(_spec["series"]), int(_spec["parallel"])])
@@ -1033,14 +1031,11 @@ func summary() -> String:
 	var d := _design
 	var e: Dictionary = d["electrical"]
 	var lines := PackedStringArray()
-	lines.append("%s — %s, %dS%dP of %s" % [_spec["name"], BattSpec.FORM_WORDS[str(_spec["form"])],
-		int(_spec["series"]), int(_spec["parallel"]), (d["cell"] as Dictionary)["label"]])
+	lines.append(I18n.f("{name} — {form}, {series}S{parallel}P of {label}", {"name": _spec["name"], "form": BattSpec.FORM_WORDS[str(_spec["form"])], "series": "%d" % int(_spec["series"]), "parallel": "%d" % int(_spec["parallel"]), "label": (d["cell"] as Dictionary)["label"]}))
 	for k in ["voltage", "capacity", "energy", "usable", "current"]:
 		lines.append("  " + str(d["explain"][k]))
-	lines.append("  %.1f–%.1f V · charge %.1f V · %.2f mΩ · %.1f kg · $%.0f ($%.0f/kWh, estimate)" % [
-		float(e["v_min"]), float(e["v_max"]), float(e["v_absorb"]), float(e["r_ohm"]) * 1000.0,
-		float(d["mass_kg"]), float(d["cost_usd"]), float(d["usd_per_kwh"])])
-	lines.append("  BMS: %s" % (d["bms"] as Dictionary).get("label", "none"))
+	lines.append(I18n.f("  {v_min}–{v_max} V · charge {v_absorb} V · {r_ohm} mΩ · {mass_kg} kg · ${cost_usd} (${usd_per_kwh}/kWh, estimate)", {"v_min": "%.1f" % float(e["v_min"]), "v_max": "%.1f" % float(e["v_max"]), "v_absorb": "%.1f" % float(e["v_absorb"]), "r_ohm": "%.2f" % (float(e["r_ohm"]) * 1000.0), "mass_kg": "%.1f" % float(d["mass_kg"]), "cost_usd": "%.0f" % float(d["cost_usd"]), "usd_per_kwh": "%.0f" % float(d["usd_per_kwh"])}))
+	lines.append(I18n.f("  BMS: {label}", {"label": (d["bms"] as Dictionary).get("label", "none")}))
 	for c in (d["checks"] as Array):
 		lines.append("  [%s] %s" % [c["level"], c["text"]])
 	return "\n".join(lines)
@@ -1146,13 +1141,13 @@ func _part_words(p: Dictionary) -> String:
 	var extra := ""
 	match k:
 		"cell":
-			extra = "%s, %.1f V, %.0f Ah" % [cell["label"], float(cell["nominal_v"]), float(cell["ah"])]
+			extra = I18n.f("{label}, {nominal_v} V, {ah} Ah", {"label": cell["label"], "nominal_v": "%.1f" % float(cell["nominal_v"]), "ah": "%.0f" % float(cell["ah"])})
 		"busbar", "nickel", "link":
 			for lk in (_design["layout"]["links"] as Array) + (_design["layout"]["ends"] as Array):
 				if str(lk["id"]) == str(p["id"]):
-					extra = "carries up to %.0f A" % float(lk.get("amps", e["cont_discharge_a"]))
+					extra = I18n.f("carries up to {cont_discharge_a} A", {"cont_discharge_a": "%.0f" % (float(lk.get("amps", e["cont_discharge_a"])))})
 		"bms":
-			extra = "reads %d cells, %.0f A" % [int(e["cells_series"]), float((_design["bms"] as Dictionary).get("cont_a", 0.0))]
+			extra = I18n.f("reads {cells_series} cells, {cont_a} A", {"cells_series": "%d" % int(e["cells_series"]), "cont_a": "%.0f" % (float((_design["bms"] as Dictionary).get("cont_a", 0.0)))})
 		"tap":
 			extra = "22 AWG to the BMS"
 	var words := "%s%s" % [str(p["label"]), (" · " + extra) if not extra.is_empty() else ""]
@@ -1257,7 +1252,7 @@ func _plane_hit(node: Node3D, pos: Vector2, origin_m: Vector3) -> Vector3:
 func _moved_words(v: Vector3) -> String:
 	if v.length() < 0.5:
 		return "back in its place"
-	return "moved %.0f mm" % v.length()
+	return I18n.f("moved {value} mm", {"value": "%.0f" % v.length()})
 
 
 ## The studio's own input first. True = the orbit does not take it.
@@ -1433,8 +1428,7 @@ func _refresh_design_list() -> void:
 			tip += "\nParts estimate, not a street price"
 		var bk: Dictionary = mine.get("bank", {})
 		if not bk.is_empty():
-			tip += "\nSaved with its bank: %d × %d, %s" % [int(bk.get("series", 1)), int(bk.get("parallel", 1)),
-				str(BankSpec.MOUNT_WORDS.get(str(bk.get("mount", "auto")), "")).to_lower()]
+			tip += I18n.f("\nSaved with its bank: {series} × {parallel}, {mount}", {"series": "%d" % (int(bk.get("series", 1))), "parallel": "%d" % (int(bk.get("parallel", 1))), "mount": str(BankSpec.MOUNT_WORDS.get(str(bk.get("mount", "auto")), "")).to_lower()})
 		_add_shop_row("★ " + str(mine["name"]), facts2, mine["spec"], false, str(mine["id"]), tip, bk)
 	if keep.is_empty():
 		return
@@ -1471,7 +1465,7 @@ func _on_save_design() -> void:
 	var id := "bl_" + nm.to_lower().replace(" ", "_").left(40)
 	if BattPresets.save_to_library(id, _spec, BattPresets.LIBRARY_FILE, _bank):
 		_refresh_design_list()
-		_status("Saved “%s” and its bank to your library." % nm)
+		_status(I18n.f("Saved “{nm}” and its bank to your library.", {"nm": nm}))
 	else:
 		_status("Could not write the library file.")
 
@@ -1553,12 +1547,12 @@ class Callouts extends Control:
 				draw_circle(dot, 11.0, col)
 				var nt := str(int(c["n"]))
 				var ns := font.get_string_size(nt, HORIZONTAL_ALIGNMENT_LEFT, -1, 13)
-				draw_string(font, dot + Vector2(-ns.x * 0.5, 5.0), nt, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.05, 0.06, 0.08))
+				draw_string(font, dot + Vector2(-ns.x * 0.5, 5.0), I18n.t(nt), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.05, 0.06, 0.08))
 				var title := str(c["title"])
 				var tw := minf(LW, font.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 10.0)
 				var tx := Vector2(lab.x + (LW - tw if side == "l" else 0.0), lab.y)
 				draw_rect(Rect2(tx + Vector2(0, -14), Vector2(tw, 20)), Color(0.04, 0.05, 0.08, 0.8))
-				draw_string(font, tx + Vector2(5, 1), title, HORIZONTAL_ALIGNMENT_LEFT, tw - 6.0, 13, UITheme.C_TEXT)
+				draw_string(font, tx + Vector2(5, 1), I18n.t(title), HORIZONTAL_ALIGNMENT_LEFT, tw - 6.0, 13, UITheme.C_TEXT)
 		# The focused part's explanation under the view's top edge.
 		for p in pts:
 			var c2: Dictionary = p["c"]
@@ -1808,10 +1802,10 @@ func _set_tiles() -> void:
 		var be: Dictionary = _bank_design["electrical"]
 		_col.set_tiles([
 			{"caption": "Bank voltage", "value": "%.1f V" % float(be["v_nom"]), "tip": "The packs in series"},
-			{"caption": "Usable energy", "value": "%.1f kWh" % (float(be["usable_wh"]) * 0.001), "tip": "Every pack's usable energy"},
+			{"caption": "Usable energy", "value": I18n.f("{usable_wh} kWh", {"usable_wh": "%.1f" % ((float(be["usable_wh"]) * 0.001))}), "tip": "Every pack's usable energy"},
 			{"caption": "Max current", "value": "%.0f A" % float(be["cont_discharge_a"]), "tip": "The strings' BMS limits added"},
 			{"caption": "Fault current", "value": "%s A" % UiText.thousands(int(be["i_sc"])), "tip": "What the bank can push into a short: the fuses must break it"},
-			{"caption": "Weight", "value": "%.0f kg" % float(_bank_design["mass_kg"]), "tip": "Packs, frame, cables and fuses"},
+			{"caption": "Weight", "value": I18n.f("{mass_kg} kg", {"mass_kg": "%.0f" % float(_bank_design["mass_kg"])}), "tip": "Packs, frame, cables and fuses"},
 			{"caption": "Cost", "value": "$%s" % UiText.thousands(int(_bank_design["cost_usd"])), "tip": "An estimate: packs, cables, fuses, frame"},
 		])
 		return
@@ -1819,10 +1813,10 @@ func _set_tiles() -> void:
 	var e: Dictionary = d["electrical"]
 	_col.set_tiles([
 		{"caption": "Voltage", "value": "%.1f V" % float(e["v_nom"]), "tip": str(d["explain"]["voltage"])},
-		{"caption": "Usable energy", "value": "%.2f kWh" % (float(e["usable_wh"]) * 0.001), "tip": str(d["explain"]["usable"])},
+		{"caption": "Usable energy", "value": I18n.f("{usable_wh} kWh", {"usable_wh": "%.2f" % ((float(e["usable_wh"]) * 0.001))}), "tip": str(d["explain"]["usable"])},
 		{"caption": "Max current", "value": "%.0f A" % float(e["cont_discharge_a"]), "tip": str(d["explain"]["current"])},
-		{"caption": "Capacity", "value": "%.0f Ah" % float(e["ah"]), "tip": str(d["explain"]["capacity"])},
-		{"caption": "Weight", "value": "%.1f kg" % float(d["mass_kg"]), "tip": "Cells, links, cables, frame, BMS and case"},
+		{"caption": "Capacity", "value": I18n.f("{ah} Ah", {"ah": "%.0f" % float(e["ah"])}), "tip": str(d["explain"]["capacity"])},
+		{"caption": "Weight", "value": I18n.f("{mass_kg} kg", {"mass_kg": "%.1f" % float(d["mass_kg"])}), "tip": "Cells, links, cables, frame, BMS and case"},
 		{"caption": "Cost / kWh", "value": "$%.0f" % float(d["usd_per_kwh"]), "tip": "An estimate: cells by $/Wh of their kind plus the parts round them"},
 	])
 
@@ -1924,7 +1918,7 @@ func apply_bank() -> void:
 		specs["soc"] = soc
 		specs["battery_bank_spec"] = b
 		model.call("update_item", _bound_graph_id, {"specs": specs})
-		_status("Applied to the graph battery: %s." % BattPresets.size_line(b["pack"]))
+		_status(I18n.f("Applied to the graph battery: {pack}.", {"pack": BattPresets.size_line(b["pack"])}))
 	_refresh_chain()
 
 

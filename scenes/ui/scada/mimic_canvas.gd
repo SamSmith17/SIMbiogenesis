@@ -1048,7 +1048,7 @@ func _draw_tags() -> void:
 		var mid: Vector2 = MimicLayout.point_at(sl, MimicLayout.length_of(sl) * 0.5)[0]
 		var txt := "%s · %d °C" % [str(p["label"]), int(round(float(st.get("t_c", 20.0))))]
 		if float(st.get("liquid_l", 0.0)) > 0.005:
-			txt += " · %s L liquid" % UiText.num(float(st["liquid_l"]), "", 2)
+			txt += I18n.f(" · {liquid_l} L liquid", {"liquid_l": UiText.num(float(st["liquid_l"]), "", 2)})
 		MimicSymbols.tag(self, mid + Vector2(10.0, -TAG_FS - 14.0), txt, _font, TAG_FS, MimicSymbols.TEXT, MimicSymbols.SELECT)
 
 
@@ -1072,16 +1072,16 @@ func _equipment_value(e: Dictionary) -> String:
 				return ""
 			var bed: Dictionary = state.get("bed", {}) as Dictionary
 			var t := float(bed.get("t_max_c", st.get("t_c", 20.0))) if not bed.is_empty() else float(st.get("t_c", 20.0))
-			var s := "%d °C · %s kPa" % [int(round(t)), UiText.num(float(st.get("p_kpa", 0.0)), "", 2)]
+			var s := I18n.f("{t} °C · {p_kpa} kPa", {"t": "%d" % (int(round(t))), "p_kpa": UiText.num(float(st.get("p_kpa", 0.0)), "", 2)})
 			if bed.is_empty() and float(st.get("liquid_l", 0.0)) > 0.05:
 				s += " · %s L" % UiText.num(float(st["liquid_l"]), "", 3)
 			return s
 		"holder":
-			return "%d %% full" % int(round(float(u.get("fill", 0.0)) * 100.0))
+			return I18n.f("{fill} % full", {"fill": "%d" % (int(round(float(u.get("fill", 0.0)) * 100.0)))})
 		"engine":
 			return "%s W" % UiText.num(float(u.get("kw", 0.0)) * 1000.0, "", 3) if float(u.get("kw", 0.0)) > 0.001 else "off"
 		"dryer":
-			return "%d %% used" % int(round(float(u.get("fill", 0.0)) * 100.0))
+			return I18n.f("{fill} % used", {"fill": "%d" % (int(round(float(u.get("fill", 0.0)) * 100.0)))})
 		"flare":
-			return "%s kW" % UiText.num(float(u.get("kw", 0.0)), "", 2) if float(u.get("kw", 0.0)) > 0.01 else "not lit"
+			return I18n.f("{kw} kW", {"kw": UiText.num(float(u.get("kw", 0.0)), "", 2)}) if float(u.get("kw", 0.0)) > 0.01 else "not lit"
 	return ""

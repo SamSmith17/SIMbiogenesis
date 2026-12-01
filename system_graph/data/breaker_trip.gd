@@ -26,7 +26,18 @@ const DEFAULT_VOLTS := 120.0
 
 
 static func is_breaker(item: Dictionary) -> bool:
-	return str(item.get("type", "")) == TYPE
+	return str(item.get("type", "")) == TYPE or is_dc_breaker(item)
+
+
+## A DC breaker that trips (F-021): the DC `breaker` type (a junction the DC
+## tracer passes while closed) with a rating, as the Process lens puts in a
+## + or − wire. Its current is the DC load current GraphDcLoad measured on
+## its wires; `volts` is that line's voltage.
+const DC_TYPE := "breaker"
+
+
+static func is_dc_breaker(item: Dictionary) -> bool:
+	return str(item.get("type", "")) == DC_TYPE and (item.get("specs", {}) as Dictionary).has("rating_a")
 
 
 static func rating_a(specs: Dictionary) -> float:
@@ -104,7 +115,7 @@ static func make_specs(name: String, rate_a: float, fuse: bool = false, cost: fl
 ## "Closed · 8.2 of 15 A" / "TRIPPED at 31 A" / "Open" / "Blown at 14 A".
 static func state_words(specs: Dictionary) -> String:
 	if bool(specs.get("tripped", false)):
-		return "%s at %s A" % ["Blown" if bool(specs.get("fuse", false)) else "Tripped", UiText.num(float(specs.get("trip_amps", 0.0)), "", 2)]
+		return I18n.f("{fuse} at {trip_amps} A", {"fuse": "Blown" if bool(specs.get("fuse", false)) else "Tripped", "trip_amps": UiText.num(float(specs.get("trip_amps", 0.0)), "", 2)})
 	if not is_closed(specs):
 		return "Open"
-	return "%s of %s A" % [UiText.num(float(specs.get("live_amps", 0.0)), "", 2), UiText.num(rating_a(specs), "", 2)]
+	return I18n.f("{live_amps} of {specs} A", {"live_amps": UiText.num(float(specs.get("live_amps", 0.0)), "", 2), "specs": UiText.num(rating_a(specs), "", 2)})

@@ -228,7 +228,7 @@ func _build_rows(chans: Array, bound: bool) -> void:
 		card.add_child(opts)
 		_rows_box.add_child(card)
 	if chans.size() > MAX_EDIT_ROWS:
-		_rows_box.add_child(_small("%d drives in all; the first %d can be linked here. The YAML covers every one." % [chans.size(), MAX_EDIT_ROWS], UITheme.C_TEXT_M))
+		_rows_box.add_child(_small(I18n.f("{chans} drives in all; the first {max_edit_rows} can be linked here. The YAML covers every one.", {"chans": "%d" % chans.size(), "max_edit_rows": "%d" % MAX_EDIT_ROWS}), UITheme.C_TEXT_M))
 
 
 func _tiny(t: String) -> Label:

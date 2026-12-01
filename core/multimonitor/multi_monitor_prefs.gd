@@ -87,7 +87,7 @@ static func ensure_loaded() -> void:
 		var sec := _slot_section(i)
 		var sd := SLOT_DEFAULTS.duplicate(true)
 		sd["id"] = "mon_%d" % (i + 1)
-		sd["label"] = "Monitor %d" % (i + 2)
+		sd["label"] = I18n.f("Monitor {value}", {"value": "%d" % ((i + 2))})
 		for key in SLOT_DEFAULTS.keys():
 			if cfg.has_section_key(sec, key):
 				sd[key] = _coerce_slot(key, cfg.get_value(sec, key), sd[key])
@@ -210,7 +210,7 @@ static func add_slot(initial: Dictionary = {}) -> Dictionary:
 	var sd := SLOT_DEFAULTS.duplicate(true)
 	sd["id"] = "mon_%d" % _next_id_seq
 	_next_id_seq += 1
-	sd["label"] = "Monitor %d" % (idx + 2)
+	sd["label"] = I18n.f("Monitor {idx}", {"idx": "%d" % ((idx + 2))})
 	# Pick a smart non-duplicate default view for the first few slots.
 	var default_cycle := [
 		MultiMonitorCatalog.VIEW_SYSTEM_GRAPH,
@@ -327,8 +327,8 @@ static func populate_from_detected_screens(screens: Array) -> int:
 			else str(landscape_views[land_i % landscape_views.size()])
 		if not is_por:
 			land_i += 1
-		var lbl := ("Portrait (%d×%d)" % [int(sc.get("w", 0)), int(sc.get("h", 0))]) if is_por \
-			else ("Screen %d (%d×%d)" % [idx + 1, int(sc.get("w", 0)), int(sc.get("h", 0))])
+		var lbl := (I18n.f("Portrait ({w}×{h})", {"w": "%d" % (int(sc.get("w", 0))), "h": "%d" % (int(sc.get("h", 0)))})) if is_por \
+			else (I18n.f("Screen {idx} ({w}×{h})", {"idx": "%d" % (idx + 1), "w": "%d" % (int(sc.get("w", 0))), "h": "%d" % (int(sc.get("h", 0)))}))
 		add_slot({
 			"enabled": true,
 			"label": lbl,
@@ -440,7 +440,7 @@ static func _clamp_slot(sd: Dictionary, idx: int) -> Dictionary:
 	if str(sd.get("id", "")).is_empty():
 		sd["id"] = "mon_%d" % (idx + 1)
 	if str(sd.get("label", "")).strip_edges().is_empty():
-		sd["label"] = "Monitor %d" % (idx + 2)
+		sd["label"] = I18n.f("Monitor {idx}", {"idx": "%d" % ((idx + 2))})
 	if not MultiMonitorCatalog.has_view(str(sd.get("starting_view", ""))):
 		sd["starting_view"] = MultiMonitorCatalog.DEFAULT_VIEW
 	sd["portrait_override"] = clampi(int(sd.get("portrait_override", 0)), 0, 2)

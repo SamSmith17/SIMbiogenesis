@@ -10,7 +10,7 @@ const MAX_PAYLOAD_BYTES := 2_500_000
 static func encode_dict(data: Dictionary) -> Dictionary:
 	var raw := JSON.stringify(data).to_utf8_buffer()
 	if raw.size() > MAX_PAYLOAD_BYTES:
-		return {"ok": false, "error": "Payload too large (%d bytes)" % raw.size()}
+		return {"ok": false, "error": I18n.f("Payload too large ({raw} bytes)", {"raw": "%d" % raw.size()})}
 	var compressed := raw.compress(FileAccess.COMPRESSION_GZIP)
 	return {
 		"ok": true,

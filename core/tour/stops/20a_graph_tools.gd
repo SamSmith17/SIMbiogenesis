@@ -10,6 +10,7 @@ var _filter := {}
 
 func _init() -> void:
 	id = "graph_tools"
+	added = "2026-10-16"
 	title = "Graph tools: Tidy and show-only views"
 	chapter = "Systems"
 	summary = "Lay the graph out in one click, then show only the power, or only the water."
@@ -17,7 +18,7 @@ func _init() -> void:
 		"Show ▾ → Power / Water / Food & waste / Fuel & heat, or tick your own",
 		"Library → In the world: what is built but not on the graph yet"])
 	action = "system_graph_toggle"
-	world = "mtvernon"
+	world = "closedloop"
 	budget_s = 40.0
 	hour = 14.0
 	blurb = ("Tidy is a force layout whose direction comes from the ports — inputs on " +

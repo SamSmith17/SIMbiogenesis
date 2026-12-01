@@ -9,6 +9,7 @@ var _placed: PackedStringArray = PackedStringArray()
 
 func _init() -> void:
 	id = "wind_turbines"
+	added = "2026-10-16"
 	title = "Wind turbines"
 	chapter = "Systems"
 	summary = "HAWTs and VAWTs that spin and yaw on the site's real wind and feed the graph."
@@ -45,8 +46,7 @@ func run(ctx: TourContext) -> void:
 	if ws != null and bool(ws.call("has_data")):
 		wind = float(ws.call("wind_speed_ms", int(m.get("month")), int(m.get("day")), float(m.get("day_time"))))
 	var centre := at + Vector3.UP * 4.0
-	ctx.caption("Wind now: %s at 10 m — the rotors run on the real weather" % (
-		"%.1f m/s" % wind if is_finite(wind) else "synthetic"), 3.5)
+	ctx.caption(I18n.f("Wind now: {wind} at 10 m — the rotors run on the real weather", {"wind": ( "%.1f m/s" % wind if is_finite(wind) else "synthetic")}), 3.5)
 	await ctx.orbit(centre, 17.0, 1.0, -40.0, 10.0, 5.0)
 	await ctx.hero(true)
 	ctx.caption("Each turbine is a node on the graph: P = ½ρAC_p·v³", 3.0)

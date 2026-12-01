@@ -291,11 +291,11 @@ static func _explain(s: int, p: int, cell: Dictionary, v_nom: float, ah: float, 
 	var words := {"cells": "the cells", "bms": "the BMS", "links": "the busbars / links",
 		"leads": "the main cables", "breaker": "the breaker"}
 	return {
-		"voltage": "%d in series × %.1f V = %.1f V" % [s, float(cell["nominal_v"]), v_nom],
-		"capacity": "%d in parallel × %.0f Ah = %.0f Ah" % [p, float(cell["ah"]), ah],
-		"energy": "%.1f V × %.0f Ah = %.2f kWh" % [v_nom, ah, wh * 0.001],
-		"usable": "%.2f kWh × %d %% depth of discharge = %.2f kWh" % [wh * 0.001, int(roundf(dod * 100.0)), wh * dod * 0.001],
-		"current": "%.0f A, set by %s" % [amps, words.get(limit_by, limit_by)],
+		"voltage": I18n.f("{value} in series × {nominal_v} V = {v_nom} V", {"value": "%d" % s, "nominal_v": "%.1f" % float(cell["nominal_v"]), "v_nom": "%.1f" % v_nom}),
+		"capacity": I18n.f("{p} in parallel × {ah} Ah = {ah_2} Ah", {"p": "%d" % p, "ah": "%.0f" % float(cell["ah"]), "ah_2": "%.0f" % ah}),
+		"energy": I18n.f("{v_nom} V × {ah} Ah = {wh} kWh", {"v_nom": "%.1f" % v_nom, "ah": "%.0f" % ah, "wh": "%.2f" % (wh * 0.001)}),
+		"usable": I18n.f("{wh} kWh × {dod} % depth of discharge = {dod_2} kWh", {"wh": "%.2f" % (wh * 0.001), "dod": "%d" % (int(roundf(dod * 100.0))), "dod_2": "%.2f" % (wh * dod * 0.001)}),
+		"current": I18n.f("{amps} A, set by {limit_by}", {"amps": "%.0f" % amps, "limit_by": words.get(limit_by, limit_by)}),
 	}
 
 
@@ -313,32 +313,32 @@ static func _checks(d: Dictionary) -> Array:
 	var s := int(sp["series"])
 	var en: Dictionary = L["enclosure"]
 	if d["lithium"] and not bool(d["protected"]):
-		out.append(_check("error", "No BMS in the list fits %d %s cells in series." % [s, chem],
+		out.append(_check("error", I18n.f("No BMS in the list fits {value} {chem} cells in series.", {"value": "%d" % s, "chem": chem}),
 			"A lithium pack must have a BMS: nothing else stops a cell being charged past its top voltage or drained below its bottom one.", ["bms"]))
 	if bool(d["protected"]):
 		var b: Dictionary = d["bms"]
 		if s < int(b["s_min"]) or s > int(b["s_max"]):
-			out.append(_check("error", "%s handles %d–%d cells in series, not %d." % [b["label"], int(b["s_min"]), int(b["s_max"]), s],
+			out.append(_check("error", I18n.f("{label} handles {s_min}–{s_max} cells in series, not {value}.", {"label": b["label"], "s_min": "%d" % int(b["s_min"]), "s_max": "%d" % int(b["s_max"]), "value": "%d" % s}),
 				"A BMS has one balance lead per series cell; it cannot read cells it has no lead for.", ["bms"]))
 		if not (b["chems"] as Array).has(chem):
-			out.append(_check("error", "%s is not set up for %s." % [b["label"], chem],
+			out.append(_check("error", I18n.f("{label} is not set up for {chem}.", {"label": b["label"], "chem": chem}),
 				"Each chemistry has its own voltage limits.", ["bms"]))
 		for msg in BattBms.check_params(d["bms_params"]):
 			out.append(_check("error", str(msg), "A protection must release on the safe side of its trip, or it chatters on and off.", ["bms"]))
 	if not en.is_empty() and not bool(en["fits"]):
-		out.append(_check("error", "The cells do not fit the %s case." % BattSpec.FORM_WORDS[str(sp["form"])],
+		out.append(_check("error", I18n.f("The cells do not fit the {form} case.", {"form": BattSpec.FORM_WORDS[str(sp["form"])]}),
 			"The case's size is fixed (a BCI group, a 19\" rack, or a size you typed); try another arrangement, fewer cells or a bigger case.", ["case_lid"]))
 	if str(cell["format"]) == "prismatic" and BattChem.is_lithium(chem) and float(cell.get("compression_kgf", 0.0)) > 0.0 			and not bool(d["plates"]) and str(sp["form"]) != "automotive":
 		out.append(_check("warn", "Prismatic LFP cells without a compression fixture.",
-			"Prismatic cells swell as they charge; the maker rates their cycle life with the cells held at about %.0f kgf." % float(cell["compression_kgf"]), []))
+			I18n.f("Prismatic cells swell as they charge; the maker rates their cycle life with the cells held at about {compression_kgf} kgf.", {"compression_kgf": "%.0f" % float(cell["compression_kgf"])}), []))
 	if str(e["limit_by"]) == "links":
-		out.append(_check("warn", "The busbars / links limit the pack to %.0f A." % float(e["cont_discharge_a"]),
+		out.append(_check("warn", I18n.f("The busbars / links limit the pack to {cont_discharge_a} A.", {"cont_discharge_a": "%.0f" % float(e["cont_discharge_a"])}),
 			"The cells and the BMS could carry more; a thicker busbar or more nickel strip lets them.", [str(e["weakest_link"])]))
 	if str(e["limit_by"]) == "leads":
-		out.append(_check("warn", "The main cables limit the pack to %.0f A." % float(e["cont_discharge_a"]),
+		out.append(_check("warn", I18n.f("The main cables limit the pack to {cont_discharge_a} A.", {"cont_discharge_a": "%.0f" % float(e["cont_discharge_a"])}),
 			"Use a heavier gauge.", []))
 	if float(e["v_max"]) > SELV_V:
-		out.append(_check("info", "Above 60 V DC when full (%.1f V)." % float(e["v_max"]),
+		out.append(_check("info", I18n.f("Above 60 V DC when full ({v_max} V).", {"v_max": "%.1f" % float(e["v_max"])}),
 			"Over 60 V DC is no longer extra-low voltage: touching both ends can drive a dangerous current. Insulate the busbars and cover the terminals.", []))
 	if BattChem.field(chem, "runaway") == "high":
 		out.append(_check("info", "NMC can go into thermal runaway.",
@@ -348,9 +348,9 @@ static func _checks(d: Dictionary) -> Array:
 			"Nothing disconnects a lead-acid battery: the charger's voltages protect it, and a shunt monitor tells you its charge. Keep it above 50 % for its rated life.", []))
 		if bool(BattChem.field(chem, "vented")):
 			out.append(_check("info", "Flooded batteries give off hydrogen when charging.",
-				"Vent the space: about %.2f m³/h for this pack on a boost charge (IEC 62485-2)." % BattChem.ventilation_m3h(chem, int(e["cells_series"]), float(e["ah"])), []))
+				I18n.f("Vent the space: about {ah} m³/h for this pack on a boost charge (IEC 62485-2).", {"ah": "%.2f" % (BattChem.ventilation_m3h(chem, int(e["cells_series"]), float(e["ah"])))}), []))
 	if BattChem.is_lithium(chem) and float((BattChem.row(chem)["charge_temp_c"] as Array)[0]) >= 0.0:
-		out.append(_check("info", "%s will not charge below freezing." % BattChem.label(chem),
+		out.append(_check("info", I18n.f("{chem} will not charge below freezing.", {"chem": BattChem.label(chem)}),
 			"Lithium plates metal on its anode if charged cold; the BMS blocks charging under 0 °C.", []))
 	return out
 

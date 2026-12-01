@@ -1288,22 +1288,11 @@ func _go_for_need(i: int, t: float, need: String, ctx: Dictionary, hour: float,
 		_mark_blocked(i, need)
 		return false
 	var best: Dictionary = {}
-	var best_d := INF
 	var exists := false
-	for stype in SpaceTypes.spaces_for_need(need):
-		if registry.spaces_of_type(str(stype)).is_empty():
-			continue
-		exists = true
-		var s := registry.nearest_space_by(str(stype), here, Callable(), true, ids[i])
-		if s.is_empty():
-			continue
-		var p: Variant = registry.cached_position(str(s["id"]))
-		if not (p is Vector2):
-			continue
-		var d := (p as Vector2).distance_squared_to(here)
-		if d < best_d:
-			best_d = d
-			best = s
+	# The same choice the full tier makes (a free seat at a table preferred).
+	exists = registry.any_for_need(need)
+	if exists:
+		best = registry.nearest_for_need(need, here, Callable(), true, ids[i])
 	if best.is_empty():
 		if not exists:
 			if ideal:
@@ -2471,7 +2460,7 @@ func _status_line(i: int) -> String:
 						return "watching the burn" if (vpose[i] == VPOSE_SIT or vpose[i] == VPOSE_LIE) else "at the effigy"
 					if vpose[i] == VPOSE_RAVE:
 						return "raving (Bass Stage)"
-					return "at the %s" % SpaceTypes.label(space_type[i]).to_lower()
+					return I18n.f("at the {space_type}", {"space_type": SpaceTypes.label(space_type[i]).to_lower()})
 				_: return NpcAgent.activity_words(name)
 		S_CIRCLE:
 			return "circling the fire"
@@ -2486,19 +2475,18 @@ func _status_line(i: int) -> String:
 				return "wandering" if vpose[i] == VPOSE_STAND else "joining friends"
 			if act[i] == A_PERFORM:
 				return "heading to the decks"
-			return "heading to %s" % (SpaceTypes.label(space_type[i]) if not space_type[i].is_empty()
-				else NpcAgent.activity_words(name))
+			return I18n.f("heading to {name}", {"name": (SpaceTypes.label(space_type[i]) if not space_type[i].is_empty() else NpcAgent.activity_words(name))})
 		S_QUEUE:
 			if space_type[i].is_empty():
 				return "queueing"
-			return "queueing for %s" % SpaceTypes.label(space_type[i])
+			return I18n.f("queueing for {space_type}", {"space_type": SpaceTypes.label(space_type[i])})
 	# Idle with a need nothing on site can meet: say so, as the full tier
 	# does ("waiting — no shower"), instead of a bare "idle".
 	if blocked[i] != 0:
 		for k in 6:
 			if blocked[i] & (1 << k):
 				var w: Array = NpcAgent.ACTIVITY_WORDS.get(str(NpcAgent.NEEDS[k]), [])
-				return "waiting — no %s" % (str(w[1]) if w.size() > 1 else str(NpcAgent.NEEDS[k]))
+				return I18n.f("waiting — no {k}", {"k": (str(w[1]) if w.size() > 1 else str(NpcAgent.NEEDS[k]))})
 	return "idle"
 
 

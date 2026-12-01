@@ -275,6 +275,7 @@ static func record_for(spec: Dictionary) -> Dictionary:
 		"points": footprint_of(spec),
 		"tags": {"building": "yes"},
 		"height_m": h,
+		"height_fixed": true,
 	}
 
 

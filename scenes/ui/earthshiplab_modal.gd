@@ -476,8 +476,7 @@ func _refresh_summary() -> void:
 				"tip": "Rooms plus the greenhouse"},
 			{"caption": "Sleeps", "value": str(int(st["sleeps"])), "tip": "Two to a room"},
 			{"caption": "Tyres", "value": UiText.thousands(int(st["tyres"])),
-				"tip": "%s courses; ~%s of rammed earth" % [str(int(st["courses"])),
-					UiText.num(float(st["earth_t"]) * 1000.0, "kg", 3)]},
+				"tip": I18n.f("{courses} courses; ~{earth_t} of rammed earth", {"courses": str(int(st["courses"])), "earth_t": UiText.num(float(st["earth_t"]) * 1000.0, "kg", 3)})},
 			{"caption": "Glazing", "value": UiText.num(float(st["glazing_m2"]), "m²", 3), "tip": "The greenhouse front"},
 			{"caption": "Bottles", "value": UiText.thousands(int(st["bottles"])), "tip": "Bottle ends set in the walls"},
 			{"caption": "Solar", "value": UiText.num(float(st["pv_kw"]) * 1000.0, "W", 3),
@@ -487,15 +486,14 @@ func _refresh_summary() -> void:
 		c.queue_free()
 	_summary_box.add_child(FormRow.value("Size", "%s × %s" % [UiText.num(float(st["length_m"]), "m", 3),
 		UiText.num(float(st["depth_m"]), "m", 3)], "Along the row × front to back"))
-	_summary_box.add_child(FormRow.value("Floors", "%s below grade" % UiText.num(-float(st["floor_y"]), "m", 2), ""))
-	_summary_box.add_child(FormRow.value("Roof", "%s above grade" % UiText.num(float(st["roof_y"]), "m", 2),
+	_summary_box.add_child(FormRow.value("Floors", I18n.f("{floor_y} below grade", {"floor_y": UiText.num(-float(st["floor_y"]), "m", 2)}), ""))
+	_summary_box.add_child(FormRow.value("Roof", I18n.f("{roof_y} above grade", {"roof_y": UiText.num(float(st["roof_y"]), "m", 2)}),
 		"The berms rise to here"))
 	_summary_box.add_child(FormRow.value("Roof catchment", UiText.num(float(st["roof_m2"]), "m²", 3),
 		"Rain on the roof runs to the cisterns"))
 	_summary_box.add_child(FormRow.value("Cisterns", UiText.num(float(st["cistern_l"]), "L", 3), ""))
-	_summary_box.add_child(FormRow.value("Vigas", "%s, %s of log" % [str(int(st["vigas"])),
-		UiText.num(float(st["viga_m"]), "m", 3)], "Round beams spanning front to back"))
-	_summary_box.add_child(FormRow.value("Beds", "%s planted" % UiText.num(float(st["planter_m2"]), "m²", 3),
+	_summary_box.add_child(FormRow.value("Vigas", I18n.f("{vigas}, {viga_m} of log", {"vigas": str(int(st["vigas"])), "viga_m": UiText.num(float(st["viga_m"]), "m", 3)}), "Round beams spanning front to back"))
+	_summary_box.add_child(FormRow.value("Beds", I18n.f("{planter_m2} planted", {"planter_m2": UiText.num(float(st["planter_m2"]), "m²", 3)}),
 		"Greywater botanical cells along the glazing"))
 	for c2 in _checks_box.get_children():
 		_checks_box.remove_child(c2)

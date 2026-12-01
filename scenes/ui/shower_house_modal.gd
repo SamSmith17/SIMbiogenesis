@@ -197,7 +197,7 @@ func _refresh_list() -> void:
 		_list.add_item(str(b["name"]))
 		var s := ShowerHouseBuilder.resolve(b["spec"])
 		var fp := ShowerHouseBuilder.footprint(s)
-		_list.set_item_subtitle(_list.item_count - 1, "%d stalls · %.1f × %.1f m" % [int(s["stalls"]), fp.x, fp.y])
+		_list.set_item_subtitle(_list.item_count - 1, I18n.f("{stalls} stalls · {fp} × {y} m", {"stalls": "%d" % int(s["stalls"]), "fp": "%.1f" % fp.x, "y": "%.1f" % fp.y}))
 		_list.set_item_tooltip(_list.item_count - 1, str(b["blurb"]))
 		_presets.append(b)
 
@@ -268,7 +268,7 @@ func _frame() -> void:
 func _refresh_summary() -> void:
 	var s := ShowerHouseBuilder.resolve(_spec)
 	var fp := ShowerHouseBuilder.footprint(s)
-	_shell.set_subtitle("%d stalls · %.1f × %.1f m · %s" % [int(s["stalls"]), fp.x, fp.y, str(s["style"])])
+	_shell.set_subtitle(I18n.f("{stalls} stalls · {fp} × {y} m · {style}", {"stalls": "%d" % int(s["stalls"]), "fp": "%.1f" % fp.x, "y": "%.1f" % fp.y, "style": str(s["style"])}))
 	if _col != null:
 		_col.set_tiles([
 			{"caption": "Stalls", "value": str(int(s["stalls"])), "tip": UiText.count(int(s["rows"]), "row")},

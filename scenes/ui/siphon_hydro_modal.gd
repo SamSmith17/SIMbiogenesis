@@ -935,7 +935,7 @@ func _build_ui() -> void:
 		+ "SDR 11 = 200 psi, SDR 11.5 = 190 psi, SDR 13.5 = 160 psi (PE4710). A thinner wall "
 		+ "gives a bigger bore but a lower rating and a wider minimum bend.")
 	for sdr: Variant in ConduitKinds.PENSTOCK_SDR_OPTIONS:
-		_route_sdr_opt.add_item("SDR %s" % ("%.1f" % float(sdr)).trim_suffix(".0"))
+		_route_sdr_opt.add_item(I18n.f("SDR {trim_suffix}", {"trim_suffix": ("%.1f" % float(sdr)).trim_suffix(".0")}))
 		_route_sdr_opt.set_item_metadata(_route_sdr_opt.item_count - 1, float(sdr))
 		if is_equal_approx(float(sdr), 9.0):
 			_route_sdr_opt.select(_route_sdr_opt.item_count - 1)
@@ -1606,7 +1606,7 @@ func _apply_kind_visibility(kind: String) -> void:
 		_outlet_btn.visible = not penstock
 	if _kind_hint_lbl != null:
 		var band: Array = meta.get("head_band", []) as Array
-		var band_txt := "%.0f–%.0f m head" % [float(band[0]), float(band[1])] if band.size() == 2 else ""
+		var band_txt := I18n.f("{band}–{band_2} m head", {"band": "%.0f" % float(band[0]), "band_2": "%.0f" % float(band[1])}) if band.size() == 2 else ""
 		_kind_hint_lbl.text = "%s · %s" % [str(meta.get("display", kind)), band_txt]
 
 
@@ -1914,18 +1914,15 @@ func _refresh_route_status(force: bool = false) -> void:
 	var inv_in := float(conn.get("invert_in_m", NAN))
 	var inv_out := float(conn.get("invert_out_m", NAN))
 	var drop := absf(inv_in - inv_out) if not (is_nan(inv_in) or is_nan(inv_out)) else NAN
-	var pipe := "%s SDR %s poly (ID %.1f mm, %.0f psi)" % [PipeKit.size_label(sz),
-		("%.1f" % sdr).trim_suffix(".0"),
-		ConduitKinds.inner_diameter_for("poly_penstock", style) * 1000.0,
-		ConduitKinds.pressure_rating_psi("poly_penstock", style)]
+	var pipe := I18n.f("{sz} SDR {trim_suffix} poly (ID {style} mm, {style_2} psi)", {"sz": PipeKit.size_label(sz), "trim_suffix": ("%.1f" % sdr).trim_suffix(".0"), "style": "%.1f" % (ConduitKinds.inner_diameter_for("poly_penstock", style) * 1000.0), "style_2": "%.0f" % ConduitKinds.pressure_rating_psi("poly_penstock", style)})
 	if run > 0.5:
-		var txt := "Routed: %s · run %.0f m (%.0f ft)" % [pipe, run, run / 0.3048]
+		var txt := I18n.f("Routed: {pipe} · run {run} m ({run_2} ft)", {"pipe": pipe, "run": "%.0f" % run, "run_2": "%.0f" % (run / 0.3048)})
 		if not is_nan(drop):
-			txt += " · drop %.1f m"  % drop
+			txt += I18n.f(" · drop {drop} m", {"drop": "%.1f" % drop})
 		var stock := float(style.get("stock_length_m", 0.0))
 		if stock > 0.0:
-			txt += " · %s" % (("%.0f ft spare" % ((stock - run) / 0.3048)) if run <= stock
-				else ("SHORT by %.0f ft" % ((run - stock) / 0.3048)))
+			txt += " · %s" % ((I18n.f("{run} ft spare", {"run": "%.0f" % (((stock - run) / 0.3048))})) if run <= stock
+				else (I18n.f("SHORT by {stock} ft", {"stock": "%.0f" % (((run - stock) / 0.3048))})))
 		_route_status_lbl.text = txt
 	else:
 		_route_status_lbl.text = I18n.f("Routed: {pipe} (measuring run…)", {"pipe": pipe})
@@ -2051,27 +2048,21 @@ func _refresh_design_checks(sim_specs: Dictionary) -> void:
 	var item := m.get_item(_item_id) if m != null else {}
 	var specs: Dictionary = item.get("specs", {}) as Dictionary
 	var head := [
-		"Turbine: %s (%s)" % [str(specs.get("name", "")), str(specs.get("turbine_kind", ""))],
-		"Nozzle: %d × %.1f mm" % [int(sim_specs.get("nozzle_count", 1)), float(sim_specs.get("nozzle_diameter_mm", 0.0))],
-		"Pipe: %s SDR %s poly, ID %.1f mm, rated %.0f psi (%.0f m)" % [
-			PipeKit.size_label(ConduitKinds.pipe_size_in("poly_penstock", style)),
-			("%.1f" % sdr).trim_suffix(".0"), id_m * 1000.0, float(d["rating_psi"]),
-			PenstockDesign.psi_to_head_m(float(d["rating_psi"]))],
-		"Run: %.1f m (%.0f ft), gross head %.1f m, net %.1f m" % [
-			float(d["length_m"]), float(d["length_m"]) / 0.3048, float(d["gross_head_m"]),
-			float(_last_r.get("net_head_m", 0.0))],
-		"Operating point: %.2f L/s, %.0f W electrical, %.0f rpm" % [
-			float(_last_r.get("q_lps", 0.0)), float(_last_r.get("power_w", 0.0)), float(_last_r.get("rpm", 0.0))],
-		"Annual energy: %s" % (_annual_lbl.text if _annual_lbl != null else "—"),
+		I18n.f("Turbine: {name} ({turbine_kind})", {"name": str(specs.get("name", "")), "turbine_kind": str(specs.get("turbine_kind", ""))}),
+		I18n.f("Nozzle: {nozzle_count} × {nozzle_diameter_mm} mm", {"nozzle_count": "%d" % (int(sim_specs.get("nozzle_count", 1))), "nozzle_diameter_mm": "%.1f" % (float(sim_specs.get("nozzle_diameter_mm", 0.0)))}),
+		I18n.f("Pipe: {style} SDR {trim_suffix} poly, ID {id_m} mm, rated {rating_psi} psi ({rating_psi_2} m)", {"style": PipeKit.size_label(ConduitKinds.pipe_size_in("poly_penstock", style)), "trim_suffix": ("%.1f" % sdr).trim_suffix(".0"), "id_m": "%.1f" % (id_m * 1000.0), "rating_psi": "%.0f" % float(d["rating_psi"]), "rating_psi_2": "%.0f" % (PenstockDesign.psi_to_head_m(float(d["rating_psi"])))}),
+		I18n.f("Run: {length_m} m ({length_m_2} ft), gross head {gross_head_m} m, net {net_head_m} m", {"length_m": "%.1f" % float(d["length_m"]), "length_m_2": "%.0f" % (float(d["length_m"]) / 0.3048), "gross_head_m": "%.1f" % float(d["gross_head_m"]), "net_head_m": "%.1f" % (float(_last_r.get("net_head_m", 0.0)))}),
+		I18n.f("Operating point: {q_lps} L/s, {power_w} W electrical, {rpm} rpm", {"q_lps": "%.2f" % (float(_last_r.get("q_lps", 0.0))), "power_w": "%.0f" % (float(_last_r.get("power_w", 0.0))), "rpm": "%.0f" % (float(_last_r.get("rpm", 0.0)))}),
+		I18n.f("Annual energy: {annual}", {"annual": (_annual_lbl.text if _annual_lbl != null else "—")}),
 	]
 	var src := str(specs.get("penstock_source_mode", ""))
 	if src == "stream":
-		head.append("Supply: %.2f L/s from the stream intake" % float(sim_specs.get("supply_lps", 0.0)))
+		head.append(I18n.f("Supply: {supply_lps} L/s from the stream intake", {"supply_lps": "%.2f" % (float(sim_specs.get("supply_lps", 0.0)))}))
 	if not _firm_text.is_empty():
 		head.append(_firm_text)
 	if not _intake_text.is_empty():
 		head.append("Intake works: " + _intake_text.replace("\n", "; "))
-	_design_summary = PenstockDesign.summary_text("Penstock design — %s" % str(specs.get("name", "turbine")), head, cks)
+	_design_summary = PenstockDesign.summary_text(I18n.f("Penstock design — {name}", {"name": str(specs.get("name", "turbine"))}), head, cks)
 
 
 ## Driest / wettest month and how many months the jet is starved, from the
@@ -2113,7 +2104,7 @@ func _refresh_firm_flow(est: Dictionary, supply_prof: Array, ann: Dictionary) ->
 		_limited_lbl.text = "n/a (no nozzle)"
 	else:
 		var n := int(ff["limited_months"])
-		var txt := "%d of 12 months below the %.2f L/s the jet takes" % [n, nozzle_q]
+		var txt := I18n.f("{value} of 12 months below the {nozzle_q} L/s the jet takes", {"value": "%d" % n, "nozzle_q": "%.2f" % nozzle_q})
 		if n > 0:
 			var fit := PeltonPhysics.nozzle_d_for_supply_m(float(est.get("gross_head_m", 0.0)),
 					float(est.get("penstock_length_m", 60.0)),
@@ -2121,11 +2112,9 @@ func _refresh_firm_flow(est: Dictionary, supply_prof: Array, ann: Dictionary) ->
 					float(est.get("pipe_roughness_mm", 0.0015)) / 1000.0,
 					int(est.get("nozzle_count", 1)), float(ff["min_lps"]) / 1000.0)
 			if fit > 0.0:
-				txt += " — a %.1f mm jet runs unlimited all year" % (fit * 1000.0)
+				txt += I18n.f(" — a {fit} mm jet runs unlimited all year", {"fit": "%.1f" % ((fit * 1000.0))})
 		_limited_lbl.text = txt
-	_firm_text = "Firm flow: %s %.2f L/s (%.0f W); wettest %s %.2f L/s (%.0f W); %s" % [
-		lo_name, float(ff["min_lps"]), float(ff["min_kw"]) * 1000.0,
-		hi_name, float(ff["max_lps"]), float(ff["max_kw"]) * 1000.0, _limited_lbl.text]
+	_firm_text = I18n.f("Firm flow: {lo_name} {min_lps} L/s ({min_kw} W); wettest {hi_name} {max_lps} L/s ({max_kw} W); {limited}", {"lo_name": lo_name, "min_lps": "%.2f" % float(ff["min_lps"]), "min_kw": "%.0f" % (float(ff["min_kw"]) * 1000.0), "hi_name": hi_name, "max_lps": "%.2f" % float(ff["max_lps"]), "max_kw": "%.0f" % (float(ff["max_kw"]) * 1000.0), "limited": _limited_lbl.text})
 
 
 ## Screen, settling box and submergence for the most the nozzle will take.
@@ -2150,14 +2139,10 @@ func _refresh_intake_works(sim_specs: Dictionary, id_m: float) -> void:
 		_intake_lbl.text = "No flow yet — route the penstock to a source above the turbine."
 		return
 	var w := PenstockDesign.intake_works(q_design, id_m)
-	_intake_text = "Sized for %.2f L/s (the jet's full demand at %.1f m)\n" % [q_design, gross]
-	_intake_text += "Screen ≥ %.0f × %.0f cm gross (%.1f m/s approach, 50 %% open)\n" % [
-		float(w["screen_side_m"]) * 100.0, float(w["screen_side_m"]) * 100.0, PenstockDesign.SCREEN_V_MS]
-	_intake_text += "Settling box %.2f × %.2f m, %.2f m deep — settles %.1f mm sand, %.0f s dwell\n" % [
-		float(w["settle_len_m"]), float(w["settle_w_m"]), float(w["settle_depth_m"]),
-		float(w["grain_mm"]), float(w["settle_time_s"])]
-	_intake_text += "Pipe mouth ≥ %.2f m under water (Gordon, %.2f m/s in the pipe) — add a bell or tee and a vortex plate" % [
-		float(w["submergence_m"]), float(w["pipe_v_ms"])]
+	_intake_text = I18n.f("Sized for {q_design} L/s (the jet's full demand at {gross} m)\n", {"q_design": "%.2f" % q_design, "gross": "%.1f" % gross})
+	_intake_text += I18n.f("Screen ≥ {screen_side_m} × {screen_side_m_2} cm gross ({screen_v_ms} m/s approach, 50 % open)\n", {"screen_side_m": "%.0f" % (float(w["screen_side_m"]) * 100.0), "screen_side_m_2": "%.0f" % (float(w["screen_side_m"]) * 100.0), "screen_v_ms": "%.1f" % PenstockDesign.SCREEN_V_MS})
+	_intake_text += I18n.f("Settling box {settle_len_m} × {settle_w_m} m, {settle_depth_m} m deep — settles {grain_mm} mm sand, {settle_time_s} s dwell\n", {"settle_len_m": "%.2f" % float(w["settle_len_m"]), "settle_w_m": "%.2f" % float(w["settle_w_m"]), "settle_depth_m": "%.2f" % float(w["settle_depth_m"]), "grain_mm": "%.1f" % float(w["grain_mm"]), "settle_time_s": "%.0f" % float(w["settle_time_s"])})
+	_intake_text += I18n.f("Pipe mouth ≥ {submergence_m} m under water (Gordon, {pipe_v_ms} m/s in the pipe) — add a bell or tee and a vortex plate", {"submergence_m": "%.2f" % float(w["submergence_m"]), "pipe_v_ms": "%.2f" % float(w["pipe_v_ms"])})
 	_intake_lbl.text = _intake_text
 
 
@@ -2292,17 +2277,17 @@ func _lab_status_suffix() -> String:
 			var stock := float(ts.get("stock_l", NAN))
 			if is_nan(stock):
 				stock = float(ts.get("level", 0.0)) * maxf(float(ts.get("capacity_qty", 0.0)), 0.0)
-			parts.append("tank %.0f L" % stock)
+			parts.append(I18n.f("tank {stock} L", {"stock": "%.0f" % stock}))
 	var m := _model()
 	if m != null and not _item_id.is_empty():
 		var q := float((m.get_item(_item_id).get("specs", {}) as Dictionary).get(
 				"live_q_lps", 0.0))
 		if q > 0.01:
-			parts.append("Q %.1f L/s (8″ orifice)" % q)
+			parts.append(I18n.f("Q {q} L/s (8″ orifice)", {"q": "%.1f" % q}))
 	if _graph_view != null and _graph_view.has_method("siphon_outlet_cumulative_l") \
 			and not _item_id.is_empty():
 		var cum := float(_graph_view.call("siphon_outlet_cumulative_l", _item_id))
-		parts.append("outlet %.0f L" % cum)
+		parts.append(I18n.f("outlet {cum} L", {"cum": "%.0f" % cum}))
 	if parts.is_empty():
 		return ""
 	return " · " + " · ".join(parts)
@@ -2330,8 +2315,7 @@ func _refresh_ws_status() -> void:
 		return
 	if idx < 0:
 		var id_bit := (" [%s]" % tank_id) if not tank_id.is_empty() else ""
-		_set_ws_status("Bound to %s%s — no map body (Add sculpted pond to graph, then Rebind)%s" % [
-			pond_name, id_bit, eng], true)
+		_set_ws_status(I18n.f("Bound to {pond_name}{id_bit} — no map body (Add sculpted pond to graph, then Rebind){eng}", {"pond_name": pond_name, "id_bit": id_bit, "eng": eng}), true)
 		_update_ws_controls(false, 0.0)
 		return
 	var loader := _terrain_loader()
@@ -2352,18 +2336,13 @@ func _refresh_ws_status() -> void:
 	# Live inflow arriving from a designated catchment (engine writes it per tick).
 	var inflow_bit := ""
 	if has_ws and _inflow_lps > 0.02:
-		inflow_bit = " · inflow ≈%.2f L/s" % _inflow_lps
+		inflow_bit = I18n.f(" · inflow ≈{inflow_lps} L/s", {"inflow_lps": "%.2f" % _inflow_lps})
 	if preview_valid:
-		_set_ws_status("Bound: %s%s%s · upstream ~%.2f ha%s%s%s" % [
-			pond_name, id_bit, healed,
-			float(prev.get("area_m2", 0.0)) / 10000.0,
-			" · catchment on graph" if has_ws else "", inflow_bit, eng])
+		_set_ws_status(I18n.f("Bound: {pond_name}{id_bit}{healed} · upstream ~{area_m2} ha{has_ws}{inflow_bit}{eng}", {"pond_name": pond_name, "id_bit": id_bit, "healed": healed, "area_m2": "%.2f" % (float(prev.get("area_m2", 0.0)) / 10000.0), "has_ws": " · catchment on graph" if has_ws else "", "inflow_bit": inflow_bit, "eng": eng}))
 	elif has_ws:
-		_set_ws_status("Bound: %s%s%s · watershed on graph — Preview to refresh%s%s" % [
-			pond_name, id_bit, healed, inflow_bit, eng])
+		_set_ws_status(I18n.f("Bound: {pond_name}{id_bit}{healed} · watershed on graph — Preview to refresh{inflow_bit}{eng}", {"pond_name": pond_name, "id_bit": id_bit, "healed": healed, "inflow_bit": inflow_bit, "eng": eng}))
 	else:
-		_set_ws_status("Bound: %s%s%s — Preview, then Designate%s" % [
-			pond_name, id_bit, healed, eng])
+		_set_ws_status(I18n.f("Bound: {pond_name}{id_bit}{healed} — Preview, then Designate{eng}", {"pond_name": pond_name, "id_bit": id_bit, "healed": healed, "eng": eng}))
 	# F3: Designate only enabled once a matching preview exists (or a catchment is
 	# already on the graph — re-designate to refresh). F4: seasonal inflow estimate.
 	_update_ws_controls(preview_valid or has_ws,
@@ -2427,13 +2406,10 @@ func _on_ws_preview() -> void:
 	if loader.has_method("preview_pond_watershed"):
 		result = loader.call("preview_pond_watershed", idx) as Dictionary
 	if bool(result.get("valid", false)):
-		_set_ws_status("Bound: %s · upstream ~%.2f ha (%d cells) — teal on Elev + ground" % [
-			str(resolved.get("label", "Pond")),
-			float(result.get("area_m2", 0.0)) / 10000.0,
-			int(result.get("cell_count", 0))])
+		_set_ws_status(I18n.f("Bound: {label} · upstream ~{area_m2} ha ({cell_count} cells) — teal on Elev + ground", {"label": str(resolved.get("label", "Pond")), "area_m2": "%.2f" % (float(result.get("area_m2", 0.0)) / 10000.0), "cell_count": "%d" % (int(result.get("cell_count", 0)))}))
 		_update_ws_controls(true, float(result.get("area_m2", 0.0)))
 	else:
-		_set_ws_status("Watershed failed: %s" % str(result.get("reason", "unknown")), true)
+		_set_ws_status(I18n.f("Watershed failed: {reason}", {"reason": str(result.get("reason", "unknown"))}), true)
 		_update_ws_controls(false, 0.0)
 	var canvas := _elev_canvas()
 	if canvas != null:
@@ -2456,14 +2432,12 @@ func _on_ws_designate() -> void:
 		var prev: Dictionary = {}
 		if loader.has_method("get_watershed_preview"):
 			prev = loader.call("get_watershed_preview") as Dictionary
-		_set_ws_status("Designated %s · ~%.2f ha · catchment beside tank" % [
-			str(resolved.get("label", "Pond")),
-			float(prev.get("area_m2", 0.0)) / 10000.0])
+		_set_ws_status(I18n.f("Designated {label} · ~{area_m2} ha · catchment beside tank", {"label": str(resolved.get("label", "Pond")), "area_m2": "%.2f" % (float(prev.get("area_m2", 0.0)) / 10000.0)}))
 	else:
 		var result: Dictionary = {}
 		if loader.has_method("analyze_pond_watershed"):
 			result = loader.call("analyze_pond_watershed", idx) as Dictionary
-		_set_ws_status("Designate failed: %s" % str(result.get("reason", "check pond on graph")), true)
+		_set_ws_status(I18n.f("Designate failed: {reason}", {"reason": str(result.get("reason", "check pond on graph"))}), true)
 	var canvas := _elev_canvas()
 	if canvas != null:
 		canvas.call("queue_redraw")
@@ -2495,7 +2469,7 @@ func _on_ws_remove() -> void:
 		loader.call("remove_pond_watershed", idx)
 	if loader.has_method("clear_watershed_preview"):
 		loader.call("clear_watershed_preview")
-	_set_ws_status("Watershed catchment removed from %s" % str(resolved.get("label", "pond")))
+	_set_ws_status(I18n.f("Watershed catchment removed from {label}", {"label": str(resolved.get("label", "pond"))}))
 	var canvas := _elev_canvas()
 	if canvas != null:
 		canvas.call("queue_redraw")
@@ -2803,11 +2777,11 @@ func _refresh_status_strip() -> void:
 	var parts := PackedStringArray()
 	var supply := float(_last_r.get("q_supply_lps", NAN))
 	if not is_nan(supply):
-		parts.append("source %.2f L/s" % supply)
+		parts.append(I18n.f("source {supply} L/s", {"supply": "%.2f" % supply}))
 	parts.append("→ Q %.2f L/s" % q)
-	parts.append("head %.1f m" % float(_last_r.get("head_m", 0.0)))
+	parts.append(I18n.f("head {head_m} m", {"head_m": "%.1f" % (float(_last_r.get("head_m", 0.0)))}))
 	parts.append("%.0f W" % float(_last_r.get("power_w", 0.0)))
-	parts.append("%.0f rpm" % float(_last_r.get("rpm", 0.0)))
+	parts.append(I18n.f("{rpm} rpm", {"rpm": "%.0f" % (float(_last_r.get("rpm", 0.0)))}))
 	if _kind_has_penstock():
 		parts.append("FLOWING" if flowing else str(_last_r.get("regime", "dry")))
 	else:
@@ -2816,8 +2790,7 @@ func _refresh_status_strip() -> void:
 	if bool(_last_r.get("supply_limited", false)):
 		parts.append("supply-limited")
 	if not _kind_has_penstock() and flowing:
-		parts.append("suction %.1f / %.1f m" % [float(_last_r.get("suction_m", 0.0)),
-				float(_last_r.get("suction_max_m", 0.0))])
+		parts.append(I18n.f("suction {suction_m} / {suction_max_m} m", {"suction_m": "%.1f" % (float(_last_r.get("suction_m", 0.0))), "suction_max_m": "%.1f" % (float(_last_r.get("suction_max_m", 0.0)))}))
 		if bool(_last_r.get("cavitating", false)):
 			parts.append("CAVITATING")
 	_status_lbl.text = " · ".join(parts)
@@ -2967,7 +2940,7 @@ func _refresh_warnings() -> void:
 		var d := maxf(float(_penstock_d_spin.value) if _penstock_d_spin != null else 63.0, 1.0) / 1000.0
 		var v := q_m3s / (PI * 0.25 * d * d)
 		if v > 3.0:
-			warns.append("⚠ Penstock velocity %.1f m/s (> 3 m/s guideline) — upsize the pipe." % v)
+			warns.append(I18n.f("⚠ Penstock velocity {value} m/s (> 3 m/s guideline) — upsize the pipe.", {"value": "%.1f" % v}))
 		# Supply-limited: the jet is bigger than the stream can feed, so most of the
 		# head never becomes jet velocity. The fix is a SMALLER nozzle, which is
 		# unintuitive enough that the Lab should just name the size.
@@ -2984,7 +2957,7 @@ func _refresh_warnings() -> void:
 						int(_nozzle_count_spin.value) if _nozzle_count_spin != null else 1,
 						supply / 1000.0)
 				if d_fit > 0.0:
-					msg += " A %.1f mm nozzle would match %.2f L/s." % [d_fit * 1000.0, supply]
+					msg += I18n.f(" A {d_fit} mm nozzle would match {supply} L/s.", {"d_fit": "%.1f" % (d_fit * 1000.0), "supply": "%.2f" % supply})
 					fit_mm = d_fit * 1000.0
 			warns.append(msg)
 	if str(_last_r.get("regime", "")) == "no_supply":
@@ -3064,13 +3037,13 @@ func _refresh_power_chart(est: Dictionary, gross: float) -> void:
 		var s2 := base.duplicate(true)
 		s2["penstock_diameter_mm"] = id_mm
 		curves.append({
-			"label": "%s poly" % PipeKit.size_label(sz),
+			"label": I18n.f("{sz} poly", {"sz": PipeKit.size_label(sz)}),
 			"color": _CHART_SIZE_COLORS[i % _CHART_SIZE_COLORS.size()],
 			"pts": _power_curve_pts(s2, x_max),
 		})
 	if not cur_matches_listed:
 		curves.push_front({
-			"label": "current Ø %.0f mm" % cur_d,
+			"label": I18n.f("current Ø {d} mm", {"d": "%.0f" % cur_d}),
 			"color": Color(0.92, 0.94, 0.98),
 			"pts": _power_curve_pts(base, x_max),
 		})
@@ -3082,7 +3055,7 @@ func _refresh_power_chart(est: Dictionary, gross: float) -> void:
 		var s_sup := base.duplicate(true)
 		s_sup["supply_lps"] = supply_lps
 		curves.append({
-			"label": "at your supply (%.2f L/s)" % supply_lps,
+			"label": I18n.f("at your supply ({supply_lps} L/s)", {"supply_lps": "%.2f" % supply_lps}),
 			"color": Color(1.0, 0.72, 0.30),
 			"pts": _power_curve_pts(s_sup, x_max),
 		})
@@ -3131,7 +3104,7 @@ func _refresh_chart_stats(base: Dictionary, gross: float) -> void:
 		lo = minf(lo, w)
 		hi = maxf(hi, w)
 		parts.append("%s %.0fW" % [PipeKit.size_label(float(sz)), w])
-	var txt := "At %.1f m head: %s" % [gross, " · ".join(parts)]
+	var txt := I18n.f("At {gross} m head: {parts}", {"gross": "%.1f" % gross, "parts": " · ".join(parts)})
 	# When every size returns the same number the pipe is NOT the constraint, and
 	# saying so is more useful than four identical figures the player has to
 	# notice are identical.
@@ -3196,27 +3169,23 @@ func _sensitivity_text(est: Dictionary, gross: float) -> String:
 	var parts := PackedStringArray()
 	var s1 := base.duplicate(true)
 	s1["gross_head_m"] = gross + 1.0
-	parts.append("+1 m head → %s" % _fmt_delta_w(
-			HydroSource.power_kw_from_graph_specs(s1, 6, []) * 1000.0 - w0))
+	parts.append(I18n.f("+1 m head → {w0}", {"w0": _fmt_delta_w( HydroSource.power_kw_from_graph_specs(s1, 6, []) * 1000.0 - w0)}))
 	if _kind_uses_nozzle():
 		var meta := HydroSource.kind_meta(_current_kind())
 		var d0 := float(base.get("nozzle_diameter_mm", float(meta.get("default_nozzle_mm", 10.0))))
 		var s2 := base.duplicate(true)
 		s2["nozzle_diameter_mm"] = d0 + 1.0
-		parts.append("+1 mm jet → %s" % _fmt_delta_w(
-				HydroSource.power_kw_from_graph_specs(s2, 6, []) * 1000.0 - w0))
+		parts.append(I18n.f("+1 mm jet → {w0}", {"w0": _fmt_delta_w( HydroSource.power_kw_from_graph_specs(s2, 6, []) * 1000.0 - w0)}))
 	else:
 		var q0 := float(base.get("design_flow_lps", 0.0))
 		if q0 > 0.0:
 			var s2b := base.duplicate(true)
 			s2b["design_flow_lps"] = q0 * 1.25
-			parts.append("+25%% flow → %s" % _fmt_delta_w(
-					HydroSource.power_kw_from_graph_specs(s2b, 6, []) * 1000.0 - w0))
+			parts.append(I18n.f("+25% flow → {w0}", {"w0": _fmt_delta_w( HydroSource.power_kw_from_graph_specs(s2b, 6, []) * 1000.0 - w0)}))
 	if base.has("supply_lps") and float(base.get("supply_lps", -1.0)) >= 0.0:
 		var s3 := base.duplicate(true)
 		s3["supply_lps"] = float(base["supply_lps"]) + 0.5
-		parts.append("+0.5 L/s source → %s" % _fmt_delta_w(
-				HydroSource.power_kw_from_graph_specs(s3, 6, []) * 1000.0 - w0))
+		parts.append(I18n.f("+0.5 L/s source → {w0}", {"w0": _fmt_delta_w( HydroSource.power_kw_from_graph_specs(s3, 6, []) * 1000.0 - w0)}))
 	var cur_d := float(base.get("penstock_diameter_mm", 63.0))
 	var next_id := -1.0
 	for sz: Variant in ConduitKinds.pipe_kit_sizes_in("poly_penstock"):
@@ -3227,8 +3196,7 @@ func _sensitivity_text(est: Dictionary, gross: float) -> String:
 	if next_id > 0.0:
 		var s4 := base.duplicate(true)
 		s4["penstock_diameter_mm"] = next_id
-		parts.append("next pipe size → %s" % _fmt_delta_w(
-				HydroSource.power_kw_from_graph_specs(s4, 6, []) * 1000.0 - w0))
+		parts.append(I18n.f("next pipe size → {w0}", {"w0": _fmt_delta_w( HydroSource.power_kw_from_graph_specs(s4, 6, []) * 1000.0 - w0)}))
 	if parts.is_empty():
 		return ""
 	return "What moves the needle:  " + "  ·  ".join(parts)
@@ -3256,7 +3224,7 @@ func _refresh_net_readout(level_m: float) -> void:
 		var cap_l := float((tank.get("specs", {}) as Dictionary).get("capacity_qty", 0.0))
 		if cap_l > 1.0:
 			var cm_per_h := net * 3600.0 / cap_l * (rim_m - floor_m) * 100.0
-			rate_txt = " → surface %+.1f cm/h" % cm_per_h
+			rate_txt = I18n.f(" → surface {cm_per_h} cm/h", {"cm_per_h": "%+.1f" % cm_per_h})
 	var lvl_now := float(pond.get("level_m", NAN))
 	var full := not is_nan(lvl_now) and not is_nan(rim_m) and lvl_now >= rim_m - 0.05
 	if full and draw <= 0.01:
@@ -3297,14 +3265,12 @@ func _siphon_sensitivity_text(sim_specs: Dictionary, level_m: float) -> String:
 	s1["outlet_invert_m"] = out_inv - 0.5
 	var r1 := HydroReach.evaluate_specs(level_m, s1)
 	var d1 := float(r1.get("power_w", 0.0)) - w0
-	parts.append("exit 0.5 m lower → %s%s" % [_fmt_delta_w(d1),
-			" (cavitation cap)" if bool(r1.get("cavitating", false)) else ""])
+	parts.append(I18n.f("exit 0.5 m lower → {d1}{cavitating}", {"d1": _fmt_delta_w(d1), "cavitating": " (cavitation cap)" if bool(r1.get("cavitating", false)) else ""}))
 	var d_mm := float(sim_specs.get("outlet_diameter_mm", 203.0))
 	var next_mm := 254.0 if d_mm < 250.0 else (305.0 if d_mm < 300.0 else d_mm * 1.25)
 	var s2 := sim_specs.duplicate(true)
 	s2["outlet_diameter_mm"] = next_mm
-	parts.append("%.0f mm draft pipe → %s" % [next_mm,
-			_fmt_delta_w(float(HydroReach.evaluate_specs(level_m, s2).get("power_w", 0.0)) - w0)])
+	parts.append(I18n.f("{next_mm} mm draft pipe → {power_w}", {"next_mm": "%.0f" % next_mm, "power_w": _fmt_delta_w(float(HydroReach.evaluate_specs(level_m, s2).get("power_w", 0.0)) - w0)}))
 	var pond := _pond_context()
 	var floor_m := float(pond.get("floor_m", NAN))
 	var rim_m := float(pond.get("rim_m", NAN))
@@ -3319,7 +3285,7 @@ func _siphon_sensitivity_text(sim_specs: Dictionary, level_m: float) -> String:
 		var gain_m := minf(0.5, maxf(brk - floor_m, 0.0))
 		var litres := capacity_l * gain_m / (rim_m - floor_m)
 		if litres > 1.0:
-			parts.append("+0.5 m dip tube → siphons %.0f L more before it breaks" % litres)
+			parts.append(I18n.f("+0.5 m dip tube → siphons {litres} L more before it breaks", {"litres": "%.0f" % litres}))
 	if parts.is_empty():
 		return ""
 	return "What moves the needle:  " + "  ·  ".join(parts)
@@ -3363,17 +3329,17 @@ func _refresh_stat_deck() -> void:
 	var f_bar := ""
 	var f_tone := "ok" if flowing else idle
 	if not is_nan(supply):
-		f_sub = "%s L/s at the source" % _fmt_lps(supply)
+		f_sub = I18n.f("{supply} L/s at the source", {"supply": _fmt_lps(supply)})
 		if supply > 1e-6:
 			f_frac = q / supply
-			f_bar = "%.0f%% of source" % (clampf(f_frac, 0.0, 1.0) * 100.0)
+			f_bar = I18n.f("{f_frac}% of source", {"f_frac": "%.0f" % ((clampf(f_frac, 0.0, 1.0) * 100.0))})
 		if limited:
 			f_tone = "warn"
 			f_bar = "all the source"
 	elif not is_nan(cap) and cap > 1e-6:
-		f_sub = "%s L/s pipe can pass" % _fmt_lps(cap)
+		f_sub = I18n.f("{cap} L/s pipe can pass", {"cap": _fmt_lps(cap)})
 		f_frac = q / cap
-		f_bar = "%.0f%% of pipe" % (clampf(f_frac, 0.0, 1.0) * 100.0)
+		f_bar = I18n.f("{f_frac}% of pipe", {"f_frac": "%.0f" % ((clampf(f_frac, 0.0, 1.0) * 100.0))})
 	if regime == "no_supply":
 		f_sub = "the source is dry"
 		f_tone = "bad"
@@ -3391,13 +3357,12 @@ func _refresh_stat_deck() -> void:
 		h_tone = "warn"
 	var h_sub := "no drop to the turbine"
 	if gross > 0.05:
-		h_sub = "%.1f m gross − %.1f m friction" % [gross, loss]
+		h_sub = I18n.f("{gross} m gross − {loss} m friction", {"gross": "%.1f" % gross, "loss": "%.1f" % loss})
 	if limited:
-		h_sub = "%.1f m gross · %.1f m unused" % [gross,
-				maxf(float(r.get("unused_head_m", 0.0)), 0.0)]
+		h_sub = I18n.f("{gross} m gross · {unused_head_m} m unused", {"gross": "%.1f" % gross, "unused_head_m": "%.1f" % (maxf(float(r.get("unused_head_m", 0.0)), 0.0))})
 	tiles.append({"key": "head", "label": "Net head", "value": "%.1f" % net, "unit": "m",
 		"sub": h_sub, "frac": (net / gross) if gross > 0.05 else NAN,
-		"bar_text": ("%.0f%% reaches jet" % (net / gross * 100.0)) if gross > 0.05 else "",
+		"bar_text": (I18n.f("{gross}% reaches jet", {"gross": "%.0f" % ((net / gross * 100.0))})) if gross > 0.05 else "",
 		"tone": h_tone,
 		"tip": ("Gross head is the drop from the water surface (or intake) to the turbine. "
 			+ "Friction in the penstock (∝ v², so ∝ Q²) takes its share first; what is left is "
@@ -3413,11 +3378,11 @@ func _refresh_stat_deck() -> void:
 		var p_tone := "ok" if gross > 0.05 else idle
 		var p_frac := NAN
 		var p_bar := ""
-		var p_sub := "%.0f psi static (%.1f bar), valve shut" % [static_psi, gross * BAR_PER_M]
+		var p_sub := I18n.f("{static_psi} psi static ({bar_per_m} bar), valve shut", {"static_psi": "%.0f" % static_psi, "bar_per_m": "%.1f" % (gross * BAR_PER_M)})
 		if not is_nan(rating) and rating > 0.0:
 			p_frac = static_psi / rating
-			p_sub = "%.0f psi static · pipe rated %.0f" % [static_psi, rating]
-			p_bar = "%.0f%% of rating" % (p_frac * 100.0)
+			p_sub = I18n.f("{static_psi} psi static · pipe rated {rating}", {"static_psi": "%.0f" % static_psi, "rating": "%.0f" % rating})
+			p_bar = I18n.f("{p_frac}% of rating", {"p_frac": "%.0f" % ((p_frac * 100.0))})
 			if p_frac > 1.0:
 				p_tone = "bad"
 			elif p_frac > 0.8:
@@ -3445,12 +3410,12 @@ func _refresh_stat_deck() -> void:
 		var j_bar := ""
 		if demand_lps > 1e-6 and gross > 0.05:
 			j_frac = q / demand_lps
-			j_bar = "%.0f%% fed" % (clampf(j_frac, 0.0, 1.0) * 100.0)
+			j_bar = I18n.f("{j_frac}% fed", {"j_frac": "%.0f" % ((clampf(j_frac, 0.0, 1.0) * 100.0))})
 			if limited:
 				j_tone = "warn"
 			elif flowing:
 				j_bar = "fully fed"
-		var j_sub := "%s L/s wanted · %d × %.1f mm" % [_fmt_lps(demand_lps), noz_n, noz_d]
+		var j_sub := I18n.f("{demand_lps} L/s wanted · {noz_n} × {noz_d} mm", {"demand_lps": _fmt_lps(demand_lps), "noz_n": "%d" % noz_n, "noz_d": "%.1f" % noz_d})
 		tiles.append({"key": "jet", "label": "Jet", "value": "%.1f" % v_jet, "unit": "m/s",
 			"sub": j_sub, "frac": j_frac, "bar_text": j_bar, "tone": j_tone,
 			"tip": ("The nozzle turns pressure into a jet (v = 0.97·√(2g·h_net)) and its area "
@@ -3473,7 +3438,7 @@ func _refresh_stat_deck() -> void:
 			l_bar = "lift too high"
 		tiles.append({"key": "level", "label": "Pond level",
 			"value": ("%.2f" % lvl) if not is_nan(lvl) else "—", "unit": "m",
-			"sub": "primes %.2f · breaks %.2f m" % [start, brk], "frac": l_frac,
+			"sub": I18n.f("primes {start} · breaks {brk} m", {"start": "%.2f" % start, "brk": "%.2f" % brk}), "frac": l_frac,
 			"bar_text": l_bar, "tone": l_tone,
 			"tip": ("A siphon runs on the pond's own surface: it starts when the surface reaches "
 				+ "the prime level (the crest, or the dip mouth with a pump) and stops when it "
@@ -3488,16 +3453,16 @@ func _refresh_stat_deck() -> void:
 		var su_tone := idle
 		var su_frac := NAN
 		var su_bar := ""
-		var su_sub := "%.1f m crest above the pond" % float(r.get("lift_m", 0.0))
+		var su_sub := I18n.f("{lift_m} m crest above the pond", {"lift_m": "%.1f" % (float(r.get("lift_m", 0.0)))})
 		if flowing and s_max > 1e-6:
 			su_frac = suction / s_max
 			su_tone = "bad" if cav else ("warn" if su_frac > 0.85 else "ok")
-			su_bar = ("%.1f m wasted" % float(r.get("draft_excess_m", 0.0))) if cav \
-					else "%.0f%% of limit" % (su_frac * 100.0)
-			su_sub = "%.1f m limit · crest %.1f m abs" % [s_max, crest_abs]
+			su_bar = (I18n.f("{draft_excess_m} m wasted", {"draft_excess_m": "%.1f" % (float(r.get("draft_excess_m", 0.0)))})) if cav \
+					else I18n.f("{su_frac}% of limit", {"su_frac": "%.0f" % ((su_frac * 100.0))})
+			su_sub = I18n.f("{s_max} m limit · crest {crest_abs} m abs", {"s_max": "%.1f" % s_max, "crest_abs": "%.1f" % crest_abs})
 		elif regime == "lift_exceeded":
 			su_tone = "bad"
-			su_sub = "%.1f m lift · %.1f m abs: air comes out" % [float(r.get("lift_m", 0.0)), crest_abs]
+			su_sub = I18n.f("{lift_m} m lift · {crest_abs} m abs: air comes out", {"lift_m": "%.1f" % (float(r.get("lift_m", 0.0))), "crest_abs": "%.1f" % crest_abs})
 		tiles.append({"key": "suction", "label": "Suction at runner", "value": "%.1f" % suction, "unit": "m",
 			"sub": su_sub, "frac": su_frac, "bar_text": su_bar, "tone": su_tone,
 			"tip": ("The draft pipe below the runner pulls its outlet under atmospheric pressure "
@@ -3512,7 +3477,7 @@ func _refresh_stat_deck() -> void:
 	var s_bar := ""
 	if nozzle and rpm > 0.5:
 		var runaway := rpm / PeltonPhysics.SPEED_RATIO_OPT
-		s_sub = "%.0f rpm at runaway" % runaway
+		s_sub = I18n.f("{runaway} rpm at runaway", {"runaway": "%.0f" % runaway})
 		s_frac = PeltonPhysics.SPEED_RATIO_OPT
 		s_bar = "matched load"
 	elif rpm > 0.5:
@@ -3530,12 +3495,12 @@ func _refresh_stat_deck() -> void:
 	var p2_frac := NAN
 	var p2_bar := ""
 	var p2_tone := "accent" if flowing and power > 0.5 else idle
-	var p2_sub := "%s in the water · η %.0f%%" % [_fmt_watts(pe), eta * 100.0]
+	var p2_sub := I18n.f("{pe} in the water · η {eta}%", {"pe": _fmt_watts(pe), "eta": "%.0f" % (eta * 100.0)})
 	if pe <= 1e-6:
 		p2_sub = "no water power yet"
 	if nameplate > 0.0:
 		p2_frac = power / nameplate
-		p2_bar = "%.0f%% of %s" % [p2_frac * 100.0, _fmt_watts(nameplate)]
+		p2_bar = I18n.f("{p2_frac}% of {nameplate}", {"p2_frac": "%.0f" % (p2_frac * 100.0), "nameplate": _fmt_watts(nameplate)})
 		if flowing and power >= nameplate * 0.98:
 			p2_tone = "warn"
 			p2_bar = "generator-capped"
@@ -3560,9 +3525,7 @@ func _refresh_stat_deck() -> void:
 		var pump := str(_last_sim_specs.get("siphon_prime_mode", "overflow")) == "pump"
 		var lvl_now := float(_pond_context().get("level_m", NAN))
 		if regime == "broken":
-			ins = "Broken: the pond fell to the dip tube's mouth at %.2f m and the siphon sucked air. Extend the dip tube to run lower, or wait for the pond to refill to %.2f m." % [
-					float(r.get("break_level_m", float(_break_spin.value) if _break_spin != null else 0.0)),
-					float(r.get("prime_level_m", float(_start_spin.value) if _start_spin != null else 0.0))]
+			ins = I18n.f("Broken: the pond fell to the dip tube's mouth at {break_level_m} m and the siphon sucked air. Extend the dip tube to run lower, or wait for the pond to refill to {prime_level_m} m.", {"break_level_m": "%.2f" % (float(r.get("break_level_m", float(_break_spin.value) if _break_spin != null else 0.0))), "prime_level_m": "%.2f" % (float(r.get("prime_level_m", float(_start_spin.value) if _start_spin != null else 0.0)))})
 			ins_tone = "bad"
 		elif regime == "no_head":
 			ins = "The draft exit is not below the pond — there is no head to drive the siphon. Trace the exit further downhill."
@@ -3573,18 +3536,15 @@ func _refresh_stat_deck() -> void:
 			var prime_now := float(r.get("prime_level_m", float(_start_spin.value) if _start_spin != null else 0.0))
 			var rim_now := float(_pond_context().get("rim_m", NAN))
 			if not is_nan(rim_now) and prime_now > rim_now - 0.02:
-				ins = "The crest at %.2f m stands ABOVE the pond's rim at %.2f m — the pond would spill before it reached it, so an overflow prime can never happen here. Switch Priming to a vacuum pump (or lower the turbine below the rim)." % [prime_now, rim_now]
+				ins = I18n.f("The crest at {prime_now} m stands ABOVE the pond's rim at {rim_now} m — the pond would spill before it reached it, so an overflow prime can never happen here. Switch Priming to a vacuum pump (or lower the turbine below the rim).", {"prime_now": "%.2f" % prime_now, "rim_now": "%.2f" % rim_now})
 				ins_tone = "bad"
 			else:
-				ins = "Not primed: the pond must rise to the crest at %.2f m%s to spill into the draft pipe — or switch Priming to a vacuum pump and it runs once the dip tube is under water." % [
-						prime_now, ("" if is_nan(lvl_now) else " (it is at %.2f)" % lvl_now)]
+				ins = I18n.f("Not primed: the pond must rise to the crest at {prime_now} m{lvl_now} to spill into the draft pipe — or switch Priming to a vacuum pump and it runs once the dip tube is under water.", {"prime_now": "%.2f" % prime_now, "lvl_now": ("" if is_nan(lvl_now) else " (it is at %.2f)" % lvl_now)})
 	elif not penstock and regime == "lift_exceeded":
-		ins = "Lift too high: the crest sits %.1f m above the pond and the air there is at %.1f m absolute — the column lets go. Lower the turbine or raise the pond." % [
-				float(r.get("lift_m", 0.0)), float(r.get("crest_abs_m", 0.0))]
+		ins = I18n.f("Lift too high: the crest sits {lift_m} m above the pond and the air there is at {crest_abs_m} m absolute — the column lets go. Lower the turbine or raise the pond.", {"lift_m": "%.1f" % (float(r.get("lift_m", 0.0))), "crest_abs_m": "%.1f" % (float(r.get("crest_abs_m", 0.0)))})
 		ins_tone = "bad"
 	elif not penstock and bool(r.get("cavitating", false)):
-		ins = "Suction-limited: the runner's outlet is at vapour pressure. The bottom %.1f m of the draft pipe does nothing — the useful exit is %.1f m below the runner; the rest only adds pipe." % [
-				float(r.get("draft_excess_m", 0.0)), float(r.get("useful_draft_m", 0.0))]
+		ins = I18n.f("Suction-limited: the runner's outlet is at vapour pressure. The bottom {draft_excess_m} m of the draft pipe does nothing — the useful exit is {useful_draft_m} m below the runner; the rest only adds pipe.", {"draft_excess_m": "%.1f" % (float(r.get("draft_excess_m", 0.0))), "useful_draft_m": "%.1f" % (float(r.get("useful_draft_m", 0.0)))})
 		ins_tone = "warn"
 	elif penstock and gross <= 0.05:
 		ins = "No head: the turbine sits level with or above its source. Lower the turbine or tap water higher up — every metre of drop is 1.42 psi at the nozzle."
@@ -3596,23 +3556,21 @@ func _refresh_stat_deck() -> void:
 		var noz_n2 := int(_nozzle_count_spin.value) if _nozzle_count_spin != null else 1
 		var demand2 := PeltonPhysics.nozzle_flow_m3s(maxf(gross - loss, 0.0),
 				maxf(noz_d2, 0.5) / 1000.0, maxi(noz_n2, 1)) * 1000.0
-		ins = "Source-limited: the source runs %s L/s but the %d × %.1f mm jet could pass %s L/s — only %.1f of %.1f m head turns into jet speed." % [
-				_fmt_lps(q), maxi(noz_n2, 1), noz_d2, _fmt_lps(demand2), net, gross]
+		ins = I18n.f("Source-limited: the source runs {q} L/s but the {noz_n2} × {noz_d2} mm jet could pass {demand2} L/s — only {net} of {gross} m head turns into jet speed.", {"q": _fmt_lps(q), "noz_n2": "%d" % maxi(noz_n2, 1), "noz_d2": "%.1f" % noz_d2, "demand2": _fmt_lps(demand2), "net": "%.1f" % net, "gross": "%.1f" % gross})
 		if _fit_nozzle_mm > 0.0:
-			ins += " A %.1f mm nozzle puts the full head behind the water you have." % _fit_nozzle_mm
+			ins += I18n.f(" A {fit_nozzle_mm} mm nozzle puts the full head behind the water you have.", {"fit_nozzle_mm": "%.1f" % _fit_nozzle_mm})
 		ins_tone = "warn"
 	elif gross > 0.05 and loss / gross > 0.30:
 		if nozzle:
-			ins = "Pipe-limited: friction takes %.0f%% of the head before the nozzle sees it (loss ∝ Q²). A fatter pipe or a shorter run puts more pressure at the jet." % loss_pct
+			ins = I18n.f("Pipe-limited: friction takes {loss_pct}% of the head before the nozzle sees it (loss ∝ Q²). A fatter pipe or a shorter run puts more pressure at the jet.", {"loss_pct": "%.0f" % loss_pct})
 		else:
-			ins = "Pipe-limited: friction in the dip tube and draft pipe takes %.0f%% of the head before the runner sees it (loss ∝ Q²). A fatter or shorter pipe leaves more for the runner." % loss_pct
+			ins = I18n.f("Pipe-limited: friction in the dip tube and draft pipe takes {loss_pct}% of the head before the runner sees it (loss ∝ Q²). A fatter or shorter pipe leaves more for the runner.", {"loss_pct": "%.0f" % loss_pct})
 		ins_tone = "warn"
 	elif band.size() == 2 and gross > 0.05 and gross < float(band[0]) * 0.95:
-		ins = "%.1f m head is under this turbine's %.0f–%.0f m band — the jet is too slow for the buckets. Find more drop, or pick a low-head machine." % [
-				gross, float(band[0]), float(band[1])]
+		ins = I18n.f("{gross} m head is under this turbine's {band}–{band_2} m band — the jet is too slow for the buckets. Find more drop, or pick a low-head machine.", {"gross": "%.1f" % gross, "band": "%.0f" % float(band[0]), "band_2": "%.0f" % float(band[1])})
 		ins_tone = "warn"
 	elif nameplate > 0.0 and flowing and power >= nameplate * 0.98:
-		ins = "Generator-capped at the %.0f W nameplate: the water could give more. A smaller nozzle saves water for the dry months at the same output." % nameplate
+		ins = I18n.f("Generator-capped at the {nameplate} W nameplate: the water could give more. A smaller nozzle saves water for the dry months at the same output.", {"nameplate": "%.0f" % nameplate})
 		ins_tone = "ok"
 	elif nozzle:
 		ins = "Nozzle-governed: more head → a faster jet (v ∝ √h) → more flow through the same jet → power ∝ h^1.5. A bigger jet buys flow until the source or the pipe runs out."
@@ -3621,8 +3579,7 @@ func _refresh_stat_deck() -> void:
 		ins = "Flow-governed: P = η·ρ·g·Q·h_net — more flow or more net head, linearly. Friction grows with Q², so a fatter pipe pays off fastest at high flow."
 		ins_tone = "ok"
 	else:
-		ins = "Siphoning: %.1f m gross, the runner sees %.1f m after %.1f m of pipe and exit losses. A lower exit adds head until the suction limit (%.1f m) caps it; the pond draws down to the dip mouth." % [
-				gross, float(r.get("turbine_head_m", net)), loss, float(r.get("suction_max_m", 0.0))]
+		ins = I18n.f("Siphoning: {gross} m gross, the runner sees {turbine_head_m} m after {loss} m of pipe and exit losses. A lower exit adds head until the suction limit ({suction_max_m} m) caps it; the pond draws down to the dip mouth.", {"gross": "%.1f" % gross, "turbine_head_m": "%.1f" % (float(r.get("turbine_head_m", net))), "loss": "%.1f" % loss, "suction_max_m": "%.1f" % (float(r.get("suction_max_m", 0.0)))})
 		ins_tone = "ok"
 	_deck.call("set_insight", ins, ins_tone)
 	_deck.call("set_sensitivity", _sens_text)
@@ -4591,16 +4548,16 @@ func _draw_preview() -> void:
 			var c1 := _pv_to_screen_centered(a1 - 0.5, c1_elev, along_mid)
 			ElevationCrossSection.draw_outflow_streaks(_preview, c0, c1, q_lps, primed, _flow_phase)
 			if not is_nan(out_inv):
-				var lbl := "↓ culvert → outlet %.1f m" % out_inv
+				var lbl := I18n.f("↓ culvert → outlet {out_inv} m", {"out_inv": "%.1f" % out_inv})
 				var lp := c0.lerp(c1, 0.5) + Vector2(8, 0)
 				lp.y = clampf(lp.y, origin.y + 20, origin.y + size.y - 8)
-				_preview.draw_string(ThemeDB.fallback_font, lp, lbl,
+				_preview.draw_string(ThemeDB.fallback_font, lp, I18n.t(lbl),
 						HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.85, 0.65, 0.25, 0.95))
 	elif not is_nan(out_inv):
 		var c_lbl := _pv_to_screen_centered(a1 - 0.5, out_inv, along_mid)
 		c_lbl.y = clampf(c_lbl.y, origin.y + 20, origin.y + size.y - 8)
 		_preview.draw_string(ThemeDB.fallback_font, c_lbl + Vector2(8, 0),
-				"↓ culvert → outlet %.1f m" % out_inv,
+				I18n.f("↓ culvert → outlet {out_inv} m", {"out_inv": "%.1f" % out_inv}),
 				HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.85, 0.65, 0.25, 0.95))
 
 	_draw_routed_penstock(along_mid, origin, size, q_lps, flowing)
@@ -4616,7 +4573,7 @@ func _draw_preview() -> void:
 	var caption := str(pond.get("label", ""))
 	if caption.is_empty():
 		caption = "Stream intake" if _kind_has_penstock() else "Bind a pond for a site CT slice"
-	_preview.draw_string(ThemeDB.fallback_font, origin + Vector2(8, 16), caption,
+	_preview.draw_string(ThemeDB.fallback_font, origin + Vector2(8, 16), I18n.t(caption),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, 12, C_MUTED)
 
 
@@ -4642,19 +4599,19 @@ func _draw_siphon_gauges(mx: float, module_m: float, break_m: float, out_inv: fl
 		_preview.draw_circle(_crest_px, 5.0, cc)
 		_preview.draw_arc(_crest_px, 8.0, 0.0, TAU, 20, Color(cc.r, cc.g, cc.b, 0.45), 1.2)
 		var lift := float(r.get("lift_m", maxf(module_m - float(_pond_context().get("level_m", module_m)), 0.0)))
-		var ctxt := "crest · lift %.1f m" % lift
+		var ctxt := I18n.f("crest · lift {lift} m", {"lift": "%.1f" % lift})
 		if flowing or regime == "lift_exceeded":
-			ctxt += " · %.1f m abs" % float(r.get("crest_abs_m", 0.0))
+			ctxt += I18n.f(" · {crest_abs_m} m abs", {"crest_abs_m": "%.1f" % (float(r.get("crest_abs_m", 0.0)))})
 		# Above-left of the handle; the suction gauge's text goes below-right.
 		var cw := fnt.get_string_size(ctxt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x
 		var cpos := _crest_px + Vector2(-cw - 10.0, -8.0)
 		cpos.x = maxf(cpos.x, origin.x + 4.0)
-		_preview.draw_string(fnt, cpos, ctxt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, cc)
+		_preview.draw_string(fnt, cpos, I18n.t(ctxt), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, cc)
 	# Dip mouth label.
 	var mouth := _pv_to_screen_centered(mx, break_m, along_mid)
 	if mouth.y > lo_y and mouth.y < hi_y:
 		var mw := fnt.get_string_size("dip mouth · break", HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x
-		_preview.draw_string(fnt, mouth + Vector2(-mw - 10.0, 4.0), "dip mouth · break",
+		_preview.draw_string(fnt, mouth + Vector2(-mw - 10.0, 4.0), I18n.t("dip mouth · break"),
 				HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1.0, 0.55, 0.45, 0.9))
 	if is_nan(out_inv):
 		return
@@ -4684,9 +4641,9 @@ func _draw_siphon_gauges(mx: float, module_m: float, break_m: float, out_inv: fl
 	var ec := Color(0.85, 0.65, 0.25, 0.95)
 	var dia := PackedVector2Array([ex + Vector2(0, -7), ex + Vector2(7, 0), ex + Vector2(0, 7), ex + Vector2(-7, 0)])
 	_preview.draw_colored_polygon(dia, ec)
-	var etxt := "draft exit %.1f m · %.0f m out%s" % [exit_elev, absf(exit_along - mx), " (off frame)" if ex_clamped else ""]
+	var etxt := I18n.f("draft exit {exit_elev} m · {mx} m out{ex_clamped}", {"exit_elev": "%.1f" % exit_elev, "mx": "%.0f" % absf(exit_along - mx), "ex_clamped": " (off frame)" if ex_clamped else ""})
 	var ew := fnt.get_string_size(etxt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x
-	_preview.draw_string(fnt, ex + Vector2(-ew * 0.5, 20.0), etxt,
+	_preview.draw_string(fnt, ex + Vector2(-ew * 0.5, 20.0), I18n.t(etxt),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, 11, ec)
 	# Suction gauge: a bar from the runner down to the exit, filled to the
 	# suction the draft demands, with the cavitation limit ticked.
@@ -4711,7 +4668,7 @@ func _draw_siphon_gauges(mx: float, module_m: float, break_m: float, out_inv: fl
 	var lim := _pv_to_screen_centered(mx, module_m - useful, along_mid).y
 	if lim > top and lim < bot:
 		_preview.draw_line(Vector2(gx - 7.0, lim), Vector2(gx + 7.0, lim), Color(1.0, 0.95, 0.85, 0.95), 2.0)
-		_preview.draw_string(fnt, Vector2(gx + 10.0, lim + 4.0), "suction limit",
+		_preview.draw_string(fnt, Vector2(gx + 10.0, lim + 4.0), I18n.t("suction limit"),
 				HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1.0, 0.95, 0.85, 0.9))
 		if cav:
 			# Hatch the wasted part of the draft.
@@ -4725,7 +4682,7 @@ func _draw_siphon_gauges(mx: float, module_m: float, break_m: float, out_inv: fl
 	if lim > top and lim < bot and absf(ty - (lim + 4.0)) < 14.0:
 		ty = minf(lim + 18.0, hi_y)
 	_preview.draw_string(fnt, Vector2(gx + 10.0, ty),
-			"suction %.1f / %.1f m%s" % [suction, s_max, " · CAVITATING" if cav else ""],
+			I18n.f("suction {suction} / {s_max} m{cav}", {"suction": "%.1f" % suction, "s_max": "%.1f" % s_max, "cav": " · CAVITATING" if cav else ""}),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, 11, col)
 
 
@@ -4815,15 +4772,15 @@ func _draw_routed_penstock(along_mid: float, origin: Vector2, size: Vector2,
 	var run := float(conn.get("route_length_m", 0.0))
 	var inv_in := float(conn.get("invert_in_m", NAN))
 	var inv_out := float(conn.get("invert_out_m", NAN))
-	var txt := "%s poly" % PipeKit.size_label(sz_in)
+	var txt := I18n.f("{sz_in} poly", {"sz_in": PipeKit.size_label(sz_in)})
 	if run > 0.5:
-		txt += " · %.0f m run" % run
+		txt += I18n.f(" · {run} m run", {"run": "%.0f" % run})
 	if not (is_nan(inv_in) or is_nan(inv_out)):
-		txt += " · %.1f m drop" % absf(inv_in - inv_out)
+		txt += I18n.f(" · {inv_out} m drop", {"inv_out": "%.1f" % absf(inv_in - inv_out)})
 	var lp := mid + Vector2(8.0, -8.0)
 	lp.x = clampf(lp.x, origin.x + 6.0, origin.x + size.x - 180.0)
 	lp.y = clampf(lp.y, origin.y + 30.0, origin.y + size.y - 8.0)
-	_preview.draw_string(ThemeDB.fallback_font, lp, txt,
+	_preview.draw_string(ThemeDB.fallback_font, lp, I18n.t(txt),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.72, 0.86, 1.0, 0.95))
 	return true
 
@@ -4877,16 +4834,16 @@ func _draw_penstock_gizmo(module_along: float, module_elev: float,
 		# Report the SECTION run in metres (the honest measured 3D run is
 		# stamped by the conduit rebuild once the route commits).
 		var run_m := absf(_penstock_ghost_along - module_along)
-		var lbl := "intake %.1f m up · run ≈ %.0f m" % [rise, maxf(run_m, 0.0)] if ok \
+		var lbl := I18n.f("intake {rise} m up · run ≈ {run_m} m", {"rise": "%.1f" % rise, "run_m": "%.0f" % maxf(run_m, 0.0)}) if ok \
 				else "source must be ABOVE the turbine"
 		var lp := end_pt + Vector2(10.0, -10.0)
 		lp.x = clampf(lp.x, origin.x + 6.0, origin.x + size.x - 190.0)
 		lp.y = clampf(lp.y, origin.y + 18.0, origin.y + size.y - 8.0)
-		_preview.draw_string(ThemeDB.fallback_font, lp, lbl,
+		_preview.draw_string(ThemeDB.fallback_font, lp, I18n.t(lbl),
 				HORIZONTAL_ALIGNMENT_LEFT, -1, 12, col)
 	else:
 		_preview.draw_string(ThemeDB.fallback_font, g + Vector2(14.0, -12.0),
-				"drag to the water source", HORIZONTAL_ALIGNMENT_LEFT, -1, 11,
+				I18n.t("drag to the water source"), HORIZONTAL_ALIGNMENT_LEFT, -1, 11,
 				Color(1.0, 0.86, 0.45, 0.9))
 
 
@@ -4950,12 +4907,12 @@ func _draw_runoff_inflow(bank_along: float, bank_ground: float, level_m: float,
 	# Splash tick + label at the waterline.
 	var land := _pv_to_screen_centered(bank_along + sign_in * 0.35, land_elev, along_mid)
 	_preview.draw_arc(land, 4.0, PI, TAU, 8, col, 1.5, true)
-	var lbl := "≈ %.2f L/s in" % q_lps if q_lps < 10.0 else "≈ %.0f L/s in" % q_lps
+	var lbl := I18n.f("≈ {q_lps} L/s in", {"q_lps": "%.2f" % q_lps}) if q_lps < 10.0 else I18n.f("≈ {q_lps} L/s in", {"q_lps": "%.0f" % q_lps})
 	var lp := _pv_to_screen_centered(bank_along, top_elev, along_mid) + Vector2(
 			6.0 if uphill_left else -70.0, -4.0)
 	lp.x = clampf(lp.x, origin.x + 4, origin.x + size.x - 74)
 	lp.y = clampf(lp.y, origin.y + 14, origin.y + size.y - 6)
-	_preview.draw_string(ThemeDB.fallback_font, lp, lbl,
+	_preview.draw_string(ThemeDB.fallback_font, lp, I18n.t(lbl),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.6, 0.85, 1.0, 0.95))
 
 
@@ -5117,7 +5074,7 @@ func _draw_penstock_glyph(mx: float, intake_elev: float, intake_from_along: floa
 		h_net = intake_elev - ph_elev
 	var lp := knee.lerp(ph, 0.5) + Vector2(8, 0)
 	lp.y = clampf(lp.y, origin.y + 20, origin.y + size.y - 8)
-	_preview.draw_string(ThemeDB.fallback_font, lp, "penstock · net %.1f m" % h_net,
+	_preview.draw_string(ThemeDB.fallback_font, lp, I18n.f("penstock · net {h_net} m", {"h_net": "%.1f" % h_net}),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.85, 0.65, 0.25, 0.95))
 
 

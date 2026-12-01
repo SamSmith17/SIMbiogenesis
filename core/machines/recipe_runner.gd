@@ -90,7 +90,7 @@ static func begin_run(specs: Dictionary, abs_hours: float, recipe: Dictionary = 
 	if bool(r.get("require_confirm_start", false)):
 		_enter_chore_wait(specs, abs_hours, {
 			"id": "_start",
-			"label": "Confirm start: %s" % str(r.get("label", "recipe")),
+			"label": I18n.f("Confirm start: {label}", {"label": str(r.get("label", "recipe"))}),
 			"chore_hours": 0.0,
 			"require_confirm": true,
 		})

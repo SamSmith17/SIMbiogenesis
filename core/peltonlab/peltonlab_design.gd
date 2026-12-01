@@ -719,64 +719,64 @@ static func _checks(d: Dictionary) -> Array:
 	# --- the runner's proportions
 	var m := float(rules["m"])
 	if m < 6.0:
-		_check(out, "warn", "Jet ratio PCD/d = %.1f — the wheel is small for this jet (aim for 10 or more; Thake)." % m)
+		_check(out, "warn", I18n.f("Jet ratio PCD/d = {m} — the wheel is small for this jet (aim for 10 or more; Thake).", {"m": "%.1f" % m}))
 	else:
-		_check(out, "ok", "Jet ratio PCD/d = %.1f." % m)
+		_check(out, "ok", I18n.f("Jet ratio PCD/d = {m}.", {"m": "%.1f" % m}))
 	var b := float(rules["b_ratio"])
 	if b < 2.8:
-		_check(out, "warn", "The jet (%.0f mm) is wide for %.0f mm cups (B/d %.2f) — water spills over the rims. A jet of %.0f mm suits them." % [jd, float(rn["cup_w_mm"]), b, float(rules["best_jet_mm"])])
+		_check(out, "warn", I18n.f("The jet ({jd} mm) is wide for {cup_w_mm} mm cups (B/d {b}) — water spills over the rims. A jet of {best_jet_mm} mm suits them.", {"jd": "%.0f" % jd, "cup_w_mm": "%.0f" % float(rn["cup_w_mm"]), "b": "%.2f" % b, "best_jet_mm": "%.0f" % float(rules["best_jet_mm"])}))
 	elif b > 4.0:
-		_check(out, "info", "The cups are big for a %.0f mm jet (B/d %.2f): more weight and windage than it needs." % [jd, b])
+		_check(out, "info", I18n.f("The cups are big for a {jd} mm jet (B/d {b}): more weight and windage than it needs.", {"jd": "%.0f" % jd, "b": "%.2f" % b}))
 	else:
-		_check(out, "ok", "Cup width / jet = %.2f (3.1–3.4 is the textbook proportion)." % b)
+		_check(out, "ok", I18n.f("Cup width / jet = {b} (3.1–3.4 is the textbook proportion).", {"b": "%.2f" % b}))
 	var z_opt := float(rules["z_opt"])
 	if z > int(rules["max_cups"]):
-		_check(out, "error", "%d cups do not fit: their tabs collide (at most %d on this wheel)." % [z, int(rules["max_cups"])])
+		_check(out, "error", I18n.f("{z} cups do not fit: their tabs collide (at most {max_cups} on this wheel).", {"z": "%d" % z, "max_cups": "%d" % int(rules["max_cups"])}))
 	elif float(z) < z_opt - 2.0:
-		_check(out, "warn", "%d cups — some of the jet slips between them (about %d suit this jet ratio: 15 + m/2)." % [z, int(round(z_opt))])
+		_check(out, "warn", I18n.f("{z} cups — some of the jet slips between them (about {z_opt} suit this jet ratio: 15 + m/2).", {"z": "%d" % z, "z_opt": "%d" % (int(round(z_opt)))}))
 	elif float(z) > z_opt + 4.0:
-		_check(out, "info", "%d cups — more than the %d the jet ratio needs; they add weight and windage." % [z, int(round(z_opt))])
+		_check(out, "info", I18n.f("{z} cups — more than the {z_opt} the jet ratio needs; they add weight and windage.", {"z": "%d" % z, "z_opt": "%d" % (int(round(z_opt)))}))
 	else:
-		_check(out, "ok", "%d cups (the 15 + m/2 rule says %d)." % [z, int(round(z_opt))])
+		_check(out, "ok", I18n.f("{z} cups (the 15 + m/2 rule says {z_opt}).", {"z": "%d" % z, "z_opt": "%d" % (int(round(z_opt)))}))
 	# --- the rotor
 	var hole_c := float(PeltonLabParts.bolt(str(s["runner"]["cup_bolt"]))["hole"])
 	var outer_bolt := float((rn["bolt_radii_mm"] as Array).max())
 	var inner_bolt := float((rn["bolt_radii_mm"] as Array).min())
 	if float(ro["disc_r_mm"]) < outer_bolt + 1.5 * hole_c:
-		_check(out, "error", "The discs (Ø %.0f mm) do not reach past the cup bolts — at least Ø %.0f mm." % [float(ro["disc_r_mm"]) * 2.0, 2.0 * (outer_bolt + 1.5 * hole_c)])
+		_check(out, "error", I18n.f("The discs (Ø {disc_r_mm} mm) do not reach past the cup bolts — at least Ø {hole_c} mm.", {"disc_r_mm": "%.0f" % (float(ro["disc_r_mm"]) * 2.0), "hole_c": "%.0f" % (2.0 * (outer_bolt + 1.5 * hole_c))}))
 	elif float(ro["disc_r_mm"]) > float(rn["bowl_root_r_mm"]) + 1.0:
-		_check(out, "error", "The discs (Ø %.0f mm) run into the bowls — at most Ø %.0f mm." % [float(ro["disc_r_mm"]) * 2.0, float(rn["bowl_root_r_mm"]) * 2.0])
+		_check(out, "error", I18n.f("The discs (Ø {disc_r_mm} mm) run into the bowls — at most Ø {bowl_root_r_mm} mm.", {"disc_r_mm": "%.0f" % (float(ro["disc_r_mm"]) * 2.0), "bowl_root_r_mm": "%.0f" % (float(rn["bowl_root_r_mm"]) * 2.0)}))
 	# The tab's depth at the bolt stations takes M6 (two bolts: the inner,
 	# shallower station sets it) or M10 (one bolt) at the STL's own size, in
 	# proportion when the cup is scaled.
 	var limit_mm := (6.0 if int(s["runner"]["cup_bolts"]) >= 2 else 10.0) * float(rn["k"])
 	var bolt_d := float(PeltonLabParts.bolt(str(s["runner"]["cup_bolt"]))["d"])
 	if bolt_d > limit_mm * 1.15:
-		_check(out, "warn", "%s bolts are big for these tabs (up to about M%d at this cup size)." % [str(s["runner"]["cup_bolt"]).to_upper(), maxi(3, int(round(limit_mm)))])
+		_check(out, "warn", I18n.f("{cup_bolt} bolts are big for these tabs (up to about M{limit_mm} at this cup size).", {"cup_bolt": str(s["runner"]["cup_bolt"]).to_upper(), "limit_mm": "%d" % (maxi(3, int(round(limit_mm))))}))
 	var boss_r := float(ro["boss_d_mm"]) * 0.5
 	var pcd_r := float(ro["bolt_pcd_mm"]) * 0.5
 	var hole_h := float(ro["bolt_hole_mm"])
 	if pcd_r - hole_h * 0.75 < boss_r + 1.0:
-		_check(out, "error", "The hub bolt circle (Ø %.0f mm) cuts into the hub boss (Ø %.0f mm)." % [pcd_r * 2.0, boss_r * 2.0])
+		_check(out, "error", I18n.f("The hub bolt circle (Ø {pcd_r} mm) cuts into the hub boss (Ø {boss_r} mm).", {"pcd_r": "%.0f" % (pcd_r * 2.0), "boss_r": "%.0f" % (boss_r * 2.0)}))
 	if pcd_r + hole_h * 0.75 > float(ro["spacer_r_mm"]):
-		_check(out, "error", "The hub bolt circle (Ø %.0f mm) is outside the spacer ring under the cup tabs (Ø %.0f mm)." % [pcd_r * 2.0, float(ro["spacer_r_mm"]) * 2.0])
+		_check(out, "error", I18n.f("The hub bolt circle (Ø {pcd_r} mm) is outside the spacer ring under the cup tabs (Ø {spacer_r_mm} mm).", {"pcd_r": "%.0f" % (pcd_r * 2.0), "spacer_r_mm": "%.0f" % (float(ro["spacer_r_mm"]) * 2.0)}))
 	if boss_r > inner_bolt - hole_c:
-		_check(out, "error", "The hub (Ø %.0f mm) is bigger than the space inside the cup tabs." % (boss_r * 2.0))
+		_check(out, "error", I18n.f("The hub (Ø {boss_r} mm) is bigger than the space inside the cup tabs.", {"boss_r": "%.0f" % ((boss_r * 2.0))}))
 	if float(ro["shaft_d_mm"]) + 6.0 > float(ro["boss_d_mm"]):
-		_check(out, "error", "The hub boss is too thin for a %.0f mm shaft." % float(ro["shaft_d_mm"]))
+		_check(out, "error", I18n.f("The hub boss is too thin for a {shaft_d_mm} mm shaft.", {"shaft_d_mm": "%.0f" % float(ro["shaft_d_mm"])}))
 	# --- jets
 	var max_j := int(PeltonLabParts.MAX_JETS[str(s["orientation"])])
 	if int(s["jets"]["count"]) > max_j:
-		_check(out, "warn", "A %s takes at most %d jets." % [str(PeltonLabParts.ORIENTATION_LABELS[s["orientation"]]).to_lower(), max_j])
+		_check(out, "warn", I18n.f("A {orientation} takes at most {max_j} jets.", {"orientation": str(PeltonLabParts.ORIENTATION_LABELS[s["orientation"]]).to_lower(), "max_j": "%d" % max_j}))
 	for j in d["jets"]:
 		if not bool(j["inside"]):
-			_check(out, "error", "The nozzle at %d° sits outside the housing — make the housing bigger." % int(j["deg"]))
+			_check(out, "error", I18n.f("The nozzle at {deg}° sits outside the housing — make the housing bigger.", {"deg": "%d" % int(j["deg"])}))
 	# --- the housing
 	var hsg: Dictionary = d["housing"]
 	if float(hsg["axial_mm"]) < 2.5 * float(rn["cup_w_mm"]):
-		_check(out, "warn", "The housing is narrow (%.0f mm across the shaft for %.0f mm cups) — the leaving water splashes back onto the wheel; 3 × the cup width is the rule of thumb." % [float(hsg["axial_mm"]), float(rn["cup_w_mm"])])
+		_check(out, "warn", I18n.f("The housing is narrow ({axial_mm} mm across the shaft for {cup_w_mm} mm cups) — the leaving water splashes back onto the wheel; 3 × the cup width is the rule of thumb.", {"axial_mm": "%.0f" % float(hsg["axial_mm"]), "cup_w_mm": "%.0f" % float(rn["cup_w_mm"])}))
 	if float(hsg["hy_mm"]) < float(rn["tip_r_mm"]) + 10.0 or float(hsg["hz_mm"]) < float(rn["tip_r_mm"]) + 10.0:
-		_check(out, "error", "The wheel (Ø %.0f mm) does not fit in the housing." % (float(rn["tip_r_mm"]) * 2.0))
+		_check(out, "error", I18n.f("The wheel (Ø {tip_r_mm} mm) does not fit in the housing.", {"tip_r_mm": "%.0f" % ((float(rn["tip_r_mm"]) * 2.0))}))
 	# --- speed, strength, life
 	var omega_run := float(perf["rpm_runaway"]) * TAU / 60.0
 	var fc := float(rn["cup_mass_kg"]) * omega_run * omega_run * float(rn["cg_r_mm"]) * 0.001
@@ -785,29 +785,29 @@ static func _checks(d: Dictionary) -> Array:
 	var sf_bolt := cap / maxf(fc, 1e-6)
 	d["strength"] = {"f_cup_runaway_n": fc, "bolt_sf": sf_bolt}
 	if sf_bolt < 1.5:
-		_check(out, "error", "At runaway (%d rpm) each cup pulls %.0f N — the cup bolts carry it %.1f × over (needs 1.5): bigger or more bolts." % [int(perf["rpm_runaway"]), fc, sf_bolt])
+		_check(out, "error", I18n.f("At runaway ({rpm_runaway} rpm) each cup pulls {fc} N — the cup bolts carry it {sf_bolt} × over (needs 1.5): bigger or more bolts.", {"rpm_runaway": "%d" % int(perf["rpm_runaway"]), "fc": "%.0f" % fc, "sf_bolt": "%.1f" % sf_bolt}))
 	else:
-		_check(out, "ok", "At runaway (%d rpm) each cup pulls %.0f N; the bolts hold %.1f × that." % [int(perf["rpm_runaway"]), fc, sf_bolt])
+		_check(out, "ok", I18n.f("At runaway ({rpm_runaway} rpm) each cup pulls {fc} N; the bolts hold {sf_bolt} × that.", {"rpm_runaway": "%d" % int(perf["rpm_runaway"]), "fc": "%.0f" % fc, "sf_bolt": "%.1f" % sf_bolt}))
 	var k := float(rn["k"])
 	var tab_net := maxf(PeltonLabCup.tab_depth_mm(float(PeltonLabParts.CUP_BOLT_Z_TWO[0])) * k - hole_c, 0.1) * float(rn["tab_w_mm"])
 	var sigma := fc / tab_net
 	var allow := float(PeltonLabParts.cup_material(str(s["runner"]["cup_material"]))["stress_mpa"])
 	d["strength"]["tab_mpa"] = sigma
 	if sigma > allow:
-		_check(out, "error", "The cup tabs would tear at runaway: %.1f MPa through the bolt hole, %s takes %.0f MPa." % [sigma, str(PeltonLabParts.cup_material(str(s["runner"]["cup_material"]))["label"]), allow])
+		_check(out, "error", I18n.f("The cup tabs would tear at runaway: {sigma} MPa through the bolt hole, {label} takes {allow} MPa.", {"sigma": "%.1f" % sigma, "label": str(PeltonLabParts.cup_material(str(s["runner"]["cup_material"]))["label"]), "allow": "%.0f" % allow}))
 	elif sigma > allow * 0.6:
-		_check(out, "warn", "The cup tabs are working hard at runaway (%.1f of %.0f MPa)." % [sigma, allow])
+		_check(out, "warn", I18n.f("The cup tabs are working hard at runaway ({sigma} of {allow} MPa).", {"sigma": "%.1f" % sigma, "allow": "%.0f" % allow}))
 	var disc_t := float(ro["disc_t_mm"])
 	var bearing_stress := fc / (float(n_b) * 2.0 * float(PeltonLabParts.bolt(str(s["runner"]["cup_bolt"]))["d"]) * disc_t)
 	var pm := PeltonLabParts.plate_material(str(s["rotor"]["material"]))
 	if bearing_stress > 1.5 * float(pm["stress_mpa"]):
-		_check(out, "error", "The cup bolts would tear out of %.0f mm %s discs at runaway (%.0f MPa bearing)." % [disc_t, str(pm["label"]).to_lower(), bearing_stress])
+		_check(out, "error", I18n.f("The cup bolts would tear out of {disc_t} mm {label} discs at runaway ({bearing_stress} MPa bearing).", {"disc_t": "%.0f" % disc_t, "label": str(pm["label"]).to_lower(), "bearing_stress": "%.0f" % bearing_stress}))
 	# Hub bolts: the stall torque through the bolt circle.
 	var t_stall := float(perf["t_stall_nm"])
 	var hub_shear := t_stall / maxf(float(s["hub"]["bolts"]) * pcd_r * 0.001, 1e-6)
 	var hub_sf := PeltonLabParts.bolt_shear_n(str(s["hub"]["bolt"])) / maxf(hub_shear, 1e-6)
 	if hub_sf < 1.5:
-		_check(out, "error", "The hub bolts carry the stalled torque (%.0f N·m) only %.1f × over — more or bigger bolts." % [t_stall, hub_sf])
+		_check(out, "error", I18n.f("The hub bolts carry the stalled torque ({t_stall} N·m) only {hub_sf} × over — more or bigger bolts.", {"t_stall": "%.0f" % t_stall, "hub_sf": "%.1f" % hub_sf}))
 	# Shaft: the stalled jet's force and the rotor's weight, as bending at the
 	# worst section, with the stalled torque (Shigley, max-shear).
 	var sh: Dictionary = d["shaft"]
@@ -833,20 +833,20 @@ static func _checks(d: Dictionary) -> Array:
 	var tau := 16.0 / (PI * ds * ds * ds) * sqrt(mmax * mmax + t_stall * t_stall) / 1e6
 	d["strength"]["shaft_mpa"] = tau
 	if tau > PeltonLabParts.SHAFT_TAU_ALLOW_MPA:
-		_check(out, "error", "A %.0f mm shaft is over-stressed (%.0f MPa with the jet stalled; %.0f allowed) — thicker shaft or bearings closer to the wheel." % [float(sh["d_mm"]), tau, PeltonLabParts.SHAFT_TAU_ALLOW_MPA])
+		_check(out, "error", I18n.f("A {d_mm} mm shaft is over-stressed ({tau} MPa with the jet stalled; {shaft_tau_allow_mpa} allowed) — thicker shaft or bearings closer to the wheel.", {"d_mm": "%.0f" % float(sh["d_mm"]), "tau": "%.0f" % tau, "shaft_tau_allow_mpa": "%.0f" % PeltonLabParts.SHAFT_TAU_ALLOW_MPA}))
 	else:
-		_check(out, "ok", "Shaft: %.0f MPa with the jet stalled (%.0f allowed)." % [tau, PeltonLabParts.SHAFT_TAU_ALLOW_MPA])
+		_check(out, "ok", I18n.f("Shaft: {tau} MPa with the jet stalled ({shaft_tau_allow_mpa} allowed).", {"tau": "%.0f" % tau, "shaft_tau_allow_mpa": "%.0f" % PeltonLabParts.SHAFT_TAU_ALLOW_MPA}))
 	var br: Dictionary = sh["bearing"]
 	var p_b := maxf(absf(r1), absf(r2))
 	var l10 := pow(float(br["C_kN"]) * 1000.0 / maxf(p_b, 1.0), 3.0) * 1e6 / (60.0 * maxf(float(perf["rpm"]), 1.0))
 	d["strength"]["l10_h"] = l10
 	d["strength"]["bearing_load_n"] = p_b
 	if l10 < TARGET_L10_H:
-		_check(out, "warn", "The busier bearing (%.0f N) lasts about %s hours — under the %d h a turbine wants." % [p_b, _fmt_int(l10), int(TARGET_L10_H)])
+		_check(out, "warn", I18n.f("The busier bearing ({p_b} N) lasts about {l10} hours — under the {target_l10_h} h a turbine wants.", {"p_b": "%.0f" % p_b, "l10": _fmt_int(l10), "target_l10_h": "%d" % int(TARGET_L10_H)}))
 	else:
-		_check(out, "ok", "Bearings: %s hours (L10) at the design speed." % _fmt_int(minf(l10, 9.9e6)))
+		_check(out, "ok", I18n.f("Bearings: {e6} hours (L10) at the design speed.", {"e6": _fmt_int(minf(l10, 9.9e6))}))
 	if float(perf["rpm_runaway"]) > float(br["max_rpm"]):
-		_check(out, "warn", "Runaway (%d rpm) is past the %s's %d rpm limit." % [int(perf["rpm_runaway"]), str(br["pillow"] if not bool(sh["flange"]) else br["flange"]), int(br["max_rpm"])])
+		_check(out, "warn", I18n.f("Runaway ({rpm_runaway} rpm) is past the {flange}'s {max_rpm} rpm limit.", {"rpm_runaway": "%d" % int(perf["rpm_runaway"]), "flange": str(br["pillow"] if not bool(sh["flange"]) else br["flange"]), "max_rpm": "%d" % int(br["max_rpm"])}))
 	# --- drive + generator
 	var dv: Dictionary = d["drive"]
 	var dtype := str(dv["type"])
@@ -854,38 +854,38 @@ static func _checks(d: Dictionary) -> Array:
 	if dtype == "direct":
 		var cpl: Dictionary = dv["coupler"]
 		if str(s["drive"]["coupler"]) == "jaw" and t_stall > float(cpl["torque_nm"]):
-			_check(out, "warn", "The %s jaw coupler is rated %.0f N·m; the stalled wheel makes %.0f." % [str(cpl["size"]), float(cpl["torque_nm"]), t_stall])
+			_check(out, "warn", I18n.f("The {size} jaw coupler is rated {torque_nm} N·m; the stalled wheel makes {t_stall}.", {"size": str(cpl["size"]), "torque_nm": "%.0f" % float(cpl["torque_nm"]), "t_stall": "%.0f" % t_stall}))
 	else:
 		var dmin := minf(float(dv["d1_mm"]), float(dv["d2_mm"]))
 		if dtype == "vbelt" and dmin < float(PeltonLabParts.DRIVES["vbelt"]["min_d_mm"]):
-			_check(out, "warn", "A %.0f mm V-belt pulley is under the A section's 75 mm minimum — the belt wears fast." % dmin)
+			_check(out, "warn", I18n.f("A {dmin} mm V-belt pulley is under the A section's 75 mm minimum — the belt wears fast.", {"dmin": "%.0f" % dmin}))
 		if dtype != "vbelt":
 			var zmin := mini(int(s["drive"]["driver_teeth"]), int(s["drive"]["driven_teeth"]))
 			var need := int(PeltonLabParts.DRIVES[dtype]["min_teeth"])
 			if zmin < need:
-				_check(out, "warn", "%d teeth is under the %d a %s wants." % [zmin, need, str(PeltonLabParts.DRIVES[dtype]["label"]).to_lower()])
+				_check(out, "warn", I18n.f("{zmin} teeth is under the {need} a {label} wants.", {"zmin": "%d" % zmin, "need": "%d" % need, "label": str(PeltonLabParts.DRIVES[dtype]["label"]).to_lower()}))
 		if dv.has("wrap_deg") and float(dv["wrap_deg"]) < 120.0:
-			_check(out, "warn", "The belt wraps only %.0f° of the small pulley (120° minimum) — longer centres." % float(dv["wrap_deg"]))
+			_check(out, "warn", I18n.f("The belt wraps only {wrap_deg}° of the small pulley (120° minimum) — longer centres.", {"wrap_deg": "%.0f" % float(dv["wrap_deg"])}))
 		var belt_v := PI * float(dv["d1_mm"]) * 0.001 * float(perf["rpm"]) / 60.0
 		if belt_v > 30.0:
-			_check(out, "warn", "The belt runs at %.0f m/s (30 m/s is the limit)." % belt_v)
+			_check(out, "warn", I18n.f("The belt runs at {belt_v} m/s (30 m/s is the limit).", {"belt_v": "%.0f" % belt_v}))
 	var g_rpm := float(perf["gen_rpm"])
 	var rated_rpm := float(gen["rated_rpm"])
 	if g_rpm < 0.5 * rated_rpm:
-		_check(out, "warn", "The generator turns %d rpm — slow for its %d rpm rating; gear it up %.1f : 1." % [int(g_rpm), int(rated_rpm), rated_rpm / maxf(g_rpm, 1.0)])
+		_check(out, "warn", I18n.f("The generator turns {g_rpm} rpm — slow for its {rated_rpm} rpm rating; gear it up {g_rpm_2} : 1.", {"g_rpm": "%d" % int(g_rpm), "rated_rpm": "%d" % int(rated_rpm), "g_rpm_2": "%.1f" % (rated_rpm / maxf(g_rpm, 1.0))}))
 	elif g_rpm > 1.6 * rated_rpm:
-		_check(out, "warn", "The generator turns %d rpm — fast for its %d rpm rating; gear it down." % [int(g_rpm), int(rated_rpm)])
+		_check(out, "warn", I18n.f("The generator turns {g_rpm} rpm — fast for its {rated_rpm} rpm rating; gear it down.", {"g_rpm": "%d" % int(g_rpm), "rated_rpm": "%d" % int(rated_rpm)}))
 	else:
-		_check(out, "ok", "Generator at %d rpm (rated %d), %.0f %% efficient." % [int(g_rpm), int(rated_rpm), float(perf["gen_eff"]) * 100.0])
+		_check(out, "ok", I18n.f("Generator at {g_rpm} rpm (rated {rated_rpm}), {gen_eff} % efficient.", {"g_rpm": "%d" % int(g_rpm), "rated_rpm": "%d" % int(rated_rpm), "gen_eff": "%.0f" % (float(perf["gen_eff"]) * 100.0)}))
 	if float(perf["gen_rpm_runaway"]) > float(gen["max_rpm"]):
-		_check(out, "warn", "With the load lost the generator would reach %d rpm, past its %d rpm limit — fit a dump load." % [int(perf["gen_rpm_runaway"]), int(gen["max_rpm"])])
+		_check(out, "warn", I18n.f("With the load lost the generator would reach {gen_rpm_runaway} rpm, past its {max_rpm} rpm limit — fit a dump load.", {"gen_rpm_runaway": "%d" % int(perf["gen_rpm_runaway"]), "max_rpm": "%d" % int(gen["max_rpm"])}))
 	if not bool(perf["charges"]):
 		if float(gen.get("cut_in_rpm", 0.0)) > 0.0:
-			_check(out, "warn", "The alternator only starts charging from %d rpm; it turns %d." % [int(gen["cut_in_rpm"]), int(g_rpm)])
+			_check(out, "warn", I18n.f("The alternator only starts charging from {cut_in_rpm} rpm; it turns {g_rpm}.", {"cut_in_rpm": "%d" % int(gen["cut_in_rpm"]), "g_rpm": "%d" % int(g_rpm)}))
 		else:
-			_check(out, "warn", "It makes %.1f V open circuit — not enough to charge a %.0f V bank (about %.0f V needed); gear up or pick a higher-voltage generator." % [float(perf["v_oc"]), float(perf["battery_v"]), 1.2 * float(perf["battery_v"])])
+			_check(out, "warn", I18n.f("It makes {v_oc} V open circuit — not enough to charge a {battery_v} V bank (about {battery_v_2} V needed); gear up or pick a higher-voltage generator.", {"v_oc": "%.1f" % float(perf["v_oc"]), "battery_v": "%.0f" % float(perf["battery_v"]), "battery_v_2": "%.0f" % (1.2 * float(perf["battery_v"]))}))
 	if bool(perf["capped"]):
-		_check(out, "info", "The water gives the shaft %.0f W but the generator is rated %.0f W." % [float(perf["p_shaft_w"]) * float(perf["drive_eff"]) * float(perf["gen_eff"]), float(gen["rated_w"])])
+		_check(out, "info", I18n.f("The water gives the shaft {gen_eff} W but the generator is rated {rated_w} W.", {"gen_eff": "%.0f" % (float(perf["p_shaft_w"]) * float(perf["drive_eff"]) * float(perf["gen_eff"])), "rated_w": "%.0f" % float(gen["rated_w"])}))
 	return out
 
 
@@ -930,16 +930,14 @@ static func _bom(d: Dictionary) -> Array:
 	var rows: Array = []
 	var z := int(rn["cups"])
 	var cm := str(s["runner"]["cup_material"])
-	rows.append({"item": "Pelton cup", "qty": z, "spec": "%.0f mm, %s" % [float(rn["cup_w_mm"]), str(PeltonLabParts.cup_material(cm)["label"])],
+	rows.append({"item": "Pelton cup", "qty": z, "spec": I18n.f("{cup_w_mm} mm, {label}", {"cup_w_mm": "%.0f" % float(rn["cup_w_mm"]), "label": str(PeltonLabParts.cup_material(cm)["label"])}),
 		"cost": float(CUP_COST.get(cm, 8.0)) * z, "kg": float(ms["cups"])})
 	var dm := str(s["rotor"]["material"])
-	rows.append({"item": "Rotor disc", "qty": 2, "spec": "Ø %.0f × %.0f mm %s, %d + %d holes" % [float(ro["disc_r_mm"]) * 2.0,
-		float(ro["disc_t_mm"]), str(PeltonLabParts.plate_material(dm)["label"]).to_lower(), z * int(s["runner"]["cup_bolts"]), int(s["hub"]["bolts"])],
+	rows.append({"item": "Rotor disc", "qty": 2, "spec": I18n.f("Ø {disc_r_mm} × {disc_t_mm} mm {label}, {cup_bolts} + {bolts} holes", {"disc_r_mm": "%.0f" % (float(ro["disc_r_mm"]) * 2.0), "disc_t_mm": "%.0f" % float(ro["disc_t_mm"]), "label": str(PeltonLabParts.plate_material(dm)["label"]).to_lower(), "cup_bolts": "%d" % (z * int(s["runner"]["cup_bolts"])), "bolts": "%d" % int(s["hub"]["bolts"])}),
 		"cost": float(ms["discs"]) * float(PLATE_COST_PER_KG.get(dm, 4.0)) + 30.0, "kg": float(ms["discs"])})
-	rows.append({"item": "Spacer ring", "qty": 1, "spec": "Ø %.0f × %.1f mm, %d hub-bolt holes" % [float(ro["spacer_r_mm"]) * 2.0, float(ro["gap_mm"]), int(s["hub"]["bolts"])],
+	rows.append({"item": "Spacer ring", "qty": 1, "spec": I18n.f("Ø {spacer_r_mm} × {gap_mm} mm, {bolts} hub-bolt holes", {"spacer_r_mm": "%.0f" % (float(ro["spacer_r_mm"]) * 2.0), "gap_mm": "%.1f" % float(ro["gap_mm"]), "bolts": "%d" % int(s["hub"]["bolts"])}),
 		"cost": float(ms["spacer"]) * float(PLATE_COST_PER_KG.get(dm, 4.0)) + 10.0, "kg": float(ms["spacer"])})
-	rows.append({"item": "Flanged hub", "qty": 1, "spec": "%.0f mm bore%s, flange Ø %.0f, %d × %s on Ø %.0f" % [float(ro["shaft_d_mm"]),
-		" keyed" if bool(s["hub"]["keyway"]) else "", float(ro["flange_d_mm"]), int(s["hub"]["bolts"]), str(s["hub"]["bolt"]).to_upper(), float(ro["bolt_pcd_mm"])],
+	rows.append({"item": "Flanged hub", "qty": 1, "spec": I18n.f("{shaft_d_mm} mm bore{keyway}, flange Ø {flange_d_mm}, {bolts} × {bolt} on Ø {bolt_pcd_mm}", {"shaft_d_mm": "%.0f" % float(ro["shaft_d_mm"]), "keyway": " keyed" if bool(s["hub"]["keyway"]) else "", "flange_d_mm": "%.0f" % float(ro["flange_d_mm"]), "bolts": "%d" % int(s["hub"]["bolts"]), "bolt": str(s["hub"]["bolt"]).to_upper(), "bolt_pcd_mm": "%.0f" % float(ro["bolt_pcd_mm"])}),
 		"cost": 35.0, "kg": float(ms["hub"])})
 	var cb := str(s["runner"]["cup_bolt"]).to_upper()
 	var stack := float(ro["gap_mm"]) + 2.0 * float(ro["disc_t_mm"])
@@ -951,11 +949,10 @@ static func _bom(d: Dictionary) -> Array:
 		"spec": "%s × %d" % [str(s["hub"]["bolt"]).to_upper(), _bolt_len(hstack, float(PeltonLabParts.bolt(str(s["hub"]["bolt"]))["d"]))],
 		"cost": 0.6 * int(s["hub"]["bolts"]), "kg": 0.02 * int(s["hub"]["bolts"])})
 	var slen := float(sh["x1_mm"]) - float(sh["x0_mm"])
-	rows.append({"item": "Shaft", "qty": 1, "spec": "Ø %.0f × %.0f mm 1045 steel%s" % [float(sh["d_mm"]), slen,
-		", keyway" if bool(sh["key"]) else ""], "cost": 15.0 + slen * 0.02, "kg": float(ms["shaft"])})
+	rows.append({"item": "Shaft", "qty": 1, "spec": I18n.f("Ø {d_mm} × {slen} mm 1045 steel{key}", {"d_mm": "%.0f" % float(sh["d_mm"]), "slen": "%.0f" % slen, "key": ", keyway" if bool(sh["key"]) else ""}), "cost": 15.0 + slen * 0.02, "kg": float(ms["shaft"])})
 	var br: Dictionary = sh["bearing"]
 	var bname := str(br["flange"]) if bool(sh["flange"]) else str(br["pillow"])
-	rows.append({"item": "Bearing", "qty": (sh["bearings_x_mm"] as Array).size(), "spec": "%s (%.0f mm insert)" % [bname, float(br["bore"])],
+	rows.append({"item": "Bearing", "qty": (sh["bearings_x_mm"] as Array).size(), "spec": I18n.f("{bname} ({bore} mm insert)", {"bname": bname, "bore": "%.0f" % float(br["bore"])}),
 		"cost": 14.0 * (sh["bearings_x_mm"] as Array).size(), "kg": 1.1 * (sh["bearings_x_mm"] as Array).size()})
 	var dv: Dictionary = d["drive"]
 	match str(dv["type"]):
@@ -964,20 +961,19 @@ static func _bom(d: Dictionary) -> Array:
 			rows.append({"item": "Coupler", "qty": 1, "spec": "%s %s" % [str(cpl["size"]), str(PeltonLabParts.COUPLERS[str(s["drive"]["coupler"])]["label"]).to_lower()],
 				"cost": 25.0, "kg": 0.4})
 		"vbelt":
-			rows.append({"item": "V-belt pulleys", "qty": 2, "spec": "A section, Ø %.0f + Ø %.0f mm" % [float(dv["d1_mm"]), float(dv["d2_mm"])], "cost": 40.0, "kg": 1.5})
-			rows.append({"item": "V-belt", "qty": 1, "spec": "A section, %.0f mm pitch length" % float(dv["belt_len_mm"]), "cost": 10.0, "kg": 0.2})
+			rows.append({"item": "V-belt pulleys", "qty": 2, "spec": I18n.f("A section, Ø {d1_mm} + Ø {d2_mm} mm", {"d1_mm": "%.0f" % float(dv["d1_mm"]), "d2_mm": "%.0f" % float(dv["d2_mm"])}), "cost": 40.0, "kg": 1.5})
+			rows.append({"item": "V-belt", "qty": 1, "spec": I18n.f("A section, {belt_len_mm} mm pitch length", {"belt_len_mm": "%.0f" % float(dv["belt_len_mm"])}), "cost": 10.0, "kg": 0.2})
 		"timing":
-			rows.append({"item": "Timing pulleys", "qty": 2, "spec": "HTD 5M, %dT + %dT" % [int(s["drive"]["driver_teeth"]), int(s["drive"]["driven_teeth"])], "cost": 45.0, "kg": 0.8})
-			rows.append({"item": "Timing belt", "qty": 1, "spec": "HTD 5M-15, %.0f mm pitch length" % float(dv["belt_len_mm"]), "cost": 15.0, "kg": 0.1})
+			rows.append({"item": "Timing pulleys", "qty": 2, "spec": I18n.f("HTD 5M, {driver_teeth}T + {driven_teeth}T", {"driver_teeth": "%d" % int(s["drive"]["driver_teeth"]), "driven_teeth": "%d" % int(s["drive"]["driven_teeth"])}), "cost": 45.0, "kg": 0.8})
+			rows.append({"item": "Timing belt", "qty": 1, "spec": I18n.f("HTD 5M-15, {belt_len_mm} mm pitch length", {"belt_len_mm": "%.0f" % float(dv["belt_len_mm"])}), "cost": 15.0, "kg": 0.1})
 		"gear":
-			rows.append({"item": "Spur gears", "qty": 2, "spec": "Module %.1f, %dT + %dT" % [float(s["drive"]["module_mm"]), int(s["drive"]["driver_teeth"]), int(s["drive"]["driven_teeth"])], "cost": 60.0, "kg": 1.2})
+			rows.append({"item": "Spur gears", "qty": 2, "spec": I18n.f("Module {module_mm}, {driver_teeth}T + {driven_teeth}T", {"module_mm": "%.1f" % float(s["drive"]["module_mm"]), "driver_teeth": "%d" % int(s["drive"]["driver_teeth"]), "driven_teeth": "%d" % int(s["drive"]["driven_teeth"])}), "cost": 60.0, "kg": 1.2})
 	var gen: Dictionary = d["generator"]["spec"]
 	rows.append({"item": "Generator", "qty": 1, "spec": str(gen["label"]), "cost": float(gen["cost"]), "kg": float(gen["mass_kg"])})
-	rows.append({"item": "Nozzle", "qty": int(s["jets"]["count"]), "spec": "%.0f mm jet" % float(s["jets"]["d_mm"]), "cost": 20.0 * int(s["jets"]["count"]), "kg": 0.4 * int(s["jets"]["count"])})
+	rows.append({"item": "Nozzle", "qty": int(s["jets"]["count"]), "spec": I18n.f("{d_mm} mm jet", {"d_mm": "%.0f" % float(s["jets"]["d_mm"])}), "cost": 20.0 * int(s["jets"]["count"]), "kg": 0.4 * int(s["jets"]["count"])})
 	var hsg: Dictionary = d["housing"]
 	var hm := str(hsg["material"])
-	rows.append({"item": "Housing", "qty": 1, "spec": "%.0f × %.0f × %.0f mm inside, %.0f mm %s%s" % [float(hsg["axial_mm"]), float(hsg["hy_mm"]) * 2.0,
-		float(hsg["hz_mm"]) * 2.0, float(hsg["wall_mm"]), str(PeltonLabParts.plate_material(hm)["label"]).to_lower(), ", acrylic window" if bool(hsg["window"]) else ""],
+	rows.append({"item": "Housing", "qty": 1, "spec": I18n.f("{axial_mm} × {hy_mm} × {hz_mm} mm inside, {wall_mm} mm {label}{window}", {"axial_mm": "%.0f" % float(hsg["axial_mm"]), "hy_mm": "%.0f" % (float(hsg["hy_mm"]) * 2.0), "hz_mm": "%.0f" % (float(hsg["hz_mm"]) * 2.0), "wall_mm": "%.0f" % float(hsg["wall_mm"]), "label": str(PeltonLabParts.plate_material(hm)["label"]).to_lower(), "window": ", acrylic window" if bool(hsg["window"]) else ""}),
 		"cost": float(ms["housing"]) * float(PLATE_COST_PER_KG.get(hm, 4.0)) + 40.0, "kg": float(ms["housing"])})
 	return rows
 

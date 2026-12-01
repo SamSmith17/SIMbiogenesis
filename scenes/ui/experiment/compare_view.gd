@@ -498,7 +498,7 @@ func _show_result(res: Dictionary) -> void:
 	# Notes: start, missing links, coverage, held values.
 	var notes: Array = []
 	if not str(report.get("start_soc_note", "")).is_empty():
-		notes.append("Sims start from %s." % str(report["start_soc_note"]))
+		notes.append(I18n.f("Sims start from {start_soc_note}.", {"start_soc_note": str(report["start_soc_note"])}))
 	for ch in (report.get("missing", {}) as Dictionary):
 		notes.append(str(report["missing"][ch]))
 	if obs != null:
@@ -506,18 +506,17 @@ func _show_result(res: Dictionary) -> void:
 			if obs.has(ch):
 				var cov := obs.coverage(ch)
 				if cov < 0.95:
-					notes.append("%s: real readings cover %s of the span." % [_ch_name(ch), UiText.pct(cov)])
+					notes.append(I18n.f("{ch}: real readings cover {cov} of the span.", {"ch": _ch_name(ch), "cov": UiText.pct(cov)}))
 			if obs.notes.has(ch):
 				notes.append("%s: %s." % [_ch_name(ch), str(obs.notes[ch])])
 	if not sims.is_empty():
 		var s0: ExperimentSeries = sims[0]["series"]
 		if s0.notes.has("aux_kw"):
-			notes.append("Hydro / wind: %s (no real readings linked)." % str(s0.notes["aux_kw"]))
+			notes.append(I18n.f("Hydro / wind: {aux_kw} (no real readings linked).", {"aux_kw": str(s0.notes["aux_kw"])}))
 		var nrules := int(sims[0].get("automation_rules", 0))
 		var nfired := (sims[0].get("automation_log", []) as Array).size()
 		if nrules > 0:
-			notes.append("Model loads start as switched now and follow this world's %s (%s in the span)." % [
-				UiText.count(nrules, "automation"), UiText.count(nfired, "switch", "switches")])
+			notes.append(I18n.f("Model loads start as switched now and follow this world's {nrules} ({nfired} in the span).", {"nrules": UiText.count(nrules, "automation"), "nfired": UiText.count(nfired, "switch", "switches")}))
 		else:
 			notes.append("Model loads are the graph's loads as they are switched now (this world has no automations).")
 	_notes.text = "\n".join(notes)
@@ -580,7 +579,7 @@ func _fill_table(obs: ExperimentSeries, sims: Array) -> void:
 		var txt := "%s → %s" % [_pct(s.value("soc_pct", 0)), _pct(s.value("soc_pct", s.size() - 1))]
 		var tone := UITheme.C_TEXT
 		if not st.is_empty():
-			txt += "  · off by %.0f pts on average" % float(st.get("mae", NAN))
+			txt += I18n.f("  · off by {mae} pts on average", {"mae": "%.0f" % (float(st.get("mae", NAN)))})
 			tone = _verdict_color(str(st.get("verdict", "")))
 		_cell(_table, txt, false, tone)
 	# Time with AC off (sims know; reality only if the inverter's output reads 0).
@@ -639,7 +638,7 @@ func _fill_autos(sims: Array) -> void:
 	var shown := 0
 	for e in lg:
 		if shown >= 40:
-			_cell(_autos, "… and %s more" % UiText.count(lg.size() - shown, "switch", "switches"), false, UITheme.C_TEXT_M)
+			_cell(_autos, I18n.f("… and {shown} more", {"shown": UiText.count(lg.size() - shown, "switch", "switches")}), false, UITheme.C_TEXT_M)
 			for _k in 3:
 				_cell(_autos, "")
 			break
@@ -669,7 +668,7 @@ static func _g14_text(st: Dictionary) -> String:
 	var v := str(st.get("verdict", ""))
 	if is_nan(nm) or is_nan(cv):
 		return str(VERDICT_WORDS.get(v, "—"))
-	return "%s (NMBE %.0f %%, CV %.0f %%)" % [str(VERDICT_WORDS.get(v, v)), nm, cv]
+	return I18n.f("{verdict_words} (NMBE {nm} %, CV {cv} %)", {"verdict_words": str(VERDICT_WORDS.get(v, v)), "nm": "%.0f" % nm, "cv": "%.0f" % cv})
 
 
 static func _rank(v: String) -> int:
@@ -1016,7 +1015,7 @@ func _on_inbox_pressed() -> void:
 	_inbox_items = items
 	for i in items.size():
 		var e: Dictionary = items[i]
-		_inbox_menu.add_item("Import “%s” — %s" % [str(e["name"]), _Inbox.describe(e)], i)
+		_inbox_menu.add_item(I18n.f("Import “{name}” — {e}", {"name": str(e["name"]), "e": _Inbox.describe(e)}), i)
 		_inbox_menu.set_item_tooltip(_inbox_menu.get_item_count() - 1, str(e["note"]))
 	_inbox_menu.add_separator()
 	_inbox_menu.add_item("Discard them all", 9000)
@@ -1038,12 +1037,12 @@ func _on_inbox_item(id: int) -> void:
 	var e: Dictionary = _inbox_items[id]
 	var graph := _Inbox.graph_of(str(e["path"]))
 	if graph.is_empty():
-		_banner.show_alert(AlertBanner.WARN, "“%s” has no usable graph; it was set aside." % str(e["name"]))
+		_banner.show_alert(AlertBanner.WARN, I18n.f("“{name}” has no usable graph; it was set aside.", {"name": str(e["name"])}))
 		_Inbox.archive(str(e["path"]), "discarded")
 		_refresh_inbox_button()
 		return
 	var name := _store.unique_name("AI: " + str(e["name"]))
-	var fid := _store.add_fork(name, graph, "From an AI tool. %s\n%s" % [_Inbox.describe(e), str(e["note"])])
+	var fid := _store.add_fork(name, graph, I18n.f("From an AI tool. {e}\n{note}", {"e": _Inbox.describe(e), "note": str(e["note"])}))
 	_save_store()
 	_Inbox.archive(str(e["path"]))
 	_refresh_inbox_button()
@@ -1051,8 +1050,7 @@ func _on_inbox_item(id: int) -> void:
 	var here := WorldPaths.active_world_id()
 	var other := not str(e["site"]).is_empty() and not here.is_empty() and str(e["site"]) != here
 	_banner.show_alert(AlertBanner.WARN if other else AlertBanner.INFO,
-		"Imported “%s” as B (%s).%s Run A vs B to see it on this world, or Edit B to open it in the graph." % [
-			name, _Inbox.describe(e), " It was designed for another site." if other else ""])
+		I18n.f("Imported “{name}” as B ({e}).{other} Run A vs B to see it on this world, or Edit B to open it in the graph.", {"name": name, "e": _Inbox.describe(e), "other": " It was designed for another site." if other else ""}))
 
 
 func _refresh_inbox_button() -> void:
@@ -1070,7 +1068,7 @@ func _on_new_fork() -> void:
 	_save_store()
 	_refresh_variants(_sel_id(_a_opt), id)
 	_banner.show_alert(AlertBanner.INFO,
-		"Made “%s”. Edit it to change what differs — add an automation, resize the battery, …" % _variant_name(id))
+		I18n.f("Made “{id}”. Edit it to change what differs — add an automation, resize the battery, …", {"id": _variant_name(id)}))
 
 
 func _on_edit_fork() -> void:
@@ -1132,7 +1130,7 @@ func _run_ab(s: PackedFloat64Array) -> void:
 	for pair in [[a, "A"], [b, "B"]]:
 		var g := _variant_graph(str(pair[0]))
 		if g.is_empty():
-			_banner.show_alert(AlertBanner.WARN, "%s has no graph to simulate." % str(pair[1]))
+			_banner.show_alert(AlertBanner.WARN, I18n.f("{pair} has no graph to simulate.", {"pair": str(pair[1])}))
 			return
 		variants.append({"id": str(pair[0]), "label": "%s · %s" % [str(pair[1]), _variant_name(str(pair[0]))], "graph": g})
 	if _ab == null:
@@ -1165,23 +1163,18 @@ func _show_ab_result(res: Dictionary) -> void:
 	var head := ""
 	match str(c["winner"]):
 		"tie":
-			head = "No real difference in %s over %s (A %s, B %s)." % [str(m[1]).to_lower(),
-				UiText.duration(span[1] - span[0]), _fmt_metric(float(c["a"]), unit), _fmt_metric(float(c["b"]), unit)]
+			head = I18n.f("No real difference in {m} over {span} (A {a}, B {b}).", {"m": str(m[1]).to_lower(), "span": UiText.duration(span[1] - span[0]), "a": _fmt_metric(float(c["a"]), unit), "b": _fmt_metric(float(c["b"]), unit)})
 		"a", "b":
 			var w := str(c["winner"]).to_upper()
 			var who: String = str(sims[0 if w == "A" else 1]["label"])
-			head = "%s wins on %s over %s: A %s, B %s (B − A %s%s)." % [who, str(m[1]).to_lower(),
-				UiText.duration(span[1] - span[0]), _fmt_metric(float(c["a"]), unit),
-				_fmt_metric(float(c["b"]), unit), _signed(float(c["delta"]), unit),
-				"" if is_nan(float(c["pct"])) else ", %+.0f %%" % float(c["pct"])]
+			head = I18n.f("{who} wins on {m} over {span}: A {a}, B {b} (B − A {delta}{pct}).", {"who": who, "m": str(m[1]).to_lower(), "span": UiText.duration(span[1] - span[0]), "a": _fmt_metric(float(c["a"]), unit), "b": _fmt_metric(float(c["b"]), unit), "delta": _signed(float(c["delta"]), unit), "pct": "" if is_nan(float(c["pct"])) else ", %+.0f %%" % float(c["pct"])})
 		_:
-			head = "Not enough to compare on %s." % str(m[1]).to_lower()
+			head = I18n.f("Not enough to compare on {m}.", {"m": str(m[1]).to_lower()})
 	_banner.show_alert(AlertBanner.OK if str(c["winner"]) in ["a", "b"] else AlertBanner.INFO, head)
 	var notes: Array = [str((res.get("report", {}) as Dictionary).get("start_soc_note", ""))]
 	for sm in sims:
 		var n := int(sm.get("automation_rules", 0))
-		notes.append("%s: %s, %s in the span." % [str(sm["label"]), UiText.count(n, "automation"),
-			UiText.count((sm.get("automation_log", []) as Array).size(), "switch", "switches")])
+		notes.append(I18n.f("{label}: {value}, {automation_log} in the span.", {"label": str(sm["label"]), "value": UiText.count(n, "automation"), "automation_log": UiText.count((sm.get("automation_log", []) as Array).size(), "switch", "switches")}))
 	notes.append("Same sun, weather and starting battery for both; tanks, water and machines are simulated in each from their levels now (people are not: habitats use their set headcount).")
 	_notes.text = "\n".join(notes)
 	_notes.visible = true
@@ -1368,7 +1361,7 @@ func _fill_ab_resources(sims: Array) -> void:
 static func _tank_text(a: Dictionary) -> String:
 	if a.is_empty():
 		return "—"
-	return "%.0f %% → %.0f %%  (low %.0f %%)" % [float(a["start_pct"]), float(a["end_pct"]), float(a["min_pct"])]
+	return I18n.f("{start_pct} % → {end_pct} %  (low {min_pct} %)", {"start_pct": "%.0f" % float(a["start_pct"]), "end_pct": "%.0f" % float(a["end_pct"]), "min_pct": "%.0f" % float(a["min_pct"])})
 
 
 static func _hours(a: Dictionary, key: String) -> String:
@@ -1390,7 +1383,7 @@ func _fill_ab_autos(sims: Array) -> void:
 		for e in lg:
 			if shown >= 24:
 				_cell(_autos, ["A", "B"][k], false, SIM_COLORS[k])
-				_cell(_autos, "… and %s more" % UiText.count(lg.size() - shown, "switch", "switches"), false, UITheme.C_TEXT_M)
+				_cell(_autos, I18n.f("… and {shown} more", {"shown": UiText.count(lg.size() - shown, "switch", "switches")}), false, UITheme.C_TEXT_M)
 				_cell(_autos, "")
 				_cell(_autos, "")
 				break
@@ -1428,7 +1421,7 @@ static func _signed(v: float, unit: String) -> String:
 		"h":
 			return sgn + UiText.duration(mag)
 		"%":
-			return "%s%.0f pts" % [sgn, mag]
+			return I18n.f("{sgn}{mag} pts", {"sgn": sgn, "mag": "%.0f" % mag})
 		"":
 			return "%s%.2f" % [sgn, mag]
 	return sgn + UiText.num(mag, unit)
@@ -1462,7 +1455,7 @@ func _run_savings(s: PackedFloat64Array) -> void:
 	for pair in [[a, "Reality's setup"], [b, other_word]]:
 		var g := _variant_graph(str(pair[0]))
 		if g.is_empty():
-			_banner.show_alert(AlertBanner.WARN, "%s has no graph to simulate." % str(pair[1]))
+			_banner.show_alert(AlertBanner.WARN, I18n.f("{pair} has no graph to simulate.", {"pair": str(pair[1])}))
 			return
 		variants.append({"id": str(pair[0]), "label": "Sim · %s · %s" % [str(pair[1]), _variant_name(str(pair[0]))],
 			"graph": g})
@@ -1510,25 +1503,20 @@ func _show_savings_result(res: Dictionary) -> void:
 	var tie := absf(saved) < maxf(0.005 * maxf(real_used, est_used), 0.05)
 	if would:
 		if tie:
-			head = "Over %s the change would have made no real difference to the energy used (%s)." % [days, UiText.num(real_used, "kWh")]
+			head = I18n.f("Over {days} the change would have made no real difference to the energy used ({real_used}).", {"days": days, "real_used": UiText.num(real_used, "kWh")})
 		elif saved > 0.0:
-			head = "With the change you would have used %s less over %s (%.0f %%): %s instead of the %s you really used." % [
-				UiText.num(saved, "kWh"), days, -pct, UiText.num(est_used, "kWh"), UiText.num(real_used, "kWh")]
+			head = I18n.f("With the change you would have used {saved} less over {days} ({pct} %): {est_used} instead of the {real_used} you really used.", {"saved": UiText.num(saved, "kWh"), "days": days, "pct": "%.0f" % -pct, "est_used": UiText.num(est_used, "kWh"), "real_used": UiText.num(real_used, "kWh")})
 		else:
-			head = "With the change you would have used %s MORE over %s (+%.0f %%): %s instead of the %s you really used." % [
-				UiText.num(-saved, "kWh"), days, -pct, UiText.num(est_used, "kWh"), UiText.num(real_used, "kWh")]
+			head = I18n.f("With the change you would have used {saved} MORE over {days} (+{pct} %): {est_used} instead of the {real_used} you really used.", {"saved": UiText.num(-saved, "kWh"), "days": days, "pct": "%.0f" % -pct, "est_used": UiText.num(est_used, "kWh"), "real_used": UiText.num(real_used, "kWh")})
 	else:
 		# Did: the estimate is the world WITHOUT the change; reality had it.
 		var did_save := est_used - real_used
 		if tie:
-			head = "Over %s the change made no real difference to the energy used (%s)." % [days, UiText.num(real_used, "kWh")]
+			head = I18n.f("Over {days} the change made no real difference to the energy used ({real_used}).", {"days": days, "real_used": UiText.num(real_used, "kWh")})
 		elif did_save > 0.0:
-			head = "The change saved %s over %s (%.0f %%): you really used %s; without it, an estimated %s." % [
-				UiText.num(did_save, "kWh"), days, 100.0 * did_save / maxf(est_used, 1e-9),
-				UiText.num(real_used, "kWh"), UiText.num(est_used, "kWh")]
+			head = I18n.f("The change saved {did_save} over {days} ({e} %): you really used {real_used}; without it, an estimated {est_used}.", {"did_save": UiText.num(did_save, "kWh"), "days": days, "e": "%.0f" % (100.0 * did_save / maxf(est_used, 1e-9)), "real_used": UiText.num(real_used, "kWh"), "est_used": UiText.num(est_used, "kWh")})
 		else:
-			head = "The change COST %s over %s: you really used %s; without it, an estimated %s." % [
-				UiText.num(-did_save, "kWh"), days, UiText.num(real_used, "kWh"), UiText.num(est_used, "kWh")]
+			head = I18n.f("The change COST {did_save} over {days}: you really used {real_used}; without it, an estimated {est_used}.", {"did_save": UiText.num(-did_save, "kWh"), "days": days, "real_used": UiText.num(real_used, "kWh"), "est_used": UiText.num(est_used, "kWh")})
 	# When the battery, not the loads, limited what was used, the meters
 	# barely move: say where the change really shows (the sims' demand and
 	# AC-off hours — what no meter records).
@@ -1540,9 +1528,7 @@ func _show_savings_result(res: Dictionary) -> void:
 		var off_d := float(e1.get("ac_off_h", 0.0)) - float(e0.get("ac_off_h", 0.0))
 		var less_more := "less" if dem < 0.0 else "more"
 		var other_name := "with the change" if would else "without it"
-		head += "  The loads would have asked for %s %s %s; the battery limited what could be used, so it shows as %s %s with the AC off." % [
-			UiText.num(absf(dem), "kWh"), less_more, other_name, UiText.duration(absf(off_d)),
-			"more time" if off_d > 0.0 else "less time"]
+		head += I18n.f("  The loads would have asked for {dem} {less_more} {other_name}; the battery limited what could be used, so it shows as {off_d} {off_d_2} with the AC off.", {"dem": UiText.num(absf(dem), "kWh"), "less_more": less_more, "other_name": other_name, "off_d": UiText.duration(absf(off_d)), "off_d_2": "more time" if off_d > 0.0 else "less time"})
 	var cal: Dictionary = sims[0].get("calibration", {})
 	var trust := str(cal.get("overall", ""))
 	var lvl := AlertBanner.OK if trust == "good" else (AlertBanner.WARN if trust in ["fair", ""] else AlertBanner.ERROR)
@@ -1555,19 +1541,17 @@ func _show_savings_result(res: Dictionary) -> void:
 		if chs.has(ch):
 			var st: Dictionary = chs[ch]
 			if ch == "soc_pct":
-				parts.append("battery off by %.0f pts on average" % float(st.get("mae", NAN)))
+				parts.append(I18n.f("battery off by {mae} pts on average", {"mae": "%.0f" % (float(st.get("mae", NAN)))}))
 			else:
-				parts.append("%s: NMBE %.0f %%, CV(RMSE) %.0f %%" % [_ch_name(ch).to_lower(),
-					float(st.get("nmbe_pct", NAN)), float(st.get("cvrmse_pct", NAN))])
-	notes.append("How far to trust it: the sim of reality's setup matched reality %s (%s)." % [
-		{"good": "well", "fair": "roughly", "poor": "poorly"}.get(trust, "—"), ", ".join(parts)])
+				parts.append(I18n.f("{ch}: NMBE {nmbe_pct} %, CV(RMSE) {cvrmse_pct} %", {"ch": _ch_name(ch).to_lower(), "nmbe_pct": "%.0f" % (float(st.get("nmbe_pct", NAN))), "cvrmse_pct": "%.0f" % (float(st.get("cvrmse_pct", NAN)))}))
+	notes.append(I18n.f("How far to trust it: the sim of reality's setup matched reality {trust} ({parts}).", {"trust": {"good": "well", "fair": "roughly", "poor": "poorly"}.get(trust, "—"), "parts": ", ".join(parts)}))
 	if not str(report.get("start_soc_note", "")).is_empty():
-		notes.append("Both sims start from %s." % str(report["start_soc_note"]))
+		notes.append(I18n.f("Both sims start from {start_soc_note}.", {"start_soc_note": str(report["start_soc_note"])}))
 	for ch in (report.get("missing", {}) as Dictionary):
 		notes.append(str(report["missing"][ch]))
 	for ch in ["load_kw", "solar_kw", "soc_kwh"]:
 		if obs.has(ch) and obs.coverage(ch) < 0.95:
-			notes.append("%s: real readings cover %s of the span." % [_ch_name(ch), UiText.pct(obs.coverage(ch))])
+			notes.append(I18n.f("{ch}: real readings cover {ch_2} of the span.", {"ch": _ch_name(ch), "ch_2": UiText.pct(obs.coverage(ch))}))
 	_notes.text = "\n".join(notes)
 	_notes.visible = true
 	for ch in _legend.get_children():

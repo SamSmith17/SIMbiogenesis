@@ -536,10 +536,10 @@ func _dist_text(tf: Dictionary, mate: Dictionary) -> String:
 	var s := float(mate.get("s", 0.0)) * 1000.0
 	match anchor:
 		"end":
-			return "%.1f mm from the far end" % s
+			return I18n.f("{value} mm from the far end", {"value": "%.1f" % s})
 		"centre":
-			return "%+.1f mm from the middle" % s
-	return "%.1f mm from the near end" % s
+			return I18n.f("{value} mm from the middle", {"value": "%+.1f" % s})
+	return I18n.f("{value} mm from the near end", {"value": "%.1f" % s})
 
 
 func _target_name(id: String) -> String:
@@ -822,7 +822,7 @@ func refresh_card() -> void:
 				m._push_undo("part.s")
 				GantryLabAssembly.edit_part(m._spec, sel, {"mate": GantryLabMates.snap(tf, cf, mt.merged({"s": v * 0.001}, true), 0.0)})
 				m._queue_rebuild())
-			_row("Distance", ds, "Along the %s, measured from the end you pick; resizing the machine keeps it" % ("shaft" if kind == "shaft" else "slot"))
+			_row("Distance", ds, I18n.f("Along the {kind}, measured from the end you pick; resizing the machine keeps it", {"kind": ("shaft" if kind == "shaft" else "slot")}))
 			var an := OptionButton.new()
 			var anchors := ["start", "centre", "end"]
 			for i in 3:
@@ -1010,7 +1010,7 @@ func hover_text(hit: Dictionary) -> String:
 	var u := _under(id, false)
 	if str(u["mod"]).is_empty():
 		return ""
-	return "%s · %s — click to pick, double-click to open" % [_mod_label(str(u["mod"])), str(hit.get("label", ""))]
+	return I18n.f("{mod} · {label} — click to pick, double-click to open", {"mod": _mod_label(str(u["mod"])), "label": str(hit.get("label", ""))})
 
 
 func _kind_verb(kind: String) -> String:

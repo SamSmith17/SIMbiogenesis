@@ -60,6 +60,10 @@ const CAP_SEGMENTS := 96
 const MESH_CACHE := 700
 const RESELECT_S := 0.35
 const CLICK_PX := 5.0
+## Axis spin (axis_spin_deg_s) is full at this camera range, in body radii
+## above the surface, and gone by AXIS_SPIN_RANGE_OFF, so a close site stays put.
+const AXIS_SPIN_RANGE_FULL := 1.2
+const AXIS_SPIN_RANGE_OFF := 0.25
 
 var max_zoom := 17
 var tile_budget := GlobeQuadtree.DEFAULT_MAX_TILES
@@ -72,6 +76,10 @@ var base_layer := "esri"
 var time_provider: Callable
 ## While a time strip is playing or being dragged, the Sun is read every frame.
 var sun_continuous := false
+## Westward yaw of the orbit point, degrees per second, while the time strip
+## plays (one turn per solar day at 1 h/s). Zero when paused. Eased out as
+## the camera comes down so a close site stays put.
+var axis_spin_deg_s := 0.0
 ## "earth" or "moon": which body sits at the origin, under the camera.
 var _body := "earth"
 ## "moon" or "earth" when the pointer is on the companion, else "".
@@ -628,7 +636,16 @@ func set_overlay(tex: Texture2D, colors: Array, steps: Array, max_value: float,
 		"overlay_steps": st, "overlay_max": max_value, "overlay_mode": mode, "overlay_alpha": alpha,
 		"overlay_offset": offset, "overlay_ramp_lo": ramp_lo, "overlay_ramp_step": ramp_step,
 		"overlay_fade_far": fade_far,
-		"overlay_fade_near": fade_near if fade_near > 0.0 else fade_far * OVERLAY_FADE_RATIO}
+		"overlay_fade_near": fade_near if fade_near > 0.0 else fade_far * OVERLAY_FADE_RATIO,
+		"overlay_level": 0.0}
+	_push_overlay()
+
+
+## Mode 2's threshold (a flood layer's water level, in the layer's units).
+func set_overlay_level(level: float) -> void:
+	if _overlay.is_empty():
+		return
+	_overlay["overlay_level"] = level
 	_push_overlay()
 
 
@@ -916,10 +933,7 @@ func debug_line() -> String:
 	var zmax := 0
 	for k in _selected:
 		zmax = maxi(zmax, k.x)
-	return "centre %.4f, %.4f  alt %.1f km  tilt %.0f  tiles %d (max z %d)  textures %d  pending %d  dl %d  disk %d  failed %d" % [
-		ll[0], ll[1], altitude_km(), cam_tilt, _selected.size(), zmax, _fetcher.texture_count(),
-		_fetcher.pending_count(), int(_fetcher.stats.downloaded), int(_fetcher.stats.from_disk),
-		int(_fetcher.stats.failed)]
+	return I18n.f("centre {ll}, {ll_2}  alt {altitude_km} km  tilt {cam_tilt}  tiles {selected} (max z {zmax})  textures {texture_count}  pending {pending_count}  dl {downloaded}  disk {from_disk}  failed {failed}", {"ll": "%.4f" % ll[0], "ll_2": "%.4f" % ll[1], "altitude_km": "%.1f" % altitude_km(), "cam_tilt": "%.0f" % cam_tilt, "selected": "%d" % _selected.size(), "zmax": "%d" % zmax, "texture_count": "%d" % _fetcher.texture_count(), "pending_count": "%d" % _fetcher.pending_count(), "downloaded": "%d" % int(_fetcher.stats.downloaded), "from_disk": "%d" % int(_fetcher.stats.from_disk), "failed": "%d" % int(_fetcher.stats.failed)})
 
 
 # --- Frame ------------------------------------------------------------------
@@ -996,6 +1010,13 @@ func _step_motion(dt: float) -> void:
 		_target = _target.rotated(_spin_axis, _spin_rate * dt).normalized()
 		_spin_rate *= exp(-dt * 4.0)
 		_cam_dirty = true
+	elif absf(axis_spin_deg_s) > 1e-4 and not _dragging:
+		# Turn the body on its axis under a fixed Sun. A fling's own inertia
+		# (the branch above) owns the view until it dies away.
+		var scale := smoothstep(AXIS_SPIN_RANGE_OFF, AXIS_SPIN_RANGE_FULL, cam_range)
+		if scale > 0.001:
+			_target = _target.rotated(Vector3.UP, deg_to_rad(axis_spin_deg_s) * scale * dt).normalized()
+			_cam_dirty = true
 	if _range_goal > 0.0:
 		var k := 1.0 - exp(-dt * 14.0)
 		var nr := exp(lerpf(log(cam_range), log(_range_goal), k))

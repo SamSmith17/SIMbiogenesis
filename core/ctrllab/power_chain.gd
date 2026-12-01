@@ -191,7 +191,7 @@ static func checks(model: GraphModel, chain: Dictionary, window: Dictionary = {}
 	if not window.is_empty():
 		for iss in (window.get("issues", []) as Array):
 			out.append({"level": "error" if str(iss).contains("exceeds") else "warn", "link": "panels",
-				"text": "Panels: %s." % str(iss),
+				"text": I18n.f("Panels: {iss}.", {"iss": str(iss)}),
 				"why": "The strings' cold-morning Voc must stay under the controller's limit, and their working voltage inside its MPPT window."})
 	var b: Dictionary = chain.get("battery", {})
 	if b.is_empty():
@@ -201,13 +201,13 @@ static func checks(model: GraphModel, chain: Dictionary, window: Dictionary = {}
 	var bat_v := float(bs.get("voltage", 0.0))
 	if sys_v > 0.0 and bat_v > 0.0 and absf(bat_v - sys_v) > sys_v * VOLT_TOL:
 		out.append({"level": "error", "link": "battery",
-			"text": "Battery: %.1f V bank on a %.0f V controller." % [bat_v, sys_v],
+			"text": I18n.f("Battery: {bat_v} V bank on a {sys_v} V controller.", {"bat_v": "%.1f" % bat_v, "sys_v": "%.0f" % sys_v}),
 			"why": "A controller charges one battery voltage; the bank must match its system voltage."})
 	var ch_a := float(cs.get("max_charge_amps", 0.0))
 	var bms_ch := float(bs.get("max_charge_a", 0.0))
 	if ch_a > 0.0 and bms_ch > 0.0 and ch_a > bms_ch * AMP_TOL:
 		out.append({"level": "warn", "link": "battery",
-			"text": "Battery: the controller charges at up to %.0f A, the bank's BMS takes %.0f A." % [ch_a, bms_ch],
+			"text": I18n.f("Battery: the controller charges at up to {ch_a} A, the bank's BMS takes {bms_ch} A.", {"ch_a": "%.0f" % ch_a, "bms_ch": "%.0f" % bms_ch}),
 			"why": "The charger is held to the BMS's limit (or trips it); a bigger bank or more packs in parallel takes the full current."})
 	var ac_w := float(cs.get("overload_watts", 0.0))
 	var bms_dis := float(bs.get("max_discharge_a", 0.0))
@@ -216,7 +216,7 @@ static func checks(model: GraphModel, chain: Dictionary, window: Dictionary = {}
 		var need := ac_w / (v * INV_EFF)
 		if need > bms_dis:
 			out.append({"level": "warn", "link": "battery",
-				"text": "Battery: at full AC output (%s) the inverter draws %.0f A, the BMS lets out %.0f A." % [UiText.num(ac_w, "W"), need, bms_dis],
+				"text": I18n.f("Battery: at full AC output ({ac_w}) the inverter draws {need} A, the BMS lets out {bms_dis} A.", {"ac_w": UiText.num(ac_w, "W"), "need": "%.0f" % need, "bms_dis": "%.0f" % bms_dis}),
 				"why": "At full load the BMS would cut off the bank; add packs in parallel or keep the AC load lower."})
 	var comms: Array = (cs.get("comms", []) as Array).map(func(x): return _proto(str(x)))
 	var bms_id := str(bs.get("bms_id", ""))
@@ -232,7 +232,7 @@ static func checks(model: GraphModel, chain: Dictionary, window: Dictionary = {}
 	var bms_w := bms_c.filter(func(p): return wired.has(p))
 	if not ctrl_w.is_empty() and not bms_w.is_empty() and not shared:
 		out.append({"level": "info", "link": "battery",
-			"text": "Battery: its BMS talks %s; the controller talks %s." % [", ".join(PackedStringArray(bms_w)), ", ".join(PackedStringArray(ctrl_w))],
+			"text": I18n.f("Battery: its BMS talks {bms_w}; the controller talks {ctrl_w}.", {"bms_w": ", ".join(PackedStringArray(bms_w)), "ctrl_w": ", ".join(PackedStringArray(ctrl_w))}),
 			"why": "Without a shared protocol the controller charges by voltage only (no closed-loop BMS limits)."})
 	return out
 

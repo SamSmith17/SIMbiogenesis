@@ -58,6 +58,13 @@ static func icon(kind: String, px: int = 16) -> Texture2D:
 			_ellipse(img, Vector2(8, 8) * s, Vector2(5.6, 5.0) * s, 1.0 * s)
 			_ellipse(img, Vector2(8, 8) * s, Vector2(3.0, 3.4) * s, 1.0 * s)
 			_disc(img, Vector2(8, 2.2) * s, 1.3 * s)
+		"arenas":
+			# Six rings around a center. The top bar drops the word first,
+			# so this is what the chip shows on a narrow window.
+			_disc(img, Vector2(8, 8) * s, 1.8 * s)
+			for i in 6:
+				var ang := deg_to_rad(-120.0 + float(i) * 60.0)
+				_disc(img, Vector2(8, 8) * s + Vector2.from_angle(ang) * 4.8 * s, 1.15 * s)
 		_:
 			_disc(img, Vector2(8, 8) * s, 4.0 * s)
 	img.resize(px, px, Image.INTERPOLATE_LANCZOS)

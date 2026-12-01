@@ -88,10 +88,10 @@ func run(main: Node, _harness: Node) -> Dictionary:
 	var search := lib.find_child("library_search", true, false) as LineEdit
 	await _type(vp, tree, search, "battery")
 	var graph_n := 0
-	for card in ((lib.get("_sections") as Dictionary).get("Graph nodes", {}) as Dictionary).get("cards", []):
+	for card in ((lib.get("_sections") as Dictionary).get("Library", {}) as Dictionary).get("cards", []):
 		if (card as Control).is_visible_in_tree():
 			graph_n += 1
-	_ok(graph_n > 0, "typing 'battery' on the Designers page finds graph nodes (%d)" % graph_n)
+	_ok(graph_n > 0, "typing 'battery' on the Designers page finds Library entries (%d)" % graph_n)
 	_shot(main, "02_library_search")
 	await _type(vp, tree, search, "")
 

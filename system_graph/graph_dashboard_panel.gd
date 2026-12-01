@@ -590,7 +590,7 @@ func _refresh_closure() -> void:
 			lat = float(main.get("latitude")) if main.get("latitude") != null else 0.0
 			lon = float(main.get("longitude")) if main.get("longitude") != null else 0.0
 	var best := _HIGH_SCORE_SCRIPT.best_score(lat, lon, "")
-	_best_lbl.text = ("Best: %s" % UiText.thousands(int(round(best)))) if best > 0.01 else "Best: —"
+	_best_lbl.text = (I18n.f("Best: {best}", {"best": UiText.thousands(int(round(best)))})) if best > 0.01 else "Best: —"
 	if _sandboxed():
 		# The site's record has nothing to do with a bootcamp bench circuit.
 		_best_lbl.text = "Bootcamp sandbox"
@@ -761,6 +761,12 @@ func _refresh_balance() -> void:
 			"stored_kwh": float(su.get("battery_kwh_stored") if su.get("battery_kwh_stored") != null else 0.0),
 			"cap_kwh": float(su.get("BATTERY_CAPACITY_KWH") if su.get("BATTERY_CAPACITY_KWH") != null else 0.0),
 			"floor_pct": float(su.get("battery_soc_shutdown_pct") if su.get("battery_soc_shutdown_pct") != null else 10.0),
+			# F-021: the inverter's own draw (0 while the world has the DC path off).
+			"inv_dc_kw": float(su.get("current_dc_kw") if su.get("current_dc_kw") != null else 0.0),
+			"dc_load_kw": float(su.get("current_dc_load_kw") if su.get("current_dc_load_kw") != null else 0.0),
+			"dc_loads_cut": (su.get("_lvd_cut") as Dictionary).size() if su.get("_lvd_cut") is Dictionary else 0,
+			"idle_kw": float(su.get("current_idle_kw") if su.get("current_idle_kw") != null else 0.0),
+			"inv_loss_kw": float(su.get("current_inv_loss_kw") if su.get("current_inv_loss_kw") != null else 0.0),
 		}
 	if model != null and not snap.is_empty():
 		# What the loads WANT, not what is served (0 while AC is shed).
@@ -920,7 +926,9 @@ func _projection_compute(su: Node, snap: Dictionary, now_h: float) -> Array:
 	var out: Array = []
 	for span: float in [24.0, 168.0]:
 		var p := SiteProjection.project(now_h, span, 1.0, fn, cap,
-				float(snap.get("stored_kwh", 0.0)), 0.95, 0.95, floor_pct, resume_pct)
+				float(snap.get("stored_kwh", 0.0)), 0.95, 0.95, floor_pct, resume_pct,
+				su.call("ledger_inverter") if su.has_method("ledger_inverter") else {},
+				su.get("dc_loads") if su.get("dc_loads") is Dictionary else {})
 		out.append(SiteProjection.summary_line(p, cap))
 	_proj_lines = out
 	# Hours behind the clock are never asked for again.
@@ -1174,7 +1182,7 @@ func _refresh_settlement() -> void:
 		wl.text = I18n.f("🔧 Work: {work_h_week} per person a week ({value}){planned} · leisure {leisure_h_day} a day", {
 			"work_h_week": UiText.duration(float(_tu["work_h_week"])),
 			"value": v,
-			"planned": (" · rota plans %s" % UiText.duration(planned)) if planned > 0.0 else "",
+			"planned": (I18n.f(" · rota plans {planned}", {"planned": UiText.duration(planned)})) if planned > 0.0 else "",
 			"leisure_h_day": UiText.duration(float(_tu.get("leisure_h_day", 0.0))),
 		})
 		if bool(_tu.get("partial", false)):
@@ -1430,10 +1438,10 @@ func _small(text: String, col: Color, fs: int = UITheme.FONT_XS, wrap: bool = fa
 
 static func _fmt_h(h: float) -> String:
 	if h < 1.0:
-		return "%d min" % int(round(h * 60.0))
+		return I18n.f("{h} min", {"h": "%d" % (int(round(h * 60.0)))})
 	if h < 48.0:
 		return "%.1f h" % h
-	return "%.1f days" % (h / 24.0)
+	return I18n.f("{h} days", {"h": "%.1f" % ((h / 24.0))})
 
 
 ## One system's balance: battery, solar, loads, time to empty / full,
@@ -1490,15 +1498,15 @@ func _refresh_system_card(r: Dictionary) -> void:
 		UITheme.style_progress(bar, lcol if float(r["soc"]) < GraphSystemBoard.SOC_WARN else UITheme.C_PRIMARY)
 		bar_row.add_child(bar)
 		bar_row.add_child(_small("%d %%" % int(round(float(r["soc"]) * 100.0)), UITheme.C_TEXT, UITheme.FONT_SM))
-		_system_vbox.add_child(_small("Battery %.1f / %.1f kWh" % [float(r["kwh"]), cap], UITheme.C_TEXT_S))
+		_system_vbox.add_child(_small(I18n.f("Battery {kwh} / {cap} kWh", {"kwh": "%.1f" % float(r["kwh"]), "cap": "%.1f" % cap}), UITheme.C_TEXT_S))
 	var grid := GridContainer.new()
 	grid.columns = 4
 	grid.add_theme_constant_override("h_separation", 6)
 	_system_vbox.add_child(grid)
 	var net := float(r["pv_kw"]) - float(r["load_kw"])
-	_stat_cell(grid, "SOLAR", "%.2f kW" % float(r["pv_kw"]), UITheme.C_GOLD)
-	_stat_cell(grid, "LOAD", "%.2f kW" % float(r["load_kw"]), UITheme.C_TEXT)
-	var net_lbl := _stat_cell(grid, "NET", "%+.2f kW" % net, UITheme.C_PRIMARY)
+	_stat_cell(grid, "SOLAR", I18n.f("{pv_kw} kW", {"pv_kw": "%.2f" % float(r["pv_kw"])}), UITheme.C_GOLD)
+	_stat_cell(grid, "LOAD", I18n.f("{load_kw} kW", {"load_kw": "%.2f" % float(r["load_kw"])}), UITheme.C_TEXT)
+	var net_lbl := _stat_cell(grid, "NET", I18n.f("{net} kW", {"net": "%+.2f" % net}), UITheme.C_PRIMARY)
 	net_lbl.add_theme_color_override("font_color", UITheme.C_GREEN if net >= 0.0 else UITheme.C_WARN)
 	var when := "—"
 	if cap > 0.0 and is_finite(float(r["hours_left"])):
@@ -1514,7 +1522,7 @@ func _refresh_system_card(r: Dictionary) -> void:
 	if int(r["people"]) >= 0:
 		var ppl := UiText.count(int(r["people"]), "person", "people")
 		if float(r["morale"]) >= 0.0:
-			ppl += " · morale %d %%" % int(round(float(r["morale"]) * 100.0))
+			ppl += I18n.f(" · morale {morale} %", {"morale": "%d" % (int(round(float(r["morale"]) * 100.0)))})
 		_system_vbox.add_child(_small(ppl, UITheme.C_TEXT_S))
 	var stores: Array = r["stores"]
 	if not stores.is_empty():
@@ -1623,22 +1631,21 @@ func _refresh_festival_card(rows: Array) -> void:
 	var crit := int(t["crit"])
 	var warn := int(t["warn"])
 	var att := "Nothing needs attention." if crit + warn == 0 else \
-		"Needs attention: %d critical, %d warning" % [crit, warn]
+		I18n.f("Needs attention: {crit} critical, {warn} warning", {"crit": "%d" % crit, "warn": "%d" % warn})
 	_festival_vbox.add_child(_small(att, GraphFestivalBoard.LEVEL_COLORS["crit" if crit > 0 else ("warn" if warn > 0 else "ok")]))
 	var grid := GridContainer.new()
 	grid.columns = 4
 	grid.add_theme_constant_override("h_separation", 6)
 	_festival_vbox.add_child(grid)
-	_stat_cell(grid, "SOLAR", "%.1f kW" % float(t["pv_kw"]), UITheme.C_GOLD)
-	_stat_cell(grid, "LOAD", "%.1f kW" % float(t["load_kw"]), UITheme.C_TEXT)
+	_stat_cell(grid, "SOLAR", I18n.f("{pv_kw} kW", {"pv_kw": "%.1f" % float(t["pv_kw"])}), UITheme.C_GOLD)
+	_stat_cell(grid, "LOAD", I18n.f("{load_kw} kW", {"load_kw": "%.1f" % float(t["load_kw"])}), UITheme.C_TEXT)
 	var stored := "—" if float(t["cap_kwh"]) <= 0.0 else "%d %%" % int(round(float(t["kwh"]) / float(t["cap_kwh"]) * 100.0))
 	_stat_cell(grid, "STORED", stored, UITheme.C_PRIMARY)
 	var np := _stat_cell(grid, "NO POWER", str(int(t["no_power"])), UITheme.C_TEXT)
 	if int(t["no_power"]) > 0:
 		np.add_theme_color_override("font_color", GraphFestivalBoard.LEVEL_COLORS["crit"])
 	if int(t["short_water"]) + int(t["short_food"]) > 0:
-		_festival_vbox.add_child(_small("Short of water: %d · short of food: %d (under 3 days)" % [
-			int(t["short_water"]), int(t["short_food"])], GraphFestivalBoard.LEVEL_COLORS["warn"]))
+		_festival_vbox.add_child(_small(I18n.f("Short of water: {short_water} · short of food: {short_food} (under 3 days)", {"short_water": "%d" % int(t["short_water"]), "short_food": "%d" % int(t["short_food"])}), GraphFestivalBoard.LEVEL_COLORS["warn"]))
 	if not worst.is_empty():
 		_festival_vbox.add_child(SectionHeader.make("Worst first"))
 		for i in mini(worst.size(), 5):

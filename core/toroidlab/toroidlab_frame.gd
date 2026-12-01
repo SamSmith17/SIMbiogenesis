@@ -130,7 +130,7 @@ static func build(s: Dictionary) -> Dictionary:
 		var rho := r if on else r - od
 		var rr := R + rho * cos(deg_to_rad(deg))
 		if rr <= od * 2.0:
-			warnings.append("%s at %.0f° would sit on the axis; left out." % [str(rd["name"]), deg])
+			warnings.append(I18n.f("{name} at {deg}° would sit on the axis; left out.", {"name": str(rd["name"]), "deg": "%.0f" % deg}))
 			continue
 		var stage := 3
 		if absf(deg + g) < 0.01:
@@ -250,7 +250,7 @@ static func build(s: Dictionary) -> Dictionary:
 		var ia := int(br["from"])
 		var ib := int(br["to"])
 		if ia < 0 or ib < 0 or ia >= rings.size() or ib >= rings.size() or ia == ib:
-			warnings.append("Bracing %d names a ring that is not there (rings 0–%d)." % [bi + 1, rings.size() - 1])
+			warnings.append(I18n.f("Bracing {bi} names a ring that is not there (rings 0–{rings}).", {"bi": "%d" % (bi + 1), "rings": "%d" % (rings.size() - 1)}))
 			continue
 		var ra: Dictionary = rings[ia]
 		var rbg: Dictionary = rings[ib]
@@ -287,8 +287,7 @@ static func build(s: Dictionary) -> Dictionary:
 	for c in d["classes"]:
 		var br := float(c["bend_r_m"])
 		if br > 0.0 and br < min_r:
-			warnings.append("%s bends to R %.2f m — tighter than %s takes (~%.2f m)." % [str(c["label"]), br,
-				str(tube["label"]), min_r])
+			warnings.append(I18n.f("{label} bends to R {br} m — tighter than {label_2} takes (~{min_r} m).", {"label": str(c["label"]), "br": "%.2f" % br, "label_2": str(tube["label"]), "min_r": "%.2f" % min_r}))
 	return d
 
 
@@ -371,7 +370,7 @@ static func _classify(d: Dictionary, s: Dictionary) -> void:
 				"post": desc = "Inner post (straight)"
 				"ring":
 					var ring: Dictionary = d["rings"][int(m["ring"])]
-					desc = "%s segment" % str(ring["name"])
+					desc = I18n.f("{name} segment", {"name": str(ring["name"])})
 				"brace": desc = "Brace (straight tube)"
 				"cable": desc = "Tension line"
 			by_key[key] = classes.size()

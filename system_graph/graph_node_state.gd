@@ -123,15 +123,15 @@ static func chip_text(state: String, reason: String = "", kinds: Array = []) -> 
 		STARVED:
 			if kind_name.is_empty():
 				return "Starved"
-			return "No %s" % kind_name
+			return I18n.f("No {kind_name}", {"kind_name": kind_name})
 		BLOCKED:
 			match reason:
 				REASON_NO_POWER:
 					return "No power"
 				REASON_EMPTY_INPUT:
-					return "No %s" % kind_name if not kind_name.is_empty() else "No input"
+					return I18n.f("No {kind_name}", {"kind_name": kind_name}) if not kind_name.is_empty() else "No input"
 				REASON_OUTPUT_FULL:
-					return "%s full" % kind_name if not kind_name.is_empty() else "Output full"
+					return I18n.f("{kind_name} full", {"kind_name": kind_name}) if not kind_name.is_empty() else "Output full"
 				REASON_OUTPUT_UNWIRED:
 					return "Unwired"
 				REASON_CATCHMENT_DIRECT:

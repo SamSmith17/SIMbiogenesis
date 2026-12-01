@@ -34,7 +34,7 @@ static func queue_design(scene: Node, model_id: String, record_extra: Dictionary
 	extra["packed"] = true
 	var placed: Dictionary = PlacedPropService.place_model_at_xz(scene, model_id, px, pz, extra)
 	if not bool(placed.get("ok", false)):
-		out["error"] = "couldn't place the kit crate — %s" % str(placed.get("error", ""))
+		out["error"] = I18n.f("couldn't place the kit crate — {error}", {"error": str(placed.get("error", ""))})
 		return out
 	var crate_id := str(placed.get("prop_id", ""))
 	var q: Dictionary = sd.call("queue_item", "prop", crate_id, SiteDeploySchedule.ACTION_DEPLOY)
@@ -53,5 +53,5 @@ static func queue_design(scene: Node, model_id: String, record_extra: Dictionary
 	out["ok"] = true
 	if sgv.has_method("notify_crew_queued"):
 		sgv.call("notify_crew_queued", out["site"], "👷 Build queued for the crew",
-			"about %s of crew work" % UiText.duration(float(out["hours"])))
+			I18n.f("about {hours} of crew work", {"hours": UiText.duration(float(out["hours"]))}))
 	return out

@@ -201,19 +201,18 @@ func _load_level(def: TutorialLevelDef) -> void:
 func _objective_line(def: TutorialLevelDef) -> String:
 	match str(def.goal.get("kind", "")):
 		"tag_reach":
-			return "Fill the %s to %.0f %%." % [str(def.goal.get("item", "")), float(def.goal.get("value", 0.0))]
+			return I18n.f("Fill the {item} to {value} %.", {"item": str(def.goal.get("item", "")), "value": "%.0f" % (float(def.goal.get("value", 0.0)))})
 		"tag_band_hold":
 			var hh := float(def.goal.get("hold_h", 1.0))
-			return "Keep the %s between %.0f and %.0f %% for %s." % [str(def.goal.get("item", "")), float(def.goal.get("lo", 0.0)),
-				float(def.goal.get("hi", 100.0)), ("%d min" % int(round(hh * 60.0))) if hh < 1.0 else ("%s h" % str(snappedf(hh, 0.1)))]
+			return I18n.f("Keep the {item} between {lo} and {hi} % for {hh}.", {"item": str(def.goal.get("item", "")), "lo": "%.0f" % (float(def.goal.get("lo", 0.0))), "hi": "%.0f" % (float(def.goal.get("hi", 100.0))), "hh": ("%d min" % int(round(hh * 60.0))) if hh < 1.0 else ("%s h" % str(snappedf(hh, 0.1)))})
 		"alarm_acked":
-			return "Get a high alarm on the %s, let it go off, acknowledge it." % str(def.goal.get("item", ""))
+			return I18n.f("Get a high alarm on the {item}, let it go off, acknowledge it.", {"item": str(def.goal.get("item", ""))})
 		"fault_observed":
 			return "Follow the briefing — failure is the objective."
 		"run_clean":
 			var min_util := float(def.goal.get("min_useful_utilization_pct", 0.0))
 			if min_util > 0.0:
-				return "Run 24 h cleanly with ≥ %.0f%% of the sun put to work." % min_util
+				return I18n.f("Run 24 h cleanly with ≥ {min_util}% of the sun put to work.", {"min_util": "%.0f" % min_util})
 			return "Run a full 24 h without a power failure."
 		"ac_load_wired":
 			return "Power an appliance from the controller's AC output."
@@ -222,11 +221,11 @@ func _objective_line(def: TutorialLevelDef) -> String:
 		"build":
 			var bits: Array[String] = []
 			if float(def.goal.get("min_deliverable_w", 0.0)) > 0.0:
-				bits.append("deliver ≥ %.0f W" % float(def.goal.get("min_deliverable_w", 0.0)))
+				bits.append(I18n.f("deliver ≥ {min_deliverable_w} W", {"min_deliverable_w": "%.0f" % (float(def.goal.get("min_deliverable_w", 0.0)))}))
 			if float(def.goal.get("min_bus_v", 0.0)) > 0.0:
-				bits.append("bank ≥ %.0f V" % float(def.goal.get("min_bus_v", 0.0)))
+				bits.append(I18n.f("bank ≥ {min_bus_v} V", {"min_bus_v": "%.0f" % (float(def.goal.get("min_bus_v", 0.0)))}))
 			if int(def.goal.get("series", 0)) > 0:
-				bits.append("array %dS%dP" % [int(def.goal.get("series", 0)), int(def.goal.get("parallel", 0))])
+				bits.append(I18n.f("array {series}S{parallel}P", {"series": "%d" % (int(def.goal.get("series", 0))), "parallel": "%d" % (int(def.goal.get("parallel", 0)))}))
 			if bits.is_empty():
 				return "Follow the briefing."
 			return "Wire it so you " + " and ".join(bits)
@@ -235,7 +234,7 @@ func _objective_line(def: TutorialLevelDef) -> String:
 
 func _show_brief() -> void:
 	_gv.call("show_tutorial_card", {
-		"title": "Level %d — %s" % [_level.index, _level.title],
+		"title": I18n.f("Level {index} — {title}", {"index": "%d" % _level.index, "title": _level.title}),
 		"title_color": UITheme.C_PRIMARY,
 		"body": _level.brief_bbcode,
 		"actions": [
@@ -518,7 +517,7 @@ func _complete_level(stats: Dictionary = {}, energy_flows: Dictionary = {}) -> v
 	var sfx_delay := 2.0 if str(_level.goal.get("kind", "")) == "fault_observed" else 0.0
 	_celebrate_unlocks(earned, sfx_delay)
 	_gv.call("show_tutorial_card", {
-		"title": "✓ Level %d complete" % _level.index,
+		"title": I18n.f("✓ Level {index} complete", {"index": "%d" % _level.index}),
 		"title_color": UITheme.C_GREEN,
 		"body": _level.debrief_bbcode,
 		"body_suffix": suffix,

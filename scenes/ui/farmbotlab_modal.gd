@@ -159,7 +159,7 @@ func _input(e: InputEvent) -> void:
 # ---------------------------------------------------------------------------
 
 func _build_ui() -> void:
-	_shell = DesignerShell.create("FarmBot designer", "sprout", {
+	_shell = DesignerShell.create("GrowBots", "sprout", {
 		"name_id": MODAL_NAME, "want": WANT, "name_edit": true, "undo": true,
 		"left_label": "Designs", "left_w": 240.0, "right_w": 420.0})
 	add_child(_shell)
@@ -501,7 +501,7 @@ static func crop_items() -> Array:
 	var out: Array = []
 	for id in GardenCrops.CROPS.keys():
 		var info: Dictionary = GardenCrops.CROPS[id]
-		out.append([str(id), "%s (%.0f cm)" % [str(info["label"]), float(info["spacing"]) * 100.0]])
+		out.append([str(id), I18n.f("{label} ({spacing} cm)", {"label": str(info["label"]), "spacing": "%.0f" % (float(info["spacing"]) * 100.0)})])
 	return out
 
 
@@ -738,26 +738,23 @@ func _refresh_results() -> void:
 	(_kpi["robot"] as Label).text = UiText.duration(float(rb["busy_h_day"]))
 	(_kpi["saved"] as Label).text = "%d h" % int(roundf(float(m["saved_h_year"])))
 	var pb := float(m["payback_years"])
-	(_kpi["payback"] as Label).text = "never" if is_inf(pb) else "%.1f years" % pb
-	_set_res("hand", "%.0f min a day · %d h a year" % [float(hand["min_day"]), int(roundf(float(hand["h_year"])))])
-	_set_res("hand_split", "%.0f · %.0f · %.0f · %.0f min" % [float(hand["sow_min"]), float(hand["water_min"]),
-		float(hand["weed_min"]), float(hand["look_min"])])
-	_set_res("still", "%d h a year" % int(roundf(float(m["still_h_year"]))))
-	_set_res("saved", "%d h · %s a year" % [int(roundf(float(m["saved_h_year"]))), _usd(float(m["saved_usd_year"]))])
-	_set_res("running", "%s a year (%.0f kWh)" % [_usd(float(m["running_usd_year"])), float(m["kwh_year"])])
+	(_kpi["payback"] as Label).text = "never" if is_inf(pb) else I18n.f("{pb} years", {"pb": "%.1f" % pb})
+	_set_res("hand", I18n.f("{min_day} min a day · {h_year} h a year", {"min_day": "%.0f" % float(hand["min_day"]), "h_year": "%d" % (int(roundf(float(hand["h_year"]))))}))
+	_set_res("hand_split", I18n.f("{sow_min} · {water_min} · {weed_min} · {look_min} min", {"sow_min": "%.0f" % float(hand["sow_min"]), "water_min": "%.0f" % float(hand["water_min"]), "weed_min": "%.0f" % float(hand["weed_min"]), "look_min": "%.0f" % float(hand["look_min"])}))
+	_set_res("still", I18n.f("{still_h_year} h a year", {"still_h_year": "%d" % (int(roundf(float(m["still_h_year"]))))}))
+	_set_res("saved", I18n.f("{saved_h_year} h · {saved_usd_year} a year", {"saved_h_year": "%d" % (int(roundf(float(m["saved_h_year"])))), "saved_usd_year": _usd(float(m["saved_usd_year"]))}))
+	_set_res("running", I18n.f("{running_usd_year} a year ({kwh_year} kWh)", {"running_usd_year": _usd(float(m["running_usd_year"])), "kwh_year": "%.0f" % float(m["kwh_year"])}))
 	_set_res("capital", "%s + %.1f h = %s" % [_usd(float(m["kit_usd"])), float(m["assembly_h"]), _usd(float(m["capital_usd"]))])
 	_set_res("bed", "%s (%.1f m²)" % [_usd(float(m["bed_usd"])), float(_design["area_m2"])])
-	_set_res("payback", "never" if is_inf(pb) else "%.1f years" % pb)
+	_set_res("payback", "never" if is_inf(pb) else I18n.f("{pb} years", {"pb": "%.1f" % pb}))
 	_set_res("lifetime", "%s%s" % ["+" if float(m["lifetime_net_usd"]) >= 0.0 else "−", _usd(absf(float(m["lifetime_net_usd"])))])
 	var ph := float(m["usd_per_saved_h"])
-	_set_res("per_hour", "—" if is_inf(ph) else "%s per hour" % _usd(ph))
+	_set_res("per_hour", "—" if is_inf(ph) else I18n.f("{ph} per hour", {"ph": _usd(ph)}))
 	_set_res("water", "%.0f L" % float(rb["water_l_day"]))
-	_set_res("daily", "%.1f seeds · %.1f weeds · %.0f photos · %.0f readings" % [float(rb["seeds_day"]),
-		float(rb["weeds_day"]), float(rb["photos_day"]), float(rb["soil_day"])])
-	_set_res("busiest", "%s (day %d)" % [UiText.duration(float(rb["max_busy_h"])), int(rb["worst_day"])])
-	_set_res("power", "%.0f W idle, %.0f W working" % [FarmBotEconomics.IDLE_W, FarmBotEconomics.IDLE_W + FarmBotEconomics.WORK_W])
-	_shell.set_subtitle("%s · %s plants · %s" % [size_line(_spec), UiText.thousands(int(lay["total"])),
-		_usd(FarmBotSpec.kit_price_usd(_spec))])
+	_set_res("daily", I18n.f("{seeds_day} seeds · {weeds_day} weeds · {photos_day} photos · {soil_day} readings", {"seeds_day": "%.1f" % float(rb["seeds_day"]), "weeds_day": "%.1f" % float(rb["weeds_day"]), "photos_day": "%.0f" % float(rb["photos_day"]), "soil_day": "%.0f" % float(rb["soil_day"])}))
+	_set_res("busiest", I18n.f("{max_busy_h} (day {worst_day})", {"max_busy_h": UiText.duration(float(rb["max_busy_h"])), "worst_day": "%d" % int(rb["worst_day"])}))
+	_set_res("power", I18n.f("{idle_w} W idle, {work_w} W working", {"idle_w": "%.0f" % FarmBotEconomics.IDLE_W, "work_w": "%.0f" % (FarmBotEconomics.IDLE_W + FarmBotEconomics.WORK_W)}))
+	_shell.set_subtitle(I18n.f("{spec} · {total} plants · {spec_2}", {"spec": size_line(_spec), "total": UiText.thousands(int(lay["total"])), "spec_2": _usd(FarmBotSpec.kit_price_usd(_spec))}))
 
 
 func _set_res(key: String, text: String) -> void:
@@ -829,7 +826,7 @@ func _load_day(keep_job: bool) -> void:
 		if str(j["id"]) == prev_id:
 			sel = i
 	if jobs.size() > 1:
-		_job_opt.add_item("The whole day · %s of work" % UiText.duration(float(_plan["busy_s"]) / 3600.0), jobs.size())
+		_job_opt.add_item(I18n.f("The whole day · {busy_s} of work", {"busy_s": UiText.duration(float(_plan["busy_s"]) / 3600.0)}), jobs.size())
 	if jobs.is_empty():
 		_job_opt.add_item("Nothing to do this day", 0)
 		_job_opt.disabled = true
@@ -904,10 +901,10 @@ func _pose() -> void:
 	for o in all:
 		if bool((o as Dictionary).get("busy", false)):
 			busy += 1
-	var axes := "X %.0f  Y %.0f  Z %.0f mm" % [p.x, p.y, p.z]
+	var axes := I18n.f("X {p}  Y {y}  Z {z} mm", {"p": "%.0f" % p.x, "y": "%.0f" % p.y, "z": "%.0f" % p.z})
 	if FarmBotGeom.is_radial(_spec):
-		axes = "arm %.1f°  out %.2f m  Z %.0f mm" % [rad_to_deg(FarmBotGeom.arm_angle(_spec, p.x)), p.y / 1000.0, p.z]
-	var arms_txt := "" if all.size() <= 1 else " · %d of %d arms working" % [busy, all.size()]
+		axes = I18n.f("arm {p}°  out {y} m  Z {z} mm", {"p": "%.1f" % (rad_to_deg(FarmBotGeom.arm_angle(_spec, p.x))), "y": "%.2f" % (p.y / 1000.0), "z": "%.0f" % p.z})
+	var arms_txt := "" if all.size() <= 1 else I18n.f(" · {busy} of {all} arms working", {"busy": "%d" % busy, "all": "%d" % all.size()})
 	_now_lbl.text = I18n.f("{label} · {hh}:{hh_2}:{ts} · {act} · {tool} · {axes} · {t} of {dur_s}{arms}", {
 		"label": str(_job["label"]),
 		"hh": "%02d" % int(hh),
@@ -996,7 +993,7 @@ static func size_line(spec: Dictionary) -> String:
 	var s := FarmBotSpec.resolve(spec)
 	if FarmBotGeom.is_radial(s):
 		var n := FarmBotGeom.arm_count(s)
-		return "keyhole Ø%.0f m · %s" % [2.0 * float(FarmBotGeom.keyhole(s)["outer_r"]), UiText.count(n, "arm")]
+		return I18n.f("keyhole Ø{outer_r} m · {value}", {"outer_r": "%.0f" % (2.0 * float(FarmBotGeom.keyhole(s)["outer_r"])), "value": UiText.count(n, "arm")})
 	return "%.1f × %.1f m" % [float(s["bed"]["length_m"]), float(s["bed"]["width_m"])]
 
 
@@ -1011,7 +1008,7 @@ func _on_save_design() -> void:
 	var id := "fb_" + nm.to_lower().replace(" ", "_").left(40)
 	if FarmBotPresets.save_to_library(id, _spec):
 		_refresh_design_list()
-		_status("Saved “%s” to your library." % nm)
+		_status(I18n.f("Saved “{nm}” to your library.", {"nm": nm}))
 	else:
 		_status("Could not write the library file.")
 
@@ -1082,8 +1079,7 @@ func _status(text: String) -> void:
 func summary() -> String:
 	var lines: Array = []
 	var b: Dictionary = _spec["bed"]
-	lines.append("%s — %.1f x %.1f m bed (%s), %d plants" % [str(_spec["name"]), float(b["length_m"]), float(b["width_m"]),
-		str(b["wall"]), int(_design["layout"]["total"])])
+	lines.append(I18n.f("{name} — {length_m} x {width_m} m bed ({wall}), {total} plants", {"name": str(_spec["name"]), "length_m": "%.1f" % float(b["length_m"]), "width_m": "%.1f" % float(b["width_m"]), "wall": str(b["wall"]), "total": "%d" % int(_design["layout"]["total"])}))
 	lines.append("Crops: " + JSON.stringify(_design["layout"]["counts"]))
 	for k in ["hand", "hand_split", "still", "saved", "running", "capital", "bed", "payback", "lifetime", "per_hour", "water", "daily", "busiest", "power"]:
 		var r: FormRow = _res[k]
@@ -1240,7 +1236,7 @@ class PlanView:
 				draw_arc(f.call(tip.x, tip.y), 6.0, 0.0, TAU, 20, Color(0.1, 0.1, 0.1), 1.5)
 		var font := get_theme_default_font()
 		var note := "tool bay bottom left" if not radial else "tools round the post, the rail on the outer wall"
-		draw_string(font, Vector2(o.x, o.y + W * k + 22.0), "%.1f m × %.1f m · %s · the yellow path is done, the white still to come" % [L, W, note],
+		draw_string(font, Vector2(o.x, o.y + W * k + 22.0), I18n.f("{l} m × {w} m · {note} · the yellow path is done, the white still to come", {"l": "%.1f" % L, "w": "%.1f" % W, "note": note}),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, UITheme.FONT_XS, UITheme.C_TEXT_S)
 
 	static func _sector_poly(f: Callable, r0: float, r1: float, a0: float, a1: float) -> PackedVector2Array:

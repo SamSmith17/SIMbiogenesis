@@ -74,7 +74,7 @@ func _draw() -> void:
 					_fmt_w(y_max * t), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, C_TEXT)
 	draw_line(plot.position + Vector2(0, plot.size.y), plot.end, C_AXIS, 1.2)
 	draw_line(plot.position, plot.position + Vector2(0, plot.size.y), C_AXIS, 1.2)
-	draw_string(fnt, Vector2(plot.end.x - 46.0, plot.end.y + 13.0), _x_label,
+	draw_string(fnt, Vector2(plot.end.x - 46.0, plot.end.y + 13.0), I18n.t(_x_label),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, 9, C_AXIS)
 	# Curves + legend.
 	var legend_y := plot.position.y + 10.0
@@ -111,5 +111,5 @@ func _to_screen(p: Vector2, plot: Rect2, x_max: float, y_max: float) -> Vector2:
 
 func _fmt_w(w: float) -> String:
 	if w >= 1000.0:
-		return "%.1f kW" % (w / 1000.0)
+		return I18n.f("{w} kW", {"w": "%.1f" % ((w / 1000.0))})
 	return "%.0f W" % w

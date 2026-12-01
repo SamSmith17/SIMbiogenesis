@@ -9,7 +9,8 @@ extends RefCounted
 ## spill), its net, and how long to full or to the siphon's break level.
 ##
 ## `solar` keys (all optional): solar_kw, graph_dc_kw, aux_kw, load_kw,
-## stored_kwh, cap_kwh, floor_pct.
+## stored_kwh, cap_kwh, floor_pct; F-021: inv_dc_kw (what the battery gives
+## besides the AC delivered), idle_kw, inv_loss_kw. 0 / absent = the old sheet.
 
 const DC_KINDS := ["dc_electricity"]
 
@@ -48,7 +49,12 @@ static func compute(items: Array, solar: Dictionary, extra: Dictionary = {}) -> 
 			maxf(float(solar.get("demand_kw", 0.0)), 0.0))
 	var shed := float(solar.get("demand_kw", 0.0)) > float(solar.get("load_kw", 0.0)) + 0.01
 	var gen_kw := solar_kw + dc_kw
-	var net_kw := gen_kw - load_kw
+	# F-021: the inverter's own draw (idle + conversion loss) comes out of the
+	# battery too. Absent = 0.0, which leaves the old net bit for bit.
+	var inv_kw := maxf(float(solar.get("inv_dc_kw", 0.0)), 0.0)
+	# Phase 2: inv_dc_kw holds the DC loads too; `dc_load_kw` says how much.
+	var dc_load_kw := clampf(float(solar.get("dc_load_kw", 0.0)), 0.0, inv_kw)
+	var net_kw := gen_kw - load_kw - inv_kw
 	var stored := maxf(float(solar.get("stored_kwh", 0.0)), 0.0)
 	var cap := maxf(float(solar.get("cap_kwh", 0.0)), 0.0)
 	var floor_kwh := cap * clampf(float(solar.get("floor_pct", 10.0)), 0.0, 100.0) / 100.0
@@ -62,8 +68,12 @@ static func compute(items: Array, solar: Dictionary, extra: Dictionary = {}) -> 
 		"gens": gens, "solar_kw": solar_kw, "hydro_kw": hydro_kw,
 		"to_bank_kw": dc_kw, "unwired_kw": maxf(hydro_kw - dc_kw, 0.0),
 		"load_kw": load_kw, "gen_kw": gen_kw, "net_kw": net_kw,
+		"inverter_kw": inv_kw - dc_load_kw, "dc_load_kw": dc_load_kw,
+		"idle_kw": maxf(float(solar.get("idle_kw", 0.0)), 0.0),
+		"inv_loss_kw": maxf(float(solar.get("inv_loss_kw", 0.0)), 0.0),
 		"daily_net_kwh": net_kw * 24.0,
-		"load_uncovered": load_kw > gen_kw + 1e-4,
+		"load_uncovered": load_kw + inv_kw > gen_kw + 1e-4,
+		"dc_loads_cut": int(solar.get("dc_loads_cut", 0)),
 		"loads_shed": shed,
 		"stored_kwh": stored, "cap_kwh": cap,
 		"hours_to_empty": hours_to_empty, "hours_to_full": hours_to_full,
@@ -123,7 +133,7 @@ static func fmt_hours(h: float) -> String:
 	if is_inf(h) or is_nan(h):
 		return "—"
 	if h < 1.0:
-		return "%d min" % int(round(h * 60.0))
+		return I18n.f("{h} min", {"h": "%d" % (int(round(h * 60.0)))})
 	if h < 48.0:
 		return "%.1f h" % h
 	return "%.1f d" % (h / 24.0)
@@ -142,10 +152,10 @@ static func rows(b: Dictionary) -> Array:
 			"text": "AC is off — the battery is at its floor; loads are shed until it recovers"})
 	elif bool(e.get("load_uncovered", false)):
 		out.append({"t": "alert", "level": "warn",
-			"text": "Loads exceed generation — the battery empties in %s" % fmt_hours(float(e.get("hours_to_empty", INF)))})
+			"text": I18n.f("Loads exceed generation — the battery empties in {hours_to_empty}", {"hours_to_empty": fmt_hours(float(e.get("hours_to_empty", INF)))})})
 	if float(e.get("unwired_kw", 0.0)) > 0.005:
 		out.append({"t": "alert", "level": "warn",
-			"text": "%s of hydro is not wired to the battery" % UiText.num(float(e.get("unwired_kw", 0.0)) * 1000.0, "W")})
+			"text": I18n.f("{unwired_kw} of hydro is not wired to the battery", {"unwired_kw": UiText.num(float(e.get("unwired_kw", 0.0)) * 1000.0, "W")})})
 	for g_v in (e.get("gens", []) as Array):
 		var g: Dictionary = g_v
 		var v := UiText.num(float(g.get("kw", 0.0)) * 1000.0, "W")
@@ -159,9 +169,19 @@ static func rows(b: Dictionary) -> Array:
 	var net := float(e.get("net_kw", 0.0))
 	out.append({"t": "kv", "k": "Making", "v": UiText.num(float(e.get("gen_kw", 0.0)) * 1000.0, "W"), "tone": "muted"})
 	out.append({"t": "kv", "k": "Using", "v": UiText.num(float(e.get("load_kw", 0.0)) * 1000.0, "W"), "tone": "muted"})
-	out.append({"t": "kv", "k": "Net", "v": "%s%s · %s%s kWh/day" % [
-			"+" if net >= 0.0 else "", UiText.num(net * 1000.0, "W"),
-			"+" if float(e.get("daily_net_kwh", 0.0)) >= 0.0 else "", UiText.num(float(e.get("daily_net_kwh", 0.0)))],
+	if float(e.get("inverter_kw", 0.0)) > 1e-6:
+		out.append({"t": "kv", "k": "Inverter",
+			"v": I18n.f("{total} ({idle} idle + {loss} conversion loss)", {
+				"total": UiText.num(float(e.get("inverter_kw", 0.0)) * 1000.0, "W"),
+				"idle": UiText.num(float(e.get("idle_kw", 0.0)) * 1000.0, "W"),
+				"loss": UiText.num(float(e.get("inv_loss_kw", 0.0)) * 1000.0, "W")}), "tone": "muted"})
+	if float(e.get("dc_load_kw", 0.0)) > 1e-6 or int(e.get("dc_loads_cut", 0)) > 0:
+		var v_dc := UiText.num(float(e.get("dc_load_kw", 0.0)) * 1000.0, "W")
+		if int(e.get("dc_loads_cut", 0)) > 0:
+			v_dc += " · " + I18n.f("{n} cut off by low battery", {"n": UiText.count(int(e.get("dc_loads_cut", 0)), "load output")})
+		out.append({"t": "kv", "k": "DC loads", "v": v_dc,
+			"tone": "warn" if int(e.get("dc_loads_cut", 0)) > 0 else "muted"})
+	out.append({"t": "kv", "k": "Net", "v": I18n.f("{net}{net_2} · {daily_net_kwh}{daily_net_kwh_2} kWh/day", {"net": "+" if net >= 0.0 else "", "net_2": UiText.num(net * 1000.0, "W"), "daily_net_kwh": "+" if float(e.get("daily_net_kwh", 0.0)) >= 0.0 else "", "daily_net_kwh_2": UiText.num(float(e.get("daily_net_kwh", 0.0)))}),
 		"tone": "warn" if bool(e.get("load_uncovered", false)) else "ok"})
 	if not bool(e.get("loads_shed", false)) and not bool(e.get("load_uncovered", false)) and net > 1e-4:
 		out.append({"t": "kv", "k": "Battery full in", "v": fmt_hours(float(e.get("hours_to_full", INF))), "tone": "muted"})
@@ -171,20 +191,15 @@ static func rows(b: Dictionary) -> Array:
 		if not is_nan(float(p.get("level_m", NAN))):
 			head += " · %s m" % UiText.num(float(p.get("level_m", 0.0)))
 		out.append({"t": "sub", "text": head})
-		out.append({"t": "kv", "k": "In", "v": "%s m³/h (streams %s · rain %s)" % [
-				UiText.num((float(p.get("stream_lph", 0.0)) + float(p.get("rain_lph", 0.0))) / 1000.0),
-				UiText.num(float(p.get("stream_lph", 0.0)) / 1000.0), UiText.num(float(p.get("rain_lph", 0.0)) / 1000.0)],
+		out.append({"t": "kv", "k": "In", "v": I18n.f("{rain_lph} m³/h (streams {stream_lph} · rain {rain_lph_2})", {"rain_lph": UiText.num((float(p.get("stream_lph", 0.0)) + float(p.get("rain_lph", 0.0))) / 1000.0), "stream_lph": UiText.num(float(p.get("stream_lph", 0.0)) / 1000.0), "rain_lph_2": UiText.num(float(p.get("rain_lph", 0.0)) / 1000.0)}),
 			"tone": "muted"})
-		out.append({"t": "kv", "k": "Out", "v": "%s m³/h · spill %s" % [
-				UiText.num(float(p.get("draw_lph", 0.0)) / 1000.0), UiText.num(float(p.get("spill_lph", 0.0)) / 1000.0)],
+		out.append({"t": "kv", "k": "Out", "v": I18n.f("{draw_lph} m³/h · spill {spill_lph}", {"draw_lph": UiText.num(float(p.get("draw_lph", 0.0)) / 1000.0), "spill_lph": UiText.num(float(p.get("spill_lph", 0.0)) / 1000.0)}),
 			"tone": "muted"})
 		var nl := float(p.get("net_lph", 0.0))
 		if float(p.get("spill_lph", 0.0)) > 1.0:
-			out.append({"t": "alert", "level": "warn", "text": "%s is full and spilling%s" % [str(p.get("name", "")),
-					"" if not str(p.get("spill_to", "")).is_empty() else " (no outlet set: the surplus leaves unrouted)"]})
+			out.append({"t": "alert", "level": "warn", "text": I18n.f("{name} is full and spilling{spill_to}", {"name": str(p.get("name", "")), "spill_to": "" if not str(p.get("spill_to", "")).is_empty() else " (no outlet set: the surplus leaves unrouted)"})})
 		elif nl > 1.0:
-			out.append({"t": "kv", "k": "Rising", "v": "%s m³/h · full in %s" % [UiText.num(nl / 1000.0),
-					fmt_hours(float(p.get("hours_to_full", INF)))], "tone": "ok"})
+			out.append({"t": "kv", "k": "Rising", "v": I18n.f("{nl} m³/h · full in {hours_to_full}", {"nl": UiText.num(nl / 1000.0), "hours_to_full": fmt_hours(float(p.get("hours_to_full", INF)))}), "tone": "ok"})
 		elif nl < -1.0:
 			out.append({"t": "kv", "k": "Falling", "v": "%s m³/h" % UiText.num(-nl / 1000.0), "tone": "muted"})
 	var c: Dictionary = b.get("cost", {}) as Dictionary
@@ -194,7 +209,7 @@ static func rows(b: Dictionary) -> Array:
 		out.append({"t": "kv", "k": "Graph components", "v": SiteCost.format_usd(float(c.get("graph_usd", 0.0))), "tone": "muted"})
 		var pv := SiteCost.format_usd(float(c.get("placed_usd", 0.0)))
 		if int(c.get("placed_unpriced", 0)) > 0:
-			pv += " · %s unpriced" % UiText.count(int(c.get("placed_unpriced", 0)), "structure")
+			pv += I18n.f(" · {placed_unpriced} unpriced", {"placed_unpriced": UiText.count(int(c.get("placed_unpriced", 0)), "structure")})
 		out.append({"t": "kv", "k": "Placed structures", "v": pv, "tone": "muted"})
 		out.append({"t": "kv", "k": "Site total", "v": SiteCost.format_usd(float(c.get("total_usd", 0.0))), "tone": "ok"})
 		if int(c.get("vehicles", 0)) > 0:
@@ -219,36 +234,31 @@ static func lines(b: Dictionary) -> Array:
 		out.append({"text": "%s  %.0f W%s" % [str(g.get("name", "")), float(g.get("kw", 0.0)) * 1000.0, extra],
 			"tone": "ok" if float(g.get("kw", 0.0)) > 0.001 else "muted"})
 	if float(e.get("unwired_kw", 0.0)) > 0.005:
-		out.append({"text": "%.0f W of hydro is not wired to the battery" % (float(e.get("unwired_kw", 0.0)) * 1000.0),
+		out.append({"text": I18n.f("{unwired_kw} W of hydro is not wired to the battery", {"unwired_kw": "%.0f" % ((float(e.get("unwired_kw", 0.0)) * 1000.0))}),
 			"tone": "warn"})
 	var net := float(e.get("net_kw", 0.0))
-	out.append({"text": "Make %.2f kW · use %.2f kW → %+.2f kW (%+.1f kWh/day)" % [
-			float(e.get("gen_kw", 0.0)), float(e.get("load_kw", 0.0)), net, float(e.get("daily_net_kwh", 0.0))],
+	out.append({"text": I18n.f("Make {gen_kw} kW · use {load_kw} kW → {net} kW ({daily_net_kwh} kWh/day)", {"gen_kw": "%.2f" % (float(e.get("gen_kw", 0.0))), "load_kw": "%.2f" % (float(e.get("load_kw", 0.0))), "net": "%+.2f" % net, "daily_net_kwh": "%+.1f" % (float(e.get("daily_net_kwh", 0.0)))}),
 		"tone": "warn" if bool(e.get("load_uncovered", false)) else "ok"})
 	if bool(e.get("loads_shed", false)):
 		out.append({"text": "AC is off — battery at its floor; loads shed until it recovers to the resume level",
 			"tone": "warn"})
 	elif bool(e.get("load_uncovered", false)):
-		out.append({"text": "Loads exceed generation — battery empties in %s" % fmt_hours(float(e.get("hours_to_empty", INF))),
+		out.append({"text": I18n.f("Loads exceed generation — battery empties in {hours_to_empty}", {"hours_to_empty": fmt_hours(float(e.get("hours_to_empty", INF)))}),
 			"tone": "warn"})
 	elif net > 1e-4:
-		out.append({"text": "Battery full in %s" % fmt_hours(float(e.get("hours_to_full", INF))), "tone": "muted"})
+		out.append({"text": I18n.f("Battery full in {hours_to_full}", {"hours_to_full": fmt_hours(float(e.get("hours_to_full", INF)))}), "tone": "muted"})
 	for p_v in (b.get("ponds", []) as Array):
 		var p: Dictionary = p_v
 		var head := "%s  %.2f m" % [str(p.get("name", "")), float(p.get("level_m", 0.0))] \
 				if not is_nan(float(p.get("level_m", NAN))) else str(p.get("name", ""))
 		out.append({"text": head, "tone": "muted"})
-		out.append({"text": "  in %.1f m³/h (streams %.1f · rain %.1f) · out %.1f · spill %.1f" % [
-				(float(p.get("stream_lph", 0.0)) + float(p.get("rain_lph", 0.0))) / 1000.0,
-				float(p.get("stream_lph", 0.0)) / 1000.0, float(p.get("rain_lph", 0.0)) / 1000.0,
-				float(p.get("draw_lph", 0.0)) / 1000.0, float(p.get("spill_lph", 0.0)) / 1000.0],
+		out.append({"text": I18n.f("  in {rain_lph} m³/h (streams {stream_lph} · rain {rain_lph_2}) · out {draw_lph} · spill {spill_lph}", {"rain_lph": "%.1f" % ((float(p.get("stream_lph", 0.0)) + float(p.get("rain_lph", 0.0))) / 1000.0), "stream_lph": "%.1f" % (float(p.get("stream_lph", 0.0)) / 1000.0), "rain_lph_2": "%.1f" % (float(p.get("rain_lph", 0.0)) / 1000.0), "draw_lph": "%.1f" % (float(p.get("draw_lph", 0.0)) / 1000.0), "spill_lph": "%.1f" % (float(p.get("spill_lph", 0.0)) / 1000.0)}),
 			"tone": "muted"})
 		var nl := float(p.get("net_lph", 0.0))
 		if float(p.get("spill_lph", 0.0)) > 1.0:
-			out.append({"text": "  full — spilling%s" % ("" if not str(p.get("spill_to", "")).is_empty()
-					else " (no outlet set: the surplus leaves unrouted)"), "tone": "warn"})
+			out.append({"text": I18n.f("  full — spilling{spill_to}", {"spill_to": ("" if not str(p.get("spill_to", "")).is_empty() else " (no outlet set: the surplus leaves unrouted)")}), "tone": "warn"})
 		elif nl > 1.0:
-			out.append({"text": "  rising %.1f m³/h · full in %s" % [nl / 1000.0, fmt_hours(float(p.get("hours_to_full", INF)))], "tone": "ok"})
+			out.append({"text": I18n.f("  rising {nl} m³/h · full in {hours_to_full}", {"nl": "%.1f" % (nl / 1000.0), "hours_to_full": fmt_hours(float(p.get("hours_to_full", INF)))}), "tone": "ok"})
 		elif nl < -1.0:
-			out.append({"text": "  falling %.1f m³/h" % (-nl / 1000.0), "tone": "muted"})
+			out.append({"text": I18n.f("  falling {nl} m³/h", {"nl": "%.1f" % ((-nl / 1000.0))}), "tone": "muted"})
 	return out

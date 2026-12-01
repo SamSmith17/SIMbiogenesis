@@ -7,6 +7,7 @@ extends TourStop
 
 func _init() -> void:
 	id = "vehiclelab"
+	added = "2026-11-02"
 	title = "Vehicle designer"
 	chapter = "Build"
 	summary = "Build a twin of your van, skoolie, RV or box truck from its real chassis and body, paint it, bolt fans, AC, Starlink and solar onto it, and park it at camp: people sleep in its beds and cook in its galley."
@@ -40,11 +41,11 @@ func run(ctx: TourContext) -> void:
 	var ui: Variant = ld.call("vehiclelab_designer")
 	if not ctx.require(ui != null and is_instance_valid(ui) and bool((ui as CanvasItem).visible), "the designer opened"):
 		return
-	ui.call("load_builtin", "shuttle_bus")
-	ctx.caption("A 2006 E-450 dually under a fiberglass shuttle body: 1.6 kW of solar, a fan, an awning", 3.0)
+	ui.call("load_builtin", "magic_tool_bus")
+	ctx.caption("The Magic Tool Bus: a 25 ft E-450 shuttle with a roof solar array, lift doors and a hitch", 3.0)
 	await ctx.wait(3.0)
 	ui.call("set_cutaway", true)
-	ctx.caption("Inside: a bed along the back, a galley, a dinette and a wet bath", 3.0)
+	ctx.caption("Cut away: the living space inside", 3.0)
 	await ctx.wait(3.0)
 	ui.call("set_plan_view", true)
 	ctx.caption("From above: every bed and fixture needs a 50 cm way in from a door", 3.0)

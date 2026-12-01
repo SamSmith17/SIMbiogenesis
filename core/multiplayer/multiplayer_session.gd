@@ -210,8 +210,8 @@ func status_label() -> String:
 		return "Multiplayer"
 	var n := maxi(peers.size(), 1)
 	if role == Role.HOST:
-		return "HOST · %d" % n
-	return "JOINED · %d" % n
+		return I18n.f("HOST · {value}", {"value": "%d" % n})
+	return I18n.f("JOINED · {value}", {"value": "%d" % n})
 
 
 func set_display_name(name_: String) -> void:
@@ -252,7 +252,7 @@ func host_session(port: int = DEFAULT_PORT, p_session_name: String = "",
 	var peer := ENetMultiplayerPeer.new()
 	var err := ERR_UNAVAILABLE if SimkitMode.blocks("multiplayer") else peer.create_server(host_port, MAX_PEERS - 1)
 	if err != OK:
-		return {"ok": false, "error": "Could not bind port %d (err %d)" % [host_port, err]}
+		return {"ok": false, "error": I18n.f("Could not bind port {host_port} (err {err})", {"host_port": "%d" % host_port, "err": "%d" % err})}
 	multiplayer.multiplayer_peer = peer
 	role = Role.HOST
 	host_address = pick_lan_ipv4()
@@ -275,7 +275,7 @@ func host_session(port: int = DEFAULT_PORT, p_session_name: String = "",
 		"trusted_n": trusted_keys.size(),
 		"ttl_sec": code_ttl_sec,
 	})
-	_emit_status("Hosting on %s:%d" % [host_address, host_port], "ok")
+	_emit_status(I18n.f("Hosting on {host_address}:{host_port}", {"host_address": host_address, "host_port": "%d" % host_port}), "ok")
 	session_changed.emit()
 	peer_list_changed.emit()
 	return {
@@ -485,7 +485,7 @@ func note_peer_traffic(peer_id: int, cost: int, require_admitted: bool = true) -
 		"peer_id": peer_id,
 		"cost": int(result.get("cost_total", 0)),
 	})
-	_emit_status("Kicked peer %d — abusive packet rate" % peer_id, "warn")
+	_emit_status(I18n.f("Kicked peer {peer_id} — abusive packet rate", {"peer_id": "%d" % peer_id}), "warn")
 	_disconnect_peer(peer_id)
 	return false
 
@@ -622,7 +622,7 @@ func start_lan_listen(enabled: bool = true) -> void:
 	var err := ERR_UNAVAILABLE if SimkitMode.blocks("multiplayer") else _udp_listen.bind(LAN_DISCOVERY_PORT)
 	if err != OK:
 		_udp_listen = null
-		_emit_status("LAN discovery bind failed (%d)" % err, "warn")
+		_emit_status(I18n.f("LAN discovery bind failed ({err})", {"err": "%d" % err}), "warn")
 		return
 	_udp_listen.set_broadcast_enabled(true)
 
@@ -781,8 +781,7 @@ func reachability_text() -> String:
 	if _reach_result.is_empty():
 		return "Reachability unknown — LAN players can join."
 	if bool(_reach_result.get("verified", false)):
-		return "UPnP mapped UDP %d · public %s (VERIFIED — someone joined from the internet)." % [
-			host_port, wan_address]
+		return I18n.f("UPnP mapped UDP {host_port} · public {wan_address} (VERIFIED — someone joined from the internet).", {"host_port": "%d" % host_port, "wan_address": wan_address})
 	return MpReachability.diagnosis(_reach_result, host_port)
 
 
@@ -886,8 +885,7 @@ func _try_next_candidate() -> Dictionary:
 			multiplayer.multiplayer_peer.close()
 			multiplayer.multiplayer_peer = null
 		role = Role.NONE
-		_emit_status("Could not reach the host (tried %d address%s)" % [
-			tried, "" if tried == 1 else "es"], "error")
+		_emit_status(I18n.f("Could not reach the host (tried {tried} address{tried_2})", {"tried": "%d" % tried, "tried_2": "" if tried == 1 else "es"}), "error")
 		session_changed.emit()
 		return {"ok": false, "error": "Could not reach the host"}
 
@@ -909,7 +907,7 @@ func _try_next_candidate() -> Dictionary:
 	_candidate_deadline_ms = Time.get_ticks_msec() + int(CONNECT_TIMEOUT_SEC * 1000.0)
 	_ensure_remote_root()
 	_wire_map_load_signal()
-	_emit_status("Trying %s %s:%d…" % [_candidate_label(cand), ip, port], "info")
+	_emit_status(I18n.f("Trying {cand} {ip}:{port}…", {"cand": _candidate_label(cand), "ip": ip, "port": "%d" % port}), "info")
 	session_changed.emit()
 	return {"ok": true, "connecting": true}
 
@@ -1106,7 +1104,7 @@ func rpc_welcome(info: Dictionary) -> void:
 	var my_id := multiplayer.get_unique_id()
 	peers[my_id] = {"name": display_name, "ready": true}
 	rpc_peer_info.rpc(my_id, display_name, true)
-	_emit_status("Joined %s" % session_name, "ok")
+	_emit_status(I18n.f("Joined {session_name}", {"session_name": session_name}), "ok")
 	session_changed.emit()
 	peer_list_changed.emit()
 
@@ -1187,7 +1185,7 @@ func _admit_peer(sender: int, p_name: String, extra: Dictionary = {}) -> void:
 		design.call("send_full_to", sender)
 	MpHardeningScript.log_event("join_ok", {"peer_id": sender, "name": p_name,
 		"discord": str(extra.get("user_id", ""))})
-	_emit_status("%s joined" % p_name, "ok")
+	_emit_status(I18n.f("{p_name} joined", {"p_name": p_name}), "ok")
 	if chat != null and chat.has_method("push_system"):
 		chat.call("push_system", "%s joined the session" % p_name)
 	# Someone joining mid-session must also be told their chat is leaving the
@@ -1345,7 +1343,7 @@ func rpc_possess_request(agent_id: String) -> void:
 func rpc_possess_result(ok: bool, error: String, agent_id: String) -> void:
 	if ok:
 		my_agent_id = agent_id
-		_emit_status("You are now %s" % _agent_display_name(agent_id) if not agent_id.is_empty()
+		_emit_status(I18n.f("You are now {agent_id}", {"agent_id": _agent_display_name(agent_id)}) if not agent_id.is_empty()
 			else "Back to your own body", "ok")
 	else:
 		_emit_status(error, "warn")
@@ -1410,7 +1408,7 @@ func _reject_peer(peer_id: int, reason: String, detail: Dictionary) -> void:
 	d["peer_id"] = peer_id
 	d["reason"] = reason
 	MpHardeningScript.log_event("join_reject", d)
-	_emit_status("Rejected peer %d — %s" % [peer_id, reason], "warn")
+	_emit_status(I18n.f("Rejected peer {peer_id} — {reason}", {"peer_id": "%d" % peer_id, "reason": reason}), "warn")
 	_disconnect_peer(peer_id)
 
 
@@ -1432,7 +1430,7 @@ func _on_peer_connected(id: int) -> void:
 
 
 func _on_peer_disconnected(id: int) -> void:
-	var left_name := str((peers.get(id, {}) as Dictionary).get("name", "Peer %d" % id))
+	var left_name := str((peers.get(id, {}) as Dictionary).get("name", I18n.f("Peer {id}", {"id": "%d" % id})))
 	# Drop any in-flight verification: ENet reuses peer ids, so a late callback
 	# for a departed peer must never admit whoever inherits its id.
 	_pending_admission.erase(id)
@@ -1454,7 +1452,7 @@ func _on_peer_disconnected(id: int) -> void:
 			design.locks_changed.emit()
 	if chat != null and chat.has_method("push_system"):
 		chat.call("push_system", "%s left the session" % left_name)
-	_emit_status("Peer %d left" % id, "info")
+	_emit_status(I18n.f("Peer {id} left", {"id": "%d" % id}), "info")
 	peer_list_changed.emit()
 	session_changed.emit()
 

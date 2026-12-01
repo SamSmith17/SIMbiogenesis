@@ -15,7 +15,7 @@ extends RefCounted
 ## existing need types already name what a festival provides.
 
 const TYPES: Array = [
-	"restroom", "kitchen", "sleep", "water_point", "shower",
+	"restroom", "kitchen", "dining", "sleep", "water_point", "shower",
 	"fire_circle", "movement", "quiet", "workshop_social",
 	"stage", "temple", "center_camp", "art", "vendor", "medical",
 	"effigy", "shade",
@@ -55,6 +55,7 @@ const LIVE_VENUE_TYPES: Array = ["effigy", "stage", "fire_circle"]
 const LABELS: Dictionary = {
 	"restroom": "Restroom",
 	"kitchen": "Kitchen / Eating",
+	"dining": "Dining",
 	"sleep": "Sleeping",
 	"water_point": "Water Point",
 	"shower": "Shower / Wash",
@@ -92,7 +93,7 @@ const NEED_TO_SPACE: Dictionary = {
 ## Other space types that ALSO satisfy a need, tried after the primary one
 ## (a vendor feeds people whose camp has no kitchen; it bills `meal`).
 const NEED_ALTERNATIVES: Dictionary = {
-	"hunger": ["vendor"],
+	"hunger": ["dining", "vendor"],
 }
 
 
@@ -124,6 +125,7 @@ static func spaces_for_need(need: String) -> Array:
 const COLORS: Dictionary = {
 	"restroom": Color(0.85, 0.62, 0.30),
 	"kitchen": Color(0.90, 0.42, 0.38),
+	"dining": Color(0.92, 0.62, 0.34),
 	"sleep": Color(0.55, 0.50, 0.88),
 	"water_point": Color(0.32, 0.72, 0.92),
 	"shower": Color(0.36, 0.84, 0.74),
@@ -145,6 +147,7 @@ const COLORS: Dictionary = {
 const ICONS: Dictionary = {
 	"restroom": "WC",
 	"kitchen": "EAT",
+	"dining": "DINE",
 	"sleep": "BED",
 	"water_point": "H2O",
 	"shower": "WASH",

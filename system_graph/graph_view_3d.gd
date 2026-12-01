@@ -493,7 +493,7 @@ func _draw_group_titles(ci: CanvasItem, origin: Vector2, zoom: float, font: Font
 		var alpha := (0.45 + 0.55 * near) * b
 		var pr := Rect2(Vector2(s.x - tw * 0.5 - 8.0, s.y - float(fs) * 0.62 - 2.0), Vector2(tw + 16.0, float(fs) + 8.0))
 		GraphFastDraw.rrect(ci, pr, pr.size.y * 0.5, Color(0.05, 0.08, 0.15, 0.86 * alpha))
-		ci.draw_string(font, Vector2(s.x - tw * 0.5, s.y + float(fs) * 0.35), title,
+		ci.draw_string(font, Vector2(s.x - tw * 0.5, s.y + float(fs) * 0.35), I18n.t(title),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(col.lightened(0.18), alpha))
 
 

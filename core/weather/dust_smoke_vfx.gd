@@ -44,6 +44,8 @@ var _dust_blend := 0.0
 var _kind := ""
 
 
+var _keep := 1.0
+
 func _ready() -> void:
 	_setup_dust()
 
@@ -60,9 +62,12 @@ static func dust_intensity_t(severity: float, wind_mult: float) -> float:
 
 ## Driven from main.gd once per frame. `wind_dir` is the world-space direction
 ## the air is moving, already scaled by speed.
+## `keep` = the share drawn at the camera (Shelter.gains "dust": fewer grains
+## blow through a room).
 func update_frame(delta: float, hz: Dictionary, wind_dir: Vector3,
-		follow_pos: Vector3) -> void:
+		follow_pos: Vector3, keep: float = 1.0) -> void:
 	global_position = follow_pos
+	_keep = clampf(keep, 0.0, 1.0) if is_finite(keep) else 1.0
 	var kind := str(hz.get("particle_kind", ""))
 	var sev := float(hz.get("severity", 0.0))
 	if not is_finite(sev):
@@ -88,7 +93,7 @@ func _apply(p: GPUParticles3D, mat: ParticleProcessMaterial, blend: float,
 		return
 	if not p.emitting:
 		p.emitting = true
-	p.amount_ratio = clampf(blend, 0.0, 1.0)
+	p.amount_ratio = clampf(blend * _keep, 0.0, 1.0)
 	if mat != null:
 		# Grains travel WITH the air, so the wind vector is the gravity term —
 		# there is no meaningful downward fall for suspended dust.

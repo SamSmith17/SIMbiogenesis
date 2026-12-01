@@ -258,14 +258,14 @@ func _draw_v2_connection_feedback() -> void:
 					_wire_src_resource_kind, str(_wire_snap.get("resource_kind", "")))
 				col = Color(0.95, 0.78, 0.35, 0.95)
 			else:
-				txt = "Release to connect to %s" % target
+				txt = I18n.f("Release to connect to {target}", {"target": target})
 				col = Color(0.33, 0.92, 0.55, 0.95)
 		else:
 			if _wire_src_polarity == "resource":
 				txt = ResourceKinds.mismatch_message(
 					_wire_src_resource_kind, str(_wire_snap.get("resource_kind", "")))
 			else:
-				txt = "Can't connect here — %s is the wrong polarity" % target
+				txt = I18n.f("Can't connect here — {target} is the wrong polarity", {"target": target})
 			col = Color(0.95, 0.45, 0.45, 0.95)
 	else:
 		txt = "Drag to a port — or drop on a tank to add a port"
@@ -280,8 +280,8 @@ func _draw_v2_connection_feedback() -> void:
 	draw_rect(plate, Color(0.05, 0.08, 0.16, 0.9), true)
 	draw_rect(plate, Color(0.26, 0.34, 0.50, 0.7), false, 1.0)
 	var tp := plate.position + Vector2(8.0, float(fs) + 4.0)
-	draw_string(fnt, tp, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
-	draw_string(fnt, tp + Vector2(0.0, float(fs) + 4.0), hint, HORIZONTAL_ALIGNMENT_LEFT, -1, fs - 1,
+	draw_string(fnt, tp, I18n.t(txt), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
+	draw_string(fnt, tp + Vector2(0.0, float(fs) + 4.0), I18n.t(hint), HORIZONTAL_ALIGNMENT_LEFT, -1, fs - 1,
 		Color(0.75, 0.83, 0.95, 0.82))
 
 
@@ -333,10 +333,10 @@ func _draw_v2_hover_port_tooltip() -> void:
 	var rect := Rect2(_feedback_plate_origin(_interaction.last_pointer_pos, port_pos, sz), sz)
 	draw_rect(rect, Color(0.05, 0.08, 0.16, 0.92), true)
 	draw_rect(rect, Color(0.26, 0.34, 0.50, 0.85), false, 1.0)
-	draw_string(fnt, rect.position + Vector2(7.0, float(fs) + 3.0), txt,
+	draw_string(fnt, rect.position + Vector2(7.0, float(fs) + 3.0), I18n.t(txt),
 		HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(0.86, 0.91, 0.98, 0.97))
 	if not made.is_empty():
-		draw_string(fnt, rect.position + Vector2(7.0, float(fs) + float(fs2) + 6.0), made,
+		draw_string(fnt, rect.position + Vector2(7.0, float(fs) + float(fs2) + 6.0), I18n.t(made),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, fs2, Color(0.62, 0.70, 0.82, 0.95))
 
 
@@ -718,7 +718,7 @@ func _draw_site_inset() -> void:
 	GraphFastDraw.rrect(self, box, 8.0, Color(0.03, 0.05, 0.09, 0.88))
 	draw_rect(box, Color(0.30, 0.38, 0.52, 0.8), false, 1.0)
 	var fnt := UITheme.font("semibold")
-	draw_string(fnt, box.position + Vector2(8.0, 14.0), "Site map", HORIZONTAL_ALIGNMENT_LEFT, -1, 10,
+	draw_string(fnt, box.position + Vector2(8.0, 14.0), I18n.t("Site map"), HORIZONTAL_ALIGNMENT_LEFT, -1, 10,
 		Color(0.62, 0.68, 0.78))
 	var inner := Rect2(box.position + Vector2(12.0, 22.0), box.size - Vector2(24.0, 32.0))
 	var span := (hi - lo).max(Vector2(20.0, 20.0))
@@ -927,7 +927,7 @@ func _draw_tile_labels() -> void:
 		GraphFastDraw.rrect(self, lr, lr.size.y * 0.5, Color(0.04, 0.06, 0.10, 0.82))
 		var col: Color = t["color"]
 		var tc := Color(0.9, 0.93, 0.98) if int(t["rank"]) % 10 <= 1 else col
-		draw_string(fnt, Vector2(lr.position.x + 4.0, lr.end.y - 5.0), nm,
+		draw_string(fnt, Vector2(lr.position.x + 4.0, lr.end.y - 5.0), I18n.t(nm),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, fs, tc)
 
 
@@ -1022,12 +1022,12 @@ func _draw_inside_cue() -> void:
 		return
 	var fnt := UITheme.font("semibold")
 	var fs := 22
-	var text := "Inside %s" % nm
+	var text := I18n.f("Inside {nm}", {"nm": nm})
 	var tw := fnt.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 	var y := size.y - 118.0
 	GraphCard._draw_icon(self, icon, Vector2(30.0, y - fs * 0.35), float(fs) + 4.0,
 		Color(accent.r, accent.g, accent.b, 0.55))
-	draw_string(fnt, Vector2(48.0, y), text, HORIZONTAL_ALIGNMENT_LEFT, minf(tw + 4.0, size.x - 60.0), fs,
+	draw_string(fnt, Vector2(48.0, y), I18n.t(text), HORIZONTAL_ALIGNMENT_LEFT, minf(tw + 4.0, size.x - 60.0), fs,
 		Color(accent.r, accent.g, accent.b, 0.55))
 
 
@@ -1078,7 +1078,7 @@ func _draw_port_annotations(item: Dictionary) -> void:
 			var nf := UITheme.font("semibold", true)
 			var t := str(n)
 			var tw := nf.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, bfs).x
-			draw_string(nf, Vector2(bc.x - tw * 0.5, bc.y + bfs * 0.36), t,
+			draw_string(nf, Vector2(bc.x - tw * 0.5, bc.y + bfs * 0.36), I18n.t(t),
 				HORIZONTAL_ALIGNMENT_LEFT, -1, bfs, Color(0.92, 0.95, 1.0))
 		if not names or room < 18.0:
 			continue
@@ -1091,7 +1091,7 @@ func _draw_port_annotations(item: Dictionary) -> void:
 		var x0 := pos.x + dot_r + 2.0 if right else pos.x - dot_r - 2.0 - lw - 6.0
 		var r := Rect2(Vector2(x0, mid_y - float(p_fs) * 0.62), Vector2(lw + 6.0, float(p_fs) * 1.24))
 		GraphFastDraw.rrect(self, r, r.size.y * 0.5, plate)
-		draw_string(fnt, Vector2(r.position.x + 3.0, mid_y + float(p_fs) * 0.36), label,
+		draw_string(fnt, Vector2(r.position.x + 3.0, mid_y + float(p_fs) * 0.36), I18n.t(label),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, p_fs, Color(0.80, 0.86, 0.95, 0.95))
 
 
@@ -1275,7 +1275,7 @@ func _render_resource_item_v2(item: Dictionary) -> void:
 				hub_c.y + fnt.get_ascent(cap_fs) * 0.5 - 1.0)
 		var cap_col := Color(0.86, 0.88, 0.92, 0.92)
 		draw_string_outline(fnt, cap_pos, name, HORIZONTAL_ALIGNMENT_LEFT, -1, cap_fs, 3, Color(0.03, 0.05, 0.09, 0.9))
-		draw_string(fnt, cap_pos, name, HORIZONTAL_ALIGNMENT_LEFT, -1, cap_fs, cap_col)
+		draw_string(fnt, cap_pos, I18n.t(name), HORIZONTAL_ALIGNMENT_LEFT, -1, cap_fs, cap_col)
 		name_lines = PackedStringArray()
 	var name_h := float(name_fsize * name_lines.size()) + spacing * float(maxi(name_lines.size() - 1, 0))
 	var total_h := (name_h + line_spacing if not name_lines.is_empty() else 0.0) \
@@ -1296,7 +1296,7 @@ func _render_resource_item_v2(item: Dictionary) -> void:
 		var line := UiText.fit(fnt, nl, name_fsize, minf(line_w, chord), "resource_hub")
 		var ts_name := fnt.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, name_fsize)
 		var pos_name := Vector2(hub_c.x - ts_name.x * 0.5, current_y + fnt.get_ascent(name_fsize))
-		draw_string(fnt, pos_name, line, HORIZONTAL_ALIGNMENT_LEFT, -1, name_fsize, c_name)
+		draw_string(fnt, pos_name, I18n.t(line), HORIZONTAL_ALIGNMENT_LEFT, -1, name_fsize, c_name)
 		draw_string_outline(fnt, pos_name, line, HORIZONTAL_ALIGNMENT_LEFT, -1, name_fsize, maxi(1, int(round(1.0 * _zoom))), c_name)
 		current_y += name_fsize + spacing
 	if not name_lines.is_empty():
@@ -1306,7 +1306,7 @@ func _render_resource_item_v2(item: Dictionary) -> void:
 	var ts_qty := fnt.get_string_size(qty_str, HORIZONTAL_ALIGNMENT_LEFT, -1, main_fsize)
 	var pos_qty := Vector2(hub_c.x - ts_qty.x * 0.5, current_y + fnt.get_ascent(main_fsize))
 	var text_c := Color(1, 1, 1, 1)
-	draw_string(fnt, pos_qty, qty_str, HORIZONTAL_ALIGNMENT_LEFT, -1, main_fsize, text_c)
+	draw_string(fnt, pos_qty, I18n.t(qty_str), HORIZONTAL_ALIGNMENT_LEFT, -1, main_fsize, text_c)
 	draw_string_outline(fnt, pos_qty, qty_str, HORIZONTAL_ALIGNMENT_LEFT, -1, main_fsize, maxi(1, int(round(1.5 * _zoom))), text_c)
 	current_y += main_fsize + spacing
 	
@@ -1314,7 +1314,7 @@ func _render_resource_item_v2(item: Dictionary) -> void:
 	var ts_unit := fnt.get_string_size(unit, HORIZONTAL_ALIGNMENT_LEFT, -1, unit_fsize)
 	var pos_unit := Vector2(hub_c.x - ts_unit.x * 0.5, current_y + fnt.get_ascent(unit_fsize))
 	var c_unit := Color(0.85, 0.85, 0.85, 0.9)
-	draw_string(fnt, pos_unit, unit, HORIZONTAL_ALIGNMENT_LEFT, -1, unit_fsize, c_unit)
+	draw_string(fnt, pos_unit, I18n.t(unit), HORIZONTAL_ALIGNMENT_LEFT, -1, unit_fsize, c_unit)
 	draw_string_outline(fnt, pos_unit, unit, HORIZONTAL_ALIGNMENT_LEFT, -1, unit_fsize, maxi(1, int(round(1.0 * _zoom))), c_unit)
 	current_y += unit_fsize + line_spacing
 	
@@ -1323,7 +1323,7 @@ func _render_resource_item_v2(item: Dictionary) -> void:
 		var ts_flow := fnt.get_string_size(flow_str, HORIZONTAL_ALIGNMENT_LEFT, -1, flow_fsize)
 		var pos_flow := Vector2(hub_c.x - ts_flow.x * 0.5, current_y + fnt.get_ascent(flow_fsize))
 		var flow_col := Color(0.6, 1.0, 0.6, 0.95) if net_flow > 0 else Color(1.0, 0.7, 0.7, 0.95)
-		draw_string(fnt, pos_flow, flow_str, HORIZONTAL_ALIGNMENT_LEFT, -1, flow_fsize, flow_col)
+		draw_string(fnt, pos_flow, I18n.t(flow_str), HORIZONTAL_ALIGNMENT_LEFT, -1, flow_fsize, flow_col)
 		draw_string_outline(fnt, pos_flow, flow_str, HORIZONTAL_ALIGNMENT_LEFT, -1, flow_fsize, maxi(1, int(round(1.0 * _zoom))), flow_col)
 
 	_draw_tank_overflow_glyph(specs,
@@ -1437,7 +1437,7 @@ func _render_battery_item_v2(item: Dictionary) -> void:
 	var ts := fnt.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize)
 	var tp := rect.position + Vector2((rect.size.x - ts.x) * 0.5, (rect.size.y + ts.y * 0.4) * 0.5)
 	draw_string_outline(fnt, tp, label, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, 2, Color(0.02, 0.06, 0.04, 0.85))
-	draw_string(fnt, tp, label, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, Color(0.98, 1.0, 0.95, 1.0))
+	draw_string(fnt, tp, I18n.t(label), HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, Color(0.98, 1.0, 0.95, 1.0))
 
 	# Spec column, all centered on the SOC number so the node reads as one
 	# stacked gauge:   voltage / big SOC% / chemistry / stored-vs-total kWh.
@@ -1459,31 +1459,31 @@ func _render_battery_item_v2(item: Dictionary) -> void:
 			var v_txt := "%.1f%s" % [shown_v, v_suffix]
 			var vw := fnt.get_string_size(v_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, small)
 			draw_string(fnt, Vector2(rect.position.x + (rect.size.x - vw.x) * 0.5,
-					tp.y - ts.y - 2.0), v_txt,
+					tp.y - ts.y - 2.0), I18n.t(v_txt),
 				HORIZONTAL_ALIGNMENT_LEFT, -1, small, ink)
 		# Chemistry, centered BELOW the SOC number.
 		var chem_tag := BatteryChemistry.label(chem)
 		if not chem_tag.is_empty():
 			var cw := fnt.get_string_size(chem_tag, HORIZONTAL_ALIGNMENT_LEFT, -1, small)
 			draw_string(fnt, Vector2(rect.position.x + (rect.size.x - cw.x) * 0.5,
-					tp.y + small + 4.0), chem_tag,
+					tp.y + small + 4.0), I18n.t(chem_tag),
 				HORIZONTAL_ALIGNMENT_LEFT, -1, small, Color(0.72, 0.96, 0.82, 0.92))
 		# Stored vs total capacity at the foot — the number the SOC bar is
 		# actually showing a fraction of.
 		var kwh := float(specs.get("kwh", 0.0))
 		if kwh > 0.0:
-			var cap_txt := "%.1f / %.1f kWh" % [soc * kwh, kwh]
+			var cap_txt := I18n.f("{kwh} / {kwh_2} kWh", {"kwh": "%.1f" % (soc * kwh), "kwh_2": "%.1f" % kwh})
 			var kw2 := fnt.get_string_size(cap_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, small)
 			draw_string(fnt, Vector2(rect.position.x + (rect.size.x - kw2.x) * 0.5,
-					rect.position.y + rect.size.y - 6.0), cap_txt,
+					rect.position.y + rect.size.y - 6.0), I18n.t(cap_txt),
 				HORIZONTAL_ALIGNMENT_LEFT, -1, small, ink)
 		elif float(specs.get("ah", 0.0)) > 0.0 and nominal_v > 0.0:
 			# No kWh spec (legacy/user preset): derive from Ah × V.
 			var kwh_est := float(specs.get("ah", 0.0)) * nominal_v / 1000.0
-			var cap_txt2 := "%.1f / %.1f kWh" % [soc * kwh_est, kwh_est]
+			var cap_txt2 := I18n.f("{kwh_est} / {kwh_est_2} kWh", {"kwh_est": "%.1f" % (soc * kwh_est), "kwh_est_2": "%.1f" % kwh_est})
 			var kw3 := fnt.get_string_size(cap_txt2, HORIZONTAL_ALIGNMENT_LEFT, -1, small)
 			draw_string(fnt, Vector2(rect.position.x + (rect.size.x - kw3.x) * 0.5,
-					rect.position.y + rect.size.y - 6.0), cap_txt2,
+					rect.position.y + rect.size.y - 6.0), I18n.t(cap_txt2),
 				HORIZONTAL_ALIGNMENT_LEFT, -1, small, ink)
 
 	# Handles
@@ -1560,7 +1560,7 @@ func _render_panel_item_v2(item: Dictionary) -> void:
 		var gsz := fnt.get_string_size(gtxt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_stats)
 		if gsz.x < strip.size.x * 0.55:
 			draw_string(fnt, Vector2(strip.end.x - gsz.x - 2.0 * z, baseline),
-				gtxt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs_stats, Color(0.73, 0.90, 1.0, 0.86))
+				I18n.t(gtxt), HORIZONTAL_ALIGNMENT_LEFT, -1, fs_stats, Color(0.73, 0.90, 1.0, 0.86))
 
 	_draw_item_handles(item, tl, sz)
 	if is_sel:
@@ -1646,17 +1646,17 @@ func _render_processor_item_v2(item: Dictionary) -> void:
 			draw_string(fnt, Vector2(left_x, y + float(fs_big)),
 				"Stalled", HORIZONTAL_ALIGNMENT_LEFT, -1, fs_big, Color(0.92, 0.28, 0.28, 1.0))
 			draw_string(fnt, Vector2(left_x, y + float(fs_big) + line_gap),
-				"Missing Inputs", HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(0.92, 0.28, 0.28, 0.8))
+				I18n.t("Missing Inputs"), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(0.92, 0.28, 0.28, 0.8))
 		elif watts > 0.0:
 			draw_string(fnt, Vector2(left_x, y + float(fs_big)),
 				_fmt_power_w(watts), HORIZONTAL_ALIGNMENT_LEFT, -1, fs_big, C_TEXT)
 			
 			var es := str(specs.get("energy_source", "ac"))
 			if es.is_empty(): es = "ac"
-			var es_str := "⚡ AC in" if es == "ac" else ("%s in" % es)
+			var es_str := "⚡ AC in" if es == "ac" else (I18n.f("{es} in", {"es": es}))
 			var es_c := C_AMBER if es == "ac" else C_TEXT_M
 			draw_string(fnt, Vector2(left_x, y + float(fs_big) + line_gap),
-				es_str, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, es_c)
+				I18n.t(es_str), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, es_c)
 				
 		# Right side: I/O and Rates
 		var inputs: Array = specs.get("inputs", []) as Array
@@ -1705,13 +1705,13 @@ func _draw_processor_image_v2(zone: Rect2, specs: Dictionary, accent: Color, z: 
 	draw_string(fnt, zone.position + Vector2(
 			(zone.size.x - isz.x) * 0.5,
 			(zone.size.y + isz.y * 0.55) * 0.5),
-		icon, HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
+		I18n.t(icon), HORIZONTAL_ALIGNMENT_LEFT, -1, fs)
 
 
 ## Compact power formatter — kW above 1000 W so headline stays short when zoomed out.
 func _fmt_power_w(watts: float) -> String:
 	if watts >= 1000.0:
-		return "%.1f kW" % (watts / 1000.0)
+		return I18n.f("{watts} kW", {"watts": "%.1f" % ((watts / 1000.0))})
 	return "%.0f W" % watts
 
 
@@ -1750,13 +1750,13 @@ func _render_load_group_item_v2(item: Dictionary) -> void:
 	_draw_fitted_label(title_band.position + Vector2(2.0, fs_name),
 		title, title_band.size.x, fs_name, Color(0.96, 0.92, 0.86, 0.96))
 	draw_string(fnt, rect.position + Vector2(8.0, title_band.position.y - rect.position.y + fs_name + 4.0),
-		"⧉ %d loads grouped" % child_count,
+		I18n.f("⧉ {child_count} loads grouped", {"child_count": "%d" % child_count}),
 		HORIZONTAL_ALIGNMENT_LEFT, -1, fs_stats, Color(0.78, 0.72, 0.62, 0.88))
 
 	var strip := Rect2(Vector2(rect.position.x + 4.0, rect.end.y - 22.0), Vector2(rect.size.x - 8.0, 18.0))
 	draw_rect(strip, Color(0.04, 0.03, 0.02, 0.82), true)
 	draw_rect(strip, Color(accent.r, accent.g, accent.b, 0.35), false, 1.0)
-	draw_string(fnt, strip.position + Vector2(4.0, 12.5), "%.0f W total" % live_w,
+	draw_string(fnt, strip.position + Vector2(4.0, 12.5), I18n.f("{live_w} W total", {"live_w": "%.0f" % live_w}),
 		HORIZONTAL_ALIGNMENT_LEFT, -1, fs_stats, Color(0.98, 0.86, 0.58, 0.96))
 
 	_draw_item_handles(item, tl, sz)
@@ -1852,8 +1852,8 @@ func _draw_battery_bank_compound_body_v2(rect: Rect2, specs: Dictionary) -> void
 	var count_total := maxi(2, int(specs.get("child_count", 4)))
 	var p_guess := maxi(1, int(round(sqrt(float(count_total)))))
 	var s_guess := maxi(1, int(ceil(float(count_total) / float(p_guess))))
-	draw_string(ThemeDB.fallback_font, rect.position + Vector2(8.0, rect.size.y - 16.0), "Topology: %dS x %dP (estimated)" % [s_guess, p_guess], HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.84, 0.98, 0.90, 0.92))
-	draw_string(ThemeDB.fallback_font, rect.position + Vector2(8.0, rect.size.y - 4.0), "Per-cell bank preview · Enter to expand", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.78, 0.98, 0.86, 0.9))
+	draw_string(ThemeDB.fallback_font, rect.position + Vector2(8.0, rect.size.y - 16.0), I18n.f("Topology: {s_guess}S x {p_guess}P (estimated)", {"s_guess": "%d" % s_guess, "p_guess": "%d" % p_guess}), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.84, 0.98, 0.90, 0.92))
+	draw_string(ThemeDB.fallback_font, rect.position + Vector2(8.0, rect.size.y - 4.0), I18n.t("Per-cell bank preview · Enter to expand"), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.78, 0.98, 0.86, 0.9))
 
 
 func _draw_port_dot(screen_pos: Vector2, polarity: String, resource_kind: String = "") -> void:

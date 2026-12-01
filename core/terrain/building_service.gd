@@ -137,8 +137,7 @@ func _start_osm_job(req: Dictionary) -> void:
 		"way[\"power\"=\"generator\"][\"generator:source\"=\"solar\"](%f,%f,%f,%f);"
 		+ "way[\"power\"=\"generator\"][\"generator:method\"=\"photovoltaic\"](%f,%f,%f,%f);"
 	) % [s, w, n, e, s, w, n, e]
-	var query := "[out:json][timeout:60];(way[\"building\"](%f,%f,%f,%f);way[\"highway\"~\"%s\"](%f,%f,%f,%f);%s%s%s);out body;>;out skel qt;" % [
-		s, w, n, e, HIGHWAY_REGEX, s, w, n, e, solar_q, landuse_q, water_q]
+	var query := I18n.f("[out:json][timeout:60];(way[\"building\"]({value},{w},{value_2},{e});way[\"highway\"~\"{highway_regex}\"]({value_3},{w_2},{value_4},{e_2});{solar_q}{landuse_q}{water_q});out body;>;out skel qt;", {"value": "%f" % s, "w": "%f" % w, "value_2": "%f" % n, "e": "%f" % e, "highway_regex": HIGHWAY_REGEX, "value_3": "%f" % s, "w_2": "%f" % w, "value_4": "%f" % n, "e_2": "%f" % e, "solar_q": solar_q, "landuse_q": landuse_q, "water_q": water_q})
 	_job = {
 		"key": key,
 		"cache_path": cache_path,
@@ -171,7 +170,7 @@ func _on_request_completed(result: int, response_code: int,
 	if _job.is_empty():
 		return
 	if result != HTTPRequest.RESULT_SUCCESS:
-		_retry_or_fail("network error %d" % result)
+		_retry_or_fail(I18n.f("network error {result}", {"result": "%d" % result}))
 		return
 	if response_code == 429 or response_code >= 500:
 		_retry_or_fail("HTTP %d" % response_code)
@@ -215,9 +214,9 @@ func _retry_or_fail(reason: String) -> void:
 	var retries := int(_job.get("retries", 0)) + 1
 	_job["retries"] = retries
 	if retries > MAX_RETRIES:
-		_fail("%s after %d retries" % [reason, MAX_RETRIES])
+		_fail(I18n.f("{reason} after {max_retries} retries", {"reason": reason, "max_retries": "%d" % MAX_RETRIES}))
 		return
-	buildings_progress.emit("Retrying OSM vectors (%s) …" % reason)
+	buildings_progress.emit(I18n.f("Retrying OSM vectors ({reason}) …", {"reason": reason}))
 	var timer := get_tree().create_timer(RETRY_BACKOFF * float(retries))
 	var query: String = str(_job.get("query", ""))
 	timer.timeout.connect(func() -> void:

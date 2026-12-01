@@ -80,7 +80,7 @@ static func text(ci: CanvasItem, font: Font, center: Vector2, s: String, px: flo
 		if fs < 5:
 			return
 		w = font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-	ci.draw_string(font, center + Vector2(-w * 0.5, fs * 0.36), s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
+	ci.draw_string(font, center + Vector2(-w * 0.5, fs * 0.36), I18n.t(s), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
 
 
 ## Text centred on a point and turned by `angle` (radians).
@@ -90,7 +90,7 @@ static func text_rot(ci: CanvasItem, font: Font, center: Vector2, s: String, px:
 		return
 	var w := font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 	ci.draw_set_transform(center, angle, Vector2.ONE)
-	ci.draw_string(font, Vector2(-w * 0.5, fs * 0.36), s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
+	ci.draw_string(font, Vector2(-w * 0.5, fs * 0.36), I18n.t(s), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
 	ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 

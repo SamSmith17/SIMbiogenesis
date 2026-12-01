@@ -20,6 +20,11 @@ extends VBoxContainer
 ##   studio.hovered.connect(func(pos): ...)      # every 4th motion event
 ##   studio.strip.add_child(slider_row)
 ##
+## By default the subject is stood on the ground in the running world
+## ("On site", the corner toggle; ui_prefs.cfg [studio] on_site). Off, the
+## view is this grey studio. There is no world on the launch hub, so the
+## studio is what you get there.
+##
 ## The viewport is `viewport`; the container that receives the mouse is
 ## `container`; `camera` is the orbit camera. A designer that needs its own
 ## drag (sliding a part along a mate) sets `input_hook`: a Callable taking
@@ -29,6 +34,7 @@ signal clicked(pos: Vector2, button: int)
 signal hovered(pos: Vector2)
 signal view_changed
 
+const _StudioSite := preload("res://scenes/ui/kit/studio_site.gd")
 const HOVER_EVERY := 4
 const DIST_MIN := 0.3
 const DIST_MAX := 400.0
@@ -44,7 +50,7 @@ var environment: Environment = null
 var key_light: DirectionalLight3D = null
 var fill_light: DirectionalLight3D = null
 var ground: MeshInstance3D = null
-var person: MeshInstance3D = null
+var person: Node3D = null
 
 ## Orbit state (radians, metres).
 var yaw := 0.8
@@ -73,7 +79,7 @@ var _hover_frame := 0
 
 
 ## Options: ground (bool, a 200 m matte plane), person (bool, a 1.75 m
-## capsule for scale — moved with `place_person`), ssao (bool), msaa (int,
+## NPC figure (ScaleFigure) for scale — moved with `place_person`), ssao (bool), msaa (int,
 ## Viewport.MSAA_*), size (Vector2i, the render size before stretch),
 ## exposure (float).
 static func create(opts: Dictionary = {}) -> StudioViewport:
@@ -177,16 +183,8 @@ func _build_world(opts: Dictionary) -> void:
 		ground.material_override = gmat
 		world.add_child(ground)
 	if bool(opts.get("person", false)):
-		person = MeshInstance3D.new()
-		person.name = "ScalePerson"
-		var cap := CapsuleMesh.new()
-		cap.radius = 0.2
-		cap.height = 1.75
-		person.mesh = cap
+		person = ScaleFigure.make()
 		person.position = Vector3(0, 0.875, 0)
-		var pm := StandardMaterial3D.new()
-		pm.albedo_color = Color(0.45, 0.48, 0.55)
-		person.material_override = pm
 		world.add_child(person)
 	holder = Node3D.new()
 	holder.name = "Holder"
@@ -196,6 +194,7 @@ func _build_world(opts: Dictionary) -> void:
 	camera.far = float(opts.get("far", 500.0))
 	world.add_child(camera)
 	update_camera()
+	_StudioSite.attach(viewport)
 
 
 # ---------------------------------------------------------------------------

@@ -233,10 +233,10 @@ func _show_interaction_prompt() -> void:
 	if interaction_ui and interaction_ui.has_method("show_action_prompt"):
 		if _entity_domain == "scene":
 			# Scenes are one-shot activations
-			interaction_ui.show_action_prompt("interact", "Activate %s" % display_name)
+			interaction_ui.show_action_prompt("interact", I18n.f("Activate {display_name}", {"display_name": display_name}))
 		else:
 			var state_text = "ON" if is_on else "OFF"
-			interaction_ui.show_action_prompt("interact", "Toggle %s (currently %s)" % [display_name, state_text])
+			interaction_ui.show_action_prompt("interact", I18n.f("Toggle {display_name} (currently {state_text})", {"display_name": display_name, "state_text": state_text}))
 
 func _hide_interaction_prompt() -> void:
 	if interaction_ui and interaction_ui.has_method("hide_prompt"):
@@ -390,6 +390,6 @@ func get_state() -> bool:
 func get_interaction_prompt() -> String:
 	"""Return the interaction prompt text"""
 	if _entity_domain == "scene":
-		return "Activate %s" % display_name
+		return I18n.f("Activate {display_name}", {"display_name": display_name})
 	var state_text = "ON" if is_on else "OFF"
-	return "Toggle %s (currently %s)" % [display_name, state_text]
+	return I18n.f("Toggle {display_name} (currently {state_text})", {"display_name": display_name, "state_text": state_text})

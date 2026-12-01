@@ -214,6 +214,16 @@ var _imagery_sharp := ImagerySources.SHARP_SHARPEST
 var _history_rec: Dictionary = {}
 var _shoreline: ShorelineHistory = null
 var _history_deferred := false
+## The sea (SeaLevelService, a child "Coast" made on first use) and the
+## world's record (world.json terrain_imagery.coast). The coarse grid's
+## ocean + the seabed under a DEM's flat sea are worked out in compose.
+var _coast_rec: Dictionary = {}
+var _coast: SeaLevelService = null
+var _coast_coarse: Dictionary = {}
+var _seabed_key := ""
+var _seabed_base := PackedFloat32Array()
+var _seabed_detail_key := ""
+var _seabed_detail := PackedFloat32Array()
 var _imagery_tag_tier := {}
 var _imagery_tag_shown := {}
 ## The cache key each layer was last asked for. A result with another key is
@@ -967,6 +977,13 @@ func _resolve_location() -> void:
 	if _shoreline != null and is_instance_valid(_shoreline):
 		_shoreline.queue_free()
 	_shoreline = null
+	_coast_rec = {}
+	if _coast != null and is_instance_valid(_coast):
+		_coast.queue_free()
+	_coast = null
+	_coast_coarse = {}
+	_seabed_key = ""
+	_seabed_detail_key = ""
 	_imagery_tag_tier.clear()
 	_imagery_tag_shown.clear()
 	_imagery_tag_key.clear()
@@ -984,6 +1001,7 @@ func _resolve_location() -> void:
 		_imagery_mode = "saved" if str(ti.get("mode", "local")) == "saved" and _imagery_saved_tier >= 0 else "local"
 		_imagery_sharp = ImagerySources.sharp_preference(ti.get("sharp", ""))
 		_history_rec = ti.get("history", {}) if ti.get("history", {}) is Dictionary else {}
+		_coast_rec = ti.get("coast", {}) if ti.get("coast", {}) is Dictionary else {}
 		# A download that fails falls back to the imported imagery, else to the
 		# tier this world was last shown at (still on disk from that visit).
 		_imagery_fallback_tier = _imagery_saved_tier if _imagery_saved_tier >= 0 \
@@ -1145,8 +1163,7 @@ func _maybe_autoseed_brc_osm_offset() -> void:
 	_persist_osm_offset()
 	print("TerrainLoader: auto OSM↔imagery offset %+0.f m E, %+0.f m N (BRC year mismatch)" % [
 		_osm_offset_east_m, _osm_offset_north_m])
-	_toast("Aligned OSM to aerial scars (%+.0f m E, %+.0f m N). Nudge in Terrain options if needed." % [
-		_osm_offset_east_m, _osm_offset_north_m], ToastUI.Level.INFO)
+	_toast(I18n.f("Aligned OSM to aerial scars ({osm_offset_east_m} m E, {osm_offset_north_m} m N). Nudge in Terrain options if needed.", {"osm_offset_east_m": "%+.0f" % _osm_offset_east_m, "osm_offset_north_m": "%+.0f" % _osm_offset_north_m}), ToastUI.Level.INFO)
 
 
 ## Player / UI: set absolute OSM registration offset (metres east / north).
@@ -1156,8 +1173,7 @@ func set_osm_imagery_offset(east_m: float, north_m: float, reattach: bool = true
 	_osm_offset_user_set = true
 	_persist_osm_offset()
 	_rebind_osm_registration(reattach)
-	_notify_options_status("OSM offset %+.0f m E, %+.0f m N" % [
-		_osm_offset_east_m, _osm_offset_north_m], "ok")
+	_notify_options_status(I18n.f("OSM offset {osm_offset_east_m} m E, {osm_offset_north_m} m N", {"osm_offset_east_m": "%+.0f" % _osm_offset_east_m, "osm_offset_north_m": "%+.0f" % _osm_offset_north_m}), "ok")
 
 
 func nudge_osm_imagery_offset(east_delta_m: float, north_delta_m: float) -> void:
@@ -1695,10 +1711,10 @@ func _apply_elevation_fallback(tag: String, reason: String = "") -> void:
 	var has_key: bool = es != null and es.has_method("has_opentopo_key") and bool(es.has_opentopo_key())
 	var detail := _short_fetch_error(reason) if not reason.is_empty() else "network or API error"
 	if has_key:
-		_notify_options_status("Elevation unavailable (flat terrain) — %s" % detail, "warn")
+		_notify_options_status(I18n.f("Elevation unavailable (flat terrain) — {detail}", {"detail": detail}), "warn")
 	else:
 		_notify_options_status(
-			"Elevation unavailable (flat terrain) — %s; add OpenTopography key or reduce world radius" % detail,
+			I18n.f("Elevation unavailable (flat terrain) — {detail}; add OpenTopography key or reduce world radius", {"detail": detail}),
 			"warn")
 	_toast("Elevation unavailable — using flat terrain.", ToastUI.Level.WARN)
 	_elev_grid = PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
@@ -1839,7 +1855,7 @@ func _apply_solar_arrays() -> void:
 	var kw := float(total) * float(panel_spec["panel_watts"]) / 1000.0
 	print("TerrainLoader: built %d OSM solar array(s), %d panel(s) (%.2f kW) — aim the crosshair at one and press Interact to add it to the system graph" % [
 		_solar_arrays.size(), total, kw])
-	_notify_options_status("Found %s — look at one and press Interact to add it" % UiText.count(_solar_arrays.size(), "OSM solar array"), "info")
+	_notify_options_status(I18n.f("Found {solar_arrays} — look at one and press Interact to add it", {"solar_arrays": UiText.count(_solar_arrays.size(), "OSM solar array")}), "info")
 	# Re-apply the accumulated total for any arrays the player added before a rebuild.
 	_refresh_added_solar_total()
 
@@ -1959,7 +1975,7 @@ func add_building_catchment_to_graph(idx: int) -> bool:
 	}))
 	if ok:
 		_notify_options_status(
-				"Added roof catchment: %.0f m² → system graph" % area, "ok")
+				I18n.f("Added roof catchment: {area} m² → system graph", {"area": "%.0f" % area}), "ok")
 		print("TerrainLoader: added OSM building catchment '%s' (%.0f m²) to the system graph" % [tag, area])
 	return ok
 
@@ -2144,7 +2160,7 @@ func add_pond_to_graph(idx: int) -> bool:
 		if bool(rec.get("user", false)):
 			rec["label"] = "Sculpted Pond"
 		elif kind == "pond" or kind == "water" or kind == "lake" or kind == "reservoir":
-			rec["label"] = "Map pond · %.0f m²" % area_lbl
+			rec["label"] = I18n.f("Map pond · {area} m²", {"area": "%.0f" % area_lbl})
 		else:
 			rec["label"] = "%s · %.0f m²" % [kind.capitalize(), area_lbl]
 	var tag := str(rec["tag"])
@@ -2156,8 +2172,7 @@ func add_pond_to_graph(idx: int) -> bool:
 	var ok: bool = bool(graph.call("add_imported_pond", payload))
 	if ok:
 		_added_pond_tags[tag] = true
-		_notify_options_status("Added pond to graph: %.0f m² / %.0f L" % [
-			float(payload["area_m2"]), float(payload["capacity_l"])], "ok")
+		_notify_options_status(I18n.f("Added pond to graph: {area_m2} m² / {capacity_l} L", {"area_m2": "%.0f" % float(payload["area_m2"]), "capacity_l": "%.0f" % float(payload["capacity_l"])}), "ok")
 	return ok
 
 
@@ -2668,7 +2683,7 @@ func designate_sculpted_pond(poly: PackedVector2Array, label: String = "Sculpted
 		return false
 	var area := BuildingBuilder.footprint_area_m2(poly)
 	if area < WaterBuilder.MIN_AREA_M2:
-		_notify_options_status("Pond too small (min ~%.0f m²) — widen the area" % WaterBuilder.MIN_AREA_M2, "warn")
+		_notify_options_status(I18n.f("Pond too small (min ~{min_area_m2} m²) — widen the area", {"min_area_m2": "%.0f" % WaterBuilder.MIN_AREA_M2}), "warn")
 		return false
 	var tag := basin_tag if not basin_tag.is_empty() else EarthworksBuilder.basin_tag_from_poly(poly)
 	var rec := {
@@ -2715,7 +2730,7 @@ func designate_sculpted_pond(poly: PackedVector2Array, label: String = "Sculpted
 	# in sync rather than importing a duplicate twin.
 	if _pond_tag_on_graph(tag, str(rec.get("pond_id", ""))):
 		_sync_pond_graph_from_rec(rec)
-	_notify_options_status("Pond water ready (%.0f m²) — hold Rain to fill" % area, "ok")
+	_notify_options_status(I18n.f("Pond water ready ({area} m²) — hold Rain to fill", {"area": "%.0f" % area}), "ok")
 	return true
 
 
@@ -2914,7 +2929,7 @@ func _spawn_printed_object(rec: Dictionary, live_mesh: ArrayMesh = null) -> void
 	prop.add_child(model_root)
 	root.add_child(prop)   # PlacedProp._ready runs here (sets a default prompt)
 	var label := str(rec.get("label", ""))
-	prop.prompt = ("%s · Move (drag)" % label) if not label.is_empty() else "Inspect · Move (drag)"
+	prop.prompt = (I18n.f("{label} · Move (drag)", {"label": label})) if not label.is_empty() else "Inspect · Move (drag)"
 	prop.max_distance = 40.0
 	prop.global_position = origin
 	# Walk-through inspect: no solid wall, but a pick Area3D so the crosshair
@@ -3405,7 +3420,7 @@ func preview_pond_watershed(idx: int) -> Dictionary:
 		set_watershed_preview(result)
 	else:
 		clear_watershed_preview()
-		_notify_options_status("Watershed: %s" % str(result.get("reason", "failed")), "warn")
+		_notify_options_status(I18n.f("Watershed: {reason}", {"reason": str(result.get("reason", "failed"))}), "warn")
 	return result
 
 
@@ -3419,9 +3434,9 @@ func designate_pond_watershed(idx: int) -> bool:
 			return false
 	var result := analyze_pond_watershed(idx)
 	if not bool(result.get("valid", false)):
-		_notify_options_status("Watershed: %s" % str(result.get("reason", "failed")), "warn")
+		_notify_options_status(I18n.f("Watershed: {reason}", {"reason": str(result.get("reason", "failed"))}), "warn")
 		return false
-	result["label"] = "%s Hillslope" % str(info.get("label", "Pond"))
+	result["label"] = I18n.f("{label} Hillslope", {"label": str(info.get("label", "Pond"))})
 	var graph := _find_system_graph_view()
 	if graph == null or not graph.has_method("add_imported_watershed_catchment"):
 		_notify_options_status("System graph unavailable for watershed", "warn")
@@ -3429,8 +3444,7 @@ func designate_pond_watershed(idx: int) -> bool:
 	var ok: bool = bool(graph.call("add_imported_watershed_catchment", result))
 	if ok:
 		set_watershed_preview(result)
-		_notify_options_status("Watershed catchment: %.1f ha" % (
-				float(result.get("area_m2", 0.0)) / 10000.0), "ok")
+		_notify_options_status(I18n.f("Watershed catchment: {area_m2} ha", {"area_m2": "%.1f" % (( float(result.get("area_m2", 0.0)) / 10000.0))}), "ok")
 	return ok
 
 
@@ -3613,7 +3627,7 @@ func prune_orphan_ponds_from_graph(force: bool = false) -> int:
 		live[t] = true
 	var n: int = int(graph.call("prune_orphan_pond_items", live, force))
 	if n > 0:
-		_notify_options_status("Removed %s" % UiText.count(n, "stale pond graph node"), "ok")
+		_notify_options_status(I18n.f("Removed {value}", {"value": UiText.count(n, "stale pond graph node")}), "ok")
 	return n
 
 
@@ -3650,7 +3664,7 @@ func add_veg_area_plant_to_graph(idx: int) -> bool:
 	if graph == null or not graph.has_method("add_imported_plant"):
 		_notify_options_status("System graph unavailable for plant import", "warn")
 		return false
-	var label := "OSM %s" % str(info.get("kind_label", "field")).capitalize()
+	var label := I18n.f("OSM {kind}", {"kind": str(info.get("kind_label", "field")).capitalize()})
 	# Phase 10: if the trees standing in this outline are food species, the bed
 	# becomes a FOOD FOREST node — a rain-fed perennial crop delivered in a
 	# harvest window — instead of the generic annual-crop plant model.
@@ -3667,7 +3681,7 @@ func add_veg_area_plant_to_graph(idx: int) -> bool:
 	}
 	if float(food.get("kg_per_year", 0.0)) > 0.0:
 		payload["food"] = food
-		payload["label"] = "%s Food Forest" % str(info.get("kind_label", "area")).capitalize()
+		payload["label"] = I18n.f("{kind} Food Forest", {"kind": str(info.get("kind_label", "area")).capitalize()})
 	var ok: bool = bool(graph.call("add_imported_plant", payload))
 	if ok:
 		if payload.has("food"):
@@ -3679,7 +3693,7 @@ func add_veg_area_plant_to_graph(idx: int) -> bool:
 				int(food.get("harvest_start_doy", 1)), int(food.get("harvest_end_doy", 365))])
 		else:
 			_notify_options_status(
-					"Added crop area: %.0f m² (%s) → system graph" % [area, kind], "ok")
+					I18n.f("Added crop area: {area} m² ({kind}) → system graph", {"area": "%.0f" % area, "kind": kind}), "ok")
 			print("TerrainLoader: added OSM veg plant '%s' (%.0f m², %s) to the system graph" % [tag, area, kind])
 	return ok
 
@@ -3944,7 +3958,7 @@ func add_solar_array_to_graph(idx: int, opts: Dictionary = {}) -> bool:
 	if idx == _solar_focus_idx:
 		_clear_solar_highlight()
 	var kw := float(count) * watts / 1000.0
-	_notify_options_status("Added solar array: %s, %.2f kW → system graph" % [UiText.count(count, "panel"), kw], "ok")
+	_notify_options_status(I18n.f("Added solar array: {value}, {kw} kW → system graph", {"value": UiText.count(count, "panel"), "kw": "%.2f" % kw}), "ok")
 	print("TerrainLoader: added OSM solar array '%s' (%d panels, %.2f kW) to the system graph" % [tag, count, kw])
 	return true
 
@@ -3987,7 +4001,7 @@ func add_all_soi_solar_arrays_to_graph() -> int:
 		}):
 			n += 1
 	if n > 0:
-		_notify_options_status("Added %s inside the SoI to the system graph" % UiText.count(n, "OSM solar array"), "ok")
+		_notify_options_status(I18n.f("Added {value} inside the SoI to the system graph", {"value": UiText.count(n, "OSM solar array")}), "ok")
 	return n
 
 
@@ -4134,9 +4148,9 @@ func _on_elevation_progress(done: int, total: int) -> void:
 		_load_progress.set_partial("base_dem", ratio)
 	elif not _detail_elev_resolved:
 		_load_progress.set_partial("detail_dem", ratio)
-	_update_load_ui("Elevation %d/%d" % [done, total])
+	_update_load_ui(I18n.f("Elevation {done}/{total}", {"done": "%d" % done, "total": "%d" % total}))
 	if done == 1 or done == total or done % 8 == 0:
-		_log_load_mem("dem %d/%d" % [done, total])
+		_log_load_mem(I18n.f("dem {done}/{total}", {"done": "%d" % done, "total": "%d" % total}))
 
 
 ## True when a fetch result is for THIS load's site and square. ImageryService
@@ -4273,9 +4287,9 @@ func _on_imagery_progress(done: int, total: int) -> void:
 		_load_progress.set_partial("base_img", ratio)
 	elif not _detail_img_resolved:
 		_load_progress.set_partial("detail_img", ratio)
-	_update_load_ui("Imagery tiles %d/%d" % [done, total])
+	_update_load_ui(I18n.f("Imagery tiles {done}/{total}", {"done": "%d" % done, "total": "%d" % total}))
 	if done == 1 or done == total or done % 8 == 0:
-		_log_load_mem("img tile %d/%d" % [done, total])
+		_log_load_mem(I18n.f("img tile {done}/{total}", {"done": "%d" % done, "total": "%d" % total}))
 
 
 func _on_buildings_progress(message: String) -> void:
@@ -4547,6 +4561,9 @@ func world_imagery_record() -> Dictionary:
 	var hist := _shoreline.record() if _shoreline != null and is_instance_valid(_shoreline) else _history_rec
 	if not hist.is_empty():
 		out["history"] = hist
+	var coast_rec := _coast.record() if _coast != null and is_instance_valid(_coast) else CoastRecord.sparse(_coast_rec)
+	if not coast_rec.is_empty():
+		out["coast"] = coast_rec
 	return out
 
 
@@ -4562,6 +4579,86 @@ func shoreline_history() -> ShorelineHistory:
 	return _shoreline
 
 
+## The sea at a coastal world (core/coast/): the tide-following plane, its
+## reach mask, the queries (wet_at, flood_depth_at, in_intertidal). Made on
+## first ask.
+func coast() -> SeaLevelService:
+	if _coast == null or not is_instance_valid(_coast):
+		_coast = SeaLevelService.new()
+		_coast.name = "Coast"
+		_coast.setup(self, _lat, _lon, _coast_rec)
+		add_child(_coast)
+		_coast.changed.connect(_on_shoreline_changed_for_veg)
+		if not _coast_coarse.is_empty():
+			_coast.set_coarse(_coast_coarse)
+	return _coast
+
+
+## The ocean mask's answer for the hazard profile: true / false once the
+## coarse grid is built, null before.
+func coast_is_coastal() -> Variant:
+	if _coast_coarse.is_empty():
+		return null
+	return bool(_coast_coarse.get("sea", false))
+
+
+## Whether the seabed goes under a DEM's flat sea (the world's coast record).
+func _seabed_wanted() -> bool:
+	var r := CoastRecord.normalize(_coast.record() if _coast != null and is_instance_valid(_coast) else _coast_rec)
+	if r.has("on") and not bool(r["on"]):
+		return false
+	return bool(r.get("seabed", true))
+
+
+## The coarse base grid with a seabed under its flat sea (OceanMask.seabed,
+## blended into the cached Terrarium depths), and what it found about the sea
+## for the coast service. Cached on the grid's contents.
+func _base_with_seabed(grid: PackedFloat32Array) -> PackedFloat32Array:
+	var want := _seabed_wanted()
+	var key := "%d|%d|%s" % [hash(grid), grid.size(), str(want)]
+	if key == _seabed_key:
+		return _seabed_base.duplicate()
+	var half := _built_extent * 0.5 if _built_extent > 0.0 else _half_extent
+	var res: Dictionary
+	if want:
+		res = OceanMask.seabed(grid, MESH_RES, MESH_RES, half, 0.0,
+			SeaLevelService.cached_bathy(_lat, _lon, _half_extent))
+	else:
+		var an := OceanMask.analyse(grid, MESH_RES, MESH_RES, 0.0)
+		res = {"grid": grid, "changed": 0, "sea": an["sea"], "flat": an["flat"], "seeds": an["seeds"],
+			"tier": "none", "bathy_used": false}
+	_seabed_key = key
+	_seabed_base = res["grid"]
+	_coast_coarse = {"seeds": OceanMask.mask_bytes(res["seeds"]), "n": MESH_RES, "half": half,
+		"sea": bool(res["sea"]), "flat": bool(res["flat"]), "seabed": int(res["changed"]) > 0,
+		"seabed_tier": str(res["tier"]), "bathy_used": bool(res["bathy_used"])}
+	if int(res["changed"]) > 0:
+		print("TerrainLoader: seabed under the DEM's flat sea - %d coarse cells (%s%s)" % [
+			int(res["changed"]), str(res["tier"]), ", Terrarium offshore" if bool(res["bathy_used"]) else ""])
+	if _coast != null and is_instance_valid(_coast):
+		_coast.call_deferred("set_coarse", _coast_coarse)
+	elif bool(res["sea"]):
+		call_deferred("coast")
+	return _seabed_base.duplicate()
+
+
+## The raw hi-res DEM with a seabed under its flat sea, blended into the
+## coarse seabed offshore so the two meet at the patch's edge.
+func _detail_with_seabed(grid: PackedFloat32Array) -> PackedFloat32Array:
+	if not _seabed_wanted() or not bool(_coast_coarse.get("flat", false)):
+		return grid.duplicate()
+	var key := "%d|%d|%s" % [hash(grid), grid.size(), _seabed_key]
+	if key == _seabed_detail_key:
+		return _seabed_detail.duplicate()
+	var res := OceanMask.seabed(grid, _detail_elev_cols, _detail_elev_rows, _detail_half_extent, 0.0,
+		{"grid": _seabed_base, "n": MESH_RES, "half": _built_extent * 0.5 if _built_extent > 0.0 else _half_extent})
+	_seabed_detail_key = key
+	_seabed_detail = res["grid"]
+	if int(res["changed"]) > 0:
+		print("TerrainLoader: seabed under the hi-res DEM's flat sea - %d cells" % int(res["changed"]))
+	return _seabed_detail.duplicate()
+
+
 ## The lake's shore band (ShorelineHistory.in_shore) as an extra vegetation
 ## exclusion, (x, z) -> bool; an invalid Callable when there is none yet.
 ## Records what the scatter used, so a mask that lands later can rescatter.
@@ -4569,19 +4666,32 @@ var _veg_shore_sig := ""
 
 
 func _veg_shore_fn() -> Callable:
-	if _shoreline == null or not is_instance_valid(_shoreline) or not _shoreline.shore_ready():
+	var sh: ShorelineHistory = null
+	if _shoreline != null and is_instance_valid(_shoreline) and _shoreline.shore_ready():
+		sh = _shoreline
+	var co: SeaLevelService = null
+	if _coast != null and is_instance_valid(_coast) and not _coast.shore_signature().is_empty():
+		co = _coast
+	if sh == null and co == null:
 		return Callable()
-	var sh := _shoreline
-	return func(x: float, z: float) -> bool: return is_instance_valid(sh) and sh.in_shore(x, z)
+	return func(x: float, z: float) -> bool:
+		if sh != null and is_instance_valid(sh) and sh.in_shore(x, z):
+			return true
+		return co != null and is_instance_valid(co) and co.in_intertidal(x, z)
+
+
+## The lake's shore band and the sea's intertidal band, as one string.
+func _veg_shore_signature() -> String:
+	var a := _shoreline.shore_signature() if _shoreline != null and is_instance_valid(_shoreline) else ""
+	var b := _coast.shore_signature() if _coast != null and is_instance_valid(_coast) else ""
+	return "" if a.is_empty() and b.is_empty() else a + "#" + b
 
 
 ## The reach mask is built over several frames after the water, so the forest
 ## may already be scattered without it: scatter again once, when the band
 ## first appears or changes (never when it goes away).
 func _on_shoreline_changed_for_veg() -> void:
-	if _shoreline == null or not is_instance_valid(_shoreline):
-		return
-	var sig := _shoreline.shore_signature()
+	var sig := _veg_shore_signature()
 	if sig.is_empty() or sig == _veg_shore_sig:
 		return
 	if not _auto_veg_generated or _load_sequence_active or not _built:
@@ -4653,7 +4763,7 @@ func terrain_quality_label(tier: int) -> String:
 	var name: String = QUALITY_TIER_NAMES[t]
 	var detail_px: int = int(QUALITY_DETAIL_TARGET_PX[t])
 	var hyper_m: float = float(QUALITY_HYPER_HALF_EXTENT[t])
-	return "%s — detail %dpx, sharp to %.0f m" % [name, detail_px, hyper_m]
+	return I18n.f("{name} — detail {detail_px}px, sharp to {hyper_m} m", {"name": name, "detail_px": "%d" % detail_px, "hyper_m": "%.0f" % hyper_m})
 
 
 ## Set the imagery quality tier, persist it, and re-fetch the detail + hyper
@@ -4854,7 +4964,7 @@ func _on_ai_ready(key: String, texture: ImageTexture, bbox: Dictionary) -> void:
 func _on_ai_failed(reason: String) -> void:
 	_ai_request_active = false
 	push_warning("TerrainLoader: AI hero patch failed (%s) — keeping hyper drape" % reason)
-	_notify_options_status("AI enhance failed: %s" % reason, "warn")
+	_notify_options_status(I18n.f("AI enhance failed: {reason}", {"reason": reason}), "warn")
 
 
 ## Stamp the AI hero patch onto the terrain drape shaders, overlaid on top of the
@@ -5068,7 +5178,8 @@ func _attach_buildings(enable_shadows: bool = true) -> void:
 	var node := BuildingBuilder.build_buildings_node(
 		visible_buildings, _built_grid, MESH_RES, _built_extent, _built_center_elev,
 		_drape, _detail_drape, _detail_extent_m(), _built_extent,
-		_detail_surface_grid, detail_cols, detail_rows, excluded, enable_shadows)
+		_detail_surface_grid, detail_cols, detail_rows, excluded, enable_shadows,
+		get_street_style())
 	if node != null:
 		terrain.add_child(node)
 		_buildings_root = node
@@ -5092,10 +5203,30 @@ func _buildings_attach_signature(enable_shadows: bool = false) -> String:
 	styled_keys.sort()
 	var d_id := _drape.get_instance_id() if _drape != null else 0
 	var dd_id := _detail_drape.get_instance_id() if _detail_drape != null else 0
-	return "%d|%s|%s|%s|%d|%d|%d|%d" % [
+	return "%d|%s|%s|%s|%d|%d|%d|%d|%s" % [
 		_footing_rev, _sink_signature(), str(excl), str(styled_keys),
-		d_id, dd_id, int(enable_shadows), _buildings_data.size()
+		d_id, dd_id, int(enable_shadows), _buildings_data.size(), get_street_style()
 	]
+
+
+## The world's street style (BuildingStylePacks id) for every merged OSM house.
+func get_street_style() -> String:
+	if _building_style_layer == null:
+		return BuildingStylePacks.DEFAULT_ID
+	return _building_style_layer.street_style
+
+
+## Set the street style, save it with the building styles, rebuild the merged
+## mesh. Styled hero buildings keep their own look.
+func set_street_style(id: String) -> bool:
+	if _building_style_layer == null or not BuildingStylePacks.has(id):
+		return false
+	if _building_style_layer.street_style == id:
+		return true
+	_building_style_layer.street_style = id
+	_building_style_layer.save(_lat, _lon)
+	_attach_buildings()
+	return true
 
 
 ## idx -> stable tag for every building carrying a style override. Prop-replaced
@@ -5139,7 +5270,7 @@ func _attach_custom_buildings(terrain: Node, styled: Dictionary,
 			d, style,
 			_built_grid, MESH_RES, _built_extent, _built_center_elev,
 			_detail_surface_grid, detail_cols, detail_rows,
-			_detail_extent_m(), enable_shadows)
+			_detail_extent_m(), enable_shadows, get_street_style())
 		if mi != null:
 			mi.name = "B_%s" % tag
 			_apply_styled_wall_material(mi, style)
@@ -5250,6 +5381,9 @@ func _attach_water() -> void:
 		still_only.append(item)
 	# A gauged lake is drawn by ShorelineHistory's level plane instead.
 	still_only = shoreline_history().filter_still(still_only)
+	# Bays and estuaries are the sea's while the tide-following plane stands.
+	if bool(_coast_coarse.get("sea", false)):
+		still_only = coast().filter_still(still_only)
 	var node := WaterBuilder.build_water_node(
 		still_only, coarse_elev, MESH_RES, _built_extent, _built_center_elev,
 		_detail_surface_grid, detail_res, _detail_extent_m(), _seam_feather_m)
@@ -8434,18 +8568,18 @@ func import_kml_file(path: String) -> Dictionary:
 		return {"ok": false, "error": "No site loaded", "added": 0, "replaced": 0, "off_map": 0, "warnings": []}
 	var parsed := KmlPoiParser.parse_file(path)
 	if not bool(parsed.get("ok", false)):
-		_toast("KML import failed: %s" % str(parsed.get("error", "")), ToastUI.Level.ERROR)
+		_toast(I18n.f("KML import failed: {error}", {"error": str(parsed.get("error", ""))}), ToastUI.Level.ERROR)
 		return {"ok": false, "error": str(parsed.get("error", "")), "added": 0, "replaced": 0, "off_map": 0, "warnings": []}
 	var res := pois.import_kml(parsed, path.get_file())
 	_save_pois()
 	_sync_pois()
 	var n := int(res.get("added", 0))
 	var off := _poi_count_off_map(path.get_file())
-	var msg := "Imported %d point%s of interest from %s" % [n, "" if n == 1 else "s", path.get_file()]
+	var msg := I18n.f("Imported {value} point{value_2} of interest from {file}", {"value": "%d" % n, "value_2": "" if n == 1 else "s", "file": path.get_file()})
 	if off > 0:
-		msg += " — %d outside this map" % off
+		msg += I18n.f(" — {off} outside this map", {"off": "%d" % off})
 	if n == 0:
-		msg = "No placemarks found in %s" % path.get_file()
+		msg = I18n.f("No placemarks found in {file}", {"file": path.get_file()})
 	_toast(msg, ToastUI.Level.WARN if (off > 0 or n == 0) else ToastUI.Level.OK)
 	return {"ok": true, "added": n, "replaced": int(res.get("replaced", 0)), "off_map": off,
 		"error": "", "warnings": parsed.get("warnings", [])}
@@ -8554,7 +8688,7 @@ func teleport_to_poi(id: String) -> bool:
 		player.fall_start_height = pos.y
 		player.highest_point_during_fall = pos.y
 	var rec := pois.get_record(id)
-	_toast("At %s" % str(rec.get("name", "the pin")), ToastUI.Level.INFO)
+	_toast(I18n.f("At {name}", {"name": str(rec.get("name", "the pin"))}), ToastUI.Level.INFO)
 	return true
 
 
@@ -8605,7 +8739,7 @@ func get_detail_dem_status() -> Dictionary:
 			label = "Terrain tiles (no key)"
 		_:
 			if source.begins_with("opentopo_"):
-				label = "OpenTopography %s" % source.trim_prefix("opentopo_")
+				label = I18n.f("OpenTopography {trim_prefix}", {"trim_prefix": source.trim_prefix("opentopo_")})
 			else:
 				label = source
 	return {
@@ -8651,7 +8785,7 @@ func apply_terrain_extents(world_half_m: float, detail_half_m: float, osm_half_m
 	# placement, placed props — rebuilds consistently the first time.
 	var n_edits := TerrainCacheSettings.invalidate_user_vegetation_edits(_lat, _lon)
 	_notify_options_status(
-		"Extents changed — reloading map to rebuild the terrain (cleared %s) …" % UiText.count(n_edits, "user veg file"),
+		I18n.f("Extents changed — reloading map to rebuild the terrain (cleared {n_edits}) …", {"n_edits": UiText.count(n_edits, "user veg file")}),
 		"busy")
 	# Inside a world, reload THROUGH the world: record the new sizes on its
 	# map block, save the snapshot (which now carries them, with the player,
@@ -8945,7 +9079,7 @@ func reset_site_to_fresh() -> void:
 	_clear_auto_vegetation()
 	_auto_veg_generated = false
 	_auto_veg_data = {}
-	_notify_options_status("Resetting site — cleared %s …" % UiText.count(n_edits, "user veg file"), "busy")
+	_notify_options_status(I18n.f("Resetting site — cleared {n_edits} …", {"n_edits": UiText.count(n_edits, "user veg file")}), "busy")
 	refresh_all_cached_layers()
 
 
@@ -8999,7 +9133,7 @@ func _abort_refresh(layer: String, reason: String) -> void:
 		"osm_map": "Map data",
 		"osm_veg": "Vegetation",
 	}.get(layer, layer))
-	_notify_options_status("%s refresh failed: %s" % [label, _short_fetch_error(reason)], "warn")
+	_notify_options_status(I18n.f("{label} refresh failed: {reason}", {"label": label, "reason": _short_fetch_error(reason)}), "warn")
 	if not _refresh_pending.is_empty():
 		_emit_refresh_status()
 
@@ -9098,8 +9232,8 @@ func _begin_osm_vegetation_refetch() -> void:
 
 
 ## Natural DEM + user sculpt edits — no road/site flatten.
-func _compose_base_footing_grid(apply_user_edits: bool = true) -> PackedFloat32Array:
-	var grid := _base_dem_grid.duplicate()
+func _compose_base_footing_grid(apply_user_edits: bool = true, seabed: bool = true) -> PackedFloat32Array:
+	var grid := _base_with_seabed(_base_dem_grid) if seabed else _base_dem_grid.duplicate()
 	if apply_user_edits and _terrain_edits != null:
 		grid = _terrain_edits.apply_to(grid)
 	return grid
@@ -9114,7 +9248,7 @@ func _compose_detail_surface(apply_user_edits: bool = true) -> PackedFloat32Arra
 	if _terrain_edits != null:
 		_terrain_edits.ensure_detail(res, extent)
 	var grid := TerrainBuilder.apply_detail_vertical_offset(
-		_detail_elev_grid.duplicate(), _detail_vertical_offset)
+		_detail_with_seabed(_detail_elev_grid), _detail_vertical_offset)
 	var coarse := _compose_base_footing_grid(false)
 	grid = TerrainBuilder.feather_detail_to_coarse(
 		grid, res, extent, coarse, MESH_RES, _built_extent, _built_center_elev, _seam_feather_m)
@@ -9137,9 +9271,13 @@ func _compose_terrain_grids(apply_user_edits: bool = true) -> Dictionary:
 	_detail_vertical_offset = 0.0
 	_seam_feather_m = TerrainBuilder.DEFAULT_FEATHER_M
 	if _detail_elev_done and not _detail_elev_grid.is_empty():
+		# Measured against the coarse grid WITHOUT its seabed: both DEMs' seas
+		# sit at 0 there, so the seabed (deeper on one grid than the other near
+		# the patch edge) never moves the alignment of the land.
+		var coarse_raw := _compose_base_footing_grid(apply_user_edits, false)
 		_detail_vertical_offset = TerrainBuilder.compute_detail_vertical_offset(
 			_detail_elev_grid, _detail_elev_cols, _detail_extent_m(),
-			coarse_foot, MESH_RES, _built_extent, _built_center_elev)
+			coarse_raw, MESH_RES, _built_extent, _built_center_elev)
 		if absf(_detail_vertical_offset) > 20.0:
 			push_warning("TerrainLoader: detail vertical offset %.1f m — verify DEM cache/sources" \
 				% _detail_vertical_offset)
@@ -9147,7 +9285,7 @@ func _compose_terrain_grids(apply_user_edits: bool = true) -> Dictionary:
 			_detail_elev_grid, _detail_vertical_offset)
 		_seam_feather_m = TerrainBuilder.compute_adaptive_feather_m(
 			aligned, _detail_elev_cols, _detail_extent_m(),
-			coarse_foot, MESH_RES, _built_extent, _built_center_elev)
+			coarse_raw, MESH_RES, _built_extent, _built_center_elev)
 	var detail_surf := _compose_detail_surface(apply_user_edits)
 	var built_visual := coarse_foot
 	var built_collision := coarse_foot
@@ -9878,7 +10016,7 @@ func on_graphics_quality_changed(level: int) -> void:
 	if not _veg_quality_prev_eff.is_empty():
 		scatter_changed = _forest_params_changed(_veg_quality_prev_eff, new_eff)
 	_veg_quality_prev_eff = new_eff
-	_toast("Vegetation tier: %s" % RenderProfile.quality_name(level), ToastUI.Level.INFO)
+	_toast(I18n.f("Vegetation tier: {level}", {"level": RenderProfile.quality_name(level)}), ToastUI.Level.INFO)
 	VegetationCardFactory.clear_foot_cache()
 	_ensure_leaf_fall()
 	if _auto_veg_generated and scatter_changed:
@@ -10108,7 +10246,7 @@ func _auto_veg_scatter_async(regen_for_exclusions: bool) -> void:
 			continue
 		var ratio := state.progress_ratio()
 		var pct := int(round(ratio * 100.0))
-		_load_hint = "Scattering vegetation… %d%%" % pct
+		_load_hint = I18n.f("Scattering vegetation… {pct}%", {"pct": "%d" % pct})
 		# Advance the load bar through the osm_veg stage so the scatter reads as
 		# progress rather than a frozen bar (the pipeline UI is otherwise only
 		# repainted by the elevation/imagery fetch callbacks).
@@ -10196,7 +10334,7 @@ func _print_auto_veg_diag(state: AutoVegetationGenerator.GeneratorState) -> void
 		state.layer.tree_bulk_count(), state.layer.max_tree_bulk,
 		state.layer.grass_bulk_count(), state.layer.max_grass_bulk,
 		state.layer.hero.size(), AutoVegetationLayer.MAX_HERO,
-		" · DENSE site (per-poly cap %d, gap fill off)" % AutoVegetationGenerator.DENSE_POLY_SCATTER_CAP if state.dense else ""])
+		I18n.f(" · DENSE site (per-poly cap {dense_poly_scatter_cap}, gap fill off)", {"dense_poly_scatter_cap": "%d" % AutoVegetationGenerator.DENSE_POLY_SCATTER_CAP}) if state.dense else ""])
 	if state.layer.max_tree_bulk < AutoVegetationLayer.MAX_TREE_BULK_TOTAL:
 		print("  NOTE: large-map thinning active — tree cap %d (of %d), see auto_max_tree_instances" % [
 			state.layer.max_tree_bulk, AutoVegetationLayer.MAX_TREE_BULK_TOTAL])
@@ -10217,7 +10355,7 @@ func _auto_veg_ctx() -> Dictionary:
 	# OSM fetch window is smaller than the 30 km terrain shell.
 	var thin_half := maxf(_osm_half_extent, _half_extent)
 	var shore_fn := _veg_shore_fn()
-	_veg_shore_sig = _shoreline.shore_signature() if shore_fn.is_valid() else ""
+	_veg_shore_sig = _veg_shore_signature() if shore_fn.is_valid() else ""
 	return {
 		# A gauged lake's shore band: everything its record ever covered.
 		"exclude_fn": shore_fn,
@@ -11661,7 +11799,7 @@ func respecies_selection_async(poly: PackedVector2Array, params: Dictionary) -> 
 	await get_tree().process_frame
 	vegetation_operation_progress.emit("Scattering new vegetation…", 0.5)
 	var added := populate_vegetation(poly, scatter_params)
-	vegetation_operation_progress.emit("Done — %s" % UiText.count(added, "instance"), 1.0)
+	vegetation_operation_progress.emit(I18n.f("Done — {added}", {"added": UiText.count(added, "instance")}), 1.0)
 	return added
 
 
@@ -11906,12 +12044,49 @@ func veg_pick_near(world_xz: Vector2, radius_m: float = 6.0) -> Dictionary:
 		float(best["x"]), float(best["z"]), h, clampf(h * 0.28, 0.5, 9.0))
 
 
+## Framing a shot (the feature tour): the first plant the segment from -> to passes
+## through, {} when nothing visible stands in the way. {t, x, z, h, r, label...}.
+## Plants are the pick cylinders (ground to full height, crown radius), so a
+## ray under a high canopy reads as blocked: conservative on purpose. A plant
+## wholly beyond the end point does not count. Nothing blocks while the
+## vegetation is hidden.
+func veg_block_between(from: Vector3, to: Vector3) -> Dictionary:
+	var seg := to - from
+	var seg_len := seg.length()
+	if _veg_hidden or seg_len < 0.05 or _main == null:
+		return {}
+	_veg_pick.rebuild_if_changed(_veg_pick_sources(), Callable(self, "_veg_plant_height"))
+	if _veg_pick.count() == 0:
+		return {}
+	# terrain_t = the segment's length: the picker drops plants beyond it.
+	var hit := _veg_pick.pick(from, seg / seg_len, seg_len, Callable(self, "_ground_height_at"))
+	if hit.is_empty() or float(hit["t"]) >= seg_len:
+		return {}
+	return hit
+
+
+## Hide or show the vegetation WITHOUT saving the choice (a tour shot that
+## cannot be framed clear of trees). `restore_vegetation_visibility` puts the
+## saved preference back.
+func set_vegetation_hidden_transient(hidden: bool) -> void:
+	_veg_hidden = hidden
+	_litter_pushed = -1.0
+	_apply_vegetation_visibility()
+	_push_floor_moss()
+
+
+func restore_vegetation_visibility() -> void:
+	var want_hidden := not bool(_terrain_config().get("show_vegetation", true))
+	if _veg_hidden != want_hidden:
+		set_vegetation_hidden_transient(want_hidden)
+
+
 func _veg_describe(source: String, kind: String, slot: String, index: int,
 		x: float, z: float, h: float, r: float) -> Dictionary:
 	var species := slot if kind == "hero" else _veg_species_of(source, slot)
 	var label := ""
 	if kind == "hero":
-		label = "%s (hero model)" % slot.capitalize()
+		label = I18n.f("{slot} (hero model)", {"slot": slot.capitalize()})
 	else:
 		label = VegSpeciesCatalog.label_for(species)
 	var rec: Dictionary = {}
@@ -11960,7 +12135,7 @@ func set_veg_hover(desc: Dictionary) -> void:
 	var n := veg_species_count(species) if str(desc.get("kind", "")) != "hero" else 0
 	var line2 := "%s · %.0f m" % [str(desc.get("source_label", "")), float(desc["height_m"])]
 	if n > 1:
-		line2 += " · %s in this world" % UiText.thousands(n)
+		line2 += I18n.f(" · {thousands} in this world", {"thousands": UiText.thousands(n)})
 	if bool(desc.get("custom_look", false)):
 		line2 += " · own look"
 	_veg_hover_marker.show_at(Vector3(x, gy, z), float(desc["height_m"]),
@@ -12804,6 +12979,8 @@ func _on_terrain_tiles_changed(keys: Array) -> void:
 	var wn := get_node_or_null("WaterNetwork")
 	if wn != null and wn.has_method("on_terrain_tiles_changed"):
 		wn.call("on_terrain_tiles_changed", keys)
+	if _coast != null and is_instance_valid(_coast):
+		_coast.terrain_changed()
 
 
 var _water_redrape_pending := false
@@ -12896,7 +13073,7 @@ func pond_command(poly: PackedVector2Array, depth: float,
 	# dig a dry hole that then fails to fill.
 	if BuildingBuilder.footprint_area_m2(poly) < WaterBuilder.MIN_AREA_M2:
 		_notify_options_status(
-			"Pond too small (min ~%.0f m²) — draw a larger outline" % WaterBuilder.MIN_AREA_M2,
+			I18n.f("Pond too small (min ~{min_area_m2} m²) — draw a larger outline", {"min_area_m2": "%.0f" % WaterBuilder.MIN_AREA_M2}),
 			"warn")
 		return false
 	var water_before: Array = _user_water_data.duplicate(true)
@@ -13247,7 +13424,7 @@ func fill_selection_depressions(poly: PackedVector2Array, fill_frac: float = 0.8
 	# Same gate as WaterBuilder / designate — avoid "found then fail to mesh".
 	if area < WaterBuilder.MIN_AREA_M2:
 		_notify_options_status(
-			"Selection too small to flood (min ~%.0f m²)" % WaterBuilder.MIN_AREA_M2, "warn")
+			I18n.f("Selection too small to flood (min ~{min_area_m2} m²)", {"min_area_m2": "%.0f" % WaterBuilder.MIN_AREA_M2}), "warn")
 		return 0
 	# Cell size scales with selection so large circles stay interactive.
 	var cell := clampf(sqrt(area) / 48.0, 1.25, 4.0)
@@ -13269,13 +13446,12 @@ func fill_selection_depressions(poly: PackedVector2Array, fill_frac: float = 0.8
 			roundi(SolarArrayBuilder.centroid(pts).x),
 			roundi(SolarArrayBuilder.centroid(pts).y),
 			i]
-		var label := "Pond" if bodies.size() == 1 else "Pond %d" % (i + 1)
+		var label := "Pond" if bodies.size() == 1 else I18n.f("Pond {value}", {"value": "%d" % ((i + 1))})
 		if designate_sculpted_pond(pts, label, level, tag):
 			added += 1
 	if added > 0:
 		_notify_options_status(
-			"Filled %d depression%s — Ctrl-click pond → Add to graph" % [
-				added, "" if added == 1 else "s"],
+			I18n.f("Filled {added} depression{added_2} — Ctrl-click pond → Add to graph", {"added": "%d" % added, "added_2": "" if added == 1 else "s"}),
 			"ok")
 	return added
 
@@ -13437,10 +13613,10 @@ func basin_failure_message(result: Dictionary) -> String:
 	var reason := str(result.get("reason", "no_closed_basin"))
 	match reason:
 		"too_small":
-			return "Selection too small (min ~%.0f m²) — enlarge the area" % WaterBuilder.MIN_AREA_M2
+			return I18n.f("Selection too small (min ~{min_area_m2} m²) — enlarge the area", {"min_area_m2": "%.0f" % WaterBuilder.MIN_AREA_M2})
 		"too_shallow":
 			var d := float(result.get("depth_m", 0.0)) * 100.0
-			return "Basin only %.0f cm deep — deepen with Lower/Pond or enlarge selection" % d
+			return I18n.f("Basin only {d} cm deep — deepen with Lower/Pond or enlarge selection", {"d": "%.0f" % d})
 		"open_edge":
 			return "Selection edge is open — expand to enclose the rim, or dig a closed bowl"
 		"no_pond":
@@ -14790,7 +14966,7 @@ func _rebuild_custom_building(building_idx: int, tag: String) -> void:
 		d, style,
 		_built_grid, MESH_RES, _built_extent, _built_center_elev,
 		_detail_surface_grid, detail_cols, detail_rows,
-		_detail_extent_m(), true)
+		_detail_extent_m(), true, get_street_style())
 	if mi != null:
 		mi.name = "B_%s" % tag
 		_apply_styled_wall_material(mi, style)
@@ -15758,7 +15934,7 @@ func _queue_unload_chore(spawn_res: Dictionary, cx: float, cz: float,
 	var project_id := ""
 	if bridge.has_method("create_site_project"):
 		project_id = str(bridge.call("create_site_project", iid,
-			"delivery_unload", "Unload delivery (%s)" % str(built.get("strategy", "")).replace("_", " "),
+			"delivery_unload", I18n.f("Unload delivery ({strategy})", {"strategy": str(built.get("strategy", "")).replace("_", " ")}),
 			str(spawn_res.get("container_prop_id", "")), centre, rows,
 			{"start_h": 7.0, "end_h": 19.0},
 			{"kind": "pos", "x": centre.x, "z": centre.y}, {}))
@@ -16459,7 +16635,7 @@ func _begin_load_ui() -> void:
 	var ui_layer := _main.get_node_or_null("UILayer") if _main != null else null
 	var host: Node = ui_layer if ui_layer != null else self
 	host.add_child(_load_overlay)
-	var title := "Loading %s" % SitePrivacy.place(_map_label, "map") if not _map_label.is_empty() else "Loading map"
+	var title := I18n.f("Loading {map}", {"map": SitePrivacy.place(_map_label, "map")}) if not _map_label.is_empty() else "Loading map"
 	_load_overlay.setup(title)
 	_load_overlay.dismissed.connect(_on_load_overlay_dismissed)
 	if _from_globe_transition or GlobeLaunchTransition.is_active():
@@ -16603,11 +16779,10 @@ func _maybe_schedule_fps_autodrop() -> void:
 	if _main.get("msaa_level") != null and int(_main.get("msaa_level")) > preset_msaa \
 			and _main.has_method("set_msaa_level"):
 		_main.call("set_msaa_level", preset_msaa)
-		msaa_note = " and MSAA to %s" % ["off", "2x", "4x", "8x"][clampi(preset_msaa, 0, 3)]
+		msaa_note = I18n.f(" and MSAA to {off}", {"off": ["off", "2x", "4x", "8x"][clampi(preset_msaa, 0, 3)]})
 	cfg.set_value("render", _VEG_AUTODROP_FLAG, true)
 	cfg.save(RenderProfile.PERF_PREFS_CFG)
-	_toast("Frame rate under %d fps — graphics preset lowered to %s%s (Settings → Lighting to change back)." % [
-		int(_VEG_AUTODROP_MIN_FPS), RenderProfile.quality_name(new_q), msaa_note], ToastUI.Level.WARN)
+	_toast(I18n.f("Frame rate under {veg_autodrop_min_fps} fps — graphics preset lowered to {q}{msaa_note} (Settings → Lighting to change back).", {"veg_autodrop_min_fps": "%d" % int(_VEG_AUTODROP_MIN_FPS), "q": RenderProfile.quality_name(new_q), "msaa_note": msaa_note}), ToastUI.Level.WARN)
 	print("TerrainLoader: FPS auto-drop -> %s (avg %.0f fps)" % [
 		RenderProfile.quality_name(new_q), sum / float(n)])
 

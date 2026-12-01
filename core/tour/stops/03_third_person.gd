@@ -3,6 +3,7 @@ extends TourStop
 
 func _init() -> void:
 	id = "third_person"
+	added = "2026-10-16"
 	title = "Third person"
 	chapter = "World"
 	summary = "A follow camera over the shoulder, with a body that walks, runs and drives."

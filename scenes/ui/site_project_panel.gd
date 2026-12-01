@@ -111,7 +111,7 @@ func _elapsed_text(project: Dictionary) -> String:
 		return ("took %.1f h" if str(project.get("state", "")) == "done" else "stopped after %.1f h") % took
 	if str(project.get("state", "active")) != "active":
 		return "ended"
-	return "%.1f h since queued" % maxf(_now_h() - start, 0.0)
+	return I18n.f("{start} h since queued", {"start": "%.1f" % (maxf(_now_h() - start, 0.0))})
 
 
 func _tick_elapsed() -> void:
@@ -621,10 +621,8 @@ func _project_card(iid: String, project: Dictionary) -> Control:
 	var meta := Label.new()
 	var plan_txt := ""
 	if plan.has("makespan_s"):
-		plan_txt = "planned %.1f h with %d crew · " % [
-			float(plan.get("makespan_s", 0.0)) / 3600.0, int(plan.get("crew", 0))]
-	var meta_head := "%s%d/%s done · " % [
-		plan_txt, int(roll.get("done", 0)), UiText.count(int(roll.get("total", 0)), "phase")]
+		plan_txt = I18n.f("planned {makespan_s} h with {crew} crew · ", {"makespan_s": "%.1f" % (float(plan.get("makespan_s", 0.0)) / 3600.0), "crew": "%d" % (int(plan.get("crew", 0)))})
+	var meta_head := I18n.f("{plan}{done}/{total} done · ", {"plan": plan_txt, "done": "%d" % (int(roll.get("done", 0))), "total": UiText.count(int(roll.get("total", 0)), "phase")})
 	meta.text = meta_head + _elapsed_text(project)
 	_elapsed_labels.append([meta, meta_head, project])
 	meta.add_theme_font_size_override("font_size", UITheme.FONT_XS)
@@ -790,7 +788,7 @@ func _whatif_block(iid: String, counts: Dictionary) -> Control:
 			var sched := NpcCrewPlan.schedule(tasks, int(crew))
 			var txt := "%.1fh" % (float(sched.get("makespan_s", 0.0)) / 3600.0) \
 				if bool(sched.get("feasible", false)) else "can't raise"
-			var cell := "%d ppl: %s" % [int(crew), txt]
+			var cell := I18n.f("{crew} ppl: {txt}", {"crew": "%d" % int(crew), "txt": txt})
 			if int(crew) == roster:
 				cell = "▶ " + cell
 			line += cell + "   "

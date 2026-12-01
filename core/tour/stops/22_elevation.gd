@@ -3,6 +3,7 @@ extends TourStop
 
 func _init() -> void:
 	id = "elevation"
+	added = "2026-10-16"
 	title = "Elevation lens"
 	chapter = "Systems"
 	summary = "A cut through the ground: heads, pipes, ponds and the soil profile in section."

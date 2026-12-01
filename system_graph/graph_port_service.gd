@@ -32,6 +32,13 @@ static func resolved_handles(item: Dictionary, static_handles: Dictionary) -> Ar
 				custom = item.get("handles", []) as Array
 		return custom
 	var itype: String = str(item.get("type", ""))
+	if itype == "structure":
+		# A designed structure has no power or flow of its own; a roof that
+		# catches rain gives it one water outlet (the structure's rain store).
+		var sspecs: Dictionary = item.get("specs", {}) as Dictionary
+		if float(sspecs.get("roof_m2", 0.0)) > 0.0:
+			return [{"id": "water_out", "polarity": "resource", "resource_kind": "water", "rx": 0.5, "ry": 1.0}]
+		return []
 	var specs: Dictionary = (item.get("specs", {}) as Dictionary).duplicate(true)
 	if itype == "processor":
 		ResourceKinds.new().migrate_processor_specs(specs)
@@ -170,18 +177,38 @@ static func resolved_handles(item: Dictionary, static_handles: Dictionary) -> Ar
 		with_data = with_data.filter(func(h: Variant) -> bool:
 			return not (h is Dictionary and is_equal_approx(float((h as Dictionary).get("ry", 0.0)), 1.0)))
 		with_data.append_array(ScadaNet.data_handles(net_role, specs))
+		if GraphDcLoad.is_dc_capable(item):
+			with_data.append_array(GraphDcLoad.dc_handles())
 		return with_data
+	# A plain controller has a load output only when it is rated for one
+	# (a charge controller's load terminal, a DC-DC converter's output).
+	if itype == "controller":
+		var hs: Array = static_handles.get(itype, []) as Array
+		if str(specs.get("kind", "")) == "dc_dc":
+			# A DC-DC converter: the bank in, its load output out. No PV, no AC.
+			return hs.filter(func(h: Variant) -> bool:
+				var hid := str((h as Dictionary).get("id", ""))
+				return hid.begins_with("battery") or hid.begins_with("load"))
+		if float(specs.get("max_load_amps", 0.0)) > 0.0:
+			return hs
+		return hs.filter(func(h: Variant) -> bool:
+			return not str((h as Dictionary).get("id", "")).begins_with("load"))
+	# A load that runs on DC (F-021): its + and − terminals beside the AC input.
+	if GraphDcLoad.is_dc_capable(item):
+		var with_dc: Array = (static_handles.get(itype, []) as Array).duplicate()
+		with_dc.append_array(GraphDcLoad.dc_handles())
+		return with_dc
 	return static_handles.get(itype, []) as Array
 
 
 static func format_soc_protection(specs: Dictionary) -> String:
 	var shut := float(specs.get("soc_shutdown_pct", 10.0))
 	var resume := float(specs.get("soc_resume_pct", 20.0))
-	return "SOC protect: OFF <= %.0f%%, ON >= %.0f%%" % [shut, resume]
+	return I18n.f("SOC protect: OFF <= {shut}%, ON >= {resume}%", {"shut": "%.0f" % shut, "resume": "%.0f" % resume})
 
 
 static func format_overload_protection(specs: Dictionary) -> String:
 	var watts := float(specs.get("overload_watts", 3500.0))
 	var delay_s := float(specs.get("overload_duration_s", 10.0))
 	var lockout_s := float(specs.get("overload_lockout_s", 30.0))
-	return "Overload: %.0fW for %.0fs => %.0fs lockout" % [watts, delay_s, lockout_s]
+	return I18n.f("Overload: {watts}W for {delay_s}s => {lockout_s}s lockout", {"watts": "%.0f" % watts, "delay_s": "%.0f" % delay_s, "lockout_s": "%.0f" % lockout_s})

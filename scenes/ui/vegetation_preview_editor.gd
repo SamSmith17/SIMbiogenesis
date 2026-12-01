@@ -666,8 +666,7 @@ func _keyed_slider(parent: Control, key: String, label: String, min_v: float,
 		row.tooltip_text = str(SLIDER_TIPS[key])
 		row.mouse_filter = Control.MOUSE_FILTER_PASS
 		row.label.tooltip_text = str(SLIDER_TIPS[key])
-	row.with_revert(_revert_key.bind(key), "Revert this one slider to %s" % (
-		"the last applied value" if _applied_once else "the map's current value"))
+	row.with_revert(_revert_key.bind(key), I18n.f("Revert this one slider to {applied_once}", {"applied_once": ( "the last applied value" if _applied_once else "the map's current value")}))
 	_keyed_sliders[key] = {
 		"pair": pair,
 		"label": row.label,
@@ -975,7 +974,7 @@ func _build_mix_section() -> void:
 			return
 		VegMix.save_user_mix(nm, _mix)
 		_mix_name_edit.text = ""
-		_refresh_apply_state("Saved mix \"%s\"" % nm)
+		_refresh_apply_state(I18n.f("Saved mix \"{nm}\"", {"nm": nm}))
 		_rebuild_species_section())
 	srow.add_child(save)
 	_mix_stats = Label.new()
@@ -1063,7 +1062,7 @@ func _mix_weight_row(sid: String, group: String, lo: float, hi: float, step: flo
 			_queue_rebuild(), step)
 	var row: HBoxContainer = pair.get("row")
 	if group == "trees" and row != null:
-		var rm := IconButton.make("x", "Remove %s from the mix" % VegSpeciesCatalog.label_for(sid),
+		var rm := IconButton.make("x", I18n.f("Remove {sid} from the mix", {"sid": VegSpeciesCatalog.label_for(sid)}),
 			func() -> void:
 				(_mix["trees"] as Dictionary).erase(sid)
 				_rebuild_species_section()
@@ -1325,7 +1324,7 @@ func _build_lod_chain_row(fam: String) -> void:
 	if not found:
 		# Hand-edited chain outside the preset set: show it verbatim.
 		var ci := LOD_CHAIN_PRESETS.size()
-		opt.add_item("Custom (%s)" % current, ci)
+		opt.add_item(I18n.f("Custom ({current})", {"current": current}), ci)
 		opt.set_item_metadata(ci, current)
 		opt.select(ci)
 	opt.item_selected.connect(func(idx: int) -> void:
@@ -2619,11 +2618,11 @@ func _apply_instance_scope(scope: String) -> void:
 				return
 			_loader.call("apply_veg_instance_look", _instance, look)
 			_instance_base = look
-			msg = "This %s now has its own look" % label.to_lower()
+			msg = I18n.f("This {label} now has its own look", {"label": label.to_lower()})
 		"reset":
 			_loader.call("apply_veg_instance_look", _instance, {})
 			_instance_base = {}
-			msg = "This %s follows its species again" % label.to_lower()
+			msg = I18n.f("This {label} follows its species again", {"label": label.to_lower()})
 		"world", "all":
 			if look.is_empty():
 				_refresh_apply_state("Nothing changed yet — move a slider or pick a colour")

@@ -373,14 +373,13 @@ func _refresh_summary() -> void:
 		_add_kv("Volume", UiText.num(vol, "m³", 3), "")
 	var door: Variant = e.get("door", null)
 	if door is Dictionary:
-		_add_kv("Door", "%d × %d mm" % [roundi(float(door["w_m"]) * 1000.0),
-			roundi(float(door["h_m"]) * 1000.0)], "Fitting the volume is not fitting through the opening")
+		_add_kv("Door", I18n.f("{w_m} × {h_m} mm", {"w_m": "%d" % (roundi(float(door["w_m"]) * 1000.0)), "h_m": "%d" % (roundi(float(door["h_m"]) * 1000.0))}), "Fitting the volume is not fitting through the opening")
 	elif str(e.get("family", "")) == "container":
 		_add_kv("Door", "none (loaded from above)", "")
 	_add_kv("Empty", UiText.num(float(e.get("tare_kg", 0.0)), "kg", 3), "")
 	_add_kv("Payload", UiText.num(float(e.get("payload_kg", 0.0)), "kg", 3), "")
 	if e.has("floor_kg_per_m"):
-		_add_kv("Floor", "%s per running metre" % UiText.num(float(e["floor_kg_per_m"]), "kg", 3), "")
+		_add_kv("Floor", I18n.f("{floor_kg_per_m} per running metre", {"floor_kg_per_m": UiText.num(float(e["floor_kg_per_m"]), "kg", 3)}), "")
 	if e.has("fork_entry"):
 		_add_kv("Fork entry", str(e["fork_entry"]), "")
 	if e.has("static_kg"):
@@ -400,9 +399,7 @@ func _add_kv(k: String, v: String, tip: String) -> void:
 
 
 func _dims(d: Dictionary) -> String:
-	return "%d × %d × %d mm" % [roundi(float(d.get("l_m", 0.0)) * 1000.0),
-		roundi(float(d.get("w_m", 0.0)) * 1000.0),
-		roundi(float(d.get("h_m", 0.0)) * 1000.0)]
+	return I18n.f("{l_m} × {w_m} × {h_m} mm", {"l_m": "%d" % (roundi(float(d.get("l_m", 0.0)) * 1000.0)), "w_m": "%d" % (roundi(float(d.get("w_m", 0.0)) * 1000.0)), "h_m": "%d" % (roundi(float(d.get("h_m", 0.0)) * 1000.0))})
 
 
 # --- actions --------------------------------------------------------------

@@ -241,9 +241,7 @@ func mint_day(board: NpcChoreBoard, day: int, abs_hours: float,
 			if log_ref != null and not planned.is_empty():
 				# NOTE, not ALERT: a covered shift is the system working.
 				log_ref.add("duty_sub",
-					"%s was down for %s but has left — %s takes it" % [
-						str(missing[0]), str(duty.get("label", "the job")),
-						str(planned[0])],
+					I18n.f("{missing} was down for {label} but has left — {planned} takes it", {"missing": str(missing[0]), "label": str(duty.get("label", "the job")), "planned": str(planned[0])}),
 					abs_hours, SettlementLog.NOTE, str(slot.get("duty_id", "")))
 		if planned.is_empty():
 			continue
@@ -364,9 +362,9 @@ func swap_refusal(day_a: int, duty_a: String, agent_a: String,
 		var need_a := str(find_duty(duty_a).get("requires_skill", ""))
 		var need_b := str(find_duty(duty_b).get("requires_skill", ""))
 		if not need_a.is_empty() and not skills.has(agent_b, need_a):
-			return "needs someone with the '%s' skill" % need_a
+			return I18n.f("needs someone with the '{need_a}' skill", {"need_a": need_a})
 		if not need_b.is_empty() and not skills.has(agent_a, need_b):
-			return "needs someone with the '%s' skill" % need_b
+			return I18n.f("needs someone with the '{need_b}' skill", {"need_b": need_b})
 	return ""
 
 
@@ -383,7 +381,7 @@ func today_text(day: int, name_of: Callable = Callable()) -> String:
 			names.append(str(name_of.call(str(a))) if name_of.is_valid() else str(a))
 		if names.is_empty():
 			continue
-		parts.append("%s on %s" % [", ".join(names), str(duty.get("label", "duty"))])
+		parts.append(I18n.f("{names} on {label}", {"names": ", ".join(names), "label": str(duty.get("label", "duty"))}))
 	return " · ".join(parts)
 
 

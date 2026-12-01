@@ -695,7 +695,7 @@ static func _solve(s: Dictionary) -> Dictionary:
 	if y_hb - yf < 2.0:
 		checks.append({"level": "warn", "text": "Under 2 m to the front beams: raise the ceiling or use thinner vigas."})
 	if pv_placed < pv_n:
-		checks.append({"level": "warn", "text": "Only %d of %d panels fit on the roof." % [pv_placed, pv_n]})
+		checks.append({"level": "warn", "text": I18n.f("Only {pv_placed} of {pv_n} panels fit on the roof.", {"pv_placed": "%d" % pv_placed, "pv_n": "%d" % pv_n})})
 	if end_door != "none" and door_room < 1.0:
 		checks.append({"level": "warn", "text": "No room for an end door between the rooms and the planter."})
 	var open_ends := bottle_ends or end_door != "none"

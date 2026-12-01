@@ -33,7 +33,7 @@ static func save_running_world(tree: SceneTree) -> void:
 static func create_world_at(tree: SceneTree, lat: float, lon: float, label: String,
 		world_name: String = "", opts: Dictionary = {}, prefer_label: bool = true) -> Error:
 	var map := register_map(lat, lon, label, prefer_label)
-	var rec := WorldStore.create(map, world_name)
+	var rec := WorldStore.create_for_player(map, world_name)
 	return play(tree, rec, opts)
 
 

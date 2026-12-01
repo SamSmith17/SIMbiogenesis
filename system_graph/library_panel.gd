@@ -37,6 +37,20 @@ var _cat_contents: Array = []   # parallel: content PanelContainers
 var _cat_expanded: Array = []   # parallel: bool (open/closed)
 var _cat_headers:  Array = []   # parallel: header Buttons (for text update)
 var _categories_vbox: VBoxContainer = null  # root vbox for appending runtime categories
+## One library (LibraryCatalog): thumbnails per row, a filter chip row.
+var _thumbs: ThumbRenderer = null
+var _cat_rows: Array = []         # parallel to _cat_contents: [[TextureRect, entry], ...]
+var _cat_thumbed: Array = []      # parallel: thumbnails requested
+var _filter_mode := "all"          # all | model | yours | none
+var _search_term := ""
+var _filter_btns: Dictionary = {}
+const ROW_THUMB := Vector2(56, 40)
+## The catalog's revision this list was built from; a designer's Save makes
+## it move and the list rebuilds (checked once a second while shown).
+var _built_rev := 0
+## Group headings with their rows, so a search hides a heading with no match.
+var _group_lbls: Array = []
+var _rev_check_t := 0.0
 
 
 # ---------------------------------------------------------------------------
@@ -55,11 +69,19 @@ func _ready() -> void:
 
 func rebuild() -> void:
 	for child in get_children():
+		if child == _thumbs:
+			continue  # the renderer outlives a rebuild (its cache is warm)
 		child.queue_free()
 	_item_btns.clear()  # buttons live under the freed tree — drop the refs
 	_cat_expanded.clear()
 	_cat_contents.clear()
 	_cat_headers.clear()
+	_cat_rows.clear()
+	_cat_thumbed.clear()
+	_filter_btns.clear()
+	_group_lbls.clear()
+	if _thumbs != null:
+		_thumbs.clear_queue()
 	_build()
 
 
@@ -133,15 +155,40 @@ func _input(event: InputEvent) -> void:
 # UI construction
 # ---------------------------------------------------------------------------
 
+func _notification(what: int) -> void:
+	# Shown again (the Library tab): check the catalog at once.
+	if what == NOTIFICATION_VISIBILITY_CHANGED and is_visible_in_tree():
+		_rev_check_t = 1.0
+
+
+func _process(delta: float) -> void:
+	_rev_check_t += delta
+	if _rev_check_t < 1.0:
+		return
+	_rev_check_t = 0.0
+	if not is_visible_in_tree() or tutorial_preset_filter.is_valid():
+		return
+	if LibraryCatalog.rev() != _built_rev:
+		rebuild()
+		if not _search_term.is_empty() or _filter_mode != "all":
+			_apply_filters.call_deferred()
+
+
 func _build() -> void:
+	_built_rev = LibraryCatalog.rev()
 	var root := VBoxContainer.new()
 	root.add_theme_constant_override("separation", 0)
 	_fill(root)
 	add_child(root)
 
 	root.add_child(_build_search_bar())
+	if not tutorial_preset_filter.is_valid():
+		root.add_child(_build_filter_chips())
 	root.add_child(_build_custom_creator())
 	root.add_child(_build_categories())
+	if _thumbs == null:
+		_thumbs = ThumbRenderer.make("library")
+		add_child(_thumbs)
 
 
 func _build_custom_creator() -> Control:
@@ -283,6 +330,7 @@ func _build_search_bar() -> Control:
 	edit.add_theme_stylebox_override("normal", le_sb)
 	edit.add_theme_stylebox_override("focus",  le_sb)
 
+	edit.text = _search_term
 	edit.text_changed.connect(_on_search)
 	hbox.add_child(edit)
 	return pc
@@ -301,6 +349,12 @@ func _build_categories() -> Control:
 	scroll.add_child(vbox)
 	_categories_vbox = vbox
 
+	if not tutorial_preset_filter.is_valid():
+		_build_catalog_categories(vbox)
+		scroll.follow_focus = true
+		return scroll
+
+	# Tutorial palette: the graph presets exactly as the levels name them.
 	# Unlock gating (Solar Bootcamp): locked categories are skipped entirely;
 	# with no progress file everything is unlocked (grandfathering) and this
 	# loop builds exactly what it always built. `built` (not the CATEGORIES
@@ -362,6 +416,8 @@ func _build_category(cat: Dictionary, idx: int, presets_override: Variant = null
 	csb.content_margin_bottom = 4.0
 	content_pc.add_theme_stylebox_override("panel", csb)
 	_cat_contents.append(content_pc)
+	_cat_rows.append([])
+	_cat_thumbed.append(true)
 
 	var content_vbox := VBoxContainer.new()
 	content_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -653,22 +709,17 @@ func _spec_hint(preset: Dictionary) -> String:
 				float(specs.get("wmp",  0.0)),
 				float(specs.get("cost", 0.0))]
 		"battery":
-			return "%.0fV  %.0f Ah  •  $%.0f" % [
-				float(specs.get("voltage", 0.0)),
-				float(specs.get("ah",      0.0)),
-				float(specs.get("cost",    0.0))]
+			return I18n.f("{voltage}V  {ah} Ah  •  ${cost}", {"voltage": "%.0f" % (float(specs.get("voltage", 0.0))), "ah": "%.0f" % (float(specs.get("ah",      0.0))), "cost": "%.0f" % (float(specs.get("cost",    0.0)))})
 		"controller":
 			return "%.0f A  •  $%.0f" % [
 				float(specs.get("max_charge_amps", 0.0)),
 				float(specs.get("cost",            0.0))]
 		"appliance", "acload":
-			return "%.0f W avg" % float(specs.get("avg_watts", specs.get("max_watts", 0.0)))
+			return I18n.f("{max_watts} W avg", {"max_watts": "%.0f" % (float(specs.get("avg_watts", specs.get("max_watts", 0.0))))})
 		"processor":
 			if str(specs.get("role", "")) == "habitat":
 				var n: int = int(specs.get("occupants", 1))
-				return "%d person%s · %.0f L/day" % [
-					n, "s" if n != 1 else "",
-					float(specs.get("occupants", 1.0)) * 2.083 * 24.0]
+				return I18n.f("{value} person{value_2} · {occupants} L/day", {"value": "%d" % n, "value_2": "s" if n != 1 else "", "occupants": "%.0f" % (float(specs.get("occupants", 1.0)) * 2.083 * 24.0)})
 			if str(specs.get("processor_template", "")) == "ibc_biodigester":
 				return "5 gal/d + 1 kg/d → effluent + biogas"
 			if str(specs.get("processor_template", "")) == "home_biogas_2" \
@@ -688,29 +739,77 @@ func _spec_hint(preset: Dictionary) -> String:
 # ---------------------------------------------------------------------------
 
 func _on_search(text: String) -> void:
-	var term := text.to_lower().strip_edges()
+	_search_term = text.to_lower().strip_edges()
+	_apply_filters()
+
+
+## Search words and the filter chip together decide which rows show.
+func _apply_filters() -> void:
+	var words := _search_term.split(" ", false)
 	var cat_has_match: Array = []
 	for _i in _cat_contents.size():
 		cat_has_match.append(false)
 
 	for btn: Button in _item_btns:
+		if not is_instance_valid(btn):
+			continue
 		var search_label: String = btn.get_meta("search_label", "") as String
-		var show: bool = term.is_empty() or search_label.contains(term)
-		btn.visible = show
+		var show := true
+		for w in words:
+			if not search_label.contains(w):
+				show = false
+				break
+		if show and _filter_mode != "all" and btn.has_meta("coverage"):
+			match _filter_mode:
+				"model":
+					show = str(btn.get_meta("coverage")) != "none"
+				"yours":
+					show = str(btn.get_meta("source")) == "yours"
+				"none":
+					show = str(btn.get_meta("coverage")) == "none"
+		var target: Control = btn
+		if btn.has_meta("row"):
+			target = btn.get_meta("row") as Control
+		if is_instance_valid(target):
+			target.visible = show
 		if show:
 			var ci: int = int(btn.get_meta("cat_idx", 0))
 			if ci < cat_has_match.size():
 				cat_has_match[ci] = true
 
+	var filtering := not _search_term.is_empty() or _filter_mode != "all"
+	for gl_v in _group_lbls:
+		var glab := gl_v as Label
+		if not is_instance_valid(glab):
+			continue
+		var any := not filtering
+		if filtering:
+			for r in glab.get_meta("rows", []):
+				if is_instance_valid(r) and (r as Control).visible:
+					any = true
+					break
+		glab.visible = any
+	# The "In the world" drawer is not part of a search: it would push the
+	# matches below the fold.
+	var drawer := find_child("WorldInventory", true, false) as Control
+	if drawer != null:
+		drawer.visible = _search_term.is_empty()
 	for i: int in _cat_contents.size():
-		if term.is_empty():
+		var wrapper := (_cat_contents[i] as Control).get_parent() as Control
+		if not filtering:
 			_cat_contents[i].visible = _cat_expanded[i]
+			if wrapper != null:
+				wrapper.visible = true
 		else:
 			_cat_contents[i].visible = cat_has_match[i]
+			if wrapper != null and i < _cat_rows.size() and not (_cat_rows[i] as Array).is_empty():
+				wrapper.visible = cat_has_match[i]
 			# Auto-expand if matches found, update header arrow
 			if cat_has_match[i] and not _cat_expanded[i]:
 				_cat_expanded[i] = true
 				_refresh_header(i)
+			if cat_has_match[i]:
+				_request_thumbs(i)
 
 
 func _refresh_header(idx: int) -> void:
@@ -724,6 +823,343 @@ func _refresh_header(idx: int) -> void:
 		str(hdr.get_meta("cat_icon", "")), str(hdr.get_meta("cat_label", "")),
 		"▼" if _cat_expanded[idx] else "▶"
 	]
+
+
+# ---------------------------------------------------------------------------
+# One library (LibraryCatalog)
+# ---------------------------------------------------------------------------
+
+func _build_filter_chips() -> Control:
+	var pc := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = C_BG
+	sb.set_border_width(SIDE_BOTTOM, 1)
+	sb.border_color = C_BORDER
+	sb.content_margin_left = 8.0
+	sb.content_margin_right = 8.0
+	sb.content_margin_top = 4.0
+	sb.content_margin_bottom = 5.0
+	pc.add_theme_stylebox_override("panel", sb)
+	var row := HFlowContainer.new()
+	row.add_theme_constant_override("h_separation", 4)
+	pc.add_child(row)
+	for f in [["all", "All"], ["model", "Has 3D"], ["yours", "Yours"], ["none", "No 3D model yet"]]:
+		var b := Button.new()
+		b.name = "filter_%s" % str(f[0])
+		b.text = str(f[1])
+		b.toggle_mode = true
+		b.focus_mode = Control.FOCUS_NONE
+		b.add_theme_font_size_override("font_size", 10)
+		b.add_theme_stylebox_override("normal", UITheme.chip_style(C_BORDER))
+		b.add_theme_stylebox_override("pressed", UITheme.chip_style(C_PRIMARY))
+		b.add_theme_stylebox_override("hover", UITheme.chip_style(C_PRIMARY))
+		# The theme's hover_pressed box has wider margins: without this a
+		# pressed chip under the pointer cut "Yours" to "You".
+		b.add_theme_stylebox_override("hover_pressed", UITheme.chip_style(C_PRIMARY))
+		b.set_pressed_no_signal(_filter_mode == str(f[0]))
+		var mode := str(f[0])
+		b.pressed.connect(func() -> void: set_filter_mode(mode))
+		_filter_btns[mode] = b
+		row.add_child(b)
+	return pc
+
+
+## All · Has 3D · Yours · No 3D model yet.
+func set_filter_mode(mode: String) -> void:
+	_filter_mode = mode
+	for k in _filter_btns:
+		(_filter_btns[k] as Button).set_pressed_no_signal(str(k) == mode)
+	_apply_filters()
+
+
+func filter_mode() -> String:
+	return _filter_mode
+
+
+func _build_catalog_categories(vbox: VBoxContainer) -> void:
+	var built := 0
+	for c in LibraryCatalog.CATEGORIES:
+		var cid := str((c as Dictionary)["id"])
+		var entries: Array = []
+		for e in LibraryCatalog.in_category(cid):
+			if not ProgressStore.is_unlocked("preset", str((e as Dictionary).get("label", ""))):
+				continue
+			entries.append(e)
+		if entries.is_empty() and cid != "components":
+			continue
+		_cat_expanded.append(false)
+		vbox.add_child(_build_catalog_category(c as Dictionary, built, entries))
+		_cat_contents[built].visible = false
+		_refresh_header(built)
+		built += 1
+
+
+func _build_catalog_category(cat: Dictionary, idx: int, entries: Array) -> Control:
+	var wrapper := VBoxContainer.new()
+	wrapper.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	wrapper.add_theme_constant_override("separation", 0)
+	wrapper.name = "Cat_%s" % str(cat["id"])
+	var hdr := Button.new()
+	hdr.name = "Header"
+	hdr.focus_mode = Control.FOCUS_NONE
+	hdr.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	hdr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hdr.icon = UiIcons.icon(str(cat["icon"]), 16)
+	hdr.set_meta("cat_icon", "")
+	hdr.set_meta("cat_label", I18n.f("{label}  ({n})", {"label": I18n.t(str(cat["label"])), "n": str(entries.size())}))
+	_apply_cat_header_style(hdr)
+	_cat_headers.append(hdr)
+	var content_pc := PanelContainer.new()
+	content_pc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var csb := StyleBoxFlat.new()
+	csb.bg_color = Color(0.0, 0.0, 0.0, 0.0)
+	csb.content_margin_left = 4.0
+	csb.content_margin_right = 4.0
+	csb.content_margin_top = 4.0
+	csb.content_margin_bottom = 4.0
+	content_pc.add_theme_stylebox_override("panel", csb)
+	_cat_contents.append(content_pc)
+	_cat_rows.append([])
+	_cat_thumbed.append(false)
+	var content_vbox := VBoxContainer.new()
+	content_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	content_vbox.add_theme_constant_override("separation", 2)
+	content_pc.add_child(content_vbox)
+	hdr.pressed.connect(func():
+		_cat_expanded[idx] = not _cat_expanded[idx]
+		content_pc.visible = _cat_expanded[idx]
+		_refresh_header(idx)
+		if _cat_expanded[idx]:
+			_request_thumbs(idx)
+	)
+	var group := ""
+	var gl: Label = null
+	for e in entries:
+		var ed: Dictionary = e
+		if str(ed.get("group", "")) != group:
+			group = str(ed.get("group", ""))
+			gl = null
+			# No heading that only repeats the category's own name.
+			if not group.is_empty() and group.to_lower() != str(cat["label"]).to_lower():
+				gl = Label.new()
+				gl.text = group
+				gl.uppercase = true
+				gl.add_theme_font_size_override("font_size", 9)
+				gl.add_theme_color_override("font_color", C_TEXT_M)
+				gl.set_meta("rows", [])
+				content_vbox.add_child(gl)
+				_group_lbls.append(gl)
+		if str(ed.get("source", "")) == "yours" and str(ed.get("category", "")) == "components":
+			content_vbox.add_child(_make_user_component_row(ed["preset"] as Dictionary, idx))
+			continue
+		var row := _make_entry_row(ed, idx)
+		content_vbox.add_child(row)
+		if gl != null:
+			(gl.get_meta("rows") as Array).append(row)
+	if str(cat["id"]) == "components":
+		var hint := Label.new()
+		hint.text = "Group nodes, then Inspector → Save as Component."
+		hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		hint.add_theme_font_size_override("font_size", 10)
+		hint.add_theme_color_override("font_color", C_TEXT_M)
+		content_vbox.add_child(hint)
+	wrapper.add_child(hdr)
+	wrapper.add_child(content_pc)
+	return wrapper
+
+
+func _row_label(text: String, px: int, color: Color) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.clip_text = true
+	l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	l.add_theme_font_size_override("font_size", px)
+	l.add_theme_color_override("font_color", color)
+	return l
+
+
+## One pictured row: thumbnail, name, a line of what it is, who makes it.
+## Press (click or drag) = add to the graph; Place = in the world; Edit =
+## its designer.
+func _make_entry_row(e: Dictionary, cat_idx: int) -> Control:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 2)
+	var btn := Button.new()
+	btn.focus_mode = Control.FOCUS_NONE
+	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn.custom_minimum_size.y = 46.0
+	btn.set_meta("search_label", str(e.get("search", "")))
+	btn.set_meta("cat_idx", cat_idx)
+	btn.set_meta("coverage", str(e.get("coverage", "none")))
+	btn.set_meta("source", str(e.get("source", "")))
+	btn.set_meta("entry_id", str(e["id"]))
+	btn.set_meta("row", row)
+	var sb_n := StyleBoxFlat.new()
+	sb_n.bg_color = Color(C_BG.r, C_BG.g, C_BG.b, 0.35)
+	sb_n.set_corner_radius_all(4)
+	sb_n.set_border_width_all(1)
+	sb_n.border_color = Color(C_BORDER.r, C_BORDER.g, C_BORDER.b, 0.40)
+	var sb_h := sb_n.duplicate() as StyleBoxFlat
+	sb_h.bg_color = Color(C_PANEL.r, C_PANEL.g, C_PANEL.b, 0.95)
+	sb_h.border_color = Color(C_PRIMARY.r, C_PRIMARY.g, C_PRIMARY.b, 0.65)
+	sb_h.set_border_width(SIDE_LEFT, 3)
+	var sb_p := sb_h.duplicate() as StyleBoxFlat
+	sb_p.bg_color = Color(C_PRIMARY.r, C_PRIMARY.g, C_PRIMARY.b, 0.18)
+	btn.add_theme_stylebox_override("normal", sb_n)
+	btn.add_theme_stylebox_override("hover", sb_h)
+	btn.add_theme_stylebox_override("pressed", sb_p)
+	var inner := HBoxContainer.new()
+	inner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	inner.add_theme_constant_override("separation", 6)
+	inner.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	inner.offset_left = 4.0
+	inner.offset_right = -4.0
+	btn.add_child(inner)
+	var tex := TextureRect.new()
+	tex.name = "Thumb"
+	tex.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tex.custom_minimum_size = ROW_THUMB
+	tex.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	tex.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	tex.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	if str(e.get("model_id", "")).is_empty():
+		tex.texture = UiIcons.icon(LibraryCatalog.category_icon(str(e.get("category", ""))), 22)
+		tex.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
+		tex.modulate = Color(1, 1, 1, 0.45)
+	inner.add_child(tex)
+	var col := VBoxContainer.new()
+	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.alignment = BoxContainer.ALIGNMENT_CENTER
+	col.add_theme_constant_override("separation", 0)
+	inner.add_child(col)
+	col.add_child(_row_label(str(e.get("label", "")), 12, C_TEXT))
+	var preset: Dictionary = e.get("preset", {}) as Dictionary
+	var hint := _spec_hint(preset) if not preset.is_empty() else ""
+	if hint.is_empty():
+		hint = str(e.get("detail", ""))
+	if not hint.is_empty():
+		col.add_child(_row_label(hint, 10, C_TEXT_S))
+	var who := _who_line(e)
+	if not who.is_empty():
+		col.add_child(_row_label(who, 9,
+			UITheme.C_WARN if str(e.get("coverage", "")) == "none" else C_PRIMARY))
+	btn.tooltip_text = _entry_tooltip(e)
+	if not preset.is_empty():
+		btn.button_down.connect(func() -> void:
+			item_picked.emit(LibraryActions.placeable_preset(e), get_viewport().get_mouse_position()))
+	_item_btns.append(btn)
+	row.add_child(btn)
+	var tools := VBoxContainer.new()
+	tools.add_theme_constant_override("separation", 2)
+	tools.alignment = BoxContainer.ALIGNMENT_CENTER
+	if preset.is_empty() or not _is_component_preset(preset):
+		var pb := IconButton.make("map-pin", "Place it in the world" if not str(e.get("model_id", "")).is_empty()
+			else "Place a grey box for it in the world (no 3D model yet)",
+			func() -> void: _place_entry(e))
+		pb.name = "Place"
+		tools.add_child(pb)
+	if not str(e.get("designer", "")).is_empty():
+		var eb := IconButton.make("pencil", I18n.f("Open it in the designer ({designer})",
+			{"designer": str(DesignerRegistry.info(str(e["designer"])).get("label", ""))}),
+			func() -> void: _edit_entry(e))
+		eb.name = "Edit"
+		tools.add_child(eb)
+	row.add_child(tools)
+	(_cat_rows[cat_idx] as Array).append([tex, e])
+	return row
+
+
+func _who_line(e: Dictionary) -> String:
+	var did := str(e.get("designer", ""))
+	if str(e.get("coverage", "")) == "none":
+		var miss := str(e.get("missing", ""))
+		if not miss.is_empty():
+			return I18n.f("No 3D model yet · needs {designer}",
+				{"designer": str(LibraryCatalog.MISSING_WORDS.get(miss, miss))})
+		return "No 3D model yet"
+	if did.is_empty():
+		return ""
+	var nm := str(DesignerRegistry.info(did).get("label", did))
+	if str(e.get("source", "")) == "yours":
+		return I18n.f("Yours · {designer}", {"designer": nm})
+	if str(e.get("kind", "")) == "system":
+		return I18n.f("{designer} · place it to add its system", {"designer": nm})
+	return nm
+
+
+func _entry_tooltip(e: Dictionary) -> String:
+	var bits: PackedStringArray = []
+	if not str(e.get("detail", "")).is_empty():
+		bits.append(str(e["detail"]))
+	var preset: Dictionary = e.get("preset", {}) as Dictionary
+	if not preset.is_empty():
+		var packed := PackedSpec.for_preset_specs(str(preset.get("type", "")), preset.get("specs", {}))
+		if not packed.is_empty():
+			bits.append(I18n.f("Packs to: {packed} · {packed_2}", {
+				"packed": PackedSpec.format_dims(packed), "packed_2": PackedSpec.format_mass(packed)}))
+		bits.append(I18n.t("Click or drag onto the graph to add it."))
+	else:
+		bits.append(I18n.t("Place it in the world: it brings its own graph nodes."))
+	return "\n".join(bits)
+
+
+func _place_entry(e: Dictionary) -> void:
+	var why := LibraryActions.place(get_tree(), e)
+	if not why.is_empty():
+		_toast(why)
+
+
+func _edit_entry(e: Dictionary) -> void:
+	var why := LibraryActions.edit(get_tree(), e)
+	if not why.is_empty():
+		_toast(why)
+
+
+func _toast(text: String) -> void:
+	var sgv := LibraryActions.graph_view(get_tree())
+	if sgv != null and sgv.has_method("_show_toast"):
+		sgv.call("_show_toast", text)
+
+
+## Pictures for a category's rows, asked for once it is open.
+func _request_thumbs(idx: int) -> void:
+	if idx < 0 or idx >= _cat_rows.size() or bool(_cat_thumbed[idx]) or _thumbs == null:
+		return
+	_cat_thumbed[idx] = true
+	for pair in (_cat_rows[idx] as Array):
+		var e: Dictionary = pair[1]
+		var key := LibraryCatalog.thumb_key(e)
+		if key.is_empty():
+			continue
+		_thumbs.request(key, LibraryCatalog.model_builder(e), pair[0] as TextureRect)
+
+
+## The row button of an entry (checks and the tour).
+func entry_button(entry_id: String) -> Button:
+	for b in _item_btns:
+		if is_instance_valid(b) and str((b as Button).get_meta("entry_id", "")) == entry_id:
+			return b
+	return null
+
+
+## Open the category an entry is in and return its row button.
+func reveal_entry(entry_id: String) -> Button:
+	var b := entry_button(entry_id)
+	if b == null:
+		return null
+	var ci := int(b.get_meta("cat_idx", -1))
+	if ci >= 0 and ci < _cat_expanded.size() and not _cat_expanded[ci]:
+		_cat_expanded[ci] = true
+		_cat_contents[ci].visible = true
+		_refresh_header(ci)
+		_request_thumbs(ci)
+	return b
+
+
+func thumbnails_pending() -> int:
+	return 0 if _thumbs == null else _thumbs.pending()
 
 
 # ---------------------------------------------------------------------------

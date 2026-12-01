@@ -45,7 +45,7 @@ static func keep_the_lights_on_prebake(span: String) -> ChallengeDef:
 	var span_label: String = str({"day": "1 Day", "month": "1 Month", "year": "1 Year"}.get(span, span))
 	return ChallengeDef.from_dict({
 		"id": "keep_lights_on_%s" % span,
-		"title": "Keep the Lights On — %s ⚡instant" % span_label,
+		"title": I18n.f("Keep the Lights On — {span} ⚡instant", {"span": span_label}),
 		"description": ("Design a system that powers the habitat for %s with no " +
 			"total power failure. The run is pre-computed instantly and played " +
 			"back — when it fails, the timeline parks at the breakpoint; fix " +

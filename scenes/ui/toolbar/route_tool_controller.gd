@@ -486,13 +486,13 @@ func _press_connect(shift: bool) -> void:
 		_src = hit
 		_ghost = PackedVector3Array()
 		_ghost_key = ""
-		_status("From %s — now click a port on the other machine" % _port_name(hit))
+		_status(I18n.f("From {hit} — now click a port on the other machine", {"hit": _port_name(hit)}))
 		return
 	if str(hit.get("item_id", "")) == str(_src.get("item_id", "")):
 		_status("That is the same machine — pick a port on another one")
 		return
 	if not ConduitPlugLogic.ports_compatible(_src, hit):
-		_status("%s cannot join %s" % [_port_name(_src), _port_name(hit)])
+		_status(I18n.f("{src} cannot join {hit}", {"src": _port_name(_src), "hit": _port_name(hit)}))
 		return
 	var spec := _draft_spec(_src, hit)
 	var mgr := _mgr()
@@ -507,9 +507,7 @@ func _press_connect(shift: bool) -> void:
 	if gv != null and gv.has_method("_schedule_graph_autosave"):
 		gv.call("_schedule_graph_autosave")
 	var conn := _model().get_connection(cid)
-	_status("Run made · %s · %s" % [ConduitKinds.display_name_with_size(
-		ConduitKinds.derive_type_for_connection(conn), conn.get("conduit_style", {}) as Dictionary),
-		ConduitLength.format(float(conn.get("route_length_m", 0.0)))])
+	_status(I18n.f("Run made · {conduit_style} · {route_length_m}", {"conduit_style": ConduitKinds.display_name_with_size( ConduitKinds.derive_type_for_connection(conn), conn.get("conduit_style", {}) as Dictionary), "route_length_m": ConduitLength.format(float(conn.get("route_length_m", 0.0)))}))
 	var from_hit := hit
 	_src = {}
 	_ghost = PackedVector3Array()
@@ -519,7 +517,7 @@ func _press_connect(shift: bool) -> void:
 		var nxt := _next_free_port(from_hit)
 		if not nxt.is_empty():
 			_src = nxt
-			_status("Chaining from %s" % _port_name(nxt))
+			_status(I18n.f("Chaining from {nxt}", {"nxt": _port_name(nxt)}))
 
 
 ## The connection the tool would make between two port hits: kind and size
@@ -726,7 +724,7 @@ func _end_drag() -> void:
 		var y := float(_drag["y"])
 		var g := mgr.ground_y_at(_drag["start"] as Vector3) if mgr != null else 0.0
 		_write_route(_vias(_picked), {"run_height_m": y})
-		_status("Runs %.2f m above the ground" % (y - g))
+		_status(I18n.f("Runs {g} m above the ground", {"g": "%.2f" % ((y - g))}))
 	_drag = {}
 	_ghost = PackedVector3Array()
 	if gv != null:
@@ -775,7 +773,7 @@ func _add_wall_via(w: Dictionary) -> void:
 	vias.sort_custom(func(x: Vector3, y: Vector3) -> bool:
 		return _param_on(samples, x) < _param_on(samples, y))
 	_write_route(vias, {"wall_hug": true, "run_height_m": via.y})
-	_status("Runs along that side at %.2f m" % (via.y - mgr.ground_y_at(via)))
+	_status(I18n.f("Runs along that side at {via} m", {"via": "%.2f" % ((via.y - mgr.ground_y_at(via)))}))
 
 
 ## Where along a polyline a point falls (arc length of the nearest point).
@@ -899,7 +897,7 @@ func _end_lane_drag() -> void:
 		members.erase(cid)
 		members.insert(target, cid)
 		gv.call("set_lane_order", members)
-		_status("Moved to lane %d of %d" % [target + 1, members.size()])
+		_status(I18n.f("Moved to lane {target} of {members}", {"target": "%d" % (target + 1), "members": "%d" % members.size()}))
 	_edits += 1
 	if ui != null:
 		ui.call("_update_undo_button")
@@ -1046,7 +1044,7 @@ func build_rows(box: Container) -> void:
 				_reroute_armed_ms = 0
 				var n: int = gv3.call("reroute_pinned_runs", pinned)
 				_edits += 1
-				_status("%s re-routed" % UiText.count(n, "run"))
+				_status(I18n.f("{value} re-routed", {"value": UiText.count(n, "run")}))
 				ui.call("_rebuild_options_bar"))
 			box.add_child(rr)
 	var all := CheckBox.new()
@@ -1125,14 +1123,14 @@ func draw(canvas: Control) -> void:
 		var lp := _proj(_drag["pos"] as Vector3)
 		if is_finite(lp.x):
 			_label(canvas, font, lp + Vector2(14, -14), "Out of the bundle" if bool(_drag["out"])
-				else "Lane %d of %d" % [int(_drag["target"]) + 1, int(_drag["lanes"])])
+				else I18n.f("Lane {target} of {lanes}", {"target": "%d" % (int(_drag["target"]) + 1), "lanes": "%d" % int(_drag["lanes"])}))
 	if not _drag.is_empty() and str(_drag["what"]) == "height":
 		var mgr3 := _mgr()
 		var pos: Vector3 = _drag["pos"]
 		var g := mgr3.ground_y_at(pos) if mgr3 != null else 0.0
 		var hp := _proj(pos)
 		if is_finite(hp.x):
-			_label(canvas, font, hp + Vector2(14, -14), "%.2f m above the ground" % (pos.y - g))
+			_label(canvas, font, hp + Vector2(14, -14), I18n.f("{g} m above the ground", {"g": "%.2f" % ((pos.y - g))}))
 
 
 func _polyline(canvas: Control, pts: PackedVector3Array, col: Color, w: float) -> void:
@@ -1147,4 +1145,4 @@ func _polyline(canvas: Control, pts: PackedVector3Array, col: Color, w: float) -
 func _label(canvas: Control, font: Font, at: Vector2, text: String) -> void:
 	var size := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, UITheme.FONT_SM)
 	canvas.draw_rect(Rect2(at - Vector2(4, size.y - 2), size + Vector2(8, 6)), Color(0.05, 0.07, 0.1, 0.82))
-	canvas.draw_string(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, UITheme.FONT_SM, Color(0.95, 0.96, 1.0))
+	canvas.draw_string(font, at, I18n.t(text), HORIZONTAL_ALIGNMENT_LEFT, -1, UITheme.FONT_SM, Color(0.95, 0.96, 1.0))

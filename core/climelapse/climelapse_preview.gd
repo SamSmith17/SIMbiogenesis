@@ -285,14 +285,14 @@ func _camera_line() -> String:
 		if n == 1:
 			bits.append("Camera locked on 1 keyframe")
 		elif _rig.key_timing == "spread":
-			bits.append("Camera path: %s spread over the video" % UiText.count(n, "keyframe"))
+			bits.append(I18n.f("Camera path: {value} spread over the video", {"value": UiText.count(n, "keyframe")}))
 		else:
-			bits.append("Camera path: %s at their moments" % UiText.count(n, "keyframe"))
+			bits.append(I18n.f("Camera path: {value} at their moments", {"value": UiText.count(n, "keyframe")}))
 	else:
 		bits.append("Camera still (no keyframes)")
 	var fol := str(_opts.get("follow", "none"))
 	if fol != "none":
-		bits.append("following the %s" % fol)
+		bits.append(I18n.f("following the {fol}", {"fol": fol}))
 	if _sky != null and _sky.analemma() > 0:
 		bits.append("analemma")
 	return "  ·  ".join(bits)

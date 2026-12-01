@@ -131,7 +131,7 @@ func _draw() -> void:
 		var b2 := to_screen(_draw_to)
 		draw_rect(Rect2(a, b2 - a).abs(), Color(0.5, 0.8, 0.5, 0.35))
 		draw_rect(Rect2(a, b2 - a).abs(), Color(0.6, 0.95, 0.6), false, 2.0)
-	draw_string(font, Vector2(12, size.y - 12), "Click a bed to edit it · drag it to move · drag on the floor to draw a bed · Del removes",
+	draw_string(font, Vector2(12, size.y - 12), I18n.t("Click a bed to edit it · drag it to move · drag on the floor to draw a bed · Del removes"),
 		HORIZONTAL_ALIGNMENT_LEFT, -1, 12, UITheme.C_TEXT_S)
 
 
