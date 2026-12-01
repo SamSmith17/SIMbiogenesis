@@ -407,8 +407,10 @@ static func room_lumens(spec: Dictionary) -> float:
 ## Set everything that shows whether the display is lit: the screen's
 ## emission (panel), the lens glow (projector) and the light under `root`
 ## named DisplayLight when there is one. `night` 0..1 (the time-of-day
-## exposure). Returns {screen_energy, light_energy}.
-static func apply_state(root: Node3D, spec: Dictionary, on: bool, night: float) -> Dictionary:
+## exposure). `feed_tex` is a live feed's texture (DisplayFeedBus) shown in
+## place of the pattern; null = the spec's test pattern. Returns {screen_energy,
+## light_energy}.
+static func apply_state(root: Node3D, spec: Dictionary, on: bool, night: float, feed_tex: Texture2D = null) -> Dictionary:
 	var s := DisplaySpec.resolve(spec)
 	var b := float(s.get("brightness", 1.0))
 	var se := 0.0
@@ -423,7 +425,7 @@ static func apply_state(root: Node3D, spec: Dictionary, on: bool, night: float) 
 	if screen != null and screen.material_override is ShaderMaterial:
 		var sm := screen.material_override as ShaderMaterial
 		sm.set_shader_parameter("energy", se)
-		sm.set_shader_parameter("tex", DisplayPatterns.texture(pattern_of(s)))
+		sm.set_shader_parameter("tex", feed_tex if feed_tex != null else DisplayPatterns.texture(pattern_of(s)))
 	var lens := root.get_node_or_null(LENS_NODE) as MeshInstance3D
 	if lens != null and lens.material_override is StandardMaterial3D:
 		(lens.material_override as StandardMaterial3D).emission_energy_multiplier = (2.0 + 4.0 * b) if on else 0.0

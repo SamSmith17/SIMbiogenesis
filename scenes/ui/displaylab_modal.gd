@@ -31,7 +31,8 @@ extends Control
 ##
 ## Opened by Main.open_displaylab({rig, spec, display, tab, prop_id,
 ## graph_item_id}). A placed display is the record key `display_spec` on model
-## `displaylab_display`; no graph node yet (Phase 2b).
+## `displaylab_display` with ONE bound graph appliance (PlacedPropService
+## .seed_display); opened on one, the footer's Apply writes both.
 
 const MODAL_NAME := "displaylab"
 const WANT := Vector2(1640, 980)
@@ -129,7 +130,16 @@ var _display_pick: Dictionary = {}
 var _display_note: Label
 var _rig_secs: Array = []
 var _place_btn: Button
+var _apply_btn: Button
+var _bound_prop_id := ""
+var _bound_gid := ""
 var _env_saved: Dictionary = {}
+## The studio is one consumer of the feed bus (Phase 3).
+const STUDIO_CONSUMER := "displaylab:studio"
+const FEED_POLL_S := 0.5
+var _feed_key := ""
+var _feed_tex: Texture2D = null
+var _feed_poll := 0.0
 
 
 func _ready() -> void:
@@ -162,16 +172,25 @@ func open(opts: Dictionary = {}) -> void:
 	_sel = clampi(int(opts.get("select", int(draft.get("sel", 0)) if from_draft else 0)), 0, maxi((_rig["projectors"] as Array).size() - 1, 0))
 	_wall_d = maxf(float(draft.get("wall_d", 2.0)), 0.05)
 	var sp: Dictionary = opts.get("spec", {}) as Dictionary
-	if str(sp.get("kind", "")) == "projector" and not (_rig["projectors"] as Array).is_empty():
+	_bind_placed(opts)
+	var is_bound := not _bound_prop_id.is_empty() or not _bound_gid.is_empty()
+	# A spec handed over with no rig (the library's Edit, a placed display) is
+	# the Display tab's screen; with a rig, a projector spec joins that rig.
+	var spec_is_display := not sp.is_empty() and opts.get("rig") == null
+	if str(sp.get("kind", "")) == "projector" and not is_bound and not spec_is_display and not (_rig["projectors"] as Array).is_empty():
 		((_rig["projectors"] as Array)[_sel] as Dictionary)["spec"] = DisplaySpec.resolve(sp.duplicate(true))
 	var dsp: Dictionary = opts.get("display", {}) as Dictionary
-	if dsp.is_empty() and str(sp.get("kind", "")) == "panel":
+	if dsp.is_empty() and (str(sp.get("kind", "")) == "panel" or spec_is_display):
 		dsp = sp
+	var bound_sp: Variant = _bound_spec_from_world()
+	if bound_sp is Dictionary and not (bound_sp as Dictionary).is_empty():
+		dsp = bound_sp as Dictionary
 	if dsp.is_empty() and draft.get("display") is Dictionary:
 		dsp = draft["display"] as Dictionary
 	_display = DisplaySpec.resolve(dsp.duplicate(true)) if not dsp.is_empty() else DisplayCatalog.spec_of("panel_55_4k")
 	_display_wall_d = clampf(float(draft.get("display_wall_d", 0.6)), 0.1, 30.0)
 	_display_on = true
+	_sync_bound_ui()
 	_undo.clear()
 	_redo.clear()
 	_coalesce_key = ""
@@ -187,10 +206,103 @@ func open(opts: Dictionary = {}) -> void:
 	_rebuild_sel_buttons()
 	_sync_all()
 	_after_display_edit(false)
-	set_tab(int(opts.get("tab", 0)))
+	set_tab(int(opts.get("tab", 2 if is_bound or spec_is_display else 0)))
 	_frame_studio()
 	_mark_dirty()
 	solve_now()
+
+
+## Which placed display / graph node this lab edits (opts prop_id, graph_item_id).
+func _bind_placed(opts: Dictionary) -> void:
+	_bound_prop_id = str(opts.get("prop_id", ""))
+	_bound_gid = str(opts.get("graph_item_id", ""))
+	var main := get_tree().current_scene if get_tree() != null else null
+	var rec := {}
+	if main != null and not _bound_prop_id.is_empty():
+		rec = PlacedPropService.get_prop_record(main, _bound_prop_id)
+	if rec.is_empty():
+		_bound_prop_id = ""
+	elif _bound_gid.is_empty():
+		_bound_gid = str(rec.get("graph_item_id", ""))
+	if _bound_prop_id.is_empty() and not _bound_gid.is_empty():
+		var item := _graph_item(_bound_gid)
+		var bp := str((item.get("specs", {}) as Dictionary).get("bound_prop_id", ""))
+		if not bp.is_empty() and main != null and not PlacedPropService.get_prop_record(main, bp).is_empty():
+			_bound_prop_id = bp
+	if not _bound_gid.is_empty() and _graph_item(_bound_gid).is_empty():
+		_bound_gid = ""
+
+
+func _graph_item(gid: String) -> Dictionary:
+	var gv := ServiceLocator.graph()
+	if gv == null or not is_instance_valid(gv) or gid.is_empty():
+		return {}
+	var model: Variant = gv.get("model")
+	if model == null:
+		return {}
+	return model.call("get_item", gid)
+
+
+## The bound record's display_spec, else the bound node's, else null.
+func _bound_spec_from_world() -> Variant:
+	var main := get_tree().current_scene if get_tree() != null else null
+	if not _bound_prop_id.is_empty() and main != null:
+		var rec := PlacedPropService.get_prop_record(main, _bound_prop_id)
+		if rec.get("display_spec") is Dictionary:
+			return rec["display_spec"]
+	if not _bound_gid.is_empty():
+		var sp: Dictionary = _graph_item(_bound_gid).get("specs", {}) as Dictionary
+		if sp.get("display_spec") is Dictionary:
+			return sp["display_spec"]
+	return null
+
+
+func _sync_bound_ui() -> void:
+	var bound := not _bound_prop_id.is_empty() or not _bound_gid.is_empty()
+	if _apply_btn != null:
+		_apply_btn.visible = bound
+	if _place_btn != null:
+		_place_btn.text = "Place a copy" if not _bound_prop_id.is_empty() else "Place in world"
+
+
+func bound_prop_id() -> String:
+	return _bound_prop_id
+
+
+func bound_graph_item_id() -> String:
+	return _bound_gid
+
+
+## Write the Display tab's screen to the placed display (its record, rebuilt)
+## and re-rate its graph node: ONE graph undo step. With only a graph node (no
+## prop yet) just the node.
+func apply_placed() -> bool:
+	var main := get_tree().current_scene if get_tree() != null else null
+	if main == null or (_bound_prop_id.is_empty() and _bound_gid.is_empty()):
+		_say("Nothing placed to apply to.")
+		return false
+	var spec := DisplaySpec.resolve(_display.duplicate(true))
+	if not _bound_prop_id.is_empty():
+		var rec := PlacedPropService.get_prop_record(main, _bound_prop_id)
+		if rec.get("display_spec") is Dictionary and (rec["display_spec"] as Dictionary).has("on"):
+			spec["on"] = (rec["display_spec"] as Dictionary)["on"]
+		PlacedPropService.update_prop_record(main, _bound_prop_id, {"display_spec": spec}, true)
+		PlacedPropService.seed_display(main, _bound_prop_id)
+	else:
+		var gv := ServiceLocator.graph()
+		var model: Variant = gv.get("model") if gv != null else null
+		var it := _graph_item(_bound_gid)
+		if model == null or it.is_empty():
+			return false
+		var specs: Dictionary = (it.get("specs", {}) as Dictionary).duplicate(true)
+		specs["name"] = str(spec.get("name", "Display"))
+		specs["display_spec"] = spec
+		specs["avg_watts"] = DisplaySpec.watts_at(spec, float(spec.get("brightness", 1.0)))
+		specs["max_watts"] = DisplaySpec.watts_at(spec, 1.0)
+		model.call("update_item", _bound_gid, {"specs": specs})
+	_say("Applied: the placed display and its graph node follow (%s W)." % LocaleFormat.decimal(
+		DisplaySpec.watts_at(spec, float(spec.get("brightness", 1.0))), 0))
+	return true
 
 
 func close() -> void:
@@ -202,6 +314,7 @@ func close() -> void:
 	visible = false
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	set_process(false)
+	_release_studio_feed()
 	if _studio != null:
 		_studio.viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	_shell.close()
@@ -297,6 +410,7 @@ func set_tab(i: int) -> void:
 			_apply_result()
 		_frame_studio()
 	_refresh_notes()
+	_poll_studio_feed()
 
 
 func select_projector(i: int) -> void:
@@ -550,6 +664,10 @@ func _build_ui() -> void:
 	_place_btn = _shell.add_button("Place in world", DesignerShell.PRIMARY, func() -> void: place_in_world(),
 		"Set this screen or projector down in the world")
 	_place_btn.name = "place_world"
+	_apply_btn = _shell.add_button("Apply to placed display", DesignerShell.SECONDARY, func() -> void: apply_placed(),
+		"Write this screen to the placed display and re-rate its graph node")
+	_apply_btn.name = "apply_placed"
+	_apply_btn.visible = false
 	_shell.add_button("Close", DesignerShell.SECONDARY, close)
 
 
@@ -846,9 +964,13 @@ func _mark_dirty() -> void:
 	_refresh_notes()
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if not _active:
 		return
+	_feed_poll -= delta
+	if _feed_poll <= 0.0:
+		_feed_poll = FEED_POLL_S
+		_poll_studio_feed()
 	var now := Time.get_ticks_msec()
 	if _dirty:
 		if now - _last_solve_ms >= SOLVE_GAP_MS:
@@ -1285,6 +1407,17 @@ func _on_forget() -> void:
 func save_design() -> void:
 	var lib := _load_json(LIBRARY_PATH)
 	lib["v"] = 1
+	if _tab == 2 and not _display.is_empty():
+		var dn := str(_display.get("name", "Display")).strip_edges()
+		var dkept: Array = []
+		for e in lib.get("designs", []) as Array:
+			if not (e is Dictionary and str(e.get("kind", "")) == "display" and str(e.get("name", "")) == dn):
+				dkept.append(e)
+		dkept.append({"id": _slug(dn), "name": dn, "kind": "display", "spec": DisplaySpec.resolve(_display.duplicate(true))})
+		lib["designs"] = dkept
+		_save_json(LIBRARY_PATH, lib)
+		_say("Saved \"%s\" in your library (Library > Screens and projectors)." % dn)
+		return
 	var nm := str(_rig.get("name", "Display rig")).strip_edges()
 	var kept: Array = []
 	for e in lib.get("designs", []) as Array:
@@ -1404,11 +1537,12 @@ func set_display_field(path: String, value: Variant, coalesce: bool = false) -> 
 		if not (trial.get(parts[0]) is Dictionary):
 			trial[parts[0]] = {}
 		(trial[parts[0]] as Dictionary)[parts[1]] = value
-		if parts[0] == "feed":
+		if parts[0] == "feed" and parts[1] == "id":
+			# The picture picker: a built-in test picture.
 			(trial["feed"] as Dictionary)["kind"] = "pattern"
 	else:
 		return false
-	if not path.begins_with("feed") and path != "mount":
+	if not path.begins_with("feed") and path != "mount" and path != "brightness":
 		trial["source"] = "user"
 		trial["verify"] = false
 	var key := "display." + path
@@ -1437,6 +1571,149 @@ func place_in_world() -> bool:
 		return false
 	close()
 	return true
+
+
+## Choose what the screen shows (DisplayFeed.KINDS). A new kind starts with its
+## default id; `id` / `opts` name a clip file, a map layer, a snapshot, a fixed
+## sim-camera view. The built-in picture is picked with the Picture row.
+func set_display_feed(kind: String, id: String = "", opts: Dictionary = {}) -> bool:
+	if not DisplayFeed.KINDS.has(kind):
+		return false
+	var fid := id
+	if fid == "":
+		match kind:
+			"pattern":
+				fid = DisplayBuilder.pattern_of(_display)
+			"globe":
+				fid = "grid"
+			"snapshot":
+				fid = _snapshot_stem()
+	var trial := _display.duplicate(true)
+	trial["feed"] = DisplayFeed.parse({"kind": kind, "id": fid, "opts": opts})
+	_push_undo()
+	_coalesce_key = ""
+	_display = DisplaySpec.resolve(trial)
+	_after_display_edit(false)
+	return true
+
+
+func _snapshot_stem() -> String:
+	return _bound_prop_id if not _bound_prop_id.is_empty() else "design"
+
+
+## One picture of the graph view for a Snapshot feed: saved under
+## user://displaylab_snapshots/ (the placed display's id, else "design") and
+## shown as a still. The Lab steps out of the way for the few frames it takes;
+## the graph is opened if it is shut and shut again. Await it.
+func snapshot_graph() -> String:
+	var bus := DisplayFeedBus.find()
+	if bus == null:
+		_say("Snapshots need a world (the feed bus is part of it).")
+		return ""
+	var stem := _snapshot_stem()
+	_say("Taking a snapshot of the graph...")
+	var hide: Array = []
+	if get_parent() is CanvasLayer:
+		hide.append(get_parent())
+	var path: String = await bus.capture_graph_snapshot(stem, hide)
+	if path == "":
+		_say("There was no graph to take a snapshot of.")
+		return ""
+	var feed := {"kind": "snapshot", "id": stem}
+	if DisplayFeed.parse(_display.get("feed"))["kind"] != "snapshot" or str(DisplayFeed.parse(_display.get("feed"))["id"]) != stem:
+		set_display_feed("snapshot", stem)
+	bus.reload(feed)
+	_poll_studio_feed()
+	_say("Saved the snapshot: %s" % ProjectSettings.globalize_path(path))
+	return path
+
+
+## A line about the feed's state for the Display tab's notes.
+func _feed_note(f: Dictionary) -> String:
+	match str(f["kind"]):
+		"webcam":
+			if CameraFeedPick.feeds().is_empty():
+				return I18n.t("No camera was found: it shows a dark card until one is connected (an OBS virtual camera is picked first).")
+			return I18n.t("Shows the OBS virtual camera if there is one, else the first camera.")
+		"clip":
+			var p := str(f["id"])
+			if p == "":
+				return I18n.t("Type the path of a Theora .ogv file.")
+			if not FileAccess.file_exists(p):
+				return I18n.t("That file was not found.")
+			return I18n.t("Plays only while you are near the screen; silent.")
+		"simcam":
+			return I18n.t("Looks out from 2 m in front of the screen (a placed copy keeps its own view). Updates only while you are near it and facing it.")
+		"status":
+			return I18n.t("Battery, solar, load, clock and open alarms, read once a second while it is watched.")
+		"snapshot":
+			if not FileAccess.file_exists("%s/%s.png" % [DisplayFeed.SNAPSHOT_DIR, _snapshot_stem()]):
+				return I18n.t("No snapshot yet: press the button to take one.")
+	return ""
+
+
+# ---------------------------------------------------------------------------
+# The studio as a consumer of the feed bus
+# ---------------------------------------------------------------------------
+
+## Acquire / switch / release the studio's feed and tell the bus how it is
+## watched (the Display tab open and visible = near and on screen). Returns the
+## texture to draw (null for a built-in pattern).
+func _sync_studio_feed() -> Texture2D:
+	var f := DisplayFeed.parse(_display.get("feed"))
+	var kind := str(f["kind"])
+	var bus := DisplayFeedBus.find()
+	if kind == "pattern" or bus == null or _display.is_empty():
+		_release_studio_feed()
+		return null
+	var key := DisplayFeed.key_of(f)
+	if key != _feed_key:
+		bus.release(STUDIO_CONSUMER)
+		_feed_tex = bus.acquire(f, STUDIO_CONSUMER)
+		_feed_key = key
+	else:
+		_feed_tex = bus.texture_of(STUDIO_CONSUMER)
+	var watching := _active and _tab == 2 and is_visible_in_tree()
+	bus.set_demand(STUDIO_CONSUMER, DisplayFeed.rate_hz(kind, _display_on, true, 0.0, watching))
+	return _feed_tex
+
+
+func _release_studio_feed() -> void:
+	if _feed_key != "":
+		var bus := DisplayFeedBus.find()
+		if bus != null:
+			bus.release(STUDIO_CONSUMER)
+	_feed_key = ""
+	_feed_tex = null
+
+
+## Twice a second: keep the studio's demand current and pick up a texture the
+## bus swapped (a clip starting, a camera coming back from a still).
+func _poll_studio_feed() -> void:
+	if _display_model == null or not _active:
+		return
+	var before := _feed_tex
+	var tex := _sync_studio_feed()
+	if tex != before:
+		_apply_studio_tex(tex)
+
+
+func _apply_studio_tex(tex: Texture2D) -> void:
+	if _display_model == null:
+		return
+	var shown: Texture2D = tex if tex != null else DisplayPatterns.texture(DisplayBuilder.pattern_of(_display))
+	var screen := _display_model.get_node_or_null(DisplayBuilder.SCREEN_NODE) as MeshInstance3D
+	if screen != null and screen.material_override is ShaderMaterial:
+		(screen.material_override as ShaderMaterial).set_shader_parameter("tex", shown)
+	if _display_root != null:
+		var patch := _display_root.get_node_or_null("Patch") as MeshInstance3D
+		if patch != null and patch.material_override is ShaderMaterial:
+			(patch.material_override as ShaderMaterial).set_shader_parameter("tex", shown)
+
+
+## The texture the studio's screen is drawing now (checks).
+func studio_feed_texture() -> Texture2D:
+	return _feed_tex
 
 
 func _after_display_edit(frame: bool) -> void:
@@ -1492,7 +1769,10 @@ func _build_display_section(box: VBoxContainer) -> void:
 	var rows := _display_rows
 	rows["diag"] = FormRow.spin("Diagonal", 3.0, 300.0, 0.5, "in", func(v: float) -> void:
 		set_display_field("panel.diag_in", v, true), "Corner to corner across the lit screen", "d_diag")
-	rows["nits"] = FormRow.spin("Brightness", 20.0, 6000.0, 10.0, "nits", func(v: float) -> void:
+	rows["brightness"] = FormRow.slider("Brightness", 0.0, 100.0, 100.0, 1.0, "%", func(v: float) -> void:
+		set_display_field("brightness", v / 100.0, true),
+		"How bright it is run: the picture and the watts it draws follow (power is a floor plus this share of the sheet watts)", "d_brightness")
+	rows["nits"] = FormRow.spin("Peak luminance", 20.0, 6000.0, 10.0, "nits", func(v: float) -> void:
 		set_display_field("panel.nits", v, true), "Full-white luminance from the spec sheet (candela per square metre)", "d_nits")
 	rows["throw"] = FormRow.spin("Throw ratio", 0.05, 3.0, 0.01, "", func(v: float) -> void:
 		set_display_field("projector.throw_ratio", v, true), "Distance to the picture ÷ the picture's width. Small = short throw.", "d_throw")
@@ -1504,15 +1784,34 @@ func _build_display_section(box: VBoxContainer) -> void:
 		set_display_field("sheet_w", v, true), "Watts from the spec sheet at full brightness", "d_sheet_w")
 	rows["mount"] = FormRow.option("Mount", [["stand", "On its stand"], ["wall", "Wall bracket"], ["ceiling", "Ceiling pole"]], func(meta: Variant) -> void:
 		set_display_field("mount", str(meta)), "A wall or ceiling mount stands on the ground when placed: raise it with the prop editor", "d_mount")
+	var feed_items: Array = []
+	for fk in DisplayFeed.KINDS:
+		feed_items.append([fk, str(DisplayFeed.LABELS[fk])])
+	rows["feed"] = FormRow.option("Shows", feed_items, func(meta: Variant) -> void:
+		set_display_feed(str(meta)),
+		"What the screen shows. Live ones (camera, clip, sim camera, status board) only run while you are near it and it is on screen.", "d_feed")
 	rows["pattern"] = FormRow.option("Picture", [["bars", "Colour bars"], ["grid", "Alignment grid"], ["logo", "Sunrise card"]], func(meta: Variant) -> void:
-		set_display_field("feed.id", str(meta)), "The built-in test picture (live feeds come later)", "d_pattern")
+		set_display_field("feed.id", str(meta)), "The built-in test picture", "d_pattern")
+	rows["clip"] = FormRow.text_edit("Clip file", "user://clip.ogv", Callable(),
+		"A Theora video (.ogv). Type or paste a res:// or user:// path and press Enter.", "d_clip")
+	var clip_edit := (rows["clip"] as FormRow).control as LineEdit
+	clip_edit.text_submitted.connect(func(t: String) -> void: set_display_feed("clip", t.strip_edges()))
+	rows["globe"] = FormRow.option("Map layer", [["grid", str(DisplayFeed.GLOBE_LABELS["grid"])], ["pvout", str(DisplayFeed.GLOBE_LABELS["pvout"])],
+		["ghi", str(DisplayFeed.GLOBE_LABELS["ghi"])]], func(meta: Variant) -> void:
+		set_display_feed("globe", str(meta)), "The Earth as a flat map. The sphere warp comes later; the grid marks the equator (amber), 0 (green) and 90 E (magenta).", "d_globe")
+	var snap_btn := Button.new()
+	snap_btn.text = "Take a snapshot of the graph"
+	snap_btn.focus_mode = Control.FOCUS_NONE
+	UITheme.style_button(snap_btn)
+	snap_btn.pressed.connect(func() -> void: snapshot_graph())
+	rows["snapshot"] = FormRow.make("Graph", snap_btn, "Saves one picture of the graph view; the screen shows that still, never the live graph.", "", "d_snapshot")
 	rows["wall"] = FormRow.spin("Preview wall", 0.1, 30.0, 0.05, "m", func(v: float) -> void:
 		set_display_field("preview.wall_m", v, true), "How far the studio's wall stands from the lens. In the world the picture lands on whatever the projector faces.", "d_wall")
 	rows["night"] = FormRow.check("Studio", "At night", func(on: bool) -> void:
 		set_display_field("preview.night", on), "By day a screen reads dimmer and a projected picture washes out", "d_night")
 	rows["on"] = FormRow.check("Power", "Switched on", func(on: bool) -> void:
 		set_display_field("preview.on", on), "See it switched off (the studio only: it is placed switched on)", "d_on")
-	for k in ["diag", "nits", "throw", "offset_v", "lumens", "sheet_w", "mount", "pattern", "wall", "night", "on"]:
+	for k in ["brightness", "diag", "nits", "throw", "offset_v", "lumens", "sheet_w", "mount", "feed", "pattern", "clip", "globe", "snapshot", "wall", "night", "on"]:
 		body.add_child(rows[k] as FormRow)
 	_display_note = Label.new()
 	_display_note.name = "d_note"
@@ -1544,9 +1843,20 @@ func _sync_display_rows() -> void:
 		(rows["diag"] as FormRow).set_value(float(pn["diag_in"]))
 		(rows["nits"] as FormRow).set_value(float(pn["nits"]))
 	(rows["sheet_w"] as FormRow).set_value(float(_display.get("sheet_w", 0.0)))
+	(rows["brightness"] as FormRow).set_value(roundf(float(_display.get("brightness", 1.0)) * 100.0))
 	var mount := str(_display.get("mount", "stand"))
 	(rows["mount"] as FormRow).set_value(mount if mount != "floor" else "stand")
+	var fd := DisplayFeed.parse(_display.get("feed"))
+	var fkind := str(fd["kind"])
+	(rows["feed"] as FormRow).set_value(fkind)
 	(rows["pattern"] as FormRow).set_value(DisplayBuilder.pattern_of(_display))
+	(rows["pattern"] as FormRow).visible = fkind == "pattern"
+	(rows["clip"] as FormRow).visible = fkind == "clip"
+	(rows["clip"] as FormRow).set_value(str(fd["id"]) if fkind == "clip" else "")
+	(rows["globe"] as FormRow).visible = fkind == "globe"
+	if fkind == "globe":
+		(rows["globe"] as FormRow).set_value(str(fd["id"]))
+	(rows["snapshot"] as FormRow).visible = fkind == "snapshot"
 	(rows["night"] as FormRow).set_value(_display_night)
 	(rows["on"] as FormRow).set_value(_display_on)
 	var pid := str(_display.get("preset_id", ""))
@@ -1562,6 +1872,9 @@ func _sync_display_rows() -> void:
 		lines.append(I18n.t("The glow and the light it throws into the room are a look, not a measurement: the game's lights are not in lumens."))
 		if proj:
 			lines.append(I18n.t("Placed in the world, the picture lands on the first flat thing the lens faces: a container, a screen, a placed wall. Buildings from the map have nothing for it to land on yet."))
+		var fnote := _feed_note(fd)
+		if fnote != "":
+			lines.append(fnote)
 		_display_note.text = "\n".join(lines)
 
 
@@ -1610,7 +1923,8 @@ func _rebuild_display() -> void:
 	_display_root.add_child(_display_model)
 	_display_model.add_child(DisplayBuilder.make_light(s))
 	var night := 1.0 if _display_night else 0.0
-	_display_state = DisplayBuilder.apply_state(_display_model, s, _display_on, night)
+	var ftex := _sync_studio_feed()
+	_display_state = DisplayBuilder.apply_state(_display_model, s, _display_on, night, ftex)
 	var wall_mat := StandardMaterial3D.new()
 	wall_mat.albedo_color = Color(0.80, 0.79, 0.76)
 	wall_mat.roughness = 0.95
@@ -1634,6 +1948,8 @@ func _rebuild_display() -> void:
 			patch.mesh = DisplayBuilder.patch_mesh(grid, Vector3.ZERO)
 			var pm := DisplayBuilder.patch_material(DisplayBuilder.pattern_of(s))
 			pm.set_shader_parameter("gain", DisplayPhoto.patch_exposure(night) if _display_on else 0.0)
+			if ftex != null:
+				pm.set_shader_parameter("tex", ftex)
 			patch.material_override = pm
 			patch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			_display_root.add_child(patch)
@@ -1663,7 +1979,10 @@ func _frame_display() -> void:
 		extent = maxf(float(d["w"]), float(d["h"])) * 0.62 + 0.3
 	_studio.frame_sphere(centre, extent, 1.25)
 	if _studio.person != null:
-		_studio.person.position = Vector3(centre.x + extent + 0.5, 0.875, centre.z + 0.5)
+		# Beside the screen on the far side from the home camera (which looks
+		# from the front right): on the near side the figure stood next to the
+		# lens and filled the edge of the view as a black blob.
+		_studio.person.position = Vector3(centre.x - extent - 0.3, 0.875, centre.z - 0.2)
 
 
 ## The studio by tab: the showroom for the rig, and for the Display tab an

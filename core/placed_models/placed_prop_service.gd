@@ -145,6 +145,9 @@ static func _after_place(main: Node, model_id: String, prop_id: String, seed_pre
 		Callable(PlacedPropService, "seed_tclab").call_deferred(main, prop_id)
 	elif EspBuilder.handles(model_id):
 		Callable(PlacedPropService, "seed_esplab").call_deferred(main, prop_id)
+	elif model_id == DisplayBuilder.MODEL_ID:
+		# A screen or projector is one appliance billing its sheet watts x brightness.
+		Callable(PlacedPropService, "seed_display").call_deferred(main, prop_id)
 	elif model_id == BankBuilder.MODEL_ID:
 		Callable(PlacedPropService, "seed_battery_bank").call_deferred(main, prop_id)
 	elif model_id == CtrlBuilder.MODEL_ID:
@@ -1411,6 +1414,59 @@ static func seed_esplab(main: Node, prop_id: String) -> String:
 	if not node_id.is_empty():
 		update_prop_record(main, prop_id, {"graph_item_id": node_id}, false)
 	return node_id
+
+
+## A placed Display Lab screen or projector's graph node: ONE appliance bound
+## both ways to the prop, billing DisplaySpec.watts_at(spec, brightness) (max =
+## full brightness). Its scene_device_path is the DisplayLabRuntime node, so
+## GraphAcLoad bills what the runtime says it draws (0 while dark). A record
+## that names an existing node binds that one; re-applying (the designer's
+## Apply) re-rates it in ONE update_item, so one undo step.
+static func seed_display(main: Node, prop_id: String) -> String:
+	if main == null or prop_id.is_empty():
+		return ""
+	var rec := get_prop_record(main, prop_id)
+	if rec.is_empty():
+		return ""
+	var spec: Dictionary = DisplaySpec.resolve(rec.get("display_spec", {}) as Dictionary 		if rec.get("display_spec") is Dictionary else {})
+	var watts := DisplaySpec.watts_at(spec, float(spec.get("brightness", 1.0)))
+	var full := DisplaySpec.watts_at(spec, 1.0)
+	var path := display_runtime_path(main, prop_id)
+	var gid := str(rec.get("graph_item_id", ""))
+	var sgv := _system_graph_view(main)
+	var gmodel: Variant = sgv.get("model") if sgv != null else null
+	if not gid.is_empty() and gmodel != null and not (gmodel.call("get_item", gid) as Dictionary).is_empty():
+		var it: Dictionary = gmodel.call("get_item", gid)
+		var specs: Dictionary = (it.get("specs", {}) as Dictionary).duplicate(true)
+		specs["name"] = str(spec.get("name", specs.get("name", "Display")))
+		specs["avg_watts"] = watts
+		specs["max_watts"] = full
+		specs["display_spec"] = spec
+		specs["model_id"] = DisplayBuilder.MODEL_ID
+		specs["bound_prop_id"] = prop_id
+		if not path.is_empty():
+			specs["scene_device_path"] = path
+		gmodel.call("update_item", gid, {"specs": specs})
+		return gid
+	var gspecs := {"name": str(spec.get("name", "Display")), "avg_watts": watts, "max_watts": full,
+		"display_spec": spec, "model_id": DisplayBuilder.MODEL_ID, "requested_state": "on", "current_state": "on",
+		"design_ref": {"designer": "displaylab", "preset_id": str(spec.get("preset_id", ""))}}
+	if not path.is_empty():
+		gspecs["scene_device_path"] = path
+	var node_id := _create_bound_graph_node(main, prop_id, {
+		"node_type": "appliance", "width": 160.0, "height": 104.0, "specs": gspecs})
+	if not node_id.is_empty():
+		update_prop_record(main, prop_id, {"graph_item_id": node_id}, false)
+	return node_id
+
+
+## Absolute scene path of a placed display's runtime node ("" when the prop
+## is not in the tree): what the graph node's scene_device_path must be.
+static func display_runtime_path(main: Node, prop_id: String) -> String:
+	var prop := PlacedPropRuntime.find_by_prop_id(main, prop_id)
+	if prop == null or not prop.is_inside_tree():
+		return ""
+	return str(prop.get_path()) + "/" + DisplayLabRuntime.node_name_for(prop_id)
 
 
 ## A placed battery bank (Battery Lab) is one graph battery bound to the

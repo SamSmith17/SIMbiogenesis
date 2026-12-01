@@ -54,7 +54,7 @@ const DESIGNER_IDS := {
 	"building_designer": "building", "pallet_rack": "pallet_rack", "flatpack": "flatpack",
 	"domelab": "domelab", "toroidlab": "toroidlab", "linkage_lab": "linkage", "pvlab": "pvlab",
 	"csplab": "csplab", "batterylab": "batterylab", "ctrllab": "ctrllab", "netlab": "netlab",
-	"farmbotlab": "farmbotlab", "windlab": "windlab", "peltonlab": "peltonlab", "gantrylab": "gantrylab",
+	"displaylab": "displaylab", "farmbotlab": "farmbotlab", "windlab": "windlab", "peltonlab": "peltonlab", "gantrylab": "gantrylab",
 	"tclab": "tclab", "esplab": "esplab", "greenhouse": "greenhouse", "earthship": "earthship",
 	"intermodal": "intermodal", "vehiclelab": "vehiclelab",
 }
@@ -316,6 +316,8 @@ func _populate() -> void:
 			"Charge controllers, inverters and hybrids: shape, colours, heatsink, every terminal where it really is.", "", "cpu"),
 		_designer("netlab", "Network",
 			"Router, Home Assistant server, uplink, switches, PoE, access points: wired up, powered and costed, with checks that explain.", "", "wifi"),
+		_designer("displaylab", "Screens and projectors",
+			"TVs, monitors and projectors from their spec sheets: what a projector rig lights on a sphere, the picture a throw gives, a screen glowing at night.", "displaylab_display", "monitor"),
 		_designer("farmbotlab", "GrowBots",
 			"A gantry robot on a raised bed of any size: crop mix, packing, its day move by move, labour saved vs cost.", "farmbot", "sprout"),
 		_designer("windlab", "Wind turbines",
@@ -828,6 +830,13 @@ func _activate(e: Dictionary, force_place: bool) -> void:
 				main_nl.call("open_netlab", {})
 			else:
 				_status.text = "The Network Designer needs a world."
+		"displaylab":
+			var main_dl := get_tree().current_scene if get_tree() != null else null
+			if main_dl != null and main_dl.has_method("open_displaylab"):
+				close()
+				main_dl.call("open_displaylab", {})
+			else:
+				_status.text = "The Display Lab needs a world."
 		"batterylab":
 			var main_bl := get_tree().current_scene if get_tree() != null else null
 			if main_bl != null and main_bl.has_method("open_batterylab"):
