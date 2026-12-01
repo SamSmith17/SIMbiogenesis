@@ -4356,7 +4356,8 @@ func _build_npc_tab(tabs: TabContainer) -> void:
 		NpcDisplayPrefs.overhead_mode())
 	oh_opt.item_selected.connect(func(idx: int) -> void:
 		NpcDisplayPrefs.set_overhead_mode(
-			str(NpcDisplayPrefs.OVERHEAD_MODES[clampi(idx, 0, 2)])))
+			str(NpcDisplayPrefs.OVERHEAD_MODES[clampi(idx, 0, 2)]))
+		NpcDisplayPrefs.set_overhead_explicit(true))
 	overhead_row.add_child(oh_opt)
 	v.add_child(overhead_row)
 	var oh_hint := Label.new()
@@ -4366,6 +4367,21 @@ func _build_npc_tab(tabs: TabContainer) -> void:
 	oh_hint.add_theme_color_override("font_color", C_TEXT_S)
 	oh_hint.add_theme_font_size_override("font_size", 10)
 	v.add_child(oh_hint)
+	var bl_modes: Array = BuildLabels.modes()
+	var bl_labels: Array = []
+	for m in bl_modes:
+		bl_labels.append(BuildLabels.mode_label(str(m)))
+	var bl_opt := _add_option(v, "Build labels", bl_labels, func(i: int) -> void:
+		NpcDisplayPrefs.set_build_labels(str(bl_modes[clampi(i, 0, bl_modes.size() - 1)])))
+	bl_opt.name = "build_labels"
+	bl_opt.select(bl_modes.find(NpcDisplayPrefs.build_labels()))
+	var bl_hint := Label.new()
+	bl_hint.text = "What is written over a crew's build site: Full = the progress line, % only = a ring with the percentage, Off = nothing. While a build is on, people's overhead tags show only when aimed at, unless you picked an Overhead status above."
+	bl_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	bl_hint.custom_minimum_size = Vector2(420, 0)
+	bl_hint.add_theme_color_override("font_color", C_TEXT_S)
+	bl_hint.add_theme_font_size_override("font_size", 10)
+	v.add_child(bl_hint)
 	var bars_check := _add_check(v, "Show mood bars over heads",
 		func(on: bool) -> void: NpcDisplayPrefs.set_mood_bars(on))
 	bars_check.button_pressed = NpcDisplayPrefs.mood_bars()

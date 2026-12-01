@@ -605,7 +605,7 @@ func _refresh_overhead() -> void:
 	if _status_root != null:
 		# The display pref gates the READOUT, never the name: "off" is for
 		# players who want clean silhouettes, and aiming still names people.
-		var mode := NpcDisplayPrefs.overhead_mode()
+		var mode := NpcDisplayPrefs.effective_overhead()
 		var show := (_focus and mode != NpcDisplayPrefs.OVERHEAD_OFF) \
 			or (_ambient and mode == NpcDisplayPrefs.OVERHEAD_ALWAYS)
 		if show and not _status_root.visible:

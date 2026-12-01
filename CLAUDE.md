@@ -17661,6 +17661,17 @@ duplicated.
   tick services like an event's. A pack-up near a cargo container (200 m)
   ends with the crate carried to its door (`item.loadout` → the `load_out`
   row; the linkage breakdown rows take the same).
+- **Build labels** (F-041 P1, 2026-12-01; `BuildLabels`, pure): Settings →
+  NPC → "Build labels" Full / % only / Off (`NpcDisplayPrefs.build_labels`,
+  default "pct"). % only = a dial over the build site (the % on a dark disc,
+  an amber arc; `PalletRackBuildSite` `ProgressRing`, re-meshed only when the
+  whole % moves; "↓" for a take-down); Full = the old long line + crew-site
+  markers; Off hides both. While any build site is live
+  (`BuildLabels.set_active` / `any_active`) NPC overhead tags read "aim"
+  unless the player picked an Overhead status (`overhead_explicit`). Still
+  hidden while filming. Gate: `tools\harness.ps1 -World walton -RunScript
+  res://tools/checks/build_badge_check.gd -Label build_badge` (also at 720);
+  selftest `core/population/build_labels_selftest.gd`.
 - Polish: the Site Projects panel heads its list with the live deployment
   line, a progress bar and **Watch** (the settlement view over the busiest
   work site); the active flag's tag on the timeline fills with the crews'

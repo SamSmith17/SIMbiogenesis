@@ -529,6 +529,9 @@ func _update_crew_markers() -> void:
 	var marks: Array = []
 	if _bridge != null and _bridge.has_method("crew_site_markers"):
 		marks = _bridge.crew_site_markers(_main)
+	# "% only" and "Off" build labels: the site's own ring says it; no second tag.
+	if NpcDisplayPrefs.build_labels() != BuildLabels.MODE_FULL:
+		marks = []
 	for i in CREW_MARKER_MAX:
 		var have := i < marks.size()
 		if i >= _crew_markers.size():

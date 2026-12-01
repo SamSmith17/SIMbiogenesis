@@ -15,6 +15,12 @@ const STYLE_HUMANOID := "humanoid"
 const STYLE_SIMPLE := "simple"
 
 const CFG_PATH := "user://npc_display.cfg"
+## Tests point the prefs at a temp file (and call reset_cache()).
+static var path_override := ""
+
+
+static func _path() -> String:
+	return path_override if not path_override.is_empty() else CFG_PATH
 const SECTION := "npc"
 
 static var _style := ""
@@ -37,7 +43,7 @@ static func generation() -> int:
 static func style() -> String:
 	if _style.is_empty():
 		var cfg := ConfigFile.new()
-		if cfg.load(CFG_PATH) == OK:
+		if cfg.load(_path()) == OK:
 			_style = str(cfg.get_value(SECTION, "style", STYLE_HUMANOID))
 		if _style != STYLE_SIMPLE:
 			_style = STYLE_HUMANOID
@@ -48,9 +54,9 @@ static func set_style(s: String) -> void:
 	_style = STYLE_SIMPLE if s == STYLE_SIMPLE else STYLE_HUMANOID
 	_generation += 1
 	var cfg := ConfigFile.new()
-	cfg.load(CFG_PATH)
+	cfg.load(_path())
 	cfg.set_value(SECTION, "style", _style)
-	cfg.save(CFG_PATH)
+	cfg.save(_path())
 
 
 ## True when the player asked for the stylised body. Deliberately NOT the same
@@ -73,7 +79,7 @@ static var _overhead := ""
 static func overhead_mode() -> String:
 	if _overhead.is_empty():
 		var cfg := ConfigFile.new()
-		if cfg.load(CFG_PATH) == OK:
+		if cfg.load(_path()) == OK:
 			_overhead = str(cfg.get_value(SECTION, "overhead", OVERHEAD_ALWAYS))
 		if not OVERHEAD_MODES.has(_overhead):
 			_overhead = OVERHEAD_ALWAYS
@@ -84,9 +90,64 @@ static func set_overhead_mode(m: String) -> void:
 	_overhead = m if OVERHEAD_MODES.has(m) else OVERHEAD_ALWAYS
 	_generation += 1
 	var cfg := ConfigFile.new()
-	cfg.load(CFG_PATH)
+	cfg.load(_path())
 	cfg.set_value(SECTION, "overhead", _overhead)
-	cfg.save(CFG_PATH)
+	cfg.save(_path())
+
+
+## Overhead mode actually in force: aim-only while a build is on, unless the
+## player picked an overhead mode themselves (BuildLabels.effective_overhead).
+static func effective_overhead() -> String:
+	return BuildLabels.effective_overhead(overhead_mode(), BuildLabels.any_active(), overhead_explicit())
+
+
+## Set true when the player picks an overhead mode in Settings.
+static var _overhead_explicit := -1
+
+
+static func overhead_explicit() -> bool:
+	if _overhead_explicit < 0:
+		var cfg := ConfigFile.new()
+		var on := false
+		if cfg.load(_path()) == OK:
+			on = bool(cfg.get_value(SECTION, "overhead_explicit", false))
+		_overhead_explicit = 1 if on else 0
+	return _overhead_explicit == 1
+
+
+static func set_overhead_explicit(on: bool) -> void:
+	_overhead_explicit = 1 if on else 0
+	_generation += 1
+	_save_key("overhead_explicit", on)
+
+
+## Build labels over a crew's build site: "full" (the long progress line),
+## "pct" (a ring + the percentage; default) or "off".
+static var _build_labels := ""
+
+
+static func build_labels() -> String:
+	if _build_labels.is_empty():
+		var cfg := ConfigFile.new()
+		if cfg.load(_path()) == OK:
+			_build_labels = str(cfg.get_value(SECTION, "build_labels", BuildLabels.DEFAULT_MODE))
+		if not BuildLabels.modes().has(_build_labels):
+			_build_labels = BuildLabels.DEFAULT_MODE
+	return _build_labels
+
+
+static func set_build_labels(m: String) -> void:
+	_build_labels = m if BuildLabels.modes().has(m) else BuildLabels.DEFAULT_MODE
+	_generation += 1
+	_save_key("build_labels", _build_labels)
+
+
+## Tests: forget what was read from disk.
+static func reset_cache() -> void:
+	_style = ""
+	_overhead = ""
+	_overhead_explicit = -1
+	_build_labels = ""
 
 
 ## THE MASTER SWITCH (Settings → NPC → "Simulate & draw NPCs"). Off = no
@@ -111,7 +172,7 @@ static func npcs_enabled() -> bool:
 	if _npcs_on < 0:
 		var cfg := ConfigFile.new()
 		var on := true
-		if cfg.load(CFG_PATH) == OK:
+		if cfg.load(_path()) == OK:
 			on = bool(cfg.get_value(SECTION, "npcs_enabled", true))
 		_npcs_on = 1 if on else 0
 	return _npcs_on == 1
@@ -157,7 +218,7 @@ static var _crowd_lod := -1.0
 static func crowd_draw() -> String:
 	if _crowd.is_empty():
 		var cfg := ConfigFile.new()
-		if cfg.load(CFG_PATH) == OK:
+		if cfg.load(_path()) == OK:
 			_crowd = str(cfg.get_value(SECTION, "crowd_draw", CROWD_ALL))
 		if not CROWD_MODES.has(_crowd):
 			_crowd = CROWD_ALL
@@ -168,16 +229,16 @@ static func set_crowd_draw(m: String) -> void:
 	_crowd = m if CROWD_MODES.has(m) else CROWD_ALL
 	_generation += 1
 	var cfg := ConfigFile.new()
-	cfg.load(CFG_PATH)
+	cfg.load(_path())
 	cfg.set_value(SECTION, "crowd_draw", _crowd)
-	cfg.save(CFG_PATH)
+	cfg.save(_path())
 
 
 static func crowd_lod_m() -> float:
 	if _crowd_lod < 0.0:
 		var cfg := ConfigFile.new()
 		_crowd_lod = CROWD_LOD_DEFAULT_M
-		if cfg.load(CFG_PATH) == OK:
+		if cfg.load(_path()) == OK:
 			_crowd_lod = clampf(float(cfg.get_value(SECTION, "crowd_lod_m", CROWD_LOD_DEFAULT_M)), 50.0, 5000.0)
 	return _crowd_lod
 
@@ -186,9 +247,9 @@ static func set_crowd_lod_m(m: float) -> void:
 	_crowd_lod = clampf(m, 50.0, 5000.0)
 	_generation += 1
 	var cfg := ConfigFile.new()
-	cfg.load(CFG_PATH)
+	cfg.load(_path())
 	cfg.set_value(SECTION, "crowd_lod_m", _crowd_lod)
-	cfg.save(CFG_PATH)
+	cfg.save(_path())
 
 
 ## The morale BAR over people's heads. Off by default: the body glow (mood,
@@ -199,7 +260,7 @@ static func mood_bars() -> bool:
 	if _mood_bars < 0:
 		var cfg := ConfigFile.new()
 		var on := false
-		if cfg.load(CFG_PATH) == OK:
+		if cfg.load(_path()) == OK:
 			on = bool(cfg.get_value(SECTION, "mood_bars", false))
 		_mood_bars = 1 if on else 0
 	return _mood_bars == 1
@@ -209,9 +270,9 @@ static func set_mood_bars(on: bool) -> void:
 	_mood_bars = 1 if on else 0
 	_generation += 1
 	var cfg := ConfigFile.new()
-	cfg.load(CFG_PATH)
+	cfg.load(_path())
 	cfg.set_value(SECTION, "mood_bars", on)
-	cfg.save(CFG_PATH)
+	cfg.save(_path())
 
 
 ## The DISTANT CROWD: the light tier's far dots (CrowdRenderer cards). Off =
@@ -226,7 +287,7 @@ static func light_crowd() -> bool:
 	if _light_crowd < 0:
 		var cfg := ConfigFile.new()
 		var on := true
-		if cfg.load(CFG_PATH) == OK:
+		if cfg.load(_path()) == OK:
 			on = bool(cfg.get_value(SECTION, "light_crowd", true))
 		_light_crowd = 1 if on else 0
 	return _light_crowd == 1
@@ -236,9 +297,9 @@ static func set_light_crowd(on: bool) -> void:
 	_light_crowd = 1 if on else 0
 	_generation += 1
 	var cfg := ConfigFile.new()
-	cfg.load(CFG_PATH)
+	cfg.load(_path())
 	cfg.set_value(SECTION, "light_crowd", on)
-	cfg.save(CFG_PATH)
+	cfg.save(_path())
 
 
 ## LOOK vs PERFORMANCE (Settings → NPCs → Crowd detail). Each is 0 = Auto
@@ -309,7 +370,7 @@ static func set_speed_shed(on: bool) -> void:
 
 static func _load_key(key: String, default: Variant) -> Variant:
 	var cfg := ConfigFile.new()
-	if cfg.load(CFG_PATH) != OK:
+	if cfg.load(_path()) != OK:
 		return default
 	return cfg.get_value(SECTION, key, default)
 
@@ -323,7 +384,7 @@ static func fun_meter() -> bool:
 	if _fun_meter < 0:
 		var cfg := ConfigFile.new()
 		var on := true
-		if cfg.load(CFG_PATH) == OK:
+		if cfg.load(_path()) == OK:
 			on = bool(cfg.get_value(SECTION, "fun_meter", true))
 		_fun_meter = 1 if on else 0
 	return _fun_meter == 1
@@ -339,7 +400,7 @@ static func fun_meter_pos() -> Vector2:
 	if _fun_pos.x < -1.5:
 		var cfg := ConfigFile.new()
 		_fun_pos = Vector2(-1.0, -1.0)
-		if cfg.load(CFG_PATH) == OK:
+		if cfg.load(_path()) == OK:
 			var v: Variant = cfg.get_value(SECTION, "fun_meter_pos", Vector2(-1.0, -1.0))
 			if v is Vector2:
 				_fun_pos = v
@@ -358,7 +419,7 @@ static func peak_beacons() -> bool:
 	if _beacons < 0:
 		var cfg := ConfigFile.new()
 		var on := true
-		if cfg.load(CFG_PATH) == OK:
+		if cfg.load(_path()) == OK:
 			on = bool(cfg.get_value(SECTION, "peak_beacons", true))
 		_beacons = 1 if on else 0
 	return _beacons == 1
@@ -371,9 +432,9 @@ static func set_peak_beacons(on: bool) -> void:
 
 static func _save_key(key: String, v: Variant) -> void:
 	var cfg := ConfigFile.new()
-	cfg.load(CFG_PATH)
+	cfg.load(_path())
 	cfg.set_value(SECTION, key, v)
-	cfg.save(CFG_PATH)
+	cfg.save(_path())
 
 
 ## MO-CAP SPICE for the stick figure (NpcMocapSpice): how often a nearby
@@ -385,7 +446,7 @@ static func mocap_spice() -> float:
 	if _mocap_spice < 0.0:
 		var cfg := ConfigFile.new()
 		var v := 0.5
-		if cfg.load(CFG_PATH) == OK:
+		if cfg.load(_path()) == OK:
 			v = float(cfg.get_value(SECTION, "mocap_spice", 0.5))
 		_mocap_spice = clampf(v, 0.0, 1.0)
 	return _mocap_spice
@@ -404,7 +465,7 @@ static func stage_music_volume() -> float:
 	if _stage_music < 0.0:
 		var cfg := ConfigFile.new()
 		var v := 0.8
-		if cfg.load(CFG_PATH) == OK:
+		if cfg.load(_path()) == OK:
 			v = float(cfg.get_value(SECTION, "stage_music_volume", 0.8))
 		_stage_music = clampf(v, 0.0, 1.0)
 	return _stage_music
@@ -413,9 +474,9 @@ static func stage_music_volume() -> float:
 static func set_stage_music_volume(v: float) -> void:
 	_stage_music = clampf(v, 0.0, 1.0)
 	var cfg := ConfigFile.new()
-	cfg.load(CFG_PATH)
+	cfg.load(_path())
 	cfg.set_value(SECTION, "stage_music_volume", _stage_music)
-	cfg.save(CFG_PATH)
+	cfg.save(_path())
 
 
 ## The first-person ambient bed's volume, 0..1 (0 = off): wind, rain, the
@@ -428,7 +489,7 @@ static func ambient_volume() -> float:
 	if _ambient < 0.0:
 		var cfg := ConfigFile.new()
 		var v := 0.7
-		if cfg.load(CFG_PATH) == OK:
+		if cfg.load(_path()) == OK:
 			v = float(cfg.get_value(SECTION, "ambient_volume", 0.7))
 		_ambient = clampf(v, 0.0, 1.0)
 	return _ambient
@@ -437,9 +498,9 @@ static func ambient_volume() -> float:
 static func set_ambient_volume(v: float) -> void:
 	_ambient = clampf(v, 0.0, 1.0)
 	var cfg := ConfigFile.new()
-	cfg.load(CFG_PATH)
+	cfg.load(_path())
 	cfg.set_value(SECTION, "ambient_volume", _ambient)
-	cfg.save(CFG_PATH)
+	cfg.save(_path())
 
 
 ## The FUCK YES! toast (the Peak Experience score always counts).
@@ -449,7 +510,7 @@ static func peak_toasts() -> bool:
 	if _peak_toasts < 0:
 		var cfg := ConfigFile.new()
 		var on := true
-		if cfg.load(CFG_PATH) == OK:
+		if cfg.load(_path()) == OK:
 			on = bool(cfg.get_value(SECTION, "peak_toasts", true))
 		_peak_toasts = 1 if on else 0
 	return _peak_toasts == 1
@@ -458,9 +519,9 @@ static func peak_toasts() -> bool:
 static func set_peak_toasts(on: bool) -> void:
 	_peak_toasts = 1 if on else 0
 	var cfg := ConfigFile.new()
-	cfg.load(CFG_PATH)
+	cfg.load(_path())
 	cfg.set_value(SECTION, "peak_toasts", on)
-	cfg.save(CFG_PATH)
+	cfg.save(_path())
 
 
 ## True when each person should render with their own distinct pastel tint
@@ -470,7 +531,7 @@ static func colors_enabled() -> bool:
 	if _colors_on < 0:
 		var cfg := ConfigFile.new()
 		var on := true
-		if cfg.load(CFG_PATH) == OK:
+		if cfg.load(_path()) == OK:
 			on = bool(cfg.get_value(SECTION, "colors_on", true))
 		_colors_on = 1 if on else 0
 	return _colors_on == 1
@@ -480,9 +541,9 @@ static func set_colors_enabled(on: bool) -> void:
 	_colors_on = 1 if on else 0
 	_generation += 1
 	var cfg := ConfigFile.new()
-	cfg.load(CFG_PATH)
+	cfg.load(_path())
 	cfg.set_value(SECTION, "colors_on", on)
-	cfg.save(CFG_PATH)
+	cfg.save(_path())
 
 
 # --- Custom names ---------------------------------------------------------------
@@ -499,7 +560,7 @@ static func custom_names() -> PackedStringArray:
 	if not _custom_names_loaded:
 		_custom_names_loaded = true
 		var cfg := ConfigFile.new()
-		if cfg.load(CFG_PATH) == OK:
+		if cfg.load(_path()) == OK:
 			var v: Variant = cfg.get_value(SECTION, "custom_names", PackedStringArray())
 			if v is PackedStringArray or v is Array:
 				_custom_names = parse_names(", ".join(PackedStringArray(v)))
@@ -558,7 +619,7 @@ static func beat_sync() -> bool:
 	if _beat_sync < 0:
 		var cfg := ConfigFile.new()
 		var on := true
-		if cfg.load(CFG_PATH) == OK:
+		if cfg.load(_path()) == OK:
 			on = bool(cfg.get_value(SECTION, "beat_sync", true))
 		_beat_sync = 1 if on else 0
 	return _beat_sync == 1

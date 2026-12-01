@@ -119,6 +119,14 @@ var _disposed := false
 var _last_state: Dictionary = {}
 var _label: Label3D = null
 var _label_ms := 0
+## "% only" mode: a dial round the label, redrawn only when the whole % moves.
+## Radii in fixed-size units (the label's pixel_size 0.0007 a font pixel):
+## the inner radius holds "100 %" at RING_FONT.
+const RING_R_OUT := 0.030
+const RING_R_IN := 0.023
+const RING_FONT := 22
+var _ring: MeshInstance3D = null
+var _ring_pct := -1
 ## The rack's own collision is off while it is being built (nothing stands there
 ## yet); the record's setting comes back after.
 var _collide := true
@@ -338,6 +346,8 @@ func retune(tuning: Dictionary) -> void:
 	if is_instance_valid(_label):
 		var b: AABB = _tl.get("bounds", AABB())
 		_label.position = Vector3(b.get_center().x, b.end.y + 1.2, b.get_center().z)
+		if is_instance_valid(_ring):
+			_ring.position = _label.position
 	if is_instance_valid(_piles):
 		remove_child(_piles)
 		_piles.queue_free()
@@ -458,10 +468,12 @@ func _ready() -> void:
 	_build_piles()
 	_build_crew()
 	_build_label()
+	BuildLabels.set_active(get_instance_id(), true)
 	_update(0.0)
 
 
 func _exit_tree() -> void:
+	BuildLabels.set_active(get_instance_id(), false)
 	if not _disposed and is_instance_valid(_model):
 		_show_model()
 	_restore_collision()
@@ -519,8 +531,7 @@ func dispose() -> void:
 		_units_root.visible = false
 	if is_instance_valid(_piles):
 		_piles.visible = false
-	if is_instance_valid(_label):
-		_label.visible = false
+	_hide_label()
 	for c in _crew:
 		(c["fig"] as Node3D).visible = false
 		_hide_tools(c)
@@ -697,6 +708,82 @@ func progress_line() -> String:
 	return I18n.f("Building · {mk} % · crew {crew} · {t} left · {stage}", {"mk": "%d" % (int(100.0 * t / maxf(mk, 1.0))), "crew": "%d" % int(_tl["crew"]), "t": _fmt_s(mk - t), "stage": str(_last_state.get("stage", ""))})
 
 
+## 0..1 through the build (or down through a take-down).
+func progress_frac() -> float:
+	if _tl.is_empty():
+		return 0.0
+	var t := build_time()
+	var mk := maxf(float(_tl["makespan"]), 1.0)
+	if _packup:
+		return clampf(1.0 - t / mk, 0.0, 1.0)
+	return clampf(t / mk, 0.0, 1.0)
+
+
+## What the label says in a mode: the long line (full) or "43 %" / "↓ 43 %".
+func label_text(mode: String) -> String:
+	if mode == BuildLabels.MODE_PCT:
+		return BuildLabels.badge_text(progress_frac(), SiteDeploySchedule.ACTION_PACKUP if _packup else "build")
+	return progress_line()
+
+
+func ring_visible() -> bool:
+	return is_instance_valid(_ring) and _ring.visible
+
+
+func label_visible() -> bool:
+	return is_instance_valid(_label) and _label.visible
+
+
+func _hide_label() -> void:
+	BuildLabels.set_active(get_instance_id(), false)
+	if is_instance_valid(_label):
+		_label.visible = false
+	if is_instance_valid(_ring):
+		_ring.visible = false
+
+
+## Writes the label (and ring) for the player's Build labels mode. A video of
+## the build shows the build, not the HUD text over it.
+func _show_label() -> void:
+	if not is_instance_valid(_label):
+		return
+	BuildLabels.set_active(get_instance_id(), true)
+	var mode := NpcDisplayPrefs.build_labels()
+	var shown := mode != BuildLabels.MODE_OFF and not _filming()
+	_label.visible = shown
+	if not shown:
+		if is_instance_valid(_ring):
+			_ring.visible = false
+		return
+	_label.text = label_text(mode)
+	var ring_on := mode == BuildLabels.MODE_PCT
+	_label.offset = Vector2.ZERO
+	_label.font_size = RING_FONT if ring_on else 26
+	if is_instance_valid(_ring):
+		_ring.visible = ring_on
+		if ring_on:
+			var pct := roundi(progress_frac() * 100.0)
+			if pct != _ring_pct:
+				_ring_pct = pct
+				_ring.mesh = _ring_mesh(float(pct) / 100.0)
+
+
+static func _ring_mesh(frac: float) -> ArrayMesh:
+	# A dial: the % sits inside it on a dark disc, the track is a dark ring
+	# and the progress arc is amber (the crew-site colour), thick enough to
+	# read from across a site.
+	var d := BuildLabels.ring_arrays(frac, RING_R_OUT, RING_R_IN, Color(0.04, 0.05, 0.07, 0.8),
+		Color(1.0, 0.72, 0.18, 1.0), 48, Color(0.04, 0.05, 0.07, 0.62))
+	var arr: Array = []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = d["verts"]
+	arr[Mesh.ARRAY_COLOR] = d["colors"]
+	arr[Mesh.ARRAY_INDEX] = d["indices"]
+	var m := ArrayMesh.new()
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	return m
+
+
 static func _fmt_s(s: float) -> String:
 	var n := int(s)
 	return I18n.f("{value} h {value_2} min", {"value": "%d" % (n / 3600), "value_2": "%02d" % ((n % 3600) / 60)}) if n >= 3600 else I18n.f("{maxi} min", {"maxi": "%d" % maxi(1, n / 60)})
@@ -754,7 +841,7 @@ func _update(delta: float) -> void:
 			_show_model()
 			_units_root.visible = false
 			_piles.visible = false
-			_label.visible = false
+			_hide_label()
 			_restore_collision()
 			for c in _crew:
 				(c["fig"] as Node3D).visible = false
@@ -767,7 +854,7 @@ func _update(delta: float) -> void:
 		_set_crate_visible(false)
 		_units_root.visible = true
 		_piles.visible = true
-		_label.visible = true
+		_show_label()
 		_unit_sig.clear()
 		_coll_ms = 0
 	var t := build_time()
@@ -785,7 +872,7 @@ func _update(delta: float) -> void:
 			_finish_run()
 			_units_root.visible = false
 			_piles.visible = false
-			_label.visible = false
+			_hide_label()
 			_restore_collision()
 			for c in _crew:
 				(c["fig"] as Node3D).visible = false
@@ -797,7 +884,7 @@ func _update(delta: float) -> void:
 		_set_crate_visible(false)
 		_units_root.visible = true
 		_piles.visible = true
-		_label.visible = true
+		_show_label()
 		_unit_sig.clear()
 		_coll_ms = 0
 	# Re-asserted: the prop may bake its collision after the site attached.
@@ -823,9 +910,7 @@ func _update(delta: float) -> void:
 	_apply_crew(st, delta)
 	if Time.get_ticks_msec() - _label_ms > 500:
 		_label_ms = Time.get_ticks_msec()
-		_label.text = progress_line()
-		# A video of the build shows the build, not the HUD text over it.
-		_label.visible = not _filming()
+		_show_label()
 
 
 func _apply_units(units: Dictionary) -> void:
@@ -1112,9 +1197,27 @@ func _build_label() -> void:
 	_label.font_size = 26
 	_label.outline_size = 8
 	_label.modulate = Color(1.0, 0.93, 0.72)
+	_label.render_priority = 1   # over the dial
 	var b: AABB = _tl.get("bounds", AABB())
 	_label.position = Vector3(b.get_center().x, b.end.y + 1.2, b.get_center().z)
 	add_child(_label)
+	_ring = MeshInstance3D.new()
+	_ring.name = "ProgressRing"
+	var rm := StandardMaterial3D.new()
+	rm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	rm.vertex_color_use_as_albedo = true
+	rm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	rm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	rm.no_depth_test = true
+	rm.fixed_size = true
+	rm.cull_mode = BaseMaterial3D.CULL_DISABLED
+	rm.vertex_color_is_srgb = true
+	rm.render_priority = -1   # under the % text
+	_ring.material_override = rm
+	_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_ring.position = _label.position
+	_ring.visible = false
+	add_child(_ring)
 
 
 ## Timber bearers across the underside of every stack in the yard, on the
