@@ -29,6 +29,18 @@ extends Control
 ## image (`solve_now` does that at once). The 3D picture of the projectors
 ## follows every edit immediately; only the coverage texture lags a solve.
 ##
+## Phase 4, the Sphere tab's globe modes (chips over the studio; Coverage is
+## the map above and the default): Audience = the sphere carrying a spinning
+## equirect map; Through the lasers = what the projectors' frames add up to
+## on the sphere (red where no usable light lands); Difference = the two
+## subtracted. A row under the studio shows the frame each projector must
+## show (display_sphere_warp.gdshader in a bare 384-wide SubViewport each),
+## edge-blended so the overlaps add up to one. The maths is DisplayWarp's.
+## The previews are UPDATE_DISABLED unless the Sphere tab shows a globe mode;
+## then they redraw once when the rig, the map or the spin changed, at most
+## 20 times a second (GPU work: no FramePacer turn, or the previews froze
+## whenever the frame rate dropped).
+##
 ## Opened by Main.open_displaylab({rig, spec, display, tab, prop_id,
 ## graph_item_id}). A placed display is the record key `display_spec` on model
 ## `displaylab_display` with ONE bound graph appliance (PlacedPropService
@@ -141,6 +153,56 @@ var _feed_key := ""
 var _feed_tex: Texture2D = null
 var _feed_poll := 0.0
 
+# Phase 4: the sphere's globe modes.
+const SPHERE_MODES := ["coverage", "audience", "lasers", "difference"]
+const SPHERE_MODE_SAYS := {
+	"audience": "Audience: the map as it should look on the sphere.",
+	"lasers": "Through the lasers: what the projectors' frames add up to on the sphere. Red = no usable light lands there.",
+	"difference": "Difference: the audience view minus the lasers' picture. Black = they agree; red = no usable light.",
+}
+const SPHERE_CONSUMER := "displaylab:sphere"
+const WARP_SHADER := preload("res://scenes/ui/displaylab/display_sphere_warp.gdshader")
+const VIEW_SHADER := preload("res://scenes/ui/displaylab/display_sphere_view.gdshader")
+const WARP_HZ := 20.0
+const FRAME_ROW_H := 96.0
+const FULL_FRAME_MAX := Vector2i(3840, 2160)
+const CAMERA_CHECK_LAYER := 1 << 15
+const WARP_USE_N := 2000
+var _sphere_mode := "coverage"
+## The map's turn in degrees, kept in 0..360 (float64).
+var _spin_deg := 0.0
+var _spin_playing := false
+var _warp_dirty := true
+var _warp_params_dirty := true
+var _warp_acc := 0.0
+var _warp_wait := 0
+var _warp_frames := 0
+var _warp_was_showing := false
+## The process frame the previews were last asked to draw once (-1 = none
+## pending). The node's update mode is put back to DISABLED the frame after.
+var _warp_once_frame := -1
+var _warp_root: Node
+var _warp_vps: Array = []
+var _warp_mats: Array = []
+var _view_mat: ShaderMaterial
+var _eq_tex: Texture2D = null
+var _eq_override: Texture2D = null
+var _sphere_feed_key := ""
+var _view_spin_offset := 0.0
+var _full_busy := false
+var _warp_use: Dictionary = {}
+var _warp_use_due_ms := 0
+var _sphere_bar: HFlowContainer
+var _mode_btns: Dictionary = {}
+var _globe_ctl: Array = []
+var _play_btn: Button
+var _spin_box: SpinBox
+var _layer_opt: OptionButton
+var _full_btn: Button
+var _frames_row: HBoxContainer
+var _frame_cells: Array = []
+var _blend_rows: Dictionary = {}
+
 
 func _ready() -> void:
 	visible = false
@@ -206,6 +268,11 @@ func open(opts: Dictionary = {}) -> void:
 	_rebuild_sel_buttons()
 	_sync_all()
 	_after_display_edit(false)
+	_spin_deg = 0.0
+	_view_spin_offset = 0.0
+	_eq_override = null
+	_warp_use.clear()
+	set_sphere_mode("coverage")
 	set_tab(int(opts.get("tab", 2 if is_bound or spec_is_display else 0)))
 	_frame_studio()
 	_mark_dirty()
@@ -315,6 +382,9 @@ func close() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	set_process(false)
 	_release_studio_feed()
+	_warp_sleep()
+	_warp_was_showing = false
+	_release_sphere_feed()
 	if _studio != null:
 		_studio.viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	_shell.close()
@@ -386,6 +456,15 @@ func set_tab(i: int) -> void:
 	_studio.visible = _tab != 1
 	_wall_box.visible = _tab == 1
 	_sel_row.visible = _tab != 2
+	if _sphere_bar != null:
+		_sphere_bar.visible = _tab == 0
+		_frames_row.visible = _tab == 0 and _sphere_mode != "coverage"
+		if _tab != 0:
+			# The globe previews stop and the spin pauses with the tab.
+			_warp_sleep()
+			_warp_was_showing = false
+		else:
+			_warp_dirty = true
 	if _scene_root != null:
 		_scene_root.visible = _tab != 2
 	if _display_root != null:
@@ -424,6 +503,7 @@ func select_projector(i: int) -> void:
 	_card_guard = false
 	for k in _sel_btns.size():
 		(_sel_btns[k] as Button).set_pressed_no_signal(k == _sel)
+	_sync_frames_row()
 	_refresh_wall()
 	_rebuild_scene()
 	_refresh_notes()
@@ -478,7 +558,8 @@ func _restore(snap: Dictionary) -> void:
 	_shell.set_undo_state(not _undo.is_empty(), not _redo.is_empty())
 
 
-## Write one value. Paths: "name", "sphere.<key>", "wall.distance_m" (the
+## Write one value. Paths: "name", "sphere.<key>", "globe.layer" /
+## "globe.spin_deg_per_s", "blend.ramp" / "blend.graze_cos", "wall.distance_m" (the
 ## flat-wall distance, not part of the rig), "p<i>.preset" (a catalog
 ## projector id), "p<i>.pose.<key>", "p<i>.spec.<key>[.<key>]" and the virtual
 ## "p<i>.spec.res_w" / "res_h" (they keep the aspect in step). A spec edit marks
@@ -499,7 +580,10 @@ func set_field(path: String, value: Variant, coalesce: bool = false) -> bool:
 	_coalesce_key = path
 	_coalesce_until = now + COALESCE_S
 	_rig = DisplayRig.resolve(trial)
-	_after_edit(path.ends_with("preset"))
+	if path.begins_with("globe.") or path.begins_with("blend."):
+		_after_globe_edit()
+	else:
+		_after_edit(path.ends_with("preset"))
 	return true
 
 
@@ -519,8 +603,10 @@ func _apply_path(rig: Dictionary, path: String, value: Variant) -> bool:
 		return true
 	if parts.size() < 2:
 		return false
-	if parts[0] == "sphere":
-		(rig["sphere"] as Dictionary)[parts[1]] = value
+	if parts[0] == "sphere" or parts[0] == "globe" or parts[0] == "blend":
+		if not (rig.get(parts[0]) is Dictionary) or parts.size() != 2:
+			return false
+		(rig[parts[0]] as Dictionary)[parts[1]] = value
 		return true
 	if not (parts[0].begins_with("p") and parts[0].substr(1).is_valid_int()):
 		return false
@@ -730,6 +816,7 @@ func _build_centre() -> void:
 	UITheme.style_button(fit)
 	fit.pressed.connect(_frame_studio)
 	top.add_child(fit)
+	_build_sphere_bar(col)
 	_stack = Control.new()
 	_stack.name = "displaylab_stack"
 	_stack.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -766,6 +853,7 @@ func _build_centre() -> void:
 		if not spec.is_empty():
 			set_field("wall.distance_m", DisplayThrow.distance_for_width(spec, v)), "Type the width you want: the distance follows from the throw ratio", "wall_width")
 	wrow.add_child(_wall_width)
+	_build_frames_row(col)
 	_status = Label.new()
 	_status.name = "displaylab_status"
 	_status.add_theme_font_size_override("font_size", UITheme.FONT_SM)
@@ -802,7 +890,8 @@ func _build_right() -> void:
 	UITheme.style_button(_add_btn)
 	_add_btn.pressed.connect(func() -> void: add_projector(), CONNECT_DEFERRED)
 	pj.body.add_child(_add_btn)
-	_rig_secs = [notes, sph, pj]
+	var bl := _build_blend_section(box)
+	_rig_secs = [notes, sph, pj, bl]
 	_col = DesignerColumn.setup(box, MODAL_NAME, {"open": ["display", "notes", "sphere", "projectors"], "finder": false, "tile_cols": 2})
 	_display_sec.visible = false
 
@@ -826,6 +915,7 @@ func _rebuild_sel_buttons() -> void:
 		b.pressed.connect(func() -> void: select_projector(i))
 		_sel_row.add_child(b)
 		_sel_btns.append(b)
+	_sync_frames_row()
 
 
 # ---------------------------------------------------------------------------
@@ -942,6 +1032,7 @@ func _sync_all() -> void:
 		(rows["aim"] as FormRow).set_value(str(pose.get("aim", "auto")))
 		(card["remove"] as Button).disabled = projs.size() <= 1
 	_sync_wall_rows()
+	_sync_globe_rows()
 
 
 func _sync_wall_rows() -> void:
@@ -961,6 +1052,8 @@ func _mark_dirty() -> void:
 	_dirty = true
 	_hq = false
 	_last_change_ms = Time.get_ticks_msec()
+	_warp_params_dirty = true
+	_warp_dirty = true
 	_refresh_notes()
 
 
@@ -971,7 +1064,16 @@ func _process(delta: float) -> void:
 	if _feed_poll <= 0.0:
 		_feed_poll = FEED_POLL_S
 		_poll_studio_feed()
+		# The map can arrive late (the solar atlas is painted on a worker).
+		if _tab == 0 and _sphere_mode != "coverage":
+			_sync_sphere_feed()
+	_warp_tick(delta)
 	var now := Time.get_ticks_msec()
+	if _warp_use_due_ms > 0 and now >= _warp_use_due_ms:
+		_warp_use_due_ms = 0
+		if _tab == 0 and _sphere_mode != "coverage":
+			warp_unused_frac()
+			_refresh_notes()
 	if _dirty:
 		if now - _last_solve_ms >= SOLVE_GAP_MS:
 			_solve(now - _last_change_ms < SETTLE_MS)
@@ -1019,8 +1121,9 @@ func _apply_result() -> void:
 				"tip": "Share of each projector's pixels that land on the sphere (the rest spill past it), averaged"},
 		])
 	var has_dark := bool(_result.get("has_dark", false))
-	_dark_mi.visible = has_dark
-	_dark_lbl.visible = has_dark
+	_sync_dark_marker()
+	if _hq and _tab == 0 and _sphere_mode != "coverage":
+		warp_unused_frac()
 	if has_dark:
 		var c := DisplayRig.sphere_centre(_rig)
 		var r := DisplayRig.sphere_radius(_rig)
@@ -1076,6 +1179,15 @@ func _refresh_notes() -> void:
 			var sc: Dictionary = cs[_sel]
 			lines.append(["info", I18n.f("Projector {n}: a pixel is {a} mm across at the middle of its lit patch and up to {b} mm at the edge.", {
 				"n": _sel + 1, "a": LocaleFormat.decimal(float(sc["mm_per_px_centre"]), 1), "b": LocaleFormat.decimal(float(sc["mm_per_px_edge"]), 1)})])
+		if _tab == 0 and _sphere_mode != "coverage" and str(_warp_use.get("key", "")) == DisplayRig.key_of(_rig):
+			var unused := float(_warp_use["frac"])
+			var flat := maxf(unused - float(_result.get("uncovered_frac", 0.0)), 0.0)
+			if unused < 0.0005:
+				lines.append(["ok", I18n.t("The edge blend uses the whole sphere.")])
+			else:
+				lines.append(["warn", I18n.f("The edge blend uses {used} of the sphere. {flat} is lit, but too flat or too near a frame's edge to carry a picture: it shows red through the lasers.", {
+					"used": UiText.pct(1.0 - unused, 1), "flat": UiText.pct(flat, 1)})])
+			lines.append(["info", I18n.t("Through the lasers is drawn from the 384-pixel previews, so a lens that spills most of its pixels looks soft here. Render full frame gives a projector's real picture.")])
 	lines.append(["info", I18n.t("Lux is simplified: no hotspot, no room light.")])
 	if estimate:
 		lines.append(["warn", I18n.t("Estimated numbers — replace with your spec sheets.")])
@@ -2010,6 +2122,677 @@ func _apply_studio_mood() -> void:
 	_studio.key_light.light_energy = 0.08 if dark else float(_env_saved["key"])
 	_studio.fill_light.light_energy = 0.03 if dark else float(_env_saved["fill"])
 	_studio.update_camera()
+
+
+# ---------------------------------------------------------------------------
+# The sphere's globe modes (Phase 4): the spinning map, each projector's
+# frame, and what the frames add up to. Every number is DisplayWarp's.
+# ---------------------------------------------------------------------------
+
+func _build_sphere_bar(col: Control) -> void:
+	_sphere_bar = HFlowContainer.new()
+	_sphere_bar.name = "sphere_bar"
+	_sphere_bar.add_theme_constant_override("h_separation", UITheme.SPACE_SM)
+	_sphere_bar.add_theme_constant_override("v_separation", UITheme.SPACE_XS)
+	col.add_child(_sphere_bar)
+	var grp := ButtonGroup.new()
+	for m in [["coverage", "Coverage", "How many projectors light each point: red none, white one, amber two, green three or more"],
+			["audience", "Audience", "The map as the audience should see it on the sphere"],
+			["lasers", "Through the lasers", "What the projectors' frames add up to on the sphere; red where no usable light lands"],
+			["difference", "Difference", "Audience minus lasers: black where they agree, red where no usable light lands"]]:
+		var b := Button.new()
+		var id := str(m[0])
+		b.name = "sphere_mode_%s" % id
+		b.text = str(m[1])
+		b.tooltip_text = str(m[2])
+		b.toggle_mode = true
+		b.button_group = grp
+		b.focus_mode = Control.FOCUS_NONE
+		UITheme.style_button(b)
+		b.set_pressed_no_signal(id == "coverage")
+		b.pressed.connect(func() -> void: set_sphere_mode(id))
+		_sphere_bar.add_child(b)
+		_mode_btns[id] = b
+	_play_btn = Button.new()
+	_play_btn.name = "sphere_play"
+	_play_btn.text = "Play"
+	_play_btn.focus_mode = Control.FOCUS_NONE
+	UiIcons.apply(_play_btn, "play", "Spin the map (or stop it)")
+	UITheme.style_button(_play_btn)
+	_play_btn.pressed.connect(func() -> void: set_spin_playing(not _spin_playing))
+	_sphere_bar.add_child(_play_btn)
+	var spin_lbl := Label.new()
+	spin_lbl.text = "Spin"
+	spin_lbl.add_theme_font_size_override("font_size", UITheme.FONT_SM)
+	spin_lbl.add_theme_color_override("font_color", UITheme.C_TEXT_S)
+	_sphere_bar.add_child(spin_lbl)
+	_spin_box = SpinBox.new()
+	_spin_box.name = "sphere_spin"
+	_spin_box.min_value = -DisplayRig.MAX_SPIN_DEG_PER_S
+	_spin_box.max_value = DisplayRig.MAX_SPIN_DEG_PER_S
+	_spin_box.step = 0.5
+	_spin_box.suffix = "°/s"
+	_spin_box.select_all_on_focus = true
+	_spin_box.tooltip_text = "How fast the map turns, in degrees a second. Positive turns it east, the way the Earth turns."
+	_spin_box.value_changed.connect(func(v: float) -> void: set_field("globe.spin_deg_per_s", v, true))
+	_sphere_bar.add_child(_spin_box)
+	_layer_opt = OptionButton.new()
+	_layer_opt.name = "sphere_layer"
+	_layer_opt.tooltip_text = "The map on the sphere"
+	for i in DisplayFeed.GLOBE_LAYERS.size():
+		var lid := str(DisplayFeed.GLOBE_LAYERS[i])
+		_layer_opt.add_item(str(DisplayFeed.GLOBE_LABELS.get(lid, lid)), i)
+		_layer_opt.set_item_metadata(i, lid)
+	_layer_opt.item_selected.connect(func(idx: int) -> void: set_field("globe.layer", str(_layer_opt.get_item_metadata(idx))))
+	_sphere_bar.add_child(_layer_opt)
+	_full_btn = Button.new()
+	_full_btn.name = "sphere_full_frame"
+	_full_btn.text = "Render full frame"
+	_full_btn.focus_mode = Control.FOCUS_NONE
+	UiIcons.apply(_full_btn, "download", "Render the selected projector's frame at its full resolution and save it as a PNG")
+	UITheme.style_button(_full_btn)
+	_full_btn.pressed.connect(func() -> void: render_full_frame(_sel))
+	_sphere_bar.add_child(_full_btn)
+	_globe_ctl = [_play_btn, spin_lbl, _spin_box, _layer_opt, _full_btn]
+	for c in _globe_ctl:
+		(c as Control).visible = false
+
+
+## The row of frames under the studio: what each projector must show.
+func _build_frames_row(col: Control) -> void:
+	_frames_row = HBoxContainer.new()
+	_frames_row.name = "laser_frames"
+	_frames_row.add_theme_constant_override("separation", UITheme.SPACE_SM)
+	_frames_row.visible = false
+	col.add_child(_frames_row)
+	for i in DisplayWarp.MAX_PROJ:
+		var cell := VBoxContainer.new()
+		cell.name = "laser_cell_%d" % i
+		cell.add_theme_constant_override("separation", 2)
+		cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_frames_row.add_child(cell)
+		var tr := TextureRect.new()
+		tr.name = "laser_frame_%d" % i
+		tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		tr.custom_minimum_size = Vector2(120, FRAME_ROW_H)
+		tr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tr.mouse_filter = Control.MOUSE_FILTER_STOP
+		tr.tooltip_text = "The frame projector %d must show (click to select it)" % (i + 1)
+		tr.gui_input.connect(func(e: InputEvent) -> void:
+			if e is InputEventMouseButton and (e as InputEventMouseButton).pressed and (e as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+				select_projector(i))
+		cell.add_child(tr)
+		var lb := Label.new()
+		lb.name = "laser_label_%d" % i
+		lb.text = "P%d" % (i + 1)
+		lb.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		lb.add_theme_font_size_override("font_size", UITheme.FONT_XS)
+		lb.add_theme_color_override("font_color", PROJ_COLORS[i % PROJ_COLORS.size()])
+		cell.add_child(lb)
+		_frame_cells.append({"cell": cell, "tr": tr, "label": lb})
+
+
+func _sync_frames_row() -> void:
+	if _frames_row == null:
+		return
+	var n := (_rig.get("projectors", []) as Array).size()
+	for i in _frame_cells.size():
+		var fc: Dictionary = _frame_cells[i]
+		(fc["cell"] as Control).visible = i < n
+		(fc["label"] as Label).text = ("P%d (selected)" if i == _sel else "P%d") % (i + 1)
+		(fc["tr"] as Control).modulate = Color(1, 1, 1) if i == _sel else Color(0.82, 0.82, 0.82)
+
+
+func _build_blend_section(box: Control) -> Collapsible:
+	var sec := Collapsible.make("Edge blend", false)
+	sec.name = "blend_section"
+	box.add_child(sec)
+	var on_ramp := func(v: float) -> void: set_field("blend.ramp", v / 100.0, true)
+	var ramp := FormRow.spin("Edge ramp", 1.0, 90.0, 1.0, "%", on_ramp,
+		"How far in from a frame's edge a projector fades out, as a share of half its image. Wider hides seams better and wastes more pixels.", "blend_ramp")
+	sec.body.add_child(ramp)
+	_blend_rows["ramp"] = ramp
+	var on_graze := func(v: float) -> void: set_field("blend.graze_cos", cos(deg_to_rad(v)), true)
+	var graze := FormRow.spin("Flattest angle", 32.0, 90.0, 0.5, "°", on_graze,
+		"Light that meets the surface flatter than this many degrees from head on is not used: it is stretched too thin to carry a picture.", "blend_graze")
+	sec.body.add_child(graze)
+	_blend_rows["graze"] = graze
+	return sec
+
+
+func _sync_globe_rows() -> void:
+	if _spin_box == null or not (_rig.get("globe") is Dictionary):
+		return
+	var g: Dictionary = _rig["globe"]
+	var b: Dictionary = _rig["blend"]
+	_spin_box.set_value_no_signal(float(g["spin_deg_per_s"]))
+	for i in _layer_opt.item_count:
+		if str(_layer_opt.get_item_metadata(i)) == str(g["layer"]):
+			_layer_opt.select(i)
+	if _blend_rows.has("ramp"):
+		(_blend_rows["ramp"] as FormRow).set_value(float(b["ramp"]) * 100.0)
+		(_blend_rows["graze"] as FormRow).set_value(rad_to_deg(acos(clampf(float(b["graze_cos"]), -1.0, 1.0))))
+
+
+## After a `globe.*` / `blend.*` edit: the coverage does not change, only the
+## warp (so no solve).
+func _after_globe_edit() -> void:
+	_sync_globe_rows()
+	_warp_params_dirty = true
+	_warp_dirty = true
+	_warp_use.clear()
+	if _sphere_mode != "coverage":
+		_sync_sphere_feed()
+		_refresh_notes()
+		# The "uses N % of the sphere" note follows once the value settles.
+		_warp_use_due_ms = Time.get_ticks_msec() + SETTLE_MS
+
+
+func sphere_mode() -> String:
+	return _sphere_mode
+
+
+## "coverage" (the lit-by-how-many map, the default), "audience", "lasers" or
+## "difference".
+func set_sphere_mode(mode: String) -> void:
+	if not SPHERE_MODES.has(mode) or _sphere_bar == null:
+		return
+	_sphere_mode = mode
+	for k in _mode_btns:
+		(_mode_btns[k] as Button).set_pressed_no_signal(str(k) == mode)
+	var globe := mode != "coverage"
+	for c in _globe_ctl:
+		(c as Control).visible = globe
+	_frames_row.visible = globe and _tab == 0
+	if globe:
+		_ensure_view_mat()
+		_view_mat.set_shader_parameter("mode", maxi(SPHERE_MODES.find(mode) - 1, 0))
+		_sphere_mi.material_override = _view_mat
+		_sync_sphere_feed()
+		_sync_frames_row()
+		_warp_params_dirty = true
+		_warp_dirty = true
+		if _hq:
+			warp_unused_frac()
+		# Frames and sphere on one spin at once (not a tick later).
+		if _warp_showing() and _warp_vps.size() >= (_rig["projectors"] as Array).size() and not _warp_vps.is_empty():
+			_redraw_frames()
+		_say(I18n.t(str(SPHERE_MODE_SAYS[mode])))
+	else:
+		_sphere_mi.material_override = _sphere_mat
+		set_spin_playing(false)
+		_warp_sleep()
+		_release_sphere_feed()
+	_sync_dark_marker()
+	_refresh_notes()
+
+
+func spin_playing() -> bool:
+	return _spin_playing
+
+
+func spin_deg() -> float:
+	return _spin_deg
+
+
+## Start / stop the map turning. With a speed of 0, Play picks the default.
+func set_spin_playing(on: bool) -> void:
+	if on and _sphere_mode == "coverage":
+		on = false
+	if on and absf(float((_rig["globe"] as Dictionary)["spin_deg_per_s"])) < 1e-6:
+		set_field("globe.spin_deg_per_s", DisplayRig.DEFAULT_SPIN_DEG_PER_S)
+	_spin_playing = on
+	if _play_btn != null:
+		_play_btn.text = "Pause" if on else "Play"
+		UiIcons.apply(_play_btn, "pause" if on else "play")
+
+
+## Put the map at an angle (degrees; kept in 0..360).
+func set_spin_deg(deg: float) -> void:
+	_spin_deg = DisplayWarp.wrap_deg(deg)
+	_warp_dirty = true
+	if _view_mat != null:
+		_view_mat.set_shader_parameter("spin_rad", deg_to_rad(_spin_deg))
+
+
+func set_sphere_layer(layer: String) -> bool:
+	return set_field("globe.layer", layer)
+
+
+func _sync_dark_marker() -> void:
+	if _dark_mi == null:
+		return
+	var show := bool(_result.get("has_dark", false)) and _sphere_mode != "audience"
+	_dark_mi.visible = show
+	_dark_lbl.visible = show
+
+
+func _ensure_view_mat() -> void:
+	if _view_mat != null:
+		return
+	_view_mat = ShaderMaterial.new()
+	_view_mat.shader = VIEW_SHADER
+	_view_mat.set_shader_parameter("mode", 0)
+
+
+func _warp_materials() -> Array:
+	var out: Array = _warp_mats.duplicate()
+	if _view_mat != null:
+		out.append(_view_mat)
+	return out
+
+
+## One bare SubViewport per projector (never under a SubViewportContainer,
+## which would force it to render every frame): 384 wide at the projector's
+## aspect, 2D only, UPDATE_DISABLED until a frame is asked for. They are
+## children of the studio's viewport, so the engine draws them BEFORE the
+## studio in the same frame (a viewport's children come first) and the sphere
+## never samples a frame one tick older than its own spin.
+func _ensure_warp_vp(i: int) -> void:
+	if _warp_root == null:
+		_warp_root = Node.new()
+		_warp_root.name = "LaserFrames"
+		_studio.viewport.add_child(_warp_root)
+	while _warp_vps.size() <= i:
+		var k := _warp_vps.size()
+		var made := _make_warp_viewport(DisplayWarp.preview_size(_rig, k))
+		var vp: SubViewport = made[0]
+		vp.name = "LaserFrame%d" % k
+		_warp_root.add_child(vp)
+		_warp_vps.append(vp)
+		_warp_mats.append(made[1])
+		((_frame_cells[k] as Dictionary)["tr"] as TextureRect).texture = vp.get_texture()
+		_ensure_view_mat()
+		_view_mat.set_shader_parameter("frame%d" % k, vp.get_texture())
+
+
+## [SubViewport, ShaderMaterial]: a 2D-only viewport filled by one ColorRect
+## running the warp shader. Not in the tree yet.
+func _make_warp_viewport(size: Vector2i) -> Array:
+	var vp := SubViewport.new()
+	vp.set_meta(&"studio_no_site", true)
+	vp.size = size
+	vp.disable_3d = true
+	vp.transparent_bg = false
+	vp.gui_disable_input = true
+	vp.render_target_clear_mode = SubViewport.CLEAR_MODE_ALWAYS
+	vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	var rect := ColorRect.new()
+	rect.name = "Warp"
+	rect.color = Color.BLACK
+	rect.position = Vector2.ZERO
+	rect.size = Vector2(size)
+	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var mat := ShaderMaterial.new()
+	mat.shader = WARP_SHADER
+	rect.material = mat
+	vp.add_child(rect)
+	return [vp, mat]
+
+
+func _set_warp_params(mat: ShaderMaterial, params: Dictionary, which: int, blend: bool) -> void:
+	for k in params:
+		mat.set_shader_parameter(str(k), params[k])
+	mat.set_shader_parameter("which", which)
+	mat.set_shader_parameter("use_blend", blend)
+	mat.set_shader_parameter("eq_tex", _eq_tex)
+	mat.set_shader_parameter("spin_rad", deg_to_rad(_spin_deg))
+
+
+## The rig's uniforms (when it changed) and the spin, to every warp material.
+func _push_warp() -> void:
+	if _warp_params_dirty:
+		_warp_params_dirty = false
+		var params := DisplayWarp.shader_params(_rig)
+		for i in _warp_vps.size():
+			var vp: SubViewport = _warp_vps[i]
+			var want := DisplayWarp.preview_size(_rig, i)
+			if vp.size != want:
+				vp.size = want
+				(vp.get_child(0) as ColorRect).size = Vector2(want)
+			_set_warp_params(_warp_mats[i], params, i, true)
+		if _view_mat != null:
+			for k in params:
+				_view_mat.set_shader_parameter(str(k), params[k])
+			_view_mat.set_shader_parameter("eq_tex", _eq_tex)
+	var spin := deg_to_rad(_spin_deg)
+	for m in _warp_mats:
+		(m as ShaderMaterial).set_shader_parameter("spin_rad", spin)
+	if _view_mat != null:
+		_view_mat.set_shader_parameter("spin_rad", spin)
+		_view_mat.set_shader_parameter("audience_offset_rad", deg_to_rad(_view_spin_offset))
+
+
+## Redraw every projector's preview once (UPDATE_ONCE: the engine puts each
+## back to UPDATE_DISABLED after the draw).
+func _redraw_frames() -> void:
+	_push_warp()
+	var n := mini((_rig["projectors"] as Array).size(), _warp_vps.size())
+	for i in n:
+		(_warp_vps[i] as SubViewport).render_target_update_mode = SubViewport.UPDATE_ONCE
+	_warp_frames += 1
+	_warp_dirty = false
+	_warp_acc = 0.0
+	_warp_wait = 0
+	_warp_once_frame = Engine.get_process_frames()
+
+
+## Redraw the frames now, past the 20 Hz gate and the frame pacer (checks, and
+## right after a mode change). False while the globe modes are not showing.
+func redraw_frames_now() -> bool:
+	if not _warp_showing():
+		return false
+	var n := (_rig["projectors"] as Array).size()
+	if n > 0:
+		_ensure_warp_vp(n - 1)
+	_warp_params_dirty = true
+	_sync_sphere_feed()
+	_redraw_frames()
+	return true
+
+
+func _warp_showing() -> bool:
+	return _active and _tab == 0 and _sphere_mode != "coverage" and is_visible_in_tree() and _studio != null
+
+
+## Every preview viewport off, the spin stopped.
+func _warp_sleep() -> void:
+	_warp_off()
+	if _spin_playing:
+		set_spin_playing(false)
+
+
+func _warp_off() -> void:
+	_warp_once_frame = -1
+	for vp in _warp_vps:
+		(vp as SubViewport).render_target_update_mode = SubViewport.UPDATE_DISABLED
+
+
+## Each frame while the lab is open. The previews render only while the Sphere
+## tab shows a globe mode: when the rig, the map or the spin changed, once, at
+## most 20 times a second, and only on a frame no other heavy job took.
+func _warp_tick(delta: float) -> void:
+	# A frame after an UPDATE_ONCE the draw is done: back to DISABLED (the
+	# node's own property is not relied on to fall back by itself).
+	if _warp_once_frame >= 0 and Engine.get_process_frames() > _warp_once_frame:
+		_warp_off()
+	if not _warp_showing():
+		if _warp_was_showing:
+			_warp_was_showing = false
+			_warp_sleep()
+		return
+	_warp_was_showing = true
+	if _spin_playing:
+		var speed := float((_rig["globe"] as Dictionary)["spin_deg_per_s"])
+		if speed != 0.0:
+			_spin_deg = DisplayWarp.wrap_deg(_spin_deg + speed * delta)
+			_warp_dirty = true
+			# The audience sphere needs no frames: it turns every frame. The
+			# other modes step with the frames they are drawn from.
+			if _sphere_mode == "audience" and _view_mat != null:
+				_view_mat.set_shader_parameter("spin_rad", deg_to_rad(_spin_deg))
+	var n := (_rig["projectors"] as Array).size()
+	if _warp_vps.size() < n:
+		# One new viewport a frame.
+		_ensure_warp_vp(_warp_vps.size())
+		_warp_params_dirty = true
+		_warp_dirty = true
+		return
+	_warp_acc += delta
+	if not _warp_dirty or _warp_acc < 1.0 / WARP_HZ:
+		return
+	# No FramePacer turn: a redraw only pushes a few uniforms and asks each
+	# preview for one render (GPU work, held to 20 Hz above). Through the
+	# pacer the previews froze for the length of its wait whenever the frame
+	# rate dropped (the studio on site, over the real world).
+	_redraw_frames()
+
+
+## What the previews are doing (checks): {frames (redraws so far), live (how
+## many viewports are not UPDATE_DISABLED), viewports, mode, playing, spin_deg}.
+func warp_stats() -> Dictionary:
+	var live := 0
+	for vp in _warp_vps:
+		if (vp as SubViewport).render_target_update_mode != SubViewport.UPDATE_DISABLED:
+			live += 1
+	return {"frames": _warp_frames, "live": live, "viewports": _warp_vps.size(), "mode": _sphere_mode,
+		"playing": _spin_playing, "spin_deg": _spin_deg, "full_busy": _full_busy}
+
+
+func laser_viewport(i: int) -> SubViewport:
+	return _warp_vps[i] as SubViewport if i >= 0 and i < _warp_vps.size() else null
+
+
+## Projector i's preview frame as it was last drawn (null with no renderer).
+func laser_frame_image(i: int) -> Image:
+	var vp := laser_viewport(i)
+	if vp == null or vp.get_texture() == null:
+		return null
+	return vp.get_texture().get_image()
+
+
+# --- the map
+
+static var _grid_fallback: ImageTexture = null
+
+
+## The equirect for the rig's layer: from the feed bus (the studio is a
+## globe-feed consumer while a globe mode shows), else the built-in grid.
+func _sync_sphere_feed() -> void:
+	var tex: Texture2D = _eq_override
+	if tex == null:
+		var bus := DisplayFeedBus.find()
+		if bus != null:
+			var feed := {"kind": "globe", "id": str((_rig["globe"] as Dictionary)["layer"])}
+			var key := DisplayFeed.key_of(feed)
+			if key != _sphere_feed_key:
+				bus.release(SPHERE_CONSUMER)
+				tex = bus.acquire(feed, SPHERE_CONSUMER)
+				bus.set_demand(SPHERE_CONSUMER, 0.0)
+				_sphere_feed_key = key
+			else:
+				tex = bus.texture_of(SPHERE_CONSUMER)
+		if tex == null:
+			if _grid_fallback == null:
+				_grid_fallback = ImageTexture.create_from_image(DisplayFeed.equirect_grid(1024, 512))
+			tex = _grid_fallback
+	if tex != _eq_tex:
+		_eq_tex = tex
+		for m in _warp_materials():
+			(m as ShaderMaterial).set_shader_parameter("eq_tex", _eq_tex)
+		_warp_dirty = true
+
+
+func _release_sphere_feed() -> void:
+	if _sphere_feed_key != "":
+		var bus := DisplayFeedBus.find()
+		if bus != null:
+			bus.release(SPHERE_CONSUMER)
+	_sphere_feed_key = ""
+
+
+## The map on the sphere now, as an image (the CPU mirror samples the same one).
+func sphere_equirect_image() -> Image:
+	if _eq_tex == null:
+		_sync_sphere_feed()
+	return _eq_tex.get_image() if _eq_tex != null else null
+
+
+## Checks: show this image on the sphere instead of the rig's layer (null puts
+## the layer back).
+func debug_set_equirect(img: Image) -> void:
+	_eq_override = ImageTexture.create_from_image(img) if img != null else null
+	_sync_sphere_feed()
+	_warp_dirty = true
+
+
+## Checks: turn the AUDIENCE side of the sphere shader by this many degrees
+## more than the frames (0 in use), to prove Difference sees a disagreement.
+func debug_set_view_spin_offset(deg: float) -> void:
+	_view_spin_offset = deg
+	if _view_mat != null:
+		_view_mat.set_shader_parameter("audience_offset_rad", deg_to_rad(deg))
+
+
+## The rig-frame point of the sphere under a pixel of the STUDIO's viewport
+## (Vector3.INF where the pixel is off the sphere).
+func sphere_point_at_pixel(px: Vector2) -> Vector3:
+	if _studio == null or _studio.camera == null or _scene_root == null or not _scene_root.is_inside_tree():
+		return Vector3.INF
+	var inv := _scene_root.global_transform.affine_inverse()
+	var o := inv * _studio.camera.project_ray_origin(px)
+	var d := (inv.basis * _studio.camera.project_ray_normal(px)).normalized()
+	var c := DisplayRig.sphere_centre(_rig)
+	var t := GlobeMath.ray_sphere(o - c, d, DisplayRig.sphere_radius(_rig))
+	return o + d * t if t > 0.0 else Vector3.INF
+
+
+## The share of the sphere the warp leaves dark (lit too flat, on a frame's
+## edge, or not lit at all), cached per rig.
+func warp_unused_frac() -> float:
+	var key := DisplayRig.key_of(_rig)
+	if str(_warp_use.get("key", "")) == key:
+		return float(_warp_use["frac"])
+	var p := DisplayWarp.prep(_rig)
+	var c: Vector3 = p["c"]
+	var r := float(p["r"])
+	var pts := DisplayCoverage.fibonacci_points(WARP_USE_N)
+	var dark := 0
+	for nv in pts:
+		if not DisplayWarp.covered(p, c + nv * r):
+			dark += 1
+	_warp_use = {"key": key, "frac": float(dark) / float(pts.size())}
+	return float(_warp_use["frac"])
+
+
+# --- one-off renders
+
+## One frame of the warp shader for projector i at `size`, rendered in a
+## throw-away viewport and returned once drawn (null with no renderer).
+func _render_ray_frame(i: int, size: Vector2i, blend: bool) -> Image:
+	_sync_sphere_feed()
+	var made := _make_warp_viewport(size)
+	var vp: SubViewport = made[0]
+	vp.name = "LaserOneOff"
+	_set_warp_params(made[1], DisplayWarp.shader_params(_rig), i, blend)
+	add_child(vp)
+	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	var tex := vp.get_texture()
+	var img: Image = tex.get_image() if tex != null else null
+	vp.queue_free()
+	return img
+
+
+## Projector i's frame at its own resolution (1920 x 1080 for the catalog's
+## lasers), saved as user://displaylab_designs/<name>/laser_<n>.png (n counts
+## from 1, like the P buttons). One at a time: a second call while one is
+## being made returns "". Returns the file's path ("" when it could not be made).
+func render_full_frame(i: int = -1) -> String:
+	var projs: Array = _rig.get("projectors", []) as Array
+	if i < 0:
+		i = _sel
+	if _full_busy or i < 0 or i >= projs.size() or not is_inside_tree():
+		return ""
+	_full_busy = true
+	if _full_btn != null:
+		_full_btn.disabled = true
+	var res: Array = ((projs[i] as Dictionary)["spec"] as Dictionary).get("res", [1920, 1080])
+	var size := Vector2i(clampi(int(res[0]), 16, FULL_FRAME_MAX.x), clampi(int(res[1]), 16, FULL_FRAME_MAX.y))
+	var img: Image = await _render_ray_frame(i, size, true)
+	_full_busy = false
+	if _full_btn != null:
+		_full_btn.disabled = false
+	if img == null or img.is_empty():
+		_say(I18n.t("The frame could not be rendered."))
+		return ""
+	var dir := EXPORT_DIR + "/" + _slug(str(_rig.get("name", "rig")))
+	DirAccess.make_dir_recursive_absolute(dir)
+	var path := "%s/laser_%d.png" % [dir, i + 1]
+	img.save_png(path)
+	_say(I18n.f("Projector {n}'s frame ({w} x {h}, map at {deg}°) is in {path}", {"n": i + 1, "w": size.x, "h": size.y,
+		"deg": LocaleFormat.decimal(_spin_deg, 1), "path": ProjectSettings.globalize_path(path)}))
+	return path
+
+
+## Checks: the warp shader's frame for projector i at its preview size, with
+## or without the edge blend.
+func debug_ray_frame(i: int, blend: bool = true) -> Image:
+	return await _render_ray_frame(i, DisplayWarp.preview_size(_rig, i), blend)
+
+
+## Checks: the SECOND, independent way to get a projector's picture. A
+## Camera3D stands at the lens with the projector's frustum (DisplayThrow
+## .frustum: size = near / TR, offset = near (sx off_h, sy off_v), KEEP_WIDTH)
+## and looks at an unshaded globe mesh carrying the same map, tilted and
+## turned by the same spin, alone in its own world. No warp shader is
+## involved, and there is no edge blend: compare with debug_ray_frame(i, false).
+func debug_camera_frame(i: int) -> Image:
+	var projs: Array = _rig.get("projectors", []) as Array
+	if i < 0 or i >= projs.size() or not is_inside_tree():
+		return null
+	_sync_sphere_feed()
+	var spec: Dictionary = (projs[i] as Dictionary)["spec"]
+	var vp := SubViewport.new()
+	vp.name = "LaserCameraCheck"
+	vp.set_meta(&"studio_no_site", true)
+	vp.size = DisplayWarp.preview_size(_rig, i)
+	vp.own_world_3d = true
+	vp.transparent_bg = false
+	vp.msaa_3d = Viewport.MSAA_DISABLED
+	vp.gui_disable_input = true
+	vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	var we := WorldEnvironment.new()
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color.BLACK
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color.BLACK
+	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+	we.environment = env
+	vp.add_child(we)
+	var c := DisplayRig.sphere_centre(_rig)
+	var r := DisplayRig.sphere_radius(_rig)
+	var globe := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radial_segments = 256
+	sm.rings = 128
+	sm.radius = r
+	sm.height = 2.0 * r
+	globe.mesh = sm
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_texture = _eq_tex
+	# SphereMesh: u = lon / 360 from +Z; the map starts at longitude -180.
+	mat.uv1_offset = Vector3(0.5, 0.0, 0.0)
+	mat.texture_repeat = true
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
+	mat.disable_fog = true
+	globe.material_override = mat
+	globe.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	globe.layers = CAMERA_CHECK_LAYER
+	globe.transform = Transform3D(DisplayWarp.globe_basis(_rig, _spin_deg), c)
+	vp.add_child(globe)
+	var cam := Camera3D.new()
+	var xf := DisplayRig.projector_xform(_rig, i)
+	var near := 0.05
+	var fr := DisplayThrow.frustum(spec, near)
+	cam.keep_aspect = Camera3D.KEEP_WIDTH
+	cam.set_frustum(float(fr["size"]), fr["offset"] as Vector2, near, (xf.origin - c).length() + 2.0 * r + 1.0)
+	cam.cull_mask = CAMERA_CHECK_LAYER
+	cam.transform = xf
+	vp.add_child(cam)
+	add_child(vp)
+	cam.current = true
+	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	var tex := vp.get_texture()
+	var img: Image = tex.get_image() if tex != null else null
+	vp.queue_free()
+	return img
 
 
 # ---------------------------------------------------------------------------
