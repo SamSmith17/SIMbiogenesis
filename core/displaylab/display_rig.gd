@@ -15,6 +15,12 @@ extends RefCounted
 
 const MAX_PROJECTORS := 4
 const DEFAULT_CENTRE_Y := 1.2
+## The map on the sphere (`globe`) and the edge blend (`blend`), Phase 4.
+## The spin is degrees a second, positive = the map moves east (DisplayWarp).
+const DEFAULT_SPIN_DEG_PER_S := 10.0
+const MAX_SPIN_DEG_PER_S := 360.0
+const DEFAULT_RAMP := 0.15
+const DEFAULT_GRAZE_COS := 0.15
 
 
 static func default_pose() -> Dictionary:
@@ -95,13 +101,20 @@ static func resolve(rig: Dictionary) -> Dictionary:
 			sp = sp.duplicate(true)
 			sp["kind"] = "projector"
 			projs.append({"spec": DisplaySpec.resolve(sp), "pose": pose})
-	var globe := {"layer": "grid", "spin_deg_per_s": 0.0}
-	var blend := {"ramp": 0.15, "graze_cos": 0.15}
+	var globe := {"layer": "grid", "spin_deg_per_s": DEFAULT_SPIN_DEG_PER_S}
+	var blend := {"ramp": DEFAULT_RAMP, "graze_cos": DEFAULT_GRAZE_COS}
 	for pair in [["globe", globe], ["blend", blend]]:
 		var src: Variant = rig.get(pair[0])
 		if src is Dictionary:
 			for k in (src as Dictionary):
 				(pair[1] as Dictionary)[k] = (src as Dictionary)[k]
+	# Phase 4 (DisplayWarp): the map on the sphere and the edge blend.
+	if not DisplayFeed.GLOBE_LAYERS.has(str(globe["layer"])):
+		globe["layer"] = "grid"
+	globe["layer"] = str(globe["layer"])
+	globe["spin_deg_per_s"] = clampf(float(globe["spin_deg_per_s"]), -MAX_SPIN_DEG_PER_S, MAX_SPIN_DEG_PER_S)
+	blend["ramp"] = clampf(float(blend["ramp"]), 0.01, 0.9)
+	blend["graze_cos"] = clampf(float(blend["graze_cos"]), 0.0, 0.85)
 	return {"v": 1, "name": str(rig.get("name", "Rig")), "sphere": sph,
 			"projectors": projs, "globe": globe, "blend": blend}
 
