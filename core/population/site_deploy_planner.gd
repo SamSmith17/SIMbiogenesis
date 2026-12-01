@@ -33,11 +33,10 @@ const CAMP_HOURS_MIN := 0.3
 const ALL_HANDS_MAX_PEOPLE := 320
 ## The whole day: a deploy set for 20:00 starts at 20:00. Sleep still wins.
 const WORK_WINDOW := {"start_h": 0.0, "end_h": 24.0}
-## People per concurrent project: a crew takes on at most roster / this at a
-## time (at least one). Without it a 2-person camp nearest the work was handed
-## a dozen projects at once while 20-person camps stood idle (the stuck
-## pack-up, measured on Walton 2026-12-01: 15 strikes behind two people).
-const PEOPLE_PER_PROJECT := 2
+## The fewest lanes a scheduled structure build plans for (carry in pairs);
+## also the smallest crew SiteBuildQueue puts on a prop. A camp's is 2.
+const MIN_PIECE_CREW := 4
+const MIN_CAMP_CREW := 2
 ## A crate this close to where its structure stood is built where it is.
 const RETURN_MIN_M := 1.0
 
@@ -280,53 +279,24 @@ static func pick_crews(crews: Array, items: Array, max_people: int = ALL_HANDS_M
 	return out
 
 
-## Hand every item to the nearest crew that has room on its board (rows +
-## one project slot). Greedy, deterministic (items by id, crews by distance).
-## Returns {assigned: {iid: [item, …]}, unassigned: [item, …]}.
-## How many projects a crew of this size works on at once.
-static func project_cap(roster: int) -> int:
-	return maxi(1, roster / PEOPLE_PER_PROJECT)
+## The crew an item wants, whatever the roster: the largest `min_workers`
+## over its rows, floored at MIN_PIECE_CREW for a prop and MIN_CAMP_CREW for
+## a camp. SiteBuildQueue starts it only when that many hands are free.
+static func crew_need(item: Dictionary, action: String = SiteDeploySchedule.ACTION_DEPLOY) -> int:
+	var floor_n := MIN_CAMP_CREW if str(item.get("kind", "prop")) == "camp" else MIN_PIECE_CREW
+	var m := 1
+	# The carry-back row (a crate with a home) wants one hand; leave it out so
+	# an item loaded from a save (its pos is text) is never measured by it.
+	var plain := item.duplicate()
+	plain.erase("home")
+	for row in rows_for(plain, action, 64):
+		m = maxi(m, int((row as Dictionary).get("min_workers", 1)))
+	return maxi(floor_n, m)
 
 
-static func assign(items: Array, crews: Array, action: String) -> Dictionary:
-	var caps: Dictionary = {}   # iid -> {chores, projects}
-	for c in crews:
-		var cd := c as Dictionary
-		var room := project_cap(int(cd.get("roster", 4))) - int(cd.get("busy", 0))
-		caps[str(cd.get("iid", ""))] = {"chores": int(cd.get("free_chores", 0)),
-			"projects": mini(int(cd.get("free_projects", 0)), room)}
-	var sorted_items: Array = items.duplicate()
-	sorted_items.sort_custom(func(a, b) -> bool:
-		return str((a as Dictionary).get("id", "")) < str((b as Dictionary).get("id", "")))
-	var assigned: Dictionary = {}
-	var unassigned: Array = []
-	for it in sorted_items:
-		var item := it as Dictionary
-		var pos: Vector2 = item.get("pos", Vector2.ZERO)
-		var order: Array = crews.duplicate()
-		order.sort_custom(func(a, b) -> bool:
-			var da: float = ((a as Dictionary).get("home", Vector2.ZERO) as Vector2).distance_to(pos)
-			var db: float = ((b as Dictionary).get("home", Vector2.ZERO) as Vector2).distance_to(pos)
-			if absf(da - db) > 1e-6:
-				return da < db
-			return str((a as Dictionary).get("iid", "")) < str((b as Dictionary).get("iid", "")))
-		var taken := false
-		for c in order:
-			var iid := str((c as Dictionary).get("iid", ""))
-			var need := rows_for(item, action, int((c as Dictionary).get("roster", 4))).size()
-			var cap: Dictionary = caps.get(iid, {})
-			if cap.is_empty() or int(cap["chores"]) < need or int(cap["projects"]) < 1:
-				continue
-			cap["chores"] = int(cap["chores"]) - need
-			cap["projects"] = int(cap["projects"]) - 1
-			if not assigned.has(iid):
-				assigned[iid] = []
-			(assigned[iid] as Array).append(item)
-			taken = true
-			break
-		if not taken:
-			unassigned.append(item)
-	return {"assigned": assigned, "unassigned": unassigned}
+## `crew_need` clamped to a crew of `roster` (never above the roster).
+static func crew_for(item: Dictionary, roster: int, action: String = SiteDeploySchedule.ACTION_DEPLOY) -> int:
+	return mini(crew_need(item, action), maxi(roster, 1))
 
 
 ## The label a project gets: "Deploy: Shiftpod" / "Pack up: Camp Awesome".

@@ -12,7 +12,7 @@ extends SceneTree
 ## prints). Run --import first.
 ##   godot --headless --path . --script core/population/site_deploy_selftest.gd
 
-const EXPECTED_CHECKS := 117
+const EXPECTED_CHECKS := 127
 
 var _failures := 0
 var _checks := 0
@@ -28,6 +28,7 @@ func _init() -> void:
 	_test_camp_reveal()
 	_test_staging()
 	_test_retry_and_supersede()
+	_test_queue_record()
 	if _checks != EXPECTED_CHECKS:
 		_failures += 1
 		print("  FAIL: ran %d checks, expected %d" % [_checks, EXPECTED_CHECKS])
@@ -385,44 +386,46 @@ func _test_planner_assign() -> void:
 	var far := _crew("hab_far", Vector2(500, 0), 10, 160, 48)
 	var items := [_item("p1", "shiftpod", 34.0, Vector2(5, 0)), _item("p2", "shiftpod", 34.0, Vector2(480, 0)),
 		_item("p3", "ez_up", 27.0, Vector2(20, 0))]
-	var res := SiteDeployPlanner.assign(items, [near, far], SiteDeploySchedule.ACTION_DEPLOY)
-	var a: Dictionary = res["assigned"]
+	var dep := SiteDeploySchedule.ACTION_DEPLOY
+	var res := SiteBuildQueue.release(items, [near, far], {}, SiteBuildQueue.default_order(items), dep)
+	var a: Dictionary = res["start"]
 	_check("nearest crew takes each item", (a.get("hab_near", []) as Array).size() == 2
-		and (a.get("hab_far", []) as Array).size() == 1 and (res["unassigned"] as Array).is_empty())
+		and (a.get("hab_far", []) as Array).size() == 1 and (res["wait"] as Array).is_empty())
 	_check("deterministic item order (by id)", str((a["hab_near"] as Array)[0]["id"]) == "p1"
 		and str((a["hab_near"] as Array)[1]["id"]) == "p3")
 
 	# Board room: a crew with room for one generic item (3 rows) takes one;
-	# the next goes to the far crew; with no room anywhere it is unassigned.
+	# the next goes to the far crew; with no room anywhere it waits.
 	var tight := _crew("hab_tight", Vector2(0, 0), 10, 4, 48)
-	var res2 := SiteDeployPlanner.assign(items, [tight, far], SiteDeploySchedule.ACTION_DEPLOY)
+	var order := SiteBuildQueue.default_order(items)
+	var res2 := SiteBuildQueue.release(items, [tight, far], {}, order, dep)
 	_check("a nearly full board takes one item, the rest spill to the next crew",
-		((res2["assigned"] as Dictionary).get("hab_tight", []) as Array).size() == 1
-		and ((res2["assigned"] as Dictionary).get("hab_far", []) as Array).size() == 2)
+		((res2["start"] as Dictionary).get("hab_tight", []) as Array).size() == 1
+		and ((res2["start"] as Dictionary).get("hab_far", []) as Array).size() == 2)
 	var full := _crew("hab_full", Vector2(0, 0), 10, 160, 0)
-	var res3 := SiteDeployPlanner.assign(items, [full], SiteDeploySchedule.ACTION_DEPLOY)
-	_check("no project slot = unassigned", (res3["unassigned"] as Array).size() == 3
-		and (res3["assigned"] as Dictionary).is_empty())
-	_check("no crews at all", (SiteDeployPlanner.assign(items, [], "deploy")["unassigned"] as Array).size() == 3)
+	var res3 := SiteBuildQueue.release(items, [full], {}, order, dep)
+	_check("no project slot = everything waits", (res3["wait"] as Array).size() == 3
+		and (res3["start"] as Dictionary).is_empty())
+	_check("no crews at all", (SiteBuildQueue.release(items, [], {}, order, dep)["wait"] as Array).size() == 3)
 
 	# The stuck pack-up (Walton, 2026-12-01): a 2-person camp nearest the work
-	# was handed 15 projects at once. A crew now takes roster / 2 at a time,
-	# counting what it already has running; the rest wait for a free crew.
+	# was handed 15 projects at once. The queue's rule is HANDS: a crew starts
+	# a structure only with that crew's hands free, and a crew too small to
+	# field one waits while a crew that can is free.
 	var small := _crew("hab_small", Vector2(0, 0), 2, 160, 48)
 	var big := _crew("hab_big", Vector2(300, 0), 20, 160, 48)
 	var many: Array = []
 	for k in 15:
 		many.append(_item("m%02d" % k, "shiftpod", 34.0, Vector2(2, k)))
-	var res4 := SiteDeployPlanner.assign(many, [small, big], SiteDeploySchedule.ACTION_PACKUP)
-	_check("a 2-person crew takes one project at a time",
-		((res4["assigned"] as Dictionary).get("hab_small", []) as Array).size() == 1)
-	_check("the big crew takes roster / 2, the rest wait",
-		((res4["assigned"] as Dictionary).get("hab_big", []) as Array).size() == 10
-		and (res4["unassigned"] as Array).size() == 4)
-	var small_busy := small.duplicate()
-	small_busy["busy"] = 1
-	var res5 := SiteDeployPlanner.assign(many.slice(0, 2), [small_busy], SiteDeploySchedule.ACTION_PACKUP)
-	_check("a crew already at its cap takes nothing new", (res5["unassigned"] as Array).size() == 2)
+	var pk := SiteDeploySchedule.ACTION_PACKUP
+	var res4 := SiteBuildQueue.release(many, [small, big], {}, SiteBuildQueue.effective_order([], many, pk), pk)
+	_check("a 2-person crew takes none while a big crew can field the job",
+		not (res4["start"] as Dictionary).has("hab_small"))
+	_check("the big crew starts roster / crew, the rest wait",
+		((res4["start"] as Dictionary).get("hab_big", []) as Array).size() == 5
+		and (res4["wait"] as Array).size() == 10)
+	var res5 := SiteBuildQueue.release(many.slice(0, 2), [small], {"hab_small": [many[2]]}, [], pk)
+	_check("a crew with no hands free takes nothing new", (res5["wait"] as Array).size() == 2)
 
 	# ALL HANDS pick: nearest to the items' centroid until the people budget.
 	var crews := [_crew("a", Vector2(0, 0), 100, 0, 0), _crew("b", Vector2(50, 0), 100, 0, 0),
@@ -432,6 +435,39 @@ func _test_planner_assign() -> void:
 	_check("at least one crew even over budget",
 		SiteDeployPlanner.pick_crews(crews, [], 1) == ["a"] and SiteDeployPlanner.pick_crews([], []).is_empty())
 	_check("default budget takes all three", SiteDeployPlanner.pick_crews(crews, []).size() == 3)
+
+
+# ---------------------------------------------------------------------------
+
+## The queue's record and the director's pure halves: build_order round trips
+## (normalised, optional), the move helper in both actions, crew_for, and a
+## replay's trace staying one per project.
+func _test_queue_record() -> void:
+	var rec := SiteDeploySchedule.empty()
+	_check("no build_order key by default", not rec.has("build_order") and SiteDeploySchedule.build_order(rec).is_empty())
+	SiteDeploySchedule.set_build_order(rec, ["b", "a", "b", ""])
+	_check("build_order is de-duplicated", SiteDeploySchedule.build_order(rec) == ["b", "a"])
+	var back := SiteDeploySchedule.normalize(JSON.parse_string(JSON.stringify(rec)))
+	_check("build_order survives a JSON round trip", SiteDeploySchedule.build_order(back) == ["b", "a"])
+	SiteDeploySchedule.set_build_order(rec, [])
+	_check("an empty order drops the key", not rec.has("build_order"))
+	var old := SiteDeploySchedule.normalize({"version": 1, "events": [], "fired": {}})
+	_check("an older record has no order and still loads", SiteDeploySchedule.build_order(old).is_empty())
+
+	var items := [_item("a", "shiftpod", 34.0), _item("b", "shiftpod", 34.0), _item("c", "shiftpod", 34.0)]
+	var shown := SiteBuildQueue.effective_order(["c", "a", "b"], items, SiteDeploySchedule.ACTION_PACKUP)
+	_check("a pack-up shows the saved order reversed", shown == ["b", "a", "c"])
+	var moved := SiteBuildQueue.move(shown, "c", -1)
+	_check("moving up in the pack-up view then storing reverses back",
+		SiteBuildQueue.stored_order(moved, SiteDeploySchedule.ACTION_PACKUP) == ["a", "c", "b"])
+	_check("crew_for a prop is 4, never above the roster",
+		SiteDeployPlanner.crew_for(items[0], 10) == 4 and SiteDeployPlanner.crew_for(items[0], 3) == 3)
+	_check("crew_for a camp is 2",
+		SiteDeployPlanner.crew_for({"kind": "camp", "id": "c1", "label": "Camp", "structures": 10}, 10) == 2)
+	var trace: Array = [[1.0, 0.0]]
+	SiteDeploySchedule.trace_push(trace, 1.1, 0.5)
+	SiteDeploySchedule.trace_push(trace, 1.2, 0.5)
+	_check("a replay trace keeps one entry per progress step", trace.size() == 2)
 
 
 # ---------------------------------------------------------------------------

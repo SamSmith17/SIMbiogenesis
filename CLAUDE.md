@@ -17593,12 +17593,9 @@ duplicated.
   events the clock went back past; moving an event clears its stamp.
 - **`SiteDeployPlanner`** (pure): inventory items (props with a packed spec,
   painted camps) → `pick_crews` (nearest camps to the work until
-  `ALL_HANDS_MAX_PEOPLE` 320) → `assign` (nearest crew with board room: rows
-  + one project slot, at most `project_cap(roster)` = one project per
-  `PEOPLE_PER_PROJECT` 2 people counting what the crew already runs in
-  every run (the director passes `busy`); the rest wait. Before 2026-12-01
-  a 2-person camp took 15 projects while big crews idled. A camp under 4
-  people strikes / pitches with one worker, not a pair) → `rows_for(item, action, roster)`:
+  `ALL_HANDS_MAX_PEOPLE` 320) → `crew_for(item, roster, action)` (the hands a
+  structure takes: `MIN_PIECE_CREW` 4 for a piece-by-piece build, a camp
+  `MIN_CAMP_CREW` 2, never more than the roster) → `rows_for(item, action, roster)`:
   linkage = the rebuild / breakdown rows; pallet rack = unpack → raise
   frames (four) → decks → finish (unpack_prop); any other packable prop =
   lay out → assemble (ghost firming through `set_build_phase`) → finish;
@@ -17661,6 +17658,33 @@ duplicated.
   tick services like an event's. A pack-up near a cargo container (200 m)
   ends with the crate carried to its door (`item.loadout` → the `load_out`
   row; the linkage breakdown rows take the same).
+- **The swarm build queue** (F-041 P2, 2026-12-01; `SiteBuildQueue`,
+  pure). What waits and what starts is one rule, `release(pending, crews,
+  in_progress, order, action)` → {start, wait, next_up}: a crew's free
+  hands = its roster less `crew_for` of what it already has under way (in
+  every run); an item starts on a crew whose roster could field its full
+  crew and whose free hands cover it, in ORDER; one no crew could ever
+  field goes to the biggest crew, its crew clamped; board room still
+  caps; smaller jobs backfill hands a big one cannot use. The order is
+  `effective_order(saved, items, action)`: the record's `build_order`
+  (deploy sense), else `default_order` by category (power, shelter, water, food, other), and a
+  pack-up walks it backwards. It replaced `assign` / `project_cap` (a
+  2-person camp took 15 projects while big crews idled). The director's
+  `_service` calls it every `RETRY_EVERY_H`; `queue_view()`,
+  `move_in_order(id, dir)` (clears the run's retry clock, so the move
+  takes effect at once), `next_up_ids()`; the next item carries a
+  "next" mark in the world (`NextUpMark`). Site Projects → "Build order —
+  N waiting" with up / down per row (`order_up_<id>` / `order_down_<id>`).
+  Selftests `core/population/site_build_queue_selftest.gd`,
+  `site_deploy_selftest`; gate `tools\harness.ps1 -World walton -RunScript
+  res://tools/checks/build_queue_check.gd -Label build_queue -Timeout 2400`
+  (also at 720: kits past the crews' hands, real clicks on "up", the moved
+  item starting first, never over-committed, deploy and pack-up).
+  ⚠ A build site hands its drawn time across a rebuild of its prop through
+  `PalletRackBuildSite._carry` {t, ms, pid}, taken only by a site of the
+  same project within `CARRY_MAX_MS` 30 s. Each finish rebuilds every
+  prop; on a busy site that took 3–6 s, the old 2 s window dropped the
+  hand-over and the finished site jumped to its end with pieces missing.
 - **Build labels** (F-041 P1, 2026-12-01; `BuildLabels`, pure): Settings →
   NPC → "Build labels" Full / % only / Off (`NpcDisplayPrefs.build_labels`,
   default "pct"). % only = a dial over the build site (the % on a dark disc,

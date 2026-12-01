@@ -484,11 +484,64 @@ func _deploy_header() -> Control:
 	return card
 
 
+## The swarm build queue: the structures still waiting as packed kits, in the
+## order the crews will take them, each with up / down buttons (named
+## `order_up_<id>` / `order_down_<id>`). The first is marked "next up".
+func _order_card() -> Control:
+	var sd := _site_deploy()
+	if sd == null:
+		return null
+	var view: Array = sd.queue_view()
+	if view.is_empty():
+		return null
+	var card := PanelContainer.new()
+	card.name = "build_order"
+	card.add_theme_stylebox_override("panel", UITheme.card_style())
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 4)
+	card.add_child(vb)
+	var head := Label.new()
+	head.text = "Build order — %s waiting" % UiText.count(view.size(), "structure")
+	head.tooltip_text = "Crews take these in this order, one structure per free crew of its size. Move one up to build it sooner."
+	head.add_theme_font_size_override("font_size", UITheme.FONT_MD)
+	vb.add_child(head)
+	for i in view.size():
+		var e := view[i] as Dictionary
+		var id := str(e.get("id", ""))
+		var hb := HBoxContainer.new()
+		hb.add_theme_constant_override("separation", 6)
+		var lbl := Label.new()
+		lbl.name = "order_label_%s" % id
+		lbl.text = "%d. %s" % [i + 1, str(e.get("label", id))]
+		if bool(e.get("next_up", false)):
+			lbl.text += "  · next up"
+			lbl.add_theme_color_override("font_color", UITheme.C_OK)
+		lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		lbl.clip_text = true
+		hb.add_child(lbl)
+		for spec in [["order_up_", "up", -1, "Build it sooner"], ["order_down_", "down", 1, "Build it later"]]:
+			var b := Button.new()
+			UITheme.style_button(b)
+			b.name = "%s%s" % [str(spec[0]), id]
+			UiIcons.apply(b, "chevron-%s" % str(spec[1]), str(spec[3]))
+			b.custom_minimum_size = Vector2(28, 28)
+			var dir := int(spec[2])
+			b.disabled = (dir < 0 and i == 0) or (dir > 0 and i == view.size() - 1)
+			b.pressed.connect(func() -> void:
+				sd.move_in_order(id, dir))
+			hb.add_child(b)
+		vb.add_child(hb)
+	return card
+
+
 func _list_signature(rows: Array, crates: Array) -> String:
 	var sd0 := _site_deploy()
 	var sig := "lab:%s|%d|%.2f|%s;dep:%s;" % [_lab_sig, _lab_rows.size(), _lab_progress,
 		str(_lab != null and is_instance_valid(_lab) and _lab.is_running()),
 		str(sd0.status().get("line", "")) if sd0 != null else ""]
+	if sd0 != null:
+		for e in sd0.queue_view():
+			sig += "q:%s%s;" % [str((e as Dictionary).get("id", "")), "*" if bool((e as Dictionary).get("next_up", false)) else ""]
 	for c in crates:
 		sig += "crate:%s;" % str((c as Dictionary).get("id", ""))
 	for row in rows:
@@ -535,6 +588,9 @@ func _refresh() -> void:
 	var header := _deploy_header()
 	if header != null:
 		_list.add_child(header)
+	var order_card := _order_card()
+	if order_card != null:
+		_list.add_child(order_card)
 	for c in crates:
 		_list.add_child(_rebuild_row(c as Dictionary))
 	_empty_lbl.visible = rows.is_empty() and crates.is_empty() and header == null

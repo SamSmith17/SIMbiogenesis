@@ -12,7 +12,10 @@ extends RefCounted
 ##     fired:  { event_id: {at: abs_h fired, projects: [{iid, pid, item,
 ##               trace: [[h, frac], …], done_h}], items: [{kind, id}],
 ##               pending: int, before: {item id: snapshot},
-##               after: {item id: snapshot}, done_h} } }
+##               after: {item id: snapshot}, done_h, next_up: item id} },
+##     build_order: [item ids] }   (optional: the player's site build order,
+##       in DEPLOY sense; a pack-up reads it reversed. Missing = the default
+##       order by category, SiteBuildQueue.default_order.)
 ##
 ## Two kinds of event:
 ##   - CREW events (deploy / packup) FIRE once when the clock crosses `at_h`
@@ -77,6 +80,9 @@ static func normalize(raw: Variant) -> Dictionary:
 		(out["events"] as Array).append({"id": id, "action": action, "at_h": at})
 		var n := int(id.trim_prefix("ev_"))
 		out["next_id"] = maxi(int(out["next_id"]), n + 1)
+	var bo := clean_order(d.get("build_order", []))
+	if not bo.is_empty():
+		out["build_order"] = bo
 	# The one-structure queue (SiteDeployDirector.queue_item) rides the file
 	# under `manual`, shaped like an event's stamp.
 	if d.get("manual", null) is Dictionary and not (d["manual"] as Dictionary).is_empty():
@@ -87,6 +93,29 @@ static func normalize(raw: Variant) -> Dictionary:
 			if (fired as Dictionary)[k] is Dictionary and event(out, str(k)).size() > 0:
 				(out["fired"] as Dictionary)[str(k)] = ((fired as Dictionary)[k] as Dictionary).duplicate(true)
 	return out
+
+
+## The saved site build order (deploy sense), item ids, de-duplicated.
+static func clean_order(raw: Variant) -> Array:
+	var out: Array = []
+	if raw is Array:
+		for v in raw:
+			var id := str(v)
+			if not id.is_empty() and not out.has(id):
+				out.append(id)
+	return out
+
+
+static func build_order(rec: Dictionary) -> Array:
+	return clean_order(rec.get("build_order", []))
+
+
+static func set_build_order(rec: Dictionary, ids: Array) -> void:
+	var o := clean_order(ids)
+	if o.is_empty():
+		rec.erase("build_order")
+	else:
+		rec["build_order"] = o
 
 
 static func is_empty(rec: Dictionary) -> bool:

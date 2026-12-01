@@ -23,7 +23,8 @@ extends RefCounted
 ##   fired[id] = {at, crews: [iid], items: [{kind, id}],
 ##                pending: [item], projects: [{iid, pid, item, trace, done_h}],
 ##                before: {id: snapshot}, after: {id: snapshot},
-##                done: bool, done_h, replaying: bool, auto_leave: event id}
+##                done: bool, done_h, replaying: bool, auto_leave: event id,
+##                next_up: item id (the kit the swarm queue starts next)}
 ## An item is the planner's record ({kind: prop|camp, id, label, pos, …}).
 
 signal changed()
@@ -37,7 +38,7 @@ const TOAST_KEY := "site_deploy"
 ## next one. Assignment is retried every tick while anything is pending.
 const RETRY_EVERY_H := 0.05
 ## The fewest lanes a scheduled structure build plans for (carry in pairs).
-const MIN_PIECE_CREW := 4
+const MIN_PIECE_CREW := SiteDeployPlanner.MIN_PIECE_CREW
 ## The door of the nearest cargo container / vehicle bay within this reach
 ## of a packed crate is where a pack-up carries it.
 const LOADOUT_REACH_M := 200.0
@@ -152,6 +153,7 @@ func _tick(main: Node, bridge, abs_h: float) -> void:
 	_settle_afters(abs_h)
 	_replay(abs_h)
 	_service(abs_h)
+	NextUpMark.sync(_main, next_up_ids())
 	_keep_drives_scheduled()
 	if _dirty:
 		_save()
@@ -509,14 +511,8 @@ static func replay_superseded(rec: Dictionary, ev_id: String, abs_h: float) -> b
 ## stamp alike.
 func _service(abs_h: float) -> void:
 	var crews_all: Array = []
-	var runs: Array = []   # [[action, info, event id ("" = manual)]]
-	for ev in events():
-		var info0 := SiteDeploySchedule.fired_info(_rec, str((ev as Dictionary).get("id", "")))
-		if not info0.is_empty() and not bool(info0.get("done", false)):
-			runs.append([str((ev as Dictionary).get("action", "")), info0, str((ev as Dictionary).get("id", ""))])
+	var runs: Array = _collect_runs()   # [[action, info, event id ("" = manual)]]
 	var manual: Dictionary = _rec.get("manual", {})
-	if not manual.is_empty() and not bool(manual.get("done", false)):
-		runs.append([str(manual.get("action", SiteDeploySchedule.ACTION_DEPLOY)), manual, ""])
 	for run in runs:
 		var action := str(run[0])
 		var info: Dictionary = run[1]
@@ -538,22 +534,24 @@ func _service(abs_h: float) -> void:
 					_toast(I18n.f("{action} — {picked} on it now", {"action": SiteDeploySchedule.action_label(action), "picked": UiText.count(picked.size(), "camp")}), Vector2.INF)
 			var mine: Array = []
 			var pinned: Array = info.get("crews", [])
-			var busy := _busy_by_crew(runs)
+			var in_progress := _in_progress_by_crew(runs)
 			for c in crews_all:
 				if pinned.has(str((c as Dictionary).get("iid", ""))) and bool((c as Dictionary).get("board", false)):
-					var cc := (c as Dictionary).duplicate()
-					cc["busy"] = int(busy.get(str(cc.get("iid", "")), 0))
-					mine.append(cc)
+					mine.append(c)
 			if not mine.is_empty():
-				var res := SiteDeployPlanner.assign(pending, mine, action)
-				var left: Array = res.get("unassigned", [])
-				var assigned: Dictionary = res.get("assigned", {})
-				for iid in assigned:
+				# The swarm build queue (SiteBuildQueue): each crew starts
+				# structures while it has free hands for their crews, in the
+				# site build order; the rest wait as packed kits.
+				var order := SiteBuildQueue.effective_order(SiteDeploySchedule.build_order(_rec), pending, action)
+				var res := SiteBuildQueue.release(pending, mine, in_progress, order, action)
+				var left: Array = (res.get("wait", []) as Array).duplicate()
+				var started: Dictionary = res.get("start", {})
+				for iid in started:
 					var roster := 4
 					for c in mine:
 						if str((c as Dictionary).get("iid", "")) == str(iid):
 							roster = int((c as Dictionary).get("roster", 4))
-					for it in assigned[iid]:
+					for it in started[iid]:
 						var pid := _create_project(str(iid), it as Dictionary, action, roster)
 						if pid.is_empty():
 							left.append(it)
@@ -561,6 +559,10 @@ func _service(abs_h: float) -> void:
 							(info["projects"] as Array).append({"iid": str(iid), "pid": pid, "item": it,
 								"trace": [[abs_h, 0.0]]})
 				info["pending"] = left
+				var nxt := str(res.get("next_up", ""))
+				if nxt.is_empty() and not left.is_empty():
+					nxt = str((left[0] as Dictionary).get("id", ""))
+				info["next_up"] = nxt
 				_dirty = true
 		# Camps pitch / strike with the crew's labour; props follow their
 		# own phases. Every project's progress is traced for the replay.
@@ -616,9 +618,24 @@ func _service(abs_h: float) -> void:
 			_complete(info, action, ev_id, abs_h, is_same(info, manual))
 
 
-## Projects each crew has running now, over every run (deploy, pack-up,
-## the manual stamp), so a crew's project cap counts all its work.
-func _busy_by_crew(runs: Array) -> Dictionary:
+## The runs that are working: [[action, stamp, event id ("" = the manual
+## one-structure stamp)]].
+func _collect_runs() -> Array:
+	var runs: Array = []
+	for ev in events():
+		var info0 := SiteDeploySchedule.fired_info(_rec, str((ev as Dictionary).get("id", "")))
+		if not info0.is_empty() and not bool(info0.get("done", false)):
+			runs.append([str((ev as Dictionary).get("action", "")), info0, str((ev as Dictionary).get("id", ""))])
+	var manual: Dictionary = _rec.get("manual", {})
+	if not manual.is_empty() and not bool(manual.get("done", false)):
+		runs.append([str(manual.get("action", SiteDeploySchedule.ACTION_DEPLOY)), manual, ""])
+	return runs
+
+
+## The structures each crew has in progress now, over every run (deploy,
+## pack-up, the manual stamp), so a crew's free hands count all its work:
+## {crew iid: [item, ...]}.
+func _in_progress_by_crew(runs: Array) -> Dictionary:
 	var out := {}
 	for run in runs:
 		for p in ((run as Array)[1] as Dictionary).get("projects", []):
@@ -627,7 +644,94 @@ func _busy_by_crew(runs: Array) -> Dictionary:
 				continue
 			if _project_state(pd) == "active":
 				var iid := str(pd.get("iid", ""))
-				out[iid] = int(out.get(iid, 0)) + 1
+				if not out.has(iid):
+					out[iid] = []
+				(out[iid] as Array).append(pd.get("item", {}))
+	return out
+
+
+## The waiting structures in the order they will start, per run:
+## [{id, label, action, next_up, category}]. What the Site Projects panel
+## lists as the build order.
+func queue_view() -> Array:
+	bind(_main)
+	var out: Array = []
+	for run in _collect_runs():
+		var action := str(run[0])
+		var info: Dictionary = run[1]
+		var pending: Array = info.get("pending", [])
+		if pending.is_empty():
+			continue
+		var order := SiteBuildQueue.effective_order(SiteDeploySchedule.build_order(_rec), pending, action)
+		var by_id: Dictionary = {}
+		for it in pending:
+			by_id[str((it as Dictionary).get("id", ""))] = it
+		var nxt := str(info.get("next_up", ""))
+		var first := true
+		for id in order:
+			var item: Dictionary = by_id.get(str(id), {})
+			if item.is_empty():
+				continue
+			out.append({"id": str(id), "label": str(item.get("label", id)), "action": action,
+				"next_up": str(id) == nxt or (nxt.is_empty() and first),
+				"category": SiteBuildQueue.category_of(item)})
+			first = false
+	return out
+
+
+## Move a waiting structure up (-1) or down (+1) the build order. The order
+## it was shown in (a pack-up's is reversed) is moved and saved back in
+## deploy sense. Returns false when it is not waiting or cannot move.
+func move_in_order(id: String, dir: int) -> bool:
+	bind(_main)
+	for run in _collect_runs():
+		var action := str(run[0])
+		var info: Dictionary = run[1]
+		var pending: Array = info.get("pending", [])
+		var found := false
+		for it in pending:
+			if str((it as Dictionary).get("id", "")) == id:
+				found = true
+		if not found:
+			continue
+		var shown := SiteBuildQueue.effective_order(SiteDeploySchedule.build_order(_rec), pending, action)
+		var moved := SiteBuildQueue.move(shown, id, dir)
+		if moved == shown:
+			return false
+		SiteDeploySchedule.set_build_order(_rec, SiteBuildQueue.stored_order(moved, action))
+		# The next start follows at once; the tick hands it out.
+		info.erase("retry_h")
+		info["next_up"] = _first_waiting(moved, pending)
+		_dirty = true
+		_save()
+		changed.emit()
+		return true
+	return false
+
+
+static func _first_waiting(order: Array, pending: Array) -> String:
+	var have: Dictionary = {}
+	for it in pending:
+		have[str((it as Dictionary).get("id", ""))] = true
+	for id in order:
+		if have.has(str(id)):
+			return str(id)
+	return ""
+
+
+## The ids of the kits that are next up in any active run (the world's
+## "next" mark reads these).
+func next_up_ids() -> Array:
+	var out: Array = []
+	for run in _collect_runs():
+		var info: Dictionary = run[1]
+		var nxt := str(info.get("next_up", ""))
+		if nxt.is_empty() or out.has(nxt):
+			continue
+		for it in info.get("pending", []):
+			if str((it as Dictionary).get("id", "")) == nxt:
+				out.append(nxt)
+				break
 	return out
 
 
@@ -1429,9 +1533,19 @@ func queue_item(kind: String, id: String, action: String, opts: Dictionary = {})
 	for c in crews_all:
 		if picked.has(str((c as Dictionary).get("iid", ""))) and bool((c as Dictionary).get("board", false)):
 			ready.append(c)
-	var res := SiteDeployPlanner.assign([item], ready, action)
-	var assigned: Dictionary = res.get("assigned", {})
-	for iid in assigned:
+	# The item joins the site build order (a deploy takes new kits last, a
+	# pack-up first) and goes through the same queue as an event's items.
+	var saved := SiteDeploySchedule.build_order(_rec)
+	if not saved.has(id):
+		if action == SiteDeploySchedule.ACTION_PACKUP:
+			saved.insert(0, id)
+		else:
+			saved.append(id)
+		SiteDeploySchedule.set_build_order(_rec, saved)
+	var order := SiteBuildQueue.effective_order(SiteDeploySchedule.build_order(_rec), [item], action)
+	var rel := SiteBuildQueue.release([item], ready, _in_progress_by_crew(_collect_runs()), order, action)
+	var started: Dictionary = rel.get("start", {})
+	for iid in started:
 		var roster := 4
 		for c in ready:
 			if str((c as Dictionary).get("iid", "")) == str(iid):

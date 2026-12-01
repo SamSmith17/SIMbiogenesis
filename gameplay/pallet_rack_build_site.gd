@@ -87,9 +87,11 @@ const PHASE_SPREAD_S := 0.731
 static var _plan_cache: Dictionary = {}
 ## Pieces cut for a preview with no running site, keyed by the look.
 static var _preview_units: Dictionary = {}
-## prop id -> {t, ms}: the drawn build time of a site whose prop was rebuilt
+## prop id -> {t, ms, pid}: the drawn build time of a site whose prop was rebuilt
 ## under it, picked up by the site of the rebuilt prop.
 static var _carry: Dictionary = {}
+## How long a drawn build is handed across a rebuild of its prop (real ms).
+const CARRY_MAX_MS := 30000
 
 var _prop: PlacedProp = null
 var _model: Node3D = null
@@ -459,9 +461,14 @@ func _ready() -> void:
 		_poll_status()
 		# The prop was just rebuilt under a running site (a chore effect, the
 		# finish unpacking it): pick up the drawn build where it was.
+		# Keyed on the run's project as well as the prop: a rebuild of every
+		# prop on a busy site (each finish rebuilds them all) can take several
+		# seconds, and a 2 s window then dropped the hand-over, so the
+		# finished site jumped to its end before the last pieces went on.
 		var c: Dictionary = _carry.get(_prop.prop_id, {})
 		_carry.erase(_prop.prop_id)
-		if not c.is_empty() and Time.get_ticks_msec() - int(c["ms"]) < 2000:
+		var same_run := str(c.get("pid", "")) == str(_run.get("project_id", ""))
+		if not c.is_empty() and same_run and Time.get_ticks_msec() - int(c["ms"]) < CARRY_MAX_MS:
 			_carried = true
 			_t_seeded = true
 			_t_disp = float(c["t"])
@@ -896,7 +903,8 @@ func _update(delta: float) -> void:
 	# Written every frame, not on exit: a rebuilt prop's old site leaves the
 	# tree at the END of the frame, after the new site has started.
 	if _labour and _prop != null:
-		_carry[_prop.prop_id] = {"t": _t_disp, "ms": Time.get_ticks_msec()}
+		_carry[_prop.prop_id] = {"t": _t_disp, "ms": Time.get_ticks_msec(),
+			"pid": str(_run.get("project_id", ""))}
 	# A Linkage rehearsal past its last piece: the real structure, opening.
 	var unfolding := _tail_s > 0.0 and t > mk
 	if _tail_s > 0.0:
