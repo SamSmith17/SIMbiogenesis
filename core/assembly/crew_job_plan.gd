@@ -303,6 +303,4 @@ static func _cp(id: int, jobs: Array, memo: Dictionary) -> float:
 
 
 static func summary(tl: Dictionary) -> String:
-	return "%d jobs, crew %d, %s, %s of work" % [(tl.get("jobs", []) as Array).size(), int(tl.get("crew", 0)),
-		UiText.duration(float(tl.get("makespan", 0.0)) / 3600.0),
-		UiText.duration(float(tl.get("person_s", 0.0)) / 3600.0)]
+	return I18n.f("{jobs} jobs, crew {crew}, {makespan}, {person_s} of work", {"jobs": "%d" % ((tl.get("jobs", []) as Array).size()), "crew": "%d" % (int(tl.get("crew", 0))), "makespan": UiText.duration(float(tl.get("makespan", 0.0)) / 3600.0), "person_s": UiText.duration(float(tl.get("person_s", 0.0)) / 3600.0)})

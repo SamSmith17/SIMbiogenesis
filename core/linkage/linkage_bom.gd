@@ -97,7 +97,7 @@ static func structure_copies(p: LinkageParams) -> Dictionary:
 	var linear := p.array_count if p.orientation == "vertical" and p.array_count > 1 else 1
 	var total := radial * linear
 	return {"radial": radial, "linear": linear, "total": total,
-		"label": "1 structure" if total == 1 else "%d structures" % total}
+		"label": "1 structure" if total == 1 else I18n.f("{total} structures", {"total": "%d" % total})}
 
 
 static func _per_structure_view(one: Dictionary) -> Dictionary:
@@ -205,9 +205,7 @@ static func _compute_one(p: LinkageParams, linear: int) -> Dictionary:
 		var panel_mass := panel_mass_kg(sec) * panels.size()
 		mass["panels_kg"] = panel_mass
 		power_items.append(_line(panels.size(),
-			"Solar Panels (%dW — %s x %s)" % [
-				int(round(float(sec["rated_watts"]))),
-				_dim(float(sec["panel_length"])), _dim(float(sec["panel_width"]))],
+			I18n.f("Solar Panels ({rated_watts}W — {panel_length} x {panel_width})", {"rated_watts": "%d" % (int(round(float(sec["rated_watts"])))), "panel_length": _dim(float(sec["panel_length"])), "panel_width": _dim(float(sec["panel_width"]))}),
 			float(p.costs["solar_panel"]), panel_mass_kg(sec), "power", "solar_panel"))
 	mass["total_kg"] = mass["structure_kg"] + mass["panels_kg"]
 
@@ -344,7 +342,7 @@ static func _add_beam_items(p: LinkageParams, c: Dictionary, items: Array, mass:
 	var h_unit := h_beam_unit_cost(p)
 	var h_mass := beam_mass_kg(p.h_beam_w, p.h_beam_t, p.h_length_ft)
 	items.append(_line(h_qty,
-		"H-Beams (%s)" % format_beam_spec(p.h_length_ft, p.h_beam_w, p.h_beam_t),
+		I18n.f("H-Beams ({h_beam_t})", {"h_beam_t": format_beam_spec(p.h_length_ft, p.h_beam_w, p.h_beam_t)}),
 		h_unit, h_mass, "structure", "h_beam"))
 	mass["h_beams_kg"] = h_qty * h_mass
 
@@ -352,7 +350,7 @@ static func _add_beam_items(p: LinkageParams, c: Dictionary, items: Array, mass:
 		var v_unit := v_beam_unit_cost(p, p.v_beam_w, p.v_beam_t)
 		var v_mass := beam_mass_kg(p.v_beam_w, p.v_beam_t, p.v_length_ft)
 		items.append(_line(int(c["v_beams"]),
-			"V-Beams (%s)" % format_beam_spec(p.v_length_ft, p.v_beam_w, p.v_beam_t),
+			I18n.f("V-Beams ({v_beam_t})", {"v_beam_t": format_beam_spec(p.v_length_ft, p.v_beam_w, p.v_beam_t)}),
 			v_unit, v_mass, "structure", "v_beam"))
 		mass["v_beams_kg"] = int(c["v_beams"]) * v_mass
 		return
@@ -361,10 +359,10 @@ static func _add_beam_items(p: LinkageParams, c: Dictionary, items: Array, mass:
 	var in_mass := beam_mass_kg(p.v_beam_inner_w, p.v_beam_inner_t, p.v_length_ft)
 	var out_mass := beam_mass_kg(p.v_beam_outer_w, p.v_beam_outer_t, p.v_length_ft)
 	items.append(_line(int(c["v_beams_inner"]),
-		"V-Inner Beams (%s)" % format_beam_spec(p.v_length_ft, p.v_beam_inner_w, p.v_beam_inner_t),
+		I18n.f("V-Inner Beams ({v_beam_inner_t})", {"v_beam_inner_t": format_beam_spec(p.v_length_ft, p.v_beam_inner_w, p.v_beam_inner_t)}),
 		in_unit, in_mass, "structure", "v_beam_inner"))
 	items.append(_line(int(c["v_beams_outer"]),
-		"V-Outer Beams (%s)" % format_beam_spec(p.v_length_ft, p.v_beam_outer_w, p.v_beam_outer_t),
+		I18n.f("V-Outer Beams ({v_beam_outer_t})", {"v_beam_outer_t": format_beam_spec(p.v_length_ft, p.v_beam_outer_w, p.v_beam_outer_t)}),
 		out_unit, out_mass, "structure", "v_beam_outer"))
 	mass["v_beams_kg"] = int(c["v_beams_inner"]) * in_mass + int(c["v_beams_outer"]) * out_mass
 
@@ -383,16 +381,16 @@ static func _add_bolt_items(p: LinkageParams, c: Dictionary, items: Array, mass:
 	var total := 0.0
 	if bool(c["split_bolts"]):
 		var inner := _line(int(c["bolts_v_inner"]),
-			"Inner Bolts %s" % format_bolt_spec(dia, p.v_bolt_inner_length),
+			I18n.f("Inner Bolts {v_bolt_inner_length}", {"v_bolt_inner_length": format_bolt_spec(dia, p.v_bolt_inner_length)}),
 			float(p.costs["bolt_v_inner"]), bolt_mass_kg(dia, p.v_bolt_inner_length),
 			"structure", "bolt_v_inner")
 		var outer := _line(int(c["bolts_v_outer"]),
-			"Outer Bolts %s" % format_bolt_spec(dia, p.v_bolt_outer_length),
+			I18n.f("Outer Bolts {v_bolt_outer_length}", {"v_bolt_outer_length": format_bolt_spec(dia, p.v_bolt_outer_length)}),
 			float(p.costs["bolt_v_outer"]), bolt_mass_kg(dia, p.v_bolt_outer_length),
 			"structure", "bolt_v_outer")
 		# The centre bolt spans the whole stack, so it is priced as an inner.
 		var center := _line(int(c["bolts_v_center"]),
-			"Center Bolts %s" % format_bolt_spec(dia, p.v_bolt_length),
+			I18n.f("Center Bolts {v_bolt_length}", {"v_bolt_length": format_bolt_spec(dia, p.v_bolt_length)}),
 			float(p.costs["bolt_v_inner"]), bolt_mass_kg(dia, p.v_bolt_length),
 			"structure", "bolt_v_center")
 		items.append(inner)
@@ -402,17 +400,17 @@ static func _add_bolt_items(p: LinkageParams, c: Dictionary, items: Array, mass:
 			+ float(center["total_mass_kg"])
 	else:
 		var v := _line(int(c["bolts_v_total"]),
-			"V-Stack Bolts %s" % format_bolt_spec(dia, p.v_bolt_length),
+			I18n.f("V-Stack Bolts {v_bolt_length}", {"v_bolt_length": format_bolt_spec(dia, p.v_bolt_length)}),
 			float(p.costs["bolt_v_inner"]), bolt_mass_kg(dia, p.v_bolt_length),
 			"structure", "bolt_v")
 		items.append(v)
 		total += float(v["total_mass_kg"])
 	var hc := _line(int(c["bolts_h_center"]),
-		"H-Center Bolts %s" % format_bolt_spec(dia, p.h_bolt_length),
+		I18n.f("H-Center Bolts {h_bolt_length}", {"h_bolt_length": format_bolt_spec(dia, p.h_bolt_length)}),
 		float(p.costs["bolt_h"]), bolt_mass_kg(dia, p.h_bolt_length),
 		"structure", "bolt_h_center")
 	var hp := _line(int(c["bolts_h_pivot"]),
-		"H-Pivot Bolts %s" % format_bolt_spec(dia, p.h_pivot_bolt_length),
+		I18n.f("H-Pivot Bolts {h_pivot_bolt_length}", {"h_pivot_bolt_length": format_bolt_spec(dia, p.h_pivot_bolt_length)}),
 		float(p.costs["bolt_h_pivot"]), bolt_mass_kg(dia, p.h_pivot_bolt_length),
 		"structure", "bolt_h_pivot")
 	items.append(hc)
@@ -425,8 +423,7 @@ static func _add_washer_items(p: LinkageParams, c: Dictionary, items: Array, mas
 	var vt := washer_thickness(p, true)
 	if int(c["washers_v"]) > 0:
 		var v := _line(int(c["washers_v"]),
-			"V-Stack Washers (ID:%s OD:%s T:%s)" % [
-				_dim(float(p.washers["v_id"])), _dim(float(p.washers["v_od"])), _dim(vt)],
+			I18n.f("V-Stack Washers (ID:{v_id} OD:{v_od} T:{vt})", {"v_id": _dim(float(p.washers["v_id"])), "v_od": _dim(float(p.washers["v_od"])), "vt": _dim(vt)}),
 			float(p.costs["washer_v"]),
 			washer_mass_kg(float(p.washers["v_id"]), float(p.washers["v_od"]), vt),
 			"structure", "washer_v")
@@ -435,8 +432,7 @@ static func _add_washer_items(p: LinkageParams, c: Dictionary, items: Array, mas
 	var ht := washer_thickness(p, false)
 	if int(c["washers_h"]) > 0:
 		var h := _line(int(c["washers_h"]),
-			"H-Stack Washers (ID:%s OD:%s T:%s)" % [
-				_dim(float(p.washers["h_id"])), _dim(float(p.washers["h_od"])), _dim(ht)],
+			I18n.f("H-Stack Washers (ID:{h_id} OD:{h_od} T:{ht})", {"h_id": _dim(float(p.washers["h_id"])), "h_od": _dim(float(p.washers["h_od"])), "ht": _dim(ht)}),
 			float(p.costs["washer_h"]),
 			washer_mass_kg(float(p.washers["h_id"]), float(p.washers["h_od"]), ht),
 			"structure", "washer_h")
@@ -486,7 +482,7 @@ static func support_contribution(p: LinkageParams) -> Dictionary:
 	var rw := float(cfg["width"])
 	var rt := float(cfg["thickness"])
 	var rad_mass := beam_mass_kg(rw, rt, rad_ft)
-	items.append(_line(n, "Radial Support Beams (%s)" % format_beam_spec(rad_ft, rw, rt),
+	items.append(_line(n, I18n.f("Radial Support Beams ({rt})", {"rt": format_beam_spec(rad_ft, rw, rt)}),
 		h_beam_unit_cost(p), rad_mass, "structure", "support_radial"))
 	mass += n * rad_mass
 
@@ -498,7 +494,7 @@ static func support_contribution(p: LinkageParams) -> Dictionary:
 		var pt := float(cfg["parallel_thickness"])
 		var rcp_mass := beam_mass_kg(pw, pt, rcp_ft)
 		items.append(_line(rcp_count,
-			"Reciprocal Support Beams (%s)" % format_beam_spec(rcp_ft, pw, pt),
+			I18n.f("Reciprocal Support Beams ({pt})", {"pt": format_beam_spec(rcp_ft, pw, pt)}),
 			v_beam_unit_cost(p, pw, pt), rcp_mass, "structure", "support_rcp"))
 		mass += rcp_count * rcp_mass
 
@@ -889,8 +885,8 @@ static func format_bolt_spec(diameter_in: float, length_in: float) -> String:
 ## Mass for display. Metric is canonical; lb is the convenience conversion.
 static func fmt_mass(kg: float, metric: bool = true) -> String:
 	if metric:
-		return "%s kg" % String.num(kg, 1)
-	return "%s lbs" % String.num(kg * LB_PER_KG, 1)
+		return I18n.f("{kg} kg", {"kg": String.num(kg, 1)})
+	return I18n.f("{lb_per_kg} lbs", {"lb_per_kg": String.num(kg * LB_PER_KG, 1)})
 
 
 ## Spreadsheet export (`build-guide.js:exportBOMcsv` :2504).

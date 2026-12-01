@@ -72,7 +72,7 @@ func _refresh() -> void:
 			"icon": icon,
 			"label": str(forced.get("label", "")),
 			"severity": "%.2f" % (float(forced.get("severity", 0.0))),
-			"remain": ("ends in %.1f h" % remain) if remain > 0.0 else "ending",
+			"remain": (I18n.f("ends in {remain} h", {"remain": "%.1f" % remain})) if remain > 0.0 else "ending",
 		})
 		_forced_showing = true
 		_chip.visible = true

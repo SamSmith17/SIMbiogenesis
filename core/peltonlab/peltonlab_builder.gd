@@ -283,7 +283,7 @@ func _shaft(sts: Dictionary, d: Dictionary) -> void:
 		var kx0 := float(ro["x_flange0_mm"]) * 0.001
 		var kx1 := float(ro["x_boss1_mm"]) * 0.001
 		GantryLabDetail.box_ab(_st(sts, "steel"), Vector3(kx0, r * 0.75, -r * 0.25), Vector3(kx1, r * 1.15, r * 0.25))
-	_pick("Shaft (Ø %.0f mm)" % float(sh["d_mm"]), AABB(Vector3(x0, -r, -r), Vector3(x1 - x0, 2.0 * r, 2.0 * r)))
+	_pick(I18n.f("Shaft (Ø {d_mm} mm)", {"d_mm": "%.0f" % float(sh["d_mm"])}), AABB(Vector3(x0, -r, -r), Vector3(x1 - x0, 2.0 * r, 2.0 * r)))
 
 
 func _drive(ssts: Dictionary, gsts: Dictionary, static_sts: Dictionary, d: Dictionary) -> void:
@@ -310,7 +310,7 @@ func _drive(ssts: Dictionary, gsts: Dictionary, static_sts: Dictionary, d: Dicti
 				_ring_x_at(_st(ssts, "alu"), cx0, cx0 + clen, shaft_r, cr, 0, 0, 24)
 			_at(Transform3D.IDENTITY)
 			GantryLabDetail.cyl(_st(gsts, "chrome"), Vector3(cx0 + clen * 0.6 - face, 0, 0), Vector3(0.005, 0, 0), gshaft_r, 12)
-			_pick("Coupler (%s)" % str(c["size"]), AABB(Vector3(cx0, -cr, -cr), Vector3(clen, 2.0 * cr, 2.0 * cr)))
+			_pick(I18n.f("Coupler ({size})", {"size": str(c["size"])}), AABB(Vector3(cx0, -cr, -cr), Vector3(clen, 2.0 * cr, 2.0 * cr)))
 		"vbelt", "timing", "gear":
 			var t := str(dv["type"])
 			var xp := float(dv["x_pulley_mm"]) * mm
@@ -452,7 +452,7 @@ func _bearings(sts: Dictionary, d: Dictionary) -> void:
 			_ring_x(_st(sts, "cast"), x - fa * 0.5, x + fa * 0.5, shaft_r + 0.004, fb * 0.95, 28)
 			for sy in [-1.0, 1.0]:
 				_bolt_x(sts, x - fa * 0.5 - 0.004, x - fa * 0.5 + 0.012, 0.0, sy * float(br["fJ"]) * 0.5 * mm, PeltonLabParts.bolt("m10"))
-			_pick("Flange bearing %s" % str(br["flange"]), AABB(Vector3(x - fa * 0.5, -fb, -fl * 0.5), Vector3(fa, 2.0 * fb, fl)))
+			_pick(I18n.f("Flange bearing {flange}", {"flange": str(br["flange"])}), AABB(Vector3(x - fa * 0.5, -fb, -fl * 0.5), Vector3(fa, 2.0 * fb, fl)))
 		else:
 			var h := float(br["H"]) * mm
 			var ht := float(br["Ht"]) * mm
@@ -468,7 +468,7 @@ func _bearings(sts: Dictionary, d: Dictionary) -> void:
 				_at(Transform3D.IDENTITY)
 				GantryLabDetail.cyl(_st(sts, "chrome"), Vector3(x, -h - 0.004, sz * float(br["J"]) * 0.5 * mm),
 					Vector3(x, -h + 0.026, sz * float(br["J"]) * 0.5 * mm), 0.006, 6)
-			_pick("Pillow block %s" % str(br["pillow"]), AABB(Vector3(x - a * 0.5, -h, -l * 0.5), Vector3(a, ht, l)))
+			_pick(I18n.f("Pillow block {pillow}", {"pillow": str(br["pillow"])}), AABB(Vector3(x - a * 0.5, -h, -l * 0.5), Vector3(a, ht, l)))
 
 
 func _generator(sts: Dictionary, d: Dictionary) -> void:
@@ -524,7 +524,7 @@ func _nozzles(sts: Dictionary, d: Dictionary) -> void:
 		GantryLabDetail.box(_st(sts, "red"), inlet - dir * 0.085, Vector3.ONE * pipe_r * 1.6)
 		var lo := Vector3(minf(inlet.x, mouth.x), minf(inlet.y, mouth.y), minf(inlet.z, mouth.z)) - Vector3.ONE * pipe_r
 		var hi := Vector3(maxf(inlet.x, mouth.x), maxf(inlet.y, mouth.y), maxf(inlet.z, mouth.z)) + Vector3.ONE * pipe_r
-		_pick("Nozzle (%.0f mm jet)" % float(j["d_mm"]), AABB(lo, hi - lo))
+		_pick(I18n.f("Nozzle ({d_mm} mm jet)", {"d_mm": "%.0f" % float(j["d_mm"])}), AABB(lo, hi - lo))
 
 
 func _base(sts: Dictionary, d: Dictionary) -> void:

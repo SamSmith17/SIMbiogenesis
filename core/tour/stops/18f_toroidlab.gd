@@ -7,6 +7,7 @@ extends TourStop
 
 func _init() -> void:
 	id = "toroidlab"
+	added = "2026-10-26"
 	title = "Toroid designer"
 	chapter = "Build"
 	summary = "Design bent-tube toroids on pipe fittings: size, ribs, rings, bracing and tension lines, a pleated correx canopy and a ring of solar panels; get the cut list with every bend, bend templates and the canopy's cut sheets."
@@ -59,6 +60,7 @@ func run(ctx: TourContext) -> void:
 	ui.call("load_builtin", "braced_toroid")
 	ctx.caption("Tension lines and tube braces between any two rings", 2.0)
 	await ctx.wait(1.5)
+	await ctx.sweep_presets(["small_emt", "big_shade", "bare_frame", "overview_toroid"], func(pid: String) -> void: ui.call("load_builtin", pid), 1.3)
 	await ctx.hero()
 	await ctx.wait(1.0)
 

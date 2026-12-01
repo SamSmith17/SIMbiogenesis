@@ -120,6 +120,9 @@ const CURATED_MODELS := {
 	# 5 x 3.4 m shade, packed into crates (~180 kg, an estimate).
 	"camp_kitchen": {"w_m": 2.0, "d_m": 1.0, "h_m": 1.0, "mass_kg": 180.0,
 		"form": "crate", "source": "estimated"},
+	# A dining table and chairs, or a washer and dryer, packed as crates.
+	"space_room": {"w_m": 1.6, "d_m": 0.9, "h_m": 0.8, "mass_kg": 80.0,
+		"form": "crate", "source": "estimated"},
 	# Firepit: a 1.1 m steel ring, ~35 kg, ships as itself (logs not included).
 	"firepit": {"w_m": 1.12, "d_m": 1.12, "h_m": 0.38, "mass_kg": 35.0,
 		"form": "crate", "source": "estimated"},
@@ -165,6 +168,16 @@ const DYNAMIC_MODELS := {
 	# A Controller Lab unit: one box the size of the unit (CtrlDesign.packed_spec
 	# from the record's controller_spec); this is the fallback.
 	"ctrllab_unit": {"w_m": 0.4, "d_m": 0.25, "h_m": 0.55, "mass_kg": 12.0,
+		"form": "crate", "this_side_up": true, "source": "estimated"},
+	# Network Designer gear: sized from the catalog row (NetPlace.packed_spec,
+	# from the record); these are the fallbacks.
+	"netlab_device": {"w_m": 0.3, "d_m": 0.2, "h_m": 0.1, "mass_kg": 1.0,
+		"form": "crate", "source": "estimated"},
+	"netlab_cabinet": {"w_m": 0.55, "d_m": 0.35, "h_m": 0.5, "mass_kg": 8.0,
+		"form": "crate", "this_side_up": true, "source": "estimated"},
+	# A Display Lab screen or projector in its carton (DisplayBuilder.packed_spec,
+	# from the record's display_spec); this fallback is the default 55" TV.
+	"displaylab_display": {"w_m": 1.35, "d_m": 0.2, "h_m": 0.85, "mass_kg": 16.5,
 		"form": "crate", "this_side_up": true, "source": "estimated"},
 	"batterylab_bank": {"w_m": 0.6, "d_m": 0.5, "h_m": 0.25, "mass_kg": 50.0, "count": 2,
 		"form": "crate", "this_side_up": true, "source": "estimated"},
@@ -449,7 +462,7 @@ static func format_mass(spec: Dictionary) -> String:
 	var m := float(spec.get("mass_kg", MASS_UNKNOWN))
 	if m <= 0.0:
 		return "—"
-	return "%.0f kg (%.0f lb)" % [m, m * 2.20462]
+	return I18n.f("{m} kg ({m_2} lb)", {"m": "%.0f" % m, "m_2": "%.0f" % (m * 2.20462)})
 
 
 static func _ft_in(metres: float) -> String:

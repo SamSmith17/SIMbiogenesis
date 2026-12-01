@@ -428,7 +428,7 @@ static func _sch40_row(sz: float, pressure: bool) -> Dictionary:
 	var id := float(d[1]) * IN_M
 	# A 2.4 m/s design velocity caps the flow (common pressure-pipe practice).
 	var max_lpm := PI * 0.25 * id * id * 2.4 * 60000.0
-	return {"value": sz, "label": "%s\" Sch40" % _frac(sz),
+	return {"value": sz, "label": I18n.f("{sz}\" Sch40", {"sz": _frac(sz)}),
 		"od_m": float(d[0]) * IN_M, "id_m": id,
 		"kg_m": float(d[3]) * LB_FT_TO_KG_M, "usd_m": float(_SCH40_USD_M[sz]),
 		"pressure_psi": float(d[2]) if pressure else -1.0,
@@ -449,7 +449,7 @@ static func _abs_table() -> Dictionary:
 	var rows: Array = []
 	for sz: float in [2.0, 1.5, 3.0, 4.0]:
 		var r := _sch40_row(sz, false)
-		r["label"] = "%s\" ABS DWV" % _frac(sz)
+		r["label"] = I18n.f("{sz}\" ABS DWV", {"sz": _frac(sz)})
 		r["kg_m"] = float(r["kg_m"]) * 0.75
 		rows.append(r)
 	return {"key": "pipe_size_in", "rows": rows}
@@ -459,7 +459,7 @@ static func _emt_table() -> Dictionary:
 	var rows: Array = []
 	for sz: float in [0.75, 0.5, 1.0, 1.25, 1.5, 2.0]:
 		var d: Array = _EMT[sz]
-		rows.append({"value": sz, "label": "%s\" EMT" % _frac(sz),
+		rows.append({"value": sz, "label": I18n.f("{sz}\" EMT", {"sz": _frac(sz)}),
 			"od_m": float(d[0]) * IN_M, "id_m": float(d[1]) * IN_M,
 			"kg_m": float(d[2]) * LB_FT_TO_KG_M, "usd_m": float(_EMT_USD_M[sz]),
 			"pressure_psi": -1.0, "ampacity_a": 0.0, "ohm_m": 0.0})
@@ -485,7 +485,7 @@ static func conductor_row(style: Dictionary) -> Dictionary:
 static func _duct_row(size_in: float, d_mm: float) -> Dictionary:
 	var area_ft2 := PI * 0.25 * pow(size_in / 12.0, 2.0)
 	var cfm := area_ft2 * 800.0
-	return {"value": size_in, "label": "%d\" round duct" % int(size_in),
+	return {"value": size_in, "label": I18n.f("{size_in}\" round duct", {"size_in": "%d" % int(size_in)}),
 		"od_m": (d_mm + 1.6) / 1000.0, "id_m": d_mm / 1000.0,
 		"kg_m": 0.9 * size_in / 6.0, "usd_m": 5.0 * size_in / 6.0,
 		"pressure_psi": -1.0, "ampacity_a": 0.0, "ohm_m": 0.0,

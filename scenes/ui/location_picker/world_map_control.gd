@@ -310,7 +310,7 @@ func _draw() -> void:
 	if G == null and not Engine.is_editor_hint():
 		G = get_node_or_null("/root/GhiService") as GhiService
 	if G == null or not _on_land_built:
-		draw_string(ThemeDB.fallback_font, Vector2(8, 20), "Initializing map data…", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.5, 0.55, 0.6))
+		draw_string(ThemeDB.fallback_font, Vector2(8, 20), I18n.t("Initializing map data…"), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.5, 0.55, 0.6))
 		return
 	var kml_mode: bool = (not kml_text.is_empty() and not kml_placemarks.is_empty())
 	if kml_mode:
@@ -333,10 +333,10 @@ func _draw() -> void:
 		var bx: float = _css_w - sz.x - pad * 2.0 - 8.0
 		var by: float = 8.0
 		draw_rect(Rect2(bx, by, sz.x + pad * 2.0, fs + 8.0), Color(0.06, 0.1, 0.14, 0.9))
-		draw_string(ThemeDB.fallback_font, Vector2(bx + pad, by + fs + 1.0), cl, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(0.99, 0.66, 0.15))
+		draw_string(ThemeDB.fallback_font, Vector2(bx + pad, by + fs + 1.0), I18n.t(cl), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(0.99, 0.66, 0.15))
 	if _zoom > MIN_ZOOM + 0.001:
 		var hint := "Scroll zoom · Right-drag pan · Double-click reset"
-		draw_string(ThemeDB.fallback_font, Vector2(8, _css_h - 8), hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.45, 0.5, 0.58))
+		draw_string(ThemeDB.fallback_font, Vector2(8, _css_h - 8), I18n.t(hint), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.45, 0.5, 0.58))
 
 func _coord_label() -> String:
 	if not (is_finite(_selected_geo.x) and is_finite(_selected_geo.y)):

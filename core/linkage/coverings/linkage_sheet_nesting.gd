@@ -190,7 +190,7 @@ static func describe_mark(mark: Dictionary, fmt: Callable = Callable()) -> Strin
 		str(mark["from_corner"]), str(mark["from_corner"]))
 	var d := float(mark["dist_in"])
 	var ds: String = fmt.call(d) if fmt.is_valid() else "%s in" % str(rnd(d, 2))
-	return "%s edge, %s from the %s corner" % [str(mark["side"]), ds, corner]
+	return I18n.f("{side} edge, {ds} from the {corner} corner", {"side": str(mark["side"]), "ds": ds, "corner": corner})
 
 
 static func _layout_for(poly: Array, box: Dictionary, cw: float, ch: float, align: String) -> Dictionary:
@@ -304,11 +304,10 @@ static func nest(corners_2d: Array, stock: Dictionary = {}) -> Dictionary:
 		var piece_id := "R%dC%d" % [int(cell["row"]) + 1, int(cell["col"]) + 1]
 		if not is_full and minf(float(pb["w"]), float(pb["h"])) < SLIVER_IN:
 			warnings.append({"code": "sliver", "piece_ids": [piece_id],
-				"message": "Piece %s is only %s in across; consider shifting the sheet layout (align) or the split height." % [
-					piece_id, str(rnd(minf(float(pb["w"]), float(pb["h"])), 2))]})
+				"message": I18n.f("Piece {piece_id} is only {h} in across; consider shifting the sheet layout (align) or the split height.", {"piece_id": piece_id, "h": str(rnd(minf(float(pb["w"]), float(pb["h"])), 2))})})
 		if taper_on_seam:
 			warnings.append({"code": "seam-on-taper", "piece_ids": [piece_id],
-				"message": "A tapered cut on %s runs into a seam; cut both neighbouring pieces before fitting so the taper lines up." % piece_id})
+				"message": I18n.f("A tapered cut on {piece_id} runs into a seam; cut both neighbouring pieces before fitting so the taper lines up.", {"piece_id": piece_id})})
 		var poly_local: Array = []
 		for p in local:
 			poly_local.append(Vector2(rnd((p as Vector2).x), rnd((p as Vector2).y)))
@@ -327,8 +326,7 @@ static func nest(corners_2d: Array, stock: Dictionary = {}) -> Dictionary:
 		for pc in pieces:
 			ids.append(pc["piece_id"])
 		warnings.append({"code": "batten", "piece_ids": ids,
-			"message": "%s seam%s between sheets (%s ft): there is no framing between the uprights, so back each seam with a batten or cleat." % [
-				_num_str(seams), "" if seams == 1.0 else "s", str(rnd(seam_linear / 2.0 / 12.0, 1))]})
+			"message": I18n.f("{seams} seam{seams_2} between sheets ({seam_linear} ft): there is no framing between the uprights, so back each seam with a batten or cleat.", {"seams": _num_str(seams), "seams_2": "" if seams == 1.0 else "s", "seam_linear": str(rnd(seam_linear / 2.0 / 12.0, 1))})})
 	return {
 		"orientation": best["orientation"], "align": best["align"],
 		"cell_w": cw2, "cell_h": ch2, "cols": int(lay2["cols"]), "rows": int(lay2["rows"]),

@@ -16,8 +16,11 @@ extends Control
 ##   1998) and the satellite image of the day (MODIS, since 2000), all at the
 ##   globe's time. A strip scrubs a year either side of now (the sim clock
 ##   in-game, the wall clock on the hub) without moving the world's clock.
-##   Play runs that strip. Sun, moon and planet paths match the first-person
-##   analemma. Earth / Moon swaps which body the view orbits; the Moon stands
+##   Play runs that strip. The launch hub opens already playing at the
+##   slowest speed (1 h/s), and the view yaws with that day so the Earth
+##   turns on its axis; in-game the strip stays paused on the sim clock.
+##   Sun, moon and planet paths match the first-person analemma. Earth / Moon
+##   swaps which body the view orbits; the Moon stands
 ##   at its true distance, so from the Earth it is the small disc it really
 ##   is, and from the Moon the Earth hangs over the horizon.
 ## - In-game it opens on the running world's site, marked "You are here".
@@ -47,10 +50,15 @@ const COLOUR_TEMP := 2
 const COLOUR_POWER := 3
 const COLOUR_ATLAS := 4
 const COLOUR_IRRADIANCE := 5
+const COLOUR_SEA_RISE := 6
 ## The time strip, hours either side of now. A year, plus a day for the leap.
 const TIME_SPAN_H := 366.0 * 24.0
+## Pause, then 1 hour, 1 day, 7 days per second. The hub opens on index 1.
 const _PLAY_SPEEDS := [0.0, 1.0, 24.0, 168.0]
 const _PLAY_LABELS := ["Play", "1 h/s", "1 d/s", "7 d/s"]
+## Westward yaw of the orbit point per simulated hour: one turn per solar day,
+## so a playing clock spins the Earth under a fixed Sun.
+const _DAY_YAW_DEG_PER_H := -360.0 / 24.0
 ## 2 m air temperature, °C: edges every 12 °C, blue to red.
 const TEMP_COLORS := [Color("#2c3e9e"), Color("#4f9bd9"), Color("#bfe6f2"), Color("#f7e08b"),
 	Color("#f39a4b"), Color("#c8303b")]
@@ -86,6 +94,9 @@ var _wind_info: Dictionary = {}
 var _temp_tex: Texture2D
 var _power_tex: Texture2D
 var _zones_mode: OptionButton
+var _sea_row: HBoxContainer
+var _sea_scen: OptionButton
+var _sea_year: OptionButton
 var _lights_toggle: CheckBox
 var _labels_toggle: CheckBox
 var _legend: HBoxContainer
@@ -267,7 +278,21 @@ func _ready() -> void:
 	HudLayout.claim_modal(MODAL_NAME)
 	resized.connect(_layout_floating_panels)
 	call_deferred("_layout_floating_panels")
+	# The launch hub should not open on a still Earth. In-game stays paused
+	# so the strip keeps reading the sim clock.
+	if not _in_game:
+		_set_play(_PLAY_SPEEDS[1])
 	globe.grab_focus()
+
+
+## A globe freed without close() (the launch hub's, when a world is started by a
+## plain scene change) must give its HUD claim back: HudLayout keeps claims made
+## with no HUD up as static pending claims, and the next world's HUD adopted
+## this one and hid itself for good. The globe launch transition releases its
+## own and this one at the end of the flight, so skip it while launching.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE and not _closing and not _launching_world:
+		HudLayout.release(MODAL_NAME)
 
 
 func _exit_tree() -> void:
@@ -806,6 +831,8 @@ func _build_bottom() -> void:
 	_colour_by.add_item("Wind power", COLOUR_POWER)
 	if GlobeSolarAtlas.layer() != null:
 		_colour_by.add_item("Solar atlas (PV output)", COLOUR_ATLAS)
+	if GlobeSeaRise.layer() != null:
+		_colour_by.add_item("Sea-level rise", COLOUR_SEA_RISE)
 	_colour_by.selected = COLOUR_ZONES
 	_colour_by.add_theme_font_size_override("font_size", UITheme.FONT_XS)
 	_style_compact_option(_colour_by)
@@ -844,6 +871,7 @@ func _build_bottom() -> void:
 	_legend.name = "Legend"
 	_legend.add_theme_constant_override("separation", 3)
 	col.add_child(_legend)
+	_build_sea_row(col)
 	_layer_extra_box = VBoxContainer.new()
 	_layer_extra_box.add_theme_constant_override("separation", 1)
 	col.add_child(_layer_extra_box)
@@ -954,10 +982,10 @@ func _build_time_bar() -> void:
 		_time_lbl.text = _time_text(globe_unix()))
 	_time_slider.drag_started.connect(func() -> void:
 		_time_dragging = true
-		globe.sun_continuous = true)
+		_apply_play_motion())
 	_time_slider.drag_ended.connect(func(_changed: bool) -> void:
 		_time_dragging = false
-		globe.sun_continuous = _play_h_per_s != 0.0)
+		_apply_play_motion())
 	trow.add_child(_time_slider)
 	var fwd := IconButton.make("fast-forward", "A day on", func() -> void: set_time_offset_h(_time_offset_h + 24.0))
 	trow.add_child(fwd)
@@ -1076,7 +1104,9 @@ func _label(parent: Node, fs: int, c: Color) -> Label:
 func _set_colour(mode: int) -> void:
 	_colour = mode
 	_zones_mode.disabled = mode == COLOUR_NONE
-	_zones_mode.visible = mode != COLOUR_IRRADIANCE
+	_zones_mode.visible = mode != COLOUR_IRRADIANCE and mode != COLOUR_SEA_RISE
+	if _sea_row != null:
+		_sea_row.visible = mode == COLOUR_SEA_RISE
 	_build_legend()
 	_refresh_layer_lines()
 	if _data_lbl != null:
@@ -1131,6 +1161,11 @@ func _apply_colour() -> void:
 		COLOUR_IRRADIANCE:
 			globe.clear_overlay()
 			globe.set_moon_irradiance(true)
+		COLOUR_SEA_RISE:
+			globe.set_overlay(GlobeSeaRise.layer(), GlobeSeaRise.COLORS, GlobeSeaRise.STEPS,
+				GlobeSeaRise.MAX_RISE_M, GlobeSeaRise.MODE_FLOOD, 0.8, 0.0, 0.0, 1.0,
+				GlobeSeaRise.FADE_FAR, GlobeSeaRise.FADE_NEAR)
+			globe.set_overlay_level(sea_rise_m())
 		_:
 			globe.clear_overlay()
 			globe.set_moon_irradiance(false)
@@ -1170,6 +1205,11 @@ func _build_legend() -> void:
 			colors = GlobeSolarAtlas.COLORS
 			labels = _step_labels(GlobeSolarAtlas.STEPS)
 			unit = "kWh/kWp/day from PV"
+		COLOUR_SEA_RISE:
+			colors = GlobeSeaRise.COLORS
+			labels = _step_labels(GlobeSeaRise.STEPS)
+			unit = I18n.f("m of water with the sea {rise} higher ({scen}, {year}; global mean, 5 km bathtub, no defences)", {
+				"rise": "%.2f m" % sea_rise_m(), "scen": sea_rise_label(), "year": "%d" % sea_rise_year()})
 		COLOUR_IRRADIANCE:
 			for w in [0.0, 200.0, 400.0, 600.0, 800.0, 1000.0, 1200.0, 1361.0]:
 				colors.append(irradiance_color(w))
@@ -1308,7 +1348,7 @@ func _load_worlds() -> void:
 		_home_btn.visible = _here.size() == 2 or not _worlds.is_empty()
 	if _continue_btn != null:
 		_continue_btn.disabled = _all_worlds.is_empty()
-		_continue_btn.tooltip_text = ("Resume “%s” where you left off." % world_title(_all_worlds[0])) \
+		_continue_btn.tooltip_text = (I18n.f("Resume “{all_worlds}” where you left off.", {"all_worlds": world_title(_all_worlds[0])})) \
 			if not _all_worlds.is_empty() else "No saved worlds yet."
 	_rebuild_worlds_drawer()
 
@@ -1419,10 +1459,10 @@ func _make_world_drawer_row(index: int) -> PanelContainer:
 		nm_edit.select_all(), "", 14)
 	h.add_child(ren_b)
 	var dup_b := IconButton.make("copy", "Duplicate this world as an independent checkpoint", func() -> void:
-		var cp := WorldStore.duplicate_world(str(rec.get("id", "")), "%s (copy)" % WorldStore.display_name(rec))
+		var cp := WorldStore.duplicate_world(str(rec.get("id", "")), I18n.f("{rec} (copy)", {"rec": WorldStore.display_name(rec)}))
 		if not cp.is_empty():
 			_notify_world_listeners()
-			_show_worlds_status("Copied “%s”." % world_title(cp)), "", 14)
+			_show_worlds_status(I18n.f("Copied “{cp}”.", {"cp": world_title(cp)})), "", 14)
 	h.add_child(dup_b)
 	var sh_b := IconButton.make("upload", "Export this world as a shareable pack (.simbiopack)",
 		func() -> void: _open_share(str(rec.get("id", ""))), "", 14)
@@ -1501,11 +1541,11 @@ static func _rel_time(unix: float) -> String:
 	if d < 90.0:
 		return "just now"
 	if d < 3600.0:
-		return "%d min ago" % int(d / 60.0)
+		return I18n.f("{d} min ago", {"d": "%d" % int(d / 60.0)})
 	if d < 86400.0:
-		return "%d h ago" % int(d / 3600.0)
+		return I18n.f("{d} h ago", {"d": "%d" % int(d / 3600.0)})
 	if d < 86400.0 * 14.0:
-		return "%d d ago" % int(d / 86400.0)
+		return I18n.f("{d} d ago", {"d": "%d" % int(d / 86400.0)})
 	var dt := Time.get_datetime_dict_from_unix_time(int(unix))
 	var months := ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 	return "%s %d, %d" % [months[clampi(int(dt.month) - 1, 0, 11)], int(dt.day), int(dt.year)]
@@ -1666,7 +1706,7 @@ func _show_moon_point(lat: float, lon: float) -> void:
 	_card_zone_chip.add_theme_stylebox_override("panel", UITheme.chip_style(irradiance_color(w)))
 	_card_zone.text = I18n.f("{w} W/m² of sunlight here · Sun {elev}", {
 		"w": "%.0f" % w,
-		"elev": ("%.0f° up" % elev) if elev > 0.0 else "below the horizon (lunar night, about two weeks)",
+		"elev": (I18n.f("{elev}° up", {"elev": "%.0f" % elev})) if elev > 0.0 else "below the horizon (lunar night, about two weeks)",
 	})
 	_zone_row.visible = true
 	_zone_bar.visible = false
@@ -1770,7 +1810,7 @@ func select_builtin_map(md: MapDefinition) -> void:
 	_card_atlas.visible = false
 	var map_ref := WorldStore.map_ref_from_definition(md, "")
 	var others := WorldStore.worlds_on_map(map_ref).size()
-	_card_world_note.text = ("%s already on this map — a new one starts fresh." % UiText.count(others, "world")) if others > 0 else ""
+	_card_world_note.text = (I18n.f("{others} already on this map — a new one starts fresh.", {"others": UiText.count(others, "world")})) if others > 0 else ""
 	_new_world_box.visible = true
 	_name_edit.visible = true
 	_name_edit.text = ""
@@ -1884,7 +1924,7 @@ func _update_cache_ui(lat: float, lon: float) -> void:
 	else:
 		bits.append("First visit — fetches terrain, imagery & OSM (~15–60 s)")
 	if others > 0:
-		bits.append("%s on this map" % UiText.count(others, "world"))
+		bits.append(I18n.f("{others} on this map", {"others": UiText.count(others, "world")}))
 	_cache_note_lbl.text = " · ".join(bits)
 	_cache_note_lbl.visible = true
 	_refetch_chk.set_pressed_no_signal(false)
@@ -2052,13 +2092,13 @@ func _refresh_layer_lines() -> void:
 	var waiting := _clim_info.is_empty()
 	var lines := PackedStringArray()
 	if _colour == COLOUR_TEMP:
-		var s := "Temperature now %d °C (GFS)" % roundi(float(now.temp)) if not now.is_empty() else "Temperature"
+		var s := I18n.f("Temperature now {temp} °C (GFS)", {"temp": "%d" % (roundi(float(now.temp)))}) if not now.is_empty() else "Temperature"
 		var a := GlobeClimate.temp_line(_clim_info)
 		lines.append(s + (" · " + a if not a.is_empty() else (" · averages loading…" if waiting else "")))
 	if _colour == COLOUR_POWER or _wind_toggle.button_pressed:
-		var s := ("Wind now %.1f m/s from %d° (GFS)" % [float(now.speed), int(now.dir)]) if not now.is_empty() else "Wind"
+		var s := (I18n.f("Wind now {speed} m/s from {dir}° (GFS)", {"speed": "%.1f" % float(now.speed), "dir": "%d" % int(now.dir)})) if not now.is_empty() else "Wind"
 		if _colour == COLOUR_POWER and not now.is_empty():
-			s += ", ~%d W/m² at 100 m" % roundi(GlobeWindField.power_density(float(now.speed)))
+			s += I18n.f(", ~{speed} W/m² at 100 m", {"speed": "%d" % (roundi(GlobeWindField.power_density(float(now.speed))))})
 		var a := GlobeClimate.wind_line(_clim_info)
 		lines.append(s + (" · " + a if not a.is_empty() else (" · averages loading…" if waiting else "")))
 	if _rain_toggle.button_pressed:
@@ -2117,7 +2157,7 @@ func _nearby_world_note(lat: float, lon: float) -> String:
 			best = d
 			name = world_title(rec)
 	if best <= 25.0:
-		return "%.1f km from your world “%s”." % [best, name]
+		return I18n.f("{best} km from your world “{name}”.", {"best": "%.1f" % best, "name": name})
 	return ""
 
 
@@ -2148,14 +2188,102 @@ func _on_point_hovered(lat: float, lon: float, on_globe: bool) -> void:
 	var zr := _zone_at(lat, lon)
 	var ztxt := ""
 	if not is_nan(float(zr[0])) and not (zr[1] as Dictionary).is_empty():
-		ztxt = " · %.1f kWh/m²/day (%s)" % [float(zr[0]), str(zr[1].label)]
+		ztxt = I18n.f(" · {zr} kWh/m²/day ({label})", {"zr": "%.1f" % float(zr[0]), "label": str(zr[1].label)})
 	if _colour == COLOUR_ATLAS:
 		var pv := GlobeSolarAtlas.layer_value(lat, lon)
 		if not is_nan(pv):
-			ztxt += " · PV %.2f kWh/kWp/day" % pv
+			ztxt += I18n.f(" · PV {pv} kWh/kWp/day", {"pv": "%.2f" % pv})
+	if _colour == COLOUR_SEA_RISE:
+		ztxt = sea_rise_text(lat, lon)
 	if globe.primary_body() == "moon":
 		ztxt = " · %.0f W/m²" % MoonGlobe.irradiance_at(lat, lon, globe.current_jd())
 	_hover.text = I18n.f("{lon}{ztxt}{lon_2} · altitude {alt_text}", {"lon": _fmt_ll(lat, lon), "ztxt": ztxt, "lon_2": wind_text(lat, lon), "alt_text": _alt_text()})
+
+
+# --- Sea-level rise layer ----------------------------------------------------
+
+func _build_sea_row(col: VBoxContainer) -> void:
+	_sea_row = HBoxContainer.new()
+	_sea_row.name = "SeaRiseRow"
+	_sea_row.add_theme_constant_override("separation", 5)
+	_sea_row.visible = false
+	col.add_child(_sea_row)
+	_section_label(_sea_row, "Scenario")
+	_sea_scen = OptionButton.new()
+	_sea_scen.name = "SeaRiseScenario"
+	for k in SeaLevelScenarios.AR6_ORDER:
+		_sea_scen.add_item(str(SeaLevelScenarios.AR6[k]["label"]))
+		_sea_scen.set_item_metadata(_sea_scen.item_count - 1, k)
+	_sea_scen.selected = SeaLevelScenarios.AR6_ORDER.find("ssp245")
+	_sea_scen.add_theme_font_size_override("font_size", UITheme.FONT_XS)
+	_style_compact_option(_sea_scen)
+	_sea_scen.tooltip_text = ("IPCC AR6 global mean sea level, median, relative to 1995-2014. "
+		+ "The shaded land is what a sea that much higher reaches on a 5 km grid, walking only "
+		+ "over ground lower than the sea: no dikes, levees or land motion")
+	_sea_scen.item_selected.connect(func(_i: int) -> void: _sea_changed())
+	_sea_row.add_child(_sea_scen)
+	_sea_year = OptionButton.new()
+	_sea_year.name = "SeaRiseYear"
+	for y in GlobeSeaRise.YEARS:
+		_sea_year.add_item("%d" % int(y))
+	_sea_year.selected = GlobeSeaRise.YEARS.find(2100)
+	_sea_year.add_theme_font_size_override("font_size", UITheme.FONT_XS)
+	_style_compact_option(_sea_year)
+	_sea_year.item_selected.connect(func(_i: int) -> void: _sea_changed())
+	_sea_row.add_child(_sea_year)
+
+
+func _sea_changed() -> void:
+	if _colour == COLOUR_SEA_RISE:
+		globe.set_overlay_level(sea_rise_m())
+		_build_legend()
+
+
+func sea_rise_key() -> String:
+	if _sea_scen == null or _sea_scen.selected < 0:
+		return "ssp245"
+	return str(_sea_scen.get_item_metadata(_sea_scen.selected))
+
+
+func sea_rise_year() -> int:
+	if _sea_year == null or _sea_year.selected < 0:
+		return 2100
+	return int(GlobeSeaRise.YEARS[_sea_year.selected])
+
+
+func sea_rise_label() -> String:
+	return str(SeaLevelScenarios.AR6[sea_rise_key()]["label"]).get_slice(" (", 0)
+
+
+func sea_rise_m() -> float:
+	return GlobeSeaRise.rise_m(sea_rise_key(), float(sea_rise_year()))
+
+
+## Choose the scenario and year (harness).
+func set_sea_rise(key: String, year: int) -> void:
+	var i := SeaLevelScenarios.AR6_ORDER.find(key)
+	if i >= 0 and _sea_scen != null:
+		_sea_scen.selected = i
+	var j := GlobeSeaRise.YEARS.find(year)
+	if j >= 0 and _sea_year != null:
+		_sea_year.selected = j
+	_sea_changed()
+
+
+func sea_rise_text(lat: float, lon: float) -> String:
+	var s := GlobeSeaRise.layer_sample(lat, lon)
+	match str(s["state"]):
+		"sea":
+			return " · sea"
+		"floods":
+			var r := float(s["rise_m"])
+			var d := sea_rise_m() - r
+			if d > 0.0:
+				return I18n.f(" · under {d} of water (the sea reaches here at +{r})", {"d": "%.2f m" % d, "r": "%.2f m" % r})
+			return I18n.f(" · dry (the sea reaches here at +{r})", {"r": "%.2f m" % r})
+		"high":
+			return I18n.f(" · more than {m} above the sea", {"m": "%d m" % int(GlobeSeaRise.MAX_RISE_M)})
+	return ""
 
 
 ## " · wind 5.2 m/s from 240° · 12 °C" from the loaded GFS run, or "".
@@ -2165,13 +2293,12 @@ func wind_text(lat: float, lon: float) -> String:
 	var uu := Grib2Decoder.sample(_wind_info.u, lat, lon)
 	var vv := Grib2Decoder.sample(_wind_info.v, lat, lon)
 	var tc := Grib2Decoder.sample(_wind_info.t, lat, lon) - 273.15
-	return " · wind %.1f m/s from %d° · %d °C" % [sqrt(uu * uu + vv * vv),
-		int(round(GlobeWindField.from_dir_deg(uu, vv))) % 360, int(round(tc))]
+	return I18n.f(" · wind {vv} m/s from {vv_2}° · {tc} °C", {"vv": "%.1f" % sqrt(uu * uu + vv * vv), "vv_2": "%d" % (int(round(GlobeWindField.from_dir_deg(uu, vv))) % 360), "tc": "%d" % (int(round(tc)))})
 
 
 func _alt_text() -> String:
 	var km := globe.altitude_km()
-	return "%.0f m" % (km * 1000.0) if km < 1.0 else ("%.1f km" % km if km < 100.0 else "%s km" % UiText.thousands(int(km)))
+	return "%.0f m" % (km * 1000.0) if km < 1.0 else (I18n.f("{km} km", {"km": "%.1f" % km}) if km < 100.0 else I18n.f("{km} km", {"km": UiText.thousands(int(km))}))
 
 
 static func _fmt_ll(lat: float, lon: float) -> String:
@@ -2196,7 +2323,7 @@ func _launch_new_world(base_opts: Dictionary) -> void:
 	var nm := _name_edit.text.strip_edges() if _name_edit != null else ""
 	if _sel_builtin != null:
 		var map_ref := WorldStore.map_ref_from_definition(_sel_builtin, "")
-		var rec := WorldStore.create(map_ref, nm)
+		var rec := WorldStore.create_for_player(map_ref, nm)
 		var err := WorldLauncher.play(get_tree(), rec, base_opts)
 		if err != OK:
 			_status.text = I18n.f("Could not create the world (error {err}).", {"err": "%d" % err})
@@ -2213,7 +2340,7 @@ func _launch_new_world(base_opts: Dictionary) -> void:
 	if _refetch_chk != null and _refetch_chk.visible and _refetch_chk.button_pressed:
 		opts["force_refetch"] = true
 	var map := WorldLauncher.register_map(lat, lon, label, prefer)
-	var new_rec := WorldStore.create(map, nm)
+	var new_rec := WorldStore.create_for_player(map, nm)
 	_start_world_transition(new_rec, opts)
 
 
@@ -2429,12 +2556,12 @@ func site_weather_text() -> String:
 	if wcb is Callable and (wcb as Callable).is_valid():
 		var w: Dictionary = (wcb as Callable).call()
 		if not w.is_empty():
-			lines.append("In the sim now: %d °C, wind %.1f m/s" % [int(round(float(w.temp_c))), float(w.wind_ms)])
+			lines.append(I18n.f("In the sim now: {temp_c} °C, wind {wind_ms} m/s", {"temp_c": "%d" % (int(round(float(w.temp_c)))), "wind_ms": "%.1f" % float(w.wind_ms)}))
 	if _wind_info.has("u") and _here.size() == 2:
 		var uu := Grib2Decoder.sample(_wind_info.u, _here[0], _here[1])
 		var vv := Grib2Decoder.sample(_wind_info.v, _here[0], _here[1])
 		var tc := Grib2Decoder.sample(_wind_info.t, _here[0], _here[1]) - 273.15
-		lines.append("GFS here: %d °C, wind %.1f m/s (%s)" % [int(round(tc)), sqrt(uu * uu + vv * vv), str(_wind_info.label)])
+		lines.append(I18n.f("GFS here: {tc} °C, wind {vv} m/s ({label})", {"tc": "%d" % (int(round(tc))), "vv": "%.1f" % sqrt(uu * uu + vv * vv), "label": str(_wind_info.label)}))
 	if lines.is_empty():
 		return "Weather here appears once the wind layer has loaded."
 	return "\n".join(lines)
@@ -2765,8 +2892,18 @@ func _set_play(hours_per_s: float) -> void:
 	if _play_btn_time != null:
 		_play_btn_time.text = label
 		_play_btn_time.icon = UiIcons.icon("pause" if hours_per_s != 0.0 else "play", 16)
-	if globe != null:
-		globe.sun_continuous = hours_per_s != 0.0
+	_apply_play_motion()
+
+
+## Sun every frame while the strip plays or is dragged, and a polar yaw that
+## matches the day so the body turns on its axis. The yaw holds still while
+## the slider is dragged.
+func _apply_play_motion() -> void:
+	if globe == null:
+		return
+	var playing := _play_h_per_s != 0.0 and not _time_dragging
+	globe.sun_continuous = playing or _time_dragging
+	globe.axis_spin_deg_s = _play_h_per_s * _DAY_YAW_DEG_PER_H if playing else 0.0
 
 
 func _sync_paths(_on: bool = false) -> void:
@@ -2781,7 +2918,7 @@ func _sync_paths(_on: bool = false) -> void:
 func _time_text(u: float) -> String:
 	var d := Time.get_datetime_dict_from_unix_time(int(u))
 	var months := ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-	var t := "%d %s %d, %02d:%02d UTC" % [d.day, months[int(d.month) - 1], d.year, d.hour, d.minute]
+	var t := I18n.f("{day} {month} {year}, {hour}:{minute} UTC", {"day": "%d" % d.day, "month": months[int(d.month) - 1], "year": "%d" % d.year, "hour": "%02d" % d.hour, "minute": "%02d" % d.minute})
 	if _in_game and absf(_time_offset_h) < 0.25:
 		return "Sim clock · " + t
 	return "%s · %s" % [_offset_phrase(), t]
@@ -2794,7 +2931,7 @@ func _offset_phrase() -> String:
 	var n := "%s h" % str(snappedf(mag, 0.5)).trim_suffix(".0")
 	if mag >= 48.0:
 		n = "%s d" % str(snappedf(mag / 24.0, 0.1)).trim_suffix(".0")
-	return ("%s ago" % n) if _time_offset_h < 0.0 else ("%s ahead" % n)
+	return (I18n.f("{value} ago", {"value": n})) if _time_offset_h < 0.0 else (I18n.f("{value} ahead", {"value": n}))
 
 
 func _refresh_weather(u: float) -> void:
@@ -2829,7 +2966,7 @@ func _refresh_weather(u: float) -> void:
 	if _sat_toggle.button_pressed and sat_gap.is_empty():
 		var date := GlobeWeather.daily_date(u, now)
 		globe.set_base_layer("daily_" + date, GlobeWeather.daily_layer_def(date))
-		_wx_text.sat = "Satellite image %s" % date
+		_wx_text.sat = I18n.f("Satellite image {date}", {"date": date})
 	else:
 		if globe.base_layer != "esri":
 			globe.set_base_layer("esri")
@@ -2841,7 +2978,7 @@ func _on_clouds_ready(info: Dictionary) -> void:
 	if not _clouds_toggle.button_pressed:
 		return
 	globe.set_clouds(info.get("tex"))
-	_wx_text.clouds = ("Clouds %s" % str(info.label)) if info.get("tex") != null else str(info.get("reason", ""))
+	_wx_text.clouds = (I18n.f("Clouds {label}", {"label": str(info.label)})) if info.get("tex") != null else str(info.get("reason", ""))
 	if info.get("tex") == null and not _sat_toggle.button_pressed:
 		_wx_text.clouds += ": the Satellite of the day shows that day's clouds"
 	_show_data_times()
@@ -2851,7 +2988,7 @@ func _on_rain_ready(info: Dictionary) -> void:
 	if not _rain_toggle.button_pressed:
 		return
 	globe.set_rain(info.get("tex"))
-	_wx_text.rain = ("Rain %s" % str(info.label)) if info.get("tex") != null else str(info.get("reason", ""))
+	_wx_text.rain = (I18n.f("Rain {label}", {"label": str(info.label)})) if info.get("tex") != null else str(info.get("reason", ""))
 	_show_data_times()
 
 
@@ -2863,7 +3000,7 @@ func _on_wind_ready(info: Dictionary) -> void:
 	_wind_info = info
 	_temp_tex = ImageTexture.create_from_image(info.temp_img)
 	_power_tex = ImageTexture.create_from_image(info.power_img)
-	_wx_text.wind = "Wind %s" % str(info.label)
+	_wx_text.wind = I18n.f("Wind {label}", {"label": str(info.label)})
 	_show_wind()
 	_refresh_layer_lines()
 	_show_data_times()
@@ -2899,9 +3036,7 @@ func _refresh_aurora(u: float) -> void:
 	var g := AuroraModel.g_scale(float(k.kp))
 	var src := {"observed": "observed", "forecast": "forecast", "archive": "GFZ archive",
 		"assumed": "quiet, assumed: no data for that time"}
-	_wx_text.aurora = "Aurora: Kp %.1f%s (%s)%s" % [float(k.kp), (" " + g) if not g.is_empty() else "",
-		str(src.get(str(k.source), k.source)),
-		(" · OVATION %s" % _time_text(float(ov.forecast)).get_slice(", ", 1)) if not ov.is_empty() else ""]
+	_wx_text.aurora = I18n.f("Aurora: Kp {kp}{is_empty} ({source}){is_empty_2}", {"kp": "%.1f" % float(k.kp), "is_empty": (" " + g) if not g.is_empty() else "", "source": str(src.get(str(k.source), k.source)), "is_empty_2": (" · OVATION %s" % _time_text(float(ov.forecast)).get_slice(", ", 1)) if not ov.is_empty() else ""})
 	_refresh_layer_lines()
 
 
@@ -2914,11 +3049,11 @@ func aurora_text(lat: float, lon: float) -> String:
 	if not ov.is_empty():
 		var img: Image = ov.image
 		var pc := img.get_pixel(int(wrapf(lon, 0.0, 360.0)) % 360, clampi(90 - roundi(lat), 0, 180)).r * 100.0
-		return "Aurora: %d %% chance overhead now (NOAA OVATION), Kp %.1f" % [roundi(pc), float(_aur.kp)]
+		return I18n.f("Aurora: {pc} % chance overhead now (NOAA OVATION), Kp {kp}", {"pc": "%d" % roundi(pc), "kp": "%.1f" % float(_aur.kp)})
 	var seen := AuroraModel.seen_from(lat, lon, float(_aur.kp), globe.sun_direction())
 	if seen.is_empty():
-		return "Aurora: Kp %.1f, too far from the oval to see here" % float(_aur.kp)
-	return "Aurora: Kp %.1f, after dark it would be %s" % [float(_aur.kp), seen]
+		return I18n.f("Aurora: Kp {kp}, too far from the oval to see here", {"kp": "%.1f" % float(_aur.kp)})
+	return I18n.f("Aurora: Kp {kp}, after dark it would be {seen}", {"kp": "%.1f" % float(_aur.kp), "seen": seen})
 
 
 func _show_data_times() -> void:
@@ -2959,10 +3094,8 @@ func _sun_line() -> String:
 		var sub := MoonGlobe.subsolar_latlon(jd)
 		var w := MoonGlobe.irradiance_at(here[0], here[1], jd)
 		var ph := MoonGlobe.phase(jd)
-		return "Sun over %.1f°%s %.0f°%s · here %.0f W/m² · %s %d %%" % [absf(sub[0]), "N" if sub[0] >= 0.0 else "S",
-			absf(sub[1]), "E" if sub[1] >= 0.0 else "W", w, str(ph.name), int(round(float(ph.lit) * 100.0))]
+		return I18n.f("Sun over {sub}°{sub_2} {sub_3}°{sub_4} · here {w} W/m² · {name} {lit} %", {"sub": "%.1f" % absf(sub[0]), "sub_2": "N" if sub[0] >= 0.0 else "S", "sub_3": "%.0f" % absf(sub[1]), "sub_4": "E" if sub[1] >= 0.0 else "W", "w": "%.0f" % w, "name": str(ph.name), "lit": "%d" % (int(round(float(ph.lit) * 100.0)))})
 	var sub_e := GlobeMath.subsolar_point(jd)
 	var elev := GlobeMath.solar_elevation_deg(here[0], here[1], jd)
 	var day := GlobeMath.day_length_hours(here[0], jd)
-	return "Sun overhead %.1f°%s · here elev %.0f° · day %.1f h" % [
-		absf(sub_e[0]), "N" if sub_e[0] >= 0.0 else "S", elev, day]
+	return I18n.f("Sun overhead {sub_e}°{sub_e_2} · here elev {elev}° · day {day} h", {"sub_e": "%.1f" % absf(sub_e[0]), "sub_e_2": "N" if sub_e[0] >= 0.0 else "S", "elev": "%.0f" % elev, "day": "%.1f" % day})

@@ -261,7 +261,7 @@ func _io_row(arr: Array, idx: int, is_input: bool) -> HBoxContainer:
 	mode.select(msel)
 	mode.item_selected.connect(func(id: int) -> void: io["mode"] = str(modes[id]))
 	row.add_child(mode)
-	row.add_child(IconButton.make("trash-2", "Remove this %s" % ("input" if is_input else "output"),
+	row.add_child(IconButton.make("trash-2", I18n.f("Remove this {is_input}", {"is_input": ("input" if is_input else "output")}),
 		func() -> void:
 			arr.remove_at(idx)
 			_rebuild_io_lists()))

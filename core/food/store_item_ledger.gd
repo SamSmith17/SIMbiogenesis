@@ -164,6 +164,65 @@ func take_fifo(t: float, want_kg: float, kg_of: Callable) -> Array:
 	return out
 
 
+## Take up to want_kg of WHOLE items, MIXED: each product in proportion to
+## its share of everything the store has ever held (a manifest's basket
+## ratios), so a stocked larder unpacks a bit of everything instead of
+## months of one product before the next reaches the top — take_fifo
+## drains id by id, right for a bin's arrival order, wrong for a shelf
+## (the v12 kernel year never unpacked a single glass jar: pasta + beans
+## alone outweighed the whole year's draw). Deterministic in (state, t):
+## repeatedly take ONE item of the id whose remaining share of its own
+## stock is largest (ties: arrival order); when that id's unit outweighs
+## the budget, STOP and let the caller bank the allowance — skipping to a
+## smaller item would starve big products forever (the take_fifo rule).
+func take_mixed(t: float, want_kg: float, kg_of: Callable) -> Array:
+	var remaining: Dictionary = {}
+	var weight: Dictionary = {}  # id -> everything it ever held (base + arrivals)
+	var order: Array = []
+	for id in _base_counts:
+		remaining[id] = int(_base_counts[id])
+		weight[id] = int(_base_counts[id])
+		order.append(id)
+	for e in _events:
+		if float(e.get("t", INF)) > t:
+			break
+		if not e.has("id"):
+			continue
+		var id := str(e["id"])
+		var dc := int(e["dc"])
+		remaining[id] = int(remaining.get(id, 0)) + dc
+		if dc > 0:
+			weight[id] = int(weight.get(id, 0)) + dc
+		if not order.has(id):
+			order.append(id)
+	var taken: Dictionary = {}
+	var budget := want_kg
+	while true:
+		var best := ""
+		var best_r := -1.0
+		for id in order:
+			if int(remaining.get(id, 0)) <= 0:
+				continue
+			var r := float(remaining[id]) / maxf(float(weight.get(id, 1)), 1.0)
+			if r > best_r + 1e-9:
+				best_r = r
+				best = id
+		if best.is_empty():
+			break
+		var unit_kg := maxf(float(kg_of.call(best)), 1e-6)
+		if unit_kg > budget + 1e-9:
+			break
+		remaining[best] = int(remaining[best]) - 1
+		taken[best] = int(taken.get(best, 0)) + 1
+		budget -= unit_kg
+	var out: Array = []
+	for id in order:
+		if taken.has(id):
+			var unit := maxf(float(kg_of.call(id)), 1e-6)
+			out.append({"id": id, "count": int(taken[id]), "kg": unit * float(int(taken[id]))})
+	return out
+
+
 ## --- scrub, snapshot, persistence ---------------------------------------------------
 
 ## Drop everything after t (the clock scrubbed back). The baseline is the

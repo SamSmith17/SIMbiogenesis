@@ -7,6 +7,7 @@ extends TourStop
 
 func _init() -> void:
 	id = "peltonlab"
+	added = "2026-10-29"
 	title = "Pelton wheel designer"
 	chapter = "Build"
 	summary = "Design a micro-hydro Pelton turbine round the common cup: how many cups, how big the wheel, the side discs, hub and bolt pattern, the jets, the housing, bearings, drive and generator — with the speed, power and strength worked out as you go."

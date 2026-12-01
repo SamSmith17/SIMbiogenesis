@@ -70,7 +70,7 @@ static func decode(code: String, now_unix: int = -1) -> Dictionary:
 				"dsc": {},
 				"bare": true,
 			}
-		return {"ok": false, "error": "Join code must start with %s (or ip:port)" % PREFIX}
+		return {"ok": false, "error": I18n.f("Join code must start with {prefix} (or ip:port)", {"prefix": PREFIX})}
 	var b64 := trimmed.substr(PREFIX.length())
 	var compressed := Marshalls.base64_to_raw(b64)
 	if compressed.is_empty():
@@ -84,8 +84,7 @@ static func decode(code: String, now_unix: int = -1) -> Dictionary:
 	var body: Dictionary = parsed as Dictionary
 	var ver := int(body.get("v", 0))
 	if not SUPPORTED_VERSIONS.has(ver):
-		return {"ok": false, "error": "Incompatible protocol version %d (need %d)" % [
-			ver, PROTOCOL_VERSION]}
+		return {"ok": false, "error": I18n.f("Incompatible protocol version {ver} (need {protocol_version})", {"ver": "%d" % ver, "protocol_version": "%d" % PROTOCOL_VERSION})}
 	var ip := str(body.get("ip", ""))
 	var port := int(body.get("port", 0))
 	if ip.is_empty() or port <= 0:

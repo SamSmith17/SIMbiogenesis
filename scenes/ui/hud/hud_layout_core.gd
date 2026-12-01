@@ -42,6 +42,15 @@ static func combined_insets(claims: Array) -> Dictionary:
 	return out
 
 
+## A claim's `hide_ids`: panels hidden by name, whatever their region (the feature
+## tour hides the weather card, scoreboard and the like but not a feature's own panels).
+static func id_hidden(claims: Array, id: String) -> bool:
+	for c in claims:
+		if id in ((c as Dictionary).get("hide_ids", []) as Array):
+			return true
+	return false
+
+
 static func region_flag(claims: Array, key: String, region: String) -> bool:
 	for c in claims:
 		var arr: Array = (c as Dictionary).get(key, [])
@@ -69,7 +78,7 @@ static func solve(vp: Vector2, timeline_h: float, panels: Array, claims: Array) 
 		var p: Dictionary = p0
 		var id := str(p["id"])
 		var region := str(p.get("region", "top_left"))
-		if not bool(p.get("visible", true)) or region_flag(claims, "hide", region):
+		if not bool(p.get("visible", true)) or region_flag(claims, "hide", region) or id_hidden(claims, id):
 			out[id] = {"state": "hidden", "rect": Rect2()}
 			continue
 		if not by_region.has(region):

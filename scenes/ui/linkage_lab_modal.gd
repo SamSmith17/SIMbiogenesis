@@ -231,6 +231,7 @@ func open(config: Dictionary = {}) -> void:
 	set_process(true)
 	CursorController.request_modal(MODAL_NAME, Callable(self, "close"))
 	HudLayout.claim_modal(MODAL_NAME)
+	preload("res://scenes/ui/kit/studio_site.gd").adopt_tree(self)
 	_update_place_buttons()
 	_apply_params(true)
 	_sync_controls()
@@ -986,10 +987,7 @@ func _update_radial_readout() -> void:
 	var sc: Dictionary = _builder.fold_schedule() if _builder != null else {}
 	if not sc.is_empty():
 		var moving := int(sc["active_index"])
-		lbl.text += "\nFolding one at a time: %s %s" % [
-			str((sc["copies"] as Array)[moving]["label"]) if moving >= 0 else "—",
-			"moving" if moving >= 0 and float(sc["copies"][moving]["progress"]) > 0.0
-				and float(sc["copies"][moving]["progress"]) < 1.0 else "(at rest)"]
+		lbl.text += I18n.f("\nFolding one at a time: {label} {progress}", {"label": str((sc["copies"] as Array)[moving]["label"]) if moving >= 0 else "—", "progress": "moving" if moving >= 0 and float(sc["copies"][moving]["progress"]) > 0.0 and float(sc["copies"][moving]["progress"]) < 1.0 else "(at rest)"})
 
 
 # --- Enclosure groups (A4): raised floor, coverings, shade tarps ---
@@ -1301,9 +1299,8 @@ func _update_enclosure_readout() -> void:
 	if params.orientation == "vertical" and (bool(cv["enabled"]) or bool(LinkageShadeCloth.config(params)["enabled"])):
 		(_cv["readout"] as Label).text = "Coverings and tarps are cylinder-mode only."
 	else:
-		(_cv["readout"] as Label).text = "%d plywood wall%s · %d fabric band%s · %d table%s drawn" % [
-			n_wall, "" if n_wall == 1 else "s", n_fab, "" if n_fab == 1 else "s", n_table, "" if n_table == 1 else "s"]
-	(_sh["readout"] as Label).text = "%d tarp%s drawn" % [n_tarp, "" if n_tarp == 1 else "s"]
+		(_cv["readout"] as Label).text = I18n.f("{n_wall} plywood wall{n_wall_2} · {n_fab} fabric band{n_fab_2} · {n_table} table{n_table_2} drawn", {"n_wall": "%d" % n_wall, "n_wall_2": "" if n_wall == 1 else "s", "n_fab": "%d" % n_fab, "n_fab_2": "" if n_fab == 1 else "s", "n_table": "%d" % n_table, "n_table_2": "" if n_table == 1 else "s"})
+	(_sh["readout"] as Label).text = I18n.f("{n_tarp} tarp{n_tarp_2} drawn", {"n_tarp": "%d" % n_tarp, "n_tarp_2": "" if n_tarp == 1 else "s"})
 
 
 # --- Solar Panels group (full layout system) ---
@@ -2101,7 +2098,7 @@ func _on_load_pressed() -> void:
 	_load_list.clear()
 	_load_entries.clear()
 	for p in _presets:
-		_load_list.add_item("Preset: %s" % str(p["name"]))
+		_load_list.add_item(I18n.f("Preset: {name}", {"name": str(p["name"])}))
 		_load_entries.append({"kind": "preset", "config": p["config"]})
 	var d := DirAccess.open(USER_DESIGN_DIR)
 	if d != null:
@@ -2748,7 +2745,7 @@ func _update_stats() -> void:
 			{"caption": "Height", "value": (_stat_vals["Height"] as Label).text, "tip": "At this fold angle"},
 			{"caption": "Diameter", "value": (_stat_vals["Diameter"] as Label).text, "tip": "At this fold angle"},
 			{"caption": "Solar", "value": (_stat_vals["Array Watts"] as Label).text if panel_count > 0 else "None",
-				"level": "" if panel_count > 0 else "muted", "tip": "%d panels" % panel_count},
+				"level": "" if panel_count > 0 else "muted", "tip": I18n.f("{panel_count} panels", {"panel_count": "%d" % panel_count})},
 			{"caption": "Modules", "value": (_stat_vals["Modules"] as Label).text, "tip": "Scissor modules round the ring"},
 			{"caption": "Packs to", "value": (_stat_vals["Packed Size"] as Label).text, "tip": "Folded as far as it honestly goes"},
 			{"caption": "Packed weight", "value": (_stat_vals["Packed Wt"] as Label).text, "tip": "Frame and hardware, panels apart"}])
@@ -2785,17 +2782,14 @@ func _update_fab_stats(s: Dictionary) -> void:
 	var tasks := NpcCrewPlan.linkage_fab_tasks(counts)
 	var beams := int(counts.get("beam_count", 0))
 	var holes := beams * NpcCrewPlan.HOLES_PER_BEAM
-	var head := "[b]🔧 Fabrication[/b] — %s · %s · %s · %s\n" % [
-		UiText.count(beams, "beam"), UiText.count(holes, "hole"),
-		UiText.count(int(counts.get("bracket_count", 0)), "bracket"),
-		UiText.count(int(counts.get("bom_bolt_count", 0)), "bolt")]
+	var head := I18n.f("[b]🔧 Fabrication[/b] — {beams} · {holes} · {bracket_count} · {bom_bolt_count}\n", {"beams": UiText.count(beams, "beam"), "holes": UiText.count(holes, "hole"), "bracket_count": UiText.count(int(counts.get("bracket_count", 0)), "bracket"), "bom_bolt_count": UiText.count(int(counts.get("bom_bolt_count", 0)), "bolt")})
 	var rows: Array = []
 	for n: int in [2, 6, 12]:
 		var r := NpcCrewPlan.schedule(tasks, n)
 		if bool(r["feasible"]):
-			rows.append("%d ppl %.1f h" % [n, float(r["makespan_s"]) / 3600.0])
+			rows.append(I18n.f("{value} ppl {makespan_s} h", {"value": "%d" % n, "makespan_s": "%.1f" % (float(r["makespan_s"]) / 3600.0)}))
 		else:
-			rows.append("%d ppl — (raise needs %d)" % [n, NpcCrewPlan.ERECT_MIN_WORKERS])
+			rows.append(I18n.f("{value} ppl — (raise needs {erect_min_workers})", {"value": "%d" % n, "erect_min_workers": "%d" % NpcCrewPlan.ERECT_MIN_WORKERS}))
 	var reco := NpcCrewPlan.recommend_crew(tasks, 24)
 	var tail := ""
 	if not reco.is_empty():
@@ -2804,9 +2798,7 @@ func _update_fab_stats(s: Dictionary) -> void:
 		for row in rbest.get("timeline", []):
 			if str((row as Dictionary)["id"]) == str(rbest.get("bottleneck_id", "")):
 				bottleneck = str((row as Dictionary)["label"])
-		tail = "\nBest crew [b]%d[/b] → %.1f h · %.0f%% busy · bottleneck: %s" % [
-			int(reco["n"]), float(reco["makespan_s"]) / 3600.0,
-			float(reco["utilization"]) * 100.0, bottleneck]
+		tail = I18n.f("\nBest crew [b]{n}[/b] → {makespan_s} h · {utilization}% busy · bottleneck: {bottleneck}", {"n": "%d" % int(reco["n"]), "makespan_s": "%.1f" % (float(reco["makespan_s"]) / 3600.0), "utilization": "%.0f" % (float(reco["utilization"]) * 100.0), "bottleneck": bottleneck})
 	_fab_stats.text = head + " · ".join(rows) + tail
 
 
@@ -2894,7 +2886,7 @@ func _on_queue_crew_build() -> void:
 		return
 	var pspec := LinkageStructureBuilder.packed_spec_for(params)
 	var hours := SiteDeployPlanner.labour_hours(float(pspec.get("mass_kg", -1.0)))
-	var eta_txt := "about %s of crew work" % UiText.duration(hours)
+	var eta_txt := I18n.f("about {hours} of crew work", {"hours": UiText.duration(hours)})
 	# No auto-jump: close the Lab and offer a Watch chip (opens the settlement
 	# view over the build site). notify_crew_queued also nudges a paused clock
 	# — a frozen sim was the #1 "nothing is happening" report.

@@ -71,7 +71,7 @@ static func compute(spec: Dictionary, lay: Dictionary) -> Dictionary:
 		stock_pieces += bins.size()
 		var p := GantryLabParts.profile(pf)
 		rows.append(_row("Frame", bins.size(), "pc", "%s × %.1f m" % [str(p["label"]), STOCK_LEN_MM / 1000.0],
-			"%d cuts, %.2f m used" % [lens.size(), _sum(lens) / 1000.0],
+			I18n.f("{lens} cuts, {lens_2} m used", {"lens": "%d" % lens.size(), "lens_2": "%.2f" % (_sum(lens) / 1000.0)}),
 			bins.size() * STOCK_LEN_MM / 1000.0 * float(p["usd_m"]), bins.size() * STOCK_LEN_MM / 1000.0 * float(p["kg_m"])))
 	var waste := 0.0
 	if stock_pieces > 0:
@@ -125,11 +125,11 @@ static func compute(spec: Dictionary, lay: Dictionary) -> Dictionary:
 			continue
 		var m := float(axis_rail_m[k])
 		if float(g["kg_m"]) > 0.0 and m > 0.0:
-			rows.append(_row("Motion", 1, "lot", "%s, %s axis" % [str(g["label"]), k.to_upper()], "%.2f m of rail" % m, m * float(g["usd_m"]), m * float(g["kg_m"])))
+			rows.append(_row("Motion", 1, "lot", I18n.f("{label}, {k} axis", {"label": str(g["label"]), "k": k.to_upper()}), I18n.f("{m} m of rail", {"m": "%.2f" % m}), m * float(g["usd_m"]), m * float(g["kg_m"])))
 		if str(s["axis"][k]["guide"]) == "v_wheel":
-			rows.append(_row("Motion", n_car, "pc", "V-wheel gantry plate, %s axis" % k.to_upper(), "with 3–4 Xtreme wheels + eccentric nuts", float(g["usd_carriage"]), float(g["kg_carriage"])))
+			rows.append(_row("Motion", n_car, "pc", I18n.f("V-wheel gantry plate, {k} axis", {"k": k.to_upper()}), "with 3–4 Xtreme wheels + eccentric nuts", float(g["usd_carriage"]), float(g["kg_carriage"])))
 		else:
-			rows.append(_row("Motion", n_car, "pc", "%s carriage block, %s axis" % [str(g["label"]), k.to_upper()], "", float(g["usd_carriage"]), float(g["kg_carriage"])))
+			rows.append(_row("Motion", n_car, "pc", I18n.f("{label} carriage block, {k} axis", {"label": str(g["label"]), "k": k.to_upper()}), "", float(g["usd_carriage"]), float(g["kg_carriage"])))
 	# --- Drives -------------------------------------------------------------
 	var belt_m := 0.0
 	var belt_kind := ""
@@ -190,7 +190,7 @@ static func compute(spec: Dictionary, lay: Dictionary) -> Dictionary:
 				var len_m := (travel_mm + 120.0) / 1000.0
 				if k == "z" and kin != "router":
 					len_m = float(spans.get("z_col_m", 0.3))
-				rows.append(_row("Motion", n_motor, "pc", "%s, %s axis" % [str(dr["label"]), k.to_upper()], "%.0f mm each" % (len_m * 1000.0), len_m * float(dr["usd_m"]), len_m * float(dr["kg_m"])))
+				rows.append(_row("Motion", n_motor, "pc", I18n.f("{label}, {k} axis", {"label": str(dr["label"]), "k": k.to_upper()}), I18n.f("{len_m} mm each", {"len_m": "%.0f" % ((len_m * 1000.0))}), len_m * float(dr["usd_m"]), len_m * float(dr["kg_m"])))
 				if str(a["drive"]).begins_with("ballscrew"):
 					_add(rows, "Motion", n_motor, "pc", hw["ballscrew_nut"], "")
 					_add(rows, "Motion", n_motor * 2, "pc", hw["bearing_block"], "BK/BF end supports")
@@ -199,7 +199,7 @@ static func compute(spec: Dictionary, lay: Dictionary) -> Dictionary:
 				_add(rows, "Motion", n_motor, "pc", hw["coupler"], "motor to screw")
 			"rack":
 				var len_m := (travel_mm + 100.0) / 1000.0
-				rows.append(_row("Motion", n_motor, "pc", "%s, %s axis" % [str(dr["label"]), k.to_upper()], "%.0f mm" % (len_m * 1000.0), len_m * float(dr["usd_m"]), len_m * float(dr["kg_m"])))
+				rows.append(_row("Motion", n_motor, "pc", I18n.f("{label}, {k} axis", {"label": str(dr["label"]), "k": k.to_upper()}), I18n.f("{len_m} mm", {"len_m": "%.0f" % ((len_m * 1000.0))}), len_m * float(dr["usd_m"]), len_m * float(dr["kg_m"])))
 				rows.append(_row("Motion", n_motor, "pc", "Pinion + 3:1 reduction", "", 28.0, 0.15))
 		axes_seen[k] = true
 	if asm_mode:
@@ -214,18 +214,18 @@ static func compute(spec: Dictionary, lay: Dictionary) -> Dictionary:
 			var bd := GantryLabParts.drive(str(s["axis"]["x"]["drive"]))
 			rows.append(_row("Motion", 1, "pc", "%s, %s" % [str(bd["label"]), str(br["name"])], "%.2f m" % len_m, len_m * float(bd["usd_m"]), len_m * float(bd["kg_m"])))
 	if pulleys > 0:
-		_add(rows, "Motion", pulleys, "pc", hw["pulley_gt2"], "%d-tooth on the motor shafts" % int(s["axis"]["x"]["pulley_teeth"]))
+		_add(rows, "Motion", pulleys, "pc", hw["pulley_gt2"], I18n.f("{pulley_teeth}-tooth on the motor shafts", {"pulley_teeth": "%d" % int(s["axis"]["x"]["pulley_teeth"])}))
 	if idlers > 0:
 		_add(rows, "Motion", idlers, "pc", hw["idler_gt2"], "")
 	# --- Motors and electronics --------------------------------------------
 	for mkey in motor_rows:
 		var m := GantryLabParts.motor(mkey)
-		rows.append(_row("Electronics", int(motor_rows[mkey]), "pc", str(m["label"]), "%.1f A, %.0f steps/rev" % [float(m["amps"]), float(m["steps"])], float(m["usd"]), float(m["kg"])))
+		rows.append(_row("Electronics", int(motor_rows[mkey]), "pc", str(m["label"]), I18n.f("{amps} A, {steps} steps/rev", {"amps": "%.1f" % float(m["amps"]), "steps": "%.0f" % float(m["steps"])}), float(m["usd"]), float(m["kg"])))
 	var e: Dictionary = s["electronics"]
 	var board := GantryLabParts.board(str(e["board"]))
 	rows.append(_row("Electronics", 1, "pc", str(board["label"]), "%s · %s" % [str(board["mcu"]), str(GantryLabParts.FIRMWARE_LABELS.get(str(e["firmware"]), ""))], float(board["usd"]), 0.1))
 	var extruder_motor := 1 if GantryLabSpec.is_additive(s) and str(s["tool"]["id"]) != "clay_extruder" else 0
-	_add(rows, "Electronics", motor_total + extruder_motor, "pc", hw["driver_tmc2209"], "one per motor%s" % (" (+ extruder)" if extruder_motor > 0 else ""))
+	_add(rows, "Electronics", motor_total + extruder_motor, "pc", hw["driver_tmc2209"], I18n.f("one per motor{extruder_motor}", {"extruder_motor": (" (+ extruder)" if extruder_motor > 0 else "")}))
 	if extruder_motor > 0:
 		rows.append(_row("Electronics", 1, "pc", "NEMA 17 pancake extruder motor", "", 14.0, 0.15))
 	# Power: motors at ~60 % of V·I each, the tool, the bed.
@@ -246,7 +246,7 @@ static func compute(spec: Dictionary, lay: Dictionary) -> Dictionary:
 		psu_key = "psu_24v_600"
 		psu_w = 600.0
 	var dc_w := motor_w + bed_w + 15.0 + (float(tool["watts"]) if str(tool["process"]) != "subtractive" else 0.0)
-	_add(rows, "Electronics", maxi(1, int(ceil(dc_w / psu_w))), "pc", hw[psu_key], "DC load %.0f W" % dc_w)
+	_add(rows, "Electronics", maxi(1, int(ceil(dc_w / psu_w))), "pc", hw[psu_key], I18n.f("DC load {dc_w} W", {"dc_w": "%.0f" % dc_w}))
 	if bed_w > 200.0 or str(tool["process"]) == "subtractive":
 		_add(rows, "Electronics", 1, "pc", hw["ssr"], "bed heater" if bed_w > 200.0 else "spindle relay")
 	var endstops := 3 if kin != "delta" else 3
@@ -262,13 +262,13 @@ static func compute(spec: Dictionary, lay: Dictionary) -> Dictionary:
 		rows.append(_row("Tool", 1, "pc", "%s, %s" % [str(bed["label"]), GantryLabSpec.fmt_mm(vx) + " × " + GantryLabSpec.fmt_mm(vy)],
 			("%.0f W" % bed_w) if bed_w > 0.0 else "", bed_area * float(bed["usd_m2"]), bed_area * float(bed["kg_m2"])))
 	if kin == "delta":
-		_add(rows, "Tool", 6, "pc", hw["delta_rod"], "%.0f mm centre to centre" % float(s["delta"]["arm_mm"]))
+		_add(rows, "Tool", 6, "pc", hw["delta_rod"], I18n.f("{arm_mm} mm centre to centre", {"arm_mm": "%.0f" % float(s["delta"]["arm_mm"])}))
 		_add(rows, "Tool", 1, "pc", hw["delta_effector"], "")
 		_add(rows, "Tool", 3, "pc", hw["delta_carriage"], "")
 	if bool(s["frame"]["enclosed"]):
 		var dims: Vector3 = lay["dims"]
 		var area := 2.0 * dims.y * dims.z + dims.x * dims.y + dims.x * dims.z
-		rows.append(_row("Frame", 1, "lot", "Enclosure panels", "%.1f m² of acrylic / ACM" % area, area * float(hw["enclosure_panel_m2"]["usd"]), area * float(hw["enclosure_panel_m2"]["kg"])))
+		rows.append(_row("Frame", 1, "lot", "Enclosure panels", I18n.f("{area} m² of acrylic / ACM", {"area": "%.1f" % area}), area * float(hw["enclosure_panel_m2"]["usd"]), area * float(hw["enclosure_panel_m2"]["kg"])))
 	# --- Totals -------------------------------------------------------------
 	var usd := 0.0
 	var kg := 0.0
@@ -297,7 +297,7 @@ static func _assembly_rows(rows: Array, res: Dictionary) -> void:
 		var params := GantryLabCatalog.params_of(ref, p.get("params", {}))
 		var lbl := GantryLabCatalog.label_of(ref, params)
 		if ref == "tr8_screw":
-			lbl = "%s, %.0f mm" % [lbl, float(params["len"]) * 1000.0]
+			lbl = I18n.f("{lbl}, {len} mm", {"lbl": lbl, "len": "%.0f" % (float(params["len"]) * 1000.0)})
 		if not parts.has(lbl):
 			parts[lbl] = {"qty": 0, "usd": GantryLabCatalog.price_usd(ref, params), "kg": GantryLabCatalog.mass_kg(ref, params),
 				"cat": "Motion" if str(info.get("cat", "")) in ["motion", "drive"] else "Frame"}
@@ -371,7 +371,7 @@ static func _axis_name(kin: String, k: String) -> String:
 		return "A + B loops"
 	if kin == "delta":
 		return "three towers"
-	return "%s axis" % k.to_upper()
+	return I18n.f("{k} axis", {"k": k.to_upper()})
 
 
 static func csv(bom: Dictionary) -> String:
@@ -384,9 +384,9 @@ static func csv(bom: Dictionary) -> String:
 
 
 static func cut_list_text(bom: Dictionary) -> String:
-	var lines: Array = ["EXTRUSION CUT LIST (stock %.1f m, kerf %.0f mm)" % [float(bom["stock"]["len_mm"]) / 1000.0, KERF_MM], ""]
+	var lines: Array = [I18n.f("EXTRUSION CUT LIST (stock {len_mm} m, kerf {kerf_mm} mm)", {"len_mm": "%.1f" % (float(bom["stock"]["len_mm"]) / 1000.0), "kerf_mm": "%.0f" % KERF_MM}), ""]
 	for c in bom["cut_list"]:
-		lines.append("%2d × %-14s %6.0f mm   %s" % [int(c["qty"]), str(GantryLabParts.profile(str(c["profile"]))["label"]), float(c["len_mm"]), str(c["label"])])
+		lines.append(I18n.f("{qty} × {label} {len_mm} mm   {label_2}", {"qty": "%2d" % int(c["qty"]), "label": "%-14s" % (str(GantryLabParts.profile(str(c["profile"]))["label"])), "len_mm": "%6.0f" % float(c["len_mm"]), "label_2": str(c["label"])}))
 	lines.append("")
-	lines.append("%d stock lengths, %.0f %% waste, %.2f m of extrusion, %.1f kg of frame" % [int(bom["stock"]["pieces"]), float(bom["stock"]["waste_pct"]), float(bom["extrusion_m"]), float(bom["frame_kg"])])
+	lines.append(I18n.f("{pieces} stock lengths, {waste_pct} % waste, {extrusion_m} m of extrusion, {frame_kg} kg of frame", {"pieces": "%d" % int(bom["stock"]["pieces"]), "waste_pct": "%.0f" % float(bom["stock"]["waste_pct"]), "extrusion_m": "%.2f" % float(bom["extrusion_m"]), "frame_kg": "%.1f" % float(bom["frame_kg"])}))
 	return "\n".join(lines) + "\n"

@@ -246,6 +246,8 @@ static func _build_prop(rec: Dictionary, ground_y_at: Callable) -> PlacedProp:
 		EspLabRuntime.attach(prop, rec)
 		BatteryBankRuntime.attach(prop, rec)
 		CtrlRuntime.attach(prop, rec)
+		NetLabDeviceRuntime.attach(prop, rec)
+		DisplayLabRuntime.attach(prop, rec)
 		PalletRackBuildSite.attach(prop, rec)
 		_maybe_attach_stream_intake_flow(prop, rec)
 		_maybe_attach_firepit_fire(prop, rec)
@@ -313,6 +315,10 @@ static func packed_spec_for_record(rec: Dictionary) -> Dictionary:
 		return BankDesign.packed_spec(BankDesign.solve(rec.get("battery_bank_spec") as Dictionary))
 	if rec.get("controller_spec") is Dictionary:
 		return CtrlDesign.packed_spec(CtrlDesign.solve(rec.get("controller_spec") as Dictionary))
+	if rec.get("display_spec") is Dictionary:
+		return PackedSpec.normalize(DisplayBuilder.packed_spec(rec.get("display_spec") as Dictionary))
+	if rec.get("net_device_spec") is Dictionary or rec.get("net_cabinet_spec") is Dictionary:
+		return PackedSpec.normalize(NetPlace.packed_spec(rec))
 	if rec.get("linkage_spec") is Dictionary:
 		var p := LinkageParams.new()
 		p.from_config(rec.get("linkage_spec") as Dictionary)
@@ -385,7 +391,7 @@ static func packed_contents_label(rec: Dictionary, main: Node = null) -> String:
 	if rec.get("linkage_spec") is Dictionary:
 		var p := LinkageParams.new()
 		p.from_config(rec.get("linkage_spec") as Dictionary)
-		var txt := "Folded structure — %s" % UiText.count(p.modules, "module")
+		var txt := I18n.f("Folded structure — {modules}", {"modules": UiText.count(p.modules, "module")})
 		if bool((p.solar_panels as Dictionary).get("enabled", false)):
 			txt += " + solar panels"
 		return txt
@@ -946,7 +952,7 @@ static func model_extras(rec: Dictionary) -> Dictionary:
 	# Without these a placed 8-stall toilet bank (or a festival's shower
 	# house) built the default four — and a typed waste bin the default PET
 	# wheelie (the Phase 8 silent-default trap, named in the plan).
-	for key in ["toilet_spec", "shower_spec", "kitchen_spec", "bin_spec"]:
+	for key in ["toilet_spec", "shower_spec", "kitchen_spec", "bin_spec", "space_spec"]:
 		if rec.has(key):
 			extras[key] = rec.get(key, {})
 	if rec.has("tank_spec"):
@@ -978,6 +984,14 @@ static func model_extras(rec: Dictionary) -> Dictionary:
 		extras["battery_bank_spec"] = rec.get("battery_bank_spec", {})
 	if rec.has("controller_spec"):
 		extras["controller_spec"] = rec.get("controller_spec", {})
+	# Without this every placed screen was the default 55" TV, whatever was
+	# picked in the Display Lab.
+	if rec.has("display_spec"):
+		extras["display_spec"] = rec.get("display_spec", {})
+	if rec.has("net_device_spec"):
+		extras["net_device_spec"] = rec.get("net_device_spec", {})
+	if rec.has("net_cabinet_spec"):
+		extras["net_cabinet_spec"] = rec.get("net_cabinet_spec", {})
 	if rec.has("vehicle_spec"):
 		extras["vehicle_spec"] = rec.get("vehicle_spec", {})
 	if model_id == GrowBed.MODEL_ID:

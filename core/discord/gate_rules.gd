@@ -47,7 +47,7 @@ static func check_oauth_me(body: Dictionary, our_client_id: String, now_unix: in
 	var scopes := _string_array(body.get("scopes", []))
 	for need in REQUIRED_SCOPES:
 		if not scopes.has(str(need)):
-			return {"ok": false, "error": "Sign-in is missing the '%s' permission — sign in again" % need, "fatal": true}
+			return {"ok": false, "error": I18n.f("Sign-in is missing the '{need}' permission — sign in again", {"need": need}), "fatal": true}
 
 	var exp := parse_iso8601(str(body.get("expires", "")))
 	if exp > 0 and exp <= now_unix:

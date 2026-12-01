@@ -684,25 +684,22 @@ func progress_line() -> String:
 	var t := build_time()
 	var mk := float(_tl["makespan"])
 	if _tail_s > 0.0 and t > mk and t <= mk + _tail_s:
-		return "Deploying · %d %% open · crew %d" % [int(100.0 * clampf((t - mk) / _tail_s, 0.0, 1.0)), int(_tl["crew"])]
+		return I18n.f("Deploying · {tail_s} % open · crew {crew}", {"tail_s": "%d" % (int(100.0 * clampf((t - mk) / _tail_s, 0.0, 1.0))), "crew": "%d" % int(_tl["crew"])})
 	if not (_tl["blocked"] as Array).is_empty():
-		return "The crew can't finish this rack (%d jobs can't start)" % (_tl["blocked"] as Array).size()
+		return I18n.f("The crew can't finish this rack ({blocked} jobs can't start)", {"blocked": "%d" % ((_tl["blocked"] as Array).size())})
 	if t < 0.0:
-		return "Rehearsal starts in %s" % _fmt_s(-t)
+		return I18n.f("Rehearsal starts in {t}", {"t": _fmt_s(-t)})
 	if _packup:
 		# The plan runs backwards: t falls from the makespan to zero.
-		return "Taking down · %d %% down · crew %d · %s left · %s" % [int(100.0 * (1.0 - t / maxf(mk, 1.0))),
-			int(_tl["crew"]), _fmt_s(maxf(t, 0.0)),
-			PalletRackBuildPlan.strike_label(str(_last_state.get("stage", "")))]
+		return I18n.f("Taking down · {mk} % down · crew {crew} · {t} left · {stage}", {"mk": "%d" % (int(100.0 * (1.0 - t / maxf(mk, 1.0)))), "crew": "%d" % int(_tl["crew"]), "t": _fmt_s(maxf(t, 0.0)), "stage": PalletRackBuildPlan.strike_label(str(_last_state.get("stage", "")))})
 	if t >= mk:
-		return "Built in %s by a crew of %d" % [_fmt_s(mk), int(_tl["crew"])]
-	return "Building · %d %% · crew %d · %s left · %s" % [int(100.0 * t / maxf(mk, 1.0)), int(_tl["crew"]),
-		_fmt_s(mk - t), str(_last_state.get("stage", ""))]
+		return I18n.f("Built in {mk} by a crew of {crew}", {"mk": _fmt_s(mk), "crew": "%d" % int(_tl["crew"])})
+	return I18n.f("Building · {mk} % · crew {crew} · {t} left · {stage}", {"mk": "%d" % (int(100.0 * t / maxf(mk, 1.0))), "crew": "%d" % int(_tl["crew"]), "t": _fmt_s(mk - t), "stage": str(_last_state.get("stage", ""))})
 
 
 static func _fmt_s(s: float) -> String:
 	var n := int(s)
-	return "%d h %02d min" % [n / 3600, (n % 3600) / 60] if n >= 3600 else "%d min" % maxi(1, n / 60)
+	return I18n.f("{value} h {value_2} min", {"value": "%d" % (n / 3600), "value_2": "%02d" % ((n % 3600) / 60)}) if n >= 3600 else I18n.f("{maxi} min", {"maxi": "%d" % maxi(1, n / 60)})
 
 
 # ---------------------------------------------------------------------------

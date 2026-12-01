@@ -622,13 +622,11 @@ func _earthworks_status() -> String:
 	var grade := float(_loader.call("ground_without_structures", x, z))
 	var sm := StructureEarthworks.simple_of(_rec.get(StructureEarthworks.KEY, {}))
 	var floor_y := grade - float(sm["sink_m"]) + float(_rec.get("y_offset", 0.0)) + float(sm["floor_y"])
-	var line := "Ground here %s · floor %s below it" % [UiText.num(grade, "m", 3),
-		UiText.num(grade - floor_y, "m", 2)]
+	var line := I18n.f("Ground here {grade} · floor {floor_y} below it", {"grade": UiText.num(grade, "m", 3), "floor_y": UiText.num(grade - floor_y, "m", 2)})
 	if _loader.has_method("structure_temperature_c"):
 		var t: Array = _loader.call("structure_temperature_c", _rec)
 		if t.size() == 2 and is_finite(float(t[0])):
-			line += "\nInside about %.0f °C, outside %.0f °C (from the soil at that depth; an estimate)" % [
-				float(t[0]), float(t[1])]
+			line += I18n.f("\nInside about {t} °C, outside {t_2} °C (from the soil at that depth; an estimate)", {"t": "%.0f" % float(t[0]), "t_2": "%.0f" % float(t[1])})
 	return line
 
 
@@ -717,7 +715,7 @@ func _on_pv_line_up() -> void:
 	if n == 0:
 		_hint("No other rack feeds this rack's controller")
 	else:
-		_hint("Lined up %s with this one" % UiText.count(n, "rack"))
+		_hint(I18n.f("Lined up {value} with this one", {"value": UiText.count(n, "rack")}))
 
 
 func _sync_pv() -> void:
@@ -770,8 +768,7 @@ func _on_pv_face_equator() -> void:
 	if absf(float(PvArrayBuilder.resolve_spec(_rec.get("pv_array_spec", {}) as Dictionary)["tilt_deg"]) - best) > 0.01:
 		_on_pv_tilt(best)
 	_sync_pv()
-	_hint("Faces %s at %.0f° — the best all-year angle at %s" % [
-		SolarAim.compass_word(SolarAim.equator_azimuth_deg(lat)), best, SolarAim.latitude_text(lat)])
+	_hint(I18n.f("Faces {lat} at {best}° — the best all-year angle at {lat_2}", {"lat": SolarAim.compass_word(SolarAim.equator_azimuth_deg(lat)), "best": "%.0f" % best, "lat_2": SolarAim.latitude_text(lat)}))
 
 
 func _build_fire_section() -> void:
@@ -943,29 +940,19 @@ func _rebuild_dynamic_sections() -> void:
 
 	if ModelCatalog.is_starshade_model(mid):
 		_button("StarShade design…", "Swap the design and reseed its graph", _model_btns, _on_starshade)
-	if mid == PalletRackBuilder.MODEL_ID:
-		_button("Edit rack…", "The parametric pallet-rack builder, bound to this rack", _model_btns, _on_pallet_rack)
-	if mid == BuildingFeatures.MODEL_ID:
-		_button("Edit building…", "The building designer, bound to this house", _model_btns, _on_building)
-	if mid == FlatpackBuilder.MODEL_ID:
-		_button("Edit furniture…", "The flat-pack furniture designer, bound to this piece", _model_btns,
-			_on_flatpack)
-	if mid == DomeLabBuilder.MODEL_ID:
-		_button("Edit dome…", "The dome & zome designer, bound to this structure", _model_btns, _on_domelab)
-	if mid == EarthshipBuilder.MODEL_ID:
-		_button("Edit Earthship…", "The Earthship designer, bound to this one (its earthworks follow the design)",
-			_model_btns, _on_earthship)
-	if mid == ShowerHouseBuilder.MODEL_ID:
-		_button("Edit shower house…", "The shower house designer, bound to this house (stalls, roof tank, lights)",
-			_model_btns, _on_shower_house)
-	if mid == GreenhouseBuilder.MODEL_ID:
-		_button("Edit greenhouse…", "The greenhouse designer, bound to this one (its beds, gantries and lights follow the design)",
-			_model_btns, _on_greenhouse)
-	elif not str(_rec.get(GreenhouseParts.KEY, "")).is_empty():
+	# ONE "Edit in <designer>…" for whatever designer made it (plan "One
+	# library"): DesignerRegistry names the designer, `_open_designer` opens
+	# it bound to this prop.
+	var did := _designer_for_record()
+	if not did.is_empty():
+		var dinfo := DesignerRegistry.info(did)
+		var eb := _button(I18n.f("Edit in {designer}…", {"designer": str(dinfo.get("label", did))}),
+			"Open its designer on this one. Apply rebuilds it here.", _model_btns, _on_open_designer)
+		eb.name = "edit_in_designer"
+	if mid != GreenhouseBuilder.MODEL_ID and not str(_rec.get(GreenhouseParts.KEY, "")).is_empty():
 		_button("Edit its greenhouse…", "This is part of a greenhouse: open the designer on the house it stands in",
 			_model_btns, _on_greenhouse)
 	if VehicleBuilder.handles(mid):
-		_button("Edit vehicle…", "The vehicle designer, bound to this vehicle", _model_btns, _on_vehiclelab)
 		var pv := prop.get_node_or_null("PlacedVehicle") if prop != null else null
 		# Fuel: the tank, the nearest store of its fuel and whether it is in
 		# reach (a vehicle tops up from one within 12 m on getting in / out).
@@ -973,7 +960,7 @@ func _rebuild_dynamic_sections() -> void:
 			var fl: Vector2 = pv.call("get_fuel_litres")
 			if fl.y > 0.0:
 				var near: Dictionary = pv.call("nearest_fuel")
-				var line := "Fuel %s / %s" % [UnitsPref.fuel_l(fl.x, 0), UnitsPref.fuel_l(fl.y, 0)]
+				var line := I18n.f("Fuel {fl} / {y}", {"fl": UnitsPref.fuel_l(fl.x, 0), "y": UnitsPref.fuel_l(fl.y, 0)})
 				if near.is_empty():
 					line += " · no fuel store on the graph"
 				else:
@@ -986,7 +973,7 @@ func _rebuild_dynamic_sections() -> void:
 				fuel_lbl.add_theme_font_size_override("font_size", UITheme.FONT_SM)
 				fuel_lbl.add_theme_color_override("font_color", UITheme.C_TEXT_S)
 				_model_btns.add_child(fuel_lbl)
-				var rb := _button("Refuel", "Top up from the nearest store of its fuel within %.0f m" % PlacedVehicle.REFUEL_REACH_M,
+				var rb := _button("Refuel", I18n.f("Top up from the nearest store of its fuel within {refuel_reach_m} m", {"refuel_reach_m": "%.0f" % PlacedVehicle.REFUEL_REACH_M}),
 					_model_btns, _on_refuel)
 				rb.disabled = near.is_empty() or float(near["d"]) > PlacedVehicle.REFUEL_REACH_M or fl.x >= fl.y - 0.5
 		if not str(_rec.get("towing", "")).is_empty() or not str(_rec.get("hitched_to", "")).is_empty():
@@ -994,45 +981,14 @@ func _rebuild_dynamic_sections() -> void:
 		elif pv != null and pv.has_method("hitch_nearest"):
 			_button("Hitch nearest trailer", "Hitch the nearest unhitched trailer whose coupler is within 20 m of this vehicle's hitch",
 				_model_btns, _on_hitch_nearest)
-	if mid == ToroidLabBuilder.MODEL_ID:
-		_button("Edit toroid…", "The toroid designer, bound to this structure", _model_btns, _on_toroidlab)
-	if mid == PeltonLabBuilder.MODEL_ID:
-		_button("Edit Pelton wheel…", "The Pelton wheel designer, bound to this turbine", _model_btns, _on_peltonlab)
-	if mid == WindLabBuilder.MODEL_ID or mid == "vawt" or mid == "small_hawt":
-		_button("Design wind turbine…", "The wind turbine designer, bound to this turbine: rotor, gearing, generator, power curve",
-			_model_btns, _on_windlab)
-	if mid == CtrlBuilder.MODEL_ID:
-		_button("Edit controller…", "The Controller Lab, bound to this unit: shape, colours, every terminal, its numbers on the graph",
-			_model_btns, _on_ctrllab)
-	if mid == BankBuilder.MODEL_ID:
-		_button("Edit battery bank…", "The Battery Lab, bound to this bank: its packs, mount, cables and fuses",
-			_model_btns, _on_batterylab)
-	if EspBuilder.handles(mid):
-		_button("Edit board…", "The ESP board designer, bound to this board: parts, wiring, what it measures, ESPHome YAML",
-			_model_btns, _on_esplab)
-	if TcBuilder.handles(mid):
-		_button("Edit tri-clamp assembly…", "The tri-clamp designer, bound to this assembly: vessels, fittings, ports",
-			_model_btns, _on_tclab)
-	if mid == FarmBotBuilder.MODEL_ID:
-		_button("Edit FarmBot…", "The FarmBot designer, bound to this bed: size, crops, packing, schedule, cost",
-			_model_btns, _on_farmbotlab)
-	if mid == CspLabBuilder.MODEL_ID:
-		_button("Design concentrator…", "The solar concentrator designer, bound to this concentrator: optic, receiver, tracking, structure",
-			_model_btns, _on_csplab)
-	if mid == PvLabBuilder.MODEL_ID:
-		_button("Edit solar array…", "The Solar designer, bound to this array: modules, rack, strings", _model_btns,
-			_on_pvlab)
 	if mid == PvArrayBuilder.MODEL_ID:
 		_button("Open in Solar designer…", "Turn this rack into a designed array (its modules, rack and strings, editable) and open it",
 			_model_btns, _on_pv_array_convert)
-	if mid == GantryLabBuilder.MODEL_ID:
-		_button("Edit gantry…", "The CNC gantry designer, bound to this machine (simulate and send jobs there)", _model_btns, _on_gantrylab)
 	if prop != null and (prop.get_node_or_null("CncMachineRuntime") != null or prop.get_node_or_null("GantryRuntime") != null):
 		_button("Print…", "Slice an STL or load G-code, watch the planned motion on the bed, export G-code, start the print", _model_btns, _on_print_setup)
 	if mid == LinkageStructureBuilder.MODEL_ID:
 		var deployed := bool(_rec.get("linkage_deployed", false))
 		_button("Stow" if deployed else "Deploy", "Fold / unfold the structure (3 s)", _model_btns, _on_linkage_toggle)
-		_button("Edit in Linkage Lab…", "The designer, bound to this structure", _model_btns, _on_edit_linkage)
 		_button("Build guide…", "BOM, cut list, drill templates, crew plan", _model_btns, _on_build_guide)
 		_build_rehearsal_row()
 		if not bool(_rec.get("packed", false)):
@@ -1045,7 +1001,7 @@ func _rebuild_dynamic_sections() -> void:
 	_build_material_fix_row(mid)
 	_resolve_main()
 	var n_lights := PropModelLights.count_for_prop(_main, _prop_id)
-	var ltxt := "Lights & strings… (%d)" % n_lights if n_lights > 0 else "Lights & strings…"
+	var ltxt := I18n.f("Lights & strings… ({n_lights})", {"n_lights": "%d" % n_lights}) if n_lights > 0 else "Lights & strings…"
 	_button(ltxt, "Attach or edit lights and strings on this model in a 3D studio (moves with it; editable with J)",
 		_model_btns, _on_edit_lights)
 	if n_lights > 0:
@@ -1083,9 +1039,9 @@ func _rebuild_dynamic_sections() -> void:
 		if action.is_empty():
 			action = SiteDeploySchedule.ACTION_DEPLOY if bool(_rec.get("packed", false)) else SiteDeploySchedule.ACTION_PACKUP
 		var verb := "build" if action == SiteDeploySchedule.ACTION_DEPLOY else "pack-up"
-		_button("Crew: cancel the %s" % verb, "Stop the crew's job on this one; it stays as it is now (a crate, or standing)",
+		_button(I18n.f("Crew: cancel the {verb}", {"verb": verb}), "Stop the crew's job on this one; it stays as it is now (a crate, or standing)",
 			_model_btns, func() -> void: _on_crew_abandon(false, action))
-		_button("Finish the %s now (no crew)" % verb, "Jump this one to the end of the job at once — a deploy stands it up at its home, a pack-up packs it",
+		_button(I18n.f("Finish the {verb} now (no crew)", {"verb": verb}), "Jump this one to the end of the job at once — a deploy stands it up at its home, a pack-up packs it",
 			_model_btns, func() -> void: _on_crew_abandon(true, action))
 
 
@@ -1376,7 +1332,7 @@ func _update_gizmo_drag(r: Dictionary) -> void:
 		_tf["yaw"] = rot.y
 		_tf["roll"] = rot.z
 		_push_transform(false)
-		_hint("Rotate %.1f°  (Shift snaps to %d°)" % [rad_to_deg(ang), int(SNAP_DEG)])
+		_hint(I18n.f("Rotate {ang}°  (Shift snaps to {snap_deg}°)", {"ang": "%.1f" % rad_to_deg(ang), "snap_deg": "%d" % int(SNAP_DEG)}))
 		return
 	var delta := Vector3.ZERO
 	if handle.length() == 1:
@@ -1407,10 +1363,10 @@ func _update_gizmo_drag(r: Dictionary) -> void:
 			_tf["x"] = float(res["x"])
 			_tf["z"] = float(res["z"])
 			_tf["yaw"] = float(res["yaw"])
-			row_hint = "  · snapped %s" % ("into the row" if str(res.get("kind", "")) == "row" else "a row " + str(res.get("kind", "")))
+			row_hint = I18n.f("  · snapped {kind}", {"kind": ("into the row" if str(res.get("kind", "")) == "row" else "a row " + str(res.get("kind", "")))})
 		_pv_guides = PlacedPropService.draw_snap_guides(_pv_guides, _main, _main, res)
 	_push_transform(false)
-	_hint("Move %.2f m  (Shift snaps to %.2f m · Alt moves freely)%s" % [delta.length(), SNAP_M, row_hint])
+	_hint(I18n.f("Move {delta} m  (Shift snaps to {snap_m} m · Alt moves freely){row_hint}", {"delta": "%.2f" % delta.length(), "snap_m": "%.2f" % SNAP_M, "row_hint": row_hint}))
 
 
 func _end_drag(commit: bool) -> void:
@@ -1527,7 +1483,7 @@ func _sync_fire() -> void:
 		"climb_h": FireTimeline.fmt_hours(float(auto.get("climb_h", 0.0))),
 		"bonfire_h": FireTimeline.fmt_hours(float(auto.get("bonfire_h", 0.0))),
 		"ember_h": FireTimeline.fmt_hours(float(auto.get("ember_h", 0.0))),
-		"mass_kg": ("%d kg" % int(float(auto.get("mass_kg", 0.0)))) if float(auto.get("mass_kg", -1.0)) > 0.0 else "unknown mass",
+		"mass_kg": (I18n.f("{mass_kg} kg", {"mass_kg": "%d" % (int(float(auto.get("mass_kg", 0.0))))})) if float(auto.get("mass_kg", -1.0)) > 0.0 else "unknown mass",
 	})
 	# The date boxes follow the record's ignition time (a flag dragged on the
 	# timeline moves it); with no burn they sit at the playhead until edited.
@@ -1580,35 +1536,26 @@ func _refresh_fire_status() -> void:
 	var line := ""
 	match name:
 		"none":
-			line = "Lit at +%s from now." % FireTimeline.fmt_hours(float(burn["ignited_h"]) - t)
+			line = I18n.f("Lit at +{ignited_h} from now.", {"ignited_h": FireTimeline.fmt_hours(float(burn["ignited_h"]) - t)})
 		"pre-roll":
 			var pre := float(burn.get("preroll_h", 0.0))
 			var stage := str(VenueCrowd.effigy_phase(burn, t).get("stage", ""))
 			var doing := {VenueCrowd.STAGE_GATHER: "the crowd is gathering",
 				VenueCrowd.STAGE_FLOW: "the fire flow is dancing",
 				VenueCrowd.STAGE_SANDMEN: "the sandmen are taking the line"}
-			line = "Lit — %s; flames in %s (gather %s · fire flow %s · sandmen %s)." % [
-				str(doing.get(stage, "the crowd is forming the perimeter")),
-				FireTimeline.fmt_hours(float(st["flame_in_h"])),
-				FireTimeline.fmt_hours(pre * VenueCrowd.GATHER_FRAC),
-				FireTimeline.fmt_hours(pre * (VenueCrowd.FLOW_END_FRAC - VenueCrowd.GATHER_FRAC)),
-				FireTimeline.fmt_hours(pre * (1.0 - VenueCrowd.FLOW_END_FRAC))]
+			line = I18n.f("Lit — {stage}; flames in {flame_in_h} (gather {gather_frac} · fire flow {gather_frac_2} · sandmen {flow_end_frac}).", {"stage": str(doing.get(stage, "the crowd is forming the perimeter")), "flame_in_h": FireTimeline.fmt_hours(float(st["flame_in_h"])), "gather_frac": FireTimeline.fmt_hours(pre * VenueCrowd.GATHER_FRAC), "gather_frac_2": FireTimeline.fmt_hours(pre * (VenueCrowd.FLOW_END_FRAC - VenueCrowd.GATHER_FRAC)), "flow_end_frac": FireTimeline.fmt_hours(pre * (1.0 - VenueCrowd.FLOW_END_FRAC))})
 		"burning":
-			line = "Burning — %d%% up, collapse in %s%s." % [int(float(st["progress"]) * 100.0),
-				FireTimeline.fmt_hours(FireTimeline.climb_h(burn) - float(st["burn_h"])),
-				" (held by the extinguisher)" if bool(st["held"]) else ""]
+			line = I18n.f("Burning — {progress}% up, collapse in {burn_h}{held}.", {"progress": "%d" % (int(float(st["progress"]) * 100.0)), "burn_h": FireTimeline.fmt_hours(FireTimeline.climb_h(burn) - float(st["burn_h"])), "held": " (held by the extinguisher)" if bool(st["held"]) else ""})
 		"collapsing":
 			line = "Collapsing."
 		"bonfire":
-			line = "Bonfire — flames for another %s." % FireTimeline.fmt_hours(
-				FireTimeline.bonfire_h(burn) - float(st["age_h"]))
+			line = I18n.f("Bonfire — flames for another {age_h}.", {"age_h": FireTimeline.fmt_hours( FireTimeline.bonfire_h(burn) - float(st["age_h"]))})
 		"embers":
-			line = "Embers — ash in %s." % FireTimeline.fmt_hours(
-				FireTimeline.bonfire_h(burn) + FireTimeline.ember_h(burn) - float(st["age_h"]))
+			line = I18n.f("Embers — ash in {age_h}.", {"age_h": FireTimeline.fmt_hours( FireTimeline.bonfire_h(burn) + FireTimeline.ember_h(burn) - float(st["age_h"]))})
 		"ash":
 			line = "Burned to ash."
 		"out":
-			line = "Put out %s ago." % FireTimeline.fmt_hours(t - float(burn.get("out_h", t)))
+			line = I18n.f("Put out {out_h} ago.", {"out_h": FireTimeline.fmt_hours(t - float(burn.get("out_h", t)))})
 	_fire_status.text = line
 
 
@@ -1867,10 +1814,30 @@ func _on_earthship() -> void:
 
 func _on_shower_house() -> void:
 	var pid := _prop_id
-	var spec: Variant = _rec.get("shower_spec", {})
 	var tree := get_tree()
 	close()
-	ShowerHouseModal.open(tree, {"spec": spec if spec is Dictionary else {}, "prop_id": pid})
+	load("res://scenes/ui/spaces_modal.gd").call("open", tree, {"type": "shower", "prop_id": pid})
+
+
+func _on_restroom() -> void:
+	var pid := _prop_id
+	var tree := get_tree()
+	close()
+	load("res://scenes/ui/spaces_modal.gd").call("open", tree, {"type": "restroom", "prop_id": pid})
+
+
+func _on_kitchen() -> void:
+	var pid := _prop_id
+	var tree := get_tree()
+	close()
+	load("res://scenes/ui/spaces_modal.gd").call("open", tree, {"type": "kitchen", "prop_id": pid})
+
+
+func _on_space_room() -> void:
+	var pid := _prop_id
+	var tree := get_tree()
+	close()
+	load("res://scenes/ui/spaces_modal.gd").call("open", tree, {"prop_id": pid})
 
 
 func _on_edit_lights() -> void:
@@ -1972,6 +1939,16 @@ func _on_ctrllab() -> void:
 	main.call("open_ctrllab", {"prop_id": pid})
 
 
+func _on_netlab() -> void:
+	var pid := _prop_id
+	var tree := get_tree()
+	var main := tree.current_scene if tree != null else null
+	if main == null or not main.has_method("open_netlab"):
+		return
+	close()
+	main.call("open_netlab", {"prop_id": pid})
+
+
 func _on_esplab() -> void:
 	var pid := _prop_id
 	var tree := get_tree()
@@ -2032,6 +2009,64 @@ func _on_print_setup() -> void:
 	if gv != null and gv.has_method("open_print_setup_for_prop"):
 		close()
 		gv.call("open_print_setup_for_prop", pid)
+
+
+## Which designer made this prop: the registry, plus the shipped wind GLBs
+## (the wind designer takes them on) and the network cabinet.
+func _designer_for_record() -> String:
+	var mid := str(_rec.get("model_id", ""))
+	if mid == "vawt" or mid == "small_hawt":
+		return "windlab"
+	if mid == NetPlace.CABINET_MODEL_ID:
+		return "netlab"
+	if mid == PvArrayBuilder.MODEL_ID:
+		return ""  # its own "Open in Solar designer…" converts it first
+	return DesignerRegistry.for_record(_rec)
+
+
+## Each designer's own bound opener (they carry the per-designer details:
+## the room type, the greenhouse of a part, the wind GLB kept), else the
+## registry's.
+func _on_open_designer() -> void:
+	var did := _designer_for_record()
+	var mid := str(_rec.get("model_id", ""))
+	match did:
+		"pallet_rack": _on_pallet_rack()
+		"building": _on_building()
+		"flatpack": _on_flatpack()
+		"domelab": _on_domelab()
+		"earthship": _on_earthship()
+		"greenhouse": _on_greenhouse()
+		"vehiclelab": _on_vehiclelab()
+		"toroidlab": _on_toroidlab()
+		"peltonlab": _on_peltonlab()
+		"windlab": _on_windlab()
+		"ctrllab": _on_ctrllab()
+		"netlab": _on_netlab()
+		"batterylab": _on_batterylab()
+		"esplab": _on_esplab()
+		"tclab": _on_tclab()
+		"farmbotlab": _on_farmbotlab()
+		"csplab": _on_csplab()
+		"pvlab", "pv_module": _on_pvlab()
+		"gantrylab": _on_gantrylab()
+		"linkage": _on_edit_linkage()
+		"spaces":
+			if mid == ShowerHouseBuilder.MODEL_ID:
+				_on_shower_house()
+			elif mid == ToiletBankBuilder.MODEL_ID:
+				_on_restroom()
+			elif mid == CampKitchenBuilder.MODEL_ID:
+				_on_kitchen()
+			else:
+				_on_space_room()
+		_:
+			var key := str(DesignerRegistry.info(did).get("key", ""))
+			var ctx := {"prop_id": _prop_id}
+			if _rec.get(key) is Dictionary:
+				ctx["spec"] = (_rec[key] as Dictionary).duplicate(true)
+			close()
+			DesignerRegistry.open(did, get_tree(), ctx)
 
 
 func _on_linkage_toggle() -> void:
@@ -2328,7 +2363,7 @@ func _refresh_made_of() -> void:
 		_made_lbl.text = I18n.f("Made of {materials}{est}{c}", {
 			"materials": BuiltStock.describe(o["materials"]),
 			"est": "  (est.)" if bool(o.get("est", false)) else "",
-			"c": (" · holds %s of carbon" % ElementLedger.fmt_kg(c)) if c > 0.05 else "",
+			"c": (I18n.f(" · holds {c} of carbon", {"c": ElementLedger.fmt_kg(c)})) if c > 0.05 else "",
 		})
 	else:
 		_made_lbl.text = "What it is made of is not known."
@@ -2344,7 +2379,7 @@ func _on_salvage() -> void:
 		_salv_btn.text = "Confirm salvage?"
 		_salv_btn.add_theme_color_override("font_color", UITheme.C_WARN)
 		var o := BuiltStock.of_record(_rec)
-		_hint("Click again to take it down: %s go into stores on the graph." % BuiltStock.describe(o.get("materials", {})))
+		_hint(I18n.f("Click again to take it down: {materials} go into stores on the graph.", {"materials": BuiltStock.describe(o.get("materials", {}))}))
 		return
 	_salv_armed = false
 	var pid := _prop_id

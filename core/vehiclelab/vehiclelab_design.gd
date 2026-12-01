@@ -392,8 +392,12 @@ static func _interior(d: Dictionary, s: Dictionary) -> void:
 			(roles["shower"] as Array).append({"pos": Vector3(xc, fy + 0.04, lz), "yaw": 0.0,
 				"kind": "stand"})
 		if provides.has("restroom"):
-			(roles["restroom"] as Array).append({"pos": Vector3(xc, fy, lz), "yaw": 0.0,
-				"kind": "stand"})
+			var rspot := {"pos": Vector3(xc, fy, lz), "yaw": 0.0, "kind": "stand"}
+			# The catalog's plain toilet is a composting one: no water a visit.
+			# (A wet bath's flush toilet keeps the default flush.)
+			if type == "toilet":
+				rspot["flush"] = 0.0
+			(roles["restroom"] as Array).append(rspot)
 		if provides.has("battery"):
 			battery_kwh += float(el.get("kwh", 5.0))
 		if provides.has("water"):
@@ -1111,7 +1115,7 @@ static func _checks(d: Dictionary) -> void:
 				"why": "An axle over its rating overloads its tyres and springs; the heavy things behind it lever the load onto it."})
 		var gawr_f := float(d.get("gawr_f_kg", 0.0))
 		if gawr_f > 0.0 and front > gawr_f:
-			c.append({"level": "warn", "text": "The front axle carries %d kg, rated %d." % [int(front), int(gawr_f)],
+			c.append({"level": "warn", "text": I18n.f("The front axle carries {front} kg, rated {gawr_f}.", {"front": "%d" % int(front), "gawr_f": "%d" % int(gawr_f)}),
 				"why": "An axle over its rating overloads its tyres and springs; move weight back from the nose."})
 		var share := front / maxf(front + rear, 1.0)
 		if share < 0.2 and front + rear > 0.0:
@@ -1134,10 +1138,10 @@ static func _checks(d: Dictionary) -> void:
 	# Height, width and the roof load.
 	var oh := float(d.get("overall_h_m", d["height_m"]))
 	if oh > MAX_HEIGHT_M:
-		c.append({"level": "warn", "text": "%.2f m tall with the roof items: over 13' 6\", the limit on most roads." % oh,
+		c.append({"level": "warn", "text": I18n.f("{oh} m tall with the roof items: over 13' 6\", the limit on most roads.", {"oh": "%.2f" % oh}),
 			"why": "Bridges and signs are set for 13' 6\"; a taller vehicle needs a permit and a route."})
 	if float(d.get("body_w_m", d["width_m"])) > MAX_WIDTH_M + 0.01:
-		c.append({"level": "warn", "text": "%.2f m wide with the side items: over 102\"." % float(d["body_w_m"]),
+		c.append({"level": "warn", "text": I18n.f("{body_w_m} m wide with the side items: over 102\".", {"body_w_m": "%.2f" % float(d["body_w_m"])}),
 			"why": "102\" is the legal body width; side-mounted modules count as body, unlike an awning or a ladder."})
 	elif float(d.get("overall_w_m", d["width_m"])) > MAX_WIDTH_M + 2.0 * APPURTENANCE_M + 0.01:
 		c.append({"level": "warn", "text": "%.2f m wide: the awning or ladder stands more than 6\" past the body." %
@@ -1146,10 +1150,10 @@ static func _checks(d: Dictionary) -> void:
 	var roof_max := float(d.get("roof_kg_max", 0.0))
 	var roof_load := float(d.get("roof_load_kg", 0.0))
 	if roof_max > 0.0 and roof_load > roof_max:
-		c.append({"level": "warn", "text": "%d kg on the roof, rated %d." % [int(roof_load), int(roof_max)],
+		c.append({"level": "warn", "text": I18n.f("{roof_load} kg on the roof, rated {roof_max}.", {"roof_load": "%d" % int(roof_load), "roof_max": "%d" % int(roof_max)}),
 			"why": "The roof skin and its bows carry only so much; past the rating it dishes and leaks."})
 	if float(d.get("cg_rise_m", 0.0)) > 0.08:
-		c.append({"level": "info", "text": "The roof load raises the centre of mass %d cm." % int(round(float(d["cg_rise_m"]) * 100.0))})
+		c.append({"level": "info", "text": I18n.f("The roof load raises the centre of mass {cg_rise_m} cm.", {"cg_rise_m": "%d" % (int(round(float(d["cg_rise_m"]) * 100.0)))})})
 	# The box behind the rear axle (not a trailer: its axles are placed for
 	# the tongue weight, and not the semi: the container rides its own tandem).
 	var wb := float(d.get("wheelbase_m", 0.0))
@@ -1161,10 +1165,10 @@ static func _checks(d: Dictionary) -> void:
 	# Headroom, trailers included.
 	var hh := float(house["height"])
 	if hh < VehicleInterior.CROUCH_M:
-		c.append({"level": "info", "text": "%.2f m inside: a crawl-in, not a stand-up." % hh,
+		c.append({"level": "info", "text": I18n.f("{hh} m inside: a crawl-in, not a stand-up.", {"hh": "%.2f" % hh}),
 			"why": "Below 1.5 m nobody stands; a teardrop or a low-roof van is lived in sitting and lying."})
 	elif hh < VehicleInterior.STAND_M:
-		c.append({"level": "warn", "text": "%.2f m of headroom inside — most adults stoop." % hh,
+		c.append({"level": "warn", "text": I18n.f("{hh} m of headroom inside — most adults stoop.", {"hh": "%.2f" % hh}),
 			"why": "A 1.75 m adult stands under 1.9 m with the finished ceiling; a high roof or a thinner ceiling gains it."})
 	if int(d["sleeps"]) == 0:
 		c.append({"level": "warn", "text": "No bed: nobody can sleep in it.",
@@ -1181,7 +1185,7 @@ static func _checks(d: Dictionary) -> void:
 	c.append_array(VehicleExterior.checks(d))
 	var drag := float(d["length_m"])
 	if drag > 13.0:
-		c.append({"level": "info", "text": "%.1f m long: it needs a wide road and room to turn." % drag})
+		c.append({"level": "info", "text": I18n.f("{drag} m long: it needs a wide road and room to turn.", {"drag": "%.1f" % drag})})
 
 
 ## Stored under a bed platform: a battery, a tank, an inverter.
@@ -1226,7 +1230,7 @@ static func riding_profile(d: Dictionary) -> Dictionary:
 	var label := str(VehicleCatalog.type_info(str(d["type"])).get("label", "vehicle")).to_lower()
 	return {
 		"display_name": str(d.get("name", "Vehicle")),
-		"prompt": "Drive the %s" % label.split(" (")[0],
+		"prompt": I18n.f("Drive the {split}", {"split": label.split(" (")[0]}),
 		"speed_multiplier": 0.8, "max_speed": max_speed, "max_camera_tilt": 0.0,
 		"tilt_speed": 0.0, "camera_shake_intensity": 0.01, "camera_shake_speed": 7.0,
 		"min_shake_speed": 0.5,

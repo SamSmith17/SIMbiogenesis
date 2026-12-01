@@ -467,10 +467,10 @@ func _update_totals() -> void:
 	var mass: Dictionary = _bom.get("mass", {})
 	var lumber := ""
 	if not bool(params.costs["auto_lumber"]):
-		lumber = "  [color=#%s](manual lumber pricing)[/color]" % C_TEXT_M.to_html(false)
+		lumber = I18n.f("  [color=#{to_html}](manual lumber pricing)[/color]", {"to_html": C_TEXT_M.to_html(false)})
 	var enc := ""
 	if float(_bom.get("enclosure_cost", 0.0)) > 0.0:
-		enc = "Enclosure [b]$%s[/b] · " % String.num(float(_bom["enclosure_cost"]), 2)
+		enc = I18n.f("Enclosure [b]${enclosure_cost}[/b] · ", {"enclosure_cost": String.num(float(_bom["enclosure_cost"]), 2)})
 	var copies: Dictionary = _bom.get("copies", {})
 	var k_txt := ""
 	if int(copies.get("total", 1)) > 1:
@@ -553,26 +553,19 @@ func _add_coverings_card() -> void:
 		var label := str(shape.get("label", "Covering"))
 		if e.has("pattern"):
 			var pat: Dictionary = e["pattern"]
-			_kv_row(box, label, "%d panel%s · %s yd · %s" % [int(pat["panel_count"]),
-				"" if int(pat["panel_count"]) == 1 else "s", str(pat["fabric_yards"]), UiText.count(int(pat["grommet_count"]), "grommet")])
+			_kv_row(box, label, I18n.f("{panel_count} panel{panel_count_2} · {fabric_yards} yd · {grommet_count}", {"panel_count": "%d" % int(pat["panel_count"]), "panel_count_2": "" if int(pat["panel_count"]) == 1 else "s", "fabric_yards": str(pat["fabric_yards"]), "grommet_count": UiText.count(int(pat["grommet_count"]), "grommet")}))
 		else:
 			var nest: Dictionary = e["nest"]
-			_kv_row(box, label, "%s × %s · %d sheet%s (%s), %d%% used · %d seam%s" % [
-				LinkageCoveringPlan.fmt_in(float(shape.get("width_bottom_in", shape.get("across_in", 0.0)))),
-				LinkageCoveringPlan.fmt_in(float(shape.get("slant_height_in", 0.0))),
-				int(nest["sheet_count"]), "" if int(nest["sheet_count"]) == 1 else "s", str(nest["orientation"]),
-				int(roundf(float(nest["utilization"]) * 100.0)), int(nest["seam_count"]),
-				"" if int(nest["seam_count"]) == 1 else "s"])
+			_kv_row(box, label, I18n.f("{across_in} × {slant_height_in} · {sheet_count} sheet{sheet_count_2} ({orientation}), {utilization}% used · {seam_count} seam{seam_count_2}", {"across_in": LinkageCoveringPlan.fmt_in(float(shape.get("width_bottom_in", shape.get("across_in", 0.0)))), "slant_height_in": LinkageCoveringPlan.fmt_in(float(shape.get("slant_height_in", 0.0))), "sheet_count": "%d" % int(nest["sheet_count"]), "sheet_count_2": "" if int(nest["sheet_count"]) == 1 else "s", "orientation": str(nest["orientation"]), "utilization": "%d" % (int(roundf(float(nest["utilization"]) * 100.0))), "seam_count": "%d" % int(nest["seam_count"]), "seam_count_2": "" if int(nest["seam_count"]) == 1 else "s"}))
 	if not (shade.get("shapes", []) as Array).is_empty():
 		var sizes: PackedStringArray = []
 		for sz in shade.get("sizes", []):
 			sizes.append("%d × %s × %s" % [int(sz["qty"]), LinkageCoveringPlan.fmt_in(float(sz["width_in"])),
 				LinkageCoveringPlan.fmt_in(float(sz["length_in"]))])
-		_kv_row(box, "Shade tarps", "%s · %s%% of the roof covered" % [", ".join(sizes), str(shade["coverage_pct"])])
+		_kv_row(box, "Shade tarps", I18n.f("{sizes} · {coverage_pct}% of the roof covered", {"sizes": ", ".join(sizes), "coverage_pct": str(shade["coverage_pct"])}))
 	var t: Dictionary = plan.get("totals", {})
 	if not t.is_empty() and int(t.get("sheets", 0)) > 0:
-		_kv_row(box, "Plywood", "%s · %s · %s ft of battens · %d%% used" % [UiText.count(int(t["sheets"]), "sheet"),
-			UiText.count(int(t["cut_pieces"]), "cut piece"), String.num(float(t["batten_linear_in"]) / 12.0, 1), int(roundf(float(t["utilization"]) * 100.0))])
+		_kv_row(box, "Plywood", I18n.f("{sheets} · {cut_pieces} · {batten_linear_in} ft of battens · {utilization}% used", {"sheets": UiText.count(int(t["sheets"]), "sheet"), "cut_pieces": UiText.count(int(t["cut_pieces"]), "cut piece"), "batten_linear_in": String.num(float(t["batten_linear_in"]) / 12.0, 1), "utilization": "%d" % (int(roundf(float(t["utilization"]) * 100.0)))}))
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", UITheme.SPACE_SM)
 	box.add_child(row)
@@ -638,8 +631,7 @@ func _add_drill_templates() -> void:
 		name.text = "%s — %s" % [str(entry.get("label", key)),
 			LinkageBom.format_beam_spec(float(entry.get("length_ft", 0.0)),
 				params.h_beam_w, params.h_beam_t)] \
-			if key.begins_with("h_beam") else "%s — %.1f ft" % [
-				str(entry.get("label", key)), float(entry.get("length_ft", 0.0))]
+			if key.begins_with("h_beam") else I18n.f("{label} — {length_ft} ft", {"label": str(entry.get("label", key)), "length_ft": "%.1f" % (float(entry.get("length_ft", 0.0)))})
 		name.add_theme_color_override("font_color", C_TEXT_S)
 		name.add_theme_font_size_override("font_size", UITheme.FONT_SM)
 		box.add_child(name)
@@ -677,7 +669,7 @@ func _add_assembly_card() -> void:
 	var box := _card("Assembly Sequence")
 	var intro := Label.new()
 	intro.text = "Each joint, in threading order. Quantities are per module — "\
-		+ "multiply by %d." % params.modules
+		+ I18n.f("multiply by {modules}.", {"modules": "%d" % params.modules})
 	intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	intro.add_theme_color_override("font_color", C_TEXT_M)
 	intro.add_theme_font_size_override("font_size", UITheme.FONT_XS)
@@ -699,7 +691,7 @@ func _add_assembly_card() -> void:
 			var per := int(s["per_module"])
 			var qty_txt := "x%d" % int(s["qty"])
 			if per > 0:
-				qty_txt += "  (%d per module)" % per
+				qty_txt += I18n.f("  ({per} per module)", {"per": "%d" % per})
 			_kv_row(box, "   %d. %s  [%s]" % [n, str(s["label"]), str(s["axis"])],
 				qty_txt, C_TEXT_S)
 
@@ -757,7 +749,7 @@ func _add_crew_card() -> void:
 	var tasks := NpcCrewPlan.linkage_fab_tasks(counts)
 	var reco := NpcCrewPlan.recommend_crew(tasks, 24)
 	if not reco.is_empty():
-		_kv_row(box, "Recommended crew", "%d people" % int(reco["n"]))
+		_kv_row(box, "Recommended crew", I18n.f("{n} people", {"n": "%d" % int(reco["n"])}))
 		_kv_row(box, "Build time", "%.1f h" % (float(reco["makespan_s"]) / 3600.0))
 		_kv_row(box, "Crew utilisation", "%.0f%%" % (float(reco["utilization"]) * 100.0))
 	var gantt := RichTextLabel.new()
@@ -787,7 +779,7 @@ func _add_electrical_card() -> void:
 		return
 	var box := _card("Electrical")
 	_kv_row(box, "Panels", str(int(power["panel_count"])))
-	_kv_row(box, "Array capacity", "%.2f kW" % float(power["kw"]))
+	_kv_row(box, "Array capacity", I18n.f("{kw} kW", {"kw": "%.2f" % float(power["kw"])}))
 	_kv_row(box, "Per panel", "%.0f W" % float(power["watts_per_panel"]))
 	_kv_row(box, "Voc / Vmp", "%.1f V / %.1f V" % [float(power["voc"]), float(power["vmp"])])
 	_kv_row(box, "Isc / Imp", "%.1f A / %.1f A" % [float(power["isc"]), float(power["imp"])])
@@ -837,7 +829,7 @@ func _len(inches: float) -> String:
 		var mm := inches * 25.4
 		if mm >= 1000.0:
 			return "%.2f m" % (mm / 1000.0)
-		return "%.0f mm" % mm
+		return I18n.f("{mm} mm", {"mm": "%.0f" % mm})
 	return "%.2f\"" % inches
 
 

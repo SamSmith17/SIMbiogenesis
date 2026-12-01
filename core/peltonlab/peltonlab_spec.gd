@@ -215,15 +215,14 @@ static func fmt_mm(mm: float, decimals: int = 0) -> String:
 
 
 static func fmt_rpm(rpm: float) -> String:
-	return "%d rpm" % int(round(rpm))
+	return I18n.f("{rpm} rpm", {"rpm": "%d" % (int(round(rpm)))})
 
 
 static func fmt_kg(kg: float) -> String:
-	return "%.2f kg" % kg if kg < 10.0 else "%.1f kg" % kg
+	return I18n.f("{kg} kg", {"kg": "%.2f" % kg}) if kg < 10.0 else I18n.f("{kg} kg", {"kg": "%.1f" % kg})
 
 
 static func describe(spec: Dictionary) -> String:
 	var s := resolve(spec)
 	var r: Dictionary = s["runner"]
-	return "%d cups · %s overall · %s cups · %s" % [int(r["cups"]), fmt_mm(float(r["overall_d_mm"])),
-		fmt_mm(float(r["cup_width_mm"])), str(PeltonLabParts.ORIENTATION_LABELS[s["orientation"]]).to_lower()]
+	return I18n.f("{cups} cups · {overall_d_mm} overall · {cup_width_mm} cups · {orientation}", {"cups": "%d" % int(r["cups"]), "overall_d_mm": fmt_mm(float(r["overall_d_mm"])), "cup_width_mm": fmt_mm(float(r["cup_width_mm"])), "orientation": str(PeltonLabParts.ORIENTATION_LABELS[s["orientation"]]).to_lower()})

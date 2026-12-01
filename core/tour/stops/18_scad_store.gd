@@ -3,6 +3,7 @@ extends TourStop
 
 func _init() -> void:
 	id = "scad_store"
+	added = "2026-10-16"
 	title = "Parametric hardware store"
 	chapter = "Build"
 	summary = "Customise OpenSCAD parts, render them to STL and place them in the world."
@@ -10,7 +11,7 @@ func _init() -> void:
 		"Pick a part, adjust its parameters, render, place"])
 	action = "toggle_scad_store"
 	world = "burningman"
-	budget_s = 50.0
+	budget_s = 100.0
 	hour = 14.0
 	blurb = ("A catalogue of licence-checked OpenSCAD designs with their Customizer " +
 		"parameters exposed as controls. Parts render through headless OpenSCAD to " +
@@ -44,7 +45,25 @@ func run(ctx: TourContext) -> void:
 			t += 0.5
 		if str(ui.get("_last_stl")).is_empty():
 			ctx.note("the render did not finish (is OpenSCAD installed?) — showing the parameters")
-		await ctx.wait(1.0)
+		# Two more variants: drag the first sliders and render again, so the parameters
+		# visibly drive the shape.
+		for frac in [0.85, 0.3]:
+			if ctx.cancelled or str(ui.get("_last_stl")).is_empty():
+				break
+			var ctls: Dictionary = ui.get("_param_controls")
+			var n := 0
+			for k in ctls:
+				var c: Variant = ctls[k]
+				if c is HSlider and n < 3:
+					(c as HSlider).value = lerpf((c as HSlider).min_value, (c as HSlider).max_value, frac)
+					n += 1
+			ctx.caption("Change the sliders, render again: a different part", 2.5)
+			ui.call("_on_generate")
+			var t2 := 0.0
+			while bool(ui.get("_rendering")) and t2 < 20.0 and not ctx.cancelled:
+				await ctx.wait(0.5)
+				t2 += 0.5
+			await ctx.wait(1.0)
 	else:
 		ctx.note("the part catalogue is empty")
 	await ctx.hero()

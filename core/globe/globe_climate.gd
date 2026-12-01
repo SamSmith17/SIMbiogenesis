@@ -81,12 +81,12 @@ static func wind_line(info: Dictionary) -> String:
 	var v50 := float(info.ws50.ann)
 	var v10 := float(info.ws10.ann) if info.has("ws10") else NAN
 	var e := extremes(info.ws50.monthly)
-	var s := "Average wind %.1f m/s at 50 m" % v50
+	var s := I18n.f("Average wind {v50} m/s at 50 m", {"v50": "%.1f" % v50})
 	if not is_nan(v10):
-		s += ", %.1f at 10 m" % v10
-	s += " · ~%d W/m² at 100 m" % roundi(power_100m(v50))
+		s += I18n.f(", {v10} at 10 m", {"v10": "%.1f" % v10})
+	s += I18n.f(" · ~{v50} W/m² at 100 m", {"v50": "%d" % (roundi(power_100m(v50)))})
 	if e[1] >= 0:
-		s += " · windiest %s" % MONTH_NAMES[e[1]]
+		s += I18n.f(" · windiest {e}", {"e": MONTH_NAMES[e[1]]})
 	return s
 
 
@@ -95,7 +95,7 @@ static func temp_line(info: Dictionary) -> String:
 		return ""
 	var m: PackedFloat64Array = info.t2m.monthly
 	var e := extremes(m)
-	var s := "Average %.1f °C" % float(info.t2m.ann)
+	var s := I18n.f("Average {ann} °C", {"ann": "%.1f" % float(info.t2m.ann)})
 	if e[0] >= 0:
 		s += " · %s %.0f °C, %s %.0f °C" % [MONTH_NAMES[e[0]], m[e[0]], MONTH_NAMES[e[1]], m[e[1]]]
 	return s
@@ -106,9 +106,9 @@ static func rain_line(info: Dictionary) -> String:
 		return ""
 	var r := float(info.rain.ann)
 	var e := extremes(info.rain.monthly)
-	var s := "Average rain %.1f mm/day (%s mm/yr)" % [r, UiText.thousands(roundi(r * 365.25))]
+	var s := I18n.f("Average rain {r} mm/day ({r_2} mm/yr)", {"r": "%.1f" % r, "r_2": UiText.thousands(roundi(r * 365.25))})
 	if e[1] >= 0:
-		s += " · wettest %s, driest %s" % [MONTH_NAMES[e[1]], MONTH_NAMES[e[0]]]
+		s += I18n.f(" · wettest {e}, driest {e_2}", {"e": MONTH_NAMES[e[1]], "e_2": MONTH_NAMES[e[0]]})
 	return s
 
 
@@ -116,9 +116,9 @@ static func cloud_line(info: Dictionary) -> String:
 	if not info.has("cloud"):
 		return ""
 	var e := extremes(info.cloud.monthly)
-	var s := "Average cloud cover %d %%" % roundi(float(info.cloud.ann))
+	var s := I18n.f("Average cloud cover {ann} %", {"ann": "%d" % (roundi(float(info.cloud.ann)))})
 	if e[0] >= 0:
-		s += " · clearest %s" % MONTH_NAMES[e[0]]
+		s += I18n.f(" · clearest {e}", {"e": MONTH_NAMES[e[0]]})
 	return s
 
 
@@ -157,12 +157,12 @@ func _next() -> void:
 	_busy_key = q[0]
 	var err := _http.request(API % [float(q[2]), float(q[1])], PackedStringArray(["User-Agent: SIMbiogenesis"]))
 	if err != OK:
-		_finish({"ok": false, "error": "request failed (%d)" % err})
+		_finish({"ok": false, "error": I18n.f("request failed ({err})", {"err": "%d" % err})})
 
 
 func _on_done(result: int, code: int, _h: PackedStringArray, body: PackedByteArray) -> void:
 	if result != HTTPRequest.RESULT_SUCCESS or code != 200:
-		_finish({"ok": false, "error": "NASA POWER did not answer (%d)" % code})
+		_finish({"ok": false, "error": I18n.f("NASA POWER did not answer ({code})", {"code": "%d" % code})})
 		return
 	var txt := body.get_string_from_utf8()
 	var d: Variant = JSON.parse_string(txt)

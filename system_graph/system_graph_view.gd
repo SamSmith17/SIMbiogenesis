@@ -17,6 +17,8 @@ signal fork_edit_changed(active: bool)
 ## A game load or import replaced the graph while a fork was being edited:
 ## `graph` is the fork as it stood, so its edits are not lost.
 signal fork_edit_interrupted(fork_id: String, graph: Dictionary)
+## The world's sim detail tier changed (F-022): Settings and the timeline chip.
+signal sim_fidelity_changed(tier_id: String)
 
 # ---------------------------------------------------------------------------
 # Mission-control color palette — redirected to UITheme (single source of
@@ -55,6 +57,7 @@ const _HISTORY_SCRIPT   := preload("res://system_graph/history_manager.gd")
 const _LINKER_SCRIPT    := preload("res://system_graph/ha_entity_linker.gd")
 const _SCADA_HUB_SCRIPT := preload("res://core/scada/scada_hub.gd")
 const _SIM_LOAD_HOST_SCRIPT := preload("res://system_graph/graph_sim_load_host.gd")
+const _INVERTER_SWITCH_SCRIPT := preload("res://system_graph/inverter_switch_node.gd")
 const _RESOURCE_FLOW_SCRIPT := preload("res://system_graph/resource_flow_engine.gd")
 const _CLOSURE_METRICS_SCRIPT := preload("res://system_graph/closure_metrics.gd")
 const _HIGH_SCORE_STORE_SCRIPT := preload("res://core/high_score_store.gd")
@@ -357,6 +360,10 @@ var _mode_chip_btns: Dictionary = {}  # mode_id -> Button
 var _designate_menu: MenuButton = null
 var _site_designate_mode: String = ""  # "" | "catchment" | "crop"
 var _graph_view_mode: String = GraphSiteLayout.VIEW_FREEFORM
+## Arenas lens: the mode and sidebar flags to write back on leave and on save.
+## Empty unless the flag is up. Not a canvas view mode.
+var _arenas_stash: Array = []
+var _arena_flag: Control = null
 ## Freeform-only: show orbitable SoI snowglobe behind the abstract graph.
 var _freeform_soi_bubble: bool = false
 ## Elevation-only: full 3D snowglobe cross-section behind the 2D profile.
@@ -591,6 +598,8 @@ func _ready() -> void:
 	focus_mode = Control.FOCUS_ALL
 	model = GraphModel.new()
 	model.changed.connect(_on_model_changed)
+	# F-022 D3: a world with no saved graph yet starts at its record's tier.
+	_sim_fidelity = _world_record_tier()
 	_history = _HISTORY_SCRIPT.new()
 	_ha_linker = _LINKER_SCRIPT.new()
 	_ha_linker.name = "HAEntityLinker"
@@ -698,7 +707,7 @@ func _on_tank_overflow_changed(item_id: String, overflowing: bool) -> void:
 	var item := model.get_item(item_id) if model != null else {}
 	var specs: Dictionary = item.get("specs", {}) as Dictionary
 	var tank_name := str(specs.get("name", "Tank"))
-	_show_toast("⚠ %s overflowing — capacity exceeded, input is being lost" % tank_name)
+	_show_toast(I18n.f("⚠ {tank_name} overflowing — capacity exceeded, input is being lost", {"tank_name": tank_name}))
 
 
 ## A habitat's water or food running out, including while the graph is closed.
@@ -722,7 +731,7 @@ func _on_habitat_starved(item_id: String, kinds: Array) -> void:
 		parts.append(ResourceKinds.display_name(str(k)))
 	var what := ", ".join(parts)
 	log.call("add", "starved", "%s is out of %s" % [name, what], abs_h,
-		SettlementLog.ALERT, item_id, {"title": "%s is out" % name, "detail": what})
+		SettlementLog.ALERT, item_id, {"title": I18n.f("{name} is out", {"name": name}), "detail": what})
 
 
 ## Real-time gates for the "blocked" toast: a machine that flips between
@@ -753,13 +762,13 @@ func _on_processor_blocked(item_id: String, missing_kinds: Array) -> void:
 	var k_str := ", ".join(k_names)
 	match str(specs.get("node_state_reason", "")):
 		GraphNodeState.REASON_OUTPUT_FULL:
-			_show_toast("⚠ %s paused — the %s store is full" % [p_name, k_str])
+			_show_toast(I18n.f("⚠ {p_name} paused — the {k} store is full", {"p_name": p_name, "k": k_str}))
 		GraphNodeState.REASON_OUTPUT_UNWIRED:
-			_show_toast("⚠ %s blocked — nothing takes its %s" % [p_name, k_str])
+			_show_toast(I18n.f("⚠ {p_name} blocked — nothing takes its {k}", {"p_name": p_name, "k": k_str}))
 		GraphNodeState.REASON_NO_POWER:
-			_show_toast("⚠ %s blocked — no power" % p_name)
+			_show_toast(I18n.f("⚠ {p_name} blocked — no power", {"p_name": p_name}))
 		_:
-			_show_toast("⚠ %s blocked — waiting for %s" % [p_name, k_str])
+			_show_toast(I18n.f("⚠ {p_name} blocked — waiting for {k}", {"p_name": p_name, "k": k_str}))
 
 
 func _sync_chore_ledger_to_flow() -> void:
@@ -1049,7 +1058,7 @@ func _tick_active_workflow() -> void:
 				float(waiting.get("chore_hours", 0.0)),
 				func(): confirm_workflow_chore())
 	if new_status == WorkflowRunner.STATE_DONE:
-		_show_toast("Workflow complete: %s" % str(_active_workflow.get("workflow_id", "")))
+		_show_toast(I18n.f("Workflow complete: {workflow_id}", {"workflow_id": str(_active_workflow.get("workflow_id", ""))}))
 
 
 func _workflow_ctx() -> Dictionary:
@@ -1321,7 +1330,7 @@ func process_insert(pack: Dictionary, at: Vector2 = Vector2.INF, quiet: bool = f
 	if _graph_canvas.has_method("queue_redraw"):
 		_graph_canvas.call("queue_redraw")
 	if not quiet:
-		_show_toast("Added \"%s\": %s." % [str(c["pack"]["name"]), ProcessPack.describe(c["pack"])], 3.5)
+		_show_toast(I18n.f("Added \"{name}\": {pack}.", {"name": str(c["pack"]["name"]), "pack": ProcessPack.describe(c["pack"])}), 3.5)
 	return {"ok": true, "why": "", "ids": inst["ids"], "items": (inst["items"] as Array).size(), "logic": (inst["logic"] as Array).size(),
 		"alarms": (inst["alarms"] as Array).size(), "widgets": (inst["widgets"] as Array).size()}
 
@@ -1381,7 +1390,7 @@ func alarm_chip() -> Control:
 ## A raised alarm, said once: in the graph's own toast while it is up, else
 ## the world's.
 func scada_alarm_toast(e: Dictionary) -> void:
-	var text := "Alarm: %s %s" % [str(e.get("name", "")), str(e.get("text", ""))]
+	var text := I18n.f("Alarm: {name} {text}", {"name": str(e.get("name", "")), "text": str(e.get("text", ""))})
 	var lvl := ToastUI.Level.ERROR if str(e.get("priority", "")) == "high" else ToastUI.Level.WARN
 	if visible:
 		_show_toast(text, 4.0, lvl)
@@ -1507,6 +1516,12 @@ func _init_sim_load_host() -> void:
 	_sim_load_host.name = "GraphSimLoadHost"
 	add_child(_sim_load_host)
 	_sim_load_host.call("setup", model)
+	# A controller's automations switch the site inverter through this node
+	# (F-021 D4: SceneNodeAction needs a node with turn_on / turn_off).
+	if get_node_or_null(_INVERTER_SWITCH_SCRIPT.NODE_NAME) == null:
+		var sw: Node = _INVERTER_SWITCH_SCRIPT.new()
+		sw.name = _INVERTER_SWITCH_SCRIPT.NODE_NAME
+		add_child(sw)
 
 
 func _init_model_preview() -> void:
@@ -1868,7 +1883,11 @@ func flush_world_state() -> void:
 	if Engine.is_editor_hint():
 		return
 	if _npc_population != null and model != null:
+		# The people's state is sim data: written inside the sim-write bracket,
+		# or every world save (180 s) moved user_rev and cut the rendered ranges.
+		_begin_sim_writes()
 		_npc_population.persist_all_now(model)
+		_end_sim_writes()
 	_autosave_pending = true
 	_flush_graph_autosave()
 
@@ -2553,8 +2572,7 @@ func _sync_bound_props_from_site() -> void:
 		sp.erase("bound_prop_id")
 		model.update_item(iid, {"specs": sp})
 	if not stale.is_empty():
-		_show_toast("Unlinked %d node%s whose 3D twin no longer exists" % [
-			stale.size(), "" if stale.size() == 1 else "s"])
+		_show_toast(I18n.f("Unlinked {stale} node{stale_2} whose 3D twin no longer exists", {"stale": "%d" % stale.size(), "stale_2": "" if stale.size() == 1 else "s"}))
 
 
 ## True when this item should auto-get a visible 3D twin at site coords.
@@ -2627,7 +2645,7 @@ func ensure_site_twin(item_id: String, quiet: bool = true) -> bool:
 	var result := PlacedPropService.place_model_at_xz(main, model_id, wxz.x, wxz.y, extra)
 	if not bool(result.get("ok", false)):
 		if not quiet:
-			_show_toast("Place failed: %s" % str(result.get("error", "?")))
+			_show_toast(I18n.f("Place failed: {error}", {"error": str(result.get("error", "?"))}))
 		return false
 	specs["model_id"] = model_id
 	specs["bound_prop_id"] = str(result.get("prop_id", ""))
@@ -2763,7 +2781,7 @@ func place_site_twin(item_id: String) -> void:
 		"graph_item_id": item_id,
 	})
 	if not bool(result.get("ok", false)):
-		_show_toast("Place failed: %s" % str(result.get("error", "?")))
+		_show_toast(I18n.f("Place failed: {error}", {"error": str(result.get("error", "?"))}))
 		return
 	specs["bound_prop_id"] = str(result.get("prop_id", ""))
 	if float(specs.get("footprint_w_m", 0.0)) <= 0.0 \
@@ -2781,7 +2799,7 @@ func place_site_twin(item_id: String) -> void:
 
 func _on_resource_containers_merged(target_id: String, _absorbed_id: String, kind: String) -> void:
 	var label := ResourceKinds.display_name(kind)
-	_show_toast("Merged %s containers" % label)
+	_show_toast(I18n.f("Merged {label} containers", {"label": label}))
 	# Keep existing placed twin if any; do not auto-embody a gray-box tank.
 	if not target_id.is_empty():
 		var item := model.get_item(target_id) if model != null else {}
@@ -2798,23 +2816,25 @@ func _apply_layout() -> void:
 	var left_w  := SIDEBAR_L_W if _sidebar_l_open else 0.0
 	var right_w := SIDEBAR_R_W if _sidebar_r_open else 0.0
 	var siphon_dock := _graph_view_mode == GraphSiteLayout.VIEW_SIPHON
+	var arena_dock := _graph_view_mode == GraphSiteLayout.VIEW_ARENAS
 	# Phase 2 Hydro Lab is a full-bleed overlay — don't reserve SIPHON_LAB_W or
-	# leave the left telemetry dock stealing CT width.
-	if siphon_dock:
+	# leave the left telemetry dock stealing CT width. The arena flag is the
+	# same kind of overlay: sidebars fold, and the flag fills under the top bar.
+	if siphon_dock or arena_dock:
 		left_w = 0.0
 		right_w = 0.0
 	var timeline_inset := _timeline_bottom_inset()
 
 	# Left sidebar — stop above the timeline bar so its items are never hidden
 	if _left_sidebar:
-		_left_sidebar.visible = _sidebar_l_open and not siphon_dock
+		_left_sidebar.visible = _sidebar_l_open and not siphon_dock and not arena_dock
 		_anchor(_left_sidebar,
 			0.0, 0.0, 0.0, 1.0,
 			0.0, TOPBAR_H, SIDEBAR_L_W, -timeline_inset)
 
 	# Left collapse tab: immediately right of sidebar's right edge
 	if _left_toggle:
-		_left_toggle.visible = not siphon_dock
+		_left_toggle.visible = not siphon_dock and not arena_dock
 		_anchor(_left_toggle,
 			0.0, 0.5, 0.0, 0.5,
 			left_w, -20.0, left_w + TOGGLE_W, 20.0)
@@ -2822,14 +2842,14 @@ func _apply_layout() -> void:
 
 	# Right sidebar — stop above the timeline bar
 	if _right_sidebar:
-		_right_sidebar.visible = _sidebar_r_open and not siphon_dock
+		_right_sidebar.visible = _sidebar_r_open and not siphon_dock and not arena_dock
 		_anchor(_right_sidebar,
 			1.0, 0.0, 1.0, 1.0,
 			-SIDEBAR_R_W, TOPBAR_H, 0.0, -timeline_inset)
 
 	# Right collapse tab: immediately left of sidebar's left edge
 	if _right_toggle:
-		_right_toggle.visible = not siphon_dock
+		_right_toggle.visible = not siphon_dock and not arena_dock
 		_anchor(_right_toggle,
 			1.0, 0.5, 1.0, 0.5,
 			-(right_w + TOGGLE_W), -20.0, -right_w, 20.0)
@@ -2848,6 +2868,12 @@ func _apply_layout() -> void:
 		# Keep model reference in sync whenever layout is re-applied
 		_graph_canvas.set("model", model)
 		_graph_canvas.set("active_scope_id", _active_scope_id)
+	if _arena_flag != null and is_instance_valid(_arena_flag):
+		_arena_flag.visible = arena_dock
+		if arena_dock:
+			_anchor(_arena_flag,
+				0.0, 0.0, 1.0, 1.0,
+				0.0, TOPBAR_H, 0.0, -bottom_offset)
 	if _siphon_lab_modal != null and is_instance_valid(_siphon_lab_modal):
 		_apply_siphon_lab_layout()
 	if _soi_preview != null and _soi_preview.has_method("mark_layout_dirty"):
@@ -2959,6 +2985,14 @@ func _build_topbar() -> Control:
 		+ "as a grid: one row per series string. Alt-drag a panel to move it without snapping.")
 	cp.id_pressed.connect(_on_combine_menu_id)
 	struct_row.add_child(_combine_menu)
+	# People are not a library part any more (plan "One library"): they are
+	# added here, as a habitat with its supplies.
+	var people_btn := _make_topbar_btn("People")
+	people_btn.name = "add_people"
+	people_btn.tooltip_text = "Add people: a habitat whose people eat, drink, wash and work"
+	UiIcons.apply(people_btn, "users")
+	people_btn.pressed.connect(_on_add_people_pressed)
+	struct_row.add_child(people_btn)
 
 	_layout_menu = _make_topbar_menu_btn("Layout ▾")
 	_layout_menu.tooltip_text = (
@@ -3110,6 +3144,8 @@ func _build_topbar() -> Control:
 				+ "Torus to see energy run down a central axis while the loops it "
 				+ "drives turn on either side. Drag a node to move it; hover a "
 				+ "return to light its whole loop; double-click a group to go in."],
+		["arenas", "Arenas",
+				"Arenas — the site as six rings. Tap a ring for that station."],
 	]:
 		var b := _make_mode_chip(str(pair[0]), str(pair[1]))
 		b.tooltip_text = str(pair[2]) + "\nTime keeps running in every lens — use the timeline."
@@ -3153,7 +3189,7 @@ func _build_topbar() -> Control:
 	vmp.add_item("Flow style…", VIEW_MODE_FLOW_STYLE)
 	for fpi in GraphFlowStyle.PRESETS.size():
 		var fp := str(GraphFlowStyle.PRESETS[fpi])
-		vmp.add_radio_check_item("Flow: %s" % str(GraphFlowStyle.PRESET_LABELS[fp]),
+		vmp.add_radio_check_item(I18n.f("Flow: {fp}", {"fp": str(GraphFlowStyle.PRESET_LABELS[fp])}),
 			VIEW_MODE_FLOW_PRESET_BASE + fpi)
 		vmp.set_item_tooltip(vmp.get_item_index(VIEW_MODE_FLOW_PRESET_BASE + fpi),
 			str(GraphFlowStyle.PRESET_TIPS.get(fp, "")))
@@ -3459,6 +3495,14 @@ func _build_topbar() -> Control:
 
 ## A captioned cluster of top-bar controls: a quiet frame with the cluster's
 ## name in small caps above its buttons. Returns the row to fill.
+## Top bar → People: the Population preset at the canvas centre.
+func _on_add_people_pressed() -> void:
+	for p in ComponentPresets.HABITATS:
+		if str((p as Dictionary).get("label", "")) == "Population":
+			_spawn_at_canvas_center((p as Dictionary).duplicate(true))
+			return
+
+
 func _topbar_cluster(parent: Control, title: String, tip: String) -> HBoxContainer:
 	var pc := PanelContainer.new()
 	pc.name = "Cluster" + title
@@ -3588,7 +3632,7 @@ func _sync_wire_style_menu_checks() -> void:
 			lbl = "Rounded"
 		elif ov == "metro":
 			lbl = "Metro"
-		_topbar_set_text(_wire_style_menu, "Wire: %s ▾" % lbl)
+		_topbar_set_text(_wire_style_menu, I18n.f("Wire: {lbl} ▾", {"lbl": lbl}))
 
 
 # ── Physical-view (Site/Elevation) orbit camera persistence ──────────────────
@@ -4020,6 +4064,8 @@ func _on_mode_chip_pressed(mode_id: String) -> void:
 			_apply_graph_view_mode(GraphSiteLayout.VIEW_FLOWS)
 		"process":
 			_apply_graph_view_mode(GraphSiteLayout.VIEW_PROCESS)
+		"arenas":
+			_apply_graph_view_mode(GraphSiteLayout.VIEW_ARENAS)
 
 
 ## Full-screen globe (the map pin's view). It renders through the ROOT viewport,
@@ -4112,7 +4158,95 @@ func _reapply_current_graph_view_mode() -> void:
 	_apply_graph_view_mode(_graph_view_mode)
 
 
+func _enter_arena_lens() -> void:
+	if _graph_view_mode == GraphSiteLayout.VIEW_ARENAS:
+		_sync_view_mode_menu_checks()
+		_apply_layout()
+		return
+	_arenas_stash = [_sidebar_l_open, _sidebar_r_open, _graph_view_mode]
+	_sidebar_l_open = false
+	_sidebar_r_open = false
+	_graph_view_mode = GraphSiteLayout.VIEW_ARENAS
+	if _graph_canvas != null:
+		_graph_canvas.visible = false
+		var lens: Node = _graph_canvas.call("process_lens")
+		if lens != null and lens.has_method("set_active"):
+			lens.call("set_active", false)
+	_ensure_arena_flag()
+	_sync_view_mode_menu_checks()
+	_apply_layout()
+
+
+## Put the canvas back and restore the sidebars. The mode string is set back
+## to the lens we came from so the caller's was-site / was-elevation checks
+## still see that lens.
+func _leave_arena_lens() -> void:
+	var back := GraphSiteLayout.VIEW_FREEFORM
+	if _arenas_stash.size() == 3:
+		_sidebar_l_open = bool(_arenas_stash[0])
+		_sidebar_r_open = bool(_arenas_stash[1])
+		back = str(_arenas_stash[2])
+	_arenas_stash = []
+	if _arena_flag != null and is_instance_valid(_arena_flag):
+		if _arena_flag.has_method("dismiss_top"):
+			while bool(_arena_flag.call("dismiss_top")):
+				pass
+		_arena_flag.visible = false
+	if _graph_canvas != null:
+		_graph_canvas.visible = true
+	_graph_view_mode = back
+
+
+func _ensure_arena_flag() -> void:
+	if _arena_flag != null and is_instance_valid(_arena_flag):
+		return
+	_arena_flag = Control.new()
+	_arena_flag.set_script(load("res://scenes/ui/arenas/arena_flag.gd"))
+	_arena_flag.name = "ArenaFlag"
+	add_child(_arena_flag)
+	_arena_flag.call("bind", self)
+
+
+## Item dicts the arena board's worst-item pick reads. The live model array;
+## the board does not write it.
+func arena_items() -> Array:
+	return model.items if model != null else []
+
+
+## A 24 h slice for the station trace. Empty when that timeline has no samples.
+func arena_slice(domain: String, item_id: String) -> Dictionary:
+	var now := _closure_abs_hours()
+	var t0 := now - 24.0
+	if domain == "energy":
+		if is_instance_valid(_solar_ui):
+			var et: Variant = _solar_ui.get("energy_timeline")
+			if et != null and et.has_method("channel_slice"):
+				return et.call("channel_slice", "soc_kwh", t0, now)
+		return {}
+	if item_id.is_empty() or _resource_flow == null or not _resource_flow.has_method("get_timeline"):
+		return {}
+	var tl: Variant = _resource_flow.call("get_timeline", item_id)
+	if tl == null or not tl.has_method("pct_slice") or bool(tl.call("is_empty")):
+		return {}
+	return tl.call("pct_slice", t0, now)
+
+
+## The process faceplate for an item, without leaving the Arenas lens.
+func arena_faceplate(item_id: String) -> Dictionary:
+	if _graph_canvas == null or not _graph_canvas.has_method("ensure_process_lens"):
+		return {}
+	var lens: Node = _graph_canvas.call("ensure_process_lens", self)
+	if lens != null and lens.has_method("faceplate_dict"):
+		return lens.call("faceplate_dict", item_id)
+	return {}
+
+
 func _apply_graph_view_mode(mode: String, opts: Dictionary = {}) -> void:
+	if mode == GraphSiteLayout.VIEW_ARENAS:
+		_enter_arena_lens()
+		return
+	if _graph_view_mode == GraphSiteLayout.VIEW_ARENAS:
+		_leave_arena_lens()
 	var was_elev := _graph_view_mode == GraphSiteLayout.VIEW_ELEVATION
 	var was_site := _graph_view_mode == GraphSiteLayout.VIEW_SITE
 	var entering_elev := mode == GraphSiteLayout.VIEW_ELEVATION and not was_elev
@@ -4388,7 +4522,7 @@ func _on_site_radial_toggled(pressed: bool) -> void:
 	_graph_canvas.call("queue_redraw")
 	_sync_view_mode_menu_checks()
 	_schedule_graph_autosave()
-	_show_toast("Radial %s — Shift+drag prop = face tangent" % ("ON" if pressed else "OFF"))
+	_show_toast(I18n.f("Radial {pressed} — Shift+drag prop = face tangent", {"pressed": ("ON" if pressed else "OFF")}))
 
 
 func _on_site_working_radius_changed(v: float) -> void:
@@ -4424,7 +4558,7 @@ func _on_site_array_menu_id(id: int) -> void:
 				_show_toast("Array Circle preview — Array ▾ → Confirm")
 		SITE_ARRAY_CONFIRM:
 			var n := int(_spatial_edit.confirm_array())
-			_show_toast("Placed %d duplicate%s" % [n, "" if n == 1 else "s"])
+			_show_toast(I18n.f("Placed {value} duplicate{value_2}", {"value": "%d" % n, "value_2": "" if n == 1 else "s"}))
 			_schedule_graph_autosave()
 		SITE_ARRAY_CANCEL:
 			_spatial_edit.cancel_array()
@@ -4442,7 +4576,7 @@ func _on_site_array_menu_id(id: int) -> void:
 			if soi2 != null and soi2.has_method("radius_m"):
 				soi_r2 = float(soi2.call("radius_m"))
 			_spatial_edit.reset_working_radius_to_soi(soi_r2)
-			_show_toast("Working R reset to SoI (%.0f m)" % soi_r2)
+			_show_toast(I18n.f("Working R reset to SoI ({soi_r2} m)", {"soi_r2": "%.0f" % soi_r2}))
 
 
 func _on_site_array_center_click(screen_pos: Vector2) -> void:
@@ -4484,7 +4618,7 @@ func set_site_wire_mode(mode: String) -> void:
 	_apply_site_wire_mode_session()
 	_sync_view_mode_menu_checks()
 	_schedule_graph_autosave()
-	_show_toast("Site wires: %s" % m.replace("_", " "))
+	_show_toast(I18n.f("Site wires: {replace}", {"replace": m.replace("_", " ")}))
 
 
 func _apply_site_wire_mode_session() -> void:
@@ -4819,7 +4953,7 @@ func sync_turbine_model_to_kind(item_id: String) -> bool:
 				and _soi_preview.has_method("_apply_hydroturbine_section_clip"):
 			_soi_preview.call("_apply_hydroturbine_section_clip", true)
 		_ensure_hydroturbine_section_yaw(item_id)
-	_show_toast("Swapped the 3D model to %s" % ModelCatalog.find(want).get("label", want))
+	_show_toast(I18n.f("Swapped the 3D model to {label}", {"label": ModelCatalog.find(want).get("label", want)}))
 	return true
 
 
@@ -4873,9 +5007,7 @@ func apply_pelton_design(item_id: String, spec: Dictionary) -> String:
 			and _siphon_lab_modal.has_method("_load_from_model"):
 		_siphon_lab_modal.call("_load_from_model")
 	var perf: Dictionary = d["perf"]
-	var msg := "Applied %s: PCD %.0f mm, %d rpm, %s%s." % [str(d["spec"]["name"]),
-		float(d["runner"]["pcd_mm"]), int(round(float(perf["rpm"]))), UiText.num(float(perf["p_elec_w"]), "W"),
-		" — the 3D model is the designed machine" if swapped else ""]
+	var msg := I18n.f("Applied {name}: PCD {pcd_mm} mm, {rpm} rpm, {p_elec_w}{swapped}.", {"name": str(d["spec"]["name"]), "pcd_mm": "%.0f" % float(d["runner"]["pcd_mm"]), "rpm": "%d" % (int(round(float(perf["rpm"])))), "p_elec_w": UiText.num(float(perf["p_elec_w"]), "W"), "swapped": " — the 3D model is the designed machine" if swapped else ""})
 	_show_toast(msg)
 	return msg
 
@@ -4930,18 +5062,30 @@ func apply_wind_design(item_id: String, spec: Dictionary, swap_model: bool = tru
 	elif not swap_model and not keep_model.is_empty():
 		specs["model_id"] = keep_model
 	model.update_item(item_id, {"specs": specs})
-	var msg := "Applied %s: %s peak, %s a year at a %.1f m/s mean%s." % [str(d["spec"]["name"]),
-		UiText.num(float(d["peak_w"]), "W"), "%.1f kWh" % float(d["aep_kwh"]), float(d["spec"]["site"]["mean_wind_ms"]),
-		" — the 3D model is the designed machine" if swapped else ""]
+	var msg := I18n.f("Applied {name}: {peak_w} peak, {aep_kwh} a year at a {mean_wind_ms} m/s mean{swapped}.", {"name": str(d["spec"]["name"]), "peak_w": UiText.num(float(d["peak_w"]), "W"), "aep_kwh": "%.1f kWh" % float(d["aep_kwh"]), "mean_wind_ms": "%.1f" % float(d["spec"]["site"]["mean_wind_ms"]), "swapped": " — the 3D model is the designed machine" if swapped else ""})
 	_show_toast(msg)
 	return msg
 
 
 ## Place a new concentrator built to a design, with its graph node.
 func place_designed_csp(spec: Dictionary) -> bool:
-	var preset := ComponentPresets.designed_csp_preset(spec)
+	return place_design("csplab", spec)
+
+
+## Place any designer's design in the world with its graph node: the one
+## library path (DesignerRegistry.graph_preset → the place handler), the same
+## as a library row's Place.
+func place_design(designer_id: String, spec: Dictionary, label: String = "") -> bool:
+	var entry := {"id": "", "spec": spec,
+		"label": label if not label.is_empty() else str(spec.get("name", ""))}
+	var preset := DesignerRegistry.graph_preset(designer_id, entry)
 	if preset.is_empty():
 		return false
+	if designer_id == "farmbotlab":
+		# The bed is sown when it is placed: it comes up over its establishment.
+		var main := get_tree().current_scene if get_tree() != null else null
+		if main != null and main.has_method("get_absolute_hours"):
+			(preset["specs"] as Dictionary)["planted_abs_h"] = float(main.call("get_absolute_hours"))
 	_on_lib_place_model_requested(preset)
 	return true
 
@@ -4963,15 +5107,7 @@ func apply_csp_design(item_id: String, spec: Dictionary) -> void:
 
 ## Place a new FarmBot bed built to a design, with its food node.
 func place_designed_farmbot(spec: Dictionary) -> bool:
-	var preset := ComponentPresets.designed_farmbot_preset(spec)
-	if preset.is_empty():
-		return false
-	# The bed is sown when it is placed: it comes up over its establishment.
-	var main := get_tree().current_scene if get_tree() != null else null
-	if main != null and main.has_method("get_absolute_hours"):
-		(preset["specs"] as Dictionary)["planted_abs_h"] = float(main.call("get_absolute_hours"))
-	_on_lib_place_model_requested(preset)
-	return true
+	return place_design("farmbotlab", spec)
 
 
 ## Write a FarmBot design onto its placed bed's graph node (area, price, name).
@@ -4994,21 +5130,13 @@ func apply_farmbot_design(item_id: String, spec: Dictionary) -> void:
 
 ## Place a new turbine built to a design, with its graph node.
 func place_designed_wind(spec: Dictionary) -> bool:
-	var preset := ComponentPresets.designed_wind_preset(spec)
-	if preset.is_empty():
-		return false
-	_on_lib_place_model_requested(preset)
-	return true
+	return place_design("windlab", spec)
 
 
 ## Place a new turbine built to a design, with its graph node (the library's
 ## "Pelton (designed)" preset carrying the wheel).
 func place_designed_pelton(spec: Dictionary) -> bool:
-	var preset := ComponentPresets.designed_pelton_preset(spec)
-	if preset.is_empty():
-		return false
-	_on_lib_place_model_requested(preset)
-	return true
+	return place_design("peltonlab", spec)
 
 
 # ---------------------------------------------------------------------------
@@ -5342,7 +5470,7 @@ func _sync_desire_menu_labels() -> void:
 	if _graph_canvas != null:
 		_vm_set_checked(VIEW_MODE_DESIRE_TRAILS,
 				bool(_graph_canvas.get("npc_trails_enabled")))
-	_vm_set_text(VIEW_MODE_DESIRE_CHANNEL, "Filter: %s" % _desire_channel_label())
+	_vm_set_text(VIEW_MODE_DESIRE_CHANNEL, I18n.f("Filter: {desire_channel}", {"desire_channel": _desire_channel_label()}))
 	_vm_set_text(VIEW_MODE_DESIRE_WINDOW, "Remember: %s" %
 			NpcDesireMap.retention_label(_desire_window).to_lower())
 
@@ -5404,6 +5532,8 @@ func _sync_view_mode_menu_checks() -> void:
 				on = _graph_view_mode == GraphSiteLayout.VIEW_FLOWS
 			"process":
 				on = _graph_view_mode == GraphSiteLayout.VIEW_PROCESS
+			"arenas":
+				on = _graph_view_mode == GraphSiteLayout.VIEW_ARENAS
 			"globe":
 				on = _graph_view_mode == GraphSiteLayout.VIEW_GLOBE
 		btn.set_pressed_no_signal(on)
@@ -5616,10 +5746,10 @@ func _update_lens_strip(delta: float, force: bool = false) -> void:
 		GraphSiteLayout.VIEW_SITE:
 			title = "Site Plan"
 			icon = "site"
-			state = "SoI %.0f m" % r
+			state = I18n.f("SoI {r} m", {"r": "%.0f" % r})
 			var wr := float(_graph_canvas.get("site_working_radius_m"))
 			if not is_nan(wr) and wr > 1.0:
-				state += " · working R %.0f m" % wr
+				state += I18n.f(" · working R {wr} m", {"wr": "%.0f" % wr})
 			if bool(_graph_canvas.get("radial_layout_mode")):
 				state += " · radial"
 			hint = "drag a pin or a prop to move it · Shift+drag to orbit · wheel to zoom"
@@ -5629,16 +5759,16 @@ func _update_lens_strip(delta: float, force: bool = false) -> void:
 			var heading := fposmod(rad_to_deg(float(_graph_canvas.get("elevation_heading_rad"))), 360.0)
 			var slice := float(_graph_canvas.get("elevation_section_offset_m"))
 			var three_d := bool(_graph_canvas.get("soi_live_preview"))
-			state = "heading %.0f° · slice %+.0f m" % [heading, slice]
+			state = I18n.f("heading {heading}° · slice {slice} m", {"heading": "%.0f" % heading, "slice": "%+.0f" % slice})
 			# Vertical exaggeration only matters on the 2D-only section (the
 			# 3D cut is always true scale).
 			if not three_d:
-				state += " · %d× vertical" % int(round(float(_graph_canvas.get("elevation_exaggeration"))))
+				state += I18n.f(" · {elevation_exaggeration}× vertical", {"elevation_exaggeration": "%d" % (int(round(float(_graph_canvas.get("elevation_exaggeration")))))})
 			hint = "Shift+drag ↔ rotates the cut, ↕ moves the slice · wheel zooms · drag pans"
 		GraphSiteLayout.VIEW_GLOBE:
 			title = "Globe"
 			icon = "globe"
-			state = "SoI %.0f m" % r
+			state = I18n.f("SoI {r} m", {"r": "%.0f" % r})
 			hint = "drag a pin to move it · drag the sky to orbit · wheel to zoom · click a pin to inspect · double-click to re-fit"
 	var clock_txt := ""
 	var clock_col := UITheme.C_TEXT_M
@@ -5651,7 +5781,7 @@ func _update_lens_strip(delta: float, force: bool = false) -> void:
 			clock_col = UITheme.C_AMBER
 		elif ts > 0.0:
 			var mult := ts * 3600.0
-			clock_txt = "  ●  live %s×" % (("%.0f" % mult) if mult >= 10.0 else ("%.1f" % mult))
+			clock_txt = I18n.f("  ●  live {mult}×", {"mult": (("%.0f" % mult) if mult >= 10.0 else ("%.1f" % mult))})
 			clock_col = UITheme.C_GREEN
 		else:
 			clock_txt = "  ●  paused"
@@ -5783,7 +5913,7 @@ func _reset_elevation_section() -> void:
 
 func _seed_site_from_freeform() -> void:
 	var n := _auto_seed_site_unplaced()
-	_show_toast("Seeded site coords for %s" % UiText.count(n, "node"))
+	_show_toast(I18n.f("Seeded site coords for {value}", {"value": UiText.count(n, "node")}))
 	if _graph_canvas != null:
 		_graph_canvas.call("queue_redraw")
 	_schedule_graph_autosave()
@@ -5802,8 +5932,7 @@ func _embody_site_twins_manual() -> void:
 		return
 	var twins := ensure_all_site_twins()
 	if twins > 0:
-		_show_toast("Embodied %d Site Plan twin%s" % [
-			twins, "" if twins == 1 else "s"])
+		_show_toast(I18n.f("Embodied {twins} Site Plan twin{twins_2}", {"twins": "%d" % twins, "twins_2": "" if twins == 1 else "s"}))
 	else:
 		_show_toast("All site-placed nodes already have 3D twins")
 	_schedule_graph_autosave()
@@ -6077,7 +6206,7 @@ func reconcile_world_bindings() -> int:
 			var nm := str(specs.get("name", ""))
 			if not fname.is_empty() and nm.begins_with("Stream Intake") \
 					and nm != "Stream Intake: %s" % fname:
-				specs["name"] = "Stream Intake: %s" % fname
+				specs["name"] = I18n.f("Stream Intake: {fname}", {"fname": fname})
 				patch["specs"] = specs
 		if not patch.is_empty():
 			model.update_item(iid, patch)
@@ -6738,7 +6867,7 @@ func _on_lib_custom_component_created(preset: Dictionary) -> void:
 ## `existing_item_id` (inspector "Place in 3D"): bind the already-on-canvas node
 ## instead of minting a duplicate unconnected twin.
 func _on_lib_place_model_requested(preset: Dictionary, existing_item_id: String = "",
-		at_world: Vector3 = Vector3.INF) -> void:
+		at_world: Vector3 = Vector3.INF, no_graph_node: bool = false) -> void:
 	var specs: Dictionary = (preset.get("specs", {}) as Dictionary).duplicate(true)
 	var ptype_early := str(preset.get("type", "wind"))
 	var model_id_early := str(specs.get("model_id", ""))
@@ -6856,6 +6985,14 @@ func _on_lib_place_model_requested(preset: Dictionary, existing_item_id: String 
 		var bd := maxf(box_footprint.y, 0.3)
 		record_extra["box_spec"] = {
 			"w_m": bw, "d_m": bd, "h_m": maxf(1.0, minf(bw, bd))}
+	# Every design a preset carries goes on the record (one library: a
+	# controller, bank, board, assembly, dome, room … placed from a library
+	# row draws and seeds exactly like one placed from its designer).
+	for dk in _record_design_keys():
+		if specs.get(dk) is Dictionary and not record_extra.has(dk):
+			record_extra[dk] = (specs[dk] as Dictionary).duplicate(true)
+	if record_extra.has(GreenhouseSpec.KEY) or record_extra.has(EarthshipSpec.KEY) 			or record_extra.has("domelab_spec") or record_extra.has("rack_spec"):
+		record_extra["collision_enabled"] = true
 	var graph_link := {
 		"node_type": ptype,
 		"label": str(preset.get("label", "Wind Turbine")),
@@ -6872,7 +7009,7 @@ func _on_lib_place_model_requested(preset: Dictionary, existing_item_id: String 
 	var prep := {
 		"ok": true,
 		"model_id": model_id,
-		"graph_link": graph_link,
+		"graph_link": {} if no_graph_node else graph_link,
 		"record_extra": record_extra,
 	}
 	# `at_world` (the lens "Place it here"): commit straight at that ground
@@ -6908,6 +7045,22 @@ func _on_lib_place_model_requested(preset: Dictionary, existing_item_id: String 
 		var ppui := main.get_node_or_null("UILayer/PlacedPropsUI")
 		if ppui != null and ppui.has_method("notify_bundle_imported"):
 			ppui.call("notify_bundle_imported", r)
+
+
+## Record keys a preset's specs may carry for its model (DesignerRegistry's
+## design keys plus the shipped procedural models' own).
+static func _record_design_keys() -> Array:
+	var out: Array = []
+	for r in DesignerRegistry.DESIGNERS:
+		var k := str((r as Dictionary)["key"])
+		if not out.has(k):
+			out.append(k)
+	for k in ["bin_spec", "kitchen_spec", "shower_spec", "toilet_spec", "tank_spec"]:
+		out.append(k)
+	# Already written above with their own conversions.
+	for k in ["gantry_spec", "windlab_spec", "farmbot_spec", "csplab_spec", "pelton_spec", "grow_bed_spec"]:
+		out.erase(k)
+	return out
 
 
 ## Cached: 42 call sites, several on per-tick paths (the pond push, the
@@ -7115,6 +7268,59 @@ func bind_pv_array_prop(prop_id: String) -> String:
 	return iid
 
 
+## A placed design that is only a structure (a dome, a rack, furniture, a
+## building, a room, a container, a Linkage frame) gets a `structure` node
+## bound to its prop, so the graph lists everything standing on the site.
+## The node carries the design's numbers for its card; it has no power or
+## flow of its own. Returns the node's id, or "".
+func add_structure_node_for_prop(prop_id: String, rec: Dictionary, designer_id: String) -> String:
+	var main := _get_scene_main_node()
+	if model == null or main == null or prop_id.is_empty() or rec.is_empty():
+		return ""
+	var info := DesignerRegistry.info(designer_id)
+	var key := str(info.get("key", ""))
+	var spec: Dictionary = rec.get(key, {}) if rec.get(key) is Dictionary else {}
+	var label := str(rec.get("label", ""))
+	if label.is_empty():
+		label = str(spec.get("name", info.get("label", "Structure")))
+	var preset := DesignerRegistry.graph_preset(designer_id, {"spec": spec, "label": label})
+	if preset.is_empty() or str(preset.get("type", "")) != "structure":
+		return ""
+	var sp: Dictionary = (preset.get("specs", {}) as Dictionary).duplicate(true)
+	sp["name"] = label
+	sp["model_id"] = str(rec.get("model_id", sp.get("model_id", "")))
+	sp["bound_prop_id"] = prop_id
+	if not key.is_empty() and not spec.is_empty():
+		sp[key] = spec.duplicate(true)
+	var soi := get_node_or_null("/root/SoiService")
+	var center := Vector3.ZERO
+	if soi != null and soi.has_method("world_center"):
+		center = soi.call("world_center")
+	var site := GraphSiteLayout.world_xz_to_site(Vector2(float(rec.get("x", 0.0)), float(rec.get("z", 0.0))), center)
+	var dims := Vector2(190.0, 150.0)
+	var pos := Vector2.ZERO
+	if _graph_canvas != null:
+		var gc := _graph_canvas as Control
+		pos = (-(gc.get("_pan") as Vector2)) / maxf(float(gc.get("_zoom")), 0.001) - dims * 0.5
+	var scope := "root"
+	pos = _GRAPH_LAYOUT_SCRIPT.nudge_spawn_position(pos, dims, model.get_items_in_scope(scope))
+	var iid := model.generate_item_id()
+	var was := _history_suppress
+	_history_suppress = true
+	model.add_item({
+		"id": iid, "type": "structure",
+		"x": pos.x, "y": pos.y,
+		"width": dims.x, "height": dims.y,
+		"scope_id": scope,
+		"site_x_m": site.x, "site_z_m": site.y,
+		"specs": sp, "is_virtual": false,
+	})
+	_history_suppress = was
+	PlacedPropService.update_prop_record(main, prop_id, {"graph_item_id": iid}, false)
+	_schedule_graph_autosave()
+	return iid
+
+
 ## Graph → 3D for an array node: start placing a `pv_array` sized to this
 ## array (module count, electricals, rack tilt), facing its azimuth, bound to
 ## THIS node on confirm.
@@ -7153,8 +7359,7 @@ func place_array_in_world(item_id: String) -> bool:
 		_show_toast("Could not start placing the array")
 		return false
 	visible = false
-	_show_toast("Place the array — it faces %s (%.0f°) at %.0f°; R turns it" % [
-			_compass_point(az), az, float(spec["tilt_deg"])])
+	_show_toast(I18n.f("Place the array — it faces {az} ({az_2}°) at {tilt_deg}°; R turns it", {"az": _compass_point(az), "az_2": "%.0f" % az, "tilt_deg": "%.0f" % float(spec["tilt_deg"])}))
 	return true
 
 
@@ -7268,7 +7473,7 @@ func place_crafted_model(model_id: String, label: String,
 		var ppui := main.get_node_or_null("UILayer/PlacedPropsUI")
 		if ppui != null and ppui.has_method("notify_bundle_imported"):
 			ppui.call("notify_bundle_imported", r)
-	_show_toast("Place your %s" % label)
+	_show_toast(I18n.f("Place your {label}", {"label": label}))
 
 
 ## The crew-assembly queue half of place_crafted_model: runs once the player
@@ -7340,7 +7545,7 @@ func _queue_assembly_project(recipe_id: String, prop_id: String) -> void:
 	if made.is_empty():
 		abort.call("The chore board is full — finish or cancel something first", true)
 		return
-	_show_toast("👷 %s queued — the crew will assemble it" % str(recipe.get("label", "Assembly")))
+	_show_toast(I18n.f("👷 {label} queued — the crew will assemble it", {"label": str(recipe.get("label", "Assembly"))}))
 
 
 ## Bind a crew-ASSEMBLED structure into the 2D graph once its project
@@ -7381,7 +7586,7 @@ func bind_assembled_structure(prop_id: String, preset_label: String) -> bool:
 	if node_id.is_empty():
 		return false   # graph not ready — retry next sweep
 	PlacedPropService.update_prop_record(main, prop_id, {"graph_item_id": node_id}, false)
-	_show_toast("⚡ %s commissioned — it is live on the graph" % preset_label)
+	_show_toast(I18n.f("⚡ {preset} commissioned — it is live on the graph", {"preset": preset_label}))
 	return true
 
 
@@ -7502,13 +7707,13 @@ func _apply_site_coords_from_prop(item_or_patch: Dictionary, prop_id: String) ->
 func _toast_bound_prop_link(link_label: String, specs: Dictionary, graph_link: Dictionary) -> void:
 	var role := str(specs.get("role", ""))
 	if role == "habitat":
-		_show_toast("%s linked to placed shelter" % link_label)
+		_show_toast(I18n.f("{link} linked to placed shelter", {"link": link_label}))
 	elif str(graph_link.get("node_type", "")) == "wind":
-		_show_toast("%s linked to placed turbine" % link_label)
+		_show_toast(I18n.f("{link} linked to placed turbine", {"link": link_label}))
 	elif str(graph_link.get("node_type", "")) == "plant":
-		_show_toast("%s linked to placed grow bed" % link_label)
+		_show_toast(I18n.f("{link} linked to placed grow bed", {"link": link_label}))
 	else:
-		_show_toast("%s linked in 3D" % link_label)
+		_show_toast(I18n.f("{link} linked in 3D", {"link": link_label}))
 
 
 ## Called when the current world time changes for a placed generator's bound
@@ -7759,7 +7964,7 @@ func _spawn_subgraph_preset(preset: Dictionary, graph_pos: Vector2) -> void:
 	_schedule_graph_autosave()
 	_autosave_pending = true
 	_flush_graph_autosave()
-	_show_toast("Placed %s" % str(preset.get("label", "super-node")))
+	_show_toast(I18n.f("Placed {label}", {"label": str(preset.get("label", "super-node"))}))
 
 
 ## Spawn a LINKED component instance from a library entry: register the entry's
@@ -7791,7 +7996,7 @@ func _spawn_component_preset(preset: Dictionary, graph_pos: Vector2) -> void:
 	_schedule_graph_autosave()
 	_autosave_pending = true
 	_flush_graph_autosave()
-	_show_toast("Placed %s" % str(preset.get("label", "component")))
+	_show_toast(I18n.f("Placed {label}", {"label": str(preset.get("label", "component"))}))
 
 
 ## Inspector "Save as Component": promote a generic super-node into a reusable,
@@ -7847,7 +8052,7 @@ func _finish_save_component(compound_id: String, comp_name: String) -> void:
 			_history_suppress = false
 	model.changed.emit("reset")
 	_schedule_graph_autosave()
-	_show_toast("Saved component '%s'" % comp_name)
+	_show_toast(I18n.f("Saved component '{comp_name}'", {"comp_name": comp_name}))
 
 
 ## Write a definition (and every definition it references) into the user library
@@ -8364,13 +8569,7 @@ func _show_controller_picker_for_array(array_id: String) -> void:
 		var topo: Dictionary = r.get("topo", {}) as Dictionary
 		var where := "on canvas" if bool(r.get("on_canvas", false)) else "place new"
 		var fit := "fits" if bool(r.get("fits", false)) else "over Voc"
-		var line := "%s  ·  %s  ·  max Voc %.0f V  ·  %s  ·  %s" % [
-			str(r.get("label", "Controller")),
-			str(topo.get("array_topology", "?")),
-			float(r.get("max_voc", 0.0)),
-			fit,
-			where,
-		]
+		var line := I18n.f("{label}  ·  {array_topology}  ·  max Voc {max_voc} V  ·  {fit}  ·  {where}", {"label": str(r.get("label", "Controller")), "array_topology": str(topo.get("array_topology", "?")), "max_voc": "%.0f" % (float(r.get("max_voc", 0.0))), "fit": fit, "where": where})
 		_ctrl_picker_list.add_item(line)
 		if i == 0:
 			_ctrl_picker_list.select(0)
@@ -8414,7 +8613,7 @@ func _apply_array_controller_choice(array_id: String, controller_id: String,
 		if ctrl_id.is_empty():
 			_show_toast("Could not place controller")
 			return
-		_show_toast("Placed %s" % str((preset.get("specs", {}) as Dictionary).get("name", "controller")))
+		_show_toast(I18n.f("Placed {name}", {"name": str((preset.get("specs", {}) as Dictionary).get("name", "controller"))}))
 	var cit := model.get_item(ctrl_id)
 	if cit.is_empty():
 		return
@@ -8450,10 +8649,7 @@ func _apply_array_controller_choice(array_id: String, controller_id: String,
 	_push_history()
 	_queue_electrical_fault_check()
 	_schedule_graph_autosave()
-	_show_toast("Wired array → %s (%s)" % [
-		str((cit.get("specs", {}) as Dictionary).get("name", ctrl_id)),
-		str(topo.get("array_topology", "")),
-	])
+	_show_toast(I18n.f("Wired array → {name} ({array_topology})", {"name": str((cit.get("specs", {}) as Dictionary).get("name", ctrl_id)), "array_topology": str(topo.get("array_topology", ""))}))
 
 
 func _auto_wire_imported_array(array_id: String) -> void:
@@ -9455,7 +9651,7 @@ func bind_siphon_to_nearest_pond(siphon_id: String, silent: bool = false,
 		_graph_canvas.set("selected_item_id", tank_id)
 		_graph_canvas.call("queue_redraw")
 	var live_note := "" if best_live else " (no map twin)"
-	_show_toast("Bound to %s%s" % [str(ts2.get("name", "pond")), live_note])
+	_show_toast(I18n.f("Bound to {name}{live_note}", {"name": str(ts2.get("name", "pond")), "live_note": live_note}))
 	_schedule_graph_autosave()
 	return true
 
@@ -9497,7 +9693,7 @@ func heal_pond_tags_from_map(loader: Node) -> int:
 			if live_label.ends_with("Storage"):
 				specs["name"] = live_label
 			else:
-				specs["name"] = "%s Storage" % live_label
+				specs["name"] = I18n.f("{live} Storage", {"live": live_label})
 		model.update_item(str(tank.get("id", "")), {"specs": specs})
 		# Retarget surface catchment / watershed that still used the old tag.
 		if tag_stale and not old_tag.is_empty():
@@ -9529,8 +9725,7 @@ func heal_pond_tags_from_map(loader: Node) -> int:
 	if n > 0:
 		_schedule_graph_autosave()
 	if n_retagged > 0:
-		_show_toast("Re-linked %d pond tag%s to map water" % [
-				n_retagged, "" if n_retagged == 1 else "s"])
+		_show_toast(I18n.f("Re-linked {n_retagged} pond tag{n_retagged_2} to map water", {"n_retagged": "%d" % n_retagged, "n_retagged_2": "" if n_retagged == 1 else "s"}))
 	return n
 
 
@@ -9593,7 +9788,7 @@ func heal_duplicate_null_bathymetry_ponds() -> int:
 		_flush_graph_autosave()
 		if _graph_canvas != null:
 			_graph_canvas.call("queue_redraw")
-		_show_toast("Removed %s" % UiText.count(n, "null-bathymetry pond duplicate"))
+		_show_toast(I18n.f("Removed {value}", {"value": UiText.count(n, "null-bathymetry pond duplicate")}))
 	return n
 
 
@@ -9750,7 +9945,7 @@ func prune_orphan_pond_items(live_tags: Dictionary, force: bool = false) -> int:
 		_flush_graph_autosave()
 		if _graph_canvas != null:
 			_graph_canvas.call("queue_redraw")
-		_show_toast("Removed %s" % UiText.count(n, "stale pond graph item"))
+		_show_toast(I18n.f("Removed {value}", {"value": UiText.count(n, "stale pond graph item")}))
 	return n
 
 
@@ -9942,7 +10137,7 @@ func ensure_siphon_outlet_sink(siphon_id: String, target_drop_m: float = 9.0) ->
 		for i in range(1, wired_sink_ids.size()):
 			model.remove_item(wired_sink_ids[i])
 		if wired_sink_ids.size() > 1:
-			_show_toast("Merged %d duplicate culvert outlets" % (wired_sink_ids.size() - 1))
+			_show_toast(I18n.f("Merged {wired_sink_ids} duplicate culvert outlets", {"wired_sink_ids": "%d" % ((wired_sink_ids.size() - 1))}))
 			_schedule_graph_autosave()
 		if _siphon_outlet_in_pond(siphon_id, model.get_item(wired_sink_ids[0])):
 			# Traced into the pond by an earlier build: mint a fresh one.
@@ -11535,7 +11730,7 @@ func sync_library_instances_from_preset(preset: Dictionary, source_item_id: Stri
 			_sync_processor_ghost_containers(iid, new_specs)
 		updated += 1
 	if updated > 0:
-		_show_toast("Updated %d placed instance%s to match" % [updated, "" if updated == 1 else "s"])
+		_show_toast(I18n.f("Updated {updated} placed instance{updated_2} to match", {"updated": "%d" % updated, "updated_2": "" if updated == 1 else "s"}))
 
 
 ## Category id ("processors" vs "habitats") ComponentPresets uses to store/
@@ -11583,7 +11778,7 @@ func save_item_to_library(item_id: String) -> void:
 	}
 	ComponentPresets.save_user_preset(cat_id, preset)
 	sync_library_instances_from_preset(preset, item_id)
-	_show_toast("Saved '%s' to library" % label)
+	_show_toast(I18n.f("Saved '{label}' to library", {"label": label}))
 
 
 ## Called by the inspector directly after an in-place I/O edit (add/remove
@@ -12158,8 +12353,8 @@ func set_hydro_turbine_off(item_id: String, off: bool, toast: bool = true) -> vo
 		var tname := str(item.get("name", item.get("label", ""))).strip_edges()
 		if tname.is_empty():
 			tname = "Turbine"
-		_show_toast(("%s switched off — double-click to start it" % tname) if off
-			else ("%s running" % tname))
+		_show_toast((I18n.f("{tname} switched off — double-click to start it", {"tname": tname})) if off
+			else (I18n.f("{tname} running", {"tname": tname})))
 
 
 func _on_canvas_items_multi_selected(item_ids: Array) -> void:
@@ -12391,10 +12586,7 @@ func _export_esim_to_path(path: String) -> void:
 	_ESIM_PACKAGE_SCRIPT.save_to_path(
 		pkg, "%s/%s" % [_ESIM_PACKAGE_SCRIPT.LIBRARY_DIR, lib_name])
 	var summary: Dictionary = pkg.get("summary", {}) as Dictionary
-	_show_toast("💾  Site exported · %s · %s" % [
-		UiText.count(int(summary.get("item_count", 0)), "node"),
-		UiText.count(int(summary.get("prop_count", 0)), "prop"),
-	])
+	_show_toast(I18n.f("💾  Site exported · {item_count} · {prop_count}", {"item_count": UiText.count(int(summary.get("item_count", 0)), "node"), "prop_count": UiText.count(int(summary.get("prop_count", 0)), "prop")}))
 
 
 func _import_esim_from_path(path: String, mode: String) -> void:
@@ -12410,13 +12602,9 @@ func _report_esim_result(result: Dictionary, mode: String) -> void:
 		_show_toast("⚠  %s" % str(w), 3.5)
 	var summary: Dictionary = result.get("summary", {}) as Dictionary
 	if mode == "ghost":
-		_show_toast("👻  Ghost preview · %s" % UiText.count(int(result.get(
-			"item_count", summary.get("item_count", 0))), "foreign node"))
+		_show_toast(I18n.f("👻  Ghost preview · {item_count}", {"item_count": UiText.count(int(result.get( "item_count", summary.get("item_count", 0))), "foreign node")}))
 	else:
-		_show_toast("📂  Site imported · %s · %s" % [
-			UiText.count(int(summary.get("item_count", 0)), "node"),
-			UiText.count(int(summary.get("prop_count", 0)), "prop"),
-		])
+		_show_toast(I18n.f("📂  Site imported · {item_count} · {prop_count}", {"item_count": UiText.count(int(summary.get("item_count", 0)), "node"), "prop_count": UiText.count(int(summary.get("prop_count", 0)), "prop")}))
 	_refresh_osm_solar_btn()
 	if _graph_canvas != null:
 		_graph_canvas.queue_redraw()
@@ -12434,7 +12622,7 @@ func _copy_esim_share_code() -> void:
 		_show_toast("⚠  %s" % str(encoded.get("error", "Encode failed")))
 		return
 	DisplayServer.clipboard_set(str(encoded.get("code", "")))
-	_show_toast("📋  Share code copied (%d chars)" % int(encoded.get("code_chars", 0)))
+	_show_toast(I18n.f("📋  Share code copied ({code_chars} chars)", {"code_chars": "%d" % (int(encoded.get("code_chars", 0)))}))
 
 
 func _open_esim_paste_dialog() -> void:
@@ -12679,7 +12867,7 @@ func _on_add_soi_osm_solar_pressed() -> void:
 	if n <= 0:
 		_show_toast("No pending OSM solar arrays inside SoI")
 	else:
-		_show_toast("☀  Added %s" % UiText.count(n, "OSM solar array"))
+		_show_toast(I18n.f("☀  Added {value}", {"value": UiText.count(n, "OSM solar array")}))
 
 
 func _refresh_osm_solar_btn() -> void:
@@ -12765,10 +12953,10 @@ func _group_load_items(candidate_ids: Array[String]) -> void:
 		total_max += float(sp.get("max_watts", sp.get("watts", 0.0)))
 		total_avg += float(sp.get("avg_watts", sp.get("watts", sp.get("max_watts", 0.0))))
 	_selected_item_ids = candidate_ids.duplicate()
-	_group_selected_items(false, "load_group", "Load Group (%d)" % candidate_ids.size(), {
+	_group_selected_items(false, "load_group", I18n.f("Load Group ({candidate_ids})", {"candidate_ids": "%d" % candidate_ids.size()}), {
 		"max_watts": total_max,
 		"avg_watts": total_avg,
-		"summary":   "%.0f W combined · %s" % [total_avg, UiText.count(candidate_ids.size(), "load")],
+		"summary":   I18n.f("{total_avg} W combined · {candidate_ids}", {"total_avg": "%.0f" % total_avg, "candidate_ids": UiText.count(candidate_ids.size(), "load")}),
 	})
 
 
@@ -12783,7 +12971,7 @@ func _on_make_battery_bank_pressed() -> void:
 func _make_special_compound(kind: String, title: String, _allowed_types: Array[String]) -> void:
 	var selected := _get_group_candidates(true)
 	if selected.size() < 2:
-		_show_toast("Select 2+ nodes to %s" % title)
+		_show_toast(I18n.f("Select 2+ nodes to {title}", {"title": title}))
 		return
 	var extra_specs: Dictionary = {}
 	for sid: String in selected:
@@ -12797,7 +12985,7 @@ func _make_special_compound(kind: String, title: String, _allowed_types: Array[S
 				_show_toast("Selection must only include battery/bank nodes")
 				return
 	if kind != "array" and not _ids_form_connected_component(selected):
-		_show_toast("%s requires connected nodes" % title)
+		_show_toast(I18n.f("{title} requires connected nodes", {"title": title}))
 		return
 	if kind == "array":
 		extra_specs = _compute_array_equivalent_from_selection(selected)
@@ -12925,7 +13113,7 @@ func _on_layout_menu_id(id: int) -> void:
 			_set_show_models(not _models_on())
 		LAYOUT_3D_RESET:
 			var n3 := int(_graph_canvas.call("reset_view_3d_placements")) if _graph_canvas != null else 0
-			_show_toast("Reset %s" % UiText.count(n3, "card") if n3 > 0
+			_show_toast(I18n.f("Reset {n3}", {"n3": UiText.count(n3, "card")}) if n3 > 0
 				else "No cards were placed by hand in this 3D view", 1.8)
 		LAYOUT_PV_SNAP:
 			var on := not PvGridSnap.enabled()
@@ -12933,7 +13121,7 @@ func _on_layout_menu_id(id: int) -> void:
 			_apply_pv_snap_prefs()
 			var lpp := _layout_menu.get_popup()
 			lpp.set_item_checked(lpp.get_item_index(LAYOUT_PV_SNAP), on)
-			_show_toast("Solar grid snap %s" % ("on" if on else "off"))
+			_show_toast(I18n.f("Solar grid snap {on}", {"on": ("on" if on else "off")}))
 
 
 # ---------------------------------------------------------------------------
@@ -13009,8 +13197,7 @@ func apply_layout_schema(schema_id: String, animate: bool = true, keep_3d: bool 
 	_sync_layout_regions()
 	if not keep_3d and _graph_3d_scope() == _active_scope_id:
 		set_graph_3d("")
-	_show_toast("Arranged: %s%s" % [str(GraphSchemaLayout.LABELS.get(schema_id, schema_id)),
-		" · Live layout holds it" if _layout_live else ""], 2.0)
+	_show_toast(I18n.f("Arranged: {schema_id}{layout_live}", {"schema_id": str(GraphSchemaLayout.LABELS.get(schema_id, schema_id)), "layout_live": " · Live layout holds it" if _layout_live else ""}), 2.0)
 	return true
 
 
@@ -13047,7 +13234,7 @@ func set_graph_3d(mode: String, animate: bool = true) -> void:
 	_graph_canvas.call("set_view_3d", mode, animate)
 	_sync_3d_menu_checks()
 	if not mode.is_empty():
-		_show_toast("%s · Ctrl+drag to orbit" % str(GraphSchema3D.LABELS.get(mode, mode)), 2.4)
+		_show_toast(I18n.f("{mode} · Ctrl+drag to orbit", {"mode": str(GraphSchema3D.LABELS.get(mode, mode))}), 2.4)
 	elif not cur.is_empty():
 		var ids: Array = []
 		for it in model.get_items_in_scope(_active_scope_id):
@@ -13123,7 +13310,7 @@ func set_live_layout(on: bool) -> void:
 
 func _pin_selection(on: bool) -> void:
 	if model == null or _selected_item_ids.is_empty():
-		_show_toast("Select the nodes to %s first" % ("pin" if on else "unpin"), 1.6)
+		_show_toast(I18n.f("Select the nodes to {on} first", {"on": ("pin" if on else "unpin")}), 1.6)
 		return
 	_ensure_layout_driver().set_pinned(_selected_item_ids.duplicate(), on)
 	_show_toast("%s %s" % ["Pinned" if on else "Unpinned",
@@ -13277,6 +13464,12 @@ func _open_display_settings() -> void:
 
 const _FLOW_PANEL := preload("res://system_graph/graph_flow_style_panel.gd")
 var _flow_style: Dictionary = {}
+## The world's sim detail tier (F-022, SimFidelity). Saved with the world;
+## a world with nothing saved runs FULL = exactly as before tiers existed.
+var _sim_fidelity: String = SimFidelity.FULL
+## A custom tier's own record ({id, name, levels}), saved with the world so a
+## shared world keeps its levels whatever the opener's library holds.
+var _sim_fidelity_custom: Dictionary = {}
 var _flow_style_panel: PopupPanel = null
 
 
@@ -13295,6 +13488,53 @@ func _flow_style_default() -> Dictionary:
 
 ## Set the graph's flow style (a sparse or full dict). `save_default` also
 ## makes it the default for graphs without their own.
+func sim_fidelity() -> String:
+	return _sim_fidelity
+
+
+func sim_fidelity_custom() -> Dictionary:
+	return _sim_fidelity_custom.duplicate(true)
+
+
+func sim_fidelity_levels() -> Dictionary:
+	return SimFidelity.levels_of(_sim_fidelity, _sim_fidelity_custom)
+
+
+## The flat numbers a runner reads for its context (render | challenge |
+## experiment | simkit | live).
+func sim_fidelity_preset(context: String) -> Dictionary:
+	return SimFidelity.preset(sim_fidelity_levels(), context)
+
+
+## What a result carries (D2).
+func sim_fidelity_stamp() -> Dictionary:
+	return SimFidelity.stamp(_sim_fidelity, _sim_fidelity_custom)
+
+
+func sim_fidelity_label() -> String:
+	return SimFidelity.label(_sim_fidelity, _sim_fidelity_custom)
+
+
+## Set the world's tier. `custom` = the custom tier's record when `tier_id` is
+## "custom:<id>". The rendered ranges were made at the old tier: dropped.
+func set_sim_fidelity(tier_id: String, custom: Dictionary = {}) -> void:
+	var t := SimFidelity.from_string(tier_id)
+	var c := SimFidelity.clean_custom(custom) if t.begins_with(SimFidelity.CUSTOM + ":") and not custom.is_empty() else {}
+	if t.begins_with(SimFidelity.CUSTOM + ":") and c.is_empty():
+		c = SimFidelity.find_custom(t)
+		if c.is_empty():
+			t = SimFidelity.FULL
+	if t == _sim_fidelity and c == _sim_fidelity_custom:
+		return
+	_sim_fidelity = t
+	_sim_fidelity_custom = c
+	_fid_live = {}
+	apply_fidelity_to_engines()
+	invalidate_sim_render_all()
+	_mark_dirty_for_autosave()
+	sim_fidelity_changed.emit(_sim_fidelity)
+
+
 func set_flow_style(style: Dictionary, save_default: bool = true) -> void:
 	_flow_style = GraphFlowStyle.to_sparse(GraphFlowStyle.resolve(style))
 	if save_default:
@@ -13630,7 +13870,7 @@ func _compute_array_equivalent_from_selection(ids: Array[String]) -> Dictionary:
 		if int(comp_series_i) != int(branch_series[0]):
 			uniform_series = false
 	var s_ref: int = int(branch_series[0]) if not branch_series.is_empty() else 1
-	var topo := ("%dS x %dP" % [s_ref, maxi(total_parallel, 1)]) if uniform_series else ("Mixed Series x %dP" % maxi(total_parallel, 1))
+	var topo := ("%dS x %dP" % [s_ref, maxi(total_parallel, 1)]) if uniform_series else (I18n.f("Mixed Series x {total_parallel}P", {"total_parallel": "%d" % maxi(total_parallel, 1)}))
 	var equiv_vmp := 0.0
 	if total_imp > 0.0:
 		equiv_vmp = total_wmp / total_imp
@@ -13701,7 +13941,7 @@ func _on_ungroup_selected_pressed(item_id: String = "") -> void:
 	if _compound_has_persistent_identity(comp):
 		var label := _compound_identity_label(comp)
 		_enter_compound_animated(str(comp.get("id", "")))
-		_show_toast("Expanded %s — Collapse (Esc / ◂ Collapse) keeps identity + 3D binding" % label)
+		_show_toast(I18n.f("Expanded {label} — Collapse (Esc / ◂ Collapse) keeps identity + 3D binding", {"label": label}))
 		return
 	_ungroup_selected_compound()
 
@@ -14343,9 +14583,9 @@ func _group_selected_items(allow_virtual: bool = false, compound_kind: String = 
 	_on_canvas_item_selected(compound_id)
 	_update_special_group_buttons()
 	if compound_kind == "array":
-		_show_toast("Solar array: %s tiled · single +/- bus" % UiText.count(candidates.size(), "panel"))
+		_show_toast(I18n.f("Solar array: {candidates} tiled · single +/- bus", {"candidates": UiText.count(candidates.size(), "panel")}))
 	else:
-		_show_toast("Grouped %s" % UiText.count(candidates.size(), "node"))
+		_show_toast(I18n.f("Grouped {candidates}", {"candidates": UiText.count(candidates.size(), "node")}))
 	return compound_id
 
 
@@ -14720,10 +14960,10 @@ func _build_review_modal() -> Control:
 		]))
 		var day_balance := day_solar - day_load
 		outer_vbox.add_child(_rv_section("📅  TODAY'S ENERGY", [
-			["Solar Generated",  "%.3f kWh" % day_solar,
+			["Solar Generated",  I18n.f("{day_solar} kWh", {"day_solar": "%.3f" % day_solar}),
 				Color(0.27, 0.9, 0.42) if day_solar > 0.0 else C_TEXT_S],
-			["Load Consumed",    "%.3f kWh" % day_load,   C_TEXT_S],
-			["Net Balance",      "%+.3f kWh" % day_balance,
+			["Load Consumed",    I18n.f("{day_load} kWh", {"day_load": "%.3f" % day_load}),   C_TEXT_S],
+			["Net Balance",      I18n.f("{day_balance} kWh", {"day_balance": "%+.3f" % day_balance}),
 				Color(0.27, 0.9, 0.42) if day_balance > 0.01 else C_AMBER if day_balance < -0.01 else C_TEXT_S],
 		]))
 
@@ -14748,15 +14988,15 @@ func _build_review_modal() -> Control:
 			]
 			outer_vbox.add_child(_rv_section("☀  SOLAR ENERGY BUDGET", budget_rows))
 
-	var array_label := "%d panel%s = %.0f W" % [panel_count, "s" if panel_count != 1 else "", panel_wmp] if panel_count > 0 else "—"
-	var bat_label   := "%.1f kWh @ %.0fV"    % [bat_kwh_total, bat_v_set]                                  if bat_kwh_total > 0.0 else "—"
-	var ctrl_label  := "%.0f W max"           % ctrl_max_watts                                              if ctrl_max_watts > 0.0 else "—"
+	var array_label := I18n.f("{panel_count} panel{panel_count_2} = {panel_wmp} W", {"panel_count": "%d" % panel_count, "panel_count_2": "s" if panel_count != 1 else "", "panel_wmp": "%.0f" % panel_wmp}) if panel_count > 0 else "—"
+	var bat_label   := I18n.f("{bat_kwh_total} kWh @ {bat_v_set}V", {"bat_kwh_total": "%.1f" % bat_kwh_total, "bat_v_set": "%.0f" % bat_v_set})                                  if bat_kwh_total > 0.0 else "—"
+	var ctrl_label  := I18n.f("{ctrl_max_watts} W max", {"ctrl_max_watts": "%.0f" % ctrl_max_watts})                                              if ctrl_max_watts > 0.0 else "—"
 	var cm: Dictionary = compute_closure_metrics()
 	var chs: Dictionary = cm.get("channels", {}) as Dictionary
 	var closure_rows: Array = [
 		["Puzzle Score", "%.0f" % float(cm.get("score", 0.0)), C_PRIMARY],
 		["Mean Closure", "%.0f%%" % (float(cm.get("mean_closure_pct", 0.0)) * 100.0), C_TEXT_S],
-		["Autonomy", "%.1f person-days" % float(cm.get("autonomy_person_days", 0.0)), C_TEXT_S],
+		["Autonomy", I18n.f("{autonomy_person_days} person-days", {"autonomy_person_days": "%.1f" % (float(cm.get("autonomy_person_days", 0.0)))}), C_TEXT_S],
 	]
 	for nk: String in ["energy", "water", "food", "waste"]:
 		var ch: Dictionary = chs.get(nk, {}) as Dictionary
@@ -14766,10 +15006,7 @@ func _build_review_modal() -> Control:
 		else:
 			closure_rows.append([
 				nk.capitalize(),
-				"%.0f%% closed · %.1f d autonomy" % [
-						float(ch.get("closure_pct", 0.0)) * 100.0,
-						float(ch.get("autonomy_days", 0.0)),
-				],
+				I18n.f("{closure_pct}% closed · {autonomy_days} d autonomy", {"closure_pct": "%.0f" % (float(ch.get("closure_pct", 0.0)) * 100.0), "autonomy_days": "%.1f" % (float(ch.get("autonomy_days", 0.0)))}),
 				_CLOSURE_METRICS_SCRIPT.status_color(st),
 			])
 	outer_vbox.add_child(_rv_section("🔁  CLOSURE METRICS", closure_rows))
@@ -14778,7 +15015,7 @@ func _build_review_modal() -> Control:
 		["Solar Array",       array_label,                                 C_TEXT_S],
 		["Battery Bank",      bat_label,                                   C_TEXT_S],
 		["Controller",        ctrl_label,                                  C_TEXT_S],
-		["User Components",   "%d item%s" % [user_items, "s" if user_items != 1 else ""],  C_TEXT_S],
+		["User Components",   I18n.f("{user_items} item{user_items_2}", {"user_items": "%d" % user_items, "user_items_2": "s" if user_items != 1 else ""}),  C_TEXT_S],
 		["Estimated Cost",    "$%.0f" % total_cost,                        C_PRIMARY],
 	]))
 
@@ -14896,29 +15133,29 @@ func _rv_hints_section(panel_wmp: float, ctrl_max_watts: float,
 		if ctrl_max_watts > 0.0:
 			var ratio := panel_wmp / ctrl_max_watts
 			if ratio > 1.15:
-				hints.append(["⚠", "Panels (%.0f W) exceed controller max (%.0f W) by %.0f%% — energy is wasted." % [panel_wmp, ctrl_max_watts, (ratio - 1.0) * 100.0], C_AMBER])
+				hints.append(["⚠", I18n.f("Panels ({panel_wmp} W) exceed controller max ({ctrl_max_watts} W) by {ratio}% — energy is wasted.", {"panel_wmp": "%.0f" % panel_wmp, "ctrl_max_watts": "%.0f" % ctrl_max_watts, "ratio": "%.0f" % ((ratio - 1.0) * 100.0)}), C_AMBER])
 			elif ratio < 0.65:
-				hints.append(["⚡", "Panels (%.0f W) are undersized for the controller (%.0f W) — add more panels." % [panel_wmp, ctrl_max_watts], C_AMBER])
+				hints.append(["⚡", I18n.f("Panels ({panel_wmp} W) are undersized for the controller ({ctrl_max_watts} W) — add more panels.", {"panel_wmp": "%.0f" % panel_wmp, "ctrl_max_watts": "%.0f" % ctrl_max_watts}), C_AMBER])
 			else:
-				hints.append(["✔", "Panel-to-controller ratio is well-matched (%.0f%%)." % (ratio * 100.0), Color(0.27, 0.9, 0.42)])
+				hints.append(["✔", I18n.f("Panel-to-controller ratio is well-matched ({ratio}%).", {"ratio": "%.0f" % ((ratio * 100.0))}), Color(0.27, 0.9, 0.42)])
 
 		# Battery autonomy
 		if bat_kwh > 0.0 and load_kw > 0.001:
 			var days := bat_kwh / (load_kw * 24.0)
 			if days < 0.5:
-				hints.append(["⚠", "Battery (%.1f kWh) covers only %.1fh of load — consider expanding." % [bat_kwh, days * 24.0], C_AMBER])
+				hints.append(["⚠", I18n.f("Battery ({bat_kwh} kWh) covers only {days}h of load — consider expanding.", {"bat_kwh": "%.1f" % bat_kwh, "days": "%.1f" % (days * 24.0)}), C_AMBER])
 			elif days < 1.5:
-				hints.append(["💡", "Battery covers %s of load — adequate for short outages." % UiText.count(snappedf(days, 0.1), "day"), C_TEXT_S])
+				hints.append(["💡", I18n.f("Battery covers {days} of load — adequate for short outages.", {"days": UiText.count(snappedf(days, 0.1), "day")}), C_TEXT_S])
 			else:
-				hints.append(["✔", "Battery autonomy is %.1f days — good resilience." % days, Color(0.27, 0.9, 0.42)])
+				hints.append(["✔", I18n.f("Battery autonomy is {days} days — good resilience.", {"days": "%.1f" % days}), Color(0.27, 0.9, 0.42)])
 
 		# Daily energy balance
 		if has_live:
 			var balance := day_solar - day_load
 			if balance > 0.01:
-				hints.append(["✔", "Today's surplus: +%.3f kWh — system generating more than consumed." % balance, Color(0.27, 0.9, 0.42)])
+				hints.append(["✔", I18n.f("Today's surplus: +{balance} kWh — system generating more than consumed.", {"balance": "%.3f" % balance}), Color(0.27, 0.9, 0.42)])
 			elif balance < -0.01:
-				hints.append(["⚠", "Today's deficit: %.3f kWh — grid or battery drawdown." % absf(balance), C_AMBER])
+				hints.append(["⚠", I18n.f("Today's deficit: {balance} kWh — grid or battery drawdown.", {"balance": "%.3f" % absf(balance)}), C_AMBER])
 
 	# Closure / import coaching
 	var chs: Dictionary = closure_metrics.get("channels", {}) as Dictionary
@@ -14935,23 +15172,22 @@ func _rv_hints_section(panel_wmp: float, ctrl_max_watts: float,
 				var tip := ""
 				match nk:
 					"water":
-						tip = "You're importing %.0f%% of water — expand SoI rain catchment or cut occupants." % pct
+						tip = I18n.f("You're importing {pct}% of water — expand SoI rain catchment or cut occupants.", {"pct": "%.0f" % pct})
 					"food":
-						tip = "You're importing %.0f%% of food — grow local biomass loops or reduce occupants." % pct
+						tip = I18n.f("You're importing {pct}% of food — grow local biomass loops or reduce occupants.", {"pct": "%.0f" % pct})
 					"energy":
-						tip = "You're importing %.0f%% of energy — add PV / battery or shed loads." % pct
+						tip = I18n.f("You're importing {pct}% of energy — add PV / battery or shed loads.", {"pct": "%.0f" % pct})
 				hints.append(["📦", tip, C_AMBER])
 		elif demand > 0.01 and local_v / demand >= 0.85:
-			hints.append(["✔", "%s is mostly local (%.0f%% closed)." % [
-					nk.capitalize(), float(ch.get("closure_pct", 0.0)) * 100.0], Color(0.27, 0.9, 0.42)])
+			hints.append(["✔", I18n.f("{nk} is mostly local ({closure_pct}% closed).", {"nk": nk.capitalize(), "closure_pct": "%.0f" % (float(ch.get("closure_pct", 0.0)) * 100.0)}), Color(0.27, 0.9, 0.42)])
 		if str(ch.get("status", "")) == "critical":
-			hints.append(["■", "%s is critical — refill tanks or start an import bridge." % nk.capitalize(), Color(0.90, 0.35, 0.30)])
+			hints.append(["■", I18n.f("{nk} is critical — refill tanks or start an import bridge.", {"nk": nk.capitalize()}), Color(0.90, 0.35, 0.30)])
 
 	var waste_ch: Dictionary = chs.get("waste", {}) as Dictionary
 	if not waste_ch.is_empty() and str(waste_ch.get("status", "idle")) != "idle":
 		var w_close := float(waste_ch.get("closure_pct", 0.0))
 		if w_close < 0.4:
-			hints.append(["♻", "Waste loop is only %.0f%% closed — add greywater filter / digester." % (w_close * 100.0), C_AMBER])
+			hints.append(["♻", I18n.f("Waste loop is only {w_close}% closed — add greywater filter / digester.", {"w_close": "%.0f" % ((w_close * 100.0))}), C_AMBER])
 
 	if hints.is_empty():
 		hints.append(["✔", "System looks good!", Color(0.27, 0.9, 0.42)])
@@ -15091,7 +15327,7 @@ func _delete_bound_props(prop_ids: Array[String]) -> void:
 		if bool(loader.call("delete_prop_by_id", pid)):
 			n += 1
 	if n > 0:
-		_show_toast("Removed %d 3D twin%s from the world" % [n, "" if n == 1 else "s"])
+		_show_toast(I18n.f("Removed {value} 3D twin{value_2} from the world", {"value": "%d" % n, "value_2": "" if n == 1 else "s"}))
 
 
 ## Remove every graph node (any scope) bound to a deleted 3D prop. Called by
@@ -15442,8 +15678,7 @@ func npc_reset_population(item_id: String) -> bool:
 		return false
 	if not _npc_population.reset_population(item_id, model, _get_scene_main_node()):
 		return false
-	_show_toast("New people have arrived — %d moving in" % int(
-		float((model.get_item(item_id).get("specs", {}) as Dictionary).get("occupants", 0))))
+	_show_toast(I18n.f("New people have arrived — {occupants} moving in", {"occupants": "%d" % (int( float((model.get_item(item_id).get("specs", {}) as Dictionary).get("occupants", 0))))}))
 	return true
 
 
@@ -15751,8 +15986,8 @@ func notify_crew_queued(world_xz: Vector2, title: String, detail := "") -> void:
 		resumed = true
 	var det := detail
 	if resumed:
-		det = "clock resumed" if det.is_empty() else "%s · clock resumed" % det
-	det = "tap to watch" if det.is_empty() else "%s · tap to watch" % det
+		det = "clock resumed" if det.is_empty() else I18n.f("{det} · clock resumed", {"det": det})
+	det = "tap to watch" if det.is_empty() else I18n.f("{det} · tap to watch", {"det": det})
 	var toaster: ToastUI = m.get("toast_ui") if m != null else null
 	if toaster == null:
 		_show_toast(title, 3.0, ToastUI.Level.OK)
@@ -15897,6 +16132,29 @@ func apply_shared_graph(blob: Dictionary) -> void:
 	var st := collect_save_state()
 	st["graph"] = blob
 	apply_save_state(st)
+
+
+## Network Designer (core/netlab/, plans/NETWORK_DESIGNER_PLAN.md Phase 1):
+## make the graph match a network design, as ONE undo step (a player's edit,
+## so user_rev moves). opts as NetGraph.apply. → NetGraph.apply's result.
+func apply_network_design(spec: Dictionary, opts: Dictionary = {}) -> Dictionary:
+	if model == null:
+		return {}
+	var was := _history_suppress
+	_history_suppress = true
+	var res := NetGraph.apply(model, spec, opts)
+	_history_suppress = was
+	_push_history()
+	_mark_dirty_for_autosave()
+	return res
+
+
+## The site's network as a design (designed nodes, older network nodes and
+## placed boards), for the designer to open on.
+func network_design_from_graph(scope: String = "root", design_id: String = "net") -> Dictionary:
+	if model == null:
+		return NetSpec.empty()
+	return NetGraph.from_graph(model, scope, design_id)
 
 
 ## Multiplayer: merge one change (MpChangeSet graph ops) into the live model
@@ -16072,6 +16330,39 @@ func _ensure_desire_overlay() -> void:
 	_desire_overlay.call("set_heat", payload.get("texture"))
 
 
+## F-022 Phase 2: the world's tier reaches the flow engine (live step grid,
+## greenhouse cadence) and the people (full-tier budget). LIVE mode (HA is
+## authoritative) and multiplayer replicas step as Full.
+var _fid_live: Dictionary = {}
+
+
+## The tier the active world's record starts it at (D3: a world the player
+## made since tiers is Engineer; every other world has no key = Full). The
+## graph save's own key wins once the world has been saved.
+func _world_record_tier() -> String:
+	var wid := WorldPaths.active_world_id()
+	if wid.is_empty():
+		return SimFidelity.FULL
+	var rec := WorldStore.get_world(wid, WorldPaths.active_root()) if not WorldPaths.active_root().is_empty() else WorldStore.get_world(wid)
+	var t := SimFidelity.from_string(rec.get("sim_fidelity", SimFidelity.FULL))
+	return t if SimFidelity.NAMED.has(t) else SimFidelity.FULL
+
+
+func apply_fidelity_to_engines() -> void:
+	if _fid_live.is_empty():
+		_fid_live = sim_fidelity_preset("live")
+	var live_on := false
+	var sm: Node = get_node_or_null("/root/SimMode")
+	if sm != null and sm.has_method("is_live"):
+		live_on = bool(sm.call("is_live"))
+	var full := live_on or _mp_is_replica()
+	if _resource_flow != null:
+		_resource_flow.set("live_min_step_h", 0.0 if full else float(_fid_live.get("flow_step_h", 0.0)))
+		_resource_flow.set("gh_cadence_h", 0.0 if full else float(_fid_live.get("gh_cadence_h", 0.0)))
+	if _npc_population != null:
+		_npc_population.fidelity_max_full = -1 if full else int(_fid_live.get("people_max_full", -1))
+
+
 func _tick_resource_flow_ambient(delta: float) -> void:
 	# Multiplayer: the HOST owns the simulation. Before this guard every client
 	# independently ran its own flow engine and population sim off its synced
@@ -16088,6 +16379,7 @@ func _tick_resource_flow_ambient(delta: float) -> void:
 		return
 	if _resource_flow == null:
 		return
+	apply_fidelity_to_engines()
 	# Challenge bake/playback: the ChallengeBakeEngine owns the flow engine —
 	# the ambient tick would either rewind tank specs mid-bake (frozen clock →
 	# scrub-read) or double-step them during playback.
@@ -16255,6 +16547,12 @@ func _weather_sig() -> String:
 	parts.append(str(fs) if fs != null else "-")
 	var series: Variant = ws.get("_forecast_series")
 	parts.append(str((series as Array).size()) if series is Array else "-")
+	# The sea (F-005): a surge year or flood levels arriving changes what a
+	# rendered range integrated (storm-surge hazard, chores under seawater).
+	var ld := _find_terrain_loader(_get_scene_main_node())
+	var cst: Variant = ld.get("_coast") if ld != null else null
+	if cst is Object and is_instance_valid(cst):
+		parts.append(str((cst as Object).call("signature")))
 	return "|".join(PackedStringArray(parts))
 
 
@@ -16604,6 +16902,12 @@ func _input(event: InputEvent) -> void:
 				if visible and ke.keycode == KEY_ESCAPE and _graph_canvas != null \
 						and _graph_canvas.call("process_lens") != null \
 						and bool((_graph_canvas.call("process_lens") as Object).call("dismiss_faceplate")):
+					get_viewport().set_input_as_handled()
+					return
+				if visible and ke.keycode == KEY_ESCAPE \
+						and _graph_view_mode == GraphSiteLayout.VIEW_ARENAS \
+						and _arena_flag != null and _arena_flag.has_method("dismiss_top"):
+					_arena_flag.call("dismiss_top")
 					get_viewport().set_input_as_handled()
 					return
 				if visible and ke.keycode == KEY_ESCAPE and _operator_mode:
@@ -17216,7 +17520,7 @@ func _try_toggle_device(item: Dictionary) -> void:
 			GraphNodeState.RUNNING: suffix = " — running"
 			GraphNodeState.BLOCKED: suffix = " — no power / blocked"
 			GraphNodeState.READY: suffix = " — ready"
-	_show_toast("%s: switched %s%s" % [name_, switch_lbl, suffix])
+	_show_toast(I18n.f("{name_}: switched {switch}{suffix}", {"name_": name_, "switch": switch_lbl, "suffix": suffix}))
 	# Force bridge to refresh device state immediately
 	if _bridge != null:
 		_bridge.call("tick", 1.0)
@@ -17960,7 +18264,7 @@ func _refresh_telemetry() -> void:
 	elif bat_v_set.size() == 1:
 		bat_config = "%d × %.0fV" % [bat_count, float(bat_v_set[0])]
 	else:
-		bat_config = "%d batteries" % bat_count
+		bat_config = I18n.f("{bat_count} batteries", {"bat_count": "%d" % bat_count})
 
 	# Array config: panel count
 	var array_config: String = str(agg.get("array_config", "—"))
@@ -17970,7 +18274,7 @@ func _refresh_telemetry() -> void:
 	_set_score("scoreArrayVoc",      "%.1f V"  % panel_voc_max if panel_count > 0 else "—")
 	_set_score("scoreArrayImp",      "%.2f A"  % panel_imp if panel_count > 0 else "—")
 	_set_score("scoreArrayConfig",   array_config)
-	_set_score("scoreBattery",       "%.2f kWh" % bat_kwh if bat_count > 0 else "—")
+	_set_score("scoreBattery",       I18n.f("{bat_kwh} kWh", {"bat_kwh": "%.2f" % bat_kwh}) if bat_count > 0 else "—")
 	_set_score("scoreBatteryConfig", bat_config)
 	_set_score("scoreBatteryVoltage",bat_v_str)
 
@@ -18110,7 +18414,10 @@ func _controller_power_limits() -> Dictionary:
 		key.append([str(c_it.get("id", "")), str(c_it.get("scope_id", "")),
 			bool(c_it.get("is_virtual", false)), bool(c_sp.get("destroyed", false)),
 			bool(c_sp.get("packed_3d", false)), float(c_sp.get("max_pv_watts", 0.0)),
-			float(c_sp.get("overload_watts", 0.0))])
+			float(c_sp.get("overload_watts", 0.0)), c_sp.get("idle_w", null),
+			c_sp.get("inverter_efficiency", null), c_sp.get("discharge_efficiency", null),
+			c_sp.get("charge_efficiency", null), c_sp.get("standby_w", null),
+			c_sp.get("mppt_efficiency", null), c_sp.get("max_ac_watts", null)])
 	if is_same(_limits_items, model.items) and key == _limits_key:
 		return _limits_cache.duplicate()
 	var res := _controller_power_limits_now()
@@ -18123,6 +18430,8 @@ func _controller_power_limits() -> Dictionary:
 func _controller_power_limits_now() -> Dictionary:
 	var pv_w := 0.0
 	var ac_w := 0.0
+	var mppt := 0.0
+	var inverters: Array = []
 	var flat := GraphNesting.flat_connections(model)
 	for it: Dictionary in GraphSystems.walk_site_power(model):
 		if str(it.get("type", "")) != "controller" or bool(it.get("is_virtual", false)):
@@ -18130,11 +18439,18 @@ func _controller_power_limits_now() -> Dictionary:
 		var sp: Dictionary = it.get("specs", {}) as Dictionary
 		if bool(sp.get("destroyed", false)) or bool(sp.get("packed_3d", false)):
 			continue
-		if PvElectrical.pv_sources_for_controller_flat(model, str(it.get("id", "")), flat).is_empty():
+		var cid := str(it.get("id", ""))
+		# F-021: every site controller whose AC output is wired is an inverter
+		# the battery pays for (idle + conversion loss), PV or not.
+		if not GraphAcLoad._ac_neighbor_ids(model, cid, flat).is_empty():
+			inverters.append(InverterModel.from_specs(sp))
+		if PvElectrical.pv_sources_for_controller_flat(model, cid, flat).is_empty():
 			continue
 		pv_w += maxf(float(sp.get("max_pv_watts", 0.0)), 0.0)
 		ac_w += maxf(float(sp.get("overload_watts", 0.0)), 0.0)
-	return {"pv_w": pv_w, "ac_w": ac_w}
+		mppt = maxf(mppt, float(sp.get("mppt_efficiency", 0.0)))
+	return {"pv_w": pv_w, "ac_w": ac_w, "mppt_efficiency": mppt,
+		"inverter": InverterModel.merge(inverters) if not inverters.is_empty() else {}}
 
 
 ## The PV aggregate SolarUI reads is a function of the graph's wiring and the
@@ -18254,7 +18570,7 @@ func _collect_root_array_aggregate_now() -> Dictionary:
 		var cid := str(ctrl_item.get("id", ""))
 		for bv in PvElectrical.branch_vocs_for_controller_flat(model, cid, flat_conns, 25.0):
 			panel_voc_max = maxf(panel_voc_max, float(bv))
-	var cfg := "%d panel%s" % [panel_count, "s" if panel_count != 1 else ""] if panel_count > 0 else "—"
+	var cfg := I18n.f("{panel_count} panel{panel_count_2}", {"panel_count": "%d" % panel_count, "panel_count_2": "s" if panel_count != 1 else ""}) if panel_count > 0 else "—"
 	var orient := {}
 	if orient_w > 0.0:
 		orient = {"tilt_deg": orient_tilt_w / orient_w,
@@ -18497,6 +18813,96 @@ func _sync_graph_dc_generation_to_solar() -> void:
 	var kw: float = _DC_POWER_WIRING_SCRIPT.sum_graph_dc_generation_kw(model)
 	if _solar_ui.has_method("set_graph_dc_generation_kw"):
 		_solar_ui.call("set_graph_dc_generation_kw", kw)
+	_sync_dc_loads_to_solar()
+
+
+## F-021 Phase 2: the loads running off the bank on their DC terminals,
+## to SolarUI (the battery pays them) and to their proxies (they follow the
+## bank and their controller's low-voltage cut, never the inverter).
+func _sync_dc_loads_to_solar() -> void:
+	var info := GraphDcLoad.compute(model, get_tree(), _sim_load_host)
+	if _solar_ui.has_method("set_dc_loads"):
+		_solar_ui.call("set_dc_loads", info)
+	if _sim_load_host != null and is_instance_valid(_sim_load_host) and _sim_load_host.has_method("set_dc_power"):
+		var power := {}
+		var by: Dictionary = info.get("by_item", {}) as Dictionary
+		for iid: String in by.keys():
+			var ctrl := str((by[iid] as Dictionary).get("ctrl", ""))
+			power[iid] = ctrl.is_empty() or not bool(_solar_ui.call("load_terminal_cut", ctrl))
+		# A camp's or a vehicle's DC-wired loads run off its battery: on
+		# whatever its inverter does.
+		for iid: String in (GraphDcLoad.topology(model)["island_loads"] as Dictionary).keys():
+			power[iid] = true
+		# The stand-ins follow the bank: a sim write, never the player's edit.
+		_begin_sim_writes()
+		_sim_load_host.call("set_dc_power", power)
+		_end_sim_writes()
+	_stamp_dc_cards(info)
+
+
+## What the cards show for DC: each DC load's feed ("bank" | "converter" |
+## "terminal" | "cut"), each converter's watts in / out, each load output's
+## watts and whether it is cut. Written only when they change, as sim writes.
+func _stamp_dc_cards(info: Dictionary) -> void:
+	var by: Dictionary = info.get("by_item", {}) as Dictionary
+	var loads: Dictionary = GraphDcLoad.topology(model)["loads"]
+	var want: Dictionary = {}   # item id -> {key: value}
+	for iid: String in by.keys():
+		var e: Dictionary = by[iid]
+		var ctrl := str(e.get("ctrl", ""))
+		var cut := not ctrl.is_empty() and bool(_solar_ui.call("load_terminal_cut", ctrl))
+		want[iid] = {"dc_fed": "cut" if cut else str(e.get("via", "bank")),
+			"dc_amps": 0.0 if cut else float(e.get("amps", 0.0)), "dc_v": float(e.get("volts", 0.0))}
+		if not ctrl.is_empty():
+			var c: Dictionary = want.get(ctrl, {"load_out_w": 0.0, "load_cut": cut})
+			c["load_out_w"] = float(c["load_out_w"]) + float(e.get("w", 0.0))
+			want[ctrl] = c
+		for cv in ((loads.get(iid, {}) as Dictionary).get("converters", []) as Array):
+			var k := str(cv)
+			var d: Dictionary = want.get(k, {"dcdc_out_w": 0.0, "dcdc_in_w": 0.0, "dcdc_out_a": 0.0})
+			d["dcdc_out_w"] = float(d["dcdc_out_w"]) + float(e.get("w", 0.0))
+			d["dcdc_out_a"] = float(d["dcdc_out_a"]) + float(e.get("amps", 0.0))
+			d["dcdc_in_w"] = float(d["dcdc_in_w"]) + float(e.get("bank_w", 0.0))
+			want[k] = d
+	# dc_v is the load's own setting when it has one: only stamped (and
+	# erased) as a readout under its own key below.
+	var keys := ["dc_fed", "load_out_w", "load_cut", "dcdc_out_w", "dcdc_in_w", "dcdc_out_a", "dc_amps"]
+	for iid: String in want.keys():
+		var wv: Dictionary = want[iid]
+		if wv.has("dc_v"):
+			wv["dc_bus_v"] = wv["dc_v"]
+			wv.erase("dc_v")
+	keys.append("dc_bus_v")
+	var writes: Dictionary = {}
+	for it in model.items:
+		var item: Dictionary = it
+		var iid := str(item.get("id", ""))
+		var sp: Dictionary = item.get("specs", {}) as Dictionary
+		var w: Dictionary = want.get(iid, {})
+		var changed := false
+		for k in keys:
+			if w.has(k):
+				var v: Variant = w[k]
+				if v is float:
+					v = snappedf(float(v), 0.01)
+				if not sp.has(k) or sp[k] != v:
+					changed = true
+			elif sp.has(k):
+				changed = true
+		if changed:
+			var ns := sp.duplicate()
+			for k in keys:
+				if w.has(k):
+					ns[k] = snappedf(float(w[k]), 0.01) if w[k] is float else w[k]
+				else:
+					ns.erase(k)
+			writes[iid] = ns
+	if writes.is_empty():
+		return
+	_begin_sim_writes()
+	for iid: String in writes.keys():
+		model.update_item(iid, {"specs": writes[iid]})
+	_end_sim_writes()
 
 
 func _sync_solar_ui_from_graph() -> void:
@@ -18530,6 +18936,9 @@ func _sync_solar_ui_from_graph() -> void:
 			payload["pv_limit_kw"] = float(lim["pv_w"]) / 1000.0
 		if float(lim.get("ac_w", 0.0)) > 0.0:
 			payload["ac_overload_w"] = float(lim["ac_w"])
+		# F-021: the site's inverters (the bootcamp sandbox teaches without them).
+		payload["inverter"] = {} if _sandbox_active else (lim.get("inverter", {}) as Dictionary)
+		payload["mppt_efficiency"] = float(lim.get("mppt_efficiency", 0.0))
 		_solar_ui.call("apply_from_graph", payload)
 	if _solar_ui.has_method("set_graph_has_solar"):
 		_solar_ui.call("set_graph_has_solar", panel_count > 0)
@@ -18611,17 +19020,24 @@ func collect_save_state() -> Dictionary:
 
 	var graph_blob: Dictionary = model.serialize() if model != null else {}
 	# Never persist foreign .esim ghost overlay into autosave / game saves.
+	var save_sidebar_l := _sidebar_l_open
+	var save_sidebar_r := _sidebar_r_open
+	var save_view_mode := _graph_view_mode
+	if _graph_view_mode == GraphSiteLayout.VIEW_ARENAS and _arenas_stash.size() == 3:
+		save_sidebar_l = bool(_arenas_stash[0])
+		save_sidebar_r = bool(_arenas_stash[1])
+		save_view_mode = str(_arenas_stash[2])
 	var state := {
 		"graph":               graph_blob,
-		"sidebar_l_open":      _sidebar_l_open,
-		"sidebar_r_open":      _sidebar_r_open,
+		"sidebar_l_open":      save_sidebar_l,
+		"sidebar_r_open":      save_sidebar_r,
 		"mode":                _mode,
 		"active_scope_id":     _active_scope_id,
 		"scope_trail":         _scope_trail.duplicate(),
 		"canvas_pan_x":        pan.x,
 		"canvas_pan_y":        pan.y,
 		"canvas_zoom":         zoom,
-		"view_mode":           _graph_view_mode,
+		"view_mode":           save_view_mode,
 		"freeform_soi_bubble": _freeform_soi_bubble,
 		"layout_live": _layout_live,
 		"layout_schema": _layout_schema,
@@ -18631,6 +19047,8 @@ func collect_save_state() -> Dictionary:
 		"view_filter": GraphDomainFilter.to_array(_domain_shown),
 		"view_filter_unwired": _domain_unwired,
 		"flow_style": _flow_style.duplicate(),
+		"sim_fidelity": _sim_fidelity,
+		"sim_fidelity_custom": _sim_fidelity_custom.duplicate(true),
 		"flows_channel": str(_graph_canvas.get("flows_channel")) if _graph_canvas != null else "",
 		"flows_window": str(_graph_canvas.get("flows_window")) if _graph_canvas != null else "now",
 		"flows_shape": str(_graph_canvas.get("flows_shape")) if _graph_canvas != null else "column",
@@ -18862,6 +19280,18 @@ func apply_save_state(data: Dictionary, options: Dictionary = {}) -> void:
 		_sync_3d_menu_checks()
 	set_domain_filter(GraphDomainFilter.from_array(data.get("view_filter", [])),
 		bool(data.get("view_filter_unwired", true)))
+	# F-022: absent = FULL (a world from before tiers runs exactly as it did).
+	var sft := SimFidelity.from_string(data.get("sim_fidelity", _world_record_tier()))
+	var sfc: Variant = data.get("sim_fidelity_custom", {})
+	if sft.begins_with(SimFidelity.CUSTOM + ":") and not (sfc is Dictionary and not (sfc as Dictionary).is_empty()):
+		sft = SimFidelity.FULL
+	var sfc_d: Dictionary = SimFidelity.clean_custom(sfc) if sft.begins_with(SimFidelity.CUSTOM + ":") else {}
+	if sft != _sim_fidelity or sfc_d != _sim_fidelity_custom:
+		_sim_fidelity = sft
+		_sim_fidelity_custom = sfc_d
+		_fid_live = {}
+		apply_fidelity_to_engines()
+		sim_fidelity_changed.emit(_sim_fidelity)
 	var fsv: Variant = data.get("flow_style", {})
 	_flow_style = GraphFlowStyle.to_sparse(GraphFlowStyle.resolve(fsv)) \
 		if fsv is Dictionary and not (fsv as Dictionary).is_empty() else {}
@@ -18891,6 +19321,8 @@ func apply_save_state(data: Dictionary, options: Dictionary = {}) -> void:
 	# graph can't boot into a Lab that carries no item id.
 	if restored_view == GraphSiteLayout.VIEW_SIPHON:
 		restored_view = GraphSiteLayout.VIEW_ELEVATION
+	elif restored_view == GraphSiteLayout.VIEW_ARENAS:
+		restored_view = GraphSiteLayout.VIEW_FREEFORM
 	_restore_view_cams(data, restored_view)
 	if restored_view in [GraphSiteLayout.VIEW_FREEFORM, GraphSiteLayout.VIEW_SITE,
 			GraphSiteLayout.VIEW_ELEVATION]:
@@ -19071,10 +19503,17 @@ func _tick_breakers(delta: float) -> void:
 			restore = -1.0
 	if _breaker_from_h < 0.0 or now_h < _breaker_from_h:
 		_breaker_from_h = now_h
+	var held := now_h - _breaker_from_h <= 1e-9
 	var step: Dictionary = GraphAcLoad.evaluate_step(model, get_tree(), _breaker_from_h, now_h, restore)
 	_breaker_from_h = now_h
+	# With the clock held no time has passed, so the averaged step reads 0 W:
+	# a breaker then reads what flows through it now (the draw before power
+	# signatures), or a paused game shows every breaker idle and none trips.
+	var ix: Dictionary = GraphAcLoad.delivered_index(model, get_tree()) if held else {}
+	var flat_br: Array = GraphNesting.flat_connections_cached(model) if held else []
 	var by_br: Dictionary = step.get("by_breaker", {}) as Dictionary
 	var patches := {}
+	var dc_tripped := false
 	for bid in _breaker_ids:
 		var it: Dictionary = model.get_item(bid)
 		if it.is_empty():
@@ -19084,9 +19523,25 @@ func _tick_breakers(delta: float) -> void:
 		var info: Dictionary = raw_info if raw_info is Dictionary else {}
 		var mean_w := float(info.get("mean_w", 0.0))
 		var peak_w := float(info.get("peak_w", mean_w))
+		if held and not BreakerTrip.is_dc_breaker(it) and BreakerTrip.is_closed(specs):
+			mean_w = 0.0
+			for c: Dictionary in flat_br:
+				if str(c.get("source_item_id", "")) == bid and str(c.get("polarity", "")) in ["ac", "load", "ac_240"]:
+					mean_w += GraphAcLoad.delivered_watts_indexed(model, ix, c)
+			peak_w = mean_w
+		if BreakerTrip.is_dc_breaker(it):
+			# A DC breaker: the current GraphDcLoad measured on its wires.
+			var a := 0.0
+			for c in model.connections:
+				if str(c.get("source_item_id", "")) == bid or str(c.get("target_item_id", "")) == bid:
+					a = maxf(a, float(c.get("dc_amps", 0.0)))
+			mean_w = a * maxf(float(specs.get("volts", 12.0)), 0.1)
+			peak_w = mean_w
 		var patch := BreakerTrip.step(specs, mean_w, now_h, peak_w)
 		if not patch.is_empty():
 			patches[bid] = patch
+			if BreakerTrip.is_dc_breaker(it) and patch.has("closed"):
+				dc_tripped = true
 	if patches.is_empty():
 		return
 	_begin_sim_writes()
@@ -19094,10 +19549,10 @@ func _tick_breakers(delta: float) -> void:
 		var specs2: Dictionary = (model.get_item(bid).get("specs", {}) as Dictionary).duplicate(true)
 		specs2.merge(patches[bid] as Dictionary, true)
 		model.update_item(bid, {"specs": specs2})
+		if dc_tripped:
+			GraphDcLoad.invalidate()
 		if bool((patches[bid] as Dictionary).get("tripped", false)):
-			_show_toast("%s %s: %s A on a %s A rating." % [str(specs2.get("name", "Breaker")),
-				"blew" if bool(specs2.get("fuse", false)) else "tripped",
-				UiText.num(float(specs2.get("trip_amps", 0.0)), "", 2), UiText.num(BreakerTrip.rating_a(specs2), "", 2)], 5.0)
+			_show_toast(I18n.f("{name} {fuse}: {trip_amps} A on a {specs2} A rating.", {"name": str(specs2.get("name", "Breaker")), "fuse": "blew" if bool(specs2.get("fuse", false)) else "tripped", "trip_amps": UiText.num(float(specs2.get("trip_amps", 0.0)), "", 2), "specs2": UiText.num(BreakerTrip.rating_a(specs2), "", 2)}), 5.0)
 	_end_sim_writes()
 
 
@@ -20157,7 +20612,7 @@ func _tick_graph_tools(delta: float) -> void:
 				# Mud/clay/concrete print: the object dries in place on the map
 				# (persistence handled by the 3D runtime -> terrain loader), so it
 				# is NOT credited to the crafting inventory.
-				_show_toast("%s finished: print dried in place" % str(new_specs.get("name", "Printer")))
+				_show_toast(I18n.f("{name} finished: print dried in place", {"name": str(new_specs.get("name", "Printer"))}))
 			else:
 				_credit_fabricated_part(new_specs)
 
@@ -20312,7 +20767,7 @@ func start_cnc_cut_preset(item_id: String, preset_id: String) -> Dictionary:
 		return {"ok": false, "error": "no inventory"}
 	var need := maxi(int(preset.get("consume_qty", 1)), 1)
 	if inv.count_beam_feedstock() < need:
-		return {"ok": false, "error": "need %s in inventory" % UiText.count(need, "recycled plastic beam")}
+		return {"ok": false, "error": I18n.f("need {need} in inventory", {"need": UiText.count(need, "recycled plastic beam")})}
 	var consumed_id := inv.consume_beam_feedstock(need)
 	if consumed_id.is_empty():
 		return {"ok": false, "error": "could not debit beam feedstock"}
@@ -21188,18 +21643,10 @@ func refresh_hydro_section_panel() -> void:
 	var mode := str(snap.get("mode", "potential"))
 	if mode == "generation":
 		_hydro_section_lbl.text = (
-			"Hydro · Q %.1f L/s · H %.1f m · gen %.2f kW · %d/%d open" % [
-				q, h, gen,
-				int(snap.get("open_count", 0)),
-				int(snap.get("culvert_count", 0)),
-			])
+			I18n.f("Hydro · Q {q} L/s · H {h} m · gen {gen} kW · {open_count}/{culvert_count} open", {"q": "%.1f" % q, "h": "%.1f" % h, "gen": "%.2f" % gen, "open_count": "%d" % (int(snap.get("open_count", 0))), "culvert_count": "%d" % (int(snap.get("culvert_count", 0)))}))
 	else:
 		_hydro_section_lbl.text = (
-			"Hydro · Q %.1f L/s · H %.1f m · PE %.2f kW · %d/%d open" % [
-				q, h, pe,
-				int(snap.get("open_count", 0)),
-				int(snap.get("culvert_count", 0)),
-			])
+			I18n.f("Hydro · Q {q} L/s · H {h} m · PE {pe} kW · {open_count}/{culvert_count} open", {"q": "%.1f" % q, "h": "%.1f" % h, "pe": "%.2f" % pe, "open_count": "%d" % (int(snap.get("open_count", 0))), "culvert_count": "%d" % (int(snap.get("culvert_count", 0)))}))
 
 
 # ---------------------------------------------------------------------------
@@ -21409,7 +21856,7 @@ func _check_electrical_faults() -> void:
 		_burn_short_wires(sd.get("conn_ids", []) as Array)
 		_destroy_battery(str(sd.get("battery_id", "")),
 			GraphNodeState.REASON_SHORT_CIRCUIT,
-			"Short circuit — %.0f V across bare wire" % float(sd.get("loop_emf_v", 12.0)),
+			I18n.f("Short circuit — {loop_emf_v} V across bare wire", {"loop_emf_v": "%.0f" % (float(sd.get("loop_emf_v", 12.0)))}),
 			{"loop_emf_v": float(sd.get("loop_emf_v", 12.0))})
 	# 2) Unregulated PV overcharging a bank (no controller in the path).
 	for f_ov in GraphDcElectrical.find_battery_overvoltage(
@@ -21421,8 +21868,7 @@ func _check_electrical_faults() -> void:
 			"safe_v": float(fd.get("safe_v", 14.6))}
 		for bid in fd.get("battery_ids", []) as Array:
 			_destroy_battery(str(bid), GraphNodeState.REASON_BATTERY_OVERVOLTAGE,
-				"PV Voc %.0f V > charge limit %.0f V" % [
-					float(fd.get("string_voc", 0.0)), float(fd.get("safe_v", 14.6))],
+				I18n.f("PV Voc {string_voc} V > charge limit {safe_v} V", {"string_voc": "%.0f" % (float(fd.get("string_voc", 0.0))), "safe_v": "%.0f" % (float(fd.get("safe_v", 14.6)))}),
 				params)
 	# 3) PV string Voc over a controller's input rating (existing fault).
 	var faults: Array = PvElectrical.find_overvoltage_faults_flat(model, temp_c)
@@ -21473,8 +21919,7 @@ func _sever_connection(conn: Dictionary) -> void:
 	var electrical: bool = ConduitKinds.is_electrical_type(type_id)
 	model.update_connection(cid, {"severed": true, "overload_s": 0.0})
 	var verb := "burned out" if electrical else "burst"
-	_show_toast("⚠ %s %s — overloaded past its rating. Reset it in the wire inspector." % [
-		ConduitKinds.display_name(type_id), verb], 5.0)
+	_show_toast(I18n.f("⚠ {type_id} {verb} — overloaded past its rating. Reset it in the wire inspector.", {"type_id": ConduitKinds.display_name(type_id), "verb": verb}), 5.0)
 	print("SystemGraphView: connection '%s' (%s) %s from sustained overload" % [
 		cid, type_id, verb])
 	if _graph_canvas != null:
@@ -21521,7 +21966,7 @@ func _destroy_controller(controller_id: String, string_voc: float, max_voc: floa
 	var sp: Dictionary = (it.get("specs", {}) as Dictionary).duplicate(true)
 	sp["destroyed"] = true
 	sp["fault_voc"] = string_voc
-	sp["destroyed_reason"] = "Voc %.0f V > max %.0f V" % [string_voc, max_voc]
+	sp["destroyed_reason"] = I18n.f("Voc {string_voc} V > max {max_voc} V", {"string_voc": "%.0f" % string_voc, "max_voc": "%.0f" % max_voc})
 	sp["node_state_reason"] = GraphNodeState.REASON_OVERVOLTAGE
 	model.update_item(controller_id, {"specs": sp})
 	_play_destroy_fx(controller_id)
@@ -21831,8 +22276,7 @@ func _wire_selected_panels(series: bool) -> void:
 	_history_suppress = false
 	_push_history()
 	_queue_electrical_fault_check()
-	_show_toast("Wired %s %s → controller" % [
-		UiText.count(ids.size(), "panel"), "in series" if series else "in parallel"])
+	_show_toast(I18n.f("Wired {ids} {series} → controller", {"ids": UiText.count(ids.size(), "panel"), "series": "in series" if series else "in parallel"}))
 	_update_special_group_buttons()
 func _ensure_pbi_nodes() -> void:
 	if model == null:
@@ -22289,7 +22733,7 @@ func arrange_systems_by_site() -> int:
 		_schedule_graph_autosave()
 	if _graph_canvas != null and _graph_canvas.has_method("fit_scope_to_view") and _active_scope_id == "root":
 		_graph_canvas.call("fit_scope_to_view")
-	_show_toast("%s placed by where they stand" % UiText.count(cards.size(), "system"))
+	_show_toast(I18n.f("{cards} placed by where they stand", {"cards": UiText.count(cards.size(), "system")}))
 	return moved
 
 
@@ -22782,6 +23226,8 @@ func _tick_camp_power(abs_h: float) -> void:
 		var specs: Dictionary = comp.get("specs", {})
 		var spec := {"pv_wp": float(specs.get("pv_wp", 0.0)), "battery_kwh": float(specs.get("battery_kwh", 0.0)),
 			"inverter_w": float(specs.get("inverter_w", 0.0)), "base_load_w": float(specs.get("base_load_w", 0.0))}
+		if float(spec["inverter_w"]) > 0.0:
+			spec["inverter"] = _island_inverter([{"overload_watts": float(spec["inverter_w"])}])
 		if bool(specs.get("camp_power_real", false)):
 			spec = _camp_power_spec_from_scope(str(c["scope"]), spec)
 		var st: Dictionary = _camp_power.get(cid, {})
@@ -22924,7 +23370,8 @@ var _pv_yield_v := 0.0
 func _vehicle_power_index() -> Array:
 	# user_rev too: an inspector edit to a vehicle's battery kWh or panel
 	# watts is a specs change, not a structural one.
-	var key := "%d|%d" % [model.struct_rev, model.user_rev]
+	var key := "%d|%d|%s" % [model.struct_rev, model.user_rev,
+		str(_solar_ui.get("energy_dc_path")) if _solar_ui != null and is_instance_valid(_solar_ui) else "-"]
 	if key == _veh_power_index_key:
 		return _veh_power_index
 	_veh_power_index_key = key
@@ -22942,6 +23389,7 @@ func _vehicle_power_index() -> Array:
 		var inv_w := 0.0
 		var loads: Array = []
 		var ctrls: Array = []
+		var inv_specs: Array = []
 		for ch in GraphNesting.walk_items(model, scope):
 			var d: Dictionary = ch
 			var sp: Dictionary = d.get("specs", {})
@@ -22954,12 +23402,24 @@ func _vehicle_power_index() -> Array:
 				"controller":
 					inv_w = maxf(inv_w, float(sp.get("overload_watts", 0.0)))
 					ctrls.append(str(d.get("id", "")))
+					inv_specs.append(sp)
 				"appliance":
 					loads.append(str(d.get("id", "")))
 		_veh_power_index.append({"cid": str(comp.get("id", "")), "scope": scope, "bat": bat,
 			"loads": loads, "ctrls": ctrls, "spec": {"pv_wp": pv_wp, "battery_kwh": kwh, "inverter_w": inv_w,
-				"base_load_w": 0.0}})
+				"base_load_w": 0.0, "inverter": _island_inverter(inv_specs)}})
 	return _veh_power_index
+
+
+## F-021: an island's inverters (a camp's or a living vehicle's) as one
+## InverterModel, or none while the world has the DC path off.
+func _island_inverter(spec_list: Array) -> Dictionary:
+	if _solar_ui == null or not is_instance_valid(_solar_ui) or not bool(_solar_ui.get("energy_dc_path")):
+		return {}
+	var ms: Array = []
+	for sp in spec_list:
+		ms.append(InverterModel.from_specs(sp as Dictionary))
+	return InverterModel.merge(ms) if not ms.is_empty() else {}
 
 
 ## The site PV yield at an instant, asked once per instant (camps and
@@ -23013,7 +23473,18 @@ func _tick_vehicle_power(abs_h: float) -> void:
 			st["ac_available"] = float(spec["battery_kwh"]) > 0.0
 			_veh_power[cid] = st
 		if stepping:
-			CampPowerModel.step(spec, st, 0, hour, yield_kw, dt, _vehicle_load_w(e["loads"]))
+			# Its DC-wired loads (GraphDcLoad island_loads) run off its battery,
+			# not its inverter (F-021 Phase 3).
+			var island_dc: Dictionary = GraphDcLoad.topology(model)["island_loads"]
+			var ac_ids: Array = []
+			var dc_ids: Array = []
+			for lid in (e["loads"] as Array):
+				(dc_ids if island_dc.has(str(lid)) else ac_ids).append(lid)
+			var step_spec := spec
+			if not dc_ids.is_empty():
+				step_spec = spec.duplicate()
+				step_spec["dc_load_w"] = _vehicle_load_w(dc_ids)
+			CampPowerModel.step(step_spec, st, 0, hour, yield_kw, dt, _vehicle_load_w(ac_ids))
 		var ac := bool(st.get("ac_available", true))
 		# A destroyed controller in the vehicle sheds the VEHICLE's loads
 		# only (the site's own fault check no longer sees vehicle gear).
@@ -24172,8 +24643,8 @@ func open_circle_pack(source: String = "systems", focus_id: String = "") -> Circ
 ## What one kind is made of (a store's contents at `qty_kg`).
 func open_composition_pack(kind: String, qty_kg: float = 1.0) -> CirclePackWindow:
 	var q := qty_kg if qty_kg > 0.0 else 1.0
-	return CirclePackWindow.open_for(get_tree(), {"title": "What %s is made of" % ResourceKinds.display_name(kind).to_lower(),
-		"subtitle": "Its components, each split into its elements (%s)." % ElementLedger.fmt_kg(q),
+	return CirclePackWindow.open_for(get_tree(), {"title": I18n.f("What {kind} is made of", {"kind": ResourceKinds.display_name(kind).to_lower()}),
+		"subtitle": I18n.f("Its components, each split into its elements ({q}).", {"q": ElementLedger.fmt_kg(q)}),
 		"sources": [{"id": "kind", "label": "Make-up",
 			"build": func(_s: String) -> Dictionary: return CirclePackSources.composition(kind, q)}]})
 
@@ -24221,7 +24692,7 @@ func _sync_show_menu() -> void:
 		for li in ElementLens.LENSES.size():
 			pop.set_item_checked(pop.get_item_index(SHOW_LENS_BASE + li),
 				str(ElementLens.LENSES[li]["id"]) == _element_lens)
-	var label := "Show ▾" if all else "Show: %s ▾" % GraphDomainFilter.describe(_domain_shown)
+	var label := "Show ▾" if all else I18n.f("Show: {domain_shown} ▾", {"domain_shown": GraphDomainFilter.describe(_domain_shown)})
 	_show_menu.set_meta("full_text", label)
 	if _topbar_level < 2:
 		_show_menu.text = label
@@ -24229,8 +24700,7 @@ func _sync_show_menu() -> void:
 	if not all and _graph_canvas != null and _graph_canvas.has_method("domain_hidden_count"):
 		hidden = int(_graph_canvas.call("domain_hidden_count"))
 	_show_menu.tooltip_text = ("Show only some kinds of node and wire — hides them without removing anything."
-		if all else "Showing %s · %s hidden here. Pick Everything to show all again." % [
-			GraphDomainFilter.describe(_domain_shown), UiText.count(hidden, "node")])
+		if all else I18n.f("Showing {domain_shown} · {hidden} hidden here. Pick Everything to show all again.", {"domain_shown": GraphDomainFilter.describe(_domain_shown), "hidden": UiText.count(hidden, "node")}))
 	_show_menu.add_theme_color_override("font_color", C_TEXT if all else UITheme.C_AMBER)
 	_queue_topbar_fit()
 	_sync_filter_chip(hidden)
@@ -24267,7 +24737,7 @@ func _sync_filter_chip(hidden: int) -> void:
 		for d_v in GraphDomainFilter.DOMAINS:
 			var d := str(d_v)
 			var pill := _make_legend_pill(str(GraphDomainFilter.LABELS.get(d, d)),
-				"Show or hide %s nodes and wires" % str(GraphDomainFilter.LABELS.get(d, d)).to_lower())
+				I18n.f("Show or hide {d} nodes and wires", {"d": str(GraphDomainFilter.LABELS.get(d, d)).to_lower()}))
 			pill.pressed.connect(_on_legend_pill_pressed.bind(d))
 			_filter_legend.add_child(pill)
 			_filter_pills[d] = pill
@@ -24386,9 +24856,9 @@ func _populate_world_inventory() -> void:
 		d["add"] = func() -> void:
 			var ok: Variant = add.call() if add.is_valid() else false
 			if ok == false:
-				_show_toast("Could not add %s to the graph" % str(d.get("name", "it")))
+				_show_toast(I18n.f("Could not add {name} to the graph", {"name": str(d.get("name", "it"))}))
 			else:
-				_show_toast("Added %s to the graph" % str(d.get("name", "it")))
+				_show_toast(I18n.f("Added {name} to the graph", {"name": str(d.get("name", "it"))}))
 			_queue_world_inventory()
 	_lib_panel.call("populate_world_inventory", GraphWorldInventory.grouped(rows))
 
@@ -24465,7 +24935,7 @@ func arrange_array_as_grid() -> bool:
 	_history_suppress = false
 	_push_history()
 	_schedule_graph_autosave()
-	_show_toast("Lined up %s as a grid" % UiText.count(ids.size(), "panel"))
+	_show_toast(I18n.f("Lined up {ids} as a grid", {"ids": UiText.count(ids.size(), "panel")}))
 	return true
 
 
@@ -24577,8 +25047,7 @@ func _on_world_connect_requested(src_item: String, src_handle: String, dst_item:
 	var dst := model.get_item(dst_item)
 	for it in [src, dst]:
 		if not model.item_has_3d_anchor(it):
-			_show_toast("%s has no place in the 3D world yet — place it first (inspector → Place in 3D)" % [
-				GraphPortLabels.node_name(it)])
+			_show_toast(I18n.f("{it} has no place in the 3D world yet — place it first (inspector → Place in 3D)", {"it": GraphPortLabels.node_name(it)}))
 			return ""
 	var sh: Dictionary = _graph_canvas.call("_handle_dict", src, src_handle) if _graph_canvas != null else {}
 	var pol := str(sh.get("polarity", ""))
@@ -24628,8 +25097,7 @@ func _on_world_connect_requested(src_item: String, src_handle: String, dst_item:
 			and MultiplayerSession.is_active() and MultiplayerSession.has_method("notify_graph_edited"):
 		MultiplayerSession.notify_graph_edited("add_connection")
 	var len_m := float(model.get_connection(cid).get("route_length_m", 0.0))
-	_show_toast("Connected %s → %s%s" % [GraphPortLabels.node_name(src), GraphPortLabels.node_name(dst),
-		(" · " + ConduitLength.describe(len_m, str(patch["conduit_type"]))) if len_m > 0.0 else ""])
+	_show_toast(I18n.f("Connected {src} → {dst}{conduit_type}", {"src": GraphPortLabels.node_name(src), "dst": GraphPortLabels.node_name(dst), "conduit_type": (" · " + ConduitLength.describe(len_m, str(patch["conduit_type"]))) if len_m > 0.0 else ""}))
 	_schedule_graph_autosave()
 	return cid
 

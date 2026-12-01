@@ -5,6 +5,7 @@ var _prop_id := ""
 
 func _init() -> void:
 	id = "vehicles"
+	added = "2026-10-16"
 	title = "Vehicles"
 	chapter = "Build"
 	summary = "Place a golf cart, EUC, skid steer, camper van or tool bus — and drive it."

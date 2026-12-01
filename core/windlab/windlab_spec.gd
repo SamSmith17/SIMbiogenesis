@@ -260,17 +260,17 @@ static func fmt_mm(mm: float, decimals: int = 0) -> String:
 static func fmt_len(mm: float) -> String:
 	if mm >= 1000.0:
 		return "%.2f m" % (mm * 0.001)
-	return "%.0f mm" % mm
+	return I18n.f("{mm} mm", {"mm": "%.0f" % mm})
 
 
 static func fmt_in(mm: float) -> String:
-	return "%.2f in" % (mm / WindLabParts.IN)
+	return I18n.f("{in} in", {"in": "%.2f" % ((mm / WindLabParts.IN))})
 
 
 static func fmt_kg(kg: float) -> String:
 	if kg < 1.0:
 		return "%.0f g" % (kg * 1000.0)
-	return "%.2f kg" % kg if kg < 10.0 else "%.1f kg" % kg
+	return I18n.f("{kg} kg", {"kg": "%.2f" % kg}) if kg < 10.0 else I18n.f("{kg} kg", {"kg": "%.1f" % kg})
 
 
 static func describe(spec: Dictionary) -> String:
@@ -278,5 +278,5 @@ static func describe(spec: Dictionary) -> String:
 	var r: Dictionary = s["rotor"]
 	var t := str(WindLabParts.type_info(s["type"])["label"])
 	if WindLabParts.is_vawt(s["type"]):
-		return "%s · %d blades · Ø %s × %s" % [t, int(r["blades"]), fmt_len(float(r["d_mm"])), fmt_len(float(r["h_mm"]))]
-	return "%s · %d blades · Ø %s" % [t, int(r["blades"]), fmt_len(float(r["d_mm"]))]
+		return I18n.f("{t} · {blades} blades · Ø {d_mm} × {h_mm}", {"t": t, "blades": "%d" % int(r["blades"]), "d_mm": fmt_len(float(r["d_mm"])), "h_mm": fmt_len(float(r["h_mm"]))})
+	return I18n.f("{t} · {blades} blades · Ø {d_mm}", {"t": t, "blades": "%d" % int(r["blades"]), "d_mm": fmt_len(float(r["d_mm"]))})

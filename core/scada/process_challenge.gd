@@ -105,7 +105,7 @@ static func step(state: Dictionary, cfg: Dictionary, rules: Array, status: Dicti
 				out_h.erase(tag)
 		st["out"] = out_h
 		if not out_h.is_empty():
-			note = "%s outside its limits" % UiText.count(out_h.size(), "store")
+			note = I18n.f("{out_h} outside its limits", {"out_h": UiText.count(out_h.size(), "store")})
 	if note.is_empty() and not unack.is_empty():
-		note = "%s waiting to be acknowledged" % UiText.count(unack.size(), "alarm")
+		note = I18n.f("{unack} waiting to be acknowledged", {"unack": UiText.count(unack.size(), "alarm")})
 	return {"state": st, "fail": fail, "note": note}

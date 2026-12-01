@@ -7,7 +7,7 @@ extends Node
 ## `build` returns the Node3D to shoot (called only on a cache miss),
 ## `target` is the TextureRect that gets the picture. A request whose target
 ## was freed meanwhile is dropped. Nothing renders headless or while the
-## owner is hidden. (DesignGallery keeps its own, older copy of this studio.)
+## owner is hidden. DesignGallery and the library views share it.
 
 const THUMB_PX := Vector2i(320, 200)
 const CACHE_DIR := "user://thumb_cache"
@@ -109,7 +109,10 @@ func _process(_delta: float) -> void:
 			(node as Node3D).queue_free()
 			continue
 		_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
-		_job = {"key": key, "target": target, "wait": 3}
+		var wait := 3
+		if (node as Node3D).has_meta("thumb_wait"):
+			wait = maxi(int((node as Node3D).get_meta("thumb_wait")), 1)
+		_job = {"key": key, "target": target, "wait": wait}
 		return
 	set_process(false)
 
@@ -159,18 +162,30 @@ func _ensure_studio() -> void:
 	_vp.add_child(_cam)
 
 
-## Three-quarter view of the whole model. False when it draws nothing.
+## Three-quarter view of the whole model. A root may override the frame with
+## thumb_center (Vector3), thumb_radius (metres), thumb_yaw / thumb_pitch
+## (degrees). False when it draws nothing.
 func _aim(node: Node3D) -> bool:
 	var bb := DesignGallery.model_aabb(node)
 	if bb.size.length() <= 0.0001:
 		return false
 	var r := bb.size.length() * 0.5
+	var tgt := bb.get_center()
+	if node.has_meta("thumb_center"):
+		tgt = node.get_meta("thumb_center") as Vector3
+	if node.has_meta("thumb_radius"):
+		r = maxf(float(node.get_meta("thumb_radius")), 0.02)
 	var half_v := deg_to_rad(_cam.fov) * 0.5
 	var half_h := atan(tan(half_v) * float(THUMB_PX.x) / float(THUMB_PX.y))
 	var dist := r / sin(minf(half_v, half_h)) * 0.9
-	var tgt := bb.get_center()
-	var yaw := deg_to_rad(35.0)
-	var pitch := deg_to_rad(18.0)
+	var yaw_deg := 35.0
+	var pitch_deg := 18.0
+	if node.has_meta("thumb_yaw"):
+		yaw_deg = float(node.get_meta("thumb_yaw"))
+	if node.has_meta("thumb_pitch"):
+		pitch_deg = float(node.get_meta("thumb_pitch"))
+	var yaw := deg_to_rad(yaw_deg)
+	var pitch := deg_to_rad(pitch_deg)
 	var dir := Vector3(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch))
 	_cam.look_at_from_position(tgt + dir * dist, tgt, Vector3.UP)
 	_cam.near = maxf(dist * 0.01, 0.005)

@@ -408,11 +408,6 @@ func _dress_studio() -> void:
 	if _studio.fill_light != null:
 		_studio.fill_light.rotation_degrees = Vector3(-18, -60, 0)
 		_studio.fill_light.light_energy = 0.5
-	if _studio.person != null:
-		var pm := _studio.person.material_override as StandardMaterial3D
-		if pm != null:
-			pm.albedo_color = Color(0.20, 0.22, 0.26)
-			pm.roughness = 0.9
 
 
 # --- design thumbnails ----------------------------------------------------------------
@@ -598,7 +593,7 @@ func _build_right() -> void:
 		picker.edit_alpha = false
 		picker.custom_minimum_size = Vector2(0, 24)
 		picker.color_changed.connect(func(c: Color) -> void: _edit(["paint", k], [c.r, c.g, c.b], "paint." + k))
-		_add_row(pb, "paint_" + k, FormRow.make(str(key[1]), picker, "The %s colour" % str(key[1]).to_lower(), "", "vl_paint_" + k))
+		_add_row(pb, "paint_" + k, FormRow.make(str(key[1]), picker, I18n.f("The {key} colour", {"key": str(key[1]).to_lower()}), "", "vl_paint_" + k))
 	_add_row(pb, "stripe_on", FormRow.check("Stripe", "Down both sides",
 		func(on): _edit(["paint", "stripe_on"], on), "", "vl_stripe_on"))
 	_add_row(pb, "livery", FormRow.option("Livery", [["", "None (paint)"], ["two_tone", "Two-tone"],
@@ -610,15 +605,15 @@ func _build_right() -> void:
 		lp.edit_alpha = false
 		lp.custom_minimum_size = Vector2(0, 24)
 		lp.color_changed.connect(func(c: Color) -> void: _edit(["paint", lk], [c.r, c.g, c.b], "paint." + lk))
-		_add_row(pb, "paint_" + lk, FormRow.make(str(key[1]), lp, "The livery's %s colour" % str(key[1]).to_lower().replace("livery ", ""), "", "vl_paint_" + lk))
+		_add_row(pb, "paint_" + lk, FormRow.make(str(key[1]), lp, I18n.f("The livery's {replace} colour", {"replace": str(key[1]).to_lower().replace("livery ", "")}), "", "vl_paint_" + lk))
 	_wrap_opt = OptionButton.new()
 	_wrap_opt.item_selected.connect(func(i: int) -> void:
 		_edit(["paint", "wrap"], str(_wrap_opt.get_item_metadata(i))))
 	_add_row(pb, "wrap", FormRow.make("Wrap image", _wrap_opt,
-		"An image stretched along each side over the paint (files in %s)" % VehicleBuilder.WRAP_DIR, "", "vl_wrap"))
+		I18n.f("An image stretched along each side over the paint (files in {wrap_dir})", {"wrap_dir": VehicleBuilder.WRAP_DIR}), "", "vl_wrap"))
 	var wb := HBoxContainer.new()
 	for spec_btn in [["Add image…", "Copy an image into your wraps and use it", func() -> void: _image_dialog.popup_centered()],
-			["Open folder", "Show the wraps folder in your file browser (%s)" % VehicleBuilder.WRAP_DIR,
+			["Open folder", I18n.f("Show the wraps folder in your file browser ({wrap_dir})", {"wrap_dir": VehicleBuilder.WRAP_DIR}),
 				func() -> void: _open_folder(VehicleBuilder.WRAP_DIR)]]:
 		var b := Button.new()
 		b.text = str(spec_btn[0])
@@ -909,7 +904,7 @@ func _sync_rows() -> void:
 	for id in VehicleCatalog.CHASSIS:
 		if ok.has(id) or (str(id).begins_with("trailer") != trailer):
 			continue
-		ch_items.append([id, "%s · another type's" % str(VehicleCatalog.chassis(id)["label"])])
+		ch_items.append([id, I18n.f("{label} · another type's", {"label": str(VehicleCatalog.chassis(id)["label"])})])
 	_fill_option((_rows["chassis"] as FormRow).control as OptionButton, ch_items, str(_spec["chassis_id"]))
 	var b_items: Array = []
 	for id in VehicleCatalog.BODIES:
@@ -928,7 +923,7 @@ func _sync_rows() -> void:
 	if not have and wb_now > 0.0:
 		wbs.append(wb_now)   # an older design's own number stays choosable
 	for w in wbs:
-		wb_items.append([float(w), "%.0f in (%.2f m)" % [float(w) / VehicleCatalog.IN, float(w)]])
+		wb_items.append([float(w), I18n.f("{in} in ({w} m)", {"in": "%.0f" % (float(w) / VehicleCatalog.IN), "w": "%.2f" % float(w)})])
 	var wb_opt := (_rows["wheelbase_m"] as FormRow).control as OptionButton
 	_fill_option(wb_opt, wb_items, str(wb_now))
 	FormRow.select_meta(wb_opt, wb_now)
@@ -1160,7 +1155,7 @@ func _arm_tool(preset: Dictionary) -> void:
 		elif not _cutaway:
 			# Inside work needs the skin off.
 			_cut_btn.button_pressed = true
-		_shell.set_mode("Placing: %s (Shift keeps it · Esc stops)" % label)
+		_shell.set_mode(I18n.f("Placing: {label} (Shift keeps it · Esc stops)", {"label": label}))
 		_sel = ""
 		_sel_kind = ""
 		_refresh_items()
@@ -1535,9 +1530,9 @@ func _item_info(el: Dictionary) -> String:
 		return "%s · %s · %.2f × %.2f m" % [UiText.count(n, "module"), UiText.num(float(m["watts"]) * n, "W"),
 			float(el["w"]), float(el["l"])]
 	var t := VehicleExterior.type_info(str(el["type"]))
-	var bits: Array = ["%.0f kg" % float(t.get("kg", 0.0))]
+	var bits: Array = [I18n.f("{kg} kg", {"kg": "%.0f" % (float(t.get("kg", 0.0)))})]
 	if float(t.get("load_w", 0.0)) > 0.0:
-		bits.append("draws %s" % UiText.num(float(t["load_w"]), "W"))
+		bits.append(I18n.f("draws {load_w}", {"load_w": UiText.num(float(t["load_w"]), "W")}))
 	return " · ".join(bits)
 
 
@@ -1728,38 +1723,30 @@ func _refresh_summary() -> void:
 	var d := _design
 	var e: Dictionary = d["energy_55"]
 	var lines: Array = []
-	lines.append("%.1f m long · %.2f m wide · %.2f m tall · turns in a %.1f m circle" % [float(d["length_m"]),
-		float(d["width_m"]), float(d["height_m"]), float(d["turn_radius_m"]) * 2.0])
-	lines.append("Sleeps %d · seats %d · %s inside" % [int(d["sleeps"]), int(d["seats"]),
-		"%.1f m × %.2f m" % [float(d["house"]["len"]), float(d["house"]["w"])]])
-	lines.append("Weighs %.1f t empty · %.1f t loaded (%d aboard, tanks full, gear) · payload left %.0f kg" % [
-		float(d["curb_kg"]) / 1000.0, float(d["laden_kg"]) / 1000.0, int(d["seats"]), float(d["payload_kg"])])
+	lines.append(I18n.f("{length_m} m long · {width_m} m wide · {height_m} m tall · turns in a {turn_radius_m} m circle", {"length_m": "%.1f" % float(d["length_m"]), "width_m": "%.2f" % float(d["width_m"]), "height_m": "%.2f" % float(d["height_m"]), "turn_radius_m": "%.1f" % (float(d["turn_radius_m"]) * 2.0)}))
+	lines.append(I18n.f("Sleeps {sleeps} · seats {seats} · {w} inside", {"sleeps": "%d" % int(d["sleeps"]), "seats": "%d" % int(d["seats"]), "w": "%.1f m × %.2f m" % [float(d["house"]["len"]), float(d["house"]["w"])]}))
+	lines.append(I18n.f("Weighs {curb_kg} t empty · {laden_kg} t loaded ({seats} aboard, tanks full, gear) · payload left {payload_kg} kg", {"curb_kg": "%.1f" % (float(d["curb_kg"]) / 1000.0), "laden_kg": "%.1f" % (float(d["laden_kg"]) / 1000.0), "seats": "%d" % int(d["seats"]), "payload_kg": "%.0f" % float(d["payload_kg"])}))
 	if bool(d.get("drivable", false)):
 		var af := float(d.get("axle_f_kg", 0.0))
 		var ar := float(d.get("axle_r_kg", 0.0))
-		lines.append("Axles: front %.0f kg (%d %%) · rear %.0f kg of %.0f rated" % [af,
-			int(round(100.0 * af / maxf(af + ar, 1.0))), ar, float(d.get("gawr_r_kg", 0.0))])
+		lines.append(I18n.f("Axles: front {af} kg ({ar} %) · rear {ar_2} kg of {gawr_r_kg} rated", {"af": "%.0f" % af, "ar": "%d" % (int(round(100.0 * af / maxf(af + ar, 1.0)))), "ar_2": "%.0f" % ar, "gawr_r_kg": "%.0f" % (float(d.get("gawr_r_kg", 0.0)))}))
 	else:
-		lines.append("Tongue weight %.0f kg (%d %%) · axles %.0f kg" % [float(d.get("tongue_kg", 0.0)),
-			int(round(100.0 * float(d.get("tongue_pct", 0.0)))), float(d.get("axle_r_kg", 0.0))])
+		lines.append(I18n.f("Tongue weight {tongue_kg} kg ({tongue_pct} %) · axles {axle_r_kg} kg", {"tongue_kg": "%.0f" % (float(d.get("tongue_kg", 0.0))), "tongue_pct": "%d" % (int(round(100.0 * float(d.get("tongue_pct", 0.0))))), "axle_r_kg": "%.0f" % (float(d.get("axle_r_kg", 0.0)))}))
 	if float(d.get("overall_h_m", 0.0)) > float(d["height_m"]) + 0.01:
-		lines.append("%.2f m tall with the roof items · %.0f kg on the roof" % [float(d["overall_h_m"]),
-			float(d.get("roof_load_kg", 0.0))])
+		lines.append(I18n.f("{overall_h_m} m tall with the roof items · {roof_load_kg} kg on the roof", {"overall_h_m": "%.2f" % float(d["overall_h_m"]), "roof_load_kg": "%.0f" % (float(d.get("roof_load_kg", 0.0)))}))
 	var bay := VehicleCargo.bay(d)
 	if not bay.is_empty():
 		var bi: Dictionary = bay["interior"]
 		var bdr: Dictionary = bay["door"]
-		lines.append("Cargo bay %.1f × %.1f × %.1f m through a %.2f × %.2f m %s door" % [float(bi["l_m"]), float(bi["w_m"]),
-			float(bi["h_m"]), float(bdr["w_m"]), float(bdr["h_m"]), VehicleExterior.face_word(str(bay["door_where"]))])
+		lines.append(I18n.f("Cargo bay {l_m} × {w_m} × {h_m} m through a {w_m_2} × {h_m_2} m {door_where} door", {"l_m": "%.1f" % float(bi["l_m"]), "w_m": "%.1f" % float(bi["w_m"]), "h_m": "%.1f" % float(bi["h_m"]), "w_m_2": "%.2f" % float(bdr["w_m"]), "h_m_2": "%.2f" % float(bdr["h_m"]), "door_where": VehicleExterior.face_word(str(bay["door_where"]))}))
 	var tot: Dictionary = d.get("exterior_totals", {})
 	if float(tot.get("solar_w", 0.0)) > 0.0:
-		lines.append("Solar %s on %s" % [UiText.num(float(tot["solar_w"]), "W"), UiText.count(int(tot["modules"]), "module")])
+		lines.append(I18n.f("Solar {solar_w} on {modules}", {"solar_w": UiText.num(float(tot["solar_w"]), "W"), "modules": UiText.count(int(tot["modules"]), "module")}))
 	if str(d["fuel"]) == "electric":
-		lines.append(("%.2f kWh/km at 90 km/h" % float(e["kwh_per_km"])) if UnitsPref.metric()
-			else ("%.2f kWh/mi at 55 mph" % (float(e["kwh_per_km"]) * VehicleEnergy.MI_M / 1000.0)))
+		lines.append((I18n.f("{kwh_per_km} kWh/km at 90 km/h", {"kwh_per_km": "%.2f" % float(e["kwh_per_km"])})) if UnitsPref.metric()
+			else (I18n.f("{kwh_per_km} kWh/mi at 55 mph", {"kwh_per_km": "%.2f" % ((float(e["kwh_per_km"]) * VehicleEnergy.MI_M / 1000.0))})))
 	elif float(e["mpg"]) > 0.0:
-		lines.append("%s at %s (%s)" % [UnitsPref.economy_mpg(float(e["mpg"])),
-			"90 km/h" if UnitsPref.metric() else "55 mph", FUEL_WORDS.get(str(d["fuel"]), str(d["fuel"]))])
+		lines.append(I18n.f("{mpg} at {metric} ({fuel})", {"mpg": UnitsPref.economy_mpg(float(e["mpg"])), "metric": "90 km/h" if UnitsPref.metric() else "55 mph", "fuel": FUEL_WORDS.get(str(d["fuel"]), str(d["fuel"]))}))
 	else:
 		lines.append("Towed: no engine of its own")
 	_detail_lbl.text = "\n".join(PackedStringArray(lines))
@@ -1793,7 +1780,7 @@ func _refresh_summary() -> void:
 		n_err += 1 if l0 == "error" else 0
 		n_warn += 1 if l0 == "warn" else 0
 	if n_err > 0:
-		_shell.set_badge("%s to fix" % UiText.count(n_err, "problem"), "error", "Click to see the checks")
+		_shell.set_badge(I18n.f("{n_err} to fix", {"n_err": UiText.count(n_err, "problem")}), "error", "Click to see the checks")
 	elif n_warn > 0:
 		_shell.set_badge(UiText.count(n_warn, "warning"), "warn", "Click to see the checks")
 	else:
@@ -1834,14 +1821,13 @@ func _fill_tiles(d: Dictionary, e: Dictionary) -> void:
 		c.queue_free()
 	var metric := UnitsPref.metric()
 	var L := float(d["length_m"])
-	_tile("Length", ("%.1f m" % L) if metric else ("%.0f ft" % (L / 0.3048)),
-		"%.2f m wide · %.2f m tall" % [float(d["width_m"]), float(d.get("overall_h_m", d["height_m"]))])
-	_tile("Sleeps", str(int(d["sleeps"])), "Seats %d on the road" % int(d["seats"]))
+	_tile("Length", ("%.1f m" % L) if metric else (I18n.f("{l} ft", {"l": "%.0f" % ((L / 0.3048))})),
+		I18n.f("{width_m} m wide · {height_m} m tall", {"width_m": "%.2f" % float(d["width_m"]), "height_m": "%.2f" % (float(d.get("overall_h_m", d["height_m"])))}))
+	_tile("Sleeps", str(int(d["sleeps"])), I18n.f("Seats {seats} on the road", {"seats": "%d" % int(d["seats"])}))
 	var pay := float(d["payload_kg"])
-	_tile("Payload left", ("%s kg" % UiText.thousands(int(round(pay)))) if metric
-		else ("%s lb" % UiText.thousands(int(round(pay * 2.20462)))),
-		"Loaded %.1f t of a %.1f t rating (everyone aboard, tanks full, gear)" % [float(d["laden_kg"]) / 1000.0,
-			(float(d["laden_kg"]) + pay) / 1000.0],
+	_tile("Payload left", (I18n.f("{pay} kg", {"pay": UiText.thousands(int(round(pay)))})) if metric
+		else (I18n.f("{pay} lb", {"pay": UiText.thousands(int(round(pay * 2.20462)))})),
+		I18n.f("Loaded {laden_kg} t of a {laden_kg_2} t rating (everyone aboard, tanks full, gear)", {"laden_kg": "%.1f" % (float(d["laden_kg"]) / 1000.0), "laden_kg_2": "%.1f" % ((float(d["laden_kg"]) + pay) / 1000.0)}),
 		UITheme.C_ERROR if pay < 0.0 else UITheme.C_TEXT)
 	var t: Dictionary = d["trip_estimate"]
 	if not bool(d.get("drivable", false)):
@@ -1849,12 +1835,12 @@ func _fill_tiles(d: Dictionary, e: Dictionary) -> void:
 	else:
 		var eco := ""
 		if str(d["fuel"]) == "electric":
-			eco = ("%.2f kWh/km" % float(e["kwh_per_km"])) if metric \
-				else ("%.2f kWh/mi" % (float(e["kwh_per_km"]) * VehicleEnergy.MI_M / 1000.0))
+			eco = (I18n.f("{kwh_per_km} kWh/km", {"kwh_per_km": "%.2f" % float(e["kwh_per_km"])})) if metric \
+				else (I18n.f("{kwh_per_km} kWh/mi", {"kwh_per_km": "%.2f" % ((float(e["kwh_per_km"]) * VehicleEnergy.MI_M / 1000.0))}))
 		elif float(e["mpg"]) > 0.0:
 			eco = UnitsPref.economy_mpg(float(e["mpg"]))
 		_tile("Range", UnitsPref.dist_m(float(t.get("range_km", 0.0)) * 1000.0),
-			"%s at %s" % [eco, "90 km/h" if metric else "55 mph"])
+			I18n.f("{eco} at {metric}", {"eco": eco, "metric": "90 km/h" if metric else "55 mph"}))
 	var tot: Dictionary = d.get("exterior_totals", {})
 	var sw := float(tot.get("solar_w", 0.0))
 	_tile("Solar", UiText.num(sw, "W") if sw > 0.0 else "None",
@@ -1865,8 +1851,7 @@ func _fill_tiles(d: Dictionary, e: Dictionary) -> void:
 		if str((el as Dictionary).get("type", "")) == "water_tank":
 			water += float((el as Dictionary).get("litres", 0.0))
 	_tile("Fresh water", ("%.0f L" % water) if water > 0.0 else "None",
-		"About %.1f days for %d at 50 L a day each" % [water / maxf(50.0 * float(maxi(int(d["sleeps"]), 1)), 1.0),
-			maxi(int(d["sleeps"]), 1)] if water > 0.0 else "Add a water tank from Inside",
+		I18n.f("About {sleeps} days for {sleeps_2} at 50 L a day each", {"sleeps": "%.1f" % (water / maxf(50.0 * float(maxi(int(d["sleeps"]), 1)), 1.0)), "sleeps_2": "%d" % (maxi(int(d["sleeps"]), 1))}) if water > 0.0 else "Add a water tank from Inside",
 		UITheme.C_TEXT if water > 0.0 else UITheme.C_TEXT_M)
 
 
@@ -1967,10 +1952,10 @@ func _design_row(i: int, mine: bool) -> Button:
 	nm.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	v.add_child(nm)
 	var L := float(d["length_m"])
-	var size_txt := ("%.1f m" % L) if UnitsPref.metric() else ("%.0f ft" % (L / 0.3048))
+	var size_txt := ("%.1f m" % L) if UnitsPref.metric() else (I18n.f("{l} ft", {"l": "%.0f" % ((L / 0.3048))}))
 	var sleeps := int(d["sleeps"])
 	var sub := Label.new()
-	sub.text = "%s · %s" % [size_txt, ("sleeps %d" % sleeps) if sleeps > 0 else "no beds"]
+	sub.text = "%s · %s" % [size_txt, (I18n.f("sleeps {sleeps}", {"sleeps": "%d" % sleeps})) if sleeps > 0 else "no beds"]
 	sub.add_theme_font_size_override("font_size", UITheme.FONT_XS)
 	sub.add_theme_color_override("font_color", UITheme.C_TEXT_M)
 	sub.clip_text = true
@@ -2031,7 +2016,7 @@ func _save_design(_replacing: bool) -> void:
 	_library = kept
 	VehiclePresets.save_library(_library)
 	_refresh_design_list()
-	_toast("Saved \"%s\" to your vehicles" % str(safe.get("name", "")))
+	_toast(I18n.f("Saved \"{name}\" to your vehicles", {"name": str(safe.get("name", ""))}))
 
 
 func _on_forget_design() -> void:
@@ -2042,7 +2027,7 @@ func _on_forget_design() -> void:
 	_library.remove_at(idx)
 	VehiclePresets.save_library(_library)
 	_refresh_design_list()
-	_toast("Forgot \"%s\"" % gone)
+	_toast(I18n.f("Forgot \"{gone}\"", {"gone": gone}))
 
 
 func _refresh_wraps() -> void:
@@ -2080,7 +2065,7 @@ func _copy_in(src: String, dir: String) -> String:
 	DirAccess.make_dir_recursive_absolute(dir)
 	var dst := "%s/%s" % [dir, src.get_file()]
 	if DirAccess.copy_absolute(src, ProjectSettings.globalize_path(dst)) != OK:
-		_toast("Could not copy %s" % src.get_file())
+		_toast(I18n.f("Could not copy {file}", {"file": src.get_file()}))
 		return ""
 	return dst
 
@@ -2138,7 +2123,7 @@ func _on_apply() -> void:
 		PlacedPropService.update_prop_record(main, _bound_prop_id,
 			{"vehicle_spec": VehicleSpec.to_json_safe(_spec)}, true)
 		PlacedPropService.tag_vehicle_spaces(main, _bound_prop_id)
-		_toast("Applied to %s" % str(_spec.get("name", "the vehicle")))
+		_toast(I18n.f("Applied to {name}", {"name": str(_spec.get("name", "the vehicle"))}))
 	close()
 
 

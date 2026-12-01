@@ -473,7 +473,7 @@ func _apply_clock_mode() -> void:
 		var clock: Variant = _main.get("clock")
 		if clock != null and clock.has_method("clock_owner"):
 			owner = str(clock.call("clock_owner"))
-		_toast("Clock is owned by %s — window view left it alone" % (owner if not owner.is_empty() else "another mode"), ToastUI.Level.WARN)
+		_toast(I18n.f("Clock is owned by {is_empty} — window view left it alone", {"is_empty": (owner if not owner.is_empty() else "another mode")}), ToastUI.Level.WARN)
 		return
 	if mode == WindowWallPrefs.CLOCK_LIVE:
 		if not bool(SimSettingsController.get("live_mode_enabled")):
@@ -555,7 +555,7 @@ func identify(seconds: float = 3.0) -> void:
 	_end_identify()
 	for slot in _slots.size():
 		var host: Node = _windows.get(slot, self)
-		var layer := _make_identify_layer("%d" % (slot + 1), "Slot %d  →  screen %d" % [slot + 1, _screens[slot]])
+		var layer := _make_identify_layer("%d" % (slot + 1), I18n.f("Slot {slot}  →  screen {slot_2}", {"slot": "%d" % (slot + 1), "slot_2": "%d" % _screens[slot]}))
 		host.add_child(layer)
 		_identify_layers.append(layer)
 	get_tree().create_timer(maxf(seconds, 0.2)).timeout.connect(_end_identify)
@@ -624,13 +624,13 @@ static func identify_screens(tree: SceneTree, seconds: float = 3.0) -> void:
 		var slot_txt := "unassigned"
 		for i in assigned.size():
 			if assigned[i] == k:
-				slot_txt = "slot %d" % (i + 1)
+				slot_txt = I18n.f("slot {value}", {"value": "%d" % ((i + 1))})
 				break
 		var bg := ColorRect.new()
 		bg.color = UITheme.C_BG
 		bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		w.add_child(bg)
-		w.add_child(_make_identify_layer("%d" % k, "Screen %d  →  %s" % [k, slot_txt]))
+		w.add_child(_make_identify_layer("%d" % k, I18n.f("Screen {k}  →  {slot}", {"k": "%d" % k, "slot": slot_txt})))
 		root.add_child(w)
 		wins.append(w)
 	await tree.create_timer(maxf(seconds, 0.5)).timeout

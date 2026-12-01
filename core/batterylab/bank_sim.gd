@@ -272,7 +272,7 @@ static func run(d: Dictionary, id: String, opts: Dictionary = {}) -> Dictionary:
 			stage = "absorb"
 			abs_since = t
 			events.append({"t": t, "key": "charger", "what": "stage", "where": "",
-				"text": "Charger: constant current done, holding %.1f V" % v_cv})
+				"text": I18n.f("Charger: constant current done, holding {v_cv} V", {"v_cv": "%.1f" % v_cv})})
 		# BMSs.
 		var any_trip := false
 		if protected:
@@ -293,7 +293,7 @@ static func run(d: Dictionary, id: String, opts: Dictionary = {}) -> Dictionary:
 					for ev in evs:
 						ev["t"] = t
 						ev["where"] = "pack_%d" % k
-						ev["text"] = "String %d, pack %d — %s" % [j + 1, s + 1, ev["text"]]
+						ev["text"] = I18n.f("String {j}, pack {value} — {text}", {"j": "%d" % (j + 1), "value": "%d" % (s + 1), "text": ev["text"]})
 						events.append(ev)
 						if str(ev["what"]) == "trip":
 							any_trip = true
@@ -327,7 +327,7 @@ static func run(d: Dictionary, id: String, opts: Dictionary = {}) -> Dictionary:
 				if fheat[j] >= 1.0:
 					blown[j] = 1
 					events.append({"t": t, "key": "fuse", "what": "trip", "where": "fuse_%d" % j,
-						"text": "String %d's %s %.0f A fuse blew at %s A" % [j + 1, fuse.get("label", ""), fuse_a, UiText.thousands(int(absf(i_j[j])))]})
+						"text": I18n.f("String {j}'s {label} {fuse_a} A fuse blew at {j_2} A", {"j": "%d" % (j + 1), "label": fuse.get("label", ""), "fuse_a": "%.0f" % fuse_a, "j_2": UiText.thousands(int(absf(i_j[j])))})})
 		if absf(i_bank) > absf(i_peak):
 			i_peak = i_bank
 		for j in M:
@@ -347,7 +347,7 @@ static func run(d: Dictionary, id: String, opts: Dictionary = {}) -> Dictionary:
 		if float(pl["lvd_v"]) > 0.0 and stop_t < 0.0 and load > 0.0 and v <= float(pl["lvd_v"]):
 			stop_t = t
 			events.append({"t": t, "key": "lvd", "what": "trip", "where": "",
-				"text": "The inverter's low-voltage cutoff stopped the load at %.1f V" % v})
+				"text": I18n.f("The inverter's low-voltage cutoff stopped the load at {value} V", {"value": "%.1f" % v})})
 		# Advance the packs.
 		var stored := 0.0
 		var heat := 0.0
@@ -383,7 +383,7 @@ static func run(d: Dictionary, id: String, opts: Dictionary = {}) -> Dictionary:
 			if lithium:
 				charger_on = false
 				events.append({"t": t, "key": "charger", "what": "done", "where": "",
-					"text": "Charger: current tapered below %.0f A, the bank is full" % tail_a})
+					"text": I18n.f("Charger: current tapered below {tail_a} A, the bank is full", {"tail_a": "%.0f" % tail_a})})
 			else:
 				stage = "float"
 				events.append({"t": t, "key": "charger", "what": "stage", "where": "",
@@ -531,9 +531,9 @@ static func state_words(code: int) -> String:
 static func _summary(id: String, d: Dictionary, led: Dictionary, events: Array, frames: Array, i_peak: float) -> String:
 	var parts: Array = []
 	if float(led["in_wh"]) > 0.5:
-		parts.append("%.1f kWh in" % (float(led["in_wh"]) * 0.001))
+		parts.append(I18n.f("{in_wh} kWh in", {"in_wh": "%.1f" % ((float(led["in_wh"]) * 0.001))}))
 	if float(led["out_wh"]) > 0.5:
-		parts.append("%.1f kWh to the load" % (float(led["out_wh"]) * 0.001))
+		parts.append(I18n.f("{out_wh} kWh to the load", {"out_wh": "%.1f" % ((float(led["out_wh"]) * 0.001))}))
 	var trips := 0
 	var first := ""
 	var first_t := 0.0
@@ -549,11 +549,11 @@ static func _summary(id: String, d: Dictionary, led: Dictionary, events: Array, 
 	if not first.is_empty():
 		parts.append("first: %s at %s" % [first, BattSim.time_words(first_t)])
 	if trips > 1:
-		parts.append("%d trips in all" % trips)
+		parts.append(I18n.f("{trips} trips in all", {"trips": "%d" % trips}))
 	if fuses > 0:
 		parts.append(UiText.count(fuses, "fuse") + " blown")
 	if id == "short" or id == "unequal":
-		parts.append("peak %s A" % UiText.thousands(int(absf(i_peak))))
+		parts.append(I18n.f("peak {i_peak} A", {"i_peak": UiText.thousands(int(absf(i_peak)))}))
 	if parts.is_empty():
 		parts.append("Nothing tripped")
 	return "; ".join(PackedStringArray(parts)) + "."

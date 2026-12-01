@@ -3,6 +3,7 @@ extends TourStop
 
 func _init() -> void:
 	id = "site_plan"
+	added = "2026-10-16"
 	title = "Site Plan lens"
 	chapter = "Systems"
 	summary = "The same graph laid out on the real site, seen through a live 3D camera."

@@ -19,7 +19,7 @@ func open_for(view: Node, kind: String) -> void:
 	_view = view
 	_kind = CompositionCatalog.canonical(kind)
 	var nm := ResourceKinds.display_name(_kind)
-	_frame = ModalFrame.create("What can separate %s?" % nm.to_lower(),
+	_frame = ModalFrame.create(I18n.f("What can separate {nm}?", {"nm": nm.to_lower()}),
 		"What's worth getting back out of it, and what can do it", Vector2(980, 760), "separate")
 	add_child(_frame)
 	_frame.closed.connect(queue_free)
@@ -36,7 +36,7 @@ func _fill() -> void:
 	var targets: Array = res.get("targets", [])
 	if targets.is_empty():
 		_list.add_child(EmptyState.make("search",
-			"%s has no make-up listed, or nothing in it worth recovering." % ResourceKinds.display_name(_kind), "", Callable()))
+			I18n.f("{kind} has no make-up listed, or nothing in it worth recovering.", {"kind": ResourceKinds.display_name(_kind)}), "", Callable()))
 		return
 	for t in targets:
 		var td: Dictionary = t
@@ -53,7 +53,7 @@ func _fill() -> void:
 			_list.add_child(_row(o as Dictionary, str(td["target"])))
 			shown += 1
 		if opts.size() > shown:
-			_list.add_child(_note("… and %s more." % UiText.count(opts.size() - shown, "way")))
+			_list.add_child(_note(I18n.f("… and {shown} more.", {"shown": UiText.count(opts.size() - shown, "way")})))
 
 
 ## One row per machine: a machine that sends the target to several places
@@ -76,8 +76,8 @@ func _merged(opts: Array) -> Array:
 
 func _content_text(target: String, per_kg: float) -> String:
 	if target == "water":
-		return "%s water" % UiText.pct(per_kg)
-	return "%s per kg" % ElementLedger.fmt_kg(per_kg)
+		return I18n.f("{per_kg} water", {"per_kg": UiText.pct(per_kg)})
+	return I18n.f("{per_kg} per kg", {"per_kg": ElementLedger.fmt_kg(per_kg)})
 
 
 func _row(o: Dictionary, target: String) -> Control:
@@ -100,15 +100,15 @@ func _row(o: Dictionary, target: String) -> Control:
 	for d in o.get("dests", [[str(o["to"]), float(o["recovery"])]]):
 		var to := str(d[0])
 		var to_word := "the air" if to == "air" else ResourceKinds.display_name(to).to_lower()
-		parts.append("%s into %s" % [UiText.pct(float(d[1])), to_word])
+		parts.append(I18n.f("{d} into {to_word}", {"d": UiText.pct(float(d[1])), "to_word": to_word}))
 	var line := " · ".join(parts)
 	var e := float(o["kwh_per_kg"])
 	var per := "kg of water" if str(o.get("per", "feed")) == "water" else "kg in"
 	if e > 0.0:
-		line += " · %s per %s" % [UiText.num(e * 1000.0, "Wh"), per]
+		line += I18n.f(" · {e} per {per}", {"e": UiText.num(e * 1000.0, "Wh"), "per": per})
 	var floor_v := float(o.get("kwh_min", NAN))
 	if not is_nan(floor_v):
-		line += " (the least it could take: %s)" % UiText.num(floor_v * 1000.0, "Wh")
+		line += I18n.f(" (the least it could take: {floor_v})", {"floor_v": UiText.num(floor_v * 1000.0, "Wh")})
 	var sub := Label.new()
 	sub.text = line
 	sub.add_theme_color_override("font_color", UITheme.C_TEXT_S)

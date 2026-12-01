@@ -116,10 +116,14 @@ class Workspace:
     def path(self, sub: str, ident: str, suffix: str = "") -> Path:
         if not ID_RE.match(ident or ""):
             raise ToolError(f"bad id '{str(ident)[:70]}': use letters, digits, - or _ (max 64)")
-        p = (self.root / sub / (ident + suffix)).resolve()
-        if os.path.commonpath([str(p), str(self.root)]) != str(self.root):
-            raise ToolError("path escapes the workspace")
-        return p
+        # ID_RE is the whole containment guard: no separators, no dots, so
+        # the joined path cannot escape lexically. The old resolve() +
+        # commonpath check broke under MSIX app virtualization (a server
+        # launched from the desktop app): resolve() flips a child created
+        # through the overlay into the package's own spelling while the
+        # root keeps the unvirtualized one, and every id was then refused
+        # as "path escapes the workspace".
+        return self.root / sub / (ident + suffix)
 
     # sites: the player's worlds, plus any added by hand (CLI add-site)
     def sites(self) -> dict:
@@ -411,6 +415,7 @@ class Runner:
                "days": float(opts.get("days", design.get("days", 366))),
                "step_min": float(opts.get("step_min", design.get("step_min", 6))),
                "people": opts.get("people", "agents"),
+               "fidelity": opts.get("fidelity", "full"),
                "hazards": bool(opts.get("hazards", False)),
                "allow_download": self.cfg.allow_download,
                "max_wall_s": self.cfg.max_wall_s, "out_dir": rdir.as_posix()}
@@ -645,6 +650,8 @@ TOOLS = [
          "design": {"type": "string"}, "site": {"type": "string"},
          "days": {"type": "number"}, "people": {"type": "string", "enum": ["agents", "rates"]},
          "step_min": {"type": "number"}, "validate_only": {"type": "boolean"},
+         "fidelity": {"type": "string", "enum": ["full", "engineer", "sketch"],
+                      "description": "sim detail tier (default full); engineer / sketch step the run at least every 5 / 15 minutes"},
          "hazards": {"type": "string", "enum": ["site", "on", "off"],
                      "description": "extreme weather (dust, smoke, wind): as the world has it (default), on, off"},
          "start": {"type": "object", "description": "{year, month, day, hour}"},
@@ -791,7 +798,8 @@ class Server:
         opts = {"mode": "validate" if a.get("validate_only") else "run",
                 "days": float(a.get("days", d.get("days", 366))),
                 "people": a.get("people", "agents") if a.get("people", "agents") in ("agents", "rates") else "agents",
-                "step_min": float(a.get("step_min", d.get("step_min", 6)))}
+                "step_min": float(a.get("step_min", d.get("step_min", 6))),
+                "fidelity": a.get("fidelity", "full") if a.get("fidelity", "full") in ("full", "engineer", "sketch") else "full"}
         hz = str(a.get("hazards", "site"))
         opts["hazards"] = bool(sites[sid].get("hazards", False)) if hz == "site" else hz == "on"
         if not 1 <= opts["days"] <= 3660 or not 1 <= opts["step_min"] <= 60:

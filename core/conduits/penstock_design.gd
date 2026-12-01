@@ -187,20 +187,18 @@ static func checks(d: Dictionary) -> Array:
 		v = velocity_ms(q, id_m)
 		var lvl := "ok" if v <= V_MAX_MS else ("warn" if v <= V_MAX_MS * 1.5 else "fail")
 		out.append({"key": "velocity", "level": lvl,
-			"text": "Flow velocity %.2f m/s (keep ≤ %.0f m/s)" % [v, V_MAX_MS]})
+			"text": I18n.f("Flow velocity {value} m/s (keep ≤ {v_max_ms} m/s)", {"value": "%.2f" % v, "v_max_ms": "%.0f" % V_MAX_MS})})
 	# Friction share of gross head.
 	if not (is_nan(gross) or is_nan(h_f)) and gross > 0.05:
 		var frac := h_f / gross
 		var lvl2 := "ok" if frac <= FRICTION_OK_FRAC else ("warn" if frac <= FRICTION_WARN_FRAC else "fail")
 		out.append({"key": "friction", "level": lvl2,
-			"text": "Friction loss %.1f m = %.0f %% of %.1f m gross (aim ≤ %.0f %%)" % [
-				h_f, frac * 100.0, gross, FRICTION_OK_FRAC * 100.0]})
+			"text": I18n.f("Friction loss {h_f} m = {frac} % of {gross} m gross (aim ≤ {friction_ok_frac} %)", {"h_f": "%.1f" % h_f, "frac": "%.0f" % (frac * 100.0), "gross": "%.1f" % gross, "friction_ok_frac": "%.0f" % (FRICTION_OK_FRAC * 100.0)})})
 	# Static pressure vs rating.
 	if not (is_nan(gross) or is_nan(rating_m)):
 		var lvl3 := "ok" if gross <= rating_m else "fail"
 		out.append({"key": "static", "level": lvl3,
-			"text": "Static head %.1f m vs pipe rating %.0f m (%.0f psi, SDR %s)" % [
-				gross, rating_m, rating_psi, _fmt_sdr(float(d.get("sdr", NAN)))]})
+			"text": I18n.f("Static head {gross} m vs pipe rating {rating_m} m ({rating_psi} psi, SDR {sdr})", {"gross": "%.1f" % gross, "rating_m": "%.0f" % rating_m, "rating_psi": "%.0f" % rating_psi, "sdr": _fmt_sdr(float(d.get("sdr", NAN)))})})
 	# Surge: for the valve closure time when known (Michaud / Allievi slow
 	# line), with the instant-stop Joukowsky figure beside it.
 	var wall := float(d.get("wall_m", NAN))
@@ -225,7 +223,7 @@ static func checks(d: Dictionary) -> Array:
 		if not (is_nan(gross) or is_nan(rating_m)):
 			var total := gross + dh
 			lvl4 = "ok" if total <= rating_m else ("warn" if total <= rating_m * SURGE_OCCASIONAL_MULT else "fail")
-			text += " → %.0f m total vs %.0f m rating" % [total, rating_m]
+			text += I18n.f(" → {total} m total vs {rating_m} m rating", {"total": "%.0f" % total, "rating_m": "%.0f" % rating_m})
 			if lvl4 != "ok":
 				text += " — close the spear / deflector slowly, never a ball valve"
 		out.append({"key": "surge", "level": lvl4, "text": text})
@@ -235,12 +233,11 @@ static func checks(d: Dictionary) -> Array:
 	if not is_nan(r_min):
 		if is_nan(r_route) or r_route <= 0.0:
 			out.append({"key": "bend", "level": "info",
-				"text": "Min cold-bend radius %.2f m (%s× OD)" % [r_min, _fmt_sdr(float(d.get("bend_mult", NAN)))]})
+				"text": I18n.f("Min cold-bend radius {r_min} m ({bend_mult}× OD)", {"r_min": "%.2f" % r_min, "bend_mult": _fmt_sdr(float(d.get("bend_mult", NAN)))})})
 		else:
 			var ok_b := r_route >= r_min * 0.98
 			out.append({"key": "bend", "level": "ok" if ok_b else "warn",
-				"text": "Tightest bend on the route %.1f m (pipe needs ≥ %.2f m%s)" % [
-					r_route, r_min, "" if ok_b else " — add a waypoint or an elbow fitting there"]})
+				"text": I18n.f("Tightest bend on the route {r_route} m (pipe needs ≥ {r_min} m{ok_b})", {"r_route": "%.1f" % r_route, "r_min": "%.2f" % r_min, "ok_b": "" if ok_b else " — add a waypoint or an elbow fitting there"})})
 	# Air / siphon.
 	var hp := int(d.get("high_points", -1))
 	var rise := float(d.get("rise_above_intake_m", NAN))
@@ -249,22 +246,17 @@ static func checks(d: Dictionary) -> Array:
 			out.append({"key": "air", "level": "ok", "text": "No high points — the run drains and fills freely"})
 		else:
 			out.append({"key": "air", "level": "warn",
-				"text": "%d high point%s on the run — fit an air-release valve at each, or re-route" % [
-					hp, "" if hp == 1 else "s"]})
+				"text": I18n.f("{hp} high point{hp_2} on the run — fit an air-release valve at each, or re-route", {"hp": "%d" % hp, "hp_2": "" if hp == 1 else "s"})})
 	if not is_nan(rise) and rise > 0.05:
 		out.append({"key": "siphon", "level": "warn" if rise <= SIPHON_MAX_LIFT_M else "fail",
-			"text": "Pipe climbs %.1f m above the intake — a siphon leg that must be primed%s" % [
-				rise, "" if rise <= SIPHON_MAX_LIFT_M else " (over the ~8 m a siphon can lift)"]})
+			"text": I18n.f("Pipe climbs {rise} m above the intake — a siphon leg that must be primed{siphon_max_lift_m}", {"rise": "%.1f" % rise, "siphon_max_lift_m": "" if rise <= SIPHON_MAX_LIFT_M else " (over the ~8 m a siphon can lift)"})})
 	# Stock.
 	var run := float(d.get("length_m", NAN))
 	var stock := float(d.get("stock_m", NAN))
 	if not is_nan(run) and not is_nan(stock) and stock > 0.0:
 		var over := run - stock
 		out.append({"key": "stock", "level": "ok" if over <= 0.0 else "fail",
-			"text": "Run %.0f m (%.0f ft) vs %.0f m (%.0f ft) on hand%s" % [
-				run, run / 0.3048, stock, stock / 0.3048,
-				(" — %.0f m (%.0f ft) spare" % [-over, -over / 0.3048]) if over <= 0.0
-				else (" — SHORT by %.0f m (%.0f ft)" % [over, over / 0.3048])]})
+			"text": I18n.f("Run {run} m ({run_2} ft) vs {stock} m ({stock_2} ft) on hand{over}", {"run": "%.0f" % run, "run_2": "%.0f" % (run / 0.3048), "stock": "%.0f" % stock, "stock_2": "%.0f" % (stock / 0.3048), "over": (" — %.0f m (%.0f ft) spare" % [-over, -over / 0.3048]) if over <= 0.0 else (" — SHORT by %.0f m (%.0f ft)" % [over, over / 0.3048])})})
 	return out
 
 

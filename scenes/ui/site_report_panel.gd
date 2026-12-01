@@ -650,8 +650,8 @@ func _populate() -> void:
 		return
 	var d := _data
 	_fill_carpets(d)
-	var src_txt: String = {"archive": "🌎 Archive %d" % d.year,
-		"generated": "🔮 Generated %d" % d.year,
+	var src_txt: String = {"archive": I18n.f("🌎 Archive {year}", {"year": "%d" % d.year}),
+		"generated": I18n.f("🔮 Generated {year}", {"year": "%d" % d.year}),
 		"synthetic": "🔄 Synthetic"}.get(d.weather_source, d.weather_source)
 	_source_chip.text = src_txt
 	var chip_col := UITheme.C_INFO
@@ -763,10 +763,10 @@ func _draw_wind() -> void:
 		_wind_canvas.draw_rect(r, Color(UITheme.C_BORDER, 0.45), false, 1.0)
 		var f := _font()
 		if f != null:
-			var msg := "Mean wind %.1f m/s — place a turbine to chart monthly yield" % _data.wind_mean_speed_ms
+			var msg := I18n.f("Mean wind {wind_mean_speed_ms} m/s — place a turbine to chart monthly yield", {"wind_mean_speed_ms": "%.1f" % _data.wind_mean_speed_ms})
 			var tw := f.get_string_size(msg, HORIZONTAL_ALIGNMENT_LEFT, -1, UITheme.FONT_SM).x
 			_wind_canvas.draw_string(f, Vector2(maxf((r.size.x - tw) * 0.5, 8.0), r.size.y * 0.5 + 5.0),
-				msg, HORIZONTAL_ALIGNMENT_LEFT, maxf(r.size.x - 16.0, 40.0), UITheme.FONT_SM, UITheme.C_TEXT_M)
+				I18n.t(msg), HORIZONTAL_ALIGNMENT_LEFT, maxf(r.size.x - 16.0, 40.0), UITheme.FONT_SM, UITheme.C_TEXT_M)
 		return
 	SiteReportCharts.draw_monthly_bars(_wind_canvas, _data.wind_monthly_kwh,
 		UITheme.C_LAVENDER, "kWh", _font(), _hover_of(_wind_canvas), "%.0f")
@@ -861,10 +861,9 @@ func _refresh_site_now_card() -> void:
 			var vibe: Dictionary = FestivalVibe.compute(bridge.call("vibe_summaries"))
 			people = int(vibe.get("people", 0))
 			if people > 0:
-				vibe_txt = " · mood [b]%s[/b]" % str(vibe.get("label", ""))
+				vibe_txt = I18n.f(" · mood [b]{label}[/b]", {"label": str(vibe.get("label", ""))})
 				if float(vibe.get("blocked_share", 0.0)) > 0.0:
-					vibe_txt += " · [color=#%s]%d%% blocked on a need[/color]" % [
-						UITheme.C_WARN.to_html(false), roundi(float(vibe.get("blocked_share", 0.0)) * 100.0)]
+					vibe_txt += I18n.f(" · [color=#{to_html}]{blocked_share}% blocked on a need[/color]", {"to_html": UITheme.C_WARN.to_html(false), "blocked_share": "%d" % (roundi(float(vibe.get("blocked_share", 0.0)) * 100.0))})
 	var camps := 0
 	var camp_people := 0
 	if model != null:
@@ -872,16 +871,15 @@ func _refresh_site_now_card() -> void:
 		camps = (fest.get("camps", []) as Array).size()
 		camp_people = int(fest.get("people", 0))
 	if people > 0 or camps > 0:
-		lines.append("👥 [b]%s[/b] simulated%s · %s (%s planned)" % [UiText.count(people, "person", "people"),
-			vibe_txt, UiText.count(camps, "camp"), UiText.count(camp_people, "person", "people")])
+		lines.append(I18n.f("👥 [b]{people}[/b] simulated{vibe} · {camps} ({camp_people} planned)", {"people": UiText.count(people, "person", "people"), "vibe": vibe_txt, "camps": UiText.count(camps, "camp"), "camp_people": UiText.count(camp_people, "person", "people")}))
 	else:
-		lines.append("[color=#%s]👥 Nobody is simulated yet — add a Population node or start Festival mode.[/color]" % muted)
+		lines.append(I18n.f("[color=#{muted}]👥 Nobody is simulated yet — add a Population node or start Festival mode.[/color]", {"muted": muted}))
 	# Water.
 	if model != null:
 		var bal := SiteBalance.compute(GraphNesting.walk_items(model, "root"), {})
 		var ponds: Array = bal.get("ponds", []) as Array
 		if ponds.is_empty():
-			lines.append("[color=#%s]💧 No pond on the graph.[/color]" % muted)
+			lines.append(I18n.f("[color=#{muted}]💧 No pond on the graph.[/color]", {"muted": muted}))
 		else:
 			var in_lph := 0.0
 			var out_lph := 0.0
@@ -891,9 +889,7 @@ func _refresh_site_now_card() -> void:
 				in_lph += float(p.get("stream_lph", 0.0)) + float(p.get("rain_lph", 0.0))
 				out_lph += float(p.get("draw_lph", 0.0))
 				spill += float(p.get("spill_lph", 0.0))
-			lines.append("💧 %s · in [b]%s[/b] m³/h · out [b]%s[/b] m³/h%s" % [UiText.count(ponds.size(), "pond"),
-				UiText.num(in_lph / 1000.0), UiText.num(out_lph / 1000.0),
-				(" · spilling %s m³/h" % UiText.num(spill / 1000.0)) if spill > 1.0 else ""])
+			lines.append(I18n.f("💧 {ponds} · in [b]{in_lph}[/b] m³/h · out [b]{out_lph}[/b] m³/h{spill}", {"ponds": UiText.count(ponds.size(), "pond"), "in_lph": UiText.num(in_lph / 1000.0), "out_lph": UiText.num(out_lph / 1000.0), "spill": (" · spilling %s m³/h" % UiText.num(spill / 1000.0)) if spill > 1.0 else ""}))
 	# Labour.
 	var loader: Node = main.find_child("TerrainLoader", true, false) if main != null else null
 	if loader != null and loader.has_method("get_chore_ledger"):
@@ -901,9 +897,7 @@ func _refresh_site_now_card() -> void:
 		if led != null:
 			var total := float(led.get("chore_hours_consumed_total"))
 			var ytd := float(led.get("chore_hours_consumed_ytd"))
-			lines.append("🔧 Labour: [b]%s[/b] worked, %s this year%s" % [UiText.duration(total),
-				UiText.duration(ytd),
-				(" · [color=#%s]infinite labour on[/color]" % muted) if bool(led.get("infinite_labor")) else ""])
+			lines.append(I18n.f("🔧 Labour: [b]{total}[/b] worked, {ytd} this year{infinite_labor}", {"total": UiText.duration(total), "ytd": UiText.duration(ytd), "infinite_labor": (" · [color=#%s]infinite labour on[/color]" % muted) if bool(led.get("infinite_labor")) else ""}))
 	# Cost.
 	var graph_usd := 0.0
 	if model != null and model.has_method("total_cost"):
@@ -911,11 +905,9 @@ func _refresh_site_now_card() -> void:
 	var placed := {"usd": 0.0, "priced": 0, "unpriced": 0}
 	if loader != null and loader.has_method("placed_prop_records"):
 		placed = SiteCost.placed_total(loader.call("placed_prop_records"))
-	var cost_line := "💲 Site cost [b]%s[/b] — graph %s · placed structures %s" % [
-		SiteCost.format_usd(graph_usd + float(placed["usd"])), SiteCost.format_usd(graph_usd),
-		SiteCost.format_usd(float(placed["usd"]))]
+	var cost_line := I18n.f("💲 Site cost [b]{usd}[/b] — graph {graph_usd} · placed structures {usd_2}", {"usd": SiteCost.format_usd(graph_usd + float(placed["usd"])), "graph_usd": SiteCost.format_usd(graph_usd), "usd_2": SiteCost.format_usd(float(placed["usd"]))})
 	if int(placed["unpriced"]) > 0:
-		cost_line += " [color=#%s](%s unpriced)[/color]" % [muted, UiText.count(int(placed["unpriced"]), "structure")]
+		cost_line += I18n.f(" [color=#{muted}]({unpriced} unpriced)[/color]", {"muted": muted, "unpriced": UiText.count(int(placed["unpriced"]), "structure")})
 	lines.append(cost_line)
 	_site_now_stat.text = "\n".join(lines)
 
@@ -940,7 +932,7 @@ func _refresh_time_use_card() -> void:
 		"work_h_week": UiText.duration(float(tu["work_h_week"])),
 		"vc": vc,
 		"value": v,
-		"planned": (" · the rota plans %s" % UiText.duration(planned)) if planned > 0.0 else "",
+		"planned": (I18n.f(" · the rota plans {planned}", {"planned": UiText.duration(planned)})) if planned > 0.0 else "",
 		"leisure_h_day": UiText.duration(float(tu["leisure_h_day"])),
 		"people": UiText.count(int(tu["people"]), "person", "people"),
 		"days": "part of a day so far" if bool(tu.get("partial", false)) else UiText.count(int(tu["days"]), "day"),
@@ -1009,20 +1001,18 @@ func _refresh_packing_card() -> void:
 	var ok_hex := UITheme.C_OK.to_html(false)
 	var err_hex := UITheme.C_ERROR.to_html(false)
 	var warn_hex := UITheme.C_WARN.to_html(false)
-	var head := "[b]%d[/b] packed units · [b]%.1f[/b] m³ · [b]%.0f[/b] kg (%.0f lb)" % [
-		units.size(), vol, mass["mass_kg"], mass["mass_kg"] * 2.20462]
+	var head := I18n.f("[b]{units}[/b] packed units · [b]{vol}[/b] m³ · [b]{mass_kg}[/b] kg ({mass_kg_2} lb)", {"units": "%d" % units.size(), "vol": "%.1f" % vol, "mass_kg": "%.0f" % mass["mass_kg"], "mass_kg_2": "%.0f" % (mass["mass_kg"] * 2.20462)})
 	if int(mass["unknown_count"]) > 0:
-		head += " · %d unweighed" % int(mass["unknown_count"])
+		head += I18n.f(" · {unknown_count} unweighed", {"unknown_count": "%d" % int(mass["unknown_count"])})
 	var body := ""
 	var first_fit_seen := false
 	for fr in CampManifest.fleet_report(manifest):
 		var res: Dictionary = (fr as Dictionary)["result"]
 		var label := str((fr as Dictionary)["label"])
 		if bool(res["fit"]):
-			var line := "[color=#%s]✔ %s[/color] — %d%% full" % [ok_hex, label,
-				roundi(float(res["utilization"]) * 100.0)]
+			var line := I18n.f("[color=#{ok_hex}]✔ {label}[/color] — {utilization}% full", {"ok_hex": ok_hex, "label": label, "utilization": "%d" % (roundi(float(res["utilization"]) * 100.0))})
 			if not bool(res["payload_ok"]):
-				line += "  [color=#%s]⚠ over payload[/color]" % warn_hex
+				line += I18n.f("  [color=#{warn_hex}]⚠ over payload[/color]", {"warn_hex": warn_hex})
 			elif not first_fit_seen:
 				line = "→ " + line + "  (smallest fit)"
 				first_fit_seen = true
@@ -1046,12 +1036,11 @@ func _refresh_packing_card() -> void:
 				var n := int(by_label[ol])
 				names.append(("%d× %s" % [n, ol]) if n > 1 else str(ol))
 			if label_order.size() > 3:
-				names.append("+%d more" % (label_order.size() - 3))
-			var why := "%d won't fit: %s" % [(res["overflow"] as Array).size(),
-				", ".join(names)]
+				names.append(I18n.f("+{label_order} more", {"label_order": "%d" % ((label_order.size() - 3))}))
+			var why := I18n.f("{overflow} won't fit: {names}", {"overflow": "%d" % ((res["overflow"] as Array).size()), "names": ", ".join(names)})
 			if door_n > 0:
-				why += " (%d door-blocked)" % door_n
-			body += "\n[color=#%s]✘ %s[/color] — %s" % [err_hex, label, why]
+				why += I18n.f(" ({door_n} door-blocked)", {"door_n": "%d" % door_n})
+			body += I18n.f("\n[color=#{err_hex}]✘ {label}[/color] — {why}", {"err_hex": err_hex, "label": label, "why": why})
 	body += "\n[color=#%s]Greedy pack (≈ a careful crew) · door, stacking + payload honoured · dims mostly estimated[/color]" \
 		% UITheme.C_TEXT_M.to_html(false)
 	_packing_stat.text = head + body

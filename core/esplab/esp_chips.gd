@@ -243,7 +243,7 @@ static func functions_of(chip_id: String, g: int) -> PackedStringArray:
 		out.append("connected to the flash chip: never use")
 		return out
 	if is_usb(c, g):
-		out.append("USB D%s" % ("-" if g == (c["usb"] as Array)[0] else "+"))
+		out.append(I18n.f("USB D{usb}", {"usb": ("-" if g == (c["usb"] as Array)[0] else "+")}))
 	if (c.get("console", []) as Array).has(g):
 		out.append("serial console " + ("TX" if g == (c["console"] as Array)[0] else "RX"))
 	if is_input_only(c, g):
@@ -253,7 +253,7 @@ static func functions_of(chip_id: String, g: int) -> PackedStringArray:
 	if (c.get("adc1", []) as Array).has(g):
 		out.append("analog in (ADC1)")
 	if (c.get("adc2", []) as Array).has(g):
-		out.append("analog in (ADC2%s)" % (", not while Wi-Fi is on" if bool(c.get("adc2_dead_with_wifi", false)) else ""))
+		out.append(I18n.f("analog in (ADC2{adc2_dead_with_wifi})", {"adc2_dead_with_wifi": (", not while Wi-Fi is on" if bool(c.get("adc2_dead_with_wifi", false)) else "")}))
 	if (c.get("dac", []) as Array).has(g):
 		out.append("analog out (DAC)")
 	var s := strapping_note(c, g)

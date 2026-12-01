@@ -211,7 +211,7 @@ static func _bundle_class(cls: Array) -> Array:
 			"w_m": length + END_ALLOW_M, "d_m": sec_w, "h_m": sec_h,
 			"form": "bundle", "mass_kg": total, "source": "computed",
 		})
-		u["label"] = "Bundle: %s" % _contents_text(contents)
+		u["label"] = I18n.f("Bundle: {contents}", {"contents": _contents_text(contents)})
 		u["parts"] = _contents_list(contents)
 		u["packaging_kg"] = STRAP_KG
 		u["handling"] = handling_for(total)
@@ -409,7 +409,7 @@ static func _own_crate(d: Dictionary) -> Dictionary:
 		"stackable": not bool(d.get("fragile", false)),
 	})
 	var lbl := str(d.get("label", "part"))
-	u["label"] = lbl if bare else "Crate: %s" % lbl
+	u["label"] = lbl if bare else I18n.f("Crate: {lbl}", {"lbl": lbl})
 	u["parts"] = [{"label": lbl, "qty": 1}]
 	u["packaging_kg"] = pack_kg
 	u["handling"] = handling_for(total)
@@ -484,7 +484,7 @@ static func _hardware_box(contents: Dictionary, mass: float) -> Dictionary:
 		"w_m": HARDWARE_BOX["w_m"], "d_m": HARDWARE_BOX["d_m"], "h_m": HARDWARE_BOX["h_m"],
 		"form": "crate", "mass_kg": mass + tare, "source": "computed",
 	})
-	u["label"] = "Hardware: %s" % _contents_text(contents)
+	u["label"] = I18n.f("Hardware: {contents}", {"contents": _contents_text(contents)})
 	u["parts"] = _contents_list(contents)
 	u["packaging_kg"] = tare
 	u["handling"] = handling_for(mass + tare)

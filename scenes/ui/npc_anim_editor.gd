@@ -183,7 +183,7 @@ func save() -> String:
 	if not path.is_empty():
 		_saved_json = JSON.stringify(clip.to_dict())
 		_refresh_clip_list()
-		_set_status("Saved %s" % path.get_file())
+		_set_status(I18n.f("Saved {file}", {"file": path.get_file()}))
 	return path
 
 
@@ -622,7 +622,7 @@ func _load_clip(id: String) -> void:
 	_sync_clip_widgets()
 	_rebuild_context()
 	select_joint("")
-	_set_status("Loaded %s" % clip.id)
+	_set_status(I18n.f("Loaded {id}", {"id": clip.id}))
 
 
 func _sync_clip_widgets() -> void:
@@ -670,7 +670,7 @@ func _on_duplicate() -> void:
 	clip = c
 	_saved_json = ""
 	_sync_clip_widgets()
-	_set_status("Duplicated as %s (unsaved)" % c.id)
+	_set_status(I18n.f("Duplicated as {id} (unsaved)", {"id": c.id}))
 
 
 ## Revert to the shipped clip: delete the user copy and reload.
@@ -681,7 +681,7 @@ func _on_revert() -> void:
 	if FileAccess.file_exists(path):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 	_load_clip(clip.id)
-	_set_status("Reverted %s" % clip.id)
+	_set_status(I18n.f("Reverted {id}", {"id": clip.id}))
 
 
 static func _slug(s: String) -> String:
@@ -792,6 +792,8 @@ func _apply_pose(fig: NpcSimpleFigure, t: float, drive_tool: bool = true) -> voi
 		# only the live figure moves the real tool.
 		var tp := FabContextRig.tool_at(_rig, u)
 		tool_xf = tp["xform"]
+		# The body steps along to each hole, so the arm reaches forward, not across.
+		fig.position = FabContextRig.body_offset(_rig, tool_xf.origin.x)
 		if drive_tool:
 			_tool.global_transform = tool_xf
 			FabToolCatalog.set_spin(_tool, float(tp["spin"]))
@@ -861,7 +863,7 @@ func _key_joint_basis(name: String, local: Basis) -> void:
 func _after_edit() -> void:
 	_timeline.queue_redraw()
 	_refresh_inspector()
-	_set_status("Edited %s" % clip.id)
+	_set_status(I18n.f("Edited {id}", {"id": clip.id}))
 
 
 func _key_selected() -> void:
@@ -887,7 +889,7 @@ func _delete_key() -> void:
 func _copy_pose() -> void:
 	if clip != null:
 		_clipboard = clip.pose_at(_t)
-		_set_status("Copied the pose at %.2f s" % _t)
+		_set_status(I18n.f("Copied the pose at {t} s", {"t": "%.2f" % _t}))
 
 
 func _paste_pose() -> void:

@@ -62,18 +62,17 @@ static func run(items: Array, conns: Array, net_checks: Array = []) -> Array:
 		var nm := str(specs.get("name", id))
 		if BreakerTrip.is_breaker(it) and bool(specs.get("tripped", false)):
 			out.append({"level": "error", "domain": "power", "ids": [id],
-				"text": "%s %s: it carried %s A on a %s A rating." % [nm, "has blown" if bool(specs.get("fuse", false)) else "has tripped",
-					UiText.num(float(specs.get("trip_amps", 0.0)), "", 2), UiText.num(BreakerTrip.rating_a(specs), "", 2)]})
+				"text": I18n.f("{nm} {fuse}: it carried {trip_amps} A on a {specs} A rating.", {"nm": nm, "fuse": "has blown" if bool(specs.get("fuse", false)) else "has tripped", "trip_amps": UiText.num(float(specs.get("trip_amps", 0.0)), "", 2), "specs": UiText.num(BreakerTrip.rating_a(specs), "", 2)})})
 		if str(it.get("type", "")) == "processor" and FlowCtl.is_flowctl(specs):
 			var blk := str(specs.get("ctl_block", ""))
 			if blk == FlowCtl.BLOCK_UPHILL:
 				out.append({"level": "error", "domain": "pipes", "ids": [id],
-					"text": "%s is open but the far store is uphill: that line needs a pump." % nm})
+					"text": I18n.f("{nm} is open but the far store is uphill: that line needs a pump.", {"nm": nm})})
 			elif blk == FlowCtl.BLOCK_LIFT:
 				out.append({"level": "error", "domain": "pipes", "ids": [id],
-					"text": "%s cannot lift that high (it lifts %s m)." % [nm, UiText.num(float(specs.get("max_lift_m", 0.0)), "", 2)]})
+					"text": I18n.f("{nm} cannot lift that high (it lifts {max_lift_m} m).", {"nm": nm, "max_lift_m": UiText.num(float(specs.get("max_lift_m", 0.0)), "", 2)})})
 			if FlowCtl.kind_of(specs) == FlowCtl.KIND_PUMP and not powered.has(id):
-				out.append({"level": "warn", "domain": "power", "ids": [id], "text": "%s has no power wire." % nm})
+				out.append({"level": "warn", "domain": "power", "ids": [id], "text": I18n.f("{nm} has no power wire.", {"nm": nm})})
 	for c in conns:
 		if not (c is Dictionary):
 			continue
@@ -85,7 +84,7 @@ static func run(items: Array, conns: Array, net_checks: Array = []) -> Array:
 			var over := float(c.get("overload_ratio", 0.0))
 			if over > 1.0:
 				out.append({"level": "error", "domain": "power", "ids": [cid],
-					"text": "%s: the cable carries %d %% of what it is rated for." % [_run_name(by_id, c), int(round(over * 100.0))]})
+					"text": I18n.f("{c}: the cable carries {over} % of what it is rated for.", {"c": _run_name(by_id, c), "over": "%d" % (int(round(over * 100.0)))})})
 			var drop := float(c.get("drop_pct", 0.0))
 			if drop > VDROP_WARN_PCT:
 				out.append({"level": "warn", "domain": "power", "ids": [cid],

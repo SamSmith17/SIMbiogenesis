@@ -191,7 +191,7 @@ static func summary(kind: String) -> String:
 	var parts := PackedStringArray()
 	var w := water_fraction(kind)
 	if w >= 0.005:
-		parts.append("%s water" % _pct_text(w))
+		parts.append(I18n.f("{w} water", {"w": _pct_text(w)}))
 	var el := elements_of(kind)
 	for e in ["C", "N", "P", "K"]:
 		var f := float(el.get(e, 0.0))

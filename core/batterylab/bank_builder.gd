@@ -50,8 +50,7 @@ func _build() -> void:
 		_packs.append(inst)
 		var bb := AABB((pb.position + (p["pos"] as Vector3)) * MM, pb.size * MM)
 		parts.append({"id": str(p["id"]), "kind": "pack", "aabb": bb,
-			"label": "Pack %d (string %d, %s in series) — %s" % [int(p["k"]) + 1, int(p["string"]) + 1,
-				_ord(int(p["place"]) + 1), label]})
+			"label": I18n.f("Pack {k} (string {string}, {place} in series) — {label}", {"k": "%d" % (int(p["k"]) + 1), "string": "%d" % (int(p["string"]) + 1), "place": _ord(int(p["place"]) + 1), "label": label})})
 	var box := BattBuilder._box_mesh()
 	var cyl := BattBuilder._cyl_mesh(10)
 	# The frame.
@@ -119,8 +118,7 @@ func _build() -> void:
 		var g := Vector3.ONE * float(cb["od"])
 		var bx := BattBuilder._path_aabb(path)
 		parts.append({"id": str(cb["id"]), "kind": "cable",
-			"label": "%s · %s, %.2f m, %.0f A, %.2f %% drop%s" % [cb["label"], cb["gauge"], float(cb["len_mm"]) * 0.001,
-				float(cb["amps"]), float(cb["drop_pct"]), (" · bent tighter than %.0f mm" % float(cb["r_bend"])) if bool(cb.get("tight", false)) else ""],
+			"label": I18n.f("{label} · {gauge}, {len_mm} m, {amps} A, {drop_pct} % drop{tight}", {"label": cb["label"], "gauge": cb["gauge"], "len_mm": "%.2f" % (float(cb["len_mm"]) * 0.001), "amps": "%.0f" % float(cb["amps"]), "drop_pct": "%.2f" % float(cb["drop_pct"]), "tight": (" · bent tighter than %.0f mm" % float(cb["r_bend"])) if bool(cb.get("tight", false)) else ""}),
 			"aabb": bx.grow(g.x * MM * 0.5), "path": BattBuilder._path_m(path), "rad": (float(cb["od"]) * 0.5 + 4.0) * MM})
 	if not cg.is_empty():
 		var cab := MeshInstance3D.new()
@@ -139,7 +137,7 @@ func _build() -> void:
 				continue
 			_rj45(kg, at, blue)
 		parts.append({"id": str(c3["id"]), "kind": "comms",
-			"label": ("Comms to the inverter" if bool(c3.get("to_inverter", false)) else "Comms, pack %d to %d" % [int(c3["addr"]), int(c3["addr"]) + 1]),
+			"label": ("Comms to the inverter" if bool(c3.get("to_inverter", false)) else I18n.f("Comms, pack {addr} to {addr_2}", {"addr": "%d" % int(c3["addr"]), "addr_2": "%d" % (int(c3["addr"]) + 1)})),
 			"aabb": BattBuilder._path_aabb(cp)})
 	if not (d["comms"] as Array).is_empty():
 		var last: Dictionary = (d["packs"] as Array)[-1]
@@ -325,8 +323,7 @@ func _draw_bus(g: BattParts.Geo, d: Dictionary, parts: Array) -> void:
 			size = Vector3(absf(b.x - a.x) + w, w, tn)
 		var mid := (a + b) * 0.5
 		parts.append({"id": "bar_%s" % pole, "kind": "bus",
-			"label": "%s busbar %s%.0f × %.0f mm, carries %.0f A" % ["Positive" if pole == "pos" else "Negative",
-				("%d × " % nb) if nb > 1 else "", w, t, float(bars.get("amps", 0.0))],
+			"label": I18n.f("{pole} busbar {nb}{w} × {t} mm, carries {amps} A", {"pole": "Positive" if pole == "pos" else "Negative", "nb": ("%d × " % nb) if nb > 1 else "", "w": "%.0f" % w, "t": "%.0f" % t, "amps": "%.0f" % (float(bars.get("amps", 0.0)))}),
 			"aabb": AABB((mid - size * 0.5) * MM, size * MM)})
 
 
@@ -391,7 +388,7 @@ func _draw_fuses(g: BattParts.Geo, d: Dictionary, parts: Array) -> void:
 				BattParts.hex_nut(g, a + n * h, n, float(dims["stud"]), C_STEEL_HW)
 				bb = AABB(mid - Vector3.ONE * (pitch + 30.0) * 0.5, Vector3.ONE * (pitch + 30.0))
 		parts.append({"id": str(f["id"]), "kind": "fuse",
-			"label": "%s fuse %.0f A (string %d)" % [lab, float(f["amps"]), int(str(f["id"]).get_slice("_", 1)) + 1],
+			"label": I18n.f("{lab} fuse {amps} A (string {id})", {"lab": lab, "amps": "%.0f" % float(f["amps"]), "id": "%d" % (int(str(f["id"]).get_slice("_", 1)) + 1)}),
 			"aabb": AABB(bb.position * MM, bb.size * MM)})
 
 
@@ -417,7 +414,7 @@ func _draw_disconnect(g: BattParts.Geo, d: Dictionary, parts: Array) -> void:
 	BattParts.obox(g, b - n * H * 0.5, ax, n, side, Vector3(22.0, H, 30.0), C_BRASS, "metal")
 	var s := Vector3(L, H, 80.0)
 	parts.append({"id": "disconnect", "kind": "switch",
-		"label": "Battery disconnect switch (%.0f A)" % float(disc["amps"]),
+		"label": I18n.f("Battery disconnect switch ({amps} A)", {"amps": "%.0f" % float(disc["amps"])}),
 		"aabb": AABB((c - Vector3.ONE * L * 0.5) * MM, Vector3.ONE * L * MM)})
 
 

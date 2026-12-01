@@ -9,13 +9,13 @@ const BUNDLE_VERSION := 1
 
 static func load_from_path(path: String) -> Dictionary:
 	if path.is_empty() or not FileAccess.file_exists(path):
-		return {"ok": false, "error": "File not found: %s" % path}
+		return {"ok": false, "error": I18n.f("File not found: {path}", {"path": path})}
 	var f := FileAccess.open(path, FileAccess.READ)
 	if f == null:
-		return {"ok": false, "error": "Could not open: %s" % path}
+		return {"ok": false, "error": I18n.f("Could not open: {path}", {"path": path})}
 	var parsed: Variant = JSON.parse_string(f.get_as_text())
 	if not (parsed is Dictionary):
-		return {"ok": false, "error": "Invalid JSON in %s" % path}
+		return {"ok": false, "error": I18n.f("Invalid JSON in {path}", {"path": path})}
 	return validate(parsed as Dictionary)
 
 
@@ -31,7 +31,7 @@ static func validate(raw: Dictionary) -> Dictionary:
 	if export_type != EXPORT_TYPE:
 		# Allow unified project files that were saved with project slice only.
 		if export_type != "linkageLab.project" and export_type != "unified":
-			return {"ok": false, "error": "Not a LinkageLab game bundle (exportType=%s)" % export_type}
+			return {"ok": false, "error": I18n.f("Not a LinkageLab game bundle (exportType={export_type})", {"export_type": export_type})}
 	var version := int(raw.get("bundleVersion", 0))
 	if version > 0 and version != BUNDLE_VERSION:
 		push_warning("DesignBundle: bundleVersion %d differs from supported %d" % [version, BUNDLE_VERSION])

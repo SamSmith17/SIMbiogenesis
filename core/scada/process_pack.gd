@@ -132,7 +132,7 @@ static func clean(raw: Variant) -> Dictionary:
 	if not (d.get("items") is Array) or (d["items"] as Array).is_empty():
 		return {"ok": false, "why": "That process has no parts."}
 	if (d["items"] as Array).size() > MAX_ITEMS:
-		return {"ok": false, "why": "That process has more than %d parts." % MAX_ITEMS}
+		return {"ok": false, "why": I18n.f("That process has more than {max_items} parts.", {"max_items": "%d" % MAX_ITEMS})}
 	var p := empty(str(d.get("name", "Process")).strip_edges().substr(0, 60))
 	if str(p["name"]).is_empty():
 		p["name"] = "Process"
@@ -287,7 +287,7 @@ static func decode(text: String) -> Dictionary:
 	elif t.begins_with("{"):
 		json = t
 	else:
-		return {"ok": false, "why": "That is not a process share code (they start with %s)." % PREFIX}
+		return {"ok": false, "why": I18n.f("That is not a process share code (they start with {prefix}).", {"prefix": PREFIX})}
 	var parser := JSON.new()
 	if parser.parse(json) != OK:
 		return {"ok": false, "why": "That share code is damaged."}

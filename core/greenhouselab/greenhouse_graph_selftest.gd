@@ -10,7 +10,7 @@ extends SceneTree
 ## the inside climate (a bed takes the inside temperature); the roof fills the
 ## tank in rain; packed, nothing runs; a scrub back holds the state.
 
-const EXPECTED_CHECKS := 19
+const EXPECTED_CHECKS := 21
 const FlowEngine := preload("res://system_graph/resource_flow_engine.gd")
 
 var _n := 0
@@ -28,6 +28,7 @@ func _initialize() -> void:
 	_test_definition()
 	_test_engine()
 	_test_ports()
+	_test_cadence()
 	if _n != EXPECTED_CHECKS:
 		print("FAIL: ran %d checks, expected %d (a test function aborted?)" % [_n, EXPECTED_CHECKS])
 		_fails += 1
@@ -176,6 +177,34 @@ func _test_engine() -> void:
 	var f2 := float(model.get_item(food_id)["specs"]["level"])
 	_run(g, 1030.0, 2.0)
 	_ok(not e._gh_climate.has(cid), "a packed house runs no climate")
+
+
+## F-022 Phase 2: solved on a 15-minute grid instead of every 1-minute step,
+## the inside air stays within 1 °C of every-step and the heater the same.
+func _test_cadence() -> void:
+	var temps := []
+	var solves := []
+	for cad in [0.0, 0.25]:
+		var g := _build()
+		var e = g["engine"]
+		e.gh_cadence_h = cad
+		_set_weather(e, -6.0, 80.0, 0.0)
+		var n := 0
+		var last := -1.0
+		var h := 1000.0
+		var cid := str(g["cid"])
+		var worst := []
+		while h < 1012.0 - 1e-9:
+			h += 1.0 / 60.0
+			e.simulate_step_for_test(h, 1.0 / 60.0)
+			var lh := float(e._gh_last_h.get(cid, -1.0))
+			if lh != last:
+				n += 1
+				last = lh
+		temps.append(float(g["model"].get_item(cid)["specs"]["gh_t_air"]))
+		solves.append(n)
+	_ok(int(solves[1]) <= 50 and int(solves[0]) >= 700, "a 15-min cadence solves %d times in 12 h (every step: %d)" % [int(solves[1]), int(solves[0])])
+	_ok(absf(float(temps[0]) - float(temps[1])) < 1.0, "inside air %.2f vs %.2f °C every step" % [float(temps[1]), float(temps[0])])
 
 
 ## What is wired to its ports: a water store tops its tank up, its harvest

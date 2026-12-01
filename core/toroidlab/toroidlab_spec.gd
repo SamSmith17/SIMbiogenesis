@@ -315,5 +315,4 @@ static func describe(spec: Dictionary) -> String:
 	var t: Dictionary = s["torus"]
 	var m := measures(t)
 	var tube := ToroidLabMaterials.tube(str(s["tube"]["material"]))
-	return "%d-rib toroid Ø%s · %s" % [int(t["segments"]), fmt_m(float(m["outer_r_m"]) * 2.0),
-		str(tube["label"])]
+	return I18n.f("{segments}-rib toroid Ø{outer_r_m} · {label}", {"segments": "%d" % int(t["segments"]), "outer_r_m": fmt_m(float(m["outer_r_m"]) * 2.0), "label": str(tube["label"])})

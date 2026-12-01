@@ -94,7 +94,7 @@ func add_chore(label: String, chore_hours: float, opts: Dictionary = {}) -> Stri
 	var min_w := maxi(int(opts.get("min_workers", 1)), 1)
 	var rec := {
 		"id": "chore_%d" % _next_id,
-		"label": label if not label.is_empty() else "Chore %d" % _next_id,
+		"label": label if not label.is_empty() else I18n.f("Chore {next_id}", {"next_id": "%d" % _next_id}),
 		"target": opts.get("target", {}),
 		"space_type": str(opts.get("space_type", "")),
 		"chore_hours": maxf(chore_hours, 0.01),
@@ -601,7 +601,7 @@ func blocked_reason(chore: Dictionary, abs_hours: float, hour_of_day: float,
 	for dep_id in chore.get("depends_on", []):
 		var dep := find(str(dep_id))
 		if not dep.is_empty() and _is_due(dep, abs_hours):
-			return "waiting on %s" % str(dep.get("label", "an earlier step"))
+			return I18n.f("waiting on {label}", {"label": str(dep.get("label", "an earlier step"))})
 	# The anti-invisibility rule made visible: when nobody on site holds the
 	# required skill the chore stays OFFERED to everyone, and this is where the
 	# board says so instead of the work just quietly going worse.
@@ -611,13 +611,11 @@ func blocked_reason(chore: Dictionary, abs_hours: float, hour_of_day: float,
 		return "needs %s — nobody on site is qualified, so anyone may try" \
 			% NpcSkills.label(need_skill)
 	if roster_size > 0 and int(chore.get("min_workers", 1)) > roster_size:
-		return "needs a crew of %d — only %d people on site" % [
-			int(chore.get("min_workers", 1)), roster_size]
+		return I18n.f("needs a crew of {min_workers} — only {roster_size} people on site", {"min_workers": "%d" % (int(chore.get("min_workers", 1))), "roster_size": "%d" % roster_size})
 	if not bool(rules.get("night_shift", false)) \
 			and not window_open(chore, hour_of_day):
 		var w: Dictionary = chore.get("window", {})
-		return "outside its hours (%s–%s)" % [
-			clock_text(float(w.get("start_h", 0.0))), clock_text(float(w.get("end_h", 24.0)))]
+		return I18n.f("outside its hours ({start_h}–{end_h})", {"start_h": clock_text(float(w.get("start_h", 0.0))), "end_h": clock_text(float(w.get("end_h", 24.0)))})
 	if NpcWeatherGate.is_unsafe(weather, str(chore.get("exposure", "outdoor"))):
 		return "weather is too dangerous for %s work" \
 			% str(chore.get("exposure", "outdoor"))
@@ -625,11 +623,11 @@ func blocked_reason(chore: Dictionary, abs_hours: float, hour_of_day: float,
 	if not assigned.is_empty() and not _assign_expired(chore, abs_hours) \
 			and (chore.get("workers", []) as Array).is_empty():
 		var who := str(name_of.call(assigned)) if name_of.is_valid() else assigned
-		return "held for %s" % who
+		return I18n.f("held for {who}", {"who": who})
 	var workers := (chore.get("workers", []) as Array).size()
 	var min_w := int(chore.get("min_workers", 1))
 	if workers > 0 and workers < min_w:
-		return "waiting for a crew — %d of %d" % [workers, min_w]
+		return I18n.f("waiting for a crew — {workers} of {min_w}", {"workers": "%d" % workers, "min_w": "%d" % min_w})
 	return ""
 
 
@@ -673,7 +671,7 @@ static func repeat_text(chore: Dictionary) -> String:
 		"daily":
 			return "daily"
 		"every_n":
-			return "every %d d" % maxi(int(chore.get("repeat_days", 1)), 1)
+			return I18n.f("every {repeat_days} d", {"repeat_days": "%d" % (maxi(int(chore.get("repeat_days", 1)), 1))})
 		"weekly":
 			var dow: Array = chore.get("repeat_dow", []) as Array
 			if dow.is_empty():

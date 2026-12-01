@@ -123,6 +123,15 @@ func _do_run(validate_only: bool) -> int:
 	var days := clampf(float(_job.get("days", (design as Dictionary).get("days", 366.0))), 1.0, Guard.MAX_DAYS)
 	var step_min := clampf(float(_job.get("step_min", (design as Dictionary).get("step_min", 6.0))), 1.0, 60.0)
 	var people_mode := str(_job.get("people", "agents"))
+	# F-022: a sim detail tier ("full" | "engineer" | "sketch"); its step is a
+	# floor under step_min (Full asks for none: the run is exactly as before).
+	var fid_tier := SimFidelity.from_string(_job.get("fidelity", SimFidelity.FULL))
+	if fid_tier.begins_with(SimFidelity.CUSTOM + ":"):
+		fid_tier = SimFidelity.FULL
+	var fid := SimFidelity.stamp_for(fid_tier, {}, "simkit")
+	var fid_step_min := float(SimFidelity.preset(fid["levels"] as Dictionary, "simkit")["flow_step_h"]) * 60.0
+	if fid_step_min > step_min:   # never touch the value at Full (6/60*60 is not 6 in float64)
+		step_min = fid_step_min
 	PopTestPrefs.reset_defaults()
 	NpcDisplayPrefs.force_npcs_for_session(true)
 	# Extreme weather as the site's world has it (the launcher copies the
@@ -151,6 +160,10 @@ func _do_run(validate_only: bool) -> int:
 	if not bool(built.get("ok", false)):
 		return _fail("build errors", {"errors": built.get("errors", [])})
 	var model: GraphModel = sgv.get("model")
+	# The kernel's world runs at the job's tier (the greenhouse cadence and the
+	# people budget are read off the view's tier).
+	if sgv.has_method("set_sim_fidelity"):
+		sgv.call("set_sim_fidelity", fid_tier)
 	# Let the view's deferred work after a whole-graph change run now (it
 	# remakes the load proxies; a proxy made after a rule fired starts OFF),
 	# as the frames between a build and a run do in a played world.
@@ -220,6 +233,7 @@ func _do_run(validate_only: bool) -> int:
 	var meta := {"run_id": str(_job.get("run_id", "")), "people_mode": people_mode, "hazards": hazards,
 		"labour": "free" if bool((design as Dictionary).get("infinite_labor", false)) else "crew",
 		"step_min": step_min, "wall_s": (Time.get_ticks_msec() - _t0) / 1000.0,
+		"tier": str(fid["tier"]), "tier_rank": str(fid["rank"]),
 		"site_id": str(site.get("id", "")), "pv_kwp": float(y.solar.get("PEAK_CAPACITY_KW")) \
 			if y.solar != null else 0.0}
 	var summary := Compact.summary(y, design, res, built.get("ids", {}), meta)

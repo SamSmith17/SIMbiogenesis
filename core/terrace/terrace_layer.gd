@@ -112,7 +112,7 @@ func add(poly: PackedVector2Array, settings: Dictionary = {}) -> Dictionary:
 		r[k] = settings[k]
 	r["id"] = "tf_%d" % _next
 	if str(settings.get("name", "")).is_empty():
-		r["name"] = "Terraces %d" % _next
+		r["name"] = I18n.f("Terraces {next}", {"next": "%d" % _next})
 	r["seed"] = _next
 	_next += 1
 	r["poly"] = TerraceField.poly_to_array(poly)

@@ -596,6 +596,12 @@ func _refresh_face() -> void:
 	_face.call("set_state", str(fp.get("state", "")), fp.get("state_color", UITheme.C_TEXT))
 
 
+## What the faceplate of a node shows ({} = it has none). Public so the
+## arena station can open the same card without switching to this lens.
+func faceplate_dict(id: String) -> Dictionary:
+	return _faceplate_for(id)
+
+
 ## What the faceplate of a node shows ({} = it has none). A node drawn
 ## from its model also gets the picture's view to switch.
 func _faceplate_for(id: String) -> Dictionary:
@@ -656,7 +662,7 @@ func _faceplate_base(id: String) -> Dictionary:
 		return {"id": id, "title": str(bs.get("name", "Breaker")), "subtitle": "Fuse" if fuse else "Breaker",
 			"state": BreakerTrip.state_words(bs),
 			"state_color": MimicSymbols.WARN if tripped else (MimicSymbols.OPEN if closed else MimicSymbols.CLOSED),
-			"lines": [["Rated", "%s A at %d V" % [UiText.num(BreakerTrip.rating_a(bs), "", 2), int(BreakerTrip.volts(bs))]],
+			"lines": [["Rated", I18n.f("{bs} A at {bs_2} V", {"bs": UiText.num(BreakerTrip.rating_a(bs), "", 2), "bs_2": "%d" % (int(BreakerTrip.volts(bs)))})],
 				["Carries now", "%s A" % UiText.num(float(bs.get("live_amps", 0.0)), "", 2)]],
 			"buttons": btns}
 	var specs: Dictionary = it.get("specs", {}) as Dictionary
@@ -667,7 +673,7 @@ func _faceplate_base(id: String) -> Dictionary:
 		var out_open := bool(specs.get("output_valve_open", true))
 		var lvl := clampf(float(specs.get("level", 0.0)), 0.0, 1.0)
 		return {"id": id, "title": nm, "subtitle": "tank.%s.level" % id,
-			"state": "%d %% full" % int(round(lvl * 100.0)), "state_color": UITheme.C_TEXT,
+			"state": I18n.f("{lvl} % full", {"lvl": "%d" % (int(round(lvl * 100.0)))}), "state_color": UITheme.C_TEXT,
 			"lines": [["Way in", "open" if in_open else "shut"], ["Way out", "open" if out_open else "shut"]],
 			"buttons": [
 				{"id": "inlet", "text": "Shut the way in" if in_open else "Open the way in",
@@ -777,7 +783,7 @@ const TOOL_BUTTONS := [
 	["check", "Check valve", "arrow-right-to-line", "A one-way valve. Click a pipe to put it in the line."],
 	["pump", "Pump", "fan", "A pump (needs AC power). Click a pipe to put it in the line."],
 	["pipe", "Pipe", "spline", "Draw a pipe: press on what feeds it, drag to what it feeds, let go."],
-	["breaker", "Breaker", "zap-off", "A 15 A breaker. Click an AC wire to put it in the line."],
+	["breaker", "Breaker", "zap-off", "A 15 A breaker. Click a power wire (AC, or a DC + or −) to put it in the line."],
 	["wire", "Wire", "zap", "Draw an AC wire: press on the supply (an inverter, a panel, a breaker), drag to the load."],
 	["cable", "Cable", "network", "Draw a network cable between two network devices (Wi-Fi from an access point to a board)."],
 ]
@@ -842,7 +848,7 @@ func _build_palette() -> void:
 	_icon_opt.focus_mode = Control.FOCUS_NONE
 	_icon_opt.tooltip_text = "Draw machines and devices as pictures of their 3D models, seen from this side (or as plain boxes)."
 	for v in MimicIcons.VIEWS + [MimicIcons.VIEW_BOXES]:
-		_icon_opt.add_item("Pictures: %s" % str(MimicIcons.LABELS[v]) if v != MimicIcons.VIEW_BOXES else "Boxes only")
+		_icon_opt.add_item(I18n.f("Pictures: {labels}", {"labels": str(MimicIcons.LABELS[v])}) if v != MimicIcons.VIEW_BOXES else "Boxes only")
 		_icon_opt.set_item_metadata(_icon_opt.item_count - 1, v)
 	UITheme.style_button(_icon_opt)
 	_icon_opt.item_selected.connect(func(i: int) -> void: set_icon_view(str(_icon_opt.get_item_metadata(i))))
@@ -1075,7 +1081,7 @@ func set_tool(id: String) -> void:
 	elif id == "breaker":
 		hint = "Click an AC wire to put the breaker in it"
 	elif not id.is_empty():
-		hint = "Click a pipe to put the %s in it, or open space" % str(ProcessEdit.TOOL_WORDS.get(id, id))
+		hint = I18n.f("Click a pipe to put the {id} in it, or open space", {"id": str(ProcessEdit.TOOL_WORDS.get(id, id))})
 	# A tool needs its lines on screen.
 	var need := ""
 	if id in ["wire", "breaker"]:
@@ -1124,7 +1130,7 @@ func _on_place(at: Vector2, pipe: Dictionary) -> void:
 	if t == "breaker":
 		if pipe.is_empty() or str(pipe.get("style", "")) != MimicGraphSource.LAYER_POWER:
 			if _view != null and _view.has_method("_show_toast"):
-				_view.call("_show_toast", "A breaker goes in an AC wire: click one of the power lines.", 3.5)
+				_view.call("_show_toast", "A breaker goes in a power wire: click one of the power lines.", 3.5)
 			return
 		var rb := _edit(func(m: Object) -> Dictionary: return ProcessEdit.split_power(m as GraphModel, str(pipe["id"])))
 		if bool(rb.get("ok", false)):
@@ -1365,7 +1371,7 @@ func _logic_faceplate(face_id: String, block_id: String) -> Dictionary:
 			series.append({"values": hub.call("trend", pv_tag), "color": Color(0.35, 0.78, 0.98)})
 		if kind == "pid":
 			series.append({"values": hub.call("trend", "logic.%s.out" % block_id), "color": MimicSymbols.WARN, "lo": 0.0, "hi": 100.0})
-		trend = {"label": "Last 2 h: reading (blue)%s" % (", output (amber)" if kind == "pid" else ""), "series": series}
+		trend = {"label": I18n.f("Last 2 h: reading (blue){kind}", {"kind": (", output (amber)" if kind == "pid" else "")}), "series": series}
 	return {"id": face_id, "title": str(b.get("name", block_id)), "subtitle": "logic.%s" % block_id, "trend": trend,
 		"state": str(s.get("text", "")),
 		"state_color": MimicSymbols.WARN if str(s.get("level", "")) == "warn" else MimicSymbols.OPEN,
@@ -1564,7 +1570,7 @@ func _refresh_alarm_bar(hub: Node) -> void:
 	# next, sets the offsets for both).
 	_armed_sig = ""
 	if _alarms_btn != null:
-		_alarms_btn.text = "Alarms" if n == 0 else "Alarms (%d)" % n
+		_alarms_btn.text = "Alarms" if n == 0 else I18n.f("Alarms ({value})", {"value": "%d" % n})
 	if n == 0:
 		return
 	var col: Color = ALARM_COLORS.get(str(sm.get("worst", "medium")), UITheme.C_WARN)
@@ -1672,7 +1678,7 @@ func add_screen(screen_name: String = "", picture: bool = false) -> String:
 		return ""
 	var sd := _sdata(_scope())
 	if (sd["screens"] as Array).size() >= MimicWidgets.MAX_SCREENS:
-		_toast("A process can have %d screens at most." % MimicWidgets.MAX_SCREENS)
+		_toast(I18n.f("A process can have {max_screens} screens at most.", {"max_screens": "%d" % MimicWidgets.MAX_SCREENS}))
 		return ""
 	var id := MimicWidgets.new_screen_id(sd)
 	(sd["screens"] as Array).append({"id": id, "name": screen_name if not screen_name.is_empty() else "Screen %d" % ((sd["screens"] as Array).size() + 1),
@@ -1734,7 +1740,7 @@ func add_widget(kind: String, at: Vector2) -> String:
 	for s in sd["screens"]:
 		n += (s["widgets"] as Array).size()
 	if n >= MimicWidgets.MAX_WIDGETS:
-		_toast("That is the most widgets a process can hold (%d)." % MimicWidgets.MAX_WIDGETS)
+		_toast(I18n.f("That is the most widgets a process can hold ({max_widgets}).", {"max_widgets": "%d" % MimicWidgets.MAX_WIDGETS}))
 		return ""
 	var id := MimicWidgets.new_widget_id(sd)
 	var w := MimicWidgets.make(id, kind, at)
@@ -1923,8 +1929,7 @@ func _widget_faceplate(id: String) -> Dictionary:
 	if kind in MimicWidgets.NEEDS_TAG:
 		lines.append(["Tag", tag if not tag.is_empty() else "none yet"])
 		if kind in ["gauge", "bar", "slider", "trend"] and not tag.is_empty():
-			lines.append(["Scale", "%s to %s%s" % [MimicWidgets.fmt(float(st.get("lo", 0.0))), MimicWidgets.fmt(float(st.get("hi", 100.0))),
-				"" if float(w["hi"]) > float(w["lo"]) else " (automatic)"]])
+			lines.append(["Scale", I18n.f("{lo} to {hi}{lo_2}", {"lo": MimicWidgets.fmt(float(st.get("lo", 0.0))), "hi": MimicWidgets.fmt(float(st.get("hi", 100.0))), "lo_2": "" if float(w["hi"]) > float(w["lo"]) else " (automatic)"})])
 		if not tag.is_empty() and hub != null and hub.has_method("trend"):
 			trend = {"label": "Last 2 h", "series": [{"values": hub.call("trend", tag), "color": Color(0.35, 0.78, 0.98)}]}
 	var editing := not _operator and (_widget_edit or (kind in MimicWidgets.NEEDS_TAG and tag.is_empty()) or (kind == "nav" and str(w["screen"]).is_empty()))
@@ -1942,7 +1947,7 @@ func _widget_faceplate(id: String) -> Dictionary:
 				_ask("Its name (empty = the tag's own)", str(w["label"]), func(t: String) -> void: set_widget(wid, {"label": t}))})
 		if kind in ["gauge", "bar", "slider", "trend"]:
 			btns.append({"id": "w_range", "text": "Scale…", "tip": "The ends of its scale, as \"0 to 100\". Empty = automatic.", "on_press": func() -> void:
-				_ask("Scale, as \"0 to 100\" (empty = automatic)", ("%s to %s" % [MimicWidgets.fmt(float(w["lo"])), MimicWidgets.fmt(float(w["hi"]))]) if float(w["hi"]) > float(w["lo"]) else "",
+				_ask("Scale, as \"0 to 100\" (empty = automatic)", (I18n.f("{lo} to {hi}", {"lo": MimicWidgets.fmt(float(w["lo"])), "hi": MimicWidgets.fmt(float(w["hi"]))})) if float(w["hi"]) > float(w["lo"]) else "",
 					func(t: String) -> void: set_widget(wid, parse_range(t)))})
 		btns.append({"id": "w_smaller", "text": "Smaller", "on_press": func() -> void:
 			set_widget(wid, {"w": float(w["w"]) / 1.2, "h": float(w["h"]) / 1.2})})

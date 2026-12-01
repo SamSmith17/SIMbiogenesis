@@ -135,7 +135,7 @@ static func build(corners_2d: Array, cfg: Dictionary = {}) -> Dictionary:
 		var rb := func(p: Vector2) -> Vector2: return Vector2(LinkageSheetNesting.rnd(p.x - base.x), LinkageSheetNesting.rnd(p.y - base.y))
 		panels.append({
 			"index": i,
-			"label": "Panel %d of %d" % [i + 1, panel_count] if panel_count > 1 else "Panel",
+			"label": I18n.f("Panel {value} of {panel_count}", {"value": "%d" % (i + 1), "panel_count": "%d" % panel_count}) if panel_count > 1 else "Panel",
 			"cut_2d": cut.map(rb), "finished_2d": piece.map(rb), "grommets": grommets.map(rb),
 			"seam_edges": seam_edges, "hem_edges": hem_edges,
 			"bbox_w": LinkageSheetNesting.rnd(float(cb["w"])), "bbox_h": LinkageSheetNesting.rnd(float(cb["h"])),

@@ -9,6 +9,8 @@ var _linker: Node = null
 
 func _init() -> void:
 	id = "home_assistant"
+	added = "2026-10-22"
+	keep_ui = PackedStringArray(["timeline"])
 	title = "Home Assistant live links"
 	chapter = "Systems"
 	summary = "Connect your Home Assistant and link any sensor to any value the simulation tracks."

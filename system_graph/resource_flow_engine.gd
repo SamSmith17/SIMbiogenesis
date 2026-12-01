@@ -152,6 +152,20 @@ var _gh_state: Dictionary = {}
 var _gh_models: Dictionary = {}
 var _gh_climate: Dictionary = {}
 var _gh_last_h: Dictionary = {}
+## F-022 Phase 2 (plans/SIM_FIDELITY_PLAN.md). Set by SystemGraphView from
+## the world's sim detail tier; 0 = Full = exactly as before tiers.
+## live_min_step_h: the live tick steps the resources only on this grid
+## (absolute hours); between grid instants tanks HOLD their last value (D5).
+var live_min_step_h := 0.0
+## gh_cadence_h: a greenhouse's climate is solved only when this grid is
+## crossed (live and offline alike); its outputs hold between solves and the
+## next solve's dt covers the gap.
+var gh_cadence_h := 0.0
+## People demand set by the ticks between coarse live steps, time-weighted,
+## so a step bills the mean, not the last tick's (as SimBakeStepper does).
+var _live_dem_acc: Dictionary = {}
+var _live_dem_h := 0.0
+var _live_dem_t := -1.0
 
 ## Terraced fields (a plant with specs.terrace_id, TerraceField): per node the
 ## water in each paddy (L, highest first), the crop standing in the field
@@ -426,14 +440,112 @@ func ensure_item_ledger(iid: String) -> StoreItemLedger:
 	var led := StoreItemLedger.new()
 	if not _ledger_loaded.has(iid) and specs.get("item_ledger") is Dictionary:
 		led.load_persisted(specs["item_ledger"])
+	elif not _ledger_loaded.has(iid) and specs.get("manifest") is Dictionary \
+			and str(specs.get("resource_kind", "")) == "packaged_food":
+		# A packaged store placed with a default STAPLES manifest (Phase 9):
+		# its kg ARE that basket, scaled to the store's current fill, seeded
+		# as the ledger's timeless BASELINE (scrub-safe by construction).
+		_seed_ledger_from_manifest(led, specs)
 	_ledger_loaded[iid] = true
 	_item_ledgers[iid] = led
 	return led
 
 
+## Seed a fresh ledger's baseline from the specs' manifest ({product_id:
+## count} RATIOS), scaled so the basket's gross kg matches the tank's kg.
+func _seed_ledger_from_manifest(led: StoreItemLedger, specs: Dictionary) -> void:
+	var manifest: Dictionary = specs.get("manifest", {})
+	var basket_kg := 0.0
+	var unit: Dictionary = {}
+	for pid in manifest:
+		var p := FoodProducts.product(str(pid))
+		if p.is_empty():
+			continue
+		unit[str(pid)] = FoodProducts.gross_g(p) / 1000.0
+		basket_kg += float(unit[str(pid)]) * float(int(manifest[pid]))
+	var tank_kg := clampf(float(specs.get("level", 0.0)), 0.0, 1.0) \
+		* maxf(float(specs.get("capacity_qty", 0.0)), 0.0)
+	if basket_kg <= 1e-6 or tank_kg <= 1e-6:
+		return
+	var m := tank_kg / basket_kg
+	var counts: Dictionary = {}
+	var kg := 0.0
+	for pid in unit:
+		var n := int(round(float(int(manifest[pid])) * m))
+		if n > 0:
+			counts[pid] = n
+			kg += float(unit[pid]) * float(n)
+	if not counts.is_empty():
+		led.set_baseline(0.0, counts, kg)
+
+
 ## Read-only: null when the store has never carried items.
 func item_ledger(iid: String) -> StoreItemLedger:
 	return _item_ledgers.get(iid) as StoreItemLedger
+
+
+## After tanks integrate: a ledgered store drained by an ordinary machine
+## (the can crusher pulling kg out of the cans bin through net_rates) loses
+## whole ITEMS too, oldest first, so the counts — and the 3D pile — follow
+## the kg down. The unpack records its own stores' events; this covers every
+## OTHER consumer, which knows nothing of items. A tank holding MORE kg than
+## the ledger (a legacy bulk wire pouring in) is left alone: items are never
+## invented. Scrub-safe: the removals are ordinary events at this step's
+## time, truncated and replayed like everything else.
+func _reconcile_item_ledgers(abs_h: float) -> void:
+	for iid in _item_ledgers:
+		var led := _item_ledgers[iid] as StoreItemLedger
+		if led == null:
+			continue
+		var counts := led.counts_at(abs_h)
+		if counts.is_empty():
+			continue
+		var item := _model.get_item(str(iid))
+		if item.is_empty():
+			continue
+		var specs: Dictionary = item.get("specs", {})
+		if ResourceKinds.normalize_kind(str(specs.get("resource_kind", ""))) == "food":
+			continue  # the pantry's ledger is kcal mix events; its items are kg-only
+		var tl: ResourceTimeline = _timelines.get(str(iid)) as ResourceTimeline
+		if tl == null:
+			continue
+		var tank_kg := maxf(tl.level_at(abs_h), 0.0) * _effective_capacity_qty(specs)
+		var deficit := led.kg_at(abs_h) - tank_kg
+		if deficit <= 1e-6:
+			continue
+		var min_unit := INF
+		var changed := false
+		for aid in counts:  # oldest first (insertion order)
+			var unit_kg := maxf(_ledger_unit_kg(str(aid)), 1e-6)
+			min_unit = minf(min_unit, unit_kg)
+			var n := mini(int(counts[aid]), int(floor(deficit / unit_kg + 1e-9)))
+			if n <= 0:
+				continue
+			led.record(abs_h, str(aid), -n, -unit_kg * float(n))
+			deficit -= unit_kg * float(n)
+			changed = true
+		# A near-empty tank shows an empty bin (the <5 % off-rule must not
+		# leave three stray cans drawn on a drained pile).
+		if tank_kg < min_unit * 0.5 and min_unit < INF:
+			for aid2 in led.counts_at(abs_h):
+				var left := int(led.counts_at(abs_h)[aid2])
+				if left > 0:
+					led.record(abs_h, str(aid2), -left,
+							-maxf(_ledger_unit_kg(str(aid2)), 1e-6) * float(left))
+					changed = true
+		if changed:
+			_stamp_ledger_specs(str(iid), abs_h)
+
+
+## One item's gross mass by its ledger id: a packaging archetype (waste
+## bins), else a catalog product (packaged stores), else a kilogram.
+func _ledger_unit_kg(id: String) -> float:
+	if PackagingArchetypes.known(id):
+		return PackagingArchetypes.mass_g(id) / 1000.0
+	var p := FoodProducts.product(id)
+	if not p.is_empty():
+		return FoodProducts.gross_g(p) / 1000.0
+	return 1.0
 
 
 ## A delivery / shopping order lands `manifest` ({product_id: count}) in a
@@ -727,6 +839,21 @@ func tick(delta: float) -> void:
 	if abs_hours < 0.0:
 		return
 
+	# F-022: a coarse live tier steps only on its grid. Between grid instants
+	# nothing moves (tanks hold, wire flows keep their last values); the
+	# people's demand of every tick is folded into the next step's mean.
+	var coarse := live_min_step_h > 0.0 and _last_abs_hours >= 0.0 \
+			and abs_hours >= _last_abs_hours - 1e-6
+	if coarse:
+		_live_demand_accumulate(abs_hours)
+		var target := SimFidelity.grid_point(abs_hours, live_min_step_h)
+		if target <= _last_abs_hours + 1e-9:
+			return
+		abs_hours = target
+	elif live_min_step_h <= 0.0 and not _live_dem_acc.is_empty():
+		_live_dem_acc.clear()
+		_live_dem_h = 0.0
+
 	_conn_flow.clear()
 	if _model != null:
 		for conn: Dictionary in _model.connections:
@@ -745,8 +872,14 @@ func tick(delta: float) -> void:
 		_refresh_hydro_telemetry_readonly()
 	else:
 		if dt_hours > 0.0:
+			var last_dem: Dictionary = {}
+			if coarse:
+				last_dem = _live_demand_apply_mean()
 			_simulate_step(abs_hours, dt_hours)
 			_ledger_step(dt_hours)
+			if coarse:
+				for iid in last_dem:
+					_habitat_demand[iid] = last_dem[iid]
 		else:
 			_read_all_tanks_at(abs_hours)
 			# Clock frozen (Elev noon-lock / pause) — Test Inflow still fills
@@ -776,6 +909,48 @@ func step_at(abs_hours: float, dt_hours: float) -> void:
 	else:
 		_read_all_tanks_at(abs_hours)
 	_last_abs_hours = abs_hours
+
+
+## Time-weight the people's demand set since the last call (F-022 live).
+func _live_demand_accumulate(abs_hours: float) -> void:
+	if _live_dem_t < 0.0 or abs_hours < _live_dem_t:
+		_live_dem_t = abs_hours
+		return
+	var w := abs_hours - _live_dem_t
+	_live_dem_t = abs_hours
+	if w <= 0.0 or _habitat_demand.is_empty():
+		return
+	_live_dem_h += w
+	for iid in _habitat_demand:
+		var rates: Variant = _habitat_demand[iid]
+		if not (rates is Dictionary):
+			continue
+		var a: Dictionary = _live_dem_acc.get(iid, {})
+		for k in rates:
+			var v: Variant = (rates as Dictionary)[k]
+			if v is float or v is int:
+				a[k] = float(a.get(k, 0.0)) + float(v) * w
+		_live_dem_acc[iid] = a
+
+
+## Put the time-weighted mean demand in place for one coarse step; returns
+## the latest values so the caller can put them back after the step.
+func _live_demand_apply_mean() -> Dictionary:
+	var last := {}
+	if _live_dem_h > 1e-9:
+		for iid in _live_dem_acc:
+			var cur: Variant = _habitat_demand.get(iid, null)
+			if not (cur is Dictionary):
+				continue
+			last[iid] = cur
+			var mean := (cur as Dictionary).duplicate()
+			var a: Dictionary = _live_dem_acc[iid]
+			for k in a:
+				mean[k] = float(a[k]) / _live_dem_h
+			_habitat_demand[iid] = mean
+	_live_dem_acc.clear()
+	_live_dem_h = 0.0
+	return last
 
 
 func _get_abs_hours() -> float:
@@ -1090,6 +1265,8 @@ func _simulate_step(abs_hours: float, dt_hours: float) -> void:
 		_apply_tank_sample(item, sample, tl, abs_hours)
 		if not mixed.is_empty():
 			_store_make_up(iid, mixed, abs_hours)
+
+	_reconcile_item_ledgers(abs_hours)
 
 
 ## Rain / Sunlight / Wind PBI: environment-driven telemetry + optional wire viz.
@@ -1628,6 +1805,9 @@ func _process_greenhouse(item: Dictionary, dt_hours: float, abs_hours: float) ->
 	if not _gh_state.has(cid) or last < 0.0 or abs_hours - last > 6.0:
 		_gh_state[cid] = GreenhouseClimate.initial_state(m, t_out, rh_out, doy)
 	elif abs_hours < last - 1e-4:
+		return
+	elif gh_cadence_h > 0.0 and not SimFidelity.flow_due(abs_hours, last, gh_cadence_h):
+		# F-022: solved on its own grid; the climate and loads hold until then.
 		return
 	var dt := clampf(abs_hours - last, 0.0, 6.0) if last >= 0.0 else dt_hours
 	_gh_last_h[cid] = abs_hours
@@ -3884,7 +4064,10 @@ func _process_unpack(item: Dictionary, specs: Dictionary, net_rates: Dictionary,
 	var food_kcal_wsum := 0.0
 	var processed := 0.0
 	if item_mode:
-		taken = led.take_fifo(abs_h, budget, func(id: String) -> float:
+		# MIXED, not FIFO: a shelf is drawn a bit of everything in its own
+		# ratios (take_fifo would drain product by product — the v12 kernel
+		# year unpacked 700 kg of pasta before a single glass jar).
+		taken = led.take_mixed(abs_h, budget, func(id: String) -> float:
 			var p := FoodProducts.product(id)
 			return FoodProducts.gross_g(p) / 1000.0 if not p.is_empty() else 1.0)
 		for e: Dictionary in taken:

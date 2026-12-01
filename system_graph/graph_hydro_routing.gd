@@ -126,7 +126,7 @@ func create_penstock_intake_at(world_pos: Vector3, turbine_id: String,
 		isp["water_feature_bind"] = wf_id
 		isp["water_feature_name"] = wf_name
 		if not wf_name.is_empty():
-			isp["name"] = "Stream Intake: %s" % wf_name
+			isp["name"] = I18n.f("Stream Intake: {wf_name}", {"wf_name": wf_name})
 		model.update_item(item_id, {"specs": isp})
 	PlacedPropService.update_prop_record(main, prop_id,
 			{"graph_item_id": item_id}, false)
@@ -159,7 +159,7 @@ func create_penstock_intake_at(world_pos: Vector3, turbine_id: String,
 	if wf_id.is_empty():
 		view._show_toast("Stream Intake placed — penstock routed to the turbine")
 	else:
-		view._show_toast("Penstock tapped from %s" % (wf_name if not wf_name.is_empty() else "the stream"))
+		view._show_toast(I18n.f("Penstock tapped from {is_empty}", {"is_empty": (wf_name if not wf_name.is_empty() else "the stream")}))
 	return conn_id
 
 
@@ -407,7 +407,7 @@ func _route_penstock_from_pond(turbine_id: String, tank_id: String, handle: Stri
 	})
 	reveal_penstock_conduit(conn_id)
 	view._schedule_graph_autosave()
-	view._show_toast("Penstock routed from %s" % str((tank.get("specs", {}) as Dictionary).get("name", "the pond")))
+	view._show_toast(I18n.f("Penstock routed from {name}", {"name": str((tank.get("specs", {}) as Dictionary).get("name", "the pond"))}))
 	return conn_id
 
 
@@ -478,15 +478,15 @@ func hydro_source_summary(turbine_id: String) -> Dictionary:
 		var wf := str(isp.get("water_feature_name", ""))
 		if not str(isp.get("water_feature_bind", isp.get("water_feature_id", ""))).is_empty():
 			return {"kind": "stream", "label": wf if not wf.is_empty() else "Stream",
-				"detail": ("%.2f L/s at the intake" % q) if not is_nan(q) else "measuring…"}
+				"detail": (I18n.f("{q} L/s at the intake", {"q": "%.2f" % q})) if not is_nan(q) else "measuring…"}
 		return {"kind": "spring", "label": str(isp.get("name", "Spring intake")),
-			"detail": ("%.2f L/s (base %.2f + rain)" % [q, float(isp.get("base_flow_lps", 0.0))]) if not is_nan(q) else ""}
+			"detail": (I18n.f("{q} L/s (base {base_flow_lps} + rain)", {"q": "%.2f" % q, "base_flow_lps": "%.2f" % (float(isp.get("base_flow_lps", 0.0)))})) if not is_nan(q) else ""}
 	var pond: Dictionary = view.resolve_siphon_pond(turbine_id)
 	if not pond.is_empty():
 		var ps: Dictionary = pond.get("specs", {}) as Dictionary
 		var lvl := float(ps.get("level_m", NAN))
 		return {"kind": "pond", "label": str(ps.get("name", "Pond")),
-			"detail": ("level %.2f m" % lvl) if not is_nan(lvl) else "stored water"}
+			"detail": (I18n.f("level {lvl} m", {"lvl": "%.2f" % lvl})) if not is_nan(lvl) else "stored water"}
 	return {"kind": "none", "label": "No source", "detail": "drag the intake uphill, tap a stream, or bind a pond"}
 
 

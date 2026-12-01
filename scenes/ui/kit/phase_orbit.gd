@@ -128,7 +128,7 @@ func _draw() -> void:
 	draw_set_transform(Vector2.ZERO)
 	var n := mini(xs.size(), ys.size())
 	if n < 2:
-		draw_string(font, r.position + Vector2(8, 20), "Not enough hours recorded yet.",
+		draw_string(font, r.position + Vector2(8, 20), I18n.t("Not enough hours recorded yet."),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, UITheme.FONT_SM, UITheme.C_TEXT_M)
 		return
 	var col: Color = opts.get("color", UITheme.C_PRIMARY)
@@ -176,5 +176,5 @@ func _draw() -> void:
 		var by := clampf(hp.y - 28.0, 0.0, size.y - 20.0)
 		draw_rect(Rect2(bx, by, tw, 20.0), Color(UITheme.C_BG, 0.94))
 		draw_rect(Rect2(bx, by, tw, 20.0), UITheme.C_BORDER, false, 1.0)
-		draw_string(font, Vector2(bx + 6.0, by + 14.0), txt, HORIZONTAL_ALIGNMENT_LEFT, -1,
+		draw_string(font, Vector2(bx + 6.0, by + 14.0), I18n.t(txt), HORIZONTAL_ALIGNMENT_LEFT, -1,
 			UITheme.FONT_SM, UITheme.C_TEXT)

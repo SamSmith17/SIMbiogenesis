@@ -31,7 +31,7 @@ static func parse_file(path: String) -> Dictionary:
 	if ext == "kmz":
 		var zr := ZIPReader.new()
 		if zr.open(path) != OK:
-			return _fail("Could not open KMZ: %s" % path)
+			return _fail(I18n.f("Could not open KMZ: {path}", {"path": path}))
 		var entry := ""
 		for f in zr.get_files():
 			if f.to_lower() == "doc.kml":
@@ -47,7 +47,7 @@ static func parse_file(path: String) -> Dictionary:
 	else:
 		var f := FileAccess.open(path, FileAccess.READ)
 		if f == null:
-			return _fail("Could not read %s" % path)
+			return _fail(I18n.f("Could not read {path}", {"path": path}))
 		text = f.get_as_text()
 		f.close()
 	var out := parse_text(text)
@@ -161,7 +161,7 @@ static func parse_text(text: String) -> Dictionary:
 					if in_pm and not cur_geom.is_empty() and not in_inner:
 						var coords := parse_coordinates(buf)
 						if coords.is_empty():
-							warnings.append("Placemark '%s': empty coordinates" % str(cur_pm.get("name", "")))
+							warnings.append(I18n.f("Placemark '{name}': empty coordinates", {"name": str(cur_pm.get("name", ""))}))
 						else:
 							(cur_pm["geoms"] as Array).append({"kind": cur_geom, "coords": coords})
 				"color":
@@ -211,7 +211,7 @@ static func parse_text(text: String) -> Dictionary:
 	for pm in raw_placemarks:
 		var geoms: Array = pm.get("geoms", [])
 		if geoms.is_empty():
-			warnings.append("Placemark '%s' has no geometry (skipped)" % str(pm.get("name", "")))
+			warnings.append(I18n.f("Placemark '{name}' has no geometry (skipped)", {"name": str(pm.get("name", ""))}))
 			continue
 		for gi in geoms.size():
 			var g: Dictionary = geoms[gi]
@@ -223,7 +223,7 @@ static func parse_text(text: String) -> Dictionary:
 			if kind == KIND_POINT and coords.size() > 1:
 				coords = [coords[0]]
 			if (kind != KIND_POINT and coords.size() < 2) or (kind == KIND_POLYGON and coords.size() < 3):
-				warnings.append("Placemark '%s': too few points for a %s" % [str(pm.get("name", "")), kind])
+				warnings.append(I18n.f("Placemark '{name}': too few points for a {kind}", {"name": str(pm.get("name", "")), "kind": kind}))
 				continue
 			var nm := str(pm.get("name", ""))
 			if gi > 0:

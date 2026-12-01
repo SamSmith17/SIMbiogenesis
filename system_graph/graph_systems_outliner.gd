@@ -244,8 +244,8 @@ func _row(parent: TreeItem, d: Dictionary, collapsed: bool = true) -> TreeItem:
 	var ti := _tree.create_item(parent)
 	ti.set_text(0, "%s  %s" % [_icon_of(d), _name_of(d)])
 	ti.set_metadata(0, str(d.get("id", "")))
-	ti.set_tooltip_text(0, "%s — click to go to it, double-click to open it" % _name_of(d)
-		if str(d.get("type", "")) == "compound" else "%s — click to go to it" % _name_of(d))
+	ti.set_tooltip_text(0, I18n.f("{d} — click to go to it, double-click to open it", {"d": _name_of(d)})
+		if str(d.get("type", "")) == "compound" else I18n.f("{d} — click to go to it", {"d": _name_of(d)}))
 	ti.collapsed = collapsed
 	if GraphSystems.is_power_island(d):
 		_status_rows[str(d.get("id", ""))] = ti
@@ -387,7 +387,7 @@ func _build_results(model: GraphModel, root: TreeItem, q: String) -> void:
 		var ti := _row(root, d)
 		var where := str(h[1])
 		if not where.is_empty():
-			ti.set_text(0, "%s  %s  — in %s" % [_icon_of(d), _name_of(d), where])
+			ti.set_text(0, I18n.f("{d}  {d_2}  — in {where}", {"d": _icon_of(d), "d_2": _name_of(d), "where": where}))
 
 
 ## A system's status: the Festival board's verdict when the view has one

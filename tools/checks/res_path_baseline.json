@@ -6,6 +6,7 @@
  "path",
  "scad_library/gizmo.scad",
  "tools/fixes/my_fix.gd",
+ "tools/food/cache",
  "uisp/uisp_connection_ui.gd",
  "uisp/uisp_device.gd",
  "uisp/uisp_network_visualizer.gd",

@@ -274,7 +274,7 @@ static func compute(beams: Array, p: LinkageParams, coverings_top_y: float = NAN
 		shapes.append({
 			"type": "covering", "kind": "shade", "band": "roof", "cover_type": "shade",
 			"span_index": i, "module_index": int(e["module_index"]),
-			"label": "Shade tarp %d · Module %d" % [i + 1, int(e["module_index"]) + 1],
+			"label": I18n.f("Shade tarp {value} · Module {module_index}", {"value": "%d" % (i + 1), "module_index": "%d" % (int(e["module_index"]) + 1)}),
 			"corners": corners, "slab_corners": slab_lo + slab_hi,
 			"center": Vector3(cen.x, y, cen.y), "normal": Vector3.UP, "plan_2d": plan,
 			"frame": {"origin": oc, "u": u, "inward": -n_out},
@@ -300,7 +300,7 @@ static func compute(beams: Array, p: LinkageParams, coverings_top_y: float = NAN
 				hits += 1
 	var coverage := LinkageSheetNesting.rnd(100.0 * hits / total, 1) if total > 0 else 0.0
 	if coverage < 99.0:
-		warnings.append({"code": "gaps", "message": "Tarps cover %s%% of the roof; add width trim, centre overlap or length to close the gaps." % str(coverage)})
+		warnings.append({"code": "gaps", "message": I18n.f("Tarps cover {coverage}% of the roof; add width trim, centre overlap or length to close the gaps.", {"coverage": str(coverage)})})
 	# Size groups for the BOM (rounded to 1/4").
 	var size_map := {}
 	var order: Array = []
@@ -393,8 +393,8 @@ static func bom_items(shade_data: Dictionary, p: LinkageParams) -> Array:
 	var out: Array = []
 	for i in sizes.size():
 		var sz: Dictionary = sizes[i]
-		var label := "Shade tarps %s × %s ft" % [_ft(float(sz["width_in"])), _ft(float(sz["length_in"]))]
+		var label := I18n.f("Shade tarps {width_in} × {length_in} ft", {"width_in": _ft(float(sz["width_in"])), "length_in": _ft(float(sz["length_in"]))})
 		if i == 0:
-			label += " (one per module, %s%% roof coverage)" % str(shade_data["coverage_pct"])
+			label += I18n.f(" (one per module, {coverage_pct}% roof coverage)", {"coverage_pct": str(shade_data["coverage_pct"])})
 		out.append(LinkageBom._line(int(sz["qty"]), label, unit, 0.0, "enclosure", "shade_cloth" if i == 0 else "shade_cloth%d" % i))
 	return out

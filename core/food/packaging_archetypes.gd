@@ -115,6 +115,10 @@ static func get_archetype(aid: String) -> Dictionary:
 	return ARCHETYPES.get(aid, {})
 
 
+static func known(aid: String) -> bool:
+	return ARCHETYPES.has(aid)
+
+
 static func mass_g(aid: String) -> float:
 	return float(ARCHETYPES.get(aid, {}).get("mass_g", 0.0))
 

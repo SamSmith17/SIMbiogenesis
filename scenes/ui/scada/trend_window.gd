@@ -122,15 +122,15 @@ func _sync_bar() -> void:
 	_now_btn.disabled = _chart.following()
 	_note.text = I18n.f("Showing the last {span_h}", {
 		"span_h": _span_text(_chart.span_h),
-	}) if _chart.following() else "Looking back: %s wide" % _span_text(_chart.span_h)
+	}) if _chart.following() else I18n.f("Looking back: {span_h} wide", {"span_h": _span_text(_chart.span_h)})
 
 
 static func _span_text(h: float) -> String:
 	if h < 1.0:
-		return "%d min" % int(round(h * 60.0))
+		return I18n.f("{h} min", {"h": "%d" % (int(round(h * 60.0)))})
 	if h < 48.0:
 		return "%s h" % (("%.1f" % h) if h < 10.0 and absf(h - round(h)) > 0.05 else str(int(round(h))))
-	return "%.1f days" % (h / 24.0)
+	return I18n.f("{h} days", {"h": "%.1f" % ((h / 24.0))})
 
 
 func _add_pen() -> void:

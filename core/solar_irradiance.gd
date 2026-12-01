@@ -86,9 +86,9 @@ static func pbi_display_string(ghi_wm2: float, flux_kw: float) -> String:
 		return "0 W/m²"
 	var flux_str: String
 	if flux_kw >= 1000.0:
-		flux_str = "%.1f MW" % (flux_kw / 1000.0)
+		flux_str = I18n.f("{flux_kw} MW", {"flux_kw": "%.1f" % ((flux_kw / 1000.0))})
 	else:
-		flux_str = "%.0f kW" % flux_kw
+		flux_str = I18n.f("{flux_kw} kW", {"flux_kw": "%.0f" % flux_kw})
 	return "%.0f W/m² · %s" % [ghi_wm2, flux_str]
 
 

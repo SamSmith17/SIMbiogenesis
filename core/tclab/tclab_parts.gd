@@ -430,40 +430,40 @@ static func part_name(type: String, size: String, params: Dictionary) -> String:
 	var s := TcStandards.size_label(size)
 	match type:
 		"spool":
-			return "%s spool %d mm" % [s, roundi(float(params.get("length_mm", 0.0)))]
+			return I18n.f("{value} spool {length_mm} mm", {"value": s, "length_mm": "%d" % (roundi(float(params.get("length_mm", 0.0))))})
 		"reducer", "reducing_cap", "bowl_reducer":
 			return "%s × %s %s" % [s, TcStandards.size_label(str(params.get("small", ""))), label_of(type).to_lower()]
 		"reducing_tee":
-			return "%s × %s reducing tee" % [s, TcStandards.size_label(str(params.get("branch", "")))]
+			return I18n.f("{value} × {branch} reducing tee", {"value": s, "branch": TcStandards.size_label(str(params.get("branch", "")))})
 		"cap_npt":
-			return "%s cap × %s FNPT" % [s, TcStandards.size_label(str(params.get("npt", "")))]
+			return I18n.f("{value} cap × {npt} FNPT", {"value": s, "npt": TcStandards.size_label(str(params.get("npt", "")))})
 		"tc_npt_m":
-			return "%s TC × %s MNPT" % [s, TcStandards.size_label(str(params.get("npt", "")))]
+			return I18n.f("{value} TC × {npt} MNPT", {"value": s, "npt": TcStandards.size_label(str(params.get("npt", "")))})
 		"tc_barb":
-			return "%s TC × %s hose barb" % [s, TcStandards.size_label(str(params.get("barb", "")))]
+			return I18n.f("{value} TC × {barb} hose barb", {"value": s, "barb": TcStandards.size_label(str(params.get("barb", "")))})
 		"bend":
-			return "%s %d° bend" % [s, roundi(float(params.get("angle_deg", 0.0)))]
+			return I18n.f("{value} {angle_deg}° bend", {"value": s, "angle_deg": "%d" % (roundi(float(params.get("angle_deg", 0.0))))})
 		"vessel":
 			return TcVessel.label(TcVessel.resolve(params))
 		"elbow90", "tee":
 			return "%s %s%s" % [s, "short " if bool(params.get("short", false)) else "", label_of(type).to_lower()]
 		"dephlegmator":
-			return "%s × %d mm condenser" % [s, roundi(float(params.get("length_mm", 0.0)))]
+			return I18n.f("{value} × {length_mm} mm condenser", {"value": s, "length_mm": "%d" % (roundi(float(params.get("length_mm", 0.0))))})
 		"column", "sight_glass":
-			return "%s %s %d mm" % [s, label_of(type).to_lower(), roundi(float(params.get("length_mm", 0.0)))]
+			return I18n.f("{value} {type} {length_mm} mm", {"value": s, "type": label_of(type).to_lower(), "length_mm": "%d" % (roundi(float(params.get("length_mm", 0.0))))})
 		"actuator_pneumatic", "actuator_electric":
-			return "%s (for %s valves)" % [label_of(type), s]
+			return I18n.f("{type} (for {value} valves)", {"type": label_of(type), "value": s})
 		"gas_holder":
 			var st := str(params.get("style", "bell"))
 			if TcUnits.is_barrel(st):
-				return "%d L barrel gasometer (%s gal base)" % [roundi(float(params.get("volume_l", 0.0))), "30" if st == "barrel_30" else "55"]
-			return "%d L gas holder" % roundi(float(params.get("volume_l", 0.0)))
+				return I18n.f("{volume_l} L barrel gasometer ({st} gal base)", {"volume_l": "%d" % (roundi(float(params.get("volume_l", 0.0)))), "st": "30" if st == "barrel_30" else "55"})
+			return I18n.f("{volume_l} L gas holder", {"volume_l": "%d" % (roundi(float(params.get("volume_l", 0.0))))})
 		"dryer":
-			return "%s %s dryer %d mm" % [s, "silica gel" if str(params.get("packing", "")) == "silica" else "carbon", roundi(float(params.get("length_mm", 0.0)))]
+			return I18n.f("{value} {packing} dryer {length_mm} mm", {"value": s, "packing": "silica gel" if str(params.get("packing", "")) == "silica" else "carbon", "length_mm": "%d" % (roundi(float(params.get("length_mm", 0.0))))})
 		"genset":
 			if float(params.get("min_kw", 0.0)) > 0.0:
-				return "%d–%d W gas generator (48 V DC)" % [roundi(float(params.get("min_kw", 0.0)) * 1000.0), roundi(float(params.get("rated_kw", 0.0)) * 1000.0)]
-			return "%.1f kW gas genset (48 V DC)" % float(params.get("rated_kw", 0.0))
+				return I18n.f("{min_kw}–{rated_kw} W gas generator (48 V DC)", {"min_kw": "%d" % (roundi(float(params.get("min_kw", 0.0)) * 1000.0)), "rated_kw": "%d" % (roundi(float(params.get("rated_kw", 0.0)) * 1000.0))})
+			return I18n.f("{rated_kw} kW gas genset (48 V DC)", {"rated_kw": "%.1f" % (float(params.get("rated_kw", 0.0)))})
 	return "%s %s" % [s, label_of(type).to_lower()]
 
 
@@ -501,8 +501,7 @@ static func can_mate(a: Dictionary, b: Dictionary) -> Dictionary:
 	if ka == "tc" and kb == "tc":
 		if TcStandards.clamps_match(str(a["size"]), str(b["size"])):
 			return {"ok": true, "why": ""}
-		return {"ok": false, "why": "a %s clamp face does not meet a %s one — it needs a reducer" % [
-			TcStandards.size_label(str(a["size"])), TcStandards.size_label(str(b["size"]))]}
+		return {"ok": false, "why": I18n.f("a {size} clamp face does not meet a {size_2} one — it needs a reducer", {"size": TcStandards.size_label(str(a["size"])), "size_2": TcStandards.size_label(str(b["size"]))})}
 	if (ka == "npt_m" and kb == "npt_f") or (ka == "npt_f" and kb == "npt_m"):
 		if str(a["size"]) == str(b["size"]):
 			return {"ok": true, "why": ""}
@@ -511,7 +510,7 @@ static func can_mate(a: Dictionary, b: Dictionary) -> Dictionary:
 		return {"ok": true, "why": ""}
 	if ka == "stem" and kb == "stem":
 		return {"ok": true, "why": ""}
-	return {"ok": false, "why": "a %s end does not mate with a %s end" % [kind_word(ka), kind_word(kb)]}
+	return {"ok": false, "why": I18n.f("a {ka} end does not mate with a {kb} end", {"ka": kind_word(ka), "kb": kind_word(kb)})}
 
 
 static func kind_word(k: String) -> String:

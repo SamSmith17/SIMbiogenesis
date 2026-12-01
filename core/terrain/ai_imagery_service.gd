@@ -122,7 +122,7 @@ func _start_next() -> void:
 	_busy = true
 	var headers := PackedStringArray([
 		"Content-Type: application/json",
-		"x-goog-api-key: %s" % _api_key(),
+		I18n.f("x-goog-api-key: {api_key}", {"api_key": _api_key()}),
 	])
 	var url := ENDPOINT % MODEL
 	var err := ERR_UNAVAILABLE if SimkitMode.blocks("ai") else _http.request(url, headers, HTTPClient.METHOD_POST, str(_job["body"]))

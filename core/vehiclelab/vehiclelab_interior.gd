@@ -424,7 +424,7 @@ static func checks(d: Dictionary) -> Array:
 			if water_l <= 0.0 and grey_l <= 0.0:
 				missing = "fresh and grey water tanks"
 			c.append({"level": "warn", "ids": [str(el["id"])],
-				"text": "The %s needs %s." % [_short(el), missing],
+				"text": I18n.f("The {el} needs {missing}.", {"el": _short(el), "missing": missing}),
 				"why": "A shower draws from the fresh tank and drains into the grey tank; with either missing it cannot run."})
 		if type == "bed" or type == "bunk" or type == "cabover_bed":
 			var long := maxf(float(el["fx"]), float(el["fz"]))
@@ -445,7 +445,7 @@ static func checks(d: Dictionary) -> Array:
 						[maxi(int(round(room * 100.0)), 0), _short(el)]})
 		if (type == "shower" or type == "shoilet") and float(house["height"]) < SHOWER_STAND_M:
 			c.append({"level": "info", "ids": [str(el["id"])],
-				"text": "%.2f m of standing room in the shower." % float(house["height"])})
+				"text": I18n.f("{height} m of standing room in the shower.", {"height": "%.2f" % float(house["height"])})})
 	# Everybody aboard needs a seat on the road (a trailer's people ride in
 	# the tow vehicle).
 	var sleeps := int(d.get("sleeps", 0))
@@ -464,7 +464,7 @@ static func checks(d: Dictionary) -> Array:
 		load_ids.append(str((l as Dictionary).get("id", "")))
 	if draw > 0.0 and float(d.get("house_battery_kwh", 0.0)) <= 0.0 and float(d.get("battery_kwh", 0.0)) <= 0.0:
 		c.append({"level": "warn", "ids": load_ids,
-			"text": "%s of loads and no house battery to run them from." % UiText.num(draw, "W"),
+			"text": I18n.f("{draw} of loads and no house battery to run them from.", {"draw": UiText.num(draw, "W")}),
 			"why": "The fridge and lights run off a house battery; the engine's starter battery is not one."})
 	# AC loads (a rooftop AC) need an inverter that carries them, or shore power.
 	var ac_w := 0.0
@@ -478,11 +478,11 @@ static func checks(d: Dictionary) -> Array:
 	var inv_w := float(d.get("inverter_w", 0.0))
 	if ac_w > 0.0 and inv_w <= 0.0 and float(d.get("shore_w", 0.0)) <= 0.0:
 		c.append({"level": "warn", "ids": ac_ids,
-			"text": "%s of AC loads and no inverter or shore-power inlet to run them." % UiText.num(ac_w, "W"),
+			"text": I18n.f("{ac_w} of AC loads and no inverter or shore-power inlet to run them.", {"ac_w": UiText.num(ac_w, "W")}),
 			"why": "A rooftop AC runs on 120 V; off the battery that takes an inverter rated for it."})
 	elif ac_w > 0.0 and inv_w > 0.0 and inv_w < ac_w:
 		c.append({"level": "warn", "ids": ac_ids,
-			"text": "The inverter is rated %s; the AC loads ask for %s." % [UiText.num(inv_w, "W"), UiText.num(ac_w, "W")],
+			"text": I18n.f("The inverter is rated {inv_w}; the AC loads ask for {ac_w}.", {"inv_w": UiText.num(inv_w, "W"), "ac_w": UiText.num(ac_w, "W")}),
 			"why": "An inverter under the load trips off; size it above the biggest AC load's running watts."})
 	# Water for the sleepers at the camp's planning rate.
 	if sleeps > 0 and water_l > 0.0:
@@ -490,11 +490,11 @@ static func checks(d: Dictionary) -> Array:
 		var days := water_l / (float(sleeps) * lpd)
 		if days < 1.0:
 			c.append({"level": "warn",
-				"text": "%d L of water is %.1f days for %d at %d L a day." % [int(round(water_l)), days, sleeps, int(lpd)],
+				"text": I18n.f("{water_l} L of water is {days} days for {sleeps} at {lpd} L a day.", {"water_l": "%d" % (int(round(water_l))), "days": "%.1f" % days, "sleeps": "%d" % sleeps, "lpd": "%d" % int(lpd)}),
 				"why": "Camp planning counts 50 L a person a day (drinking, cooking, washing); under a day means a daily fill."})
 		elif days < WATER_DAYS_NOTE:
 			c.append({"level": "info",
-				"text": "%d L of water is %.1f days for %d at %d L a day." % [int(round(water_l)), days, sleeps, int(lpd)],
+				"text": I18n.f("{water_l} L of water is {days} days for {sleeps} at {lpd} L a day.", {"water_l": "%d" % (int(round(water_l))), "days": "%.1f" % days, "sleeps": "%d" % sleeps, "lpd": "%d" % int(lpd)}),
 				"why": "Camp planning counts 50 L a person a day; a weekend away wants three."})
 	# Carried in whole: the smallest face must pass through the biggest door.
 	var door_w := 0.0
@@ -534,19 +534,19 @@ static func info_line(d: Dictionary, el: Dictionary) -> String:
 	var t := VehicleCatalog.interior_type(str(el["type"]))
 	var bits: Array = ["%.2f × %.2f × %.2f m" % [float(el["fx"]), float(el["fz"]), float(el["top_y"]) - float(el["base_y"])]]
 	if float(el.get("mass_kg", t.get("mass_kg", 0.0))) > 0.0:
-		bits.append("%.0f kg" % float(el.get("mass_kg", t.get("mass_kg", 0.0))))
+		bits.append(I18n.f("{mass_kg} kg", {"mass_kg": "%.0f" % (float(el.get("mass_kg", t.get("mass_kg", 0.0))))}))
 	var sleeps := 0
 	for b in d.get("beds", []):
 		if str((b as Dictionary).get("bed", "")) == str(el["id"]):
 			sleeps += 1
 	if sleeps > 0:
-		bits.append("sleeps %d" % sleeps)
+		bits.append(I18n.f("sleeps {sleeps}", {"sleeps": "%d" % sleeps}))
 	if el.has("kwh"):
 		bits.append(UiText.num(float(el["kwh"]) * 1000.0, "Wh"))
 	if el.has("litres"):
 		bits.append("%d L" % int(round(float(el["litres"]))))
 	if float(el.get("watts", 0.0)) > 0.0:
-		bits.append("draws %s" % UiText.num(float(el["watts"]), "W"))
+		bits.append(I18n.f("draws {watts}", {"watts": UiText.num(float(el["watts"]), "W")}))
 	var reach: Dictionary = (access(d)["reachable"] as Dictionary)
 	if reach.has(str(el["id"])) and not bool(reach[str(el["id"])]):
 		bits.append("no way in")

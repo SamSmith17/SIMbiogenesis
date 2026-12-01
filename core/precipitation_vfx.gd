@@ -44,6 +44,27 @@ const WIND_2M_FACTOR := 0.72
 const RAIN_EMIT_HALF := Vector3(13.0, 9.0, 13.0)
 const RAIN_SHADER := preload("res://core/rain_streak.gdshader")
 
+## --- roofs stop the rain (F-007) ---------------------------------------------
+## A heightfield of everything drawn over the camera, captured top-down on the
+## GPU: a drop below it (under a roof, a deck, a vehicle's roof, the ground)
+## is hidden on contact, so rain stops exactly at the roofs on screen and still
+## falls past a doorway. Vegetation is left out (VEG_RENDER_LAYER): rain falls
+## through canopies as before. Only Forward+ runs particle collision; on the
+## Compatibility fallback the rain is as it was.
+const ROOF_FIELD_HALF := Vector3(32.0, 60.0, 32.0)
+## The field re-renders only when it moves; it moves in steps of this.
+const ROOF_FIELD_SNAP_M := 4.0
+## Layers the field captures: everything but vegetation and the POI name tags.
+const ROOF_FIELD_MASK := 0xFFFFF & ~(1 << 17) & ~(1 << 18)
+## Set false to let rain fall through roofs again (A/B benches).
+static var roofs_stop_precip := true
+
+var _roof_field: GPUParticlesCollisionHeightField3D
+## Checks and the tour: draw this kind ("rain" | "snow") at this rate whatever
+## the weather says ("" = follow the weather).
+var force_kind := ""
+var force_rate := 0.0
+
 var rain_particles: GPUParticles3D
 var snow_particles: GPUParticles3D
 
@@ -65,6 +86,41 @@ var _active_kind := "none"
 func _ready() -> void:
 	_setup_rain()
 	_setup_snow()
+	_setup_roof_field()
+
+
+func _setup_roof_field() -> void:
+	_roof_field = GPUParticlesCollisionHeightField3D.new()
+	_roof_field.name = "RoofField"
+	_roof_field.top_level = true
+	_roof_field.size = ROOF_FIELD_HALF * 2.0
+	# 64 m across in 1024 texels: 6 cm, finer than a roof's overhang.
+	_roof_field.resolution = GPUParticlesCollisionHeightField3D.RESOLUTION_1024
+	_roof_field.update_mode = GPUParticlesCollisionHeightField3D.UPDATE_MODE_WHEN_MOVED
+	_roof_field.cull_mask = ROOF_FIELD_MASK
+	add_child(_roof_field)
+	_apply_roof_collision()
+
+
+## Turns the drops' collision on or off to follow `roofs_stop_precip`.
+func _apply_roof_collision() -> void:
+	var mode := ParticleProcessMaterial.COLLISION_HIDE_ON_CONTACT if roofs_stop_precip 		else ParticleProcessMaterial.COLLISION_DISABLED
+	for m in [_rain_mat, _snow_mat]:
+		if m != null and m.collision_mode != mode:
+			m.collision_mode = mode
+			m.collision_use_scale = false
+	for p in [rain_particles, snow_particles]:
+		if p != null:
+			p.collision_base_size = 0.02
+	if _roof_field != null:
+		_roof_field.visible = roofs_stop_precip and _active_kind != "none"
+
+
+## Where the field stands for a camera at `pos`: snapped so it re-renders only
+## every few metres. Pure.
+static func roof_field_origin(pos: Vector3) -> Vector3:
+	var s := ROOF_FIELD_SNAP_M
+	return Vector3(snappedf(pos.x, s), snappedf(pos.y, s), snappedf(pos.z, s))
 
 
 func _setup_rain() -> void:
@@ -134,7 +190,8 @@ func _setup_snow() -> void:
 	_snow_mat3d.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_snow_mat3d.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
 	_snow_mat3d.cull_mode = BaseMaterial3D.CULL_DISABLED
-	_snow_mat3d.no_depth_test = true
+	# Depth-tested, so flakes outside never draw over a wall or a roof.
+	_snow_mat3d.no_depth_test = false
 	_snow_mesh.material = _snow_mat3d
 	snow_particles.draw_pass_1 = _snow_mesh
 	add_child(snow_particles)
@@ -221,8 +278,17 @@ static func snow_intensity_t(rate_cmh: float) -> float:
 ## `wind_ms` is the 10 m wind speed; 0 (the old callers) means still air.
 func update_frame(delta: float, kind: String, rate_mmh: float, snowfall_cmh: float,
 		wind_down: Vector2, follow_pos: Vector3, wind_ms: float = 0.0) -> void:
+	if force_kind != "":
+		kind = force_kind
+		rate_mmh = force_rate
+		snowfall_cmh = force_rate
 	_active_kind = kind
 	global_position = follow_pos
+	if _roof_field != null:
+		_apply_roof_collision()
+		var o := roof_field_origin(follow_pos)
+		if _roof_field.global_position != o:
+			_roof_field.global_position = o
 	_rain_wind_ms = wind_ms if is_finite(wind_ms) else 0.0
 	_rain_wind_dir = wind_down
 

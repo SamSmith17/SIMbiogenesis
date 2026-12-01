@@ -85,7 +85,7 @@ static func card_for_item(item: Dictionary) -> Dictionary:
 				if title.is_empty():
 					title = "Component"
 				return {
-					"title": "%s (expand / collapse)" % title,
+					"title": I18n.f("{title} (expand / collapse)", {"title": title}),
 					"body": "Double-click or Expand to open children; Esc / Collapse to return. "
 							+ "That keeps this super-node's identity and 3D world binding. "
 							+ "Do not Ungroup / Explode unless you mean to dissolve the shell — "
@@ -96,7 +96,7 @@ static func card_for_item(item: Dictionary) -> Dictionary:
 			if role == "habitat":
 				var occ := int(specs.get("occupants", 1))
 				return {
-					"title": "Habitat (%d person%s)" % [occ, "s" if occ != 1 else ""],
+					"title": I18n.f("Habitat ({occ} person{occ_2})", {"occ": "%d" % occ, "occ_2": "s" if occ != 1 else ""}),
 					"body": "Mouths to feed: water + food in, grey/black water + food scraps out. "
 							+ "Starves when an input tank empties. Typical rates ~50 L and "
 							+ "~1.5 kg food per person per day.",

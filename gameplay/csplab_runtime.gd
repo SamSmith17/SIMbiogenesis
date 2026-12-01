@@ -219,8 +219,7 @@ func _service_ha(main: Node) -> void:
 	if not backlog:
 		_ha_since = 0.0
 	if names.size() > 4:
-		ha_status = "Sent %d drives (%s …)%s." % [names.size(), ", ".join(PackedStringArray(names.slice(0, 3))),
-			"; more next second" if backlog else ""]
+		ha_status = I18n.f("Sent {names} drives ({slice} …){backlog}.", {"names": "%d" % names.size(), "slice": ", ".join(PackedStringArray(names.slice(0, 3))), "backlog": "; more next second" if backlog else ""})
 	else:
 		ha_status = "Sent %s." % ", ".join(PackedStringArray(names))
 
@@ -239,5 +238,5 @@ func angles_line(max_n: int = 4) -> String:
 		var ch: Dictionary = channels[i]
 		parts.append("%s %.1f°" % [str(ch["label"]).to_lower(), float(ch["deg"])])
 	if channels.size() > max_n:
-		parts.append("… %d drives" % channels.size())
+		parts.append(I18n.f("… {channels} drives", {"channels": "%d" % channels.size()}))
 	return ", ".join(PackedStringArray(parts)) if not parts.is_empty() else "no drives (it doesn't track)"

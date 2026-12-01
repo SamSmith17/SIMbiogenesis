@@ -120,7 +120,7 @@ static func spec_lines(conn: Dictionary, length_m: float = -1.0) -> Array:
 	out.append(["Bends at", _mm(float(sp["bend_radius_m"]))])
 	var psi := float(sp["pressure_psi"])
 	if psi > 0.0:
-		out.append(["Rated", "%d psi" % int(round(psi))])
+		out.append(["Rated", I18n.f("{psi} psi", {"psi": "%d" % (int(round(psi)))})])
 	var amps := float(sp["ampacity_a"])
 	if amps > 0.0:
 		out.append(["Carries", "%s A" % UiText.num(amps, "", 3)])
@@ -144,9 +144,7 @@ static func warnings(conn: Dictionary, info: Dictionary, live: Dictionary = {}) 
 	var out: Array = []
 	var flags: Dictionary = info.get("flags", {}) as Dictionary
 	if int(flags.get("tight", 0)) > 0:
-		out.append({"level": "warn", "text": "%s tighter than this %s should bend" % [
-			UiText.count(int(flags["tight"]), "bend"), "cable" if _is_cable(
-				ConduitKinds.derive_type_for_connection(conn)) else "pipe"]})
+		out.append({"level": "warn", "text": I18n.f("{tight} tighter than this {conn} should bend", {"tight": UiText.count(int(flags["tight"]), "bend"), "conn": "cable" if _is_cable( ConduitKinds.derive_type_for_connection(conn)) else "pipe"})})
 	if bool(flags.get("stub_extended", false)):
 		out.append({"level": "warn", "text": "A port faces into its machine: the run leaves further out"})
 	if bool(flags.get("stub_blocked", false)) or bool(flags.get("end_jammed", false)):
@@ -158,11 +156,10 @@ static func warnings(conn: Dictionary, info: Dictionary, live: Dictionary = {}) 
 	var sp := ConduitSpecs.for_run(conn)
 	var amps := float(live.get("amps", 0.0))
 	if amps > 0.0 and float(sp["ampacity_a"]) > 0.0 and amps > float(sp["ampacity_a"]):
-		out.append({"level": "error", "text": "Carrying %s A on wire rated %s A" % [
-			UiText.num(amps, "", 3), UiText.num(float(sp["ampacity_a"]), "", 3)]})
+		out.append({"level": "error", "text": I18n.f("Carrying {amps} A on wire rated {ampacity_a} A", {"amps": UiText.num(amps, "", 3), "ampacity_a": UiText.num(float(sp["ampacity_a"]), "", 3)})})
 	var psi := float(live.get("psi", 0.0))
 	if psi > 0.0 and float(sp["pressure_psi"]) > 0.0 and psi > float(sp["pressure_psi"]):
-		out.append({"level": "error", "text": "%d psi in pipe rated %d psi" % [int(psi), int(sp["pressure_psi"])]})
+		out.append({"level": "error", "text": I18n.f("{psi} psi in pipe rated {pressure_psi} psi", {"psi": "%d" % int(psi), "pressure_psi": "%d" % int(sp["pressure_psi"])})})
 	return out
 
 
@@ -173,5 +170,5 @@ static func _is_cable(type_id: String) -> bool:
 
 static func _mm(m: float) -> String:
 	if m >= 0.1:
-		return "%d mm" % int(round(m * 1000.0))
-	return "%.1f mm" % (m * 1000.0)
+		return I18n.f("{m} mm", {"m": "%d" % (int(round(m * 1000.0)))})
+	return I18n.f("{m} mm", {"m": "%.1f" % ((m * 1000.0))})

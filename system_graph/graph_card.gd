@@ -133,7 +133,7 @@ static func draw(ci: CanvasItem, rect: Rect2, z: float, spec: Dictionary) -> Dic
 	elif not chip.is_empty() and lod == LOD_FULL and header.size.x > 120.0:
 		var cw := semibold.get_string_size(chip, HORIZONTAL_ALIGNMENT_LEFT, -1, small_fs).x
 		ci.draw_string(semibold, Vector2(header.end.x - pad - cw, hrow.get_center().y + small_fs * 0.36),
-			chip, HORIZONTAL_ALIGNMENT_LEFT, -1, small_fs, _fade(GraphTheme.TEXT_MUTED, a))
+			I18n.t(chip), HORIZONTAL_ALIGNMENT_LEFT, -1, small_fs, _fade(GraphTheme.TEXT_MUTED, a))
 		right_w = cw + 6.0
 	var tx := ix + icon_px + 5.0
 	var tw := header.end.x - pad - right_w - tx
@@ -143,7 +143,7 @@ static func draw(ci: CanvasItem, rect: Rect2, z: float, spec: Dictionary) -> Dic
 		title_fs -= 1
 	var audit_card := z >= 0.78
 	var title := UiText.fit(semibold, raw_title, title_fs, tw, "graph card title" if audit_card else "")
-	ci.draw_string(semibold, Vector2(tx, hrow.get_center().y + title_fs * 0.36), title,
+	ci.draw_string(semibold, Vector2(tx, hrow.get_center().y + title_fs * 0.36), I18n.t(title),
 		HORIZONTAL_ALIGNMENT_LEFT, -1, title_fs, _fade(GraphTheme.TEXT, a))
 	# Alert (destroyed): replaces the hero.
 	var alert: Dictionary = spec.get("alert", {})
@@ -156,7 +156,7 @@ static func draw(ci: CanvasItem, rect: Rect2, z: float, spec: Dictionary) -> Dic
 		var cy := body.position.y + body.size.y * 0.34
 		var at := UiText.fit(semibold, str(alert.get("title", "")), afs, body.size.x, "graph card alert" if audit_card else "")
 		var aw := semibold.get_string_size(at, HORIZONTAL_ALIGNMENT_LEFT, -1, afs).x
-		ci.draw_string(semibold, Vector2(body.get_center().x - aw * 0.5, cy), at,
+		ci.draw_string(semibold, Vector2(body.get_center().x - aw * 0.5, cy), I18n.t(at),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, afs, GraphTheme.ERROR)
 		var alert_font := UITheme.font()
 		var raw_alert := str(alert.get("text", ""))
@@ -165,7 +165,7 @@ static func draw(ci: CanvasItem, rect: Rect2, z: float, spec: Dictionary) -> Dic
 			var ln_txt: String = alert_lines[li]
 			var rw := alert_font.get_string_size(ln_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, rfs).x
 			ci.draw_string(alert_font, Vector2(body.get_center().x - rw * 0.5, cy + rfs + (4.0 + float(li) * (float(rfs) + 2.0)) * z),
-				ln_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, rfs, Color(0.92, 0.94, 0.97, 0.96))
+				I18n.t(ln_txt), HORIZONTAL_ALIGNMENT_LEFT, -1, rfs, Color(0.92, 0.94, 0.97, 0.96))
 		var act := str(alert.get("action", ""))
 		if not act.is_empty():
 			var bh := clampf(22.0 * z, 16.0, 30.0)
@@ -175,7 +175,7 @@ static func draw(ci: CanvasItem, rect: Rect2, z: float, spec: Dictionary) -> Dic
 			var bfs := clampi(int(bh * 0.48), 8, 15)
 			var bt := semibold.get_string_size(act, HORIZONTAL_ALIGNMENT_LEFT, -1, bfs).x
 			ci.draw_string(semibold, Vector2(br.get_center().x - bt * 0.5, br.get_center().y + bfs * 0.36),
-				act, HORIZONTAL_ALIGNMENT_LEFT, -1, bfs, Color(0.92, 1.0, 0.94))
+				I18n.t(act), HORIZONTAL_ALIGNMENT_LEFT, -1, bfs, Color(0.92, 1.0, 0.94))
 			out["action_rect"] = br
 		_draw_selection(ci, rect, radius, z, spec)
 		return out
@@ -204,7 +204,7 @@ static func draw(ci: CanvasItem, rect: Rect2, z: float, spec: Dictionary) -> Dic
 	if hw > body.size.x:
 		hero = UiText.fit(num, hero, hero_fs, body.size.x, "graph card hero" if audit_card else "")
 		hw = num.get_string_size(hero, HORIZONTAL_ALIGNMENT_LEFT, -1, hero_fs).x
-	ci.draw_string(num, Vector2(body.get_center().x - hw * 0.5, top + hero_fs * 0.86), hero,
+	ci.draw_string(num, Vector2(body.get_center().x - hw * 0.5, top + hero_fs * 0.86), I18n.t(hero),
 		HORIZONTAL_ALIGNMENT_LEFT, -1, hero_fs, _fade(hero_col, a))
 	if not sub.is_empty():
 		var reg := UITheme.font("regular", true)
@@ -213,7 +213,7 @@ static func draw(ci: CanvasItem, rect: Rect2, z: float, spec: Dictionary) -> Dic
 			sfs -= 1
 		var st := UiText.fit(reg, sub, sfs, body.size.x, "graph card sub" if audit_card else "")
 		var sw := reg.get_string_size(st, HORIZONTAL_ALIGNMENT_LEFT, -1, sfs).x
-		ci.draw_string(reg, Vector2(body.get_center().x - sw * 0.5, top + hero_fs + 2.0 * z + sfs * 0.86), st,
+		ci.draw_string(reg, Vector2(body.get_center().x - sw * 0.5, top + hero_fs + 2.0 * z + sfs * 0.86), I18n.t(st),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, sfs, _fade(spec.get("sub_color", GraphTheme.TEXT_DIM), a))
 	if bar_h > 0.0:
 		var br2 := Rect2(Vector2(body.position.x, body.end.y - bar_h - 2.0 * z), Vector2(body.size.x, bar_h))
@@ -238,7 +238,7 @@ static func draw(ci: CanvasItem, rect: Rect2, z: float, spec: Dictionary) -> Dic
 		var ft := UiText.fit(reg2, foot, ffs, fmax_w, "graph card footer" if audit_card else "")
 		ci.draw_line(Vector2(footer.position.x + pad, footer.position.y), Vector2(footer.end.x - pad, footer.position.y),
 			Color(1, 1, 1, 0.06), 1.0)
-		ci.draw_string(reg2, Vector2(footer.position.x + pad, frow.get_center().y + ffs * 0.38), ft,
+		ci.draw_string(reg2, Vector2(footer.position.x + pad, frow.get_center().y + ffs * 0.38), I18n.t(ft),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, ffs, _fade(spec.get("footer_color", GraphTheme.TEXT_DIM), a))
 	_draw_selection(ci, rect, radius, z, spec)
 	return out
@@ -301,7 +301,7 @@ static func draw_hub(ci: CanvasItem, rect: Rect2, z: float, spec: Dictionary) ->
 		var cap_fs := maxi(9, int(round(11.0 * z)))
 		var cap_pos := Vector2(c.x + r + 5.0 * z, c.y + semibold.get_ascent(cap_fs) * 0.5 - 1.0)
 		ci.draw_string_outline(semibold, cap_pos, name, HORIZONTAL_ALIGNMENT_LEFT, -1, cap_fs, 3, plate)
-		ci.draw_string(semibold, cap_pos, name, HORIZONTAL_ALIGNMENT_LEFT, -1, cap_fs,
+		ci.draw_string(semibold, cap_pos, I18n.t(name), HORIZONTAL_ALIGNMENT_LEFT, -1, cap_fs,
 			_fade(Color(0.86, 0.88, 0.92, 0.92), a))
 		lines = PackedStringArray()
 	var name_h := float(name_fs * lines.size()) + sp * float(maxi(lines.size() - 1, 0))
@@ -369,7 +369,7 @@ static func _hub_text(ci: CanvasItem, f: Font, text: String, fs: int, top: Vecto
 	var w := f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 	var pos := Vector2(top.x - w * 0.5, top.y + f.get_ascent(fs))
 	ci.draw_string_outline(f, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, maxi(2, int(round(fs * 0.18))), plate)
-	ci.draw_string(f, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
+	ci.draw_string(f, pos, I18n.t(text), HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
 
 
 static func _draw_hub_selection(ci: CanvasItem, c: Vector2, r: float, z: float, spec: Dictionary) -> void:
@@ -446,7 +446,7 @@ static func _draw_pill(ci: CanvasItem, text: String, col: Color, right_mid: Vect
 	var h := float(fs) + 6.0
 	var r := Rect2(Vector2(right_mid.x - tw - 12.0, right_mid.y - h * 0.5), Vector2(tw + 12.0, h))
 	_sb(ci, r, Color(col.r, col.g, col.b, 0.18 * a), int(h * 0.5), Color(col.r, col.g, col.b, 0.75 * a), 1)
-	ci.draw_string(f, Vector2(r.position.x + 6.0, right_mid.y + fs * 0.36), text,
+	ci.draw_string(f, Vector2(r.position.x + 6.0, right_mid.y + fs * 0.36), I18n.t(text),
 		HORIZONTAL_ALIGNMENT_LEFT, -1, fs, _fade(col, a))
 	return r.size.x + 6.0
 

@@ -770,7 +770,7 @@ func _on_lmb_pressed() -> void:
 			return
 		_poly_points.append(pt)
 		_update_polygon_preview(true)
-		_set_status("Polygon: %s — Enter/RMB to finish" % UiText.count(_poly_points.size(), "point"))
+		_set_status(I18n.f("Polygon: {poly_points} — Enter/RMB to finish", {"poly_points": UiText.count(_poly_points.size(), "point")}))
 		return
 	if _shape_mode == ShapeMode.LASSO:
 		_brushing = true
@@ -873,7 +873,7 @@ func _validated_selection_poly(poly: PackedVector2Array) -> PackedVector2Array:
 		return PackedVector2Array()
 	var area := VegetationPaint.polygon_area(poly)
 	if area > MAX_SELECTION_AREA_M2:
-		_set_status("Area too large (max ~%.0f m radius) — shrink selection" % MAX_SELECTION_RADIUS_M)
+		_set_status(I18n.f("Area too large (max ~{max_selection_radius_m} m radius) — shrink selection", {"max_selection_radius_m": "%.0f" % MAX_SELECTION_RADIUS_M}))
 		return PackedVector2Array()
 	return poly
 
@@ -1142,10 +1142,10 @@ func _apply_paint(poly: PackedVector2Array) -> void:
 		_progress_bar.visible = false
 	if n > 0:
 		var suffix := " (custom brush look)" if has_brush_style() else ""
-		_set_status("Painted %d %s%s — hold LMB to add more" % [n, _preset_label(), suffix])
+		_set_status(I18n.f("Painted {value} {preset}{suffix} — hold LMB to add more", {"value": "%d" % n, "preset": _preset_label(), "suffix": suffix}))
 	else:
 		var area := VegetationPaint.polygon_area(poly)
-		_set_status("No vegetation placed (~%.0f m²) — widen area, reduce spacing, or check capacity" % area)
+		_set_status(I18n.f("No vegetation placed (~{area} m²) — widen area, reduce spacing, or check capacity", {"area": "%.0f" % area}))
 
 
 func _apply_clear(poly: PackedVector2Array) -> void:
@@ -1160,9 +1160,9 @@ func _apply_clear(poly: PackedVector2Array) -> void:
 		auto_removed = int(_loader.call("clear_auto_vegetation_in_polygon", poly))
 	vegetation_applied.emit()
 	if auto_removed > 0:
-		_set_status("Cleared ~%.0f m² — %d auto + manual bulk removed" % [area, auto_removed])
+		_set_status(I18n.f("Cleared ~{area} m² — {auto_removed} auto + manual bulk removed", {"area": "%.0f" % area, "auto_removed": "%d" % auto_removed}))
 	else:
-		_set_status("Cleared ~%.0f m² — manual bulk removed (heroes kept)" % area)
+		_set_status(I18n.f("Cleared ~{area} m² — manual bulk removed (heroes kept)", {"area": "%.0f" % area}))
 
 
 func _lock_selection(poly: PackedVector2Array) -> void:
@@ -1172,7 +1172,7 @@ func _lock_selection(poly: PackedVector2Array) -> void:
 	var manual_n := 0
 	if _loader != null and _loader.has_method("count_manual_bulk_in_polygon"):
 		manual_n = int(_loader.call("count_manual_bulk_in_polygon", poly))
-	_set_status("Selected area — change Type to re-scatter %d+ bulk (heroes untouched)" % manual_n)
+	_set_status(I18n.f("Selected area — change Type to re-scatter {manual_n}+ bulk (heroes untouched)", {"manual_n": "%d" % manual_n}))
 	_refresh_chips()
 
 
@@ -1385,13 +1385,13 @@ func chip_specs() -> Array:
 		"text": "%s: %s" % [_tool_name(_tool), _species_chip_label()],
 		"color": species_chip_color(_paint_species, _preset),
 	})
-	chips.append({"text": "×%.2f dens" % _density, "color": UITheme.C_PRIMARY})
+	chips.append({"text": I18n.f("×{density} dens", {"density": "%.2f" % _density}), "color": UITheme.C_PRIMARY})
 	if _shape_mode == ShapeMode.BRUSH:
 		chips.append({"text": "r %.1f m" % _brush_radius_m, "color": UITheme.C_TEXT_S})
 	else:
 		chips.append({"text": _shape_name(_shape_mode), "color": UITheme.C_TEXT_S})
 	if _size_var > 0.005:
-		chips.append({"text": "±%.0f%% size" % (_size_var * 100.0), "color": UITheme.C_TEXT_S})
+		chips.append({"text": I18n.f("±{size_var}% size", {"size_var": "%.0f" % ((_size_var * 100.0))}), "color": UITheme.C_TEXT_S})
 	if has_brush_style():
 		# The single most surprising piece of hidden state: painting carries a
 		# per-instance look override that nothing else on screen hints at.
@@ -1399,14 +1399,12 @@ func chip_specs() -> Array:
 	if _selection_locked:
 		var area := VegetationPaint.polygon_area(_selection_poly)
 		chips.append({
-			"text": "selection %s" % _area_chip_text(area),
+			"text": I18n.f("selection {area}", {"area": _area_chip_text(area)}),
 			"color": UITheme.C_INFO,
 		})
 	if not _picked_plant.is_empty():
 		chips.append({
-			"text": "picked %s ×%.2f" % [
-				VegSpeciesCatalog.label_for(str(_picked_plant.get("species", ""))),
-				float(_picked_plant.get("scale", 1.0))],
+			"text": I18n.f("picked {species} ×{scale}", {"species": VegSpeciesCatalog.label_for(str(_picked_plant.get("species", ""))), "scale": "%.2f" % (float(_picked_plant.get("scale", 1.0)))}),
 			"color": UITheme.C_INFO,
 		})
 	return chips
@@ -1440,7 +1438,7 @@ static func _shape_name(m: ShapeMode) -> String:
 
 static func _area_chip_text(area_m2: float) -> String:
 	if area_m2 >= 10000.0:
-		return "%.2f ha" % (area_m2 / 10000.0)
+		return I18n.f("{area_m2} ha", {"area_m2": "%.2f" % ((area_m2 / 10000.0))})
 	return "%.0f m²" % area_m2
 
 
@@ -1625,7 +1623,7 @@ func _start_respecies() -> void:
 		var n: int = int(_loader.call("respecies_selection", _selection_poly, _scatter_params()))
 		vegetation_applied.emit()
 		_set_busy(false)
-		_set_status("Re-scattered selection — %s" % UiText.count(n, "instance"))
+		_set_status(I18n.f("Re-scattered selection — {value}", {"value": UiText.count(n, "instance")}))
 
 
 func _respecies_async() -> void:
@@ -1638,7 +1636,7 @@ func _respecies_async() -> void:
 	_set_busy(false)
 	if _progress_bar != null:
 		_progress_bar.visible = false
-	_set_status("Re-scattered selection — %s" % UiText.count(n, "instance"))
+	_set_status(I18n.f("Re-scattered selection — {value}", {"value": UiText.count(n, "instance")}))
 
 
 ## Resolve the concrete species for a single-instance drop. Mix picks one weighted
@@ -1660,7 +1658,7 @@ func _place_single_at_crosshair() -> void:
 		return
 	var hit: Variant = _pick_pointer()
 	if not (hit is Vector3):
-		_set_status("Click terrain to place one %s" % _preset_label())
+		_set_status(I18n.f("Click terrain to place one {preset}", {"preset": _preset_label()}))
 		return
 	var p: Vector3 = hit
 	var species := _resolve_single_species()
@@ -1670,9 +1668,9 @@ func _place_single_at_crosshair() -> void:
 	if bool(_loader.call("place_single_vegetation", species, p.x, p.z, _scatter_params())):
 		vegetation_applied.emit()
 		var suffix := " (custom brush look)" if has_brush_style() else ""
-		_set_status("Placed 1 %s%s — click to add more, drag to scatter" % [_preset_label(), suffix])
+		_set_status(I18n.f("Placed 1 {preset}{suffix} — click to add more, drag to scatter", {"preset": _preset_label(), "suffix": suffix}))
 	else:
-		_set_status("Could not place %s (capacity reached?)" % _preset_label())
+		_set_status(I18n.f("Could not place {preset} (capacity reached?)", {"preset": _preset_label()}))
 
 
 func _place_hero_at_crosshair() -> void:
@@ -1711,7 +1709,7 @@ func _pick_single_plant(world_xz: Vector2) -> void:
 	var desc: Dictionary = _loader.call("pick_plant_at", world_xz, PICK_RADIUS_M)
 	if desc.is_empty():
 		_picked_plant = {}
-		_set_status("No painted plant within %.0f m — Select+Brush picks ONE plant (auto-scattered OSM trees aren't editable individually)" % PICK_RADIUS_M)
+		_set_status(I18n.f("No painted plant within {pick_radius_m} m — Select+Brush picks ONE plant (auto-scattered OSM trees aren't editable individually)", {"pick_radius_m": "%.0f" % PICK_RADIUS_M}))
 		_refresh_chips()
 		return
 	_picked_plant = desc
@@ -1725,8 +1723,7 @@ static func _picked_label(desc: Dictionary) -> String:
 	var name := VegSpeciesCatalog.label_for(species) if not species.is_empty() else "plant"
 	if str(desc.get("kind", "")) == "hero":
 		name = "%s (hero)" % name
-	return "%s ×%.2f, %.1f m away" % [name, float(desc.get("scale", 1.0)),
-		float(desc.get("dist_m", 0.0))]
+	return I18n.f("{name} ×{scale}, {dist_m} m away", {"name": name, "scale": "%.2f" % (float(desc.get("scale", 1.0))), "dist_m": "%.1f" % (float(desc.get("dist_m", 0.0)))})
 
 
 func _delete_picked_plant() -> void:
@@ -1741,7 +1738,7 @@ func _delete_picked_plant() -> void:
 		return
 	vegetation_applied.emit()
 	_picked_plant = {}
-	_set_status("Deleted %s — Undo restores it" % _picked_label(gone))
+	_set_status(I18n.f("Deleted {gone} — Undo restores it", {"gone": _picked_label(gone)}))
 	_refresh_chips()
 
 
@@ -1780,5 +1777,5 @@ func _resize_picked_plant(factor: float) -> void:
 	# Re-read the record so the readout shows the NEW scale, not the old one.
 	_picked_plant = _loader.call("pick_plant_at", at, PICK_RADIUS_M)
 	vegetation_applied.emit()
-	_set_status("Resized %s" % _picked_label(_picked_plant))
+	_set_status(I18n.f("Resized {picked_plant}", {"picked_plant": _picked_label(_picked_plant)}))
 	_refresh_chips()

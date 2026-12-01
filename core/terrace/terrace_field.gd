@@ -258,9 +258,9 @@ static func outline_problem(poly: PackedVector2Array) -> String:
 		return "Draw an outline round the slope"
 	var a := poly_area(poly)
 	if a < MIN_AREA_M2:
-		return "Too small for terraces — draw at least %d m²" % int(MIN_AREA_M2)
+		return I18n.f("Too small for terraces — draw at least {min_area_m2} m²", {"min_area_m2": "%d" % int(MIN_AREA_M2)})
 	if a > MAX_AREA_M2:
-		return "Too big — keep a terrace field under %d ha" % int(MAX_AREA_M2 / 10000.0)
+		return I18n.f("Too big — keep a terrace field under {max_area_m2} ha", {"max_area_m2": "%d" % int(MAX_AREA_M2 / 10000.0)})
 	return ""
 
 

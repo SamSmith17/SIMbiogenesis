@@ -139,7 +139,7 @@ static func size_line(s: Dictionary) -> String:
 	if float(e["max_pv_w"]) > 0.0:
 		bits.append(UiText.num(float(e["max_pv_w"]), "W") + " PV")
 	if int(e["mppt_count"]) > 1:
-		bits.append("%d MPPT" % int(e["mppt_count"]))
+		bits.append(I18n.f("{mppt_count} MPPT", {"mppt_count": "%d" % int(e["mppt_count"])}))
 	elif float(e["max_charge_a"]) > 0.0 and str(e["kind"]) in ["mppt", "pwm", "dc_dc"]:
 		bits.append("%.0f A" % float(e["max_charge_a"]))
 	var line := " · ".join(bits)
@@ -430,7 +430,7 @@ static func _wall_hybrid(id: String, name: String, model: String, maker: String,
 		texts.append(_t("bay", bw * 0.38, -bh * 0.27, "PV INPUT", 6.0, WHITE, true))
 		var kos := [["1-1/4", -w * 0.33], ["1", -w * 0.12], ["1", w * 0.08], ["3/4", w * 0.28]]
 		for i in kos.size():
-			ports.append(_p("ko_%d" % i, "knockout", "bottom", kos[i][1], d * 0.25, "", "Knockout %s\"" % kos[i][0],
+			ports.append(_p("ko_%d" % i, "knockout", "bottom", kos[i][1], d * 0.25, "", I18n.f("Knockout {kos}\"", {"kos": kos[i][0]}),
 				{"trade": kos[i][0], "conduit": i == 2}))
 		ports.append(_p("bms", "rj45", "left", d * 0.2, -h * 0.2, "comm_bms", "BMS (CAN / RS485)"))
 		ports.append(_p("rs485", "rj45", "left", d * 0.2, -h * 0.27, "rs485", "RS485 / meter"))
@@ -444,9 +444,9 @@ static func _wall_hybrid(id: String, name: String, model: String, maker: String,
 		# comms; glands for the AC cables.
 		var row: Array = []
 		for m in mppts:
-			row.append([_p("pv%d_p" % (m + 1), "mc4_panel", "bottom", 0.0, d * 0.12, "pv%d" % (m + 1), "PV%d +" % (m + 1),
+			row.append([_p("pv%d_p" % (m + 1), "mc4_panel", "bottom", 0.0, d * 0.12, "pv%d" % (m + 1), I18n.f("PV{m} +", {"m": "%d" % ((m + 1))}),
 				{"sex": "female", "polarity": "+"}), 22.0])
-			row.append([_p("pv%d_n" % (m + 1), "mc4_panel", "bottom", 0.0, d * 0.12, "pv%d" % (m + 1), "PV%d −" % (m + 1),
+			row.append([_p("pv%d_n" % (m + 1), "mc4_panel", "bottom", 0.0, d * 0.12, "pv%d" % (m + 1), I18n.f("PV{m} −", {"m": "%d" % ((m + 1))}),
 				{"sex": "male", "polarity": "-"}), 22.0])
 		row.append([_p("bat_p", "stud", "bottom", 0.0, d * 0.08, "bat", "BAT +", {"stud": stud, "boss_r": 12.0, "polarity": "+"}), 30.0])
 		row.append([_p("bat_n", "stud", "bottom", 0.0, d * 0.08, "bat", "BAT −", {"stud": stud, "boss_r": 12.0, "polarity": "-"}), 30.0])
@@ -617,14 +617,14 @@ static func _build_all() -> Array:
 	out.append(s)
 	s = _victron_mppt("victron_ss_100_20", "Victron SmartSolar 100/20", "MPPT 100 | 20", 113.0, 100.0, 50.0,
 		{"kind": "mppt", "system_v": 12, "max_voc": 100.0, "max_charge_a": 20.0, "max_pv_w": 580.0, "max_input_a": 20.0,
-		"cost": 100.0, "mass_kg": 0.7, "comms": ["VE.Direct", "Bluetooth"]})
+		"load_a": 20.0, "cost": 100.0, "mass_kg": 0.7, "comms": ["VE.Direct", "Bluetooth"]})
 	s["library"] = "Victron 100/20"
 	s["source"] = "Victron SmartSolar MPPT 100/20 up to 48 V (100 × 113 × 50 mm, 0.7 kg). 580 W is the 24 V array limit. $100 is the 2026 Q4 USD list price, ex VAT"
 	out.append(s)
 	s = _mppt_box("renogy_rover_40", "Renogy Rover 40A MPPT", "Renogy", "Rover 40A", 210.0, 285.0, 92.0,
 		[0.12, 0.12, 0.13], ALU, true,
 		{"kind": "mppt", "system_v": 12, "max_voc": 100.0, "max_charge_a": 40.0, "max_pv_w": 1040.0, "max_input_a": 40.0,
-		"cost": 160.0, "mass_kg": 2.8, "comms": ["RS232"]})
+		"load_a": 20.0, "cost": 160.0, "mass_kg": 2.8, "comms": ["RS232"]})
 	s["library"] = "Renogy Rover 40A"
 	s["source"] = "electrical: the library preset; size estimate"
 	out.append(s)
@@ -886,7 +886,7 @@ static func _station(id: String, name: String, model: String, maker: String, w: 
 	var trackers := maxi(int(e.get("mppt_count", 1)), 1)
 	for m in trackers:
 		ports.append(_p("pv_%d" % (m + 1), "xt60", "right", 0.0, -h * (0.08 + 0.16 * float(m)),
-			"pv%d" % (m + 1), "Solar %d" % (m + 1)))
+			"pv%d" % (m + 1), I18n.f("Solar {m}", {"m": "%d" % ((m + 1))})))
 	ports.append(_p("ac_in", inlet, "left", 0.0, -h * 0.1, "ac_in", "AC charging"))
 	s["ports"] = ports
 	s["texts"] = [_t("front", w * 0.22, h * 0.28, word, minf(h * 0.055, 16.0), [0.9, 0.9, 0.9], true)]
@@ -925,5 +925,6 @@ static func _dc_dc() -> Dictionary:
 		_t("front", 0.0, 186.0 * 0.12, "Orion-Tr Smart", 11.0, WHITE, true),
 		_t("front", 0.0, 186.0 * 0.03, "12 | 12 - 30", 10.0, WHITE)]
 	_elec(s, {"kind": "dc_dc", "system_v": 12, "max_voc": 0.0, "max_charge_a": 30.0, "max_pv_w": 0.0, "cost": 246.0,
-		"mass_kg": 1.8})
+		"mass_kg": 1.8, "eff": {"dc_dc": 0.87}})
+	s["library"] = "Victron Orion 12/12-30 (DC-DC)"
 	return s

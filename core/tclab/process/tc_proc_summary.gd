@@ -147,7 +147,7 @@ static func fit(d: Dictionary, proc: Dictionary, sim: TcProcSim, history: Array,
 	var key := "%s|%.3f|%.3f|%.3f|%.3f" % [name, batch_h, char_kg, gas_mol, vinegar_kg]
 	var r := {
 		"id": "tc_%s_%d" % [TcProcControl.slug(name), absi(hash(key)) % 1000000],
-		"label": "%s: a lab run (%s kg %s%s)" % [name, _fmt(mass), feed_label, hw],
+		"label": I18n.f("{name}: a lab run ({mass} kg {feed}{hw})", {"name": name, "mass": _fmt(mass), "feed": feed_label, "hw": hw}),
 		"compatible_roles": [],
 		"batch_time_hrs": batch_h,
 		"failure_mode": "pause_and_resume",
@@ -156,8 +156,7 @@ static func fit(d: Dictionary, proc: Dictionary, sim: TcProcSim, history: Array,
 		"inputs": inputs,
 		"outputs": outputs,
 		"steps": steps,
-		"note": "From a TC Process Lab run: %.1f h, %.2f kWh, %.2f kg char, %.2f Nm³ gas at %.1f MJ/Nm³, %.2f L wood vinegar, %.2f kg tar." % [
-			batch_h, kwh, char_kg, gas_mol * NM3_PER_MOL, lhv, vinegar_kg, heavy_kg],
+		"note": I18n.f("From a TC Process Lab run: {batch_h} h, {kwh} kWh, {char_kg} kg char, {nm3_per_mol} Nm³ gas at {lhv} MJ/Nm³, {vinegar_kg} L wood vinegar, {heavy_kg} kg tar.", {"batch_h": "%.1f" % batch_h, "kwh": "%.2f" % kwh, "char_kg": "%.2f" % char_kg, "nm3_per_mol": "%.2f" % (gas_mol * NM3_PER_MOL), "lhv": "%.1f" % lhv, "vinegar_kg": "%.2f" % vinegar_kg, "heavy_kg": "%.2f" % heavy_kg}),
 		"tc_summary": summary,
 	}
 	return ProcessRecipe.normalize(r).merged({"tc_summary": summary, "watts": watts, "gas_lhv_mj_nm3": lhv,

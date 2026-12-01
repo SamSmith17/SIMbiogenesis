@@ -7,7 +7,8 @@ extends RefCounted
 ##    the greenhouse floor and the planters;
 ##  - "Bottles": the glass of the bottle walls (coloured, lit through from
 ##    behind), no shadow, so the sun comes through the holes in the plaster;
-##  - "Plants": the greenhouse beds (garden_crop.gdshader, full grown);
+##  - "Plants": the greenhouse beds, full grown, on a plain vertex-coloured
+##    material (PLANT_MATERIAL_NOTE);
 ##  - "CollisionMesh" (hidden): walls, floors, roofs and the glass, so the
 ##    rooms are walked through and the open fronts stay open.
 ## Options: {"cutaway": true} leaves the roofs, ceilings and what stands on
@@ -15,7 +16,6 @@ extends RefCounted
 ## Metas: `earthship_spec`, `seat_spots` (beds, "lie"), `size_m`, `bottles`.
 
 const MODEL_ID := "earthshiplab_structure"
-const _CROP_SHADER := preload("res://vegetation/garden_crop.gdshader")
 const _BOTTLE_SHADER := preload("res://core/earthshiplab/earthship_bottle.gdshader")
 
 const COLORS := {
@@ -162,26 +162,28 @@ static func build_plants(d: Dictionary) -> Node3D:
 		return null
 	var root := Node3D.new()
 	root.name = "Plants"
-	var mat := ShaderMaterial.new()
-	mat.shader = _CROP_SHADER
-	mat.set_shader_parameter("now_d", 0.0)
+	# PLANT_MATERIAL_NOTE: a plain StandardMaterial3D, NOT garden_crop.gdshader.
+	# The crop shader on these MultiMeshes, seen through the greenhouse glazing,
+	# hung the GPU within seconds (Vulkan device lost on AMD): the Earthship tour
+	# stop's native crash, bisected 2026-11-28 with an outside-view probe. A plain
+	# material passed every run; dropping the shader's BACKLIGHT, its distance
+	# fade, its shadows or the visibility range did not. The plants are drawn
+	# full grown, so the crop clock was never needed. Pinned in earthship_selftest.
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.roughness = 0.75
 	var ids: Array = places.keys()
 	ids.sort()
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 4242
 	var count := 0
 	for id in ids:
 		var list: Array = places[id]
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.use_custom_data = true
 		mm.mesh = EarthshipPlants.mesh(str(id))
 		mm.instance_count = list.size()
 		for i in list.size():
 			mm.set_instance_transform(i, list[i])
-			# Sown 600 days of a 1000-day cycle ago: full grown, fruiting, not
-			# yet going over (garden_crop.gdshader's clock).
-			mm.set_instance_custom_data(i, Color(-600.0 + rng.randf_range(-40.0, 40.0), 1000.0, 0.05, rng.randf()))
 		var mmi := MultiMeshInstance3D.new()
 		mmi.name = "Plant_%s" % str(id)
 		mmi.multimesh = mm
@@ -190,7 +192,8 @@ static func build_plants(d: Dictionary) -> Node3D:
 				else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mmi.visibility_range_end = 90.0
 		mmi.visibility_range_end_margin = 10.0
-		mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		# A hard cut, no fade: the combination the crash probe passed with.
+		mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 		mmi.set_meta("skip_prop_collision", true)
 		root.add_child(mmi)
 		count += list.size()

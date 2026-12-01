@@ -225,12 +225,17 @@ const CONTROLLERS: Array = [
 	{
 		"type": "controller", "label": "Victron 100/20", "icon": "🎛",
 		"width": 140.0, "height": 120.0,
-		"specs": { "controller_preset": "victron_ss_100_20", "name": "Victron SmartSolar 100/20", "max_voc": 100.0, "max_charge_amps": 20.0, "max_pv_watts":  580.0, "cost": 100.0 },
+		# Load output 20 A (SmartSolar 100/20 has one; its cut-off is set in
+		# VictronConnect, so ours is the flagged 20 % / 40 % estimate).
+		"specs": { "controller_preset": "victron_ss_100_20", "name": "Victron SmartSolar 100/20", "max_voc": 100.0, "max_charge_amps": 20.0, "max_pv_watts":  580.0, "cost": 100.0,
+			"max_load_amps": 20.0 },
 	},
 	{
 		"type": "controller", "label": "Renogy Rover 40A", "icon": "🎛",
 		"width": 140.0, "height": 120.0,
-		"specs": { "controller_preset": "renogy_rover_40", "name": "Renogy Rover 40A MPPT",     "max_voc": 100.0, "max_charge_amps": 40.0, "max_pv_watts": 1040.0, "cost": 160.0 },
+		# Load output 20 A (transcribed, not checked against the data sheet).
+		"specs": { "controller_preset": "renogy_rover_40", "name": "Renogy Rover 40A MPPT",     "max_voc": 100.0, "max_charge_amps": 40.0, "max_pv_watts": 1040.0, "cost": 160.0,
+			"max_load_amps": 20.0 },
 	},
 	{
 		"type": "controller", "label": "PowMR 5000W Hybrid", "icon": "🎛",
@@ -262,6 +267,16 @@ const CONTROLLERS: Array = [
 	# trainer panel but faults on any series pair; 10 A × 12 V bus = the 120 W
 	# lesson. The MPPT 150/30 is the curriculum's "30 A, 150 V" reference unit
 	# (360 / 720 / 1200 W as the bank climbs 12 → 24 → 48 V).
+	# F-021 Phase 2: a DC-DC converter. Its battery side takes the bank, its
+	# load output feeds 12 V loads; the battery pays their watts ÷ 87 %
+	# (Victron Orion-Tr Smart 12/12-30 data sheet, isolated; 30 A out).
+	{
+		"type": "controller", "label": "Victron Orion 12/12-30 (DC-DC)", "icon": "🔁",
+		"width": 140.0, "height": 120.0,
+		"specs": { "controller_preset": "victron_orion_12_12_30", "name": "Victron Orion-Tr Smart 12/12-30",
+			"kind": "dc_dc", "system_voltage": 12, "max_charge_amps": 30.0, "max_voc": 0.0, "max_pv_watts": 0.0,
+			"conversion_efficiency": 0.87, "cost": 246.0 },
+	},
 	{
 		"type": "controller", "label": "Trainer PWM 10A", "icon": "🎓",
 		"width": 140.0, "height": 120.0,
@@ -282,6 +297,27 @@ const APPLIANCES: Array = [
 		"type": "appliance", "label": "Custom Load",     "icon": "⚡",
 		"width": 160.0, "height": 104.0,
 		"specs": { "name": "Custom Load",         "max_watts": 100.0, "avg_watts":   50.0 },
+	},
+	# F-021 Phase 2: loads that run on DC. Wire their DC + / − to the battery
+	# (or a controller's load output, or a DC-DC converter) and they run off
+	# the bank with no inverter in the way.
+	{
+		"type": "appliance", "label": "12 V Fridge (DC)", "icon": "🧊",
+		"width": 160.0, "height": 104.0,
+		"specs": { "name": "12 V Compressor Fridge", "max_watts": 60.0, "avg_watts": 20.0,
+			"dc_in": true, "dc_v": 12.0 },
+	},
+	{
+		"type": "appliance", "label": "12 V LED Lights (DC)", "icon": "💡",
+		"width": 160.0, "height": 104.0,
+		"specs": { "name": "12 V LED Lights", "max_watts": 12.0, "avg_watts": 10.0,
+			"dc_in": true, "dc_v": 12.0, "signature_family": "steady" },
+	},
+	{
+		"type": "appliance", "label": "12 V Router (DC)", "icon": "📶",
+		"width": 160.0, "height": 104.0,
+		"specs": { "name": "12 V Router", "max_watts": 15.0, "avg_watts": 10.0,
+			"dc_in": true, "dc_v": 12.0, "signature_family": "steady" },
 	},
 	{
 		"type": "appliance", "label": "LED Light",       "icon": "💡",
@@ -1463,6 +1499,17 @@ const RESOURCES: Array = [
 		},
 	},
 	{
+		# Where the can crusher's bales land (Phase 9). A store for now,
+		# like cullet and rubble: haul-away / reuse are future consumers.
+		"type": "resource", "label": "Scrap Metal Store", "icon": "🥫",
+		"width": 90.0, "height": 100.0,
+		"specs": {
+			"name": "Scrap Metal Store", "resource_kind": "scrap_metal",
+			"capacity": "500 kg", "capacity_qty": 500.0, "capacity_unit": "kg",
+			"level": 0.0, "cost": 60.0,
+		},
+	},
+	{
 		"type": "resource", "label": "Shredded Plastic", "icon": "✂",
 		"width": 90.0, "height": 100.0,
 		"specs": {
@@ -1696,6 +1743,22 @@ const RESOURCES: Array = [
 			"name": "Supply Stores", "resource_kind": "packaged_food",
 			"capacity": "1500 kg", "capacity_qty": 1500.0, "capacity_unit": "kg",
 			"level": 1.0, "cost": 0.0,
+			# The default STAPLES basket (food/waste realism plan Phase 9):
+			# counts are RATIOS — the engine seeds the store's item ledger
+			# from this manifest SCALED to the store's own kg, so a freshly
+			# placed store unpacks as real products (typed packaging and
+			# honest kcal) instead of the bulk split. Shipped-catalog ids;
+			# weighted toward dry staples (pasta, canned beans) with drink
+			# cartons / bottles, a glass jar and a film snack — ~95 kg gross
+			# per basket as written.
+			"manifest": {
+				"8076802085738": 80,   # pasta 500 g, card box + film
+				"5000157024671": 60,   # canned beans 415 g, steel can
+				"7394376616501": 15,   # oat drink 1 L, carton
+				"5449000054227": 8,    # cola 1 L, PET bottle
+				"3017624010701": 15,   # hazelnut spread 400 g, glass jar
+				"0028400090896": 40,   # tortilla chips 28 g, film bag
+			},
 		},
 	},
 	{
@@ -3243,6 +3306,7 @@ const CATEGORIES: Array = [
 	{ "id": "csp",         "label": "Solar Concentrators",  "icon": "🛰", "presets": CSP_CONCENTRATORS },
 	{ "id": "process_control", "label": "Valves & Pumps",   "icon": "🚰", "presets": FLOW_CONTROLS },
 	{ "id": "network",     "label": "Network",              "icon": "🔀", "presets": NETWORK },
+	{ "id": "network_devices", "label": "Network devices",  "icon": "📡", "presets": [] },
 	{ "id": "tools",       "label": "Tools",                "icon": "🛠", "presets": TOOLS },
 	{ "id": "resources",   "label": "Resource Containers",  "icon": "🪣", "presets": RESOURCES   },
 	{ "id": "catchments",  "label": "Rain Catchment",       "icon": "🌧", "presets": CATCHMENTS  },
@@ -3318,6 +3382,9 @@ static func presets_for_category(cat_id: String) -> Array:
 	if cat_id == "supernodes":
 		for e in component_preset_entries():
 			out.append(e)
+	# The Network Designer's catalog (NetCatalog), one preset a device.
+	if cat_id == "network_devices":
+		out.append_array(NetGraph.library_presets())
 	var overrides: Array = _user_overrides.get(cat_id, []) as Array
 	for up: Variant in overrides:
 		if not (up is Dictionary):

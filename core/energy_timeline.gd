@@ -46,6 +46,10 @@ var _aux: PackedFloat32Array = PackedFloat32Array()
 var _load: PackedFloat32Array = PackedFloat32Array()
 var _load_peak: PackedFloat32Array = PackedFloat32Array()
 var _raw: PackedFloat32Array = PackedFloat32Array()
+## What the battery gave besides the AC delivered (F-021): the inverter's
+## idle draw and conversion loss, later DC loads. The battery integrates
+## load + dc; `_load` stays the AC delivered. 0.0 = the old equation.
+var _dc: PackedFloat32Array = PackedFloat32Array()
 
 ## Optional evaluator: Callable(abs_hours: float) -> Dictionary
 ## {solar_kw, aux_kw, load_kw, raw_kw?}. Lets the timeline fill instant-scrub gaps with
@@ -128,6 +132,7 @@ func clear() -> void:
 	_load = PackedFloat32Array()
 	_load_peak = PackedFloat32Array()
 	_raw = PackedFloat32Array()
+	_dc = PackedFloat32Array()
 	_base_step = 0
 
 
@@ -175,7 +180,7 @@ func end_abs_hours() -> float:
 ## Establish the known initial condition. Resets the buffer to a single sample.
 func init_anchor(abs_hours: float, soc_kwh: float, solar_kw: float = 0.0,
 		aux_kw: float = 0.0, load_kw: float = 0.0, raw_kw: float = -1.0,
-		load_peak_kw: float = -1.0) -> void:
+		load_peak_kw: float = -1.0, dc_kw: float = 0.0) -> void:
 	clear()
 	_base_step = _step_of(abs_hours)
 	_soc.append(clampf(soc_kwh, 0.0, capacity_kwh))
@@ -184,6 +189,7 @@ func init_anchor(abs_hours: float, soc_kwh: float, solar_kw: float = 0.0,
 	_load.append(load_kw)
 	_load_peak.append(_peak_of(load_peak_kw, load_kw))
 	_raw.append(_raw_or(raw_kw, solar_kw))
+	_dc.append(dc_kw)
 
 
 ## The spike to store beside an average. Below zero means the caller has no
@@ -221,10 +227,10 @@ static func _raw_or(raw_kw: float, solar_kw: float) -> float:
 ## curve, same integrated kWh, just without the redundant function-call/branch
 ## overhead per sample.
 func record_step(abs_hours: float, solar_kw: float, aux_kw: float, load_kw: float,
-		raw_kw: float = -1.0, load_peak_kw: float = -1.0) -> void:
+		raw_kw: float = -1.0, load_peak_kw: float = -1.0, dc_kw: float = 0.0) -> void:
 	if is_empty():
 		init_anchor(abs_hours, clampf(capacity_kwh * 0.5, 0.0, capacity_kwh), solar_kw, aux_kw,
-			load_kw, raw_kw, load_peak_kw)
+			load_kw, raw_kw, load_peak_kw, dc_kw)
 		return
 	var target_g := _step_of(abs_hours)
 	var cur_g := last_step()
@@ -241,12 +247,12 @@ func record_step(abs_hours: float, solar_kw: float, aux_kw: float, load_kw: floa
 	# filling and then discarding samples nobody will ever read.
 	var skip_steps := maxi(0, steps - MAX_SAMPLES)
 	if skip_steps > 0:
-		soc = step_soc_lim(soc, solar_kw, aux_kw, load_kw, float(skip_steps) * step_hours,
+		soc = step_soc_lim(soc, solar_kw, aux_kw, load_kw + dc_kw, float(skip_steps) * step_hours,
 			capacity_kwh, charge_eff, discharge_eff, min_soc_kwh, max_charge_kw, max_discharge_kw)
 		steps -= skip_steps
 
 	_append_exact_run(soc, solar_kw, aux_kw, load_kw, steps, _raw_or(raw_kw, solar_kw),
-		_peak_of(load_peak_kw, load_kw))
+		_peak_of(load_peak_kw, load_kw), dc_kw)
 	_trim_if_needed()
 
 
@@ -256,7 +262,7 @@ func record_step(abs_hours: float, solar_kw: float, aux_kw: float, load_kw: floa
 ## resize() + indexed writes instead of append() to avoid incremental
 ## PackedArray reallocation across a large fast-forward run.
 func _append_exact_run(soc0: float, solar_kw: float, aux_kw: float, load_kw: float,
-		steps: int, raw_kw: float = -1.0, load_peak_kw: float = -1.0) -> void:
+		steps: int, raw_kw: float = -1.0, load_peak_kw: float = -1.0, dc_kw: float = 0.0) -> void:
 	if steps <= 0:
 		return
 	var start := _soc.size()
@@ -267,10 +273,11 @@ func _append_exact_run(soc0: float, solar_kw: float, aux_kw: float, load_kw: flo
 	_load.resize(n)
 	_load_peak.resize(n)
 	_raw.resize(n)
+	_dc.resize(n)
 	var raw := _raw_or(raw_kw, solar_kw)
 	var peak := _peak_of(load_peak_kw, load_kw)
 
-	var net := solar_kw + aux_kw - load_kw
+	var net := solar_kw + aux_kw - (load_kw + dc_kw)
 	if max_charge_kw != INF or max_discharge_kw != INF:
 		net = clip_net(net, max_charge_kw, max_discharge_kw)
 	if net > 0.0:
@@ -307,6 +314,7 @@ func _append_exact_run(soc0: float, solar_kw: float, aux_kw: float, load_kw: flo
 		_load[start + k] = load_kw
 		_load_peak[start + k] = peak
 		_raw[start + k] = raw
+		_dc[start + k] = dc_kw
 
 
 ## Smallest step count k (>= 0) such that k*per_step covers `amount`, i.e. the
@@ -331,11 +339,11 @@ func _steps_to_cover(amount: float, per_step: float) -> int:
 ## integrated one. Lets LIVE mode build a real history buffer the user can
 ## later scrub back through. The measured value is held flat across the step.
 func record_measured(abs_hours: float, soc_kwh: float, solar_kw: float,
-		aux_kw: float, load_kw: float, raw_kw: float = -1.0) -> void:
+		aux_kw: float, load_kw: float, raw_kw: float = -1.0, dc_kw: float = 0.0) -> void:
 	var soc := clampf(soc_kwh, 0.0, capacity_kwh)
 	var raw := _raw_or(raw_kw, solar_kw)
 	if is_empty():
-		init_anchor(abs_hours, soc, solar_kw, aux_kw, load_kw, raw)
+		init_anchor(abs_hours, soc, solar_kw, aux_kw, load_kw, raw, -1.0, dc_kw)
 		return
 	var target_g := _step_of(abs_hours)
 	var cur_g := last_step()
@@ -348,6 +356,7 @@ func record_measured(abs_hours: float, soc_kwh: float, solar_kw: float,
 		_load[n] = load_kw
 		_load_peak[n] = _peak_of(-1.0, load_kw)
 		_raw[n] = raw
+		_dc[n] = dc_kw
 		return
 	while cur_g < target_g:
 		cur_g += 1
@@ -357,6 +366,7 @@ func record_measured(abs_hours: float, soc_kwh: float, solar_kw: float,
 		_load.append(load_kw)
 		_load_peak.append(_peak_of(-1.0, load_kw))
 		_raw.append(raw)
+		_dc.append(dc_kw)
 	_trim_if_needed()
 
 
@@ -382,7 +392,7 @@ func seek(abs_hours: float) -> Dictionary:
 ## Interpolated read at `abs_hours` (no gap fill). Clamps to buffer range.
 func sample_at(abs_hours: float) -> Dictionary:
 	if is_empty():
-		return {"soc_kwh": 0.0, "solar_kw": 0.0, "aux_kw": 0.0, "load_kw": 0.0, "raw_kw": 0.0}
+		return {"soc_kwh": 0.0, "solar_kw": 0.0, "aux_kw": 0.0, "load_kw": 0.0, "raw_kw": 0.0, "dc_kw": 0.0}
 	var g_lo := first_step()
 	var g_hi := last_step()
 	var pos := (abs_hours / step_hours) - float(_base_step)   # fractional index
@@ -399,6 +409,7 @@ func sample_at(abs_hours: float) -> Dictionary:
 		"load_kw":  lerp(float(_load[i]),  float(_load[i + 1]),  frac),
 		"load_peak_kw": lerp(_peak_at(i), _peak_at(i + 1), frac),
 		"raw_kw":   lerp(float(_raw[i]),   float(_raw[i + 1]),   frac),
+		"dc_kw":    lerp(float(_dc[i]),    float(_dc[i + 1]),    frac),
 	}
 
 
@@ -414,6 +425,7 @@ func _sample_index(i: int) -> Dictionary:
 		"load_kw":  float(_load[i]),
 		"load_peak_kw": _peak_at(i),
 		"raw_kw":   float(_raw[i]),
+		"dc_kw":    float(_dc[i]),
 	}
 
 
@@ -441,8 +453,9 @@ func _fill_forward_to(target_g: int) -> void:
 		var s := float(inp.get("solar_kw", last["solar_kw"]))
 		var a := float(inp.get("aux_kw", last["aux_kw"]))
 		var l := float(inp.get("load_kw", last["load_kw"]))
+		var d := float(inp.get("dc_kw", last.get("dc_kw", 0.0)))
 		var pk := _peak_of(float(inp.get("load_peak_kw", -1.0)), l)
-		soc = step_soc_lim(soc, s, a, l, step_hours,
+		soc = step_soc_lim(soc, s, a, l + d, step_hours,
 			capacity_kwh, charge_eff, discharge_eff, min_soc_kwh, max_charge_kw, max_discharge_kw)
 		_soc.append(soc)
 		_solar.append(s)
@@ -450,6 +463,7 @@ func _fill_forward_to(target_g: int) -> void:
 		_load.append(l)
 		_load_peak.append(pk)
 		_raw.append(_raw_or(float(inp.get("raw_kw", -1.0)), s))
+		_dc.append(d)
 	_trim_if_needed()
 
 
@@ -470,8 +484,9 @@ func fill_forward_chunk(target_g: int, max_steps: int) -> bool:
 		var s := float(inp.get("solar_kw", last["solar_kw"]))
 		var a := float(inp.get("aux_kw", last["aux_kw"]))
 		var l := float(inp.get("load_kw", last["load_kw"]))
+		var d := float(inp.get("dc_kw", last.get("dc_kw", 0.0)))
 		var pk := _peak_of(float(inp.get("load_peak_kw", -1.0)), l)
-		soc = step_soc_lim(soc, s, a, l, step_hours,
+		soc = step_soc_lim(soc, s, a, l + d, step_hours,
 			capacity_kwh, charge_eff, discharge_eff, min_soc_kwh, max_charge_kw, max_discharge_kw)
 		_soc.append(soc)
 		_solar.append(s)
@@ -479,6 +494,7 @@ func fill_forward_chunk(target_g: int, max_steps: int) -> bool:
 		_load.append(l)
 		_load_peak.append(pk)
 		_raw.append(_raw_or(float(inp.get("raw_kw", -1.0)), s))
+		_dc.append(d)
 		done += 1
 	_trim_if_needed()
 	return last_step() >= target_g or _soc.size() >= MAX_SAMPLES
@@ -495,15 +511,17 @@ func _fill_backward_to(target_g: int) -> void:
 	var pre_load := PackedFloat32Array()
 	var pre_peak := PackedFloat32Array()
 	var pre_raw := PackedFloat32Array()
+	var pre_dc := PackedFloat32Array()
 	while g > target_g and (pre_soc.size() + _soc.size()) < MAX_SAMPLES:
 		g -= 1
 		var inp := _inputs_at(time_of_step(g), first)
 		var s := float(inp.get("solar_kw", first["solar_kw"]))
 		var a := float(inp.get("aux_kw", first["aux_kw"]))
 		var l := float(inp.get("load_kw", first["load_kw"]))
+		var d := float(inp.get("dc_kw", first.get("dc_kw", 0.0)))
 		var pk := _peak_of(float(inp.get("load_peak_kw", -1.0)), l)
 		# Recover SOC at the earlier step (inverse of the step that led to `soc`).
-		soc = clampf(unstep_soc(soc, s, a, l, step_hours,
+		soc = clampf(unstep_soc(soc, s, a, l + d, step_hours,
 			capacity_kwh, charge_eff, discharge_eff, min_soc_kwh), 0.0, capacity_kwh)
 		# Prepend in forward order: insert at front of temp arrays.
 		pre_soc = PackedFloat32Array([soc]) + pre_soc
@@ -512,6 +530,7 @@ func _fill_backward_to(target_g: int) -> void:
 		pre_load = PackedFloat32Array([l]) + pre_load
 		pre_peak = PackedFloat32Array([pk]) + pre_peak
 		pre_raw = PackedFloat32Array([_raw_or(float(inp.get("raw_kw", -1.0)), s)]) + pre_raw
+		pre_dc = PackedFloat32Array([d]) + pre_dc
 	if pre_soc.is_empty():
 		return
 	_base_step = g
@@ -521,6 +540,7 @@ func _fill_backward_to(target_g: int) -> void:
 	_load = pre_load + _load
 	_load_peak = pre_peak + _load_peak
 	_raw = pre_raw + _raw
+	_dc = pre_dc + _dc
 
 
 ## Drop every sample after the step that holds `abs_hours` (that step and the
@@ -541,6 +561,7 @@ func truncate_after(abs_hours: float) -> void:
 	_load.resize(keep)
 	_load_peak.resize(keep)
 	_raw.resize(keep)
+	_dc.resize(keep)
 
 
 ## Samples from `from_step` to the end: {base_step, soc, solar, aux, load, peak, raw}.
@@ -555,6 +576,7 @@ func slice_from(from_step: int) -> Dictionary:
 		"load": PackedFloat32Array(),
 		"peak": PackedFloat32Array(),
 		"raw": PackedFloat32Array(),
+		"dc": PackedFloat32Array(),
 	}
 	if is_empty():
 		return blank
@@ -572,6 +594,7 @@ func slice_from(from_step: int) -> Dictionary:
 		"load": _load.slice(i0),
 		"peak": _load_peak.slice(i0),
 		"raw": _raw.slice(i0),
+		"dc": _dc.slice(i0),
 	}
 
 
@@ -579,9 +602,9 @@ func slice_from(from_step: int) -> Dictionary:
 ## forward into minutes the span store has already evaluated, so the tape and
 ## the track stay the same curve. Repeats the sample if `abs_hours` skips ahead.
 func append_known(abs_hours: float, soc_kwh: float, solar_kw: float, aux_kw: float,
-		load_kw: float, raw_kw: float = -1.0, load_peak_kw: float = -1.0) -> void:
+		load_kw: float, raw_kw: float = -1.0, load_peak_kw: float = -1.0, dc_kw: float = 0.0) -> void:
 	if is_empty():
-		init_anchor(abs_hours, soc_kwh, solar_kw, aux_kw, load_kw, raw_kw, load_peak_kw)
+		init_anchor(abs_hours, soc_kwh, solar_kw, aux_kw, load_kw, raw_kw, load_peak_kw, dc_kw)
 		return
 	var target := _step_of(abs_hours)
 	var cur := last_step()
@@ -598,6 +621,7 @@ func append_known(abs_hours: float, soc_kwh: float, solar_kw: float, aux_kw: flo
 		_load.append(load_kw)
 		_load_peak.append(peak)
 		_raw.append(raw)
+		_dc.append(dc_kw)
 	_trim_if_needed()
 
 
@@ -610,7 +634,7 @@ func restamp_soc(soc0: float) -> void:
 	var soc := clampf(soc0, 0.0, capacity_kwh)
 	_soc[0] = soc
 	for i in range(1, _soc.size()):
-		soc = step_soc_lim(soc, float(_solar[i]), float(_aux[i]), float(_load[i]), step_hours,
+		soc = step_soc_lim(soc, float(_solar[i]), float(_aux[i]), float(_load[i]) + float(_dc[i]), step_hours,
 			capacity_kwh, charge_eff, discharge_eff, min_soc_kwh, max_charge_kw, max_discharge_kw)
 		_soc[i] = soc
 
@@ -625,6 +649,7 @@ func _trim_if_needed() -> void:
 	_load = _load.slice(over)
 	_load_peak = _load_peak.slice(over)
 	_raw = _raw.slice(over)
+	_dc = _dc.slice(over)
 	_base_step += over
 
 
@@ -632,7 +657,7 @@ func _trim_if_needed() -> void:
 # Range queries (derived daily counters / graph views)
 # ---------------------------------------------------------------------------
 
-## kWh in a channel ("solar"/"aux"/"load"/"raw") over [abs_start, abs_end].
+## kWh in a channel ("solar"/"aux"/"load"/"raw"/"dc") over [abs_start, abs_end].
 func integrate_channel(abs_start: float, abs_end: float, channel: String) -> float:
 	if is_empty() or abs_end <= abs_start:
 		return 0.0
@@ -657,6 +682,7 @@ func _channel(channel: String) -> PackedFloat32Array:
 		"load":  return _load
 		"raw":   return _raw
 		"soc":   return _soc
+		"dc":    return _dc
 	return PackedFloat32Array()
 
 
@@ -713,7 +739,8 @@ func channel_slice(channel: String, abs_start: float, abs_end: float) -> Diction
 			"aux_kw": vals[k] = _aux[i]
 			"soc_kwh": vals[k] = _soc[i]
 			"soc_pct": vals[k] = 100.0 * _soc[i] / cap
-			"net_kw": vals[k] = _solar[i] + _aux[i] - _load[i]
+			"dc_kw": vals[k] = _dc[i]
+			"net_kw": vals[k] = _solar[i] + _aux[i] - _load[i] - _dc[i]
 			_: vals[k] = 0.0
 	var out := {"base_t": time_of_step(g0), "step": step_hours, "values": vals}
 	if with_peak:
@@ -733,9 +760,11 @@ static func channel_value(sample: Dictionary, channel: String, cap_kwh: float = 
 			return float(sample.get("soc_kwh", 0.0))
 		"soc_pct":
 			return 100.0 * float(sample.get("soc_kwh", 0.0)) / maxf(cap_kwh, 0.001)
+		"dc_kw":
+			return float(sample.get("dc_kw", 0.0))
 		"net_kw":
 			return float(sample.get("solar_kw", 0.0)) + float(sample.get("aux_kw", 0.0)) \
-				- float(sample.get("load_kw", 0.0))
+				- float(sample.get("load_kw", 0.0)) - float(sample.get("dc_kw", 0.0))
 	return 0.0
 
 

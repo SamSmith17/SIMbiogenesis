@@ -7,6 +7,7 @@ var _had_style := false
 
 func _init() -> void:
 	id = "building_builder"
+	added = "2026-10-16"
 	title = "Building builder"
 	chapter = "Build"
 	summary = "Restyle an OSM building or design a house: roof, walls, doors, windows and a porch."

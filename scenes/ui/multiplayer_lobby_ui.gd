@@ -1148,7 +1148,7 @@ func _refresh_peers() -> void:
 		var me := get_tree().current_scene.get_node_or_null("Player") as Node3D \
 			if get_tree().current_scene != null else null
 		if at != Vector3.INF and me != null:
-			where = " · %s away" % UiText.num(me.global_position.distance_to(at), "m", 2)
+			where = I18n.f(" · {at} away", {"at": UiText.num(me.global_position.distance_to(at), "m", 2)})
 		lbl.text = "%s%s%s" % [str(info.get("name", "Player")), tag_s, where]
 		if int(id) != my_id:
 			lbl.add_theme_color_override("font_color", RemotePlayerAvatar.color_for_peer(int(id)).lightened(0.25))
@@ -1346,7 +1346,7 @@ func _on_preview_offer(transfer_id: String) -> void:
 func _on_mute_peer(peer_id: int, muted: bool) -> void:
 	MultiplayerSession.mute_peer(peer_id, muted)
 	_refresh_peers()
-	_status_lbl.text = ("%s muted" if muted else "%s unmuted") % ("Peer %d" % peer_id)
+	_status_lbl.text = ("%s muted" if muted else "%s unmuted") % (I18n.f("Peer {peer_id}", {"peer_id": "%d" % peer_id}))
 
 
 func _on_discord_open() -> void:

@@ -187,8 +187,7 @@ static func resolve(parts: Array, joints: Array, poses: Array, opts: Dictionary 
 				r["pose"] = str(pose.get("id", ""))
 				results.append(r)
 		if not hit:
-			warnings.append("%s and %s never meet, so no slot was cut" % [
-				str(a.get("name", a["id"])), str(b.get("name", b["id"]))])
+			warnings.append(I18n.f("{id} and {id_2} never meet, so no slot was cut", {"id": str(a.get("name", a["id"])), "id_2": str(b.get("name", b["id"]))}))
 	for w in wedges:
 		parts.append(w)
 		by_id[str(w["id"])] = w
@@ -204,13 +203,11 @@ static func _resolve_one(a: Dictionary, b: Dictionary, j: Dictionary, pose: Dict
 	var fb := frame_in_pose(b, pose)
 	var line := plane_line(fa, fb)
 	if line.is_empty():
-		warnings.append("%s and %s are parallel and cannot be slotted together" % [
-			str(a.get("name", "")), str(b.get("name", ""))])
+		warnings.append(I18n.f("{name} and {name_2} are parallel and cannot be slotted together", {"name": str(a.get("name", "")), "name_2": str(b.get("name", ""))}))
 		return {}
 	var sin_ab := float(line["sin"])
 	if rad_to_deg(asin(clampf(sin_ab, 0.0, 1.0))) < MIN_LAP_ANGLE_DEG:
-		warnings.append("%s meets %s at too shallow an angle to slot" % [
-			str(a.get("name", "")), str(b.get("name", ""))])
+		warnings.append(I18n.f("{name} meets {name_2} at too shallow an angle to slot", {"name": str(a.get("name", "")), "name_2": str(b.get("name", ""))}))
 		return {}
 	var kind := str(j.get("kind", "cross_lap"))
 	var open: Vector3 = j.get("open", Vector3.UP)
@@ -261,14 +258,14 @@ static func _add_slot(part: Dictionary, l: Dictionary, entry: float, sgn: float,
 	if depth <= 0.01:
 		return
 	if part.has("circle"):
-		warnings.append("%s is round; slots can only go into straight edges" % str(part.get("name", "")))
+		warnings.append(I18n.f("{name} is round; slots can only go into straight edges", {"name": str(part.get("name", ""))}))
 		return
 	var poly: PackedVector2Array = part["base"]
 	var d: Vector2 = l["d"]
 	var q: Vector2 = (l["p"] as Vector2) + d * entry
 	var loc := locate_on_edge(poly, q, 0.01)
 	if loc.is_empty():
-		warnings.append("a slot in %s does not start on an edge" % str(part.get("name", "")))
+		warnings.append(I18n.f("a slot in {name} does not start on an edge", {"name": str(part.get("name", ""))}))
 		return
 	(part["notches"] as Array).append(FlatpackProfile.make_notch(int(loc["edge"]),
 		float(loc["at"]), width, depth, d * sgn, {"joint": str(j.get("id", ""))}))
@@ -290,8 +287,7 @@ static func _tenon(a: Dictionary, b: Dictionary, j: Dictionary, fa: Transform3D,
 			var touches_hi: bool = x.y >= y.y - 1e-3
 			var width := ta / sin_ab + 2.0 * clr
 			if touches_lo and touches_hi:
-				warnings.append("%s is wider than %s where they meet" % [
-					str(a.get("name", "")), str(b.get("name", ""))])
+				warnings.append(I18n.f("{name} is wider than {name_2} where they meet", {"name": str(a.get("name", "")), "name_2": str(b.get("name", ""))}))
 				continue
 			if touches_lo:
 				_add_slot(b, lb, y.x, 1.0, width, (hi - y.x) + clr, j, warnings)
@@ -302,8 +298,7 @@ static func _tenon(a: Dictionary, b: Dictionary, j: Dictionary, fa: Transform3D,
 				var c2: Vector2 = (lb["p"] as Vector2) + (lb["d"] as Vector2) * mid
 				var margin := minf(lo - y.x, y.y - hi)
 				if margin < 0.5:
-					warnings.append("a mortise in %s is only %s from its edge" % [
-						str(b.get("name", "")), FlatpackSpec.fmt_in(margin)])
+					warnings.append(I18n.f("a mortise in {name} is only {margin} from its edge", {"name": str(b.get("name", "")), "margin": FlatpackSpec.fmt_in(margin)}))
 				(b["holes"] as Array).append({"c": c2, "axis": lb["d"], "length": hi - lo + 2.0 * clr,
 					"width": width, "joint": str(j.get("id", "")), "kind": "mortise"})
 				holes_a.append(Vector2(lo, hi))
@@ -349,7 +344,7 @@ static func _add_wedges(a: Dictionary, b: Dictionary, j: Dictionary, fa: Transfo
 		var hc := on_line + tab2 * (start + hole_h * 0.5)
 		var end_probe := on_line + tab2 * (start + hole_h + WEDGE_END_MARGIN)
 		if not Geometry2D.is_point_in_polygon(end_probe, poly):
-			warnings.append("the tab of %s is too short for a wedge" % str(a.get("name", "")))
+			warnings.append(I18n.f("the tab of {name} is too short for a wedge", {"name": str(a.get("name", ""))}))
 			continue
 		(a["holes"] as Array).append({"c": hc, "axis": la["d"], "length": t_wedge + 2.0 * clr,
 			"width": hole_h, "joint": str(j.get("id", "")), "kind": "wedge_hole"})
@@ -454,8 +449,7 @@ static func _validate_slots(parts: Array, t: float, warnings: Array) -> void:
 				lo = minf(lo, s)
 				hi = maxf(hi, s)
 			if float(nt["depth"]) > DEEP_SLOT_SHARE * (hi - lo) + 1e-3:
-				warnings.append("a slot in %s cuts %d%% of the way through it" % [
-					name, int(round(100.0 * float(nt["depth"]) / maxf(hi - lo, 0.01)))])
+				warnings.append(I18n.f("a slot in {name} cuts {depth}% of the way through it", {"name": name, "depth": "%d" % (int(round(100.0 * float(nt["depth"]) / maxf(hi - lo, 0.01))))}))
 		# Material between neighbouring slots on one edge.
 		var by_edge := {}
 		for nt in p["notches"]:
@@ -470,8 +464,7 @@ static func _validate_slots(parts: Array, t: float, warnings: Array) -> void:
 				var gap := float(list[i]["at"]) - float(list[i - 1]["at"]) \
 					- (float(list[i]["width"]) + float(list[i - 1]["width"])) * 0.5
 				if gap < 2.0 * t and gap > -1e-3:
-					warnings.append("only %s of %s is left between two slots" % [
-						FlatpackSpec.fmt_in(gap), name])
+					warnings.append(I18n.f("only {gap} of {name} is left between two slots", {"gap": FlatpackSpec.fmt_in(gap), "name": name}))
 
 
 # ---------------------------------------------------------------------------

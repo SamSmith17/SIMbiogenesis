@@ -88,7 +88,7 @@ func is_ghi_grid_loaded() -> bool:
 
 func get_ghi_data_source_line() -> String:
 	if _grid_loaded:
-		return "NASA POWER GHI (2001–2020) — %s" % _ghi_period
+		return I18n.f("NASA POWER GHI (2001–2020) — {ghi_period}", {"ghi_period": _ghi_period})
 	return "GHI fall back: synthetic model (no grid in res://scenes/ui/location_picker/data/ghi-grid.json)"
 
 

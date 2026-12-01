@@ -184,9 +184,8 @@ func dispose() -> void:
 
 func progress_line() -> String:
 	if _action == SiteDeploySchedule.ACTION_PACKUP:
-		return "Taking down · %d %% down · %d %% packed" % [int(round((1.0 - _assembled) * 100.0)),
-			int(round((1.0 - _laid) * 100.0))]
-	return "Building · %d %% laid out · %d %% up" % [int(round(_laid * 100.0)), int(round(_assembled * 100.0))]
+		return I18n.f("Taking down · {assembled} % down · {laid} % packed", {"assembled": "%d" % (int(round((1.0 - _assembled) * 100.0))), "laid": "%d" % (int(round((1.0 - _laid) * 100.0)))})
+	return I18n.f("Building · {laid} % laid out · {assembled} % up", {"laid": "%d" % (int(round(_laid * 100.0))), "assembled": "%d" % (int(round(_assembled * 100.0)))})
 
 
 # ---------------------------------------------------------------------------

@@ -122,6 +122,7 @@ func open(view: Node, item_id: String, runtime: CncMachineRuntime, specs: Dictio
 		_canvas.queue_redraw()
 	visible = true
 	CursorController.request_modal(MODAL_NAME, Callable(self, "close"))
+	preload("res://scenes/ui/kit/studio_site.gd").adopt_tree(self)
 	_schedule_rebuild()
 
 
@@ -816,7 +817,7 @@ func _update_viewport_size() -> void:
 
 func _fmt_time(hr: float) -> String:
 	if hr < 1.0:
-		return "~%.0f min" % (hr * 60.0)
+		return I18n.f("~{hr} min", {"hr": "%.0f" % ((hr * 60.0))})
 	return "~%.1f h" % hr
 
 
@@ -877,7 +878,7 @@ func _on_layer_slider(val: float) -> void:
 	_max_layer = int(val)
 	if _layer_lbl != null:
 		var lc := maxi(int(_last_parse.get("layer_count", 1)), 1)
-		_layer_lbl.text = "Layers: all" if _max_layer >= lc else "Layers: ≤%d" % _max_layer
+		_layer_lbl.text = "Layers: all" if _max_layer >= lc else I18n.f("Layers: ≤{max_layer}", {"max_layer": "%d" % _max_layer})
 	_rebuild_overlay()
 
 

@@ -65,11 +65,18 @@ static func load_kw(spec: Dictionary, headcount: int, hour: float, extra_w: floa
 
 ## Advance one camp by dt_hours. `yield_kw_per_kwp` is the site's PV yield
 ## right now (0 at night, ~0.8 at clear noon). Mutates and returns `state`.
+## spec["inverter"] (F-021, an InverterModel; absent = none) adds what the
+## inverter takes from the battery besides the AC: its idle draw and loss.
 static func step(spec: Dictionary, state: Dictionary, headcount: int, hour: float,
 		yield_kw_per_kwp: float, dt_hours: float, extra_w: float = 0.0) -> Dictionary:
 	var cap := maxf(float(spec.get("battery_kwh", 0.0)), 0.0)
 	var pv := maxf(float(spec.get("pv_wp", 0.0)), 0.0) / 1000.0 * maxf(yield_kw_per_kwp, 0.0)
 	var load := load_kw(spec, headcount, hour, extra_w)
+	var inv: Dictionary = spec.get("inverter", {}) if spec.get("inverter") is Dictionary else {}
+	# F-021 Phase 3: the island's own DC-wired loads (spec dc_load_w) run off
+	# its battery past the inverter: no inverter cap, no conversion loss.
+	var dc_loads := maxf(float(spec.get("dc_load_w", 0.0)), 0.0) / 1000.0
+	var dc := DcLedger.dc_kw(load, true, inv, dc_loads)
 	var soc := float(state.get("soc_kwh", 0.0))
 	var floor_kwh := cap * SOC_FLOOR
 	var served := load
@@ -78,23 +85,25 @@ static func step(spec: Dictionary, state: Dictionary, headcount: int, hour: floa
 		served = minf(load, pv)
 	else:
 		var before := soc
-		soc = EnergyTimeline.step_soc(soc, pv, 0.0, load, dt_hours, cap,
+		soc = EnergyTimeline.step_soc(soc, pv, 0.0, load + dc, dt_hours, cap,
 			CHARGE_EFF, DISCHARGE_EFF, floor_kwh)
 		# What the battery could not give is unserved load.
-		var net := pv - load
+		var net := pv - (load + dc)
 		if net < 0.0 and dt_hours > 0.0:
 			var wanted := absf(net) * dt_hours / DISCHARGE_EFF
 			var gave := before - soc
 			if wanted > 1e-9 and gave < wanted - 1e-9:
-				served = pv + gave * DISCHARGE_EFF / dt_hours
+				served = maxf(pv + gave * DISCHARGE_EFF / dt_hours - dc, 0.0)
 	var deficit := maxf(load - served, 0.0)
 	state["soc_kwh"] = soc
 	state["pv_kw"] = pv
 	state["load_kw"] = load
-	state["net_kw"] = pv - load
+	state["net_kw"] = pv - (load + dc)
+	state["inverter_kw"] = dc - dc_loads
+	state["dc_load_kw"] = dc_loads
 	state["deficit_kwh"] = float(state.get("deficit_kwh", 0.0)) + deficit * dt_hours
 	state["ac_available"] = deficit <= 1e-6 and (cap > EPS_KW or pv > EPS_KW)
-	var drain := load - pv
+	var drain := load + dc - pv
 	state["hours_left"] = ((soc - floor_kwh) / drain) if (cap > EPS_KW and drain > 1e-6) else INF
 	return state
 

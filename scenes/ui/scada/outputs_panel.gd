@@ -154,8 +154,8 @@ func _refresh_status() -> void:
 	var why := str(_hub.call("arm_refusal"))
 	_status.add_theme_color_override("font_color", UITheme.C_TEXT_M if not why.is_empty() else UITheme.C_TEXT)
 	var last := str(_hub.call("disarm_reason"))
-	var tail := (" Last disarmed: %s." % last) if not last.is_empty() else ""
-	_status.text = ("Not armed. %s%s" % [why, tail]) if not why.is_empty() else "Not armed. Ready: Live mode is on and Home Assistant is connected.%s" % tail
+	var tail := (I18n.f(" Last disarmed: {last}.", {"last": last})) if not last.is_empty() else ""
+	_status.text = (I18n.f("Not armed. {why}{tail}", {"why": why, "tail": tail})) if not why.is_empty() else I18n.f("Not armed. Ready: Live mode is on and Home Assistant is connected.{tail}", {"tail": tail})
 	_arm_btn.disabled = not why.is_empty()
 	_arm_btn.tooltip_text = why
 
@@ -446,9 +446,9 @@ func _refresh_rows() -> void:
 		if not is_instance_valid(lb):
 			continue
 		var r: Dictionary = rows.get(id, {})
-		var t := "would send: %s" % str(r.get("value", ""))
+		var t := I18n.f("would send: {value}", {"value": str(r.get("value", ""))})
 		if armed and float(r.get("at_s", -1.0)) >= 0.0:
-			t = "sent %s, %s ago" % [str(r.get("sent", "")), ("%d s" % int(float(r["at_s"])) if float(r["at_s"]) < 90.0 else "%d min" % int(float(r["at_s"]) / 60.0))]
+			t = I18n.f("sent {sent}, {at_s} ago", {"sent": str(r.get("sent", "")), "at_s": ("%d s" % int(float(r["at_s"])) if float(r["at_s"]) < 90.0 else "%d min" % int(float(r["at_s"]) / 60.0))})
 		elif armed:
 			t = "armed · " + t
 		if lb.text != t:

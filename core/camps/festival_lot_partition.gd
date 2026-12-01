@@ -132,7 +132,7 @@ static func partition(zone: Dictionary, roads: Array, ctx: Dictionary) -> Dictio
 				if lots.size() >= MAX_LOTS:
 					break
 			if lots.size() >= MAX_LOTS:
-				warnings.append("Lot cap %d reached" % MAX_LOTS)
+				warnings.append(I18n.f("Lot cap {max_lots} reached", {"max_lots": "%d" % MAX_LOTS}))
 				break
 		_flag_corners(lots, zone_roads)
 
@@ -151,8 +151,7 @@ static func partition(zone: Dictionary, roads: Array, ctx: Dictionary) -> Dictio
 		lot["lot_id"] = ""
 		lot["camp_area_id"] = ""
 		if float(lot.get("frontage_m", 0.0)) > float(spec["front_max_m"]) + 0.01:
-			warnings.append("%s frontage %.0f m > %.0f — steep or blocked ground inside" % [
-				str(lot["name"]), float(lot["frontage_m"]), float(spec["front_max_m"])])
+			warnings.append(I18n.f("{name} frontage {frontage_m} m > {front_max_m} — steep or blocked ground inside", {"name": str(lot["name"]), "frontage_m": "%.0f" % float(lot["frontage_m"]), "front_max_m": "%.0f" % float(spec["front_max_m"])}))
 		usable_vals.append(float(m["usable_m2"]))
 	_inherit_ids(lots, ctx.get("prior_lots", []))
 	# Locked lots come back untouched, after the new ones.

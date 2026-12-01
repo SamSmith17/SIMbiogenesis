@@ -7,6 +7,7 @@ extends TourStop
 
 func _init() -> void:
 	id = "esplab"
+	added = "2026-11-07"
 	title = "ESP board designer"
 	chapter = "Build"
 	summary = "Pick an ESPHome board, add sensors and actuators, and the tool wires them to the right pins, writes the ESPHome YAML and runs a twin that reports what the real board will."
@@ -52,6 +53,7 @@ func run(ctx: TourContext) -> void:
 	ui.call("load_builtin", "weather_station")
 	ctx.caption("The twin's live readings: the weather at your spot, through each part's own accuracy", 3.0)
 	await ctx.wait(1.5)
+	await ctx.sweep_presets(["tank_level", "air_quality", "garden_pico", "power_monitor", "weather_station"], func(pid: String) -> void: ui.call("load_builtin", pid))
 	await ctx.hero()
 	await ctx.wait(1.0)
 

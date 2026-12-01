@@ -527,7 +527,7 @@ func _update_progress_hud(gv: GlobeView, dt: float) -> void:
 
 	var combined := 0.18 * scene_p + 0.54 * world_p + 0.28 * flight_u
 	if _world_ready_for_handoff() and gv != null and gv.is_flying():
-		stage = "Descending to %s…" % GlobeMode.world_title(_rec)
+		stage = I18n.f("Descending to {rec}…", {"rec": GlobeMode.world_title(_rec)})
 	_shown_progress = maxf(_shown_progress, lerpf(_shown_progress, clampf(combined, 0.02, 0.99), clampf(dt * 5.0, 0.0, 1.0)))
 
 	if _stage_lbl != null:

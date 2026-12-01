@@ -10,6 +10,22 @@ A short visual tour of what the game can do today, one section per mode or featu
 
 *The real place: terrain, imagery, sky, time and weather.*
 
+<a id="globe_mode"></a>
+
+### Globe mode
+
+![Globe mode](tour/globe_mode.jpg)
+
+*A 3D Earth with live clouds, rain, wind and solar zones — fly out from your site and back down.*
+
+**How to open:** **Press Shift+L**
+
+- Press Shift+L in a world, or Globe on the launch hub
+- Drag to turn, wheel to zoom, right-drag to tilt
+- Click a place for its solar zone; Create world here or Fly in
+
+The globe draws satellite imagery with the real sun and city lights, NOAA's live infrared clouds, NASA's IMERG rain and NOAA GFS wind streamlines, all at the sim clock's time, over the NASA POWER solar zones. Close to a saved world it drapes that world's own photos, with its Sphere of Influence and map square drawn round it.
+
 <a id="arrival"></a>
 
 ### Any place on Earth
@@ -133,6 +149,22 @@ The moon's position comes from Meeus's lunar theory with topocentric parallax, a
 
 The ∞ preset steps the calendar one day per frame to the site's mean solar noon, so the sun traces the analemma for the real latitude while years go by and the forest runs through its seasons — leaf-out, autumn colour and leaf drop — at the same pace. The stars stay visible through daylight, the planets' paths are sampled at the same instants (Mercury and Venus loop round the sun's figure-eight), and the lunar mode catches the moon at each transit to draw its own analemma.
 
+<a id="aurora"></a>
+
+### Aurora from the ground
+
+![Aurora from the ground](tour/aurora.jpg)
+
+*The northern lights where the real auroral oval puts them, for any night and Kp.*
+
+**How to open:** **Click Settings → Stars & Planets → Aurora**
+
+- Scrub the timeline to a night of a geomagnetic storm (May 2024 is one)
+- Settings → Stars & Planets → Aurora sets it on or off and its brightness
+- The Kp comes from NOAA and GFZ Potsdam for the clock's date
+
+A Kp-driven auroral oval in the geomagnetic frame decides where the light is; from the ground the sky is drawn as folded curtains of green with red above, dimmed through the air near the horizon. The Kp is the real one for the clock's date (NOAA's last week and forecast, GFZ Potsdam's archive), so a historical storm replays as a storm. The tour forces the Kp (demo data).
+
 <a id="weather"></a>
 
 ### Weather and extreme events
@@ -164,22 +196,6 @@ Clouds, wind, temperature and rain come from the real hourly record for the site
 - "Create map here" builds a new world on that spot
 
 The picker shows the NASA POWER solar-irradiance grid over a world map. Any coordinate becomes a playable map: elevation, imagery and OSM content are fetched and cached for it, and the world's sun and weather follow it.
-
-<a id="globe_mode"></a>
-
-### Globe mode
-
-![Globe mode](tour/globe_mode.jpg)
-
-*A 3D Earth with live clouds, rain, wind and solar zones — fly out from your site and back down.*
-
-**How to open:** **Press Shift+L**
-
-- Press Shift+L in a world, or Globe on the launch hub
-- Drag to turn, wheel to zoom, right-drag to tilt
-- Click a place for its solar zone; Create world here or Fly in
-
-The globe draws satellite imagery with the real sun and city lights, NOAA's live infrared clouds, NASA's IMERG rain and NOAA GFS wind streamlines, all at the sim clock's time, over the NASA POWER solar zones. Close to a saved world it drapes that world's own photos, with its Sphere of Influence and map square drawn round it.
 
 <a id="build"></a>
 
@@ -298,6 +314,21 @@ Turbines, shade structures, tanks, vehicles and imported models are placed in th
 - Place in world drops the house on the map
 
 OSM footprints become buildings with level eaves and real roof geometry (gable, hip, pyramid) from their tags, roofs textured from the aerial photo. Doors and windows cut the wall, a porch runs along a face, and the same designer places a house of its own.
+
+<a id="street_houses"></a>
+
+### Houses that read as houses
+
+![Houses that read as houses](tour/street_houses.jpg)
+
+*Mapped houses stand at storey height with eaves and windows, light up at night, and take one style for the world.*
+
+**How to open:** **Click House style**
+
+- Terrain options → House style
+- Or Building Builder → Style → Use for every house here
+
+A house OSM gives no height is one storey under 120 m² and two above, with its roof rising at its real pitch. Walls carry painted windows and a door, the roof runs out past the walls as eaves, and at night some windows glow and the street shows a warm light per house from the air. One style per world (craftsman, ranch, colonial, Victorian, cottage, farmhouse, modern, mission, adobe, industrial, trailer park) sets wall materials (siding, brick, board and batten, cedar shingle, stucco), roof shapes and materials (shingle, metal, clay tile), trim, shutters, chimneys and windows; each house varies inside it and OSM tags still win.
 
 <a id="light_studio"></a>
 
@@ -491,6 +522,22 @@ A parametric designer for ring-shaped shade structures. Every rib is the same ci
 
 A parametric designer for the solar you actually own. Every cell is drawn to the millimetre by a shader — mono or poly, half-cut or full, busbars and fingers — and the module's electrics come from its cells or from the data sheet you type in. Arrays sit on racks of real members (2x4s, Unistrut, aluminium rail) with a span check, or on single-axis trackers that follow the sun and backtrack. Shade is checked substring by substring and run through a bypass-diode I–V model, so one leaf on one cell costs what it really does. Placed on the ground, a roof or a structure, the array lands on the systems graph as one node per MPPT input with every string of panels inside.
 
+<a id="solar_tracking"></a>
+
+### Trackers vs fixed racks
+
+![Trackers vs fixed racks](tour/solar_tracking.jpg)
+
+*Place a designed array in the world and watch a single-axis tracker follow the sun while a fixed rack stands still.*
+
+**How to open:** **Click Solar designer → Place in world**
+
+- Solar designer → Place in world
+- Trackers turn their rows to the sun and back-track so no row shades the next
+- The graph's solar numbers follow the real angles through the day
+
+A designed array is a real object in the world. A fixed rack faces one way all day; the tracker turns its rows east to west with the sun and backtracks at the ends of the day so no row shades the next, which is why it makes more power on the same ground.
+
 <a id="peltonlab"></a>
 
 ### Pelton wheel designer
@@ -660,6 +707,23 @@ Earthships are built into the ground: walls of rammed tyres, the back and ends b
 
 A greenhouse is a climate you build. The designer draws gable, lean-to, hoop, gothic and geodesic houses with their beds inside, and runs a year of weather through the design: sun through each pane, heat lost through the skin and to a clear night sky, the earth around a sunk house, water barrels storing the day's warmth, vents and fans under a controller, the crops' transpiration and the water condensing on the glass. Placed, the beds, FarmBot gantries and lamp racks are part of the house; the graph runs the same climate and grows each bed from it.
 
+<a id="farmbot"></a>
+
+### Garden robots (FarmBot)
+
+![Garden robots (FarmBot)](tour/farmbot.jpg)
+
+*Lay out a raised bed of any size with a gantry robot: pick the crops and how they pack, and watch the robot's day: watering, seeding, weeding, photos.*
+
+**How to open:** **Click Garden robots (FarmBot)**
+
+- Library → Structures → Garden robots (FarmBot)
+- Pick a design, or change the bed size, the crop mix and the packing
+- Play the day: the gantry moves axis by axis like the real firmware
+- See hours saved a year and the payback against doing it by hand
+
+A FarmBot-style gantry robot on a raised bed of any size. The designer lays out the crops by their real spacing, in rows, blocks or interleaved, hex or square packed, then plays the robot's day move by move with the real firmware's per-axis motion: watering, seeding, weeding and photo surveys, and tells you the hours saved and the payback against the same work by hand.
+
 <a id="battery_lab"></a>
 
 ### Battery Lab
@@ -694,6 +758,42 @@ Lead-acid (flooded, AGM, gel) and lithium (LFP, NMC) from real cells and blocks,
 - Panels > Controller > Battery bar: hop straight between the linked labs or open the chain's Sheet
 
 Every library MPPT and hybrid inverter has a real 3D enclosure, heatsink, mounting tabs and terminal bay in the Controller Lab. Open the bay cover to see the battery studs, PV MC4s or breaker blocks, place or slide connectors from the shared connector kit, switch to the Terminals tab for an installer-grade wiring drawing, or open the chain's Sheet to place fuses, breakers, shunts and busbars across Panels, Controller and Battery.
+
+<a id="netlab"></a>
+
+### Network Designer
+
+![Network Designer](tour/netlab.jpg)
+
+*Design the camp's network: internet uplink, router, Home Assistant server, switches, PoE and access points, wired up, powered and costed, with checks that explain and fix.*
+
+**How to open:** **Click Network**
+
+- Library → Designers → Network
+- Design it for me…: say how the camp gets online and what needs connecting
+- Add device, then drag from a port to another port to run a cable
+- Checks: Why? explains, Fix lets the designer solve it
+- Apply to site: every device becomes a load on the graph, its watts on the battery
+
+A reduced set of the Ubiquiti gear camps actually use (UniFi and UISP), Starlink, LTE and generic routers, switches, servers and boards. The designer works out which port powers what over PoE (and refuses passive 24 V into a plain port), every switch's PoE budget, what each device draws at the wall through its adapter, what reaches the server and the internet, and what one failure takes down. The diagram reads like a maker's wiring sheet; the studio stands the gear on a shelf and a mast; the build list prices it. Applied to the site, the network is a load on the graph like any other.
+
+<a id="displaylab"></a>
+
+### Display Lab
+
+![Display Lab](tour/displaylab.jpg)
+
+*Screens and projectors designed from their spec sheets: what a projector rig lights on a sphere, the picture size a throw gives, a TV glowing in the dark, and its watts on the graph.*
+
+**How to open:** **Click Display Lab**
+
+- Library → Designers → Screens and projectors
+- Sphere: add projectors round it; the studio marks the dark spot nothing lights
+- Display: pick a screen or projector, set its brightness, see it lit at night
+- Place in world: a screen glows and lights the room; a projector throws its picture on the wall
+- Its graph node bills the sheet watts at the brightness you set
+
+Numbers come from the spec sheet you type in (the built-ins are estimates and say so): throw ratio, lens shift, lumens, watts. The Sphere tab solves how much of a globe a ring of projectors covers and names the dark spot; the Flat wall tab gives the picture size and light at a distance; the Display tab lights one screen the way the game would. Placed, a screen is an appliance on the graph drawing its watts scaled by brightness, and a projector's picture lands on whatever it faces.
 
 <a id="systems"></a>
 
@@ -862,6 +962,38 @@ A site is a heat engine: sunlight comes in, does work and leaves as heat. The to
 
 The Process lens draws the piped part of the graph as tanks, pipes, valves and pumps. Click anything for its faceplate. Control blocks (on / off bands, PID loops, interlocks, sequences) run on the site's clock; alarms flash until acknowledged; gauges, buttons and trends can be set down on the picture and on extra screens. Templates drop in a whole process and can be shared as a code. With Home Assistant connected, in Live mode and armed, the same tags can drive real devices.
 
+<a id="inverter_draw"></a>
+
+### What the inverter costs the battery
+
+![What the inverter costs the battery](tour/inverter_draw.jpg)
+
+*The battery pays for AC divided by the inverter's efficiency, plus its idle draw.*
+
+**How to open:** **Click Settings → Solar**
+
+- Settings → Solar → Inverter (this world)
+- Tick "Count the inverter's own draw"
+- Untick "Inverter on" to save its idle draw when nothing needs AC
+
+An inverter takes more from the battery than it delivers: its idle draw (tens of watts, around the clock while it is on) and a conversion loss that grows with the load, fitted from each preset's data sheet. Solar that charges the battery passes the charge controller, not the inverter. Switching the inverter off at night saves its idle draw; worlds made before this keep the older model until it is switched on.
+
+<a id="dc_loads"></a>
+
+### Loads that run straight off the battery
+
+![Loads that run straight off the battery](tour/dc_loads.jpg)
+
+*Wire a load's DC terminals to the bank and it runs with the inverter off.*
+
+**How to open:** **Click Runs on DC**
+
+- Inspector → Power from DC → tick "Runs on DC"
+- Wire its DC + / − to the battery, a DC-DC converter or a charge controller's load output
+- Library: 12 V Fridge, 12 V LED Lights, 12 V Router, Victron Orion (DC-DC)
+
+A 12 V fridge or router wired to the bank never passes the inverter: it keeps running with the inverter switched off at night, and costs the battery only its own watts, or its watts ÷ a DC-DC converter's efficiency. On a charge controller's load output it is cut off when the bank runs low and comes back once it has recharged.
+
 <a id="site_plan"></a>
 
 ### Site Plan lens
@@ -951,6 +1083,38 @@ The Lab draws the turbine's water path in section over the real ground — pond 
 
 The report runs a representative year of the site's real weather through the current graph: solar resource and PV yield, a windrose, rainfall, temperature bands, hydro potential, and what it would take to pack the site into a truck.
 
+<a id="optimizer"></a>
+
+### Optimizer
+
+![Optimizer](tour/optimizer.jpg)
+
+*Tries changes to your automations over the next days and keeps the ones that beat things as they are.*
+
+**How to open:** **Click Optimizer**
+
+- Click Optimizer on the timeline
+- Press Start
+- Keep in game, Decline or Test again
+
+The optimizer simulates the next days of the site as it is, finds the weak spots (outages, wasted sun, blocked machines) and tries changed automations against them — retuning your rules and testing new ones — in copies of the world. An idea is kept only if it beats things as they are on average, is no worse in any test, and holds on last week's weather too. Nothing changes in your world until you keep it, and that is one undo step.
+
+<a id="patterns"></a>
+
+### Patterns
+
+![Patterns](tour/patterns.jpg)
+
+*Days side by side: a carpet plot, the battery's orbit and where the energy went.*
+
+**How to open:** **Click 🗓 Patterns**
+
+- Click 🗓 on the timeline (render a few days ahead first, or let them play)
+- Carpet: a row a day, a column an hour; pick battery, solar, load, net or any store
+- Phase orbit and the energy budget below it
+
+Patterns reads the recorded days and lays them out so a habit shows: a carpet plot of any channel by day and hour, the battery's charge against a store or net power as a phase orbit with its day-to-day drift in words, and the window's energy budget as a waterfall beside the energy Sankey.
+
 <a id="bootcamp"></a>
 
 ### Solar Bootcamp
@@ -1025,6 +1189,38 @@ Pre-baked challenges simulate the whole span — energy, water and people — be
 - Open in Process → As built: the system drawn where it really is
 
 Every pipe and cable on the graph can be a real run in the world. The router lays it square, with bends at the real minimum radius of what it is (NEC, PPI, TIA), round machines and buildings and over low things, through any bend points you add. Runs on one line become a bundle of lanes with matched bends. The style window lists the run's size, rating, weight, supports and cost, and the Process lens can draw it all as built.
+
+<a id="food_shopping"></a>
+
+### Shopping for real food
+
+![Shopping for real food](tour/food_shopping.jpg)
+
+*Plan the food for N people for N days: real products, cost, calories and the waste they leave.*
+
+**How to open:** **Click Shopping list…**
+
+- Select a Supply Store on the graph → Shopping list…
+- Type the people and days, pick a menu, Plan the list
+- Order lands the products in the store; their packaging goes to the typed bins
+
+Store-bought food is real products from Open Food Facts, each with its price estimate, calories, nutrients and packaging. The shopping list plans what to buy for the people and days you type, totals its cost and kcal, and says how much plastic, metal, glass and card it will leave. Ordering puts the products in the store, and people eat them by their calories.
+
+<a id="waste_recycling"></a>
+
+### Waste & recycling
+
+![Waste & recycling](tour/waste_recycling.jpg)
+
+*Real packaging from real food products, sorted into typed bins that visibly fill.*
+
+**How to open:** **Click Library → Waste**
+
+- Library → Waste → a typed bin (PET, cans, glass, card & paper)
+- Wire Unpack & Sort Supplies' typed outputs into the bins
+- Can Crusher, Glass Crusher and Cardboard Shredder empty them
+
+Store-bought food comes from Open Food Facts products, each with its own packaging. Unpacking a delivery sorts the bottles, cans, jars and boxes into typed bins whose piles are drawn from what the store holds, so scrubbing the timeline back empties them. On-site crushers and shredders turn the bins into scrap, cullet and compost feed.
 
 <a id="wind_turbines"></a>
 
@@ -1144,22 +1340,6 @@ The second play mode: you shape the conditions — spaces, routines, chores, sit
 
 A fire is a pure function of the clock: it climbs the structure's real surface, collapses into a pile that burns down to embers, and scrubs backwards. At an effigy the crowd forms rings outside a perimeter of height plus ten feet, sandmen hold the line, fire dancers perform, and after the fall everyone circles counter-clockwise.
 
-<a id="starshade_crew"></a>
-
-### StarShade: built by the crew
-
-![StarShade: built by the crew](tour/starshade_crew.jpg)
-
-*Twelve people put a StarShade up from its real parts, folded, then open it.*
-
-**How to open:** **Click Rehearse build (prop editor)**
-
-- Place a StarShade (Linkage Lab → Place in world)
-- Click it → Crew → Rehearse build, or queue the build for the camp's crew
-- Scrub the timeline: the build runs forwards and backwards with the clock
-
-Every structure a crew builds runs on the same site: the kit is laid out in a yard, and each piece of the real structure is carried out and fitted in the Lab's own order — bottom ring, V modules, top ring, supports — with the frame folded, then the StarShade opens about its own middle. The build is a pure function of the clock — scrub it back and it comes apart again. Queued for a camp, the real crew builds it as fast as their credited work allows.
-
 <a id="npc_anim_editor"></a>
 
 ### NPC animation editor
@@ -1191,6 +1371,22 @@ Fabrication clips are authored on the same stick figure the crews use, in the co
 
 Each person lives their own day: their body clock moves their night, the weekly rota names who does which recurring job and when, and nobody is planned to work in their sleep. The week shows every scheduled thing on the site in one place — deploys, arrivals, burns, stage sets, meals — and you can move them there. Export writes a calendar for the group and one per person.
 
+<a id="time_use"></a>
+
+### How their days are spent
+
+![How their days are spent](tour/time_use.jpg)
+
+*Every person's day measured as they live it: sleep, work, meals, queues, idle, beside real survey data.*
+
+**How to open:** **Click Community schedule → Balance**
+
+- Run the clock: the time is measured as people live it
+- Community schedule → Balance: tiles, the average day, a bar per person
+- Site Report → Time use; the dashboard's work line
+
+Each person's time is counted by what they are doing at every tick: sleeping, at the toilet, washing, eating, working, walking, queueing, at a venue, socialising or standing idle. Whole days are compared with the American Time Use Survey, and the work per person a week is judged sustainable or not, beside what the rota plans.
+
 <a id="labs"></a>
 
 ## Labs
@@ -1213,6 +1409,38 @@ Each person lives their own day: their body clock moves their night, the weekly 
 
 A native port of the LinkageLab designer: compound scissor mechanisms solved in closed form, with solar panels, hardware assemblies, coverings and a full bill of materials, cut list and drill templates. A placed structure folds and deploys in the world and its panels join the solar graph.
 
+<a id="starshade_crew"></a>
+
+### StarShade: built by the crew
+
+![StarShade: built by the crew](tour/starshade_crew.jpg)
+
+*Twelve people put a StarShade up from its real parts, folded, then open it.*
+
+**How to open:** **Click Rehearse build (prop editor)**
+
+- Place a StarShade (Linkage Lab → Place in world)
+- Click it → Crew → Rehearse build, or queue the build for the camp's crew
+- Scrub the timeline: the build runs forwards and backwards with the clock
+
+Every structure a crew builds runs on the same site: the kit is laid out in a yard, and each piece of the real structure is carried out and fitted in the Lab's own order — bottom ring, V modules, top ring, supports — with the frame folded, then the StarShade opens about its own middle. The build is a pure function of the clock — scrub it back and it comes apart again. Queued for a camp, the real crew builds it as fast as their credited work allows.
+
+<a id="linkage_hardware"></a>
+
+### Joints and build steps
+
+![Joints and build steps](tour/linkage_hardware.jpg)
+
+*Every joint's real hardware, then the build played step by step: cut, drill, place, fasten.*
+
+**How to open:** **Click Linkage Lab → 🔩 / 🎬 Steps**
+
+- In the Linkage Lab, 🔩 opens Hardware Detail: tabs per joint, explode, click a part
+- 🎬 Steps opens the build sequence: play it, or click a step
+- Save to design keeps the sequence with the structure
+
+Hardware Detail shows each joint as it is built: the bracket, the bolt, the washers and spacers in their real order, seated on every joint of the frame, exploded to read the stack, each part editable along its own axis. The step player runs the design's build sequence on the structure itself: beams cut at the bench with the saw out, holes drilled where the bolts go, parts brought in and fastened joint by joint.
+
 <a id="packing_lab"></a>
 
 ### Packing Lab
@@ -1225,9 +1453,10 @@ A native port of the LinkageLab designer: compound scissor mechanisms solved in 
 
 - Press Q for the Packing Lab (or Site Report → packing card)
 - Pick a truck, trailer or container; Auto-pack, or place boxes by hand
+- Load: Pallets palletizes the loose gear first; Export lists writes printable packing lists
 - 🚚 Deliver kit drops the packed crates on the site
 
-Everything on the site has a packed shipping size and mass. The Lab packs the site's cargo into U-Haul, trailer and ISO container interiors with door apertures and payload limits, and reports the load's centre of mass.
+Everything on the site has a packed shipping size and mass. The Lab packs the site's cargo into U-Haul, trailer and ISO container interiors with door apertures and payload limits, and reports the load's centre of mass. It can palletize the small gear first and writes printable packing lists with a label per piece.
 
 <a id="intermodal_units"></a>
 
@@ -1260,6 +1489,38 @@ Every unit carries its interior, door opening, tare and payload, so the Packing 
 
 A listen server with no servers of ours: the host's world, clock and simulation are authoritative, guests see the people and the graph streamed live, can possess an NPC, and a Discord community file handles identity, discovery and an optional chat mirror.
 
+<a id="projection_mapping"></a>
+
+### Projection mapping
+
+![Projection mapping](tour/projection_mapping.jpg)
+
+*Throw the world onto a wall: corner-pin each picture onto the surface it lands on.*
+
+**How to open:** **Press I**
+
+- Press I for the projection canvas, F9 to warp it, F10 to calibrate
+- Drag each quad's corners onto the wall's corners (Tab picks the next quad)
+- Press Z for the POV warp: your own view in four quads
+
+For a projector pointed at a wall, a dome or a stage set: the canvas puts the sim camera beside a live camera feed or a timelapse locked to the sim clock, and each picture gets a true perspective corner pin, so a quad dragged onto a slanted surface stays straight along its diagonals. The POV warp does the same for the player's own view in four quads.
+
+<a id="languages"></a>
+
+### Languages
+
+![Languages](tour/languages.jpg)
+
+*The interface in Spanish, Chinese, Arabic (right to left) or Hindi, switched live.*
+
+**How to open:** **Click Settings → Interface → Language**
+
+- Settings → Interface → Language
+- Auto follows the computer's language
+- Switching is live: nothing restarts
+
+Every label the game draws goes through one translation layer with English as the key. Spanish, Simplified Chinese, Arabic and Hindi are in, with layouts mirrored for right-to-left; each translation was made by a local open model and checked by translating it back. Switching is live.
+
 ---
 
-<sub>Generated by `tools/tour_docs.py` from tour run tour_polish_fix3 (2026-11-21T13:44:13, commit af08948; 3/3 stops passed). Regenerate with `tools\tour.ps1 -Mode stills` then `python tools/tour_docs.py`. Add a feature: copy `core/tour/stops/_template.gd`.</sub>
+<sub>Generated by `tools/tour_docs.py` from tour run tour_20261130-160431 (2026-11-30T16:07:27, commit 1dffab7; 1/1 stops passed). Regenerate with `tools\tour.ps1 -Mode stills` then `python tools/tour_docs.py`. Add a feature: copy `core/tour/stops/_template.gd`.</sub>

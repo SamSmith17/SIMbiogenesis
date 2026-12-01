@@ -142,7 +142,7 @@ func _on_request_completed(result: int, response_code: int,
 	if _job.is_empty():
 		return
 	if result != HTTPRequest.RESULT_SUCCESS:
-		_retry_or_fail("network error %d" % result)
+		_retry_or_fail(I18n.f("network error {result}", {"result": "%d" % result}))
 		return
 	if response_code == 429 or response_code >= 500:
 		_retry_or_fail("HTTP %d" % response_code)
@@ -185,9 +185,9 @@ func _retry_or_fail(reason: String) -> void:
 	var retries := int(_job.get("retries", 0)) + 1
 	_job["retries"] = retries
 	if retries > MAX_RETRIES:
-		_fail("%s after %d retries" % [reason, MAX_RETRIES])
+		_fail(I18n.f("{reason} after {max_retries} retries", {"reason": reason, "max_retries": "%d" % MAX_RETRIES}))
 		return
-	vegetation_progress.emit("Retrying OSM vegetation (%s) …" % reason)
+	vegetation_progress.emit(I18n.f("Retrying OSM vegetation ({reason}) …", {"reason": reason}))
 	var timer := get_tree().create_timer(RETRY_BACKOFF * float(retries))
 	var query: String = str(_job.get("query", ""))
 	timer.timeout.connect(func() -> void:

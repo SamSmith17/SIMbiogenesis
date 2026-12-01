@@ -32,6 +32,9 @@ static func resolve(spec: Dictionary) -> Dictionary:
 
 
 static func build_node(spec: Dictionary = {}, node_name: String = "CampKitchen") -> Node3D:
+	var space: Variant = spec.get("space_spec", {})
+	if space is Dictionary and not (space as Dictionary).is_empty():
+		return _build_spaced(spec, node_name)
 	var s := resolve(spec)
 	var root := Node3D.new()
 	root.name = node_name
@@ -84,6 +87,76 @@ static func build_node(spec: Dictionary = {}, node_name: String = "CampKitchen")
 	root.set_meta("stations", st)
 	root.set_meta("kitchen", true)
 	return root
+
+
+## A space_spec kitchen: the layout's own fixtures, each at its pose, in one
+## merged mesh; stations from the layout. The no-spec path above stays one
+## node per box. In a shed the canopy is left off (the shed is the roof).
+static func _build_spaced(spec: Dictionary, node_name: String) -> Node3D:
+	var s := resolve(spec)
+	var room: Dictionary = spec.get("space_spec", {})
+	var derived := SpaceDesign.derive(room)
+	var stations: Dictionary = derived.get("stations", {})
+	var root := Node3D.new()
+	root.name = node_name
+	var buckets := {}
+	for f in derived.get("fixtures", []):
+		SpaceRoomBuilder.draw_fixture(buckets, f)
+	var shed := str(room.get("shell", "")) == "shed"
+	var size := SpaceDesign.room_size(room)
+	var cutaway := bool(spec.get("cutaway", false)) or bool(room.get("cutaway", false))
+	if shed:
+		SpaceRoomBuilder.add_shed(root, buckets, false, size, cutaway)
+	elif bool(s["canopy"]) and cutaway:
+		# The designer looks down into the kitchen: corner posts only.
+		var pw := maxf(W, size.x - 1.0)
+		var pd := maxf(D, size.y - 1.0)
+		for corner in [Vector2(-1, -1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, 1)]:
+			SpaceRoomBuilder._add_box(buckets, DARK, Vector3(0.06, 1.0, 0.06),
+				Vector3(corner.x * pw * 0.5, 0.5, corner.y * pd * 0.5 + 0.1))
+	elif bool(s["canopy"]):
+		# The shade covers the whole layout, never less than the stock one.
+		var cw := maxf(W, size.x - 1.0)
+		var cd := maxf(D, size.y - 1.0)
+		for corner in [Vector2(-1, -1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, 1)]:
+			var p := Vector3(corner.x * cw * 0.5, CANOPY_H * 0.5, corner.y * cd * 0.5 + 0.1)
+			SpaceRoomBuilder._add_box(buckets, DARK, Vector3(0.06, CANOPY_H, 0.06), p)
+		SpaceRoomBuilder._add_box(buckets, CANVAS, Vector3(cw + 0.2, 0.03, cd + 0.2), Vector3(0, CANOPY_H, 0.1))
+	SpaceRoomBuilder.commit(root, buckets, "KitchenMesh")
+	root.set_meta("stations", stations)
+	root.set_meta("kitchen", true)
+	root.set_meta("extra_w", float(derived.get("extra_w", 0.0)))
+	return root
+
+
+static func _is_station_alias(stations: Dictionary, key: String) -> bool:
+	if key.find("#") >= 0:
+		return false
+	return stations.has("%s#0" % key)
+
+
+static func _counter_centre(pose: Dictionary) -> Vector3:
+	var pos: Vector3 = pose.get("pos", Vector3.ZERO)
+	var face: Vector3 = pose.get("face", pos + Vector3(0, 0, -1))
+	var dir := Vector3(face.x - pos.x, 0.0, face.z - pos.z)
+	if dir.length() < 0.01:
+		dir = Vector3(0, 0, -1)
+	return Vector3(pos.x, 0.0, pos.z) + dir.normalized() * 0.5
+
+
+static func _bucket(buckets: Dictionary, color: Color) -> SurfaceTool:
+	var key := color.to_html()
+	if not buckets.has(key):
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		buckets[key] = {"st": st, "color": color}
+	return (buckets[key] as Dictionary)["st"]
+
+
+static func _add_box(buckets: Dictionary, color: Color, size: Vector3, at: Vector3) -> void:
+	var box := BoxMesh.new()
+	box.size = size
+	_bucket(buckets, color).append_from(box, 0, Transform3D(Basis(), at))
 
 
 static func _counter(root: Node3D, at: Vector3, w: float, top: float) -> void:

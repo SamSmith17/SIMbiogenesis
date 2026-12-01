@@ -47,7 +47,7 @@ const CATEGORIES := [
 	["Player & controls", ["Player", "Controls", "Drone", "Interface", "Keys"]],
 	["Graphics & sky", ["Lighting", "Environment", "Stars & Planets"]],
 	["Site & hardware", ["Location", "Solar", "Multi-Monitor"]],
-	["Integrations", ["Home Assistant"]],
+	["Integrations", ["Home Assistant", "Network monitoring"]],
 ]
 
 var _timeline: Control = null
@@ -205,6 +205,9 @@ var _solar_inverter_max: HSlider = null
 var _solar_calibration: HSlider = null
 var _solar_high_accuracy: CheckBox = null
 var _solar_shadow_raycast: CheckBox = null
+var _inv_dc_path: CheckBox = null
+var _inv_switch: CheckBox = null
+var _inv_note: Label = null
 var _ha_tab: VBoxContainer = null
 var _center_panel: PanelContainer = null
 var _tabs: TabContainer = null
@@ -480,6 +483,7 @@ func _build_ui() -> void:
 		_build_stars_planets_tab(tabs)
 		_build_solar_tab(tabs)
 		_build_ha_tab(tabs)
+		_build_uisp_tab(tabs)
 		_build_location_tab(tabs)
 		_build_live_tab(tabs)
 		_build_keys_tab(tabs)
@@ -1159,14 +1163,14 @@ func _xw_refresh_dust_now() -> void:
 	var window := UiText.count(int(ExtremeWeatherPrefs.dust_dry_hours), "hour")
 	if is_finite(rain):
 		if rain >= HazardEvaluators.WIND_DUST_RAIN_TRACE_MM:
-			rain_txt = "%s mm of rain in the last %s" % [UiText.num(rain, "", 2), window]
+			rain_txt = I18n.f("{rain} mm of rain in the last {window}", {"rain": UiText.num(rain, "", 2), "window": window})
 		else:
-			rain_txt = "dry for %s" % window
+			rain_txt = I18n.f("dry for {window}", {"window": window})
 	var verdict := "no dust"
 	if sev > 0.005:
-		verdict = "dust %d%%" % roundi(sev * 100.0)
+		verdict = I18n.f("dust {sev}%", {"sev": "%d" % roundi(sev * 100.0)})
 	var ground := float(d.get("ground", 1.0))
-	var ground_txt := "" if ground >= 0.999 else " · ground x%.2f (wet climate)" % ground
+	var ground_txt := "" if ground >= 0.999 else I18n.f(" · ground x{ground} (wet climate)", {"ground": "%.2f" % ground})
 	_xw_dust_now.text = I18n.f("Now: wind {mph} mph, {rain} → {verdict}{ground}", {"mph": "%.0f" % mph, "rain": rain_txt, "verdict": verdict, "ground": ground_txt})
 
 
@@ -1376,6 +1380,29 @@ func _build_solar_tab(tabs: TabContainer) -> void:
 	_add_section_lbl(v, "Physics")
 	_solar_high_accuracy = _add_check(v, "High accuracy physics (Meeus SPA + real GHI)", _on_solar_high_accuracy)
 	_solar_shadow_raycast = _add_check(v, "3D shadow raycast toward sun", _on_solar_shadow_raycast)
+	# F-021: the inverter's own draw, saved with this world.
+	v.add_child(HSeparator.new())
+	_add_section_lbl(v, "Inverter (this world)")
+	_inv_dc_path = _add_check(v, "Count the inverter's own draw (idle and conversion loss)", _on_inv_dc_path)
+	_inv_dc_path.tooltip_text = "The battery pays for the AC it delivers divided by the inverter's efficiency, plus the inverter's idle draw while it is on. Solar that charges the battery passes the charge controller (its MPPT efficiency), not the inverter. Off = the older model, which counted neither."
+	_inv_switch = _add_check(v, "Inverter on", _on_inv_switch)
+	_inv_switch.tooltip_text = "Off: no AC at all and no idle draw. Loads wired to AC go dark."
+	_inv_note = _add_hint(v, "")
+	_refresh_inverter_section()
+
+
+## Settings → Network monitoring: the UISP connection (Network Designer
+## Phase 5). In a world only: the service is Main's.
+func _build_uisp_tab(tabs: TabContainer) -> void:
+	var v := _make_tab(tabs, "Network monitoring")
+	var script := load("res://scenes/ui/uisp_settings_tab.gd") as Script
+	if script == null:
+		return
+	var t := VBoxContainer.new()
+	t.name = "UispSettingsTab"
+	t.set_script(script)
+	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	v.add_child(t)
 
 
 func _build_ha_tab(tabs: TabContainer) -> void:
@@ -1405,6 +1432,62 @@ func _sync_solar_from_snapshot(snap: Dictionary) -> void:
 		_solar_high_accuracy.button_pressed = bool(snap.get("high_accuracy_physics", false))
 	if _solar_shadow_raycast:
 		_solar_shadow_raycast.button_pressed = bool(snap.get("shadow_raycast", false))
+	_refresh_inverter_section()
+
+
+func _solar_node() -> Node:
+	var tree := get_tree()
+	if tree == null or tree.current_scene == null:
+		return null
+	return tree.current_scene.find_child("SolarUI", true, false)
+
+
+func _refresh_inverter_section() -> void:
+	if _inv_dc_path == null:
+		return
+	var su := _solar_node()
+	var has := su != null and su.has_method("ledger_inverter")
+	_inv_dc_path.disabled = not has
+	_inv_switch.disabled = not has
+	if not has:
+		_inv_note.text = "Open a world to set its inverter."
+		return
+	var was := _syncing
+	_syncing = true
+	_inv_dc_path.set_pressed_no_signal(bool(su.get("energy_dc_path")))
+	_inv_switch.set_pressed_no_signal(bool(su.get("inverter_switched_on")))
+	_syncing = was
+	var m: Dictionary = su.get("inverter_model") as Dictionary
+	if m == null or m.is_empty() or InverterModel.is_neutral(m):
+		_inv_note.text = "No inverter is wired to AC loads on this site."
+		return
+	var idle := float(m.get("idle_w", 0.0))
+	var txt := I18n.f("{n}: {idle} idle (about {kwh} kWh a year left on), {eff} % at its best", {
+		"n": UiText.count(int(m.get("count", 1)), "inverter"), "idle": UiText.num(idle, "W"),
+		"kwh": "%.0f" % (idle * 8.76), "eff": "%.0f" % (100.0 * float(m.get("eff", 0.0)))})
+	if bool(m.get("estimate", false)):
+		txt += " " + I18n.t("(estimated: the data sheet figures are missing)")
+	if not bool(su.get("energy_dc_path")):
+		txt += " " + I18n.t("Not counted while the box above is off.")
+	_inv_note.text = txt
+
+
+func _on_inv_dc_path(on: bool) -> void:
+	if _syncing:
+		return
+	var su := _solar_node()
+	if su != null and su.has_method("set_energy_dc_path"):
+		su.call("set_energy_dc_path", on)
+	_refresh_inverter_section()
+
+
+func _on_inv_switch(on: bool) -> void:
+	if _syncing:
+		return
+	var su := _solar_node()
+	if su != null and su.has_method("set_inverter_switched_on"):
+		su.call("set_inverter_switched_on", on)
+	_refresh_inverter_section()
 
 
 func _sync_ha_from_snapshot(_snap: Dictionary) -> void:
@@ -1503,6 +1586,7 @@ func _add_key_row(parent: Control, label_text: String, placeholder: String,
 
 func _build_gameplay_tab(tabs: TabContainer) -> void:
 	var v := _make_tab(tabs, "Gameplay")
+	_build_sim_detail_section(v)
 	_add_section_lbl(v, "Simulation rules")
 	_survival        = _add_check(v, "Survival mechanics active", _on_survival)
 	_survival_status = _add_status_label(v, "")
@@ -1540,6 +1624,184 @@ func _build_gameplay_tab(tabs: TabContainer) -> void:
 	reset_routes.focus_mode = Control.FOCUS_NONE
 	reset_routes.pressed.connect(_on_reset_all_autoroutes)
 	v.add_child(reset_routes)
+
+
+# ---------------------------------------------------------------------------
+# Sim detail (F-022): the world's tier, every system's level, custom tiers.
+# ---------------------------------------------------------------------------
+
+var _sf_tier_opt: OptionButton = null
+var _sf_tier_ids: Array = []
+var _sf_rows: Dictionary = {}     # system id -> OptionButton
+var _sf_hints: Dictionary = {}    # system id -> Label
+var _sf_summary: Label = null
+var _sf_name: LineEdit = null
+var _sf_syncing := false
+
+
+func _sf_graph_view() -> Node:
+	var mn := SimSettingsController.main_node if is_instance_valid(SimSettingsController) else null
+	return mn.find_child("SystemGraphView", true, false) if mn != null else null
+
+
+func _build_sim_detail_section(v: VBoxContainer) -> void:
+	_add_section_lbl(v, "Sim detail (this world)")
+	_sf_tier_opt = _add_option(v, "Tier", [], func(i: int) -> void: _on_sf_tier(i))
+	_sf_tier_opt.name = "sim_detail_tier"
+	_sf_summary = _add_hint(v, "")
+	_sf_summary.set_meta("keep_wrap", true)
+	for sys in SimFidelity.SYSTEMS:
+		var sd: Dictionary = sys
+		var sid := str(sd["id"])
+		var labels: Array = []
+		for l in sd["levels"] as Array:
+			labels.append(str((l as Dictionary)["label"]))
+		var opt := _add_option(v, str(sd["label"]), labels, func(i: int) -> void: _on_sf_level(sid, i))
+		opt.name = "sim_detail_" + sid
+		_sf_rows[sid] = opt
+		var h := _add_hint(v, "")
+		h.set_meta("keep_wrap", true)
+		_sf_hints[sid] = h
+	var save_row := HBoxContainer.new()
+	save_row.add_theme_constant_override("separation", 6)
+	_sf_name = LineEdit.new()
+	_sf_name.placeholder_text = "Name for these settings"
+	_sf_name.custom_minimum_size = Vector2(220, 0)
+	_sf_name.name = "sim_detail_name"
+	save_row.add_child(_sf_name)
+	var save_btn := Button.new()
+	save_btn.text = "Save as tier"
+	save_btn.name = "sim_detail_save"
+	save_btn.tooltip_text = "Keep these levels as one of your own tiers (every world can use it)"
+	save_btn.focus_mode = Control.FOCUS_NONE
+	save_btn.pressed.connect(_on_sf_save)
+	save_row.add_child(save_btn)
+	var forget_btn := Button.new()
+	forget_btn.text = "Forget"
+	forget_btn.name = "sim_detail_forget"
+	forget_btn.tooltip_text = "Remove the selected tier of yours from your library"
+	forget_btn.focus_mode = Control.FOCUS_NONE
+	forget_btn.pressed.connect(_on_sf_forget)
+	save_row.add_child(forget_btn)
+	v.add_child(save_row)
+	var live := _add_hint(v, "These levels apply to live play, Render, challenges, Compare and design runs (Live mode with Home Assistant always runs full detail). Results are kept apart per tier.")
+	live.set_meta("keep_wrap", true)
+	var gv := _sf_graph_view()
+	if gv != null and gv.has_signal("sim_fidelity_changed") and not gv.is_connected("sim_fidelity_changed", _sf_refresh_any):
+		gv.connect("sim_fidelity_changed", _sf_refresh_any)
+	_sf_refresh()
+
+
+func _sf_refresh_any(_t: Variant = null) -> void:
+	_sf_refresh()
+
+
+func _sf_refresh() -> void:
+	if _sf_tier_opt == null:
+		return
+	_sf_syncing = true
+	var gv := _sf_graph_view()
+	var cur := str(gv.call("sim_fidelity")) if gv != null and gv.has_method("sim_fidelity") else SimFidelity.FULL
+	var cur_custom: Dictionary = gv.call("sim_fidelity_custom") if gv != null and gv.has_method("sim_fidelity_custom") else {}
+	var levels := SimFidelity.levels_of(cur, cur_custom)
+	_sf_tier_opt.clear()
+	_sf_tier_ids.clear()
+	for t in SimFidelity.NAMED:
+		_sf_tier_opt.add_item(SimFidelity.label(str(t)))
+		_sf_tier_ids.append(str(t))
+	for c in SimFidelity.load_library():
+		_sf_tier_opt.add_item(str((c as Dictionary)["name"]))
+		_sf_tier_ids.append(str((c as Dictionary)["id"]))
+	if cur.begins_with(SimFidelity.CUSTOM + ":") and not _sf_tier_ids.has(cur):
+		_sf_tier_opt.add_item(str(cur_custom.get("name", "Custom")) + " (this world)")
+		_sf_tier_ids.append(cur)
+	_sf_tier_opt.select(maxi(_sf_tier_ids.find(cur), 0))
+	for sid in _sf_rows:
+		var opt: OptionButton = _sf_rows[sid]
+		opt.select(SimFidelity.level_index(str(sid), str(levels[sid])))
+		var lvl := SimFidelity.level(str(sid), str(levels[sid]))
+		var h: Label = _sf_hints[sid]
+		var where := "" if not (SimFidelity.APPLIED_IN.get(sid, []) as Array).is_empty() else " (not used yet)"
+		h.text = str(lvl.get("hint", "")) + where
+	var rank := SimFidelity.rank_tier(levels)
+	var blurb := str(SimFidelity.BLURBS.get(cur, ""))
+	if blurb.is_empty():
+		if rank != SimFidelity.CUSTOM:
+			blurb = "Your own levels. Results rank with %s." % SimFidelity.label(rank)
+		else:
+			blurb = "Your own levels, coarser than Sketch somewhere: results go on their own Custom board."
+	_sf_summary.text = blurb
+	_sf_syncing = false
+
+
+func _on_sf_tier(i: int) -> void:
+	if _sf_syncing or i < 0 or i >= _sf_tier_ids.size():
+		return
+	var gv := _sf_graph_view()
+	if gv == null or not gv.has_method("set_sim_fidelity"):
+		return
+	var id := str(_sf_tier_ids[i])
+	var custom: Dictionary = {}
+	if id.begins_with(SimFidelity.CUSTOM + ":"):
+		custom = SimFidelity.find_custom(id)
+		if custom.is_empty():
+			custom = gv.call("sim_fidelity_custom")
+	gv.call("set_sim_fidelity", id, custom)
+	_sf_refresh()
+
+
+func _on_sf_level(sid: String, i: int) -> void:
+	if _sf_syncing:
+		return
+	var gv := _sf_graph_view()
+	if gv == null or not gv.has_method("set_sim_fidelity"):
+		return
+	var levels: Dictionary = gv.call("sim_fidelity_levels")
+	var ids := SimFidelity.level_ids(sid)
+	if i < 0 or i >= ids.size():
+		return
+	levels[sid] = ids[i]
+	# Back on a named tier's exact levels: that tier, not a custom copy.
+	for t in SimFidelity.NAMED:
+		if SimFidelity.levels_of(str(t)) == SimFidelity.clean_levels(levels):
+			gv.call("set_sim_fidelity", str(t))
+			_sf_refresh()
+			return
+	var cur := str(gv.call("sim_fidelity"))
+	var cur_c: Dictionary = gv.call("sim_fidelity_custom")
+	var id := cur if cur.begins_with(SimFidelity.CUSTOM + ":") else SimFidelity.CUSTOM + ":world"
+	var tname := str(cur_c.get("name", "Custom")) if cur.begins_with(SimFidelity.CUSTOM + ":") else "Custom"
+	gv.call("set_sim_fidelity", id, {"id": id, "name": tname, "levels": levels})
+	_sf_refresh()
+
+
+func _on_sf_save() -> void:
+	var gv := _sf_graph_view()
+	if gv == null or not gv.has_method("set_sim_fidelity"):
+		return
+	var tname := _sf_name.text.strip_edges() if _sf_name != null else ""
+	if tname.is_empty():
+		tname = "My tier"
+	var t := SimFidelity.save_custom(tname, gv.call("sim_fidelity_levels"))
+	gv.call("set_sim_fidelity", str(t["id"]), t)
+	if _sf_name != null:
+		_sf_name.text = ""
+	_sf_refresh()
+
+
+func _on_sf_forget() -> void:
+	var gv := _sf_graph_view()
+	if gv == null:
+		return
+	var cur := str(gv.call("sim_fidelity"))
+	if not cur.begins_with(SimFidelity.CUSTOM + ":") or SimFidelity.find_custom(cur).is_empty():
+		return
+	SimFidelity.forget_custom(cur)
+	# The world keeps running at those levels as its own (unsaved) copy.
+	var c: Dictionary = gv.call("sim_fidelity_custom")
+	c["id"] = SimFidelity.CUSTOM + ":world"
+	gv.call("set_sim_fidelity", str(c["id"]), c)
+	_sf_refresh()
 
 
 ## Sound: on the Interface page (it used to sit in the middle of Gameplay).
@@ -1643,7 +1905,7 @@ func _build_interface_tab(tabs: TabContainer) -> void:
 		var f := float(UiThemeBuilder.SCALE_CHOICES[i])
 		var label := "%d %%" % int(round(f * 100.0))
 		if f <= 0.0:
-			label = "Auto (%d %% here)" % int(round(auto_now * 100.0))
+			label = I18n.f("Auto ({auto_now} % here)", {"auto_now": "%d" % (int(round(auto_now * 100.0)))})
 		opt.add_item(label, i)
 		if is_equal_approx(f, cur):
 			opt.select(i)
@@ -3433,7 +3695,7 @@ func _save_opentopo_key() -> void:
 	cfg.set_value("opentopography", "api_key", key)
 	var err := cfg.save("user://terrain_config.cfg")
 	if err != OK:
-		_set_keys_status("OpenTopography save failed (error %d)." % err, true)
+		_set_keys_status(I18n.f("OpenTopography save failed (error {err}).", {"err": "%d" % err}), true)
 		return
 	_set_keys_status("OpenTopography key saved.", false)
 
@@ -3447,7 +3709,7 @@ func _save_cds_key() -> void:
 	_line_edit_sanitize_guard = false
 	var err := _write_cds_key_config(key)
 	if err != OK:
-		_set_keys_status("CDS key save failed (error %d)." % err, true)
+		_set_keys_status(I18n.f("CDS key save failed (error {err}).", {"err": "%d" % err}), true)
 		return
 	_set_keys_status("CDS key saved. Climate data loads when you open the Record Book.", false)
 
@@ -4064,7 +4326,7 @@ func _build_npc_tab(tabs: TabContainer) -> void:
 	names_row.add_child(names_clear)
 	names_row.add_child(names_status)
 	v.add_child(names_row)
-	_add_hint(v, "Comma-separated names (friends, crew…) added to the %d built-in ones; people are dealt names from the whole list, so yours turn up among everyone else. Names are dealt by a hash of each person, so changing the list re-deals names (people simulated up close pick up their new name when the site reloads)." % NpcAgent.NAME_POOL.size())
+	_add_hint(v, I18n.f("Comma-separated names (friends, crew…) added to the {name_pool} built-in ones; people are dealt names from the whole list, so yours turn up among everyone else. Names are dealt by a hash of each person, so changing the list re-deals names (people simulated up close pick up their new name when the site reloads).", {"name_pool": "%d" % NpcAgent.NAME_POOL.size()}))
 
 	v.add_child(HSeparator.new())
 	_add_section_lbl(v, "Appearance")

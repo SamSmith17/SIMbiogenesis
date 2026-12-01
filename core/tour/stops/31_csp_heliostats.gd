@@ -14,6 +14,7 @@ var _date := []
 
 func _init() -> void:
 	id = "csp_heliostats"
+	added = "2026-10-16"
 	title = "Concentrated solar: troughs and heliostats"
 	chapter = "Systems"
 	summary = "Mirrors that track the real sun and boil water into steam on the graph."

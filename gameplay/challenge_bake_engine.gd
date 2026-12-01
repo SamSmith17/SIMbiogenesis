@@ -60,6 +60,12 @@ var _series: EnergyTimeline = null
 var _start_abs := 0.0
 var _end_abs := 0.0
 var _step_h := 1.0 / 60.0
+## F-022: the resources step (≥ _step_h; = _step_h at Full). The energy series
+## stays on _step_h's grid; only the flow / people / logic step coarsens.
+var _flow_step_h := 1.0 / 60.0
+var _logic_step_h := 0.0
+## What this bake ran at (SimFidelity.stamp_for, context "challenge").
+var _fidelity: Dictionary = {}
 var _cursor := 0.0
 var _attempts := 0
 var _failure: Dictionary = {}
@@ -129,6 +135,10 @@ func start(main_node: Node, graph_view: Node, solar_ui: Node,
 	_start_abs = start_abs
 	_end_abs = start_abs + def.resolved_duration_hours()
 	_step_h = step_hours_for(def.resolved_duration_hours())
+	var fp: Dictionary = graph_view.call("sim_fidelity_preset", "challenge") 		if graph_view.has_method("sim_fidelity_preset") else {}
+	_flow_step_h = SimFidelity.step_for(_step_h, fp)
+	_logic_step_h = float(fp.get("logic_step_h", 0.0))
+	_fidelity = SimFidelity.stamp_for(str(graph_view.call("sim_fidelity")), graph_view.call("sim_fidelity_custom"), "challenge") 		if graph_view.has_method("sim_fidelity") else SimFidelity.stamp(SimFidelity.FULL)
 	_attempts = 0
 
 	# Own the world: freeze the clock at the segment start, stand the ambient
@@ -202,12 +212,15 @@ func _begin_attempt() -> void:
 	_stepper.main = _main
 	_stepper.model = _gv.get("model")
 	_stepper.series = _series
-	_stepper.step_h = _step_h
+	_stepper.step_h = _flow_step_h
+	_stepper.logic_step_h = _logic_step_h
+	_stepper.fidelity = _fidelity
 	_stepper.pop_substep_h = POP_SUBSTEP_H
 	# The bake keeps its own conventions: constant aux (evaluate_inputs_at),
 	# AC = SOC above the hard floor.
 	_stepper.couple_dc_aux = false
 	_stepper.ac_rule = SimBakeStepper.AcRule.FLOOR
+	_stepper.begin_automations()
 	_phase = Phase.BAKING
 	set_process(true)
 	state_changed.emit()
@@ -298,7 +311,7 @@ func _bake_chunk() -> void:
 	# steps of telemetry would flood undo history and redraws.
 	_gv.call("_begin_sim_writes")
 	while budget > 0 and _cursor < _end_abs - 1e-9 and _failure.is_empty():
-		_cursor = minf(_cursor + _step_h, _end_abs)
+		_cursor = minf(_cursor + _flow_step_h, _end_abs)
 		# Energy → population → camp power → resources, one shared step.
 		var r := _stepper.step(_cursor)
 		if _bridge != null and bool(_bridge.call("has_pop_driven")):
@@ -342,7 +355,7 @@ func _detect_failure(soc: float, net: float, floor_kwh: float,
 		model: GraphModel) -> Dictionary:
 	# Sustained so a single dusk minute doesn't fail a whole run.
 	if _def.fail_on_power_failure:
-		_power_fail_h = power_fail_accumulate(_power_fail_h, soc, net, floor_kwh, _step_h)
+		_power_fail_h = power_fail_accumulate(_power_fail_h, soc, net, floor_kwh, _flow_step_h)
 		if _power_fail_h >= POWER_FAIL_SUSTAIN_H - 1e-9:
 			return {"abs_h": _cursor, "reason": "power_failure"}
 	# Stockouts: the flow engine writes starved_kinds onto habitats each step.
@@ -480,6 +493,7 @@ func _finish_success() -> void:
 		"elapsed_h": _end_abs - _start_abs,
 		"span": _def.span,
 		"energy_flows": flows,
+		"fidelity": _fidelity.duplicate(true),
 	})
 	state_changed.emit()
 
@@ -522,6 +536,8 @@ func _restore_snapshots() -> void:
 
 
 func _release_world() -> void:
+	if _stepper != null:
+		_stepper.end_automations()
 	if _gv != null and _gv.has_method("scada_logic_render_end"):
 		_gv.call("scada_logic_render_end")
 	if _solar_ui != null:

@@ -465,7 +465,7 @@ func _build_model() -> void:
 	print("HydroTurbineCloseup: model=%s runner=%s radius=%.3f m axis=%s centre=%s housing meshes=%d port_dy=%.3f m nozzle=%s" % [
 		_model_id, "yes" if _runner != null else "NO", _runner_radius, str(_runner_axis_local),
 		str(_runner_centre), _housing_meshes.size(), _port_dy,
-		("fitting @ %s -> %s" % [str(_noz_base_mouth), str(_noz_base_dir)]) if _has_modelled_nozzle() else "procedural"])
+		(I18n.f("fitting @ {noz_base_mouth} -> {noz_base_dir}", {"noz_base_mouth": str(_noz_base_mouth), "noz_base_dir": str(_noz_base_dir)})) if _has_modelled_nozzle() else "procedural"])
 
 
 ## Swap the machine for another catalog model (the Lab's turbine kind changed).
@@ -1446,17 +1446,14 @@ func _update_siphon_hud(flowing: bool, q_lps: float) -> void:
 		return
 	var lvl := float(_state.get("level_rel_m", NAN))
 	var state := str(_state.get("regime", ""))
-	var txt := "siphon — pond %s · " % (("%+.2f m vs the turbine" % lvl) if not is_nan(lvl) else "?")
+	var txt := I18n.f("siphon — pond {lvl} · ", {"lvl": (("%+.2f m vs the turbine" % lvl) if not is_nan(lvl) else "?")})
 	if flowing:
-		txt += "Q %.1f L/s · runner head %.2f m · %.0f rpm · suction %.1f / %.1f m%s" % [
-			q_lps, float(_state.get("turbine_head_m", 0.0)), _s_rpm_true,
-			float(_state.get("suction_m", 0.0)), float(_state.get("suction_max_m", 0.0)),
-			" · CAVITATING" if bool(_state.get("cavitating", false)) else ""]
+		txt += I18n.f("Q {q_lps} L/s · runner head {turbine_head_m} m · {s_rpm_true} rpm · suction {suction_m} / {suction_max_m} m{cavitating}", {"q_lps": "%.1f" % q_lps, "turbine_head_m": "%.2f" % (float(_state.get("turbine_head_m", 0.0))), "s_rpm_true": "%.0f" % _s_rpm_true, "suction_m": "%.1f" % (float(_state.get("suction_m", 0.0))), "suction_max_m": "%.1f" % (float(_state.get("suction_max_m", 0.0))), "cavitating": " · CAVITATING" if bool(_state.get("cavitating", false)) else ""})
 	else:
 		txt += {"dry": "not primed — the pond must reach the prime level",
 			"broken": "broken — the dip mouth is out of the water",
 			"lift_exceeded": "lift too high — the column lets go at the crest",
-			"no_head": "no head — the exit is not below the pond"}.get(state, "standing still (%s)" % state)
+			"no_head": "no head — the exit is not below the pond"}.get(state, I18n.f("standing still ({state})", {"state": state}))
 	_hud.text = txt
 
 
@@ -1623,17 +1620,14 @@ func _update_hud(v_jet: float, x: float, q_lps: float) -> void:
 	# readouts exactly; below that it is deliberately lower, and without the label
 	# that difference reads as three panels disagreeing.
 	var load_pct := clampf(float(_state.get("load_frac", 1.0)), 0.0, 1.0) * 100.0
-	var tag := "at matched load" if load_pct > 99.5 else "at %.0f%% load" % load_pct
-	var line := "%s — v_jet %.1f m/s · x %.2f · %.0f rpm · %.0f W (%.0f%% of matched) · Q %.2f L/s" % [
-		tag, v_jet, x, _true_rpm, w, frac * 100.0, q_lps]
+	var tag := "at matched load" if load_pct > 99.5 else I18n.f("at {load_pct}% load", {"load_pct": "%.0f" % load_pct})
+	var line := I18n.f("{tag} — v_jet {v_jet} m/s · x {value} · {true_rpm} rpm · {w} W ({frac}% of matched) · Q {q_lps} L/s", {"tag": tag, "v_jet": "%.1f" % v_jet, "value": "%.2f" % x, "true_rpm": "%.0f" % _true_rpm, "w": "%.0f" % w, "frac": "%.0f" % (frac * 100.0), "q_lps": "%.2f" % q_lps})
 	if _show_vectors or _cam_mode == "jet":
 		var ex := PeltonPhysics.bucket_exit_velocity(v_jet, x)
 		var split := float(_last.get("split", 0.0))
 		var where := "on the splitter" if absf(split) < 0.15 else (
-			"%.0f%% to one side" % (absf(split) * 100.0))
-		line += "\nbucket %.1f m/s · leaves %.1f m/s (%.1f sideways, %+.1f along) turned %.0f° · landing %s" % [
-			x * v_jet, float(ex["speed"]), float(ex["axial"]), float(ex["tangential"]),
-			PeltonPhysics.BUCKET_DEFLECTION_DEG, where]
+			I18n.f("{split}% to one side", {"split": "%.0f" % ((absf(split) * 100.0))}))
+		line += I18n.f("\nbucket {v_jet} m/s · leaves {speed} m/s ({axial} sideways, {tangential} along) turned {bucket_deflection_deg}° · landing {where}", {"v_jet": "%.1f" % (x * v_jet), "speed": "%.1f" % float(ex["speed"]), "axial": "%.1f" % float(ex["axial"]), "tangential": "%+.1f" % float(ex["tangential"]), "bucket_deflection_deg": "%.0f" % PeltonPhysics.BUCKET_DEFLECTION_DEG, "where": where})
 	_hud.text = line
 
 

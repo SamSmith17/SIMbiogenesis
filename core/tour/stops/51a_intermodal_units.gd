@@ -7,6 +7,7 @@ var _node: Node = null
 
 func _init() -> void:
 	id = "intermodal_units"
+	added = "2026-10-31"
 	title = "Intermodal units"
 	chapter = "Labs"
 	summary = "Shipping containers, pallets and crates at real ISO and GMA sizes, ready to pack or place."

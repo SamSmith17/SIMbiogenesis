@@ -183,5 +183,5 @@ func _refresh() -> void:
 
 static func _fmt_power(w: float) -> String:
 	if absf(w) >= 1000.0:
-		return "%.2f kW" % (w / 1000.0)
+		return I18n.f("{w} kW", {"w": "%.2f" % ((w / 1000.0))})
 	return "%.0f W" % w

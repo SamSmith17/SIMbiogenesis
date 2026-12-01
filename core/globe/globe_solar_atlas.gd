@@ -124,10 +124,8 @@ static func card_text(info: Dictionary) -> String:
 			if pm[i] > pm[hi]:
 				hi = i
 		var mn := ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-		best = " · best %s, worst %s" % [mn[hi], mn[lo]]
-	return "Solar atlas: 1 kWp makes %.2f kWh/day (%s kWh/yr) · sun %.2f kWh/m²/day · best tilt %d°%s" % [
-		float(info.pvout_day), UiText.thousands(roundi(float(info.pvout_year))), float(info.ghi_day),
-		roundi(float(info.tilt_deg)), best]
+		best = I18n.f(" · best {hi}, worst {lo}", {"hi": mn[hi], "lo": mn[lo]})
+	return I18n.f("Solar atlas: 1 kWp makes {pvout_day} kWh/day ({pvout_year} kWh/yr) · sun {ghi_day} kWh/m²/day · best tilt {tilt_deg}°{best}", {"pvout_day": "%.2f" % float(info.pvout_day), "pvout_year": UiText.thousands(roundi(float(info.pvout_year))), "ghi_day": "%.2f" % float(info.ghi_day), "tilt_deg": "%d" % (roundi(float(info.tilt_deg))), "best": best})
 
 
 static func cache_path(key: String) -> String:
@@ -171,12 +169,12 @@ func _next() -> void:
 	_busy_key = q[0]
 	var err := _http.request(API % [float(q[1]), float(q[2])], PackedStringArray(["User-Agent: SIMbiogenesis"]))
 	if err != OK:
-		_finish({"ok": false, "error": "request failed (%d)" % err})
+		_finish({"ok": false, "error": I18n.f("request failed ({err})", {"err": "%d" % err})})
 
 
 func _on_done(result: int, code: int, _h: PackedStringArray, body: PackedByteArray) -> void:
 	if result != HTTPRequest.RESULT_SUCCESS or code != 200:
-		_finish({"ok": false, "error": "the atlas did not answer (%d)" % code})
+		_finish({"ok": false, "error": I18n.f("the atlas did not answer ({code})", {"code": "%d" % code})})
 		return
 	var txt := body.get_string_from_utf8()
 	var d: Variant = JSON.parse_string(txt)

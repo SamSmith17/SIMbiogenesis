@@ -397,8 +397,7 @@ func _set_tool(tid: String) -> void:
 		"select":
 			_hint_text("Click to select (Shift adds) · drag a pin to move it · Ctrl+drag moves the whole string or light · Shift+drag duplicates it · drag a wire to add a pin · the gumball fine-tunes · Del deletes")
 		"omni", "spot":
-			_hint_text("Click a surface to place a %s%s · drag an existing light to move it, Shift+drag to duplicate" % [tid,
-				" · on the ground it hangs %.0f m up aiming down; on a wall it aims out" % SPOT_HANG_M if tid == "spot" else ""])
+			_hint_text(I18n.f("Click a surface to place a {tid}{tid_2} · drag an existing light to move it, Shift+drag to duplicate", {"tid": tid, "tid_2": " · on the ground it hangs %.0f m up aiming down; on a wall it aims out" % SPOT_HANG_M if tid == "spot" else ""}))
 		"mover":
 			_hint_text("Click a surface to place a moving fixture (it stands on the surface; hang it from a truss by clicking underneath) · pick its preset above · Aim centres its sweep")
 		"string":
@@ -422,7 +421,7 @@ func _refresh_preset_picker() -> void:
 	_preset_label.text = I18n.f("New {kind}:", {"kind": kind})
 	_preset_pick.clear()
 	_preset_ids = [""]
-	_preset_pick.add_item("Default %s style" % kind)
+	_preset_pick.add_item(I18n.f("Default {kind} style", {"kind": kind}))
 	for pid in PlacedLightStyles.PRESET_ORDER.get(kind, []):
 		_preset_ids.append(str(pid))
 		_preset_pick.add_item(PlacedLightStyles.preset_label(kind, str(pid)))
@@ -442,7 +441,7 @@ func _on_new_preset(i: int) -> void:
 		return
 	PlacedLightService.style_for_preset(_main, kind, str(_preset_ids[i]))
 	PlacedLightService.commit(_main)
-	_hint_text("New %s lights use “%s”" % [kind, _preset_pick.get_item_text(i)])
+	_hint_text(I18n.f("New {kind} lights use “{item_text}”", {"kind": kind, "item_text": _preset_pick.get_item_text(i)}))
 
 
 func _hint_text(t: String) -> void:
@@ -472,7 +471,7 @@ func _set_night(on: bool) -> void:
 
 func _do_undo(redo: bool) -> void:
 	var ok := PlacedLightService.redo(_main) if redo else PlacedLightService.undo(_main)
-	_hint_text(("Redone" if redo else "Undone") if ok else "Nothing to %s" % ("redo" if redo else "undo"))
+	_hint_text(("Redone" if redo else "Undone") if ok else I18n.f("Nothing to {redo}", {"redo": ("redo" if redo else "undo")}))
 
 
 # ---------------------------------------------------------------------------
@@ -593,7 +592,7 @@ func _rebuild_styles() -> void:
 		note.add_theme_color_override("font_color", UITheme.C_TEXT_M)
 		note.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		row.add_child(note)
-		var apply := _small_btn(row, "Apply", "Give the selected %s lights this style" % kind, func() -> void:
+		var apply := _small_btn(row, "Apply", I18n.f("Give the selected {kind} lights this style", {"kind": kind}), func() -> void:
 			PlacedLightService.checkpoint(_main)
 			PlacedLightService.apply_style(_main, PlacedLightService.selection.duplicate(), s_id)
 			PlacedLightService.commit(_main))
@@ -688,7 +687,7 @@ func _rebuild_groups() -> void:
 	if not PlacedLightService.selection.is_empty():
 		_small_btn(_groups_box, "+ Group selection", "Make a named group from the selected lights", func() -> void:
 			PlacedLightService.checkpoint(_main)
-			layer.add_group("Group %d" % (layer.groups.size() + 1), PlacedLightService.selection.duplicate())
+			layer.add_group(I18n.f("Group {groups}", {"groups": "%d" % ((layer.groups.size() + 1))}), PlacedLightService.selection.duplicate())
 			PlacedLightService.commit(_main))
 
 
@@ -710,16 +709,16 @@ func _rebuild_inspector() -> void:
 	for r in recs:
 		if str(r["style_id"]) != sid:
 			same_style = false
-	var title := "%d selected" % recs.size() if recs.size() > 1 else \
+	var title := I18n.f("{recs} selected", {"recs": "%d" % recs.size()}) if recs.size() > 1 else \
 		"%s · %s" % [str(first["kind"]).capitalize(), layer.style_display_name(sid)]
 	_label(_insp_box, title, UITheme.C_TEXT, UITheme.FONT_MD)
 
 	# Scope: edit the style (every light using it) or just the selection.
 	var scope := OptionButton.new()
 	var users := layer.style_usage(sid)
-	scope.add_item("Edits change the STYLE (%d light%s)" % [users, "" if users == 1 else "s"] if same_style
+	scope.add_item(I18n.f("Edits change the STYLE ({users} light{users_2})", {"users": "%d" % users, "users_2": "" if users == 1 else "s"}) if same_style
 		else "Edits change each light's STYLE")
-	scope.add_item("Edits change only the selected light%s" % ("s" if recs.size() > 1 else ""))
+	scope.add_item(I18n.f("Edits change only the selected light{recs}", {"recs": ("s" if recs.size() > 1 else "")}))
 	scope.select(0 if _into_style else 1)
 	scope.focus_mode = Control.FOCUS_NONE
 	scope.add_theme_font_size_override("font_size", UITheme.FONT_SM)
@@ -819,7 +818,7 @@ func _add_quick_select_row() -> void:
 	_insp_box.add_child(row)
 	for k in ["omni", "spot", "mover", "string"]:
 		var kind: String = k
-		_small_btn(row, "All %ss" % kind, "Select every %s light" % kind, func() -> void:
+		_small_btn(row, I18n.f("All {kind}s", {"kind": kind}), I18n.f("Select every {kind} light", {"kind": kind}), func() -> void:
 			PlacedLightService.set_selection(_main, PlacedLightService.group_ids_of_kind(_main, kind)))
 
 
@@ -937,8 +936,8 @@ func _add_host_row(rec: Dictionary) -> void:
 	var id := str(rec["id"])
 	var host := LightHosts.host_label(_main, rec)
 	if not host.is_empty():
-		_label(row, "Moves with %s" % host, UITheme.C_OK, UITheme.FONT_XS) 			.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		_small_btn(row, "Detach", "Keep this light where it is when the %s moves" % host,
+		_label(row, I18n.f("Moves with {host}", {"host": host}), UITheme.C_OK, UITheme.FONT_XS) 			.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_small_btn(row, "Detach", I18n.f("Keep this light where it is when the {host} moves", {"host": host}),
 			func() -> void:
 				PlacedLightService.checkpoint(_main)
 				PlacedLightService.set_attached(_main, [id], false)
@@ -979,7 +978,7 @@ func _add_graph_row(rec: Dictionary) -> void:
 					_hint_text("No systems graph on this map")
 				PlacedLightService.commit(_main))
 	else:
-		_label(row, "Graph load %s (%.0f W)" % [gid, watts], UITheme.C_OK, UITheme.FONT_XS) \
+		_label(row, I18n.f("Graph load {gid} ({watts} W)", {"gid": gid, "watts": "%.0f" % watts}), UITheme.C_OK, UITheme.FONT_XS) \
 			.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		_small_btn(row, "Remove", "Remove its graph load (the light stays)", func() -> void:
 			PlacedLightService.checkpoint(_main)
@@ -1078,7 +1077,7 @@ func _delete_selection() -> void:
 	PlacedLightService.delete_ids(_main, sel)
 	PlacedLightService.set_selection(_main, [])
 	PlacedLightService.commit(_main)
-	_hint_text("Deleted %d" % sel.size())
+	_hint_text(I18n.f("Deleted {sel}", {"sel": "%d" % sel.size()}))
 
 
 ## Copies step along the camera's right by the selection's own width (≥ 1 m),
@@ -1107,7 +1106,7 @@ func _duplicate_selection(count: int) -> void:
 		made.append_array(PlacedLightService.duplicate_ids(_main, sel, right * step * float(k + 1)))
 	PlacedLightService.set_selection(_main, made if count == 1 else sel + made)
 	PlacedLightService.commit(_main)
-	_hint_text("Made %d cop%s" % [made.size(), "y" if made.size() == 1 else "ies"])
+	_hint_text(I18n.f("Made {made} cop{made_2}", {"made": "%d" % made.size(), "made_2": "y" if made.size() == 1 else "ies"}))
 
 
 # ---------------------------------------------------------------------------
@@ -1392,7 +1391,7 @@ func _begin_pending_drag(pos: Vector2) -> void:
 			PlacedLightService.set_selection(_main, moving)
 		_dragging = "string_move"
 		_drag = {"from": null}
-		_hint_text("Duplicating — drop the copy" if dup else "Moving %d as one" % moving.size())
+		_hint_text("Duplicating — drop the copy" if dup else I18n.f("Moving {moving} as one", {"moving": "%d" % moving.size()}))
 		return
 	match t:
 		"light":
@@ -1497,7 +1496,7 @@ func _update_gizmo_drag(r: Dictionary) -> void:
 			rec["yaw"] = rot.y
 			rec["roll"] = rot.z
 		PlacedLightService.refresh_ids(_main, _drag["start"].keys())
-		_hint_text("Rotate %.1f°" % rad_to_deg(ang))
+		_hint_text(I18n.f("Rotate {ang}°", {"ang": "%.1f" % rad_to_deg(ang)}))
 		return
 	var delta := Vector3.ZERO
 	if handle.length() == 1:
@@ -1518,7 +1517,7 @@ func _update_gizmo_drag(r: Dictionary) -> void:
 	var step: Vector3 = delta - (_drag["applied"] as Vector3)
 	_drag["applied"] = delta
 	PlacedLightService.translate_ids(_main, _drag["start"].keys(), step)
-	_hint_text("Move %.2f m" % delta.length())
+	_hint_text(I18n.f("Move {delta} m", {"delta": "%.2f" % delta.length()}))
 
 
 func _update_surface_drag(pos: Vector2) -> void:
@@ -1566,7 +1565,7 @@ func _finish_box(pos: Vector2) -> void:
 					ids.append(str(rec["id"]))
 				break
 	PlacedLightService.set_selection(_main, ids)
-	_hint_text("%d selected" % ids.size())
+	_hint_text(I18n.f("{ids} selected", {"ids": "%d" % ids.size()}))
 
 
 func _end_drag(commit: bool) -> void:
@@ -1615,7 +1614,7 @@ func _place_point(mouse: Vector2) -> void:
 	PlacedLightService.checkpoint(_main)
 	var id := PlacedLightService.add_point_light(_main, _tool, pos, rot)
 	if id.is_empty():
-		_hint_text("Light limit reached (%d)" % PlacedLightLayer.MAX_LIGHTS)
+		_hint_text(I18n.f("Light limit reached ({max_lights})", {"max_lights": "%d" % PlacedLightLayer.MAX_LIGHTS}))
 		return
 	PlacedLightService.set_selection(_main, [id])
 	PlacedLightService.commit(_main)
@@ -1645,7 +1644,7 @@ func _aim_click(mouse: Vector2) -> void:
 				PlacedLightService.set_field(_main, [id], "tilt_center", snappedf(pt.y, 0.1), false)
 				n += 1
 	PlacedLightService.commit(_main)
-	_hint_text("Aimed %d light%s" % [n, "" if n == 1 else "s"] if n > 0 else "Select spots or movers first")
+	_hint_text(I18n.f("Aimed {value} light{value_2}", {"value": "%d" % n, "value_2": "" if n == 1 else "s"}) if n > 0 else "Select spots or movers first")
 
 
 func _string_click(mb: InputEventMouseButton) -> void:
@@ -1666,13 +1665,12 @@ func _string_click(mb: InputEventMouseButton) -> void:
 	if not bool(aim.get("valid", false)):
 		return
 	if _string_pts.size() >= PlacedLightLayer.MAX_WAYPOINTS_PER_STRING:
-		_hint_text("Maximum %d pins — double-click the last one to finish" % PlacedLightLayer.MAX_WAYPOINTS_PER_STRING)
+		_hint_text(I18n.f("Maximum {max_waypoints_per_string} pins — double-click the last one to finish", {"max_waypoints_per_string": "%d" % PlacedLightLayer.MAX_WAYPOINTS_PER_STRING}))
 		return
 	_string_pts.append(aim["position"])
 	_last_pin_click_ms = now
 	_redraw_string_preview(mb.position)
-	_hint_text("%d pin%s · double-click the last pin (or Enter) to finish" % [
-		_string_pts.size(), "" if _string_pts.size() == 1 else "s"])
+	_hint_text(I18n.f("{string_pts} pin{string_pts_2} · double-click the last pin (or Enter) to finish", {"string_pts": "%d" % _string_pts.size(), "string_pts_2": "" if _string_pts.size() == 1 else "s"}))
 
 
 func _finish_string() -> void:

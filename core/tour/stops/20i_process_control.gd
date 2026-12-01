@@ -15,6 +15,7 @@ var _added := false
 
 func _init() -> void:
 	id = "process_control"
+	added = "2026-11-17"
 	title = "Process control: valves, loops, alarms"
 	chapter = "Systems"
 	summary = "The graph as a plant picture, with control loops, alarms, gauges and trends."
@@ -22,7 +23,7 @@ func _init() -> void:
 		"Templates drops in a whole process; Lessons teaches it in five steps",
 		"Logic, Alarms, Widgets, Trends and Hardware are in the bar under the picture"])
 	action = "system_graph_toggle"
-	world = "mtvernon"
+	world = "closedloop"
 	budget_s = 50.0
 	hour = 13.0
 	blurb = ("The Process lens draws the piped part of the graph as tanks, pipes, valves and pumps. " +
@@ -59,7 +60,7 @@ func run(ctx: TourContext) -> void:
 		lens.call("fit")
 	ctx.caption("A whole process from a template: tanks, a control valve, a PID loop, alarms", 3.5)
 	await ctx.wait(2.0)
-	ctx.run_clock(90.0)
+	ctx.run_clock(600.0)
 	ctx.caption("The loop moves the valve until the level sits on its setpoint", 3.5)
 	await ctx.wait(4.0)
 	await ctx.hero()

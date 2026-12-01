@@ -200,12 +200,12 @@ static func parts(d: Dictionary) -> Array:
 		var low: Vector3 = tb["low"]
 		var width := float(tb["width_m"])
 		var length := float(tb["length_m"])
-		var row_lbl := "row %d" % (ti + 1) if (lay["tables"] as Array).size() > 1 else ""
+		var row_lbl := I18n.f("row {ti}", {"ti": "%d" % ((ti + 1))}) if (lay["tables"] as Array).size() > 1 else ""
 		var rails: Array = tb["rail_s"]
 		var xs := PvLabRack.support_xs(width, float(r["leg_spacing_m"]))
 		for ri in rails.size():
 			var sv := float(rails[ri])
-			var where := ("%s, rail %d" % [row_lbl, ri + 1]).trim_prefix(", ")
+			var where := (I18n.f("{row}, rail {ri}", {"row": row_lbl, "ri": "%d" % (ri + 1)})).trim_prefix(", ")
 			var top := low + slope * sv + nrm * rail_h
 			# Module clamps: an end clamp at each outer edge, a mid clamp in
 			# every gap between neighbours.
@@ -251,7 +251,7 @@ static func parts(d: Dictionary) -> Array:
 		# Leg tops, footings, brace ends.
 		for x2 in xs:
 			var base2 := low + Vector3(float(x2), 0, 0)
-			var lbl := ("%s, support at %.2f m" % [row_lbl, float(x2) + width * 0.5]).trim_prefix(", ")
+			var lbl := (I18n.f("{row}, support at {width} m", {"row": row_lbl, "width": "%.2f" % (float(x2) + width * 0.5)})).trim_prefix(", ")
 			if mount == "pole":
 				continue
 			var front := base2 - nrm * purl_h
@@ -310,7 +310,7 @@ static func _tracker_parts(d: Dictionary, r: Dictionary, out: Array, foot: Strin
 		var hub: Vector3 = hd["pos"]
 		var zs := PvLabRack.support_xs(float(hd["length_m"]), float(r["leg_spacing_m"]) * 2.5)
 		var mid_i := zs.size() / 2
-		var where := "tracker row %d" % (hi + 1)
+		var where := I18n.f("tracker row {hi}", {"hi": "%d" % ((hi + 1))})
 		for zi in zs.size():
 			var z := float(zs[zi])
 			var top := hub + Vector3(0, 0, z)
@@ -337,7 +337,7 @@ static func _tracker_parts(d: Dictionary, r: Dictionary, out: Array, foot: Strin
 					Vector3(0.14, 0.16, 0.05), {}, where, hi))
 			out.append(_p("module_bolts", xf.origin - Vector3(0, float(m["dims_mm"]["t"]) * 0.0005, 0),
 				xf.basis.x, xf.basis.y, Vector3(mw, 0.02, mh),
-				{"w": mw, "h": mh}, "module %d" % (int(p["index"]) + 1), hi))
+				{"w": mw, "h": mh}, I18n.f("module {index}", {"index": "%d" % ((int(p["index"]) + 1))}), hi))
 
 
 ## Parts counted by type: {type: n}.

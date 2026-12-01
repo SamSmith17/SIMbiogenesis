@@ -204,7 +204,7 @@ func set_design(d: Dictionary) -> void:
 	if run_sb != null:
 		var routed := float(b.get("main_routed_m", -1.0)) > 0.0
 		run_sb.editable = not routed
-		run_sb.tooltip_text = ("Routed in 3D to the placed inverter: %.1f m. Move the bank or the inverter to change it." % float(b["main_routed_m"])) if routed \
+		run_sb.tooltip_text = (I18n.f("Routed in 3D to the placed inverter: {main_routed_m} m. Move the bank or the inverter to change it.", {"main_routed_m": "%.1f" % float(b["main_routed_m"])})) if routed \
 			else "The run of main cable from the bus to the inverter"
 		if routed:
 			run_sb.set_value_no_signal(float(b["main_routed_m"]))
@@ -228,7 +228,7 @@ func set_design(d: Dictionary) -> void:
 		"min_share": "%.0f" % (float(e["min_share"]) * 100.0),
 		"max_share": "%.0f" % (float(e["max_share"]) * 100.0),
 		"i_sc": UiText.thousands(int(e["i_sc"])),
-		"amps": ("%s %.0f A fuse per string" % [fuse["label"], float(fuse["amps"])]) if not fuse.is_empty() else "no fuses",
+		"amps": (I18n.f("{label} {amps} A fuse per string", {"label": fuse["label"], "amps": "%.0f" % float(fuse["amps"])})) if not fuse.is_empty() else "no fuses",
 		"mass_kg": "%.0f" % float(d["mass_kg"]),
 		"cost_usd": UiText.thousands(int(d["cost_usd"])),
 	})
@@ -236,7 +236,7 @@ func set_design(d: Dictionary) -> void:
 	for c2 in (d["checks"] as Array):
 		if str(c2["level"]) == "error":
 			errs += 1
-	_tabs.set_tab_title(2, "Checks (%d)" % (d["checks"] as Array).size() if errs == 0 else "Checks (%d to fix)" % errs)
+	_tabs.set_tab_title(2, I18n.f("Checks ({checks})", {"checks": "%d" % ((d["checks"] as Array).size())}) if errs == 0 else I18n.f("Checks ({errs} to fix)", {"errs": "%d" % errs}))
 	_bench.call("set_design", d)
 	_fill()
 
@@ -302,7 +302,7 @@ func _fill() -> void:
 			var tot := _tree.create_item(root)
 			tot.set_text(0, "Total (estimate)")
 			tot.set_text(3, "$%s" % UiText.thousands(int(bom["total_usd"])))
-			tot.set_text(4, "%.0f kg" % float(bom["mass_kg"]))
+			tot.set_text(4, I18n.f("{mass_kg} kg", {"mass_kg": "%.0f" % float(bom["mass_kg"])}))
 		"checks":
 			_tree.columns = 2
 			_titles(["", "Check"])

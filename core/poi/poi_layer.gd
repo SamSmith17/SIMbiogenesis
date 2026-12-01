@@ -138,7 +138,7 @@ static func record_from_placemark(pm: Dictionary, source: String, index: int) ->
 	if kind != KmlPoiParser.KIND_POINT:
 		rec["points"] = pts
 	if rec["name"].is_empty():
-		rec["name"] = "Pin %d" % (index + 1)
+		rec["name"] = I18n.f("Pin {index}", {"index": "%d" % ((index + 1))})
 	return rec
 
 

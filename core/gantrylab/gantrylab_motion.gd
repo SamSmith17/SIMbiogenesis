@@ -233,5 +233,5 @@ static func fmt_duration(s: float) -> String:
 	if s < 60.0:
 		return "%.1f s" % s
 	if s < 3600.0:
-		return "%d min %02d s" % [int(s / 60.0), int(fmod(s, 60.0))]
-	return "%d h %02d min" % [int(s / 3600.0), int(fmod(s, 3600.0) / 60.0)]
+		return I18n.f("{value} min {fmod} s", {"value": "%d" % int(s / 60.0), "fmod": "%02d" % (int(fmod(s, 60.0)))})
+	return I18n.f("{value} h {fmod} min", {"value": "%d" % int(s / 3600.0), "fmod": "%02d" % (int(fmod(s, 3600.0) / 60.0))})

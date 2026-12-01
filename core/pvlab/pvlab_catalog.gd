@@ -133,7 +133,7 @@ static func by_id(id: String) -> Dictionary:
 static func shop_line(e: Dictionary) -> String:
 	var bits: PackedStringArray = PackedStringArray([
 		"%.0f W" % float(e["wmp"]),
-		"%.0f × %.0f mm" % [float(e["h"]), float(e["w"])],
+		I18n.f("{h} × {w} mm", {"h": "%.0f" % float(e["h"]), "w": "%.0f" % float(e["w"])}),
 	])
 	if float(e.get("usd", 0.0)) > 0.0:
 		bits.insert(0, "$%s" % UiText.thousands(int(round(float(e["usd"])))))
@@ -142,8 +142,7 @@ static func shop_line(e: Dictionary) -> String:
 
 ## One line for a list: "JA Solar JAM54S30-410/MR — 410 W · 1722 × 1134 mm".
 static func label(e: Dictionary) -> String:
-	return "%s %s — %.0f W · %.0f × %.0f mm" % [str(e["maker"]), str(e["model"]), float(e["wmp"]),
-		float(e["h"]), float(e["w"])]
+	return I18n.f("{maker} {model} — {wmp} W · {h} × {w} mm", {"maker": str(e["maker"]), "model": str(e["model"]), "wmp": "%.0f" % float(e["wmp"]), "h": "%.0f" % float(e["h"]), "w": "%.0f" % float(e["w"])})
 
 
 static func tooltip(e: Dictionary) -> String:
@@ -154,7 +153,7 @@ static func tooltip(e: Dictionary) -> String:
 		str((PvLabCells.CUTS[str(e["cut"])] as Dictionary)["label"]).to_lower(),
 		str(PvLabCells.tech(str(e["tech"]))["label"]), float(e["h"]), float(e["w"]), float(e["t"]), float(e["kg"]),
 		float(e["voc_coeff"]), float(e["pmax_coeff"]), float(e["noct_c"]), str(e["frame"]), str(e["sheet"])] + (
-		"\nTypical US street price $%s (2026)." % UiText.thousands(int(round(float(e["usd"])))) if float(e.get("usd", 0.0)) > 0.0 else "")
+		I18n.f("\nTypical US street price ${usd} (2026).", {"usd": UiText.thousands(int(round(float(e["usd"]))))}) if float(e.get("usd", 0.0)) > 0.0 else "")
 
 
 ## The words a search matches against.

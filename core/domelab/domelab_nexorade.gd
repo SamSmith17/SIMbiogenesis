@@ -176,7 +176,7 @@ static func evaluate(geo: Dictionary, edges: Array, fans: Array, rho: float, ove
 			nexors.append({"edge": i, "p0": (li["m"] as Vector3) - (li["d"] as Vector3) * half,
 				"p1": (li["m"] as Vector3) + (li["d"] as Vector3) * half, "dir": li["d"], "n": li["n"],
 				"len": float(e["len"]), "holes": [], "ends": [], "warn": true})
-			warnings.append("slat %d has no neighbour to rest on" % i)
+			warnings.append(I18n.f("slat {value} has no neighbour to rest on", {"value": "%d" % i}))
 			continue
 		var ts: Array = []
 		for h in hits:

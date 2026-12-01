@@ -265,7 +265,7 @@ func _on_import_bundle() -> void:
 func _on_bundle_file_selected(path: String) -> void:
 	var result := BUNDLE_IMPORTER_SCRIPT.apply_bundle_file(get_tree(), path)
 	if not bool(result.get("ok", false)):
-		_set_status("Bundle import failed: %s" % str(result.get("error", "unknown")))
+		_set_status(I18n.f("Bundle import failed: {error}", {"error": str(result.get("error", "unknown"))}))
 		return
 	_refresh_models()
 	var model_id := str(result.get("model_id", ""))
@@ -275,11 +275,7 @@ func _on_bundle_file_selected(path: String) -> void:
 				_model_option.select(i)
 				_model_id = model_id
 				break
-	_set_status("Imported design — model=%s graph=%s solar=%s" % [
-		model_id,
-		"yes" if bool(result.get("graph_applied", false)) else "no",
-		"yes" if bool(result.get("solar_applied", false)) else "no",
-	])
+	_set_status(I18n.f("Imported design — model={model_id} graph={graph_applied} solar={solar_applied}", {"model_id": model_id, "graph_applied": "yes" if bool(result.get("graph_applied", false)) else "no", "solar_applied": "yes" if bool(result.get("solar_applied", false)) else "no"}))
 	if bool(result.get("placement_active", false)):
 		_begin_bundle_placement_ui()
 
@@ -360,7 +356,7 @@ func _on_file_selected(path: String) -> void:
 			_model_option.select(i)
 			_model_id = str(entry.get("id", ""))
 			break
-	_set_status("Imported %s" % str(entry.get("label", "")))
+	_set_status(I18n.f("Imported {label}", {"label": str(entry.get("label", ""))}))
 
 
 func _on_model_pick(idx: int) -> void:
@@ -479,7 +475,7 @@ func _update_status_from_focus() -> void:
 	if _osm_mode:
 		var idx: int = int(_loader.call("get_building_focus_idx"))
 		if idx >= 0:
-			_set_status("Building #%d — close panel then click to replace" % idx)
+			_set_status(I18n.f("Building #{idx} — close panel then click to replace", {"idx": "%d" % idx}))
 
 
 func _set_status(msg: String) -> void:

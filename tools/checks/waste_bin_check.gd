@@ -71,6 +71,17 @@ func run(main: Node, harness: Node) -> Dictionary:
 	if rt == null or gid.is_empty():
 		return {"ok": false, "fails": _fails}
 
+	# The ledger must never claim kg the tank does not hold — the engine's
+	# drain reconcile (Phase 9) empties it otherwise on the first forward
+	# step. Stock the tank to cover every bottle this check records
+	# (400 × 24 g = 9.6 kg of the 40 kg bin).
+	var bsp: Dictionary = (model.get_item(gid).get("specs", {}) as Dictionary).duplicate(true)
+	bsp["level"] = 0.25
+	model.update_item(gid, {"specs": bsp})
+	var btl: Object = engine.call("get_timeline", gid)
+	if btl != null:
+		btl.call("set_current_level", h0 - 1.0, 0.25)
+
 	# -- the pile tracks the ledger, count for count --------------------------
 	var led = engine.call("ensure_item_ledger", gid)
 	_ok(led != null, "the typed store takes an item ledger")

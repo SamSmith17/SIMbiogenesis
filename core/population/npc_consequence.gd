@@ -84,4 +84,4 @@ static func triggers(policy: String, need: String, hours: float) -> bool:
 static func reason_for(_policy: String, need: String) -> String:
 	var texts: Dictionary = {"thirst": "no water", "hunger": "no food",
 		"sleep": "nowhere to sleep", "bladder": "no restroom"}
-	return str(texts.get(need, "no %s" % need))
+	return str(texts.get(need, I18n.f("no {need}", {"need": need})))

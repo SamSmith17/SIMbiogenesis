@@ -131,7 +131,7 @@ func setup(style: Dictionary, cb: Callable) -> void:
 	for h in GraphFlowStyle.SMOOTHING_CHOICES:
 		var label := "Right now"
 		if float(h) > 0.0:
-			label = "Average over %s" % UiText.duration(float(h))
+			label = I18n.f("Average over {h}", {"h": UiText.duration(float(h))})
 		sm_items.append([float(h), label])
 	_add(sa, "smoothing_h", FormRow.option("Width shows", sm_items,
 		func(v: Variant) -> void: _set_key("smoothing_h", float(v)),
@@ -384,5 +384,5 @@ class FlowPreview extends Control:
 				"intensity": clampf(sqrt(v), 0.25, 1.0),
 			})
 		var f := get_theme_default_font()
-		draw_string(f, Vector2(8.0, size.y - 6.0), "full · half · a fifth · a trickle",
+		draw_string(f, Vector2(8.0, size.y - 6.0), I18n.t("full · half · a fifth · a trickle"),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, UITheme.FONT_XS, Color(UITheme.C_TEXT_M, 0.8))

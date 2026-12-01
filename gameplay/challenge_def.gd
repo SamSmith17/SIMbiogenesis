@@ -110,7 +110,7 @@ static func reason_label(reason: String) -> String:
 			if ProcessChallenge.is_reason(reason):
 				return ProcessChallenge.reason_label(reason)
 			if reason.begins_with("stockout_"):
-				return "%s supply ran out." % reason.substr(9).capitalize()
+				return I18n.f("{substr} supply ran out.", {"substr": reason.substr(9).capitalize()})
 			return reason if not reason.is_empty() else "Mission requirements not met."
 
 

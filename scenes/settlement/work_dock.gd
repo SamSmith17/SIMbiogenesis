@@ -226,8 +226,7 @@ func _refresh() -> void:
 			str(ch.get("label", "")), w, int(ch.get("priority", 0)),
 			int(ch.get("done_day", -1)), str(ch.get("held", false)),
 			str(ch.get("assigned_to", "")), str(ch.get("covered_by", "")), reason]
-	var line := "%d working · %d waiting · %d done today" % [
-		working, waiting, done]
+	var line := I18n.f("{working} working · {waiting} waiting · {done} done today", {"working": "%d" % working, "waiting": "%d" % waiting, "done": "%d" % done})
 	if not blocked.is_empty():
 		var parts := PackedStringArray()
 		var total := 0
@@ -236,7 +235,7 @@ func _refresh() -> void:
 		for cat in cats:
 			total += int(blocked[cat])
 			parts.append("%d %s" % [int(blocked[cat]), str(cat)])
-		line += "\n%d blocked — %s" % [total, " · ".join(parts)]
+		line += I18n.f("\n{total} blocked — {parts}", {"total": "%d" % total, "parts": " · ".join(parts)})
 	_summary.text = line
 	# Who is rostered today, straight off the duty rota. Part of the signature,
 	# or the gate would freeze this line at whatever it said on first build.
@@ -249,7 +248,7 @@ func _refresh() -> void:
 	if sig == _sig:
 		return   # nothing moved; leave the rows (and any hover) alone
 	_sig = sig
-	_today_lbl.text = ("Today: %s" % today_text) if not today_text.is_empty() else ""
+	_today_lbl.text = (I18n.f("Today: {today_text}", {"today_text": today_text})) if not today_text.is_empty() else ""
 	_today_lbl.visible = not today_text.is_empty() and not _collapsed
 
 	UITheme.keep_scroll(_rows).call()
@@ -311,10 +310,9 @@ func _chore_row(board: Variant, chore: Dictionary, day: int, reason: String) -> 
 	var asg := str(chore.get("assigned_to", ""))
 	var who_line := ""
 	if not cov.is_empty():
-		who_line = "\n%s covering%s" % [_name_of(cov),
-			(" for " + _name_of(asg)) if not asg.is_empty() else ""]
+		who_line = I18n.f("\n{cov} covering{is_empty}", {"cov": _name_of(cov), "is_empty": (" for " + _name_of(asg)) if not asg.is_empty() else ""})
 	elif not asg.is_empty():
-		who_line = "\nheld for %s" % _name_of(asg)
+		who_line = I18n.f("\nheld for {asg}", {"asg": _name_of(asg)})
 	lbl.tooltip_text = I18n.f("{left} h left · {w} of {mn} people{who_line}{is_empty}", {
 		"left": "%.1f" % left,
 		"w": "%d" % w,

@@ -3,6 +3,7 @@ extends TourStop
 
 func _init() -> void:
 	id = "snowglobe"
+	added = "2026-10-16"
 	title = "Full-screen globe"
 	chapter = "Systems"
 	summary = "Step out to the whole site as a globe, full screen, with the clock still running."

@@ -115,7 +115,7 @@ func _refresh() -> void:
 	bits.append("%.0f °C · %d %%" % [float(sp["gh_t_air"]), int(sp.get("gh_rh", 0))])
 	var vent := int(sp.get("gh_vent_pct", 0))
 	if vent > 0:
-		bits.append("vents %d %%" % vent)
+		bits.append(I18n.f("vents {vent} %", {"vent": "%d" % vent}))
 	if _fans:
 		bits.append("fans")
 	if bool(sp.get("gh_heater", false)):

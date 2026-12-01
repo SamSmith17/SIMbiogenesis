@@ -155,6 +155,7 @@ func open(p: LinkageParams) -> void:
 	set_meta("ui_modal", true)  # UiAudit.MODAL_META
 	CursorController.request_modal(MODAL_NAME, Callable(self, "close"))
 	HudLayout.claim_modal(MODAL_NAME)
+	preload("res://scenes/ui/kit/studio_site.gd").adopt_tree(self)
 
 
 func close() -> void:
@@ -1026,16 +1027,15 @@ func _update_readout() -> void:
 	var gap := LinkageHwLayout.assembly_sandwich_gap(asm)
 	var lines: Array = []
 	lines.append("[b]%s[/b]" % str(asm.get("label", _active_id)))
-	lines.append("Sandwich gap  [b]%s[/b]" % _mm(gap))
+	lines.append(I18n.f("Sandwich gap  [b]{gap}[/b]", {"gap": _mm(gap)}))
 	if params.show_hardware_full_detail:
 		var sp := LinkageHardwareSpacing.resolve(params)
 		if not sp.is_empty():
-			lines.append("→ V stack gap  [b]%s[/b]" % _mm(float(sp["v_stack_gap"])))
-			lines.append("→ H stack gap  [b]%s[/b]" % _mm(float(sp["h_stack_gap"])))
+			lines.append(I18n.f("→ V stack gap  [b]{v_stack_gap}[/b]", {"v_stack_gap": _mm(float(sp["v_stack_gap"]))}))
+			lines.append(I18n.f("→ H stack gap  [b]{h_stack_gap}[/b]", {"h_stack_gap": _mm(float(sp["h_stack_gap"]))}))
 			var br: Dictionary = sp.get("bracket", {})
 			if not br.is_empty():
-				lines.append("→ bracket %.2f x %.2f x %.2f\"" % [
-					float(br["width"]), float(br["depth"]), float(br["height"])])
+				lines.append(I18n.f("→ bracket {width} x {depth} x {height}\"", {"width": "%.2f" % float(br["width"]), "depth": "%.2f" % float(br["depth"]), "height": "%.2f" % float(br["height"])}))
 	else:
 		lines.append("[color=#%s]Hardware Full Detail is off — these parts are "
 			% C_TEXT_M.to_html(false)
@@ -1051,10 +1051,8 @@ func _update_readout() -> void:
 		var part := LinkageHardware.find_part(asm, _selected)
 		if not part.is_empty():
 			lines.append("")
-			lines.append("[b]Selected[/b] %s" % str(part.get("label", _selected)))
-			lines.append("axis %s · seq %d · offset %s" % [
-				str(part.get("axis", "")), int(part.get("seq", 0)),
-				_mm(float(part.get("posAssembled", 0.0)))])
+			lines.append(I18n.f("[b]Selected[/b] {label}", {"label": str(part.get("label", _selected))}))
+			lines.append(I18n.f("axis {axis} · seq {seq} · offset {posassembled}", {"axis": str(part.get("axis", "")), "seq": "%d" % (int(part.get("seq", 0))), "posassembled": _mm(float(part.get("posAssembled", 0.0)))}))
 	_readout.text = "\n".join(lines)
 
 

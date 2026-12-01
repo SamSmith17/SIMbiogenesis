@@ -290,12 +290,12 @@ static func _loop_parts(lay_static: Array, asms: Dictionary, loop: Dictionary) -
 			"pulley":
 				var face: Vector3 = node.get("face", c - axis * belt_off(w))
 				var y0 := c.distance_to(face) - 0.002 - w * 0.5
-				target.append(_pk("pulley", face, "%s pulley" % str(loop["name"]), Vector3(0.016, 0.02, 0.016), {"teeth": int(node.get("teeth", 20)), "belt_w": w, "y0": y0,
+				target.append(_pk("pulley", face, I18n.f("{name} pulley", {"name": str(loop["name"])}), Vector3(0.016, 0.02, 0.016), {"teeth": int(node.get("teeth", 20)), "belt_w": w, "y0": y0,
 					"spin": _spin(motor, TAU * r * 1000.0, float(node["s"]) * sign)}, GantryLabDetail.basis_y(axis)))
 			"idler":
 				var origin := c - axis * (0.002 + w * 0.5)
 				var bolt_down := float(node.get("bolt_down", 0.006))
-				target.append(_pk("idler", origin, "%s idler" % str(loop["name"]), Vector3(0.016, 0.014, 0.016), {"r": r, "belt_w": w, "bolt_down": bolt_down,
+				target.append(_pk("idler", origin, I18n.f("{name} idler", {"name": str(loop["name"])}), Vector3(0.016, 0.014, 0.016), {"r": r, "belt_w": w, "bolt_down": bolt_down,
 					"spin": _spin(motor, TAU * r * 1000.0, float(node["s"]) * sign)}, GantryLabDetail.basis_y(axis)))
 				if node.has("post_from"):
 					var pf: Vector3 = node["post_from"]
@@ -418,7 +418,7 @@ static func _layout_bedslinger(s: Dictionary) -> Dictionary:
 			xb_parts.append(_box(Vector3(x_s, xb_y0 - 0.045, z_s), Vector3(0.03, 0.004, 0.02), "Nut tab", "plate"))
 			xb_parts.append(_nut(Vector3(x_s, xb_y0 - 0.043, z_s), Vector3.UP, "Z nut"))
 			var mf := Vector3(x_s, 0.085, z_s)
-			st_parts.append(_motor(mf, Vector3.UP, str(s["axis"]["z"]["motor"]), "Z motor %d" % (i + 1)))
+			st_parts.append(_motor(mf, Vector3.UP, str(s["axis"]["z"]["motor"]), I18n.f("Z motor {value}", {"value": "%d" % ((i + 1))})))
 			st_parts.append(_pk("bracket_l", Vector3(sx * (col_x - 0.02), 0.045, z_s), "Z motor bracket", Vector3(0.046, 0.052, 0.046), {"a": 0.048, "b": 0.052, "w": 0.046},
 				Basis(Vector3(-sx, 0, 0), Vector3.UP, Vector3(0, 0, -sx))))
 			_screw_set(st_parts, mf + Vector3(0, 0.004, 0), Vector3.UP, col_h - 0.012 - 0.089, z_dr, mi_z, "Z screw")
@@ -623,9 +623,9 @@ static func _layout_delta(s: Dictionary) -> Dictionary:
 		# Belt: motor at the foot (shaft along the tangent), idler at the top, clamp on the plate.
 		var bx := inward * (plate_in + 0.012 + zr) + tang * 0.02
 		var face := Vector3(t.x, FOOT + pw + 0.05, t.z) + bx - tang * belt_off(belt_w)
-		static_parts.append(_motor(face, tang, str(s["axis"]["z"]["motor"]), "Tower %s motor" % side_names[i]))
+		static_parts.append(_motor(face, tang, str(s["axis"]["z"]["motor"]), I18n.f("Tower {side_names} motor", {"side_names": side_names[i]})))
 		static_parts.append(_box(Vector3(t.x, FOOT + pw + 0.003, t.z) + inward * (plate_in + 0.012 + zr) - tang * 0.02, Vector3(0.05, 0.006, 0.05), "Motor plate", "plate"))
-		loops.append(_loop("Tower %s belt" % side_names[i], i, 1.0, belt_w, tang, [
+		loops.append(_loop(I18n.f("Tower {side_names} belt", {"side_names": side_names[i]}), i, 1.0, belt_w, tang, [
 			_node("", Vector3(t.x, FOOT + pw + 0.05, t.z) + bx, zr, 1.0, "pulley").merged({"face": face, "teeth": int(s["axis"]["z"]["pulley_teeth"])}),
 			_node("Carriage%s" % side_names[i], bx - inward * zr + Vector3(0, eff_h, 0), 0.0, 0.0, "clamp").merged({"size": Vector3(0.006, 0.016, 0.012), "basis": GantryLabDetail.basis_yz(inward, Vector3.UP)}),
 			_node("", Vector3(t.x, tower_h - pw - 0.03, t.z) + bx, IDLER_R, 1.0, "idler").merged({"post_from": Vector3(t.x, tower_h - pw - 0.03, t.z) + inward * (pw * 0.5) + tang * 0.02, "bolt_down": 0.0}),
@@ -723,7 +723,7 @@ static func _layout_router(s: Dictionary) -> Dictionary:
 			sx = 1.0
 		var mx: float = sx * (hx - pw * 0.5)
 		var face := Vector3(mx, ch_y, -hz - 0.004)
-		static_parts.append(_motor(face, Vector3.BACK, str(s["axis"]["y"]["motor"]), "Y motor %d" % (i + 1)))
+		static_parts.append(_motor(face, Vector3.BACK, str(s["axis"]["y"]["motor"]), I18n.f("Y motor {value}", {"value": "%d" % ((i + 1))})))
 		static_parts.append(_plate_xy(Vector3(mx, ch_y, -hz - 0.002), 0.06, 0.08, 0.004, "Y motor plate"))
 		if str(y_dr["kind"]) == "screw":
 			_screw_set(static_parts, face + Vector3(0, 0, 0.004), Vector3.BACK, d - 0.03, y_dr, mi_y, "Y screw")
@@ -821,7 +821,7 @@ static func _layout_router(s: Dictionary) -> Dictionary:
 				sx = 1.0
 			var bx: float = sx * (hx - pw * 0.5 + pw * 0.5 + 0.012)
 			var by := FOOT + ph - 0.03
-			loops.append(_loop("Y belt %d" % (i + 1), mi_y, 1.0, bw, Vector3(sx, 0, 0), [
+			loops.append(_loop(I18n.f("Y belt {value}", {"value": "%d" % ((i + 1))}), mi_y, 1.0, bw, Vector3(sx, 0, 0), [
 				_node("", Vector3(bx, by, -hz + 0.03), yr, 1.0, "pulley").merged({"face": Vector3(bx, by, -hz + 0.03) - Vector3(sx, 0, 0) * belt_off(bw), "teeth": int(s["axis"]["y"]["pulley_teeth"]), "axis": Vector3(sx, 0, 0)}),
 				_node("YGantry", Vector3(bx, by + yr, 0), 0.0, 0.0, "clamp").merged({"size": Vector3(0.006, 0.006, 0.016)}),
 				_node("", Vector3(bx, by, hz - 0.03), IDLER_R, 1.0, "idler").merged({"post_from": Vector3(bx - sx * 0.012, by, hz - 0.03), "axis": Vector3(sx, 0, 0), "bolt_down": 0.0}),

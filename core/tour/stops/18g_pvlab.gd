@@ -7,6 +7,7 @@ extends TourStop
 
 func _init() -> void:
 	id = "pvlab"
+	added = "2026-10-27"
 	title = "Solar designer"
 	chapter = "Build"
 	summary = "Build an exact twin of your real solar panels — cells, size in mm, frame, backsheet, junction box, leads and connector — then rack them (2x4s, Unistrut, aluminium rail or a tracker), wire the strings and watch the amps, volts and watts, shade included."
@@ -51,6 +52,7 @@ func run(ctx: TourContext) -> void:
 	ui.call("set_shade_test", "edge")
 	ctx.caption("A shadow along the front row's edge: the half-cut halves keep working", 2.5)
 	await ctx.wait(2.0)
+	await ctx.sweep_presets(["unistrut_ground", "roof_flush_rail", "ballast_flat", "pole_100", "backyard_2x4"], func(pid: String) -> void: ui.call("load_builtin", pid))
 	await ctx.hero()
 	ui.call("set_shade_test", "none")
 	ui.call("load_builtin", "tracker_1p")

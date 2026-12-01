@@ -330,7 +330,7 @@ func _finish() -> void:
 		_busy = false
 		_job = {}
 		imagery_failed.emit(
-			"zoom %d not covered here (placeholder tiles)" % bad_z, bad_tag)
+			I18n.f("zoom {bad_z} not covered here (placeholder tiles)", {"bad_z": "%d" % bad_z}), bad_tag)
 		_start_next()
 		return
 

@@ -614,7 +614,7 @@ func _on_lmb_pressed() -> void:
 				_finish_polygon()
 			else:
 				_poly_points.append(world)
-				_set_status("Polygon: %s — Enter/RMB to lock" % UiText.count(_poly_points.size(), "point"))
+				_set_status(I18n.f("Polygon: {poly_points} — Enter/RMB to lock", {"poly_points": UiText.count(_poly_points.size(), "point")}))
 
 
 func _on_lmb_released() -> void:
@@ -667,7 +667,7 @@ func _lock_selection(poly: PackedVector2Array) -> void:
 		if bool(_loader.call("pond_command", _selection_poly, _pond_depth, "Sculpted Pond",
 				0.85, true)):
 			_set_status(
-				"Basin carved %.1f m — switch to Rain to fill · Esc clears" % _pond_depth)
+				I18n.f("Basin carved {pond_depth} m — switch to Rain to fill · Esc clears", {"pond_depth": "%.1f" % _pond_depth}))
 			_invalidate_contours()
 			_loader.call("update_sculpt_selection_highlight", _selection_poly)
 			_refresh_basin_preview()
@@ -683,8 +683,7 @@ func _lock_selection(poly: PackedVector2Array) -> void:
 		_refresh_basin_preview()
 		if bool(_basin_cache.get("valid", false)):
 			_set_status(
-				"Basin locked — hold %s to modulate · Esc clears" % (
-					"Rain" if _tool == Tool.RAIN else "Drain"))
+				I18n.f("Basin locked — hold {rain} to modulate · Esc clears", {"rain": ( "Rain" if _tool == Tool.RAIN else "Drain")}))
 		else:
 			var msg := "No closed basin"
 			if _loader.has_method("basin_failure_message"):
@@ -692,7 +691,7 @@ func _lock_selection(poly: PackedVector2Array) -> void:
 			_set_status(msg)
 	else:
 		_loader.call("update_sculpt_selection_highlight", _selection_poly)
-		_set_status("Selection locked (%.0f m²) — Esc clears · switch to Rain to fill" % area)
+		_set_status(I18n.f("Selection locked ({area} m²) — Esc clears · switch to Rain to fill", {"area": "%.0f" % area}))
 	_update_param_rows()
 	_update_undo_button()
 	_update_crosshair_prompt()
@@ -758,7 +757,7 @@ func _gesture_click(world: Vector2) -> void:
 		_gesture_a = world
 		_gesture_has_a = true
 		if _tool == Tool.RAMP:
-			_set_status("Ramp: click the far end (width %.0f m)" % _radius_m)
+			_set_status(I18n.f("Ramp: click the far end (width {radius_m} m)", {"radius_m": "%.0f" % _radius_m}))
 		else:
 			_set_status("Measure: click the second point")
 		return
@@ -768,7 +767,7 @@ func _gesture_click(world: Vector2) -> void:
 		if _loader != null:
 			_loader.call("ramp_command", Vector3(a.x, 0.0, a.y),
 				Vector3(world.x, 0.0, world.y), _radius_m)
-			_set_status("Ramp graded — %s" % _volume_summary())
+			_set_status(I18n.f("Ramp graded — {volume_summary}", {"volume_summary": _volume_summary()}))
 			_invalidate_contours()
 			_update_undo_button()
 	else:
@@ -779,15 +778,14 @@ func _gesture_click(world: Vector2) -> void:
 			yb = float(_loader.call("ground_height_at", world.x, world.y))
 		var horiz := a.distance_to(world)
 		var slope_pct := 0.0 if horiz < 0.01 else (yb - ya) / horiz * 100.0
-		_set_status("Distance %.1f m · Δelev %.2f m · slope %.1f%%" % [horiz, yb - ya, slope_pct])
+		_set_status(I18n.f("Distance {horiz} m · Δelev {ya} m · slope {slope_pct}%", {"horiz": "%.1f" % horiz, "ya": "%.2f" % (yb - ya), "slope_pct": "%.1f" % slope_pct}))
 
 
 func _volume_summary() -> String:
 	if _loader == null or not _loader.has_method("edit_volume_estimate"):
 		return ""
 	var v: Dictionary = _loader.call("edit_volume_estimate")
-	return "cut %.0f m³ · fill %.0f m³" % [
-		float(v.get("cut_m3", 0.0)), float(v.get("fill_m3", 0.0))]
+	return I18n.f("cut {cut_m3} m³ · fill {fill_m3} m³", {"cut_m3": "%.0f" % (float(v.get("cut_m3", 0.0))), "fill_m3": "%.0f" % (float(v.get("fill_m3", 0.0)))})
 
 
 func _brush_op_name() -> String:
@@ -808,7 +806,7 @@ func _apply_area_op() -> void:
 	var target := float(_loader.call("ground_height_at", c.x, c.y))
 	var feather := lerpf(24.0, 2.0, _hardness)
 	_loader.call("level_region_command", _selection_poly, target, feather)
-	_set_status("Leveled the pad to the centre height · %s · Undo reverts" % _volume_summary())
+	_set_status(I18n.f("Leveled the pad to the centre height · {volume_summary} · Undo reverts", {"volume_summary": _volume_summary()}))
 	_invalidate_contours()
 	_update_undo_button()
 
@@ -899,8 +897,7 @@ func _on_flood_pits() -> void:
 	_push_sculpt_undo_if_possible()
 	var n := int(_loader.call("fill_selection_depressions", _selection_poly))
 	if n > 0:
-		_set_status("Flooded %d pit%s to natural spill level" % [
-			n, "" if n == 1 else "s"])
+		_set_status(I18n.f("Flooded {value} pit{value_2} to natural spill level", {"value": "%d" % n, "value_2": "" if n == 1 else "s"}))
 	else:
 		_set_status("No closed depressions here — carve a basin first (Pond)")
 
@@ -928,10 +925,7 @@ func _end_water_modulate() -> void:
 	_refresh_basin_preview()
 	_update_undo_button()
 	if bool(_basin_cache.get("valid", false)):
-		_set_status("Water at %.2f m · %.0f L (%.0f%%) · hold again to scrub" % [
-			float(_basin_cache.get("level_m", 0.0)),
-			float(_basin_cache.get("stock_l", 0.0)),
-			float(_basin_cache.get("fill_frac", 0.0)) * 100.0])
+		_set_status(I18n.f("Water at {level_m} m · {stock_l} L ({fill_frac}%) · hold again to scrub", {"level_m": "%.2f" % (float(_basin_cache.get("level_m", 0.0))), "stock_l": "%.0f" % (float(_basin_cache.get("stock_l", 0.0))), "fill_frac": "%.0f" % (float(_basin_cache.get("fill_frac", 0.0)) * 100.0)}))
 	_update_basin_label()
 
 
@@ -1233,17 +1227,15 @@ func _on_tool_pressed(t: Tool) -> void:
 		Tool.POND:
 			if not keep_sel:
 				_on_shape_pressed(ShapeMode.LASSO)
-			_set_status("Pond: lasso outline — releasing digs %.1f m (use Rain to fill)" % _pond_depth)
+			_set_status(I18n.f("Pond: lasso outline — releasing digs {pond_depth} m (use Rain to fill)", {"pond_depth": "%.1f" % _pond_depth}))
 		Tool.RAIN, Tool.DRAIN:
 			if _shape_mode == ShapeMode.BRUSH:
 				_on_shape_pressed(ShapeMode.CIRCLE)
 			if keep_sel:
 				_refresh_basin_preview()
-				_set_status("Hold LMB over the selection to %s" % (
-					"raise water" if t == Tool.RAIN else "drain water"))
+				_set_status(I18n.f("Hold LMB over the selection to {rain}", {"rain": ( "raise water" if t == Tool.RAIN else "drain water")}))
 			else:
-				_set_status("Draw over a depression, then hold %s" % (
-					"Rain" if t == Tool.RAIN else "Drain"))
+				_set_status(I18n.f("Draw over a depression, then hold {rain}", {"rain": ( "Rain" if t == Tool.RAIN else "Drain")}))
 		Tool.FLATTEN:
 			_on_shape_pressed(ShapeMode.RECT)
 			_set_status("Level: drag a rectangle over the site — releasing grades it flat")

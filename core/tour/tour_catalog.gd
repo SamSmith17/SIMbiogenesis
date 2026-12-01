@@ -54,9 +54,11 @@ static func all_stops() -> Array:
 
 ## Filter: `ids` (empty = all), `chapters` (empty = all), `world` (empty =
 ## any), optional stops only with `include_optional` or when named in `ids`.
+## A non-empty `since` (YYYY-MM-DD) keeps only stops whose added / updated date is on or after it
+## (a stop with no date never counts as new; naming it in `ids` still selects it).
 ## Order is the file order, chapters grouped as the files already are.
 static func select(stops: Array, ids: PackedStringArray, chapters: PackedStringArray,
-		world: String, include_optional: bool) -> Array:
+		world: String, include_optional: bool, since: String = "") -> Array:
 	var out: Array = []
 	var want_ids := {}
 	for i in ids:
@@ -75,8 +77,16 @@ static func select(stops: Array, ids: PackedStringArray, chapters: PackedStringA
 			continue
 		if s.optional and not include_optional and not named:
 			continue
+		if not since.is_empty() and not named and s.updated_or_added() < since:
+			continue
 		out.append(s)
 	return out
+
+
+## `since` for "the last N days" as of `today` (YYYY-MM-DD).
+static func since_days(today: String, days: int) -> String:
+	var t := Time.get_unix_time_from_datetime_string(today + "T00:00:00")
+	return Time.get_date_string_from_unix_time(int(t) - days * 86400)
 
 
 ## The worlds a selection needs, in first-use order.

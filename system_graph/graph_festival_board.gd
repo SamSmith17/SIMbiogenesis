@@ -220,8 +220,7 @@ func refresh() -> void:
 		return
 	_sig = sig
 	var t := GraphSystemBoard.totals(all)
-	var shown := "%s · %d need attention" % [UiText.count(int(t["systems"]), "system"),
-		int(t["crit"]) + int(t["warn"])]
+	var shown := I18n.f("{systems} · {warn} need attention", {"systems": UiText.count(int(t["systems"]), "system"), "warn": "%d" % (int(t["crit"]) + int(t["warn"]))})
 	if int(t["people"]) > 0:
 		shown += " · " + UiText.count(int(t["people"]), "person", "people")
 	_count_lbl.text = shown
@@ -338,8 +337,7 @@ func _cell(text: String, w: float, col: Color, fs: int, right: bool = false) -> 
 func _tooltip(r: Dictionary) -> String:
 	var lines := PackedStringArray([str(r["name"])])
 	if float(r["cap_kwh"]) > 0.0:
-		lines.append("Battery %.1f / %.1f kWh · solar %.2f kW · load %.2f kW" % [
-			float(r["kwh"]), float(r["cap_kwh"]), float(r["pv_kw"]), float(r["load_kw"])])
+		lines.append(I18n.f("Battery {kwh} / {cap_kwh} kWh · solar {pv_kw} kW · load {load_kw} kW", {"kwh": "%.1f" % float(r["kwh"]), "cap_kwh": "%.1f" % float(r["cap_kwh"]), "pv_kw": "%.2f" % float(r["pv_kw"]), "load_kw": "%.2f" % float(r["load_kw"])}))
 	if not bool(r["ac"]):
 		lines.append("Its loads are switched off: the battery is empty.")
 	for s: Dictionary in (r["stores"] as Array):

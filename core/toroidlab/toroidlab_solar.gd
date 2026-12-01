@@ -83,19 +83,16 @@ static func build(s: Dictionary, frame: Dictionary) -> Dictionary:
 	var bay_chord := 2.0 * r_min * sin(PI / n)
 	var need := per_bay * W + (per_bay - 1) * SLOT_GAP_M
 	if need > bay_chord + 1e-4:
-		warns.append("The panels (%.0f mm across) are wider than the bay at their narrow end (%.0f mm between rib centres) — they overlap the next bay." % [
-			need * 1000.0, bay_chord * 1000.0])
+		warns.append(I18n.f("The panels ({need} mm across) are wider than the bay at their narrow end ({bay_chord} mm between rib centres) — they overlap the next bay.", {"need": "%.0f" % (need * 1000.0), "bay_chord": "%.0f" % (bay_chord * 1000.0)}))
 	elif need < bay_chord - od * 2.0 and per_bay == 1:
-		warns.append("Each panel spans %.0f of the %.0f mm between ribs at its narrow end — it needs a cross bar under its edges." % [
-			need * 1000.0, bay_chord * 1000.0])
+		warns.append(I18n.f("Each panel spans {need} of the {bay_chord} mm between ribs at its narrow end — it needs a cross bar under its edges.", {"need": "%.0f" % (need * 1000.0), "bay_chord": "%.0f" % (bay_chord * 1000.0)}))
 	var arc := 2.0 * half
 	if flexible and arc > float(pm["max_arc_deg"]):
-		warns.append("%s bends through %.0f° of arc — more than the ~%.0f° a flexible module is rated for." % [
-			str(pm["label"]), arc, float(pm["max_arc_deg"])])
+		warns.append(I18n.f("{label} bends through {arc}° of arc — more than the ~{max_arc_deg}° a flexible module is rated for.", {"label": str(pm["label"]), "arc": "%.0f" % arc, "max_arc_deg": "%.0f" % float(pm["max_arc_deg"])}))
 	if not flexible:
 		var sag := rho * (1.0 - cos(deg_to_rad(half)))
 		if sag > 0.015:
-			warns.append("A rigid panel cannot follow the crown: its middle stands %.0f mm off the ribs." % (sag * 1000.0))
+			warns.append(I18n.f("A rigid panel cannot follow the crown: its middle stands {sag} mm off the ribs.", {"sag": "%.0f" % ((sag * 1000.0))}))
 	# --- electrical -------------------------------------------------------------
 	var series := int(so["series"])
 	var parallel := int(so["parallel"])
@@ -104,7 +101,7 @@ static func build(s: Dictionary, frame: Dictionary) -> Dictionary:
 	if parallel > 0 and series <= 0:
 		series = int(ceil(float(count) / parallel))
 	if series > 0 and parallel > 0 and series * parallel != count and count > 0:
-		warns.append("%dS × %dP is %d panels, but %d are placed." % [series, parallel, series * parallel, count])
+		warns.append(I18n.f("{series}S × {parallel}P is {parallel_2} panels, but {value} are placed.", {"series": "%d" % series, "parallel": "%d" % parallel, "parallel_2": "%d" % (series * parallel), "value": "%d" % count}))
 	out["series"] = series
 	out["parallel"] = parallel
 	var avg := nsum.normalized() if nsum.length() > 1e-6 else Vector3.UP

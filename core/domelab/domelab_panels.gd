@@ -187,7 +187,7 @@ static func build(geo: Dictionary, edges: Array, fidx: Dictionary, spec: Diction
 			f.reverse()
 		var inner := _inset(poly, gap * 0.5)
 		if inner.is_empty():
-			warnings.append("face %d is too small for a %s gap" % [fi, DomeLabSpec.fmt_len(gap)])
+			warnings.append(I18n.f("face {fi} is too small for a {gap} gap", {"fi": "%d" % fi, "gap": DomeLabSpec.fmt_len(gap)}))
 			continue
 		var folds: Array = []
 		var bends: Array = []
@@ -226,7 +226,7 @@ static func build(geo: Dictionary, edges: Array, fidx: Dictionary, spec: Diction
 					for k in m:
 						folds[k] = [fl_line[k], fl_line[(k + 1) % m], bends[k]]
 			else:
-				warnings.append("face %d is too small for its bends" % fi)
+				warnings.append(I18n.f("face {fi} is too small for its bends", {"fi": "%d" % fi}))
 				ring_pts = _with_flanges(inner, flange, t_mm)
 			for k in m:
 				var mn := _outward(poly, k)
@@ -257,7 +257,7 @@ static func build(geo: Dictionary, edges: Array, fidx: Dictionary, spec: Diction
 		if oculus_on and (zones.is_empty() or zones.has(zone)):
 			oculus = rounded_inset(poly, float(face["oculus_mm"]), float(face["oculus_round"]), 0.0)
 			if oculus.is_empty():
-				warnings.append("face %d is too small for a %s opening offset" % [fi, DomeLabSpec.fmt_len(float(face["oculus_mm"]))])
+				warnings.append(I18n.f("face {fi} is too small for a {oculus_mm} opening offset", {"fi": "%d" % fi, "oculus_mm": DomeLabSpec.fmt_len(float(face["oculus_mm"]))}))
 			else:
 				holes.append(FlatpackProfile.make_ring(oculus))
 				if str(face["glazing"]) != "none":
@@ -351,9 +351,7 @@ static func build(geo: Dictionary, edges: Array, fidx: Dictionary, spec: Diction
 			var p := _panel({"panels": panels}, str(pid))
 			if not p.is_empty():
 				var bb: Rect2 = p["bbox"]
-				warnings.append("%s (%s × %s) does not fit a %s × %s sheet" % [str(p["label"]),
-					DomeLabSpec.fmt_len(bb.size.x), DomeLabSpec.fmt_len(bb.size.y),
-					DomeLabSpec.fmt_len(sw), DomeLabSpec.fmt_len(sh)])
+				warnings.append(I18n.f("{label} ({bb} × {y}) does not fit a {sw} × {sh} sheet", {"label": str(p["label"]), "bb": DomeLabSpec.fmt_len(bb.size.x), "y": DomeLabSpec.fmt_len(bb.size.y), "sw": DomeLabSpec.fmt_len(sw), "sh": DomeLabSpec.fmt_len(sh)}))
 	# Expand the rows into one placement per part, in FlatpackNesting's
 	# {x, y, rot} form so the sheet geometry helpers read them unchanged.
 	var out_sheets: Array = []

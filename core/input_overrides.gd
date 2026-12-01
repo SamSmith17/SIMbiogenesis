@@ -61,7 +61,7 @@ static func encode(ev: InputEvent) -> String:
 		var b := int((ev as InputEventMouseButton).button_index)
 		if b < MOUSE_MIN_BUTTON:
 			return ""
-		return "mouse %d" % b
+		return I18n.f("mouse {b}", {"b": "%d" % b})
 	return ""
 
 

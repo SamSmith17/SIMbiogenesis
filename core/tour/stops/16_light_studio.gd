@@ -3,6 +3,7 @@ extends TourStop
 
 func _init() -> void:
 	id = "light_studio"
+	added = "2026-10-16"
 	title = "Light Studio"
 	chapter = "Build"
 	summary = "Place lamps, spots, string lights, neon and moving heads; animate them."

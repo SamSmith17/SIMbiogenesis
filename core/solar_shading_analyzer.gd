@@ -131,7 +131,7 @@ func _process(_delta: float) -> void:
 				_hits.append(0)
 			
 		var pct = float(_test_points.size()) / float(_grid_size * _grid_size) * 0.1 # First 10% is ground finding
-		progress_updated.emit(pct, "Finding terrain: %d%%" % int(pct * 100))
+		progress_updated.emit(pct, I18n.f("Finding terrain: {pct}%", {"pct": "%d" % int(pct * 100)}))
 		return
 
 	# Raycasting phase
@@ -155,7 +155,7 @@ func _process(_delta: float) -> void:
 	_current_point_idx = end_idx
 	
 	var pct = 0.1 + (float(_current_point_idx) / float(_test_points.size())) * 0.9
-	progress_updated.emit(pct, "Analyzing shading: %d%%" % int(pct * 100))
+	progress_updated.emit(pct, I18n.f("Analyzing shading: {pct}%", {"pct": "%d" % int(pct * 100)}))
 	
 	if _current_point_idx >= _test_points.size():
 		_finish_analysis()

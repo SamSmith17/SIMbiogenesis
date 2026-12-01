@@ -700,7 +700,7 @@ func _on_pool_completed(result: int, response_code: int,
 		var n := int(retries.get(batch, 0)) + 1
 		retries[batch] = n
 		if n > MAX_RETRIES:
-			_fail("Open-Meteo %s after %d retries" % [_http_what(result, response_code), MAX_RETRIES])
+			_fail(I18n.f("Open-Meteo {response_code} after {max_retries} retries", {"response_code": _http_what(result, response_code), "max_retries": "%d" % MAX_RETRIES}))
 			return
 		var delay := _jittered(retry_delay_s(n, headers))
 		if response_code == 429 and _is_openmeteo_minutely_limit(body_text):
@@ -753,7 +753,7 @@ func _finish_open_meteo() -> void:
 			return
 		grid.append_array(part as PackedFloat32Array)
 	if grid.size() != cols * rows:
-		_fail("grid size mismatch (%d != %d)" % [grid.size(), cols * rows])
+		_fail(I18n.f("grid size mismatch ({grid} != {rows})", {"grid": "%d" % grid.size(), "rows": "%d" % (cols * rows)}))
 		return
 	if not grid_is_usable(grid, cols, rows):
 		_fail("elevation grid has no usable relief")
@@ -931,9 +931,9 @@ func _on_terrarium_completed(result: int, response_code: int,
 		var n := int(_job.get("retries", 0)) + 1
 		_job["retries"] = n
 		if permanent or n > MAX_RETRIES:
-			if _advance_ladder("terrarium tile %d/%d %s" % [tile_i + 1, tiles.size(), what], permanent):
+			if _advance_ladder(I18n.f("terrarium tile {tile_i}/{tiles} {what}", {"tile_i": "%d" % (tile_i + 1), "tiles": "%d" % tiles.size(), "what": what}), permanent):
 				return
-			_fail("terrarium %s" % what)
+			_fail(I18n.f("terrarium {what}", {"what": what}))
 			return
 		var delay := _jittered(retry_delay_s(n, headers))
 		push_warning("ElevationService: terrarium tile %d/%d %s — retry %d in %.0f s" % [
@@ -1023,7 +1023,7 @@ func _request_opentopo(lat: float, lon: float, half_extent_m: float,
 	_opentopo_http.timeout = 600.0 if dem_name == "USGS1m" else 180.0
 	print("ElevationService: OpenTopography %s fetch (%.0f km square%s) …" % [
 		dem_name, half_extent_m * 2.0 / 1000.0,
-		"" if tiles.size() == 1 else ", %d tiles" % tiles.size()])
+		"" if tiles.size() == 1 else I18n.f(", {tiles} tiles", {"tiles": "%d" % tiles.size()})])
 	_fire_opentopo_tile()
 
 
@@ -1143,7 +1143,7 @@ func _on_opentopo_completed(result: int, response_code: int,
 	var body_text := body.get_string_from_utf8()
 	if result == HTTPRequest.RESULT_TIMEOUT:
 		# Too slow at this size: a coarser product is the cure, not a 2nd wait.
-		if _advance_ladder("timed out after %.0f s" % _opentopo_http.timeout):
+		if _advance_ladder(I18n.f("timed out after {timeout} s", {"timeout": "%.0f" % _opentopo_http.timeout})):
 			return
 		_fail("OpenTopography timed out")
 		return
@@ -1152,9 +1152,9 @@ func _on_opentopo_completed(result: int, response_code: int,
 		_job["retries"] = n
 		var what := _http_what(result, response_code)
 		if n > MAX_RETRIES:
-			if _advance_ladder("%s after %d retries" % [what, MAX_RETRIES]):
+			if _advance_ladder(I18n.f("{what} after {max_retries} retries", {"what": what, "max_retries": "%d" % MAX_RETRIES})):
 				return
-			_fail("OpenTopography %s after %d retries" % [what, MAX_RETRIES])
+			_fail(I18n.f("OpenTopography {what} after {max_retries} retries", {"what": what, "max_retries": "%d" % MAX_RETRIES}))
 			return
 		var delay := _jittered(retry_delay_s(n, headers))
 		push_warning("ElevationService: OpenTopography %s %s — retry %d in %.0f s" % [
@@ -1176,9 +1176,9 @@ func _on_opentopo_completed(result: int, response_code: int,
 	var parsed := parse_aaigrid(body_text)
 	body_text = ""
 	if parsed.is_empty():
-		if _advance_ladder("AAIGrid parse failed (%d bytes)" % body.size(), true):
+		if _advance_ladder(I18n.f("AAIGrid parse failed ({body} bytes)", {"body": "%d" % body.size()}), true):
 			return
-		_fail("opentopo parse failed (%d bytes)" % body.size())
+		_fail(I18n.f("opentopo parse failed ({body} bytes)", {"body": "%d" % body.size()}))
 		return
 	var grid := PackedFloat32Array()
 	if tiles.size() == 1:
@@ -1205,7 +1205,7 @@ func _on_opentopo_completed(result: int, response_code: int,
 		var out: PackedFloat32Array = _job["out"]
 		if aaigrid_is_projected(parsed) \
 				or sample_tile_into(out, target_n, bbox, parsed, (tiles[tile_i] as Dictionary)["own"]) <= 0:
-			if _advance_ladder("tile %d/%d could not be georeferenced" % [tile_i + 1, tiles.size()], true):
+			if _advance_ladder(I18n.f("tile {tile_i}/{tiles} could not be georeferenced", {"tile_i": "%d" % (tile_i + 1), "tiles": "%d" % tiles.size()}), true):
 				return
 			_fail("tiled DEM could not be georeferenced")
 			return
@@ -1290,7 +1290,7 @@ static func _jittered(delay: float) -> float:
 
 static func _http_what(result: int, response_code: int) -> String:
 	if result != HTTPRequest.RESULT_SUCCESS:
-		return "network error (result %d)" % result
+		return I18n.f("network error (result {result})", {"result": "%d" % result})
 	return "HTTP %d" % response_code
 
 

@@ -18,20 +18,18 @@ extends VBoxContainer
 ##   _design_list.get_selected_items()
 ##
 ## Pictures: `set_thumbnailer(func(i) -> {key, build})`. `key` names the
-## design (its spec key); `build` returns a fresh Node3D of it. Each is drawn
-## once in a small viewport of the gallery's own, one a frame at most, and
-## kept in memory and under user://thumb_cache/<id>/. No thumbnailer (or a
-## headless run) = text rows.
+## design (its spec key); `build` returns a fresh Node3D of it. The shared
+## ThumbRenderer draws each once, one a frame at most, and keeps it in memory
+## and under user://thumb_cache/v1/<id>/ (the library's own renderer, so a
+## design's picture is the same everywhere). No thumbnailer (or a headless
+## run) = text rows.
 
 signal item_selected(index: int)
 signal item_activated(index: int)
 
-const THUMB_PX := Vector2i(192, 132)
 const THUMB_SHOWN := Vector2(64, 44)
 const ROW_H := 52.0
 const ROW_H_TEXT := 30.0
-const CACHE_DIR := "user://thumb_cache"
-const CACHE_VERSION := 1
 const MINE_PREFIX := "★ "
 
 var id := "designs"
@@ -44,13 +42,8 @@ var _selected := -1
 var _thumb_fn := Callable()
 var _mine_caption := false
 
-var _vp: SubViewport = null
-var _holder: Node3D = null
-var _cam: Camera3D = null
 var _queue: Array = []
-var _job: Dictionary = {}
-
-static var _mem: Dictionary = {}
+var _thumbs: ThumbRenderer = null
 
 
 static func make(gallery_id: String) -> DesignGallery:
@@ -71,12 +64,14 @@ func set_thumbnailer(fn: Callable) -> void:
 
 func clear() -> void:
 	for c in get_children():
-		if c == _vp:
+		if c == _thumbs:
 			continue
 		remove_child(c)
 		c.queue_free()
 	_rows.clear()
 	_queue.clear()
+	if _thumbs != null:
+		_thumbs.clear_queue()
 	_selected = -1
 	_mine_caption = false
 
@@ -270,7 +265,7 @@ func has_thumbnail(i: int) -> bool:
 
 
 func thumbnails_pending() -> int:
-	return _queue.size() + (0 if _job.is_empty() else 1)
+	return _queue.size() + (0 if _thumbs == null else _thumbs.pending())
 
 
 func _on_row_pressed(i: int) -> void:
@@ -286,6 +281,7 @@ func _mark() -> void:
 
 # --- thumbnails -------------------------------------------------------------
 
+## Hand every queued row to the shared renderer (it draws one a frame).
 func _process(_delta: float) -> void:
 	if not is_visible_in_tree():
 		return
@@ -293,22 +289,9 @@ func _process(_delta: float) -> void:
 		_queue.clear()
 		set_process(false)
 		return
-	if not _job.is_empty():
-		_job["wait"] = int(_job["wait"]) - 1
-		if int(_job["wait"]) > 0:
-			return
-		var img := _vp.get_texture().get_image()
-		var key := str(_job["key"])
-		if img != null and not img.is_empty():
-			_mem[key] = ImageTexture.create_from_image(img)
-			DirAccess.make_dir_recursive_absolute(_cache_dir())
-			img.save_png(_cache_path(key))
-			_show(int(_job["row"]), key)
-		for c in _holder.get_children():
-			_holder.remove_child(c)
-			c.queue_free()
-		_job = {}
-		return
+	if _thumbs == null:
+		_thumbs = ThumbRenderer.make(id)
+		add_child(_thumbs)
 	while not _queue.is_empty():
 		var i := int(_queue.pop_front())
 		if i >= _rows.size():
@@ -316,102 +299,13 @@ func _process(_delta: float) -> void:
 		var info: Variant = _thumb_fn.call(i)
 		if not (info is Dictionary) or (info as Dictionary).is_empty():
 			continue
-		var key := "%s/%s" % [id, str((info as Dictionary).get("key", "")).md5_text()]
-		(_rows[i] as Dictionary)["key"] = key
-		if _mem.has(key):
-			_show(i, key)
+		var tr := (_rows[i] as Dictionary)["thumb"] as TextureRect
+		if tr == null:
 			continue
-		var path := _cache_path(key)
-		if FileAccess.file_exists(path):
-			var img := Image.load_from_file(path)
-			if img != null and not img.is_empty():
-				_mem[key] = ImageTexture.create_from_image(img)
-				_show(i, key)
-				continue
-		var build: Callable = (info as Dictionary).get("build", Callable())
-		if not build.is_valid():
-			continue
-		var node: Variant = build.call()
-		if not (node is Node3D):
-			continue
-		_ensure_studio()
-		_holder.add_child(node as Node3D)
-		if not _aim(node as Node3D):
-			_holder.remove_child(node as Node3D)
-			(node as Node3D).queue_free()
-			continue
-		_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
-		_job = {"key": key, "row": i, "wait": 3}
-		return
+		(_rows[i] as Dictionary)["key"] = str((info as Dictionary).get("key", ""))
+		_thumbs.request(str((info as Dictionary).get("key", "")),
+			(info as Dictionary).get("build", Callable()), tr)
 	set_process(false)
-
-
-func _show(i: int, key: String) -> void:
-	if i < 0 or i >= _rows.size():
-		return
-	var r: Dictionary = _rows[i]
-	var tr := r["thumb"] as TextureRect
-	if tr != null and str(r["key"]) == key and _mem.has(key):
-		tr.texture = _mem[key]
-
-
-func _cache_dir() -> String:
-	return "%s/v%d/%s" % [CACHE_DIR, CACHE_VERSION, id]
-
-
-func _cache_path(key: String) -> String:
-	return "%s/v%d/%s.png" % [CACHE_DIR, CACHE_VERSION, key]
-
-
-func _ensure_studio() -> void:
-	if _vp != null:
-		return
-	_vp = SubViewport.new()
-	_vp.name = "ThumbStudio"
-	_vp.size = THUMB_PX
-	_vp.own_world_3d = true
-	_vp.transparent_bg = true
-	_vp.msaa_3d = Viewport.MSAA_4X
-	_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
-	add_child(_vp)
-	var we := WorldEnvironment.new()
-	var e := Environment.new()
-	e.background_mode = Environment.BG_COLOR
-	e.background_color = Color(0, 0, 0, 0)
-	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	e.ambient_light_color = Color(0.85, 0.88, 0.95)
-	e.ambient_light_energy = 0.75
-	e.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	we.environment = e
-	_vp.add_child(we)
-	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-42, 150, 0)
-	sun.light_energy = 1.4
-	_vp.add_child(sun)
-	_holder = Node3D.new()
-	_vp.add_child(_holder)
-	_cam = Camera3D.new()
-	_cam.fov = 24.0
-	_vp.add_child(_cam)
-
-
-## Three-quarter view of the whole model. False when it draws nothing.
-func _aim(node: Node3D) -> bool:
-	var bb := model_aabb(node)
-	if bb.size.length() <= 0.0001:
-		return false
-	var r := bb.size.length() * 0.5
-	var half_v := deg_to_rad(_cam.fov) * 0.5
-	var half_h := atan(tan(half_v) * float(THUMB_PX.x) / float(THUMB_PX.y))
-	var dist := r / sin(minf(half_v, half_h)) * 0.9
-	var tgt := bb.get_center()
-	var yaw := deg_to_rad(35.0)
-	var pitch := deg_to_rad(18.0)
-	var dir := Vector3(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch))
-	_cam.look_at_from_position(tgt + dir * dist, tgt, Vector3.UP)
-	_cam.near = maxf(dist * 0.01, 0.005)
-	_cam.far = dist * 3.0 + 50.0
-	return true
 
 
 ## A model's bounds from LOCAL transforms (it may not be in a tree yet).

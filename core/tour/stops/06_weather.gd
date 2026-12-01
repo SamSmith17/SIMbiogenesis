@@ -3,6 +3,8 @@ extends TourStop
 
 func _init() -> void:
 	id = "weather"
+	added = "2026-10-16"
+	keep_ui = PackedStringArray(["hud"])
 	title = "Weather and extreme events"
 	chapter = "World"
 	summary = "Archived and forecast weather drive the sky; smoke, dust and heat can be simulated."

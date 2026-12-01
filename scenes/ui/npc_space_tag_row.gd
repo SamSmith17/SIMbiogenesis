@@ -705,7 +705,7 @@ func _populate_assigned(rec: Dictionary) -> void:
 		# Assigned to someone no longer on the roster. Shown honestly — the
 		# sim already treats a stale assignment as open, so this is a label,
 		# not a lock.
-		_assigned.add_item("%s (gone)" % NpcAgent.name_for(cur))
+		_assigned.add_item(I18n.f("{cur} (gone)", {"cur": NpcAgent.name_for(cur)}))
 		_assigned.set_item_metadata(_assigned.item_count - 1, cur)
 		_assigned.select(_assigned.item_count - 1)
 

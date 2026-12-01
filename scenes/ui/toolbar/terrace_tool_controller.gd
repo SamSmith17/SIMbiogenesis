@@ -149,7 +149,7 @@ func create(poly: PackedVector2Array) -> void:
 		_say(rt.last_error)
 		return
 	if str(_state.get("terrace_build")) == "instant":
-		_say("Cutting terraces… %s" % TerraceField.crop_label(crop))
+		_say(I18n.f("Cutting terraces… {crop}", {"crop": TerraceField.crop_label(crop)}))
 	else:
 		_say("Terraces marked out — the camp's crew will dig them, top step first")
 	select(id)
@@ -167,7 +167,7 @@ func select(id: String) -> void:
 			if runtime() != null:
 				runtime().set_selected(""))
 	_dock.call("open_field", rt, id)
-	_say("%s selected — change it on the right · Del deletes · Esc deselects" % str(rt.record(id).get("name", "")))
+	_say(I18n.f("{name} selected — change it on the right · Del deletes · Esc deselects", {"name": str(rt.record(id).get("name", ""))}))
 
 
 func deselect() -> void:
@@ -186,7 +186,7 @@ func delete_selected() -> bool:
 	var nm := str(rt.record(id).get("name", "Terraces"))
 	deselect()
 	rt.delete(id)
-	_say("Deleted %s — the hillside is back (Ctrl+Z undoes)" % nm)
+	_say(I18n.f("Deleted {nm} — the hillside is back (Ctrl+Z undoes)", {"nm": nm}))
 	return true
 
 

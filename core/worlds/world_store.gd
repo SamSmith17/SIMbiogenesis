@@ -121,6 +121,21 @@ static func create(map: Dictionary, name: String = "", storage: String = WorldPa
 	return rec
 
 
+## F-022 D3: the sim detail tier a world a PLAYER makes starts at (old
+## worlds, migrated maps and harness scratch worlds have no key = Full).
+const NEW_WORLD_TIER := "engineer"
+
+
+## create() for a world the player is making (launcher, globe, picker,
+## world panel): stamps NEW_WORLD_TIER on the record.
+static func create_for_player(map: Dictionary, name: String = "",
+		root: String = WorldPaths.WORLDS_DIR) -> Dictionary:
+	var rec := create(map, name, WorldPaths.STORAGE_DIR, root)
+	rec["sim_fidelity"] = NEW_WORLD_TIER
+	save_record(rec, root)
+	return rec
+
+
 static func save_record(rec: Dictionary, root: String = WorldPaths.WORLDS_DIR) -> bool:
 	var id := str(rec.get("id", ""))
 	if id.is_empty():

@@ -364,7 +364,7 @@ static func build_interior(model: GraphModel, cid: String, strings: Array, modul
 					if ps.has(vk):
 						ps[vk] = float(ps[vk]) * float(m)
 				ps["proxy_panels"] = members.duplicate()
-				ps["name"] = "String %d · %s" % [si + 1, UiText.count(m, "panel")]
+				ps["name"] = I18n.f("String {si} · {m}", {"si": "%d" % (si + 1), "m": UiText.count(m, "panel")})
 			elif name_fn.is_valid():
 				ps["name"] = str(name_fn.call(si, k, first_idx))
 			else:

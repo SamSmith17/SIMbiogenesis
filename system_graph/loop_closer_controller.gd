@@ -77,11 +77,11 @@ func close_loop_for_kind(kind: String, scope: String = "", from_item: String = "
 		if str(od["kind"]) != k:
 			continue
 		if (row["plans"] as Array).is_empty():
-			_toast("Nothing in the library closes the %s loop yet." % _nm(k), ToastUI.Level.WARN)
+			_toast(I18n.f("Nothing in the library closes the {k} loop yet.", {"k": _nm(k)}), ToastUI.Level.WARN)
 			return false
 		show_plans(scope, od, row["plans"], _first_shown(scope, od, row["plans"]))
 		return true
-	_toast("The %s loop is closed here: nothing is left over or brought in." % _nm(k))
+	_toast(I18n.f("The {k} loop is closed here: nothing is left over or brought in.", {"k": _nm(k)}))
 	return false
 
 
@@ -191,7 +191,7 @@ func accept() -> Array:
 		bits.append(UiText.count(gaps, "gap node"))
 	if ids.size() > machines + gaps:
 		bits.append(UiText.count(ids.size() - machines - gaps, "tank"))
-	var text := "Added %s to close the %s loop." % [GapBrief._and(bits), _nm(str(_open.get("kind", "")))]
+	var text := I18n.f("Added {bits} to close the {kind} loop.", {"bits": GapBrief._and(bits), "kind": _nm(str(_open.get("kind", "")))})
 	if gaps > 0:
 		text += " Run the clock: each gap node measures what its machine must do."
 	clear()
@@ -240,7 +240,7 @@ func test_week() -> void:
 	var copy := GraphModel.new()
 	copy.deserialize(m.serialize())
 	ChainWiring.apply(copy, _scope, {"items": _sugg["items"], "conns": _sugg["conns"]})
-	var name := "Close the %s loop" % _nm(str(_open.get("kind", "")))
+	var name := I18n.f("Close the {kind} loop", {"kind": _nm(str(_open.get("kind", "")))})
 	var store := ExperimentStore.load_from(path)
 	var fid := store.find_by_name(name)
 	if fid.is_empty():
@@ -518,7 +518,7 @@ func replace_with_gap(comp_id: String) -> String:
 	view.set("_history_suppress", true)
 	m.add_item({"id": gid, "type": "processor", "scope_id": scope, "x": float(comp.get("x", 0.0)),
 		"y": float(comp.get("y", 0.0)), "width": 160.0, "height": 120.0,
-		"specs": DesignGap.make_specs("Gap: what %s does" % title, ins, outs)})
+		"specs": DesignGap.make_specs(I18n.f("Gap: what {title} does", {"title": title}), ins, outs)})
 	for mv in moves:
 		var cd2: Dictionary = mv[0]
 		m.remove_connection(str(cd2["id"]))
@@ -541,7 +541,7 @@ func replace_with_gap(comp_id: String) -> String:
 		view.call("_update_undo_redo_btns")
 	if view.has_method("_schedule_graph_autosave"):
 		view.call("_schedule_graph_autosave")
-	_toast("Replaced %s with a gap node: run the clock and it measures what the group did. Ctrl+Z puts it back." % title)
+	_toast(I18n.f("Replaced {title} with a gap node: run the clock and it measures what the group did. Ctrl+Z puts it back.", {"title": title}))
 	return gid
 
 

@@ -271,7 +271,7 @@ static func checks(d: Dictionary) -> Array:
 			if _rect_overlap(float(a["u"]), float(a["v"]), float(a["w"]), float(a["l"]),
 					float(b["u"]), float(b["v"]), float(b["w"]), float(b["l"])):
 				c.append({"level": "warn", "ids": [str(a["id"]), str(b["id"])],
-					"text": "%s and %s overlap on the %s." % [label_of(a), label_of(b), str(a["face"])],
+					"text": I18n.f("{a} and {b} overlap on the {face}.", {"a": label_of(a), "b": label_of(b), "face": str(a["face"])}),
 					"why": "Two things cannot share the same patch of skin; slide one along the face."})
 	# A side item across the side door or a window.
 	var hw := float((d["body"] as Dictionary)["w"]) * 0.5
@@ -296,7 +296,7 @@ static func checks(d: Dictionary) -> Array:
 				var dy := (float(sd["y0"]) + float(sd["y1"])) * 0.5
 				if _rect_overlap(eu, ev, ew, el_l, dz, dy, float(sd["z1"]) - float(sd["z0"]), float(sd["y1"]) - float(sd["y0"])):
 					c.append({"level": "warn", "ids": [str(el["id"])],
-						"text": "The %s sits across the side door." % label_of(el).to_lower(),
+						"text": I18n.f("The {el} sits across the side door.", {"el": label_of(el).to_lower()}),
 						"why": "The door has to open and people step through it; move the item along the wall."})
 		for w in VehicleDesign.window_spans(d):
 			var wd: Dictionary = w
@@ -306,7 +306,7 @@ static func checks(d: Dictionary) -> Array:
 			var wy := (float(wd["y0"]) + float(wd["y1"])) * 0.5
 			if _rect_overlap(eu, ev, ew, el_l, wz, wy, float(wd["z1"]) - float(wd["z0"]), float(wd["y1"]) - float(wd["y0"])):
 				c.append({"level": "warn", "ids": [str(el["id"])],
-					"text": "The %s covers a window on the %s side." % [label_of(el).to_lower(), face],
+					"text": I18n.f("The {el} covers a window on the {face} side.", {"el": label_of(el).to_lower(), "face": face}),
 					"why": "The body's own window is there (over the bed or the dinette); mount the item beside it."})
 	return c
 

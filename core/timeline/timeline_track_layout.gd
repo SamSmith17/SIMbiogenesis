@@ -155,7 +155,7 @@ func add_custom_track(source : String, channel : String, label : String, color :
 
 ## A Live link's recorded readings (`target_id` = an HaTargets id).
 func add_ha_track(target_id : String, label : String) -> TimelineTrackDef:
-	return add_custom_track("ha", target_id, "HA: %s" % label, Color(0.40, 0.85, 0.95, 1.0))
+	return add_custom_track("ha", target_id, I18n.f("HA: {label}", {"label": label}), Color(0.40, 0.85, 0.95, 1.0))
 
 
 ## Any Home Assistant entity, in its own unit.
@@ -174,6 +174,14 @@ func add_weather_track(channel_id : String) -> TimelineTrackDef:
 	if ch.is_empty():
 		return null
 	return add_custom_track(TimelineWeatherChannels.SOURCE, channel_id, str(ch["label"]), ch["color"] as Color)
+
+
+## A sea track (TimelineSeaChannels id).
+func add_sea_track(channel_id : String) -> TimelineTrackDef:
+	var ch := TimelineSeaChannels.find(channel_id)
+	if ch.is_empty():
+		return null
+	return add_custom_track(TimelineSeaChannels.SOURCE, channel_id, str(ch["label"]), ch["color"] as Color)
 
 
 ## A water / nutrients track (TimelineCompositionChannels id).

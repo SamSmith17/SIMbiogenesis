@@ -320,8 +320,8 @@ static func fmt_kg(kg: float) -> String:
 	if kg >= 1000.0:
 		return "%.2f t" % (kg / 1000.0)
 	if kg >= 10.0:
-		return "%.0f kg" % kg
-	return "%.1f kg" % kg
+		return I18n.f("{kg} kg", {"kg": "%.0f" % kg})
+	return I18n.f("{kg} kg", {"kg": "%.1f" % kg})
 
 
 static func fmt_area(m2: float) -> String:
@@ -341,8 +341,8 @@ static func describe(spec: Dictionary) -> String:
 			if absf(float(pair[0]) - float(g["fraction"])) < 1e-6:
 				frac = str(pair[1])
 		if frac.is_empty():
-			frac = "%d%% of the sphere" % int(round(float(g["fraction"]) * 100.0))
-		var cls_txt := "Class %s" % ["I", "II", "III"][cls - 1]
+			frac = I18n.f("{fraction}% of the sphere", {"fraction": "%d" % (int(round(float(g["fraction"]) * 100.0)))})
+		var cls_txt := I18n.f("Class {i}", {"i": ["I", "II", "III"][cls - 1]})
 		if cls == 3:
 			geo = "%s (%d,%d) %s %s" % [str(BASE_LABELS[str(g["base"])]).split(" ")[0], int(g["b"]),
 				int(g["c"]), cls_txt, frac]
@@ -351,10 +351,8 @@ static func describe(spec: Dictionary) -> String:
 	elif str(s["family"]) == "helical":
 		var hx: Dictionary = s["helical"]
 		var turns := float(hx["steps"]) / float(hx["sides"])
-		geo = "%d-sided helical zome, %s cells, %.1f turns" % [int(hx["sides"]), str(int(hx["window"])) + "-zone",
-			turns]
+		geo = I18n.f("{sides}-sided helical zome, {window} cells, {turns} turns", {"sides": "%d" % int(hx["sides"]), "window": str(int(hx["window"])) + "-zone", "turns": "%.1f" % turns})
 	else:
 		var z: Dictionary = s["zome"]
-		geo = "%d-sided zome, %d layers%s" % [int(z["sides"]), int(z["layers"]),
-			" (helix ribs)" if bool(z["ribs"]) else ""]
+		geo = I18n.f("{sides}-sided zome, {layers} layers{ribs}", {"sides": "%d" % int(z["sides"]), "layers": "%d" % int(z["layers"]), "ribs": " (helix ribs)" if bool(z["ribs"]) else ""})
 	return "%s · %s · R %s" % [geo, str(SYSTEM_SHORT[str(s["system"])]), fmt_m(float(s["radius_m"]))]

@@ -530,14 +530,14 @@ static func bom_contribution(p: LinkageParams) -> Dictionary:
 		var ft := float(cfg["length"]) / 12.0
 		var unit_mass := LinkageBom.beam_mass_kg(float(cfg["width"]), float(cfg["thickness"]), ft)
 		(res["items"] as Array).append(LinkageBom._line(n,
-			"Floor radial beams (%s)" % LinkageBom.format_beam_spec(ft, float(cfg["width"]), float(cfg["thickness"])),
+			I18n.f("Floor radial beams ({thickness})", {"thickness": LinkageBom.format_beam_spec(ft, float(cfg["width"]), float(cfg["thickness"]))}),
 			float(p.costs["h_beam"]), unit_mass, "structure", "floor_radial"))
 		res["radial"] = n
 	if bool(cfg["parallelEnabled"]):
 		var ft2 := float(cfg["parallelLength"]) / 12.0
 		var unit_mass2 := LinkageBom.beam_mass_kg(float(cfg["parallelWidth"]), float(cfg["parallelThickness"]), ft2)
 		(res["items"] as Array).append(LinkageBom._line(2 * n,
-			"Floor beams, reciprocal (%s)" % LinkageBom.format_beam_spec(ft2, float(cfg["parallelWidth"]), float(cfg["parallelThickness"])),
+			I18n.f("Floor beams, reciprocal ({parallelthickness})", {"parallelthickness": LinkageBom.format_beam_spec(ft2, float(cfg["parallelWidth"]), float(cfg["parallelThickness"]))}),
 			float(p.costs["v_beam"]), unit_mass2, "structure", "floor_reciprocal"))
 		res["reciprocal"] = 2 * n
 	for it in res["items"]:

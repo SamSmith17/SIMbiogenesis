@@ -409,21 +409,21 @@ static func summarize(props_ops: Dictionary, graph_ops: Dictionary,
 		var rec: Dictionary = raw
 		var id := str(rec.get("id", ""))
 		if not base_props.has(id):
-			lines.append("Placed %s" % prop_label(rec))
+			lines.append(I18n.f("Placed {rec}", {"rec": prop_label(rec)}))
 			continue
 		var old: Dictionary = base_props[id]
 		if is_pose_only(old, rec):
 			var d := Vector2(float(rec.get("x", 0.0)) - float(old.get("x", 0.0)),
 				float(rec.get("z", 0.0)) - float(old.get("z", 0.0))).length()
 			if d >= 0.05:
-				lines.append("Moved %s %s" % [prop_label(rec), UiText.num(d, "m", 2)])
+				lines.append(I18n.f("Moved {rec} {d}", {"rec": prop_label(rec), "d": UiText.num(d, "m", 2)}))
 			else:
-				lines.append("Turned %s" % prop_label(rec))
+				lines.append(I18n.f("Turned {rec}", {"rec": prop_label(rec)}))
 		else:
-			lines.append("Changed %s" % prop_label(rec))
+			lines.append(I18n.f("Changed {rec}", {"rec": prop_label(rec)}))
 	for id2 in props_ops.get("rm", []):
 		var gone: Dictionary = base_props.get(str(id2), {}) as Dictionary
-		lines.append("Removed %s" % (prop_label(gone) if not gone.is_empty() else "an object"))
+		lines.append(I18n.f("Removed {is_empty}", {"is_empty": (prop_label(gone) if not gone.is_empty() else "an object")}))
 	var base_items := index_records(base_graph.get("items", []) as Array)
 	var added: Array = []
 	var edited: Array = []
@@ -438,11 +438,11 @@ static func summarize(props_ops: Dictionary, graph_ops: Dictionary,
 		var old_it: Dictionary = base_items.get(str(id3), {}) as Dictionary
 		removed.append(item_label(old_it) if not old_it.is_empty() else "a node")
 	if not added.is_empty():
-		lines.append("Added %s to the graph" % _list_or_count(added, "node"))
+		lines.append(I18n.f("Added {added} to the graph", {"added": _list_or_count(added, "node")}))
 	if not edited.is_empty():
-		lines.append("Edited %s" % _list_or_count(edited, "node"))
+		lines.append(I18n.f("Edited {edited}", {"edited": _list_or_count(edited, "node")}))
 	if not removed.is_empty():
-		lines.append("Removed %s from the graph" % _list_or_count(removed, "node"))
+		lines.append(I18n.f("Removed {removed} from the graph", {"removed": _list_or_count(removed, "node")}))
 	var base_conns := index_records(base_graph.get("connections", []) as Array)
 	var wired := 0
 	var rewired := 0
@@ -453,17 +453,17 @@ static func summarize(props_ops: Dictionary, graph_ops: Dictionary,
 			wired += 1
 	var unwired := (graph_ops.get("conns_rm", []) as Array).size()
 	if wired > 0:
-		lines.append("Wired %s" % UiText.count(wired, "connection"))
+		lines.append(I18n.f("Wired {wired}", {"wired": UiText.count(wired, "connection")}))
 	if rewired > 0:
-		lines.append("Changed %s" % UiText.count(rewired, "wire"))
+		lines.append(I18n.f("Changed {rewired}", {"rewired": UiText.count(rewired, "wire")}))
 	if unwired > 0:
-		lines.append("Unwired %s" % UiText.count(unwired, "connection"))
+		lines.append(I18n.f("Unwired {unwired}", {"unwired": UiText.count(unwired, "connection")}))
 	if not (graph_ops.get("defs_up", {}) as Dictionary).is_empty():
 		lines.append("Updated a saved component")
 	if lines.size() > MAX_SUMMARY_LINES:
 		var extra := lines.size() - (MAX_SUMMARY_LINES - 1)
 		lines = lines.slice(0, MAX_SUMMARY_LINES - 1)
-		lines.append("… and %s" % UiText.count(extra, "more change"))
+		lines.append(I18n.f("… and {extra}", {"extra": UiText.count(extra, "more change")}))
 	return lines
 
 

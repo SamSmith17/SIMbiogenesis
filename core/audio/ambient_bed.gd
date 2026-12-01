@@ -214,6 +214,11 @@ func _live_inputs(main: Node) -> Dictionary:
 		"first_person": _in_first_person(main)}
 	if main == null:
 		return out
+	var shelter := ShelterFx.find(self)
+	if shelter != null:
+		var st := shelter.state()
+		out["covered"] = float(st["covered"])
+		out["enclosed"] = float(st["enclosed"])
 	var ws := get_node_or_null("/root/WeatherService")
 	var lat := float(main.get("latitude")) if main.get("latitude") != null else 0.0
 	var lon := float(main.get("longitude")) if main.get("longitude") != null else 0.0
@@ -264,10 +269,4 @@ func from_files() -> Dictionary:
 
 
 func debug_line() -> String:
-	return "wind %.1f m/s -> %.2f · rain %.1f mm/h -> %.2f · stream %.2f m/s at %.0f m -> %.2f · birds (sun %.2f, forest %.2f) -> %.2f · master %.2f%s" % [
-		float(_inputs.get("wind_ms", 0.0)), float(_target.get("wind", 0.0)),
-		float(_inputs.get("rain_mmh", 0.0)), float(_target.get("rain", 0.0)),
-		float(_inputs.get("stream_v_ms", 0.0)), float(_inputs.get("stream_dist_m", -1.0)), float(_target.get("stream", 0.0)),
-		float(_inputs.get("sun_sin_alt", 0.0)), float(_inputs.get("forest", 0.0)), float(_target.get("birds", 0.0)),
-		float(_target.get("master", 0.0)),
-		"" if bool(_inputs.get("first_person", true)) else " (not first person)"]
+	return I18n.f("wind {wind_ms} m/s -> {wind} · rain {rain_mmh} mm/h -> {rain} · stream {stream_v_ms} m/s at {stream_dist_m} m -> {stream} · birds (sun {sun_sin_alt}, forest {forest}) -> {birds} · master {master}{first_person}", {"wind_ms": "%.1f" % (float(_inputs.get("wind_ms", 0.0))), "wind": "%.2f" % (float(_target.get("wind", 0.0))), "rain_mmh": "%.1f" % (float(_inputs.get("rain_mmh", 0.0))), "rain": "%.2f" % (float(_target.get("rain", 0.0))), "stream_v_ms": "%.2f" % (float(_inputs.get("stream_v_ms", 0.0))), "stream_dist_m": "%.0f" % (float(_inputs.get("stream_dist_m", -1.0))), "stream": "%.2f" % (float(_target.get("stream", 0.0))), "sun_sin_alt": "%.2f" % (float(_inputs.get("sun_sin_alt", 0.0))), "forest": "%.2f" % (float(_inputs.get("forest", 0.0))), "birds": "%.2f" % (float(_target.get("birds", 0.0))), "master": "%.2f" % (float(_target.get("master", 0.0))), "first_person": "" if bool(_inputs.get("first_person", true)) else " (not first person)"})

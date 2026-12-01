@@ -71,6 +71,7 @@ static func state_for(id: String, severity: float, source: String = "weather") -
 		"dust_storm": s = _profile_dust_storm(sev)
 		"damaging_winds": s = _profile_damaging_winds(sev)
 		"heatwave": s = _profile_heatwave(sev)
+		"storm_surge": s = _profile_storm_surge(sev)
 		_: return HazardState.blank()
 	s["id"] = id
 	s["label"] = HazardCatalog.display_name(id)
@@ -133,6 +134,7 @@ static func evaluate(id: String, sample: Dictionary) -> float:
 		"dust_storm": return evaluate_dust_storm(sample)
 		"damaging_winds": return evaluate_damaging_winds(sample)
 		"heatwave": return evaluate_heatwave(sample)
+		"storm_surge": return evaluate_storm_surge(sample)
 	return 0.0
 
 
@@ -318,6 +320,17 @@ static func evaluate_measured_dust(sample: Dictionary) -> float:
 ## Wind damage from the WORSE of sustained speed and gusts. Gusts are what
 ## actually break things, and they are the channel nothing in this project read
 ## until now.
+## Storm surge from the Coast's total water level (`twl_m`, DEM datum) and
+## the flood thresholds in the same datum (CoastSurge.severity: rising from
+## 0.3 m under minor flooding to 0.35 at minor, 0.65 moderate, 1.0 major).
+## 0 without a sea — the climatology layer never invents a surge.
+static func evaluate_storm_surge(sample: Dictionary) -> float:
+	if not sample.has("twl_m"):
+		return 0.0
+	return CoastSurge.severity(float(sample["twl_m"]), float(sample.get("flood_minor_m", NAN)),
+		float(sample.get("flood_moderate_m", NAN)), float(sample.get("flood_major_m", NAN)))
+
+
 static func evaluate_damaging_winds(sample: Dictionary) -> float:
 	var wind := _num(sample, "wind_ms")
 	var gust := _num(sample, "gust_ms")
@@ -508,6 +521,20 @@ static func _profile_damaging_winds(sev: float) -> Dictionary:
 	# is near-total once the hazard is severe.
 	s["wind_derate"] = clampf((sev - 0.4) / 0.6, 0.0, 1.0)
 	s["shelter_required"] = sev >= 0.7
+	return s
+
+
+## Storm surge. The water itself is the Coast's sea plane (the surge is in
+## its level); what this adds is the storm round it: blown spray greying the
+## distance, stronger wind, and shelter once it is a major flood.
+static func _profile_storm_surge(sev: float) -> Dictionary:
+	var s := HazardState.blank()
+	s["wind_mult"] = lerpf(1.0, 1.6, sev)
+	s["gust_mult"] = lerpf(1.0, 1.9, sev)
+	s["visibility_m"] = lerpf(HazardState.CLEAR_VISIBILITY_M, 6000.0, sev)
+	s["haze_strength"] = 0.22 * sev
+	s["haze_color"] = Color(0.70, 0.74, 0.78)
+	s["shelter_required"] = sev >= 0.85
 	return s
 
 

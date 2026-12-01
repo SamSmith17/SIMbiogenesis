@@ -10,6 +10,7 @@ var _pid := ""
 
 func _init() -> void:
 	id = "earthship"
+	added = "2026-11-10"
 	title = "Earthships and rooms in the ground"
 	chapter = "Build"
 	summary = "Design an Earthship, place it, and walk down into it: the ground opens over its rooms, earth is piled against its back to the roof, and the front is dug down to the floor."
@@ -22,6 +23,10 @@ func _init() -> void:
 	button = "Earthship designer…"
 	world = "burningman"
 	budget_s = 50.0
+	# Out of the tour for now (2026-11-28): about 1 run in 4 crashes natively
+	# here (GPU page fault, AMD Vulkan) with a moving camera near the Earthship.
+	# Still runs when named: tools/tour.ps1 -Mode stills -Stops earthship
+	optional = true
 	hour = 10.5
 	blurb = ("Earthships are built into the ground: walls of rammed tyres, the back and ends " +
 		"buried to the roof, a sloped wall of glass facing the sun. The designer draws one from a few " +
@@ -78,13 +83,19 @@ func run(ctx: TourContext) -> void:
 	await ctx.hold(["move_forward"], 3.0)
 	var floor_y := grade + float(fr["yf"])
 	ctx.require(ctx.player.global_position.y < grade - 0.3, "the walk went down below the ground")
-	# Stand in the greenhouse, looking along the glass toward the rooms.
-	ctx.player.global_position = Vector3(ex + 3.0, floor_y + 0.1, at3.z + float(fr["door_z"]) - 1.2)
+	# The greenhouse walkway runs between the room fronts and the planters
+	# under the glass (glazing at frame zg; the door_z vestibule is OUTSIDE
+	# it). Stand the tour camera in the walkway near one end, looking along it
+	# at the beds, and pan a little toward the far end.
+	var walk_z := at3.z + float(fr["zg"]) - 1.6
+	var x_end := at3.x + float(fr["xg1"]) - 1.0
+	ctx.player.global_position = Vector3(x_end, floor_y + 0.1, walk_z)
 	ctx.player.velocity = Vector3.ZERO
-	ctx.aim_player_at(Vector3(ex - 6.0, floor_y + 1.3, at3.z + 0.5))
+	var eye := Vector3(x_end - 0.5, floor_y + 1.55, walk_z - 0.2)
+	ctx.place_camera(eye, Vector3(at3.x - 4.0, floor_y + 0.8, walk_z + 0.9))
 	await ctx.wait(0.8)
 	ctx.caption("The greenhouse: glass to the sun, the rooms behind, below the ground outside", 3.5)
-	await ctx.turn_player(-12.0, 2.0)
+	await ctx.fly([[eye + Vector3(-1.2, 0.0, 0.0), Vector3(at3.x - 6.0, floor_y + 0.7, walk_z + 1.2)]], 2.0)
 	await ctx.hero(true)
 	await ctx.wait(1.0)
 

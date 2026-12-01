@@ -161,7 +161,7 @@ func create(poly: PackedVector2Array, settings: Dictionary = {}) -> String:
 		return ""
 	var other := layer.overlapping(poly)
 	if not other.is_empty():
-		last_error = "That overlaps %s — select it to change it" % str(layer.find(other).get("name", "a field"))
+		last_error = I18n.f("That overlaps {name} — select it to change it", {"name": str(layer.find(other).get("name", "a field"))})
 		return ""
 	layer.checkpoint()
 	var s := settings.duplicate()
@@ -1048,7 +1048,7 @@ func _service_dig(id: String, bridge: Object) -> void:
 		if float(built.get(str(int((st as Dictionary)["m"])), 0.0)) < 0.999:
 			left += 1
 	if left == 0:
-		_status(id, "dig", "All %d steps dug" % steps.size())
+		_status(id, "dig", I18n.f("All {steps} steps dug", {"steps": "%d" % steps.size()}))
 		if not (r.get("dig", {}) as Dictionary).is_empty():
 			_write_quiet(id, {"dig": {}})
 		return
@@ -1135,7 +1135,7 @@ func _service_dig(id: String, bridge: Object) -> void:
 			if q >= 0.999:
 				finished = true
 		if f > 0.0 and f < 0.999 and at_step.is_empty():
-			at_step = "step %d of %d · %d %%" % [steps.find(st) + 1, steps.size(), int(f * 100.0)]
+			at_step = I18n.f("step {st} of {steps} · {f} %", {"st": "%d" % (steps.find(st) + 1), "steps": "%d" % steps.size(), "f": "%d" % int(f * 100.0)})
 			if machine:
 				# The machine works up and down the step as the job goes.
 				var ta := TerraceFarm.tractor_at(sd["spine"], float(sd["half_w"]), f)
@@ -1151,14 +1151,13 @@ func _service_dig(id: String, bridge: Object) -> void:
 		_graph_dirty[id] = true
 		if finished:
 			_vis_dirty[id] = true
-	var how := "by hand" if mode == "hand" else "with the %s" % str((TerraceDig.MACHINES[mode] as Dictionary)["label"]).to_lower()
+	var how := "by hand" if mode == "hand" else I18n.f("with the {label}", {"label": str((TerraceDig.MACHINES[mode] as Dictionary)["label"]).to_lower()})
 	if _rig_want.has(id) and working == 0:
 		_rig_want[id]["busy"] = false
 	if at_step.is_empty():
-		_status(id, "dig", "%d of %d steps dug %s · %s" % [steps.size() - left, steps.size(), how,
-			"%d at work" % working if working > 0 else "waiting for the crew"])
+		_status(id, "dig", I18n.f("{left} of {steps} steps dug {how} · {working}", {"left": "%d" % (steps.size() - left), "steps": "%d" % steps.size(), "how": how, "working": "%d at work" % working if working > 0 else "waiting for the crew"}))
 	else:
-		_status(id, "dig", "Digging %s %s · %d at work" % [at_step, how, working])
+		_status(id, "dig", I18n.f("Digging {at_step} {how} · {working} at work", {"at_step": at_step, "how": how, "working": "%d" % working}))
 
 
 func _start_dig(id: String, bridge: Object, steps: Array, built: Dictionary, mode: String) -> Dictionary:
@@ -1184,8 +1183,7 @@ func _start_dig(id: String, bridge: Object, steps: Array, built: Dictionary, mod
 		var mid: Vector2 = NpcRowWork.along(sd["spine"], 0.5)["pos"]
 		var tid := "s%d" % m
 		var row := {"task_id": tid,
-			"label": "%s step %d of %s" % ["Dig" if not machine else "%s: cut" % str((TerraceDig.MACHINES[mode] as Dictionary)["label"]),
-				rows.size() + 1, nm],
+			"label": I18n.f("{label} step {rows} of {nm}", {"label": "Dig" if not machine else "%s: cut" % str((TerraceDig.MACHINES[mode] as Dictionary)["label"]), "rows": "%d" % (rows.size() + 1), "nm": nm}),
 			"chore_hours": maxf(float(est["hours"]) * (1.0 - b0), 0.1),
 			"min_workers": int(est["crew_min"]), "max_workers": int(est["crew_max"]),
 			"exposure": NpcWeatherGate.EXPOSURE_OUTDOOR, "priority": 0,
@@ -1309,9 +1307,9 @@ func _service_farm(id: String, bridge: Object) -> void:
 	if jobs.is_empty():
 		_status(id, "crew", "")
 	elif working > 0:
-		_status(id, "crew", "%d at work · %s" % [working, first])
+		_status(id, "crew", I18n.f("{working} at work · {first}", {"working": "%d" % working, "first": first}))
 	else:
-		_status(id, "crew", "%d %s waiting for the crew" % [jobs.size(), "job" if jobs.size() == 1 else "jobs"])
+		_status(id, "crew", I18n.f("{jobs} {jobs_2} waiting for the crew", {"jobs": "%d" % jobs.size(), "jobs_2": "job" if jobs.size() == 1 else "jobs"}))
 	var d: Dictionary = work_status.get(id, {})
 	d["crew_n"] = working
 	d["jobs"] = jobs.size()
@@ -1369,8 +1367,7 @@ func _want_tractor(id: String, specs: Dictionary) -> void:
 			"busy": bool(specs.get("fuel_ok", true))}
 		var d: Dictionary = work_status.get(id, {})
 		var mword := str(jd["machine"])
-		d["machine"] = "%s · %s, step %d · %d %%" % [mword.substr(0, 1).to_upper() + mword.substr(1),
-			TerraceFarm.TASK_LABELS.get(str(jd["task"]), str(jd["task"])).to_lower(), pi + 1, int(f * 100.0)] \
+		d["machine"] = I18n.f("{substr} · {task}, step {pi} · {f} %", {"substr": mword.substr(0, 1).to_upper() + mword.substr(1), "task": TerraceFarm.TASK_LABELS.get(str(jd["task"]), str(jd["task"])).to_lower(), "pi": "%d" % (pi + 1), "f": "%d" % int(f * 100.0)}) \
 			if bool(specs.get("fuel_ok", true)) else "The tractor is out of diesel"
 		work_status[id] = d
 		return

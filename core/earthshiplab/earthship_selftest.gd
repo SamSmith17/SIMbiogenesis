@@ -6,7 +6,7 @@ extends SceneTree
 ## collision. Run (--import first):
 ##   Godot --headless --path . --script core/earthshiplab/earthship_selftest.gd
 
-const EXPECTED_CHECKS := 58
+const EXPECTED_CHECKS := 59
 
 var _pass := 0
 var _fail := 0
@@ -133,6 +133,15 @@ func _test_builder() -> void:
 	_ok(spots.size() == 3, "a bed per room")
 	var size: Vector3 = n.get_meta("size_m", Vector3.ZERO)
 	_ok(size.x > 15.0 and size.z > 8.0, "size meta")
+	# garden_crop.gdshader on the plant MultiMeshes hung the GPU (Vulkan device
+	# lost) when seen through the glazing: the Earthship tour stop's crash,
+	# 2026-11-28. The plants draw on a plain material.
+	var plants := n.find_children("Plant_*", "MultiMeshInstance3D", true, false)
+	var shaded := 0
+	for pm in plants:
+		if not ((pm as GeometryInstance3D).material_override is StandardMaterial3D):
+			shaded += 1
+	_ok(not plants.is_empty() and shaded == 0, "greenhouse plants on a plain material (%d of %d not)" % [shaded, plants.size()])
 	n.free()
 
 

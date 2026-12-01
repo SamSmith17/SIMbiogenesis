@@ -87,8 +87,41 @@ static func place_model_at_xz(main: Node, model_id: String, x: float, z: float,
 		layer.update_prop(prop_id, extra.duplicate(true))
 	_save_layer(main, layer)
 	_rebuild_scene_props(main, layer)
+	_after_place(main, model_id, prop_id, {})
+	Callable(PlacedPropService, "apply_catalog_earthworks").call_deferred(main, prop_id)
+	PropModelLights.sync_prop(main, prop_id)
+	_notify_mp_props_edited()
+	SpaceHosts.mount_on_prop(main, prop_id)
+	if model_id == SpaceRoomBuilder.MODEL_ID:
+		SpaceHosts.mount_missing(main, prop_id)
+	return {"ok": true, "prop_id": prop_id, "x": x, "z": z, "ground_y": gy}
+
+
+## What happens once a prop stands, the same from every way of placing one
+## (the ghost's commit, an exact placement, a library row, a designer's own
+## Place button): its spaces are tagged and its graph node bound or made.
+## A seeder binds the record's `graph_item_id` when it has one and never
+## makes a second node. A designed structure with no node of its own gets a
+## structure node (plan "One library").
+static func _after_place(main: Node, model_id: String, prop_id: String, seed_prep: Dictionary) -> void:
 	if ModelCatalog.is_starshade_model(model_id):
-		_trigger_starshade_graph_seed(main, {}, prop_id)
+		_trigger_starshade_graph_seed(main, seed_prep, prop_id)
+	elif model_id == LinkageStructureBuilder.MODEL_ID:
+		# Deferred so the prop's global_transform has propagated (azimuth is
+		# derived from the world-space panel normal).
+		Callable(PlacedPropService, "seed_linkage_graph").call_deferred(main, prop_id)
+	elif model_id == PalletRackBuilder.MODEL_ID:
+		# A rack with a sloped solar array owns a graph array, like a linkage.
+		Callable(PlacedPropService, "seed_pallet_rack_graph").call_deferred(main, prop_id)
+	elif model_id == ToroidLabBuilder.MODEL_ID:
+		# A toroid's panel ring is a graph array, like a linkage structure's.
+		Callable(PlacedPropService, "seed_toroid_graph").call_deferred(main, prop_id)
+	elif model_id == PvLabBuilder.MODEL_ID:
+		# A designed array is one graph array per MPPT input, its strings inside.
+		Callable(PlacedPropService, "seed_pvlab_graph").call_deferred(main, prop_id)
+	elif model_id == GantryLabBuilder.MODEL_ID:
+		# A designed gantry is a cartesian_machine processor on the graph.
+		Callable(PlacedPropService, "seed_gantry_graph").call_deferred(main, prop_id)
 	elif model_id == BedBuilder.MODEL_ID:
 		_auto_tag_bed_space(main, prop_id)
 	elif model_id == FlatpackBuilder.MODEL_ID:
@@ -100,21 +133,27 @@ static func place_model_at_xz(main: Node, model_id: String, x: float, z: float,
 	elif model_id == ShowerHouseBuilder.MODEL_ID:
 		_auto_tag_shower_house(main, prop_id)
 	elif model_id == CampKitchenBuilder.MODEL_ID:
-		_auto_tag_space(main, prop_id, "kitchen", SpaceRegistry.CAPACITY_AUTO, "Camp kitchen")
+		if str(get_prop_record(main, prop_id).get("area_for", "")).is_empty():
+			_tag_camp_kitchen(main, prop_id)
+	elif model_id == SpaceRoomBuilder.MODEL_ID:
+		_tag_space_room(main, prop_id)
 	elif model_id == WasteBinBuilder.MODEL_ID:
 		Callable(PlacedPropService, "seed_waste_bin").call_deferred(main, prop_id)
 	elif model_id == DomeLabBuilder.MODEL_ID:
 		_auto_tag_dome_space(main, prop_id)
 	elif TcBuilder.handles(model_id):
-		# Stamp its design and bind its graph node (deferred: the record and
-		# the node are settled).
 		Callable(PlacedPropService, "seed_tclab").call_deferred(main, prop_id)
 	elif EspBuilder.handles(model_id):
 		Callable(PlacedPropService, "seed_esplab").call_deferred(main, prop_id)
+	elif model_id == DisplayBuilder.MODEL_ID:
+		# A screen or projector is one appliance billing its sheet watts x brightness.
+		Callable(PlacedPropService, "seed_display").call_deferred(main, prop_id)
 	elif model_id == BankBuilder.MODEL_ID:
 		Callable(PlacedPropService, "seed_battery_bank").call_deferred(main, prop_id)
 	elif model_id == CtrlBuilder.MODEL_ID:
 		Callable(PlacedPropService, "seed_controller").call_deferred(main, prop_id)
+	elif model_id == NetPlace.DEVICE_MODEL_ID or model_id == NetPlace.CABINET_MODEL_ID:
+		Callable(PlacedPropService, "seed_netgear").call_deferred(main, prop_id)
 	elif VehicleBuilder.handles(model_id):
 		tag_vehicle_spaces(main, prop_id)
 	elif model_id == PvArrayBuilder.MODEL_ID:
@@ -122,10 +161,32 @@ static func place_model_at_xz(main: Node, model_id: String, x: float, z: float,
 		var sgv_pv := _system_graph_view(main)
 		if sgv_pv != null and sgv_pv.has_method("bind_pv_array_prop"):
 			Callable(sgv_pv, "bind_pv_array_prop").call_deferred(prop_id)
-	Callable(PlacedPropService, "apply_catalog_earthworks").call_deferred(main, prop_id)
-	PropModelLights.sync_prop(main, prop_id)
-	_notify_mp_props_edited()
-	return {"ok": true, "prop_id": prop_id, "x": x, "z": z, "ground_y": gy}
+	if not str(DesignerRegistry.for_model(model_id)).is_empty():
+		Callable(PlacedPropService, "ensure_structure_node").call_deferred(main, prop_id)
+
+
+## A placed design whose designer makes a STRUCTURE (dome, toroid, rack,
+## flat-pack, building, room, intermodal unit, Linkage frame) and that has no
+## graph node yet gets one, bound to the prop. Other kinds make their own.
+static func ensure_structure_node(main: Node, prop_id: String) -> void:
+	var rec := get_prop_record(main, prop_id)
+	if rec.is_empty():
+		return
+	var did := DesignerRegistry.for_record(rec)
+	if did.is_empty() or DesignerRegistry.kind_of(did) != "structure":
+		return
+	# Only a design placed as one: a toilet bank a restroom area set down
+	# (its spec is the stalls, not a room design) is not a structure node.
+	if not (rec.get(str(DesignerRegistry.info(did).get("key", ""))) is Dictionary):
+		return
+	var sgv := _system_graph_view(main)
+	if sgv == null or not sgv.has_method("add_structure_node_for_prop"):
+		return
+	var gid := str(rec.get("graph_item_id", ""))
+	var model = sgv.get("model")
+	if not gid.is_empty() and model != null and not (model.call("get_item", gid) as Dictionary).is_empty():
+		return
+	sgv.call("add_structure_node_for_prop", prop_id, rec, did)
 
 
 ## A catalog model that comes with earthworks (key `earthworks` on its entry:
@@ -215,7 +276,7 @@ static func seed_earthship_pv(main: Node, prop_id: String) -> bool:
 	var orient: Dictionary = LinkageStructureBuilder.orientation_from_normal(n_world)
 	if sgv.has_method("add_imported_solar_panels"):
 		sgv.call("add_imported_solar_panels", count, float(d["spec"]["pv_watts"]),
-			"%s solar" % str(d["spec"]["name"]), tag, {"tilt_deg": float(orient.get("tilt_deg", 0.0)),
+			I18n.f("{name} solar", {"name": str(d["spec"]["name"])}), tag, {"tilt_deg": float(orient.get("tilt_deg", 0.0)),
 			"azimuth_deg": float(orient.get("azimuth_deg", 180.0)), "panel_w_m": EarthshipDesign.PV_W,
 			"panel_h_m": EarthshipDesign.PV_L, "show_picker": false, "auto_wire": true})
 	return true
@@ -594,11 +655,9 @@ static func placement_hint() -> String:
 		var on := str({"building": "on the roof", "prop": "on the structure", "terrain": "on the ground"}.get(host, ""))
 		if bool(_pv_aim.get("pitched", false)):
 			aim_line = "faces down the roof"
-		return "Aim at the ground, a roof or a structure%s%s — R / Shift+R turn, click to place, Esc to cancel" % [
-			(" (%s)" % on) if not str(on).is_empty() else "",
-			(" · " + aim_line) if not aim_line.is_empty() else ""]
+		return I18n.f("Aim at the ground, a roof or a structure{is_empty}{is_empty_2} — R / Shift+R turn, click to place, Esc to cancel", {"is_empty": (" (%s)" % on) if not str(on).is_empty() else "", "is_empty_2": (" · " + aim_line) if not aim_line.is_empty() else ""})
 	if not aim_line.is_empty():
-		return "Aim at terrain · %s — Left click to place, Esc to cancel" % aim_line
+		return I18n.f("Aim at terrain · {aim_line} — Left click to place, Esc to cancel", {"aim_line": aim_line})
 	return "Aim at terrain — Left click to place, Esc to cancel"
 
 
@@ -614,7 +673,7 @@ static func _solar_aim_line() -> String:
 		- float(_ghost_aim["yaw_deg"]) + 180.0, 360.0) - 180.0
 	var kind := str(_ghost_aim["kind"])
 	if absf(turned) > 1.0 and kind in [SolarAim.KIND_FIXED, SolarAim.KIND_TRACKER, SolarAim.KIND_FLUSH]:
-		return "turned %.0f° off the best facing" % turned
+		return I18n.f("turned {turned}° off the best facing", {"turned": "%.0f" % turned})
 	var tilt_now := NAN
 	var rx: Dictionary = _placement_prep.get("record_extra", {}) as Dictionary
 	if _ghost_model_id == PvArrayBuilder.MODEL_ID:
@@ -757,55 +816,7 @@ static func _commit_prepped(main: Node, model_id: String, prep: Dictionary,
 	if prop != null and not ibc.is_empty() and main.get_tree() != null:
 		BUNDLE_IMPORTER_SCRIPT.attach_ibc_to_imported_canopy(
 			main.get_tree(), model_id, ibc)
-	if ModelCatalog.is_starshade_model(model_id):
-		_trigger_starshade_graph_seed(main, seed_prep, prop_id)
-	elif model_id == LinkageStructureBuilder.MODEL_ID:
-		# Deferred so the prop's global_transform has propagated (azimuth is
-		# derived from the world-space panel normal).
-		Callable(PlacedPropService, "seed_linkage_graph").call_deferred(main, prop_id)
-	elif model_id == PalletRackBuilder.MODEL_ID:
-		# A rack with a sloped solar array owns a graph array, like a linkage.
-		Callable(PlacedPropService, "seed_pallet_rack_graph").call_deferred(main, prop_id)
-	elif model_id == ToroidLabBuilder.MODEL_ID:
-		# A toroid's panel ring is a graph array, like a linkage structure's.
-		Callable(PlacedPropService, "seed_toroid_graph").call_deferred(main, prop_id)
-	elif model_id == PvLabBuilder.MODEL_ID:
-		# A designed array is one graph array per MPPT input, its strings inside.
-		Callable(PlacedPropService, "seed_pvlab_graph").call_deferred(main, prop_id)
-	elif model_id == GantryLabBuilder.MODEL_ID:
-		# A designed gantry is a cartesian_machine processor on the graph.
-		Callable(PlacedPropService, "seed_gantry_graph").call_deferred(main, prop_id)
-	elif model_id == BedBuilder.MODEL_ID:
-		_auto_tag_bed_space(main, prop_id)
-	elif model_id == FlatpackBuilder.MODEL_ID:
-		tag_flatpack_space(main, prop_id)
-	elif model_id == FirepitBuilder.MODEL_ID:
-		_auto_tag_space(main, prop_id, "fire_circle", SpaceRegistry.CAPACITY_AUTO, "Firepit")
-	elif model_id == ToiletBankBuilder.MODEL_ID:
-		_auto_tag_toilet_bank(main, prop_id)
-	elif model_id == ShowerHouseBuilder.MODEL_ID:
-		_auto_tag_shower_house(main, prop_id)
-	elif model_id == WasteBinBuilder.MODEL_ID:
-		Callable(PlacedPropService, "seed_waste_bin").call_deferred(main, prop_id)
-	elif model_id == CampKitchenBuilder.MODEL_ID:
-		_auto_tag_space(main, prop_id, "kitchen", SpaceRegistry.CAPACITY_AUTO, "Camp kitchen")
-	elif model_id == DomeLabBuilder.MODEL_ID:
-		_auto_tag_dome_space(main, prop_id)
-	elif TcBuilder.handles(model_id):
-		Callable(PlacedPropService, "seed_tclab").call_deferred(main, prop_id)
-	elif EspBuilder.handles(model_id):
-		Callable(PlacedPropService, "seed_esplab").call_deferred(main, prop_id)
-	elif model_id == BankBuilder.MODEL_ID:
-		Callable(PlacedPropService, "seed_battery_bank").call_deferred(main, prop_id)
-	elif model_id == CtrlBuilder.MODEL_ID:
-		Callable(PlacedPropService, "seed_controller").call_deferred(main, prop_id)
-	elif VehicleBuilder.handles(model_id):
-		tag_vehicle_spaces(main, prop_id)
-	elif model_id == PvArrayBuilder.MODEL_ID:
-		# Bind (or create) its graph array — deferred so the record is settled.
-		var sgv_pv := _system_graph_view(main)
-		if sgv_pv != null and sgv_pv.has_method("bind_pv_array_prop"):
-			Callable(sgv_pv, "bind_pv_array_prop").call_deferred(prop_id)
+	_after_place(main, model_id, prop_id, seed_prep)
 	Callable(PlacedPropService, "apply_catalog_earthworks").call_deferred(main, prop_id)
 	PropModelLights.sync_prop(main, prop_id)
 	# Keep any bound graph node's site/elevation coords in sync with the 3D twin.
@@ -817,6 +828,9 @@ static func _commit_prepped(main: Node, model_id: String, prep: Dictionary,
 		on_committed.call_deferred(prop_id)
 	if not from_ghost:
 		_notify_mp_props_edited()
+	SpaceHosts.mount_on_prop(main, prop_id)
+	if model_id == SpaceRoomBuilder.MODEL_ID:
+		SpaceHosts.mount_missing(main, prop_id)
 	return prop_id
 
 
@@ -878,11 +892,35 @@ static func _auto_tag_space(main: Node, prop_id: String, space_type: String, cap
 	_tag_target(main, {"kind": "prop", "prop_id": prop_id}, space_type, capacity, label)
 
 
+## A camp kitchen is where people come to eat. They gather on the DINERS'
+## side of the serving table (in front of the door when the kitchen is in a
+## shed), not among the cooks: the space's anchor is that spot in the prop's
+## frame. The cooks' stations are the layout's, not this space.
+static func _tag_camp_kitchen(main: Node, prop_id: String) -> void:
+	var rec := get_prop_record(main, prop_id)
+	var z := MealJobPlan.SERVE_TABLE_Z + 1.5
+	var x := 0.0
+	var spec: Variant = rec.get("space_spec", {})
+	if spec is Dictionary and not (spec as Dictionary).is_empty():
+		var room := SpaceDesign.normalize(spec)
+		var serve: Variant = (SpaceDesign.derive(room)["stations"] as Dictionary).get("serve", null)
+		if str(room["shell"]) == "shed":
+			z = SpaceDesign.room_size(room).y * 0.5 + 1.5
+		elif serve is Dictionary:
+			var sp: Vector3 = (serve as Dictionary)["pos"]
+			var face: Vector3 = (serve as Dictionary).get("face", sp + Vector3(0, 0, 1))
+			var dir := Vector3(face.x - sp.x, 0.0, face.z - sp.z).normalized()
+			x = sp.x + dir.x * 2.0
+			z = sp.z + dir.z * 2.0
+	_tag_target(main, {"kind": "prop", "prop_id": prop_id, "anchor": [x, z]},
+		"kitchen", SpaceRegistry.CAPACITY_AUTO, "Camp kitchen")
+
+
 ## A toilet bank is a restroom with one stall per toilet — unless it was
 ## placed FOR a restroom area (`restroom_for`), which is then the space.
 static func _auto_tag_toilet_bank(main: Node, prop_id: String) -> void:
 	var rec := get_prop_record(main, prop_id)
-	if not str(rec.get("restroom_for", "")).is_empty():
+	if not str(rec.get("restroom_for", "")).is_empty() or not str(rec.get("area_for", "")).is_empty():
 		return
 	var spec := ToiletBankBuilder.resolve(rec.get("toilet_spec", {}) as Dictionary)
 	_auto_tag_space(main, prop_id, "restroom", int(spec["stalls"]), "Toilets")
@@ -892,10 +930,29 @@ static func _auto_tag_toilet_bank(main: Node, prop_id: String) -> void:
 ## placed FOR a shower area (`showers_for`), which is then the space.
 static func _auto_tag_shower_house(main: Node, prop_id: String) -> void:
 	var rec := get_prop_record(main, prop_id)
-	if not str(rec.get("showers_for", "")).is_empty():
+	if not str(rec.get("showers_for", "")).is_empty() or not str(rec.get("area_for", "")).is_empty():
 		return
 	var spec := ShowerHouseBuilder.resolve(rec.get("shower_spec", {}) as Dictionary)
 	_auto_tag_space(main, prop_id, "shower", int(spec["stalls"]), "Shower house")
+
+
+## A dining room is a second target on the prop (role "dining"), capacity
+## equal to the chair count. Laundry places furniture and tags nothing.
+## A room placed for an area (`area_for`) does not add a second space.
+static func _tag_space_room(main: Node, prop_id: String) -> void:
+	var rec := get_prop_record(main, prop_id)
+	if rec.is_empty() or not str(rec.get("area_for", "")).is_empty():
+		return
+	var spec: Dictionary = rec.get("space_spec", {})
+	if spec.is_empty():
+		return
+	var ty := str(SpaceDesign.normalize(spec)["type"])
+	if ty == "dining":
+		var seats: Array = SpaceDesign.derive(spec).get("seats", [])
+		_tag_target(main, {"kind": "prop", "prop_id": prop_id, "role": "dining"},
+			"dining", maxi(seats.size(), 1), str(spec.get("name", "Dining")))
+	elif ty == "kitchen":
+		_tag_camp_kitchen(main, prop_id)
 
 
 ## A living vehicle is a home: its beds are a sleep space (people lie ON them,
@@ -1315,7 +1372,7 @@ static func seed_toroid_graph(main: Node, prop_id: String) -> bool:
 		opts["parallel"] = int(summary["parallel"])
 	if sgv.has_method("add_imported_solar_panels"):
 		sgv.call("add_imported_solar_panels", count, float(summary.get("watts_per_panel", 100.0)),
-			"%s solar" % str(spec.get("name", "Toroid")), tag, opts)
+			I18n.f("{name} solar", {"name": str(spec.get("name", "Toroid"))}), tag, opts)
 	return true
 
 
@@ -1337,7 +1394,7 @@ static func seed_esplab(main: Node, prop_id: String) -> String:
 	if spec.is_empty():
 		spec = EspPresets.builtin("weather_station")
 		update_prop_record(main, prop_id, {"esp_spec": spec}, false)
-	var name := "ESP · %s" % str(EspSpec.resolve(spec)["name"])
+	var name := I18n.f("ESP · {name}", {"name": str(EspSpec.resolve(spec)["name"])})
 	var w := EspBuilder.power_w(spec)
 	var gid := str(rec.get("graph_item_id", ""))
 	var sgv := _system_graph_view(main)
@@ -1359,8 +1416,63 @@ static func seed_esplab(main: Node, prop_id: String) -> String:
 	return node_id
 
 
+## A placed Display Lab screen or projector's graph node: ONE appliance bound
+## both ways to the prop, billing DisplaySpec.watts_at(spec, brightness) (max =
+## full brightness). Its scene_device_path is the DisplayLabRuntime node, so
+## GraphAcLoad bills what the runtime says it draws (0 while dark). A record
+## that names an existing node binds that one; re-applying (the designer's
+## Apply) re-rates it in ONE update_item, so one undo step.
+static func seed_display(main: Node, prop_id: String) -> String:
+	if main == null or prop_id.is_empty():
+		return ""
+	var rec := get_prop_record(main, prop_id)
+	if rec.is_empty():
+		return ""
+	var spec: Dictionary = DisplaySpec.resolve(rec.get("display_spec", {}) as Dictionary 		if rec.get("display_spec") is Dictionary else {})
+	var watts := DisplaySpec.watts_at(spec, float(spec.get("brightness", 1.0)))
+	var full := DisplaySpec.watts_at(spec, 1.0)
+	var path := display_runtime_path(main, prop_id)
+	var gid := str(rec.get("graph_item_id", ""))
+	var sgv := _system_graph_view(main)
+	var gmodel: Variant = sgv.get("model") if sgv != null else null
+	if not gid.is_empty() and gmodel != null and not (gmodel.call("get_item", gid) as Dictionary).is_empty():
+		var it: Dictionary = gmodel.call("get_item", gid)
+		var specs: Dictionary = (it.get("specs", {}) as Dictionary).duplicate(true)
+		specs["name"] = str(spec.get("name", specs.get("name", "Display")))
+		specs["avg_watts"] = watts
+		specs["max_watts"] = full
+		specs["display_spec"] = spec
+		specs["model_id"] = DisplayBuilder.MODEL_ID
+		specs["bound_prop_id"] = prop_id
+		if not path.is_empty():
+			specs["scene_device_path"] = path
+		gmodel.call("update_item", gid, {"specs": specs})
+		return gid
+	var gspecs := {"name": str(spec.get("name", "Display")), "avg_watts": watts, "max_watts": full,
+		"display_spec": spec, "model_id": DisplayBuilder.MODEL_ID, "requested_state": "on", "current_state": "on",
+		"design_ref": {"designer": "displaylab", "preset_id": str(spec.get("preset_id", ""))}}
+	if not path.is_empty():
+		gspecs["scene_device_path"] = path
+	var node_id := _create_bound_graph_node(main, prop_id, {
+		"node_type": "appliance", "width": 160.0, "height": 104.0, "specs": gspecs})
+	if not node_id.is_empty():
+		update_prop_record(main, prop_id, {"graph_item_id": node_id}, false)
+	return node_id
+
+
+## Absolute scene path of a placed display's runtime node ("" when the prop
+## is not in the tree): what the graph node's scene_device_path must be.
+static func display_runtime_path(main: Node, prop_id: String) -> String:
+	var prop := PlacedPropRuntime.find_by_prop_id(main, prop_id)
+	if prop == null or not prop.is_inside_tree():
+		return ""
+	return str(prop.get_path()) + "/" + DisplayLabRuntime.node_name_for(prop_id)
+
+
 ## A placed battery bank (Battery Lab) is one graph battery bound to the
 ## prop: the bank's voltage, Ah, kWh and its BMS limits (max charge /
+## discharge current, coldest charging temperature), which SolarUI and the
+## bake honour. Re-applying keeps the battery's state of charge.
 ## A placed waste bin is one TYPED WASTE STORE on the graph, bound to the
 ## prop (food/waste realism plan Phase 8) — WasteBinRuntime then draws the
 ## store's item ledger as the visible pile of bottles and cans. A record
@@ -1391,8 +1503,6 @@ static func seed_waste_bin(main: Node, prop_id: String) -> String:
 	return node_id
 
 
-## discharge current, coldest charging temperature), which SolarUI and the
-## bake honour. Re-applying keeps the battery's state of charge.
 static func seed_battery_bank(main: Node, prop_id: String) -> String:
 	if main == null or prop_id.is_empty():
 		return ""
@@ -1475,6 +1585,155 @@ static func seed_controller(main: Node, prop_id: String) -> String:
 		update_prop_record(main, prop_id, {"graph_item_id": node_id}, false)
 	_wire_waiting_banks(main)
 	return node_id
+
+
+## Placed network gear (Network Designer, NetPlace): each device the record
+## holds (one, or a cabinet's) binds the graph node with its uid in the
+## record's design; with none, one is made from the catalog. Indoor gear left
+## out in the open is marked `placed_outdoor` (one shelter test, here). Then
+## every Ethernet / fiber wire between two placed devices becomes a routed 3D
+## cable (`visible_3d`); wires inside one cabinet stay short patch leads.
+## Idempotent; returns the graph ids in the record's uid order.
+static func seed_netgear(main: Node, prop_id: String) -> Array:
+	var out: Array = []
+	if main == null or prop_id.is_empty():
+		return out
+	var rec := get_prop_record(main, prop_id)
+	var uids := NetPlace.uids_of(rec)
+	if uids.is_empty():
+		return out
+	var sgv := _system_graph_view(main)
+	var gmodel: Variant = sgv.get("model") if sgv != null else null
+	if gmodel == null:
+		return out
+	var cab: Dictionary = rec.get("net_cabinet_spec", {}) as Dictionary if rec.get("net_cabinet_spec") is Dictionary else {}
+	var one: Dictionary = rec.get("net_device_spec", {}) as Dictionary if rec.get("net_device_spec") is Dictionary else {}
+	var design := str((one if not one.is_empty() else cab).get("design", "net"))
+	# -1 = the prop node is not in the tree yet. Leaving the flag alone beats
+	# erasing it: a rebuild can free the node between this call and the deferred
+	# one, and "not probed" is not "indoors".
+	var outdoor := _netgear_outdoors(main, prop_id)
+	for u in uids:
+		var uid := str(u)
+		var model_id := str(one.get("model", "")) if not one.is_empty() else str((cab.get("models", {}) as Dictionary).get(uid, ""))
+		var label := str(one.get("label", "")) if not one.is_empty() else str((cab.get("labels", {}) as Dictionary).get(uid, ""))
+		var opts: Dictionary = ((one.get("opts", {}) as Dictionary).duplicate(true)) if not one.is_empty() else {}
+		var gid := ""
+		for it in gmodel.get("items"):
+			var sp: Dictionary = (it as Dictionary).get("specs", {}) as Dictionary
+			if str(sp.get("net_uid", "")) == uid and str(sp.get("net_design", "")) == design:
+				gid = str((it as Dictionary)["id"])
+				break
+		# A device placed from the library already has its node (the place
+		# path made it, bound to this prop): adopt it as this uid's node.
+		if gid == "" and cab.is_empty():
+			var bound := str(rec.get("graph_item_id", ""))
+			var bit: Dictionary = gmodel.call("get_item", bound) if not bound.is_empty() else {}
+			if not bit.is_empty():
+				var bsp: Dictionary = (bit.get("specs", {}) as Dictionary).duplicate(true)
+				bsp["net_uid"] = uid
+				bsp["net_design"] = design
+				gmodel.call("update_item", bound, {"specs": bsp})
+				gid = bound
+		var row := NetCatalog.row(model_id)
+		# A comms cabinet is a weatherproof box: only a lone device is "outside".
+		var probed := outdoor >= 0.0
+		var in_open := probed and outdoor > 0.0 and cab.is_empty() and not bool(row.get("outdoor", false))
+		if gid == "":
+			var mini := NetSpec.empty(label)
+			mini["id"] = design
+			(mini["devices"] as Array).append({"uid": uid, "model": model_id, "label": label, "opts": opts, "place": {}})
+			var d := NetSolve.solve(mini)
+			if not (d["devices"] as Dictionary).has(uid):
+				continue
+			var ns := NetGraph.node_specs(d, uid, design)
+			ns["model_id"] = NetPlace.CABINET_MODEL_ID if not cab.is_empty() else NetPlace.DEVICE_MODEL_ID
+			ns["current_state"] = "on"
+			if in_open:
+				(ns["net_opts"] as Dictionary)["placed_outdoor"] = true
+			gid = _create_bound_graph_node(main, prop_id, {"node_type": "appliance", "width": 150.0, "height": 96.0,
+				"specs": ns, "label": str(ns["name"])})
+		else:
+			var it2: Dictionary = gmodel.call("get_item", gid)
+			if str((it2.get("specs", {}) as Dictionary).get("bound_prop_id", "")) != prop_id:
+				_create_bound_graph_node(main, prop_id, {"node_type": "appliance", "existing_item_id": gid,
+					"specs": {}, "label": label})
+			var sp2: Dictionary = ((gmodel.call("get_item", gid) as Dictionary).get("specs", {}) as Dictionary).duplicate(true)
+			if probed:
+				var no: Dictionary = (sp2.get("net_opts", {}) as Dictionary).duplicate(true)
+				if bool(no.get("placed_outdoor", false)) != in_open:
+					if in_open:
+						no["placed_outdoor"] = true
+					else:
+						no.erase("placed_outdoor")
+					sp2["net_opts"] = no
+					gmodel.call("update_item", gid, {"specs": sp2})
+		if gid != "":
+			out.append(gid)
+	if not out.is_empty() and str(rec.get("graph_item_id", "")) != str(out[0]):
+		update_prop_record(main, prop_id, {"graph_item_id": str(out[0])}, false)
+	route_netgear_cables(main)
+	return out
+
+
+## Every Ethernet / fiber wire between two placed network props drawn as a
+## routed 3D cable; a cabinet's own patch leads stay schematic.
+static func route_netgear_cables(main: Node) -> int:
+	var sgv := _system_graph_view(main)
+	var gmodel: Variant = sgv.get("model") if sgv != null else null
+	if gmodel == null:
+		return 0
+	var prop_of := func(iid: String) -> String:
+		var it: Dictionary = gmodel.call("get_item", iid)
+		var sp: Dictionary = it.get("specs", {}) as Dictionary
+		var mid := str(sp.get("model_id", ""))
+		if mid != NetPlace.DEVICE_MODEL_ID and mid != NetPlace.CABINET_MODEL_ID and str(sp.get("net_uid", "")) == "":
+			return ""
+		return str(sp.get("bound_prop_id", ""))
+	var w := NetPlace.wires_to_route(gmodel.get("connections"), prop_of)
+	var n := 0
+	for cid in w["route"]:
+		var c: Dictionary = gmodel.call("get_connection", str(cid))
+		if not bool(c.get("visible_3d", false)):
+			gmodel.call("update_connection", str(cid), {"visible_3d": true, "conduit_type": "ethernet"})
+			n += 1
+	for cid in w["patch"]:
+		var c2: Dictionary = gmodel.call("get_connection", str(cid))
+		if bool(c2.get("visible_3d", false)) or float(c2.get("net_length_m", 0.0)) != NetPlace.PATCH_M:
+			gmodel.call("update_connection", str(cid), {"visible_3d": false, "net_length_m": NetPlace.PATCH_M})
+	return n
+
+
+## 1 when the prop stands in the open, 0 when a roof covers it, -1 when the
+## node is not in the tree yet (the caller leaves the flag alone).
+static func _netgear_outdoors(main: Node, prop_id: String) -> float:
+	var node := PlacedPropRuntime.find_by_prop_id(main, prop_id) as Node3D
+	if node == null or not node.is_inside_tree():
+		return -1.0
+	var ex: Array = []
+	var body := node.get_node_or_null("PropBody") as CollisionObject3D
+	if body != null:
+		ex.append(body.get_rid())
+	# The room's generated body is the shed mesh. A shed is not shelter — the
+	# cabinet is what makes network gear weatherproof — so those bodies are
+	# skipped. A house roof still counts.
+	var props := node.get_parent()
+	if props != null:
+		for c in props.get_children():
+			if not (c is PlacedProp):
+				continue
+			if str((c as PlacedProp).model_id) != SpaceRoomBuilder.MODEL_ID:
+				continue
+			var shed := c.get_node_or_null("PropBody") as CollisionObject3D
+			if shed != null:
+				ex.append(shed.get_rid())
+	# Shelter is looked up by path so this file still compiles without it.
+	const SHELTER_PATH := "res://core/shelter.gd"
+	if not ResourceLoader.exists(SHELTER_PATH):
+		return -1.0
+	var probe: Dictionary = load(SHELTER_PATH).call("probe", node,
+		node.global_position + Vector3(0.0, 1.0, 0.0), ex)
+	return 0.0 if float(probe.get("covered", 0.0)) >= 0.5 else 1.0
 
 
 ## Every placed bank whose graph battery is wired to no controller gets its
@@ -1746,6 +2005,14 @@ static func seed_pvlab_graph(main: Node, prop_id: String) -> bool:
 		return false
 	var tag := pvlab_array_tag(prop_id)
 	var rec := get_prop_record(main, prop_id)
+	# One panel placed from the library: its panel node is the graph side
+	# (bound by the place path); no designed array is made beside it.
+	var bound := str(rec.get("graph_item_id", ""))
+	var gm: Variant = sgv.get("model")
+	if not bound.is_empty() and gm != null:
+		var bit: Dictionary = gm.call("get_item", bound)
+		if str(bit.get("type", "")) == "panel":
+			return true
 	var spec: Variant = rec.get("pvlab_spec")
 	if not (spec is Dictionary) or bool(rec.get("packed", false)):
 		sgv.call("remove_designed_solar_array", tag)
@@ -2022,7 +2289,7 @@ static func _build_ghost(main: Node, model_id: String) -> Node3D:
 	# must build THAT design, not the builder's default (a concentrator's
 	# ghost was always the default dish).
 	var rec_extra_d: Dictionary = _placement_prep.get("record_extra", {}) as Dictionary
-	for dk in ["battery_bank_spec", "controller_spec", "csplab_spec", "windlab_spec", "pelton_spec", "tc_spec", "esp_spec", "farmbot_spec", "earthship_spec", "building_spec", "greenhouse_spec", "light_rack_spec", "grow_bed_spec"]:
+	for dk in ["display_spec", "net_device_spec", "net_cabinet_spec", "battery_bank_spec", "controller_spec", "csplab_spec", "windlab_spec", "pelton_spec", "tc_spec", "esp_spec", "farmbot_spec", "earthship_spec", "building_spec", "greenhouse_spec", "light_rack_spec", "grow_bed_spec", "space_spec", "kitchen_spec", "shower_spec", "toilet_spec"]:
 		if rec_extra_d.has(dk) and not extras.has(dk):
 			extras[dk] = rec_extra_d[dk]
 	var model := ModelCatalog.instantiate(model_id, extras)

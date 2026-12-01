@@ -68,7 +68,7 @@ func catalog() -> Array:
 func start_challenge_id(challenge_id: String) -> bool:
 	var def: ChallengeDef = ChallengeCatalogScript.by_id(challenge_id)
 	if def == null:
-		challenge_toast.emit("Unknown challenge: %s" % challenge_id, TOAST_ERROR)
+		challenge_toast.emit(I18n.f("Unknown challenge: {challenge_id}", {"challenge_id": challenge_id}), TOAST_ERROR)
 		return false
 	return start_challenge(def)
 
@@ -84,8 +84,7 @@ func start_challenge(def: ChallengeDef) -> bool:
 			and _bake_engine.phase() == ChallengeBakeEngine.Phase.AWAIT_RETRY:
 		if _bake_engine.retry():
 			_last_status = "running"
-			challenge_toast.emit("Retrying: %s (attempt %d)" % [
-				def.title, _bake_engine.attempts()], TOAST_INFO)
+			challenge_toast.emit(I18n.f("Retrying: {title} (attempt {attempts})", {"title": def.title, "attempts": "%d" % _bake_engine.attempts()}), TOAST_INFO)
 			challenge_started.emit(def.id, def)
 			return true
 	# The tutorial sandbox owns the graph while active — a challenge started
@@ -128,7 +127,7 @@ func start_challenge(def: ChallengeDef) -> bool:
 
 	set_process(not def.is_prebake())
 	challenge_started.emit(def.id, def)
-	challenge_toast.emit("Challenge started: %s" % def.title, TOAST_INFO)
+	challenge_toast.emit(I18n.f("Challenge started: {title}", {"title": def.title}), TOAST_INFO)
 	var gv := _graph_view()
 	if gv != null and gv.has_method("try_seed_puzzle_starter"):
 		var power_only := def.id.begins_with("keep_lights_on")
@@ -173,8 +172,7 @@ func bake_engine() -> ChallengeBakeEngine:
 
 
 func _on_bake_failed_at(abs_h: float, reason: String) -> void:
-	challenge_toast.emit("System failed %.1f h in — %s. Watching the run…" % [
-		maxf(abs_h - _start_abs, 0.0), ChallengeDef.reason_label(reason)], TOAST_WARN)
+	challenge_toast.emit(I18n.f("System failed {start_abs} h in — {reason}. Watching the run…", {"start_abs": "%.1f" % maxf(abs_h - _start_abs, 0.0), "reason": ChallengeDef.reason_label(reason)}), TOAST_WARN)
 
 
 ## Playback parked at the breakpoint: surface the classic failed result (the
@@ -221,7 +219,9 @@ func _on_bake_succeeded(bake_result: Dictionary) -> void:
 				"elapsed_h": float(bake_result.get("elapsed_h", 0.0)),
 				"utilization_pct": util,
 				"attempts": int(bake_result.get("attempts", 1)),
-			})
+				"fidelity": bake_result.get("fidelity", {}),
+			}, str((bake_result.get("fidelity", {}) as Dictionary).get("rank", "full")))
+	result["fidelity"] = bake_result.get("fidelity", {})
 	result["score"] = score
 	result["new_best"] = best > 0.0
 	result["utilization_pct"] = util
@@ -229,8 +229,7 @@ func _on_bake_succeeded(bake_result: Dictionary) -> void:
 	_last_status = "won"
 	_active = false
 	challenge_won.emit(_def.id, result)
-	challenge_toast.emit("Challenge complete: %s (score %.0f, %.0f%% PV used, attempt %d)" % [
-		_def.title, score, util, int(bake_result.get("attempts", 1))], TOAST_OK)
+	challenge_toast.emit(I18n.f("Challenge complete: {title} (score {score}, {util}% PV used, attempt {attempts})", {"title": _def.title, "score": "%.0f" % score, "util": "%.0f" % util, "attempts": "%d" % (int(bake_result.get("attempts", 1)))}), TOAST_OK)
 
 
 func _solar_ui_node() -> Node:
@@ -371,7 +370,7 @@ func _check_win(result: Dictionary, metrics: Dictionary) -> Dictionary:
 	set_process(false)
 	challenge_won.emit(_def.id, result)
 	challenge_toast.emit(
-			"Challenge complete: %s (score %.0f)" % [_def.title, score], TOAST_OK)
+			I18n.f("Challenge complete: {title} (score {score})", {"title": _def.title, "score": "%.0f" % score}), TOAST_OK)
 	return result
 
 
@@ -390,7 +389,7 @@ func _fail_internal(reason: String) -> void:
 	_last_status = "failed"
 	set_process(false)
 	challenge_failed.emit(cid, reason)
-	challenge_toast.emit("Challenge failed — %s" % ChallengeDef.reason_label(reason), TOAST_ERROR)
+	challenge_toast.emit(I18n.f("Challenge failed — {reason}", {"reason": ChallengeDef.reason_label(reason)}), TOAST_ERROR)
 
 
 func _resolve_start_abs(main_node: Node, def: ChallengeDef) -> float:

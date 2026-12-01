@@ -651,7 +651,7 @@ func _rebuild_level_spins() -> void:
 	var max_h := float(_selected_meta(_height_opt, 16))
 	for i in range(n):
 		var v: float = prev[i] if i < prev.size() else PalletRackBuilder._default_level_height_ft(i)
-		var sp := _add_spin(_level_box, "  Level %d height (ft)" % (i + 1),
+		var sp := _add_spin(_level_box, I18n.f("  Level {value} height (ft)", {"value": "%d" % ((i + 1))}),
 			0.25, maxf(max_h - 0.5, 0.25), 0.25, clampf(float(v), 0.25, max_h))
 		_level_spins.append(sp)
 	_on_control_changed()
@@ -1310,9 +1310,9 @@ func _finalize_manip() -> void:
 			var mi := int(_manip_start.get("mod", 0))
 			var shared := int(_manip_start.get("shared", 0))
 			if shared >= 2:
-				_flash("Rack %d moved — %s shared with another rack." % [mi + 1, UiText.count(shared, "upright")])
+				_flash(I18n.f("Rack {mi} moved — {shared} shared with another rack.", {"mi": "%d" % (mi + 1), "shared": UiText.count(shared, "upright")}))
 			else:
-				_flash("Rack %d moved — it does not touch another rack now." % (mi + 1))
+				_flash(I18n.f("Rack {mi} moved — it does not touch another rack now.", {"mi": "%d" % ((mi + 1))}))
 			_refresh_module_ui()
 		"cell_move":
 			var dlt: Vector2i = _manip_start.get("delta", Vector2i.ZERO)
@@ -1336,7 +1336,7 @@ func _finalize_manip() -> void:
 			if ["door", "window"].has(str(el.get("type", ""))) and _wall_chks.has(face) \
 					and not (_wall_chks[face] as CheckBox).button_pressed:
 				(_wall_chks[face] as CheckBox).set_pressed_no_signal(true)
-				_flash("Turned the %s wall on for it." % face)
+				_flash(I18n.f("Turned the {face} wall on for it.", {"face": face}))
 		"deck_move", "beam_move":
 			for id in _manip_targets:
 				if not str(id).begins_with("cell:"):
@@ -1516,7 +1516,7 @@ func _show_hidden(roots: Array) -> void:
 			wdel.erase(_id_key(sid))
 	_spec["beam_overrides"] = bov
 	_spec["wall_sheet_deleted"] = wdel
-	_flash("Showing %s again." % UiText.count(hid.size(), "hidden part"))
+	_flash(I18n.f("Showing {hid} again.", {"hid": UiText.count(hid.size(), "hidden part")}))
 	_queue_rebuild(true)
 
 
@@ -1731,7 +1731,7 @@ func _update_sel_hud() -> void:
 		return
 	if _sel_nodes.is_empty():
 		_sel_hud.text = "" if _ctx.is_empty() else \
-			"Inside %s — click a part  (Esc or click outside to close)" % _node_label(str(_ctx[-1]))
+			I18n.f("Inside {ctx} — click a part  (Esc or click outside to close)", {"ctx": _node_label(str(_ctx[-1]))})
 		return
 	var el := _element_by_id(_selected_element_id())
 	if not el.is_empty() and _sel_nodes.size() == 1:
@@ -2050,7 +2050,7 @@ func _update_bom(node: Node3D) -> void:
 	if int(b.get("ladders", 0)) > 0:
 		extras.append(UiText.count(int(b["ladders"]), "ladder"))
 	if float(b.get("railing_ft", 0.0)) > 0.5:
-		extras.append("%d ft of railing" % int(round(float(b["railing_ft"]))))
+		extras.append(I18n.f("{railing_ft} ft of railing", {"railing_ft": "%d" % (int(round(float(b["railing_ft"]))))}))
 	if not extras.is_empty():
 		lines.append("   ".join(extras))
 	_bom_lbl.text = "\n".join(lines)
@@ -2366,7 +2366,7 @@ func _on_load_design() -> void:
 		return
 	var meta: Variant = _design_opt.get_selected_metadata()
 	if meta != null and load_design(str(meta)):
-		_flash("Loaded \"%s\" — Ctrl+Z goes back." % _design_opt.get_item_text(_design_opt.selected))
+		_flash(I18n.f("Loaded \"{selected}\" — Ctrl+Z goes back.", {"selected": _design_opt.get_item_text(_design_opt.selected)}))
 
 
 func _on_save_design() -> void:
@@ -2386,7 +2386,7 @@ func _on_save_design() -> void:
 		saved.append(rec)
 	_library["designs"] = saved
 	if PalletRackBuilder.save_library(_library):
-		_flash("Saved \"%s\" to your library." % name)
+		_flash(I18n.f("Saved \"{name}\" to your library.", {"name": name}))
 	else:
 		_flash("Could not write the library file.")
 	_refresh_design_list()
@@ -2408,7 +2408,7 @@ func _on_forget_design() -> void:
 	_library["designs"] = saved
 	PalletRackBuilder.save_library(_library)
 	_refresh_design_list()
-	_flash("Forgot \"%s\"." % name)
+	_flash(I18n.f("Forgot \"{name}\".", {"name": name}))
 
 
 func _save_element_preset(name: String) -> void:
@@ -2431,7 +2431,7 @@ func _save_element_preset(name: String) -> void:
 	_library["elements"] = saved
 	PalletRackBuilder.save_library(_library)
 	_refresh_element_presets()
-	_flash("Saved \"%s\" — place it on any rack from Add to the structure." % rec["name"])
+	_flash(I18n.f("Saved \"{name}\" — place it on any rack from Add to the structure.", {"name": rec["name"]}))
 
 
 func _arm_element_preset() -> void:
@@ -2635,7 +2635,7 @@ func _tool_click(local_pos: Vector2, keep_tool: bool) -> void:
 		var face := str(cand.get("face", ""))
 		if _wall_chks.has(face) and not (_wall_chks[face] as CheckBox).button_pressed:
 			(_wall_chks[face] as CheckBox).set_pressed_no_signal(true)
-			_flash("Turned the %s wall on for it." % face)
+			_flash(I18n.f("Turned the {face} wall on for it.", {"face": face}))
 	add_element(cand, false)
 	if not keep_tool:
 		_set_tool("")
@@ -2768,7 +2768,7 @@ func _mirror_selected_element() -> void:
 	if el.is_empty() or not el.has("face"):
 		return
 	add_element(PalletRackBuilder.mirror_element(el, _spec))
-	_flash("Mirrored onto the %s." % str(PalletRackBuilder.OPPOSITE_FACE.get(str(el["face"]), "")))
+	_flash(I18n.f("Mirrored onto the {face}.", {"face": str(PalletRackBuilder.OPPOSITE_FACE.get(str(el["face"]), ""))}))
 
 
 # ---- The element list ----
@@ -2874,7 +2874,7 @@ func _refresh_inspector() -> void:
 		var cur := str(segs.get(str(seg), el.get("surface", "solar")))
 		var opt := _insp_option(PalletRackBuilder.SLOPE_SURFACES, cur)
 		opt.item_selected.connect(func(i: int) -> void: _on_seg_surface(str(opt.get_item_metadata(i))))
-		_insp_row("This bay (%d)" % (seg + 1), opt)
+		_insp_row(I18n.f("This bay ({seg})", {"seg": "%d" % ((seg + 1))}), opt)
 		_insp_fields["_seg"] = opt
 		_insp_box.add_child(_small_label("Click the slope away from this bay to edit the whole array."))
 	for f in (PalletRackBuilder.ELEMENT_FIELDS.get(t, []) as Array):
@@ -3201,7 +3201,7 @@ func _refresh_crumbs() -> void:
 		b.add_theme_font_size_override("font_size", 12)
 		var here := i == path.size() - 1
 		b.add_theme_color_override("font_color", C_PRIMARY if here else C_TEXT)
-		b.tooltip_text = "You are here" if here else "Close back to %s" % b.text
+		b.tooltip_text = "You are here" if here else I18n.f("Close back to {b}", {"b": b.text})
 		var depth := i
 		b.pressed.connect(func() -> void:
 			if depth < _ctx.size():
@@ -3327,7 +3327,7 @@ func _refresh_parts_card() -> void:
 	if one:
 		_add_size_rows(first)
 	if hidden_n > 0:
-		_insp_box.add_child(_small_button("Show %s inside" % UiText.count(hidden_n, "hidden part"),
+		_insp_box.add_child(_small_button(I18n.f("Show {hidden_n} inside", {"hidden_n": UiText.count(hidden_n, "hidden part")}),
 			"Bring back what is hidden inside the selection", func() -> void: _show_hidden(_sel_nodes)))
 	var brow := HBoxContainer.new()
 	brow.add_theme_constant_override("separation", 4)
@@ -3463,8 +3463,7 @@ func _on_add_section() -> void:
 	_modules.append({"spec": rs, "xf": xf})
 	_switch_module(_modules.size() - 1)
 	_refresh_module_ui()
-	_flash("Added a section of %s × %s on the %s — editing it now. Pick another rack under Sections to go back." % [
-		UiText.count(nb, "bay"), UiText.count(nc, "column"), face])
+	_flash(I18n.f("Added a section of {nb} × {nc} on the {face} — editing it now. Pick another rack under Sections to go back.", {"nb": UiText.count(nb, "bay"), "nc": UiText.count(nc, "column"), "face": face}))
 
 
 func _delete_label() -> String:
@@ -3663,7 +3662,7 @@ func _switch_module(i: int) -> void:
 	_sync_controls()
 	_refresh_module_ui()
 	_queue_rebuild(true)
-	_flash("Editing rack %d." % (i + 1))
+	_flash(I18n.f("Editing rack {value}.", {"value": "%d" % ((i + 1))}))
 
 
 func _spec_sig(spec: Dictionary) -> String:
@@ -3804,8 +3803,7 @@ func _refresh_module_ui() -> void:
 		opt.add_theme_font_size_override("font_size", 11)
 		for i in _modules.size():
 			var ms := _mod_spec(i)
-			opt.add_item("Rack %d · %s × %s" % [i + 1, UiText.count(int(ms.get("bay_count", 1)), "bay"),
-				UiText.count(int(ms.get("column_count", 1)), "column")])
+			opt.add_item(I18n.f("Rack {value} · {bay_count} × {column_count}", {"value": "%d" % (i + 1), "bay_count": UiText.count(int(ms.get("bay_count", 1)), "bay"), "column_count": UiText.count(int(ms.get("column_count", 1)), "column")}))
 		opt.select(_active_mod)
 		opt.item_selected.connect(func(i: int) -> void: _switch_module(i))
 		row.add_child(opt)
@@ -3820,12 +3818,12 @@ func _refresh_module_ui() -> void:
 		var trow := HBoxContainer.new()
 		trow.add_theme_constant_override("separation", 4)
 		var who := "this rack" if _modules.size() > 1 else "the rack"
-		var tl := _small_label("Turn %s:" % who)
+		var tl := _small_label(I18n.f("Turn {who}:", {"who": who}))
 		tl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		trow.add_child(tl)
-		trow.add_child(_small_button("⟲ 90°", "Turn %s a quarter turn to the left about its middle" % who,
+		trow.add_child(_small_button("⟲ 90°", I18n.f("Turn {who} a quarter turn to the left about its middle", {"who": who}),
 			func() -> void: turn_active(90.0)))
-		trow.add_child(_small_button("⟳ 90°", "Turn %s a quarter turn to the right about its middle" % who,
+		trow.add_child(_small_button("⟳ 90°", I18n.f("Turn {who} a quarter turn to the right about its middle", {"who": who}),
 			func() -> void: turn_active(-90.0)))
 		_mod_box.add_child(trow)
 	if not _bound_prop_id.is_empty():
@@ -3886,7 +3884,7 @@ func _on_plan_build() -> void:
 		"tl": UiText.duration(PalletRackBuildPlan.critical_path(tl) / 3600.0),
 	})
 	if Time.get_ticks_msec() - t0 > 400:
-		_crew_lbl.text += " (planned in %.1f s)" % ((Time.get_ticks_msec() - t0) / 1000.0)
+		_crew_lbl.text += I18n.f(" (planned in {t0} s)", {"t0": "%.1f" % (((Time.get_ticks_msec() - t0) / 1000.0))})
 
 
 func _on_rehearse_build() -> void:
@@ -3950,8 +3948,7 @@ func _find_fuse_candidates() -> void:
 				nearest_reason = str(res.get("reason", ""))
 			continue
 		found += 1
-		var label := "Join the rack %s away · %s shared" % [UiText.num(dist, "m", 2),
-			UiText.count(int(res["shared"]), "upright")]
+		var label := I18n.f("Join the rack {dist} away · {shared} shared", {"dist": UiText.num(dist, "m", 2), "shared": UiText.count(int(res["shared"]), "upright")})
 		var rel := {"x": float(res["x"]), "z": float(res["z"]), "yaw": float(res["yaw"])}
 		var b := _small_button(label, "It becomes part of this build; Split off takes it out again",
 			func() -> void: _join_rack(pid, rel))
@@ -3959,7 +3956,7 @@ func _find_fuse_candidates() -> void:
 		_fuse_box.add_child(b)
 	if found == 0:
 		_fuse_box.add_child(_small_label("No placed rack meets this one." +
-			((" The nearest (%s away): %s." % [UiText.num(nearest_d, "m", 2), nearest_reason])
+			((I18n.f(" The nearest ({nearest_d} away): {nearest_reason}.", {"nearest_d": UiText.num(nearest_d, "m", 2), "nearest_reason": nearest_reason}))
 				if not nearest_reason.is_empty() else "")))
 
 
@@ -4170,7 +4167,7 @@ func _preview_el_bays(local_pos: Vector2) -> void:
 	_sel_hud.text = I18n.f("{type} on the {face} face, {span}  (drag onto another face to move it there)", {
 		"type": PalletRackBuilder.ELEMENT_LABELS.get(str(el.get("type", "")), "Element"),
 		"face": face,
-		"span": ("bay %d" % (from + 1)) if span == 0 else ("bays %d–%d" % [from + 1, from + span + 1]),
+		"span": (I18n.f("bay {from}", {"from": "%d" % ((from + 1))})) if span == 0 else (I18n.f("bays {from}–{span}", {"from": "%d" % (from + 1), "span": "%d" % (from + span + 1)})),
 	})
 	_queue_rebuild(true, true)
 
@@ -4533,11 +4530,11 @@ func turn_active(deg: float) -> void:
 	_queue_rebuild(true)
 	var dir := "left" if deg > 0.0 else "right"
 	if _modules.size() < 2:
-		_flash("Turned %s — Apply turns the placed rack." % dir)
+		_flash(I18n.f("Turned {dir} — Apply turns the placed rack.", {"dir": dir}))
 	elif shared >= 2:
-		_flash("Turned %s — %s meet another rack's." % [dir, UiText.count(shared, "upright")])
+		_flash(I18n.f("Turned {dir} — {shared} meet another rack's.", {"dir": dir, "shared": UiText.count(shared, "upright")}))
 	else:
-		_flash("Turned %s — it does not touch another rack now; drag it into place." % dir)
+		_flash(I18n.f("Turned {dir} — it does not touch another rack now; drag it into place.", {"dir": dir}))
 
 
 ## The preview's frame moved by `k` (new frame from old): move the camera with

@@ -495,7 +495,7 @@ func _draw() -> void:
 		Color(0.16, 0.24, 0.42, 0.35))
 	if nodes.is_empty():
 		var f := _font if _font != null else get_theme_default_font()
-		draw_string(f, Vector2(0, size.y * 0.5), "Nothing to show here", HORIZONTAL_ALIGNMENT_CENTER,
+		draw_string(f, Vector2(0, size.y * 0.5), I18n.t("Nothing to show here"), HORIZONTAL_ALIGNMENT_CENTER,
 			size.x, UITheme.FONT_MD, UITheme.C_TEXT_M)
 		return
 	PerfSpan.begin("pack_draw")
@@ -623,8 +623,8 @@ func _draw_labels(cands: Array) -> void:
 
 func _text(f: Font, pos: Vector2, t: String, fs: int, w: float, col: Color, shadow: bool) -> void:
 	if shadow:
-		draw_string(f, pos + Vector2(0, 1), t, HORIZONTAL_ALIGNMENT_CENTER, w, fs, Color(0, 0, 0, 0.55))
-	draw_string(f, pos, t, HORIZONTAL_ALIGNMENT_CENTER, w, fs, col)
+		draw_string(f, pos + Vector2(0, 1), I18n.t(t), HORIZONTAL_ALIGNMENT_CENTER, w, fs, Color(0, 0, 0, 0.55))
+	draw_string(f, pos, I18n.t(t), HORIZONTAL_ALIGNMENT_CENTER, w, fs, col)
 
 
 static func _overlaps(r: Rect2, placed: Array) -> bool:

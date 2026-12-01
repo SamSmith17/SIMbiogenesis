@@ -64,14 +64,14 @@ func start(main: Node, start_abs: float, end_abs: float, variants: Array) -> Str
 	if end_abs <= start_abs:
 		return "Pick a span that ends after it starts."
 	if end_abs - start_abs > MAX_SPAN_H:
-		return "Pick a span of at most %d days." % int(MAX_SPAN_H / 24.0)
+		return I18n.f("Pick a span of at most {max_span_h} days.", {"max_span_h": "%d" % int(MAX_SPAN_H / 24.0)})
 	if variants.size() < 2:
 		return "Pick two versions to compare."
 	_span = PackedFloat64Array([start_abs, end_abs])
 	_step = CalibrationExperiment.step_for(end_abs - start_abs)
 	var bat := ExperimentEvaluator.battery_of(su)
 	var soc0 := float(su.get("battery_kwh_stored")) if su.get("battery_kwh_stored") != null else 0.5 * float(bat["cap_kwh"])
-	_start_note = "Both start from the battery as it is now (%s)." % UiText.pct(soc0 / maxf(float(bat["cap_kwh"]), 1e-6))
+	_start_note = I18n.f("Both start from the battery as it is now ({cap_kwh}).", {"cap_kwh": UiText.pct(soc0 / maxf(float(bat["cap_kwh"]), 1e-6))})
 	_runs.clear()
 	var host := main.find_child("SystemGraphView", true, false)
 	for v in variants:
@@ -92,6 +92,7 @@ static func make_run(w: ExperimentWorld, bat: Dictionary, a: float, b: float, st
 	r.resume_pct = float(bat["resume_pct"])
 	r.ceff = float(bat["ceff"])
 	r.deff = float(bat["deff"])
+	r.inverter = bat.get("inverter", {}) as Dictionary
 	r.configure(a, b, step, float(bat["cap_kwh"]), soc0, w.inputs_at)
 	r.before_step = w.before_step
 	return r
@@ -120,8 +121,7 @@ func _process(_delta: float) -> void:
 	var f := 0.0
 	for e in _runs:
 		f += (e["run"] as ExperimentEnergyRun).progress()
-	progress.emit(f / float(_runs.size()), "Simulating %s for %s…" % [
-		UiText.duration(_span[1] - _span[0]), UiText.count(_runs.size(), "version")])
+	progress.emit(f / float(_runs.size()), I18n.f("Simulating {span} for {runs}…", {"span": UiText.duration(_span[1] - _span[0]), "runs": UiText.count(_runs.size(), "version")}))
 	if all_done:
 		_running = false
 		set_process(false)
@@ -131,18 +131,24 @@ func _process(_delta: float) -> void:
 func result() -> Dictionary:
 	var sims: Array = []
 	for e in _runs:
-		var r: ExperimentEnergyRun = e["run"]
-		var w: ExperimentWorld = e["world"]
-		r.series.label = str(e["label"])
-		var res := w.resource_summary()
-		var en := ExperimentScore.energy(r.series)
-		en.merge(res.get("totals", {}), true)
-		sims.append({"id": e["id"], "label": e["label"], "series": r.series, "energy": en,
-			"resources": res,
-			"flows": w.flow_loop_input(float(_span[0]), float(_span[1])),
-			"automation_rules": w.automations.rules.size(), "automation_log": w.automations.log})
+		sims.append(sim_entry(str(e["id"]), str(e["label"]), e["run"], e["world"], _span))
 	return {"mode": "ab", "span": _span, "step_h": _step, "sims": sims,
 		"report": {"start_soc_note": _start_note}}
+
+
+## One finished variant as result()'s `sims` entry (shared with the
+## optimizer's batches, so both score a run the same way).
+static func sim_entry(id: String, label: String, r: ExperimentEnergyRun, w: ExperimentWorld,
+		span: PackedFloat64Array) -> Dictionary:
+	r.series.label = label
+	var res := w.resource_summary()
+	var en := ExperimentScore.energy(r.series)
+	en.merge(res.get("totals", {}), true)
+	return {"id": id, "label": label, "series": r.series, "energy": en,
+		"fidelity": w.fidelity.duplicate(true),
+		"resources": res,
+		"flows": w.flow_loop_input(float(span[0]), float(span[1])),
+		"automation_rules": w.automations.rules.size(), "automation_log": w.automations.log}
 
 
 ## B against A on one metric: {a, b, delta (b − a), pct (of a), winner:

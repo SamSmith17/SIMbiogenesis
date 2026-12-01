@@ -6,6 +6,7 @@ extends TourStop
 
 func _init() -> void:
 	id = "pallet_rack"
+	added = "2026-10-16"
 	title = "Pallet rack builder"
 	chapter = "Build"
 	summary = "Design pallet-rack buildings — decks, walls, doors, stairs, railings and solar slopes — and place them."

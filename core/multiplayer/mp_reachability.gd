@@ -176,7 +176,7 @@ static func upnp_error_text(code: int) -> String:
 			return "No UPnP devices responded on this network."
 		UPNP.UPNP_RESULT_UNKNOWN_ERROR:
 			return "Unknown UPnP error."
-	return "UPnP error %d." % code
+	return I18n.f("UPnP error {code}.", {"code": "%d" % code})
 
 
 ## The one-line diagnostic the lobby shows, plus the actionable next step.
@@ -187,16 +187,14 @@ static func diagnosis(result: Dictionary, port: int) -> String:
 	var code := int(result.get("code", UPNP.UPNP_RESULT_UNKNOWN_ERROR))
 
 	if not bool(result.get("gateway", false)):
-		return "%s Others on your LAN can still join. For internet play, forward UDP %d manually, or put everyone on a VPN like Tailscale." % [
-			upnp_error_text(code), port]
+		return I18n.f("{code} Others on your LAN can still join. For internet play, forward UDP {port} manually, or put everyone on a VPN like Tailscale.", {"code": upnp_error_text(code), "port": "%d" % port})
 	if is_cgnat(external):
-		return "Your internet connection is behind carrier-grade NAT (%s), so port forwarding cannot work at all. Ask someone else to host, or put everyone on a VPN like Tailscale." % external
+		return I18n.f("Your internet connection is behind carrier-grade NAT ({external}), so port forwarding cannot work at all. Ask someone else to host, or put everyone on a VPN like Tailscale.", {"external": external})
 	if is_private_ipv4(external):
-		return "The router reports a private external address (%s), so this connection cannot accept inbound players. Ask someone else to host, or use a VPN like Tailscale." % external
+		return I18n.f("The router reports a private external address ({external}), so this connection cannot accept inbound players. Ask someone else to host, or use a VPN like Tailscale.", {"external": external})
 	if mapped:
-		return "UPnP mapped UDP %d · public %s (created — not verified until someone joins)." % [port, external]
-	return "%s Public address looks like %s — forward UDP %d manually if joins fail." % [
-		upnp_error_text(code), external if not external.is_empty() else "unknown", port]
+		return I18n.f("UPnP mapped UDP {port} · public {external} (created — not verified until someone joins).", {"port": "%d" % port, "external": external})
+	return I18n.f("{code} Public address looks like {is_empty} — forward UDP {port} manually if joins fail.", {"code": upnp_error_text(code), "is_empty": external if not external.is_empty() else "unknown", "port": "%d" % port})
 
 
 # ── Threaded probe ───────────────────────────────────────────────────────────

@@ -64,7 +64,7 @@ static func definition(style: String, headcount: int, preset: String = "weekend"
 		"id": def_id, "name": str(STYLE_LABELS[sid]), "icon": "⛺", "rev": 1,
 		"width": 220.0, "height": 150.0,
 		"specs": {
-			"summary": "%d people · %s" % [n, STYLE_LABELS[sid]],
+			"summary": I18n.f("{value} people · {sid}", {"value": "%d" % n, "sid": STYLE_LABELS[sid]}),
 			"camp_template": sid,
 			"camp_provision": pid,
 		},

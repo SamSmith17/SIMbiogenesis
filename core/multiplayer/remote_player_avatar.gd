@@ -39,7 +39,7 @@ var _has_pose := false
 
 func setup(p_peer_id: int, p_name: String) -> void:
 	peer_id = p_peer_id
-	display_name = p_name if not p_name.is_empty() else ("Player %d" % p_peer_id)
+	display_name = p_name if not p_name.is_empty() else (I18n.f("Player {p_peer_id}", {"p_peer_id": "%d" % p_peer_id}))
 	name = "Remote_%d" % p_peer_id
 	rim = color_for_peer(peer_id)
 	_ensure_visuals()
@@ -47,7 +47,7 @@ func setup(p_peer_id: int, p_name: String) -> void:
 
 
 func set_display_name(p_name: String) -> void:
-	display_name = p_name if not p_name.is_empty() else ("Player %d" % peer_id)
+	display_name = p_name if not p_name.is_empty() else (I18n.f("Player {peer_id}", {"peer_id": "%d" % peer_id}))
 	_label_acc = 1.0
 
 
