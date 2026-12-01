@@ -10,7 +10,7 @@ extends SceneTree
 ## Carries EXPECTED_CHECKS: a runtime error aborts a test function while the
 ## suite would still print PASS.
 
-const EXPECTED_CHECKS := 37
+const EXPECTED_CHECKS := 41
 const HARNESS_PATH := "res://core/terrain/playtest_harness.gd"
 
 var _checks := 0
@@ -104,6 +104,23 @@ func _test_aliases() -> void:
 	_ok(HarnessRegistry.pick_world("atlantis", recs).is_empty(), "unknown alias → nothing")
 	_ok(HarnessRegistry.pick_world("", recs).is_empty(), "empty alias → nothing")
 	_ok(HarnessRegistry.canonical_alias("Mount-Vernon.tres") == "mtvernon", "canonical alias strips .tres + case")
+	# Berlin: the pinned id beats a newer needle match; the needle finds it otherwise.
+	var br := [
+		_rec("w_copy", "Pariser Platz 1, Berlin (copy)", 900.0),
+		_rec(str(HarnessRegistry.WORLD_IDS["berlin"]), "Pariser Platz, Mitte, Berlin", 10.0),
+	]
+	_ok(str(HarnessRegistry.pick_world("berlin", br).get("id", "")) == str(HarnessRegistry.WORLD_IDS["berlin"]),
+		"berlin → the pinned id even when a newer world also matches")
+	_ok(str(HarnessRegistry.pick_world("pariser_platz", br).get("id", "")) == str(HarnessRegistry.WORLD_IDS["berlin"]),
+		"synonym pariser_platz → berlin's pinned id")
+	_ok(str(HarnessRegistry.pick_world("berlin", [br[0]]).get("id", "")) == "w_copy",
+		"berlin falls back to the 'pariser platz' needle when the id is absent")
+	var defaults_ok := true
+	for mode in HarnessRegistry.modes():
+		var w := str(HarnessRegistry.entry(mode).get("world", ""))
+		if w != "mtvernon" and w != "walton":
+			defaults_ok = false
+	_ok(defaults_ok, "every mode's default world stays mtvernon or walton (berlin is opt-in)")
 	var only_scratch := [_rec("s1", "Mount Vernon", 5.0, true)]
 	_ok(HarnessRegistry.pick_world("mtvernon", only_scratch).is_empty(), "a scratch world is never picked")
 

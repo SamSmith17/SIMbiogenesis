@@ -33,6 +33,7 @@ func run(main: Node, _harness: Node) -> Dictionary:
 	var loader: Node = main.find_child("TerrainLoader", true, false)
 	var wn: Node = loader.call("water_network")
 	wn.call("set_dry_between_storms", true)
+	wn.call("set_erosion_enabled", true)   # off by default since 2026-12-01
 	# A known start whatever the saved world holds: the beds as drawn (no
 	# saved flood cuts) and no weather rain (the clock may sit in a storm).
 	wn.set("rain_override_mmh", 0.0)

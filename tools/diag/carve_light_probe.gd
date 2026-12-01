@@ -18,6 +18,7 @@ func run(main: Node, _harness: Node) -> Dictionary:
 	var net: Node = loader.find_child("WaterNetwork", true, false) if loader != null else null
 	if net == null:
 		return {"ok": false, "why": "no WaterNetwork"}
+	net.call("set_erosion_enabled", true)   # off by default since 2026-12-01
 	var pm: Node = main.get_node_or_null("/root/PerfMonitor")
 	if pm != null:
 		pm.call("set_enabled", true)

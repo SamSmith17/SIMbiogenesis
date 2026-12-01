@@ -124,6 +124,64 @@ static func nearest_road_point(roads: Array, p: Vector2, max_dist_m: float = 120
 	return best
 
 
+## Road segments bucketed on a grid of `cell_m` (at least the search radius
+## nearest_road_point_indexed is asked for), so a dense city's 70,000 roads
+## are not walked once per building: {cell, cells: {Vector2i: PackedVector2Array
+## of segment end pairs}}. A segment is filed in every cell its box touches.
+static func road_index(roads: Array, cell_m: float = 128.0) -> Dictionary:
+	var cells: Dictionary = {}
+	for item in roads:
+		if not (item is Dictionary):
+			continue
+		var pts: Variant = (item as Dictionary).get("points", PackedVector2Array())
+		if not (pts is PackedVector2Array):
+			continue
+		var line: PackedVector2Array = pts
+		for i in range(1, line.size()):
+			var a := line[i - 1]
+			var b := line[i]
+			var x0 := floori(minf(a.x, b.x) / cell_m)
+			var x1 := floori(maxf(a.x, b.x) / cell_m)
+			var z0 := floori(minf(a.y, b.y) / cell_m)
+			var z1 := floori(maxf(a.y, b.y) / cell_m)
+			for cx in range(x0, x1 + 1):
+				for cz in range(z0, z1 + 1):
+					var k := Vector2i(cx, cz)
+					var arr: PackedVector2Array = cells.get(k, PackedVector2Array())
+					arr.append(a)
+					arr.append(b)
+					cells[k] = arr
+	return {"cell": cell_m, "cells": cells}
+
+
+## nearest_road_point over a road_index: the same answer (the nearest point
+## on any segment within max_dist_m), looking only at the cells the search
+## circle touches. max_dist_m must not exceed the index's cell size.
+static func nearest_road_point_indexed(index: Dictionary, p: Vector2, max_dist_m: float = 120.0) -> Variant:
+	var cell := float(index.get("cell", 128.0))
+	var cells: Dictionary = index.get("cells", {})
+	var best: Variant = null
+	var best_d := max_dist_m * max_dist_m
+	var cx := floori(p.x / cell)
+	var cz := floori(p.y / cell)
+	var r := ceili(max_dist_m / cell)
+	for dx in range(-r, r + 1):
+		for dz in range(-r, r + 1):
+			var arr: Variant = cells.get(Vector2i(cx + dx, cz + dz))
+			if arr == null:
+				continue
+			var segs: PackedVector2Array = arr
+			var i := 0
+			while i + 1 < segs.size():
+				var q := Geometry2D.get_closest_point_to_segment(p, segs[i], segs[i + 1])
+				var d := q.distance_squared_to(p)
+				if d < best_d:
+					best_d = d
+					best = q
+				i += 2
+	return best
+
+
 static func centroid(poly: PackedVector2Array) -> Vector2:
 	if poly.is_empty():
 		return Vector2.ZERO

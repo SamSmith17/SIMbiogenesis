@@ -55,6 +55,7 @@ func run(main: Node, harness: Node) -> Dictionary:
 	# saved flood cuts) and no weather rain (the clock may sit in a storm).
 	wn.set("rain_override_mmh", 0.0)
 	wn.call("reset_erosion")
+	wn.call("set_erosion_enabled", true)   # off by default since 2026-12-01
 	main.set("time_scale", 0.0)
 	main.set("day_time", 13.0)
 	# Wait for the re-resolve + drainage.

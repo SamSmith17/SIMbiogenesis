@@ -12,7 +12,7 @@ extends SceneTree
 ## prints). Run --import first.
 ##   godot --headless --path . --script core/population/site_deploy_selftest.gd
 
-const EXPECTED_CHECKS := 105
+const EXPECTED_CHECKS := 117
 
 var _failures := 0
 var _checks := 0
@@ -27,6 +27,7 @@ func _init() -> void:
 	_test_board_round_trip()
 	_test_camp_reveal()
 	_test_staging()
+	_test_retry_and_supersede()
 	if _checks != EXPECTED_CHECKS:
 		_failures += 1
 		print("  FAIL: ran %d checks, expected %d" % [_checks, EXPECTED_CHECKS])
@@ -46,6 +47,38 @@ func _check(label: String, ok: bool, detail: String = "") -> void:
 
 
 # ---------------------------------------------------------------------------
+
+## The stuck pack-up fixes' pure halves: the per-run retry clock and the
+## replay window a later event takes over.
+func _test_retry_and_supersede() -> void:
+	var base := 17_000_000.0
+	var step := SiteDeployDirector.RETRY_EVERY_H
+	var run_a := {}
+	var run_b := {}
+	_check("a run with no retry stamp retries now", SiteDeployDirector.retry_due(run_a, base))
+	run_a["retry_h"] = base
+	_check("inside the retry gap it waits",
+		not SiteDeployDirector.retry_due(run_a, base + step * 0.5))
+	_check("past the gap it retries", SiteDeployDirector.retry_due(run_a, base + step * 1.1))
+	_check("a scrub back (clock before the stamp) retries at once",
+		SiteDeployDirector.retry_due(run_a, base - 5.0))
+	# Two runs: the first stamping its clock must not starve the second.
+	_check("the second run is due while the first waits",
+		SiteDeployDirector.retry_due(run_b, base + step * 0.5)
+		and not SiteDeployDirector.retry_due(run_a, base + step * 0.5))
+
+	var rec := SiteDeploySchedule.empty()
+	var d := SiteDeploySchedule.add_event(rec, SiteDeploySchedule.ACTION_DEPLOY, base + 10.0)
+	var p := SiteDeploySchedule.add_event(rec, SiteDeploySchedule.ACTION_PACKUP, base + 15.0)
+	SiteDeploySchedule.mark_fired(rec, d, base + 10.0, {"done": true, "done_h": base + 20.0})
+	_check("an unfired later event supersedes nothing", not SiteDeployDirector.replay_superseded(rec, d, base + 16.0))
+	SiteDeploySchedule.mark_fired(rec, p, base + 15.0)
+	_check("a later fired event takes the window over once the clock reaches it",
+		SiteDeployDirector.replay_superseded(rec, d, base + 16.0)
+		and not SiteDeployDirector.replay_superseded(rec, d, base + 12.0))
+	_check("the later event is never superseded by the earlier one",
+		not SiteDeployDirector.replay_superseded(rec, p, base + 16.0))
+
 
 func _test_schedule() -> void:
 	var rec := SiteDeploySchedule.empty()
@@ -261,6 +294,10 @@ func _test_planner_rows() -> void:
 	_check("rack deploy = unpack → frames → decks → finish", _ids(rrows) == ["unpack", "frames", "decks", "finish"])
 	_check("raising the frames takes four; finish unpacks",
 		int(rrows[1]["min_workers"]) == 4 and str((rrows[3]["effect"] as Dictionary).get("op", "")) == "unpack_prop")
+	var small_camp := {"kind": "camp", "id": "c1", "label": "C", "pos": Vector2.ZERO, "structures": 6}
+	_check("a camp of two strikes with whoever is free, a big camp with two",
+		int(SiteDeployPlanner.rows_for(small_camp, SiteDeploySchedule.ACTION_PACKUP, 2)[0]["min_workers"]) == 1
+		and int(SiteDeployPlanner.rows_for(small_camp, SiteDeploySchedule.ACTION_PACKUP, 10)[0]["min_workers"]) == 2)
 	_check("a crew of two raises with two", int(SiteDeployPlanner.rows_for(rack, SiteDeploySchedule.ACTION_DEPLOY, 2)[1]["min_workers"]) == 2)
 
 	# Linkage: piece by piece like everything else (the shared build site).
@@ -367,6 +404,25 @@ func _test_planner_assign() -> void:
 	_check("no project slot = unassigned", (res3["unassigned"] as Array).size() == 3
 		and (res3["assigned"] as Dictionary).is_empty())
 	_check("no crews at all", (SiteDeployPlanner.assign(items, [], "deploy")["unassigned"] as Array).size() == 3)
+
+	# The stuck pack-up (Walton, 2026-12-01): a 2-person camp nearest the work
+	# was handed 15 projects at once. A crew now takes roster / 2 at a time,
+	# counting what it already has running; the rest wait for a free crew.
+	var small := _crew("hab_small", Vector2(0, 0), 2, 160, 48)
+	var big := _crew("hab_big", Vector2(300, 0), 20, 160, 48)
+	var many: Array = []
+	for k in 15:
+		many.append(_item("m%02d" % k, "shiftpod", 34.0, Vector2(2, k)))
+	var res4 := SiteDeployPlanner.assign(many, [small, big], SiteDeploySchedule.ACTION_PACKUP)
+	_check("a 2-person crew takes one project at a time",
+		((res4["assigned"] as Dictionary).get("hab_small", []) as Array).size() == 1)
+	_check("the big crew takes roster / 2, the rest wait",
+		((res4["assigned"] as Dictionary).get("hab_big", []) as Array).size() == 10
+		and (res4["unassigned"] as Array).size() == 4)
+	var small_busy := small.duplicate()
+	small_busy["busy"] = 1
+	var res5 := SiteDeployPlanner.assign(many.slice(0, 2), [small_busy], SiteDeploySchedule.ACTION_PACKUP)
+	_check("a crew already at its cap takes nothing new", (res5["unassigned"] as Array).size() == 2)
 
 	# ALL HANDS pick: nearest to the items' centroid until the people budget.
 	var crews := [_crew("a", Vector2(0, 0), 100, 0, 0), _crew("b", Vector2(50, 0), 100, 0, 0),

@@ -297,8 +297,13 @@ func run(main: Node, _harness: Node) -> Dictionary:
 	await _settle(tree, 5)
 	var vrec := _rec(main, vid)
 	var arr: Variant = vrec.get("arrival")
-	_ok(arr is Dictionary and absf(float((arr as Dictionary).get("start_h", 0.0)) - (now7 + 1.0)) < 1e-6,
-		"the ARRIVE event wrote the van's arrival at its hour")
+	# The world's other vehicles arrive too, one DEFAULT_SPACING_H apart,
+	# nearest the gate first: the van's slot is a whole number of spacings
+	# after the event.
+	var slot_off := float((arr as Dictionary).get("start_h", NAN)) - (now7 + 1.0) if arr is Dictionary else NAN
+	var slots := slot_off / VehicleDrive.DEFAULT_SPACING_H
+	_ok(arr is Dictionary and slot_off >= -1e-6 and absf(slots - roundf(slots)) < 1e-4,
+		"the ARRIVE event wrote the van's arrival at its hour (slot %.0f)" % slots)
 	_ok(not bool(sd.people_present_at(now7)) and bool(sd.people_present_at(now7 + 2.0)), "people are away before it, here after")
 	var away := await _until(tree, 10.0, func() -> bool: return not (bridge.call("away_camps") as Dictionary).is_empty())
 	_ok(away, "the camps with no vehicle are away until the arrive (%d away)" % (bridge.call("away_camps") as Dictionary).size())
@@ -306,7 +311,7 @@ func run(main: Node, _harness: Node) -> Dictionary:
 		and absf(float(sd.event_of(SiteDeploySchedule.ACTION_ARRIVE).get("at_h", 0.0)) - (now7 + 1.5)) < 1e-6,
 		"a second ARRIVE retimes the first")
 	await _settle(tree, 5)
-	_ok(absf(float((_rec(main, vid).get("arrival", {}) as Dictionary).get("start_h", 0.0)) - (now7 + 1.5)) < 1e-6,
+	_ok(absf(float((_rec(main, vid).get("arrival", {}) as Dictionary).get("start_h", 0.0)) - (now7 + 1.5 + slot_off)) < 1e-6,
 		"and the van's arrival follows")
 	sd.remove_event(arr_id)
 	await _settle(tree, 5)

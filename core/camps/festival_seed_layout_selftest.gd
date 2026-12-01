@@ -13,7 +13,7 @@ extends SceneTree
 ## suite still prints PASS. Run --import first.
 ##   godot --headless --path . --script core/camps/festival_seed_layout_selftest.gd
 
-const EXPECTED_CHECKS := 87
+const EXPECTED_CHECKS := 91
 
 var _failures := 0
 var _checks := 0
@@ -31,6 +31,7 @@ func _init() -> void:
 	_test_setup_layout()
 	_test_camp_linked_spaces()
 	_test_supply_modes()
+	_test_restroom_topup()
 	if _checks != EXPECTED_CHECKS:
 		_failures += 1
 		print("  FAIL: ran %d checks, expected %d" % [_checks, EXPECTED_CHECKS])
@@ -437,3 +438,18 @@ func _test_supply_modes() -> void:
 	PopTestPrefs.set_easy_override(false)
 	_check("supply: unset is off without it", not PopTestPrefs.habitat_ideal(""))
 	PopTestPrefs.reset_defaults()
+
+
+## A site with one toilet for a festival gets portapotty banks; one with
+## enough keeps what it has.
+func _test_restroom_topup() -> void:
+	var u := FestivalSeedLayout.PORTAPOTTY_UNITS_PER_BANK
+	var need := int(ceil(float(CampProvisioning.requirements(170)["portapotty_units"]) / float(u)))
+	_check("170 people on one toilet: at least one bank added",
+		FestivalSeedLayout.restroom_topup_banks(170, 1) >= 1, "%d" % FestivalSeedLayout.restroom_topup_banks(170, 1))
+	_check("a site with the seeded number of stalls gets none",
+		FestivalSeedLayout.restroom_topup_banks(170, need * u) == 0)
+	_check("a few stalls short of a bank: none (less than half a bank)",
+		FestivalSeedLayout.restroom_topup_banks(170, need * u - 2) == 0)
+	_check("2000 people on 12 stalls: the banks they lack",
+		FestivalSeedLayout.restroom_topup_banks(2000, u) == int(ceil(float(CampProvisioning.requirements(2000)["portapotty_units"]) / float(u))) - 1)

@@ -897,6 +897,14 @@ func _build_view_rows(box: Container, wn: Node) -> void:
 	dry.focus_mode = Control.FOCUS_NONE
 	dry.toggled.connect(func(on: bool) -> void: wn.call("set_dry_between_storms", on))
 	box.add_child(dry)
+	var er := CheckBox.new()
+	er.text = "Floods cut the beds"
+	er.tooltip_text = ("Strong flows erode the stream beds deeper over time. Each few centimetres "
+		+ "of cut re-carves the channels, which costs a second or more, so it is off by default.")
+	er.button_pressed = lay.setting("erosion_enabled") == true
+	er.focus_mode = Control.FOCUS_NONE
+	er.toggled.connect(func(on: bool) -> void: wn.call("set_erosion_enabled", on))
+	box.add_child(er)
 	var bu := CheckBox.new()
 	bu.text = "Show buried"
 	bu.tooltip_text = "Show culverts and pipes through the ground"

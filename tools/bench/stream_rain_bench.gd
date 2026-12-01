@@ -102,6 +102,7 @@ func run(main: Node, _harness: Node) -> Dictionary:
 	# drawn — Reset erosion — so the bowl is deeper than the channel).
 	main.set("time_scale", 0.0)
 	wn.call("reset_erosion")
+	wn.call("set_erosion_enabled", true)   # off by default since 2026-12-01
 	await _settle(main, wn)
 	var at := ChannelProfile.station_index(prof, 1500.0)
 	var c := ppts[at]

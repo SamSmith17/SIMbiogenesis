@@ -28,6 +28,9 @@ extends RefCounted
 
 signal changed()
 
+## A stowing fold that never reports back is given up on after this long
+## (real seconds): the stamp is applied anyway.
+const STOW_TIMEOUT_S := 20.0
 ## Toast ids (ToastUI.show_community dedupes on them).
 const TOAST_KEY := "site_deploy"
 ## Crews are pinned on the tick the event fires; they have a board on the
@@ -53,8 +56,8 @@ var _main: Node = null
 var _bridge = null
 var _loader: Node = null
 var _dirty := false
-var _last_retry_h := -INF
 var _last_gap_ms := -100000
+var _fire_waited: Dictionary = {}   # event id -> true: held one tick for a replay to end
 var _healed: Dictionary = {}
 var _status_cache: Dictionary = {}
 
@@ -132,8 +135,16 @@ func _tick(main: Node, bridge, abs_h: float) -> void:
 		_prev_h = abs_h
 		_repin_crews()
 	if abs_h > _prev_h:
+		var held := false
 		for ev in SiteDeploySchedule.due(_rec, _prev_h, abs_h):
-			_fire(ev as Dictionary, abs_h)
+			if not _fire(ev as Dictionary, abs_h):
+				held = true   # a replay was put away: fire next tick
+				break
+		if held:
+			if _dirty:
+				_save()
+				changed.emit()
+			return
 	elif abs_h < _prev_h:
 		for ev in SiteDeploySchedule.rewound(_rec, _prev_h, abs_h):
 			_undo(ev as Dictionary)
@@ -412,9 +423,19 @@ func _keep_drives_scheduled() -> void:
 # Firing
 # ---------------------------------------------------------------------------
 
-func _fire(ev: Dictionary, abs_h: float) -> void:
+## True when the event fired; false = held one tick (a replay was put away).
+func _fire(ev: Dictionary, abs_h: float) -> bool:
 	var id := str(ev.get("id", ""))
 	var action := str(ev.get("action", ""))
+	# A finished event the clock is still inside the window of is being
+	# REPLAYED: its items sit under construction (build_state) and the
+	# inventory would skip them ("a crew is already on it"), so a pack-up
+	# set inside a deploy's replay window took nothing. Put the replay away
+	# first; the later event owns the items from here.
+	if _exit_replays() and not _fire_waited.has(id):
+		_fire_waited[id] = true
+		return false
+	_fire_waited.erase(id)
 	var items := _inventory(action)
 	var crews_all: Array = _bridge.call("crew_summary") if _bridge.has_method("crew_summary") else []
 	var picked: Array = SiteDeployPlanner.pick_crews(crews_all, items) if not items.is_empty() else []
@@ -447,6 +468,40 @@ func _fire(ev: Dictionary, abs_h: float) -> void:
 			_toast(I18n.f("{action} — {items}; the crews are still on the road{inf}", {"action": SiteDeploySchedule.action_label(action), "items": _count_text(items), "inf": (", here at %s" % ClimelapseExportOptions.timecode_at(when)) if when < INF else ""}), centre)
 		else:
 			_toast(I18n.f("{action} — {items}, {picked} on it", {"action": SiteDeploySchedule.action_label(action), "items": _count_text(items), "picked": UiText.count(picked.size(), "camp")}), centre)
+	return true
+
+
+## Whether a run (one event's stamp, or the manual one) hands out its pending
+## items on this tick. The retry clock is PER RUN (`info.retry_h`; a missing
+## key = retry now, so old saves load unchanged): one shared field starved the
+## second run whenever the first set it, and was never reset by a scrub back,
+## so after a rewind nothing was handed out until the clock passed the old
+## retry hour. A clock BEFORE the stamp (a scrub back) is due at once.
+static func retry_due(info: Dictionary, abs_h: float) -> bool:
+	if not info.has("retry_h"):
+		return true
+	var r := float(info["retry_h"])
+	return abs_h < r or abs_h - r >= RETRY_EVERY_H
+
+
+## A finished crew event's replay is SUPERSEDED when another crew event fired
+## later and the clock has reached it: the later event owns the items now.
+static func replay_superseded(rec: Dictionary, ev_id: String, abs_h: float) -> bool:
+	var mine := SiteDeploySchedule.fired_info(rec, ev_id)
+	if mine.is_empty():
+		return false
+	var my_at := float(mine.get("at", 0.0))
+	for ev in SiteDeploySchedule.crew_events(rec):
+		var oid := str((ev as Dictionary).get("id", ""))
+		if oid == ev_id:
+			continue
+		var info := SiteDeploySchedule.fired_info(rec, oid)
+		if info.is_empty():
+			continue
+		var at := float(info.get("at", 0.0))
+		if at > my_at and at <= abs_h:
+			return true
+	return false
 
 
 ## Hand out pending work, push camp fractions, record progress traces,
@@ -467,8 +522,8 @@ func _service(abs_h: float) -> void:
 		var info: Dictionary = run[1]
 		var ev_id := str(run[2])
 		var pending: Array = info.get("pending", [])
-		if not pending.is_empty() and abs_h - _last_retry_h >= RETRY_EVERY_H:
-			_last_retry_h = abs_h
+		if not pending.is_empty() and retry_due(info, abs_h):
+			info["retry_h"] = abs_h
 			if crews_all.is_empty() and _bridge.has_method("crew_summary"):
 				crews_all = _bridge.call("crew_summary")
 			# An event that fired with nobody on site takes the crews that
@@ -483,9 +538,12 @@ func _service(abs_h: float) -> void:
 					_toast(I18n.f("{action} — {picked} on it now", {"action": SiteDeploySchedule.action_label(action), "picked": UiText.count(picked.size(), "camp")}), Vector2.INF)
 			var mine: Array = []
 			var pinned: Array = info.get("crews", [])
+			var busy := _busy_by_crew(runs)
 			for c in crews_all:
 				if pinned.has(str((c as Dictionary).get("iid", ""))) and bool((c as Dictionary).get("board", false)):
-					mine.append(c)
+					var cc := (c as Dictionary).duplicate()
+					cc["busy"] = int(busy.get(str(cc.get("iid", "")), 0))
+					mine.append(cc)
 			if not mine.is_empty():
 				var res := SiteDeployPlanner.assign(pending, mine, action)
 				var left: Array = res.get("unassigned", [])
@@ -556,6 +614,21 @@ func _service(abs_h: float) -> void:
 				_toast(I18n.f("Crew work on {label} stopped — left as it stands", {"label": str(item.get("label", "a structure"))}), Vector2.INF)
 		if all_done:
 			_complete(info, action, ev_id, abs_h, is_same(info, manual))
+
+
+## Projects each crew has running now, over every run (deploy, pack-up,
+## the manual stamp), so a crew's project cap counts all its work.
+func _busy_by_crew(runs: Array) -> Dictionary:
+	var out := {}
+	for run in runs:
+		for p in ((run as Array)[1] as Dictionary).get("projects", []):
+			var pd := p as Dictionary
+			if bool(pd.get("lost", false)) or pd.has("done_h"):
+				continue
+			if _project_state(pd) == "active":
+				var iid := str(pd.get("iid", ""))
+				out[iid] = int(out.get(iid, 0)) + 1
+	return out
 
 
 ## An event's crews are done: snapshot the end state (the replay's far end),
@@ -636,7 +709,21 @@ func _stow_then_stamp(dep: Node, pid_prop: String, patch: Dictionary) -> void:
 		dep.call("fold_to", LinkageStructureBuilder.crew_pose_angle(b.params))
 	elif not bool(dep.call("is_animating")) or float(dep.get("_rate")) > 0.0:
 		dep.call("toggle_deploy")
-	await dep.deploy_state_changed
+	# Wait for the fold to report, but never forever: the runtime can be freed
+	# by a rebuild (its signal then never comes) or stall, and the crew would
+	# then pack a prop that has no site. A freed runtime or a time-out stamps
+	# anyway.
+	var st := {"done": false}
+	if is_instance_valid(dep):
+		dep.deploy_state_changed.connect(func(_d: bool) -> void: st["done"] = true, CONNECT_ONE_SHOT)
+	var t0 := Time.get_ticks_msec()
+	while not bool(st["done"]):
+		if _main == null or not is_instance_valid(_main) or not _main.is_inside_tree():
+			return
+		if not is_instance_valid(dep) \
+				or float(Time.get_ticks_msec() - t0) / 1000.0 >= STOW_TIMEOUT_S:
+			break
+		await _main.get_tree().process_frame
 	if _main == null or not is_instance_valid(_main) or not _main.is_inside_tree():
 		return
 	# Not from inside the signal: the stamp rebuilds the prop, which frees
@@ -645,6 +732,13 @@ func _stow_then_stamp(dep: Node, pid_prop: String, patch: Dictionary) -> void:
 	if _main == null or not is_instance_valid(_main):
 		return
 	if PlacedPropService.get_prop_record(_main, pid_prop).is_empty():
+		return
+	# The project may have been cancelled (a scrub back, the player) while the
+	# fold ran: stamping then would leave a ghost no job is behind.
+	var run: Variant = patch.get(PalletRackBuildSite.RECORD_KEY)
+	if run is Dictionary and _bridge != null \
+			and _project_state({"iid": str((run as Dictionary).get("iid", "")),
+				"pid": str((run as Dictionary).get("project_id", ""))}) != "active":
 		return
 	PlacedPropService.update_prop_record(_main, pid_prop, patch, true)
 
@@ -680,6 +774,11 @@ func _undo(ev: Dictionary) -> void:
 		SiteDeploySchedule.remove_event(_rec, auto_leave)
 		apply_drive_events(true)
 	SiteDeploySchedule.unmark(_rec, id)
+	# Every other run hands out its pending work again at once.
+	for ev2 in events():
+		var other := SiteDeploySchedule.fired_info(_rec, str((ev2 as Dictionary).get("id", "")))
+		other.erase("retry_h")
+	(_rec.get("manual", {}) as Dictionary).erase("retry_h")
 	_dirty = true
 	_toast(I18n.f("Scrubbed back past “{action}” — put back as it was", {"action": SiteDeploySchedule.action_label(action)}), Vector2.INF)
 
@@ -740,7 +839,7 @@ func _replay(abs_h: float) -> void:
 		var action := str(ed.get("action", ""))
 		var at := float(info.get("at", ed.get("at_h", 0.0)))
 		var done_h := float(info["done_h"])
-		var inside := abs_h >= at and abs_h < done_h
+		var inside := abs_h >= at and abs_h < done_h and not replay_superseded(_rec, id, abs_h)
 		if inside:
 			if not bool(info.get("replaying", false)):
 				info["replaying"] = true
@@ -751,6 +850,21 @@ func _replay(abs_h: float) -> void:
 			info["replaying"] = false
 			_dirty = true
 			_replay_exit(info)
+
+
+## End every running replay (restoring each `after` state). True when any
+## was running. The restore's pack / unpack is DEFERRED, so the caller waits a
+## tick before it reads the items' packed state (see _fire).
+func _exit_replays() -> bool:
+	var any := false
+	for ev in SiteDeploySchedule.crew_events(_rec):
+		var info := SiteDeploySchedule.fired_info(_rec, str((ev as Dictionary).get("id", "")))
+		if not info.is_empty() and bool(info.get("replaying", false)):
+			info["replaying"] = false
+			_dirty = true
+			_replay_exit(info)
+			any = true
+	return any
 
 
 ## Put every item of a finished event back under construction at the place

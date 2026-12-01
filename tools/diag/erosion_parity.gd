@@ -171,6 +171,7 @@ func run(main: Node, _harness: Node) -> Dictionary:
 	if loader == null:
 		return {"ok": false, "why": "no TerrainLoader"}
 	var wn: Node = loader.call("water_network")
+	wn.call("set_erosion_enabled", true)   # off by default since 2026-12-01
 	main.set("time_scale", 0.0)
 	await _settle(main, wn)
 	_scenario(wn, "as saved")

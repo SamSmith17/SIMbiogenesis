@@ -5892,6 +5892,11 @@ of SystemGraphView, `sim_renderer()`); `scenes/ui/hud/render_progress_card.gd`.
   `SaveSystem` skips an autosave tick while a render is active (the specs are
   at the cursor). Refused in LIVE mode, while another system owns the clock,
   in the bootcamp sandbox, or for an end at or before the playhead.
+  ⚠ A render whose playhead is OFF the battery tape (a scrub left it a lone
+  sample hours away) re-anchors the tape at the playhead first
+  (`prepare_live_timeline_for_render` → `_reanchor_after_scrub`); before
+  2026-12-01 it filled nothing over its range and the replay read the span
+  store's stale battery under a cache that said "rendered".
 - **Timeline UI**: 📈 enabled whenever nothing owns the clock (it used to be
   disabled without a CSV clip, and the disabled look was invisible —
   `_mk_icon_btn` now has a `disabled` stylebox + `_dim_disabled`); a
@@ -11230,7 +11235,11 @@ it only ever writes the procedural CHANNEL tile layer.
   2.5 m), `ChannelProfile.compute(..., erosion)` adds it to the depth and the
   carver re-carves every 5 cm (≥ 10 s apart, the rest flushed when the flood
   ends). A 15-min 60 mm/h shower cuts ~1 cm; an hour at 100 mm/h over 50 ha
-  cut 0.40 m on Bombay Beach. View tool: Reset erosion. Verify:
+  cut 0.40 m on Bombay Beach. **Off by default since 2026-12-01**
+  (`settings.erosion_enabled`, the View tool's "Floods cut the beds",
+  `WaterNetwork.set_erosion_enabled`): each re-carve cost 1.5–3 s of main
+  thread for a cosmetic centimetre. Beds already eroded keep their depth;
+  the stream checks and benches switch it on. View tool: Reset erosion. Verify:
   `tools/checks/stream_erosion_check.gd` (its "eroded bed still runs
   downhill" check fails on the 2026-11-18 code before and after the fix
   below: not yet looked into).
@@ -14026,6 +14035,14 @@ nicety**: almost every OSM building has no door data, so one is punched at the
 edge midpoint facing the nearest road (else the site centre), derived
 deterministically from the footprint. Buildings tagged as an NPC space are
 forced enterable whatever their size; sheds under 9 m² stay solid.
+⚠ **City maps** (2026-12-01): `_collect_nav_obstacles` takes the grid's
+square and skips buildings outside it + `NAV_OBSTACLE_PAD_M`; the nearest
+road comes from `NpcBuildingNav.road_index` / `nearest_road_point_indexed`
+(128 m buckets, the scan's answer, selftest-pinned) and styles from
+`TerrainLoader.get_building_style_for(rec)`. Scanning every road segment for
+every building froze festival mode at Pariser Platz for ~47 minutes (39,542
+buildings × 223,063 segments); `get_building_style(idx)` walks every building
+to find the record (1.5 ms each). Probe: `tools/diag/nav_obstacle_cost_probe.gd`.
 **Upper levels**: `surfaces_fn` probes downward rays for decks/floors, but ONLY
 in `F_STRUCTURE` cells, and the layer pass budgets *probes* rather than cells
 scanned. Nothing in the project generates walkable upper floors yet — the
@@ -17577,7 +17594,11 @@ duplicated.
 - **`SiteDeployPlanner`** (pure): inventory items (props with a packed spec,
   painted camps) → `pick_crews` (nearest camps to the work until
   `ALL_HANDS_MAX_PEOPLE` 320) → `assign` (nearest crew with board room: rows
-  + one project slot; the rest wait) → `rows_for(item, action, roster)`:
+  + one project slot, at most `project_cap(roster)` = one project per
+  `PEOPLE_PER_PROJECT` 2 people counting what the crew already runs in
+  every run (the director passes `busy`); the rest wait. Before 2026-12-01
+  a 2-person camp took 15 projects while big crews idled. A camp under 4
+  people strikes / pitches with one worker, not a pair) → `rows_for(item, action, roster)`:
   linkage = the rebuild / breakdown rows; pallet rack = unpack → raise
   frames (four) → decks → finish (unpack_prop); any other packable prop =
   lay out → assemble (ghost firming through `set_build_phase`) → finish;
@@ -17960,6 +17981,16 @@ work Gini 0.13, every toilet visit a chair sit with no seat).
     portable toilet for 168 people made a line of 14-36; a 4-stall bank placed
     25 m away filled (4 inside, a line of 11). That is a SIZING answer for the
     site, not a bug.
+  - **Two answers since (2026-12-01, F-041 P0).** Festival mode now tops a
+    site's own restrooms up to the headcount (`FestivalSeedLayout
+    .restroom_topup_banks`: the shortfall against `CampProvisioning
+    .requirements` in 12-stall banks, none when under half a bank short).
+    And whoever runs out of patience in a TOILET line goes behind a bush,
+    both tiers (`NpcAgent._begin_bush` / `bush_spot`, CrowdCohort
+    `_poll_queue`): 9–16 m from the restroom, no flush, morale −
+    `BUSH_MORALE_COST` 0.04, `bush_count` for readouts. A shower line still
+    gives up and retries. Before this, one toilet held a whole site's crews
+    in its line and a site pack-up stalled for days of sim time.
 - **Shower houses** (`ShowerHouseBuilder`, catalog `shower_house`, record key
   `shower_spec` {stalls 1..12, rows (auto 2 past 6), style timber | tin,
   heater solar | none}; 2026-11-19): curtained stalls on a slatted deck

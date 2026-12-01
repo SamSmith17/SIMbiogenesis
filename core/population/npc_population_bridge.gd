@@ -122,6 +122,9 @@ const NAV_FRAME_BUDGET_US := 1500
 ## Region centre/extent are snapped to this before hashing, so a space moving
 ## a few centimetres does not throw away a finished bake.
 const NAV_REGION_SNAP_M := 5.0
+## Buildings this far outside the nav grid's square are still walled in
+## (their walls can reach into it; the grid ignores what lands outside).
+const NAV_OBSTACLE_PAD_M := 40.0
 ## Surface probing (upper levels). Rays start this far above the ground and a
 ## hit only counts as another level once it clears the ground by this much.
 const SURFACE_PROBE_TOP_M := 12.0
@@ -1672,10 +1675,10 @@ func _service_nav(main: Node, registry: SpaceRegistry, region: Dictionary) -> vo
 						TerrainSurfaceQuery.ground_height_at(main, x, z))
 			if reuse:
 				_nav_grid.begin_bake_reusing(prev_grid, height_fn,
-						_collect_nav_obstacles(main, registry), fp, surfaces_fn)
+						_collect_nav_obstacles(main, registry, center, half), fp, surfaces_fn)
 			else:
 				_nav_grid.begin_bake(height_fn,
-						_collect_nav_obstacles(main, registry), fp, surfaces_fn)
+						_collect_nav_obstacles(main, registry, center, half), fp, surfaces_fn)
 			if _nav_query == null:
 				_nav_query = NpcNavQuery.new()
 		_bake_nav_for(NAV_TICK_BUDGET_US)
@@ -1828,12 +1831,21 @@ func _nav_anchor_points(main: Node, registry: SpaceRegistry) -> PackedVector2Arr
 
 ## Buildings become wall bands with doors (interiors stay walkable); still
 ## water blocks; roads are good walking and are left clear.
-func _collect_nav_obstacles(main: Node, registry: SpaceRegistry) -> Array:
+## `center` / `half`: the nav grid's square. Only buildings whose footprint
+## comes within NAV_OBSTACLE_PAD_M of it are walled in (the grid stamps
+## nothing outside itself), and each door faces its nearest road through a
+## road_index. On a city map (Berlin: ~70,000 roads) every building on the map
+## scanning every road segment froze festival mode for most of an hour.
+## half < 0 = the whole map (old callers).
+func _collect_nav_obstacles(main: Node, registry: SpaceRegistry,
+		center: Vector2 = Vector2.ZERO, half: float = -1.0) -> Array:
 	var loader := TerrainSurfaceQuery.find_terrain_loader(main)
 	if loader == null:
 		return []
 	var out: Array = []
 	var roads: Array = loader.call("get_osm_roads") if loader.has_method("get_osm_roads") else []
+	var road_ix := NpcBuildingNav.road_index(roads)
+	var reach := half + NAV_OBSTACLE_PAD_M
 	# Buildings the player tagged as an NPC space MUST be enterable, whatever
 	# their size and whether or not anyone placed a door.
 	var tagged: Dictionary = {}
@@ -1847,9 +1859,13 @@ func _collect_nav_obstacles(main: Node, registry: SpaceRegistry) -> Array:
 			if not (item is Dictionary):
 				continue
 			var rec: Dictionary = item
+			if half >= 0.0 and not _points_near_square(rec.get("points"), center, reach):
+				continue
 			var idx := int(rec.get("idx", -1))
 			var style: Dictionary = {}
-			if idx >= 0 and loader.has_method("get_building_style"):
+			if loader.has_method("get_building_style_for"):
+				style = loader.call("get_building_style_for", rec)
+			elif idx >= 0 and loader.has_method("get_building_style"):
 				style = loader.call("get_building_style", idx)
 			# resolve_building_params normalises the ring (open, CCW), which is
 			# the only form facade element `edge` indices are meaningful in.
@@ -1858,7 +1874,7 @@ func _collect_nav_obstacles(main: Node, registry: SpaceRegistry) -> Array:
 			if poly.size() < 3:
 				continue
 			var mid := NpcBuildingNav.centroid(poly)
-			var attract: Variant = NpcBuildingNav.nearest_road_point(roads, mid)
+			var attract: Variant = NpcBuildingNav.nearest_road_point_indexed(road_ix, mid)
 			var entry := NpcBuildingNav.nav_entry(
 					poly, params.get("elements", []) as Array,
 					attract if attract is Vector2 else Vector2.ZERO,
@@ -1885,6 +1901,28 @@ func _collect_nav_obstacles(main: Node, registry: SpaceRegistry) -> Array:
 	if loader.has_method("earthworks_nav_entries"):
 		out.append_array(loader.call("earthworks_nav_entries"))
 	return out
+
+
+## True when the box round `pts` (a PackedVector2Array or an Array of
+## Vector2) overlaps the square of half-side `reach` round `center`.
+static func _points_near_square(pts: Variant, center: Vector2, reach: float) -> bool:
+	var arr: PackedVector2Array
+	if pts is PackedVector2Array:
+		arr = pts
+	elif pts is Array:
+		for v in pts as Array:
+			if v is Vector2:
+				arr.append(v)
+	else:
+		return true   # unknown shape: let resolve_building_params decide
+	if arr.is_empty():
+		return false
+	var lo := arr[0]
+	var hi := arr[0]
+	for v in arr:
+		lo = lo.min(v)
+		hi = hi.max(v)
+	return hi.x >= center.x - reach and lo.x <= center.x + reach 			and hi.y >= center.y - reach and lo.y <= center.y + reach
 
 
 func _camp_revision(main: Node) -> int:

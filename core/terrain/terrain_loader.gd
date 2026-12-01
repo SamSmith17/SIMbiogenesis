@@ -14918,6 +14918,18 @@ func get_building_style(building_idx: int) -> Dictionary:
 	return _building_style_layer.get_style(get_building_tag(building_idx))
 
 
+## The style of a building RECORD you already hold (get_osm_buildings' items):
+## no index lookup. get_building_style(idx) walks every building to find the
+## record, ~1.5 ms each on a city map.
+func get_building_style_for(rec: Dictionary) -> Dictionary:
+	if _building_style_layer == null:
+		return {}
+	var pts: Variant = rec.get("points", PackedVector2Array())
+	if not (pts is PackedVector2Array) or (pts as PackedVector2Array).size() < 3:
+		return {}
+	return _building_style_layer.get_style(BuildingBuilder.building_tag(pts))
+
+
 ## Persist a style and rebuild only what changed: a re-style of an already
 ## customized building swaps its one BuildingsCustom child; a NEW style changes
 ## the styled set, so the merged mesh must be rebuilt to exclude it.

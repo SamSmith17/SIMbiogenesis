@@ -63,6 +63,10 @@ static func default_settings() -> Dictionary:
 		"curve_meander": 0.0,
 		# Streams without a base flow of their own run only when rain reaches them.
 		"dry_between_storms": false,
+		# Floods cut the carved beds deeper (StreamHydraulics excess shear). Off by
+		# default: every few centimetres of cut re-carves the channels (1.5-3 s of
+		# work each), which is not worth its cost in normal play.
+		"erosion_enabled": false,
 	}
 
 

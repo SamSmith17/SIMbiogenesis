@@ -17,7 +17,7 @@ extends SceneTree
 ## test function while PASS still prints).
 ##   Godot --headless --path . --script core/population/sanitation_selftest.gd
 
-const EXPECTED_CHECKS := 65
+const EXPECTED_CHECKS := 74
 
 var _checks := 0
 var _failures := 0
@@ -34,6 +34,7 @@ func _initialize() -> void:
 	_test_bathroom_physiology()
 	_test_shower_house_geometry()
 	_test_shower_house_stalls()
+	_test_behind_a_bush()
 	if _checks != EXPECTED_CHECKS:
 		_failures += 1
 		print("  FAIL: ran %d checks, expected %d (a test function aborted?)" % [_checks, EXPECTED_CHECKS])
@@ -244,7 +245,7 @@ func _tally_stalls(t: StallTally, reg: SpaceRegistry, sid: String, people: Array
 	t.max_line = maxi(t.max_line, reg.queue_len(sid))
 	var at_stall: Array = [0, 0]
 	for p: Dictionary in people:
-		if not bool(p["doing"]) or str(p["activity"]) != "bladder":
+		if not bool(p["doing"]) or str(p["activity"]) != "bladder" or bool(p.get("bush", false)):
 			continue
 		t.inside_samples += 1
 		var best := -1
@@ -305,7 +306,7 @@ func _test_full_tier_stalls() -> void:
 			if a.face_anchor != Vector2.INF:
 				face = a.face_anchor - a.pos
 			people.append({"pos": a.pos, "activity": a.activity, "doing": a.state == NpcAgent.State.DOING,
-				"seat": a.seat_kind, "elev": a.seat_elev, "face": face})
+				"seat": a.seat_kind, "elev": a.seat_elev, "face": face, "bush": a.target_space_id.is_empty()})
 		_tally_stalls(tally, reg, rid, people)
 		t += step
 	_report("full tier", tally)
@@ -335,9 +336,10 @@ func _test_light_tier_stalls() -> void:
 			var face := Vector2.ZERO
 			if not is_nan(c.fx[i]):
 				face = Vector2(c.fx[i], c.fz[i]) - p
+			var bush := c.space_id[i].is_empty()
 			people.append({"pos": p, "activity": str(CrowdCohort.ACT_NAMES[c.act[i]]), "doing": doing,
-				"seat": c.seat_kind_of(i), "elev": c.elev_of(i), "face": face})
-			if doing and int(c.act[i]) == CrowdCohort.A_BLADDER and c.pose_code(i) != CrowdCohort.POSE_SIT:
+				"seat": c.seat_kind_of(i), "elev": c.elev_of(i), "face": face, "bush": bush})
+			if doing and not bush and int(c.act[i]) == CrowdCohort.A_BLADDER and c.pose_code(i) != CrowdCohort.POSE_SIT:
 				pose_ok = false
 		_tally_stalls(tally, reg, rid, people)
 		t += step
@@ -540,3 +542,73 @@ func _test_shower_house_stalls() -> void:
 		"%d of %d" % [off_spot, visits])
 	_check("shower house: facing the head, on the deck", not_facing == 0 and wrong_elev == 0,
 		"facing %d elev %d" % [not_facing, wrong_elev])
+
+
+## A one-stall toilet for forty people: whoever runs out of patience in its
+## line goes behind a bush (NpcAgent._begin_bush), in both tiers. Away from the
+## bank, with no flush, and it costs morale.
+func _test_behind_a_bush() -> void:
+	var near := Vector2(3, 0)
+	var s1 := NpcAgent.bush_spot("p1", near, 10.0)
+	var d1 := s1.distance_to(near)
+	_check("bush spot: between BUSH_MIN_M and + BUSH_SPREAD_M of the restroom",
+		d1 >= NpcAgent.BUSH_MIN_M - 1e-4 and d1 <= NpcAgent.BUSH_MIN_M + NpcAgent.BUSH_SPREAD_M + 1e-4, "%.2f m" % d1)
+	_check("bush spot: hashed, the same again", NpcAgent.bush_spot("p1", near, 10.0) == s1)
+	for tier in ["full", "light"]:
+		var reg := _site()
+		var rid := _restroom_id(reg)
+		reg.set_stalls(rid, 1)
+		var extras := _ctx_extras(reg)
+		var t := 7.0
+		var step := 1.0 / 60.0
+		var far_ok := true
+		var bushes := 0
+		var water := 0.0
+		var flush_billed := false
+		if tier == "full":
+			var e := NpcPopulationEngine.new()
+			e.configure(40, "bush", Vector2.ZERO)
+			e.routine = NpcRoutine.default_day()
+			var pos_of := func(space: Dictionary) -> Variant:
+				return reg.resolve_position(space, null)
+			while t < 7.0 + 24.0:
+				var ctx := {"registry": reg, "pos_of": pos_of, "hour_of_day": fposmod(t, 24.0),
+					"abs_hours": t, "camp_home": Vector2.ZERO, "camp_seed": "bush", "routine": e.routine}
+				ctx.merge(extras)
+				e.tick(t, ctx)
+				for a: NpcAgent in e.agents:
+					if a.state == NpcAgent.State.DOING and a.activity == "bladder" and a.target_space_id.is_empty():
+						if a.pos.distance_to(BANK_AT) < NpcAgent.BUSH_MIN_M - 1.5:
+							far_ok = false
+						if not is_equal_approx(a.seat_flush, 0.0):
+							flush_billed = true
+				t += step
+			for a: NpcAgent in e.agents:
+				bushes += a.bush_count
+			_check("full tier: someone gave up the line and went behind a bush", bushes > 0, "%d" % bushes)
+			_check("full tier: a bush visit bills no flush", not flush_billed)
+		else:
+			var c := CrowdCohort.new()
+			c.configure(40, "bush", Vector2.ZERO)
+			c.routine = NpcRoutine.default_day()
+			while t < 7.0 + 24.0:
+				var ctx := {"registry": reg, "hour_of_day": fposmod(t, 24.0), "abs_hours": t, "routine": c.routine}
+				ctx.merge(extras)
+				c.tick(t, ctx)
+				for i in c.count():
+					if c.alive[i] == 1 and int(c.state[i]) == CrowdCohort.S_DOING 							and int(c.act[i]) == CrowdCohort.A_BLADDER and c.space_id[i].is_empty():
+						if c.pos_at(i, t).distance_to(BANK_AT) < NpcAgent.BUSH_MIN_M - 1.5:
+							far_ok = false
+				t += step
+			bushes = c.bush_count
+			_check("light tier: someone gave up the line and went behind a bush", bushes > 0, "%d" % bushes)
+		_check("%s tier: behind the bush is away from the toilets" % tier, far_ok)
+	# The morale cost, on one agent directly.
+	var a2 := NpcAgent.new()
+	a2.id = "solo"
+	a2.morale = 0.8
+	a2.pos = Vector2.ZERO
+	a2.call("_begin_bush", {}, 10.0, BANK_AT)
+	_check("a bush visit costs morale", is_equal_approx(a2.morale, 0.8 - NpcAgent.BUSH_MORALE_COST), "%.3f" % a2.morale)
+	_check("a bush visit is a bladder visit with no space and no flush",
+		a2.activity == "bladder" and a2.target_space_id.is_empty() and is_equal_approx(a2.seat_flush, 0.0))

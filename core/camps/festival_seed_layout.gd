@@ -490,6 +490,21 @@ static func missing_types(present: Array) -> Array:
 	return out
 
 
+## How many more portapotty banks a festival of `people` needs when the site
+## already has `have_stalls` toilet stalls: the shortfall against what
+## shared_venue_specs would seed (CampProvisioning.requirements), in whole
+## banks. A site with one toilet for a whole festival used to keep it, and
+## crews spent their days in its line (F-041 P0).
+static func restroom_topup_banks(people: int, have_stalls: int) -> int:
+	var req := CampProvisioning.requirements(maxi(people, 1))
+	var need := maxi(int(ceil(float(req["portapotty_units"]) / float(PORTAPOTTY_UNITS_PER_BANK))), 1) 			* PORTAPOTTY_UNITS_PER_BANK
+	var short := need - maxi(have_stalls, 0)
+	# Less than half a bank short: what is there will do.
+	if float(short) < 0.5 * float(PORTAPOTTY_UNITS_PER_BANK):
+		return 0
+	return int(ceil(float(short) / float(PORTAPOTTY_UNITS_PER_BANK)))
+
+
 ## Types every CAMP needs its own of: a camp's beds and its kitchen are
 ## where ITS people go, so one tagged shiftpod elsewhere on the site must not
 ## stop the other camps getting theirs (it did: a single capacity-1 bed sent

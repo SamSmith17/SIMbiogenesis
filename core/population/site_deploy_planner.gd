@@ -9,7 +9,8 @@ extends RefCounted
 ##
 ## An ITEM: {kind: "prop"|"camp", id, label, pos: Vector2, mass_kg,
 ##   model_id (prop), counts (linkage fab counts, prop), structures (camp)}.
-## A CREW:  {iid, home: Vector2, roster, free_chores, free_projects}.
+## A CREW:  {iid, home: Vector2, roster, free_chores, free_projects, busy}
+##   (busy = projects the crew already has running; optional, 0 if absent).
 ##
 ## Labour is priced in PERSON-HOURS from the packed mass (NpcChoreBoard
 ## credits every worker's hours into one chore): a 34 kg shiftpod is ~1.2 h
@@ -32,6 +33,11 @@ const CAMP_HOURS_MIN := 0.3
 const ALL_HANDS_MAX_PEOPLE := 320
 ## The whole day: a deploy set for 20:00 starts at 20:00. Sleep still wins.
 const WORK_WINDOW := {"start_h": 0.0, "end_h": 24.0}
+## People per concurrent project: a crew takes on at most roster / this at a
+## time (at least one). Without it a 2-person camp nearest the work was handed
+## a dozen projects at once while 20-person camps stood idle (the stuck
+## pack-up, measured on Walton 2026-12-01: 15 strikes behind two people).
+const PEOPLE_PER_PROJECT := 2
 ## A crate this close to where its structure stood is built where it is.
 const RETURN_MIN_M := 1.0
 
@@ -232,7 +238,10 @@ static func _camp_rows(item: Dictionary, action: String, roster: int) -> Array:
 		"task_id": "pitch" if deploy else "strike",
 		"label": ("Pitch camp — %s" if deploy else "Strike camp — %s") % name,
 		"chore_hours": h, "priority": 1,
-		"min_workers": mini(2, r), "max_workers": mini(8, r), "exposure": "outdoor",
+		# Two hands when the camp has people to spare; a camp of two or three
+		# strikes / pitches with whoever is free (waiting for both of a pair to
+		# be awake and idle at once stalled whole-site pack-ups, 2026-12-01).
+		"min_workers": 2 if r >= 4 else 1, "max_workers": mini(8, r), "exposure": "outdoor",
 		"target": {"kind": "pos", "x": pos.x, "z": pos.y},
 		"effect": {"op": "set_camp_built", "camp_id": cid, "built": deploy},
 	}]
@@ -274,12 +283,18 @@ static func pick_crews(crews: Array, items: Array, max_people: int = ALL_HANDS_M
 ## Hand every item to the nearest crew that has room on its board (rows +
 ## one project slot). Greedy, deterministic (items by id, crews by distance).
 ## Returns {assigned: {iid: [item, …]}, unassigned: [item, …]}.
+## How many projects a crew of this size works on at once.
+static func project_cap(roster: int) -> int:
+	return maxi(1, roster / PEOPLE_PER_PROJECT)
+
+
 static func assign(items: Array, crews: Array, action: String) -> Dictionary:
 	var caps: Dictionary = {}   # iid -> {chores, projects}
 	for c in crews:
 		var cd := c as Dictionary
+		var room := project_cap(int(cd.get("roster", 4))) - int(cd.get("busy", 0))
 		caps[str(cd.get("iid", ""))] = {"chores": int(cd.get("free_chores", 0)),
-			"projects": int(cd.get("free_projects", 0))}
+			"projects": mini(int(cd.get("free_projects", 0)), room)}
 	var sorted_items: Array = items.duplicate()
 	sorted_items.sort_custom(func(a, b) -> bool:
 		return str((a as Dictionary).get("id", "")) < str((b as Dictionary).get("id", "")))

@@ -89,6 +89,13 @@ const ACTIVITIES: Dictionary = {
 ## Waiting for a free stall (see _begin_queue). CrowdCohort.QUEUE_MAX_H.
 const QUEUE_ACTIVITY := "queue"
 const QUEUE_PATIENCE_H := 0.5
+## Giving up a toilet line, a person goes "behind a bush" this far from the
+## restroom instead of trying again: no flush, a hit to morale (both tiers,
+## CrowdCohort reads these). At a festival that is what people do, and it
+## keeps one jammed toilet from holding a whole crew in a line for a day.
+const BUSH_MIN_M := 9.0
+const BUSH_SPREAD_M := 7.0
+const BUSH_MORALE_COST := 0.04
 ## Asleep, thirst rises at this share of its waking rate: overnight water loss
 ## is mostly insensible (~30 ml/h through breath and skin) against a waking
 ## intake of ~2 L over 16 h. At the old shared 0.35 a night owl's 9-hour sleep
@@ -228,6 +235,10 @@ var queue_sid := ""
 var seat_door := Vector2.INF
 ## The toilet's flush (litres a visit; NAN = the restroom default).
 var seat_flush := NAN
+## On a behind-a-bush visit (_begin_bush): seat_flush is put back at _finish.
+var _bush := false
+## Times this person has gone behind a bush (transient; for readouts and checks).
+var bush_count := 0
 ## Bathroom physiology (NpcBathroom): the last poo time consumed, whether the
 ## next toilet visit is a poo, and how long this visit is.
 var last_poop_h := NAN
@@ -1606,8 +1617,14 @@ func _step_queue(abs_hours: float, ctx: Dictionary) -> Dictionary:
 		state = State.TRAVELING
 		return {}
 	if abs_hours >= activity_ends_h:
-		# Patience ran out: the need stays, and the next try looks again
-		# (perhaps at another restroom).
+		# Patience ran out on a toilet line: go behind a bush. Any other
+		# line: the need stays, and the next try looks again (perhaps at
+		# another restroom).
+		if queue_for == "bladder":
+			var centre_b: Variant = registry.cached_position(sid)
+			_finish(ctx, false)
+			_begin_bush(ctx, abs_hours, centre_b if centre_b is Vector2 else pos)
+			return {}
 		var need2 := queue_for
 		_mark_blocked(need2, abs_hours)
 		retry_at[need2] = abs_hours + RETRY_BACKOFF_H * 0.5
@@ -1621,6 +1638,28 @@ func _step_queue(abs_hours: float, ctx: Dictionary) -> Dictionary:
 			_clear_path()
 			state = State.TRAVELING
 	return {}
+
+
+## Behind a bush: a toilet visit a little way off from the restroom whose
+## line ran out of patience, with no flush and a hit to morale.
+func _begin_bush(ctx: Dictionary, abs_hours: float, near: Vector2) -> void:
+	_begin_virtual_need("bladder")
+	target_space_type = ""
+	seat_flush = 0.0
+	_bush = true
+	bush_count += 1
+	morale = clampf(morale - BUSH_MORALE_COST, 0.0, 1.0)
+	target_pos = bush_spot(id, near, abs_hours)
+	_request_path(ctx, target_pos, "", "")
+
+
+## Where a person goes behind a bush: hashed per person and visit, BUSH_MIN_M
+## to + BUSH_SPREAD_M from the restroom (both tiers).
+static func bush_spot(agent_id: String, near: Vector2, abs_hours: float) -> Vector2:
+	var key := "bush%d" % int(floor(abs_hours * 12.0))
+	var ang := NpcHash.unit01(agent_id, key) * TAU
+	var r := BUSH_MIN_M + BUSH_SPREAD_M * NpcHash.unit01(agent_id, key + "r")
+	return near + Vector2(cos(ang), sin(ang)) * r
 
 
 ## IDEAL SUPPLY (PopTestPrefs): the need is met where the person stands —
@@ -2311,6 +2350,9 @@ func _finish(ctx: Dictionary, _completed: bool) -> void:
 	queue_sid = ""
 	queue_for = ""
 	seat_door = Vector2.INF
+	if _bush:
+		_bush = false
+		seat_flush = NAN
 	var board = ctx.get("board")
 	if board != null and not chore_id.is_empty():
 		board.release(chore_id, id)

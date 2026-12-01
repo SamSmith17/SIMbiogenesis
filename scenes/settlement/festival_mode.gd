@@ -578,7 +578,19 @@ func _seed_venues(main: Node, sgv: Node, loader: Node, camps: Array, only: Array
 					"poly": FestivalSeedLayout.poly_to_array((c_e as Dictionary).get("poly", PackedVector2Array()))},
 					missing, existing):
 				camp_short = true
-	if missing.is_empty() and not camp_short:
+	# Toilets for the headcount: a site whose own restrooms have too few stalls
+	# for the festival gets portapotty banks beside them.
+	var topup := 0
+	if not missing.has("restroom"):
+		var people := 0
+		for c_p in camps:
+			people += int((c_p as Dictionary).get("headcount", 0))
+		var have := 0
+		for rec_r in reg.spaces_of_type("restroom"):
+			var rid := str((rec_r as Dictionary).get("id", ""))
+			have += reg.stall_count(rid) if reg.has_stalls(rid) 					else maxi(int((rec_r as Dictionary).get("units", 1)), 1)
+		topup = FestivalSeedLayout.restroom_topup_banks(people, have)
+	if missing.is_empty() and not camp_short and topup <= 0:
 		_note("Your tagged spaces cover every need — nothing seeded.")
 		return
 	var free_fn := Callable()
@@ -589,12 +601,17 @@ func _seed_venues(main: Node, sgv: Node, loader: Node, camps: Array, only: Array
 	for rec in reg.spaces:
 		labels[str((rec as Dictionary).get("label", ""))] = true
 	var added := 0
+	var topped := 0
 	for v in plan:
 		var vd: Dictionary = v
-		if not FestivalSeedLayout.needs_seeding(vd, missing, existing):
+		var topping := topup > 0 and str(vd.get("type", "")) == "restroom" and not missing.has("restroom")
+		if not topping and not FestivalSeedLayout.needs_seeding(vd, missing, existing):
 			continue
 		if labels.has(str(vd["label"])):
 			continue
+		if topping:
+			topup -= 1
+			topped += 1
 		var sid := reg.set_space_type({"kind": "area", "poly": vd["poly"]},
 			str(vd["type"]), int(vd["cap"]), str(vd["label"]))
 		if sid.is_empty():
@@ -606,6 +623,9 @@ func _seed_venues(main: Node, sgv: Node, loader: Node, camps: Array, only: Array
 		reg.set_space_fields(sid, fields)
 		_seeded_space_ids.append(sid)
 		added += 1
+	if topped > 0:
+		_note(I18n.f("Added {n} for the headcount: the site's own toilets were too few.",
+			{"n": UiText.count(topped, "portapotty bank")}))
 	if added > 0:
 		_save_registry(main, loader, reg)
 		_note(I18n.f("Seeded {added} ({is_empty}).", {"added": UiText.count(added, "venue"), "is_empty": ", ".join(PackedStringArray(missing)) if not missing.is_empty() else "beds and kitchens for the camps that had none"}))

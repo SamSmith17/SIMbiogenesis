@@ -3560,6 +3560,13 @@ func prepare_live_timeline_for_render(abs_h: float, model: Object) -> EnergyTime
 	if energy_timeline.is_empty():
 		energy_timeline.init_anchor(abs_h, battery_kwh_stored, current_solar_kw, aux_total, current_load_kw,
 			-1.0, -1.0, current_dc_kw)
+	elif not _tape_covers(abs_h):
+		# The playhead is off the tape (a scrub left it a lone sample hours
+		# away): start it again HERE, from the battery the span store knows,
+		# or the render fills from the tape's far edge, writes nothing over
+		# the range, and the replay reads the span store's stale battery
+		# under a cache that says the range is rendered (F-041 P0).
+		_reanchor_after_scrub(abs_h, aux_total)
 	energy_timeline.truncate_after(abs_h)
 	energy_spans.truncate_after_hours(abs_h)
 	_span_mirror_from = energy_timeline.step_of(abs_h)

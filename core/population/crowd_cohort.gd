@@ -1836,6 +1836,10 @@ func _arrive(i: int, t: float, ctx: Dictionary) -> void:
 	_begin_activity(i, t, ctx)
 
 
+## People on a behind-a-bush visit (index -> true): no flush. Transient.
+var _bush: Dictionary = {}
+## Times anyone here has gone behind a bush (transient; readouts and checks).
+var bush_count := 0
 ## People in a restroom line (index -> true). Transient, like _seat.
 var _queued: Dictionary = {}
 
@@ -1927,6 +1931,24 @@ func _poll_queue(i: int, t: float, ctx: Dictionary) -> void:
 			_queued[i] = true
 			return
 	if t - queue_since[i] >= wait_max:
+		var stalled0 := registry != null and registry.has_stalls(space_id[i])
+		if stalled0 and act[i] == A_BLADDER:
+			# Gave up on a toilet line: behind a bush (NpcAgent._begin_bush).
+			var near: Variant = registry.cached_position(space_id[i])
+			registry.queue_leave(space_id[i], ids[i])
+			registry.release(space_id[i], ids[i])
+			_queued.erase(i)
+			queue_since[i] = 0.0
+			_clear_blocked(i, "bladder")
+			_bush[i] = true
+			bush_count += 1
+			morale[i] = clampf(morale[i] - NpcAgent.BUSH_MORALE_COST, 0.0, 1.0)
+			var here_b := Vector2(ax[i], az[i])
+			var spot_b := NpcAgent.bush_spot(ids[i], near if near is Vector2 else here_b, t)
+			var keep_end_b := end_h[i]
+			_go(i, t, spot_b, A_BLADDER, "", "", ctx)
+			end_h[i] = keep_end_b
+			return
 		# Gave up: the need stays, retry elsewhere after the backoff.
 		var name := str(ACT_NAMES[act[i]])
 		if ACT_OF_NEED.has(name):
@@ -2056,10 +2078,13 @@ func _begin_activity(i: int, t: float, ctx: Dictionary) -> void:
 					_flow(bound, str(kind), -float(_consumes(name, space_type[i], ctx)[kind]) * dur)
 		return
 	if act[i] == A_BLADDER:
-		# One flush a visit (a portable toilet has none).
+		# One flush a visit (a portable toilet has none; a bush has none).
 		var flush := NpcRoutine.WATER_PER_VISIT_L
 		if _seat.has(i):
 			flush = float((_seat[i] as Dictionary).get("flush", flush))
+		if _bush.has(i):
+			_bush.erase(i)
+			flush = 0.0
 		if flush > 0.0:
 			_accum["water"] = float(_accum.get("water", 0.0)) + flush
 		return
@@ -2115,6 +2140,7 @@ func _release(i: int, ctx: Dictionary) -> void:
 		registry.release(space_id[i], ids[i])
 		registry.queue_leave(space_id[i], ids[i])
 	_queued.erase(i)
+	_bush.erase(i)
 	# Where the next route starts from (the space-pair route cache key).
 	last_space[i] = space_id[i] if not space_id[i].is_empty() else ("home|" + seed_key if act[i] == A_SLEEP else last_space[i])
 	space_id[i] = ""

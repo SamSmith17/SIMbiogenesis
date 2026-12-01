@@ -3745,6 +3745,33 @@ func _test_building_doors() -> void:
 	_check("nearest road point found", rp is Vector2 and absf((rp as Vector2).y - 20.0) < 0.01)
 	_check("distant roads are ignored",
 			NpcBuildingNav.nearest_road_point(roads, Vector2(0, 900)) == null)
+	# The indexed lookup (city maps) gives the scan's answer everywhere,
+	# including long segments crossing many cells and points on cell edges.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4141
+	var many: Array = []
+	for _r in 300:
+		var line := PackedVector2Array()
+		var at := Vector2(rng.randf_range(-1500, 1500), rng.randf_range(-1500, 1500))
+		for _k in rng.randi_range(2, 6):
+			line.append(at)
+			at += Vector2(rng.randf_range(-260, 260), rng.randf_range(-260, 260))
+		many.append({"points": line})
+	var ix := NpcBuildingNav.road_index(many)
+	var same := 0
+	var hits := 0
+	for _q in 400:
+		var p := Vector2(rng.randf_range(-1600, 1600), rng.randf_range(-1600, 1600))
+		if _q % 50 == 0:
+			p = Vector2(128.0 * float(_q / 50), -128.0)   # on a cell edge
+		var a: Variant = NpcBuildingNav.nearest_road_point(many, p)
+		var b2: Variant = NpcBuildingNav.nearest_road_point_indexed(ix, p)
+		if a is Vector2:
+			hits += 1
+		if (a == null and b2 == null) or (a is Vector2 and b2 is Vector2 				and absf((a as Vector2).distance_to(p) - (b2 as Vector2).distance_to(p)) < 1e-3):
+			same += 1
+	_check("indexed nearest road == the scan (%d of 400, %d found a road)" % [same, hits],
+			same == 400 and hits > 40)
 
 
 func _test_building_nav_entries() -> void:

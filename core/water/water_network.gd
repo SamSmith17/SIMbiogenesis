@@ -976,6 +976,9 @@ func _accumulate_erosion() -> void:
 	_erosion_last_h = now
 	if not is_finite(last) or not bool(layer.setting("carve_enabled")):
 		return
+	if layer.setting("erosion_enabled") != true:
+		_erosion_pending_m = 0.0
+		return
 	var dt_s := (now - last) * 3600.0
 	if dt_s <= 0.0 or dt_s > 3600.0:
 		_maybe_erosion_recarve([], 0.0)
@@ -2807,6 +2810,14 @@ func set_dry_between_storms(on: bool) -> void:
 	layer.set_setting("dry_between_storms", on)
 	save_layer()
 	request_rebuild()
+
+
+## Floods cut the carved beds deeper (off by default; see WaterFeatureLayer).
+## Cuts already made stay; turning it off only stops new ones.
+func set_erosion_enabled(on: bool) -> void:
+	layer.set_setting("erosion_enabled", on)
+	_erosion_pending_m = 0.0
+	save_layer()
 
 
 ## Map-wide stream curve defaults (each 0..1; a stream's own values win).

@@ -35,6 +35,13 @@ const WORLD_ALIASES := {
 	# The full name first: a fork ("… Closed Loop Ten v9 (AI design)") contains
 	# the short needle too, and the most recently played one used to win.
 	"closedloop": ["bombay beach - closed loop ten", "closed loop ten"],
+	# Pariser Platz, Berlin: the urban demo world (empty name; the map label holds the address).
+	"berlin": ["pariser platz", "berlin"],
+}
+## Aliases pinned to one world id, checked FIRST in pick_world (before any
+## needle): the Berlin world has no name, so a needle could match a later copy.
+const WORLD_IDS := {
+	"berlin": "w6b094cfa8ab7",
 }
 const ALIAS_SYNONYMS := {
 	"mt_vernon": "mtvernon", "mt-vernon": "mtvernon", "mountvernon": "mtvernon",
@@ -42,6 +49,7 @@ const ALIAS_SYNONYMS := {
 	"walton_or": "walton", "walton-or": "walton", "madeup": "walton",
 	"closed_loop": "closedloop", "closed-loop": "closedloop", "closedloopten": "closedloop",
 	"burning_man": "burningman", "burning-man": "burningman", "brc": "burningman",
+	"pariser_platz": "berlin", "pariser-platz": "berlin", "brandenburg": "berlin",
 }
 
 ## kind "scene" = the classic orbit/street/hero sets driven by _await_and_run;
@@ -157,6 +165,10 @@ static func pick_world(alias: String, records: Array) -> Dictionary:
 		if str((r as Dictionary).get("id", "")) == raw:
 			return r
 	var key := canonical_alias(raw)
+	if WORLD_IDS.has(key):
+		for r in records:
+			if str((r as Dictionary).get("id", "")) == str(WORLD_IDS[key]):
+				return r
 	var needles: Array = WORLD_ALIASES.get(key, [raw.to_lower()])
 	# A world whose NAME is exactly a needle beats every substring match.
 	for n in needles:
