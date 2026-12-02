@@ -349,7 +349,8 @@ static func begin(main: Node, opts: Dictionary = {}) -> Dictionary:
 
 	write_state({"state": STATE_RUNNING, "template": TEMPLATE_ID, "season": season,
 		"started_abs_h": t0, "arrive_h": float(sched["arrive_h"]), "deploy_h": float(sched["deploy_h"]),
-		"rules": "real", "trucks": trucks.size()})
+		"rules": "real", "trucks": trucks.size(), "hab": hab_id,
+		"kits": ap.kits.map(func(k: Dictionary) -> String: return str(k["pid"]))})
 	apply_world_rules()
 	ensure_runtime(main)
 	for n in ap.notes:

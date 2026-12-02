@@ -65,7 +65,9 @@ func _ready() -> void:
 		if absf(fold - _builder.get_fold_angle()) > 0.001:
 			_builder.set_fold_angle(fold)
 			_builder.refresh_collision_mesh()
-			_prop.setup_collision()
+			# Deferred: this runs while the prop is still adding its children
+			# ("Parent node is busy setting up children", 9× per scrub check).
+			_prop.call_deferred("setup_collision")
 	_update_prompt()
 	set_process(false)
 	# A crew-built frame that was opening when its prop was rebuilt (another

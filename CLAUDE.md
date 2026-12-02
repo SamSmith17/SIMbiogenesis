@@ -18012,6 +18012,34 @@ ordinary prop records, so the clock runs, scrubs and saves it.
   every kit as it was, before the ARRIVE everything re-stowed. structure_build
   now also builds the controller and the bank. Tour stop `arrival` (file `41_first_arrival.gd`).
   `tools/diag/first_arrival_stow_probe.gd` traces stowing.
+- **The objective card (P4).** `ArrivalGoals` (pure) holds four goals:
+  - unload: every kit crate out of the trucks, after the ARRIVE;
+  - power: the frame open with no build run, and SolarUI's AC on;
+  - week: 168 h from `started_abs_h` with people still here;
+  - greenhouse: any placed record with `greenhouse_spec`.
+
+  Each goal also has a progress line in words. `nudge_for(channels)` names the
+  need whose stores cover the fewest days, if under `NUDGE_DAYS` 2 (critical
+  under half a day or starved). It reads `autonomy_days`, never closure: a
+  week of stores has no closure from the first hour.
+  - `FirstArrivalRuntime.refresh_goals` (1 Hz) gathers the context
+    (`gather_goal_context`) and draws `scenes/ui/hud/arrival_objective_card.gd`.
+    The card sits in HudLayout bottom_left, above the timeline's needs strip.
+    × hides it to a "Goals n / 4" button that turns amber with a nudge.
+  - It is not tuckable and fits the room it is given (its `place` callable):
+    the full card, else a brief one (goal names + nudge), else the button.
+    At 720 the bottom-left column gets ~60 px, so only the button shows;
+    clicking it opens the full card over the column until the pointer has been
+    off it 1.5 s (a peek). Before this it drew its 200 px over the needs strip.
+  - `begin()` records `kits` (the crate prop ids: `deploy_home` is gone once
+    they are unpacked) and `hab` (the crew's habitat: on Walton every
+    festival camp counted as "people here").
+  - The record also keeps `goals` {id: abs hour first met} and `dismissed`. A goal
+    shows ticked only once the clock is past its hour (`merge_done` /
+    `is_done`), so a scrub back opens it again.
+  - Nudges only while running and after the ARRIVE.
+  - Gates: `core/firstarrival/arrival_goals_selftest.gd` (35) and the goals
+    leg of `first_arrival_check` (at 720 too).
 
 ## NPC life pass — bodies, sitting, toilets, bathroom, people, rota, schedule, meals, time use (2026-11-13, Phases 0-9)
 

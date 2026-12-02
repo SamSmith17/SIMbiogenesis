@@ -17,6 +17,13 @@ extends RefCounted
 ## 5. scrubbed into the build it replays, and out at the end every kit is as
 ##    it was; scrubbed back before the ARRIVE: every vehicle away, every kit
 ##    packed and stowed again.
+## P4, the objective card: after the opening it shows four open goals and no
+## nudge, a REAL click hides it to a "Goals" button and another brings it back,
+## it never overlaps the needs strip (UiAudit and a rectangle test); with the
+## camp standing, "unload" and "power" are ticked; a greenhouse ticks its goal;
+## a week on, the week goal is ticked exactly when people are still here, and
+## open again scrubbed back. Run it at 720 too:
+##   ... -Label first_arrival_goals -UserArgs @("--window-size=1280x720")
 ## Restores nothing: run it on the sandbox only.
 
 const PREFIX := "first-arrival"
@@ -153,6 +160,7 @@ func run(main: Node, _harness: Node) -> Dictionary:
 	var states := _vehicle_states(main, vehicles)
 	_ok(int(states.get(VehicleDrive.STATE_PARKED, 0)) == 0, "before the ARRIVE no vehicle is parked (%s)" % str(states))
 
+	await _goals_start(main, tree)
 	_errs("the opening")
 	# ---- 2. the convoy comes in ---------------------------------------------
 	main.set("time_scale", 0.02)
@@ -212,6 +220,7 @@ func run(main: Node, _harness: Node) -> Dictionary:
 		_ok(not bool((sd.status() as Dictionary).get("active", false)), "the deploy director is idle")
 	var end_h := _now(main)
 	var after := _kit_states(main, kits)
+	await _goals_camp(main, tree, frame_pid, end_h)
 
 	_errs("the camp standing")
 	# ---- 5. scrub through the build and back out, then before the ARRIVE ----
@@ -253,3 +262,128 @@ func run(main: Node, _harness: Node) -> Dictionary:
 	_ok(restowed, "scrubbed back: every kit is packed and in its truck again")
 	_errs("the scrubs")
 	return {"ok": _fails.is_empty(), "fails": _fails}
+
+
+# --- P4: the objective card ---------------------------------------------------------
+
+func _runtime(main: Node) -> Node:
+	return main.get_node_or_null("FirstArrivalRuntime")
+
+
+func _refresh_goals(main: Node, tree: SceneTree) -> Dictionary:
+	var rt := _runtime(main)
+	if rt == null:
+		return {}
+	rt.call("refresh_goals")
+	await _wait(tree, 0.3)
+	var card: Node = rt.call("goals_card")
+	return card.call("view") if card != null else {}
+
+
+func _goal_done(v: Dictionary, id: String) -> bool:
+	for r in v.get("rows", []):
+		if str((r as Dictionary).get("id", "")) == id:
+			return bool((r as Dictionary).get("done", false))
+	return false
+
+
+func _shown(c: Control) -> bool:
+	return c != null and is_instance_valid(c) and c.is_visible_in_tree()
+
+
+func _goals_start(main: Node, tree: SceneTree) -> void:
+	var rt := _runtime(main)
+	_ok(rt != null, "goals: the arrival runtime is up")
+	if rt == null:
+		return
+	var v := await _refresh_goals(main, tree)
+	var card: Control = rt.call("goals_card")
+	_ok(card != null and _shown(card), "goals: the objective card is shown")
+	if card == null:
+		return
+	_ok((v.get("rows", []) as Array).size() == 4, "goals: four goals listed")
+	_ok(int(v.get("done_n", -1)) == 0, "goals: none ticked before the convoy arrives")
+	_ok((v.get("nudge", {}) as Dictionary).is_empty(), "goals: no nudge before the arrival")
+	var vp := main.get_viewport()
+	# The player frees the cursor (Esc) to click the HUD.
+	CursorController.set_paused(true)
+	var hide_btn := card.find_child("goals_hide", true, false) as Control
+	var show_btn := card.find_child("goals_show", true, false) as Control
+	await _wait(tree, 0.5)
+	print("%s: goals card form %s in %s at %s" % [PREFIX, str(card.call("form")), str(card.call("region")),
+		str(card.get_global_rect())])
+	_audit(main, card)
+	if str(card.call("form")) == "button":
+		# A short screen: only the button fits. Clicking it opens the card.
+		_ok(str(show_btn.tooltip_text).contains("Watch them unload"), "goals: the Goals button's tooltip lists the goals")
+		await HarnessInput.click(vp, HarnessInput.center_of(show_btn))
+		await _wait(tree, 0.5)
+		_ok(_shown(hide_btn), "goals: a REAL click on the Goals button opens the card")
+	if hide_btn != null:
+		await HarnessInput.click(vp, HarnessInput.center_of(hide_btn))
+		await _wait(tree, 0.5)
+	_ok(_shown(show_btn) and not _shown(hide_btn), "goals: a REAL click hides the card to its Goals button")
+	_ok(bool(FirstArrival.read_state().get("dismissed", false)), "goals: hidden is kept in the world's record")
+	if _shown(show_btn):
+		await HarnessInput.click(vp, HarnessInput.center_of(show_btn))
+		await _wait(tree, 0.5)
+	_ok(_shown(hide_btn), "goals: a REAL click on the Goals button brings the card back")
+	_ok(not bool(FirstArrival.read_state().get("dismissed", true)), "goals: shown again in the record")
+	# The pointer leaves: a peek ends and the card fits its room again.
+	HarnessInput.mouse_move(vp, vp.get_visible_rect().size * 0.5)
+	await _wait(tree, 2.5)
+	_ok(not bool(card.call("is_peeking")), "goals: with the pointer away the card fits its room again")
+	_audit(main, card)
+	CursorController.set_paused(false)
+
+
+## The card never overlaps the needs strip, and UiAudit names nothing of it.
+func _audit(main: Node, card: Control) -> void:
+	var audit := UiAudit.run(main.get_viewport())
+	var mine := 0
+	for f in audit.get("findings", []):
+		var fd: Dictionary = f
+		if str(fd.get("severity", "")) == "error" and str(fd).contains("ArrivalObjectiveCard"):
+			mine += 1
+			print("%s: audit %s" % [PREFIX, str(fd)])
+	_ok(mine == 0, "goals: UiAudit finds no error on the card (%s)" % UiAudit.summary_line(audit))
+	var strip := main.find_child("NeedsStrip", true, false) as Control
+	if strip != null and strip.is_visible_in_tree():
+		_ok(not card.get_global_rect().intersects(strip.get_global_rect()),
+			"goals: the card does not overlap the needs strip")
+
+
+func _goals_camp(main: Node, tree: SceneTree, frame_pid: String, end_h: float) -> void:
+	var v := await _refresh_goals(main, tree)
+	if v.is_empty():
+		_ok(false, "goals: the card has a view with the camp standing")
+		return
+	var rt := _runtime(main)
+	var ctx: Dictionary = rt.call("goals_context")
+	_ok(_goal_done(v, ArrivalGoals.UNLOAD), "goals: 'Watch them unload' is ticked (%d crates, %d stowed)" % [
+		int(ctx.get("crates", 0)), int(ctx.get("crates_stowed", 0))])
+	_ok(_goal_done(v, ArrivalGoals.POWER), "goals: 'See your power' is ticked (frame up %s, AC %s)" % [
+		str(ctx.get("frame_up", false)), str(ctx.get("ac_on", false))])
+	_ok(not _goal_done(v, ArrivalGoals.GREENHOUSE), "goals: no greenhouse yet")
+	var fr := _rec(main, frame_pid)
+	var pid := PlacedPropService.place_prepped_at(main, GreenhouseBuilder.MODEL_ID,
+		{"record_extra": {GreenhouseSpec.KEY: GreenhouseSpec.to_json_safe(
+			GreenhousePresets.builtin("gable_pc")["spec"])}},
+		float(fr.get("x", 0.0)) + 45.0, float(fr.get("z", 0.0)), 0.0)
+	await _wait(tree, 2.0)
+	v = await _refresh_goals(main, tree)
+	_ok(not pid.is_empty() and _goal_done(v, ArrivalGoals.GREENHOUSE), "goals: a placed greenhouse ticks its goal")
+	_ok(int(v.get("done_n", 0)) >= 3, "goals: three of four ticked (%d)" % int(v.get("done_n", 0)))
+	var started := float(FirstArrival.read_state().get("started_abs_h", end_h))
+	main.call("set_absolute_hours", started + ArrivalGoals.WEEK_H + 2.0)
+	await _wait(tree, 4.0)
+	v = await _refresh_goals(main, tree)
+	ctx = rt.call("goals_context")
+	var here := int(ctx.get("people", 0))
+	_ok(_goal_done(v, ArrivalGoals.WEEK) == (here > 0),
+		"goals: a week on, 'Keep them fed a week' is ticked exactly when people are here (%d here)" % here)
+	main.call("set_absolute_hours", end_h)
+	await _wait(tree, 4.0)
+	v = await _refresh_goals(main, tree)
+	_ok(not _goal_done(v, ArrivalGoals.WEEK), "goals: scrubbed back, the week goal is open again")
+	_ok(_goal_done(v, ArrivalGoals.UNLOAD), "goals: and the unload goal is still ticked")

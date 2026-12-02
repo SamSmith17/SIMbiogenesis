@@ -8,10 +8,15 @@ extends Node
 ##    player presses Esc or moves;
 ##  - the "Real rules" chip: shown while this world locks out the computer's
 ##    testing switches, and a click turns the lock off (and back on);
-##  - the record's `done`: once the DEPLOY has finished.
+##  - the record's `done`: once the DEPLOY has finished;
+##  - the objective card (P4): four goals read from the world once a second
+##    (ArrivalGoals), their ticks kept in the record as `goals` {id: abs h},
+##    and one nudge when a need runs short. `dismissed` keeps it hidden.
 
 const POLL_S := 0.25
 const STATE_POLL_S := 2.0
+const GOALS_POLL_S := 1.0
+const CardScript := preload("res://scenes/ui/hud/arrival_objective_card.gd")
 
 var _main: Node = null
 var _loader: Node = null
@@ -23,6 +28,9 @@ var _state_accum := 99.0
 var _state: Dictionary = {}
 var _chip: Button = null
 var _holder: Control = null
+var _card: PanelContainer = null
+var _goals_accum := 99.0
+var _goal_ctx: Dictionary = {}
 
 
 func _ready() -> void:
@@ -58,6 +66,15 @@ func chip() -> Button:
 	return _chip
 
 
+func goals_card() -> PanelContainer:
+	return _card
+
+
+## The last context the goals were read from (for checks).
+func goals_context() -> Dictionary:
+	return _goal_ctx
+
+
 func camera() -> Camera3D:
 	return _cam
 
@@ -70,6 +87,8 @@ func _exit_tree() -> void:
 	_release()
 	if _holder != null and is_instance_valid(_holder):
 		_holder.queue_free()
+	if _card != null and is_instance_valid(_card):
+		_card.queue_free()
 
 
 func _on_chip_pressed() -> void:
@@ -103,10 +122,14 @@ func _process(delta: float) -> void:
 		_release()
 	_accum += delta
 	_state_accum += delta
+	_goals_accum += delta
 	if _state_accum >= STATE_POLL_S:
 		_state_accum = 0.0
 		_state = FirstArrival.read_state()
 		_refresh_chip()
+	if _goals_accum >= GOALS_POLL_S:
+		_goals_accum = 0.0
+		refresh_goals()
 	if _accum < POLL_S:
 		return
 	_accum = 0.0
@@ -168,3 +191,107 @@ func _finish_if_done(now: float) -> void:
 		return
 	_state["state"] = FirstArrival.STATE_DONE
 	FirstArrival.write_state(_state)
+
+
+# --- the objective card (P4) -------------------------------------------------------
+
+## Read the world, tick what is met, redraw the card. Public so a check can
+## run it at once.
+func refresh_goals() -> void:
+	var st := str(_state.get("state", ""))
+	if not (st in [FirstArrival.STATE_RUNNING, FirstArrival.STATE_DONE]):
+		if _card != null and is_instance_valid(_card):
+			_card.queue_free()
+		_card = null
+		return
+	if _main == null or _loader == null or not _loader.has_method("placed_prop_records"):
+		return
+	_ensure_card()
+	var ctx := gather_goal_context()
+	_goal_ctx = ctx
+	var now := float(ctx.get("now_h", 0.0))
+	var done: Dictionary = (_state.get("goals", {}) as Dictionary).duplicate()
+	var merged := ArrivalGoals.merge_done(done, ArrivalGoals.evaluate(ctx), now)
+	if merged != done:
+		_state["goals"] = merged
+		FirstArrival.set_state_field("goals", merged)
+	var rows: Array = []
+	for id in ArrivalGoals.ORDER:
+		var d := ArrivalGoals.is_done(merged, id, now)
+		rows.append({"id": id, "title": ArrivalGoals.title(id), "done": d,
+			"line": ArrivalGoals.progress(id, ctx, d)})
+	var nudge := {}
+	if st == FirstArrival.STATE_RUNNING and now >= float(ctx.get("arrive_h", INF)):
+		nudge = ArrivalGoals.nudge_for(ctx.get("channels", {}))
+	_card.call("set_view", {"rows": rows, "done_n": ArrivalGoals.done_count(merged, now),
+		"total": ArrivalGoals.ORDER.size(), "nudge": nudge})
+
+
+func _ensure_card() -> void:
+	if _card != null and is_instance_valid(_card):
+		return
+	_card = CardScript.new()
+	var ui := _main.get_node_or_null("UILayer") if _main != null else null
+	(ui if ui != null else self).add_child(_card)
+	_card.call("set_hidden", bool(_state.get("dismissed", false)))
+	_card.connect("hidden_changed", func(on: bool) -> void:
+		_state["dismissed"] = on
+		FirstArrival.set_state_field("dismissed", on))
+
+
+## What ArrivalGoals reads, from the world as it stands.
+func gather_goal_context() -> Dictionary:
+	var now := float(_main.call("get_absolute_hours"))
+	var ctx := {"now_h": now, "started_h": float(_state.get("started_abs_h", INF)),
+		"arrive_h": float(_state.get("arrive_h", INF)), "crates": 0, "crates_stowed": 0,
+		"frame_up": false, "frame_pct": -1.0, "ac_on": false, "people": 0, "people_start": 0,
+		"greenhouses": 0, "channels": {}}
+	var sgv := ServiceLocator.graph()
+	var bridge: Object = sgv.call("npc_population_bridge") if sgv != null and sgv.has_method("npc_population_bridge") else null
+	# The kit crates are the props begin() recorded (`deploy_home` goes once
+	# they are unpacked); an older record falls back to the tag + deploy_home.
+	var kit_ids := {}
+	for k in _state.get("kits", []):
+		kit_ids[str(k)] = true
+	for r in _loader.call("placed_prop_records"):
+		var rec: Dictionary = r
+		if rec.has(GreenhouseSpec.KEY):
+			ctx["greenhouses"] = int(ctx["greenhouses"]) + 1
+		var is_kit := (bool(rec.get(FirstArrival.PROP_TAG, false)) and rec.has("deploy_home"))
+		if not kit_ids.is_empty():
+			is_kit = kit_ids.has(str(rec.get("id", "")))
+		if is_kit:
+			ctx["crates"] = int(ctx["crates"]) + 1
+			if not str(rec.get("stowed_in", "")).is_empty():
+				ctx["crates_stowed"] = int(ctx["crates_stowed"]) + 1
+		if not is_kit and not bool(rec.get(FirstArrival.PROP_TAG, false)):
+			continue
+		if str(rec.get("model_id", "")) == FirstArrivalKit.FRAME_MODEL:
+			var run: Dictionary = rec.get("build_run") if rec.get("build_run") is Dictionary else {}
+			ctx["frame_up"] = not bool(rec.get("packed", false)) and bool(rec.get("linkage_deployed", false)) \
+				and run.is_empty()
+			if bridge != null and not run.is_empty() and bridge.has_method("linkage_build_status"):
+				var bs: Dictionary = bridge.call("linkage_build_status", str(run.get("iid", "")),
+					str(run.get("project_id", "")), Vector2(float(rec.get("x", 0.0)), float(rec.get("z", 0.0))), 1.0)
+				if bool(bs.get("found", false)):
+					ctx["frame_pct"] = clampf(float(bs.get("progress", 0.0)), 0.0, 1.0)
+	var solar := _main.get_node_or_null("UILayer/SolarUI")
+	if solar != null and solar.has_method("is_ac_output_enabled"):
+		ctx["ac_on"] = bool(solar.call("is_ac_output_enabled"))
+	if sgv != null:
+		var model: GraphModel = sgv.get("model")
+		if model != null:
+			# The arrival's own crew (begin() records its habitat); an older
+			# record counts every simulated camp.
+			var hab := str(_state.get("hab", ""))
+			for it in model.items:
+				var specs: Dictionary = (it as Dictionary).get("specs", {})
+				if str(specs.get("role", "")) != "habitat" or not bool(specs.get("pop_driven", false)):
+					continue
+				if not hab.is_empty() and str((it as Dictionary).get("id", "")) != hab:
+					continue
+				ctx["people"] = int(ctx["people"]) + int(specs.get("pop_present", specs.get("occupants", 0)))
+				ctx["people_start"] = int(ctx["people_start"]) + int(specs.get("occupants", 0))
+		if sgv.has_method("compute_closure_metrics"):
+			ctx["channels"] = (sgv.call("compute_closure_metrics") as Dictionary).get("channels", {})
+	return ctx
