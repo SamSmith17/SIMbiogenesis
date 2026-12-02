@@ -41,6 +41,20 @@ const SCENARIOS := {
 			{"model_id": "linkage_structure", "count": 1, "linkage_default": true},
 		],
 	},
+	# F-041 P3: what the first arrival's cargo truck carries. The units name
+	# FirstArrivalKit's crates (`kit_unit`): their packed envelope and the
+	# record keys they carry come from there, so a scenario stays plain data.
+	"first_arrival_kit": {
+		"label": "First Arrival Kit",
+		"notes": "The StarShade frame and panels, the power cabinet and shiftpods, for a cargo truck.",
+		"container_id": "container_40",
+		"units": [
+			{"model_id": "linkage_structure", "count": 1, "kit_unit": "frame"},
+			{"model_id": "ctrllab_unit", "count": 1, "kit_unit": "controller"},
+			{"model_id": "batterylab_bank", "count": 4, "kit_unit": "battery"},
+			{"model_id": "shiftpod", "count": 3, "kit_unit": "shiftpod"},
+		],
+	},
 	"workshop_pallets": {
 		"label": "Workshop Machines Delivery",
 		"notes": "The plastic workshop on pallets: the sheet press needs a forklift.",
@@ -110,7 +124,9 @@ static func stow_plan(scenario_id: String, host: Dictionary = {}) -> Dictionary:
 		var model_id := str(u.get("model_id", ""))
 		for _i in maxi(int(u.get("count", 1)), 1):
 			var spec: Dictionary = {}
-			if bool(u.get("linkage_default", false)):
+			if u.has("kit_unit"):
+				spec = FirstArrivalKit.unit_spec(str(u["kit_unit"]))
+			elif bool(u.get("linkage_default", false)):
 				spec = LinkageStructureBuilder.packed_spec_for(LinkageParams.new())
 			if spec.is_empty():
 				spec = PackedSpec.for_model(model_id)

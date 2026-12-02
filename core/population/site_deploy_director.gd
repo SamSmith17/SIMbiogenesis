@@ -889,8 +889,10 @@ func _undo(ev: Dictionary) -> void:
 
 ## A finished event's `after` snapshot is taken once every prop has reached
 ## the action's end state (unpacked and clear for a deploy, packed for a
-## pack-up) — or AFTER_SETTLE_H after the finish, whatever state it is in.
-const AFTER_SETTLE_H := 0.1
+## pack-up; a Linkage frame open) — or AFTER_SETTLE_H after the finish,
+## whatever state it is in. Long enough for a frame's opening sweep (real
+## seconds) at the fast speeds a crew build is watched at.
+const AFTER_SETTLE_H := 2.0
 
 func _settle_afters(abs_h: float) -> void:
 	var stamps: Array = []
@@ -915,6 +917,13 @@ func _settle_afters(abs_h: float) -> void:
 			if rec.is_empty():
 				continue
 			if bool(rec.get("packed", false)) != want_packed or rec.get("build_state") is Dictionary:
+				settled = false
+				break
+			# A crew-built Linkage frame opens after its site's last piece:
+			# the "after" is the open frame, not the crew pose it stood at.
+			if rec.get(PalletRackBuildSite.RECORD_KEY) is Dictionary or (not want_packed
+					and str(rec.get("model_id", "")) == LinkageStructureBuilder.MODEL_ID
+					and not bool(rec.get("linkage_deployed", false))):
 				settled = false
 				break
 		if not settled and abs_h - float(info.get("done_h", abs_h)) < AFTER_SETTLE_H:

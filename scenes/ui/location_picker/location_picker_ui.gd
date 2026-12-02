@@ -87,6 +87,8 @@ var _nw_refetch: CheckBox = null
 var _nw_start_btn: Button = null
 var _nw_guided_btn: Button = null
 var _nw_tour_btn: Button = null
+var _nw_arrival_btn: Button = null
+var _nw_season: OptionButton = null
 
 const BUNDLE_IMPORTER_SCRIPT := preload("res://core/linkagelab/bundle_importer.gd")
 const PLACED_PROP_SERVICE_SCRIPT := preload("res://core/placed_models/placed_prop_service.gd")
@@ -1008,6 +1010,15 @@ func _create_guided_world() -> void:
 	_create_map({"starter": true})
 
 
+## "Start with the arrival" (F-041): a new world where ten people and a
+## StarShade drive in at dawn, in the chosen season (MapContext.arrival).
+func _create_arrival_world() -> void:
+	var season: String = ArrivalWorldRules.DEFAULT_SEASON
+	if _nw_season != null:
+		season = str(ArrivalWorldRules.SEASONS[_nw_season.get_selected_id()])
+	_create_map({"arrival": true, "season": season})
+
+
 ## "Show me around": the feature tour on the most recent world; with no world
 ## yet, a guided one at the picked spot that opens on the tour.
 func _show_me_around() -> void:
@@ -1820,6 +1831,24 @@ func _build_new_world_panel(parent: Control) -> void:
 		+ "map are not touched.")
 	_nw_start_btn.pressed.connect(_create_map)
 	start_row.add_child(_nw_start_btn)
+	var arrival_row := HBoxContainer.new()
+	arrival_row.add_theme_constant_override("separation", 6)
+	v.add_child(arrival_row)
+	_nw_arrival_btn = Button.new()
+	_nw_arrival_btn.text = "Start with the arrival  ▶"
+	_nw_arrival_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_style_primary_button(_nw_arrival_btn)
+	_nw_arrival_btn.tooltip_text = ("A new world where ten people and a StarShade drive in at dawn with a week of "
+		+ "supplies. The crew builds the power first. Pick the season it begins in.")
+	_nw_arrival_btn.pressed.connect(_create_arrival_world)
+	arrival_row.add_child(_nw_arrival_btn)
+	_nw_season = OptionButton.new()
+	for i in ArrivalWorldRules.SEASONS.size():
+		var sid := str(ArrivalWorldRules.SEASONS[i])
+		_nw_season.add_item(ArrivalWorldRules.season_choice_text(sid), i)
+		_nw_season.set_item_tooltip(i, str((ArrivalWorldRules.SEASON_INFO[sid] as Dictionary).get("note", "")))
+	_nw_season.tooltip_text = "The season the arrival begins in: spring and summer are easy, autumn harder, winter hard."
+	arrival_row.add_child(_nw_season)
 	_nw_tour_btn = Button.new()
 	_nw_tour_btn.text = "Show me around"
 	_nw_tour_btn.tooltip_text = ("A guided tour of the game's features on your most recent world "
@@ -1866,12 +1895,16 @@ func _refresh_new_world_panel() -> void:
 		_nw_start_btn.disabled = true
 		if _nw_guided_btn != null:
 			_nw_guided_btn.disabled = true
+		if _nw_arrival_btn != null:
+			_nw_arrival_btn.disabled = true
 		if _nw_tour_btn != null:
 			_nw_tour_btn.disabled = _world_recs.is_empty()
 		return
 	_nw_start_btn.disabled = false
 	if _nw_guided_btn != null:
 		_nw_guided_btn.disabled = false
+	if _nw_arrival_btn != null:
+		_nw_arrival_btn.disabled = false
 	if _nw_tour_btn != null:
 		_nw_tour_btn.disabled = false
 	var map: Dictionary = src["map"]

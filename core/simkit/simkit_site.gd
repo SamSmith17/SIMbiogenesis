@@ -87,7 +87,10 @@ static func tag_spaces(main: Node, bridge: Object, design: Dictionary, ids: Dict
 static func apply(main: Node, sgv: Node, design: Dictionary) -> Dictionary:
 	var model: GraphModel = sgv.get("model")
 	var start_abs := set_date(main, design.get("start", {}) as Dictionary)
-	clear_graph(model)
+	# A design built onto a world that already has its site (PBIs and the SoI's
+	# rain catchment: the first arrival) must not clear what the site is made of.
+	if not bool(design.get("_keep_environment", false)):
+		clear_graph(model)
 	# People live where the site marker is.
 	var c: Vector2 = SiteCentre.xz(main)
 	design["_start_abs"] = start_abs

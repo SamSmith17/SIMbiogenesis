@@ -3188,7 +3188,7 @@ Plan: `plans/SIM_FIDELITY_PLAN.md`. Sketch / Engineer / Full saved per world, re
 - ⚠ **Comparing two renders: warm up first.** The first render after a load starts from the untouched people; later ones from the snapshot a render restores (plans and seats re-made), which bills ~20 % different water on Closed Loop Ten whatever the tier. `sim_fidelity_check` renders 30 min first. `tools/diag/fidelity_outflow_diag.gd` (FOD_TIERS, FOD_TANK, FOD_RESET_PREFS) splits a store's draw by wire, activity and toilet.
 - A living vehicle's composting toilet ("toilet" element) bills no flush (its restroom role spot carries flush 0.0); before, every visit billed the default 6 L.
 - **World saves no longer move `user_rev`** (2026-11-26, pre-existing): `flush_world_state` wrote every habitat's `pop_state` outside the sim-write bracket, so each 180 s world save cut the rendered ranges.
-- **Pins that must not move at Full:** Closed Loop Ten `tools\harness.ps1 -World w6af22bac295d -RunScript res://tools/bench/fidelity_pin.gd -Label fidpin` = **36e6d6e78e463c7b** (24 h of render_step at 1 min, tanks + wires + greenhouse telemetry + `_gh_state`, run twice in-process); plus flow_step_bench 873bbca3849e25ca and dc_energy_pin off 1a46775875c3f0e4 / on b17479f99ee895a9 (Mount Vernon has no greenhouse).
+- **Pins that must not move at Full:** Closed Loop Ten `tools\harness.ps1 -World w6af22bac295d -RunScript res://tools/bench/fidelity_pin.gd -Label fidpin` = **8007d76448fb3e44** (2026-12-02; it was 36e6d6e78e463c7b on the world as saved 2026-11-26) (24 h of render_step at 1 min, tanks + wires + greenhouse telemetry + `_gh_state`, run twice in-process); plus flow_step_bench 873bbca3849e25ca and dc_energy_pin off 1a46775875c3f0e4 / on b17479f99ee895a9 (Mount Vernon has no greenhouse).
 - **Measure:** `tools\harness.ps1 -World <w> -RunScript res://tools/diag/fidelity_measure.gd -Timeout 2400` (env `FID_SPAN_H`, `FID_SKIP=A,B,C,D,E,G`, `FID_FESTIVAL=1`): pre-render per variant (base / light tier / rates), flow at 1–60 min steps, the live high-accuracy switch, greenhouse cadence + the sun-gain share of a call, logic cost.
 - What it found: solar <1 % of cost (not a tier lever); flow step size the cheapest lever; greenhouse cost ~75 % engine overhead round the climate call, sun gains 90 % of the call; neither the light people tier (load −72 %) nor rates (−21 %) is ballpark on a working camp.
 
@@ -3258,6 +3258,10 @@ on its way into the battery was derated by the 0.93 inverter figure.
   - Closed Loop Ten: 1,425 kWh; its lowest charge goes from 39 % to ~20 %.
 - **Pins** (`tools/bench/dc_energy_pin.gd`, env `DCPIN_DC` = off | neutral | on):
   - mtvernon off and neutral are both `1a46775875c3f0e4`, on is `b17479f99ee895a9`.
+  - ⚠ "on" flips between `b17479f99ee895a9` and `45ede91e453908f7` with timing alone
+    (measured 2026-12-02: the same build gives either, depending on how long the world ran
+    before the render; solar over the render 19.112 vs 19.110 kWh, everything else the same).
+    Compare the `dcpin render:` line's kWh, not only the hash.
   - flow_step_bench's state hash is unchanged (873bbca3849e25ca).
 - Gates:
   - `core/power/dc_ledger_selftest.gd` (37)
@@ -17942,6 +17946,72 @@ duplicated.
     "Set the gate here"; its status line names the gate and the events.
   - Gates: `site_deploy_selftest` (105) and
     `tools/checks/deploy_roundtrip_check.gd` (Validation list).
+
+## First arrival (core/firstarrival/, 2026-12-02, F-041 P3)
+
+Plan: `plans/FIRST_ARRIVAL_PLAN.md`. On an empty world (or one the player
+accepts it on) a convoy drives in at dawn with ten people and a StarShade in
+crates, and the crew builds it. Nothing is a cutscene: it is EVENTS on the
+deploy schedule (ARRIVE at dawn, DEPLOY after the last vehicle parks) and
+ordinary prop records, so the clock runs, scrubs and saves it.
+- `FirstArrival.begin(main, {season, force, kit})` builds the world: the
+  week's tanks (CampProvisioning "week"), the crew habitat, the convoy (bus,
+  cargo truck(s), van) with every crate stowed in a truck, the gate and the
+  schedule. It CLEARS the old schedule first: stale ARRIVE events gave the new
+  vehicles a drive in, a vehicle on its way is no host, and nothing stowed.
+  Data: `first_arrival_template.json`; pure halves `FirstArrivalKit` (the
+  units: Constellation frame with `packed_spec_override`, the EG4 controller,
+  a 4-module bank, shiftpods) and `ArrivalWorldRules` (seasons, dawn, empty
+  world, the rules lock); the world half is `SiteBlueprintApplier`
+  (core/blueprints/, shared with `tools/fixes/closed_loop_world.gd`).
+- world.json `first_arrival` = {state offered | running | done | declined,
+  template, season, started_abs_h, arrive_h, deploy_h, rules real | off,
+  trucks}. "real" locks this computer's testing switches out of the world
+  (`PopTestPrefs.set_real_rules`); the "Real rules" chip turns it off.
+- `FirstArrivalRuntime` (Main child): the convoy camera stub (claim
+  `convoy_follow`, let go on park, Esc or movement), the chip, and `done`
+  from the DEPLOY event's stamp (never `inventory()`, which heals builds as a
+  side effect). The offer is `scenes/ui/first_arrival/arrival_offer_card.gd`.
+- A kit's graph node is gated while its crate is packed (`specs.packed_3d`).
+- Fixes it took, each a trap:
+  - **A crew-built Linkage frame opens itself.** The unpack asks the fold
+    runtime to open it while the site still draws the last pieces, and
+    `toggle_deploy` refuses while a site runs. `PalletRackBuildSite._finish_run`
+    now either persists the pose (`LinkageDeployRuntime.persist_state`, when
+    the site's own closing sweep already drew it open) or opens it, setting
+    record key `linkage_opening` so a runtime rebuilt mid-sweep opens it again
+    (cleared on settle). Before, the frame stood folded with its array stowed.
+  - **Packing a linkage waits frame by frame** (`set_prop_packed`,
+    `PACK_SWEEP_MAX_FRAMES`): a prop rebuild frees the runtime mid-sweep, so
+    awaiting `deploy_state_changed` never returned.
+  - **`_settle_afters` waits for the frame to stand open** (a run still on the
+    record, or a linkage not deployed, is unsettled; `AFTER_SETTLE_H` 2.0), or
+    the replay's exit restored a folded frame.
+  - **The construction ghost on a node with a `material_override`** ghosts the
+    override (`_apply_generic_ghost`). It used to set surface overrides that
+    were never drawn, and freeing such a node logged "Parameter material is
+    null" twice a surface: the battery bank, 92 errors at each finish.
+    `tools/diag/bank_ghost_free_probe.gd` checks it.
+  - **A cut piece keeps only the channels the merge keeps**
+    (`StructureUnits._concat`): a one-surface piece used to hand its source's
+    CUSTOM channels to `add_surface_from_arrays` with no format flags
+    ("Invalid array format for surface" on Bombay Beach).
+  - **Saved stamp positions are Vector2s again** (`SiteDeploySchedule.normalize`
+    / `as_vec2`): the file is JSON, so a reloaded pending item's `pos` was the
+    String "(x, y)" and the build queue stopped with a script error every tick
+    (P2, seen on Closed Loop Ten).
+  - **A restroom area adopts the bank already placed for it** (the bank's
+    record `restroom_for` / `showers_for`): `bank_prop` lives in the registry,
+    which may not be saved yet, so a reload placed a second bank on every
+    seeded restroom (the worlds capture: 42 props saved, 47 back).
+- Gates: `core/firstarrival/first_arrival_selftest.gd` (123) and
+  `tools\harness.ps1 -World walton -RunScript res://tools/checks/first_arrival_check.gd -Label first_arrival -Timeout 3600`
+  (also on Bombay Beach `w6ad922917357`): every crate stowed, the convoy
+  away then parked, the frame built piece by piece, every kit out and the
+  frame deployed with its array, the scrub into the build replays, out of it
+  every kit as it was, before the ARRIVE everything re-stowed. structure_build
+  now also builds the controller and the bank. Tour stop `arrival` (file `41_first_arrival.gd`).
+  `tools/diag/first_arrival_stow_probe.gd` traces stowing.
 
 ## NPC life pass — bodies, sitting, toilets, bathroom, people, rota, schedule, meals, time use (2026-11-13, Phases 0-9)
 

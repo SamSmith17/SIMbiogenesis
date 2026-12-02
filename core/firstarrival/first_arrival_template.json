@@ -1,0 +1,47 @@
+{
+	"template": "starshade_v1",
+	"name": "First arrival: ten people and a StarShade",
+	"people": 10,
+	"provision": "week",
+	"start": "dawn",
+	"infinite_labor": false,
+	"lead_in_h": 0.15,
+	"deploy_gap_h": 0.25,
+	"nodes": [
+		{"id": "hab", "preset": "Population", "set": {"name": "The Crew", "occupants": 10, "pop_driven": true, "pop_consequence": "leave"}},
+		{"id": "lights", "preset": "LED Light", "count": 6},
+		{"id": "laptops", "preset": "Laptop", "count": 3},
+		{"id": "chargers", "preset": "Phone Charger", "count": 4}
+	],
+	"ac_loads": ["lights", "laptops", "chargers"],
+	"spaces": [
+		{"type": "sleep", "at": [-14, 8], "size": [10, 8], "capacity": 12, "label": "Shiftpod tents"},
+		{"type": "kitchen", "at": [8, 6], "size": [6, 5], "capacity": 10, "label": "Camp kitchen"},
+		{"type": "water_point", "at": [3, 8], "size": [3, 3], "capacity": 4, "label": "Water point"},
+		{"type": "restroom", "at": [-12, 16], "size": [5, 3], "capacity": 4, "label": "Toilets"},
+		{"type": "shower", "at": [-6, 16], "size": [5, 3], "capacity": 4, "label": "Showers"},
+		{"type": "quiet", "at": [-2, 18], "size": [8, 6], "capacity": 0, "label": "Shade lounge"}
+	],
+	"kit": {
+		"frame": {"preset": "ll_constellation", "bundles_across": 2, "bundles_high": 3},
+		"controller": "eg4_6000xp",
+		"battery": {"pack": "rack_48v_50", "modules": 4},
+		"shiftpods": 3,
+		"truck": {"chassis": "freightliner_m2", "length_m": 7.93, "height_m": 3.7, "name": "Cargo truck (26 ft)"}
+	},
+	"world": {
+		"time_scale": 0.0166667,
+		"gate": {"at": [0, 110], "yaw": 0},
+		"player": {"at": [6, 62], "look_at": [0, 0]},
+		"vehicles": [
+			{"preset": "school_bus", "at": [-12, -6], "yaw": 0},
+			{"truck": true, "at": [-2, -6], "yaw": 0},
+			{"preset": "van", "at": [7, -6], "yaw": 0}
+		],
+		"structure": {"at": [0, -44], "yaw": 180},
+		"power": {
+			"controller_at": [14, -18], "bank_at": [14, -15], "bank_step": 1.2, "yaw": 0
+		},
+		"shiftpods_at": [-14, 6], "shiftpod_step": [3.2, 0]
+	}
+}

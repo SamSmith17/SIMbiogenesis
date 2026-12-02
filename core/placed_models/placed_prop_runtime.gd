@@ -292,12 +292,23 @@ static func _build_prop(rec: Dictionary, ground_y_at: Callable) -> PlacedProp:
 ## Materials are DUPLICATES (the originals are shared library resources), and
 ## depth pre-pass rather than plain alpha: closed meshes otherwise stack every
 ## internal face into a milky slab (the linkage ghost's own lesson).
+## A node with a material_override gets its override ghosted, never surface
+## overrides: those are not drawn under an override, and freeing such a node
+## made the renderer log "Parameter material is null" twice per surface (the
+## battery bank: 92 errors every time a crew finished it).
 static func _apply_generic_ghost(model: Node, alpha: float) -> void:
 	if model == null:
 		return
+	for gi in model.find_children("*", "GeometryInstance3D", true, false):
+		var o := (gi as GeometryInstance3D).material_override
+		if o is BaseMaterial3D:
+			var go := (o as BaseMaterial3D).duplicate() as BaseMaterial3D
+			go.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS
+			go.albedo_color = Color(go.albedo_color, alpha)
+			(gi as GeometryInstance3D).material_override = go
 	for mi in model.find_children("*", "MeshInstance3D", true, false):
 		var m := mi as MeshInstance3D
-		if m == null or m.mesh == null:
+		if m == null or m.mesh == null or m.material_override != null:
 			continue
 		for s in m.mesh.get_surface_count():
 			var base := m.get_active_material(s)
@@ -311,6 +322,10 @@ static func _apply_generic_ghost(model: Node, alpha: float) -> void:
 ## Resolve a record's packed spec — same precedence as the edit drawer:
 ## live linkage design > container variant > model catalog entry.
 static func packed_spec_for_record(rec: Dictionary) -> Dictionary:
+	# A record that carries its own crate (the first arrival's frame: five folded
+	# bundles and their panels as one block) wins over what its design says.
+	if rec.get("packed_spec_override") is Dictionary and not (rec["packed_spec_override"] as Dictionary).is_empty():
+		return PackedSpec.normalize((rec["packed_spec_override"] as Dictionary).duplicate(true))
 	if rec.get("battery_bank_spec") is Dictionary:
 		return BankDesign.packed_spec(BankDesign.solve(rec.get("battery_bank_spec") as Dictionary))
 	if rec.get("controller_spec") is Dictionary:

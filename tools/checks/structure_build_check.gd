@@ -50,6 +50,19 @@ func _aim(main: Node, at: Vector2, h: float) -> void:
 ## A shot camera of the check's own, 10 m off a structure at 6 m, looking at
 ## it (a camera claim over the settlement view).
 var _cam: Camera3D = null
+var _harness_node: Node = null
+var _err_n := 0
+
+
+## Prints the harness's engine-error count when it has moved since last asked.
+func _err_note(tag: String) -> void:
+	var rep: Variant = _harness_node.get("_report") if _harness_node != null else null
+	if rep == null:
+		return
+	var n := ((rep as Object).get("engine_errors") as Array).size()
+	if n != _err_n:
+		print("structure-build: engine errors %d -> %d at %s" % [_err_n, n, tag])
+		_err_n = n
 
 
 func _look_at_site(main: Node, at: Vector2, r: float = 9.0) -> void:
@@ -105,6 +118,12 @@ func _kits() -> Dictionary:
 	out["shiftpod"] = {"model_id": "shiftpod", "extra": {}}
 	# The tri-clamp biochar reactor: the vessel first, the fittings outward.
 	out["tclab"] = {"model_id": "tclab_biochar_reactor", "extra": {}}
+	# The first arrival's power kits (F-041 P3): the controller and a bank.
+	var fk: Dictionary = FirstArrivalKit.template().get("kit", {})
+	out["controller"] = {"model_id": FirstArrivalKit.CONTROLLER_MODEL,
+		"extra": {"controller_spec": FirstArrivalKit.controller_preset(fk)}}
+	out["bank"] = {"model_id": FirstArrivalKit.BATTERY_MODEL,
+		"extra": {"battery_bank_spec": FirstArrivalKit.battery_bank(fk)}}
 	return out
 
 
@@ -140,6 +159,7 @@ func _census(main: Node, pid: String) -> Dictionary:
 
 
 func run(main: Node, _harness: Node) -> Dictionary:
+	_harness_node = _harness
 	var tree := main.get_tree()
 	await _settle(tree, 20)
 	var sgv := ServiceLocator.graph()
@@ -229,6 +249,8 @@ func _phase(main: Node, tree: SceneTree, sd: SiteDeployDirector, placed: Diction
 	while t < 1500.0:
 		await tree.create_timer(0.1).timeout
 		t += 0.1
+		for label in placed:
+			_err_note("%s %s %s" % [word, label, str(_census(main, str(placed[label]["pid"])))])
 		var all_done := true
 		for label in placed:
 			var pid := str(placed[label]["pid"])
@@ -294,6 +316,14 @@ func _phase(main: Node, tree: SceneTree, sd: SiteDeployDirector, placed: Diction
 			var model := prop.get_node_or_null("ModelRoot") as Node3D if prop != null else null
 			_ok(model != null and model.is_visible_in_tree() and not bool(prop.get_meta("under_construction", false)),
 				"%s: the real structure stands at the end" % label)
+			if model is LinkageStructureBuilder:
+				# It opens after the site's last piece (a few seconds of sweep).
+				for _i in 40:
+					if bool(PlacedPropService.get_prop_record(main, pid).get("linkage_deployed", false)):
+						break
+					await tree.create_timer(0.5).timeout
+				_ok(bool(PlacedPropService.get_prop_record(main, pid).get("linkage_deployed", false)),
+					"%s: the frame opened (linkage_deployed)" % label)
 		else:
 			_ok(bool(rec.get("packed", false)) and prop != null and not bool(prop.get_meta("under_construction", false)),
 				"%s: packed back into its crate" % label)

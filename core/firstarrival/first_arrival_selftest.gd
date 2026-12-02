@@ -1,0 +1,416 @@
+extends SceneTree
+
+## Headless self-test for the first arrival's pure parts (F-041 P3): the
+## empty-world rule, the season dates and dawn, the template, the kit (every
+## crate's size and handling class, the trucks it needs, that stow_plan places
+## every crate), the week's tanks, the beds, power first in the build order,
+## the real-rules lock, the packed-battery gate, the convoy camera pose and
+## the lead vehicle. Carries EXPECTED_CHECKS (a runtime error aborts a test
+## function while PASS still prints). Run --import first.
+##   godot --headless --path . --script core/firstarrival/first_arrival_selftest.gd
+
+const EXPECTED_CHECKS := 123
+
+var _failures := 0
+var _checks := 0
+
+
+func _init() -> void:
+	PopTestPrefs.reset_defaults()
+	_test_empty_world()
+	_test_seasons_and_dawn()
+	_test_template()
+	_test_kit()
+	_test_trucks_and_stow()
+	_test_supplies_and_beds()
+	_test_build_order()
+	_test_rules_lock()
+	_test_packed_gate()
+	_test_convoy()
+	_test_world_block()
+	_test_scenario_and_defs()
+	PopTestPrefs.reset_defaults()
+	if _checks != EXPECTED_CHECKS:
+		_failures += 1
+		print("  FAIL: ran %d checks, expected %d" % [_checks, EXPECTED_CHECKS])
+	if _failures == 0:
+		print("FIRST ARRIVAL SELFTEST PASS  (%d checks)" % _checks)
+		quit(0)
+	else:
+		print("FIRST ARRIVAL SELFTEST FAIL  (%d of %d checks failed)" % [_failures, _checks])
+		quit(1)
+
+
+func _check(label: String, ok: bool, detail: String = "") -> void:
+	_checks += 1
+	if not ok:
+		_failures += 1
+		print("  FAIL: %s  %s" % [label, detail])
+
+
+# --- the empty-world rule ----------------------------------------------------------
+
+func _berlin_like() -> Array:
+	var items: Array = []
+	for i in 29:
+		items.append({"id": "env_%d" % i, "type": "pbi" if i % 3 != 0 else "catchment", "specs": {"name": "env"}})
+	return items
+
+
+func _test_empty_world() -> void:
+	var items := _berlin_like()
+	_check("a Berlin-like 29-node PBI graph with no props is empty",
+		ArrivalWorldRules.is_empty_world(items, []))
+	_check("a graph with nothing is empty", ArrivalWorldRules.is_empty_world([], []))
+	_check("the site gate alone does not make it busy",
+		ArrivalWorldRules.is_empty_world(items, [{"id": "g", "model_id": "site_gate"}]))
+	_check("one placed prop does", not ArrivalWorldRules.is_empty_world(items, [{"id": "p", "model_id": "shiftpod"}]))
+	var with_hab := _berlin_like()
+	with_hab.append({"id": "hab", "type": "processor", "specs": {"pop_driven": true}})
+	_check("a habitat on the graph is not empty", not ArrivalWorldRules.is_empty_world(with_hab, []))
+	var with_bat := _berlin_like()
+	with_bat.append({"id": "b", "type": "battery", "specs": {}})
+	_check("a battery is not empty", not ArrivalWorldRules.is_empty_world(with_bat, []))
+	var with_ss := _berlin_like()
+	with_ss.append({"id": "ss", "type": "pbi", "specs": {"source": "starshade"}})
+	_check("StarShade content is not empty even in a PBI-typed item",
+		not ArrivalWorldRules.is_empty_world(with_ss, []))
+	_check("a vehicle is not empty", not ArrivalWorldRules.is_empty_world(items, [{"id": "v", "model_id": "vehiclelab_vehicle"}]))
+
+
+# --- seasons and dawn ---------------------------------------------------------------
+
+func _sun_elevation(abs_h: float, lat: float, lon: float) -> float:
+	var c := CelestialClock.new()
+	c.latitude = lat
+	c.longitude = lon
+	c.set_absolute_hours(abs_h)
+	return float(SolarPosition.get_position(lat, lon, c.get_julian_day_utc()).get("elevation_deg", 99.0))
+
+
+func _test_seasons_and_dawn() -> void:
+	_check("four seasons", ArrivalWorldRules.SEASONS.size() == 4)
+	var d := ArrivalWorldRules.season_date("winter", 52.5, 2026)
+	_check("northern winter opens in December", int(d["month"]) == 12 and int(d["year"]) == 2026)
+	var ds := ArrivalWorldRules.season_date("winter", -33.9, 2026)
+	_check("southern winter opens in June", int(ds["month"]) == 6)
+	_check("spring and summer are easy, winter hard",
+		str(ArrivalWorldRules.SEASON_INFO["spring"]["difficulty"]) == "easy"
+		and str(ArrivalWorldRules.SEASON_INFO["summer"]["difficulty"]) == "easy"
+		and str(ArrivalWorldRules.SEASON_INFO["autumn"]["difficulty"]) == "harder"
+		and str(ArrivalWorldRules.SEASON_INFO["winter"]["difficulty"]) == "hard")
+	_check("a picker text names the difficulty", ArrivalWorldRules.season_choice_text("autumn").contains("harder"))
+	for site in [[48.4321, -122.1234, "Mount Vernon"], [33.3561, -115.7366, "Bombay Beach"],
+			[-33.9, 151.2, "Sydney"], [52.5154, 13.3796, "Berlin"]]:
+		var lat: float = site[0]
+		var lon: float = site[1]
+		for season in ArrivalWorldRules.SEASONS:
+			var dawn := ArrivalWorldRules.start_abs_h(str(season), lat, lon, 2026)
+			var c := CelestialClock.new()
+			c.latitude = lat
+			c.longitude = lon
+			c.set_absolute_hours(dawn)
+			var tod: float = dawn - floorf(dawn / 24.0) * 24.0
+			# The dawn is the clock's own sunrise hour on that day to the minute.
+			_check("%s %s: dawn is the clock's sunrise (±2 min)" % [site[2], season],
+				absf(tod - c.sunrise_hour) < 2.0 / 60.0, "%.3f vs %.3f" % [tod, c.sunrise_hour])
+	# The sun really is at the horizon at dawn, at three latitudes.
+	for site in [[48.4321, -122.1234], [33.3561, -115.7366], [-33.9, 151.2]]:
+		var e := _sun_elevation(ArrivalWorldRules.start_abs_h("spring", float(site[0]), float(site[1]), 2026),
+			float(site[0]), float(site[1]))
+		_check("lat %.1f: the sun is at the horizon at dawn (%.2f deg)" % [site[0], e], absf(e) < 2.5)
+	var a := ArrivalWorldRules.start_abs_h("summer", 48.3, -122.2, 2026)
+	var b := ArrivalWorldRules.start_abs_h("winter", 48.3, -122.2, 2026)
+	_check("the winter dawn is later in the day than the summer dawn at 48 N",
+		(b - floorf(b / 24.0) * 24.0) > (a - floorf(a / 24.0) * 24.0) + 2.0)
+
+
+# --- the template -------------------------------------------------------------------
+
+func _test_template() -> void:
+	var t := FirstArrivalKit.template()
+	_check("the template parses", not t.is_empty() and str(t.get("template", "")) == "starshade_v1")
+	_check("ten people, a week, from dawn", int(t["people"]) == 10 and str(t["provision"]) == "week" and str(t["start"]) == "dawn")
+	var hab: Dictionary = {}
+	for n in (t["nodes"] as Array):
+		if str((n as Dictionary)["id"]) == "hab":
+			hab = n
+	_check("the habitat holds 10 and is pop-driven",
+		int((hab.get("set", {}) as Dictionary).get("occupants", 0)) == 10 and bool((hab["set"] as Dictionary).get("pop_driven", false)))
+	_check("the labour is the crew's", not bool(t.get("infinite_labor", true)))
+	var w: Dictionary = t["world"]
+	_check("a bus, a truck and a van", (w["vehicles"] as Array).size() == 3)
+	_check("a gate and a structure spot", w.has("gate") and w.has("structure"))
+	# Every preset the template names is in the library.
+	var Builder := load("res://core/simkit/simkit_builder.gd")
+	var missing := 0
+	for n in (t["nodes"] as Array):
+		if (Builder.find_preset(str((n as Dictionary)["preset"])) as Dictionary).is_empty():
+			missing += 1
+	_check("every node's preset is in the library", missing == 0)
+	for v in (w["vehicles"] as Array):
+		if (v as Dictionary).has("preset"):
+			_check("vehicle preset %s exists" % str(v["preset"]),
+				str(VehiclePresets.builtin(str(v["preset"])).get("type", "")) != "" and VehicleCatalog.TYPES.has(str(VehiclePresets.builtin(str(v["preset"])).get("type", ""))))
+
+
+# --- the kit --------------------------------------------------------------------------
+
+func _test_kit() -> void:
+	var units := FirstArrivalKit.units()
+	var by_id := {}
+	for u in units:
+		by_id[str((u as Dictionary)["id"])] = u
+	_check("four unit kinds", units.size() == 4 and by_id.has("frame") and by_id.has("controller")
+		and by_id.has("battery") and by_id.has("shiftpod"))
+	var panels := FirstArrivalKit.frame_panels()
+	_check("the Constellation carries 60 panels, 6 kW", int(panels["count"]) == 60 and absf(float(panels["watts"]) - 6000.0) < 1.0)
+	var fs: Dictionary = (by_id["frame"] as Dictionary)["spec"]
+	_check("the frame crate is five bundles and 60 panels (about 1.5 t)", float(fs["mass_kg"]) > 1200.0 and float(fs["mass_kg"]) < 3000.0,
+		str(fs.get("mass_kg")))
+	_check("the frame block is 2 across and 3 high",
+		float(fs["d_m"]) > 1.5 and float(fs["h_m"]) > 2.0 and float(fs["w_m"]) > 2.3)
+	_check("the frame is a forklift load, not a hand carry",
+		PackKitter.handling_for(float(fs["mass_kg"])) == "forklift" and not bool((by_id["frame"] as Dictionary)["hand_carry"]))
+	for id in ["controller", "battery", "shiftpod"]:
+		var sp: Dictionary = (by_id[id] as Dictionary)["spec"]
+		_check("%s crate is at most 60 kg (%.1f)" % [id, float(sp["mass_kg"])],
+			float(sp["mass_kg"]) <= 60.0 and bool((by_id[id] as Dictionary)["hand_carry"]))
+	_check("four battery modules of about 2.5 kWh and 30 kg each",
+		int((by_id["battery"] as Dictionary)["count"]) == 4
+		and absf(float(((by_id["battery"] as Dictionary)["spec"] as Dictionary)["mass_kg"]) - 35.0) < 8.0)
+	_check("the battery bank is 2.56 kWh",
+		absf(float(BankDesign.graph_specs(BankDesign.solve(FirstArrivalKit.battery_bank())).get("kwh", 0.0)) - 2.56) < 0.1)
+	_check("three shiftpods", int((by_id["shiftpod"] as Dictionary)["count"]) == 3)
+	# The records carry what places the right thing.
+	var fr: Dictionary = (by_id["frame"] as Dictionary)["record"]
+	_check("the frame record carries the Constellation and its own crate",
+		(fr["linkage_spec"] as Dictionary).has("structure") and (fr["packed_spec_override"] as Dictionary).has("mass_kg"))
+	_check("the frame record's crate is what packed_spec_for_record answers",
+		absf(float(PlacedPropRuntime.packed_spec_for_record({"model_id": "linkage_structure", "packed_spec_override": fr["packed_spec_override"]})["mass_kg"]) - float(fs["mass_kg"])) < 0.01)
+	_check("without the override a linkage record is one bundle",
+		float(PlacedPropRuntime.packed_spec_for_record({"model_id": "linkage_structure", "linkage_spec": fr["linkage_spec"]})["mass_kg"]) < float(fs["mass_kg"]) / 3.0)
+	_check("the controller record is a controller design", (by_id["controller"]["record"] as Dictionary).has("controller_spec"))
+	_check("the battery record is a bank design", (by_id["battery"]["record"] as Dictionary).has("battery_bank_spec"))
+	_check("units are cached and equal on a second ask", JSON.stringify(FirstArrivalKit.units()) == JSON.stringify(units))
+
+
+func _test_trucks_and_stow() -> void:
+	var plan := FirstArrivalKit.plan_trucks()
+	_check("the kit fits the trucks", bool(plan["ok"]) and (plan["overflow"] as Array).is_empty())
+	var trucks: Array = plan["trucks"]
+	# PINNED: the 26 ft Freightliner box takes the whole kit; a second truck
+	# would appear only if a crate stopped fitting.
+	_check("one 26 ft cargo truck carries the whole kit", trucks.size() == 1, str(trucks.size()))
+	var n := 0
+	for t in trucks:
+		n += ((t as Dictionary)["unit_ids"] as Array).size()
+	_check("all nine crates are placed (frame, controller, 4 batteries, 3 shiftpods)", n == 9, str(n))
+	_check("the payload is not over the truck's rating", bool((trucks[0] as Dictionary)["payload_ok"]))
+	var bay: Dictionary = (trucks[0] as Dictionary)["bay"]
+	var stow := UnpackScenario.stow_plan("first_arrival_kit", bay)
+	_check("stow_plan places every crate in the truck's bay", bool(stow["ok"]) and (stow["overflow"] as Array).is_empty()
+		and (stow["placements"] as Array).size() == 9, str((stow["placements"] as Array).size()))
+	_check("stow_plan is deterministic", JSON.stringify(stow) == JSON.stringify(UnpackScenario.stow_plan("first_arrival_kit", bay)))
+	var ts := FirstArrivalKit.truck_spec()
+	_check("the truck is a box truck on a heavy chassis, a longer taller box",
+		str(ts["type"]) == "box_truck" and str(ts["chassis_id"]) == "freightliner_m2"
+		and float((ts["body"] as Dictionary)["length_m"]) > 7.0)
+	_check("a second truck is named apart", str(FirstArrivalKit.truck_spec({}, 1)["name"]).ends_with(" 2"))
+	_check("the 16 ft NPR box does NOT take the frame",
+		not _fits_in(VehicleCargo.bay(VehicleDesign.solve(VehicleSpec.default_spec("box_truck"))), "frame"))
+	# A bigger kit asks for another truck.
+	var big := FirstArrivalKit.template()["kit"] as Dictionary
+	big["shiftpods"] = 80
+	var plan2 := FirstArrivalKit.plan_trucks(big)
+	_check("a kit with eighty shiftpods needs more than one truck", bool(plan2["ok"]) and (plan2["trucks"] as Array).size() >= 2,
+		str((plan2["trucks"] as Array).size()))
+
+
+func _fits_in(bay: Dictionary, unit_id: String) -> bool:
+	var sp := FirstArrivalKit.unit_spec(unit_id)
+	sp["this_side_up"] = true
+	var res := PackSolver.solve(bay, [sp])
+	return (res["placements"] as Array).size() == 1
+
+
+# --- supplies and beds ---------------------------------------------------------------
+
+func _test_supplies_and_beds() -> void:
+	var t := FirstArrivalKit.template()
+	var sup := CampProvisioning.supply(int(t["people"]), str(t["provision"]))
+	var daily := CampProvisioning.rates_per_day(10)
+	var week := CampProvisioning.preset("week")
+	_check("a week is seven days", absf(float(week["days"]) - 7.0) < 1e-6)
+	for kind in ["water", "food", "biomass"]:
+		var want := snappedf(float(daily[kind]) * 7.0 * float(week["margin"]), 0.5)
+		_check("the week's %s tank = rate x 7 days x margin (%.1f)" % [kind, want],
+			absf(float((sup[kind] as Dictionary)["capacity"]) - want) < 1e-6)
+		_check("%s starts full" % kind, absf(float(sup[kind]["stock"]) - float(sup[kind]["capacity"])) < 1e-6)
+	_check("the wastes start empty and have room for the week", float(sup["greywater"]["stock"]) == 0.0
+		and float(sup["greywater"]["capacity"]) > 0.0)
+	_check("about 25 % margin on the week", absf(float(week["margin"]) - 1.25) < 1e-6)
+	var tmpl_world := t["world"] as Dictionary
+	var presets: Array = []
+	for v in (tmpl_world["vehicles"] as Array):
+		if (v as Dictionary).has("preset"):
+			presets.append(str(v["preset"]))
+	var beds := FirstArrivalKit.beds(presets, int((t["kit"] as Dictionary)["shiftpods"]))
+	_check("beds for the whole crew in the vehicles plus shiftpods (%d)" % beds, beds >= 10)
+	_check("the vehicles alone do not sleep ten (so the shiftpods matter)", FirstArrivalKit.beds(presets, 0) < 10)
+
+
+# --- the build order -----------------------------------------------------------------
+
+func _test_build_order() -> void:
+	var items: Array = []
+	for u in FirstArrivalKit.units():
+		var uu: Dictionary = u
+		for k in int(uu["count"]):
+			items.append({"id": "%s_%d" % [str(uu["id"]), k], "model_id": str(uu["model_id"]),
+				"label": str(ModelCatalog.find(str(uu["model_id"])).get("label", str(uu["label"])))})
+	var order := SiteBuildQueue.default_order(items)
+	var last_power := -1
+	var first_shelter := 9999
+	for i in order.size():
+		var it: Dictionary = {}
+		for x in items:
+			if str((x as Dictionary)["id"]) == str(order[i]):
+				it = x
+		var cat := SiteBuildQueue.category_of(it)
+		if cat == "power":
+			last_power = i
+		elif cat == "shelter":
+			first_shelter = mini(first_shelter, i)
+	_check("the deploy order is power first, shelter after", last_power >= 0 and last_power < first_shelter,
+		"%d %d %s" % [last_power, first_shelter, str(order)])
+	_check("the controller crate counts as power", SiteBuildQueue.category_of(
+		{"model_id": "ctrllab_unit", "label": "Controller"}) == "power")
+	_check("a battery module counts as power", SiteBuildQueue.category_of(
+		{"model_id": "batterylab_bank", "label": "Battery bank"}) == "power")
+	_check("a shiftpod counts as shelter", SiteBuildQueue.category_of(
+		{"model_id": "shiftpod", "label": "Shiftpod"}) == "shelter")
+	_check("a pack-up reads the same list reversed (power last)",
+		(SiteBuildQueue.effective_order([], items, SiteDeploySchedule.ACTION_PACKUP)[0] as String).begins_with("shiftpod"))
+
+
+# --- the real-rules lock --------------------------------------------------------------
+
+func _test_rules_lock() -> void:
+	_check("real rules are real", bool(ArrivalWorldRules.effective_test_prefs("real")["real"]))
+	_check("a world that turned the lock off is not", not bool(ArrivalWorldRules.effective_test_prefs("off")["real"]))
+	_check("a running arrival locks", ArrivalWorldRules.rules_lock({"state": "running", "rules": "real"}))
+	_check("a running arrival with the lock off does not", not ArrivalWorldRules.rules_lock({"state": "running", "rules": "off"}))
+	_check("an offered or declined world does not lock",
+		not ArrivalWorldRules.rules_lock({"state": "offered", "rules": "real"})
+		and not ArrivalWorldRules.rules_lock({"state": "declined", "rules": "real"}))
+	_check("a world with no record does not lock", not ArrivalWorldRules.rules_lock({}))
+	PopTestPrefs.reset_defaults()
+	PopTestPrefs.set_ideal_supply(false)
+	PopTestPrefs.set_easy_override(true)
+	_check("with the testing switch on, ideal supply reads on", PopTestPrefs.ideal_supply() and PopTestPrefs.no_departures())
+	PopTestPrefs.set_real_rules(true)
+	_check("under real rules the guardrails read off",
+		not PopTestPrefs.ideal_supply() and not PopTestPrefs.ignore_capacity() and not PopTestPrefs.no_departures()
+		and not PopTestPrefs.mute_alarms() and not PopTestPrefs.any_active() and not PopTestPrefs.saved_ideal_supply())
+	_check("a habitat's own infinite supply is its own switch and still works", PopTestPrefs.habitat_ideal("infinite"))
+	PopTestPrefs.set_real_rules(false)
+	_check("lifting the lock brings the switches back", PopTestPrefs.ideal_supply() and PopTestPrefs.no_departures())
+	PopTestPrefs.reset_defaults()
+	_check("with nothing set the switches are off (the lock changes nothing)",
+		not PopTestPrefs.ideal_supply() and not PopTestPrefs.real_rules())
+
+
+# --- the packed electrical gate (already there: this pins it) ---------------------------
+
+func _test_packed_gate() -> void:
+	var model := GraphModel.new()
+	var plain := {"id": "bat_a", "type": "battery", "scope_id": "root", "x": 0.0, "y": 0.0,
+		"width": 100.0, "height": 80.0, "specs": {"kwh": 2.56, "voltage": 51.2}}
+	var crated := {"id": "bat_b", "type": "battery", "scope_id": "root", "x": 200.0, "y": 0.0,
+		"width": 100.0, "height": 80.0, "specs": {"kwh": 2.56, "voltage": 51.2, "packed_3d": true}}
+	model.add_item(plain)
+	model.add_item(crated)
+	_check("an item with no packed flag is not packed", not GraphDcElectrical.is_packed(model.get_item("bat_a")))
+	_check("a crated battery is packed", GraphDcElectrical.is_packed(model.get_item("bat_b")))
+	_check("an uncrated battery is a net terminal", GraphDcElectrical._net_key(model, "bat_a", "positive") != "")
+	_check("a crated battery is open-circuit (no net key)", GraphDcElectrical._net_key(model, "bat_b", "positive") == "")
+	# Clearing the flag brings it back: the gate is the flag and nothing else.
+	var sp: Dictionary = (model.get_item("bat_b").get("specs", {}) as Dictionary).duplicate(true)
+	sp.erase("packed_3d")
+	model.update_item("bat_b", {"specs": sp})
+	_check("unpacking it restores its terminal", GraphDcElectrical._net_key(model, "bat_b", "positive") != "")
+
+
+# --- the convoy camera and the lead vehicle ------------------------------------------------
+
+func _test_convoy() -> void:
+	var pose := FirstArrival.convoy_pose(Vector2(10.0, 20.0), 0.0, 5.0)
+	var eye := pose.origin
+	_check("the convoy camera is high (9 m over the ground)", absf(eye.y - 14.0) < 1e-4)
+	_check("and 14 m behind the lead vehicle", absf(eye.z - 34.0) < 1e-3)
+	_check("and 10 m to its side", absf(eye.x - 20.0) < 1e-3)
+	var look := -pose.basis.z
+	var to_target := (Vector3(10.0, 6.5, 20.0) - eye).normalized()
+	_check("it looks at the vehicle", look.dot(to_target) > 0.9999)
+	var rot := FirstArrival.convoy_pose(Vector2(0.0, 0.0), PI * 0.5, 0.0)
+	var to2 := (Vector3(0.0, 1.5, 0.0) - rot.origin).normalized()
+	_check("turned with the vehicle it still looks at it", (-rot.basis.z).dot(to2) > 0.9999)
+	# The lead vehicle: of two on the road the one that started first.
+	var gate := Vector2(0.0, 120.0)
+	var a1 := VehicleDrive.make(gate, Vector2(0.0, 0.0), 0.0, 100.0, [], Vector2(0.0, 212.0))
+	var a2 := VehicleDrive.make(gate, Vector2(8.0, 0.0), 0.0, 100.05, [], Vector2(0.0, 212.0))
+	var recs: Array = [
+		{"id": "late", "x": 8.0, "z": 0.0, "yaw": 0.0, "arrival": a2},
+		{"id": "first", "x": 0.0, "z": 0.0, "yaw": 0.0, "arrival": a1},
+		{"id": "idle", "x": 30.0, "z": 0.0, "yaw": 0.0}]
+	var mid := 100.0 + VehicleDrive.duration_h(a1) * 0.5
+	var lead := FirstArrival.lead_driving(recs, mid)
+	_check("the lead is the vehicle that started first", str(lead.get("id", "")) == "first", str(lead))
+	_check("before anyone starts there is no lead", FirstArrival.lead_driving(recs, 99.0).is_empty())
+	_check("when everyone has parked there is no lead",
+		FirstArrival.lead_driving(recs, 100.1 + VehicleDrive.duration_h(a1) + VehicleDrive.duration_h(a2)).is_empty())
+	_check("a parked vehicle with no arrival is never the lead", str(FirstArrival.lead_driving([recs[2]], mid).get("id", "x")) == "x")
+
+
+# --- the world block and the scenario ----------------------------------------------------
+
+func _test_world_block() -> void:
+	var t := FirstArrivalKit.template()
+	var trucks1 := [{"spec": FirstArrivalKit.truck_spec(), "unit_ids": []}]
+	var w1 := FirstArrival.world_block(t, trucks1)
+	_check("one truck: bus, truck, van", (w1["vehicles"] as Array).size() == 3
+		and (w1["vehicles"][1] as Dictionary).has("spec") and (w1["vehicles"][0] as Dictionary).has("preset"))
+	var trucks2 := [{"spec": FirstArrivalKit.truck_spec(), "unit_ids": []}, {"spec": FirstArrivalKit.truck_spec({}, 1), "unit_ids": []}]
+	var w2 := FirstArrival.world_block(t, trucks2)
+	_check("two trucks: four vehicles, the second beside the first",
+		(w2["vehicles"] as Array).size() == 4 and float(w2["vehicles"][2]["at"][0]) > float(w2["vehicles"][1]["at"][0]))
+	_check("the first truck follows the bus in the list", FirstArrival.truck_vehicle_index(t, 0) == 1
+		and FirstArrival.truck_vehicle_index(t, 1) == 2)
+	var h0 := FirstArrival.crate_home(t, "battery", 0)
+	var h1 := FirstArrival.crate_home(t, "battery", 1)
+	_check("battery modules stand in a row 1.2 m apart", absf(float(h1["at"][0]) - float(h0["at"][0]) - 1.2) < 1e-6
+		and float(h0["at"][1]) == float(h1["at"][1]))
+	_check("the frame stands on the structure spot", (FirstArrival.crate_home(t, "frame", 0)["at"] as Array) == (t["world"]["structure"]["at"] as Array))
+	_check("shiftpods are spaced along a row", float(FirstArrival.crate_home(t, "shiftpod", 2)["at"][0])
+		> float(FirstArrival.crate_home(t, "shiftpod", 0)["at"][0]) + 5.0)
+
+
+func _test_scenario_and_defs() -> void:
+	_check("the scenario is listed", UnpackScenario.scenario_ids().has("first_arrival_kit"))
+	var sc := UnpackScenario.find("first_arrival_kit")
+	var n := 0
+	for u in (sc["units"] as Array):
+		n += int((u as Dictionary)["count"])
+	_check("it has nine crates", n == 9)
+	_check("every scenario unit names a kit unit", (sc["units"] as Array).all(func(u): return not FirstArrivalKit.unit_named(str((u as Dictionary)["kit_unit"])).is_empty()))
+	_check("a kit unit's record is the placed prop's keys",
+		(FirstArrivalKit.unit_record("frame")).has("linkage_spec") and FirstArrivalKit.unit_record("nope").is_empty())
+	var def := PackDefs.find("first_arrival_kit")
+	_check("the PackDefs kit has the four kinds", not def.is_empty() and (def["units"] as Array).size() == 4)
+	var real := PackDefs.realize("first_arrival_kit")
+	var q := 0
+	for u in real:
+		q += int((u as Dictionary).get("qty", 1))
+	_check("realized, it is nine crates' worth", q == 9, str(q))
+	_check("the starshade kit scenario is untouched", UnpackScenario.scenario_for_kit("starshade_kit") == "starshade_kit")

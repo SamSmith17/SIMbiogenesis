@@ -48,6 +48,11 @@ static func builtin_defs() -> Array:
 			],
 		},
 		{
+			"id": "first_arrival_kit", "label": "First Arrival Kit",
+			"notes": "StarShade frame + panels, inverter, four battery modules and three shiftpods.",
+			"units": FirstArrivalKit.pack_units(),
+		},
+		{
 			"id": "solar_starter_kit", "label": "Solar Starter Kit (12 V)",
 			"notes": "One tote: trainer controller + battery + cables.",
 			"units": [

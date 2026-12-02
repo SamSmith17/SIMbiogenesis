@@ -277,6 +277,8 @@ static func launch(rec: Dictionary, opts: Dictionary = {}) -> Error:
 			ctx.set("terrain_imagery", imagery_record(rec, snap))
 			ctx.set("starter_kit", bool(opts.get("starter", false)))
 			ctx.set("tour_on_load", bool(opts.get("tour", false)))
+			ctx.set("arrival", bool(opts.get("arrival", false)))
+			ctx.set("arrival_season", str(opts.get("season", "spring")))
 			ctx.set("from_globe_transition", bool(opts.get("from_globe_transition", false)))
 	var packed_opt: Variant = opts.get("packed_scene", null)
 	var packed: PackedScene = packed_opt as PackedScene if packed_opt is PackedScene else null

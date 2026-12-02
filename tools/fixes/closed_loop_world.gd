@@ -20,6 +20,7 @@ var main: Node
 var sgv: Node
 var loader: Node
 var model: GraphModel
+var ap: SiteBlueprintApplier      # the gate / vehicles / container / kits / schedule half (core/blueprints)
 var centre := Vector2.ZERO
 var ids := {}
 var notes: Array = []
@@ -46,6 +47,11 @@ func run(p_main: Node, _harness: Node) -> Dictionary:
 	NpcDisplayPrefs.force_npcs_for_session(true)
 	main.set("time_scale", 0.0)
 	centre = SiteCentre.xz(main)
+	ap = SiteBlueprintApplier.new()
+	ap.setup(main, TAG)
+	# The applier's lists ARE ours (arrays are shared): twins and PV append kits.
+	kits = ap.kits
+	notes = ap.notes
 
 	_remove_earlier_build()
 	var sd: Object = sgv.call("site_deploy")
@@ -62,34 +68,19 @@ func run(p_main: Node, _harness: Node) -> Dictionary:
 			print("closed_loop_world: build error: ", e)
 		return {"ok": false}
 	ids = built["ids"]
+	ap.ids = ids
 	var t0 := float(built["start_abs"])
 	await Site.ensure_weather(main, t0)
 	sgv.get("_resource_flow").call("clear_timelines")
 	print("closed_loop_world: graph built, %d items, %d wires" % [model.items.size(), model.connections.size()])
 
 	# 2. The gate, the vehicles people arrive and live in, the container.
-	var gate: Dictionary = world.get("gate", {})
-	var g := _at(gate.get("at", [0, 110]))
-	loader.call("set_site_gate_here", g.x, g.y, float(gate.get("yaw", 0.0)))
+	ap.place_gate(world)
 	var vehicle_ids: Array = []
-	for v: Dictionary in (world.get("vehicles", []) as Array):
-		var p := _at(v.get("at", [0, 0]))
-		var vid := PlacedPropService.place_prepped_at(main, VehicleBuilder.MODEL_ID, {"record_extra": {
-			"vehicle_spec": VehicleSpec.to_json_safe(VehiclePresets.builtin(str(v.get("preset", "van")))),
-			"collision_enabled": true, TAG: true}}, p.x, p.y, float(v.get("yaw", 0.0)))
-		if vid.is_empty():
-			notes.append("vehicle %s was not placed" % str(v.get("preset", "")))
-		else:
+	for vid in await ap.place_vehicles(world):
+		if not str(vid).is_empty():
 			vehicle_ids.append(vid)
-		await _frames(3)
-	var container_id := ""
-	if world.has("container"):
-		var c: Dictionary = world["container"]
-		var cp := _at(c.get("at", [0, 0]))
-		var cr := PlacedPropService.place_model_at_xz(main, "cargo_container", cp.x, cp.y,
-			{"yaw": float(c.get("yaw", 0.0)), TAG: true})
-		container_id = str(cr.get("prop_id", ""))
-	await _frames(5)
+	var container_id: String = await ap.place_container(world)
 
 	# 3. A 3D twin for every node the design places.
 	for tw: Dictionary in (world.get("twins", []) as Array):
@@ -107,42 +98,19 @@ func run(p_main: Node, _harness: Node) -> Dictionary:
 			break
 		await main.get_tree().process_frame
 		bridge = sgv.call("npc_population_bridge")
-	var skip: Array = world.get("skip_area_spaces", [])
-	var area_design := {"spaces": []}
-	for s: Dictionary in (design.get("spaces", []) as Array):
-		if not (str(s.get("type", "")) in skip):
-			(area_design["spaces"] as Array).append(s)
-	var n_spaces := Site.tag_spaces(main, bridge, area_design, ids) if bridge != null else 0
-	loader.call("save_npc_spaces")
+	var n_spaces := ap.tag_spaces(bridge, design, world.get("skip_area_spaces", []))
 
 	# 5. Everything the crew builds starts as a kit: packed where it will
 	# stand, or stowed in the container with its home remembered.
-	var stowed := 0
-	for k: Dictionary in kits:
-		var pid := str(k["pid"])
-		loader.call("set_prop_packed", pid, true)
-		PlacedPropService.update_prop_record(main, pid, {"deploy_home": {
-			"x": float(k["x"]), "z": float(k["z"]), "yaw": float(k["yaw"]), "y_offset": 0.0}}, false)
-		if bool(k.get("stow", false)) and not container_id.is_empty():
-			if bool(loader.call("stow_prop_in", pid, container_id)):
-				stowed += 1
-			else:
-				notes.append("%s did not fit the container: it waits at its place" % pid)
-	await _frames(10)
+	var stowed: int = await ap.pack_and_stow_kits(container_id)
 	print("closed_loop_world: %d kits (%d in the container), %d vehicles, %d area spaces" % [
 		kits.size(), stowed, vehicle_ids.size(), n_spaces])
 
 	# 6. The schedule: everybody drives in, then the crew deploys the site.
-	var arrive_h := t0 + 0.1
-	sd.call("add_event", SiteDeploySchedule.ACTION_ARRIVE, arrive_h)
-	await _frames(5)
-	var last_park := arrive_h
-	for vid2 in vehicle_ids:
-		var rec := PlacedPropService.get_prop_record(main, str(vid2))
-		if rec.get("arrival") is Dictionary:
-			last_park = maxf(last_park, float(VehicleDrive.park_h(rec["arrival"])))
-	var deploy_h := last_park + 0.25
-	sd.call("add_event", SiteDeploySchedule.ACTION_DEPLOY, deploy_h)
+	var sched: Dictionary = await ap.schedule_arrive_deploy(vehicle_ids, t0 + 0.1, 0.25)
+	var arrive_h := float(sched["arrive_h"])
+	var last_park := float(sched["last_park"])
+	var deploy_h := float(sched["deploy_h"])
 	print("closed_loop_world: arrive at +%.2f h, last vehicle parks at +%.2f h, deploy at +%.2f h" % [
 		arrive_h - t0, last_park - t0, deploy_h - t0])
 
@@ -161,10 +129,7 @@ func run(p_main: Node, _harness: Node) -> Dictionary:
 			notes.append("no chore board yet: the standing chores were not added")
 
 	# 8. Labour is the crew's (the ledger is only the meter), saved with the world.
-	var ledger: Object = loader.call("get_chore_ledger")
-	ledger.set("infinite_labor", false)
-	ledger.set("chore_hours_available", 0.0)
-	loader.call("save_chore_ledger")
+	ap.set_crew_labour()
 
 	# 9. Where the player stands and how fast the clock runs when they load it.
 	main.call("set_absolute_hours", t0)

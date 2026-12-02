@@ -86,13 +86,42 @@ static func normalize(raw: Variant) -> Dictionary:
 	# The one-structure queue (SiteDeployDirector.queue_item) rides the file
 	# under `manual`, shaped like an event's stamp.
 	if d.get("manual", null) is Dictionary and not (d["manual"] as Dictionary).is_empty():
-		out["manual"] = (d["manual"] as Dictionary).duplicate(true)
+		out["manual"] = _stamp_positions((d["manual"] as Dictionary).duplicate(true))
 	var fired: Variant = d.get("fired", {})
 	if fired is Dictionary:
 		for k in (fired as Dictionary).keys():
 			if (fired as Dictionary)[k] is Dictionary and event(out, str(k)).size() > 0:
-				(out["fired"] as Dictionary)[str(k)] = ((fired as Dictionary)[k] as Dictionary).duplicate(true)
+				(out["fired"] as Dictionary)[str(k)] = _stamp_positions(((fired as Dictionary)[k] as Dictionary).duplicate(true))
 	return out
+
+
+## A stamp's item positions back as Vector2s: the file is JSON, which writes
+## a Vector2 as "(x, y)" (a pending item read back as a String stopped the
+## build queue with a script error).
+static func _stamp_positions(stamp: Dictionary) -> Dictionary:
+	for key in ["pending", "items"]:
+		var arr: Variant = stamp.get(key, [])
+		if not (arr is Array):
+			continue
+		for it in arr:
+			if it is Dictionary and (it as Dictionary).has("pos"):
+				(it as Dictionary)["pos"] = as_vec2((it as Dictionary)["pos"])
+	return stamp
+
+
+## A position from the file: a Vector2, [x, y], {x, y} or "(x, y)".
+static func as_vec2(v: Variant) -> Vector2:
+	if v is Vector2:
+		return v
+	if v is Array and (v as Array).size() >= 2:
+		return Vector2(float(v[0]), float(v[1]))
+	if v is Dictionary:
+		return Vector2(float((v as Dictionary).get("x", 0.0)), float((v as Dictionary).get("y", (v as Dictionary).get("z", 0.0))))
+	if v is String:
+		var parts := (v as String).strip_edges().trim_prefix("(").trim_suffix(")").split(",")
+		if parts.size() >= 2:
+			return Vector2(parts[0].to_float(), parts[1].to_float())
+	return Vector2.ZERO
 
 
 ## The saved site build order (deploy sense), item ids, de-duplicated.

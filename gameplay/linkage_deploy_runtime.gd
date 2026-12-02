@@ -23,6 +23,9 @@ signal deploy_state_changed(deployed: bool)
 
 ## Full stow->deploy sweep duration (matches the designer modal / web app).
 const FULL_CYCLE_S := 3.0
+## Record key: set while a crew-built frame is opening, cleared when it
+## settles. A rebuilt runtime that finds it set opens the frame again.
+const OPENING_KEY := "linkage_opening"
 ## "Deployed" tolerance against the ring-closure angle (rad).
 const DEPLOY_EPS := 0.02
 
@@ -65,6 +68,12 @@ func _ready() -> void:
 			_prop.setup_collision()
 	_update_prompt()
 	set_process(false)
+	# A crew-built frame that was opening when its prop was rebuilt (another
+	# structure finishing rebuilds every prop): open it again from where the
+	# crew left it, or it would stand folded with its array stowed for good.
+	if bool(_rec.get(OPENING_KEY, false)) and not is_deployed():
+		_builder.set_fold_angle(LinkageStructureBuilder.crew_pose_angle(_builder.params))
+		call_deferred("toggle_deploy")
 
 
 func is_deployed() -> bool:
@@ -97,6 +106,14 @@ func fold_to(angle: float) -> void:
 	_animating = true
 	set_process(true)
 	_update_prompt()
+
+
+## Write the pose as it stands now (linkage_deployed, the array's stowed
+## flag), with no sweep: a crew site that drew the frame open itself.
+func persist_state() -> void:
+	if _builder == null or _animating:
+		return
+	_settle()
 
 
 ## Interact entry point: deploy when stowed (or mid-stow), stow when deployed.
@@ -165,6 +182,7 @@ func _settle() -> void:
 		PlacedPropService.update_prop_record(main, _prop.prop_id, {
 			"linkage_fold_deg": rad_to_deg(_builder.get_fold_angle()),
 			"linkage_deployed": deployed,
+			OPENING_KEY: null,
 		})
 		# Deploy-gate the structure's graph array: stowed = folded away, no
 		# capacity until redeployed (mirrors how destroyed controllers shed AC).

@@ -5825,6 +5825,33 @@ func offer_first_mission( seeded: bool = true, attempts_left: int = 120 ) -> voi
 			picker.call( "open" )
 
 
+## F-041 P3: the arrival offered on an empty world (FirstArrival.offer_if_empty):
+## a small card, never modal. Start runs the opening at the chosen season.
+var _arrival_offer : Control = null
+
+
+func show_first_arrival_offer() -> void :
+	if is_instance_valid( _arrival_offer ) :
+		return
+	var ui_layer := get_node_or_null( "UILayer" )
+	if ui_layer == null :
+		return
+	var card : PanelContainer = PanelContainer.new()
+	card.set_script( load( "res://scenes/ui/first_arrival/arrival_offer_card.gd" ) )
+	ui_layer.add_child( card )
+	_arrival_offer = card
+	card.connect( "started", Callable( self, "start_first_arrival" ) )
+	card.connect( "declined", func() -> void : FirstArrival.decline() )
+
+
+## Run the opening on this world: ten people and a StarShade drive in at dawn.
+func start_first_arrival( season : String = "spring" ) -> Dictionary :
+	var res : Dictionary = await FirstArrival.begin( self, { "season": season, "force": false } )
+	if not bool( res.get( "ok", false ) ) :
+		show_toast( "The arrival did not start: %s." % str( res.get( "reason", "unknown" ) ), ToastUI.Level.WARN, 6.0 )
+	return res
+
+
 ## "Show me around": the feature tour (core/tour/) on THIS world, live — title
 ## cards and captions, no screenshots kept apart from the heroes, Esc ends it
 ## after the current stop. The stops are the ones authored for this world

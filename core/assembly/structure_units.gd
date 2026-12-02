@@ -628,11 +628,18 @@ static func _nodes_for(cut: Dictionary, node_name: String) -> Node3D:
 static func _concat(list: Array) -> Array:
 	if list.is_empty():
 		return []
-	if list.size() == 1 and (list[0][Mesh.ARRAY_INDEX] == null
-			or (list[0][Mesh.ARRAY_INDEX] as PackedInt32Array).is_empty()):
-		return list[0]
 	var keep := [Mesh.ARRAY_VERTEX, Mesh.ARRAY_NORMAL, Mesh.ARRAY_TANGENT, Mesh.ARRAY_COLOR,
 		Mesh.ARRAY_TEX_UV, Mesh.ARRAY_TEX_UV2]
+	if list.size() == 1 and (list[0][Mesh.ARRAY_INDEX] == null
+			or (list[0][Mesh.ARRAY_INDEX] as PackedInt32Array).is_empty()):
+		# Only the channels the merge keeps: a source surface's CUSTOM / bone
+		# channels need its format flags, which the cut does not carry (a
+		# surface with float custom data failed with "Invalid array format").
+		var one: Array = []
+		one.resize(Mesh.ARRAY_MAX)
+		for k in keep:
+			one[k] = (list[0] as Array)[k]
+		return one
 	var present := {}
 	for k in keep:
 		var all_have := true

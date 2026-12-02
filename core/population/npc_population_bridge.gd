@@ -2165,10 +2165,27 @@ func _ensure_restroom_banks(main: Node, registry: SpaceRegistry) -> void:
 	_registry_ref = registry
 	if main == null or not main.has_node("Terrain/TerrainLoader") and _find_terrain_loader(main) == null:
 		return
+	# A bank already placed for a space (its record says so) is that space's:
+	# `bank_prop` lives in the registry, which may not have been saved since,
+	# and a reload then placed a second bank on every seeded restroom.
+	var placed_for: Variant = null   # built on first need
 	for item in registry.spaces:
 		var space: Dictionary = item
 		var stype := str(space.get("space_type", ""))
 		if stype != "restroom" and stype != "shower":
+			continue
+		if not space.has("bank_prop") and placed_for == null:
+			placed_for = {}
+			var ld := _find_terrain_loader(main)
+			if ld != null and ld.has_method("placed_prop_records"):
+				for r in ld.call("placed_prop_records"):
+					var rd := r as Dictionary
+					for key in ["restroom_for", "showers_for"]:
+						var for_sid := str(rd.get(key, ""))
+						if not for_sid.is_empty():
+							(placed_for as Dictionary)[for_sid] = str(rd.get("id", ""))
+		if not space.has("bank_prop") and (placed_for as Dictionary).has(str(space.get("id", ""))):
+			registry.set_space_fields(str(space.get("id", "")), {"bank_prop": str(placed_for[str(space.get("id", ""))])})
 			continue
 		var tgt: Dictionary = space.get("target", {})
 		# room_prop is a designed room the player put in the area. Do not

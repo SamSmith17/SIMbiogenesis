@@ -26,7 +26,7 @@ const CATEGORIES := ["power", "shelter", "water", "food", "other"]
 
 const POWER_WORDS := ["solar", "pv_", "panel", "battery", "bank", "inverter", "controller",
 	"wind", "turbine", "hydro", "pelton", "generator", "genset", "csp", "heliostat", "trough",
-	"linkage", "starshade", "toroid"]
+	"linkage", "starshade", "toroid", "ctrllab", "batterylab"]
 const SHELTER_WORDS := ["shiftpod", "dome", "zome", "tent", "house", "cabin", "yurt", "shelter",
 	"shed", "earthship", "ez_up", "carport", "rack", "camp_kitchen", "kitchen"]
 const WATER_WORDS := ["water", "tank", "cistern", "pond", "pump", "filter", "well", "culvert",
@@ -153,7 +153,7 @@ static func release(pending: Array, crews: Array, in_progress: Dictionary, order
 		projects[iid] = int(cd.get("free_projects", 0))
 	for it in sorted_items:
 		var item := it as Dictionary
-		var pos: Vector2 = item.get("pos", Vector2.ZERO)
+		var pos := SiteDeploySchedule.as_vec2(item.get("pos", Vector2.ZERO))
 		var need_full := SiteDeployPlanner.crew_need(item, action)
 		var rows_n := SiteDeployPlanner.rows_for(item, action, 4).size()
 		var can_ever := false

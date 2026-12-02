@@ -48,6 +48,11 @@ static var _mute_alarms := false
 static var _provision_preset := DEFAULT_PRESET
 static var _generation := 0
 static var _easy_override := false
+## A first-arrival world's "real rules" lock (F-041 P3): while on, this
+## computer's testing switches and festival mode's override read OFF, so the
+## world is played on the true rules. Session-only, never saved; every world
+## load sets it from that world's own record (FirstArrival.apply_world_rules).
+static var _real_rules := false
 static var _festival_target := 0
 const MAX_FESTIVAL_TARGET := 5000
 ## PEAK EXPERIENCE contagion (`peak_contagion`, 1 = as shipped): how strongly
@@ -108,6 +113,8 @@ static func generation() -> int:
 
 
 static func ideal_supply() -> bool:
+	if _real_rules:
+		return false
 	ensure_loaded()
 	return _ideal_supply or _easy_override
 
@@ -115,6 +122,8 @@ static func ideal_supply() -> bool:
 ## The player's own ideal-supply switch, WITHOUT festival mode's session
 ## override: what a camp set to its own tanks or a shared depot follows.
 static func saved_ideal_supply() -> bool:
+	if _real_rules:
+		return false
 	ensure_loaded()
 	return _ideal_supply
 
@@ -133,16 +142,22 @@ static func habitat_ideal(supply_mode: String) -> bool:
 
 
 static func ignore_capacity() -> bool:
+	if _real_rules:
+		return false
 	ensure_loaded()
 	return _ignore_capacity or _ideal_supply or _easy_override
 
 
 static func no_departures() -> bool:
+	if _real_rules:
+		return false
 	ensure_loaded()
 	return _no_departures or _easy_override
 
 
 static func mute_alarms() -> bool:
+	if _real_rules:
+		return false
 	ensure_loaded()
 	return _mute_alarms or _easy_override
 
@@ -157,7 +172,19 @@ static func set_easy_override(on: bool) -> void:
 
 
 static func easy_override() -> bool:
-	return _easy_override
+	return _easy_override and not _real_rules
+
+
+## The real-rules lock (see _real_rules). Bumps the generation so pollers re-read.
+static func set_real_rules(on: bool) -> void:
+	if _real_rules == on:
+		return
+	_real_rules = on
+	_generation += 1
+
+
+static func real_rules() -> bool:
+	return _real_rules
 
 
 ## The SAVED flag values, regardless of the override — what the settings tab
@@ -229,6 +256,8 @@ static func set_peak_contagion(v: float) -> void:
 
 ## True when any guardrail is off — the HUD shows a "testing" tag then.
 static func any_active() -> bool:
+	if _real_rules:
+		return false
 	ensure_loaded()
 	return _ideal_supply or _ignore_capacity or _no_departures or _mute_alarms or _easy_override
 
@@ -242,6 +271,7 @@ static func reset_defaults() -> void:
 	_mute_alarms = false
 	_provision_preset = DEFAULT_PRESET
 	_easy_override = false
+	_real_rules = false
 	_festival_target = 0
 	_peak_contagion = 1.0
 	_generation += 1

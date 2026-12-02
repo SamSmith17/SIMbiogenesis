@@ -332,6 +332,9 @@ var _placed_prop_layer: PlacedPropLayer = null
 ## Linkage fold-to-pack sweeps currently animating (prop_id → true) — a
 ## second Pack press mid-fold must not double-toggle the sweep.
 var _pack_anim_in_flight: Dictionary = {}
+## The longest a Linkage frame's stow sweep is waited for before it is packed
+## anyway (frames; the sweep itself is LinkageDeployRuntime.FULL_CYCLE_S).
+const PACK_SWEEP_MAX_FRAMES := 1800
 var _placed_props_ui: Control = null
 var _placed_prop_edit_ui: Control = null
 ## Click-to-move from PlacedPropEditUI Move button (see begin_prop_reposition).
@@ -995,6 +998,9 @@ func _resolve_location() -> void:
 		_lon = float(d["longitude"])
 		_starter_kit_pending = bool(d.get("starter_kit", false)) and not bool(d.get("from_resume", false))
 		_tour_pending = bool(d.get("tour_on_load", false))
+		_arrival_pending = bool(d.get("arrival", false)) and not bool(d.get("from_resume", false))
+		_arrival_season = str(d.get("arrival_season", "spring"))
+		_arrival_resume = bool(d.get("from_resume", false))
 		_from_globe_transition = bool(d.get("from_globe_transition", false))
 		var ti: Dictionary = d.get("terrain_imagery", {})
 		_imagery_saved_tier = clampi(int(ti.get("saved_tier", -1)), -1, QUALITY_TIER_COUNT - 1)
@@ -1394,6 +1400,7 @@ func _run_load_sequence() -> void:
 	if _tour_pending:
 		_tour_pending = false
 		call_deferred("_run_tour_after_transition")
+	call_deferred("_run_arrival_after_transition")
 
 
 ## Start worker-thread decode/deserialization of cached layers concurrently so
@@ -1437,6 +1444,26 @@ func _run_starter_after_transition() -> void:
 		await get_tree().process_frame
 	if is_inside_tree():
 		_seed_starter_site()
+
+
+## F-041 P3: the world's rules (real or not), then the arrival the player asked
+## for on the picker, or the offer on an empty world.
+var _arrival_pending := false
+var _arrival_season := "spring"
+var _arrival_resume := false
+
+
+func _run_arrival_after_transition() -> void:
+	while is_inside_tree() and GlobeLaunchTransition.is_active():
+		await get_tree().process_frame
+	if not is_inside_tree() or get_tree() == null:
+		return
+	var main_a := get_tree().current_scene
+	if main_a == null:
+		return
+	var pending := {"arrival": _arrival_pending, "season": _arrival_season, "resume": _arrival_resume}
+	_arrival_pending = false
+	FirstArrival.on_world_loaded(main_a, pending)
 
 
 func _run_tour_after_transition() -> void:
@@ -15141,7 +15168,27 @@ func set_prop_packed(prop_id: String, packed: bool, rebuild: bool = true) -> voi
 				deploy.call("toggle_deploy")            # start the stow sweep
 			elif float(deploy.get("_rate")) > 0.0:
 				deploy.call("toggle_deploy")            # reverse a deploy mid-flight
-			await deploy.deploy_state_changed
+			# Wait for the sweep frame by frame, not on the settle signal: a
+			# prop rebuild in the meantime (packing the crates beside it
+			# rebuilds props) frees this runtime mid-sweep, its signal never
+			# came, and the prop stayed "in flight" for good, so every later
+			# pack of it was ignored. A rebuilt runtime restores the unfolded
+			# pose: the sweep starts again on it.
+			var restarts := 0
+			for _f in PACK_SWEEP_MAX_FRAMES:
+				await get_tree().process_frame
+				if _placed_prop_layer == null or not is_inside_tree():
+					_pack_anim_in_flight.erase(prop_id)
+					return
+				prop = PlacedPropRuntime.find_by_prop_id(main, prop_id)
+				deploy = prop.get_node_or_null("LinkageDeployRuntime") if prop != null else null
+				if deploy == null or bool(deploy.call("is_animating")):
+					continue
+				if bool(deploy.call("is_deployed")) and restarts < 3:
+					restarts += 1
+					deploy.call("toggle_deploy")
+					continue
+				break
 			_pack_anim_in_flight.erase(prop_id)
 			if _placed_prop_layer == null or not is_inside_tree():
 				return

@@ -501,6 +501,22 @@ func _finish_run() -> void:
 	if str(_status.get("state", "")) != "done" or not is_schedule_run(_run):
 		return
 	PlacedPropService.update_prop_record(_main, _prop.prop_id, {RECORD_KEY: null}, false)
+	# A Linkage frame the crew put together stands at the crew pose. The
+	# unpack asked its fold runtime to open it while this site was still
+	# drawing the last pieces, and the runtime refuses while a site runs: it
+	# opens now. Its settle persists linkage_deployed and un-stows the
+	# frame's solar array. Without this it stood folded with no power.
+	if not _packup and _model is LinkageStructureBuilder:
+		var dep := _prop.get_node_or_null("LinkageDeployRuntime")
+		if dep != null and not bool(dep.call("is_animating")):
+			if bool(dep.call("is_deployed")):
+				# The site's own closing sweep drew it open: only the record
+				# and the array are left to follow.
+				dep.call_deferred("persist_state")
+			else:
+				PlacedPropService.update_prop_record(_main, _prop.prop_id,
+					{LinkageDeployRuntime.OPENING_KEY: true}, false)
+				dep.call_deferred("toggle_deploy")
 
 
 ## The prop is still a deploy / pack-up in progress (PlacedPropRuntime draws

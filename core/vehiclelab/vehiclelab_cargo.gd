@@ -516,7 +516,9 @@ static func spawn_into(layer: PlacedPropLayer, scenario_id: String, host_id: Str
 			var pid := layer.add_free_prop(model_id, pos.x, 0.0, pos.y, yaw)
 			if pid.is_empty():
 				continue
-			if bool(u.get("linkage_default", false)):
+			if u.has("kit_unit"):
+				patch.merge(FirstArrivalKit.unit_record(str(u["kit_unit"])), true)
+			elif bool(u.get("linkage_default", false)):
 				patch["linkage_spec"] = LinkageParams.new().to_config()
 			layer.update_prop(pid, patch)
 			by_slot[slot] = pid

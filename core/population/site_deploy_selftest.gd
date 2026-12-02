@@ -12,7 +12,7 @@ extends SceneTree
 ## prints). Run --import first.
 ##   godot --headless --path . --script core/population/site_deploy_selftest.gd
 
-const EXPECTED_CHECKS := 127
+const EXPECTED_CHECKS := 131
 
 var _failures := 0
 var _checks := 0
@@ -29,6 +29,7 @@ func _init() -> void:
 	_test_staging()
 	_test_retry_and_supersede()
 	_test_queue_record()
+	_test_positions_through_json()
 	if _checks != EXPECTED_CHECKS:
 		_failures += 1
 		print("  FAIL: ran %d checks, expected %d" % [_checks, EXPECTED_CHECKS])
@@ -442,6 +443,27 @@ func _test_planner_assign() -> void:
 ## The queue's record and the director's pure halves: build_order round trips
 ## (normalised, optional), the move helper in both actions, crew_for, and a
 ## replay's trace staying one per project.
+## A saved stamp's item positions come back as Vector2s (the file is JSON,
+## which writes a Vector2 as "(x, y)"; the build queue then stopped with a
+## script error on a reloaded world).
+func _test_positions_through_json() -> void:
+	var rec := SiteDeploySchedule.empty()
+	var ev_id := SiteDeploySchedule.add_event(rec, SiteDeploySchedule.ACTION_DEPLOY, 10.0)
+	(rec["fired"] as Dictionary)[ev_id] = {"pending": [{"id": "prop:a", "pos": Vector2(12.5, -3.25)}],
+		"items": [{"id": "prop:a", "pos": Vector2(12.5, -3.25)}]}
+	rec["manual"] = {"pending": [{"id": "prop:b", "pos": Vector2(-7.0, 4.0)}], "items": []}
+	var back := SiteDeploySchedule.normalize(JSON.parse_string(JSON.stringify(rec)))
+	var fp: Variant = (((back["fired"] as Dictionary)[ev_id] as Dictionary)["pending"] as Array)[0]["pos"]
+	_check("a fired stamp's pending pos is a Vector2 again", fp is Vector2 and (fp as Vector2).is_equal_approx(Vector2(12.5, -3.25)), str(fp))
+	var mp: Variant = (((back["manual"] as Dictionary)["pending"] as Array)[0] as Dictionary)["pos"]
+	_check("the manual stamp's pending pos too", mp is Vector2 and (mp as Vector2).is_equal_approx(Vector2(-7.0, 4.0)), str(mp))
+	_check("as_vec2 reads [x, y]", SiteDeploySchedule.as_vec2([1, 2]).is_equal_approx(Vector2(1, 2)))
+	var q := SiteBuildQueue.release((((back["fired"] as Dictionary)[ev_id] as Dictionary)["pending"] as Array),
+		[{"iid": "h1", "home": Vector2.ZERO, "roster": 10, "free_chores": 50, "free_projects": 5}], {}, ["prop:a"],
+		SiteDeploySchedule.ACTION_DEPLOY)
+	_check("the build queue takes the reloaded items", (q.get("start", {}) as Dictionary).size() + (q.get("wait", []) as Array).size() == 1, str(q))
+
+
 func _test_queue_record() -> void:
 	var rec := SiteDeploySchedule.empty()
 	_check("no build_order key by default", not rec.has("build_order") and SiteDeploySchedule.build_order(rec).is_empty())
