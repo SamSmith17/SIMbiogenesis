@@ -157,7 +157,7 @@ def chat(url: str, model: str, system: str, user: str, keys: list[str], array_le
     else:
         schema = {"type": "object", "properties": {k: {"type": "string"} for k in keys}, "required": keys}
     body = {"model": model, "stream": False, "think": False, "format": schema,
-            "options": {"temperature": 0.2, "num_ctx": 8192},
+            "options": {"temperature": 0.2, "num_ctx": 8192, "num_predict": 3000},
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
     req = urllib.request.Request(url.rstrip("/") + "/api/chat", data=json.dumps(body).encode("utf-8"),
                                  headers={"Content-Type": "application/json"})
@@ -343,13 +343,13 @@ def run_lang(code: str, args) -> dict:
              memory=stats["tm"], ok=0, failed_n=0, rate=0.0, eta_s=None, t0=time.time())
     t0 = time.time()
     done_n = 0
-    for i in range(0, len(singles), args.batch):
-        batch = singles[i:i + args.batch]
+
+    def do_batch(batch: list) -> dict:
+        # Runs on a worker thread: talks to Ollama and fills msgstr on its own entries.
+        # Everything shared (stats, memory file, the .po) is touched by the caller only.
         items = [(str(j + 1), e) for j, e in enumerate(batch)]
         pending = items
-        tm_rows = []
-        recent: list = []
-        nfail = len(stats["failed"])
+        res = {"n": len(batch), "tm": [], "recent": [], "failed": [], "ok": 0, "asked": 0}
         for attempt in range(2):
             if not pending:
                 break
@@ -357,9 +357,9 @@ def run_lang(code: str, args) -> dict:
                 reply = chat(args.url, args.model, system, make_user(code, pending, gl, attempt > 0),
                              [k for k, _ in pending])
             except Exception as ex:  # noqa: BLE001
-                print(f"  batch failed: {ex}")
+                print(f"  batch failed: {ex}", flush=True)
                 break
-            stats["asked"] += len(pending)
+            res["asked"] += len(pending)
             retry = []
             for k, e in pending:
                 out = tidy(e.msgid, str(reply.get(k, "")))
@@ -368,26 +368,42 @@ def run_lang(code: str, args) -> dict:
                     if attempt == 0:
                         retry.append((k, e))
                     else:
-                        stats["failed"].append(f"{e.msgid!r}: {why}: {out!r}")
+                        res["failed"].append(f"{e.msgid!r}: {why}: {out!r}")
                     continue
                 e.msgstr = [out]
                 e.set_flag("fuzzy", False)
                 e.previous = ""
                 e.set_comment("machine", stamp)
-                tm_rows.append({"k": tm_key(e), "s": e.msgstr, "m": stamp, "src": e.msgid})
-                stats["ok"] += 1
-                recent.insert(0, {"src": e.msgid, "out": out, "where": where_of(e)})
+                res["tm"].append({"k": tm_key(e), "s": e.msgstr, "m": stamp, "src": e.msgid})
+                res["ok"] += 1
+                res["recent"].insert(0, {"src": e.msgid, "out": out, "where": where_of(e)})
             pending = retry
-        append_tm(code, tm_rows)
-        po.write(path, cat, po.HEADER_ORDER)
-        done_n += len(batch)
-        rate = done_n / max(1.0, time.time() - t0)
-        left = (len(singles) - done_n) / max(rate, 1e-6)
-        print(f"  {code} {done_n}/{len(singles)}  ok {stats['ok']}  failed {len(stats['failed'])}  "
-              f"~{left / 60:.0f} min left", flush=True)
-        progress(code, done=done_n, ok=stats["ok"], failed_n=len(stats["failed"]), rate=rate,
-                 eta_s=left, recent=recent[:12],
-                 failed=[{"why": f} for f in stats["failed"][nfail:]])
+        return res
+
+    # Batches of one language go to Ollama side by side too (OLLAMA_NUM_PARALLEL):
+    # one language alone used to send one batch at a time. The language pool in
+    # main() already uses some of the jobs, so each language gets its share.
+    import concurrent.futures as cf
+    width = max(1, int(getattr(args, "batch_jobs", 1)))
+    batches = [singles[i:i + args.batch] for i in range(0, len(singles), args.batch)]
+    with cf.ThreadPoolExecutor(width) as bex:
+        futs = [bex.submit(do_batch, bt) for bt in batches]
+        for fut in cf.as_completed(futs):
+            res = fut.result()
+            nfail = len(stats["failed"])
+            stats["asked"] += res["asked"]
+            stats["ok"] += res["ok"]
+            stats["failed"] += res["failed"]
+            append_tm(code, res["tm"])
+            po.write(path, cat, po.HEADER_ORDER)
+            done_n += res["n"]
+            rate = done_n / max(1.0, time.time() - t0)
+            left = (len(singles) - done_n) / max(rate, 1e-6)
+            print(f"  {code} {done_n}/{len(singles)}  ok {stats['ok']}  failed {len(stats['failed'])}  "
+                  f"~{left / 60:.0f} min left", flush=True)
+            progress(code, done=done_n, ok=stats["ok"], failed_n=len(stats["failed"]), rate=rate,
+                     eta_s=left, recent=res["recent"][:12],
+                     failed=[{"why": f} for f in stats["failed"][nfail:]])
     for e in plurals:
         forms = translate_plural(args.url, args.model, system, code, e, gl)
         if forms:
@@ -421,7 +437,7 @@ def main() -> int:
     ap.add_argument("--batch", type=int, default=25)
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--jobs", type=int, default=int(os.environ.get("SIMBIO_I18N_JOBS", "4")),
-                    help="languages translated at once (match Ollama's OLLAMA_NUM_PARALLEL)")
+                    help="requests to Ollama at once, across languages and batches (match Ollama's OLLAMA_NUM_PARALLEL)")
     args = ap.parse_args()
     if args.only_file:
         with open(args.only_file, encoding="utf-8") as fh:
@@ -438,6 +454,8 @@ def main() -> int:
     import concurrent.futures as cf
     if not args.dry_run:
         progress_start(args, codes)
+    lang_width = max(1, min(args.jobs, len(codes)))
+    args.batch_jobs = max(1, args.jobs // lang_width)
     with cf.ThreadPoolExecutor(max(1, min(args.jobs, len(codes)))) as ex:
         results = list(ex.map(lambda c: (c, run_lang(c, args)), codes))
     for code, s in results:

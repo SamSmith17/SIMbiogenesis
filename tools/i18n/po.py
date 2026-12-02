@@ -242,7 +242,7 @@ def write(path: str, cat: Catalog, header_order: list[str] | None = None) -> Non
 
 
 # Placeholders a translation must keep: {name}, %s %d %.1f %5.2f, %%, BBCode tags.
-PLACEHOLDER_RE = re.compile(r"\{[A-Za-z_][A-Za-z0-9_]*\}|%(?:\d+\$)?[-+ 0#]*\d*(?:\.\d+)?[sdifxXeEgGc]|%%|\[/?[a-z_]+(?:=[^\]]*)?\]")
+PLACEHOLDER_RE = re.compile(r"\{[A-Za-z_][A-Za-z0-9_]*\}|%(?:\d+\$)?[-+0#]*\d*(?:\.\d+)?[sdifxXeEgGc]|%%|\[/?[a-z_]+(?:=[^\]]*)?\]")
 
 
 def placeholders(s: str) -> list[str]:
