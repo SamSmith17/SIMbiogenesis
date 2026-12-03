@@ -44,6 +44,17 @@ var _away: Dictionary = {}
 const ARRIVAL_CAMP_M := 300.0
 ## Last tick's camps [{id, home, count}], both tiers (crew_summary).
 var _camp_homes: Array = []
+## Leaving by vehicle (F-041 P6, NpcBoarding): per camp, a walk record for
+## each person who left and has a seat in one of the camp's vehicles.
+var _leavers: Dictionary = {}       # iid -> [{id, name, why, from, depart_h, vehicle, door, board_h}]
+var _board_taken: Dictionary = {}   # iid -> {vehicle id: seats used}
+var _board_queue: Dictionary = {}   # iid -> {vehicle id: people sent to its door}
+var _tick_main: Node = null
+## Every camp is empty and its people are aboard: the hour the last one
+## boarded (-INF until then). The LEAVE event is written from it once.
+var _exodus_h := -INF
+## The convoy goes this long after the last person boards.
+const EXODUS_AFTER_H := 1.0 / 60.0
 ## The LIGHT tier (festival scale): one CrowdCohort per camp that is not in
 ## focus, the tier each camp is currently in, and the full engines PARKED
 ## while their camp is light (board, labour, skills and duties stay on them,
@@ -285,6 +296,7 @@ func tick_at(model, flow_engine, main: Node, abs_h: float) -> void:
 	if model == null or flow_engine == null or main == null:
 		return
 	_last_abs_h = abs_h
+	_tick_main = main
 	_persist_budget = PERSIST_PER_TICK
 	# Camps left over from the last round are ticked NOW: a light camp may lag
 	# by a frame or two, never by a whole round. A direct tick_at (the
@@ -365,6 +377,7 @@ func tick_at(model, flow_engine, main: Node, abs_h: float) -> void:
 	_camp_homes = camps
 	_assign_kitchens(main, camps)
 	_update_away(main, abs_h, camps)
+	_service_exodus()
 	var ts_mult := 0.0
 	if main != null and "time_scale" in main and NpcDisplayPrefs.speed_shed():
 		ts_mult = absf(float(main.get("time_scale"))) * 3600.0
@@ -781,6 +794,179 @@ func set_watched_habitat(item_id: String) -> void:
 	_watched_iid = item_id
 
 
+# ---------------------------------------------------------------------------
+# Leaving by vehicle (F-041 P6)
+# ---------------------------------------------------------------------------
+
+## Someone just left camp `iid`: seat them in one of the camp's vehicles and
+## keep their walk (NpcBoarding). No vehicle with a free seat: no walk.
+func _note_leaver(iid: String, src: Object, aid: String, who: String, reason: String) -> void:
+	if src == null or not src.has_method("departure_of"):
+		return
+	var dep: Dictionary = src.call("departure_of", aid)
+	if dep.is_empty():
+		return
+	var doors := camp_doors(iid, float(dep.get("abs_h", _last_abs_h)))
+	if doors.is_empty():
+		return
+	if not _board_taken.has(iid):
+		_board_taken[iid] = {}
+	if not _board_queue.has(iid):
+		_board_queue[iid] = {}
+	var recs := NpcBoarding.plan([{"id": aid, "name": who, "why": reason,
+		"pos": NpcBoarding.as_v2(dep.get("pos", []))}], float(dep.get("abs_h", _last_abs_h)),
+		doors, _board_taken[iid], _board_queue[iid])
+	if recs.is_empty():
+		return
+	if not _leavers.has(iid):
+		_leavers[iid] = []
+	var list: Array = _leavers[iid]
+	list.append_array(recs)
+	while list.size() > 500:
+		list.remove_at(0)
+	_invalidate_dots()
+
+
+## The passenger doors of the vehicles standing at camp `iid` at `abs_h`:
+## living vehicles parked within ARRIVAL_CAMP_M of its home.
+func camp_doors(iid: String, abs_h: float) -> Array:
+	var home := Vector2.INF
+	for c in _camp_homes:
+		if str((c as Dictionary).get("id", "")) == iid:
+			home = (c as Dictionary).get("home", Vector2.ZERO)
+	if home == Vector2.INF or _tick_main == null or not is_instance_valid(_tick_main):
+		return []
+	var loader := TerrainSurfaceQuery.find_terrain_loader(_tick_main)
+	if loader == null or not loader.has_method("placed_prop_records"):
+		return []
+	var out: Array = []
+	for r in loader.call("placed_prop_records"):
+		var rec: Dictionary = r
+		if not VehicleBuilder.handles(str(rec.get("model_id", ""))):
+			continue
+		if home.distance_to(Vector2(float(rec.get("x", 0.0)), float(rec.get("z", 0.0)))) > ARRIVAL_CAMP_M:
+			continue
+		if not VehicleDrive.parked_at(rec, abs_h):
+			continue
+		var dd := NpcBoarding.door_for_record(rec)
+		if not dd.is_empty():
+			out.append(dd)
+	return out
+
+
+## Every leaver's walk record, per camp (a copy).
+func leavers(iid: String) -> Array:
+	return (_leavers.get(iid, []) as Array).duplicate(true)
+
+
+## The people walking to the vehicles at `t`, as dots the hosts draw like
+## anyone else (marked `leaving`). Boarded people are not drawn.
+func leaver_dots(t: float) -> Array:
+	var out: Array = []
+	for iid in _leavers:
+		for r in _leavers[iid]:
+			var rec := r as Dictionary
+			var st := NpcBoarding.state_at(rec, t)
+			if str(st["state"]) == "boarded":
+				continue
+			var id := str(rec.get("id", ""))
+			out.append({"id": id, "name": str(rec.get("name", "")), "pos": st["pos"],
+				"carrying": false, "work_pose": "", "work_tool": "", "carry_prop": "", "fork_id": "",
+				"color": NpcPopulationEngine.color_for_agent(id), "morale": 0.1,
+				"morale_color": NpcMorale.color(0.1), "morale_label": NpcMorale.label(0.1),
+				"activity": "leave", "state": NpcAgent.State.TRAVELING, "space_type": "",
+				"venue_pose": "", "anim_map": {}, "ends_h": float(rec.get("board_h", t)),
+				"status": I18n.f("Leaving — {why}", {"why": _need_text(str(rec.get("why", "")))}),
+				"trail": [], "possessed": false, "yaw": 0.0, "elev": 0.0, "seat": "",
+				"peak_since": NAN, "peak_buzz": 0.0, "peak_fed": 0.0, "comfort": "",
+				"face_yaw": float(st["yaw"]), "leaving": true, "camp": iid})
+	return out
+
+
+## How many of camp `iid`'s leavers are aboard at `t`, and how many in all.
+func boarded_count(iid: String, t: float) -> Vector2i:
+	var n := 0
+	var all: Array = _leavers.get(iid, [])
+	for r in all:
+		if t >= float((r as Dictionary).get("board_h", INF)):
+			n += 1
+	return Vector2i(n, all.size())
+
+
+## Is camp `iid` empty (nobody left on its roster)? Reads the tier it runs in.
+func camp_deserted(iid: String) -> bool:
+	if tier_of(iid) == CrowdFocus.TIER_LIGHT and _cohorts.has(iid):
+		return (_cohorts[iid] as CrowdCohort).is_deserted()
+	if _engines.has(iid):
+		return (_engines[iid] as NpcPopulationEngine).is_deserted()
+	if _cohorts.has(iid):
+		return (_cohorts[iid] as CrowdCohort).is_deserted()
+	return false
+
+
+## Every camp on site (or only `only_iid`) is empty and somebody boarded a
+## vehicle: the hour the last one is aboard (the convoy goes then), else -INF.
+func exodus_h(only_iid: String = "") -> float:
+	if _camp_homes.is_empty():
+		return -INF
+	var last := -INF
+	for c in _camp_homes:
+		var iid := str((c as Dictionary).get("id", ""))
+		if _away.has(iid) or (not only_iid.is_empty() and iid != only_iid):
+			continue
+		if not camp_deserted(iid):
+			return -INF
+		last = maxf(last, NpcBoarding.last_board_h(_leavers.get(iid, [])))
+	return last
+
+
+## Once every camp is empty and its people are aboard, the convoy leaves: a
+## LEAVE event a minute after the last one boards, marked `by: "collapse"`
+## (SiteDeployDirector writes the vehicles' departures from it). Written once.
+func _service_exodus() -> void:
+	if _exodus_h > -INF:
+		return
+	var e := exodus_h()
+	if e == -INF:
+		return
+	_exodus_h = e
+	var sgv: Node = ServiceLocator.graph()
+	var sd: Variant = sgv.call("site_deploy") if sgv != null and sgv.has_method("site_deploy") else null
+	if sd != null:
+		sd.call("add_event", SiteDeploySchedule.ACTION_LEAVE, e + EXODUS_AFTER_H, "collapse")
+
+
+## Everyone left at camp `iid` leaves (the first-arrival collapse floor).
+func everyone_leaves(iid: String) -> void:
+	if tier_of(iid) == CrowdFocus.TIER_LIGHT and _cohorts.has(iid):
+		(_cohorts[iid] as CrowdCohort).everyone_leaves()
+	elif _engines.has(iid):
+		(_engines[iid] as NpcPopulationEngine).everyone_leaves()
+	elif _cohorts.has(iid):
+		(_cohorts[iid] as CrowdCohort).everyone_leaves()
+
+
+func _restore_leavers(iid: String, specs: Dictionary) -> void:
+	var list: Array = (specs.get("pop_leavers", []) as Array).duplicate(true)
+	_leavers[iid] = list
+	var taken := {}
+	var queue := {}
+	for r in list:
+		var v := str((r as Dictionary).get("vehicle", ""))
+		taken[v] = int(taken.get(v, 0)) + 1
+		queue[v] = int(queue.get(v, 0)) + 1
+	_board_taken[iid] = taken
+	_board_queue[iid] = queue
+
+
+func _forget_leavers(iid: String) -> void:
+	_leavers.erase(iid)
+	_board_taken.erase(iid)
+	_board_queue.erase(iid)
+	_exodus_h = -INF
+	_invalidate_dots()
+
+
 func tier_of(item_id: String) -> String:
 	return str(_tiers.get(item_id, CrowdFocus.TIER_FULL))
 
@@ -962,6 +1148,7 @@ func _ensure_cohort(iid: String, specs: Dictionary, main: Node, registry: SpaceR
 		_engines.erase(iid)
 	else:
 		cohort = CrowdCohort.new()
+		_restore_leavers(iid, specs)
 		var snap: Dictionary = specs.get("pop_state", {}) as Dictionary
 		if CrowdCohort.is_light_snapshot(snap) and int(snap.get("n", -1)) == count:
 			cohort.restore(snap)
@@ -978,7 +1165,8 @@ func _ensure_cohort(iid: String, specs: Dictionary, main: Node, registry: SpaceR
 	cohort.routine.set_personas(specs.get("pop_personas", {}) as Dictionary)
 	cohort.consequence = NpcConsequence.normalize(specs.get("pop_consequence", ""))
 	cohort.agent_departed.connect(
-		func(_aid: String, who: String, reason: String) -> void:
+		func(aid: String, who: String, reason: String) -> void:
+			_note_leaver(iid, cohort, aid, who, reason)
 			var why := _need_text(reason)
 			settlement_log().add("departed", I18n.f("{who} left — {why}", {"who": who, "why": why}),
 				_last_abs_h, SettlementLog.ALERT, iid,
@@ -1026,6 +1214,7 @@ func _maybe_persist_light(model, iid: String, cohort: CrowdCohort, abs_h: float)
 	# the old pop_state, every agent's snapshot, just to throw it away).
 	var specs: Dictionary = (item.get("specs", {}) as Dictionary).duplicate(false)
 	specs["pop_state"] = snap
+	specs["pop_leavers"] = (_leavers.get(iid, []) as Array).duplicate(true)
 	specs["pop_present"] = cohort.alive_count()
 	specs["pop_morale"] = snappedf(cohort.mean_morale(), 0.01)
 	specs["pop_collapse_risk"] = snappedf(cohort.collapse_risk(), 0.01)
@@ -1473,6 +1662,9 @@ func agent_dots_full() -> Array:
 	for iid in _engines:
 		if not _away.has(iid):
 			out.append_array((_engines[iid] as NpcPopulationEngine).agent_dots())
+	# Leavers walking to the vehicles are drawn by the 3D host whatever tier
+	# their camp ran in (they are no longer on any roster).
+	out.append_array(leaver_dots(_last_abs_h))
 	PerfMonitor.end("npc_dots")
 	_dots_full = out
 	_dots_full_valid = true
@@ -1496,6 +1688,7 @@ func agent_dots() -> Array:
 	for iid in _cohorts:
 		if not _away.has(iid):
 			out.append_array((_cohorts[iid] as CrowdCohort).agent_dots())
+	out.append_array(leaver_dots(_last_abs_h))
 	PerfMonitor.end("npc_dots")
 	_dots_cache = out
 	_dots_cache_valid = true
@@ -2960,6 +3153,8 @@ func reset_population(item_id: String, model, main: Node) -> bool:
 		_parked.erase(item_id)
 		_invalidate_dots()
 		specs0.erase("pop_state")
+		specs0.erase("pop_leavers")
+		_forget_leavers(item_id)
 		specs0["pop_present"] = count0
 		specs0["pop_morale"] = snappedf(fresh.mean_morale(), 0.01)
 		specs0["pop_collapse_risk"] = 0.0
@@ -2977,6 +3172,8 @@ func reset_population(item_id: String, model, main: Node) -> bool:
 	engine.reset_roster(count, item_id, _home_pos(specs, main))
 	_invalidate_dots()
 	specs.erase("pop_state")
+	specs.erase("pop_leavers")
+	_forget_leavers(item_id)
 	specs["pop_present"] = count
 	specs["pop_morale"] = snappedf(engine.mean_morale(), 0.01)
 	specs["pop_collapse_risk"] = 0.0
@@ -4148,6 +4345,7 @@ func _ensure_engine(iid: String, specs: Dictionary, main: Node) -> NpcPopulation
 		engine.configure(count, iid, _home_pos(specs, main))
 	elif not snap.is_empty() and (snap.get("agents", []) as Array).size() == count:
 		engine.restore(snap)
+		_restore_leavers(iid, specs)
 		_invalidate_dots()
 	else:
 		engine.configure(count, iid, _home_pos(specs, main))
@@ -4178,7 +4376,8 @@ func _ensure_engine(iid: String, specs: Dictionary, main: Node) -> NpcPopulation
 	# player's words. The meta {title, detail} split feeds the toast chips'
 	# two-line layout; the text alone stays a complete feed line.
 	engine.agent_departed.connect(
-		func(_aid: String, who: String, reason: String) -> void:
+		func(aid: String, who: String, reason: String) -> void:
+			_note_leaver(iid, engine, aid, who, reason)
 			var why := _need_text(reason)
 			settlement_log().add("departed", I18n.f("{who} left — {why}", {"who": who, "why": why}),
 				_last_abs_h, SettlementLog.ALERT, iid,
@@ -4868,6 +5067,7 @@ func _maybe_persist(model, iid: String, engine: NpcPopulationEngine, abs_h: floa
 	# Only top-level keys are replaced: a shallow copy (see _maybe_persist_light).
 	var specs: Dictionary = (item.get("specs", {}) as Dictionary).duplicate(false)
 	specs["pop_state"] = snap
+	specs["pop_leavers"] = (_leavers.get(iid, []) as Array).duplicate(true)
 	# Training progress accrues on the job, and skills are CONFIG — without
 	# this ride-along a reload would silently lose every part-trained
 	# apprenticeship. Serialize snaps levels to 0.001, so the blob-compare

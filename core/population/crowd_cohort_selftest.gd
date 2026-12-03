@@ -9,7 +9,7 @@ extends SceneTree
 ##
 ## A Godot runtime error aborts the enclosing test function while the suite
 ## still prints PASS, so the check COUNT is pinned.
-const EXPECTED_CHECKS := 74
+const EXPECTED_CHECKS := 80
 
 var _failures := 0
 var _checks := 0
@@ -37,6 +37,7 @@ func _init() -> void:
 	_test_conversion()
 	_test_focus_policy()
 	_test_departures()
+	_test_leaving_records()
 	_test_scale_bound()
 	if _checks != EXPECTED_CHECKS:
 		_failures += 1
@@ -693,6 +694,51 @@ func _test_departures() -> void:
 	_check("starved people leave", left[0] > 0, "left=%d" % left[0])
 	_check("the collapse fires below the floor", collapsed[0] and c.has_collapsed())
 	_check("alive count tracks departures", c.alive_count() == 10 - left[0])
+
+
+func _test_leaving_records() -> void:
+	# Both tiers record where a leaver stood and why they went in the same
+	# shape, and NpcBoarding seats them the same way (F-041 P6).
+	var reg := _site(false)
+	var c := CrowdCohort.new()
+	c.configure(6, "leave", Vector2.ZERO)
+	c.set_starved(["water"])
+	_run(c, reg, 8.0, 2.0, 0.1)
+	c.everyone_leaves()
+	_run(c, reg, 10.0, 0.5, 0.1)
+	var e := NpcPopulationEngine.new()
+	e.configure(6, "leave", Vector2.ZERO)
+	e.set_starved(["water"])
+	var pos_of := func(space: Dictionary) -> Variant:
+		return reg.resolve_position(space, null)
+	var t := 8.0
+	while t < 10.0:
+		e.tick(t, {"registry": reg, "pos_of": pos_of, "hour_of_day": fposmod(t, 24.0)})
+		t += 0.1
+	e.everyone_leaves()
+	while t < 10.5:
+		e.tick(t, {"registry": reg, "pos_of": pos_of, "hour_of_day": fposmod(t, 24.0)})
+		t += 0.1
+	_check("leaving: everyone gone in both tiers", c.is_deserted() and e.is_deserted())
+	var rows := {"light": c, "full": e}
+	var plans := {}
+	for tier in rows:
+		var src: Object = rows[tier]
+		var ok_pos := true
+		var ok_why := true
+		var leavers: Array = []
+		for k in 6:
+			var id := "leave_npc_%d" % k
+			var dep: Dictionary = src.call("departure_of", id)
+			ok_pos = ok_pos and (dep.get("pos", []) as Array).size() == 2
+			ok_why = ok_why and NpcAgent.CRITICAL_NEEDS.has(str(dep.get("reason", "")))
+			leavers.append({"id": id, "pos": Vector2(0, 0)})
+		_check("leaving: %s tier records where each stood" % tier, ok_pos)
+		_check("leaving: %s tier records a need as the cause" % tier, ok_why)
+		plans[tier] = NpcBoarding.plan(leavers, 10.0, [{"vehicle": "v", "door": Vector2(20, 0), "seats": 8}], {}, {})
+	var ids_l: Array = (plans["light"] as Array).map(func(r): return [str(r["id"]), float(r["board_h"])])
+	var ids_f: Array = (plans["full"] as Array).map(func(r): return [str(r["id"]), float(r["board_h"])])
+	_check("leaving: the same people board in the same order at the same hours in both tiers", ids_l == ids_f)
 
 
 func _test_scale_bound() -> void:

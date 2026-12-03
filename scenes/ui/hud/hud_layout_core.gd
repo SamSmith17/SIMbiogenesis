@@ -194,6 +194,11 @@ static func _column(region: String, items: Array, area: Rect2, out: Dictionary) 
 	for it in items:
 		var s := _size_of(it)
 		var room := (y - area.position.y) if up else (area.end.y - y)
+		# A pill cannot scroll: with no room for its own height it is hidden,
+		# never squeezed into a sliver (it would draw over its neighbour).
+		if it["state"] == "pill" and room + 0.5 < s.y:
+			out[str(it["p"]["id"])] = {"state": "hidden", "rect": Rect2()}
+			continue
 		s.y = minf(s.y, maxf(room, 0.0))
 		s.x = minf(s.x, area.size.x)
 		var x := area.end.x - s.x if right else area.position.x
@@ -202,18 +207,39 @@ static func _column(region: String, items: Array, area: Rect2, out: Dictionary) 
 		y = (r.position.y - GAP) if up else (r.end.y + GAP)
 
 
-## One centred row (hazard / vibe / peak chips). Wider than the space between
-## the side columns, it just centres on the usable width.
+## A centred row (hazard / vibe / peak chips), wrapped onto further lines
+## when it is wider than the space between the side columns.
 static func _row(items: Array, area: Rect2, out: Dictionary) -> void:
+	# Lines of chips, each centred; a chip that does not fit on the line
+	# starts the next one below (the row used to run off under the right
+	# column when it was full).
+	var lines: Array = []
+	var line: Array = []
 	var w := 0.0
 	for it in items:
-		w += _size_of(it).x
-	w += GAP * maxf(items.size() - 1, 0)
-	var x := area.position.x + maxf((area.size.x - w) * 0.5, 0.0)
-	for it in items:
-		var s := _size_of(it)
-		out[str(it["p"]["id"])] = {"state": it["state"], "rect": Rect2(x, area.position.y, s.x, s.y)}
-		x += s.x + GAP
+		var sx := _size_of(it).x
+		var add := sx if line.is_empty() else sx + GAP
+		if not line.is_empty() and w + add > area.size.x:
+			lines.append([line, w])
+			line = []
+			w = 0.0
+			add = sx
+		line.append(it)
+		w += add
+	if not line.is_empty():
+		lines.append([line, w])
+	var y := area.position.y
+	for ln in lines:
+		var row_items: Array = ln[0]
+		var lw := float(ln[1])
+		var x := area.position.x + maxf((area.size.x - lw) * 0.5, 0.0)
+		var h := 0.0
+		for it in row_items:
+			var s := _size_of(it)
+			out[str(it["p"]["id"])] = {"state": it["state"], "rect": Rect2(x, y, s.x, s.y)}
+			x += s.x + GAP
+			h = maxf(h, s.y)
+		y += h + GAP
 
 
 static func _prompt(items: Array, vp: Vector2, area: Rect2, out: Dictionary) -> void:

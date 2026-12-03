@@ -107,7 +107,8 @@ var anim_overrides: Dictionary = {}
 var _last_abs_h := NAN
 var _starved: Dictionary = {}     # resource kind -> true (from last flow tick)
 var _initial_roster := 0
-var _departures: Array = []       # [{id, name, reason, kind, abs_h}]
+var _departures: Array = []       # [{id, name, reason, kind, abs_h, pos}]
+var _leave_all := false
 var _losses := 0                  # how many died (PERISH policy)
 ## What running out of a critical resource does to people. Player's choice,
 ## per habitat; see NpcConsequence. Default STRIKE == the shipped behaviour.
@@ -378,6 +379,8 @@ func _process_departures(abs_hours: float, ctx: Dictionary) -> void:
 	if PopTestPrefs.no_departures():
 		return
 	var leaving: Array = []
+	var all_go := _leave_all
+	_leave_all = false
 	for a in agents:
 		# Someone a player is currently inhabiting cannot rage-quit — the body
 		# would vanish mid-step and the possession binding would dangle. Their
@@ -385,7 +388,7 @@ func _process_departures(abs_hours: float, ctx: Dictionary) -> void:
 		# released, which keeps the consequence rather than cancelling it.
 		if (a as NpcAgent).controlled_by_peer != 0:
 			continue
-		if NpcMorale.wants_to_leave((a as NpcAgent).quit_pressure):
+		if all_go or NpcMorale.wants_to_leave((a as NpcAgent).quit_pressure):
 			leaving.append(a)
 	if leaving.is_empty():
 		return
@@ -426,6 +429,7 @@ func _remove_agents(gone: Array, kind: String, abs_hours: float,
 		_departures.append({
 			"id": agent.id, "name": agent.display_name,
 			"reason": why, "kind": kind, "abs_h": abs_hours,
+			"pos": [agent.pos.x, agent.pos.y],
 		})
 		if kind == "lost":
 			_losses += 1
@@ -543,6 +547,24 @@ func blocked_share() -> float:
 
 func departures() -> Array:
 	return _departures.duplicate(true)
+
+
+## Everyone still here gives up (a first-arrival crew at the collapse
+## floor): the next departure pass takes them all through the ordinary exit,
+## each with their own reason. Not saved: a reload re-reads the floor.
+func everyone_leaves() -> void:
+	_leave_all = true
+
+
+## The latest departure record of one person ({} when none), not a copy of
+## the whole list (the bridge asks once per person who leaves).
+func departure_of(agent_id: String) -> Dictionary:
+	for k in range(_departures.size() - 1, -1, -1):
+		var d := _departures[k] as Dictionary
+		if str(d.get("id", "")) == agent_id:
+			return d
+	return {}
+
 
 
 func has_collapsed() -> bool:

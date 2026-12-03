@@ -77,7 +77,11 @@ static func normalize(raw: Variant) -> Dictionary:
 		var id := str(ed.get("id", ""))
 		if not ACTIONS.has(action) or is_nan(at) or id.is_empty():
 			continue
-		(out["events"] as Array).append({"id": id, "action": action, "at_h": at})
+		var ev := {"id": id, "action": action, "at_h": at}
+		# Who wrote it ("collapse": everyone left), kept through a reload.
+		if not str(ed.get("by", "")).is_empty():
+			ev["by"] = str(ed["by"])
+		(out["events"] as Array).append(ev)
 		var n := int(id.trim_prefix("ev_"))
 		out["next_id"] = maxi(int(out["next_id"]), n + 1)
 	var bo := clean_order(d.get("build_order", []))

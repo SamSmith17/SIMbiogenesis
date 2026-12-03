@@ -172,10 +172,16 @@ func event_of(action: String) -> Dictionary:
 	return SiteDeploySchedule.event_of(_rec, action)
 
 
-func add_event(action: String, at_h: float) -> String:
+## `by` says who wrote it ("collapse": everyone left; "" the player).
+func add_event(action: String, at_h: float, by: String = "") -> String:
 	bind(_main)
 	var id := SiteDeploySchedule.add_event(_rec, action, at_h)
 	if not id.is_empty():
+		var ev := SiteDeploySchedule.event(_rec, id)
+		if not by.is_empty():
+			ev["by"] = by
+		else:
+			ev.erase("by")
 		_dirty = true
 		if SiteDeploySchedule.is_drive_action(action):
 			apply_drive_events(true)

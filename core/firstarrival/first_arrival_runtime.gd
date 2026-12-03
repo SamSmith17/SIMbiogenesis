@@ -20,6 +20,8 @@ const POLL_S := 0.25
 const STATE_POLL_S := 2.0
 const GOALS_POLL_S := 1.0
 const CardScript := preload("res://scenes/ui/hud/arrival_objective_card.gd")
+## A restocked crew's vehicles set off this long after the call.
+const CALL_BACK_AFTER_H := 2.0 / 60.0
 
 var _main: Node = null
 var _loader: Node = null
@@ -43,6 +45,12 @@ var _cp_wait := 0
 ## 0 = idle, 1 = flushed (the snapshot goes on the next pacer frame).
 var _cp_phase := 0
 var _cp_next: Dictionary = {}
+# The collapse scene (P6).
+var _warn_chip: Button = null
+var _phase := "ok"
+var _alarm_set := false
+var _sent_home := false
+var _outcome_card: ModalFrame = null
 
 
 func _ready() -> void:
@@ -71,6 +79,21 @@ func _ready() -> void:
 	(ui if ui != null else self).add_child(_holder)
 	HudLayout.register(_chip, "first_arrival_rules", "top_center", {"order": 6, "tuckable": true,
 		"title": "Real rules", "size": func() -> Vector2: return _chip.get_combined_minimum_size()})
+	# The collapse warning: red, above everything else on the top centre.
+	_warn_chip = Button.new()
+	_warn_chip.name = "arrival_warning_chip"
+	_warn_chip.focus_mode = Control.FOCUS_NONE
+	_warn_chip.add_theme_font_size_override("font_size", UITheme.FONT_SM)
+	_warn_chip.add_theme_color_override("font_color", Color(1.0, 0.86, 0.84))
+	_warn_chip.add_theme_stylebox_override("normal", UITheme.chip_style(Color(0.42, 0.07, 0.06, 0.96)))
+	_warn_chip.add_theme_stylebox_override("hover", UITheme.chip_style(Color(0.52, 0.09, 0.08, 0.98)))
+	_warn_chip.add_theme_stylebox_override("pressed", UITheme.chip_style(Color(0.52, 0.09, 0.08, 0.98)))
+	_warn_chip.icon = UiIcons.icon("triangle-alert", 16)
+	_warn_chip.visible = false
+	_warn_chip.pressed.connect(_on_warn_chip_pressed)
+	_holder.add_child(_warn_chip)
+	HudLayout.register(_warn_chip, "first_arrival_warning", "top_center", {"order": 1, "tuckable": false,
+		"title": "Leaving", "size": func() -> Vector2: return _warn_chip.get_combined_minimum_size()})
 	_refresh_chip()
 
 
@@ -97,6 +120,7 @@ func is_following() -> bool:
 
 func _exit_tree() -> void:
 	_release()
+	_set_alarm("", "")
 	if _holder != null and is_instance_valid(_holder):
 		_holder.queue_free()
 	if _card != null and is_instance_valid(_card):
@@ -239,6 +263,7 @@ func refresh_goals() -> void:
 		rows.append({"id": id, "title": ArrivalGoals.title(id), "done": d,
 			"line": ArrivalGoals.progress(id, ctx, d)})
 	_queue_checkpoints(ctx)
+	_refresh_outcome(ctx)
 	var nudge := {}
 	if st == FirstArrival.STATE_RUNNING and now >= float(ctx.get("arrive_h", INF)):
 		nudge = ArrivalGoals.nudge_for(ctx.get("channels", {}))
@@ -264,7 +289,8 @@ func gather_goal_context() -> Dictionary:
 	var ctx := {"now_h": now, "started_h": float(_state.get("started_abs_h", INF)),
 		"arrive_h": float(_state.get("arrive_h", INF)), "crates": 0, "crates_stowed": 0,
 		"frame_up": false, "frame_pct": -1.0, "ac_on": false, "people": 0, "people_start": 0,
-		"greenhouses": 0, "channels": {}}
+		"greenhouses": 0, "channels": {}, "walking": 0, "aboard": 0, "vehicles_here": 0,
+		"cause": "", "stocks": {}}
 	var sgv := ServiceLocator.graph()
 	var bridge: Object = sgv.call("npc_population_bridge") if sgv != null and sgv.has_method("npc_population_bridge") else null
 	# The kit crates are the props begin() recorded (`deploy_home` goes once
@@ -314,7 +340,238 @@ func gather_goal_context() -> Dictionary:
 				ctx["people_start"] = int(ctx["people_start"]) + int(specs.get("occupants", 0))
 		if sgv.has_method("compute_closure_metrics"):
 			ctx["channels"] = (sgv.call("compute_closure_metrics") as Dictionary).get("channels", {})
+		if model != null:
+			# The crew's own stores: what is wired to its habitat, or to a
+			# machine wired to it (the kitchen's pantry), never the rest of
+			# the site (a festival's camps).
+			var kinds: Dictionary = CampLedger.compute(model, "root", {},
+				_near_items(model, str(_state.get("hab", "")), 2)).get("kinds", {})
+			var stocks := {}
+			for k in CampProvisioning.SUPPLY_KINDS:
+				stocks[k] = float((kinds.get(k, {}) as Dictionary).get("stock", 0.0))
+			ctx["stocks"] = stocks
+	# Who is leaving and how far they have got (NpcBoarding, the bridge's).
+	var hab_id := str(_state.get("hab", ""))
+	if bridge != null and not hab_id.is_empty() and bridge.has_method("boarded_count"):
+		var bc: Vector2i = bridge.call("boarded_count", hab_id, now)
+		ctx["aboard"] = bc.x
+		ctx["walking"] = bc.y - bc.x
+		ctx["vehicles_here"] = (bridge.call("camp_doors", hab_id, now) as Array).size()
+		var sm: Dictionary = bridge.call("summary_for", hab_id)
+		ctx["cause"] = str(sm.get("departure_cause", ""))
+		# Live, not the habitat's saved pop_present / pop_collapse_risk (written
+		# at most twice a sim-hour): the warning must show as people go.
+		if sm.has("count") and not bool(bridge.call("is_away", hab_id)):
+			ctx["people"] = int(sm["count"])
+			ctx["collapse_risk"] = float(sm.get("collapse_risk", ctx.get("collapse_risk", 0.0)))
 	return ctx
+
+
+## The items within `hops` wires of `iid` (both ways), `iid` included.
+static func _near_items(model: GraphModel, iid: String, hops: int) -> Array:
+	if iid.is_empty():
+		return []
+	var seen := {iid: true}
+	var front := [iid]
+	for _h in hops:
+		var nxt: Array = []
+		for c in model.connections:
+			var cd := c as Dictionary
+			var a := str(cd.get("source_item_id", ""))
+			var b := str(cd.get("target_item_id", ""))
+			for pair in [[a, b], [b, a]]:
+				if front.has(pair[0]) and not seen.has(pair[1]):
+					seen[pair[1]] = true
+					nxt.append(pair[1])
+		front = nxt
+	var out: Array = []
+	for id in seen:
+		var it: Dictionary = model.get_item(str(id))
+		if not it.is_empty():
+			out.append(it)
+	return out
+
+
+# --- the collapse scene (P6) --------------------------------------------------------
+
+## The phase (ArrivalOutcome) and what it shows: the red chip and the needs
+## strip's alarm while they talk of leaving and while they leave; the card
+## once they have gone. At the collapse floor the rest give up too.
+func _refresh_outcome(ctx: Dictionary) -> void:
+	var st := str(_state.get("state", ""))
+	var ph := ArrivalOutcome.phase(ctx) if st in [FirstArrival.STATE_RUNNING, FirstArrival.STATE_DONE] else "ok"
+	var start := int(ctx.get("people_start", 0))
+	var people := int(ctx.get("people", 0))
+	var hab := str(_state.get("hab", ""))
+	# The collapse floor: too few left to run the place; the rest go too.
+	if people > 0 and start > 0 and people <= int(ceil(float(start) * NpcPopulationEngine.COLLAPSE_FLOOR_FRAC)) \
+			and not _sent_home and not hab.is_empty():
+		var sgv := ServiceLocator.graph()
+		var bridge: Object = sgv.call("npc_population_bridge") if sgv != null and sgv.has_method("npc_population_bridge") else null
+		if bridge != null and bridge.has_method("everyone_leaves"):
+			bridge.call("everyone_leaves", hab)
+			_sent_home = true
+	if people > start * 0.5:
+		_sent_home = false
+	_phase = ph
+	match ph:
+		"warning":
+			_show_warn(ArrivalOutcome.warning_text(ctx), I18n.t("The crew is unravelling"))
+			_set_alarm(ArrivalOutcome.alarm_channel(ctx), ArrivalOutcome.warning_text(ctx))
+		"leaving":
+			_write_collapse_leave(hab)
+			var walking := int(ctx.get("walking", 0))
+			var text := I18n.tn("{n} is walking to the vehicles.", "{n} are walking to the vehicles.", walking) \
+				if walking > 0 else I18n.t("The convoy is leaving.")
+			_show_warn(I18n.t(ArrivalOutcome.cause_text(str(ctx.get("cause", "")))) + " " + text,
+				I18n.t("The crew is leaving"))
+			_set_alarm(ArrivalOutcome.alarm_channel(ctx), I18n.t(ArrivalOutcome.cause_text(str(ctx.get("cause", "")))))
+		"gone":
+			_show_warn(I18n.t("Click to restock and call them back, or go back to a checkpoint."),
+				I18n.t("Everyone has left"))
+			_set_alarm(ArrivalOutcome.alarm_channel(ctx), I18n.t(ArrivalOutcome.cause_text(str(ctx.get("cause", "")))))
+			var oc: Dictionary = _state.get("outcome", {}) if _state.get("outcome") is Dictionary else {}
+			if not bool(oc.get("shown", false)):
+				oc = {"shown": true, "at_h": float(ctx.get("now_h", 0.0)), "cause": str(ctx.get("cause", "")),
+					"left": start}
+				_state["outcome"] = oc
+				FirstArrival.set_state_field("outcome", oc)
+				open_outcome_card()
+		_:
+			_warn_chip.visible = false
+			_set_alarm("", "")
+	_outcome_ctx = ctx
+
+
+var _outcome_ctx: Dictionary = {}
+
+
+## The crew's camp is empty and everyone is aboard: the convoy leaves a
+## minute later (a LEAVE event by "collapse"). Written once per collapse.
+func _write_collapse_leave(hab: String) -> void:
+	var oc: Dictionary = _state.get("outcome", {}) if _state.get("outcome") is Dictionary else {}
+	if oc.has("leave_h") or hab.is_empty():
+		return
+	var sgv := ServiceLocator.graph()
+	var bridge: Object = sgv.call("npc_population_bridge") if sgv != null and sgv.has_method("npc_population_bridge") else null
+	if bridge == null or not bridge.has_method("exodus_h"):
+		return
+	var e := float(bridge.call("exodus_h", hab))
+	if e == -INF:
+		return
+	var sd: Variant = sgv.call("site_deploy") if sgv.has_method("site_deploy") else null
+	if sd == null:
+		return
+	var at := e + NpcPopulationBridge.EXODUS_AFTER_H
+	sd.call("add_event", SiteDeploySchedule.ACTION_LEAVE, at, "collapse")
+	oc["leave_h"] = at
+	_state["outcome"] = oc
+	FirstArrival.set_state_field("outcome", oc)
+
+
+func _show_warn(text: String, title: String) -> void:
+	_warn_chip.tooltip_text = text
+	# A share of the screen, not a fixed width: the top-centre row also holds
+	# the peak score, the rules chip and the optimizer (the whole sentence is
+	# the tooltip).
+	var max_w := clampf(_warn_chip.get_viewport_rect().size.x * 0.28, 260.0, 640.0)
+	var t := UiText.fit(_warn_chip.get_theme_font("font"), title + " — " + text, UITheme.FONT_SM, max_w,
+		"arrival_warning_chip")
+	if _warn_chip.text != t:
+		_warn_chip.text = t
+		_warn_chip.reset_size()
+	_warn_chip.visible = true
+
+
+func _set_alarm(kind: String, why: String) -> void:
+	var tl := _main.get_node_or_null("UILayer/TimelineUI") if _main != null and is_instance_valid(_main) else null
+	if tl == null or not tl.has_method("set_needs_alarm"):
+		return
+	if kind.is_empty():
+		if _alarm_set:
+			tl.call("set_needs_alarm", "", "")
+			_alarm_set = false
+		return
+	var cur: Dictionary = tl.call("needs_alarm")
+	if cur.size() != 1 or str(cur.get(kind, "")) != why:
+		tl.call("set_needs_alarm", "", "")
+		tl.call("set_needs_alarm", kind, why)
+	_alarm_set = true
+
+
+func _on_warn_chip_pressed() -> void:
+	if _phase == "gone":
+		open_outcome_card()
+
+
+## The phase the collapse scene is in (for checks).
+func outcome_phase() -> String:
+	return _phase
+
+
+func outcome_card() -> ModalFrame:
+	return _outcome_card if _outcome_card != null and is_instance_valid(_outcome_card) else null
+
+
+## Open the card (Restock / Go back / Keep watching).
+func open_outcome_card() -> ModalFrame:
+	if outcome_card() != null:
+		return _outcome_card
+	var ctx := _outcome_ctx
+	var start := int(ctx.get("people_start", 0))
+	var r := ArrivalOutcome.restock(start, ctx.get("stocks", {}))
+	var oc: Dictionary = _state.get("outcome", {}) if _state.get("outcome") is Dictionary else {}
+	var when := ""
+	if oc.has("at_h"):
+		var d := CelestialClock.new().abs_hours_to_date(float(oc["at_h"]))
+		var hh := float(d.get("day_time", 0.0))
+		var started := float(_state.get("arrive_h", float(oc["at_h"])))
+		when = I18n.f("They left on day {day}, at {hh}:{mm}.", {
+			"day": int(floor((float(oc["at_h"]) - started) / 24.0)) + 1,
+			"hh": "%02d" % int(hh), "mm": "%02d" % int(fmod(hh, 1.0) * 60.0)})
+	var host: Node = _main.get_node_or_null("UILayer") if _main != null else null
+	_outcome_card = ArrivalOutcomeCard.open(host if host != null else self, {
+		"start": start, "cause_line": I18n.t(ArrivalOutcome.cause_text(str(oc.get("cause", ctx.get("cause", ""))))),
+		"restock_line": ArrivalOutcome.restock_text(r), "when": when,
+		"checkpoints": WorldCheckpoints.list(WorldSession.active_id()).size()},
+		restock_and_call_back, go_back_to_checkpoint)
+	return _outcome_card
+
+
+## Deliver a week of supplies, a fresh crew, and drive them back in: the
+## habitat restocked (`provision_habitat` "week"), its roster rebuilt
+## (`reset_population`), the collapse LEAVE removed and the ARRIVE moved to a
+## few minutes from now, so the vehicles drive in through the gate again.
+func restock_and_call_back() -> bool:
+	var hab := str(_state.get("hab", ""))
+	var sgv := ServiceLocator.graph()
+	if hab.is_empty() or sgv == null or _main == null:
+		return false
+	if sgv.has_method("provision_habitat"):
+		sgv.call("provision_habitat", hab, "week")
+	var bridge: Object = sgv.call("npc_population_bridge") if sgv.has_method("npc_population_bridge") else null
+	var model: GraphModel = sgv.get("model")
+	if bridge != null and bridge.has_method("reset_population"):
+		bridge.call("reset_population", hab, model, _main)
+	var now := float(_main.call("get_absolute_hours"))
+	var sd: Variant = sgv.call("site_deploy") if sgv.has_method("site_deploy") else null
+	if sd != null:
+		var lv: Dictionary = sd.call("event_of", SiteDeploySchedule.ACTION_LEAVE)
+		if not lv.is_empty():
+			sd.call("remove_event", str(lv.get("id", "")))
+		sd.call("add_event", SiteDeploySchedule.ACTION_ARRIVE, now + CALL_BACK_AFTER_H)
+	_state["outcome"] = {}
+	FirstArrival.set_state_field("outcome", {})
+	_sent_home = false
+	_warn_chip.visible = false
+	_set_alarm("", "")
+	return true
+
+
+## Open the world's checkpoints (Go back lives there).
+func go_back_to_checkpoint() -> void:
+	var host: Node = _main.get_node_or_null("UILayer") if _main != null else null
+	CheckpointsWindow.open(host if host != null else self, WorldSession.active_id())
 
 
 # --- checkpoints (P5) ----------------------------------------------------------------

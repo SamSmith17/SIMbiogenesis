@@ -142,6 +142,9 @@ var _tracks_btn : Button = null
 
 ## Needs strip (Energy / Water / Food / Waste) — Phase 1 closure HUD.
 var _needs_chips: Dictionary = {}  # kind -> Button
+## A channel someone has raised an alarm on: {kind: why}. Shown critical with
+## the reason first in its tooltip (the first arrival's collapse warning).
+var _needs_alarm: Dictionary = {}
 var _needs_score_lbl: Label = null
 ## Phase 2 challenge progress chip + picker modal (lazy-init).
 var _challenge_chip: Button = null
@@ -5007,6 +5010,23 @@ func _pin_needs_chips() -> void:
 			btn.custom_minimum_size.x = w
 
 
+## Raise (why non-empty) or clear an alarm on one needs chip; "" kind clears all.
+func set_needs_alarm(kind: String, why: String) -> void:
+	var before := _needs_alarm.duplicate()
+	if kind.is_empty():
+		_needs_alarm.clear()
+	elif why.is_empty():
+		_needs_alarm.erase(kind)
+	else:
+		_needs_alarm[kind] = why
+	if _needs_alarm != before:
+		_update_needs_strip()
+
+
+func needs_alarm() -> Dictionary:
+	return _needs_alarm.duplicate()
+
+
 func _update_needs_strip() -> void:
 	if _needs_chips.is_empty():
 		return
@@ -5026,6 +5046,9 @@ func _update_needs_strip() -> void:
 			continue
 		var ch: Dictionary = channels.get(kind, {}) as Dictionary
 		var st: String = str(ch.get("status", "idle"))
+		var alarm := str(_needs_alarm.get(kind, ""))
+		if not alarm.is_empty():
+			st = "critical"
 		var icon: String = str(icons.get(kind, ""))
 		var letter: String = str(letters.get(kind, kind.substr(0, 1).to_upper()))
 		var glyph: String = str(glyphs.get(st, "○"))
@@ -5038,6 +5061,8 @@ func _update_needs_strip() -> void:
 			var pct := float(ch.get("closure_pct", 0.0)) * 100.0
 			txt = "%s %s%s" % [icon, letter, glyph]
 			tip = I18n.f("{kind}: {st} · closure {pct}% · autonomy {autonomy_days} d — click Review", {"kind": kind.capitalize(), "st": _CLOSURE_METRICS_SCRIPT.status_label(st), "pct": "%.0f" % pct, "autonomy_days": "%.1f" % (float(ch.get("autonomy_days", 0.0)))})
+		if not alarm.is_empty():
+			tip = alarm + "\n" + tip
 		# Written only when they change: a new text or theme override re-lays
 		# out the whole info row, and this ran every second for every chip
 		# (duplicating the stylebox each time).

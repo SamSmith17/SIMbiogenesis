@@ -160,6 +160,7 @@ var _venue_flows: Dictionary = {}      # graph_item_id -> {kind: signed qty}
 var _work_h := 0.0
 var _initial_roster := 0
 var _departures: Array = []
+var _leave_all := false
 var _losses := 0
 var _collapse_warned := false
 var _collapsed := false
@@ -2161,6 +2162,11 @@ func _release(i: int, ctx: Dictionary) -> void:
 # ---------------------------------------------------------------------------
 
 func _process_departures(abs_h: float, ctx: Dictionary) -> void:
+	if _leave_all:
+		_leave_all = false
+		for i in _n:
+			if alive[i] == 1 and not _leaving.has(i):
+				_leaving.append(i)
 	if _leaving.is_empty():
 		return
 	if NpcConsequence.normalize(consequence) == NpcConsequence.PERISH or PopTestPrefs.no_departures():
@@ -2171,13 +2177,17 @@ func _process_departures(abs_h: float, ctx: Dictionary) -> void:
 	for i in gone:
 		if alive[i] == 0:
 			continue
+		# Where they stood and why they went, read before they are released
+		# (the bridge walks them to their vehicle from here: NpcBoarding).
+		var at := pos_at(i, abs_h)
+		var why := _leave_reason(i)
 		_release(i, ctx)
 		alive[i] = 0
 		_dirty[i] = true
 		var name := NpcAgent.name_for(ids[i])
-		_departures.append({"id": ids[i], "name": name, "reason": "left", "kind": "departed",
-			"abs_h": abs_h})
-		agent_departed.emit(ids[i], name, "left")
+		_departures.append({"id": ids[i], "name": name, "reason": why, "kind": "departed",
+			"abs_h": abs_h, "pos": [at.x, at.y]})
+		agent_departed.emit(ids[i], name, why)
 	var remaining := alive_count()
 	if remaining > 0:
 		var share := float(gone.size()) / float(remaining)
@@ -2187,7 +2197,38 @@ func _process_departures(abs_h: float, ctx: Dictionary) -> void:
 				morale[i] = clampf(morale[i] - shock, 0.0, 1.0)
 	_check_collapse()
 	if remaining == 0:
-		colony_deserted.emit("left")
+		colony_deserted.emit(departure_cause())
+
+
+## What drove person i out: the worst blocked critical need, else the worst
+## unmet one (NpcPopulationEngine._departure_reason, the same rule).
+func _leave_reason(i: int) -> String:
+	var worst := "left"
+	var worst_v := -1.0
+	var bl := _blocked_dict(i)
+	for n in NpcAgent.CRITICAL_NEEDS:
+		var v := _need(i, str(n))
+		if bl.has(str(n)):
+			v += 1.0
+		if v > worst_v:
+			worst_v = v
+			worst = str(n)
+	return worst
+
+
+## The need that drove the most people away (as the full tier's).
+func departure_cause() -> String:
+	var tally: Dictionary = {}
+	for d in _departures:
+		var r := str((d as Dictionary).get("reason", ""))
+		tally[r] = int(tally.get(r, 0)) + 1
+	var best := ""
+	var best_n := 0
+	for k in tally:
+		if int(tally[k]) > best_n:
+			best_n = int(tally[k])
+			best = str(k)
+	return best
 
 
 func _check_collapse() -> void:
@@ -2418,6 +2459,23 @@ func departures() -> Array:
 	return _departures.duplicate(true)
 
 
+## Everyone still here gives up (see NpcPopulationEngine.everyone_leaves).
+## Taken on the next departure pass (not saved: a reload re-reads the floor).
+func everyone_leaves() -> void:
+	_leave_all = true
+
+
+## The latest departure record of one person ({} when none), not a copy of
+## the whole list (the bridge asks once per person who leaves).
+func departure_of(agent_id: String) -> Dictionary:
+	for k in range(_departures.size() - 1, -1, -1):
+		var d := _departures[k] as Dictionary
+		if str(d.get("id", "")) == agent_id:
+			return d
+	return {}
+
+
+
 ## Same keys the full engine's summary carries (the ones a dashboard reads).
 func summary() -> Dictionary:
 	var avg := {}
@@ -2462,7 +2520,7 @@ func summary() -> Dictionary:
 		"losses": _losses, "consequence": consequence, "catchups": _catchups,
 		"walk_distance_m": 0.0, "walk_climb_m": 0.0, "walk_kcal": 0.0,
 		"walk_overhead": 0.0, "walk_label": "", "need_mean_m": {},
-		"departure_cause": "left" if not _departures.is_empty() else "",
+		"departure_cause": departure_cause(),
 	}
 
 

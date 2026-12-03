@@ -18088,6 +18088,92 @@ ordinary prop records, so the clock runs, scrubs and saves it.
     the window, UiAudit, Go back by two clicks, the run's fingerprint equals
     the checkpoint's, the run it left in the trash with its files intact).
     `tools/diag/checkpoint_save_cost_probe.gd` times a save piece by piece.
+- **The collapse scene (P6).** When the crew gives up they walk to their
+  vehicles, board, and the convoy drives out; a card offers Restock and call
+  them back, Go back to a checkpoint, or Keep watching.
+  - ⚠ People leave the roster EXACTLY as before (both tiers'
+    `_process_departures`), and the walk to the door is drawn afterwards as
+    a pure function of the clock. The plan's "leavers stay on the roster
+    while they walk" would have moved what both tiers consume and the
+    tier-equivalence pins.
+  - `NpcBoarding` (core/population/, pure, one rule for both tiers):
+    - `door_for_record(rec)`: a living vehicle's passenger door,
+      `WALK_OUT_M` outside the wall, with its seats.
+    - `assign_doors`: the nearest door with a free seat, in hashed id order;
+      never over capacity; no seat in reach means no walk.
+    - `board_h`: the walk at `NpcNav.WALK_SPEED_MPS` plus `STAGGER_S` 2 s for
+      each person ahead at that door.
+    - `state_at(rec, t)`: waiting, walking or boarded; `plan`.
+  - Both tiers' departure records carry `pos` [x, z]; `departure_of(id)`.
+    The light tier now records the real cause, the worst blocked critical
+    need (`_leave_reason`, `departure_cause()`, as the full tier does), where
+    it used to say "left". `everyone_leaves()` (a flag the next departure
+    pass reads; not saved).
+  - Bridge (`_note_leaver` on agent_departed):
+    - `_leavers[iid]` records `{id, name, why, from, depart_h, vehicle, door,
+      board_h}`, saved as habitat `specs.pop_leavers` beside pop_state and
+      erased by `reset_population`.
+    - `camp_doors(iid, h)` = living vehicles parked within `ARRIVAL_CAMP_M`
+      of the camp's home.
+    - `leaver_dots(t)` are added to both `agent_dots` and `agent_dots_full`
+      (state TRAVELING, `leaving: true`), so the host draws them whatever
+      tier the camp ran in; boarded people are not drawn.
+    - Also: `boarded_count`, `camp_deserted`, `exodus_h(only_iid)`, and
+      `_service_exodus`: once every camp on site is empty and aboard, it
+      writes a LEAVE event a minute on.
+  - `SiteDeployDirector.add_event(action, at_h, by)`: the event keeps `by`
+    ("collapse"), and `SiteDeploySchedule.normalize` keeps it through a
+    reload.
+  - `ArrivalOutcome` (core/firstarrival/, pure):
+    - `phase(ctx)`: ok, warning (risk ≥ 0.5 or someone gone), leaving
+      (roster empty; walkers or vehicles still here), or gone.
+    - Words: `cause_text`, `warning_text`, `alarm_channel`.
+    - `restock(people, stocks)` = the week's supply less what the crew's
+      stores hold.
+  - FirstArrivalRuntime `_refresh_outcome` (from `refresh_goals`, 1 Hz) reads
+    the headcount and risk LIVE from the bridge's summary, since the
+    habitat's `pop_present` is written at most twice a sim-hour. It shows:
+    - the red `arrival_warning_chip` (HudLayout top_center order 1, width a
+      share of the screen, whole sentence in the tooltip);
+    - `TimelineUI.set_needs_alarm(kind, why)`, which forces that needs chip
+      critical with the reason first in its tooltip.
+
+    At the collapse floor (35 % left) the rest give up (`everyone_leaves`).
+    Once the crew's camp is empty and aboard, the runtime writes the LEAVE
+    by collapse itself (Walton's other camps never empty, so the bridge's
+    all-camps rule would not fire there).
+  - In phase gone, `ArrivalOutcomeCard.open` (scenes/ui/hud/, a ModalFrame,
+    buttons `outcome_restock` / `outcome_back` / `outcome_watch`; modal
+    audit entry `arrival_outcome`) opens once, recorded in the state's
+    `outcome`.
+  - `restock_and_call_back()`: `provision_habitat(hab, "week")`,
+    `reset_population`, the collapse LEAVE removed, the ARRIVE moved to
+    `CALL_BACK_AFTER_H` (2 min) from now, so the vehicles drive back in and
+    the crew is away until they park.
+  - The crew's stores are the items within two wires of its habitat
+    (`_near_items`), never the site's (a festival's camps).
+  - HudLayoutCore, found by the 720 run:
+    - the top-centre row now WRAPS onto further lines; it used to run under
+      the right column when full;
+    - a pill with no room in its column is hidden, not squeezed into a
+      sliver. The settlement log and feed pills overlapped at 720 under the
+      festival panel.
+  - Not done: bed ownership in door choice (nearest free seat only); the
+    look (boarding, convoy out: P10); a scrub back before the boarding
+    leaves the people gone (history, as planned).
+  - Gates:
+    - `core/population/npc_boarding_selftest.gd` (31);
+    - `crowd_cohort_selftest` (80, `_test_leaving_records`: both tiers
+      record position and a need as the cause, and board in the same order
+      at the same hours);
+    - `hud_layout_selftest` (35);
+    - `tools\harness.ps1 -World walton -RunScript res://tools/checks/collapse_scene_check.gd -Label collapse_scene -Timeout 3600`
+      (30, also at 720). It runs the water cut, the warning chip and needs
+      alarm, walkers getting closer each second at 1x, 9 of 9 aboard, the
+      LEAVE by collapse, the convoy gone, the card (UiAudit 0), a REAL click
+      on Restock (water full, ARRIVE in 2 min, the crew home), and a REAL
+      click on Go back, which launches a checkpoint.
+    - The spacing probe still reads `< 0.3 m: 0`.
 
 ## NPC life pass — bodies, sitting, toilets, bathroom, people, rota, schedule, meals, time use (2026-11-13, Phases 0-9)
 

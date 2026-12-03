@@ -12,7 +12,7 @@ extends SceneTree
 ## combine (max inset per edge) and release cleanly. EXPECTED_CHECKS guards
 ## against a runtime error silently skipping a test.
 
-const EXPECTED_CHECKS := 30
+const EXPECTED_CHECKS := 35
 const VP := Vector2(1920, 1080)
 const TL := 162.0
 
@@ -27,6 +27,7 @@ func _initialize() -> void:
 	_test_bottom_and_prompt()
 	_test_hide_and_combine()
 	_test_bottom_outranks_top()
+	_test_row_wraps_and_pills_hide()
 	_check(_checks + 1 == EXPECTED_CHECKS, "check count %d == EXPECTED_CHECKS %d" % [_checks + 1, EXPECTED_CHECKS])
 	print("hud_layout_selftest: %d checks, %d failed — %s" % [_checks, _fails, "PASS" if _fails == 0 else "FAIL"])
 	quit(0 if _fails == 0 else 1)
@@ -166,3 +167,37 @@ func _test_bottom_outranks_top() -> void:
 	_check(res["scoreboard"]["state"] == "pill" and res["weather"]["state"] == "full",
 		"the lower-priority scoreboard tucks to make room")
 	_check(_no_overlaps(res) and _inside(res, area), "no overlaps, nothing on the timeline")
+
+
+func _test_row_wraps_and_pills_hide() -> void:
+	# A full top-centre row wraps instead of running under the right column
+	# (the first arrival's warning + the peak chip + the rules + goals +
+	# optimizer at 720, 2026-12-02).
+	var panels := _hud()
+	for k in 6:
+		panels.append({"id": "chip_%d" % k, "region": "top_center", "order": 2 + k, "tuckable": false,
+			"size": Vector2(240, 26)})
+	var res := HudLayoutCore.solve(VP, TL, panels, [])
+	_check(_no_overlaps(res), "a full chip row has no overlaps")
+	var right_x := minf((res["terrain"]["rect"] as Rect2).position.x, (res["fun"]["rect"] as Rect2).position.x)
+	var all_left := true
+	var two_lines := false
+	for k in 6:
+		var r: Rect2 = res["chip_%d" % k]["rect"]
+		all_left = all_left and r.end.x <= right_x
+		two_lines = two_lines or r.position.y > (res["hazard"]["rect"] as Rect2).position.y + 1.0
+	_check(all_left, "every chip stays left of the right column")
+	_check(two_lines, "the row wrapped onto a second line")
+	# A pill with no room in its column is hidden, not squeezed.
+	var tall := [
+		{"id": "big", "region": "top_left", "order": 0, "tuckable": false, "size": Vector2(380, VP.y - TL - 60.0)},
+		{"id": "p1", "region": "bottom_left", "order": 0, "size": Vector2(300, 200)},
+		{"id": "p2", "region": "bottom_left", "order": 10, "size": Vector2(300, 200)},
+	]
+	var res2 := HudLayoutCore.solve(VP, TL, tall, [])
+	_check(_no_overlaps(res2), "squeezed pills do not overlap")
+	var hidden := 0
+	for id in ["p1", "p2"]:
+		if str(res2[id]["state"]) == "hidden":
+			hidden += 1
+	_check(hidden >= 1, "a pill with no room is hidden (%d)" % hidden)

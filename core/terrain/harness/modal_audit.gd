@@ -62,6 +62,12 @@ func run() -> Dictionary:
 	entries.append({"id": "intermodal_units", "open": func() -> void:
 		load("res://scenes/ui/intermodal_unit_modal.gd").call("open", get_tree())})
 	entries.append({"id": "anim_editor", "open": func() -> void: main.call("open_npc_anim_editor", "")})
+	entries.append({"id": "arrival_outcome", "open": func() -> void:
+		ArrivalOutcomeCard.open(main.get_node_or_null("UILayer") if main.get_node_or_null("UILayer") != null else main,
+			{"start": 10, "cause_line": ArrivalOutcome.cause_text("thirst"),
+				"restock_line": ArrivalOutcome.restock_text(ArrivalOutcome.restock(10, {})),
+				"when": "They left on day 3, at 14:20.", "checkpoints": 4},
+			func() -> void: pass, func() -> void: pass)})
 	if not WorldSession.active_id().is_empty():
 		entries.append({"id": "checkpoints", "open": func() -> void:
 			CheckpointsWindow.open(main.get_node_or_null("UILayer") if main.get_node_or_null("UILayer") != null else main,
