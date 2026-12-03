@@ -22,10 +22,14 @@ const MAX_SPACES := 120
 const MAX_LOGIC := 40
 const MAX_ALARMS := 60
 const ALARM_OPS := [">=", "<=", "on", "off", "lost"]
+## F-041 P12: the gift station's block (every key optional).
+const GIFT_KEYS := ["site", "servers", "p_stop", "soup_share", "join_base", "open_from", "open_to",
+	"beds", "uncapped", "water_tank", "food_tank", "habitat", "boost"]
+const GIFT_SITES := ["berlin", "walton"]
 const LOGIC_KINDS := ["band", "pid", "interlock", "timer", "counter", "sequence", "duty"]
 
 const TOP_KEYS := ["name", "people", "start", "days", "step_min", "start_soc", "infinite_labor",
-	"nodes", "solar", "dc", "ac", "wires", "spaces", "note", "description", "world", "base", "logic", "alarms"]
+	"nodes", "solar", "dc", "ac", "wires", "spaces", "note", "description", "world", "base", "logic", "alarms", "gifts"]
 const NODE_KEYS := ["id", "preset", "count", "set", "state", "recipe", "recipe_file",
 	"recipe_def", "automations", "pos", "sync_reset_level", "note"]
 const ACTION_KINDS := ["scene_node", "delay"]
@@ -51,6 +55,19 @@ static func check_design(d: Dictionary) -> Array:
 						or str((b as Dictionary).get("id", "")).is_empty():
 					out.append("logic: every block needs an id and a kind (%s)" % ", ".join(LOGIC_KINDS))
 					break
+	if d.has("gifts"):
+		var gb: Variant = d["gifts"]
+		if not (gb is Dictionary):
+			out.append("gifts must be an object")
+		else:
+			for gk in (gb as Dictionary).keys():
+				if str(gk) not in GIFT_KEYS:
+					out.append("gifts: unknown key '%s' (%s)" % [str(gk), ", ".join(GIFT_KEYS)])
+			if (gb as Dictionary).has("site") and str((gb as Dictionary)["site"]) not in GIFT_SITES:
+				out.append("gifts: site must be one of %s" % ", ".join(GIFT_SITES))
+			for gk2 in ["servers", "p_stop", "soup_share", "join_base", "open_from", "open_to", "beds", "boost"]:
+				if (gb as Dictionary).has(gk2) and not ((gb as Dictionary)[gk2] is int or (gb as Dictionary)[gk2] is float):
+					out.append("gifts: %s must be a number" % gk2)
 	if d.has("alarms"):
 		if not (d["alarms"] is Array) or (d["alarms"] as Array).size() > MAX_ALARMS:
 			out.append("alarms must be a list of at most %d rules" % MAX_ALARMS)

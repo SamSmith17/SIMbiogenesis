@@ -143,6 +143,7 @@ static func summary(y: Object, design: Dictionary, res: Dictionary, ids: Diction
 		"time_use": tu,
 		"logic": ((y.get("logic") as ScadaLogicRun).summary() if y.get("logic") != null else []),
 		"alarms": ((y.get("alarms") as ScadaAlarmRun).summary() if y.get("alarms") != null else []),
+		"gifts": ((y.get("gifts") as GiftSimRun).summary(days) if y.get("gifts") != null else {}),
 		"work_per_person_h_week": _r(7.0 * float((tu.get("h_per_day", {}) as Dictionary).get("work", 0.0))),
 		"monthly": monthly(y),
 		"fidelity": {"kernel": "headless", "tier": str(meta.get("tier", "full")),

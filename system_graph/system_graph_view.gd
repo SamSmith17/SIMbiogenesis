@@ -16287,8 +16287,10 @@ func _ensure_crowd_renderer() -> void:
 	# Wanted whenever anybody simulates: light camps draw through it, and so
 	# do full-tier people past the host's hero budget. Empty it costs nothing
 	# (instance_count 0, _process returns at once).
+	# Passers-by draw through it too, on a site where nobody lives yet.
 	var wants := npcs_enabled() and _npc_population != null \
-		and _npc_population.has_method("active") and bool(_npc_population.call("active"))
+		and ((_npc_population.has_method("active") and bool(_npc_population.call("active"))) \
+			or _passersby_wanted())
 	var alive := _crowd_renderer != null and is_instance_valid(_crowd_renderer)
 	if wants and not alive:
 		var main_node := _get_scene_main_node()
@@ -16308,6 +16310,29 @@ func _ensure_crowd_renderer() -> void:
 
 func crowd_renderer() -> Node3D:
 	return _crowd_renderer if (_crowd_renderer != null and is_instance_valid(_crowd_renderer)) else null
+
+
+## The passers-by (F-041 P11): the street stream drawn by the crowd renderer.
+## Drawn only: never handed to the population engines, a demand override or the
+## graph. Off (the default), or a site with no walkable streets, draws none.
+func _passersby_wanted() -> bool:
+	return PasserbyService.effective_mode(WorldSession.active_record(),
+		NpcDisplayPrefs.passersby_mode()) != PasserbyRates.MODE_OFF
+
+
+func _tick_passersby(abs_h: float) -> void:
+	if _npc_population == null or not _npc_population.has_method("passersby_service"):
+		return
+	var mode := PasserbyService.effective_mode(WorldSession.active_record(), NpcDisplayPrefs.passersby_mode())
+	var stream: PasserbyStream = null
+	if mode != PasserbyRates.MODE_OFF:
+		var loader: Node = ServiceLocator.terrain_loader()
+		if loader != null:
+			stream = (_npc_population.call("passersby_service") as PasserbyService).update(
+				loader, mode, WorldSession.active_id())
+	if stream == null and _crowd_renderer.passersby_capacity() == 0:
+		return
+	_crowd_renderer.sync_passersby(stream, abs_h)
 
 
 ## Build or tear down the 3D desire drape. Lazily created on first enable, so
@@ -16457,6 +16482,9 @@ func _tick_resource_flow_ambient(delta: float) -> void:
 			PerfMonitor.begin("crowd_render")
 			_crowd_renderer.sync(pop_abs_h)
 			PerfMonitor.end("crowd_render")
+			PerfMonitor.begin("passersby")
+			_tick_passersby(pop_abs_h)
+			PerfMonitor.end("passersby")
 	else:
 		# NPCs switched off: frozen, undrawn, habitats on nominal demand.
 		_suspend_npcs()

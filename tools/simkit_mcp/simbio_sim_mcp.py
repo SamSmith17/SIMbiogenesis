@@ -46,8 +46,11 @@ PROJECT_NAME = "SIMbiogenesis"
 
 # Kept in step with core/simkit/simkit_guard.gd (the kernel checks again).
 TOP_KEYS = {"name", "people", "start", "days", "step_min", "start_soc", "infinite_labor",
-            "nodes", "solar", "dc", "ac", "wires", "spaces", "note", "description", "world", "base", "logic", "alarms"}
+            "nodes", "solar", "dc", "ac", "wires", "spaces", "note", "description", "world", "base", "logic", "alarms", "gifts"}
 LOGIC_KINDS = {"band", "pid", "interlock", "timer", "counter", "sequence", "duty"}
+GIFT_KEYS = {"site", "servers", "p_stop", "soup_share", "join_base", "open_from", "open_to",
+             "beds", "uncapped", "water_tank", "food_tank", "habitat", "boost"}
+GIFT_SITES = {"berlin", "walton"}
 ALARM_OPS = {">=", "<=", "on", "off", "lost"}
 NODE_KEYS = {"id", "preset", "count", "set", "state", "recipe", "recipe_file", "recipe_def",
              "automations", "pos", "sync_reset_level", "note"}
@@ -207,6 +210,17 @@ def check_design(d) -> list:
             out.append("logic must be a list of at most 40 blocks")
         elif any(not isinstance(b, dict) or b.get("kind") not in LOGIC_KINDS or not b.get("id") for b in lg):
             out.append("logic: every block needs an id and a kind (" + ", ".join(sorted(LOGIC_KINDS)) + ")")
+    if "gifts" in d:
+        gb = d["gifts"]
+        if not isinstance(gb, dict):
+            out.append("gifts must be an object")
+        else:
+            out += [f"gifts: unknown key '{k}' ({', '.join(sorted(GIFT_KEYS))})" for k in gb if k not in GIFT_KEYS]
+            if "site" in gb and gb["site"] not in GIFT_SITES:
+                out.append("gifts: site must be one of " + ", ".join(sorted(GIFT_SITES)))
+            for k in ("servers", "p_stop", "soup_share", "join_base", "open_from", "open_to", "beds", "boost"):
+                if k in gb and (isinstance(gb[k], bool) or not isinstance(gb[k], (int, float))):
+                    out.append(f"gifts: {k} must be a number")
     if "alarms" in d:
         al = d["alarms"]
         if not isinstance(al, list) or len(al) > 60:

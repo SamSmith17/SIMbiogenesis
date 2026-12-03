@@ -91,6 +91,20 @@ func _do_catalog() -> int:
 	return 0
 
 
+## The gifts block with its design node ids turned into graph ids (F-041 P12).
+func _remap_gifts(block: Variant, ids: Dictionary) -> Dictionary:
+	if not (block is Dictionary):
+		return {}
+	var out: Dictionary = (block as Dictionary).duplicate(true)
+	for k in ["water_tank", "food_tank", "habitat"]:
+		var v: Variant = ids.get(str(out.get(k, "")), null)
+		if v is Array and not (v as Array).is_empty():
+			out[k] = str((v as Array)[0])
+		elif v is String:
+			out[k] = v
+	return out
+
+
 func _fail(why: String, extra: Dictionary = {}) -> int:
 	var d := {"why": why}
 	d.merge(extra)
@@ -196,6 +210,7 @@ func _do_run(validate_only: bool) -> int:
 	var y := Year.new()
 	var err := y.begin(main, sgv, {"logic": ScadaLogicRun.remap(design.get("logic", []) as Array, built["ids"] as Dictionary),
 		"alarms": ScadaLogicRun.remap(design.get("alarms", []) as Array, built["ids"] as Dictionary),
+		"gifts": _remap_gifts(design.get("gifts", {}), built["ids"] as Dictionary),
 		"start_abs": start_abs, "days": days, "step_min": step_min,
 		"start_soc": float((design as Dictionary).get("start_soc", 0.8))})
 	if not err.is_empty():

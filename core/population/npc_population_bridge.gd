@@ -1019,6 +1019,18 @@ func tier_of(item_id: String) -> String:
 	return str(_tiers.get(item_id, CrowdFocus.TIER_FULL))
 
 
+## The passers-by service (F-041 P11). Owned here so the renderer's input has
+## one home, but NOTHING it makes enters this bridge's engines, demand or
+## dots: walkers are drawn only (CrowdRenderer.sync_passersby).
+var _passersby_service: PasserbyService = null
+
+
+func passersby_service() -> PasserbyService:
+	if _passersby_service == null:
+		_passersby_service = PasserbyService.new()
+	return _passersby_service
+
+
 func cohort_for(item_id: String) -> CrowdCohort:
 	return _cohorts.get(item_id)
 

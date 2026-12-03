@@ -148,6 +148,7 @@ static func reset_cache() -> void:
 	_overhead = ""
 	_overhead_explicit = -1
 	_build_labels = ""
+	_passersby = ""
 
 
 ## THE MASTER SWITCH (Settings → NPC → "Simulate & draw NPCs"). Off = no
@@ -249,6 +250,31 @@ static func set_crowd_lod_m(m: float) -> void:
 	var cfg := ConfigFile.new()
 	cfg.load(_path())
 	cfg.set_value(SECTION, "crowd_lod_m", _crowd_lod)
+	cfg.save(_path())
+
+
+## PASSERS-BY (F-041 P11): the light, non-resident people walking the streets
+## of a site (CrowdRenderer, never simulated or billed). off | few (a quarter
+## of the flux) | city (all of it). A world may carry its own (world.json
+## `passersby: {mode}`, PasserbyService.effective_mode). Default off.
+static var _passersby := ""
+
+static func passersby_mode() -> String:
+	if _passersby.is_empty():
+		var cfg := ConfigFile.new()
+		var m := "off"
+		if cfg.load(_path()) == OK:
+			m = str(cfg.get_value(SECTION, "passersby", "off"))
+		_passersby = m if m == "few" or m == "city" else "off"
+	return _passersby
+
+
+static func set_passersby_mode(m: String) -> void:
+	_passersby = m if m == "few" or m == "city" else "off"
+	_generation += 1
+	var cfg := ConfigFile.new()
+	cfg.load(_path())
+	cfg.set_value(SECTION, "passersby", _passersby)
 	cfg.save(_path())
 
 

@@ -109,6 +109,13 @@ var _gone: Dictionary = {}
 ## and must not overwrite the light slot's record.
 var _light_ids: Dictionary = {}
 var _full_base := 0
+## PASSERS-BY (F-041 P11): a third slot block after the full block, written by
+## sync_passersby from a PasserbyStream. They are never in the bridge, the
+## engines or any ledger; only drawn. `_pb_cap` is 0 while the setting is off.
+var _pb_base := 0
+var _pb_cap := 0
+var _pb_slots: PasserbySlots = null
+var _pb_stream: PasserbyStream = null
 
 
 func setup(bridge, main: Node) -> void:
@@ -283,12 +290,19 @@ func _rebuild_layout(cohorts: Dictionary, total: int) -> void:
 		_counts[iid] = n
 		at += n
 	_full_base = total
-	_total = total + _full_cap
+	_pb_base = total + _full_cap
+	_total = _pb_base + _pb_cap
 	_mm_fig.instance_count = _total
 	_mm_card.instance_count = _total
 	_ground_cache.clear()
 	for m in [_fig_mat, _card_mat]:
 		m.set_shader_parameter("full_base", float(_full_base))
+	# The passers-by block follows the full block (F-041 P11). A new buffer is
+	# zero transforms, which are VISIBLE figures at the origin: hide them all,
+	# and start the slot table over so every live walker is written again.
+	_pb_slots = null
+	for k in _pb_cap:
+		_hide_pb_slot(k)
 
 
 ## The slot layout (see crowd_figure.gdshader):
@@ -572,7 +586,84 @@ func _slot_of(agent_id: String) -> int:
 
 
 func people_drawn() -> int:
-	return _total
+	return _total - _pb_cap
+
+
+## Passers-by drawn right now (slots held).
+func passersby_drawn() -> int:
+	return _pb_slots.live_count() if _pb_slots != null else 0
+
+
+func passersby_capacity() -> int:
+	return _pb_cap
+
+
+## Draw the passers-by stream at sim hour `abs_h` (null / off = none). Only the
+## walkers whose slot's segment ended (or who just appeared) are rewritten; the
+## GPU glides everyone along their segment from the clock.
+func sync_passersby(stream: PasserbyStream, abs_h: float) -> void:
+	if _mm_fig == null:
+		return
+	var want := PasserbySlots.new().capacity if stream != null else 0
+	if want != _pb_cap:
+		_pb_cap = want
+		if is_nan(_time_base):
+			_time_base = abs_h
+		var cohorts: Dictionary = _bridge.call("light_cohorts") if _bridge != null and _bridge.has_method("light_cohorts") else {}
+		var total := 0
+		for iid in cohorts:
+			total += int((cohorts[iid] as CrowdCohort).count())
+		_relayout_all(cohorts, total)
+	if stream == null:
+		_pb_stream = null
+		return
+	if _pb_slots == null or stream != _pb_stream:
+		if _pb_slots != null:
+			for k in _pb_cap:
+				_hide_pb_slot(k)
+		_pb_slots = PasserbySlots.new(_pb_cap)
+		_pb_stream = stream
+	var refs := stream.walkers_at(abs_h)
+	var res: Dictionary = _pb_slots.update(stream, refs, abs_h)
+	for s in (res["hides"] as PackedInt32Array):
+		_hide_pb_slot(int(s))
+	for w in (res["writes"] as Array):
+		_write_pb(int((w as Dictionary)["slot"]), stream, (w as Dictionary)["ref"], (w as Dictionary)["seg"])
+
+
+func _hide_pb_slot(k: int) -> void:
+	var slot := _pb_base + k
+	if k < 0 or k >= _pb_cap or slot >= _mm_fig.instance_count:
+		return
+	var xf := Transform3D(Vector3.ZERO, Vector3.ZERO, Vector3(0.0, 1.0, 0.0), Vector3(0.0, 0.0, FLAG_HIDDEN))
+	_mm_fig.set_instance_transform(slot, xf)
+	_mm_card.set_instance_transform(slot, xf)
+
+
+func _pb_y(xz: Vector2) -> float:
+	var h: Variant = sample_height(xz)
+	return float(h) if h != null else _ground_y(xz)
+
+
+func _write_pb(k: int, stream: PasserbyStream, ref: Vector2i, seg: Dictionary) -> void:
+	var slot := _pb_base + k
+	if k < 0 or k >= _pb_cap or slot >= _mm_fig.instance_count:
+		return
+	var a: Vector2 = seg["a"]
+	var b: Vector2 = seg["b"]
+	var t0r := float(seg["t0"]) - _time_base
+	var t1r := float(seg["t1"]) - _time_base
+	if t1r <= t0r:
+		t1r = t0r + 1e-4
+	var xf := Transform3D(Vector3(a.x, _pb_y(a), a.y), Vector3(b.x, _pb_y(b), b.y),
+		Vector3(t0r, t1r, float(seg["yaw"])),
+		Vector3(float(CrowdCohort.POSE_WALK), NpcHash.unit01(stream.id_of(ref), "pose"), 0.0))
+	var col := stream.color_of(ref)
+	col.a = NpcPeak.pack_mood(0.7, NAN, 0.0)
+	_mm_fig.set_instance_transform(slot, xf)
+	_mm_fig.set_instance_color(slot, col)
+	_mm_card.set_instance_transform(slot, xf)
+	_mm_card.set_instance_color(slot, col)
 
 
 ## Full-tier people the host is NOT drawing as NpcAvatars (the hero pool is

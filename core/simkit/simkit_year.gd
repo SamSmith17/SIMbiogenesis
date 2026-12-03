@@ -33,6 +33,8 @@ var automations: AutomationSim
 var logic: ScadaLogicRun
 ## The design's alarm rules (opts.alarms), judged with nobody to acknowledge.
 var alarms: ScadaAlarmRun
+## F-041 P12: a gift station (opts.gifts); null unless the design has one.
+var gifts: GiftSimRun
 
 var step_h := 0.1
 var start_abs := 0.0
@@ -139,6 +141,7 @@ func begin(p_main: Node, p_sgv: Node, opts: Dictionary) -> String:
 	automations = AutomationSim.from_model(model)
 	logic = ScadaLogicRun.from_data({"blocks": opts.get("logic", [])})
 	alarms = ScadaAlarmRun.from_rules(opts.get("alarms", []))
+	gifts = GiftSimRun.from_data(opts.get("gifts", {}))
 	# The bridge makes a habitat's people on its first tick, so "has anybody"
 	# is asked of the model, not of the bridge.
 	for it: Dictionary in model.items_of_type("processor"):
@@ -211,6 +214,45 @@ func step_chunk(n: int) -> void:
 		sgv.call("_flush_sim_bulk_update")
 
 
+## The gift station's step (F-041 P12): what it draws this step, and the joins.
+func _gift_step(t0: float, dt: float) -> Dictionary:
+	var crew := 10
+	var hab: Dictionary = model.get_item(gifts.habitat) if not gifts.habitat.is_empty() else {}
+	if not hab.is_empty():
+		crew = int(float((hab.get("specs", {}) as Dictionary).get("occupants", 10.0)))
+	var stocks := {}
+	var water_l := -1.0
+	var tank_cap := {}
+	for pair in [[gifts.water_tank, "water"], [gifts.food_tank, "food"]]:
+		var tid: String = pair[0]
+		if tid.is_empty():
+			continue
+		var it: Dictionary = model.get_item(tid)
+		if it.is_empty():
+			continue
+		var sp: Dictionary = it.get("specs", {})
+		stocks[pair[1]] = clampf(float(sp.get("level", 0.0)), 0.0, 1.0) * float(sp.get("capacity_qty", 0.0))
+	if stocks.has("water"):
+		water_l = float(stocks["water"])
+	var dr := CampProvisioning.days_remaining(stocks, crew) if not stocks.is_empty() else 99.0
+	var morale := 0.8
+	var last: Dictionary = people.get("last", {})
+	if not last.is_empty():
+		morale = float(last.get("mean_morale", 0.8))
+	var date: Dictionary = (main.get("clock") as Object).call("abs_hours_to_date", t0)
+	var out := gifts.step({"t0": t0, "dt": dt, "month": int(date.get("month", 6)),
+		"hour": fposmod(t0, 24.0), "soc_frac": soc / maxf(cap_kwh, 1e-6), "crew": crew,
+		"days_remaining": dr, "morale": morale, "water_l": water_l})
+	if float(out["gifts"]) > 0.0:
+		if not gifts.water_tank.is_empty():
+			flow.call("add_external_flow", gifts.water_tank, "water", -float(out["water_l"]))
+		if not gifts.food_tank.is_empty():
+			flow.call("add_external_flow", gifts.food_tank, "food", -float(out["food_kg"]))
+	if int(out["joins"]) > 0 and not hab.is_empty():
+		(hab["specs"] as Dictionary)["occupants"] = float(crew + int(out["joins"]))
+	return out
+
+
 func _step() -> void:
 	var t0 := cursor
 	var dt := minf(step_h, end_abs - cursor)
@@ -224,6 +266,10 @@ func _step() -> void:
 	var solar_kw := maxf(pair.y, 0.0)
 	var raw_kw := maxf(pair.x, solar_kw)
 	var demand_kw := GraphAcLoad.compute_watts_offline(model, false) / 1000.0
+	var gift_out: Dictionary = {}
+	if gifts != null:
+		gift_out = _gift_step(t0, dt)
+		demand_kw += float(gift_out.get("kwh", 0.0)) / maxf(dt, 1e-9)
 	var ac_was := ac_on
 	var serving := ac_on and inverter_on
 	var load_kw := demand_kw if serving else 0.0

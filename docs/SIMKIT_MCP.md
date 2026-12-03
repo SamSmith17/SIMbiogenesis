@@ -165,7 +165,7 @@ band or a PID, `in_band_pct` (the share of the run its reading spent between
 its marks, or within 5 % of its setpoint). `alarms`: a list of limit rules
 (`{id, name, tag, op ">=" | "<=" | "on" | "off" | "lost", limit, deadband,
 delay_s}`) on the same tags; the report's `alarms` rows say how many times each
-went off and for how many hours. Valves and pumps are library presets like any
+went off and for how many hours. `gifts` (optional): a tea / soup station for passers-by (`{site "berlin" | "walton", servers, p_stop, soup_share, join_base, open_from, open_to, beds, water_tank, food_tank, habitat}`): it draws energy, water and food, and may add people to `habitat`; the report's `gifts` row totals it. Estimates, not measurements. Valves and pumps are library presets like any
 other node ("Ball Valve", "Control Valve", "Transfer Pump"). See the
 built-in `core/simkit/designs/bombay_ten.json`. The engine rules a design must
 respect (proportional processors, batches need a stop rule, wire every port, a

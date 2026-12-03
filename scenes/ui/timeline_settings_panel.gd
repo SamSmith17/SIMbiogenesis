@@ -4499,6 +4499,24 @@ func _build_npc_tab(tabs: TabContainer) -> void:
 		func(on: bool) -> void: NpcDisplayPrefs.set_light_crowd(on))
 	lc_check.button_pressed = NpcDisplayPrefs.light_crowd()
 	lc_check.tooltip_text = "The far field of the festival crowd, drawn as dots out to 3 km. Off: no dots — the light crowd is drawn only as figures near you and dissolves out toward the edge of the Crowd figure reach. Nobody near you ever pops in or out either way."
+	var pb_row := HBoxContainer.new()
+	pb_row.add_theme_constant_override("separation", 8)
+	var pb_hdr := Label.new()
+	pb_hdr.text = "Passers-by"
+	pb_hdr.custom_minimum_size = Vector2(110, 0)
+	pb_hdr.add_theme_color_override("font_color", C_TEXT_S)
+	pb_row.add_child(pb_hdr)
+	var pb_opt := OptionButton.new()
+	pb_opt.name = "passersby_mode"
+	pb_opt.add_item("Off", 0)
+	pb_opt.add_item("Few", 1)
+	pb_opt.add_item("City", 2)
+	pb_opt.selected = PasserbyRates.MODES.find(NpcDisplayPrefs.passersby_mode())
+	pb_opt.tooltip_text = "People who walk the streets of the site and leave: drawn only, never simulated, billed or counted. Few = a quarter of the street traffic. A quiet farm track gets nearly none either way."
+	pb_opt.item_selected.connect(func(idx: int) -> void:
+		NpcDisplayPrefs.set_passersby_mode(str(PasserbyRates.MODES[clampi(idx, 0, 2)])))
+	pb_row.add_child(pb_opt)
+	v.add_child(pb_row)
 	_build_crowd_detail(v)
 	var cr_hint := Label.new()
 	cr_hint.text = "At festival scale the camp you are in keeps full bodies; every other camp is a light crowd drawn as figures up close and dots far away. 'Home camp only' draws just your camp; 'Nobody' hides everyone (the simulation and the Site Plan keep running)."
