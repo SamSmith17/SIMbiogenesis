@@ -175,16 +175,23 @@ func run(main: Node, _harness: Node) -> Dictionary:
 	_errs("the opening")
 	# ---- 2. the convoy comes in ---------------------------------------------
 	main.set("time_scale", 0.02)
+	_dir = "user://screenshots/%s" % str(_harness.get("_shots_label"))
+	DirAccess.make_dir_recursive_absolute(_dir)
+	# P9: the camera follows the lead in; a REAL Esc mid-follow gives the view
+	# back. Then the clock goes back before the ARRIVE and the shot runs whole.
+	await _camera_esc(main, tree, arrive_h)
 	# Here = parked in its spot, or (a city: F-041 P8) standing at the kerb
 	# to drop off, which it leaves for its street slot once unloaded.
 	var parked := false
 	for i in 1200:
 		await _wait(tree, 0.25)
+		await _camera_watch(main, vehicles)
 		if _here_count(main, vehicles) == 3:
 			parked = true
 			break
 	_ok(parked, "all three vehicles are here, parked or dropping off (%s)" % str(_vehicle_states(main, vehicles)))
 	_ok(_now(main) <= deploy_h + 0.05, "they are here before the DEPLOY")
+	await _camera_end(main, tree, vehicles)
 
 	_errs("the drive in")
 	# ---- 3. the build -------------------------------------------------------
@@ -275,6 +282,193 @@ func run(main: Node, _harness: Node) -> Dictionary:
 	_ok(restowed, "scrubbed back: every kit is packed and in its truck again")
 	_errs("the scrubs")
 	return {"ok": _fails.is_empty(), "fails": _fails}
+
+
+# --- P9: the arrival camera ----------------------------------------------------------
+
+var _dir := ""
+var _cam_seen: Array = []          # phases in the order first seen
+var _cam_frames: Dictionary = {}   # phase -> looks spent in it
+var _cam_shot: Dictionary = {}     # phase -> shot taken
+var _cam_chase_y := NAN            # the eye's height over the lead in the chase
+var _cam_top_y := -INF             # the highest the eye got over the lead's stop
+var _cam_settle_looks := 0         # settle looks judged for a clear sight line
+var _cam_settle_blocked := 0       # of them, a building between the eye and the lead
+var _cam_door := false             # a cargo door stood open during the settle
+var _cam_lead_lost := 0            # looks where the lead was behind the camera
+var _cam_lights := 0               # most vehicles seen with their lights on
+
+
+func _shot(main: Node, name: String) -> void:
+	await RenderingServer.frame_post_draw
+	main.get_viewport().get_texture().get_image().save_png("%s/%s.png" % [_dir, name])
+	print("%s: shot %s" % [PREFIX, name])
+
+
+func _view_is_convoy_cam(main: Node) -> bool:
+	var rt := _runtime(main)
+	return rt != null and main.get_viewport().get_camera_3d() == rt.call("camera")
+
+
+## The lead vehicle's ground point now, Vector3.INF when nobody drives.
+func _lead_point(main: Node) -> Vector3:
+	var ld := TerrainSurfaceQuery.find_terrain_loader(main)
+	var lead := FirstArrival.lead_driving(ld.call("placed_prop_records"), _now(main))
+	if lead.is_empty():
+		return Vector3.INF
+	var node := PlacedPropRuntime.find_by_prop_id(main, str(lead["id"])) as Node3D
+	var p: Vector2 = lead["pos"]
+	return Vector3(p.x, node.global_position.y if node != null else 0.0, p.y)
+
+
+## The first follow: the camera takes the view behind the lead at film speed,
+## a real Esc hands the view and the clock back at once, and no new shot
+## starts while the convoy is still on the road. Then back before the ARRIVE.
+func _camera_esc(main: Node, tree: SceneTree, arrive_h: float) -> void:
+	var rt := _runtime(main)
+	if rt == null:
+		_ok(false, "camera: the arrival runtime is up")
+		return
+	var following := false
+	for i in 960:
+		await _wait(tree, 0.25)
+		if bool(rt.call("is_following")):
+			following = true
+			break
+	_ok(following, "camera: it follows the convoy once the lead sets off")
+	if not following:
+		return
+	await _wait(tree, 1.0)
+	_ok(_view_is_convoy_cam(main), "camera: the view is the convoy camera")
+	_ok(str(rt.call("camera_phase")) == ArrivalCamera.PHASE_CHASE,
+		"camera: it opens on the chase (%s)" % str(rt.call("camera_phase")))
+	var film := ArrivalCamera.FILM_SPEED_X / 3600.0
+	_ok(bool(rt.call("film_speed_held")) and absf(float(main.get("time_scale")) - film) < 1e-6,
+		"camera: the clock runs at film speed while it follows (%.5f)" % float(main.get("time_scale")))
+	var cam: Camera3D = rt.call("camera")
+	var lp := _lead_point(main)
+	if lp != Vector3.INF:
+		var to := lp - cam.global_position
+		_ok(to.length() < 24.0 and (-cam.global_transform.basis.z).dot(to.normalized()) > 0.6,
+			"camera: the lead is in front of it, close (%.1f m)" % to.length())
+		_ok(cam.global_position.y - lp.y < 6.0, "camera: the chase is low (%.1f m over the lead)" % (cam.global_position.y - lp.y))
+	await _shot(main, "arrival_cam_0_chase_before_esc")
+	# A real Esc, through the input pipeline.
+	await HarnessInput.press_action("ui_cancel")
+	await _wait(tree, 0.4)
+	_ok(not bool(rt.call("is_following")), "camera: a REAL Esc mid-follow ends the follow")
+	_ok(not _view_is_convoy_cam(main), "camera: and the view is the player's again")
+	# (Esc may also pause the game: only the film-speed hold is judged here.)
+	_ok(not bool(rt.call("film_speed_held")) and absf(float(main.get("time_scale")) - film) > 1e-6,
+		"camera: and the clock is the player's again (%.5f)" % float(main.get("time_scale")))
+	await _shot(main, "arrival_cam_1_after_esc")
+	await _wait(tree, 1.0)
+	_ok(not bool(rt.call("is_following")), "camera: it does not take the view again while the convoy drives")
+	# Esc also frees the cursor: put the play state back.
+	CursorController.set_paused(false)
+	main.set("time_scale", 0.02)
+	# Back before the ARRIVE: the road is empty, so the next drive-in is followed.
+	main.call("set_absolute_hours", arrive_h - 20.0 / 3600.0)
+	await _wait(tree, 1.5)
+
+
+## One look at the running shot (called four times a second).
+func _camera_watch(main: Node, vehicles: Array) -> void:
+	var rt := _runtime(main)
+	if rt == null:
+		return
+	var ph := str(rt.call("camera_phase"))
+	if ph.is_empty():
+		return
+	if not _cam_seen.has(ph):
+		_cam_seen.append(ph)
+	_cam_frames[ph] = int(_cam_frames.get(ph, 0)) + 1
+	var cam: Camera3D = rt.call("camera")
+	var lp := _lead_point(main)
+	if ph == ArrivalCamera.PHASE_CHASE and lp != Vector3.INF:
+		_cam_chase_y = cam.global_position.y - lp.y
+		if (-cam.global_transform.basis.z).dot((lp - cam.global_position).normalized()) < 0.3:
+			_cam_lead_lost += 1
+	if ph in [ArrivalCamera.PHASE_CRANE, ArrivalCamera.PHASE_SETTLE] and lp != Vector3.INF:
+		_cam_top_y = maxf(_cam_top_y, cam.global_position.y - lp.y)
+	# The settle is judged on the shot's own lead: lead_driving is by then
+	# the next vehicle, still round a corner behind the buildings.
+	var sn := PlacedPropRuntime.find_by_prop_id(main, str(rt.call("camera_lead_id"))) as Node3D
+	if ph == ArrivalCamera.PHASE_SETTLE and sn != null:
+		lp = sn.global_position
+		var sight := ArrivalCamera.sight_fn(main.find_child("TerrainLoader", true, false))
+		_cam_settle_looks += 1
+		if not bool(sight.call(cam.global_position, lp + Vector3.UP * 1.2)):
+			_cam_settle_blocked += 1
+			if _cam_settle_blocked <= 3:
+				var ld := main.find_child("TerrainLoader", true, false)
+				var tg := lp + Vector3.UP * 1.2
+				var dv := cam.global_position - tg
+				var hit: Dictionary = ld.call("roof_ray", tg, dv.normalized(), dv.length())
+				print("%s: settle sight blocked: eye %s lead %s dist %.1f hit t %.2f at %s idx %d; roof at lead %s" % [PREFIX,
+					str(cam.global_position), str(lp), dv.length(), float(hit.get("t", -1.0)),
+					str(hit.get("position", Vector3.ZERO)), int(hit.get("building_idx", -1)),
+					str(ld.call("roof_surface_at", lp.x, lp.z))])
+	var lit := 0
+	for vid in vehicles:
+		var prop := PlacedPropRuntime.find_by_prop_id(main, str(vid))
+		if prop == null:
+			continue
+		if ph == ArrivalCamera.PHASE_SETTLE and CargoDoors.is_open(prop):
+			_cam_door = true
+		var lights := prop.find_child(VehicleDriveLights.NODE_NAME, true, false) as Node3D
+		if lights != null and lights.is_visible_in_tree():
+			lit += 1
+	_cam_lights = maxi(_cam_lights, lit)
+	# One shot a phase, a moment into it (the settle twice: early and late).
+	var need := {ArrivalCamera.PHASE_CHASE: 6, ArrivalCamera.PHASE_CRANE: 2,
+		ArrivalCamera.PHASE_SETTLE: 6, ArrivalCamera.PHASE_OUTRO: 2}
+	if need.has(ph) and not _cam_shot.has(ph) and int(_cam_frames[ph]) >= int(need[ph]):
+		_cam_shot[ph] = true
+		await _shot(main, "arrival_cam_%d_%s" % [2 + _cam_shot.size(), ph])
+	if ph == ArrivalCamera.PHASE_SETTLE and not _cam_shot.has("settle_late") and int(_cam_frames[ph]) >= 20:
+		_cam_shot["settle_late"] = true
+		await _shot(main, "arrival_cam_%d_settle_late" % [2 + _cam_shot.size()])
+
+
+## The shot ends by itself: watched to its end, then judged.
+func _camera_end(main: Node, tree: SceneTree, vehicles: Array) -> void:
+	var rt := _runtime(main)
+	if rt == null:
+		return
+	var handed := false
+	for i in 400:
+		if not bool(rt.call("is_following")):
+			handed = true
+			break
+		await _camera_watch(main, vehicles)
+		await _wait(tree, 0.25)
+	print("%s: camera phases %s, looks %s, chase %.1f m up, top %.1f m up, lights on %d" % [PREFIX,
+		str(_cam_seen), str(_cam_frames), _cam_chase_y, _cam_top_y, _cam_lights])
+	var order := [ArrivalCamera.PHASE_CHASE, ArrivalCamera.PHASE_CRANE, ArrivalCamera.PHASE_SETTLE]
+	var in_order := true
+	var at := -1
+	for ph in order:
+		var k := _cam_seen.find(ph)
+		if k <= at:
+			in_order = false
+		at = k
+	_ok(in_order, "camera: chase, then crane, then settle (%s)" % str(_cam_seen))
+	_ok(_cam_lead_lost == 0, "camera: the lead never left the chase's view (%d looks)" % _cam_lead_lost)
+	_ok(_cam_top_y > _cam_chase_y + 3.0, "camera: the crane rises well over the chase (%.1f m against %.1f m)" % [
+		_cam_top_y, _cam_chase_y])
+	_ok(_cam_settle_looks > 0 and _cam_settle_blocked == 0,
+		"camera: no building stands between the settle and the lead (%d of %d looks blocked)" % [
+		_cam_settle_blocked, _cam_settle_looks])
+	_ok(_cam_door, "camera: a cargo door stands open during the settle")
+	_ok(_cam_lights >= 1, "camera: the convoy drives with its lights on at dawn (%d seen lit)" % _cam_lights)
+	_ok(handed, "camera: the shot ends by itself and hands the view back")
+	_ok(not _view_is_convoy_cam(main), "camera: the view is the player's own camera")
+	_ok(not bool(rt.call("film_speed_held")) and absf(float(main.get("time_scale")) - 0.02) < 1e-6,
+		"camera: the clock is back at the player's speed (%.5f)" % float(main.get("time_scale")))
+	await _wait(tree, 1.0)
+	_ok(not bool(rt.call("is_following")), "camera: it does not start again on the vehicles still moving")
+	await _shot(main, "arrival_cam_9_handed_back")
 
 
 # --- P4: the objective card ---------------------------------------------------------

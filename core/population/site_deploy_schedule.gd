@@ -81,6 +81,9 @@ static func normalize(raw: Variant) -> Dictionary:
 		# Who wrote it ("collapse": everyone left), kept through a reload.
 		if not str(ed.get("by", "")).is_empty():
 			ev["by"] = str(ed["by"])
+		# A drive event's own gap between vehicles (a convoy), in hours.
+		if float(ed.get("spacing_h", 0.0)) > 0.0:
+			ev["spacing_h"] = float(ed["spacing_h"])
 		(out["events"] as Array).append(ev)
 		var n := int(id.trim_prefix("ev_"))
 		out["next_id"] = maxi(int(out["next_id"]), n + 1)

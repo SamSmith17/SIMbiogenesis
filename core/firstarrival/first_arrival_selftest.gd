@@ -9,7 +9,7 @@ extends SceneTree
 ## function while PASS still prints). Run --import first.
 ##   godot --headless --path . --script core/firstarrival/first_arrival_selftest.gd
 
-const EXPECTED_CHECKS := 123
+const EXPECTED_CHECKS := 160
 
 var _failures := 0
 var _checks := 0
@@ -345,17 +345,7 @@ func _test_packed_gate() -> void:
 # --- the convoy camera and the lead vehicle ------------------------------------------------
 
 func _test_convoy() -> void:
-	var pose := FirstArrival.convoy_pose(Vector2(10.0, 20.0), 0.0, 5.0)
-	var eye := pose.origin
-	_check("the convoy camera is high (9 m over the ground)", absf(eye.y - 14.0) < 1e-4)
-	_check("and 14 m behind the lead vehicle", absf(eye.z - 34.0) < 1e-3)
-	_check("and 10 m to its side", absf(eye.x - 20.0) < 1e-3)
-	var look := -pose.basis.z
-	var to_target := (Vector3(10.0, 6.5, 20.0) - eye).normalized()
-	_check("it looks at the vehicle", look.dot(to_target) > 0.9999)
-	var rot := FirstArrival.convoy_pose(Vector2(0.0, 0.0), PI * 0.5, 0.0)
-	var to2 := (Vector3(0.0, 1.5, 0.0) - rot.origin).normalized()
-	_check("turned with the vehicle it still looks at it", (-rot.basis.z).dot(to2) > 0.9999)
+	_test_arrival_camera()
 	# The lead vehicle: of two on the road the one that started first.
 	var gate := Vector2(0.0, 120.0)
 	var a1 := VehicleDrive.make(gate, Vector2(0.0, 0.0), 0.0, 100.0, [], Vector2(0.0, 212.0))
@@ -371,6 +361,147 @@ func _test_convoy() -> void:
 	_check("when everyone has parked there is no lead",
 		FirstArrival.lead_driving(recs, 100.1 + VehicleDrive.duration_h(a1) + VehicleDrive.duration_h(a2)).is_empty())
 	_check("a parked vehicle with no arrival is never the lead", str(FirstArrival.lead_driving([recs[2]], mid).get("id", "x")) == "x")
+
+
+## The arrival camera's framing (F-041 P9): pure functions of the lead's pose.
+func _test_arrival_camera() -> void:
+	var AC := ArrivalCamera
+	# The chase: a vehicle at (10, 5, 20) heading north (-Z), camera on its left.
+	var pos := Vector3(10.0, 5.0, 20.0)
+	var c := AC.chase_rig(pos, 0.0, -1.0)
+	var eye: Vector3 = c["eye"]
+	_check("chase: the camera is behind the lead", absf(eye.z - (20.0 + AC.CHASE_BACK_M)) < 1e-3)
+	_check("chase: low over the road", absf(eye.y - (5.0 + AC.CHASE_UP_M)) < 1e-4)
+	_check("chase: on the road's side (left where traffic keeps right)", absf(eye.x - (10.0 - AC.CHASE_SIDE_M)) < 1e-3)
+	_check("chase: it looks past the vehicle down the road", (c["target"] as Vector3).z < pos.z - 1.0)
+	var c_left := AC.chase_rig(pos, 0.0, 1.0)
+	_check("chase: where traffic keeps left it is on the right", (c_left["eye"] as Vector3).x > pos.x)
+	var turned := AC.chase_rig(Vector3.ZERO, PI * 0.5, -1.0)
+	_check("chase: turned with the vehicle it stays behind it",
+		((turned["eye"] as Vector3) - Vector3.UP * AC.CHASE_UP_M).dot(AC.forward(PI * 0.5)) < -AC.CHASE_BACK_M + 0.01)
+	var xf := AC.look(eye, c["target"])
+	_check("the camera looks at its target", (-xf.basis.z).dot(((c["target"] as Vector3) - eye).normalized()) > 0.9999)
+	_check("looking straight down still gives a camera", AC.look(Vector3(0, 10, 0), Vector3.ZERO).basis.determinant() > 0.9)
+	# The crane: nothing far out, all of it at the stop, never backwards.
+	_check("crane: not begun far from the stop", AC.crane_k(AC.CRANE_M + 5.0) == 0.0 and AC.crane_k(INF) == 0.0)
+	_check("crane: complete at the stop", absf(AC.crane_k(0.0) - 1.0) < 1e-6)
+	var mono := true
+	var prev := 0.0
+	for i in 46:
+		var k := AC.crane_k(AC.CRANE_M - float(i))
+		if k < prev - 1e-9:
+			mono = false
+		prev = k
+	_check("crane: it only ever advances as the lead closes in", mono)
+	# The whole shot: phases in order, no jump in the camera.
+	var focus := Vector3(10.0, 5.0, -80.0)
+	var ctx := {"heading": 0.0, "focus": focus, "stop_yaw": 0.0, "side": -1.0}
+	var far := ctx.duplicate()
+	far.merge({"pos": Vector3(10.0, 5.0, 60.0), "rem_m": 140.0})
+	_check("far from the stop the shot is the chase", str(AC.frame(far)["phase"]) == AC.PHASE_CHASE)
+	var near := ctx.duplicate()
+	near.merge({"pos": Vector3(10.0, 5.0, -60.0), "rem_m": 20.0})
+	var fn := AC.frame(near)
+	_check("near the stop it is the crane", str(fn["phase"]) == AC.PHASE_CRANE)
+	_check("the crane is higher than the chase", (fn["eye"] as Vector3).y > 5.0 + AC.CHASE_UP_M + 1.0)
+	_check("and narrows the lens", float(fn["fov"]) < AC.CHASE_FOV and float(fn["fov"]) > AC.SETTLE_FOV)
+	var worst := 0.0
+	var last_eye := Vector3.INF
+	for i in 141:
+		var rem := 140.0 - float(i)
+		var f := ctx.duplicate()
+		f.merge({"pos": Vector3(10.0, 5.0, -80.0 + rem), "rem_m": rem})
+		var e: Vector3 = AC.frame(f)["eye"]
+		if last_eye != Vector3.INF:
+			worst = maxf(worst, e.distance_to(last_eye))
+		last_eye = e
+	_check("a metre of driving never moves the camera more than 2 m", worst < 2.0, "%.2f" % worst)
+	var at_stop := ctx.duplicate()
+	at_stop.merge({"pos": focus, "rem_m": 0.0})
+	var stopped := ctx.duplicate()
+	stopped.merge({"pos": focus, "rem_m": 0.0, "stopped": true, "settle_s": 0.0})
+	var fs := AC.frame(stopped)
+	_check("stopped, the shot is the settle", str(fs["phase"]) == AC.PHASE_SETTLE)
+	_check("the crane ends exactly where the settle begins",
+		(AC.frame(at_stop)["eye"] as Vector3).distance_to(fs["eye"]) < 1e-3
+		and (AC.frame(at_stop)["target"] as Vector3).distance_to(fs["target"]) < 1e-3)
+	_check("the settle is high over the stop", absf((fs["eye"] as Vector3).y - (5.0 + AC.SETTLE_UP_M)) < 1e-4)
+	_check("and looks at it", (fs["target"] as Vector3).distance_to(focus + Vector3.UP * AC.SETTLE_AIM_UP_M) < 1e-4)
+	stopped["settle_s"] = 600.0
+	var late: Vector3 = AC.frame(stopped)["eye"]
+	var d0 := Vector2((fs["eye"] as Vector3).x - focus.x, (fs["eye"] as Vector3).z - focus.z)
+	var d1 := Vector2(late.x - focus.x, late.z - focus.z)
+	_check("the settle drifts round the stop at one distance", absf(d0.length() - d1.length()) < 1e-3)
+	_check("and never past its limit", absf(d0.angle_to(d1)) <= deg_to_rad(AC.DRIFT_MAX_DEG) + 1e-4 and absf(d0.angle_to(d1)) > 0.3)
+	# A wall where the plain rig stands: the settle turns or lifts clear of it.
+	var wall_x := (fs["eye"] as Vector3).x
+	var wall := func(e: Vector3, t: Vector3) -> bool:
+		# A building 25 m tall over every x beyond halfway to the plain eye.
+		var lo := minf(e.x, t.x)
+		var hi := maxf(e.x, t.x)
+		var mid := (focus.x + wall_x) * 0.5
+		if wall_x > focus.x:
+			return not (hi >= mid and maxf(e.y, t.y) < 25.0)
+		return not (lo <= mid and maxf(e.y, t.y) < 25.0)
+	var all_clear := func(_e: Vector3, _t: Vector3) -> bool: return true
+	_check("an open site keeps the plain settle",
+		float(AC.choose_settle(focus, 0.0, -1.0, all_clear)["turn"]) == 0.0
+		and float(AC.choose_settle(focus, 0.0, -1.0, all_clear)["up"]) == AC.SETTLE_UP_M)
+	var pk := AC.choose_settle(focus, 0.0, -1.0, wall)
+	var sp := AC.settle_rig(focus, 0.0, -1.0, 0.0, pk)
+	_check("a building in the way moves the settle", float(pk["turn"]) != 0.0 or float(pk["up"]) > AC.SETTLE_UP_M)
+	_check("and the moved eye sees the stop", bool(wall.call(sp["eye"], sp["target"])))
+	var spd := AC.settle_rig(focus, 0.0, -1.0, deg_to_rad(AC.DRIFT_MAX_DEG), pk)
+	_check("its drift stays clear too", float(pk["drift"]) == 0.0 or bool(wall.call(spd["eye"], spd["target"])))
+	var with_pick := stopped.duplicate()
+	with_pick["pick"] = pk
+	with_pick["settle_s"] = 0.0
+	_check("the shot uses the chosen settle", (AC.frame(with_pick)["eye"] as Vector3).distance_to(sp["eye"]) < 1e-3)
+	_check("the settle holds while vehicles are still coming", not AC.settle_over(10.0, -1.0))
+	_check("it ends a few seconds after the last is here", AC.settle_over(10.0, AC.SETTLE_HOLD_S))
+	_check("and at its longest whatever comes", AC.settle_over(AC.SETTLE_MAX_S, -1.0))
+	# The outro: from the shot's view to the player's camera.
+	var a := AC.look(Vector3(0, 9, 0), Vector3(0, 0, -10))
+	var b := Transform3D(Basis.IDENTITY, Vector3(30, 1.7, 5))
+	var o0 := AC.outro(a, 46.0, b, 75.0, 0.0)
+	var o1 := AC.outro(a, 46.0, b, 75.0, 1.0)
+	_check("the outro starts on the shot's view", (o0["xf"] as Transform3D).origin.distance_to(a.origin) < 1e-4 and absf(float(o0["fov"]) - 46.0) < 1e-4)
+	_check("and ends on the player's camera", (o1["xf"] as Transform3D).origin.distance_to(b.origin) < 1e-4
+		and (o1["xf"] as Transform3D).basis.is_equal_approx(b.basis) and absf(float(o1["fov"]) - 75.0) < 1e-4)
+	# Where a vehicle stops, and the convoy's order and focus.
+	var gate := Vector2(0.0, 120.0)
+	var a1 := VehicleDrive.make(gate, Vector2(0.0, 0.0), 0.0, 100.0, [], Vector2(0.0, 212.0))
+	var a2 := VehicleDrive.make(gate, Vector2(8.0, 0.0), 0.0, 100.01, [], Vector2(0.0, 212.0))
+	var a3 := VehicleDrive.make(gate, Vector2(300.0, 0.0), 0.0, 100.02, [], Vector2(0.0, 212.0))
+	var recs: Array = [
+		{"id": "second", "x": 8.0, "z": 0.0, "yaw": 0.0, "arrival": a2},
+		{"id": "first", "x": 0.0, "z": 0.0, "yaw": 0.0, "arrival": a1},
+		{"id": "far", "x": 300.0, "z": 0.0, "yaw": 0.0, "arrival": a3},
+		{"id": "idle", "x": 30.0, "z": 0.0, "yaw": 0.0}]
+	var st := AC.stop_of(recs[1])
+	_check("a vehicle with no drop-off stops in its spot", (st["pos"] as Vector2).distance_to(Vector2.ZERO) < 1e-4
+		and absf(float(st["here_h"]) - VehicleDrive.park_h(a1)) < 1e-9)
+	_check("at the end of its route", absf(float(st["s"]) - float(VehicleDrive.plan(a1)["length"])) < 1e-6)
+	var conv := AC.convoy_of(recs, 100.0)
+	_check("the convoy is the vehicles still to arrive, first off first",
+		conv.size() == 3 and str(conv[0]["id"]) == "first" and str(conv[2]["id"]) == "far", str(conv.size()))
+	_check("a vehicle already in its spot is not in it", AC.convoy_of(recs, VehicleDrive.park_h(a1) + 0.001).size() == 2)
+	_check("the focus is the middle of the stops near the lead's", AC.focus_of(conv).distance_to(Vector2(4.0, 0.0)) < 1e-4)
+	# The convoy look: lights at dawn, and the ARRIVE keeps its headway.
+	_check("drive lights are on at dawn and at night",
+		VehicleDriveLights.level_for(0.0) == 1.0 and VehicleDriveLights.level_for(-0.5) == 1.0)
+	_check("and off in daylight", VehicleDriveLights.level_for(sin(deg_to_rad(20.0))) == 0.0)
+	var lp := VehicleDriveLights.points({"length_m": 8.0, "width_m": 2.4})
+	_check("headlamps at the front, tail lamps at the rear",
+		(lp["head"][0] as Vector3).z < -3.9 and (lp["tail"][0] as Vector3).z > 3.9 and (lp["head"] as Array).size() == 2)
+	var srec := SiteDeploySchedule.empty()
+	SiteDeploySchedule.add_event(srec, SiteDeploySchedule.ACTION_ARRIVE, 100.0)
+	SiteDeploySchedule.event_of(srec, SiteDeploySchedule.ACTION_ARRIVE)["spacing_h"] = FirstArrival.CONVOY_HEADWAY_H
+	var kept := SiteDeploySchedule.event_of(SiteDeploySchedule.normalize(srec), SiteDeploySchedule.ACTION_ARRIVE)
+	_check("the ARRIVE event keeps the convoy's headway through a save",
+		absf(float(kept.get("spacing_h", 0.0)) - FirstArrival.CONVOY_HEADWAY_H) < 1e-9)
+	_check("the convoy sets off closer together than the default",
+		FirstArrival.CONVOY_HEADWAY_H < VehicleDrive.DEFAULT_SPACING_H and FirstArrival.CONVOY_HEADWAY_H > 0.0)
 
 
 # --- the world block and the scenario ----------------------------------------------------

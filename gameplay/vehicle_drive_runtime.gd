@@ -42,6 +42,9 @@ var _lift := 0.0
 var _state := ""
 var _cargo_ids: Array = []
 var _wheelbase := 3.5
+# Headlights and tail lights while it drives in low light (F-041 P9).
+var _lights: Node3D = null
+var _light_level := 0.0
 
 
 static func attach(prop: Node3D, model: Node3D, rec: Dictionary) -> void:
@@ -121,10 +124,13 @@ func _tick(delta: float) -> void:
 	if st == VehicleDrive.STATE_AWAY:
 		_set_state(VehicleDrive.STATE_AWAY)
 		_prop.visible = false
+		_set_lights(0.0)
 		_move_cargo(main, false)
 		return
 	_set_state(VehicleDrive.STATE_DRIVING)
 	_prop.visible = true
+	if polled:
+		_set_lights(_dark_level(main))
 	var pos: Vector2 = pose["pos"]
 	var yaw := float(pose["yaw"])
 	if trailer:
@@ -171,6 +177,7 @@ func _settle(st: String) -> void:
 		return
 	var was := _state
 	_state = st
+	_set_lights(0.0)
 	if was == "" or was == STATE_IDLE:
 		return
 	_prop.visible = not bool(_record().get("hidden_3d", false))
@@ -185,6 +192,27 @@ func _settle(st: String) -> void:
 	var main := _main()
 	if main != null:
 		_move_cargo(main, true)
+
+
+## How much the lights are needed: 1 at night and at dawn, 0 in daylight.
+func _dark_level(main: Node) -> float:
+	var clock: Variant = main.get("clock")
+	if clock == null or not (clock as Object).has_method("get_sun_direction"):
+		return 0.0
+	return VehicleDriveLights.level_for(((clock as Object).call("get_sun_direction") as Vector3).y)
+
+
+func _set_lights(level: float) -> void:
+	if level <= 0.02 and _lights == null:
+		return
+	if is_equal_approx(level, _light_level) and _lights != null:
+		return
+	if _lights == null or not is_instance_valid(_lights):
+		if _model == null or _design.is_empty():
+			return
+		_lights = VehicleDriveLights.ensure(_model, _design)
+	_light_level = level
+	VehicleDriveLights.set_level(_lights, level)
 
 
 func _capture_home() -> void:

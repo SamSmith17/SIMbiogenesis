@@ -159,9 +159,13 @@ func tag_spaces(bridge: Object, design: Dictionary, skip_types: Array = []) -> i
 
 ## ARRIVE at `arrive_h`, DEPLOY `gap_h` after the last vehicle parks. Returns
 ## {arrive_h, last_park, deploy_h}. The vehicles must be placed.
-func schedule_arrive_deploy(vehicle_ids: Array, arrive_h: float, gap_h: float = 0.25) -> Dictionary:
+func schedule_arrive_deploy(vehicle_ids: Array, arrive_h: float, gap_h: float = 0.25,
+		spacing_h: float = 0.0) -> Dictionary:
 	var sd: Object = sgv.call("site_deploy")
 	sd.call("add_event", SiteDeploySchedule.ACTION_ARRIVE, arrive_h)
+	# A convoy: the vehicles set off `spacing_h` apart (0 = the default gap).
+	if spacing_h > 0.0 and sd.has_method("set_drive_spacing"):
+		sd.call("set_drive_spacing", SiteDeploySchedule.ACTION_ARRIVE, spacing_h)
 	# The director writes each vehicle's arrival on its own tick: wait for them
 	# all (a handful of frames; at most ~1.5 s) before reading the park hours.
 	for i in 90:

@@ -17968,8 +17968,8 @@ ordinary prop records, so the clock runs, scrubs and saves it.
   template, season, started_abs_h, arrive_h, deploy_h, rules real | off,
   trucks}. "real" locks this computer's testing switches out of the world
   (`PopTestPrefs.set_real_rules`); the "Real rules" chip turns it off.
-- `FirstArrivalRuntime` (Main child): the convoy camera stub (claim
-  `convoy_follow`, let go on park, Esc or movement), the chip, and `done`
+- `FirstArrivalRuntime` (Main child): the convoy camera (claim
+  `convoy_follow`, the P9 shot below; let go at its end, on Esc or movement), the chip, and `done`
   from the DEPLOY event's stamp (never `inventory()`, which heals builds as a
   side effect). The offer is `scenes/ui/first_arrival/arrival_offer_card.gd`.
 - A kit's graph node is gated while its crate is packed (`specs.packed_3d`).
@@ -18004,7 +18004,7 @@ ordinary prop records, so the clock runs, scrubs and saves it.
     record `restroom_for` / `showers_for`): `bank_prop` lives in the registry,
     which may not be saved yet, so a reload placed a second bank on every
     seeded restroom (the worlds capture: 42 props saved, 47 back).
-- Gates: `core/firstarrival/first_arrival_selftest.gd` (123) and
+- Gates: `core/firstarrival/first_arrival_selftest.gd` (155) and
   `tools\harness.ps1 -World walton -RunScript res://tools/checks/first_arrival_check.gd -Label first_arrival -Timeout 3600`
   (also on Bombay Beach `w6ad922917357`): every crate stowed, the convoy
   away then parked, the frame built piece by piece, every kit out and the
@@ -18174,6 +18174,56 @@ ordinary prop records, so the clock runs, scrubs and saves it.
       on Restock (water full, ARRIVE in 2 min, the crew home), and a REAL
       click on Go back, which launches a checkpoint.
     - The spacing probe still reads `< 0.3 m: 0`.
+- **The arrival camera and the convoy look (P9).**
+  - `ArrivalCamera` (core/firstarrival/arrival_camera.gd) is the shot the
+    runtime drives on its `convoy_follow` camera claim. The framing is pure
+    (`frame(ctx)`): CHASE (11 m behind the lead, 3.2 m up, on the road's side,
+    looking 7 m past it), CRANE (over the last `CRANE_M` 45 route metres it
+    rises and pulls back), SETTLE (17 m back, 9.5 m up over the convoy's
+    stops, drifting up to 28 degrees round them), then OUTRO (a 1.6 s glide to
+    the player's camera) and the claim is popped. The crane ends exactly
+    where the settle begins.
+  - **The settle keeps clear of buildings** (`choose_settle`, picked once
+    when the shot starts): the plain rig, else turned round the stop
+    (`SETTLE_TURNS_DEG`), pulled in (`SETTLE_BACKS_M`) and lifted
+    (`SETTLE_UPS_M`), the first whose eye sees the stop and whose drift end
+    does too (`drift` +1 / -1 / 0). `sight_fn(loader)` asks `roof_ray` from
+    the stop to the eye. On a Berlin street the plain rig 17 m back was
+    inside the next building. The check judges the settle against the
+    SHOT's lead (`rt.camera_lead_id()`): by then `lead_driving` is the next
+    vehicle, still round a corner.
+  - The stop is `ArrivalCamera.stop_of(rec)`: the kerb drop-off when the
+    drive has one, else the spot. The settle holds until every convoy vehicle
+    is here + `SETTLE_HOLD_S` 6 real seconds, at most `SETTLE_MAX_S` 30.
+  - Esc or movement pops the claim at once. After a shot ends (either way) no
+    new one starts until the road is empty.
+  - **Film speed:** while it follows, a CLOCK claim (same name) holds the
+    clock at `FILM_SPEED_X` 4x when the player's speed is faster (the opening
+    runs at 60x: the whole drive passed in a second). It is dropped the
+    moment the player's own speed changes, and with the camera.
+  - Heights: the lead's from its prop node (the drive runtime's cached
+    ground), the stop's ground asked once, the ground under the eye four
+    times a second. Nothing is sampled per frame.
+  - **Convoy headway:** an ARRIVE / LEAVE event may carry `spacing_h`
+    (`SiteDeployDirector.set_drive_spacing`, kept by `normalize`); the first
+    arrival uses `FirstArrival.CONVOY_HEADWAY_H` 24 s instead of the default
+    4 min. It is longer than a follower's DriveYields look-ahead, so the
+    convoy does not stop for itself.
+  - **Lights:** `VehicleDriveLights` (two unshadowed spots, lens glares, a red
+    tail glow under the builder root, node `DriveLights`), shown by
+    `VehicleDriveRuntime` on every scheduled drive while the sun is under
+    9 degrees (full under 3).
+  - **The door:** in the settle the runtime opens the cargo door
+    (`CargoDoors.set_open`) of each convoy vehicle that is here with crates
+    aboard; the loader's unload keeps it open and shuts it. Scrubbed back
+    before the vehicle was here, it shuts.
+  - Checks read `rt.camera_phase()`, `is_following()`, `film_speed_held()`.
+    `first_arrival_check` (run with `-Label arrival_cam`) shoots each phase,
+    presses a REAL Esc mid-chase, scrubs back and watches the whole shot.
+  - Not done: the departure (convoy out) is a plain chase; the chase and
+    crane do not test for buildings (they keep over the road); the HUD stays
+    up during the shot; a follower closer than the yield look-ahead would need car
+    following in DriveYields.
 
 ## Routed drives: vehicles on real roads (core/roads/, 2026-12-02, F-041 P7)
 

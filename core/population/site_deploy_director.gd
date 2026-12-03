@@ -403,15 +403,42 @@ func apply_drive_events(force: bool = false) -> int:
 			n += int(_loader.call("clear_vehicle_arrivals"))
 	elif force or int(gap.get("no_arrival", 0)) > 0:
 		n += int(_loader.call("schedule_vehicle_arrivals", float(arr.get("at_h", 0.0)),
-			VehicleDrive.DEFAULT_SPACING_H))
+			_spacing_of(arr)))
 	var lv := SiteDeploySchedule.event_of(_rec, SiteDeploySchedule.ACTION_LEAVE)
 	if lv.is_empty():
 		if force or int(gap.get("departures", 0)) > 0:
 			n += int(_loader.call("clear_vehicle_departures", ""))
 	elif force or int(gap.get("no_departure", 0)) > 0:
 		n += int(_loader.call("schedule_vehicle_departures", float(lv.get("at_h", 0.0)),
-			VehicleDrive.DEFAULT_SPACING_H, "schedule"))
+			_spacing_of(lv), "schedule"))
 	return n
+
+
+## The gap between vehicles a drive event asks for (its `spacing_h`), else
+## the default.
+static func _spacing_of(ev: Dictionary) -> float:
+	var s := float(ev.get("spacing_h", 0.0))
+	return s if s > 0.0 else VehicleDrive.DEFAULT_SPACING_H
+
+
+## Set the gap between vehicles on the ARRIVE or LEAVE event (a convoy drives
+## close together) and write the drives again. 0 = back to the default.
+func set_drive_spacing(action: String, spacing_h: float) -> bool:
+	bind(_main)
+	if not SiteDeploySchedule.is_drive_action(action):
+		return false
+	var ev := SiteDeploySchedule.event_of(_rec, action)
+	if ev.is_empty():
+		return false
+	if spacing_h > 0.0:
+		ev["spacing_h"] = spacing_h
+	else:
+		ev.erase("spacing_h")
+	_dirty = true
+	apply_drive_events(true)
+	_save()
+	changed.emit()
+	return true
 
 
 ## A vehicle placed (or stepped out of) after the events were set gets its

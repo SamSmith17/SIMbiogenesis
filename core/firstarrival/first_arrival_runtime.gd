@@ -2,10 +2,13 @@ class_name FirstArrivalRuntime
 extends Node
 
 ## What runs beside a first-arrival world (F-041 P3), a child of Main:
-##  - the convoy camera STUB: a camera claim `convoy_follow` on a fixed high
-##    three-quarter view of the lead vehicle while one is on the road (P9 does
-##    the look). It lets go when the last vehicle parks, or the moment the
-##    player presses Esc or moves;
+##  - the convoy camera (P9, ArrivalCamera): a camera claim `convoy_follow`
+##    while the convoy drives in: a chase behind the lead vehicle, a crane up
+##    over where it stops, a settle on the unload, then a glide back to the
+##    player's camera. It lets go by itself at the end, or the moment the
+##    player presses Esc or moves. While it follows, the clock runs no faster
+##    than ArrivalCamera.FILM_SPEED_X (a clock claim under the same name,
+##    dropped when the player changes the speed);
 ##  - the "Real rules" chip: shown while this world locks out the computer's
 ##    testing switches, and a click turns the lock off (and back on);
 ##  - the record's `done`: once the DEPLOY has finished;
@@ -28,6 +31,9 @@ var _loader: Node = null
 var _cam: Camera3D = null
 var _claimed := false
 var _dismissed := false
+var _shot: ArrivalCamera = null
+var _film_claimed := false
+var _film_base := 0.0
 var _accum := 0.0
 var _state_accum := 99.0
 var _state: Dictionary = {}
@@ -118,6 +124,21 @@ func is_following() -> bool:
 	return _claimed
 
 
+## The shot's phase (ArrivalCamera.PHASE_*), "" while it does not follow.
+func camera_phase() -> String:
+	return _shot.phase if _claimed and _shot != null else ""
+
+
+## Whether the follow holds the clock at film speed (for checks).
+## The vehicle the running shot is on ("" with no shot).
+func camera_lead_id() -> String:
+	return _shot.lead_id if _claimed and _shot != null else ""
+
+
+func film_speed_held() -> bool:
+	return _film_claimed
+
+
 func _exit_tree() -> void:
 	_release()
 	_set_alarm("", "")
@@ -161,6 +182,8 @@ func _process(delta: float) -> void:
 			or Input.get_vector("move_left", "move_right", "move_forward", "move_back").length() > 0.1):
 		_dismissed = true
 		_release()
+	if _claimed:
+		_camera_frame(delta)
 	_accum += delta
 	_state_accum += delta
 	_goals_accum += delta
@@ -183,26 +206,112 @@ func _tick() -> void:
 		return
 	var now := float(_main.call("get_absolute_hours"))
 	var records: Array = _loader.call("placed_prop_records")
+	_sync_arrival_doors(records, now)
 	var lead := FirstArrival.lead_driving(records, now)
 	if lead.is_empty():
-		_dismissed = false   # the next drive-in may be followed again
-		_release()
+		# Nobody on the road. A shot in its settle or outro ends by itself.
+		if not _claimed:
+			_dismissed = false   # the next drive-in may be followed again
 		_finish_if_done(now)
 		return
-	if _dismissed or float(_main.get("time_scale")) <= 0.0 \
+	if _claimed or _dismissed or float(_main.get("time_scale")) <= 0.0 \
 			or str(_state.get("state", "")) != FirstArrival.STATE_RUNNING:
 		return
-	var pos: Vector2 = lead["pos"]
-	var gy := TerrainSurfaceQuery.ground_height_at(_main, pos.x, pos.y)
-	_cam.global_transform = FirstArrival.convoy_pose(pos, float(lead["yaw"]), gy)
-	if not _claimed and _main.has_method("push_camera_claim"):
-		_claimed = bool(_main.call("push_camera_claim", FirstArrival.CLAIM, {"camera_id": _cam.get_instance_id()}))
+	if not _main.has_method("push_camera_claim"):
+		return
+	# Over the road: on the vehicle's left where traffic keeps right.
+	var left := RoadRules.drives_left(float(_main.get("latitude")), float(_main.get("longitude")))
+	_shot = ArrivalCamera.new()
+	_shot.begin(_main, records, now, str(lead["id"]), 1.0 if left else -1.0)
+	if not _shot.step(_main, _cam, 0.0, now):
+		_shot = null
+		return
+	_claimed = bool(_main.call("push_camera_claim", FirstArrival.CLAIM, {"camera_id": _cam.get_instance_id()}))
+	if _claimed:
+		_hold_film_speed()
+	else:
+		_shot = null
+
+
+## The door opening (P9). In the settle, each convoy vehicle that is here with
+## crates still aboard opens its cargo door (CargoDoors: the loader's own way,
+## which keeps it open through the unload and shuts it after). A door opened
+## here shuts again if the clock goes back before the vehicle was here.
+func _sync_arrival_doors(records: Array, now: float) -> void:
+	for vid: String in _doors_opened.keys():
+		if now >= float(_doors_opened[vid]):
+			continue
+		CargoDoors.set_open(PlacedPropRuntime.find_by_prop_id(_main, vid), {}, false)
+		_doors_opened.erase(vid)
+	if not _claimed or _shot == null \
+			or not (_shot.phase in [ArrivalCamera.PHASE_SETTLE, ArrivalCamera.PHASE_OUTRO]):
+		return
+	for id in _shot.convoy_ids():
+		var vid2 := str(id)
+		var here := _shot.here_h_of(vid2)
+		if _doors_opened.has(vid2) or now < here:
+			continue
+		if VehicleCargo.stowed_in(records, vid2).is_empty():
+			continue
+		var prop := PlacedPropRuntime.find_by_prop_id(_main, vid2)
+		if prop == null:
+			continue
+		if not CargoDoors.is_open(prop):
+			CargoDoors.set_open(prop, PlacedPropService.get_prop_record(_main, vid2), true)
+		_doors_opened[vid2] = here
+
+
+## Convoy vehicle id -> the hour it was here, for the doors this opened.
+var _doors_opened: Dictionary = {}
+
+
+## One frame of the shot. When it ends by itself the claim is popped, and no
+## new shot starts until the road is empty again.
+func _camera_frame(delta: float) -> void:
+	if _shot == null or _main == null:
+		_release()
+		return
+	# The player picked a speed (or paused): the clock is theirs again.
+	if _film_claimed and not is_equal_approx(_base_time_scale(), _film_base):
+		_drop_film_speed()
+	if _shot.step(_main, _cam, delta, float(_main.call("get_absolute_hours"))):
+		return
+	_dismissed = true
+	_release()
+
+
+## The player's own speed, under any claim.
+func _base_time_scale() -> float:
+	var clock: Variant = _main.get("clock") if _main != null else null
+	if clock != null and (clock as Object).get("base_time_scale") != null:
+		return float((clock as Object).get("base_time_scale"))
+	return float(_main.get("time_scale")) if _main != null else 0.0
+
+
+## Slow a fast clock to film speed while the camera follows (never speed a
+## slow one up).
+func _hold_film_speed() -> void:
+	var film := ArrivalCamera.FILM_SPEED_X / 3600.0
+	if film <= 0.0 or not _main.has_method("push_clock_claim"):
+		return
+	_film_base = _base_time_scale()
+	if _film_base <= film * 1.01:
+		return
+	_film_claimed = bool(_main.call("push_clock_claim", FirstArrival.CLAIM, {"time_scale": film}))
+
+
+func _drop_film_speed() -> void:
+	if _film_claimed and _main != null and is_instance_valid(_main) and _main.has_method("pop_clock_claim"):
+		_main.call("pop_clock_claim", FirstArrival.CLAIM)
+	_film_claimed = false
 
 
 func _release() -> void:
+	_drop_film_speed()
 	if _claimed and _main != null and is_instance_valid(_main) and _main.has_method("pop_camera_claim"):
 		_main.call("pop_camera_claim", FirstArrival.CLAIM)
 	_claimed = false
+	_shot = null
 
 
 ## The record says "done" once the DEPLOY is behind us and no crew work is left.

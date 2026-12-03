@@ -24,6 +24,10 @@ const TEMPLATE_ID := "starshade_v1"
 ## Every prop the opening places carries this key = true (a restart finds them).
 const PROP_TAG := "first_arrival"
 const CLAIM := "convoy_follow"
+## The convoy's vehicles set off this far apart (F-041 P9): close enough to
+## read as one convoy, far enough that a follower's look-ahead for people and
+## vehicles in its way (DriveYields) does not reach the one in front.
+const CONVOY_HEADWAY_H := 24.0 / 3600.0
 const Site := preload("res://core/simkit/simkit_site.gd")
 const Builder := preload("res://core/simkit/simkit_builder.gd")
 
@@ -169,17 +173,6 @@ static func crate_home(tmpl: Dictionary, unit_id: String, k: int) -> Dictionary:
 			var st: Array = w.get("shiftpod_step", [3.2, 0.0])
 			return {"at": [float(sp[0]) + float(st[0]) * float(k), float(sp[1]) + float(st[1]) * float(k)], "yaw": 0.0}
 	return {"at": [0, 0], "yaw": 0.0}
-
-
-## The convoy camera's pose (P9 supplies the look; this is the stub): a fixed
-## high three-quarter view from behind and to the side of the lead vehicle.
-static func convoy_pose(pos: Vector2, yaw_rad: float, ground_y: float) -> Transform3D:
-	var fwd := Vector2(-sin(yaw_rad), -cos(yaw_rad))
-	var right := Vector2(-fwd.y, fwd.x)
-	var eye2 := pos - fwd * 14.0 + right * 10.0
-	var eye := Vector3(eye2.x, ground_y + 9.0, eye2.y)
-	var target := Vector3(pos.x, ground_y + 1.5, pos.y)
-	return Transform3D(Basis.looking_at(target - eye, Vector3.UP), eye)
 
 
 ## The lead driving vehicle at `abs_h`: {id, pos, yaw} of the one that has been
@@ -373,7 +366,8 @@ static func begin(main: Node, opts: Dictionary = {}) -> Dictionary:
 
 	# 6. The schedule: ARRIVE at dawn, DEPLOY after the last vehicle parks.
 	sd.call("clear")
-	var sched: Dictionary = await ap.schedule_arrive_deploy(vehicle_ids, dawn, float(tmpl.get("deploy_gap_h", 0.25)))
+	var sched: Dictionary = await ap.schedule_arrive_deploy(vehicle_ids, dawn, float(tmpl.get("deploy_gap_h", 0.25)),
+		float(tmpl.get("convoy_headway_h", CONVOY_HEADWAY_H)))
 	ap.set_crew_labour()
 
 	# 7. Where the player stands, the date, the speed.
