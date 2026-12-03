@@ -1020,7 +1020,8 @@ func _update_away(main: Node, abs_h: float, camps: Array) -> void:
 				best = str(cd.get("id", ""))
 		if best.is_empty():
 			continue
-		var ph := float(ad.get("park_h", -INF))
+		# Here from the drop-off at the kerb when the vehicle parks on the street.
+		var ph := float(ad.get("here_h", ad.get("park_h", -INF)))
 		var gh := float(ad.get("gone_h", INF))
 		var here := abs_h >= ph and abs_h < gh
 		present[best] = bool(present.get(best, false)) or here

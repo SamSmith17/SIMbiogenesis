@@ -762,6 +762,7 @@ func _connect_load_services() -> void:
 ## can't deliver callbacks into freed nodes. The terrain data services are
 ## persistent autoloads, so their connections outlive this scene unless cleared.
 func _exit_tree() -> void:
+	_wait_road_graph_task()
 	var es := get_node_or_null("/root/ElevationService")
 	if es != null:
 		if es.elevation_ready.is_connected(_on_elevation_ready):
@@ -1807,6 +1808,7 @@ func _apply_osm_overlays(already_in_heightfield: bool = false) -> void:
 		_attach_water()
 	_apply_solar_arrays()
 	_load_progress_mark_done("osm_map")
+	_start_road_graph_build()
 
 
 ## Build OSM rooftop/ground PV arrays in-world so the player can SEE them, and record
@@ -15306,6 +15308,166 @@ func _request_unload(host_id: String) -> String:
 	return str((_placed_prop_layer.find_by_id(host_id).get("delivery", {}) as Dictionary).get("unload_project", ""))
 
 
+# --- roads for vehicles (F-041 P7) --------------------------------------------
+
+## The drive region's half size: the OSM square, at most this.
+const ROAD_REGION_MAX_M := 1200.0
+
+var _road_osm: RoadGraph = null
+var _road_full: RoadGraph = null
+var _road_key := ""
+var _road_fest_sig := ""
+var _road_task := -1
+var _road_task_out: Dictionary = {}
+var _road_task_key := ""
+var _yield_rec: DriveYieldRecorder = null
+## The last build's numbers (checks print them): {nodes, edges, ms, from_cache}.
+var road_graph_stats: Dictionary = {}
+
+
+func _road_region_half() -> float:
+	return minf(_osm_half_extent, ROAD_REGION_MAX_M)
+
+
+func _road_cache_path() -> String:
+	return RoadGraphCache.path_for(_lat, _lon, _osm_half_extent, _road_region_half(), SiteCentre.xz(self))
+
+
+## Build (or read from disk) the road graph on a worker once the OSM roads are in.
+func _start_road_graph_build() -> void:
+	if _road_task >= 0:
+		return
+	var roads := get_osm_roads()
+	if roads.is_empty():
+		return
+	var path := _road_cache_path()
+	if path == _road_key and _road_osm != null:
+		return
+	var opts := {"centre": SiteCentre.xz(self), "half": _road_region_half(), "mode": "car"}
+	var out := {}
+	_road_task_out = out
+	_road_task_key = path
+	_road_task = WorkerThreadPool.add_task(func() -> void:
+		out.merge(RoadGraphCache.build_cached(path, roads, opts)), false, "road graph")
+
+
+func _wait_road_graph_task() -> void:
+	if _road_task < 0:
+		return
+	WorkerThreadPool.wait_for_task_completion(_road_task)
+	_road_task = -1
+	var g: Variant = _road_task_out.get("graph")
+	if g is RoadGraph:
+		_take_road_graph(g, _road_task_key, _road_task_out)
+
+
+func _take_road_graph(g: RoadGraph, key: String, info: Dictionary) -> void:
+	_road_osm = g
+	_road_key = key
+	_road_full = null
+	road_graph_stats = {"nodes": g.node_count(), "edges": g.edge_count(),
+		"ms": float(info.get("ms", 0.0)), "from_cache": bool(info.get("from_cache", false))}
+	print("[roads] graph: %d nodes, %d edges (%s, %.0f ms)" % [g.node_count(), g.edge_count(),
+		"from disk" if bool(info.get("from_cache", false)) else "built", float(info.get("ms", 0.0))])
+
+
+## The road graph with the festival roads joined, or null when the map has
+## no roads. `wait`: finish a build still running (a schedule needs it);
+## else a graph still building reads as none.
+func road_graph(wait: bool = true) -> RoadGraph:
+	if _road_task >= 0:
+		if not wait and not WorkerThreadPool.is_task_completed(_road_task):
+			return null
+		_wait_road_graph_task()
+	if _road_osm == null or _road_key != _road_cache_path():
+		var roads := get_osm_roads()
+		if roads.is_empty() or not wait:
+			return null
+		var info := RoadGraphCache.build_cached(_road_cache_path(), roads,
+			{"centre": SiteCentre.xz(self), "half": _road_region_half(), "mode": "car"})
+		_take_road_graph(info["graph"], _road_cache_path(), info)
+	var fest := get_festival_roads()
+	var fs := RoadGraph.payload_signature(fest)
+	if _road_full == null or fs != _road_fest_sig:
+		_road_full = _road_osm.with_festival(fest)
+		_road_fest_sig = fs
+	return _road_full
+
+
+## Placed things standing on a road (a route goes round them): footprints of
+## every placed prop but vehicles, the gate and stowed crates.
+func _road_block_footprints() -> Array:
+	var out: Array = []
+	var terrain := _main.get_node_or_null("Terrain") if _main != null else null
+	var root := terrain.get_node_or_null("PlacedProps") if terrain != null else null
+	if root == null:
+		return out
+	for child in root.get_children():
+		if not (child is PlacedProp):
+			continue
+		var prop := child as PlacedProp
+		var rec := get_prop_record(prop.prop_id)
+		var mid := str(rec.get("model_id", ""))
+		if VehicleBuilder.handles(mid) or mid == SiteGateBuilder.MODEL_ID:
+			continue
+		if not str(rec.get("stowed_in", "")).is_empty() or bool(rec.get("hidden_3d", false)):
+			continue
+		if not prop.visible:
+			continue
+		var bb: AABB = prop.get_world_pick_aabb()
+		if bb.size.x < 0.2 or bb.size.z < 0.2 or bb.size.x > 60.0 or bb.size.z > 60.0:
+			continue
+		out.append(PackedVector2Array([Vector2(bb.position.x, bb.position.z),
+			Vector2(bb.end.x, bb.position.z), Vector2(bb.end.x, bb.end.z),
+			Vector2(bb.position.x, bb.end.z)]))
+	return out
+
+
+## What RoadRoutes needs for this site: {gate, left, salt, visible, blocked}.
+func _road_opts(g: RoadGraph, gate: Dictionary) -> Dictionary:
+	var cam := get_viewport().get_camera_3d() if get_viewport() != null else null
+	var visible := Callable()
+	if cam != null:
+		visible = func(p: Vector2) -> bool:
+			var gy := TerrainSurfaceQuery.ground_height_at(_main, p.x, p.y)
+			var q := Vector3(p.x, (gy if not is_nan(gy) else 0.0) + 1.5, p.y)
+			return cam.global_position.distance_to(q) < 600.0 and cam.is_position_in_frustum(q)
+	return {"gate": gate, "left": RoadRules.drives_left(_lat, _lon),
+		"salt": "%.4f,%.4f" % [_lat, _lon], "visible": visible,
+		"blocked": g.edges_touching(_road_block_footprints()) if g != null else {}}
+
+
+## A vehicle's drive leg written back by the yield recorder (in memory; the
+## prop file is saved a moment later only when a stop changed).
+func set_drive_leg(id: String, key: String, leg: Dictionary) -> void:
+	if _placed_prop_layer == null:
+		return
+	var rec := _placed_prop_layer.find_by_id(id)
+	if rec.is_empty():
+		return
+	var old: Variant = rec.get(key)
+	var stops_changed: bool = not (old is Dictionary) \
+		or (old as Dictionary).get("yields", []) != leg.get("yields", []) \
+		or (old as Dictionary).get("dropoff", []) != leg.get("dropoff", [])
+	_placed_prop_layer.update_prop(id, {key: leg})
+	_arrivals_at_ms = -100000
+	if stops_changed:
+		_schedule_prop_layer_save()
+
+
+func _ensure_yield_recorder() -> void:
+	if is_instance_valid(_yield_rec):
+		return
+	_yield_rec = DriveYieldRecorder.new()
+	_yield_rec.name = DriveYieldRecorder.NODE_NAME
+	add_child(_yield_rec)
+
+
+func drive_yield_recorder() -> DriveYieldRecorder:
+	_ensure_yield_recorder()
+	return _yield_rec
+
+
 ## Where the camp's vehicles come in: a placed site gate ({pos, yaw_deg,
 ## entry, placed: true}), else the end of a festival road farthest from the
 ## site's centre (heading in toward the centre), else 180 m south of it.
@@ -15359,18 +15521,211 @@ func schedule_vehicle_arrivals(start_h: float, spacing_h: float = VehicleDrive.D
 	var gate := site_gate()
 	var gp: Vector2 = gate["pos"]
 	var roads: Array = placement.road_dicts() if _placement_ready() else []
+	var list := _arriving_vehicles(gp)
+	# Along the real roads where there are any (the whole convoy appears at
+	# one place a few blocks away); the old way in through the gate where not.
+	PerfSpan.begin("road_route")
+	var g := road_graph()
+	var ropts := _road_opts(g, gate) if g != null else {}
+	if g != null and not list.is_empty():
+		var r0: Dictionary = list[0]
+		var acc := RoadRoutes.access_node(g, Vector2(float(r0.get("x", 0.0)), float(r0.get("z", 0.0))),
+			float(r0.get("yaw", 0.0)), gate)
+		if acc >= 0:
+			ropts["start"] = RoadRoutes.convoy_start(g, acc, str(ropts["salt"]), ropts["visible"],
+				ropts["blocked"])
+	# Street parking (F-041 P8): in a city, or where a spot cannot be reached
+	# from the road, the vehicle stops at the kerb nearest the site, the crew
+	# carries the load in, and it drives on to a legal slot.
+	var street := _street_plan(g, list, ropts) if g != null else {}
 	var n := 0
-	for rec in _arriving_vehicles(gp):
+	for rec in list:
+		var vid := str(rec.get("id", ""))
 		var park := Vector2(float(rec.get("x", 0.0)), float(rec.get("z", 0.0)))
-		var arr := VehicleDrive.make(gp, park, float(rec.get("yaw", 0.0)),
-			start_h + spacing_h * float(n), roads, gate["entry"])
+		var at := start_h + spacing_h * float(n)
+		if street.has(vid):
+			var sp: Dictionary = street[vid]
+			var sarr := _street_arrival(g, rec, sp, at, ropts)
+			if not sarr.is_empty():
+				var camp := camp_of_vehicle(rec)
+				_move_vehicle_to(vid, sp["slot"] as Dictionary, rec)
+				sarr["park_kind"] = str((sp["slot"] as Dictionary).get("kind", "street"))
+				sarr["slot_id"] = str((sp["slot"] as Dictionary).get("run", ""))
+				_placed_prop_layer.update_prop(vid, {"arrival": sarr, "camp_id": camp})
+				n += 1
+				continue
+		var arr := {}
+		if g != null:
+			arr = RoadRoutes.arrival(g, park, float(rec.get("yaw", 0.0)), at, ropts)
+			if arr.is_empty() and int(ropts.get("start", -1)) >= 0:
+				var own := ropts.duplicate()
+				own.erase("start")
+				arr = RoadRoutes.arrival(g, park, float(rec.get("yaw", 0.0)), at, own)
+		if arr.is_empty():
+			arr = VehicleDrive.make(gp, park, float(rec.get("yaw", 0.0)), at, roads, gate["entry"])
 		_placed_prop_layer.update_prop(str(rec.get("id", "")), {"arrival": arr,
 			"camp_id": camp_of_vehicle(rec)})
 		n += 1
+	PerfSpan.end("road_route")
 	if n > 0:
 		_save_props_and_share()
 	_wake_drive_runtimes()
 	return n
+
+
+## A drop-off is held at least this long when it is planned; the yield
+## recorder holds it on while the crew is still carrying crates out.
+const DROPOFF_MIN_H := 4.0 / 60.0
+## A drop-off is never held longer than this (the crates left in go along).
+const DROPOFF_MAX_H := 2.0
+## A slot this close (walking) to the site needs no drop-off first.
+const DROPOFF_SKIP_M := 60.0
+## A slot this close to the drop-off point is the drop-off.
+const DROPOFF_NEAR_M := 40.0
+
+
+## Which vehicles park on the street: {id: {slot: {pos, yaw_deg, run, kind,
+## walk_m}, drop: {pos, yaw_deg} | {}}}. Empty when the whole convoy parks on
+## site (open country, spots the road reaches).
+func _street_plan(g: RoadGraph, list: Array, ropts: Dictionary) -> Dictionary:
+	var out := {}
+	if g == null or list.is_empty():
+		return out
+	var site := SiteCentre.xz(self)
+	var blds: Array = []
+	for b in get_osm_buildings():
+		var poly: PackedVector2Array = (b as Dictionary).get("points", PackedVector2Array())
+		if poly.size() >= 3 and poly[0].distance_to(site) < 900.0:
+			blds.append(poly)
+	var props := _road_block_footprints()
+	var fps: Array = blds.duplicate()
+	fps.append_array(props)
+	var urban := ArrivalWorldRules.is_urban(site, blds)
+	var needs: Array = []
+	for r in list:
+		var rec: Dictionary = r
+		if not str(rec.get("towing", "")).is_empty():
+			continue   # a vehicle with a trailer keeps to the site
+		var d := VehicleDesign.solve(VehicleBuilder.spec_for_record(rec))
+		var ln := float(d.get("length_m", 6.0))
+		var wd := float(d.get("width_m", 2.4))
+		var park := Vector2(float(rec.get("x", 0.0)), float(rec.get("z", 0.0)))
+		if not urban and StreetParking.site_reachable(g, park, float(rec.get("yaw", 0.0)), fps, ln, wd):
+			continue
+		needs.append({"id": str(rec.get("id", "")), "len": ln, "w": wd})
+	if needs.is_empty():
+		return out
+	var walk := _walk_metres_fn(site)
+	var runs := StreetParking.runs(g, site, StreetParking.MAX_WALK_M + 50.0,
+		{"left": bool(ropts.get("left", false)), "veh_w": 2.6})
+	var slots := StreetParking.allocate(runs, needs, walk, fps)
+	var lengths: Array = []
+	for nd in needs:
+		lengths.append(float((nd as Dictionary)["len"]))
+	var drops := StreetParking.dropoff_points(g, site, lengths, {"left": bool(ropts.get("left", false))})
+	for i in needs.size():
+		var nd2: Dictionary = needs[i]
+		var id := str(nd2["id"])
+		var drop: Dictionary = drops[i] if i < drops.size() else {}
+		var slot: Dictionary = slots.get(id, {})
+		if slot.is_empty():
+			if drop.is_empty():
+				continue
+			# No legal slot in reach: it stays at the kerb where it stopped.
+			var dp: Vector2 = drop["pos"]
+			slot = {"pos": [dp.x, dp.y], "yaw_deg": float(drop["yaw_deg"]), "run": "kerb",
+				"kind": "kerb", "walk_m": -1.0}
+			drop = {}
+		elif float(slot.get("walk_m", 0.0)) <= DROPOFF_SKIP_M or (not drop.is_empty()
+				and (drop["pos"] as Vector2).distance_to(Vector2(float(slot["pos"][0]), float(slot["pos"][1])))
+				< DROPOFF_NEAR_M):
+			# A slot by the site, or at the very kerb it would drop off at:
+			# it parks there and is unloaded in its slot.
+			drop = {}
+		out[id] = {"slot": slot, "drop": drop}
+	print("street parking: %s, %d of %d vehicles on the street, %d runs, slots %s" % [
+		"urban" if urban else "open", out.size(), list.size(), runs.size(), str(slots.keys())])
+	return out
+
+
+## The arrival of a street-parked vehicle: to the kerb (drop-off) and on to
+## its slot, or straight to the slot. {} when no road route was found.
+func _street_arrival(g: RoadGraph, rec: Dictionary, sp: Dictionary, at: float, ropts: Dictionary) -> Dictionary:
+	var slot: Dictionary = sp["slot"]
+	var sxz := Vector2(float(slot["pos"][0]), float(slot["pos"][1]))
+	var syaw := float(slot["yaw_deg"])
+	var opts := ropts.duplicate()
+	opts["gate"] = {}
+	var drop: Dictionary = sp.get("drop", {})
+	if drop.is_empty():
+		var a0 := RoadRoutes.arrival(g, sxz, syaw, at, opts)
+		if a0.is_empty() and opts.has("start"):
+			opts.erase("start")
+			a0 = RoadRoutes.arrival(g, sxz, syaw, at, opts)
+		return a0
+	var dxz: Vector2 = drop["pos"]
+	var dyaw := float(drop["yaw_deg"])
+	var first := RoadRoutes.arrival(g, dxz, dyaw, at, opts)
+	if first.is_empty() and opts.has("start"):
+		opts.erase("start")
+		first = RoadRoutes.arrival(g, dxz, dyaw, at, opts)
+	if first.is_empty():
+		return {}
+	var on := RoadRoutes.onward(g, dxz, dyaw, sxz, syaw, opts)
+	var stowed := VehicleCargo.stowed_in(_placed_prop_layer.props, str(rec.get("id", ""))).size()
+	var hold := clampf(float(stowed) * 1.5 / 60.0, DROPOFF_MIN_H, DROPOFF_MAX_H)
+	return RoadRoutes.with_dropoff(first, on, sxz, syaw, hold)
+
+
+## Moves a vehicle's record and model to its street slot; its stowed crates
+## and hosted lights follow (PlacedPropService re-seats them). The spot it
+## had on site is kept as `site_spot`.
+func _move_vehicle_to(vid: String, slot: Dictionary, rec: Dictionary) -> void:
+	var x := float(slot["pos"][0])
+	var z := float(slot["pos"][1])
+	var patch := {"x": x, "z": z, "yaw": float(slot["yaw_deg"]),
+		"ground_y": TerrainSurfaceQuery.ground_height_at(_main, x, z) if _main != null else 0.0}
+	if not rec.has("site_spot"):
+		patch["site_spot"] = [float(rec.get("x", 0.0)), float(rec.get("z", 0.0)), float(rec.get("yaw", 0.0))]
+	PlacedPropService.update_prop_record(_main, vid, patch, true)
+
+
+## Walking metres from a point to the site, along the streets and paths
+## (Dijkstra on a foot graph of every way near the site, cached until the
+## site or the roads change); straight × 1.4 off the paths.
+func _walk_metres_fn(site: Vector2) -> Callable:
+	var key := "%.1f,%.1f,%d" % [site.x, site.y, get_osm_roads().size()]
+	if key != _walk_key:
+		_walk_key = key
+		_walk_g = RoadGraph.build(get_osm_roads(), {"centre": site, "half": 700.0, "mode": "foot"})
+		_walk_from = _walk_g.nearest_node(site, 150.0)
+		_walk_m = RoadRouter.driving_metres(_walk_g, _walk_from, false, 1500.0) if _walk_from >= 0 \
+			else PackedFloat64Array()
+	var wg := _walk_g
+	var wm := _walk_m
+	var w0 := _walk_from
+	return func(p: Vector2) -> float:
+		var straight := p.distance_to(site) * 1.4
+		if w0 < 0 or wg == null:
+			return straight
+		var nn := wg.nearest_node(p, 60.0)
+		if nn < 0 or nn >= wm.size() or wm[nn] == INF:
+			return straight
+		return minf(straight, wm[nn] + wg.nodes[nn].distance_to(p) + wg.nodes[w0].distance_to(site))
+
+
+var _walk_key := ""
+var _walk_g: RoadGraph = null
+var _walk_m := PackedFloat64Array()
+var _walk_from := -1
+
+
+## Whether a vehicle standing at its drop-off is still being unloaded: a
+## crate is still stowed in it.
+func dropoff_busy(vid: String) -> bool:
+	if _placed_prop_layer == null:
+		return false
+	return not VehicleCargo.stowed_in(_placed_prop_layer.props, vid).is_empty()
 
 
 ## The drive runtimes sleep while nothing is scheduled; a schedule or a clear
@@ -15431,6 +15786,8 @@ func vehicle_arrivals() -> Array:
 		return _arrivals_cache
 	_arrivals_at_ms = now_ms
 	_arrivals_cache = _vehicle_arrivals_uncached()
+	if not _arrivals_cache.is_empty():
+		_ensure_yield_recorder()
 	return _arrivals_cache
 
 
@@ -15455,6 +15812,7 @@ func _vehicle_arrivals_uncached() -> Array:
 			"z": float(rec.get("z", 0.0)),
 			"start_h": float((arr as Dictionary).get("start_h", 0.0)) if has_arr else NAN,
 			"park_h": VehicleDrive.park_h(arr) if has_arr else -INF,
+			"here_h": VehicleDrive.here_h(arr) if has_arr else -INF,
 			"leave_h": leave, "gone_h": VehicleDrive.gone_h(rec),
 			"camp_id": str(rec.get("camp_id", ""))})
 	return out
@@ -15476,6 +15834,18 @@ func schedule_vehicle_departures(start_h: float, spacing_h: float = VehicleDrive
 	var roads: Array = placement.road_dicts() if _placement_ready() else []
 	var list := _arriving_vehicles(gp)
 	list.reverse()
+	PerfSpan.begin("road_route")
+	var g := road_graph()
+	var ropts := _road_opts(g, gate) if g != null else {}
+	if g != null and not list.is_empty():
+		var r0: Dictionary = list[list.size() - 1]
+		var p0 := Vector2(float(r0.get("x", 0.0)), float(r0.get("z", 0.0)))
+		var from_pt: Vector2 = gate.get("entry", gp) if bool(gate.get("placed", false)) \
+			else VehicleDrive.exit_point(p0, float(r0.get("yaw", 0.0)))
+		var acc := g.nearest_node(from_pt, RoadRoutes.ACCESS_M)
+		if acc >= 0:
+			ropts["end"] = RoadRouter.pick_end(g, acc, str(ropts["salt"]), ropts["visible"],
+				RoadRouter.MIN_M, RoadRouter.MAX_M, ropts["blocked"])
 	var n := 0
 	for rec in list:
 		var park := Vector2(float(rec.get("x", 0.0)), float(rec.get("z", 0.0)))
@@ -15483,12 +15853,26 @@ func schedule_vehicle_departures(start_h: float, spacing_h: float = VehicleDrive
 		var arr: Variant = rec.get("arrival")
 		if arr is Dictionary and not (arr as Dictionary).is_empty():
 			at = maxf(at, VehicleDrive.park_h(arr) + 1.0 / 60.0)
-		var dep := VehicleDrive.make_out(gp, park, float(rec.get("yaw", 0.0)), at, roads, gate["entry"])
+		var dep := {}
+		var dopts := ropts
+		var aa: Variant = rec.get("arrival")
+		if aa is Dictionary and str((aa as Dictionary).get("park_kind", "site")) != "site":
+			dopts = ropts.duplicate()
+			dopts["gate"] = {}
+		if g != null:
+			dep = RoadRoutes.departure(g, park, float(rec.get("yaw", 0.0)), at, dopts)
+			if dep.is_empty() and int(ropts.get("end", -1)) >= 0:
+				var own := dopts.duplicate()
+				own.erase("end")
+				dep = RoadRoutes.departure(g, park, float(rec.get("yaw", 0.0)), at, own)
+		if dep.is_empty():
+			dep = VehicleDrive.make_out(gp, park, float(rec.get("yaw", 0.0)), at, roads, gate["entry"])
 		if not by.is_empty():
 			dep["by"] = by
 		_placed_prop_layer.update_prop(str(rec.get("id", "")), {"departure": dep,
 			"camp_id": camp_of_vehicle(rec)})
 		n += 1
+	PerfSpan.end("road_route")
 	if n > 0:
 		_save_props_and_share()
 	_wake_drive_runtimes()
@@ -15715,7 +16099,45 @@ func _tick_vehicle_logistics(delta: float) -> void:
 		_service_unload(hrec, dv as Dictionary, now)
 		if _unload_active(dv as Dictionary):
 			open_now[str(hrec.get("id", ""))] = true
+	_seat_dropoff_cargo(now, open_now)
 	_sync_cargo_doors(open_now)
+
+
+## A vehicle standing at its drop-off (F-041 P8): its stowed crates' records
+## are where it stands (so the crew walks to the kerb for them) and its door
+## is open while any are left. Back at its slot they follow it there.
+func _seat_dropoff_cargo(now: float, open_now: Dictionary) -> void:
+	for r in _placed_prop_layer.props:
+		var rec: Dictionary = r
+		var arr: Variant = rec.get("arrival")
+		if not (arr is Dictionary) or (not (arr as Dictionary).has("dropoff")
+				and str((arr as Dictionary).get("park_kind", "site")) == "site"):
+			continue
+		var vid := str(rec.get("id", ""))
+		var stowed := VehicleCargo.stowed_in(_placed_prop_layer.props, vid)
+		if stowed.is_empty():
+			continue
+		var at_drop := VehicleDrive.at_dropoff(arr as Dictionary, now)
+		var parked := VehicleDrive.parked_at(rec, now)
+		if not at_drop and not parked:
+			continue   # on the road: the drive runtime carries them
+		var frame := VehicleCargo.posed(rec, now) if at_drop else rec
+		var moved: Array = []
+		for c in stowed:
+			var crec: Dictionary = c
+			var pt := VehicleCargo.place_stowed(frame, crec)
+			if pt.is_empty():
+				continue
+			if Vector2(float(pt["x"]), float(pt["z"])).distance_to(
+					Vector2(float(crec.get("x", 0.0)), float(crec.get("z", 0.0)))) < 0.1:
+				continue
+			pt["ground_y"] = TerrainSurfaceQuery.ground_height_at(_main, float(pt["x"]), float(pt["z"])) \
+				if _main != null else 0.0
+			_placed_prop_layer.update_prop(str(crec.get("id", "")), pt)
+			moved.append(str(crec.get("id", "")))
+		if not moved.is_empty() and parked:
+			_show_props(moved)
+		open_now[vid] = true
 
 
 ## Hosts whose cargo door stands open (an unload project at work).
@@ -15765,7 +16187,7 @@ func _service_unload(hrec: Dictionary, dl: Dictionary, now: float) -> void:
 	var drive := _drive_rec(hrec)
 	var arr: Variant = drive.get("arrival")
 	var before_arrival := arr is Dictionary and not (arr as Dictionary).is_empty() \
-		and now < VehicleDrive.park_h(arr)
+		and now < VehicleDrive.here_h(arr)
 	var proj := str(dl.get("unload_project", ""))
 	if before_arrival:
 		if not proj.is_empty() or _delivery_out_crates(dl, hid).size() > 0:
@@ -15788,7 +16210,7 @@ func _service_unload(hrec: Dictionary, dl: Dictionary, now: float) -> void:
 	if (res["crate_ids"] as Array).is_empty():
 		_patch_delivery(hid, {"unload_pending": false})
 		return
-	var door := VehicleCargo.door_xz(hrec)
+	var door := VehicleCargo.door_xz(VehicleCargo.posed(hrec, now, drive))
 	var vehicle := not VehicleCargo.is_container(hrec)
 	var crew_at := Vector2(float(door.get("x", hrec.get("x", 0.0))), float(door.get("z", hrec.get("z", 0.0))))
 	if vehicle:

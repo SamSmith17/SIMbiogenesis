@@ -179,7 +179,9 @@ func schedule_arrive_deploy(vehicle_ids: Array, arrive_h: float, gap_h: float = 
 	for vid in vehicle_ids:
 		var rec := PlacedPropService.get_prop_record(main, str(vid))
 		if rec.get("arrival") is Dictionary:
-			last_park = maxf(last_park, float(VehicleDrive.park_h(rec["arrival"])))
+			# The crew is here (a street vehicle at its drop-off, still loaded):
+			# the DEPLOY's carry rows take the crates from where it stands.
+			last_park = maxf(last_park, float(VehicleDrive.here_h(rec["arrival"])))
 	var deploy_h := last_park + gap_h
 	sd.call("add_event", SiteDeploySchedule.ACTION_DEPLOY, deploy_h)
 	return {"arrive_h": arrive_h, "last_park": last_park, "deploy_h": deploy_h}

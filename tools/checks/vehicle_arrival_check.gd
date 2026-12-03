@@ -29,6 +29,33 @@ func _frames(tree: SceneTree, n: int) -> void:
 		await tree.process_frame
 
 
+## The road part of a routed drive is on the right of each street it uses
+## (corners and one-way middles left out).
+func _keeps_right(loader: Node, arr: Dictionary) -> bool:
+	var g: RoadGraph = loader.call("road_graph")
+	if g == null:
+		return false
+	var route: Array = arr.get("route", [])
+	var left := 0
+	var n := 0
+	var rr: Array = arr.get("road", [0, route.size() - 1])
+	for i in range(maxi(1, int(rr[0])), mini(route.size() - 1, int(rr[1]))):
+		var p := Vector2(float(route[i][0]), float(route[i][1]))
+		var travel := (Vector2(float(route[i + 1][0]), float(route[i + 1][1]))
+			- Vector2(float(route[i - 1][0]), float(route[i - 1][1]))).normalized()
+		var q := g.nearest_edge(p, 30.0)
+		if q.is_empty() or float(q["d"]) < 0.3:
+			continue
+		var qe := int(q["e"])
+		if absf(travel.dot((g.nodes[g.e_b[qe]] - g.nodes[g.e_a[qe]]).normalized())) < 0.95:
+			continue
+		n += 1
+		if (p - (q["p"] as Vector2)).dot(RoadLanes.right_of(travel)) < 0.0:
+			left += 1
+	print("vehiclearrival: %d of %d samples on the left" % [left, n])
+	return n == 0 or left <= n / 10
+
+
 func _settle(tree: SceneTree) -> void:
 	await tree.create_timer(1.2).timeout
 	await _frames(tree, 4)
@@ -60,6 +87,15 @@ func run(main: Node, harness: Node) -> Dictionary:
 	_ok(not crews.is_empty(), "camps on the site (%d)" % crews.size())
 	if crews.is_empty():
 		return {"ok": false, "fails": _fails}
+	# A world's own ARRIVE / LEAVE events would schedule this check's van too
+	# (the director fills in a vehicle with no drive): put them aside here.
+	var dep_dir: Variant = sgv.call("site_deploy") if sgv.has_method("site_deploy") else null
+	if dep_dir != null:
+		for ev in (dep_dir as SiteDeployDirector).events():
+			var act := str((ev as Dictionary).get("action", ""))
+			if act in [SiteDeploySchedule.ACTION_ARRIVE, SiteDeploySchedule.ACTION_LEAVE]:
+				(dep_dir as SiteDeployDirector).remove_event(str((ev as Dictionary).get("id", "")))
+	loader.call("clear_vehicle_departures")
 	loader.call("clear_vehicle_arrivals")
 	# The van parks beside the first camp's home; the gate stands 90 m out.
 	var camp: Dictionary = crews[0]
@@ -70,6 +106,13 @@ func run(main: Node, harness: Node) -> Dictionary:
 		{"record_extra": {"vehicle_spec": VehicleSpec.to_json_safe(VehiclePresets.builtin("van")),
 			"collision_enabled": true}}, park.x, park.y, 0.0)
 	var gate_xz := park + Vector2(0.0, 90.0)
+	# One gate on a site: a gate the world already has would be the way in.
+	var old_gates: Array = []
+	for r in PlacedPropService._layer_for_main(main).props:
+		if str((r as Dictionary).get("model_id", "")) == SiteGateBuilder.MODEL_ID:
+			old_gates.append(str((r as Dictionary).get("id", "")))
+	for og in old_gates:
+		loader.call("delete_prop_by_id", og)
 	# Facing north (-Z), toward the camp: a vehicle passes through heading in.
 	var gid := PlacedPropService.place_prepped_at(main, SiteGateBuilder.MODEL_ID, {}, gate_xz.x, gate_xz.y, 0.0)
 	await _frames(tree, 12)
@@ -109,8 +152,20 @@ func run(main: Node, harness: Node) -> Dictionary:
 	var want: Dictionary = VehicleDrive.pose_at(arr, float(main.call("get_absolute_hours")))
 	_ok(vprop != null and vprop.visible and pos.distance_to(want["pos"]) < 1.5,
 		"mid-drive the van is on the road where its arrival says (%.2f m off)" % pos.distance_to(want["pos"]))
-	_ok(pos.distance_to(park) > 5.0 and pos.distance_to(gate_xz) < gate_xz.distance_to(park) + 20.0,
-		"between the gate and its spot (%.0f m from it)" % pos.distance_to(park))
+	var routed := str(arr.get("via", "")) == "roads"
+	print("vehiclearrival: the drive comes %s (%.0f m)" % ["along the roads" if routed else "in through the gate",
+		float(VehicleDrive.plan(arr)["length"])])
+	if routed:
+		# F-041 P7: it comes along the roads and through the placed gate.
+		var through := false
+		for rp in arr["route"]:
+			if Vector2(float(rp[0]), float(rp[1])).distance_to(gate_xz) < 0.1:
+				through = true
+		_ok(pos.distance_to(park) > 5.0 and through, "on the road in, and its drive passes through the gate")
+		_ok(_keeps_right(loader, arr), "the routed drive keeps to the right")
+	else:
+		_ok(pos.distance_to(park) > 5.0 and pos.distance_to(gate_xz) < gate_xz.distance_to(park) + 20.0,
+			"between the gate and its spot (%.0f m from it)" % pos.distance_to(park))
 	veh = vprop.get_node_or_null("PlacedVehicle") if vprop != null else null
 	_ok(veh != null and not bool(veh.call("can_mount")), "nobody can get into it while it drives in")
 	_ok(bool(bridge.call("is_away", iid)), "its camp is still on the way")

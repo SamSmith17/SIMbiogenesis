@@ -134,7 +134,7 @@ func _tick(delta: float) -> void:
 		var tp := VehicleTow.trailer_pose(_design, hitch, axle)
 		pos = tp["origin"]
 		yaw = float(tp["yaw"])
-	var gy := TerrainSurfaceQuery.ground_height_at(main, pos.x, pos.y)
+	var gy := _ground_on_road(main, pos)
 	var y := (gy if not is_nan(gy) else _home_pos.y) + _lift
 	_prop.global_position = Vector3(pos.x, y, pos.y)
 	if _model != null:
@@ -156,6 +156,7 @@ const STATE_IDLE := "idle"
 func _set_state(st: String) -> void:
 	if st == _state:
 		return
+	_gy_cache.clear()
 	if _state == STATE_IDLE or _state == "":
 		_capture_home()
 	_state = st
@@ -234,6 +235,38 @@ func _refresh(main: Node) -> void:
 				if str(cr.get("stowed_in", "")) == prop_id:
 					_cargo_ids.append(str(cr.get("id", "")))
 		_capture_home()
+
+
+## The ground under the road, from a 1 m grid of heights asked once each
+## (a vehicle on a long routed drive passes the same ground every frame of a
+## replay), blended between the four around the point.
+var _gy_cache: Dictionary = {}
+const GY_CACHE_MAX := 8192
+
+
+func _ground_on_road(main: Node, p: Vector2) -> float:
+	var x0 := floori(p.x)
+	var z0 := floori(p.y)
+	var fx := p.x - float(x0)
+	var fz := p.y - float(z0)
+	var h00 := _gy(main, x0, z0)
+	var h10 := _gy(main, x0 + 1, z0)
+	var h01 := _gy(main, x0, z0 + 1)
+	var h11 := _gy(main, x0 + 1, z0 + 1)
+	if is_nan(h00) or is_nan(h10) or is_nan(h01) or is_nan(h11):
+		return TerrainSurfaceQuery.ground_height_at(main, p.x, p.y)
+	return lerpf(lerpf(h00, h10, fx), lerpf(h01, h11, fx), fz)
+
+
+func _gy(main: Node, x: int, z: int) -> float:
+	var k := Vector2i(x, z)
+	if _gy_cache.has(k):
+		return float(_gy_cache[k])
+	if _gy_cache.size() >= GY_CACHE_MAX:
+		_gy_cache.clear()
+	var g := TerrainSurfaceQuery.ground_height_at(main, float(x), float(z))
+	_gy_cache[k] = g
+	return g
 
 
 func _ground(main: Node, x: float, z: float) -> float:

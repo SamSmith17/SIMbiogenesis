@@ -109,8 +109,10 @@ static func _with_return_home(item: Dictionary, rows: Array) -> Array:
 	else:
 		row = {
 			"task_id": "return", "label": I18n.f("Carry back to its spot — {label}", {"label": label}),
-			"chore_hours": clampf(src.distance_to(dest) / 4000.0 + 0.1, 0.1, 0.6), "priority": 0,
-			"min_workers": 1, "max_workers": 2, "exposure": "outdoor", "target": target,
+			"chore_hours": carry_hours(src.distance_to(dest), float(item.get("mass_kg", -1.0))),
+			"priority": 0,
+			"min_workers": 1, "max_workers": maxi(2, NpcHaulModel.carriers_for(float(item.get("mass_kg", -1.0)))),
+			"exposure": "outdoor", "target": target,
 			"carry_to": {"x": dest.x, "z": dest.y},
 			"effect": {"op": "move_prop", "prop_id": pid, "x": dest.x, "z": dest.y,
 				"y_offset": 0.0, "clear_home": true},
@@ -123,6 +125,21 @@ static func _with_return_home(item: Dictionary, rows: Array) -> Array:
 			d["depends_on"] = ["return"]
 		out.append(d)
 	return out
+
+
+## Person-hours to carry a crate `dist_m` (straight) by hand: the walk there
+## loaded and back empty along the streets (× WALK_DETOUR), picked up and set
+## down, by as many as it takes to lift (NpcHaulModel). A street door far
+## from the site (F-041 P8) costs its real walk; a crate a few metres off
+## keeps the old tenth of an hour.
+const WALK_DETOUR := 1.3
+
+
+static func carry_hours(dist_m: float, mass_kg: float) -> float:
+	var walk := maxf(dist_m, 0.0) * WALK_DETOUR
+	var trip_s := walk / (NpcHaulModel.WALK_SPEED_MS * NpcHaulModel.LOADED_FACTOR) \
+		+ walk / NpcHaulModel.WALK_SPEED_MS + NpcHaulModel.T_HANDLE_S
+	return clampf(float(NpcHaulModel.carriers_for(mass_kg)) * trip_s / 3600.0, 0.1, 1.5)
 
 
 static func _deploy_rows(_item: Dictionary, model_id: String, pid: String, h: float,

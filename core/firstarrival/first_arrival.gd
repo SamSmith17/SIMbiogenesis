@@ -202,6 +202,43 @@ static func lead_driving(records: Array, abs_h: float) -> Dictionary:
 	return best
 
 
+# --- open ground in a city (F-041 P8) ---------------------------------------------
+
+## Whether the site is urban and, when its marker's spot is built over, the
+## marker moved to the nearest open ground the camp's layout fits on.
+## {urban, moved_to?: [x, z], from: [x, z]}.
+static func city_ground(main: Node, loader: Node, tmpl: Dictionary) -> Dictionary:
+	var c := SiteCentre.xz(main)
+	var blds: Array = []
+	for b in loader.call("get_osm_buildings"):
+		var poly: PackedVector2Array = (b as Dictionary).get("points", PackedVector2Array())
+		if poly.size() >= 3 and poly[0].distance_to(c) < ArrivalWorldRules.OPEN_SEARCH_M + 300.0:
+			blds.append(poly)
+	var out := {"urban": ArrivalWorldRules.is_urban(c, blds), "from": [c.x, c.y]}
+	if not bool(out["urban"]):
+		return out
+	var fps := blds.duplicate()
+	var g: RoadGraph = loader.call("road_graph", true) if loader.has_method("road_graph") else null
+	if g != null:
+		for e in g.e_a.size():
+			var a := g.nodes[g.e_a[e]]
+			var b2 := g.nodes[g.e_b[e]]
+			if a.distance_to(c) > ArrivalWorldRules.OPEN_SEARCH_M + 200.0:
+				continue
+			fps.append(ArrivalWorldRules.corridor(a, b2, float(g.e_half[e]) + 1.0))
+	var rect := ArrivalWorldRules.layout_rect(tmpl)
+	var at := ArrivalWorldRules.open_centre(c, rect, fps)
+	if not at.is_finite() or at.distance_to(c) < 0.5:
+		return out
+	var soi := main.get_tree().root.get_node_or_null("SoiService") if main.is_inside_tree() else null
+	if soi != null and soi.has_method("set_center_xz"):
+		soi.call("set_center_xz", at.x, at.y)
+		out["moved_to"] = [at.x, at.y]
+		print("first_arrival: the marker stood on built-over ground; moved %.0f m to open ground at %.1f, %.1f" % [
+			at.distance_to(c), at.x, at.y])
+	return out
+
+
 # --- the opening -----------------------------------------------------------------
 
 ## Build the opening on the loaded world. opts: season ("spring" ...), force
@@ -238,6 +275,12 @@ static func begin(main: Node, opts: Dictionary = {}) -> Dictionary:
 
 	PopTestPrefs.set_real_rules(true)
 	main.set("time_scale", 0.0)
+	# In a city the camp needs open ground: the marker moves to the nearest
+	# patch the layout fits on, clear of buildings and roads (F-041 P8).
+	var city := city_ground(main, loader, tmpl)
+	var urban := bool(city.get("urban", false))
+	if city.has("moved_to"):
+		out["moved_to"] = city["moved_to"]
 	var ap := SiteBlueprintApplier.new()
 	if not ap.setup(main, PROP_TAG, {PROP_TAG: true}):
 		out["reason"] = "the world is not ready"
@@ -266,7 +309,9 @@ static func begin(main: Node, opts: Dictionary = {}) -> Dictionary:
 	# way is no host, so no crate would stow in it.
 	sd.call("clear")
 	await ap.frames(2)
-	ap.place_gate(world)
+	# A city has no gate: the convoy stops at the kerb and parks on the street.
+	if not urban:
+		ap.place_gate(world)
 	var vehicle_ids: Array = []
 	for vid in await ap.place_vehicles(world):
 		vehicle_ids.append(vid)

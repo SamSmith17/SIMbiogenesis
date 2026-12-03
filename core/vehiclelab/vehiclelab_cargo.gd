@@ -227,7 +227,29 @@ static func host_ready(rec: Dictionary, abs_h: float = NAN, drive_rec: Dictionar
 		return false
 	if is_container(rec) or is_nan(abs_h):
 		return true
-	return VehicleDrive.parked_at(drive_rec if not drive_rec.is_empty() else rec, abs_h)
+	var dr := drive_rec if not drive_rec.is_empty() else rec
+	if VehicleDrive.parked_at(dr, abs_h):
+		return true
+	# Standing at the kerb to drop off (F-041 P8): the crew unloads it there.
+	var arr: Variant = dr.get("arrival")
+	return arr is Dictionary and VehicleDrive.at_dropoff(arr as Dictionary, abs_h)
+
+
+## The host as it stands at `abs_h`: its record, or (at a drop-off on the
+## way to its street slot) a copy at the kerb, so its door and its stowed
+## crates are where the vehicle is.
+static func posed(rec: Dictionary, abs_h: float, drive_rec: Dictionary = {}) -> Dictionary:
+	var dr := drive_rec if not drive_rec.is_empty() else rec
+	var arr: Variant = dr.get("arrival")
+	if is_nan(abs_h) or not (arr is Dictionary) or not VehicleDrive.at_dropoff(arr as Dictionary, abs_h):
+		return rec
+	var pose := VehicleDrive.pose_at(arr as Dictionary, abs_h)
+	var p: Vector2 = pose["pos"]
+	var out := rec.duplicate()
+	out["x"] = p.x
+	out["z"] = p.y
+	out["yaw"] = fposmod(rad_to_deg(float(pose["yaw"])), 360.0)
+	return out
 
 
 ## Every ready cargo host's door among placed records, worked out once:

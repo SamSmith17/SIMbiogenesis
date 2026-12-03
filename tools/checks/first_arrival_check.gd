@@ -58,6 +58,17 @@ func _vehicle_states(main: Node, ids: Array) -> Dictionary:
 	return out
 
 
+func _here_count(main: Node, ids: Array) -> int:
+	var n := 0
+	var now := _now(main)
+	for vid in ids:
+		var r := _rec(main, str(vid))
+		var arr: Variant = r.get("arrival")
+		if VehicleDrive.parked_at(r, now) or (arr is Dictionary and VehicleDrive.at_dropoff(arr as Dictionary, now)):
+			n += 1
+	return n
+
+
 ## {pid: "packed|stowed_in|x|z"} for every kit.
 func _kit_states(main: Node, kits: Array) -> Dictionary:
 	var out := {}
@@ -164,14 +175,16 @@ func run(main: Node, _harness: Node) -> Dictionary:
 	_errs("the opening")
 	# ---- 2. the convoy comes in ---------------------------------------------
 	main.set("time_scale", 0.02)
+	# Here = parked in its spot, or (a city: F-041 P8) standing at the kerb
+	# to drop off, which it leaves for its street slot once unloaded.
 	var parked := false
 	for i in 1200:
 		await _wait(tree, 0.25)
-		if int(_vehicle_states(main, vehicles).get(VehicleDrive.STATE_PARKED, 0)) == 3:
+		if _here_count(main, vehicles) == 3:
 			parked = true
 			break
-	_ok(parked, "all three vehicles park (%s)" % str(_vehicle_states(main, vehicles)))
-	_ok(_now(main) <= deploy_h + 0.05, "they park before the DEPLOY")
+	_ok(parked, "all three vehicles are here, parked or dropping off (%s)" % str(_vehicle_states(main, vehicles)))
+	_ok(_now(main) <= deploy_h + 0.05, "they are here before the DEPLOY")
 
 	_errs("the drive in")
 	# ---- 3. the build -------------------------------------------------------

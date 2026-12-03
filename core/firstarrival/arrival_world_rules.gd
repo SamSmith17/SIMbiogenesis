@@ -108,3 +108,139 @@ static func rules_lock(state: Dictionary) -> bool:
 	if str(state.get("state", "")) in ["declined", "offered", ""]:
 		return false
 	return bool(effective_test_prefs(str(state.get("rules", "real")))["real"])
+
+
+# --- Open ground in a city (F-041 P8) -----------------------------------------
+
+## A site with this many buildings within URBAN_R_M of its centre is urban:
+## the convoy parks on the street and the crew carries the load in.
+const URBAN_BUILDINGS := 40
+const URBAN_R_M := 150.0
+## How far from the marker the opening looks for open ground, and in what steps.
+const OPEN_SEARCH_M := 600.0
+const OPEN_STEP_M := 10.0
+## Kept clear round the camp's layout.
+const OPEN_PAD_M := 3.0
+## The StarShade's half span when deployed (the structure spot is its middle).
+const STRUCTURE_HALF_M := 14.0
+
+
+## Whether a site is urban, from the building footprints' first points.
+static func is_urban(centre: Vector2, footprints: Array) -> bool:
+	var n := 0
+	for f in footprints:
+		var poly: PackedVector2Array = f
+		if poly.size() > 0 and poly[0].distance_to(centre) <= URBAN_R_M:
+			n += 1
+			if n >= URBAN_BUILDINGS:
+				return true
+	return false
+
+
+## The camp's layout as a box round the site centre (local metres): its
+## spaces, the structure, the power, the shiftpods and the vehicles' spots.
+## The gate and the player stand outside it on purpose.
+static func layout_rect(tmpl: Dictionary) -> Rect2:
+	var w: Dictionary = tmpl.get("world", {})
+	var r := Rect2()
+	var first := true
+	var pts: Array = []
+	for sp in tmpl.get("spaces", []):
+		var at: Array = (sp as Dictionary).get("at", [0, 0])
+		var size: Array = (sp as Dictionary).get("size", [2, 2])
+		pts.append(Rect2(float(at[0]) - float(size[0]) * 0.5, float(at[1]) - float(size[1]) * 0.5,
+			float(size[0]), float(size[1])))
+	var st: Array = (w.get("structure", {}) as Dictionary).get("at", [0, 0])
+	pts.append(Rect2(float(st[0]) - STRUCTURE_HALF_M, float(st[1]) - STRUCTURE_HALF_M,
+		STRUCTURE_HALF_M * 2.0, STRUCTURE_HALF_M * 2.0))
+	var pw: Dictionary = w.get("power", {})
+	for k in ["controller_at", "bank_at"]:
+		if pw.has(k):
+			var p: Array = pw[k]
+			pts.append(Rect2(float(p[0]) - 2.0, float(p[1]) - 2.0, 4.0, 6.0))
+	for v in w.get("vehicles", []):
+		var p2: Array = (v as Dictionary).get("at", [0, 0])
+		pts.append(Rect2(float(p2[0]) - 2.0, float(p2[1]) - 6.0, 4.0, 12.0))
+	for q in pts:
+		if first:
+			r = q
+			first = false
+		else:
+			r = r.merge(q)
+	return r.grow(OPEN_PAD_M)
+
+
+## The nearest point to `centre` (on rings OPEN_STEP_M apart, out to
+## OPEN_SEARCH_M) where the layout box clears every footprint (buildings,
+## road corridors as polygons). `centre` itself when it is clear; INF when
+## nothing is.
+static func open_centre(centre: Vector2, rect: Rect2, footprints: Array,
+		max_r: float = OPEN_SEARCH_M, step: float = OPEN_STEP_M) -> Vector2:
+	# A grid of the footprints' boxes, 50 m cells, only within reach.
+	var cell := 50.0
+	var reach := max_r + rect.size.length()
+	var grid := {}
+	var boxes: Array = []
+	for f in footprints:
+		var poly: PackedVector2Array = f
+		if poly.size() < 3:
+			continue
+		var lo := poly[0]
+		var hi := poly[0]
+		for p in poly:
+			lo = lo.min(p)
+			hi = hi.max(p)
+		if hi.x < centre.x - reach or lo.x > centre.x + reach or hi.y < centre.y - reach or lo.y > centre.y + reach:
+			continue
+		var bi := boxes.size()
+		boxes.append([lo, hi, poly])
+		var glo := lo.max(centre - Vector2(reach, reach))
+		var ghi := hi.min(centre + Vector2(reach, reach))
+		for cx in range(floori(glo.x / cell), floori(ghi.x / cell) + 1):
+			for cy in range(floori(glo.y / cell), floori(ghi.y / cell) + 1):
+				var k := Vector2i(cx, cy)
+				if not grid.has(k):
+					grid[k] = PackedInt32Array()
+				var arr: PackedInt32Array = grid[k]
+				arr.append(bi)
+				grid[k] = arr
+	var r := 0.0
+	while r <= max_r + 1e-6:
+		var n := 1 if r < 1e-6 else maxi(int(ceil(TAU * r / step)), 6)
+		for i in n:
+			var a := TAU * float(i) / float(n)
+			var c := centre + Vector2(sin(a), -cos(a)) * r
+			if _rect_clear(Rect2(c + rect.position, rect.size), grid, boxes, cell):
+				return c
+		r += step
+	return Vector2.INF
+
+
+static func _rect_clear(box: Rect2, grid: Dictionary, boxes: Array, cell: float) -> bool:
+	var corners := PackedVector2Array([box.position, Vector2(box.end.x, box.position.y), box.end,
+		Vector2(box.position.x, box.end.y)])
+	var seen := {}
+	for cx in range(floori(box.position.x / cell), floori(box.end.x / cell) + 1):
+		for cy in range(floori(box.position.y / cell), floori(box.end.y / cell) + 1):
+			var k := Vector2i(cx, cy)
+			if not grid.has(k):
+				continue
+			for bi in grid[k] as PackedInt32Array:
+				if seen.has(bi):
+					continue
+				seen[bi] = true
+				var b: Array = boxes[bi]
+				var lo: Vector2 = b[0]
+				var hi: Vector2 = b[1]
+				if hi.x < box.position.x or lo.x > box.end.x or hi.y < box.position.y or lo.y > box.end.y:
+					continue
+				if not Geometry2D.intersect_polygons(corners, b[2] as PackedVector2Array).is_empty():
+					return false
+	return true
+
+
+## A road edge's corridor as a polygon (its half width each side).
+static func corridor(a: Vector2, b: Vector2, half_w: float) -> PackedVector2Array:
+	var d := (b - a).normalized()
+	var n := Vector2(-d.y, d.x) * half_w
+	return PackedVector2Array([a + n, b + n, b - n, a - n])

@@ -18175,6 +18175,178 @@ ordinary prop records, so the clock runs, scrubs and saves it.
       click on Go back, which launches a checkpoint.
     - The spacing probe still reads `< 0.3 m: 0`.
 
+## Routed drives: vehicles on real roads (core/roads/, 2026-12-02, F-041 P7)
+
+Living vehicles drive in and out along the OSM streets, keep to their lane
+and stop for people in the road. Plan: `plans/FIRST_ARRIVAL_PLAN.md` P7 and
+section 6. All pure but the loader glue and the recorder.
+- **`RoadRules`**: class speeds (urban, km/h), ranks, penalties; `allowed`
+  (car mode leaves out footway / path / pedestrian / steps / cycleway…,
+  tunnels, access or motor_vehicle no / private); `destination_only` (×3
+  cost); `oneway` (yes, -1, roundabout, motorway); `parse_maxspeed` ("50",
+  "30 mph", "DE:zone20", "DE:urban", "walk"; "none" = NAN); a mapped limit
+  lowers the class speed, never raises it; `lanes_per_direction`;
+  `drives_left(lat, lon)` (a small box table); `parking_tags` kept for P8.
+- **`RoadGraph`**: nodes keyed by position rounded to 1 cm, so ways that
+  share an OSM node share a graph node and a bridge or tunnel with no shared
+  vertex is NOT joined. Edges carry length, direction, speed, cost
+  multiplier, half width, lanes, rank, way. Liang–Barsky clip to the drive
+  region (half = min(OSM half, `ROAD_REGION_MAX_M` 1200), centred on the
+  site); cut ends are `boundary` nodes. `with_festival(roads)` returns a
+  copy with festival roads joined, a free end snapped to an edge within
+  `SNAP_M` 25 m (split + connector). 50 m grids for `nearest_edge` /
+  `nearest_node`; `edges_touching(footprints)` for props on the road;
+  `to_dict` / `from_dict`; `payload_signature`.
+- **`RoadRouter`**: A* on travel time (cost = length / speed × penalty;
+  heuristic distance / vmax), a packed binary heap; `driving_metres`
+  (Dijkstra, either way); `pick_start` / `pick_end` = a node `MIN_M` 300 to
+  `MAX_M` 600 m of DRIVING away (the user's answer: no map-edge entry), out
+  of the camera first, then the biggest road, then a hash of the site.
+- **`RoadLanes`**: `lane_offset` = the outermost lane in the vehicle's
+  direction; `offset_path` (miter joins, limit 2.5×); `fillet` rounds each
+  corner with the largest radius that keeps the arc's middle off the kerb
+  inside the turn (+ `KERB_MARGIN_M` 1 m of pavement) and fits half of each
+  straight: a turn across the other lanes is wider than one toward the kerb.
+  Speed through it sqrt(`CORNER_LAT_MS2` · r). Sampled every 2 m.
+- **`RoadRoutes`** builds the record: `arrival(g, park, yaw, start_h, opts)`
+  = start → the road node nearest the way in (outside a placed gate, else the
+  approach point) → gate → approach → spot; `departure` the reverse to a
+  node a few blocks away. Record keys: `route`, `route_v` (m/s per point),
+  `road` [first, last] route index on the roads (a tight corner's speed can
+  be as low as the off-road tail's, so never tell them apart by speed),
+  `via: "roads"`. {} when no road is within `ACCESS_M` 300 m: the caller
+  keeps the old gate route. Straight runs at one speed are thinned (a record
+  is tens of points); the road ends, the gate and the approach are kept.
+- **`VehicleDrive.plan`**: a record with `route_v` is played straight between
+  its points with those caps (no Catmull-Rom, no CRUISE cap); `yields` add a
+  sample at each stop with v 0 and hold it `to_h − from_h`. The plan key
+  gains `route_v` / `yields` only when present, so an old record plans as
+  before. `hour_at_s(arr, s)`. `park_h` / `gone_h` include the holds.
+- **Yields** (`DriveYields` pure, `DriveYieldRecorder` under the loader):
+  `yields: [[s_stop, from_h, to_h]]` + `yield_horizon_h` on the leg. The
+  recorder looks twice a second or every sim second (a fast clock drives
+  tens of metres between real-time looks), only while the clock runs
+  FORWARD past the horizon and never over a jump of more than `JUMP_H` 10
+  sim-s (a scrub or skip is not lived), at each DRIVING vehicle: a corridor
+  (half width + 0.5 m; stopping distance + standoff + 6 m + half its length
+  + two looks' worth of driving) against both tiers' agent dots, the player
+  and the other vehicles on the road (`test_obstacles` for checks). A block
+  adds a stop with the FRONT `STANDOFF_M` short (never sooner than it can
+  brake to), at the hour the plan reaches it, held at least `MIN_HOLD_S` 2 s
+  + the time between looks (or the vehicle rolls off before the next look
+  and the hold lands on a second stop); while still blocked the hold grows
+  (`holding`: from_h ≤ now ≤ to_h + 1 s); no stop within
+  `END_CLEAR_M` 20 m of either end (people in the creep step aside), none
+  past `MAX_HOLD_H` 60 s. Written in memory through `set_drive_leg`; the
+  prop file is saved (1 s debounce) only when a stop changes. Rescheduling
+  replaces the leg and its stops.
+- **Loader**: `road_graph(wait)` (built on a WorkerThreadPool task after the
+  OSM overlays, `RoadGraphCache` at
+  `user://terrain_cache/road_graph/rg_v<RoadGraph.VERSION>_<lat>_<lon>_<osmhalf>_<region>_<cx>_<cz>.json` (v2: ways keep `restriction` with their parking tags)
+  keyed by the payload signature; the OSM cache is untouched, v6),
+  `_road_opts` (gate, side, salt, camera, props on roads blocked), and
+  `schedule_vehicle_arrivals` / `_departures` try `RoadRoutes` first (one
+  start / end for the whole convoy; a vehicle the shared one fails for picks
+  its own) and fall back to `VehicleDrive.make` / `make_out`. PerfSpan
+  `road_route`, `drive_yields`. The drive runtime samples the ground on a
+  cached 1 m grid. Measured on Berlin: 6704 nodes, 6875 edges, built in
+  ~650 ms on a worker; A* 0.6 ms; scheduling one van 17 ms.
+- **Plans are a cached base plus holds**: `VehicleDrive._base_plan` (path, speeds, time table, the stop samples) is cached on the route and the stops' POSITIONS (`BASE_CACHE_MAX` 128); `plan()` lays the holds on it (`_hold`, O(n)) and caches that (`PLAN_CACHE_MAX` 256); both LRU. A hold that grows every look used to make a fresh 0.5 ms plan each time and the 64-entry FIFO thrashed with 40 vehicles (60x: 12.97 → 1.41 ms `vehicle_drive`). The recorder looks every 0.5 s real or `LOOK_SIM_S` 3 sim-s, and a held stop is extended 1.5 looks ahead. `tools/bench/vehicle_site_bench.gd` on Walton: `vehicle_drive` ~1.4 ms, `drive_yields` ~1 ms at 60x.
+- Gates: `core/roads/roads_selftest.gd` (76) and
+  `tools\harness.ps1 -World berlin -RunScript res://tools/checks/routed_drive_check.gd -Label routed_drive_berlin -Timeout 1800`
+  (appears 300–600 m away, every 2 m on a drivable road, on the right, no
+  building crossed, stops for a crowd with its front short of it, scrub back
+  and forth exact, a replay records nothing, a departure along the roads);
+  `vehicle_arrival_check` adds the routed case on Walton (Walton's tracks
+  make a 224-node graph, so its drives are routed now). ⚠ That check now
+  puts aside the world's own ARRIVE / LEAVE events and gates first: the
+  director fills in a drive for any vehicle missing one, and a LEAVE in the
+  past gave the check's van a departure before its arrival (it read as
+  away the whole time).
+- Not done: props placed after the drive was scheduled (they re-route only
+  on the next schedule; the recorder ignores props), multiplayer guests
+  replaying recorded stops (records sync as prop ops).
+
+**Street parking + hand unload (F-041 P8, 2026-12-02).**
+- **Which vehicles park on the street** (`TerrainLoader._street_plan`, inside
+  `schedule_vehicle_arrivals`):
+  - all of them on an URBAN site (`ArrivalWorldRules.is_urban`:
+    `URBAN_BUILDINGS` 40 within `URBAN_R_M` 150 m of the site centre);
+  - elsewhere, those whose spot `StreetParking.site_reachable` says no
+    (no road within `MAX_TAIL_M` 120 m of its approach, or the straight
+    drive in, or the spot itself, crosses a building or prop);
+  - never a vehicle towing a trailer.
+
+  Walton, Mount Vernon and Bombay Beach are open: unchanged.
+- **Slots** (`StreetParking`, pure, `core/roads/street_parking.gd`):
+  - `side_rule` reads both tag schemes (`parking:{both,left,right}` with
+    `:orientation` / `:restriction` / `:access`, and the old
+    `parking:lane:*` + `parking:condition:*`). Bans: no / separate /
+    no_parking / no_stopping / loading_only, a way's `restriction`, and
+    `:access=no` (taxi lanes).
+  - Untagged residential / service / unclassified / living_street ways
+    may be parked at the kerb (kind "kerb").
+  - `runs` = one kerb line per edge side, offset by kind, facing the side's
+    traffic (`RoadRules.drives_left`), `END_CLEAR_M` 8 off a junction.
+  - `allocate` packs the convoy in order, each vehicle on the free slot
+    with the shortest walk to the site (`MAX_WALK_M` 400). It never puts
+    two on one patch or one on a footprint, and a perpendicular or
+    diagonal row takes only cars up to `SHORT_M` 5.6 m.
+  - Walk = Dijkstra on a FOOT graph of every way near the site
+    (`_walk_metres_fn`, cached on the site + road count); straight × 1.4
+    off the paths.
+- **The drop-off** (the user's answer 7):
+  - `StreetParking.dropoff_points` = the lane on the site's side of the
+    drivable edge nearest the site, the vehicles a length apart.
+  - The record joins two road legs (`RoadRoutes.arrival` to the kerb,
+    `RoadRoutes.onward` on to the slot; `RoadRoutes.with_dropoff`).
+    `dropoff: [s, hold_h]` is a stop in `VehicleDrive.stops_of`, and the
+    record's x/z/yaw are the SLOT (`_move_vehicle_to`, the on-site spot
+    kept as `site_spot`).
+  - No drop-off when the slot is within `DROPOFF_SKIP_M` 60 m walk of the
+    site or `DROPOFF_NEAR_M` 40 m of the drop point: it parks there and is
+    unloaded in its slot.
+  - `VehicleDrive.dropoff_window` / `at_dropoff` / `here_h` (the drop-off's
+    start, else park_h). Camp presence (bridge `_update_away`), the
+    unload's rewind and the opening's DEPLOY hour read `here_h`.
+  - `VehicleCargo.host_ready` is true at a drop-off.
+    `VehicleCargo.posed(rec, h)` is the host copied to where it stands (its
+    door for the unload).
+  - `_seat_dropoff_cargo` (logistics tick) keeps a street vehicle's stowed
+    crate records where it stands (so the crew walks to the kerb) and its
+    door open.
+  - `DriveYieldRecorder` extends the hold while a crate is still stowed
+    (`TerrainLoader.dropoff_busy`), up to `DROPOFF_MAX_H` 2 h, recorded
+    forward like a yield.
+- **Hand unload**: the DEPLOY's carry-home rows take the crates from the
+  street door; `SiteDeployPlanner.carry_hours` prices a row by
+  `NpcHaulModel` walking speeds, loaded there and empty back (× 1.3 for the
+  streets), × the carriers the crate needs, 0.1–1.5 h.
+- **Open ground in a city**: `FirstArrival.city_ground` moves the marker
+  (`SoiService.set_center_xz`) to the nearest point where the template's
+  layout box (`ArrivalWorldRules.layout_rect`) clears every building and
+  road corridor (`open_centre`: rings 10 m apart, 600 m out). A city
+  opening places no gate. Berlin's marker stood in a building; it moves
+  50 m, and all three vehicles park at the nearest kerb (untagged service
+  ways) and are unloaded there.
+- Probe: `tools/diag/street_parking_probe.gd` (the car ways near the site
+  with their parking tags, foot ways, buildings).
+- Gates: `roads_selftest` 120; `street_parking_check` (Berlin, 23: open
+  ground, every vehicle on the street, no slot on a building, none
+  overlapping, within 400 m, the truck's crates at the kerb with its door
+  open, carried by hand, the StarShade built, scrub back restows);
+  `first_arrival_check` on Berlin (50/0; "here" = parked or dropping off).
+  ```
+  tools\harness.ps1 -World berlin -RunScript res://tools/checks/street_parking_check.gd -Label street_parking -Timeout 3600
+  ```
+- Not done:
+  - On Berlin's layout the nearest kerb allows parking, so no vehicle
+    stops-then-drives-on there; that path is pinned by the selftest only.
+  - A bucket brigade for many crates (each crate is its own carry row).
+  - The optional road-extras fetch (`amenity=parking`, barriers).
+  - A vehicle's beds stay in it at the street slot (a longer walk at night).
+
+
 ## NPC life pass — bodies, sitting, toilets, bathroom, people, rota, schedule, meals, time use (2026-11-13, Phases 0-9)
 
 Plan: `~/.claude/plans/now-that-we-have-gleaming-river.md` (10 phases: bodies,

@@ -42,9 +42,16 @@ const DEFAULT_SPACING_H := 4.0 / 60.0
 ## close to it.
 const ROAD_SNAP_M := 120.0
 
-## Cached plans, oldest dropped past PLAN_CACHE_MAX.
-const PLAN_CACHE_MAX := 64
+## Cached plans, least recently used dropped past PLAN_CACHE_MAX. A plan is
+## a BASE (the path, speeds and time table with each recorded stop's sample,
+## keyed on where the stops are) plus the holds laid on it (cheap): a hold that
+## grows every look re-uses the base.
+const PLAN_CACHE_MAX := 256
+const BASE_CACHE_MAX := 128
 static var _plans: Dictionary = {}
+static var _bases: Dictionary = {}
+## Base plans worked out (checks and benches read it).
+static var base_misses := 0
 
 
 ## Forward (the rider's -Z) for a yaw in radians, as world XZ.
@@ -203,11 +210,55 @@ static func make(gate: Vector2, park_xz: Vector2, park_yaw_deg: float, start_h: 
 static func plan(arrival: Dictionary) -> Dictionary:
 	var out_bound := bool(arrival.get("out", false))
 	# A hash, not a JSON string: this is asked twice a frame per driving vehicle.
-	var key := [arrival.get("route", []), arrival.get("park", []), out_bound].hash()
+	var kk := [arrival.get("route", []), arrival.get("park", []), out_bound]
+	# Routed drives (P7) carry speed caps and recorded stops: only then are
+	# they in the key, so an older record's plan (and its cache slot) is the
+	# same as before.
+	if arrival.has("route_v"):
+		kk.append(arrival["route_v"])
+	if arrival.has("yields"):
+		kk.append(arrival["yields"])
+	if arrival.has("dropoff"):
+		kk.append(arrival["dropoff"])
+	var key := kk.hash()
 	if _plans.has(key):
-		return _plans[key]
+		var hit: Dictionary = _plans[key]
+		_plans.erase(key)
+		_plans[key] = hit
+		return hit
+	var yl := stops_of(arrival)
+	var bk := [arrival.get("route", []), arrival.get("park", []), out_bound,
+		arrival.get("route_v", [])]
+	for y in yl:
+		bk.append(float((y as Array)[0]))
+	var bkey := bk.hash()
+	var base: Dictionary
+	if _bases.has(bkey):
+		base = _bases[bkey]
+		_bases.erase(bkey)
+	else:
+		base = _base_plan(arrival, yl)
+		base_misses += 1
+		if _bases.size() >= BASE_CACHE_MAX:
+			_bases.erase(_bases.keys()[0])
+	_bases[bkey] = base
+	var out := base
+	var stop_at: PackedInt32Array = base.get("stops", PackedInt32Array())
+	if not stop_at.is_empty():
+		var held := _hold(base["pts"], base["yaws"], base["t"], base["v"], base["s"], stop_at, yl)
+		var ht: PackedFloat64Array = held["t"]
+		out = {"pts": held["pts"], "yaws": held["yaws"], "t": ht, "v": held["v"], "s": held["s"],
+			"dur_s": ht[ht.size() - 1], "length": base["length"]}
 	if _plans.size() >= PLAN_CACHE_MAX:
 		_plans.erase(_plans.keys()[0])
+	_plans[key] = out
+	return out
+
+
+## The plan before holds: {pts, yaws, t, v, s, dur_s, length, stops (the
+## stop samples' indices)}.
+static func _base_plan(arrival: Dictionary, yl: Array) -> Dictionary:
+	var out_bound := bool(arrival.get("out", false))
 	var ctrl: Array = []
 	for p in arrival.get("route", []):
 		if p is Array and (p as Array).size() >= 2:
@@ -215,9 +266,24 @@ static func plan(arrival: Dictionary) -> Dictionary:
 	var out := {"pts": PackedVector2Array(), "yaws": PackedFloat32Array(),
 		"t": PackedFloat64Array(), "v": PackedFloat32Array(), "dur_s": 0.0, "length": 0.0}
 	if ctrl.size() < 2:
-		_plans[key] = out
 		return out
-	var pts := _densify(ctrl)
+	var routed := arrival.get("route_v") is Array and (arrival["route_v"] as Array).size() == ctrl.size()
+	var pts := PackedVector2Array()
+	var vin := PackedFloat32Array()
+	if routed:
+		# Already the drive line (RoadLanes): straight between its points.
+		var rv: Array = arrival["route_v"]
+		for i in ctrl.size() - 1:
+			var p1: Vector2 = ctrl[i]
+			var p2: Vector2 = ctrl[i + 1]
+			var steps := maxi(int(ceil(p1.distance_to(p2) / SAMPLE_M)), 1)
+			for k in steps:
+				pts.append(p1.lerp(p2, float(k) / float(steps)))
+				vin.append(minf(float(rv[i]), float(rv[i + 1])) if k > 0 else float(rv[i]))
+		pts.append(ctrl[ctrl.size() - 1])
+		vin.append(float(rv[rv.size() - 1]))
+	else:
+		pts = _densify(ctrl)
 	var n := pts.size()
 	var park: Array = arrival.get("park", [])
 	var park_yaw := deg_to_rad(float(park[2])) if park.size() >= 3 else 0.0
@@ -227,11 +293,21 @@ static func plan(arrival: Dictionary) -> Dictionary:
 	for i in range(1, n):
 		s[i] = s[i - 1] + pts[i - 1].distance_to(pts[i])
 	var total := s[n - 1]
-	# Speed cap per sample: cruise, bends, and the creep into the spot.
+	# Recorded stops: a sample at each (s_stop), where the speed is 0.
+	var stop_at := PackedInt32Array()
+	if not yl.is_empty():
+		var r2 := _with_stops(pts, s, vin, yl, total)
+		pts = r2["pts"]
+		s = r2["s"]
+		vin = r2["v"]
+		stop_at = r2["stops"]
+		n = pts.size()
+	# Speed cap per sample: cruise (the road's own speed on a routed drive),
+	# bends, and the creep into the spot.
 	var v := PackedFloat32Array()
 	v.resize(n)
 	for i in n:
-		var cap := CRUISE_MS
+		var cap := float(vin[i]) if routed and i < vin.size() else CRUISE_MS
 		if i > 0 and i < n - 1:
 			var r := _circumradius(pts[i - 1], pts[i], pts[i + 1])
 			cap = minf(cap, sqrt(CORNER_LAT_MS2 * r))
@@ -242,6 +318,8 @@ static func plan(arrival: Dictionary) -> Dictionary:
 		v[i] = maxf(cap, 0.5)
 	v[0] = 0.0
 	v[n - 1] = 0.0
+	for k in stop_at:
+		v[k] = 0.0
 	# Forward pass (accelerate), backward pass (brake).
 	for i in range(1, n):
 		var ds := s[i] - s[i - 1]
@@ -265,9 +343,132 @@ static func plan(arrival: Dictionary) -> Dictionary:
 		yaws[0] = park_yaw
 	else:
 		yaws[n - 1] = park_yaw
-	out = {"pts": pts, "yaws": yaws, "t": t, "v": v, "s": s, "dur_s": t[n - 1], "length": total}
-	_plans[key] = out
-	return out
+	return {"pts": pts, "yaws": yaws, "t": t, "v": v, "s": s, "dur_s": t[n - 1],
+		"length": total, "stops": stop_at}
+
+
+## The samples with one added at each recorded stop: {pts, s, v (the input
+## caps), stops (their indices)}. A stop inside the first or last half metre
+## is left out.
+static func _with_stops(pts: PackedVector2Array, s: PackedFloat64Array, vin: PackedFloat32Array,
+		yl: Array, total: float) -> Dictionary:
+	var op := PackedVector2Array()
+	var os := PackedFloat64Array()
+	var ov := PackedFloat32Array()
+	var stops := PackedInt32Array()
+	var k := 0
+	var n := pts.size()
+	for i in n:
+		op.append(pts[i])
+		os.append(s[i])
+		ov.append(vin[i] if i < vin.size() else CRUISE_MS)
+		while k < yl.size() and i < n - 1:
+			var sy := float((yl[k] as Array)[0])
+			if sy < 0.5 or sy > total - 0.5:
+				k += 1
+				continue
+			if sy >= s[i + 1]:
+				break
+			if sy - s[i] < 0.05:
+				if stops.is_empty() or stops[stops.size() - 1] != op.size() - 1:
+					stops.append(op.size() - 1)
+			else:
+				var f := (sy - s[i]) / maxf(s[i + 1] - s[i], 1e-9)
+				op.append(pts[i].lerp(pts[i + 1], f))
+				os.append(sy)
+				ov.append(ov[ov.size() - 1])
+				stops.append(op.size() - 1)
+			k += 1
+	return {"pts": op, "s": os, "v": ov, "stops": stops}
+
+
+## The time table with each stop held: the stop's sample doubled, the second
+## copy the hold's length later, everything after it later by as much.
+static func _hold(pts: PackedVector2Array, yaws: PackedFloat32Array, t: PackedFloat64Array,
+		v: PackedFloat32Array, s: PackedFloat64Array, stops: PackedInt32Array, yl: Array) -> Dictionary:
+	var holds := {}
+	var valid: Array = []
+	for y in yl:
+		var sy := float((y as Array)[0])
+		if sy >= 0.5:
+			valid.append(y)
+	for j in stops.size():
+		if j < valid.size():
+			holds[stops[j]] = maxf(float(valid[j][2]) - float(valid[j][1]), 0.0) * 3600.0
+	var op := PackedVector2Array()
+	var oy := PackedFloat32Array()
+	var ot := PackedFloat64Array()
+	var ov := PackedFloat32Array()
+	var os := PackedFloat64Array()
+	var add := 0.0
+	for i in pts.size():
+		op.append(pts[i])
+		oy.append(yaws[i])
+		ot.append(t[i] + add)
+		ov.append(v[i])
+		os.append(s[i])
+		if holds.has(i) and float(holds[i]) > 0.0:
+			add += float(holds[i])
+			op.append(pts[i])
+			oy.append(yaws[i])
+			ot.append(t[i] + add)
+			ov.append(0.0)
+			os.append(s[i])
+	return {"pts": op, "yaws": oy, "t": ot, "v": ov, "s": os}
+
+
+## Every stop a drive makes: its recorded yields and its drop-off (F-041
+## P8: `dropoff` = [s, hold_h], the kerb where the crew carries the load in
+## before the vehicle drives on to its slot), as [s, from_h, to_h] in route
+## order. Only the hold's LENGTH is read from from_h / to_h.
+static func stops_of(arrival: Dictionary) -> Array:
+	var yl := DriveYields.clean(arrival.get("yields", []))
+	var dv: Variant = arrival.get("dropoff")
+	if dv is Array and (dv as Array).size() >= 2:
+		var hold := maxf(float(dv[1]), 0.0)
+		yl.append([float(dv[0]), 0.0, hold])
+		yl.sort_custom(func(p: Array, q: Array) -> bool: return float(p[0]) < float(q[0]))
+	return yl
+
+
+## The hours a drive stands at its drop-off: [from, to], or empty.
+static func dropoff_window(arrival: Dictionary) -> PackedFloat64Array:
+	var dv: Variant = arrival.get("dropoff")
+	if not (dv is Array) or (dv as Array).size() < 2:
+		return PackedFloat64Array()
+	var a := hour_at_s(arrival, float(dv[0]))
+	if is_nan(a):
+		return PackedFloat64Array()
+	return PackedFloat64Array([a, a + maxf(float(dv[1]), 0.0)])
+
+
+## Whether the vehicle stands at its drop-off at `abs_h`.
+static func at_dropoff(arrival: Dictionary, abs_h: float) -> bool:
+	var w := dropoff_window(arrival)
+	return w.size() == 2 and abs_h >= w[0] and abs_h <= w[1]
+
+
+## The hour the vehicle is HERE: at its drop-off when it has one, else in its
+## spot. Camp presence and the unload's rewind read this.
+static func here_h(arrival: Dictionary) -> float:
+	var w := dropoff_window(arrival)
+	return w[0] if w.size() == 2 else park_h(arrival)
+
+
+## The hour a drive reaches arc length s (with its recorded stops; NAN
+## past its end).
+static func hour_at_s(arrival: Dictionary, s_at: float) -> float:
+	var pl := plan(arrival)
+	var ss: PackedFloat64Array = pl.get("s", PackedFloat64Array())
+	var ts: PackedFloat64Array = pl.get("t", PackedFloat64Array())
+	if ss.is_empty() or s_at > ss[ss.size() - 1]:
+		return NAN
+	var i := 0
+	while i < ss.size() - 1 and ss[i + 1] < s_at:
+		i += 1
+	var j := mini(i + 1, ss.size() - 1)
+	var f := 0.0 if ss[j] - ss[i] < 1e-9 else clampf((s_at - ss[i]) / (ss[j] - ss[i]), 0.0, 1.0)
+	return float(arrival.get("start_h", 0.0)) + lerpf(ts[i], ts[j], f) / 3600.0
 
 
 static func duration_h(arrival: Dictionary) -> float:
