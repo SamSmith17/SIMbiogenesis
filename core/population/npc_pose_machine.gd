@@ -85,6 +85,9 @@ var _sad := false
 ## INPUT — the machine has no back-channel to the sim — and only ever affects
 ## which GAIT plays: carrying is a property of travel, never of a pose.
 var _carrying := false
+## Leaving for the vehicles with a bag (F-041 P10). Like `_carrying`, an INPUT
+## and a property of travel: it only picks the gait.
+var _leaving := false
 ## Which WORK family the current chore is, classified by NpcWorkPose in the
 ## engine and forwarded on the dot. An INPUT, never internal state — the
 ## machine's purity contract means any per-agent or per-job variation has to
@@ -211,6 +214,7 @@ func step(dt: float, inp: Dictionary) -> void:
 	var teleported := bool(inp.get("teleported", false))
 	var dwell := float(inp.get("dwell_left_s", 0.0))
 	_carrying = bool(inp.get("carrying", false))
+	_leaving = bool(inp.get("leaving", false))
 	_work_pose = str(inp.get("work_pose", ""))
 	_seat = str(inp.get("seat", ""))
 	_seat_elev = float(inp.get("elev", 0.0))
@@ -326,6 +330,9 @@ func _walk_clip() -> String:
 	# the load is the read that matters at silhouette distance.
 	if _carrying and _has(NpcRig.CLIP_CARRY):
 		return NpcRig.CLIP_CARRY
+	# Walking out: the bag is the read, whatever the mood.
+	if _leaving and _has(NpcRig.CLIP_WALK_BAG):
+		return NpcRig.CLIP_WALK_BAG
 	if _sad and _has(NpcRig.CLIP_WALK_SAD):
 		return NpcRig.CLIP_WALK_SAD
 	if not _walk_variant.is_empty() and _has(_walk_variant):
@@ -494,7 +501,7 @@ static func _clip_file_for(clip: String) -> String:
 		return NpcRig.CLIP_WORK
 	if clip == NpcRig.CLIP_FIREFLOW:
 		return NpcRig.CLIP_DANCE
-	if clip == NpcRig.CLIP_CARRY:
+	if clip == NpcRig.CLIP_CARRY or clip == NpcRig.CLIP_WALK_BAG:
 		return NpcRig.CLIP_WALK
 	if clip == NpcRig.CLIP_CARRY_IDLE:
 		return NpcRig.CLIP_IDLE
@@ -552,7 +559,7 @@ func _hard_cut(clip: String, blend: float) -> void:
 func _clip_is_walk(clip: String) -> bool:
 	return clip == NpcRig.CLIP_WALK or clip == NpcRig.CLIP_WALK_SAD \
 		or clip == NpcRig.CLIP_WALK_ALT or clip == NpcRig.CLIP_WALK_ALT2 \
-		or clip == NpcRig.CLIP_CARRY
+		or clip == NpcRig.CLIP_CARRY or clip == NpcRig.CLIP_WALK_BAG
 
 
 func _go(new_state: int) -> void:

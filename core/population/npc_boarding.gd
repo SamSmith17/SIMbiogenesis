@@ -26,6 +26,19 @@ const STAGGER_S := 2.0
 ## A door further than this from where someone stands is not theirs.
 const REACH_M := 600.0
 
+# The look of boarding (P10). Display only: nothing here moves depart_h or
+# board_h, so what both tiers simulate is untouched.
+## The last sim seconds of a walk are the step up into the doorway.
+const STEP_IN_S := 1.8
+## How far inside the wall the step ends.
+const STEP_IN_M := 0.35
+## A vehicle's door opens this long before someone boards it ...
+const DOOR_LEAD_S := 6.0
+## ... and stays open this long after.
+const DOOR_LAG_S := 1.5
+## What a leaver carries (FabToolCatalog).
+const BAG_TOOL := "bag"
+
 
 ## The passenger door of one living-vehicle record: {vehicle, door: Vector2,
 ## seats}, {} when it has none.
@@ -50,7 +63,14 @@ static func door_for_record(rec: Dictionary) -> Dictionary:
 	var local := Vector3(float(pick["plane"]) + WALK_OUT_M, 0.0, mid) if str(pick["where"]) == "side" \
 		else Vector3(mid, 0.0, float(pick["plane"]) + WALK_OUT_M)
 	var p := VehicleCargo.local_to_world_xz(rec, local)
-	return {"vehicle": str(rec.get("id", "")), "door": p, "seats": seats}
+	# For the look (P10): the leaf to open, the sill to step up to, and a spot
+	# just inside the doorway.
+	var inside_l := Vector3(mid, 0.0, float(pick["plane"]) - STEP_IN_M)
+	if str(pick["where"]) == "side":
+		inside_l = Vector3(float(pick["plane"]) - STEP_IN_M, 0.0, mid)
+	return {"vehicle": str(rec.get("id", "")), "door": p, "seats": seats,
+		"gap": int(pick.get("door", -1)), "sill": float(pick.get("sill", 0.0)),
+		"inside": VehicleCargo.local_to_world_xz(rec, inside_l)}
 
 
 ## Seat each leaver: [{id, pos: Vector2}] over doors [{vehicle, door, seats}],
@@ -111,6 +131,63 @@ static func state_at(rec: Dictionary, t: float) -> Dictionary:
 		return {"state": "waiting", "pos": from, "yaw": yaw}
 	var u := clampf((t - d0) / maxf(d1 - d0, 1e-9), 0.0, 1.0)
 	return {"state": "walking", "pos": from.lerp(door, u), "yaw": yaw}
+
+
+## What is drawn of one leaver at `t` (P10): state_at plus the step into the
+## doorway. `door_info` = door_for_record's {inside: Vector2, sill} ({} = no
+## step: the plain walk). Over the last STEP_IN_S before board_h the figure
+## goes from where the walk had it to `inside`, rising to the sill.
+## -> {state, pos, yaw, elev, step (0..1)}. Continuous where the step starts.
+static func view_at(rec: Dictionary, t: float, door_info: Dictionary = {}) -> Dictionary:
+	var st := state_at(rec, t)
+	st["elev"] = 0.0
+	st["step"] = 0.0
+	if str(st["state"]) != "walking" or not door_info.has("inside"):
+		return st
+	var d0 := float(rec.get("depart_h", 0.0))
+	var d1 := float(rec.get("board_h", d0))
+	var t0 := maxf(d0, d1 - STEP_IN_S / 3600.0)
+	if t < t0 or d1 - t0 <= 1e-9:
+		return st
+	var k := clampf((t - t0) / (d1 - t0), 0.0, 1.0)
+	var at0: Vector2 = state_at(rec, t0)["pos"]
+	var inside: Vector2 = door_info["inside"]
+	var dir := inside - as_v2(rec.get("door", []))
+	st["pos"] = at0.lerp(inside, k)
+	st["elev"] = float(door_info.get("sill", 0.0)) * smoothstep(0.0, 0.7, k)
+	st["step"] = k
+	if dir.length() > 0.01:
+		st["yaw"] = lerp_angle(float(st["yaw"]), atan2(-dir.x, -dir.y), smoothstep(0.0, 0.5, k))
+	return st
+
+
+## Whether `vehicle`'s passenger door stands open at `t` (P10): someone is
+## about to board it (within DOOR_LEAD_S) or has just boarded (DOOR_LAG_S).
+## A pure function of the records and the clock, so it scrubs.
+static func door_open_at(records: Array, vehicle: String, t: float) -> bool:
+	for r in records:
+		var rec := r as Dictionary
+		if str(rec.get("vehicle", "")) != vehicle:
+			continue
+		var b := float(rec.get("board_h", -INF))
+		if t >= b - DOOR_LEAD_S / 3600.0 and t < b + DOOR_LAG_S / 3600.0:
+			return true
+	return false
+
+
+## The first hour `vehicle`'s door opens and the last hour it shuts:
+## [open_h, shut_h], [] when nobody boards it.
+static func door_window(records: Array, vehicle: String) -> Array:
+	var a := INF
+	var b := -INF
+	for r in records:
+		var rec := r as Dictionary
+		if str(rec.get("vehicle", "")) != vehicle:
+			continue
+		var bh := float(rec.get("board_h", -INF))
+		a = minf(a, bh - DOOR_LEAD_S / 3600.0)
+		b = maxf(b, bh + DOOR_LAG_S / 3600.0)
+	return [a, b] if b > -INF else []
 
 
 ## Build the records for people who just left: `leavers` [{id, name, why, pos}],

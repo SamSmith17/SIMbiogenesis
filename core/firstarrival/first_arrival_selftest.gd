@@ -9,7 +9,7 @@ extends SceneTree
 ## function while PASS still prints). Run --import first.
 ##   godot --headless --path . --script core/firstarrival/first_arrival_selftest.gd
 
-const EXPECTED_CHECKS := 160
+const EXPECTED_CHECKS := 172
 
 var _failures := 0
 var _checks := 0
@@ -27,6 +27,7 @@ func _init() -> void:
 	_test_rules_lock()
 	_test_packed_gate()
 	_test_convoy()
+	_test_convoy_out()
 	_test_world_block()
 	_test_scenario_and_defs()
 	PopTestPrefs.reset_defaults()
@@ -502,6 +503,79 @@ func _test_arrival_camera() -> void:
 		absf(float(kept.get("spacing_h", 0.0)) - FirstArrival.CONVOY_HEADWAY_H) < 1e-9)
 	_check("the convoy sets off closer together than the default",
 		FirstArrival.CONVOY_HEADWAY_H < VehicleDrive.DEFAULT_SPACING_H and FirstArrival.CONVOY_HEADWAY_H > 0.0)
+
+
+## The convoy leaving (P10): board, pull out, chase, watch, in that order and
+## without a jump; the order vehicles pull out in.
+func _test_convoy_out() -> void:
+	var AC := ArrivalCamera
+	var focus := Vector3(0.0, 2.0, 0.0)
+	var hold := Vector3(40.0, 5.0, -100.0)
+	var wt := Vector3(60.0, 3.0, -160.0)
+	var base := {"focus": focus, "board_yaw": 0.0, "side": -1.0, "settle_s": 4.0, "heading": 0.3,
+		"watch_m": 100.0, "hold_eye": hold, "watch_target": wt}
+	var at := func(s_m: float) -> Dictionary:
+		var c := base.duplicate()
+		c["started"] = true
+		c["s_m"] = s_m
+		# The lead on a straight road heading -Z from the focus.
+		c["pos"] = Vector3(0.0, 2.0, -s_m)
+		c["heading"] = 0.0
+		return AC.frame_out(c)
+	var board := AC.frame_out(base)
+	_check("before the lead moves the camera holds the board view", str(board["phase"]) == AC.PHASE_BOARD
+		and (board["target"] as Vector3).distance_to(focus + Vector3.UP * AC.SETTLE_AIM_UP_M) < 1e-4)
+	var same := AC.settle_rig(focus, 0.0, -1.0, AC.drift_rad(4.0))
+	_check("the board view is the settle rig, drifted", (board["eye"] as Vector3).distance_to(same["eye"]) < 1e-4)
+	var order: Array = []
+	var prev_eye: Vector3 = board["eye"]
+	var worst := 0.0
+	var s := 0.0
+	while s <= 130.0:
+		var fr: Dictionary = at.call(s)
+		if order.is_empty() or str(order[order.size() - 1]) != str(fr["phase"]):
+			order.append(str(fr["phase"]))
+		# The eye moves no further than the lead does (plus the arc and the swing).
+		worst = maxf(worst, (fr["eye"] as Vector3).distance_to(prev_eye))
+		prev_eye = fr["eye"]
+		s += 0.5
+	_check("the phases come in order: pull out, chase, watch",
+		order == [AC.PHASE_PULLOUT, AC.PHASE_CHASE, AC.PHASE_WATCH], str(order))
+	_check("the pull-out starts on the board view", (at.call(0.0)["eye"] as Vector3).distance_to(board["eye"]) < 1e-4
+		and absf(float(at.call(0.0)["fov"]) - AC.SETTLE_FOV) < 1e-4)
+	var c30 := AC.chase_rig(Vector3(0.0, 2.0, -AC.PULL_M), 0.0, -1.0)
+	_check("and ends on the chase", (at.call(AC.PULL_M)["eye"] as Vector3).distance_to(c30["eye"]) < 1e-4
+		and str(at.call(AC.PULL_M)["phase"]) == AC.PHASE_CHASE)
+	_check("the eye never jumps on the way out (worst %.2f m per half metre driven)" % worst, worst < 2.5)
+	_check("the watch stops at the hold and looks at its target",
+		(at.call(100.0)["eye"] as Vector3).distance_to(hold) < 1e-4
+		and (at.call(100.0)["target"] as Vector3).distance_to(wt) < 1e-4
+		and (at.call(INF)["eye"] as Vector3).distance_to(hold) < 1e-4)
+	_check("a short route is chased all the way, a long one watched from part way",
+		is_inf(AC.watch_m_for(80.0)) and AC.watch_m_for(400.0) == AC.WATCH_M
+		and AC.watch_m_for(140.0) >= AC.PULL_M + AC.WATCH_BLEND_M and AC.watch_m_for(140.0) < AC.WATCH_M)
+	_check("the watch lasts while vehicles are leaving, then a moment more",
+		not AC.watch_over(10.0, -1.0) and AC.watch_over(10.0, AC.WATCH_HOLD_S) and AC.watch_over(AC.WATCH_MAX_S, -1.0))
+	# The order they pull out in.
+	var gate := Vector2(0.0, 300.0)
+	var d1 := VehicleDrive.make_out(gate, Vector2(0.0, 0.0), 0.0, 200.0 + FirstArrival.CONVOY_HEADWAY_H)
+	var d2 := VehicleDrive.make_out(gate, Vector2(8.0, 0.0), 0.0, 200.0)
+	var recs: Array = [
+		{"id": "bus", "x": 0.0, "z": 0.0, "yaw": 0.0, "departure": d1},
+		{"id": "truck", "x": 8.0, "z": 0.0, "yaw": 0.0, "departure": d2},
+		{"id": "van", "x": 16.0, "z": 0.0, "yaw": 0.0},
+		{"id": "other", "x": 50.0, "z": 0.0, "yaw": 0.0, "departure": d2}]
+	var out := AC.convoy_out_of(recs, ["bus", "truck", "van"])
+	_check("the leaving convoy is the boarded vehicles, first to pull out first, the unscheduled last",
+		out.size() == 3 and str(out[0]["id"]) == "truck" and str(out[1]["id"]) == "bus" and str(out[2]["id"]) == "van",
+		str(out.map(func(c): return c["id"])))
+	_check("the board view starts before the last one boards", AC.BOARD_LEAD_S > NpcBoarding.DOOR_LEAD_S)
+	var open_sky := func(_a: Vector3, _b: Vector3) -> bool: return true
+	var bp := AC.choose_settle(focus, 0.0, -1.0, open_sky, AC.BOARD_BACKS_M, AC.BOARD_UPS_M)
+	var be: Vector3 = AC.settle_rig(focus, 0.0, -1.0, 0.0, bp)["eye"]
+	var se: Vector3 = AC.settle_rig(focus, 0.0, -1.0)["eye"]
+	_check("the board view stands lower and closer than the arrival settle (%.1f m up against %.1f m)" % [be.y - focus.y, se.y - focus.y],
+		be.y < se.y and be.distance_to(focus) < se.distance_to(focus))
 
 
 # --- the world block and the scenario ----------------------------------------------------

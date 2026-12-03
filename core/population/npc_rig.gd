@@ -82,6 +82,10 @@ const CLIP_CARRY := "carry"
 ## through their hands. Logical only, same contract as CLIP_CARRY: the rig
 ## plays plain idle under the chest box, the simple figure poses the hold.
 const CLIP_CARRY_IDLE := "carry_idle"
+## Walking out with a bag in one hand (F-041 P10: leavers on their way to the
+## vehicles). Logical only: the rigged body plays its plain walk, the stick
+## figure holds one arm down with the bag (FabToolCatalog "bag").
+const CLIP_WALK_BAG := "walk_bag"
 
 ## Posture transitions, all one-shots.
 ##

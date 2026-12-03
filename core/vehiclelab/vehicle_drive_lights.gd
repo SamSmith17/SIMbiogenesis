@@ -69,7 +69,10 @@ static func ensure(model: Node3D, design: Dictionary) -> Node3D:
 		spot.distance_fade_length = 60.0
 		spot.set_meta("base_energy", HEAD_ENERGY)
 		root.add_child(spot)
-		root.add_child(_glare(p + Vector3(0.0, 0.0, -0.04), false))
+		# The card faces the camera, so it reaches half its size round its
+		# middle: set that far out, the bumper and the lamp housing no longer
+		# cut a notch out of it.
+		root.add_child(_glare(p + Vector3(0.0, 0.0, -(0.04 + GLARE_M * 0.5)), false))
 	var tl: Array = pts["tail"]
 	var mid: Vector3 = ((tl[0] as Vector3) + (tl[1] as Vector3)) * 0.5
 	var omni := OmniLight3D.new()
@@ -84,7 +87,7 @@ static func ensure(model: Node3D, design: Dictionary) -> Node3D:
 	omni.set_meta("base_energy", TAIL_ENERGY)
 	root.add_child(omni)
 	for p in tl:
-		root.add_child(_glare((p as Vector3) + Vector3(0.0, 0.0, 0.04), true))
+		root.add_child(_glare((p as Vector3) + Vector3(0.0, 0.0, 0.04 + GLARE_M * 0.35), true))
 	model.add_child(root)
 	return root
 

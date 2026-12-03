@@ -588,6 +588,9 @@ func _pose_procedural_inner(clip: String, dt: float) -> void:
 	if clip == NpcRig.CLIP_CARRY_IDLE:
 		_pose_carry_idle(dt)
 		return
+	if clip == NpcRig.CLIP_WALK_BAG:
+		_pose_walk_bag(dt)
+		return
 	# FUCK YES!!!: the peak samba wins over the venue's flavour.
 	if clip == NpcRig.CLIP_PEAK_DANCE:
 		_pose_samba(dt)
@@ -724,6 +727,35 @@ func _pose_walk(amp: float, dt: float) -> void:
 		_ease(_elbow[i], Vector3(-(0.25 + maxf(s * side, 0.0) * 0.35) * amp, 0.0, 0.0), dt, gr)
 	# Trudging drops the head and rounds the shoulders.
 	_ease(_head, Vector3(0.30 * (1.0 - amp), 0.0, 0.0), dt)
+
+
+## Walking out with a bag (F-041 P10): a tired, shorter stride; the right arm
+## (index 0, where the avatar hangs the bag) held down and still under the
+## weight, the trunk tipped a little away from it, the free arm swinging, the
+## head down.
+func _pose_walk_bag(dt: float) -> void:
+	_in_gait = true
+	var amp := 0.8
+	var gr := _gait_rate()
+	var s := sin(_phase)
+	var body_y := HIP_Y + absf(sin(_phase * 2.0)) * 0.018
+	_settle(_torso, Vector3(0.05, 0.0, -0.07), dt)
+	_place_body(body_y, 0.0, dt)
+	var bias := _hip_bias(0.95 * amp)
+	for i in 2:
+		var side := 1.0 if i == 0 else -1.0
+		var swing := s * side * 0.62 * amp
+		_ease(_hip[i], Vector3(swing + bias, 0.0, 0.0), dt, gr)
+		var lift := maxf(-s * side, 0.0)
+		_ease(_knee[i], Vector3(lift * 0.95 * amp, 0.0, 0.0), dt, gr)
+		if i == 0:
+			# The bag arm: straight down, a small pendulum with the step.
+			_ease(_shoulder[i], Vector3(-swing * 0.12, 0.0, 0.0), dt, gr)
+			_ease(_elbow[i], Vector3(-0.05, 0.0, 0.0), dt, gr)
+		else:
+			_ease(_shoulder[i], Vector3(-swing * 0.8, 0.0, 0.0), dt, gr)
+			_ease(_elbow[i], Vector3(-(0.25 + maxf(s * side, 0.0) * 0.35) * amp, 0.0, 0.0), dt, gr)
+	_ease(_head, Vector3(0.16, 0.0, 0.0), dt)
 
 
 func _pose_walk_urgent(amp: float, dt: float) -> void:

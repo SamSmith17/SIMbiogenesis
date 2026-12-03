@@ -44,6 +44,8 @@ const TOOLS := {
 	"shovel": {"label": "Shovel", "ops": ["dig"]},
 	"sickle": {"label": "Sickle", "ops": ["harvest"]},
 	"seedlings": {"label": "Seedlings", "ops": ["plant"]},
+	# Leaving (F-041 P10): what someone carries to the vehicles.
+	"bag": {"label": "Duffel bag", "ops": ["carry_bag"]},
 }
 
 const STEEL := Color(0.72, 0.74, 0.77)
@@ -180,6 +182,14 @@ static func sockets(id: String) -> Dictionary:
 				"tip": Transform3D(Basis(), Vector3.ZERO),
 				"spin_node": "", "spin_axis": Vector3(0, 1, 0),
 			}
+		"bag":
+			# Hung from its handles: the hand over the top, the bag's long way
+			# fore and aft, the arm straight up from it.
+			return {
+				"grip": Transform3D(hand_basis(Vector3(0, 0, 1), Vector3(0, 1, 0)), Vector3(0, 0.36, 0)),
+				"tip": Transform3D(Basis(), Vector3.ZERO),
+				"spin_node": "", "spin_axis": Vector3(0, 1, 0),
+			}
 		"sponge":
 			return {
 				"grip": Transform3D(hand_basis(Vector3(1, 0, 0), Vector3(0, 1, -0.3)), Vector3(0, 0.04, 0)),
@@ -224,6 +234,14 @@ static func build(id: String, allow_override: bool = true) -> Node3D:
 			_box(root, Vector3(0.1, 0.012, 0.07), Vector3(0, 0.002, 0), Color(0.2, 0.55, 0.3))
 		"crate":
 			_build_crate(root)
+		"bag":
+			var canvas := Color(0.3, 0.33, 0.24)
+			_box(root, Vector3(0.22, 0.22, 0.5), Vector3(0, 0.11, 0), canvas)
+			_box(root, Vector3(0.225, 0.03, 0.44), Vector3(0, 0.215, 0), DARK)   # the zip
+			for z in [-0.11, 0.11]:
+				# A strap loop each side of the zip, meeting at the grip.
+				_box(root, Vector3(0.02, 0.15, 0.02), Vector3(0, 0.29, z * 0.55), DARK)
+			_box(root, Vector3(0.03, 0.025, 0.14), Vector3(0, 0.36, 0), DARK)
 		"hoe":
 			_cyl(root, 0.016, 1.25, Vector3(0, 0.66, 0), Vector3.UP, WOOD)
 			_box(root, Vector3(0.16, 0.11, 0.008), Vector3(0, 0.03, 0.05), STEEL)

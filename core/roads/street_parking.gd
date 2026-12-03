@@ -209,6 +209,10 @@ static func allocate(run_list: Array, needs: Array, walk_fn: Callable, footprint
 	var use_b := {}
 	var runs_sorted := run_list.duplicate()
 	runs_sorted.sort_custom(func(p: Dictionary, q: Dictionary) -> bool: return str(p["id"]) < str(q["id"]))
+	# Every slot handed out stands in the way of the next: two runs can share
+	# one kerb (a festival road laid over an OSM road, ways mapped twice), and
+	# the cursors only keep vehicles apart within one run.
+	var taken := footprints.duplicate()
 	for nd in needs:
 		var need: Dictionary = nd
 		var ln := float(need.get("len", 6.0))
@@ -242,7 +246,7 @@ static func allocate(run_list: Array, needs: Array, walk_fn: Callable, footprint
 							face = (face + dirv).normalized()
 						pos += face * (ln * 0.5 - wd * 0.5)
 					var fp := rect(pos, face, ln, wd)
-					if blocked(fp, footprints):
+					if blocked(fp, taken):
 						cur += 1.0
 						tries += 1
 						continue
@@ -260,6 +264,7 @@ static func allocate(run_list: Array, needs: Array, walk_fn: Callable, footprint
 			use_a[rid2] = used
 		else:
 			use_b[rid2] = used
+		taken.append(rect(best["pos"], best["face"], ln + GAP_M, wd + GAP_M * 0.5))
 		var p: Vector2 = best["pos"]
 		out[str(need["id"])] = {"pos": [snappedf(p.x, 0.01), snappedf(p.y, 0.01)],
 			"yaw_deg": snappedf(rad_to_deg(VehicleDrive.yaw_for(best["face"] as Vector2)), 0.01),

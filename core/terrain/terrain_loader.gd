@@ -15609,12 +15609,28 @@ func _street_plan(g: RoadGraph, list: Array, ropts: Dictionary) -> Dictionary:
 		var d := VehicleDesign.solve(VehicleBuilder.spec_for_record(rec))
 		var ln := float(d.get("length_m", 6.0))
 		var wd := float(d.get("width_m", 2.4))
-		var park := Vector2(float(rec.get("x", 0.0)), float(rec.get("z", 0.0)))
-		if not urban and StreetParking.site_reachable(g, park, float(rec.get("yaw", 0.0)), fps, ln, wd):
+		# Judged from its own spot on site, not from a street slot an earlier
+		# plan moved it to: planning again gives the same answer.
+		var spot: Array = rec.get("site_spot", [rec.get("x", 0.0), rec.get("z", 0.0), rec.get("yaw", 0.0)])
+		var park := Vector2(float(spot[0]), float(spot[1]))
+		if not urban and StreetParking.site_reachable(g, park, float(spot[2]), fps, ln, wd):
 			continue
 		needs.append({"id": str(rec.get("id", "")), "len": ln, "w": wd})
 	if needs.is_empty():
 		return out
+	# Every other living vehicle stands where its record says (a slot an
+	# earlier plan handed out, or its spot): no slot goes on top of one.
+	var planned := {}
+	for nd0 in needs:
+		planned[str((nd0 as Dictionary)["id"])] = true
+	for o in _placed_prop_layer.props:
+		var orec: Dictionary = o
+		if planned.has(str(orec.get("id", ""))) or not VehicleBuilder.handles(str(orec.get("model_id", ""))):
+			continue
+		var od := VehicleDesign.solve(VehicleBuilder.spec_for_record(orec))
+		fps.append(StreetParking.rect(Vector2(float(orec.get("x", 0.0)), float(orec.get("z", 0.0))),
+			VehicleDrive.forward(deg_to_rad(float(orec.get("yaw", 0.0)))),
+			float(od.get("length_m", 6.0)) + StreetParking.GAP_M, float(od.get("width_m", 2.4)) + 0.5))
 	var walk := _walk_metres_fn(site)
 	var runs := StreetParking.runs(g, site, StreetParking.MAX_WALK_M + 50.0,
 		{"left": bool(ropts.get("left", false)), "veh_w": 2.6})

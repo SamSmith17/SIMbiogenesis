@@ -158,6 +158,10 @@ func setup(bridge, main: Node) -> void:
 func _process(delta: float) -> void:
 	if _bridge == null or _main == null or not is_instance_valid(_main):
 		return
+	_board_door_accum += delta
+	if _board_door_accum >= BOARD_DOOR_POLL_S:
+		_board_door_accum = 0.0
+		_sync_boarding_doors()
 	# The avatar loop is the per-frame cost that scales with the roster (one
 	# NpcAvatar subtree per person today); the bench reads this section to prove
 	# a crowd renderer actually flattened it.
@@ -170,6 +174,63 @@ func _process(delta: float) -> void:
 	PerfMonitor.begin("npc_host")
 	_process_avatars(delta)
 	PerfMonitor.end("npc_host")
+
+
+## Boarding doors (F-041 P10). A vehicle's passenger door stands open while
+## someone is about to board it and shuts after the last one is in
+## (NpcPopulationBridge.boarding_doors: a pure function of the leaver records
+## and the clock, so a scrub back opens it again). Only doors this opened are
+## shut here: a door the player opened stays the player's.
+const BOARD_DOOR_POLL_S := 0.2
+var _board_door_accum := 0.0
+## vehicle prop id -> the door index this host holds open.
+var _board_doors_open: Dictionary = {}
+
+
+func _sync_boarding_doors() -> void:
+	if not _bridge.has_method("boarding_doors") or not _main.has_method("get_absolute_hours"):
+		return
+	var want: Dictionary = _bridge.boarding_doors(float(_main.call("get_absolute_hours")))
+	if want.is_empty() and _board_doors_open.is_empty():
+		return
+	for vid: String in want:
+		var w: Dictionary = want[vid]
+		var open := bool(w.get("open", false))
+		if open == _board_doors_open.has(vid):
+			continue
+		var walk := _walk_in_of(vid)
+		if walk == null:
+			_board_doors_open.erase(vid)
+			continue
+		var gap := int(w.get("gap", -1))
+		if open:
+			# Already open (the player's, or a crew's cargo door): not ours.
+			if not bool(walk.call("is_open", gap)):
+				walk.call("set_open", gap, true)
+				if bool(walk.call("is_open", gap)):
+					_board_doors_open[vid] = gap
+		else:
+			walk.call("set_open", int(_board_doors_open[vid]), false)
+			if not bool(walk.call("is_open", int(_board_doors_open[vid]))):
+				_board_doors_open.erase(vid)
+	# A vehicle whose records are gone (the crew was called back).
+	for vid2: String in _board_doors_open.keys():
+		if want.has(vid2):
+			continue
+		var walk2 := _walk_in_of(vid2)
+		if walk2 != null:
+			walk2.call("set_open", int(_board_doors_open[vid2]), false)
+		_board_doors_open.erase(vid2)
+
+
+## The vehicle prop ids whose passenger door this host holds open (checks).
+func boarding_doors_open() -> Array:
+	return _board_doors_open.keys()
+
+
+func _walk_in_of(vid: String) -> Node:
+	var prop := PlacedPropRuntime.find_by_prop_id(_main, vid)
+	return prop.get_node_or_null("VehicleWalkIn") if prop != null else null
 
 
 func _process_avatars(delta: float) -> void:
@@ -1230,6 +1291,8 @@ func _pose_avatar(av: NpcAvatar, aid: String, dot: Dictionary, delta: float) -> 
 		"carry_heavy": int(_carry_group_of.get(aid, 0)) >= 2 and not on_fork,
 		"work_pose": str(dot.get("work_pose", "")),
 		"work_tool": str(dot.get("work_tool", "")),
+		# Walking out to the vehicles (NpcBoarding): the bag walk.
+		"leaving": bool(dot.get("leaving", false)),
 	})
 
 
@@ -1392,7 +1455,7 @@ static func _crowd_pose_for(dot: Dictionary) -> int:
 
 static func _crowd_pose_base(dot: Dictionary) -> int:
 	if int(dot.get("state", -1)) == NpcAgent.State.TRAVELING:
-		return CrowdCohort.POSE_WALK
+		return CrowdCohort.walk_pose(bool(dot.get("leaving", false)))
 	var act := str(dot.get("activity", ""))
 	if act == "sleep":
 		return CrowdCohort.POSE_LIE

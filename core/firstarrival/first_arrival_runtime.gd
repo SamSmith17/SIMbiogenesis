@@ -31,6 +31,7 @@ var _loader: Node = null
 var _cam: Camera3D = null
 var _claimed := false
 var _dismissed := false
+var _last_tick_h := -INF
 var _shot: ArrivalCamera = null
 var _film_claimed := false
 var _film_base := 0.0
@@ -181,6 +182,8 @@ func _process(delta: float) -> void:
 	if _claimed and (Input.is_action_just_pressed("ui_cancel")
 			or Input.get_vector("move_left", "move_right", "move_forward", "move_back").length() > 0.1):
 		_dismissed = true
+		if _shot != null and _shot.is_out():
+			_exodus_shot_done = true
 		_release()
 	if _claimed:
 		_camera_frame(delta)
@@ -205,8 +208,15 @@ func _tick() -> void:
 	if _main == null or _loader == null or not _loader.has_method("placed_prop_records"):
 		return
 	var now := float(_main.call("get_absolute_hours"))
+	# A scrub back replays the drive: the shot the player let go of may be
+	# followed again (at speed the road can be empty for less than a poll).
+	if now < _last_tick_h - 1e-4 and not _claimed:
+		_dismissed = false
+	_last_tick_h = now
 	var records: Array = _loader.call("placed_prop_records")
 	_sync_arrival_doors(records, now)
+	if _begin_exodus_shot(records, now):
+		return
 	var lead := FirstArrival.lead_driving(records, now)
 	if lead.is_empty():
 		# Nobody on the road. A shot in its settle or outro ends by itself.
@@ -216,6 +226,14 @@ func _tick() -> void:
 		return
 	if _claimed or _dismissed or float(_main.get("time_scale")) <= 0.0 \
 			or str(_state.get("state", "")) != FirstArrival.STATE_RUNNING:
+		return
+	# The crew's own convoy leaving is the exodus shot's (see below), never the
+	# plain chase: _phase refreshes once a second, and at speed the convoy can
+	# set off while it still reads "warning".
+	# During a collapse no plain chase at all: a LEAVE takes every vehicle on
+	# site, and another camp's pulling out first would hold the camera while
+	# the crew's convoy leaves unwatched.
+	if _phase in ["leaving", "gone"] or _crew_left() or exodus_vehicles().has(str(lead["id"])):
 		return
 	if not _main.has_method("push_camera_claim"):
 		return
@@ -233,6 +251,95 @@ func _tick() -> void:
 		_shot = null
 
 
+## The exodus shot (P10): when the crew gives up, the camera watches them
+## board and the convoy go (ArrivalCamera.begin_out). It starts
+## ArrivalCamera.BOARD_LEAD_S before the last person boards, once per
+## collapse; Esc or movement ends it for good. Other departures (a LEAVE the
+## player scheduled, a pack-up) keep the plain chase.
+var _exodus_shot_done := false
+
+
+## The vehicles the crew boarded (from the bridge's walk records), in order.
+func exodus_vehicles() -> Array:
+	var hab := str(_state.get("hab", ""))
+	var sgv := ServiceLocator.graph()
+	var bridge: Object = sgv.call("npc_population_bridge") if sgv != null and sgv.has_method("npc_population_bridge") else null
+	if hab.is_empty() or bridge == null or not bridge.has_method("leavers"):
+		return []
+	var out: Array = []
+	for r in bridge.call("leavers", hab):
+		var vid := str((r as Dictionary).get("vehicle", ""))
+		if not vid.is_empty() and not out.has(vid):
+			out.append(vid)
+	return out
+
+
+## The crew's camp is empty and its people are boarding or aboard, read from
+## the bridge now (the outcome phase lags it by up to a second).
+func _crew_left() -> bool:
+	var hab := str(_state.get("hab", ""))
+	var sgv := ServiceLocator.graph()
+	var bridge: Object = sgv.call("npc_population_bridge") if sgv != null and sgv.has_method("npc_population_bridge") else null
+	if hab.is_empty() or bridge == null or not bridge.has_method("camp_deserted") or not bridge.has_method("leavers"):
+		return false
+	return bool(bridge.call("camp_deserted", hab)) and not (bridge.call("leavers", hab) as Array).is_empty()
+
+
+## Start the exodus shot when it is due. True = it started (or is running).
+func _begin_exodus_shot(records: Array, now: float) -> bool:
+	if _phase == "ok":
+		_exodus_shot_done = false
+	if _phase != "leaving" and not _crew_left():
+		return false
+	if _claimed:
+		return _shot != null and _shot.is_out()
+	if _exodus_shot_done or float(_main.get("time_scale")) <= 0.0 or not _main.has_method("push_camera_claim"):
+		return false
+	var sgv := ServiceLocator.graph()
+	var bridge: Object = sgv.call("npc_population_bridge") if sgv != null and sgv.has_method("npc_population_bridge") else null
+	if bridge == null or not bridge.has_method("exodus_h"):
+		return false
+	var last := float(bridge.call("exodus_h", str(_state.get("hab", ""))))
+	if last == -INF or now < last - ArrivalCamera.BOARD_LEAD_S / 3600.0:
+		return false
+	var ids := exodus_vehicles()
+	# Only while one of them still stands here or is on the road.
+	var here := false
+	for r in records:
+		var rec: Dictionary = r
+		if ids.has(str(rec.get("id", ""))) \
+				and str(VehicleDrive.pose_of(rec, now).get("state", "")) != VehicleDrive.STATE_AWAY:
+			here = true
+			break
+	if ids.is_empty() or not here:
+		return false
+	var left := RoadRules.drives_left(float(_main.get("latitude")), float(_main.get("longitude")))
+	_shot = ArrivalCamera.new()
+	_shot.begin_out(_main, records, now, ids, 1.0 if left else -1.0)
+	if not _shot.step(_main, _cam, 0.0, now):
+		_shot = null
+		_exodus_shot_done = true
+		return false
+	_claimed = bool(_main.call("push_camera_claim", FirstArrival.CLAIM, {"camera_id": _cam.get_instance_id()}))
+	if _claimed:
+		_exodus_shot_done = true
+		_exodus_phases = []
+		_hold_film_speed()
+	else:
+		_shot = null
+	return _claimed
+
+
+## The phases the last exodus shot went through, in order (for checks).
+func exodus_phases() -> Array:
+	if _shot != null and _shot.is_out():
+		_exodus_phases = _shot.phases_seen.duplicate()
+	return _exodus_phases
+
+
+var _exodus_phases: Array = []
+
+
 ## The door opening (P9). In the settle, each convoy vehicle that is here with
 ## crates still aboard opens its cargo door (CargoDoors: the loader's own way,
 ## which keeps it open through the unload and shuts it after). A door opened
@@ -243,6 +350,8 @@ func _sync_arrival_doors(records: Array, now: float) -> void:
 			continue
 		CargoDoors.set_open(PlacedPropRuntime.find_by_prop_id(_main, vid), {}, false)
 		_doors_opened.erase(vid)
+	if _shot != null and _shot.is_out():
+		return
 	if not _claimed or _shot == null \
 			or not (_shot.phase in [ArrivalCamera.PHASE_SETTLE, ArrivalCamera.PHASE_OUTRO]):
 		return
@@ -275,7 +384,13 @@ func _camera_frame(delta: float) -> void:
 	if _film_claimed and not is_equal_approx(_base_time_scale(), _film_base):
 		_drop_film_speed()
 	if _shot.step(_main, _cam, delta, float(_main.call("get_absolute_hours"))):
+		if _shot.is_out():
+			_exodus_phases = _shot.phases_seen.duplicate()
 		return
+	if _shot.is_out():
+		_exodus_phases = _shot.phases_seen.duplicate()
+		if not _exodus_phases.has(ArrivalCamera.PHASE_DONE):
+			_exodus_phases.append(ArrivalCamera.PHASE_DONE)
 	_dismissed = true
 	_release()
 
@@ -573,6 +688,9 @@ func _write_collapse_leave(hab: String) -> void:
 		return
 	var at := e + NpcPopulationBridge.EXODUS_AFTER_H
 	sd.call("add_event", SiteDeploySchedule.ACTION_LEAVE, at, "collapse")
+	# They leave as a convoy (P10), not four minutes apart.
+	if sd.has_method("set_drive_spacing"):
+		sd.call("set_drive_spacing", SiteDeploySchedule.ACTION_LEAVE, FirstArrival.CONVOY_HEADWAY_H)
 	oc["leave_h"] = at
 	_state["outcome"] = oc
 	FirstArrival.set_state_field("outcome", oc)

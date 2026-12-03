@@ -191,6 +191,16 @@ func run(main: Node, _harness: Node) -> Dictionary:
 			break
 	_ok(parked, "all three vehicles are here, parked or dropping off (%s)" % str(_vehicle_states(main, vehicles)))
 	_ok(_now(main) <= deploy_h + 0.05, "they are here before the DEPLOY")
+	# Where they will stand once parked: never two on one patch.
+	var spots: Array = []
+	for vid in vehicles:
+		var vr := PlacedPropService.get_prop_record(main, str(vid))
+		spots.append(Vector2(float(vr.get("x", 0.0)), float(vr.get("z", 0.0))))
+	var closest := INF
+	for i in spots.size():
+		for j in range(i + 1, spots.size()):
+			closest = minf(closest, (spots[i] as Vector2).distance_to(spots[j]))
+	_ok(closest > 2.5, "no two vehicles park on one patch (closest %.1f m apart)" % closest)
 	await _camera_end(main, tree, vehicles)
 
 	_errs("the drive in")

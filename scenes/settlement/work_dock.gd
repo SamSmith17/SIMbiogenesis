@@ -82,7 +82,7 @@ func _build() -> void:
 	_panel.custom_minimum_size = Vector2(WIDTH, 0)
 	# Top-right column of the HUD layout, under the selection card.
 	HudLayout.register(_panel, "work_dock", "top_right", {"order": 30, "priority": 7, "tuckable": false,
-		"size": func() -> Vector2: return Vector2(WIDTH, _panel.get_combined_minimum_size().y)})
+		"size": _hud_size})
 	add_child(_panel)
 
 	var col := VBoxContainer.new()
@@ -500,3 +500,11 @@ func _first_board() -> Variant:
 	if iid.is_empty():
 		return null
 	return _bridge.call("chore_board_for", iid)
+
+
+## The dock's size for the HUD layout: its design width, or what its contents
+## need when they are wider (a slot narrower than the contents hangs off the
+## screen's edge).
+func _hud_size() -> Vector2:
+	var m := _panel.get_combined_minimum_size()
+	return Vector2(maxf(WIDTH, m.x), m.y)

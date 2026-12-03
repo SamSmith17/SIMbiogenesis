@@ -174,6 +174,9 @@ func setup(p_agent_id: String, color: Color, p_name: String = "") -> void:
 	for lc in NpcRig.LOGICAL_CLIPS:
 		if not cat.has(str(lc)):
 			cat[str(lc)] = {"len": 2.0, "loops": true}
+	# The bag walk (leavers) is the plain walk on the rigged body.
+	if not cat.has(NpcRig.CLIP_WALK_BAG):
+		cat[NpcRig.CLIP_WALK_BAG] = {"len": 1.0, "loops": true}
 	_machine.set_catalog(cat)
 	_machine.set_walk_variant(NpcRig.walk_variant_for(p_agent_id))
 	_ensure_visuals()
@@ -664,7 +667,8 @@ func _drive(dt: float, inp: Dictionary) -> void:
 		_simple.on_seat = _on_seat
 	_carry_prop_live = bool(inp.get("carry_prop_live", false))
 	_carry_heavy = bool(inp.get("carry_heavy", false))
-	_update_work_tool(str(inp.get("work_tool", "")) if not _moving else "")
+	# A tool is for work done standing; a leaver's bag is carried on the walk.
+	_update_work_tool(str(inp.get("work_tool", "")) if (not _moving or bool(inp.get("leaving", false))) else "")
 	if _machine == null:
 		_lying = _activity == "sleep"
 		return

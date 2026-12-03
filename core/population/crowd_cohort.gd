@@ -257,6 +257,14 @@ const POSE_GAZE := 17
 const POSE_SWAY := 18
 ## Squatting on the heels (NpcSeatPose.SQUAT). APPENDED, like every code.
 const POSE_SQUAT := 19
+## Walking out with a bag in one hand (F-041 P10: leavers; the host's
+## _crowd_pose_for picks it, nobody on a roster ever has it).
+const POSE_BAG := 20
+
+
+## The crowd code of someone walking (the host's mapping for full-tier dots).
+static func walk_pose(leaving: bool) -> int:
+	return POSE_BAG if leaving else POSE_WALK
 
 
 # ---------------------------------------------------------------------------

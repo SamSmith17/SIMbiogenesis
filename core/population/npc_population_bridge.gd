@@ -866,20 +866,68 @@ func leaver_dots(t: float) -> Array:
 	for iid in _leavers:
 		for r in _leavers[iid]:
 			var rec := r as Dictionary
-			var st := NpcBoarding.state_at(rec, t)
+			# P10: the last steps go up into the doorway (display only).
+			var st := NpcBoarding.view_at(rec, t, _door_look(str(rec.get("vehicle", ""))))
 			if str(st["state"]) == "boarded":
 				continue
 			var id := str(rec.get("id", ""))
 			out.append({"id": id, "name": str(rec.get("name", "")), "pos": st["pos"],
-				"carrying": false, "work_pose": "", "work_tool": "", "carry_prop": "", "fork_id": "",
+				"carrying": false, "work_pose": "", "work_tool": NpcBoarding.BAG_TOOL, "carry_prop": "", "fork_id": "",
 				"color": NpcPopulationEngine.color_for_agent(id), "morale": 0.1,
 				"morale_color": NpcMorale.color(0.1), "morale_label": NpcMorale.label(0.1),
 				"activity": "leave", "state": NpcAgent.State.TRAVELING, "space_type": "",
 				"venue_pose": "", "anim_map": {}, "ends_h": float(rec.get("board_h", t)),
 				"status": I18n.f("Leaving — {why}", {"why": _need_text(str(rec.get("why", "")))}),
-				"trail": [], "possessed": false, "yaw": 0.0, "elev": 0.0, "seat": "",
+				"trail": [], "possessed": false, "yaw": 0.0, "elev": float(st["elev"]), "seat": "",
 				"peak_since": NAN, "peak_buzz": 0.0, "peak_fed": 0.0, "comfort": "",
-				"face_yaw": float(st["yaw"]), "leaving": true, "camp": iid})
+				"face_yaw": float(st["yaw"]), "leaving": true, "camp": iid,
+				"step_in": float(st["step"])})
+	return out
+
+
+## The look of vehicle `vid`'s passenger door (NpcBoarding.door_for_record:
+## gap, sill, inside), cached while the vehicle stands where it stood. {} when
+## the vehicle is gone or has no door.
+func _door_look(vid: String) -> Dictionary:
+	if vid.is_empty() or _tick_main == null or not is_instance_valid(_tick_main):
+		return {}
+	var rec := PlacedPropService.get_prop_record(_tick_main, vid)
+	if rec.is_empty():
+		return {}
+	var key := "%.2f|%.2f|%.1f" % [float(rec.get("x", 0.0)), float(rec.get("z", 0.0)), float(rec.get("yaw", 0.0))]
+	var hit: Dictionary = _door_looks.get(vid, {})
+	if str(hit.get("key", "")) == key:
+		return hit["look"]
+	var look := NpcBoarding.door_for_record(rec)
+	_door_looks[vid] = {"key": key, "look": look}
+	return look
+
+
+var _door_looks: Dictionary = {}
+
+
+## Which passenger doors stand open for boarding at `t` (P10, read by the
+## host): {vehicle id: {gap (the door's index on the vehicle), open: bool}} for
+## every vehicle somebody boards. A pure function of the leaver records and
+## the clock (NpcBoarding.door_open_at), so it scrubs.
+func boarding_doors(t: float) -> Dictionary:
+	# One vehicle can take leavers from several camps (every camp within
+	# ARRIVAL_CAMP_M of it): its door is open while anyone's window is.
+	var out := {}
+	for iid in _leavers:
+		var list: Array = _leavers[iid]
+		for r in list:
+			var vid := str((r as Dictionary).get("vehicle", ""))
+			if vid.is_empty():
+				continue
+			if out.has(vid):
+				if not bool(out[vid]["open"]) and NpcBoarding.door_open_at(list, vid, t):
+					out[vid]["open"] = true
+				continue
+			var look := _door_look(vid)
+			if int(look.get("gap", -1)) < 0:
+				continue
+			out[vid] = {"gap": int(look["gap"]), "open": NpcBoarding.door_open_at(list, vid, t)}
 	return out
 
 

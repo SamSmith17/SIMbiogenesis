@@ -97,6 +97,8 @@ const float POSE_GAZE = 17.0;
 const float POSE_SWAY = 18.0;
 // Squatting on the heels (NpcSeatPose.SQUAT).
 const float POSE_SQUAT = 19.0;
+// Walking out with a bag in one hand (CrowdCohort.POSE_BAG: leavers).
+const float POSE_BAG = 20.0;
 // Peak experience: ramp-in and ignition flash, in SIM hours from the onset
 // (so a spreading peak is drawn as neighbours lighting up one after another).
 const float PEAK_RAMP_H = 0.012;
@@ -261,13 +263,13 @@ void vertex() {
 		// slid across the camp lying down. Anything over a short shuffle
 		// walks there, facing the way it goes. Dancing poses keep moving in
 		// their own pose (a circler, a raver, a fire-flow lane).
-		bool static_pose = !(pose == POSE_WALK || pose == POSE_DANCE || pose == POSE_RAVE
+		bool static_pose = !(pose == POSE_WALK || pose == POSE_BAG || pose == POSE_DANCE || pose == POSE_RAVE
 			|| pose == POSE_SWAY || pose == POSE_PEAK || pose == POSE_DJ || pose == POSE_FIREFLOW);
 		bool moving_far = u < 1.0 && seg_len > 2.0;
 		bool fixed_face = yaw_hint > 500.0 && !(static_pose && moving_far);
 		float yaw = fixed_face ? yaw_hint - 1000.0 + (seed - 0.5) * 0.9
 			: (seg_len > 0.05 ? atan(seg.x, seg.z) : yaw_hint + (seed - 0.5) * 0.9);
-		bool walking = u < 1.0 && (pose == POSE_WALK ? seg_len > 0.05 : (static_pose && moving_far));
+		bool walking = u < 1.0 && ((pose == POSE_WALK || pose == POSE_BAG) ? seg_len > 0.05 : (static_pose && moving_far));
 		// Per-person tempo and throw, so a crowd is not a chorus line.
 		float tempo = 0.8 + seed * 0.45;
 		float throw = 0.75 + fract(seed * 7.31) * 0.5;
@@ -318,6 +320,16 @@ void vertex() {
 			else if (part == 2.0) limb_angle = -swing * 0.7;
 			else if (part == 3.0) limb_angle = swing * 0.7;
 			body_lower = -abs(sin(ph)) * 0.03;
+			if (pose == POSE_BAG) {
+				// A bag in the right hand: that arm hangs still under the
+				// weight, the stride is shorter, the trunk and head tip
+				// forward a little (a tired walk out).
+				if (part == 4.0 || part == 5.0) limb_angle *= 0.8;
+				else if (part == 3.0) limb_angle = swing * 0.08;
+				body_tilt = -0.06;
+				head_nod = 0.16;
+				sway = -0.03;
+			}
 		} else if (pose == POSE_SIT) {
 			// ON a seat (NpcSeatPose: a chair pose is only ever drawn on one):
 			// the figure's origin is the seat surface, the hips just above it,

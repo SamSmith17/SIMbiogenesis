@@ -5,7 +5,7 @@ extends SceneTree
 ## Offline; --import first:
 ##   Godot.exe --headless --path . --script core/roads/roads_selftest.gd
 
-const EXPECTED_CHECKS := 120
+const EXPECTED_CHECKS := 121
 
 var _checks := 0
 var _fails := 0
@@ -516,6 +516,28 @@ func _test_parking_allocate() -> void:
 	var pr := StreetParking.allocate(StreetParking.runs(perp, Vector2.ZERO, 500.0, {"kerb": false}),
 		[{"id": "truck", "len": 8.0, "w": 2.5}, {"id": "car", "len": 4.5, "w": 1.9}], walk)
 	_check("allocate: a perpendicular row takes a car, not a truck", not pr.has("truck") and pr.has("car"))
+	# One kerb in two runs (a festival road laid over the OSM road): the
+	# second run must not hand out the patch the first one gave away.
+	var twice: Array = []
+	for r in runs:
+		twice.append(r)
+		var dup: Dictionary = (r as Dictionary).duplicate()
+		dup["id"] = str(dup["id"]) + "_dup"
+		twice.append(dup)
+	var tw := StreetParking.allocate(twice, needs, walk)
+	var rs2: Array = []
+	for nd in needs:
+		var sl2: Dictionary = tw.get(str((nd as Dictionary)["id"]), {})
+		if not sl2.is_empty():
+			rs2.append(StreetParking.rect(Vector2(float(sl2["pos"][0]), float(sl2["pos"][1])),
+				VehicleDrive.forward(deg_to_rad(float(sl2["yaw_deg"]))), float(nd["len"]), float(nd["w"])))
+	var ov2 := false
+	for i in rs2.size():
+		for j in range(i + 1, rs2.size()):
+			if not Geometry2D.intersect_polygons(rs2[i], rs2[j]).is_empty():
+				ov2 = true
+	_check("allocate: two runs on one kerb never park two vehicles on one patch", rs2.size() == 3 and not ov2,
+		str(tw))
 
 
 func _test_dropoff() -> void:

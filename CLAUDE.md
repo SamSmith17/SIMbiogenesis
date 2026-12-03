@@ -18220,10 +18220,60 @@ ordinary prop records, so the clock runs, scrubs and saves it.
   - Checks read `rt.camera_phase()`, `is_following()`, `film_speed_held()`.
     `first_arrival_check` (run with `-Label arrival_cam`) shoots each phase,
     presses a REAL Esc mid-chase, scrubs back and watches the whole shot.
-  - Not done: the departure (convoy out) is a plain chase; the chase and
+  - Not done: a departure that is not a collapse (a LEAVE the player
+    scheduled, a pack-up) is a plain chase; the chase and
     crane do not test for buildings (they keep over the road); the HUD stays
     up during the shot; a follower closer than the yield look-ahead would need car
     following in DriveYields.
+- **Boarding and the convoy leaving (P10, look only).** Nothing here moves
+  `depart_h` or `board_h`, so the tier pins are untouched.
+  - **The bag walk.** A leaver's dot carries `leaving`, `work_tool`
+    `NpcBoarding.BAG_TOOL` ("bag", a FabToolCatalog duffel) and `step_in`.
+    - Full tier: pose machine input `leaving` picks the logical clip
+      `NpcRig.CLIP_WALK_BAG` (the rigged body plays its plain walk; the stick
+      figure's `_pose_walk_bag` holds arm 0 down). The avatar keeps the tool
+      in hand while moving only for a leaver.
+    - Crowd figures: `CrowdCohort.POSE_BAG` 20 (`walk_pose(leaving)`, the
+      host's mapping), mirrored in `crowd_figure.gdshader`. It counts as a
+      walk pose there.
+    - The rigged Mixamo body shows no bag.
+  - **The step in** (`NpcBoarding.view_at(rec, t, door_info)`): over the last
+    `STEP_IN_S` 1.8 sim-s before `board_h` the figure goes from where the walk
+    had it to a spot `STEP_IN_M` inside the wall, rising to the sill. It is
+    shorter than the door stagger (2 s), so two people never step at once.
+    `door_for_record` also returns `gap` (the leaf's index), `sill` and
+    `inside`; the bridge caches them per vehicle (`_door_look`).
+  - **The door** is a pure function of the records and the clock:
+    `NpcBoarding.door_open_at` (open `DOOR_LEAD_S` 6 s before a boarding, shut
+    `DOOR_LAG_S` 1.5 s after), `door_window`. `NpcPopulationBridge
+    .boarding_doors(t)` lists them; `NpcPopulationHost._sync_boarding_doors`
+    (5 Hz) opens and shuts the VehicleWalkIn leaf. It only shuts doors it
+    opened (`boarding_doors_open()`), so a door the player opened stays open.
+  - **The camera** (`ArrivalCamera.begin_out`, pure `frame_out(ctx)`): BOARD
+    (the settle rig on the boarded vehicles, clear of buildings by
+    `choose_settle`), PULLOUT (down behind the lead over its first `PULL_M`
+    30 m), CHASE, WATCH (it stops `watch_m_for(route)` along the route, at
+    most `WATCH_M` 110 m, and watches the convoy go: the first vehicle still
+    on the road), then the OUTRO. A route under 120 m is chased to its end.
+    The watch ends 1.5 s after the last vehicle is gone, or after 45 s.
+  - The runtime starts it (`_begin_exodus_shot`) once per collapse, in phase
+    "leaving", `BOARD_LEAD_S` 25 sim-s before the last person boards
+    (`bridge.exodus_h`), on the vehicles the crew boarded
+    (`exodus_vehicles()`). Esc or movement ends it for good. Film speed as in
+    P9. `rt.exodus_phases()` for checks.
+  - The collapse LEAVE takes the convoy headway (`set_drive_spacing`,
+    `CONVOY_HEADWAY_H` 24 s), so the vehicles pull out one after another.
+  - ⚠ Above about 60x the clock passes the board window between two ticks of
+    the runtime (0.25 s): the shot then starts on the pull-out or not at all.
+    `collapse_scene_check` slows to 120x two people above the collapse floor.
+  - Gates: `npc_boarding_selftest` (53), `first_arrival_selftest` (171,
+    `_test_convoy_out`), and `collapse_scene_check` with `-Label boarding_look`
+    (shots `boarding_01` … `boarding_08`; it asserts the bag walk, the door's
+    window, the step up, the camera's phases in order and the view handed
+    back) plus `-Capture npc-anim` on Walton.
+  - Not done: a bag on the rigged body; the cab doors; people seen through
+    the windows once aboard; the door stays shut for a leaver when the clock
+    runs faster than the host's 5 Hz poll can open it.
 
 ## Routed drives: vehicles on real roads (core/roads/, 2026-12-02, F-041 P7)
 
