@@ -1536,6 +1536,17 @@ func _make_world_row(index: int) -> PanelContainer:
 	sub.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	sub.tooltip_text = sub.text
 	v.add_child(sub)
+	var n_cp := WorldCheckpoints.list(str(rec.get("id", ""))).size()
+	if n_cp > 0:
+		var cp := Button.new()
+		cp.name = "Checkpoints"
+		cp.text = UiText.count(n_cp, "checkpoint")
+		cp.focus_mode = Control.FOCUS_NONE
+		cp.add_theme_font_size_override("font_size", 11)
+		cp.add_theme_stylebox_override("normal", UITheme.chip_style(Color(0.2, 0.3, 0.45, 0.6)))
+		cp.tooltip_text = "Copies of this world from its first week. Open them to go back to one."
+		cp.pressed.connect(func() -> void: CheckpointsWindow.open(self, str(rec.get("id", ""))))
+		h.add_child(cp)
 	var play := Button.new()
 	play.text = "Play"
 	_style_primary_button(play)

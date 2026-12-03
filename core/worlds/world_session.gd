@@ -55,7 +55,9 @@ static func flush(main: Node) -> void:
 static func build_snapshot(main: Node) -> Dictionary:
 	if main == null or not main.has_method("build_save_snapshot"):
 		return {}
-	var snap: Dictionary = main.call("build_save_snapshot")
+	# No graph: the world's graph file is the truth and record_save drops it
+	# (building it cost ~25 ms a save on Walton for nothing).
+	var snap: Dictionary = main.call("build_save_snapshot", false)
 	var rec := active_record()
 	snap["world_id"] = active_id()
 	var map: Dictionary = rec.get("map", {}) if rec.get("map", {}) is Dictionary else {}
@@ -188,10 +190,18 @@ static func fingerprint_diff(a: Dictionary, b: Dictionary) -> Array:
 ## Save the running world. `full` also vendors referenced library assets
 ## (parses the graph — explicit saves, exit and copies, not the autosave).
 static func save_now(main: Node, full: bool = true, thumb: bool = true) -> bool:
+	if active_id().is_empty() or main == null:
+		return false
+	flush(main)
+	return save_snapshot_now(main, full, thumb)
+
+
+## The second half of save_now (no flush): the snapshot and the record. A
+## checkpoint runs flush() and this on two frames so neither stalls long.
+static func save_snapshot_now(main: Node, full: bool = false, thumb: bool = false) -> bool:
 	var id := active_id()
 	if id.is_empty() or main == null:
 		return false
-	flush(main)
 	var snap := build_snapshot(main)
 	if snap.is_empty():
 		return false

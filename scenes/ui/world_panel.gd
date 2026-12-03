@@ -19,6 +19,7 @@ var _copy_row: HBoxContainer = null
 var _copy_name: LineEdit = null
 var _adopt_btn: Button = null
 var _world_btns: Array[Button] = []
+var _cp_btn: Button = null
 var _accum := 0.0
 var _imagery: TerrainImageryChoice = null
 
@@ -158,6 +159,10 @@ func _build() -> void:
 		"Save this world, then start a fresh, empty world on the same map."))
 	_world_btns.append(_btn(row1, "Share…", _on_share_pressed,
 		"Save this world, then export it (and what it needs) as a zip for a friend."))
+	_cp_btn = _btn(row1, "Checkpoints…", _on_checkpoints_pressed,
+		"Copies of this world taken at the milestones of its first week. Go back to one from here.")
+	_cp_btn.name = "checkpoints_btn"
+	UiIcons.apply(_cp_btn, "clock", _cp_btn.tooltip_text, 15)
 	_copy_row = HBoxContainer.new()
 	_copy_row.add_theme_constant_override("separation", 8)
 	_copy_row.visible = false
@@ -186,6 +191,12 @@ func _build() -> void:
 	_status.add_theme_font_size_override("font_size", UITheme.FONT_SM)
 	_status.add_theme_color_override("font_color", UITheme.C_OK)
 	v.add_child(_status)
+
+
+func _on_checkpoints_pressed() -> void:
+	var id := WorldSession.active_id()
+	hide_panel()
+	CheckpointsWindow.open(self, id)
 
 
 func _on_share_pressed() -> void:
@@ -236,6 +247,9 @@ func _refresh() -> void:
 		if others > 0:
 			bits.append(I18n.f("{others} other world{others_2} on this map", {"others": "%d" % others, "others_2": "" if others == 1 else "s"}))
 		_sub_lbl.text = "  ·  ".join(bits)
+	var n_cp := WorldCheckpoints.list(WorldSession.active_id()).size() if has_world else 0
+	_cp_btn.visible = n_cp > 0
+	_cp_btn.text = I18n.f("Checkpoints ({n})…", {"n": n_cp})
 	_refresh_holds()
 
 

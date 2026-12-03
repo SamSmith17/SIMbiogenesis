@@ -11,7 +11,10 @@ extends Node
 ##  - the record's `done`: once the DEPLOY has finished;
 ##  - the objective card (P4): four goals read from the world once a second
 ##    (ArrivalGoals), their ticks kept in the record as `goals` {id: abs h},
-##    and one nudge when a need runs short. `dismissed` keeps it hidden.
+##    and one nudge when a need runs short. `dismissed` keeps it hidden;
+##  - checkpoints (P5): at each milestone (ArrivalMilestones: the dawns of the
+##    first week, the arrival, power on, a collapse warning) the world is saved
+##    and copied (WorldCheckpoints) a few MB a frame, never all at once.
 
 const POLL_S := 0.25
 const STATE_POLL_S := 2.0
@@ -31,6 +34,15 @@ var _holder: Control = null
 var _card: PanelContainer = null
 var _goals_accum := 99.0
 var _goal_ctx: Dictionary = {}
+var _cp_job: WorldCheckpoints.CopyJob = null
+var _cp_prev_h := NAN
+var _cp_taken: Dictionary = {}
+var _cp_taken_id := ""
+var _cp_queue: Array = []
+var _cp_wait := 0
+## 0 = idle, 1 = flushed (the snapshot goes on the next pacer frame).
+var _cp_phase := 0
+var _cp_next: Dictionary = {}
 
 
 func _ready() -> void:
@@ -89,6 +101,11 @@ func _exit_tree() -> void:
 		_holder.queue_free()
 	if _card != null and is_instance_valid(_card):
 		_card.queue_free()
+	if _cp_job != null:
+		# The copy's worker must not outlive the scene; finish it here.
+		_cp_job.wait()
+		WorldCheckpoints.finish(_cp_job)
+		_cp_job = null
 
 
 func _on_chip_pressed() -> void:
@@ -130,6 +147,7 @@ func _process(delta: float) -> void:
 	if _goals_accum >= GOALS_POLL_S:
 		_goals_accum = 0.0
 		refresh_goals()
+	_step_checkpoint()
 	if _accum < POLL_S:
 		return
 	_accum = 0.0
@@ -220,6 +238,7 @@ func refresh_goals() -> void:
 		var d := ArrivalGoals.is_done(merged, id, now)
 		rows.append({"id": id, "title": ArrivalGoals.title(id), "done": d,
 			"line": ArrivalGoals.progress(id, ctx, d)})
+	_queue_checkpoints(ctx)
 	var nudge := {}
 	if st == FirstArrival.STATE_RUNNING and now >= float(ctx.get("arrive_h", INF)):
 		nudge = ArrivalGoals.nudge_for(ctx.get("channels", {}))
@@ -291,7 +310,84 @@ func gather_goal_context() -> Dictionary:
 				if not hab.is_empty() and str((it as Dictionary).get("id", "")) != hab:
 					continue
 				ctx["people"] = int(ctx["people"]) + int(specs.get("pop_present", specs.get("occupants", 0)))
+				ctx["collapse_risk"] = maxf(float(ctx.get("collapse_risk", 0.0)), float(specs.get("pop_collapse_risk", 0.0)))
 				ctx["people_start"] = int(ctx["people_start"]) + int(specs.get("occupants", 0))
 		if sgv.has_method("compute_closure_metrics"):
 			ctx["channels"] = (sgv.call("compute_closure_metrics") as Dictionary).get("channels", {})
 	return ctx
+
+
+# --- checkpoints (P5) ----------------------------------------------------------------
+
+## A checkpoint is being written (for checks).
+func checkpoint_busy() -> bool:
+	return _cp_job != null or not _cp_queue.is_empty() or _cp_phase != 0
+
+
+## Queue the milestones the clock just crossed (timed ones from the record,
+## event ones from the goals and the crew). Called once a second.
+func _queue_checkpoints(ctx: Dictionary) -> void:
+	var wid := WorldSession.active_id()
+	if wid.is_empty():
+		return
+	if wid != _cp_taken_id:
+		_cp_taken_id = wid
+		_cp_taken = WorldCheckpoints.taken_keys(wid)
+	var now := float(ctx.get("now_h", 0.0))
+	var prev := _cp_prev_h
+	_cp_prev_h = now
+	if is_nan(prev):
+		return
+	var queued := {}
+	for q in _cp_queue:
+		queued[str((q as Dictionary).get("key", ""))] = true
+	var skip := _cp_taken.duplicate()
+	skip.merge(queued)
+	var ms := ArrivalMilestones.milestone_hours(_state)
+	var goals: Dictionary = _state.get("goals", {})
+	if goals.has(ArrivalGoals.POWER):
+		ms.append(ArrivalMilestones.event_milestone("powered", float(goals[ArrivalGoals.POWER])))
+	if float(ctx.get("collapse_risk", 0.0)) >= ArrivalMilestones.COLLAPSE_RISK:
+		ms.append(ArrivalMilestones.event_milestone("collapse", now))
+	for m in WorldCheckpoints.due(ms, prev, now, skip):
+		_cp_queue.append(m)
+
+
+## One frame of checkpoint work: start the next queued one (saving the world
+## takes a FramePacer turn), or copy a few MB of the one being written.
+func _step_checkpoint() -> void:
+	if _cp_job != null:
+		if _cp_job.poll():
+			var entry := WorldCheckpoints.finish(_cp_job)
+			_cp_job = null
+			if not entry.is_empty():
+				_cp_taken[str(entry.get("key", ""))] = true
+				print("first_arrival: checkpoint %s (%s) %d bytes" % [str(entry.get("label", "")),
+					str(entry.get("id", "")), int(entry.get("bytes", 0))])
+				if _main != null and _main.has_method("show_toast"):
+					_main.call("show_toast", "Checkpoint saved: %s" % str(entry.get("label", "")))
+		return
+	if _cp_queue.is_empty() and _cp_phase == 0:
+		return
+	if not FramePacer.claim("checkpoint", _cp_wait):
+		_cp_wait += 1
+		return
+	_cp_wait = 0
+	var wid := WorldSession.active_id()
+	if wid.is_empty():
+		_cp_phase = 0
+		return
+	# The save on two pacer frames (the flush is the heavy half), then the copy.
+	if _cp_phase == 0:
+		_cp_next = _cp_queue.pop_front()
+		WorldSession.flush(_main)
+		_cp_phase = 1
+		return
+	_cp_phase = 0
+	var m := _cp_next
+	if not WorldSession.save_snapshot_now(_main):
+		return
+	_cp_job = WorldCheckpoints.begin_copy(wid, {"key": str(m.get("key", "")), "kind": str(m.get("kind", "")),
+		"label": str(m.get("label", "")), "at_abs_h": float(m.get("at_h", 0.0))})
+	if _cp_job != null:
+		_cp_job.start_async()

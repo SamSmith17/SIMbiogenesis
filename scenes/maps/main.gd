@@ -1588,7 +1588,9 @@ func _notification( what: int ) -> void :
 			WorldSession.save_now( self, true, false )
 
 
-func build_save_snapshot() -> Dictionary :
+## `with_graph` false leaves the graph out (a WORLD save: the world's graph
+## file is the truth, and WorldStore.record_save drops the key anyway).
+func build_save_snapshot( with_graph : bool = true ) -> Dictionary :
 	var main_state : Dictionary = {
 		"year": year,
 		"month": month,
@@ -1639,7 +1641,7 @@ func build_save_snapshot() -> Dictionary :
 		mars_credits_state = mcc.collect_save_state()
 	var system_graph_state : Dictionary = {}
 	var sg_view : Node = ServiceLocator.graph()
-	if sg_view != null and sg_view.has_method( "collect_save_state" ) :
+	if with_graph and sg_view != null and sg_view.has_method( "collect_save_state" ) :
 		system_graph_state = sg_view.collect_save_state()
 	var soi_state : Dictionary = {}
 	var soi_svc := get_node_or_null( "/root/SoiService" )

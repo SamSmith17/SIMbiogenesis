@@ -153,8 +153,10 @@ static func get_world(id: String, root: String = WorldPaths.WORLDS_DIR) -> Dicti
 
 
 ## Every world, most recently played first. Harness scratch worlds
-## ("scratch": true) are hidden unless asked for.
-static func list(root: String = WorldPaths.WORLDS_DIR, include_scratch: bool = false) -> Array[Dictionary]:
+## ("scratch": true) and checkpoints ("checkpoint_of", WorldCheckpoints) are
+## hidden unless asked for.
+static func list(root: String = WorldPaths.WORLDS_DIR, include_scratch: bool = false,
+		include_checkpoints: bool = false) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	var da := DirAccess.open(root)
 	if da == null:
@@ -163,8 +165,11 @@ static func list(root: String = WorldPaths.WORLDS_DIR, include_scratch: bool = f
 		if sub.begins_with("_") or sub.begins_with("."):
 			continue
 		var rec := get_world(sub, root)
-		if not rec.is_empty() and (include_scratch or not bool(rec.get("scratch", false))):
-			out.append(rec)
+		if rec.is_empty() or (not include_scratch and bool(rec.get("scratch", false))):
+			continue
+		if not include_checkpoints and not str(rec.get("checkpoint_of", "")).is_empty():
+			continue
+		out.append(rec)
 	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		var ta := float(a.get("last_played_unix", 0.0))
 		var tb := float(b.get("last_played_unix", 0.0))

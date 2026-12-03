@@ -18040,6 +18040,54 @@ ordinary prop records, so the clock runs, scrubs and saves it.
   - Nudges only while running and after the ARRIVE.
   - Gates: `core/firstarrival/arrival_goals_selftest.gd` (35) and the goals
     leg of `first_arrival_check` (at 720 too).
+- **Checkpoints (P5).** A checkpoint is a whole copy of the world, taken at a
+  milestone of the first week; "Go back" starts a fresh run from it.
+  - `ArrivalMilestones` (pure): `dawn_1`..`dawn_7` at the ARRIVE hour + 24 h
+    each, `arrived` at `last_park`; event milestones `powered` (the power
+    goal first ticks) and `collapse` (crew collapse risk ≥ 0.5).
+  - `WorldCheckpoints` (core/worlds/): the world's `checkpoints.json`
+    {v, entries [{id, key, kind, label, at_abs_h, created_unix, bytes}]};
+    `due(milestones, prev_h, now_h, taken)` is forward only and at most
+    `MAX_LATE_H` 0.5 h late (a jump past a dawn takes none). A checkpoint
+    is a world record with `checkpoint_of` + `checkpoint`, hidden from
+    `WorldStore.list` (`include_checkpoints` shows them) and so from the
+    picker. `prune` keeps `KEEP` 12 and moves the oldest to the world
+    trash, never deletes.
+  - Taking one (FirstArrivalRuntime `_step_checkpoint`, behind a FramePacer
+    claim "checkpoint"): `WorldSession.flush` on one frame,
+    `WorldSession.save_snapshot_now` on the next, then `begin_copy` and
+    `CopyJob.start_async()`, which copies every file on a Thread of its own
+    (not a WorkerThreadPool task); `poll()` each frame, then `finish()`
+    writes the record and the list and prunes; a toast says it was saved.
+    Leaving the scene `wait()`s for the copy and finishes it. `step()`
+    copies on the calling thread (selftest), `take_now` all at once.
+  - ⚠ World snapshots no longer carry the graph (`build_save_snapshot(false)`):
+    the world's graph file is newer, and it cost ~22 ms a save. A save's
+    flush is still ~52–69 ms on Walton (SystemGraphView's graph autosave);
+    that is also every 3-minute autosave's cost, and the one frame over the
+    50 ms budget.
+  - Go back (`go_back(cp_id)`): `go_back_record` duplicates the checkpoint
+    into a new run named like the world (checkpoint keys erased,
+    `went_back_to`), gives it the checkpoints up to that one (the
+    checkpoint records now belong to the run), launches it, then trashes
+    the run it left and its later checkpoints (restorable from the trash).
+    Asset packs leave checkpoints out.
+  - UI: World panel → "Checkpoints (N)…" (`checkpoints_btn`); the world
+    list's "N checkpoints" chip; `CheckpointsWindow.open(host, world_id)`
+    (a ModalFrame, rows `cp_<key>`, two-click `cp_go_<key>`; modal audit
+    entry `checkpoints`).
+  - Measured on Walton (87.5 MB): flush 52–69 ms, snapshot 6 ms, copy 3–8
+    frames at 0 ms of main-thread time, copy frames ≤ 53 ms against the
+    world's own worst of 47–67 ms. ⚠ Measure only after the water network
+    settles: its drainage pass lands seconds after the load and then finds
+    the stream basins on the main thread (one ~1.8 s frame on Walton,
+    world loading's cost).
+  - Gates: `core/worlds/world_store_selftest.gd` (142) and
+    `tools\harness.ps1 -World walton -RunScript res://tools/checks/checkpoints_check.gd -Label checkpoints -Timeout 1200`
+    (20, also at 720: two checkpoints, REAL clicks on the World panel and
+    the window, UiAudit, Go back by two clicks, the run's fingerprint equals
+    the checkpoint's, the run it left in the trash with its files intact).
+    `tools/diag/checkpoint_save_cost_probe.gd` times a save piece by piece.
 
 ## NPC life pass — bodies, sitting, toilets, bathroom, people, rota, schedule, meals, time use (2026-11-13, Phases 0-9)
 

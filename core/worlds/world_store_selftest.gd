@@ -17,7 +17,11 @@ extends SceneTree
 ##      moves a file, adopts the old autosave as the snapshot), duplicate
 ##      legacy → dir byte-for-byte, rename, newest-first list, the default
 ##      name ladder, record_save stripping the graph, trash = move.
-##   5. The cache-token boundary (refetching 8.4321 must not delete 48.4321)
+##   5. Checkpoints (WorldCheckpoints, F-041 P5): due() only forward and only
+##      near the milestone, a byte-identical copy (a file past the chunk size
+##      in several steps), hidden from list(), prune trashes never deletes,
+##      go_back makes a fresh run and trashes the abandoned one.
+##   6. The cache-token boundary (refetching 8.4321 must not delete 48.4321)
 ##      and the picker's coordinate parser / reverse-geocode label.
 ##
 ## Carries EXPECTED_CHECKS: a GDScript runtime error aborts the enclosing test
@@ -26,7 +30,7 @@ extends SceneTree
 ## Run: Godot.exe.exe --headless --path . --script core/worlds/world_store_selftest.gd
 ## (--import first after adding class_names.)
 
-const EXPECTED_CHECKS := 111
+const EXPECTED_CHECKS := 142
 
 var _fails := 0
 var _checks := 0
@@ -53,6 +57,7 @@ func _initialize() -> void:
 	_test_store()
 	_test_seal()
 	_test_assets()
+	_test_checkpoints()
 	_test_cache_token_boundary()
 	_test_picker_helpers()
 	WorldPaths.clear_active()
@@ -434,6 +439,108 @@ func _test_picker_helpers() -> void:
 		GeocodeClient.compact_label(rev) == "Walton, Lane County, Oregon", GeocodeClient.compact_label(rev))
 	_check("reverse label: falls back to display_name",
 		GeocodeClient.compact_label({"display_name": "Somewhere"}) == "Somewhere")
+
+
+func _test_checkpoints() -> void:
+	# due(): forward only, near the milestone, once.
+	var ms := ArrivalMilestones.milestone_hours({"arrive_h": 1000.0, "last_park": 1000.4})
+	_check("milestones: seven dawns and the arrival", ms.size() == 8, str(ms.size()))
+	_check("milestones: day 3's dawn two days on",
+		ms.any(func(m): return str(m["key"]) == "dawn_3" and is_equal_approx(float(m["at_h"]), 1048.0)))
+	var C := WorldCheckpoints
+	_check("due: crossed forward", C.due(ms, 999.9, 1000.1).size() == 1)
+	_check("due: a step back takes nothing", C.due(ms, 1000.1, 999.9).is_empty())
+	_check("due: a jump far past takes nothing", C.due(ms, 999.0, 1003.0).filter(
+		func(m): return str(m["key"]) == "dawn_1").is_empty())
+	_check("due: a taken key is skipped", C.due(ms, 999.9, 1000.1, {"dawn_1": true}).is_empty())
+	_check("due: the milestone hour itself counts, the start does not",
+		C.due(ms, 999.0, 1000.0).size() == 1 and C.due(ms, 1000.0, 1000.2).is_empty())
+
+	if _tmp.is_empty():
+		_tmp = "user://__world_store_selftest_%d" % Time.get_ticks_usec()
+	var root := _tmp + "/cp_worlds"
+	var parent := WorldStore.create({"scene_path": MapDefinition.GENERATED_SCENE, "lat": LAT, "lon": LON,
+		"label": "Walton"}, "Crew run", WorldPaths.STORAGE_DIR, root)
+	var pid := str(parent["id"])
+	var proot := WorldStore.world_dir(pid, root)
+	_write(proot + "/placed_props.json", "{\"props\":[{\"id\":\"a\"}]}")
+	var big := PackedByteArray()
+	big.resize(WorldCheckpoints.CHUNK + 123457)
+	for i in range(0, big.size(), 997):
+		big[i] = i % 251
+	var bf := FileAccess.open(proot + "/channel_tiles.bin", FileAccess.WRITE)
+	bf.store_buffer(big)
+	bf.close()
+	_write(proot + "/snapshot.json", "{\"main\":{\"day\":2}}")
+	_write(proot + "/assets/music/a.txt", "tune")
+	parent["playtime_s"] = 77.0
+	WorldStore.save_record(parent, root)
+
+	var job := C.begin_copy(pid, {"key": "dawn_1", "kind": "dawn", "label": "Day 1, dawn", "at_abs_h": 1000.0}, root)
+	_check("copy: planned", job != null and job.files.size() >= 4)
+	var steps := 0
+	while job != null and not job.step(1) and steps < 200:
+		steps += 1
+	_check("copy: a file past the chunk size takes several steps", steps >= 2, str(steps))
+	var e1 := C.finish(job)
+	var cid := str(e1.get("id", ""))
+	var croot := WorldStore.world_dir(cid, root)
+	_check("copy: listed on the parent", C.list(pid, root).size() == 1 and C.taken_keys(pid, root).has("dawn_1"))
+	_check("copy: props byte-identical", FileAccess.get_file_as_string(croot + "/placed_props.json")
+		== FileAccess.get_file_as_string(proot + "/placed_props.json"))
+	_check("copy: the big file byte-identical", FileAccess.get_file_as_bytes(croot + "/channel_tiles.bin") == big)
+	_check("copy: snapshot and assets", FileAccess.file_exists(croot + "/snapshot.json")
+		and FileAccess.get_file_as_string(croot + "/assets/music/a.txt") == "tune")
+	_check("copy: bytes counted", int(e1.get("bytes", 0)) >= big.size())
+	var crec := WorldStore.get_world(cid, root)
+	_check("copy: record says what it is", str(crec.get("checkpoint_of", "")) == pid
+		and str((crec.get("checkpoint", {}) as Dictionary).get("kind", "")) == "dawn"
+		and is_equal_approx(float(crec.get("playtime_s", 0.0)), 77.0))
+	var ids := WorldStore.list(root).map(func(r): return str(r["id"]))
+	_check("list: the checkpoint is hidden", ids.has(pid) and not ids.has(cid))
+	_check("list: shown when asked", WorldStore.list(root, false, true).map(func(r): return str(r["id"])).has(cid))
+
+	# Three more, then prune to two: the oldest go to the trash, never deleted.
+	# The same copy on a worker thread (how the game takes one).
+	var ajob := C.begin_copy(pid, {"key": "async", "kind": "dawn", "label": "Worker copy", "at_abs_h": 1000.2}, root)
+	ajob.start_async()
+	var polls := 0
+	while not ajob.poll() and polls < 100000:
+		polls += 1
+		OS.delay_usec(200)
+	var ea := C.finish(ajob)
+	_check("worker copy: done and byte-identical", not ea.is_empty() and FileAccess.get_file_as_bytes(
+		WorldStore.world_dir(str(ea.get("id", "")), root) + "/channel_tiles.bin") == big)
+	WorldStore.trash(str(ea.get("id", "")), root)
+	_check("worker copy: trashed again for the rest of the test", C.list(pid, root).size() == 1)
+	var e2 := C.take_now(pid, {"key": "arrived", "kind": "arrived", "label": "Arrived", "at_abs_h": 1000.4}, root)
+	var e3 := C.take_now(pid, {"key": "dawn_2", "kind": "dawn", "label": "Day 2, dawn", "at_abs_h": 1024.0}, root)
+	var e4 := C.take_now(pid, {"key": "dawn_3", "kind": "dawn", "label": "Day 3, dawn", "at_abs_h": 1048.0}, root)
+	_check("take_now: three more", not e2.is_empty() and not e3.is_empty() and not e4.is_empty())
+	_check("prune: two trashed", C.prune(pid, 2, root) == 2)
+	_check("prune: two left, the newest", C.list(pid, root).map(func(e): return str(e["key"])) == ["dawn_2", "dawn_3"])
+	var trash := DirAccess.open(root + "/" + WorldStore.TRASH_DIR)
+	var trashed := trash.get_directories() if trash != null else PackedStringArray()
+	_check("prune: in the trash, not deleted", trashed.size() == 3  # + the worker copy
+		and FileAccess.file_exists("%s/%s/%s/world/placed_props.json" % [root, WorldStore.TRASH_DIR, trashed[0]]))
+	_check("total bytes", C.total_bytes(pid, root) > 0)
+
+	# Go back to day 2: a fresh run, the checkpoint untouched, the rest trashed.
+	var run := C.go_back_record(str(e3["id"]), root)
+	var rid := str(run.get("id", ""))
+	_check("go back: a fresh run", not rid.is_empty() and rid != pid and rid != str(e3["id"]))
+	_check("go back: copied from the checkpoint, not a checkpoint itself",
+		str(run.get("copied_from", "")) == str(e3["id"]) and not run.has("checkpoint_of"))
+	_check("go back: the run keeps the world's name", WorldStore.display_name(run) == "Crew run")
+	_check("go back: the run holds the checkpoint's files", FileAccess.get_file_as_bytes(
+		WorldStore.world_dir(rid, root) + "/channel_tiles.bin") == big)
+	_check("go back: the run inherits checkpoints up to day 2",
+		C.list(rid, root).map(func(e): return str(e["key"])) == ["dawn_2"])
+	_check("go back: the checkpoint is untouched and now the run's",
+		str(WorldStore.get_world(str(e3["id"]), root).get("checkpoint_of", "")) == rid
+		and FileAccess.file_exists(WorldStore.world_dir(str(e3["id"]), root) + "/placed_props.json"))
+	_check("go back: the abandoned run and its later checkpoint are trashed",
+		WorldStore.get_world(pid, root).is_empty() and WorldStore.get_world(str(e4["id"]), root).is_empty())
 
 
 func _cleanup_tmp() -> void:

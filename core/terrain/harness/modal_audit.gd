@@ -62,6 +62,10 @@ func run() -> Dictionary:
 	entries.append({"id": "intermodal_units", "open": func() -> void:
 		load("res://scenes/ui/intermodal_unit_modal.gd").call("open", get_tree())})
 	entries.append({"id": "anim_editor", "open": func() -> void: main.call("open_npc_anim_editor", "")})
+	if not WorldSession.active_id().is_empty():
+		entries.append({"id": "checkpoints", "open": func() -> void:
+			CheckpointsWindow.open(main.get_node_or_null("UILayer") if main.get_node_or_null("UILayer") != null else main,
+				WorldSession.active_id())})
 	if gv != null and gv.has_method("open_inventory_panel"):
 		entries.append({"id": "inventory", "open": func() -> void: gv.call("open_inventory_panel")})
 	var loader := main.get_node_or_null("TerrainLoader")
