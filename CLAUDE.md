@@ -18456,12 +18456,12 @@ preset_id)`, modal audit entry `blueprint_picker`).
   (both tiers, parked engine, project store, pins); `Site.apply` calls it for
   every habitat it clears. `tools/diag/closed_loop_crew_probe.gd` prints each
   crew's board room and the queue's verdict.
-- `closed_loop_world_check` (2026-12-04, v12 on Closed Loop Ten): the world is
-  built as before (150 items, 277 wires, 55 kits, 21 stowed), the vehicles
-  drive in and park, the crew builds, but 8 of 55 kits in 45 h: the queue
-  starts what ten people's free hands cover (2 at a time), so the check's
-  30 h window (`CLW_HOURS`, from before the swarm queue) is too short for
-  either design (bombay_ten has 46 kits).
+- `closed_loop_world_check` (2026-12-04, v12 on Closed Loop Ten): 15/0. Ten
+  people build all 55 kits in ~192 sim-h (slow for four days, then 7–15 a
+  day); morale 0.96 a day later. Give it the window:
+  `$env:CLW_BUILD_H = "400"; $env:CLW_BUILD_SPEED = "0.2"` (~30 min). The
+  greenhouse beds are plants (checked as planted), and the compost bays run
+  only above 8 % biomass, which has drained by the end of the build.
 
 ## Routed drives: vehicles on real roads (core/roads/, 2026-12-02, F-041 P7)
 
