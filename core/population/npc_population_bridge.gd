@@ -560,6 +560,29 @@ func tick_at(model, flow_engine, main: Node, abs_h: float) -> void:
 	PerfSpan.end("npc_time_use")
 
 
+## Forget a camp entirely (both tiers, its board, projects and pins), as a
+## tick does when its habitat is gone. For a build that removes a habitat and
+## adds a new one under the SAME id within one frame (the Closed Loop tool,
+## a re-applied design): no tick ever sees it missing, so without this the
+## new camp would inherit the old one's board, full of chores for props that
+## no longer exist.
+func forget_camp(iid: String, flow_engine = null) -> void:
+	if flow_engine != null and flow_engine.has_method("clear_habitat_demand"):
+		flow_engine.clear_habitat_demand(iid)
+	_engines.erase(iid)
+	_cohorts.erase(iid)
+	_parked.erase(iid)
+	_configured_count.erase(iid)
+	_tiers.erase(iid)
+	_last_persist_h.erase(iid)
+	_last_persist_blob.erase(iid)
+	_project_stores.erase(iid)
+	_all_hands.erase(iid)
+	_project_pins.erase(iid)
+	_work_pins.erase(iid)
+	_invalidate_dots()
+
+
 ## Every person on site, once a tick, credited with the time since the last
 ## tick in what they are doing now (both tiers, one mapping).
 func _record_time_use(abs_h: float) -> void:

@@ -18446,11 +18446,22 @@ preset_id)`, modal audit entry `blueprint_picker`).
 - Not done: turning the layout (`yaw` is stored as 0), the plan's radial
   layout choice, removing a blueprint, more presets, the 15 v12 bed nodes
   have 12 positions (beds 13-15 stand at the design's grid default).
-- ⚠ `closed_loop_world_check` on Closed Loop Ten (2026-12-04): the tool
-  builds the same world as before (150 items, 277 wires, 55 kits, 21 stowed),
-  vehicles drive in and park, but the crew starts NO kit in 45 h ("55 items
-  waiting for a crew"); the camp keeps its old board at the 160-chore cap. On
-  a fresh camp (Bombay Beach) the crew does build. Not looked into.
+- ⚠ **A build that clears the graph and re-adds a camp under the same id**
+  (the Closed Loop tool's `hab`) used to hand the new camp the OLD camp's
+  live engine: the bridge drops a camp only when a tick finds it gone, and
+  the remove + re-add happens inside one frame. The new camp inherited a full
+  board (160 of 160: the old standing chores plus one-offs for props the tool
+  had just deleted), so the build queue could start no kit, ever.
+  `NpcPopulationBridge.forget_camp(iid, flow)` does that tick's cleanup at once
+  (both tiers, parked engine, project store, pins); `Site.apply` calls it for
+  every habitat it clears. `tools/diag/closed_loop_crew_probe.gd` prints each
+  crew's board room and the queue's verdict.
+- `closed_loop_world_check` (2026-12-04, v12 on Closed Loop Ten): the world is
+  built as before (150 items, 277 wires, 55 kits, 21 stowed), the vehicles
+  drive in and park, the crew builds, but 8 of 55 kits in 45 h: the queue
+  starts what ten people's free hands cover (2 at a time), so the check's
+  30 h window (`CLW_HOURS`, from before the swarm queue) is too short for
+  either design (bombay_ten has 46 kits).
 
 ## Routed drives: vehicles on real roads (core/roads/, 2026-12-02, F-041 P7)
 

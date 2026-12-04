@@ -98,7 +98,18 @@ static func apply(main: Node, sgv: Node, design: Dictionary) -> Dictionary:
 	# A design built onto a world that already has its site (PBIs and the SoI's
 	# rain catchment: the first arrival) must not clear what the site is made of.
 	if not bool(design.get("_keep_environment", false)):
+		var gone: Array = []
+		for it: Dictionary in model.items:
+			if str(it.get("type", "")) == "habitat" or str((it.get("specs", {}) as Dictionary).get("role", "")) == "habitat":
+				gone.append(str(it.get("id", "")))
 		clear_graph(model)
+		# The new camps may reuse the old ids ("hab"): the bridge must not hand
+		# them the old camps' boards and projects.
+		var bridge: Object = sgv.call("npc_population_bridge") if sgv.has_method("npc_population_bridge") else null
+		if bridge != null and bridge.has_method("forget_camp"):
+			var flow: Object = sgv.call("resource_flow_engine") if sgv.has_method("resource_flow_engine") else null
+			for iid in gone:
+				bridge.call("forget_camp", str(iid), flow)
 	# People live where the site marker is (or the blueprint's origin).
 	var c: Vector2 = SiteCentre.xz(main)
 	if design.get("_origin") is Vector2:
