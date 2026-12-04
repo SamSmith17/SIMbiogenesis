@@ -3,7 +3,7 @@ extends SceneTree
 ## (F-041): a Constellation's five hexes opened one at a time at a staging
 ## spot and walked home, never overlapping. Carries EXPECTED_CHECKS.
 
-const EXPECTED_CHECKS := 15
+const EXPECTED_CHECKS := 19
 var _checks := 0
 var _fails := 0
 
@@ -12,6 +12,7 @@ func _initialize() -> void:
 	var p := _constellation()
 	_test_fold_in_place(p)
 	_test_sequence(p)
+	_test_from_home(p)
 	_test_single()
 	if _checks != EXPECTED_CHECKS:
 		_fails += 1
@@ -199,6 +200,65 @@ func _test_sequence(p: LinkageParams) -> void:
 		and not bool(mid_asm["hexes"][4]["visible"]))
 	_check("the crew is all on the hex while it is walked home",
 		_working(LinkageDeploySequence.state_at(tl, float((tl["steps"] as Array)[2]["t0"]) + 30.0)) == 8)
+	full.free()
+	one.free()
+
+
+## The player's own Interact: every hex folded in its slot, each lifted out,
+## opened at the staging spot and walked home; nothing jumps at either end.
+func _test_from_home(p: LinkageParams) -> void:
+	var tl := LinkageDeploySequence.plan(p, {"from_home": true})
+	var kinds: Array = (tl["steps"] as Array).map(func(s): return s["kind"])
+	_check("from home: each hex lifted out, opened, walked home",
+		kinds.size() == 15 and kinds.slice(0, 3) == ["fetch", "unfold", "move"], str(kinds.slice(0, 3)))
+	var one := LinkageStructureBuilder.new()
+	one.centre_fixed = true
+	one.set_params(LinkageDeploySequence.single_params(p))
+	var cache := {}
+	# The placed array stowed: what the player sees before pressing Interact.
+	var full := LinkageStructureBuilder.new()
+	full.centre_fixed = true
+	full.set_params(p.duplicate_params())
+	full.set_fold_angle(float(tl["stowed"]))
+	var real := _hulls(full._last_frame, full.frame_offset(), 1)
+	var start := LinkageDeploySequence.state_at(tl, 0.0)
+	var worst := 0.0
+	for i in (tl["hexes"] as Array).size():
+		var slot := int((tl["hexes"][i] as Dictionary)["slot"])
+		worst = maxf(worst, _mid(_hull_at(one, start["hexes"][i], cache)).distance_to(_mid(real[slot])))
+	_check("from home: the start is the placed array folded (within 3 cm)", worst < 0.03, "%.3f m" % worst)
+	# What hexes at rest in their slots overlap anyway (deployed beside
+	# folded, deployed beside deployed): the moving hex may touch no more.
+	var hs0: Array = start["hexes"]
+	var hs1: Array = LinkageDeploySequence.state_at(tl, float(tl["makespan"]) + 1.0)["hexes"]
+	var base := 0.0
+	for i in hs0.size():
+		for j in hs0.size():
+			if i != j:
+				base = maxf(base, _overlap(_hull_at(one, hs1[i], cache), _hull_at(one, hs0[j], cache)))
+				base = maxf(base, _overlap(_hull_at(one, hs1[i], cache), _hull_at(one, hs1[j], cache)))
+	var worst_o := 0.0
+	var where := ""
+	for s in tl["steps"]:
+		for k in 9:
+			var t := lerpf(float(s["t0"]), float(s["t1"]), float(k) / 8.0 * 0.999)
+			var hs: Array = LinkageDeploySequence.state_at(tl, t)["hexes"]
+			var me := int(s["hex"])
+			var my := _hull_at(one, hs[me], cache)
+			for j in hs.size():
+				if j == me:
+					continue
+				var o := _overlap(my, _hull_at(one, hs[j], cache))
+				if o > worst_o:
+					worst_o = o
+					where = "%s hex %d vs %d at %.0f s" % [s["kind"], me, j, t]
+	print("from home: worst overlap %.3f m2 (%s), at rest %.3f, makespan %.0f s" % [worst_o, where, base, float(tl["makespan"])])
+	_check("from home: the moving hex never overlaps a hex in its slot", worst_o <= base + 0.01,
+		"%.3f m2 (%s; at rest %.3f)" % [worst_o, where, base])
+	var mid := LinkageDeploySequence.state_at(tl, float((tl["steps"] as Array)[0]["t1"]) - 1.0)
+	_check("from home: a lifted hex is at the staging spot, still folded",
+		(mid["hexes"][0]["mid"] as Vector2).distance_to(tl["stage"]) < 1.0
+		and absf(float(mid["hexes"][0]["fold"]) - float(tl["stowed"])) < 1e-4)
 	full.free()
 	one.free()
 

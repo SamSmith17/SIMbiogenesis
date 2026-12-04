@@ -13,6 +13,10 @@ extends RefCounted
 ##   - ASSEMBLED HERE (a crew build from the Lab, a rehearsal): each hex is
 ##     put together at the staging spot at the crew's part-open pose
 ##     (LinkageStructureBuilder.crew_pose_angle), then opened and walked home.
+##   - FROM HOME (the player's own Interact on a placed array): every hex
+##     stands folded in its own slot. Each in turn is lifted straight out to
+##     the staging ring, walked round to the staging spot, opened there and
+##     walked home; stowing plays it backwards.
 ## A structure with no radial array is one hex whose staging spot is its own
 ## place (no walk).
 ##
@@ -49,6 +53,7 @@ const KIND_CARRY := "carry"
 const KIND_ASSEMBLE := "assemble"
 const KIND_UNFOLD := "unfold"
 const KIND_MOVE := "move"
+const KIND_FETCH := "fetch"
 
 
 ## One copy's params (the radial array off): what a hex builder draws.
@@ -70,10 +75,12 @@ static func is_array(p: LinkageParams) -> bool:
 ## Plan a deploy. opts: crew (int, 6), preassembled (bool, true), stage_dir
 ## (Vector2, the side the staging spot and the yard go; default through the
 ## array's open slot, else -z), assemble_s (seconds a hex takes to put
-## together, ASSEMBLE_S for ASSEMBLE_CREW).
+## together, ASSEMBLE_S for ASSEMBLE_CREW), from_home (bool: the hexes start
+## folded in their own slots, not in the yard).
 static func plan(p: LinkageParams, opts: Dictionary = {}) -> Dictionary:
 	var crew := clampi(int(opts.get("crew", 6)), 1, 12)
-	var pre := bool(opts.get("preassembled", true))
+	var from_home := bool(opts.get("from_home", false))
+	var pre := bool(opts.get("preassembled", true)) or from_home
 	var one := single_params(p)
 	var stowed := maxf(LinkageKinematics.effective_min_fold_angle(one), LinkageKinematics.MIN_FOLD_ANGLE)
 	var deployed := LinkageKinematics.optimal_closed_angle(one)
@@ -147,7 +154,14 @@ static func plan(p: LinkageParams, opts: Dictionary = {}) -> Dictionary:
 		var pile := yard + across * (float(i) - float(n - 1) * 0.5) * (bundle_w + BUNDLE_GAP_M)
 		var hx := {"slot": int(s["slot"]), "basis": basis, "home": home, "pile": pile, "order": i}
 		hexes.append(hx)
-		if pre:
+		if from_home:
+			if arr:
+				var out := _walk_out(home, stage, anchor, stage_r)
+				var s0 := LIFT_S + _path_len(out) / MOVE_MS + SET_S
+				steps.append({"hex": i, "kind": KIND_FETCH, "t0": t, "t1": t + s0,
+					"path": out, "fold_a": stowed, "fold_b": stowed})
+				t += s0
+		elif pre:
 			var d1 := pile.distance_to(stage)
 			var s1 := HANDLE_S + d1 / CARRY_MS
 			steps.append({"hex": i, "kind": KIND_CARRY, "t0": t, "t1": t + s1,
@@ -180,7 +194,7 @@ static func plan(p: LinkageParams, opts: Dictionary = {}) -> Dictionary:
 	lo -= Vector2.ONE * r_max
 	hi += Vector2.ONE * r_max
 	var h_top := 3.0
-	return {"makespan": t, "crew": crew, "blocked": [], "preassembled": pre,
+	return {"makespan": t, "crew": crew, "blocked": [], "preassembled": pre, "from_home": from_home,
 		"hexes": hexes, "steps": steps, "stage": stage, "yard": yard, "anchor": anchor,
 		"dir": dir, "stage_r": stage_r, "ring_r": ring_r, "r_dep": r_dep, "r_max": r_max,
 		"centre": c_m, "stowed": stowed, "deployed": deployed, "crew_pose": crew_pose,
@@ -221,7 +235,10 @@ static func state_at(tl: Dictionary, t: float) -> Dictionary:
 			if t >= float(s["t0"]) and t < float(s["t1"]):
 				cur = s
 		if not first.is_empty() and t < float(first["t0"]):
-			if pre:
+			if bool(tl.get("from_home", false)):
+				st = {"visible": true, "fold": float(tl["stowed"]), "reveal": -1.0, "state": "folded",
+					"mid": hx["home"], "lift": 0.0}
+			elif pre:
 				st = {"visible": true, "fold": float(tl["stowed"]), "reveal": -1.0, "state": "bundle",
 					"mid": hx["pile"], "lift": 0.0}
 			else:
@@ -255,6 +272,8 @@ static func stage_words(tl: Dictionary, s: Dictionary) -> String:
 			return I18n.f("open {which}", {"which": which})
 		KIND_MOVE:
 			return I18n.f("walk {which} into place", {"which": which})
+		KIND_FETCH:
+			return I18n.f("lift {which} out to open it", {"which": which})
 	return ""
 
 
@@ -274,6 +293,8 @@ static func strike_words(tl: Dictionary, s: Dictionary) -> String:
 			return I18n.f("fold {which}", {"which": which})
 		KIND_MOVE:
 			return I18n.f("walk {which} out", {"which": which})
+		KIND_FETCH:
+			return I18n.f("walk {which} back folded", {"which": which})
 	return ""
 
 
@@ -294,7 +315,7 @@ static func _hex_in_step(tl: Dictionary, s: Dictionary, u: float) -> Dictionary:
 		KIND_UNFOLD:
 			return {"visible": true, "fold": lerpf(float(s["fold_a"]), float(s["fold_b"]), smoothstep(0.0, 1.0, u)),
 				"reveal": -1.0, "state": "opening", "mid": path[0], "lift": 0.0}
-		KIND_MOVE:
+		KIND_MOVE, KIND_FETCH:
 			var d := float(s["t1"]) - float(s["t0"])
 			var a := LIFT_S / maxf(d, 1e-6)
 			var b := 1.0 - SET_S / maxf(d, 1e-6)
@@ -372,7 +393,7 @@ static func _workers(tl: Dictionary, s: Dictionary, t: float, hexes: Array) -> A
 					clip = "fasten_bolt" if w % 2 == 0 else "place_beam"
 				KIND_UNFOLD:
 					clip = "hold_brace"
-				KIND_MOVE:
+				KIND_MOVE, KIND_FETCH:
 					clip = "lift_ring"
 					act = "carry"
 		out.append({"id": w, "pos": Vector3(pos.x, 0.0, pos.y), "face": Vector3(face.x, 0.0, face.y),
@@ -424,6 +445,23 @@ static func _walk_home(stage: Vector2, home: Vector2, anchor: Vector2, stage_r: 
 	for leg in [_line(out[out.size() - 1], app), _line(app, home)]:
 		for k in range(1, (leg as PackedVector2Array).size()):
 			out.append((leg as PackedVector2Array)[k])
+	return out
+
+
+## A folded hex out of its slot: straight out from the array's middle to the
+## staging ring (a folded hex is smaller than its slot, so going straight out
+## never meets a neighbour), then round the ring to the staging spot.
+static func _walk_out(home: Vector2, stage: Vector2, anchor: Vector2, stage_r: float) -> PackedVector2Array:
+	var out_dir := (home - anchor).normalized()
+	var ring_pt := anchor + out_dir * stage_r
+	var out := _line(home, ring_pt)
+	var a0 := out_dir.angle()
+	var a1 := (stage - anchor).angle()
+	var da := wrapf(a1 - a0, -PI, PI)
+	var arc_n := maxi(1, int(ceil(absf(da) * stage_r / PATH_STEP_M)))
+	for k in range(1, arc_n + 1):
+		var a := a0 + da * float(k) / float(arc_n)
+		out.append(anchor + Vector2(cos(a), sin(a)) * stage_r)
 	return out
 
 

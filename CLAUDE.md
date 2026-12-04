@@ -17911,15 +17911,22 @@ duplicated.
     `_with_loadout` is shared with `_packup_rows`), and a pack-up no longer
     folds the frame first. The unpack writes the frame open with no sweep
     (terrain_loader, `persist_state`).
-  - Gates: `core/linkage/build/linkage_deploy_sequence_selftest.gd` (15)
+  - Gates: `core/linkage/build/linkage_deploy_sequence_selftest.gd` (19)
     and
     `tools\harness.ps1 -World walton -RunScript res://tools/checks/constellation_deploy_check.gd -Label constellation_deploy -Timeout 2400`
-    (28: no hex overlaps one home beyond the array's own neighbours
-    touching, homes within 2 mm of the real copies, the pack-up backwards).
+    (36: no hex overlaps one home beyond the array's own neighbours
+    touching, homes within 2 mm of the real copies, the pack-up backwards, the player's Interact stowing, reversing and deploying again).
     The Linkage kit left `structure_build_check`.
-  - Not done: the player's own Interact on a placed array still opens every
-    copy at once (3 s sweep), and the yard's bundles stand at the stowed
-    pose (no strapping drawn).
+  - **The player's own Interact on a placed array** plays the plan's
+    `from_home` variant (`LinkageDeployRuntime._toggle_sequence`): every hex
+    starts folded in its slot, each in turn is lifted straight out to the
+    staging ring (kind `fetch`), walked round, opened and walked home;
+    stowing plays it backwards, a second Interact reverses mid-flight.
+    `ARRAY_HEX_S` 4 real seconds a hex, no crew drawn. The hexes are a
+    `LinkageSeqHexes` (gameplay/, shared with the crew site) beside the
+    hidden builder; at the end the builder takes the pose and is shown again.
+    A single frame keeps the 3 s sweep.
+  - Not done: the yard's bundles stand at the stowed pose (no strapping drawn).
 - **Toroid centre posts**: the straight uprights beside the inner-wall arcs
   are `ribs.inner_posts` ("Straight centre posts" under Tube and ribs in the
   Lab). The reference GLB draws them, the real build has none: off in the

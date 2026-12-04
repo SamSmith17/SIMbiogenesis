@@ -18,6 +18,13 @@ extends Node
 ## collision mesh is only refreshed when motion stops (per-frame trimesh
 ## rebuilds would be wasteful); the stale collider during the ~3 s sweep is
 ## acceptable.
+##
+## A radial array (a Constellation) never opens all its copies at once: a
+## part-open hex is wider than a deployed one and the copies would run into
+## each other. Interact plays LinkageDeploySequence's FROM-HOME plan instead
+## (each hex lifted out folded, opened at a clear staging spot, walked home;
+## stowing backwards), drawn by a LinkageSeqHexes beside the builder and
+## ARRAY_HEX_S real seconds a hex.
 
 signal deploy_state_changed(deployed: bool)
 
@@ -44,6 +51,14 @@ var _since := 0.0
 const HEAVY_FOLD_MS := 3.0
 const FOLD_GAP_PER_MS := 0.004
 const MAX_FOLD_GAP_S := 0.08
+## Real seconds one hex of an array takes (lift out, open, walk home).
+const ARRAY_HEX_S := 4.0
+## The array's plan, its time (build seconds) and which way it plays (+1
+## deploying, -1 stowing; 0 = not playing).
+var _seq_tl: Dictionary = {}
+var _seq_t := 0.0
+var _seq_dir := 0
+var _seq_hexes: LinkageSeqHexes = null
 
 
 func configure(rec: Dictionary) -> void:
@@ -88,6 +103,21 @@ func is_animating() -> bool:
 	return _animating
 
 
+## True while an array is playing its copy-by-copy deploy or stow.
+func is_sequencing() -> bool:
+	return _seq_dir != 0
+
+
+## The hex builders drawing the array while it plays (empty otherwise).
+func sequence_hexes() -> Array:
+	return _seq_hexes.nodes() if _seq_hexes != null else []
+
+
+## The array's plan time now and its makespan (build seconds), for checks.
+func sequence_time() -> Vector2:
+	return Vector2(_seq_t, float(_seq_tl.get("makespan", 0.0)))
+
+
 ## Fold to `angle` with the same sweep (the crew's build pose before a
 ## pack-up). deploy_state_changed fires when it settles; at the pose already
 ## it settles at once.
@@ -126,6 +156,9 @@ func toggle_deploy() -> void:
 	var site := _prop.get_node_or_null(PalletRackBuildSite.NODE_NAME) as PalletRackBuildSite if _prop != null else null
 	if site != null and site.is_running():
 		return
+	if LinkageDeploySequence.is_array(_builder.params):
+		_toggle_sequence()
+		return
 	var closed := _builder.closed_angle()
 	var stowed := maxf(_builder.min_fold_angle(), LinkageKinematics.MIN_FOLD_ANGLE)
 	var deploying: bool
@@ -144,6 +177,59 @@ func toggle_deploy() -> void:
 	_update_prompt()
 
 
+func _toggle_sequence() -> void:
+	if _seq_dir != 0:
+		_seq_dir = -_seq_dir   # reverse mid-flight
+		_update_prompt()
+		return
+	var deploying := not is_deployed()
+	_seq_tl = LinkageDeploySequence.plan(_builder.params, {"from_home": true})
+	var span := float(_seq_tl.get("makespan", 0.0))
+	if span <= 0.0:
+		return
+	_seq_t = 0.0 if deploying else span
+	_seq_dir = 1 if deploying else -1
+	_seq_hexes = LinkageSeqHexes.new()
+	_seq_hexes.name = "SeqHexes"
+	_seq_hexes.transform = _builder.transform
+	_prop.add_child(_seq_hexes)
+	_seq_hexes.setup(_builder.params, _seq_tl)
+	_seq_hexes.apply(LinkageDeploySequence.state_at(_seq_tl, _seq_t), true)
+	_builder.visible = false
+	_animating = true
+	set_process(true)
+	_update_prompt()
+
+
+func _seq_tick(delta: float) -> void:
+	var span := float(_seq_tl.get("makespan", 0.0))
+	var n := maxi((_seq_tl.get("hexes", []) as Array).size(), 1)
+	var rate := span / (ARRAY_HEX_S * float(n))
+	_seq_t = clampf(_seq_t + float(_seq_dir) * rate * delta, 0.0, span)
+	var done := (_seq_dir > 0 and _seq_t >= span) or (_seq_dir < 0 and _seq_t <= 0.0)
+	if _seq_hexes != null:
+		_seq_hexes.apply(LinkageDeploySequence.state_at(_seq_tl, _seq_t), done)
+	if not done:
+		return
+	var deployed := _seq_dir > 0
+	_seq_dir = 0
+	_animating = false
+	set_process(false)
+	_builder.set_fold_angle(_builder.closed_angle() if deployed
+		else maxf(_builder.min_fold_angle(), LinkageKinematics.MIN_FOLD_ANGLE))
+	_builder.visible = true
+	if _seq_hexes != null:
+		_seq_hexes.queue_free()
+		_seq_hexes = null
+	_settle()
+
+
+func _exit_tree() -> void:
+	if _seq_hexes != null and is_instance_valid(_seq_hexes):
+		_seq_hexes.queue_free()
+		_seq_hexes = null
+
+
 func _process(delta: float) -> void:
 	PerfSpan.begin("prop_ticks")
 	_perf_tick(delta)
@@ -154,6 +240,9 @@ func _process(delta: float) -> void:
 func _perf_tick(delta: float) -> void:
 	if not _animating or _builder == null:
 		set_process(false)
+		return
+	if _seq_dir != 0:
+		_seq_tick(delta)
 		return
 	_fold += _rate * delta
 	_since += delta
@@ -200,7 +289,11 @@ func _settle() -> void:
 func _update_prompt() -> void:
 	if _prop == null:
 		return
-	if _animating:
+	if _seq_dir > 0:
+		_prop.prompt = "Stop and fold back (Interact)"
+	elif _seq_dir < 0:
+		_prop.prompt = "Stop and open again (Interact)"
+	elif _animating:
 		_prop.prompt = "Reverse fold (Interact)"
 	elif is_deployed():
 		_prop.prompt = "Stow structure (Interact) / Edit (click)"

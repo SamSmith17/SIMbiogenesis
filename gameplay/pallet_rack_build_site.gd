@@ -158,10 +158,7 @@ var _packed_of: Dictionary = {}
 ## The copy-by-copy deploy (LinkageDeploySequence): one single-copy builder
 ## per hex under _units_root, its fold and reveal as last written.
 var _seq := false
-var _hex_nodes: Array = []
-var _hex_fold: Array = []
-var _hex_reveal: Array = []
-var _hex_fold_ms: Array = []
+var _hexes: LinkageSeqHexes = null
 ## A Linkage rehearsal's unfold (LINKAGE_DEPLOY_S of build time, 0 = none):
 ## the structure is shown and opened from `_fold_from` to `_fold_to` (the
 ## pose it stands in).
@@ -539,22 +536,13 @@ func _ready_seq() -> void:
 	var pre := bool(_run.get("preassembled", false))
 	var crew_n := int(_run.get("crew_n", LINKAGE_DEFAULT_CREW))
 	_tl = seq_plan_for(lb.params, crew_n, pre)
-	_units_root = Node3D.new()
-	_units_root.name = "SeqHexes"
-	_units_root.set_meta("units", {})
-	add_child(_units_root)
+	_hexes = LinkageSeqHexes.new()
+	_hexes.name = "SeqHexes"
+	_hexes.set_meta("units", {})
+	_units_root = _hexes
+	add_child(_hexes)
 	transform = _site_xf()
-	var one := LinkageDeploySequence.single_params(lb.params)
-	for hx in _tl.get("hexes", []):
-		var b := LinkageStructureBuilder.new()
-		b.name = "Hex%d" % int((hx as Dictionary)["order"])
-		b.centre_fixed = true
-		b.set_params(one.duplicate_params())
-		_units_root.add_child(b)
-		_hex_nodes.append(b)
-		_hex_fold.append(b.get_fold_angle())
-		_hex_reveal.append(-1.0)
-		_hex_fold_ms.append(0)
+	_hexes.setup(lb.params, _tl)
 	_model.visible = false
 	_set_crate_visible(false)
 	if _labour:
@@ -575,42 +563,8 @@ func _ready_seq() -> void:
 	_update(0.0)
 
 
-## Pose every hex for the sequence's state: where it is, how far open, and
-## (being put together) how much of it is up.
-func _apply_hexes(st: Dictionary) -> void:
-	var hs: Array = st.get("hexes", [])
-	for i in mini(hs.size(), _hex_nodes.size()):
-		var n := _hex_nodes[i] as LinkageStructureBuilder
-		var h: Dictionary = hs[i]
-		n.visible = bool(h["visible"])
-		if not n.visible:
-			continue
-		n.transform = h["xf"]
-		var f := float(h["fold"])
-		if absf(float(_hex_fold[i]) - f) > 1e-4:
-			# A heavy copy re-solves at most every few frames while it opens
-			# (the deploy runtime's rule); its last pose always lands.
-			var gap_ms := int(minf(n.fold_cost_ms * LinkageDeployRuntime.FOLD_GAP_PER_MS,
-				LinkageDeployRuntime.MAX_FOLD_GAP_S) * 1000.0) if n.fold_cost_ms > LinkageDeployRuntime.HEAVY_FOLD_MS else 0
-			var landing := str(h["state"]) != "opening"
-			if landing or Time.get_ticks_msec() - int(_hex_fold_ms[i]) >= gap_ms:
-				_hex_fold_ms[i] = Time.get_ticks_msec()
-				n.set_fold_angle(f)
-				_hex_fold[i] = f
-		var r := float(h["reveal"])
-		if absf(r - float(_hex_reveal[i])) > 0.004:
-			_hex_reveal[i] = r
-			if r < 0.0:
-				n.set_build_progress({})
-			else:
-				n.set_build_progress({"beams": r, "brackets": r,
-					"bolts": clampf((r - 0.3) / 0.7, 0.0, 1.0),
-					"supports": clampf((r - 0.6) / 0.4, 0.0, 1.0),
-					"panels": clampf((r - 0.85) / 0.15, 0.0, 1.0)})
-
-
 func hex_nodes() -> Array:
-	return _hex_nodes
+	return _hexes.nodes() if _hexes != null else []
 
 
 func is_sequence() -> bool:
@@ -1060,7 +1014,7 @@ func _update(delta: float) -> void:
 		if _labour and _prop != null:
 			_carry[_prop.prop_id] = {"t": _t_disp, "ms": Time.get_ticks_msec(),
 				"pid": str(_run.get("project_id", ""))}
-		_apply_hexes(sq)
+		_hexes.apply(sq)
 		_apply_crew(sq, delta)
 		if Time.get_ticks_msec() - _label_ms > 500:
 			_label_ms = Time.get_ticks_msec()

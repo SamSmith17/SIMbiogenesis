@@ -162,12 +162,92 @@ func run(main: Node, _harness: Node) -> Dictionary:
 	var pid := str(r.get("prop_id", ""))
 	await _settle(tree, 10)
 	await _phase(main, tree, sd, pid, at, SiteDeploySchedule.ACTION_DEPLOY)
+	await _interact_phase(main, tree, pid, at)
 	await _phase(main, tree, sd, pid, at, SiteDeploySchedule.ACTION_PACKUP)
 	main.call("pop_camera_claim", "constellation_deploy_check")
 	if _cam != null:
 		_cam.queue_free()
 	loader.call("delete_prop_by_id", pid)
 	return {"ok": _fails.is_empty(), "failures": _fails}
+
+
+## The player's own Interact on the placed array: stow copy by copy (each hex
+## walked out to the staging spot, folded, walked back folded), a reverse
+## mid-flight, then deploy again; never more overlap than at rest.
+func _interact_phase(main: Node, tree: SceneTree, pid: String, at: Vector2) -> void:
+	var prop := PlacedPropService._find_prop_node(main, pid)
+	var rt: LinkageDeployRuntime = null
+	if prop != null:
+		for c in prop.get_children():
+			if c is LinkageDeployRuntime:
+				rt = c
+	_ok(rt != null, "interact: the placed frame has its deploy runtime")
+	if rt == null:
+		return
+	var model := prop.get_node("ModelRoot") as LinkageStructureBuilder
+	rt.toggle_deploy()
+	_ok(rt.is_sequencing() and rt.sequence_hexes().size() == 5 and not model.visible,
+		"interact: stowing plays hex by hex (%d hexes, builder hidden %s)" % [rt.sequence_hexes().size(), str(not model.visible)])
+	var first := {}
+	var last := {}
+	var worst := 0.0
+	var where := ""
+	var shot := false
+	var t := 0.0
+	while rt.is_sequencing() and t < 60.0:
+		await tree.process_frame
+		t += tree.root.get_process_delta_time()
+		var hexes := rt.sequence_hexes()
+		var hulls := {}
+		for i in hexes.size():
+			if is_instance_valid(hexes[i]):
+				hulls[i] = _hull(hexes[i] as LinkageStructureBuilder)
+		if first.is_empty():
+			first = hulls
+		last = hulls
+		for i in hulls:
+			for j in hulls:
+				if int(i) < int(j):
+					var o := _overlap(hulls[i], hulls[j])
+					if o > worst:
+						worst = o
+						where = "hex %d vs %d at %.1f s" % [int(i), int(j), t]
+		if not shot and t > 2.0:
+			shot = true
+			_look(main, at, 26.0)
+			await tree.create_timer(0.4).timeout
+			await _shot(main, "interact_stowing")
+	var base := 0.0
+	for i in first:
+		for j in first:
+			if i != j:
+				base = maxf(base, _overlap(first[i], first[j]))
+				if last.has(j):
+					base = maxf(base, _overlap(first[i], last[j]))
+	_ok(not rt.is_sequencing(), "interact: the stow finished (%.1f s real)" % t)
+	_ok(worst <= base + 0.02, "interact: no hex overlaps another more than at rest (worst %.3f m2 at %s; at rest %.3f)" % [worst, where, base])
+	_ok(not bool(PlacedPropService.get_prop_record(main, pid).get("linkage_deployed", true)) and model.visible
+		and rt.sequence_hexes().is_empty(), "interact: it ends stowed, the real frame shown again")
+	# Reverse mid-flight: open, change your mind, it folds back.
+	rt.toggle_deploy()
+	await tree.create_timer(3.0).timeout
+	var tt := rt.sequence_time()
+	rt.toggle_deploy()
+	await tree.create_timer(0.5).timeout
+	_ok(rt.sequence_time().x < tt.x + 0.01, "interact: a second Interact turns it back (%.0f -> %.0f s)" % [tt.x, rt.sequence_time().x])
+	var t2 := 0.0
+	while rt.is_sequencing() and t2 < 30.0:
+		await tree.create_timer(0.2).timeout
+		t2 += 0.2
+	_ok(not rt.is_deployed() and model.visible, "interact: turned back, it is stowed again")
+	rt.toggle_deploy()
+	var t3 := 0.0
+	while rt.is_sequencing() and t3 < 60.0:
+		await tree.create_timer(0.2).timeout
+		t3 += 0.2
+	await _settle(tree, 10)
+	_ok(rt.is_deployed() and bool(PlacedPropService.get_prop_record(main, pid).get("linkage_deployed", false)),
+		"interact: deployed again hex by hex (%.1f s real)" % t3)
 
 
 func _phase(main: Node, tree: SceneTree, sd: SiteDeployDirector, pid: String, at: Vector2, action: String) -> void:
