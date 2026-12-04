@@ -7,7 +7,7 @@ extends SceneTree
 ##   Godot --headless --path . --script core/blueprints/blueprints_selftest.gd
 
 const Builder := preload("res://core/simkit/simkit_builder.gd")
-const EXPECTED_CHECKS := 46
+const EXPECTED_CHECKS := 81
 
 var _pass := 0
 var _fail := 0
@@ -29,6 +29,9 @@ func _initialize() -> void:
 	_test_records()
 	_test_moved_helpers()
 	_test_prefixed_build()
+	_test_layout_generators()
+	_test_layout_on_v12()
+	_test_turn()
 	var total := _pass + _fail
 	if total != EXPECTED_CHECKS:
 		_fail += 1
@@ -162,3 +165,131 @@ func _test_prefixed_build() -> void:
 		if a == "ctl_world" or b == "ctl_world":
 			into_world = true
 	_ok(not into_world, "no blueprint load is wired to the world's inverter")
+
+
+## BlueprintLayout's generators (F-041 P16): rings, rows, clusters, the world
+## in the way.
+func _test_layout_generators() -> void:
+	var r := BlueprintLayout.ring_radius(12, 24.0)
+	_ok(absf(2.0 * r * sin(PI / 12.0) - 24.0) < 0.001, "ring radius puts neighbours one spacing apart")
+	var ring := BlueprintLayout.radial(12, r, Vector2(5, -3), 30.0)
+	_ok(ring.size() == 12, "12 spots on the ring")
+	var on_ring := true
+	var facing := true
+	for p in ring:
+		var pd: Dictionary = p
+		var pos: Vector2 = pd["pos"]
+		if absf(pos.distance_to(Vector2(5, -3)) - r) > 0.001:
+			on_ring = false
+		var fwd := BlueprintLayout.rotate(Vector2(0, 1), float(pd["yaw"]))
+		if fwd.dot((Vector2(5, -3) - pos).normalized()) < 0.999:
+			facing = false
+	_ok(on_ring, "every spot is on the ring")
+	_ok(facing, "every spot faces the hub")
+	_ok(BlueprintLayout.overlaps(ring, 24.0) == 0, "no two ring spots overlap")
+	var first: Vector2 = (ring[0] as Dictionary)["pos"]
+	_ok(first.is_equal_approx(Vector2(5, -3) + BlueprintLayout.rotate(Vector2(0, r), 30.0)), "the ring starts at start_deg")
+	# A wall across the south of the ring: those spots push outward and clear it.
+	var wall := func(p: Vector2, _reach: float) -> bool: return p.y > 20.0 and p.y < 40.0 and absf(p.x) < 30.0
+	var pushed := BlueprintLayout.radial(8, 30.0, Vector2.ZERO, 0.0, wall, 0.0)
+	var south: Vector2 = (pushed[0] as Dictionary)["pos"]
+	_ok(south.y >= 40.0 and not bool((pushed[0] as Dictionary)["blocked"]), "a blocked ring spot moves out past the wall (%s)" % str(south))
+	_ok(((pushed[4] as Dictionary)["pos"] as Vector2).distance_to(Vector2.ZERO) < 30.001, "an unblocked spot stays on the ring")
+	var all_in := func(_p: Vector2, _reach: float) -> bool: return true
+	var stuck := BlueprintLayout.radial(3, 10.0, Vector2.ZERO, 0.0, all_in)
+	_ok(bool((stuck[0] as Dictionary)["blocked"]), "a spot that never clears is marked blocked")
+	var grid := BlueprintLayout.rows(7, 3, Vector2(24, 24), Vector2(-24, 40))
+	_ok(grid.size() == 7 and BlueprintLayout.overlaps(grid, 24.0) == 0, "rows: 7 spots, none overlapping")
+	_ok(((grid[3] as Dictionary)["pos"] as Vector2).is_equal_approx(Vector2(-24, 64)), "rows: the fourth starts the second row")
+	var hole := func(p: Vector2, _reach: float) -> bool: return p.is_equal_approx(Vector2(0, 40))
+	var skipped := BlueprintLayout.rows(3, 3, Vector2(24, 24), Vector2(-24, 40), Vector2.ZERO, hole)
+	_ok(((skipped[1] as Dictionary)["pos"] as Vector2).is_equal_approx(Vector2(24, 40)), "rows: a blocked cell is skipped")
+	var cl := BlueprintLayout.cluster(15, 24.0, 7, Vector2(0, 80))
+	var cl2 := BlueprintLayout.cluster(15, 24.0, 7, Vector2(0, 80))
+	_ok(cl.size() == 15 and BlueprintLayout.overlaps(cl, 24.0) == 0, "cluster: 15 spots, none closer than the spacing")
+	var same := true
+	for i in cl.size():
+		if not ((cl[i] as Dictionary)["pos"] as Vector2).is_equal_approx((cl2[i] as Dictionary)["pos"]):
+			same = false
+	_ok(same, "cluster: the same seed gives the same spots")
+	var cl3 := BlueprintLayout.cluster(15, 24.0, 8, Vector2(0, 80))
+	_ok(not ((cl3[3] as Dictionary)["pos"] as Vector2).is_equal_approx((cl[3] as Dictionary)["pos"]), "cluster: another seed moves them")
+	var no_left := func(p: Vector2, _reach: float) -> bool: return p.x < 0.0
+	var cl4 := BlueprintLayout.cluster(6, 24.0, 7, Vector2(0, 80), Vector2.ZERO, no_left)
+	var right_only := true
+	for p in cl4:
+		if ((p as Dictionary)["pos"] as Vector2).x < 0.0:
+			right_only = false
+	_ok(cl4.size() == 6 and right_only, "cluster: blocked ground is never used")
+	_ok(BlueprintLayout.resolve("as_designed")["kind"] == BlueprintLayout.KIND_DESIGN, "an old string layout reads as the design's own")
+	_ok(BlueprintLayout.resolve({"kind": "nope"})["kind"] == BlueprintLayout.KIND_DESIGN, "an unknown kind reads as the design's own")
+
+
+## The v12 greenhouses laid out: all 15 get a spot (the design drew 12), on a
+## ring clear of the rest of the camp.
+func _test_layout_on_v12() -> void:
+	var d := SiteBlueprint.load_preset_design("closed_loop_v12")
+	var n_ghb := 0
+	for nd: Dictionary in (d["nodes"] as Array):
+		if str(nd.get("id", "")) == "ghb":
+			n_ghb = int(nd.get("count", 1))
+	var drawn: Array = []
+	for tw: Dictionary in (d["world"]["twins"] as Array):
+		if str(tw.get("node", "")) == "ghb":
+			drawn = tw.get("positions", [])
+	_ok(n_ghb == 15 and drawn.size() == 12, "v12 has 15 beds but draws 12 spots (%d / %d)" % [n_ghb, drawn.size()])
+	var res := BlueprintLayout.apply(d, {"kind": "radial"})
+	var lay: Dictionary = res["design"]
+	var pos: Array = []
+	for tw: Dictionary in (lay["world"]["twins"] as Array):
+		if str(tw.get("node", "")) == "ghb":
+			pos = tw.get("positions", [])
+			_ok(bool(tw.get("face_centre", false)), "ring beds face the hub")
+	_ok(pos.size() == 15, "the ring gives all 15 beds a spot")
+	var r := float(res["radius"])
+	var on := true
+	for p in pos:
+		if absf(Vector2(float(p[0]), float(p[1])).length() - r) > 0.05:
+			on = false
+	_ok(on, "every bed is on the ring (r %.1f m)" % r)
+	_ok(BlueprintLayout.overlaps(res["poses"], 2.0 * BlueprintLayout.DOME_REACH_M) == 0, "no two domes overlap")
+	var clear := true
+	for s in BlueprintLayout.shapes(lay, false):
+		var sd: Dictionary = s
+		for p2 in pos:
+			if (sd["at"] as Vector2).distance_to(Vector2(float(p2[0]), float(p2[1]))) < float(sd["reach"]) + BlueprintLayout.DOME_REACH_M:
+				clear = false
+	_ok(clear, "the ring clears everything else of the camp")
+	_ok(SiteBlueprint.kit_count(lay) == SiteBlueprint.kit_count(d), "the layout keeps the kit count (%d)" % SiteBlueprint.kit_count(lay))
+	_ok((d["world"]["twins"][0] as Dictionary)["positions"].size() == 12, "the design itself is not changed")
+	for kind in [BlueprintLayout.KIND_ROWS, BlueprintLayout.KIND_CLUSTER]:
+		var r2 := BlueprintLayout.apply(d, {"kind": kind})
+		var core := BlueprintLayout.core_rect(r2["design"])
+		var outside := true
+		for p3 in (r2["poses"] as Array):
+			var v: Vector2 = (p3 as Dictionary)["pos"]
+			if core.grow(BlueprintLayout.DOME_REACH_M - 0.01).has_point(v):
+				outside = false
+		_ok((r2["poses"] as Array).size() == 15 and BlueprintLayout.overlaps(r2["poses"], 24.0) == 0 and outside,
+			"%s: 15 domes, apart, outside the camp" % kind)
+	var as_drawn := BlueprintLayout.apply(d, {"kind": "design"})
+	_ok((as_drawn["design"]["world"]["twins"][0] as Dictionary)["positions"].size() == 12, "As drawn keeps the design's spots")
+	var a := SiteBlueprint.design_for_add(d, "bp1_", Vector2.ZERO, {"layout": {"kind": "radial"}, "turn_deg": 90.0})
+	_ok(((a["world"]["twins"][0] as Dictionary)["positions"] as Array).size() == 15 and float(a["_turn_deg"]) == 90.0,
+		"design_for_add takes the layout and the turn")
+	var rec := SiteBlueprint.record("bp1", "closed_loop_v12", Vector2.ZERO, "crew", "bp1_", [], [], 0.0, 90.0, {"kind": "radial"})
+	var back := SiteBlueprint.normalize_records([rec])
+	_ok(float(back[0]["yaw"]) == 90.0 and str((back[0]["layout"] as Dictionary)["kind"]) == "radial", "the record keeps the turn and the layout")
+
+
+## Turning: an offset turns the way a prop's yaw turns its model.
+func _test_turn() -> void:
+	var v := BlueprintLayout.rotate(Vector2(3, 4), 37.0)
+	var b := Basis(Vector3.UP, deg_to_rad(37.0)) * Vector3(3, 0, 4)
+	_ok(v.is_equal_approx(Vector2(b.x, b.z)), "rotate matches Godot's turn about +Y")
+	_ok(BlueprintLayout.rotate(Vector2(0, 1), BlueprintLayout.yaw_toward(Vector2(1, -1))).is_equal_approx(Vector2(1, -1).normalized()),
+		"yaw_toward turns +Z onto the direction")
+	_ok(BlueprintLayout.rotate(BlueprintLayout.rotate(Vector2(5, 2), 50.0), -50.0).is_equal_approx(Vector2(5, 2)), "turn and back")
+	var fp := SiteBlueprintApplier.offset_blocked_fn(func(p: Vector2, _r: float) -> bool: return p.is_equal_approx(Vector2(10, 0)),
+		Vector2(10, 5), 90.0)
+	_ok(bool(fp.call(BlueprintLayout.rotate(Vector2(0, -5), -90.0), 0.0)), "the offset test turns back into the world")

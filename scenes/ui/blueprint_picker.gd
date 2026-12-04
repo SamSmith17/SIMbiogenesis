@@ -4,7 +4,7 @@ extends RefCounted
 ## Add a whole working site to this world (F-041 P15): Library → Blueprints →
 ## a blueprint → this window. Where it goes (where you stand, or beside the
 ## site marker), how it goes up (the crew builds it kit by kit, power first,
-## or it stands at once), Add; and the blueprints this world already has, with
+## or it stands at once), then the ghost (BlueprintGhost) to place it; and the blueprints this world already has, with
 ## Build it now. Made by BlueprintPicker.open(host, preset_id).
 
 const GAP_M := 25.0
@@ -81,28 +81,16 @@ static func open(host: Node, preset_id: String) -> ModalFrame:
 	if not have_world:
 		status.text = "A blueprint needs a world with a map. Open one first."
 
+	# Add opens the ghost: the blueprint drawn on the ground, to drag, turn
+	# and lay out before anything is placed (F-041 P16).
 	var do_add := func() -> void:
 		if bool(state["busy"]) or not have_world:
 			return
-		state["busy"] = true
 		var origin := origin_for(main, str(state["where"]), design)
-		status.text = "Adding %s… (the graph, %s)" % [str(p.get("label", "")), UiText.count(SiteBlueprint.kit_count(design), "kit")]
-		var add_ap := SiteBlueprintApplier.new()
-		add_ap.setup(main, "blueprint_part")
-		var res: Dictionary = await add_ap.add_blueprint(preset_id, origin, str(state["mode"]))
-		state["busy"] = false
-		print("blueprint add: %s %s" % [str(res.get("timings", {})), str(res.get("notes", []))])
-		if not bool(res.get("ok", false)):
-			status.text = "Not added: %s" % str(res.get("error", ""))
-			return
-		var msg := "%s added: %s" % [str(p.get("label", "")), UiText.count(int(res.get("kits", 0)), "kit")]
-		if str(state["mode"]) == SiteBlueprint.MODE_CREW:
-			msg += ", %d queued for the crew" % int(res.get("queued", 0))
-		if main.has_method("show_toast"):
-			main.call("show_toast", msg)
 		m.close()
-	var add := m.add_button("Add to this world", ModalFrame.PRIMARY, do_add,
-		"Adds the blueprint's graph, kits, people's spaces and chores.")
+		BlueprintGhost.open(main, preset_id, origin, str(state["mode"]))
+	var add := m.add_button("Choose the spot…", ModalFrame.PRIMARY, do_add,
+		"Shows the blueprint on the ground: drag it, turn it, lay the greenhouses out, then Place here.")
 	add.name = "bp_add"
 	var cancel := m.add_button("Cancel", ModalFrame.SECONDARY, m.close)
 	cancel.name = "bp_cancel"

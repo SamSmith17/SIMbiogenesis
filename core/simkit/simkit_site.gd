@@ -66,15 +66,21 @@ static func tag_spaces(main: Node, bridge: Object, design: Dictionary, ids: Dict
 	if reg == null:
 		return 0
 	var c: Vector2 = centre if centre.is_finite() else SiteCentre.xz(main)
+	# A blueprint turned about its origin (`_turn_deg`, F-041 P16) turns its
+	# spaces with it.
+	var turn := float(design.get("_turn_deg", 0.0))
 	var n := 0
 	for s: Dictionary in (design.get("spaces", []) as Array):
 		var at: Array = s.get("at", [0, 0])
 		var size: Array = s.get("size", [4, 4])
-		var cx := c.x + float(at[0])
-		var cz := c.y + float(at[1])
 		var hw := float(size[0]) * 0.5
 		var hd := float(size[1]) * 0.5
-		var poly := [[cx - hw, cz - hd], [cx + hw, cz - hd], [cx + hw, cz + hd], [cx - hw, cz + hd]]
+		var poly := []
+		for corner in [Vector2(-hw, -hd), Vector2(hw, -hd), Vector2(hw, hd), Vector2(-hw, hd)]:
+			var o: Vector2 = Vector2(float(at[0]), float(at[1])) + corner
+			if turn != 0.0:
+				o = BlueprintLayout.rotate(o, turn)
+			poly.append([c.x + o.x, c.y + o.y])
 		var sid := str(reg.call("set_space_type", {"kind": "area", "poly": poly},
 			str(s.get("type", "")), int(s.get("capacity", 0)), str(s.get("label", ""))))
 		if sid.is_empty():

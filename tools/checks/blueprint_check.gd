@@ -7,7 +7,9 @@ extends RefCounted
 ##
 ## 1. Library → Blueprints → Closed Loop Ten (v12) → the picker, by REAL
 ##    clicks; UiAudit on the picker; "Beside the site", "The crew builds it",
-##    Add.
+##    Choose the spot. The ghost (P16): Ring by a REAL click, a REAL drag of
+##    the ghost, R to turn it, UiAudit, Place here; the record keeps both, the
+##    15 domes stand on one ring and wait in the build order.
 ## 2. The world's graph untouched, the blueprint's nodes prefixed bp1_ beside
 ##    it; every kit packed where it stands with its build part; the site's
 ##    build order takes them power first; the crew took some; the people's
@@ -101,8 +103,52 @@ func run(main: Node, _harness: Node) -> Dictionary:
 	await HarnessInput.click(vp, HarnessInput.center_of(beside))
 	await HarnessInput.click(vp, HarnessInput.center_of(crew))
 	_ok(beside.button_pressed and crew.button_pressed, "Beside the site and The crew builds it are chosen")
-	var t0 := Time.get_ticks_msec()
 	await HarnessInput.click(vp, HarnessInput.center_of(add))
+	await _wait(tree, 1.0)
+
+	# ---- 1b. the ghost (P16): Ring, a REAL drag, R to turn, Place here --------
+	var ghost: Node = main.get_node_or_null("BlueprintGhost")
+	_ok(ghost != null, "Choose the spot opens the ghost")
+	if ghost == null:
+		return {"ok": false, "fails": _fails}
+	var gpanel := tree.root.find_child("blueprint_ghost_panel", true, false) as Control
+	var ring_btn := gpanel.find_child("bp_layout_radial", true, false) as Button if gpanel != null else null
+	var place_btn := gpanel.find_child("bp_ghost_place", true, false) as Button if gpanel != null else null
+	_ok(ring_btn != null and place_btn != null, "the ghost's panel has Ring and Place here")
+	if place_btn == null:
+		return {"ok": false, "fails": _fails}
+	await HarnessInput.click(vp, HarnessInput.center_of(ring_btn))
+	await _wait(tree, 0.4)
+	var gs: Dictionary = ghost.call("state")
+	_ok(str((gs["layout"] as Dictionary)["kind"]) == BlueprintLayout.KIND_RADIAL, "a REAL click on Ring lays the greenhouses on a ring")
+	var gaudit := UiAudit.run(vp)
+	print("%s: ghost ui audit — %s" % [PREFIX, UiAudit.summary_line(gaudit)])
+	for fd in (gaudit.get("findings", []) as Array):
+		if str((fd as Dictionary).get("severity", "")) == "error":
+			print("%s:   %s" % [PREFIX, str(fd)])
+	_ok(int(gaudit.get("errors", 0)) == 0, "the ghost passes UiAudit")
+	await _shot(main, "01b_ghost_ring")
+	var o0: Vector2 = gs["origin"]
+	var a: Vector2 = ghost.call("origin_screen")
+	var b2 := a + Vector2(140, 60)
+	var t_drag := Time.get_ticks_msec()
+	await HarnessInput.drag(vp, a, b2, 16)
+	var drag_ms := Time.get_ticks_msec() - t_drag
+	await _wait(tree, 0.3)
+	gs = ghost.call("state")
+	var o1: Vector2 = gs["origin"]
+	var screen_now: Vector2 = ghost.call("origin_screen")
+	_ok(o1.distance_to(o0) > 5.0 and screen_now.distance_to(b2) < 12.0,
+		"a REAL drag moves the ghost with the pointer (%.1f m, %.0f px off)" % [o1.distance_to(o0), screen_now.distance_to(b2)])
+	print("%s: ghost drag of 16 steps took %d ms" % [PREFIX, drag_ms])
+	await HarnessInput.key(vp, KEY_R)
+	await _wait(tree, 0.3)
+	gs = ghost.call("state")
+	_ok(absf(float(gs["turn_deg"]) - 15.0) < 0.01, "R turns it 15° (%.1f)" % float(gs["turn_deg"]))
+	print("%s: ghost blocked shapes %d of %d" % [PREFIX, int(gs["blocked"]), int(gs["shapes"])])
+	await _shot(main, "01c_ghost_moved_turned")
+	var t0 := Time.get_ticks_msec()
+	await HarnessInput.click(vp, HarnessInput.center_of(place_btn))
 	var recs: Array = []
 	for i in 2400:
 		await tree.process_frame
@@ -118,6 +164,36 @@ func run(main: Node, _harness: Node) -> Dictionary:
 	await _wait(tree, 1.0)
 	var rec: Dictionary = recs[0]
 	_ok(str(rec["prefix"]) == "bp1_" and str(rec["mode"]) == SiteBlueprint.MODE_CREW, "prefix bp1_, crew")
+	_ok(str((rec["layout"] as Dictionary).get("kind", "")) == BlueprintLayout.KIND_RADIAL and absf(float(rec["yaw"]) - 15.0) < 0.01,
+		"the record keeps the ring and the turn")
+	var ro: Array = rec["origin"]
+	_ok(Vector2(float(ro[0]), float(ro[1])).distance_to(o1) < 0.01, "it was added where the ghost was dragged")
+	# The greenhouses on one ring round the origin, one per bed, none overlapping,
+	# and waiting in the build order rather than all started at once.
+	var domes: Array = []
+	for pid0 in (rec["prop_ids"] as Array):
+		var pr0 := PlacedPropService.get_prop_record(main, str(pid0))
+		if not str(pr0.get("greenhouse_for", "")).is_empty():
+			domes.append(pr0)
+	var ring_r: Array = []
+	var dome_pts: Array = []
+	var dome_building := 0
+	for pr1 in domes:
+		var dp := Vector2(float((pr1 as Dictionary).get("x", 0.0)), float((pr1 as Dictionary).get("z", 0.0)))
+		ring_r.append(dp.distance_to(o1))
+		dome_pts.append({"pos": dp})
+		var bsd: Variant = (pr1 as Dictionary).get("build_state")
+		if bsd is Dictionary and not (bsd as Dictionary).is_empty():
+			dome_building += 1
+	var rmin := 1e9
+	var rmax := 0.0
+	for rv in ring_r:
+		rmin = minf(rmin, float(rv))
+		rmax = maxf(rmax, float(rv))
+	_ok(domes.size() == 15, "a dome over each of the 15 beds (%d)" % domes.size())
+	_ok(not ring_r.is_empty() and rmax - rmin < 31.0, "the domes stand on one ring (%.1f to %.1f m out)" % [rmin, rmax])
+	_ok(BlueprintLayout.overlaps(dome_pts, 2.0 * BlueprintLayout.DOME_REACH_M - 0.5) == 0, "no two domes overlap")
+	_ok(dome_building <= 3, "the domes go up a few at a time as the crew frees up (%d under way)" % dome_building)
 
 	# ---- 2. what it added ----------------------------------------------------
 	var untouched := true

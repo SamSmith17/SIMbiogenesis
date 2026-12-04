@@ -18,6 +18,9 @@ var sgv: Node
 var loader: Node
 var model: GraphModel
 var centre := Vector2.ZERO
+## The whole blueprint turned about `centre` (degrees, like a prop's yaw):
+## every offset `at()` hands out and every yaw placed turn with it.
+var turn_deg := 0.0
 var tag := "sysdesign"
 ## Extra record keys stamped on every prop placed (the first arrival marks its
 ## props `first_arrival: true`).
@@ -54,7 +57,10 @@ func frames(n: int) -> void:
 
 func at(a: Variant) -> Vector2:
 	var arr: Array = a
-	return centre + Vector2(float(arr[0]), float(arr[1]))
+	var o := Vector2(float(arr[0]), float(arr[1]))
+	if turn_deg != 0.0:
+		o = BlueprintLayout.rotate(o, turn_deg)
+	return centre + o
 
 
 ## The record keys a placed prop of this blueprint carries.
@@ -159,7 +165,7 @@ func pack_and_stow_kits(container_id: String, hosts: Array = []) -> int:
 ## Tag the people's area spaces from the design's `spaces` list (bridge needed),
 ## round this applier's centre.
 func tag_spaces(bridge: Object, design: Dictionary, skip_types: Array = []) -> int:
-	var d := {"spaces": []}
+	var d := {"spaces": [], "_turn_deg": turn_deg}
 	for s: Dictionary in (design.get("spaces", []) as Array):
 		if not (str(s.get("type", "")) in skip_types):
 			(d["spaces"] as Array).append(s)
@@ -240,7 +246,7 @@ func place_twins(tw: Dictionary, only: Array = []) -> void:
 		if it.is_empty():
 			continue
 		var p := at(twin_offset(tw, i))
-		var yaw := float(tw.get("yaw", 0.0))
+		var yaw := float(tw.get("yaw", 0.0)) + turn_deg
 		if bool(tw.get("face_centre", false)):
 			var to := centre - p
 			yaw = rad_to_deg(atan2(to.x, to.y))
@@ -333,12 +339,12 @@ func place_pv(pv: Dictionary) -> void:
 		return
 	var p := at(pv.get("at", [0, 0]))
 	var r := PlacedPropService.place_model_at_xz(main, PvArrayBuilder.MODEL_ID, p.x, p.y, stamp({
-		"yaw": float(pv.get("yaw", 0.0)), "graph_item_id": str(arr[0]),
+		"yaw": float(pv.get("yaw", 0.0)) + turn_deg, "graph_item_id": str(arr[0]),
 		"pv_array_spec": {"count": int(pv.get("count", 18)), "cols": int(pv.get("cols", 9)),
 			"rows": int(pv.get("rows", 2)), "tilt_deg": float(pv.get("tilt_deg", 30.0))}}))
 	await frames(6)
 	if bool(r.get("ok", false)):
-		kits.append({"pid": str(r["prop_id"]), "x": p.x, "z": p.y, "yaw": float(pv.get("yaw", 0.0)),
+		kits.append({"pid": str(r["prop_id"]), "x": p.x, "z": p.y, "yaw": float(pv.get("yaw", 0.0)) + turn_deg,
 			"stow": false, "cat": SiteBlueprint.CAT_POWER})
 
 
@@ -346,7 +352,7 @@ func place_pv(pv: Dictionary) -> void:
 func place_prop(pr: Dictionary) -> void:
 	var p := at(pr.get("at", [0, 0]))
 	var r := PlacedPropService.place_model_at_xz(main, str(pr.get("model", "")), p.x, p.y,
-		stamp({"yaw": float(pr.get("yaw", 0.0))}))
+		stamp({"yaw": float(pr.get("yaw", 0.0)) + turn_deg}))
 	await frames(3)
 	if not bool(r.get("ok", false)):
 		notes.append("prop %s was not placed" % str(pr.get("model", "")))
@@ -366,7 +372,7 @@ func place_prop(pr: Dictionary) -> void:
 		if reg != null:
 			reg.call("set_space_type", {"kind": "prop", "prop_id": pid}, str(pr["space"]),
 				int(pr.get("capacity", 0)), str(pr.get("label", "")))
-	kits.append({"pid": pid, "x": p.x, "z": p.y, "yaw": float(pr.get("yaw", 0.0)), "stow": bool(pr.get("stow", false)),
+	kits.append({"pid": pid, "x": p.x, "z": p.y, "yaw": float(pr.get("yaw", 0.0)) + turn_deg, "stow": bool(pr.get("stow", false)),
 		"cat": SiteBlueprint.prop_category(pr)})
 
 
@@ -438,7 +444,50 @@ func chore_target(ch: Dictionary) -> Dictionary:
 ## `mode` crew = every kit packed where it stands and queued for the crew in
 ## build order (power first); instant = everything stands at once. Call
 ## `setup` first. Returns {ok, error, record, kits, queued, notes}.
-func add_blueprint(preset_id: String, origin: Vector2, mode: String = SiteBlueprint.MODE_CREW) -> Dictionary:
+## Where the world is in the way, as Callable(world_xz: Vector2, reach: float)
+## -> bool: a building, a road, water (the vegetation exclusion index) or a
+## placed prop's footprint under the spot or round its edge. Built once and
+## reused (it indexes every building of the map).
+func world_blocked_fn() -> Callable:
+	var excl := Callable()
+	if loader.has_method("veg_point_excluded_callable"):
+		excl = loader.call("veg_point_excluded_callable")
+	var polys: Array = loader.call("nav_solid_footprints") if loader.has_method("nav_solid_footprints") else []
+	var boxes: Array = []
+	for poly in polys:
+		var pa: PackedVector2Array = poly
+		var lo := Vector2(INF, INF)
+		var hi := Vector2(-INF, -INF)
+		for v in pa:
+			lo = Vector2(minf(lo.x, v.x), minf(lo.y, v.y))
+			hi = Vector2(maxf(hi.x, v.x), maxf(hi.y, v.y))
+		boxes.append([Rect2(lo, hi - lo), pa])
+	return func(p: Vector2, reach: float) -> bool:
+		var pts: Array = [p]
+		if reach > 0.0:
+			for k in 8:
+				var a := TAU * float(k) / 8.0
+				pts.append(p + Vector2(cos(a), sin(a)) * reach * 0.85)
+		for q in pts:
+			var qv: Vector2 = q
+			if excl.is_valid() and bool(excl.call(qv)):
+				return true
+			for b in boxes:
+				if (b[0] as Rect2).grow(0.5).has_point(qv) and Geometry2D.is_point_in_polygon(qv, b[1]):
+					return true
+		return false
+
+
+## The same in a blueprint's own frame (offsets from `origin`, before `turn`).
+static func offset_blocked_fn(world_fn: Callable, origin: Vector2, turn: float) -> Callable:
+	return func(o: Vector2, reach: float) -> bool:
+		return bool(world_fn.call(origin + BlueprintLayout.rotate(o, turn), reach))
+
+
+## opts: layout (a BlueprintLayout record), turn_deg, blocked_world (a
+## world_blocked_fn() already built, e.g. by the ghost).
+func add_blueprint(preset_id: String, origin: Vector2, mode: String = SiteBlueprint.MODE_CREW,
+		opts: Dictionary = {}) -> Dictionary:
 	var out := {"ok": false, "error": "", "record": {}, "kits": 0, "queued": 0, "notes": notes}
 	var design := SiteBlueprint.load_preset_design(preset_id)
 	if design.is_empty():
@@ -453,7 +502,16 @@ func add_blueprint(preset_id: String, origin: Vector2, mode: String = SiteBluepr
 	tag = "blueprint_part"
 	extra = {"site_blueprint": bid}
 	centre = origin
-	var d := SiteBlueprint.design_for_add(design, prefix, origin)
+	turn_deg = float(opts.get("turn_deg", 0.0))
+	var layout := BlueprintLayout.resolve(opts.get("layout", {}))
+	var add_opts := {"turn_deg": turn_deg}
+	if str(layout["kind"]) != BlueprintLayout.KIND_DESIGN:
+		var wfn: Callable = opts.get("blocked_world", Callable())
+		if not wfn.is_valid():
+			wfn = world_blocked_fn()
+		add_opts["layout"] = layout
+		add_opts["blocked"] = offset_blocked_fn(wfn, origin, turn_deg)
+	var d := SiteBlueprint.design_for_add(design, prefix, origin, add_opts)
 	# Its people live here from now (not from the site's own ARRIVE).
 	for n: Dictionary in (d.get("nodes", []) as Array):
 		if str(n.get("preset", "")).begins_with("Population"):
@@ -551,7 +609,7 @@ func add_blueprint(preset_id: String, origin: Vector2, mode: String = SiteBluepr
 			if not str(iid).is_empty() and not item_ids.has(str(iid)):
 				item_ids.append(str(iid))
 	var rec := SiteBlueprint.record(bid, preset_id, origin, mode, prefix, item_ids, prop_ids,
-		float(main.call("get_absolute_hours")))
+		float(main.call("get_absolute_hours")), turn_deg, layout)
 	records.append(rec)
 	SiteBlueprint.save_records(file, records)
 	var insp: Variant = sgv.get("_inspector_panel")

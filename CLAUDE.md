@@ -18443,9 +18443,32 @@ preset_id)`, modal audit entry `blueprint_picker`).
   every kit packed with its part and in the build order power first, the
   sleep area round the origin, chores on the board, Build it now by a REAL
   click, a second add as bp2_ instant).
-- Not done: turning the layout (`yaw` is stored as 0), the plan's radial
-  layout choice, removing a blueprint, more presets, the 15 v12 bed nodes
-  have 12 positions (beds 13-15 stand at the design's grid default).
+- **Layouts and the ghost (P16).** `BlueprintLayout` (pure) moves the
+  greenhouses (twin entries with `with_dome`, or `"layout": true`):
+  - `radial` (ring round the origin, radius from the spacing or wide enough
+    to clear the rest of the camp, whichever is bigger; a blocked spot moves
+    outward up to 30 m), `rows`, `cluster` (sunflower candidates + hashed
+    jitter, seeded); rows and clusters stay outside the camp's box;
+  - `apply(design, layout, blocked)` rewrites their `positions` (all 15 v12
+    beds get a spot) with `face_centre`; `shapes` / `core_rect` describe a
+    blueprint as discs and boxes; `rotate(v, deg)` turns like a prop's yaw.
+  - The record's `layout` is a dict (`resolve`; the old "as_designed"
+    string reads as the design's own), `yaw` is the turn.
+  - `design_for_add(..., opts)` takes `layout`, `turn_deg` (`_turn_deg` on
+    the design: `Site.tag_spaces` turns the spaces) and `blocked`; the
+    applier's `at()` and every placed yaw turn by `turn_deg`.
+  - `SiteBlueprintApplier.world_blocked_fn()` = buildings, roads, water (the
+    vegetation exclusion index) and placed props' footprints, built once;
+    `offset_blocked_fn` puts it in the blueprint's own frame.
+  - The picker's **Choose the spot…** opens `BlueprintGhost`
+    (scenes/ui/blueprint_ghost.gd, Main child): the blueprint as flat
+    outlines under a top-down camera claim, drag to move, R / Shift+R
+    15°, right-drag pans, wheel zooms, chips `bp_layout_<kind>`, red where
+    something is in the way, **Place here** (`bp_ghost_place`, Enter) adds
+    it. Check API: `state()`, `origin_screen()`, `set_layout`, `turn`,
+    `move_to`, `place()`.
+- Not done: removing a blueprint, more presets, choosing the ring's radius
+  or start angle by hand.
 - ⚠ **A build that clears the graph and re-adds a camp under the same id**
   (the Closed Loop tool's `hab`) used to hand the new camp the OLD camp's
   live engine: the bridge drops a camp only when a tick finds it gone, and

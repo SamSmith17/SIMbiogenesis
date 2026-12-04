@@ -61,9 +61,16 @@ static func load_preset_design(id: String) -> Dictionary:
 
 ## The design made ready to add to a world: the opening's parts dropped, the
 ## world's date, environment and labour rule kept, every graph id prefixed,
-## people living at `origin` (world xz).
-static func design_for_add(design: Dictionary, prefix: String, origin: Vector2) -> Dictionary:
+## people living at `origin` (world xz). opts (P16):
+##   layout    a BlueprintLayout record: the greenhouses on a ring / rows / a
+##             cluster instead of where the design drew them
+##   turn_deg  the whole blueprint turned about its origin (like a prop's yaw)
+##   blocked   Callable(offset: Vector2, reach: float) -> bool in the design's
+##             own frame: where the world is in the way of a layout spot
+static func design_for_add(design: Dictionary, prefix: String, origin: Vector2, opts: Dictionary = {}) -> Dictionary:
 	var d: Dictionary = design.duplicate(true)
+	if opts.has("layout"):
+		d = BlueprintLayout.apply(d, opts["layout"], opts.get("blocked", Callable()))["design"]
 	var world: Dictionary = d.get("world", {})
 	for k in OPENING_KEYS:
 		world.erase(k)
@@ -76,6 +83,7 @@ static func design_for_add(design: Dictionary, prefix: String, origin: Vector2) 
 	d["_keep_date"] = true
 	d["_keep_ledger"] = true
 	d["_origin"] = origin
+	d["_turn_deg"] = float(opts.get("turn_deg", 0.0))
 	return d
 
 
@@ -198,9 +206,9 @@ static func _node_counts(design: Dictionary) -> Dictionary:
 
 ## One line of a world's blueprint list.
 static func record(id: String, preset_id: String, origin: Vector2, mode: String, prefix: String,
-		item_ids: Array, prop_ids: Array, added_h: float) -> Dictionary:
-	return {"id": id, "preset": preset_id, "origin": [origin.x, origin.y], "yaw": 0.0,
-		"layout": "as_designed", "item_ids": item_ids.duplicate(), "prop_ids": prop_ids.duplicate(),
+		item_ids: Array, prop_ids: Array, added_h: float, yaw: float = 0.0, layout: Variant = {}) -> Dictionary:
+	return {"id": id, "preset": preset_id, "origin": [origin.x, origin.y], "yaw": yaw,
+		"layout": BlueprintLayout.resolve(layout), "item_ids": item_ids.duplicate(), "prop_ids": prop_ids.duplicate(),
 		"mode": mode, "prefix": prefix, "added_h": added_h}
 
 
@@ -224,7 +232,7 @@ static func normalize_records(parsed: Variant) -> Array:
 			mode = MODE_CREW
 		out.append({"id": str(d["id"]), "preset": str(d["preset"]),
 			"origin": [float(o[0]) if o.size() > 0 else 0.0, float(o[1]) if o.size() > 1 else 0.0],
-			"yaw": float(d.get("yaw", 0.0)), "layout": str(d.get("layout", "as_designed")),
+			"yaw": float(d.get("yaw", 0.0)), "layout": BlueprintLayout.resolve(d.get("layout")),
 			"item_ids": (d.get("item_ids", []) as Array).duplicate() if d.get("item_ids") is Array else [],
 			"prop_ids": (d.get("prop_ids", []) as Array).duplicate() if d.get("prop_ids") is Array else [],
 			"mode": mode, "prefix": str(d.get("prefix", "")), "added_h": float(d.get("added_h", 0.0))})
