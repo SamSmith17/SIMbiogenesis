@@ -10,7 +10,11 @@ extends RefCounted
 ##   $env:SYSDESIGN = "bombay_ten"
 ##   tools\harness.ps1 -World <world id> -RunScript res://tools/checks/closed_loop_world_check.gd -Label closed_loop_world -Timeout 2400
 ##
-## CLW_HOURS = sim hours to watch after the deploy (default 30).
+## CLW_HOURS = sim hours to watch after the build (default 30).
+## The whole v12 site (55 kits) takes ten people ~190 sim-h: CLW_BUILD_H=400
+## CLW_BUILD_SPEED=0.2 runs it in ~30 min.
+## CLW_BUILD_H = sim hours the crew gets to build every kit (default 60).
+## CLW_BUILD_SPEED = the clock during the build, as time_scale (default 0.05 = 180x).
 
 const Build := preload("res://tools/fixes/closed_loop_world.gd")
 
@@ -118,20 +122,27 @@ func run(main: Node, harness: Node) -> Dictionary:
 	await _shot(main, "02_parked")
 
 	# The deploy: faster clock, watch the kits go up.
-	main.set("time_scale", 0.05)
+	var build_h := 60.0
+	if not OS.get_environment("CLW_BUILD_H").is_empty():
+		build_h = float(OS.get_environment("CLW_BUILD_H"))
+	var build_speed := 0.05
+	if not OS.get_environment("CLW_BUILD_SPEED").is_empty():
+		build_speed = float(OS.get_environment("CLW_BUILD_SPEED"))
+	var build_wall := maxf(900.0, 1.5 * build_h / build_speed)
+	main.set("time_scale", build_speed)
 	var fired := false
 	var built_at := -1.0
 	var half_shot := false
 	t_wall = 0.0
 	var last_print := -1.0
-	while t_wall < 900.0:
+	while t_wall < build_wall:
 		await tree.create_timer(1.0).timeout
 		t_wall += 1.0
 		var now := float(main.call("get_absolute_hours"))
 		var left := _packed_left(loader)
 		if not fired and now > deploy_h:
 			fired = true
-		if now - last_print >= 1.0:
+		if now - last_print >= 4.0:
 			last_print = now
 			var st: Dictionary = sd.call("status")
 			var sm: Dictionary = bridge.call("summary_for", hab_id)
@@ -144,7 +155,7 @@ func run(main: Node, harness: Node) -> Dictionary:
 		if left == 0 and not bool((sd.call("status") as Dictionary).get("active", false)):
 			built_at = now
 			break
-		if now - deploy_h > 60.0:
+		if now - deploy_h > build_h:
 			break
 	_ok(fired, "the clock crossed the deploy event")
 	_ok(built_at > 0.0, "every kit was built by the crew (%.1f h after the deploy; %d left)" % [
@@ -189,15 +200,35 @@ func run(main: Node, harness: Node) -> Dictionary:
 			if int(cd.get("done_day", -1)) < 0:
 				print("closed-loop-world: open chore: %s key=%s" % [str(cd.get("label", "")), str(cd.get("chore_key", ""))])
 	print("closed-loop-world: nodes seen running: ", ran.keys())
-	for want in ["gh", "kitchen", "gfilter", "compost"]:
+	for want in ["kitchen", "gfilter"]:
 		_ok(ran.has(want), "%s ran after the build" % want)
+	# The greenhouse beds are plants, not machines: they are planted by the
+	# build and then establish over weeks.
+	var beds := 0
+	var planted := 0
+	for itp: Dictionary in model.items_of_type("plant"):
+		var psp: Dictionary = itp.get("specs", {})
+		if str(psp.get("sysdesign_id", "")) != "ghb":
+			continue
+		beds += 1
+		if float(psp.get("planted_abs_h", -1.0)) >= 0.0:
+			planted += 1
+	_ok(beds > 0 and planted == beds, "%d of %d greenhouse beds are planted" % [planted, beds])
+	# The compost bays run on a rule: on above 8 % biomass, off below 4 %.
+	var bio_pct := -1.0
+	for itb: Dictionary in model.items_of_type("resource"):
+		var bsp: Dictionary = itb.get("specs", {})
+		if str(bsp.get("sysdesign_id", "")) == "biomass":
+			bio_pct = 100.0 * float(bsp.get("level", 0.0))
+	_ok(ran.has("compost_bays") or (bio_pct >= 0.0 and bio_pct < 8.0),
+		"compost bays ran, or are waiting for biomass (store %.0f %%)" % bio_pct)
 	_ok(chores_done >= 2, "%d chores on the board were finished" % chores_done)
 	var sm2: Dictionary = bridge.call("summary_for", hab_id)
 	_ok(int(sm2.get("count", 0)) == 10 and float(sm2.get("mean_morale", 0.0)) > 0.5,
 		"a day later: %s people, morale %.2f" % [str(sm2.get("count", "?")), float(sm2.get("mean_morale", 0.0))])
 	for it2: Dictionary in model.items_of_type("resource"):
 		var tsp: Dictionary = it2.get("specs", {})
-		if str(tsp.get("sysdesign_id", "")) in ["cistern", "food", "meals", "black", "grey"]:
+		if str(tsp.get("sysdesign_id", "")) in ["cistern", "food", "meals", "black", "grey", "biomass"]:
 			print("closed-loop-world: %s %.0f %%" % [str(tsp.get("name", "")), 100.0 * float(tsp.get("level", 0.0))])
 	_aim(main, centre + Vector2(0, 10), 60.0)
 	await _shot(main, "05_next_day")
