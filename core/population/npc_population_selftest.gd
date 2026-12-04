@@ -23,6 +23,7 @@ func _init() -> void:
 	# A player's own names (Settings → NPC → Names) re-deal everyone's name.
 	NpcDisplayPrefs.reset_custom_names_for_test()
 	_test_space_types()
+	_test_gift_chore_days()
 	_test_festival_spaces()
 	_test_identity_and_readouts()
 	_test_registry_crud()
@@ -1178,7 +1179,7 @@ func _hours_to_first_departure(start_morale: float) -> float:
 	for a in engine.agents:
 		(a as NpcAgent).morale = start_morale
 	var t := 8.0
-	var tick := 1.0 / 12.0
+	var tick := 1.0 / 10.0
 	while t < 8.0 + 24.0 * 30.0:
 		t += tick
 		engine.tick(t, {"registry": barren["registry"], "pos_of": barren["pos_of"],
@@ -2608,6 +2609,53 @@ func _lab_setup(roster: int) -> Dictionary:
 ## `_test_chore_priority` asserts `progress_h > 0.0 or done_day >= 0`, which a
 ## single credited substep satisfies, so it passed happily while the camp
 ## froze forever four hours later.
+## The gift stand's standing chore (GiftService._staff) over three sim days on
+## a real camp with the weekly rota running as the bridge runs it: crew work it
+## through 10:00-18:00 on EVERY day, not only the first.
+func _test_gift_chore_days() -> void:
+	var site := _make_bare_site()
+	var board := NpcChoreBoard.create_empty()
+	var key := "gift|test"
+	var opts := {"repeat": "daily", "priority": GiftService.CHORE_PRIORITY,
+		"exposure": NpcWeatherGate.EXPOSURE_SHELTERED, "min_workers": 1, "max_workers": 2,
+		"catch_up": false, "window": {"start_h": GiftLoopModel.OPEN_FROM_H, "end_h": GiftLoopModel.OPEN_TO_H},
+		"chore_key": key, "target": {"kind": "pos", "x": 20.0, "z": 0.0}}
+	var engine := NpcPopulationEngine.new()
+	engine.configure(13, "gift", Vector2.ZERO)
+	engine.chore_board = board
+	engine.routine = NpcRoutine.default_day()
+	var t := 24.0 * 739000.0 + 12.0
+	var end := t + 72.0
+	var added := false
+	var staffed_h := {}
+	var tick := 1.0 / 10.0
+	while t < end:
+		t += tick
+		engine.plan_rota(t)
+		if not added and t >= 24.0 * 739000.0 + 14.5:
+			added = true
+			board.add_chore(GiftService.CHORE_LABEL, GiftService.CHORE_HOURS, opts)
+		var chore := board.find_by_key(key)
+		var hr := fposmod(t, 24.0)
+		if not chore.is_empty() and hr >= GiftLoopModel.OPEN_FROM_H and hr < GiftLoopModel.OPEN_TO_H 				and (int(chore.get("done_day", -1)) >= 0 or float(chore.get("progress_h", 0.0)) >= float(chore.get("chore_hours", 0.0))):
+			board.rearm(str(chore["id"]))
+		engine.tick(t, {"registry": site["registry"], "pos_of": site["pos_of"], "hour_of_day": hr,
+			"chore_pos_of": _pos_chore_resolver()})
+		chore = board.find_by_key(key)
+		var d := NpcChoreBoard.day_index(t)
+		if hr >= 10.0 and hr < 18.0 and not (chore.get("workers", []) as Array).is_empty():
+			staffed_h[d] = float(staffed_h.get(d, 0.0)) + tick
+	var days := staffed_h.keys()
+	days.sort()
+	for d in days:
+		print("  gift chore day %d staffed %.2f h of 8" % [int(d), float(staffed_h[d])])
+	# The first and last days are part days of the run; the whole days between
+	# (the stand started the afternoon before) must be staffed for most of it.
+	var d1 := 739001
+	_check("the gift stand is staffed most of 10:00-18:00 on the next two days",
+		float(staffed_h.get(d1, 0.0)) >= 5.0 and float(staffed_h.get(d1 + 1, 0.0)) >= 5.0, str(staffed_h))
+
+
 func _test_chore_run_to_completion() -> void:
 	var site := _make_bare_site()
 	var board := NpcChoreBoard.create_empty()
@@ -4602,7 +4650,7 @@ func _test_space_tag_row() -> void:
 	_check("tag row accepts an area target", row.visible)
 
 	# Every taggable type must be offered, enrichment included.
-	_check("all space types are offered", SpaceTypes.TYPES.size() == 18,
+	_check("all space types are offered", SpaceTypes.TYPES.size() == 19,
 			"%d types" % SpaceTypes.TYPES.size())
 	for t in SpaceTypes.TYPES:
 		_check("type is valid: %s" % t, SpaceTypes.is_valid(str(t)))

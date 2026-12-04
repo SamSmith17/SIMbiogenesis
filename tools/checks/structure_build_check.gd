@@ -2,7 +2,7 @@ extends RefCounted
 ## Every kind of structure put up and taken down by the crew, piece by piece
 ## (sandbox, Walton):
 ##   tools\harness.ps1 -World walton -RunScript res://tools/checks/structure_build_check.gd -Label structure_build -Timeout 3000
-## Packed kits of a geodesic dome, a folded-plate helical zome, a toroid, a Linkage Lab frame, a gantry, a
+## Packed kits of a geodesic dome, a folded-plate helical zome, a toroid, a gantry, a
 ## flat-pack daybed, a shiftpod (a GLB) and a tri-clamp biochar reactor on open ground by the festival
 ## field, each handed to the nearest crew (queue_item). For every one, while
 ## the crew builds: the shared build site draws it (PalletRackBuildSite over
@@ -109,8 +109,8 @@ func _kits() -> Dictionary:
 			out["zome"] = {"model_id": DomeLabBuilder.MODEL_ID, "extra": {"domelab_spec": z.get("spec", z)}}
 	var tor: Dictionary = ToroidLabPresets.builtins()[0]
 	out["toroid"] = {"model_id": ToroidLabBuilder.MODEL_ID, "extra": {"toroid_spec": tor.get("spec", tor)}}
-	var cfg: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://core/linkage/presets/starshade_default.json"))
-	out["linkage"] = {"model_id": LinkageStructureBuilder.MODEL_ID, "extra": {"linkage_spec": cfg}}
+	# A Linkage Lab frame is not built piece by piece any more: it arrives
+	# folded but assembled and opens copy by copy (constellation_deploy_check).
 	var gan: Dictionary = GantryLabPresets.builtins()[0]
 	out["gantry"] = {"model_id": GantryLabBuilder.MODEL_ID, "extra": {"gantry_spec": gan.get("spec", gan)}}
 	var fp: Dictionary = FlatpackPresets.builtin("daybed")

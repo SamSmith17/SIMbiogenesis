@@ -128,6 +128,9 @@ static func _after_place(main: Node, model_id: String, prop_id: String, seed_pre
 		tag_flatpack_space(main, prop_id)
 	elif model_id == FirepitBuilder.MODEL_ID:
 		_auto_tag_space(main, prop_id, "fire_circle", SpaceRegistry.CAPACITY_AUTO, "Firepit")
+	elif model_id == GiftStationBuilder.MODEL_ID:
+		# A street gift station: one graph node billing the gifts, one `gift` space.
+		Callable(PlacedPropService, "seed_gift_station").call_deferred(main, prop_id)
 	elif model_id == ToiletBankBuilder.MODEL_ID:
 		_auto_tag_toilet_bank(main, prop_id)
 	elif model_id == ShowerHouseBuilder.MODEL_ID:
@@ -1458,6 +1461,35 @@ static func seed_display(main: Node, prop_id: String) -> String:
 	if not node_id.is_empty():
 		update_prop_record(main, prop_id, {"graph_item_id": node_id}, false)
 	return node_id
+
+
+## A placed gift station (F-041 P13): ONE "Gift station (kettle + urn)"
+## processor bound both ways to the prop (its water and food draw and the
+## kettle's watts are stamped on it by the population bridge), and ONE `gift`
+## space whose `graph_item_id` is that node and whose crew chore point is
+## behind the table. A record that names a node keeps it.
+static func seed_gift_station(main: Node, prop_id: String) -> String:
+	if main == null or prop_id.is_empty():
+		return ""
+	var rec := get_prop_record(main, prop_id)
+	if rec.is_empty():
+		return ""
+	var gid := str(rec.get("graph_item_id", ""))
+	var sgv := _system_graph_view(main)
+	var gmodel: Variant = sgv.get("model") if sgv != null else null
+	if gid.is_empty() or gmodel == null or (gmodel.call("get_item", gid) as Dictionary).is_empty():
+		var preset := ComponentPresets.find_preset_by_label("Gift station (kettle + urn)")
+		var specs: Dictionary = (preset.get("specs", {}) as Dictionary).duplicate(true)
+		gid = _create_bound_graph_node(main, prop_id, {
+			"node_type": "processor", "width": float(preset.get("width", 150.0)),
+			"height": float(preset.get("height", 120.0)), "specs": specs})
+		if not gid.is_empty():
+			update_prop_record(main, prop_id, {"graph_item_id": gid}, false)
+	if not gid.is_empty():
+		# The crew stand behind the table: the space's anchor is that spot.
+		_tag_target(main, {"kind": "prop", "prop_id": prop_id, "anchor": [0.0, GiftStationBuilder.CREW_Z]},
+			"gift", SpaceRegistry.CAPACITY_AUTO, "Gift station", gid)
+	return gid
 
 
 ## Absolute scene path of a placed display's runtime node ("" when the prop

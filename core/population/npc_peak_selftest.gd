@@ -7,7 +7,7 @@ extends SceneTree
 ## mood packing. Carries EXPECTED_CHECKS (a runtime error aborts a test
 ## function while the suite still prints PASS).
 
-const EXPECTED_CHECKS := 43
+const EXPECTED_CHECKS := 47
 
 var _checks := 0
 var _failures := 0
@@ -23,6 +23,7 @@ func _initialize() -> void:
 	_test_tiers_and_packing()
 	_test_charge()
 	_test_fun_meter()
+	_test_block_peakers()
 	if _checks != EXPECTED_CHECKS:
 		_failures += 1
 		print("  FAIL: ran %d checks, expected %d" % [_checks, EXPECTED_CHECKS])
@@ -309,3 +310,23 @@ func _test_charge() -> void:
 	var q := NpcPeak.charge_step(0.5, 0.0, NpcPeak.CHARGE_LEAK_H)
 	_check("charge leaks away out of the crowd (%.3f after one time constant)" % q,
 		absf(q - 0.5 / exp(1.0)) < 1e-9 and NpcPeak.charge_step(0.5, 2.0, 0.1) == 0.7)
+
+
+## F-041 P13: the peakers standing in a point's 3x3 block of cells, from the
+## last step. An addition: it must not change what the field decides.
+func _test_block_peakers() -> void:
+	var f := PeakField.new()
+	var c := _cluster("crowd", 20, Vector2.ZERO)
+	_check("block peakers: none before anyone peaks", f.block_peakers(Vector2.ZERO) == 0)
+	var t := _run(f, [c], 100.0, 4.0, 0.05)
+	var here := f.block_peakers(Vector2(1.0, 1.0))
+	_check("block peakers: the crowd's peakers are counted at its middle (%d of %d)" % [here, f.peaking_count()],
+		here > 0 and here <= f.peaking_count())
+	_check("block peakers: far from the crowd there are none",
+		f.block_peakers(Vector2(300.0, 300.0)) == 0 and f.block_peakers(Vector2(NpcPeak.CELL_M * 3.0, 0.0)) == 0)
+	# The same run with and without a reader gives the same field.
+	var g := PeakField.new()
+	_run(g, [_cluster("crowd", 20, Vector2.ZERO)], 100.0, 4.0, 0.05)
+	g.block_peakers(Vector2.ZERO)
+	_check("block peakers: reading it moves nothing (same onsets, same peakers)",
+		g.total == f.total and g.peaking_count() == f.peaking_count())

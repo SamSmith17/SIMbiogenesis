@@ -3992,6 +3992,99 @@ static func _working_specs(src: Dictionary) -> Dictionary:
 ## the v1 bulk split instead; mass-exact either way. A produced kind lands
 ## on its own port, else the legacy umbrella port (plastic_waste /
 ## packaging_waste), else the node blocks — v1's all-or-nothing contract.
+## Stock (L / kg) in the tank wired to input port `port` of a node; -1 when
+## nothing is wired there. Read-only (the gift service and the harness).
+func stock_at_input(item_id: String, port: int, abs_h: float) -> float:
+	_ensure_timelines()
+	_rebuild_conn_index()
+	var tank := _gift_tank(item_id, ["water", "food"][port] if port >= 0 and port < 2 else "")
+	if tank.is_empty():
+		return -1.0
+	return _tank_stock(tank, abs_h)
+
+
+## The store of `kind` wired into a station: found by what it holds, not by
+## the port it happens to land on (an unwired port index resolves to ANY
+## wired store, which would bill the food to the water tank).
+func _gift_tank(pid: String, kind: String) -> String:
+	if kind.is_empty():
+		return ""
+	for conn: Dictionary in (_resource_conns_by_target_item.get(pid, []) as Array):
+		var src := _model.get_item(str(conn.get("source_item_id", "")))
+		if src.is_empty() or str(src.get("type", "")) != "resource":
+			continue
+		if ResourceKinds.normalize_kind(str((src.get("specs", {}) as Dictionary).get("resource_kind", ""))) == kind:
+			return str(src.get("id", ""))
+	return ""
+
+
+func _tank_stock(tank_id: String, abs_h: float) -> float:
+	var tl: ResourceTimeline = _timelines.get(tank_id) as ResourceTimeline
+	if tl == null:
+		return 0.0
+	var tank_item := _model.get_item(tank_id)
+	var tank_specs: Dictionary = tank_item.get("specs", {}) if not tank_item.is_empty() else {}
+	return maxf(tl.level_at(abs_h), 0.0) * _effective_capacity_qty(tank_specs)
+
+
+## {water, food} stocks (L, kg) wired into a habitat's inputs.
+func habitat_stocks(item_id: String, abs_h: float) -> Dictionary:
+	_ensure_timelines()
+	_rebuild_conn_index()
+	var out := {}
+	var item := _model.get_item(item_id)
+	var inputs: Array = (item.get("specs", {}) as Dictionary).get("inputs", []) as Array
+	for i in inputs.size():
+		var kind := ResourceKinds.normalize_kind(str((inputs[i] as Dictionary).get("kind", "")))
+		if kind != "water" and kind != "food":
+			continue
+		var tank := _tank_at_port(item_id, "res_in_%d" % i, true)
+		if tank.is_empty():
+			continue
+		out[kind] = float(out.get(kind, 0.0)) + _tank_stock(tank, abs_h)
+	return out
+
+
+## The gift station: its demand (specs gift_water_lph / gift_food_kgph /
+## gift_watts, stamped by the population bridge from the stops the stream
+## made) drawn from the wired water and food stores. Nothing here knows of the
+## camp's habitat; a dry store simply serves less (the stamp is the ask).
+func _process_gift_station(item: Dictionary, specs: Dictionary, net_rates: Dictionary,
+		dt_hours: float, abs_h: float) -> void:
+	var pid := str(item.get("id", ""))
+	var rates := [float(specs.get("gift_water_lph", 0.0)), float(specs.get("gift_food_kgph", 0.0))]
+	var kinds := ["water", "food"]
+	var missing: Array = []
+	for port in 2:
+		var rate: float = rates[port]
+		if rate <= 0.0 or dt_hours <= 0.0:
+			continue
+		var tank := _gift_tank(pid, kinds[port])
+		if tank.is_empty():
+			missing.append(kinds[port])
+			continue
+		var qty := minf(rate * dt_hours, _tank_stock(tank, abs_h))
+		if qty <= 0.0:
+			missing.append(kinds[port])
+			continue
+		net_rates[tank] = float(net_rates.get(tank, 0.0)) - qty / dt_hours
+		for conn: Dictionary in _connections_to_handle(pid, "res_in_%d" % port):
+			_cache_conn_flow(str(conn.get("id", "")), qty / dt_hours, kinds[port])
+	var watts := float(specs.get("gift_watts", 0.0))
+	if watts > 0.0 and _processor_has_power(item):
+		var live := minf(watts, float(specs.get("watts", 1500.0)))
+		if absf(float(specs.get("live_watts", -999.0)) - live) > 0.5:
+			specs["live_watts"] = live
+			_model.update_item(pid, {"specs": specs})
+		_write_node_state(pid, specs, GraphNodeState.RUNNING)
+	elif watts > 0.0:
+		_write_node_state(pid, specs, GraphNodeState.BLOCKED, GraphNodeState.REASON_NO_POWER, [])
+	elif not missing.is_empty():
+		_write_node_state(pid, specs, GraphNodeState.BLOCKED, GraphNodeState.REASON_EMPTY_INPUT, missing)
+	else:
+		_write_node_state(pid, specs, GraphNodeState.READY)
+
+
 func _process_unpack(item: Dictionary, specs: Dictionary, net_rates: Dictionary,
 		dt_hours: float, abs_h: float) -> void:
 	var pid := str(item.get("id", ""))
@@ -4198,6 +4291,11 @@ func _process_processor(item: Dictionary, net_rates: Dictionary, _dt: float,
 	# fallback (food/waste realism pass, Phase 5).
 	if str(specs.get("role", "")) == "unpack":
 		_process_unpack(item, specs, net_rates, _dt, abs_h)
+		return
+	# The street gift station (F-041 P13): draws water and food and a kettle's
+	# watts for the gifts the passers-by stream says were served.
+	if str(specs.get("role", "")) == "gift_station":
+		_process_gift_station(item, specs, net_rates, _dt, abs_h)
 		return
 	# Role-specific machines keep dedicated ticks (CNC / sheet / extruder / …);
 	# process-recipe batch cycles are for generic processors (+ legacy batch_mode).

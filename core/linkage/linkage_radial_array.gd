@@ -292,7 +292,12 @@ static func linear_count_of(lists: Array) -> int:
 ## own source — the sequential fold solves a copy at its own angle
 ## (LinkageFoldSequence); every other slot copies `geo`. Copies stay in slot
 ## order either way, so part order (and keys) never depends on the fold.
-static func apply(pl: Dictionary, geo: Dictionary, slot_geo: Dictionary = {}) -> Dictionary:
+## `slot_pre` (slot index -> Transform3D) moves a copy's source BEFORE its
+## slot transform: a placed structure slides each copy so it folds about its
+## own deployed middle (LinkageStructureBuilder.centre_fixed); empty = the
+## web's copies, which swing round module 0 and run into each other folded.
+static func apply(pl: Dictionary, geo: Dictionary, slot_geo: Dictionary = {},
+		slot_pre: Dictionary = {}) -> Dictionary:
 	var lists: Array = []
 	for k in ["beams", "brackets", "bolts", "washers", "placements", "walls"]:
 		if geo.get(k) is Array:
@@ -308,6 +313,8 @@ static func apply(pl: Dictionary, geo: Dictionary, slot_geo: Dictionary = {}) ->
 		if bool(slot.get("hidden", false)):
 			continue
 		var xf := slot_transform(pl, slot)
+		if slot_pre.has(int(slot["slot"])):
+			xf = xf * (slot_pre[int(slot["slot"])] as Transform3D)
 		var src: Dictionary = slot_geo.get(int(slot["slot"]), geo)
 		for k in geo:
 			if not (geo[k] is Array):

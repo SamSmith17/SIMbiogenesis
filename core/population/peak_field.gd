@@ -48,6 +48,9 @@ var total := 0
 var by_day: Dictionary = {}      # int day -> onsets that day
 var best := 0                    # most people peaking at once
 var _last_h := NAN
+## The peaker counts per cell from the LAST step (cell -> peakers standing in
+## it), kept for block_peakers. Not saved; the 3x3 sum is taken on demand.
+var _pk_cells_last: Dictionary = {}
 var _events: Array = []
 var _changed := false
 
@@ -90,6 +93,7 @@ func step(abs_h: float, chunks: Array, boost_of: Dictionary = {}, label_of: Dict
 				pk_cells[cell] = int(pk_cells.get(cell, 0)) + 1
 	var vib_block := _block_sums(vib_cells)
 	var pk_block := _block_sums(pk_cells)
+	_pk_cells_last = pk_cells
 	# 2. Hold / end / charge / onset.
 	var seen: Dictionary = {}
 	var day := int(floor(abs_h / 24.0))
@@ -177,6 +181,18 @@ static func _block_sums(cells: Dictionary) -> Dictionary:
 				s += int(cells.get(Vector2i(c.x + dx, c.y + dz), 0))
 		out[c] = s
 	return out
+
+
+## Peakers in the 3x3 block of NpcPeak.CELL_M cells round a world point, from
+## the last step's counts (F-041 P13: the gift station's recruitment reads it).
+## An addition: nothing the field computes or saves reads this.
+func block_peakers(pos: Vector2) -> int:
+	var c := _cell(pos)
+	var n := 0
+	for dx in range(-1, 2):
+		for dz in range(-1, 2):
+			n += int(_pk_cells_last.get(Vector2i(c.x + dx, c.y + dz), 0))
+	return n
 
 
 ## When `id` started peaking, or NAN when they are not.

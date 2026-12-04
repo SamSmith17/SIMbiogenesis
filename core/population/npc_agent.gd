@@ -2633,6 +2633,7 @@ static func _enrich_verb(space_type: String) -> String:
 		"temple": return "at the temple"
 		"center_camp": return "at center camp"
 		"art": return "looking at art"
+		"gift": return "at the tea table"
 	return "unwinding"
 
 

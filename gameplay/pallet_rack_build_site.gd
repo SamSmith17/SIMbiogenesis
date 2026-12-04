@@ -59,6 +59,15 @@ extends Node3D
 ## LINKAGE_DEPLOY_S of build time after the last piece (and folds it back
 ## when scrubbed there).
 ##
+## A LINKAGE ARRAY or a frame that arrives ASSEMBLED (2026-12-03, F-041) is
+## not cut into pieces: LinkageDeploySequence opens it ONE COPY AT A TIME.
+## Each hex of a Constellation is carried out folded (or put together at the
+## crew pose for a Lab build or a rehearsal), opened at a staging spot clear
+## of the array, then walked round the outside and in to its slot beside the
+## last. A part-open hex is wider than a deployed one, so the copies can never
+## open where they stand together. A scheduled deploy ships every Linkage
+## frame assembled (run `preassembled`); a pack-up plays it backwards.
+##
 ## Coordinates: this node takes ModelRoot's local transform every frame, so its
 ## children live in the rack's build frame (metres, grounded). For any other
 ## structure the scale is baked into its pieces (metres) and the frame stands
@@ -146,6 +155,13 @@ var _t_target := 0.0
 var _t_seeded := false
 ## unit id -> [installed MeshInstance3D, packed MeshInstance3D]
 var _packed_of: Dictionary = {}
+## The copy-by-copy deploy (LinkageDeploySequence): one single-copy builder
+## per hex under _units_root, its fold and reveal as last written.
+var _seq := false
+var _hex_nodes: Array = []
+var _hex_fold: Array = []
+var _hex_reveal: Array = []
+var _hex_fold_ms: Array = []
 ## A Linkage rehearsal's unfold (LINKAGE_DEPLOY_S of build time, 0 = none):
 ## the structure is shown and opened from `_fold_from` to `_fold_to` (the
 ## pose it stands in).
@@ -228,6 +244,38 @@ static func is_schedule_run(run: Dictionary) -> bool:
 	return str(run.get("mode", "")) == "labour" and run.has("action")
 
 
+## A Linkage frame deployed copy by copy (LinkageDeploySequence): it arrived
+## assembled (run `preassembled`), or it is a radial array.
+static func is_seq_record(rec: Dictionary) -> bool:
+	var run: Variant = rec.get(RECORD_KEY)
+	if not (run is Dictionary) or str(rec.get("model_id", "")) != LinkageStructureBuilder.MODEL_ID:
+		return false
+	if bool((run as Dictionary).get("preassembled", false)):
+		return true
+	var spec: Variant = rec.get("linkage_spec")
+	if not (spec is Dictionary):
+		return false
+	var p := LinkageParams.new()
+	p.from_config(spec as Dictionary)
+	return LinkageRadialArray.is_active(LinkageRadialArray.config(p))
+
+
+static var _seq_cache: Dictionary = {}
+
+## The copy-by-copy plan for a design + crew, cached.
+static func seq_plan_for(p: LinkageParams, crew_n: int, preassembled: bool) -> Dictionary:
+	var c2 := p.to_config()
+	c2.erase("foldAngle")
+	var sig := "%d|%d|%s" % [hash(JSON.stringify(c2)), crew_n, preassembled]
+	if _seq_cache.has(sig):
+		return _seq_cache[sig]
+	var tl := LinkageDeploySequence.plan(p, {"crew": crew_n, "preassembled": preassembled})
+	if _seq_cache.size() > 6:
+		_seq_cache.clear()
+	_seq_cache[sig] = tl
+	return tl
+
+
 static func site_for(main: Node, prop_id: String) -> PalletRackBuildSite:
 	var prop := PlacedPropService._find_prop_node(main, prop_id)
 	return prop.get_node_or_null(NODE_NAME) as PalletRackBuildSite if prop != null else null
@@ -294,6 +342,8 @@ static func preview_plan(main: Node, prop_id: String, tuning: Dictionary, crew_n
 		crew_n = crew_for_record(rec)
 	var generic := str(rec.get("model_id", "")) != PalletRackBuilder.MODEL_ID
 	var site := site_for(main, prop_id)
+	if site != null and site._seq:
+		return {}
 	if site != null and not site._tl.is_empty() and is_instance_valid(site._units_root):
 		var u: Dictionary = site._units_root.get_meta("units", {})
 		var side := str(site._tl.get("yard_side", "-z"))
@@ -329,7 +379,7 @@ static func preview_plan(main: Node, prop_id: String, tuning: Dictionary, crew_n
 ## Apply a new tuning to the running site: re-plan with the same pieces,
 ## yard and crew size and redraw at the current build time (no prop rebuild).
 func retune(tuning: Dictionary) -> void:
-	if _disposed or _tl.is_empty() or not is_instance_valid(_units_root):
+	if _disposed or _seq or _tl.is_empty() or not is_instance_valid(_units_root):
 		return
 	_rec[TUNING_KEY] = tuning.duplicate(true)
 	var units: Dictionary = _units_root.get_meta("units", {})
@@ -376,7 +426,7 @@ func retune(tuning: Dictionary) -> void:
 ## rotation only (the pieces carry the scale) and up to the lowest piece.
 func _site_xf() -> Transform3D:
 	var xf := _model.transform
-	if not _generic:
+	if not _generic or _seq:
 		return xf
 	var b := xf.basis.orthonormalized()
 	return Transform3D(b, xf.origin + b * Vector3(0.0, _shift, 0.0))
@@ -423,6 +473,9 @@ func _ready() -> void:
 	_main = get_tree().current_scene
 	var spec := _rec_spec(_rec)
 	_generic = str(_rec.get("model_id", "")) != PalletRackBuilder.MODEL_ID
+	if _model is LinkageStructureBuilder and is_seq_record(_rec):
+		_ready_seq()
+		return
 	if _generic:
 		_units_root = StructureUnits.units_node(_rec, _model.transform.basis.get_scale(), self)
 		_shift = float(_units_root.get_meta("ground_shift", 0.0))
@@ -477,6 +530,91 @@ func _ready() -> void:
 	_build_label()
 	BuildLabels.set_active(get_instance_id(), true)
 	_update(0.0)
+
+
+## The copy-by-copy deploy: one single-copy builder per hex, no pieces.
+func _ready_seq() -> void:
+	_seq = true
+	var lb := _model as LinkageStructureBuilder
+	var pre := bool(_run.get("preassembled", false))
+	var crew_n := int(_run.get("crew_n", LINKAGE_DEFAULT_CREW))
+	_tl = seq_plan_for(lb.params, crew_n, pre)
+	_units_root = Node3D.new()
+	_units_root.name = "SeqHexes"
+	_units_root.set_meta("units", {})
+	add_child(_units_root)
+	transform = _site_xf()
+	var one := LinkageDeploySequence.single_params(lb.params)
+	for hx in _tl.get("hexes", []):
+		var b := LinkageStructureBuilder.new()
+		b.name = "Hex%d" % int((hx as Dictionary)["order"])
+		b.centre_fixed = true
+		b.set_params(one.duplicate_params())
+		_units_root.add_child(b)
+		_hex_nodes.append(b)
+		_hex_fold.append(b.get_fold_angle())
+		_hex_reveal.append(-1.0)
+		_hex_fold_ms.append(0)
+	_model.visible = false
+	_set_crate_visible(false)
+	if _labour:
+		_poll_status()
+		var c: Dictionary = _carry.get(_prop.prop_id, {})
+		_carry.erase(_prop.prop_id)
+		var same_run := str(c.get("pid", "")) == str(_run.get("project_id", ""))
+		if not c.is_empty() and same_run and Time.get_ticks_msec() - int(c["ms"]) < CARRY_MAX_MS:
+			_carried = true
+			_t_seeded = true
+			_t_disp = float(c["t"])
+	_piles = Node3D.new()
+	_piles.name = "Piles"
+	add_child(_piles)
+	_build_crew()
+	_build_label()
+	BuildLabels.set_active(get_instance_id(), true)
+	_update(0.0)
+
+
+## Pose every hex for the sequence's state: where it is, how far open, and
+## (being put together) how much of it is up.
+func _apply_hexes(st: Dictionary) -> void:
+	var hs: Array = st.get("hexes", [])
+	for i in mini(hs.size(), _hex_nodes.size()):
+		var n := _hex_nodes[i] as LinkageStructureBuilder
+		var h: Dictionary = hs[i]
+		n.visible = bool(h["visible"])
+		if not n.visible:
+			continue
+		n.transform = h["xf"]
+		var f := float(h["fold"])
+		if absf(float(_hex_fold[i]) - f) > 1e-4:
+			# A heavy copy re-solves at most every few frames while it opens
+			# (the deploy runtime's rule); its last pose always lands.
+			var gap_ms := int(minf(n.fold_cost_ms * LinkageDeployRuntime.FOLD_GAP_PER_MS,
+				LinkageDeployRuntime.MAX_FOLD_GAP_S) * 1000.0) if n.fold_cost_ms > LinkageDeployRuntime.HEAVY_FOLD_MS else 0
+			var landing := str(h["state"]) != "opening"
+			if landing or Time.get_ticks_msec() - int(_hex_fold_ms[i]) >= gap_ms:
+				_hex_fold_ms[i] = Time.get_ticks_msec()
+				n.set_fold_angle(f)
+				_hex_fold[i] = f
+		var r := float(h["reveal"])
+		if absf(r - float(_hex_reveal[i])) > 0.004:
+			_hex_reveal[i] = r
+			if r < 0.0:
+				n.set_build_progress({})
+			else:
+				n.set_build_progress({"beams": r, "brackets": r,
+					"bolts": clampf((r - 0.3) / 0.7, 0.0, 1.0),
+					"supports": clampf((r - 0.6) / 0.4, 0.0, 1.0),
+					"panels": clampf((r - 0.85) / 0.15, 0.0, 1.0)})
+
+
+func hex_nodes() -> Array:
+	return _hex_nodes
+
+
+func is_sequence() -> bool:
+	return _seq
 
 
 func _exit_tree() -> void:
@@ -725,7 +863,9 @@ func progress_line() -> String:
 		return I18n.f("Rehearsal starts in {t}", {"t": _fmt_s(-t)})
 	if _packup:
 		# The plan runs backwards: t falls from the makespan to zero.
-		return I18n.f("Taking down · {mk} % down · crew {crew} · {t} left · {stage}", {"mk": "%d" % (int(100.0 * (1.0 - t / maxf(mk, 1.0)))), "crew": "%d" % int(_tl["crew"]), "t": _fmt_s(maxf(t, 0.0)), "stage": PalletRackBuildPlan.strike_label(str(_last_state.get("stage", "")))})
+		var strike := LinkageDeploySequence.strike_words(_tl, LinkageDeploySequence.step_at(_tl, t)) if _seq \
+			else PalletRackBuildPlan.strike_label(str(_last_state.get("stage", "")))
+		return I18n.f("Taking down · {mk} % down · crew {crew} · {t} left · {stage}", {"mk": "%d" % (int(100.0 * (1.0 - t / maxf(mk, 1.0)))), "crew": "%d" % int(_tl["crew"]), "t": _fmt_s(maxf(t, 0.0)), "stage": strike})
 	if t >= mk:
 		return I18n.f("Built in {mk} by a crew of {crew}", {"mk": _fmt_s(mk), "crew": "%d" % int(_tl["crew"])})
 	return I18n.f("Building · {mk} % · crew {crew} · {t} left · {stage}", {"mk": "%d" % (int(100.0 * t / maxf(mk, 1.0))), "crew": "%d" % int(_tl["crew"]), "t": _fmt_s(mk - t), "stage": str(_last_state.get("stage", ""))})
@@ -914,6 +1054,18 @@ func _update(delta: float) -> void:
 	if Time.get_ticks_msec() - _coll_ms > 1000:
 		_coll_ms = Time.get_ticks_msec()
 		_prop.set_collision_enabled(false)
+	if _seq:
+		var sq := LinkageDeploySequence.state_at(_tl, t)
+		_last_state = sq
+		if _labour and _prop != null:
+			_carry[_prop.prop_id] = {"t": _t_disp, "ms": Time.get_ticks_msec(),
+				"pid": str(_run.get("project_id", ""))}
+		_apply_hexes(sq)
+		_apply_crew(sq, delta)
+		if Time.get_ticks_msec() - _label_ms > 500:
+			_label_ms = Time.get_ticks_msec()
+			_show_label()
+		return
 	var st := PalletRackBuildPlan.state_at(_tl, t)
 	_last_state = st
 	# Written every frame, not on exit: a rebuilt prop's old site leaves the

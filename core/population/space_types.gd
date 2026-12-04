@@ -18,14 +18,14 @@ const TYPES: Array = [
 	"restroom", "kitchen", "dining", "sleep", "water_point", "shower",
 	"fire_circle", "movement", "quiet", "workshop_social",
 	"stage", "temple", "center_camp", "art", "vendor", "medical",
-	"effigy", "shade",
+	"effigy", "shade", "gift",
 ]
 
 ## Enrichment spaces: where people go once their needs are met and they have
 ## free time. Gathering is what lifts morale past BASELINE_CEILING — a camp
 ## that only functions never gets past "Pretty Good".
 const ENRICHMENT_TYPES: Array = ["fire_circle", "movement", "quiet", "workshop_social",
-	"stage", "temple", "center_camp", "art", "effigy"]
+	"stage", "temple", "center_camp", "art", "effigy", "gift"]
 
 ## The flavour of each enrichment space, matched against a person's TASTE
 ## (NpcVenueChoice): music / quiet / social / art. Two stages pull the same
@@ -37,16 +37,19 @@ const ENRICHMENT_KIND: Dictionary = {
 	# The effigy is art until it is lit; the burn itself is the one event no
 	# taste sits out (NpcVenueState gives it an EVENT pull on top of taste).
 	"effigy": "art",
+	# The street gift station (F-041 P13): the crew who hang round the urn
+	# are social, and count as vibing for NpcPeak (A_ENRICH).
+	"gift": "social",
 }
 const TASTE_KINDS: Array = ["music", "quiet", "social", "art"]
 
 ## Types that can carry a PROGRAMME (time windows with a draw): every
 ## enrichment venue plus the vendors (a food truck has hours too).
 const VENUE_TYPES: Array = ["fire_circle", "movement", "quiet", "workshop_social",
-	"stage", "temple", "center_camp", "art", "vendor", "effigy"]
+	"stage", "temple", "center_camp", "art", "vendor", "effigy", "gift"]
 
 ## Venues whose crowd stands in the open (weather exposure).
-const OUTDOOR_TYPES: Array = ["fire_circle", "stage", "art", "center_camp", "effigy"]
+const OUTDOOR_TYPES: Array = ["fire_circle", "stage", "art", "center_camp", "effigy", "gift"]
 
 ## Venues whose crowd has CHOREOGRAPHY (VenueCrowd): slots that depend on
 ## the venue's live state and move with it.
@@ -71,6 +74,7 @@ const LABELS: Dictionary = {
 	"medical": "Medical",
 	"effigy": "Effigy",
 	"shade": "Shade / Shelter",
+	"gift": "Gift Station",
 }
 
 ## Not a venue and not a need: SHADE is where people go to get out of the
@@ -141,6 +145,7 @@ const COLORS: Dictionary = {
 	"medical": Color(0.95, 0.35, 0.35),
 	"effigy": Color(1.0, 0.45, 0.15),
 	"shade": Color(0.55, 0.78, 0.62),
+	"gift": Color(0.90, 0.72, 0.38),
 }
 
 ## Short glyph for map markers / crosshair prompts.
@@ -163,6 +168,7 @@ const ICONS: Dictionary = {
 	"medical": "MED",
 	"effigy": "BURN",
 	"shade": "SHADE",
+	"gift": "TEA",
 }
 
 

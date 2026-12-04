@@ -17868,6 +17868,58 @@ duplicated.
     world alone was ~55-60 ms median there).
   - The bridge's ghost push stands down for any build site that owns the
     visuals (`PalletRackBuildSite.NODE_NAME`).
+- **Copy by copy, shipped assembled (2026-12-03, F-041).** A Constellation's
+  five hexes used to open together where they stood. A part-open hex is wider
+  than a deployed one (0.74 m of overlap at the crew pose), so that could
+  never happen in reality. Two changes:
+  - **Each copy folds about its own middle.** `LinkageRadialArray.apply`
+    takes `slot_pre` (slot -> Transform3D, applied before the slot
+    transform; empty = the web's copies, parity unchanged). With
+    `centre_fixed` the builder slides each copy by (its deployed middle −
+    its middle now), and `_shift` is 0 for an array. Before, the copies
+    swung round module 0 by over a metre when folded.
+  - **`LinkageDeploySequence`** (`core/linkage/build/`, pure): per hex,
+    in ring order from beside the open slot:
+    - **carry:** a folded bundle from the yard to a staging spot outside
+      the array, at anchor + dir × (ring radius + deployed reach + widest
+      reach + 1.2 m);
+    - **or assemble:** a crew build from the Lab, or a rehearsal, puts the
+      hex together there at the crew pose (a reveal);
+    - **unfold:** open it there;
+    - **move:** walk it round the outside at the staging radius, then in
+      from the side away from the hex placed before it (out from the
+      array), so it only meets that neighbour when it is home.
+
+    `plan(p, {crew, preassembled, stage_dir})`, `state_at(tl, t)` → hexes
+    {xf, fold, reveal, state bundle | carried | assembling | opening |
+    walked | placed} + workers in the build site's worker shape,
+    `stage_words` / `strike_words`, `single_params`, `is_array`. A frame
+    with no array is one hex opened where it stands.
+  - **The site:** `PalletRackBuildSite` runs it when
+    `is_seq_record(rec)` holds (run `preassembled`, or a radial array):
+    - one single-copy builder per hex under `SeqHexes`, posed by
+      `_apply_hexes`;
+    - no StructureUnits pieces;
+    - `seq_plan_for` caches the plan;
+    - `is_sequence()` / `hex_nodes()` for checks.
+
+    A pack-up plays the timeline backwards.
+  - **Shipped assembled:** every Linkage frame in a scheduled deploy or
+    pack-up, and in `queue_item`, is `preassembled`. Only the Lab's "Queue
+    build for crew" passes `{assemble: true}`. In `_create_project` the rows
+    come from the sequence (`SiteDeployPlanner.seq_hours` / `_seq_rows`;
+    `_with_loadout` is shared with `_packup_rows`), and a pack-up no longer
+    folds the frame first. The unpack writes the frame open with no sweep
+    (terrain_loader, `persist_state`).
+  - Gates: `core/linkage/build/linkage_deploy_sequence_selftest.gd` (15)
+    and
+    `tools\harness.ps1 -World walton -RunScript res://tools/checks/constellation_deploy_check.gd -Label constellation_deploy -Timeout 2400`
+    (28: no hex overlaps one home beyond the array's own neighbours
+    touching, homes within 2 mm of the real copies, the pack-up backwards).
+    The Linkage kit left `structure_build_check`.
+  - Not done: the player's own Interact on a placed array still opens every
+    copy at once (3 s sweep), and the yard's bundles stand at the stowed
+    pose (no strapping drawn).
 - **Toroid centre posts**: the straight uprights beside the inner-wall arcs
   are `ribs.inner_posts` ("Straight centre posts" under Tube and ribs in the
   Lab). The reference GLB draws them, the real build has none: off in the

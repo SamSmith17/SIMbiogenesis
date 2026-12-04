@@ -15240,6 +15240,13 @@ func set_prop_packed(prop_id: String, packed: bool, rebuild: bool = true) -> voi
 			if prop2 != null else null
 		if deploy2 != null and not bool(deploy2.call("is_animating")):
 			var b2: Node = prop2.get_node_or_null("ModelRoot")
+			if PalletRackBuildSite.is_seq_record(rec) and b2 is LinkageStructureBuilder:
+				# Opened copy by copy by the crew (LinkageDeploySequence): it
+				# already stands open; no sweep, just the pose written down.
+				var lb2 := b2 as LinkageStructureBuilder
+				lb2.set_fold_angle(lb2.closed_angle())
+				deploy2.call_deferred("persist_state")
+				return
 			if rec.get(PalletRackBuildSite.RECORD_KEY) is Dictionary and b2 is LinkageStructureBuilder:
 				# A crew built it part-open (the build site's pieces stood at
 				# the crew pose): it opens from there.
@@ -16494,6 +16501,16 @@ func update_prop_record(prop_id: String, patch: Dictionary) -> void:
 ## Written by FireNode (ignition, extinguisher holds, going out) and the prop
 ## editor (durations). QUIET: no prop rebuild — a rebuild frees every prop
 ## node, and spraying writes this once a second. The save is debounced.
+## A gift station's open record (F-041 P13): [[from_h, to_h]] and the latest
+## hour it covers. Quiet, like the burn record.
+func set_prop_gift_record(prop_id: String, open: Array, until_h: float) -> void:
+	if _placed_prop_layer == null or prop_id.is_empty():
+		return
+	if not _placed_prop_layer.update_prop(prop_id, {"gift_open": open.duplicate(true), "gift_open_until": until_h}):
+		return
+	_schedule_prop_layer_save()
+
+
 func set_prop_burn_record(prop_id: String, burn: Dictionary) -> void:
 	if _placed_prop_layer == null or prop_id.is_empty():
 		return

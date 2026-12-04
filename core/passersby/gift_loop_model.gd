@@ -259,7 +259,7 @@ static func defaults() -> Dictionary:
 		"join_base": JOIN_BASE, "mass_rule": MASS_RULE_DEFAULT, "servers": 1,
 		"p_stop": P_STOP_BASE, "soup_share": SOUP_SHARE, "crew": CREW0, "beds": BEDS0,
 		"kwp": KWP, "boost": 1.0, "block_share": BLOCK_SHARE, "evening_share": EVENING_SHARE, "follow_crew": true, "dwell_s": DWELL_MEAN_S, "bank_kwh": BANK_KWH, "uncapped": false, "supply_people": CREW0,
-		"open_from": OPEN_FROM_H, "open_to": OPEN_TO_H}
+		"open_from": OPEN_FROM_H, "open_to": OPEN_TO_H, "traffic_scale": 1.0}
 
 
 ## Run the model. Returns {rows: [per day], summary}.
@@ -271,6 +271,9 @@ static func simulate(params: Dictionary) -> Dictionary:
 	for k in params:
 		p[k] = params[k]
 	var site_d := site(str(p["site"]))
+	# A stand with more or less foot traffic than the site's own (a check
+	# comparing a real stand's walkers against the model).
+	site_d["scale"] = float(site_d.get("scale", 1.0)) * maxf(float(p["traffic_scale"]), 0.0)
 	var month := int(p["month"])
 	var days := int(p["days"])
 	var crew := int(p["crew"])

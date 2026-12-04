@@ -39,7 +39,7 @@ func run(main: Node, _harness: Node) -> Dictionary:
 	var player := main.get_node_or_null("Player") as Node3D
 	var origin := player.global_position if player != null else Vector3.ZERO
 	var loader := main.get_node_or_null("TerrainLoader")
-	_ok(SpaceTypes.TYPES.size() == 18, "no new space type", "%d" % SpaceTypes.TYPES.size())
+	_ok(SpaceTypes.TYPES.size() == 19, "no new space type", "%d" % SpaceTypes.TYPES.size())
 
 	if is_instance_valid(CursorController):
 		CursorController.set_paused(true)

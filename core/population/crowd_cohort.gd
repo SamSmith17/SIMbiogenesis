@@ -319,7 +319,11 @@ func configure(count: int, key: String, home_pos: Vector2,
 ## configure() would mint them (same ids, seeding and beds); shrinking drops
 ## the highest indices and releases what they held. This is what the festival
 ## population slider calls — a rebuild respawned the whole camp at home.
-func resize(count: int, registry: SpaceRegistry = null) -> void:
+## `spawn_at` (a finite Vector2) is where the NEW people appear instead of at
+## their beds (a passer-by who joined the camp, F-041 P13); the full tier's
+## NpcPopulationEngine.resize takes the same argument and puts them on the
+## same spot.
+func resize(count: int, registry: SpaceRegistry = null, spawn_at: Vector2 = Vector2.INF) -> void:
 	count = clampi(count, 1, 5000)
 	if count == _n:
 		return
@@ -338,7 +342,7 @@ func resize(count: int, registry: SpaceRegistry = null) -> void:
 		for i in range(old, count):
 			ids[i] = "%s_npc_%d" % [seed_key, i]
 			alive[i] = 1
-			var spawn := _slot_for(i)
+			var spawn := spawn_at if spawn_at.is_finite() else _slot_for(i)
 			ax[i] = spawn.x
 			az[i] = spawn.y
 			bx[i] = spawn.x

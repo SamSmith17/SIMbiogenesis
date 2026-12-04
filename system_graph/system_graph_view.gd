@@ -16330,6 +16330,11 @@ func _tick_passersby(abs_h: float) -> void:
 		if loader != null:
 			stream = (_npc_population.call("passersby_service") as PasserbyService).update(
 				loader, mode, WorldSession.active_id())
+	# The gift station records its open time, tells the stream who stops and
+	# stamps its own draw (F-041 P13). Before the sync, so the segments written
+	# below already know the stops.
+	if _npc_population.has_method("gift_service"):
+		(_npc_population.call("gift_service") as GiftService).frame(_npc_population, model, _get_scene_main_node(), stream, abs_h)
 	if stream == null and _crowd_renderer.passersby_capacity() == 0:
 		return
 	_crowd_renderer.sync_passersby(stream, abs_h)

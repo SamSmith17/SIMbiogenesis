@@ -9,7 +9,7 @@ extends SceneTree
 ##
 ## A Godot runtime error aborts the enclosing test function while the suite
 ## still prints PASS, so the check COUNT is pinned.
-const EXPECTED_CHECKS := 80
+const EXPECTED_CHECKS := 85
 
 var _failures := 0
 var _checks := 0
@@ -28,6 +28,7 @@ func _init() -> void:
 	_test_equivalence_with_full_engine()
 	_test_festival_day_social()
 	_test_resize_in_place()
+	_test_spawn_at()
 	_test_weather_comfort()
 	_test_dj_perform()
 	_test_queue()
@@ -508,6 +509,48 @@ func _test_resize_in_place() -> void:
 	for a in e.agents:
 		ids[(a as NpcAgent).id] = true
 	_check("full tier grows with unique ids", e.agents.size() == 9 and ids.size() == 9)
+
+
+## F-041 P13: a person who joins appears on the SAME spot in both tiers, the
+## survivors untouched, ids as configure() would mint them.
+func _test_spawn_at() -> void:
+	var reg := _site()
+	var at := Vector2(41.5, -7.25)
+	var c := CrowdCohort.new()
+	c.configure(8, "sa", Vector2.ZERO)
+	_run(c, reg, 8.0, 2.0, 1.0 / 30.0)
+	var keep := c.pos_at(3, 10.0)
+	var n0 := c.count()
+	c.resize(n0 + 1, reg, at)
+	var e := NpcPopulationEngine.new()
+	e.configure(8, "sa", Vector2.ZERO)
+	var ekeep := (e.agents[3] as NpcAgent).pos
+	e.resize(9, "sa", Vector2.ZERO, reg, at)
+	var joined: NpcAgent = null
+	for a in e.agents:
+		if (a as NpcAgent).id == "sa_npc_8":
+			joined = a
+	_check("spawn_at: the light tier's new person stands on the spot, the rest where they were",
+		c.count() == n0 + 1 and c.ids[n0] == "sa_npc_8" and c.pos_at(n0, 10.0) == at and c.pos_at(3, 10.0) == keep)
+	_check("spawn_at: the full tier puts the same person on the same spot, others unmoved",
+		joined != null and joined.pos == at and (e.agents[3] as NpcAgent).pos == ekeep and e.agents.size() == 9)
+	var c2 := CrowdCohort.new()
+	c2.configure(8, "sa", Vector2.ZERO)
+	c2.resize(9, reg)
+	_check("spawn_at: with none given a new person goes where configure() would put them",
+		c2.count() == 9 and c2.pos_at(8, 10.0) != at)
+	var e2 := NpcPopulationEngine.new()
+	e2.configure(8, "sa", Vector2.ZERO)
+	e2.resize(9, "sa", Vector2.ZERO, reg)
+	var plain: NpcAgent = null
+	for a2 in e2.agents:
+		if (a2 as NpcAgent).id == "sa_npc_8":
+			plain = a2
+	_check("spawn_at: the full tier too (the default ring)", plain != null and plain.pos != at)
+	# A joiner then lives like anyone: the grown camp bills water.
+	var r := _run(c, reg, 10.0, 3.0, 1.0 / 30.0)
+	_check("spawn_at: the joiner is simulated with the rest",
+		float((r["totals"] as Dictionary).get("water", 0.0)) > 0.5 and c.alive_count() == n0 + 1)
 
 
 func _test_queue() -> void:

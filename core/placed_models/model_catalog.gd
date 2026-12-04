@@ -261,6 +261,8 @@ static func instantiate(model_id: String, extras: Dictionary = {}) -> Node3D:
 		return StreamIntakeBuilder.build_node(extras)
 	if model_id == FirepitBuilder.MODEL_ID:
 		return FirepitBuilder.build_node(extras)
+	if model_id == GiftStationBuilder.MODEL_ID:
+		return GiftStationBuilder.build_node(extras)
 	if model_id == ToiletBankBuilder.MODEL_ID:
 		return ToiletBankBuilder.build_node(extras.get("toilet_spec", extras) as Dictionary)
 	if model_id == ShowerHouseBuilder.MODEL_ID:
@@ -597,6 +599,11 @@ static func _shipped_models() -> Array[Dictionary]:
 		{"id": "firepit", "label": "Firepit",
 			"procedural": true, "preserve_scale": true, "category": "structures",
 			"target_height_m": 0.36},
+		# The street GIFT STATION (F-041 P13): a table, urn and kettle under an
+		# awning. Placing one tags a gift space and binds a gift-station node.
+		{"id": "gift_station", "label": "Gift station",
+			"procedural": true, "preserve_scale": true, "category": "structures",
+			"target_height_m": 2.2},
 		# Procedural TOILET BANK: a row of portable toilets, one person per
 		# stall, a first-come line in front (ToiletBankBuilder). Placing one
 		# tags it a restroom; a restroom AREA gets one placed in it.

@@ -126,6 +126,9 @@ const CURATED_MODELS := {
 	# Firepit: a 1.1 m steel ring, ~35 kg, ships as itself (logs not included).
 	"firepit": {"w_m": 1.12, "d_m": 1.12, "h_m": 0.38, "mass_kg": 35.0,
 		"form": "crate", "source": "estimated"},
+	# Gift station: a folding table, urn, kettle, pot and a pop-up awning, ~40 kg.
+	"gift_station": {"w_m": 1.9, "d_m": 0.8, "h_m": 0.25, "mass_kg": 40.0,
+		"form": "crate", "source": "estimated"},
 	# Stream intake sump: a small precast/HDPE box with a screen. Ships as one
 	# awkward-but-light unit (~0.7 × 0.5 × 0.42 m body).
 	"stream_intake": {"w_m": 0.74, "d_m": 0.56, "h_m": 0.46, "mass_kg": 28.0,

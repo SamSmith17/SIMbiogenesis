@@ -2877,7 +2877,9 @@ func _on_queue_crew_build() -> void:
 			_crew_status.text = I18n.f("Couldn't place the kit crate — {error}", {"error": str(placed.get("error", ""))})
 			return
 		crate_id = str(placed.get("prop_id", ""))
-	var q: Dictionary = sd.call("queue_item", "prop", crate_id, SiteDeploySchedule.ACTION_DEPLOY)
+	# The Lab's crew build puts the frame together on site, copy by copy.
+	var q: Dictionary = sd.call("queue_item", "prop", crate_id, SiteDeploySchedule.ACTION_DEPLOY,
+		{"assemble": true})
 	if not bool(q.get("ok", false)):
 		_crew_status.text = I18n.f("The crew can't take it — {error}.", {"error": str(q.get("error", ""))})
 		var loader := TerrainSurfaceQuery.find_terrain_loader(scene) if fresh else null

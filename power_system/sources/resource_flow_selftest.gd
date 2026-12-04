@@ -59,6 +59,7 @@ func _initialize() -> void:
 	_test_optional_output_drains()
 	_test_node_state_reasons()
 	_test_habitat_node_state()
+	_test_gift_station()
 	_test_render_step_determinism()
 	_test_model_revisions()
 	_test_replay_truncate_and_snapshots()
@@ -1463,6 +1464,60 @@ func _build_pump_graph(wire_output: bool = true) -> Dictionary:
 	var engine = ResourceFlowEngineScript.new()
 	engine.setup(model, null)
 	return {"model": model, "engine": engine}
+
+
+## F-041 P13: the gift station draws water and food and a kettle's watts for
+## the gifts stamped on it, from its own wired stores (never a habitat).
+func _test_gift_station() -> void:
+	var model = GraphModelScript.new()
+	model.add_item({"id": "w", "type": "resource", "x": 0.0, "y": 0.0, "width": 90.0, "height": 100.0,
+		"specs": {"name": "Water", "resource_kind": "water", "capacity_qty": 100.0,
+			"capacity_unit": "L", "level": 1.0}})
+	model.add_item({"id": "f", "type": "resource", "x": 0.0, "y": 150.0, "width": 90.0, "height": 100.0,
+		"specs": {"name": "Food", "resource_kind": "food", "capacity_qty": 10.0,
+			"capacity_unit": "kg", "level": 1.0}})
+	var preset := ComponentPresets.find_preset_by_label("Gift station (kettle + urn)")
+	var gspecs: Dictionary = (preset.get("specs", {}) as Dictionary).duplicate(true)
+	gspecs["gift_water_lph"] = 5.0
+	gspecs["gift_food_kgph"] = 0.5
+	gspecs["gift_watts"] = 900.0
+	model.add_item({"id": "g", "type": "processor", "x": 200.0, "y": 0.0, "width": 150.0, "height": 120.0,
+		"specs": gspecs})
+	model.add_connection({"id": "c1", "polarity": "resource", "resource_type": "water",
+		"source_item_id": "w", "source_handle_id": "output",
+		"target_item_id": "g", "target_handle_id": "res_in_0"})
+	model.add_connection({"id": "c2", "polarity": "resource", "resource_type": "food",
+		"source_item_id": "f", "source_handle_id": "output",
+		"target_item_id": "g", "target_handle_id": "res_in_1"})
+	model.add_item({"id": "ctrl", "type": "controller", "x": 0.0, "y": -200.0, "width": 190.0,
+		"height": 160.0, "specs": {"name": "Controller"}})
+	model.add_connection({"id": "c3", "polarity": "ac", "source_item_id": "ctrl",
+		"source_handle_id": "acOutput", "target_item_id": "g", "target_handle_id": "power_in"})
+	var engine = ResourceFlowEngineScript.new()
+	engine.setup(model, null)
+	engine.power_available_override = 1
+	engine.simulate_step_for_test(0.0, 0.0)
+	_check("gift station: its stores read as stock on its input ports",
+		absf(engine.stock_at_input("g", 0, 0.0) - 100.0) < 0.01 and absf(engine.stock_at_input("g", 1, 0.0) - 10.0) < 0.01
+		and engine.stock_at_input("g", 5, 0.0) < 0.0, "%.2f %.2f %.2f" % [engine.stock_at_input("g", 0, 0.0), engine.stock_at_input("g", 1, 0.0), engine.stock_at_input("g", 5, 0.0)])
+	for i in 4:
+		engine.simulate_step_for_test(0.25 * float(i + 1), 0.25)
+	var water_used := (1.0 - _tank_level(model, "w")) * 100.0
+	var food_used := (1.0 - _tank_level(model, "f")) * 10.0
+	_check("gift station: an hour of gifts takes exactly the stamped water and food from its stores",
+		absf(water_used - 5.0) < 0.05 and absf(food_used - 0.5) < 0.005, "%.3f L %.4f kg" % [water_used, food_used])
+	var gs: Dictionary = model.get_item("g").get("specs", {}) as Dictionary
+	_check("gift station: the kettle is RUNNING and draws the stamped watts",
+		str(gs.get("node_state", "")) == GraphNodeState.RUNNING and absf(float(gs.get("live_watts", 0.0)) - 900.0) < 1.0)
+	var ac := GraphAcLoad.compute_watts_offline(model, false)
+	_check("gift station: the AC load reads the kettle's watts", absf(float(ac) - 900.0) < 1.0, str(ac))
+	gs["gift_water_lph"] = 0.0
+	gs["gift_food_kgph"] = 0.0
+	gs["gift_watts"] = 0.0
+	model.update_item("g", {"specs": gs})
+	var w0 := _tank_level(model, "w")
+	engine.simulate_step_for_test(1.25, 0.25)
+	_check("gift station: no gifts, no draw", absf(_tank_level(model, "w") - w0) < 1e-6)
 
 
 func _test_processor_power_gating() -> void:

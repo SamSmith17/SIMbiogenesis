@@ -91,6 +91,9 @@ var _shift := Vector3.ZERO
 ## The deployed pose's ring middle in plan, keyed on the design.
 var _ref_centre := Vector3.ZERO
 var _ref_key := ""
+## One copy's deployed middle (inches), per design (_single_deployed_centre).
+var _single_dep := Vector3.ZERO
+var _single_dep_key := "-"
 ## A sequential fold re-solves each copy's own angle every pose; the copies
 ## parked at the folded or the open angle repeat from pose to pose, so their
 ## geometry is kept (angle key -> _geo_at), cleared with the design.
@@ -247,7 +250,19 @@ func _apply_radial(frame: Dictionary) -> Dictionary:
 				by_angle[key] = _geo_at(a)
 			slot_geo[int(c["slot"])] = by_angle[key]
 	_last_schedule = sched
-	var res := LinkageRadialArray.apply(pl, geo, slot_geo)
+	# A placed structure (centre_fixed): every copy folds about its OWN
+	# deployed middle. The solver hangs a ring off its module 0, so its middle
+	# slides as it folds; copied by the deployed plan as it is, the folded
+	# hexes of a Constellation sat off their slots and ran into each other.
+	var slot_pre := {}
+	if centre_fixed:
+		var dep_c := _single_deployed_centre()
+		var here := _single_centre(frame.get("beams", []))
+		for slot in pl.get("slots", []):
+			var src: Dictionary = slot_geo.get(int(slot["slot"]), {})
+			var c := here if src.is_empty() else _single_centre(src.get("beams", []))
+			slot_pre[int(slot["slot"])] = Transform3D(Basis(), Vector3(dep_c.x - c.x, 0.0, dep_c.z - c.z))
+	var res := LinkageRadialArray.apply(pl, geo, slot_geo, slot_pre)
 	var g: Dictionary = res["geo"]
 	var out := frame.duplicate()
 	for k in ["beams", "brackets", "bolts", "washers"]:
@@ -259,6 +274,20 @@ func _apply_radial(frame: Dictionary) -> Dictionary:
 	_last_floor = g["floor"]
 	_last_walls = g["walls"]
 	return out
+
+
+## One structure's middle in plan (INCHES, the solver's frame, y 0).
+static func _single_centre(beams: Array) -> Vector3:
+	return plan_centre_of({"beams": beams}) / INCH_TO_M
+
+
+## One structure's (not the array's) middle at the deployed pose, inches,
+## kept per design.
+func _single_deployed_centre() -> Vector3:
+	if _single_dep_key != _design_key or _design_key.is_empty():
+		_single_dep_key = _design_key
+		_single_dep = _single_centre(LinkageSolver.solve(params, closed_angle()).get("beams", []))
+	return _single_dep
 
 
 ## The pose a crew puts the frame together in: part-open, CREW_POSE_FRAC of
@@ -306,6 +335,11 @@ func _update_shift(frame: Dictionary) -> void:
 				"panels": [], "floor": [], "walls": []}
 			fr = {"beams": (LinkageRadialArray.apply(pl, geo, {})["geo"] as Dictionary)["beams"]}
 		_ref_centre = plan_centre_of(fr)
+	# With a radial array every copy already holds its own middle (the
+	# slot_pre slide in _apply_radial): the whole frame stays put.
+	if frame.get("radial") is Dictionary:
+		_shift = Vector3.ZERO
+		return
 	_shift = _ref_centre - plan_centre_of(frame)
 	_shift.y = 0.0
 

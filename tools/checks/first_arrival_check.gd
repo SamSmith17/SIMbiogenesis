@@ -10,7 +10,7 @@ extends RefCounted
 ##    stowed in a truck, the controller and bank gated (packed_3d), DEPLOY
 ##    after ARRIVE, real rules on;
 ## 2. before the ARRIVE the convoy is away; the clock runs; all three park;
-## 3. the DEPLOY fires: the StarShade is built piece by piece on its crew site
+## 3. the DEPLOY fires: the StarShade goes up hex by hex on its crew site
 ##    (seen part built), the crates come out of the truck;
 ## 4. done: every kit unpacked and out of the truck, the frame deployed, its
 ##    graph array no longer stowed, the controller no longer gated;
@@ -109,6 +109,15 @@ func _build_census(main: Node, pid: String) -> Dictionary:
 	var site := prop.get_node_or_null(PalletRackBuildSite.NODE_NAME) as PalletRackBuildSite
 	if site == null or not site.is_running():
 		return {}
+	# The Constellation goes up hex by hex (LinkageDeploySequence): a hex
+	# home counts as built.
+	if site.is_sequence():
+		var hs: Array = site.last_state().get("hexes", [])
+		var home := 0
+		for h in hs:
+			if str((h as Dictionary).get("state", "")) == "placed":
+				home += 1
+		return {"built": home, "total": hs.size()}
 	var units: Dictionary = site.last_state().get("units", {})
 	var built := 0
 	for id in units:
@@ -221,7 +230,7 @@ func run(main: Node, _harness: Node) -> Dictionary:
 			done = true
 			break
 	_ok(seen_site, "the StarShade frame got a crew build site")
-	_ok(part_built, "the frame was seen part built (piece by piece)")
+	_ok(part_built, "the frame was seen part built (hex by hex)")
 	_ok(done, "the arrival finished (state done)")
 
 	_errs("the build")

@@ -71,6 +71,11 @@ static func rows_for(item: Dictionary, action: String, roster: int = 4) -> Array
 	var label := str(item.get("label", "structure"))
 	var target := {"kind": "prop", "id": pid}
 	var r := maxi(roster, 1)
+	if item.get("seq_hours") is Dictionary:
+		var sr := _seq_rows(item["seq_hours"] as Dictionary, action, pid, label, target, r)
+		if action == SiteDeploySchedule.ACTION_DEPLOY:
+			return _with_return_home(item, sr)
+		return _with_loadout(item, sr, pid, label, target)
 	if action == SiteDeploySchedule.ACTION_DEPLOY:
 		return _with_return_home(item, _deploy_rows(item, model_id, pid, h, label, target, r))
 	return _packup_rows(item, pid, h, label, target, r)
@@ -142,6 +147,61 @@ static func carry_hours(dist_m: float, mass_kg: float) -> float:
 	return clampf(float(NpcHaulModel.carriers_for(mass_kg)) * trip_s / 3600.0, 0.1, 1.5)
 
 
+## Person-hours of a copy-by-copy Linkage deploy (LinkageDeploySequence):
+## {carry, assemble, open} — the carriers' share, the crew's share.
+static func seq_hours(tl: Dictionary) -> Dictionary:
+	var crew := float(tl.get("crew", 6))
+	var out := {"carry": 0.0, "assemble": 0.0, "open": 0.0}
+	for s in tl.get("steps", []):
+		var d := (float(s["t1"]) - float(s["t0"])) / 3600.0
+		match str(s["kind"]):
+			LinkageDeploySequence.KIND_CARRY:
+				out["carry"] = float(out["carry"]) + d * minf(crew, 4.0)
+			LinkageDeploySequence.KIND_ASSEMBLE:
+				out["assemble"] = float(out["assemble"]) + d * crew
+			_:
+				out["open"] = float(out["open"]) + d * crew
+	return out
+
+
+## The rows of a copy-by-copy Linkage deploy or pack-up.
+static func _seq_rows(sh: Dictionary, action: String, pid: String, label: String,
+		target: Dictionary, r: int) -> Array:
+	var crew_min := mini(4, r)
+	if action == SiteDeploySchedule.ACTION_DEPLOY:
+		var rows: Array = []
+		var dep: Array = []
+		if float(sh.get("carry", 0.0)) > 0.0:
+			rows.append({"task_id": "lay_out", "label": I18n.f("Carry the folded frames out — {label}", {"label": label}),
+				"chore_hours": maxf(float(sh["carry"]), 0.05), "priority": 1,
+				"min_workers": 1, "max_workers": mini(4, r), "exposure": "outdoor", "target": target})
+			dep = ["lay_out"]
+		if float(sh.get("assemble", 0.0)) > 0.0:
+			rows.append({"task_id": "assemble", "label": I18n.f("Put each frame together — {label}", {"label": label}),
+				"chore_hours": float(sh["assemble"]), "priority": 2,
+				"min_workers": 2 if r >= 2 else 1, "max_workers": clampi(r, 2, 12) if r >= 2 else 1,
+				"exposure": "outdoor", "depends_on": dep, "target": target})
+			dep = ["assemble"]
+		rows.append({"task_id": "finish", "label": I18n.f("Open each frame and walk it into place — {label}", {"label": label}),
+			"chore_hours": maxf(float(sh.get("open", 0.0)), 0.1), "priority": 3,
+			"min_workers": crew_min, "max_workers": clampi(r, crew_min, 12), "exposure": "outdoor",
+			"depends_on": dep, "target": target,
+			"effect": {"op": "unpack_prop", "prop_id": pid}})
+		return rows
+	return [{
+		"task_id": "strip", "label": I18n.f("Walk each frame out and fold it — {label}", {"label": label}),
+		"chore_hours": maxf(float(sh.get("open", 0.0)), 0.1), "priority": 1,
+		"min_workers": crew_min, "max_workers": clampi(r, crew_min, 12), "exposure": "outdoor",
+		"target": target,
+	}, {
+		"task_id": "pack", "label": I18n.f("Carry the folded frames to the yard — {label}", {"label": label}),
+		"chore_hours": maxf(float(sh.get("carry", 0.0)), 0.05), "priority": 2,
+		"min_workers": 1, "max_workers": mini(4, r), "exposure": "outdoor",
+		"depends_on": ["strip"], "target": target,
+		"effect": {"op": "pack_prop", "prop_id": pid},
+	}]
+
+
 static func _deploy_rows(_item: Dictionary, model_id: String, pid: String, h: float,
 		label: String, target: Dictionary, r: int) -> Array:
 	if model_id == PalletRackBuilder.MODEL_ID:
@@ -206,6 +266,13 @@ static func _packup_rows(item: Dictionary, pid: String, h: float,
 		"depends_on": ["strip"], "target": target,
 		"effect": {"op": "pack_prop", "prop_id": pid},
 	}]
+	return _with_loadout(item, rows_p, pid, label, target)
+
+
+## A pack-up's rows plus, with a container or vehicle in reach, the carry
+## (or forklift trip) of the crate to its door after "pack".
+static func _with_loadout(item: Dictionary, rows_p: Array, pid: String, label: String,
+		target: Dictionary) -> Array:
 	var lo: Dictionary = item.get("loadout", {})
 	var fid := str(item.get("forklift_id", lo.get("forklift_id", "")))
 	if lo.has("x") and lo.has("z") and not fid.is_empty() and item.get("pos") is Vector2 \

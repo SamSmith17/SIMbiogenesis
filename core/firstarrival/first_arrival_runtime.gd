@@ -125,6 +125,16 @@ func is_following() -> bool:
 	return _claimed
 
 
+## Hand the view back now, as Esc does; the shot does not start again.
+func let_go() -> void:
+	if not _claimed:
+		return
+	_dismissed = true
+	if _shot != null and _shot.is_out():
+		_exodus_shot_done = true
+	_release()
+
+
 ## The shot's phase (ArrivalCamera.PHASE_*), "" while it does not follow.
 func camera_phase() -> String:
 	return _shot.phase if _claimed and _shot != null else ""
@@ -181,10 +191,7 @@ func _process(delta: float) -> void:
 	# The player lets go of the convoy camera at once, polled every frame.
 	if _claimed and (Input.is_action_just_pressed("ui_cancel")
 			or Input.get_vector("move_left", "move_right", "move_forward", "move_back").length() > 0.1):
-		_dismissed = true
-		if _shot != null and _shot.is_out():
-			_exodus_shot_done = true
-		_release()
+		let_go()
 	if _claimed:
 		_camera_frame(delta)
 	_accum += delta

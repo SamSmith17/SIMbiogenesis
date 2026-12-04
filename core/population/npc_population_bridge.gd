@@ -69,6 +69,7 @@ var _light_work_h: Dictionary = {}     # item_id -> statistical labour banked
 var _watched_iid := ""
 var _viewer_xz := Vector2.ZERO
 var _model = null                      # last GraphModel seen by tick()
+var _last_flow = null                  # last ResourceFlowEngine seen by tick()
 var _configured_count: Dictionary = {} # item_id -> int (reconfigure on change)
 var _last_persist_h: Dictionary = {}   # item_id -> float abs-hours
 var _last_persist_blob: Dictionary = {}  # item_id -> String (change gate)
@@ -297,6 +298,7 @@ func tick_at(model, flow_engine, main: Node, abs_h: float) -> void:
 		return
 	_last_abs_h = abs_h
 	_tick_main = main
+	_last_flow = flow_engine
 	_persist_budget = PERSIST_PER_TICK
 	# Camps left over from the last round are ticked NOW: a light camp may lag
 	# by a frame or two, never by a whole round. A direct tick_at (the
@@ -549,6 +551,9 @@ func tick_at(model, flow_engine, main: Node, abs_h: float) -> void:
 	PerfMonitor.begin("npc_peaks")
 	_service_peaks(main, registry, abs_h)
 	PerfMonitor.end("npc_peaks")
+	PerfMonitor.begin("npc_gifts")
+	gift_tick(main, flow_engine, registry, abs_h)
+	PerfMonitor.end("npc_gifts")
 	PerfMonitor.begin("npc_time_use")
 	_record_time_use(abs_h)
 	PerfMonitor.end("npc_time_use")
@@ -1031,6 +1036,72 @@ func passersby_service() -> PasserbyService:
 	return _passersby_service
 
 
+## The gift station and its recruitment (F-041 P13), run by GiftService. The
+## service never names this class (duck-typed), so a selftest can build it.
+var _gift_service: GiftService = null
+## camp item id -> where the next person to join it appears (a Vector2), kept
+## until _ensure_cohort / _ensure_engine's resize takes it. The same spot in
+## both tiers.
+var _join_spawn: Dictionary = {}
+
+
+func gift_service() -> GiftService:
+	if _gift_service == null:
+		_gift_service = GiftService.new()
+	return _gift_service
+
+
+func _take_join_spawn(iid: String) -> Vector2:
+	var p: Vector2 = _join_spawn.get(iid, Vector2.INF)
+	_join_spawn.erase(iid)
+	return p
+
+
+## A passer-by joins camp `iid` at `pos`: the habitat's headcount goes +1 and
+## both tiers' resize puts the new person on that spot at the next tick. The
+## engines are never touched here; only the authored `occupants` moves.
+func gift_join(iid: String, pos: Vector2) -> bool:
+	if _model == null:
+		return false
+	var item: Dictionary = _model.get_item(iid)
+	if item.is_empty():
+		return false
+	var specs: Dictionary = (item.get("specs", {}) as Dictionary).duplicate(true)
+	var cap := 5000 if _cohorts.has(iid) else 200
+	var cur := clampi(int(float(specs.get("occupants", 10.0))), 1, cap)
+	if cur >= cap:
+		return false
+	specs["occupants"] = float(cur + 1)
+	_join_spawn[iid] = pos
+	_model.update_item(iid, {"specs": specs})
+	return true
+
+
+## Every camp's {iid, home, count} as of the last tick (a copy).
+func camp_homes() -> Array:
+	return _camp_homes.duplicate()
+
+
+## Both tiers' roster size for a camp (0 when unknown).
+func roster_of(iid: String) -> int:
+	var engine: NpcPopulationEngine = _engines.get(iid)
+	if engine != null:
+		return engine.agents.size()
+	var cohort: CrowdCohort = _cohorts.get(iid)
+	return cohort.count() if cohort != null else 0
+
+
+## The bed count of the camp standing at `home` (the home slots), for the gift
+## station's join cap.
+func home_bed_count(main: Node, home: Vector2) -> int:
+	return (_home_beds(main, home)["slots"] as PackedVector2Array).size()
+
+
+## The station tick (the people tick): staffing, open state, the chore.
+func gift_tick(main: Node, flow_engine, registry: SpaceRegistry, abs_h: float) -> void:
+	gift_service().tick(self, _model, flow_engine, main, registry, abs_h)
+
+
 func cohort_for(item_id: String) -> CrowdCohort:
 	return _cohorts.get(item_id)
 
@@ -1195,7 +1266,7 @@ func _ensure_cohort(iid: String, specs: Dictionary, main: Node, registry: SpaceR
 	if cohort != null and int(_configured_count.get(iid, -1)) > 0:
 		# The headcount moved (the festival population slider): resize IN
 		# PLACE — a rebuild respawned the whole camp at home.
-		cohort.resize(count, registry)
+		cohort.resize(count, registry, _take_join_spawn(iid))
 		_configured_count[iid] = count
 		_invalidate_dots()
 		return cohort
@@ -2873,7 +2944,11 @@ func _sample_weather(main: Node, hour_of_day: float) -> Dictionary:
 		return _weather_cache
 	_weather_cache = {
 		"temp_c": float(ws.call("temperature_c", month, day, hour_of_day)),
-		"wind_ms": float(ws.call("sample", "wind_speed_10m", month, day, hour_of_day)),
+		# m/s through the service's own accessor: the raw `wind_speed_10m` is
+		# km/h, and reading it as m/s made any breeze over 15 km/h a 15 m/s
+		# gale, so crews stopped all outdoor and sheltered work (F-041 P13).
+		"wind_ms": float(ws.call("wind_speed_ms", month, day, hour_of_day)) if ws.has_method("wind_speed_ms")
+			else float(ws.call("sample", "wind_speed_10m", month, day, hour_of_day)) / 3.6,
 		"rain_mmh": float(ws.call("sample", "precipitation", month, day, hour_of_day)),
 		# Global horizontal irradiance — how SUNNY it is (NpcComfort's heat
 		# pull wants shade on a hot sunny day, not a hot overcast one).
@@ -4380,7 +4455,7 @@ func _ensure_engine(iid: String, specs: Dictionary, main: Node) -> NpcPopulation
 		return engine
 	if engine != null and int(_configured_count.get(iid, -1)) > 0:
 		# The headcount moved: resize IN PLACE (see _ensure_cohort).
-		engine.resize(count, iid, _home_pos(specs, main), _find_registry(main))
+		engine.resize(count, iid, _home_pos(specs, main), _find_registry(main), _take_join_spawn(iid))
 		_configured_count[iid] = count
 		_invalidate_dots()
 		return engine

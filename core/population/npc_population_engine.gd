@@ -145,7 +145,8 @@ func configure(count: int, seed_key: String, home: Vector2) -> void:
 ## already here keeps their state. Growing mints new people with configure()'s
 ## id scheme, reusing the lowest free indices; shrinking removes the
 ## highest-numbered people and releases their claims.
-func resize(count: int, seed_key: String, home: Vector2, registry: SpaceRegistry = null) -> void:
+func resize(count: int, seed_key: String, home: Vector2, registry: SpaceRegistry = null,
+		spawn_at: Vector2 = Vector2.INF) -> void:
 	count = clampi(count, 1, 200)
 	if count == agents.size():
 		return
@@ -174,6 +175,8 @@ func resize(count: int, seed_key: String, home: Vector2, registry: SpaceRegistry
 			if not used.has(aid):
 				var ang := TAU * float(k) / float(count)
 				var spawn := home + Vector2(cos(ang), sin(ang)) * SPAWN_RING_M * (0.5 + 0.5 * float(k % 3))
+				if spawn_at.is_finite():
+					spawn = spawn_at
 				agents.append(NpcAgent.make(aid, spawn))
 			k += 1
 	_initial_roster = agents.size()

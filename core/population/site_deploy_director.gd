@@ -797,6 +797,20 @@ func _complete(info: Dictionary, action: String, ev_id: String, abs_h: float, ma
 
 
 func _create_project(iid: String, item: Dictionary, action: String, roster: int) -> String:
+	# A Linkage frame arrives (and leaves) folded but ASSEMBLED, and goes up
+	# copy by copy (LinkageDeploySequence): its rows are the sequence's work.
+	# Only a crew build from the Lab (item `assemble`) puts it together here.
+	var seq_pre := not bool(item.get("assemble", false)) or action != SiteDeploySchedule.ACTION_DEPLOY
+	if str(item.get("model_id", "")) == LinkageStructureBuilder.MODEL_ID and str(item.get("kind", "")) == "prop":
+		var lrec := PlacedPropService.get_prop_record(_main, str(item.get("id", "")))
+		if lrec.get("linkage_spec") is Dictionary:
+			var lp := LinkageParams.new()
+			lp.from_config(lrec["linkage_spec"] as Dictionary)
+			var crew_n := clampi(roster, MIN_PIECE_CREW, PalletRackBuildSite.MAX_LABOUR_LANES)
+			if seq_pre or LinkageDeploySequence.is_array(lp):
+				item = item.duplicate()
+				item["seq_hours"] = SiteDeployPlanner.seq_hours(
+					PalletRackBuildSite.seq_plan_for(lp, crew_n, seq_pre))
 	var rows := SiteDeployPlanner.rows_for(item, action, roster)
 	if rows.is_empty():
 		return ""
@@ -823,11 +837,15 @@ func _create_project(iid: String, item: Dictionary, action: String, roster: int)
 	var run := {"mode": "labour", "action": action, "iid": iid, "project_id": pid,
 		"crew_n": clampi(roster, PalletRackBuildSite.MIN_CREW if model_id == PalletRackBuilder.MODEL_ID
 			else MIN_PIECE_CREW, PalletRackBuildSite.MAX_LABOUR_LANES)}
+	if model_id == LinkageStructureBuilder.MODEL_ID and seq_pre:
+		run["preassembled"] = true
 	var patch := {"build_state": {"phase": "", "ghost": 0.14}, PalletRackBuildSite.RECORD_KEY: run}
 	# A Linkage Lab frame comes down from its build pose: the crew folds it
 	# there first (the fold sweep), then takes it apart piece by piece — its
 	# pieces are cut at that pose, the one a deploy puts it together in.
-	if model_id == LinkageStructureBuilder.MODEL_ID and not deploy:
+	# A copy-by-copy frame starts from where it stands (the crew takes each
+	# hex out and folds it at the staging spot).
+	if model_id == LinkageStructureBuilder.MODEL_ID and not deploy and not seq_pre:
 		var prop := PlacedPropRuntime.find_by_prop_id(_main, pid_prop)
 		var dep: Node = prop.get_node_or_null("LinkageDeployRuntime") if prop != null else null
 		if dep != null and (bool(dep.call("is_deployed")) or bool(dep.call("is_animating"))):
@@ -1569,6 +1587,9 @@ func queue_item(kind: String, id: String, action: String, opts: Dictionary = {})
 			(manual["crews"] as Array).append(str(iid))
 		if pin:
 			_bridge.call("set_all_hands", str(iid), true)
+	if bool(opts.get("assemble", false)):
+		item = item.duplicate()
+		item["assemble"] = true
 	(manual["items"] as Array).append({"kind": kind, "id": id})
 	# A crew with a board takes it at once; otherwise it waits for the tick.
 	var ready: Array = []

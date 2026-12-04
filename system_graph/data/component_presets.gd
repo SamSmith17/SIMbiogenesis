@@ -1298,6 +1298,27 @@ const PROCESSORS: Array = [
 			"outputs": [{"kind": "food", "rate": 2.0, "unit": "kg/h"}],
 		},
 	},
+	{
+		# F-041 P13: the street gift station. Its draw is the GIFTS served
+		# (tea: 0.25 L + 0.029 kWh; soup: 0.35 L + 0.12 kg + 0.045 kWh; the
+		# P12 constants), stamped on the node by the population bridge each
+		# tick (gift_water_lph / gift_food_kgph / gift_watts) and billed here,
+		# never to the camp habitat. Wire a water store into the first input
+		# and a food store into the second.
+		"type": "processor", "label": "Gift station (kettle + urn)", "icon": "🍵",
+		"width": 150.0, "height": 120.0,
+		"specs": {
+			"name": "Gift station", "role": "gift_station", "watts": 1500.0, "cost": 150.0,
+			"energy_source": "ac", "efficiency": 1.0, "energy_wh_per_unit": 0.0,
+			"io_absolute": true,
+			"requested_state": "on",
+			"daily_note": "Tea and soup for people walking past. Water and food are drawn per gift served; the kettle draws only while gifts are being made.",
+			"inputs": [{"kind": "water", "rate": 0.0, "unit": "L/h"},
+				{"kind": "food", "rate": 0.0, "unit": "kg/h"}],
+			"outputs": [],
+			"model_id": "gift_station",
+		},
+	},
 ]
 
 # ---------------------------------------------------------------------------

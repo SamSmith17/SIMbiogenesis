@@ -139,7 +139,7 @@ func pose_slot() -> String:
 const SLOTS: Array = [
 	"sleep", "hunger", "bladder", "hygiene", "thirst", "chore", "idle",
 	"fire_circle", "movement", "quiet", "workshop_social",
-	"stage", "temple", "center_camp", "art", "effigy",
+	"stage", "temple", "center_camp", "art", "effigy", "gift",
 ]
 
 
@@ -458,6 +458,9 @@ func _base_pose_clip() -> String:
 					return NpcRig.CLIP_DANCE
 				"center_camp", "art":
 					return NpcRig.CLIP_CLAP
+				"gift":
+					# Round the urn: standing and talking.
+					return _idle_clip()
 			return NpcRig.CLIP_DANCE
 	return _idle_clip()
 
