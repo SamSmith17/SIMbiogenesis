@@ -109,6 +109,21 @@ const CLIP_SIT_ENTER := "sit_enter"
 ## reads as such from across the map, before anyone actually quits.
 const CLIP_IDLE_SAD := "idle_sad"
 const CLIP_WALK_SAD := "walk_sad"
+## Burnout looks past "tired" (F-041 P17b, NpcBurnout) — LOGICAL clips: the
+## stick figure draws each, the rigged body plays its plain or sad clip
+## (NpcPoseMachine._clip_file_for).
+##   idle_angry  arms crossed, feet planted, chin up
+##   walk_angry  a hard stomping walk
+##   idle_burnt  head hanging, arms dangling, knees gone soft
+##   walk_burnt  the slowest drag
+##   shout       facing an angry friend and having it out
+const CLIP_IDLE_ANGRY := "idle_angry"
+const CLIP_WALK_ANGRY := "walk_angry"
+const CLIP_IDLE_BURNT := "idle_burnt"
+const CLIP_WALK_BURNT := "walk_burnt"
+const CLIP_SHOUT := "shout"
+const BURNOUT_CLIPS: Array = [CLIP_IDLE_SAD, CLIP_WALK_SAD, CLIP_IDLE_ANGRY, CLIP_WALK_ANGRY,
+	CLIP_IDLE_BURNT, CLIP_WALK_BURNT, CLIP_SHOUT]
 
 ## Enrichment, resolved by which enrichment SPACE the agent went to.
 const CLIP_EXERCISE := "exercise"      # movement / yoga block

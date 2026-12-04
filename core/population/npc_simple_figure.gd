@@ -654,6 +654,30 @@ func _pose_procedural_inner(clip: String, dt: float) -> void:
 		"work_inspect":
 			_pose_inspect(dt)
 			return
+	# The burnout looks (F-041 P17b), matched on the logical names: the file
+	# mapping below collapses them onto the rigged body's sad / plain clips.
+	match clip:
+		NpcRig.CLIP_IDLE_SAD:
+			_pose_idle_tired(dt)
+			return
+		NpcRig.CLIP_WALK_SAD:
+			_pose_walk_band(NpcBurnout.Band.TIRED, dt)
+			return
+		NpcRig.CLIP_IDLE_ANGRY:
+			_pose_idle_angry(dt)
+			return
+		NpcRig.CLIP_WALK_ANGRY:
+			_pose_walk_band(NpcBurnout.Band.ANGRY, dt)
+			return
+		NpcRig.CLIP_IDLE_BURNT:
+			_pose_idle_burnt(dt)
+			return
+		NpcRig.CLIP_WALK_BURNT:
+			_pose_walk_band(NpcBurnout.Band.BURNT, dt)
+			return
+		NpcRig.CLIP_SHOUT:
+			_pose_shout(dt)
+			return
 	match NpcPoseMachine._clip_file_for(clip):
 		NpcRig.CLIP_WALK, NpcRig.CLIP_WALK_ALT, NpcRig.CLIP_WALK_ALT2:
 			_pose_walk(1.0, dt)
@@ -1014,6 +1038,156 @@ func _pose_idle(sad: bool, dt: float) -> void:
 		_ease(_head, Vector3(nod - laugh * 0.3, sin(_phase * 0.21 * _tempo) * 0.35, 0.0), dt)
 		if laugh > 0.0:
 			_place_body(HIP_Y - absf(sin(_phase * 7.0)) * 0.03 * laugh, 0.0, dt)
+
+
+# --- burnout (F-041 P17b) ----------------------------------------------------
+# Display only: the gait CADENCE comes from NpcBurnout.gait through the rate
+# the avatar passes; these set the posture and the arms. Ground covered is the
+# sim's, so the legs keep the ordinary stride.
+
+## The walk of a worn-down band: tired drags with the shoulders down and the
+## arms barely swinging; angry stomps, trunk pitched forward, fists pumping
+## short and hard; burnt out is the slowest drag, head hanging, arms dead.
+func _pose_walk_band(band: int, dt: float) -> void:
+	_in_gait = true
+	var gr := _gait_rate()
+	var s := sin(_phase)
+	var leg := 1.0
+	var arm := 0.75
+	var elbow := 0.25
+	var trunk := 0.0
+	var head := 0.0
+	var bob := absf(sin(_phase * 2.0)) * 0.022
+	var arm_out := 0.0
+	match band:
+		NpcBurnout.Band.TIRED:
+			leg = 0.8
+			arm = 0.22
+			elbow = 0.10
+			trunk = 0.14
+			head = 0.30
+			bob *= 0.5
+		NpcBurnout.Band.ANGRY:
+			leg = 1.05
+			arm = 0.55
+			elbow = 1.25
+			trunk = 0.16
+			head = 0.02
+			# The stomp: the body drops hard as each heel lands (the leg at
+			# the end of its swing).
+			bob = 0.012 - pow(absf(s), 8.0) * 0.045
+			arm_out = 0.10
+		NpcBurnout.Band.BURNT:
+			leg = 0.65
+			arm = 0.07
+			elbow = 0.0
+			trunk = 0.26
+			head = 0.62
+			bob *= 0.35
+	_settle(_torso, Vector3(trunk, 0.0, 0.0), dt)
+	_place_body(HIP_Y - (0.03 if band == NpcBurnout.Band.BURNT else 0.0) + bob, 0.0, dt)
+	var bias := _hip_bias(0.95 * leg)
+	for i in 2:
+		var side := 1.0 if i == 0 else -1.0
+		var swing := s * side * 0.62 * leg
+		_ease(_hip[i], Vector3(swing + bias, 0.0, 0.0), dt, gr)
+		var lift := maxf(-s * side, 0.0)
+		_ease(_knee[i], Vector3(lift * 0.95 * leg, 0.0, 0.0), dt, gr)
+		var arm_swing := -s * side * 0.62 * arm
+		if band == NpcBurnout.Band.BURNT:
+			# Hanging dead, a little in front of the slumped body.
+			_ease(_shoulder[i], Vector3(-0.18 + arm_swing, 0.0, 0.04 * side), dt, gr)
+		else:
+			_ease(_shoulder[i], Vector3(arm_swing - trunk * 0.4, 0.0, -arm_out * side), dt, gr)
+		_ease(_elbow[i], Vector3(-elbow - maxf(s * side, 0.0) * 0.25 * arm, 0.0, 0.0), dt, gr)
+	_ease(_head, Vector3(head, 0.0, 0.0), dt)
+
+
+## Tired: slumped where they stand, shoulders rounded and dropped, the weight
+## sunk onto one leg, a long slow breath now and then, head down.
+func _pose_idle_tired(dt: float) -> void:
+	var breathe := sin(_phase * 0.22) * 0.025
+	var sigh := smoothstep(0.85, 1.0, sin(_phase * 0.06 * _tempo + _lean * 25.0))
+	var sink := 0.0 if _variant == 0 else 1.0
+	_place_body(HIP_Y - 0.025 + breathe * 0.4, 0.0, dt)
+	_settle(_torso, Vector3(0.20 - sigh * 0.08, 0.0, (0.05 - 0.10 * sink) * _mirror), dt)
+	_ease(_head, Vector3(0.40 - sigh * 0.25, 0.0, 0.0), dt)
+	for i in 2:
+		var side := 1.0 if i == 0 else -1.0
+		var loaded := 1.0 if (i == 0) == (sink * _mirror < 0.5) else 0.0
+		_ease(_hip[i], Vector3(-(1.0 - loaded) * 0.06, 0.0, 0.05 * side), dt)
+		_ease(_knee[i], Vector3(0.06 + (1.0 - loaded) * 0.28, 0.0, 0.0), dt)
+		# Arms hanging a little in front of the rounded shoulders.
+		_ease(_shoulder[i], Vector3(-0.16, 0.0, 0.05 * side), dt)
+		_ease(_elbow[i], Vector3(-0.12, 0.0, 0.0), dt)
+
+
+## Angry, standing: arms folded hard across the chest, feet planted wide,
+## chin up, and now and then a sharp turn of the head and a tapping foot.
+func _pose_idle_angry(dt: float) -> void:
+	var tap := smoothstep(0.55, 0.9, sin(_phase * 0.09 * _tempo + _lean * 31.0))
+	var glance := smoothstep(0.7, 0.95, sin(_phase * 0.13 * _tempo + float(_variant) * 2.1))
+	_place_body(HIP_Y - 0.005, 0.0, dt)
+	_settle(_torso, Vector3(-0.05, 0.0, 0.0), dt)
+	_ease(_head, Vector3(-0.08, glance * 0.55 * _mirror, 0.0), dt, 14.0)
+	for i in 2:
+		var side := 1.0 if i == 0 else -1.0
+		_ease(_hip[i], Vector3(0.0, 0.0, 0.11 * side), dt)
+		var tapping := tap * maxf(sin(_phase * 3.0), 0.0) * (1.0 if (i == 0) == (_mirror > 0.0) else 0.0)
+		_ease(_knee[i], Vector3(0.04 + tapping * 0.35, 0.0, 0.0), dt, 16.0)
+		# Folded: upper arms a little forward, turned in at the shoulder so
+		# the bent forearms lie ACROSS the chest (an elbow bend alone points
+		# them up, a boxer's guard), one a little above the other.
+		_ease(_shoulder[i], Vector3(-0.30, 0.95 * side, 0.08 * side), dt)
+		_ease(_elbow[i], Vector3(-1.45 - 0.08 * side * _mirror, 0.0, 0.0), dt)
+
+
+## Burnt out: head hanging, arms dead at the sides, knees gone soft, the body
+## swaying a little as if it might just sit down where it is.
+func _pose_idle_burnt(dt: float) -> void:
+	var sway := sin(_phase * 0.12 * _tempo + _lean * 13.0)
+	_place_body(HIP_Y - 0.055, 0.0, dt)
+	_settle(_torso, Vector3(0.30, 0.0, sway * 0.04), dt)
+	_ease(_head, Vector3(0.68, 0.0, -sway * 0.06), dt)
+	for i in 2:
+		var side := 1.0 if i == 0 else -1.0
+		_ease(_hip[i], Vector3(-0.10, 0.0, 0.03 * side), dt)
+		_ease(_knee[i], Vector3(0.26, 0.0, 0.0), dt)
+		_ease(_shoulder[i], Vector3(-0.30, 0.0, 0.02 * side), dt)
+		_ease(_elbow[i], Vector3(0.0, 0.0, 0.0), dt)
+
+
+## Having it out with an angry friend (the avatar faces them): the speaker
+## leans in jabbing a finger, the other hand thrown out palm up; the listener
+## stands back, hands on hips, shaking their head. Turns swap on the shared
+## clock (NpcBurnout.shout_turn), so the two in a pair answer each other.
+func _pose_shout(dt: float) -> void:
+	var side := 2 if _flavor == "shout_b" else 1
+	var turn := NpcBurnout.shout_turn(SimFxRate.now(null, SimFxRate.SYS_NPC), side)
+	var jab := sin(_phase * 2.6 * _tempo)
+	var shake := sin(_phase * 2.2 * _tempo)
+	_place_body(HIP_Y - absf(jab) * 0.012 * turn, 0.0, dt)
+	_settle(_torso, Vector3(lerpf(-0.06, 0.16, turn), 0.0, 0.0), dt)
+	_ease(_head, Vector3(lerpf(0.0, -0.12 + jab * 0.06, turn),
+		lerpf(shake * 0.32, 0.0, turn), 0.0), dt, 14.0)
+	var lead := 0 if _mirror > 0.0 else 1
+	for i in 2:
+		var s := 1.0 if i == 0 else -1.0
+		_ease(_hip[i], Vector3(0.0, 0.0, 0.10 * s), dt)
+		_ease(_knee[i], Vector3(0.06, 0.0, 0.0), dt)
+		# Listening: hands on hips.
+		var sh := Vector3(0.15, 0.0, -0.55 * s)
+		var el := -1.6
+		if i == lead:
+			# The pointing arm: up and forward, jabbing.
+			sh = sh.lerp(Vector3(-1.35 + jab * 0.22, 0.0, 0.08 * s), turn)
+			el = lerpf(el, -0.35 - maxf(jab, 0.0) * 0.4, turn)
+		else:
+			# The other hand thrown out, palm up.
+			sh = sh.lerp(Vector3(-0.55 - jab * 0.12, 0.0, -0.55 * s), turn)
+			el = lerpf(el, -1.0, turn)
+		_ease(_shoulder[i], sh, dt, 14.0)
+		_ease(_elbow[i], Vector3(el, 0.0, 0.0), dt, 14.0)
 
 
 ## Hips drop to seat height, thighs forward, shins down. Reused for the

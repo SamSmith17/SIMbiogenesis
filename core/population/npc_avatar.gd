@@ -138,6 +138,9 @@ var _apparent_speed := WALK_SPEED_MPS
 ## The NpcBurnout band from the dot: a tired or burnt-out walk drags, an angry
 ## one stomps (display cadence only; the body still covers the same ground).
 var _burnout := 0
+## Arguing with an angry friend (NpcBurnout.shout_side: 0, or side 1 / 2 —
+## their turns to speak are half a cycle apart).
+var _shout := 0
 ## Sim seconds per real second, so loops keep pace with the clock.
 var _time_mult := 1.0
 ## Hauling a crate this frame (Site Projects). The simple figure draws its own
@@ -180,6 +183,11 @@ func setup(p_agent_id: String, color: Color, p_name: String = "") -> void:
 	# The bag walk (leavers) is the plain walk on the rigged body.
 	if not cat.has(NpcRig.CLIP_WALK_BAG):
 		cat[NpcRig.CLIP_WALK_BAG] = {"len": 1.0, "loops": true}
+	# The burnout looks (F-041 P17b): the stick figure draws each, the rigged
+	# body plays its sad or plain clip — they exist for every body.
+	for bc in NpcRig.BURNOUT_CLIPS:
+		if not cat.has(str(bc)):
+			cat[str(bc)] = {"len": 2.0, "loops": true}
 	_machine.set_catalog(cat)
 	_machine.set_walk_variant(NpcRig.walk_variant_for(p_agent_id))
 	_ensure_visuals()
@@ -664,6 +672,7 @@ func _drive(dt: float, inp: Dictionary) -> void:
 	_venue_pose = str(inp.get("venue_pose", ""))
 	_apparent_speed = float(inp.get("apparent_speed_mps", WALK_SPEED_MPS))
 	_burnout = maxi(int(inp.get("burnout", 0)), 0)
+	_shout = int(inp.get("shout", 0))
 	_time_mult = clampf(float(inp.get("time_mult", 1.0)), 0.05, NpcRig.MAX_PLAYBACK_RATE)
 	_carrying = bool(inp.get("carrying", false))
 	_on_seat = NpcSeatPose.on_chair(str(inp.get("seat", "")), float(inp.get("elev", 0.0)))
@@ -887,7 +896,9 @@ func _process(delta: float) -> void:
 		# a rendering HINT only: hurrying to the bathroom plays the arms-in
 		# urgent walk, and a shared team lift plays the low arms-down hold.
 		var flavor := ""
-		if _carrying and _carry_heavy:
+		if _machine.clip() == NpcRig.CLIP_SHOUT:
+			flavor = "shout_b" if _shout == 2 else "shout"
+		elif _carrying and _carry_heavy:
 			flavor = "heavy"
 		elif _moving and _activity == "bladder":
 			flavor = "urgent"

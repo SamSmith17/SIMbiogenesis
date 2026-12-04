@@ -261,6 +261,10 @@ const POSE_SQUAT := 19
 ## Walking out with a bag in one hand (F-041 P10: leavers; the host's
 ## _crowd_pose_for picks it, nobody on a roster ever has it).
 const POSE_BAG := 20
+## Two angry friends having it out (F-041 P17b, NpcBurnout.shout_side): the
+## one who starts and the one who answers, their turns half a cycle apart.
+const POSE_SHOUT := 21
+const POSE_SHOUT_B := 22
 
 
 ## The crowd code of someone walking (the host's mapping for full-tier dots).
@@ -545,6 +549,31 @@ func refresh_burnout(i: int) -> int:
 
 func burnout_of(i: int) -> int:
 	return burn[i] if i < burn.size() else 0
+
+
+## The friend person i would argue with (NpcBurnout.partner_id), or -1.
+func _shout_partner(i: int) -> int:
+	if i < 0 or i >= _n:
+		return -1
+	var g := NpcFriends.group_of(ids[i])
+	var k := int(g.get("k", 0))
+	var pk := k ^ 1
+	if pk >= int(g.get("size", 1)):
+		return -1
+	var j := i - k + pk
+	return j if j >= 0 and j < _n and alive[j] != 0 else -1
+
+
+## 0 = person i is not shouting, else their side of the pair (the shared
+## rule, NpcBurnout.shout_side, on both people's standing positions).
+func shout_side(i: int) -> int:
+	if i >= burn.size() or burn[i] != NpcBurnout.Band.ANGRY or alive[i] == 0:
+		return 0
+	var j := _shout_partner(i)
+	if j < 0 or burn[j] != NpcBurnout.Band.ANGRY:
+		return 0
+	return NpcBurnout.shout_side(ids[i], burn[i], _pose_code_base(i), Vector2(bx[i], bz[i]),
+		ids[j], burn[j], _pose_code_base(j), Vector2(bx[j], bz[j]))
 
 
 func _need(i: int, name: String) -> float:
@@ -2327,6 +2356,12 @@ func _catch_up(abs_h: float, dt: float, ctx: Dictionary) -> void:
 func take_dirty() -> Dictionary:
 	var out := {"all": _all_dirty, "indices": PackedInt32Array()}
 	if not _all_dirty:
+		# An angry friend's partner is redrawn with them: a shout starts or
+		# stops on EITHER person's change (display only, F-041 P17b).
+		for k in _dirty.keys():
+			var j := _shout_partner(int(k))
+			if j >= 0 and burn[j] == NpcBurnout.Band.ANGRY:
+				_dirty[j] = true
 		var idx := PackedInt32Array()
 		for k in _dirty.keys():
 			idx.append(int(k))
@@ -2343,6 +2378,9 @@ func mark_all_dirty() -> void:
 
 ## What the body is doing, for the vertex-stage animation.
 func pose_code(i: int) -> int:
+	var sh := shout_side(i)
+	if sh > 0:
+		return POSE_SHOUT if sh == 1 else POSE_SHOUT_B
 	var p := _pose_code_base(i)
 	if (state[i] == S_DOING or state[i] == S_CIRCLE) and not is_nan(peak_since[i]) \
 			and (act[i] == A_ENRICH or act[i] == A_MINGLE) \
@@ -2412,6 +2450,12 @@ func _pose_code_base(i: int) -> int:
 ## Which way a standing person faces (radians, atan2(x, z) convention of the
 ## crowd shader): toward where they were going, else toward home.
 func face_yaw(i: int) -> float:
+	# Arguing with an angry friend: face them.
+	if shout_side(i) > 0:
+		var j := _shout_partner(i)
+		var d := Vector2(bx[j] - bx[i], bz[j] - bz[i])
+		if d.length() > 0.05:
+			return atan2(d.x, d.y)
 	# Asleep in their own bed: along it (the crowd shader faces +Z, the NPC
 	# yaw -Z — half a turn apart).
 	var hb := _home_bed_index(i)

@@ -47,6 +47,8 @@ const float BURN_GAIT_0 = 1.0;
 const float BURN_GAIT_1 = 0.82;
 const float BURN_GAIT_2 = 1.08;
 const float BURN_GAIT_3 = 0.68;
+// Shouting partners take turns on this rate (NpcBurnout.SHOUT_TURN_RATE).
+const float BURN_SHOUT_RATE = 0.55;
 
 uniform float t_rel = 0.0;           // sim hours since CrowdRenderer.time_base
 uniform float figure_dist = 150.0;   // metres: beyond this the card draws instead
@@ -107,6 +109,10 @@ const float POSE_SWAY = 18.0;
 const float POSE_SQUAT = 19.0;
 // Walking out with a bag in one hand (CrowdCohort.POSE_BAG: leavers).
 const float POSE_BAG = 20.0;
+// Two angry friends having it out, facing each other (CrowdCohort
+// POSE_SHOUT / POSE_SHOUT_B: the side that starts, the side that answers).
+const float POSE_SHOUT = 21.0;
+const float POSE_SHOUT_B = 22.0;
 // Peak experience: ramp-in and ignition flash, in SIM hours from the onset
 // (so a spreading peak is drawn as neighbours lighting up one after another).
 const float PEAK_RAMP_H = 0.012;
@@ -280,8 +286,11 @@ void vertex() {
 			|| pose == POSE_SWAY || pose == POSE_PEAK || pose == POSE_DJ || pose == POSE_FIREFLOW);
 		bool moving_far = u < 1.0 && seg_len > 2.0;
 		bool fixed_face = yaw_hint > 500.0 && !(static_pose && moving_far);
-		float yaw = fixed_face ? yaw_hint - 1000.0 + (seed - 0.5) * 0.9
-			: (seg_len > 0.05 ? atan(seg.x, seg.z) : yaw_hint + (seed - 0.5) * 0.9);
+		// Arguing faces the friend dead-on: no stance offset.
+		bool shouting = pose > POSE_SHOUT - 0.5 && pose < POSE_SHOUT_B + 0.5;
+		float stance = shouting ? 0.0 : (seed - 0.5) * 0.9;
+		float yaw = fixed_face ? yaw_hint - 1000.0 + stance
+			: (seg_len > 0.05 ? atan(seg.x, seg.z) : yaw_hint + stance);
 		bool walking = u < 1.0 && ((pose == POSE_WALK || pose == POSE_BAG) ? seg_len > 0.05 : (static_pose && moving_far));
 		// Per-person tempo and throw, so a crowd is not a chorus line.
 		float tempo = 0.8 + seed * 0.45;
@@ -342,6 +351,77 @@ void vertex() {
 				body_tilt = -0.06;
 				head_nod = 0.16;
 				sway = -0.03;
+			} else if (burn > 0.5) {
+				// NpcBurnout's walks (F-041 P17b; the cadence is burn_gait):
+				// tired drags, shoulders down, arms barely swinging; angry
+				// stomps, trunk pitched forward, the body dropping as each
+				// heel lands; burnt out hangs its head and its arms.
+				if (burn < 1.5) {
+					if (part == 2.0 || part == 3.0) limb_angle *= 0.3;
+					body_tilt = -0.12;
+					head_nod = 0.28;
+					body_lower *= 0.5;
+				} else if (burn < 2.5) {
+					if (part == 2.0 || part == 3.0) { limb_angle = limb_angle * 0.9 - 0.15; limb_splay = 0.08; }
+					body_tilt = -0.15;
+					head_nod = 0.02;
+					body_lower = pow(abs(sin(ph)), 8.0) * 0.045 - 0.012;
+				} else {
+					if (part == 2.0 || part == 3.0) { limb_angle = limb_angle * 0.12 - 0.18; limb_splay = -0.04; }
+					body_tilt = -0.24;
+					head_nod = 0.6;
+					body_lower = 0.03;
+				}
+			}
+		} else if (shouting) {
+			// Having it out with an angry friend (faced dead-on): the speaker
+			// leans in, one arm jabbing forward, the other thrown out; the
+			// listener stands back, hands on hips, shaking their head. Turns
+			// swap on the shared clock, the answering side half a cycle on.
+			float turn = smoothstep(-0.25, 0.25,
+				sin(fx_time_npc * BURN_SHOUT_RATE + (pose > POSE_SHOUT + 0.5 ? PI : 0.0)));
+			float jab = sin(fx_time_npc * 4.5 * tempo + seed * 6.283);
+			float shake = sin(fx_time_npc * 3.8 * tempo + seed * 3.1);
+			bool lead = fract(seed * 7.7) < 0.5 ? part == 3.0 : part == 2.0;
+			if (part == 2.0 || part == 3.0) {
+				float la = lead ? -1.45 + jab * 0.25 : -0.7 - jab * 0.12;
+				float ls = lead ? 0.05 : 0.6;
+				limb_angle = mix(0.3, la, turn);
+				limb_splay = mix(0.55, ls, turn);
+			} else if (part >= 4.0) {
+				limb_splay = 0.1;
+			}
+			body_tilt = mix(0.06, -0.16, turn);
+			head_nod = mix(0.0, -0.1 + jab * 0.05, turn);
+			yaw_twist = (1.0 - turn) * shake * 0.25;
+			body_lower = -abs(jab) * 0.012 * turn;
+		} else if (burn > 0.5 && (pose == POSE_STAND || pose == POSE_QUEUE || pose == POSE_TALK)) {
+			// NpcBurnout's stands (F-041 P17b): tired slumps with the
+			// shoulders rounded and the head down; angry folds its arms hard,
+			// plants its feet wide, chin up, a sharp glance away now and then;
+			// burnt out hangs its head and its arms, knees gone soft.
+			if (burn < 1.5) {
+				float sigh = smoothstep(0.85, 1.0, sin(fx_time_npc * 0.15 * tempo + seed * 19.0));
+				body_tilt = -0.18 + sigh * 0.07;
+				head_nod = 0.34 - sigh * 0.2;
+				body_lower = 0.025;
+				sway = sin(fx_time_npc * 0.3 * tempo + seed * 6.283) * 0.02;
+				if (part == 2.0 || part == 3.0) { limb_angle = -0.14; limb_splay = -0.06; }
+				else if (part == 4.0) limb_angle = -0.05;
+			} else if (burn < 2.5) {
+				float glance = smoothstep(0.7, 0.95, sin(fx_time_npc * 0.25 * tempo + seed * 13.0));
+				body_tilt = 0.05;
+				head_nod = -0.08;
+				yaw_twist = glance * 0.5 * (fract(seed * 3.3) < 0.5 ? 1.0 : -1.0);
+				if (part == 2.0 || part == 3.0) { limb_angle = -0.62; limb_splay = -0.78; }
+				else if (part >= 4.0) limb_splay = 0.13;
+			} else {
+				float sw = sin(fx_time_npc * 0.2 * tempo + seed * 6.283);
+				body_tilt = -0.28;
+				head_nod = 0.62;
+				body_lower = 0.05;
+				sway = sw * 0.03;
+				if (part == 2.0 || part == 3.0) { limb_angle = -0.28; limb_splay = -0.03; }
 			}
 		} else if (pose == POSE_SIT) {
 			// ON a seat (NpcSeatPose: a chair pose is only ever drawn on one):

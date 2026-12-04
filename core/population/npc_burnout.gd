@@ -98,3 +98,100 @@ static func pack_seed(seed: float, band_i: int) -> float:
 static func unpack_seed(v: float) -> Dictionary:
 	var b := clampi(int(floor(v / SEED_STRIDE)), 0, Band.BURNT)
 	return {"seed": v - SEED_STRIDE * float(b), "band": b}
+
+
+# --- the look (F-041 P17b) ----------------------------------------------------
+
+## SHOUTING IN PAIRS: two ANGRY friends (one NpcFriends group, paired 0-1,
+## 2-3 ...; an odd last member has no partner) both standing within
+## SHOUT_RANGE_M face each other and argue. Which pairs do is a hash of the
+## pair (SHOUT_SHARE of them), so both tiers draw the same pairs. Display only:
+## nobody moves, nothing is decided by it.
+const SHOUT_RANGE_M := 4.5
+const SHOUT_SHARE := 0.7
+## The crowd pose codes that count as standing (CrowdCohort POSE_STAND,
+## POSE_QUEUE, POSE_TALK): a shout replaces these and nothing else.
+const STAND_POSES := [0, 6, 8]
+
+
+## The id of the person this one would argue with ("" = none).
+static func partner_id(agent_id: String) -> String:
+	var g := NpcFriends.group_of(agent_id)
+	var k := int(g.get("k", 0))
+	var size := int(g.get("size", 1))
+	var pk := k ^ 1
+	if pk >= size:
+		return ""
+	var cut := agent_id.rfind("_npc_")
+	if cut <= 0:
+		return ""
+	var idx := int(agent_id.substr(cut + 5))
+	return "%s_npc_%d" % [agent_id.substr(0, cut), idx - k + pk]
+
+
+## Which side of a shouting pair this person is: 1 the one who starts, 2 the
+## one who answers (their turns are half a cycle apart).
+static func shout_side_of(agent_id: String) -> int:
+	return 1 if (int(NpcFriends.group_of(agent_id).get("k", 0)) & 1) == 0 else 2
+
+
+## Does this pair argue at all (a hash of the pair, the same both ways)?
+static func pair_shouts(id_a: String, id_b: String) -> bool:
+	var key := (id_a + "|" + id_b) if id_a < id_b else (id_b + "|" + id_a)
+	return NpcHash.unit01(key, "shout") < SHOUT_SHARE
+
+
+static func stands(crowd_pose: int) -> bool:
+	return STAND_POSES.has(crowd_pose)
+
+
+## The whole rule, from both people's band, crowd pose and position:
+## 0 = not shouting, else this person's side (shout_side_of).
+static func shout_side(id_a: String, band_a: int, pose_a: int, pos_a: Vector2,
+		id_b: String, band_b: int, pose_b: int, pos_b: Vector2) -> int:
+	if band_a != Band.ANGRY or band_b != Band.ANGRY:
+		return 0
+	if id_b.is_empty() or partner_id(id_a) != id_b:
+		return 0
+	if not stands(pose_a) or not stands(pose_b):
+		return 0
+	if pos_a.distance_to(pos_b) > SHOUT_RANGE_M:
+		return 0
+	if not pair_shouts(id_a, id_b):
+		return 0
+	return shout_side_of(id_a)
+
+
+## Shouting partners take turns: speaking while sin(t * SHOUT_TURN_RATE +
+## phase) is high, the answering side half a cycle behind, on the shared NPC
+## cosmetic clock (SimFxRate SYS_NPC = the shader's fx_time_npc), so a pair
+## stays in turn whatever body draws each of them. Mirrored in
+## crowd_figure.gdshader (BURN_SHOUT_RATE; selftest-pinned).
+const SHOUT_TURN_RATE := 0.55
+
+
+## How much this side is speaking right now (0 listening .. 1 shouting).
+static func shout_turn(t: float, side: int) -> float:
+	var ph := t * SHOUT_TURN_RATE + (PI if side == 2 else 0.0)
+	return smoothstep(-0.25, 0.25, sin(ph))
+
+
+## The arguing pairs among people given as [{id, pose (crowd code), pos}]
+## (all ANGRY): id -> [side, the partner's position]. The full tier's host
+## feeds it its dots; the light tier asks shout_side person by person.
+static func shout_pairs(angry: Array) -> Dictionary:
+	var by_id: Dictionary = {}
+	for e in angry:
+		by_id[str((e as Dictionary).get("id", ""))] = e
+	var out: Dictionary = {}
+	for id in by_id:
+		var pid := partner_id(str(id))
+		if not by_id.has(pid):
+			continue
+		var a: Dictionary = by_id[id]
+		var b: Dictionary = by_id[pid]
+		var side := shout_side(str(id), Band.ANGRY, int(a.get("pose", 0)), a.get("pos", Vector2.ZERO),
+			pid, Band.ANGRY, int(b.get("pose", 0)), b.get("pos", Vector2.ZERO))
+		if side > 0:
+			out[id] = [side, b.get("pos", Vector2.ZERO)]
+	return out

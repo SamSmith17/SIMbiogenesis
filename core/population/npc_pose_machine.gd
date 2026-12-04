@@ -123,6 +123,9 @@ var _anim_overrides: Dictionary = {}
 var _playback_rate := 1.0
 ## The NpcBurnout band from the dot (-1 = none given: the morale rule).
 var _burnout := -1
+## Shouting with an angry friend (NpcBurnout.shout_side: 0 no, 1 / 2 the
+## side). An INPUT the host works out from both people's dots.
+var _shout := 0
 
 
 func set_anim_overrides(overrides: Dictionary) -> void:
@@ -224,6 +227,7 @@ func step(dt: float, inp: Dictionary) -> void:
 	var venue_pose := str(inp.get("venue_pose", ""))
 	var peaking := bool(inp.get("peaking", false))
 	_burnout = int(inp.get("burnout", -1))
+	_shout = int(inp.get("shout", 0))
 	_update_mood(float(inp.get("morale", 1.0)))
 	_playback_rate = maxf(float(inp.get("playback_rate", 1.0)), 0.05)
 
@@ -330,6 +334,15 @@ func _pose_is(want: String) -> bool:
 
 
 func _idle_clip() -> String:
+	# The burnout looks past tired (F-041 P17b): angry stands with its arms
+	# crossed (or has it out with an angry friend), burnt out hangs its head.
+	if _burnout == NpcBurnout.Band.ANGRY:
+		if _shout > 0 and _has(NpcRig.CLIP_SHOUT):
+			return NpcRig.CLIP_SHOUT
+		if _has(NpcRig.CLIP_IDLE_ANGRY):
+			return NpcRig.CLIP_IDLE_ANGRY
+	elif _burnout == NpcBurnout.Band.BURNT and _has(NpcRig.CLIP_IDLE_BURNT):
+		return NpcRig.CLIP_IDLE_BURNT
 	return NpcRig.CLIP_IDLE_SAD if _sad and _has(NpcRig.CLIP_IDLE_SAD) else NpcRig.CLIP_IDLE
 
 
@@ -341,6 +354,10 @@ func _walk_clip() -> String:
 	# Walking out: the bag is the read, whatever the mood.
 	if _leaving and _has(NpcRig.CLIP_WALK_BAG):
 		return NpcRig.CLIP_WALK_BAG
+	if _burnout == NpcBurnout.Band.ANGRY and _has(NpcRig.CLIP_WALK_ANGRY):
+		return NpcRig.CLIP_WALK_ANGRY
+	if _burnout == NpcBurnout.Band.BURNT and _has(NpcRig.CLIP_WALK_BURNT):
+		return NpcRig.CLIP_WALK_BURNT
 	if _sad and _has(NpcRig.CLIP_WALK_SAD):
 		return NpcRig.CLIP_WALK_SAD
 	if not _walk_variant.is_empty() and _has(_walk_variant):
@@ -516,6 +533,15 @@ static func _clip_file_for(clip: String) -> String:
 		return NpcRig.CLIP_WALK
 	if clip == NpcRig.CLIP_CARRY_IDLE:
 		return NpcRig.CLIP_IDLE
+	# The burnout looks (F-041 P17b): the rigged body's sad or plain clip.
+	if clip == NpcRig.CLIP_IDLE_ANGRY or clip == NpcRig.CLIP_SHOUT:
+		return NpcRig.CLIP_IDLE
+	if clip == NpcRig.CLIP_WALK_ANGRY:
+		return NpcRig.CLIP_WALK
+	if clip == NpcRig.CLIP_IDLE_BURNT or clip == NpcRig.CLIP_IDLE_SAD:
+		return NpcRig.CLIP_IDLE_SAD if NpcRig.has_clip(NpcRig.CLIP_IDLE_SAD) else NpcRig.CLIP_IDLE
+	if clip == NpcRig.CLIP_WALK_BURNT or clip == NpcRig.CLIP_WALK_SAD:
+		return NpcRig.CLIP_WALK_SAD if NpcRig.has_clip(NpcRig.CLIP_WALK_SAD) else NpcRig.CLIP_WALK
 	# Every work FAMILY is the rigged body's one work clip. The stick figure
 	# matches the logical name before this mapping runs and draws the family.
 	if NpcWorkPose.is_work_clip(clip):
@@ -570,7 +596,8 @@ func _hard_cut(clip: String, blend: float) -> void:
 func _clip_is_walk(clip: String) -> bool:
 	return clip == NpcRig.CLIP_WALK or clip == NpcRig.CLIP_WALK_SAD \
 		or clip == NpcRig.CLIP_WALK_ALT or clip == NpcRig.CLIP_WALK_ALT2 \
-		or clip == NpcRig.CLIP_CARRY or clip == NpcRig.CLIP_WALK_BAG
+		or clip == NpcRig.CLIP_CARRY or clip == NpcRig.CLIP_WALK_BAG \
+		or clip == NpcRig.CLIP_WALK_ANGRY or clip == NpcRig.CLIP_WALK_BURNT
 
 
 func _go(new_state: int) -> void:

@@ -112,6 +112,9 @@ var _crowd_prev: Dictionary = {}   # id -> {pos: Vector2, h: float}
 ## agent_id -> size of the carry group this frame (how many hands share the
 ## same carried prop) — feeds the heavy-lift posture flag.
 var _carry_group_of: Dictionary = {}
+## Angry friends having it out (F-041 P17b, NpcBurnout.shout_side): agent id ->
+## [side, the partner's sim position]. Worked out once per tick from the dots.
+var _shouts: Dictionary = {}
 var _now := 0.0
 var _focus_id: String = ""         # agent the crosshair is on (nametag shown)
 ## People the UI is pointing at (the FUCK YES beacon): kept in the hero pool —
@@ -277,6 +280,8 @@ func _process_avatars(delta: float) -> void:
 		for aid1 in (carried[cp1] as Array):
 			carry_group_of[str(aid1)] = (carried[cp1] as Array).size()
 	_carry_group_of = carry_group_of
+	if dots_changed:
+		_shouts = shout_pairs(dots)
 	var prev_heroes := _hero_ids
 	# The hero and ambient picks each SORT the roster. They change only when
 	# the dots did (a tick), the viewer moved, or the focus / spotlight
@@ -468,7 +473,7 @@ func _process_avatars(delta: float) -> void:
 				# crowd figure faces +Z — half a turn apart (as _hand_in's
 				# + PI). Unconverted, every standing overflow figure faced
 				# backwards (a circle walked facing out of its own lane).
-				"pose": _crowd_pose_for(dot), "yaw": float(dot.get("face_yaw", 0.0)) + PI,
+				"pose": _crowd_pose_shout(dot, aid, sp0), "yaw": _crowd_yaw_for(dot, aid, sp0),
 				"elev": float(dot.get("elev", 0.0)),
 				"peak_since": float(dot.get("peak_since", NAN)),
 				"peak_buzz": float(dot.get("peak_buzz", 0.0)),
@@ -1234,6 +1239,12 @@ func _pose_avatar(av: NpcAvatar, aid: String, dot: Dictionary, delta: float) -> 
 	# Stationary figures additionally get a RATE ceiling: face_yaw carries the
 	# idle drift, which runs on the sim clock — at 450× its wander completes
 	# in under two wall seconds and read as a head-shake on everyone standing.
+	# Arguing with an angry friend: face them (NpcBurnout's pairs).
+	var shout: Array = _shouts.get(aid, [])
+	if not in_transit and not shout.is_empty():
+		var to := (shout[1] as Vector2) - sim_pos
+		if to.length() > 0.05:
+			want = atan2(-to.x, -to.y)
 	var slewed := lerp_angle(yaw, want, minf(delta * YAW_RATE, 1.0))
 	if in_transit:
 		yaw = slewed
@@ -1279,6 +1290,7 @@ func _pose_avatar(av: NpcAvatar, aid: String, dot: Dictionary, delta: float) -> 
 		"peaking": not is_nan(float(dot.get("peak_since", NAN))),
 		"morale": float(dot.get("morale", 1.0)),
 		"burnout": int(dot.get("burnout", -1)),
+		"shout": int(shout[0]) if not shout.is_empty() else 0,
 		"dwell_left_s": _dwell_left_s(dot),
 		"teleported": teleported,
 		# A forklift operator's load rides the forks, not their arms.
@@ -1445,6 +1457,39 @@ func drawn_position(agent_id: String) -> Variant:
 ## A crowd pose code for a full-tier dot (the cohort's own vocabulary). A
 ## peaker on their feet at a venue or a hang dances the peak samba (the same
 ## rule as NpcPoseMachine and CrowdCohort.pose_code).
+## The angry pairs among the full tier's dots (NpcBurnout.shout_pairs, the
+## light tier's own rule): id -> [side, the partner's position].
+static func shout_pairs(dots: Array) -> Dictionary:
+	var angry: Array = []
+	for d_v in dots:
+		var d := d_v as Dictionary
+		if d != null and int(d.get("burnout", 0)) == NpcBurnout.Band.ANGRY:
+			angry.append({"id": str(d.get("id", "")), "pose": _crowd_pose_base(d),
+				"pos": d.get("pos", Vector2.ZERO)})
+	return NpcBurnout.shout_pairs(angry)
+
+
+## An overflow figure's crowd pose, with the shout in it.
+func _crowd_pose_shout(dot: Dictionary, aid: String, _pos: Vector2) -> int:
+	var sh: Array = _shouts.get(aid, [])
+	if not sh.is_empty() and int(dot.get("state", -1)) != NpcAgent.State.TRAVELING:
+		return CrowdCohort.POSE_SHOUT if int(sh[0]) == 1 else CrowdCohort.POSE_SHOUT_B
+	return _crowd_pose_for(dot)
+
+
+## An overflow figure's crowd yaw (forward +Z): its own, or toward the friend
+## it is arguing with.
+func _crowd_yaw_for(dot: Dictionary, aid: String, pos: Vector2) -> float:
+	var sh: Array = _shouts.get(aid, [])
+	if not sh.is_empty() and int(dot.get("state", -1)) != NpcAgent.State.TRAVELING:
+		var to := (sh[1] as Vector2) - pos
+		if to.length() > 0.05:
+			return atan2(to.x, to.y)
+	# A full-tier dot's face_yaw is the AVATAR's (forward -Z); the crowd
+	# figure faces +Z — half a turn apart (as _hand_in's + PI).
+	return float(dot.get("face_yaw", 0.0)) + PI
+
+
 static func _crowd_pose_for(dot: Dictionary) -> int:
 	var p := _crowd_pose_base(dot)
 	if not is_nan(float(dot.get("peak_since", NAN))) and int(dot.get("state", -1)) != NpcAgent.State.TRAVELING:

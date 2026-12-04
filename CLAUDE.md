@@ -18492,7 +18492,7 @@ preset_id)`, modal audit entry `blueprint_picker`).
   greenhouse beds are plants (checked as planted), and the compost bays run
   only above 8 % biomass, which has drained by the end of the build.
 
-## Burnout bands (core/population/npc_burnout.gd, 2026-12-04, F-041 P17a)
+## Burnout bands (core/population/npc_burnout.gd, 2026-12-04, F-041 P17a + P17b)
 
 How worn down a person LOOKS: `NpcBurnout.band(morale, sleep, blocked, prev)`
 → OK / TIRED / ANGRY / BURNT. Pure and display only: nothing a person does,
@@ -18512,8 +18512,57 @@ spacing pins hold (re-run them after any change here).
   (`pack_seed` / `unpack_seed`); crowd_figure.gdshader unpacks it into
   `v_burn` and a per-band walk cadence (`BURN_GAIT_*`, mirrored and pinned),
   crowd_card.gdshader strips it. Passers-by write a plain seed (band 0).
-- Gaits: tired 0.82, angry 1.08 (stomps), burnt 0.68. The looks (slumped
-  idle, crossed arms, shouting pairs) are P17b.
+- Gaits: tired 0.82, angry 1.08 (stomps), burnt 0.68.
+- **The look (P17b, 2026-12-04).** Poses per band, both bodies:
+  - tired: slumped standing (trunk forward, shoulders rounded, head down,
+    weight on one leg, a slow sigh now and then); a drag with the arms
+    barely swinging;
+  - angry: arms folded across the chest, feet planted wide, chin up, a sharp
+    glance away; a stomp (trunk pitched forward, the body dropping as each
+    heel lands, fists pumping short);
+  - burnt out: head hanging, arms dead, knees soft, a slow sway; the
+    slowest drag;
+  - SHOUTING IN PAIRS: two ANGRY friends (one `NpcFriends` group, paired
+    0-1, 2-3 …; an odd last member has nobody, `NpcBurnout.partner_id`),
+    both standing (crowd pose STAND / QUEUE / TALK), within
+    `SHOUT_RANGE_M` 4.5, and `pair_shouts` (a hash of the pair, 70 %) face
+    each other: the speaker leans in jabbing, the other arm thrown out; the
+    listener stands back, hands on hips, shaking their head. Turns swap on
+    the shared NPC cosmetic clock (`shout_turn`, `SHOUT_TURN_RATE` 0.55,
+    side 2 half a cycle behind), so a pair answers each other whichever
+    body draws each of them.
+  - Stick figure: logical clips `NpcRig.CLIP_IDLE_ANGRY` / `WALK_ANGRY` /
+    `IDLE_BURNT` / `WALK_BURNT` / `SHOUT` (`BURNOUT_CLIPS`, merged into
+    every avatar's catalog) picked by the pose machine's `_idle_clip` /
+    `_walk_clip` from the band (input `shout` = side); tired keeps
+    `CLIP_IDLE_SAD` / `WALK_SAD`. `_clip_file_for` hands the rigged body
+    its sad or plain clip (sad falls back to plain when the art lacks it).
+    The simple figure matches the logical names before the file mapping
+    (`_pose_idle_tired` / `_angry` / `_burnt`, `_pose_walk_band`,
+    `_pose_shout`, flavour "shout" / "shout_b"). ⚠ Crossed forearms need a
+    shoulder Y TURN: an elbow bend alone points them up (a boxer's guard).
+  - Full tier pairs: `NpcPopulationHost._shouts` (once per tick,
+    `NpcBurnout.shout_pairs` over the angry dots with `_crowd_pose_base`);
+    a hero faces the partner while not in transit; an overflow figure gets
+    `POSE_SHOUT` / `_B` and the yaw toward them.
+  - Light tier: `CrowdCohort.shout_side(i)` / `_shout_partner`;
+    `pose_code` returns `POSE_SHOUT` 21 / `POSE_SHOUT_B` 22, `face_yaw`
+    the partner; `take_dirty` adds an angry partner of every dirty person
+    (a shout starts or stops on either's change).
+  - Crowd shader: band branches on `v_burn` in the walk and for STAND /
+    QUEUE / TALK, a `shouting` branch (no stance offset: faced dead on);
+    `POSE_SHOUT*` and `BURN_SHOUT_RATE` mirrored and selftest-pinned.
+    Arms have no elbow there: folded = limb_angle −0.62, splay −0.78.
+  - Look check: `core/population/burnout_pose_diag.gd` (WINDOWED, APPDATA
+    at a scratch folder; `-- --out= --cw= --ch= --t=`): every band standing
+    and walking plus a pair, crowd shader and stick figure, side and 3/4.
+    `burnout_band_check` adds the light-tier pair (codes, facing, the
+    partner calming down ends both), the full tier's band clips, and
+    shots of the busiest hanging-out spot worn down (`camp_before`,
+    `camp_dejected*`, `shouting_pair`).
+  - Selftest `npc_burnout_selftest` 56. Not done: a pose on the rigged
+    Mixamo body (it plays its sad / plain clips), arguing pairs on the
+    rigged body.
 
 ## Routed drives: vehicles on real roads (core/roads/, 2026-12-02, F-041 P7)
 

@@ -5,7 +5,7 @@ extends SceneTree
 ## inputs, the slot packing round trip, and the shader mirror constants.
 ##   Godot --headless --path . --script core/population/npc_burnout_selftest.gd
 
-const EXPECTED_CHECKS := 34
+const EXPECTED_CHECKS := 56
 
 var _pass := 0
 var _fail := 0
@@ -25,6 +25,8 @@ func _initialize() -> void:
 	_test_both_tiers()
 	_test_packing()
 	_test_shader_mirror()
+	_test_shout_pairs()
+	_test_look_mirror()
 	var total := _pass + _fail
 	if total != EXPECTED_CHECKS:
 		_fail += 1
@@ -142,6 +144,121 @@ func _test_shader_mirror() -> void:
 	_ok(card.contains("seed_raw - 2.0 * floor(seed_raw / 2.0)") and NpcBurnout.SEED_STRIDE == 2.0,
 		"the card shader takes the band back out of the seed")
 	_ok(src.contains("v_burn = burn;"), "the figure shader hands the band to the fragment stage")
+
+
+## P17b: who argues with whom (the same rule for both tiers).
+func _test_shout_pairs() -> void:
+	var B := NpcBurnout.Band
+	# Walk a camp's line: partners are each other's, inside one friend group,
+	# and an odd group's last member has nobody.
+	var seed := "shout_test_camp"
+	var symmetric := true
+	var same_group := true
+	var lone := 0
+	for i in 60:
+		var id := "%s_npc_%d" % [seed, i]
+		var pid := NpcBurnout.partner_id(id)
+		if pid.is_empty():
+			lone += 1
+			continue
+		if NpcBurnout.partner_id(pid) != id:
+			symmetric = false
+		if NpcFriends.key_of(pid) != NpcFriends.key_of(id):
+			same_group = false
+	_ok(symmetric, "a shouting partner's partner is the person")
+	_ok(same_group, "partners are in one friend group")
+	_ok(lone > 0 and lone < 30, "an odd group's last member has nobody (%d lone of 60)" % lone)
+	_ok(NpcBurnout.partner_id("not_an_npc_id").is_empty(), "a malformed id has no partner")
+	# Find a pair that does argue, and one that does not (the share is a hash).
+	var on_a := ""
+	var on_b := ""
+	var off_pair := 0
+	var pairs := 0
+	for i in 200:
+		var id := "%s_npc_%d" % [seed, i]
+		var pid := NpcBurnout.partner_id(id)
+		if pid.is_empty() or id > pid:
+			continue
+		pairs += 1
+		if NpcBurnout.pair_shouts(id, pid):
+			if on_a.is_empty():
+				on_a = id
+				on_b = pid
+		else:
+			off_pair += 1
+	_ok(not on_a.is_empty() and off_pair > 0, "some pairs argue and some do not")
+	var share := 1.0 - float(off_pair) / float(maxi(pairs, 1))
+	_ok(absf(share - NpcBurnout.SHOUT_SHARE) < 0.15, "about SHOUT_SHARE of pairs argue (%.2f)" % share)
+	_ok(NpcBurnout.pair_shouts(on_a, on_b) == NpcBurnout.pair_shouts(on_b, on_a), "the pair hash is the same both ways")
+	var st := CrowdCohort.POSE_STAND
+	var pa := Vector2(0, 0)
+	var pb := Vector2(2, 0)
+	var sa := NpcBurnout.shout_side(on_a, B.ANGRY, st, pa, on_b, B.ANGRY, st, pb)
+	var sb := NpcBurnout.shout_side(on_b, B.ANGRY, st, pb, on_a, B.ANGRY, st, pa)
+	_ok(sa > 0 and sb > 0 and sa != sb, "two angry standing friends argue, one side each (%d, %d)" % [sa, sb])
+	_ok(NpcBurnout.shout_side(on_a, B.TIRED, st, pa, on_b, B.ANGRY, st, pb) == 0, "only when both are angry")
+	_ok(NpcBurnout.shout_side(on_a, B.ANGRY, CrowdCohort.POSE_WALK, pa, on_b, B.ANGRY, st, pb) == 0,
+		"not while either walks")
+	_ok(NpcBurnout.shout_side(on_a, B.ANGRY, CrowdCohort.POSE_TALK, pa, on_b, B.ANGRY, CrowdCohort.POSE_QUEUE, pb) > 0,
+		"talking and queueing count as standing")
+	_ok(NpcBurnout.shout_side(on_a, B.ANGRY, st, pa, on_b, B.ANGRY, st,
+		Vector2(NpcBurnout.SHOUT_RANGE_M + 0.5, 0)) == 0, "not from across the camp")
+	_ok(NpcBurnout.shout_side(on_a, B.ANGRY, st, pa, "%s_npc_199" % seed, B.ANGRY, st, pb) == 0
+		or NpcBurnout.partner_id(on_a) == "%s_npc_199" % seed, "only with their own partner")
+	# Turns: the answering side speaks while the starting side listens.
+	var anti := true
+	for k in 40:
+		var t := float(k) * 0.37
+		var t1 := NpcBurnout.shout_turn(t, 1)
+		var t2 := NpcBurnout.shout_turn(t, 2)
+		if t1 > 0.9 and t2 > 0.1 or t2 > 0.9 and t1 > 0.1:
+			anti = false
+	_ok(anti, "the two sides take turns")
+	# The light tier on the same rule: a cohort pair made angry and standing.
+	var c := CrowdCohort.new()
+	c.configure(40, seed, Vector2.ZERO)
+	var ia := int(on_a.substr(on_a.rfind("_npc_") + 5))
+	var ib := int(on_b.substr(on_b.rfind("_npc_") + 5))
+	for i in [ia, ib]:
+		c.state[i] = CrowdCohort.S_DOING
+		c.act[i] = CrowdCohort.A_MINGLE
+		c.vpose[i] = CrowdCohort.VPOSE_STAND
+		c.burn[i] = B.ANGRY
+	c.bx[ia] = 10.0
+	c.bz[ia] = 10.0
+	c.bx[ib] = 12.0
+	c.bz[ib] = 10.0
+	var pc_a := c.pose_code(ia)
+	var pc_b := c.pose_code(ib)
+	_ok((pc_a == CrowdCohort.POSE_SHOUT or pc_a == CrowdCohort.POSE_SHOUT_B) and pc_a != pc_b,
+		"the light tier draws the pair shouting, one side each (%d, %d)" % [pc_a, pc_b])
+	_ok(absf(angle_difference(c.face_yaw(ia), PI * 0.5)) < 0.01 and absf(angle_difference(c.face_yaw(ib), -PI * 0.5)) < 0.01,
+		"the light tier faces them at each other")
+	var angry := [
+		{"id": on_a, "pose": CrowdCohort.POSE_TALK, "pos": Vector2(10, 10)},
+		{"id": on_b, "pose": CrowdCohort.POSE_STAND, "pos": Vector2(12, 10)}]
+	var pairs_full: Dictionary = NpcBurnout.shout_pairs(angry)
+	_ok(pairs_full.has(on_a) and pairs_full.has(on_b)
+		and int(pairs_full[on_a][0]) == (1 if pc_a == CrowdCohort.POSE_SHOUT else 2),
+		"the full tier pairs the same people, on the same sides")
+	c.burn[ib] = B.TIRED
+	_ok(c.pose_code(ia) != CrowdCohort.POSE_SHOUT and c.pose_code(ia) != CrowdCohort.POSE_SHOUT_B,
+		"one calming down ends it")
+	c.burn[ib] = B.ANGRY
+	c._dirty = {}
+	c._all_dirty = false
+	c._dirty[ia] = true
+	var d := c.take_dirty()
+	_ok((d["indices"] as PackedInt32Array).has(ib), "a shouter's change redraws their partner too")
+
+
+## P17b: the shader's shout constants are the cohort's and NpcBurnout's.
+func _test_look_mirror() -> void:
+	var src := FileAccess.get_file_as_string("res://core/population/crowd_figure.gdshader")
+	_ok(int(_shader_const(src, "POSE_SHOUT")) == CrowdCohort.POSE_SHOUT
+		and int(_shader_const(src, "POSE_SHOUT_B")) == CrowdCohort.POSE_SHOUT_B, "the shader's shout pose codes")
+	_ok(absf(_shader_const(src, "BURN_SHOUT_RATE") - NpcBurnout.SHOUT_TURN_RATE) < 1e-6, "the shader's turn rate")
+	_ok(NpcRig.BURNOUT_CLIPS.size() == 7, "every burnout clip is listed for the avatar's catalog")
 
 
 func _shader_const(src: String, name: String) -> float:
