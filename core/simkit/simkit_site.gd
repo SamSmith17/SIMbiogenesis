@@ -58,11 +58,14 @@ static func clear_graph(model: GraphModel) -> void:
 ## The people's spaces as ground areas round the site centre:
 ## design.spaces = [{type, at: [dx, dz], size: [w, d], capacity, label, tank}].
 ## `tank` (a design node id) bills what is used there to that store.
-static func tag_spaces(main: Node, bridge: Object, design: Dictionary, ids: Dictionary) -> int:
+## `centre` (finite) puts them round that point instead of the marker (a
+## blueprint added elsewhere on the site).
+static func tag_spaces(main: Node, bridge: Object, design: Dictionary, ids: Dictionary,
+		centre: Vector2 = Vector2.INF) -> int:
 	var reg: Object = bridge.call("registry_for", main)
 	if reg == null:
 		return 0
-	var c: Vector2 = SiteCentre.xz(main)
+	var c: Vector2 = centre if centre.is_finite() else SiteCentre.xz(main)
 	var n := 0
 	for s: Dictionary in (design.get("spaces", []) as Array):
 		var at: Array = s.get("at", [0, 0])
@@ -86,13 +89,20 @@ static func tag_spaces(main: Node, bridge: Object, design: Dictionary, ids: Dict
 ## Put the design on the world. Returns the builder's result + {start_abs}.
 static func apply(main: Node, sgv: Node, design: Dictionary) -> Dictionary:
 	var model: GraphModel = sgv.get("model")
-	var start_abs := set_date(main, design.get("start", {}) as Dictionary)
+	# A blueprint added to a running world keeps the world's date.
+	var start_abs := 0.0
+	if bool(design.get("_keep_date", false)):
+		start_abs = float(main.call("get_absolute_hours"))
+	else:
+		start_abs = set_date(main, design.get("start", {}) as Dictionary)
 	# A design built onto a world that already has its site (PBIs and the SoI's
 	# rain catchment: the first arrival) must not clear what the site is made of.
 	if not bool(design.get("_keep_environment", false)):
 		clear_graph(model)
-	# People live where the site marker is.
+	# People live where the site marker is (or the blueprint's origin).
 	var c: Vector2 = SiteCentre.xz(main)
+	if design.get("_origin") is Vector2:
+		c = design["_origin"]
 	design["_start_abs"] = start_abs
 	for n: Dictionary in (design.get("nodes", []) as Array):
 		if str(n.get("preset", "")).begins_with("Population"):
@@ -106,7 +116,8 @@ static func apply(main: Node, sgv: Node, design: Dictionary) -> Dictionary:
 	res["start_abs"] = start_abs
 	# Finite labour: machines wait for the crew (ChoreLedger is the meter).
 	var loader: Node = main.find_child("TerrainLoader", true, false)
-	if loader != null and loader.has_method("get_chore_ledger"):
+	# A blueprint added to a world keeps the world's labour rule (`_keep_ledger`).
+	if loader != null and loader.has_method("get_chore_ledger") and not bool(design.get("_keep_ledger", false)):
 		var ledger: Object = loader.call("get_chore_ledger")
 		if ledger != null:
 			ledger.set("infinite_labor", bool(design.get("infinite_labor", false)))

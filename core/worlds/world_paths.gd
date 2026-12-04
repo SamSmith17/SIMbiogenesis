@@ -70,6 +70,7 @@ const KINDS: Array = [
 	["scada_history", "json"],
 	["scada_outputs", "json"],
 	["passerby_joins", "json"],
+	["site_blueprints", "json"],
 	["optimizer", "json"],
 	["optimizer_journal", "json"],
 ]

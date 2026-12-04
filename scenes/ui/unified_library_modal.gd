@@ -41,6 +41,7 @@ const SECTIONS := [
 	{"id": "Spaces", "icon": "house", "big": true, "note": "Rooms people cook, eat, wash and work in"},
 	{"id": "Structures", "icon": "box", "big": true, "note": "Ready-made things to place in the world"},
 	{"id": "Vehicles", "icon": "truck", "big": true, "note": "Place one, walk up and drive"},
+	{"id": "Blueprints", "icon": "map", "big": false, "note": "A whole working site, added to this world"},
 	{"id": "Library", "icon": "layers", "big": false, "note": "Everything you can add: graph parts and every designer's designs, as one list"},
 	{"id": "Vegetation", "icon": "trees", "big": false, "note": "Paint plants and tune how they look"},
 	{"id": "Buildings", "icon": "house", "big": false, "note": "The map's buildings"},
@@ -257,6 +258,13 @@ func _populate() -> void:
 		{"kind": "building_key", "label": "Edit the building I am looking at", "verb": "Edit", "icon": "pencil",
 			"detail": "The building under the crosshair (B), or start a new house."},
 	]
+
+	var bps: Array = []
+	for bp in SiteBlueprint.presets():
+		var bpd: Dictionary = bp
+		bps.append({"kind": "blueprint", "preset_id": str(bpd["id"]), "label": str(bpd["label"]),
+			"detail": str(bpd.get("blurb", "")), "icon": "map", "verb": "Add…"})
+	_entries["Blueprints"] = bps
 
 	var lib: Array = []
 	for le in LibraryCatalog.listed():
@@ -731,6 +739,11 @@ func _activate(e: Dictionary, force_place: bool) -> void:
 				close()
 			else:
 				_status.text = why
+		"blueprint":
+			var bp_tree: SceneTree = get_tree()
+			var bp_host: Node = bp_tree.current_scene if bp_tree.current_scene != null else bp_tree.root
+			close()
+			BlueprintPicker.open(bp_host, str(e.get("preset_id", "")))
 		"veg_paint":
 			_open_veg_paint()
 		"veg_tune", "veg_species":

@@ -18372,6 +18372,86 @@ ordinary prop records, so the clock runs, scrubs and saves it.
   - Not done: a growth van leaving again, new people stepping out of the
     door one by one (they appear together), a growth milestone checkpoint.
 
+## Site blueprints: a whole site any world can add (core/blueprints/, 2026-12-04, F-041 P15)
+
+Closed Loop Ten v12 (`core/simkit/designs/bombay_ten_v12.json`, the design a
+year run assesses) is a preset any world can add: Library → **Blueprints** →
+the picker (`scenes/ui/blueprint_picker.gd`, `BlueprintPicker.open(host,
+preset_id)`, modal audit entry `blueprint_picker`).
+- **`SiteBlueprint`** (pure): `PRESETS` (closed_loop_v12 → bombay_ten_v12),
+  `design_for_add(design, prefix, origin)` (drops the opening's parts:
+  vehicles, gate, container, player, schedule keys; tags the sleep and
+  kitchen areas after all; sets `_id_prefix`, `_keep_environment`,
+  `_keep_date`, `_keep_ledger`, `_origin`), `prefix_for(records)` ("bp1_",
+  "bp2_" …), `twin_category` / `prop_category`, `order(kits)` (power,
+  shelter, water, food, other; placing order inside a part), `footprint`,
+  `kit_count`, `record` / `normalize_records` / `load_records` /
+  `save_records`. World file: WorldPaths kind `site_blueprints`
+  (`TerrainLoader.site_blueprints_path()`), {v, blueprints: [{id, preset,
+  origin, yaw, layout, item_ids, prop_ids, mode, prefix, added_h}]}.
+- **The design keys the builder honours** (`simkit_builder` / `simkit_site`):
+  `_id_prefix` on every expanded id and on the solar tag; with a prefix the AC
+  fallback wires only the blueprint's own loads onto its own controllers;
+  `_keep_environment` (no graph clear), `_keep_date` (the world's clock),
+  `_keep_ledger` (the world's labour rule), `_origin` (people's home). With
+  none of them a build is what it always was.
+- **`SiteBlueprintApplier`** holds everything that puts a design ON a world:
+  the opening half (gate, vehicles, container, kits stowed, arrive → deploy)
+  AND, moved from `tools/fixes/closed_loop_world.gd`, `place_twins`,
+  `twin_offset`, `bed_spec_patch`, `place_dome_over`, `place_pv`,
+  `place_prop`, `untag`, `standing_chores`, `chore_label_pattern`,
+  `chore_target`, `prop_of_item`. `closed_loop_world.gd` and
+  `closed_loop_sync.gd` are thin callers now.
+  - `add_blueprint(preset_id, origin, mode)`: the graph built prefixed (its
+    nodes moved to the right of the world's on the canvas), twins / racks /
+    props placed with `site_blueprint` + `build_category` on each record, the
+    spaces round the origin, the standing chores on the new camp's board,
+    then crew mode packs every kit where it stands (`pack_and_stow_kits`) and
+    hands them to the director in `order` (`queue_for_crew`: one inventory for
+    all, `queue_item` opts `inventory`); instant leaves them standing.
+    Returns {ok, error, record, kits, queued, notes, timings}.
+  - `finish_now(bid)` (the picker's **Build it now**): every kit still packed
+    or building finished through `finish_prop_now`, the record's mode instant.
+- The director's inventory takes a record's `build_category` as the item's
+  `category`, so a blueprint's kits go up power first.
+- ⚠ **Every graph write of an add is one batch** (`_sim_bulk_update` +
+  `_history_suppress`, one `_on_model_changed` at the end): per write, the
+  view's cascade cost seconds on Walton. Likewise `pack_and_stow_kits` packs
+  with no rebuild and rebuilds the map's props ONCE (`set_prop_packed`
+  redraws every placed prop), and a dome is built once (its spec is on the
+  record before `place_model_at_xz` builds it).
+- ⚠ **`PlacedPropService.place_model_at_xz` spawns only its own prop now**
+  (`PlacedPropRuntime.add_one`, the ghost commit's way; a full
+  `_rebuild_scene_props` only where there is no props parent). It used to free
+  and rebuild EVERY placed prop per call, so anything placing many props
+  (the first arrival, the Closed Loop tool, harness setups) slowed with every
+  prop on the map. Walton: an add went 428 s → 31.5 s; `timings` + the
+  applier's `prof` say where the rest goes (graph 1.5 s, twins 4 s, domes
+  5 s, frame waits 7 s, queueing 10 s).
+- ⚠ A small new camp on a festival site runs in the LIGHT tier, which has no
+  board: the add pins it full (`pin_for_work`) and ticks the bridge itself
+  (a held clock never does) until the board exists.
+- ⚠ A camp with no vehicle follows the site's ARRIVE / LEAVE events and was
+  "away" on a site whose schedule had an ARRIVE ahead. A blueprint's
+  Population node carries `here_since_h` (the hour it was added): the bridge
+  counts that camp home from then on whatever the events say, and away before
+  it (`_update_away`, camps entries carry it).
+- Gates: `core/blueprints/blueprints_selftest.gd` (46) and
+  `tools\harness.ps1 -World walton -RunScript res://tools/checks/blueprint_check.gd -Label blueprint -Timeout 1800`
+  (also `-World berlin` and at 720: REAL clicks through Library →
+  Blueprints, UiAudit, Beside the site + crew, the world's graph untouched,
+  every kit packed with its part and in the build order power first, the
+  sleep area round the origin, chores on the board, Build it now by a REAL
+  click, a second add as bp2_ instant).
+- Not done: turning the layout (`yaw` is stored as 0), the plan's radial
+  layout choice, removing a blueprint, more presets, the 15 v12 bed nodes
+  have 12 positions (beds 13-15 stand at the design's grid default).
+- ⚠ `closed_loop_world_check` on Closed Loop Ten (2026-12-04): the tool
+  builds the same world as before (150 items, 277 wires, 55 kits, 21 stowed),
+  vehicles drive in and park, but the crew starts NO kit in 45 h ("55 items
+  waiting for a crew"); the camp keeps its old board at the 160-chore cap. On
+  a fresh camp (Bombay Beach) the crew does build. Not looked into.
+
 ## Routed drives: vehicles on real roads (core/roads/, 2026-12-02, F-041 P7)
 
 Living vehicles drive in and out along the OSM streets, keep to their lane

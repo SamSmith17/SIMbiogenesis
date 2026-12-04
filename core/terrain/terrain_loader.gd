@@ -5997,6 +5997,11 @@ func camp_area_structure_count(id: String) -> int:
 
 
 ## The site deployment schedule's file for this world (SiteDeployDirector).
+## The site blueprints added to this world (F-041 P15).
+func site_blueprints_path() -> String:
+	return SiteBlueprint.path_for(_lat, _lon)
+
+
 func deploy_schedule_path() -> String:
 	return WorldPaths.site_file("deploy_schedule", _lat, _lon)
 

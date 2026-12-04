@@ -85,8 +85,17 @@ static func place_model_at_xz(main: Node, model_id: String, x: float, z: float,
 		return {"ok": false, "error": "Failed to add prop record"}
 	if not extra.is_empty():
 		layer.update_prop(prop_id, extra.duplicate(true))
+		if extra.has(PlacedPropHosts.KEY):
+			PlacedPropHosts.invalidate()
 	_save_layer(main, layer)
-	_rebuild_scene_props(main, layer)
+	# Spawn just this prop (the ghost commit's way): a full rebuild freed and
+	# rebuilt every placed prop on the map for each one placed (seconds a
+	# placement on a busy site, F-041 P15).
+	var parent := _props_parent(main)
+	if parent != null:
+		PlacedPropRuntime.add_one(parent, layer.find_by_id(prop_id), TerrainSurfaceQuery.ground_y_callable(main))
+	else:
+		_rebuild_scene_props(main, layer)
 	_after_place(main, model_id, prop_id, {})
 	Callable(PlacedPropService, "apply_catalog_earthworks").call_deferred(main, prop_id)
 	PropModelLights.sync_prop(main, prop_id)

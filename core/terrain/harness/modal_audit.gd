@@ -72,6 +72,8 @@ func run() -> Dictionary:
 		entries.append({"id": "checkpoints", "open": func() -> void:
 			CheckpointsWindow.open(main.get_node_or_null("UILayer") if main.get_node_or_null("UILayer") != null else main,
 				WorldSession.active_id())})
+	entries.append({"id": "blueprint_picker", "open": func() -> void:
+		BlueprintPicker.open(main, "closed_loop_v12")})
 	if gv != null and gv.has_method("open_inventory_panel"):
 		entries.append({"id": "inventory", "open": func() -> void: gv.call("open_inventory_panel")})
 	var loader := main.get_node_or_null("TerrainLoader")

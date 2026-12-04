@@ -21,7 +21,6 @@ extends RefCounted
 
 const Site := preload("res://core/simkit/simkit_site.gd")
 const Builder := preload("res://core/simkit/simkit_builder.gd")
-const World := preload("res://tools/fixes/closed_loop_world.gd")
 ## Standing chores an earlier design put on the board that the design no
 ## longer has (found by label and removed).
 const RETIRED_CHORES := ["Tend the greenhouse beds", "Weed and check the plots"]
@@ -286,12 +285,8 @@ func _sync_world(design: Dictionary, ids: Dictionary, notes: Array) -> Dictionar
 	var loader: Node = main.find_child("TerrainLoader", true, false)
 	if loader == null or world.is_empty():
 		return {}
-	var w := World.new()
-	w.main = main
-	w.sgv = sgv
-	w.loader = loader
-	w.model = model
-	w.centre = SiteCentre.xz(main)
+	var w := SiteBlueprintApplier.new()
+	w.setup(main, "sysdesign")
 	w.ids = ids
 	var changed := 0
 	for tw: Dictionary in (world.get("twins", []) as Array):
@@ -299,19 +294,19 @@ func _sync_world(design: Dictionary, ids: Dictionary, notes: Array) -> Dictionar
 		var missing: Array = []
 		for i in list.size():
 			var iid := str(list[i])
-			var pid := w._prop_of_item(iid)
+			var pid := w.prop_of_item(iid)
 			if pid.is_empty():
 				missing.append(iid)
 				continue
 			var rec := PlacedPropService.get_prop_record(main, pid)
 			var patch := {}
 			if tw.has("bed"):
-				var want_bed := World.bed_spec_patch(rec, tw["bed"])
+				var want_bed := SiteBlueprintApplier.bed_spec_patch(rec, tw["bed"])
 				if JSON.stringify(want_bed) != JSON.stringify(rec.get("grow_bed_spec", {})):
 					patch["grow_bed_spec"] = want_bed
 			# Twins are kept where the player has them unless the design moved
 			# them more than a few metres (the plots at their real size).
-			var want := w._at(World.twin_offset(tw, i))
+			var want := w.at(SiteBlueprintApplier.twin_offset(tw, i))
 			var here := Vector2(float(rec.get("x", 0.0)), float(rec.get("z", 0.0)))
 			if here.distance_to(want) > 3.0 and bool(tw.get("bed", {}) is Dictionary):
 				patch["x"] = want.x
@@ -321,7 +316,7 @@ func _sync_world(design: Dictionary, ids: Dictionary, notes: Array) -> Dictionar
 				changed += 1
 				await main.get_tree().process_frame
 		if not missing.is_empty():
-			await w._place_twins(tw, missing)
+			await w.place_twins(tw, missing)
 	# New twins go up where they stand. By default at once (a bed is planted
 	# today and comes up over its establishment): building twelve 20 m domes
 	# and their beds is ~950 person-hours, and with that on the board the camp
@@ -373,7 +368,7 @@ func _sync_world(design: Dictionary, ids: Dictionary, notes: Array) -> Dictionar
 	if board != null:
 		var pats: Array = []
 		for ch: Dictionary in (world.get("chores", []) as Array):
-			pats.append(World.chore_label_pattern(str(ch.get("label", ""))))
+			pats.append(SiteBlueprintApplier.chore_label_pattern(str(ch.get("label", ""))))
 		for c in (board.get("chores") as Array).duplicate():
 			var cd: Dictionary = c
 			if cd.has("effect") or cd.has("stage_effects") or not str(cd.get("chore_key", "")).is_empty():

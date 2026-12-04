@@ -1479,6 +1479,9 @@ func _inventory(action: String) -> Array:
 			var item := {"kind": "prop", "id": str(rec.get("id", "")), "label": label,
 				"pos": Vector2(float(rec.get("x", 0.0)), float(rec.get("z", 0.0))),
 				"mass_kg": float(pspec.get("mass_kg", -1.0)), "model_id": model_id}
+			# A blueprint says which part of the site a kit is (power first).
+			if SiteBuildQueue.CATEGORIES.has(str(rec.get("build_category", ""))):
+				item["category"] = str(rec["build_category"])
 			var fork_check := false
 			if want_packed:
 				var door := VehicleCargo.door_near_in(doors, item["pos"] as Vector2, LOADOUT_REACH_M)
@@ -1559,7 +1562,10 @@ func queue_item(kind: String, id: String, action: String, opts: Dictionary = {})
 		out["error"] = "no world or population running"
 		return out
 	var item := {}
-	for it in _inventory(action):
+	# A caller queueing many at once hands in one inventory (`opts.inventory`):
+	# each takes a pass over every placed prop.
+	var inv: Array = opts["inventory"] if opts.get("inventory") is Array else _inventory(action)
+	for it in inv:
 		if str((it as Dictionary).get("kind", "")) == kind and str((it as Dictionary).get("id", "")) == id:
 			item = it
 	if item.is_empty():

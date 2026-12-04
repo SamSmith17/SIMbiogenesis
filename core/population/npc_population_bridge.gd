@@ -373,7 +373,8 @@ func tick_at(model, flow_engine, main: Node, abs_h: float) -> void:
 			continue
 		habitats.append(d0)
 		camps.append({"id": str(d0.get("id", "")), "home": _home_pos(specs0, main),
-			"count": clampi(int(float(specs0.get("occupants", 10.0))), 1, 5000)})
+			"count": clampi(int(float(specs0.get("occupants", 10.0))), 1, 5000),
+			"here_since_h": float(specs0.get("here_since_h", NAN))})
 	# Every camp's home + headcount this tick, both tiers (the site deployment
 	# director picks crews off it before they have a board).
 	_camp_homes = camps
@@ -1171,6 +1172,10 @@ func _update_away(main: Node, abs_h: float, camps: Array) -> void:
 	for iid in present:
 		if not bool(present[iid]):
 			away[iid] = float(next_h.get(iid, INF))
+	for c in camps:
+		var since0 := float((c as Dictionary).get("here_since_h", NAN))
+		if is_finite(since0) and abs_h < since0:
+			away[str((c as Dictionary).get("id", ""))] = since0
 	# A camp with no scheduled vehicle follows the timeline's ARRIVE / LEAVE
 	# events (SiteDeploySchedule.people_present): away before everyone
 	# arrives, away again once everyone has left.
@@ -1180,6 +1185,11 @@ func _update_away(main: Node, abs_h: float, camps: Array) -> void:
 		var when := float(sd.call("next_present_h", abs_h))
 		for c in camps:
 			var iid := str((c as Dictionary).get("id", ""))
+			# A camp that came with a site blueprint (F-041 P15) lives here from
+			# the hour it was added, whatever the site's ARRIVE / LEAVE say.
+			var since := float((c as Dictionary).get("here_since_h", NAN))
+			if is_finite(since) and abs_h >= since:
+				continue
 			if not present.has(iid):
 				away[iid] = when
 	if away.keys() != _away.keys():

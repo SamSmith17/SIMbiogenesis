@@ -26,17 +26,20 @@ static func find_preset(label: String) -> Dictionary:
 
 
 ## Expanded node ids for a design node id ("gh" with count 3 -> gh_1..gh_3).
+## A design with `_id_prefix` (a blueprint added to a world that has its own
+## graph, F-041 P15) gets that prefix on every id, so nothing clashes.
 static func ids_of(design: Dictionary, nid: String) -> Array:
+	var pre := str(design.get("_id_prefix", ""))
 	for n: Dictionary in (design.get("nodes", []) as Array):
 		if str(n.get("id", "")) == nid:
 			var c := int(n.get("count", 1))
 			if c <= 1:
-				return [nid]
+				return [pre + nid]
 			var out: Array = []
 			for i in c:
-				out.append("%s_%d" % [nid, i + 1])
+				out.append("%s%s_%d" % [pre, nid, i + 1])
 			return out
-	return [nid]
+	return [pre + nid]
 
 
 ## Build the design into `model`. Returns {ok, ids: {design id: [item ids]},
@@ -160,7 +163,7 @@ static func build(model: GraphModel, design: Dictionary, sgv: Node = null) -> Di
 		if sgv == null:
 			notes.append("solar %s skipped (no graph view)" % str(s.get("id", "?")))
 			continue
-		var tag := "sysd_pv_%s" % str(s.get("id", "pv"))
+		var tag := "sysd_pv_%s%s" % [str(design.get("_id_prefix", "")), str(s.get("id", "pv"))]
 		var aid := str(sgv.call("add_imported_solar_panels", series * parallel,
 			float(ps.get("wmp", 380.0)), str(s.get("name", str(pv.get("label", "PV")))), tag, {
 				"voc": float(ps.get("voc", 41.6)), "vmp": float(ps.get("vmp", 34.8)),
@@ -201,9 +204,14 @@ static func build(model: GraphModel, design: Dictionary, sgv: Node = null) -> Di
 	# AC: every AC consumer onto a controller's AC output. "ac": {"ctl": [ids]}
 	# or, with no entry, everything on the first controller.
 	var ac: Dictionary = design.get("ac", {})
+	# A prefixed design (a blueprint added to a world) wires only its own
+	# nodes, onto its own controllers; the world's are left alone.
+	var pre := str(design.get("_id_prefix", ""))
 	var all_ctrl: Array = []
 	for it: Dictionary in model.items_of_type("controller"):
-		all_ctrl.append(str(it.get("id", "")))
+		var cid := str(it.get("id", ""))
+		if pre.is_empty() or cid.begins_with(pre) or _built_by(ids, cid):
+			all_ctrl.append(cid)
 	var assigned := {}
 	for ck in ac.keys():
 		for nid2 in (ac[ck] as Array):
@@ -217,10 +225,20 @@ static func build(model: GraphModel, design: Dictionary, sgv: Node = null) -> Di
 			var iid3 := str(it2.get("id", ""))
 			if assigned.has(iid3) or not (it2.get("specs", {}) as Dictionary).has("sysdesign_id"):
 				continue
+			if not pre.is_empty() and not iid3.begins_with(pre):
+				continue
 			if _needs_ac(it2):
 				_ac(model, str(all_ctrl[0]), iid3)
 	model.changed.emit("sysdesign_build")
 	return {"ok": errors.is_empty(), "ids": ids, "errors": errors, "notes": notes}
+
+
+## True when `iid` is one this build made (its ids map).
+static func _built_by(ids: Dictionary, iid: String) -> bool:
+	for k in ids:
+		if (ids[k] as Array).has(iid):
+			return true
+	return false
 
 
 static func _needs_ac(item: Dictionary) -> bool:
