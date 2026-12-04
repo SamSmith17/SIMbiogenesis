@@ -36,6 +36,8 @@ var _form := FULL
 var _peek := false
 var _peek_off := 0.0
 var _region := "bottom_left"
+## The height of the room the HUD gave the card last (bottom-left column).
+var _room_h := INF
 var _sig := ""
 var _view: Dictionary = {}
 
@@ -114,8 +116,11 @@ func is_peeking() -> bool:
 	return _peek
 
 
+## The Goals button: show the card. It opens over its column (a peek, until
+## the pointer has been off it a moment) only when the column has no room for
+## the whole card; with room it simply stands in its place again.
 func _on_compact_pressed() -> void:
-	_peek = true
+	_peek = _region != "bottom_left" or _form_size(FULL).y > _room_h + 0.5
 	_peek_off = 0.0
 	if _hidden:
 		set_hidden(false)
@@ -260,6 +265,8 @@ func _place(r: Rect2) -> void:
 	if _region == "bottom_left" and r.size.y + 0.5 < _form_size(BUTTON).y:
 		call_deferred("_register", "top_center")
 		return
+	if _region == "bottom_left":
+		_room_h = r.size.y
 	var f := BUTTON
 	if _peek and not _hidden:
 		f = FULL

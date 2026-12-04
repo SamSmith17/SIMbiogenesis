@@ -17,7 +17,11 @@ extends Node
 ##    and one nudge when a need runs short. `dismissed` keeps it hidden;
 ##  - checkpoints (P5): at each milestone (ArrivalMilestones: the dawns of the
 ##    first week, the arrival, power on, a collapse warning) the world is saved
-##    and copied (WorldCheckpoints) a few MB a frame, never all at once.
+##    and copied (WorldCheckpoints) a few MB a frame, never all at once;
+##  - camp growth (P14): while the crew thrives (ArrivalMilestones.growth_due)
+##    a vehicle with a few new people drives in (FirstArrival.begin_growth);
+##    once it is here they join the camp at its door (bridge.camp_grow).
+##    Forward only: a scrub back does not take them away again.
 
 const POLL_S := 0.25
 const STATE_POLL_S := 2.0
@@ -58,6 +62,12 @@ var _phase := "ok"
 var _alarm_set := false
 var _sent_home := false
 var _outcome_card: ModalFrame = null
+# Camp growth (P14).
+var _growth_last_h := NAN
+## Keys laid over the growth context (checks force a thriving camp).
+var growth_override: Dictionary = {}
+## The last verdict ({due, k, reason}), for checks and readouts.
+var growth_verdict: Dictionary = {}
 
 
 func _ready() -> void:
@@ -495,6 +505,7 @@ func refresh_goals() -> void:
 			"line": ArrivalGoals.progress(id, ctx, d)})
 	_queue_checkpoints(ctx)
 	_refresh_outcome(ctx)
+	_step_growth(ctx)
 	var nudge := {}
 	if st == FirstArrival.STATE_RUNNING and now >= float(ctx.get("arrive_h", INF)):
 		nudge = ArrivalGoals.nudge_for(ctx.get("channels", {}))
@@ -506,8 +517,16 @@ func _ensure_card() -> void:
 	if _card != null and is_instance_valid(_card):
 		return
 	_card = CardScript.new()
-	var ui := _main.get_node_or_null("UILayer") if _main != null else null
-	(ui if ui != null else self).add_child(_card)
+	# Its own layer just above the panels: opened over its column (a short
+	# screen), it must not be under the panels it covers (the settlement
+	# view's festival panel took its clicks).
+	var layer := get_node_or_null("ArrivalGoalsLayer") as CanvasLayer
+	if layer == null:
+		layer = CanvasLayer.new()
+		layer.name = "ArrivalGoalsLayer"
+		layer.layer = UITheme.LAYER_PANEL + 1
+		add_child(layer)
+	layer.add_child(_card)
 	_card.call("set_hidden", bool(_state.get("dismissed", false)))
 	_card.connect("hidden_changed", func(on: bool) -> void:
 		_state["dismissed"] = on
@@ -621,6 +640,91 @@ static func _near_items(model: GraphModel, iid: String, hops: int) -> Array:
 		if not it.is_empty():
 			out.append(it)
 	return out
+
+
+# --- camp growth (P14) -------------------------------------------------------------
+
+## What growth_due reads for the crew's camp now.
+func growth_context(ctx: Dictionary) -> Dictionary:
+	var hab := str(_state.get("hab", ""))
+	var now := float(ctx.get("now_h", 0.0))
+	var gw: Dictionary = ((FirstArrivalKit.template().get("world", {}) as Dictionary).get("growth", {}) as Dictionary)
+	var k := int(gw.get("k", 2))
+	var out := {"now_h": now, "k": k, "phase": _phase, "morale": 0.0, "roster": 0, "free_beds": 0,
+		"days_remaining": 0.0}
+	var sgv := ServiceLocator.graph()
+	var bridge: Object = sgv.call("npc_population_bridge") if sgv != null and sgv.has_method("npc_population_bridge") else null
+	if bridge != null and not hab.is_empty():
+		var roster := int(bridge.call("roster_of", hab))
+		out["roster"] = roster
+		out["morale"] = float((bridge.call("summary_for", hab) as Dictionary).get("mean_morale", 0.0))
+		for c in (bridge.call("camp_homes") as Array):
+			if str((c as Dictionary).get("id", "")) == hab:
+				out["free_beds"] = int(bridge.call("home_bed_count", _main, (c as Dictionary).get("home", Vector2.ZERO))) - roster
+				break
+		var stocks: Dictionary = ctx.get("stocks", {})
+		if not stocks.is_empty():
+			out["days_remaining"] = CampProvisioning.days_remaining(stocks, maxi(roster + k, 1))
+	for key in growth_override:
+		out[key] = growth_override[key]
+	return out
+
+
+## Add the people of a growth vehicle that is here; send the next when due.
+## Forward only: a step back of the clock does nothing.
+func _step_growth(ctx: Dictionary) -> void:
+	var st := str(_state.get("state", ""))
+	if not (st in [FirstArrival.STATE_RUNNING, FirstArrival.STATE_DONE]):
+		return
+	var now := float(ctx.get("now_h", 0.0))
+	var prev := _growth_last_h
+	_growth_last_h = now
+	if is_nan(prev) or now <= prev:
+		return
+	var hab := str(_state.get("hab", ""))
+	var sgv := ServiceLocator.graph()
+	var bridge: Object = sgv.call("npc_population_bridge") if sgv != null and sgv.has_method("npc_population_bridge") else null
+	var growth: Array = (_state.get("growth", []) as Array).duplicate(true) if _state.get("growth") is Array else []
+	var changed := false
+	for i in ArrivalMilestones.growth_to_add({"growth": growth}, now):
+		var g: Dictionary = growth[i]
+		var rec := PlacedPropService.get_prop_record(_main, str(g.get("vehicle_id", "")))
+		var door := NpcBoarding.door_for_record(rec) if not rec.is_empty() else {}
+		var at := Vector2(float(rec.get("x", 0.0)), float(rec.get("z", 0.0)))
+		if not door.is_empty():
+			at = door["door"]
+		var n := 0
+		if bridge != null and not hab.is_empty():
+			n = int(bridge.call("camp_grow", hab, int(g.get("k", 1)), at))
+		g["added"] = true
+		g["added_n"] = n
+		growth[i] = g
+		changed = true
+		if n > 0:
+			_toast("%s arrived to join the camp." % UiText.count(n, "new person", "new people"))
+	if changed:
+		_state["growth"] = growth
+		FirstArrival.set_state_field("growth", growth)
+	for g2 in growth:
+		if not bool((g2 as Dictionary).get("added", false)):
+			return   # one on its way already
+	var gctx := growth_context(ctx)
+	growth_verdict = ArrivalMilestones.growth_due(_state, gctx)
+	if not bool(growth_verdict.get("due", false)):
+		return
+	var entry := FirstArrival.begin_growth(_main, int(gctx.get("k", 2)))
+	if entry.is_empty():
+		growth_verdict = {"due": false, "k": int(gctx.get("k", 2)), "reason": "no free spot for a vehicle"}
+		return
+	_state = FirstArrival.read_state()
+	_toast("Word got out: a van with %s is on its way." % UiText.count(int(entry.get("k", 2)), "person", "people"))
+
+
+func _toast(text: String) -> void:
+	if _main != null and _main.has_method("show_toast"):
+		_main.call("show_toast", text)
+	else:
+		print("first_arrival: ", text)
 
 
 # --- the collapse scene (P6) --------------------------------------------------------

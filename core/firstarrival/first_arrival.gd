@@ -404,6 +404,62 @@ static func begin(main: Node, opts: Dictionary = {}) -> Dictionary:
 	return out
 
 
+## A growth arrival (F-041 P14): a vehicle with `k` new people placed on a
+## free slot of the template's `world.growth` (no placed thing within
+## GROWTH_CLEAR_M) and routed in alone, setting off
+## ArrivalMilestones.GROWTH_LEAD_H from now. Its entry {at_h, vehicle_id, k,
+## park_h} joins the record's `growth`; the runtime adds the people at its
+## door once it is here. {} when there is no free slot or no world.
+const GROWTH_CLEAR_M := 6.0
+
+
+static func begin_growth(main: Node, k: int = -1) -> Dictionary:
+	var loader: Node = main.find_child("TerrainLoader", true, false) if main != null else null
+	if loader == null or not loader.has_method("schedule_vehicle_arrivals"):
+		return {}
+	var state := read_state()
+	var growth: Array = (state.get("growth", []) as Array).duplicate(true) if state.get("growth") is Array else []
+	var gw: Dictionary = ((FirstArrivalKit.template().get("world", {}) as Dictionary).get("growth", {}) as Dictionary)
+	if k < 1:
+		k = int(gw.get("k", 2))
+	var ap := SiteBlueprintApplier.new()
+	if not ap.setup(main, PROP_TAG, {PROP_TAG: true, "growth": true}):
+		return {}
+	var records: Array = loader.call("placed_prop_records")
+	var slot: Array = []
+	for sl in (gw.get("slots", []) as Array):
+		var p := ap.at([(sl as Array)[0], (sl as Array)[1]])
+		var clear := true
+		for r in records:
+			var rec: Dictionary = r
+			var rp := Vector2(float(rec.get("x", 0.0)), float(rec.get("z", 0.0)))
+			if rp.distance_to(p) < GROWTH_CLEAR_M:
+				clear = false
+				break
+		if clear:
+			slot = sl
+			break
+	if slot.is_empty():
+		return {}
+	var p2 := ap.at([slot[0], slot[1]])
+	var spec := VehicleSpec.to_json_safe(VehiclePresets.builtin(str(gw.get("preset", "van"))))
+	var vid := PlacedPropService.place_prepped_at(main, VehicleBuilder.MODEL_ID, {"record_extra":
+		ap.stamp({"vehicle_spec": spec, "collision_enabled": true})}, p2.x, p2.y, float(slot[2]))
+	if vid.is_empty():
+		return {}
+	var now := float(main.call("get_absolute_hours"))
+	loader.call("schedule_vehicle_arrivals", now + ArrivalMilestones.GROWTH_LEAD_H,
+		VehicleDrive.DEFAULT_SPACING_H, [vid])
+	var rec2 := PlacedPropService.get_prop_record(main, vid)
+	var park := now + ArrivalMilestones.GROWTH_LEAD_H
+	if rec2.get("arrival") is Dictionary:
+		park = float(VehicleDrive.here_h(rec2["arrival"]))
+	var entry := {"at_h": now, "vehicle_id": vid, "k": k, "park_h": park}
+	growth.append(entry)
+	set_state_field("growth", growth)
+	return entry
+
+
 ## Wait (up to ~2 s) for a placed prop's deferred seeder to bind its graph node.
 static func _wait_bound(main: Node, pid: String, uid: String) -> void:
 	if uid == "shiftpod":

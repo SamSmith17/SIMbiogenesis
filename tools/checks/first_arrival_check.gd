@@ -262,6 +262,11 @@ func run(main: Node, _harness: Node) -> Dictionary:
 	await _goals_camp(main, tree, frame_pid, end_h)
 
 	_errs("the camp standing")
+	# ---- 4b. growth (P14): a thriving camp draws a vehicle of new people ----
+	await _growth_leg(main, tree)
+	main.call("set_absolute_hours", end_h)
+	await _wait(tree, 4.0)
+	_errs("growth")
 	# ---- 5. scrub through the build and back out, then before the ARRIVE ----
 	main.set("time_scale", 0.0)
 	var done_h := NAN
@@ -301,6 +306,78 @@ func run(main: Node, _harness: Node) -> Dictionary:
 	_ok(restowed, "scrubbed back: every kit is packed and in its truck again")
 	_errs("the scrubs")
 	return {"ok": _fails.is_empty(), "fails": _fails}
+
+
+# --- P14: camp growth ------------------------------------------------------------------
+
+func _growth_leg(main: Node, tree: SceneTree) -> void:
+	var rt := _runtime(main)
+	var sgv := ServiceLocator.graph()
+	var bridge: Object = sgv.call("npc_population_bridge") if sgv != null else null
+	var st := FirstArrival.read_state()
+	var hab := str(st.get("hab", ""))
+	if rt == null or bridge == null or hab.is_empty():
+		_ok(false, "growth: the runtime, the bridge and the crew's camp exist")
+		return
+	var roster0 := int(bridge.call("roster_of", hab))
+	var n0 := (st.get("growth", []) as Array).size() if st.get("growth") is Array else 0
+	# A thriving camp a day after the convoy parked (the clock is not moved).
+	rt.set("growth_override", {"now_h": float(st.get("last_park", 0.0)) + 30.0, "morale": 0.95,
+		"free_beds": 4, "days_remaining": 9.0, "phase": "ok"})
+	main.set("time_scale", 0.02)
+	var entry := {}
+	for i in 80:
+		await _wait(tree, 0.25)
+		var g: Variant = FirstArrival.read_state().get("growth", [])
+		if g is Array and (g as Array).size() > n0:
+			entry = (g as Array)[(g as Array).size() - 1]
+			break
+	rt.set("growth_override", {})
+	_ok(not entry.is_empty(), "growth: a vehicle of new people is sent (%s)" % str(rt.get("growth_verdict")))
+	if entry.is_empty():
+		return
+	var vid := str(entry.get("vehicle_id", ""))
+	var vr := _rec(main, vid)
+	_ok(vr.get("arrival") is Dictionary, "growth: the vehicle has its own drive in")
+	var others_ok := true
+	for v in _rec_vehicle_ids(main):
+		if str(v) == vid:
+			continue
+		var ar: Variant = _rec(main, str(v)).get("arrival")
+		if ar is Dictionary and float(VehicleDrive.here_h(ar)) > _now(main):
+			others_ok = false
+	_ok(others_ok, "growth: the convoy's own drives are left as they were")
+	var park_h := float(entry.get("park_h", INF))
+	_ok(park_h > _now(main), "growth: it is not here yet (parks in %.1f min)" % ((park_h - _now(main)) * 60.0))
+	main.set("time_scale", 0.1)
+	var shot := false
+	for i in 1200:
+		await _wait(tree, 0.25)
+		var stv := VehicleDrive.pose_of(_rec(main, vid), _now(main))
+		if not shot and str(stv.get("state", "")) == VehicleDrive.STATE_DRIVING:
+			shot = true
+			var p: Variant = stv.get("pos", Vector2.ZERO)
+			print("%s growth vehicle driving at %s" % [PREFIX, str(p)])
+		if _now(main) >= park_h + 0.02:
+			break
+	await _wait(tree, 3.0)
+	var g2: Array = FirstArrival.read_state().get("growth", [])
+	var last: Dictionary = g2[g2.size() - 1] if not g2.is_empty() else {}
+	_ok(shot, "growth: the vehicle was seen driving in")
+	_ok(bool(last.get("added", false)), "growth: once it is here its people join (%s)" % str(last))
+	var roster1 := int(bridge.call("roster_of", hab))
+	_ok(roster1 == roster0 + int(entry.get("k", 0)), "growth: the roster grew by %d (%d -> %d)" % [
+		int(entry.get("k", 0)), roster0, roster1])
+	main.set("time_scale", 0.0)
+
+
+func _rec_vehicle_ids(main: Node) -> Array:
+	var out: Array = []
+	var loader := TerrainSurfaceQuery.find_terrain_loader(main)
+	for r in loader.call("placed_prop_records"):
+		if VehicleBuilder.handles(str((r as Dictionary).get("model_id", ""))):
+			out.append(str((r as Dictionary).get("id", "")))
+	return out
 
 
 # --- P9: the arrival camera ----------------------------------------------------------
@@ -513,6 +590,20 @@ func _goal_done(v: Dictionary, id: String) -> bool:
 	return false
 
 
+func _bottom_left(main: Node) -> Array:
+	var h := HudLayout.get_hud()
+	if h == null:
+		return []
+	var out: Array = []
+	var snap: Dictionary = h.call("snapshot")
+	var dbg: Dictionary = h.call("debug_state")
+	for k in snap:
+		var d: Dictionary = snap[k] if snap[k] is Dictionary else {}
+		if bool((dbg.get(k, {}) as Dictionary).get("in_tree_visible", false)):
+			out.append("%s %s" % [k, str(d.get("rect", d.get("state", "")))])
+	return out
+
+
 func _shown(c: Control) -> bool:
 	return c != null and is_instance_valid(c) and c.is_visible_in_tree()
 
@@ -546,6 +637,13 @@ func _goals_start(main: Node, tree: SceneTree) -> void:
 		await _wait(tree, 0.5)
 		_ok(_shown(hide_btn), "goals: a REAL click on the Goals button opens the card")
 	if hide_btn != null:
+		HarnessInput.mouse_move(vp, HarnessInput.center_of(hide_btn))
+		await _wait(tree, 0.2)
+		var hov: Control = vp.gui_get_hovered_control()
+		print("%s: goals hide at %s, hovered %s, card %s form %s peek %s; bottom_left %s" % [PREFIX,
+			str(HarnessInput.center_of(hide_btn)), str(hov.get_path()) if hov != null else "none",
+			str(card.get_global_rect()), str(card.call("form")), str(card.call("is_peeking")),
+			str(_bottom_left(main))])
 		await HarnessInput.click(vp, HarnessInput.center_of(hide_btn))
 		await _wait(tree, 0.5)
 	_ok(_shown(show_btn) and not _shown(hide_btn), "goals: a REAL click hides the card to its Goals button")
@@ -558,6 +656,9 @@ func _goals_start(main: Node, tree: SceneTree) -> void:
 	# The pointer leaves: a peek ends and the card fits its room again.
 	HarnessInput.mouse_move(vp, vp.get_visible_rect().size * 0.5)
 	await _wait(tree, 2.5)
+	print("%s: goals after the pointer left: peek %s, mouse %s, card %s, paused %s, processing %s" % [PREFIX,
+		str(card.call("is_peeking")), str(card.get_global_mouse_position()), str(card.get_global_rect()),
+		str(tree.paused), str(card.is_processing())])
 	_ok(not bool(card.call("is_peeking")), "goals: with the pointer away the card fits its room again")
 	_audit(main, card)
 	CursorController.set_paused(false)

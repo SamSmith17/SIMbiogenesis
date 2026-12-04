@@ -319,38 +319,38 @@ func tick_at(model, flow_engine, main: Node, abs_h: float) -> void:
 	# Resolve every space's world position ONCE per tick; every query this
 	# tick (nearest restroom, venue choice, nav anchors) reads the cache
 	# instead of resolving a prop record per candidate.
-	PerfMonitor.begin("npc_svc")
+	PerfSpan.begin("npc_svc")
 	if registry != null:
 		registry.ignore_capacity = PopTestPrefs.ignore_capacity()
-		PerfMonitor.begin("npc_svc_pos")
+		PerfSpan.begin("npc_svc_pos")
 		registry.refresh_positions(func(space: Dictionary) -> Variant:
 			return registry.resolve_position(space, main))
-		PerfMonitor.end("npc_svc_pos")
-	PerfMonitor.begin("npc_venues")
+		PerfSpan.end("npc_svc_pos")
+	PerfSpan.begin("npc_venues")
 	_service_firepits(main)
 	_resolve_venues(main, registry, abs_h, hour_of_day)
 	_service_djs(main, registry, abs_h, hour_of_day)
 	_service_burn_roles(main, registry, abs_h)
-	PerfMonitor.end("npc_venues")
-	PerfMonitor.begin("npc_svc_spots")
+	PerfSpan.end("npc_venues")
+	PerfSpan.begin("npc_svc_spots")
 	_resolve_sleep_spots(main, registry)
 	_resolve_seat_spots(main, registry)
-	PerfMonitor.end("npc_svc_spots")
-	PerfMonitor.begin("npc_svc_comfort")
+	PerfSpan.end("npc_svc_spots")
+	PerfSpan.begin("npc_svc_comfort")
 	_service_comfort(main, registry, abs_h, hour_of_day)
-	PerfMonitor.end("npc_svc_comfort")
+	PerfSpan.end("npc_svc_comfort")
 	_nav_queries_this_tick = 0
 	_nav_keyed_misses_this_tick = 0
-	PerfMonitor.begin("npc_svc_nav")
+	PerfSpan.begin("npc_svc_nav")
 	var region := _population_region(main, registry)
 	_last_region = region
 	_service_nav(main, registry, region)
-	PerfMonitor.end("npc_svc_nav")
+	PerfSpan.end("npc_svc_nav")
 	# Deliberately NOT gated on the nav grid: tracing must start on the first
 	# tick, or the desire map misses everything walked during the bake.
 	_service_desire(abs_h, region)
-	PerfMonitor.end("npc_svc")
-	PerfMonitor.begin("npc_walk")
+	PerfSpan.end("npc_svc")
+	PerfSpan.begin("npc_walk")
 	var seen: Dictionary = {}
 
 	# Every pop-driven habitat, INCLUDING those inside camp compounds (a
@@ -397,7 +397,7 @@ func tick_at(model, flow_engine, main: Node, abs_h: float) -> void:
 		for iid in _all_hands.keys() + _project_pins.keys() + _work_pins.keys():
 			if _tiers.has(iid):
 				_tiers[iid] = CrowdFocus.TIER_FULL
-	PerfMonitor.end("npc_walk")
+	PerfSpan.end("npc_walk")
 
 	for item in habitats:
 		var d: Dictionary = item
@@ -511,10 +511,10 @@ func tick_at(model, flow_engine, main: Node, abs_h: float) -> void:
 				if _desire != null:
 					_desire.add_segment(a, b, channel, m),
 		}
-		PerfMonitor.begin("npc_full_tick")
+		PerfSpan.begin("npc_full_tick")
 		var demand: Dictionary = engine.tick(abs_h, ctx)
-		PerfMonitor.end("npc_full_tick")
-		PerfMonitor.begin("npc_full_post")
+		PerfSpan.end("npc_full_tick")
+		PerfSpan.begin("npc_full_post")
 		flow_engine.set_habitat_demand(iid, demand)
 		_dispatch_chore_effects(engine, main)
 		_service_alarms(iid, engine, abs_h)
@@ -524,10 +524,10 @@ func tick_at(model, flow_engine, main: Node, abs_h: float) -> void:
 		var store := _ensure_project_store(iid, specs)
 		store.sync(engine.chore_board, abs_h)
 		_push_build_progress(store, engine.chore_board, main)
-		PerfMonitor.end("npc_full_post")
-		PerfMonitor.begin("npc_persist")
+		PerfSpan.end("npc_full_post")
+		PerfSpan.begin("npc_persist")
 		_maybe_persist(model, iid, engine, abs_h)
-		PerfMonitor.end("npc_persist")
+		PerfSpan.end("npc_persist")
 
 	# Habitats that stopped being pop-driven (toggle off / deleted) fall back
 	# to the classic constant-rate model.
@@ -548,15 +548,15 @@ func tick_at(model, flow_engine, main: Node, abs_h: float) -> void:
 			_tiers.erase(iid)
 			_last_persist_h.erase(iid)
 			_last_persist_blob.erase(iid)
-	PerfMonitor.begin("npc_peaks")
+	PerfSpan.begin("npc_peaks")
 	_service_peaks(main, registry, abs_h)
-	PerfMonitor.end("npc_peaks")
-	PerfMonitor.begin("npc_gifts")
+	PerfSpan.end("npc_peaks")
+	PerfSpan.begin("npc_gifts")
 	gift_tick(main, flow_engine, registry, abs_h)
-	PerfMonitor.end("npc_gifts")
-	PerfMonitor.begin("npc_time_use")
+	PerfSpan.end("npc_gifts")
+	PerfSpan.begin("npc_time_use")
 	_record_time_use(abs_h)
-	PerfMonitor.end("npc_time_use")
+	PerfSpan.end("npc_time_use")
 
 
 ## Every person on site, once a tick, credited with the time since the last
@@ -1061,20 +1061,29 @@ func _take_join_spawn(iid: String) -> Vector2:
 ## both tiers' resize puts the new person on that spot at the next tick. The
 ## engines are never touched here; only the authored `occupants` moves.
 func gift_join(iid: String, pos: Vector2) -> bool:
-	if _model == null:
-		return false
+	return camp_grow(iid, 1, pos) == 1
+
+
+## `k` people join camp `iid` at `pos` (a growth vehicle's door, F-041 P14):
+## the habitat's headcount goes +k and both tiers' resize puts them on that
+## spot at the next tick. Returns how many joined (the tier's cap may take
+## fewer).
+func camp_grow(iid: String, k: int, pos: Vector2) -> int:
+	if _model == null or k < 1:
+		return 0
 	var item: Dictionary = _model.get_item(iid)
 	if item.is_empty():
-		return false
+		return 0
 	var specs: Dictionary = (item.get("specs", {}) as Dictionary).duplicate(true)
 	var cap := 5000 if _cohorts.has(iid) else 200
 	var cur := clampi(int(float(specs.get("occupants", 10.0))), 1, cap)
-	if cur >= cap:
-		return false
-	specs["occupants"] = float(cur + 1)
+	var n := mini(k, cap - cur)
+	if n < 1:
+		return 0
+	specs["occupants"] = float(cur + n)
 	_join_spawn[iid] = pos
 	_model.update_item(iid, {"specs": specs})
-	return true
+	return n
 
 
 ## Every camp's {iid, home, count} as of the last tick (a copy).
@@ -1241,9 +1250,9 @@ func _tick_light(iid: String, specs: Dictionary, main: Node, flow_engine, model,
 		cohort.home_slots = beds
 		cohort.home_yaws = hb["yaws"]
 		cohort.home_elevs = hb["elevs"]
-	PerfMonitor.begin("crowd_sim")
+	PerfSpan.begin("crowd_sim")
 	var demand: Dictionary = cohort.tick(abs_h, ctx)
-	PerfMonitor.end("crowd_sim")
+	PerfSpan.end("crowd_sim")
 	flow_engine.set_habitat_demand(iid, demand)
 	# What was consumed AT bound venues (a portapotty bank, a water station)
 	# lands on those tanks, not on this camp's habitat.
@@ -1253,9 +1262,9 @@ func _tick_light(iid: String, specs: Dictionary, main: Node, flow_engine, model,
 			for kind in flows[item_id]:
 				flow_engine.add_external_flow(str(item_id), str(kind), float(flows[item_id][kind]))
 	_light_work_h[iid] = float(_light_work_h.get(iid, 0.0)) + cohort.take_work_hours()
-	PerfMonitor.begin("npc_persist")
+	PerfSpan.begin("npc_persist")
 	_maybe_persist_light(model, iid, cohort, abs_h)
-	PerfMonitor.end("npc_persist")
+	PerfSpan.end("npc_persist")
 
 
 func _ensure_cohort(iid: String, specs: Dictionary, main: Node, registry: SpaceRegistry) -> CrowdCohort:
@@ -1790,14 +1799,14 @@ func agent_dots_full() -> Array:
 	if _dots_full_valid and gen == _dots_full_gen:
 		return _dots_full
 	var out: Array = []
-	PerfMonitor.begin("npc_dots")
+	PerfSpan.begin("npc_dots")
 	for iid in _engines:
 		if not _away.has(iid):
 			out.append_array((_engines[iid] as NpcPopulationEngine).agent_dots())
 	# Leavers walking to the vehicles are drawn by the 3D host whatever tier
 	# their camp ran in (they are no longer on any roster).
 	out.append_array(leaver_dots(_last_abs_h))
-	PerfMonitor.end("npc_dots")
+	PerfSpan.end("npc_dots")
 	_dots_full = out
 	_dots_full_valid = true
 	_dots_full_gen = gen
@@ -1813,7 +1822,7 @@ func agent_dots() -> Array:
 	# Timed separately from the sim tick: the dot payload is a per-agent dict
 	# build (status strings, chore lookups) and scales with the roster on its
 	# own — the festival-scale bench needs to see it apart from the agent steps.
-	PerfMonitor.begin("npc_dots")
+	PerfSpan.begin("npc_dots")
 	for iid in _engines:
 		if not _away.has(iid):
 			out.append_array((_engines[iid] as NpcPopulationEngine).agent_dots())
@@ -1821,7 +1830,7 @@ func agent_dots() -> Array:
 		if not _away.has(iid):
 			out.append_array((_cohorts[iid] as CrowdCohort).agent_dots())
 	out.append_array(leaver_dots(_last_abs_h))
-	PerfMonitor.end("npc_dots")
+	PerfSpan.end("npc_dots")
 	_dots_cache = out
 	_dots_cache_valid = true
 	_dots_cache_gen = gen
@@ -2013,16 +2022,16 @@ func _service_nav(main: Node, registry: SpaceRegistry, region: Dictionary) -> vo
 ## small time-boxed slices between ticks.
 func service_frame() -> int:
 	_bake_nav_for(NAV_FRAME_BUDGET_US)
-	PerfMonitor.begin("crowd_sim")
+	PerfSpan.begin("crowd_sim")
 	var n := _drain_light_queue(LIGHT_FRAME_BUDGET_US)
-	PerfMonitor.end("crowd_sim")
+	PerfSpan.end("crowd_sim")
 	return n
 
 
 func _bake_nav_for(budget_us: int) -> void:
 	if _nav_grid == null or _nav_grid.is_ready() or _nav_query == null:
 		return
-	PerfMonitor.begin("npc_nav_bake")
+	PerfSpan.begin("npc_nav_bake")
 	var t0 := Time.get_ticks_usec()
 	while true:
 		if _nav_grid.bake_step(NAV_BAKE_CHUNK):
@@ -2034,7 +2043,7 @@ func _bake_nav_for(budget_us: int) -> void:
 			break
 		if Time.get_ticks_usec() - t0 >= budget_us:
 			break
-	PerfMonitor.end("npc_nav_bake")
+	PerfSpan.end("npc_nav_bake")
 
 
 # --- desire lines --------------------------------------------------------------
@@ -2887,12 +2896,12 @@ func _plan_path(from_xz: Vector2, to_xz: Vector2, from_key: String,
 	var cached := not from_key.is_empty() and not to_key.is_empty()
 	if not cached and _nav_queries_this_tick >= MAX_QUERIES_PER_TICK:
 		return null
-	PerfMonitor.begin("npc_pathfind")
+	PerfSpan.begin("npc_pathfind")
 	_nav_query.allow_miss = _nav_keyed_misses_this_tick < MAX_KEYED_MISSES_PER_TICK
 	var misses0 := int(_nav_query.stats().get("misses", 0))
 	var path := _nav_query.path_between_spaces(from_key, to_key, from_xz, to_xz, lane_seed)
 	_nav_query.allow_miss = true
-	PerfMonitor.end("npc_pathfind")
+	PerfSpan.end("npc_pathfind")
 	if not cached:
 		_nav_queries_this_tick += 1
 	elif int(_nav_query.stats().get("misses", 0)) > misses0:

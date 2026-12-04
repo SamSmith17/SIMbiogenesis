@@ -15163,7 +15163,14 @@ func set_prop_packed(prop_id: String, packed: bool, rebuild: bool = true) -> voi
 		var prop := PlacedPropRuntime.find_by_prop_id(main, prop_id)
 		var deploy: Node = prop.get_node_or_null("LinkageDeployRuntime") \
 			if prop != null else null
-		if deploy != null and (bool(deploy.call("is_deployed"))
+		var b_arr := prop.get_node_or_null("ModelRoot") as LinkageStructureBuilder if prop != null else null
+		var arr_up := deploy != null and (bool(deploy.call("is_deployed")) or bool(deploy.call("is_animating")))
+		if arr_up and b_arr != null and LinkageDeploySequence.is_array(b_arr.params):
+			# An array folds at once: it is a crate the same moment, and the
+			# hex-by-hex Interact show would hold the packing ~20 s per copy run.
+			deploy.call("snap_to", maxf(b_arr.min_fold_angle(), LinkageKinematics.MIN_FOLD_ANGLE))
+			rec = _placed_prop_layer.find_by_id(prop_id)
+		elif deploy != null and (bool(deploy.call("is_deployed"))
 				or bool(deploy.call("is_animating"))):
 			_pack_anim_in_flight[prop_id] = true
 			if not bool(deploy.call("is_animating")):
@@ -15521,14 +15528,19 @@ func _arriving_vehicles(gate: Vector2) -> Array:
 ## Every living vehicle on site drives in through the gate, one every
 ## `spacing_h` from `start_h` (records get `arrival`; VehicleDriveRuntime
 ## draws it, the population bridge keeps each camp's people away until its
-## first vehicle parks). Returns how many.
-func schedule_vehicle_arrivals(start_h: float, spacing_h: float = VehicleDrive.DEFAULT_SPACING_H) -> int:
+## first vehicle parks). Returns how many. `only_ids` (non-empty) schedules
+## just those vehicles and leaves every other drive as it is (a growth
+## arrival, F-041 P14).
+func schedule_vehicle_arrivals(start_h: float, spacing_h: float = VehicleDrive.DEFAULT_SPACING_H,
+		only_ids: Array = []) -> int:
 	if _placed_prop_layer == null:
 		return 0
 	var gate := site_gate()
 	var gp: Vector2 = gate["pos"]
 	var roads: Array = placement.road_dicts() if _placement_ready() else []
 	var list := _arriving_vehicles(gp)
+	if not only_ids.is_empty():
+		list = list.filter(func(r: Dictionary) -> bool: return only_ids.has(str(r.get("id", ""))))
 	# Along the real roads where there are any (the whole convoy appears at
 	# one place a few blocks away); the old way in through the gate where not.
 	PerfSpan.begin("road_route")

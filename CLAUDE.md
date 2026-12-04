@@ -18090,6 +18090,12 @@ ordinary prop records, so the clock runs, scrubs and saves it.
     At 720 the bottom-left column gets ~60 px, so only the button shows;
     clicking it opens the full card over the column until the pointer has been
     off it 1.5 s (a peek). Before this it drew its 200 px over the needs strip.
+    A peek happens only when the column has no room for the full card
+    (`_room_h`, the last rect it was given); with room the card just stands
+    in place again. The card lives on its own CanvasLayer
+    (`ArrivalGoalsLayer`, `LAYER_PANEL` + 1), so a peek is never under the
+    panels it covers (the settlement view's festival panel used to take its
+    hide click; found 2026-12-04 when setup timing changed the card's room).
   - `begin()` records `kits` (the crate prop ids: `deploy_home` is gone once
     they are unpacked) and `hab` (the crew's habitat: on Walton every
     festival camp counted as "people here").
@@ -18333,6 +18339,38 @@ ordinary prop records, so the clock runs, scrubs and saves it.
   - Not done: a bag on the rigged body; the cab doors; people seen through
     the windows once aboard; the door stays shut for a leaver when the clock
     runs faster than the host's 5 Hz poll can open it.
+- **Camp growth (P14).** A thriving crew draws a van of new people, the
+  departure run in reverse.
+  - `ArrivalMilestones.growth_due(state, ctx)` (pure) says when:
+    - mean morale ≥ `NpcPeak.ELIGIBLE_MORALE`;
+    - nobody without a bed (`free_beds` ≥ 0);
+    - stores for `GROWTH_MIN_DAYS` 3 with the newcomers counted;
+    - phase "ok";
+    - `GROWTH_FIRST_AFTER_H` 24 h after the convoy parked, then at most
+      once every `GROWTH_EVERY_H` 72 h;
+    - at most `GROWTH_MAX` 4 vans and `GROWTH_ROSTER_CAP` 30 people.
+    These numbers are estimates.
+  - `FirstArrival.begin_growth(main, k)` places the template's
+    `world.growth` vehicle (a van bringing `k` 2) on its first slot with
+    nothing within 6 m. It routes that vehicle in alone through
+    `schedule_vehicle_arrivals(start, spacing, only_ids)`, so the convoy's
+    own drives are left alone. It sets off `GROWTH_LEAD_H` from now. The
+    record's `growth` gains {at_h, vehicle_id, k, park_h}.
+  - The runtime's `_step_growth` (from `refresh_goals`, forward only) adds
+    the people once the van is here: `bridge.camp_grow(hab, k, door)`
+    (`gift_join` is camp_grow with 1). Both tiers put them at
+    `NpcBoarding.door_for_record`'s door. A scrub back does not take them
+    away. Toasts announce the van and the arrival. Checks set
+    `growth_override` (context keys laid over) and read `growth_verdict`.
+  - Packing a radial array (`set_prop_packed`) folds it at once
+    (`LinkageDeployRuntime.snap_to`). The hex-by-hex Interact show would
+    hold kit setup ~20 s per run, and the crate replaces the frame anyway.
+  - Gates: `first_arrival_selftest` (184, `_test_growth`) and the growth
+    leg of `first_arrival_check` on Walton and Berlin. In that leg the van
+    is routed alone, the convoy's drives stay as they were, the van is seen
+    driving in, and the roster grows by 2.
+  - Not done: a growth van leaving again, new people stepping out of the
+    door one by one (they appear together), a growth milestone checkpoint.
 
 ## Routed drives: vehicles on real roads (core/roads/, 2026-12-02, F-041 P7)
 

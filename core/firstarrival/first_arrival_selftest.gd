@@ -9,7 +9,7 @@ extends SceneTree
 ## function while PASS still prints). Run --import first.
 ##   godot --headless --path . --script core/firstarrival/first_arrival_selftest.gd
 
-const EXPECTED_CHECKS := 172
+const EXPECTED_CHECKS := 184
 
 var _failures := 0
 var _checks := 0
@@ -30,6 +30,7 @@ func _init() -> void:
 	_test_convoy_out()
 	_test_world_block()
 	_test_scenario_and_defs()
+	_test_growth()
 	PopTestPrefs.reset_defaults()
 	if _checks != EXPECTED_CHECKS:
 		_failures += 1
@@ -619,3 +620,48 @@ func _test_scenario_and_defs() -> void:
 		q += int((u as Dictionary).get("qty", 1))
 	_check("realized, it is nine crates' worth", q == 9, str(q))
 	_check("the starshade kit scenario is untouched", UnpackScenario.scenario_for_kit("starshade_kit") == "starshade_kit")
+
+
+# --- camp growth (P14) ---------------------------------------------------------------
+
+func _test_growth() -> void:
+	var M := ArrivalMilestones
+	var st := {"state": "running", "last_park": 1000.0, "growth": []}
+	var good := {"now_h": 1000.0 + M.GROWTH_FIRST_AFTER_H + 1.0, "morale": 0.9, "roster": 10,
+		"free_beds": 2, "days_remaining": 5.0, "phase": "ok", "k": 2}
+	_check("growth: a thriving camp after its first day draws a vehicle", bool(M.growth_due(st, good)["due"]))
+	var g := good.duplicate()
+	g["now_h"] = 1010.0
+	_check("growth: not the day the convoy parks", not bool(M.growth_due(st, g)["due"]))
+	g = good.duplicate()
+	g["morale"] = NpcPeak.ELIGIBLE_MORALE - 0.01
+	_check("growth: not with morale under the peak level", not bool(M.growth_due(st, g)["due"]))
+	g = good.duplicate()
+	g["days_remaining"] = M.GROWTH_MIN_DAYS - 0.1
+	_check("growth: not with stores under three days", not bool(M.growth_due(st, g)["due"]))
+	g = good.duplicate()
+	g["free_beds"] = -1
+	_check("growth: not while people sleep without a bed", not bool(M.growth_due(st, g)["due"]))
+	g = good.duplicate()
+	g["phase"] = "warning"
+	_check("growth: not while the crew talks of leaving", not bool(M.growth_due(st, g)["due"]))
+	g = good.duplicate()
+	g["roster"] = M.GROWTH_ROSTER_CAP - 1
+	_check("growth: not past the roster cap", not bool(M.growth_due(st, g)["due"]))
+	var st2 := st.duplicate(true)
+	st2["growth"] = [{"at_h": float(good["now_h"]) - 10.0}]
+	_check("growth: at most once every few days", not bool(M.growth_due(st2, good)["due"]))
+	var g2 := good.duplicate()
+	g2["now_h"] = float(good["now_h"]) - 10.0 + M.GROWTH_EVERY_H + 0.1
+	_check("growth: due again once the gap has passed", bool(M.growth_due(st2, g2)["due"]))
+	var full := st.duplicate(true)
+	for i in M.GROWTH_MAX:
+		(full["growth"] as Array).append({"at_h": 0.0})
+	g2 = good.duplicate()
+	g2["now_h"] = 1e6
+	_check("growth: never more than the cap", not bool(M.growth_due(full, g2)["due"]))
+	_check("growth: nothing before the opening runs",
+		not bool(M.growth_due({"state": "offered", "last_park": 0.0}, g2)["due"]))
+	var st3 := {"growth": [{"park_h": 50.0}, {"park_h": 80.0, "added": true}, {"park_h": 200.0}]}
+	_check("growth: people are added once their vehicle is here, once",
+		M.growth_to_add(st3, 100.0) == [0], str(M.growth_to_add(st3, 100.0)))

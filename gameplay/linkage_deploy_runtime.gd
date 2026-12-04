@@ -140,6 +140,23 @@ func fold_to(angle: float) -> void:
 	_update_prompt()
 
 
+## Fold to `angle` at once, no sweep, and persist it (packing an array: it
+## becomes its crate the same moment, so the hex-by-hex show is not played).
+func snap_to(angle: float) -> void:
+	if _builder == null:
+		return
+	if _seq_dir != 0:
+		_seq_dir = 0
+		_builder.visible = true
+		if _seq_hexes != null:
+			_seq_hexes.queue_free()
+			_seq_hexes = null
+	_animating = false
+	set_process(false)
+	_builder.set_fold_angle(angle)
+	_settle()
+
+
 ## Write the pose as it stands now (linkage_deployed, the array's stowed
 ## flag), with no sweep: a crew site that drew the frame open itself.
 func persist_state() -> void:
