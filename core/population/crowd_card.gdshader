@@ -54,7 +54,9 @@ void vertex() {
 	float t0 = MODEL_MATRIX[2].x;
 	float t1 = MODEL_MATRIX[2].y;
 	float flags = MODEL_MATRIX[3].z;
-	float seed = MODEL_MATRIX[3].y;
+	// origin.y = seed + 2 x the burnout band (NpcBurnout.pack_seed).
+	float seed_raw = MODEL_MATRIX[3].y;
+	float seed = seed_raw - 2.0 * floor(seed_raw / 2.0);
 	v_tint = COLOR.rgb;
 	v_pseed = seed;
 	// NpcPeak.pack_mood (see crowd_figure.gdshader).

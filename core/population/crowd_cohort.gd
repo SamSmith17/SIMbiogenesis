@@ -136,6 +136,7 @@ var space_type := PackedStringArray()
 var end_h := PackedFloat64Array()      # when the current activity ends
 var next_h := PackedFloat64Array()     # next event
 var blocked := PackedByteArray()       # bitmask over NpcAgent.NEEDS
+var burn := PackedByteArray()          # NpcBurnout band (display only; F-041 P17a)
 var queue_since := PackedFloat64Array()
 ## Bathroom physiology (NpcBathroom): last poo time consumed (NAN = not yet
 ## started), whether the next toilet visit is a poo.
@@ -399,6 +400,7 @@ func _resize() -> void:
 	end_h.resize(_n)
 	next_h.resize(_n)
 	blocked.resize(_n)
+	burn.resize(_n)
 	queue_since.resize(_n)
 	var old_lp := last_poop.size()
 	last_poop.resize(_n)
@@ -531,6 +533,20 @@ func _materialize(i: int, t: float) -> void:
 	need_t[i] = t
 
 
+## How worn down person i looks (NpcBurnout), from the same inputs the full
+## tier uses. Display only. Returns the band.
+func refresh_burnout(i: int) -> int:
+	var b := NpcBurnout.band(morale[i], _need(i, "sleep"), NpcBurnout.blocked_critical_mask(blocked[i]), burn[i])
+	if b != burn[i]:
+		burn[i] = b
+		_dirty[i] = true
+	return b
+
+
+func burnout_of(i: int) -> int:
+	return burn[i] if i < burn.size() else 0
+
+
 func _need(i: int, name: String) -> float:
 	return needs[i * 6 + NpcAgent.NEEDS.find(name)]
 
@@ -586,6 +602,7 @@ func _update_morale(i: int, t: float, ctx: Dictionary) -> void:
 	morale[i] = NpcMorale.step(morale[i], dt, _needs_dict(i), _blocked_dict(i),
 		_need(i, "enrichment"), exposure)
 	quit[i] = NpcMorale.step_quit_pressure(quit[i], morale[i], dt)
+	refresh_burnout(i)
 	if NpcMorale.wants_to_leave(quit[i]) and not _leaving.has(i):
 		_leaving.append(i)
 

@@ -1144,6 +1144,7 @@ func agent_dots() -> Array:
 			"fork_id": fork_id,
 			"color": color_for_agent(a.id),
 			"morale": a.morale,
+			"burnout": a.burnout,
 			"morale_color": NpcMorale.color(a.morale),
 			"morale_label": NpcPeak.LABEL if not is_nan(a.peak_since) else NpcMorale.label(a.morale),
 			"activity": a.activity,

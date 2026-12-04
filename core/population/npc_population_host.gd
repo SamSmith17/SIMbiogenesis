@@ -473,6 +473,7 @@ func _process_avatars(delta: float) -> void:
 				"peak_since": float(dot.get("peak_since", NAN)),
 				"peak_buzz": float(dot.get("peak_buzz", 0.0)),
 				"color": dot.get("color", Color.WHITE), "morale": float(dot.get("morale", 0.7)),
+				"burnout": int(dot.get("burnout", 0)),
 				"hidden": bool(dot.get("stood_in", false))})
 		_crowd_renderer.call("set_full_people", crowd_entries, now_h)
 	_follow_carried_props(carried, _follow_forklifts(forked))
@@ -1277,6 +1278,7 @@ func _pose_avatar(av: NpcAvatar, aid: String, dot: Dictionary, delta: float) -> 
 		"agent_id": aid,
 		"peaking": not is_nan(float(dot.get("peak_since", NAN))),
 		"morale": float(dot.get("morale", 1.0)),
+		"burnout": int(dot.get("burnout", -1)),
 		"dwell_left_s": _dwell_left_s(dot),
 		"teleported": teleported,
 		# A forklift operator's load rides the forks, not their arms.

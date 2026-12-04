@@ -39,6 +39,14 @@ global uniform vec4 music_beat2;
 global uniform vec4 music_beat3;
 // StageBeat.ANTICIPATE_S: the run-up the crowd and the DJ react in.
 const float MUSIC_ANTICIPATE_S = 4.0;
+// NpcBurnout (F-041 P17a): the band rides the seed channel (origin.y = seed
+// + BURN_SEED_STRIDE * band) and sets a display gait per band; travel speed
+// is the sim's. Mirrored from NpcBurnout.SEED_STRIDE / GAIT (selftest-pinned).
+const float BURN_SEED_STRIDE = 2.0;
+const float BURN_GAIT_0 = 1.0;
+const float BURN_GAIT_1 = 0.82;
+const float BURN_GAIT_2 = 1.08;
+const float BURN_GAIT_3 = 0.68;
 
 uniform float t_rel = 0.0;           // sim hours since CrowdRenderer.time_base
 uniform float figure_dist = 150.0;   // metres: beyond this the card draws instead
@@ -125,6 +133,7 @@ varying float v_flash;
 // BUZZ (0..1): how close they are to FUCK YES (NpcPeak charge / threshold).
 varying float v_buzz;
 varying flat float v_seed;
+varying flat float v_burn;   // 0 fine, 1 tired, 2 angry, 3 burnt out (NpcBurnout)
 varying flat float v_glow_part;
 varying float v_glow_frac;
 varying float v_glow_y;
@@ -198,7 +207,11 @@ void vertex() {
 	float t1 = MODEL_MATRIX[2].y;
 	float yaw_hint = MODEL_MATRIX[2].z;
 	float pose = MODEL_MATRIX[3].x;
-	float seed = MODEL_MATRIX[3].y;
+	float seed_raw = MODEL_MATRIX[3].y;
+	float burn = floor(seed_raw / BURN_SEED_STRIDE);
+	float seed = seed_raw - BURN_SEED_STRIDE * burn;
+	v_burn = burn;
+	float burn_gait = burn < 0.5 ? BURN_GAIT_0 : (burn < 1.5 ? BURN_GAIT_1 : (burn < 2.5 ? BURN_GAIT_2 : BURN_GAIT_3));
 	float flags = MODEL_MATRIX[3].z;
 	// Negative flags = metres above the ground (a DJ on the deck).
 	float elev = max(-flags, 0.0);
@@ -313,8 +326,8 @@ void vertex() {
 		// positive leans it back (LIE lies on its back). A positive head_nod
 		// tips the head forward (a nod), negative back (looking up).
 		if (walking) {
-			float ph = (u * seg_len / max(stride_m, 0.1)) * gait_scale * 6.283 + seed * 6.283;
-			float swing = sin(ph) * 0.55;
+			float ph = (u * seg_len / max(stride_m, 0.1)) * gait_scale * burn_gait * 6.283 + seed * 6.283;
+			float swing = sin(ph) * 0.55 * burn_gait;
 			if (part == 4.0) limb_angle = swing;
 			else if (part == 5.0) limb_angle = -swing;
 			else if (part == 2.0) limb_angle = -swing * 0.7;

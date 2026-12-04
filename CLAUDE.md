@@ -411,6 +411,12 @@ Godot.exe.exe --headless --path . --script tools/diag/npc_spacing_probe.gd -- --
 # category, toilet visits, chair sits with no seat, work-hour spread (Gini),
 # work inside sleep windows. The before/after of the NPC life pass:
 Godot.exe.exe --headless --path . --script tools/diag/npc_time_use_probe.gd -- --days=7 --routine=default --work=20
+# Burnout bands (offline — NpcBurnout: fine / tired / angry / burnt out from
+# morale, sleep need and blocked critical needs, the hysteresis, the same band
+# from both tiers' own inputs, the crowd slot packing incl. float32, the shader
+# mirror constants; EXPECTED_CHECKS). In a world: burnout_band_check (below):
+Godot.exe.exe --headless --path . --script core/population/npc_burnout_selftest.gd
+tools\harness.ps1 -World walton -RunScript res://tools/checks/burnout_band_check.gd -Label burnout_band -Timeout 900
 # Bodies at speed (offline — NpcGait display cadence, the stick figure's mean
 # foot under the hips at 1x / 4x / 12x and on a 20 fps frame; EXPECTED_CHECKS):
 Godot.exe.exe --headless --path . --script core/population/npc_gait_selftest.gd
@@ -18485,6 +18491,29 @@ preset_id)`, modal audit entry `blueprint_picker`).
   `$env:CLW_BUILD_H = "400"; $env:CLW_BUILD_SPEED = "0.2"` (~30 min). The
   greenhouse beds are plants (checked as planted), and the compost bays run
   only above 8 % biomass, which has drained by the end of the build.
+
+## Burnout bands (core/population/npc_burnout.gd, 2026-12-04, F-041 P17a)
+
+How worn down a person LOOKS: `NpcBurnout.band(morale, sleep, blocked, prev)`
+→ OK / TIRED / ANGRY / BURNT. Pure and display only: nothing a person does,
+where they go or how fast they travel changes, so the tier equivalence and
+spacing pins hold (re-run them after any change here).
+- Edges on NpcMorale's scale: burnt under the quit threshold (0.12), angry
+  under 0.30 or a blocked CRITICAL need under 0.50, tired under 0.50 or a
+  sleep need ≥ 0.85. Worse at once; better only when inputs 0.05 morale /
+  0.10 sleep worse would also be better.
+- Full tier: `NpcAgent.burnout` (refreshed with morale, not saved), the dot's
+  `burnout`, the avatar's `_burnout` (walk cadence × `NpcBurnout.gait`) and
+  the pose machine's input `burnout` (dejected from tired on; with no band
+  given it keeps its old morale rule).
+- Light tier: `CrowdCohort.burn` (PackedByteArray, `refresh_burnout(i)` with
+  each morale step, a change marks the slot dirty), `burnout_of(i)`.
+- The crowd slot carries it in the SEED channel: origin.y = seed + 2 × band
+  (`pack_seed` / `unpack_seed`); crowd_figure.gdshader unpacks it into
+  `v_burn` and a per-band walk cadence (`BURN_GAIT_*`, mirrored and pinned),
+  crowd_card.gdshader strips it. Passers-by write a plain seed (band 0).
+- Gaits: tired 0.82, angry 1.08 (stomps), burnt 0.68. The looks (slumped
+  idle, crossed arms, shouting pairs) are P17b.
 
 ## Routed drives: vehicles on real roads (core/roads/, 2026-12-02, F-041 P7)
 

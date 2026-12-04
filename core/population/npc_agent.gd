@@ -292,6 +292,8 @@ var activity_ends_h: float = 0.0
 ## whether they are thirsty.
 var retry_at: Dictionary = {}
 var morale: float = NpcMorale.START_MORALE
+## How worn down this person looks (NpcBurnout band; display only, not saved).
+var burnout: int = NpcBurnout.Band.OK
 var quit_pressure: float = 0.0
 ## Needs this person currently CANNOT act on (no tagged space, all full, or
 ## the supply is starved). Blocked needs hurt morale ~2x — broken
@@ -477,6 +479,13 @@ func _update_morale(dt_hours: float, ctx: Dictionary) -> void:
 	morale = NpcMorale.step(morale, dt_hours, needs, blocked,
 			float(needs.get("enrichment", 1.0)), exposure)
 	quit_pressure = NpcMorale.step_quit_pressure(quit_pressure, morale, dt_hours)
+	refresh_burnout()
+
+
+## The NpcBurnout band from the same inputs the light tier uses (display only).
+func refresh_burnout() -> int:
+	burnout = NpcBurnout.band(morale, float(needs.get("sleep", 0.0)), NpcBurnout.blocked_critical(blocked), burnout)
+	return burnout
 
 
 ## True when this person wants something they cannot currently get.

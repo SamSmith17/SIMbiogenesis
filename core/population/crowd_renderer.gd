@@ -307,7 +307,7 @@ func _rebuild_layout(cohorts: Dictionary, total: int) -> void:
 
 ## The slot layout (see crowd_figure.gdshader):
 ##   basis.x = a (world)   basis.y = b (world)   basis.z = (t0, t1, yaw_hint)
-##   origin  = (pose, seed, flags)                color = pastel + morale
+##   origin  = (pose, seed + 2 × burnout band, flags)   color = pastel + morale
 ## `flags`: >= 1 hidden; < 0 = the feet stand -flags metres ABOVE the ground
 ## (the DJ on a stage deck) — the shaders skip the height raster's clamp.
 func write_slot(c: CrowdCohort, i: int, slot: int) -> void:
@@ -330,13 +330,14 @@ func write_slot(c: CrowdCohort, i: int, slot: int) -> void:
 	var ps := c.peak_since[i] if i < c.peak_since.size() else NAN
 	col.a = NpcPeak.pack_mood(c.morale[i], ps - _time_base if not is_nan(ps) else NAN, c.buzz_of(i))
 	_light_ids[id] = true
-	_put(slot, id, a, b, t0, t1, c.face_yaw(i), c.pose_code(i), c.alive[i] == 0, c.elev_of(i), parked, col, false)
+	_put(slot, id, a, b, t0, t1, c.face_yaw(i), c.pose_code(i), c.alive[i] == 0, c.elev_of(i), parked, col, false,
+		c.burnout_of(i))
 
 
 ## Write one slot (both MultiMeshes), easing the segment from where this
 ## person is drawn now (see EASE_MPS) and recording it. Times are ABSOLUTE.
 func _put(slot: int, id: String, a: Vector2, b: Vector2, t0: float, t1: float, yaw: float,
-		pose: int, hidden: bool, elev: float, parked: bool, col: Color, full: bool) -> void:
+		pose: int, hidden: bool, elev: float, parked: bool, col: Color, full: bool, burn: int = 0) -> void:
 	var a3 := Vector3(a.x, _ground_y(a), a.y)
 	var b3 := a3 if b.distance_squared_to(a) < 0.01 else Vector3(b.x, _ground_y(b), b.y)
 	var yaw_out := yaw
@@ -367,7 +368,7 @@ func _put(slot: int, id: String, a: Vector2, b: Vector2, t0: float, t1: float, y
 		t1r = t0r + 1e-4
 	var flags := FLAG_HIDDEN if hidden else -elev
 	var xf := Transform3D(a3, b3, Vector3(t0r, t1r, yaw_out),
-		Vector3(float(pose), NpcHash.unit01(id, "pose"), flags))
+		Vector3(float(pose), NpcBurnout.pack_seed(NpcHash.unit01(id, "pose"), burn), flags))
 	_mm_fig.set_instance_transform(slot, xf)
 	_mm_fig.set_instance_color(slot, col)
 	_mm_card.set_instance_transform(slot, xf)
@@ -764,7 +765,8 @@ func _write_full_one(id: String) -> void:
 	col.a = NpcPeak.pack_mood(float(e.get("morale", 0.7)), ps - _time_base if not is_nan(ps) else NAN,
 		float(e.get("peak_buzz", 0.0)))
 	_put(_full_base + k, id, a, b, t0, t1, float(e.get("yaw", 0.0)), int(e.get("pose", 0)),
-		bool(e.get("hidden", false)), float(e.get("elev", 0.0)), a.distance_squared_to(b) < 0.01, col, true)
+		bool(e.get("hidden", false)), float(e.get("elev", 0.0)), a.distance_squared_to(b) < 0.01, col, true,
+		int(e.get("burnout", 0)))
 
 
 func full_people_drawn() -> int:

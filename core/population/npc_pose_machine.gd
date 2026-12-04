@@ -121,6 +121,8 @@ var _anim_overrides: Dictionary = {}
 ## its authored length, so the state timer has to divide by this or the machine
 ## holds a transition long after the animation ended.
 var _playback_rate := 1.0
+## The NpcBurnout band from the dot (-1 = none given: the morale rule).
+var _burnout := -1
 
 
 func set_anim_overrides(overrides: Dictionary) -> void:
@@ -221,6 +223,7 @@ func step(dt: float, inp: Dictionary) -> void:
 	_person = str(inp.get("agent_id", _person))
 	var venue_pose := str(inp.get("venue_pose", ""))
 	var peaking := bool(inp.get("peaking", false))
+	_burnout = int(inp.get("burnout", -1))
 	_update_mood(float(inp.get("morale", 1.0)))
 	_playback_rate = maxf(float(inp.get("playback_rate", 1.0)), 0.05)
 
@@ -309,6 +312,11 @@ func snap_to_settled(activity: String, space_type: String, in_transit: bool) -> 
 # --- internals --------------------------------------------------------------
 
 func _update_mood(morale: float) -> void:
+	# The burnout band (NpcBurnout, both tiers, its own hysteresis) wins when
+	# the dot carries one: dejected from tired on.
+	if _burnout >= 0:
+		_sad = NpcBurnout.is_sad(_burnout)
+		return
 	# Asymmetric thresholds: once dejected, morale must climb clear of the band
 	# before the gait brightens again.
 	if _sad:

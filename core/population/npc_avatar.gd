@@ -135,6 +135,9 @@ var _frozen := false
 ## the sim's walking speed, and matching the gait to it is what removes the
 ## skating; the sim's own 1.3 m/s is only correct at 1x.
 var _apparent_speed := WALK_SPEED_MPS
+## The NpcBurnout band from the dot: a tired or burnt-out walk drags, an angry
+## one stomps (display cadence only; the body still covers the same ground).
+var _burnout := 0
 ## Sim seconds per real second, so loops keep pace with the clock.
 var _time_mult := 1.0
 ## Hauling a crate this frame (Site Projects). The simple figure draws its own
@@ -660,6 +663,7 @@ func _drive(dt: float, inp: Dictionary) -> void:
 	_space_type = str(inp.get("space_type", ""))
 	_venue_pose = str(inp.get("venue_pose", ""))
 	_apparent_speed = float(inp.get("apparent_speed_mps", WALK_SPEED_MPS))
+	_burnout = maxi(int(inp.get("burnout", 0)), 0)
 	_time_mult = clampf(float(inp.get("time_mult", 1.0)), 0.05, NpcRig.MAX_PLAYBACK_RATE)
 	_carrying = bool(inp.get("carrying", false))
 	_on_seat = NpcSeatPose.on_chair(str(inp.get("seat", "")), float(inp.get("elev", 0.0)))
@@ -854,7 +858,7 @@ func _refresh_speed_scale(file_clip: String = "") -> void:
 		file_clip = NpcPoseMachine._clip_file_for(_clip)
 	if file_clip.is_empty():
 		return
-	var want := NpcRig.walk_speed_scale_for(file_clip, _apparent_speed) \
+	var want := NpcRig.walk_speed_scale_for(file_clip, _apparent_speed) * NpcBurnout.gait(_burnout) \
 		if _is_gait(file_clip) else clampf(_time_mult, 0.25, NpcRig.MAX_PLAYBACK_RATE)
 	if is_equal_approx(want, _speed_scale) and not _frozen:
 		return
