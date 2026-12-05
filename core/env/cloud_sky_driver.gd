@@ -5,8 +5,9 @@ extends Node
 ## child ("CloudSky", made beside AuroraSky) that resolves the cloud deck from
 ## the weather and pushes it to the sky shader as uniforms.
 ##
-## PLUMBING ONLY. The sky shader declares the uniforms and does not read them
-## yet, so the sky looks exactly as it did; slice 3b draws them.
+## It draws nothing itself: from cloud detail 1 up the sky shader reads the
+## layers, the halo, the drift and the ground height (slice 3b,
+## core/env/sky_clouds.gdshaderinc); the cells wait for Phase 4.
 ##
 ## THE SIM NEVER READS THE DECK. This node never writes `cloud_cover`, the
 ## light factor, PV, the bake or simkit anything; it reads SolarUI's sky cover
@@ -100,6 +101,18 @@ func clear_forced() -> void:
 	_forced = false
 	_forced_deck = {}
 	push_now()
+
+
+## Pins the sky to NO cloud until clear_forced(). For a capture that needs to see the sky
+## itself (the star capture, the tour's clear-sky hold): unlike Main's clear_sky_override
+## it leaves the weather light and the cloud shadows alone. Setting the old sky's
+## clouds_cutoff alone does not clear the layered deck.
+func force_clear() -> void:
+	force_deck(CloudDeck.blank())
+
+
+func is_forced() -> bool:
+	return _forced
 
 
 ## What the driver last did: {deck, source, forced, abs_hour, memo_size, pushes,

@@ -1,0 +1,196 @@
+extends SceneTree
+
+## Cloud look studio (WINDOWED, not a selftest; point APPDATA at a scratch
+## folder). The game's own sky (the environment and sky material read out of
+## scenes/maps/generated_location.tscn, nothing else of the scene) over a flat
+## dark ground, with one forced cloud deck per cell: every CloudDeck preset
+## from several views, as one contact sheet. A world takes ~100 s to load; this
+## takes a few seconds, which is what makes iterating on sky_clouds.gdshaderinc
+## possible. It is also the quickest way to see a sky shader COMPILE error
+## (they print here; headless has no renderer).
+##   Godot --path . --windowed --resolution 1280x720 --script tools/diag/cloud_look_diag.gd -- --out=<png>
+##     [--only=fair_cu,ci] [--views=wide,up60,horizon_sun,horizon_anti,sun]
+##     [--tier=1] [--sun-alt=45] [--cell=640x360] [--drift=0] [--cam-y=1.7]
+##     [--shader=<absolute path to another sky .gdshader>]
+## The final look is judged in a world (tools/checks/cloud_types_look_check.gd):
+## the studio has no haze, terrain or weather light.
+
+const SCENE := "res://scenes/maps/generated_location.tscn"
+const PRESETS := ["clear", "fair_cu", "sc_overcast", "ns_rain", "tcu", "cb_anvil", "ac", "as", "cs_halo", "ci"]
+
+var _out := "user://cloud_look.png"
+var _only: Array = []
+var _views: Array = ["wide", "up60", "horizon_sun", "horizon_anti"]
+var _tier := 1
+var _sun_alt := 45.0
+var _cell := Vector2i(640, 360)
+var _drift := 0.0
+var _cam_y := 1.7
+var _shader_path := ""
+
+
+func _initialize() -> void:
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--out="):
+			_out = a.substr(6)
+		elif a.begins_with("--only="):
+			_only = Array(a.substr(7).split(",", false))
+		elif a.begins_with("--views="):
+			_views = Array(a.substr(8).split(",", false))
+		elif a.begins_with("--tier="):
+			_tier = int(a.substr(7))
+		elif a.begins_with("--sun-alt="):
+			_sun_alt = float(a.substr(10))
+		elif a.begins_with("--drift="):
+			_drift = float(a.substr(8))
+		elif a.begins_with("--cam-y="):
+			_cam_y = float(a.substr(8))
+		elif a.begins_with("--shader="):
+			_shader_path = a.substr(9)
+		elif a.begins_with("--cell="):
+			var wh := a.substr(7).split("x")
+			if wh.size() == 2:
+				_cell = Vector2i(int(wh[0]), int(wh[1]))
+	_run.call_deferred()
+
+
+## The game's Environment, read out of the map shell scene without running it.
+func _game_environment() -> Environment:
+	var ps := load(SCENE) as PackedScene
+	if ps == null:
+		return null
+	var st := ps.get_state()
+	for i in st.get_node_count():
+		if str(st.get_node_type(i)) != "WorldEnvironment":
+			continue
+		for j in st.get_node_property_count(i):
+			if str(st.get_node_property_name(i, j)) == "environment":
+				return st.get_node_property_value(i, j) as Environment
+	return null
+
+
+func _run() -> void:
+	var src := _game_environment()
+	if src == null or src.sky == null or not (src.sky.sky_material is ShaderMaterial):
+		push_error("cloud_look_diag: no sky material in %s" % SCENE)
+		quit(1)
+		return
+	root.size = _cell
+	var env := src.duplicate() as Environment
+	env.sky = src.sky.duplicate() as Sky
+	var mat := (src.sky.sky_material as ShaderMaterial).duplicate() as ShaderMaterial
+	env.sky.sky_material = mat
+	if _shader_path != "":
+		# Another sky shader's source (an absolute path), e.g. the one before a change.
+		var f := FileAccess.open(_shader_path, FileAccess.READ)
+		if f == null:
+			push_error("cloud_look_diag: cannot read %s" % _shader_path)
+			quit(1)
+			return
+		var sh := Shader.new()
+		sh.code = f.get_as_text()
+		mat.shader = sh
+	env.fog_enabled = false
+	env.volumetric_fog_enabled = false
+	env.sdfgi_enabled = false
+	env.ssao_enabled = false
+	env.ssil_enabled = false
+	var world := Node3D.new()
+	root.add_child(world)
+	var we := WorldEnvironment.new()
+	we.environment = env
+	world.add_child(we)
+
+	var sin_alt := sin(deg_to_rad(_sun_alt))
+	var sun := DirectionalLight3D.new()
+	# The sun stands due south (+Z here), _sun_alt up: the light travels along -Z of its basis.
+	var to_sun := Vector3(0.0, sin_alt, cos(deg_to_rad(_sun_alt))).normalized()
+	world.add_child(sun)
+	sun.look_at_from_position(Vector3.ZERO, -to_sun, Vector3.UP if absf(to_sun.y) < 0.99 else Vector3.FORWARD)
+	sun.light_color = DaylightModel.direct_color(sin_alt)
+	sun.light_energy = clampf(DaylightModel.direct_fraction(sin_alt) * DaylightModel.SUN_ZENITH_GAIN * 2.0, 0.0, 8.0)
+	var moon := DirectionalLight3D.new()
+	world.add_child(moon)
+	moon.look_at_from_position(Vector3.ZERO, Vector3(0.6, -0.5, 0.6), Vector3.UP)
+	moon.light_energy = 0.03
+	moon.light_color = Color(0.85, 0.9, 1.0)
+
+	var ground := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(40000.0, 40000.0)
+	ground.mesh = pm
+	var gm := StandardMaterial3D.new()
+	gm.albedo_color = Color(0.16, 0.19, 0.13)
+	gm.roughness = 1.0
+	ground.material_override = gm
+	world.add_child(ground)
+
+	var cam := Camera3D.new()
+	cam.far = 30000.0
+	world.add_child(cam)
+	cam.current = true
+	var layer := CanvasLayer.new()
+	root.add_child(layer)
+	var tag := Label.new()
+	tag.position = Vector2(8, 6)
+	tag.add_theme_font_size_override("font_size", 16)
+	tag.add_theme_color_override("font_outline_color", Color.BLACK)
+	tag.add_theme_constant_override("outline_size", 5)
+	layer.add_child(tag)
+
+	var names: Array = _only if not _only.is_empty() else PRESETS
+	var sheet := Image.create(_views.size() * _cell.x, names.size() * _cell.y, false, Image.FORMAT_RGBA8)
+	var bearing := Vector3(to_sun.x, 0.0, to_sun.z).normalized()
+	var side := bearing.cross(Vector3.UP).normalized()
+	var eye := Vector3(0.0, _cam_y, 0.0)
+	for r in names.size():
+		var pname := str(names[r])
+		var deck: Dictionary = CloudDeck.preset(pname)
+		var total := float(deck.get("total_cover", 0.0))
+		var u: Dictionary = CloudDeck.to_uniforms(deck, 0.0)
+		for k in u:
+			mat.set_shader_parameter(k, u[k])
+		mat.set_shader_parameter("cloud_detail", _tier)
+		mat.set_shader_parameter("cloud_ground_y", 0.0)
+		mat.set_shader_parameter("cloud_layer_drift_m", PackedVector2Array([
+			Vector2(_drift, _drift * 0.3), Vector2(_drift * 1.7, 0.0), Vector2(_drift * 2.5, -_drift)]))
+		# The legacy uniforms the rest of the sky still reads, as SolarUI sets them.
+		mat.set_shader_parameter("clouds_cutoff", 1.0 - total)
+		mat.set_shader_parameter("clouds_weight", 0.5 if pname in ["ns_rain", "cb_anvil"] else 0.0)
+		var cirrus := clampf(smoothstep(0.0, 0.55, total) * 0.6, 0.0, 0.6) * (1.0 - smoothstep(0.6, 0.95, total))
+		mat.set_shader_parameter("cirrus_amount", cirrus)
+		print("cloud-look %s: %s" % [pname, CloudDeck.describe(deck)])
+		for c in _views.size():
+			var view := str(_views[c])
+			var d := side
+			var pitch := 60.0
+			cam.fov = 75.0
+			if view == "horizon_sun":
+				d = bearing
+				pitch = 8.0
+			elif view == "horizon_anti":
+				d = -bearing
+				pitch = 8.0
+			elif view == "wide":
+				d = (bearing + side).normalized()
+				pitch = 25.0
+				cam.fov = 100.0
+			elif view == "sun":
+				d = bearing
+				pitch = _sun_alt
+				cam.fov = 70.0
+			var dir := (d * cos(deg_to_rad(pitch)) + Vector3.UP * sin(deg_to_rad(pitch))).normalized()
+			cam.global_position = eye
+			cam.look_at(eye + dir * 100.0, Vector3.UP if absf(dir.y) < 0.99 else Vector3.FORWARD)
+			tag.text = "%s · %s · tier %d · sun %d°" % [pname, view, _tier, int(_sun_alt)]
+			for _i in 4:
+				await process_frame
+			await RenderingServer.frame_post_draw
+			var img := root.get_texture().get_image()
+			img.convert(Image.FORMAT_RGBA8)
+			if img.get_size() != _cell:
+				img.resize(_cell.x, _cell.y, Image.INTERPOLATE_BILINEAR)
+			sheet.blit_rect(img, Rect2i(Vector2i.ZERO, _cell), Vector2i(c * _cell.x, r * _cell.y))
+	var err := sheet.save_png(_out)
+	print("cloud_look_diag: wrote %s (%d x %d) err %d" % [_out, sheet.get_width(), sheet.get_height(), err])
+	quit(0)

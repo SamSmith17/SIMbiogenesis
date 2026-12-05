@@ -255,6 +255,10 @@ func _apply_clear_sky() -> void:
 		if mc != null:
 			_clear_mc_was = bool(mc.get("enabled"))
 			mc.call("set_enabled", false)
+		# The layered cloud deck (cloud detail 1 and up) is cleared at its driver.
+		var deck_drv := main.get_node_or_null("CloudSky")
+		if deck_drv != null and deck_drv.has_method("force_clear"):
+			deck_drv.call("force_clear")
 	main.set("clouds_cutoff", 1.0)
 	main.set("clouds_weight", 0.0)
 	main.set("cirrus_amount", 0.0)
@@ -279,6 +283,9 @@ func _release_clear_sky() -> void:
 		mc.call("set_enabled", _clear_mc_was)
 	for child in get_tree().root.get_children():
 		if "day_time" in child and "sun" in child:
+			var deck_drv := child.get_node_or_null("CloudSky")
+			if deck_drv != null and deck_drv.has_method("clear_forced"):
+				deck_drv.call("clear_forced")
 			var precip := child.get_node_or_null("PrecipitationVfx") as Node3D
 			if precip != null:
 				precip.visible = true

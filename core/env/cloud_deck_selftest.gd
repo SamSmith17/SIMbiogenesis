@@ -9,8 +9,9 @@ extends SceneTree
 ## resolver is a pure function (same input, same deck; another hour another
 ## seed; another site other cells), that nothing it returns is ever NaN or Inf,
 ## that the layer covers overlap to the live sky cover, that convective cells
-## are born, drift and die continuously, and the genus ids the sky shader will
-## mirror.
+## are born, drift and die continuously, the genus ids the sky shader mirrors,
+## the geometry the layered sky is drawn with (slice 3b: sunlit depression, shell
+## distance) and the constants parsed out of core/env/sky_clouds.gdshaderinc.
 ##
 ## The ARCHIVE facts it encodes (measured 2026-12-04, Open-Meteo ERA5): the
 ## archive has cloud_cover_mid / high and weather_code but CAPE, lifted index
@@ -20,7 +21,7 @@ extends SceneTree
 ## Carries EXPECTED_CHECKS: a Godot runtime error aborts the enclosing test
 ## function while the suite still prints PASS.
 
-const EXPECTED_CHECKS := 89
+const EXPECTED_CHECKS := 108
 
 var _fails := 0
 var _checks := 0
@@ -46,6 +47,8 @@ func _initialize() -> void:
 	_test_cells()
 	_test_presets_and_uniforms()
 	_test_driver_helpers()
+	_test_sky_geometry()
+	_test_shader_mirror()
 	_test_fuzz()
 	_test_cost()
 	_check("expected check count", _checks == EXPECTED_CHECKS,
@@ -578,6 +581,127 @@ func _test_driver_helpers() -> void:
 	_check("packing contract: two cells fill slots 0 and 1, the rest stay zero", cells_ok)
 	var ec2 := CloudDeck.etage_covers(CloudDeck.preset("cb_anvil"))
 	_check("etage_covers of a storm: the cloud is in the low etage", ec2.x > 0.4 and ec2.y == 0.0 and ec2.z == 0.0, str(ec2))
+
+
+## The geometry the sky shader draws the layers with (slice 3b).
+func _test_sky_geometry() -> void:
+	_check("HALO_DEG is the 22 degree halo's inner edge", absf(CloudDeck.HALO_DEG - 21.84) < 1e-9)
+	var d10 := CloudDeck.sunlit_depression_deg(10000.0)
+	var d3 := CloudDeck.sunlit_depression_deg(3000.0)
+	_check("a cloud 10 km up is lit until the sun is ~3.2 degrees down", absf(d10 - 3.21) < 0.02, "%.3f" % d10)
+	_check("a cloud 3 km up until ~1.76 degrees", absf(d3 - 1.76) < 0.01, "%.3f" % d3)
+	_check("sunlit depression: 0 on the ground, finite for garbage, rising with height",
+		CloudDeck.sunlit_depression_deg(0.0) == 0.0 and CloudDeck.sunlit_depression_deg(-50.0) == 0.0
+		and CloudDeck.sunlit_depression_deg(NAN) == 0.0 and d10 > d3
+		and CloudDeck.sunlit_depression_deg(1000.0) < d3)
+	# The arctangent the shader uses is the same angle.
+	var r := CloudDeck.EARTH_R_M
+	var at10 := rad_to_deg(atan(sqrt(10000.0 * (2.0 * r + 10000.0)) / r))
+	_check("the shader's arctangent form is the same angle", absf(at10 - d10) < 1e-6, "%.6f vs %.6f" % [at10, d10])
+	_check("shell distance straight up is the height",
+		absf(CloudDeck.shell_distance_m(90.0, 1300.0) - 1300.0) < 0.01
+		and absf(CloudDeck.shell_distance_m(90.0, 9000.0) - 9000.0) < 0.01)
+	var hz := CloudDeck.shell_distance_m(0.0, 10000.0)
+	_check("shell distance at the horizon is sqrt(2 R h + h^2)",
+		absf(hz - sqrt(2.0 * r * 10000.0 + 10000.0 * 10000.0)) < 0.5 and absf(hz - 357099.0) < 200.0, "%.0f" % hz)
+	var mono := true
+	var last := INF
+	for e in [0.0, 1.0, 2.0, 5.0, 10.0, 20.0, 45.0, 70.0, 90.0]:
+		var t := CloudDeck.shell_distance_m(e, 2000.0)
+		if not (t < last) or t < 2000.0 - 0.01:
+			mono = false
+		last = t
+	_check("shell distance falls as the ray climbs and is never under the height", mono)
+	# The hit point really is on the shell: |eye * t - centre| = R + h.
+	var on_shell := true
+	for e in [-2.0, 0.0, 3.0, 30.0, 90.0]:
+		var t := CloudDeck.shell_distance_m(e, 5000.0)
+		var er := deg_to_rad(e)
+		var x := t * cos(er)
+		var y := t * sin(er) + r
+		if absf(sqrt(x * x + y * y) - (r + 5000.0)) > 0.05:
+			on_shell = false
+	_check("the hit point is on the shell (also a little below the horizontal)", on_shell)
+	_check("shell distance: 0 for a shell at or under the ground, finite for garbage",
+		CloudDeck.shell_distance_m(30.0, 0.0) == 0.0 and CloudDeck.shell_distance_m(30.0, -10.0) == 0.0
+		and CloudDeck.shell_distance_m(NAN, NAN) == 0.0 and is_finite(CloudDeck.shell_distance_m(NAN, 1000.0)))
+
+
+const INC_PATH := "res://core/env/sky_clouds.gdshaderinc"
+const SKY_PATH := "res://core/env/sky.gdshader"
+
+
+func _int_after(src: String, key: String) -> int:
+	var at := src.find(key)
+	if at < 0:
+		return -999
+	return src.substr(at + key.length(), 12).get_slice(";", 0).strip_edges().to_int()
+
+
+func _float_after(src: String, key: String) -> float:
+	var at := src.find(key)
+	if at < 0:
+		return NAN
+	return src.substr(at + key.length(), 16).get_slice(";", 0).strip_edges().to_float()
+
+
+## The sky shader's include carries the same ids and constants (parsed from
+## the file: nothing headless can compile it).
+func _test_shader_mirror() -> void:
+	var inc := FileAccess.get_file_as_string(INC_PATH)
+	var sky := FileAccess.get_file_as_string(SKY_PATH)
+	_check("the layered-cloud include and the sky shader are there", not inc.is_empty() and not sky.is_empty())
+	var ids_ok := true
+	var bad := PackedStringArray()
+	for nm: String in CloudDeck.Genus.keys():
+		if _int_after(inc, "const int CL_GENUS_%s =" % nm) != int(CloudDeck.Genus[nm]):
+			ids_ok = false
+			bad.append(nm)
+	_check("the shader's genus ids are CloudDeck.Genus", ids_ok and CloudDeck.Genus.size() == 12, ", ".join(bad))
+	var org_ok := true
+	for nm: String in CloudDeck.Org.keys():
+		if _int_after(inc, "const int CL_ORG_%s =" % nm) != int(CloudDeck.Org[nm]):
+			org_ok = false
+	_check("the shader's organisation ids are CloudDeck.Org", org_ok and CloudDeck.Org.size() == 5)
+	_check("the shader's Earth radius and halo angle are CloudDeck's",
+		absf(_float_after(inc, "const float CL_EARTH_R_KM =") * 1000.0 - CloudDeck.EARTH_R_M) < 0.5
+		and absf(_float_after(inc, "const float CL_HALO_DEG =") - CloudDeck.HALO_DEG) < 1e-6)
+	# cl_etage: each "if( ... ) return N;" line names the genera of etage N; the rest are 0.
+	var at := inc.find("int cl_etage( int genus )")
+	var body := inc.substr(at, inc.find("}", at) - at) if at >= 0 else ""
+	var etage_ok := at >= 0
+	for nm: String in CloudDeck.Genus.keys():
+		var got := 0
+		for line in body.split("\n"):
+			if line.contains("CL_GENUS_%s " % nm) and line.contains("return"):
+				got = line.get_slice("return", 1).get_slice(";", 0).strip_edges().to_int()
+		if got != CloudDeck.etage_of(int(CloudDeck.Genus[nm])):
+			etage_ok = false
+	_check("the shader's cl_etage is CloudDeck.etage_of for every genus", etage_ok)
+	# The sky shader: the include sits after the noise it calls and before sky(),
+	# and the layered path is taken from tier 1 up, never in the cubemap pass.
+	var inc_line := "#include \"%s\"" % INC_PATH
+	var i_inc := sky.find(inc_line)
+	_check("sky.gdshader includes it after the noise functions and before sky()",
+		i_inc > sky.find("float gen_cirrus_noise(") and sky.find("float gen_cirrus_noise(") > 0
+		and i_inc > sky.find("float single_value_cubic(") and i_inc < sky.find("void sky()"))
+	var i_branch := sky.find("if( cloud_detail >= 1 && !AT_CUBEMAP_PASS )")
+	_check("the layered path is tier 1 and up, never the radiance cubemap pass",
+		i_branch > sky.find("void sky()") and sky.find("clouds_layered(", i_branch) > i_branch
+		and sky.find("//////////////////// CIRRUS") > i_branch and sky.find("//////////////////// CLOUDS //") > i_branch
+		and sky.find("//////////////////// RAINBOW") > sky.find("//////////////////// CLOUDS //")
+		and sky.find("//////////////////// HAZARD VEIL") > sky.find("//////////////////// RAINBOW"))
+	# Every uniform the include reads is declared in the sky shader; the cells are not read yet.
+	var missing := PackedStringArray()
+	for u in ["cloud_layers_a", "cloud_layers_b", "cloud_layer_drift_m", "cloud_halo", "cloud_ground_y",
+			"clouds_top_color", "clouds_bottom_color", "storm_cloud_color", "clouds_weight", "cirrus_direction",
+			"cirrus_scale", "cirrus_stretch", "horizon_height", "hazard_haze"]:
+		if not inc.contains(u) or (not sky.contains(" %s " % u) and not sky.contains(" %s[" % u) and not sky.contains(" %s;" % u)):
+			missing.append(u)
+	_check("every uniform the include reads is declared in sky.gdshader", missing.is_empty(), ", ".join(missing))
+	_check("the include declares no uniform and does not read the cells (Phase 4)",
+		not inc.contains("\nuniform ") and not inc.contains("cloud_cells_a[") and not inc.contains("cloud_cell_count ")
+		and not inc.contains("return;"))
 
 
 func _test_fuzz() -> void:

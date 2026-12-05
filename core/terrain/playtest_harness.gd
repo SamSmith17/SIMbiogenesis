@@ -11661,6 +11661,9 @@ func _run_star_capture() -> void:
 		planets.call("apply_settings", planet_prefs)
 	if saved_clouds != null:
 		main.set("clouds_cutoff", saved_clouds)
+	var deck_drv := main.get_node_or_null("CloudSky")
+	if deck_drv != null and deck_drv.has_method("clear_forced"):
+		deck_drv.call("clear_forced")
 	for k in star_look:
 		ss.set(k, star_look[k])
 	ss.call("set_reference_stars_visible", false)
@@ -11693,6 +11696,10 @@ func _star_cap_set_night(main: Node, y: int, m: int, d: int, hour: float) -> voi
 	main.set("day", d)
 	main.set("day_time", hour)
 	main.set("clouds_cutoff", 1.0)
+	# The layered cloud deck (cloud detail 1 and up) is cleared at its driver.
+	var deck_drv := main.get_node_or_null("CloudSky")
+	if deck_drv != null and deck_drv.has_method("force_clear"):
+		deck_drv.call("force_clear")
 
 
 ## Wait for the 20 Hz sky tick to push the new clock/markers, then two draws.

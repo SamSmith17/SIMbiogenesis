@@ -832,12 +832,14 @@ var _cirrus_uv_offset : Vector2 = Vector2.ZERO
 ## F-042 slice 3a: the cloud deck's drift, in METRES, one slot per ETAGE (0 low,
 ## 1 mid, 2 high; scene x = east, y = south, the cells' own frame). Each slot
 ## integrates ITS wind (low = the 80 m wind, high = the 180 m wind, mid = their
-## mean) on the same `cloud_ts` time compression as `_cloud_uv_offset`, so it
-## never jumps with a speed change. A slot wraps at +-4000 km only while its
+## mean) at the cosmetic rate (SimFxRate.target_rate: true wind speed up to 1x,
+## the square root of the clock's speed above it, at most CLOUD_DRIFT_RATE_CAP),
+## so it never jumps with a speed change and stands still while paused. A slot wraps at +-4000 km only while its
 ## étage has no cloud (`cloud_etage_cover`, set by CloudSkyDriver), so the wrap is
 ## never seen. Pushed to the sky as `cloud_layer_drift_m` beside `cloud_uv_offset`
 ## (in _update_clouds). Cosmetic: not part of the deck, the sim never reads it.
 const CLOUD_DRIFT_WRAP_M := 4000000.0
+const CLOUD_DRIFT_RATE_CAP := 40.0
 var _cloud_drift_m : PackedVector2Array = PackedVector2Array([Vector2.ZERO, Vector2.ZERO, Vector2.ZERO])
 var _cloud_wind_low : Vector2 = Vector2( 4.0, 0.0 )
 var _cloud_wind_high : Vector2 = Vector2( 12.0, 0.0 )
@@ -3569,10 +3571,12 @@ static func _cloud_wind_vec( from_deg: float, speed: float, fallback_speed: floa
 ## Per frame: eases each étage's wind toward its target (the same inertia as the
 ## cloud texture's), integrates the three drift slots, wraps a slot only while
 ## nothing is in its étage, and keeps the ground height under the player.
-func _accumulate_cloud_drift( delta: float, cloud_ts: float, blend: float ) -> void :
+func _accumulate_cloud_drift( delta: float, _cloud_ts: float, blend: float ) -> void :
 	_cloud_wind_low = _cloud_wind_low.lerp( _cloud_wind_low_target, blend )
 	_cloud_wind_high = _cloud_wind_high.lerp( _cloud_wind_high_target, blend )
-	var dt := delta * cloud_ts
+	# Real metres at 1x; above it the cosmetic rule (sqrt of the speed, capped), so a
+	# time-lapsed deck reads as moving and never streaks past.
+	var dt := delta * SimFxRate.target_rate( time_scale, CLOUD_DRIFT_RATE_CAP )
 	_cloud_drift_m[0] += _cloud_wind_low * dt
 	_cloud_drift_m[1] += ( _cloud_wind_low + _cloud_wind_high ) * 0.5 * dt
 	_cloud_drift_m[2] += _cloud_wind_high * dt

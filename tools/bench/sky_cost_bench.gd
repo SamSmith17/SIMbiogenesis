@@ -23,6 +23,10 @@ extends RefCounted
 ## F-042 Phase 2: also the shipped sky (`half` cover) at each cloud detail
 ## tier 0-3 on up60 and horizon_sun, rows keyed `up60 tier N|half`; the
 ## player's tier and follow flag are restored at the end.
+## F-042 slice 3b: those tier rows run with a THREE-LAYER deck forced through
+## the CloudSky driver (Sc at half cover + Ac + Ci, from the presets' layers),
+## so tier 0 is the old flat sky at that total cover and tier 1 and up the
+## layered sky with every slot in use; the forced deck is cleared afterwards.
 
 const SETTLE_S := 1.2
 const SAMPLE_S := 2.5
@@ -119,7 +123,15 @@ func run(main: Node, _harness: Node) -> Dictionary:
 		_apply(main, solar, mat, shaders, "half")
 
 	# F-042 Phase 2: the shipped sky at each cloud detail tier (camera left on
-	# horizon_anti above; re-aimed here).
+	# horizon_anti above; re-aimed here). Slice 3b: with three cloud layers
+	# forced, so the layered tiers pay for a full deck; SolarUI's cover is held
+	# at the deck's total, so tier 0 draws the old sky at the same cover.
+	var drv: Node = main.get_node_or_null("CloudSky")
+	var deck := _three_layer_deck()
+	if drv != null and drv.has_method("force_deck"):
+		drv.call("force_deck", deck)
+	print("skybench: tier rows use a forced deck: %s (total cover %.2f)" % [
+		CloudDeck.describe(deck), float(deck["total_cover"])])
 	for tier in 4:
 		main.call("set_cloud_detail", tier)
 		for view in ["up60", "horizon_sun"]:
@@ -129,9 +141,12 @@ func run(main: Node, _harness: Node) -> Dictionary:
 			cam.global_position = eye
 			cam.look_at(eye + d * 100.0, Vector3.UP)
 			_apply(main, solar, mat, shaders, "half")
+			solar.call("set_cloud_cover_from_slider", float(deck["total_cover"]))
 			await _wait(tree, SETTLE_S)
 			var s := await _sample(tree, rid)
 			_note(rows, "%s tier %d|half" % [view, tier], s)
+	if drv != null and drv.has_method("clear_forced"):
+		drv.call("clear_forced")
 
 	# The clock running: the sky radiance follows the sun, so the quarter pass
 	# (if on) is paid in the cubemap update too.
@@ -180,7 +195,7 @@ func run(main: Node, _harness: Node) -> Dictionary:
 			var tkey := "%s tier %d|half" % [view, tier]
 			if rows.has(tkey):
 				var tg := _mean(rows[tkey], "gpu")
-				print("skybench %-13s half       GPU %6.2f ms (cloud detail tier %d)" % [view, tg, tier])
+				print("skybench %-13s 3 layers   GPU %6.2f ms (cloud detail tier %d)" % [view, tg, tier])
 				out[tkey] = snappedf(tg, 0.01)
 	return out
 
@@ -189,6 +204,20 @@ func _apply(main: Node, solar: Node, mat: ShaderMaterial, shaders: Dictionary, v
 	mat.shader = shaders[variant] if shaders.has(variant) else shaders["ship"]
 	main.set("clear_sky_override", variant == "clouds_off")
 	solar.call("set_cloud_cover_from_slider", 1.0 if variant == "overcast" else 0.5)
+
+
+## Sc (half cover, so the decks above show) + Ac + Ci from the presets' own
+## layers, sorted by base as the driver's decks are: every layer slot in use.
+func _three_layer_deck() -> Dictionary:
+	var layers: Array = []
+	var covers := {"sc_overcast": 0.5, "ac": 0.4, "ci": 0.4}
+	var clear := 1.0
+	for nm: String in ["sc_overcast", "ac", "ci"]:
+		var l: Dictionary = ((CloudDeck.preset(nm)["layers"] as Array)[0] as Dictionary).duplicate()
+		l["cover"] = float(covers[nm])
+		clear *= 1.0 - float(covers[nm])
+		layers.append(l)
+	return {"layers": layers, "cells": [], "source": "forced", "inferred": false, "total_cover": 1.0 - clear}
 
 
 func _const_shader() -> Shader:

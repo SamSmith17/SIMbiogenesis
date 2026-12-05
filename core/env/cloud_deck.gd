@@ -63,6 +63,11 @@ const GENUS_NAMES := {
 const PRESET_NAMES := ["clear", "fair_cu", "sc_overcast", "ns_rain", "tcu", "cb_anvil",
 	"ac", "as", "cs_halo", "ci"]
 
+## The 22 degree halo's inner edge: the minimum deviation of a 60 degree ice
+## prism at n = 1.31 (Greenler 1980, "Rainbows, Halos, and Glories"; Tape 1994).
+## Mirrored by CL_HALO_DEG in core/env/sky_clouds.gdshaderinc.
+const HALO_DEG := 21.84
+
 const _M32 := 0xFFFFFFFF
 
 
@@ -806,6 +811,33 @@ static func etage_of(genus: int) -> int:
 		Genus.CS, Genus.CI, Genus.CC:
 			return 2
 	return 0
+
+
+## How many degrees the sun may stand BELOW the horizon while a cloud `h_m`
+## above the ground is still in direct sunlight: arccos(R / (R + h)), the dip
+## of the horizon seen from the cloud. 3.2 degrees at 10 km, 1.76 at 3 km, so
+## cirrus glows after the low deck has gone grey. Mirrored by
+## cl_sunlit_depression_deg in core/env/sky_clouds.gdshaderinc (written there
+## as the equal arctangent, which keeps its digits in float32).
+static func sunlit_depression_deg(h_m: float) -> float:
+	var h := maxf(_fin(h_m, 0.0), 0.0)
+	return rad_to_deg(acos(EARTH_R_M / (EARTH_R_M + h)))
+
+
+## The distance, in metres, from a viewer on the ground to the shell `h_m` up
+## (a sphere of radius R + h round the Earth's centre) along a ray `elev_deg`
+## above the horizontal: h straight up, sqrt(2 R h + h^2) at the horizon.
+## Mirrored by cl_shell_t in core/env/sky_clouds.gdshaderinc (in km, and from
+## a camera at any height under the shell). 0 for a shell at or under the ground.
+static func shell_distance_m(elev_deg: float, h_m: float) -> float:
+	var h := _fin(h_m, 0.0)
+	if h <= 0.0:
+		return 0.0
+	var b := EARTH_R_M * sin(deg_to_rad(clampf(_fin(elev_deg, 90.0), -90.0, 90.0)))
+	var c := h * (2.0 * EARTH_R_M + h)
+	var root := sqrt(b * b + c)
+	# The same root either way; this form never subtracts two large numbers.
+	return c / (b + root) if b >= 0.0 else root - b
 
 
 ## The largest layer cover in each étage, as (low, mid, high). Cells count as

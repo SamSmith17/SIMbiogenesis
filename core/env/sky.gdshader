@@ -59,7 +59,7 @@ group_uniforms moon; // Second DirectionalLight3D will be the moon
 	uniform float eclipse_totality : hint_range( 0.0, 1.0 ) = 0.0;
 
 group_uniforms clouds;
-	uniform int cloud_detail : hint_range( 0, 3 ) = 0; // F-042: 0 flat (today), 1 layered at height, 2 + towers, 3 + more march steps. Unused until Phase 3.
+	uniform int cloud_detail : hint_range( 0, 3 ) = 0; // F-042: 0 flat (the old two blocks), 1 layered at height (sky_clouds.gdshaderinc), 2 + towers, 3 + more march steps (2 and 3 draw as 1 until Phase 4).
 	// Replaced by noise functions, unncomment if you want to use graphical textures
 //	uniform sampler2D clouds_top_texture : filter_linear_mipmap, hint_default_black;
 //	uniform sampler2D clouds_middle_texture : filter_linear_mipmap, hint_default_black;
@@ -69,8 +69,9 @@ group_uniforms clouds;
 	uniform vec3 clouds_middle_color : source_color = vec3( 0.92, 0.92, 0.98 );
 	uniform vec3 clouds_bottom_color : source_color = vec3( 0.83, 0.83, 0.94 );
 	uniform vec2 cloud_uv_offset = vec2( 0.0, 0.0 );
-	// F-042 slice 3a: the cloud deck (core/env/cloud_deck.gd, packed by CloudDeck.to_uniforms and
-	// pushed by CloudSkyDriver). DECLARED ONLY: nothing reads them until slice 3b, so the sky is unchanged.
+	// F-042: the cloud deck (core/env/cloud_deck.gd, packed by CloudDeck.to_uniforms and pushed by
+	// CloudSkyDriver). Read by clouds_layered() in sky_clouds.gdshaderinc from cloud detail 1 up; the
+	// cloud_cells_* slots are not read yet (towers are Phase 4).
 	uniform vec4 cloud_layers_a[3];     // per layer: ( genus id, base y, top y, cover ); y = world metres (the ground's y is already added)
 	uniform vec4 cloud_layers_b[3];     // per layer: ( organisation id, seed 0..1, 0, 0 )
 	uniform vec4 cloud_cells_a[8];      // per convective cell: ( x, z, base y, top y ), metres east / south of the site
@@ -476,6 +477,10 @@ float daylight_fraction( float sin_alt, float tw_len )
 	float d = degrees( asin( clamp( -sin_alt, 0.0, 1.0 ) ) );
 	return 0.55 * exp( -0.25 / tl * d ) * ( 1.0 - smoothstep( 15.0 * tl, 21.0 * tl, d ) );
 }
+
+// The cloud deck as layers at their real height (F-042 slice 3b). Included here because it
+// calls the noise functions above and reads the uniforms declared at the top of this file.
+#include "res://core/env/sky_clouds.gdshaderinc"
 
 void sky()
 {
@@ -1041,110 +1046,123 @@ void sky()
 		COLOR += aurora_sky( EYEDIR, TIME ) * _night_amount * _night_amount;
 	}
 
-	//////////////////// CIRRUS //////////////////////////////////////////////////////////////////
-	// High, wispy, streaked clouds rendered independently of the cumulus layer (so they can
-	// appear in otherwise-clear skies).  A single stretched-and-rotated fractal makes the thin
-	// filament look; they catch sunset color dramatically since they sit high in the atmosphere.
-	if( EYEDIR.y > 0.02 && cirrus_amount > 0.01 && LIGHT0_DIRECTION.y > -0.25 )
+	//////////////////// CLOUD DECK ///////////////////////////////////////////////////////////////
+	// F-042: from cloud detail 1 up, the deck is drawn as layers at their real height, a look
+	// per cloud type and the 22 degree halo (core/env/sky_clouds.gdshaderinc). Tier 0 and the
+	// radiance cubemap pass run the old CIRRUS and CLOUDS blocks below, unchanged, so the light
+	// on the ground is the same at every tier.
+	if( cloud_detail >= 1 && !AT_CUBEMAP_PASS )
 	{
-		vec2 _cir_base = EYEDIR.xz / sqrt( EYEDIR.y );
-		// Sample the streak noise directly (smoothly driven by accumulated offset)
-		float _cir_noise = sample_cirrus_noise( _cir_base );
-		// Coverage widens the accepted band; higher coverage = more of the sky filled.
-		float _cir_lo = mix( 0.62, 0.40, cirrus_coverage );
-		float _cir = smoothstep( _cir_lo, _cir_lo + 0.28, _cir_noise ) * cirrus_amount;
-		// Fade out toward the horizon and at night.
-		_cir *= clamp( ( EYEDIR.y - 0.02 ) / 0.14, 0.0, 1.0 );
-		_cir *= 1.0 - _night_amount * 0.92;
-		// The EYEDIR.xz/sqrt(EYEDIR.y) projection collapses to a point at the zenith,
-		// producing a colored "pinch" swirl straight overhead — fade the top cap to hide it.
-		_cir *= 1.0 - smoothstep( 0.88, 0.995, EYEDIR.y );
-
-		vec3 _cir_col = cirrus_color;
-		if( _sunset_amount > 0.0 )
-		{
-			vec3 _cir_warm = mix( vec3( 1.0, 0.52, 0.32 ), vec3( 1.0, 0.82, 0.5 ), clamp( EYEDIR.y * 2.0, 0.0, 1.0 ) );
-			vec3 _cir_cool = vec3( 0.72, 0.6, 0.86 );
-			vec3 _cir_sunset = mix( _cir_cool, _cir_warm, _toward_sun );
-			_cir_col = mix( cirrus_color, _cir_sunset, clamp( _sunset_amount * 1.3, 0.0, 1.0 ) );
-		}
-		_cir_col = mix( _cir_col, _sky_color, _night_amount );
-		COLOR = mix( COLOR, _cir_col, clamp( _cir, 0.0, 1.0 ) );
+		COLOR = clouds_layered( COLOR, EYEDIR, POSITION, LIGHT0_DIRECTION, _sky_color, _sun_warm,
+			_sun_redden, _sunset_amount, _night_amount, _toward_sun, _sun_distance );
 	}
-
-	//////////////////// CLOUDS ////////////////////////////////////////////////////////////////
-	if( EYEDIR.y > 0.0 && clouds_cutoff < 0.99 )
+	else
 	{
-		// Calculate sky UV for clouds
-		vec2 _sky_uv = EYEDIR.xz / sqrt( EYEDIR.y );
-		
-		// Accumulated CPU-driven offset to prevent boiling/jumping.
-		// Slight variation in drift vector per layer to simulate volumetric shearing.
-		vec2 _clouds_movement_top = cloud_uv_offset * 1.1;
-		float _noise_top = gen_fractal_ping_pong( ( _sky_uv + _clouds_movement_top ) * clouds_scale, 0, 0.5 );
-		
-		vec2 _clouds_movement_mid = vec2(cloud_uv_offset.x * 0.97, cloud_uv_offset.y * 1.07);
-		float _noise_middle = gen_fractal_ping_pong( ( _sky_uv + _clouds_movement_mid ) * clouds_scale, 1, 0.75 );
-		
-		// Domain warp the bottom layer using the top layers to dynamically evolve the cloud shapes
-		vec2 _clouds_movement_bot = vec2(cloud_uv_offset.x * 1.01, cloud_uv_offset.y * 0.89);
-		vec2 _warp = vec2(_noise_top - 0.5, _noise_middle - 0.5) * 0.08;
-		
-		float _noise_bottom = gen_fractal_ping_pong( ( _sky_uv + _clouds_movement_bot + _warp ) * clouds_scale, 2, 1.0 );
-		// Smoothstep with the addition of a noise value from a lower level gives a nice, deep result
-		_noise_bottom = smoothstep( clouds_cutoff, clouds_cutoff + clouds_fuzziness, _noise_bottom );
-		_noise_middle = smoothstep( clouds_cutoff, clouds_cutoff + clouds_fuzziness, _noise_middle + _noise_bottom * 0.2 ) * 1.1;
-		_noise_top = smoothstep( clouds_cutoff, clouds_cutoff + clouds_fuzziness, _noise_top + _noise_middle * 0.4 ) * 1.2;
-		float _clouds_amount = clamp( _noise_top + _noise_middle + _noise_bottom, 0.0, 1.0 );
-		// Fading clouds near the horizon
-		_clouds_amount *= clamp( abs( EYEDIR.y ) / clouds_blur, 0.0, 1.0 );
-		// Hide the zenith projection singularity (same pinch as the cirrus layer).
-		_clouds_amount *= 1.0 - smoothstep( 0.88, 0.995, EYEDIR.y );
-
-		vec3 _clouds_color = mix( vec3( 0.0 ), clouds_top_color, _noise_top );
-		_clouds_color = mix( _clouds_color, clouds_middle_color, _noise_middle );
-		_clouds_color = mix( _clouds_color, clouds_bottom_color, _noise_bottom );
-		// The edge color gives a nice smooth edge, you can try turning this off if you need sharper edges
-		_clouds_color = mix( clouds_edge_color, _clouds_color, _noise_top );
-		// The sun passing through the clouds effect
-		_clouds_color = mix( _clouds_color, clamp( sun_color, 0.0, 1.0 ), pow( 1.0 - clamp( _sun_distance, 0.0, 1.0 ), 5 ));
-		// Silver / gold lining: bright warm rim where a cloud edge is backlit by the sun.
-		// Edges have low _noise_top (thin cloud) but high overall amount, and it strengthens
-		// toward the sun and near sunset — the classic dramatic backlit-cloud look.
-		float _rim = pow( max( 0.0, 1.0 - _sun_distance ), 3.0 ) * ( 1.0 - _noise_top ) * _clouds_amount;
-		_clouds_color += _sun_warm * _rim * ( 0.6 + _sun_redden * 1.4 );
-		// Directional sunset / sunrise cloud lighting.
-		// Real-world golden-hour clouds are lit asymmetrically:
-		//   • Sun-facing sides: warm golden-yellow tops, deep orange bases
-		//   • Anti-solar sides: indigo-purple bases, blue-lavender tops
-		//   • Mid-elevation, anti-solar: pink Belt-of-Venus band
-		// All effects scale with _sunset_amount so they're zero at noon/midnight.
-		// _toward_sun is the shared horizontal bearing computed once at the top.
-		if( _sunset_amount > 0.0 )
+		//////////////////// CIRRUS //////////////////////////////////////////////////////////////////
+		// High, wispy, streaked clouds rendered independently of the cumulus layer (so they can
+		// appear in otherwise-clear skies).  A single stretched-and-rotated fractal makes the thin
+		// filament look; they catch sunset color dramatically since they sit high in the atmosphere.
+		if( EYEDIR.y > 0.02 && cirrus_amount > 0.01 && LIGHT0_DIRECTION.y > -0.25 )
 		{
-			// Height proxy: 0 = near horizon (cloud underside view), 1 = overhead (lit tops).
-			float _ch = clamp( EYEDIR.y * 4.0, 0.0, 1.0 );
+			vec2 _cir_base = EYEDIR.xz / sqrt( EYEDIR.y );
+			// Sample the streak noise directly (smoothly driven by accumulated offset)
+			float _cir_noise = sample_cirrus_noise( _cir_base );
+			// Coverage widens the accepted band; higher coverage = more of the sky filled.
+			float _cir_lo = mix( 0.62, 0.40, cirrus_coverage );
+			float _cir = smoothstep( _cir_lo, _cir_lo + 0.28, _cir_noise ) * cirrus_amount;
+			// Fade out toward the horizon and at night.
+			_cir *= clamp( ( EYEDIR.y - 0.02 ) / 0.14, 0.0, 1.0 );
+			_cir *= 1.0 - _night_amount * 0.92;
+			// The EYEDIR.xz/sqrt(EYEDIR.y) projection collapses to a point at the zenith,
+			// producing a colored "pinch" swirl straight overhead — fade the top cap to hide it.
+			_cir *= 1.0 - smoothstep( 0.88, 0.995, EYEDIR.y );
 
-			// Warm palette (sun-facing): deep orange base → golden yellow lit top
-			vec3 _warm = mix( vec3( 0.95, 0.48, 0.14 ), vec3( 1.0, 0.84, 0.30 ), _ch );
-			// Cool palette (anti-solar): indigo shadow base → blue-lavender lit top
-			vec3 _cool = mix( vec3( 0.34, 0.26, 0.56 ), vec3( 0.64, 0.67, 0.88 ), _ch );
-			// Belt-of-Venus pink band: peaks at mid-elevation on the anti-solar side
-			float _bov = _ch * ( 1.0 - _ch ) * 4.0 * ( 1.0 - _toward_sun );
-
-			vec3 _sunset_clouds = mix( _cool, _warm, _toward_sun );
-			_sunset_clouds = mix( _sunset_clouds, vec3( 0.90, 0.58, 0.72 ), clamp( _bov * 0.55, 0.0, 1.0 ) );
-
-			_clouds_color = mix( _clouds_color, _sunset_clouds, clamp( _sunset_amount * 1.15, 0.0, 1.0 ) );
+			vec3 _cir_col = cirrus_color;
+			if( _sunset_amount > 0.0 )
+			{
+				vec3 _cir_warm = mix( vec3( 1.0, 0.52, 0.32 ), vec3( 1.0, 0.82, 0.5 ), clamp( EYEDIR.y * 2.0, 0.0, 1.0 ) );
+				vec3 _cir_cool = vec3( 0.72, 0.6, 0.86 );
+				vec3 _cir_sunset = mix( _cir_cool, _cir_warm, _toward_sun );
+				_cir_col = mix( cirrus_color, _cir_sunset, clamp( _sunset_amount * 1.3, 0.0, 1.0 ) );
+			}
+			_cir_col = mix( _cir_col, _sky_color, _night_amount );
+			COLOR = mix( COLOR, _cir_col, clamp( _cir, 0.0, 1.0 ) );
 		}
 
-		// Color depending on the "progress" of the night.
-		_clouds_color = mix( _clouds_color, _sky_color, clamp( _night_amount, 0.0, 0.98 ));
-		// Storm / nimbus styling: instead of flatly crushing to black, tint toward a heavy
-		// blue-grey and darken the undersides for a moody, three-dimensional storm cloud.
-		_clouds_color = mix( _clouds_color, storm_cloud_color, clouds_weight * 0.82 );
-		_clouds_color *= 1.0 - clouds_weight * 0.35 * ( 1.0 - _noise_top );
-		COLOR = mix( COLOR, _clouds_color, _clouds_amount );
+		//////////////////// CLOUDS ////////////////////////////////////////////////////////////////
+		if( EYEDIR.y > 0.0 && clouds_cutoff < 0.99 )
+		{
+			// Calculate sky UV for clouds
+			vec2 _sky_uv = EYEDIR.xz / sqrt( EYEDIR.y );
+			
+			// Accumulated CPU-driven offset to prevent boiling/jumping.
+			// Slight variation in drift vector per layer to simulate volumetric shearing.
+			vec2 _clouds_movement_top = cloud_uv_offset * 1.1;
+			float _noise_top = gen_fractal_ping_pong( ( _sky_uv + _clouds_movement_top ) * clouds_scale, 0, 0.5 );
+			
+			vec2 _clouds_movement_mid = vec2(cloud_uv_offset.x * 0.97, cloud_uv_offset.y * 1.07);
+			float _noise_middle = gen_fractal_ping_pong( ( _sky_uv + _clouds_movement_mid ) * clouds_scale, 1, 0.75 );
+			
+			// Domain warp the bottom layer using the top layers to dynamically evolve the cloud shapes
+			vec2 _clouds_movement_bot = vec2(cloud_uv_offset.x * 1.01, cloud_uv_offset.y * 0.89);
+			vec2 _warp = vec2(_noise_top - 0.5, _noise_middle - 0.5) * 0.08;
+			
+			float _noise_bottom = gen_fractal_ping_pong( ( _sky_uv + _clouds_movement_bot + _warp ) * clouds_scale, 2, 1.0 );
+			// Smoothstep with the addition of a noise value from a lower level gives a nice, deep result
+			_noise_bottom = smoothstep( clouds_cutoff, clouds_cutoff + clouds_fuzziness, _noise_bottom );
+			_noise_middle = smoothstep( clouds_cutoff, clouds_cutoff + clouds_fuzziness, _noise_middle + _noise_bottom * 0.2 ) * 1.1;
+			_noise_top = smoothstep( clouds_cutoff, clouds_cutoff + clouds_fuzziness, _noise_top + _noise_middle * 0.4 ) * 1.2;
+			float _clouds_amount = clamp( _noise_top + _noise_middle + _noise_bottom, 0.0, 1.0 );
+			// Fading clouds near the horizon
+			_clouds_amount *= clamp( abs( EYEDIR.y ) / clouds_blur, 0.0, 1.0 );
+			// Hide the zenith projection singularity (same pinch as the cirrus layer).
+			_clouds_amount *= 1.0 - smoothstep( 0.88, 0.995, EYEDIR.y );
+
+			vec3 _clouds_color = mix( vec3( 0.0 ), clouds_top_color, _noise_top );
+			_clouds_color = mix( _clouds_color, clouds_middle_color, _noise_middle );
+			_clouds_color = mix( _clouds_color, clouds_bottom_color, _noise_bottom );
+			// The edge color gives a nice smooth edge, you can try turning this off if you need sharper edges
+			_clouds_color = mix( clouds_edge_color, _clouds_color, _noise_top );
+			// The sun passing through the clouds effect
+			_clouds_color = mix( _clouds_color, clamp( sun_color, 0.0, 1.0 ), pow( 1.0 - clamp( _sun_distance, 0.0, 1.0 ), 5 ));
+			// Silver / gold lining: bright warm rim where a cloud edge is backlit by the sun.
+			// Edges have low _noise_top (thin cloud) but high overall amount, and it strengthens
+			// toward the sun and near sunset — the classic dramatic backlit-cloud look.
+			float _rim = pow( max( 0.0, 1.0 - _sun_distance ), 3.0 ) * ( 1.0 - _noise_top ) * _clouds_amount;
+			_clouds_color += _sun_warm * _rim * ( 0.6 + _sun_redden * 1.4 );
+			// Directional sunset / sunrise cloud lighting.
+			// Real-world golden-hour clouds are lit asymmetrically:
+			//   • Sun-facing sides: warm golden-yellow tops, deep orange bases
+			//   • Anti-solar sides: indigo-purple bases, blue-lavender tops
+			//   • Mid-elevation, anti-solar: pink Belt-of-Venus band
+			// All effects scale with _sunset_amount so they're zero at noon/midnight.
+			// _toward_sun is the shared horizontal bearing computed once at the top.
+			if( _sunset_amount > 0.0 )
+			{
+				// Height proxy: 0 = near horizon (cloud underside view), 1 = overhead (lit tops).
+				float _ch = clamp( EYEDIR.y * 4.0, 0.0, 1.0 );
+
+				// Warm palette (sun-facing): deep orange base → golden yellow lit top
+				vec3 _warm = mix( vec3( 0.95, 0.48, 0.14 ), vec3( 1.0, 0.84, 0.30 ), _ch );
+				// Cool palette (anti-solar): indigo shadow base → blue-lavender lit top
+				vec3 _cool = mix( vec3( 0.34, 0.26, 0.56 ), vec3( 0.64, 0.67, 0.88 ), _ch );
+				// Belt-of-Venus pink band: peaks at mid-elevation on the anti-solar side
+				float _bov = _ch * ( 1.0 - _ch ) * 4.0 * ( 1.0 - _toward_sun );
+
+				vec3 _sunset_clouds = mix( _cool, _warm, _toward_sun );
+				_sunset_clouds = mix( _sunset_clouds, vec3( 0.90, 0.58, 0.72 ), clamp( _bov * 0.55, 0.0, 1.0 ) );
+
+				_clouds_color = mix( _clouds_color, _sunset_clouds, clamp( _sunset_amount * 1.15, 0.0, 1.0 ) );
+			}
+
+			// Color depending on the "progress" of the night.
+			_clouds_color = mix( _clouds_color, _sky_color, clamp( _night_amount, 0.0, 0.98 ));
+			// Storm / nimbus styling: instead of flatly crushing to black, tint toward a heavy
+			// blue-grey and darken the undersides for a moody, three-dimensional storm cloud.
+			_clouds_color = mix( _clouds_color, storm_cloud_color, clouds_weight * 0.82 );
+			_clouds_color *= 1.0 - clouds_weight * 0.35 * ( 1.0 - _noise_top );
+			COLOR = mix( COLOR, _clouds_color, _clouds_amount );
+		}
 	}
 
 	//////////////////// RAINBOW /////////////////////////////////////////////////////////////////

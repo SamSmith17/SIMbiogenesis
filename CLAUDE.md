@@ -707,6 +707,12 @@ tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/cloud_detail_set
 # The cloud deck's driver (F-042 slice 3a; uniforms on the sky material, not pixels): the forced
 # storm, clear sky, a +6 h jump, a held clock sending nothing, the drift, the Settings readout:
 tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/cloud_sky_driver_check.gd -Label cloud_driver -Timeout 900
+# The look of the cloud deck (F-042 slice 3b; an open site: trees hide Mount Vernon's horizon): every
+# preset from four views at cloud detail 0 and 1, four of them at dawn / dusk / night, PNGs under
+# screenshots\cloud_types\<tag>\. Asserts the uniforms, that detail 1 draws another sky and "clear" none,
+# Ns darker overhead than Sc and than Cu's clouds, the 22 degree halo under Cs and not under Cu, warm cirrus at dusk,
+# and with --cloud-baseline-shader=<the sky shader before 3b> that detail 0 is the old sky (within frame noise):
+tools\harness.ps1 -World walton -RunScript res://tools/checks/cloud_types_look_check.gd -Label cloud_types -Timeout 1500
 # Festival look studio (WINDOWED, not a selftest): a lit FIREPIT, crowd
 # figures in the DJ (1 m up on a box) / cheer / rave / talk / sit poses with
 # glow sticks, and three stick figures with glow bands — at night and by day,
@@ -997,8 +1003,13 @@ Godot.exe.exe --headless --path . --script core/env/daylight_model_selftest.gd
 # to_uniforms(blank()) are all zeros), determinism (another hour, another seed;
 # another site, other cells), cover (layers overlap to the supplied sky cover
 # within 0.03), blend, cells (scrub-exact, a step is the wind's own travel, born
-# and dying at maturity 0), the genus ids the shader will mirror, and a 200-run
-# NaN / Inf / garbage fuzz (every output finite). EXPECTED_CHECKS; --import first.
+# and dying at maturity 0), the genus ids the shader mirrors, and a 200-run
+# NaN / Inf / garbage fuzz (every output finite); the layered sky's geometry
+# (lit until the sun is 3.2 degrees down at 10 km and 1.76 at 3 km, shell
+# distance = the height straight up and sqrt(2Rh + h^2) at the horizon) and the
+# constants PARSED out of core/env/sky_clouds.gdshaderinc (genus / organisation
+# ids, cl_etage, the Earth radius, the halo angle, where sky.gdshader includes it
+# and branches on the tier). EXPECTED_CHECKS; --import first.
 # The weather sidecar's pure helpers are in source_physics_selftest
 # (_test_weather_sky_sidecar). The probe (needs the windowed harness):
 #   tools\harness.ps1 -World mtvernon -RunScript res://tools/diag/cloud_deck_probe.gd
@@ -12805,11 +12816,12 @@ of what made the first watercolor look like fog.
 - ⚠ The Read tool caches images by path: copy a re-shot PNG to a new name
   before looking at it again.
 
-## Clouds by type (core/env/cloud_deck.gd, F-042 Phase 1)
+## Clouds by type (core/env/cloud_deck.gd, F-042 Phases 1-3)
 
-Plan: `plans/CLOUD_TYPES_PLAN.md`. Phase 1 only: a pure resolver and its weather
-supply. Nothing is drawn yet (the sky shader, the tier setting, the driver node
-and the METAR layer are Phases 2-5), and the clouds change ONLY the sky: PV,
+Plan: `plans/CLOUD_TYPES_PLAN.md`. Built: the pure resolver and its weather
+supply (Phase 1), the "Cloud detail" setting (2), the driver (3a) and the layered
+sky from cloud detail 1 up (3b). Not built: convective towers (4), METAR layers
+(5), cloud shadows from the deck (6). The clouds change ONLY the sky: PV,
 `weather_light_factor`, the bake and simkit never read a genus or a deck.
 - **`CloudDeck`** (static, autoload-free, `Genus` ids 0-11 and `Org` ids pinned
   for the shader): `resolve(sample, abs_hour, site_seed)` -> up to 3 layers
@@ -12859,13 +12871,14 @@ and the METAR layer are Phases 2-5), and the clouds change ONLY the sky: PV,
 - **Cloud detail setting (F-042 Phase 2; Settings -> Lighting -> Cloud detail).** Flat /
   Layered / Towers / Towers+ (tiers 0-3), following the graphics preset the way MSAA does
   (`RenderProfile.graphics_profile()["clouds"]`, Low 0 .. Ultra 3). `Main.cloud_detail` /
-  `cloud_detail_follows_preset`, pushed to the sky shader's `cloud_detail` uniform, which is
-  declared but unused until Phase 3. An absent key on load means follow. Check:
+  `cloud_detail_follows_preset`, pushed to the sky shader's `cloud_detail` uniform (0 = the
+  old flat sky, 1 and up = the layered sky below). An absent key on load means follow. Check:
   `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/cloud_detail_setting_check.gd`.
 - **The driver (F-042 slice 3a; `core/env/cloud_sky_driver.gd`, Main child "CloudSky", made
-  beside AuroraSky).** Plumbing only: the sky shader DECLARES `cloud_layers_a/b[3]`,
-  `cloud_cells_a/b/c[8]`, `cloud_cell_count`, `cloud_halo`, `cloud_layer_drift_m[3]`,
-  `cloud_ground_y` and reads none of them, so the sky looks as it did until slice 3b.
+  beside AuroraSky).** It feeds the sky shader's `cloud_layers_a/b[3]`,
+  `cloud_cells_a/b/c[8]`, `cloud_cell_count`, `cloud_halo`, `cloud_layer_drift_m[3]` and
+  `cloud_ground_y` (the layers, the halo, the drift and the ground height are drawn from
+  cloud detail 1 up, see the layered sky below; the cells wait for Phase 4).
   Every 0.25 s (or at once on a clock jump over 0.25 h) it blends the memoised decks of the
   two whole hours (cap 200, cleared when forecast / sidecar / archive data lands, the site
   moves or Microclimate changes), rescales to `SolarUI.get_sky_cover()` (the number the sky
@@ -12874,7 +12887,8 @@ and the METAR layer are Phases 2-5), and the clouds change ONLY the sky: PV,
   memo miss takes a FramePacer turn (`push_now` never waits). `clear_sky_override` pushes the
   blank deck; the player's slider, HA, generated or synthetic weather take the resolver's
   `total_only` path from the total (`SolarUI.get_sky_cloud_source`). Checks use
-  `force_deck(CloudDeck.preset(...))`, `clear_forced()`, `state()` ({deck, source, forced,
+  `force_deck(CloudDeck.preset(...))`, `force_clear()` (no cloud, weather light untouched),
+  `clear_forced()`, `state()` ({deck, source, forced,
   abs_hour, pushes, ...}), `push_now()`, `describe()` (also the Settings -> Environment ->
   Clouds readout `cloud_deck_readout`); the video export / preview call `push_now()` from
   `ClimelapseSkyDirector._after_place`. Drift is per ETAGE (slot 0 low = the 80 m wind, 1 mid
@@ -12885,6 +12899,92 @@ and the METAR layer are Phases 2-5), and the clouds change ONLY the sky: PV,
   5 s). `freezing_level_m` is above sea level, so the sampler takes `ground_asl_m` off it.
   The sim never reads the deck. Check:
   `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/cloud_sky_driver_check.gd -Label cloud_driver -Timeout 900`.
+- **The layered sky (F-042 slice 3b; `core/env/sky_clouds.gdshaderinc`, included by
+  `sky.gdshader` after its noise functions and before `sky()`).** From cloud detail 1 up the
+  sky draws the deck with `clouds_layered()`. **Tier 0 and the radiance cubemap pass
+  (`AT_CUBEMAP_PASS`) run the old CIRRUS + CLOUDS blocks byte for byte** (they are the `else`
+  of one branch), so the light on the ground is the same at every tier. Tiers 2 and 3 draw as
+  1 until Phase 4; `cloud_cells_*` is not read, and a TCu / Cb LAYER is heavy cumulus with a
+  dark base. The stars' cloud blocking, the storm darkening of the sky colour, the rainbow
+  and the hazard veil are untouched (they still read `clouds_cutoff` / `clouds_weight`).
+  - **Geometry.** Each layer is a shell of radius R + h round the Earth's centre
+    (`cl_shell_t`, written so nothing large is subtracted; a camera in or above a layer
+    skips it). The hit point in KILOMETRES, plus the camera's position, minus the étage's
+    drift (`cloud_layer_drift_m[cl_etage(genus)]` × `CL_DRIFT_KM`) is what the noise reads:
+    no zenith pinch, clouds shrink toward the horizon, each deck parallaxes and drifts on its
+    own wind. Any étage mix. Slots are composited from 0 up (LOWEST first, front to back:
+    `acc += body * alpha * seen; seen *= 1 - alpha`, the same picture as top-down), so a
+    pixel a low deck has closed (`seen < 0.025`) skips the layers above it. The sunlight a
+    slot gets through the layers above is worked out before the loop from their covers
+    (`lit_slot`, `cl_opacity(genus)` is the one opacity table).
+  - **Two noises.** Sheets and broad patches read the value noise (close to Gaussian, sd
+    0.2318, measured): `cl_cut(cover)` standard deviations hide about `cover` of the sky.
+    Cumulus, stratocumulus and altocumulus read BILLOW octaves (`cl_b`: 4|n| − 1, the fold
+    `gen_fractal_ping_pong` uses, which is what gave the old clouds their puffs; thresholded
+    plain value noise draws amoebas). Its sum leans bright, so it has its own fit,
+    `cl_cut_billow` (quantiles of two million samples). Sheets (St, As, Cs, Ns) are continuous
+    veils whose opacity follows the cover (`cl_veil`).
+  - **Distance.** A sky shader has no derivatives: each octave fades to its mean as a
+    pixel's footprint on the shell (`dist × CL_PIXEL_RAD / sin(angle at the shell)`) reaches
+    the octave's lattice (`cl_keep`; `cl_nk` for the broad value octaves, which otherwise
+    alias into hard streaks at the horizon). Distant cloud blends into the sky behind it, or
+    into the deck's own grey under a closed deck, and sooner under smoke or dust; a layer
+    fades out over the last degree above the horizon line.
+  - **Recipes** (cubic-noise evaluations): St 2 (a low-frequency grey sheet), Sc 4 (three
+    billow octaves drawn into rolls across the wind + a broad octave), Cu / TCu / Cb 6 (two
+    taps of one billow field, on the base shell and on a shell part-way up: the base tap is
+    the grey flat underside, the upper tap alone a sunlit side; the two finest octaves are
+    shared; lumps a few hundred metres across, heavy ones wider and darker), Ns 3 (a dark base
+    with soft darker scud, no sun glow through it), Ac 3 and Cc 3 (two fine billow octaves in
+    patches; Cc finer and rippled; `org` TOWERS = castellanus, harder edges), As 2 (a grey
+    veil, never over 0.92 opaque, with a wide smudge round the sun), Cs 2 (a thin milky veil
+    with faint fibres), Ci 3 (today's streak noise at half its stretch, bent by a broad band
+    octave so the streaks hook; no mackerel comb). Three layers: 13 at most, 9–12 as a rule
+    (the old two blocks: 11). Anisotropy (`cl_aniso`) pivots on the CAMERA's zenith and leaves
+    the along-wind axis alone; its wind direction is `cirrus_direction` for every étage (there
+    is no per-étage wind direction uniform). The layer `seed` is not used (it changes hourly).
+  - **Drift pace.** `Main._accumulate_cloud_drift` integrates real metres at
+    `SimFxRate.target_rate(time_scale, CLOUD_DRIFT_RATE_CAP 40)`: the true wind at 1x, the
+    square root of the clock's speed above it, still while paused. (The first cut multiplied
+    by `time_scale`, sim-HOURS per second, and the decks stood still.)
+  - **Underside greys are set for the WORLD's exposure**: a grey that reads right in the
+    studio (`cloud_look_diag`) printed near-black bases under the game's tonemap. Judge
+    brightness in a world.
+  - **Light.** A layer is lit by the sun's altitude over ITS OWN horizon:
+    `sun altitude + CloudDeck.sunlit_depression_deg(h)` (arccos(R / (R + h)): 3.2° at
+    10 km, 1.76° at 3 km), so cirrus and altocumulus glow after the low deck has gone grey;
+    the colour reddens over the last 16° of that. Undersides darken with thickness × cover
+    and under the layers above; the old sunset palette, the forward whitening and the silver
+    lining are reused; near sunrise and sunset the palette goes on what the sun reaches and
+    thick middles go dusky violet (the palette over a grey underside printed olive); at
+    night a cloud takes the sky's colour as before; `clouds_weight` darkens the low genera.
+  - **22° halo** (Cs only): a ring at `CloudDeck.HALO_DEG` 21.84° from the sun, sharp
+    reddish inside, fading bluish-white outward over ~2°; strength `cloud_halo` × thin veil
+    × what the layers below let through; by day only.
+  - **Mirrors pinned by `cloud_deck_selftest`** (it parses the include): the genus and
+    organisation ids, `cl_etage` = `CloudDeck.etage_of`, `CL_EARTH_R_KM`, `CL_HALO_DEG`;
+    `CloudDeck.sunlit_depression_deg` and `shell_distance_m` are the GDScript forms of
+    `cl_sunlit_depression_deg` and `cl_shell_t`.
+  - ⚠ **Setting the old sky's `clouds_cutoff` no longer gives a clear sky** from cloud detail 1
+    up: the layers come from the deck. A capture that needs the bare sky calls the driver's
+    `force_clear()` and `clear_forced()` after (the star capture and the tour's clear-sky
+    hold do; the star capture failed "star not found" until it did).
+  - ⚠ Nothing headless compiles a shader: a sky shader that fails to compile draws no sky.
+    `tools/diag/cloud_look_diag.gd` is the fast loop (WINDOWED, APPDATA at a scratch folder,
+    a few seconds: the game's sky material over a flat ground, every preset × views as one
+    sheet; `--tier=`, `--sun-alt=`, `--only=`, `--views=`, `--shader=<another sky shader>`);
+    it prints compile errors.
+  - Look check (an open site; `--cloud-look-tag=`, `--cloud-look-date=MM-DD`,
+    `--cloud-look-lift=<m>`, `--cloud-look-only=<presets>`):
+    `tools\harness.ps1 -World walton -RunScript res://tools/checks/cloud_types_look_check.gd -Label cloud_types -Timeout 1500 -UserArgs @("--cloud-baseline-shader=<path>")`.
+    The baseline is the sky shader before this slice
+    (`git show <commit>:core/env/sky.gdshader > <path>`); without it the tier-0 identity is
+    skipped with a note; identity is judged against the same shader drawn twice (the scene
+    itself differs ~0.7 / 255 between two grabs). The check holds SolarUI still
+    (`set_process(false)`) and sets the old sky's `clouds_cutoff` / `clouds_weight` /
+    `cirrus_amount` itself: wherever a weather dataset covers the site SolarUI writes the real
+    cover over `set_cloud_cover_from_slider` every tick. `sky_cost_bench`'s tier rows force a
+    three-layer deck (Sc + Ac + Ci).
 
 ## Night sky (stars)
 
