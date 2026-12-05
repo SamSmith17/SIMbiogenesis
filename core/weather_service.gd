@@ -29,6 +29,8 @@ signal generation_complete(years: Array)
 signal training_archives_ready(latitude: float, longitude: float)
 signal training_fetch_failed(reason: String)
 signal training_archives_progress(loaded: int, total: int)
+## A sky-sidecar month (F-042) has just been fetched and stored.
+signal sky_weather_ready(year: int, month: int)
 signal generation_training_started()
 
 const ARCHIVE_URL := "https://archive-api.open-meteo.com/v1/archive"
@@ -42,7 +44,13 @@ const HOURLY_VARS := "shortwave_radiation,diffuse_radiation,wind_speed_10m,windg
 ## twin (a BME280 reads station pressure). Forecast only, so the archive
 ## caches keep their version; a forecast cached before it reads NAN until the
 ## next daily fetch and the twin falls back to the standard atmosphere.
-const FORECAST_EXTRA_VARS := "wind_direction_80m,wind_direction_180m,wind_speed_80m,wind_speed_180m,visibility,surface_pressure"
+## F-042 (clouds by type) adds mid / high cover, CAPE, lifted index, freezing
+## level, the WMO weather code and showers. They are real in the forecast
+## model only: the ERA5 archive returns CAPE, lifted index and freezing level
+## as null and `showers` as 0.0, and its weather code never carries shower or
+## thunder codes (measured 2026-12-04). The archive's own sky variables come
+## from the SKY SIDECAR below, so HOURLY_VARS and CACHE_VERSION stay put.
+const FORECAST_EXTRA_VARS := "wind_direction_80m,wind_direction_180m,wind_speed_80m,wind_speed_180m,visibility,surface_pressure,cloud_cover_mid,cloud_cover_high,cape,lifted_index,freezing_level_height,weather_code,showers"
 const FORECAST_HOURLY_VARS := HOURLY_VARS + "," + FORECAST_EXTRA_VARS
 ## Daily variables fetched for the 1940-present record book (separate request).
 const RECORDS_DAILY_VARS := "temperature_2m_max,temperature_2m_min,precipitation_sum"
@@ -58,7 +66,17 @@ const MAX_CACHE_BYTES := 25 * 1024 * 1024
 const CACHE_VERSION := "v5"
 ## Bump when forecast cache envelope changes (stored Open-Meteo JSON + metadata).
 ## v3 = added dew_point_2m, cloud_cover_low, visibility; past_days 5 → 14.
-const FORECAST_CACHE_VERSION := "v3"
+## v4 = added the F-042 sky variables (mid / high cover, CAPE, LI, freezing
+## level, weather code, showers).
+const FORECAST_CACHE_VERSION := "v4"
+## The SKY SIDECAR: the archive variables the cloud deck needs, fetched per
+## MONTH on demand into their own cache files (omsky_v1_<lat>_<lon>_<Y>_<MM>),
+## so no physics cache is touched. Only these three are real in the archive;
+## CAPE / LI / freezing level are null there (see FORECAST_EXTRA_VARS).
+const SKY_ARCHIVE_VARS := "cloud_cover_mid,cloud_cover_high,weather_code"
+const SKY_CACHE_VERSION := "v1"
+## A failed sidecar month is not asked again for this long.
+const SKY_RETRY_SEC := 600
 ## Re-fetch the live forecast when older than this (models update several times/day).
 const FORECAST_MAX_AGE_SEC := 6 * 3600
 ## Bump when the generation schema/output changes. v11 = selectable engine
@@ -130,6 +148,18 @@ var _cy_fetched_unix: int = 0
 var _cy_utc_off_h: float = NAN
 
 ## Forecast window — separate HTTPRequest, separate series.
+## --- the sky sidecar (see SKY_ARCHIVE_VARS) ---
+## year * 100 + month -> {vars: {name: PackedFloat32Array}, off: utc offset h,
+## fetched_unix}. One location at a time (_sky_loc_key, "%.2f_%.2f" like the
+## cache file names); a new location drops everything.
+var _sky_series: Dictionary = {}
+var _sky_loc_key: String = ""
+var _sky_tried: Dictionary = {}       # key -> true once the cache file was read
+var _sky_fail_unix: Dictionary = {}   # key -> time of the last failed fetch
+var _sky_queue: Array = []
+var _sky_inflight: Dictionary = {}
+var _http_sky: HTTPRequest = null
+
 var _http_forecast: HTTPRequest = null
 var _fetching_forecast: bool = false
 ## Per-variable arrays for the forecast window (length = FORECAST_PAST_DAYS +
@@ -1322,6 +1352,327 @@ func _on_current_year_completed(result: int, response_code: int,
 		f.store_string(JSON.stringify({"fetched_unix": _cy_fetched_unix, "response_text": text}))
 		f.close()
 	current_year_archive_ready.emit(_cy_lat, _cy_lon, _cy_year)
+
+
+## ---------------------------------------------------------------------------
+## Sky sidecar (F-042): the variables the cloud deck reads
+## ---------------------------------------------------------------------------
+##
+## The deck is cosmetic: nothing in the physics, the bake or simkit reads these.
+## Every accessor returns NAN when unavailable (a generated year, a variable the
+## archive does not carry, a month not yet fetched).
+
+static func days_in_month_of(month: int, leap: bool) -> int:
+	match month:
+		2:
+			return 29 if leap else 28
+		4, 6, 9, 11:
+			return 30
+		_:
+			return 31
+
+
+## Where a calendar instant falls inside a month file of the dataset year
+## `year`: {m: month, i: hour index in that month, frac: hour fraction}, after
+## moving it by `shift_h` hours (the UTC alignment, `_offset_shift`). Feb 29 in
+## a common-year dataset reads Feb 28, as day_of_year0 does. Pure.
+static func sky_locate(month: int, day: int, hour: float, shift_h: float, year: int) -> Dictionary:
+	var q := shift_calendar(month, day, hour, shift_h, year)
+	var m := clampi(int(q.x), 1, 12)
+	var d := clampi(int(q.y), 1, days_in_month_of(m, is_leap_year(year)))
+	var h := clampf(q.z, 0.0, 23.999)
+	var hi := int(h)
+	return {"m": m, "i": (d - 1) * 24 + hi, "frac": h - float(hi)}
+
+
+## One read of a month array at hour index `i` + `frac`. `nearest` returns the
+## nearest hour and NEVER lerps (a weather code is a category, not a number).
+## Otherwise it lerps like _sample_hourly_array, a NAN end giving way to the
+## other. The index is clamped to the month's ends. Pure.
+static func sky_read(arr: PackedFloat32Array, i: int, frac: float, nearest: bool) -> float:
+	if arr.is_empty():
+		return NAN
+	var i0 := clampi(i, 0, arr.size() - 1)
+	var i1 := mini(i0 + 1, arr.size() - 1)
+	if nearest:
+		return arr[i1] if frac >= 0.5 else arr[i0]
+	var a := arr[i0]
+	var b := arr[i1]
+	if is_nan(a):
+		return b
+	if is_nan(b):
+		return a
+	return lerpf(a, b, clampf(frac, 0.0, 1.0))
+
+
+## Parse a sidecar month response: {vars: {name: PackedFloat32Array}, off}.
+## JSON null (a real archive hole) is NAN. Empty when nothing usable.
+static func parse_sky_json(text: String) -> Dictionary:
+	var parsed: Variant = JSON.parse_string(text)
+	if not (parsed is Dictionary):
+		return {}
+	var hourly: Dictionary = (parsed as Dictionary).get("hourly", {}) as Dictionary
+	if hourly.is_empty():
+		return {}
+	var vars: Dictionary = {}
+	for var_name in SKY_ARCHIVE_VARS.split(","):
+		var raw: Array = hourly.get(var_name, []) as Array
+		if raw.is_empty():
+			continue
+		var arr := PackedFloat32Array()
+		arr.resize(raw.size())
+		for i in raw.size():
+			var v: Variant = raw[i]
+			arr[i] = float(v) if (v is float or v is int) else NAN
+		vars[var_name] = arr
+	if vars.is_empty():
+		return {}
+	var off := NAN
+	if (parsed as Dictionary).has("utc_offset_seconds"):
+		off = float(int((parsed as Dictionary)["utc_offset_seconds"])) / 3600.0
+	return {"vars": vars, "off": off}
+
+
+static func _sky_cache_path(lat: float, lon: float, year: int, month: int) -> String:
+	return "%s/omsky_%s_%.2f_%.2f_%d_%02d.json" % [CACHE_DIR, SKY_CACHE_VERSION, lat, lon, year, month]
+
+
+## The sky variable at a calendar position, same precedence as sample(): the
+## forecast window, then the current year's sidecar, then the forecast's past
+## days, then the archive year's sidecar. A generated year has none (NAN).
+## `nearest` gives the nearest hour, never an interpolation.
+func sky_sample(var_name: String, month: int, day: int, hour: float, nearest: bool = false) -> float:
+	var clock_off := _clock_offset_h(month, day, hour)
+	if _forecast_overrides_generated(month, day, hour):
+		var fv := _forecast_sky_read(var_name, month, day, hour, clock_off, nearest)
+		if is_finite(fv):
+			return fv
+	if _generated_covers_date(month, day, hour):
+		return NAN
+	if not _cy_series.is_empty() and _sim_year == _cy_year:
+		var cq := shift_calendar(month, day, hour, _offset_shift(_cy_utc_off_h, clock_off), _sim_year)
+		if is_finite(_current_year_sample("cloud_cover", int(cq.x), int(cq.y), cq.z)):
+			return _sky_read_month(_cy_year, _cy_lat, _cy_lon, _cy_utc_off_h, clock_off,
+				var_name, month, day, hour, nearest)
+	if _sim_year == _current_calendar_year() and not _forecast_series.is_empty():
+		var fv2 := _forecast_sky_read(var_name, month, day, hour, clock_off, nearest)
+		if is_finite(fv2):
+			return fv2
+	if _series.is_empty():
+		return NAN
+	return _sky_read_month(_data_year, _data_lat, _data_lon, _data_utc_off_h, clock_off,
+		var_name, month, day, hour, nearest)
+
+
+func _forecast_sky_read(var_name: String, month: int, day: int, hour: float,
+		clock_off: float, nearest: bool) -> float:
+	var fq := shift_calendar(month, day, hour, _offset_shift(_forecast_utc_off_h, clock_off), _sim_year)
+	var fi := _forecast_hour_idx(int(fq.x), int(fq.y), fq.z)
+	if fi < 0:
+		return NAN
+	var farr: PackedFloat32Array = _forecast_series.get(var_name, PackedFloat32Array())
+	if farr.is_empty() or fi >= farr.size():
+		return NAN
+	return sky_read(farr, fi, fq.z - floorf(fq.z), nearest)
+
+
+## A read through a dataset year's month sidecar. The month file carries its
+## own UTC offset, so the first pass locates with the dataset's and a second
+## re-locates with the month's own when they differ.
+func _sky_read_month(year: int, lat: float, lon: float, data_off: float, clock_off: float,
+		var_name: String, month: int, day: int, hour: float, nearest: bool) -> float:
+	if year <= 0 or not is_finite(lat) or not is_finite(lon):
+		return NAN
+	var off := data_off
+	var loc: Dictionary = {}
+	var entry: Dictionary = {}
+	for _pass in 2:
+		loc = sky_locate(month, day, hour, _offset_shift(off, clock_off), year)
+		entry = _sky_entry(year, int(loc["m"]), lat, lon)
+		if entry.is_empty():
+			return NAN
+		var eo := float(entry.get("off", NAN))
+		if not is_finite(eo) or eo == off:
+			break
+		off = eo
+	var arr: PackedFloat32Array = (entry.get("vars", {}) as Dictionary).get(var_name, PackedFloat32Array())
+	return sky_read(arr, int(loc["i"]), float(loc["frac"]), nearest)
+
+
+## The month's entry, from memory, else its cache file (read once), else
+## queued for fetching (and {} meanwhile). A stale entry is still served while
+## it is refetched.
+func _sky_entry(year: int, month: int, lat: float, lon: float) -> Dictionary:
+	var loc_key := "%.2f_%.2f" % [lat, lon]
+	if loc_key != _sky_loc_key:
+		_sky_series.clear()
+		_sky_tried.clear()
+		_sky_queue.clear()
+		_sky_loc_key = loc_key
+	var key := year * 100 + month
+	var e: Dictionary = _sky_series.get(key, {})
+	if e.is_empty():
+		if not _sky_tried.has(key):
+			_sky_tried[key] = true
+			e = _sky_load_cache(key, lat, lon, year, month)
+		if e.is_empty():
+			_sky_queue_fetch(year, month, lat, lon)
+			return {}
+	if _sky_is_stale(e, year, month):
+		_sky_queue_fetch(year, month, lat, lon)
+	return e
+
+
+func _sky_load_cache(key: int, lat: float, lon: float, year: int, month: int) -> Dictionary:
+	var text := _read_cache_text(_sky_cache_path(lat, lon, year, month))
+	if text.is_empty():
+		return {}
+	var parsed: Variant = JSON.parse_string(text)
+	if not (parsed is Dictionary) \
+			or str((parsed as Dictionary).get("cache_version", "")) != SKY_CACHE_VERSION:
+		return {}
+	var got := parse_sky_json(str((parsed as Dictionary).get("response_text", "")))
+	if got.is_empty():
+		return {}
+	got["fetched_unix"] = int((parsed as Dictionary).get("fetched_unix", 0))
+	_sky_series[key] = got
+	return got
+
+
+## The current month is refetched daily (the ERA5T lag leaves its last ~5 days
+## null); so is a month still inside 10 days of its end when it was fetched.
+static func sky_entry_is_stale(fetched_unix: int, year: int, month: int, now_unix: int) -> bool:
+	if now_unix - fetched_unix <= CURRENT_YEAR_MAX_AGE_SEC:
+		return false
+	var ny := year
+	var nm := month + 1
+	if nm > 12:
+		nm = 1
+		ny += 1
+	var month_end := int(Time.get_unix_time_from_datetime_dict(
+		{"year": ny, "month": nm, "day": 1, "hour": 0, "minute": 0, "second": 0}))
+	return fetched_unix < month_end + 10 * 86400
+
+
+func _sky_is_stale(e: Dictionary, year: int, month: int) -> bool:
+	return sky_entry_is_stale(int(e.get("fetched_unix", 0)), year, month,
+		int(Time.get_unix_time_from_system()))
+
+
+func _sky_queue_fetch(year: int, month: int, lat: float, lon: float) -> void:
+	if SimkitMode.blocks("weather_sky") or not is_inside_tree():
+		return
+	var key := year * 100 + month
+	if int(_sky_inflight.get("key", -1)) == key:
+		return
+	for q in _sky_queue:
+		if int((q as Dictionary)["key"]) == key:
+			return
+	var failed := int(_sky_fail_unix.get(key, 0))
+	if failed > 0 and int(Time.get_unix_time_from_system()) - failed < SKY_RETRY_SEC:
+		return
+	# A month that has not begun has nothing to fetch.
+	var this_year := _current_calendar_year()
+	if year * 100 + month > this_year * 100 + _sys_month:
+		return
+	_sky_queue.append({"key": key, "y": year, "m": month, "lat": lat, "lon": lon})
+	_sky_pump()
+
+
+func _sky_pump() -> void:
+	if not _sky_inflight.is_empty() or _sky_queue.is_empty():
+		return
+	var job: Dictionary = _sky_queue.pop_front()
+	var y := int(job["y"])
+	var m := int(job["m"])
+	var last := days_in_month_of(m, is_leap_year(y))
+	var end := "%d-%02d-%02d" % [y, m, last]
+	if y == _current_calendar_year() and m == _sys_month:
+		end = _today_date_str()
+	if _http_sky == null or not is_instance_valid(_http_sky):
+		_http_sky = HTTPRequest.new()
+		_http_sky.timeout = 30.0
+		add_child(_http_sky)
+		_http_sky.request_completed.connect(_on_sky_completed)
+	var url := "%s?latitude=%.4f&longitude=%.4f&start_date=%d-%02d-01&end_date=%s&hourly=%s&timezone=auto" \
+		% [ARCHIVE_URL, float(job["lat"]), float(job["lon"]), y, m, end, SKY_ARCHIVE_VARS]
+	if _http_sky.request(url) != OK:
+		_sky_fail_unix[int(job["key"])] = int(Time.get_unix_time_from_system())
+		_sky_pump()
+		return
+	_sky_inflight = job
+
+
+func _on_sky_completed(result: int, response_code: int,
+		_headers: PackedStringArray, body: PackedByteArray) -> void:
+	var job := _sky_inflight
+	_sky_inflight = {}
+	if not job.is_empty():
+		var now := int(Time.get_unix_time_from_system())
+		var text := body.get_string_from_utf8()
+		var got := {}
+		if result == HTTPRequest.RESULT_SUCCESS and response_code == 200:
+			got = parse_sky_json(text)
+		var key := int(job["key"])
+		if got.is_empty():
+			_sky_fail_unix[key] = now
+		else:
+			got["fetched_unix"] = now
+			# A location change while the request was out drops the result.
+			if "%.2f_%.2f" % [float(job["lat"]), float(job["lon"])] == _sky_loc_key:
+				_sky_series[key] = got
+				_sky_fail_unix.erase(key)
+				var f := FileAccess.open(_sky_cache_path(float(job["lat"]), float(job["lon"]),
+						int(job["y"]), int(job["m"])), FileAccess.WRITE)
+				if f != null:
+					f.store_string(JSON.stringify({"cache_version": SKY_CACHE_VERSION,
+						"fetched_unix": now, "response_text": text}))
+					f.close()
+				sky_weather_ready.emit(int(job["y"]), int(job["m"]))
+	_sky_pump()
+
+
+## Mid-level cloud cover, 0..1. NAN when unavailable.
+func cloud_mid_frac(month: int, day: int, hour: float) -> float:
+	var pct := sky_sample("cloud_cover_mid", month, day, hour)
+	return clampf(pct / 100.0, 0.0, 1.0) if is_finite(pct) else NAN
+
+
+## High-level cloud cover, 0..1. NAN when unavailable.
+func cloud_high_frac(month: int, day: int, hour: float) -> float:
+	var pct := sky_sample("cloud_cover_high", month, day, hour)
+	return clampf(pct / 100.0, 0.0, 1.0) if is_finite(pct) else NAN
+
+
+## CAPE, J/kg. Forecast window only (the archive returns it null).
+func cape_jkg(month: int, day: int, hour: float) -> float:
+	var v := sky_sample("cape", month, day, hour)
+	return maxf(v, 0.0) if is_finite(v) else NAN
+
+
+## Lifted index, K. Forecast window only.
+func lifted_index(month: int, day: int, hour: float) -> float:
+	return sky_sample("lifted_index", month, day, hour)
+
+
+## Freezing-level height, m (the model's own reference). Forecast window only.
+func freezing_level_m(month: int, day: int, hour: float) -> float:
+	var v := sky_sample("freezing_level_height", month, day, hour)
+	return maxf(v, 0.0) if is_finite(v) else NAN
+
+
+## WMO weather code of the NEAREST hour: a category, never interpolated.
+## In the archive it carries cloud / drizzle / rain / snow classes only; shower
+## and thunder codes (80-99) are real in the forecast window alone.
+func weather_code_at(month: int, day: int, hour: float) -> float:
+	return sky_sample("weather_code", month, day, hour, true)
+
+
+## Showers, mm/h (the part of the precipitation that fell as showers).
+## Forecast window only (0.0 in the archive, so it is not fetched).
+func showers_mmh(month: int, day: int, hour: float) -> float:
+	var v := sky_sample("showers", month, day, hour)
+	return maxf(v, 0.0) if is_finite(v) else NAN
 
 
 ## Total precipitation (mm) over the 24 hours ending at the given time.

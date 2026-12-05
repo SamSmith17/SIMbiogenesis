@@ -985,6 +985,20 @@ tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/render_style_loo
 # (≈2100 K on the horizon, ≈3700 K at 5°, white by 30°); and the twilight
 # decades (-6° = 22 %, -12° = 5 %, dark by -21°). Carries EXPECTED_CHECKS:
 Godot.exe.exe --headless --path . --script core/env/daylight_model_selftest.gd
+# Clouds by type (offline — core/env/cloud_deck.gd, F-042 Phase 1): the rule
+# table (one canned sample per genus: Cb from code 95, TCu at CAPE 600, Ns under
+# steady rain, Sc on a stable evening, Cu at an LCL of 1200 m, As / Ac, Cs / Ci),
+# the proxy path (an ARCHIVE-style hour: code 63, CAPE null, 8 mm/h at 16:00 in
+# July resolves convective with source "proxy"), the identity (a clear sky and
+# to_uniforms(blank()) are all zeros), determinism (another hour, another seed;
+# another site, other cells), cover (layers overlap to the supplied sky cover
+# within 0.03), blend, cells (scrub-exact, a step is the wind's own travel, born
+# and dying at maturity 0), the genus ids the shader will mirror, and a 200-run
+# NaN / Inf / garbage fuzz (every output finite). EXPECTED_CHECKS; --import first.
+# The weather sidecar's pure helpers are in source_physics_selftest
+# (_test_weather_sky_sidecar). The probe (needs the windowed harness):
+#   tools\harness.ps1 -World mtvernon -RunScript res://tools/diag/cloud_deck_probe.gd
+Godot.exe.exe --headless --path . --script core/env/cloud_deck_selftest.gd
 # Star-map regeneration (NOT a selftest — the asset pipeline): run
 # tools/stellarium_starmap_export.ssc in Stellarium >= 1.2 (config.ini custom
 # screenshot size 8192x4096; the header is the checklist), then
@@ -12786,6 +12800,57 @@ of what made the first watercolor look like fog.
   internal height, capped at 6 px).
 - ⚠ The Read tool caches images by path: copy a re-shot PNG to a new name
   before looking at it again.
+
+## Clouds by type (core/env/cloud_deck.gd, F-042 Phase 1)
+
+Plan: `plans/CLOUD_TYPES_PLAN.md`. Phase 1 only: a pure resolver and its weather
+supply. Nothing is drawn yet (the sky shader, the tier setting, the driver node
+and the METAR layer are Phases 2-5), and the clouds change ONLY the sky: PV,
+`weather_light_factor`, the bake and simkit never read a genus or a deck.
+- **`CloudDeck`** (static, autoload-free, `Genus` ids 0-11 and `Org` ids pinned
+  for the shader): `resolve(sample, abs_hour, site_seed)` -> up to 3 layers
+  `{genus, base_m, top_m, cover, org, seed}` (metres above ground) plus up to 8
+  convective `cells`; `blend`, `cells_at`, `lcl_m` (125 m per C, Espy 1836),
+  `tropopause_m`, `site_seed`, `preset`, `to_uniforms`, `describe`. Precedence:
+  Cb > Ns > TCu > Cu > St > Sc, then mid (As above 0.7 cover, else Ac), then
+  high (Cs above 0.75, else Ci or a rippled Cc). Layer covers are scaled so the
+  random-overlap total equals the live sky cover `cc`. No `randf`; the deck is a
+  function of (sample, abs_hour, site seed), and cells are born, drift with the
+  steering wind and die as pure functions of abs_hour, so they scrub both ways.
+- **The archive cannot say thunder** (measured 2026-12-04, ERA5 `/v1/archive`):
+  it returns mid / high cover and `weather_code`, but `cape`, `lifted_index` and
+  `freezing_level_height` are ALL null, `showers` is 0.0, and its code never
+  carries shower or thunder codes (a month with 15.6 mm/h rain shows only
+  0-3, 51-55, 61-65). So convection is taken from CAPE / LI / codes 80-86 and
+  95-99 only when they exist (the forecast window, `source "model"`); on an
+  archive day it comes from the proxy (rain >= 4 mm/h, low cover < 0.9, 12-20 h,
+  T > 18 C, a warm season; `source "proxy"`). A code of 61-65 is a precip hint,
+  never "not convective". A total with no split is `"total_only"`.
+- **The sky sidecar** (`WeatherService.sky_sample` + `cloud_mid_frac`,
+  `cloud_high_frac`, `cape_jkg`, `lifted_index`, `freezing_level_m`,
+  `weather_code_at` (nearest hour, never lerped), `showers_mmh`): the archive's
+  three sky variables fetched per MONTH into `omsky_v1_<lat>_<lon>_<Y>_<MM>.json`,
+  on demand, beside the physics cache (`CACHE_VERSION` v5 and `HOURLY_VARS` are
+  untouched; `simkit_mcp` copies only `om_*`). Same precedence and UTC alignment as
+  `sample()` (the month file's own `utc_offset_seconds` wins), the current month
+  refetched daily, kind `"weather_sky"` blocked under simkit, generated years NAN.
+  The forecast cache is v4 (7 new variables). Pure helpers: `sky_locate`,
+  `sky_read`, `parse_sky_json`, `sky_entry_is_stale`.
+- **`CloudDeckSampler`** builds the resolver's input from the service and a
+  scratch `CelestialClock` (sun altitude; the live clock is never moved).
+- Gates: `core/env/cloud_deck_selftest.gd` and `_test_weather_sky_sidecar` in
+  `source_physics_selftest`; probe `tools/diag/cloud_deck_probe.gd` (RunScript:
+  the deck every 3 h on two past days and a forecast day; 28 µs a resolve).
+- **What the sky costs today** (`tools/bench/sky_cost_bench.gd`, 1080p at
+  0.85 render scale, 2026-12-04). Walton (open sky): the whole sky shader is
+  1.0–1.7 ms of GPU and the clouds are 0.9–1.4 ms of that. Mount Vernon: under
+  1 ms looking up, nothing measurable toward the horizon (trees cover it).
+  Switching the quarter-resolution sky pass on, left empty, costs nothing
+  measurable, also at 60x. Run-to-run noise is about ±0.3 ms.
+  ⚠ A `sky()` may not `return` ("Using 'return' in the 'sky' processor
+  function is incorrect"): branch with if / else. A sky shader that fails to
+  compile draws no sky and so reads CHEAPER; check the log for "Shader
+  compilation failed" before trusting a variant's number.
 
 ## Night sky (stars)
 

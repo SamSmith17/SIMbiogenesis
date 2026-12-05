@@ -31,6 +31,7 @@ func _initialize() -> void:
 	_test_weather_service()
 	_test_weather_leap_index()
 	_test_weather_utc_alignment()
+	_test_weather_sky_sidecar()
 	_test_rain_look()
 	_test_solar_physics()
 	_test_timecode()
@@ -799,6 +800,168 @@ func _test_weather_utc_alignment() -> void:
 	var mad := float(ws.sample("temperature_2m", 1, 9, 12.0))
 	_check("utc: Madrid Jan 9 12:00 (clock UTC+0) reads the file's 14:00 (UTC+2)",
 		mad == float(8 * 24 + 14), "got %.0f" % mad)
+	ws.free()
+	fake.free()
+
+
+## The sky sidecar (F-042): the archive variables the cloud deck reads
+## (mid / high cover, weather code), fetched per month into their own cache so
+## no physics cache moves, plus the forecast's extras. Pure index maths first
+## (month layout incl. Feb 29, the nearest-hour read that never lerps a code),
+## then the UTC alignment through a real service instance with injected months.
+func _test_weather_sky_sidecar() -> void:
+	var WS = load("res://core/weather_service.gd")
+	# The physics caches did not move; the sky has its own constants.
+	_check("sky: archive cache stays v5 and HOURLY_VARS gained nothing",
+		WS.CACHE_VERSION == "v5" and not String(WS.HOURLY_VARS).contains("cloud_cover_mid")
+		and not String(WS.HOURLY_VARS).contains("weather_code"))
+	_check("sky: forecast cache is v4 and carries the sky variables",
+		WS.FORECAST_CACHE_VERSION == "v4"
+		and String(WS.FORECAST_HOURLY_VARS).contains("cloud_cover_mid")
+		and String(WS.FORECAST_HOURLY_VARS).contains("cape")
+		and String(WS.FORECAST_HOURLY_VARS).contains("lifted_index")
+		and String(WS.FORECAST_HOURLY_VARS).contains("freezing_level_height")
+		and String(WS.FORECAST_HOURLY_VARS).contains("weather_code")
+		and String(WS.FORECAST_HOURLY_VARS).contains("showers"))
+	_check("sky: the archive sidecar asks only for what the archive really returns",
+		WS.SKY_ARCHIVE_VARS == "cloud_cover_mid,cloud_cover_high,weather_code")
+	_check("sky: cache file name", WS._sky_cache_path(33.36, -115.73, 2024, 2).ends_with("omsky_v1_33.36_-115.73_2024_02.json"))
+	# Month layout: index = (day - 1) * 24 + hour inside the month's own file.
+	var feb29: Dictionary = WS.sky_locate(2, 29, 12.0, 0.0, 2024)
+	_check("sky: Feb 29 12:00 in a leap year is Feb's hour 28*24+12",
+		int(feb29["m"]) == 2 and int(feb29["i"]) == 28 * 24 + 12 and float(feb29["frac"]) == 0.0, str(feb29))
+	var feb29c: Dictionary = WS.sky_locate(2, 29, 12.0, 0.0, 2025)
+	_check("sky: Feb 29 in a common-year dataset reads Feb 28",
+		int(feb29c["m"]) == 2 and int(feb29c["i"]) == 27 * 24 + 12, str(feb29c))
+	var mar1: Dictionary = WS.sky_locate(3, 1, 0.0, 0.0, 2025)
+	_check("sky: Mar 1 in a common year is March's hour 0 (not Feb 29)",
+		int(mar1["m"]) == 3 and int(mar1["i"]) == 0, str(mar1))
+	var back_c: Dictionary = WS.sky_locate(3, 1, 0.5, -1.0, 2025)
+	var back_l: Dictionary = WS.sky_locate(3, 1, 0.5, -1.0, 2024)
+	_check("sky: a -1 h UTC shift from Mar 1 00:30 lands on Feb 28 23:30 (common) / Feb 29 23:30 (leap)",
+		int(back_c["m"]) == 2 and int(back_c["i"]) == 27 * 24 + 23 and absf(float(back_c["frac"]) - 0.5) < 1e-6
+		and int(back_l["m"]) == 2 and int(back_l["i"]) == 28 * 24 + 23, "%s %s" % [back_c, back_l])
+	var dec: Dictionary = WS.sky_locate(12, 31, 23.5, 3.0, 2024)
+	_check("sky: the year's end clamps to the last hour of December",
+		int(dec["m"]) == 12 and int(dec["i"]) == 30 * 24 + 23, str(dec))
+	_check("sky: days in month", WS.days_in_month_of(2, true) == 29 and WS.days_in_month_of(2, false) == 28
+		and WS.days_in_month_of(4, false) == 30 and WS.days_in_month_of(12, true) == 31)
+	# A weather code is a category: the nearest hour, never a blend.
+	var codes := PackedFloat32Array([61.0, 95.0, 3.0])
+	_check("sky: nearest never lerps a code (frac 0.4 reads 61, 0.6 reads 95, never 78)",
+		float(WS.sky_read(codes, 0, 0.4, true)) == 61.0 and float(WS.sky_read(codes, 0, 0.6, true)) == 95.0
+		and float(WS.sky_read(codes, 0, 0.5, true)) == 95.0)
+	_check("sky: the same hours lerp for a number (frac 0.5 reads 78)",
+		float(WS.sky_read(codes, 0, 0.5, false)) == 78.0)
+	var holed := PackedFloat32Array([NAN, 40.0, NAN])
+	_check("sky: a hole gives way to its neighbour when lerping, stays a hole when nearest",
+		float(WS.sky_read(holed, 0, 0.3, false)) == 40.0 and is_nan(float(WS.sky_read(holed, 0, 0.3, true)))
+		and float(WS.sky_read(codes, 99, 0.0, false)) == 3.0 and is_nan(float(WS.sky_read(PackedFloat32Array(), 0, 0.0, false))))
+	# Parsing: JSON null is a hole, the file's own UTC offset is kept.
+	var got: Dictionary = WS.parse_sky_json(JSON.stringify({"utc_offset_seconds": -25200,
+		"hourly": {"cloud_cover_mid": [10, null, 30], "weather_code": [1, 2, 3], "cape": [5, 5, 5]}}))
+	var mid: PackedFloat32Array = (got["vars"] as Dictionary)["cloud_cover_mid"]
+	_check("sky: parse keeps the sky variables only, nulls as NAN, the offset in hours",
+		mid.size() == 3 and mid[0] == 10.0 and is_nan(mid[1]) and mid[2] == 30.0
+		and not (got["vars"] as Dictionary).has("cape") and not (got["vars"] as Dictionary).has("cloud_cover_high")
+		and float(got["off"]) == -7.0 and WS.parse_sky_json('{"hourly": {}}').is_empty())
+	# Staleness: the current month daily, a month still inside 10 days of its end.
+	var now_u := int(Time.get_unix_time_from_datetime_dict({"year": 2026, "month": 12, "day": 4, "hour": 12, "minute": 0, "second": 0}))
+	var two_days := now_u - 2 * 86400
+	_check("sky: stale rules (current month daily, late-fetched month refetched once, old month never)",
+		WS.sky_entry_is_stale(two_days, 2026, 12, now_u) and not WS.sky_entry_is_stale(now_u - 3600, 2026, 12, now_u)
+		and WS.sky_entry_is_stale(two_days, 2026, 11, now_u)
+		and not WS.sky_entry_is_stale(int(Time.get_unix_time_from_datetime_dict({"year": 2025, "month": 6, "day": 1, "hour": 0, "minute": 0, "second": 0})), 2024, 4, now_u))
+	# Blocked under simkit like every other network kind (an unknown kind is blocked there).
+	SimkitMode._active = 1
+	var blocked: bool = SimkitMode.blocks("weather_sky")
+	SimkitMode._active = -1
+	_check("sky: the sidecar fetch is blocked under simkit", blocked)
+
+	# --- end to end through a service instance, no network ----------------------
+	var scr := GDScript.new()
+	scr.source_code = "extends Node\nvar clock\n"
+	scr.reload()
+	var fake := Node.new()
+	fake.set_script(scr)
+	var clk := CelestialClock.new()
+	clk.longitude = -115.73
+	fake.set("clock", clk)
+	var ws: Node = WS.new()
+	ws.set("_main_node", fake)
+	ws.set("_sim_year", 2024)
+	_check("sky: no dataset, no sky (every accessor NAN)",
+		is_nan(float(ws.sky_sample("cloud_cover_mid", 1, 15, 12.0))) and is_nan(float(ws.cape_jkg(1, 15, 12.0)))
+		and is_nan(float(ws.weather_code_at(1, 15, 12.0))) and is_nan(float(ws.cloud_high_frac(1, 15, 12.0))))
+	var vals: Array = []
+	for i in 8784:
+		vals.append(float(i))
+	# The physics archive, stamped UTC-7 (Bombay Beach 2024).
+	ws.parse_archive_json(JSON.stringify({"utc_offset_seconds": -25200,
+		"hourly": {"temperature_2m": vals}}), 33.36, -115.73, 2024)
+	var jan := PackedFloat32Array()
+	var feb := PackedFloat32Array()
+	var jan_code := PackedFloat32Array()
+	for i in 31 * 24:
+		jan.append(float(i))
+		jan_code.append(float(i))
+	for i in 29 * 24:
+		feb.append(1000.0 + float(i))
+	var now := int(Time.get_unix_time_from_system())
+	ws.set("_sky_loc_key", "33.36_-115.73")
+	ws.set("_sky_series", {
+		202401: {"vars": {"cloud_cover_mid": jan, "weather_code": jan_code}, "off": -7.0, "fetched_unix": now},
+		202402: {"vars": {"cloud_cover_mid": feb}, "off": -7.0, "fetched_unix": now},
+	})
+	# Jan 15 15:00 PST = 23:00 UTC = 16:00 in the UTC-7 file.
+	var mid_a := float(ws.sky_sample("cloud_cover_mid", 1, 15, 15.0))
+	_check("sky: the UTC shift reaches the sidecar (Jan 15 15:00 PST reads the file's 16:00)",
+		mid_a == float(14 * 24 + 16), "got %.1f want %d" % [mid_a, 14 * 24 + 16])
+	var lerped := float(ws.sky_sample("weather_code", 1, 15, 15.6))
+	var near := float(ws.weather_code_at(1, 15, 15.6))
+	_check("sky: weather_code_at reads the nearest hour (353), a plain read would blend (352.6)",
+		absf(lerped - 352.6) < 0.01 and near == 353.0, "lerp %.2f near %.2f" % [lerped, near])
+	_check("sky: the mid-cover accessor is a 0..1 fraction",
+		absf(float(ws.cloud_mid_frac(1, 1, 0.0)) - 0.01) < 1e-6 and float(ws.cloud_mid_frac(1, 15, 15.0)) == 1.0)
+	# 23:30 PST on Jan 31 is Feb 1 00:30 in the file's UTC-7: the next month's file.
+	var across := float(ws.sky_sample("cloud_cover_mid", 1, 31, 23.5))
+	_check("sky: the shift carries into February's file (hour 0.5 = 1000.5)",
+		absf(across - 1000.5) < 0.01, "got %.2f" % across)
+	# A month file stamped with its OWN offset wins over the dataset's.
+	ws.set("_sky_series", {202401: {"vars": {"cloud_cover_mid": jan}, "off": -8.0, "fetched_unix": now}})
+	var own := float(ws.sky_sample("cloud_cover_mid", 1, 15, 15.0))
+	_check("sky: a month file's own UTC offset is the one applied (PST file: no shift)",
+		own == float(14 * 24 + 15), "got %.1f" % own)
+	# A month that is missing is NAN while it loads, never a stale neighbour.
+	ws.set("_sky_series", {})
+	_check("sky: a month not loaded reads NAN (no fetch outside the tree)",
+		is_nan(float(ws.sky_sample("cloud_cover_mid", 1, 15, 15.0))))
+
+	# The forecast window carries every sky variable for real.
+	var y_now: int = WS._current_calendar_year()
+	var ws2: Node = WS.new()
+	ws2.set("_sim_year", y_now)
+	var cover: Array = []
+	var cape: Array = []
+	var wc: Array = []
+	for i in 30 * 24:
+		cover.append(50.0)
+		cape.append(float(i) - 100.0)
+		wc.append(float(i))
+	var ok := bool(ws2.parse_forecast_json(JSON.stringify({"hourly": {
+		"time": ["%d-03-01T00:00" % y_now], "cloud_cover": cover, "cape": cape, "weather_code": wc,
+		"cloud_cover_mid": cover, "cloud_cover_high": cover, "lifted_index": cape,
+		"freezing_level_height": cape, "showers": cape}}), 33.36, -115.73))
+	var i5 := 4 * 24 + 6
+	_check("sky: forecast window sky variables (CAPE clamps to 0, codes are nearest)",
+		ok and float(ws2.cape_jkg(3, 5, 6.0)) == float(i5) - 100.0 and float(ws2.cape_jkg(3, 1, 0.0)) == 0.0
+		and float(ws2.weather_code_at(3, 5, 6.4)) == float(i5)
+		and float(ws2.weather_code_at(3, 5, 6.6)) == float(i5 + 1)
+		and float(ws2.cloud_mid_frac(3, 5, 6.0)) == 0.5 and float(ws2.cloud_high_frac(3, 5, 6.0)) == 0.5
+		and float(ws2.lifted_index(3, 5, 6.0)) == float(i5) - 100.0
+		and float(ws2.freezing_level_m(3, 5, 6.0)) == float(i5) - 100.0
+		and float(ws2.showers_mmh(3, 5, 6.0)) == float(i5) - 100.0)
+	ws2.free()
 	ws.free()
 	fake.free()
 

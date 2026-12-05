@@ -1,0 +1,620 @@
+extends SceneTree
+
+## Offline deterministic selftest for CloudDeck (core/env/cloud_deck.gd).
+##
+## Run: Godot.exe.exe --headless --path . --script core/env/cloud_deck_selftest.gd
+##
+## No autoloads, no network. Pins what a screenshot cannot: the rule table (one
+## canned sample per genus), the identity (a clear sky is all zeros), that the
+## resolver is a pure function (same input, same deck; another hour another
+## seed; another site other cells), that nothing it returns is ever NaN or Inf,
+## that the layer covers overlap to the live sky cover, that convective cells
+## are born, drift and die continuously, and the genus ids the sky shader will
+## mirror.
+##
+## The ARCHIVE facts it encodes (measured 2026-12-04, Open-Meteo ERA5): the
+## archive has cloud_cover_mid / high and weather_code but CAPE, lifted index
+## and freezing level are null and its weather code never carries shower or
+## thunder codes, so on an archive day convection can only come from the PROXY.
+##
+## Carries EXPECTED_CHECKS: a Godot runtime error aborts the enclosing test
+## function while the suite still prints PASS.
+
+const EXPECTED_CHECKS := 80
+
+var _fails := 0
+var _checks := 0
+
+const SITE := 4242
+
+
+func _check(name: String, cond: bool, detail: String = "") -> void:
+	_checks += 1
+	if not cond:
+		_fails += 1
+		push_error("FAIL: %s  %s" % [name, detail])
+
+
+func _initialize() -> void:
+	_test_ids_and_helpers()
+	_test_identity()
+	_test_determinism()
+	_test_rules()
+	_test_archive_and_proxy()
+	_test_cover()
+	_test_blend()
+	_test_cells()
+	_test_presets_and_uniforms()
+	_test_fuzz()
+	_test_cost()
+	_check("expected check count", _checks == EXPECTED_CHECKS,
+		"ran %d, expected %d: a runtime error aborted a test function, or update EXPECTED_CHECKS" % [_checks, EXPECTED_CHECKS])
+	if _fails == 0:
+		print("CLOUD DECK SELFTEST PASS  (%d checks)" % _checks)
+	else:
+		print("CLOUD DECK SELFTEST FAIL  (%d of %d checks failed)" % [_fails, _checks])
+	quit(1 if _fails > 0 else 0)
+
+
+## A fair-weather mid-latitude sample (39 N, a July noon); `extra` overrides.
+func _s(extra: Dictionary = {}) -> Dictionary:
+	var s := {
+		"t_c": 24.0, "td_c": 16.0, "precip_mmh": 0.0, "showers_mmh": 0.0,
+		"cc": 0.0, "cc_low": 0.0, "cc_mid": 0.0, "cc_high": 0.0,
+		"sun_sin_alt": 0.8, "local_hour": 13.0, "doy": 196, "lat_deg": 39.0,
+		"wind_low_ms": 3.0, "wind_low_dir": 270.0, "wind_high_ms": 8.0, "wind_high_dir": 280.0,
+	}
+	for k in extra.keys():
+		s[k] = extra[k]
+	return s
+
+
+func _genera(deck: Dictionary) -> Array:
+	var out: Array = []
+	for l in deck["layers"]:
+		out.append(int((l as Dictionary)["genus"]))
+	return out
+
+
+func _layer_of(deck: Dictionary, genus: int) -> Dictionary:
+	for l in deck["layers"]:
+		if int((l as Dictionary)["genus"]) == genus:
+			return l
+	return {}
+
+
+func _all_zero(arr: PackedVector4Array) -> bool:
+	for v in arr:
+		if v != Vector4.ZERO:
+			return false
+	return true
+
+
+func _vec_finite(arr: PackedVector4Array) -> bool:
+	for v in arr:
+		if not (is_finite(v.x) and is_finite(v.y) and is_finite(v.z) and is_finite(v.w)):
+			return false
+	return true
+
+
+# ---------------------------------------------------------------------------
+
+func _test_ids_and_helpers() -> void:
+	# The sky shader mirrors these ids; never reorder.
+	_check("genus ids pinned",
+		CloudDeck.Genus.NONE == 0 and CloudDeck.Genus.ST == 1 and CloudDeck.Genus.SC == 2
+		and CloudDeck.Genus.CU == 3 and CloudDeck.Genus.TCU == 4 and CloudDeck.Genus.CB == 5
+		and CloudDeck.Genus.NS == 6 and CloudDeck.Genus.AC == 7 and CloudDeck.Genus.AS == 8
+		and CloudDeck.Genus.CS == 9 and CloudDeck.Genus.CI == 10 and CloudDeck.Genus.CC == 11)
+	_check("organisation ids pinned",
+		CloudDeck.Org.SHEET == 0 and CloudDeck.Org.CELLS == 1 and CloudDeck.Org.ROLLS == 2
+		and CloudDeck.Org.STREAKS == 3 and CloudDeck.Org.TOWERS == 4)
+	_check("limits", CloudDeck.MAX_LAYERS == 3 and CloudDeck.MAX_CELLS == 8
+		and CloudDeck.EARTH_R_M == 6371000.0 and CloudDeck.LCL_M_PER_C == 125.0)
+	# Espy 1836: 125 m per degree of dew-point depression.
+	_check("LCL: 8 C depression = 1000 m", absf(CloudDeck.lcl_m(24.0, 16.0) - 1000.0) <= 1.0)
+	_check("LCL clamps to 150..4000 m",
+		CloudDeck.lcl_m(10.0, 10.0) == 150.0 and CloudDeck.lcl_m(40.0, 0.0) == 4000.0)
+	_check("LCL with unknown inputs is finite (6 C assumed = 750 m)",
+		CloudDeck.lcl_m(NAN, 5.0) == 750.0 and CloudDeck.lcl_m(INF, NAN) == 750.0)
+	_check("tropopause: ~16 km tropics, 11 km at 45, 9 km polar",
+		CloudDeck.tropopause_m(0.0) == 16000.0 and CloudDeck.tropopause_m(45.0) == 11000.0
+		and CloudDeck.tropopause_m(85.0) == 9000.0 and CloudDeck.tropopause_m(-45.0) == 11000.0)
+	var t39 := CloudDeck.tropopause_m(39.0)
+	_check("tropopause at 39 N is above 11 km and falls poleward",
+		t39 > 11000.0 and t39 < 16000.0 and CloudDeck.tropopause_m(60.0) < t39)
+	var a := CloudDeck.site_seed(47.40, -122.20)
+	_check("site seed is stable, rounds to 0.01 degree and tells sites apart",
+		a == CloudDeck.site_seed(47.4004, -122.2004) and a != CloudDeck.site_seed(47.41, -122.20)
+		and a != CloudDeck.site_seed(47.40, -122.19) and a > 0 and a < 0x80000000
+		and CloudDeck.site_seed(NAN, INF) > 0)
+	var e := CloudDeck.etages(39.0)
+	_check("WMO etages: mid 2-7 km, high 5-13 km at temperate latitudes",
+		float(e["mid_lo"]) == 2000.0 and absf(float(e["mid_hi"]) - 7000.0) < 400.0
+		and float(e["high_lo"]) > 4500.0 and float(e["high_hi"]) < 15000.0)
+
+
+func _test_identity() -> void:
+	var b := CloudDeck.blank()
+	_check("blank: no layers, no cells, none source, zero cover",
+		(b["layers"] as Array).is_empty() and (b["cells"] as Array).is_empty()
+		and b["source"] == "none" and float(b["total_cover"]) == 0.0)
+	var clear := CloudDeck.resolve(_s(), 1000.0, SITE)
+	_check("cc 0 resolves to no layers and no cells",
+		(clear["layers"] as Array).is_empty() and (clear["cells"] as Array).is_empty()
+		and float(clear["total_cover"]) == 0.0)
+	_check("resolve of an empty sample is blank", CloudDeck.resolve({}, 5.0, SITE)["source"] == "none")
+	var u := CloudDeck.to_uniforms(CloudDeck.blank(), 0.0)
+	_check("to_uniforms(blank) layers are all zeros",
+		_all_zero(u["cloud_layers_a"]) and _all_zero(u["cloud_layers_b"]))
+	_check("to_uniforms(blank) cells are all zeros, count and halo 0",
+		_all_zero(u["cloud_cells_a"]) and _all_zero(u["cloud_cells_b"]) and _all_zero(u["cloud_cells_c"])
+		and int(u["cloud_cell_count"]) == 0 and float(u["cloud_halo"]) == 0.0)
+	var u2 := CloudDeck.to_uniforms(CloudDeck.blank(), 321.0)
+	_check("ground height only moves slots that are used",
+		_all_zero(u2["cloud_layers_a"]) and _all_zero(u2["cloud_cells_a"]))
+	_check("fixed sizes", (u["cloud_layers_a"] as PackedVector4Array).size() == CloudDeck.MAX_LAYERS
+		and (u["cloud_cells_a"] as PackedVector4Array).size() == CloudDeck.MAX_CELLS)
+	_check("describe(blank)", CloudDeck.describe(CloudDeck.blank()) == "Clear sky.")
+
+
+func _test_determinism() -> void:
+	var s := _s({"cc": 0.9, "cc_low": 0.5, "cc_mid": 0.6, "cc_high": 0.7, "cape": 700.0, "li": -2.0})
+	var a := CloudDeck.resolve(s, 17000.5, SITE)
+	var b := CloudDeck.resolve(s, 17000.5, SITE)
+	_check("same input, same deck", var_to_str(a) == var_to_str(b))
+	var c := CloudDeck.resolve(s, 17001.5, SITE)
+	var seeds_differ := true
+	for i in mini((a["layers"] as Array).size(), (c["layers"] as Array).size()):
+		if int(a["layers"][i]["seed"]) == int(c["layers"][i]["seed"]):
+			seeds_differ = false
+	_check("another hour, another layer seed", seeds_differ and not (a["layers"] as Array).is_empty())
+	var cb := _s({"cc": 0.8, "cc_low": 0.7, "wcode": 95, "cape": 2000.0, "precip_mmh": 5.0,
+		"showers_mmh": 5.0})
+	var c1 := CloudDeck.resolve(cb, 17000.5, SITE)
+	var c2 := CloudDeck.resolve(cb, 17000.5, SITE + 1)
+	_check("another site, other cells", not (c1["cells"] as Array).is_empty()
+		and var_to_str(c1["cells"]) != var_to_str(c2["cells"]))
+
+
+func _test_rules() -> void:
+	# Cb: a thunderstorm code, with an anvil above 10 km at 39 N.
+	var cb := CloudDeck.resolve(_s({"cc": 0.8, "cc_low": 0.7, "wcode": 95, "cape": 2000.0,
+		"precip_mmh": 6.0, "showers_mmh": 6.0}), 17000.5, SITE)
+	var cbl := _layer_of(cb, CloudDeck.Genus.CB)
+	_check("code 95 gives a Cb layer from the model", not cbl.is_empty() and cb["source"] == "model")
+	_check("Cb layer reaches the tropopause region (> 10 km) and starts at the LCL",
+		float(cbl["top_m"]) > 10000.0 and absf(float(cbl["base_m"]) - 1000.0) <= 1.0)
+	_check("Cb has cells with an anvil base above 7.5 km", not (cb["cells"] as Array).is_empty()
+		and float(cb["cells"][0]["anvil_base_m"]) > 7500.0)
+	var peak_top := 0.0
+	var peak_anvil := 0.0
+	for k in 60:
+		for c in CloudDeck.cells_at(_s({"cc": 0.8, "cc_low": 0.7, "wcode": 95, "cape": 2000.0}),
+				17000.0 + float(k) * 0.05, SITE, true):
+			peak_top = maxf(peak_top, float(c["top_m"]))
+			peak_anvil = maxf(peak_anvil, float(c["anvil_radius_m"]))
+	_check("a Cb tower tops out above 10 km and its anvil spreads", peak_top > 10000.0 and peak_anvil > 10000.0,
+		"top %.0f anvil %.0f" % [peak_top, peak_anvil])
+	# CAPE > 1000 with showers also makes a Cb.
+	var cb2 := CloudDeck.resolve(_s({"cc": 0.7, "cc_low": 0.6, "cape": 1500.0, "showers_mmh": 2.0,
+		"precip_mmh": 2.0}), 17000.5, SITE)
+	_check("CAPE 1500 with showers is a Cb", not _layer_of(cb2, CloudDeck.Genus.CB).is_empty())
+	# TCu: CAPE 600 at 15:00.
+	var tcu := CloudDeck.resolve(_s({"cc": 0.5, "cc_low": 0.5, "cape": 600.0, "li": -3.0,
+		"local_hour": 15.0}), 17000.5, SITE)
+	_check("CAPE 600 at 15:00 is a TCu with cells",
+		not _layer_of(tcu, CloudDeck.Genus.TCU).is_empty() and not (tcu["cells"] as Array).is_empty())
+	var tl := _layer_of(tcu, CloudDeck.Genus.TCU)
+	_check("TCu top is 4-7 km above ground", float(tl["top_m"]) >= 4000.0 and float(tl["top_m"]) <= 7000.0)
+	# TCu from a shower code with no thunder.
+	var tcu2 := CloudDeck.resolve(_s({"cc": 0.5, "cc_low": 0.5, "wcode": 81, "showers_mmh": 1.0,
+		"precip_mmh": 1.0}), 17000.5, SITE)
+	_check("shower code 81 without thunder is a TCu", not _layer_of(tcu2, CloudDeck.Genus.TCU).is_empty())
+	# Ns: steady rain under a low and mid overcast.
+	var ns := CloudDeck.resolve(_s({"cc": 0.97, "cc_low": 0.9, "cc_mid": 0.9, "precip_mmh": 2.0,
+		"cape": 20.0, "li": 3.0, "sun_sin_alt": 0.4}), 17000.5, SITE)
+	var nl := _layer_of(ns, CloudDeck.Genus.NS)
+	_check("2 mm/h steady, low+mid overcast, CAPE 20 is Ns", not nl.is_empty())
+	_check("Ns base 500-1500 m and tops well above the freezing level estimate",
+		float(nl["base_m"]) >= 500.0 and float(nl["base_m"]) <= 1500.0
+		and float(nl["top_m"]) >= float(nl["base_m"]) + 1500.0)
+	_check("Ns replaces the mid layer (no separate As under it)",
+		_layer_of(ns, CloudDeck.Genus.AS).is_empty() and _layer_of(ns, CloudDeck.Genus.AC).is_empty())
+	# Sc: a stable evening under a low deck.
+	var sc := CloudDeck.resolve(_s({"cc": 0.8, "cc_low": 0.8, "cape": 20.0, "li": 3.0,
+		"local_hour": 19.0, "sun_sin_alt": 0.1}), 17000.5, SITE)
+	_check("a stable 19:00 with cc_low 0.8 is Sc", not _layer_of(sc, CloudDeck.Genus.SC).is_empty())
+	# Cu: a fair noon with LCL 1200 m and cc_low 0.3.
+	var cu := CloudDeck.resolve(_s({"cc": 0.3, "cc_low": 0.3, "t_c": 28.0, "td_c": 18.4, "cape": 200.0,
+		"li": -1.0}), 17000.5, SITE)
+	var cul := _layer_of(cu, CloudDeck.Genus.CU)
+	_check("a fair noon with LCL 1200 m is a Cu based at the LCL",
+		not cul.is_empty() and absf(float(cul["base_m"]) - 1200.0) <= 1.0)
+	# St: fog-height base, saturated, stable.
+	var st := CloudDeck.resolve(_s({"cc": 0.9, "cc_low": 0.9, "t_c": 8.0, "td_c": 7.6, "cape": 0.0,
+		"li": 5.0, "local_hour": 6.0, "sun_sin_alt": 0.1}), 17000.5, SITE)
+	var stl := _layer_of(st, CloudDeck.Genus.ST)
+	_check("saturated, stable, low base is St under 300 m", not stl.is_empty() and float(stl["base_m"]) <= 300.0)
+	# Mid levels.
+	var as_deck := CloudDeck.resolve(_s({"cc": 0.9, "cc_mid": 0.9}), 17000.5, SITE)
+	_check("cc_mid 0.9 is As (2-7 km)", not _layer_of(as_deck, CloudDeck.Genus.AS).is_empty()
+		and float(_layer_of(as_deck, CloudDeck.Genus.AS)["base_m"]) >= 2000.0)
+	var ac_deck := CloudDeck.resolve(_s({"cc": 0.4, "cc_mid": 0.4}), 17000.5, SITE)
+	_check("cc_mid 0.4 is Ac", not _layer_of(ac_deck, CloudDeck.Genus.AC).is_empty())
+	# High levels.
+	var cs := CloudDeck.resolve(_s({"cc": 0.85, "cc_high": 0.85}), 17000.5, SITE)
+	_check("cc_high 0.85 is Cs above 5 km", not _layer_of(cs, CloudDeck.Genus.CS).is_empty()
+		and float(_layer_of(cs, CloudDeck.Genus.CS)["base_m"]) >= 5000.0)
+	_check("a Cs sheet carries a 22 degree halo", CloudDeck.halo_of(cs) > 0.5)
+	var ci_n := 0
+	var cs_n := 0
+	var wrong := 0
+	for k in 20:
+		var d := CloudDeck.resolve(_s({"cc": 0.3, "cc_high": 0.3}), 17000.5 + float(k), SITE)
+		var g := _genera(d)
+		if g.has(CloudDeck.Genus.CI):
+			ci_n += 1
+		if g.has(CloudDeck.Genus.CS):
+			cs_n += 1
+		if not (g.has(CloudDeck.Genus.CI) or g.has(CloudDeck.Genus.CC)):
+			wrong += 1
+	_check("cc_high 0.3 is Ci (sometimes rippled Cc), never Cs", cs_n == 0 and wrong == 0 and ci_n >= 8,
+		"ci %d cs %d wrong %d" % [ci_n, cs_n, wrong])
+	_check("the etages stack: low < mid < high bases",
+		_ordered_stack(CloudDeck.resolve(_s({"cc": 0.95, "cc_low": 0.4, "cc_mid": 0.5, "cc_high": 0.6,
+			"cape": 100.0, "li": 1.0}), 17000.5, SITE)))
+
+
+func _ordered_stack(deck: Dictionary) -> bool:
+	var layers: Array = deck["layers"]
+	if layers.size() != 3:
+		return false
+	return float(layers[0]["base_m"]) < float(layers[1]["base_m"]) \
+		and float(layers[1]["base_m"]) < float(layers[2]["base_m"])
+
+
+func _test_archive_and_proxy() -> void:
+	# An archive-style hour: weather code 63 (rain, never a shower or thunder
+	# code), CAPE null, 8 mm/h at 16:00 in July at 26 C. Convection must come
+	# from the PROXY, not from the code.
+	var arch := _s({"cc": 0.9, "cc_low": 0.7, "cc_mid": 0.4, "cc_high": 0.3, "wcode": 63,
+		"precip_mmh": 8.0, "t_c": 26.0, "td_c": 20.0, "local_hour": 16.0, "doy": 196})
+	var d := CloudDeck.resolve(arch, 17000.5, SITE)
+	_check("archive code 63 + 8 mm/h, 16:00, July, 26 C resolves convective by the proxy",
+		not _layer_of(d, CloudDeck.Genus.CB).is_empty() and d["source"] == "proxy")
+	_check("the proxy deck has cells (a Cb needs towers)", not (d["cells"] as Array).is_empty())
+	# The same hour with the model's CAPE is a model decision.
+	var model := CloudDeck.resolve(_s({"cc": 0.9, "cc_low": 0.7, "wcode": 63, "precip_mmh": 8.0,
+		"showers_mmh": 8.0, "cape": 2000.0, "t_c": 26.0, "td_c": 20.0, "local_hour": 16.0}), 17000.5, SITE)
+	_check("with CAPE present the decision is the model's", model["source"] == "model"
+		and not _layer_of(model, CloudDeck.Genus.CB).is_empty())
+	# An archive code 65 (heavy rain) must not be read as "not thunder".
+	var d65 := CloudDeck.resolve(_s({"cc": 0.9, "cc_low": 0.6, "wcode": 65, "precip_mmh": 12.0,
+		"t_c": 27.0, "td_c": 21.0, "local_hour": 15.0}), 17000.5, SITE)
+	_check("archive code 65 with heavy afternoon rain is still convective (proxy)",
+		not _layer_of(d65, CloudDeck.Genus.CB).is_empty() and d65["source"] == "proxy")
+	# The proxy needs the afternoon, a warm surface and a warm season.
+	var night := CloudDeck.resolve(_s({"cc": 0.9, "cc_low": 0.6, "wcode": 63, "precip_mmh": 8.0,
+		"local_hour": 2.0, "sun_sin_alt": -0.5}), 17000.5, SITE)
+	var winter := CloudDeck.resolve(_s({"cc": 0.9, "cc_low": 0.6, "wcode": 63, "precip_mmh": 8.0,
+		"t_c": 5.0, "td_c": 4.0, "doy": 15, "lat_deg": 50.0, "local_hour": 15.0}), 17000.5, SITE)
+	_check("no proxy convection at 02:00 or in a cold season",
+		_layer_of(night, CloudDeck.Genus.CB).is_empty() and _layer_of(winter, CloudDeck.Genus.CB).is_empty()
+		and _layer_of(night, CloudDeck.Genus.TCU).is_empty() and _layer_of(winter, CloudDeck.Genus.TCU).is_empty())
+	# Total cover only (a generated year, HA live, the manual slider).
+	var tot := CloudDeck.resolve(_s({"cc": 0.6}), 17000.5, SITE)
+	_check("a total only is total_only, with layers", tot["source"] == "total_only"
+		and not (tot["layers"] as Array).is_empty())
+	var tot2 := CloudDeck.resolve({"cc": 0.9, "lat_deg": 10.0}, 17000.5, SITE)
+	_check("a bare total with nothing else is still a deck", tot2["source"] == "total_only"
+		and float(tot2["total_cover"]) > 0.8)
+
+
+func _test_cover() -> void:
+	var cases: Array = [
+		_s({"cc": 0.2, "cc_low": 0.1, "cc_mid": 0.1, "cc_high": 0.05}),
+		_s({"cc": 0.5, "cc_low": 0.4, "cc_mid": 0.3, "cc_high": 0.5}),
+		_s({"cc": 0.8, "cc_low": 0.6, "cc_mid": 0.7, "cc_high": 0.9, "cape": 400.0}),
+		_s({"cc": 0.95, "cc_low": 0.9, "cc_mid": 0.9, "cc_high": 0.9, "precip_mmh": 1.5, "cape": 30.0}),
+		_s({"cc": 0.35, "cc_mid": 0.8}),
+		_s({"cc": 0.6, "cc_high": 0.9}),
+		_s({"cc": 0.97, "cc_low": 0.3, "cc_mid": 0.2}),
+		_s({"cc": 0.1, "cc_low": 0.6, "cc_mid": 0.6}),
+		_s({"cc": 0.7}),
+		_s({"cc": 0.99, "cc_low": 0.1, "cc_mid": 0.1, "cc_high": 0.1}),
+	]
+	var worst := 0.0
+	for c in cases:
+		var d := CloudDeck.resolve(c, 17000.5, SITE)
+		var covers: Array = []
+		for l in d["layers"]:
+			covers.append(float((l as Dictionary)["cover"]))
+		var overlap := 1.0
+		for x in covers:
+			overlap *= 1.0 - float(x)
+		overlap = 1.0 - overlap
+		worst = maxf(worst, maxf(absf(overlap - minf(float(c["cc"]), 0.995)),
+			absf(float(d["total_cover"]) - overlap)))
+	_check("layer covers overlap to the supplied sky cover within 0.03", worst <= 0.03, "worst %.4f" % worst)
+	# With no total, the split's own overlap stands.
+	var d2 := CloudDeck.resolve(_s({"cc": NAN, "cc_low": 0.5, "cc_mid": 0.5}), 17000.5, SITE)
+	_check("without a total the split is taken as it is (overlap 0.75)",
+		absf(float(d2["total_cover"]) - 0.75) <= 0.03, str(d2["total_cover"]))
+	# Microclimate's low_delta moves the low deck only.
+	var base := CloudDeck.resolve(_s({"cc": NAN, "cc_low": 0.6, "cc_high": 0.3}), 17000.5, SITE)
+	var cleared := CloudDeck.resolve(_s({"cc": NAN, "cc_low": 0.6, "cc_high": 0.3, "low_delta": -0.6}), 17000.5, SITE)
+	_check("low_delta thins the low cloud and not the high",
+		float(cleared["total_cover"]) < float(base["total_cover"]) - 0.2
+		and not _layer_of(cleared, CloudDeck.Genus.CI).is_empty())
+
+
+func _test_blend() -> void:
+	var a := CloudDeck.resolve(_s({"cc": 0.3, "cc_mid": 0.3}), 17000.5, SITE)
+	var b := CloudDeck.resolve(_s({"cc": 0.9, "cc_mid": 0.6, "cc_high": 0.6}), 17001.5, SITE)
+	_check("blend f=0 is a, f=1 is b", var_to_str(CloudDeck.blend(a, b, 0.0)) == var_to_str(a)
+		and var_to_str(CloudDeck.blend(a, b, 1.0)) == var_to_str(b))
+	var prev := -1.0
+	var mono := true
+	for i in 11:
+		var m := CloudDeck.blend(a, b, float(i) / 10.0)
+		var tc := float(m["total_cover"])
+		if tc < prev - 1e-9:
+			mono = false
+		prev = tc
+	_check("blend total cover rises monotonically from a to b", mono)
+	var half := CloudDeck.blend(a, b, 0.5)
+	_check("a layer on one side only fades (a high deck appears at half cover)",
+		not _layer_of(half, CloudDeck.Genus.CI).is_empty() or not _layer_of(half, CloudDeck.Genus.CS).is_empty()
+		or not _layer_of(half, CloudDeck.Genus.CC).is_empty())
+	var cu := CloudDeck.preset("fair_cu")
+	var fade := CloudDeck.blend(cu, CloudDeck.blank(), 0.5)
+	_check("fading to a clear sky halves the cover",
+		absf(float(_layer_of(fade, CloudDeck.Genus.CU)["cover"]) - 0.175) < 1e-6)
+	_check("blend with garbage f is a", var_to_str(CloudDeck.blend(a, b, NAN)) == var_to_str(a))
+	var same := CloudDeck.blend(CloudDeck.preset("ac"), CloudDeck.preset("ac"), 0.5)
+	_check("the same genus on both sides lerps in place (one layer)",
+		(same["layers"] as Array).size() == 1)
+
+
+func _test_cells() -> void:
+	var s := _s({"cc": 0.8, "cc_low": 0.7, "wcode": 95, "cape": 2000.0, "precip_mmh": 4.0,
+		"showers_mmh": 4.0, "wind_low_ms": 1.0, "wind_low_dir": 270.0, "wind_high_ms": 2.0,
+		"wind_high_dir": 270.0})
+	_check("no cells unless convective", CloudDeck.cells_at(s, 17000.5, SITE, false).is_empty())
+	# Scrubbing forward and back gives the same cells at the same hours.
+	var fwd: Dictionary = {}
+	var h0 := 17000.0
+	for k in 81:
+		fwd[k] = var_to_str(CloudDeck.cells_at(s, h0 + float(k) * 0.05, SITE, true))
+	var same := true
+	for k in range(80, -1, -1):
+		if var_to_str(CloudDeck.cells_at(s, h0 + float(k) * 0.05, SITE, true)) != fwd[k]:
+			same = false
+	_check("cells are the same scrubbing forward and back", same)
+	# Step size over one 0.01 h tick: the cells' own travel, no pops.
+	var max_step := 0.0
+	var count_ok := true
+	var min_count := 99
+	var matched := 0
+	var t := 17002.0
+	while t < 17008.0:
+		var c0 := CloudDeck.cells_at(s, t, SITE, true)
+		var c1 := CloudDeck.cells_at(s, t + 0.01, SITE, true)
+		if c0.size() > CloudDeck.MAX_CELLS or c1.size() > CloudDeck.MAX_CELLS:
+			count_ok = false
+		min_count = mini(min_count, c0.size())
+		for x in c0:
+			for y in c1:
+				if int(x["id"]) == int(y["id"]):
+					matched += 1
+					var dx := float(y["x_m"]) - float(x["x_m"])
+					var dz := float(y["z_m"]) - float(x["z_m"])
+					max_step = maxf(max_step, sqrt(dx * dx + dz * dz))
+		t += 0.01
+	_check("a cell moves < 60 m in 0.01 h (1.4 m/s steering wind = 50 m)", matched > 100 and max_step < 60.0 \
+		and max_step > 40.0, "max %.1f over %d pairs" % [max_step, matched])
+	_check("never more than MAX_CELLS cells", count_ok)
+	_check("a Cb hour always holds a cell (the anvil outlives the tower)", min_count >= 1, "min %d" % min_count)
+	# A strong wind still moves cells only by its own travel.
+	var strong := s.duplicate()
+	strong["wind_low_ms"] = 15.0
+	strong["wind_high_ms"] = 15.0
+	var max_strong := 0.0
+	var t2 := 17002.0
+	while t2 < 17005.0:
+		var d0 := CloudDeck.cells_at(strong, t2, SITE, true)
+		var d1 := CloudDeck.cells_at(strong, t2 + 0.01, SITE, true)
+		for x in d0:
+			for y in d1:
+				if int(x["id"]) == int(y["id"]):
+					var dx2 := float(y["x_m"]) - float(x["x_m"])
+					var dz2 := float(y["z_m"]) - float(x["z_m"])
+					max_strong = maxf(max_strong, sqrt(dx2 * dx2 + dz2 * dz2))
+		t2 += 0.01
+	_check("at 15 m/s a step is the wind's travel (540 m) and no more", max_strong <= 15.0 * 36.0 * 1.001
+		and max_strong >= 15.0 * 36.0 * 0.99, "%.1f" % max_strong)
+	# Maturity and the anvil are 0 where a cell is born and where it ends.
+	var seen: Dictionary = {}
+	var last: Dictionary = {}
+	var born_ok := true
+	var end_ok := true
+	var t3 := 17000.0
+	while t3 < 17008.0:
+		var cs := CloudDeck.cells_at(s, t3, SITE, true)
+		var ids_now: Dictionary = {}
+		for c in cs:
+			var id := int(c["id"])
+			ids_now[id] = true
+			if not seen.has(id):
+				seen[id] = true
+				if t3 > 17000.1 and (float(c["maturity"]) > 0.05 or float(c["anvil_radius_m"]) > 300.0):
+					born_ok = false
+			last[id] = c
+		for id in last.keys():
+			if not ids_now.has(id) and t3 > 17000.1:
+				var lc: Dictionary = last[id]
+				if float(lc["maturity"]) > 0.05 or float(lc["anvil_radius_m"]) > 300.0:
+					end_ok = false
+				last.erase(id)
+		t3 += 0.005
+	_check("cells are born with maturity 0 and no anvil (nothing pops in)", born_ok and seen.size() > 5)
+	_check("cells end with maturity 0 and no anvil (nothing pops out)", end_ok)
+	# TCu: life under an hour, no anvil, always one about.
+	var ts := _s({"cc": 0.5, "cc_low": 0.5, "cape": 600.0, "li": -3.0})
+	var tmin := 99
+	var tanvil := 0.0
+	var tt := 17000.0
+	while tt < 17010.0:
+		var tc := CloudDeck.cells_at(ts, tt, SITE, true)
+		tmin = mini(tmin, tc.size())
+		for c in tc:
+			tanvil = maxf(tanvil, float(c["anvil_radius_m"]))
+		tt += 0.05
+	_check("TCu cells carry no anvil and are always present", tanvil == 0.0 and tmin >= 1, "min %d" % tmin)
+
+
+func _test_presets_and_uniforms() -> void:
+	var want := {
+		"clear": CloudDeck.Genus.NONE, "fair_cu": CloudDeck.Genus.CU, "sc_overcast": CloudDeck.Genus.SC,
+		"ns_rain": CloudDeck.Genus.NS, "tcu": CloudDeck.Genus.TCU, "cb_anvil": CloudDeck.Genus.CB,
+		"ac": CloudDeck.Genus.AC, "as": CloudDeck.Genus.AS, "cs_halo": CloudDeck.Genus.CS,
+		"ci": CloudDeck.Genus.CI,
+	}
+	var all_named := true
+	var all_forced := true
+	var all_finite := true
+	for name in CloudDeck.PRESET_NAMES:
+		var d := CloudDeck.preset(name)
+		var g := _genera(d)
+		var expect: int = want[name]
+		if expect == CloudDeck.Genus.NONE:
+			if not g.is_empty():
+				all_named = false
+		elif not g.has(expect):
+			all_named = false
+		if d["source"] != "forced":
+			all_forced = false
+		var u := CloudDeck.to_uniforms(d, 50.0)
+		if not (_vec_finite(u["cloud_layers_a"]) and _vec_finite(u["cloud_cells_a"])
+				and _vec_finite(u["cloud_cells_b"]) and is_finite(float(u["cloud_halo"]))):
+			all_finite = false
+	_check("every preset carries its named genus", all_named and CloudDeck.PRESET_NAMES.size() == 10)
+	_check("presets are forced decks and their uniforms are finite", all_forced and all_finite)
+	_check("an unknown preset is the identity", var_to_str(CloudDeck.preset("nonsense")) == var_to_str(CloudDeck.blank()))
+	var cb := CloudDeck.preset("cb_anvil")
+	var u := CloudDeck.to_uniforms(cb, 100.0)
+	var la: PackedVector4Array = u["cloud_layers_a"]
+	_check("uniforms: layer slot 0 is (genus id, base + ground, top + ground, cover)",
+		int(la[0].x) == CloudDeck.Genus.CB and la[0].y == 1300.0 and la[0].z == 10600.0 and absf(la[0].w - 0.55) < 1e-6)
+	_check("uniforms: cell count and the anvil fields pack",
+		int(u["cloud_cell_count"]) == 2 and (u["cloud_cells_b"] as PackedVector4Array)[0].z == 28000.0
+		and (u["cloud_cells_b"] as PackedVector4Array)[0].y == 8600.0)
+	_check("uniforms: the halo is only for a high ice sheet",
+		float(CloudDeck.to_uniforms(CloudDeck.preset("cs_halo"), 0.0)["cloud_halo"]) > 0.5
+		and float(CloudDeck.to_uniforms(CloudDeck.preset("fair_cu"), 0.0)["cloud_halo"]) == 0.0
+		and float(CloudDeck.to_uniforms(CloudDeck.preset("ci"), 0.0)["cloud_halo"]) < 0.2)
+	var words := CloudDeck.describe(CloudDeck.preset("fair_cu"))
+	_check("describe names the genus and its height", words.begins_with("Cumulus at 1.3 km"), words)
+	var mixed := CloudDeck.resolve(_s({"cc": 0.9, "cc_low": 0.3, "cc_high": 0.5, "cape": 100.0, "li": 1.0}), 17000.5, SITE)
+	var dtext := CloudDeck.describe(mixed)
+	_check("describe lists the layers low to high and says how they were inferred",
+		dtext.contains(" at ") and dtext.contains("km") and dtext.contains("model"), dtext)
+
+
+func _test_fuzz() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 20261204
+	var keys := ["t_c", "td_c", "precip_mmh", "showers_mmh", "cc", "cc_low", "cc_mid", "cc_high", "cape",
+		"li", "fzl_m", "wcode", "sun_sin_alt", "local_hour", "doy", "lat_deg", "wind_low_ms", "wind_low_dir",
+		"wind_high_ms", "wind_high_dir", "low_delta"]
+	var finite_ok := true
+	var struct_ok := true
+	var cells_ok := true
+	var uniforms_ok := true
+	var text_ok := true
+	var blend_ok := true
+	var prev: Dictionary = {}
+	for run in 200:
+		var s: Dictionary = {}
+		for k in keys:
+			var r := rng.randi_range(0, 9)
+			if r == 0:
+				continue    # missing
+			elif r == 1:
+				s[k] = NAN
+			elif r == 2:
+				s[k] = INF if rng.randf() < 0.5 else -INF
+			elif r == 3:
+				s[k] = rng.randf_range(-500.0, 500.0)
+			elif r == 4:
+				s[k] = "garbage"
+			else:
+				s[k] = rng.randf_range(0.0, 1.0) * (100.0 if k in ["cape", "t_c"] else 1.0)
+		var abs_h := rng.randf_range(10000.0, 80000.0) if rng.randf() < 0.9 else NAN
+		var d := CloudDeck.resolve(s, abs_h, rng.randi())
+		if not _deck_finite(d):
+			finite_ok = false
+		var layers: Array = d["layers"]
+		if layers.size() > CloudDeck.MAX_LAYERS:
+			struct_ok = false
+		var last_base := -1.0
+		for l in layers:
+			var lay: Dictionary = l
+			if float(lay["base_m"]) < last_base or float(lay["base_m"]) >= float(lay["top_m"]) \
+					or float(lay["cover"]) < 0.0 or float(lay["cover"]) > 1.0:
+				struct_ok = false
+			last_base = float(lay["base_m"])
+		if float(d["total_cover"]) < 0.0 or float(d["total_cover"]) > 1.0:
+			struct_ok = false
+		if (d["cells"] as Array).size() > CloudDeck.MAX_CELLS:
+			cells_ok = false
+		var forced := CloudDeck.cells_at(s, abs_h, 7, true)
+		if forced.size() > CloudDeck.MAX_CELLS:
+			cells_ok = false
+		for c in forced:
+			for k in ["x_m", "z_m", "base_m", "top_m", "radius_m", "anvil_base_m", "anvil_radius_m", "maturity"]:
+				if not is_finite(float((c as Dictionary)[k])):
+					cells_ok = false
+		var u := CloudDeck.to_uniforms(d, rng.randf_range(-100.0, 3000.0) if run % 3 else NAN)
+		if not (_vec_finite(u["cloud_layers_a"]) and _vec_finite(u["cloud_layers_b"])
+				and _vec_finite(u["cloud_cells_a"]) and _vec_finite(u["cloud_cells_b"])
+				and _vec_finite(u["cloud_cells_c"]) and is_finite(float(u["cloud_halo"]))):
+			uniforms_ok = false
+		if CloudDeck.describe(d).is_empty():
+			text_ok = false
+		if not prev.is_empty():
+			if not _deck_finite(CloudDeck.blend(prev, d, rng.randf())):
+				blend_ok = false
+		prev = d
+	_check("fuzz: every output is finite under NaN / Inf / garbage input (200 runs)", finite_ok)
+	_check("fuzz: at most 3 layers, sorted by base, base < top, covers in 0..1", struct_ok)
+	_check("fuzz: at most MAX_CELLS cells, every cell number finite", cells_ok)
+	_check("fuzz: uniforms are finite (a NaN ground height too)", uniforms_ok)
+	_check("fuzz: describe always says something, and a blend stays finite", text_ok and blend_ok)
+
+
+func _deck_finite(d: Dictionary) -> bool:
+	if not is_finite(float(d["total_cover"])):
+		return false
+	for l in d["layers"]:
+		for k in ["base_m", "top_m", "cover"]:
+			if not is_finite(float((l as Dictionary)[k])):
+				return false
+	for c in d["cells"]:
+		for k in ["x_m", "z_m", "base_m", "top_m", "radius_m", "anvil_base_m", "anvil_radius_m", "maturity"]:
+			if not is_finite(float((c as Dictionary)[k])):
+				return false
+	return true
+
+
+func _test_cost() -> void:
+	var s := _s({"cc": 0.9, "cc_low": 0.7, "cc_mid": 0.5, "cc_high": 0.4, "cape": 900.0, "li": -2.0,
+		"precip_mmh": 2.0, "showers_mmh": 2.0})
+	var n := 2000
+	var t0 := Time.get_ticks_usec()
+	for i in n:
+		CloudDeck.resolve(s, 17000.0 + float(i) * 0.01, SITE)
+	var us := float(Time.get_ticks_usec() - t0) / float(n)
+	print("cloud deck: resolve %.1f us a call (a convective deck with cells; target < 50 us on a release build)" % us)
+	_check("resolve stays far below a frame (< 1000 us a call even in a debug build)", us < 1000.0, "%.1f us" % us)

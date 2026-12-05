@@ -1,0 +1,226 @@
+extends RefCounted
+
+## Sandbox, read-only: what the SKY costs on the GPU, and how much of that is
+## the clouds (F-042 Phase 0a; plans/CLOUD_TYPES_PLAN.md). The sky shader runs
+## for every sky pixel every frame, so the numbers depend on how much sky is
+## on screen: four views from the player's eye (the saved view, 60 degrees up,
+## 5 degrees up toward the sun, 5 degrees up away from it).
+##
+## Per view, the renderer's measured GPU time with:
+##   half       the shader as shipped, cloud cover held at 0.5
+##   overcast   cloud cover held at 1.0
+##   clouds_off Main.clear_sky_override (no cumulus, no cirrus)
+##   sky_const  a sky() that writes one colour (the floor: no sky work at all)
+##   qres_empty the shipped shader with `use_quarter_res_pass` and an empty
+##              quarter-resolution pass: what switching that pass ON costs
+##              before anything is drawn in it (decides Phase 4a's strategy)
+## then `half` against `qres_empty` again with the clock running at 60x (the
+## sky radiance is re-rendered as the sun moves, quarter pass included).
+## Variants are built at run time; nothing is saved. Alternates twice so
+## drift averages out.
+##   tools\harness.ps1 -World mtvernon -RunScript res://tools/bench/sky_cost_bench.gd -UserArgs @("--window-size=1920x1080") -Timeout 900
+## Prints `skybench …` lines.
+
+const SETTLE_S := 1.2
+const SAMPLE_S := 2.5
+const PARK_HOUR := 13.0
+const CLAIM := "sky_cost_bench"
+const VIEWS := ["player", "up60", "horizon_sun", "horizon_anti"]
+const VARIANTS := ["half", "overcast", "clouds_off", "sky_const", "qres_empty"]
+
+
+func run(main: Node, _harness: Node) -> Dictionary:
+	var tree := main.get_tree()
+	var sgv: Node = main.find_child("SystemGraphView", true, false)
+	if sgv != null and bool(sgv.get("visible")) and sgv.has_method("close_graph_view"):
+		sgv.call("close_graph_view")
+	for _i in 240:
+		await tree.process_frame
+	var we = main.get("environment")
+	var env: Environment = (we as WorldEnvironment).environment if we is WorldEnvironment else null
+	if env == null or env.sky == null or not (env.sky.sky_material is ShaderMaterial):
+		return {"ok": false, "why": "no sky shader material"}
+	var solar: Node = main.find_child("SolarUI", true, false)
+	if solar == null or not solar.has_method("set_cloud_cover_from_slider"):
+		return {"ok": false, "why": "no SolarUI cloud slider hook"}
+	var mat := env.sky.sky_material as ShaderMaterial
+	var ship: Shader = mat.shader
+	var shaders := {"ship": ship, "sky_const": _const_shader(), "qres_empty": _qres_shader(ship.code)}
+	if shaders["qres_empty"] == null:
+		return {"ok": false, "why": "could not build the quarter-res variant (no `void sky()` found)"}
+
+	var vp := main.get_viewport()
+	var rid := vp.get_viewport_rid()
+	RenderingServer.viewport_set_measure_render_time(rid, true)
+	var clock: Object = main.get("clock")
+	var ts0 := float(main.get("time_scale"))
+	var dt0 := float(clock.get("day_time")) if clock != null else PARK_HOUR
+	var manual0 := bool(solar.get("_user_weather_manual_override"))
+	var wxsim0 := bool(solar.get("_wx_sim_enabled"))
+	var base0 := float(solar.get("_base_cloud_cover"))
+	main.set("time_scale", 0.0)
+	if clock != null:
+		clock.set("day_time", PARK_HOUR)
+	await _wait(tree, 2.0)
+
+	var pc := vp.get_camera_3d()
+	var eye := pc.global_position if pc != null else Vector3(0.0, 2.0, 0.0)
+	var cam := Camera3D.new()
+	cam.fov = pc.fov if pc != null else 75.0
+	cam.far = pc.far if pc != null else 4000.0
+	if pc != null:
+		cam.environment = pc.environment
+		cam.attributes = pc.attributes
+		cam.cull_mask = pc.cull_mask
+	main.add_child(cam)
+	var sun_node = main.get("sun")
+	var to_sun := Vector3(0.0, 0.7, 0.7)
+	if sun_node is Node3D:
+		to_sun = (sun_node as Node3D).global_transform.basis.z
+	var bearing := Vector3(to_sun.x, 0.0, to_sun.z)
+	bearing = bearing.normalized() if bearing.length() > 0.01 else Vector3(0.0, 0.0, 1.0)
+	var side := bearing.cross(Vector3.UP).normalized()
+	print("skybench: window %s · scale_3d %.2f · msaa %d · taa %s · sky process mode %d · radiance %d · sun altitude %.1f deg" % [
+		str(vp.size), vp.scaling_3d_scale, int(vp.msaa_3d), str(vp.use_taa),
+		int(env.sky.process_mode), int(env.sky.radiance_size),
+		rad_to_deg(asin(clampf(to_sun.normalized().y, -1.0, 1.0)))])
+
+	var rows := {}
+	for view in VIEWS:
+		if view == "player":
+			main.call("pop_camera_claim", CLAIM)
+		else:
+			var dir := side
+			var pitch := 60.0
+			if view == "horizon_sun":
+				dir = bearing
+				pitch = 5.0
+			elif view == "horizon_anti":
+				dir = -bearing
+				pitch = 5.0
+			var d := (dir * cos(deg_to_rad(pitch)) + Vector3.UP * sin(deg_to_rad(pitch))).normalized()
+			cam.global_position = eye
+			cam.look_at(eye + d * 100.0, Vector3.UP)
+			main.call("push_camera_claim", CLAIM, {"camera_id": cam.get_instance_id()})
+		for rep in 2:
+			for variant in VARIANTS:
+				_apply(main, solar, mat, shaders, variant)
+				await _wait(tree, SETTLE_S)
+				var s := await _sample(tree, rid)
+				_note(rows, "%s|%s" % [view, variant], s)
+				if rep == 0:
+					print("skybench:   %-12s %-10s cutoff %.2f weight %.2f cirrus %.2f" % [view, variant,
+						float(main.get("clouds_cutoff")), float(main.get("clouds_weight")), float(main.get("cirrus_amount"))])
+		_apply(main, solar, mat, shaders, "half")
+
+	# The clock running: the sky radiance follows the sun, so the quarter pass
+	# (if on) is paid in the cubemap update too.
+	cam.global_position = eye
+	cam.look_at(eye + (side * 0.5 + Vector3.UP * 0.866).normalized() * 100.0, Vector3.UP)
+	main.call("push_camera_claim", CLAIM, {"camera_id": cam.get_instance_id()})
+	for rep in 2:
+		for variant in ["half", "qres_empty"]:
+			_apply(main, solar, mat, shaders, variant)
+			if clock != null:
+				clock.set("day_time", PARK_HOUR)
+			main.set("time_scale", 60.0 / 3600.0)
+			await _wait(tree, SETTLE_S)
+			var s := await _sample(tree, rid)
+			_note(rows, "up60 at 60x|%s" % variant, s)
+	main.set("time_scale", 0.0)
+
+	# Put everything back.
+	mat.shader = ship
+	main.set("clear_sky_override", false)
+	solar.set("_base_cloud_cover", base0)
+	solar.set("_user_weather_manual_override", manual0)
+	solar.set("_wx_sim_enabled", wxsim0)
+	main.call("pop_camera_claim", CLAIM)
+	cam.queue_free()
+	if clock != null:
+		clock.set("day_time", dt0)
+	main.set("time_scale", ts0)
+
+	var out := {"ok": true}
+	for view in VIEWS + ["up60 at 60x"]:
+		var ref := _mean(rows.get("%s|half" % view, []), "gpu")
+		for variant in VARIANTS:
+			var key := "%s|%s" % [view, variant]
+			if not rows.has(key):
+				continue
+			var g := _mean(rows[key], "gpu")
+			print("skybench %-13s %-10s GPU %6.2f ms (p90 %6.2f, vs half %+6.2f)" % [
+				view, variant, g, _mean(rows[key], "p90"), g - ref])
+			out[key] = snappedf(g, 0.01)
+	return out
+
+
+func _apply(main: Node, solar: Node, mat: ShaderMaterial, shaders: Dictionary, variant: String) -> void:
+	mat.shader = shaders[variant] if shaders.has(variant) else shaders["ship"]
+	main.set("clear_sky_override", variant == "clouds_off")
+	solar.call("set_cloud_cover_from_slider", 1.0 if variant == "overcast" else 0.5)
+
+
+func _const_shader() -> Shader:
+	var s := Shader.new()
+	s.code = "shader_type sky;\nvoid sky() {\n\tCOLOR = vec3( 0.25, 0.45, 0.80 );\n}\n"
+	return s
+
+
+## The shipped shader with the quarter-resolution pass switched on and left
+## empty. Null when the source has no `void sky()` to patch. A variant that
+## fails to compile draws NO sky (and reads cheaper than the real one): check
+## the run's log for "Shader compilation failed" before reading its row.
+func _qres_shader(code: String) -> Shader:
+	var at := code.find("void sky()")
+	if at < 0:
+		return null
+	var brace := code.find("{", at)
+	if brace < 0:
+		return null
+	# A sky() may not `return` ("Using 'return' in the 'sky' processor function
+	# is incorrect"), so the body is wrapped in the else branch. sky() is the
+	# last function in the file: its closing brace is the last one.
+	var last := code.rfind("}")
+	if last <= brace:
+		return null
+	var patched := code.substr(0, brace + 1) \
+		+ "\n\tif( AT_QUARTER_RES_PASS ) { COLOR = vec3( 0.0 ); ALPHA = 0.0; } else {\n" \
+		+ code.substr(brace + 1, last - brace - 1) + "\n\t}\n}\n"
+	var head := patched.find("shader_type sky;")
+	if head < 0:
+		return null
+	patched = patched.substr(0, head) + "shader_type sky;\nrender_mode use_quarter_res_pass;\n" \
+		+ patched.substr(head + "shader_type sky;".length())
+	var s := Shader.new()
+	s.code = patched
+	return s
+
+
+func _note(rows: Dictionary, key: String, s: Dictionary) -> void:
+	var a: Array = rows.get(key, [])
+	a.append(s)
+	rows[key] = a
+
+
+func _mean(a: Array, field: String) -> float:
+	if a.is_empty():
+		return 0.0
+	var m := 0.0
+	for s in a:
+		m += float((s as Dictionary).get(field, 0.0))
+	return m / float(a.size())
+
+
+func _sample(tree: SceneTree, rid: RID) -> Dictionary:
+	var gpu: Array = []
+	var t0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < int(SAMPLE_S * 1000.0):
+		await tree.process_frame
+		gpu.append(RenderingServer.viewport_get_measured_render_time_gpu(rid))
+	gpu.sort()
+	return {"gpu": float(gpu[gpu.size() / 2]), "p90": float(gpu[int(gpu.size() * 0.9)])}
+
+
+func _wait(tree: SceneTree, s: float) -> void:
+	await tree.create_timer(s, true, false, true).timeout

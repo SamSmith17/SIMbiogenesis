@@ -1,0 +1,879 @@
+class_name CloudDeck
+extends RefCounted
+
+## What the sky holds, by cloud type: up to three layers plus convective cells,
+## resolved from ONE weather sample (F-042, plans/CLOUD_TYPES_PLAN.md Phase 1).
+##
+## A pure, static, autoload-free sky model on the DaylightModel / HazardState
+## pattern, so it compiles under --script and is pinned by
+## core/env/cloud_deck_selftest.gd.
+##
+## THE CLOUDS CHANGE ONLY THE SKY. `cloud_cover` stays the physics input; PV,
+## `weather_light_factor`, the challenge bake, the sim pre-render and simkit
+## never read a genus, a deck or any of the new weather variables.
+##
+## Determinism: the deck is a pure function of the sample, the absolute hour
+## and the site seed (an explicit integer hash, never randf, never hash() of a
+## float). Cells are born, grow, drift and die as pure functions of abs_hour, so
+## they scrub both ways and move continuously.
+##
+## Every output is finite whatever the input: `clampf` does NOT filter NaN and
+## the weather arrays carry real null hours, so every number is passed through
+## `_fin` / `_num` first.
+##
+## Heights are metres ABOVE THE SITE'S GROUND. `to_uniforms(deck, ground_y)`
+## adds the ground's world Y.
+
+## Ids are mirrored by the sky shader's constants (Phase 3) and pinned by the
+## selftest. Never reorder; append only.
+enum Genus { NONE, ST, SC, CU, TCU, CB, NS, AC, AS, CS, CI, CC }
+## How a layer is drawn: a flat sheet, a field of cells, rolls, streaks, towers.
+enum Org { SHEET, CELLS, ROLLS, STREAKS, TOWERS }
+
+const MAX_LAYERS := 3
+const MAX_CELLS := 8
+const EARTH_R_M := 6371000.0
+## Espy (1836): the lifting condensation level rises ~125 m per degree of
+## dew-point depression (Lawrence 2005, BAMS 86:225).
+const LCL_M_PER_C := 125.0
+const LCL_MIN_M := 150.0
+const LCL_MAX_M := 4000.0
+## A layer thinner than this is not drawn.
+const MIN_LAYER_COVER := 0.02
+## Never claim a fully closed sky: 1 - prod(1 - c) cannot reach 1 with c < 1.
+const MAX_TOTAL := 0.995
+
+## Convective life spans, hours. A TCu lasts 0.75-1.0 h, a Cb tower ~1.0-1.2 h
+## and its anvil outlives the tower: 1.5 h from birth.
+const TCU_LIFE_MIN_H := 0.75
+const TCU_LIFE_SPAN_H := 0.25
+const CB_TOWER_MIN_H := 1.0
+const CB_TOWER_SPAN_H := 0.2
+const CB_ANVIL_LIFE_H := 1.5
+## Cells are born in the hour slots [h-3, h].
+const CELL_SLOTS_BACK := 3
+
+const GENUS_NAMES := {
+	Genus.ST: "stratus", Genus.SC: "stratocumulus", Genus.CU: "cumulus",
+	Genus.TCU: "towering cumulus", Genus.CB: "cumulonimbus", Genus.NS: "nimbostratus",
+	Genus.AC: "altocumulus", Genus.AS: "altostratus", Genus.CS: "cirrostratus",
+	Genus.CI: "cirrus", Genus.CC: "cirrocumulus",
+}
+
+const PRESET_NAMES := ["clear", "fair_cu", "sc_overcast", "ns_rain", "tcu", "cb_anvil",
+	"ac", "as", "cs_halo", "ci"]
+
+const _M32 := 0xFFFFFFFF
+
+
+# ---------------------------------------------------------------------------
+# The identity and the plain helpers
+# ---------------------------------------------------------------------------
+
+## The identity element: a clear sky. `to_uniforms(blank())` is all zeros.
+static func blank() -> Dictionary:
+	return {"layers": [], "cells": [], "source": "none", "inferred": true, "total_cover": 0.0}
+
+
+## Lifting condensation level, metres above ground (Espy 1836: 125 m per C of
+## dew-point depression), clamped to 150-4000 m. An unknown temperature or dew
+## point assumes a 6 C depression (750 m).
+static func lcl_m(t_c: float, td_c: float) -> float:
+	var spread := 6.0
+	if is_finite(t_c) and is_finite(td_c):
+		spread = maxf(t_c - td_c, 0.0)
+	return clampf(LCL_M_PER_C * spread, LCL_MIN_M, LCL_MAX_M)
+
+
+## Tropopause height, metres: ~16 km in the tropics, ~11 km at mid-latitudes,
+## ~9 km at the poles (the standard climatology; linear between 20, 45 and 70
+## degrees). Seasonal and day-to-day variation is ignored.
+static func tropopause_m(lat_deg: float) -> float:
+	var a := absf(_fin(lat_deg, 40.0))
+	return _pl(a, 16000.0, 11000.0, 9000.0)
+
+
+## A stable per-site integer seed. Rounds to 0.01 degree and mixes with an
+## explicit integer hash (never hash() of a float: it is not stable and rounds
+## nothing). Always positive and below 2^31.
+static func site_seed(lat: float, lon: float) -> int:
+	var ilat := roundi(_fin(lat, 0.0) * 100.0) + 9000
+	var ilon := roundi(_fin(lon, 0.0) * 100.0) + 18000
+	return _mix(_mix(ilat, ilon), 0x51ED) & 0x7FFFFFFF
+
+
+## Piecewise-linear in |lat| through values at 20, 45 and 70 degrees.
+static func _pl(alat: float, v20: float, v45: float, v70: float) -> float:
+	if alat <= 20.0:
+		return v20
+	if alat <= 45.0:
+		return lerpf(v20, v45, (alat - 20.0) / 25.0)
+	if alat <= 70.0:
+		return lerpf(v45, v70, (alat - 45.0) / 25.0)
+	return v70
+
+
+## The WMO cloud etages by latitude (International Cloud Atlas): low 0-2 km;
+## mid 2-4 / 7 / 8 km; high 3-8 / 5-13 / 6-18 km in polar / temperate / tropical
+## regions.
+static func etages(lat_deg: float) -> Dictionary:
+	var a := absf(_fin(lat_deg, 40.0))
+	return {
+		"mid_lo": 2000.0,
+		"mid_hi": _pl(a, 8000.0, 7000.0, 4000.0),
+		"high_lo": _pl(a, 6000.0, 5000.0, 3000.0),
+		"high_hi": _pl(a, 18000.0, 13000.0, 8000.0),
+	}
+
+
+static func _fin(x: float, fallback: float) -> float:
+	return x if is_finite(x) else fallback
+
+
+static func _c01(x: float) -> float:
+	return clampf(_fin(x, 0.0), 0.0, 1.0)
+
+
+## A dictionary number, `fallback` when missing, non-numeric or not finite.
+static func _num(s: Dictionary, key: String, fallback: float) -> float:
+	var v: Variant = s.get(key, null)
+	if v is float or v is int:
+		var f := float(v)
+		if is_finite(f):
+			return f
+	return fallback
+
+
+## Overlap total of independent layers: 1 - prod(1 - c).
+static func _overlap(covers: Array) -> float:
+	var keep := 1.0
+	for c in covers:
+		keep *= 1.0 - clampf(_fin(float(c), 0.0), 0.0, 1.0)
+	return clampf(1.0 - keep, 0.0, 1.0)
+
+
+# --- the integer hash (lowbias32, 32-bit lanes: no 64-bit overflow quirks) ----
+
+static func _h32(x_in: int) -> int:
+	var x := x_in & _M32
+	x = ((x ^ (x >> 16)) * 0x7feb352d) & _M32
+	x = ((x ^ (x >> 15)) * 0x846ca68b) & _M32
+	return (x ^ (x >> 16)) & _M32
+
+
+static func _mix(a: int, b: int) -> int:
+	return _h32(_h32(a) ^ ((_h32(b) * 0x9E3779B1) & _M32) ^ 0x85EBCA6B)
+
+
+## 0..1 from (seed, key).
+static func _u(seed: int, key: int) -> float:
+	return float(_mix(seed, key) & 0xFFFFFF) / 16777215.0
+
+
+static func _hour_key(abs_hour: float) -> int:
+	return int(floor(abs_hour)) if is_finite(abs_hour) else 0
+
+
+# ---------------------------------------------------------------------------
+# The sample, normalised
+# ---------------------------------------------------------------------------
+
+## Fills defaults and clamps. NaN is KEPT for the inputs whose absence means
+## something (cape, li, fzl, the cover split, td, wind).
+static func _derive(s: Dictionary) -> Dictionary:
+	var d := {}
+	var t_raw := _num(s, "t_c", NAN)
+	var td_raw := _num(s, "td_c", NAN)
+	var t := t_raw if is_finite(t_raw) else 15.0
+	var td := td_raw if is_finite(td_raw) else t - 6.0
+	td = minf(td, t)
+	d["t"] = clampf(t, -80.0, 60.0)
+	d["td"] = clampf(td, -90.0, 60.0)
+	d["has_td"] = is_finite(td_raw) and is_finite(t_raw)
+	d["lcl"] = lcl_m(float(d["t"]), float(d["td"]) if bool(d["has_td"]) else NAN)
+	d["rh"] = _rh_pct(float(d["t"]), float(d["td"]))
+	d["precip"] = maxf(_num(s, "precip_mmh", 0.0), 0.0)
+	d["showers"] = maxf(_num(s, "showers_mmh", 0.0), 0.0)
+	d["lat"] = clampf(_num(s, "lat_deg", 40.0), -90.0, 90.0)
+	d["hour"] = fposmod(_num(s, "local_hour", 12.0), 24.0)
+	d["doy"] = clampi(roundi(_num(s, "doy", 172.0)), 1, 366)
+	var sa := _num(s, "sun_sin_alt", NAN)
+	if not is_finite(sa):
+		# No sun supplied: a rough diurnal estimate from the clock hour.
+		sa = 0.8 * sin(PI * (float(d["hour"]) - 6.0) / 12.0)
+	d["sin_alt"] = clampf(sa, -1.0, 1.0)
+	d["cc"] = _opt01(s, "cc")
+	d["cc_low"] = _opt01(s, "cc_low")
+	d["cc_mid"] = _opt01(s, "cc_mid")
+	d["cc_high"] = _opt01(s, "cc_high")
+	d["cape"] = _num(s, "cape", NAN)
+	d["li"] = _num(s, "li", NAN)
+	d["fzl"] = _num(s, "fzl_m", NAN)
+	var w := _num(s, "wcode", NAN)
+	d["wcode"] = roundi(w) if is_finite(w) else -1
+	d["wl"] = _num(s, "wind_low_ms", NAN)
+	d["wld"] = _num(s, "wind_low_dir", NAN)
+	d["wh"] = _num(s, "wind_high_ms", NAN)
+	d["whd"] = _num(s, "wind_high_dir", NAN)
+	d["low_delta"] = clampf(_num(s, "low_delta", 0.0), -1.0, 1.0)
+	d["has_split"] = is_finite(float(d["cc_low"])) or is_finite(float(d["cc_mid"])) \
+		or is_finite(float(d["cc_high"]))
+	return d
+
+
+static func _opt01(s: Dictionary, key: String) -> float:
+	var v := _num(s, key, NAN)
+	return clampf(v, 0.0, 1.0) if is_finite(v) else NAN
+
+
+## Relative humidity, percent (Magnus form, Alduchov & Eskridge 1996).
+static func _rh_pct(t_c: float, td_c: float) -> float:
+	var e := 17.625 * td_c / (243.04 + td_c) - 17.625 * t_c / (243.04 + t_c)
+	return clampf(100.0 * exp(e), 0.0, 100.0)
+
+
+## 1 at the summer solstice of the site's hemisphere, 0 at the winter one; 1
+## all year inside the tropics.
+static func _warm_season(doy: int, lat: float) -> float:
+	if absf(lat) < 20.0:
+		return 1.0
+	var peak := 172.0 if lat >= 0.0 else 355.0
+	return 0.5 + 0.5 * cos(TAU * (float(doy) - peak) / 365.0)
+
+
+# ---------------------------------------------------------------------------
+# The low-layer decision
+# ---------------------------------------------------------------------------
+
+## Which low cloud this hour holds, and by which path the decision was made.
+## Order of precedence (the rule table in the plan):
+##   Cb > Ns > TCu > Cu > St > Sc, with a residual (Sc under a 60 % deck, else
+##   Cu by day / Sc by night) so the low cover never vanishes unexplained.
+## The CONVECTIVE decision is taken from CAPE / LI / thunder-and-shower codes
+## ONLY when those exist (the forecast window). On archive days they do not:
+## the ERA5 archive returns CAPE / LI / freezing level as null and its weather
+## code never carries shower or thunder codes (measured 2026-12-04: a May 2024
+## Oklahoma month with 15.6 mm/h rain shows only 0,1,2,3,51-55,61-65). An
+## archive code of 61-65 therefore says nothing about thunder; it is read as a
+## cover / precip-intensity hint only, and convection comes from the proxy
+## (rain rate, low cover, local hour, temperature, season).
+static func _classify_low(d: Dictionary) -> Dictionary:
+	var precip := float(d["precip"])
+	var showers := float(d["showers"])
+	var cape := float(d["cape"])
+	var li := float(d["li"])
+	var wcode := int(d["wcode"])
+	var thunder := wcode == 95 or wcode == 96 or wcode == 99
+	var shower_code := wcode >= 80 and wcode <= 82
+	var model_conv := is_finite(cape) or is_finite(li) or thunder or (wcode >= 80 and wcode <= 86)
+	var sin_alt := float(d["sin_alt"])
+	var hour := float(d["hour"])
+	var sun_up := sin_alt > 0.05
+	var late := hour >= 17.5 or sin_alt < 0.15
+	var lcl := float(d["lcl"])
+	var cc := float(d["cc"])
+	var low := float(d["cc_low"])
+	var mid := float(d["cc_mid"])
+	if not is_finite(low):
+		low = cc if is_finite(cc) else 0.0
+	if not is_finite(mid):
+		mid = cc if is_finite(cc) else 0.0
+	low = clampf(low + float(d["low_delta"]), 0.0, 1.0)
+	var spread := float(d["t"]) - float(d["td"])
+	var warm := _warm_season(int(d["doy"]), float(d["lat"]))
+	# Heating guess when the model gives no instability.
+	var proxy_heated := sin_alt > 0.25 and spread >= 4.0 and float(d["t"]) > 8.0
+	var stable := false
+	if is_finite(cape):
+		stable = cape < 50.0 or (is_finite(li) and li > 2.0)
+	elif is_finite(li):
+		stable = li > 2.0
+	else:
+		stable = not proxy_heated
+	var steady := precip >= 0.5 and showers < 0.25 * precip and not shower_code
+	var ns_ok := steady and low > 0.8 and mid > 0.8 \
+		and (not is_finite(cape) or cape < 100.0)
+	var genus: int = Genus.NONE
+	var rule := ""
+	if model_conv:
+		if thunder or (is_finite(cape) and cape > 1000.0 and (showers > 0.0 or precip > 1.0)):
+			genus = Genus.CB
+			rule = "cb"
+		elif ns_ok:
+			genus = Genus.NS
+			rule = "ns"
+		elif (is_finite(cape) and cape >= 300.0 and sun_up) or (shower_code and not thunder):
+			genus = Genus.TCU
+			rule = "tcu"
+	else:
+		var proxy_conv := precip >= 4.0 and (not is_finite(low) or low < 0.9) \
+			and hour >= 12.0 and hour < 20.0 and float(d["t"]) > 18.0 and warm >= 0.3
+		if ns_ok:
+			genus = Genus.NS
+			rule = "ns"
+		elif proxy_conv:
+			genus = Genus.CB if precip >= 6.0 else Genus.TCU
+			rule = "proxy_conv"
+	if genus == Genus.NONE:
+		var cu_ok := false
+		if model_conv:
+			cu_ok = sun_up and lcl > 500.0 and ((is_finite(cape) and cape > 0.0) or (is_finite(li) and li < 2.0))
+		else:
+			cu_ok = sun_up and lcl > 500.0 and proxy_heated
+		if bool(d["has_td"]) and lcl < 300.0 and float(d["rh"]) >= 95.0 and low > 0.5 and stable \
+				and precip < 0.5:
+			genus = Genus.ST
+			rule = "st"
+		elif low > 0.6 and (stable or late or (not model_conv and low > 0.85)):
+			genus = Genus.SC
+			rule = "sc"
+		elif cu_ok:
+			genus = Genus.CU
+			rule = "cu"
+		elif low >= 0.04:
+			# Residual low cover: cumulus by day over a warm surface, else a sheet.
+			genus = Genus.CU if (sun_up and low <= 0.6) else Genus.SC
+			rule = "residual"
+	return {"genus": genus, "rule": rule, "model_conv": model_conv, "stable": stable,
+		"sun_up": sun_up, "late": late, "thunder": thunder, "low": low}
+
+
+# ---------------------------------------------------------------------------
+# Resolving a deck
+# ---------------------------------------------------------------------------
+
+## Turns one weather sample into a deck. Input keys, any of which may be NAN or
+## missing: t_c, td_c, precip_mmh, showers_mmh, cc (the live sky cover, 0..1),
+## cc_low, cc_mid, cc_high, cape, li, fzl_m, wcode, sun_sin_alt, local_hour,
+## doy, lat_deg, wind_low_ms, wind_low_dir, wind_high_ms, wind_high_dir and
+## low_delta (Microclimate's cloud_delta: it changes the SKY only, as today).
+##
+## Returns {layers:[{genus, base_m, top_m, cover, org, seed}], cells:[...],
+## source: "model" | "proxy" | "total_only" | "forced" | "metar", inferred,
+## total_cover}. Layers are sorted by base, at most MAX_LAYERS.
+static func resolve(s: Dictionary, abs_hour: float, site_seed: int) -> Dictionary:
+	var d := _derive(s)
+	var cc := float(d["cc"])
+	var has_split := bool(d["has_split"])
+	if not has_split and not is_finite(cc):
+		return blank()
+	var hour_seed := _mix(site_seed, _hour_key(abs_hour))
+	var cls := _classify_low(d)
+	var genus_low: int = int(cls["genus"])
+	var etg := etages(float(d["lat"]))
+	var lat := float(d["lat"])
+	var source := "total_only"
+	if has_split:
+		source = "model" if bool(cls["model_conv"]) else "proxy"
+
+	# --- raw cover per étage -------------------------------------------------
+	var raw_low := 0.0
+	var raw_mid := 0.0
+	var raw_high := 0.0
+	if has_split:
+		raw_low = float(d["cc_low"]) if is_finite(float(d["cc_low"])) else 0.0
+		raw_low = clampf(raw_low + float(d["low_delta"]), 0.0, 1.0)
+		raw_mid = float(d["cc_mid"]) if is_finite(float(d["cc_mid"])) else 0.0
+		raw_high = float(d["cc_high"]) if is_finite(float(d["cc_high"])) else 0.0
+	if not has_split or (raw_low + raw_mid + raw_high) < 0.02:
+		if is_finite(cc) and cc >= 0.02:
+			# Only the total is known: split it by a time-of-day / season prior.
+			var heat := clampf(float(d["sin_alt"]), 0.0, 1.0) * _warm_season(int(d["doy"]), lat)
+			raw_low = 0.45 + 0.30 * heat
+			raw_mid = 0.30 - 0.10 * heat
+			raw_high = 0.25 - 0.20 * heat
+			source = "total_only"
+		else:
+			var out0 := blank()
+			out0["source"] = source
+			return out0
+	# A convective class implies cloud even where the model shows little low cover.
+	if (genus_low == Genus.CB or genus_low == Genus.TCU) and raw_low < 0.3:
+		raw_low = 0.3
+	if genus_low == Genus.NONE:
+		raw_low = 0.0
+
+	# --- the layer stubs -----------------------------------------------------
+	var stubs: Array = []   # {genus, raw, base, top, org, k}
+	var u_low := _u(hour_seed, 11)
+	var u_mid := _u(hour_seed, 12)
+	var u_high := _u(hour_seed, 13)
+	var u_alt := _u(hour_seed, 14)
+	var lcl := float(d["lcl"])
+	var precip := float(d["precip"])
+	var trop := tropopause_m(lat)
+	var ns_mid_taken := false
+	if genus_low != Genus.NONE:
+		var st := _low_stub(genus_low, d, raw_low, raw_mid, lcl, trop, u_low, u_alt)
+		stubs.append(st)
+		ns_mid_taken = genus_low == Genus.NS
+	if not ns_mid_taken and raw_mid >= MIN_LAYER_COVER:
+		var mid_hi := float(etg["mid_hi"])
+		var mid_lo := float(etg["mid_lo"])
+		if raw_mid > 0.7:
+			# Altostratus: a thick grey sheet, 2-4 km deep.
+			var base_as := mid_lo + 300.0 + 900.0 * u_mid
+			stubs.append({"genus": Genus.AS, "raw": raw_mid, "base": base_as,
+				"top": minf(mid_hi, base_as + 2000.0 + 1500.0 * u_mid), "org": Org.SHEET, "k": 2})
+		else:
+			# Altocumulus; castellanus (turrets, Org.TOWERS) when LI < 0 at night.
+			var span := maxf(mid_hi - mid_lo - 1500.0, 500.0)
+			var base_ac := mid_lo + 500.0 + span * (0.2 + 0.5 * u_mid)
+			var castel := is_finite(float(d["li"])) and float(d["li"]) < 0.0 \
+				and float(d["sin_alt"]) < 0.0
+			stubs.append({"genus": Genus.AC, "raw": raw_mid, "base": base_ac,
+				"top": minf(mid_hi, base_ac + 500.0 + 300.0 * u_mid),
+				"org": Org.TOWERS if castel else Org.CELLS, "k": 2})
+	if raw_high >= MIN_LAYER_COVER:
+		var hi_lo := float(etg["high_lo"])
+		var hi_hi := float(etg["high_hi"])
+		var base_h := hi_lo + (0.3 + 0.3 * u_high) * (hi_hi - hi_lo)
+		if raw_high > 0.75:
+			stubs.append({"genus": Genus.CS, "raw": raw_high, "base": base_h,
+				"top": minf(hi_hi, base_h + 1500.0), "org": Org.SHEET, "k": 3})
+		elif raw_high >= 0.15 and raw_high <= 0.7 and _u(hour_seed, 15) < 0.25 and precip < 0.5:
+			# A rippled high deck (cirrocumulus) in place of streaks.
+			stubs.append({"genus": Genus.CC, "raw": raw_high, "base": base_h,
+				"top": minf(hi_hi, base_h + 600.0), "org": Org.CELLS, "k": 3})
+		else:
+			stubs.append({"genus": Genus.CI, "raw": raw_high, "base": base_h,
+				"top": minf(hi_hi, base_h + 600.0 + 1400.0 * u_high), "org": Org.STREAKS, "k": 3})
+
+	# --- covers: scaled so the random-overlap total is the live sky cover ----
+	var raws: Array = []
+	for st2 in stubs:
+		raws.append(float(st2["raw"]))
+	var target := _overlap(raws)
+	if is_finite(cc):
+		target = clampf(cc, 0.0, MAX_TOTAL)
+	var scaled := _scale_covers(raws, target)
+	var layers: Array = []
+	for i in stubs.size():
+		var c := float(scaled[i])
+		if c < MIN_LAYER_COVER:
+			continue
+		var st3: Dictionary = stubs[i]
+		var base := maxf(_fin(float(st3["base"]), 500.0), 0.0)
+		var top := maxf(_fin(float(st3["top"]), base + 300.0), base + 100.0)
+		layers.append({
+			"genus": int(st3["genus"]), "base_m": base, "top_m": top, "cover": c,
+			"org": int(st3["org"]),
+			"seed": _mix(hour_seed, int(st3["genus"])) & 0x7FFFFFFF,
+		})
+	layers.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["base_m"]) < float(b["base_m"]))
+	while layers.size() > MAX_LAYERS:
+		layers.pop_back()
+	var covers: Array = []
+	for l in layers:
+		covers.append(float(l["cover"]))
+	var deck := {
+		"layers": layers, "cells": [], "source": source, "inferred": true,
+		"total_cover": _overlap(covers),
+	}
+	if genus_low == Genus.TCU or genus_low == Genus.CB:
+		# Cells need cover to live in.
+		if not layers.is_empty():
+			deck["cells"] = _cells(d, abs_hour, site_seed, genus_low)
+	return deck
+
+
+## The low-layer stub for a genus.
+static func _low_stub(genus: int, d: Dictionary, raw_low: float, raw_mid: float, lcl: float,
+		trop: float, u: float, u2: float) -> Dictionary:
+	var base := lcl
+	var top := lcl + 600.0
+	var org: int = Org.CELLS
+	var raw := raw_low
+	match genus:
+		Genus.CB:
+			# Base at the LCL; the cloud tops out at the tropopause (the anvil).
+			base = lcl
+			top = maxf(trop * 0.95, base + 3000.0)
+			org = Org.TOWERS
+		Genus.TCU:
+			base = lcl
+			var cape := float(d["cape"])
+			var top_agl := 4000.0 + 3000.0 * (clampf((cape - 300.0) / 700.0, 0.0, 1.0) \
+				if is_finite(cape) else 0.35 + 0.4 * u2)
+			top = maxf(top_agl, base + 1500.0)
+			org = Org.TOWERS
+		Genus.NS:
+			# Base 500-1500 m; top at the freezing level + 2 km.
+			base = clampf(lcl + 300.0, 500.0, 1500.0)
+			var fzl := float(d["fzl"])
+			if not is_finite(fzl):
+				fzl = maxf(float(d["t"]), 0.0) / 0.0065   # 6.5 K/km lapse from the surface
+			top = clampf(maxf(fzl + 2000.0, base + 1500.0), base + 1500.0, 9000.0)
+			org = Org.SHEET
+			raw = maxf(raw_low, raw_mid)
+		Genus.ST:
+			base = clampf(lcl, 50.0, 300.0)
+			top = base + 300.0 + 200.0 * u
+			org = Org.SHEET
+		Genus.SC:
+			base = clampf(lcl, 400.0, 1800.0)
+			top = base + 400.0 + 400.0 * u
+			org = Org.SHEET if raw_low > 0.8 else (Org.ROLLS if u2 < 0.3 else Org.CELLS)
+		_:
+			# Cumulus (also the residual): base at the LCL.
+			base = clampf(lcl, 500.0 if genus == Genus.CU else 300.0, LCL_MAX_M)
+			top = base + 600.0 + 1400.0 * u * clampf(raw_low + 0.3, 0.3, 1.0)
+			org = Org.CELLS
+	return {"genus": genus, "raw": raw, "base": base, "top": top, "org": org, "k": 1}
+
+
+## Scales raw covers by one factor k (each capped at 1) so that the overlap
+## total equals `target`; bisection on k, since the overlap is monotone in k.
+static func _scale_covers(raw: Array, target: float) -> Array:
+	var out: Array = []
+	var n := raw.size()
+	for i in n:
+		out.append(0.0)
+	if n == 0 or target <= 0.0:
+		return out
+	var lo := 0.0
+	var hi := 60.0
+	for _i in 30:
+		var mid := 0.5 * (lo + hi)
+		var tmp: Array = []
+		for r in raw:
+			tmp.append(clampf(float(r) * mid, 0.0, 1.0))
+		if _overlap(tmp) < target:
+			lo = mid
+		else:
+			hi = mid
+	for i in n:
+		out[i] = clampf(float(raw[i]) * hi, 0.0, 1.0)
+	return out
+
+
+# ---------------------------------------------------------------------------
+# Blending two hourly decks
+# ---------------------------------------------------------------------------
+
+## Cross-fades deck `a` into deck `b`. f <= 0 is `a`, f >= 1 is `b`. A layer of
+## the same genus on both sides lerps its numbers; a layer on one side only
+## fades its cover. Cells are NOT blended: they are a function of abs_hour
+## already, so the nearer deck's list is taken.
+static func blend(a: Dictionary, b: Dictionary, f: float) -> Dictionary:
+	var t := clampf(_fin(f, 0.0), 0.0, 1.0)
+	if t <= 0.0:
+		return a.duplicate(true)
+	if t >= 1.0:
+		return b.duplicate(true)
+	var la: Array = a.get("layers", [])
+	var lb: Array = b.get("layers", [])
+	var used_b: Array = []
+	for i in lb.size():
+		used_b.append(false)
+	var out: Array = []
+	for x in la:
+		var xa: Dictionary = x
+		var mate := -1
+		for j in lb.size():
+			if not used_b[j] and int((lb[j] as Dictionary)["genus"]) == int(xa["genus"]):
+				mate = j
+				break
+		if mate >= 0:
+			used_b[mate] = true
+			var xb: Dictionary = lb[mate]
+			out.append({
+				"genus": int(xa["genus"]),
+				"base_m": lerpf(float(xa["base_m"]), float(xb["base_m"]), t),
+				"top_m": lerpf(float(xa["top_m"]), float(xb["top_m"]), t),
+				"cover": lerpf(float(xa["cover"]), float(xb["cover"]), t),
+				"org": int(xa["org"]) if t < 0.5 else int(xb["org"]),
+				"seed": int(xa["seed"]),
+			})
+		else:
+			var ca := xa.duplicate()
+			ca["cover"] = float(xa["cover"]) * (1.0 - t)
+			out.append(ca)
+	for j in lb.size():
+		if not used_b[j]:
+			var cb: Dictionary = (lb[j] as Dictionary).duplicate()
+			cb["cover"] = float(cb["cover"]) * t
+			out.append(cb)
+	var kept: Array = []
+	for l in out:
+		if float((l as Dictionary)["cover"]) >= 0.005:
+			kept.append(l)
+	# Keep the three most covering, then order by base.
+	kept.sort_custom(func(p: Dictionary, q: Dictionary) -> bool: return float(p["cover"]) > float(q["cover"]))
+	while kept.size() > MAX_LAYERS:
+		kept.pop_back()
+	kept.sort_custom(func(p: Dictionary, q: Dictionary) -> bool: return float(p["base_m"]) < float(q["base_m"]))
+	var covers: Array = []
+	for l in kept:
+		covers.append(float((l as Dictionary)["cover"]))
+	var near: Dictionary = a if t < 0.5 else b
+	return {
+		"layers": kept,
+		"cells": (near.get("cells", []) as Array).duplicate(true),
+		"source": str(near.get("source", "none")),
+		"inferred": bool(a.get("inferred", true)) or bool(b.get("inferred", true)),
+		"total_cover": _overlap(covers),
+	}
+
+
+# ---------------------------------------------------------------------------
+# Convective cells
+# ---------------------------------------------------------------------------
+
+## Convective cells alive at `abs_hour`. Each hour slot k in [h-3, h] spawns its
+## cells from hash(site_seed, k, i); a cell has a birth time, a life, a growth
+## curve (maturity 0 -> 1 -> 0) and drifts with the steering wind x age. A pure
+## function of abs_hour: it scrubs both ways and moves continuously (the
+## selftest pins a step of one 36 s tick to the wind's own travel).
+## `convective` false gives no cells. The genus (Cb or TCu) comes from the same
+## rule `resolve` uses; a caller that forces `convective` on a non-convective
+## sample gets towering cumulus.
+static func cells_at(s: Dictionary, abs_hour: float, site_seed: int, convective: bool) -> Array:
+	if not convective:
+		return []
+	var d := _derive(s)
+	var cls := _classify_low(d)
+	var genus: int = Genus.CB if int(cls["genus"]) == Genus.CB else Genus.TCU
+	return _cells(d, abs_hour, site_seed, genus)
+
+
+static func _cells(d: Dictionary, abs_hour: float, site_seed: int, genus: int) -> Array:
+	var out: Array = []
+	if not is_finite(abs_hour):
+		return out
+	var cape := float(d["cape"])
+	var intensity := clampf(cape / 2000.0 if is_finite(cape) else float(d["precip"]) / 12.0, 0.0, 1.0)
+	var lcl := clampf(float(d["lcl"]), 300.0, LCL_MAX_M)
+	var trop := tropopause_m(float(d["lat"]))
+	var vel := _steer(d)   # (east, north) m/s
+	var h0 := int(floor(abs_hour))
+	for k in range(h0 - CELL_SLOTS_BACK, h0 + 1):
+		var n := 2
+		if genus == Genus.CB:
+			n = 1 + (1 if _u(site_seed, k * 64 + 63) < intensity else 0)
+		for i in n:
+			var key := (k * 64 + i) * 16
+			var birth := float(k) + (float(i) + 0.4 * _u(site_seed, key + 1)) / float(n)
+			var age := abs_hour - birth
+			var life: float
+			var tower_life: float
+			if genus == Genus.CB:
+				life = CB_ANVIL_LIFE_H
+				tower_life = CB_TOWER_MIN_H + CB_TOWER_SPAN_H * _u(site_seed, key + 2)
+			else:
+				life = TCU_LIFE_MIN_H + TCU_LIFE_SPAN_H * _u(site_seed, key + 2)
+				tower_life = life
+			if age < 0.0 or age >= life:
+				continue
+			var a_t := age / tower_life
+			var maturity := sin(PI * a_t) if a_t < 1.0 else 0.0
+			maturity = clampf(maturity, 0.0, 1.0)
+			var top_full: float
+			var radius_full: float
+			var anvil_base := 0.0
+			var anvil_full := 0.0
+			var anvil_m := 0.0
+			if genus == Genus.CB:
+				top_full = trop * (0.88 + 0.12 * _u(site_seed, key + 3))
+				radius_full = 3000.0 + 3000.0 * _u(site_seed, key + 4)
+				anvil_base = top_full - 2500.0
+				anvil_full = 15000.0 + 25000.0 * _u(site_seed, key + 5) * (0.5 + 0.5 * intensity)
+				var a_a := age / CB_ANVIL_LIFE_H
+				anvil_m = smoothstep(0.15, 0.5, a_a) * (1.0 - smoothstep(0.7, 1.0, a_a))
+			else:
+				var span := 0.35 + 0.65 * _u(site_seed, key + 3)
+				top_full = maxf(4000.0 + 3000.0 * span * (0.5 + 0.5 * intensity), lcl + 1500.0)
+				radius_full = 1500.0 + 1500.0 * _u(site_seed, key + 4)
+			var easing := smoothstep(0.0, 1.0, maturity)
+			var ang := TAU * _u(site_seed, key + 6)
+			var dist := 3000.0 + 17000.0 * sqrt(_u(site_seed, key + 7))
+			var age_s := age * 3600.0
+			out.append({
+				"x_m": dist * sin(ang) + vel.x * age_s,
+				"z_m": -dist * cos(ang) - vel.y * age_s,
+				"base_m": lcl,
+				"top_m": lcl + (top_full - lcl) * easing,
+				"radius_m": radius_full * (0.25 + 0.75 * maturity),
+				"anvil_base_m": anvil_base,
+				"anvil_radius_m": anvil_full * anvil_m,
+				"maturity": maturity,
+				"genus": genus,
+				"id": _mix(site_seed, key) & 0x7FFFFFFF,
+			})
+	while out.size() > MAX_CELLS:
+		out.pop_front()
+	return out
+
+
+## The steering wind of a storm (east, north), m/s: 0.6 low-level + 0.4
+## upper-level wind (a rough 0-6 km mean), blowing TOWARD the opposite of the
+## meteorological "from" direction. 6 m/s from 270 degrees with no data.
+static func _steer(d: Dictionary) -> Vector2:
+	var wl := float(d["wl"])
+	var wh := float(d["wh"])
+	var speed := 6.0
+	if is_finite(wl) and is_finite(wh):
+		speed = 0.6 * wl + 0.4 * wh
+	elif is_finite(wl):
+		speed = wl
+	elif is_finite(wh):
+		speed = wh
+	speed = clampf(speed, 0.0, 80.0)
+	var from_deg := 270.0
+	if is_finite(float(d["wld"])):
+		from_deg = float(d["wld"])
+	elif is_finite(float(d["whd"])):
+		from_deg = float(d["whd"])
+	var to := deg_to_rad(from_deg + 180.0)
+	return Vector2(sin(to) * speed, cos(to) * speed)
+
+
+# ---------------------------------------------------------------------------
+# Presets, uniforms, words
+# ---------------------------------------------------------------------------
+
+static func _layer(genus: int, base: float, top: float, cover: float, org: int, seed: int) -> Dictionary:
+	return {"genus": genus, "base_m": base, "top_m": top, "cover": cover, "org": org, "seed": seed}
+
+
+## A forced deck for the look check and the tour. Unknown names give blank().
+## Names: clear, fair_cu, sc_overcast, ns_rain, tcu, cb_anvil, ac, as, cs_halo, ci.
+static func preset(name: String) -> Dictionary:
+	var layers: Array = []
+	var cells: Array = []
+	match name:
+		"clear":
+			pass
+		"fair_cu":
+			layers.append(_layer(Genus.CU, 1300.0, 2300.0, 0.35, Org.CELLS, 101))
+		"sc_overcast":
+			layers.append(_layer(Genus.SC, 900.0, 1500.0, 0.9, Org.SHEET, 102))
+		"ns_rain":
+			layers.append(_layer(Genus.NS, 600.0, 5500.0, 0.97, Org.SHEET, 103))
+		"tcu":
+			layers.append(_layer(Genus.TCU, 1500.0, 5500.0, 0.45, Org.TOWERS, 104))
+			cells.append(_cell(Genus.TCU, 6000.0, -9000.0, 1500.0, 5200.0, 2200.0, 0.0, 0.0, 0.9))
+			cells.append(_cell(Genus.TCU, -8000.0, -14000.0, 1500.0, 4200.0, 1800.0, 0.0, 0.0, 0.6))
+		"cb_anvil":
+			layers.append(_layer(Genus.CB, 1200.0, 10500.0, 0.55, Org.TOWERS, 105))
+			cells.append(_cell(Genus.CB, 3000.0, -12000.0, 1200.0, 11000.0, 5000.0, 8500.0, 28000.0, 0.95))
+			cells.append(_cell(Genus.TCU, -9000.0, -9000.0, 1200.0, 5500.0, 2400.0, 0.0, 0.0, 0.7))
+		"ac":
+			layers.append(_layer(Genus.AC, 4200.0, 4800.0, 0.5, Org.CELLS, 106))
+		"as":
+			layers.append(_layer(Genus.AS, 3000.0, 5500.0, 0.9, Org.SHEET, 107))
+		"cs_halo":
+			layers.append(_layer(Genus.CS, 8000.0, 9500.0, 0.85, Org.SHEET, 108))
+		"ci":
+			layers.append(_layer(Genus.CI, 9000.0, 10000.0, 0.4, Org.STREAKS, 109))
+		_:
+			return blank()
+	var covers: Array = []
+	for l in layers:
+		covers.append(float((l as Dictionary)["cover"]))
+	return {"layers": layers, "cells": cells, "source": "forced", "inferred": false,
+		"total_cover": _overlap(covers)}
+
+
+static func _cell(genus: int, x: float, z: float, base: float, top: float, radius: float,
+		anvil_base: float, anvil_radius: float, maturity: float) -> Dictionary:
+	return {"x_m": x, "z_m": z, "base_m": base, "top_m": top, "radius_m": radius,
+		"anvil_base_m": anvil_base, "anvil_radius_m": anvil_radius, "maturity": maturity,
+		"genus": genus, "id": 0}
+
+
+## Strength of the 22 degree halo: only a high sheet of ice carries one.
+static func halo_of(deck: Dictionary) -> float:
+	var h := 0.0
+	for l in deck.get("layers", []):
+		var g := int((l as Dictionary).get("genus", 0))
+		var c := _c01(float((l as Dictionary).get("cover", 0.0)))
+		if g == Genus.CS:
+			h = maxf(h, clampf(c / 0.6, 0.0, 1.0))
+		elif g == Genus.CI:
+			h = maxf(h, 0.3 * c)
+	return clampf(h, 0.0, 1.0)
+
+
+## Packs a deck into fixed-size arrays for the sky shader (Phase 3): the
+## layers as two vec4 slots each, the cells as three. Slots not used stay zero,
+## so `to_uniforms(blank(), y)` is all zeros. Heights are shifted by `ground_y`
+## (the world Y of the site's ground). Every value is finite.
+##   cloud_layers_a[i] = (genus, base, top, cover)
+##   cloud_layers_b[i] = (org, seed 0..1, 0, 0)
+##   cloud_cells_a[i]  = (x, z, base, top)
+##   cloud_cells_b[i]  = (radius, anvil_base, anvil_radius, maturity)
+##   cloud_cells_c[i]  = (genus, 0, 0, 0)
+static func to_uniforms(deck: Dictionary, ground_y: float) -> Dictionary:
+	var gy := _fin(ground_y, 0.0)
+	var la := PackedVector4Array()
+	var lb := PackedVector4Array()
+	la.resize(MAX_LAYERS)
+	lb.resize(MAX_LAYERS)
+	var layers: Array = deck.get("layers", [])
+	for i in mini(layers.size(), MAX_LAYERS):
+		var l: Dictionary = layers[i]
+		la[i] = Vector4(float(int(l.get("genus", 0))),
+			gy + _fin(float(l.get("base_m", 0.0)), 0.0),
+			gy + _fin(float(l.get("top_m", 0.0)), 0.0),
+			_c01(float(l.get("cover", 0.0))))
+		lb[i] = Vector4(float(int(l.get("org", 0))),
+			float(int(l.get("seed", 0)) & 0xFFFF) / 65535.0, 0.0, 0.0)
+	var ca := PackedVector4Array()
+	var cb := PackedVector4Array()
+	var cc := PackedVector4Array()
+	ca.resize(MAX_CELLS)
+	cb.resize(MAX_CELLS)
+	cc.resize(MAX_CELLS)
+	var cells: Array = deck.get("cells", [])
+	var n := mini(cells.size(), MAX_CELLS)
+	for i in n:
+		var c: Dictionary = cells[i]
+		var ab := _fin(float(c.get("anvil_base_m", 0.0)), 0.0)
+		ca[i] = Vector4(_fin(float(c.get("x_m", 0.0)), 0.0), _fin(float(c.get("z_m", 0.0)), 0.0),
+			gy + _fin(float(c.get("base_m", 0.0)), 0.0), gy + _fin(float(c.get("top_m", 0.0)), 0.0))
+		cb[i] = Vector4(maxf(_fin(float(c.get("radius_m", 0.0)), 0.0), 0.0),
+			gy + ab if ab > 0.0 else 0.0,
+			maxf(_fin(float(c.get("anvil_radius_m", 0.0)), 0.0), 0.0),
+			_c01(float(c.get("maturity", 0.0))))
+		cc[i] = Vector4(float(int(c.get("genus", 0))), 0.0, 0.0, 0.0)
+	return {
+		"cloud_layers_a": la, "cloud_layers_b": lb,
+		"cloud_cells_a": ca, "cloud_cells_b": cb, "cloud_cells_c": cc,
+		"cloud_cell_count": n,
+		"cloud_halo": halo_of(deck),
+	}
+
+
+## The plain readout: "Cumulus at 1.2 km, cirrus at 9 km. Types inferred from
+## cloud cover by height, instability and rain."
+static func describe(deck: Dictionary) -> String:
+	var layers: Array = deck.get("layers", [])
+	if layers.is_empty():
+		return "Clear sky."
+	var sorted := layers.duplicate()
+	sorted.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["base_m"]) < float(b["base_m"]))
+	var parts: PackedStringArray = []
+	for i in sorted.size():
+		var l: Dictionary = sorted[i]
+		var nm: String = GENUS_NAMES.get(int(l["genus"]), "cloud")
+		if i == 0:
+			nm = nm.substr(0, 1).to_upper() + nm.substr(1)
+		parts.append("%s at %.1f km" % [nm, float(l["base_m"]) / 1000.0])
+	var text := ", ".join(parts) + "."
+	for c in deck.get("cells", []):
+		if float((c as Dictionary).get("anvil_radius_m", 0.0)) > 0.0:
+			text += " An anvil is spreading."
+			break
+	match str(deck.get("source", "none")):
+		"model":
+			text += " Types from the forecast model's cloud layers, instability and rain."
+		"proxy":
+			text += " Types inferred from cloud cover by height, instability and rain."
+		"total_only":
+			text += " Types guessed from the total cloud cover and the time of day."
+		"metar":
+			text += " Layers reported by the nearest airport."
+		"forced":
+			text += " A preset sky."
+	return text
