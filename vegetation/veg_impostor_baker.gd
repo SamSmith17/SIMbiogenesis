@@ -382,7 +382,9 @@ func _neutral_overrides(mesh: ArrayMesh) -> Array:
 			for pair in [["autumn", 0.0], ["winter", 0.0], ["spring_bud", 0.0],
 					["leaf_coverage", 1.0], ["snow_amount", 0.0], ["snow_depth_m", 0.0],
 					["wind_strength", 0.0], ["haze_strength", 0.0], ["night_factor", 0.0],
-					["use_drape", false], ["drape_match_strength", 0.0]]:
+					["use_drape", false], ["drape_match_strength", 0.0],
+					# The bake's private world is not the map: no cloud shadow in the atlas.
+					["cloud_shadow_receive", 0.0]]:
 				d.set_shader_parameter(str(pair[0]), pair[1])
 			out.append(d)
 		else:

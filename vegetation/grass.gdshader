@@ -14,6 +14,7 @@ render_mode cull_disabled;
 #include "res://vegetation/veg_lighting.gdshaderinc"
 #include "res://vegetation/wind_vertex.gdshaderinc"
 #include "res://core/soi/shaders/soi_clip.gdshaderinc"
+#include "res://core/env/cloud_shadow.gdshaderinc"
 
 uniform vec3 root_color : source_color = vec3(0.10, 0.32, 0.08);
 uniform vec3 tip_color : source_color = vec3(0.14, 0.42, 0.12);
@@ -191,7 +192,7 @@ void fragment() {
 	albedo *= 1.0 - night_factor * night_darkness;
 
 	ALPHA = alpha;
-	ALBEDO = albedo;
+	ALBEDO = albedo * (1.0 - CLOUD_SHADOW_K * cloud_shadow_at(v_world_pos));
 	EMISSION = albedo * veg_fill_amount() * (1.0 - night_factor);
 	ROUGHNESS = grass_rough;
 	METALLIC = 0.0;

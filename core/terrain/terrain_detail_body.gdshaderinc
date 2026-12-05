@@ -110,6 +110,7 @@ uniform float detail_tex_tile_m = 2.0;
 uniform float detail_tex_normal_strength : hint_range(0.0, 2.0) = 1.0;
 
 #include "res://core/soi/shaders/soi_clip.gdshaderinc"
+#include "res://core/env/cloud_shadow.gdshaderinc"
 
 varying vec3 v_world_normal;
 varying vec3 v_world_pos;
@@ -400,7 +401,7 @@ void fragment() {
 		rough = mix(1.0, mix(0.72, 0.88, depth_t), cover);
 	}
 
-	ALBEDO = col;
+	ALBEDO = col * (1.0 - CLOUD_SHADOW_K * cloud_shadow_at(v_world_pos));
 	ROUGHNESS = rough;
 	METALLIC = 0.0;
 #ifdef TERRAIN_CUSTOM_AMBIENT

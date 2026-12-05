@@ -29,6 +29,7 @@ render_mode cull_disabled, diffuse_lambert_wrap;
 #include "res://vegetation/leaf_phenology.gdshaderinc"
 #include "res://vegetation/veg_growth.gdshaderinc"
 #include "res://core/soi/shaders/soi_clip.gdshaderinc"
+#include "res://core/env/cloud_shadow.gdshaderinc"
 
 // 0 = deciduous broadleaf, 1 = conifer needle (grass-style streak mask).
 uniform int canopy_profile = 0;
@@ -323,6 +324,7 @@ void fragment() {
 	EMISSION = haze_color * haze_amount
 			+ albedo * (1.0 - haze_amount) * veg_fill_amount() * (1.0 - night_factor);
 	ALBEDO = veg_hl_albedo(ALBEDO);
+	ALBEDO *= 1.0 - CLOUD_SHADOW_K * cloud_shadow_at(v_world_pos);
 	EMISSION += veg_hl_emission();
 	ROUGHNESS = snow_rough;
 	METALLIC = 0.0;

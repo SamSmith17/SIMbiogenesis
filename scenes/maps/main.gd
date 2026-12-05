@@ -3393,6 +3393,11 @@ func _eclipse_sun_transmission() -> float :
 func _compute_cloud_shadow_factor() -> float :
 	if not cloud_shadows_enabled or clear_sky_override :
 		return 1.0
+	# From cloud detail 1 the shadows lie on the ground where the clouds are (CloudShadowMap):
+	# the light is not dimmed a second time here. Detail 0 keeps this single dimmer as it was.
+	var csm := get_node_or_null( "CloudShadowMap" ) as CloudShadowMap
+	if csm != null and csm.is_active() :
+		return 1.0
 	var coverage : float = clampf( 1.0 - clouds_cutoff, 0.0, 1.0 )
 	if coverage <= 0.001 :
 		return 1.0
@@ -4987,6 +4992,11 @@ func _setup_toast_ui() -> void :
 		var csky := CloudSkyDriver.new()
 		csky.name = "CloudSky"
 		add_child( csky )
+	# Where those clouds shade the ground: a map drawn from the same deck (F-042 slice 6a).
+	if get_node_or_null( "CloudShadowMap" ) == null :
+		var cshadow := CloudShadowMap.new()
+		cshadow.name = "CloudShadowMap"
+		add_child( cshadow )
 	# Where a FUCK YES!!! happened: a beacon over the person each toast names.
 	if get_node_or_null( "PeakBeacon" ) == null :
 		var beacon : Node3D = load( "res://core/population/peak_beacon.gd" ).new()

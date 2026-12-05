@@ -18,6 +18,7 @@ render_mode cull_disabled, diffuse_lambert_wrap;
 #include "res://vegetation/veg_growth.gdshaderinc"
 
 #include "res://core/soi/shaders/soi_clip.gdshaderinc"
+#include "res://core/env/cloud_shadow.gdshaderinc"
 
 uniform sampler2D albedo_tex : source_color, filter_linear_mipmap_anisotropic;
 uniform sampler2D drape_tex : source_color, filter_linear_mipmap, repeat_disable;
@@ -171,6 +172,10 @@ void light() {
 	float wrap = 1.0 + ROUGHNESS;
 	float diffuse = max(0.0, (ndl + ROUGHNESS) / (wrap * wrap));
 	float att = LIGHT_IS_DIRECTIONAL ? mix(shadow_floor, 1.0, ATTENUATION) : ATTENUATION;
+	// F-042 slice 6a: a cloud's shadow takes this much of the DIRECT light only.
+	if (LIGHT_IS_DIRECTIONAL) {
+		att *= 1.0 - CLOUD_SHADOW_K * cloud_shadow_at(v_world_pos);
+	}
 	DIFFUSE_LIGHT += LIGHT_COLOR * att * diffuse / PI;
 	// Transmission (the fragment's BACKLIGHT, lit from behind the card).
 	DIFFUSE_LIGHT += LIGHT_COLOR * att * BACKLIGHT * max(0.0, -ndl) / PI;

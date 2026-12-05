@@ -18,6 +18,8 @@ extends RefCounted
 ##   tools\harness.ps1 -World mtvernon -RunScript res://tools/bench/gpu_toggle_bench.gd
 ## Prints `gpubench …` lines: one per toggle with GPU ms, the delta against
 ## the baseline, render CPU ms and draw calls.
+## Env: GPUBENCH_ONLY=cloud_shadow_off,veg_hidden (those toggles only),
+## GPUBENCH_REPEAT=6 (the list six times over, for a cost near the noise).
 
 const SETTLE_S := 1.2
 const SAMPLE_S := 2.5
@@ -49,7 +51,13 @@ func run(main: Node, _harness: Node) -> Dictionary:
 	var base := await _sample(tree, vp)
 	_print("baseline", base, base)
 	var results := {"baseline": base}
+	# With GPUBENCH_REPEAT the baseline is sampled again before every toggle, so each row is
+	# an on / off pair taken back to back.
+	var rebase := int(OS.get_environment("GPUBENCH_REPEAT")) > 1
 	for name in _toggles(main):
+		if rebase:
+			base = await _sample(tree, vp)
+			_print("baseline", base, base)
 		var st := _apply(main, env, vp, str(name))
 		if st.is_empty():
 			print("gpubench %-16s skipped (not present)" % str(name))
@@ -264,10 +272,24 @@ func _sample_short(tree: SceneTree, vp: Viewport) -> Dictionary:
 
 
 func _toggles(main: Node) -> Array:
-	return ["ssil_off", "ssao_off", "volfog_off", "glow_off", "msaa_off", "taa_off",
+	var all := ["ssil_off", "ssao_off", "volfog_off", "glow_off", "msaa_off", "taa_off",
 		"scale_1.0", "scale_0.5", "sun_shadow_off", "veg_hidden", "props_hidden",
 		"tiles_hidden", "buildings_hidden", "water_hidden", "camps_hidden",
-		"people_hidden", "lights_hidden", "ground_hidden"]
+		"people_hidden", "lights_hidden", "ground_hidden", "cloud_shadow_off"]
+	# GPUBENCH_ONLY=a,b limits the run to those toggles; GPUBENCH_REPEAT=n runs the list n
+	# times over (a small cost needs several samples: one sample is good to about 0.3 ms).
+	var only := OS.get_environment("GPUBENCH_ONLY").strip_edges()
+	if not only.is_empty():
+		var keep: Array = []
+		for nm in only.split(",", false):
+			if all.has(nm.strip_edges()):
+				keep.append(nm.strip_edges())
+		if not keep.is_empty():
+			all = keep
+	var out: Array = []
+	for _i in maxi(1, int(OS.get_environment("GPUBENCH_REPEAT"))):
+		out.append_array(all)
+	return out
 
 
 ## Switch one thing off. Returns what to put back ({} = nothing to toggle).
@@ -333,6 +355,13 @@ func _apply(main: Node, env: Environment, vp: Viewport, name: String) -> Diction
 				return {}
 			(sun as DirectionalLight3D).shadow_enabled = false
 			return {"v": true}
+		"cloud_shadow_off":
+			# F-042 slice 6a: the readers' strength to 0 (the map is not redrawn either).
+			var csm := main.get_node_or_null("CloudShadowMap") as CloudShadowMap
+			if csm == null or not csm.is_active():
+				return {}
+			csm.set_suspended(true)
+			return {"v": true}
 		_:
 			return _hide(main, name)
 
@@ -361,6 +390,8 @@ func _restore(main: Node, env: Environment, vp: Viewport, name: String, st: Dict
 			vp.scaling_3d_scale = float(st["v"])
 		"sun_shadow_off":
 			(main.get("sun") as DirectionalLight3D).shadow_enabled = true
+		"cloud_shadow_off":
+			(main.get_node("CloudShadowMap") as CloudShadowMap).set_suspended(false)
 		_:
 			for n in (st.get("nodes", []) as Array):
 				if is_instance_valid(n):

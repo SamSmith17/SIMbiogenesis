@@ -633,6 +633,8 @@ func _test_sky_geometry() -> void:
 
 
 const INC_PATH := "res://core/env/sky_clouds.gdshaderinc"
+## The per-genus cover functions and the mirrored ids moved here byte for byte (slice 6a); read with the include.
+const COVER_PATH := "res://core/env/sky_clouds_cover.gdshaderinc"
 const SKY_PATH := "res://core/env/sky.gdshader"
 
 
@@ -653,7 +655,7 @@ func _float_after(src: String, key: String) -> float:
 ## The sky shader's include carries the same ids and constants (parsed from
 ## the file: nothing headless can compile it).
 func _test_shader_mirror() -> void:
-	var inc := FileAccess.get_file_as_string(INC_PATH)
+	var inc := FileAccess.get_file_as_string(INC_PATH) + FileAccess.get_file_as_string(COVER_PATH)
 	var sky := FileAccess.get_file_as_string(SKY_PATH)
 	_check("the layered-cloud include and the sky shader are there", not inc.is_empty() and not sky.is_empty())
 	var ids_ok := true
@@ -689,7 +691,7 @@ func _test_shader_mirror() -> void:
 	var i_inc := sky.find(inc_line)
 	_check("sky.gdshader includes it after the noise functions and before sky()",
 		i_inc > sky.find("float gen_cirrus_noise(") and sky.find("float gen_cirrus_noise(") > 0
-		and i_inc > sky.find("float single_value_cubic(") and i_inc < sky.find("void sky()"))
+		and i_inc > sky.find("#include \"res://core/env/sky_noise_value.gdshaderinc\"") and i_inc < sky.find("void sky()"))
 	var i_branch := sky.find("if( cloud_detail >= 1 && !AT_CUBEMAP_PASS )")
 	_check("the layered path is tier 1 and up, never the radiance cubemap pass",
 		i_branch > sky.find("void sky()") and sky.find("clouds_layered(", i_branch) > i_branch
@@ -788,7 +790,7 @@ func _test_tower_profile() -> void:
 ## The sky shader's wiring for the half-resolution pass, the TOWER_* mirror and the
 ## cells -> uniforms round trip (parsed from the files: nothing headless can compile a shader).
 func _test_towers_plumbing() -> void:
-	var inc := FileAccess.get_file_as_string(INC_PATH)
+	var inc := FileAccess.get_file_as_string(INC_PATH) + FileAccess.get_file_as_string(COVER_PATH)
 	var sky := FileAccess.get_file_as_string(SKY_PATH)
 	var consts: Dictionary = (load("res://core/env/cloud_deck.gd") as GDScript).get_script_constant_map()
 	var tower_n := 0

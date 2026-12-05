@@ -149,6 +149,14 @@ func push_now() -> void:
 	_do_push(false)
 
 
+## The uniforms last written to the sky material (cloud_layers_a / _b, cloud_cells_a / _b / _c,
+## cloud_cell_count, cloud_ground_y, cloud_halo, ...), a shallow copy. The cloud shadow map
+## (core/env/cloud_shadow_map.gd) draws from the same values, so the shadow on the ground is the
+## cloud above it. Empty until the first push; refilled whole when the sky material is replaced.
+func pushed_uniforms() -> Dictionary:
+	return _last_pushed.duplicate()
+
+
 ## One sentence for the Settings readout: the layers by type and height, and how
 ## they were worked out.
 func describe() -> String:

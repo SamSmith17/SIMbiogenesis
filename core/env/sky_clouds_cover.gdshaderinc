@@ -1,0 +1,273 @@
+// F-042 slice 6a: the per-genus COVER functions of the cloud deck, moved here byte for byte from
+// core/env/sky_clouds.gdshaderinc so that the cloud shadow shader draws the same clouds as the sky.
+// Functions and constants only; no uniform. Needs single_value_cubic (core/env/sky_noise_value.gdshaderinc)
+// declared BEFORE it is included. Included by sky_clouds.gdshaderinc at the spot where the block stood and
+// by core/env/cloud_shadow_map.gdshader.
+
+// ---- Mirrors of CloudDeck (core/env/cloud_deck.gd). Pinned by cloud_deck_selftest, which ----
+// ---- reads this file: keep one constant a line, in this form.                            ----
+// mirror of CloudDeck.Genus
+const int CL_GENUS_NONE = 0;
+const int CL_GENUS_ST = 1;
+const int CL_GENUS_SC = 2;
+const int CL_GENUS_CU = 3;
+const int CL_GENUS_TCU = 4;
+const int CL_GENUS_CB = 5;
+const int CL_GENUS_NS = 6;
+const int CL_GENUS_AC = 7;
+const int CL_GENUS_AS = 8;
+const int CL_GENUS_CS = 9;
+const int CL_GENUS_CI = 10;
+const int CL_GENUS_CC = 11;
+// mirror of CloudDeck.Org
+const int CL_ORG_SHEET = 0;
+const int CL_ORG_CELLS = 1;
+const int CL_ORG_ROLLS = 2;
+const int CL_ORG_STREAKS = 3;
+const int CL_ORG_TOWERS = 4;
+// mirror of CloudDeck.EARTH_R_M, in kilometres
+const float CL_EARTH_R_KM = 6371.0;
+// mirror of CloudDeck.HALO_DEG: the 22 degree halo's inner edge (Greenler 1980; Tape 1994)
+const float CL_HALO_DEG = 21.84;
+
+// ---- Look constants ----------------------------------------------------------------------
+// cloud_layer_drift_m is "metres" as Main accumulates it; this turns it into kilometres.
+const float CL_DRIFT_KM = 0.001;
+// Standard deviation of single_value_cubic (measured over 400,000 points: mean 0, sd 0.2318,
+// close to Gaussian). The cover thresholds below are in units of it.
+const float CL_NOISE_SD = 0.2318;
+// Standard deviation of gen_cirrus_noise about its mean of 0.5: SD * sqrt( 1.25 ) / 3.
+const float CL_CIRRUS_SD = 0.0864;
+// One pixel, in radians (about 75 degrees over 1080 rows, with a little margin).
+const float CL_PIXEL_RAD = 0.0015;
+
+// mirror of CloudDeck.etage_of: 0 low, 1 mid, 2 high. The drift uniform is per etage.
+int cl_etage( int genus )
+{
+	if( genus == CL_GENUS_AC || genus == CL_GENUS_AS ) return 1;
+	if( genus == CL_GENUS_CS || genus == CL_GENUS_CI || genus == CL_GENUS_CC ) return 2;
+	return 0;
+}
+
+// mirror of CloudDeck.sunlit_depression_deg: how far below the horizon the sun may be while a
+// cloud h_km up is still lit, arccos( R / ( R + h ) ), written as an arctangent because the
+// cosine form loses its digits in float32 (3.2 degrees at 10 km, 1.76 at 3 km).
+float cl_sunlit_depression_deg( float h_km )
+{
+	float h = max( h_km, 0.0 );
+	return degrees( atan( sqrt( h * ( 2.0 * CL_EARTH_R_KM + h ) ) / CL_EARTH_R_KM ) );
+}
+
+// mirror of CloudDeck.shell_distance_m (in km, and from a camera cam_h_km above the ground):
+// the distance along a ray of sin( elevation ) = mu to the shell h_km above the ground.
+// -1 when the camera is at or above the shell. Written so that nothing large is subtracted.
+float cl_shell_t( float mu, float cam_h_km, float h_km )
+{
+	float dh = h_km - cam_h_km;
+	if( dh <= 0.0 )
+		return -1.0;
+	float b = ( CL_EARTH_R_KM + cam_h_km ) * mu;
+	float c = dh * ( 2.0 * CL_EARTH_R_KM + h_km + cam_h_km );
+	float s = sqrt( b * b + c );
+	return b >= 0.0 ? c / ( b + s ) : s - b;
+}
+
+// One octave of value noise, mean 0, sd CL_NOISE_SD.
+float cl_n( int seed, vec2 p )
+{
+	return single_value_cubic( seed, p.x, p.y );
+}
+
+// One octave of BILLOW noise, 4 |n| - 1: rounded lumps with creases between them (the same
+// fold as gen_fractal_ping_pong, which gave the old clouds their shape). Mean CL_BILLOW_MEAN,
+// sd CL_BILLOW_SD (a folded normal of sd CL_NOISE_SD). `keep` fades the octave to its mean.
+const float CL_BILLOW_MEAN = -0.2602;
+const float CL_BILLOW_SD = 0.5589;
+float cl_b( int seed, vec2 p, float keep )
+{
+	if( keep <= 0.001 )
+		return CL_BILLOW_MEAN;
+	return mix( CL_BILLOW_MEAN, 4.0 * abs( single_value_cubic( seed, p.x, p.y ) ) - 1.0, keep );
+}
+
+// cl_cut for a sum of billow octaves, whose distribution leans to the bright side (a fit to
+// the quantiles of two million samples: 0.1 -> 1.37, 0.5 -> -0.14, 0.9 -> -1.17).
+float cl_cut_billow( float cover )
+{
+	float c = clamp( cover, 0.03, 0.97 );
+	float l = -log( c / ( 1.0 - c ) );
+	return -0.135 + 0.567 * l + 0.045 * l * l;
+}
+
+// How much of an octave to keep: 1 while a pixel's footprint on the shell is well under the
+// octave's lattice, 0 once it is as large (the octave would alias: it is replaced by its mean).
+float cl_keep( float foot_km, float lattice_km )
+{
+	return 1.0 - smoothstep( 0.3 * lattice_km, 0.9 * lattice_km, foot_km );
+}
+
+// cl_n at `freq` lattices per km, faded to its mean (0) where a pixel's footprint nears the
+// lattice: near the horizon even a 10 km octave would alias into hard streaks.
+float cl_nk( int seed, vec2 p, float freq, float foot_km )
+{
+	float keep = cl_keep( foot_km, 1.0 / freq );
+	if( keep <= 0.001 )
+		return 0.0;
+	return keep * single_value_cubic( seed, p.x * freq, p.y * freq );
+}
+
+// The threshold, in standard deviations, above which a share `cover` of a Gaussian field lies
+// (a logistic fit to the measured quantiles of the noise: 0.1 -> 1.35, 0.5 -> 0, 0.9 -> -1.35).
+float cl_cut( float cover )
+{
+	float c = clamp( cover, 0.03, 0.97 );
+	return -log( c / ( 1.0 - c ) ) * 0.617;
+}
+
+// A continuous sheet: its opacity follows the cover, thinner and thicker in places while the
+// cover is partial, closed at full cover. z is a unit-variance field.
+float cl_veil( float cover, float z )
+{
+	return smoothstep( 0.0, 1.0, cover * 1.25 + z * 0.3 * ( 1.0 - cover ) );
+}
+
+// Pattern coordinates with the cross-wind axis scaled by `across` ( > 1 = streaks along the
+// wind, < 1 = rolls across it ). The scaling pivots on the CAMERA's zenith (rel_km is the hit
+// point relative to the camera), so a turning wind turns the pattern overhead instead of
+// sweeping it round the world origin, and the along-wind axis is left alone, so the drift's
+// speed on screen is exact. base_km = camera position - drift.
+vec2 cl_aniso( vec2 rel_km, vec2 base_km, vec2 wind_u, float across )
+{
+	vec2 wind_v = vec2( -wind_u.y, wind_u.x );
+	return base_km + wind_u * dot( rel_km, wind_u ) + wind_v * ( dot( rel_km, wind_v ) * across );
+}
+
+// Every recipe returns ( share of the pixel hidden 0..1, core 0 thin edge .. 1 thick middle,
+// share of the visible cloud that is a sunlit side or top ).
+
+// Cu, TCu, Cb: billows with flat bases. Two taps of ONE billow field: p0 on the base shell and
+// p1 on a shell part-way up. The ray meets the base first, so where the base tap is cloud the
+// grey underside shows; where only the upper tap is cloud, a sunlit side shows. Toward the
+// horizon the upper tap lands further out, which is what stands the clouds up. The two
+// finest octaves are shared by both taps. 6 evaluations.
+vec3 cl_cumulus( vec2 p0, vec2 p1, float cover, float foot_km, float heavy )
+{
+	// Lattices per km. A billow lump is about half a lattice across: fair-weather cumulus a
+	// few hundred metres, heavy ones wider.
+	float fq = mix( 1.3, 0.7, heavy );
+	float k0 = cl_keep( foot_km, 1.0 / fq );
+	float k1 = cl_keep( foot_km, 0.417 / fq );
+	float k2 = cl_keep( foot_km, 0.174 / fq );
+	float k3 = cl_keep( foot_km, 0.0725 / fq );
+	vec2 q0 = p0 * fq;
+	vec2 q1 = p1 * fq;
+	float detail = 0.3 * cl_b( 13, q0 * 5.76 + vec2( -3.3, 9.1 ), k2 )
+		+ 0.16 * cl_b( 14, q0 * 13.8 + vec2( 4.9, 1.7 ), k3 );
+	float f0 = cl_b( 11, q0, k0 ) + 0.55 * cl_b( 12, q0 * 2.4 + vec2( 13.1, -7.7 ), k1 ) + detail;
+	float f1 = cl_b( 11, q1, k0 ) + 0.55 * cl_b( 12, q1 * 2.4 + vec2( 13.1, -7.7 ), k1 ) + detail;
+	float sd = max( CL_BILLOW_SD * sqrt( k0 * k0 + 0.3025 * k1 * k1 + 0.09 * k2 * k2 + 0.0256 * k3 * k3 ), 0.01 );
+	// The upper tap adds cloud beside the base tap's, so the base field aims a little low.
+	float cut = CL_BILLOW_MEAN * 2.01 + sd * cl_cut_billow( cover * 0.8 );
+	float edge = sd * 0.10;
+	float a0 = smoothstep( cut - edge, cut + edge, f0 );
+	// Part-way up the cloud is narrower than its base.
+	float cut_up = cut + sd * mix( 0.32, 0.14, heavy );
+	float a1 = smoothstep( cut_up - edge, cut_up + edge, f1 );
+	float hidden = max( a0, a1 );
+	float core = smoothstep( cut + edge, cut + edge + sd * 1.3, f0 );
+	float tops = a1 * ( 1.0 - a0 ) / max( hidden, 0.001 );
+	// Far away the cells merge, and seen edge-on the gaps close.
+	float merged = clamp( cover * ( 1.6 + 0.8 * heavy ), 0.0, 1.0 );
+	return vec3( mix( merged, hidden, k0 ), mix( 0.5, core, k0 ), mix( 0.5, tops, k0 ) );
+}
+
+// Sc: a lumpy deck, its lumps drawn out into rolls across the wind (pa = cl_aniso
+// coordinates). A broad octave makes thicker and thinner regions. 4 evaluations.
+vec3 cl_stratocumulus( vec2 p, vec2 pa, float cover, float foot_km, float soft )
+{
+	float k0 = cl_keep( foot_km, 1.1 );
+	float k1 = cl_keep( foot_km, 0.55 );
+	float k2 = cl_keep( foot_km, 0.28 );
+	float f = cl_b( 22, pa * 0.9, k0 ) + 0.5 * cl_b( 23, pa * 1.8 + vec2( 5.3, 2.9 ), k1 )
+		+ 0.25 * cl_b( 24, p * 3.6 + vec2( -8.1, 4.4 ), k2 );
+	float sd_b = CL_BILLOW_SD * sqrt( k0 * k0 + 0.25 * k1 * k1 + 0.0625 * k2 * k2 );
+	// The broad octave, at 0.6 of the billows' full spread.
+	float broad = 0.6 * CL_BILLOW_SD * 1.1456 * cl_nk( 21, p, 0.125, foot_km ) / CL_NOISE_SD;
+	f += broad;
+	float sd = max( sqrt( sd_b * sd_b + 0.148 ), 0.01 );
+	float cut = CL_BILLOW_MEAN * 1.75 + sd * cl_cut_billow( cover );
+	float edge = sd * mix( 0.14, 0.3, soft );
+	float hidden = smoothstep( cut - edge, cut + edge, f );
+	hidden = mix( hidden, 1.0, smoothstep( 0.93, 1.0, cover ) );
+	// How thick the deck is here, above its edge: under a closed deck this is the only texture.
+	float core = 1.0 - exp( -1.1 * max( f - cut, 0.0 ) / sd );
+	return vec3( hidden, core, 0.0 );
+}
+
+// St: a low, featureless grey sheet. 2 evaluations.
+vec3 cl_stratus( vec2 p, float cover, float foot_km )
+{
+	float f = cl_nk( 31, p, 0.09, foot_km ) + 0.5 * cl_nk( 32, p + vec2( 13.7, -22.6 ), 0.27, foot_km );
+	float z = f / ( CL_NOISE_SD * 1.118 );
+	return vec3( cl_veil( cover, z ), clamp( 0.55 + 0.25 * z, 0.0, 1.0 ), 0.0 );
+}
+
+// Ns: a near-opaque dark base with ragged darker scud under it. 3 evaluations.
+vec3 cl_nimbostratus( vec2 p, float cover, float foot_km )
+{
+	float z = cl_nk( 35, p, 0.07, foot_km ) / CL_NOISE_SD;
+	float k0 = cl_keep( foot_km, 1.25 );
+	float k1 = cl_keep( foot_km, 0.53 );
+	float g = 0.0;
+	if( k0 > 0.001 )
+		g += k0 * cl_n( 36, p * 0.8 + vec2( 1.9, 7.3 ) );
+	if( k1 > 0.001 )
+		g += 0.5 * k1 * cl_n( 37, p * 1.9 + vec2( -4.2, 0.6 ) );
+	float scud = smoothstep( -0.8, 1.8, g / ( CL_NOISE_SD * 1.118 ) );
+	float hidden = cl_veil( min( cover * 1.15, 1.0 ), z );
+	return vec3( hidden, clamp( 0.66 + 0.08 * z + 0.3 * scud, 0.0, 1.0 ), 0.0 );
+}
+
+// Ac and Cc: small rounded lumps that come in patches. cell_km is a lump's size (Cc finer);
+// pa carries the ripple. Two billow octaves make the lumps, a broad octave says where the
+// patches are. `lumpy` (castellanus) hardens the edges. 3 evaluations.
+vec3 cl_cellular( vec2 p, vec2 pa, float cover, float foot_km, float cell_km, float lumpy )
+{
+	float k0 = cl_keep( foot_km, cell_km * 1.4 );
+	float k1 = cl_keep( foot_km, cell_km * 0.7 );
+	float b = cl_b( 42, pa * ( 0.5 / cell_km ), k0 ) + 0.5 * cl_b( 43, pa * ( 1.0 / cell_km ) + vec2( 6.1, -2.3 ), k1 );
+	float sd_b = sqrt( k0 * k0 + 0.25 * k1 * k1 );
+	float f = 0.8 * cl_nk( 41, p, 0.33, foot_km ) / CL_NOISE_SD + ( b - CL_BILLOW_MEAN * 1.5 ) / CL_BILLOW_SD;
+	float sd = sqrt( 0.64 + sd_b * sd_b );
+	float cut = sd * cl_cut( cover );
+	float edge = sd * mix( 0.22, 0.14, lumpy );
+	float hidden = smoothstep( cut - edge, cut + edge, f );
+	float core = smoothstep( cut, cut + sd * 1.5, f );
+	return vec3( hidden, core, 0.0 );
+}
+
+// As and Cs: a smooth veil. `fibre` (Cs) draws faint fibres along the wind through pa.
+// 2 evaluations.
+vec3 cl_veil_sheet( vec2 p, vec2 pa, float cover, float foot_km, float fibre )
+{
+	float f = cl_nk( 45, p, 0.05, foot_km );
+	float w = mix( 0.4, 0.5, fibre ) * cl_keep( foot_km, mix( 6.0, 1.3, fibre ) );
+	if( w > 0.001 )
+		f += w * cl_n( 46, pa * mix( 0.16, 0.25, fibre ) + vec2( 8.8, -2.4 ) );
+	float z = f / ( CL_NOISE_SD * sqrt( 1.0 + w * w ) );
+	return vec3( cl_veil( cover, z ), clamp( 0.5 + 0.25 * z, 0.0, 1.0 ), 0.0 );
+}
+
+// The most a genus hides (1 = a closed cloud). The layer loop and the shade a layer casts on
+// the ones below both read it.
+float cl_opacity( int genus )
+{
+	if( genus == CL_GENUS_SC ) return 0.98;
+	if( genus == CL_GENUS_ST ) return 0.97;
+	if( genus == CL_GENUS_AS ) return 0.92;   // never quite closed: the sun stays a dimmed disc
+	if( genus == CL_GENUS_AC ) return 0.9;
+	if( genus == CL_GENUS_CC ) return 0.7;
+	if( genus == CL_GENUS_CS ) return 0.45;
+	if( genus == CL_GENUS_CU || genus == CL_GENUS_TCU || genus == CL_GENUS_CB || genus == CL_GENUS_NS ) return 1.0;
+	return 0.58;                              // Ci, and any genus this file does not know
+}
