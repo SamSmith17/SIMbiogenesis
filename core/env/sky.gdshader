@@ -1,7 +1,10 @@
 shader_type sky;
-// No render mode: the quarter-resolution pass this shader once asked for was
-// never read (no AT_QUARTER_RES_PASS / QUARTER_RES_COLOR), and Godot still
-// rendered it every frame.
+render_mode use_quarter_res_pass;
+// The quarter-resolution pass is for the convective towers (towering cumulus, cumulonimbus) of
+// cloud detail 2 and up (F-042 Phase 4). It writes nothing (alpha 0) at tier 0 and 1, with no
+// convective cell, and in the radiance cubemap pass, so the sky is the same picture as without
+// it; an empty pass measured as free (plans/CLOUD_TYPES_PLAN.md, Phase 0a). A sky() may not
+// `return`, so the pass is an if / else round the whole body.
 
 // The aurora seen from the ground (core/globe/aurora.gdshaderinc, shared with
 // the globe; AuroraSky pushes the uniforms).
@@ -70,14 +73,18 @@ group_uniforms clouds;
 	uniform vec3 clouds_bottom_color : source_color = vec3( 0.83, 0.83, 0.94 );
 	uniform vec2 cloud_uv_offset = vec2( 0.0, 0.0 );
 	// F-042: the cloud deck (core/env/cloud_deck.gd, packed by CloudDeck.to_uniforms and pushed by
-	// CloudSkyDriver). Read by clouds_layered() in sky_clouds.gdshaderinc from cloud detail 1 up; the
-	// cloud_cells_* slots are not read yet (towers are Phase 4).
+	// CloudSkyDriver). Read by clouds_layered() in sky_clouds.gdshaderinc from cloud detail 1 up. The
+	// cloud_cells_* slots are for the towers of the quarter-resolution pass (Phase 4): packed and pushed
+	// since slice 4a, still not read until slice 4b fills in cl_towers_quarter().
 	uniform vec4 cloud_layers_a[3];     // per layer: ( genus id, base y, top y, cover ); y = world metres (the ground's y is already added)
 	uniform vec4 cloud_layers_b[3];     // per layer: ( organisation id, seed 0..1, 0, 0 )
 	uniform vec4 cloud_cells_a[8];      // per convective cell: ( x, z, base y, top y ), metres east / south of the site
 	uniform vec4 cloud_cells_b[8];      // ( radius, anvil base y, anvil radius, maturity 0..1 )
 	uniform vec4 cloud_cells_c[8];      // ( genus id, 0, 0, 0 )
 	uniform int cloud_cell_count = 0;   // how many of the 8 cell slots are alive
+	// A seamless 64^3 volume made once by CloudSkyDriver (core/env/cloud_noise3d.gd): R = low-frequency
+	// fBm (the tower's bulk), G = inverted cellular fBm (billow erosion). Unset (black) at tiers 0 and 1.
+	uniform sampler3D cloud_noise3d : repeat_enable, filter_linear;
 	uniform float cloud_halo = 0.0;     // 22 degree halo strength: only a high ice sheet carries one
 	uniform vec2 cloud_layer_drift_m[3]; // accumulated drift in metres ( x east, z south ) per ETAGE: 0 low, 1 mid, 2 high wind
 	uniform float cloud_ground_y = 0.0; // world y of the ground under the player
@@ -484,6 +491,26 @@ float daylight_fraction( float sin_alt, float tw_len )
 
 void sky()
 {
+	//////////////////// QUARTER-RESOLUTION PASS (convective towers) ///////////////////////////
+	// Godot draws the sky once at quarter resolution before the real pass; whatever this branch
+	// writes is read back below as QUARTER_RES_COLOR. A sky() may not `return`, so the rest of
+	// the shader is the else branch (its body is not re-indented: the closing brace is at the end).
+	if( AT_QUARTER_RES_PASS )
+	{
+		if( AT_CUBEMAP_PASS || cloud_detail < 2 || cloud_cell_count == 0 )
+		{
+			COLOR = vec3( 0.0 );
+			ALPHA = 0.0;
+		}
+		else
+		{
+			vec4 _tw = cl_towers_quarter( EYEDIR, POSITION, LIGHT0_DIRECTION, distance( EYEDIR, LIGHT0_DIRECTION ) );
+			COLOR = _tw.rgb;
+			ALPHA = _tw.a;
+		}
+	}
+	else
+	{ // ---- the whole sky, as before (closed by the last brace of this function) ----
 	float time = overwritten_time != 0.0 ? overwritten_time : TIME;
 
 	//////////////////// SHARED SOLAR GEOMETRY //////////////////////////////////////////////////////
@@ -1055,6 +1082,12 @@ void sky()
 	{
 		COLOR = clouds_layered( COLOR, EYEDIR, POSITION, LIGHT0_DIRECTION, _sky_color, _sun_warm,
 			_sun_redden, _sunset_amount, _night_amount, _toward_sun, _sun_distance );
+		// The towers of the quarter-resolution pass (cloud detail 2 and up). Alpha 0 is the identity,
+		// and it is 0 until slice 4b draws something.
+		if( cloud_detail >= 2 && cloud_cell_count > 0 )
+		{
+			COLOR = mix( COLOR, QUARTER_RES_COLOR.rgb, QUARTER_RES_COLOR.a );
+		}
 	}
 	else
 	{
@@ -1224,4 +1257,5 @@ void sky()
 		float _v = hazard_veil * mix( 0.88, 1.0, _vlo );
 		COLOR = mix( COLOR, hazard_veil_color, clamp( _v, 0.0, 1.0 ) );
 	}
+	} // ---- end of the else branch opened at the top of sky() (the quarter-resolution pass) ----
 }

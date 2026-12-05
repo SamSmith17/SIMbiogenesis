@@ -165,6 +165,24 @@ func run(main: Node, _harness: Node) -> Dictionary:
 		panel.call("close")
 		await _frames(tree, 4)
 
+	# 9. The 3D noise volume of the towers (slice 4a): made once from cloud detail 2 up.
+	var det0 := int(main.get("cloud_detail"))
+	var follow0 := bool(main.get("cloud_detail_follows_preset"))
+	main.call("set_cloud_detail", 2)
+	var waited := 0.0
+	while waited < 8.0 and not bool((drv.call("state") as Dictionary).get("noise_ready", false)):
+		await _secs(tree, 0.25)
+		waited += 0.25
+	await _frames(tree, 3)
+	var nst: Dictionary = drv.call("state")
+	_ok(bool(nst.get("noise_ready", false)), "cloud detail 2: the 3D noise is ready (%.0f ms on the worker)" % float(nst.get("noise_ms", 0.0)))
+	var ntex: Variant = _mat(main).get_shader_parameter("cloud_noise3d")
+	_ok(ntex is Texture3D and (ntex as Texture3D).get_width() == 64 and (ntex as Texture3D).get_depth() == 64,
+		"the sky material's cloud_noise3d is a 64 cubed Texture3D")
+	main.set("cloud_detail", det0)
+	main.set("cloud_detail_follows_preset", follow0)
+	main.call("_apply_cloud_detail")
+
 	# Put back what was there.
 	drv.call("clear_forced")
 	main.set("clear_sky_override", clear0)

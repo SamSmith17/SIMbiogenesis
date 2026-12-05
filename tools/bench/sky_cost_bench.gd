@@ -11,10 +11,10 @@ extends RefCounted
 ##   overcast   cloud cover held at 1.0
 ##   clouds_off Main.clear_sky_override (no cumulus, no cirrus)
 ##   sky_const  a sky() that writes one colour (the floor: no sky work at all)
-##   qres_empty the shipped shader with `use_quarter_res_pass` and an empty
-##              quarter-resolution pass: what switching that pass ON costs
-##              before anything is drawn in it (decides Phase 4a's strategy)
-## then `half` against `qres_empty` again with the clock running at 60x (the
+##   no_qres    the shipped shader with the quarter-resolution pass taken OUT
+##              (since F-042 slice 4a the shipped shader carries it, empty until
+##              slice 4b): `half` minus this is what the pass costs
+## then `half` against `no_qres` again with the clock running at 60x (the
 ## sky radiance is re-rendered as the sun moves, quarter pass included).
 ## Variants are built at run time; nothing is saved. Alternates twice so
 ## drift averages out.
@@ -33,7 +33,7 @@ const SAMPLE_S := 2.5
 const PARK_HOUR := 13.0
 const CLAIM := "sky_cost_bench"
 const VIEWS := ["player", "up60", "horizon_sun", "horizon_anti"]
-const VARIANTS := ["half", "overcast", "clouds_off", "sky_const", "qres_empty"]
+const VARIANTS := ["half", "overcast", "clouds_off", "sky_const", "no_qres"]
 
 
 func run(main: Node, _harness: Node) -> Dictionary:
@@ -52,9 +52,9 @@ func run(main: Node, _harness: Node) -> Dictionary:
 		return {"ok": false, "why": "no SolarUI cloud slider hook"}
 	var mat := env.sky.sky_material as ShaderMaterial
 	var ship: Shader = mat.shader
-	var shaders := {"ship": ship, "sky_const": _const_shader(), "qres_empty": _qres_shader(ship.code)}
-	if shaders["qres_empty"] == null:
-		return {"ok": false, "why": "could not build the quarter-res variant (no `void sky()` found)"}
+	var shaders := {"ship": ship, "sky_const": _const_shader(), "no_qres": _no_qres_shader(ship.code)}
+	if shaders["no_qres"] == null:
+		return {"ok": false, "why": "could not build the no-quarter-res variant (the shipped sky has no `render_mode use_quarter_res_pass;`)"}
 
 	var vp := main.get_viewport()
 	var rid := vp.get_viewport_rid()
@@ -154,7 +154,7 @@ func run(main: Node, _harness: Node) -> Dictionary:
 	cam.look_at(eye + (side * 0.5 + Vector3.UP * 0.866).normalized() * 100.0, Vector3.UP)
 	main.call("push_camera_claim", CLAIM, {"camera_id": cam.get_instance_id()})
 	for rep in 2:
-		for variant in ["half", "qres_empty"]:
+		for variant in ["half", "no_qres"]:
 			_apply(main, solar, mat, shaders, variant)
 			if clock != null:
 				clock.set("day_time", PARK_HOUR)
@@ -226,31 +226,20 @@ func _const_shader() -> Shader:
 	return s
 
 
-## The shipped shader with the quarter-resolution pass switched on and left
-## empty. Null when the source has no `void sky()` to patch. A variant that
-## fails to compile draws NO sky (and reads cheaper than the real one): check
-## the run's log for "Shader compilation failed" before reading its row.
-func _qres_shader(code: String) -> Shader:
-	var at := code.find("void sky()")
-	if at < 0:
+## The shipped shader WITHOUT the quarter-resolution pass (F-042 slice 4a made the shipped
+## shader carry it): `render_mode use_quarter_res_pass;` taken out, AT_QUARTER_RES_PASS read as
+## false and QUARTER_RES_COLOR as nothing. `half` against this is what the pass costs (the empty
+## pass at tiers 0 and 1, the stub's nothing at tier 2). Null when the source has no
+## `render_mode use_quarter_res_pass;` to take out. A variant that fails to compile draws NO sky
+## (and reads cheaper than the real one): check the run's log for "Shader compilation failed"
+## before reading its row.
+func _no_qres_shader(code: String) -> Shader:
+	var mode := "render_mode use_quarter_res_pass;"
+	if not code.contains(mode):
 		return null
-	var brace := code.find("{", at)
-	if brace < 0:
-		return null
-	# A sky() may not `return` ("Using 'return' in the 'sky' processor function
-	# is incorrect"), so the body is wrapped in the else branch. sky() is the
-	# last function in the file: its closing brace is the last one.
-	var last := code.rfind("}")
-	if last <= brace:
-		return null
-	var patched := code.substr(0, brace + 1) \
-		+ "\n\tif( AT_QUARTER_RES_PASS ) { COLOR = vec3( 0.0 ); ALPHA = 0.0; } else {\n" \
-		+ code.substr(brace + 1, last - brace - 1) + "\n\t}\n}\n"
-	var head := patched.find("shader_type sky;")
-	if head < 0:
-		return null
-	patched = patched.substr(0, head) + "shader_type sky;\nrender_mode use_quarter_res_pass;\n" \
-		+ patched.substr(head + "shader_type sky;".length())
+	var patched := code.replace(mode, "")
+	patched = patched.replace("AT_QUARTER_RES_PASS", "false")
+	patched = patched.replace("QUARTER_RES_COLOR", "vec4( 0.0 )")
 	var s := Shader.new()
 	s.code = patched
 	return s

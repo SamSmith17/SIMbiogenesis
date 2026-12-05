@@ -705,7 +705,8 @@ tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/ambient_bed_prob
 tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/horizon_settings_check.gd
 tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/cloud_detail_setting_check.gd
 # The cloud deck's driver (F-042 slice 3a; uniforms on the sky material, not pixels): the forced
-# storm, clear sky, a +6 h jump, a held clock sending nothing, the drift, the Settings readout:
+# storm, clear sky, a +6 h jump, a held clock sending nothing, the drift, the Settings readout,
+# the towers' 3D noise ready at cloud detail 2:
 tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/cloud_sky_driver_check.gd -Label cloud_driver -Timeout 900
 # The look of the cloud deck (F-042 slice 3b; an open site: trees hide Mount Vernon's horizon): every
 # preset from four views at cloud detail 0 and 1, four of them at dawn / dusk / night, PNGs under
@@ -1009,11 +1010,19 @@ Godot.exe.exe --headless --path . --script core/env/daylight_model_selftest.gd
 # distance = the height straight up and sqrt(2Rh + h^2) at the horizon) and the
 # constants PARSED out of core/env/sky_clouds.gdshaderinc (genus / organisation
 # ids, cl_etage, the Earth radius, the halo angle, where sky.gdshader includes it
-# and branches on the tier). EXPECTED_CHECKS; --import first.
+# and branches on the tier); the convective tower profile (TCu closes at its top,
+# a mature Cb bulges for the anvil, the fill rises with maturity) with its
+# CL_TOWER_* mirror, the quarter-resolution pass wiring in sky.gdshader (render
+# mode, no `return` in sky()), and the cells -> uniforms round trip.
+# EXPECTED_CHECKS; --import first.
 # The weather sidecar's pure helpers are in source_physics_selftest
 # (_test_weather_sky_sidecar). The probe (needs the windowed harness):
 #   tools\harness.ps1 -World mtvernon -RunScript res://tools/diag/cloud_deck_probe.gd
 Godot.exe.exe --headless --path . --script core/env/cloud_deck_selftest.gd
+# The towers' 3D noise volume (offline - CloudNoise3D: 64 slices of RG8, the same
+# bytes every build, both channels using their range, seamless in x / y / z; prints
+# the build time). EXPECTED_CHECKS; --import first:
+Godot.exe.exe --headless --path . --script core/env/cloud_noise3d_selftest.gd
 # Star-map regeneration (NOT a selftest — the asset pipeline): run
 # tools/stellarium_starmap_export.ssc in Stellarium >= 1.2 (config.ini custom
 # screenshot size 8192x4096; the header is the checklist), then
@@ -12816,11 +12825,12 @@ of what made the first watercolor look like fog.
 - ⚠ The Read tool caches images by path: copy a re-shot PNG to a new name
   before looking at it again.
 
-## Clouds by type (core/env/cloud_deck.gd, F-042 Phases 1-3)
+## Clouds by type (core/env/cloud_deck.gd, F-042 Phases 1-3, 4a)
 
 Plan: `plans/CLOUD_TYPES_PLAN.md`. Built: the pure resolver and its weather
 supply (Phase 1), the "Cloud detail" setting (2), the driver (3a) and the layered
-sky from cloud detail 1 up (3b). Not built: convective towers (4), METAR layers
+sky from cloud detail 1 up (3b), the towers' plumbing (4a: nothing drawn yet).
+Not built: the convective towers' look (4b), METAR layers
 (5), cloud shadows from the deck (6). The clouds change ONLY the sky: PV,
 `weather_light_factor`, the bake and simkit never read a genus or a deck.
 - **`CloudDeck`** (static, autoload-free, `Genus` ids 0-11 and `Org` ids pinned
@@ -12878,7 +12888,7 @@ sky from cloud detail 1 up (3b). Not built: convective towers (4), METAR layers
   beside AuroraSky).** It feeds the sky shader's `cloud_layers_a/b[3]`,
   `cloud_cells_a/b/c[8]`, `cloud_cell_count`, `cloud_halo`, `cloud_layer_drift_m[3]` and
   `cloud_ground_y` (the layers, the halo, the drift and the ground height are drawn from
-  cloud detail 1 up, see the layered sky below; the cells wait for Phase 4).
+  cloud detail 1 up, see the layered sky below; the cells wait for slice 4b).
   Every 0.25 s (or at once on a clock jump over 0.25 h) it blends the memoised decks of the
   two whole hours (cap 200, cleared when forecast / sidecar / archive data lands, the site
   moves or Microclimate changes), rescales to `SolarUI.get_sky_cover()` (the number the sky
@@ -12904,7 +12914,7 @@ sky from cloud detail 1 up (3b). Not built: convective towers (4), METAR layers
   sky draws the deck with `clouds_layered()`. **Tier 0 and the radiance cubemap pass
   (`AT_CUBEMAP_PASS`) run the old CIRRUS + CLOUDS blocks byte for byte** (they are the `else`
   of one branch), so the light on the ground is the same at every tier. Tiers 2 and 3 draw as
-  1 until Phase 4; `cloud_cells_*` is not read, and a TCu / Cb LAYER is heavy cumulus with a
+  1 until slice 4b; `cloud_cells_*` is not read, and a TCu / Cb LAYER is heavy cumulus with a
   dark base. The stars' cloud blocking, the storm darkening of the sky colour, the rainbow
   and the hazard veil are untouched (they still read `clouds_cutoff` / `clouds_weight`).
   - **Geometry.** Each layer is a shell of radius R + h round the Earth's centre
@@ -12985,6 +12995,35 @@ sky from cloud detail 1 up (3b). Not built: convective towers (4), METAR layers
     `cirrus_amount` itself: wherever a weather dataset covers the site SolarUI writes the real
     cover over `set_cloud_cover_from_slider` every tick. `sky_cost_bench`'s tier rows force a
     three-layer deck (Sc + Ac + Ci).
+- **Tower plumbing (F-042 slice 4a; nothing is drawn yet).**
+  - **Quarter-resolution pass.** `sky.gdshader` has `render_mode use_quarter_res_pass;` again.
+    The top of `sky()` is `if( AT_QUARTER_RES_PASS ) { ... } else { the whole sky }` (a `sky()`
+    may not `return`; the body is not re-indented, the closing brace is at the end). The quarter
+    branch writes colour 0, alpha 0 in the cubemap pass, under cloud detail 2 or with no cell;
+    otherwise it calls `cl_towers_quarter(eye, cam_pos, sun_dir, sun_dist)` (in the include, a
+    stub returning 0 until 4b). The main pass, inside the layered branch after
+    `clouds_layered()`, does `mix(COLOR, QUARTER_RES_COLOR.rgb, QUARTER_RES_COLOR.a)` at
+    cloud detail 2 and up with at least one cell. Alpha 0 is the identity: the studio sheets
+    at tiers 1 and 2 are byte-identical to the 3b shader's.
+  - **`CloudDeck.tower_profile(genus, h_norm, maturity)`**: a cell's relative horizontal fill
+    at a normalised height (0 = base, 1 = top; 1.0 = the cell's `radius_m`). TCu is a column
+    widest a third of the way up that closes in a dome; a mature Cb bulges to 1.65 above 0.8
+    of its height (the anvil's root) and has none when young; other genera give 0. Constants
+    `TOWER_*`, mirrored as `CL_TOWER_*` and `cl_tower_profile` in the include (the selftest
+    compares each pair).
+  - **`CloudNoise3D`** (`core/env/cloud_noise3d.gd`, pure): `build_images(size 64, seed)` = RG8
+    slices, R a low Perlin fBm (bulk), G inverted cellular fBm (erosion), seamless in all three
+    axes (`FastNoiseLite.get_seamless_image_3d` tiles in z too, measured); `make_texture` = an
+    `ImageTexture3D` with no mipmaps. About 60 ms for 64 cubed.
+  - **Driver.** From cloud detail 2 up, once a session, `CloudSkyDriver` builds the volume on
+    a WorkerThreadPool task (waited for in `_exit_tree`) and sets the sky material's
+    `uniform sampler3D cloud_noise3d` (re-sent when the material is replaced). `state()` has
+    `noise_ready` / `noise_ms`. Nothing at tiers 0 and 1.
+  - **Bench.** `sky_cost_bench`'s quarter-pass variant is now `no_qres` (the shipped shader
+    with the pass taken out); `half` against it is what the pass costs. Walton, 1080p: -0.04,
+    +0.04, -0.09 ms on the three steady views, i.e. nothing measurable.
+  - A test copy whose quarter branch writes red tints the sky only at cloud detail 2 and only
+    under presets with cells (`tcu`, `cb_anvil`): `cloud_look_diag.gd --shader=<copy> --tier=2`.
 
 ## Night sky (stars)
 

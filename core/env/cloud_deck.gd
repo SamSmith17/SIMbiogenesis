@@ -68,6 +68,35 @@ const PRESET_NAMES := ["clear", "fair_cu", "sc_overcast", "ns_rain", "tcu", "cb_
 ## Mirrored by CL_HALO_DEG in core/env/sky_clouds.gdshaderinc.
 const HALO_DEG := 21.84
 
+## The tower's shape (F-042 slice 4a): `tower_profile` is the relative horizontal fill of a
+## convective cell at a normalised height (0 = its base, 1 = its top, 1.0 = the cell's radius_m).
+## The shape numbers are artistic estimates, not data. Every TOWER_* constant is mirrored by a
+## CL_TOWER_* twin in core/env/sky_clouds.gdshaderinc and pinned by cloud_deck_selftest.
+## Towering cumulus: a cauliflower column. From `BASE` at the cell's base it widens to full
+## width at `WIDE_AT`, narrows to `NECK` by where the dome starts (the dome start rises from
+## DOME_YOUNG to DOME_OLD with maturity), then closes in a rounded dome. A young cell is slimmer.
+const TOWER_TCU_BASE := 0.8
+const TOWER_TCU_WIDE_AT := 0.33
+const TOWER_TCU_NECK := 0.9
+const TOWER_TCU_DOME_YOUNG := 0.5
+const TOWER_TCU_DOME_OLD := 0.75
+const TOWER_TCU_SLIM_YOUNG := 0.65
+## Cumulonimbus: the same stem a little narrower, a neck, then the anvil bulge between
+## BULGE_H0 and BULGE_TOP that closes to 0 at the top. The bulge grows in with maturity
+## (none under BULGE_M0, full at BULGE_M1); a young Cb looks like a towering cumulus.
+const TOWER_CB_BASE := 0.75
+const TOWER_CB_WIDE_AT := 0.3
+const TOWER_CB_NECK := 0.78
+const TOWER_CB_DOME_YOUNG := 0.5
+const TOWER_CB_DOME_OLD := 0.97
+const TOWER_CB_SLIM_YOUNG := 0.6
+const TOWER_CB_BULGE := 1.65
+const TOWER_CB_BULGE_M0 := 0.35
+const TOWER_CB_BULGE_M1 := 0.9
+const TOWER_CB_BULGE_H0 := 0.62
+const TOWER_CB_BULGE_H1 := 0.84
+const TOWER_CB_BULGE_TOP := 0.9
+
 const _M32 := 0xFFFFFFFF
 
 
@@ -838,6 +867,43 @@ static func shell_distance_m(elev_deg: float, h_m: float) -> float:
 	var root := sqrt(b * b + c)
 	# The same root either way; this form never subtracts two large numbers.
 	return c / (b + root) if b >= 0.0 else root - b
+
+
+## The relative horizontal fill of a convective cell at `h_norm` (0 = base, 1 = top): 1.0 is the
+## cell's full radius_m, a Cb's anvil bulge reaches about 1.65. 0 above the top and below the base,
+## for any genus but TCu and Cb, and for a non-finite h_norm; a non-finite maturity counts as 1.
+## Maturity 0..1 slims a young cell and closes it sooner, so the integral over h_norm rises with
+## it. Mirrored by cl_tower_profile in core/env/sky_clouds.gdshaderinc.
+static func tower_profile(genus: int, h_norm: float, maturity: float = 1.0) -> float:
+	if not is_finite(h_norm) or h_norm < 0.0 or h_norm >= 1.0:
+		return 0.0
+	var m := _c01(_fin(maturity, 1.0))
+	var h := h_norm
+	if genus == Genus.TCU:
+		return _tower_column(h, TOWER_TCU_BASE, TOWER_TCU_WIDE_AT, TOWER_TCU_NECK,
+			lerpf(TOWER_TCU_DOME_YOUNG, TOWER_TCU_DOME_OLD, m), lerpf(TOWER_TCU_SLIM_YOUNG, 1.0, m))
+	if genus == Genus.CB:
+		var col := _tower_column(h, TOWER_CB_BASE, TOWER_CB_WIDE_AT, TOWER_CB_NECK,
+			lerpf(TOWER_CB_DOME_YOUNG, TOWER_CB_DOME_OLD, m), lerpf(TOWER_CB_SLIM_YOUNG, 1.0, m))
+		var k := smoothstep(TOWER_CB_BULGE_M0, TOWER_CB_BULGE_M1, m)
+		var anvil: float = TOWER_CB_BULGE * k * smoothstep(TOWER_CB_BULGE_H0, TOWER_CB_BULGE_H1, h)
+		anvil *= 1.0 - smoothstep(TOWER_CB_BULGE_TOP, 1.0, h)
+		return maxf(col, anvil)
+	return 0.0
+
+
+## The column both towers share: rises from `base` to 1 at `wide_at`, narrows to `neck` at `dome`,
+## then closes in a rounded dome to 0 at h = 1; times `slim`.
+static func _tower_column(h: float, base: float, wide_at: float, neck: float, dome: float, slim: float) -> float:
+	var r := 0.0
+	if h < wide_at:
+		r = lerpf(base, 1.0, smoothstep(0.0, 1.0, h / wide_at))
+	elif h < dome:
+		r = lerpf(1.0, neck, (h - wide_at) / (dome - wide_at))
+	else:
+		var t := (h - dome) / (1.0 - dome)
+		r = neck * sqrt(maxf(1.0 - t * t, 0.0))
+	return r * slim
 
 
 ## The largest layer cover in each étage, as (low, mid, high). Cells count as

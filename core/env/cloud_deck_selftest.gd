@@ -12,6 +12,9 @@ extends SceneTree
 ## are born, drift and die continuously, the genus ids the sky shader mirrors,
 ## the geometry the layered sky is drawn with (slice 3b: sunlit depression, shell
 ## distance) and the constants parsed out of core/env/sky_clouds.gdshaderinc.
+## Slice 4a adds the tower profile (CloudDeck.tower_profile and its shader twin's
+## constants), the quarter-resolution pass's wiring in sky.gdshader and the cells ->
+## uniforms round trip.
 ##
 ## The ARCHIVE facts it encodes (measured 2026-12-04, Open-Meteo ERA5): the
 ## archive has cloud_cover_mid / high and weather_code but CAPE, lifted index
@@ -21,7 +24,7 @@ extends SceneTree
 ## Carries EXPECTED_CHECKS: a Godot runtime error aborts the enclosing test
 ## function while the suite still prints PASS.
 
-const EXPECTED_CHECKS := 108
+const EXPECTED_CHECKS := 129
 
 var _fails := 0
 var _checks := 0
@@ -49,6 +52,8 @@ func _initialize() -> void:
 	_test_driver_helpers()
 	_test_sky_geometry()
 	_test_shader_mirror()
+	_test_tower_profile()
+	_test_towers_plumbing()
 	_test_fuzz()
 	_test_cost()
 	_check("expected check count", _checks == EXPECTED_CHECKS,
@@ -702,6 +707,167 @@ func _test_shader_mirror() -> void:
 	_check("the include declares no uniform and does not read the cells (Phase 4)",
 		not inc.contains("\nuniform ") and not inc.contains("cloud_cells_a[") and not inc.contains("cloud_cell_count ")
 		and not inc.contains("return;"))
+
+
+# ---------------------------------------------------------------------------
+# Convective towers, slice 4a: the profile, the sky shader's wiring, the cells
+# ---------------------------------------------------------------------------
+
+func _profile_max(genus: int, m: float, h0: float, h1: float) -> float:
+	var best := 0.0
+	var steps := 200
+	for i in steps + 1:
+		var h := h0 + (h1 - h0) * float(i) / float(steps)
+		if h >= 1.0:
+			break
+		best = maxf(best, CloudDeck.tower_profile(genus, h, m))
+	return best
+
+
+func _profile_integral(genus: int, m: float) -> float:
+	var steps := 400
+	var sum := 0.0
+	for i in steps:
+		sum += CloudDeck.tower_profile(genus, (float(i) + 0.5) / float(steps), m)
+	return sum / float(steps)
+
+
+func _test_tower_profile() -> void:
+	var G := CloudDeck.Genus
+	for g in [G.TCU, G.CB]:
+		var nm: String = "TCu" if g == G.TCU else "Cb"
+		_check("%s profile: 0 at and above the top, 0 below the base" % nm,
+			CloudDeck.tower_profile(g, 1.0, 1.0) == 0.0 and CloudDeck.tower_profile(g, 1.7, 1.0) == 0.0
+			and CloudDeck.tower_profile(g, -0.01, 1.0) == 0.0
+			and CloudDeck.tower_profile(g, 0.0, 1.0) > 0.5 and CloudDeck.tower_profile(g, 0.999, 1.0) < 0.2)
+		_check("%s profile: the integral rises with maturity (0.2, 0.5, 1.0)" % nm,
+			_profile_integral(g, 0.2) < _profile_integral(g, 0.5) and _profile_integral(g, 0.5) < _profile_integral(g, 1.0),
+			"%.3f %.3f %.3f" % [_profile_integral(g, 0.2), _profile_integral(g, 0.5), _profile_integral(g, 1.0)])
+	var wide_h := 0.0
+	var wide_v := 0.0
+	for i in 100:
+		var h := float(i) / 100.0
+		var v := CloudDeck.tower_profile(G.TCU, h, 1.0)
+		if v > wide_v:
+			wide_v = v
+			wide_h = h
+	_check("TCu is widest in the lower half, at about a third of the way up, at full width",
+		wide_h < 0.5 and absf(wide_h - 0.33) < 0.05 and absf(wide_v - 1.0) < 0.02, "h %.2f v %.3f" % [wide_h, wide_v])
+	_check("TCu closes in a dome: the top fifth is narrower than the widest part",
+		_profile_max(G.TCU, 1.0, 0.8, 1.0) < 0.9 * wide_v)
+	var stem := _profile_max(G.CB, 1.0, 0.0, 0.6)
+	var top := _profile_max(G.CB, 1.0, 0.8, 1.0)
+	_check("Cb at maturity 1 bulges for the anvil above 0.8 of its height, past its stem",
+		top > stem and top > 1.3, "stem %.2f top %.2f" % [stem, top])
+	_check("that bulge drops to nothing at the top", CloudDeck.tower_profile(G.CB, 0.9999, 1.0) < 0.1 and CloudDeck.tower_profile(G.CB, 0.95, 1.0) < top)
+	var stem_y := _profile_max(G.CB, 0.2, 0.0, 0.6)
+	var top_y := _profile_max(G.CB, 0.2, 0.8, 1.0)
+	_check("Cb at maturity 0.2 has no bulge (it looks like a towering cumulus)",
+		top_y < stem_y and stem_y <= 1.0, "stem %.2f top %.2f" % [stem_y, top_y])
+	var others_zero := true
+	for g in [G.NONE, G.ST, G.SC, G.CU, G.NS, G.AC, G.AS, G.CS, G.CI, G.CC, -3, 99]:
+		for h in [0.0, 0.2, 0.5, 0.9]:
+			if CloudDeck.tower_profile(g, h, 1.0) != 0.0:
+				others_zero = false
+	_check("every other genus has no tower", others_zero)
+	var finite_ok := true
+	for g in [G.TCU, G.CB, G.CU]:
+		for h in [NAN, INF, -INF, 0.5, 1e30, -1e30]:
+			for m in [NAN, INF, -INF, 0.0, 1.0, 7.0, -2.0]:
+				var v := CloudDeck.tower_profile(g, h, m)
+				if not is_finite(v) or v < 0.0:
+					finite_ok = false
+	_check("the profile is finite and never negative for any input", finite_ok)
+	_check("a non-finite h is 0 and a non-finite maturity counts as full",
+		CloudDeck.tower_profile(G.TCU, NAN, 1.0) == 0.0 and CloudDeck.tower_profile(G.CB, INF, 1.0) == 0.0
+		and CloudDeck.tower_profile(G.CB, 0.9, NAN) == CloudDeck.tower_profile(G.CB, 0.9, 1.0))
+
+
+## The sky shader's wiring for the quarter-resolution pass, the TOWER_* mirror and the
+## cells -> uniforms round trip (parsed from the files: nothing headless can compile a shader).
+func _test_towers_plumbing() -> void:
+	var inc := FileAccess.get_file_as_string(INC_PATH)
+	var sky := FileAccess.get_file_as_string(SKY_PATH)
+	var consts: Dictionary = (load("res://core/env/cloud_deck.gd") as GDScript).get_script_constant_map()
+	var tower_n := 0
+	var bad := PackedStringArray()
+	for k: String in consts.keys():
+		if k.begins_with("TOWER_"):
+			tower_n += 1
+			var twin := _float_after(inc, "const float CL_%s =" % k)
+			if not is_finite(twin) or absf(twin - float(consts[k])) > 1e-6:
+				bad.append(k)
+	_check("every TOWER_* constant equals its CL_TOWER_* twin in the include", tower_n >= 18 and bad.is_empty(),
+		"%d constants; off: %s" % [tower_n, ", ".join(bad)])
+	_check("the include has cl_tower_profile and the cl_towers_quarter stub",
+		inc.contains("float cl_tower_profile( int genus, float h_norm, float maturity )")
+		and inc.contains("vec4 cl_towers_quarter("))
+	_check("sky.gdshader asks for the quarter-resolution pass and reads its two built-ins",
+		sky.contains("\nrender_mode use_quarter_res_pass;") and sky.contains("AT_QUARTER_RES_PASS")
+		and sky.contains("QUARTER_RES_COLOR"))
+	_check("sky.gdshader declares the 3D noise sampler",
+		sky.contains("uniform sampler3D cloud_noise3d"))
+	# The quarter branch writes nothing at tier 0 and 1, with no cell and in the cubemap pass; the
+	# main pass composites it only inside the layered branch and only from tier 2.
+	var i_sky := sky.find("void sky()")
+	var i_q := sky.find("if( AT_QUARTER_RES_PASS )", i_sky)
+	var i_off := sky.find("if( AT_CUBEMAP_PASS || cloud_detail < 2 || cloud_cell_count == 0 )", i_q)
+	var i_branch := sky.find("if( cloud_detail >= 1 && !AT_CUBEMAP_PASS )", i_sky)
+	var i_mix := sky.find("COLOR = mix( COLOR, QUARTER_RES_COLOR.rgb, QUARTER_RES_COLOR.a );", i_sky)
+	_check("the quarter branch is the first thing in sky() and writes nothing under its conditions",
+		i_q > i_sky and i_off > i_q and i_off < sky.find("float time =", i_sky)
+		and sky.substr(i_off, 160).contains("ALPHA = 0.0"))
+	_check("the tower composite sits inside the layered branch, after clouds_layered, from tier 2",
+		i_mix > sky.find("clouds_layered(", i_branch) and i_mix < sky.find("//////////////////// CIRRUS", i_branch)
+		and sky.substr(i_mix - 120, 120).contains("cloud_detail >= 2 && cloud_cell_count > 0"))
+	# A sky() may not `return`: no `return` token in its body (comments stripped).
+	var in_sky := sky.substr(i_sky)
+	var has_return := false
+	for line in in_sky.split("\n"):
+		var code: String = line.get_slice("//", 0)
+		var re := RegEx.new()
+		re.compile("\\breturn\\b")
+		if re.search(code) != null:
+			has_return = true
+	_check("sky() has no return statement", i_sky > 0 and not has_return)
+	# The cells -> uniforms round trip: each slot gives its cell back, the rest are zero.
+	var gy := 123.0
+	var ok := true
+	var detail := ""
+	for nm in ["cb_anvil", "tcu"]:
+		var deck := CloudDeck.preset(nm)
+		var cells: Array = deck["cells"]
+		var u := CloudDeck.to_uniforms(deck, gy)
+		var ca: PackedVector4Array = u["cloud_cells_a"]
+		var cb: PackedVector4Array = u["cloud_cells_b"]
+		var cc: PackedVector4Array = u["cloud_cells_c"]
+		if int(u["cloud_cell_count"]) != cells.size() or cells.size() < 2:
+			ok = false
+			detail += "%s count " % nm
+		for i in CloudDeck.MAX_CELLS:
+			if i < cells.size():
+				var c: Dictionary = cells[i]
+				var ab := float(c["anvil_base_m"])
+				var want_a := Vector4(float(c["x_m"]), float(c["z_m"]), gy + float(c["base_m"]), gy + float(c["top_m"]))
+				var want_b := Vector4(float(c["radius_m"]), gy + ab if ab > 0.0 else 0.0,
+					float(c["anvil_radius_m"]), float(c["maturity"]))
+				var want_c := Vector4(float(int(c["genus"])), 0.0, 0.0, 0.0)
+				if not _near4(ca[i], want_a) or not _near4(cb[i], want_b) or not _near4(cc[i], want_c):
+					ok = false
+					detail += "%s slot %d " % [nm, i]
+			elif ca[i] != Vector4.ZERO or cb[i] != Vector4.ZERO or cc[i] != Vector4.ZERO:
+				ok = false
+				detail += "%s unused %d " % [nm, i]
+	_check("cells -> uniforms: every cell comes back exactly from its slot, unused slots are zero", ok, detail)
+	_check("cells -> uniforms: the Cb preset has a Cb cell with an anvil and a TCu cell with none",
+		int((CloudDeck.preset("cb_anvil")["cells"] as Array)[0]["genus"]) == CloudDeck.Genus.CB
+		and float((CloudDeck.preset("cb_anvil")["cells"] as Array)[0]["anvil_radius_m"]) > float((CloudDeck.preset("cb_anvil")["cells"] as Array)[0]["radius_m"])
+		and float((CloudDeck.to_uniforms(CloudDeck.preset("cb_anvil"), gy)["cloud_cells_b"] as PackedVector4Array)[1].y) == 0.0)
+
+
+func _near4(a: Vector4, b: Vector4) -> bool:
+	return absf(a.x - b.x) <= 1e-3 + 1e-5 * absf(b.x) and absf(a.y - b.y) <= 1e-3 + 1e-5 * absf(b.y) \
+		and absf(a.z - b.z) <= 1e-3 + 1e-5 * absf(b.z) and absf(a.w - b.w) <= 1e-3 + 1e-5 * absf(b.w)
 
 
 func _test_fuzz() -> void:

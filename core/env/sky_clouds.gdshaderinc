@@ -8,8 +8,10 @@
 //
 // sky() calls clouds_layered() only when cloud_detail >= 1 and never in the radiance cubemap
 // pass: tier 0 and the cubemap run the old CIRRUS + CLOUDS blocks unchanged, so the light on
-// the ground is the same at every tier. Nothing here reads cloud_cells_* (towers are Phase 4):
-// a TCu or Cb LAYER is drawn as heavy cumulus with a dark base.
+// the ground is the same at every tier. clouds_layered() does not read the convective cells: a
+// TCu or Cb LAYER is drawn as heavy cumulus with a dark base. The cells are for the towers of
+// the quarter-resolution pass, cl_towers_quarter() at the end of this file (slice 4a: plumbing
+// and the tower profile only, it draws nothing yet; slice 4b fills it in).
 //
 // What it draws: each layer is a spherical shell at its base height round the Earth's centre.
 // The view ray's hit point on the shell, in KILOMETRES, minus the layer's drift, is what the
@@ -546,4 +548,84 @@ vec3 clouds_layered( vec3 col, vec3 eye, vec3 cam_pos, vec3 sun_dir, vec3 sky_co
 			break;
 	}
 	return col * seen + acc + halo;
+}
+
+// ---- Convective towers (F-042 Phase 4) ----------------------------------------------------
+// mirror of the TOWER_* constants of CloudDeck: pinned by cloud_deck_selftest, which reads this
+// file. Keep one constant a line, in this form.
+const float CL_TOWER_TCU_BASE = 0.8;
+const float CL_TOWER_TCU_WIDE_AT = 0.33;
+const float CL_TOWER_TCU_NECK = 0.9;
+const float CL_TOWER_TCU_DOME_YOUNG = 0.5;
+const float CL_TOWER_TCU_DOME_OLD = 0.75;
+const float CL_TOWER_TCU_SLIM_YOUNG = 0.65;
+const float CL_TOWER_CB_BASE = 0.75;
+const float CL_TOWER_CB_WIDE_AT = 0.3;
+const float CL_TOWER_CB_NECK = 0.78;
+const float CL_TOWER_CB_DOME_YOUNG = 0.5;
+const float CL_TOWER_CB_DOME_OLD = 0.97;
+const float CL_TOWER_CB_SLIM_YOUNG = 0.6;
+const float CL_TOWER_CB_BULGE = 1.65;
+const float CL_TOWER_CB_BULGE_M0 = 0.35;
+const float CL_TOWER_CB_BULGE_M1 = 0.9;
+const float CL_TOWER_CB_BULGE_H0 = 0.62;
+const float CL_TOWER_CB_BULGE_H1 = 0.84;
+const float CL_TOWER_CB_BULGE_TOP = 0.9;
+
+// mirror of CloudDeck._tower_column: rises from base to 1 at wide_at, narrows to neck at dome,
+// then closes in a rounded dome to 0 at h = 1; times slim.
+float cl_tower_column( float h, float base, float wide_at, float neck, float dome, float slim )
+{
+	float r = 0.0;
+	if( h < wide_at )
+	{
+		r = mix( base, 1.0, smoothstep( 0.0, 1.0, h / wide_at ) );
+	}
+	else if( h < dome )
+	{
+		r = mix( 1.0, neck, ( h - wide_at ) / ( dome - wide_at ) );
+	}
+	else
+	{
+		float t = ( h - dome ) / ( 1.0 - dome );
+		r = neck * sqrt( max( 1.0 - t * t, 0.0 ) );
+	}
+	return r * slim;
+}
+
+// mirror of CloudDeck.tower_profile: the relative horizontal fill of a convective cell at the
+// normalised height h_norm (0 = its base, 1 = its top; 1.0 = the cell's radius). 0 outside
+// [0, 1) and for any genus but TCu and Cb.
+float cl_tower_profile( int genus, float h_norm, float maturity )
+{
+	if( h_norm < 0.0 || h_norm >= 1.0 )
+		return 0.0;
+	float m = clamp( maturity, 0.0, 1.0 );
+	if( genus == CL_GENUS_TCU )
+	{
+		return cl_tower_column( h_norm, CL_TOWER_TCU_BASE, CL_TOWER_TCU_WIDE_AT, CL_TOWER_TCU_NECK,
+			mix( CL_TOWER_TCU_DOME_YOUNG, CL_TOWER_TCU_DOME_OLD, m ), mix( CL_TOWER_TCU_SLIM_YOUNG, 1.0, m ) );
+	}
+	if( genus == CL_GENUS_CB )
+	{
+		float col = cl_tower_column( h_norm, CL_TOWER_CB_BASE, CL_TOWER_CB_WIDE_AT, CL_TOWER_CB_NECK,
+			mix( CL_TOWER_CB_DOME_YOUNG, CL_TOWER_CB_DOME_OLD, m ), mix( CL_TOWER_CB_SLIM_YOUNG, 1.0, m ) );
+		float k = smoothstep( CL_TOWER_CB_BULGE_M0, CL_TOWER_CB_BULGE_M1, m );
+		float anvil = CL_TOWER_CB_BULGE * k * smoothstep( CL_TOWER_CB_BULGE_H0, CL_TOWER_CB_BULGE_H1, h_norm );
+		anvil *= 1.0 - smoothstep( CL_TOWER_CB_BULGE_TOP, 1.0, h_norm );
+		return max( col, anvil );
+	}
+	return 0.0;
+}
+
+// The towers of the quarter-resolution pass: called by sky() only when the pass is not the
+// radiance cubemap, cloud_detail is 2 or more and there is at least one convective cell.
+// Returns (rgb, alpha) for the main pass to composite over the sky (alpha 0 = nothing).
+// eye = EYEDIR, cam_pos = POSITION (world), sun_dir = LIGHT0_DIRECTION, sun_dist = the distance
+// between eye and sun_dir (as clouds_layered gets it).
+// SLICE 4A: a stub, it draws nothing. Slice 4b walks the cells here (the uniform arrays named
+// cloud_cells_a, _b and _c, and their count), reads cloud_noise3d and calls cl_tower_profile.
+vec4 cl_towers_quarter( vec3 eye, vec3 cam_pos, vec3 sun_dir, float sun_dist )
+{
+	return vec4( 0.0 );
 }

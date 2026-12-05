@@ -7,7 +7,11 @@ extends Node
 ##
 ## It draws nothing itself: from cloud detail 1 up the sky shader reads the
 ## layers, the halo, the drift and the ground height (slice 3b,
-## core/env/sky_clouds.gdshaderinc); the cells wait for Phase 4.
+## core/env/sky_clouds.gdshaderinc). The convective cells are packed and pushed
+## too, for the towers of the quarter-resolution pass (Phase 4: slice 4a is the
+## plumbing, slice 4b draws them). From cloud detail 2 up it also makes the 3D noise
+## volume the towers read (`cloud_noise3d`, core/env/cloud_noise3d.gd) once per
+## session, on a WorkerThreadPool task, and hands it to the sky material.
 ##
 ## THE SIM NEVER READS THE DECK. This node never writes `cloud_cover`, the
 ## light factor, PV, the bake or simkit anything; it reads SolarUI's sky cover
@@ -50,7 +54,14 @@ var _last_h := NAN
 var _last_key: Array = []
 var _last_pushed: Dictionary = {}
 var _mat_id := 0
-var _state: Dictionary = {}
+var _state: Dictionary = {"noise_ready": false, "noise_ms": 0.0}
+## The 3D noise volume (slice 4a): built once, on a worker, at cloud detail 2 or more.
+var _noise_task := -1
+var _noise_started := false
+var _noise_images: Array[Image] = []   # written by the worker task only, read after it has completed
+var _noise_us := 0                     # the same
+var _noise_tex: Texture3D = null
+var _noise_mat_id := 0
 var _pushes := 0
 var _last_us := 0
 var _ws: Node = null
@@ -144,14 +155,70 @@ func describe() -> String:
 func _process(delta: float) -> void:
 	if Engine.is_editor_hint():
 		return
-	_acc += delta
 	var main := get_parent()
+	_noise_step(main)
+	_acc += delta
 	var h := _abs_hour(main)
 	var jumped := is_finite(_last_h) and is_finite(h) and absf(h - _last_h) > JUMP_H
 	if _acc < TICK_S and not jumped and not _pending:
 		return
 	_acc = 0.0
 	_do_push(true)
+
+
+# --------------------------------------------------------------------------
+# The 3D noise volume (slice 4a)
+# --------------------------------------------------------------------------
+
+## Starts the one build when the cloud detail first reaches 2, collects it on the main
+## thread when the worker is done, and keeps it on the sky material (re-sent when the
+## material is replaced). Nothing happens at tier 0 or 1.
+func _noise_step(main: Node) -> void:
+	if _noise_tex == null:
+		if _noise_task < 0 and not _noise_started and main != null and int(main.get("cloud_detail")) >= 2:
+			_noise_started = true
+			_noise_task = WorkerThreadPool.add_task(_build_noise, false, "cloud noise 3D")
+		elif _noise_task >= 0 and WorkerThreadPool.is_task_completed(_noise_task):
+			WorkerThreadPool.wait_for_task_completion(_noise_task)
+			_noise_task = -1
+			_noise_tex = CloudNoise3D.make_texture(_noise_images)
+			_noise_images = []
+			_state["noise_ready"] = true
+			_state["noise_ms"] = float(_noise_us) / 1000.0
+			_noise_mat_id = 0
+	if _noise_tex != null and main != null:
+		var mat := _sky_material(main)
+		if mat != null and mat.get_instance_id() != _noise_mat_id:
+			_put_noise(main, mat)
+
+
+## The worker task: pure, touches no node.
+func _build_noise() -> void:
+	var t0 := Time.get_ticks_usec()
+	_noise_images = CloudNoise3D.build_images()
+	_noise_us = Time.get_ticks_usec() - t0
+
+
+func _put_noise(main: Node, mat: ShaderMaterial) -> void:
+	if _noise_tex == null:
+		return
+	_sync_material(mat)
+	_noise_mat_id = mat.get_instance_id()
+	_put(main, mat, "cloud_noise3d", _noise_tex)
+
+
+## A new sky material has none of what was written to the old one.
+func _sync_material(mat: ShaderMaterial) -> void:
+	if mat.get_instance_id() != _mat_id:
+		_mat_id = mat.get_instance_id()
+		_last_pushed.clear()
+
+
+func _exit_tree() -> void:
+	# An un-waited WorkerThreadPool task has crashed this project on quit before.
+	if _noise_task >= 0:
+		WorkerThreadPool.wait_for_task_completion(_noise_task)
+		_noise_task = -1
 
 
 func _abs_hour(main: Node) -> float:
@@ -308,13 +375,13 @@ func _total_only(clock: CelestialClock, lat: float, lon: float, h: float, cover:
 
 
 func _push_deck(main: Node, mat: ShaderMaterial, deck: Dictionary, ground_y: float) -> void:
-	if mat.get_instance_id() != _mat_id:
-		_mat_id = mat.get_instance_id()
-		_last_pushed.clear()
+	_sync_material(mat)
 	var u := CloudDeck.to_uniforms(deck, ground_y)
 	for k in u.keys():
 		_put(main, mat, str(k), u[k])
 	_put(main, mat, "cloud_ground_y", ground_y)
+	if _noise_tex != null:
+		_put_noise(main, mat)
 	main.set("cloud_etage_cover", CloudDeck.etage_covers(deck))
 
 
