@@ -654,6 +654,191 @@ static func blend(a: Dictionary, b: Dictionary, f: float) -> Dictionary:
 
 
 # ---------------------------------------------------------------------------
+# Observed layers (slice 5: METARs)
+# ---------------------------------------------------------------------------
+
+## Where the observed layers take over: below this (an automated station's
+## ceiling, FAA ASOS User's Guide: nothing above 12,000 ft) the inferred low and
+## mid layers are replaced, above it the inferred layers stand.
+const OBS_CEILING_M := 3657.6
+## Cover at which a layer reads as a sheet (BKN 6/8 and up is 0.75; OVC 8/8).
+const OBS_SHEET_COVER := 0.85
+
+
+## The genus a reported layer is drawn as: a CB / TCU flag first, then the base
+## height (below 2 km low, to 6 km mid, above high) and how much of the sky it
+## closes.
+static func _obs_genus(base_m: float, cover: float, cb: bool, tcu: bool) -> int:
+	if cb:
+		return Genus.CB
+	if tcu:
+		return Genus.TCU
+	if base_m < 2000.0:
+		if base_m < 450.0 and cover >= OBS_SHEET_COVER:
+			return Genus.ST
+		return Genus.SC if cover >= 0.5 else Genus.CU
+	if base_m < 6000.0:
+		return Genus.AS if cover >= OBS_SHEET_COVER else Genus.AC
+	return Genus.CS if cover >= OBS_SHEET_COVER else Genus.CI
+
+
+## Lays what a station reported over an inferred deck. `obs` is a MetarParse
+## dict ({auto, layers [{cover_oktas, base_m, cb, tcu}], vv_m, clear}) plus the
+## keys the service adds: `station` (ICAO), `obs_unix`. `weight` 0..1 is how much to
+## trust it (MetarStations.spatial_weight x the time weight).
+##
+## - weight 0 or no report: `inferred` back, unchanged.
+## - Reported layers replace the inferred LOW and MID layers (base under
+##   OBS_CEILING_M): inferred covers there times (1 - weight), reported times weight.
+## - Above the ceiling the inferred layers stand, whatever an automated station
+##   says: it cannot see up there, so CLR does not remove cirrus. A report that
+##   does hold a high layer (a staffed station) replaces them.
+## - CB / TCU forces that genus at the reported base; the deck then gets convective
+##   cells at that base (when `ctx` carries `sample`, `abs_hour`, `site_seed`).
+## - A thunderstorm in the present weather (TS, VCTS) makes the lowest reported layer
+##   a CB. An AUTOMATED station cannot name a cloud type, so when it reports low
+##   cloud without CB / TCU and the inferred deck is convective (it has cells), the
+##   lowest reported low layer takes the inferred convective genus and the towers
+##   stay, at the reported base.
+## - VV (vertical visibility, an obscured sky) forces a stratus / fog layer.
+## - A reported layer's amount is the sky closed up to that layer, so its own
+##   cover is what it adds beyond the layers below it.
+## Output: source "metar", `station`, `obs_unix`; at most MAX_LAYERS layers.
+static func merge_observed(inferred: Dictionary, obs: Dictionary, weight: float,
+		ctx: Dictionary = {}) -> Dictionary:
+	var w := clampf(_fin(weight, 0.0), 0.0, 1.0)
+	if obs.is_empty() or w <= 0.0:
+		return inferred
+	var seed_base := int(ctx.get("site_seed", 0))
+	var hour_key := _hour_key(float(ctx.get("abs_hour", 0.0))) if ctx.has("abs_hour") else 0
+	var hseed := _mix(seed_base, hour_key)
+	# A thunderstorm reported as weather; and the inferred deck's own convective genus
+	# ( only an automated station's silence about cloud type is filled in from it ).
+	var storm := false
+	for x in obs.get("wx", []):
+		if str(x).contains("TS"):
+			storm = true
+	var inf_conv := -1
+	if bool(obs.get("auto", false)) and not (inferred.get("cells", []) as Array).is_empty():
+		for l in inferred.get("layers", []):
+			var ig := int((l as Dictionary).get("genus", -1))
+			if ig == Genus.CB or (ig == Genus.TCU and inf_conv != Genus.CB):
+				inf_conv = ig
+	var named := false
+	for l in obs.get("layers", []):
+		if bool((l as Dictionary).get("cb", false)) or bool((l as Dictionary).get("tcu", false)):
+			named = true
+	# 1. The reported layers as deck layers.
+	var rep: Array = []
+	var cum_prev := 0.0
+	var first := true
+	for l in obs.get("layers", []):
+		var ld: Dictionary = l
+		var base := maxf(_fin(float(ld.get("base_m", 0.0)), 0.0), 0.0)
+		var cum := clampf(_fin(float(ld.get("cover_oktas", 0.0)), 0.0) / 8.0, 0.0, MAX_TOTAL)
+		cum = maxf(cum, cum_prev)
+		var own := cum if cum_prev <= 0.0 else 1.0 - (1.0 - cum) / (1.0 - cum_prev)
+		cum_prev = cum
+		if own < MIN_LAYER_COVER:
+			continue
+		var cb := bool(ld.get("cb", false))
+		var tcu := bool(ld.get("tcu", false))
+		if first and not named:
+			if storm:
+				cb = true
+			elif inf_conv >= 0 and base < 2000.0:
+				cb = inf_conv == Genus.CB
+				tcu = inf_conv == Genus.TCU
+		first = false
+		var g := _obs_genus(base, own, cb, tcu)
+		var top: float
+		var org: int = Org.CELLS
+		match g:
+			Genus.CB:
+				top = maxf(tropopause_m(float(ctx.get("lat_deg", 45.0))) * 0.95, base + 3000.0)
+				org = Org.TOWERS
+			Genus.TCU:
+				top = base + 3500.0
+				org = Org.TOWERS
+			Genus.ST:
+				top = base + 300.0
+				org = Org.SHEET
+			Genus.SC:
+				top = base + 600.0
+				org = Org.SHEET if own > 0.8 else Org.CELLS
+			Genus.CU:
+				top = base + 900.0
+			Genus.AS:
+				top = base + 2500.0
+				org = Org.SHEET
+			Genus.AC:
+				top = base + 600.0
+			Genus.CS:
+				top = base + 1500.0
+				org = Org.SHEET
+			_:
+				top = base + 1200.0
+				org = Org.STREAKS
+		rep.append({"genus": g, "base_m": base, "top_m": maxf(top, base + 100.0),
+			"cover": own, "org": org, "seed": _mix(hseed, g) & 0x7FFFFFFF})
+	var vv := _fin(float(obs.get("vv_m", -1.0)), -1.0)
+	if vv >= 0.0:
+		var vb := maxf(vv, 30.0)
+		rep.append({"genus": Genus.ST, "base_m": vb, "top_m": vb + 200.0, "cover": 0.98,
+			"org": Org.SHEET, "seed": _mix(hseed, Genus.ST) & 0x7FFFFFFF})
+	# 2. Which reported layers may replace inferred ones: the low and mid ones
+	# always; a high one (a staffed station) too.
+	var rep_high := false
+	for r in rep:
+		if float((r as Dictionary)["base_m"]) >= OBS_CEILING_M:
+			rep_high = true
+	# 3. The deck: inferred layers above the ceiling stand (unless replaced), inferred
+	# low / mid fade out by `w`, reported layers come in by `w`.
+	var out: Array = []
+	for l in inferred.get("layers", []):
+		var il: Dictionary = (l as Dictionary).duplicate()
+		var high := float(il.get("base_m", 0.0)) >= OBS_CEILING_M
+		if high and not rep_high:
+			out.append(il)
+			continue
+		il["cover"] = float(il["cover"]) * (1.0 - w)
+		out.append(il)
+	for r in rep:
+		var rl: Dictionary = (r as Dictionary).duplicate()
+		rl["cover"] = float(rl["cover"]) * w
+		out.append(rl)
+	var kept: Array = []
+	for l in out:
+		if float((l as Dictionary)["cover"]) >= 0.005:
+			kept.append(l)
+	kept.sort_custom(func(p: Dictionary, q: Dictionary) -> bool: return float(p["cover"]) > float(q["cover"]))
+	while kept.size() > MAX_LAYERS:
+		kept.pop_back()
+	kept.sort_custom(func(p: Dictionary, q: Dictionary) -> bool: return float(p["base_m"]) < float(q["base_m"]))
+	var covers: Array = []
+	for l in kept:
+		covers.append(float((l as Dictionary)["cover"]))
+	var deck := {
+		"layers": kept, "cells": [], "source": "metar", "inferred": false,
+		"total_cover": _overlap(covers), "station": str(obs.get("station", "")),
+		"obs_unix": _fin(float(obs.get("obs_unix", 0.0)), 0.0),
+	}
+	# 4. Cells for a convective layer, at the reported base.
+	var conv := -1
+	var conv_base := 0.0
+	for l in kept:
+		var g2 := int((l as Dictionary)["genus"])
+		if g2 == Genus.CB or (g2 == Genus.TCU and conv != Genus.CB):
+			conv = g2
+			conv_base = float((l as Dictionary)["base_m"])
+	if conv >= 0 and ctx.has("sample") and ctx.has("abs_hour"):
+		var d := _derive(ctx["sample"])
+		d["lcl"] = conv_base
+		deck["cells"] = _cells(d, float(ctx["abs_hour"]), seed_base, conv)
+	return deck
+
+
+# ---------------------------------------------------------------------------
 # Convective cells
 # ---------------------------------------------------------------------------
 
@@ -1055,7 +1240,13 @@ static func describe(deck: Dictionary) -> String:
 		"total_only":
 			text += " Types guessed from the total cloud cover and the time of day."
 		"metar":
-			text += " Layers reported by the nearest airport."
+			var stn := str(deck.get("station", ""))
+			if stn.is_empty():
+				text += " Layers reported by the nearest airport."
+			else:
+				var ou := float(deck.get("obs_unix", 0.0))
+				var dt := Time.get_datetime_dict_from_unix_time(int(ou))
+				text += " Observed at %s %02d:%02d UTC." % [stn, int(dt["hour"]), int(dt["minute"])]
 		"forced":
 			text += " A preset sky."
 	return text

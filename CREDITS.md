@@ -303,6 +303,16 @@ usage; confirm each provider's live attribution string before release.**
   - License: `CC-BY-4.0` · Attribution: **"Kp: GFZ Potsdam (CC BY 4.0)"**
   - Status: verified
 
+- **IEM ASOS / METAR archive** (`data-iem-metar`) — observed cloud layers for the sky (F-042 slice 5):
+  `MetarService` fetches one station-month of METARs at a time from the Iowa
+  Environmental Mesonet's ASOS archive and `CloudDeck.merge_observed` lays the
+  reported layers over the inferred cloud deck. `assets/weather/metar_stations.dat`
+  (made by `tools/metar_stations_fetch.py`) is a table of the IEM's station lists.
+  The sim never reads it; only the sky does.
+  - Source: https://mesonet.agron.iastate.edu/ (cgi-bin/request/asos.py, geojson/network)
+  - License: public domain (US federal observations), re-served by Iowa State University · Attribution: **"Observations: NOAA/FAA ASOS via Iowa Environmental Mesonet"**
+  - Status: pending-verification
+
 - **Open Food Facts** (`data-openfoodfacts`) — real store-bought food products:
   the shipped catalog `core/food/data/food_catalog.json` (names, net content,
   nutrition per 100 g, structured packaging) is derived from Open Food Facts by

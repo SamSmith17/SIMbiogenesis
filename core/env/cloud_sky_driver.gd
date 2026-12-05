@@ -88,6 +88,9 @@ func _connect_sources() -> void:
 				"current_year_archive_ready", "generation_complete"]:
 			if _ws.has_signal(sig) and not _ws.is_connected(sig, _on_data_changed):
 				_ws.connect(sig, _on_data_changed)
+	var mt := get_node_or_null("/root/MetarService")
+	if mt != null and mt.has_signal("metar_ready") and not mt.is_connected("metar_ready", _on_data_changed):
+		mt.connect("metar_ready", _on_data_changed)
 	var mc := get_node_or_null("/root/Microclimate")
 	if mc != null and mc.has_signal("profile_changed") and not mc.is_connected("profile_changed", _on_data_changed):
 		mc.connect("profile_changed", _on_data_changed)
@@ -324,6 +327,8 @@ func _resolve_and_push(main: Node, mat: ShaderMaterial, clock: CelestialClock, h
 	_state["pushes"] = _pushes
 	_state["ground_y"] = gy
 	_state["cover"] = cover
+	_state["station"] = str(deck.get("station", ""))
+	_state["obs_unix"] = float(deck.get("obs_unix", 0.0))
 	return true
 
 
@@ -363,19 +368,50 @@ func _weather_deck(clock: CelestialClock, lat: float, lon: float, h: float, cove
 	var b: Dictionary = (_memo[h0 + 1] as Dictionary)["deck"]
 	var deck := CloudDeck.blend(a, b, frac)
 	var near: Dictionary = _memo[h0] if frac < 0.5 else _memo[h0 + 1]
+	var typed_total := false
 	if is_finite(cover):
 		deck = CloudDeck.rescale_cover(deck, cover)
 		# A weather sample that shows (almost) no cloud while the sky is
 		# overcast (SolarUI's own variation): type the total instead.
 		if (deck.get("layers", []) as Array).is_empty() and cover >= 0.05:
-			return _total_only(clock, lat, lon, h, cover)
+			deck = _total_only(clock, lat, lon, h, cover)
+			typed_total = true
 	# Cells for the exact instant, from the nearer hour's sample (they are a
 	# pure function of the abs hour, so they drift between ticks).
-	var cells: Array = []
-	if bool(near["conv"]) and not (deck.get("layers", []) as Array).is_empty():
-		cells = CloudDeck.cells_at(near["sample"], h, CloudDeck.site_seed(lat, lon), true)
-	deck["cells"] = cells
-	return deck
+	if not typed_total:
+		var cells: Array = []
+		if bool(near["conv"]) and not (deck.get("layers", []) as Array).is_empty():
+			cells = CloudDeck.cells_at(near["sample"], h, CloudDeck.site_seed(lat, lon), true)
+		deck["cells"] = cells
+	return _with_observation(deck, near["sample"], clock, lat, lon, h)
+
+
+## Slice 5: where a station near the site reported the sky at this hour, the
+## reported layers replace the inferred low and mid ones. The METAR service is an
+## autoload found by path; without it, offline or far from a station the deck
+## is returned as it is.
+func _with_observation(deck: Dictionary, sample: Dictionary, clock: CelestialClock,
+		lat: float, lon: float, h: float) -> Dictionary:
+	var ms := get_node_or_null("/root/MetarService")
+	if ms == null:
+		return deck
+	var utc := utc_unix_of(clock, h)
+	ms.call("ensure", lat, lon, utc)
+	var o: Dictionary = ms.call("observation_at", lat, lon, utc)
+	if o.is_empty():
+		return deck
+	var ob: Dictionary = (o["obs"] as Dictionary).duplicate()
+	ob["station"] = str(o["station"])
+	ob["obs_unix"] = float(o["obs_unix"])
+	var w := float(o["w_space"]) * float(o["w_time"])
+	return CloudDeck.merge_observed(deck, ob, w, {"sample": sample, "abs_hour": h,
+		"site_seed": CloudDeck.site_seed(lat, lon), "lat_deg": lat})
+
+
+## The clock's absolute hour as unix seconds in UTC (the same zone rule the sky
+## and the weather use: CelestialClock's, rounded meridian + US daylight time).
+static func utc_unix_of(clock: CelestialClock, abs_hour: float) -> float:
+	return (clock.abs_hours_to_julian_day_utc(abs_hour) - 2440587.5) * 86400.0
 
 
 func _total_only(clock: CelestialClock, lat: float, lon: float, h: float, cover: float) -> Dictionary:

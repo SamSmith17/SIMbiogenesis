@@ -1026,6 +1026,13 @@ Godot.exe.exe --headless --path . --script core/env/daylight_model_selftest.gd
 # (_test_weather_sky_sidecar). The probe (needs the windowed harness):
 #   tools\harness.ps1 -World mtvernon -RunScript res://tools/diag/cloud_deck_probe.gd
 Godot.exe.exe --headless --path . --script core/env/cloud_deck_selftest.gd
+# Observed cloud layers (offline - MetarParse: oktas, feet to metres, SKC / CLR / NSC / NCD / CAVOK, VV, ///, CB / TCU,
+# the IEM CSV and its time lookup, the cache rule; MetarStations: the nearest station for three coordinates;
+# CloudDeck.merge_observed: weight 0 changes nothing, an automated CLR keeps the cirrus, CB forces cells). EXPECTED_CHECKS:
+Godot.exe.exe --headless --path . --script core/weather/metar_selftest.gd
+# The same on a real world (WINDOWED, sandbox; a canned CB through MetarService.inject_month, then the real IEM
+# archive for the world's own station in June 2024, SKIPPED when the network is down):
+#   tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/metar_cloud_check.gd -Label metar_cloud -Timeout 900
 # The towers' 3D noise volume (offline - CloudNoise3D: 64 slices of RG8, the same
 # bytes every build, both channels using their range, seamless in x / y / z; prints
 # the build time). EXPECTED_CHECKS; --import first:
@@ -12832,12 +12839,13 @@ of what made the first watercolor look like fog.
 - ⚠ The Read tool caches images by path: copy a re-shot PNG to a new name
   before looking at it again.
 
-## Clouds by type (core/env/cloud_deck.gd, F-042 Phases 1-4)
+## Clouds by type (core/env/cloud_deck.gd, F-042 Phases 1-5)
 
 Plan: `plans/CLOUD_TYPES_PLAN.md`. Built: the pure resolver and its weather
 supply (Phase 1), the "Cloud detail" setting (2), the driver (3a) and the layered
-sky from cloud detail 1 up (3b), the convective towers' plumbing (4a) and look (4b).
-Not built: METAR layers (5), cloud shadows from the deck (6). The clouds change ONLY the sky: PV,
+sky from cloud detail 1 up (3b), the convective towers' plumbing (4a) and look (4b),
+observed layers from METARs (5).
+Not built: cloud shadows from the deck (6). The clouds change ONLY the sky: PV,
 `weather_light_factor`, the bake and simkit never read a genus or a deck.
 - **`CloudDeck`** (static, autoload-free, `Genus` ids 0-11 and `Org` ids pinned
   for the shader): `resolve(sample, abs_hour, site_seed)` -> up to 3 layers
@@ -13070,6 +13078,45 @@ Not built: METAR layers (5), cloud shadows from the deck (6). The clouds change 
   - Not built: lightning, a tower's shadow on the land or on the decks below it, towers in
     the radiance cubemap (a thunderstorm does not darken the ground light), a volumetric look
     (the towers are lit surfaces), cells seen from inside.
+
+- **Observed layers from METARs (F-042 slice 5; `core/weather/metar_*.gd`).**
+  - `MetarParse` (pure) reads the cloud groups of a METAR: FEW 2 / SCT 4 / BKN 6 / OVC 8 oktas (one value per code),
+    hundreds of feet to metres, SKC / CLR / NSC / NCD / CAVOK, `VV002`, `///`, `BKN030CB` / `SCT025TCU`, and `auto`
+    from AUTO or AO1 / AO2. It never throws and never returns a non-finite number. `parse_csv` reads the IEM
+    `format=onlycomma` rows (`station,valid,metar`, UTC); `at_time` takes the report within 1.5 h (a blend of the
+    two round it; one side only fades from 1.0 h to 1.5 h).
+  - `MetarStations` (pure) is the nearest-station rule over `assets/weather/metar_stations.dat` (6,065 rows made by
+    `tools/metar_stations_fetch.py` from the IEM network lists; `iem_id` is what the archive wants: the FAA three-letter
+    id in the US). Trust is full within 25 km and none at 60 km; nothing is looked up past 200 km. The table is
+    comma-separated text named `.dat`: Godot imports a `.csv` under `res://` as translations (five
+    `.translation` files appeared beside it). It ships by its own path in `GAME_INCLUDE` /
+    `export_presets.cfg`.
+  - `MetarService` is an autoload (a global data source; no class_name, found at `/root/MetarService`; the pure
+    halves have class_names). One month a request, never a future date, the request carries the station id and the
+    dates only. Cache `user://weather_cache/metar/<ICAO>_<YYYY>_<MM>_v1.csv`: past months kept, the current month
+    refetched at most once an hour; a failure (a 429 is one) waits an hour. Gated by `SimkitMode.blocks("metar")`.
+    The parse runs 2 ms a frame under `FramePacer.claim("metar_parse")`. The station is the NWS zone service's
+    ICAO when the table has it, else the nearest row. `inject_month` puts a canned month in for checks.
+  - `CloudDeck.merge_observed(inferred, obs, weight, ctx)`: reported layers replace the inferred LOW and MID layers
+    (base under 3.6 km, the ASOS ceiling of 12,000 ft; covers cross-fade by the weight), the inferred layers above
+    stand unless the report holds a high layer, so an automated CLR never removes cirrus. A reported amount is the
+    sky closed up to that layer, so a layer's own cover is what it adds. CB / TCU force that genus at the reported
+    base and, when `ctx` carries `sample` / `abs_hour` / `site_seed`, give the deck cells at that base. A
+    thunderstorm in the present weather (TS, VCTS) makes the lowest reported layer a CB. An AUTOMATED station
+    (AUTO, AO1 / AO2) cannot name a cloud type: when it reports low cloud with no CB / TCU and the inferred deck
+    has cells, the lowest reported low layer takes the inferred convective genus and the towers stay, at the
+    reported base (KBVS named no CB in ten years: without this, slice 4b's storms never showed near it). VV
+    makes a stratus layer on the ground. Output `source: "metar"`, `station`, `obs_unix`; `describe()` says "Observed at
+    KXXX hh:mm UTC.". Weight 0 returns the inferred deck itself.
+  - `CloudSkyDriver._with_observation` does the merge after the blend and the cover rescale (so the reported
+    layers keep their reported cover), and `metar_ready` clears the memo. A forced deck and the clear-sky override
+    still win. Only the weather path merges: the player's cloud slider, HA and synthetic weather do not.
+  - THE SIM NEVER READS THIS: nothing in PV, `weather_light_factor`, the bake, the pre-render or simkit touches a
+    report. ⚠ Layer heights are above the STATION's ground (its elevation is in the table and not used). ⚠ A
+    METAR time is the report time; ASOS files one about every 20 minutes, so a held clock between two reports
+    shows a blend. ⚠ IEM answers 429 to two requests in a second.
+  - Not done: the stations' own elevation, MADIS / non-IEM sources, a second station
+    to blend toward the edge of the 60 km fade.
 
 ## Night sky (stars)
 
