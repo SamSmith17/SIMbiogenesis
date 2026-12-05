@@ -1,0 +1,317 @@
+class_name CloudSkyDriver
+extends Node
+
+## The cloud deck's DRIVER (F-042 slice 3a, plans/CLOUD_TYPES_PLAN.md): a Main
+## child ("CloudSky", made beside AuroraSky) that resolves the cloud deck from
+## the weather and pushes it to the sky shader as uniforms.
+##
+## PLUMBING ONLY. The sky shader declares the uniforms and does not read them
+## yet, so the sky looks exactly as it did; slice 3b draws them.
+##
+## THE SIM NEVER READS THE DECK. This node never writes `cloud_cover`, the
+## light factor, PV, the bake or simkit anything; it reads SolarUI's sky cover
+## (the number the sky already shows) and writes only sky-material uniforms.
+##
+## Each tick (TICK_S, or at once when the clock jumped more than JUMP_H):
+##   1. the deck of the two whole hours round the clock, memoised per hour and
+##      cleared when the weather data changes (CloudDeckSampler + CloudDeck.resolve);
+##   2. blended by the fraction of the hour, rescaled so its total cover is
+##      SolarUI's live sky cover, the high layers scaled by cirrus_user_scale;
+##   3. fresh convective cells for the exact instant (they move continuously);
+##   4. CloudDeck.to_uniforms, pushed through Main._sky_set, change-gated twice
+##      (here and there): a held clock re-sends nothing, because a sky material
+##      write marks the sky radiance dirty.
+## Not weather-driven (the player's cloud slider, Home Assistant, synthetic or
+## generated weather) -> the resolver's total_only path from the total cover.
+## Main's clear_sky_override -> the blank deck.
+##
+## A memo MISS (two resolves, ~60 us) takes a FramePacer turn; push_now() never
+## waits. The driver exists only under Main, never under simkit or a selftest.
+
+const TICK_S := 0.25
+## A clock jump over this many hours pushes at once (a scrub, a date change, a video frame).
+const JUMP_H := 0.25
+const MEMO_MAX := 200
+
+## The deck the caller forced (a harness, the tour); {} = none.
+var _forced_deck: Dictionary = {}
+var _forced := false
+
+var _memo: Dictionary = {}          # whole hour (int) -> {deck, sample, conv}
+var _memo_order: Array = []         # insertion order, for eviction
+var _memo_asl := NAN
+var _memo_lat := NAN
+var _memo_lon := NAN
+var _acc := 0.0
+var _waited := 0
+var _pending := false
+var _last_h := NAN
+var _last_key: Array = []
+var _last_pushed: Dictionary = {}
+var _mat_id := 0
+var _state: Dictionary = {}
+var _pushes := 0
+var _last_us := 0
+var _ws: Node = null
+var _connected := false
+
+
+func _ready() -> void:
+	_connect_sources()
+
+
+func _connect_sources() -> void:
+	if _connected:
+		return
+	_ws = get_node_or_null("/root/WeatherService")
+	if _ws != null:
+		for sig in ["sky_weather_ready", "forecast_data_ready", "weather_data_ready",
+				"current_year_archive_ready", "generation_complete"]:
+			if _ws.has_signal(sig) and not _ws.is_connected(sig, _on_data_changed):
+				_ws.connect(sig, _on_data_changed)
+	var mc := get_node_or_null("/root/Microclimate")
+	if mc != null and mc.has_signal("profile_changed") and not mc.is_connected("profile_changed", _on_data_changed):
+		mc.connect("profile_changed", _on_data_changed)
+	_connected = true
+
+
+## Any weather data landing (or the site's calibration changing) drops the memo
+## and the push gate, so the next tick re-resolves and re-sends.
+func _on_data_changed(_a: Variant = null, _b: Variant = null, _c: Variant = null) -> void:
+	_memo.clear()
+	_memo_order.clear()
+	_last_key = []
+	_pending = true
+
+
+# --------------------------------------------------------------------------
+# The public API
+# --------------------------------------------------------------------------
+
+## Pins the sky to a deck (a CloudDeck.preset, a hand-built one) until
+## clear_forced(). Clear-sky override still wins.
+func force_deck(deck: Dictionary) -> void:
+	_forced_deck = deck.duplicate(true)
+	_forced = true
+	push_now()
+
+
+func clear_forced() -> void:
+	_forced = false
+	_forced_deck = {}
+	push_now()
+
+
+## What the driver last did: {deck, source, forced, abs_hour, memo_size, pushes,
+## last_us, ground_y, cover}. `pushes` counts uniform writes that changed a value.
+func state() -> Dictionary:
+	return _state
+
+
+## Resolve and push right now (the frame step of a video export, a check). Never
+## waits for the frame pacer.
+func push_now() -> void:
+	_last_key = []
+	_do_push(false)
+
+
+## One sentence for the Settings readout: the layers by type and height, and how
+## they were worked out.
+func describe() -> String:
+	var deck: Dictionary = _state.get("deck", {})
+	if deck.is_empty():
+		return "Waiting for the weather."
+	return CloudDeck.describe(deck)
+
+
+# --------------------------------------------------------------------------
+# The tick
+# --------------------------------------------------------------------------
+
+func _process(delta: float) -> void:
+	if Engine.is_editor_hint():
+		return
+	_acc += delta
+	var main := get_parent()
+	var h := _abs_hour(main)
+	var jumped := is_finite(_last_h) and is_finite(h) and absf(h - _last_h) > JUMP_H
+	if _acc < TICK_S and not jumped and not _pending:
+		return
+	_acc = 0.0
+	_do_push(true)
+
+
+func _abs_hour(main: Node) -> float:
+	if main != null and main.has_method("get_absolute_hours"):
+		return float(main.call("get_absolute_hours"))
+	return NAN
+
+
+func _sky_material(main: Node) -> ShaderMaterial:
+	if main != null and main.has_method("_sky_material"):
+		return main.call("_sky_material") as ShaderMaterial
+	return null
+
+
+func _solar(main: Node) -> Node:
+	return main.get_node_or_null("UILayer/SolarUI") if main != null else null
+
+
+func _do_push(paced: bool) -> void:
+	var main := get_parent()
+	if main == null:
+		return
+	if not _connected:
+		_connect_sources()
+	var mat := _sky_material(main)
+	if mat == null:
+		return
+	var clock := main.get("clock") as CelestialClock
+	var h := _abs_hour(main)
+	if clock == null or not is_finite(h):
+		return
+	PerfSpan.begin("cloud_deck")
+	var t0 := Time.get_ticks_usec()
+	var ok := _resolve_and_push(main, mat, clock, h, paced)
+	if ok:
+		_last_us = Time.get_ticks_usec() - t0
+		_state["last_us"] = _last_us
+	PerfSpan.end("cloud_deck")
+
+
+## False when it had to wait for the frame pacer (it tries again next frame).
+func _resolve_and_push(main: Node, mat: ShaderMaterial, clock: CelestialClock, h: float, paced: bool) -> bool:
+	var lat := float(main.get("latitude"))
+	var lon := float(main.get("longitude"))
+	var solar := _solar(main)
+	var cover := NAN
+	var src := "weather"
+	if solar != null and solar.has_method("get_sky_cover"):
+		cover = float(solar.call("get_sky_cover"))
+		src = str(solar.call("get_sky_cloud_source"))
+	if not is_finite(cover):
+		cover = clampf(1.0 - float(main.get("clouds_cutoff")), 0.0, 1.0)
+		src = "manual"
+	var cirrus := float(main.get("cirrus_user_scale"))
+	var gy := float(main.get("cloud_ground_y"))
+	var asl := float(main.get("cloud_ground_asl_m"))
+	var clear := bool(main.get("clear_sky_override"))
+	# A held clock with nothing else changed sends nothing and computes nothing.
+	var key: Array = [h, cover, cirrus, gy, clear, _forced, src]
+	if key == _last_key:
+		_pending = false
+		return true
+	_last_key = []
+	var deck: Dictionary
+	var source := ""
+	if clear:
+		deck = CloudDeck.blank()
+		source = "clear_sky"
+	elif _forced:
+		deck = _forced_deck
+		source = "forced"
+	elif src == "weather" and _ws != null and bool(_ws.call("has_data")) \
+			and bool(_ws.call("covers", lat, lon)):
+		var got := _weather_deck(clock, lat, lon, h, cover, asl, paced)
+		if got.is_empty():
+			return false
+		deck = got
+		source = str(deck.get("source", "model"))
+	else:
+		deck = _total_only(clock, lat, lon, h, cover)
+		source = "total_only"
+	if not _forced and not clear:
+		deck = CloudDeck.scale_high_cover(deck, cirrus)
+	_push_deck(main, mat, deck, gy)
+	_last_key = key
+	_last_h = h
+	_waited = 0
+	_pending = false
+	_state["deck"] = deck
+	_state["source"] = source
+	_state["forced"] = _forced
+	_state["abs_hour"] = h
+	_state["memo_size"] = _memo.size()
+	_state["pushes"] = _pushes
+	_state["ground_y"] = gy
+	_state["cover"] = cover
+	return true
+
+
+## The weather deck for the clock's instant, or {} while the frame pacer says wait.
+func _weather_deck(clock: CelestialClock, lat: float, lon: float, h: float, cover: float,
+		asl: float, paced: bool) -> Dictionary:
+	# The memo is only valid for one place and one ground height.
+	if lat != _memo_lat or lon != _memo_lon or (is_finite(asl) != is_finite(_memo_asl)) \
+			or (is_finite(asl) and absf(asl - _memo_asl) > 50.0):
+		_memo.clear()
+		_memo_order.clear()
+		_memo_lat = lat
+		_memo_lon = lon
+		_memo_asl = asl
+	var h0 := int(floor(h))
+	var frac := h - float(h0)
+	if not (_memo.has(h0) and _memo.has(h0 + 1)):
+		if paced and not FramePacer.claim("cloud_deck", _waited):
+			_waited += 1
+			_pending = true
+			return {}
+		var site := CloudDeck.site_seed(lat, lon)
+		for hh in [h0, h0 + 1]:
+			if not _memo.has(hh):
+				var s := CloudDeckSampler.sample_abs(_ws, clock, lat, float(hh), {"ground_asl_m": asl})
+				var d := CloudDeck.resolve(s, float(hh), site)
+				var conv := false
+				for l in d.get("layers", []):
+					var g := int((l as Dictionary).get("genus", 0))
+					if g == CloudDeck.Genus.TCU or g == CloudDeck.Genus.CB:
+						conv = true
+				_memo[hh] = {"deck": d, "sample": s, "conv": conv}
+				_memo_order.append(hh)
+		while _memo_order.size() > MEMO_MAX:
+			_memo.erase(_memo_order.pop_front())
+	var a: Dictionary = (_memo[h0] as Dictionary)["deck"]
+	var b: Dictionary = (_memo[h0 + 1] as Dictionary)["deck"]
+	var deck := CloudDeck.blend(a, b, frac)
+	var near: Dictionary = _memo[h0] if frac < 0.5 else _memo[h0 + 1]
+	if is_finite(cover):
+		deck = CloudDeck.rescale_cover(deck, cover)
+		# A weather sample that shows (almost) no cloud while the sky is
+		# overcast (SolarUI's own variation): type the total instead.
+		if (deck.get("layers", []) as Array).is_empty() and cover >= 0.05:
+			return _total_only(clock, lat, lon, h, cover)
+	# Cells for the exact instant, from the nearer hour's sample (they are a
+	# pure function of the abs hour, so they drift between ticks).
+	var cells: Array = []
+	if bool(near["conv"]) and not (deck.get("layers", []) as Array).is_empty():
+		cells = CloudDeck.cells_at(near["sample"], h, CloudDeck.site_seed(lat, lon), true)
+	deck["cells"] = cells
+	return deck
+
+
+func _total_only(clock: CelestialClock, lat: float, lon: float, h: float, cover: float) -> Dictionary:
+	var s := CloudDeckSampler.sample_abs(null, clock, lat, h, {"cc": cover})
+	return CloudDeck.resolve(s, h, CloudDeck.site_seed(lat, lon))
+
+
+func _push_deck(main: Node, mat: ShaderMaterial, deck: Dictionary, ground_y: float) -> void:
+	if mat.get_instance_id() != _mat_id:
+		_mat_id = mat.get_instance_id()
+		_last_pushed.clear()
+	var u := CloudDeck.to_uniforms(deck, ground_y)
+	for k in u.keys():
+		_put(main, mat, str(k), u[k])
+	_put(main, mat, "cloud_ground_y", ground_y)
+	main.set("cloud_etage_cover", CloudDeck.etage_covers(deck))
+
+
+## One uniform, written only when it differs from what was last written here.
+func _put(main: Node, mat: ShaderMaterial, param: String, value: Variant) -> void:
+	if _last_pushed.has(param) and _last_pushed[param] == value:
+		return
+	_last_pushed[param] = value
+	_pushes += 1
+	if main.has_method("_sky_set"):
+		main.call("_sky_set", mat, param, value)
+	else:
+		mat.set_shader_parameter(param, value)

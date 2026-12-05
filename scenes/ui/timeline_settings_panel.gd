@@ -1997,6 +1997,34 @@ func _build_drone_tab(tabs: TabContainer) -> void:
 	v.add_child(hint)
 
 
+## A read-only line under Clouds: what the cloud deck says is in the sky now
+## (types and heights, and how they were worked out). Refreshed once a second
+## while the page is visible; it never widens the page (it wraps).
+func _add_cloud_deck_readout(v: VBoxContainer) -> void:
+	var lbl := Label.new()
+	lbl.name = "cloud_deck_readout"
+	lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl.custom_minimum_size = Vector2(420, 0)
+	lbl.add_theme_color_override("font_color", C_TEXT_S)
+	lbl.add_theme_font_size_override("font_size", UITheme.FONT_XS)
+	lbl.set_meta("keep_wrap", true)
+	lbl.tooltip_text = "What the cloud deck resolved from the weather: layers by type and height. The sky is drawn from the cloud cover for now."
+	v.add_child(lbl)
+	var tick := Timer.new()
+	tick.wait_time = 1.0
+	tick.autostart = true
+	lbl.add_child(tick)
+	var refresh := func() -> void:
+		if not lbl.is_visible_in_tree():
+			return
+		var mn := SimSettingsController.main_node if is_instance_valid(SimSettingsController) else null
+		var drv := mn.get_node_or_null("CloudSky") if mn != null else null
+		lbl.text = str(drv.call("describe")) if drv != null and drv.has_method("describe") else ""
+	tick.timeout.connect(refresh)
+	lbl.visibility_changed.connect(refresh)
+	refresh.call()
+
+
 func _build_environment_tab(tabs: TabContainer) -> void:
 	var v := _make_tab(tabs, "Environment")
 	_add_section_lbl(v, "Clouds")
@@ -2006,6 +2034,7 @@ func _build_environment_tab(tabs: TabContainer) -> void:
 	_cirrus_wave_frequency = _add_slider(v, "Cirrus wave scale", 0.0, 5.0, 0.1, _on_cirrus_wave_frequency)
 	_cirrus_wave_intensity = _add_slider(v, "Cirrus wave intensity", 0.0, 2.0, 0.05, _on_cirrus_wave_intensity)
 	_cloud_shadows      = _add_check(v, "Cloud shadows", _on_cloud_shadows)
+	_add_cloud_deck_readout(v)
 	
 	v.add_child(HSeparator.new())
 	var cs_hint := Label.new()

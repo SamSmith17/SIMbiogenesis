@@ -24,7 +24,9 @@ static func _scratch_clock() -> CelestialClock:
 ## The resolver's input for the calendar instant (month, day, local hour) of the
 ## clock's current year. `ws` is the WeatherService node. `extra` overrides or
 ## adds keys after the read: "cc" (the live sky cover, which carries Microclimate
-## and the hazard's cloud change) and "low_delta" are the usual two. Every value
+## and the hazard's cloud change) and "low_delta" are the usual two; "ground_asl_m"
+## (the site's ground above sea level) is read, not copied, and lowers the
+## freezing level to heights above ground. Every value
 ## the weather lacks is NAN.
 static func sample(ws: Node, clock: CelestialClock, lat: float, month: int, day: int,
 		hour: float, extra: Dictionary = {}) -> Dictionary:
@@ -56,13 +58,23 @@ static func sample(ws: Node, clock: CelestialClock, lat: float, month: int, day:
 		s["cc_high"] = float(ws.call("cloud_high_frac", month, day, hour))
 		s["cape"] = float(ws.call("cape_jkg", month, day, hour))
 		s["li"] = float(ws.call("lifted_index", month, day, hour))
-		s["fzl_m"] = float(ws.call("freezing_level_m", month, day, hour))
+		# Open-Meteo's freezing level is metres above SEA level; deck heights are
+		# above the site's ground. `extra.ground_asl_m` (the driver's, from the
+		# terrain loader's footing + the map's centre elevation) takes the site's
+		# height out; unknown (NAN / missing) leaves the value as it is.
+		var fzl := float(ws.call("freezing_level_m", month, day, hour))
+		var g_asl := float(extra.get("ground_asl_m", NAN))
+		if is_finite(fzl) and is_finite(g_asl):
+			fzl = maxf(fzl - g_asl, 0.0)
+		s["fzl_m"] = fzl
 		s["wcode"] = float(ws.call("weather_code_at", month, day, hour))
 		s["wind_low_ms"] = float(ws.call("wind_speed_ms_low", month, day, hour))
 		s["wind_low_dir"] = float(ws.call("wind_direction_deg_low", month, day, hour, lat))
 		s["wind_high_ms"] = float(ws.call("wind_speed_ms_high", month, day, hour))
 		s["wind_high_dir"] = float(ws.call("wind_direction_deg_high", month, day, hour, lat))
 	for k in extra.keys():
+		if k == "ground_asl_m":
+			continue
 		s[k] = extra[k]
 	return s
 

@@ -2203,11 +2203,7 @@ func _update_sky_visuals() -> void:
 	# fog-as-100 %-low-cloud back out of the overhead deck (the fog is drawn on
 	# the ground instead) and adds any calibrated cloud. cloud_cover itself —
 	# which the PV and lighting physics read — is untouched.
-	var sky_cover : float = cloud_cover
-	var mc := get_node_or_null("/root/Microclimate")
-	if mc != null and not _user_weather_manual_override:
-		var st: Dictionary = mc.call("current")
-		sky_cover = clampf(cloud_cover + float(st.get("cloud_delta", 0.0)), 0.0, 1.0)
+	var sky_cover : float = get_sky_cover()
 	var target_cutoff : float = 1.0 - sky_cover
 	# Storm darkness only when precipitation is active — scale with rate so drizzle
 	# stays grey/overcast instead of near-black (full storm weight was drowning rain VFX).
@@ -2239,6 +2235,34 @@ func _update_sky_visuals() -> void:
 	
 	if not _slider_is_driving:
 		_sync_time_ui_cloud_sliders(target_cutoff, target_weight)
+
+## The cover the SKY shows, 0..1: cloud_cover plus Microclimate's cloud change
+## (unless the player picked the weather by hand). cloud_cover itself, which the
+## PV and lighting physics read, is untouched. Also read by CloudSkyDriver, so
+## the cloud deck's total always equals what the sky shows.
+func get_sky_cover() -> float:
+	var sky_cover : float = cloud_cover
+	var mc := get_node_or_null("/root/Microclimate")
+	if mc != null and not _user_weather_manual_override:
+		var st: Dictionary = mc.call("current")
+		sky_cover = clampf(cloud_cover + float(st.get("cloud_delta", 0.0)), 0.0, 1.0)
+	return sky_cover
+
+
+## Where the sky's cloud cover comes from: "manual" (the player's slider or
+## weather button), "live" (Home Assistant), "generated" (stochastic weather),
+## "weather" (a real Open-Meteo archive / forecast sample) or "synthetic" (the
+## offline fallback). Only "weather" has layers worth typing; the rest are a
+## total cover alone.
+func get_sky_cloud_source() -> String:
+	if _user_weather_manual_override:
+		return "manual"
+	if _weather_live_mode:
+		return "live"
+	if _open_meteo_active:
+		return "generated" if _generated_weather_active else "weather"
+	return "synthetic"
+
 
 ## Sync the TimeUI cloud sliders to match weather-controlled values
 func _sync_time_ui_cloud_sliders(cutoff: float, weight: float) -> void:

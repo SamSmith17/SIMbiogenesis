@@ -103,6 +103,11 @@ func restart(main: Node) -> void:
 
 
 func _after_place(main: Node, abs_h: float) -> void:
+	# The cloud deck follows a frame that jumped hours (the driver ticks four
+	# times a second and the export steps the clock once a frame).
+	var cloud_sky: Node = main.get_node_or_null("CloudSky") if main != null else null
+	if cloud_sky != null and cloud_sky.has_method("push_now"):
+		cloud_sky.call("push_now")
 	if int(opts.get("star_trails", -1)) != 1:
 		return
 	var ss := _stars(main)

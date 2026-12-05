@@ -69,6 +69,17 @@ group_uniforms clouds;
 	uniform vec3 clouds_middle_color : source_color = vec3( 0.92, 0.92, 0.98 );
 	uniform vec3 clouds_bottom_color : source_color = vec3( 0.83, 0.83, 0.94 );
 	uniform vec2 cloud_uv_offset = vec2( 0.0, 0.0 );
+	// F-042 slice 3a: the cloud deck (core/env/cloud_deck.gd, packed by CloudDeck.to_uniforms and
+	// pushed by CloudSkyDriver). DECLARED ONLY: nothing reads them until slice 3b, so the sky is unchanged.
+	uniform vec4 cloud_layers_a[3];     // per layer: ( genus id, base y, top y, cover ); y = world metres (the ground's y is already added)
+	uniform vec4 cloud_layers_b[3];     // per layer: ( organisation id, seed 0..1, 0, 0 )
+	uniform vec4 cloud_cells_a[8];      // per convective cell: ( x, z, base y, top y ), metres east / south of the site
+	uniform vec4 cloud_cells_b[8];      // ( radius, anvil base y, anvil radius, maturity 0..1 )
+	uniform vec4 cloud_cells_c[8];      // ( genus id, 0, 0, 0 )
+	uniform int cloud_cell_count = 0;   // how many of the 8 cell slots are alive
+	uniform float cloud_halo = 0.0;     // 22 degree halo strength: only a high ice sheet carries one
+	uniform vec2 cloud_layer_drift_m[3]; // accumulated drift in metres ( x east, z south ) per ETAGE: 0 low, 1 mid, 2 high wind
+	uniform float cloud_ground_y = 0.0; // world y of the ground under the player
 	uniform float clouds_scale : hint_range( 0.0, 4.0, 0.01 ) = 1.0;
 	uniform float clouds_cutoff : hint_range( 0.0, 1.0, 0.01 ) = 0.3;
 	uniform float clouds_fuzziness : hint_range( 0.0, 2.0, 0.01 ) = 0.5;

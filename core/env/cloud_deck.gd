@@ -795,6 +795,87 @@ static func halo_of(deck: Dictionary) -> float:
 	return clampf(h, 0.0, 1.0)
 
 
+## The étage (height band) of a genus: 0 low (St, Sc, Cu, TCu, Cb, Ns), 1 mid
+## (Ac, As), 2 high (Cs, Ci, Cc). The sky's per-layer drift is kept per étage
+## (`cloud_layer_drift_m[0..2]` = low, mid, high wind), and the shader picks
+## its slot with this.
+static func etage_of(genus: int) -> int:
+	match genus:
+		Genus.AC, Genus.AS:
+			return 1
+		Genus.CS, Genus.CI, Genus.CC:
+			return 2
+	return 0
+
+
+## The largest layer cover in each étage, as (low, mid, high). Cells count as
+## low cloud. Main wraps an étage's drift only while its entry is under 0.01.
+static func etage_covers(deck: Dictionary) -> Vector3:
+	var out := [0.0, 0.0, 0.0]
+	for l in deck.get("layers", []):
+		var e := etage_of(int((l as Dictionary).get("genus", 0)))
+		out[e] = maxf(float(out[e]), _c01(float((l as Dictionary).get("cover", 0.0))))
+	return Vector3(float(out[0]), float(out[1]), float(out[2]))
+
+
+## A copy of `deck` whose layer covers are scaled so that their random-overlap
+## total is `target` (the live sky cover: SolarUI's cloud cover plus
+## Microclimate's change). A deck with no layers is returned as it is (there is
+## nothing to scale); a deck already within 0.005 of the target too. Layers that
+## fall under 0.005 are dropped, and cells go with the last layer.
+static func rescale_cover(deck: Dictionary, target: float) -> Dictionary:
+	var layers: Array = deck.get("layers", [])
+	if layers.is_empty():
+		return deck
+	var t := clampf(_fin(target, 0.0), 0.0, MAX_TOTAL)
+	if absf(_fin(float(deck.get("total_cover", 0.0)), 0.0) - t) < 0.005:
+		return deck
+	var raw: Array = []
+	for l in layers:
+		raw.append(float((l as Dictionary).get("cover", 0.0)))
+	return _with_covers(deck, _scale_covers(raw, t))
+
+
+## A copy of `deck` with every HIGH layer's (Cs, Ci, Cc) cover times `k`
+## (Main's cirrus_user_scale, 0..2), each capped at 1. k = 1 returns the deck.
+static func scale_high_cover(deck: Dictionary, k: float) -> Dictionary:
+	var kk := clampf(_fin(k, 1.0), 0.0, 2.0)
+	if kk == 1.0:
+		return deck
+	var layers: Array = deck.get("layers", [])
+	var covers: Array = []
+	var any := false
+	for l in layers:
+		var c := float((l as Dictionary).get("cover", 0.0))
+		if etage_of(int((l as Dictionary).get("genus", 0))) == 2:
+			c = clampf(c * kk, 0.0, 1.0)
+			any = true
+		covers.append(c)
+	if not any:
+		return deck
+	return _with_covers(deck, covers)
+
+
+static func _with_covers(deck: Dictionary, covers: Array) -> Dictionary:
+	var out: Array = []
+	var kept: Array = []
+	var layers: Array = deck.get("layers", [])
+	for i in layers.size():
+		var c := float(covers[i])
+		if c < 0.005:
+			continue
+		var l: Dictionary = (layers[i] as Dictionary).duplicate()
+		l["cover"] = c
+		out.append(l)
+		kept.append(c)
+	var d := deck.duplicate()
+	d["layers"] = out
+	d["total_cover"] = _overlap(kept)
+	if out.is_empty():
+		d["cells"] = []
+	return d
+
+
 ## Packs a deck into fixed-size arrays for the sky shader (Phase 3): the
 ## layers as two vec4 slots each, the cells as three. Slots not used stay zero,
 ## so `to_uniforms(blank(), y)` is all zeros. Heights are shifted by `ground_y`

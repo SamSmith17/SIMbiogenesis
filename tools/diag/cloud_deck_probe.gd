@@ -46,6 +46,14 @@ func run(main: Node, _harness: Node) -> Dictionary:
 	var fut := Time.get_datetime_dict_from_unix_time(int(Time.get_unix_time_from_system()) + 2 * 86400)
 	days.append([int(fut.year), int(fut.month), int(fut.day), "forecast"])
 	print("cloud-deck probe at %.4f, %.4f  site seed %d" % [lat, lon, seed_v])
+	var drv: Node = main.get_node_or_null("CloudSky")
+	if drv != null:
+		var dst: Dictionary = drv.call("state")
+		print("cloud-deck driver: source %s, forced %s, memo %d, pushes %d  |  %s" % [
+			str(dst.get("source", "?")), str(dst.get("forced", false)), int(dst.get("memo_size", 0)),
+			int(dst.get("pushes", 0)), str(drv.call("describe"))])
+	else:
+		print("cloud-deck driver: none under Main")
 	var scratch := CelestialClock.new()
 	var sample_cache: Array = []
 	for dd in days:

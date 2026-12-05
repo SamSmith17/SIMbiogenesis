@@ -704,6 +704,9 @@ tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/ambient_bed_prob
 # persist_settings → _load_persisted_settings round trip, the reset:
 tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/horizon_settings_check.gd
 tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/cloud_detail_setting_check.gd
+# The cloud deck's driver (F-042 slice 3a; uniforms on the sky material, not pixels): the forced
+# storm, clear sky, a +6 h jump, a held clock sending nothing, the drift, the Settings readout:
+tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/cloud_sky_driver_check.gd -Label cloud_driver -Timeout 900
 # Festival look studio (WINDOWED, not a selftest): a lit FIREPIT, crowd
 # figures in the DJ (1 m up on a box) / cheer / rave / talk / sit poses with
 # glow sticks, and three stick figures with glow bands — at night and by day,
@@ -12859,6 +12862,29 @@ and the METAR layer are Phases 2-5), and the clouds change ONLY the sky: PV,
   `cloud_detail_follows_preset`, pushed to the sky shader's `cloud_detail` uniform, which is
   declared but unused until Phase 3. An absent key on load means follow. Check:
   `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/cloud_detail_setting_check.gd`.
+- **The driver (F-042 slice 3a; `core/env/cloud_sky_driver.gd`, Main child "CloudSky", made
+  beside AuroraSky).** Plumbing only: the sky shader DECLARES `cloud_layers_a/b[3]`,
+  `cloud_cells_a/b/c[8]`, `cloud_cell_count`, `cloud_halo`, `cloud_layer_drift_m[3]`,
+  `cloud_ground_y` and reads none of them, so the sky looks as it did until slice 3b.
+  Every 0.25 s (or at once on a clock jump over 0.25 h) it blends the memoised decks of the
+  two whole hours (cap 200, cleared when forecast / sidecar / archive data lands, the site
+  moves or Microclimate changes), rescales to `SolarUI.get_sky_cover()` (the number the sky
+  already shows), scales the high layers by `cirrus_user_scale`, adds `cells_at` for the exact
+  instant and pushes `CloudDeck.to_uniforms` change-gated (a held clock sends nothing). A
+  memo miss takes a FramePacer turn (`push_now` never waits). `clear_sky_override` pushes the
+  blank deck; the player's slider, HA, generated or synthetic weather take the resolver's
+  `total_only` path from the total (`SolarUI.get_sky_cloud_source`). Checks use
+  `force_deck(CloudDeck.preset(...))`, `clear_forced()`, `state()` ({deck, source, forced,
+  abs_hour, pushes, ...}), `push_now()`, `describe()` (also the Settings -> Environment ->
+  Clouds readout `cloud_deck_readout`); the video export / preview call `push_now()` from
+  `ClimelapseSkyDirector._after_place`. Drift is per ETAGE (slot 0 low = the 80 m wind, 1 mid
+  = their mean, 2 high = the 180 m wind; `CloudDeck.etage_of` picks it from the genus),
+  integrated in Main every frame (`_accumulate_cloud_drift`) and pushed from `_update_clouds`
+  beside `cloud_uv_offset` (the throttled `_update`, not per frame). `cloud_ground_y` /
+  `cloud_ground_asl_m` come from one ground query per 200 m of player movement (and every
+  5 s). `freezing_level_m` is above sea level, so the sampler takes `ground_asl_m` off it.
+  The sim never reads the deck. Check:
+  `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/cloud_sky_driver_check.gd -Label cloud_driver -Timeout 900`.
 
 ## Night sky (stars)
 

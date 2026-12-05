@@ -20,7 +20,7 @@ extends SceneTree
 ## Carries EXPECTED_CHECKS: a Godot runtime error aborts the enclosing test
 ## function while the suite still prints PASS.
 
-const EXPECTED_CHECKS := 80
+const EXPECTED_CHECKS := 89
 
 var _fails := 0
 var _checks := 0
@@ -45,6 +45,7 @@ func _initialize() -> void:
 	_test_blend()
 	_test_cells()
 	_test_presets_and_uniforms()
+	_test_driver_helpers()
 	_test_fuzz()
 	_test_cost()
 	_check("expected check count", _checks == EXPECTED_CHECKS,
@@ -520,6 +521,63 @@ func _test_presets_and_uniforms() -> void:
 	var dtext := CloudDeck.describe(mixed)
 	_check("describe lists the layers low to high and says how they were inferred",
 		dtext.contains(" at ") and dtext.contains("km") and dtext.contains("model"), dtext)
+
+
+func _test_driver_helpers() -> void:
+	var G := CloudDeck.Genus
+	var map_ok := true
+	for g in [G.ST, G.SC, G.CU, G.TCU, G.CB, G.NS]:
+		map_ok = map_ok and CloudDeck.etage_of(g) == 0
+	for g in [G.AC, G.AS]:
+		map_ok = map_ok and CloudDeck.etage_of(g) == 1
+	for g in [G.CS, G.CI, G.CC]:
+		map_ok = map_ok and CloudDeck.etage_of(g) == 2
+	_check("etage_of: low / mid / high by genus", map_ok and CloudDeck.etage_of(G.NONE) == 0)
+	var deck := {
+		"layers": [
+			{"genus": G.CU, "base_m": 1200.0, "top_m": 2000.0, "cover": 0.4, "org": CloudDeck.Org.CELLS, "seed": 11},
+			{"genus": G.AC, "base_m": 4500.0, "top_m": 5000.0, "cover": 0.3, "org": CloudDeck.Org.CELLS, "seed": 22},
+			{"genus": G.CI, "base_m": 9000.0, "top_m": 10000.0, "cover": 0.5, "org": CloudDeck.Org.STREAKS, "seed": 33},
+		],
+		"cells": [], "source": "model", "inferred": true, "total_cover": 0.0,
+	}
+	deck["cells"] = (CloudDeck.preset("cb_anvil")["cells"] as Array).slice(0, 2)
+	deck["total_cover"] = 1.0 - (1.0 - 0.4) * (1.0 - 0.3) * (1.0 - 0.5)
+	var ec := CloudDeck.etage_covers(deck)
+	_check("etage_covers: the largest cover of each etage",
+		absf(ec.x - 0.4) < 1e-6 and absf(ec.y - 0.3) < 1e-6 and absf(ec.z - 0.5) < 1e-6)
+	var rs := CloudDeck.rescale_cover(deck, 0.5)
+	_check("rescale_cover: the overlap total becomes the target, genera and order kept",
+		absf(float(rs["total_cover"]) - 0.5) < 0.01 and _genera(rs) == [G.CU, G.AC, G.CI]
+		and float(_layer_of(rs, G.CU)["cover"]) < 0.4 and float(deck["layers"][0]["cover"]) == 0.4)
+	_check("rescale_cover: no layers, or already there, returns the deck; target 0 clears it and its cells",
+		CloudDeck.rescale_cover(CloudDeck.blank(), 0.8)["layers"].is_empty()
+		and CloudDeck.rescale_cover(deck, float(deck["total_cover"])) == deck
+		and (CloudDeck.rescale_cover(deck, 0.0)["layers"] as Array).is_empty()
+		and (CloudDeck.rescale_cover(deck, 0.0)["cells"] as Array).is_empty())
+	var hi := CloudDeck.scale_high_cover(deck, 0.5)
+	_check("scale_high_cover: only the high layers scale (capped at 1); 1.0 is the identity",
+		absf(float(_layer_of(hi, G.CI)["cover"]) - 0.25) < 1e-6 and float(_layer_of(hi, G.CU)["cover"]) == 0.4
+		and float(_layer_of(CloudDeck.scale_high_cover(deck, 2.0), G.CI)["cover"]) == 1.0
+		and CloudDeck.scale_high_cover(deck, 1.0) == deck and (CloudDeck.scale_high_cover(deck, 0.0)["layers"] as Array).size() == 2)
+	var u := CloudDeck.to_uniforms(deck, 30.0)
+	var la: PackedVector4Array = u["cloud_layers_a"]
+	var lb: PackedVector4Array = u["cloud_layers_b"]
+	_check("packing contract: layers 3 x vec4 twice, cells 8 x vec4 three times, a count and a halo",
+		la.size() == 3 and lb.size() == 3 and (u["cloud_cells_a"] as PackedVector4Array).size() == 8
+		and (u["cloud_cells_b"] as PackedVector4Array).size() == 8 and (u["cloud_cells_c"] as PackedVector4Array).size() == 8
+		and u["cloud_cell_count"] is int and u["cloud_halo"] is float and u.size() == 7)
+	var rt := true
+	for i in 3:
+		var l: Dictionary = deck["layers"][i]
+		rt = rt and int(la[i].x) == int(l["genus"]) and la[i].y == 30.0 + float(l["base_m"]) and la[i].z == 30.0 + float(l["top_m"]) and absf(la[i].w - float(l["cover"])) < 1e-6 and int(lb[i].x) == int(l["org"]) and lb[i].y >= 0.0 and lb[i].y <= 1.0
+	_check("packing contract: a 3-layer deck round-trips genus, base, top, cover and organisation", rt)
+	var ca: PackedVector4Array = u["cloud_cells_a"]
+	var cc: PackedVector4Array = u["cloud_cells_c"]
+	var cells_ok := int(u["cloud_cell_count"]) == 2 and int(cc[0].x) == G.CB and int(cc[1].x) == G.TCU and ca[0].w > ca[0].z and ca[2] == Vector4.ZERO and ca[7] == Vector4.ZERO
+	_check("packing contract: two cells fill slots 0 and 1, the rest stay zero", cells_ok)
+	var ec2 := CloudDeck.etage_covers(CloudDeck.preset("cb_anvil"))
+	_check("etage_covers of a storm: the cloud is in the low etage", ec2.x > 0.4 and ec2.y == 0.0 and ec2.z == 0.0, str(ec2))
 
 
 func _test_fuzz() -> void:

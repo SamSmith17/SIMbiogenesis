@@ -829,6 +829,31 @@ var _cloud_shadow_dir : float = 0.2
 var _cloud_uv_offset : Vector2 = Vector2.ZERO
 var _cirrus_uv_offset : Vector2 = Vector2.ZERO
 
+## F-042 slice 3a: the cloud deck's drift, in METRES, one slot per ETAGE (0 low,
+## 1 mid, 2 high; scene x = east, y = south, the cells' own frame). Each slot
+## integrates ITS wind (low = the 80 m wind, high = the 180 m wind, mid = their
+## mean) on the same `cloud_ts` time compression as `_cloud_uv_offset`, so it
+## never jumps with a speed change. A slot wraps at +-4000 km only while its
+## étage has no cloud (`cloud_etage_cover`, set by CloudSkyDriver), so the wrap is
+## never seen. Pushed to the sky as `cloud_layer_drift_m` beside `cloud_uv_offset`
+## (in _update_clouds). Cosmetic: not part of the deck, the sim never reads it.
+const CLOUD_DRIFT_WRAP_M := 4000000.0
+var _cloud_drift_m : PackedVector2Array = PackedVector2Array([Vector2.ZERO, Vector2.ZERO, Vector2.ZERO])
+var _cloud_wind_low : Vector2 = Vector2( 4.0, 0.0 )
+var _cloud_wind_high : Vector2 = Vector2( 12.0, 0.0 )
+var _cloud_wind_low_target : Vector2 = Vector2( 4.0, 0.0 )
+var _cloud_wind_high_target : Vector2 = Vector2( 12.0, 0.0 )
+## The largest cover of each étage in the deck last pushed (low, mid, high).
+var cloud_etage_cover : Vector3 = Vector3.ZERO
+## The terrain's world y under the player, and its height above SEA level (NAN
+## unknown): where the deck's heights start. Refreshed after the player has
+## moved 200 m, and every 5 s (the terrain finishes loading after the first frame).
+var cloud_ground_y : float = 0.0
+var cloud_ground_asl_m : float = NAN
+var _cloud_ground_known : bool = false
+var _cloud_ground_xz : Vector2 = Vector2.ZERO
+var _cloud_ground_age_s : float = 0.0
+
 ## Smoothly tracks the target Open-Meteo wind vectors so clouds have inertia
 ## and drift along curves during weather transitions instead of snapping.
 var _current_cloud_vel : Vector2 = Vector2.ZERO
@@ -3208,6 +3233,7 @@ func _process( delta: float ) -> void :
 			cloud_ts = 30.0 + sqrt( time_scale - 30.0 ) * 3.0
 		_cloud_uv_offset += _current_cloud_vel * delta * cloud_ts
 		_cirrus_uv_offset += _current_cirrus_vel * delta * cloud_ts
+		_accumulate_cloud_drift( delta, cloud_ts, vel_blend )
 
 		# The graph overlay disables 3D rendering entirely while open — skip
 		# the light-placement raycast, the per-frame planet push, and the
@@ -3530,6 +3556,58 @@ func get_lunar_phase() -> float :
 func get_lunar_phase_name() -> String :
 	return clock.get_lunar_phase_name()
 
+## The wind as a drift vector in the cells' frame (x east, y south), m/s. `from_deg`
+## is the meteorological FROM direction; an unknown value falls back to a gentle
+## westerly (the deck's own default), an unknown speed to `fallback_speed`.
+static func _cloud_wind_vec( from_deg: float, speed: float, fallback_speed: float ) -> Vector2 :
+	var spd := speed if is_finite( speed ) else fallback_speed
+	var from := from_deg if is_finite( from_deg ) else 270.0
+	var to := deg_to_rad( from + 180.0 )
+	return Vector2( sin( to ), -cos( to ) ) * maxf( spd, 0.0 )
+
+
+## Per frame: eases each étage's wind toward its target (the same inertia as the
+## cloud texture's), integrates the three drift slots, wraps a slot only while
+## nothing is in its étage, and keeps the ground height under the player.
+func _accumulate_cloud_drift( delta: float, cloud_ts: float, blend: float ) -> void :
+	_cloud_wind_low = _cloud_wind_low.lerp( _cloud_wind_low_target, blend )
+	_cloud_wind_high = _cloud_wind_high.lerp( _cloud_wind_high_target, blend )
+	var dt := delta * cloud_ts
+	_cloud_drift_m[0] += _cloud_wind_low * dt
+	_cloud_drift_m[1] += ( _cloud_wind_low + _cloud_wind_high ) * 0.5 * dt
+	_cloud_drift_m[2] += _cloud_wind_high * dt
+	for i in 3 :
+		var v := _cloud_drift_m[i]
+		if absf( v.x ) > CLOUD_DRIFT_WRAP_M or absf( v.y ) > CLOUD_DRIFT_WRAP_M :
+			if cloud_etage_cover[i] < 0.01 :
+				_cloud_drift_m[i] = Vector2(
+					fposmod( v.x + CLOUD_DRIFT_WRAP_M, 2.0 * CLOUD_DRIFT_WRAP_M ) - CLOUD_DRIFT_WRAP_M,
+					fposmod( v.y + CLOUD_DRIFT_WRAP_M, 2.0 * CLOUD_DRIFT_WRAP_M ) - CLOUD_DRIFT_WRAP_M )
+	_cloud_ground_age_s += delta
+	if player != null :
+		var p := player.global_position
+		var xz := Vector2( p.x, p.z )
+		var moved := xz.distance_squared_to( _cloud_ground_xz ) > 40000.0
+		if not _cloud_ground_known or moved or _cloud_ground_age_s > 5.0 :
+			_refresh_cloud_ground( xz )
+
+
+## One ground query for the cloud deck: the world y under (x, z) and its height
+## above sea level (the loader's footing + the map's centre elevation, as the
+## ESP probe does it; NAN when there is no loader).
+func _refresh_cloud_ground( xz: Vector2 ) -> void :
+	_cloud_ground_age_s = 0.0
+	_cloud_ground_known = true
+	_cloud_ground_xz = xz
+	var gy := TerrainSurfaceQuery.ground_height_at( self, xz.x, xz.y )
+	cloud_ground_y = gy if is_finite( gy ) else 0.0
+	var loader := TerrainSurfaceQuery.find_terrain_loader( self )
+	if loader != null and loader.has_method( "ground_height_at" ) :
+		cloud_ground_asl_m = cloud_ground_y + float( loader.get( "_built_center_elev" ) )
+	else :
+		cloud_ground_asl_m = NAN
+
+
 func _update_clouds() -> void :
 	if not is_instance_valid( environment ) :
 		return
@@ -3559,7 +3637,15 @@ func _update_clouds() -> void :
 	var cir_spd := CIRRUS_SPEED_BASE * cir_scale * 0.3
 	_target_cirrus_vel = Vector2( sin( cir_ang ), cos( cir_ang ) ) * cir_spd
 	
+	_cloud_wind_low_target = _cloud_wind_vec( low_dir, low_spd, 4.0 )
+	_cloud_wind_high_target = _cloud_wind_vec( high_dir, high_spd, 12.0 )
 	mat.set_shader_parameter( "cloud_uv_offset", _cloud_uv_offset )
+	# The deck's per-étage drift goes out on the same cadence (this runs from
+	# the throttled _update), change-gated: a held clock re-sends nothing.
+	# A COPY: packed arrays are shared by reference, and _sky_set keeps the
+	# value it last sent to compare against (the live array would always
+	# equal itself and never be sent again).
+	_sky_set( mat, "cloud_layer_drift_m", _cloud_drift_m.duplicate() )
 	mat.set_shader_parameter( "cirrus_uv_offset", _cirrus_uv_offset )
 	mat.set_shader_parameter( "cirrus_direction", fmod( atan2( _current_cirrus_vel.x, _current_cirrus_vel.y ) / TAU, 1.0 ) )
 	
@@ -4891,6 +4977,12 @@ func _setup_toast_ui() -> void :
 		var aur := AuroraSky.new()
 		aur.name = "AuroraSky"
 		add_child( aur )
+	# The cloud deck: types and heights of the clouds from the weather, pushed to
+	# the sky as uniforms (F-042 slice 3a; the sky does not read them yet).
+	if get_node_or_null( "CloudSky" ) == null :
+		var csky := CloudSkyDriver.new()
+		csky.name = "CloudSky"
+		add_child( csky )
 	# Where a FUCK YES!!! happened: a beacon over the person each toast names.
 	if get_node_or_null( "PeakBeacon" ) == null :
 		var beacon : Node3D = load( "res://core/population/peak_beacon.gd" ).new()
