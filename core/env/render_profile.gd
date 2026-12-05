@@ -50,6 +50,10 @@ static func quality_name(quality: int) -> String:
 ## index should degrade to "looks right", not to "renders with nothing set".
 ## `msaa` is Main's msaa_level (0 off, 1 = 2x, 2 = 4x, 3 = 8x), followed while
 ## the player has not picked one themselves (Main.msaa_follows_preset).
+## `clouds` is Main.cloud_detail (0 flat .. 3 towers+), followed the same way
+## (Main.cloud_detail_follows_preset). Sky cost measured 2026-12-04 with
+## tools/bench/sky_cost_bench.gd (Walton 1080p: whole sky 1.0-1.7 ms, clouds
+## 0.9-1.4 ms of it).
 ## MSAA 8x was measured at 12 of Mount Vernon's 23 GPU ms (gpu_toggle_bench,
 ## 2026-10-18); it is Ultra's, not High's. High is 2x (2026-11-18,
 ## tools/bench/msaa_trade_bench.gd, Mount Vernon at 1920x1080, realistic
@@ -64,6 +68,7 @@ static func graphics_profile(quality: int) -> Dictionary:
 				"soft_quality": RenderingServer.SHADOW_QUALITY_SOFT_LOW,
 				"taa": false,
 				"msaa": 0,
+				"clouds": 0,
 			}
 		QUALITY_MEDIUM:
 			return {
@@ -71,6 +76,7 @@ static func graphics_profile(quality: int) -> Dictionary:
 				"soft_quality": RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM,
 				"taa": true,
 				"msaa": 1,
+				"clouds": 1,
 			}
 		QUALITY_ULTRA:
 			return {
@@ -78,6 +84,7 @@ static func graphics_profile(quality: int) -> Dictionary:
 				"soft_quality": RenderingServer.SHADOW_QUALITY_SOFT_ULTRA,
 				"taa": true,
 				"msaa": 3,
+				"clouds": 3,
 			}
 	# HIGH, and the fallback: matches the project.godot baseline.
 	return {
@@ -85,7 +92,15 @@ static func graphics_profile(quality: int) -> Dictionary:
 		"soft_quality": RenderingServer.SHADOW_QUALITY_SOFT_HIGH,
 		"taa": true,
 		"msaa": 1,
+		"clouds": 2,
 	}
+
+
+## Cloud detail tier names (Settings -> Lighting, Main.cloud_detail). An out of
+## range tier clamps to the nearest name.
+static func cloud_detail_name(i: int) -> String:
+	var names: Array = ["Flat", "Layered", "Towers", "Towers+"]
+	return str(names[clampi(i, 0, 3)])
 
 
 ## Directional-light shadow profile for a shadow-quality level (0..3).

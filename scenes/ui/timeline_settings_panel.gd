@@ -85,6 +85,7 @@ var _fog_amount: HSlider
 var _tonemap_mode: OptionButton
 var _msaa_mode: OptionButton
 var _msaa_hint: Label
+var _cloud_detail: OptionButton
 var _tonemap_exposure: HSlider
 var _tonemap_white: HSlider
 var _sun_size: HSlider
@@ -2174,7 +2175,7 @@ func _build_lighting_tab(tabs: TabContainer) -> void:
 	_graphics_quality.item_selected.connect(_on_graphics_quality)
 	v.add_child(_graphics_quality)
 	var gq_hint := Label.new()
-	gq_hint.text = "Presets scale shadow-map size, soft-shadow filtering, TAA, and the vegetation tier (detail-ring size, leaf density, tree budgets). Ultra adds tree shadows and bigger detail rings."
+	gq_hint.text = "Presets scale shadow-map size, soft-shadow filtering, TAA, cloud detail, and the vegetation tier (detail-ring size, leaf density, tree budgets). Ultra adds tree shadows and bigger detail rings."
 	gq_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	gq_hint.custom_minimum_size = Vector2(420, 0)
 	gq_hint.add_theme_color_override("font_color", C_TEXT_S)
@@ -2277,6 +2278,14 @@ func _build_lighting_tab(tabs: TabContainer) -> void:
 	_msaa_hint.add_theme_color_override("font_color", C_TEXT_S)
 	_msaa_hint.add_theme_font_size_override("font_size", 10)
 	v.add_child(_msaa_hint)
+	_cloud_detail = _add_option(v, "Cloud detail", ["Flat", "Layered", "Towers", "Towers+", "Preset's"], _on_cloud_detail)
+	var cloud_hint := Label.new()
+	cloud_hint.text = "Types are inferred from the weather: no model reports a cloud type. Towers cost GPU on storm days."
+	cloud_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	cloud_hint.custom_minimum_size = Vector2(420, 0)
+	cloud_hint.add_theme_color_override("font_color", C_TEXT_S)
+	cloud_hint.add_theme_font_size_override("font_size", 10)
+	v.add_child(cloud_hint)
 	_god_rays = _add_check(v, "God rays (light shafts via volumetric fog)", _on_god_rays)
 	var gr_hint := Label.new()
 	gr_hint.text = "God rays enable a thin volumetric fog so the sun casts crepuscular shafts, strongest at sunrise/sunset. Adds some GPU cost."
@@ -2965,6 +2974,8 @@ func _sync_advanced_from_snapshot(snap: Dictionary) -> void:
 		_msaa_mode.selected = 4 if bool(snap.get("msaa_follows_preset", false)) \
 			else clampi(int(snap.get("msaa_level", 0)), 0, 3)
 		_refresh_msaa_hint(snap)
+	if _cloud_detail:
+		_cloud_detail.selected = 4 if bool(snap.get("cloud_detail_follows_preset", true)) else clampi(int(snap.get("cloud_detail", 2)), 0, 3)
 	if _tonemap_exposure:
 		_tonemap_exposure.value = snap.get("tonemap_exposure", 1.0)
 	if _tonemap_white:
@@ -3415,6 +3426,14 @@ func _refresh_msaa_hint(snap: Dictionary) -> void:
 		_msaa_hint.text = "Frame time is over 22 ms and MSAA is above this graphics preset. 8× was about 12 ms on a dense forest. Preset's is the cheaper setting."
 	else:
 		_msaa_hint.text = base
+
+func _on_cloud_detail(idx: int) -> void:
+	if _syncing: return
+	if idx >= 4:
+		SimSettingsController.apply_cloud_detail_follows_preset(true)
+	else:
+		SimSettingsController.apply_cloud_detail(idx)
+
 
 func _on_tonemap_exposure(v: float) -> void:
 	if _syncing: return

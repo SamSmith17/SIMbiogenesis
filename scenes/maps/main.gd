@@ -905,6 +905,11 @@ var msaa_level : int = 0 :
 ## applied with the preset; a level picked in Settings → Lighting turns it
 ## off (set_msaa_level) and that level stays through preset changes.
 var msaa_follows_preset : bool = true
+## F-042 Phase 2: the cloud detail tier (0 flat .. 3 towers+). Followed from
+## the graphics preset while the player has not picked one, like MSAA, and
+## pushed to the sky shader's cloud_detail uniform by _apply_cloud_detail().
+var cloud_detail : int = 2
+var cloud_detail_follows_preset : bool = true
 
 ## 3D render resolution scale (0.5–1.0). Below 1.0 the 3D world renders at a
 ## fraction of window resolution and is upscaled — the single biggest GPU lever
@@ -2083,6 +2088,17 @@ func get_late_day_clearing() -> float :
 func horizon_haze_defaults() -> Dictionary :
 	return HORIZON_HAZE_DEFAULTS.duplicate()
 
+## Pushes Main.cloud_detail to the sky material's cloud_detail uniform (change-gated
+## through _sky_set). No-op while the sky material does not exist yet.
+func _apply_cloud_detail() -> void :
+	if Engine.is_editor_hint() :
+		return
+	var mat := _sky_material()
+	if mat == null :
+		return
+	_sky_set( mat, "cloud_detail", clampi( cloud_detail, 0, 3 ) )
+
+
 ## The daytime sky gradient lives on the scene's sky material (no script var):
 ## zenith = day_top_color, horizon = day_bottom_color.
 func _sky_material() -> ShaderMaterial :
@@ -2622,6 +2638,23 @@ func set_msaa_follows_preset( on: bool ) -> void :
 func get_msaa_follows_preset() -> bool :
 	return msaa_follows_preset
 
+func set_cloud_detail( level: int ) -> void :
+	cloud_detail_follows_preset = false
+	cloud_detail = clampi( level, 0, 3 )
+	_apply_cloud_detail()
+
+func set_cloud_detail_follows_preset( on: bool ) -> void :
+	cloud_detail_follows_preset = on
+	if on :
+		cloud_detail = int( RenderProfile.graphics_profile( graphics_quality ).get( "clouds", cloud_detail ) )
+	_apply_cloud_detail()
+
+func get_cloud_detail() -> int :
+	return cloud_detail
+
+func get_cloud_detail_follows_preset() -> bool :
+	return cloud_detail_follows_preset
+
 func get_msaa_level() -> int :
 	return msaa_level
 
@@ -2663,6 +2696,9 @@ func _apply_graphics_quality() -> void :
 		vp.use_taa = bool( p[ "taa" ] )
 	if msaa_follows_preset :
 		msaa_level = int( p.get( "msaa", msaa_level ) )
+	if cloud_detail_follows_preset :
+		cloud_detail = int( p.get( "clouds", cloud_detail ) )
+	_apply_cloud_detail()
 	# Veg overhaul Phase 4: the preset also carries the vegetation tier —
 	# canopy shadow casting here, ring radii/shell counts/instance caps via
 	# the terrain loader (which re-scatters or rebuilds as needed).

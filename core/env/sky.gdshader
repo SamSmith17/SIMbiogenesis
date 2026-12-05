@@ -59,6 +59,7 @@ group_uniforms moon; // Second DirectionalLight3D will be the moon
 	uniform float eclipse_totality : hint_range( 0.0, 1.0 ) = 0.0;
 
 group_uniforms clouds;
+	uniform int cloud_detail : hint_range( 0, 3 ) = 0; // F-042: 0 flat (today), 1 layered at height, 2 + towers, 3 + more march steps. Unused until Phase 3.
 	// Replaced by noise functions, unncomment if you want to use graphical textures
 //	uniform sampler2D clouds_top_texture : filter_linear_mipmap, hint_default_black;
 //	uniform sampler2D clouds_middle_texture : filter_linear_mipmap, hint_default_black;

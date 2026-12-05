@@ -20,6 +20,9 @@ extends RefCounted
 ## drift averages out.
 ##   tools\harness.ps1 -World mtvernon -RunScript res://tools/bench/sky_cost_bench.gd -UserArgs @("--window-size=1920x1080") -Timeout 900
 ## Prints `skybench …` lines.
+## F-042 Phase 2: also the shipped sky (`half` cover) at each cloud detail
+## tier 0-3 on up60 and horizon_sun, rows keyed `up60 tier N|half`; the
+## player's tier and follow flag are restored at the end.
 
 const SETTLE_S := 1.2
 const SAMPLE_S := 2.5
@@ -85,6 +88,8 @@ func run(main: Node, _harness: Node) -> Dictionary:
 		int(env.sky.process_mode), int(env.sky.radiance_size),
 		rad_to_deg(asin(clampf(to_sun.normalized().y, -1.0, 1.0)))])
 
+	var det0 := int(main.get("cloud_detail"))
+	var follow0 := bool(main.get("cloud_detail_follows_preset"))
 	var rows := {}
 	for view in VIEWS:
 		if view == "player":
@@ -113,6 +118,21 @@ func run(main: Node, _harness: Node) -> Dictionary:
 						float(main.get("clouds_cutoff")), float(main.get("clouds_weight")), float(main.get("cirrus_amount"))])
 		_apply(main, solar, mat, shaders, "half")
 
+	# F-042 Phase 2: the shipped sky at each cloud detail tier (camera left on
+	# horizon_anti above; re-aimed here).
+	for tier in 4:
+		main.call("set_cloud_detail", tier)
+		for view in ["up60", "horizon_sun"]:
+			var pitch := 60.0 if view == "up60" else 5.0
+			var dir := side if view == "up60" else bearing
+			var d := (dir * cos(deg_to_rad(pitch)) + Vector3.UP * sin(deg_to_rad(pitch))).normalized()
+			cam.global_position = eye
+			cam.look_at(eye + d * 100.0, Vector3.UP)
+			_apply(main, solar, mat, shaders, "half")
+			await _wait(tree, SETTLE_S)
+			var s := await _sample(tree, rid)
+			_note(rows, "%s tier %d|half" % [view, tier], s)
+
 	# The clock running: the sky radiance follows the sun, so the quarter pass
 	# (if on) is paid in the cubemap update too.
 	cam.global_position = eye
@@ -140,6 +160,9 @@ func run(main: Node, _harness: Node) -> Dictionary:
 	if clock != null:
 		clock.set("day_time", dt0)
 	main.set("time_scale", ts0)
+	main.call("set_cloud_detail", det0)
+	if follow0:
+		main.call("set_cloud_detail_follows_preset", true)
 
 	var out := {"ok": true}
 	for view in VIEWS + ["up60 at 60x"]:
@@ -152,6 +175,13 @@ func run(main: Node, _harness: Node) -> Dictionary:
 			print("skybench %-13s %-10s GPU %6.2f ms (p90 %6.2f, vs half %+6.2f)" % [
 				view, variant, g, _mean(rows[key], "p90"), g - ref])
 			out[key] = snappedf(g, 0.01)
+	for tier in 4:
+		for view in ["up60", "horizon_sun"]:
+			var tkey := "%s tier %d|half" % [view, tier]
+			if rows.has(tkey):
+				var tg := _mean(rows[tkey], "gpu")
+				print("skybench %-13s half       GPU %6.2f ms (cloud detail tier %d)" % [view, tg, tier])
+				out[tkey] = snappedf(tg, 0.01)
 	return out
 
 

@@ -703,6 +703,7 @@ tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/ambient_bed_prob
 # sky uniform / the fog, the matched horizon == fog_light_color, a
 # persist_settings → _load_persisted_settings round trip, the reset:
 tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/horizon_settings_check.gd
+tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/cloud_detail_setting_check.gd
 # Festival look studio (WINDOWED, not a selftest): a lit FIREPIT, crowd
 # figures in the DJ (1 m up on a box) / cheer / rave / talk / sit poses with
 # glow sticks, and three stick figures with glow bands — at night and by day,
@@ -12851,6 +12852,13 @@ and the METAR layer are Phases 2-5), and the clouds change ONLY the sky: PV,
   function is incorrect"): branch with if / else. A sky shader that fails to
   compile draws no sky and so reads CHEAPER; check the log for "Shader
   compilation failed" before trusting a variant's number.
+
+- **Cloud detail setting (F-042 Phase 2; Settings -> Lighting -> Cloud detail).** Flat /
+  Layered / Towers / Towers+ (tiers 0-3), following the graphics preset the way MSAA does
+  (`RenderProfile.graphics_profile()["clouds"]`, Low 0 .. Ultra 3). `Main.cloud_detail` /
+  `cloud_detail_follows_preset`, pushed to the sky shader's `cloud_detail` uniform, which is
+  declared but unused until Phase 3. An absent key on load means follow. Check:
+  `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/cloud_detail_setting_check.gd`.
 
 ## Night sky (stars)
 

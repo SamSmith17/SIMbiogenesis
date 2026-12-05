@@ -25,6 +25,7 @@ func _initialize() -> void:
 	_test_quality_names()
 	_test_graphics_profiles()
 	_test_graphics_monotonic()
+	_test_cloud_detail()
 	_test_shadow_profiles()
 	_test_shadow_monotonic()
 	_test_render_scale_roundtrip()
@@ -92,6 +93,29 @@ func _test_graphics_monotonic() -> void:
 	_check("msaa never drops with quality",
 		int(lo["msaa"]) <= int(mid["msaa"]) and int(mid["msaa"]) <= int(hi["msaa"])
 			and int(hi["msaa"]) < int(RenderProfile.graphics_profile(RenderProfile.QUALITY_ULTRA)["msaa"]))
+
+
+## F-042 Phase 2: the cloud detail tier follows the preset, never drops as
+## quality rises, falls back to High, and names every tier.
+func _test_cloud_detail() -> void:
+	var want: Array = [0, 1, 2, 3]
+	var prev := -1
+	for q in 4:
+		var c := int(RenderProfile.graphics_profile(q)["clouds"])
+		_check("clouds tier for preset %d is %d" % [q, int(want[q])], c == int(want[q]), "got %d" % c)
+		_check("clouds tier never drops at preset %d" % q, c >= prev)
+		prev = c
+	var hi := RenderProfile.graphics_profile(RenderProfile.QUALITY_HIGH)
+	_check("clouds unknown preset falls back to High",
+		int(RenderProfile.graphics_profile(99)["clouds"]) == int(hi["clouds"]))
+	_check("clouds negative preset falls back to High",
+		int(RenderProfile.graphics_profile(-1)["clouds"]) == int(hi["clouds"]))
+	_check("cloud_detail_name 0 is Flat", RenderProfile.cloud_detail_name(0) == "Flat")
+	_check("cloud_detail_name 1 is Layered", RenderProfile.cloud_detail_name(1) == "Layered")
+	_check("cloud_detail_name 2 is Towers", RenderProfile.cloud_detail_name(2) == "Towers")
+	_check("cloud_detail_name 3 is Towers+", RenderProfile.cloud_detail_name(3) == "Towers+")
+	_check("cloud_detail_name clamps both ways",
+		RenderProfile.cloud_detail_name(-5) == "Flat" and RenderProfile.cloud_detail_name(9) == "Towers+")
 
 
 func _test_shadow_profiles() -> void:
