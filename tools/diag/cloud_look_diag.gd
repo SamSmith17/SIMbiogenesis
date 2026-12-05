@@ -9,7 +9,10 @@ extends SceneTree
 ## possible. It is also the quickest way to see a sky shader COMPILE error
 ## (they print here; headless has no renderer).
 ##   Godot --path . --windowed --resolution 1280x720 --script tools/diag/cloud_look_diag.gd -- --out=<png>
-##     [--only=fair_cu,ci] [--views=wide,up60,horizon_sun,horizon_anti,sun]
+##     [--only=fair_cu,ci] [--views=wide,up60,horizon_sun,horizon_anti,sun,tower,tower_wide,anvil]
+##     [--no-layers]  the convective towers alone
+##     [--sun-az=0]  the sun's bearing, degrees from south toward west (the presets' storm
+##                   cells stand to the north: 0 lights the side you see, 180 backlights them)
 ##     [--tier=1] [--sun-alt=45] [--cell=640x360] [--drift=0] [--cam-y=1.7]
 ##     [--shader=<absolute path to another sky .gdshader>]
 ## The final look is judged in a world (tools/checks/cloud_types_look_check.gd):
@@ -23,6 +26,8 @@ var _only: Array = []
 var _views: Array = ["wide", "up60", "horizon_sun", "horizon_anti"]
 var _tier := 1
 var _sun_alt := 45.0
+var _sun_az := 0.0
+var _layers := true
 var _cell := Vector2i(640, 360)
 var _drift := 0.0
 var _cam_y := 1.7
@@ -41,6 +46,10 @@ func _initialize() -> void:
 			_tier = int(a.substr(7))
 		elif a.begins_with("--sun-alt="):
 			_sun_alt = float(a.substr(10))
+		elif a == "--no-layers":
+			_layers = false
+		elif a.begins_with("--sun-az="):
+			_sun_az = float(a.substr(9))
 		elif a.begins_with("--drift="):
 			_drift = float(a.substr(8))
 		elif a.begins_with("--cam-y="):
@@ -104,7 +113,8 @@ func _run() -> void:
 	var sin_alt := sin(deg_to_rad(_sun_alt))
 	var sun := DirectionalLight3D.new()
 	# The sun stands due south (+Z here), _sun_alt up: the light travels along -Z of its basis.
-	var to_sun := Vector3(0.0, sin_alt, cos(deg_to_rad(_sun_alt))).normalized()
+	var to_sun := Vector3(-sin(deg_to_rad(_sun_az)) * cos(deg_to_rad(_sun_alt)), sin_alt,
+		cos(deg_to_rad(_sun_az)) * cos(deg_to_rad(_sun_alt))).normalized()
 	world.add_child(sun)
 	sun.look_at_from_position(Vector3.ZERO, -to_sun, Vector3.UP if absf(to_sun.y) < 0.99 else Vector3.FORWARD)
 	sun.light_color = DaylightModel.direct_color(sin_alt)
@@ -138,6 +148,8 @@ func _run() -> void:
 	tag.add_theme_constant_override("outline_size", 5)
 	layer.add_child(tag)
 
+	# The towers' noise volume (the game's CloudSkyDriver makes it on a worker).
+	mat.set_shader_parameter("cloud_noise3d", CloudNoise3D.make_texture(CloudNoise3D.build_images()))
 	var names: Array = _only if not _only.is_empty() else PRESETS
 	var sheet := Image.create(_views.size() * _cell.x, names.size() * _cell.y, false, Image.FORMAT_RGBA8)
 	var bearing := Vector3(to_sun.x, 0.0, to_sun.z).normalized()
@@ -150,6 +162,11 @@ func _run() -> void:
 		var u: Dictionary = CloudDeck.to_uniforms(deck, 0.0)
 		for k in u:
 			mat.set_shader_parameter(k, u[k])
+		if not _layers:
+			# The towers alone: the layers are taken out.
+			var none := PackedVector4Array()
+			none.resize(CloudDeck.MAX_LAYERS)
+			mat.set_shader_parameter("cloud_layers_a", none)
 		mat.set_shader_parameter("cloud_detail", _tier)
 		mat.set_shader_parameter("cloud_ground_y", 0.0)
 		mat.set_shader_parameter("cloud_layer_drift_m", PackedVector2Array([
@@ -175,6 +192,26 @@ func _run() -> void:
 				d = (bearing + side).normalized()
 				pitch = 25.0
 				cam.fov = 100.0
+			elif view.begins_with("tower") or view == "anvil":
+				# Toward the first convective cell (north, where the presets put them).
+				var cells: Array = deck.get("cells", [])
+				var cx := 3000.0
+				var cz := -12000.0
+				var ctop := 9000.0
+				if not cells.is_empty():
+					cx = float(cells[0].get("x_m", cx))
+					cz = float(cells[0].get("z_m", cz))
+					ctop = float(cells[0].get("top_m", ctop))
+				d = Vector3(cx, 0.0, cz).normalized()
+				var reach := rad_to_deg(atan2(ctop, Vector2(cx, cz).length()))
+				pitch = reach * 0.55
+				cam.fov = 60.0
+				if view == "tower_wide":
+					pitch = 24.0
+					cam.fov = 100.0
+				elif view == "anvil":
+					pitch = 62.0
+					cam.fov = 90.0
 			elif view == "sun":
 				d = bearing
 				pitch = _sun_alt

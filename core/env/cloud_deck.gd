@@ -50,6 +50,9 @@ const TCU_LIFE_SPAN_H := 0.25
 const CB_TOWER_MIN_H := 1.0
 const CB_TOWER_SPAN_H := 0.2
 const CB_ANVIL_LIFE_H := 1.5
+## How deep an anvil is: its base is this far under the tower's full height (the
+## shader's CL_ANVIL_DEPTH_KM mirrors it).
+const CB_ANVIL_DEPTH_M := 2500.0
 ## Cells are born in the hour slots [h-3, h].
 const CELL_SLOTS_BACK := 3
 
@@ -90,12 +93,12 @@ const TOWER_CB_NECK := 0.78
 const TOWER_CB_DOME_YOUNG := 0.5
 const TOWER_CB_DOME_OLD := 0.97
 const TOWER_CB_SLIM_YOUNG := 0.6
-const TOWER_CB_BULGE := 1.65
+const TOWER_CB_BULGE := 1.3
 const TOWER_CB_BULGE_M0 := 0.35
 const TOWER_CB_BULGE_M1 := 0.9
-const TOWER_CB_BULGE_H0 := 0.62
-const TOWER_CB_BULGE_H1 := 0.84
-const TOWER_CB_BULGE_TOP := 0.9
+const TOWER_CB_BULGE_H0 := 0.55
+const TOWER_CB_BULGE_H1 := 0.88
+const TOWER_CB_BULGE_TOP := 0.94
 
 const _M32 := 0xFFFFFFFF
 
@@ -710,7 +713,7 @@ static func _cells(d: Dictionary, abs_hour: float, site_seed: int, genus: int) -
 			if genus == Genus.CB:
 				top_full = trop * (0.88 + 0.12 * _u(site_seed, key + 3))
 				radius_full = 3000.0 + 3000.0 * _u(site_seed, key + 4)
-				anvil_base = top_full - 2500.0
+				anvil_base = top_full - CB_ANVIL_DEPTH_M
 				anvil_full = 15000.0 + 25000.0 * _u(site_seed, key + 5) * (0.5 + 0.5 * intensity)
 				var a_a := age / CB_ANVIL_LIFE_H
 				anvil_m = smoothstep(0.15, 0.5, a_a) * (1.0 - smoothstep(0.7, 1.0, a_a))
@@ -982,7 +985,7 @@ static func _with_covers(deck: Dictionary, covers: Array) -> Dictionary:
 ##   cloud_layers_b[i] = (org, seed 0..1, 0, 0)
 ##   cloud_cells_a[i]  = (x, z, base, top)
 ##   cloud_cells_b[i]  = (radius, anvil_base, anvil_radius, maturity)
-##   cloud_cells_c[i]  = (genus, 0, 0, 0)
+##   cloud_cells_c[i]  = (genus, seed 0..1 from the cell's id, 0, 0)
 static func to_uniforms(deck: Dictionary, ground_y: float) -> Dictionary:
 	var gy := _fin(ground_y, 0.0)
 	var la := PackedVector4Array()
@@ -1015,7 +1018,7 @@ static func to_uniforms(deck: Dictionary, ground_y: float) -> Dictionary:
 			gy + ab if ab > 0.0 else 0.0,
 			maxf(_fin(float(c.get("anvil_radius_m", 0.0)), 0.0), 0.0),
 			_c01(float(c.get("maturity", 0.0))))
-		cc[i] = Vector4(float(int(c.get("genus", 0))), 0.0, 0.0, 0.0)
+		cc[i] = Vector4(float(int(c.get("genus", 0))), float(int(c.get("id", 0)) & 0xFFFF) / 65535.0, 0.0, 0.0)
 	return {
 		"cloud_layers_a": la, "cloud_layers_b": lb,
 		"cloud_cells_a": ca, "cloud_cells_b": cb, "cloud_cells_c": cc,

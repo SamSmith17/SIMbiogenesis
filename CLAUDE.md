@@ -712,8 +712,14 @@ tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/cloud_sky_driver
 # preset from four views at cloud detail 0 and 1, four of them at dawn / dusk / night, PNGs under
 # screenshots\cloud_types\<tag>\. Asserts the uniforms, that detail 1 draws another sky and "clear" none,
 # Ns darker overhead than Sc and than Cu's clouds, the 22 degree halo under Cs and not under Cu, warm cirrus at dusk,
-# and with --cloud-baseline-shader=<the sky shader before 3b> that detail 0 is the old sky (within frame noise):
+# and with --cloud-baseline-shader=<the sky shader before 3b> that detail 0 is the old sky (within frame noise).
+# Towers (slice 4b): tcu and cb_anvil at cloud detail 0-3 and at dawn / dusk / night; the tower is drawn at
+# every level, the TCu's top within 10 % of the angle its height gives, the anvil wider than the tower,
+# a day with no cells the same sky at detail 1 and 2:
 tools\harness.ps1 -World walton -RunScript res://tools/checks/cloud_types_look_check.gd -Label cloud_types -Timeout 1500
+# What the sky and the convective towers cost (rows `Cb towers`: the cumulonimbus preset at cloud
+# detail 0-3 against the same preset with no cells, on two views; `half` vs `no_qres` = the empty pass):
+tools\harness.ps1 -World walton -RunScript res://tools/bench/sky_cost_bench.gd -Label sky_cost -Timeout 1500 -UserArgs @("--window-size=1920x1080")
 # Festival look studio (WINDOWED, not a selftest): a lit FIREPIT, crowd
 # figures in the DJ (1 m up on a box) / cheer / rave / talk / sit poses with
 # glow sticks, and three stick figures with glow bands — at night and by day,
@@ -1012,8 +1018,9 @@ Godot.exe.exe --headless --path . --script core/env/daylight_model_selftest.gd
 # ids, cl_etage, the Earth radius, the halo angle, where sky.gdshader includes it
 # and branches on the tier); the convective tower profile (TCu closes at its top,
 # a mature Cb bulges for the anvil, the fill rises with maturity) with its
-# CL_TOWER_* mirror, the quarter-resolution pass wiring in sky.gdshader (render
-# mode, no `return` in sky()), and the cells -> uniforms round trip.
+# CL_TOWER_* mirror, the half-resolution pass wiring in sky.gdshader (render
+# mode, no `return` in sky(), both tower renderers), the anvil depth mirror and
+# the cells -> uniforms round trip with the seed.
 # EXPECTED_CHECKS; --import first.
 # The weather sidecar's pure helpers are in source_physics_selftest
 # (_test_weather_sky_sidecar). The probe (needs the windowed harness):
@@ -12825,13 +12832,12 @@ of what made the first watercolor look like fog.
 - ⚠ The Read tool caches images by path: copy a re-shot PNG to a new name
   before looking at it again.
 
-## Clouds by type (core/env/cloud_deck.gd, F-042 Phases 1-3, 4a)
+## Clouds by type (core/env/cloud_deck.gd, F-042 Phases 1-4)
 
 Plan: `plans/CLOUD_TYPES_PLAN.md`. Built: the pure resolver and its weather
 supply (Phase 1), the "Cloud detail" setting (2), the driver (3a) and the layered
-sky from cloud detail 1 up (3b), the towers' plumbing (4a: nothing drawn yet).
-Not built: the convective towers' look (4b), METAR layers
-(5), cloud shadows from the deck (6). The clouds change ONLY the sky: PV,
+sky from cloud detail 1 up (3b), the convective towers' plumbing (4a) and look (4b).
+Not built: METAR layers (5), cloud shadows from the deck (6). The clouds change ONLY the sky: PV,
 `weather_light_factor`, the bake and simkit never read a genus or a deck.
 - **`CloudDeck`** (static, autoload-free, `Genus` ids 0-11 and `Org` ids pinned
   for the shader): `resolve(sample, abs_hour, site_seed)` -> up to 3 layers
@@ -12871,8 +12877,8 @@ Not built: the convective towers' look (4b), METAR layers
   0.85 render scale, 2026-12-04). Walton (open sky): the whole sky shader is
   1.0–1.7 ms of GPU and the clouds are 0.9–1.4 ms of that. Mount Vernon: under
   1 ms looking up, nothing measurable toward the horizon (trees cover it).
-  Switching the quarter-resolution sky pass on, left empty, costs nothing
-  measurable, also at 60x. Run-to-run noise is about ±0.3 ms.
+  Switching a reduced-resolution sky pass on (quarter then, half since slice 4b),
+  left empty, costs nothing measurable, also at 60x. Run-to-run noise is about ±0.3 ms.
   ⚠ A `sky()` may not `return` ("Using 'return' in the 'sky' processor
   function is incorrect"): branch with if / else. A sky shader that fails to
   compile draws no sky and so reads CHEAPER; check the log for "Shader
@@ -12882,13 +12888,14 @@ Not built: the convective towers' look (4b), METAR layers
   Layered / Towers / Towers+ (tiers 0-3), following the graphics preset the way MSAA does
   (`RenderProfile.graphics_profile()["clouds"]`, Low 0 .. Ultra 3). `Main.cloud_detail` /
   `cloud_detail_follows_preset`, pushed to the sky shader's `cloud_detail` uniform (0 = the
-  old flat sky, 1 and up = the layered sky below). An absent key on load means follow. Check:
+  old flat sky, 1 and up = the layered sky below; convective towers are drawn at every
+  level, flat at 0 and 1, traced at 2 and 3). An absent key on load means follow. Check:
   `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/cloud_detail_setting_check.gd`.
 - **The driver (F-042 slice 3a; `core/env/cloud_sky_driver.gd`, Main child "CloudSky", made
   beside AuroraSky).** It feeds the sky shader's `cloud_layers_a/b[3]`,
   `cloud_cells_a/b/c[8]`, `cloud_cell_count`, `cloud_halo`, `cloud_layer_drift_m[3]` and
   `cloud_ground_y` (the layers, the halo, the drift and the ground height are drawn from
-  cloud detail 1 up, see the layered sky below; the cells wait for slice 4b).
+  cloud detail 1 up, see the layered sky below; the cells by the towers, further down).
   Every 0.25 s (or at once on a clock jump over 0.25 h) it blends the memoised decks of the
   two whole hours (cap 200, cleared when forecast / sidecar / archive data lands, the site
   moves or Microclimate changes), rescales to `SolarUI.get_sky_cover()` (the number the sky
@@ -12913,9 +12920,10 @@ Not built: the convective towers' look (4b), METAR layers
   `sky.gdshader` after its noise functions and before `sky()`).** From cloud detail 1 up the
   sky draws the deck with `clouds_layered()`. **Tier 0 and the radiance cubemap pass
   (`AT_CUBEMAP_PASS`) run the old CIRRUS + CLOUDS blocks byte for byte** (they are the `else`
-  of one branch), so the light on the ground is the same at every tier. Tiers 2 and 3 draw as
-  1 until slice 4b; `cloud_cells_*` is not read, and a TCu / Cb LAYER is heavy cumulus with a
-  dark base. The stars' cloud blocking, the storm darkening of the sky colour, the rainbow
+  of one branch), so the light on the ground is the same at every tier. Tiers 2 and 3 draw the
+  layers as tier 1 does. With no convective cell tier 0 is the old sky exactly; with cells the
+  towers are drawn over it (see the towers below; never in the cubemap pass). A TCu / Cb LAYER
+  is heavy cumulus with a dark base. The stars' cloud blocking, the storm darkening of the sky colour, the rainbow
   and the hazard veil are untouched (they still read `clouds_cutoff` / `clouds_weight`).
   - **Geometry.** Each layer is a shell of radius R + h round the Earth's centre
     (`cl_shell_t`, written so nothing large is subtracted; a camera in or above a layer
@@ -12995,35 +13003,73 @@ Not built: the convective towers' look (4b), METAR layers
     `cirrus_amount` itself: wherever a weather dataset covers the site SolarUI writes the real
     cover over `set_cloud_cover_from_slider` every tick. `sky_cost_bench`'s tier rows force a
     three-layer deck (Sc + Ac + Ci).
-- **Tower plumbing (F-042 slice 4a; nothing is drawn yet).**
-  - **Quarter-resolution pass.** `sky.gdshader` has `render_mode use_quarter_res_pass;` again.
-    The top of `sky()` is `if( AT_QUARTER_RES_PASS ) { ... } else { the whole sky }` (a `sky()`
-    may not `return`; the body is not re-indented, the closing brace is at the end). The quarter
-    branch writes colour 0, alpha 0 in the cubemap pass, under cloud detail 2 or with no cell;
-    otherwise it calls `cl_towers_quarter(eye, cam_pos, sun_dir, sun_dist)` (in the include, a
-    stub returning 0 until 4b). The main pass, inside the layered branch after
-    `clouds_layered()`, does `mix(COLOR, QUARTER_RES_COLOR.rgb, QUARTER_RES_COLOR.a)` at
-    cloud detail 2 and up with at least one cell. Alpha 0 is the identity: the studio sheets
-    at tiers 1 and 2 are byte-identical to the 3b shader's.
+- **Tower plumbing (F-042 slice 4a).**
+  - **Reduced-resolution pass.** `sky.gdshader` has `render_mode use_half_res_pass;` (4a
+    shipped the quarter pass; 4b moved to half, see below). The top of `sky()` is
+    `if( AT_HALF_RES_PASS ) { ... } else { the whole sky }` (a `sky()` may not `return`; the
+    body is not re-indented, the closing brace is at the end). The half branch writes colour 0,
+    alpha 0 in the cubemap pass or with no cell; otherwise it draws the towers. Alpha 0 is the
+    identity: a sky with no cells is the 3b sky.
   - **`CloudDeck.tower_profile(genus, h_norm, maturity)`**: a cell's relative horizontal fill
     at a normalised height (0 = base, 1 = top; 1.0 = the cell's `radius_m`). TCu is a column
-    widest a third of the way up that closes in a dome; a mature Cb bulges to 1.65 above 0.8
-    of its height (the anvil's root) and has none when young; other genera give 0. Constants
+    widest a third of the way up that closes in a dome; a mature Cb bulges to 1.3 between
+    0.55 and 0.94 of its height (the anvil's root) and has none when young; other genera give 0. Constants
     `TOWER_*`, mirrored as `CL_TOWER_*` and `cl_tower_profile` in the include (the selftest
     compares each pair).
   - **`CloudNoise3D`** (`core/env/cloud_noise3d.gd`, pure): `build_images(size 64, seed)` = RG8
     slices, R a low Perlin fBm (bulk), G inverted cellular fBm (erosion), seamless in all three
     axes (`FastNoiseLite.get_seamless_image_3d` tiles in z too, measured); `make_texture` = an
     `ImageTexture3D` with no mipmaps. About 60 ms for 64 cubed.
-  - **Driver.** From cloud detail 2 up, once a session, `CloudSkyDriver` builds the volume on
+  - **Driver.** When the deck has cells, or from cloud detail 2 up, once a session,
+    `CloudSkyDriver` builds the volume on
     a WorkerThreadPool task (waited for in `_exit_tree`) and sets the sky material's
     `uniform sampler3D cloud_noise3d` (re-sent when the material is replaced). `state()` has
-    `noise_ready` / `noise_ms`. Nothing at tiers 0 and 1.
-  - **Bench.** `sky_cost_bench`'s quarter-pass variant is now `no_qres` (the shipped shader
-    with the pass taken out); `half` against it is what the pass costs. Walton, 1080p: -0.04,
-    +0.04, -0.09 ms on the three steady views, i.e. nothing measurable.
-  - A test copy whose quarter branch writes red tints the sky only at cloud detail 2 and only
-    under presets with cells (`tcu`, `cb_anvil`): `cloud_look_diag.gd --shader=<copy> --tier=2`.
+    `noise_ready` / `noise_ms`. While the deck has cells it pushes every `CELL_TICK_S` 0.05 s.
+  - **Bench.** `sky_cost_bench`'s variant `no_qres` is the shipped shader with the reduced
+    pass taken out; `half` against it is what the empty pass costs.
+- **The towers (F-042 slice 4b; `cl_towers_traced` / `cl_towers_flat` in the include).**
+  - **Cells.** `cloud_cells_a[i]` = (x, z, base y, top y) in world metres, `_b[i]` = (radius,
+    anvil base y or 0, anvil radius, maturity), `_c[i]` = (genus, seed 0..1, 0, 0). A cell is a
+    body of revolution: `cl_stem_field` = `tower_profile` x radius, pushed in and out by the
+    `cloud_noise3d` billows.
+  - **Cloud detail 2 and 3: a traced surface.** The ray is sphere-traced to the field (24
+    steps with 1.35 over-relaxation at detail 2; 48 steps and a finer noise octave at detail
+    3; then four bisections). Light = the field's gradient against the sun, a crease term and
+    a short march toward the sun through the cell (3 steps / 6 steps). No jitter: a jittered
+    volume march showed a checker in the reduced pass.
+  - **Anvil** = level slices of ice from the anvil's base up `CloudDeck.CB_ANVIL_DEPTH_M`
+    2500 m (4 at detail 2, 8 at detail 3), offset downwind. **Rain** = a soft shaft under a
+    Cb's base.
+  - **Cloud detail 0 and 1: flat towers.** One sample of the same shape where the ray passes
+    nearest the cell's axis, with painted light; the anvil is one sheet, the rain one sample.
+    They run in the reduced pass too.
+  - **Compositing.** The main pass reads `HALF_RES_COLOR` and `cl_tower_entry` (where the ray
+    enters the nearest cell's TIGHT bounds: padded bounds drew a box of tower in front of the
+    low deck). `clouds_layered(..., tower_raw, tower_th)` puts the tower in before every layer
+    whose base is at or above that height; at detail 0 it is mixed over the old sky before the
+    CIRRUS block. `cl_tower_finish` applies night, the storm darkening and the haze.
+  - **The deck thins under towers.** With cells in the sky a TCu / Cb layer keeps a quarter of
+    its cover (`CL_TW_FIELD_COVER`), back to full as the cover closes past 0.75; a full
+    cumulus field hid every tower.
+  - **Cost** (2026-12-05, 1080p, the `cb_anvil` preset against the same preset with no cells
+    at cloud detail 1; run-to-run noise about ±0.3 ms). Looking 5° up toward the sun: detail
+    1 +0.05 / +0.07 ms (Walton / Mount Vernon), detail 2 +0.09 / +0.17, detail 3 +0.08 /
+    +0.16. Looking at the tower: detail 1 +0.08 / +0.03, detail 2 +0.15 / +0.41, detail 3
+    +0.24 / +0.64. Detail 0 reads -0.35 to +0.27 (its baseline is the layered sky, so it is not
+    like for like). The empty half pass (`half` vs `no_qres`) is inside the noise on both
+    worlds. A day with no cells costs the same at detail 1 and 2. Budgets were +0.1 (flat),
+    +0.8 (detail 2), +2.0 (detail 3): met, so High keeps cloud detail 2.
+  - ⚠ Whole-frame GPU time read in the look check swings by milliseconds between two grabs:
+    tower cost is measured by `sky_cost_bench` (rows `Cb towers`, three alternations). The
+    sky also drifts by several levels of 255 over a minute with the clock held: the look check
+    grabs its clear frame right before each tower frame, at the same level and cover.
+  - Studio views for towers: `cloud_look_diag.gd --views=tower,tower_wide,anvil`,
+    `--sun-az=<deg>`, `--no-layers`.
+  - Tour stop `06_weather` forces `fair_cu`, `cb_anvil` (the hero) and `cs_halo` before the
+    smoke and dust previews, and clears the forced deck in its teardown.
+  - Not built: lightning, a tower's shadow on the land or on the decks below it, towers in
+    the radiance cubemap (a thunderstorm does not darken the ground light), a volumetric look
+    (the towers are lit surfaces), cells seen from inside.
 
 ## Night sky (stars)
 

@@ -13,7 +13,7 @@ extends SceneTree
 ## the geometry the layered sky is drawn with (slice 3b: sunlit depression, shell
 ## distance) and the constants parsed out of core/env/sky_clouds.gdshaderinc.
 ## Slice 4a adds the tower profile (CloudDeck.tower_profile and its shader twin's
-## constants), the quarter-resolution pass's wiring in sky.gdshader and the cells ->
+## constants), the half-resolution pass's wiring in sky.gdshader and the cells ->
 ## uniforms round trip.
 ##
 ## The ARCHIVE facts it encodes (measured 2026-12-04, Open-Meteo ERA5): the
@@ -24,7 +24,7 @@ extends SceneTree
 ## Carries EXPECTED_CHECKS: a Godot runtime error aborts the enclosing test
 ## function while the suite still prints PASS.
 
-const EXPECTED_CHECKS := 129
+const EXPECTED_CHECKS := 132
 
 var _fails := 0
 var _checks := 0
@@ -696,17 +696,19 @@ func _test_shader_mirror() -> void:
 		and sky.find("//////////////////// CIRRUS") > i_branch and sky.find("//////////////////// CLOUDS //") > i_branch
 		and sky.find("//////////////////// RAINBOW") > sky.find("//////////////////// CLOUDS //")
 		and sky.find("//////////////////// HAZARD VEIL") > sky.find("//////////////////// RAINBOW"))
-	# Every uniform the include reads is declared in the sky shader; the cells are not read yet.
+	# Every uniform the include reads is declared in the sky shader (the cells and the towers'
+	# noise volume since slice 4b).
 	var missing := PackedStringArray()
 	for u in ["cloud_layers_a", "cloud_layers_b", "cloud_layer_drift_m", "cloud_halo", "cloud_ground_y",
+			"cloud_cells_a", "cloud_cells_b", "cloud_cells_c", "cloud_cell_count", "cloud_noise3d", "cloud_detail",
 			"clouds_top_color", "clouds_bottom_color", "storm_cloud_color", "clouds_weight", "cirrus_direction",
 			"cirrus_scale", "cirrus_stretch", "horizon_height", "hazard_haze"]:
 		if not inc.contains(u) or (not sky.contains(" %s " % u) and not sky.contains(" %s[" % u) and not sky.contains(" %s;" % u)):
 			missing.append(u)
 	_check("every uniform the include reads is declared in sky.gdshader", missing.is_empty(), ", ".join(missing))
-	_check("the include declares no uniform and does not read the cells (Phase 4)",
-		not inc.contains("\nuniform ") and not inc.contains("cloud_cells_a[") and not inc.contains("cloud_cell_count ")
-		and not inc.contains("return;"))
+	_check("the include declares no uniform; it reads the cells and the noise volume (slice 4b)",
+		not inc.contains("\nuniform ") and inc.contains("cloud_cells_a[") and inc.contains("cloud_cell_count")
+		and inc.contains("textureLod( cloud_noise3d,"))
 
 
 # ---------------------------------------------------------------------------
@@ -758,7 +760,7 @@ func _test_tower_profile() -> void:
 	var stem := _profile_max(G.CB, 1.0, 0.0, 0.6)
 	var top := _profile_max(G.CB, 1.0, 0.8, 1.0)
 	_check("Cb at maturity 1 bulges for the anvil above 0.8 of its height, past its stem",
-		top > stem and top > 1.3, "stem %.2f top %.2f" % [stem, top])
+		top > stem and top > 1.2, "stem %.2f top %.2f" % [stem, top])
 	_check("that bulge drops to nothing at the top", CloudDeck.tower_profile(G.CB, 0.9999, 1.0) < 0.1 and CloudDeck.tower_profile(G.CB, 0.95, 1.0) < top)
 	var stem_y := _profile_max(G.CB, 0.2, 0.0, 0.6)
 	var top_y := _profile_max(G.CB, 0.2, 0.8, 1.0)
@@ -783,7 +785,7 @@ func _test_tower_profile() -> void:
 		and CloudDeck.tower_profile(G.CB, 0.9, NAN) == CloudDeck.tower_profile(G.CB, 0.9, 1.0))
 
 
-## The sky shader's wiring for the quarter-resolution pass, the TOWER_* mirror and the
+## The sky shader's wiring for the half-resolution pass, the TOWER_* mirror and the
 ## cells -> uniforms round trip (parsed from the files: nothing headless can compile a shader).
 func _test_towers_plumbing() -> void:
 	var inc := FileAccess.get_file_as_string(INC_PATH)
@@ -799,27 +801,45 @@ func _test_towers_plumbing() -> void:
 				bad.append(k)
 	_check("every TOWER_* constant equals its CL_TOWER_* twin in the include", tower_n >= 18 and bad.is_empty(),
 		"%d constants; off: %s" % [tower_n, ", ".join(bad)])
-	_check("the include has cl_tower_profile and the cl_towers_quarter stub",
+	_check("the include has cl_tower_profile and both tower renderers",
 		inc.contains("float cl_tower_profile( int genus, float h_norm, float maturity )")
-		and inc.contains("vec4 cl_towers_quarter("))
-	_check("sky.gdshader asks for the quarter-resolution pass and reads its two built-ins",
-		sky.contains("\nrender_mode use_quarter_res_pass;") and sky.contains("AT_QUARTER_RES_PASS")
-		and sky.contains("QUARTER_RES_COLOR"))
+		and inc.contains("vec4 cl_towers_traced( vec3 eye, vec3 cam_pos, vec3 sun_dir, float sun_dist )")
+		and inc.contains("vec4 cl_towers_flat( vec3 eye, vec3 cam_pos, vec3 sun_dir, float sun_dist )")
+		and inc.contains("float cl_stem_field(") and inc.contains("float cl_anvil_density(")
+		and inc.contains("vec2 cl_tower_entry(") and inc.contains("vec4 cl_tower_finish("))
+	_check("the anvil's depth is one number in both files",
+		absf(_float_after(inc, "const float CL_ANVIL_DEPTH_KM =") * 1000.0 - CloudDeck.CB_ANVIL_DEPTH_M) < 1e-3)
+	_check("sky.gdshader asks for the half-resolution pass (slice 4b: sharper towers) and reads its two built-ins",
+		sky.contains("\nrender_mode use_half_res_pass;") and sky.contains("AT_HALF_RES_PASS")
+		and sky.contains("HALF_RES_COLOR") and not sky.contains("QUARTER_RES"))
 	_check("sky.gdshader declares the 3D noise sampler",
 		sky.contains("uniform sampler3D cloud_noise3d"))
-	# The quarter branch writes nothing at tier 0 and 1, with no cell and in the cubemap pass; the
-	# main pass composites it only inside the layered branch and only from tier 2.
+	# The half-resolution branch draws the towers at every tier (traced from tier 2, flat below)
+	# and writes nothing with no cell or in the cubemap pass. The main pass hands what it drew
+	# to clouds_layered from tier 1; tier 0 lays it under the old cloud blocks.
 	var i_sky := sky.find("void sky()")
-	var i_q := sky.find("if( AT_QUARTER_RES_PASS )", i_sky)
-	var i_off := sky.find("if( AT_CUBEMAP_PASS || cloud_detail < 2 || cloud_cell_count == 0 )", i_q)
+	var i_q := sky.find("if( AT_HALF_RES_PASS )", i_sky)
+	var i_off := sky.find("if( AT_CUBEMAP_PASS || cloud_cell_count == 0 )", i_q)
 	var i_branch := sky.find("if( cloud_detail >= 1 && !AT_CUBEMAP_PASS )", i_sky)
-	var i_mix := sky.find("COLOR = mix( COLOR, QUARTER_RES_COLOR.rgb, QUARTER_RES_COLOR.a );", i_sky)
-	_check("the quarter branch is the first thing in sky() and writes nothing under its conditions",
+	var i_lay := sky.find("COLOR = clouds_layered(", i_branch)
+	var i_read := sky.find("_tw = HALF_RES_COLOR;", i_branch)
+	var i_t0 := sky.find("vec4 _tw0 = HALF_RES_COLOR;", i_lay)
+	var i_traced := sky.find("_tw = cl_towers_traced(", i_q)
+	var i_flat := sky.find("_tw = cl_towers_flat(", i_q)
+	_check("the half-resolution branch is the first thing in sky() and writes nothing under its conditions",
 		i_q > i_sky and i_off > i_q and i_off < sky.find("float time =", i_sky)
 		and sky.substr(i_off, 160).contains("ALPHA = 0.0"))
-	_check("the tower composite sits inside the layered branch, after clouds_layered, from tier 2",
-		i_mix > sky.find("clouds_layered(", i_branch) and i_mix < sky.find("//////////////////// CIRRUS", i_branch)
-		and sky.substr(i_mix - 120, 120).contains("cloud_detail >= 2 && cloud_cell_count > 0"))
+	_check("that branch traces the towers from tier 2 and draws the flat ones below it",
+		i_traced > i_off and i_flat > i_traced and i_flat < sky.find("float time =", i_sky)
+		and sky.substr(i_off, i_traced - i_off).contains("if( cloud_detail >= 2 )"))
+	_check("the layered branch hands the half-resolution towers to clouds_layered when there are cells",
+		i_lay > i_branch and i_read > i_branch and i_read < i_lay
+		and sky.substr(i_branch, i_read - i_branch).contains("if( cloud_cell_count > 0 )")
+		and sky.substr(i_lay, 260).contains("_tw, _tw_th );"))
+	_check("tier 0 lays the towers under the old blocks, with cells and outside the cubemap pass",
+		i_t0 > i_lay and i_t0 < sky.find("//////////////////// CIRRUS", i_branch)
+		and sky.substr(i_t0 - 260, 260).contains("if( cloud_cell_count > 0 && !AT_CUBEMAP_PASS )")
+		and sky.substr(i_t0, 400).contains("COLOR = mix( COLOR, _tw0.rgb, _tw0.a );"))
 	# A sky() may not `return`: no `return` token in its body (comments stripped).
 	var in_sky := sky.substr(i_sky)
 	var has_return := false
@@ -851,7 +871,7 @@ func _test_towers_plumbing() -> void:
 				var want_a := Vector4(float(c["x_m"]), float(c["z_m"]), gy + float(c["base_m"]), gy + float(c["top_m"]))
 				var want_b := Vector4(float(c["radius_m"]), gy + ab if ab > 0.0 else 0.0,
 					float(c["anvil_radius_m"]), float(c["maturity"]))
-				var want_c := Vector4(float(int(c["genus"])), 0.0, 0.0, 0.0)
+				var want_c := Vector4(float(int(c["genus"])), float(int(c["id"]) & 0xFFFF) / 65535.0, 0.0, 0.0)
 				if not _near4(ca[i], want_a) or not _near4(cb[i], want_b) or not _near4(cc[i], want_c):
 					ok = false
 					detail += "%s slot %d " % [nm, i]

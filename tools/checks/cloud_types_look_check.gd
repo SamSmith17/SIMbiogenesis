@@ -27,6 +27,12 @@ extends RefCounted
 ##   - the 22 degree halo: under cirrostratus the sky 22 degrees from the sun is
 ##     brighter than at 18 and at 26 degrees; under cumulus it is not;
 ##   - cirrus at dusk is warm (red over blue) where it differs from a clear sky.
+## Slice 4b adds the convective towers: `tcu` and `cb_anvil` at cloud detail 0 to 3
+## (<preset>_tower_t<tier>.png, <preset>_alone_t<tier>.png with the cells and nothing else,
+## and dawn / dusk / night versions at detail 1 and 2). It asserts the tower is drawn at
+## every level, the towering cumulus's top within 10 % of the angle its height gives, the
+## anvil wider than its tower, and that a day with no cells looks and costs the same at
+## detail 1 and 2; it prints what the cumulonimbus preset costs at each level.
 ## It prints the renderer's GPU ms for tier 0 against tier 1 with a three-layer
 ## deck (the cost gate is tools/bench/sky_cost_bench.gd).
 ##
@@ -44,6 +50,7 @@ const PRESETS := ["clear", "fair_cu", "sc_overcast", "ns_rain", "tcu", "cb_anvil
 const VIEWS := ["up60", "horizon_sun", "horizon_anti", "wide"]
 const TWILIGHT_PRESETS := ["fair_cu", "sc_overcast", "cs_halo", "ci"]
 const TWILIGHT_VIEWS := ["wide", "horizon_sun"]
+const TOWER_PRESETS := ["tcu", "cb_anvil"]
 const NOON_HOUR := 13.0
 ## The share of the wide view's rows, from the top, that is sky on an open site
 ## (the frame runs from 75 degrees up at the top to 25 degrees down at the bottom).
@@ -260,9 +267,12 @@ func run(main: Node, _harness: Node) -> Dictionary:
 				"cumulus: no halo", "%.4f against %.4f and %.4f" % [float(hf[1]), float(hf[0]), float(hf[2])])
 	cam.fov = _fov0
 
-	# ---- GPU cost, tier 0 against tier 1, three layers ---------------------------
+	# ---- The convective towers (slice 4b), cloud detail 0 to 3 -------------------
 	var rid := vp.get_viewport_rid()
 	RenderingServer.viewport_set_measure_render_time(rid, true)
+	await _towers(tree, main, drv, solar, cam, eye, to_sun, rid, only)
+
+	# ---- GPU cost, tier 0 against tier 1, three layers ---------------------------
 	await _force(tree, main, drv, solar, three_layer_deck())
 	_aim(cam, eye, to_sun, "up60")
 	var gpu := [0.0, 0.0]
@@ -317,6 +327,27 @@ func run(main: Node, _harness: Node) -> Dictionary:
 					if int(rb[2]) > 50:
 						_ok(float(rb[0]) > float(rb[1]), "cirrus at dusk is warm: red over blue",
 							"mean red %.3f, blue %.3f" % [float(rb[0]), float(rb[1])])
+		# The towers at this hour, flat (detail 1) and marched (detail 2).
+		for nm: String in TOWER_PRESETS:
+			if not (only.is_empty() or only.has(nm)):
+				continue
+			var tdeck := CloudDeck.preset(nm)
+			await _force(tree, main, drv, solar, tdeck)
+			var cell: Dictionary = (tdeck["cells"] as Array)[0]
+			_aim_cell(cam, eye, cell, 75.0, 0.55)
+			for tier: int in [1, 2]:
+				main.call("set_cloud_detail", tier)
+				await _frames(tree, SETTLE_FRAMES)
+				var timg: Image = await _grab(main)
+				timg.save_png("%s/%s_tower_%s_t%d.png" % [_out, nm, label, tier])
+				if label == "dusk" and nm == "cb_anvil" and tier == 2:
+					await _force_clear(tree, drv)
+					await _frames(tree, SETTLE_FRAMES)
+					var tclear: Image = await _grab(main)
+					var px := _diff_count(timg, tclear, 0.6)
+					_ok(px > 400, "the cumulonimbus shows against the dusk sky", "%d pixels differ from a clear sky" % px)
+					await _force(tree, main, drv, solar, tdeck)
+			main.call("set_cloud_detail", 1)
 
 	# ---- Put everything back -----------------------------------------------------
 	mat.shader = ship
@@ -344,6 +375,193 @@ func run(main: Node, _harness: Node) -> Dictionary:
 	var ok := _fails.is_empty()
 	print("cloud-look %s (%d failures)" % ["PASS" if ok else "FAIL", _fails.size()])
 	return {"ok": ok, "failures": _fails}
+
+
+## The convective towers: every cloud detail level draws them (0 and 1 as a slice of the shape
+## with a painted light, 2 and 3 as a traced surface; all in the half-resolution pass). Shots of
+## both tower presets at every level; the top of the towering cumulus where the geometry puts
+## it; the anvil wider than its tower; no change between levels 1 and 2 on a day with no
+## cells; the GPU cost of each level.
+func _towers(tree: SceneTree, main: Node, drv: Node, solar: Node, cam: Camera3D, eye: Vector3,
+		to_sun: Vector3, rid: RID, only: Array) -> void:
+	var vp := main.get_viewport()
+	# 1. Shots: the whole preset, each level, looking at its first cell.
+	for nm: String in TOWER_PRESETS:
+		if not (only.is_empty() or only.has(nm)):
+			continue
+		var deck := CloudDeck.preset(nm)
+		await _force(tree, main, drv, solar, deck)
+		_aim_cell(cam, eye, (deck["cells"] as Array)[0], 75.0, 0.55)
+		for tier: int in [0, 1, 2, 3]:
+			main.call("set_cloud_detail", tier)
+			await _frames(tree, SETTLE_FRAMES)
+			var img: Image = await _grab(main)
+			img.save_png("%s/%s_tower_t%d.png" % [_out, nm, tier])
+	# 2. The cells alone ( no deck in front of them ), against a clear sky.
+	var st: Dictionary = drv.call("state")
+	var gy := float(st.get("ground_y", 0.0))
+	for nm: String in TOWER_PRESETS:
+		if not (only.is_empty() or only.has(nm)):
+			continue
+		var cells: Array = CloudDeck.preset(nm)["cells"]
+		var cell: Dictionary = cells[0]
+		var alone := {"layers": [], "cells": [cell], "source": "forced", "inferred": false, "total_cover": 0.0}
+		var is_cb := float(cell.get("anvil_radius_m", 0.0)) > 0.0
+		_aim_cell(cam, eye, cell, 100.0 if is_cb else 75.0, 0.6)
+		await _force(tree, main, drv, solar, alone)
+		var off := Vector2(float(cell["x_m"]) - eye.x, float(cell["z_m"]) - eye.z)
+		var dist := off.length()
+		var drop := dist * dist / (2.0 * 6371000.0)
+		var top_deg := rad_to_deg(atan2(gy + float(cell["top_m"]) - drop - eye.y, dist))
+		var base_deg := rad_to_deg(atan2(gy + float(cell["base_m"]) - drop - eye.y, dist))
+		for tier: int in [0, 1, 2, 3]:
+			main.call("set_cloud_detail", tier)
+			# The clear frame is taken at this level, right before the tower's and under the same
+			# cover and storm settings, so only the tower differs ( the sky drifts by a few
+			# levels of 255 over a minute; level 0 has the old flat sky behind the tower ).
+			await _force_clear(tree, drv)
+			await _frames(tree, SETTLE_FRAMES)
+			var clear_img: Image = await _grab(main)
+			await _force(tree, main, drv, solar, alone)
+			await _frames(tree, SETTLE_FRAMES)
+			var img: Image = await _grab(main)
+			img.save_png("%s/%s_alone_t%d.png" % [_out, nm, tier])
+			var px := _diff_count(img, clear_img, 0.75)
+			_ok(px > 300, "%s: the tower is drawn at cloud detail %d" % [nm, tier], "%d pixels differ from a clear sky" % px)
+			if not is_cb:
+				var got := _top_elevation_deg(img, clear_img, cam, vp)
+				_ok(is_finite(got) and absf(got - top_deg) <= 0.1 * top_deg + 0.5,
+					"%s: the tower's top stands where its height puts it, cloud detail %d" % [nm, tier],
+					"measured %.1f deg, computed %.1f deg (base %.1f)" % [got, top_deg, base_deg])
+			else:
+				# The anvil spreads at the top: wider there than the tower is half-way up.
+				var w_top := _row_width(img, clear_img, cam, vp, top_deg * 0.93)
+				var w_mid := _row_width(img, clear_img, cam, vp, 0.5 * (top_deg + base_deg) * 0.8)
+				_ok(w_top > 1.5 * float(maxi(w_mid, 1)), "%s: the anvil is wider than the tower, cloud detail %d" % [nm, tier],
+					"%d px across near the top, %d px across the tower" % [w_top, w_mid])
+	# 3. A day with no cells: levels 1 and 2 are the same sky, at the same cost.
+	await _force(tree, main, drv, solar, CloudDeck.preset("fair_cu"))
+	_aim(cam, eye, to_sun, "wide")
+	var pair: Array = []
+	var cost: Array = []
+	for tier: int in [1, 2, 1]:
+		main.call("set_cloud_detail", tier)
+		await _frames(tree, 20)
+		pair.append(await _grab(main))
+		cost.append(await _gpu_ms(tree, rid, 1.2))
+	var d12 := _mean_abs_diff(pair[0], pair[1], SKY_ROWS)
+	var d11 := _mean_abs_diff(pair[0], pair[2], SKY_ROWS)
+	_ok(d12 < maxf(0.5, d11 * 1.2 + 0.1), "fair_cu (no cells): cloud detail 2 is the same sky as detail 1",
+		"mean difference %.3f / 255 (detail 1 twice: %.3f)" % [d12, d11])
+	var c1 := 0.5 * (float(cost[0]) + float(cost[2]))
+	print("cloud-look: GPU with no cells: detail 1 %.2f ms, detail 2 %.2f ms (%+.2f)" % [c1, float(cost[1]), float(cost[1]) - c1])
+	_ok(absf(float(cost[1]) - c1) < 0.4, "fair_cu (no cells): cloud detail 2 costs what detail 1 does",
+		"%.2f ms against %.2f ms" % [float(cost[1]), c1])
+	# 4. What the towers cost: the cumulonimbus preset, two views, each level against detail 1
+	#    with the cells taken away.
+	var cb := CloudDeck.preset("cb_anvil")
+	var no_cells := cb.duplicate(true)
+	no_cells["cells"] = []
+	for view: String in ["tower", "horizon_sun"]:
+		var ms := {}
+		for _rep in 2:
+			for key: String in ["none", "t0", "t1", "t2", "t3"]:
+				await _force(tree, main, drv, solar, no_cells if key == "none" else cb)
+				main.call("set_cloud_detail", 1 if key == "none" else int(key.substr(1)))
+				if view == "tower":
+					_aim_cell(cam, eye, (cb["cells"] as Array)[0], 75.0, 0.55)
+				else:
+					_aim(cam, eye, to_sun, view)
+				await _frames(tree, 20)
+				ms[key] = float(ms.get(key, 0.0)) + 0.5 * float(await _gpu_ms(tree, rid, 1.0))
+		print("cloud-look: GPU, cumulonimbus preset, %s view, window %s: no cells (detail 1) %.2f ms; with cells detail 0 %.2f, 1 %.2f (%+.2f), 2 %.2f (%+.2f), 3 %.2f (%+.2f)" % [
+			view, str(vp.size), float(ms["none"]), float(ms["t0"]), float(ms["t1"]), float(ms["t1"]) - float(ms["none"]),
+			float(ms["t2"]), float(ms["t2"]) - float(ms["none"]), float(ms["t3"]), float(ms["t3"]) - float(ms["none"])])
+	main.call("set_cloud_detail", 1)
+	cam.fov = _fov0
+
+
+## No cloud at all ( the comparison frame ).
+func _force_clear(tree: SceneTree, drv: Node) -> void:
+	drv.call("force_clear")
+	await _frames(tree, 6)
+
+
+## Looks at a convective cell: toward its axis, pitched `share` of the way up to its top.
+func _aim_cell(cam: Camera3D, eye: Vector3, cell: Dictionary, fov: float, share: float) -> void:
+	var off := Vector3(float(cell.get("x_m", 0.0)) - eye.x, 0.0, float(cell.get("z_m", -10000.0)) - eye.z)
+	var dist := maxf(off.length(), 1.0)
+	var pitch := rad_to_deg(atan2(float(cell.get("top_m", 5000.0)), dist)) * share
+	var d := (off / dist * cos(deg_to_rad(pitch)) + Vector3.UP * sin(deg_to_rad(pitch))).normalized()
+	cam.fov = fov
+	cam.global_position = eye
+	cam.look_at(eye + d * 100.0, Vector3.UP)
+
+
+## Whether pixel i of two RGB8 frames differs by more than 8 / 255 on any channel.
+func _differs(a: PackedByteArray, b: PackedByteArray, i: int) -> bool:
+	return absi(int(a[i]) - int(b[i])) > 8 or absi(int(a[i + 1]) - int(b[i + 1])) > 8 or absi(int(a[i + 2]) - int(b[i + 2])) > 8
+
+
+## How many pixels of the top `rows` share of two frames differ (every second pixel).
+func _diff_count(a: Image, b: Image, rows: float) -> int:
+	if a.get_size() != b.get_size():
+		return 0
+	var da := a.get_data()
+	var db := b.get_data()
+	var w := a.get_width()
+	var n := 0
+	for y in range(0, int(float(a.get_height()) * rows), 2):
+		for x in range(0, w, 2):
+			if _differs(da, db, (y * w + x) * 3):
+				n += 1
+	return n
+
+
+## The elevation, in degrees, of the highest row where the middle fifth of the frame differs
+## from the clear frame in at least four pixels. NAN when nothing differs.
+func _top_elevation_deg(img: Image, clear_img: Image, cam: Camera3D, vp: Viewport) -> float:
+	if img.get_size() != clear_img.get_size():
+		return NAN
+	var da := img.get_data()
+	var db := clear_img.get_data()
+	var w := img.get_width()
+	var h := img.get_height()
+	for y in h:
+		var n := 0
+		for x in range(int(float(w) * 0.4), int(float(w) * 0.6)):
+			if _differs(da, db, (y * w + x) * 3):
+				n += 1
+		if n >= 4:
+			var ray := cam.project_ray_normal(Vector2(float(vp.size.x) * 0.5, (float(y) + 0.5) * float(vp.size.y) / float(h)))
+			return rad_to_deg(asin(clampf(ray.y, -1.0, 1.0)))
+	return NAN
+
+
+## How many pixels differ from the clear frame along the row at `elev_deg` up the frame's
+## middle column.
+func _row_width(img: Image, clear_img: Image, cam: Camera3D, vp: Viewport, elev_deg: float) -> int:
+	if img.get_size() != clear_img.get_size():
+		return 0
+	var w := img.get_width()
+	var h := img.get_height()
+	var best_y := -1
+	var best := 1.0e9
+	for y in range(0, h, 2):
+		var ray := cam.project_ray_normal(Vector2(float(vp.size.x) * 0.5, (float(y) + 0.5) * float(vp.size.y) / float(h)))
+		var e := absf(rad_to_deg(asin(clampf(ray.y, -1.0, 1.0))) - elev_deg)
+		if e < best:
+			best = e
+			best_y = y
+	if best_y < 0:
+		return 0
+	var da := img.get_data()
+	var db := clear_img.get_data()
+	var n := 0
+	for x in w:
+		if _differs(da, db, (best_y * w + x) * 3):
+			n += 1
+	return n
 
 
 ## Sc (half cover, so the decks above show) + Ac + Ci from the presets' own

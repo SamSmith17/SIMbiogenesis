@@ -8,8 +8,8 @@ extends Node
 ## It draws nothing itself: from cloud detail 1 up the sky shader reads the
 ## layers, the halo, the drift and the ground height (slice 3b,
 ## core/env/sky_clouds.gdshaderinc). The convective cells are packed and pushed
-## too, for the towers of the quarter-resolution pass (Phase 4: slice 4a is the
-## plumbing, slice 4b draws them). From cloud detail 2 up it also makes the 3D noise
+## too, for the towers of the half-resolution pass (Phase 4: slice 4a is the
+## plumbing, slice 4b draws them). Whenever there are cells it also makes the 3D noise
 ## volume the towers read (`cloud_noise3d`, core/env/cloud_noise3d.gd) once per
 ## session, on a WorkerThreadPool task, and hands it to the sky material.
 ##
@@ -34,6 +34,10 @@ extends Node
 ## waits. The driver exists only under Main, never under simkit or a selftest.
 
 const TICK_S := 0.25
+## While convective cells are in the sky they are re-sent this often, at the pace of
+## Main's own sky throttle (20 Hz): a cell moves with the storm's wind, and at the usual
+## clock speeds a quarter-second step shows.
+const CELL_TICK_S := 0.05
 ## A clock jump over this many hours pushes at once (a scrub, a date change, a video frame).
 const JUMP_H := 0.25
 const MEMO_MAX := 200
@@ -55,8 +59,11 @@ var _last_key: Array = []
 var _last_pushed: Dictionary = {}
 var _mat_id := 0
 var _state: Dictionary = {"noise_ready": false, "noise_ms": 0.0}
-## The 3D noise volume (slice 4a): built once, on a worker, at cloud detail 2 or more.
+## The 3D noise volume: built once, on a worker, the first time the sky holds a convective
+## cell or the cloud detail is 2 or more.
 var _noise_task := -1
+## The deck last pushed holds convective cells.
+var _cells_live := false
 var _noise_started := false
 var _noise_images: Array[Image] = []   # written by the worker task only, read after it has completed
 var _noise_us := 0                     # the same
@@ -160,7 +167,7 @@ func _process(delta: float) -> void:
 	_acc += delta
 	var h := _abs_hour(main)
 	var jumped := is_finite(_last_h) and is_finite(h) and absf(h - _last_h) > JUMP_H
-	if _acc < TICK_S and not jumped and not _pending:
+	if _acc < (CELL_TICK_S if _cells_live else TICK_S) and not jumped and not _pending:
 		return
 	_acc = 0.0
 	_do_push(true)
@@ -170,12 +177,13 @@ func _process(delta: float) -> void:
 # The 3D noise volume (slice 4a)
 # --------------------------------------------------------------------------
 
-## Starts the one build when the cloud detail first reaches 2, collects it on the main
+## Starts the one build when the sky first holds a convective cell (the towers of every
+## tier read it) or the cloud detail reaches 2, collects it on the main
 ## thread when the worker is done, and keeps it on the sky material (re-sent when the
-## material is replaced). Nothing happens at tier 0 or 1.
+## material is replaced).
 func _noise_step(main: Node) -> void:
 	if _noise_tex == null:
-		if _noise_task < 0 and not _noise_started and main != null and int(main.get("cloud_detail")) >= 2:
+		if _noise_task < 0 and not _noise_started and main != null and (_cells_live or int(main.get("cloud_detail")) >= 2):
 			_noise_started = true
 			_noise_task = WorkerThreadPool.add_task(_build_noise, false, "cloud noise 3D")
 		elif _noise_task >= 0 and WorkerThreadPool.is_task_completed(_noise_task):
@@ -307,6 +315,7 @@ func _resolve_and_push(main: Node, mat: ShaderMaterial, clock: CelestialClock, h
 	_last_h = h
 	_waited = 0
 	_pending = false
+	_cells_live = not (deck.get("cells", []) as Array).is_empty()
 	_state["deck"] = deck
 	_state["source"] = source
 	_state["forced"] = _forced

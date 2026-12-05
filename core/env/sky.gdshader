@@ -1,8 +1,8 @@
 shader_type sky;
-render_mode use_quarter_res_pass;
-// The quarter-resolution pass is for the convective towers (towering cumulus, cumulonimbus) of
-// cloud detail 2 and up (F-042 Phase 4). It writes nothing (alpha 0) at tier 0 and 1, with no
-// convective cell, and in the radiance cubemap pass, so the sky is the same picture as without
+render_mode use_half_res_pass;
+// The half-resolution pass is for the convective towers (towering cumulus, cumulonimbus;
+// F-042 Phase 4), at every cloud detail level. It writes nothing (alpha 0) with no convective
+// cell and in the radiance cubemap pass, so the sky is then the same picture as without
 // it; an empty pass measured as free (plans/CLOUD_TYPES_PLAN.md, Phase 0a). A sky() may not
 // `return`, so the pass is an if / else round the whole body.
 
@@ -62,7 +62,7 @@ group_uniforms moon; // Second DirectionalLight3D will be the moon
 	uniform float eclipse_totality : hint_range( 0.0, 1.0 ) = 0.0;
 
 group_uniforms clouds;
-	uniform int cloud_detail : hint_range( 0, 3 ) = 0; // F-042: 0 flat (the old two blocks), 1 layered at height (sky_clouds.gdshaderinc), 2 + towers, 3 + more march steps (2 and 3 draw as 1 until Phase 4).
+	uniform int cloud_detail : hint_range( 0, 3 ) = 0; // F-042: 0 flat (the old two blocks), 1 layered at height (sky_clouds.gdshaderinc), 2 + traced towers (flat ones below it), 3 + finer towers.
 	// Replaced by noise functions, unncomment if you want to use graphical textures
 //	uniform sampler2D clouds_top_texture : filter_linear_mipmap, hint_default_black;
 //	uniform sampler2D clouds_middle_texture : filter_linear_mipmap, hint_default_black;
@@ -74,13 +74,13 @@ group_uniforms clouds;
 	uniform vec2 cloud_uv_offset = vec2( 0.0, 0.0 );
 	// F-042: the cloud deck (core/env/cloud_deck.gd, packed by CloudDeck.to_uniforms and pushed by
 	// CloudSkyDriver). Read by clouds_layered() in sky_clouds.gdshaderinc from cloud detail 1 up. The
-	// cloud_cells_* slots are for the towers of the quarter-resolution pass (Phase 4): packed and pushed
-	// since slice 4a, still not read until slice 4b fills in cl_towers_quarter().
+	// cloud_cells_* slots are for the towers of the half-resolution pass (Phase 4): packed and pushed
+	// since slice 4a; the towers of slice 4b read them (cl_towers_traced, cl_towers_flat).
 	uniform vec4 cloud_layers_a[3];     // per layer: ( genus id, base y, top y, cover ); y = world metres (the ground's y is already added)
 	uniform vec4 cloud_layers_b[3];     // per layer: ( organisation id, seed 0..1, 0, 0 )
 	uniform vec4 cloud_cells_a[8];      // per convective cell: ( x, z, base y, top y ), metres east / south of the site
 	uniform vec4 cloud_cells_b[8];      // ( radius, anvil base y, anvil radius, maturity 0..1 )
-	uniform vec4 cloud_cells_c[8];      // ( genus id, 0, 0, 0 )
+	uniform vec4 cloud_cells_c[8];      // ( genus id, seed 0..1, 0, 0 )
 	uniform int cloud_cell_count = 0;   // how many of the 8 cell slots are alive
 	// A seamless 64^3 volume made once by CloudSkyDriver (core/env/cloud_noise3d.gd): R = low-frequency
 	// fBm (the tower's bulk), G = inverted cellular fBm (billow erosion). Unset (black) at tiers 0 and 1.
@@ -491,20 +491,31 @@ float daylight_fraction( float sin_alt, float tw_len )
 
 void sky()
 {
-	//////////////////// QUARTER-RESOLUTION PASS (convective towers) ///////////////////////////
-	// Godot draws the sky once at quarter resolution before the real pass; whatever this branch
-	// writes is read back below as QUARTER_RES_COLOR. A sky() may not `return`, so the rest of
+	//////////////////// HALF-RESOLUTION PASS (convective towers) //////////////////////////////
+	// Godot draws the sky once at half resolution before the real pass; whatever this branch
+	// writes is read back below as HALF_RES_COLOR. A sky() may not `return`, so the rest of
 	// the shader is the else branch (its body is not re-indented: the closing brace is at the end).
-	if( AT_QUARTER_RES_PASS )
+	// The towers are drawn here at every cloud detail level (a traced surface from level 2, a
+	// flat slice below it): nothing with no cell, and never in the radiance cubemap pass.
+	if( AT_HALF_RES_PASS )
 	{
-		if( AT_CUBEMAP_PASS || cloud_detail < 2 || cloud_cell_count == 0 )
+		if( AT_CUBEMAP_PASS || cloud_cell_count == 0 )
 		{
 			COLOR = vec3( 0.0 );
 			ALPHA = 0.0;
 		}
 		else
 		{
-			vec4 _tw = cl_towers_quarter( EYEDIR, POSITION, LIGHT0_DIRECTION, distance( EYEDIR, LIGHT0_DIRECTION ) );
+			float _tw_sun_dist = distance( EYEDIR, LIGHT0_DIRECTION );
+			vec4 _tw;
+			if( cloud_detail >= 2 )
+			{
+				_tw = cl_towers_traced( EYEDIR, POSITION, LIGHT0_DIRECTION, _tw_sun_dist );
+			}
+			else
+			{
+				_tw = cl_towers_flat( EYEDIR, POSITION, LIGHT0_DIRECTION, _tw_sun_dist );
+			}
 			COLOR = _tw.rgb;
 			ALPHA = _tw.a;
 		}
@@ -1080,17 +1091,30 @@ void sky()
 	// on the ground is the same at every tier.
 	if( cloud_detail >= 1 && !AT_CUBEMAP_PASS )
 	{
-		COLOR = clouds_layered( COLOR, EYEDIR, POSITION, LIGHT0_DIRECTION, _sky_color, _sun_warm,
-			_sun_redden, _sunset_amount, _night_amount, _toward_sun, _sun_distance );
-		// The towers of the quarter-resolution pass (cloud detail 2 and up). Alpha 0 is the identity,
-		// and it is 0 until slice 4b draws something.
-		if( cloud_detail >= 2 && cloud_cell_count > 0 )
+		// The convective towers, drawn in the half-resolution pass. clouds_layered puts them
+		// between its layers by the height at which the ray meets the cell.
+		vec4 _tw = vec4( 0.0 );
+		vec2 _tw_th = vec2( -1.0, 0.0 );
+		if( cloud_cell_count > 0 )
 		{
-			COLOR = mix( COLOR, QUARTER_RES_COLOR.rgb, QUARTER_RES_COLOR.a );
+			_tw = HALF_RES_COLOR;
+			_tw_th = cl_tower_entry( EYEDIR, POSITION );
 		}
+		COLOR = clouds_layered( COLOR, EYEDIR, POSITION, LIGHT0_DIRECTION, _sky_color, _sun_warm,
+			_sun_redden, _sunset_amount, _night_amount, _toward_sun, _sun_distance, _tw, _tw_th );
 	}
 	else
 	{
+		// Cloud detail 0: the convective towers as flat shapes, under the old cirrus and
+		// cumulus drawn next (never in the radiance cubemap pass, and nothing with no cell).
+		if( cloud_cell_count > 0 && !AT_CUBEMAP_PASS )
+		{
+			vec2 _tw0_th = cl_tower_entry( EYEDIR, POSITION );
+			vec4 _tw0 = HALF_RES_COLOR;
+			_tw0 = cl_tower_finish( _tw0, _tw0_th, EYEDIR.y, LIGHT0_DIRECTION, _sky_color,
+				min( COLOR, vec3( 1.2 ) ), _night_amount );
+			COLOR = mix( COLOR, _tw0.rgb, _tw0.a );
+		}
 		//////////////////// CIRRUS //////////////////////////////////////////////////////////////////
 		// High, wispy, streaked clouds rendered independently of the cumulus layer (so they can
 		// appear in otherwise-clear skies).  A single stretched-and-rotated fractal makes the thin
@@ -1257,5 +1281,5 @@ void sky()
 		float _v = hazard_veil * mix( 0.88, 1.0, _vlo );
 		COLOR = mix( COLOR, hazard_veil_color, clamp( _v, 0.0, 1.0 ) );
 	}
-	} // ---- end of the else branch opened at the top of sky() (the quarter-resolution pass) ----
+	} // ---- end of the else branch opened at the top of sky() (the half-resolution pass) ----
 }

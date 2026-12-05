@@ -11,11 +11,12 @@ extends RefCounted
 ##   overcast   cloud cover held at 1.0
 ##   clouds_off Main.clear_sky_override (no cumulus, no cirrus)
 ##   sky_const  a sky() that writes one colour (the floor: no sky work at all)
-##   no_qres    the shipped shader with the quarter-resolution pass taken OUT
-##              (since F-042 slice 4a the shipped shader carries it, empty until
-##              slice 4b): `half` minus this is what the pass costs
+##   no_qres    the shipped shader with its reduced-resolution pass taken OUT
+##              (a quarter-resolution pass in slice 4a, the half-resolution
+##              pass since slice 4b, empty on a day with no convective cell):
+##              `half` minus this is what the empty pass costs
 ## then `half` against `no_qres` again with the clock running at 60x (the
-## sky radiance is re-rendered as the sun moves, quarter pass included).
+## sky radiance is re-rendered as the sun moves, the reduced pass included).
 ## Variants are built at run time; nothing is saved. Alternates twice so
 ## drift averages out.
 ##   tools\harness.ps1 -World mtvernon -RunScript res://tools/bench/sky_cost_bench.gd -UserArgs @("--window-size=1920x1080") -Timeout 900
@@ -27,6 +28,9 @@ extends RefCounted
 ## the CloudSky driver (Sc at half cover + Ac + Ci, from the presets' layers),
 ## so tier 0 is the old flat sky at that total cover and tier 1 and up the
 ## layered sky with every slot in use; the forced deck is cleared afterwards.
+## F-042 slice 4b: the convective towers. The cumulonimbus preset on two views
+## (toward its first cell, and 5 degrees up toward the sun): rows `Cb towers`
+## at cloud detail 0 to 3 against the same preset with no cells.
 
 const SETTLE_S := 1.2
 const SAMPLE_S := 2.5
@@ -54,7 +58,7 @@ func run(main: Node, _harness: Node) -> Dictionary:
 	var ship: Shader = mat.shader
 	var shaders := {"ship": ship, "sky_const": _const_shader(), "no_qres": _no_qres_shader(ship.code)}
 	if shaders["no_qres"] == null:
-		return {"ok": false, "why": "could not build the no-quarter-res variant (the shipped sky has no `render_mode use_quarter_res_pass;`)"}
+		return {"ok": false, "why": "could not build the variant without the half-resolution pass (the shipped sky has no `render_mode use_half_res_pass;`)"}
 
 	var vp := main.get_viewport()
 	var rid := vp.get_viewport_rid()
@@ -145,10 +149,36 @@ func run(main: Node, _harness: Node) -> Dictionary:
 			await _wait(tree, SETTLE_S)
 			var s := await _sample(tree, rid)
 			_note(rows, "%s tier %d|half" % [view, tier], s)
+	# F-042 slice 4b: what the convective towers cost. The cumulonimbus preset, looking at its
+	# first cell and 5 degrees up toward the sun; `none` is the preset with its cells taken away
+	# at cloud detail 1, the other rows are the whole preset at cloud detail 0 to 3. Three
+	# alternations, so drift averages out.
+	var cb := CloudDeck.preset("cb_anvil")
+	var cb_bare := cb.duplicate(true)
+	cb_bare["cells"] = []
+	var cell: Dictionary = (cb["cells"] as Array)[0]
+	if drv != null and drv.has_method("force_deck"):
+		for view in ["tower", "horizon_sun"]:
+			var d := (bearing * cos(deg_to_rad(5.0)) + Vector3.UP * sin(deg_to_rad(5.0))).normalized()
+			if view == "tower":
+				var off := Vector3(float(cell["x_m"]) - eye.x, 0.0, float(cell["z_m"]) - eye.z)
+				var pitch := rad_to_deg(atan2(float(cell["top_m"]), off.length())) * 0.55
+				d = (off.normalized() * cos(deg_to_rad(pitch)) + Vector3.UP * sin(deg_to_rad(pitch))).normalized()
+			cam.global_position = eye
+			cam.look_at(eye + d * 100.0, Vector3.UP)
+			for rep in 3:
+				for key in ["none", "t0", "t1", "t2", "t3"]:
+					_apply(main, solar, mat, shaders, "half")
+					solar.call("set_cloud_cover_from_slider", float(cb["total_cover"]))
+					drv.call("force_deck", cb_bare if key == "none" else cb)
+					main.call("set_cloud_detail", 1 if key == "none" else int(str(key).substr(1)))
+					await _wait(tree, SETTLE_S)
+					var s := await _sample(tree, rid)
+					_note(rows, "%s towers|%s" % [view, key], s)
 	if drv != null and drv.has_method("clear_forced"):
 		drv.call("clear_forced")
 
-	# The clock running: the sky radiance follows the sun, so the quarter pass
+	# The clock running: the sky radiance follows the sun, so the reduced pass
 	# (if on) is paid in the cubemap update too.
 	cam.global_position = eye
 	cam.look_at(eye + (side * 0.5 + Vector3.UP * 0.866).normalized() * 100.0, Vector3.UP)
@@ -197,6 +227,18 @@ func run(main: Node, _harness: Node) -> Dictionary:
 				var tg := _mean(rows[tkey], "gpu")
 				print("skybench %-13s 3 layers   GPU %6.2f ms (cloud detail tier %d)" % [view, tg, tier])
 				out[tkey] = snappedf(tg, 0.01)
+	for view in ["tower", "horizon_sun"]:
+		var none_key := "%s towers|none" % view
+		if not rows.has(none_key):
+			continue
+		var base := _mean(rows[none_key], "gpu")
+		print("skybench %-13s Cb preset  GPU %6.2f ms with no cells (cloud detail 1)" % [view, base])
+		for tier in 4:
+			var wkey := "%s towers|t%d" % [view, tier]
+			if rows.has(wkey):
+				var wg := _mean(rows[wkey], "gpu")
+				print("skybench %-13s Cb towers  GPU %6.2f ms (cloud detail tier %d, %+6.2f)" % [view, wg, tier, wg - base])
+				out[wkey] = snappedf(wg, 0.01)
 	return out
 
 
@@ -226,20 +268,19 @@ func _const_shader() -> Shader:
 	return s
 
 
-## The shipped shader WITHOUT the quarter-resolution pass (F-042 slice 4a made the shipped
-## shader carry it): `render_mode use_quarter_res_pass;` taken out, AT_QUARTER_RES_PASS read as
-## false and QUARTER_RES_COLOR as nothing. `half` against this is what the pass costs (the empty
-## pass at tiers 0 and 1, the stub's nothing at tier 2). Null when the source has no
-## `render_mode use_quarter_res_pass;` to take out. A variant that fails to compile draws NO sky
+## The shipped shader WITHOUT the half-resolution pass (F-042 slice 4b draws the towers in
+## it): `render_mode use_half_res_pass;` taken out, AT_HALF_RES_PASS read as false and
+## HALF_RES_COLOR as nothing. `half` against this is what the empty pass costs. Null when the
+## source has no `render_mode use_half_res_pass;` to take out. A variant that fails to compile draws NO sky
 ## (and reads cheaper than the real one): check the run's log for "Shader compilation failed"
 ## before reading its row.
 func _no_qres_shader(code: String) -> Shader:
-	var mode := "render_mode use_quarter_res_pass;"
+	var mode := "render_mode use_half_res_pass;"
 	if not code.contains(mode):
 		return null
 	var patched := code.replace(mode, "")
-	patched = patched.replace("AT_QUARTER_RES_PASS", "false")
-	patched = patched.replace("QUARTER_RES_COLOR", "vec4( 0.0 )")
+	patched = patched.replace("AT_HALF_RES_PASS", "false")
+	patched = patched.replace("HALF_RES_COLOR", "vec4( 0.0 )")
 	var s := Shader.new()
 	s.code = patched
 	return s
