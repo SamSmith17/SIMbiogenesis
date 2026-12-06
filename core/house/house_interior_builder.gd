@@ -262,7 +262,92 @@ static func _walls(m: HouseMesh, doc: Dictionary, si: int, plan: Dictionary, roo
 				var gu1 := mid + float(o["w"]) * 0.5
 				m.quad2("glass", _fp(a, d, nl, 0.0, gu0, y0), _fp(a, d, nl, 0.0, gu1, y0),
 					_fp(a, d, nl, 0.0, gu1, y1), _fp(a, d, nl, 0.0, gu0, y1), Vector3(nl.x, 0.0, nl.y), GLASS)
+	_joints(m, plan, rooms, outer_ids, outer, fy, cy)
 	return expected
+
+
+## What closes the walls where they meet, so one wall can drop in a cutaway and
+## leave no hole in the next. Where three or more meet, the bands leave a piece
+## between them (HousePlan.joint): a wall running straight through the node owns
+## it as a post (its faces toward the other walls, and its top). Walls that end
+## there, or turn a corner, get an end face. All of it lies inside the walls as
+## built, so it is ROLE_JOINT (drawn only once the storey is opened). A wall
+## ending in the open gets a real end.
+static func _joints(m: HouseMesh, plan: Dictionary, rooms: Array, outer_ids: Array,
+		outer: PackedVector2Array, fy: float, cy: float) -> void:
+	var nids: Array = (plan["nodes"] as Dictionary).keys()
+	nids.sort()
+	for nid: String in nids:
+		var fan := HousePlan._fan(plan, nid)
+		if fan.is_empty():
+			continue
+		var edges: Array = []      # per wall: [right corner, left corner] walking away from the node
+		var cols: Array = []       # its cut data
+		for f: Array in fan:
+			var c := HousePlan._end_corners(plan, str(f[0]), nid)
+			edges.append([c[1], c[0]])
+			var info := HouseCut.wall_info(plan, str(f[0]), outer_ids, outer)
+			var wn: Vector2 = info["n"]
+			cols.append(Color(wn.x, wn.y, float(info["kind"]), float(HouseCut.ROLE_JOINT)))
+		if fan.size() == 1:
+			m.c0 = Color(cols[0].r, cols[0].g, cols[0].b, float(HouseCut.ROLE_WALL))
+			var dir: Vector2 = fan[0][1]
+			var probe := HousePlan.pos(plan, nid) - dir * 0.06
+			_end_face(m, edges[0], -dir, fy, cy, _paint_color(str(room_holding(rooms, probe).get("paint", ""))))
+			continue
+		var through := {}          # walls that run on as another: index -> its partner
+		for i in fan.size():
+			for j in range(i + 1, fan.size()):
+				if (fan[i][1] as Vector2).dot(fan[j][1]) < -0.999 and is_equal_approx(cols[i].b, cols[j].b):
+					through[i] = j
+					through[j] = i
+		var post := HousePlan.joint(plan, nid)
+		for i in fan.size():
+			m.c0 = cols[i]
+			var runs_on := through.has(i)
+			if post.size() >= 3 and (runs_on or through.is_empty()):
+				if runs_on and int(through[i]) < i:
+					continue           # its partner drew the post
+				m.fill("walls", post, [], cy, true, CAP)
+				for k in fan.size():
+					if k == i or (runs_on and k == int(through[i])):
+						continue
+					var to: Vector2 = fan[k][1]
+					_end_face(m, edges[k], to, fy, cy, _side_paint(plan, rooms, str(fan[i][0]), to))
+			elif not runs_on:
+				_end_face(m, edges[i], -(fan[i][1] as Vector2), fy, cy, CAP)
+			elif not is_equal_approx(float(plan["walls"][fan[i][0]]["t"]), float(plan["walls"][fan[int(through[i])][0]]["t"])):
+				# a straight run that changes thickness: the step shows as built too
+				m.c0.a = float(HouseCut.ROLE_WALL)
+				_end_face(m, edges[i], -(fan[i][1] as Vector2), fy, cy, WALL_DEFAULT)
+	m.c0 = Color(0, 0, 0, 0)
+
+
+## A wall's end, standing on the plan line e = [p, q], facing the side `to` points to.
+static func _end_face(m: HouseMesh, e: Array, to: Vector2, fy: float, cy: float, col: Color) -> void:
+	var p: Vector2 = e[0]
+	var q: Vector2 = e[1]
+	if p.distance_to(q) < 1e-5:
+		return
+	var n := (q - p).orthogonal().normalized()
+	if n.dot(to) < 0.0:
+		n = -n
+	m.wall_quad("walls", p, q, fy, cy, n, col)
+
+
+## The paint of wall `wid` on the side `to` points to.
+static func _side_paint(plan: Dictionary, rooms: Array, wid: String, to: Vector2) -> Color:
+	var w: Dictionary = plan["walls"][wid]
+	var d := (HousePlan.pos(plan, str(w["b"])) - HousePlan.pos(plan, str(w["a"]))).normalized()
+	var nl := Vector2(-d.y, d.x)
+	var side := "l" if nl.dot(to) > 0.0 else "r"
+	var fin: Dictionary = w.get("fin", {}) if w.get("fin") is Dictionary else {}
+	var paint := str(fin.get(side, "")) if fin.get(side) is String else ""
+	if paint == "":
+		var f: Array = HousePlan.wall_faces(plan, wid)[side]
+		var n2 := nl if side == "l" else -nl
+		paint = str(room_holding(rooms, ((f[0] as Vector2) + (f[1] as Vector2)) * 0.5 + n2 * 0.06).get("paint", ""))
+	return _paint_color(paint)
 
 
 ## The four sides of a hole through the wall, joining its two faces.

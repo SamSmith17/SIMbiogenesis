@@ -40,6 +40,7 @@ const KIND_OUTER := 2
 const ROLE_WALL := 0          ## wall geometry: its top drops to the knee
 const ROLE_WITH_WALL := 1     ## hidden when its wall is cut (door leaf, glass, a switch)
 const ROLE_CEILING := 2       ## hidden whenever the storey is opened from above
+const ROLE_JOINT := 3         ## where walls meet, inside them: drawn only in an opened storey, then cut like its wall
 
 ## Shader `cut_mode` values (what a storey's material is told).
 const SH_NONE := 0            ## as built

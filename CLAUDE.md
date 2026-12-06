@@ -3247,10 +3247,13 @@ tree, {prop_id})` or `HomeDesignerModal.open_for`.
     the view snapped to 8 sectors (`snap_view`), `wall_cut`, `storey_mode`,
     `shell_shown`. `house_surface.gdshaderinc` mirrors the two constants (selftest).
   - Every interior triangle carries CUSTOM0 = (wall normal x, z, kind 0 none / 1
-    partition / 2 outer, role 0 wall / 1 goes with a wall / 2 ceiling) and CUSTOM1 =
+    partition / 2 outer, role 0 wall / 1 goes with a wall / 2 ceiling / 3 a wall joint) and CUSTOM1 =
     (storey floor y, ceiling y, floor pattern, 0). The shader drops a cut wall to
     knee height by moving vertices; ceilings and door leaves are in the "walls"
     surface (roles 2 / 1) and go with it. Floors are never cut.
+  - Where walls meet, `HouseInteriorBuilder._joints` draws the post and the wall ends
+    (role 3: only once a storey is opened). Without them a dropped partition left a
+    slit through the wall behind it.
   - `HouseView` (child "HouseView" of the built house root):
     `HouseView.set_mode(house, mode, storey, view)` / `clear`. In a cut view the real
     shell (`Mesh`, `Mesh_S<n>`) is hidden and the storey's `S<n>_skin` mesh stands
@@ -3282,7 +3285,7 @@ tree, {prop_id})` or `HomeDesignerModal.open_for`.
 - **Gates:** `Godot.exe.exe --headless --path . --script core/house/<x>_selftest.gd`
   for house_plan (128), house_stair (71), house_doc (111), house_plan_edit (159),
   house_interior (102), house_extract (407), house_rooms (97), house_nav (94),
-  house_zones (48), house_fixtures (59), house_xray (14), house_cut (44); plus
+  house_zones (48), house_fixtures (59), house_xray (14), house_cut (52); plus
   `core/scada/mimic_world_selftest.gd` (19), `building_builder_selftest` (277),
   `input_map_selftest`, `ui_compile_selftest`. Harness (each also at
   `-UserArgs @("--window-size=1280x720")`, all on mtvernon):
@@ -13008,7 +13011,7 @@ Plan: `plans/CLOUD_TYPES_PLAN.md`. Built: the pure resolver and its weather
 supply (Phase 1), the "Cloud detail" setting (2), the driver (3a) and the layered
 sky from cloud detail 1 up (3b), the convective towers' plumbing (4a) and look (4b),
 observed layers from METARs (5), the cloud shadow texture on the ground (6a), its look and a horizon that follows the
-weather (6b). Not built: Phase 7 (the optional SunshineClouds2 trial). The clouds change ONLY pictures: PV,
+weather (6b). Phase 7 (the SunshineClouds2 add-on as an Ultra mode) was tried standalone and dropped: +3 to +7.5 ms GPU against our +0.64 ms at most, and one cloud slab cannot hold the deck (`plans/SUNSHINECLOUDS2_SPIKE.md`). The clouds change ONLY pictures: PV,
 `weather_light_factor`, the bake and simkit never read a genus or a deck.
 - **`CloudDeck`** (static, autoload-free, `Genus` ids 0-11 and `Org` ids pinned
   for the shader): `resolve(sample, abs_hour, site_seed)` -> up to 3 layers

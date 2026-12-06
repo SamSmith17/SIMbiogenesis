@@ -5,7 +5,8 @@
 // Per-triangle data from HouseMesh:
 //   CUSTOM0 = (wall normal x, wall normal z, kind, role)
 //       kind 0 none, 1 partition, 2 outer wall (the normal points OUT)
-//       role 0 wall geometry, 1 goes with its wall, 2 ceiling
+//       role 0 wall geometry, 1 goes with its wall, 2 ceiling, 3 a wall joint
+//       (inside the walls: nothing as built, wall geometry once a storey is opened)
 //   CUSTOM1 = (storey floor y, storey ceiling y, floor pattern, spare)
 //       pattern 0 none, 1 wood, 2 tile, 3 carpet, 4 concrete, 5 stone
 // HouseCut (core/house/house_cut.gd) MIRRORS the rule and the two constants:
@@ -49,10 +50,10 @@ bool house_wall_is_cut(vec4 c0) {
 // The vertex after the cut: a cut wall's top comes down to the knee, what goes
 // with it (and an opened storey's ceiling) collapses to a point.
 vec3 house_cut_vertex(vec3 v, vec4 c0, vec4 c1) {
-	if (cut_mode == 0) {
-		return v;
-	}
 	int role = int(c0.w + 0.5);
+	if (cut_mode == 0) {
+		return role == 3 ? vec3(0.0, c1.x, 0.0) : v;
+	}
 	if (role == 2) {
 		return vec3(0.0, c1.x, 0.0);
 	}
@@ -116,7 +117,8 @@ vec3 house_albedo(vec3 base, vec3 p, vec3 n_local, vec4 c0, vec4 c1, vec2 fw) {
 		}
 		return col;
 	}
-	if (c0.z > 0.5 && int(c0.w + 0.5) == 0 && abs(n_local.y) < 0.3) {
+	int wall_role = int(c0.w + 0.5);
+	if (c0.z > 0.5 && (wall_role == 0 || wall_role == 3) && abs(n_local.y) < 0.3) {
 		// a wall face: skirting board at its foot, and a soft shade into the corners
 		float h = p.y - c1.x;
 		float room = max(c1.y - c1.x, 1.0);

@@ -4,7 +4,7 @@ extends SceneTree
 ## the interior builder writes for it.
 ##   Godot --headless --path . --script core/house/house_cut_selftest.gd
 
-const EXPECTED_CHECKS := 44
+const EXPECTED_CHECKS := 52
 
 var _n := 0
 var _fails := 0
@@ -171,9 +171,121 @@ func _initialize() -> void:
 	_check("floors are never cut", floors_plain and m.vertex_count("floors") > 0)
 	_check("the collision is not part of it (no skin, no cut data needed)", not (all["collision"] as HouseMesh).has_surface(HouseInteriorBuilder.SKIN))
 
+	_test_joints(doc)
+
 	print("")
 	if _n != EXPECTED_CHECKS:
 		_fails += 1
 		print("FAIL check count %d != EXPECTED_CHECKS %d" % [_n, EXPECTED_CHECKS])
 	print("HOUSE CUT SELFTEST %s  (%d checks)" % ["PASS" if _fails == 0 else "FAILED", _n])
 	quit(0 if _fails == 0 else 1)
+
+
+## The storey's wall triangles as the shader leaves them in `sh` looking along
+## `view` (house_cut_vertex), [a, b, c] each; `joints` false leaves the joints out.
+func _cut_tris(m: HouseMesh, sh: int, view: Vector2, joints: bool = true) -> Array:
+	var out: Array = []
+	var tris: Array = m.triangles("walls")
+	var c0: Array = m.triangle_c0("walls")
+	for i in tris.size():
+		var c: Color = c0[i]
+		var role := int(c.a + 0.5)
+		if role == HouseCut.ROLE_CEILING and sh != HouseCut.SH_NONE:
+			continue
+		if role == HouseCut.ROLE_JOINT and (sh == HouseCut.SH_NONE or not joints):
+			continue
+		var t: Array = (tris[i] as Array).slice(0, 3)
+		if HouseCut.wall_cut(int(c.b + 0.5), Vector2(c.r, c.g), view, sh):
+			if role == HouseCut.ROLE_WITH_WALL:
+				continue
+			for k in 3:
+				t[k] = Vector3(t[k].x, minf(t[k].y, m.c1.r + HouseCut.KNEE_M), t[k].z)
+		out.append(t)
+	return out
+
+
+## Does a ray meet the FRONT of a triangle within `reach`? (The material culls backs.)
+func _front_hit(tris: Array, o: Vector3, d: Vector3, reach: float) -> bool:
+	for t: Array in tris:
+		# Godot's front is clockwise: the normal is -(b - a) x (c - a)
+		if -((t[1] - t[0]) as Vector3).cross(t[2] - t[0]).dot(d) >= 0.0:
+			continue
+		var h: Variant = Geometry3D.ray_intersects_triangle(o, d, t[0], t[1], t[2])
+		if h != null and o.distance_to(h) <= reach:
+			return true
+	return false
+
+
+## Holes found looking out at every standing outer wall, over the knee, every 2 cm.
+func _slits(doc: Dictionary, m: HouseMesh, tris: Array, view: Vector2) -> int:
+	var plan := HouseDoc.storey(doc, 0)
+	var y := m.c1.r + 2.5          # over the knee and over the doors
+	var missed := 0
+	var info := _kinds(doc)
+	for wid: String in info:
+		var n: Vector2 = info[wid]["n"]
+		if int(info[wid]["kind"]) != HouseCut.KIND_OUTER or HouseCut.wall_cut(HouseCut.KIND_OUTER, n, view, HouseCut.SH_CUT):
+			continue
+		var w: Dictionary = plan["walls"][wid]
+		var a := HousePlan.pos(plan, str(w["a"]))
+		var b := HousePlan.pos(plan, str(w["b"]))
+		for i in int(a.distance_to(b) / 0.02) + 1:
+			var p := a + (b - a).normalized() * (float(i) * 0.02)
+			if absf(p.x) > 4.7 and absf(p.y) > 3.7:
+				continue               # inside the next wall round the corner
+			var o := p - n * 0.5
+			if not _front_hit(tris, Vector3(o.x, y, o.y), Vector3(n.x, 0.0, n.y), 0.7):
+				missed += 1
+	return missed
+
+
+func _test_joints(doc: Dictionary) -> void:
+	var m: HouseMesh = HouseInteriorBuilder.build_all(doc)["storeys"][0]
+	var plan := HouseDoc.storey(doc, 0)
+	m.c1 = Color(HouseDoc.storey_y(doc, 0), HouseDoc.ceiling_y(doc, 0), 0, 0)
+	var slits := 0
+	var before := 0
+	for s in 8:
+		var v := HouseCut.sector_dir(s)
+		slits += _slits(doc, m, _cut_tris(m, HouseCut.SH_CUT, v), v)
+		before += _slits(doc, m, _cut_tris(m, HouseCut.SH_CUT, v, false), v)
+	_check("no hole in a standing outer wall where a partition dropped", slits == 0, "%d rays through" % slits)
+	_check("(and the joints are what closes it)", before > 0)
+	# the dark cut tops run on across every joint
+	var tops := true
+	var bare := false
+	var joints := 0
+	var down := _cut_tris(m, HouseCut.SH_DOWN, Vector2(1, 0))
+	var down_bare := _cut_tris(m, HouseCut.SH_DOWN, Vector2(1, 0), false)
+	for nid: String in plan["nodes"]:
+		var j := HousePlan.joint(plan, nid)
+		if j.size() < 3:
+			continue
+		joints += 1
+		var c := HouseGeo.inner_point(j)
+		var o := Vector3(c.x, m.c1.r + 3.0, c.y)
+		tops = tops and _front_hit(down, o, Vector3.DOWN, 3.0 - HouseCut.KNEE_M + 0.001)
+		bare = bare or not _front_hit(down_bare, o, Vector3.DOWN, 3.0 - HouseCut.KNEE_M + 0.001)
+	_check("four T joints and a crossing", joints == 5, str(joints))
+	_check("the cut tops have no hole at a joint", tops and bare)
+	# a crossing: with one pair dropped the other runs through it with no notch
+	var y := m.c1.r + 2.5
+	var across := _cut_tris(m, HouseCut.SH_CUT, Vector2(0, 1))      # the wall along z stands
+	_check("a partition standing through a crossing has no notch in it, from either side",
+		_front_hit(across, Vector3(0.5, y, 0.0), Vector3.LEFT, 0.6) and _front_hit(across, Vector3(-0.5, y, 0.0), Vector3.RIGHT, 0.6))
+	# a partition standing against a dropped outer wall is closed at its end
+	_check("and its end over the dropped outer wall is closed", _front_hit(across, Vector3(0.0, y, -5.0), Vector3.BACK, 1.3))
+	# as built nothing of it is drawn
+	var shown := _cut_tris(m, HouseCut.SH_NONE, Vector2(1, 0)).size()
+	var all_n: int = m.triangles("walls").size()
+	var jn := 0
+	for c: Color in m.triangle_c0("walls"):
+		jn += 1 if int(c.a + 0.5) == HouseCut.ROLE_JOINT else 0
+	_check("as built no joint is drawn", jn > 0 and shown == all_n - jn)
+	# a wall that stops in the open has an end, as built
+	var d2 := HouseDoc.from_footprint(_rect(10.0, 8.0), 1)
+	HousePlan.add_wall(HouseDoc.storey(d2, 0), Vector2(0, -3.9), Vector2(0, 0), {"t": 0.12})
+	var m2: HouseMesh = HouseInteriorBuilder.build_all(d2)["storeys"][0]
+	m2.c1 = m.c1
+	_check("a wall that stops in the middle of a room has an end",
+		_front_hit(_cut_tris(m2, HouseCut.SH_NONE, Vector2(1, 0)), Vector3(0.0, m2.c1.r + 1.5, 1.0), Vector3.FORWARD, 1.1))
