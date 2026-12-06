@@ -1802,14 +1802,11 @@ func _push_build_progress(store: SiteProjectStore, board, main: Node) -> void:
 func _linkage_builder_for(main: Node, prop_id: String) -> Node:
 	if prop_id.is_empty():
 		return null
-	var root := main.find_child("PlacedProps", true, false)
-	if root == null:
-		return null
-	for child in root.get_children():
-		if child is PlacedProp and str((child as PlacedProp).prop_id) == prop_id:
-			var mr := child.get_node_or_null("ModelRoot")
-			return mr if mr != null and mr.has_method("set_build_progress") else null
-	return null
+	# The indexed lookup: this is asked for every remembered project each tick,
+	# and a search of the whole scene tree here was 35 ms of a 10-person camp.
+	var prop := PlacedPropRuntime.find_by_prop_id(main, prop_id)
+	var mr := prop.get_node_or_null("ModelRoot") if prop != null else null
+	return mr if mr != null and mr.has_method("set_build_progress") else null
 
 
 ## {full, light}: how many people each tier is simulating right now — the
@@ -2957,8 +2954,26 @@ func _refresh_houses(main: Node) -> void:
 		if int(h["osm_idx"]) >= 0:
 			_house_osm_idxs[int(h["osm_idx"])] = true
 	_houses = list
+	var was_rev := _house_rev
 	_house_rev = 0 if list.is_empty() else absi(hash(revs)) % 1000003 + 1
+	if was_rev != 0 and was_rev != _house_rev:
+		_drop_floor_levels()
 	_space_layer_cache.clear()
+
+
+## A house was changed, moved or taken away: nobody keeps the height of a floor
+## that may be gone (a person upstairs hung in the air over the spot). Whoever
+## is in an upstairs room is put back on its floor from the room itself
+## (`space_elev`) once the grid is baked.
+func _drop_floor_levels() -> void:
+	for d: Dictionary in [_engines, _parked]:
+		for eng: Variant in d.values():
+			if eng is NpcPopulationEngine:
+				for a: NpcAgent in (eng as NpcPopulationEngine).agents:
+					a.drop_floor_level()
+	for c: Variant in _cohorts.values():
+		if c is CrowdCohort:
+			(c as CrowdCohort).drop_floor_levels()
 
 
 ## What the people need to climb: the surface under a point, a room's floor
@@ -4564,22 +4579,19 @@ func comfort_pulls() -> Dictionary:
 func _effigy_size(main: Node, prop_id: String) -> Dictionary:
 	if prop_id.is_empty():
 		return {}
-	var root := main.find_child("PlacedProps", true, false) if main != null else null
-	if root == null:
+	var prop := _prop_node(main, prop_id)
+	if prop == null:
 		return {}
 	var cached: Dictionary = _effigy_sizes.get(prop_id, {})
-	for child in root.get_children():
-		if child is PlacedProp and str((child as PlacedProp).prop_id) == prop_id:
-			if int(cached.get("node", 0)) == child.get_instance_id():
-				return cached["size"]
-			var bb: AABB = (child as PlacedProp).get_world_pick_aabb()
-			var size := {}
-			if bb.size.length_squared() > 0.01:
-				size = {"height_m": bb.size.y,
-					"footprint_r_m": maxf(bb.size.x, bb.size.z) * 0.5}
-			_effigy_sizes[prop_id] = {"node": child.get_instance_id(), "size": size}
-			return size
-	return {}
+	if int(cached.get("node", 0)) == prop.get_instance_id():
+		return cached["size"]
+	var bb: AABB = prop.get_world_pick_aabb()
+	var size := {}
+	if bb.size.length_squared() > 0.01:
+		size = {"height_m": bb.size.y,
+			"footprint_r_m": maxf(bb.size.x, bb.size.z) * 0.5}
+	_effigy_sizes[prop_id] = {"node": prop.get_instance_id(), "size": size}
+	return size
 
 
 ## The registry agents will read this map (loader-owned or scene fallback) —

@@ -508,9 +508,8 @@ static func _parse_overpass(doc: Dictionary, center_lat: float, center_lon: floa
 		if not _is_veg_area_tags(rtags):
 			continue
 		var kind := _veg_kind(rtags)
-		# Outers only — never punch forest holes (combinatorial fragment bomb).
 		for assembled in OsmWaterParser._multipolygon_to_polys(
-				rel, ways_by_id, nodes, center_lat, center_lon, used_mp_ways, false):
+				rel, ways_by_id, nodes, center_lat, center_lon, used_mp_ways):
 			if assembled.size() >= 3:
 				polygons.append({"points": assembled, "kind": kind, "tags": rtags})
 

@@ -137,7 +137,10 @@ func _start_osm_job(req: Dictionary) -> void:
 		"way[\"power\"=\"generator\"][\"generator:source\"=\"solar\"](%f,%f,%f,%f);"
 		+ "way[\"power\"=\"generator\"][\"generator:method\"=\"photovoltaic\"](%f,%f,%f,%f);"
 	) % [s, w, n, e, s, w, n, e]
-	var query := I18n.f("[out:json][timeout:60];(way[\"building\"]({value},{w},{value_2},{e});way[\"highway\"~\"{highway_regex}\"]({value_3},{w_2},{value_4},{e_2});{solar_q}{landuse_q}{water_q});out body;>;out skel qt;", {"value": "%f" % s, "w": "%f" % w, "value_2": "%f" % n, "e": "%f" % e, "highway_regex": HIGHWAY_REGEX, "value_3": "%f" % s, "w_2": "%f" % w, "value_4": "%f" % n, "e_2": "%f" % e, "solar_q": solar_q, "landuse_q": landuse_q, "water_q": water_q})
+	# Machine text: never through I18n (a translated query is a broken query).
+	var box := "%f,%f,%f,%f" % [s, w, n, e]
+	var query := ("[out:json][timeout:60];(way[\"building\"](" + box + ");way[\"highway\"~\""
+			+ HIGHWAY_REGEX + "\"](" + box + ");" + solar_q + landuse_q + water_q + ");out body;>;out skel qt;")
 	_job = {
 		"key": key,
 		"cache_path": cache_path,

@@ -6099,8 +6099,7 @@ func sync_site_from_prop(prop_id: String) -> void:
 				specs["azimuth_deg"] = float(o["azimuth_deg"])
 				specs["mount_style"] = str(pspec["mount_style"])
 				patch["specs"] = specs
-				model.update_item(str(item.get("id", "")), {"specs": specs})
-				GraphSolarArrays.propagate_state(model, str(item.get("id", "")))
+				_write_array_state(str(item.get("id", "")), specs)
 		# Siphon start/break track the 3D turbine via offsets → absolutes.
 		if str(specs.get("role", "")) == "siphon_hydro":
 			specs["module_elev_m"] = world.y
@@ -8380,13 +8379,26 @@ func set_item_packed_3d(item_id: String, packed: bool) -> bool:
 			var mn: Node = _get_scene_main_node()
 			if mn != null and mn.has_method("get_absolute_hours"):
 				specs["planted_abs_h"] = float(mn.call("get_absolute_hours"))
-	model.update_item(item_id, {"specs": specs})
-	GraphSolarArrays.propagate_state(model, item_id)
-	_sync_solar_ui_from_graph()
+	_write_array_state(item_id, specs)
+	_on_model_changed("update_item")
 	_schedule_graph_autosave()
 	if _graph_canvas != null:
 		_graph_canvas.queue_redraw()
 	return true
+
+
+## Write a node's specs and hand its packed / stowed state on to its panels as
+## ONE change: the view's change cascade per panel was 0.9 s for a 60-panel
+## array, in the frame a crew finished it. The caller runs _on_model_changed.
+func _write_array_state(iid: String, specs: Dictionary) -> void:
+	var was_bulk := _sim_bulk_update
+	var was_suppress := _history_suppress
+	_sim_bulk_update = true
+	_history_suppress = true
+	model.update_item(iid, {"specs": specs})
+	GraphSolarArrays.propagate_state(model, iid)
+	_history_suppress = was_suppress
+	_sim_bulk_update = was_bulk
 
 
 func set_imported_array_stowed(tag: String, stowed: bool) -> bool:
@@ -8407,11 +8419,10 @@ func set_imported_array_stowed(tag: String, stowed: bool) -> bool:
 		specs0["array_stowed"] = stowed
 		var summary := str(specs0.get("summary", "")).trim_prefix(_STOWED_PREFIX)
 		specs0["summary"] = (_STOWED_PREFIX + summary) if stowed else summary
-		model.update_item(str((it as Dictionary).get("id", "")), {"specs": specs0})
-		GraphSolarArrays.propagate_state(model, str((it as Dictionary).get("id", "")))
+		_write_array_state(str((it as Dictionary).get("id", "")), specs0)
 		changed = true
 	if changed:
-		_sync_solar_ui_from_graph()
+		_on_model_changed("update_item")
 		_schedule_graph_autosave()
 		if _graph_canvas != null:
 			_graph_canvas.queue_redraw()
@@ -8436,11 +8447,10 @@ func set_designed_array_stowed(tag: String, stowed: bool) -> bool:
 			continue
 		specs0 = specs0.duplicate(true)
 		specs0["array_stowed"] = stowed
-		model.update_item(str((it as Dictionary).get("id", "")), {"specs": specs0})
-		GraphSolarArrays.propagate_state(model, str((it as Dictionary).get("id", "")))
+		_write_array_state(str((it as Dictionary).get("id", "")), specs0)
 		changed = true
 	if changed:
-		_sync_solar_ui_from_graph()
+		_on_model_changed("update_item")
 		_schedule_graph_autosave()
 		if _graph_canvas != null:
 			_graph_canvas.queue_redraw()
@@ -16434,6 +16444,17 @@ func apply_fidelity_to_engines() -> void:
 		_npc_population.fidelity_max_full = -1 if full else int(_fid_live.get("people_max_full", -1))
 
 
+var _world_ready := false
+
+## False until the map under the site is built and the player stands on it.
+## People, crews and the deploy director place things on the ground, and before
+## that every ground height reads as 0.
+func _world_is_ready() -> bool:
+	if not _world_ready:
+		_world_ready = not WorldSession.is_loading(_get_scene_main_node())
+	return _world_ready
+
+
 func _tick_resource_flow_ambient(delta: float) -> void:
 	# Multiplayer: the HOST owns the simulation. Before this guard every client
 	# independently ran its own flow engine and population sim off its synced
@@ -16448,7 +16469,7 @@ func _tick_resource_flow_ambient(delta: float) -> void:
 		_wire_npc_providers()
 		_ensure_npc_host()
 		return
-	if _resource_flow == null:
+	if _resource_flow == null or not _world_is_ready():
 		return
 	apply_fidelity_to_engines()
 	# Challenge bake/playback: the ChallengeBakeEngine owns the flow engine —
@@ -16717,7 +16738,7 @@ func _process_frame(delta: float) -> void:
 	# Between ticks: keep the NPC nav bake moving in a small time-boxed slice
 	# per frame (it used to land as one lump per 2 Hz tick, for minutes).
 	if _npc_population != null and not _mp_is_replica() and not _ambient_flow_suspended \
-			and npcs_enabled():
+			and npcs_enabled() and _world_is_ready():
 		# The SAME suppress/bulk window as the ambient tick: a sliced camp
 		# persists its snapshot through model.update_item, and outside this
 		# window every one of those recorded undo history and refreshed the

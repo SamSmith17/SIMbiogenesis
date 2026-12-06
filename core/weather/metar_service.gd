@@ -61,8 +61,9 @@ func _ensure_http() -> void:
 ## it has one and the bundled table knows it, else the nearest table row.
 ## {icao, iem_id, lat, lon, elev_m, dist_km} or {}.
 func station_for(lat: float, lon: float) -> Dictionary:
-	if is_finite(_last_station_lat) and _last_station_lat == lat and _last_station_lon == lon \
-			and not _last_station.is_empty():
+	# "No station in reach" is an answer too: searched again on every call it
+	# cost a scan of the whole table several times a second at a remote site.
+	if is_finite(_last_station_lat) and _last_station_lat == lat and _last_station_lon == lon:
 		return _last_station
 	var rows := MetarStations.table()
 	var row := {}
@@ -76,10 +77,9 @@ func station_for(lat: float, lon: float) -> Dictionary:
 				row["dist_km"] = MetarStations.distance_km(lat, lon, float(row["lat"]), float(row["lon"]))
 	if row.is_empty():
 		row = MetarStations.nearest(lat, lon, rows)
-	if not row.is_empty():
-		_last_station = row
-		_last_station_lat = lat
-		_last_station_lon = lon
+	_last_station = row
+	_last_station_lat = lat
+	_last_station_lon = lon
 	return row
 
 

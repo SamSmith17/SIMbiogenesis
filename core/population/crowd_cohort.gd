@@ -338,6 +338,8 @@ func resize(count: int, registry: SpaceRegistry = null, spawn_at: Vector2 = Vect
 			if registry != null:
 				registry.release_all_for_agent(ids[i])
 			_dirty.erase(i)
+			_walk_h.erase(i)
+			_leg_h.erase(i)
 		_n = count
 		_resize()
 	else:
@@ -1328,6 +1330,14 @@ func _seat_pose_code(i: int, activity: String, venue: String) -> int:
 ## both stay empty on a world with no house.
 var _walk_h: Dictionary = {}
 var _leg_h: Dictionary = {}
+
+
+## Everyone back to the ground: the floors they stood on changed or went.
+func drop_floor_levels() -> void:
+	for i: int in _walk_h.keys() + _leg_h.keys():
+		_dirty[i] = true
+	_walk_h.clear()
+	_leg_h.clear()
 
 
 ## The route with the floor level at each point (CrowdFigure slots carry one

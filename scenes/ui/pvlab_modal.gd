@@ -626,7 +626,7 @@ func _build_right() -> Control:
 	_tracker_box = _section(_array_group, "Tracker", true)
 	_string_box = _section(_array_group, "Strings and MPPT inputs", true)
 	_target_box = _section(_array_group, "Controller (the strings are sized for it)", false)
-	box.add_child(SectionHeader.make("Live values", "activity"))
+	box.add_child(SectionHeader.make("Live values", "gauge"))
 	_live_box = VBoxContainer.new()
 	_live_box.add_theme_constant_override("separation", 1)
 	box.add_child(_live_box)

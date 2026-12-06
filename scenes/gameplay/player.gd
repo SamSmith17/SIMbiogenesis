@@ -1564,8 +1564,10 @@ func _check_fpv_body_void_respawn() -> void:
 	var floor_y := global_position.y
 	if main != null:
 		var gy := TerrainSurfaceQuery.ground_height_at(main, global_position.x, global_position.z)
+		# The GROUND, not the spawn height over it: a body standing on the
+		# ground is 2 m under that, so it was "rescued" every 1.5 s of flight.
 		if gy != 0.0:
-			floor_y = gy + TerrainBuilder.PLAYER_SPAWN_CLEARANCE_M
+			floor_y = gy
 		elif "player_spawn_position" in main:
 			floor_y = main.player_spawn_position.y
 	if global_position.y < floor_y - 1.0 \

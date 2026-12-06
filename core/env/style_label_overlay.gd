@@ -158,7 +158,7 @@ func _process(_delta: float) -> void:
 	var cam_up := cam.global_transform.basis.y.normalized()
 	for l in _labels:
 		var lbl := l as Label3D
-		if not lbl.is_visible_in_tree() or lbl.text.is_empty():
+		if not lbl.is_inside_tree() or not lbl.is_visible_in_tree() or lbl.text.is_empty():
 			continue
 		var orig := int(lbl.get_meta(META_LAYERS, 1))
 		if (orig & cam.cull_mask) == 0:
@@ -213,7 +213,7 @@ func _process(_delta: float) -> void:
 func _update_occlusion(cam: Camera3D) -> void:
 	var tested: Array = []
 	for l in _labels:
-		if not (l as Label3D).no_depth_test:
+		if (l as Label3D).is_inside_tree() and not (l as Label3D).no_depth_test:
 			tested.append(l)
 	if tested.is_empty():
 		return

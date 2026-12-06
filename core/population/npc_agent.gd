@@ -492,8 +492,11 @@ func _follow_floor(ctx: Dictionary) -> void:
 	var se: Callable = ctx["surface_elev"]
 	# Anything that moved the person without walking a path (a re-seat, a
 	# teleport) is followed in a straight line.
-	if _floor_pos.x < 1.0e8 and _floor_pos.distance_to(pos) > FLOOR_STEP_M and _floor_pos.distance_to(pos) < 60.0:
-		_follow_along(PackedVector2Array([_floor_pos, pos]), ctx)
+	if _floor_pos.x < 1.0e8 and _floor_pos.distance_to(pos) > FLOOR_STEP_M:
+		if _floor_pos.distance_to(pos) < 60.0:
+			_follow_along(PackedVector2Array([_floor_pos, pos]), ctx)
+		else:
+			walk_elev = 0.0    # somewhere else altogether: on the ground there
 	_floor_pos = pos
 	walk_elev = float(se.call(pos, walk_elev))
 	if state == State.DOING and not at_space_id.is_empty() and walk_elev < 0.2:
@@ -2117,6 +2120,12 @@ var walk_elev := 0.0
 ## spacing it is followed at along a tick's walk.
 var _floor_pos := Vector2(1.0e9, 1.0e9)
 const FLOOR_STEP_M := 0.35
+
+
+## Back to the ground: the floor this person stood on changed or went.
+func drop_floor_level() -> void:
+	walk_elev = 0.0
+	_floor_pos = Vector2(1.0e9, 1.0e9)
 
 
 ## A space on furniture offers seats (or beds): take slot `k`'s spot, the way

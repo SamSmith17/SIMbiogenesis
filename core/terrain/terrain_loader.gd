@@ -1214,6 +1214,15 @@ func clear_osm_imagery_offset() -> void:
 ## Sequential load pipeline (one fetch + apply phase at a time)
 ## ---------------------------------------------------------------------------
 
+## How long a load waits for each of the two map-data requests. The public
+## server is often busy for minutes; what arrives later is added then.
+const OSM_WAIT_S := 75.0
+## Map data that landed after its wait ran out (applied when the load ends).
+var _late_osm_vectors := false
+## True once the player stands on this map's ground (WorldSession.is_loading).
+var actors_seated := false
+
+
 func _phase_begin(key: String) -> void:
 	_phase_key = key
 	_phase_waiting = true
@@ -1363,6 +1372,7 @@ func _run_load_sequence() -> void:
 		_finalize_spawn_actors()
 	else:
 		_finalize_resume_actors()
+	actors_seated = true
 
 	TerrainCacheSettings.save_meta_extents(
 		_lat, _lon, _half_extent, _detail_half_extent, _osm_half_extent,
@@ -1386,6 +1396,10 @@ func _run_load_sequence() -> void:
 	_load_sequence_active = false
 	_settle_osm_water()
 	_apply_late_dems()
+	if _late_osm_vectors:
+		_late_osm_vectors = false
+		print("TerrainLoader: map data arrived after the load went on without it — adding it now")
+		call_deferred("_apply_osm_vectors_after_fetch")
 	_check_load_complete()
 	_maybe_opentopo_hint()
 	var mly := get_node_or_null("/root/MapillaryService")
@@ -1585,7 +1599,7 @@ func _run_post_terrain_sequence(include_vegetation: bool = true) -> void:
 		_phase_begin("osm_map")
 		var cfg := _terrain_config()
 		bs.request_osm_vectors(_lat, _lon, _osm_half_extent, cfg.flatten_landuse, bypass)
-		if await _phase_await(180.0):
+		if await _phase_await(OSM_WAIT_S):
 			await _apply_osm_overlays(false)
 		else:
 			_load_progress_mark_done("osm_map")
@@ -1625,7 +1639,7 @@ func _run_vegetation_load_phase() -> void:
 	_phase_begin("osm_veg")
 	_update_load_ui("Vegetation — fetching …" if large else "Vegetation — scattering …")
 	vs.request_vegetation(_lat, _lon, _osm_half_extent, bypass)
-	if not await _phase_await(180.0):
+	if not await _phase_await(OSM_WAIT_S):
 		_load_progress_mark_done("osm_veg")
 		_mark_auto_veg_ready()
 		return
@@ -5122,7 +5136,10 @@ func _on_osm_vectors_ready(_key: String, payload: Dictionary) -> void:
 	_rebind_osm_registration(false)
 	_settle_osm_water()
 	if _load_sequence_active:
-		_phase_resolve("osm_map", true)
+		if _phase_key == "osm_map" and _phase_waiting:
+			_phase_resolve("osm_map", true)
+		else:
+			_late_osm_vectors = true   # the load went on without it
 		return
 	_load_progress_mark_done("osm_map")
 	_check_load_complete()
@@ -5140,6 +5157,7 @@ func _apply_osm_vectors_after_fetch() -> void:
 		_attach_buildings()
 		_attach_water()
 	_apply_solar_arrays()
+	_start_road_graph_build()
 	_queue_auto_veg_generate(_auto_veg_generated)
 	call_deferred("_attach_camps")
 	call_deferred("_attach_camp_areas")
@@ -14009,6 +14027,31 @@ func _rebuild_placed_props() -> void:
 	PropModelLights.ensure_world_props_seeded(_main)
 
 
+## Rebuild just these props from their records, as _rebuild_placed_props does
+## for all of them. Every build or pack-up a crew finishes lands here: building
+## the whole site's props again froze a 60-prop camp for over 3 s each time.
+func _rebuild_prop_nodes(ids: Array) -> void:
+	if not _built or _placed_prop_layer == null or _main == null:
+		return
+	var terrain := _main.get_node_or_null("Terrain") as Node3D
+	if terrain == null:
+		return
+	for pid in ids:
+		if str(_placed_prop_layer.find_by_id(str(pid)).get("type", "")) == "osm":
+			_rebuild_placed_props()   # it stands in for a map building
+			return
+	var done := {}
+	for pid in ids:
+		var id := str(pid)
+		if id.is_empty() or done.has(id):
+			continue
+		done[id] = true
+		PlacedPropService._mp_free_node(_main, id)
+		PlacedPropRuntime.add_one(terrain, _placed_prop_layer.find_by_id(id),
+			Callable(self, "_ground_height_at"))
+	call_deferred("_sync_prop_fires")
+
+
 func _try_seed_starshade_graph() -> void:
 	if _main == null:
 		return
@@ -15077,7 +15120,7 @@ func _place_free_prop(model_id: String, x: float, z: float) -> bool:
 	if prop_id.is_empty():
 		return false
 	_save_props_and_share()
-	call_deferred("_rebuild_placed_props")
+	call_deferred("_rebuild_prop_nodes", [prop_id])
 	return true
 
 
@@ -15425,16 +15468,19 @@ func set_prop_packed(prop_id: String, packed: bool, rebuild: bool = true) -> voi
 				return
 	if not _placed_prop_layer.update_prop(prop_id, {"packed": packed}):
 		return
+	var changed: Array = [prop_id]
 	# Its parts (mount_host.owned) pack and unpack with it, before the one
 	# rebuild below. A linkage part animates and rebuilds on its own.
 	for cid in PlacedPropHosts.owned_children(_placed_prop_layer, prop_id):
 		var crec := _placed_prop_layer.find_by_id(str(cid))
 		if bool(crec.get("packed", false)) != packed:
+			changed.append(str(cid))
+			changed.append_array(PlacedPropHosts.owned_children(_placed_prop_layer, str(cid)))
 			set_prop_packed(str(cid), packed,
 				str(crec.get("model_id", "")) == LinkageStructureBuilder.MODEL_ID)
 	if rebuild or is_linkage:
 		_save_props_and_share()
-		_rebuild_placed_props()
+		_rebuild_prop_nodes(changed)
 	var sgv: Node = ServiceLocator.graph()
 	if is_linkage:
 		if sgv != null and sgv.has_method("set_imported_array_stowed"):

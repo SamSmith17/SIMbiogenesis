@@ -192,8 +192,18 @@ static func fingerprint_diff(a: Dictionary, b: Dictionary) -> Array:
 static func save_now(main: Node, full: bool = true, thumb: bool = true) -> bool:
 	if active_id().is_empty() or main == null:
 		return false
+	# Still loading: the player stands on the temporary floor at y = 0, so a
+	# save would replace where they really were. Nothing has been played yet.
+	if is_loading(main):
+		return true
 	flush(main)
 	return save_snapshot_now(main, full, thumb)
+
+
+## True until the map has put the player on its ground.
+static func is_loading(main: Node) -> bool:
+	var loader := main.get_node_or_null("TerrainLoader") if main != null else null
+	return loader != null and loader.get("actors_seated") == false
 
 
 ## The second half of save_now (no flush): the snapshot and the record. A

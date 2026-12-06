@@ -148,16 +148,17 @@ static func is_waterway_line_tags(tags: Dictionary) -> bool:
 	return ww in ["river", "stream", "canal", "ditch", "drain"]
 
 
-## Assemble multipolygon rings. `punch_holes=true` subtracts inners via
-## Geometry2D.exclude_polygons (correct for water lakes with islands).
-## Vegetation MUST pass punch_holes=false — nested hole punching on large wood
-## relations combinatorially explodes into millions of fragments (Mt. Vernon
-## logged 4.2M "wood" polys from a single Overpass reply).
+## The OUTER rings of a multipolygon relation. Islands (inner rings) are not
+## cut out: a still-water body is drawn as a flat plane, so an island stands up
+## out of it through the terrain, and no caller can use a polygon with a hole.
+## (Cutting them used `Geometry2D.exclude_polygons`, which is a symmetric
+## difference: a lake with one island came back as the lake AND the island, and
+## every further island doubled the pieces. The 20 islands of a Portuguese
+## reservoir made a million polygons and the load hung at 82 %.)
 static func _multipolygon_to_polys(relation: Dictionary, ways_by_id: Dictionary,
 		nodes: Dictionary, center_lat: float, center_lon: float,
-		used_way_ids: Dictionary, punch_holes: bool = true) -> Array[PackedVector2Array]:
+		used_way_ids: Dictionary) -> Array[PackedVector2Array]:
 	var outers: Array = []
-	var inners: Array = []
 	for member in relation.get("members", []):
 		if not (member is Dictionary):
 			continue
@@ -168,38 +169,16 @@ static func _multipolygon_to_polys(relation: Dictionary, ways_by_id: Dictionary,
 		if wid < 0:
 			continue
 		used_way_ids[wid] = true
-		var way: Dictionary = ways_by_id.get(wid, {})
-		if way.is_empty():
+		if (ways_by_id.get(wid, {}) as Dictionary).is_empty():
 			continue
-		var role := str(m.get("role", "outer"))
-		if role == "inner":
-			inners.append(wid)
-		else:
+		if str(m.get("role", "outer")) != "inner":
 			outers.append(wid)
 
 	var result: Array[PackedVector2Array] = []
 	for outer_group in _group_connected_way_ids(outers, ways_by_id, nodes, center_lat, center_lon):
 		var ring := _assemble_ring(outer_group, ways_by_id, nodes, center_lat, center_lon)
-		if ring.size() < 3:
-			continue
-		if not punch_holes or inners.is_empty():
+		if ring.size() >= 3:
 			result.append(ring)
-			continue
-		var fragments: Array = [ring]
-		for inner_group in _group_connected_way_ids(inners, ways_by_id, nodes, center_lat, center_lon):
-			var hole := _assemble_ring(inner_group, ways_by_id, nodes, center_lat, center_lon)
-			if hole.size() < 3:
-				continue
-			var next: Array = []
-			for frag in fragments:
-				if frag is PackedVector2Array:
-					for piece in Geometry2D.exclude_polygons(frag as PackedVector2Array, hole):
-						next.append(piece)
-			if not next.is_empty():
-				fragments = next
-		for frag in fragments:
-			if frag is PackedVector2Array and (frag as PackedVector2Array).size() >= 3:
-				result.append(frag as PackedVector2Array)
 	return result
 
 

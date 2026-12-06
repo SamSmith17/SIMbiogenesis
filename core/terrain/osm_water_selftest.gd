@@ -9,6 +9,7 @@ var _checks := 0
 
 func _initialize() -> void:
 	_test_ring_assembly()
+	_test_lake_with_islands()
 	_test_river_buffer()
 	_test_waterway_dedupe()
 	_test_flat_water_level()
@@ -47,6 +48,32 @@ func _test_ring_assembly() -> void:
 	_check("ring closes", ring.size() >= 4)
 	_check("ring area > 0", OsmWaterParser._polygon_area(ring) > 1000.0,
 		"area=%.0f" % OsmWaterParser._polygon_area(ring))
+
+
+## A lake with many islands is ONE polygon and takes no time (its islands used
+## to double the pieces each: 20 of them hung the load).
+func _test_lake_with_islands() -> void:
+	var nodes := {}
+	var ways := {}
+	var members: Array = []
+	var add := func(wid: int, lon: float, lat: float, d: float, role: String) -> void:
+		var base := wid * 10
+		nodes[base] = Vector2(lon - d, lat - d)
+		nodes[base + 1] = Vector2(lon + d, lat - d)
+		nodes[base + 2] = Vector2(lon + d, lat + d)
+		nodes[base + 3] = Vector2(lon - d, lat + d)
+		ways[wid] = {"id": wid, "nodes": [base, base + 1, base + 2, base + 3, base]}
+		members.append({"type": "way", "ref": wid, "role": role})
+	add.call(1, -8.09, 40.44, 0.02, "outer")
+	for i in 24:
+		add.call(100 + i, -8.105 + 0.0012 * float(i), 40.44, 0.0002, "inner")
+	var rel := {"type": "relation", "tags": {"type": "multipolygon", "natural": "water"}, "members": members}
+	var t0 := Time.get_ticks_msec()
+	var water := OsmWaterParser.extract_water(nodes, ways, [], [rel], [], 40.44, -8.09)
+	_check("a lake with 24 islands is one water body", water.size() == 1, "got %d" % water.size())
+	_check("and parses at once", Time.get_ticks_msec() - t0 < 500, "%d ms" % (Time.get_ticks_msec() - t0))
+	_check("its area is the lake's", water.size() == 1
+		and OsmWaterParser._polygon_area((water[0] as Dictionary)["points"]) > 1.0e7)
 
 
 func _test_river_buffer() -> void:

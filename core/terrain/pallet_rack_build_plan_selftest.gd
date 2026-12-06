@@ -15,7 +15,7 @@ extends SceneTree
 ## down rests on the ground (or its own pieces) clear of the rack, and is
 ## carried at hand height.
 
-const EXPECTED_CHECKS := 60
+const EXPECTED_CHECKS := 61
 
 var _checks := 0
 var _failures := 0
@@ -145,6 +145,23 @@ func _initialize() -> void:
 		if not (a["units"][id]["xf"] as Transform3D).is_equal_approx(b["units"][id]["xf"]):
 			same = false
 	_check("state: scrubbing back gives the same state", same)
+	# Stepped from the state before (what a build site draws) == worked out
+	# afresh: small steps, jumps both ways, past both ends.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7
+	var st_t := 0.0
+	var step: Dictionary = {}
+	var off := 0
+	for k in 400:
+		st_t = rng.randf_range(-5.0, mk + 5.0) if k % 25 == 0 else st_t + rng.randf_range(-1.0, 4.0)
+		step = P.state_from(tl, st_t, step)
+		var want := P.state_at(tl, st_t)
+		for id in want["units"]:
+			if want["units"][id] != step["units"][id]:
+				off += 1
+		if want["done"] != step["done"] or want["stage"] != step["stage"]:
+			off += 1
+	_check("state: stepped from the last state == worked out afresh (%d off)" % off, off == 0)
 	var carried := false
 	for k in 200:
 		var st2 := P.state_at(tl, mk * float(k) / 200.0, false)

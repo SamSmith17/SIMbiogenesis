@@ -8,7 +8,7 @@ extends SceneTree
 ## Run (after --import):
 ##   Godot --headless --path . --script core/house/house_nav_selftest.gd
 
-const EXPECTED_CHECKS := 94
+const EXPECTED_CHECKS := 99
 
 var _pass := 0
 var _fail := 0
@@ -21,6 +21,7 @@ func _initialize() -> void:
 	for shape in ["u", "straight", "l", "spiral"]:
 		_test_house(shape)
 	_test_no_house()
+	_test_floor_gone()
 	var total := _pass + _fail
 	if total != EXPECTED_CHECKS:
 		_fail += 1
@@ -293,3 +294,27 @@ func _test_no_house() -> void:
 	var b := q.find_path(Vector2(-4, 0), Vector2(4, 0), 0, 0)
 	_ok(a == b and a.size() >= 2, "no house: the old route")
 	_ok(HouseNav.entries(HouseDoc.empty(), Transform3D.IDENTITY).size() <= 2, "an empty plan stamps almost nothing")
+
+
+## A floor that changed or went leaves nobody at its height.
+func _test_floor_gone() -> void:
+	var a := NpcAgent.new()
+	var flat := {"surface_elev": func(_p: Vector2, cur: float) -> float: return cur}
+	a.walk_elev = 2.7
+	a.drop_floor_level()
+	_ok(a.walk_elev == 0.0, "a dropped floor puts an agent on the ground")
+	a.pos = Vector2(0, 0)
+	a._follow_floor(flat)
+	a.walk_elev = 2.7
+	a.pos = Vector2(1, 0)
+	a._follow_floor(flat)
+	_ok(a.walk_elev == 2.7, "a short move upstairs stays upstairs")
+	a.pos = Vector2(500, 0)
+	a._follow_floor(flat)
+	_ok(a.walk_elev == 0.0, "moved 500 m away: on the ground there")
+	var c := CrowdCohort.new()
+	c._walk_h[3] = 2.7
+	c._leg_h[4] = PackedFloat32Array([2.7])
+	c.drop_floor_levels()
+	_ok(c._walk_h.is_empty() and c._leg_h.is_empty(), "a dropped floor puts the crowd on the ground")
+	_ok(c._dirty.has(3) and c._dirty.has(4), "...and redraws them")

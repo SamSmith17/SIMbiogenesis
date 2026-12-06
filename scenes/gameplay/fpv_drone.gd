@@ -333,7 +333,11 @@ func _handle_flight_input(delta: float, yaw_only_look: bool = false) -> void:
 	
 	global_position += current_velocity * delta
 	
-	# Enforce altitude limits
+	# Enforce altitude limits. Not before the map's terrain exists: the ground
+	# reads 0 then, and a world saved in flight below sea level (Bombay Beach is
+	# at -285) came back with the drone lifted to 0.5 and left up there.
+	if not _terrain_ready():
+		return
 	var ground_height := _get_ground_height()
 	if global_position.y < ground_height + min_altitude:
 		global_position.y = ground_height + min_altitude
@@ -358,6 +362,12 @@ func _edit_mode_altitude_input() -> float:
 		v += maxf(Input.get_joy_axis(dev, JOY_AXIS_TRIGGER_RIGHT), 0.0)
 		v -= maxf(Input.get_joy_axis(dev, JOY_AXIS_TRIGGER_LEFT), 0.0)
 	return clampf(v, -1.0, 1.0)
+
+
+func _terrain_ready() -> bool:
+	var main := _find_main()
+	var loader := TerrainSurfaceQuery.find_terrain_loader(main) if main != null else null
+	return loader == null or not loader.has_method("is_terrain_ready") or bool(loader.call("is_terrain_ready"))
 
 
 func _get_ground_height() -> float:

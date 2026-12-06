@@ -110,6 +110,7 @@ var _tl: Dictionary = {}
 var _main: Node = null
 var _units_root: Node3D = null
 var _unit_nodes: Dictionary = {}     # unit id -> Node3D
+var _units_ms := 0
 var _unit_sig: Dictionary = {}       # unit id -> last applied pose hash
 var _crew: Array = []                # [{fig, tools: {id: Node3D}, ground: {}}]
 var _rigs: Dictionary = {}
@@ -1020,7 +1021,13 @@ func _update(delta: float) -> void:
 			_label_ms = Time.get_ticks_msec()
 			_show_label()
 		return
-	var st := PalletRackBuildPlan.state_at(_tl, t)
+	# Only the pieces on the move are posed; every one again now and then, for
+	# ground that changed under the yard.
+	var now_ms := Time.get_ticks_msec()
+	if _unit_sig.is_empty() or now_ms - _units_ms > 2000:
+		_units_ms = now_ms
+		_last_state = {}
+	var st := PalletRackBuildPlan.state_from(_tl, t, _last_state)
 	_last_state = st
 	# Written every frame, not on exit: a rebuilt prop's old site leaves the
 	# tree at the END of the frame, after the new site has started.
@@ -1035,16 +1042,18 @@ func _update(delta: float) -> void:
 		if unfolding:
 			var u := smoothstep(0.0, 1.0, clampf((t - mk) / _tail_s, 0.0, 1.0))
 			_drive_fold(lerpf(_fold_from, _fold_to, u))
-	if not unfolding:
-		_apply_units(st["units"])
+	if unfolding:
+		_unit_sig.clear()   # the pieces are not kept up meanwhile
+	else:
+		_apply_units(st["units"], st["moved"])
 	_apply_crew(st, delta)
 	if Time.get_ticks_msec() - _label_ms > 500:
 		_label_ms = Time.get_ticks_msec()
 		_show_label()
 
 
-func _apply_units(units: Dictionary) -> void:
-	for id in units:
+func _apply_units(units: Dictionary, ids: Array) -> void:
+	for id in ids:
 		var n: Node3D = _unit_nodes.get(id)
 		if n == null:
 			continue

@@ -758,12 +758,65 @@ func stamp_polygon(poly: PackedVector2Array, flags: int) -> int:
 	var r := _poly_cell_range(poly, 0.0)
 	if r.is_empty():
 		return 0
+	if poly.size() > SCANLINE_FROM:
+		return _stamp_polygon_rows(poly, flags, r)
 	var visited := 0
 	for iz in range(int(r[1]), int(r[3]) + 1):
 		for ix in range(int(r[0]), int(r[2]) + 1):
 			visited += 1
 			if Geometry2D.is_point_in_polygon(center_of(ix, iz), poly):
 				_or_flags_all_layers(ix, iz, flags)
+	return visited
+
+
+## An outline with more corners than this is filled row by row.
+const SCANLINE_FROM := 32
+
+
+## stamp_polygon for a long outline (a lake, a sea): where the edges cross each
+## row of cells, sorted, filled between pairs (the same even-odd rule). Testing
+## every cell against every corner took 400 ms in one frame beside the Salton
+## Sea.
+func _stamp_polygon_rows(poly: PackedVector2Array, flags: int, r: Array) -> int:
+	var iz0 := int(r[1])
+	var iz1 := int(r[3])
+	var ix0 := int(r[0])
+	var ix1 := int(r[2])
+	var rows: Array = []   # plain Arrays: a packed one in here is a copy
+	for k in iz1 - iz0 + 1:
+		rows.append([])
+	var z_first := center_of(0, 0).y
+	var n := poly.size()
+	var prev := poly[n - 1]
+	for i in n:
+		var a := prev
+		var b := poly[i]
+		prev = b
+		if a.y == b.y:
+			continue
+		if a.y > b.y:
+			var t := a
+			a = b
+			b = t
+		# Rows whose centre line lies in [a.y, b.y).
+		var k0 := maxi(int(ceil((a.y - z_first) / cell_m)), iz0)
+		var k1 := mini(int(ceil((b.y - z_first) / cell_m)) - 1, iz1)
+		if k1 < k0:
+			continue
+		var slope := (b.x - a.x) / (b.y - a.y)
+		for iz in range(k0, k1 + 1):
+			(rows[iz - iz0] as Array).append(a.x + (z_first + float(iz) * cell_m - a.y) * slope)
+	var visited := n / 8
+	var x_first := center_of(0, 0).x
+	for iz in range(iz0, iz1 + 1):
+		var xs: Array = rows[iz - iz0]
+		xs.sort()
+		for k in range(0, xs.size() - 1, 2):
+			var c0 := maxi(int(ceil((float(xs[k]) - x_first) / cell_m)), ix0)
+			var c1 := mini(int(ceil((float(xs[k + 1]) - x_first) / cell_m)) - 1, ix1)
+			for ix in range(c0, c1 + 1):
+				_or_flags_all_layers(ix, iz, flags)
+			visited += maxi(c1 - c0 + 1, 1)
 	return visited
 
 

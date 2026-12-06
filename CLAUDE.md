@@ -3976,6 +3976,28 @@ Phase 0 is in. No real language ships yet.
   - `po.write` writes a `.tmp` and swaps it in with retries: a Windows lock on
     a `.po` crashed a two-hour run.
 
+## Loading gate, floating things, long frames (bug pass, 2026-12-06)
+
+Reports: "Project Kamp" hung at 83 %, Bombay Beach drew crates and people high in the air, the game was sluggish. The clouds (F-042) were not the cause: ~0.01 ms CPU, cloud shadows ~0.3 ms GPU.
+
+- **Nothing that places or moves things runs before the terrain is ready.**
+  - `WorldSession.is_loading(main)` says so, and `save_now` skips while it is true.
+  - `SystemGraphView._world_is_ready()` gates the ambient tick (people, flow, deploy director) and the bridge's `service_frame`.
+  - `PlacedPropService._props_parent` returns null on a generated map still loading. Props used to be built under Main at un-centred heights and stayed there.
+  - The FPV drone does not clamp its height before the ground exists. A new per-frame world writer needs the same gate.
+- **OSM data may come late.** The load waits `OSM_WAIT_S` (75 s), then goes on; buildings, roads and water are applied when they land (`_late_osm_vectors`).
+- **Multipolygon holes:** `Geometry2D.exclude_polygons` splits a ring in two for every hole, so a lake with many islands grew without end (the 83 % hang). `OsmWaterParser` keeps outer rings only.
+- **A query language string never goes through `I18n.f`** (the Overpass query did).
+- **One prop changed = one prop rebuilt** (`TerrainLoader._rebuild_prop_nodes(ids)`, used by pack / unpack and `_place_free_prop`). Never rebuild every placed prop for one.
+- **A solar array's state is one write** (`SystemGraphView._write_array_state`): `update_item` + `propagate_state` ran the view's whole change cascade once per panel (900 ms a pack).
+- **Crew sites** pose only the pieces that move (`PalletRackBuildPlan.state_from(tl, t, prev)`), with a full pass every 2 s.
+- **`NpcNavGrid` fills a big outline by rows** (`SCANLINE_FROM` 32 corners): the Salton Sea's outline was 400 ms in one frame.
+- **Never `find_child` over the whole tree in a tick.** `_linkage_builder_for` did, once per remembered project: 35 ms a tick. Use `PlacedPropRuntime.find_by_prop_id`.
+- **A new drainage grid is applied over frames** (`WaterNetwork._refresh_from_drainage`; `drainage_busy()` covers it): it was one 5 s frame after a map with many streams loaded. `StreamBasins.flood` stops at the first leak.
+- **Floor heights in edited houses:** `NpcPopulationBridge._drop_floor_levels` puts everyone back on the ground when a house is changed, moved or removed; they hung at the old storey's height before.
+- Measure with: `tools/diag/after_load_frames_probe.gd` (stalls after a load), `tools/diag/floaters_probe.gd` (things off the ground), `tools/bench/script_cost_bench.gd`, `tools/diag/npc_post_profile.gd`, `tools/diag/build_start_cost_probe.gd` (RunScripts).
+- Still there: unpacking a dome ~1 s, a flow step ~20 ms on Closed Loop Ten.
+
 ## UI foundation — theme, font, icons, text, HUD layout, audit (2026-10-13)
 
 Plan: `~/.claude/plans/i-want-you-create-mutable-sonnet.md` (UI polish +

@@ -3351,6 +3351,27 @@ func _test_nav_grid_obstacles() -> void:
 	var far := PackedVector2Array([
 		Vector2(900, 900), Vector2(910, 900), Vector2(910, 910), Vector2(900, 910)])
 	_check("off-grid polygon stamps nothing", o.stamp_polygon(far, NpcNavGrid.F_BLOCKED) == 0)
+	# A long outline (a lake) is filled row by row: the same cells as the
+	# point-in-polygon test, concave and reaching far past the grid.
+	var lake := PackedVector2Array()
+	for k in 400:
+		var ang := TAU * float(k) / 400.0
+		var rad := 9.0 + 5.0 * sin(ang * 7.0) + (900.0 if k > 300 else 0.0)
+		lake.append(Vector2(cos(ang), sin(ang)) * rad + Vector2(0.137, 0.211))
+	var lg := NpcNavGrid.new()
+	lg.configure_region(Vector2.ZERO, 20.0)
+	lg.bake_now(Callable(self, "_flat_h"), [])
+	lg.stamp_polygon(lake, NpcNavGrid.F_BLOCKED)
+	var wrong := 0
+	var inside := 0
+	for liz in lg.nz:
+		for lix in lg.nx:
+			var want := Geometry2D.is_point_in_polygon(lg.center_of(lix, liz), lake)
+			inside += 1 if want else 0
+			if want != ((int(lg._flags[lg.idx(lix, liz)]) & NpcNavGrid.F_BLOCKED) != 0):
+				wrong += 1
+	_check("a 400-corner lake fills the same cells row by row (%d inside, %d wrong)" % [inside, wrong],
+		wrong == 0 and inside > 50)
 	_check("degenerate polygon ignored",
 			o.stamp_polygon(PackedVector2Array([Vector2.ZERO, Vector2.ONE]),
 					NpcNavGrid.F_BLOCKED) == 0)

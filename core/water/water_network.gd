@@ -1166,42 +1166,56 @@ func _update_basins() -> void:
 	if loader == null or not loader.has_method("ground_height_at"):
 		return
 	var half := _carve_half()
-	var gfn := Callable(loader, "ground_height_at")
 	for f in _features:
-		var prof: Dictionary = _profiles.get(f["id"], {})
-		var pts: PackedVector2Array = prof.get("points", PackedVector2Array())
-		if pts.size() < 3:
-			continue
-		var ground := PackedFloat32Array()
-		ground.resize(pts.size())
-		for i in pts.size():
-			ground[i] = float(gfn.call(pts[i].x, pts[i].y))
 		var found: Array = []
-		var sec: Dictionary = f["section"]
-		var top_w := float(sec.get("bed_w", 2.0)) + 2.0 * float(sec.get("bank_slope", 2.0)) * float(sec.get("depth", 0.7))
-		for pit_v in StreamBasins.find_pits(ground, _carved_flags(f, prof, half)):
-			var pit: Dictionary = pit_v
-			# A dam across the channel where it leaves the hollow (the spill).
-			var r := mini(int(pit["i1"]) + 1, pts.size() - 1)
-			var tg := (pts[mini(r + 1, pts.size() - 1)] - pts[maxi(r - 1, 0)]).normalized()
-			var dam_half := top_w * 0.5 + 6.0
-			var nrm := Vector2(-tg.y, tg.x) * dam_half
-			var dams := [[pts[r] - nrm, pts[r] + nrm]]
-			var fl := StreamBasins.flood(pts[int(pit["i_low"])], float(pit["spill_y"]), gfn,
-				StreamBasins.CELL_M, StreamBasins.MAX_HALF_M, dams)
-			if bool(fl["open"]) or float(fl["volume_m3"]) < 1.0:
-				continue
-			pit.merge(fl)
-			pit["capacity_m3"] = float(fl["volume_m3"])
-			found.append(pit)
+		for pit in _feature_pits(f, half):
+			if _flood_pit(f, pit):
+				found.append(pit)
 		if not found.is_empty():
 			_basins[f["id"]] = found
-			var desc := PackedStringArray()
-			for b in found:
-				desc.append("%.0f m3 / %.0f m2" % [float(b["capacity_m3"]), float(b["area_m2"])])
-			print("WaterNetwork: %s runs into %s (%s)" % [f["id"], UiText.count(found.size(), "basin"),
-				", ".join(desc)])
+			_print_basins(f, found)
 	_basin_levels = {}
+
+
+## The hollows along one feature's channel, not yet flooded.
+func _feature_pits(f: Dictionary, half: float) -> Array:
+	var prof: Dictionary = _profiles.get(f["id"], {})
+	var pts: PackedVector2Array = prof.get("points", PackedVector2Array())
+	if pts.size() < 3:
+		return []
+	var ground := PackedFloat32Array()
+	ground.resize(pts.size())
+	for i in pts.size():
+		ground[i] = float(loader.ground_height_at(pts[i].x, pts[i].y))
+	return StreamBasins.find_pits(ground, _carved_flags(f, prof, half))
+
+
+## Fill one hollow on the ground round it; false when it is not a basin.
+func _flood_pit(f: Dictionary, pit: Dictionary) -> bool:
+	var pts: PackedVector2Array = (_profiles.get(f["id"], {}) as Dictionary).get("points", PackedVector2Array())
+	var sec: Dictionary = f["section"]
+	var top_w := float(sec.get("bed_w", 2.0)) + 2.0 * float(sec.get("bank_slope", 2.0)) * float(sec.get("depth", 0.7))
+	# A dam across the channel where it leaves the hollow (the spill).
+	var r := mini(int(pit["i1"]) + 1, pts.size() - 1)
+	var tg := (pts[mini(r + 1, pts.size() - 1)] - pts[maxi(r - 1, 0)]).normalized()
+	var dam_half := top_w * 0.5 + 6.0
+	var nrm := Vector2(-tg.y, tg.x) * dam_half
+	var dams := [[pts[r] - nrm, pts[r] + nrm]]
+	var fl := StreamBasins.flood(pts[int(pit["i_low"])], float(pit["spill_y"]),
+		Callable(loader, "ground_height_at"), StreamBasins.CELL_M, StreamBasins.MAX_HALF_M, dams)
+	if bool(fl["open"]) or float(fl["volume_m3"]) < 1.0:
+		return false
+	pit.merge(fl)
+	pit["capacity_m3"] = float(fl["volume_m3"])
+	return true
+
+
+func _print_basins(f: Dictionary, found: Array) -> void:
+	var desc := PackedStringArray()
+	for b in found:
+		desc.append("%.0f m3 / %.0f m2" % [float(b["capacity_m3"]), float(b["area_m2"])])
+	print("WaterNetwork: %s runs into %s (%s)" % [f["id"], UiText.count(found.size(), "basin"),
+		", ".join(desc)])
 
 
 ## Half-size of the carved (hi-res) square, as rebuild_surfaces measures it.
@@ -2388,7 +2402,7 @@ func request_drainage(reextract_only: bool = false) -> void:
 
 
 func drainage_busy() -> bool:
-	return _drain_task >= 0 or _drain_pending
+	return _drain_task >= 0 or _drain_pending or _drain_refreshing
 
 
 func _process_drainage(delta: float) -> void:
@@ -2503,9 +2517,105 @@ func _apply_drainage_inner(res: Dictionary) -> void:
 	print("WaterNetwork: drainage %d² @ %.1f m — %d derived channels (%d ms)" % [
 		int(_drain.get("n", 0)), float(_drain.get("cell_m", 0.0)), _derived.size(),
 		Time.get_ticks_msec() - _drain_started_ms])
-	_drape_refs = {}
-	_update_station_areas()
-	rebuild_surfaces()
+	_drain_gen += 1
+	_refresh_from_drainage(_drain_gen)
+
+
+## A drainage result being applied over frames (_refresh_from_drainage).
+var _drain_refreshing := false
+var _drain_gen := 0
+const DRAIN_SLICE_US := 7000
+
+
+enum { SLICE_OK, SLICE_STALE, SLICE_GONE }
+
+
+## Wait for the next frame when this slice is spent. SLICE_STALE: the network
+## changed meanwhile (start again); SLICE_GONE: a newer result has taken over,
+## or the map is closing.
+func _drain_slice(clock: Array, gen: int, rev: int) -> int:
+	if Time.get_ticks_usec() - int(clock[0]) <= DRAIN_SLICE_US or not is_inside_tree():
+		return SLICE_OK
+	await get_tree().process_frame
+	clock[0] = Time.get_ticks_usec()
+	if gen != _drain_gen or not is_instance_valid(loader):
+		return SLICE_GONE
+	return SLICE_OK if rev == _rev else SLICE_STALE
+
+
+## What a new drainage grid changes: each station's catchment, the basins, the
+## ground the uncarved water drapes on, then the surfaces. A slice a frame: on a
+## map with many streams it was one 5 s frame a few seconds after loading. The
+## water keeps its old values until everything is ready and swaps at once. A
+## carve or a new set of features meanwhile (`_rev`) starts it again; a newer
+## drainage result replaces it.
+func _refresh_from_drainage(gen: int) -> void:
+	_drain_refreshing = true
+	var ground := Callable(loader, "ground_height_at")
+	while true:
+		var rev := _rev
+		var half := _carve_half()
+		var areas := {}
+		var tcs := {}
+		var travel := {}
+		var drapes := {}
+		var basins_new := {}
+		var stale := false
+		var clock := [Time.get_ticks_usec()]
+		for f: Dictionary in _features.duplicate():
+			var fid: String = f["id"]
+			var prof: Dictionary = _profiles.get(fid, {})
+			var st := SLICE_OK
+			areas[fid] = _station_area_of(prof)
+			var hyd := _station_hydraulics_of(f, areas[fid])
+			if not hyd.is_empty():
+				tcs[fid] = hyd["tc"]
+				travel[fid] = hyd["travel"]
+			st = await _drain_slice(clock, gen, rev)
+			if st == SLICE_OK and not prof.is_empty():
+				drapes[fid] = StreamMeshBuilder.drape_refs(f, prof, _carved_flags(f, prof, half), ground)
+				st = await _drain_slice(clock, gen, rev)
+			var found: Array = []
+			if st == SLICE_OK:
+				for pit in _feature_pits(f, half):
+					st = await _drain_slice(clock, gen, rev)
+					if st != SLICE_OK:
+						break
+					if _flood_pit(f, pit):
+						found.append(pit)
+			if st == SLICE_OK:
+				st = await _drain_slice(clock, gen, rev)
+			if st == SLICE_GONE:
+				return
+			if st == SLICE_STALE:
+				stale = true
+				break
+			if not found.is_empty():
+				basins_new[fid] = found
+		if stale:
+			continue
+		station_area = areas
+		station_tc = tcs
+		station_travel = travel
+		_drape_refs = drapes
+		for st in _storms:
+			_compute_storm_areas(st)
+		_basins = basins_new
+		_basin_levels = {}
+		for f: Dictionary in _features:
+			if _basins.has(f["id"]):
+				_print_basins(f, _basins[f["id"]])
+		_hist_now_h = NAN
+		break
+	_drain_refreshing = false
+	if _streams_mi != null and is_instance_valid(_streams_mi) and not _states.is_empty():
+		var ids := {}
+		for f: Dictionary in _features:
+			ids[f["id"]] = true
+		rebuild_buried()
+		_start_async_remesh(ids)
+	else:
+		rebuild_surfaces()
 	rebuild_drainage_overlay()
 	drainage_changed.emit()
 
@@ -2519,15 +2629,7 @@ func _update_station_areas() -> void:
 	if _drain.is_empty():
 		return
 	for f in _features:
-		var prof: Dictionary = _profiles.get(f["id"], {})
-		var pts: PackedVector2Array = prof.get("points", PackedVector2Array())
-		var arr := PackedFloat32Array()
-		arr.resize(pts.size())
-		var run := 0.0
-		for i in pts.size():
-			run = maxf(run, FlowRouting.area_at(_drain, pts[i]))
-			arr[i] = run
-		station_area[f["id"]] = arr
+		station_area[f["id"]] = _station_area_of(_profiles.get(f["id"], {}))
 	_update_station_hydraulics()
 	PerfSpan.begin("water_storm_areas")
 	for st in _storms:
@@ -2539,22 +2641,43 @@ func _update_station_areas() -> void:
 	_hist_now_h = NAN
 
 
+## One profile's catchment at each station: a running max downstream.
+func _station_area_of(prof: Dictionary) -> PackedFloat32Array:
+	var pts: PackedVector2Array = prof.get("points", PackedVector2Array())
+	var arr := PackedFloat32Array()
+	arr.resize(pts.size())
+	var run := 0.0
+	for i in pts.size():
+		run = maxf(run, FlowRouting.area_at(_drain, pts[i]))
+		arr[i] = run
+	return arr
+
+
 ## Tc and travel time at every station from its catchment and the CURRENT bed.
 func _update_station_hydraulics() -> void:
 	station_tc = {}
 	station_travel = {}
 	for f in _features:
-		var arr: PackedFloat32Array = station_area.get(f["id"], PackedFloat32Array())
-		var prof: Dictionary = _profiles.get(f["id"], {})
-		var s: PackedFloat32Array = prof.get("s", PackedFloat32Array())
-		if arr.size() != s.size():
+		var hyd := _station_hydraulics_of(f, station_area.get(f["id"], PackedFloat32Array()))
+		if hyd.is_empty():
 			continue
-		station_tc[f["id"]] = StreamRunoff.station_tc_h(s,
-			prof.get("ground", PackedFloat32Array()), prof.get("bed", PackedFloat32Array()), arr)
-		var sec: Dictionary = f["section"]
-		station_travel[f["id"]] = StreamRunoff.channel_travel_h(s,
-			prof.get("bed", PackedFloat32Array()), arr, float(sec.get("bed_w", 2.0)),
-			float(sec.get("bank_slope", 1.5)))
+		station_tc[f["id"]] = hyd["tc"]
+		station_travel[f["id"]] = hyd["travel"]
+
+
+## {tc, travel} of one feature; {} when its profile does not match `arr`.
+func _station_hydraulics_of(f: Dictionary, arr: PackedFloat32Array) -> Dictionary:
+	var prof: Dictionary = _profiles.get(f["id"], {})
+	var s: PackedFloat32Array = prof.get("s", PackedFloat32Array())
+	if arr.size() != s.size():
+		return {}
+	var sec: Dictionary = f["section"]
+	return {
+		"tc": StreamRunoff.station_tc_h(s, prof.get("ground", PackedFloat32Array()),
+			prof.get("bed", PackedFloat32Array()), arr),
+		"travel": StreamRunoff.channel_travel_h(s, prof.get("bed", PackedFloat32Array()), arr,
+			float(sec.get("bed_w", 2.0)), float(sec.get("bank_slope", 1.5))),
+	}
 
 
 func drainage() -> Dictionary:

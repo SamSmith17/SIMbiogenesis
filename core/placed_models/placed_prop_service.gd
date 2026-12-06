@@ -368,7 +368,7 @@ static func _update_prop_record_depth(main: Node, prop_id: String, patch: Dictio
 		PlacedLightService.follow_prop(main, prop_id, light_from, layer.find_by_id(prop_id))
 	if rebuild_prop:
 		var parent := _props_parent(main)
-		var root := parent.get_node_or_null("PlacedProps")
+		var root := parent.get_node_or_null("PlacedProps") if parent != null else null
 		if root != null:
 			for child in root.get_children():
 				if child is PlacedProp and str((child as PlacedProp).prop_id) == prop_id:
@@ -2711,10 +2711,16 @@ static func _notify_mp_props_edited() -> void:
 	mp.call("notify_props_edited")
 
 
+## Where placed props hang: the Terrain node, or Main on a scene with no
+## TerrainLoader. Null while a generated map is still loading: its ground is not
+## built yet, so anything drawn now would stand hundreds of metres up, and the
+## loader builds every prop from the records once it is.
 static func _props_parent(main: Node) -> Node3D:
 	var terrain := main.get_node_or_null("Terrain") as Node3D
 	if terrain != null:
 		return terrain
+	if TerrainSurfaceQuery.find_terrain_loader(main) != null:
+		return null
 	return main as Node3D
 
 

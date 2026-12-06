@@ -1,6 +1,6 @@
 extends RefCounted
 
-## Sandbox, read-only: who fills the time AFTER every _process and before the
+## Sandbox, read-only: who fills the scripts' own time (`scripts`) and the time AFTER every _process and before the
 ## render starts (deferred calls, GUI layout, the delete queue, timers,
 ## tweens). Graph closed, clock at noon and BISECT_SPEED. A baseline window,
 ## then one window per candidate node with that node switched off (process
@@ -11,9 +11,10 @@ extends RefCounted
 ## BISECT_IN=<path under Main> bisects that node's children (default: Main's);
 ## BISECT_ONLY=Name,Name limits the candidates.
 
-const WINDOW_S := 7.0
-const SETTLE_S := 1.5
-const BISECT_SPEED := 60.0
+## Seconds measured per candidate (BISECT_WINDOW_S to change).
+var WINDOW_S := float(OS.get_environment("BISECT_WINDOW_S")) if OS.has_environment("BISECT_WINDOW_S") else 7.0
+var SETTLE_S := minf(1.5, WINDOW_S * 0.3)
+var BISECT_SPEED := float(OS.get_environment("BISECT_SPEED")) if OS.has_environment("BISECT_SPEED") else 60.0
 
 
 var _probe: Node = null
@@ -82,6 +83,7 @@ func _window(tree: SceneTree) -> Dictionary:
 	var n := 0
 	var sum_frame := 0.0
 	var sum_after := 0.0
+	var sum_scripts := 0.0
 	var heavy := 0
 	var max_after := 0.0
 	var t0 := Time.get_ticks_msec()
@@ -93,18 +95,19 @@ func _window(tree: SceneTree) -> Dictionary:
 			continue   # a misaligned first frame
 		n += 1
 		sum_after += a
+		sum_scripts += float(ph.get("scripts", 0.0))
 		max_after = maxf(max_after, a)
 		if a > 20.0:
 			heavy += 1
 		sum_frame += float(ph.get("scripts", 0.0)) + a + float(ph.get("render_main", 0.0)) \
 			+ float(ph.get("physics", 0.0)) + float(ph.get("between", 0.0))
 	return {"n": n, "frame": sum_frame / maxf(float(n), 1.0),
-		"after": sum_after / maxf(float(n), 1.0), "heavy": heavy, "max_after": max_after}
+		"after": sum_after / maxf(float(n), 1.0), "scripts": sum_scripts / maxf(float(n), 1.0), "heavy": heavy, "max_after": max_after}
 
 
 func _print(label: String, r: Dictionary) -> void:
-	print("bisect %-46s frames %4d  mean %5.1f ms  after-scripts mean %5.2f max %5.1f  >20 ms in %3d" % [
-		label, int(r["n"]), float(r["frame"]), float(r["after"]), float(r["max_after"]), int(r["heavy"])])
+	print("bisect %-46s frames %4d  mean %5.1f ms  scripts %5.1f  after-scripts mean %5.2f max %5.1f  >20 ms in %3d" % [
+		label, int(r["n"]), float(r["frame"]), float(r["scripts"]), float(r["after"]), float(r["max_after"]), int(r["heavy"])])
 
 
 func _wait(tree: SceneTree, secs: float) -> void:

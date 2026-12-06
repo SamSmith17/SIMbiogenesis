@@ -1818,11 +1818,58 @@ static func critical_path(tl: Dictionary) -> float:
 ##   units: {id: {visible, xf: Transform3D (identity = installed)}}
 ##   done (jobs finished), stage (label of the latest job under way).
 static func state_at(tl: Dictionary, t: float, with_units: bool = true) -> Dictionary:
+	return _state(tl, t, with_units, {})
+
+
+## state_at(tl, t), worked out from the state just before it: a piece only
+## moves while its own carry or fit job runs, so only the pieces of the jobs
+## running between the two times are posed again (`prev` is changed and
+## returned). `moved` in the result lists them. A build of a few hundred
+## pieces cost 2.5 ms a frame posing every one.
+static func state_from(tl: Dictionary, t: float, prev: Dictionary) -> Dictionary:
+	if not prev.has("t") or (prev.get("units", {}) as Dictionary).size() != (tl["unit"] as Dictionary).size():
+		var full := _state(tl, t, true, {})
+		full["moved"] = (full["units"] as Dictionary).keys()
+		return full
+	var by_job := _units_by_job(tl)
+	var jobs: Array = tl["jobs"]
+	var lo := minf(t, float(prev["t"]))
+	var hi := maxf(t, float(prev["t"]))
+	var units: Dictionary = prev["units"]
+	var moved: Array = []
+	for k in jobs.size():
+		var j: Dictionary = jobs[k]
+		if float(j["t0"]) < 0.0 or float(j["t0"]) > hi or float(j["t1"]) < lo or not by_job.has(k):
+			continue
+		for id in by_job[k]:
+			units[id] = unit_pose(tl, id, t)
+			moved.append(id)
+	var out := _state(tl, t, false, units)
+	out["moved"] = moved
+	return out
+
+
+## job index -> the pieces it carries or fits (kept on the plan).
+static func _units_by_job(tl: Dictionary) -> Dictionary:
+	if not tl.has("units_by_job"):
+		var m := {}
+		var um: Dictionary = tl["unit"]
+		for id in um:
+			for key in ["carry", "install"]:
+				var k := int((um[id] as Dictionary)[key])
+				if k >= 0:
+					if not m.has(k):
+						m[k] = []
+					(m[k] as Array).append(str(id))
+		tl["units_by_job"] = m
+	return tl["units_by_job"]
+
+
+static func _state(tl: Dictionary, t: float, with_units: bool, units: Dictionary) -> Dictionary:
 	var jobs: Array = tl["jobs"]
 	var ws: Array = []
 	for w in tl["workers"]:
 		ws.append(_worker_at(w, jobs, t))
-	var units := {}
 	if with_units:
 		var um: Dictionary = tl["unit"]
 		for id in um:

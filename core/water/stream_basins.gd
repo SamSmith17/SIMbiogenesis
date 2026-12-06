@@ -66,7 +66,8 @@ static func find_pits(ground: PackedFloat32Array, carved: PackedByteArray,
 ## (PackedVector2Array centres), z (PackedFloat32Array), cell, spill_y, floor_y,
 ## volume_m3, area_m2, stage (PackedVector3Array: level, volume, area), open}.
 ## `open` = the hollow is not closed below spill_y within reach (it leaks out
-## sideways somewhere lower than the channel's rim): not a basin.
+## sideways somewhere lower than the channel's rim): not a basin, and its
+## cells and stage are only what was filled before the leak was found.
 ## `dams` = segments [Vector2 a, Vector2 b] the fill may not cross: the
 ## channel itself leaves the hollow at the spill station and keeps falling
 ## below the spill height, so without a dam across it there the fill runs on
@@ -84,7 +85,10 @@ static func flood(seed: Vector2, spill_y: float, ground_fn: Callable,
 	var head := 0
 	var floor_y := INF
 	var open := false
-	while head < queue.size():
+	# Once it leaks it is not a basin, and nobody reads the rest of an open
+	# one: stop there. Filling the whole 320 m square for every open hollow was
+	# most of a 6 s freeze after a map with many streams loaded.
+	while head < queue.size() and not open:
 		if cells.size() >= MAX_CELLS:
 			open = true
 			break
