@@ -10,7 +10,7 @@ extends SceneTree
 ## Carries EXPECTED_CHECKS: a Godot runtime error aborts the enclosing test function while the
 ## suite still prints PASS.
 
-const EXPECTED_CHECKS := 83
+const EXPECTED_CHECKS := 108
 
 const P_SKY := "res://core/env/sky.gdshader"
 const P_SKY_INC := "res://core/env/sky_clouds.gdshaderinc"
@@ -42,6 +42,7 @@ func _initialize() -> void:
 	_test_snap_and_uv()
 	_test_fade_and_projection()
 	_test_strength()
+	_test_look_rules()
 	_test_needs_update()
 	_test_mirrors()
 	_test_moved_text()
@@ -124,20 +125,85 @@ func _test_fade_and_projection() -> void:
 func _test_strength() -> void:
 	var s := func(alt: float, detail: int = 1, en: bool = true, clr: bool = false, user: float = 0.6, hl: bool = false) -> float:
 		return CloudShadowMath.strength(alt, detail, en, clr, user, hl)
-	_check("strength: the player's setting by day", is_equal_approx(s.call(30.0), 0.6) and is_equal_approx(s.call(6.0), 0.6))
+	var full := 0.6 * CloudShadowMath.MAP_DEPTH
+	_check("strength: the player's setting x MAP_DEPTH by day", is_equal_approx(s.call(30.0), full) and is_equal_approx(s.call(6.0), full))
 	_check("strength 0 at cloud detail 0", s.call(30.0, 0) == 0.0)
 	_check("strength 0 with the player's shadows off", s.call(30.0, 1, false) == 0.0)
 	_check("strength 0 under the clear-sky override", s.call(30.0, 1, true, true) == 0.0)
 	_check("strength 0 under --headless", s.call(30.0, 1, true, false, 0.6, true) == 0.0)
 	_check("strength 0 with the sun at 2 degrees or under the horizon", s.call(2.0) == 0.0 and s.call(0.0) == 0.0 and s.call(-20.0) == 0.0)
 	var mid: float = s.call(4.0)
-	_check("strength fades in between 2 and 6 degrees", mid > 0.0 and mid < 0.6 and float(s.call(3.0)) < mid and mid < float(s.call(5.0)))
+	_check("strength fades in between 2 and 6 degrees", mid > 0.0 and mid < full and float(s.call(3.0)) < mid and mid < float(s.call(5.0)))
 	_check("strength follows the user setting and is clamped to 0..1", s.call(30.0, 1, true, false, 0.0) == 0.0
 		and is_equal_approx(s.call(30.0, 1, true, false, 5.0), 1.0) and s.call(30.0, 1, true, false, -1.0) == 0.0)
 	_check("strength of garbage is 0", s.call(NAN) == 0.0 and s.call(30.0, 1, true, false, NAN) == 0.0)
 	_check("is_active: detail 1+, shadows on, no override (the sun does not matter)", CloudShadowMath.is_active(1, true, false)
 		and CloudShadowMath.is_active(3, true, false) and not CloudShadowMath.is_active(0, true, false)
 		and not CloudShadowMath.is_active(2, false, false) and not CloudShadowMath.is_active(2, true, true))
+
+
+func _deck(layers: Array, cells: int = 0) -> Dictionary:
+	var la := PackedVector4Array()
+	la.resize(3)
+	for i in mini(layers.size(), 3):
+		la[i] = layers[i]
+	return {"cloud_layers_a": la, "cloud_cell_count": cells, "cloud_ground_y": 0.0}
+
+
+## Slice 6b: how dark, how soft, and that the map moves light instead of removing it.
+func _test_look_rules() -> void:
+	var G := CloudDeck.Genus
+	_check("block: a kilometre of cumulus takes about four fifths", absf(CloudShadowMath.block(G.CU, 1.0) - (1.0 - exp(-1.6))) < 1e-6)
+	_check("block: held between its floor and ceiling", is_equal_approx(CloudShadowMath.block(G.SC, 0.01), CloudShadowMath.BLOCK_MIN)
+		and is_equal_approx(CloudShadowMath.block(G.NS, 6.0), CloudShadowMath.BLOCK_MAX))
+	_check("block: deeper cloud is never lighter", CloudShadowMath.block(G.CU, 0.3) < CloudShadowMath.block(G.CU, 0.8)
+		and CloudShadowMath.block(G.CU, 0.8) <= CloudShadowMath.block(G.CU, 3.0))
+	_check("block: altostratus, altocumulus and stratus pass more light than cumulus of the same depth",
+		CloudShadowMath.block(G.AS, 1.0) < CloudShadowMath.block(G.AC, 1.0)
+		and CloudShadowMath.block(G.AC, 1.0) < CloudShadowMath.block(G.ST, 1.0)
+		and CloudShadowMath.block(G.ST, 1.0) < CloudShadowMath.block(G.CU, 1.0))
+	_check("block of garbage is finite", is_finite(CloudShadowMath.block(G.CU, NAN)) and is_finite(CloudShadowMath.block(99, INF)))
+	# The penumbra, by hand: 1 km up under a 30 degree sun = 1000 x 0.0093 x 2 / 0.5 = 37.2 m.
+	_check("penumbra by hand (1 km, 30 degrees)", absf(CloudShadowMath.penumbra_m(1000.0, 0.5) - 37.2) < 1e-3)
+	_check("penumbra grows with height and with a lower sun", CloudShadowMath.penumbra_m(4000.0, 0.5) > CloudShadowMath.penumbra_m(1000.0, 0.5)
+		and CloudShadowMath.penumbra_m(1000.0, 0.2) > CloudShadowMath.penumbra_m(1000.0, 0.9))
+	_check("penumbra is capped, and 0 for garbage", is_equal_approx(CloudShadowMath.penumbra_m(12000.0, 0.01), CloudShadowMath.PEN_MAX_M)
+		and CloudShadowMath.penumbra_m(NAN, 0.5) == 0.0 and CloudShadowMath.penumbra_m(-5.0, 0.5) == 0.0)
+	# The mean, by hand: cumulus at 0.35 cover, 1 km deep: 0.35 x 1.0 x block.
+	var cu := _deck([Vector4(G.CU, 1500.0, 2500.0, 0.35)])
+	_check("mean shadow by hand (fair cumulus)", absf(CloudShadowMath.mean_shadow(cu) - 0.35 * CloudShadowMath.block(G.CU, 1.0)) < 1e-6)
+	_check("mean shadow: no deck is 0, ice cloud casts none", CloudShadowMath.mean_shadow({}) == 0.0
+		and CloudShadowMath.mean_shadow(_deck([Vector4(G.CI, 9000.0, 10000.0, 0.8)])) == 0.0)
+	var two := _deck([Vector4(G.SC, 1200.0, 1700.0, 0.5), Vector4(G.AC, 4000.0, 4400.0, 0.4)])
+	var a1 := 0.5 * 0.98 * CloudShadowMath.block(G.SC, 0.5)
+	var a2 := 0.4 * 0.9 * CloudShadowMath.block(G.AC, 0.4)
+	_check("mean shadow: two layers overlap at random", absf(CloudShadowMath.mean_shadow(two) - (1.0 - (1.0 - a1) * (1.0 - a2))) < 1e-6)
+	var tcu := Vector4(G.TCU, 1200.0, 5000.0, 0.4)
+	_check("mean shadow: a broken tower deck with cells keeps a quarter of its cover",
+		CloudShadowMath.mean_shadow(_deck([tcu], 3)) < CloudShadowMath.mean_shadow(_deck([tcu], 0)) * 0.3)
+	# The gain: the factor's mean over the ground is 1.
+	var s := 0.81
+	var m := CloudShadowMath.mean_shadow(cu)
+	var g := CloudShadowMath.gain(s, m)
+	_check("gain is 1 with no deck or no strength", CloudShadowMath.gain(s, 0.0) == 1.0 and CloudShadowMath.gain(0.0, 0.7) == 1.0)
+	_check("gain by hand", absf(g - 1.0 / (1.0 - s * m)) < 1e-6)
+	# Two kinds of ground: a share c under cloud (map value b), the rest in the sun (0).
+	var c := 0.35
+	var b := CloudShadowMath.block(G.CU, 1.0)
+	var mean_factor := c * CloudShadowMath.light_factor(b, s, g) + (1.0 - c) * CloudShadowMath.light_factor(0.0, s, g)
+	_check("the map moves light: the factor averages 1 over the ground", absf(mean_factor - 1.0) < 1e-6)
+	_check("...a shadow is darker than the mean and the sunlit ground brighter",
+		CloudShadowMath.light_factor(b, s, g) < 0.6 and CloudShadowMath.light_factor(0.0, s, g) > 1.1)
+	var closed := _deck([Vector4(G.NS, 600.0, 3600.0, 1.0)])
+	var mc := CloudShadowMath.mean_shadow(closed)
+	var bs := CloudShadowMath.balanced_strength(s, mc)
+	_check("under a closed deck the factor is 1 everywhere (nothing is dimmed twice)",
+		absf(CloudShadowMath.light_factor(mc, bs, CloudShadowMath.gain(s, mc)) - 1.0) < 1e-6)
+	_check("the strength is held back where the gaps would over-brighten, and left alone otherwise",
+		bs < s and is_equal_approx(CloudShadowMath.balanced_strength(s, m), s)
+		and is_equal_approx(CloudShadowMath.balanced_strength(s, 0.0), s))
+	_check("gain is capped, and 1 for garbage", is_equal_approx(CloudShadowMath.gain(1.0, 0.95), CloudShadowMath.GAIN_MAX)
+		and CloudShadowMath.gain(NAN, 0.5) == 1.0 and CloudShadowMath.balanced_strength(NAN, 0.5) == 0.0)
 
 
 func _state(t: float, centre: Vector2 = Vector2.ZERO, sun: Vector3 = Vector3(0.0, 1.0, 0.0),
@@ -182,11 +248,32 @@ func _test_mirrors() -> void:
 	_check("the reader's window edge fade is CloudShadowMath's",
 		absf(_float_after(rd, "const float CLOUD_SHADOW_EDGE0 =") - CloudShadowMath.EDGE_FADE_FROM) < 1e-6
 		and absf(_float_after(rd, "const float CLOUD_SHADOW_EDGE1 =") - CloudShadowMath.EDGE_FADE_TO) < 1e-6)
-	_check("the reader declares both globals", rd.contains("global uniform sampler2D cloud_shadow_tex;")
-		and rd.contains("global uniform vec4 cloud_shadow_params;"))
+	_check("the reader declares the three globals", rd.contains("global uniform sampler2D cloud_shadow_tex;")
+		and rd.contains("global uniform vec4 cloud_shadow_params;") and rd.contains("global uniform float cloud_shadow_gain;"))
 	var i_zero := rd.find("if( strength <= 0.0")
-	_check("the reader returns 0.0 for strength 0 BEFORE it samples (strength 0 is the identity)",
-		i_zero > 0 and i_zero < rd.find("textureLod( cloud_shadow_tex"))
+	_check("the reader returns 1.0 for strength 0 BEFORE it samples (strength 0 is the identity)",
+		i_zero > 0 and i_zero < rd.find("textureLod( cloud_shadow_tex")
+		and rd.substr(i_zero, 80).contains("return 1.0;"))
+	_check("the reader's factor is ( 1 - strength x s ) x gain, and exactly 1 outside the window",
+		rd.contains("float lit = ( 1.0 - strength * s ) * max( cloud_shadow_gain, 1.0 );") and rd.contains("return mix( 1.0, lit, fade );"))
+	var pairs := {"CLS_BLOCK_K": CloudShadowMath.BLOCK_K, "CLS_BLOCK_MIN": CloudShadowMath.BLOCK_MIN,
+		"CLS_BLOCK_MAX": CloudShadowMath.BLOCK_MAX, "CLS_BLOCK_AS": CloudShadowMath.BLOCK_AS,
+		"CLS_BLOCK_AC": CloudShadowMath.BLOCK_AC, "CLS_BLOCK_ST": CloudShadowMath.BLOCK_ST,
+		"CLS_BLOCK_TOWER": CloudShadowMath.BLOCK_TOWER, "CLS_BLOCK_ANVIL": CloudShadowMath.BLOCK_ANVIL,
+		"CLS_SUN_RAD": CloudShadowMath.SUN_RAD, "CLS_PEN_GAIN": CloudShadowMath.PEN_GAIN,
+		"CLS_PEN_MAX_M": CloudShadowMath.PEN_MAX_M, "CLS_PEN_MIN_SUN_Y": CloudShadowMath.PEN_MIN_SUN_Y}
+	var look_ok := true
+	var look_bad := PackedStringArray()
+	for k in pairs.keys():
+		if absf(_float_after(mp, "const float %s =" % k) - float(pairs[k])) > 1e-6:
+			look_ok = false
+			look_bad.append(k)
+	_check("the map shader's look constants (block, penumbra) are CloudShadowMath's", look_ok, ", ".join(look_bad))
+	_check("the map shader takes a cumulus at ONE height (one cloud, one shadow)", mp.contains("shape = cl_cumulus( p, p, field_cover, foot, heavy );"))
+	_check("the map shader softens each layer with four taps a penumbra apart", mp.count("a += cls_layer(") == 4
+		and mp.contains("open *= 1.0 - 0.25 * a * cls_block( genus, thick );"))
+	_check("a tower shades along its whole height (the ray's nearest approach to its axis)",
+		mp.contains("clamp( -dot( q, slope ) / sl2, hb, ht )"))
 	_check("the reader's uv is the window arithmetic of world_to_uv", rd.contains("( world_pos.xz - cloud_shadow_params.xy ) / cloud_shadow_params.z + vec2( 0.5 )"))
 	_check("the map shader's texel count and sun floor are CloudShadowMath's",
 		absf(_float_after(mp, "const float CLS_TEX_PX =") - float(CloudShadowMath.TEX_PX)) < 1e-6
@@ -203,6 +290,8 @@ func _test_mirrors() -> void:
 		pt.contains("cloud_shadow_tex={\n\"type\": \"sampler2D\""))
 	_check("project.godot declares cloud_shadow_params as a vec4 global with strength 0",
 		pt.contains("cloud_shadow_params={\n\"type\": \"vec4\",\n\"value\": Vector4(0, 0, 8000, 0)"))
+	_check("project.godot declares cloud_shadow_gain as a float global of 1",
+		pt.contains("cloud_shadow_gain={\n\"type\": \"float\",\n\"value\": 1.0"))
 	_check("the map shader reads the cell and layer uniforms the sky declares, by the same names",
 		_uniforms_match(mp))
 
@@ -276,10 +365,10 @@ func _test_readers() -> void:
 	var bad := PackedStringArray()
 	for k in READERS.keys():
 		var t := _txt(READERS[k])
-		if not t.contains("#include \"%s\"" % P_READ) or t.count("cloud_shadow_at(") != 1:
+		if not t.contains("#include \"%s\"" % P_READ) or t.count("cloud_light_at(") != 1:
 			all_ok = false
 			bad.append(k)
-	_check("every reader includes the helper once and calls cloud_shadow_at once", all_ok, ", ".join(bad))
+	_check("every reader includes the helper once and calls cloud_light_at once", all_ok, ", ".join(bad))
 	var no_inst := true
 	for p in [P_READ, P_MAP, READERS["terrain"]]:
 		if _txt(p).contains("instance uniform"):
@@ -296,9 +385,9 @@ func _test_readers() -> void:
 	var fol := _txt(READERS["foliage"])
 	var i_l := fol.find("void light()")
 	var i_f := fol.find("void fragment()")
-	var i_s := fol.find("cloud_shadow_at(")
-	_check("foliage darkens only the directional light, inside its own light()",
-		i_l > 0 and i_s > i_l and i_s < i_f and fol.substr(i_l, i_s - i_l).contains("if (LIGHT_IS_DIRECTIONAL)"))
+	var i_s := fol.find("cloud_light_at(")
+	_check("foliage takes it on its albedo in fragment(), like the ground (not in light()), before the selection glow",
+		i_l > 0 and i_f > i_l and i_s > i_f and i_s < fol.find("ALBEDO    = veg_hl_albedo(ALBEDO);"))
 	var no_light := true
 	for k in ["terrain", "leaf_canopy", "impostor", "grass"]:
 		if _txt(READERS[k]).contains("void light("):
@@ -307,14 +396,15 @@ func _test_readers() -> void:
 	_check("terrain: both terrain shaders get it through the shared body",
 		_txt("res://core/terrain/terrain_detail.gdshader").contains("terrain_detail_body.gdshaderinc")
 		and _txt("res://core/terrain/terrain_detail_no_sdfgi.gdshader").contains("terrain_detail_body.gdshaderinc"))
-	_check("terrain, grass and canopy multiply by exactly 1.0 at strength 0 (a 1.0 - K * s form)",
-		_txt(READERS["terrain"]).contains("ALBEDO = col * (1.0 - CLOUD_SHADOW_K * cloud_shadow_at(v_world_pos));")
-		and _txt(READERS["grass"]).contains("ALBEDO = albedo * (1.0 - CLOUD_SHADOW_K * cloud_shadow_at(v_world_pos));")
-		and _txt(READERS["leaf_canopy"]).contains("ALBEDO *= 1.0 - CLOUD_SHADOW_K * cloud_shadow_at(v_world_pos);")
-		and _txt(READERS["impostor"]).contains("ALBEDO *= 1.0 - CLOUD_SHADOW_K * cloud_shadow_at(v_origin);"))
+	_check("every reader multiplies its albedo by the one factor (exactly 1.0 at strength 0)",
+		_txt(READERS["terrain"]).contains("ALBEDO = col * cloud_light_at(v_world_pos);")
+		and _txt(READERS["grass"]).contains("ALBEDO = albedo * cloud_light_at(v_world_pos);")
+		and _txt(READERS["leaf_canopy"]).contains("ALBEDO *= cloud_light_at(v_world_pos);")
+		and _txt(READERS["foliage"]).contains("ALBEDO   *= cloud_light_at(v_world_pos);")
+		and _txt(READERS["impostor"]).contains("ALBEDO *= cloud_light_at(v_origin);"))
 	_check("the impostor reads the shadow at the tree's foot (v_origin), unshaded",
 		_txt(READERS["impostor"]).contains("render_mode unshaded") and _txt(READERS["impostor"]).contains("varying vec3 v_origin;"))
-	_check("the reader constant K is a single named constant", _txt(P_READ).count("const float CLOUD_SHADOW_K =") == 1)
+	_check("the old per-reader constant is gone (the depth is the strength alone)", not _txt(P_READ).contains("CLOUD_SHADOW_K"))
 	# A private world (the impostor bake, the Tune-look studio) must not take the map's shadow.
 	var rd := _txt(P_READ)
 	_check("the helper has a per-material switch and applies it before sampling",

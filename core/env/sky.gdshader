@@ -35,6 +35,11 @@ group_uniforms horizon;
 	// 0 = no band (the original look). Height in sin(elevation).
 	uniform float horizon_haze : hint_range( 0.0, 1.0, 0.01 ) = 0.0;
 	uniform float horizon_haze_height : hint_range( 0.001, 0.5, 0.001 ) = 0.07;
+	// The weather's airlight (core/env/horizon_model.gd, pushed by main.gd): the colour of the
+	// air along a level line of sight, and how far the low sky and distant cloud take it.
+	// Grey under a cloud deck, the clear day's haze otherwise. 0 = a clear day, nothing changes.
+	uniform vec3 weather_air_color : source_color = vec3( 0.68, 0.78, 0.94 );
+	uniform float weather_air : hint_range( 0.0, 1.0, 0.01 ) = 0.0;
 
 group_uniforms sun; // First DirectionalLight3D will be the sun
 	uniform vec3 sun_color : source_color = vec3( 10.0, 8.0, 1.0 );
@@ -573,6 +578,15 @@ void sky()
 	float _moon_sky = _moon_up * _moon_phase_lit * moon_sky_glow;
 	_night += vec3( 0.06, 0.09, 0.16 ) * _moon_sky * ( 0.55 + 0.45 * ( 1.0 - _up ) );
 	_sky_color = mix( _sky_color, _night, _night_amount );
+	// Under a cloud deck the air low in the sky is lit by the deck, not by the clear day's
+	// blue: the gradient goes to the weather's airlight toward the horizon, and a little of it
+	// everywhere (a gap in an overcast is seen through that air). The layered sky only.
+	if( weather_air > 0.001 && cloud_detail >= 1 )
+	{
+		vec3 _wx_air = mix( weather_air_color, _sky_color, _night_amount * 0.9 );
+		float _wx_low = exp( -max( EYEDIR.y - horizon_height, 0.0 ) * 7.0 );
+		_sky_color = mix( _sky_color, _wx_air, weather_air * ( 0.3 + 0.6 * _wx_low ) );
+	}
 	// Sky luminance the STARS block uses to wash out the faint stars: the whole
 	// sky, so the twilight glow hides them exactly as the moon does and they
 	// emerge as it fades instead of on a separate timer.

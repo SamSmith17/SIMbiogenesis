@@ -401,7 +401,7 @@ void fragment() {
 		rough = mix(1.0, mix(0.72, 0.88, depth_t), cover);
 	}
 
-	ALBEDO = col * (1.0 - CLOUD_SHADOW_K * cloud_shadow_at(v_world_pos));
+	ALBEDO = col * cloud_light_at(v_world_pos);
 	ROUGHNESS = rough;
 	METALLIC = 0.0;
 #ifdef TERRAIN_CUSTOM_AMBIENT

@@ -217,7 +217,7 @@ void fragment() {
 	light_mul += veg_fill * (1.0 - night_factor);
 	ALBEDO = veg_saturate(albedo, veg_saturation) * light_mul;
 	// F-042 slice 6a: the cloud shadow at the tree's foot (this tier is unshaded: dim the albedo).
-	ALBEDO *= 1.0 - CLOUD_SHADOW_K * cloud_shadow_at(v_origin);
+	ALBEDO *= cloud_light_at(v_origin);
 	// Unshaded: the Select glow rides ALBEDO (EMISSION is not read here).
 	ALBEDO = veg_hl_albedo(ALBEDO) + veg_hl_emission();
 }

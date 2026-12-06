@@ -1034,17 +1034,28 @@ Godot.exe.exe --headless --path . --script core/weather/metar_selftest.gd
 # archive for the world's own station in June 2024, SKIPPED when the network is down):
 #   tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/metar_cloud_check.gd -Label metar_cloud -Timeout 900
 # Cloud shadows on the ground (offline - CloudShadowMath: the window snapped to texels, world <-> uv, the edge fade, the
-# projection along the sun's ray, the strength rule, when to redraw; the mirrored constants, the moved sky text defined once,
-# every reader shader, project.godot's two globals, Main's dimmer standing down; parsed as text, nothing headless compiles a shader.
-# EXPECTED_CHECKS; --import first):
+# projection along the sun's ray, the strength rule, when to redraw; the 6b look rules: light lost by cloud depth, the penumbra,
+# a deck's mean shadow, the readers' gain and the held-back strength, a factor that averages 1; the mirrored constants, the moved
+# sky text defined once, every reader shader, project.godot's three globals, Main's dimmer standing down; parsed as text,
+# nothing headless compiles a shader. EXPECTED_CHECKS; --import first):
 Godot.exe.exe --headless --path . --script core/env/cloud_shadow_selftest.gd
-# The same on a real world (WINDOWED, sandbox; run it on walton too): forced decks read back from the map's texture (share within
-# 0.1 of the cover with the sun overhead, no less under the real sun, the pattern moves by the drift, a blank deck is all clear),
-# strength 0 at detail 0 / override / night, Main's dimmer at 1.0, and IN THE WORLD from straight above: the ground under one
-# cell's shadow is darker with the map on, the three mirrored spots are not (a flipped axis would darken one):
+# The same on a real world (WINDOWED, sandbox; run it on walton too): forced decks read back from the map's texture (its mean
+# within 0.1 of the deck's own mean shadow, the same with the sun overhead and under the real sun, the readers' gain balancing
+# it, the pattern moves by the drift, a blank deck is all clear), strength 0 at detail 0 / override / night, Main's dimmer at
+# 1.0, and IN THE WORLD from straight above: the ground under one cell's shadow is darker with the map on, the three mirrored
+# spots are not; under fair cumulus the picture's mean brightness stays while light and dark spread apart; drone shots:
 #   tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/cloud_shadow_check.gd -Label cloud_shadow -Timeout 900
 # How much each kind of surface darkens (NOT a check; a closed deck, three views on / off, what is drawn by shader):
 #   tools\harness.ps1 -World mtvernon -RunScript res://tools/diag/cloud_shadow_reader_probe.gd -Label shadow_probe -Timeout 900
+# The horizon follows the weather (offline - HorizonModel: amount 0 and a clear dry day are the identity, the deck summary,
+# overcast and rain decks give a grey / dark grey airlight, humidity whitens and thickens, rain thickens, the band rule, the
+# mirrors of the sky include's greys and opacities, the sky uniforms and Main's wiring as text). EXPECTED_CHECKS; --import first:
+Godot.exe.exe --headless --path . --script core/env/horizon_model_selftest.gd
+# The same on a real world (WINDOWED, sandbox; an open site): forced decks and weather, a level camera 300 m up; the strip at
+# the horizon line is blue on a clear dry day, grey under stratocumulus, darker grey under nimbostratus, blue again with the
+# setting at 0; damp air is whiter and thicker, rain thicker still; the fog, the sky below the line and the airlight are one
+# colour. Shots under screenshots\horizon_wx\:
+#   tools\harness.ps1 -World walton -RunScript res://tools/checks/horizon_weather_check.gd -Label horizon_wx -Timeout 900
 # The towers' 3D noise volume (offline - CloudNoise3D: 64 slices of RG8, the same
 # bytes every build, both channels using their range, seamless in x / y / z; prints
 # the build time). EXPECTED_CHECKS; --import first:
@@ -12851,13 +12862,13 @@ of what made the first watercolor look like fog.
 - ⚠ The Read tool caches images by path: copy a re-shot PNG to a new name
   before looking at it again.
 
-## Clouds by type (core/env/cloud_deck.gd, F-042 Phases 1-6a)
+## Clouds by type (core/env/cloud_deck.gd, F-042 Phases 1-6b)
 
 Plan: `plans/CLOUD_TYPES_PLAN.md`. Built: the pure resolver and its weather
 supply (Phase 1), the "Cloud detail" setting (2), the driver (3a) and the layered
 sky from cloud detail 1 up (3b), the convective towers' plumbing (4a) and look (4b),
-observed layers from METARs (5), the cloud shadow texture on the ground (6a).
-Not built: the cloud shadows' look (6b: soft edges by height, strength curve, fog fade). The clouds change ONLY pictures: PV,
+observed layers from METARs (5), the cloud shadow texture on the ground (6a), its look and a horizon that follows the
+weather (6b). Not built: Phase 7 (the optional SunshineClouds2 trial). The clouds change ONLY pictures: PV,
 `weather_light_factor`, the bake and simkit never read a genus or a deck.
 - **`CloudDeck`** (static, autoload-free, `Genus` ids 0-11 and `Org` ids pinned
   for the shader): `resolve(sample, abs_hour, site_seed)` -> up to 3 layers
@@ -13130,67 +13141,118 @@ Not built: the cloud shadows' look (6b: soft edges by height, strength curve, fo
   - Not done: the stations' own elevation, MADIS / non-IEM sources, a second station
     to blend toward the edge of the 60 km fade.
 
-- **Cloud shadows on the ground (F-042 slice 6a; `core/env/cloud_shadow_*`).**
-  - `CloudShadowMap` (Main child "CloudShadowMap", made beside "CloudSky") keeps a 256 x 256 map, R = how much of the sun the
-    clouds above a spot take (0..1), in an 8 km window round the camera, snapped to whole texels (31.25 m) so it does not shimmer.
+- **Cloud shadows on the ground (F-042 slices 6a + 6b; `core/env/cloud_shadow_*`).**
+  - `CloudShadowMap` (Main child "CloudShadowMap", made beside "CloudSky") keeps a 256 x 256 map, R = the share of its light
+    a spot loses to the clouds above it (0..1), in an 8 km window round the camera, snapped to whole texels (31.25 m) so it
+    does not shimmer.
     A bare 2D-only SubViewport + a ColorRect with `cloud_shadow_map.gdshader`; each redraw is UPDATE_ONCE and the node sets it
     back to UPDATE_DISABLED a frame later itself. Redrawn only when `CloudShadowMath.needs_update` says so (the deck, the drift
     past half a texel, the sun past 0.5 degrees, the window's centre moved; at most 4 Hz). It reads the deck from
     `CloudSkyDriver.pushed_uniforms()` and the drift (`_cloud_drift_m`) from Main, the same values the sky shader reads.
   - The map shader draws the SAME clouds as the sky: a texel's cloud is the sun ray's point on the layer, `xz + L.xz / L.y x
     height` (L.y held to 0.03), minus the layer's drift, through the sky's own per-genus cover functions. Low and mid layers
-    only (ice cloud casts none yet), combined as 1 - prod(1 - a); each convective cell a soft disc (tower + anvil). The
-    cross-wind pivot of Sc / Ac is the window's centre, within a texel of the camera.
+    only (ice cloud casts none), combined as a product of what each lets through. The cross-wind pivot of Sc / Ac is the
+    window's centre, within a texel of the camera.
+  - **The look (6b), all in the map shader** (`cls_layer`, mirrored by `CloudShadowMath`):
+    - **Light lost by depth.** A layer takes alpha x `cls_block(genus, thick_km)` = 1 - exp(-1.6 km), held to 0.35..0.9;
+      altostratus x 0.65, altocumulus x 0.75, stratus x 0.8; a tower 0.9, its anvil 0.6. Estimates.
+    - **Soft edges that grow with height.** Penumbra = height x 0.0093 (the sun's angular size) x `PEN_GAIN` 2 / max(sun
+      height, 0.1), at most 400 m. Each layer is four taps half a penumbra out (never under half a texel), with the noise
+      octaves finer than that footprint faded. Cumulus at 1.2 km is soft over ~25 m, altocumulus at 4 km over ~90 m.
+    - **One cloud, one shadow.** Both cumulus taps are taken at ONE height (base + half the lift). In 6a they were projected
+      from two heights and a low sun doubled and swelled the shadow (0.38 of the ground overhead, 0.50 at 34 degrees).
+    - **A tower shades along its whole height**: the nearest approach of the sun's ray to the cell's axis between base and
+      top, a TCu narrowing upward, the edge softened by the penumbra.
+  - **The map MOVES light, it does not remove it.** SolarUI already dims the sun for the cloud cover as a whole
+    (`weather_light_factor`). So the readers' factor is (1 - strength x s) x gain with gain = 1 / (1 - strength x mean),
+    where `mean` = `CloudShadowMath.mean_shadow(deck)` (cover x opacity x block, layers overlapped at random): it averages 1
+    over the ground. Sunlit gaps brighten, shadows darken. The gain is never over `GAIN_MAX` 1.6: instead of capping it,
+    the strength is held back (`balanced_strength`), so under a closed deck the factor is 1 everywhere (an overcast has no
+    cloud shadows, only the weather's dimming). `CloudShadowMap.state()` has `gain` and `mean`.
+  - Strength = the player's "Cloud shadow depth" (`Main.cloud_shadow_strength`, default 0.6, Settings -> Environment ->
+    Clouds, saved in `[rendering_adv]`) x `MAP_DEPTH` 1.35, so 0.6 puts a spot under the deepest cloud (block 0.9) at 0.27 of
+    its light before the gain.
   - **Text MOVED, not edited** (byte for byte, spliced back and compared): the value-noise primitives of `sky.gdshader`
     (`lerp` .. `single_value_cubic`) are `core/env/sky_noise_value.gdshaderinc`; the cover block of
     `sky_clouds.gdshaderinc` (the mirrored ids, `cl_etage`, `cl_shell_t`, `cl_n` .. `cl_veil_sheet`) and `cl_opacity` are
     `core/env/sky_clouds_cover.gdshaderinc`. Both original files include them where the text stood. The cover include has no
     uniform and includes nothing: the includer declares the noise first. `cl_cirrus` stays in the sky include (it reads the
     cirrus uniforms). `cloud_deck_selftest` now reads the include and the cover file together.
-  - Two globals in project.godot `[shader_globals]` (never added at runtime): `cloud_shadow_tex` (sampler2D) and
-    `cloud_shadow_params` (vec4: centre x, centre z, extent m, strength 0..1). Nothing can read a global back at runtime:
-    `CloudShadowMap.state()["params"]` is what was last published. The map writes a RAW linear amount (viewport not HDR, the
-    readers use no source_color hint).
-  - Readers include `core/env/cloud_shadow.gdshaderinc` and call `cloud_shadow_at(world_pos)`: it returns exactly 0.0
-    BEFORE sampling when the strength is 0, and fades to 0 over the window's outer 10 %. `CLOUD_SHADOW_K` 0.55 is the one
-    darkening constant (6b tunes it). Terrain (the shared body of both terrain shaders, `v_world_pos`): ALBEDO x (1 - K s).
-    Grass and leaf canopy (`v_world_pos`): ALBEDO x (1 - K s). Impostor (unshaded, `v_origin`, the tree's foot): ALBEDO x
-    (1 - K s). Foliage has its own `light()`: only the DIRECTIONAL light's attenuation is dimmed. None gained an `instance
-    uniform` or a `light()`.
+  - Three globals in project.godot `[shader_globals]` (never added at runtime): `cloud_shadow_tex` (sampler2D),
+    `cloud_shadow_params` (vec4: centre x, centre z, extent m, strength 0..1) and `cloud_shadow_gain` (float, 1 = none).
+    Nothing can read a global back at runtime: `CloudShadowMap.state()` holds what was last published. The map writes a RAW
+    linear amount (viewport not HDR, the readers use no source_color hint).
+  - Readers include `core/env/cloud_shadow.gdshaderinc` and multiply ALBEDO by `cloud_light_at(world_pos)`: exactly 1.0
+    BEFORE sampling when the strength is 0, and back to 1 over the window's outer 10 %. Terrain (the shared body of both
+    terrain shaders), grass, leaf canopy and foliage at `v_world_pos`; the impostor at `v_origin` (the tree's foot). All on
+    ALBEDO, so a forest and the field beside it darken by the same share (6a dimmed only foliage's direct light, and a
+    conifer forest under haze lost 2 to 3 %). None has an `instance uniform`.
   - Strength is 0 (every reader exactly as before) at cloud detail 0, with the player's cloud shadows off, under
-    `clear_sky_override`, with the sun under 2 degrees (full from 6), suspended, and under --headless. Else the player's
-    `cloud_shadow_strength` x the sun fade. `Main._compute_cloud_shadow_factor()` returns 1.0 while the map applies
-    (`is_active`: detail 1+, shadows on, no override), so the light is not dimmed twice; detail 0 keeps the old single
-    dimmer. `weather_light_factor` is untouched. THE SIMULATION NEVER READS ANY OF THIS.
+    `clear_sky_override`, with the sun under 2 degrees (full from 6), suspended, and under --headless.
+    `Main._compute_cloud_shadow_factor()` returns 1.0 while the map applies (`is_active`: detail 1+, shadows on, no
+    override), so the light is not dimmed twice; detail 0 keeps the old single dimmer. `weather_light_factor` is
+    untouched. THE SIMULATION NEVER READS ANY OF THIS.
   - Under `clear_sky_override` the map is not redrawn (strength 0 stops the readers); `force_clear()` keeps the strength and
     gives an all-clear map.
-  - **Private worlds take no shadow.** The two globals reach EVERY world, and a studio's x / z mean nothing to the map. The
+  - **Private worlds take no shadow.** The globals reach EVERY world, and a studio's x / z mean nothing to the map. The
     helper has a per-material `uniform float cloud_shadow_receive` (1 by default, never an instance uniform); the impostor
     bake (`VegImpostorBaker._neutral_overrides`) and the Tune-look studio (`vegetation_preview_editor._apply_studio`) set
     it to 0. Without it a cloud over the real world's origin would be baked into the cached tree pictures. A new studio or
     bake that draws a reader shader must do the same.
   - `set_sun_override(dir)` (checks and look shots): the map is drawn as if the sun stood there; Vector3.ZERO hands it back.
-  - ⚠ **A low sun stretches a cumulus shadow.** A cumulus is two taps (its base, and a narrower outline part-way up), each
-    projected along the sun's ray from its own height. With the sun overhead fair cumulus at 0.35 cover shades 0.38 of the
-    ground; at a 34 degree sun 0.50, and a cloud smaller than the offset between the two taps casts two blobs (6b).
-  - ⚠ **How much a surface darkens depends on the reader.** Under a closed deck (strength 0.6 x K 0.55 = a third of the light):
-    open ground and lit broadleaf crowns lose about a fifth on screen; a dark conifer forest under haze 2 to 3 %, because
-    foliage dims its DIRECT light only and the haze carries most of that pixel. On Mount Vernon most distant forest is drawn
-    by `foliage.gdshader`, not by impostors (a red debug tint on shadowed impostors covered under 1 % of a 300 m top view).
-    Props, buildings, people and water are not readers: they keep full sun inside a shadow (6b decides).
-  - ⚠ **Measure under the realistic visual style.** The player's painted style (cel bands) flattens light and shade; the check
-    and the probe switch `RenderStylePrefs` to realistic for their shots and put it back.
-  - Gates: `core/env/cloud_shadow_selftest.gd` (83: the pure maths, the mirrored constants, the moved text exists once, every
-    reader, the private-world switch), `tools/checks/cloud_shadow_check.gd` (2026-12-05: Walton 29 / 0 with the ground under
-    the test cell at 0.83 of its brightness, Mount Vernon 29 / 0 at 0.97, the mirrored spots at 1.000 on both).
-  - **The sky is unchanged by the move:** `tools/diag/cloud_look_diag.gd` sheets from the working tree and from the committed
-    shader (its include copied in under a temporary name, `--shader=`) are byte-identical at cloud detail 1 and 2.
-  - **Cost** (2026-12-05, `gpu_toggle_bench` with `GPUBENCH_ONLY=cloud_shadow_off GPUBENCH_REPEAT=8`: each row an on / off
-    pair taken back to back): the tap costs about 0.05 ms on Mount Vernon (26.4 ms frame) and 0.07 ms on Walton (13.3 ms),
-    inside the run-to-run noise. Budget +0.4 ms: met. The map's own redraw is 256 x 256 at most four times a second.
-  - Not done: the look (6b: soft edges, the strength curve, the stretched and doubled cumulus shadow, fog fade, what props and
-    buildings do), a shadow from ice cloud, a tower's shadow from its whole height (a disc at its base height), the texel's
-    own ground height (every spot is projected from `cloud_ground_y`).
+  - Shadows fade with distance through the world's own fog; the map itself ends at the window's edge (4 km), with the
+    10 % fade.
+  - ⚠ **Measure under the realistic visual style, with every CanvasLayer hidden.** The player's painted style (cel bands)
+    flattens light and shade, and Walton opens in the settlement view, whose panels are on their own layers. The checks
+    switch `RenderStylePrefs` to realistic and hide every visible CanvasLayer for their shots, then put both back.
+  - **The sky is unchanged by the 6a move:** `tools/diag/cloud_look_diag.gd` sheets from the working tree and from the
+    committed shader (its include copied in under a temporary name, `--shader=`) were byte-identical at cloud detail 1 and 2.
+  - Gates (2026-12-05): `core/env/cloud_shadow_selftest.gd` (108) and `tools/checks/cloud_shadow_check.gd`: Walton 35 / 0
+    (the ground under the test cell at 0.52 of its brightness, mirrored spots 1.00; under fair cumulus the picture's mean
+    1.12 of the map-off picture, its spread 0.115 against 0.096), Mount Vernon 35 / 0 (0.86 through its haze; the map's mean
+    under a 34 degree sun 0.294 against 0.306 overhead).
+  - **Cost** (2026-12-05, `gpu_toggle_bench` with `GPUBENCH_ONLY=cloud_shadow_off GPUBENCH_REPEAT=8`, on / off pairs back to
+    back): inside the noise on both worlds (Mount Vernon 26.2 ms frames, pairs within ±0.1 ms after the first; Walton
+    13.2 ms, within ±0.2 ms). The four taps a layer are in the 256 px map only; a reader is still one tap. Budget +0.4 ms: met.
+  - Not done: buildings, props, people and water are not readers (they keep the weather's even light inside a shadow; the
+    building shaders are also drawn in private studios, which would each need the receive switch); a shadow from ice
+    cloud; the texel's own ground height (every spot is projected from `cloud_ground_y`); shadows past the 8 km window.
+
+- **The horizon follows the weather (F-042 slice 6b; `core/env/horizon_model.gd`, `HorizonModel`, pure).**
+  - The horizon is AIRLIGHT: one colour for the distance fog (`fog_light_color`), the sky below the line and the haze band
+    (`horizon_color`), and what distant cloud fades into. By day that colour used to be the player's fixed `day_haze_color`
+    (a clear day's blue) whatever the clouds did, so an overcast kept a blue horizon and blue far ridges.
+  - `HorizonModel.resolve(inputs)` -> {haze_color, air 0..1, density_mult, band_mult, band_height_mult, shade, grey, humid}.
+    - `deck_summary(uniforms)` reads the deck `CloudSkyDriver.pushed_uniforms()` holds: the opaque cover of the low and mid
+      layers (random overlap), their cover-weighted underside grey, the high veil. `GREY` and `OPACITY` mirror the sky
+      include's per-genus greys and `cl_opacity` (the selftest parses them).
+    - `shade` = smoothstep(0.1, 0.9, cover), or rain (0.2 to 2.5 mm/h): how much of the clear-day colour gives way to the
+      deck's own underside colour x grey (`deck_air_color`; dusk and night tints kept).
+    - Humidity (`WeatherService.humidity_pct`, 50 to 95 %) whitens a clear day's haze by up to half and thickens it x 1.3;
+      dry air thins it x 0.9. Rain thickens it by 1 + 0.3 R^0.7, capped x 3. An unknown humidity counts as 55 %.
+    - The haze band grows under a deck (`band_strength`: toward 0.95 by `BAND_GAIN` 0.6 x shade) and reaches higher.
+    - The player's amount (`Main.horizon_weather`, 0..1, default 1; Settings -> Environment -> Horizon -> "Horizon follows
+      the weather", saved in `[rendering_adv]`, in `HORIZON_HAZE_DEFAULTS`). At 0, on a clear dry day and under
+      `clear_sky_override` the result is the identity: the old colours and densities.
+  - Main (`_horizon_for_weather`, from `_update_environment`): the result replaces the daytime haze colour BEFORE the
+    hazard pass (smoke and dust still tint it), multiplies the fog density, and cuts `fog_aerial_perspective` by
+    0.85 x air. That last one matters: aerial perspective blends the radiance cubemap's SKY colour into far terrain, and
+    the cubemap is the old tier-0 sky, so far ridges stayed blue under a grey deck until it was cut.
+  - Sky shader: `weather_air_color` / `weather_air` (pushed by `_push_horizon_color` with `horizon_color`). From cloud
+    detail 1 the low sky takes the airlight (`weather_air x (0.3 + 0.6 x exp(-7 x height above the line))`), and
+    `clouds_layered`'s `far_col` (what distant cloud fades into) is the airlight. Detail 0 and the cubemap pass get only
+    the CPU side (fog, horizon colour, band).
+  - `Main.horizon_weather_state()` returns the last result; `horizon_inputs_override` {"rh", "rain_mmh"} forces the
+    weather for checks. Weather inputs are read at most once a second.
+  - The grey is the cloud underside's own colour x the deck's grey, pulled `DECK_NEUTRAL` 0.45 of the way to neutral (the
+    underside colour is a little lavender, and air under a deck is greyer than the cloud).
+  - Not done: the sun's side of the horizon brightening under thin cloud, a horizon tint from wet ground or snow, a
+    per-direction horizon (a storm on one side only).
+  - ⚠ Checks that compare skies must pin the air: `horizon_settings_check` sets the amount to 0 for its exact band
+    uniforms, and `cloud_types_look_check` sets `horizon_inputs_override` to dry air (in damp air a clear sky at cloud
+    detail 1 differs from detail 0 by the low-sky tint).
+  - Gates: `core/env/horizon_model_selftest.gd` (41) and `tools/checks/horizon_weather_check.gd` (18 / 0 on Walton and
+    Mount Vernon, 2026-12-05).
 
 ## Night sky (stars)
 
@@ -13323,6 +13385,8 @@ also now carries Sun, Twilight, Moon and Night sky (moved from Lighting) and
 Fog amount; Lighting keeps rendering (quality, shadows, ambient, glow, AO/GI,
 volumetric fog, tonemap, MSAA, god rays). Verify:
 `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/horizon_settings_check.gd`.
+Since 2026-12-05 the daytime haze colour and thickness also follow the weather (`HorizonModel`, "Horizon follows the
+weather"; see "Clouds by type"): `day_haze_color` is the CLEAR day's colour.
 
 **Night-sky look (visual polish pass).** The shader's TWILIGHT/NIGHT blocks are
 a solar-DEPRESSION model: `_sunset_amount` is 1 on the horizon and gone 15°

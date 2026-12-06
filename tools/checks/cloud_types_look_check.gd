@@ -134,6 +134,9 @@ func run(main: Node, _harness: Node) -> Dictionary:
 	# cover over the forced one every tick (_force sets the old sky's uniforms itself).
 	var solar_proc0 := solar.is_processing()
 	solar.set_process(false)
+	# The horizon follows the weather (HorizonModel): hold the air dry and rainless, so every
+	# look is judged in the same air and a clear sky is the same sky at every cloud detail.
+	main.set("horizon_inputs_override", {"rh": 0.3, "rain_mmh": 0.0})
 	var hidden := _hide_ui(main)
 	await _frames(tree, 30)
 
@@ -366,6 +369,7 @@ func run(main: Node, _harness: Node) -> Dictionary:
 			(n as CanvasLayer).visible = true
 	vp.use_taa = taa0
 	solar.set_process(solar_proc0)
+	main.set("horizon_inputs_override", {})
 	main.set("year", int(date0[0]))
 	main.set("month", int(date0[1]))
 	main.set("day", int(date0[2]))

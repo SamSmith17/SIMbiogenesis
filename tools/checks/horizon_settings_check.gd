@@ -5,7 +5,9 @@ extends RefCounted
 ## Each control reaches what it drives (sky-shader uniforms, the fog), the
 ## horizon colour follows the haze when matched, every value survives
 ## persist_settings → _load_persisted_settings, and the reset puts the
-## defaults back. Writes only the sandbox's sim_settings.cfg.
+## defaults back. "Horizon follows the weather" is set to 0 for the exact
+## uniform tests (at 1 the haze band grows under cloud); its own behaviour is
+## horizon_weather_check.gd's. Writes only the sandbox's sim_settings.cfg.
 
 var _fails: Array = []
 
@@ -49,7 +51,10 @@ func run(main: Node, _harness: Node) -> Dictionary:
 		"horizon_height_deg": 1.5, "horizon_softness_deg": 3.0, "horizon_haze": 0.8,
 		"horizon_haze_height_deg": 9.0, "haze_density_mult": 0.5, "haze_aerial_mult": 1.2,
 		"haze_sun_glow_mult": 2.0, "twilight_cool_bias": 0.3, "late_day_clearing": 0.7,
+		"horizon_weather": 0.0, "cloud_shadow_strength": 0.4,
 	}
+	var shadow0 := float(main.call("get_cloud_shadow_strength"))
+	_ok(_near(float(main.call("get_horizon_weather")), 1.0), "the horizon follows the weather by default")
 	var fog0 := env.fog_density
 	for k in want.keys():
 		ssc.call("apply_sky_setting", k, want[k])
@@ -92,5 +97,9 @@ func run(main: Node, _harness: Node) -> Dictionary:
 	_ok(bool(main.call("get_horizon_match_haze")) and _near(float(main.call("get_horizon_haze")), float(defaults["horizon_haze"])),
 		"defaults restore")
 	_ok(_col_near(sky.get_shader_parameter("horizon_color"), env.fog_light_color), "re-matched to the haze after reset")
+	_ok(_near(float(main.call("get_horizon_weather")), 1.0), "the reset puts 'follows the weather' back on")
+	_ok(float(sky.get_shader_parameter("horizon_haze")) >= float(defaults["horizon_haze"]) - 0.002,
+		"with it on, the haze band is the player's or stronger (%.2f)" % float(sky.get_shader_parameter("horizon_haze")))
+	ssc.call("apply_sky_setting", "cloud_shadow_strength", shadow0)
 	ssc.call("persist_settings")
 	return {"ok": _fails.is_empty(), "fails": _fails}

@@ -142,6 +142,8 @@ var _hz_height: HSlider
 var _hz_soft: HSlider
 var _hz_haze: HSlider
 var _hz_haze_h: HSlider
+var _hz_weather: HSlider
+var _cloud_shadow_depth: HSlider
 var _sky_zenith: ColorPickerButton
 var _sky_horizon: ColorPickerButton
 var _haze_density: HSlider
@@ -2034,11 +2036,12 @@ func _build_environment_tab(tabs: TabContainer) -> void:
 	_cirrus_wave_frequency = _add_slider(v, "Cirrus wave scale", 0.0, 5.0, 0.1, _on_cirrus_wave_frequency)
 	_cirrus_wave_intensity = _add_slider(v, "Cirrus wave intensity", 0.0, 2.0, 0.05, _on_cirrus_wave_intensity)
 	_cloud_shadows      = _add_check(v, "Cloud shadows", _on_cloud_shadows)
+	_cloud_shadow_depth = _add_slider(v, "Cloud shadow depth", 0.0, 1.0, 0.01, _sky_cb("cloud_shadow_strength"))
 	_add_cloud_deck_readout(v)
 	
 	v.add_child(HSeparator.new())
 	var cs_hint := Label.new()
-	cs_hint.text = "Cirrus adds high, streaky clouds (auto-driven by weather; slider is a boost). Cloud shadows dim the direct sun as clouds drift over — cheap global lighting, no ground projection."
+	cs_hint.text = "Cirrus adds high, streaky clouds (auto-driven by weather; slider is a boost). Cloud shadows lie on the ground under the clouds that cast them, softer under higher cloud (cloud detail Layered and up; at Flat the whole scene dims as clouds pass). Shadow depth is how dark they get."
 	cs_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	cs_hint.custom_minimum_size = Vector2(420, 0)
 	cs_hint.add_theme_color_override("font_color", C_TEXT_S)
@@ -2094,6 +2097,8 @@ func _build_horizon_haze_sections(v: VBoxContainer) -> void:
 	_hz_soft = _add_slider(v, "Horizon softness °", 0.05, 10.0, 0.05, _sky_cb("horizon_softness_deg"))
 	_hz_haze = _add_slider(v, "Horizon haze band", 0.0, 1.0, 0.01, _sky_cb("horizon_haze"))
 	_hz_haze_h = _add_slider(v, "Haze band height °", 0.5, 25.0, 0.5, _sky_cb("horizon_haze_height_deg"))
+	_hz_weather = _add_slider(v, "Horizon follows the weather", 0.0, 1.0, 0.01, _sky_cb("horizon_weather"))
+	_hz_weather.tooltip_text = "The horizon and the distance haze go grey under a cloud deck, dark under rain cloud, whiter and thicker in damp air, and thicker still in rain. 0 keeps the clear-day haze whatever the sky does."
 	_sky_zenith = _add_color_row(v, "Sky overhead", Color(0.25, 0.55, 0.95), _sky_cb("sky_zenith_color"))
 	_sky_horizon = _add_color_row(v, "Sky near horizon", Color(0.7, 0.85, 1.0), _sky_cb("sky_horizon_color"))
 	_add_hint(v, "Height moves the sky's horizon line up or down (degrees above level) — useful from a drone, where the terrain's edge sits below level. Softness is how far below the line the sky takes to reach the horizon colour. The haze band is a glow of that colour fading up into the sky; it is what blends hazy distant ground into the sky on flat land. The two sky colours are the clear daytime gradient (twilight and night paint over them).")
@@ -2168,6 +2173,7 @@ func _sync_horizon_haze_from_snapshot(snap: Dictionary) -> void:
 	var sliders := {
 		"horizon_height_deg": _hz_height, "horizon_softness_deg": _hz_soft,
 		"horizon_haze": _hz_haze, "horizon_haze_height_deg": _hz_haze_h,
+		"horizon_weather": _hz_weather, "cloud_shadow_strength": _cloud_shadow_depth,
 		"haze_density_mult": _haze_density, "haze_aerial_mult": _haze_aerial,
 		"haze_sun_glow_mult": _haze_sun_glow, "twilight_cool_bias": _dusk_cool,
 		"late_day_clearing": _late_clear,

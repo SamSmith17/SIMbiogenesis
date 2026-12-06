@@ -1,15 +1,18 @@
 extends RefCounted
 
-## The cloud shadow map (F-042 slice 6a) on a REAL world (sandbox, windowed):
+## The cloud shadow map (F-042 slices 6a / 6b) on a REAL world (sandbox, windowed):
 ##   tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/cloud_shadow_check.gd -Label cloud_shadow -Timeout 900
-## It reads the map's texture back and checks, with forced decks (CloudDeck.preset): the shadowed share
-## against the deck's opaque cover (+-0.1) with the sun overhead (a low sun stretches the shadow of a
-## cloud that has height, so the share is then larger), that the pattern moves by the drift (500 m = 16 texels),
+## It reads the map's texture back and checks, with forced decks (CloudDeck.preset): the map's mean
+## against the deck's own mean shadow (cover x opacity x how much light its depth takes, +-0.1) with
+## the sun overhead and under the real sun (6b: one cloud casts one shadow, so a lower sun no longer
+## swells it), that the pattern moves by the drift (500 m = 16 texels),
 ## that a blank deck gives an all-clear map, that the globals carry a window and a strength at cloud
 ## detail 1 by day and strength 0 at cloud detail 0, under clear_sky_override and at night, and that
 ## Main's own dimmer stands down while the map applies; and IN THE WORLD, from a camera straight
 ## above, that the ground under one cell's shadow is darker with the map on than off while the
-## three mirrored spots (which a flipped axis would darken) are not. Prints one `cloud-shadow` line
+## three mirrored spots (which a flipped axis would darken) are not; and under fair cumulus that the
+## map MOVES light (the picture's mean brightness stays, its light and dark spread apart and its
+## bright tenth brightens). Prints one `cloud-shadow` line
 ## per assertion. Shots under user://screenshots/cloud_shadow/.
 ## It puts the clock, the cloud detail, the override and the forced deck back.
 
@@ -97,6 +100,27 @@ func _lum_at(img: Image, cam: Camera3D, vp_size: Vector2, world: Vector3, half: 
 	return s / float(n)
 
 
+## {mean, sd, p10, p90} of a picture's LINEAR luminance (on a 96 x 54 copy).
+func _stats(img: Image) -> Dictionary:
+	if img == null or img.is_empty():
+		return {}
+	var small: Image = img.duplicate()
+	small.resize(96, 54, Image.INTERPOLATE_BILINEAR)
+	var v := PackedFloat32Array()
+	for y in small.get_height():
+		for x in small.get_width():
+			v.append(small.get_pixel(x, y).srgb_to_linear().get_luminance())
+	v.sort()
+	var s := 0.0
+	for f in v:
+		s += f
+	var mean := s / float(v.size())
+	var q := 0.0
+	for f in v:
+		q += (f - mean) * (f - mean)
+	return {"mean": mean, "sd": sqrt(q / float(v.size())), "p10": v[int(v.size() * 0.1)], "p90": v[int(v.size() * 0.9)]}
+
+
 func _draw_deck(tree: SceneTree, csm: CloudShadowMap, drv: Node, deck: Dictionary) -> PackedFloat32Array:
 	drv.call("force_deck", deck)
 	await _frames(tree, 2)
@@ -149,19 +173,23 @@ func run(main: Node, _harness: Node) -> Dictionary:
 	var means := {}
 	for nm in ["fair_cu", "sc_overcast", "ns_rain"]:
 		var deck := CloudDeck.preset(nm)
-		var lay: Dictionary = deck["layers"][0]
-		var want := float(lay["cover"]) * (1.0 if nm != "sc_overcast" else 0.98)
+		# What the deck takes on average: cover x opacity x the light its depth blocks.
+		var want := CloudShadowMath.mean_shadow(CloudDeck.to_uniforms(deck, 0.0))
 		var img := await _draw_deck(tree, csm, drv, deck)
 		var m := _mean(img)
 		means[nm] = m
-		_ok(not img.is_empty() and absf(m - want) <= 0.1, "%s: shadowed share %.3f vs opaque cover %.3f (+-0.1)" % [nm, m, want])
-	_ok(float(means["sc_overcast"]) > float(means["fair_cu"]) + 0.2, "an overcast deck shades much more ground than fair cumulus")
-	# The real sun (lower): a cumulus has height, so its shadow is stretched and covers no less.
+		_ok(not img.is_empty() and absf(m - want) <= 0.1, "%s: the map's mean %.3f vs the deck's mean shadow %.3f (+-0.1)" % [nm, m, want])
+		var stn := csm.state()
+		_ok(absf(float(stn["mean"]) - want) < 0.02 and float(stn["gain"]) >= 1.0 and float(stn["gain"]) <= CloudShadowMath.GAIN_MAX + 1e-4
+			and absf(float(stn["gain"]) * (1.0 - float(stn["strength"]) * float(stn["mean"])) - 1.0) < 0.02,
+			"%s: the readers' gain balances the mean (strength %.2f, mean %.2f, gain %.2f)" % [nm, float(stn["strength"]), float(stn["mean"]), float(stn["gain"])])
+	_ok(float(means["ns_rain"]) > float(means["fair_cu"]) + 0.3, "a rain deck takes much more light than fair cumulus")
+	# The real sun (lower): one cloud casts one shadow, so the share does not swell (6a: 0.38 -> 0.50).
 	csm.set_sun_override(Vector3.ZERO)
 	await _secs(tree, 0.3)
 	var low := _mean(await _draw_deck(tree, csm, drv, CloudDeck.preset("fair_cu")))
-	_ok(low >= float(means["fair_cu"]) - 0.03 and low < 0.9,
-		"fair_cu under the real sun (%.0f degrees up): share %.3f, no less than overhead (%.3f)" % [alt, low, float(means["fair_cu"])])
+	_ok(absf(low - float(means["fair_cu"])) < 0.06,
+		"fair_cu under the real sun (%.0f degrees up): mean %.3f, as with the sun overhead (%.3f)" % [alt, low, float(means["fair_cu"])])
 
 	# 3. A deck with towers: the discs of the cells show.
 	var cb := await _draw_deck(tree, csm, drv, CloudDeck.preset("cb_anvil"))
@@ -251,10 +279,11 @@ func _world_test(main: Node, tree: SceneTree, csm: CloudShadowMap, drv: Node) ->
 	# The player's visual style flattens light and shade: measure under the realistic one.
 	var style0 := RenderStylePrefs.style()
 	RenderStylePrefs.set_style(RenderStyle.REALISTIC)
-	var ui := main.get_node_or_null("UILayer") as CanvasLayer
-	var ui_was := ui.visible if ui != null else true
-	if ui != null:
-		ui.visible = false
+	var hidden: Array = []
+	for n in main.find_children("*", "CanvasLayer", true, false):
+		if (n as CanvasLayer).visible:
+			(n as CanvasLayer).visible = false
+			hidden.append(n)
 	var cam := Camera3D.new()
 	cam.far = 6000.0
 	cam.fov = 75.0
@@ -302,23 +331,52 @@ func _world_test(main: Node, tree: SceneTree, csm: CloudShadowMap, drv: Node) ->
 	if ratios.has("under the cell"):
 		var r := float(ratios["under the cell"])
 		_ok(r < worst_other - 0.02, "world: the ground under the cell is darker with the map on (%.3f of its brightness with it off; the other spots %.3f)" % [r, worst_other])
-	# Look shots: fair cumulus under the real sun, from the same camera, on and off.
+	# Fair cumulus under the real sun, from the same camera, on and off: the map MOVES light.
 	csm.set_sun_override(Vector3.ZERO)
 	drv.call("force_deck", CloudDeck.preset("fair_cu"))
 	await _secs(tree, 0.5)
 	csm.redraw_now()
 	await _secs(tree, 1.5)
-	_shot(main, "world_fair_cu_on")
+	var cu_on := _shot(main, "world_fair_cu_on")
 	var mimg := csm.viewport().get_texture().get_image()
 	if mimg != null:
 		mimg.save_png("user://screenshots/cloud_shadow/map_fair_cu.png")
 	csm.set_suspended(true)
 	await _secs(tree, 1.5)
-	_shot(main, "world_fair_cu_off")
+	var cu_off := _shot(main, "world_fair_cu_off")
 	csm.set_suspended(false)
+	var s_on := _stats(cu_on)
+	var s_off := _stats(cu_off)
+	if not s_on.is_empty() and not s_off.is_empty():
+		var mean_r := float(s_on["mean"]) / maxf(float(s_off["mean"]), 1e-5)
+		_ok(mean_r > 0.8 and mean_r < 1.2, "fair cumulus: the picture's mean brightness stays (%.2f of it with the map off)" % mean_r)
+		_ok(float(s_on["sd"]) > float(s_off["sd"]) * 1.08, "...its light and dark spread apart (spread %.4f against %.4f)" % [float(s_on["sd"]), float(s_off["sd"])])
+		_ok(float(s_on["p90"]) > float(s_off["p90"]) * 1.03, "...and its bright tenth brightens (%.4f against %.4f)" % [float(s_on["p90"]), float(s_off["p90"])])
+	# The plan's shot: the same day from a drone 300 m up, looking down the sun's way at 25 degrees.
+	await _secs(tree, 0.5)
+	var sd := (main.get("clock") as CelestialClock).get_sun_direction()
+	var away := Vector3(-sd.x, 0.0, -sd.z).normalized() if Vector2(sd.x, sd.z).length() > 0.01 else Vector3.FORWARD
+	var look_dir := (away * cos(deg_to_rad(25.0)) + Vector3.DOWN * sin(deg_to_rad(25.0))).normalized()
+	cam.global_transform = Transform3D(Basis.looking_at(look_dir, Vector3.UP), p + Vector3(0.0, 300.0, 0.0))
+	await _secs(tree, 1.5)
+	_shot(main, "drone_fair_cu_on")
+	csm.set_suspended(true)
+	await _secs(tree, 1.5)
+	_shot(main, "drone_fair_cu_off")
+	csm.set_suspended(false)
+	for nm in ["ac", "tcu", "cb_anvil"]:
+		drv.call("force_deck", CloudDeck.preset(nm))
+		await _secs(tree, 0.5)
+		csm.redraw_now()
+		await _secs(tree, 1.5)
+		_shot(main, "drone_%s_on" % nm)
+		var mi := csm.viewport().get_texture().get_image()
+		if mi != null:
+			mi.save_png("user://screenshots/cloud_shadow/map_%s.png" % nm)
 	main.call("pop_camera_claim", "cloud_shadow_check")
 	cam.queue_free()
 	RenderStylePrefs.set_style(style0)
-	if ui != null:
-		ui.visible = ui_was
+	for n in hidden:
+		if is_instance_valid(n):
+			(n as CanvasLayer).visible = true
 	await _frames(tree, 3)

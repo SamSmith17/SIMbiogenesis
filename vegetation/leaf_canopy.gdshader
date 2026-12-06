@@ -324,7 +324,7 @@ void fragment() {
 	EMISSION = haze_color * haze_amount
 			+ albedo * (1.0 - haze_amount) * veg_fill_amount() * (1.0 - night_factor);
 	ALBEDO = veg_hl_albedo(ALBEDO);
-	ALBEDO *= 1.0 - CLOUD_SHADOW_K * cloud_shadow_at(v_world_pos);
+	ALBEDO *= cloud_light_at(v_world_pos);
 	EMISSION += veg_hl_emission();
 	ROUGHNESS = snow_rough;
 	METALLIC = 0.0;

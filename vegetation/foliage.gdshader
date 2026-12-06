@@ -172,10 +172,6 @@ void light() {
 	float wrap = 1.0 + ROUGHNESS;
 	float diffuse = max(0.0, (ndl + ROUGHNESS) / (wrap * wrap));
 	float att = LIGHT_IS_DIRECTIONAL ? mix(shadow_floor, 1.0, ATTENUATION) : ATTENUATION;
-	// F-042 slice 6a: a cloud's shadow takes this much of the DIRECT light only.
-	if (LIGHT_IS_DIRECTIONAL) {
-		att *= 1.0 - CLOUD_SHADOW_K * cloud_shadow_at(v_world_pos);
-	}
 	DIFFUSE_LIGHT += LIGHT_COLOR * att * diffuse / PI;
 	// Transmission (the fragment's BACKLIGHT, lit from behind the card).
 	DIFFUSE_LIGHT += LIGHT_COLOR * att * BACKLIGHT * max(0.0, -ndl) / PI;
@@ -337,6 +333,9 @@ void fragment() {
 	ALBEDO    = albedo * (1.0 - haze_amount) * color_fade;
 	EMISSION  = (haze_color * haze_amount
 			+ albedo * (1.0 - haze_amount) * veg_fill_amount() * (1.0 - night_factor)) * color_fade;
+	// F-042 slice 6b: a cloud's shadow, on the albedo like the ground beside the tree (so a
+	// forest and a field darken by the same share), before the selection glow.
+	ALBEDO   *= cloud_light_at(v_world_pos);
 	ALBEDO    = veg_hl_albedo(ALBEDO);
 	EMISSION += veg_hl_emission();
 

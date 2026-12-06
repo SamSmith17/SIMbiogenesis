@@ -43,6 +43,8 @@ var _renders := 0
 var _sun := Vector3.UP
 var _sun_override := Vector3.ZERO
 var _active := false
+var _gain := 1.0
+var _mean := 0.0
 
 
 func _ready() -> void:
@@ -74,6 +76,7 @@ func _exit_tree() -> void:
 	# Leave every reader as it was before this node existed.
 	if not _headless and not Engine.is_editor_hint():
 		RenderingServer.global_shader_parameter_set(&"cloud_shadow_params", Vector4(0.0, 0.0, CloudShadowMath.WINDOW_M, 0.0))
+		RenderingServer.global_shader_parameter_set(&"cloud_shadow_gain", 1.0)
 
 
 # --------------------------------------------------------------------------
@@ -108,7 +111,8 @@ func set_sun_override(dir: Vector3) -> void:
 func state() -> Dictionary:
 	return {"active": _active, "strength": _strength, "centre": _centre, "sun": _sun,
 		"extent": CloudShadowMath.WINDOW_M, "renders": _renders, "armed": _armed_frame >= 0,
-		"suspended": _suspended, "drawn": _vp != null, "params": _pushed}
+		"suspended": _suspended, "drawn": _vp != null, "params": _pushed,
+		"gain": _gain, "mean": _mean}
 
 
 ## The map's texture (null under --headless).
@@ -168,7 +172,9 @@ func _poll(_delta: float) -> void:
 		s = 0.0
 	if s <= 0.0:
 		_strength = 0.0
+		_mean = 0.0
 		_publish(_centre, 0.0)
+		_publish_gain(1.0)
 		return
 	var cam := get_viewport().get_camera_3d() if get_viewport() != null else null
 	var cam_xz := Vector2(cam.global_position.x, cam.global_position.z) if cam != null else _centre
@@ -178,13 +184,19 @@ func _poll(_delta: float) -> void:
 	if dv is PackedVector2Array:
 		drift = (dv as PackedVector2Array).duplicate()
 	var deck := _deck()
+	# The map moves light, it does not remove it: the weather's dimming of the sun carries the
+	# deck's mean, so the readers' factor is scaled to average 1 over the ground (and the
+	# strength held back where that would over-brighten the gaps of a nearly closed deck).
+	_mean = CloudShadowMath.mean_shadow(deck)
+	s = CloudShadowMath.balanced_strength(s, _mean)
+	_strength = s
 	var now := {"t": float(Time.get_ticks_msec()) * 0.001, "centre": centre, "sun": _sun, "drift": drift, "deck": deck}
 	# One redraw at a time: wait for the last to land.
 	if _armed_frame < 0 and CloudShadowMath.needs_update(_prev, now):
 		_arm(main, now)
 		_prev = now
-	_strength = s
 	_publish(_centre, s)
+	_publish_gain(CloudShadowMath.gain(s, _mean))
 
 
 ## The deck uniforms the sky material holds, as CloudSkyDriver last pushed them.
@@ -239,6 +251,13 @@ func _wind_direction(main: Node) -> float:
 			if v != null:
 				return float(v)
 	return 0.2
+
+
+func _publish_gain(g: float) -> void:
+	if is_equal_approx(g, _gain):
+		return
+	_gain = g
+	RenderingServer.global_shader_parameter_set(&"cloud_shadow_gain", g)
 
 
 ## The global uniform, written only when it changes.

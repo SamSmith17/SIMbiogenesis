@@ -192,7 +192,7 @@ void fragment() {
 	albedo *= 1.0 - night_factor * night_darkness;
 
 	ALPHA = alpha;
-	ALBEDO = albedo * (1.0 - CLOUD_SHADOW_K * cloud_shadow_at(v_world_pos));
+	ALBEDO = albedo * cloud_light_at(v_world_pos);
 	EMISSION = albedo * veg_fill_amount() * (1.0 - night_factor);
 	ROUGHNESS = grass_rough;
 	METALLIC = 0.0;

@@ -539,3 +539,7 @@ cloud_shadow_params={
 "type": "vec4",
 "value": Vector4(0, 0, 8000, 0)
 }
+cloud_shadow_gain={
+"type": "float",
+"value": 1.0
+}

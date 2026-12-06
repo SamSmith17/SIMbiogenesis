@@ -600,6 +600,21 @@ func set_world_suspended_for_lab(on: bool) -> void:
 	set( value ) :
 		day_haze_color = value
 		_update_environment()
+## How far the horizon and the distance haze follow the weather (HorizonModel):
+## grey under a cloud deck, dark under rain cloud, whiter and thicker in damp
+## air, thicker in rain. 0 = the same clear-day haze whatever the sky does.
+@export_range( 0.0, 1.0, 0.01 ) var horizon_weather : float = 1.0 :
+	set( value ) :
+		horizon_weather = clampf( value, 0.0, 1.0 ) if is_finite( value ) else 1.0
+		_update_environment()
+## HorizonModel's last answer (see _horizon_for_weather); {} before the first update.
+var _horizon_wx : Dictionary = {}
+## For checks and tour shots: {"rh": 0..1, "rain_mmh": x} laid over the weather's own
+## humidity and rain ({} = the weather). Never saved.
+var horizon_inputs_override : Dictionary = {}
+## The weather's humidity and rain, read at most once a second (the model runs at 20 Hz).
+var _horizon_wx_inputs : Dictionary = {}
+var _horizon_wx_inputs_ms : int = -100000
 
 ## Defaults for Settings → Environment's "Reset horizon & haze".
 const HORIZON_HAZE_DEFAULTS := {
@@ -613,6 +628,7 @@ const HORIZON_HAZE_DEFAULTS := {
 	"haze_aerial_mult": 1.0,
 	"haze_sun_glow_mult": 1.0,
 	"day_haze_color": Color( 0.68, 0.78, 0.94 ),
+	"horizon_weather": 1.0,
 	"twilight_cool_bias": 0.65,
 	"late_day_clearing": 0.4,
 	"sky_zenith_color": Color( 0.25, 0.55, 0.95 ),
@@ -2097,6 +2113,17 @@ func set_day_haze_color( value: Color ) -> void :
 func get_day_haze_color() -> Color :
 	return day_haze_color
 
+func set_horizon_weather( value: float ) -> void :
+	horizon_weather = value
+
+func get_horizon_weather() -> float :
+	return horizon_weather
+
+## What the horizon model last said: {haze_color, air, density_mult, band_mult,
+## band_height_mult, shade, grey, humid} ({} before the first update).
+func horizon_weather_state() -> Dictionary :
+	return _horizon_wx.duplicate()
+
 func set_twilight_cool_bias( value: float ) -> void :
 	twilight_cool_bias = clampf( value, 0.0, 1.0 ) if is_finite( value ) else 0.65
 
@@ -2192,6 +2219,12 @@ func set_cloud_shadows_enabled( on: bool ) -> void :
 
 func get_cloud_shadows_enabled() -> bool :
 	return cloud_shadows_enabled
+
+func set_cloud_shadow_strength( value: float ) -> void :
+	cloud_shadow_strength = value
+
+func get_cloud_shadow_strength() -> float :
+	return cloud_shadow_strength
 
 func set_building_shadows_enabled( on: bool ) -> void :
 	building_shadows_enabled = on
@@ -3683,8 +3716,7 @@ func _update_celestial_sizes() -> void :
 		_sky_set( _skym, "moon_sky_glow", moon_sky_glow )
 		_sky_set( _skym, "horizon_height", sin( deg_to_rad( horizon_height_deg ) ) )
 		_sky_set( _skym, "horizon_blur", sin( deg_to_rad( horizon_softness_deg ) ) )
-		_sky_set( _skym, "horizon_haze", horizon_haze )
-		_sky_set( _skym, "horizon_haze_height", sin( deg_to_rad( horizon_haze_height_deg ) ) )
+		_push_horizon_band( _skym )
 		var obs := float( _solar_eclipse.get( "obscuration", 0.0 ) )
 		_sky_set( _skym, "eclipse_obscuration", obs )
 		var tot := 1.0 if bool( _solar_eclipse.get( "is_total", false ) ) else 0.0
@@ -3757,6 +3789,9 @@ func _update_environment() -> void :
 	var sunset_haze : Color = sunset_haze_cool.lerp( sunset_haze_warm, warm_mix )
 	var night_haze  := Color( 0.02, 0.015, 0.04 )         # near-black at night
 	var atmo_haze_color : Color = day_haze.lerp( sunset_haze, twilight_amount ).lerp( night_haze, night_amount )
+	# The weather's say on the horizon: grey under cloud, whiter in damp air, thicker in rain.
+	_horizon_wx = _horizon_for_weather( atmo_haze_color, twilight_amount, night_amount )
+	atmo_haze_color = _horizon_wx[ "haze_color" ]
 	environment.environment.fog_light_color = atmo_haze_color
 	
 	# Sun scatter: keep this moderate at twilight.
@@ -3770,7 +3805,7 @@ func _update_environment() -> void :
 	var sunset_boost : float = 0.00003 * twilight_amount
 	var pre_sunset_reduction : float = pre_sunset_reduction_strength * pre_sunset_amount
 	var night_reduction : float = 0.00016 * night_amount
-	environment.environment.fog_density = clampf( base_density + sunset_boost - pre_sunset_reduction - night_reduction, 0.00008, 0.0010 ) * haze_density_mult
+	environment.environment.fog_density = clampf( base_density + sunset_boost - pre_sunset_reduction - night_reduction, 0.00008, 0.0010 ) * haze_density_mult * float( _horizon_wx.get( "density_mult", 1.0 ) )
 	
 	# Aerial perspective: how much the fog color is replaced by the sky shader's color.
 	# Reduce this at twilight/night so mountains keep more of their own dark albedo.
@@ -3787,6 +3822,9 @@ func _update_environment() -> void :
 		moon_visibility = moon_above_horizon_for_fog * get_lunar_phase_brightness()
 	aerial_amount += night_amount * moon_visibility * 0.02
 	aerial_amount = clampf( aerial_amount, 0.22, 0.62 )
+	# Under a cloud deck the far ground takes the weather's airlight (the fog colour), not
+	# the sky's own colour: that sky is the clear day's blue wherever the deck leaves a gap.
+	aerial_amount *= 1.0 - 0.85 * float( _horizon_wx.get( "air", 0.0 ) )
 	environment.environment.fog_aerial_perspective = clampf( aerial_amount * haze_aerial_mult, 0.0, 1.0 )
 	
 	# Extend fog depth end far enough that density alone governs the falloff curve
@@ -3938,8 +3976,53 @@ func _push_horizon_color() -> void :
 	var m := _sky_material()
 	if m == null :
 		return
-	var c : Color = environment.environment.fog_light_color if horizon_match_haze else horizon_user_color
+	var haze : Color = environment.environment.fog_light_color
+	var c : Color = haze if horizon_match_haze else horizon_user_color
 	m.set_shader_parameter( "horizon_color", c )
+	# What distant cloud and the low sky fade into, and how far (0 = as on a clear day).
+	_sky_set( m, "weather_air_color", haze )
+	_sky_set( m, "weather_air", float( _horizon_wx.get( "air", 0.0 ) ) )
+	_push_horizon_band( m )
+
+
+## The haze band above the horizon line: the player's strength and height, made
+## stronger and taller by thick or shaded air (HorizonModel).
+func _push_horizon_band( m : Object ) -> void :
+	var band := HorizonModel.band_strength( horizon_haze, float( _horizon_wx.get( "band_mult", 1.0 ) ) )
+	var height_deg := minf( horizon_haze_height_deg * float( _horizon_wx.get( "band_height_mult", 1.0 ) ), 25.0 )
+	_sky_set( m, "horizon_haze", band )
+	_sky_set( m, "horizon_haze_height", sin( deg_to_rad( height_deg ) ) )
+
+
+## HorizonModel for this instant: the clean-air haze of the hour, the cloud deck the
+## sky is drawing (CloudSkyDriver's own values), and the weather's humidity and rain.
+## Display only.
+func _horizon_for_weather( clear_haze : Color, twilight_amount : float, night_amount : float ) -> Dictionary :
+	var inp := {
+		"clear_haze": clear_haze, "twilight": twilight_amount, "night": night_amount,
+		"amount": horizon_weather, "deck": {}, "rh": NAN, "rain_mmh": 0.0,
+	}
+	if horizon_weather > 0.0 and not clear_sky_override :
+		var drv := get_node_or_null( "CloudSky" )
+		if drv != null and drv.has_method( "pushed_uniforms" ) :
+			inp[ "deck" ] = drv.call( "pushed_uniforms" )
+		var now_ms := Time.get_ticks_msec()
+		if now_ms - _horizon_wx_inputs_ms > 1000 :
+			_horizon_wx_inputs_ms = now_ms
+			var rh := WeatherService.humidity_pct( month, day, day_time )
+			var rain := WeatherService.rain_rate_mmh( month, day, day_time )
+			_horizon_wx_inputs = {
+				"rh": rh / 100.0 if is_finite( rh ) else NAN,
+				"rain_mmh": rain if is_finite( rain ) else 0.0,
+			}
+		inp.merge( _horizon_wx_inputs, true )
+		inp.merge( horizon_inputs_override, true )
+	var m := _sky_material()
+	if m != null :
+		var under = m.get_shader_parameter( "clouds_bottom_color" )
+		if under is Color :
+			inp[ "under_color" ] = under
+	return HorizonModel.resolve( inp )
 
 
 ## Single injection point for extreme weather. AtmosphereApplier does the maths

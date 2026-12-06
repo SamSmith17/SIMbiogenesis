@@ -3,7 +3,7 @@
 // Included by core/env/sky.gdshader AFTER its noise functions and BEFORE sky(). Functions and
 // constants only: every uniform read here (cloud_layers_a / _b, cloud_layer_drift_m, cloud_halo,
 // cloud_ground_y, the clouds_* palette, cirrus_*, horizon_height, hazard_haze, clouds_weight,
-// storm_cloud_color) is declared in sky.gdshader, and the noise it calls (single_value_cubic,
+// storm_cloud_color, weather_air / weather_air_color) is declared in sky.gdshader, and the noise it calls (single_value_cubic,
 // gen_cirrus_noise) is defined there, above the include line.
 //
 // sky() calls clouds_layered() only when cloud_detail >= 1 and never in the radiance cubemap
@@ -1061,6 +1061,9 @@ vec3 clouds_layered( vec3 col, vec3 eye, vec3 cam_pos, vec3 sun_dir, vec3 sky_co
 		haze = max( haze * 0.9, hazard_haze * 0.7 );
 		// Under a deck the air between is lit by the deck: grey-white, not the blue behind it.
 		vec3 far_col = mix( airlight, mix( vec3( air_lum ), shade_col, 0.7 ), smoothstep( 0.3, 0.9, cover ) );
+		// ...and that air has ONE colour, the weather's airlight, which the horizon band and
+		// the distance fog also take: far cloud, the horizon and far ground meet in it.
+		far_col = mix( far_col, mix( weather_air_color, sky_color, clamp( night_amount, 0.0, 1.0 ) * 0.9 ), weather_air );
 		body = mix( body, far_col, haze );
 
 		float alpha = clamp( shape.x, 0.0, 1.0 ) * opacity * below_it * low_fade;
