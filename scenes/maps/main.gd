@@ -5080,6 +5080,12 @@ func _setup_toast_ui() -> void :
 		var cshadow := CloudShadowMap.new()
 		cshadow.name = "CloudShadowMap"
 		add_child( cshadow )
+	# Hold the x-ray key beside a house to see its wiring and plumbing through the walls
+	# (F-043 Phase 8; input-event driven, no per-frame work).
+	if get_node_or_null( "HouseXray" ) == null :
+		var hxr := HouseXray.new()
+		hxr.name = "HouseXray"
+		add_child( hxr )
 	# Where a FUCK YES!!! happened: a beacon over the person each toast names.
 	if get_node_or_null( "PeakBeacon" ) == null :
 		var beacon : Node3D = load( "res://core/population/peak_beacon.gd" ).new()

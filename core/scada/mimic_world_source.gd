@@ -19,6 +19,10 @@ const LOOSE_DROP := 90.0
 ## Pipe widths in As built (thinner than the schematic's).
 const PIPE_W_BUILT := 7.0
 const WIRE_W_BUILT := 3.5
+## A scoped picture (one house): drawn this much larger than the site's, and no
+## symbol bigger than this (picture units).
+const SCOPED_ZOOM := 3.0
+const SCOPED_SYMBOL_MAX := 84.0
 
 
 ## A true isometric view of the site: x (east) and z (south) at 30° to the
@@ -54,27 +58,66 @@ class Iso:
 		return -(p.x + p.z) * scale
 
 
-## The As built doc from the schematic one. `positions` = {item id: Vector3},
+## Narrows a scope's items and connections to a set of item ids (a house's
+## systems). `scope` = {item id: true}; null or empty = everything. A line is
+## kept when BOTH its ends are in the scope. Pure; the lists are not changed.
+static func scope_filter(items: Array, conns: Array, scope: Variant) -> Dictionary:
+	if not (scope is Dictionary) or (scope as Dictionary).is_empty():
+		return {"items": items, "conns": conns}
+	var sc := scope as Dictionary
+	var its: Array = []
+	for it: Variant in items:
+		if it is Dictionary and sc.has(str((it as Dictionary).get("id", ""))):
+			its.append(it)
+	var cs: Array = []
+	for c: Variant in conns:
+		if not (c is Dictionary):
+			continue
+		var cd := c as Dictionary
+		if sc.has(str(cd.get("source_item_id", ""))) and sc.has(str(cd.get("target_item_id", ""))):
+			cs.append(c)
+	return {"items": its, "conns": cs}
+
+
+## The As built doc from the schematic one. With a `scope`, only what is in it
+## is drawn and the picture is framed on that (the bounds follow what is left). `positions` = {item id: Vector3},
 ## `runs` = {connection id: PackedVector3Array of sharp corners}.
 ## `editable` = {connection id: true} for runs whose bends can be dragged
 ## (the solver's runs); null = every run.
 static func build(schematic: Dictionary, positions: Dictionary, runs: Dictionary,
-		editable: Variant = null) -> Dictionary:
+		editable: Variant = null, scope: Variant = null) -> Dictionary:
 	var iso := Iso.new()
 	var pts3 := PackedVector3Array()
+	var scoped := scope is Dictionary and not (scope as Dictionary).is_empty()
 	for id: Variant in positions:
+		if scoped and not (scope as Dictionary).has(str(id)):
+			continue
 		pts3.append(positions[id] as Vector3)
 	if not pts3.is_empty():
 		var c := Vector3.ZERO
 		for p: Vector3 in pts3:
 			c += p
 		iso.origin = c / float(pts3.size())
+	# A house's systems all stand within a few metres: drawn at the site's scale
+	# the symbols hid each other (a water entry drew as a tank bigger than the
+	# house). So a scoped picture is drawn larger, with its symbols kept small.
+	if scoped:
+		iso.scale = SCALE * SCOPED_ZOOM
 	var elements: Array = []
 	var placed := {}
 	var bottom := -INF
 	for e0: Variant in schematic.get("elements", []):
 		var e: Dictionary = (e0 as Dictionary).duplicate(true)
 		var id := str(e["id"])
+		if scoped:
+			var key := str(e.get("reads", "")) if str(e.get("kind", "")) == "instr" else id
+			if not (scope as Dictionary).has(key):
+				continue
+		if scoped and str(e.get("kind", "")) != "widget":
+			var s0: Vector2 = e["size"]
+			var big := maxf(s0.x, s0.y)
+			if big > SCOPED_SYMBOL_MAX:
+				e["size"] = s0 * (SCOPED_SYMBOL_MAX / big)
 		if positions.has(id):
 			var w := positions[id] as Vector3
 			var s: Vector2 = e["size"]
@@ -119,6 +162,8 @@ static func build(schematic: Dictionary, positions: Dictionary, runs: Dictionary
 	for p0: Variant in schematic.get("pipes", []):
 		var p: Dictionary = (p0 as Dictionary).duplicate(true)
 		var pid := str(p["id"])
+		if scoped and not ((scope as Dictionary).has(str(p.get("from", ""))) 				and (scope as Dictionary).has(str(p.get("to", "")))):
+			continue
 		var is_pipe := str(p.get("style", "pipes")) == "pipes"
 		p["w"] = PIPE_W_BUILT if is_pipe else WIRE_W_BUILT
 		if runs.has(pid) and (runs[pid] as PackedVector3Array).size() >= 2:

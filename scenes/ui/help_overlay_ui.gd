@@ -79,6 +79,7 @@ const _GROUPS := [
 	["Views", [
 		["toggle_timeline_size", "Timeline: full / compact / hidden (also the arrows at its right end)"],
 		["toggle_third_person", "First person / third-person follow camera (Settings > Player)"],
+		["xray_peek", "Hold to see a house's wiring and plumbing through its walls (stand in or next to it)"],
 		["toggle_window_wall", "Window wall - panoramic row mode (Settings > Multi-Monitor)"],
 		["key:U", "...toggle UI while the window wall is up"],
 		["key:Ctrl+S", "...save this map's window-wall viewpoint"],

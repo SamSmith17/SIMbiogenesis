@@ -1142,6 +1142,7 @@ func _rebind_osm_registration(reattach: bool = true) -> void:
 		_osm_vectors = OsmRegistration.offset_payload(
 			_osm_vectors_raw, _osm_offset_east_m, _osm_offset_north_m)
 		_buildings_data = _osm_vectors.get("buildings", []) as Array
+		_reconcile_osm_prop_idx()
 		_refresh_water_data()
 	if not _auto_veg_data_raw.is_empty():
 		_auto_veg_data = OsmRegistration.offset_payload(
@@ -6623,6 +6624,10 @@ func nav_solid_footprints(enterable: Dictionary = {}) -> Array:
 			# (the agents route door -> seat themselves).
 			if str(rec.get("model_id", "")) in [ToiletBankBuilder.MODEL_ID, ShowerHouseBuilder.MODEL_ID]:
 				continue
+			# A house with a drawn plan: its walls, doorways and floors come
+			# from house_nav_houses (HouseNav), not a solid block.
+			if rec.get("building_spec") is Dictionary and HouseSync.has_plan(rec["building_spec"]):
+				continue
 			# A structure with an opening in the ground: its walls and door
 			# come from earthworks_nav_entries instead.
 			if StructureEarthworks.is_on(rec) and bool(StructureEarthworks.resolve(
@@ -7788,6 +7793,33 @@ func structure_tile_layer() -> TerrainEditTiles:
 ## Openings for water: {poly, roof} — rain on a roof runs off it, never into
 ## the room below.
 ## Walls + doors of every structure's opening, for the people's nav grid.
+## Placed houses with a drawn plan, for the NPC nav grid (HouseNav):
+## [{id, xf, doc, bounds, osm_idx}]. Empty on a world with none.
+func house_nav_houses() -> Array:
+	var out: Array = []
+	if _placed_prop_layer == null or _main == null:
+		return out
+	for item in _placed_prop_layer.props:
+		if not (item is Dictionary):
+			continue
+		var rec: Dictionary = item
+		var bs: Variant = rec.get("building_spec")
+		if not (bs is Dictionary) or not HouseSync.has_plan(bs as Dictionary):
+			continue
+		if bool(rec.get("packed", false)):
+			continue
+		var node := PlacedPropRuntime.find_by_prop_id(_main, str(rec.get("id", "")))
+		if node == null:
+			continue
+		var doc := HouseDoc.normalize(((bs as Dictionary)["plan"] as Dictionary).duplicate(true))
+		var xf := node.global_transform
+		out.append({"id": str(rec.get("id", "")), "xf": xf, "doc": doc,
+			"bounds": HouseNav.bounds(doc, xf),
+			"osm_idx": int(rec.get("building_idx", -1)) if str(rec.get("type", "")) == "osm" else -1,
+			"rev": hash(doc) ^ hash(Vector3i(roundi(xf.origin.x * 20.0), roundi(xf.origin.y * 20.0), roundi(xf.origin.z * 20.0))) ^ roundi(xf.basis.get_euler().y * 100.0)})
+	return out
+
+
 func earthworks_nav_entries() -> Array:
 	var ew := _earthworks_or_null()
 	return [] if ew == null else ew.nav_entries()
@@ -15081,6 +15113,187 @@ func _replace_osm_from_pick(pick: Dictionary, model_id: String) -> bool:
 	_attach_buildings()
 	_rebuild_placed_props()
 	return true
+
+
+# --- Home designer: a map house becomes an editable house (F-043 Phase 5) -------------
+
+## The prop id of the plan house that stands in for building `idx`, or "".
+func extract_house_prop_of(building_idx: int) -> String:
+	if _placed_prop_layer == null:
+		return ""
+	for rec in _placed_prop_layer.props:
+		if rec is Dictionary and str(rec.get("type", "")) == "osm" \
+				and int(rec.get("building_idx", -1)) == building_idx:
+			return str(rec.get("id", ""))
+	return ""
+
+
+## Turns a map building into a placed `parametric_building` with the same look and a
+## one-storey plan on its footprint. Returns the prop id, or "" (with a toast).
+func extract_house(building_idx: int) -> String:
+	if _placed_prop_layer == null:
+		return ""
+	var again := extract_house_prop_of(building_idx)
+	if again != "":
+		var prec := _placed_prop_layer.find_by_id(again)
+		if (prec.get("building_spec", {}) as Dictionary).has("plan"):
+			return again
+		_toast("This building was replaced by a model, so it has no rooms to draw",
+			ToastUI.Level.WARN)
+		return ""
+	var d := _find_building_record(building_idx)
+	if d.is_empty():
+		_toast("That building is not on the map any more", ToastUI.Level.WARN)
+		return ""
+	var raw: PackedVector2Array = d.get("points", PackedVector2Array())
+	if raw.size() < 3:
+		return ""
+	var lo := INF
+	var hi := -INF
+	var cen := Vector2.ZERO
+	for p in raw:
+		var gh := _ground_height_at(p.x, p.y)
+		lo = minf(lo, gh)
+		hi = maxf(hi, gh)
+		cen += p
+	cen /= float(raw.size())
+	var skirt := clampf(hi - lo + BuildingBuilder.FOUNDATION_SKIRT_M,
+		BuildingBuilder.FOUNDATION_SKIRT_M, BuildingBuilder.MAX_FOUNDATION_STEP_M)
+	var attract := Vector2.ZERO
+	var rp: Variant = NpcBuildingNav.nearest_road_point(get_osm_roads(), cen)
+	if rp is Vector2:
+		attract = rp
+	var raw_tag := BuildingBuilder.building_tag(raw)
+	var res := HouseExtract.extract(d, get_building_style(building_idx), {
+		"street_style": get_street_style(), "attract": attract, "skirt_m": skirt,
+		"idx": building_idx, "raw_tag": raw_tag})
+	if not bool(res.get("ok", false)):
+		_toast(str(res.get("error", "This house could not be turned into rooms")), ToastUI.Level.WARN)
+		return ""
+	var c: Vector2 = res["centroid"]
+	var gy := _ground_height_at(c.x, c.y)
+	var prop_id := _placed_prop_layer.add_osm_prop(building_idx, BuildingFeatures.MODEL_ID,
+		c.x, hi - gy, c.y, float(res["yaw_deg"]), 0.0, 0.0, 1.0, gy)
+	if prop_id.is_empty():
+		return ""
+	_placed_prop_layer.update_prop(prop_id, {"building_spec": res["spec"], "osm_tag": raw_tag})
+	_retarget_building_spaces(raw_tag, {"kind": "prop", "prop_id": prop_id})
+	_save_props_and_share()
+	_attach_buildings()
+	_rebuild_placed_props()
+	# The prop stands on its lowest point (the footing skirt), so its floor is
+	# higher than `hi` by the skirt's depth: lower it until the floor is at the
+	# street mesh's level.
+	var prop := PlacedPropRuntime.find_by_prop_id(_main, prop_id) if _main != null else null
+	if prop != null:
+		var dy := hi - prop.global_position.y
+		if absf(dy) > 0.02:
+			var r2 := _placed_prop_layer.find_by_id(prop_id)
+			_placed_prop_layer.update_prop(prop_id, {"y_offset": float(r2.get("y_offset", 0.0)) + dy})
+			_save_props_and_share()
+			_rebuild_placed_props()
+	return prop_id
+
+
+## Puts the map's house back: its NPC space returns to the building, the prop goes.
+func restore_osm_house(prop_id: String) -> bool:
+	if _placed_prop_layer == null:
+		return false
+	var rec := _placed_prop_layer.find_by_id(prop_id)
+	if rec.is_empty() or str(rec.get("type", "")) != "osm":
+		return false
+	var tag := str(rec.get("osm_tag", ""))
+	if tag != "":
+		_retarget_building_spaces(tag, {"kind": "building", "building_tag": tag}, prop_id)
+	return delete_prop_by_id(prop_id)
+
+
+func _retarget_building_spaces(tag: String, target: Dictionary, from_prop: String = "") -> void:
+	if npc_spaces == null:
+		return
+	var changed := false
+	for sp in npc_spaces.spaces:
+		if not (sp is Dictionary):
+			continue
+		var t: Dictionary = (sp as Dictionary).get("target", {})
+		var hit := false
+		if from_prop == "":
+			hit = str(t.get("kind", "")) == "building" and str(t.get("building_tag", "")) == tag
+		else:
+			hit = str(t.get("kind", "")) == "prop" and str(t.get("prop_id", "")) == from_prop
+		if hit and npc_spaces.set_space_target(str((sp as Dictionary).get("id", "")), target):
+			changed = true
+	if changed:
+		save_npc_spaces()
+
+
+## A reload can renumber the map's buildings: find each extracted house's building
+## again by the tag it was taken from.
+func _reconcile_osm_prop_idx() -> void:
+	if _placed_prop_layer == null or _buildings_data.is_empty():
+		return
+	var moved := false
+	var by_tag := {}
+	for rec in _placed_prop_layer.props:
+		if not (rec is Dictionary) or str(rec.get("type", "")) != "osm" or str(rec.get("osm_tag", "")) == "":
+			continue
+		if by_tag.is_empty():
+			for item in _buildings_data:
+				if item is Dictionary:
+					var pts: Variant = (item as Dictionary).get("points", PackedVector2Array())
+					if pts is PackedVector2Array and (pts as PackedVector2Array).size() >= 3:
+						by_tag[BuildingBuilder.building_tag(pts)] = int((item as Dictionary).get("idx", -1))
+		var want: int = int(by_tag.get(str(rec["osm_tag"]), -1))
+		if want >= 0 and want != int(rec.get("building_idx", -1)):
+			print("[house] building idx ", rec.get("building_idx"), " -> ", want, " for ", rec.get("id"))
+			rec["building_idx"] = want
+			moved = true
+	if moved:
+		_save_props_and_share()
+
+
+## The aerial photo round a plan house, cropped north-up, as an underlay record.
+## Returns {ok, file, xf, size} or {ok: false, error}.
+func house_aerial_underlay(prop_id: String) -> Dictionary:
+	var rec := _placed_prop_layer.find_by_id(prop_id) if _placed_prop_layer != null else {}
+	var spec: Dictionary = rec.get("building_spec", {}) if not rec.is_empty() else {}
+	if not spec.has("footprint"):
+		return {"ok": false, "error": "This house has no outline"}
+	var yaw := float(rec.get("yaw", 0.0))
+	var c := Vector2(float(rec.get("x", 0.0)), float(rec.get("z", 0.0)))
+	var world := PackedVector2Array()
+	for pr: Variant in spec["footprint"]:
+		if pr is Array and (pr as Array).size() >= 2:
+			world.append(c + Vector2(float(pr[0]), float(pr[1])).rotated(-deg_to_rad(yaw)))
+	var cands := [[_site_drape, _site_drape_half], [_hyper_drape, _hyper_drape_half],
+		[_detail_drape, _detail_half_extent], [_drape, _half_extent]]
+	for cd in cands:
+		var tex: Texture2D = cd[0]
+		var half := float(cd[1])
+		if tex == null or half <= 0.0:
+			continue
+		var inside := true
+		for p in world:
+			if absf(p.x) > half - 4.0 or absf(p.y) > half - 4.0:
+				inside = false
+		if not inside:
+			continue
+		var img := tex.get_image()
+		if img == null or img.is_empty():
+			continue
+		if img.is_compressed():
+			img.decompress()
+		var reg := HouseExtract.aerial_region(world, half, img.get_width(), img.get_height())
+		if reg.size.x < 2 or reg.size.y < 2:
+			continue
+		var crop := img.get_region(reg)
+		crop.convert(Image.FORMAT_RGB8)
+		DirAccess.make_dir_recursive_absolute(HouseDoc.UNDERLAY_DIR)
+		var fname := "aerial_%s_%d.png" % [prop_id, hash(str(reg))]
+		crop.save_png(HouseDoc.UNDERLAY_DIR.path_join(fname))
+		return {"ok": true, "file": fname, "size": crop.get_size(),
+			"xf": HouseExtract.aerial_xf(c, yaw, half, img.get_width(), reg)}
+	return {"ok": false, "error": "The aerial photo has not loaded here yet"}
 
 
 func delete_prop_by_id(prop_id: String, rebuild: bool = true) -> bool:

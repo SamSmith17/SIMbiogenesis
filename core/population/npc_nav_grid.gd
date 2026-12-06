@@ -75,7 +75,7 @@ const F_FIRE := 1 << 7
 ## Anything that stops a person: the static obstacles plus a live fire.
 const BLOCKING := F_BLOCKED | F_FIRE
 
-enum Phase { IDLE, HEIGHT, SLOPE, OBSTACLES, LAYERS, DONE, HEIGHT_PRI, SLOPE_PRI }
+enum Phase { IDLE, HEIGHT, SLOPE, OBSTACLES, LAYERS, DONE, HEIGHT_PRI, SLOPE_PRI, LATE }
 
 var origin := Vector2.ZERO    # world XZ of cell (0,0)'s CORNER
 var cell_m := CELL_M
@@ -84,6 +84,11 @@ var nz := 0
 var layers := 1
 
 var _height := PackedFloat32Array()
+## Layer-0 ground before any house floor was laid over it (empty = none were:
+## then `_height` layer 0 IS the ground and every elevation reads as before).
+var _ground0 := PackedFloat32Array()
+## Cells of layer 0 under a house's floor: index -> the floor's height.
+var _floor_cells := {}
 var _flags := PackedByteArray()
 var _slope := PackedFloat32Array()   # degrees, per column (layer-independent)
 ## Every column whose slope was written within STEEP_NEAR_DEG of the limit (a
@@ -98,6 +103,10 @@ var _obstacles: Array = []
 var _obstacle_i := 0
 var _surfaces_fn := Callable()
 var _fingerprint := ""
+## Obstacles that stamp ONE layer above the ground (an upper storey's walls),
+## done after the upper surfaces exist. Index of the next one to do.
+var _late_i := 0
+var _has_late := false
 
 
 # --- region -----------------------------------------------------------------
@@ -183,6 +192,8 @@ func begin_bake(height_fn: Callable, obstacles: Array = [], fp: String = "",
 	var n := nx * nz * layers
 	_height = PackedFloat32Array()
 	_height.resize(n)
+	_ground0 = PackedFloat32Array()
+	_floor_cells = {}
 	_flags = PackedByteArray()
 	_flags.resize(nx * nz)
 	_slope = PackedFloat32Array()
@@ -199,6 +210,12 @@ func begin_bake(height_fn: Callable, obstacles: Array = [], fp: String = "",
 	_height_fn = height_fn
 	_obstacles = obstacles
 	_obstacle_i = 0
+	_late_i = 0
+	_has_late = false
+	for o in obstacles:
+		if _is_late(o):
+			_has_late = true
+			break
 	_fingerprint = fp
 	_cursor = 0
 	_arm_priority()
@@ -237,7 +254,9 @@ func begin_bake_reusing(prev: NpcNavGrid, height_fn: Callable, obstacles: Array 
 	# per-column loop here was ~77 ms on a 900 x 900 grid, one frame each
 	# time a prop was placed or a camp repainted.
 	var cols := nx * nz
-	var h := prev._height.slice(0, cols)
+	# A house's floor laid over the old ground is not the ground: take the
+	# ground itself (the obstacle pass lays the floors again).
+	var h := prev._ground0.slice(0, cols) if not prev._ground0.is_empty() else prev._height.slice(0, cols)
 	h.resize(nx * nz * layers)
 	_height = h
 	_slope = prev._slope.slice(0, cols)
@@ -248,7 +267,7 @@ func begin_bake_reusing(prev: NpcNavGrid, height_fn: Callable, obstacles: Array 
 	_cursor = 0
 	_obstacle_i = 0
 	if _obstacles.is_empty():
-		_phase = Phase.LAYERS if _surfaces_fn.is_valid() else Phase.DONE
+		_phase = Phase.LAYERS if _surfaces_fn.is_valid() else _after_layers()
 	else:
 		_phase = Phase.OBSTACLES
 
@@ -369,6 +388,8 @@ func bake_step(budget: int = CELLS_PER_FRAME) -> bool:
 			_step_priority(budget, false)
 		Phase.SLOPE_PRI:
 			_step_priority(budget, true)
+		Phase.LATE:
+			_step_late()
 	return _phase == Phase.DONE
 
 
@@ -409,7 +430,15 @@ func bake_progress() -> float:
 func _write_height(ix: int, iz: int) -> void:
 	var c := center_of(ix, iz)
 	var y: float = _height_fn.call(c.x, c.y)
-	_height[idx(ix, iz)] = y if is_finite(y) else 0.0
+	y = y if is_finite(y) else 0.0
+	var i := idx(ix, iz)
+	if not _ground0.is_empty():
+		# A house floor was laid before this cell's ground was read: the
+		# ground goes aside and the floor stays.
+		_ground0[i] = y
+		if _floor_cells.has(i):
+			return
+	_height[i] = y
 
 
 func _write_slope(ix: int, iz: int) -> void:
@@ -498,7 +527,7 @@ func _step_slope(budget: int) -> void:
 		# The priority window already stamped obstacles before the rest of
 		# the heights were sampled. Do not stamp them again.
 		if _priority_ready:
-			_phase = Phase.LAYERS if _surfaces_fn.is_valid() else Phase.DONE
+			_phase = Phase.LAYERS if _surfaces_fn.is_valid() else _after_layers()
 		else:
 			_phase = Phase.OBSTACLES if not _obstacles.is_empty() else Phase.DONE
 
@@ -507,6 +536,13 @@ func _step_obstacles(budget: int) -> void:
 	var spent := 0
 	while _obstacle_i < _obstacles.size() and spent < budget:
 		var o: Dictionary = _obstacles[_obstacle_i]
+		if _is_late(o):
+			_obstacle_i += 1
+			continue
+		if o.has("layer"):
+			spent += _stamp_entry_layer(o)
+			_obstacle_i += 1
+			continue
 		var poly: PackedVector2Array = o.get("poly", PackedVector2Array())
 		var flags := int(o.get("flags", F_BLOCKED))
 		var band := float(o.get("band_m", 0.0))
@@ -514,6 +550,8 @@ func _step_obstacles(budget: int) -> void:
 		# the wall band, then doors punched back through it.
 		if o.has("interior_flags"):
 			spent += stamp_polygon_interior(poly, int(o["interior_flags"]))
+		if o.has("floor_y"):
+			spent += stamp_floor_height(poly, float(o["floor_y"]))
 		if band > 0.0:
 			spent += stamp_polygon_edges(poly, band, flags)
 		else:
@@ -529,7 +567,7 @@ func _step_obstacles(budget: int) -> void:
 		if _pri_ix1 >= _pri_ix0 and not _priority_ready:
 			_open_priority_then_rest()
 		else:
-			_phase = Phase.LAYERS if _surfaces_fn.is_valid() else Phase.DONE
+			_phase = Phase.LAYERS if _surfaces_fn.is_valid() else _after_layers()
 
 
 ## Sample extra walkable surfaces (deck levels, upper floors) — but ONLY in
@@ -561,12 +599,135 @@ func _step_layers(budget: int) -> void:
 		if extra is PackedFloat32Array:
 			var arr: PackedFloat32Array = extra
 			for k in mini(arr.size(), layers - 1):
+				if is_nan(arr[k]):
+					continue   # no surface on this layer here
 				var i := idx(ix, iz, k + 1)
 				_height[i] = arr[k]
 				_flags[i] = int(_flags[i]) & ~F_BLOCKED
 		_cursor += 1
 	if _cursor >= total:
-		_phase = Phase.DONE
+		_phase = _after_layers()
+
+
+# --- late (per-layer) stamps ---------------------------------------------------
+
+static func _is_late(o: Variant) -> bool:
+	return o is Dictionary and int((o as Dictionary).get("layer", 0)) > 0
+
+
+func _after_layers() -> int:
+	_late_i = 0
+	return Phase.LATE if _has_late else Phase.DONE
+
+
+func _step_late() -> void:
+	for o in _obstacles:
+		if not _is_late(o):
+			continue
+		var od: Dictionary = o
+		_stamp_entry_layer(od)
+	_phase = Phase.DONE
+
+
+## A house storey's walls on one layer: every band first, then each doorway's
+## gap (so a gap is never re-blocked by the wall it is cut in). Returns cells
+## visited.
+func _stamp_entry_layer(o: Dictionary) -> int:
+	var layer := int(o.get("layer", 0))
+	if layer >= layers:
+		return 0
+	var flags := int(o.get("flags", F_BLOCKED | F_WALL))
+	var visited := 0
+	if not o.has("walls"):
+		return stamp_polygon_layer(layer, o.get("poly", PackedVector2Array()), flags)
+	var walls: Array = o["walls"]
+	for w in walls:
+		visited += stamp_segment_layer(layer, w["a"], w["b"], float(w["band"]), flags)
+	for w in walls:
+		for g in w["gaps"]:
+			clear_gap_layer(layer, g[0], g[1], float(w["band"]))
+	return visited
+
+
+## Stamp cells within `band_m` of a segment on one layer.
+func stamp_segment_layer(layer: int, a: Vector2, b: Vector2, band_m: float, flags: int) -> int:
+	var r := _poly_cell_range(PackedVector2Array([a, b, a + Vector2(0.01, 0.01)]), band_m)
+	if r.is_empty():
+		return 0
+	var visited := 0
+	for iz in range(int(r[1]), int(r[3]) + 1):
+		for ix in range(int(r[0]), int(r[2]) + 1):
+			visited += 1
+			if _point_segment_dist(center_of(ix, iz), a, b) <= band_m:
+				var i := idx(ix, iz, layer)
+				_flags[i] = _flags[i] | flags
+	return visited
+
+
+## Open a doorway: wall cells inside the rectangle along p0..p1 (plus a little)
+## and across the wall band come free and are marked F_DOOR. Only cells that are
+## wall are touched, so a surface-less cell stays shut.
+func clear_gap_layer(layer: int, p0: Vector2, p1: Vector2, band_m: float, pad_m: float = 0.05) -> void:
+	var span := p0.distance_to(p1)
+	if span < 0.01:
+		return
+	var dir := (p1 - p0) / span
+	var nrm := Vector2(-dir.y, dir.x)
+	var depth := band_m + 0.15
+	var r := _poly_cell_range(PackedVector2Array([p0, p1, p0 + Vector2(0.01, 0.01)]), depth + pad_m)
+	if r.is_empty():
+		return
+	for iz in range(int(r[1]), int(r[3]) + 1):
+		for ix in range(int(r[0]), int(r[2]) + 1):
+			var d := center_of(ix, iz) - p0
+			var t := d.dot(dir)
+			if t < -pad_m or t > span + pad_m or absf(d.dot(nrm)) > depth:
+				continue
+			var i := idx(ix, iz, layer)
+			if (int(_flags[i]) & F_WALL) != 0:
+				_flags[i] = (_flags[i] & ~(F_BLOCKED | F_WALL)) | F_DOOR
+
+
+## A house's ground floor: layer 0 inside `poly` stands at `y` (world), not at
+## the terrain under it. The terrain is kept (`ground_h`) so elevations stay
+## "metres above the ground".
+func stamp_floor_height(poly: PackedVector2Array, y: float) -> int:
+	var r := _poly_cell_range(poly, 0.0)
+	if r.is_empty():
+		return 0
+	if _ground0.is_empty():
+		_ground0 = _height.slice(0, nx * nz)
+	var visited := 0
+	for iz in range(int(r[1]), int(r[3]) + 1):
+		for ix in range(int(r[0]), int(r[2]) + 1):
+			visited += 1
+			if Geometry2D.is_point_in_polygon(center_of(ix, iz), poly):
+				var fi := idx(ix, iz)
+				_floor_cells[fi] = y
+				_height[fi] = y
+	return visited
+
+
+## The terrain height of a cell, under any house floor.
+func ground_h(ix: int, iz: int) -> float:
+	if not _ground0.is_empty() and in_bounds(ix, iz):
+		return _ground0[iz * nx + ix]
+	return height_at(ix, iz, 0)
+
+
+## Stamp every cell whose centre is inside `poly` on ONE layer.
+func stamp_polygon_layer(layer: int, poly: PackedVector2Array, flags: int) -> int:
+	var r := _poly_cell_range(poly, 0.0)
+	if r.is_empty():
+		return 0
+	var visited := 0
+	for iz in range(int(r[1]), int(r[3]) + 1):
+		for ix in range(int(r[0]), int(r[2]) + 1):
+			visited += 1
+			if Geometry2D.is_point_in_polygon(center_of(ix, iz), poly):
+				var i := idx(ix, iz, layer)
+				_flags[i] = _flags[i] | flags
+	return visited
 
 
 # --- stamping ----------------------------------------------------------------
@@ -734,6 +895,61 @@ func nearest_walkable(world_xz: Vector2, max_radius_m: float = 8.0, layer: int =
 				if is_walkable(cand.x, cand.y, layer):
 					return cand
 	return Vector2i(-1, -1)
+
+
+## Height of a layer's surface above the ground at the cell holding `world_xz`
+## (the nearest walkable cell of that layer within 1.5 m), or NAN.
+func elev_on_layer(world_xz: Vector2, layer: int) -> float:
+	if layer <= 0:
+		return 0.0
+	if layer >= layers:
+		return NAN
+	var c := nearest_walkable(world_xz, 1.5, layer)
+	if c.x < 0:
+		return NAN
+	return height_at(c.x, c.y, layer) - ground_h(c.x, c.y)
+
+
+## The walkable surface at `world_xz` nearest `cur_elev` (metres above the
+## ground): its elevation, or `cur_elev` when the cell has none.
+func surface_elev(world_xz: Vector2, cur_elev: float) -> float:
+	var c := cell_of(world_xz)
+	if not in_bounds(c.x, c.y):
+		return cur_elev
+	var h0 := ground_h(c.x, c.y)
+	var best := cur_elev
+	var best_d := INF
+	for l in layers:
+		if (int(_flags[idx(c.x, c.y, l)]) & BLOCKING) != 0:
+			continue
+		var e := height_at(c.x, c.y, l) - h0
+		var d := absf(e - cur_elev)
+		# One step at most: a sample that grazes a blocked cell must not drop
+		# a person a whole storey.
+		if d < best_d and d <= 1.3:
+			best_d = d
+			best = e
+	return best
+
+
+## The layer whose surface at `world_xz` is nearest `elev` above the ground.
+func layer_near_elev(world_xz: Vector2, elev: float) -> int:
+	if elev < 0.5 or layers <= 1:
+		return 0
+	var c := cell_of(world_xz)
+	if not in_bounds(c.x, c.y):
+		return 0
+	var h0 := ground_h(c.x, c.y)
+	var best := 0
+	var best_d := absf(height_at(c.x, c.y, 0) - h0 - elev)
+	for l in range(1, layers):
+		if (int(_flags[idx(c.x, c.y, l)]) & BLOCKING) != 0:
+			continue
+		var d := absf(height_at(c.x, c.y, l) - h0 - elev)
+		if d < best_d:
+			best_d = d
+			best = l
+	return best
 
 
 ## Cells carrying a flag on layer 0 — diagnostics for the harness/inspector.

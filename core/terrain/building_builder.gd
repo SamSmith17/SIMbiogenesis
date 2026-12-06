@@ -348,7 +348,14 @@ static func resolve_building_params(d: Dictionary, style: Dictionary,
 		roof["orientation"] = "across"
 	if style.has("skillion_flip") and bool(style["skillion_flip"]):
 		roof["skillion_flip"] = true
-	var stable_tag := building_tag(poly)
+	# A house with a floor plan: its walls stand as high as the plan's storeys.
+	if style.has("wall_top_m") and float(style["wall_top_m"]) > 0.0:
+		roof["wall_m"] = float(style["wall_top_m"])
+	# An extracted house (core/house/) carries the OSM tag its look was hashed
+	# from, so turning and centring its outline changes nothing about it.
+	var stable_tag := str(style.get("seed_tag", ""))
+	if stable_tag == "":
+		stable_tag = building_tag(poly)
 	var hsh := stable_tag.hash()
 	var pack_key := str(style.get("street_style", pack_id))
 	var pack := BuildingStylePacks.get_pack(pack_key)
@@ -384,7 +391,7 @@ static func resolve_building_params(d: Dictionary, style: Dictionary,
 		colors["wall"] = style_color(style["wall_color"], colors["wall"])
 	if style.has("roof_color"):
 		colors["roof"] = style_color(style["roof_color"], colors["roof"])
-	var wall_mode := resolve_wall_mode(tags, poly)
+	var wall_mode := resolve_wall_mode(tags, poly, stable_tag)
 	if house and not tags.has("building:material"):
 		var pm := BuildingStylePacks.pick_wall_mode(pack, hsh / 17)
 		if pm >= 0:
@@ -449,6 +456,7 @@ static func resolve_building_params(d: Dictionary, style: Dictionary,
 		"chimney": chimney,
 		"wall_seed": float(stable_tag.hash() % 1024) / 1024.0,
 		"foundation": str(style.get("foundation", "slab")),
+		"skirt_m": float(style.get("skirt_m", 0.0)),
 		"overhang_m": clampf(overhang, 0.0, 1.5),
 		"grammar": grammar,
 		"lit": float(style.get("lit_fraction", pack.get("lit", 0.5))),
@@ -516,7 +524,8 @@ static func roof_rise_m(roof: Dictionary, poly: PackedVector2Array) -> float:
 ## reads as trailer-town stock, full-size houses stay lap siding with occasional
 ## plywood/stucco, commercial boxes go corrugated/stucco. Deterministic per
 ## building (hashed from the stable centroid tag).
-static func resolve_wall_mode(tags: Dictionary, poly: PackedVector2Array) -> int:
+static func resolve_wall_mode(tags: Dictionary, poly: PackedVector2Array,
+		stable_tag: String = "") -> int:
 	var mat := str(tags.get("building:material", "")).to_lower()
 	if mat.contains("metal") or mat.contains("corrugated") or mat.contains("tin") \
 			or mat.contains("steel"):
@@ -531,7 +540,7 @@ static func resolve_wall_mode(tags: Dictionary, poly: PackedVector2Array) -> int
 	var btype := str(tags.get("building", "")).to_lower()
 	if btype == "static_caravan" or btype == "caravan":
 		return WallMode.TRAILER
-	var h := building_tag(poly).hash()
+	var h := (stable_tag if stable_tag != "" else building_tag(poly)).hash()
 	if btype == "shed" or btype == "hut" or btype == "cabin":
 		return WallMode.PLYWOOD if h % 3 != 0 else WallMode.CORRUGATED
 	if FLAT_TYPES.has(btype):
@@ -1147,6 +1156,10 @@ static func build_node(spec: Dictionary, node_name: String = "ParametricBuilding
 	var use := spec
 	if use.is_empty():
 		use = BuildingPresets.cottage()
+	# A house with a floor plan (core/house/): the shell, the rooms inside it
+	# and the walk-in collision. Without one, everything below as before.
+	if HouseSync.has_plan(use) and HouseDoc.footprint(use["plan"]).size() >= 3:
+		return HouseShell.build_node(use, node_name)
 	var rec := BuildingFeatures.record_for(use)
 	var elev := PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
 	var root := Node3D.new()
@@ -1328,9 +1341,11 @@ static func _append_facade_element(st: SurfaceTool, poly: PackedVector2Array,
 		frame_col = frame_col.lerp(FACADE_SELECT_TINT, 0.45)
 	var nrm := Vector3(out.x, 0.0, out.y)
 
-	# Panel 4 cm proud; frame strips 8 cm proud (doors skip the sill).
-	_facade_quad(st, p_i, dir, out, u - w * 0.5, u + w * 0.5,
-		base_y + v, base_y + v + h, FACADE_PROUD_M, col, nrm)
+	# Panel 4 cm proud; frame strips 8 cm proud (doors skip the sill). A door of
+	# a floor plan is an open doorway (the leaf is drawn inside), so no slab.
+	if not (kind == "door" and bool(elem.get("from_plan", false))):
+		_facade_quad(st, p_i, dir, out, u - w * 0.5, u + w * 0.5,
+			base_y + v, base_y + v + h, FACADE_PROUD_M, col, nrm)
 	var fw := FACADE_FRAME_W_M
 	_facade_quad(st, p_i, dir, out, u - w * 0.5 - fw, u + w * 0.5 + fw,
 		base_y + v + h, base_y + v + h + fw, FACADE_FRAME_PROUD_M, frame_col, nrm)
@@ -1435,6 +1450,10 @@ static func _append_footprint(st_walls: SurfaceTool, st_roof: SurfaceTool,
 	var skirt_y := foot_low - FOUNDATION_SKIRT_M
 	# Clamp the auto-foundation so a steep lot or a lone DEM spike can't launch the
 	# house onto an absurd plinth (the skirt just embeds at the cap instead).
+	# An extracted house on a slope: the skirt reaches down the drop its
+	# footing had on the map.
+	if float(look.get("skirt_m", 0.0)) > 0.0:
+		skirt_y = base_y - clampf(float(look["skirt_m"]), FOUNDATION_SKIRT_M, MAX_FOUNDATION_STEP_M)
 	if base_y - skirt_y > MAX_FOUNDATION_STEP_M:
 		skirt_y = base_y - MAX_FOUNDATION_STEP_M
 	if foundation == "stem":

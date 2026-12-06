@@ -713,6 +713,11 @@ func _make_ctx(ctx_in: Dictionary) -> Dictionary:
 					n += 1
 			return n,
 	}
+	# Edited houses (HouseNav): climbing and the path's start storey. Present
+	# only on a world that has one.
+	for k in ["surface_elev", "space_elev", "plan_hint", "plan_min_m"]:
+		if ctx_in.has(k):
+			out[k] = ctx_in[k]
 	if OS.is_debug_build():
 		_warn_dropped_ctx_keys(ctx_in, out)
 	return out

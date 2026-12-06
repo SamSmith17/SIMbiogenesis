@@ -73,6 +73,7 @@ var _home_pitch := 0.35
 var _dragging := false
 var _panning := false
 var _press_pos := Vector2.ZERO
+var _last_pos := Vector2.ZERO
 var _press_button := 0
 var _moved := false
 var _hover_frame := 0
@@ -429,6 +430,7 @@ func _on_gui_input(e: InputEvent) -> void:
 				_panning = mb.button_index == MOUSE_BUTTON_MIDDLE or mb.shift_pressed
 				_moved = false
 				_press_pos = mb.position
+				_last_pos = mb.position
 				_press_button = mb.button_index
 			else:
 				_dragging = false
@@ -438,6 +440,9 @@ func _on_gui_input(e: InputEvent) -> void:
 	elif e is InputEventMouseMotion:
 		var mm := e as InputEventMouseMotion
 		if _dragging:
+			# From positions, not `relative`: a pushed motion (a harness) carries none.
+			var rel := mm.position - _last_pos
+			_last_pos = mm.position
 			if mm.position.distance_to(_press_pos) > 4.0:
 				_moved = true
 			if _moved and orbit_enabled:
@@ -445,11 +450,11 @@ func _on_gui_input(e: InputEvent) -> void:
 					var right := camera.global_transform.basis.x
 					var up := camera.global_transform.basis.y
 					var k := dist * 0.0015
-					target -= right * mm.relative.x * k
-					target += up * mm.relative.y * k
+					target -= right * rel.x * k
+					target += up * rel.y * k
 				else:
-					yaw -= mm.relative.x * 0.01
-					pitch = clampf(pitch - mm.relative.y * 0.01, pitch_min, pitch_max)
+					yaw -= rel.x * 0.01
+					pitch = clampf(pitch - rel.y * 0.01, pitch_min, pitch_max)
 				update_camera()
 		else:
 			_hover_frame += 1

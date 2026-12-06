@@ -1,0 +1,1635 @@
+class_name HousePlanCanvas
+extends Control
+
+## The plan view of the Home designer (F-043 Phase 2): draws one storey of a
+## HouseDoc and turns the pointer into edits. Every rule lives in
+## HousePlanEdit; this only draws, finds what is under the pointer and calls
+## it. The doc is owned by the modal: the canvas edits it in place and says
+## so (`edit_begin` just before the first change of a gesture, `changed`
+## after), so the modal can keep its undo snapshots.
+##
+## Mouse: wheel zooms about the pointer; middle or right drag pans (so does a
+## left drag on empty paper with the Select tool); left press / drag / release
+## do the armed tool's work. A move of under 4 px is a click.
+## Keys come from the modal (`handle_key`): typing a length with a wall or a
+## room under way, Enter commits it, Backspace edits it, Esc clears it.
+
+signal edit_begin
+signal edit_cancelled
+signal changed
+signal selection_changed(pk: Dictionary)
+signal status(text: String)
+signal measured(len_m: float)
+signal name_requested(p: Vector2)
+signal tool_finished
+signal underlay_picked(px: Vector2)
+## Furnish: the player put the armed piece down / moved / turned a piece / asked to remove it.
+signal furnish_place(pick: String, centre: Vector2, yaw_deg: float)
+signal furnish_move(uid: String, centre: Vector2, yaw_deg: float)
+signal furnish_remove(uid: String)
+signal furnish_selected(uid: String)
+signal furn_pick_changed(pick: String)
+signal service_place(kind: String, p: Vector2)
+signal service_picked(fid: String, p: Vector2)
+signal service_remove(fid: String)
+
+const TOOLS := ["select", "wall", "room", "door", "window", "opening", "name", "measure", "delete", "void", "stair", "furnish", "services"]
+const ZOOM_MIN := 8.0
+const ZOOM_MAX := 400.0
+const CLICK_PX := 4.0
+const PICK_PX := 9.0
+const LABEL_MIN_ZOOM := 22.0
+const COL_BG := Color(0.075, 0.086, 0.112)
+const COL_GRID := Color(1, 1, 1, 0.05)
+const COL_GRID_MAJOR := Color(1, 1, 1, 0.1)
+const COL_WALL := Color(0.78, 0.8, 0.84)
+const COL_WALL_EXT := Color(0.9, 0.91, 0.94)
+const COL_WALL_EDGE := Color(0.12, 0.13, 0.16)
+const COL_SEL := Color(1.0, 0.82, 0.3)
+const COL_HOVER := Color(0.45, 0.8, 1.0)
+const COL_GHOST := Color(0.6, 0.65, 0.75, 0.16)
+const COL_VOID := Color(0.75, 0.55, 1.0)
+const COL_STAIR := Color(0.85, 0.7, 0.45)
+const COL_TEXT := Color(0.93, 0.95, 0.98)
+const COL_TEXT_S := Color(0.62, 0.68, 0.76)
+const COL_OK := Color(0.3, 0.82, 0.55)
+const COL_WARN := Color(0.95, 0.35, 0.3)
+const ROOM_HUES := {"living": 0.08, "kitchen": 0.14, "dining": 0.11, "bedroom": 0.6, "bathroom": 0.5,
+	"office": 0.72, "hall": 0.0, "utility": 0.33, "storage": 0.4, "garage": 0.0, "other": 0.9}
+
+var doc: Dictionary = HouseDoc.empty()
+var si := 0
+var tool := "select"
+var sel: Dictionary = {}
+var zoom := 50.0
+var pan := Vector2(80, 80)
+## What the next stair looks like (the modal edits it).
+var stair_opts: Dictionary = {"shape": "straight", "yaw_deg": 0.0, "turn": "left"}
+## What the next door / window is (the modal edits it).
+var opening_opts: Dictionary = {"door": {"style": "single"}, "window": {"style": "double_hung"}, "opening": {}}
+var wall_t := HousePlan.INT_T
+var show_dims := true
+var show_below := true
+var ul_tex: Texture2D = null          # the plan picture (see set_underlay)
+var ul_xf: Array = []
+var ul_opacity := 0.5
+var ul_shown := true
+var ul_mode := ""                     # "" | "scale" | "move"
+var ul_picks: Array = []              # picture pixels clicked while scaling
+var _ul_drag := Vector2.INF
+
+var _rev := 0
+var _cache_rev := -1
+var _cache_si := -1
+var _rooms: Array = []
+var _font: Font
+var _font_b: Font
+var _mouse := Vector2.ZERO
+var _snap: Dictionary = {}
+var _hover: Dictionary = {}
+var _press_s := Vector2.INF
+var _press_btn := 0
+var _pan_mode := false
+var _drag: Dictionary = {}
+var _edit_open := false
+var _chain: Variant = null          # Vector2: where the next wall starts
+var _room_a: Variant = null         # Vector2: the first inside corner
+var _room_dragging := false
+var _meas_a: Variant = null
+var _meas_b: Variant = null
+var _void_a: Variant = null
+var _typed := ""
+var _auto_fit := true
+var _zoom_box: HBoxContainer
+var _last_opening: Dictionary = {}
+## Furnish: what stands in the house (HouseSpaces.items), what is wrong with it
+## (uid -> true), the piece armed from the palette ("fixture:<id>" | "module:<id>"),
+## the selected piece's uid, and the ghost under the pointer.
+var furn_items: Array = []
+var furn_warn: Dictionary = {}
+var furn_pick := ""
+var furn_yaw := 0.0
+var furn_sel := ""
+var _furn_ghost: Dictionary = {}
+var _furn_drag: Dictionary = {}
+
+
+func _ready() -> void:
+	clip_contents = true
+	focus_mode = Control.FOCUS_CLICK
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	_font = UITheme.font()
+	_font_b = UITheme.font("semibold")
+	_zoom_box = HBoxContainer.new()
+	_zoom_box.name = "zoom_box"
+	_zoom_box.add_theme_constant_override("separation", 2)
+	add_child(_zoom_box)
+	for z in [["zoom_out", "minus", "Zoom out"], ["zoom_in", "plus", "Zoom in"], ["zoom_fit", "scan", "Fit the plan (F)"]]:
+		var b := Button.new()
+		b.name = str(z[0])
+		UiIcons.apply(b, str(z[1]), str(z[2]))
+		UITheme.style_button(b)
+		b.custom_minimum_size = Vector2(32, 30)
+		b.focus_mode = Control.FOCUS_NONE
+		var what := str(z[0])
+		b.pressed.connect(func() -> void:
+			if what == "zoom_fit":
+				fit()
+			else:
+				_zoom_about(size * 0.5, 1.25 if what == "zoom_in" else 0.8))
+		_zoom_box.add_child(b)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_RESIZED and _zoom_box != null:
+		_zoom_box.position = Vector2(size.x - _zoom_box.get_combined_minimum_size().x - 10.0, 8.0)
+	if (what == NOTIFICATION_RESIZED or what == NOTIFICATION_VISIBILITY_CHANGED) and _auto_fit and is_visible_in_tree():
+		fit.call_deferred()
+
+
+# --- view -----------------------------------------------------------------------
+
+func to_screen(p: Vector2) -> Vector2:
+	return p * zoom + pan
+
+
+func to_plan(s: Vector2) -> Vector2:
+	return (s - pan) / zoom
+
+
+func plan() -> Dictionary:
+	return HouseDoc.storey(doc, si)
+
+
+## The plan changed from outside (undo, another storey): redraw everything.
+func refresh() -> void:
+	_rev += 1
+	queue_redraw()
+
+
+func set_storey(i: int) -> void:
+	si = clampi(i, 0, HouseDoc.count(doc) - 1)
+	cancel_draft()
+	sel = {}
+	selection_changed.emit(sel)
+	refresh()
+
+
+func set_tool(t: String) -> void:
+	if not TOOLS.has(t):
+		return
+	cancel_draft()
+	tool = t
+	_snap = {}
+	status.emit(tool_hint())
+	queue_redraw()
+
+
+func tool_hint() -> String:
+	match tool:
+		"select":
+			return "Click to select · drag a corner, a wall, a door or a stair to move it · Delete removes it"
+		"wall":
+			return "Click to start a wall, click again to carry on · type a length and Enter · double-click or Esc ends"
+		"room":
+			return "Drag across a room (inside corners) · or click a corner and type 3.6 x 2.8 and Enter"
+		"door", "window", "opening":
+			return "Click a wall to put it there · drag to slide it · change it on the right afterwards"
+		"name":
+			return "Click a room to name it"
+		"measure":
+			return "Click two points: a wall face snaps to the face"
+		"delete":
+			return "Click what to delete"
+		"void":
+			return "Drag a rectangle that is open to the floor below"
+		"stair":
+			return "Click where the first step starts · R turns it"
+		"furnish":
+			return "Pick a piece on the right, click to put it down · R turns it · drag a piece to move it · Delete removes it"
+		"services":
+			return "Pick a fixture on the right and click a wall (a light or drain: a spot on the floor) · Circuit: click a panel, then what it feeds, then Enter · Pipe / Duct: click two fixtures"
+	return ""
+
+
+func fit() -> void:
+	_auto_fit = true
+	if size.x < 10.0:
+		return
+	var lo := Vector2(INF, INF)
+	var hi := Vector2(-INF, -INF)
+	for i in HouseDoc.count(doc):
+		var pl := HouseDoc.storey(doc, i)
+		for nid: String in pl["nodes"]:
+			var q := HousePlan.pos(pl, nid)
+			lo = Vector2(minf(lo.x, q.x), minf(lo.y, q.y))
+			hi = Vector2(maxf(hi.x, q.x), maxf(hi.y, q.y))
+	for st: Dictionary in doc["stairs"]:
+		for poly: PackedVector2Array in HouseDoc.stair_footprint(doc, str(st["id"])):
+			for q: Vector2 in poly:
+				lo = Vector2(minf(lo.x, q.x), minf(lo.y, q.y))
+				hi = Vector2(maxf(hi.x, q.x), maxf(hi.y, q.y))
+	if lo.x == INF:
+		zoom = 50.0
+		pan = size * 0.5 - Vector2(3, 2) * zoom
+		queue_redraw()
+		return
+	var ext := hi - lo
+	var room := size - Vector2(90.0, 90.0)
+	zoom = clampf(minf(room.x / maxf(ext.x, 0.5), room.y / maxf(ext.y, 0.5)), ZOOM_MIN, 160.0)
+	pan = (size - ext * zoom) * 0.5 - lo * zoom
+	queue_redraw()
+
+
+func _zoom_about(at: Vector2, f: float) -> void:
+	_auto_fit = false
+	var before := to_plan(at)
+	zoom = clampf(zoom * f, ZOOM_MIN, ZOOM_MAX)
+	pan = at - before * zoom
+	queue_redraw()
+
+
+func _tol() -> float:
+	return PICK_PX / zoom
+
+
+# --- state for checks -----------------------------------------------------------
+
+func typed() -> String:
+	return _typed
+
+
+func draft_active() -> bool:
+	return _chain != null or _room_a != null or _meas_a != null or _void_a != null or not _drag.is_empty()
+
+
+func chain_from() -> Variant:
+	return _chain
+
+
+func hover_snap() -> Dictionary:
+	return _snap
+
+
+func last_opening() -> Dictionary:
+	return _last_opening
+
+
+# --- drafts ---------------------------------------------------------------------
+
+func cancel_draft() -> void:
+	if not _drag.is_empty() and _edit_open:
+		_restore(_drag["base"])
+		_rev += 1
+		edit_cancelled.emit()
+		changed.emit()
+	_drag = {}
+	_chain = null
+	_room_a = null
+	_room_dragging = false
+	_meas_a = null
+	_meas_b = null
+	_void_a = null
+	_typed = ""
+	_press_s = Vector2.INF
+	_pan_mode = false
+	_edit_open = false
+	queue_redraw()
+
+
+func _begin_edit() -> void:
+	if not _edit_open:
+		_edit_open = true
+		edit_begin.emit()
+
+
+func _end_edit() -> void:
+	_edit_open = false
+
+
+func _done() -> void:
+	_rev += 1
+	changed.emit()
+	queue_redraw()
+
+
+func _restore(base: Dictionary) -> void:
+	doc.clear()
+	for k: String in base:
+		doc[k] = (base[k] as Variant).duplicate(true) if base[k] is Dictionary or base[k] is Array else base[k]
+
+
+func _snap_opts(ev_mods: Dictionary, extra: Dictionary = {}) -> Dictionary:
+	var o := {"tol": _tol() * 1.0, "ctrl": bool(ev_mods.get("ctrl", false)),
+		"alt": bool(ev_mods.get("alt", false)), "shift": bool(ev_mods.get("shift", false))}
+	for k: String in extra:
+		o[k] = extra[k]
+	return o
+
+
+func _mods(ev: InputEventWithModifiers) -> Dictionary:
+	return {"ctrl": ev.ctrl_pressed, "alt": ev.alt_pressed, "shift": ev.shift_pressed}
+
+
+# --- input ----------------------------------------------------------------------
+
+func _gui_input(e: InputEvent) -> void:
+	if e is InputEventMouseButton:
+		var mb := e as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_WHEEL_UP or mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			if mb.pressed:
+				_zoom_about(mb.position, 1.15 if mb.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / 1.15)
+			accept_event()
+			return
+		if mb.button_index == MOUSE_BUTTON_MIDDLE or mb.button_index == MOUSE_BUTTON_RIGHT:
+			if mb.pressed:
+				_pan_mode = true
+				_press_btn = mb.button_index
+				_press_s = mb.position
+			elif _press_btn == mb.button_index:
+				_pan_mode = false
+				_press_s = Vector2.INF
+			accept_event()
+			return
+		if mb.button_index != MOUSE_BUTTON_LEFT:
+			return
+		grab_focus()
+		_mouse = mb.position
+		if mb.pressed:
+			_on_press(mb)
+		else:
+			_on_release(mb)
+		accept_event()
+	elif e is InputEventMouseMotion:
+		var mm := e as InputEventMouseMotion
+		_mouse = mm.position
+		if _pan_mode:
+			_auto_fit = false
+			pan += mm.relative
+			queue_redraw()
+			return
+		_on_motion(mm)
+
+
+func _on_press(mb: InputEventMouseButton) -> void:
+	_press_s = mb.position
+	_press_btn = MOUSE_BUTTON_LEFT
+	if ul_mode != "" and ul_tex != null and not ul_xf.is_empty():
+		if ul_mode == "scale":
+			var px := HousePlanEdit.underlay_to_px(ul_xf, to_plan(mb.position))
+			if ul_picks.size() >= 2:
+				ul_picks.clear()
+			ul_picks.append(px)
+			underlay_picked.emit(px)
+			queue_redraw()
+		elif ul_mode == "move":
+			_ul_drag = to_plan(mb.position)
+			edit_begin.emit()
+		return
+	var mods := _mods(mb)
+	var p := to_plan(mb.position)
+	var pl := plan()
+	match tool:
+		"select":
+			var pk := HousePlanEdit.pick_doc(doc, si, p, _tol())
+			_set_sel(pk)
+			if pk.is_empty():
+				_pan_mode = true
+				_press_btn = MOUSE_BUTTON_LEFT
+			elif ["node", "wall", "opening", "stair"].has(str(pk["kind"])):
+				_drag = {"mode": str(pk["kind"]), "id": str(pk["id"]), "base": doc.duplicate(true),
+					"from": p, "started": false}
+		"wall":
+			if mb.double_click:
+				_chain = null
+				_typed = ""
+				queue_redraw()
+				tool_finished.emit()
+				return
+			var s := HousePlanEdit.snap(pl, p, _chain, _snap_opts(mods))
+			var q: Vector2 = s["p"]
+			if _chain == null:
+				_chain = q
+			else:
+				_commit_wall(_chain as Vector2, q)
+				_chain = q
+			_snap = s
+		"room":
+			var s2 := HousePlanEdit.snap(pl, p, null, _snap_opts(mods))
+			if _room_a == null:
+				_room_a = s2["p"]
+				_room_dragging = true
+			else:
+				_commit_room(_room_a as Vector2, s2["p"], str(s2["kind"]) != "grid" and str(s2["kind"]) != "none")
+				_room_a = null
+		"door", "window", "opening":
+			_drag = {"mode": "place", "started": false}
+		"name":
+			name_requested.emit(p)
+		"measure":
+			var s3 := HousePlanEdit.snap(pl, p, null, _snap_opts(mods, {"grid": 0.01, "tol": 0.0}))
+			if _meas_a == null or _meas_b != null:
+				_meas_a = s3["p"]
+				_meas_b = null
+			else:
+				_meas_b = s3["p"]
+				var m := HousePlanEdit.measure(pl, _meas_a as Vector2, _meas_b as Vector2, _tol() * 1.5)
+				_meas_a = m["a"]
+				_meas_b = m["b"]
+				measured.emit(float(m["len"]))
+				status.emit("%s across" % HousePlanEdit.format_length(float(m["len"])))
+		"delete":
+			var pk2 := HousePlanEdit.pick_doc(doc, si, p, _tol())
+			if not pk2.is_empty():
+				_begin_edit()
+				HousePlanEdit.delete_doc(doc, si, pk2)
+				_end_edit()
+				_set_sel({})
+				_done()
+		"void":
+			if si == 0:
+				status.emit("There is no floor below the ground storey to open to")
+			else:
+				_void_a = HousePlanEdit.snap(pl, p, null, _snap_opts(mods))["p"]
+		"furnish":
+			_furnish_press(p)
+		"services":
+			_services_press(p)
+		"stair":
+			if si > HouseDoc.count(doc) - 2:
+				status.emit("Add a storey above first: a stair goes up to the next one")
+			else:
+				var s4 := HousePlanEdit.snap(pl, p, null, _snap_opts(mods, {"grid": 0.05}))
+				_begin_edit()
+				var sid := HousePlanEdit.place_stair(doc, si, s4["p"], stair_opts)
+				_end_edit()
+				if sid != "":
+					_set_sel({"kind": "stair", "id": sid})
+					_done()
+	queue_redraw()
+
+
+func _on_motion(mm: InputEventMouseMotion) -> void:
+	if ul_mode == "move" and _ul_drag != Vector2.INF and not ul_xf.is_empty():
+		var q := to_plan(mm.position)
+		set_underlay_xf(HousePlanEdit.underlay_move(ul_xf, q - _ul_drag))
+		_ul_drag = q
+		return
+	if ul_mode != "":
+		_mouse = mm.position
+		queue_redraw()
+		return
+	var mods := _mods(mm)
+	var p := to_plan(mm.position)
+	var pl := plan()
+	_hover = {}
+	var left := (mm.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0
+	if _pan_mode and _press_btn == MOUSE_BUTTON_LEFT and left:
+		_auto_fit = false
+		pan += mm.relative
+		queue_redraw()
+		return
+	match tool:
+		"select":
+			if not _drag.is_empty() and left:
+				_drag_motion(mm, p, mods)
+			else:
+				_hover = HousePlanEdit.pick_doc(doc, si, p, _tol())
+		"wall":
+			_snap = HousePlanEdit.snap(pl, p, _chain, _snap_opts(mods))
+		"room":
+			_snap = HousePlanEdit.snap(pl, p, null, _snap_opts(mods))
+		"door", "window", "opening":
+			_snap = {}
+			_last_opening = HousePlanEdit.place_opening(pl, p, tool, _opening_w())
+		"measure":
+			_snap = HousePlanEdit.snap(pl, p, null, _snap_opts(mods, {"grid": 0.01, "tol": 0.0}))
+		"void", "stair":
+			_snap = HousePlanEdit.snap(pl, p, null, _snap_opts(mods))
+		"furnish":
+			_furnish_motion(mm, p, left)
+		"services":
+			_mouse = mm.position
+		_:
+			_hover = HousePlanEdit.pick_doc(doc, si, p, _tol())
+	queue_redraw()
+
+
+func _opening_w() -> float:
+	return float((opening_opts.get(tool, {}) as Dictionary).get("w", 0.0))
+
+
+func _drag_motion(mm: InputEventMouseMotion, p: Vector2, mods: Dictionary) -> void:
+	if not bool(_drag["started"]):
+		if mm.position.distance_to(_press_s) < CLICK_PX:
+			return
+		_drag["started"] = true
+		_begin_edit()
+	var base: Dictionary = _drag["base"]
+	_restore(base)
+	var pl := plan()
+	var bpl := HouseDoc.storey(base, si)
+	match str(_drag["mode"]):
+		"node":
+			var s := HousePlanEdit.snap(bpl, p, null, _snap_opts(mods, {"skip_nodes": [str(_drag["id"])]}))
+			_snap = s
+			HousePlanEdit.drag_node(pl, str(_drag["id"]), s["p"], false)
+		"wall":
+			var delta := p - (_drag["from"] as Vector2)
+			var w: Dictionary = bpl["walls"][str(_drag["id"])]
+			var a := HousePlan.pos(bpl, str(w["a"]))
+			var d := (HousePlan.pos(bpl, str(w["b"])) - a).normalized()
+			var n := Vector2(-d.y, d.x)
+			var across := delta.dot(n)
+			if not bool(mods.get("alt", false)):
+				across = snappedf(across, HousePlanEdit.FINE_M if bool(mods.get("ctrl", false)) else 0.05)
+			HousePlanEdit.drag_wall(pl, str(_drag["id"]), n * across)
+		"opening":
+			HousePlanEdit.move_opening_to(pl, str(_drag["id"]), p)
+		"stair":
+			var st := HouseDoc.stair(base, str(_drag["id"]))
+			var at0 := Vector2(float(st["at"][0]), float(st["at"][1]))
+			var dl := p - (_drag["from"] as Vector2)
+			if not bool(mods.get("alt", false)):
+				dl = Vector2(snappedf(dl.x, 0.05), snappedf(dl.y, 0.05))
+			HousePlanEdit.move_stair(doc, str(_drag["id"]), at0 + dl)
+	_rev += 1
+	changed.emit()
+
+
+func _on_release(mb: InputEventMouseButton) -> void:
+	if ul_mode != "":
+		_ul_drag = Vector2.INF
+		return
+	var mods := _mods(mb)
+	var p := to_plan(mb.position)
+	var pl := plan()
+	var clicked := _press_s != Vector2.INF and mb.position.distance_to(_press_s) < CLICK_PX
+	if _pan_mode and _press_btn == MOUSE_BUTTON_LEFT:
+		_pan_mode = false
+	match tool:
+		"furnish":
+			_furnish_release(p)
+		"select":
+			if not _drag.is_empty():
+				if bool(_drag["started"]):
+					# Release: do the move for real (settle), from the pre-drag doc.
+					var base: Dictionary = _drag["base"]
+					_restore(base)
+					var bpl := HouseDoc.storey(base, si)
+					var plx := plan()
+					match str(_drag["mode"]):
+						"node":
+							var s := HousePlanEdit.snap(bpl, p, null, _snap_opts(mods, {"skip_nodes": [str(_drag["id"])]}))
+							var dropped := HousePlanEdit.drag_node(plx, str(_drag["id"]), s["p"], true)
+							if not dropped.is_empty():
+								status.emit("%d door or window did not fit and was removed" % dropped.size())
+							_set_sel({} if not (plx["nodes"] as Dictionary).has(str(_drag["id"])) else sel)
+						"wall":
+							var w: Dictionary = bpl["walls"][str(_drag["id"])]
+							var a := HousePlan.pos(bpl, str(w["a"]))
+							var d := (HousePlan.pos(bpl, str(w["b"])) - a).normalized()
+							var n := Vector2(-d.y, d.x)
+							var across := (p - (_drag["from"] as Vector2)).dot(n)
+							if not bool(mods.get("alt", false)):
+								across = snappedf(across, HousePlanEdit.FINE_M if bool(mods.get("ctrl", false)) else 0.05)
+							HousePlanEdit.drag_wall(plx, str(_drag["id"]), n * across)
+						"opening":
+							HousePlanEdit.move_opening_to(plx, str(_drag["id"]), p)
+						"stair":
+							var st := HouseDoc.stair(base, str(_drag["id"]))
+							var at0 := Vector2(float(st["at"][0]), float(st["at"][1]))
+							var dl := p - (_drag["from"] as Vector2)
+							if not bool(mods.get("alt", false)):
+								dl = Vector2(snappedf(dl.x, 0.05), snappedf(dl.y, 0.05))
+							HousePlanEdit.move_stair(doc, str(_drag["id"]), at0 + dl)
+					_end_edit()
+					_snap = {}
+					_done()
+				_drag = {}
+		"wall":
+			pass
+		"room":
+			if _room_a != null and _room_dragging:
+				_room_dragging = false
+				if not clicked:
+					var s2 := HousePlanEdit.snap(pl, p, null, _snap_opts(mods))
+					_commit_room(_room_a as Vector2, s2["p"], str(s2["kind"]) != "grid" and str(s2["kind"]) != "none")
+					_room_a = null
+		"door", "window", "opening":
+			if not _drag.is_empty():
+				_drag = {}
+				_place_opening_at(p)
+		"void":
+			if _void_a != null:
+				var s3 := HousePlanEdit.snap(pl, p, null, _snap_opts(mods))
+				_begin_edit()
+				var vid := HousePlanEdit.add_void_rect(doc, si, _void_a as Vector2, s3["p"])
+				_end_edit()
+				_void_a = null
+				if vid != "":
+					_set_sel({"kind": "void", "id": vid})
+					_done()
+				else:
+					status.emit("Drag a rectangle at least 30 cm each way")
+	_press_s = Vector2.INF
+	queue_redraw()
+
+
+func _place_opening_at(p: Vector2) -> void:
+	var pl := plan()
+	var opts: Dictionary = (opening_opts.get(tool, {}) as Dictionary).duplicate(true)
+	var r := HousePlanEdit.place_opening(pl, p, tool, float(opts.get("w", 0.0)))
+	if not bool(r["ok"]):
+		status.emit("No room on a wall there")
+		return
+	_begin_edit()
+	var oid := HousePlanEdit.add_opening_at(pl, p, tool, float(opts.get("w", 0.0)), opts)
+	_end_edit()
+	if oid == "":
+		status.emit("No room on a wall there")
+		return
+	_set_sel({"kind": "opening", "id": oid})
+	_done()
+
+
+func _commit_wall(a: Vector2, b: Vector2) -> void:
+	if a.distance_to(b) < HousePlan.SNAP_M:
+		return
+	_begin_edit()
+	HousePlan.add_wall(plan(), a, b, {"t": wall_t})
+	_end_edit()
+	_done()
+
+
+func _commit_room(a: Vector2, b: Vector2, snap_walls: bool) -> void:
+	_begin_edit()
+	var r := HousePlanEdit.rect_room(plan(), a, b, true, {"t": wall_t, "snap_walls": snap_walls})
+	_end_edit()
+	if not bool(r["ok"]):
+		status.emit("That is too small for a room")
+		return
+	var rc: Rect2 = r["inside"]
+	status.emit("Room %s x %s inside" % [HousePlanEdit.format_length(rc.size.x), HousePlanEdit.format_length(rc.size.y)])
+	_done()
+
+
+func _set_sel(pk: Dictionary) -> void:
+	if pk.hash() == sel.hash() and str(pk.get("id", "")) == str(sel.get("id", "")):
+		return
+	sel = pk
+	selection_changed.emit(sel)
+	queue_redraw()
+
+
+func select(pk: Dictionary) -> void:
+	_set_sel(pk)
+
+
+## Delete what is selected.
+func delete_selected() -> bool:
+	if sel.is_empty():
+		return false
+	_begin_edit()
+	var r := HousePlanEdit.delete_doc(doc, si, sel)
+	_end_edit()
+	if not bool(r["ok"]):
+		return false
+	_set_sel({})
+	_done()
+	return true
+
+
+# --- typed lengths and keys ------------------------------------------------------
+
+func _wants_typing() -> bool:
+	return (tool == "wall" and _chain != null) or (tool == "room" and _room_a != null) or (tool == "measure" and _meas_a != null)
+
+
+## A key from the modal. Returns true when the canvas used it.
+func handle_key(k: InputEventKey) -> bool:
+	if not k.pressed:
+		return false
+	if tool == "services" and not k.ctrl_pressed:
+		if (k.keycode == KEY_DELETE or k.keycode == KEY_BACKSPACE) and svc_sel != "":
+			service_remove.emit(svc_sel)
+			return true
+		if k.keycode == KEY_ESCAPE and (svc_pick != "" or svc_first != "" or not svc_members.is_empty()):
+			svc_pick = ""
+			svc_first = ""
+			svc_members = []
+			queue_redraw()
+			service_picked.emit("", Vector2.INF)
+			return true
+	if tool == "furnish" and not k.ctrl_pressed:
+		if k.keycode == KEY_R:
+			furnish_turn(-90.0 if k.shift_pressed else 90.0)
+			return true
+		if (k.keycode == KEY_DELETE or k.keycode == KEY_BACKSPACE) and furn_sel != "":
+			furnish_remove.emit(furn_sel)
+			return true
+		if k.keycode == KEY_ESCAPE and furn_pick != "":
+			set_furn_pick("")
+			return true
+	if k.keycode == KEY_ESCAPE:
+		if _typed != "":
+			_typed = ""
+			queue_redraw()
+			return true
+		if draft_active():
+			cancel_draft()
+			return true
+		return false
+	if _wants_typing():
+		if k.keycode == KEY_ENTER or k.keycode == KEY_KP_ENTER:
+			return commit_typed()
+		if k.keycode == KEY_BACKSPACE and _typed != "":
+			_typed = _typed.substr(0, _typed.length() - 1)
+			queue_redraw()
+			return true
+		var ch := _char_of(k)
+		if ch != "" and _typing_char_ok(ch):
+			_typed += ch
+			queue_redraw()
+			return true
+	return false
+
+
+func _char_of(k: InputEventKey) -> String:
+	if k.unicode > 0:
+		return char(k.unicode)
+	if k.keycode >= KEY_0 and k.keycode <= KEY_9:
+		return char(int(k.keycode))
+	match k.keycode:
+		KEY_PERIOD, KEY_KP_PERIOD:
+			return "."
+		KEY_APOSTROPHE:
+			return "\"" if k.shift_pressed else "'"
+		KEY_SLASH:
+			return "/"
+		KEY_SPACE:
+			return " "
+		KEY_X:
+			return "x"
+	return ""
+
+
+func _typing_char_ok(ch: String) -> bool:
+	if _typed == "":
+		return ch >= "0" and ch <= "9" or ch == "."
+	return "0123456789.'\"/ xmcinft".contains(ch)
+
+
+## Types a whole string as if keys were pressed (checks).
+func type_text(text: String) -> void:
+	for i in text.length():
+		var ch := text[i]
+		if _wants_typing() and _typing_char_ok(ch):
+			_typed += ch
+	queue_redraw()
+
+
+## Enter on the typed text: a wall of that inside length along the mouse
+## direction, or a room of W x D from the first corner toward the mouse.
+func commit_typed() -> bool:
+	if _typed.strip_edges() == "":
+		return false
+	var txt := _typed
+	var pl := plan()
+	if tool == "wall" and _chain != null:
+		var ln := HousePlanEdit.parse_length(txt)
+		if is_nan(ln) or ln < 0.05:
+			status.emit("That is not a length. Try 3.6m or 12'6\"")
+			return true
+		var from := _chain as Vector2
+		var toward := _dir_toward(from)
+		_begin_edit()
+		var r := HousePlanEdit.add_wall_typed(pl, from, from + toward, ln, {"t": wall_t})
+		_end_edit()
+		_typed = ""
+		if bool(r["ok"]):
+			var wid := str(r["wid"])
+			if wid != "" and (plan()["walls"] as Dictionary).has(wid):
+				var w: Dictionary = plan()["walls"][wid]
+				_chain = HousePlan.pos(plan(), str(w["b"]))
+			else:
+				_chain = from + toward * ln
+			status.emit("Wall %s inside" % HousePlanEdit.format_length(ln))
+		_done()
+		return true
+	if tool == "room" and _room_a != null:
+		var parts := txt.to_lower().split("x", false)
+		var w_m := HousePlanEdit.parse_length(parts[0].strip_edges()) if parts.size() > 0 else NAN
+		var d_m := HousePlanEdit.parse_length(parts[1].strip_edges()) if parts.size() > 1 else w_m
+		if is_nan(w_m) or is_nan(d_m):
+			status.emit("Type width x depth, like 3.6 x 2.8m")
+			return true
+		var a := _room_a as Vector2
+		var m := to_plan(_mouse)
+		var sx := -1.0 if m.x < a.x else 1.0
+		var sy := -1.0 if m.y < a.y else 1.0
+		_commit_room(a, a + Vector2(sx * w_m, sy * d_m), false)
+		_room_a = null
+		_typed = ""
+		return true
+	if tool == "measure" and _meas_a != null:
+		_typed = ""
+		return true
+	return false
+
+
+func _dir_toward(from: Vector2) -> Vector2:
+	var m := to_plan(_mouse) - from
+	if m.length() < 1e-4:
+		return Vector2.RIGHT
+	var s := HousePlanEdit.snap(plan(), to_plan(_mouse), from, {"tol": 0.0, "grid": 0.01})
+	var d := (s["p"] as Vector2) - from
+	if d.length() < 1e-4:
+		d = m
+	return d.normalized()
+
+
+# --- drawing --------------------------------------------------------------------
+
+func _refresh_cache() -> void:
+	if _cache_rev == _rev and _cache_si == si:
+		return
+	_cache_rev = _rev
+	_cache_si = si
+	_rooms = HousePlan.rooms(plan())
+
+
+func _draw() -> void:
+	if _font == null:
+		return
+	draw_rect(Rect2(Vector2.ZERO, size), COL_BG)
+	_refresh_cache()
+	_draw_grid()
+	_draw_underlay()
+	if show_below and si > 0:
+		_draw_ghost(HouseDoc.storey(doc, si - 1))
+	var pl := plan()
+	_draw_rooms()
+	_draw_voids()
+	_draw_walls(pl)
+	_draw_openings(pl)
+	_draw_stairs()
+	_draw_furniture()
+	_draw_services()
+	if show_dims and zoom >= LABEL_MIN_ZOOM:
+		_draw_dims(pl)
+	_draw_selection(pl)
+	_draw_draft(pl)
+	_draw_scale_bar()
+
+
+# --- the plan picture ---------------------------------------------------------------
+
+## Shows storey `si`'s picture: `tex` with the doc's record `rec` ({xf, opacity,
+## shown}). An empty record or no texture takes it away.
+func set_underlay(tex: Texture2D, rec: Dictionary) -> void:
+	ul_tex = tex
+	if rec.is_empty() or tex == null:
+		ul_xf = []
+		ul_tex = null
+		ul_mode = ""
+		ul_picks.clear()
+	else:
+		ul_xf = (rec["xf"] as Array).duplicate()
+		ul_opacity = float(rec.get("opacity", 0.5))
+		ul_shown = bool(rec.get("shown", true))
+	queue_redraw()
+
+
+## A new transform from a move, written to the doc.
+func set_underlay_xf(xf: Array) -> void:
+	ul_xf = xf
+	var rec := HouseDoc.underlay(doc, si).duplicate(true)
+	if not rec.is_empty():
+		rec["xf"] = xf
+		HouseDoc.set_underlay(doc, si, rec)
+	changed.emit()
+	queue_redraw()
+
+
+func set_underlay_mode(m: String) -> void:
+	ul_mode = m if ul_tex != null else ""
+	ul_picks.clear()
+	_ul_drag = Vector2.INF
+	queue_redraw()
+
+
+func _draw_underlay() -> void:
+	if ul_tex == null or ul_xf.is_empty() or not ul_shown:
+		return
+	var rot := float(ul_xf[2])
+	var k := float(ul_xf[3]) * zoom
+	var origin := to_screen(Vector2(float(ul_xf[0]), float(ul_xf[1])))
+	draw_set_transform_matrix(Transform2D(Vector2(cos(rot), sin(rot)) * k, Vector2(-sin(rot), cos(rot)) * k, origin))
+	draw_texture_rect(ul_tex, Rect2(Vector2.ZERO, ul_tex.get_size()), false, Color(1, 1, 1, ul_opacity))
+	draw_set_transform_matrix(Transform2D.IDENTITY)
+	for px: Vector2 in ul_picks:
+		var s := to_screen(HousePlanEdit.underlay_to_plan(ul_xf, px))
+		draw_circle(s, 5.0, COL_SEL)
+		draw_arc(s, 8.0, 0.0, TAU, 20, Color(0, 0, 0, 0.8), 2.0)
+	if ul_picks.size() == 2:
+		draw_line(to_screen(HousePlanEdit.underlay_to_plan(ul_xf, ul_picks[0])),
+			to_screen(HousePlanEdit.underlay_to_plan(ul_xf, ul_picks[1])), COL_SEL, 2.0)
+
+
+func _scr(poly: PackedVector2Array) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for p in poly:
+		out.append(to_screen(p))
+	return out
+
+
+func _fill(poly: PackedVector2Array, col: Color) -> void:
+	if poly.size() < 3:
+		return
+	if Geometry2D.triangulate_polygon(poly).is_empty():
+		return
+	draw_colored_polygon(poly, col)
+
+
+func _line_poly(poly: PackedVector2Array, col: Color, w: float, closed: bool = true) -> void:
+	if poly.size() < 2:
+		return
+	var pts := poly.duplicate()
+	if closed:
+		pts.append(poly[0])
+	draw_polyline(pts, col, w, true)
+
+
+func _text(at: Vector2, s: String, col: Color, fs: int = 12, centre: bool = true, bold: bool = false) -> void:
+	var f := _font_b if bold else _font
+	var w := f.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+	var x := at.x - w * 0.5 if centre else at.x
+	draw_string(f, Vector2(x, at.y + fs * 0.35), s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
+
+
+func _draw_grid() -> void:
+	var step := 0.1
+	for c in [0.1, 0.5, 1.0, 5.0, 10.0, 50.0]:
+		step = c
+		if c * zoom >= 14.0:
+			break
+	var lo := to_plan(Vector2.ZERO)
+	var hi := to_plan(size)
+	var x0 := floorf(lo.x / step) * step
+	var x := x0
+	while x <= hi.x:
+		var maj := absf(fmod(x + 1e-6, step * 5.0)) < 1e-4 or step >= 1.0
+		var sx := to_screen(Vector2(x, 0)).x
+		draw_line(Vector2(sx, 0), Vector2(sx, size.y), COL_GRID_MAJOR if maj and step < 1.0 else COL_GRID, 1.0)
+		x += step
+	var z := floorf(lo.y / step) * step
+	while z <= hi.y:
+		var maj2 := absf(fmod(z + 1e-6, step * 5.0)) < 1e-4 or step >= 1.0
+		var sy := to_screen(Vector2(0, z)).y
+		draw_line(Vector2(0, sy), Vector2(size.x, sy), COL_GRID_MAJOR if maj2 and step < 1.0 else COL_GRID, 1.0)
+		z += step
+
+
+func _draw_ghost(below: Dictionary) -> void:
+	if below.is_empty():
+		return
+	for wid: String in below["walls"]:
+		var o := HousePlan.outline(below, wid)
+		_fill(_scr(o), COL_GHOST)
+
+
+func _room_col(r: Dictionary) -> Color:
+	var typ := str(r.get("type", ""))
+	if typ == "":
+		return Color(1, 1, 1, 0.05)
+	var h := float(ROOM_HUES.get(typ, (float(typ.hash() % 100)) / 100.0))
+	return Color.from_hsv(h, 0.45, 0.85, 0.16)
+
+
+func _draw_rooms() -> void:
+	for r: Dictionary in _rooms:
+		var net: PackedVector2Array = r["net"]
+		_fill(_scr(net), _room_col(r))
+		if bool(r.get("open", false)):
+			_hatch(net, COL_VOID)
+		var c := to_screen(r["centroid"])
+		var nm := str(r["name"])
+		var area := HousePlanEdit.format_area(float(r["net_area"]))
+		if zoom >= 14.0:
+			if nm != "":
+				_text(c + Vector2(0, -7), nm, COL_TEXT, 13, true, true)
+				_text(c + Vector2(0, 8), area, COL_TEXT_S, 11)
+			else:
+				_text(c, area, COL_TEXT_S, 11)
+
+
+func _hatch(poly: PackedVector2Array, col: Color) -> void:
+	if poly.size() < 3:
+		return
+	var lo := Vector2(INF, INF)
+	var hi := Vector2(-INF, -INF)
+	for p in poly:
+		lo = Vector2(minf(lo.x, p.x), minf(lo.y, p.y))
+		hi = Vector2(maxf(hi.x, p.x), maxf(hi.y, p.y))
+	var step := 0.35
+	var k := lo.x - (hi.y - lo.y)
+	while k < hi.x:
+		var a := Vector2(k, lo.y)
+		var b := Vector2(k + (hi.y - lo.y), hi.y)
+		var seg := Geometry2D.clip_polyline_with_polygon(PackedVector2Array([a, b]), poly)
+		for s in seg:
+			if s.size() >= 2:
+				draw_line(to_screen(s[0]), to_screen(s[1]), Color(col, 0.55), 1.0, true)
+		k += step
+	_line_poly(_scr(poly), Color(col, 0.9), 1.5)
+
+
+func _draw_voids() -> void:
+	for v: Dictionary in plan()["voids"]:
+		var poly := HousePlan._poly_of(v["poly"])
+		_fill(_scr(poly), Color(COL_VOID, 0.14))
+		_hatch(poly, COL_VOID)
+		if zoom >= 14.0:
+			_text(to_screen(HousePlan._centroid(poly)), "Open to below", COL_VOID, 11)
+	# What the storey below opens up here: stairwells of a stair that arrives.
+	if si > 0:
+		for st: Dictionary in doc["stairs"]:
+			if int(st["storey"]) != si - 1:
+				continue
+			for w: PackedVector2Array in HouseDoc.stair_well(doc, str(st["id"])):
+				_fill(_scr(w), Color(COL_STAIR, 0.1))
+				_line_poly(_scr(w), Color(COL_STAIR, 0.8), 1.5)
+				if zoom >= 14.0:
+					_text(to_screen(HousePlan._centroid(w)) + Vector2(0, 0), "stairwell", COL_STAIR, 10)
+
+
+func _draw_walls(pl: Dictionary) -> void:
+	var outer := HousePlan.outer_walls(pl)
+	for wid: String in pl["walls"]:
+		var o := HousePlan.outline(pl, wid)
+		var col := COL_WALL_EXT if outer.has(wid) else COL_WALL
+		_fill(_scr(o), col)
+	for nid: String in pl["nodes"]:
+		var j := HousePlan.joint(pl, nid)
+		if j.size() >= 3:
+			_fill(_scr(j), COL_WALL)
+	for wid2: String in pl["walls"]:
+		var o2 := HousePlan.outline(pl, wid2)
+		_line_poly(_scr(o2), COL_WALL_EDGE, 1.0)
+
+
+func _draw_openings(pl: Dictionary) -> void:
+	for oid: String in pl["openings"]:
+		var o: Dictionary = pl["openings"][oid]
+		var box := HousePlan.opening_box(pl, oid)
+		var wall: Dictionary = pl["walls"][str(o["wall"])]
+		var a := HousePlan.pos(pl, str(wall["a"]))
+		var d := (HousePlan.pos(pl, str(wall["b"])) - a).normalized()
+		var n := Vector2(-d.y, d.x)
+		var t := float(wall["t"])
+		var c := a + d * float(o["at"])
+		var w := float(o["w"])
+		# Cut the wall: a slightly fatter box so the band edges go too.
+		var cut := PackedVector2Array([c - d * w * 0.5 - n * t * 0.52, c + d * w * 0.5 - n * t * 0.52,
+			c + d * w * 0.5 + n * t * 0.52, c - d * w * 0.5 + n * t * 0.52])
+		_fill(_scr(cut), COL_BG)
+		var typ := str(o["type"])
+		var col := COL_TEXT
+		if typ == "window":
+			_line_poly(_scr(box), col, 1.2)
+			draw_line(to_screen(c - d * w * 0.5), to_screen(c + d * w * 0.5), Color(0.55, 0.8, 1.0), 2.0, true)
+			draw_line(to_screen(c - d * w * 0.5 - n * t * 0.25), to_screen(c + d * w * 0.5 - n * t * 0.25), Color(col, 0.6), 1.0, true)
+			draw_line(to_screen(c - d * w * 0.5 + n * t * 0.25), to_screen(c + d * w * 0.5 + n * t * 0.25), Color(col, 0.6), 1.0, true)
+		elif typ == "opening":
+			draw_line(to_screen(c - d * w * 0.5 - n * t * 0.5), to_screen(c - d * w * 0.5 + n * t * 0.5), col, 1.5)
+			draw_line(to_screen(c + d * w * 0.5 - n * t * 0.5), to_screen(c + d * w * 0.5 + n * t * 0.5), col, 1.5)
+		else:
+			_draw_door(c, d, n, w, o, col)
+
+
+## A door's leaf and swing arc. Swing "l" hinges at the wall's a-side jamb,
+## "r" at the b-side; the leaf opens to the left of a -> b, `flip` to the right.
+static func door_geometry(c: Vector2, d: Vector2, n: Vector2, w: float, o: Dictionary) -> Dictionary:
+	var hinge_a := str(o.get("swing", "l")) != "r"
+	var side := -1.0 if bool(o.get("flip", false)) else 1.0
+	var h := c - d * w * 0.5 if hinge_a else c + d * w * 0.5
+	var closed := c + d * w * 0.5 if hinge_a else c - d * w * 0.5
+	var open_tip := h + n * side * w
+	return {"hinge": h, "closed": closed, "open": open_tip}
+
+
+func _draw_door(c: Vector2, d: Vector2, n: Vector2, w: float, o: Dictionary, col: Color) -> void:
+	var style := str(o.get("style", "single"))
+	if style == "double":
+		var half := {"swing": "l", "flip": o.get("flip", false)}
+		var gl := door_geometry(c - d * w * 0.25, d, n, w * 0.5, half)
+		var half_r := {"swing": "r", "flip": o.get("flip", false)}
+		var gr := door_geometry(c + d * w * 0.25, d, n, w * 0.5, half_r)
+		for g: Dictionary in [gl, gr]:
+			draw_line(to_screen(g["hinge"]), to_screen(g["open"]), col, 2.0, true)
+			_arc(g["hinge"], g["closed"], g["open"], col)
+		return
+	if style == "sliding" or style == "pocket":
+		draw_line(to_screen(c - d * w * 0.5 + n * 0.03), to_screen(c + d * w * 0.5 + n * 0.03), col, 2.0, true)
+		return
+	var g := door_geometry(c, d, n, w, o)
+	draw_line(to_screen(g["hinge"]), to_screen(g["open"]), col, 2.0, true)
+	_arc(g["hinge"], g["closed"], g["open"], col)
+
+
+func _arc(h: Vector2, from: Vector2, to: Vector2, col: Color) -> void:
+	var r := h.distance_to(from)
+	var a0 := (from - h).angle()
+	var a1 := (to - h).angle()
+	var da := angle_difference(a0, a1)
+	var pts := PackedVector2Array()
+	for i in 13:
+		pts.append(to_screen(h + Vector2.from_angle(a0 + da * float(i) / 12.0) * r))
+	draw_polyline(pts, Color(col, 0.7), 1.0, true)
+
+
+func _draw_stairs() -> void:
+	for st: Dictionary in doc["stairs"]:
+		var lower := int(st["storey"])
+		if lower != si and lower != si - 1:
+			continue
+		var sol := HouseDoc.stair_solved(doc, str(st["id"]))
+		if sol.is_empty():
+			continue
+		var here := lower == si
+		var col := COL_STAIR if here else Color(COL_STAIR, 0.45)
+		if lower == si - 1:
+			# The upper end: only what sits above this storey's floor shows as a dashed outline.
+			for poly: PackedVector2Array in sol["footprint"]:
+				_line_poly(_scr(poly), Color(col, 0.7), 1.0)
+			continue
+		for poly: PackedVector2Array in sol["footprint"]:
+			_fill(_scr(poly), Color(col, 0.18))
+			_line_poly(_scr(poly), col, 1.5)
+		for f: Dictionary in sol["flights"]:
+			var fo: Vector2 = f["foot"]
+			var di: Vector2 = f["dir"]
+			var nl := Vector2(di.y, -di.x)
+			var wd := float(sol["width"])
+			var tr := float(sol["tread"])
+			for k in range(int(f["m"])):
+				var q := fo + di * (float(k) * tr)
+				draw_line(to_screen(q - nl * wd * 0.5), to_screen(q + nl * wd * 0.5), Color(col, 0.8), 1.0)
+		for tr2: Dictionary in (sol["spiral"] as Dictionary).get("treads", []):
+			_line_poly(_scr(tr2["poly"]), Color(col, 0.8), 1.0)
+		var walk: Array = sol["walk"]
+		if walk.size() >= 2:
+			var pts := PackedVector2Array()
+			for q3: Vector3 in walk:
+				pts.append(to_screen(Vector2(q3.x, q3.z)))
+			draw_polyline(pts, Color(COL_TEXT, 0.7), 1.5, true)
+			var tip := pts[pts.size() - 1]
+			var back := pts[pts.size() - 2]
+			var dir := (tip - back).normalized()
+			if dir != Vector2.ZERO:
+				var nrm := Vector2(-dir.y, dir.x)
+				draw_colored_polygon(PackedVector2Array([tip, tip - dir * 9 + nrm * 4, tip - dir * 9 - nrm * 4]), Color(COL_TEXT, 0.85))
+			_text(pts[0] + Vector2(0, 12), "UP", Color(COL_TEXT, 0.85), 10)
+
+
+func _draw_dims(pl: Dictionary) -> void:
+	var drawn := {}
+	for r: Dictionary in _rooms:
+		var cen: Vector2 = r["centroid"]
+		for wid: String in r["walls"]:
+			var w: Dictionary = pl["walls"][wid]
+			var a := HousePlan.pos(pl, str(w["a"]))
+			var b := HousePlan.pos(pl, str(w["b"]))
+			var d := (b - a).normalized()
+			var nl := Vector2(-d.y, d.x)
+			var mid := (a + b) * 0.5
+			var side := "l" if (cen - mid).dot(nl) > 0.0 else "r"
+			var key := "%s%s" % [wid, side]
+			if drawn.has(key):
+				continue
+			drawn[key] = true
+			var fl := HousePlan.face_len(pl, wid, side)
+			if fl * zoom < 38.0:
+				continue
+			var towards := nl if side == "l" else -nl
+			var at := to_screen(mid) + towards * (float(w["t"]) * 0.5 * zoom + 8.0)
+			var ang := d.angle()
+			if ang > PI * 0.5 or ang < -PI * 0.5:
+				ang += PI
+			draw_set_transform(at, ang, Vector2.ONE)
+			_text(Vector2.ZERO, HousePlanEdit.format_length(fl), COL_TEXT_S, 11)
+			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+func _draw_selection(pl: Dictionary) -> void:
+	_mark(sel, COL_SEL, 2.5, pl)
+	if not _hover.is_empty() and _hover != sel and tool in ["select", "delete"]:
+		_mark(_hover, COL_HOVER if tool == "select" else COL_WARN, 1.5, pl)
+
+
+func _mark(pk: Dictionary, col: Color, w: float, pl: Dictionary) -> void:
+	match str(pk.get("kind", "")):
+		"node":
+			if (pl["nodes"] as Dictionary).has(str(pk["id"])):
+				draw_arc(to_screen(HousePlan.pos(pl, str(pk["id"]))), 7.0, 0.0, TAU, 20, col, w, true)
+		"wall":
+			if (pl["walls"] as Dictionary).has(str(pk["id"])):
+				_line_poly(_scr(HousePlan.outline(pl, str(pk["id"]))), col, w)
+		"opening":
+			if (pl["openings"] as Dictionary).has(str(pk["id"])):
+				_line_poly(_scr(HousePlan.opening_box(pl, str(pk["id"]))), col, w)
+		"room":
+			var r := HousePlanEdit.room_by_key(pl, str(pk["id"]))
+			if not r.is_empty():
+				_line_poly(_scr(r["net"]), col, w)
+		"void":
+			for v: Dictionary in pl["voids"]:
+				if str(v["id"]) == str(pk["id"]):
+					_line_poly(_scr(HousePlan._poly_of(v["poly"])), col, w)
+		"stair":
+			for poly: PackedVector2Array in HouseDoc.stair_footprint(doc, str(pk["id"])):
+				_line_poly(_scr(poly), col, w)
+
+
+func _draw_draft(pl: Dictionary) -> void:
+	# The snap marker.
+	if not _snap.is_empty() and (tool != "select" or not _drag.is_empty()):
+		var sp := to_screen(_snap["p"])
+		match str(_snap["kind"]):
+			"node":
+				draw_arc(sp, 8.0, 0.0, TAU, 20, COL_OK, 2.0, true)
+			"wall":
+				draw_line(sp + Vector2(-6, 0), sp + Vector2(6, 0), COL_OK, 2.0)
+				draw_line(sp + Vector2(0, -6), sp + Vector2(0, 6), COL_OK, 2.0)
+			"guide":
+				var g: Array = _snap.get("guide", [])
+				if g.size() == 2:
+					_dashed(to_screen(g[0]), to_screen(g[1]), COL_HOVER)
+				draw_arc(sp, 5.0, 0.0, TAU, 14, COL_HOVER, 1.5, true)
+			"angle":
+				draw_arc(sp, 5.0, 0.0, TAU, 14, COL_SEL, 1.5, true)
+			_:
+				draw_circle(sp, 2.5, Color(1, 1, 1, 0.5))
+	match tool:
+		"wall":
+			if _chain != null and not _snap.is_empty():
+				var a := _chain as Vector2
+				var b: Vector2 = _snap["p"]
+				_draft_wall(a, b)
+		"room":
+			if _room_a != null and not _snap.is_empty():
+				var a2 := _room_a as Vector2
+				var b2: Vector2 = _snap["p"]
+				_draft_room(a2, b2)
+		"door", "window", "opening":
+			if not _last_opening.is_empty():
+				_draw_opening_ghost()
+		"measure":
+			if _meas_a != null:
+				var pa := _meas_a as Vector2
+				var pb: Vector2 = _meas_b if _meas_b != null else (_snap["p"] if not _snap.is_empty() else pa)
+				draw_line(to_screen(pa), to_screen(pb), COL_SEL, 2.0, true)
+				draw_circle(to_screen(pa), 3.5, COL_SEL)
+				draw_circle(to_screen(pb), 3.5, COL_SEL)
+				var m := HousePlanEdit.measure(pl, pa, pb, 0.0) if _meas_b == null else {"len": pa.distance_to(pb)}
+				_pill((to_screen(pa) + to_screen(pb)) * 0.5 + Vector2(0, -14), HousePlanEdit.format_length(float(m["len"])))
+		"void":
+			if _void_a != null and not _snap.is_empty():
+				var va := _void_a as Vector2
+				var vb: Vector2 = _snap["p"]
+				var rect := PackedVector2Array([va, Vector2(vb.x, va.y), vb, Vector2(va.x, vb.y)])
+				_line_poly(_scr(rect), COL_VOID, 1.5)
+		"stair":
+			if not _snap.is_empty() and si <= HouseDoc.count(doc) - 2:
+				_draw_stair_ghost(_snap["p"])
+
+
+func _draft_wall(a: Vector2, b: Vector2) -> void:
+	var d := b - a
+	if d.length() < 0.01:
+		return
+	var n := Vector2(-d.y, d.x).normalized() * wall_t * 0.5
+	_fill(_scr(PackedVector2Array([a - n, b - n, b + n, a + n])), Color(COL_SEL, 0.35))
+	draw_line(to_screen(a), to_screen(b), COL_SEL, 1.5, true)
+	var txt := _typed + "|" if _typed != "" else HousePlanEdit.format_length(d.length())
+	_pill(to_screen((a + b) * 0.5) - d.normalized().orthogonal() * 16.0, txt, _typed != "")
+
+
+func _draft_room(a: Vector2, b: Vector2) -> void:
+	var rect := PackedVector2Array([a, Vector2(b.x, a.y), b, Vector2(a.x, b.y)])
+	_fill(_scr(rect), Color(COL_SEL, 0.12))
+	_line_poly(_scr(rect), COL_SEL, 1.5)
+	var w := absf(b.x - a.x)
+	var h := absf(b.y - a.y)
+	var cen := to_screen((a + b) * 0.5)
+	if _typed != "":
+		_pill(cen, _typed + "|", true)
+	else:
+		_text(cen + Vector2(0, -8), HousePlanEdit.format_length(w), COL_TEXT, 12, true, true)
+		_text(cen + Vector2(0, 8), HousePlanEdit.format_length(h), COL_TEXT, 12, true, true)
+
+
+func _draw_opening_ghost() -> void:
+	var r := _last_opening
+	var col := COL_OK if bool(r["ok"]) else COL_WARN
+	if str(r.get("wid", "")) == "" or not (plan()["walls"] as Dictionary).has(str(r["wid"])):
+		return
+	var pl := plan()
+	var wall: Dictionary = pl["walls"][str(r["wid"])]
+	var a := HousePlan.pos(pl, str(wall["a"]))
+	var d := (HousePlan.pos(pl, str(wall["b"])) - a).normalized()
+	var n := Vector2(-d.y, d.x)
+	var w := float(r["w"])
+	var c := a + d * float(r["at"])
+	var t := float(wall["t"])
+	var box := PackedVector2Array([c - d * w * 0.5 - n * t * 0.5, c + d * w * 0.5 - n * t * 0.5,
+		c + d * w * 0.5 + n * t * 0.5, c - d * w * 0.5 + n * t * 0.5])
+	_fill(_scr(box), Color(col, 0.4))
+	_line_poly(_scr(box), col, 1.5)
+	if bool(r["ok"]):
+		var fake := {"swing": "l", "flip": false}
+		if tool == "door":
+			var g := door_geometry(c, d, n, w, fake)
+			draw_line(to_screen(g["hinge"]), to_screen(g["open"]), col, 1.5, true)
+			_arc(g["hinge"], g["closed"], g["open"], col)
+		_pill(to_screen(c) - n * 22.0, HousePlanEdit.format_length(w))
+
+
+func _draw_stair_ghost(at: Vector2) -> void:
+	var o := stair_opts.duplicate(true)
+	o["at"] = [at.x, at.y]
+	var sol := HouseStair.solve(HouseStair.resolve(o), HouseDoc.level_h(doc, si),
+		float(HouseDoc.storey(doc, si + 1).get("joist_m", HousePlan.JOIST_M)))
+	for poly: PackedVector2Array in sol["footprint"]:
+		_fill(_scr(poly), Color(COL_STAIR, 0.25))
+		_line_poly(_scr(poly), COL_STAIR, 1.5)
+
+
+func _dashed(a: Vector2, b: Vector2, col: Color) -> void:
+	var len_s := a.distance_to(b)
+	var d := (b - a).normalized()
+	var k := 0.0
+	while k < len_s:
+		draw_line(a + d * k, a + d * minf(k + 5.0, len_s), col, 1.0)
+		k += 9.0
+
+
+func _pill(at: Vector2, text: String, active: bool = false) -> void:
+	var fs := 12
+	var w := _font_b.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x + 14.0
+	var r := Rect2(at - Vector2(w * 0.5, 10.0), Vector2(w, 20.0))
+	draw_rect(r, Color(0.05, 0.06, 0.09, 0.92))
+	draw_rect(r, COL_SEL if active else Color(1, 1, 1, 0.25), false, 1.0)
+	_text(at, text, COL_TEXT, fs, true, true)
+
+
+func _draw_scale_bar() -> void:
+	var metric := UnitsPref.metric()
+	var unit_m := 1.0 if metric else HousePlanEdit.FT_M
+	var n := 1.0
+	for c in [1.0, 2.0, 5.0, 10.0, 20.0]:
+		n = c
+		if c * unit_m * zoom >= 60.0:
+			break
+	var wpx := n * unit_m * zoom
+	var base := Vector2(14, size.y - 16)
+	draw_line(base, base + Vector2(wpx, 0), COL_TEXT_S, 2.0)
+	draw_line(base + Vector2(0, -4), base + Vector2(0, 4), COL_TEXT_S, 2.0)
+	draw_line(base + Vector2(wpx, -4), base + Vector2(wpx, 4), COL_TEXT_S, 2.0)
+	_text(base + Vector2(wpx + 8, 0), "%d %s" % [int(n), "m" if metric else "ft"], COL_TEXT_S, 11, false)
+
+
+# --- services (F-043 Phase 7) -------------------------------------------------------
+
+var svc_pick := ""             ## a fixture kind to put down, "circuit", "run" or "" (select)
+var svc_sel := ""              ## the selected fixture
+var svc_first := ""            ## the first fixture of a run being drawn
+var svc_members: Array = []    ## fixtures picked for a circuit
+var svc_marks: Array = []      ## [{a: Vector2, b: Vector2, col: Color}] the runs and circuits to draw
+var svc_warn: Dictionary = {}  ## fixture id -> true: draw it in the warning colour
+
+const SVC_COLORS := {"power": Color(0.98, 0.78, 0.2), "water": Color(0.35, 0.65, 1.0), "drain": Color(0.62, 0.64, 0.68),
+	"air": Color(0.7, 0.9, 0.9), "data": Color(0.35, 0.85, 0.75)}
+
+
+func set_svc_pick(pick: String) -> void:
+	svc_pick = pick
+	svc_first = ""
+	if pick != "circuit":
+		svc_members = []
+	queue_redraw()
+
+
+func _services_press(p: Vector2) -> void:
+	if HouseFixtures.KINDS.has(svc_pick):
+		service_place.emit(svc_pick, p)
+		return
+	var fid := HouseFixtures.pick(doc, si, p, 0.4)
+	if fid == "":
+		svc_sel = ""
+		service_picked.emit("", p)
+		_pan_mode = true
+		_press_btn = MOUSE_BUTTON_LEFT
+		queue_redraw()
+		return
+	svc_sel = fid
+	service_picked.emit(fid, p)
+	queue_redraw()
+
+
+func _draw_services() -> void:
+	if tool != "services":
+		return
+	for m: Dictionary in svc_marks:
+		draw_line(to_screen(m["a"]), to_screen(m["b"]), Color(m["col"], 0.8), 2.0)
+	for fx_v: Variant in HouseFixtures.list(doc, si):
+		var fx: Dictionary = fx_v
+		var fid := str(fx["id"])
+		var c := to_screen(HouseFixtures.plan_point(doc, si, fx))
+		var kd: Dictionary = HouseFixtures.KINDS[str(fx["kind"])]
+		var col: Color = SVC_COLORS.get(str(kd["domain"]), COL_TEXT)
+		if bool(svc_warn.get(fid, false)):
+			col = COL_WARN
+		draw_circle(c, 8.0, Color(col, 0.35))
+		draw_arc(c, 8.0, 0.0, TAU, 20, col, 2.0 if fid != svc_sel else 3.0)
+		_text(c + Vector2(0, 3), str(kd["label"]).substr(0, 1), COL_TEXT, 10, true)
+		if fid == svc_sel:
+			draw_arc(c, 12.0, 0.0, TAU, 24, COL_SEL, 2.0)
+		if svc_members.has(fid) or fid == svc_first:
+			draw_arc(c, 12.0, 0.0, TAU, 24, COL_OK, 2.0)
+	if HouseFixtures.KINDS.has(svc_pick):
+		var kd2: Dictionary = HouseFixtures.KINDS[svc_pick]
+		var col2: Color = SVC_COLORS.get(str(kd2["domain"]), COL_TEXT)
+		draw_arc(_mouse, 8.0, 0.0, TAU, 20, Color(col2, 0.7), 2.0)
+
+
+# --- furnish ---------------------------------------------------------------------------
+
+func furn_item(uid: String) -> Dictionary:
+	for it: Dictionary in furn_items:
+		if str(it["uid"]) == uid:
+			return it
+	return {}
+
+
+## Arms a piece from the palette ("" puts it down).
+func set_furn_pick(pick: String) -> void:
+	furn_pick = pick
+	furn_yaw = 0.0
+	_furn_ghost = {}
+	if pick != "":
+		furn_sel = ""
+		furnish_selected.emit("")
+	furn_pick_changed.emit(pick)
+	queue_redraw()
+
+
+func select_furn(uid: String) -> void:
+	furn_sel = uid
+	if uid != "" and furn_pick != "":
+		furn_pick = ""
+		_furn_ghost = {}
+		furn_pick_changed.emit("")
+	furnish_selected.emit(uid)
+	queue_redraw()
+
+
+## Turns the selected piece, or the armed one, a quarter turn.
+func furnish_turn(deg: float) -> void:
+	if furn_pick != "":
+		furn_yaw = wrapf(furn_yaw + deg, -180.0, 180.0)
+		_furn_ghost = {}
+		if not _snap.is_empty():
+			_furnish_aim(to_plan(_mouse), false)
+	elif furn_sel != "":
+		var it := furn_item(furn_sel)
+		if not it.is_empty():
+			furnish_move.emit(furn_sel, it["centre"], wrapf(float(it["yaw"]) + deg, -180.0, 180.0))
+	queue_redraw()
+
+
+func _pick_size(pick: String) -> Vector2:
+	if pick.begins_with("fixture:"):
+		var s3 := SpaceFixtureCatalog.size_of(pick.substr(8))
+		return Vector2(s3.x, s3.y)
+	return HouseModuleCatalog.size_of(pick.substr(7))
+
+
+func _pick_back(pick: String) -> Vector2:
+	if pick.begins_with("fixture:"):
+		return HouseRooms.back_local(pick.substr(8))
+	return Vector2(0, -1)
+
+
+## Where the armed piece (or the dragged one) would stand with p under the pointer:
+## the back leans on a wall face when one is near.
+func _furnish_aim(p: Vector2, free: bool) -> Dictionary:
+	var size := _pick_size(furn_pick)
+	var back := _pick_back(furn_pick)
+	var r := {"centre": p, "yaw_deg": furn_yaw, "snapped": false, "wid": ""}
+	if not free:
+		r = HouseRooms.back_snap(plan(), p, size, furn_yaw, back)
+	r["size"] = size
+	r["pick"] = furn_pick
+	_furn_ghost = r
+	_snap = {"p": p, "kind": "none"}
+	return r
+
+
+func _furn_at(p: Vector2) -> Dictionary:
+	var best := {}
+	var best_a := INF
+	for it: Dictionary in furn_items:
+		if int(it["storey"]) != si:
+			continue
+		var poly := HouseRooms.item_poly(it["centre"], it["size"], float(it["yaw"]))
+		if Geometry2D.is_point_in_polygon(p, poly):
+			var a := (it["size"] as Vector2).x * (it["size"] as Vector2).y
+			if a < best_a:
+				best_a = a
+				best = it
+	return best
+
+
+func _furnish_press(p: Vector2) -> void:
+	if furn_pick != "":
+		var g := _furnish_aim(p, false)
+		furnish_place.emit(furn_pick, g["centre"], float(g["yaw_deg"]))
+		return
+	var it := _furn_at(p)
+	if it.is_empty():
+		select_furn("")
+		_pan_mode = true
+		_press_btn = MOUSE_BUTTON_LEFT
+		return
+	select_furn(str(it["uid"]))
+	_furn_drag = {"uid": str(it["uid"]), "from": p, "centre": it["centre"], "started": false}
+
+
+func _furnish_motion(mm: InputEventMouseMotion, p: Vector2, left: bool) -> void:
+	if furn_pick != "":
+		_furnish_aim(p, bool(mm.alt_pressed))
+		return
+	if not _furn_drag.is_empty() and left:
+		if not bool(_furn_drag["started"]):
+			if mm.position.distance_to(_press_s) < CLICK_PX:
+				return
+			_furn_drag["started"] = true
+		var it := furn_item(str(_furn_drag["uid"]))
+		if it.is_empty():
+			return
+		var c: Vector2 = (_furn_drag["centre"] as Vector2) + (p - (_furn_drag["from"] as Vector2))
+		var r := HouseRooms.back_snap(plan(), c, it["size"], float(it["yaw"]), it["back"], HouseRooms.BACK_TOL_M, false) \
+			if not mm.alt_pressed else {"centre": c, "yaw_deg": float(it["yaw"])}
+		_furn_drag["now"] = r["centre"]
+		_furn_drag["yaw"] = float(r["yaw_deg"])
+		queue_redraw()
+	else:
+		_hover = {}
+
+
+func _furnish_release(_p: Vector2) -> void:
+	if _furn_drag.is_empty():
+		return
+	var d := _furn_drag
+	_furn_drag = {}
+	if bool(d.get("started", false)) and d.has("now"):
+		furnish_move.emit(str(d["uid"]), d["now"], float(d["yaw"]))
+	queue_redraw()
+
+
+func _draw_furniture() -> void:
+	for it: Dictionary in furn_items:
+		if int(it["storey"]) != si:
+			continue
+		var uid := str(it["uid"])
+		var c: Vector2 = it["centre"]
+		var yaw := float(it["yaw"])
+		if not _furn_drag.is_empty() and str(_furn_drag["uid"]) == uid and _furn_drag.has("now"):
+			c = _furn_drag["now"]
+			yaw = float(_furn_drag["yaw"])
+		_furn_shape(c, it["size"], yaw, it["back"], bool(furn_warn.get(uid, false)), uid == furn_sel,
+			str(it["label"]), bool(it.get("wall", false)))
+	if tool == "furnish" and furn_pick != "" and not _furn_ghost.is_empty():
+		var g := _furn_ghost
+		_furn_shape(g["centre"], g["size"], float(g["yaw_deg"]), _pick_back(furn_pick), false, true, "", furn_pick.begins_with("module:") and bool(HouseModuleCatalog.row(furn_pick.substr(7)).get("wall", false)), true)
+
+
+func _furn_shape(c: Vector2, size: Vector2, yaw: float, back: Vector2, warn: bool, selected: bool,
+		label: String, wall_unit: bool, ghost: bool = false) -> void:
+	var poly := _scr(HouseRooms.item_poly(c, size, yaw))
+	var col := COL_WARN if warn else (COL_SEL if selected else Color(0.55, 0.78, 1.0))
+	_fill(poly, Color(col, 0.30 if not ghost else 0.22))
+	_line_poly(poly, col, 2.0 if selected else 1.4)
+	# The back: a heavy line along the side that leans on a wall.
+	var b := HouseRooms.rot(back.normalized(), yaw)
+	var ax := HouseRooms.rot(Vector2(1, 0), yaw)
+	var half := absf(back.y) * size.y * 0.5
+	var mid := c + b * half
+	var along := ax * size.x * 0.5
+	draw_line(to_screen(mid - along), to_screen(mid + along), col, 3.5 if not wall_unit else 2.0)
+	if wall_unit:
+		_dashed(to_screen(mid - along), to_screen(mid + along), COL_TEXT)
+	if label != "" and zoom >= 22.0:
+		_text(to_screen(c), label, COL_TEXT, 11, true, true)

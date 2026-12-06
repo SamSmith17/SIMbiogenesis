@@ -512,6 +512,7 @@ func tick_at(model, flow_engine, main: Node, abs_h: float) -> void:
 				if _desire != null:
 					_desire.add_segment(a, b, channel, m),
 		}
+		ctx.merge(_house_ctx())
 		PerfSpan.begin("npc_full_tick")
 		var demand: Dictionary = engine.tick(abs_h, ctx)
 		PerfSpan.end("npc_full_tick")
@@ -1275,6 +1276,7 @@ func _tick_light(iid: String, specs: Dictionary, main: Node, flow_engine, model,
 		"queue_spot_of": func(sid: String, k: int) -> Variant:
 			return queue_spot(sid, k),
 	}
+	ctx.merge(_house_ctx())
 	# Home beds: the shelters of the camp this habitat stands in (positions,
 	# plus the way each sleeper lies and how high — a van's bed).
 	var hb := _home_beds(main, cohort.home)
@@ -1999,8 +2001,9 @@ func _service_nav(main: Node, registry: SpaceRegistry, region: Dictionary) -> vo
 	# forever and the grid never becomes ready.
 	var center: Vector2 = region["center"]
 	var half: float = region["half"]
+	_refresh_houses(main)
 	var fp := NpcNavGrid.compose_fingerprint(
-			registry.spaces.size(), _prop_revision(main) + 1000 * _camp_revision(main),
+			registry.spaces.size(), _prop_revision(main) + 1000 * _camp_revision(main) + _house_rev,
 			_nav_rev, 0, center, half)
 	if _nav_grid == null or _nav_grid.needs_rebuild(fp):
 		if _nav_fp != fp:
@@ -2038,6 +2041,11 @@ func _service_nav(main: Node, registry: SpaceRegistry, region: Dictionary) -> vo
 			if not has_terrain:
 				height_fn = func(_x: float, _z: float) -> float: return 0.0
 			var surfaces_fn := func(x: float, z: float) -> PackedFloat32Array:
+				# Inside an edited house the floors and stairs come from its
+				# plan (HouseNav), not from a physics probe.
+				for h: Dictionary in _houses:
+					if (h["bounds"] as Rect2).has_point(Vector2(x, z)):
+						return HouseNav.surfaces_world(h["doc"], h["xf"], Vector2(x, z))
 				return _probe_surfaces(main, x, z,
 						TerrainSurfaceQuery.ground_height_at(main, x, z))
 			if reuse:
@@ -2229,6 +2237,8 @@ func _collect_nav_obstacles(main: Node, registry: SpaceRegistry,
 			if half >= 0.0 and not _points_near_square(rec.get("points"), center, reach):
 				continue
 			var idx := int(rec.get("idx", -1))
+			if idx >= 0 and _house_osm_idxs.has(idx):
+				continue   # the map's house now stands as an edited house
 			var style: Dictionary = {}
 			if loader.has_method("get_building_style_for"):
 				style = loader.call("get_building_style_for", rec)
@@ -2267,6 +2277,9 @@ func _collect_nav_obstacles(main: Node, registry: SpaceRegistry,
 	# on their daylight side, the floor read from the ground below the opening.
 	if loader.has_method("earthworks_nav_entries"):
 		out.append_array(loader.call("earthworks_nav_entries"))
+	# Edited houses: walls and doorways per storey, stairs, upper floors.
+	for h: Dictionary in _houses:
+		out.append_array(HouseNav.entries(h["doc"], h["xf"]))
 	return out
 
 
@@ -2919,6 +2932,103 @@ func notify_world_changed() -> void:
 	_nav_rev += 1
 
 
+# --- edited houses (HouseNav) ----------------------------------------------------
+
+## Placed houses with a drawn plan ([] on a world with none): what the nav grid
+## stamps and what the people walk. Refreshed each nav service pass.
+var _houses: Array = []
+var _house_rev := 0
+var _house_osm_idxs: Dictionary = {}
+var _plan_hint_elev := 0.0
+var _space_layer_cache: Dictionary = {}
+
+
+func _refresh_houses(main: Node) -> void:
+	var loader := TerrainSurfaceQuery.find_terrain_loader(main)
+	if loader == null or not loader.has_method("house_nav_houses"):
+		return
+	var list: Array = loader.call("house_nav_houses")
+	if list.is_empty() and _houses.is_empty():
+		return
+	var revs: Array = []
+	_house_osm_idxs = {}
+	for h: Dictionary in list:
+		revs.append(h["rev"])
+		if int(h["osm_idx"]) >= 0:
+			_house_osm_idxs[int(h["osm_idx"])] = true
+	_houses = list
+	_house_rev = 0 if list.is_empty() else absi(hash(revs)) % 1000003 + 1
+	_space_layer_cache.clear()
+
+
+## What the people need to climb: the surface under a point, a room's floor
+## height, where a trip starts. Absent (an empty dict) on a world with no
+## edited house, so nothing there changes.
+func _house_ctx() -> Dictionary:
+	if _houses.is_empty() or _nav_grid == null or not _nav_grid.is_ready():
+		return {}
+	return {
+		"surface_elev": func(p: Vector2, cur: float) -> float:
+			return _nav_grid.surface_elev(p, cur),
+		"space_elev": func(sid: String) -> float:
+			return _space_elev(sid),
+		"plan_hint": func(elev: float) -> void:
+			_plan_hint_elev = elev,
+		"plan_min_m": 1.5,
+	}
+
+
+## The storey (= nav layer) of a space inside an edited house; 0 elsewhere.
+func _space_layer(sid: String) -> int:
+	if sid.is_empty() or _houses.is_empty() or _nav_grid == null:
+		return 0
+	if _space_layer_cache.has(sid):
+		return int(_space_layer_cache[sid])
+	var layer := 0
+	var registry: SpaceRegistry = _registry_ref
+	var sp: Dictionary = registry.find_by_id(sid) if registry != null else {}
+	var t: Dictionary = sp.get("target", {}) if sp.get("target") is Dictionary else {}
+	if str(t.get("kind", "")) == "prop":
+		var pid := str(t.get("prop_id", ""))
+		for h: Dictionary in _houses:
+			var rec := _prop_record_for(pid)
+			if rec.is_empty():
+				break
+			var si := HouseNav.storey_of_record(rec, h["doc"])
+			if si > 0 and _record_in_house(rec, str(h["id"])):
+				layer = mini(si, NpcNavGrid.MAX_LAYERS - 1)
+				break
+	_space_layer_cache[sid] = layer
+	return layer
+
+
+func _record_in_house(rec: Dictionary, house_id: String) -> bool:
+	return str(PlacedPropHosts.link_of(rec).get("id", "")) == house_id
+
+
+func _prop_record_for(pid: String) -> Dictionary:
+	if _tick_main == null:
+		return {}
+	var loader := TerrainSurfaceQuery.find_terrain_loader(_tick_main)
+	if loader == null or not loader.has_method("get_prop_record"):
+		return {}
+	return loader.call("get_prop_record", pid)
+
+
+func _space_elev(sid: String) -> float:
+	var layer := _space_layer(sid)
+	if layer <= 0 or _nav_grid == null:
+		return 0.0
+	var registry: SpaceRegistry = _registry_ref
+	if registry == null:
+		return 0.0
+	var at: Variant = registry.cached_position(sid)
+	if not (at is Vector2):
+		return 0.0
+	var e := _nav_grid.elev_on_layer(at, layer)
+	return 0.0 if is_nan(e) else e
+
+
 ## The agent-facing planner. Returns null when the grid is not ready or the
 ## per-tick cold-query budget is spent — agents then walk straight, which is
 ## exactly the pre-3b behaviour.
@@ -2930,9 +3040,16 @@ func _plan_path(from_xz: Vector2, to_xz: Vector2, from_key: String,
 	if not cached and _nav_queries_this_tick >= MAX_QUERIES_PER_TICK:
 		return null
 	PerfSpan.begin("npc_pathfind")
+	_nav_query.strict_lines = not _houses.is_empty()
 	_nav_query.allow_miss = _nav_keyed_misses_this_tick < MAX_KEYED_MISSES_PER_TICK
 	var misses0 := int(_nav_query.stats().get("misses", 0))
-	var path := _nav_query.path_between_spaces(from_key, to_key, from_xz, to_xz, lane_seed)
+	var fl := 0
+	var tl := 0
+	if not _houses.is_empty() and _nav_grid != null and _nav_grid.is_ready():
+		fl = _nav_grid.layer_near_elev(from_xz, _plan_hint_elev)
+		tl = _space_layer(to_key)
+	_plan_hint_elev = 0.0
+	var path := _nav_query.path_between_spaces(from_key, to_key, from_xz, to_xz, lane_seed, fl, tl)
 	_nav_query.allow_miss = true
 	PerfSpan.end("npc_pathfind")
 	if not cached:

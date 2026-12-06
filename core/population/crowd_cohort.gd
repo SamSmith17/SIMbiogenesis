@@ -1323,7 +1323,60 @@ func _seat_pose_code(i: int, activity: String, venue: String) -> int:
 	return NpcSeatPose.crowd_code_for(word)
 
 
+## Floor level of each person above the ground (an edited house's upper
+## storeys), and per walking leg the level along the route. Transient;
+## both stay empty on a world with no house.
+var _walk_h: Dictionary = {}
+var _leg_h: Dictionary = {}
+
+
+## The route with the floor level at each point (CrowdFigure slots carry one
+## level a segment, so a leg that climbs is cut into pieces under ~0.35 m).
+func _with_heights(i: int, from: Vector2, pv: PackedVector2Array, ctx: Dictionary) -> PackedVector2Array:
+	var se: Callable = ctx["surface_elev"]
+	var h := float(_walk_h.get(i, 0.0))
+	var out_p := PackedVector2Array()
+	var out_h := PackedFloat32Array()
+	var prev := from
+	for p in pv:
+		var hp := float(se.call(p, h))
+		var seg := prev.distance_to(p)
+		if absf(hp - h) > 0.35 and seg > 0.5:
+			var n := ceili(maxf(absf(hp - h) / 0.35, seg / 0.75))
+			for s in range(1, n):
+				var q := prev.lerp(p, float(s) / float(n))
+				var hq := float(se.call(q, h))
+				out_p.append(q)
+				out_h.append(hq)
+				h = hq
+		out_p.append(p)
+		hp = float(se.call(p, h))
+		out_h.append(hp)
+		h = hp
+		prev = p
+	_leg_h[i] = out_h
+	return out_p
+
+
 func elev_of(i: int) -> float:
+	if not _walk_h.is_empty() or not _leg_h.is_empty():
+		var w := _walk_elev_of(i)
+		if w != 0.0 or _leg_h.has(i):
+			return w + _elev_base_of(i)
+	return _elev_base_of(i)
+
+
+func _walk_elev_of(i: int) -> float:
+	if state[i] == S_TRAVEL and _leg_h.has(i):
+		var hs: PackedFloat32Array = _leg_h[i]
+		var k := leg_i[i]
+		if k >= 0 and k < hs.size():
+			var prev := hs[k - 1] if k > 0 else float(_walk_h.get(i, 0.0))
+			return (hs[k] + prev) * 0.5
+	return float(_walk_h.get(i, 0.0))
+
+
+func _elev_base_of(i: int) -> float:
 	var hb := _home_bed_index(i)
 	if hb >= 0 and hb < home_elevs.size():
 		return float(home_elevs[hb])
@@ -1773,10 +1826,14 @@ func _go(i: int, t: float, dest: Vector2, a: int, sid: String, stype: String,
 		lane = Vector2(-dir.y, dir.x) * side
 	legs[i] = null
 	leg_i[i] = 0
+	_leg_h.erase(i)
 	var first := dest
-	if d > 6.0:
+	if d > float(ctx.get("plan_min_m", 6.0)):
 		var planner: Callable = ctx.get("plan_path", Callable())
 		if planner.is_valid():
+			var hint: Callable = ctx.get("plan_hint", Callable())
+			if hint.is_valid():
+				hint.call(float(_walk_h.get(i, 0.0)))
 			var from_key := str(last_space[i]) if not str(last_space[i]).is_empty() else "home|" + seed_key
 			var to_key := sid if not sid.is_empty() else ("home|" + seed_key if a == A_SLEEP else "")
 			var path: Variant = planner.call(from, dest, from_key, to_key, hash(ids[i]))
@@ -1809,6 +1866,8 @@ func _go(i: int, t: float, dest: Vector2, a: int, sid: String, stype: String,
 						var joined := det_start.duplicate()
 						joined.append_array(pv)
 						pv = joined
+				if ctx.has("surface_elev"):
+					pv = _with_heights(i, from, pv, ctx)
 				# Drop a leading point that is where we already stand.
 				var start := 1 if pv[0].distance_to(from) < 0.5 else 0
 				if pv.size() - start >= 2 or (pv.size() - start == 1 and pv[start].distance_to(dest) > 0.5):
@@ -1853,6 +1912,11 @@ func _advance_leg(i: int, t: float) -> bool:
 	var k := leg_i[i] + 1
 	if k >= pv.size():
 		legs[i] = null
+		if _leg_h.has(i):
+			var hs: PackedFloat32Array = _leg_h[i]
+			if not hs.is_empty():
+				_walk_h[i] = hs[hs.size() - 1]
+			_leg_h.erase(i)
 		return false
 	var here := Vector2(bx[i], bz[i])
 	ax[i] = here.x
@@ -1867,11 +1931,30 @@ func _advance_leg(i: int, t: float) -> bool:
 	return true
 
 
+## At the end of a walk: the floor level under the feet (and a room's own
+## level when a reload left the person at ground level inside it).
+func _settle_floor(i: int, ctx: Dictionary) -> void:
+	var se: Callable = ctx["surface_elev"]
+	var here := Vector2(ax[i], az[i])
+	var e := float(se.call(here, float(_walk_h.get(i, 0.0))))
+	var sp: Callable = ctx.get("space_elev", Callable())
+	if sp.is_valid() and not space_id[i].is_empty() and e < 0.2:
+		var want := float(sp.call(space_id[i]))
+		if want > 0.5:
+			e = float(se.call(here, want))
+	if absf(e) < 0.01:
+		_walk_h.erase(i)
+	else:
+		_walk_h[i] = e
+
+
 func _arrive(i: int, t: float, ctx: Dictionary) -> void:
 	if _advance_leg(i, t):
 		return
 	ax[i] = bx[i]
 	az[i] = bz[i]
+	if ctx.has("surface_elev"):
+		_settle_floor(i, ctx)
 	_materialize(i, t)
 	_update_morale(i, t, ctx)
 	var registry: SpaceRegistry = ctx.get("registry")

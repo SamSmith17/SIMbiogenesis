@@ -80,6 +80,10 @@ var _misses := 0
 var _fails := 0
 
 
+## Set by the bridge while an edited house's walls are on the grid.
+var strict_lines := false
+
+
 func setup(g: NpcNavGrid) -> void:
 	grid = g
 	var n := 0
@@ -154,16 +158,16 @@ func stats() -> Dictionary:
 ## World-space route from `from_xz` to `to_xz`, INCLUDING the destination.
 ## Empty when the grid is not ready or nothing is reachable — callers fall
 ## back to straight-line movement rather than freezing.
-func find_path(from_xz: Vector2, to_xz: Vector2) -> PackedVector2Array:
+func find_path(from_xz: Vector2, to_xz: Vector2, from_layer: int = 0, to_layer: int = 0) -> PackedVector2Array:
 	if not usable_for(from_xz, to_xz):
 		return PackedVector2Array()
-	var start := grid.nearest_walkable(from_xz)
-	var goal := grid.nearest_walkable(to_xz)
+	var start := grid.nearest_walkable(from_xz, 8.0, from_layer)
+	var goal := grid.nearest_walkable(to_xz, 8.0, to_layer)
 	if start.x < 0 or goal.x < 0:
 		_fails += 1
 		return PackedVector2Array()
-	var si := grid.idx(start.x, start.y, 0)
-	var gi := grid.idx(goal.x, goal.y, 0)
+	var si := grid.idx(start.x, start.y, from_layer)
+	var gi := grid.idx(goal.x, goal.y, to_layer)
 	if si == gi:
 		return PackedVector2Array([to_xz])
 	var nodes := _search(si, gi)
@@ -181,11 +185,32 @@ func find_path(from_xz: Vector2, to_xz: Vector2) -> PackedVector2Array:
 ## route sideways per agent. Falls back to an uncached query when either key
 ## is empty (an agent mid-walk, not standing at a space).
 func path_between_spaces(from_key: String, to_key: String, from_xz: Vector2,
-		to_xz: Vector2, lane_seed: int = 0) -> PackedVector2Array:
+		to_xz: Vector2, lane_seed: int = 0, from_layer: int = 0, to_layer: int = 0) -> PackedVector2Array:
 	if not usable_for(from_xz, to_xz):
 		return PackedVector2Array()
 	if grid.fingerprint() != _cache_fp:
 		invalidate()
+	# A trip that starts or ends on an upper storey (an edited house): routed
+	# over the layers, cached per pair + layers, no lane spread (the lane test
+	# reads layer 0 only, and a house's rooms are tight anyway).
+	if from_layer != 0 or to_layer != 0:
+		var lkey := "%s>%s|L%d>%d" % [from_key, to_key, from_layer, to_layer]
+		var lbase: PackedVector2Array
+		if not from_key.is_empty() and not to_key.is_empty() and _cache.has(lkey):
+			_hits += 1
+			lbase = _cache[lkey]
+		else:
+			if not from_key.is_empty() and not to_key.is_empty() and not allow_miss:
+				return PackedVector2Array()
+			_misses += 1
+			lbase = find_path(from_xz, to_xz, from_layer, to_layer)
+			if lbase.is_empty():
+				return lbase
+			if not from_key.is_empty() and not to_key.is_empty():
+				_cache_store(lkey, lbase)
+		var lexact := lbase.duplicate()
+		lexact[lexact.size() - 1] = to_xz
+		return lexact
 	if from_key.is_empty() or to_key.is_empty():
 		_misses += 1
 		return find_path(from_xz, to_xz)
@@ -539,10 +564,19 @@ func _line_clear(a: int, b: int) -> bool:
 	if steps == 0:
 		return true
 	var prev_h := grid.height_at(ax, az, la)
-	for s in range(1, steps + 1):
-		var t := float(s) / float(steps)
+	# A one-cell wall (an edited house's) is thin enough for a line sampled
+	# once a cell to slip through its corner: with such walls on the grid
+	# the line is sampled eight times a cell. Worlds without them keep the
+	# old sampling.
+	var sub := 8 if strict_lines else 1
+	var prev_c := Vector2i(ax, az)
+	for s in range(1, steps * sub + 1):
+		var t := float(s) / float(steps * sub)
 		var cx := int(round(lerpf(float(ax), float(bx), t)))
 		var cz := int(round(lerpf(float(az), float(bz), t)))
+		if sub > 1 and cx == prev_c.x and cz == prev_c.y:
+			continue
+		prev_c = Vector2i(cx, cz)
 		if not grid.is_walkable(cx, cz, la):
 			return false
 		var h := grid.height_at(cx, cz, la)

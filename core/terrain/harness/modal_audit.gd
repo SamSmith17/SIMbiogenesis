@@ -149,6 +149,13 @@ func run() -> Dictionary:
 		var fn := str(d[1])
 		if main.has_method(fn):
 			entries.append({"id": str(d[0]), "open": func() -> void: main.call(fn)})
+	# The Home designer (F-043 Phase 2), on a cottage that is not placed.
+	entries.append({"id": "home_designer", "open": func() -> void:
+			HomeDesignerModal.open_for(main.get_tree(), {"spec": BuildingPresets.cottage()}),
+		"close": func() -> void:
+			var hd := main.get_node_or_null("UILayer/HomeDesignerLayer/HomeDesignerModal")
+			if hd != null and hd.has_method("close"):
+				hd.call("close")})
 	var ctrl_item := _first_item(gv, "charge_controller")
 	if ctrl_item.is_empty():
 		ctrl_item = _first_item(gv, "hybrid_inverter")

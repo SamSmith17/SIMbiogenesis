@@ -119,6 +119,18 @@ static func press_action(action: String) -> bool:
 	return true
 
 
+## Key down (true) or up (false) of an action's real bound key, as one pushed
+## event, so a check can HOLD it across frames (a held-key tool).
+static func action_key(action: String, down: bool) -> bool:
+	var ev := first_event(action)
+	if ev == null:
+		return false
+	var e := ev.duplicate() as InputEvent
+	_set_pressed(e, down)
+	Input.parse_input_event(e)
+	return true
+
+
 static func first_event(action: String) -> InputEvent:
 	if not InputMap.has_action(action):
 		return null

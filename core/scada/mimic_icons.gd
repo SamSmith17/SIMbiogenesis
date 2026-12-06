@@ -199,6 +199,7 @@ const GLYPHS := [
 	[["kitchen", "stove", "cook", "burner", "boiler", "heater", "biochar", "reactor", "retort", "kiln", "digester", "compost", "fire"], "flame"],
 	[["fridge", "freezer", "cool", " ac ", "air con"], "thermometer"],
 	[["light", "lamp"], "lightbulb"],
+	[[" tap ", " drain ", " stack "], "droplet"],
 	[["filter", "water", " awg", "atmospheric", " well", "treatment", "distil", "urine", "nutrient", "greywater", "blackwater"], "droplet"],
 	[[" bed", "garden", "greenhouse", "plant", "crop", "farm", "orchard", "forest"], "sprout"],
 	[["shredder", "molder", "mould", "mold", "extruder", "press", "printer", "cnc", "router", "workshop", "saw", "drill"], "hammer"],

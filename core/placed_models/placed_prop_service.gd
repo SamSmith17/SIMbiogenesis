@@ -184,6 +184,10 @@ static func ensure_structure_node(main: Node, prop_id: String) -> void:
 	var rec := get_prop_record(main, prop_id)
 	if rec.is_empty():
 		return
+	# A room or a piece of equipment that is part of a house is not a structure
+	# of its own (HouseSpaces): the house has the node.
+	if not str(rec.get("house_room", "")).is_empty() or not str(rec.get("house_module", "")).is_empty():
+		return
 	var did := DesignerRegistry.for_record(rec)
 	if did.is_empty() or DesignerRegistry.kind_of(did) != "structure":
 		return

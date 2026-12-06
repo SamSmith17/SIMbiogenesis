@@ -101,15 +101,23 @@ static func solver_points(ends: Dictionary, type_id: String, style_ov: Dictionar
 		"allow_45": ConduitSpecs.allowed_angles(type_id).has(45.0)
 			and bool(style_ov.get("allow_45", false)),
 	}
+	var hctx: Dictionary = opts.get("house", {}) as Dictionary
+	var h_seats: Array = []
+	if not hctx.is_empty() and str(style_ov.get("house", "")) != "":
+		h_seats = _house_request(req, hctx)
+	else:
+		hctx = {}
 	var res := ConduitRunSolver.solve(req)
 	var corners: PackedVector3Array = res["corners"]
 	var info: Dictionary = opts.get("info", {}) as Dictionary
+	if not hctx.is_empty():
+		corners = _house_finish(corners, hctx, h_seats, type_id, info)
 	info["raw_corners"] = corners
 	# The bundler's lane for this run (shifted corners + concentric radii),
 	# when its lane was worked out from these same raw corners.
 	var radii := PackedFloat64Array()
 	var bundle_fn: Callable = opts.get("bundle_fn", Callable())
-	if bundle_fn.is_valid():
+	if bundle_fn.is_valid() and hctx.is_empty():
 		var bun: Dictionary = bundle_fn.call(corners)
 		if not bun.is_empty():
 			corners = bun["corners"] as PackedVector3Array
@@ -129,6 +137,83 @@ static func solver_points(ends: Dictionary, type_id: String, style_ov: Dictionar
 	if not (fil["tight"] as Array).is_empty():
 		(info["flags"] as Dictionary)["tight"] = (fil["tight"] as Array).size()
 	return ConduitManager._packed_to_array(fil["points"] as PackedVector3Array)
+
+
+## A house run (style `house` = the house prop id): the ends and vias go into the
+## house's own frame, the run is solved through its wall cavities, floor and
+## attic zones (`hctx`: {xf (model root), zones, zones_key, lines, cavities
+## [[seat, cavity]], drain}) with room air dear, and comes back in world space.
+## An end on a fixture starts in the cavity behind its faceplate, so the run
+## lies inside the structure; the faceplate seat is added to the corners.
+## Returns the end seats [[local seat or INF, local seat or INF]] for _house_finish.
+static func _house_request(req: Dictionary, hctx: Dictionary) -> Array:
+	var xf: Transform3D = hctx["xf"]
+	var inv := xf.affine_inverse()
+	var seats := [Vector3.INF, Vector3.INF]
+	var ends: Array = [["a", "na", "stub_a"], ["b", "nb", "stub_b"]]
+	for i in 2:
+		var k: Array = ends[i]
+		var pl: Vector3 = _snap_mm(inv * (req[k[0]] as Vector3))
+		var hit := Vector3.INF
+		for c_v: Variant in hctx.get("cavities", []):
+			var c: Array = c_v
+			if (c[0] as Vector3).distance_to(pl) < 0.03:
+				hit = c[1] as Vector3
+				break
+		if is_finite(hit.x):
+			seats[i] = pl
+			req[k[0]] = hit
+			req[k[1]] = Vector3.ZERO
+			req[k[2]] = 0.0
+		else:
+			req[k[0]] = pl
+			var nl: Vector3 = inv.basis * (req[k[1]] as Vector3)
+			req[k[1]] = nl.normalized() if nl.length_squared() > 1e-9 else Vector3.ZERO
+	var vias: Array = []
+	for v: Variant in req.get("vias", []):
+		if v is Vector3:
+			vias.append(_snap_mm(inv * (v as Vector3)))
+	req["vias"] = vias
+	req["field"] = null
+	req["ground_fn"] = Callable()
+	req["run_height"] = NAN
+	req["wall_hug"] = false
+	req["zones"] = hctx["zones"]
+	req["zones_key"] = hctx.get("zones_key", 0)
+	req["lines"] = hctx.get("lines", {})
+	req["air_mult"] = HouseZones.AIR_MULT
+	return seats
+
+
+## House-local points are rounded to a millimetre: a house moved or turned makes
+## the same local request, so the solve is a memo hit.
+static func _snap_mm(p: Vector3) -> Vector3:
+	return Vector3(snappedf(p.x, 0.001), snappedf(p.y, 0.001), snappedf(p.z, 0.001))
+
+
+static func _house_finish(corners: PackedVector3Array, hctx: Dictionary, seats: Array,
+		type_id: String, info: Dictionary) -> PackedVector3Array:
+	var xf: Transform3D = hctx["xf"]
+	var local := corners
+	if is_finite((seats[0] as Vector3).x):
+		local = PackedVector3Array([seats[0] as Vector3]) + local
+	if is_finite((seats[1] as Vector3).x):
+		local.append(seats[1] as Vector3)
+	info["house"] = true
+	info["house_inside"] = HouseZones.share_inside(local, hctx["zones"], 0.05)
+	if bool(hctx.get("drain", false)) or type_id == "abs_dwv":
+		var sd := HouseZones.slope_drain(local, HouseZones.DRAIN_DESIGN, hctx["zones"])
+		local = sd["corners"] as PackedVector3Array
+		info["house_drain_ok"] = bool(sd["ok"])
+		info["house_drain_out_m"] = float(sd["out_m"])
+	var out := PackedVector3Array()
+	for p: Vector3 in local:
+		out.append(xf * p)
+	info["house_local"] = local
+	if out.size() >= 2:
+		info["invert_in_m"] = out[0].y
+		info["invert_out_m"] = out[out.size() - 1].y
+	return out
 
 
 ## The route-mode dispatch cascade (ortho / culvert / pipes[kit|locked|fitting|A*] /

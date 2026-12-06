@@ -54,7 +54,9 @@ const SECRET_FILES := [
 	"automations.yaml", "progress.json",
 ]
 const SECRET_PREFIXES := ["ha_automation_"]
-const SECRET_DIRS := ["communities", "tools"]
+## house_underlays: the player's own floor-plan pictures and the aerial crops
+## of their house; they never leave this computer.
+const SECRET_DIRS := ["communities", "tools", "house_underlays"]
 ## Regenerable or machine-local folders: never part of a pack.
 const CACHE_DIRS := [
 	"veg_impostors", "shader_cache", "vulkan", "logs", "screenshots", "site_reports",

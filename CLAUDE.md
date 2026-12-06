@@ -3177,6 +3177,124 @@ and every designer's presets are in it. User's choices:
     generics' watts and cost now come from NetCatalog.
   - The seven missing designers (F-033…F-039).
 
+## Home designer (core/house/, F-043)
+
+Plan: `plans/HOME_DESIGNER_PLAN.md` (build logs per phase). A house is a PLAN
+(walls with thickness, rooms found from them, openings, storeys, stairs, voids,
+fixtures); Apply writes it into a placed `parametric_building` record
+(`building_spec.plan`, `HouseSync.apply_plan`) and the shell, interior,
+collision, NPC nav and services all follow. Opens from Building Builder →
+"Floor plan…" / "Edit this house…" (an OSM house), `DesignerRegistry.open("building",
+tree, {prop_id})` or `HomeDesignerModal.open_for`.
+- **Pure core (plan frame = (x, z) metres, house-local):** `HousePlan` (walls,
+  rooms, openings, tags, voids; ids sequential, rooms sorted), `HouseDoc`
+  (storeys, `copy_up`, per-storey outer loops, `footprint` = storey 0,
+  `storey_y`, `ceiling_y`, stairs, `check`), `HouseStair` (straight / landing /
+  l / u / wrap / spiral, `solve`, `walk`, `well`), `HouseSync`, `HouseExtract`
+  (OSM building → plan; frozen look keys, front door toward the road, windows
+  from the shader's bay grammar), `HousePlanEdit` (typed lengths measure INSIDE
+  faces, `UnitsPref`, snapping, `parse_length` takes `12'6"`), `HouseGeo` /
+  `HouseMesh` (every triangle wound clockwise from its hand-written normal; plain
+  Arrays, not Packed), `HouseInteriorBuilder` (4 surfaces a storey + fixtures,
+  ≤ 8 room lights, hidden `CollisionMesh` baked by PlacedProp: wall solids with
+  door gaps ≥ 0.9 m, slabs, a RAMP per stair flight / spiral tread, a ramp outside
+  each ground door; cache of 16 by plan hash), `HouseShell`, `HouseStairs`,
+  `HouseRooms` / `HouseSpaces` / `HouseModuleCatalog` (rooms → spaces; furniture
+  and modules are props mounted OWNED on the house via `PlacedPropHosts`),
+  `HouseNav` (walls as blocked bands, doorway gaps, a nav layer per storey, stairs
+  as ramps), `HouseZones` (wall cavities, floor / ceiling / attic zones),
+  `HouseFixtures` (outlet, switch, light, panel, tap, drain, stack, vent, data,
+  entry), `HouseServices`, `HouseDemo` (a furnished demo house for the tour and the
+  checks only).
+- **UI:** `scenes/ui/house/home_designer_modal.gd` (Plan / 3D tabs, tools V W R D N
+  O T M H S X, Furnish, Services; footer Apply, Exterior look…, Systems, As built,
+  Put the map's house back), `house_plan_canvas.gd`, `house_services_panel.gd`.
+  The 720 fold puts the left column in a flyout: a check opens it first.
+- **Services (Phase 7):** a fixture is a graph item bound to the house, all inside
+  ONE group named after it; circuits are `acbreaker` items; a house run is a
+  connection with `conduit_style.house` = the prop id, solved in house-local space
+  through the zones (memoised, so moving or turning the house is a cache hit).
+  Runs use `ConduitManager.house_material` (depth-tested) so walls hide them in
+  first person. Drains are lowered by `slope_drain` (≥ 2.08 %, IPC 704.1); ducts
+  carry `HouseZones.DUCT_NOTE`. `acoutlet` is a pass-through type: a test load is
+  an `appliance` plugged into its output.
+- **Systems view (Phase 8):** `HouseServices.scope_ids(main, house_id)` = the items
+  of one house ({id: true}): its fixtures / breakers / test loads, and the items
+  bound to any prop mounted on it, recursively (the group's own card is left out).
+  `MimicWorldSource.scope_filter(items, conns, scope)` keeps those and the lines
+  with BOTH ends inside; `MimicWorldSource.build(..., scope)` draws only them and
+  frames on what is left. `GraphProcessLens.set_scope(ids, name)` / `clear_scope()`
+  reads the whole model (not the active graph scope: fixtures live inside the
+  group), turns the Pipes and Power layers on, skips the ground clamp (a house has
+  storeys) and shows a "Whole site" button. A scoped As built is drawn 3x larger with
+  symbols capped at 84 units (`MimicWorldSource.SCOPED_ZOOM`, `SCOPED_SYMBOL_MAX`). `SystemGraphView.open_process_scoped(
+  prop_id, built := false)` / `close_process_scoped()`; the designer's Systems and
+  As built buttons apply, close and call it. ⚠ the graph's own "nodes
+  auto-arranged" toast stands over the lens palette for ~4 s: audit after it.
+- **X-ray (Phase 8):** `gameplay/house_xray.gd` (`HouseXray`, Main child), InputMap
+  action `xray_peek`, HELD, bound to the back-quote key (physical 96; letters were
+  all taken, F is a debug key in player.gd). Added to the F1 overlay, so it is in
+  Settings → Controls. On press it finds the house the player stands in or within
+  3 m of (`HouseXray.locate`, pure), calls `ConduitManager.set_house_xray(id,
+  player_pos, 6.0)` and ghosts the WALLS surface of the player's storey with
+  `house_ghost.gdshader` (per pixel, within 6 m; floors and the shell stay as built;
+  from outside the shell goes 0.7 transparent). INPUT-EVENT DRIVEN: no
+  `_process`, the selftest and the harness assert `is_processing()` is false.
+  Release, focus loss and tree exit put everything back. A held key in a harness is
+  `HarnessInput.action_key(action, down)` (`Input.action_press` makes no event).
+- **Cut views and the x-ray look (Phase 4):**
+  - `HouseCut` (pure): modes UP / CUT / DOWN / XRAY, `KNEE_M` 0.9, `COS_CUT` 0.5,
+    the view snapped to 8 sectors (`snap_view`), `wall_cut`, `storey_mode`,
+    `shell_shown`. `house_surface.gdshaderinc` mirrors the two constants (selftest).
+  - Every interior triangle carries CUSTOM0 = (wall normal x, z, kind 0 none / 1
+    partition / 2 outer, role 0 wall / 1 goes with a wall / 2 ceiling) and CUSTOM1 =
+    (storey floor y, ceiling y, floor pattern, 0). The shader drops a cut wall to
+    knee height by moving vertices; ceilings and door leaves are in the "walls"
+    surface (roles 2 / 1) and go with it. Floors are never cut.
+  - `HouseView` (child "HouseView" of the built house root):
+    `HouseView.set_mode(house, mode, storey, view)` / `clear`. In a cut view the real
+    shell (`Mesh`, `Mesh_S<n>`) is hidden and the storey's `S<n>_skin` mesh stands
+    in; the street's merged mesh is never touched. CUT follows the camera on a
+    0.2 s timer. Walls up on the top storey removes the node.
+  - Where: the designer's 3D tab (`view_up` / `view_cut` / `view_down` /
+    `view_xray`, `view_storey_down` / `view_storey_up`; API `set_view_mode`,
+    `step_view_storey`, `view_mode()`, `house_3d()`) and the prop editor's
+    `house_view` button (up, cutaway, walls down).
+  - Runs in x-ray: `house_xray_run.gdshader` as `material_overlay` (one unshaded
+    no-depth pass in the service colour, grown ~5 mm + 1.1 mm per metre, at most
+    35 mm, faded past the radius). ConduitManager is hidden in first person, so
+    `_house_xray_forced` shows only that house's runs while the key is held.
+  - Cost on Mount Vernon at 1080p: cut views no more than walls up; the held
+    x-ray +0.5 ms GPU. ⚠ The ghost shader is UNSHADED on purpose: a lit
+    see-through wall pass over the screen was +3 ms.
+  - Outside doors get drawn steps over the ramp when the floor stands over the
+    ground (`HouseInteriorBuilder.floor_step_m` / `step_run` / `_door_steps`).
+- **Rules and traps:** a Packed array fetched from a Dictionary is a copy (appends
+  vanish); `Geometry2D.clip_polygons` returns holes with negative area; a stair
+  made of vertical faces cannot be climbed (no step-up): every stair is a ramp;
+  `get_prop_record` returns the LIVE dict (duplicate before comparing); a mean-pixel
+  test of "walls hide runs" is noise, count pixels of a known colour; a palette
+  button is a toggle (click only when not pressed); `PlacedPropRuntime.model_extras`
+  must pass `building_spec` (it did not: every placed house drew the default
+  cottage); props stand on their lowest point, so a spec with `skirt_m` is lifted;
+  `Image.load_from_file` on a BC7 drape needs `decompress()`; the Bash tool joins a
+  heredoc's `\` continuation (use the Write tool for GDScript patches).
+- **Gates:** `Godot.exe.exe --headless --path . --script core/house/<x>_selftest.gd`
+  for house_plan (128), house_stair (71), house_doc (111), house_plan_edit (159),
+  house_interior (102), house_extract (407), house_rooms (97), house_nav (94),
+  house_zones (48), house_fixtures (59), house_xray (14), house_cut (44); plus
+  `core/scada/mimic_world_selftest.gd` (19), `building_builder_selftest` (277),
+  `input_map_selftest`, `ui_compile_selftest`. Harness (each also at
+  `-UserArgs @("--window-size=1280x720")`, all on mtvernon):
+  `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/home_designer_plan_check.gd -Label home_plan`,
+  `home_edit_osm_check.gd`, `home_interior_check.gd`, `home_furnish_check.gd`,
+  `home_nav_check.gd`, `home_services_check.gd`, `home_systems_check.gd` (real held
+  key, scoped lens and As built), `home_cutaway_check.gd` (real clicks on the view
+  chips, a real studio drag, the held key, GPU cost). Tour stop
+  `15c_home_designer` (mtvernon).
+- Not built: a storey switch in the scoped As built, hot water, angled-wall
+  cavities, furniture-aware runs, an in-wall `ducting` cavity width check.
+
 ## Spaces designer (core/spaces/, 2026-11-28, F-031 + audit pass)
 
 Plan: `plans/SPACES_DESIGNER_PLAN.md`. Library → Spaces opens ONE designer

@@ -468,7 +468,7 @@ static func for_specs(specs: Dictionary) -> String:
 ## A designer modal's script file → its designer (DesignerShell's "Find in
 ## library" asks which designer it is framing).
 const MODALS := {
-	"batterylab_modal.gd": "batterylab", "building_builder_modal.gd": "building",
+	"batterylab_modal.gd": "batterylab", "building_builder_modal.gd": "building", "home_designer_modal.gd": "building",
 	"csplab_modal.gd": "csplab", "ctrllab_modal.gd": "ctrllab", "domelab_modal.gd": "domelab",
 	"earthshiplab_modal.gd": "earthship", "esplab_modal.gd": "esplab",
 	"farmbotlab_modal.gd": "farmbotlab", "flatpack_designer_modal.gd": "flatpack",
@@ -567,6 +567,13 @@ static func open(id: String, tree: SceneTree, ctx: Dictionary = {}) -> String:
 				loader.call("open_pallet_rack_builder")
 			return ""
 		"building":
+			# A house that has a floor plan opens the home designer (F-043 D7);
+			# its "Exterior look…" is the Building Builder.
+			if not prop_id.is_empty() and main != null:
+				var brec := PlacedPropService.get_prop_record(main, prop_id)
+				if HouseSync.has_plan(brec.get("building_spec", {}) as Dictionary if brec.get("building_spec") is Dictionary else {}):
+					load("res://scenes/ui/house/home_designer_modal.gd").call("open_for", tree, {"prop_id": prop_id, "loader": loader})
+					return ""
 			if loader == null:
 				return "The building designer needs a location map."
 			if not prop_id.is_empty() and loader.has_method("open_building_builder_for_prop"):

@@ -53,6 +53,12 @@ const WALL_NEAR_M := 0.35
 ## Port normals within this many degrees of an axis snap to it.
 const AXIS_SNAP_DEG := 15.0
 
+## House runs (F-043 Phase 7): zones (cavities a run may hide in), costed
+## below. Keys absent = none of this code runs.
+const ZONE_BIN := 2.0
+const ZONE_TOL := 0.04
+const ZONE_MAX_Y := 16
+
 const _DIRS := [Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 1, 0),
 	Vector3i(0, -1, 0), Vector3i(0, 0, 1), Vector3i(0, 0, -1)]
 
@@ -62,13 +68,17 @@ const _DIRS := [Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 1, 0),
 ## vias: Array[Vector3]; od: float; bend_r: float; field:
 ## ConduitObstacleField (or null); run_height: float (NAN = none);
 ## wall_hug: bool; ground_fn: Callable(Vector3) -> float (optional);
-## allow_45: bool}
+## allow_45: bool; optional zones: Array of {min, max: Vector3, f: float,
+## kind} with air_mult: float and lines: {x, y, z: Array of floats} (a house's
+## cavities: HouseZones), zones_key: int (the memo key for them)}
 ## -> {corners: PackedVector3Array (sharp, port to port), stub_a, stub_b:
 ## Vector3, flags: {stub_extended, stub_blocked, budget, no_path, tight},
 ## cost: float}
 static var _memo: Dictionary = {}
 static var _memo_order: Array = []
 const MEMO_MAX := 256
+## A wall crossed along its thickness (house runs): the metres it costs.
+const WALL_CROSS_M := 0.5
 static var memo_hits: int = 0
 static var memo_misses: int = 0
 
@@ -83,7 +93,9 @@ static func solve(req: Dictionary) -> Dictionary:
 		req.get("wall_hug"), req.get("allow_45"),
 		field.get_instance_id() if field != null else 0,
 		field.revision if field != null else 0,
-		(req.get("ground_fn", Callable()) as Callable).is_valid()].hash()
+		(req.get("ground_fn", Callable()) as Callable).is_valid(),
+		req.get("zones_key", (req["zones"] as Array).hash() if req.has("zones") else null),
+		req.get("air_mult"), req.get("lines")].hash()
 	if _memo.has(key):
 		memo_hits += 1
 		return (_memo[key] as Dictionary).duplicate(true)
@@ -142,7 +154,10 @@ static func _solve_now(req: Dictionary) -> Dictionary:
 		"run_height": float(req.get("run_height", NAN)),
 		"wall_factor": WALL_FACTOR_HUG if bool(req.get("wall_hug", false)) else WALL_FACTOR,
 		"ground_fn": req.get("ground_fn", Callable()),
+		"hmin": 1.0, "zones": [],
 	}
+	if req.has("zones") and not (req["zones"] as Array).is_empty():
+		_zone_ctx(ctx, req)
 	var corners := PackedVector3Array()
 	_append(corners, a)
 	var dir_in := _axis_dir(sa - a)
@@ -225,6 +240,20 @@ static func _search(from: Vector3, to: Vector3, dir_in: int, ctx: Dictionary) ->
 	if is_finite(rh):
 		ys.append(rh)
 	var gfn: Callable = ctx["ground_fn"]
+	var zones: Array = ctx["zones"]
+	var has_zones := not zones.is_empty()
+	var max_y := MAX_Y
+	if has_zones:
+		max_y = ZONE_MAX_Y
+		y_lo = minf(y_lo, float(ctx["zy_lo"]))
+		y_hi = maxf(y_hi, float(ctx["zy_hi"]))
+		var ln: Dictionary = ctx["lines"]
+		for v: Variant in ln.get("x", []):
+			xs.append(float(v))
+		for v: Variant in ln.get("z", []):
+			zs.append(float(v))
+		for v: Variant in ln.get("y", []):
+			ys.append(float(v))
 	if gfn.is_valid():
 		var g := minf(float(gfn.call(from)), float(gfn.call(to)))
 		ys.append(g + c)
@@ -255,7 +284,7 @@ static func _search(from: Vector3, to: Vector3, dir_in: int, ctx: Dictionary) ->
 	var Y := _coords(ys, y_lo, y_hi)
 	X = _trim(X, [from.x, to.x], MAX_AXIS)
 	Z = _trim(Z, [from.z, to.z], MAX_AXIS)
-	Y = _trim(Y, [from.y, to.y] + ([rh] if is_finite(rh) else []), MAX_Y)
+	Y = _trim(Y, [from.y, to.y] + ([rh] if is_finite(rh) else []), max_y)
 	var nx := X.size()
 	var nz := Z.size()
 	var ny := Y.size()
@@ -282,6 +311,13 @@ static func _search(from: Vector3, to: Vector3, dir_in: int, ctx: Dictionary) ->
 	edge_state.resize(n * 3)
 	var edge_wall := PackedByteArray()
 	edge_wall.resize(n * 3)
+	# House zones: cost multiplier and wall-crossing penalty per edge (-1 = not worked out).
+	var edge_zm := PackedFloat32Array()
+	var edge_zx := PackedFloat32Array()
+	if has_zones:
+		edge_zm.resize(n * 3)
+		edge_zm.fill(-1.0)
+		edge_zx.resize(n * 3)
 	var g_score := PackedFloat64Array()
 	g_score.resize(n * 7)
 	g_score.fill(INF)
@@ -354,6 +390,12 @@ static func _search(from: Vector3, to: Vector3, dir_in: int, ctx: Dictionary) ->
 					step += length * HEIGHT_PREF * minf(absf(p1.y - rh), 5.0)
 				if edge_wall[ek] == 1:
 					step *= wall_factor
+			if has_zones:
+				if edge_zm[ek] < 0.0:
+					var zc := _zone_cost(ctx, p0, p1)
+					edge_zm[ek] = zc.x
+					edge_zx[ek] = zc.y
+				step = step * edge_zm[ek] + edge_zx[ek]
 			if d_prev < 6 and d != d_prev:
 				step += bend_pen
 			var s1 := nb * 7 + d
@@ -383,8 +425,77 @@ static func _search(from: Vector3, to: Vector3, dir_in: int, ctx: Dictionary) ->
 
 
 static func _h(x: float, y: float, z: float, to: Vector3, ctx: Dictionary) -> float:
-	var f := minf(float(ctx["wall_factor"]), 1.0)
+	var f := minf(float(ctx["wall_factor"]), 1.0) * float(ctx["hmin"])
 	return ((absf(to.x - x) + absf(to.z - z)) * f + absf(to.y - y) * VERT_MULT) * H_WEIGHT
+
+
+## House zones into the search context: the zones, their bins, the extra
+## lines, the smallest cost factor (the heuristic's scale) and the height span.
+static func _zone_ctx(ctx: Dictionary, req: Dictionary) -> void:
+	var zs: Array = req["zones"]
+	var bins := {}
+	var lo := INF
+	var hi := -INF
+	var fmin := 1.0
+	for i in zs.size():
+		var z: Dictionary = zs[i]
+		var mn: Vector3 = z["min"]
+		var mx: Vector3 = z["max"]
+		lo = minf(lo, mn.y)
+		hi = maxf(hi, mx.y)
+		fmin = minf(fmin, float(z["f"]))
+		var b0 := Vector2i(int(floor((mn.x - ZONE_TOL) / ZONE_BIN)), int(floor((mn.z - ZONE_TOL) / ZONE_BIN)))
+		var b1 := Vector2i(int(floor((mx.x + ZONE_TOL) / ZONE_BIN)), int(floor((mx.z + ZONE_TOL) / ZONE_BIN)))
+		for bx: int in range(b0.x, b1.x + 1):
+			for bz: int in range(b0.y, b1.y + 1):
+				var k := Vector2i(bx, bz)
+				if not bins.has(k):
+					bins[k] = []
+				(bins[k] as Array).append(i)
+	ctx["zones"] = zs
+	ctx["zone_bins"] = bins
+	ctx["air_mult"] = float(req.get("air_mult", 4.0))
+	ctx["lines"] = req.get("lines", {})
+	ctx["hmin"] = fmin
+	ctx["zy_lo"] = lo
+	ctx["zy_hi"] = hi
+
+
+## One edge's cost in a house: x = the multiplier (the zone's f where its
+## middle is inside one, else air_mult), y = the penalty for going across a
+## wall's thickness (WALL_CROSS_M per full crossing).
+static func _zone_cost(ctx: Dictionary, p0: Vector3, p1: Vector3) -> Vector2:
+	var zs: Array = ctx["zones"]
+	var bins: Dictionary = ctx["zone_bins"]
+	var mid := (p0 + p1) * 0.5
+	var seen := {}
+	var f := INF
+	var cross := 0.0
+	for q: Vector3 in [mid, p0, p1]:
+		var k := Vector2i(int(floor(q.x / ZONE_BIN)), int(floor(q.z / ZONE_BIN)))
+		for zi: int in (bins.get(k, []) as Array):
+			if seen.has(zi):
+				continue
+			seen[zi] = true
+			var z: Dictionary = zs[zi]
+			var mn: Vector3 = z["min"]
+			var mx: Vector3 = z["max"]
+			if mid.x >= mn.x - ZONE_TOL and mid.x <= mx.x + ZONE_TOL \
+					and mid.y >= mn.y - ZONE_TOL and mid.y <= mx.y + ZONE_TOL \
+					and mid.z >= mn.z - ZONE_TOL and mid.z <= mx.z + ZONE_TOL:
+				f = minf(f, float(z["f"]))
+			if str(z.get("kind", "")) == "wall" and absf(p0.y - p1.y) < 1e-6 \
+					and p0.y >= mn.y and p0.y <= mx.y:
+				var thin_x := (mx.x - mn.x) < (mx.z - mn.z)
+				if thin_x and absf(p0.z - p1.z) < 1e-6 and p0.z >= mn.z - ZONE_TOL and p0.z <= mx.z + ZONE_TOL:
+					var ov := minf(maxf(p0.x, p1.x), mx.x) - maxf(minf(p0.x, p1.x), mn.x)
+					if ov > 1e-6:
+						cross += WALL_CROSS_M * clampf(ov / maxf(mx.x - mn.x, 1e-3), 0.0, 1.0)
+				elif not thin_x and absf(p0.x - p1.x) < 1e-6 and p0.x >= mn.x - ZONE_TOL and p0.x <= mx.x + ZONE_TOL:
+					var ov2 := minf(maxf(p0.z, p1.z), mx.z) - maxf(minf(p0.z, p1.z), mn.z)
+					if ov2 > 1e-6:
+						cross += WALL_CROSS_M * clampf(ov2 / maxf(mx.z - mn.z, 1e-3), 0.0, 1.0)
+	return Vector2(f if f < INF else float(ctx["air_mult"]), cross)
 
 
 ## The search's own small index: obstacle entries by LOCAL_BIN cell, each grown

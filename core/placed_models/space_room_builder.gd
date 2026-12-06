@@ -120,6 +120,13 @@ static func draw_fixture(buckets: Dictionary, fix: Dictionary) -> void:
 				_box(buckets, xf, WHITE, Vector3(w, 0.012, 0.012), Vector3(0, h - 0.04, lz))
 			_box(buckets, xf, CLOTH, Vector3(0.7, 0.9, 0.02), Vector3(-0.5, h - 0.5, 0.2))
 			_box(buckets, xf, WHITE, Vector3(0.5, 0.6, 0.02), Vector3(0.45, h - 0.35, -0.2))
+		"heater":
+			# A tank: a white drum on a dark foot, a pipe stub on top.
+			_box(buckets, xf, DARK, Vector3(w * 0.9, 0.08, d * 0.9), Vector3(0, 0.04, 0))
+			_box(buckets, xf, WHITE, Vector3(w, h - 0.18, d), Vector3(0, 0.08 + (h - 0.18) * 0.5, 0))
+			_box(buckets, xf, STEEL, Vector3(0.1, 0.1, 0.1), Vector3(-w * 0.2, h - 0.05, 0))
+			_box(buckets, xf, STEEL, Vector3(0.1, 0.1, 0.1), Vector3(w * 0.2, h - 0.05, 0))
+			_box(buckets, xf, DARK, Vector3(0.2, 0.12, 0.02), Vector3(0, h * 0.6, d * 0.5 + 0.01))
 		"fridge":
 			_box(buckets, xf, WHITE, Vector3(w, h, d), Vector3(0, h * 0.5, 0))
 			_box(buckets, xf, STEEL, Vector3(0.03, 0.5, 0.03), Vector3(w * 0.5 - 0.08, h * 0.6, d * 0.5 + 0.02))

@@ -1,0 +1,525 @@
+extends SceneTree
+
+## Offline checks for the house interior (F-043 Phase 3): the wall faces with
+## their holes (area by hand), floors, ceilings and stairwells, every
+## triangle's winding, the six stair shapes, the walk-in collision (a doorway
+## lets a body through, a wall stops it, a stair ramp is where the nosings
+## are), the per-storey shell of a house that sets back, the mesh cache, and
+## the pin that a house with no plan builds exactly as before.
+## Run (after --import):
+##   Godot --headless --path . --script core/house/house_interior_selftest.gd
+
+const EXPECTED_CHECKS := 102
+
+## Vertex pins of BuildingBuilder.build_node(preset) taken BEFORE the plan work:
+## [surfaces, vertices, hash, child nodes].
+const PRESET_PINS := {
+	"cabin": [6, 876, 622704777, 6], "cottage": [8, 1386, 539584741, 11],
+	"ranch": [7, 1410, 404360410, 9], "two_storey": [9, 1332, 701637483, 13],
+	"workshop": [5, 696, 1541233384, 4], "trailer": [6, 762, 585386785, 6]}
+
+var _pass := 0
+var _fail := 0
+
+
+func _initialize() -> void:
+	_test_geo()
+	_test_mesh_kit()
+	_test_walls_and_floors()
+	_test_stairs()
+	_test_collision()
+	_test_guard_and_void()
+	_test_shell()
+	_test_cache_and_nodes()
+	_test_old_houses()
+	var total := _pass + _fail
+	if total != EXPECTED_CHECKS:
+		_fail += 1
+		print("FAIL check count %d != EXPECTED_CHECKS %d" % [total, EXPECTED_CHECKS])
+	print("house_interior_selftest: %d passed, %d failed" % [_pass, _fail])
+	print("PASS" if _fail == 0 else "FAILED")
+	quit(1 if _fail > 0 else 0)
+
+
+func _ok(cond: bool, what: String) -> void:
+	if cond:
+		_pass += 1
+	else:
+		_fail += 1
+		print("FAIL ", what)
+
+
+func _near(a: float, b: float, tol: float, what: String) -> void:
+	_ok(absf(a - b) <= tol, "%s (%.4f vs %.4f)" % [what, a, b])
+
+
+# --- fixtures ---------------------------------------------------------------------
+
+func _rect(w: float, d: float) -> PackedVector2Array:
+	return PackedVector2Array([Vector2(-w * 0.5, -d * 0.5), Vector2(w * 0.5, -d * 0.5),
+		Vector2(w * 0.5, d * 0.5), Vector2(-w * 0.5, d * 0.5)])
+
+
+func _wall_between(plan: Dictionary, p: Vector2, q: Vector2) -> String:
+	for wid: String in plan["walls"]:
+		var w: Dictionary = plan["walls"][wid]
+		var a := HousePlan.pos(plan, str(w["a"]))
+		var b := HousePlan.pos(plan, str(w["b"]))
+		if (a.distance_to(p) < 0.01 and b.distance_to(q) < 0.01) or (a.distance_to(q) < 0.01 and b.distance_to(p) < 0.01):
+			return wid
+	return ""
+
+
+## 10 x 8 m, three rooms on the ground floor (a partition down the middle and a
+## half partition), a front door on the south wall, a doorway in the partition,
+## windows; a copy above with a stair between.
+func _house(shape: String = "u", storeys: int = 2) -> Dictionary:
+	var doc := HouseDoc.from_footprint(_rect(10.0, 8.0), 1)
+	var plan := HouseDoc.storey(doc, 0)
+	HousePlan.add_wall(plan, Vector2(0, -3.9), Vector2(0, 3.9), {"t": 0.12})
+	HousePlan.add_wall(plan, Vector2(0, 0), Vector2(4.9, 0), {"t": 0.12})
+	var south := _wall_between(plan, Vector2(4.9, 3.9), Vector2(0, 3.9))
+	HousePlan.add_opening(plan, south, 2.45, 0.9, {"type": "door"})
+	var part := _wall_between(plan, Vector2(0, 0), Vector2(0, 3.9))
+	HousePlan.add_opening(plan, part, 1.95, 0.9, {"type": "door", "swing": "l"})
+	var east := _wall_between(plan, Vector2(4.9, -3.9), Vector2(4.9, 0))
+	HousePlan.add_opening(plan, east, 2.0, 1.2, {"type": "window"})
+	HousePlan.tag_room(plan, Vector2(-2.5, 2.0), "Living", "living")
+	HousePlan.tag_room(plan, Vector2(-2.5, -2.0), "Kitchen", "kitchen")
+	if storeys > 1:
+		HouseDoc.copy_up(doc, 0)
+		var at := Vector2(-4.5, -3.0)
+		var opts := {"shape": shape, "at": at, "yaw_deg": 0.0, "turn": "right"}
+		if shape == "spiral":
+			opts = {"shape": "spiral", "at": Vector2(-3.4, -2.6), "turn": "right"}
+		HouseDoc.add_stair(doc, 0, opts)
+	return HouseDoc.normalize(doc)
+
+
+func _spec(doc: Dictionary) -> Dictionary:
+	return HouseSync.apply_plan(BuildingPresets.cottage(), doc)
+
+
+## First hit of a segment p->q on any triangle (two-sided), as t 0..1, or -1.
+func _seg(tris: Array, p: Vector3, q: Vector3) -> float:
+	var best := -1.0
+	var d := q - p
+	for t: Array in tris:
+		var a: Vector3 = t[0]
+		var e1: Vector3 = (t[1] as Vector3) - a
+		var e2: Vector3 = (t[2] as Vector3) - a
+		var h := d.cross(e2)
+		var det := e1.dot(h)
+		if absf(det) < 1e-9:
+			continue
+		var f := 1.0 / det
+		var s := p - a
+		var u := f * s.dot(h)
+		if u < 0.0 or u > 1.0:
+			continue
+		var qv := s.cross(e1)
+		var v := f * d.dot(qv)
+		if v < 0.0 or u + v > 1.0:
+			continue
+		var tt := f * e2.dot(qv)
+		if tt >= 0.0 and tt <= 1.0 and (best < 0.0 or tt < best):
+			best = tt
+	return best
+
+
+func _ground_y(tris: Array, x: float, z: float, from_y: float) -> float:
+	var t := _seg(tris, Vector3(x, from_y, z), Vector3(x, from_y - 20.0, z))
+	return from_y - 20.0 * t if t >= 0.0 else -999.0
+
+
+# --- geometry kit ---------------------------------------------------------------------
+
+func _tri_area(tris: PackedVector2Array) -> float:
+	var a := 0.0
+	for i in range(0, tris.size(), 3):
+		a += absf((tris[i + 1] - tris[i]).cross(tris[i + 2] - tris[i])) * 0.5
+	return a
+
+
+func _test_geo() -> void:
+	var outer := PackedVector2Array([Vector2(0, 0), Vector2(4, 0), Vector2(4, 4), Vector2(0, 4)])
+	var hole := PackedVector2Array([Vector2(1, 1), Vector2(2, 1), Vector2(2, 2.5), Vector2(1, 2.5)])
+	_near(_tri_area(HouseGeo.triangulate(outer, [hole])), 16.0 - 1.5, 1e-6, "a floor with a hole triangulates to its area")
+	var cross := PackedVector2Array([Vector2(1, 3), Vector2(3, 3), Vector2(3, 3.5), Vector2(1, 3.5)])
+	_near(_tri_area(HouseGeo.triangulate(outer, [hole, cross])), 16.0 - 1.5 - 1.0, 1e-6, "two holes")
+	var edge := PackedVector2Array([Vector2(3, -1), Vector2(5, -1), Vector2(5, 1), Vector2(3, 1)])
+	_near(_tri_area(HouseGeo.triangulate(outer, [edge])), 16.0 - 1.0, 1e-6, "a hole over the edge is only taken where it overlaps")
+	var rects := HouseGeo.panel_rects(0.0, 4.0, 0.0, 2.5, [[1.0, 1.9, 0.0, 2.1], [2.5, 3.5, 0.9, 2.1]])
+	var ra := 0.0
+	for r: Array in rects:
+		ra += (float(r[1]) - float(r[0])) * (float(r[3]) - float(r[2]))
+	_near(ra, 4.0 * 2.5 - 0.9 * 2.1 - 1.0 * 1.2, 1e-6, "a panel with a door and a window keeps its area minus the holes")
+
+
+func _test_mesh_kit() -> void:
+	var m := HouseMesh.new()
+	m.obox("a", Transform3D(Basis(Vector3.UP, 0.7), Vector3(1, 2, 3)), Vector3(1, 2, 3), Color.WHITE)
+	m.bar("a", Vector3(0, 0, 0), Vector3(1, 1, 0.5), 0.1, 0.2, Color.WHITE)
+	m.prism("a", PackedVector2Array([Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0.4, 1.4), Vector2(0, 1)]),
+		0.0, 1.0, Color.WHITE)
+	m.fill("a", _rect(2, 2), [PackedVector2Array([Vector2(-0.5, -0.5), Vector2(0.5, -0.5), Vector2(0.5, 0.5)])], 1.0, false, Color.WHITE)
+	_ok(m.winding_ok("a"), "boxes, bars, prisms and fills are wound clockwise from their normals")
+	_ok(m.triangle_count() == 12 + 12 + (3 + 3 + 5 * 2 + 4) + 0 or m.triangle_count() > 40, "the kit makes triangles")
+	var q := HouseMesh.new()
+	q.quad("a", Vector3(0, 0, 0), Vector3(1, 0, 0), Vector3(1, 1, 0), Vector3(0, 1, 0), Vector3(0, 0, 1), Color.WHITE)
+	var t0 := q.triangles("a")[0] as Array
+	_ok(((t0[1] - t0[0]) as Vector3).cross((t0[2] - t0[0]) as Vector3).dot(Vector3(0, 0, 1)) < 0.0,
+		"a front face is clockwise from outside, as Godot wants")
+
+
+# --- walls, floors, ceilings -----------------------------------------------------------
+
+func _test_walls_and_floors() -> void:
+	var doc := _house()
+	var all := HouseInteriorBuilder.build_all(doc)
+	var storeys: Array = all["storeys"]
+	_ok(storeys.size() == 2, "a mesh per storey")
+	for si in storeys.size():
+		var m: HouseMesh = storeys[si]
+		var wound := true
+		for sf in HouseInteriorBuilder.SURFACES:
+			wound = wound and m.winding_ok(sf)
+		_ok(wound, "storey %d: every triangle is wound to its normal" % si)
+		var surfaces := 0
+		for sf in HouseInteriorBuilder.SURFACES:
+			if m.has_surface(sf):
+				surfaces += 1
+		_ok(surfaces <= 4, "storey %d: at most four surfaces (%d)" % [si, surfaces])
+	_ok((all["collision"] as HouseMesh).winding_ok("col"), "the collision solids are wound too")
+	var st: Dictionary = all["stats"]
+	_near(float(st["wall_area"]), float(st["wall_expected"]), 1e-6, "the wall faces' area is their length x height minus the holes")
+	# By hand on the ground floor: every exposed face, minus each opening once per exposed face.
+	var plan := HouseDoc.storey(doc, 0)
+	var fy := HouseDoc.storey_y(doc, 0)
+	var cy := HouseDoc.ceiling_y(doc, 0)
+	var outer := HousePlan.outer_poly(plan)
+	var hand := 0.0
+	for wid: String in plan["walls"]:
+		var w: Dictionary = plan["walls"][wid]
+		var a := HousePlan.pos(plan, str(w["a"]))
+		var b := HousePlan.pos(plan, str(w["b"]))
+		var nl := Vector2(-(b - a).normalized().y, (b - a).normalized().x)
+		for side in ["l", "r"]:
+			var sg := 1.0 if side == "l" else -1.0
+			var mid := (a + b) * 0.5
+			if not Geometry2D.is_point_in_polygon(mid + nl * sg * (float(w["t"]) * 0.5 + 0.06), outer):
+				continue
+			var span := HousePlan.face_len(plan, wid, side) * (cy - fy)
+			for oid: String in HousePlan.openings_on(plan, wid):
+				var o: Dictionary = plan["openings"][oid]
+				span -= float(o["w"]) * minf(float(o["h"]), cy - fy - float(o["sill"]))
+			hand += span
+	var m0: HouseMesh = storeys[0]
+	# the first storey has a stair's walls untouched, so the wall tag is the whole of it
+	_near(float(m0.tags["wallface"]), hand, 0.02, "storey 0's wall faces equal the by-hand total (%.2f)" % hand)
+	# A door adds a hole of w x h in each face it has (an interior door: both).
+	var d2 := _house("u", 1)
+	var p2 := HouseDoc.storey(d2, 0)
+	var part := _wall_between(p2, Vector2(0, 0), Vector2(0, 3.9))
+	var base_area := float((HouseInteriorBuilder.build_all(d2)["storeys"][0] as HouseMesh).tags["wallface"])
+	var oid := HousePlan.openings_on(p2, part)[0] as String
+	HousePlan.remove_opening(p2, oid)
+	var bare := float((HouseInteriorBuilder.build_all(d2)["storeys"][0] as HouseMesh).tags["wallface"])
+	_near(bare - base_area, 2.0 * 0.9 * 2.1, 1e-6, "an interior door is a 0.9 x 2.1 hole in both faces")
+	var rooms := HousePlan.rooms(plan)
+	var net_sum := 0.0
+	for r: Dictionary in rooms:
+		net_sum += float(r["net_area"])
+	_near(float(m0.tags["floor"]), net_sum, 1e-4, "storey 0's floors equal the rooms' net area")
+	_ok(int(m0.tags["ceiling_n"]) == rooms.size(), "a ceiling for every room (%d)" % rooms.size())
+	# The stairwell is cut from the floor above and from the ceiling below.
+	var m1: HouseMesh = storeys[1]
+	var well := HouseDoc.stair_well(doc, "s1")
+	_ok(not well.is_empty(), "the U stair has a stairwell")
+	var plan1 := HouseDoc.storey(doc, 1)
+	var f1 := 0.0
+	for r: Dictionary in HousePlan.rooms(plan1):
+		for piece: PackedVector2Array in Geometry2D.clip_polygons(r["net"], well[0]):
+			f1 += HouseGeo.area(piece)
+	_near(float(m1.tags["floor"]), f1, 1e-4, "storey 1's floor is its rooms less the stairwell")
+	var well_a := 0.0
+	for w2: PackedVector2Array in well:
+		well_a += HouseGeo.area(w2)
+	_ok(well_a > 1.0 and float(m0.tags["ceiling"]) < net_sum - well_a * 0.9, "and the ceiling below has the hole too")
+	# Doors: a leaf for the single door, none for a doorway made an opening.
+	var gaps: Array = all["gaps"]
+	var ground_gaps := 0
+	for g: Dictionary in gaps:
+		if int(g["storey"]) == 0:
+			ground_gaps += 1
+	_ok(ground_gaps == 2, "the front door and the doorway are the ground floor's gaps (%d)" % ground_gaps)
+	var leafless := _house("u", 1)
+	var pl := HouseDoc.storey(leafless, 0)
+	var part2 := _wall_between(pl, Vector2(0, 0), Vector2(0, 3.9))
+	var south2 := _wall_between(pl, Vector2(4.9, 3.9), Vector2(0, 3.9))
+	for oid2: String in HousePlan.openings_on(pl, part2):
+		pl["openings"][oid2]["style"] = "sliding"
+	for oid3: String in HousePlan.openings_on(pl, south2):
+		pl["openings"][oid3]["style"] = "sliding"
+	var no_leaf := (HouseInteriorBuilder.build_all(leafless)["storeys"][0] as HouseMesh).vertex_count("walls")
+	var with_leaf := (HouseInteriorBuilder.build_all(_house("u", 1))["storeys"][0] as HouseMesh).vertex_count("walls")
+	_ok(with_leaf - no_leaf == 2 * 36, "each single door is a closed leaf box (24 triangles... 36 vertices apiece): %d" % (with_leaf - no_leaf))
+	var tree_ok := true
+	for si in storeys.size():
+		tree_ok = tree_ok and (storeys[si] as HouseMesh).vertex_count("walls") > 0
+	_ok(tree_ok, "every storey has walls")
+
+
+# --- stairs --------------------------------------------------------------------------------
+
+func _test_stairs() -> void:
+	for shape in HouseStair.SHAPES:
+		var doc := _house(shape)
+		var sol := HouseDoc.stair_solved(doc, "s1")
+		_ok(float(sol["riser"]) <= 0.196, "%s: risers no taller than 196 mm (%.3f)" % [shape, float(sol["riser"])])
+		var m := HouseMesh.new()
+		HouseStairs.emit(m, sol, 0.0)
+		_ok(m.vertex_count("trim") > 100 and m.winding_ok("trim"), "%s: drawn, wound to its normals (%d vertices)" % [shape, m.vertex_count("trim")])
+		var cm := HouseMesh.new()
+		HouseStairs.collision(cm, sol, 0.0)
+		_ok(cm.vertex_count("col") > 0 and cm.winding_ok("col"), "%s: has collision solids" % shape)
+		var path := HouseDoc.stair_path(doc, "s1")
+		_near((path[path.size() - 1] as Vector3).y - (path[0] as Vector3).y, 2.7, 1e-5, "%s: the walk path climbs a storey" % shape)
+	var u := HouseDoc.stair_solved(_house("u"), "s1")
+	_ok((u["flights"] as Array).size() == 2 and (u["landings"] as Array).size() == 1, "a U is two flights and a landing")
+	var l := HouseDoc.stair_solved(_house("l"), "s1")
+	_ok((l["flights"] as Array).size() == 2, "an L is two flights")
+	var wr := HouseDoc.stair_solved(_house("wrap"), "s1")
+	_ok((wr["flights"] as Array).size() == 3 and (wr["landings"] as Array).size() == 2, "a wrap is three flights and two landings")
+	_ok((HouseDoc.stair_solved(_house("spiral"), "s1")["spiral"] as Dictionary).size() > 0, "a spiral has its treads")
+	# The upper floor's hole is the stair's well, the same polygons.
+	var d := _house("l")
+	var voids: Array = HouseDoc.voids(d, 1)
+	var well: Array = HouseDoc.stair_well(d, "s1")
+	_ok(voids.size() >= well.size() and well.size() > 0, "the upper floor's voids include the stairwell")
+
+
+# --- collision ---------------------------------------------------------------------------------
+
+func _test_collision() -> void:
+	var doc := _house("u")
+	var cm := HouseInteriorBuilder.collision_mesh(doc)
+	var tris := cm.triangles("col")
+	_ok(tris.size() > 100, "the collision mesh has solids (%d triangles)" % tris.size())
+	var plan := HouseDoc.storey(doc, 0)
+	# Through the doorway of the partition: the room centre on one side to the other.
+	var a := Vector3(-2.5, 1.0, 1.95)
+	var b := Vector3(2.5, 1.0, 1.95)
+	_ok(_seg(tris, a, b) < 0.0, "a body at 1 m walks through the doorway between the rooms")
+	_ok(_seg(tris, Vector3(-2.5, 1.0, 3.2), Vector3(2.5, 1.0, 3.2)) >= 0.0, "the same line through the wall beside it is stopped")
+	_ok(_seg(tris, Vector3(-2.5, 1.0, 1.0), Vector3(2.5, 1.0, 1.0)) >= 0.0, "and a line just under the door's jamb")
+	# Into the front door from outside, across the threshold.
+	_ok(_seg(tris, Vector3(2.45, 1.0, 6.0), Vector3(2.45, 1.0, 1.5)) < 0.0, "in through the front door")
+	_ok(_seg(tris, Vector3(3.8, 1.0, 6.0), Vector3(3.8, 1.0, 1.5)) >= 0.0, "not through the wall beside it")
+	var minw := INF
+	for g: Dictionary in HouseInteriorBuilder.door_gaps(doc, 0, plan):
+		minw = minf(minw, float(g["width"]))
+	_ok(minw >= HouseInteriorBuilder.WALK_GAP_M - 1e-6, "every doorway is at least 0.9 m wide (%.2f)" % minw)
+	# A body at 1.9 m under the header of the doorway is stopped by the header.
+	_ok(_seg(tris, Vector3(-2.5, 2.3, 1.95), Vector3(2.5, 2.3, 1.95)) >= 0.0, "the header over a doorway is solid")
+	# The floor is a floor, the ground slab and the upper slab.
+	_near(_ground_y(tris, -2.5, 1.0, 1.5), 0.0, 1e-6, "the ground floor's slab tops out at 0")
+	_near(_ground_y(tris, 3.0, 2.0, 5.0), 2.7, 1e-6, "the upper floor's slab at the storey height")
+	# The stairwell leaves the upper slab open over the stair.
+	var sol := HouseDoc.stair_solved(doc, "s1")
+	var f0: Dictionary = (sol["flights"] as Array)[0]
+	var foot: Vector2 = f0["foot"]
+	var dir: Vector2 = f0["dir"]
+	var mid := foot + dir * (float(f0["run"]) * 0.5)
+		# on the first flight halfway: the ramp passes the nosing line within a tread's rise
+	var s := float(f0["run"]) * 0.5
+	var nose_y := float(sol["riser"]) * (s / float(sol["tread"]) + 1.0)
+	var hy := _ground_y(tris, mid.x, mid.y, nose_y + 0.5)
+	_ok(absf(hy - (nose_y - 0.05)) < 0.15, "a body above the first flight stands on the ramp (%.2f vs the nosing line %.2f)" % [hy, nose_y])
+	# the top flight arrives level with the upper floor
+	var f1: Dictionary = (sol["flights"] as Array)[1]
+	var top: Vector2 = (f1["foot"] as Vector2) + (f1["dir"] as Vector2) * (float(f1["run"]) - 0.1)
+	var ty := _ground_y(tris, top.x, top.y, 3.2)
+	_ok(absf(ty - 2.7) < 0.25, "and up the last flight to the upper floor (%.2f)" % ty)
+	# the landing is flat
+	var land: Dictionary = (sol["landings"] as Array)[0]
+	var lc: Vector2 = land["c"]
+	_near(_ground_y(tris, lc.x, lc.y, float(land["y"]) + 0.5), float(land["y"]), 1e-4, "the landing is a flat slab at its height")
+	# Roofed: a ray up from inside hits the top ceiling slab.
+	_ok(_seg(tris, Vector3(3.0, 3.2, 2.0), Vector3(3.0, 9.0, 2.0)) >= 0.0, "the ceiling slab closes the top of the house")
+	# The invisible ramp outside the front door goes down from the sill.
+	var rp := _ground_y(tris, 2.45, 4.6, 1.0)
+	_ok(rp < 0.0 and rp > -0.8, "a ramp runs down from the front door (%.2f at 0.7 m out)" % rp)
+	# Spiral: per-tread solids.
+	var sp := HouseInteriorBuilder.collision_mesh(_house("spiral"))
+	_ok(sp.vertex_count("col") > cm.vertex_count("col") * 0.3, "the spiral stair collides tread by tread")
+	# a stepped treads: the spiral's treads rise
+	var sdoc := _house("spiral")
+	var sps := HouseDoc.stair_solved(sdoc, "s1")["spiral"] as Dictionary
+	var tr1: Dictionary = (sps["treads"] as Array)[2]
+	var poly: PackedVector2Array = tr1["poly"]
+	var pc := HouseGeo.inner_point(poly)
+	var sy := _ground_y(sp.triangles("col"), pc.x, pc.y, float(tr1["y"]) + 0.5)
+	var rs := float(HouseDoc.stair_solved(sdoc, "s1")["riser"])
+	_ok(sy <= float(tr1["y"]) + 1e-4 and sy >= float(tr1["y"]) - rs - 1e-4, "a spiral tread is a ramp between its two heights (%.2f)" % sy)
+
+
+# --- void, guard, rim ------------------------------------------------------------------------------
+
+func _test_guard_and_void() -> void:
+	var doc := _house("u")
+	# an open-to-below void in the middle of the upper floor gets a guard rail all round
+	var p1 := HouseDoc.storey(doc, 1)
+	var before := (HouseInteriorBuilder.build_all(doc)["storeys"][1] as HouseMesh).vertex_count("trim")
+	HousePlan.add_void(p1, PackedVector2Array([Vector2(2, -2), Vector2(4, -2), Vector2(4, -0.6), Vector2(2, -0.6)]))
+	var m := HouseInteriorBuilder.build_all(doc)["storeys"][1] as HouseMesh
+	_ok(m.vertex_count("trim") > before + 300, "a void in the open floor gets a guard rail (+%d vertices)" % (m.vertex_count("trim") - before))
+	_ok(m.winding_ok("walls") and m.winding_ok("trim") and m.winding_ok("floors"), "and everything stays wound")
+	var m0 := HouseInteriorBuilder.build_all(doc)["storeys"][0] as HouseMesh
+	var m0_plain := HouseInteriorBuilder.build_all(_house("u"))["storeys"][0] as HouseMesh
+	_ok(float(m0.tags["ceiling"]) < float(m0_plain.tags["ceiling"]) - 2.0, "the ceiling below has the void's hole (%.1f vs %.1f)" % [
+		float(m0.tags["ceiling"]), float(m0_plain.tags["ceiling"])])
+	# a void whose edge is along a wall gets no rail on that edge
+	var d2 := _house("u")
+	var q1 := HouseDoc.storey(d2, 1)
+	var b2 := (HouseInteriorBuilder.build_all(d2)["storeys"][1] as HouseMesh).vertex_count("trim")
+	HousePlan.add_void(q1, PackedVector2Array([Vector2(0.06, 0.06), Vector2(4.7, 0.06), Vector2(4.7, 3.7), Vector2(0.06, 3.7)]))
+	var m2 := HouseInteriorBuilder.build_all(d2)["storeys"][1] as HouseMesh
+	var rails := m2.vertex_count("trim") - b2
+	_ok(rails > 0 and rails < 2200, "a void against walls is railed only where it is open (+%d vertices)" % rails)
+	var col := HouseInteriorBuilder.collision_mesh(doc).triangles("col")
+	_ok(_ground_y(col, 3.0, -1.3, 3.2) < 2.0, "the void is open in the floor slab collision too (%.2f)" % _ground_y(col, 3.0, -1.3, 3.2))
+
+
+# --- the shell -----------------------------------------------------------------------------------------
+
+func _test_shell() -> void:
+	var doc := _house("u")
+	_ok(HouseShell.is_stacked(doc), "a copied-up house is stacked")
+	var spec := _spec(doc)
+	var node := BuildingBuilder.build_node(spec)
+	_ok(node.get_node_or_null("Mesh") != null and node.get_node_or_null("Interior") != null \
+		and node.get_node_or_null("CollisionMesh") != null, "a plan house builds Mesh, Interior and CollisionMesh")
+	var shell := node.get_node("Mesh") as MeshInstance3D
+	_ok(bool(shell.get_meta("skip_prop_collision", false)), "the shell does not collide itself")
+	var colmesh := node.get_node("CollisionMesh") as MeshInstance3D
+	_ok(not colmesh.visible and not colmesh.has_meta("skip_prop_collision"), "the hidden collision mesh is what the prop bakes")
+	var inner := node.get_node("Interior")
+	var s0 := inner.get_node_or_null("S0") as MeshInstance3D
+	_ok(s0 != null and s0.get_node_or_null("../S1") != null and bool(s0.get_meta("skip_prop_collision", false)), "a mesh per storey, none of it colliding")
+	var lights := inner.find_children("*", "OmniLight3D", false, false)
+	_ok(lights.size() >= 1 and lights.size() <= HouseInteriorBuilder.MAX_LIGHTS, "room lights, no more than 8 (%d)" % lights.size())
+	var drawn := 0
+	for mi: Node in node.find_children("*", "MeshInstance3D", true, false):
+		if (mi as MeshInstance3D).visible and (mi as MeshInstance3D).mesh != null:
+			drawn += (mi as MeshInstance3D).mesh.get_surface_count()
+	_ok(drawn <= 22, "a two-storey house draws %d surfaces (window panes included)" % drawn)
+	node.free()
+	# A setback: storey 1 is smaller than storey 0.
+	var sb := _house("u")
+	var up := HouseDoc.storey(sb, 1)
+	var small := HousePlan.from_footprint(PackedVector2Array([Vector2(-5, -4), Vector2(0, -4), Vector2(0, 4), Vector2(-5, 4)]))
+	small["level_h"] = up["level_h"]
+	small["joist_m"] = up["joist_m"]
+	(sb["storeys"] as Array)[1] = small
+	sb["stairs"] = []
+	_ok(not HouseShell.is_stacked(sb), "a storey that sets back is not stacked")
+	_ok(not HouseDoc.deck_polys(sb, 0).is_empty(), "and the ground storey has a deck")
+	var sspec := _spec(sb)
+	var snode := BuildingBuilder.build_node(sspec)
+	var b0 := snode.get_node_or_null("Mesh") as MeshInstance3D
+	var b1 := snode.get_node_or_null("Mesh_S1") as MeshInstance3D
+	_ok(b0 != null and b1 != null, "the shell is a body per storey")
+	_near(b1.position.y, 2.7, 1e-6, "the upper body stands on the upper floor")
+	_ok(b1.mesh.get_surface_count() >= 2 and b0.mesh.get_surface_count() >= 2, "each has walls and a roof")
+	var aabb0 := b0.get_aabb()
+	var aabb1 := b1.get_aabb()
+	_near(aabb0.end.y, 2.7, 0.01, "the lower body's flat roof is the deck at the upper floor's height")
+	_ok(aabb1.end.y + 2.7 > 2.7 + 2.7, "and the upper body carries the pitched roof over it")
+	var scol := snode.get_node("CollisionMesh") as MeshInstance3D
+	var stris: Array = []
+	var fcs: PackedVector3Array = scol.mesh.get_faces()
+	for i in range(0, fcs.size(), 3):
+		stris.append([fcs[i], fcs[i + 1], fcs[i + 2]])
+	_near(_ground_y(stris, 3.0, 2.0, 5.0), 2.7, 1e-3, "the deck over the setback can be stood on")
+	snode.free()
+	# A from-plan door has no slab outside; a plain door does.
+	var el_plan := {"type": "door", "edge": 0, "u_m": 3.0, "from_plan": true}
+	var el_old := {"type": "door", "edge": 0, "u_m": 3.0}
+	var rec := {"points": _rect(8.0, 6.0), "tags": {"building": "yes"}, "height_m": 3.5, "height_fixed": true}
+	var flat := PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
+	var m_plan := BuildingBuilder.build_single_building(rec, {"elements": [el_plan]}, flat, 2, 400.0, 0.0)
+	var m_old := BuildingBuilder.build_single_building(rec, {"elements": [el_old]}, flat, 2, 400.0, 0.0)
+	var vp := _verts(m_plan.mesh, 2)
+	var vo := _verts(m_old.mesh, 2)
+	_ok(vo - vp == 6, "a plan's door leaves the doorway open, no door slab (%d fewer vertices)" % (vo - vp))
+	m_plan.free()
+	m_old.free()
+
+
+func _verts(mesh: Mesh, surface: int) -> int:
+	if mesh == null or surface >= mesh.get_surface_count():
+		return 0
+	return (mesh.surface_get_arrays(surface)[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
+
+
+# --- cache, nodes --------------------------------------------------------------------------------------
+
+func _test_cache_and_nodes() -> void:
+	var doc := _house("l")
+	var spec := _spec(doc)
+	var b0 := HouseInteriorBuilder.stat_builds
+	var h0 := HouseInteriorBuilder.stat_hits
+	var n1 := BuildingBuilder.build_node(spec)
+	var n2 := BuildingBuilder.build_node(spec)
+	_ok(HouseInteriorBuilder.stat_builds == b0 + 1 and HouseInteriorBuilder.stat_hits == h0 + 1, "the second build of the same plan reuses the mesh")
+	var m1 := (n1.get_node("Interior/S0") as MeshInstance3D).mesh
+	var m2 := (n2.get_node("Interior/S0") as MeshInstance3D).mesh
+	_ok(m1 == m2, "and shares it between the two props")
+	n1.free()
+	n2.free()
+	var changed := _house("l")
+	HousePlan.add_wall(HouseDoc.storey(changed, 0), Vector2(2.0, 0.0), Vector2(2.0, -3.9), {"t": 0.12})
+	var n3 := BuildingBuilder.build_node(_spec(changed))
+	_ok(HouseInteriorBuilder.stat_builds == b0 + 2, "an edited plan builds again")
+	n3.free()
+	var t0 := Time.get_ticks_usec()
+	HouseInteriorBuilder.build_all(_house("wrap"))
+	var ms := float(Time.get_ticks_usec() - t0) / 1000.0
+	_ok(ms < 60.0, "a two-storey interior builds in %.1f ms" % ms)
+	# lights: many rooms, still no more than eight
+	var big := HouseDoc.from_footprint(_rect(16.0, 12.0), 1)
+	var bp := HouseDoc.storey(big, 0)
+	for k in range(-6, 7, 2):
+		HousePlan.add_wall(bp, Vector2(float(k), -5.9), Vector2(float(k), 5.9), {"t": 0.12})
+	for k in 2:
+		HousePlan.add_wall(bp, Vector2(-7.9, -2.0 + 4.0 * float(k)), Vector2(7.9, -2.0 + 4.0 * float(k)), {"t": 0.12})
+	var rooms := HousePlan.rooms(bp)
+	var all := HouseInteriorBuilder.build_all(big)
+	_ok(rooms.size() >= 12 and (all["lights"] as Array).size() == HouseInteriorBuilder.MAX_LIGHTS,
+		"%d rooms get eight lights" % rooms.size())
+
+
+# --- houses with no plan ----------------------------------------------------------------------------------
+
+func _test_old_houses() -> void:
+	for id: String in PRESET_PINS:
+		var root := BuildingBuilder.build_node(BuildingPresets.by_id(id))
+		var surfaces := 0
+		var verts := 0
+		var h := 17
+		for mi in root.find_children("*", "MeshInstance3D", true, false):
+			var mesh: Mesh = (mi as MeshInstance3D).mesh
+			if mesh == null:
+				continue
+			for s in mesh.get_surface_count():
+				surfaces += 1
+				var v: PackedVector3Array = mesh.surface_get_arrays(s)[Mesh.ARRAY_VERTEX]
+				verts += v.size()
+				for p in v:
+					h = (h * 31 + roundi(p.x * 1000.0) * 7 + roundi(p.y * 1000.0) * 13 + roundi(p.z * 1000.0) * 17) & 0x7fffffff
+		var pin: Array = PRESET_PINS[id]
+		var kids := root.find_children("*", "", true, false).size()
+		_ok(surfaces == int(pin[0]) and verts == int(pin[1]) and h == int(pin[2]) and kids == int(pin[3]),
+			"%s with no plan builds as before (%d surfaces, %d vertices, hash %d, %d nodes)" % [id, surfaces, verts, h, kids])
+		root.free()

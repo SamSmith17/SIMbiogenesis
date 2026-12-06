@@ -122,15 +122,63 @@ func is_active() -> bool:
 
 
 func _scope() -> String:
+	if not _scope_ids.is_empty():
+		return "house:%s" % _scope_name
 	return str(_canvas.get("active_scope_id")) if _canvas != null else "root"
 
 
 func _items() -> Array:
+	if not _scope_ids.is_empty():
+		var m: Object = _canvas.get("model") if _canvas != null else null
+		return MimicWorldSource.scope_filter(m.get("items") if m != null else [], [], _scope_ids)["items"]
 	return _canvas.call("_compute_visible_items") if _canvas != null else []
 
 
 func _conns() -> Array:
+	if not _scope_ids.is_empty():
+		var m: Object = _canvas.get("model") if _canvas != null else null
+		return MimicWorldSource.scope_filter(m.get("items") if m != null else [],
+			m.get("connections") if m != null else [], _scope_ids)["conns"]
 	return _canvas.call("_compute_visible_connections") if _canvas != null else []
+
+
+# ── A scope: only one thing's systems (a house) ───────────────────────────────
+
+var _scope_ids: Dictionary = {}
+var _scope_name := ""
+var _scope_btn: Button = null
+
+
+## Show only these items (and the lines between two of them), whatever scope of
+## the graph they sit in: a house's wiring and plumbing. `ids` = {item id: true}.
+func set_scope(ids: Dictionary, name_: String = "house") -> void:
+	_scope_ids = ids.duplicate()
+	_scope_name = name_
+	if not ids.is_empty():
+		# Power and pipes both: a house is wires and pipework.
+		_layers[MimicGraphSource.LAYER_PIPES] = true
+		_layers[MimicGraphSource.LAYER_POWER] = true
+		for lay: Variant in _layer_btns:
+			(_layer_btns[lay] as Button).set_pressed_no_signal(bool(_layers.get(lay, false)))
+	if _scope_btn != null:
+		_scope_btn.visible = not _scope_ids.is_empty()
+	_key = ""
+	_built_fit = true
+	_last_scope = "?"
+	if _active:
+		refresh(true)
+
+
+func clear_scope() -> void:
+	set_scope({}, "")
+
+
+func scope_active() -> bool:
+	return not _scope_ids.is_empty()
+
+
+func scope_ids() -> Dictionary:
+	return _scope_ids.duplicate()
 
 
 ## Rebuild the picture when the scope or its topology changed.
@@ -153,14 +201,14 @@ func refresh(force: bool = false) -> void:
 	var scr := _cur_screen()
 	var pics := _icon_maps(items, int(model.get("struct_rev")))
 	var world := _world_of(items, conns) if _built else {}
-	var key := "%s|%d|%d|%d|%s|%s|%s|%d|%s|%s|%s" % [scope, int(model.get("struct_rev")), items.size(), conns.size(), str(_layers), ",".join(ins_sig), str(scr.get("id", "")), _wrev, _icon_sig,
-		str(world.get("sig", "schematic")), _flow_dir]
+	var key := "%s|%d|%d|%d|%s|%s|%s|%d|%s|%s|%s|%d" % [scope, int(model.get("struct_rev")), items.size(), conns.size(), str(_layers), ",".join(ins_sig), str(scr.get("id", "")), _wrev, _icon_sig,
+		str(world.get("sig", "schematic")), _flow_dir, _scope_ids.size()]
 	if force or key != _key:
 		_key = key
 		var base := MimicGraphSource.build(items, conns, _layers, _instruments, {"aspect": pics[2], "flow": _flow_dir})
 		if _built:
 			base = MimicWorldSource.build(base, world["positions"] as Dictionary, world["runs"] as Dictionary,
-				world["editable"])
+				world["editable"], _scope_ids)
 		_doc = _doc_with_widgets(base, scr)
 		mimic.set("built", _built)
 		mimic.call("set_doc", _doc, false)
@@ -382,7 +430,7 @@ func _world_of(items: Array, conns: Array) -> Dictionary:
 		var w: Vector3 = _canvas.call("_phys_item_world_center", d)
 		if not is_finite(w.x):
 			continue
-		if mgr != null and mgr.has_method("ground_y_at"):
+		if mgr != null and mgr.has_method("ground_y_at") and _scope_ids.is_empty():
 			w.y = float(mgr.call("ground_y_at", w))
 		positions[str(d["id"])] = w
 		parts.append("%s:%.1f,%.1f,%.1f" % [str(d["id"]), w.x, w.y, w.z])
@@ -843,6 +891,15 @@ func _build_palette() -> void:
 	UITheme.style_button(_built_btn)
 	_built_btn.toggled.connect(set_built)
 	row.add_child(_built_btn)
+	_scope_btn = Button.new()
+	_scope_btn.name = "scope_clear"
+	_scope_btn.text = "Whole site"
+	_scope_btn.focus_mode = Control.FOCUS_NONE
+	_scope_btn.tooltip_text = "Leave the one-house view and show the whole system again."
+	_scope_btn.visible = not _scope_ids.is_empty()
+	UITheme.style_button(_scope_btn)
+	_scope_btn.pressed.connect(clear_scope)
+	row.add_child(_scope_btn)
 	_icon_opt = OptionButton.new()
 	_icon_opt.name = "icon_view"
 	_icon_opt.focus_mode = Control.FOCUS_NONE
@@ -2217,6 +2274,10 @@ func _model_of(it: Dictionary) -> Array:
 	var mid := str(sp.get("model_id", ""))
 	if not mid.is_empty():
 		return [mid, {}]
+	# A house's fixtures, breakers and test loads are bound to the house: they are
+	# not pictures of the whole house (F-043), they get their pictogram.
+	if sp.has(HouseServices.KEY_FIXTURE) or sp.has(HouseServices.KEY_CIRCUIT) or sp.has(HouseServices.KEY_TEST):
+		return ["", {}]
 	var pid := str(sp.get("bound_prop_id", it.get("bound_prop_id", "")))
 	if pid.is_empty():
 		return ["", {}]

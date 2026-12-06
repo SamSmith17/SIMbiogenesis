@@ -466,7 +466,42 @@ func step(abs_hours: float, dt_hours: float, ctx: Dictionary) -> Dictionary:
 		State.IDLE:
 			_step_idle(abs_hours, ctx)
 	_update_morale(dt_hours, ctx)
+	if ctx.has("surface_elev"):
+		_follow_floor(ctx)
 	return out
+
+
+## Follow the walkable surface along the way the person really went (the path's
+## corners, not the chord between two ticks: a chord cuts through the cells
+## beside a stair); `walk_elev` is what the person stands at the end.
+func _follow_along(pts: PackedVector2Array, ctx: Dictionary) -> void:
+	var se: Callable = ctx["surface_elev"]
+	for k in range(1, pts.size()):
+		var a := pts[k - 1]
+		var b := pts[k]
+		var n := maxi(int(ceil(a.distance_to(b) / FLOOR_STEP_M)), 1)
+		for j in range(1, n + 1):
+			walk_elev = float(se.call(a.lerp(b, float(j) / float(n)), walk_elev))
+	if pts.size() > 0:
+		_floor_pos = pts[pts.size() - 1]
+
+
+## Climb: the walkable surface under the feet nearest the current level, and a
+## person standing in a room on an upper storey after a reload starts there.
+func _follow_floor(ctx: Dictionary) -> void:
+	var se: Callable = ctx["surface_elev"]
+	# Anything that moved the person without walking a path (a re-seat, a
+	# teleport) is followed in a straight line.
+	if _floor_pos.x < 1.0e8 and _floor_pos.distance_to(pos) > FLOOR_STEP_M and _floor_pos.distance_to(pos) < 60.0:
+		_follow_along(PackedVector2Array([_floor_pos, pos]), ctx)
+	_floor_pos = pos
+	walk_elev = float(se.call(pos, walk_elev))
+	if state == State.DOING and not at_space_id.is_empty() and walk_elev < 0.2:
+		var sp: Callable = ctx.get("space_elev", Callable())
+		if sp.is_valid():
+			var want := float(sp.call(at_space_id))
+			if want > 0.5 and float(se.call(pos, want)) > 0.5:
+				walk_elev = float(se.call(pos, want))
 
 
 ## Morale + quit pressure. Runs AFTER the activity step so this tick's block
@@ -865,6 +900,12 @@ func _step_traveling(abs_hours: float, dt_hours: float, ctx: Dictionary) -> Dict
 	var final_leg := NpcNav.path_remaining_m(pos, path, path_idx) \
 			if path_idx < path.size() else pos.distance_to(target_pos)
 	_account_walk(final_leg, pos, target_pos, ctx)
+	if ctx.has("surface_elev"):
+		var rest := PackedVector2Array([pos])
+		for k in range(path_idx, path.size()):
+			rest.append(path[k])
+		rest.append(target_pos)
+		_follow_along(rest, ctx)
 	# Arrived: bank the walk against whatever need drove it, so "how far do
 	# people have to go for water" is answerable per need.
 	var leg := activity if not activity.is_empty() else CHORE_ACTIVITY
@@ -1067,11 +1108,18 @@ func _remaining_travel_hours() -> float:
 func _walk(dt_hours: float, ctx: Dictionary = {}) -> void:
 	var before := pos
 	var walked := 0.0
+	var idx0 := path_idx
 	if path_idx < path.size():
 		var r := NpcNav.advance_path(pos, path, path_idx, dt_hours)
 		pos = r[0]
 		path_idx = r[1]
 		walked = float(r[2])
+		if ctx.has("surface_elev"):
+			var pts := PackedVector2Array([before])
+			for k in range(idx0, mini(path_idx, path.size())):
+				pts.append(path[k])
+			pts.append(pos)
+			_follow_along(pts, ctx)
 	else:
 		pos = NpcNav.advance(pos, target_pos, dt_hours)
 		walked = before.distance_to(pos)
@@ -1155,6 +1203,9 @@ func _request_path(ctx: Dictionary, dest: Vector2, from_key: String, to_key: Str
 	var planner: Callable = ctx.get("plan_path", Callable())
 	if not planner.is_valid():
 		return
+	var hint: Callable = ctx.get("plan_hint", Callable())
+	if hint.is_valid():
+		hint.call(walk_elev)
 	var p: Variant = planner.call(pos, dest, from_key, to_key, hash(id))
 	# A space-pair route that starts farther away than the goal is not this
 	# trip's (a re-seat at the venue already reached got the camp->venue
@@ -2052,10 +2103,20 @@ func vibing() -> bool:
 ## seat on a bench or daybed).
 func elev() -> float:
 	if state != State.DOING:
-		return 0.0
+		return walk_elev
 	if activity == PERFORM_ACTIVITY:
-		return perform_elev
-	return seat_elev
+		return walk_elev + perform_elev
+	return walk_elev + seat_elev
+
+
+## The floor level this person is on above the ground (an upper storey of an
+## edited house, or a step of its stair). Transient; 0 on every world with no
+## house, where ctx has no "surface_elev".
+var walk_elev := 0.0
+## Where the floor was last followed to (far away = nowhere yet), and the
+## spacing it is followed at along a tick's walk.
+var _floor_pos := Vector2(1.0e9, 1.0e9)
+const FLOOR_STEP_M := 0.35
 
 
 ## A space on furniture offers seats (or beds): take slot `k`'s spot, the way

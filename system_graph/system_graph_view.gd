@@ -1400,6 +1400,32 @@ func scada_alarm_toast(e: Dictionary) -> void:
 		m.call("show_toast", text, lvl)
 
 
+## F-043 Phase 8: the graph's Process lens (or As built) showing only one house's
+## systems: its fixtures and circuits, and what is bound to props mounted on it.
+## Returns false when the house has nothing on the graph.
+func open_process_scoped(prop_id: String, built: bool = false) -> bool:
+	var main := _get_scene_main_node()
+	var ids := HouseServices.scope_ids(main, prop_id)
+	if ids.is_empty():
+		return false
+	if not visible:
+		open_graph_view()
+	if _graph_view_mode != GraphSiteLayout.VIEW_PROCESS:
+		_on_mode_chip_pressed(GraphSiteLayout.VIEW_PROCESS)
+	var lens: Node = _graph_canvas.call("ensure_process_lens", self) if _graph_canvas != null and _graph_canvas.has_method("ensure_process_lens") else null
+	if lens == null:
+		return false
+	lens.call("set_scope", ids, prop_id)
+	lens.call("set_built", built)
+	return true
+
+
+func close_process_scoped() -> void:
+	var lens: Node = _graph_canvas.call("process_lens") if _graph_canvas != null and _graph_canvas.has_method("process_lens") else null
+	if lens != null:
+		lens.call("clear_scope")
+
+
 ## Operator mode: the Process lens alone, full width (sidebars folded and
 ## held), edits locked, touch-sized faceplates. Esc leaves it. `--operator`
 ## on the command line opens a world straight into it.
@@ -16146,6 +16172,21 @@ func apply_network_design(spec: Dictionary, opts: Dictionary = {}) -> Dictionary
 	_history_suppress = was
 	_push_history()
 	_mark_dirty_for_autosave()
+	return res
+
+
+## Runs `fn` with the history held and pushes ONE undo step after it (a house's
+## service edits, a design applied: many model writes, one Ctrl+Z).
+func edit_as_one_step(fn: Callable) -> Variant:
+	if model == null:
+		return fn.call()
+	var was := _history_suppress
+	_history_suppress = true
+	var res: Variant = fn.call()
+	_history_suppress = was
+	if not was:
+		_push_history()
+		_mark_dirty_for_autosave()
 	return res
 
 

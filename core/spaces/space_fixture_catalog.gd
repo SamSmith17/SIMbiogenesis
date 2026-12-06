@@ -73,6 +73,11 @@ const ROWS: Array[Dictionary] = [
 	{"id": "table", "type": "dining", "label": "Table", "emits": "",
 		"primary": false, "watts": 0.0, "uses": [], "size": [1.8, 0.8, 0.75],
 		"look": "table", "icon": "box"},
+	# Not a room's fixture in the Spaces designer (no room type lists "utility"):
+	# the Home designer's water heater is one of these on its own prop.
+	{"id": "water_heater", "type": "utility", "label": "Water heater", "emits": "",
+		"primary": false, "watts": 4500.0, "uses": ["power", "water"], "size": [0.55, 0.55, 1.5],
+		"look": "heater", "icon": "flame"},
 ]
 
 

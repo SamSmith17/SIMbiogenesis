@@ -118,6 +118,12 @@ static func run(items: Array, conns: Array, net_checks: Array = []) -> Array:
 					out.append({"level": "warn", "domain": "pipes", "ids": [cid],
 						"text": "%s: this drain falls %s %% (it needs about 2 %% to carry solids)."
 							% [_run_name(by_id, c), UiText.num(slope * 100.0, "", 2)]})
+		# A drain inside a house keeps its fall by staying in the joist space: where the
+		# fall runs out of zone depth the run leaves it (F-043 Phase 7).
+		if kind in DRAIN_KINDS and float(c.get("house_drain_out_m", 0.0)) > 0.3:
+			out.append({"level": "warn", "domain": "pipes", "ids": [cid],
+				"text": "%s: this drain runs %s m outside the walls and floor, where it would show. Move the drain nearer the stack or add a storey of floor depth."
+					% [_run_name(by_id, c), UiText.num(float(c["house_drain_out_m"]), "", 1)]})
 	for nc in net_checks:
 		if nc is Dictionary:
 			var d: Dictionary = (nc as Dictionary).duplicate()

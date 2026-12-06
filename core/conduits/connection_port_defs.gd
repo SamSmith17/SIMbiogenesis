@@ -307,6 +307,11 @@ static func resolve_ports_for_item(item: Dictionary, main: Node) -> Array:
 	var model_id := str(specs.get("model_id", ""))
 	if not prop_id.is_empty():
 		# A comms cabinet holds several graph nodes: each lands on its own jacks.
+		# A house's fixtures (outlets, the panel, taps...) land on their faceplates.
+		if str(specs.get("house_fixture", "")) != "":
+			var hrec := _read_prop_record(main, prop_id)
+			if hrec.get("building_spec") is Dictionary:
+				return _normalize_ports(HouseFixtures.connection_ports(hrec, str(specs["house_fixture"])))
 		if str(specs.get("net_uid", "")) != "":
 			var rec := _read_prop_record(main, prop_id)
 			if rec.get("net_cabinet_spec") is Dictionary:

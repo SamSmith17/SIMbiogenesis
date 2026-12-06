@@ -1,0 +1,128 @@
+class_name HouseModuleCatalog
+extends RefCounted
+
+## What the Furnish tool can put in a house besides the room fixtures:
+## equipment that already has a designer (battery bank, inverter, network
+## cabinet), a water heater (no model of its own: a one-fixture room prop),
+## and the flat-pack furniture (beds, sofas, tables, chairs).
+##
+## Every row is {id, label, group, model_id, size [w, d, h] metres, wall
+## (hangs on a wall at `mount_y`), tip, icon}. `size` is the footprint the
+## plan draws; the placed model is the real size. Equipment sizes are the
+## Spaces designer's estimates (SpaceDesign.HOST_SIZES). Pure data except
+## `flat_rows`, which asks FlatpackDesign for each piece's assembled size.
+
+const GROUP_EQUIPMENT := "equipment"
+const GROUP_FURNITURE := "furniture"
+
+const ROWS: Array[Dictionary] = [
+	{"id": "battery_bank", "label": "Battery bank", "group": "equipment",
+		"model_id": "batterylab_bank", "library_id": "rack_48v_105", "size": [0.7, 0.9, 1.3],
+		"wall": false, "icon": "battery",
+		"tip": "A battery bank. It joins the graph as a battery."},
+	{"id": "controller", "label": "Inverter", "group": "equipment",
+		"model_id": "ctrllab_unit", "library_id": "generic_mppt_150_50", "size": [0.6, 0.35, 1.5],
+		"wall": true, "mount_y": 1.1, "icon": "zap",
+		"tip": "A charge controller and inverter, hung on a wall. It joins the graph."},
+	{"id": "net_cabinet", "label": "Network cabinet", "group": "equipment",
+		"model_id": "netlab_cabinet", "size": [0.7, 0.5, 1.7],
+		"wall": false, "icon": "network",
+		"tip": "A comms cabinet with a switch in it. It joins the graph."},
+	{"id": "water_heater", "label": "Water heater", "group": "equipment",
+		"model_id": "space_room", "fixture": "water_heater", "size": [0.55, 0.55, 1.5],
+		"wall": false, "icon": "flame", "graph_preset": "Water Heater",
+		"tip": "An electric tank, 4500 W. It joins the graph as a water heater."},
+]
+
+## The flat-pack designs offered as furniture: [preset id, label].
+const FLAT_PICKS: Array = [
+	["daybed", "Daybed"], ["loveseat", "Loveseat"], ["table", "Table"],
+	["chair", "Chair"], ["bench", "Bench"], ["coffee", "Coffee table"],
+]
+
+static var _flat_cache: Dictionary = {}
+
+
+static func row(id: String) -> Dictionary:
+	for r in ROWS:
+		if str(r["id"]) == id:
+			return r
+	if id.begins_with("flat_"):
+		for r in flat_rows():
+			if str((r as Dictionary)["id"]) == id:
+				return r
+	return {}
+
+
+static func ids() -> Array:
+	var out: Array = []
+	for r in ROWS:
+		out.append(str(r["id"]))
+	for r in flat_rows():
+		out.append(str((r as Dictionary)["id"]))
+	return out
+
+
+## [width, depth] on the floor.
+static func size_of(id: String) -> Vector2:
+	var s: Array = row(id).get("size", [0.6, 0.6, 0.6])
+	return Vector2(float(s[0]), float(s[1]))
+
+
+static func height_of(id: String) -> float:
+	var s: Array = row(id).get("size", [0.6, 0.6, 0.6])
+	return float(s[2])
+
+
+## Flat-pack furniture as rows. The size is the design's assembled box in its
+## default pose (inches to metres), so a plan outline matches the model.
+static func flat_rows() -> Array:
+	var out: Array = []
+	for pick in FLAT_PICKS:
+		var pid := str(pick[0])
+		if not _flat_cache.has(pid):
+			var preset := FlatpackPresets.builtin(pid)
+			var spec: Dictionary = preset.get("spec", {}) as Dictionary
+			if spec.is_empty():
+				continue
+			var d := FlatpackDesign.solve(spec)
+			var sz: Vector3 = d.get("size", Vector3(48, 30, 24))
+			_flat_cache[pid] = {"id": "flat_%s" % pid, "label": str(pick[1]), "group": GROUP_FURNITURE,
+				"model_id": "flatpack_furniture", "preset": pid,
+				"size": [snappedf(sz.x * 0.0254, 0.01), snappedf(sz.z * 0.0254, 0.01), snappedf(sz.y * 0.0254, 0.01)],
+				"wall": false, "icon": "package",
+				"tip": "A flat-pack %s. People sit or lie on it." % str(pick[1]).to_lower()}
+		out.append(_flat_cache[pid])
+	return out
+
+
+## Every module row, equipment first.
+static func all_rows() -> Array:
+	var out: Array = []
+	for r in ROWS:
+		out.append(r)
+	out.append_array(flat_rows())
+	return out
+
+
+## The record keys a placed module needs, apart from where it stands: its
+## own spec key, so the model builds what the row says (the same keys the
+## Spaces designer's hosts use).
+static func record_extra(id: String) -> Dictionary:
+	var r := row(id)
+	if r.is_empty():
+		return {}
+	var model_id := str(r["model_id"])
+	match model_id:
+		"batterylab_bank", "ctrllab_unit", "netlab_cabinet":
+			return SpaceHosts._record_extra({"model_id": model_id, "id": "hm_%s" % id,
+				"library_id": str(r.get("library_id", "")), "params": {}})
+		"space_room":
+			return {"space_spec": SpaceDesign.normalize({"type": "utility", "shell": "none",
+				"name": str(r["label"]),
+				"fixtures": [{"id": "fx_%s" % str(r["fixture"]), "catalog": str(r["fixture"]), "x": 0.0, "z": 0.0}]})}
+		"flatpack_furniture":
+			var preset := FlatpackPresets.builtin(str(r.get("preset", "")))
+			return {"flatpack_spec": FlatpackSpec.to_json_safe(preset.get("spec", {}) as Dictionary),
+				"collision_enabled": true}
+	return {}

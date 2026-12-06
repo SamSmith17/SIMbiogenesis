@@ -1,0 +1,382 @@
+class_name HouseSpaces
+extends RefCounted
+
+## A placed house's rooms as spaces, and the furniture and modules mounted in it
+## (F-043 Phase 6). The scene half of HouseRooms.
+##
+## Every named room of a kind that is a space (kitchen, dining, bathroom,
+## bedroom) or holds fixtures (laundry) gets ONE `space_room` prop:
+##   space_spec: shell "host", host_prop_id = the house, the room's catalog
+##               fixtures;
+##   mount_host: owned by the house, at the room's stand-on point and its
+##               storey's floor height;
+##   house_room: "<storey>:<tag id>".
+## The prop is registered as the room's space(s): the SpaceRegistry holds
+## {kind: prop, prop_id}, with the room's own point as the anchor, so people
+## walk to the room even after it is reshaped. The plan tag stores
+## `space_prop_id`.
+##
+## Equipment and furniture (a battery bank, an inverter, a network cabinet, a
+## water heater, flat-pack beds and tables) are props mounted owned on the
+## house at the storey's height (a wall unit at its hanging height), carrying
+## `house_module` = the HouseModuleCatalog id. Their graph nodes come from
+## PlacedPropService._after_place as for any placed prop. Everything follows
+## the house when it moves and goes with it when it is deleted.
+
+const KEY_ROOM := "house_room"
+const KEY_MODULE := "house_module"
+const NO_ROLE_WORDS := ["", "dining", "shower"]
+
+
+# --- reading ---------------------------------------------------------------------
+
+static func house_doc(main: Node, house_id: String) -> Dictionary:
+	var rec := PlacedPropService.get_prop_record(main, house_id)
+	var bs: Variant = rec.get("building_spec")
+	if not (bs is Dictionary) or not HouseSync.has_plan(bs as Dictionary):
+		return {}
+	return HouseDoc.normalize(((bs as Dictionary)["plan"] as Dictionary).duplicate(true))
+
+
+static func children(main: Node, house_id: String) -> Array:
+	var layer := PlacedPropService._layer_for_main(main)
+	if layer == null:
+		return []
+	return PlacedPropHosts.children_of(layer, house_id)
+
+
+## Room key -> the room prop's record.
+static func room_props(main: Node, house_id: String) -> Dictionary:
+	var out := {}
+	for rec: Dictionary in children(main, house_id):
+		var k := str(rec.get(KEY_ROOM, ""))
+		if k != "":
+			out[k] = rec
+	return out
+
+
+## The module props: [record].
+static func module_props(main: Node, house_id: String) -> Array:
+	var out: Array = []
+	for rec: Dictionary in children(main, house_id):
+		if str(rec.get(KEY_MODULE, "")) != "":
+			out.append(rec)
+	return out
+
+
+## The room prop's plan point (where its frame stands in the house).
+static func prop_origin(rec: Dictionary) -> Vector2:
+	var link := PlacedPropHosts.link_of(rec)
+	if not (link.get("local") is Array):
+		return Vector2.ZERO
+	return HouseRooms.plan_pose(PlacedPropHosts.xf_from_array(link["local"]))["p"]
+
+
+## Room key -> its space_spec (for HouseRooms.checks).
+static func room_specs(main: Node, house_id: String) -> Dictionary:
+	var out := {}
+	var rp := room_props(main, house_id)
+	for k: String in rp:
+		var sp: Variant = (rp[k] as Dictionary).get("space_spec")
+		if sp is Dictionary:
+			out[k] = sp
+	return out
+
+
+## Every piece of furniture and equipment in the house as plan items.
+static func items(main: Node, house_id: String, doc: Dictionary) -> Array:
+	var out: Array = []
+	for rec: Dictionary in children(main, house_id):
+		var link := PlacedPropHosts.link_of(rec)
+		if not (link.get("local") is Array):
+			continue
+		var pose := HouseRooms.plan_pose(PlacedPropHosts.xf_from_array(link["local"]))
+		var key := str(rec.get(KEY_ROOM, ""))
+		if key != "":
+			var si := HouseRooms.storey_of_key(key)
+			var spec := SpaceDesign.normalize(rec.get("space_spec", {}) as Dictionary if rec.get("space_spec") is Dictionary else {})
+			for f in spec["fixtures"]:
+				out.append(HouseRooms.fixture_item(key, str(rec["id"]), pose["p"], si, f))
+			continue
+		var mid := str(rec.get(KEY_MODULE, ""))
+		if mid != "":
+			var row := HouseModuleCatalog.row(mid)
+			if row.is_empty():
+				continue
+			out.append(HouseRooms.module_item(str(rec["id"]), mid, str(row["label"]),
+				HouseRooms.storey_at_y(doc, float(pose["y"])), pose["p"], float(pose["yaw"]), bool(row.get("wall", false))))
+	return out
+
+
+# --- rooms -> props -----------------------------------------------------------------
+
+## Brings the house's room props in line with its plan: one for every room
+## that is a space or takes fixtures, none for the rest. Tags every room's
+## spaces. `doc` is the plan to use (the designer's, which may be a step ahead
+## of the record's); empty = the record's. Writes `space_prop_id` into the
+## record's plan tags. -> {created, removed, moved, tags {room key: prop id}}.
+static func sync(main: Node, house_id: String, doc_in: Dictionary = {}) -> Dictionary:
+	var out := {"created": [], "removed": [], "moved": 0, "tags": {}}
+	var layer := PlacedPropService._layer_for_main(main)
+	if layer == null or house_id.is_empty():
+		return out
+	var hrec := layer.find_by_id(house_id)
+	if hrec.is_empty():
+		return out
+	var doc := doc_in if not doc_in.is_empty() else house_doc(main, house_id)
+	if doc.is_empty():
+		return out
+	var wanted := {}
+	for r: Dictionary in HouseRooms.space_rooms(doc):
+		wanted[str(r["key"])] = r
+	var have := room_props(main, house_id)
+	var loader := TerrainSurfaceQuery.find_terrain_loader(main)
+	# Props of rooms that are gone, retyped to something else, or of another kind.
+	var gone: Array = []
+	for key: String in have:
+		var rec: Dictionary = have[key]
+		var keep := wanted.has(key)
+		if keep:
+			var sp: Dictionary = rec.get("space_spec", {}) as Dictionary if rec.get("space_spec") is Dictionary else {}
+			keep = str(sp.get("type", "")) == HouseRooms.spec_type(str((wanted[key] as Dictionary)["type"]))
+		if not keep:
+			gone.append(str(rec["id"]))
+	for i in gone.size():
+		_untag(main, str(gone[i]))
+		if loader != null and loader.has_method("delete_prop_by_id"):
+			loader.call("delete_prop_by_id", str(gone[i]), i == gone.size() - 1)
+		out["removed"].append(str(gone[i]))
+	if not gone.is_empty():
+		have = room_props(main, house_id)
+		hrec = layer.find_by_id(house_id)
+	var host_xf := PlacedPropHosts.record_frame(main, hrec)
+	for key: String in wanted:
+		var r: Dictionary = wanted[key]
+		var si := int(r["storey"])
+		if have.has(key):
+			var rec2: Dictionary = have[key]
+			var spec := SpaceDesign.normalize(rec2.get("space_spec", {}) as Dictionary if rec2.get("space_spec") is Dictionary else {})
+			if str(spec["name"]) != str(r["name"]):
+				spec["name"] = str(r["name"])
+				PlacedPropService.update_prop_record(main, str(rec2["id"]), {"space_spec": spec}, false)
+			_tag_spaces(main, str(rec2["id"]), r, prop_origin(rec2), spec)
+			out["tags"][key] = str(rec2["id"])
+			continue
+		var origin: Vector2 = r["point"]
+		var spec2 := SpaceDesign.normalize({"type": HouseRooms.spec_type(str(r["type"])), "shell": "host",
+			"name": str(r["name"]), "host_prop_id": house_id, "host_x": origin.x,
+			"host_y": HouseDoc.storey_y(doc, si), "host_z": origin.y, "host_yaw_deg": 0.0})
+		var world := host_xf * HouseRooms.local_frame(doc, si, origin, 0.0)
+		var extra := PlacedPropHosts.child_patch(main, {"model_id": SpaceRoomBuilder.MODEL_ID}, world)
+		extra["space_spec"] = spec2
+		extra[KEY_ROOM] = key
+		extra["collision_enabled"] = true
+		var res: Dictionary = PlacedPropService.place_model_at_xz(main, SpaceRoomBuilder.MODEL_ID,
+			float(extra["x"]), float(extra["z"]), extra)
+		if not bool(res.get("ok", false)):
+			continue
+		var pid := str(res["prop_id"])
+		PlacedPropHosts.attach(main, pid, house_id, true)
+		_tag_spaces(main, pid, r, origin, spec2)
+		out["tags"][key] = pid
+		out["created"].append(pid)
+	_write_tag_ids(main, house_id, out["tags"])
+	return out
+
+
+## The plan's tags remember their room prop (`space_prop_id`).
+static func _write_tag_ids(main: Node, house_id: String, tags: Dictionary) -> void:
+	var rec := PlacedPropService.get_prop_record(main, house_id)
+	var bs: Variant = rec.get("building_spec")
+	if not (bs is Dictionary) or not HouseSync.has_plan(bs as Dictionary):
+		return
+	var spec: Dictionary = (bs as Dictionary).duplicate(true)
+	var changed := false
+	var storeys: Array = (spec["plan"] as Dictionary)["storeys"]
+	for si in storeys.size():
+		for t_v in (storeys[si] as Dictionary).get("tags", []):
+			var t: Dictionary = t_v
+			var k := HouseRooms.key_of(si, str(t.get("id", "")))
+			var want := str(tags.get(k, ""))
+			if str(t.get("space_prop_id", "")) != want:
+				if want == "":
+					t.erase("space_prop_id")
+				else:
+					t["space_prop_id"] = want
+				changed = true
+	if changed:
+		PlacedPropService.update_prop_record(main, house_id, {"building_spec": spec}, false)
+
+
+## Registers the room prop as the room's spaces and drops the roles it no
+## longer has.
+static func _tag_spaces(main: Node, prop_id: String, room: Dictionary, origin: Vector2, spec: Dictionary) -> void:
+	var defs := HouseRooms.space_defs(str(room["type"]))
+	var anchor := (room["point"] as Vector2) - origin
+	var live := {}
+	for d: Dictionary in defs:
+		var role := str(d["role"])
+		live[role] = true
+		var target := {"kind": "prop", "prop_id": prop_id, "anchor": [snappedf(anchor.x, 0.001), snappedf(anchor.y, 0.001)]}
+		if role != "":
+			target["role"] = role
+		var nm := str(room["name"])
+		var label := nm if nm != "" else str(d["label"])
+		if defs.size() > 1:
+			label = "%s %s" % [nm if nm != "" else "Bathroom", str(d["label"]).to_lower()]
+		PlacedPropService._tag_target(main, target, str(d["space_type"]), _capacity(str(d["space_type"]), spec), label)
+	for role: String in NO_ROLE_WORDS:
+		if live.has(role):
+			continue
+		var t2 := {"kind": "prop", "prop_id": prop_id}
+		if role != "":
+			t2["role"] = role
+		PlacedPropService._tag_target(main, t2, "", 0, "")
+
+
+static func _capacity(space_type: String, spec: Dictionary) -> int:
+	match space_type:
+		"kitchen":
+			return SpaceRegistry.CAPACITY_AUTO
+		"dining":
+			return maxi((SpaceDesign.derive(spec)["seats"] as Array).size(), 1)
+		"sleep":
+			return HouseRooms.SLEEPERS
+	return 1
+
+
+## Takes every space of a prop out of the registry.
+static func _untag(main: Node, prop_id: String) -> void:
+	for role: String in NO_ROLE_WORDS:
+		var t := {"kind": "prop", "prop_id": prop_id}
+		if role != "":
+			t["role"] = role
+		PlacedPropService._tag_target(main, t, "", 0, "")
+
+
+# --- furniture -----------------------------------------------------------------------
+
+static func _err(text: String) -> Dictionary:
+	return {"ok": false, "error": text}
+
+
+## A catalog fixture (a counter, a fridge, a chair) in the room at `centre`.
+static func place_fixture(main: Node, house_id: String, doc: Dictionary, catalog: String,
+		centre: Vector2, yaw_deg: float, storey: int) -> Dictionary:
+	var room := HouseRooms.room_at(doc, storey, centre)
+	if room.is_empty():
+		return _err("Put it inside a room")
+	var rtype := str(room["type"])
+	var ftype := HouseRooms.fixture_type(rtype)
+	var row := SpaceFixtureCatalog.row(catalog)
+	if row.is_empty():
+		return _err("That is not something the room can hold")
+	if ftype == "" or str(row["type"]) != ftype:
+		var want := str(row["type"])
+		return _err("This is not a %s. Name the room a %s first (T)." % [want, want])
+	var key := str(room["key"])
+	var rp := room_props(main, house_id)
+	if not rp.has(key):
+		sync(main, house_id, doc)
+		rp = room_props(main, house_id)
+	if not rp.has(key):
+		return _err("The room could not be made")
+	var rec: Dictionary = rp[key]
+	var spec := SpaceDesign.normalize(rec.get("space_spec", {}) as Dictionary if rec.get("space_spec") is Dictionary else {})
+	var res := HouseRooms.add_fixture_at(spec, catalog, prop_origin(rec), centre, yaw_deg)
+	if str(res["id"]) == "":
+		return _err("That could not be added")
+	PlacedPropService.update_prop_record(main, str(rec["id"]), {"space_spec": res["spec"]}, true)
+	sync(main, house_id, doc)
+	return {"ok": true, "uid": "%s/%s" % [str(rec["id"]), str(res["id"])], "room_prop": str(rec["id"]),
+		"fixture": str(res["id"]), "room_key": key}
+
+
+## A piece of equipment or furniture on the house at `centre` on `storey`.
+static func place_module(main: Node, house_id: String, doc: Dictionary, module_id: String,
+		centre: Vector2, yaw_deg: float, storey: int) -> Dictionary:
+	var row := HouseModuleCatalog.row(module_id)
+	if row.is_empty():
+		return _err("That is not on the list")
+	var hrec := PlacedPropService.get_prop_record(main, house_id)
+	if hrec.is_empty():
+		return _err("The house is not placed")
+	var up := float(row.get("mount_y", 0.0)) if bool(row.get("wall", false)) else 0.0
+	var world := PlacedPropHosts.record_frame(main, hrec) * HouseRooms.local_frame(doc, storey, centre, yaw_deg, up)
+	var model_id := str(row["model_id"])
+	var extra := PlacedPropHosts.child_patch(main, {"model_id": model_id}, world)
+	extra.merge(HouseModuleCatalog.record_extra(module_id), true)
+	extra[KEY_MODULE] = module_id
+	extra["collision_enabled"] = true
+	var res: Dictionary = PlacedPropService.place_model_at_xz(main, model_id, float(extra["x"]), float(extra["z"]), extra)
+	if not bool(res.get("ok", false)):
+		return _err("It could not be placed")
+	var pid := str(res["prop_id"])
+	PlacedPropHosts.attach(main, pid, house_id, true)
+	if str(row.get("graph_preset", "")) != "":
+		seed_graph(main, pid, row)
+	return {"ok": true, "uid": pid, "prop_id": pid}
+
+
+## The graph node of a module that no builder seeds (the water heater): its
+## library preset, bound to the prop.
+static func seed_graph(main: Node, prop_id: String, row: Dictionary) -> String:
+	var rec := PlacedPropService.get_prop_record(main, prop_id)
+	if rec.is_empty() or not str(rec.get("graph_item_id", "")).is_empty():
+		return str(rec.get("graph_item_id", ""))
+	var preset := ComponentPresets.find_preset_by_label(str(row.get("graph_preset", "")))
+	if preset.is_empty():
+		return ""
+	var gid: String = PlacedPropService._create_bound_graph_node(main, prop_id, {
+		"node_type": str(preset.get("type", "processor")), "width": float(preset.get("width", 130.0)),
+		"height": float(preset.get("height", 120.0)), "specs": (preset.get("specs", {}) as Dictionary).duplicate(true)})
+	if not gid.is_empty():
+		PlacedPropService.update_prop_record(main, prop_id, {"graph_item_id": gid}, false)
+	return gid
+
+
+## Moves or turns one item. A fixture stays in its own room.
+static func move_item(main: Node, house_id: String, doc: Dictionary, item: Dictionary,
+		centre: Vector2, yaw_deg: float) -> Dictionary:
+	var si := int(item["storey"])
+	if str(item["kind"]) == "fixture":
+		var room := HouseRooms.room_at(doc, si, centre)
+		if room.is_empty() or str(room["key"]) != str(item["room_key"]):
+			return _err("It stays in its own room")
+		var rec := PlacedPropService.get_prop_record(main, str(item["room_prop"]))
+		if rec.is_empty():
+			return _err("That room is gone")
+		var spec := HouseRooms.move_fixture_to(rec.get("space_spec", {}) as Dictionary, str(item["id"]),
+			prop_origin(rec), centre, yaw_deg)
+		PlacedPropService.update_prop_record(main, str(rec["id"]), {"space_spec": spec}, true)
+		return {"ok": true}
+	var rec2 := PlacedPropService.get_prop_record(main, str(item["id"]))
+	var hrec := PlacedPropService.get_prop_record(main, house_id)
+	if rec2.is_empty() or hrec.is_empty():
+		return _err("That is gone")
+	var row := HouseModuleCatalog.row(str(item["module"]))
+	var up := float(row.get("mount_y", 0.0)) if bool(row.get("wall", false)) else 0.0
+	var world := PlacedPropHosts.record_frame(main, hrec) * HouseRooms.local_frame(doc, si, centre, yaw_deg, up)
+	PlacedPropService.update_prop_record(main, str(rec2["id"]), PlacedPropHosts.child_patch(main, rec2, world), true)
+	PlacedPropHosts.attach(main, str(rec2["id"]), house_id, true)
+	return {"ok": true}
+
+
+static func remove_item(main: Node, house_id: String, item: Dictionary, doc: Dictionary = {}) -> bool:
+	if str(item["kind"]) == "fixture":
+		var rec := PlacedPropService.get_prop_record(main, str(item["room_prop"]))
+		if rec.is_empty():
+			return false
+		var spec := SpaceDesign.remove_item(rec.get("space_spec", {}) as Dictionary, str(item["id"]))
+		PlacedPropService.update_prop_record(main, str(rec["id"]), {"space_spec": spec}, true)
+		sync(main, house_id, doc)
+		return true
+	var loader := TerrainSurfaceQuery.find_terrain_loader(main)
+	if loader == null or not loader.has_method("delete_prop_by_id"):
+		return false
+	return bool(loader.call("delete_prop_by_id", str(item["id"])))
+
+
+## Furniture and equipment of the house now (the checks' input).
+static func problems(main: Node, house_id: String, doc: Dictionary) -> Array:
+	return HouseRooms.checks(doc, items(main, house_id, doc), room_specs(main, house_id))

@@ -242,6 +242,15 @@ static func light_on(mode: String, windows_on: bool, is_night: bool) -> bool:
 
 
 static func footprint_of(spec: Dictionary) -> PackedVector2Array:
+	# An edited house (core/house/) carries its outline: storey 0's outside face.
+	var fp: Variant = spec.get("footprint")
+	if fp is PackedVector2Array and (fp as PackedVector2Array).size() >= 3:
+		return fp
+	if fp is Array and (fp as Array).size() >= 3:
+		var pts := PackedVector2Array()
+		for q: Variant in fp:
+			pts.append(q if q is Vector2 else Vector2(float((q as Array)[0]), float((q as Array)[1])))
+		return pts
 	var w := maxf(float(spec.get("width_m", 8.0)), 2.0)
 	var d := maxf(float(spec.get("depth_m", 6.0)), 2.0)
 	var wing := str(spec.get("wing", "none"))
@@ -271,9 +280,14 @@ static func footprint_of(spec: Dictionary) -> PackedVector2Array:
 
 static func record_for(spec: Dictionary) -> Dictionary:
 	var h := float(spec.get("height_m", 4.0))
+	# An extracted OSM house keeps its tags: its look is picked from them.
+	var tags: Dictionary = {"building": "yes"}
+	var ot: Variant = spec.get("osm_tags")
+	if ot is Dictionary and not (ot as Dictionary).is_empty():
+		tags = (ot as Dictionary).duplicate()
 	return {
 		"points": footprint_of(spec),
-		"tags": {"building": "yes"},
+		"tags": tags,
 		"height_m": h,
 		"height_fixed": true,
 	}

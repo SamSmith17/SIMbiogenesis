@@ -949,6 +949,13 @@ func _rebuild_dynamic_sections() -> void:
 		var eb := _button(I18n.f("Edit in {designer}…", {"designer": str(dinfo.get("label", did))}),
 			"Open its designer on this one. Apply rebuilds it here.", _model_btns, _on_open_designer)
 		eb.name = "edit_in_designer"
+	if _rec.get("building_spec") is Dictionary and HouseSync.has_plan(_rec["building_spec"] as Dictionary):
+		# F-043: the Sims views on the house where it stands (not saved).
+		var hv := HouseView.of(prop) if prop != null else null
+		var hb := _button(I18n.f("View: {mode}", {"mode": I18n.t(HouseCut.MODE_LABELS[hv.mode() if hv != null else HouseCut.UP])}),
+			"Walls up, cutaway (the walls between you and the rooms drop to knee height) or walls down. Click to step through them.",
+			_model_btns, _on_house_view)
+		hb.name = "house_view"
 	if mid != GreenhouseBuilder.MODEL_ID and not str(_rec.get(GreenhouseParts.KEY, "")).is_empty():
 		_button("Edit its greenhouse…", "This is part of a greenhouse: open the designer on the house it stands in",
 			_model_btns, _on_greenhouse)
@@ -1729,6 +1736,22 @@ func _on_pallet_rack() -> void:
 	if _loader != null and _loader.has_method("open_pallet_rack_builder_for_prop"):
 		close()
 		_loader.call("open_pallet_rack_builder_for_prop", pid)
+
+
+## Steps a plan house through walls up -> cutaway -> walls down (F-043 Phase 4).
+func _on_house_view() -> void:
+	var prop := _find_prop_node()
+	if prop == null:
+		return
+	var hv := HouseView.of(prop)
+	var next := ((hv.mode() if hv != null else HouseCut.UP) + 1) % 3
+	hv = HouseView.set_mode(prop, next)
+	if hv != null:
+		hv.follow_camera = true
+		hv.update_from_camera(get_viewport().get_camera_3d())
+	var b := _model_btns.find_child("house_view", true, false) as Button
+	if b != null:
+		b.text = I18n.f("View: {mode}", {"mode": I18n.t(HouseCut.MODE_LABELS[next])})
 
 
 func _on_building() -> void:

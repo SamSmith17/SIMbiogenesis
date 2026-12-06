@@ -32,6 +32,9 @@ var _street_opt: OptionButton = null
 var _street_all_btn: Button = null
 var _active := false
 var _building_idx := -1
+var _edit_house_btn: Button
+var _edit_house_note: Label
+var _edit_house_armed := false
 var _record: Dictionary = {}          # centered copy of the building record
 var _working_style: Dictionary = {}
 var _syncing := false
@@ -71,6 +74,7 @@ var _elem_delete: Button = null
 var _inspector: VBoxContainer = null
 var _apply_btn: Button = null
 var _reset_btn: Button = null
+var _plan_btn: Button = null
 var _foundation_opt: OptionButton = null
 var _wing_opt: OptionButton = null
 var _light_windows: CheckButton = null
@@ -363,6 +367,9 @@ func _build_ui() -> void:
 		"drag an opening along its wall · Ctrl+Z undo · Esc")
 	_apply_btn = _shell.add_button("Apply to map", DesignerShell.PRIMARY, _apply_to_map)
 	_reset_btn = _shell.add_button("Reset to OSM", DesignerShell.SECONDARY, _reset_to_osm)
+	_plan_btn = _shell.add_button("Floor plan…", DesignerShell.SECONDARY, _open_floor_plan,
+		"Draw the rooms, doors and windows of a placed or new house (the home designer)")
+	_plan_btn.name = "floor_plan"
 	_shell.add_button("Close", DesignerShell.SECONDARY, close)
 
 
@@ -713,6 +720,8 @@ func _sync_controls_from_style() -> void:
 	var src_txt := "OSM tag" if src == "osm" else ("your override" if src == "user" else "default")
 	_prov_label.text = I18n.f("Roof: {shape} ({src})", {"shape": str(roof.get("shape", "flat")), "src": src_txt})
 	var tags: Dictionary = _record.get("tags", {})
+	if _plan_btn != null:
+		_plan_btn.visible = _prop_id != "" or _designer
 	if _prop_id != "":
 		_shell.set_title("Building builder", "a placed building")
 	elif _designer:
@@ -782,6 +791,19 @@ func _apply_to_map() -> void:
 		_loader.call("begin_building_placement", style)
 	applied.emit()
 	close()
+
+
+## The floor plan of this house (F-043): the home designer, started from the
+## outline as it stands. A placed house is written back on its Apply; a new
+## design is handed to the placement ghost.
+func _open_floor_plan() -> void:
+	if _loader == null:
+		return
+	var spec := BuildingFeatures.public_style(_working_style)
+	var pid := _prop_id
+	var loader := _loader
+	close()
+	HomeDesignerModal.open_for(loader.get_tree(), {"spec": spec, "prop_id": pid, "loader": loader})
 
 
 func _reset_to_osm() -> void:
@@ -1237,7 +1259,50 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 
+## Edit this house: the map's building becomes a placed house with a floor plan.
+func _on_edit_house() -> void:
+	if _loader == null:
+		return
+	if _building_idx < 0:
+		if _prop_id != "":
+			var pid0 := _prop_id
+			var loader0 := _loader
+			var tree0 := get_tree()
+			close()
+			HomeDesignerModal.open_for(tree0, {"prop_id": pid0, "loader": loader0})
+		return
+	if not _edit_house_armed:
+		_edit_house_armed = true
+		_edit_house_btn.text = "Yes, draw its rooms"
+		_edit_house_note.text = "Draw the rooms inside this house. Its look stays the same."
+		return
+	var idx := _building_idx
+	var tree := get_tree()
+	var pid: String = str(_loader.call("extract_house", idx))
+	if pid == "":
+		_edit_house_armed = false
+		_edit_house_btn.text = "Edit this house…"
+		return
+	var loader := _loader
+	close()
+	HomeDesignerModal.open_for(tree, {"prop_id": pid, "loader": loader})
+
+
 func _build_palette(col: VBoxContainer) -> void:
+	_edit_house_btn = Button.new()
+	_edit_house_btn.name = "edit_this_house"
+	_edit_house_btn.text = "Edit this house…"
+	_edit_house_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_edit_house_btn.tooltip_text = "Draw the rooms, doors and windows of this house in the home designer"
+	UITheme.style_button(_edit_house_btn)
+	_edit_house_btn.pressed.connect(_on_edit_house)
+	col.add_child(_edit_house_btn)
+	_edit_house_note = Label.new()
+	_edit_house_note.name = "edit_house_note"
+	_edit_house_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_edit_house_note.add_theme_font_size_override("font_size", UITheme.FONT_SM)
+	_edit_house_note.add_theme_color_override("font_color", UITheme.C_TEXT_S)
+	col.add_child(_edit_house_note)
 	col.add_child(SectionHeader.make("Add to a wall", "plus"))
 	for tool in BuildingFeatures.TOOL_PRESETS:
 		var id := str(tool.get("id", ""))
@@ -1327,6 +1392,19 @@ func _refresh_action_labels() -> void:
 			_reset_btn.visible = true
 			_reset_btn.text = "Reset to OSM"
 	var designed := _designer or _prop_id != ""
+	if _edit_house_btn != null:
+		var planned := _prop_id != "" and _working_style.has("plan")
+		_edit_house_armed = false
+		_edit_house_btn.text = "Edit this house…"
+		_edit_house_btn.visible = _building_idx >= 0 or planned
+		if planned:
+			_edit_house_btn.text = "Open the floor plan"
+			_edit_house_note.text = "Doors and windows are on the floor plan now."
+		else:
+			_edit_house_note.text = ""
+		_edit_house_note.visible = _edit_house_note.text != ""
+		for id in _tool_buttons:
+			(_tool_buttons[id] as Button).visible = not planned
 	if _width_slider != null:
 		_width_slider.get_parent().visible = designed
 	if _depth_slider != null:

@@ -5,7 +5,7 @@ extends SceneTree
 ## "Not placed" row, a line with no run dashed.
 ##   Godot --headless --path . --script core/scada/mimic_world_selftest.gd
 
-const EXPECTED_CHECKS := 12
+const EXPECTED_CHECKS := 19
 
 var _n := 0
 var _fails := 0
@@ -73,6 +73,31 @@ func _initialize() -> void:
 	_check("a line with no run is dashed", bool(c2.get("dashed", false)) and bool(c2.get("not_built", false)))
 	_check("the doc is As built", bool(doc.get("built", false)))
 	_check("far things are drawn first", _depth_sorted(doc["elements"] as Array))
+	# A scope: only t1 and p1 (and the line between them) are drawn, framed on them.
+	var scope := {"t1": true, "p1": true}
+	var sf := MimicWorldSource.scope_filter(items, conns, scope)
+	_check("scope_filter keeps the scope's items", (sf["items"] as Array).size() == 2)
+	_check("scope_filter keeps only lines with both ends inside", (sf["conns"] as Array).size() == 1
+		and str((sf["conns"] as Array)[0]["id"]) == "c1")
+	_check("an empty scope is everything", (MimicWorldSource.scope_filter(items, conns, {})["items"] as Array).size() == 3
+		and (MimicWorldSource.scope_filter(items, conns, null)["conns"] as Array).size() == 2)
+	var sch2 := MimicGraphSource.build(items, conns)
+	var doc2 := MimicWorldSource.build(sch2, {"t1": Vector3(0, 0, 0), "p1": Vector3(6, 0, 0), "t2": Vector3(400, 0, 400)},
+		{"c1": run}, null, scope)
+	var ids2 := []
+	for e: Dictionary in doc2["elements"]:
+		ids2.append(str(e["id"]))
+	_check("a scoped As built draws only the scope", ids2.has("t1") and ids2.has("p1") and not ids2.has("t2"), str(ids2))
+	_check("the scoped picture is framed on the scope, not on a far thing",
+		(doc2["bounds"] as Rect2).size.x < 2000.0 and (doc2["pipes"] as Array).size() == 1)
+	_check("a scoped doc is still As built", bool(doc2.get("built", false)))
+	var biggest := 0.0
+	for e2: Dictionary in doc2["elements"]:
+		var sz: Vector2 = e2["size"]
+		biggest = maxf(biggest, maxf(sz.x, sz.y))
+	_check("a scoped picture is drawn larger with its symbols kept small",
+		is_equal_approx(float(doc2["iso_scale"]), MimicWorldSource.SCALE * MimicWorldSource.SCOPED_ZOOM)
+		and biggest <= MimicWorldSource.SCOPED_SYMBOL_MAX + 0.01, "biggest %.1f" % biggest)
 	_check("check count matches EXPECTED_CHECKS", _n + 1 == EXPECTED_CHECKS, "ran %d" % (_n + 1))
 	print("MIMIC WORLD SELFTEST %s  (%d checks)" % ["PASS" if _fails == 0 else "FAIL", _n])
 	quit(0 if _fails == 0 else 1)
