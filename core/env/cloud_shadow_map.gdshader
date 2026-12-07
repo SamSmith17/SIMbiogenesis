@@ -34,7 +34,7 @@ shader_type canvas_item;
 
 // The deck, exactly the uniforms CloudSkyDriver pushes to the sky material.
 uniform vec4 cloud_layers_a[3];     // ( genus id, base y, top y, cover ); y = world metres
-uniform vec4 cloud_layers_b[3];     // ( organisation id, seed 0..1, 0, 0 )
+uniform vec4 cloud_layers_b[3];     // ( organisation id, towers 0..1, second type, morph toward it 0..1 )
 uniform vec4 cloud_cells_a[8];      // ( x, z, base y, top y ), world metres
 uniform vec4 cloud_cells_b[8];      // ( radius, anvil base y, anvil radius, maturity )
 uniform vec4 cloud_cells_c[8];      // ( genus id, seed 0..1, 0, 0 )
@@ -42,6 +42,7 @@ uniform int cloud_cell_count = 0;
 uniform vec2 cloud_layer_drift_m[3]; // accumulated drift, metres ( x east, z south ), per etage
 uniform float cloud_ground_y = 0.0;
 uniform float cirrus_direction = 0.2; // the wind's bearing, as the sky reads it
+global uniform float cloud_evolve_km;  // the shapes' own clock, as the sky reads it
 // The window and the sun.
 uniform vec2 win_centre = vec2( 0.0 );  // world x, z of the window's middle, metres
 uniform float win_extent = 8000.0;      // the window's side, metres
@@ -52,8 +53,6 @@ uniform vec3 sun_dir = vec3( 0.0, 1.0, 0.0 ); // toward the sun, world
 const float CLS_TEX_PX = 256.0;
 // mirror of CloudShadowMath.MIN_SUN_Y: the sun's height is never taken lower than this
 const float CLS_MIN_SUN_Y = 0.03;
-// mirror of CL_TW_FIELD_COVER in sky_clouds.gdshaderinc: a broken TCu / Cb deck keeps this share
-const float CLS_FIELD_COVER = 0.25;
 // mirror of CL_TW_R_TCU and CL_TW_R_CB: the drawn radius of a tower as a share of its cell's
 const float CLS_R_TCU = 0.62;
 const float CLS_R_CB = 0.85;
@@ -99,7 +98,7 @@ float cls_penumbra_m( float h_m )
 
 // How much of the sky layer `slot` closes over the ground spot `xz` ( 0..1, its opacity in it ).
 // h_m = the height the sun's ray is met at; foot = the footprint the fine octaves fade by, km.
-float cls_layer( int genus, int org, float cover, float thick, vec2 xz, vec2 slope, float h_m,
+float cls_layer( int genus, int org, float cover, float towers, vec2 xz, vec2 slope, float h_m,
 		float foot, vec2 drift_km, vec2 centre_km, vec2 wind_u )
 {
 	// Where the sun's ray through this spot meets the layer, in km, less the drift: the sky's
@@ -111,14 +110,8 @@ float cls_layer( int genus, int org, float cover, float thick, vec2 xz, vec2 slo
 	vec3 shape = vec3( 0.0 );
 	if( genus == CL_GENUS_CU || genus == CL_GENUS_TCU || genus == CL_GENUS_CB )
 	{
-		float heavy = ( genus == CL_GENUS_CU && org != CL_ORG_TOWERS ) ? 0.0 : 1.0;
-		float field_cover = cover;
-		if( genus != CL_GENUS_CU && cloud_cell_count > 0 )
-		{
-			float closed = smoothstep( 0.75, 1.0, cover );
-			heavy = closed;
-			field_cover = cover * mix( CLS_FIELD_COVER, 1.0, closed );
-		}
+		float heavy = cl_heavy( genus, org, cover, towers );
+		float field_cover = genus == CL_GENUS_CU ? cover : cover * cl_tower_field( cover, towers );
 		// Both of the sky's taps at ONE height (see the header): one cloud, one shadow.
 		shape = cl_cumulus( p, p, field_cover, foot, heavy );
 	}
@@ -147,7 +140,7 @@ float cls_layer( int genus, int org, float cover, float thick, vec2 xz, vec2 slo
 	{
 		shape = cl_veil_sheet( p, p, cover, foot, 0.0 );
 	}
-	return clamp( shape.x, 0.0, 1.0 ) * cl_opacity( genus );
+	return clamp( shape.x, 0.0, 1.0 ) * cl_opacity( genus ) * cl_faint( cover );
 }
 
 void fragment()
@@ -164,34 +157,42 @@ void fragment()
 	for( int slot = 0; slot < 3; slot++ )
 	{
 		vec4 la = cloud_layers_a[slot];
-		float cover = clamp( la.w, 0.0, 1.0 );
-		if( cover < 0.01 )
+		vec4 lb = cloud_layers_b[slot];
+		if( la.w < 0.003 )
 			continue;
-		int genus = int( la.x + 0.5 );
-		int etage = cl_etage( genus );
-		if( etage > 1 || genus == 0 )
-			continue;
-		int org = int( cloud_layers_b[slot].x + 0.5 );
-		float h_m = max( la.y - cloud_ground_y, 0.0 );
 		float thick = max( ( la.z - la.y ) * 0.001, 0.05 );
-		vec2 drift_km = cloud_layer_drift_m[etage] * CL_DRIFT_KM;
-		if( genus == CL_GENUS_CU || genus == CL_GENUS_TCU || genus == CL_GENUS_CB )
+		// A layer on its way to another type holds both: the second one's turn comes with the
+		// morph, each at its own cover.
+		float morph = clamp( lb.w, 0.0, 1.0 );
+		int zb = int( lb.z + 0.5 );
+		vec2 cv = morph > 0.003 ? cl_morph_covers( la.w, morph ) : vec2( clamp( la.w, 0.0, 1.0 ), 0.0 );
+		for( int k = 0; k < ( morph > 0.003 ? 2 : 1 ); k++ )
 		{
-			// Half-way between the sky's two taps (its `lift`, in clouds_layered).
-			float heavy = ( genus == CL_GENUS_CU && org != CL_ORG_TOWERS ) ? 0.0 : 1.0;
-			h_m += min( thick * 0.5, mix( 0.35, 1.2, heavy ) ) * 500.0;
+			int genus = k == 0 ? int( la.x + 0.5 ) : zb % 16;
+			int org = k == 0 ? int( lb.x + 0.5 ) : zb / 16;
+			float cover = k == 0 ? cv.x : cv.y;
+			int etage = cl_etage( genus );
+			if( etage > 1 || genus == 0 || cover < 0.003 )
+				continue;
+			float h_m = max( la.y - cloud_ground_y, 0.0 );
+			vec2 drift_km = cloud_layer_drift_m[etage] * CL_DRIFT_KM;
+			if( genus == CL_GENUS_CU || genus == CL_GENUS_TCU || genus == CL_GENUS_CB )
+			{
+				// Half-way between the sky's two taps (its `lift`, in cl_look).
+				h_m += min( thick * 0.5, mix( 0.35, 1.2, cl_heavy( genus, org, cover, lb.y ) ) ) * 500.0;
+			}
+			// The penumbra: four taps half of it out (never under half a texel, which smooths the
+			// texel grid too), and the octaves finer than it faded.
+			float pen = cls_penumbra_m( h_m );
+			float r = max( pen, texel_m ) * 0.5;
+			float foot = max( pen, texel_m ) * 0.001;
+			float a = 0.0;
+			a += cls_layer( genus, org, cover, lb.y, xz + r * vec2( 0.92, 0.38 ), slope, h_m, foot, drift_km, centre_km, wind_u );
+			a += cls_layer( genus, org, cover, lb.y, xz + r * vec2( -0.38, 0.92 ), slope, h_m, foot, drift_km, centre_km, wind_u );
+			a += cls_layer( genus, org, cover, lb.y, xz + r * vec2( -0.92, -0.38 ), slope, h_m, foot, drift_km, centre_km, wind_u );
+			a += cls_layer( genus, org, cover, lb.y, xz + r * vec2( 0.38, -0.92 ), slope, h_m, foot, drift_km, centre_km, wind_u );
+			open *= 1.0 - 0.25 * a * cls_block( genus, thick );
 		}
-		// The penumbra: four taps half of it out (never under half a texel, which smooths the
-		// texel grid too), and the octaves finer than it faded.
-		float pen = cls_penumbra_m( h_m );
-		float r = max( pen, texel_m ) * 0.5;
-		float foot = max( pen, texel_m ) * 0.001;
-		float a = 0.0;
-		a += cls_layer( genus, org, cover, thick, xz + r * vec2( 0.92, 0.38 ), slope, h_m, foot, drift_km, centre_km, wind_u );
-		a += cls_layer( genus, org, cover, thick, xz + r * vec2( -0.38, 0.92 ), slope, h_m, foot, drift_km, centre_km, wind_u );
-		a += cls_layer( genus, org, cover, thick, xz + r * vec2( -0.92, -0.38 ), slope, h_m, foot, drift_km, centre_km, wind_u );
-		a += cls_layer( genus, org, cover, thick, xz + r * vec2( 0.38, -0.92 ), slope, h_m, foot, drift_km, centre_km, wind_u );
-		open *= 1.0 - 0.25 * a * cls_block( genus, thick );
 	}
 
 	// The convective cells. A spot is shaded when its sun ray passes the tower's column anywhere

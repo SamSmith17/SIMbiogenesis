@@ -560,7 +560,7 @@ func _refresh() -> void:
 			"the sun at the same time each day (Settings, Stars & Planets sets the time)" if int(o["analemma"]) == 1
 				else "the moon at its daily transit"])
 	if not bool(o["clouds"]):
-		sky_bits.append("A clear sky for the video.")
+		sky_bits.append("A clear sky for this video: no clouds and no cloud shadows.")
 	if int(o["star_trails"]) == 1:
 		sky_bits.append("Star trails open at dusk and lengthen through each night.")
 	_sky_note.text = " ".join(sky_bits)

@@ -1029,6 +1029,17 @@ Godot.exe.exe --headless --path . --script core/env/daylight_model_selftest.gd
 # (_test_weather_sky_sidecar). The probe (needs the windowed harness):
 #   tools\harness.ps1 -World mtvernon -RunScript res://tools/diag/cloud_deck_probe.gd
 Godot.exe.exe --headless --path . --script core/env/cloud_deck_selftest.gd
+# How the deck on screen follows the weather's (offline - CloudDeckEase: snap / hold, a climb no faster than the drift
+# hides, a far height as a cross-fade, type morphs that reverse, three slots, cells growing in and out, another weather
+# every frame staying smooth; CloudDeck.blend_etages / morph_covers / unpack_layers and their shader mirrors).
+# EXPECTED_CHECKS (41); --import first:
+Godot.exe.exe --headless --path . --script core/env/cloud_deck_ease_selftest.gd
+# The same in motion (WINDOWED, sandbox): the video preview at Max and at 10 min a second over a day whose cover moves
+# (clouds there, drifting, no pop, no height or cover jump, the cloudiest hour still shown), the game itself at Max, and
+# a real export with moving clouds. Shots and videos under screenshots\cloud_motion\<tag>\ (--cloud-motion-tag=):
+#   tools\harness.ps1 -World walton -RunScript res://tools/checks/cloud_motion_check.gd -Label cloud_motion -Timeout 900
+# What three layers cost on the GPU, still and all between two types at once (--cloud-baseline-shader= adds an old sky):
+#   tools\harness.ps1 -World walton -RunScript res://tools/bench/cloud_morph_cost_bench.gd -Timeout 900 -UserArgs @("--window-size=1920x1080")
 # Observed cloud layers (offline - MetarParse: oktas, feet to metres, SKC / CLR / NSC / NCD / CAVOK, VV, ///, CB / TCU,
 # the IEM CSV and its time lookup, the cache rule; MetarStations: the nearest station for three coordinates;
 # CloudDeck.merge_observed: weight 0 changes nothing, an automated CLR keeps the cirrus, CB forces cells). EXPECTED_CHECKS:
@@ -6008,7 +6019,8 @@ off-screen SubViewport and streams the frames into ffmpeg.
     becomes a year from its start day (`analemma_range`, 365 frames at one a
     day) — in the dialog, the path editor's preview and the lane menu's
     preview; the dialog also has a "One year" range button.
-  - Clouds off = `main.clear_sky_override` (cloud layers, cloud shadows and
+  - Clouds move in the preview and the video at the video's own pace ("Clouds in motion").
+    Clouds off (not remembered between videos) = `main.clear_sky_override` (cloud layers, cloud shadows and
     the weather light factor, for the video only; data untouched).
   - Star trails "grow through the night": closed above −6° sun altitude,
     then the exposure arc grows at 15.04°/h (`trail_state`).
@@ -13244,10 +13256,10 @@ weather (6b). Phase 7 (the SunshineClouds2 add-on as an Ultra mode) was tried st
   `force_deck(CloudDeck.preset(...))`, `force_clear()` (no cloud, weather light untouched),
   `clear_forced()`, `state()` ({deck, source, forced,
   abs_hour, pushes, ...}), `push_now()`, `describe()` (also the Settings -> Environment ->
-  Clouds readout `cloud_deck_readout`); the video export / preview call `push_now()` from
-  `ClimelapseSkyDirector._after_place`. Drift is per ETAGE (slot 0 low = the 80 m wind, 1 mid
+  Clouds readout `cloud_deck_readout`). ⚠ What it resolves is the TARGET; the deck on screen
+  follows it (see "Clouds in motion" below). Drift is per ETAGE (slot 0 low = the 80 m wind, 1 mid
   = their mean, 2 high = the 180 m wind; `CloudDeck.etage_of` picks it from the genus),
-  integrated in Main every frame (`_accumulate_cloud_drift`) and pushed from `_update_clouds`
+  integrated in Main every frame (`advance_clouds`) and pushed from `_update_clouds`
   beside `cloud_uv_offset` (the throttled `_update`, not per frame). `cloud_ground_y` /
   `cloud_ground_asl_m` come from one ground query per 200 m of player movement (and every
   5 s). `freezing_level_m` is above sea level, so the sampler takes `ground_asl_m` off it.
@@ -13298,7 +13310,7 @@ weather (6b). Phase 7 (the SunshineClouds2 add-on as an Ultra mode) was tried st
     (the old two blocks: 11). Anisotropy (`cl_aniso`) pivots on the CAMERA's zenith and leaves
     the along-wind axis alone; its wind direction is `cirrus_direction` for every étage (there
     is no per-étage wind direction uniform). The layer `seed` is not used (it changes hourly).
-  - **Drift pace.** `Main._accumulate_cloud_drift` integrates real metres at
+  - **Drift pace.** `Main.advance_clouds` integrates real metres at
     `SimFxRate.target_rate(time_scale, CLOUD_DRIFT_RATE_CAP 40)`: the true wind at 1x, the
     square root of the clock's speed above it, still while paused. (The first cut multiplied
     by `time_scale`, sim-HOURS per second, and the decks stood still.)
@@ -13408,6 +13420,33 @@ weather (6b). Phase 7 (the SunshineClouds2 add-on as an Ultra mode) was tried st
     the radiance cubemap (a thunderstorm does not darken the ground light), a volumetric look
     (the towers are lit surfaces), cells seen from inside.
 
+- **Clouds in motion (2026-12-07; `core/env/cloud_deck_ease.gd`, `CloudDeckEase`, pure).** The weather's deck is the
+  target, `state()["target"]` / `target_deck()`; the deck drawn is `state()["deck"]`.
+  - **Height** climbs or sinks at most `CLIMB_PER_DRIFT` 6 % of the layer's own speed across the ground: a shell that
+    rises faster than it travels pulls its whole pattern toward the zenith, which is what looked wrong. A height far
+    from the layer on screen (1.7 x and 500 m) is a new layer fading in while the old one fades out.
+  - **Type** is a MORPH inside one layer: `cloud_layers_b = (org, towers 0..1, genus_b + 16 x org_b, morph)`. The old
+    type thins by its own rule while the new one grows (`CloudDeck.morph_covers`, mirrored as `cl_morph_covers`), over
+    3 s or 45 min of the clock, whichever is longer. `CloudDeck.unpack_layers` gives the types for the CPU readers.
+  - **Cover** eases with `COVER_TAU_S` 0.7 s. ⚠ At 1.6 s a two-hour overcast never showed at Max: easing in real
+    seconds averages the weather away at speed, so keep it short.
+  - **Cells** grow in and shrink out, and move at the decks' cosmetic rate.
+  - Between two hours a height band is ONE layer (`blend_etages`; it was two copies cross-fading), and layer heights
+    wander over ~9 h (`_slow_u`) instead of being drawn again every hour.
+  - **Per-frame motion goes through GLOBAL uniforms** (`cloud_ahead_lm` / `_h` / `_cells`, `cloud_evolve_km`,
+    project.godot): a write to the sky MATERIAL re-renders the sky radiance, so that stays at 20 Hz.
+    `cloud_evolve_km` slides the fine noise octaves over the coarse one, so clouds change shape as they travel.
+  - The wind eases over 10 s and the pattern's bearing (`_cloud_pattern_ang`) turns slowly: turning it swings the
+    whole rolled or streaked pattern round the camera.
+  - It SNAPS on a clock jump, a forced or cleared sky, a held clock and `push_now()`.
+  - **Videos** hold the clock, so nothing moved in them. `ClimelapseSkyDirector._cloud_step` advances the clouds by the
+    VIDEO's seconds and speed (`driver.begin_video / video_step / end_video`, `Main.cloud_video`,
+    `Main.advance_clouds`); a scrub snaps. The shadow map follows the video's camera (`place_shadows`). "Clouds: none"
+    in the export dialog is no longer remembered: picked once, it gave every later preview a clear sky.
+  - Cost at 1080p on Walton, three layers, cloud detail 2: +0.4 ms still; +2.1 ms more with all three between two
+    types at once (the second type is drawn only while a morph lasts).
+  - Not done: the old flat sky (cloud detail 0) has no morph. An analemma video was not looked at.
+
 - **Observed layers from METARs (F-042 slice 5; `core/weather/metar_*.gd`).**
   - `MetarParse` (pure) reads the cloud groups of a METAR: FEW 2 / SCT 4 / BKN 6 / OVC 8 oktas (one value per code),
     hundreds of feet to metres, SKC / CLR / NSC / NCD / CAVOK, `VV002`, `///`, `BKN030CB` / `SCT025TCU`, and `auto`
@@ -13453,7 +13492,7 @@ weather (6b). Phase 7 (the SunshineClouds2 add-on as an Ultra mode) was tried st
     does not shimmer.
     A bare 2D-only SubViewport + a ColorRect with `cloud_shadow_map.gdshader`; each redraw is UPDATE_ONCE and the node sets it
     back to UPDATE_DISABLED a frame later itself. Redrawn only when `CloudShadowMath.needs_update` says so (the deck, the drift
-    past half a texel, the sun past 0.5 degrees, the window's centre moved; at most 4 Hz). It reads the deck from
+    past half a texel, the sun past 0.5 degrees, the window's centre moved; at most 10 Hz). It reads the deck from
     `CloudSkyDriver.pushed_uniforms()` and the drift (`_cloud_drift_m`) from Main, the same values the sky shader reads.
   - The map shader draws the SAME clouds as the sky: a texel's cloud is the sun ray's point on the layer, `xz + L.xz / L.y x
     height` (L.y held to 0.03), minus the layer's drift, through the sky's own per-genus cover functions. Low and mid layers

@@ -17,15 +17,25 @@ extends Node
 ## light factor, PV, the bake or simkit anything; it reads SolarUI's sky cover
 ## (the number the sky already shows) and writes only sky-material uniforms.
 ##
-## Each tick (TICK_S, or at once when the clock jumped more than JUMP_H):
+## Each tick (TICK_S at walking speeds, FAST_TICK_S when the clock runs fast or the sky is
+## changing, or at once when the clock jumped more than JUMP_H):
 ##   1. the deck of the two whole hours round the clock, memoised per hour and
 ##      cleared when the weather data changes (CloudDeckSampler + CloudDeck.resolve);
-##   2. blended by the fraction of the hour, rescaled so its total cover is
-##      SolarUI's live sky cover, the high layers scaled by cirrus_user_scale;
-##   3. fresh convective cells for the exact instant (they move continuously);
-##   4. CloudDeck.to_uniforms, pushed through Main._sky_set, change-gated twice
+##   2. blended by the fraction of the hour (one layer a height band), rescaled so its
+##      total cover is SolarUI's live sky cover, the high layers scaled by cirrus_user_scale;
+##   3. fresh convective cells for the exact instant;
+##   4. that is the TARGET: CloudDeckEase moves the deck on screen toward it (heights,
+##      types, cover and towers change at a pace the eye accepts). A jump of the clock, a
+##      forced sky and any change while the clock is held show the target at once;
+##   5. CloudDeck.to_uniforms, pushed through Main._sky_set, change-gated twice
 ##      (here and there): a held clock re-sends nothing, because a sky material
 ##      write marks the sky radiance dirty.
+## Between two pushes the cells go on moving through the global uniform cloud_ahead_cells
+## (a global marks nothing dirty); Main does the same for the layers' drift.
+##
+## A VIDEO (export or preview) holds the clock and places every frame itself: it calls
+## begin_video(), video_step() once a frame with the video's own seconds and speed, and
+## end_video(). This node's own tick stands down meanwhile.
 ## Not weather-driven (the player's cloud slider, Home Assistant, synthetic or
 ## generated weather) -> the resolver's total_only path from the total cover.
 ## Main's clear_sky_override -> the blank deck.
@@ -34,10 +44,13 @@ extends Node
 ## waits. The driver exists only under Main, never under simkit or a selftest.
 
 const TICK_S := 0.25
-## While convective cells are in the sky they are re-sent this often, at the pace of
-## Main's own sky throttle (20 Hz): a cell moves with the storm's wind, and at the usual
-## clock speeds a quarter-second step shows.
-const CELL_TICK_S := 0.05
+## The pace of Main's own sky throttle (20 Hz): while there are convective cells, while the
+## deck on screen is still on its way to the target, and above FAST_SPEED_X.
+const FAST_TICK_S := 0.05
+const FAST_SPEED_X := 20.0
+## The cells live at most this many hours a second: at the top speeds a storm's hour is half
+## a second, and towers would flicker on and off.
+const CELL_H_PER_S := 0.15
 ## A clock jump over this many hours pushes at once (a scrub, a date change, a video frame).
 const JUMP_H := 0.25
 const MEMO_MAX := 200
@@ -71,6 +84,17 @@ var _noise_tex: Texture3D = null
 var _noise_mat_id := 0
 var _pushes := 0
 var _last_us := 0
+## The deck on screen on its way to the target, and what it needs to know.
+var _ease := CloudDeckEase.new()
+var _since := 0.0          # seconds since the deck on screen last moved
+var _snap_next := true     # the next push shows the target as it is
+var _was_pinned := false   # the last push was a forced or a cleared sky
+var _moving := false       # the deck on screen has not reached its target
+var _cell_h := NAN         # the hour the cells are at (the clock's, unless it runs too fast)
+var _ahead := Vector2.ZERO
+var _video := false
+var _video_dt := 0.0
+var _video_hps := 0.0
 var _ws: Node = null
 var _connected := false
 
@@ -142,11 +166,44 @@ func state() -> Dictionary:
 	return _state
 
 
-## Resolve and push right now (the frame step of a video export, a check). Never
+## Resolve and push right now, the target as it is (a forced sky, a check). Never
 ## waits for the frame pacer.
 func push_now() -> void:
 	_last_key = []
+	_snap_next = true
 	_do_push(false)
+
+
+## A video export or preview takes over the steps: see video_step.
+func begin_video() -> void:
+	_video = true
+	_video_dt = 0.0
+	_snap_next = true
+
+
+## One video frame: the clock already stands at its instant. `dt_s` = video seconds since the
+## last frame, `hours_per_s` = the video's speed, `snap` = not the next frame (the first one, a
+## scrub): show the sky of that instant as it is.
+func video_step(dt_s: float, hours_per_s: float, snap: bool = false) -> void:
+	_video_dt = maxf(dt_s, 0.0) if is_finite(dt_s) else 0.0
+	_video_hps = hours_per_s
+	_snap_next = _snap_next or snap
+	_do_push(false)
+
+
+func end_video() -> void:
+	if not _video:
+		return
+	_video = false
+	_snap_next = true
+	_last_key = []
+	_pending = true
+
+
+## The deck the weather asks for (what the sky is on its way to), beside state().deck, the
+## one on screen.
+func target_deck() -> Dictionary:
+	return _state.get("target", {})
 
 
 ## The uniforms last written to the sky material (cloud_layers_a / _b, cloud_cells_a / _b / _c,
@@ -160,7 +217,7 @@ func pushed_uniforms() -> Dictionary:
 ## One sentence for the Settings readout: the layers by type and height, and how
 ## they were worked out.
 func describe() -> String:
-	var deck: Dictionary = _state.get("deck", {})
+	var deck: Dictionary = _state.get("target", {})
 	if deck.is_empty():
 		return "Waiting for the weather."
 	return CloudDeck.describe(deck)
@@ -175,13 +232,39 @@ func _process(delta: float) -> void:
 		return
 	var main := get_parent()
 	_noise_step(main)
-	_acc += delta
-	var h := _abs_hour(main)
-	var jumped := is_finite(_last_h) and is_finite(h) and absf(h - _last_h) > JUMP_H
-	if _acc < (CELL_TICK_S if _cells_live else TICK_S) and not jumped and not _pending:
+	if _video:
 		return
-	_acc = 0.0
-	_do_push(true)
+	_acc += delta
+	_since += delta
+	var h := _abs_hour(main)
+	var ts := float(main.get("time_scale")) if main != null else 0.0
+	var jumped := is_finite(_last_h) and is_finite(h) and _is_jump(h - _last_h, ts * _since)
+	var fast := _cells_live or _moving or SimFxRate.multiple(absf(ts)) > FAST_SPEED_X
+	if _acc >= (FAST_TICK_S if fast else TICK_S) or jumped or _pending:
+		_acc = 0.0
+		_do_push(true)
+	_push_ahead(_ease.cell_velocity() * (_rate(ts) * _since) if _cells_live else Vector2.ZERO)
+
+
+## The clock moved by `dh` hours where its speed accounts for `expected`.
+static func _is_jump(dh: float, expected: float) -> bool:
+	return absf(dh - expected) > maxf(JUMP_H, 0.5 * absf(expected))
+
+
+## How fast clouds travel on screen, as a multiple of their true wind (Main's drift rule).
+func _rate(hours_per_s: float) -> float:
+	var main := get_parent()
+	if main != null and main.has_method("cloud_drift_rate"):
+		return float(main.call("cloud_drift_rate", hours_per_s))
+	return SimFxRate.target_rate(hours_per_s, 40.0)
+
+
+## Where the cells are since the last push, metres: a global, so it marks no radiance dirty.
+func _push_ahead(m: Vector2) -> void:
+	if m == _ahead:
+		return
+	_ahead = m
+	RenderingServer.global_shader_parameter_set(&"cloud_ahead_cells", m)
 
 
 # --------------------------------------------------------------------------
@@ -234,6 +317,7 @@ func _sync_material(mat: ShaderMaterial) -> void:
 
 
 func _exit_tree() -> void:
+	RenderingServer.global_shader_parameter_set(&"cloud_ahead_cells", Vector2.ZERO)
 	# An un-waited WorkerThreadPool task has crashed this project on quit before.
 	if _noise_task >= 0:
 		WorkerThreadPool.wait_for_task_completion(_noise_task)
@@ -297,10 +381,22 @@ func _resolve_and_push(main: Node, mat: ShaderMaterial, clock: CelestialClock, h
 	var clear := bool(main.get("clear_sky_override"))
 	# A held clock with nothing else changed sends nothing and computes nothing.
 	var key: Array = [h, cover, cirrus, gy, clear, _forced, src]
-	if key == _last_key:
+	if key == _last_key and not _snap_next:
 		_pending = false
+		_since = 0.0
 		return true
 	_last_key = []
+	var ts := _video_hps if _video else float(main.get("time_scale"))
+	var dt := _video_dt if _video else _since
+	var pinned := clear or _forced
+	# A new place in time: the winds start over too.
+	var jump := not is_finite(_last_h) or (_video and _snap_next) \
+		or (not _video and _is_jump(h - _last_h, ts * dt))
+	var snap := _snap_next or jump or pinned or _was_pinned or _ease.is_empty() or (not _video and ts == 0.0)
+	if snap or absf(ts) <= CELL_H_PER_S or not is_finite(_cell_h):
+		_cell_h = h
+	else:
+		_cell_h += dt * CELL_H_PER_S * signf(ts)
 	var deck: Dictionary
 	var source := ""
 	if clear:
@@ -321,13 +417,29 @@ func _resolve_and_push(main: Node, mat: ShaderMaterial, clock: CelestialClock, h
 		source = "total_only"
 	if not _forced and not clear:
 		deck = CloudDeck.scale_high_cover(deck, cirrus)
+	var target := deck
+	if snap:
+		deck = _ease.snap(target)
+		if jump and main.has_method("snap_cloud_wind"):
+			main.call("snap_cloud_wind")
+	else:
+		var wl := (main.get("_cloud_wind_low") as Vector2).length()
+		var wh := (main.get("_cloud_wind_high") as Vector2).length()
+		var rate := _rate(ts)
+		deck = _ease.step(target, dt, ts, Vector3(wl, 0.5 * (wl + wh), wh) * rate, rate)
+	_moving = not snap and not _ease.arrived(target)
+	_snap_next = false
+	_was_pinned = pinned
+	_since = 0.0
 	_push_deck(main, mat, deck, gy)
+	_push_ahead(Vector2.ZERO)
 	_last_key = key
 	_last_h = h
 	_waited = 0
 	_pending = false
 	_cells_live = not (deck.get("cells", []) as Array).is_empty()
 	_state["deck"] = deck
+	_state["target"] = target
 	_state["source"] = source
 	_state["forced"] = _forced
 	_state["abs_hour"] = h
@@ -374,7 +486,7 @@ func _weather_deck(clock: CelestialClock, lat: float, lon: float, h: float, cove
 			_memo.erase(_memo_order.pop_front())
 	var a: Dictionary = (_memo[h0] as Dictionary)["deck"]
 	var b: Dictionary = (_memo[h0 + 1] as Dictionary)["deck"]
-	var deck := CloudDeck.blend(a, b, frac)
+	var deck := CloudDeck.blend_etages(a, b, frac)
 	var near: Dictionary = _memo[h0] if frac < 0.5 else _memo[h0 + 1]
 	var typed_total := false
 	if is_finite(cover):
@@ -389,7 +501,7 @@ func _weather_deck(clock: CelestialClock, lat: float, lon: float, h: float, cove
 	if not typed_total:
 		var cells: Array = []
 		if bool(near["conv"]) and not (deck.get("layers", []) as Array).is_empty():
-			cells = CloudDeck.cells_at(near["sample"], h, CloudDeck.site_seed(lat, lon), true)
+			cells = CloudDeck.cells_at(near["sample"], _cell_h, CloudDeck.site_seed(lat, lon), true)
 		deck["cells"] = cells
 	return _with_observation(deck, near["sample"], clock, lat, lon, h)
 
@@ -412,7 +524,7 @@ func _with_observation(deck: Dictionary, sample: Dictionary, clock: CelestialClo
 	ob["station"] = str(o["station"])
 	ob["obs_unix"] = float(o["obs_unix"])
 	var w := float(o["w_space"]) * float(o["w_time"])
-	return CloudDeck.merge_observed(deck, ob, w, {"sample": sample, "abs_hour": h,
+	return CloudDeck.merge_observed(deck, ob, w, {"sample": sample, "abs_hour": h, "cell_hour": _cell_h,
 		"site_seed": CloudDeck.site_seed(lat, lon), "lat_deg": lat})
 
 

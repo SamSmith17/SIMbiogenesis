@@ -127,7 +127,7 @@ func _apply_instant() -> void:
 		_t = _sky.place(_main, fi)
 	else:
 		_t = minf(start + _vt * float(_opts["hours_per_second"]), float(_opts["end_abs"]))
-		_sky.place_at(_main, _t)
+		_sky.place_at(_main, _t, _vt)
 	var tl := get_parent()
 	if tl != null and tl.has_method("_push_growth_year"):
 		tl.call("_push_growth_year")
@@ -295,6 +295,8 @@ func _camera_line() -> String:
 		bits.append(I18n.f("following the {fol}", {"fol": fol}))
 	if _sky != null and _sky.analemma() > 0:
 		bits.append("analemma")
+	if not bool(_opts.get("clouds", true)):
+		bits.append("no clouds (a clear sky was picked)")
 	return "  ·  ".join(bits)
 
 

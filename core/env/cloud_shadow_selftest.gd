@@ -233,7 +233,7 @@ func _test_needs_update() -> void:
 	_check("drift_moved: a different number of etages counts as moved", CloudShadowMath.drift_moved(PackedVector2Array(), d_small))
 	_check("deck_same: equal decks, and a changed key", CloudShadowMath.deck_same(base["deck"], _state(1.0)["deck"])
 		and not CloudShadowMath.deck_same(base["deck"], _state(1.0, Vector2.ZERO, Vector3.UP, d_small, 0.4)["deck"]))
-	_check("the rate cap is 4 Hz", is_equal_approx(CloudShadowMath.MIN_PERIOD_S, 0.25))
+	_check("the rate cap is 10 Hz", is_equal_approx(CloudShadowMath.MIN_PERIOD_S, 0.1))
 
 
 # ---------------------------------------------------------------------------
@@ -278,8 +278,8 @@ func _test_mirrors() -> void:
 	_check("the map shader's texel count and sun floor are CloudShadowMath's",
 		absf(_float_after(mp, "const float CLS_TEX_PX =") - float(CloudShadowMath.TEX_PX)) < 1e-6
 		and absf(_float_after(mp, "const float CLS_MIN_SUN_Y =") - CloudShadowMath.MIN_SUN_Y) < 1e-6)
-	_check("the map shader's tower constants are the sky include's (TW_FIELD_COVER, R_TCU, R_CB, ANVIL_SHIFT)",
-		absf(_float_after(mp, "const float CLS_FIELD_COVER =") - _float_after(inc, "const float CL_TW_FIELD_COVER =")) < 1e-6
+	_check("the map shader's tower constants are the sky include's (R_TCU, R_CB, ANVIL_SHIFT), its field share the cover include's",
+		mp.contains("cl_tower_field( cover, towers )") and inc.contains("cl_tower_field( cover, towers )")
 		and absf(_float_after(mp, "const float CLS_R_TCU =") - _float_after(inc, "const float CL_TW_R_TCU =")) < 1e-6
 		and absf(_float_after(mp, "const float CLS_R_CB =") - _float_after(inc, "const float CL_TW_R_CB =")) < 1e-6
 		and absf(_float_after(mp, "const float CLS_ANVIL_SHIFT =") - _float_after(inc, "const float CL_TW_ANVIL_SHIFT =")) < 1e-6)

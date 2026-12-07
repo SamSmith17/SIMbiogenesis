@@ -1,7 +1,7 @@
 // F-042 slice 6a: the per-genus COVER functions of the cloud deck, moved here byte for byte from
 // core/env/sky_clouds.gdshaderinc so that the cloud shadow shader draws the same clouds as the sky.
 // Functions and constants only; no uniform. Needs single_value_cubic (core/env/sky_noise_value.gdshaderinc)
-// declared BEFORE it is included. Included by sky_clouds.gdshaderinc at the spot where the block stood and
+// and the global cloud_evolve_km declared BEFORE it is included. Included by sky_clouds.gdshaderinc at the spot where the block stood and
 // by core/env/cloud_shadow_map.gdshader.
 
 // ---- Mirrors of CloudDeck (core/env/cloud_deck.gd). Pinned by cloud_deck_selftest, which ----
@@ -142,6 +142,49 @@ vec2 cl_aniso( vec2 rel_km, vec2 base_km, vec2 wind_u, float across )
 	return base_km + wind_u * dot( rel_km, wind_u ) + wind_v * ( dot( rel_km, wind_v ) * across );
 }
 
+// ---- Clouds that change as they travel -----------------------------------------------------
+// The fine octaves slide over the coarse one, each its own way, by cloud_evolve_km (Main's
+// cosmetic clock): lumps grow, merge and dissolve while the deck drifts. No extra noise.
+vec2 cl_evo( vec2 dir )
+{
+	return dir * cloud_evolve_km;
+}
+
+// mirror of CloudDeck.morph_covers: the covers of the old and the new type of a layer that is
+// m of the way from one to the other. Together they close `cover` of the sky.
+vec2 cl_morph_covers( float cover, float m )
+{
+	float c = clamp( cover, 0.0, 0.999 );
+	float ca = c * ( 1.0 - clamp( m, 0.0, 1.0 ) );
+	return vec2( ca, max( 1.0 - ( 1.0 - c ) / ( 1.0 - ca ), 0.0 ) );
+}
+
+// The cover thresholds stop at 3 %: below that a layer fades instead of popping in at 3 %.
+float cl_faint( float cover )
+{
+	return smoothstep( 0.002, 0.045, cover );
+}
+
+// A broken TCu / Cb deck keeps this share of its cover once its towers are drawn as themselves.
+const float CL_TW_FIELD_COVER = 0.25;
+
+// mirror of HorizonModel.tower_field_share. The towers are drawn as themselves: the deck they
+// grow from is the field of small cumulus between them. An overcast deck stays ( the towers are
+// embedded in it ). `towers` 0..1 = how far it has got.
+float cl_tower_field( float cover, float towers )
+{
+	float closed = smoothstep( 0.75, 1.0, cover );
+	return mix( 1.0, mix( CL_TW_FIELD_COVER, 1.0, closed ), towers );
+}
+
+// 0 = fair-weather cumulus, 1 = the heavy congestus of a TCu / Cb deck without drawn towers.
+float cl_heavy( int genus, int org, float cover, float towers )
+{
+	if( genus == CL_GENUS_CU )
+		return org == CL_ORG_TOWERS ? 1.0 : 0.0;
+	return mix( 1.0, smoothstep( 0.75, 1.0, cover ), towers );
+}
+
 // Every recipe returns ( share of the pixel hidden 0..1, core 0 thin edge .. 1 thick middle,
 // share of the visible cloud that is a sunlit side or top ).
 
@@ -161,10 +204,11 @@ vec3 cl_cumulus( vec2 p0, vec2 p1, float cover, float foot_km, float heavy )
 	float k3 = cl_keep( foot_km, 0.0725 / fq );
 	vec2 q0 = p0 * fq;
 	vec2 q1 = p1 * fq;
-	float detail = 0.3 * cl_b( 13, q0 * 5.76 + vec2( -3.3, 9.1 ), k2 )
-		+ 0.16 * cl_b( 14, q0 * 13.8 + vec2( 4.9, 1.7 ), k3 );
-	float f0 = cl_b( 11, q0, k0 ) + 0.55 * cl_b( 12, q0 * 2.4 + vec2( 13.1, -7.7 ), k1 ) + detail;
-	float f1 = cl_b( 11, q1, k0 ) + 0.55 * cl_b( 12, q1 * 2.4 + vec2( 13.1, -7.7 ), k1 ) + detail;
+	vec2 e1 = vec2( 13.1, -7.7 ) + cl_evo( vec2( 0.8, 0.6 ) ) * ( fq * 2.4 );
+	float detail = 0.3 * cl_b( 13, q0 * 5.76 + vec2( -3.3, 9.1 ) + cl_evo( vec2( -0.5, 0.7 ) ) * ( fq * 5.76 ), k2 )
+		+ 0.16 * cl_b( 14, q0 * 13.8 + vec2( 4.9, 1.7 ) + cl_evo( vec2( 0.2, -0.6 ) ) * ( fq * 13.8 ), k3 );
+	float f0 = cl_b( 11, q0, k0 ) + 0.55 * cl_b( 12, q0 * 2.4 + e1, k1 ) + detail;
+	float f1 = cl_b( 11, q1, k0 ) + 0.55 * cl_b( 12, q1 * 2.4 + e1, k1 ) + detail;
 	float sd = max( CL_BILLOW_SD * sqrt( k0 * k0 + 0.3025 * k1 * k1 + 0.09 * k2 * k2 + 0.0256 * k3 * k3 ), 0.01 );
 	// The upper tap adds cloud beside the base tap's, so the base field aims a little low.
 	float cut = CL_BILLOW_MEAN * 2.01 + sd * cl_cut_billow( cover * 0.8 );
@@ -188,8 +232,8 @@ vec3 cl_stratocumulus( vec2 p, vec2 pa, float cover, float foot_km, float soft )
 	float k0 = cl_keep( foot_km, 1.1 );
 	float k1 = cl_keep( foot_km, 0.55 );
 	float k2 = cl_keep( foot_km, 0.28 );
-	float f = cl_b( 22, pa * 0.9, k0 ) + 0.5 * cl_b( 23, pa * 1.8 + vec2( 5.3, 2.9 ), k1 )
-		+ 0.25 * cl_b( 24, p * 3.6 + vec2( -8.1, 4.4 ), k2 );
+	float f = cl_b( 22, pa * 0.9, k0 ) + 0.5 * cl_b( 23, pa * 1.8 + vec2( 5.3, 2.9 ) + cl_evo( vec2( 0.8, 0.6 ) ) * 1.8, k1 )
+		+ 0.25 * cl_b( 24, p * 3.6 + vec2( -8.1, 4.4 ) + cl_evo( vec2( -0.5, 0.7 ) ) * 3.6, k2 );
 	float sd_b = CL_BILLOW_SD * sqrt( k0 * k0 + 0.25 * k1 * k1 + 0.0625 * k2 * k2 );
 	// The broad octave, at 0.6 of the billows' full spread.
 	float broad = 0.6 * CL_BILLOW_SD * 1.1456 * cl_nk( 21, p, 0.125, foot_km ) / CL_NOISE_SD;
@@ -207,7 +251,7 @@ vec3 cl_stratocumulus( vec2 p, vec2 pa, float cover, float foot_km, float soft )
 // St: a low, featureless grey sheet. 2 evaluations.
 vec3 cl_stratus( vec2 p, float cover, float foot_km )
 {
-	float f = cl_nk( 31, p, 0.09, foot_km ) + 0.5 * cl_nk( 32, p + vec2( 13.7, -22.6 ), 0.27, foot_km );
+	float f = cl_nk( 31, p, 0.09, foot_km ) + 0.5 * cl_nk( 32, p + vec2( 13.7, -22.6 ) + cl_evo( vec2( 1.2, 0.9 ) ), 0.27, foot_km );
 	float z = f / ( CL_NOISE_SD * 1.118 );
 	return vec3( cl_veil( cover, z ), clamp( 0.55 + 0.25 * z, 0.0, 1.0 ), 0.0 );
 }
@@ -222,7 +266,7 @@ vec3 cl_nimbostratus( vec2 p, float cover, float foot_km )
 	if( k0 > 0.001 )
 		g += k0 * cl_n( 36, p * 0.8 + vec2( 1.9, 7.3 ) );
 	if( k1 > 0.001 )
-		g += 0.5 * k1 * cl_n( 37, p * 1.9 + vec2( -4.2, 0.6 ) );
+		g += 0.5 * k1 * cl_n( 37, p * 1.9 + vec2( -4.2, 0.6 ) + cl_evo( vec2( 0.8, 0.6 ) ) * 1.9 );
 	float scud = smoothstep( -0.8, 1.8, g / ( CL_NOISE_SD * 1.118 ) );
 	float hidden = cl_veil( min( cover * 1.15, 1.0 ), z );
 	return vec3( hidden, clamp( 0.66 + 0.08 * z + 0.3 * scud, 0.0, 1.0 ), 0.0 );
@@ -235,7 +279,7 @@ vec3 cl_cellular( vec2 p, vec2 pa, float cover, float foot_km, float cell_km, fl
 {
 	float k0 = cl_keep( foot_km, cell_km * 1.4 );
 	float k1 = cl_keep( foot_km, cell_km * 0.7 );
-	float b = cl_b( 42, pa * ( 0.5 / cell_km ), k0 ) + 0.5 * cl_b( 43, pa * ( 1.0 / cell_km ) + vec2( 6.1, -2.3 ), k1 );
+	float b = cl_b( 42, pa * ( 0.5 / cell_km ), k0 ) + 0.5 * cl_b( 43, pa * ( 1.0 / cell_km ) + vec2( 6.1, -2.3 ) + cl_evo( vec2( 0.3, 0.2 ) ) * ( 1.0 / cell_km ), k1 );
 	float sd_b = sqrt( k0 * k0 + 0.25 * k1 * k1 );
 	float f = 0.8 * cl_nk( 41, p, 0.33, foot_km ) / CL_NOISE_SD + ( b - CL_BILLOW_MEAN * 1.5 ) / CL_BILLOW_SD;
 	float sd = sqrt( 0.64 + sd_b * sd_b );
@@ -253,7 +297,7 @@ vec3 cl_veil_sheet( vec2 p, vec2 pa, float cover, float foot_km, float fibre )
 	float f = cl_nk( 45, p, 0.05, foot_km );
 	float w = mix( 0.4, 0.5, fibre ) * cl_keep( foot_km, mix( 6.0, 1.3, fibre ) );
 	if( w > 0.001 )
-		f += w * cl_n( 46, pa * mix( 0.16, 0.25, fibre ) + vec2( 8.8, -2.4 ) );
+		f += w * cl_n( 46, pa * mix( 0.16, 0.25, fibre ) + vec2( 8.8, -2.4 ) + cl_evo( vec2( 1.2, 0.9 ) ) * 0.2 );
 	float z = f / ( CL_NOISE_SD * sqrt( 1.0 + w * w ) );
 	return vec3( cl_veil( cover, z ), clamp( 0.5 + 0.25 * z, 0.0, 1.0 ), 0.0 );
 }

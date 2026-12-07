@@ -15,7 +15,7 @@ extends Node
 ## the SAME deck uniforms the sky shader reads (CloudSkyDriver.pushed_uniforms()) and the same
 ## drift Main pushes to the sky, so the shadow on the ground is the noise of the cloud above it.
 ## It is redrawn only when CloudShadowMath.needs_update says so (the deck, the drift, the sun or
-## the window's centre moved; at most 4 Hz). Each redraw is UPDATE_ONCE and this node sets the
+## the window's centre moved; at most 10 Hz). Each redraw is UPDATE_ONCE and this node sets the
 ## viewport back to UPDATE_DISABLED itself a frame later.
 ##
 ## Strength is 0 (every reader renders as before, exactly) at cloud detail 0, with the player's
@@ -26,7 +26,7 @@ extends Node
 
 const SHADER := preload("res://core/env/cloud_shadow_map.gdshader")
 ## How often the inputs are looked at (the redraw rate is capped by CloudShadowMath.MIN_PERIOD_S).
-const POLL_S := 0.1
+const POLL_S := 0.05
 
 var _vp: SubViewport = null
 var _rect: ColorRect = null
@@ -42,6 +42,7 @@ var _pushed := Vector4(NAN, NAN, NAN, NAN)
 var _renders := 0
 var _sun := Vector3.UP
 var _sun_override := Vector3.ZERO
+var _camera: WeakRef = null
 var _active := false
 var _gain := 1.0
 var _mean := 0.0
@@ -104,6 +105,12 @@ func set_suspended(on: bool) -> void:
 func set_sun_override(dir: Vector3) -> void:
 	_sun_override = dir.normalized() if dir.length_squared() > 1e-9 else Vector3.ZERO
 	_acc = POLL_S
+
+
+## The camera the window is centred on; null = the viewport's own. A video export draws through
+## a camera of its own while the player's stays the window's current one.
+func set_camera(cam: Camera3D) -> void:
+	_camera = weakref(cam) if cam != null else null
 
 
 ## What the map last did: {active, strength, centre, extent, renders, armed, suspended, drawn, params, sun}
@@ -176,7 +183,9 @@ func _poll(_delta: float) -> void:
 		_publish(_centre, 0.0)
 		_publish_gain(1.0)
 		return
-	var cam := get_viewport().get_camera_3d() if get_viewport() != null else null
+	var cam: Camera3D = _camera.get_ref() as Camera3D if _camera != null else null
+	if cam == null or not cam.is_inside_tree():
+		cam = get_viewport().get_camera_3d() if get_viewport() != null else null
 	var cam_xz := Vector2(cam.global_position.x, cam.global_position.z) if cam != null else _centre
 	var centre := CloudShadowMath.snap_centre(cam_xz)
 	var drift: PackedVector2Array = PackedVector2Array()

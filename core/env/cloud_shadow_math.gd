@@ -12,8 +12,9 @@ extends RefCounted
 const TEX_PX := 256
 const WINDOW_M := 8000.0
 const TEXEL_M := WINDOW_M / float(TEX_PX)
-## The map is redrawn at most this often (4 Hz).
-const MIN_PERIOD_S := 0.25
+## The map is redrawn at most this often (10 Hz; it was 4, and a time-lapsed deck's shadows
+## stepped over the ground 50 m at a time).
+const MIN_PERIOD_S := 0.1
 ## A redraw when the sun has moved this far (degrees), or the drift half a texel.
 const SUN_MOVE_DEG := 0.5
 ## The sun's height is never taken lower than this when projecting (the shadow of a cloud at
@@ -137,22 +138,16 @@ static func penumbra_m(height_m: float, sun_y: float) -> float:
 ## light the ground loses on average. Low and mid layers, overlapped at random; the convective
 ## cells are left out (a few columns in an 8 km window).
 static func mean_shadow(deck: Dictionary) -> float:
-	var la = deck.get("cloud_layers_a", [])
-	if not (la is Array or la is PackedVector4Array):
-		return 0.0
-	var cells := int(deck.get("cloud_cell_count", 0))
 	var open := 1.0
-	for slot in la.size():
-		if not (la[slot] is Vector4):
-			continue
-		var v: Vector4 = la[slot]
-		var genus := int(round(v.x))
-		var cover := clampf(v.w, 0.0, 1.0)
+	for t in CloudDeck.unpack_layers(deck):
+		var ty: Dictionary = t
+		var genus := int(ty["genus"])
+		var cover := float(ty["cover"])
 		if cover < 0.01 or genus == CloudDeck.Genus.NONE or CloudDeck.etage_of(genus) > 1:
 			continue
-		if genus in [CloudDeck.Genus.TCU, CloudDeck.Genus.CB] and cells > 0:
-			cover *= lerpf(HorizonModel.TOWER_FIELD_COVER, 1.0, smoothstep(0.75, 1.0, cover))
-		var thick_km := maxf((v.z - v.y) * 0.001, 0.05)
+		if genus in [CloudDeck.Genus.TCU, CloudDeck.Genus.CB]:
+			cover *= HorizonModel.tower_field_share(cover, float(ty["towers"]))
+		var thick_km := maxf((float(ty["top"]) - float(ty["base"])) * 0.001, 0.05)
 		open *= 1.0 - cover * float(HorizonModel.OPACITY.get(genus, 1.0)) * block(genus, thick_km)
 	return clampf(1.0 - open, 0.0, 1.0)
 

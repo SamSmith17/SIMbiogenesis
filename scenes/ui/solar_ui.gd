@@ -2249,6 +2249,13 @@ func get_sky_cover() -> float:
 	return sky_cover
 
 
+## The sky's cover, storm weight and light targets for the clock's instant, now: a video
+## export or preview places its own frames and does not wait for the ten-a-second tick.
+func refresh_sky_now() -> void:
+	if main_node != null:
+		_update_weather(0.0)
+
+
 ## Where the sky's cloud cover comes from: "manual" (the player's slider or
 ## weather button), "live" (Home Assistant), "generated" (stochastic weather),
 ## "weather" (a real Open-Meteo archive / forecast sample) or "synthetic" (the

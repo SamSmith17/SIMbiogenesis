@@ -548,6 +548,22 @@ cloud_shadow_gain={
 "type": "float",
 "value": 1.0
 }
+cloud_ahead_lm={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+cloud_ahead_h={
+"type": "vec2",
+"value": Vector2(0, 0)
+}
+cloud_ahead_cells={
+"type": "vec2",
+"value": Vector2(0, 0)
+}
+cloud_evolve_km={
+"type": "float",
+"value": 0.0
+}
 water_quality={
 "type": "int",
 "value": 2

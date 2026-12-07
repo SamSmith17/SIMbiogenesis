@@ -100,6 +100,9 @@ const TOWER_CB_BULGE_H0 := 0.55
 const TOWER_CB_BULGE_H1 := 0.88
 const TOWER_CB_BULGE_TOP := 0.94
 
+## Hours between the knots of the slow random walks (`_slow_u`).
+const SLOW_U_H := 9.0
+
 const _M32 := 0xFFFFFFFF
 
 
@@ -205,6 +208,19 @@ static func _mix(a: int, b: int) -> int:
 ## 0..1 from (seed, key).
 static func _u(seed: int, key: int) -> float:
 	return float(_mix(seed, key) & 0xFFFFFF) / 16777215.0
+
+
+## A 0..1 value that WANDERS: the hash at knots SLOW_U_H hours apart, eased between
+## them. What an hour's `_u` used to give (a layer's height inside its band, how it is
+## organised) is a property of the air mass: re-drawn every hour it made every deck
+## jump up and down once an hour.
+static func _slow_u(site_seed: int, abs_hour: float, key: int) -> float:
+	var x := (abs_hour if is_finite(abs_hour) else 0.0) / SLOW_U_H + float(key) * 0.37
+	var k := int(floor(x))
+	var f := x - float(k)
+	f = f * f * (3.0 - 2.0 * f)
+	var s := _mix(site_seed, key)
+	return lerpf(_u(s, k), _u(s, k + 1), f)
 
 
 static func _hour_key(abs_hour: float) -> int:
@@ -432,10 +448,10 @@ static func resolve(s: Dictionary, abs_hour: float, site_seed: int) -> Dictionar
 
 	# --- the layer stubs -----------------------------------------------------
 	var stubs: Array = []   # {genus, raw, base, top, org, k}
-	var u_low := _u(hour_seed, 11)
-	var u_mid := _u(hour_seed, 12)
-	var u_high := _u(hour_seed, 13)
-	var u_alt := _u(hour_seed, 14)
+	var u_low := _slow_u(site_seed, abs_hour, 11)
+	var u_mid := _slow_u(site_seed, abs_hour, 12)
+	var u_high := _slow_u(site_seed, abs_hour, 13)
+	var u_alt := _slow_u(site_seed, abs_hour, 14)
 	var lcl := float(d["lcl"])
 	var precip := float(d["precip"])
 	var trop := tropopause_m(lat)
@@ -468,7 +484,7 @@ static func resolve(s: Dictionary, abs_hour: float, site_seed: int) -> Dictionar
 		if raw_high > 0.75:
 			stubs.append({"genus": Genus.CS, "raw": raw_high, "base": base_h,
 				"top": minf(hi_hi, base_h + 1500.0), "org": Org.SHEET, "k": 3})
-		elif raw_high >= 0.15 and raw_high <= 0.7 and _u(hour_seed, 15) < 0.25 and precip < 0.5:
+		elif raw_high >= 0.15 and raw_high <= 0.7 and _slow_u(site_seed, abs_hour, 15) < 0.3 and precip < 0.5:
 			# A rippled high deck (cirrocumulus) in place of streaks.
 			stubs.append({"genus": Genus.CC, "raw": raw_high, "base": base_h,
 				"top": minf(hi_hi, base_h + 600.0), "org": Org.CELLS, "k": 3})
@@ -653,6 +669,102 @@ static func blend(a: Dictionary, b: Dictionary, f: float) -> Dictionary:
 	}
 
 
+## Deck `a` on its way to deck `b`, ONE layer a height band (étage): what the driver
+## shows between two whole hours. Unlike `blend`, two types that follow each other in a
+## band are one layer whose height, depth and cover go from one to the other; its type
+## is the nearer hour's, and CloudDeckEase turns one into the other. So a change of
+## type never needs two of the sky's three layer slots, and nothing is cut to fit.
+## A band that only one deck fills fades. Cells are taken from the nearer deck.
+static func blend_etages(a: Dictionary, b: Dictionary, f: float) -> Dictionary:
+	var t := clampf(_fin(f, 0.0), 0.0, 1.0)
+	var near: Dictionary = a if t < 0.5 else b
+	var out: Array = []
+	var covers: Array = []
+	for e in 3:
+		var xa := _etage_layer(a, e)
+		var xb := _etage_layer(b, e)
+		if xa.is_empty() and xb.is_empty():
+			continue
+		var l: Dictionary
+		if xa.is_empty():
+			l = xb.duplicate()
+			l["cover"] = float(xb["cover"]) * t
+		elif xb.is_empty():
+			l = xa.duplicate()
+			l["cover"] = float(xa["cover"]) * (1.0 - t)
+		else:
+			l = (xa if t < 0.5 else xb).duplicate()
+			for k in ["base_m", "top_m", "cover"]:
+				l[k] = lerpf(float(xa[k]), float(xb[k]), t)
+		if float(l["cover"]) >= 0.005:
+			out.append(l)
+			covers.append(float(l["cover"]))
+	out.sort_custom(func(p: Dictionary, q: Dictionary) -> bool: return float(p["base_m"]) < float(q["base_m"]))
+	return {
+		"layers": out,
+		"cells": (near.get("cells", []) as Array).duplicate(true),
+		"source": str(near.get("source", "none")),
+		"inferred": bool(a.get("inferred", true)) or bool(b.get("inferred", true)),
+		"total_cover": _overlap(covers),
+	}
+
+
+## The most covering layer of an étage, {} when it has none.
+static func _etage_layer(deck: Dictionary, etage: int) -> Dictionary:
+	var best := {}
+	for l in deck.get("layers", []):
+		var ld: Dictionary = l
+		if etage_of(int(ld.get("genus", 0))) == etage \
+				and (best.is_empty() or float(ld["cover"]) > float(best["cover"])):
+			best = ld
+	return best
+
+
+# ---------------------------------------------------------------------------
+# A layer on its way from one type to another
+# ---------------------------------------------------------------------------
+
+## The covers of the two types of a layer that is `m` (0..1) of the way from one to the
+## other: the old one thins by its own cover rule (cumulus shrink, a sheet fades), the
+## new one grows, and together they always close `cover` of the sky.
+## Mirrored by cl_morph_covers in core/env/sky_clouds_cover.gdshaderinc.
+static func morph_covers(cover: float, m: float) -> Vector2:
+	var c := clampf(_fin(cover, 0.0), 0.0, 0.999)
+	var ca := c * (1.0 - clampf(_fin(m, 0.0), 0.0, 1.0))
+	return Vector2(ca, maxf(1.0 - (1.0 - c) / (1.0 - ca), 0.0))
+
+
+## The layers `to_uniforms` packed, one entry for each TYPE in the sky: {genus, org, base,
+## top (as packed), cover, towers}. A layer between two types gives two entries. Takes the
+## uniform dictionary (arrays of Vector4; without cloud_layers_b a deck with cells has
+## towers). For the readers that judge a deck by type: HorizonModel, CloudShadowMath.
+static func unpack_layers(uniforms: Dictionary) -> Array:
+	var out: Array = []
+	var la = uniforms.get("cloud_layers_a", [])
+	var lb = uniforms.get("cloud_layers_b", [])
+	if not (la is Array or la is PackedVector4Array):
+		return out
+	var has_b: bool = (lb is Array or lb is PackedVector4Array) and lb.size() == la.size()
+	var tw_def := 1.0 if int(uniforms.get("cloud_cell_count", 0)) > 0 else 0.0
+	for i in la.size():
+		if not (la[i] is Vector4):
+			continue
+		var v: Vector4 = la[i]
+		var w := Vector4(0.0, tw_def, 0.0, 0.0)
+		if has_b and lb[i] is Vector4:
+			w = lb[i]
+		var cv := Vector2(clampf(_fin(v.w, 0.0), 0.0, 1.0), 0.0)
+		if w.w > 0.003:
+			cv = morph_covers(v.w, w.w)
+		out.append({"genus": int(round(v.x)), "org": int(round(w.x)), "base": v.y, "top": v.z,
+			"cover": cv.x, "towers": w.y})
+		if w.w > 0.003:
+			var zb := int(round(w.z))
+			out.append({"genus": zb % 16, "org": zb >> 4, "base": v.y, "top": v.z,
+				"cover": cv.y, "towers": w.y})
+	return out
+
+
 # ---------------------------------------------------------------------------
 # Observed layers (slice 5: METARs)
 # ---------------------------------------------------------------------------
@@ -834,7 +946,7 @@ static func merge_observed(inferred: Dictionary, obs: Dictionary, weight: float,
 	if conv >= 0 and ctx.has("sample") and ctx.has("abs_hour"):
 		var d := _derive(ctx["sample"])
 		d["lcl"] = conv_base
-		deck["cells"] = _cells(d, float(ctx["abs_hour"]), seed_base, conv)
+		deck["cells"] = _cells(d, float(ctx.get("cell_hour", ctx["abs_hour"])), seed_base, conv)
 	return deck
 
 
@@ -913,6 +1025,8 @@ static func _cells(d: Dictionary, abs_hour: float, site_seed: int, genus: int) -
 			out.append({
 				"x_m": dist * sin(ang) + vel.x * age_s,
 				"z_m": -dist * cos(ang) - vel.y * age_s,
+				"vx_ms": vel.x,
+				"vz_ms": -vel.y,
 				"base_m": lcl,
 				"top_m": lcl + (top_full - lcl) * easing,
 				"radius_m": radius_full * (0.25 + 0.75 * maturity),
@@ -1010,11 +1124,18 @@ static func halo_of(deck: Dictionary) -> float:
 	for l in deck.get("layers", []):
 		var g := int((l as Dictionary).get("genus", 0))
 		var c := _c01(float((l as Dictionary).get("cover", 0.0)))
-		if g == Genus.CS:
-			h = maxf(h, clampf(c / 0.6, 0.0, 1.0))
-		elif g == Genus.CI:
-			h = maxf(h, 0.3 * c)
+		var m := _c01(float((l as Dictionary).get("morph", 0.0)))
+		var hl := _halo_of_type(g, c)
+		if m > 0.0:
+			hl = lerpf(hl, _halo_of_type(int((l as Dictionary).get("genus_b", 0)), c), m)
+		h = maxf(h, hl)
 	return clampf(h, 0.0, 1.0)
+
+
+static func _halo_of_type(genus: int, cover: float) -> float:
+	if genus == Genus.CS:
+		return clampf(cover / 0.6, 0.0, 1.0)
+	return 0.3 * cover if genus == Genus.CI else 0.0
 
 
 ## The étage (height band) of a genus: 0 low (St, Sc, Cu, TCu, Cb, Ns), 1 mid
@@ -1167,7 +1288,10 @@ static func _with_covers(deck: Dictionary, covers: Array) -> Dictionary:
 ## so `to_uniforms(blank(), y)` is all zeros. Heights are shifted by `ground_y`
 ## (the world Y of the site's ground). Every value is finite.
 ##   cloud_layers_a[i] = (genus, base, top, cover)
-##   cloud_layers_b[i] = (org, seed 0..1, 0, 0)
+##   cloud_layers_b[i] = (org, towers 0..1, genus_b + 16 x org_b, morph 0..1)
+## `towers` is how far a TCu / Cb deck has given way to its separate towers (1 as soon as
+## the deck has cells, unless the layer says otherwise); `morph` is how far the layer is on
+## its way to the type (genus_b, org_b), 0 = not changing. CloudDeckEase sets all three.
 ##   cloud_cells_a[i]  = (x, z, base, top)
 ##   cloud_cells_b[i]  = (radius, anvil_base, anvil_radius, maturity)
 ##   cloud_cells_c[i]  = (genus, seed 0..1 from the cell's id, 0, 0)
@@ -1178,14 +1302,16 @@ static func to_uniforms(deck: Dictionary, ground_y: float) -> Dictionary:
 	la.resize(MAX_LAYERS)
 	lb.resize(MAX_LAYERS)
 	var layers: Array = deck.get("layers", [])
+	var tw_def := 0.0 if (deck.get("cells", []) as Array).is_empty() else 1.0
 	for i in mini(layers.size(), MAX_LAYERS):
 		var l: Dictionary = layers[i]
 		la[i] = Vector4(float(int(l.get("genus", 0))),
 			gy + _fin(float(l.get("base_m", 0.0)), 0.0),
 			gy + _fin(float(l.get("top_m", 0.0)), 0.0),
 			_c01(float(l.get("cover", 0.0))))
-		lb[i] = Vector4(float(int(l.get("org", 0))),
-			float(int(l.get("seed", 0)) & 0xFFFF) / 65535.0, 0.0, 0.0)
+		var m := _c01(float(l.get("morph", 0.0)))
+		lb[i] = Vector4(float(int(l.get("org", 0))), _c01(float(l.get("towers", tw_def))),
+			float(int(l.get("genus_b", 0)) + 16 * int(l.get("org_b", 0))) if m > 0.0 else 0.0, m)
 	var ca := PackedVector4Array()
 	var cb := PackedVector4Array()
 	var cc := PackedVector4Array()

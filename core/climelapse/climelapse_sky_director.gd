@@ -8,7 +8,11 @@ extends RefCounted
 ##                the figure-eight drawn on the sky as it grows (main.gd's own
 ##                analemma, stepped once per video frame instead of per game
 ##                frame — analemma_export_begin / _step / _end)
-##   clouds       false = main.clear_sky_override for the render
+##   clouds       true = the cloud deck, drifting and changing at the pace the game
+##                would show at the video's speed: the clock is HELD by the video's
+##                claim, so this class passes the VIDEO's seconds and speed to
+##                Main.advance_clouds and CloudSkyDriver.video_step, one call a frame.
+##                false = main.clear_sky_override for the render
 ##   star_trails  1 = a long exposure that opens at dusk and grows through the
 ##                night (15°/h of arc, the sky's own rate), closes at dawn
 ##   follow       the camera keeps the sun / moon centred, or turns with the
@@ -27,6 +31,9 @@ var _ref_sky := Basis.IDENTITY
 var _ref_set := false
 var _ana_day := -1        # analemma day the clock is on (-1 = before the first)
 var _ana_h := NAN         # the instant that day shows
+var _cloud_vt := NAN      # the video second the clouds are at (NAN = not started)
+## A step longer than this is a scrub: the sky of that instant at once.
+const CLOUD_SCRUB_S := 1.0
 
 
 func _init(o: Dictionary = {}) -> void:
@@ -48,8 +55,14 @@ func begin(main: Node) -> void:
 	_ref_set = false
 	_ana_day = -1
 	_ana_h = NAN
+	_cloud_vt = NAN
 	if main == null:
 		return
+	if "cloud_video" in main:
+		main.set("cloud_video", true)
+	var drv := main.get_node_or_null("CloudSky")
+	if drv != null and drv.has_method("begin_video"):
+		drv.call("begin_video")
 	if not bool(opts.get("clouds", true)) and "clear_sky_override" in main:
 		_prev["clear_sky"] = bool(main.get("clear_sky_override"))
 		main.set("clear_sky_override", true)
@@ -69,6 +82,8 @@ func begin(main: Node) -> void:
 ## the video plays; a frame that shows the same day as the last one does not
 ## step at all.
 func place(main: Node, i: int) -> float:
+	var vt := float(i) / float(maxi(int(opts.get("fps", 30)), 1))
+	var step_s := _cloud_step(main, vt)
 	if analemma() > 0 and main != null and main.has_method("analemma_export_step"):
 		var target := ClimelapseExportOptions.analemma_day_of_frame(opts, i)
 		while _ana_day < target:
@@ -78,18 +93,53 @@ func place(main: Node, i: int) -> float:
 		var h := _ana_h
 		if is_nan(h) and main.has_method("get_absolute_hours"):
 			h = float(main.call("get_absolute_hours"))
-		_after_place(main, h)
+		_after_place(main, h, step_s)
 		return h
 	var abs_h := minf(ClimelapseExportOptions.frame_hours(opts, i), float(opts.get("end_abs", 0.0)))
-	place_at(main, abs_h)
+	_set_hours(main, abs_h)
+	_after_place(main, abs_h, step_s)
 	return abs_h
 
 
-## Continuous-time form (the preview between frames; non-analemma only).
-func place_at(main: Node, abs_h: float) -> void:
+## Continuous-time form (the preview between frames; non-analemma only). `vt` = the
+## second of the video this is.
+func place_at(main: Node, abs_h: float, vt: float) -> void:
+	var step_s := _cloud_step(main, vt)
+	_set_hours(main, abs_h)
+	_after_place(main, abs_h, step_s)
+
+
+static func _set_hours(main: Node, abs_h: float) -> void:
 	if main != null and main.has_method("set_absolute_hours"):
 		main.call("set_absolute_hours", abs_h)
-	_after_place(main, abs_h)
+
+
+## How fast the video runs the world, hours a second.
+func hours_per_second() -> float:
+	if analemma() > 0:
+		return 24.0 * float(opts.get("analemma_days_per_second", 30.0))
+	return float(opts.get("hours_per_second", 1.0))
+
+
+## Moves the clouds to video second `vt` (before the clock is placed: that writes the drift to
+## the sky). Returns the seconds they moved, or -1 when this is not the next frame.
+func _cloud_step(main: Node, vt: float) -> float:
+	var dt := vt - _cloud_vt if is_finite(_cloud_vt) else -1.0
+	_cloud_vt = vt
+	if dt < 0.0 or dt > CLOUD_SCRUB_S:
+		return -1.0
+	if dt > 0.0 and main != null and main.has_method("advance_clouds"):
+		main.call("advance_clouds", dt, hours_per_second())
+	return dt
+
+
+## The cloud shadows on the ground for this frame, round the video's own camera. Call
+## it once the camera is posed (an export's camera is not the window's).
+func place_shadows(main: Node, cam: Camera3D) -> void:
+	var shadow: Node = main.get_node_or_null("CloudShadowMap") if main != null else null
+	if shadow != null and shadow.has_method("set_camera"):
+		shadow.call("set_camera", cam)
+		shadow.call("redraw_now")
 
 
 ## Back to the first frame (the preview looping).
@@ -98,16 +148,19 @@ func restart(main: Node) -> void:
 	_ref_set = false
 	_ana_day = -1
 	_ana_h = NAN
+	_cloud_vt = NAN
 	if analemma() > 0 and main != null and main.has_method("analemma_export_begin"):
 		main.call("analemma_export_begin", float(opts.get("start_abs", 0.0)), analemma() - 1)
 
 
-func _after_place(main: Node, abs_h: float) -> void:
-	# The cloud deck follows a frame that jumped hours (the driver ticks four
-	# times a second and the export steps the clock once a frame).
+func _after_place(main: Node, abs_h: float, step_s: float) -> void:
+	# The weather's cover for THIS instant, then the deck on its way to it.
+	var solar: Node = main.get_node_or_null("UILayer/SolarUI") if main != null else null
+	if solar != null and solar.has_method("refresh_sky_now") and step_s != 0.0:
+		solar.call("refresh_sky_now")
 	var cloud_sky: Node = main.get_node_or_null("CloudSky") if main != null else null
-	if cloud_sky != null and cloud_sky.has_method("push_now"):
-		cloud_sky.call("push_now")
+	if cloud_sky != null and cloud_sky.has_method("video_step"):
+		cloud_sky.call("video_step", maxf(step_s, 0.0), hours_per_second(), step_s < 0.0)
 	if int(opts.get("star_trails", -1)) != 1:
 		return
 	var ss := _stars(main)
@@ -152,6 +205,14 @@ func end(main: Node) -> void:
 		return
 	if _prev.has("clear_sky") and "clear_sky_override" in main:
 		main.set("clear_sky_override", bool(_prev["clear_sky"]))
+	if "cloud_video" in main:
+		main.set("cloud_video", false)
+	var drv := main.get_node_or_null("CloudSky")
+	if drv != null and drv.has_method("end_video"):
+		drv.call("end_video")
+	var shadow := main.get_node_or_null("CloudShadowMap")
+	if shadow != null and shadow.has_method("set_camera"):
+		shadow.call("set_camera", null)
 	var ss := _stars(main)
 	if ss != null and _prev.has("trails"):
 		ss.star_trails = float(_prev["trails"][0])

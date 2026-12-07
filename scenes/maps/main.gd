@@ -615,6 +615,9 @@ var horizon_inputs_override : Dictionary = {}
 ## The weather's humidity and rain, read at most once a second (the model runs at 20 Hz).
 var _horizon_wx_inputs : Dictionary = {}
 var _horizon_wx_inputs_ms : int = -100000
+var _horizon_wx_inputs_h : float = -1.0e12
+## What the two are on their way to (advance_clouds).
+var _horizon_wx_target : Dictionary = {}
 
 ## Defaults for Settings → Environment's "Reset horizon & haze".
 const HORIZON_HAZE_DEFAULTS := {
@@ -856,6 +859,30 @@ var _cirrus_uv_offset : Vector2 = Vector2.ZERO
 ## (in _update_clouds). Cosmetic: not part of the deck, the sim never reads it.
 const CLOUD_DRIFT_WRAP_M := 4000000.0
 const CLOUD_DRIFT_RATE_CAP := 40.0
+## A deck takes this long (real or video seconds) to take up a new wind.
+const CLOUD_WIND_TAU_S := 10.0
+## How fast the bearing of streaks and rolls may turn, degrees a second at 1x (more as the
+## drift speeds up): a real wind turns a few tens of degrees in an hour.
+const CLOUD_TURN_DEG_S := 0.01
+## The shapes' own pace: the fine octaves slide this fast over the coarse one at 1x, so a
+## cumulus is another cloud after about ten minutes; capped later than the drift, since
+## in a time-lapse the boiling is what reads as weather.
+const CLOUD_EVOLVE_MS := 0.7
+const CLOUD_EVOLVE_RATE_CAP := 100.0
+const CLOUD_EVOLVE_MAX_KM := 400.0
+## Cover, storm weight and cirrus amount of the sky, and the horizon's damp and rain.
+const CLOUD_SHOW_TAU_S := 0.7
+var _cloud_drift_sent : PackedVector2Array = PackedVector2Array([Vector2.ZERO, Vector2.ZERO, Vector2.ZERO])
+var _cloud_ahead_lm : Vector4 = Vector4.ZERO
+var _cloud_ahead_h : Vector2 = Vector2.ZERO
+var _cloud_pattern_ang : float = 0.2 * TAU
+var _cloud_evolve_s : float = 0.0
+var _cloud_evolve_km : float = 0.0
+## What the sky shows of (clouds_cutoff, clouds_weight, cirrus_amount).
+var _sky_shown : Vector3 = Vector3( 1.0, 0.0, 0.0 )
+## A video export or preview is placing the frames: the clock is held, but time passes for
+## the clouds (ClimelapseSkyDirector calls advance_clouds).
+var cloud_video : bool = false
 var _cloud_drift_m : PackedVector2Array = PackedVector2Array([Vector2.ZERO, Vector2.ZERO, Vector2.ZERO])
 var _cloud_wind_low : Vector2 = Vector2( 4.0, 0.0 )
 var _cloud_wind_high : Vector2 = Vector2( 12.0, 0.0 )
@@ -3320,22 +3347,10 @@ func _process( delta: float ) -> void :
 		clock.day_time += delta * time_scale
 		_session_playtime_seconds += delta
 		
-		# Smoothly interpolate current wind velocity toward target
-		var vel_blend := 1.0 - exp( -delta * 0.2 )
-		if time_scale == 0.0:
-			vel_blend = 0.0
-		_current_cloud_vel = _current_cloud_vel.lerp( _target_cloud_vel, vel_blend )
-		_current_cirrus_vel = _current_cirrus_vel.lerp( _target_cirrus_vel, vel_blend )
-
-		# Accumulate UV offsets seamlessly for the sky shader (cheap — kept
-		# running even while the world is hidden so cloud position doesn't
-		# jump when the graph overlay closes).
-		var cloud_ts := time_scale
-		if time_scale > 30.0 :
-			cloud_ts = 30.0 + sqrt( time_scale - 30.0 ) * 3.0
-		_cloud_uv_offset += _current_cloud_vel * delta * cloud_ts
-		_cirrus_uv_offset += _current_cirrus_vel * delta * cloud_ts
-		_accumulate_cloud_drift( delta, cloud_ts, vel_blend )
+		# The clouds' own motion (kept running even while the world is hidden,
+		# so cloud position doesn't jump when the graph overlay closes).
+		advance_clouds( delta, time_scale )
+		_step_cloud_ground( delta )
 
 		# The graph overlay disables 3D rendering entirely while open — skip
 		# the light-placement raycast, the per-frame planet push, and the
@@ -3369,6 +3384,7 @@ func _process( delta: float ) -> void :
 			else :
 				_update_planets()
 			PerfMonitor.end("world_env")
+		_push_cloud_ahead()
 
 func _update() -> void :
 	_solar_eclipse = clock.sample_solar_eclipse()
@@ -3673,18 +3689,35 @@ static func _cloud_wind_vec( from_deg: float, speed: float, fallback_speed: floa
 	return Vector2( sin( to ), -cos( to ) ) * maxf( spd, 0.0 )
 
 
-## Per frame: eases each étage's wind toward its target (the same inertia as the
-## cloud texture's), integrates the three drift slots, wraps a slot only while
-## nothing is in its étage, and keeps the ground height under the player.
-func _accumulate_cloud_drift( delta: float, _cloud_ts: float, blend: float ) -> void :
-	_cloud_wind_low = _cloud_wind_low.lerp( _cloud_wind_low_target, blend )
-	_cloud_wind_high = _cloud_wind_high.lerp( _cloud_wind_high_target, blend )
-	# Real metres at 1x; above it the cosmetic rule (sqrt of the speed, capped), so a
-	# time-lapsed deck reads as moving and never streaks past.
-	var dt := delta * SimFxRate.target_rate( time_scale, CLOUD_DRIFT_RATE_CAP )
-	_cloud_drift_m[0] += _cloud_wind_low * dt
-	_cloud_drift_m[1] += ( _cloud_wind_low + _cloud_wind_high ) * 0.5 * dt
-	_cloud_drift_m[2] += _cloud_wind_high * dt
+## The clouds' motion over `dt` seconds with the clock running at `hours_per_s`: called
+## every frame with the game's own, and by a video (export or preview) with the VIDEO's
+## seconds and speed, whose held clock would otherwise leave every cloud standing still.
+##   * each étage's wind eases toward its target, so a deck turns along a curve;
+##   * the three drift slots integrate: real metres at 1x, above it the cosmetic rule (the
+##     square root of the speed, capped), so a time-lapsed deck moves and never streaks past;
+##   * the bearing the streaks and rolls lie along turns only as fast as the drift hides it
+##     (a pattern that swings round the zenith reads as the sky being rotated);
+##   * `cloud_evolve_km` slides the fine octaves of the noise over the coarse one: clouds
+##     change shape as they travel instead of being carried past like a photograph;
+##   * the cover, storm weight and cirrus amount of the sky ease (SolarUI sets them ten
+##     times a second, and rain starts with a jump).
+func advance_clouds( dt: float, hours_per_s: float ) -> void :
+	if hours_per_s == 0.0 or not ( dt > 0.0 ) :
+		return
+	var vel_blend := 1.0 - exp( -dt * 0.2 )
+	_current_cloud_vel = _current_cloud_vel.lerp( _target_cloud_vel, vel_blend )
+	_current_cirrus_vel = _current_cirrus_vel.lerp( _target_cirrus_vel, vel_blend )
+	# The old flat sky's scroll, in its own units, at most at the bar's Max.
+	var cloud_ts := minf( hours_per_s, 2.0 )
+	_cloud_uv_offset += _current_cloud_vel * dt * cloud_ts
+	_cirrus_uv_offset += _current_cirrus_vel * dt * cloud_ts
+	var rate := cloud_drift_rate( hours_per_s )
+	var wind_blend := 1.0 - exp( -dt / CLOUD_WIND_TAU_S )
+	_cloud_wind_low = _cloud_wind_low.lerp( _cloud_wind_low_target, wind_blend )
+	_cloud_wind_high = _cloud_wind_high.lerp( _cloud_wind_high_target, wind_blend )
+	_cloud_drift_m[0] += _cloud_wind_low * ( dt * rate )
+	_cloud_drift_m[1] += ( _cloud_wind_low + _cloud_wind_high ) * ( 0.5 * dt * rate )
+	_cloud_drift_m[2] += _cloud_wind_high * ( dt * rate )
 	for i in 3 :
 		var v := _cloud_drift_m[i]
 		if absf( v.x ) > CLOUD_DRIFT_WRAP_M or absf( v.y ) > CLOUD_DRIFT_WRAP_M :
@@ -3692,6 +3725,60 @@ func _accumulate_cloud_drift( delta: float, _cloud_ts: float, blend: float ) -> 
 				_cloud_drift_m[i] = Vector2(
 					fposmod( v.x + CLOUD_DRIFT_WRAP_M, 2.0 * CLOUD_DRIFT_WRAP_M ) - CLOUD_DRIFT_WRAP_M,
 					fposmod( v.y + CLOUD_DRIFT_WRAP_M, 2.0 * CLOUD_DRIFT_WRAP_M ) - CLOUD_DRIFT_WRAP_M )
+	if _current_cirrus_vel.length_squared() > 1e-12 :
+		var want := atan2( _current_cirrus_vel.x, _current_cirrus_vel.y )
+		var lim := deg_to_rad( CLOUD_TURN_DEG_S ) * rate * dt
+		_cloud_pattern_ang = wrapf( _cloud_pattern_ang + clampf( angle_difference( _cloud_pattern_ang, want ), -lim, lim ), -PI, PI )
+	_cloud_evolve_s += dt * SimFxRate.target_rate( hours_per_s, CLOUD_EVOLVE_RATE_CAP )
+	var show := 1.0 - exp( -dt / CLOUD_SHOW_TAU_S )
+	_sky_shown = _sky_shown.lerp( Vector3( clouds_cutoff, clouds_weight, cirrus_amount ), show )
+	for k in _horizon_wx_target :
+		var to := float( _horizon_wx_target[k] )
+		var was := float( _horizon_wx_inputs.get( k, to ) )
+		_horizon_wx_inputs[k] = lerpf( was, to, show ) if is_finite( was ) and is_finite( to ) else to
+
+
+## How fast the decks travel on screen with the clock at `hours_per_s`, x their true wind.
+static func cloud_drift_rate( hours_per_s: float ) -> float :
+	return SimFxRate.target_rate( hours_per_s, CLOUD_DRIFT_RATE_CAP )
+
+
+## The winds, the pattern's bearing and the sky's amounts as they are now, with no easing: the
+## clock was moved (CloudSkyDriver says so), or this is the first sky.
+func snap_cloud_wind() -> void :
+	_current_cloud_vel = _target_cloud_vel
+	_current_cirrus_vel = _target_cirrus_vel
+	_cloud_wind_low = _cloud_wind_low_target
+	_cloud_wind_high = _cloud_wind_high_target
+	if _target_cirrus_vel.length_squared() > 1e-12 :
+		_cloud_pattern_ang = atan2( _target_cirrus_vel.x, _target_cirrus_vel.y )
+	_sky_shown = Vector3( clouds_cutoff, clouds_weight, cirrus_amount )
+	_horizon_wx_inputs = _horizon_wx_target.duplicate()
+
+
+## How far the drift has come since it was last written to the sky material (20 times a second),
+## and the shapes' own clock, as GLOBAL uniforms: the sky moves every frame and its radiance is
+## not marked dirty by it.
+func _push_cloud_ahead() -> void :
+	var lm := _cloud_drift_m[0] - _cloud_drift_sent[0]
+	var mm := _cloud_drift_m[1] - _cloud_drift_sent[1]
+	var a := Vector4( lm.x, lm.y, mm.x, mm.y )
+	if a != _cloud_ahead_lm :
+		_cloud_ahead_lm = a
+		RenderingServer.global_shader_parameter_set( &"cloud_ahead_lm", a )
+	var h := _cloud_drift_m[2] - _cloud_drift_sent[2]
+	if h != _cloud_ahead_h :
+		_cloud_ahead_h = h
+		RenderingServer.global_shader_parameter_set( &"cloud_ahead_h", h )
+	# There and back, so it never grows past what float32 noise coordinates can carry.
+	var e := pingpong( _cloud_evolve_s * CLOUD_EVOLVE_MS * 0.001, CLOUD_EVOLVE_MAX_KM )
+	if e != _cloud_evolve_km :
+		_cloud_evolve_km = e
+		RenderingServer.global_shader_parameter_set( &"cloud_evolve_km", e )
+
+
+## Keeps the ground height under the player that the deck's heights start from.
+func _step_cloud_ground( delta: float ) -> void :
 	_cloud_ground_age_s += delta
 	if player != null :
 		var p := player.global_position
@@ -3721,9 +3808,12 @@ func _update_clouds() -> void :
 	if not is_instance_valid( environment ) :
 		return
 	var mat := environment.environment.sky.sky_material
-	mat.set_shader_parameter( "clouds_cutoff", 1.0 if clear_sky_override else clouds_cutoff )
-	mat.set_shader_parameter( "clouds_weight", 0.0 if clear_sky_override else clouds_weight )
-	mat.set_shader_parameter( "cirrus_amount", 0.0 if clear_sky_override else cirrus_amount )
+	# Eased by advance_clouds while time passes; while it stands still a change is an edit.
+	if time_scale == 0.0 and not cloud_video :
+		_sky_shown = Vector3( clouds_cutoff, clouds_weight, cirrus_amount )
+	mat.set_shader_parameter( "clouds_cutoff", 1.0 if clear_sky_override else _sky_shown.x )
+	mat.set_shader_parameter( "clouds_weight", 0.0 if clear_sky_override else _sky_shown.y )
+	mat.set_shader_parameter( "cirrus_amount", 0.0 if clear_sky_override else _sky_shown.z )
 	mat.set_shader_parameter( "rainbow_strength", rainbow_strength )
 	var m := month
 	var d := day
@@ -3754,9 +3844,11 @@ func _update_clouds() -> void :
 	# A COPY: packed arrays are shared by reference, and _sky_set keeps the
 	# value it last sent to compare against (the live array would always
 	# equal itself and never be sent again).
-	_sky_set( mat, "cloud_layer_drift_m", _cloud_drift_m.duplicate() )
+	_cloud_drift_sent = _cloud_drift_m.duplicate()
+	_sky_set( mat, "cloud_layer_drift_m", _cloud_drift_sent )
+	_push_cloud_ahead()
 	mat.set_shader_parameter( "cirrus_uv_offset", _cirrus_uv_offset )
-	mat.set_shader_parameter( "cirrus_direction", fmod( atan2( _current_cirrus_vel.x, _current_cirrus_vel.y ) / TAU, 1.0 ) )
+	mat.set_shader_parameter( "cirrus_direction", _cloud_pattern_ang / TAU )
 	
 	# Mackerel sky dynamically tied to cloud speed
 	var wave_freq = (10.0 + _current_cirrus_vel.length() * 5.0) * cirrus_wave_frequency_scale
@@ -4074,14 +4166,19 @@ func _horizon_for_weather( clear_haze : Color, twilight_amount : float, night_am
 		if drv != null and drv.has_method( "pushed_uniforms" ) :
 			inp[ "deck" ] = drv.call( "pushed_uniforms" )
 		var now_ms := Time.get_ticks_msec()
-		if now_ms - _horizon_wx_inputs_ms > 1000 :
+		var now_h := float( get_absolute_hours() )
+		if now_ms - _horizon_wx_inputs_ms > 1000 or absf( now_h - _horizon_wx_inputs_h ) > 0.1 :
 			_horizon_wx_inputs_ms = now_ms
+			_horizon_wx_inputs_h = now_h
 			var rh := WeatherService.humidity_pct( month, day, day_time )
 			var rain := WeatherService.rain_rate_mmh( month, day, day_time )
-			_horizon_wx_inputs = {
+			_horizon_wx_target = {
 				"rh": rh / 100.0 if is_finite( rh ) else NAN,
 				"rain_mmh": rain if is_finite( rain ) else 0.0,
 			}
+			# advance_clouds eases toward it while time passes.
+			if _horizon_wx_inputs.is_empty() or ( time_scale == 0.0 and not cloud_video ) :
+				_horizon_wx_inputs = _horizon_wx_target.duplicate()
 		inp.merge( _horizon_wx_inputs, true )
 		inp.merge( horizon_inputs_override, true )
 	var m := _sky_material()

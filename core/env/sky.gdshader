@@ -82,7 +82,7 @@ group_uniforms clouds;
 	// cloud_cells_* slots are for the towers of the half-resolution pass (Phase 4): packed and pushed
 	// since slice 4a; the towers of slice 4b read them (cl_towers_traced, cl_towers_flat).
 	uniform vec4 cloud_layers_a[3];     // per layer: ( genus id, base y, top y, cover ); y = world metres (the ground's y is already added)
-	uniform vec4 cloud_layers_b[3];     // per layer: ( organisation id, seed 0..1, 0, 0 )
+	uniform vec4 cloud_layers_b[3];     // per layer: ( organisation id, towers 0..1, second type = genus + 16 x organisation, morph 0..1 toward it )
 	uniform vec4 cloud_cells_a[8];      // per convective cell: ( x, z, base y, top y ), metres east / south of the site
 	uniform vec4 cloud_cells_b[8];      // ( radius, anvil base y, anvil radius, maturity 0..1 )
 	uniform vec4 cloud_cells_c[8];      // ( genus id, seed 0..1, 0, 0 )
@@ -93,6 +93,12 @@ group_uniforms clouds;
 	uniform float cloud_halo = 0.0;     // 22 degree halo strength: only a high ice sheet carries one
 	uniform vec2 cloud_layer_drift_m[3]; // accumulated drift in metres ( x east, z south ) per ETAGE: 0 low, 1 mid, 2 high wind
 	uniform float cloud_ground_y = 0.0; // world y of the ground under the player
+	// Motion between two pushes of the material (Main and CloudSkyDriver, every frame). Globals,
+	// because a write to the material re-renders the sky's radiance and a global does not.
+	global uniform vec4 cloud_ahead_lm;    // drift since cloud_layer_drift_m was sent, metres: ( low x, z, mid x, z )
+	global uniform vec2 cloud_ahead_h;     // the high etage's
+	global uniform vec2 cloud_ahead_cells; // the convective cells' since cloud_cells_a was sent
+	global uniform float cloud_evolve_km;  // how far the fine octaves have slid over the coarse one
 	uniform float clouds_scale : hint_range( 0.0, 4.0, 0.01 ) = 1.0;
 	uniform float clouds_cutoff : hint_range( 0.0, 1.0, 0.01 ) = 0.3;
 	uniform float clouds_fuzziness : hint_range( 0.0, 2.0, 0.01 ) = 0.5;

@@ -67,39 +67,41 @@ const DUSK_TINT := Color(0.80, 0.72, 0.90)
 const NIGHT_HAZE := Color(0.02, 0.015, 0.04)
 
 
+## How much of its cover a TCu / Cb deck keeps once its towers are drawn as themselves
+## (`towers` 0..1). Mirrors cl_tower_field (core/env/sky_clouds_cover.gdshaderinc).
+static func tower_field_share(cover: float, towers: float) -> float:
+	var closed := smoothstep(0.75, 1.0, cover)
+	return lerpf(1.0, lerpf(TOWER_FIELD_COVER, 1.0, closed), clampf(towers, 0.0, 1.0))
+
+
 ## What a deck (CloudDeck.to_uniforms' shape) means for the horizon:
 ## {cover: opaque cover of the low and mid layers 0..1, grey: underside brightness as a share
 ## of the underside colour (1 = no deck), high: cover of thin ice cloud above}.
 static func deck_summary(uniforms: Dictionary) -> Dictionary:
-	# A PackedVector4Array from the driver, or a plain Array of Vector4 in a test.
-	var la = uniforms.get("cloud_layers_a", [])
-	if not (la is Array or la is PackedVector4Array):
-		la = []
-	var cells := int(uniforms.get("cloud_cell_count", 0))
+	# One entry per TYPE in the sky (a layer changing type gives two), lowest first.
+	var types := CloudDeck.unpack_layers(uniforms)
 	var open := 1.0
 	var grey_sum := 0.0
 	var w_sum := 0.0
 	var high := 0.0
 	var lit_above := 1.0
 	# From the top slot down, so each layer knows what the layers above take.
-	for slot in range(la.size() - 1, -1, -1):
-		if not (la[slot] is Vector4):
-			continue
-		var v: Vector4 = la[slot]
-		var genus := int(round(float(v.x)))
-		var cover := clampf(float(v.w), 0.0, 1.0)
+	for slot in range(types.size() - 1, -1, -1):
+		var ty: Dictionary = types[slot]
+		var genus := int(ty["genus"])
+		var cover := float(ty["cover"])
 		if cover < 0.01 or genus == CloudDeck.Genus.NONE:
 			continue
 		if not OPACITY.has(genus):
 			high = maxf(high, cover)
 			lit_above *= 1.0 - cover * 0.3
 			continue
-		var thick_km := maxf((float(v.z) - float(v.y)) * 0.001, 0.05)
+		var thick_km := maxf((float(ty["top"]) - float(ty["base"])) * 0.001, 0.05)
 		var cellular: bool = genus in [CloudDeck.Genus.CU, CloudDeck.Genus.TCU, CloudDeck.Genus.CB,
 			CloudDeck.Genus.SC, CloudDeck.Genus.AC]
 		var c := cover
-		if genus in [CloudDeck.Genus.TCU, CloudDeck.Genus.CB] and cells > 0:
-			c = cover * lerpf(TOWER_FIELD_COVER, 1.0, smoothstep(0.75, 1.0, cover))
+		if genus in [CloudDeck.Genus.TCU, CloudDeck.Genus.CB]:
+			c = cover * tower_field_share(cover, float(ty["towers"]))
 		# clouds_layered: depth = thick x (cover, or 0.5 + 0.5 cover for cells) x thin.
 		var depth := thick_km * (0.5 + 0.5 * c if cellular else c)
 		if genus == CloudDeck.Genus.AC:

@@ -2,7 +2,7 @@
 //
 // Included by core/env/sky.gdshader AFTER its noise functions and BEFORE sky(). Functions and
 // constants only: every uniform read here (cloud_layers_a / _b, cloud_layer_drift_m, cloud_halo,
-// cloud_ground_y, the clouds_* palette, cirrus_*, horizon_height, hazard_haze, clouds_weight,
+// cloud_ground_y, the globals cloud_ahead_* and cloud_evolve_km, the clouds_* palette, cirrus_*, horizon_height, hazard_haze, clouds_weight,
 // storm_cloud_color, weather_air / weather_air_color) is declared in sky.gdshader, and the noise it calls (single_value_cubic,
 // gen_cirrus_noise) is defined there, above the include line.
 //
@@ -22,7 +22,8 @@
 //
 // Cost, in cubic-noise evaluations per pixel: St 2, Sc 4, Cu / TCu / Cb 6, Ns 3, Ac 3, Cc 3,
 // As 2, Cs 2, Ci 3. Three layers: 13 at most (Cu + Sc + Ci), 9 to 12 as a rule. The old two
-// blocks cost 11.
+// blocks cost 11. A layer on its way from one type to another (cloud_layers_b.w) draws both for
+// those seconds.
 
 #include "res://core/env/sky_clouds_cover.gdshaderinc"
 
@@ -37,7 +38,7 @@ vec3 cl_cirrus( vec2 rel_km, vec2 base_km, vec2 wind_u, float cover, float foot_
 	float cross_km = dot( rel_km, wind_v );
 	// Cirrus comes in bands: a broad octave (drawn out a little along the wind) moves the
 	// threshold, and bends the streaks that run through it, as fallstreaks hook.
-	float band = cl_nk( 53, base_km + wind_u * ( along_km * 0.5 ) + wind_v * cross_km, 0.11, foot_km ) / CL_NOISE_SD;
+	float band = cl_nk( 53, base_km + wind_u * ( along_km * 0.5 ) + wind_v * cross_km + cl_evo( vec2( 2.0, 1.5 ) ), 0.11, foot_km ) / CL_NOISE_SD;
 	cross_km += band * 1.1;
 	// Per km: today's streak scale as it looked overhead under a 9 km deck.
 	float freq = max( cirrus_scale, 0.1 ) * 0.061;
@@ -157,9 +158,6 @@ const float CL_TW_FAR_KM = 110.0;
 const float CL_TW_TILE_R = 3.4;
 const float CL_TW_TILE_MIN = 2.6;
 const float CL_TW_TILE_MAX = 8.0;
-// With towers in the sky, a broken TCu or Cb deck keeps this share of its cover ( the rest
-// is the towers ).
-const float CL_TW_FIELD_COVER = 0.25;
 // The drawn radius of a tower as a share of its cell's: a towering cumulus is taller than wide.
 const float CL_TW_R_TCU = 0.62;
 const float CL_TW_R_CB = 0.85;
@@ -212,6 +210,14 @@ bool cl_cyl( vec3 ro, vec3 rd, vec2 c, float r, float y0, float y1, out float t0
 	return true;
 }
 
+// Where in the noise volume cell i's billows are: its own place (by the cell's seed, so a slot
+// changing hands never changes a cloud), rising slowly so that a tower boils.
+vec3 cl_cell_noff( int i )
+{
+	float seed = cloud_cells_c[i].y;
+	return vec3( seed > 0.00001 ? seed * 37.0 : float( i ) * 5.3 ) - vec3( 0.0, cloud_evolve_km * 1.5, 0.0 );
+}
+
 // Cell i as the tower code wants it:
 //   c   the tower's axis ( x, z )            ca  the anvil's centre ( x, z )
 //   hv  ( base y, top y, anvil base y, ground y ), lowered by the Earth's curve
@@ -221,7 +227,7 @@ bool cl_cell( int i, vec3 ro, vec2 wind_u, out vec2 c, out vec2 ca, out vec4 hv,
 {
 	vec4 a = cloud_cells_a[i];
 	vec4 b = cloud_cells_b[i];
-	c = a.xy * 0.001;
+	c = ( a.xy + cloud_ahead_cells ) * 0.001;
 	float r = b.x * 0.001 * ( int( cloud_cells_c[i].x + 0.5 ) == CL_GENUS_CB ? CL_TW_R_CB : CL_TW_R_TCU );
 	// An anvil base of exactly 0 means the cell has no anvil.
 	float ar = abs( b.y ) > 0.001 ? b.z * 0.001 : 0.0;
@@ -614,7 +620,7 @@ vec4 cl_towers_traced( vec3 eye, vec3 cam_pos, vec3 sun_dir, float sun_dist )
 		float a1;
 		if( !cl_body_span( ro, eye, c, hv, rv, CL_TW_PAD, a0, a1 ) || a0 >= t_hit )
 			continue;
-		vec3 noff = vec3( cloud_cells_c[i].y * 37.0 + float( i ) * 5.3 );
+		vec3 noff = cl_cell_noff( i );
 		float t = cl_stem_hit( ro, eye, a0, a1, c, hv, rv, noff, steps, relax, fine );
 		if( t >= 0.0 && t < t_hit )
 		{
@@ -637,7 +643,7 @@ vec4 cl_towers_traced( vec3 eye, vec3 cam_pos, vec3 sun_dir, float sun_dist )
 			vec4 rv;
 			if( !cl_cell( i, ro, wind_u, c, ca, hv, rv ) )
 				continue;
-			vec3 noff = vec3( cloud_cells_c[i].y * 37.0 + float( i ) * 5.3 );
+			vec3 noff = cl_cell_noff( i );
 			if( pass == 0 )
 				cl_rain_over( ro, eye, t_hit, c, hv, rv, noff, sun_alt_deg, acc, trans );
 			else
@@ -652,7 +658,7 @@ vec4 cl_towers_traced( vec3 eye, vec3 cam_pos, vec3 sun_dir, float sun_dist )
 		vec4 hv;
 		vec4 rv;
 		cl_cell( hit, ro, wind_u, c, ca, hv, rv );
-		vec3 noff = vec3( cloud_cells_c[hit].y * 37.0 + float( hit ) * 5.3 );
+		vec3 noff = cl_cell_noff( hit );
 		float cell_top = max( hv.y, rv.y > 0.2 ? hv.z + CL_ANVIL_DEPTH_KM : hv.y );
 		acc += cl_stem_colour( ro + eye * t_hit, eye, ldir, c, ca, hv, rv, noff, lm, sun_alt_deg, forward, cell_top ) * trans;
 		trans = 0.0;
@@ -700,7 +706,7 @@ vec4 cl_towers_flat( vec3 eye, vec3 cam_pos, vec3 sun_dir, float sun_dist )
 		float ta = dot( c - ro.xz, eye.xz ) / eh2;
 		if( ta <= 0.0 || ta >= t_hit )
 			continue;
-		vec3 noff = vec3( cloud_cells_c[i].y * 37.0 + float( i ) * 5.3 );
+		vec3 noff = cl_cell_noff( i );
 		vec3 p = ro + eye * ta;
 		float f = cl_stem_field( p, c, hv, rv, noff, 1.0 );
 		float a = smoothstep( 0.0, 0.06, f );
@@ -743,7 +749,7 @@ vec4 cl_towers_flat( vec3 eye, vec3 cam_pos, vec3 sun_dir, float sun_dist )
 		vec4 rv;
 		if( !cl_cell( i, ro, wind_u, c, ca, hv, rv ) )
 			continue;
-		vec3 noff = vec3( cloud_cells_c[i].y * 37.0 + float( i ) * 5.3 );
+		vec3 noff = cl_cell_noff( i );
 		// Rain: the chord through the shaft and one sample at its middle.
 		float t0;
 		float t1;
@@ -833,6 +839,119 @@ vec4 cl_tower_finish( vec4 tw, vec2 th, float mu, vec3 sun_dir, vec3 sky_color, 
 	return vec4( body, tw.a * low_fade );
 }
 
+// What one TYPE of cloud looks like in this pixel.
+struct ClLook
+{
+	vec3 shape;      // ( share hidden, core, sunlit share ), as the recipes return it
+	float opacity;
+	float grey;      // how dark a thick underside gets, as a share of white
+	float ice;       // 1 = thin ice cloud, lit all the way through
+	float cells;     // 1 = separate clouds, each as thick as the layer
+	float low;       // 1 = takes the storm darkening
+	float thin;      // share of the layer's depth that shades its underside
+	float smudge;    // 1 = altostratus: the sun is a wide smudge through it
+	float ring;      // 1 = cirrostratus: carries the halo
+};
+
+ClLook cl_look( int genus, int org, float cover, float towers, vec2 rel_km, vec2 base_km, vec2 wind_u,
+		vec3 eye, float mu, float cam_h, float h_base, float thick, float foot )
+{
+	vec2 p = base_km + rel_km;
+	vec3 shape = vec3( 0.0 );
+	float grey = 0.7;
+	float ice = 0.0;
+	float cells = 0.0;
+	float low = 0.0;
+	float thin = 1.0;
+	float smudge = 0.0;
+	float ring = 0.0;
+	if( genus == CL_GENUS_CU || genus == CL_GENUS_TCU || genus == CL_GENUS_CB )
+	{
+		float heavy = cl_heavy( genus, org, cover, towers );
+		float field_cover = genus == CL_GENUS_CU ? cover : cover * cl_tower_field( cover, towers );
+		float lift = min( thick * 0.5, mix( 0.35, 1.2, heavy ) );
+		float dist_up = cl_shell_t( mu, cam_h, h_base + lift );
+		shape = cl_cumulus( p, base_km + eye.xz * dist_up, field_cover, foot, heavy );
+		grey = mix( 0.76, 0.46, heavy );
+		cells = 1.0;
+		low = 1.0;
+	}
+	else if( genus == CL_GENUS_SC )
+	{
+		float across = org == CL_ORG_ROLLS ? 0.4 : ( org == CL_ORG_SHEET ? 0.65 : 0.8 );
+		shape = cl_stratocumulus( p, cl_aniso( rel_km, base_km, wind_u, across ), cover, foot,
+			org == CL_ORG_SHEET ? 1.0 : 0.3 );
+		grey = 0.68;
+		cells = 1.0;
+		low = 1.0;
+	}
+	else if( genus == CL_GENUS_ST )
+	{
+		shape = cl_stratus( p, cover, foot );
+		grey = 0.62;
+		low = 1.0;
+	}
+	else if( genus == CL_GENUS_NS )
+	{
+		shape = cl_nimbostratus( p, cover, foot );
+		grey = 0.36;
+		low = 1.0;
+	}
+	else if( genus == CL_GENUS_AC )
+	{
+		float lumpy = org == CL_ORG_TOWERS ? 1.0 : 0.0;
+		float across = ( org == CL_ORG_ROLLS || org == CL_ORG_STREAKS ) ? 0.45 : 1.0;
+		shape = cl_cellular( p, cl_aniso( rel_km, base_km, wind_u, across ), cover, foot,
+			mix( 0.2, 0.3, lumpy ), lumpy );
+		grey = 0.82;
+		cells = 1.0;
+		thin = 0.4;
+	}
+	else if( genus == CL_GENUS_CC )
+	{
+		shape = cl_cellular( p, cl_aniso( rel_km, base_km, wind_u, 0.4 ), cover, foot, 0.09, 0.0 );
+		ice = 1.0;
+	}
+	else if( genus == CL_GENUS_AS )
+	{
+		shape = cl_veil_sheet( p, p, cover, foot, 0.0 );
+		grey = 0.66;
+		smudge = 1.0;
+	}
+	else if( genus == CL_GENUS_CS )
+	{
+		shape = cl_veil_sheet( p, cl_aniso( rel_km, base_km, wind_u, 3.0 ), cover, foot, 1.0 );
+		ice = 1.0;
+		ring = 1.0;
+	}
+	else
+	{
+		// Ci, and any genus this file does not know.
+		shape = cl_cirrus( rel_km, base_km, wind_u, cover, foot );
+		ice = 1.0;
+	}
+	shape.x = clamp( shape.x, 0.0, 1.0 ) * cl_faint( cover );
+	return ClLook( shape, cl_opacity( genus ), grey, ice, cells, low, thin, smudge, ring );
+}
+
+// Two types of one layer in one pixel: what each hides adds up, and the cloud's character is
+// that of whichever of them is there. `m` is the morph, for a pixel that holds neither.
+ClLook cl_look_mix( ClLook a, ClLook b, float m )
+{
+	float wa = a.shape.x * a.opacity;
+	float wb = b.shape.x * b.opacity;
+	float t = wa + wb > 0.0005 ? wb / ( wa + wb ) : m;
+	return ClLook( vec3( 1.0 - ( 1.0 - wa ) * ( 1.0 - wb ), mix( a.shape.yz, b.shape.yz, t ) ), 1.0,
+		mix( a.grey, b.grey, t ), mix( a.ice, b.ice, t ), mix( a.cells, b.cells, t ), mix( a.low, b.low, t ),
+		mix( a.thin, b.thin, t ), mix( a.smudge, b.smudge, t ), mix( a.ring, b.ring, m ) );
+}
+
+// The drift of an etage since the last push of cloud_layer_drift_m, metres (Main, every frame).
+vec2 cl_ahead_m( int etage )
+{
+	return etage == 0 ? cloud_ahead_lm.xy : ( etage == 1 ? cloud_ahead_lm.zw : cloud_ahead_h );
+}
+
 // The deck over `col` (the sky with sun, moon, stars and aurora already in it), for a view ray
 // `eye` from a camera at world `cam_pos`. The other arguments are sky()'s shared values: the
 // sun's direction, the sky gradient colour, the warm sun tint, the reddening ramp, the sunset
@@ -886,7 +1005,8 @@ vec3 clouds_layered( vec3 col, vec3 eye, vec3 cam_pos, vec3 sun_dir, vec3 sky_co
 	for( int j = 2; j > 0; j-- )
 	{
 		float cj = clamp( cloud_layers_a[j].w, 0.0, 1.0 );
-		lit_slot[j - 1] = lit_slot[j] * ( cj < 0.01 ? 1.0 : 1.0 - cj * cl_opacity( int( cloud_layers_a[j].x + 0.5 ) ) * 0.6 );
+		float oj = mix( cl_opacity( int( cloud_layers_a[j].x + 0.5 ) ), cl_opacity( int( cloud_layers_b[j].z + 0.5 ) % 16 ), cloud_layers_b[j].w );
+		lit_slot[j - 1] = lit_slot[j] * ( 1.0 - cj * oj * 0.6 );
 	}
 	vec3 halo = vec3( 0.0 );
 	vec3 acc = vec3( 0.0 );     // the cloud light gathered so far
@@ -901,10 +1021,11 @@ vec3 clouds_layered( vec3 col, vec3 eye, vec3 cam_pos, vec3 sun_dir, vec3 sky_co
 		float lit_above = lit_slot[slot];
 		vec4 la = cloud_layers_a[slot];
 		float cover = clamp( la.w, 0.0, 1.0 );
-		if( cover < 0.01 )
+		if( cover < 0.003 )
 			continue;
+		vec4 lb = cloud_layers_b[slot];
 		int genus = int( la.x + 0.5 );
-		int org = int( cloud_layers_b[slot].x + 0.5 );
+		int org = int( lb.x + 0.5 );
 		float h_base = ( la.y - cloud_ground_y ) * 0.001;
 		if( tower_due && h_base >= tower_h )
 		{
@@ -928,89 +1049,24 @@ vec3 clouds_layered( vec3 col, vec3 eye, vec3 cam_pos, vec3 sun_dir, vec3 sky_co
 		float mu_s = sqrt( mu * mu + 2.0 * dh / CL_EARTH_R_KM );
 		float foot = dist * CL_PIXEL_RAD / max( mu_s, 0.02 );
 		int etage = cl_etage( genus );
-		vec2 base_km = cam_km - cloud_layer_drift_m[etage] * CL_DRIFT_KM;
+		vec2 base_km = cam_km - ( cloud_layer_drift_m[etage] + cl_ahead_m( etage ) ) * CL_DRIFT_KM;
 		vec2 rel_km = eye.xz * dist;
-		vec2 p = base_km + rel_km;
 
-		vec3 shape = vec3( 0.0 );
-		float opacity = cl_opacity( genus );
-		float grey = 0.7;      // how dark a thick underside gets, as a share of white
-		float ice = 0.0;        // 1 = thin ice cloud, lit all the way through
-		float cells = 0.0;      // 1 = separate clouds, each as thick as the layer
-		float low = 0.0;        // 1 = takes the storm darkening
-		float thin = 1.0;       // share of the layer's depth that shades its underside
-		if( genus == CL_GENUS_CU || genus == CL_GENUS_TCU || genus == CL_GENUS_CB )
-		{
-			float heavy = ( genus == CL_GENUS_CU && org != CL_ORG_TOWERS ) ? 0.0 : 1.0;
-			float field_cover = cover;
-			if( genus != CL_GENUS_CU && cloud_cell_count > 0 )
-			{
-				// The towers are drawn as themselves: the deck they grow from is the field
-				// of small cumulus between them. An overcast deck stays ( the towers are
-				// embedded in it ).
-				float closed = smoothstep( 0.75, 1.0, cover );
-				heavy = closed;
-				field_cover = cover * mix( CL_TW_FIELD_COVER, 1.0, closed );
-			}
-			float lift = min( thick * 0.5, mix( 0.35, 1.2, heavy ) );
-			float dist_up = cl_shell_t( mu, cam_h, h_base + lift );
-			shape = cl_cumulus( p, base_km + eye.xz * dist_up, field_cover, foot, heavy );
-			grey = mix( 0.76, 0.46, heavy );
-			cells = 1.0;
-			low = 1.0;
-		}
-		else if( genus == CL_GENUS_SC )
-		{
-			float across = org == CL_ORG_ROLLS ? 0.4 : ( org == CL_ORG_SHEET ? 0.65 : 0.8 );
-			shape = cl_stratocumulus( p, cl_aniso( rel_km, base_km, wind_u, across ), cover, foot,
-				org == CL_ORG_SHEET ? 1.0 : 0.3 );
-			grey = 0.68;
-			cells = 1.0;
-			low = 1.0;
-		}
-		else if( genus == CL_GENUS_ST )
-		{
-			shape = cl_stratus( p, cover, foot );
-			grey = 0.62;
-			low = 1.0;
-		}
-		else if( genus == CL_GENUS_NS )
-		{
-			shape = cl_nimbostratus( p, cover, foot );
-			grey = 0.36;
-			low = 1.0;
-		}
-		else if( genus == CL_GENUS_AC )
-		{
-			float lumpy = org == CL_ORG_TOWERS ? 1.0 : 0.0;
-			float across = ( org == CL_ORG_ROLLS || org == CL_ORG_STREAKS ) ? 0.45 : 1.0;
-			shape = cl_cellular( p, cl_aniso( rel_km, base_km, wind_u, across ), cover, foot,
-				mix( 0.2, 0.3, lumpy ), lumpy );
-			grey = 0.82;
-			cells = 1.0;
-			thin = 0.4;
-		}
-		else if( genus == CL_GENUS_CC )
-		{
-			shape = cl_cellular( p, cl_aniso( rel_km, base_km, wind_u, 0.4 ), cover, foot, 0.09, 0.0 );
-			ice = 1.0;
-		}
-		else if( genus == CL_GENUS_AS )
-		{
-			shape = cl_veil_sheet( p, p, cover, foot, 0.0 );
-			grey = 0.66;
-		}
-		else if( genus == CL_GENUS_CS )
-		{
-			shape = cl_veil_sheet( p, cl_aniso( rel_km, base_km, wind_u, 3.0 ), cover, foot, 1.0 );
-			ice = 1.0;
-		}
-		else
-		{
-			// Ci, and any genus this file does not know.
-			shape = cl_cirrus( rel_km, base_km, wind_u, cover, foot );
-			ice = 1.0;
-		}
+		int zb = int( lb.z + 0.5 );
+		float morph = clamp( lb.w, 0.0, 1.0 );
+		vec2 cv = vec2( cover, 0.0 );
+		if( morph > 0.003 )
+			cv = cl_morph_covers( cover, morph );
+		ClLook k = cl_look( genus, org, cv.x, lb.y, rel_km, base_km, wind_u, eye, mu, cam_h, h_base, thick, foot );
+		if( morph > 0.003 )
+			k = cl_look_mix( k, cl_look( zb % 16, zb / 16, cv.y, lb.y, rel_km, base_km, wind_u, eye, mu, cam_h, h_base, thick, foot ), morph );
+		vec3 shape = k.shape;
+		float opacity = k.opacity;
+		float grey = k.grey;
+		float ice = k.ice;
+		float cells = k.cells;
+		float low = k.low;
+		float thin = k.thin;
 
 		// ---- Light --------------------------------------------------------------------------
 		// The sun's altitude over THIS layer's own horizon: a high cloud is still lit after
@@ -1044,11 +1100,9 @@ vec3 clouds_layered( vec3 col, vec3 eye, vec3 cam_pos, vec3 sun_dir, vec3 sky_co
 		// Thin cloud in front of the sun whitens; a thin edge near it gets a warm lining.
 		body = mix( body, sun_col, forward * direct * ( 1.0 - 0.7 * shape.y * ( 1.0 - ice ) ) * mix( 1.0, 0.1, dark * ( 1.0 - ice ) ) );
 		body += sun_warm * lining * ( 1.0 - shape.y ) * shape.x * ( 0.6 + sun_redden * 1.4 ) * direct;
-		if( genus == CL_GENUS_AS )
-		{
-			// The sun through altostratus: a wide smudge round the dimmed disc.
-			body += sun_col * exp( -sun_ang_deg * sun_ang_deg / 64.0 ) * 0.55 * direct;
-		}
+		// The sun through altostratus: a wide smudge round the dimmed disc.
+		if( k.smudge > 0.0 )
+			body += sun_col * exp( -sun_ang_deg * sun_ang_deg / 64.0 ) * 0.55 * direct * k.smudge;
 		// Night: the cloud takes the sky's colour, as today, less so while the sun still
 		// reaches the layer.
 		body = mix( body, sky_color, clamp( night_amount, 0.0, 0.98 ) * ( 1.0 - 0.8 * sunlit * after_sunset ) );
@@ -1070,7 +1124,7 @@ vec3 clouds_layered( vec3 col, vec3 eye, vec3 cam_pos, vec3 sun_dir, vec3 sky_co
 		acc += body * ( alpha * seen );
 
 		// ---- The 22 degree halo: a high ice sheet only ---------------------------------------
-		if( genus == CL_GENUS_CS && cloud_halo > 0.01 && sun_dir.y > -0.02 )
+		if( k.ring > 0.0 && cloud_halo > 0.01 && sun_dir.y > -0.02 )
 		{
 			float off = sun_ang_deg - CL_HALO_DEG;
 			if( off > -1.0 && off < 7.0 )
@@ -1082,7 +1136,7 @@ vec3 clouds_layered( vec3 col, vec3 eye, vec3 cam_pos, vec3 sun_dir, vec3 sky_co
 				float veil = 0.35 + 0.65 * clamp( shape.x, 0.0, 1.0 );
 				float day = smoothstep( -0.02, 0.06, sun_dir.y ) * ( 1.0 - night_amount );
 				// The layers below hide it; its own veil does not.
-				halo += ring_col * ( ring * cloud_halo * sheet_thin * veil * day * lit_above * below_it * low_fade * 0.18 * seen );
+				halo += ring_col * ( ring * k.ring * cloud_halo * sheet_thin * veil * day * lit_above * below_it * low_fade * 0.18 * seen );
 			}
 		}
 		seen *= 1.0 - alpha;

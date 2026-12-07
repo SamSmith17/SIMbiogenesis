@@ -202,6 +202,7 @@ func _run_capture(loader: Node, opts: Dictionary, camera: ClimelapseCameraRig) -
 		var pose := sky.camera_pose(main, camera.pose_at(abs_h, t_norm))
 		lock_cam.transform = pose.get("xform", camera.global_xform)
 		lock_cam.fov = float(pose.get("fov", camera.fov))
+		sky.place_shadows(main, lock_cam)
 		if tc_label != null:
 			tc_label.text = ClimelapseExportOptions.timecode_at(abs_h)
 

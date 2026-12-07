@@ -402,9 +402,11 @@ static func span_label(hours: float) -> String:
 
 # --- remembered choices -------------------------------------------------------
 
+## `clouds` is not among them: a clear sky is picked for one video. Remembered, it
+## left every later preview and export without clouds and nothing said why.
 const _PERSIST_KEYS := ["hours_per_second", "fps", "width", "height", "folder", "quality",
 	"shadows", "msaa", "taa", "settle_frames", "timecode", "crf", "analemma", "analemma_days_per_second",
-	"clouds", "star_trails", "follow", "camera_timing"]
+	"star_trails", "follow", "camera_timing"]
 
 
 static func load_prefs(path: String = CFG_PATH) -> Dictionary:

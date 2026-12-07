@@ -214,8 +214,8 @@ func _test_mirrors() -> void:
 		and cover.contains("if( genus == CL_GENUS_ST ) return 0.97;") and is_equal_approx(float(HorizonModel.OPACITY[G.ST]), 0.97)
 		and cover.contains("if( genus == CL_GENUS_AS ) return 0.92;") and is_equal_approx(float(HorizonModel.OPACITY[G.AS]), 0.92)
 		and cover.contains("if( genus == CL_GENUS_AC ) return 0.9;") and is_equal_approx(float(HorizonModel.OPACITY[G.AC]), 0.9))
-	_check("the tower field cover is the sky include's",
-		absf(_float_after(inc, "const float CL_TW_FIELD_COVER =") - HorizonModel.TOWER_FIELD_COVER) < 1e-6)
+	_check("the tower field cover is the cover include's",
+		absf(_float_after(cover, "const float CL_TW_FIELD_COVER =") - HorizonModel.TOWER_FIELD_COVER) < 1e-6)
 	_check("the sky declares the weather's airlight, and uses it only from cloud detail 1",
 		sky.contains("uniform vec3 weather_air_color : source_color") and sky.contains("uniform float weather_air :")
 		and sky.contains("if( weather_air > 0.001 && cloud_detail >= 1 )"))
