@@ -552,3 +552,19 @@ water_quality={
 "type": "int",
 "value": 2
 }
+fx_time_water={
+"type": "float",
+"value": 0.0
+}
+water_sky_zenith={
+"type": "vec4",
+"value": Vector4(0.18, 0.32, 0.6, 1)
+}
+water_sky_horizon={
+"type": "vec4",
+"value": Vector4(0.55, 0.65, 0.75, 0)
+}
+water_wind={
+"type": "vec4",
+"value": Vector4(0, 0, 0.3, 0)
+}

@@ -253,18 +253,16 @@ func _phase(label: String, main: Node, pm: Node, tree: SceneTree) -> void:
 ## 48x27 grid that went dark against the frame before it.
 func _redrape_probe(main: Node, loader: Node, tree: SceneTree) -> void:
 	var water := loader.get("_water_root") as Node3D
-	var best: ReflectionProbe = null
+	# The still water's own bounds (every ordinary lake is one mesh).
+	var lakes: MeshInstance3D = null
 	if water != null:
-		for p in water.find_children("*", "ReflectionProbe", true, false):
-			var rp := p as ReflectionProbe
-			if best == null or rp.size.x * rp.size.z > best.size.x * best.size.z:
-				best = rp
-	if best == null:
-		print("wbench D_redrape: no lake probe")
+		lakes = water.get_node_or_null("WaterSurface") as MeshInstance3D
+	if lakes == null or lakes.mesh == null:
+		print("wbench D_redrape: no lake")
 		return
-	var c := best.global_position
-	var bsize := best.size
-	var gy := c.y - bsize.y * 0.5
+	var box := lakes.global_transform * lakes.mesh.get_aabb()
+	var c := box.get_center()
+	var gy := box.position.y
 	var saved := _cam.global_transform
 	_cam.global_position = Vector3(c.x + 260.0, gy + 60.0, c.z + 260.0)
 	_cam.look_at(Vector3(c.x, gy, c.z), Vector3.UP)
@@ -289,8 +287,8 @@ func _redrape_probe(main: Node, loader: Node, tree: SceneTree) -> void:
 		if f == 0:
 			full.save_png("%s/redrape_f0.png" % _dir)
 		prev = g
-	print("wbench D_redrape: lake probe %.0f x %.0f m, worst frame %d with %d of %d cells gone dark" % [
-		bsize.x, bsize.z, worst_f, worst, GW * GH])
+	print("wbench D_redrape: lakes %.0f x %.0f m, worst frame %d with %d of %d cells gone dark" % [
+		box.size.x, box.size.z, worst_f, worst, GW * GH])
 	_cam.global_transform = saved
 
 

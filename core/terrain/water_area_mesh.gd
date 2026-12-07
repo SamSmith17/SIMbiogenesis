@@ -668,7 +668,9 @@ static func flat_shape(poly: PackedVector2Array) -> Dictionary:
 	for i in n:
 		pos0[i] = Vector3(ring[i].x, 0.0, ring[i].y)
 		uv[i] = ring[i]
-		col[i] = Color(0.5, 0.5, 0.0, 0.0)
+		# No bank distance is known for a flat outline: 1 = "far from the bank",
+		# so the shader keeps the whole polygon (0 would fade it all out).
+		col[i] = Color(0.5, 0.5, 0.0, 1.0)
 	# Front faces are clockwise seen from above: (x, z) cross > 0.
 	var idx := PackedInt32Array()
 	idx.resize(tris.size())
@@ -1677,7 +1679,7 @@ static func flat_river(poly: PackedVector2Array, ground_fn: Callable) -> Diction
 	uv2.resize(n)
 	for i in n:
 		pos[i] = Vector3(ring[i].x, heights[i] + RIM_GROUND_M, ring[i].y)
-		col[i] = Color(axis.x * 0.5 + 0.5, axis.y * 0.5 + 0.5, SPEED_MIN, 0.0)
+		col[i] = Color(axis.x * 0.5 + 0.5, axis.y * 0.5 + 0.5, SPEED_MIN, 1.0)
 		uv[i] = ring[i]
 		uv2[i] = Vector2(0.0, 1.0)
 	var idx := PackedInt32Array()

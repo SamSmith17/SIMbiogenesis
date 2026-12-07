@@ -5,31 +5,16 @@ extends RefCounted
 ## bay) is one level plane; a flowing area (a mapped river, canal or riverbank
 ## polygon) is a smooth sheet that falls downstream. Both are WaterAreaMesh grids
 ## clipped to the outline, solved on a worker thread and remembered (the loader
-## re-drapes the water about ten times per load). Ponds and lakes get a local
-## ReflectionProbe so the water shader can reflect sky and nearby trees (Godot 4
-## uses ReflectionProbe for this — not LightProbe3D).
+## re-drapes the water about ten times per load). The materials come from
+## WaterLook (one look for all inland water, a shader per Water quality tier);
+## reflections are the sky and, from Reflective up, rays marched in the water
+## shader. There are no ReflectionProbes (they cost a cubemap each and the
+## engine's reflections are scaled by the player's ambient setting).
 
-const WATER_SHADER := preload("res://core/terrain/terrain_water.gdshader")
-const RIVER_SHADER := preload("res://core/terrain/terrain_river.gdshader")
 const MIN_AREA_M2 := 80.0
 const MAX_BODIES := 200
-const MIN_PROBE_AREA_M2 := 250.0
-## Each probe renders a live cubemap — expensive, and the engine's reflection
-## atlas only holds 64 total. Keep this well under that ceiling (transient
-## overlaps during a rebuild, plus any non-water probes, must still fit) and
-## reserve the slots for the biggest lakes. 28 was both a crash risk on
-## water-dense sites and a major load-time FPS sink.
-const MAX_REFLECTION_PROBES := 12
-const PROBE_MARGIN_M := 24.0
-const PROBE_HEIGHT_M := 32.0
-const PROBE_MIN_EXTENT_M := 8.0
-const PROBE_MAX_ASPECT := 5.5
-## Layer 20 — water renders here so reflection probes can omit it (capturing
-## semi-transparent water into the cubemap washes out box faces as white tiles).
+## Layer 20: every water surface draws here, so a capture can leave it out.
 const WATER_RENDER_LAYER := 1 << 19
-const PROBE_CAPTURE_LAYERS := (1 << 20) - 1
-## Skip narrow waterway ribbons — probes are sized for lake-like footprints.
-const WATERWAY_KINDS := ["river", "stream", "canal", "ditch", "drain"]
 ## Flowing water: a grid sheet that falls downstream (WaterAreaMesh.solve_river)
 ## and is drawn with the directional river shader. Everything else (lake / pond /
 ## reservoir / wetland / bay) is still water — a single flat level, which is
@@ -233,7 +218,6 @@ static func build_water_node(waters: Array, elev: PackedFloat32Array, res: int,
 	var still: Array = []
 	var ponds: Array = []
 	var rivers: Array = []
-	var probe_specs: Array = []
 	var added := 0
 	for item in waters:
 		if added >= MAX_BODIES:
@@ -279,9 +263,6 @@ static func build_water_node(waters: Array, elev: PackedFloat32Array, res: int,
 					center_elev, detail_elev, detail_res, detail_extent_m, feather)
 			level = _water_level(bank_heights) + SURFACE_OFFSET_M
 		var is_user := bool(item.get("user", false))
-		var wants_probe := _wants_reflection_probe(ring, kind, is_user)
-		if wants_probe:
-			probe_specs.append(_probe_spec_for_poly(ring, level))
 		var e := {"flowing": false, "poly": ring, "level": level}
 		# A pond whose level the simulation drives gets its OWN mesh, so the
 		# loader can move just that plane as the water rises or falls
@@ -367,7 +348,6 @@ static func build_water_node(waters: Array, elev: PackedFloat32Array, res: int,
 	var root := Node3D.new()
 	root.name = "Water"
 	_apply_assembly(root, asm)
-	_attach_reflection_probes(root, probe_specs)
 	last_drawn_areas = asm["areas"]
 	if job != null:
 		job.root = root
@@ -613,131 +593,6 @@ static func _apply_assembly(root: Node3D, asm: Dictionary) -> void:
 		k += 1
 
 
-## Re-capture all water reflection probes (call after vegetation finishes loading).
-static func refresh_reflection_probes(water_root: Node3D) -> void:
-	if water_root == null:
-		return
-	var probes := water_root.get_node_or_null("WaterProbes")
-	if probes == null:
-		return
-	for child in probes.get_children():
-		if child is ReflectionProbe:
-			_request_reflection_probe_update(child as ReflectionProbe)
-
-
-## Godot 4.6 UPDATE_ONCE probes re-capture only when their transform changes
-## (no queue_update/deferred_update API yet). A sub-centimetre nudge is invisible
-## but forces a fresh cubemap after trees/terrain finish loading.
-static func _request_reflection_probe_update(probe: ReflectionProbe) -> void:
-	if probe == null:
-		return
-	if probe.has_method("queue_update"):
-		probe.call("queue_update")
-		return
-	var step := 0.002
-	var n := int(probe.get_meta("_refresh_nudge", 0)) + 1
-	probe.set_meta("_refresh_nudge", n)
-	probe.position += Vector3(step * float(n), 0.0, 0.0)
-
-
-static func _wants_reflection_probe(poly: PackedVector2Array, kind: String,
-		force_user: bool = false) -> bool:
-	if kind in WATERWAY_KINDS:
-		return false
-	# Player-sculpted ponds always get a probe so they match OSM lake look.
-	if force_user:
-		return BuildingBuilder.footprint_area_m2(poly) >= MIN_AREA_M2
-	if BuildingBuilder.footprint_area_m2(poly) < MIN_PROBE_AREA_M2:
-		return false
-	var aabb := _poly_aabb(poly)
-	var short_side := maxf(minf(aabb["width"], aabb["depth"]), 1.0)
-	var long_side := maxf(aabb["width"], aabb["depth"])
-	if long_side / short_side > PROBE_MAX_ASPECT:
-		return false
-	return true
-
-
-static func _attach_reflection_probes(root: Node3D, specs: Array) -> void:
-	if specs.is_empty():
-		return
-	var probes_root := Node3D.new()
-	probes_root.name = "WaterProbes"
-	root.add_child(probes_root)
-	# Reserve the limited probe budget for the largest bodies (biggest visual
-	# payoff) rather than whichever happened to come first in OSM order.
-	var ordered := specs.duplicate()
-	ordered.sort_custom(func(a, b) -> bool: return _probe_footprint(a) > _probe_footprint(b))
-	var count := 0
-	for spec_v in ordered:
-		if count >= MAX_REFLECTION_PROBES:
-			break
-		if not (spec_v is Dictionary):
-			continue
-		var spec: Dictionary = spec_v
-		var probe := _make_reflection_probe(spec)
-		probes_root.add_child(probe)
-		count += 1
-
-
-## Footprint area (m²) of a probe spec, used to rank probes when over budget.
-static func _probe_footprint(spec_v) -> float:
-	if not (spec_v is Dictionary):
-		return 0.0
-	var size: Vector3 = (spec_v as Dictionary).get("size", Vector3.ZERO)
-	return size.x * size.z
-
-
-static func _make_reflection_probe(spec: Dictionary) -> ReflectionProbe:
-	var center: Vector3 = spec.get("center", Vector3.ZERO)
-	var size: Vector3 = spec.get("size", Vector3(16.0, PROBE_HEIGHT_M, 16.0))
-	var horiz := maxf(size.x, size.z)
-	var probe := ReflectionProbe.new()
-	probe.name = "LakeReflection"
-	probe.position = center + Vector3(0.0, size.y * 0.5, 0.0)
-	probe.size = size
-	# Box projection parallax-maps to the probe AABB; at grazing angles the box
-	# faces read as bright white rectangles around each lake from drone view.
-	probe.box_projection = false
-	probe.enable_shadows = false
-	probe.interior = false
-	probe.update_mode = ReflectionProbe.UPDATE_ONCE
-	probe.intensity = 1.0
-	probe.max_distance = horiz * 0.75
-	probe.origin_offset = Vector3(0.0, -size.y * 0.15, 0.0)
-	probe.blend_distance = clampf(horiz * 0.42, 18.0, 96.0)
-	probe.cull_mask = PROBE_CAPTURE_LAYERS & ~WATER_RENDER_LAYER
-	return probe
-
-
-static func _probe_spec_for_poly(poly: PackedVector2Array, level: float) -> Dictionary:
-	var aabb := _poly_aabb(poly)
-	var width := maxf(float(aabb["width"]) + PROBE_MARGIN_M * 2.0, PROBE_MIN_EXTENT_M)
-	var depth := maxf(float(aabb["depth"]) + PROBE_MARGIN_M * 2.0, PROBE_MIN_EXTENT_M)
-	return {
-		"center": Vector3(float(aabb["cx"]), level, float(aabb["cz"])),
-		"size": Vector3(width, PROBE_HEIGHT_M, depth),
-	}
-
-
-static func _poly_aabb(poly: PackedVector2Array) -> Dictionary:
-	var min_x := poly[0].x
-	var max_x := poly[0].x
-	var min_z := poly[0].y
-	var max_z := poly[0].y
-	for p in poly:
-		min_x = minf(min_x, p.x)
-		max_x = maxf(max_x, p.x)
-		min_z = minf(min_z, p.y)
-		max_z = maxf(max_z, p.y)
-	return {
-		"cx": (min_x + max_x) * 0.5,
-		"cz": (min_z + max_z) * 0.5,
-		"width": max_x - min_x,
-		"depth": max_z - min_z,
-	}
-
-
-
 ## Signed lateral position on a buffered waterway ribbon: UV2.x = −1..1 across
 ## the channel, UV2.y = nominal half-width (m) used when the mesh was built.
 static func _ribbon_lateral_uv2(p: Vector2, centerline: PackedVector2Array,
@@ -877,13 +732,12 @@ static func _ground_delta(x: float, z: float) -> float:
 
 
 
+## The material of a still body at the Water quality tier in force (WaterLook
+## remembers it, so a tier change swaps its shader). ShorelineHistory's lake
+## plane uses it too.
 static func _make_water_material() -> ShaderMaterial:
-	var mat := ShaderMaterial.new()
-	mat.shader = WATER_SHADER
-	return mat
+	return WaterLook.make_material(WaterLook.STILL)
 
 
 static func _make_river_material() -> ShaderMaterial:
-	var mat := ShaderMaterial.new()
-	mat.shader = RIVER_SHADER
-	return mat
+	return WaterLook.make_material(WaterLook.RIVER)

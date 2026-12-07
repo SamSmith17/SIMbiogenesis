@@ -1615,7 +1615,6 @@ func _run_post_terrain_sequence(include_vegetation: bool = true) -> void:
 	_attach_camp_areas()
 	_attach_pois()
 	await _settle_gpu()
-	_refresh_water_reflection_probes()
 
 	if include_vegetation:
 		await _run_vegetation_load_phase()
@@ -5402,13 +5401,9 @@ func _attach_water() -> void:
 		return
 	var old := terrain.get_node_or_null("Water")
 	if old != null:
-		# Detach synchronously — queue_free() alone is deferred to frame end, so
-		# the old body's ReflectionProbes stay registered in the render scenario.
-		# Water is re-draped once per load layer (10 call sites), and each build
-		# adds its probes before the previous node's are freed, stacking several
-		# nodes' probes into the 64-slot reflection atlas at once → atlas overflow
-		# → null-framebuffer GPU crash (observed while zooming the elevation view).
-		# remove_child() pulls the old probes out of the scenario this frame.
+		# Detach synchronously: queue_free() alone is deferred to frame end, and
+		# water is re-draped once per load layer (10 call sites), so the old and
+		# the new surfaces would otherwise be drawn over each other for a frame.
 		old.name = "WaterOld"
 		terrain.remove_child(old)
 		old.queue_free()
@@ -5467,7 +5462,6 @@ func _attach_water() -> void:
 	if node.has_meta("area_job"):
 		_water_job = node.get_meta("area_job") as WaterBuilder.AreaJob
 	print("TerrainLoader: draped %d OSM water polygons" % _water_data.size())
-	call_deferred("_refresh_water_reflection_probes")
 	_request_water_network_rebuild()
 	_refresh_pond_level_handles()
 
@@ -5523,7 +5517,6 @@ func _poll_water_jobs() -> void:
 	_flow_pushed = PackedFloat32Array()
 	_set_drawn_water_areas(areas)
 	print("TerrainLoader: water areas solved in %.0f ms (%d drawn)" % [job.ms, areas.size()])
-	call_deferred("_refresh_water_reflection_probes")
 	_request_water_network_rebuild()
 
 
@@ -5541,12 +5534,6 @@ func _set_drawn_water_areas(areas: Array) -> void:
 	var wn := get_node_or_null("WaterNetwork") as WaterNetwork
 	if wn != null:
 		wn.on_drawn_areas_changed()
-
-
-func _refresh_water_reflection_probes() -> void:
-	if _water_root == null:
-		return
-	WaterBuilder.refresh_reflection_probes(_water_root)
 
 
 ## Procedurally populate the empty street blocks of a dense city grid (Black Rock

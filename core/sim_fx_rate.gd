@@ -28,13 +28,15 @@ extends RefCounted
 const FX_CAP_NPC := 12.0     # == NpcRig.MAX_PLAYBACK_RATE (bodies already used it)
 const FX_CAP_FIRE := 6.0     # past ~6x flames read as noise
 const FX_CAP_LIGHTS := 8.0   # chases, mover sweeps, gobo spin
+const FX_CAP_WATER := 3.0    # inland ripples and flow (the sea's own cap)
 
 const SYS_NPC := 0
 const SYS_FIRE := 1
 const SYS_LIGHTS := 2
-const CAPS := [FX_CAP_NPC, FX_CAP_FIRE, FX_CAP_LIGHTS]
+const SYS_WATER := 3
+const CAPS := [FX_CAP_NPC, FX_CAP_FIRE, FX_CAP_LIGHTS, FX_CAP_WATER]
 ## Global shader uniform per system (declared in project.godot [shader_globals]).
-const UNIFORMS := ["fx_time_npc", "fx_time_fire", "fx_time_lights"]
+const UNIFORMS := ["fx_time_npc", "fx_time_fire", "fx_time_lights", "fx_time_water"]
 
 const REALTIME_SCALE := 1.0 / 3600.0   # time_scale is sim-HOURS per real second
 const SMOOTH_TAU_S := 0.3
@@ -46,8 +48,8 @@ const MAX_STEP_S := 0.25
 ## hours even at the 12x cap.
 const WRAP_S := 100000.0
 
-static var _t := [0.0, 0.0, 0.0]
-static var _rate := [1.0, 1.0, 1.0]
+static var _t := [0.0, 0.0, 0.0, 0.0]
+static var _rate := [1.0, 1.0, 1.0, 1.0]
 static var _frame := -1
 static var _last_ms := -1
 static var _ts := REALTIME_SCALE
@@ -143,7 +145,7 @@ static func _advance(main: Node) -> void:
 
 ## Selftests / harness: set every clock and rate outright.
 static func reset(t: float = 0.0, r: float = 1.0) -> void:
-	_t = [t, t, t]
-	_rate = [r, r, r]
+	_t = [t, t, t, t]
+	_rate = [r, r, r, r]
 	_frame = Engine.get_process_frames()
 	_last_ms = Time.get_ticks_msec()

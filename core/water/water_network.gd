@@ -29,7 +29,6 @@ signal buried_visibility_changed(on: bool)
 
 const DEBOUNCE_S := 0.4
 const CACHE_VERSION := 1
-const STREAM_SHADER := preload("res://core/water/stream_water.gdshader")
 ## How often (real seconds) the discharge is re-read off the clock + weather.
 const HYDRAULICS_POLL_S := 1.5
 ## Re-mesh the surfaces when any feature's flow moved by more than this share.
@@ -2459,13 +2458,12 @@ func _after_flow_swap() -> void:
 
 # ---------------------------------------------------------------------------
 # The stream strips: one static MeshInstance3D a stream under "WaterStreams",
-# moved by the flow atlas (StreamMeshBuilder, stream_water.gdshader)
+# moved by the flow atlas (StreamMeshBuilder, stream_water.gdshaderinc)
 # ---------------------------------------------------------------------------
 
 func _streams_material() -> ShaderMaterial:
 	if _streams_mat == null:
-		_streams_mat = ShaderMaterial.new()
-		_streams_mat.shader = STREAM_SHADER
+		_streams_mat = WaterLook.make_material(WaterLook.STREAM)
 		# Blank textures until the first write: every station reads as dry.
 		_upload_atlas("flow_tex", {}, StreamMeshBuilder.FLOW_FLOATS)
 		_upload_atlas("drape_tex", {}, StreamMeshBuilder.DRAPE_FLOATS)
@@ -2475,8 +2473,7 @@ func _streams_material() -> ShaderMaterial:
 ## A basin's water is a plain mesh with its own positions, not a strip.
 func _basins_material() -> ShaderMaterial:
 	if _basins_mat == null:
-		_basins_mat = ShaderMaterial.new()
-		_basins_mat.shader = STREAM_SHADER
+		_basins_mat = WaterLook.make_material(WaterLook.STREAM)
 		_basins_mat.set_shader_parameter("use_strip", false)
 	return _basins_mat
 

@@ -31,7 +31,7 @@ extends SceneTree
 ## Run: Godot.exe.exe --headless --path . --script core/water/water_features_selftest.gd
 ## (run --import first after adding a class_name).
 
-const EXPECTED_CHECKS := 251
+const EXPECTED_CHECKS := 283
 
 var _fails := 0
 var _checks := 0
@@ -58,6 +58,7 @@ func _initialize() -> void:
 	_test_sim_levels()
 	_test_drainage_cache()
 	_test_strips()
+	_test_water_look()
 	if _checks != EXPECTED_CHECKS:
 		_fails += 1
 		push_error("FAIL: ran %d checks, expected %d (a runtime error aborted a test?)"
@@ -1254,7 +1255,7 @@ func _test_strips() -> void:
 		and out[20] == 1.0 and out[29] == 10.0 and out[30] == 0.0, str(out))
 	wn.free()
 	# The shader's constants are the GDScript ones.
-	var sh := FileAccess.get_file_as_string("res://core/water/stream_water.gdshader")
+	var sh := FileAccess.get_file_as_string("res://core/water/stream_water.gdshaderinc")
 	_check("shader ATLAS_W", _shader_const(sh, "ATLAS_W") == float(StreamMeshBuilder.ATLAS_W))
 	_check("shader DRAPE_STEPS", _shader_const(sh, "DRAPE_STEPS") == float(StreamMeshBuilder.DRAPE_STEPS))
 	_check("shader DRAPE_LIFT_M", _near(_shader_const(sh, "DRAPE_LIFT_M"), StreamMeshBuilder.DRAPE_LIFT_M, 1e-6))
@@ -1263,6 +1264,141 @@ func _test_strips() -> void:
 		sh.contains("texelFetch(flow_tex") and sh.contains("texelFetch(drape_tex") and not sh.contains("instance uniform"))
 	_check("the shader drops dry triangles", sh.contains("v_wet < 0.999"))
 	_check("the shader's float arrays hold DRAPE_STEPS values", sh.contains("float d[7] = float[7]("))
+
+
+# ---------------------------------------------------------------------------
+# The water look (F-044 slice 6): shader text contracts + WaterLook
+# ---------------------------------------------------------------------------
+
+func _has_word(text: String, word: String) -> bool:
+	var re := RegEx.new()
+	re.compile("\\b" + word + "\\b")
+	return re.search(text) != null
+
+
+func _test_water_look() -> void:
+	var look := FileAccess.get_file_as_string(WaterLook.LOOK_INCLUDE)
+	# What other code sets on each surface's material, by name.
+	var outside := [
+		["flow_level_m", "flow_churn", "water_alpha", "use_spill", "spill_tex", "spill_rect", "spill_level"],
+		["flow_width_scale", "flow_level_m", "flow_speed_scale", "flow_churn", "water_alpha"],
+		["flow_tex", "drape_tex", "use_strip", "flow_speed_scale", "flow_churn", "water_alpha"],
+	]
+	var spill := FileAccess.get_file_as_string("res://core/terrain/water_spill.gdshaderinc")
+	var all_text := look
+	for surf in WaterLook.SURFACES.size():
+		var name := str(WaterLook.SURFACES[surf])
+		var body_path := str(WaterLook.BODIES[surf])
+		var body := FileAccess.get_file_as_string(body_path)
+		var simple := FileAccess.get_file_as_string(WaterLook.shader_path(surf, WaterLook.TIER_SIMPLE))
+		var screen := FileAccess.get_file_as_string(WaterLook.shader_path(surf, WaterLook.TIER_FULL))
+		all_text += body + simple + screen
+		var inc := "#include \"%s\"" % body_path
+		_check("%s: both variants are the same body under the quality global" % name,
+			not body.is_empty() and simple.contains(inc) and screen.contains(inc)
+			and simple.contains("water_quality.gdshaderinc") and screen.contains("water_quality.gdshaderinc")
+			and simple.find("water_quality.gdshaderinc") < simple.find(inc)
+			and screen.find("water_quality.gdshaderinc") < screen.find(inc))
+		_check("%s: only the screen variant defines WL_SCREEN, before the body" % name,
+			screen.contains("#define WL_SCREEN") and screen.find("#define WL_SCREEN") < screen.find(inc)
+			and not simple.contains("WL_SCREEN"))
+		_check("%s: the body uses the shared look and keeps the SoI clip" % name,
+			body.contains("#include \"%s\"" % WaterLook.LOOK_INCLUDE) and body.contains("soi_clip.gdshaderinc")
+			and body.contains("soi_clip_fragment(v_world_pos)") and body.contains("wl_shade(")
+			and body.contains("wl_shade_simple("))
+		var declared := true
+		var missing := ""
+		for u in outside[surf]:
+			if not (_has_word(body, "uniform [a-z0-9A-Z]+ %s" % u) or _has_word(spill, "uniform [a-z0-9A-Z]+ %s" % u)):
+				declared = false
+				missing += " " + str(u)
+		_check("%s: every uniform set from outside is declared in both variants" % name, declared, missing)
+		_check("%s: fog and the engine's lights stay on, its ambient is the look's own" % name,
+			simple.contains("ambient_light_disabled") and screen.contains("ambient_light_disabled")
+			and not simple.contains("fog_disabled") and not screen.contains("fog_disabled")
+			and not simple.contains("unshaded") and not screen.contains("unshaded"))
+	_check("no water shader reads TIME (the cosmetic clock only)",
+		not _has_word(all_text, "TIME") and look.contains("global uniform float fx_time_water;"))
+	_check("no sine hash, no instance uniforms",
+		not all_text.contains("fract(sin(") and not all_text.contains("instance uniform") and look.contains("wl_cell_hash"))
+	var gate := look.find("#ifdef WL_SCREEN")
+	var head := look.substr(0, gate)
+	var bodies_text := ""
+	for bp in WaterLook.BODIES:
+		bodies_text += FileAccess.get_file_as_string(str(bp))
+	_check("screen and depth reads exist only under WL_SCREEN (Simple has none)",
+		gate > 0 and not head.contains("hint_screen_texture") and not head.contains("hint_depth_texture")
+		and look.contains("hint_screen_texture") and look.contains("hint_depth_texture")
+		and not bodies_text.contains("hint_screen_texture") and not bodies_text.contains("hint_depth_texture")
+		and not bodies_text.contains("SCREEN_TEXTURE") and not bodies_text.contains("DEPTH_TEXTURE"))
+	_check("the march is bounded and off under GL Compatibility",
+		look.contains("for (int i = 1; i <= 24; i++)") and look.contains("for (int k = 0; k < 4; k++)")
+		and look.contains("#define WL_NO_MARCH") and look.contains("#ifndef WL_NO_MARCH")
+		and not look.contains("while ("))
+	var globals_ok := true
+	for g in [[WaterLook.G_ZENITH, "vec4"], [WaterLook.G_HORIZON, "vec4"], [WaterLook.G_WIND, "vec4"], ["fx_time_water", "float"]]:
+		var decl: Variant = ProjectSettings.get_setting("shader_globals/" + str(g[0]), null)
+		if not (decl is Dictionary) or str((decl as Dictionary).get("type", "")) != str(g[1]) \
+				or not look.contains("global uniform %s %s;" % [g[1], g[0]]):
+			globals_ok = false
+	_check("the look's globals are declared in project.godot with the shader's types", globals_ok)
+	# The tier -> shader map.
+	_check("Simple is its own shader; Clear, Reflective and Full share the screen one",
+		WaterLook.variant_of(0) == 0 and WaterLook.variant_of(1) == 1 and WaterLook.variant_of(2) == 1
+		and WaterLook.variant_of(3) == 1
+		and WaterLook.shader_path(WaterLook.STREAM, 0) == "res://core/water/stream_water_simple.gdshader"
+		and WaterLook.shader_path(WaterLook.STREAM, 2) == "res://core/water/stream_water.gdshader"
+		and WaterLook.shader_path(WaterLook.STILL, 3) == "res://core/terrain/terrain_water.gdshader"
+		and WaterLook.shader_path(WaterLook.RIVER, 0) == "res://core/terrain/terrain_river_simple.gdshader")
+	var tier0 := WaterLook.tier()
+	WaterLook.set_tier(WaterLook.TIER_SIMPLE)
+	var late := WaterLook.make_material(WaterLook.STREAM)
+	_check("a material made later takes the tier in force",
+		late.shader == WaterLook.shader_for(WaterLook.STREAM, WaterLook.TIER_SIMPLE))
+	_check("and follows the next change", WaterLook.set_tier(WaterLook.TIER_CLEAR) >= 1
+		and late.shader == WaterLook.shader_for(WaterLook.STREAM, WaterLook.TIER_CLEAR))
+	WaterLook.set_tier(tier0)
+	# The sky the water reflects when the real one is not on screen.
+	var blue := Color(0.30, 0.50, 0.86)
+	var haze := Color(0.70, 0.78, 0.86)
+	var day: Dictionary = WaterLook.sky_colors(blue, haze, 1.0, 0.0)
+	var night: Dictionary = WaterLook.sky_colors(blue, Color(0.01, 0.012, 0.02), 0.0, 0.0)
+	var grey: Dictionary = WaterLook.sky_colors(blue, haze, 1.0, 1.0)
+	var dz: Color = day["zenith"]
+	var nz: Color = night["zenith"]
+	var gz: Color = grey["zenith"]
+	_check("a clear day's zenith is the sky's blue (linear), bluer than its horizon",
+		dz.b > dz.r * 2.0 and _near(dz.b, blue.srgb_to_linear().b, 1e-4) and float(day["daylight"]) == 1.0)
+	_check("night water reflects next to nothing", nz.r < 0.01 and nz.g < 0.01 and nz.b < 0.02
+		and (night["horizon"] as Color).b < 0.02 and float(night["daylight"]) == 0.0)
+	_check("under a deck the zenith is the cloud's grey, and the sun's share drops",
+		gz.b / gz.r < 0.5 * dz.b / dz.r and gz.r > dz.r * 3.0 and float(grey["daylight"]) < 0.3)
+	_check("rain: none, a shower, a downpour", WaterLook.rain01(0.0) == 0.0 and WaterLook.rain01(NAN) == 0.0
+		and WaterLook.rain01(3.0) > 0.3 and WaterLook.rain01(3.0) < 0.7 and WaterLook.rain01(40.0) == 1.0)
+	WaterLook.rain_override_mmh = 40.0
+	_check("a rain override stands in for the weather's rate", WaterLook.rain01(0.0) == 1.0)
+	WaterLook.rain_override_mmh = -1.0
+	var area_mat := WaterLook.make_material(WaterLook.RIVER)
+	_check("mapped areas draw after stream strips, under the SoI shell",
+		area_mat.render_priority > late.render_priority and area_mat.render_priority < Material.RENDER_PRIORITY_MAX
+		and WaterLook.make_material(WaterLook.STILL).render_priority == area_mat.render_priority)
+	_check("areas hide the photo under them, streams keep their bed, slopes are limited",
+		FileAccess.get_file_as_string(str(WaterLook.BODIES[WaterLook.RIVER])).contains("s.bed_hidden = smoothstep(")
+		and FileAccess.get_file_as_string(str(WaterLook.BODIES[WaterLook.STILL])).contains("s.bed_hidden = smoothstep(")
+		and FileAccess.get_file_as_string(str(WaterLook.BODIES[WaterLook.STREAM])).contains("s.bed_hidden = 0.0;")
+		and FileAccess.get_file_as_string(str(WaterLook.BODIES[WaterLook.STREAM])).contains("wl_limit_slope(")
+		and look.contains("* (1.0 - s.bed_hidden)"))
+	WaterLook.reset_drift()
+	var w0 := WaterLook.step_wind(Vector2(4.0, 0.0), 0.0)
+	var w1 := WaterLook.step_wind(Vector2(4.0, 0.0), 10.0)
+	_check("the wind drift stands still while paused and moves downwind on the clock",
+		w0.x == 0.0 and w0.y == 0.0 and w1.x > 1.0 and absf(w1.y) < 1e-6
+		and _near(w1.z, 4.0 / WaterLook.WIND_FULL_MS, 1e-5) and absf(w1.w) < 1e-6)
+	var w2 := WaterLook.step_wind(Vector2(0.0, -6.0), 1.0e6)
+	_check("the drift is wrapped and the angle follows the wind",
+		w2.x >= 0.0 and w2.x < WaterLook.DRIFT_WRAP_M and w2.y >= 0.0 and w2.y < WaterLook.DRIFT_WRAP_M
+		and _near(w2.w, -PI * 0.5, 1e-5))
+	WaterLook.reset_drift()
 
 
 func dzf_ok(drape: Dictionary, n: int) -> bool:

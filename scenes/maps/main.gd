@@ -2163,6 +2163,40 @@ func _apply_water_quality() -> void :
 	if Engine.is_editor_hint() :
 		return
 	RenderingServer.global_shader_parameter_set( "water_quality", clampi( water_quality, 0, 3 ) )
+	# Simple is its own compiled shader (no screen read): swap every water material.
+	WaterLook.set_tier( clampi( water_quality, 0, 3 ) )
+
+
+## What the water shaders take from the world (WaterLook): the sky they reflect
+## where the real one is not on screen, the rain for the rings, and the wind that
+## carries the ripples. The wind drift moves every frame on the water clock (still
+## while paused); the sky and the rain are read four times a second.
+var _water_look_ms : int = -1000
+var _water_look_sky : Dictionary = {}
+var _water_look_rain : float = 0.0
+
+func _push_water_look() -> void :
+	var now_ms := Time.get_ticks_msec()
+	if now_ms - _water_look_ms >= 250 or _water_look_sky.is_empty() :
+		_water_look_ms = now_ms
+		var haze := Color( 0.6, 0.68, 0.76 )
+		if is_instance_valid( environment ) and environment.environment != null :
+			var env : Environment = environment.environment
+			haze = env.fog_light_color * env.fog_light_energy
+		var cover := 0.0
+		var m := _sky_material()
+		if m != null and not clear_sky_override :
+			var cut : Variant = m.get_shader_parameter( "clouds_cutoff" )
+			if cut is float :
+				cover = 1.0 - clampf( float( cut ), 0.0, 1.0 )
+		_water_look_sky = WaterLook.sky_colors( get_sky_zenith_color(), haze, _fog_sky_light, cover )
+		var rain := 0.0
+		var ws := _autoload( "WeatherService" )
+		if ws != null and ws.has_method( "rain_rate_mmh" ) and not clear_sky_override :
+			rain = float( ws.call( "rain_rate_mmh", month, day, day_time ) )
+		_water_look_rain = WaterLook.rain01( rain )
+	var dt := get_process_delta_time() * SimFxRate.rate( self, SimFxRate.SYS_WATER )
+	WaterLook.push_globals( _water_look_sky, _water_look_rain, WaterLook.step_wind( _frame_wind_xz( 1.5 ), dt ) )
 
 
 ## The daytime sky gradient lives on the scene's sky material (no script var):
@@ -3266,6 +3300,7 @@ func _process( delta: float ) -> void :
 		# The cosmetic clocks (fire / crowd / lights) — advanced once per frame
 		# and pushed as global shader uniforms. Frozen while paused.
 		SimFxRate.tick( self )
+		_push_water_look()
 	PerfMonitor.end("main_fx")
 	if not Engine.is_editor_hint() :
 		# Analemma / ∞ view: each frame jumps to the next day's solar noon and

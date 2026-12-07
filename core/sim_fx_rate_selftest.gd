@@ -10,7 +10,7 @@ extends SceneTree
 ##
 ## Run: Godot.exe.exe --headless --path . --script core/sim_fx_rate_selftest.gd
 
-const EXPECTED_CHECKS := 20
+const EXPECTED_CHECKS := 26
 
 var _fails := 0
 var _checks := 0
@@ -73,6 +73,19 @@ func _test_caps() -> void:
 			_near(SimFxRate.target_rate(RT * 350.0, SimFxRate.FX_CAP_LIGHTS), SimFxRate.FX_CAP_LIGHTS))
 	_check("a capped system still speeds up below its cap",
 			SimFxRate.target_rate(RT * 16.0, SimFxRate.FX_CAP_FIRE) > 1.0)
+	_check("water cap holds at 350x",
+			_near(SimFxRate.target_rate(RT * 350.0, SimFxRate.FX_CAP_WATER), SimFxRate.FX_CAP_WATER))
+	_check("one uniform, cap and clock per system",
+			SimFxRate.UNIFORMS.size() == SimFxRate.CAPS.size()
+			and SimFxRate._t.size() == SimFxRate.CAPS.size()
+			and SimFxRate._rate.size() == SimFxRate.CAPS.size()
+			and SimFxRate.UNIFORMS[SimFxRate.SYS_WATER] == "fx_time_water")
+	var all_declared := true
+	for u in SimFxRate.UNIFORMS:
+		var g: Variant = ProjectSettings.get_setting("shader_globals/" + str(u), null)
+		if not (g is Dictionary) or str((g as Dictionary).get("type", "")) != "float":
+			all_declared = false
+	_check("every clock uniform is declared in project.godot as a float", all_declared)
 	_check("NPC cap == the rig's MAX_PLAYBACK_RATE",
 			_near(SimFxRate.FX_CAP_NPC, NpcRig.MAX_PLAYBACK_RATE))
 
@@ -85,6 +98,18 @@ func _test_paused() -> void:
 
 
 func _test_integration() -> void:
+	SimFxRate.reset(0.0, 1.0)
+	for _i in 60:
+		SimFxRate.step(1.0 / 60.0, RT)
+	_check("the water clock runs with the others",
+			_near(SimFxRate.now(null, SimFxRate.SYS_WATER), 1.0, 0.01))
+	var wb := float(SimFxRate._t[SimFxRate.SYS_WATER])
+	SimFxRate.step(1.0 / 60.0, 0.0)
+	_check("and stands still while paused", float(SimFxRate._t[SimFxRate.SYS_WATER]) == wb)
+	SimFxRate.reset(SimFxRate.WRAP_S - 0.005, 1.0)
+	SimFxRate.step(1.0 / 60.0, RT)
+	_check("the clocks wrap instead of growing without bound",
+			float(SimFxRate._t[SimFxRate.SYS_WATER]) < 1.0)
 	SimFxRate.reset(0.0, 1.0)
 	for _i in 60:
 		SimFxRate.step(1.0 / 60.0, RT)

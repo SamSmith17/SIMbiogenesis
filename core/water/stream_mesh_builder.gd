@@ -19,7 +19,7 @@ extends RefCounted
 ##   * culvert / pipe spans emit no strip; a dry station is drawn with half
 ##     width 0 and the shader drops every triangle that touches it.
 ##
-## Vertex data (stream_water.gdshader):
+## Vertex data (stream_water.gdshaderinc):
 ##   VERTEX    (centre x, 0, centre z)
 ##   CUSTOM0   (global station index, across x, across z, 0)
 ##   UV2       (lateral -1..1, arc length m)

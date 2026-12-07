@@ -18,7 +18,7 @@ func _initialize() -> void:
 	_test_flat_water_level()
 	_test_ribbon_lateral()
 	_test_water_flow_model()
-	_test_reflection_probes()
+	_test_no_probes_one_look()
 	_test_copies_dropped_on_read()
 	_test_copies_speed()
 	_test_islands_dropped()
@@ -178,7 +178,7 @@ func _test_water_flow_model() -> void:
 	_check("melt raises level", float(melt.get("level_m", 0.0)) > 0.15)
 
 
-func _test_reflection_probes() -> void:
+func _test_no_probes_one_look() -> void:
 	var elev := PackedFloat32Array()
 	elev.resize(4)
 	elev.fill(5.0)
@@ -186,6 +186,8 @@ func _test_reflection_probes() -> void:
 		Vector2(-40, -30), Vector2(40, -30), Vector2(40, 30), Vector2(-40, 30)])
 	var river := PackedVector2Array([
 		Vector2(-100, -5), Vector2(100, -5), Vector2(100, 5), Vector2(-100, 5)])
+	var tier0 := WaterLook.tier()
+	WaterLook.set_tier(WaterLook.TIER_REFLECTIVE)
 	var node := WaterBuilder.build_water_node(
 		[
 			{"points": lake, "kind": "lake"},
@@ -194,25 +196,36 @@ func _test_reflection_probes() -> void:
 	_check("water with lake builds", node != null)
 	if node == null:
 		return
-	var probes := node.get_node_or_null("WaterProbes")
-	_check("lake gets a reflection probe container", probes != null)
-	if probes != null:
-		_check("one probe for lake not river", probes.get_child_count() == 1)
-		var probe := probes.get_child(0)
-		_check("probe is ReflectionProbe", probe is ReflectionProbe)
-		if probe is ReflectionProbe:
-			var rp := probe as ReflectionProbe
-			_check("probe avoids box projection", not rp.box_projection)
-			_check("probe excludes water layer",
-				(rp.cull_mask & WaterBuilder.WATER_RENDER_LAYER) == 0)
-			_check("probe captures once", rp.update_mode == ReflectionProbe.UPDATE_ONCE)
-			_check("probe has blend falloff", rp.blend_distance >= 18.0)
-	WaterBuilder.refresh_reflection_probes(node)
+	# Reflections are the water shader's own (F-044 slice 6): no probes.
+	_check("no reflection probe container", node.get_node_or_null("WaterProbes") == null)
+	_check("no ReflectionProbe under the water",
+		node.find_children("*", "ReflectionProbe", true, false).is_empty())
+	var lake_mi := node.get_node_or_null("WaterSurface") as MeshInstance3D
+	var river_mi := node.get_node_or_null(WaterBuilder.RIVER_NODE_PREFIX) as MeshInstance3D
+	var lake_mat: ShaderMaterial = lake_mi.material_override as ShaderMaterial if lake_mi != null else null
+	var river_mat: ShaderMaterial = river_mi.material_override as ShaderMaterial if river_mi != null else null
+	_check("the lake draws with the still shader of the tier", lake_mat != null
+		and lake_mat.shader == WaterLook.shader_for(WaterLook.STILL, WaterLook.TIER_REFLECTIVE))
+	_check("the river draws with the river shader of the tier", river_mat != null
+		and river_mat.shader == WaterLook.shader_for(WaterLook.RIVER, WaterLook.TIER_REFLECTIVE))
+	_check("both on the water render layer", lake_mi != null and river_mi != null
+		and lake_mi.layers == WaterBuilder.WATER_RENDER_LAYER and river_mi.layers == WaterBuilder.WATER_RENDER_LAYER)
+	if lake_mat != null:
+		lake_mat.set_shader_parameter("flow_level_m", 0.25)
+	var swapped := WaterLook.set_tier(WaterLook.TIER_SIMPLE)
+	_check("Simple swaps both materials to the no-screen shaders", swapped >= 2 and lake_mat != null and river_mat != null
+		and lake_mat.shader == WaterLook.shader_for(WaterLook.STILL, WaterLook.TIER_SIMPLE)
+		and river_mat.shader == WaterLook.shader_for(WaterLook.RIVER, WaterLook.TIER_SIMPLE)
+		and lake_mat.shader.resource_path.ends_with("terrain_water_simple.gdshader"), str(swapped))
+	_check("a swap keeps the material's parameters", lake_mat != null
+		and is_equal_approx(float(lake_mat.get_shader_parameter("flow_level_m")), 0.25))
+	WaterLook.set_tier(WaterLook.TIER_CLEAR)
+	_check("Clear to Full is one shader: nothing to swap", WaterLook.set_tier(WaterLook.TIER_FULL) == 0
+		and lake_mat != null and lake_mat.shader.resource_path.ends_with("terrain_water.gdshader"))
+	_check("WaterBuilder makes no probes",
+		not FileAccess.get_file_as_string("res://core/terrain/water_builder.gd").contains("ReflectionProbe.new"))
 	node.free()
-	_check("river ribbon skipped", not WaterBuilder._wants_reflection_probe(
-		river, "river"))
-	_check("small puddle skipped", not WaterBuilder._wants_reflection_probe(
-		PackedVector2Array([Vector2(0, 0), Vector2(5, 0), Vector2(5, 5)]), "lake"))
+	WaterLook.set_tier(tier0)
 
 
 # ---------------------------------------------------------------------------

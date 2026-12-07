@@ -11329,8 +11329,8 @@ Configurable realism uniforms (no extra texture fetches): `translucency_strength
 
 **OSM water (`core/terrain/water_builder.gd` + `osm_water_parser.gd`).** WaterBuilder
 now draws only STILL water (lake/pond/reservoir/wetland/bay/riverbank polygons —
-one flat plane per body at a low percentile of bank heights, `terrain_water.gdshader`
-+ per-lake ReflectionProbe), draped onto the EDITED surface (`ground_delta_fn` =
+one flat plane per body at a low percentile of bank heights, `terrain_water.gdshader`,
+no ReflectionProbes since F-044 slice 6), draped onto the EDITED surface (`ground_delta_fn` =
 the loader's tile stack). Every waterway LINE (anything with a `centerline`) is
 drawn by the WaterNetwork below. The parser keeps a waterway that a riverbank
 polygon already covers (flagged `covered`, carved but not drawn) and tags
@@ -11596,14 +11596,58 @@ it only ever writes the procedural CHANNEL tile layer.
   `water_quality_follows_preset`, `[rendering_adv]`). It is ONE shader global, `water_quality`
   (project.godot `[shader_globals]`, never added at runtime), read through
   `core/water/water_quality.gdshaderinc` by `terrain_water`, `terrain_river` and `stream_water`. Nothing
-  can read a global back: checks read `Main.water_quality`. So far only Simple differs (no depth read,
-  one octave of ripples); what Reflective and Full add is slice 6.
-  - Measured 2026-12-06 (1080p, trees hidden): water costs 0.6-1.0 ms GPU in an ordinary view, 1.9 ms
-    with it on 77 % of the picture. Simple is NOT cheaper: the cost is blending and lighting the pixels, not
-    the depth read or the noise.
+  can read a global back: checks read `Main.water_quality`. What each tier draws is the water look below.
+  - Measured 2026-12-06 (1080p GPU over "water hidden", trees hidden): with water on 72 % of the picture
+    Simple +1.1, Clear +2.0, Reflective +2.3, Full +2.4 ms (the old look +1.9); ordinary views +0.2 to +0.8.
   - Gates: `render_profile_selftest`, `tools/checks/water_quality_setting_check.gd` (also at 720) and
     `tools\harness.ps1 -World mtvernon -RunScript res://tools/bench/water_quality_bench.gd -Label water_quality -Timeout 900 -UserArgs @("--window-size=1920x1080")`
     (GPU ms hidden and per tier along a stream and over a water area, a picture each).
+- **The water look (F-044 slice 6, 2026-12-06).**
+  - ONE look for inland water: `core/water/water_look.gdshaderinc` (noise, ripples, Fresnel, absorption,
+    reflection, `wl_shade` / `wl_shade_simple`). Each surface is a BODY include with its own vertex stage
+    and inputs (`terrain_water.gdshaderinc`, `terrain_river.gdshaderinc`, `stream_water.gdshaderinc`: the
+    strip's vertex stage lives there now) and two thin `.gdshader` files: `<name>_simple.gdshader` (no
+    screen or depth read) and `<name>.gdshader` (`#define WL_SCREEN`: Clear, Reflective and Full, the two
+    upper tiers branch on the `water_quality` global). The sea keeps its own shader.
+  - `WaterLook` (`core/water/water_look.gd`, static): the tier -> shader map, `make_material(surface)`
+    (every water material is made there and remembered by weak reference: WaterBuilder, WaterNetwork's
+    strips and basins, ShorelineHistory's lake plane), `set_tier` (called by `Main._apply_water_quality`:
+    swaps shaders, parameters stay), `sky_colors`, `rain01`, `step_wind`, `push_globals`.
+  - Globals (project.godot `[shader_globals]`): `fx_time_water` (SimFxRate `SYS_WATER`, cap 3, still while
+    paused; no water shader reads TIME), `water_sky_zenith` (rgb linear sky overhead, a = daylight),
+    `water_sky_horizon` (rgb = the haze colour, a = rain 0..1), `water_wind` (xy = wind drift in m,
+    integrated and wrapped on the CPU, z = strength, w = downwind angle). `Main._push_water_look` sets
+    them (sky and rain 4 times a second, the drift every frame).
+  - Light: `ambient_light_disabled` on every water shader (the engine's sky radiance is scaled by the
+    player's ambient setting, so it was often black); the look adds its own sky. The sun's glint is the
+    engine's specular light (SPECULAR 0.354 = F0 0.02). The screen variants write NO ALPHA: they read
+    what is behind from the screen, bend and absorb it (Beer-Lambert, `absorb_per_m`, `body_color`), add
+    the reflection and write it back, so the shore fades into exactly what was there.
+  - Reflection: the sky at the mirrored direction is taken from the SCREEN where that direction is on
+    screen and nothing nearer than ~150 m stands there, else the two pushed colours. From Reflective up
+    `wl_ssr` marches the depth buffer (12 steps to 70 m, Full 24 to 160 m, 4 refinements; a hit only just
+    behind a surface, so foreground things are passed over). Not under GL Compatibility (`WL_NO_MARCH`).
+    A mirrored direction past the top of the screen takes the edge's SKY; land there fades out before the
+    edge (held, its last row smeared down the lake in stripes).
+  - Mapped areas have no bed in the DEM: `wl_virtual_depth(bank distance)` (COLOR.a x 20 m) gives one;
+    the depth buffer only fades the shore. `bed_hidden` covers the aerial photo past ~3 m from the bank (a
+    bridge and a boat in the photo showed as green ghosts). Streams use the real bed, drawn as wet ground.
+  - Draw order: areas `render_priority` 2, strips and basins 0 (both write opaque colour, the last one wins),
+    so where a stream meets a river the join is the river's own outline.
+  - `wl_visible_slope` eases a wave face's tilt away from the eye under half the view's grazing angle: faces
+    past it drew flat patches of pure sky with dark rims.
+  - Ripples: sine-free value noise with analytic gradient, rotated octaves, each faded by the pixel's
+    footprint (`dFdx` of the world position); lost detail becomes roughness. Still water: wind patches
+    (`calm_share` between them). Flowing: a two-phase flow map with constant strength.
+  - No ReflectionProbes any more (`WaterBuilder`, the loader's refresh calls and the bench use none).
+  - Look constants: `body_color`, `absorb_per_m`, `ripple_strength`, `calm_share`, `far_roughness`,
+    `refraction`, `reflect_gain` (look include); `flow_speed_ms`, `foam_amount` (bodies).
+    `WaterLook.rain_override_mmh` forces the rain rings for a picture.
+  - Not done: geometric waves at Full, jagged lake shores where the far ground is coarse, the painted styles'
+    ink line where a ground seam lies under water, glass and particles behind water are not seen through it.
+  - Gates: `water_features_selftest` (`_test_water_look`: variants, shared include, no TIME, no sine
+    hash, uniforms, screen hints only under WL_SCREEN, the tier map), `osm_water_selftest`
+    (`_test_no_probes_one_look`), `sim_fx_rate_selftest`.
 - **The drainage grid is kept on disk** (`DrainageCache`, `terrain_cache/drainage/`, 3 a
   site), keyed on a hash of everything the analysis reads. Bump its `VERSION` when
   FlowRouting or the sampler's height rule changes.
