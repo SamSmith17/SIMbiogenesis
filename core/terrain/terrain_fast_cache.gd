@@ -16,7 +16,10 @@ extends RefCounted
 
 const FAST_DIR := "user://terrain_cache/_fast"
 const MAGIC_DEM := 0x314D4544   # "DEM1"
-const MAGIC_OSM := 0x314D534F   # "OSM1"
+## Bump the digit when a deserializer changes what it returns: the `.bin` holds
+## the PARSED payload, and the `.json` it is checked against does not change.
+## OSM2: BuildingService drops copied water areas (OsmWaterClean).
+const MAGIC_OSM := 0x324D534F   # "OSM2"
 const DEM_HEADER_BYTES := 32    # magic:u32, pad:u32, size:i64, mtime:i64, cols:i32, rows:i32
 const OSM_HEADER_BYTES := 20    # magic:u32, size:i64, mtime:i64
 

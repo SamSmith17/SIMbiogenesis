@@ -57,6 +57,10 @@ func run(main: Node, _harness: Node) -> Dictionary:
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(_dir))
 	wn.call("set_display_mode", "all")
 	wn.call("set_dry_between_storms", true)
+	# F-044 slice 2: the bench measures the full simulation by default;
+	# WBENCH_LEVEL=auto|mapped shows what normal play costs.
+	var level := OS.get_environment("WBENCH_LEVEL")
+	wn.call("set_sim_level", level if level != "" else "live")
 	main.set("time_scale", 0.0)
 	main.set("day_time", 13.0)
 	await _settle(main, wn)

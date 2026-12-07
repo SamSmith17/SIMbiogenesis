@@ -67,6 +67,9 @@ var _pending_patch: Dictionary = {}
 var _checkpointed_patch := false
 var _rows: Dictionary = {}
 var _connected := false
+## True while this controller has told the network a Water tool is open.
+var _in_use := false
+const IN_USE_KEY := "water_tool"
 ## Last pointer position seen in an event (pushed events update this even when
 ## the OS cursor does not move, which is what makes the harness drive work).
 var _mouse := Vector2(-1.0, -1.0)
@@ -114,6 +117,11 @@ func activate(tool_id: String) -> void:
 	if tool == "water_trace" and wn != null and (wn.call("drainage") as Dictionary).is_empty():
 		wn.call("request_drainage")
 		_status("Analysing drainage…")
+	# Every stream runs the full simulation while a Water tool is open (the
+	# network's "auto" detail level).
+	if wn != null and wn.has_method("set_in_use") and not _in_use:
+		_in_use = true
+		wn.call("set_in_use", IN_USE_KEY, true)
 
 
 func deactivate() -> void:
@@ -122,6 +130,11 @@ func deactivate() -> void:
 	_press = {}
 	_drag = {}
 	_draw_pts = PackedVector2Array()
+	if _in_use:
+		_in_use = false
+		var wn := network()
+		if wn != null and wn.has_method("set_in_use"):
+			wn.call("set_in_use", IN_USE_KEY, false)
 
 
 func _mark_dirty() -> void:
@@ -855,6 +868,16 @@ func _build_view_rows(box: Container, wn: Node) -> void:
 		var mode: String = m[0]
 		b.pressed.connect(func() -> void:
 			wn.call("set_display_mode", mode)
+			ui.call("_rebuild_options_bar"))
+	# How much of the stream simulation runs (StreamSimLevel).
+	var level := StreamSimLevel.normalize(lay.setting("sim_level"))
+	for m in [[StreamSimLevel.AUTO, "Detail: Auto", "Streams run the cheap, simple flow and switch to the full simulation where you work: while a Water tool is open, in the Flow view, under a Rain-tool storm, or across a hollow you dug."],
+			[StreamSimLevel.MAPPED, "Detail: Simple", "Streams follow the weather's rain eased over the last hour. No travel time down the channel, no storms and no basins to fill. The cheapest."],
+			[StreamSimLevel.LIVE, "Detail: Full", "Every stream runs the full simulation all the time: rain with its travel time down each channel, storms and basins. Costs more while it rains."]]:
+		var db := _chip(box, String(m[1]), level == String(m[0]), String(m[2]))
+		var lv: String = m[0]
+		db.pressed.connect(func() -> void:
+			wn.call("set_sim_level", lv)
 			ui.call("_rebuild_options_bar"))
 	var dr := CheckBox.new()
 	dr.text = "Drainage"

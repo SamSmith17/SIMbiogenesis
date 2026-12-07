@@ -5410,6 +5410,7 @@ func _attach_water() -> void:
 		old.queue_free()
 	_water_root = null
 	if not cfg.show_water or _water_data.is_empty():
+		_set_drawn_water_areas([])
 		_request_water_network_rebuild()
 		return
 	if _footing_grid.is_empty():
@@ -5434,8 +5435,9 @@ func _attach_water() -> void:
 		still_only = coast().filter_still(still_only)
 	var node := WaterBuilder.build_water_node(
 		still_only, coarse_elev, MESH_RES, _built_extent, _built_center_elev,
-		_detail_surface_grid, detail_res, _detail_extent_m(), _seam_feather_m)
+		_detail_surface_grid, detail_res, _detail_extent_m(), _seam_feather_m, SiteCentre.xz(self))
 	WaterBuilder.ground_delta_fn = Callable()
+	_set_drawn_water_areas(WaterBuilder.last_drawn_areas if node != null else [])
 	if node == null:
 		_request_water_network_rebuild()
 		return
@@ -5445,6 +5447,22 @@ func _attach_water() -> void:
 	call_deferred("_refresh_water_reflection_probes")
 	_request_water_network_rebuild()
 	_refresh_pond_level_handles()
+
+
+## The open-water areas WaterBuilder drew last (see WaterBuilder.last_drawn_areas).
+## The stream network leaves its strip out inside them.
+var _drawn_water_areas: Array = []
+
+
+func drawn_water_areas() -> Array:
+	return _drawn_water_areas
+
+
+func _set_drawn_water_areas(areas: Array) -> void:
+	_drawn_water_areas = areas
+	var wn := get_node_or_null("WaterNetwork") as WaterNetwork
+	if wn != null:
+		wn.on_drawn_areas_changed()
 
 
 func _refresh_water_reflection_probes() -> void:
@@ -7985,6 +8003,16 @@ func commit_channel_tiles(touched_keys: Array) -> void:
 			_height_field.reconcile_dirty_now()
 	_refresh_detail_sink()
 	_reseat_actors_after_edit(touched_keys)
+
+
+## What people have done to the ground at a world XZ (m): sculpting, terraces and
+## structures, WITHOUT the procedural stream channels (terrain_edit_delta_at has
+## those too, so on a carved stream it is never 0).
+func player_ground_delta_at(x: float, z: float) -> float:
+	var d := _edit_tile_delta(x, z)
+	if _channel_tiles != null:
+		d -= _channel_tiles.sample_delta(x, z)
+	return d
 
 
 ## Public: net player edit (m) at a world XZ — the dock's live cursor readout.

@@ -48,6 +48,17 @@ const BASIN_HORIZON_H := 24.0
 const HIST_REFRESH_H := 1.0 / 60.0
 const BASIN_STEP_H := 2.0 / 60.0
 const BASINS_NODE := "StreamBasins"
+## Mapped streams (StreamSimLevel): re-meshed one stream at a time, at least this
+## many real seconds apart, and only after their flow moved by MAPPED_Q_CHANGE.
+const MAPPED_REMESH_GAP_S := 2.5
+## A flow re-mesh's result is uploaded to the GPU a few streams a frame: at most
+## this many streams and this many vertices (one stream is always allowed).
+const UPLOADS_PER_FRAME := 2
+const UPLOAD_VERTS_PER_FRAME := 30000
+## Main-thread time (µs) one frame spends preparing re-mesh jobs / flooding
+## hollows for streams that went live.
+const REMESH_PREP_US := 3000
+const FLOOD_SLICE_US := 6000
 ## Erosion: re-carve once the bed has dropped this much somewhere since the
 ## last carve (and no more often than EROSION_RECARVE_MS); never deeper than
 ## EROSION_MAX_M below the designed bed.
@@ -94,6 +105,7 @@ var _storm_fx: Dictionary = {}    # storm id -> GPUParticles3D
 ## Rain history ending at _hist_now_h (StreamRunoff.history_prefix).
 var _hist_prefix := PackedFloat32Array()
 var _hist_now_h := NAN
+var _hist_override := -1.0
 ## Discharge last meshed at a few sample stations per feature, to tell when a
 ## storm front has moved far enough to remesh.
 var _sample_q: Dictionary = {}
@@ -127,14 +139,40 @@ var _bank_refs: Dictionary = {}
 var _drape_refs: Dictionary = {}
 var _surf_masks: Dictionary = {}
 var _hole_sig := ""
+## Signature of the open-water areas the strip is left out of (see _open_mask).
+var _areas_sig := 0
 var _buried_sig := 0
 ## The flow re-mesh the poll asks for runs on a worker: {task, box, rev}.
 var _remesh_task := -1
 var _remesh_box: Dictionary = {}
 var _remesh_rev := -1
-var _remesh_pending: Dictionary = {}
 var _surf_gen := 0
-var _remesh_ids: Dictionary = {}
+## Stream simulation level (StreamSimLevel). _live = {feature id -> SIM_BASINS |
+## SIM_FULL}, the streams simulated at the live level; every other stream is
+## mapped. _tool_users = who has a Water tool open (auto makes everything live
+## while there is one).
+var _live: Dictionary = {}
+var _tool_users: Dictionary = {}
+## Every hollow along every stream's channel, per feature id, in downstream
+## order: {i0, i1, i_low, spill_y, floor_y, player} and, once flooded
+## (_resolve_pit), `_chk` plus `_basin` and the flood's cells and stage. Kept
+## until the next carve / drainage result, so a stream that goes live again does
+## not flood its hollows twice. `_basins` holds the flooded ones of the live
+## streams only.
+var _pits: Dictionary = {}
+var _flood_todo: Array = []
+var _basin_print: Dictionary = {}
+## Features waiting for a flow re-mesh: urgent ones (a carve, a drainage result, a
+## stream going live or mapped; live streams drifting) and mapped ones whose
+## flow moved (one per MAPPED_REMESH_GAP_S).
+var _remesh_urgent: Array = []
+var _remesh_rain: Array = []
+var _remesh_fids: Array = []
+var _qs_part: Dictionary = {}    # a flow sum under way (_qs_ready)
+var _mapped_gap_t := 0.0
+var _upload_q: Array = []
+var _half_rev := -1
+var _half_val := 0.0
 var _basin_show_sig := ""
 
 var loader: Node = null
@@ -183,7 +221,10 @@ var _headwall_mat: StandardMaterial3D = null
 var _tracers: StreamTracers = null
 var _flow_chip: Label = null
 
-var _streams_mi: MeshInstance3D = null
+## "WaterStreams" under Terrain, one MeshInstance3D a stream (_stream_mis), so a
+## flow change uploads the streams that changed and no others.
+var _streams_root: Node3D = null
+var _stream_mis: Dictionary = {}
 var _streams_mat: ShaderMaterial = null
 var _hyd_t := 0.0
 var _last_rain := -1.0
@@ -231,6 +272,15 @@ func bind_map(lat: float, lon: float) -> void:
 	_footprints = {}
 	_inputs_sig = 0
 	clear_storms()
+	_live = {}
+	_tool_users = {}
+	_pits = {}
+	_basins = {}
+	_flood_todo = []
+	_basin_print = {}
+	_remesh_urgent = []
+	_remesh_rain = []
+	_upload_q = []
 
 
 func layer_path() -> String:
@@ -341,7 +391,11 @@ func _process(delta: float) -> void:
 	if _task_id < 0 and (_hyd_phase > 0 or _hyd_t <= 0.0):
 		_step_hydraulics_poll()
 	_process_drainage(delta)
+	_mapped_gap_t -= delta
+	_pump_floods()
+	_pump_remesh()
 	_process_remesh()
+	_pump_uploads()
 	_drive_outlet_vfx(delta)
 	if _task_id >= 0:
 		if WorkerThreadPool.is_task_completed(_task_id):
@@ -371,8 +425,10 @@ func _flush_channel_cache() -> void:
 		_save_cache(channel)
 
 
+## True while a rebuild is running or waiting, or the network is still working
+## through a change of its streams' level (sim_busy).
 func is_busy() -> bool:
-	return _task_id >= 0 or _rebuild_pending
+	return _task_id >= 0 or _rebuild_pending or sim_busy()
 
 
 func _start_rebuild(force: bool) -> void:
@@ -641,7 +697,7 @@ func _apply_job_result_inner(res: Dictionary) -> void:
 	PerfSpan.end("water_carve_areas")
 	_rev += 1
 	if erosion_only:
-		_start_async_remesh(changed)
+		_queue_remesh(changed, true)
 	else:
 		rebuild_surfaces()
 	network_rebuilt.emit()
@@ -708,11 +764,31 @@ func station_q_lps(f: Dictionary, i: int, rain_mmh: float) -> float:
 ## storm draining there (StreamRunoff). Before the drainage analysis lands
 ## there are no catchments yet, so it is base flow.
 func station_q_now(f: Dictionary, i: int) -> float:
+	if not _live.has(f["id"]):
+		return _mapped_q_at(f, i)
 	var tcs: Variant = station_tc.get(f["id"], null)
 	if not (tcs is PackedFloat32Array) or (tcs as PackedFloat32Array).is_empty():
 		return station_q_lps(f, i, rain_mmh_now())
 	_ensure_rain_history()
 	return _q_at(f, i, _hist_now_h)
+
+
+## The rain (mm/h) the mapped level reads: the last hour's mean (StreamSimLevel).
+func eased_rain_mmh() -> float:
+	_ensure_rain_history()
+	return StreamSimLevel.eased_rain_mmh(_hist_prefix)
+
+
+## A mapped stream's discharge (L/s) at station i NOW: base flow plus the
+## rational method on the station's catchment at the eased rain.
+func _mapped_q_at(f: Dictionary, i: int) -> float:
+	var arr: Variant = station_area.get(f["id"], null)
+	var area := 0.0
+	var eased := 0.0
+	if arr is PackedFloat32Array and (arr as PackedFloat32Array).size() > 0:
+		area = (arr as PackedFloat32Array)[clampi(i, 0, (arr as PackedFloat32Array).size() - 1)]
+		eased = eased_rain_mmh()
+	return StreamSimLevel.mapped_q_lps(float(f.get("base_lps", 0.0)), area, eased)
 
 
 ## Discharge (L/s) at station i at time `tau` (≤ the history's end): base
@@ -817,6 +893,10 @@ func _feature_q_now(f: Dictionary, n: int) -> PackedFloat32Array:
 	var out := PackedFloat32Array()
 	out.resize(n)
 	var fid: String = f["id"]
+	if not _live.has(fid):
+		var ar: PackedFloat32Array = station_area.get(fid, PackedFloat32Array())
+		return StreamSimLevel.mapped_qs(float(f.get("base_lps", 0.0)), ar, n,
+			eased_rain_mmh() if ar.size() > 0 else 0.0)
 	var tcs: Variant = station_tc.get(fid, null)
 	if not (tcs is PackedFloat32Array) or (tcs as PackedFloat32Array).size() != n:
 		var rain := rain_mmh_now()
@@ -941,10 +1021,15 @@ func _ensure_rain_history() -> void:
 	# for the rain series plus 24 h of basin balance, several times a second
 	# (water_poll 3-5 ms a frame on Walton). The flows it feeds lag the clock
 	# by under a minute; rain takes many minutes to travel down a channel.
-	if is_finite(_hist_now_h) and absf(now - _hist_now_h) < HIST_REFRESH_H:
+	# A forced rain rate that changed counts as an invalidation too.
+	if _hist_override == rain_override_mmh and is_finite(_hist_now_h) and absf(now - _hist_now_h) < HIST_REFRESH_H:
 		return
-	var max_tc := StreamRunoff.TC_MIN_H
+	# Only the live streams read the long windows; mapped ones need the last
+	# hour. With none live this is 13 weather samples, not up to 100.
+	var max_tc := maxf(StreamRunoff.TC_MIN_H, StreamSimLevel.MAPPED_EASE_H)
 	for fid in station_tc.keys():
+		if not _live.has(fid):
+			continue
 		for t in (station_tc[fid] as PackedFloat32Array):
 			max_tc = maxf(max_tc, t)
 	var span := max_tc + (BASIN_HORIZON_H if not _basins.is_empty() else 0.0)
@@ -954,6 +1039,7 @@ func _ensure_rain_history() -> void:
 	_hist_prefix = StreamRunoff.history_prefix_values(rain_mmh_series(now, samples))
 	PerfSpan.end("water_hist")
 	_hist_now_h = now
+	_hist_override = rain_override_mmh
 	PerfSpan.begin("water_basins")
 	_refresh_basin_series()
 	PerfSpan.end("water_basins")
@@ -1159,25 +1245,33 @@ func reset_erosion() -> void:
 # Basins along the channels (StreamBasins): fill, then spill
 # ---------------------------------------------------------------------------
 
-## Find every closed hollow the carved channels run into, on the EDITED
-## ground (a swale or pond the player dug across a stream).
+## Find every hollow the carved channels run into, on the EDITED ground (a
+## swale or pond the player dug across a stream), and flood the ones of the
+## streams that are live. The rest are only classified (_pits): flooding a
+## hollow is the expensive part, so a mapped stream's hollows wait until the
+## stream goes live (_pump_floods).
 func _update_basins() -> void:
 	_basins = {}
+	_pits = {}
+	_flood_todo = []
 	if loader == null or not loader.has_method("ground_height_at"):
 		return
 	var half := _carve_half()
 	for f in _features:
-		var found: Array = []
-		for pit in _feature_pits(f, half):
-			if _flood_pit(f, pit):
-				found.append(pit)
-		if not found.is_empty():
-			_basins[f["id"]] = found
-			_print_basins(f, found)
+		var fid: String = f["id"]
+		_pits[fid] = _feature_pits(f, half)
+		var mode := int(_live.get(fid, StreamSimLevel.SIM_NONE))
+		if mode == StreamSimLevel.SIM_NONE:
+			continue
+		for pit in _pits[fid]:
+			if StreamSimLevel.wants_basin(mode, bool(pit["player"])):
+				_resolve_pit(f, pit)
+		_install_basins(fid, false)
 	_basin_levels = {}
 
 
-## The hollows along one feature's channel, not yet flooded.
+## The hollows along one feature's channel, not yet flooded, each marked
+## `player` when the player's terrain edits shaped it (a bowl, a dam, a berm).
 func _feature_pits(f: Dictionary, half: float) -> Array:
 	var prof: Dictionary = _profiles.get(f["id"], {})
 	var pts: PackedVector2Array = prof.get("points", PackedVector2Array())
@@ -1187,7 +1281,56 @@ func _feature_pits(f: Dictionary, half: float) -> Array:
 	ground.resize(pts.size())
 	for i in pts.size():
 		ground[i] = float(loader.ground_height_at(pts[i].x, pts[i].y))
-	return StreamBasins.find_pits(ground, _carved_flags(f, prof, half))
+	var pits := StreamBasins.find_pits(ground, _carved_flags(f, prof, half))
+	for pit in pits:
+		(pit as Dictionary)["player"] = _pit_player_shaped(pts, pit)
+	return pits
+
+
+## True when the player's own terrain edit reaches the hollow: somewhere from
+## the station before it to the one after it (a berm's crest is the spill
+## station just past the hollow).
+func _pit_player_shaped(pts: PackedVector2Array, pit: Dictionary) -> bool:
+	if loader == null or not loader.has_method("player_ground_delta_at"):
+		return false
+	var deltas := PackedFloat32Array()
+	for i in range(maxi(int(pit["i0"]) - 1, 0), mini(int(pit["i1"]) + 2, pts.size())):
+		deltas.append(float(loader.call("player_ground_delta_at", pts[i].x, pts[i].y)))
+	return StreamSimLevel.player_shaped(deltas)
+
+
+## Flood one hollow once (see _pits); its result stays on the pit.
+func _resolve_pit(f: Dictionary, pit: Dictionary) -> void:
+	if pit.has("_chk"):
+		return
+	pit["_chk"] = true
+	pit["_basin"] = _flood_pit(f, pit)
+
+
+## `_basins` of one stream from its resolved hollows, as its live mode keeps
+## them (all, or the player's); empty when it is mapped. The series are redone
+## at the next rain history.
+func _install_basins(fid: String, refresh: bool = true) -> void:
+	var mode := int(_live.get(fid, StreamSimLevel.SIM_NONE))
+	var found: Array = []
+	if mode != StreamSimLevel.SIM_NONE:
+		for pit in _pits.get(fid, []):
+			var pd: Dictionary = pit
+			if bool(pd.get("_basin", false)) and StreamSimLevel.wants_basin(mode, bool(pd["player"])):
+				found.append(pit)
+	if found.is_empty():
+		_basins.erase(fid)
+		_basin_print.erase(fid)
+	else:
+		_basins[fid] = found
+		var f := feature(fid)
+		var sig := str(found.map(func(b: Dictionary) -> int: return int(b["i0"])))
+		if not f.is_empty() and sig != str(_basin_print.get(fid, "")):
+			_basin_print[fid] = sig
+			_print_basins(f, found)
+	if refresh:
+		_basin_levels = {}
+		_hist_now_h = NAN
 
 
 ## Fill one hollow on the ground round it; false when it is not a basin.
@@ -1501,12 +1644,156 @@ func _sync_basin_mesh(force: bool = false) -> void:
 		_basins_mi.name = BASINS_NODE
 		_basins_mi.layers = WaterBuilder.WATER_RENDER_LAYER
 		_basins_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		if _streams_mat == null:
-			_streams_mat = ShaderMaterial.new()
-			_streams_mat.shader = STREAM_SHADER
-		_basins_mi.material_override = _streams_mat
+		_basins_mi.material_override = _streams_material()
 		terrain.add_child(_basins_mi)
 	_basins_mi.mesh = st.commit()
+
+
+# ---------------------------------------------------------------------------
+# Simulation level (StreamSimLevel): which streams are live
+# ---------------------------------------------------------------------------
+
+## The world's setting: "auto" | "mapped" | "live" (anything else reads "auto").
+func sim_level() -> String:
+	return StreamSimLevel.normalize(layer.setting("sim_level"))
+
+
+func set_sim_level(level: String) -> void:
+	layer.set_setting("sim_level", StreamSimLevel.normalize(level))
+	save_layer()
+	_eval_live_set()
+
+
+## Something is using the streams (a Water tool is open): auto makes every
+## stream live while anyone is. `owner` is any stable value, one entry each.
+func set_in_use(owner: Variant, on: bool) -> void:
+	var key := str(owner)
+	if on == _tool_users.has(key):
+		return
+	if on:
+		_tool_users[key] = true
+	else:
+		_tool_users.erase(key)
+	_eval_live_set()
+
+
+func is_live(fid: String) -> bool:
+	return _live.has(fid)
+
+
+## {feature id -> StreamSimLevel.SIM_BASINS | SIM_FULL} of the live streams.
+func live_ids() -> Dictionary:
+	return _live.duplicate()
+
+
+## True while the network is still working through a change of its streams'
+## level: hollows to flood, re-meshes to make, meshes to upload.
+func sim_busy() -> bool:
+	return not _flood_todo.is_empty() or not _remesh_urgent.is_empty() or _remesh_task >= 0 \
+		or not _upload_q.is_empty() or _drain_refreshing
+
+
+func _live_ctx() -> Dictionary:
+	var reach := {}
+	var now := _now_h()
+	for st_v in _storms:
+		var st: Dictionary = st_v
+		if not StreamSimLevel.storm_active(float(st["start_h"]), float(st["end_h"]), now):
+			continue
+		if _drain.is_empty():
+			# Its ground is not worked out yet: it may reach any stream.
+			for f in _features:
+				reach[(f as Dictionary)["id"]] = true
+			continue
+		# `entry` has a stream exactly when the storm's area reaches it.
+		for fid in (st["entry"] as Dictionary).keys():
+			reach[fid] = true
+	var player := {}
+	for fid in _pits.keys():
+		for pit in (_pits[fid] as Array):
+			if bool((pit as Dictionary).get("player", false)):
+				player[fid] = true
+				break
+	return {"in_use": not _tool_users.is_empty(),
+		"flow_view": str(layer.setting("display_mode")) == "flow",
+		"erosion": layer.setting("erosion_enabled") == true,
+		"storm_reach": reach, "player_basin": player}
+
+
+## Work out which streams are live now (StreamSimLevel.live_set) and, for the
+## ones that changed (`force_all`: every one, after new hollows): put their basins
+## in or out of `_basins`, flood what is still to be flooded over the next
+## frames and queue a re-mesh. Never rebuilds a surface itself.
+func _eval_live_set(queue_remesh: bool = true, force_all: bool = false) -> void:
+	var fids: Array = []
+	for f in _features:
+		fids.append((f as Dictionary)["id"])
+	var want := StreamSimLevel.live_set(sim_level(), fids, _live_ctx())
+	var changed := {}
+	if force_all:
+		for fid in fids:
+			changed[fid] = true
+	for fid in fids:
+		if int(want.get(fid, StreamSimLevel.SIM_NONE)) != int(_live.get(fid, StreamSimLevel.SIM_NONE)):
+			changed[fid] = true
+	for fid in _live.keys():
+		if not want.has(fid):
+			changed[fid] = true
+	if changed.is_empty():
+		return
+	_live = want
+	_hist_now_h = NAN
+	_basin_levels = {}
+	for fid in changed.keys():
+		if not _live.has(fid):
+			_basins.erase(fid)
+			continue
+		if _has_unresolved_pits(str(fid)) and not _flood_todo.has(fid):
+			_flood_todo.append(fid)
+		_install_basins(str(fid), false)
+	if queue_remesh:
+		_queue_remesh(changed, true)
+
+
+## Hollows of a live stream that its mode keeps and that are not flooded yet.
+func _has_unresolved_pits(fid: String) -> bool:
+	var mode := int(_live.get(fid, StreamSimLevel.SIM_NONE))
+	for pit in _pits.get(fid, []):
+		var pd: Dictionary = pit
+		if StreamSimLevel.wants_basin(mode, bool(pd["player"])) and not pd.has("_chk"):
+			return true
+	return false
+
+
+## Flood the hollows of the streams that went live, one hollow at a time and
+## FLOOD_SLICE_US a frame, then install their basins and re-mesh them.
+func _pump_floods() -> void:
+	if _flood_todo.is_empty() or _drain_refreshing or loader == null or not is_instance_valid(loader):
+		return
+	PerfSpan.begin("water_flood")
+	var t0 := Time.get_ticks_usec()
+	while not _flood_todo.is_empty():
+		var fid: String = _flood_todo[0]
+		var f := feature(fid)
+		var mode := int(_live.get(fid, StreamSimLevel.SIM_NONE))
+		if f.is_empty() or mode == StreamSimLevel.SIM_NONE:
+			_flood_todo.pop_front()
+			continue
+		var next_pit: Dictionary = {}
+		for pit in _pits.get(fid, []):
+			var pd: Dictionary = pit
+			if StreamSimLevel.wants_basin(mode, bool(pd["player"])) and not pd.has("_chk"):
+				next_pit = pd
+				break
+		if next_pit.is_empty():
+			_flood_todo.pop_front()
+			_install_basins(fid)
+			_queue_remesh({fid: true}, true)
+			continue
+		_resolve_pit(f, next_pit)
+		if Time.get_ticks_usec() - t0 > FLOOD_SLICE_US:
+			break
+	PerfSpan.end("water_flood")
 
 
 # ---------------------------------------------------------------------------
@@ -1527,6 +1814,7 @@ func add_storm(poly: PackedVector2Array, rate_mmh: float, start_h: float, end_h:
 		request_drainage()
 	_hist_now_h = NAN
 	_hyd_t = 0.0
+	_eval_live_set()
 	return _storm_seq
 
 
@@ -1569,6 +1857,8 @@ func storm_reach_m2(id: int) -> float:
 
 func clear_storms() -> void:
 	_storms = []
+	if not _live.is_empty() or not _features.is_empty():
+		_eval_live_set()
 	for k in _storm_fx.keys():
 		if is_instance_valid(_storm_fx[k]):
 			(_storm_fx[k] as Node).queue_free()
@@ -1754,6 +2044,7 @@ func _step_hydraulics_poll() -> void:
 		0:
 			_hyd_t = HYDRAULICS_POLL_S
 			_sync_storm_fx()
+			_eval_live_set()
 			if not (_features.is_empty() or _profiles.is_empty()):
 				PerfSpan.begin("water_erosion")
 				_accumulate_erosion()
@@ -1771,39 +2062,51 @@ func _step_hydraulics_poll() -> void:
 	PerfSpan.end("water_poll")
 
 
-## The last part of the poll: which streams' flow moved, and re-mesh them.
+## The last part of the poll: which streams' flow moved, and queue their re-mesh.
+## A live stream is re-meshed at once when its flow moved by REMESH_Q_CHANGE; a
+## mapped one only when it moved by StreamSimLevel.MAPPED_Q_CHANGE, one stream
+## at a time (_pump_remesh), so steady or dry weather does nothing at all.
 func _poll_flow_changes() -> void:
 	var rain := rain_mmh_now()
-	# Rain takes its travel time to reach each point, so the flow changes
-	# while the clock runs even at a steady rate: compare the discharge at a
-	# few stations down every channel with what was last meshed.
+	# Rain takes its travel time to reach each point, so the flow of a live
+	# stream changes while the clock runs even at a steady rate: compare the
+	# discharge at a few stations down every channel with what was last meshed.
 	# Only the streams whose flow moved are re-meshed; the rest keep theirs.
 	var full := _last_q.is_empty()
-	var moved_ids := {}
+	var moved_live := {}
+	var moved_mapped := {}
 	for f in _features:
 		if full:
 			break
-		var n_st := (_profiles.get(f["id"], {}).get("s", PackedFloat32Array()) as PackedFloat32Array).size()
+		var fid: String = f["id"]
+		var n_st := (_profiles.get(fid, {}).get("s", PackedFloat32Array()) as PackedFloat32Array).size()
 		if n_st == 0:
 			continue
-		var prev: PackedFloat32Array = _sample_q.get(f["id"], PackedFloat32Array())
+		# A stream that is live only for the player's bowl (SIM_BASINS, normal play)
+		# is re-meshed at the mapped pace: the bowl itself has its own mesh.
+		var live := int(_live.get(fid, StreamSimLevel.SIM_NONE)) == StreamSimLevel.SIM_FULL
+		var change := REMESH_Q_CHANGE if live else StreamSimLevel.MAPPED_Q_CHANGE
+		var prev: PackedFloat32Array = _sample_q.get(fid, PackedFloat32Array())
 		for k in SAMPLE_STATIONS:
 			var i := int(round(float(k) / float(SAMPLE_STATIONS - 1) * float(n_st - 1)))
 			var q := station_q_now(f, i)
 			var p := prev[k] if k < prev.size() else -1.0
-			var wet_flip := (q >= WET_LPS) != (p >= WET_LPS)
-			if p < 0.0 or wet_flip or absf(q - p) > REMESH_Q_CHANGE * maxf(p, 1.0):
-				moved_ids[f["id"]] = true
+			if StreamSimLevel.flow_moved(p, q, change, WET_LPS):
+				if live:
+					moved_live[fid] = true
+				else:
+					moved_mapped[fid] = true
 				break
-	# Poll faster while anything is moving through the channels.
-	if _storm_flowing() or not _basins.is_empty() \
-			or StreamRunoff.window_mean(_hist_prefix, StreamRunoff.TC_MAX_H) > 0.01:
+	# Poll faster while anything live is moving through the channels.
+	if not _live.is_empty() and (_storm_flowing() or not _basins.is_empty() \
+			or StreamRunoff.window_mean(_hist_prefix, StreamRunoff.TC_MAX_H) > 0.01):
 		_hyd_t = minf(_hyd_t, ACTIVE_POLL_S)
 	_last_rain = rain
 	if full:
 		rebuild_surfaces()
-	elif not moved_ids.is_empty():
-		_start_async_remesh(moved_ids)
+	elif not moved_live.is_empty() or not moved_mapped.is_empty():
+		_queue_remesh(moved_live, true)
+		_queue_remesh(moved_mapped, false)
 	elif _flow_chip != null and is_instance_valid(_flow_chip) and _flow_chip.visible:
 		_update_flow_chip()
 
@@ -1829,15 +2132,21 @@ func _rebuild_surfaces_inner(only: Dictionary = {}) -> void:
 		if loader.has_method("make_water_ground_sampler") else null
 	if sampler != null:
 		half = sampler.detail_half()
+	_half_val = half
+	_half_rev = _rev
 	var partial := not only.is_empty()
 	var items: Array = []
-	var arrays: Array = []
+	var shown: Array = []
 	if not partial:
 		_surf_gen += 1
 		_states = {}
 		_last_q = {}
 		_sample_q = {}
 		_surf_arrays = {}
+		# Everything is rebuilt below: nothing queued is still wanted.
+		_remesh_urgent = []
+		_remesh_rain = []
+		_upload_q = []
 	var ground := Callable(loader, "ground_height_at")
 	for f in _features:
 		var fid: String = f["id"]
@@ -1851,13 +2160,7 @@ func _rebuild_surfaces_inner(only: Dictionary = {}) -> void:
 			states = feature_states_now(f)
 			PerfSpan.end("water_states")
 			_states[fid] = states
-			if not states.is_empty():
-				var smp := PackedFloat32Array()
-				for k in SAMPLE_STATIONS:
-					var i := int(round(float(k) / float(SAMPLE_STATIONS - 1) * float(states.size() - 1)))
-					smp.append(float((states[i] as Dictionary).get("q_lps", 0.0)))
-				_sample_q[fid] = smp
-				_last_q[fid] = float((states.back() as Dictionary).get("q_lps", 0.0))
+			_note_flow_samples(fid, states)
 		if bool(f.get("covered", false)) or not _display_allows(f):
 			continue
 		var it := {"feature": f, "profile": prof, "states": states,
@@ -1875,76 +2178,161 @@ func _rebuild_surfaces_inner(only: Dictionary = {}) -> void:
 				_surf_arrays[fid] = StreamMeshBuilder.feature_arrays(it, ground, _bank_refs[fid],
 					_drape_refs[fid], _surf_masks[fid])
 				PerfSpan.end("water_mesh_build")
-			arrays.append(_surf_arrays[fid])
+			shown.append(fid)
 	_sync_basin_mesh()
-	var mesh: ArrayMesh = null
-	if show and not arrays.is_empty():
-		mesh = StreamMeshBuilder.mesh_from_arrays(arrays)
 	rebuild_buried()
 	_update_buried_flow()
 	_rebuild_flow_view(items)
-	if mesh == null:
-		if _streams_mi != null and is_instance_valid(_streams_mi):
-			_streams_mi.queue_free()
-		_streams_mi = null
-		return
-	if _streams_mi == null or not is_instance_valid(_streams_mi):
-		_streams_mi = MeshInstance3D.new()
-		_streams_mi.name = STREAMS_NODE
-		_streams_mi.layers = WaterBuilder.WATER_RENDER_LAYER
-		_streams_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		if _streams_mat == null:
-			_streams_mat = ShaderMaterial.new()
-			_streams_mat.shader = STREAM_SHADER
-		_streams_mi.material_override = _streams_mat
-		terrain.add_child(_streams_mi)
-	_streams_mi.mesh = mesh
+	_sync_stream_nodes(shown)
 
 
-## Re-mesh `ids` on a worker: the flow at every station is summed here (it
-## reads the storms, the rain history and the basins), the depth / width at
-## each (StreamHydraulics.state) and the strip's arrays are built off the main
-## thread from the per-feature caches (bank tops, drape, open spans), and the
-## result swaps in when it lands. A carve or a full rebuild meanwhile makes it
-## stale (dropped). Asked again while one runs, the ids wait for it.
-func _start_async_remesh(ids: Dictionary) -> void:
-	if _remesh_task >= 0:
-		_remesh_pending.merge(ids)
+## What the last re-mesh measured at a few stations of a stream: the poll
+## compares the flow against it.
+func _note_flow_samples(fid: String, states: Array) -> void:
+	if states.is_empty():
 		return
-	if loader == null or not is_instance_valid(loader):
+	var smp := PackedFloat32Array()
+	for k in SAMPLE_STATIONS:
+		var i := int(round(float(k) / float(SAMPLE_STATIONS - 1) * float(states.size() - 1)))
+		smp.append(float((states[i] as Dictionary).get("q_lps", 0.0)))
+	_sample_q[fid] = smp
+	_last_q[fid] = float((states.back() as Dictionary).get("q_lps", 0.0))
+
+
+## Ask for a flow re-mesh of these features (a dictionary of ids). Urgent ones
+## (a carve, a drainage result, a stream going live or mapped, a live stream's
+## flow) go in the next frames, a few at a time; the others (a mapped stream
+## whose flow moved) wait their turn, one every MAPPED_REMESH_GAP_S. Nothing
+## here builds a mesh: _pump_remesh makes the jobs, a worker the arrays,
+## _pump_uploads the meshes.
+func _queue_remesh(ids: Dictionary, urgent: bool = true) -> void:
+	for fid in ids.keys():
+		if urgent:
+			if not _remesh_urgent.has(fid):
+				_remesh_urgent.append(fid)
+			_remesh_rain.erase(fid)
+		elif not _remesh_urgent.has(fid) and not _remesh_rain.has(fid):
+			_remesh_rain.append(fid)
+
+
+## The half of the carved square, kept for the network revision it was read in
+## (reading it builds a ground sampler).
+func _half_now() -> float:
+	if _half_rev != _rev:
+		_half_val = _carve_half()
+		_half_rev = _rev
+	return _half_val
+
+
+## The flow along a live stream with basins, summed a slice a frame: every
+## station walks the basins above it, 10 ms for a long one. The job that needs
+## it waits (its feature stays first in its queue); false = not done yet. The
+## first stations may be a few frames older than the last, which no mesh shows.
+func _qs_ready(fid: String, t0: int) -> bool:
+	if not _live.has(fid) or (_basins.get(fid, []) as Array).is_empty():
+		return true
+	var f := feature(fid)
+	var n := (_profiles.get(fid, {}).get("s", PackedFloat32Array()) as PackedFloat32Array).size()
+	if (station_tc.get(fid, PackedFloat32Array()) as PackedFloat32Array).size() != n:
+		return true
+	if str(_qs_part.get("fid", "")) != fid or int(_qs_part.get("rev", -1)) != _rev or int(_qs_part.get("n", -1)) != n:
+		var fresh := PackedFloat32Array()
+		fresh.resize(n)
+		_qs_part = {"fid": fid, "rev": _rev, "n": n, "i": 0, "qs": fresh}
+	_ensure_rain_history()
+	var qs: PackedFloat32Array = _qs_part["qs"]
+	_qs_part["qs"] = PackedFloat32Array()
+	var i := int(_qs_part["i"])
+	while i < n:
+		qs[i] = _q_at(f, i, _hist_now_h)
+		i += 1
+		if i % 64 == 0 and Time.get_ticks_usec() - t0 > REMESH_PREP_US:
+			break
+	_qs_part["qs"] = qs
+	_qs_part["i"] = i
+	return i >= n
+
+
+## One feature's re-mesh job for the worker: exactly what _remesh_job reads and
+## no more — packed arrays (copy-on-write, never copied here), the few fields of
+## the feature and no deep duplicates. A live stream's flow is summed here (it
+## reads storms, basins and the rain history); a mapped stream's is worked out
+## by the worker from its catchment, base flow and the eased rain.
+func _make_remesh_job(fid: String) -> Dictionary:
+	var f := feature(fid)
+	var prof: Dictionary = _profiles.get(fid, {})
+	var s: PackedFloat32Array = prof.get("s", PackedFloat32Array())
+	if f.is_empty() or s.is_empty():
+		return {}
+	var ground := Callable(loader, "ground_height_at")
+	var carved := _carved_flags(f, prof, _half_now())
+	if not _bank_refs.has(fid):
+		_bank_refs[fid] = StreamMeshBuilder.bank_refs(f, prof, ground)
+	if not _drape_refs.has(fid):
+		_drape_refs[fid] = StreamMeshBuilder.drape_refs(f, prof, carved, ground)
+	if not _surf_masks.has(fid):
+		_surf_masks[fid] = _open_mask(f, prof)
+	var job := {"fid": fid, "section": (f["section"] as Dictionary).duplicate(),
+		"modes": (f.get("modes", []) as Array).duplicate(), "points": f["points"],
+		"pts": prof.get("points", PackedVector2Array()), "s": s,
+		"bed": prof.get("bed", PackedFloat32Array()), "varc": prof.get("varc", PackedFloat32Array()),
+		"carved": carved, "bank": _bank_refs[fid], "drape": _drape_refs[fid], "mask": _surf_masks[fid],
+		"draw": not bool(f.get("covered", false)) and _display_allows(f)}
+	if _live.has(fid):
+		if str(_qs_part.get("fid", "")) == fid and int(_qs_part["i"]) == s.size() and int(_qs_part["rev"]) == _rev:
+			job["qs"] = _qs_part["qs"]
+			_qs_part = {}
+		else:
+			job["qs"] = _feature_q_now(f, s.size())
+	else:
+		var ar: PackedFloat32Array = station_area.get(fid, PackedFloat32Array())
+		job["areas"] = ar
+		job["base"] = float(f.get("base_lps", 0.0))
+		job["eased"] = eased_rain_mmh() if ar.size() > 0 else 0.0
+	return job
+
+
+## Start the next re-mesh on a worker: the urgent features first (as many as
+## REMESH_PREP_US of preparing allows), else ONE mapped feature once the gap since
+## the last one has passed. The flow at each station, the depth / width there
+## (StreamHydraulics.state) and the strip's arrays are made off the main thread;
+## the result is uploaded a few streams a frame (_pump_uploads). A carve or a
+## full rebuild meanwhile makes the result stale (dropped, asked again).
+func _pump_remesh() -> void:
+	if _remesh_task >= 0 or loader == null or not is_instance_valid(loader):
+		return
+	if _remesh_urgent.is_empty() and (_remesh_rain.is_empty() or _mapped_gap_t > 0.0):
 		return
 	PerfSpan.begin("water_remesh_prep")
-	var sampler: WaterGroundSampler = loader.call("make_water_ground_sampler") \
-		if loader.has_method("make_water_ground_sampler") else null
-	var half := sampler.detail_half() if sampler != null else 0.0
-	var ground := Callable(loader, "ground_height_at")
 	var jobs: Array = []
-	for f in _features:
-		var fid: String = f["id"]
-		if not ids.has(fid):
-			continue
-		var prof: Dictionary = _profiles.get(fid, {})
-		var s: PackedFloat32Array = prof.get("s", PackedFloat32Array())
-		if s.is_empty():
-			continue
-		var carved := _carved_flags(f, prof, half)
-		if not _bank_refs.has(fid):
-			_bank_refs[fid] = StreamMeshBuilder.bank_refs(f, prof, ground)
-		if not _drape_refs.has(fid):
-			_drape_refs[fid] = StreamMeshBuilder.drape_refs(f, prof, carved, ground)
-		if not _surf_masks.has(fid):
-			_surf_masks[fid] = _open_mask(f, prof)
-		jobs.append({"fid": fid, "f": f.duplicate(true), "prof": prof.duplicate(true),
-			"qs": _feature_q_now(f, s.size()), "carved": carved, "bank": _bank_refs[fid],
-			"drape": _drape_refs[fid], "mask": _surf_masks[fid],
-			"draw": not bool(f.get("covered", false)) and _display_allows(f)})
+	var fids: Array = []
+	var t0 := Time.get_ticks_usec()
+	while not _remesh_urgent.is_empty():
+		var fid: String = _remesh_urgent[0]
+		if not _qs_ready(fid, t0):
+			break
+		_remesh_urgent.pop_front()
+		var job := _make_remesh_job(fid)
+		if not job.is_empty():
+			jobs.append(job)
+			fids.append(fid)
+		if Time.get_ticks_usec() - t0 > REMESH_PREP_US:
+			break
+	if jobs.is_empty() and _remesh_urgent.is_empty() and not _remesh_rain.is_empty() \
+			and _mapped_gap_t <= 0.0 and _qs_ready(str(_remesh_rain[0]), t0):
+		var fid2: String = _remesh_rain.pop_front()
+		var job2 := _make_remesh_job(fid2)
+		if not job2.is_empty():
+			jobs.append(job2)
+			fids.append(fid2)
+			_mapped_gap_t = MAPPED_REMESH_GAP_S
 	PerfSpan.end("water_remesh_prep")
 	if jobs.is_empty():
 		return
 	var box := {}
 	_remesh_box = box
 	_remesh_rev = _rev * 100000 + _surf_gen
-	_remesh_ids = ids.duplicate()
+	_remesh_fids = fids
 	_remesh_task = WorkerThreadPool.add_task(func() -> void:
 		box["result"] = _remesh_job(jobs), false, "WaterNetwork remesh")
 
@@ -1954,14 +2342,16 @@ static func _remesh_job(jobs: Array) -> Array:
 	var out: Array = []
 	for j_v in jobs:
 		var j: Dictionary = j_v
-		var f: Dictionary = j["f"]
-		var prof: Dictionary = j["prof"]
-		var s: PackedFloat32Array = prof.get("s", PackedFloat32Array())
-		var bed: PackedFloat32Array = prof.get("bed", PackedFloat32Array())
-		var sec: Dictionary = f["section"]
+		var s: PackedFloat32Array = j["s"]
+		var bed: PackedFloat32Array = j["bed"]
+		var sec: Dictionary = j["section"]
 		var b := float(sec.get("bed_w", 2.0))
 		var z := float(sec.get("bank_slope", 1.5))
-		var qs: PackedFloat32Array = j["qs"]
+		var qs: PackedFloat32Array
+		if j.has("qs"):
+			qs = j["qs"]
+		else:
+			qs = StreamSimLevel.mapped_qs(float(j["base"]), j["areas"], s.size(), float(j["eased"]))
 		var dry := {"q_lps": 0.0, "depth_m": 0.0, "top_w_m": 0.0, "velocity_ms": 0.0, "froude": 0.0}
 		var states: Array = []
 		states.resize(s.size())
@@ -1970,6 +2360,8 @@ static func _remesh_job(jobs: Array) -> Array:
 				else StreamHydraulics.state(qs[i], b, z, ChannelProfile._slope(s, bed, i))
 		var arrays: Array = []
 		if bool(j["draw"]):
+			var f := {"section": sec, "modes": j["modes"], "points": j["points"]}
+			var prof := {"points": j["pts"], "s": s, "bed": bed, "varc": j["varc"]}
 			arrays = StreamMeshBuilder.feature_arrays({"feature": f, "profile": prof,
 				"states": states, "carved": j["carved"]}, Callable(), j["bank"], j["drape"], j["mask"])
 		out.append({"fid": j["fid"], "states": states, "arrays": arrays})
@@ -1985,69 +2377,153 @@ func _process_remesh() -> void:
 	_remesh_box = {}
 	if _remesh_rev != _rev * 100000 + _surf_gen:
 		# Stale (a carve or a full re-mesh landed meanwhile): do them again.
-		_remesh_pending.merge(_remesh_ids)
-	elif not res.is_empty():
-		PerfSpan.begin("water_remesh_swap")
-		for r_v in res:
-			var r: Dictionary = r_v
-			var fid: String = r["fid"]
-			var states: Array = r["states"]
-			_states[fid] = states
-			if not states.is_empty():
-				var smp := PackedFloat32Array()
-				for k in SAMPLE_STATIONS:
-					var i := int(round(float(k) / float(SAMPLE_STATIONS - 1) * float(states.size() - 1)))
-					smp.append(float((states[i] as Dictionary).get("q_lps", 0.0)))
-				_sample_q[fid] = smp
-				_last_q[fid] = float((states.back() as Dictionary).get("q_lps", 0.0))
-			_surf_arrays[fid] = r["arrays"]
-		_swap_stream_mesh()
-		PerfSpan.end("water_remesh_swap")
-	if not _remesh_pending.is_empty():
-		var ids := _remesh_pending
-		_remesh_pending = {}
-		_start_async_remesh(ids)
+		for fid in _remesh_fids:
+			if not _remesh_urgent.has(fid):
+				_remesh_urgent.append(fid)
+		_remesh_fids = []
+		return
+	_remesh_fids = []
+	for r_v in res:
+		var r: Dictionary = r_v
+		var fid: String = r["fid"]
+		var states: Array = r["states"]
+		_states[fid] = states
+		_note_flow_samples(fid, states)
+		_surf_arrays[fid] = r["arrays"]
+		if not _upload_q.has(fid):
+			_upload_q.append(fid)
 
 
-## The strip mesh from every shown feature's cached arrays, plus what reads
-## the states (buried flow, the flow view, the basins' water).
-func _swap_stream_mesh() -> void:
+## Upload the re-meshed streams to the GPU: at most UPLOADS_PER_FRAME streams
+## and UPLOAD_VERTS_PER_FRAME vertices a frame (one stream always goes). When the
+## queue empties what reads the states (the buried flow, the flow view, the
+## basins' water) follows once.
+func _pump_uploads() -> void:
+	if _upload_q.is_empty():
+		return
+	PerfSpan.begin("water_remesh_swap")
+	var done := 0
+	var verts := 0
+	while not _upload_q.is_empty() and done < UPLOADS_PER_FRAME and (done == 0 or verts < UPLOAD_VERTS_PER_FRAME):
+		var fid: String = _upload_q.pop_front()
+		verts += _set_stream_mesh(fid)
+		done += 1
+	if _upload_q.is_empty():
+		_after_flow_swap()
+	PerfSpan.end("water_remesh_swap")
+
+
+## Everything that reads the stream states, once a re-mesh has landed.
+func _after_flow_swap() -> void:
+	if not _basins.is_empty() or _basins_mi != null:
+		_sync_basin_mesh()
+	if not _runs.is_empty():
+		_update_buried_flow()
+	var flow_on := str(layer.setting("display_mode")) == "flow"
+	if not flow_on and _tracers == null and (_flow_chip == null or not is_instance_valid(_flow_chip)):
+		return
+	var items: Array = []
+	if flow_on:
+		var sampler: WaterGroundSampler = loader.call("make_water_ground_sampler") \
+			if loader.has_method("make_water_ground_sampler") else null
+		var half := sampler.detail_half() if sampler != null else 0.0
+		for f in _features:
+			var fid: String = f["id"]
+			if bool(f.get("covered", false)) or not _display_allows(f) or not _states.has(fid):
+				continue
+			var prof: Dictionary = _profiles.get(fid, {})
+			items.append({"feature": f, "profile": prof, "states": _states[fid],
+				"carved": _carved_flags(f, prof, half)})
+	_rebuild_flow_view(items)
+
+
+# ---------------------------------------------------------------------------
+# The stream meshes: one MeshInstance3D a stream under "WaterStreams"
+# ---------------------------------------------------------------------------
+
+func _streams_material() -> ShaderMaterial:
+	if _streams_mat == null:
+		_streams_mat = ShaderMaterial.new()
+		_streams_mat.shader = STREAM_SHADER
+	return _streams_mat
+
+
+func _stream_mi(fid: String, terrain: Node3D) -> MeshInstance3D:
+	if _streams_root == null or not is_instance_valid(_streams_root):
+		_streams_root = Node3D.new()
+		_streams_root.name = STREAMS_NODE
+		terrain.add_child(_streams_root)
+		_stream_mis = {}
+	var mi: Variant = _stream_mis.get(fid, null)
+	if mi is MeshInstance3D and is_instance_valid(mi):
+		return mi
+	var n := MeshInstance3D.new()
+	n.name = "S_" + fid.replace(":", "_").replace(".", "_")
+	n.layers = WaterBuilder.WATER_RENDER_LAYER
+	n.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	n.material_override = _streams_material()
+	_streams_root.add_child(n)
+	_stream_mis[fid] = n
+	return n
+
+
+func _free_stream_mi(fid: String) -> void:
+	var mi: Variant = _stream_mis.get(fid, null)
+	if mi is MeshInstance3D and is_instance_valid(mi):
+		(mi as MeshInstance3D).get_parent().remove_child(mi)
+		(mi as MeshInstance3D).queue_free()
+	_stream_mis.erase(fid)
+
+
+## Put one stream's cached arrays on its node (made on first use, freed when
+## the stream shows nothing). Returns the vertices uploaded.
+func _set_stream_mesh(fid: String) -> int:
 	var terrain := _terrain_node()
 	if terrain == null:
-		return
+		return 0
+	var arrays: Array = _surf_arrays.get(fid, [])
+	var f := feature(fid)
 	var show := bool(loader.call("water_visible")) if loader.has_method("water_visible") else true
-	var arrays: Array = []
-	var items: Array = []
-	var flow_on := str(layer.setting("display_mode")) == "flow"
-	var sampler: WaterGroundSampler = loader.call("make_water_ground_sampler") \
-		if flow_on and loader.has_method("make_water_ground_sampler") else null
-	var half := sampler.detail_half() if sampler != null else 0.0
-	for f in _features:
-		var fid: String = f["id"]
-		if bool(f.get("covered", false)) or not _display_allows(f) or not _states.has(fid):
-			continue
-		var prof: Dictionary = _profiles.get(fid, {})
-		items.append({"feature": f, "profile": prof, "states": _states[fid],
-			"carved": _carved_flags(f, prof, half) if flow_on else PackedByteArray()})
-		if show and _surf_arrays.has(fid):
-			arrays.append(_surf_arrays[fid])
-	_sync_basin_mesh()
-	_update_buried_flow()
-	_rebuild_flow_view(items)
-	var mesh: ArrayMesh = StreamMeshBuilder.mesh_from_arrays(arrays) if show and not arrays.is_empty() else null
+	if f.is_empty() or arrays.is_empty() or not show or bool(f.get("covered", false)) \
+			or not _display_allows(f):
+		_free_stream_mi(fid)
+		return 0
+	var mesh := StreamMeshBuilder.mesh_from_arrays([arrays])
 	if mesh == null:
-		if _streams_mi != null and is_instance_valid(_streams_mi):
-			_streams_mi.queue_free()
-		_streams_mi = null
-		return
-	if _streams_mi == null or not is_instance_valid(_streams_mi):
-		rebuild_surfaces()
-		return
-	_streams_mi.mesh = mesh
+		_free_stream_mi(fid)
+		return 0
+	_stream_mi(fid, terrain).mesh = mesh
+	return (arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
+
+
+## After a full rebuild: a node for every stream in `shown`, none for the rest.
+func _sync_stream_nodes(shown: Array) -> void:
+	var want := {}
+	for fid in shown:
+		want[fid] = true
+	for fid in _stream_mis.keys():
+		if not want.has(fid):
+			_free_stream_mi(str(fid))
+	for fid in shown:
+		_set_stream_mesh(str(fid))
 
 
 func streams_material() -> ShaderMaterial:
 	return _streams_mat
+
+
+## How many stream nodes are up and how many vertices they hold (checks).
+func stream_mesh_stats() -> Dictionary:
+	var verts := 0
+	var nodes := 0
+	for fid in _stream_mis.keys():
+		var mi: Variant = _stream_mis[fid]
+		if mi is MeshInstance3D and is_instance_valid(mi) and (mi as MeshInstance3D).mesh != null:
+			nodes += 1
+			var m: Mesh = (mi as MeshInstance3D).mesh
+			for k in m.get_surface_count():
+				verts += (m.surface_get_arrays(k)[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
+	return {"nodes": nodes, "verts": verts}
 
 
 # ---------------------------------------------------------------------------
@@ -2356,18 +2832,38 @@ func on_terrain_tiles_changed(_keys: Array) -> void:
 ## Where a stream's water surface is drawn: its open spans, less every
 ## station inside a structure's opening (an Earthship or a basement built
 ## over a creek holds no stream water inside; the ground under it is the
-## structure's floor).
+## structure's floor), less the stations deep inside a water area that is
+## drawn itself (a lake or a mapped river: the reach is drawn once).
 func _open_mask(f: Dictionary, prof: Dictionary) -> PackedByteArray:
 	var s: PackedFloat32Array = prof.get("s", PackedFloat32Array())
 	var m := StreamNetwork.surface_mask(f, s, prof.get("varc", PackedFloat32Array()))
-	var holes: Array = _structure_holes()
-	if holes.is_empty():
-		return m
 	var pts: PackedVector2Array = prof.get("points", PackedVector2Array())
-	for i in mini(m.size(), pts.size()):
-		if m[i] == 1 and not StructureEarthworks.hole_at(holes, pts[i]).is_empty():
-			m[i] = 0
-	return m
+	var holes: Array = _structure_holes()
+	if not holes.is_empty():
+		for i in mini(m.size(), pts.size()):
+			if m[i] == 1 and not StructureEarthworks.hole_at(holes, pts[i]).is_empty():
+				m[i] = 0
+	return OsmWaterClean.mask_inside_areas(m, pts, _drawn_areas(), Callable(loader, "ground_height_at"))
+
+
+## The areas the strip yields to. None in the Flow view, where the strip
+## carries the flow picture.
+func _drawn_areas() -> Array:
+	if str(layer.setting("display_mode")) == "flow":
+		return []
+	if loader == null or not is_instance_valid(loader) or not loader.has_method("drawn_water_areas"):
+		return []
+	return loader.call("drawn_water_areas")
+
+
+## WaterBuilder drew a different set of water areas: the strip masks are stale.
+## (The loader asks for a rebuild right after this.)
+func on_drawn_areas_changed() -> void:
+	var sig := OsmWaterClean.areas_signature(_drawn_areas())
+	if sig == _areas_sig:
+		return
+	_areas_sig = sig
+	_surf_masks = {}
 
 
 func _structure_holes() -> Array:
@@ -2444,6 +2940,10 @@ func _start_drainage(reextract_only: bool) -> void:
 			half = minf(1500.0, sampler.coarse_extent_m * 0.5)
 		job["sampler"] = sampler
 		job["half"] = maxf(half - 10.0, 100.0)
+		# The result is kept on disk (DrainageCache): the worker hashes the inputs,
+		# reads the file if it has one, else analyses and writes it.
+		if TerrainCacheSettings.cache_enabled():
+			job["cache"] = {"token": DrainageCache.site_token(_lat, _lon)}
 	var box := {}
 	_drain_box = box
 	_drain_started_ms = Time.get_ticks_msec()
@@ -2451,15 +2951,28 @@ func _start_drainage(reextract_only: bool) -> void:
 		box["result"] = _drainage_job(job), false, "WaterNetwork drainage")
 
 
-## Worker: analyse (or reuse) the grid, extract channels, drop the ones that
-## duplicate a mapped/user stream.
+## Worker: analyse (or reuse, or read back) the grid, extract channels, drop the
+## ones that duplicate a mapped/user stream. `from_disk_ms` is how long the saved
+## grid took to find and read (hash and all), -1 when it was analysed.
 static func _drainage_job(job: Dictionary) -> Dictionary:
 	var res: Dictionary = job.get("reuse", {})
+	var disk_ms := -1
 	if res.is_empty():
 		var sampler: WaterGroundSampler = job["sampler"]
-		res = FlowRouting.analyze(Callable(sampler, "surface_at"), float(job["half"]),
-			DRAIN_CELL_M, job.get("lines", []))
-		res["rank"] = StreamRunoff.order_rank(res["order"])
+		var token := str((job.get("cache", {}) as Dictionary).get("token", ""))
+		var key := ""
+		if not token.is_empty():
+			var t0 := Time.get_ticks_msec()
+			key = DrainageCache.key_for(sampler, float(job["half"]), DRAIN_CELL_M, job.get("lines", []))
+			res = DrainageCache.read(token, key)
+			if not res.is_empty():
+				disk_ms = Time.get_ticks_msec() - t0
+		if res.is_empty():
+			res = FlowRouting.analyze(Callable(sampler, "surface_at"), float(job["half"]),
+				DRAIN_CELL_M, job.get("lines", []))
+			res["rank"] = StreamRunoff.order_rank(res["order"])
+			if not key.is_empty():
+				DrainageCache.write(token, key, res)
 	var chans := FlowRouting.channels(res, float(job["min_area"]))
 	# Spatial hash of the feature lines (10 m buckets) for the duplicate test.
 	var bucket := {}
@@ -2485,7 +2998,7 @@ static func _drainage_job(job: Dictionary) -> Dictionary:
 		ch["id"] = "dc_%d" % idx
 		idx += 1
 		kept.append(ch)
-	return {"grid": res, "channels": kept}
+	return {"grid": res, "channels": kept, "from_disk_ms": disk_ms}
 
 
 static func _near_bucket(bucket: Dictionary, p: Vector2, dist: float) -> bool:
@@ -2514,9 +3027,10 @@ func _apply_drainage_inner(res: Dictionary) -> void:
 	_drain = res.get("grid", {})
 	_derived = res.get("channels", [])
 	_rev += 1
-	print("WaterNetwork: drainage %d² @ %.1f m — %d derived channels (%d ms)" % [
+	var disk_ms := int(res.get("from_disk_ms", -1))
+	print("WaterNetwork: drainage %d² @ %.1f m — %d derived channels (%s%d ms)" % [
 		int(_drain.get("n", 0)), float(_drain.get("cell_m", 0.0)), _derived.size(),
-		Time.get_ticks_msec() - _drain_started_ms])
+		"from disk, " if disk_ms >= 0 else "", Time.get_ticks_msec() - _drain_started_ms])
 	_drain_gen += 1
 	_refresh_from_drainage(_drain_gen)
 
@@ -2559,7 +3073,7 @@ func _refresh_from_drainage(gen: int) -> void:
 		var tcs := {}
 		var travel := {}
 		var drapes := {}
-		var basins_new := {}
+		var pits_new := {}
 		var stale := false
 		var clock := [Time.get_ticks_usec()]
 		for f: Dictionary in _features.duplicate():
@@ -2575,14 +3089,20 @@ func _refresh_from_drainage(gen: int) -> void:
 			if st == SLICE_OK and not prof.is_empty():
 				drapes[fid] = StreamMeshBuilder.drape_refs(f, prof, _carved_flags(f, prof, half), ground)
 				st = await _drain_slice(clock, gen, rev)
-			var found: Array = []
+			# The hollows of every stream are found and classified; only the ones
+			# of the streams that are live now are flooded (the expensive part).
+			# A stream that goes live later floods its own (_pump_floods).
 			if st == SLICE_OK:
-				for pit in _feature_pits(f, half):
+				var pits := _feature_pits(f, half)
+				pits_new[fid] = pits
+				var mode := int(_live.get(fid, StreamSimLevel.SIM_NONE))
+				for pit in pits:
+					if not StreamSimLevel.wants_basin(mode, bool((pit as Dictionary)["player"])):
+						continue
 					st = await _drain_slice(clock, gen, rev)
 					if st != SLICE_OK:
 						break
-					if _flood_pit(f, pit):
-						found.append(pit)
+					_resolve_pit(f, pit)
 			if st == SLICE_OK:
 				st = await _drain_slice(clock, gen, rev)
 			if st == SLICE_GONE:
@@ -2590,8 +3110,6 @@ func _refresh_from_drainage(gen: int) -> void:
 			if st == SLICE_STALE:
 				stale = true
 				break
-			if not found.is_empty():
-				basins_new[fid] = found
 		if stale:
 			continue
 		station_area = areas
@@ -2600,20 +3118,21 @@ func _refresh_from_drainage(gen: int) -> void:
 		_drape_refs = drapes
 		for st in _storms:
 			_compute_storm_areas(st)
-		_basins = basins_new
-		_basin_levels = {}
-		for f: Dictionary in _features:
-			if _basins.has(f["id"]):
-				_print_basins(f, _basins[f["id"]])
+		_pits = pits_new
+		_basins = {}
+		_flood_todo = []
+		# The hollows are new: which streams are live (a player's bowl, a storm's
+		# reach) and their basins are worked out again from them.
+		_eval_live_set(false, true)
 		_hist_now_h = NAN
 		break
 	_drain_refreshing = false
-	if _streams_mi != null and is_instance_valid(_streams_mi) and not _states.is_empty():
+	if not _stream_mis.is_empty() and not _states.is_empty():
 		var ids := {}
 		for f: Dictionary in _features:
 			ids[f["id"]] = true
 		rebuild_buried()
-		_start_async_remesh(ids)
+		_queue_remesh(ids, true)
 	else:
 		rebuild_surfaces()
 	rebuild_drainage_overlay()
@@ -2638,6 +3157,8 @@ func _update_station_areas() -> void:
 	PerfSpan.begin("water_find_basins")
 	_update_basins()
 	PerfSpan.end("water_find_basins")
+	# The hollows are new, and so may be the streams that are live because of them.
+	_eval_live_set(false, true)
 	_hist_now_h = NAN
 
 
@@ -2736,6 +3257,9 @@ func set_display_mode(mode: String) -> void:
 		return
 	layer.set_setting("display_mode", mode)
 	save_layer()
+	_surf_masks = {}
+	_areas_sig = OsmWaterClean.areas_signature(_drawn_areas())
+	_eval_live_set(false)
 	rebuild_surfaces()
 	rebuild_drainage_overlay()
 	display_mode_changed.emit(mode)
@@ -2941,6 +3465,7 @@ func set_erosion_enabled(on: bool) -> void:
 	layer.set_setting("erosion_enabled", on)
 	_erosion_pending_m = 0.0
 	save_layer()
+	_eval_live_set()
 
 
 ## Map-wide stream curve defaults (each 0..1; a stream's own values win).

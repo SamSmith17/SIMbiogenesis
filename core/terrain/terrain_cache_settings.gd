@@ -87,9 +87,15 @@ static func invalidate_osm_vegetation(lat: float, lon: float) -> int:
 	return _delete_matching(OSM_VEG_DIR, tok, "osmveg_")
 
 
+## The saved drainage analysis follows the DEM and everything else that fed it.
+static func invalidate_drainage(lat: float, lon: float) -> int:
+	return DrainageCache.invalidate_site(lat, lon)
+
+
 static func invalidate_all(lat: float, lon: float) -> int:
 	var n := 0
 	n += invalidate_dem(lat, lon)
+	n += invalidate_drainage(lat, lon)
 	n += invalidate_imagery(lat, lon)
 	n += invalidate_osm_vectors(lat, lon)
 	n += invalidate_osm_vegetation(lat, lon)

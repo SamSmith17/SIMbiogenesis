@@ -18,12 +18,16 @@ extends SceneTree
 ## chain; "dry between storms" dropping the kind's base flow; the pulse's
 ## delay and tail), StreamBasins (1-D pits, the 2-D fill against a
 ## paraboloid's exact volume, an open hollow, fill-and-soak) and erosion
-## (shear and rate by hand, an eroded bed, erosion saved with the map).
+## (shear and rate by hand, an eroded bed, erosion saved with the map),
+## StreamSimLevel (the live-set rule in every case, player-shaped hollows, the
+## mapped discharge and its easing, the saved setting) and DrainageCache (a
+## byte-identical round trip, the key per input, order independence, damaged
+## files rejected, pruning, cached == fresh through the worker's job).
 ##
 ## Run: Godot.exe.exe --headless --path . --script core/water/water_features_selftest.gd
 ## (run --import first after adding a class_name).
 
-const EXPECTED_CHECKS := 125
+const EXPECTED_CHECKS := 187
 
 var _fails := 0
 var _checks := 0
@@ -47,6 +51,8 @@ func _initialize() -> void:
 	_test_curves()
 	_test_runoff()
 	_test_basins_erosion()
+	_test_sim_levels()
+	_test_drainage_cache()
 	if _checks != EXPECTED_CHECKS:
 		_fails += 1
 		push_error("FAIL: ran %d checks, expected %d (a runtime error aborted a test?)"
@@ -397,6 +403,30 @@ func _test_osm_cache() -> void:
 	_check("serializer keeps centreline / id / covered",
 		(back.get("centerline", PackedVector2Array()) as PackedVector2Array).size() == 4
 		and int(back.get("osm_id", -1)) == 1234 and bool(back.get("covered", false)))
+	# Copies saved by the old parser are dropped on the way in; the file is not touched.
+	var lake_pts: Array = [[0, 0], [90, 0], [90, 60], [0, 60], [0, 0]]
+	var cached := {"water": [
+		{"points": lake_pts, "tags": {"natural": "water"}, "kind": "lake"},
+		{"points": lake_pts.duplicate(true), "tags": {"natural": "water"}, "kind": "lake"},
+		{"points": lake_pts.duplicate(true), "tags": {"natural": "water"}, "kind": "lake"},
+	]}
+	var read: Dictionary = BS.deserialize_payload(cached)
+	_check("copies in a saved cache come back once",
+		(read["water"] as Array).size() == 1 and (cached["water"] as Array).size() == 3)
+	# The strip's mask: shut spans stay shut and the stations deep in a drawn area go.
+	var sf := {"points": PackedVector2Array([Vector2(-60, 30), Vector2(150, 30)]), "modes": ["surface"]}
+	var ss := PackedFloat32Array()
+	for k in 22:
+		ss.append(float(k) * 10.0)
+	var spts := PackedVector2Array()
+	for k in 22:
+		spts.append(Vector2(-60.0 + float(k) * 10.0, 30.0))
+	var smask := StreamNetwork.surface_mask(sf, ss)
+	var area := OsmWaterClean.area_record(PackedVector2Array([Vector2(1, 1), Vector2(89, 1), Vector2(89, 59), Vector2(1, 59)]))
+	var cut := OsmWaterClean.mask_inside_areas(smask, spts, [area])
+	_check("a stream through a lake is left out inside it, one station past the bank",
+		cut[6] == 1 and cut[7] == 1 and cut[8] == 0 and cut[13] == 0 and cut[14] == 1 and cut[15] == 1 and cut[0] == 1,
+		str(Array(cut)))
 
 
 # ---------------------------------------------------------------------------
@@ -687,3 +717,252 @@ func _test_basins_erosion() -> void:
 	_check("inflow fills the basin to its capacity, no further", _near(v, cap, 1e-3))
 	var v2 := StreamBasins.step_volume(v, 0.0, 1.0, st, cap)
 	_check("without inflow it soaks away slowly", v2 < v and v2 > v * 0.9)
+
+
+# ---------------------------------------------------------------------------
+# F-044 slice 2: simulation levels and the saved drainage grid
+# ---------------------------------------------------------------------------
+
+func _test_sim_levels() -> void:
+	var fids: Array = ["a", "b", "c"]
+	var none := {}
+	_check("unknown level reads as auto", StreamSimLevel.normalize("bogus") == "auto"
+		and StreamSimLevel.normalize(null) == "auto" and StreamSimLevel.normalize(3) == "auto")
+	_check("known levels keep their name", StreamSimLevel.normalize("mapped") == "mapped"
+		and StreamSimLevel.normalize("live") == "live" and StreamSimLevel.normalize("auto") == "auto")
+	_check("auto with nothing in use is all mapped", StreamSimLevel.live_set("auto", fids, none).is_empty())
+	_check("mapped level is never live",
+		StreamSimLevel.live_set("mapped", fids, {"in_use": true, "flow_view": true, "erosion": true,
+			"storm_reach": {"a": true}, "player_basin": {"b": true}}).is_empty())
+	var lv := StreamSimLevel.live_set("live", fids, none)
+	_check("live level is everything, in full", lv.size() == 3
+		and int(lv["a"]) == StreamSimLevel.SIM_FULL and int(lv["c"]) == StreamSimLevel.SIM_FULL)
+	_check("a Water tool in use makes auto live everywhere",
+		StreamSimLevel.live_set("auto", fids, {"in_use": true}).size() == 3)
+	_check("the Flow view makes auto live everywhere",
+		StreamSimLevel.live_set("auto", fids, {"flow_view": true}).size() == 3)
+	_check("erosion makes auto live everywhere",
+		StreamSimLevel.live_set("auto", fids, {"erosion": true}).size() == 3)
+	var storm := StreamSimLevel.live_set("auto", fids, {"storm_reach": {"a": true}})
+	_check("a storm makes only the streams it reaches live",
+		storm.size() == 1 and int(storm["a"]) == StreamSimLevel.SIM_FULL)
+	var basin := StreamSimLevel.live_set("auto", fids, {"player_basin": {"b": true}})
+	_check("a player basin keeps only its basins live",
+		basin.size() == 1 and int(basin["b"]) == StreamSimLevel.SIM_BASINS)
+	var both := StreamSimLevel.live_set("auto", fids, {"storm_reach": {"b": true}, "player_basin": {"b": true, "c": true}})
+	_check("a storm beats a player basin on the same stream",
+		int(both["b"]) == StreamSimLevel.SIM_FULL and int(both["c"]) == StreamSimLevel.SIM_BASINS and not both.has("a"))
+	_check("a stream that is not in the list is never live",
+		StreamSimLevel.live_set("auto", ["a"], {"storm_reach": {"zz": true}}).is_empty())
+	_check("basins: full keeps all, basins keeps the player's, none keeps nothing",
+		StreamSimLevel.wants_basin(StreamSimLevel.SIM_FULL, false)
+		and StreamSimLevel.wants_basin(StreamSimLevel.SIM_BASINS, true)
+		and not StreamSimLevel.wants_basin(StreamSimLevel.SIM_BASINS, false)
+		and not StreamSimLevel.wants_basin(StreamSimLevel.SIM_NONE, true))
+	# Storm window: from the start to the end plus the longest channel's time and an hour.
+	var tail := StreamRunoff.TC_MAX_H + 1.0
+	_check("a storm is active inside its window and until its water has run down",
+		StreamSimLevel.storm_active(10.0, 12.0, 11.0) and StreamSimLevel.storm_active(10.0, 12.0, 12.0 + tail - 0.01)
+		and not StreamSimLevel.storm_active(10.0, 12.0, 9.99) and not StreamSimLevel.storm_active(10.0, 12.0, 12.0 + tail + 0.01)
+		and not StreamSimLevel.storm_active(10.0, 12.0, NAN))
+	_check("a storm reaches a stream when any station has area",
+		StreamSimLevel.storm_reaches(PackedFloat32Array([0.0, 0.0, 5.0]))
+		and not StreamSimLevel.storm_reaches(PackedFloat32Array([0.0, 0.0])) and not StreamSimLevel.storm_reaches(null))
+	# Player-shaped hollows.
+	_check("a 0.1 m edit makes a hollow the player's",
+		StreamSimLevel.player_shaped(PackedFloat32Array([0.0, 0.0, -0.1])) and StreamSimLevel.player_shaped(PackedFloat32Array([0.2])))
+	_check("a smaller edit or none does not",
+		not StreamSimLevel.player_shaped(PackedFloat32Array([0.0, 0.05, -0.09])) and not StreamSimLevel.player_shaped(PackedFloat32Array()))
+	# The mapped discharge.
+	_check("mapped flow with no rain is the base flow", _near(StreamSimLevel.mapped_q_lps(3.0, 50000.0, 0.0), 3.0, 1e-6))
+	_check("mapped flow is the rational method on the eased rain",
+		_near(StreamSimLevel.mapped_q_lps(1.0, 10000.0, 10.0),
+			1.0 + StreamHydraulics.runoff_m3s(10.0, 10000.0) * 1000.0, 1e-6))
+	var last := -1.0
+	var mono := true
+	for r in [0.0, 1.0, 4.0, 12.0, 40.0]:
+		var q := StreamSimLevel.mapped_q_lps(0.5, 20000.0, r)
+		if q < last:
+			mono = false
+		last = q
+	_check("mapped flow only grows with the rain", mono)
+	# Easing: the rain of the last hour, from a history prefix (index k = 5 min x (k + 0.5) back).
+	var steady := PackedFloat32Array([0.0])
+	for _k in 24:
+		steady.append(steady[steady.size() - 1] + 6.0)
+	_check("steady rain eases to itself", _near(StreamSimLevel.eased_rain_mmh(steady), 6.0, 1e-4))
+	var burst := PackedFloat32Array([0.0])
+	for k in 24:
+		burst.append(burst[burst.size() - 1] + (12.0 if k < 6 else 0.0))
+	_check("half an hour of 12 mm/h eases to 6 over the hour", _near(StreamSimLevel.eased_rain_mmh(burst), 6.0, 1e-4))
+	var dry := PackedFloat32Array([0.0])
+	for _k in 24:
+		dry.append(0.0)
+	_check("a dry history eases to nothing", StreamSimLevel.eased_rain_mmh(dry) == 0.0
+		and StreamSimLevel.eased_rain_mmh(PackedFloat32Array()) == 0.0)
+	var mq := StreamSimLevel.mapped_qs(2.0, PackedFloat32Array([0.0, 1000.0, 4000.0]), 5, 8.0)
+	_check("a mapped feature reads its catchment at each station, the last area past the end",
+		mq.size() == 5 and _near(mq[0], 2.0, 1e-6) and mq[1] > mq[0] and mq[2] > mq[1] and _near(mq[4], mq[2], 1e-6))
+	var bq := StreamSimLevel.mapped_qs(2.0, PackedFloat32Array(), 3, 8.0)
+	_check("a feature with no catchment is its base flow", bq.size() == 3 and _near(bq[1], 2.0, 1e-6))
+	_check("flow_moved: never meshed, a wet or dry change, a big move, and a small one",
+		StreamSimLevel.flow_moved(-1.0, 5.0, 0.35, 0.5)
+		and StreamSimLevel.flow_moved(0.2, 3.0, 0.35, 0.5) and StreamSimLevel.flow_moved(3.0, 0.1, 0.35, 0.5)
+		and StreamSimLevel.flow_moved(10.0, 14.0, 0.35, 0.5)
+		and not StreamSimLevel.flow_moved(10.0, 13.0, 0.35, 0.5) and not StreamSimLevel.flow_moved(0.1, 0.2, 0.35, 0.5))
+	# The setting.
+	var lay := WaterFeatureLayer.new()
+	_check("the default level is auto", str(lay.setting("sim_level")) == "auto")
+	lay.set_setting("sim_level", "live")
+	var lay2 := WaterFeatureLayer.new()
+	lay2.deserialize(JSON.parse_string(JSON.stringify(lay.serialize())))
+	_check("the level is saved with the map", StreamSimLevel.normalize(lay2.setting("sim_level")) == "live")
+	lay2.set_setting("sim_level", "something odd")
+	_check("an unknown saved level reads as auto", StreamSimLevel.normalize(lay2.setting("sim_level")) == "auto")
+	_check("the level has plain words", StreamSimLevel.label_of("auto") == "Auto"
+		and StreamSimLevel.label_of("mapped") == "Simple" and StreamSimLevel.label_of("live") == "Full")
+
+
+## A coarse-grid sampler (no height function, so the drainage can be keyed): a
+## shallow valley with a bowl in it.
+func _grid_sampler() -> WaterGroundSampler:
+	var s := WaterGroundSampler.new()
+	var res := 17
+	s.coarse_res = res
+	s.coarse_extent_m = 320.0
+	s.center_elev = 0.0
+	s.coarse.resize(res * res)
+	for j in res:
+		for i in res:
+			var x := (float(i) / float(res - 1) - 0.5) * 320.0
+			var z := (float(j) / float(res - 1) - 0.5) * 320.0
+			s.coarse[j * res + i] = 40.0 - 0.05 * z + 0.0004 * x * x
+	return s
+
+
+func _test_drainage_cache() -> void:
+	var folder := "user://test_drainage_cache_%d" % Time.get_ticks_usec()
+	DrainageCache.dir_override = folder
+	var half := 120.0
+	var cell := 6.0
+	var lines: Array = [PackedVector2Array([Vector2(0, -100), Vector2(0, 100)])]
+	var base := _grid_sampler()
+	var key := DrainageCache.key_for(base, half, cell, lines)
+	_check("a grid sampler has a 32 character key", key.length() == DrainageCache.KEY_LEN)
+	_check("the same inputs give the same key", DrainageCache.key_for(_grid_sampler(), half, cell, lines) == key)
+	_check("a sampler made from a function is never cached",
+		DrainageCache.key_for(WaterGroundSampler.from_fn(func(_x: float, _z: float) -> float: return 0.0), half, cell, lines).is_empty())
+	_check("the half extent changes the key", DrainageCache.key_for(base, half + 6.0, cell, lines) != key)
+	_check("the cell size changes the key", DrainageCache.key_for(base, half, cell + 1.0, lines) != key)
+	_check("the burn lines change the key",
+		DrainageCache.key_for(base, half, cell, []) != key
+		and DrainageCache.key_for(base, half, cell, [PackedVector2Array([Vector2(0, -100), Vector2(1, 100)])]) != key)
+	var s2 := _grid_sampler()
+	s2.coarse[40] += 0.01
+	_check("one coarse height changes the key", DrainageCache.key_for(s2, half, cell, lines) != key)
+	var s3 := _grid_sampler()
+	s3.center_elev = 1.0
+	_check("the centre elevation changes the key", DrainageCache.key_for(s3, half, cell, lines) != key)
+	var s4 := _grid_sampler()
+	s4.flat_y = 2.0
+	_check("the flat height changes the key", DrainageCache.key_for(s4, half, cell, lines) != key)
+	var s5 := _grid_sampler()
+	s5.detail = PackedFloat32Array([1.0, 2.0, 3.0, 4.0])
+	s5.detail_cols = 2
+	s5.detail_rows = 2
+	s5.detail_extent_m = 50.0
+	var key5 := DrainageCache.key_for(s5, half, cell, lines)
+	_check("a detail grid changes the key", key5 != key)
+	s5.detail[2] = 3.5
+	_check("one detail height changes the key", DrainageCache.key_for(s5, half, cell, lines) != key5)
+	var s6 := _grid_sampler()
+	s6.roofs = [{"a": 1, "b": [1.0, 2.0]}]
+	var key6 := DrainageCache.key_for(s6, half, cell, lines)
+	var s7 := _grid_sampler()
+	var rd := {}
+	rd["b"] = [1.0, 2.0]
+	rd["a"] = 1
+	s7.roofs = [rd]
+	_check("openings change the key, in any dictionary order", key6 != key and DrainageCache.key_for(s7, half, cell, lines) == key6)
+	# Tile layers: a tile changes the key, the order tiles were made in does not.
+	var s8 := _grid_sampler()
+	var t8 := TerrainEditTiles.new()
+	t8.set_delta_sample(3, 3, 0.5)
+	t8.set_delta_sample(200, 40, -0.4)
+	s8.layers = [t8]
+	var key8 := DrainageCache.key_for(s8, half, cell, lines)
+	var s9 := _grid_sampler()
+	var t9 := TerrainEditTiles.new()
+	t9.set_delta_sample(200, 40, -0.4)
+	t9.set_delta_sample(3, 3, 0.5)
+	s9.layers = [t9]
+	_check("a tile layer changes the key", key8 != key)
+	_check("the order the tiles were edited in does not", DrainageCache.key_for(s9, half, cell, lines) == key8)
+	t9.set_delta_sample(3, 3, 0.6)
+	_check("a tile's data changes the key", DrainageCache.key_for(s9, half, cell, lines) != key8)
+	# The real analysis, on the grid sampler, through the file.
+	var fresh := FlowRouting.analyze(Callable(base, "surface_at"), half, cell, lines)
+	fresh["rank"] = StreamRunoff.order_rank(fresh["order"])
+	var bytes := DrainageCache.encode(key, fresh)
+	var back := DrainageCache.decode(bytes, key)
+	_check("a grid survives the file byte for byte",
+		not back.is_empty() and back["filled"] == fresh["filled"] and back["recv"] == fresh["recv"]
+		and back["acc"] == fresh["acc"] and back["order"] == fresh["order"] and int(back["n"]) == int(fresh["n"])
+		and float(back["cell_m"]) == float(fresh["cell_m"]) and float(back["half_m"]) == float(fresh["half_m"]))
+	_check("a file is not read under another key", DrainageCache.decode(bytes, "0".repeat(32)).is_empty())
+	_check("a truncated file is rejected", DrainageCache.decode(bytes.slice(0, bytes.size() - 40), key).is_empty()
+		and DrainageCache.decode(bytes.slice(0, 20), key).is_empty() and DrainageCache.decode(PackedByteArray(), key).is_empty())
+	var bad := bytes.duplicate()
+	bad[bad.size() - 5] = (bad[bad.size() - 5] + 1) % 256
+	_check("a damaged payload is rejected", DrainageCache.decode(bad, key).is_empty())
+	var bad2 := bytes.duplicate()
+	bad2[0] = 0x58
+	var bad3 := bytes.duplicate()
+	bad3[4] = (bad3[4] + 1) % 256
+	_check("a wrong magic or version is rejected", DrainageCache.decode(bad2, key).is_empty() and DrainageCache.decode(bad3, key).is_empty())
+	# Reading and writing on disk, pruning to three per site.
+	var token := DrainageCache.site_token(48.4321, -122.1234)
+	var other := DrainageCache.site_token(48.4321, -122.1226)
+	_check("nothing is cached before a write", DrainageCache.read(token, key).is_empty())
+	_check("a grid is written", DrainageCache.write(token, key, fresh))
+	var disk := DrainageCache.read(token, key)
+	_check("a grid read back from disk has its rank and matches",
+		not disk.is_empty() and disk["recv"] == fresh["recv"] and disk["rank"] == fresh["rank"] and disk["acc"] == fresh["acc"])
+	DrainageCache.write(other, key, fresh)
+	var keys: Array = [key]
+	for k in 4:
+		var kk := "%032x" % (k + 1)
+		keys.append(kk)
+		DrainageCache.write(token, kk, fresh)
+		OS.delay_msec(1100)
+	_check("only the newest three files of a site are kept", DrainageCache.site_files(token).size() == DrainageCache.KEEP)
+	_check("the file just written is kept", FileAccess.file_exists(DrainageCache.path_for(token, keys[keys.size() - 1])))
+	_check("another site's files are left alone", DrainageCache.site_files(other).size() == 1
+		and not DrainageCache.read(other, key).is_empty())
+	DrainageCache.invalidate_site(48.4321, -122.1234)
+	_check("the cache reset drops one site's files and not the other's",
+		DrainageCache.site_files(token).is_empty() and DrainageCache.site_files(other).size() == 1)
+	# The worker's job: from the file == from the analysis.
+	var job := {"sampler": base, "half": half, "lines": lines, "min_area": 800.0, "cache": {"token": token}}
+	var first: Dictionary = WaterNetwork._drainage_job(job)
+	var second: Dictionary = WaterNetwork._drainage_job(job)
+	_check("the first run analyses and the second reads the file",
+		int(first["from_disk_ms"]) < 0 and int(second["from_disk_ms"]) >= 0)
+	var g1: Dictionary = first["grid"]
+	var g2: Dictionary = second["grid"]
+	_check("a cached drainage job gives the same grid and channels as a fresh one",
+		g1["recv"] == g2["recv"] and g1["acc"] == g2["acc"] and g1["filled"] == g2["filled"]
+		and g1["order"] == g2["order"] and g1["rank"] == g2["rank"] and (first["channels"] as Array).size() == (second["channels"] as Array).size())
+	var plain: Dictionary = WaterNetwork._drainage_job({"sampler": base, "half": half, "lines": lines, "min_area": 800.0})
+	_check("a job with no cache folder analyses and writes nothing",
+		int(plain["from_disk_ms"]) < 0 and (plain["grid"] as Dictionary)["recv"] == g1["recv"])
+	var d := DirAccess.open(folder)
+	if d != null:
+		d.list_dir_begin()
+		var fn := d.get_next()
+		while fn != "":
+			DirAccess.remove_absolute(ProjectSettings.globalize_path("%s/%s" % [folder, fn]))
+			fn = d.get_next()
+		d.list_dir_end()
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(folder))
+	DrainageCache.dir_override = ""

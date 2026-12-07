@@ -19,6 +19,7 @@ func run(main: Node, _harness: Node) -> Dictionary:
 	if net == null:
 		return {"ok": false, "why": "no WaterNetwork"}
 	net.call("set_erosion_enabled", true)   # off by default since 2026-12-01
+	net.call("set_sim_level", "live")   # F-044 slice 2: measure the full simulation
 	var pm: Node = main.get_node_or_null("/root/PerfMonitor")
 	if pm != null:
 		pm.call("set_enabled", true)

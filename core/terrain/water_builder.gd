@@ -51,6 +51,12 @@ const FLOW_GRADIENT_STEP_M := 7.0
 ## Set by the caller around a synchronous build_water_node() call only.
 static var ground_delta_fn: Callable = Callable()
 
+## The open-water areas the last build_water_node() really drew (OsmWaterClean
+## area records: {points, rect}). The stream network leaves its strip out
+## inside them, so a reach is drawn once. Bodies whose level the simulation
+## drives are left out (a half-empty pond still shows its stream).
+static var last_drawn_areas: Array = []
+
 
 static func _is_flowing(kind: String) -> bool:
 	return kind in FLOWING_KINDS
@@ -60,8 +66,19 @@ static func build_water_node(waters: Array, elev: PackedFloat32Array, res: int,
 		extent_m: float, center_elev: float,
 		detail_elev: PackedFloat32Array = PackedFloat32Array(),
 		detail_res: int = 0, detail_extent_m: float = 0.0,
-		seam_feather_m: float = 0.0) -> Node3D:
+		seam_feather_m: float = 0.0, focus: Vector2 = Vector2.ZERO) -> Node3D:
 	var feather := seam_feather_m if seam_feather_m > 0.0 else DEM_SEAM_FEATHER_M
+	last_drawn_areas = []
+	# Overlapping bodies become one, and the cap keeps the ones that matter
+	# (big ones and ones near `focus`) instead of the first in file order.
+	var level_of := func(poly: PackedVector2Array) -> float:
+		var heights := PackedFloat32Array()
+		heights.resize(poly.size())
+		for i in poly.size():
+			heights[i] = _ground_y(poly[i].x, poly[i].y, elev, res, extent_m,
+				center_elev, detail_elev, detail_res, detail_extent_m, feather)
+		return _water_level(heights)
+	waters = OsmWaterClean.draw_list(waters, focus, MAX_BODIES, level_of)
 	var still_st := SurfaceTool.new()
 	still_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var flow_st := SurfaceTool.new()
@@ -96,6 +113,8 @@ static func build_water_node(waters: Array, elev: PackedFloat32Array, res: int,
 				continue
 			flow_vtx = int(flowed["next_vtx"])
 			added += 1
+			if not item.has("centerline"):
+				last_drawn_areas.append(OsmWaterClean.area_record(poly, flowed["tris"], flowed["ys"]))
 			continue
 		var level_override := TerrainBuilder.variant_to_float(item.get("level_m", NAN), NAN)
 		var pond_tag := str(item.get("tag", ""))
@@ -123,6 +142,9 @@ static func build_water_node(waters: Array, elev: PackedFloat32Array, res: int,
 		still_vtx = int(body["next_vtx"])
 		added += 1
 		var is_user := bool(item.get("user", false))
+		if is_nan(level_override) and not is_user:
+			last_drawn_areas.append(OsmWaterClean.area_record(poly, PackedInt32Array(),
+				PackedFloat32Array([body["level"]])))
 		if _wants_reflection_probe(poly, kind, is_user):
 			probe_specs.append(body["probe"])
 	if added == 0:
@@ -323,6 +345,7 @@ static func _append_water_polygon(st: SurfaceTool, poly: PackedVector2Array,
 		st.add_index(vtx_base + tris[t + 2])
 	return {
 		"next_vtx": vtx_base + n,
+		"level": level,
 		"probe": _probe_spec_for_poly(poly, level),
 	}
 
@@ -346,6 +369,7 @@ static func _append_flowing_polygon(st: SurfaceTool, poly: PackedVector2Array,
 	var tris := Geometry2D.triangulate_polygon(poly)
 	if tris.is_empty():
 		return {}
+	var ys := PackedFloat32Array()
 	for i in n:
 		var p := poly[i]
 		var gy := _ground_y(p.x, p.y, elev, res, extent_m, center_elev,
@@ -359,12 +383,13 @@ static func _append_flowing_polygon(st: SurfaceTool, poly: PackedVector2Array,
 			1.0))
 		st.set_uv(Vector2(p.x, p.y))
 		st.set_uv2(_ribbon_lateral_uv2(p, centerline, half_w))
+		ys.append(gy + FLOW_SURFACE_OFFSET_M)
 		st.add_vertex(Vector3(p.x, gy + FLOW_SURFACE_OFFSET_M, p.y))
 	for t in range(0, tris.size(), 3):
 		st.add_index(vtx_base + tris[t])
 		st.add_index(vtx_base + tris[t + 1])
 		st.add_index(vtx_base + tris[t + 2])
-	return {"next_vtx": vtx_base + n}
+	return {"next_vtx": vtx_base + n, "tris": tris, "ys": ys}
 
 
 ## Signed lateral position on a buffered waterway ribbon: UV2.x = −1..1 across

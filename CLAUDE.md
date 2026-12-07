@@ -11332,6 +11332,19 @@ Overpass refetch for every visited site, and Overpass 504s (the site then loads
 with NO buildings). Caches written before the waterway keys existed are read
 back by `BuildingService._derive_centerline` (centre = midpoint of the buffered
 ribbon's mirrored bank points) with a pseudo `osm_id` ≥ 9e11.
+- **`OsmWaterClean`** (`core/terrain/osm_water_clean.gd`, pure, F-044 slice 1). Caches saved
+  before a07ae8e5 hold one lake's polygon up to 8,192 times, plus its islands as water:
+  `BuildingService.deserialize_payload` drops both (the file is untouched, still v6).
+  `WaterBuilder` draws `draw_list`: overlapping OSM bodies of one level as one, ranked by
+  size and nearness to the marker before `MAX_BODIES`. `_water_data` is never merged (ponds
+  bind to the graph by their outline's centroid).
+- The stream strip leaves out stations inside an area WaterBuilder really drew
+  (`TerrainLoader.drawn_water_areas()`, `WaterNetwork._open_mask`), except in the Flow view,
+  where the area is under the ground, and under a draped area's floating edge.
+- ⚠ `user://terrain_cache/_fast/*.bin` (`TerrainFastCache`) holds the PARSED payload and is
+  checked only against the JSON file: bump `MAGIC_OSM` when a deserializer's result changes.
+- Gate: `Godot.exe.exe --headless --path . --script core/terrain/osm_water_selftest.gd` (83);
+  probe `tools/diag/osm_water_clean_probe.gd` (counts per saved cache).
 
 **Water on the land (`core/water/` — the WaterNetwork; plan
 `~/.claude/plans/on-maps-with-significant-smooth-castle.md`).** OSM waterways +
@@ -11524,6 +11537,21 @@ it only ever writes the procedural CHANNEL tile layer.
     player edit (~380 + 260 ms). PerfMonitor `last_frame` holds the last
     frame's unsmoothed section times for the bench's slow-frame breakdowns.
   - Bench: `tools/bench/stream_rain_bench.gd` (Validation list).
+- **How much is simulated** (`StreamSimLevel`, pure, F-044 slice 2; world setting
+  `sim_level` auto | mapped | live, Water toolbar -> View "Detail"). A MAPPED stream's flow
+  is base + C·i·A with the rain averaged over the last hour: no travel time, storms or
+  basins; re-meshed on a 35 % change, one stream every 2.5 s. Auto (default) is mapped
+  except: every stream while a Water tool is open (`set_in_use`), in the Flow view or with
+  erosion on; a stream a Rain-tool storm reaches; and a stream crossing a hollow PEOPLE
+  shaped (`TerrainLoader.player_ground_delta_at`, the channel layer left out), which keeps
+  only those basins. `_basins` holds only what is simulated now; `live_ids()`, `is_live`,
+  `sim_busy()`. The graph's supply (`station_q_lps`, `pond_inflows`) never reads the level.
+  A check that needs every basin calls `set_sim_level("live")` and waits on `is_busy()`.
+- "WaterStreams" is a Node3D with one MeshInstance3D a stream; re-meshes are queued
+  (`_queue_remesh`), built on a worker and uploaded at most two a frame.
+- **The drainage grid is kept on disk** (`DrainageCache`, `terrain_cache/drainage/`, 3 a
+  site), keyed on a hash of everything the analysis reads. Bump its `VERSION` when
+  FlowRouting or the sampler's height rule changes.
 - **Drainage** (`FlowRouting`, worker): burn mapped lines 4 m, Priority-Flood+ε
   (Barnes 2014) with a binary heap, D8, accumulation in reverse pop order,
   Strahler channels, RDP. 597² @ 5 m in ~4 s. Gives every station its catchment

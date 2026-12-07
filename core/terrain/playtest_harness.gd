@@ -15186,10 +15186,15 @@ func _run_water_verify() -> void:
 		fails += 1
 		print("WaterVerify: FAIL water surface above the banks on carved reaches")
 	var terrain: Node = loader.get("_main").get_node_or_null("Terrain")
-	var streams := terrain.get_node_or_null(WaterNetwork.STREAMS_NODE) as MeshInstance3D if terrain != null else null
+	# One MeshInstance3D per stream under the WaterStreams node (F-044 slice 2).
+	var streams := terrain.get_node_or_null(WaterNetwork.STREAMS_NODE) as Node3D if terrain != null else null
 	var verts := 0
-	if streams != null and streams.mesh != null and streams.mesh.get_surface_count() > 0:
-		verts = (streams.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
+	if streams != null:
+		for sm in streams.get_children():
+			var smi := sm as MeshInstance3D
+			if smi != null and smi.mesh != null:
+				for sk in smi.mesh.get_surface_count():
+					verts += (smi.mesh.surface_get_arrays(sk)[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
 	print("WaterVerify: stream surface mesh %s, %d verts" % [str(streams != null), verts])
 	if not carved_feats.is_empty() and verts == 0:
 		fails += 1

@@ -346,13 +346,21 @@ static func deserialize_payload(raw: Dictionary) -> Dictionary:
 	var out := {"buildings": [], "roads": [], "landuse": [], "water": [], "solar": []}
 	for key in ["buildings", "roads", "landuse", "water", "solar"]:
 		var idx := 0
-		for item in raw.get(key, []):
+		var src: Array = raw.get(key, [])
+		# Caches written before a07ae8e5 hold the same lake polygon thousands of
+		# times (and its islands as water): drop them before they are parsed.
+		# The file is left as it is, so nothing is refetched and the cache stays v6.
+		if key == "water":
+			src = OsmWaterClean.drop_copies_raw(src)
+		for item in src:
 			if item is Dictionary:
 				var parsed := _deser_item(item as Dictionary, key)
 				if key == "buildings" and not parsed.has("idx"):
 					parsed["idx"] = idx
 				(out[key] as Array).append(parsed)
 				idx += 1
+		if key == "water":
+			out[key] = OsmWaterClean.drop_inner_same_tags(out[key])
 	return out
 
 

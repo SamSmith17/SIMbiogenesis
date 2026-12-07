@@ -67,6 +67,9 @@ static func default_settings() -> Dictionary:
 		# default: every few centimetres of cut re-carves the channels (1.5-3 s of
 		# work each), which is not worth its cost in normal play.
 		"erosion_enabled": false,
+		# How much of the stream simulation runs (StreamSimLevel): "auto" | "mapped" |
+		# "live". Auto runs the full simulation only for the streams in use.
+		"sim_level": "auto",
 	}
 
 

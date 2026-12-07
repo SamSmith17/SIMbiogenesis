@@ -133,6 +133,8 @@ func run(main: Node, _harness: Node) -> Dictionary:
 		return {"ok": false, "why": "no TerrainLoader"}
 	var wn: Node = loader.call("water_network")
 	main.set("time_scale", 0.0)
+	# The parity is about the live arithmetic: every stream live (F-044 slice 2).
+	wn.call("set_sim_level", "live")
 	await _settle(main, wn)
 	var basins: Dictionary = wn.get("_basins")
 	if basins.is_empty():

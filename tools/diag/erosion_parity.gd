@@ -172,6 +172,7 @@ func run(main: Node, _harness: Node) -> Dictionary:
 		return {"ok": false, "why": "no TerrainLoader"}
 	var wn: Node = loader.call("water_network")
 	wn.call("set_erosion_enabled", true)   # off by default since 2026-12-01
+	wn.call("set_sim_level", "live")   # the live arithmetic is what this pins (F-044 slice 2)
 	main.set("time_scale", 0.0)
 	await _settle(main, wn)
 	_scenario(wn, "as saved")
