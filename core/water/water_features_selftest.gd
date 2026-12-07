@@ -141,7 +141,12 @@ func _test_network() -> void:
 	for f in feats:
 		by_id[f["id"]] = f
 	_check("osm ids", by_id.has("osm:1") and by_id.has("osm:2") and by_id.has("ws_1"))
-	_check("culvert way → culvert spans", by_id["osm:2"]["modes"] == ["culvert"])
+	# The centreline is the waypoints drawn as a curve (Smoothing is on by
+	# default): every span of it is culvert, and the waypoint spans say so.
+	var culvert_modes: Array = by_id["osm:2"]["modes"]
+	_check("culvert way → culvert spans", not culvert_modes.is_empty()
+		and culvert_modes.count("culvert") == culvert_modes.size()
+		and by_id["osm:2"].get("ctrl_modes", culvert_modes) == ["culvert"])
 	_check("kind section applies", _near(float(by_id["ws_1"]["section"]["bed_w"]),
 		float(StreamNetwork.KIND_SECTIONS["ditch"]["bed_w"])))
 	l.set_osm_override(1, {"section": {"depth": 3.0}})

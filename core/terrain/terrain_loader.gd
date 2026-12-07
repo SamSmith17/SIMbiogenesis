@@ -5419,6 +5419,9 @@ func _attach_water() -> void:
 	# Lakes drape onto the EDITED surface (player sculpt + carved channels), not
 	# the edit-free grids — a pond bank or river reach that was cut used to float.
 	WaterBuilder.ground_delta_fn = Callable(self, "_edit_tile_delta")
+	# A still body's level is read off its banks WITHOUT the channel layer: that
+	# layer holds the bed and banks carved to the level (ChannelCarver beds).
+	WaterBuilder.level_delta_fn = Callable(self, "player_ground_delta_at")
 	# Waterway LINES (anything with a centreline) are drawn by the WaterNetwork
 	# as level surfaces in their carved channels; WaterBuilder keeps the still
 	# water (lakes, ponds, riverbank polygons). The lines still tell a river
@@ -5451,8 +5454,11 @@ func _attach_water() -> void:
 		still_only, coarse_elev, MESH_RES, _built_extent, _built_center_elev,
 		_detail_surface_grid, detail_res, _detail_extent_m(), _seam_feather_m, SiteCentre.xz(self),
 		{"async": true, "lines": water_lines, "strip_lines": strip_lines,
+			"mouth_bed_fn": Callable(self, "_stream_bed_near"),
+			"bed_half_m": _water_bed_half_m(),
 			"layers": [_edit_tiles.clone(), _structure_tiles.clone(), _terrace_tiles.clone()]})
 	WaterBuilder.ground_delta_fn = Callable()
+	WaterBuilder.level_delta_fn = Callable()
 	_set_drawn_water_areas(WaterBuilder.last_drawn_areas if node != null else [])
 	if node == null:
 		_request_water_network_rebuild()
@@ -5464,6 +5470,23 @@ func _attach_water() -> void:
 	print("TerrainLoader: draped %d OSM water polygons" % _water_data.size())
 	_request_water_network_rebuild()
 	_refresh_pond_level_handles()
+
+
+## Half the side of the square in which the water network shapes the beds and
+## banks of mapped water (0 = it does not).
+func _water_bed_half_m() -> float:
+	var wn := get_node_or_null("WaterNetwork") as WaterNetwork
+	if wn == null or wn.layer == null or _detail_surface_grid.is_empty():
+		return 0.0
+	if not bool(wn.layer.setting("carve_enabled")) or not bool(wn.layer.setting("shape_water_beds")):
+		return 0.0
+	return maxf(_detail_extent_m() * 0.5 - ChannelCarver.PATCH_MARGIN_M, 0.0)
+
+
+## Bed height of the carved stream channel at `p` (NAN where none runs).
+func _stream_bed_near(p: Vector2) -> float:
+	var wn := get_node_or_null("WaterNetwork") as WaterNetwork
+	return NAN if wn == null else wn.stream_bed_near(p)
 
 
 ## The water areas still being solved (WaterBuilder.AreaJob), or null.

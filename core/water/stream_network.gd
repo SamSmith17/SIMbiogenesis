@@ -53,6 +53,9 @@ const KIND_BASE_LPS := {
 const KINDS := ["stream", "river", "canal", "ditch", "drain"]
 ## Endpoint of one feature within this of another feature's line = it drains
 ## into that feature (a continuation or a tributary).
+## Map-wide Smoothing for a world that never set its own: mapped waterways are
+## a few straight spans, drawn as smooth bends through the same waypoints.
+const DEFAULT_CURVE_SMOOTH := 1.0
 const JOIN_TOL_M := 6.0
 
 
@@ -174,7 +177,7 @@ static func resolve(osm_water: Array, layer: WaterFeatureLayer) -> Array:
 
 ## Map-wide curve defaults (`settings` = the layer's settings).
 static func curve_defaults(settings: Dictionary) -> Vector2:
-	return Vector2(clampf(float(settings.get("curve_smooth", 0.0)), 0.0, 1.0),
+	return Vector2(clampf(float(settings.get("curve_smooth", DEFAULT_CURVE_SMOOTH)), 0.0, 1.0),
 		clampf(float(settings.get("curve_meander", 0.0)), 0.0, 1.0))
 
 

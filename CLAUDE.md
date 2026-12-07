@@ -11648,6 +11648,42 @@ it only ever writes the procedural CHANNEL tile layer.
   - Gates: `water_features_selftest` (`_test_water_look`: variants, shared include, no TIME, no sine
     hash, uniforms, screen hints only under WL_SCREEN, the tier map), `osm_water_selftest`
     (`_test_no_probes_one_look`), `sim_fx_rate_selftest`.
+- **Smooth shores: rounded outlines, and beds and banks shaped to the water (2026-12-07).**
+  - `WaterOutline.smooth_ring(ring, kind, shared)` (`core/water/water_outline.gd`, pure) rounds a mapped
+    outline for DRAWING: each vertex becomes a quadratic Bezier from part-way down one edge to part-way up
+    the next (at most `REACH_M` 16 m of each edge, 4 m for man-made kinds), so it never overshoots. Kept as
+    mapped: a turn sharper than 68 degrees (34 for `MAN_MADE` kinds: a rectangular basin keeps its corners),
+    a vertex two areas share (`shared_points`: river reaches meeting on a cross line), a player's own pond.
+    `WaterBuilder` draws every area with it (`smooth_outlines` false = as mapped); the saved outlines are
+    never changed (ponds bind to the graph by their mapped centroid), and a lake's level is still read at the
+    mapped vertices.
+  - **Beds** (`ChannelCarver`, job keys `beds`, `beds_hold`, `roads`): every drawn area record
+    (`TerrainLoader.drawn_water_areas()`: lakes with a level, rivers with their grid) is one more entry in the
+    carve's signatures and footprints (id `area:<hash>`). `bed_delta(d, surface, base)` is the rule: inside,
+    a shelf falling 1 : 4 from the outline to 0.6 m, always cut within 4 m of the outline (fading by 8 m),
+    further in only where the ground would show through; outside, a beach then a 1 : 2 bank, cut only where
+    the ground is higher. Low ground at the waterline is RAISED to it (up to `FILL_MAX_M` 1.5 m, within a few
+    metres of the outline): the channel layer can now hold positive deltas near water. So the waterline is the
+    rounded outline, whatever the height map does. Inside the hi-res patch only, fading out over its last 12 m.
+  - **Bridges**: a road crossing an area (tunnels left out) is never cut, and stands at least
+    `BRIDGE_DECK_M` 1 m over the water (`_bridges_over`, `_bridge_weight`).
+  - **Levels**: a still body mostly inside the carved square takes the MEDIAN of its bank heights
+    (`LEVEL_PERCENTILE_BEDDED`, opts `bed_half_m`); elsewhere the low percentile as before. Levels are read
+    WITHOUT the channel layer (`WaterBuilder.level_delta_fn` = `player_ground_delta_at`), or a level would
+    follow its own carve. River mouths ask `WaterNetwork.stream_bed_near(p)` (opts `mouth_bed_fn`), so a
+    river's own bed is never taken for a channel mouth.
+  - **Order at load**: the first carve has no areas yet and HOLDS the cached beds (`beds_hold`,
+    `_first_carve_done`); when it lands the water is re-draped (mouths need the stream profiles), and the
+    rebuild after the areas are solved carves the beds. A carve waits while `water_areas_busy()`.
+  - Setting `shape_water_beds` (WaterFeatureLayer, default on; no UI). Bump `ChannelCarver.BED_VERSION` when
+    the bed rules change.
+  - **Streams**: the map-wide Smoothing default is 1.0 (`StreamNetwork.DEFAULT_CURVE_SMOOTH`): a world that
+    never set it draws its mapped waterways as smooth curves through the same waypoints (one re-carve).
+  - ⚠ A packed array held in an Array is a copy: the bed's row crossings are Arrays (appending to a
+    PackedFloat32Array there filled nothing, and no point counted as inside the water).
+  - Not done: water outside the hi-res patch (the far ground is not shaped), a UI switch, vegetation cleared
+    from a bed, a proper bridge model (the deck is ground).
+  - Gate: `Godot.exe.exe --headless --path . --script core/water/water_beds_selftest.gd` (41; --import first).
 - **The drainage grid is kept on disk** (`DrainageCache`, `terrain_cache/drainage/`, 3 a
   site), keyed on a hash of everything the analysis reads. Bump its `VERSION` when
   FlowRouting or the sampler's height rule changes.

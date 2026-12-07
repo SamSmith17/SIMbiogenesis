@@ -28,6 +28,10 @@ const SURFACE_OFFSET_M := 0.06
 const FLOW_SURFACE_OFFSET_M := WaterAreaMesh.FLOW_OFFSET_M
 ## Percentile of boundary terrain heights used as the water level (0 = lowest bank).
 const LEVEL_PERCENTILE := 0.18
+## The same for a body whose bed and banks are shaped to it (ChannelCarver
+## beds): the middle of its banks, so as little ground as possible is cut or
+## raised. (At the low percentile a pond on a noisy height map sat in a pit.)
+const LEVEL_PERCENTILE_BEDDED := 0.5
 ## Blend band (m) across the detail↔base DEM seam so a river (or shoreline)
 ## crossing it doesn't step where the two grids disagree.
 const DEM_SEAM_FEATHER_M := 40.0
@@ -57,6 +61,15 @@ static var ground_delta_fn: Callable = Callable()
 ## is running only what is already known is in it: AreaJob.areas / finish_job()
 ## give the full list.
 static var last_drawn_areas: Array = []
+
+## Optional (x, z) -> metres, like `ground_delta_fn` but WITHOUT the procedural
+## channel layer: a still body's level is read off its banks through this one.
+## The channel layer holds the beds and banks carved to that very level
+## (ChannelCarver beds), so a level read through it would follow its own carve.
+static var level_delta_fn: Callable = Callable()
+
+## False draws every outline exactly as mapped (selftests that pin geometry).
+static var smooth_outlines := true
 
 
 static func _is_flowing(kind: String) -> bool:
@@ -172,7 +185,10 @@ static func solve_entry(e: Dictionary, ground: Ground) -> Dictionary:
 ## shapes on a worker: the node comes back with the old flat lakes and
 ## whatever rivers are already known, and meta "area_job" holds the AreaJob),
 ## layers (TerrainEditTiles clones for the worker's ground), height_fn (a
-## synthetic ground for tests).
+## synthetic ground for tests), mouth_bed_fn ((Vector2) -> the bed height of a
+## carved stream channel at that point, NAN where there is none: with it a
+## mouth is only made at a real channel, never at a river's own carved bed),
+## bed_half_m (half the side of the square the carver shapes beds in; 0 = none).
 static func build_water_node(waters: Array, elev: PackedFloat32Array, res: int,
 		extent_m: float, center_elev: float,
 		detail_elev: PackedFloat32Array = PackedFloat32Array(),
@@ -188,7 +204,7 @@ static func build_water_node(waters: Array, elev: PackedFloat32Array, res: int,
 		var heights := PackedFloat32Array()
 		heights.resize(poly.size())
 		for i in poly.size():
-			heights[i] = _ground_y(poly[i].x, poly[i].y, elev, res, extent_m,
+			heights[i] = _level_ground_y(poly[i].x, poly[i].y, elev, res, extent_m,
 				center_elev, detail_elev, detail_res, detail_extent_m, feather)
 		return _water_level(heights)
 	waters = OsmWaterClean.draw_list(waters, focus, MAX_BODIES, level_of)
@@ -215,10 +231,22 @@ static func build_water_node(waters: Array, elev: PackedFloat32Array, res: int,
 		var line: PackedVector2Array = line_v
 		line_boxes.append(_bounds_of(line))
 	var strip_lines: Array = opts.get("strip_lines", lines)
+	var bed_half := float(opts.get("bed_half_m", 0.0))
 	var still: Array = []
 	var ponds: Array = []
 	var rivers: Array = []
 	var added := 0
+	# Vertices two areas share (river reaches meeting on a cross line) stay put
+	# when the outlines are rounded, so the reaches stay joined.
+	var shared := {}
+	if smooth_outlines:
+		var all_rings: Array = []
+		for item in waters:
+			if item is Dictionary:
+				var pts_v: Variant = (item as Dictionary).get("points", null)
+				if pts_v is PackedVector2Array and (pts_v as PackedVector2Array).size() >= 3:
+					all_rings.append(WaterAreaMesh.open_ring(pts_v))
+		shared = WaterOutline.shared_points(all_rings)
 	for item in waters:
 		if added >= MAX_BODIES:
 			break
@@ -237,6 +265,12 @@ static func build_water_node(waters: Array, elev: PackedFloat32Array, res: int,
 		var ring := WaterAreaMesh.open_ring(poly)
 		if ring.size() < 3:
 			continue
+		# Drawn rounded (a mapped shoreline is a few straight edges); the bank
+		# heights below are still read at the mapped vertices. A pond the player
+		# dug keeps the outline its basin was cut to.
+		var mapped_ring := ring
+		if smooth_outlines and not bool(item.get("user", false)):
+			ring = WaterOutline.smooth_ring(ring, kind, shared)
 		if _is_flowing(kind):
 			var near_lines: Array = []
 			var box := _bounds_of(ring)
@@ -257,11 +291,15 @@ static func build_water_node(waters: Array, elev: PackedFloat32Array, res: int,
 			level = level_override + SURFACE_OFFSET_M
 		else:
 			var bank_heights := PackedFloat32Array()
-			bank_heights.resize(ring.size())
-			for i in ring.size():
-				bank_heights[i] = _ground_y(ring[i].x, ring[i].y, elev, res, extent_m,
-					center_elev, detail_elev, detail_res, detail_extent_m, feather)
-			level = _water_level(bank_heights) + SURFACE_OFFSET_M
+			bank_heights.resize(mapped_ring.size())
+			var bedded := 0
+			for i in mapped_ring.size():
+				bank_heights[i] = _level_ground_y(mapped_ring[i].x, mapped_ring[i].y, elev, res,
+					extent_m, center_elev, detail_elev, detail_res, detail_extent_m, feather)
+				if maxf(absf(mapped_ring[i].x), absf(mapped_ring[i].y)) < bed_half:
+					bedded += 1
+			var pct := LEVEL_PERCENTILE_BEDDED if bedded * 2 > mapped_ring.size() else LEVEL_PERCENTILE
+			level = _water_level(bank_heights, pct) + SURFACE_OFFSET_M
 		var is_user := bool(item.get("user", false))
 		var e := {"flowing": false, "poly": ring, "level": level}
 		# A pond whose level the simulation drives gets its OWN mesh, so the
@@ -290,7 +328,8 @@ static func build_water_node(waters: Array, elev: PackedFloat32Array, res: int,
 		rings.append([_bounds_of(pr).grow(MOUTH_NEIGHBOUR_M), pr])
 	for e_v in rivers:
 		var er: Dictionary = e_v
-		er["mouths"] = mouths_of(er["poly"], er["lines"], rings, gfn, full_fn)
+		er["mouths"] = mouths_of(er["poly"], er["lines"], rings, gfn, full_fn,
+			opts.get("mouth_bed_fn", Callable()))
 		er["strip"] = runs_along(er["poly"], strip_lines)
 	# Cells, then keys (the memo's), within one node budget.
 	var all_entries: Array = []
@@ -465,7 +504,8 @@ static func _concat_rivers(batch: Array) -> Array:
 ## (`rings` = [[grown box, ring], ...]): the river carries on there. The height is
 ## rounded to 10 cm so slow erosion does not re-solve the river.
 static func mouths_of(ring: PackedVector2Array, lines: Array, rings: Array,
-		base_fn: Callable, full_fn: Callable) -> PackedVector3Array:
+		base_fn: Callable, full_fn: Callable, bed_fn: Variant = null) -> PackedVector3Array:
+	var stream_bed: Callable = bed_fn if bed_fn is Callable else Callable()
 	var out := PackedVector3Array()
 	for line_v in lines:
 		var line: PackedVector2Array = line_v
@@ -481,6 +521,10 @@ static func mouths_of(ring: PackedVector2Array, lines: Array, rings: Array,
 				if not _on_outline(ring, p) or _meets_other(ring, rings, p):
 					continue
 				var bed: float = full_fn.call(p.x, p.y)
+				if stream_bed.is_valid():
+					bed = float(stream_bed.call(p))
+					if is_nan(bed):
+						continue
 				var base: float = base_fn.call(p.x, p.y)
 				if base - bed < MOUTH_MIN_CUT_M:
 					continue
@@ -648,13 +692,13 @@ static func apply_flow_visuals(root: Node3D, width_scale: float, level_m: float,
 
 ## Level near the basin floor (low percentile of bank heights), robust to a single
 ## abnormally low DEM sample on the shoreline.
-static func _water_level(heights: PackedFloat32Array) -> float:
+static func _water_level(heights: PackedFloat32Array, percentile: float = LEVEL_PERCENTILE) -> float:
 	var n := heights.size()
 	if n == 0:
 		return 0.0
 	var sorted := heights.duplicate()
 	sorted.sort()
-	var idx := int(round(LEVEL_PERCENTILE * float(n - 1)))
+	var idx := int(round(percentile * float(n - 1)))
 	idx = clampi(idx, 0, n - 1)
 	return sorted[idx]
 
@@ -666,6 +710,19 @@ static func _ground_y(x: float, z: float, elev: PackedFloat32Array, res: int,
 		seam_feather_m: float = DEM_SEAM_FEATHER_M) -> float:
 	return _ground_base(x, z, elev, res, extent_m, center_elev, detail_elev,
 		detail_res, detail_extent_m, seam_feather_m) + _ground_delta(x, z)
+
+
+## Terrain height for reading a still body's level: `_ground_y` without the
+## carved channel layer when the caller gave `level_delta_fn`.
+static func _level_ground_y(x: float, z: float, elev: PackedFloat32Array, res: int,
+		extent_m: float, center_elev: float,
+		detail_elev: PackedFloat32Array, detail_res: int, detail_extent_m: float,
+		seam_feather_m: float = DEM_SEAM_FEATHER_M) -> float:
+	if not level_delta_fn.is_valid():
+		return _ground_y(x, z, elev, res, extent_m, center_elev, detail_elev, detail_res,
+			detail_extent_m, seam_feather_m)
+	return _ground_base(x, z, elev, res, extent_m, center_elev, detail_elev,
+		detail_res, detail_extent_m, seam_feather_m) + float(level_delta_fn.call(x, z))
 
 
 ## The DEM height at a world XZ with no edits. Inside the hi-res patch it uses the

@@ -287,6 +287,7 @@ func bind_map(lat: float, lon: float) -> void:
 	_shape_sigs = {}
 	_footprints = {}
 	_inputs_sig = 0
+	_first_carve_done = false
 	clear_storms()
 	_live = {}
 	_tool_users = {}
@@ -460,6 +461,17 @@ func _start_rebuild(force: bool) -> void:
 		_rebuild_force = _rebuild_force or force
 		_debounce_t = DEBOUNCE_S
 		return
+	# The first carve of a load has no stream profiles yet, and the river areas
+	# wait for them (a channel's mouth lowers a river's surface): it leaves the
+	# beds as the cache has them, and the areas are drawn again when it lands.
+	var hold_beds := not _first_carve_done
+	if not hold_beds and loader.has_method("water_areas_busy") and bool(loader.call("water_areas_busy")):
+		# The river areas are still being solved: their beds are carved to them,
+		# so a carve now would be done again when they land.
+		_rebuild_pending = true
+		_rebuild_force = _rebuild_force or force
+		_debounce_t = DEBOUNCE_S
+		return
 	var osm_water: Array = loader.call("osm_water_items") if loader.has_method("osm_water_items") else []
 	_features = StreamNetwork.resolve(osm_water, layer)
 	_by_id = {}
@@ -475,8 +487,19 @@ func _start_rebuild(force: bool) -> void:
 	# Erosion is left out: it re-carves on its own (_request_erosion_rebuild,
 	# every few cm). Hashed in, a few mm of it made every unrelated rebuild (a
 	# water re-drape, a tile edit) re-carve every eroded channel.
+	# The drawn lakes and river areas: their beds and banks are carved to them.
+	var beds: Array = []
+	if bool(layer.setting("shape_water_beds")) and loader.has_method("drawn_water_areas"):
+		beds = (loader.call("drawn_water_areas") as Array).duplicate()
+	if hold_beds:
+		beds = []
+	# Roads over a bed are bridges: the ground under them is kept.
+	var roads: Array = []
+	if not beds.is_empty() and loader.has_method("get_osm_roads"):
+		roads = loader.call("get_osm_roads")
 	var in_sig := hash([_features_sig_without_erosion(), carve_on, sampler.coarse.size(),
-		sampler.detail.size(), sampler.center_elev, sampler.detail_extent_m, _grid_probe(sampler)])
+		sampler.detail.size(), sampler.center_elev, sampler.detail_extent_m, _grid_probe(sampler),
+		OsmWaterClean.areas_signature(beds), ChannelCarver.BED_VERSION, roads.size(), hold_beds])
 	var count_erosion := _carve_erosion_next
 	_carve_erosion_next = false
 	if not force and not _task_erosion and not count_erosion and in_sig == _inputs_sig \
@@ -493,6 +516,9 @@ func _start_rebuild(force: bool) -> void:
 		"prev_sigs": _sigs.duplicate(),
 		"prev_footprints": _footprints.duplicate(true),
 		"force_all": force,
+		"beds": beds,
+		"beds_hold": hold_beds,
+		"roads": roads,
 	}
 	var box := {}
 	_task_box = box
@@ -501,6 +527,9 @@ func _start_rebuild(force: bool) -> void:
 	_task_id = WorkerThreadPool.add_task(func() -> void:
 		box["result"] = ChannelCarver.run(job), false, "WaterNetwork carve")
 
+
+## False until the first carve of this map has landed (see _start_rebuild).
+var _first_carve_done := false
 
 ## Set by commit(): the next carve result clears vegetation on the channels
 ## a player edit changed (never a load-time carve).
@@ -651,6 +680,8 @@ func _apply_job_result_inner(res: Dictionary) -> void:
 		and _only_erosion_moved(res.get("sigs", {}), res.get("shape_sigs", {})))
 	_task_erosion = false
 	_shape_sigs = res.get("shape_sigs", {})
+	var first_carve := not _first_carve_done
+	_first_carve_done = true
 	_profiles = res.get("profiles", {})
 	_links = res.get("links", {})
 	_ero_cache = {}
@@ -678,8 +709,9 @@ func _apply_job_result_inner(res: Dictionary) -> void:
 		_clear_veg_after_carve = false
 		_clear_vegetation_on_changed_channels(prev_sigs)
 	var touched: Array = res.get("touched", [])
-	print("WaterNetwork: %d features, %d channel tiles re-carved (%d ms)" % [
-		_features.size(), touched.size(), Time.get_ticks_msec() - _task_started_ms])
+	print("WaterNetwork: %d features, %d channel tiles re-carved, %d hold a cut (%d ms)" % [
+		_features.size(), touched.size(), (res.get("tiles", {}) as Dictionary).size(),
+		Time.get_ticks_msec() - _task_started_ms])
 	var channel: TerrainEditTiles = loader.call("channel_tile_layer")
 	if not touched.is_empty() and channel != null:
 		var tiles: Dictionary = res.get("tiles", {})
@@ -718,6 +750,10 @@ func _apply_job_result_inner(res: Dictionary) -> void:
 	network_rebuilt.emit()
 	if not erosion_only and (not touched.is_empty() or _drain.is_empty() or _task_force):
 		request_drainage()
+	# The stream beds are known now: the river areas are drawn again with their
+	# channel mouths, and their own beds are carved by the rebuild that follows.
+	if first_carve and loader.has_method("_queue_water_redrape"):
+		loader.call("_queue_water_redrape")
 
 
 # ---------------------------------------------------------------------------
@@ -2975,6 +3011,27 @@ func nearest_flow(p: Vector2, max_dist: float, rain_mmh: float = -1.0) -> Dictio
 	var st := StreamHydraulics.state(q, float(sec.get("bed_w", 2.0)), float(sec.get("bank_slope", 1.5)), slope)
 	return {"feature_id": best_f["id"], "name": str(best_f.get("name", "")), "dist_m": best,
 		"velocity_ms": float(st.get("velocity_ms", 0.0)), "q_lps": q, "depth_m": float(st.get("depth_m", 0.0))}
+
+
+## Bed height of the carved stream channel within `max_dist` of `p`; NAN where
+## no carved channel runs (WaterBuilder asks at a river area's outline, to tell
+## a real channel mouth from the river's own shaped bed).
+func stream_bed_near(p: Vector2, max_dist: float = 3.0) -> float:
+	var best := max_dist
+	var bed := NAN
+	for f_v in _features:
+		var f: Dictionary = f_v
+		if not bool(f.get("carve", true)):
+			continue
+		var prof: Dictionary = _profiles.get(f["id"], {})
+		var pts: PackedVector2Array = f.get("points", PackedVector2Array())
+		if prof.is_empty() or pts.size() < 2:
+			continue
+		var near := StreamNetwork.nearest_on_line(pts, p)
+		if float(near["dist"]) < best:
+			best = float(near["dist"])
+			bed = ChannelProfile.bed_at(prof, float(near["s"])).x
+	return bed
 
 
 ## Discharge of ONE named feature at the station nearest `p` — for an intake

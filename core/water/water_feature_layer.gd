@@ -50,6 +50,9 @@ static func save_path_for_map(lat: float, lon: float) -> String:
 static func default_settings() -> Dictionary:
 	return {
 		"carve_enabled": true,
+		# Shape the ground under and beside mapped lakes and river areas to
+		# their drawn water (ChannelCarver beds).
+		"shape_water_beds": true,
 		# Per-kind cross-section overrides ({} = StreamNetwork.KIND_SECTIONS).
 		"kind_sections": {},
 		# Smallest catchment (ha) the derived drainage network draws.
@@ -59,7 +62,7 @@ static func default_settings() -> Dictionary:
 		"display_mode": "all",
 		"show_buried": false,
 		# StreamCurve knobs for every stream without its own (0..1).
-		"curve_smooth": 0.0,
+		"curve_smooth": StreamNetwork.DEFAULT_CURVE_SMOOTH,
 		"curve_meander": 0.0,
 		# Streams without a base flow of their own run only when rain reaches them.
 		"dry_between_storms": false,
