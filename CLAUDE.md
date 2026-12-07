@@ -11590,6 +11590,20 @@ it only ever writes the procedural CHANNEL tile layer.
     `TerrainLoader.water_visible()` read `terrain_config.cfg` from disk on every change (now kept).
   - Walton in rain: the main-thread step (`water_remesh_swap`) 4-9 ms at worst -> 0.2-1.2 ms, the
     preparing 3.1 -> 1.7 ms.
+- **Water quality setting (F-044 slice 5; Settings -> Lighting -> Water).** Simple / Clear / Reflective /
+  Full (tiers 0-3), following the graphics preset the way Cloud detail does
+  (`RenderProfile.graphics_profile()["water"]`, Low 0 .. Ultra 3; `Main.water_quality` /
+  `water_quality_follows_preset`, `[rendering_adv]`). It is ONE shader global, `water_quality`
+  (project.godot `[shader_globals]`, never added at runtime), read through
+  `core/water/water_quality.gdshaderinc` by `terrain_water`, `terrain_river` and `stream_water`. Nothing
+  can read a global back: checks read `Main.water_quality`. So far only Simple differs (no depth read,
+  one octave of ripples); what Reflective and Full add is slice 6.
+  - Measured 2026-12-06 (1080p, trees hidden): water costs 0.6-1.0 ms GPU in an ordinary view, 1.9 ms
+    with it on 77 % of the picture. Simple is NOT cheaper: the cost is blending and lighting the pixels, not
+    the depth read or the noise.
+  - Gates: `render_profile_selftest`, `tools/checks/water_quality_setting_check.gd` (also at 720) and
+    `tools\harness.ps1 -World mtvernon -RunScript res://tools/bench/water_quality_bench.gd -Label water_quality -Timeout 900 -UserArgs @("--window-size=1920x1080")`
+    (GPU ms hidden and per tier along a stream and over a water area, a picture each).
 - **The drainage grid is kept on disk** (`DrainageCache`, `terrain_cache/drainage/`, 3 a
   site), keyed on a hash of everything the analysis reads. Bump its `VERSION` when
   FlowRouting or the sampler's height rule changes.

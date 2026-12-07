@@ -6,6 +6,7 @@ shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_lambert, specular_schlick_ggx;
 
 #include "res://core/soi/shaders/soi_clip.gdshaderinc"
+#include "res://core/water/water_quality.gdshaderinc"
 
 uniform vec4 deep_color : source_color = vec4(0.02, 0.10, 0.17, 1.0);
 uniform vec4 shallow_color : source_color = vec4(0.12, 0.32, 0.40, 1.0);

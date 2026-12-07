@@ -236,6 +236,8 @@ func get_state_snapshot() -> Dictionary:
 		"msaa_follows_preset": _main_bool("get_msaa_follows_preset", true),
 		"cloud_detail": _main_int("get_cloud_detail", 2),
 		"cloud_detail_follows_preset": _main_bool("get_cloud_detail_follows_preset", true),
+		"water_quality": _main_int("get_water_quality", 2),
+		"water_quality_follows_preset": _main_bool("get_water_quality_follows_preset", true),
 		"tonemap_exposure": _main_float("get_tonemap_exposure", 1.0),
 		"tonemap_white": _main_float("get_tonemap_white", 1.0),
 		"fog_amount": _main_float("get_fog_amount", 0.2),
@@ -510,6 +512,18 @@ func apply_cloud_detail_follows_preset(on: bool) -> void:
 	var main := _valid_main()
 	if main != null and main.has_method("set_cloud_detail_follows_preset"):
 		main.call("set_cloud_detail_follows_preset", on)
+
+
+func apply_water_quality(level: int) -> void:
+	var main := _valid_main()
+	if main != null and main.has_method("set_water_quality"):
+		main.call("set_water_quality", level)
+
+
+func apply_water_quality_follows_preset(on: bool) -> void:
+	var main := _valid_main()
+	if main != null and main.has_method("set_water_quality_follows_preset"):
+		main.call("set_water_quality_follows_preset", on)
 
 
 func apply_msaa_level(level: int) -> void:
@@ -1078,6 +1092,8 @@ func persist_settings() -> void:
 		cfg.set_value("rendering_adv", "msaa_follows_preset", main_node.call("get_msaa_follows_preset"))
 		cfg.set_value("rendering_adv", "cloud_detail", main_node.call("get_cloud_detail"))
 		cfg.set_value("rendering_adv", "cloud_detail_follows_preset", main_node.call("get_cloud_detail_follows_preset"))
+		cfg.set_value("rendering_adv", "water_quality", main_node.call("get_water_quality"))
+		cfg.set_value("rendering_adv", "water_quality_follows_preset", main_node.call("get_water_quality_follows_preset"))
 		cfg.set_value("rendering_adv", "tonemap_exposure", main_node.call("get_tonemap_exposure"))
 		cfg.set_value("rendering_adv", "tonemap_white", main_node.call("get_tonemap_white"))
 		cfg.set_value("rendering_adv", "fog_amount", main_node.call("get_fog_amount"))
@@ -1215,6 +1231,10 @@ func _load_rendering_adv(cfg: ConfigFile) -> void:
 		apply_cloud_detail_follows_preset(true)
 	else:
 		apply_cloud_detail(int(cfg.get_value("rendering_adv", "cloud_detail", 2)))
+	if bool(cfg.get_value("rendering_adv", "water_quality_follows_preset", true)):
+		apply_water_quality_follows_preset(true)
+	else:
+		apply_water_quality(int(cfg.get_value("rendering_adv", "water_quality", 2)))
 	if cfg.has_section_key("rendering_adv", "tonemap_exposure"):
 		apply_tonemap_exposure(float(cfg.get_value("rendering_adv", "tonemap_exposure")))
 	if cfg.has_section_key("rendering_adv", "tonemap_white"):

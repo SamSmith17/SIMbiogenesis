@@ -20,6 +20,7 @@ shader_type spatial;
 render_mode blend_mix, depth_draw_never, cull_disabled, diffuse_lambert, specular_schlick_ggx;
 
 #include "res://core/soi/shaders/soi_clip.gdshaderinc"
+#include "res://core/water/water_quality.gdshaderinc"
 
 uniform sampler2D depth_tex : hint_depth_texture, filter_linear_mipmap;
 
@@ -80,6 +81,9 @@ float vnoise(vec2 p) {
 
 // Height field of the ripple pattern (two octaves).
 float ripples(vec2 p) {
+	if (water_quality == WATER_SIMPLE) {
+		return vnoise(p) * 0.85;
+	}
 	return vnoise(p) * 0.65 + vnoise(p * 2.13 + 7.1) * 0.35;
 }
 
@@ -135,15 +139,21 @@ void fragment() {
 	float white = v_flow.a;
 
 	// --- water column behind this pixel -----------------------------------
-	float d = texture(depth_tex, SCREEN_UV).r;
+	float column;
+	if (water_quality == WATER_SIMPLE) {
+		// No screen read: deep in the middle, gone at the bank.
+		column = 0.6 * clarity_m * (1.0 - v_lat * v_lat);
+	} else {
+		float d = texture(depth_tex, SCREEN_UV).r;
 #if CURRENT_RENDERER == RENDERER_COMPATIBILITY
-	vec3 ndc = vec3(SCREEN_UV * 2.0 - 1.0, d * 2.0 - 1.0);
+		vec3 ndc = vec3(SCREEN_UV * 2.0 - 1.0, d * 2.0 - 1.0);
 #else
-	vec3 ndc = vec3(SCREEN_UV * 2.0 - 1.0, d);
+		vec3 ndc = vec3(SCREEN_UV * 2.0 - 1.0, d);
 #endif
-	vec4 bh = INV_PROJECTION_MATRIX * vec4(ndc, 1.0);
-	vec3 behind = bh.xyz / bh.w;
-	float column = max(VERTEX.z - behind.z, 0.0);
+		vec4 bh = INV_PROJECTION_MATRIX * vec4(ndc, 1.0);
+		vec3 behind = bh.xyz / bh.w;
+		column = max(VERTEX.z - behind.z, 0.0);
+	}
 
 	// --- two-phase flow-mapped ripples ------------------------------------
 	vec2 uv = v_world_pos.xz * ripple_scale;

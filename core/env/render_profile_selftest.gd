@@ -26,6 +26,7 @@ func _initialize() -> void:
 	_test_graphics_profiles()
 	_test_graphics_monotonic()
 	_test_cloud_detail()
+	_test_water_quality()
 	_test_shadow_profiles()
 	_test_shadow_monotonic()
 	_test_render_scale_roundtrip()
@@ -116,6 +117,28 @@ func _test_cloud_detail() -> void:
 	_check("cloud_detail_name 3 is Towers+", RenderProfile.cloud_detail_name(3) == "Towers+")
 	_check("cloud_detail_name clamps both ways",
 		RenderProfile.cloud_detail_name(-5) == "Flat" and RenderProfile.cloud_detail_name(9) == "Towers+")
+
+
+## F-044 slice 5: the water tier follows the preset the same way, and every water
+## shader reads the one global that project.godot declares.
+func _test_water_quality() -> void:
+	for q in 4:
+		_check("water tier for preset %d is %d" % [q, q], int(RenderProfile.graphics_profile(q)["water"]) == q)
+	_check("water unknown preset falls back to High", int(RenderProfile.graphics_profile(99)["water"]) == 2)
+	var names: Array = ["Simple", "Clear", "Reflective", "Full"]
+	for i in 4:
+		_check("water_quality_name %d is %s" % [i, names[i]], RenderProfile.water_quality_name(i) == names[i])
+	_check("water_quality_name clamps both ways",
+		RenderProfile.water_quality_name(-5) == "Simple" and RenderProfile.water_quality_name(9) == "Full")
+	var g: Variant = ProjectSettings.get_setting("shader_globals/water_quality", null)
+	_check("project.godot declares the water_quality global as an int at High's tier",
+		g is Dictionary and str((g as Dictionary).get("type", "")) == "int" and int((g as Dictionary).get("value", -1)) == 2)
+	for path in ["res://core/terrain/terrain_water.gdshader", "res://core/terrain/terrain_river.gdshader",
+			"res://core/water/stream_water.gdshader"]:
+		_check("%s reads the global" % path.get_file(),
+			FileAccess.get_file_as_string(path).contains("water_quality.gdshaderinc"))
+	_check("the include declares the global",
+		FileAccess.get_file_as_string("res://core/water/water_quality.gdshaderinc").contains("global uniform int water_quality;"))
 
 
 func _test_shadow_profiles() -> void:

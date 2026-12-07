@@ -548,3 +548,7 @@ cloud_shadow_gain={
 "type": "float",
 "value": 1.0
 }
+water_quality={
+"type": "int",
+"value": 2
+}

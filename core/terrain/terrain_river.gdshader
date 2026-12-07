@@ -15,6 +15,7 @@ shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_disabled, diffuse_lambert, specular_schlick_ggx;
 
 #include "res://core/soi/shaders/soi_clip.gdshaderinc"
+#include "res://core/water/water_quality.gdshaderinc"
 
 uniform vec4 deep_color : source_color = vec4(0.03, 0.12, 0.16, 1.0);
 uniform vec4 shallow_color : source_color = vec4(0.14, 0.34, 0.40, 1.0);
@@ -50,6 +51,9 @@ float vnoise(vec2 p) {
 
 // Height field of the ripple pattern (two octaves).
 float ripples(vec2 p) {
+	if (water_quality == WATER_SIMPLE) {
+		return vnoise(p) * 0.85;
+	}
 	return vnoise(p) * 0.65 + vnoise(p * 2.13 + 7.1) * 0.35;
 }
 

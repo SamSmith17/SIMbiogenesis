@@ -86,6 +86,7 @@ var _tonemap_mode: OptionButton
 var _msaa_mode: OptionButton
 var _msaa_hint: Label
 var _cloud_detail: OptionButton
+var _water_quality: OptionButton
 var _tonemap_exposure: HSlider
 var _tonemap_white: HSlider
 var _sun_size: HSlider
@@ -2321,6 +2322,8 @@ func _build_lighting_tab(tabs: TabContainer) -> void:
 	cloud_hint.add_theme_color_override("font_color", C_TEXT_S)
 	cloud_hint.add_theme_font_size_override("font_size", 10)
 	v.add_child(cloud_hint)
+	_water_quality = _add_option(v, "Water", ["Simple", "Clear", "Reflective", "Full", "Preset's"], _on_water_quality)
+	_water_quality.tooltip_text = "How rivers, streams and lakes are drawn. Simple is the cheapest."
 	_god_rays = _add_check(v, "God rays (light shafts via volumetric fog)", _on_god_rays)
 	var gr_hint := Label.new()
 	gr_hint.text = "God rays enable a thin volumetric fog so the sun casts crepuscular shafts, strongest at sunrise/sunset. Adds some GPU cost."
@@ -3011,6 +3014,8 @@ func _sync_advanced_from_snapshot(snap: Dictionary) -> void:
 		_refresh_msaa_hint(snap)
 	if _cloud_detail:
 		_cloud_detail.selected = 4 if bool(snap.get("cloud_detail_follows_preset", true)) else clampi(int(snap.get("cloud_detail", 2)), 0, 3)
+	if _water_quality:
+		_water_quality.selected = 4 if bool(snap.get("water_quality_follows_preset", true)) else clampi(int(snap.get("water_quality", 2)), 0, 3)
 	if _tonemap_exposure:
 		_tonemap_exposure.value = snap.get("tonemap_exposure", 1.0)
 	if _tonemap_white:
@@ -3468,6 +3473,14 @@ func _on_cloud_detail(idx: int) -> void:
 		SimSettingsController.apply_cloud_detail_follows_preset(true)
 	else:
 		SimSettingsController.apply_cloud_detail(idx)
+
+
+func _on_water_quality(idx: int) -> void:
+	if _syncing: return
+	if idx >= 4:
+		SimSettingsController.apply_water_quality_follows_preset(true)
+	else:
+		SimSettingsController.apply_water_quality(idx)
 
 
 func _on_tonemap_exposure(v: float) -> void:

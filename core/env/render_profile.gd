@@ -54,6 +54,8 @@ static func quality_name(quality: int) -> String:
 ## (Main.cloud_detail_follows_preset). Sky cost measured 2026-12-04 with
 ## tools/bench/sky_cost_bench.gd (Walton 1080p: whole sky 1.0-1.7 ms, clouds
 ## 0.9-1.4 ms of it).
+## `water` is Main.water_quality (0 simple .. 3 full), followed the same way
+## (Main.water_quality_follows_preset).
 ## MSAA 8x was measured at 12 of Mount Vernon's 23 GPU ms (gpu_toggle_bench,
 ## 2026-10-18); it is Ultra's, not High's. High is 2x (2026-11-18,
 ## tools/bench/msaa_trade_bench.gd, Mount Vernon at 1920x1080, realistic
@@ -69,6 +71,7 @@ static func graphics_profile(quality: int) -> Dictionary:
 				"taa": false,
 				"msaa": 0,
 				"clouds": 0,
+				"water": 0,
 			}
 		QUALITY_MEDIUM:
 			return {
@@ -77,6 +80,7 @@ static func graphics_profile(quality: int) -> Dictionary:
 				"taa": true,
 				"msaa": 1,
 				"clouds": 1,
+				"water": 1,
 			}
 		QUALITY_ULTRA:
 			return {
@@ -85,6 +89,7 @@ static func graphics_profile(quality: int) -> Dictionary:
 				"taa": true,
 				"msaa": 3,
 				"clouds": 3,
+				"water": 3,
 			}
 	# HIGH, and the fallback: matches the project.godot baseline.
 	return {
@@ -93,6 +98,7 @@ static func graphics_profile(quality: int) -> Dictionary:
 		"taa": true,
 		"msaa": 1,
 		"clouds": 2,
+		"water": 2,
 	}
 
 
@@ -101,6 +107,15 @@ static func graphics_profile(quality: int) -> Dictionary:
 static func cloud_detail_name(i: int) -> String:
 	var names: Array = ["Flat", "Layered", "Towers", "Towers+"]
 	return str(names[clampi(i, 0, 3)])
+
+
+## Water tier names (Settings -> Lighting, Main.water_quality). An out of range
+## tier clamps to the nearest name.
+const WATER_QUALITY_NAMES: Array = ["Simple", "Clear", "Reflective", "Full"]
+
+
+static func water_quality_name(i: int) -> String:
+	return str(WATER_QUALITY_NAMES[clampi(i, 0, 3)])
 
 
 ## Directional-light shadow profile for a shadow-quality level (0..3).
