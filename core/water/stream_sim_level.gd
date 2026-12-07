@@ -36,10 +36,10 @@ const SIM_FULL := 2      # live, everything
 
 ## The rain the mapped level reads is the mean of the last hour (h).
 const MAPPED_EASE_H := 1.0
-## A mapped stream's surface is re-meshed only when its flow has moved by more
-## than this share (or run dry / wet), so a shower costs a few meshes, not one
-## every poll.
-const MAPPED_Q_CHANGE := 0.35
+## A mapped stream's surface follows its flow only when that has moved by more
+## than this share (or run dry / wet). A change is a texture write, so the step
+## is small enough not to show.
+const MAPPED_Q_CHANGE := 0.15
 ## A hollow counts as player shaped when the player's terrain edit is at least
 ## this big (m) somewhere from one station before it to one after it.
 const PLAYER_EDIT_M := 0.1

@@ -11,13 +11,33 @@ shader_type spatial;
 // triangle wave, so the pattern moves with the current forever without the
 // stretching a single scrolling texture gets.
 //
-// Vertex data (see StreamMeshBuilder): COLOR.rg downstream dir, COLOR.b speed
-// 0..1, COLOR.a white water 0..1, UV world xz, UV2 (lateral −1..1, arc m).
+// The strip is STATIC (StreamMeshBuilder.static_strip): the vertex stage moves
+// every vertex by what the flow texture says about its station, so a change of
+// flow is a texture write and never a new mesh. Vertex data: VERTEX the
+// station's centre (x, 0, z), CUSTOM0 (global station index, across x, across
+// z), UV2 (lateral −1..1, arc m). StreamMeshBuilder.vertex_at is this stage's
+// maths for the CPU; keep the two in step.
 render_mode blend_mix, depth_draw_never, cull_disabled, diffuse_lambert, specular_schlick_ggx;
 
 #include "res://core/soi/shaders/soi_clip.gdshaderinc"
 
 uniform sampler2D depth_tex : hint_depth_texture, filter_linear_mipmap;
+
+// One atlas for every stream. flow_tex: a texel a station, (level, half width,
+// speed 0..1, white 0..1). drape_tex: two texels a station, the ground at
+// DRAPE_STEPS offsets across the channel and, last, the reach they span.
+// Float data, fetched by integer index: no filtering, no source_color.
+uniform sampler2D flow_tex : filter_nearest, repeat_disable;
+uniform sampler2D drape_tex : filter_nearest, repeat_disable;
+// False for a mesh that is not a strip (a basin's water): it carries its own
+// positions and COLOR.
+uniform bool use_strip = true;
+
+const int ATLAS_W = 1024;
+const int DRAPE_STEPS = 7;
+const float DRAPE_LIFT_M = 0.10;
+// A wet uncarved station carries this as its level: drape onto the ground.
+const float DRAPE_MARK = -1.0e9;
 
 uniform vec4 deep_color : source_color = vec4(0.020, 0.085, 0.100, 1.0);
 uniform vec4 shallow_color : source_color = vec4(0.16, 0.30, 0.27, 1.0);
@@ -40,6 +60,11 @@ uniform float base_specular : hint_range(0.0, 1.0) = 0.5;
 varying vec3 v_world_pos;
 varying vec4 v_flow;
 varying float v_lat;
+varying float v_wet;
+
+ivec2 atlas_px(int texel) {
+	return ivec2(texel % ATLAS_W, texel / ATLAS_W);
+}
 
 float hash(vec2 p) {
 	return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5453);
@@ -65,12 +90,44 @@ vec2 ripple_grad(vec2 p) {
 }
 
 void vertex() {
+	if (use_strip) {
+		int g = int(CUSTOM0.x + 0.5);
+		vec2 across = CUSTOM0.yz;
+		float lat = UV2.x;
+		vec4 fl = texelFetch(flow_tex, atlas_px(g), 0);
+		float half_w = fl.y;
+		float y = fl.x;
+		if (half_w > 0.0 && fl.x <= DRAPE_MARK * 0.5) {
+			vec4 t0 = texelFetch(drape_tex, atlas_px(2 * g), 0);
+			vec4 t1 = texelFetch(drape_tex, atlas_px(2 * g + 1), 0);
+			float d[7] = float[7](t0.x, t0.y, t0.z, t0.w, t1.x, t1.y, t1.z);
+			float r = t1.w;
+			y = 0.0;
+			if (r > 0.0) {
+				float o = clamp(lat * half_w, -r, r);
+				float t = (o + r) / (2.0 * r) * float(DRAPE_STEPS - 1);
+				int j = min(int(t), DRAPE_STEPS - 2);
+				y = mix(d[j], d[j + 1], t - float(j)) + DRAPE_LIFT_M;
+			}
+		}
+		vec2 pos = VERTEX.xz + across * (lat * half_w);
+		VERTEX = vec3(pos.x, y, pos.y);
+		v_flow = vec4(across.y * 0.5 + 0.5, -across.x * 0.5 + 0.5, fl.z, fl.w);
+		v_wet = half_w > 0.0 ? 1.0 : 0.0;
+	} else {
+		v_flow = COLOR;
+		v_wet = 1.0;
+	}
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	v_flow = COLOR;
 	v_lat = UV2.x;
 }
 
 void fragment() {
+	// A triangle that touches a dry station is not water: the vertex stage
+	// marks dry ones 0, so only the sliver at a wet corner survives this.
+	if (v_wet < 0.999) {
+		discard;
+	}
 	soi_clip_fragment(v_world_pos);
 	vec2 dir = v_flow.rg * 2.0 - 1.0;
 	dir = length(dir) > 1e-4 ? normalize(dir) : vec2(1.0, 0.0);

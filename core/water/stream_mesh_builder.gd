@@ -1,28 +1,29 @@
 class_name StreamMeshBuilder
 extends RefCounted
 
-## Builds the water SURFACE of every flowing feature as one strip mesh — pure
-## except for the ground callable it is handed (main-thread).
+## The water SURFACE of every flowing feature, as ONE static strip per stream
+## plus a small float texture the vertex shader reads — pure except for the
+## ground callables bank_refs / drape_refs are handed (main-thread).
 ##
-## The old OSM ribbon was a buffered polygon with vertices only on its two
-## banks, draped 0.12 m above a DEM the terrain does not even draw at the same
-## resolution, so long triangles chorded across the channel and the terrain
-## poked through. This strip has a station every ~2 m along the arc and
-## ACROSS_VERTS across it, and:
-##   * where the channel is CARVED, the surface is LEVEL across each station at
-##     bed + normal depth (StreamHydraulics) — water sitting in its channel,
-##     legitimately hidden by the banks from low angles. It is built a touch
-##     wider than the water so the edge tucks under the bank (no seam).
-##   * where it is not carved (carve off, outside the hi-res patch), each vertex
-##     drapes onto the surface actually drawn (`ground_fn`) plus a small lift.
-##   * culvert / pipe spans emit no surface.
+## The old strip was rebuilt whenever a stream's flow moved (a shower re-meshed
+## every stream it touched). Now what changes with the flow (level, half width,
+## speed, white water per station) is `station_flow`, 4 floats a station that
+## go into one shared atlas texture; the strip itself is built only when the
+## stations change (a carve, an edit, a mask or display change):
+##   * a station every ~2 m along the arc, ACROSS_VERTS across it. Where the
+##     channel is CARVED the water is LEVEL across the station at bed + normal
+##     depth, built a touch wider than the water so its edge tucks under the
+##     bank. Where it is not carved each vertex drapes onto the ground the
+##     terrain draws (a static per-station texture, DRAPE_STEPS offsets) plus
+##     a small lift.
+##   * culvert / pipe spans emit no strip; a dry station is drawn with half
+##     width 0 and the shader drops every triangle that touches it.
 ##
-## Vertex data the shader (stream_water.gdshader) reads:
-##   COLOR.rg  downstream direction (xz, encoded 0..1)
-##   COLOR.b   flow speed 0..1 (velocity / SPEED_FULL_MS)
-##   COLOR.a   white-water amount 0..1 (Froude number)
-##   UV        world xz
-##   UV2       (lateral −1..1, arc length m)
+## Vertex data (stream_water.gdshader):
+##   VERTEX    (centre x, 0, centre z)
+##   CUSTOM0   (global station index, across x, across z, 0)
+##   UV2       (lateral -1..1, arc length m)
+## The mirror of the vertex shader is vertex_at, for CPU readers.
 
 const ACROSS_VERTS := 7
 ## Extra width (fraction of the half width) on carved stations so the water's
@@ -41,111 +42,50 @@ const MIN_RENDER_DEPTH_M := 0.06
 const MIN_WIDTH_M := 0.4
 
 
-## `items` = Array of {feature, profile, states (Array of StreamHydraulics.state
-## per station), carved (PackedByteArray per station)}.
-## `ground_fn(x, z) -> float` = the composed (edited) surface.
-static func build(items: Array, ground_fn: Callable) -> ArrayMesh:
-	var list: Array = []
-	for it_v in items:
-		list.append(feature_arrays(it_v as Dictionary, ground_fn))
-	return mesh_from_arrays(list)
+## The flow texture is one row-major atlas of ATLAS_W texels a row; every
+## stream owns a run of station indices (WaterNetwork). Station g's flow texel
+## is (g % ATLAS_W, g / ATLAS_W); its two drape texels are texels 2g and 2g+1.
+const ATLAS_W := 1024
+## Level written for a wet station that drapes onto the ground instead.
+const DRAPE_MARK := -1.0e9
+const FLOW_FLOATS := 4
+const DRAPE_FLOATS := 8
 
 
-## One feature's surface as mesh arrays ([] when it draws nothing), so a
-## network can re-mesh only the streams whose flow moved and keep the rest.
-## Written straight into packed arrays (a SurfaceTool call per vertex
-## attribute cost ~100 ms on a 4 km wash). Normals are straight up: the water
-## shader writes its own NORMAL from the ripples, so generated ones were never
-## seen. `bank_ref` (optional, per station): the ground just outside the
-## channel's TOP width — the overbank test samples the ground only where the
-## water could reach it (see _append_feature).
-## `drape` (optional, from drape_refs): the ground under uncarved stations
-## at fixed lateral offsets, so the strip drapes without a ground query per
-## vertex on every re-mesh.
-static func feature_arrays(it: Dictionary, ground_fn: Callable,
-		bank_ref: PackedFloat32Array = PackedFloat32Array(), drape: Dictionary = {},
-		surf_mask: PackedByteArray = PackedByteArray()) -> Array:
-	var f: Dictionary = it["feature"]
-	var prof: Dictionary = it["profile"]
-	var states: Array = it["states"]
-	var carved: PackedByteArray = it["carved"]
-	var pts: PackedVector2Array = prof.get("points", PackedVector2Array())
-	var s: PackedFloat32Array = prof.get("s", PackedFloat32Array())
-	var bed: PackedFloat32Array = prof.get("bed", PackedFloat32Array())
-	var varc: PackedFloat32Array = prof.get("varc", PackedFloat32Array())
+## The static strip of one stream: {arrays, first, n, base, rect}. `base` is
+## the stream's first station index in the atlas. Stations the mask closes get
+## no vertices (and break the run); {} when nothing is drawn. The strip knows
+## nothing of the flow: wet or dry, a station's triangles stay in the mesh.
+static func static_strip(pts: PackedVector2Array, s: PackedFloat32Array,
+		mask: PackedByteArray, base: int) -> Dictionary:
 	var n := pts.size()
-	if n < 2 or states.size() != n:
-		return []
-	var sec: Dictionary = f["section"]
-	var bank_z := maxf(float(sec.get("bank_slope", 1.5)), 0.05)
-	var bed_half := float(sec.get("bed_w", 2.0)) * 0.5
+	if n < 2 or s.size() != n or mask.size() != n:
+		return {}
 	var verts := PackedVector3Array()
-	var norms := PackedVector3Array()
-	var cols := PackedColorArray()
-	var uvs := PackedVector2Array()
 	var uv2s := PackedVector2Array()
+	var cus := PackedFloat32Array()
 	var idx := PackedInt32Array()
+	var first := PackedInt32Array()
+	first.resize(n)
 	var vtx := 0
-	var run_open := false
-	var has_ref := bank_ref.size() == n
-	var dz: PackedFloat32Array = drape.get("z", PackedFloat32Array())
-	var d_m := int(drape.get("m", 0))
-	var d_r := float(drape.get("r", 0.0))
-	var has_drape := d_m > 1 and dz.size() == n * d_m
-	var mask := surf_mask if surf_mask.size() == n else StreamNetwork.surface_mask(f, s, varc)
+	var rect := Rect2()
+	var any := false
 	for i in n:
-		var surf := mask[i] == 1
-		var stt: Dictionary = states[i]
-		var depth := float(stt.get("depth_m", 0.0))
-		if not surf or depth < DRY_DEPTH_M:
-			run_open = false
+		first[i] = -1
+		if mask[i] != 1:
 			continue
 		var tan := _tangent(pts, i)
 		var across := Vector2(-tan.y, tan.x)
-		var top_w := maxf(float(stt.get("top_w_m", 0.0)), MIN_WIDTH_M)
-		var is_carved := i < carved.size() and carved[i] == 1
-		var half := top_w * 0.5
-		var level := 0.0
-		if is_carved:
-			level = bed[i] + maxf(depth, MIN_RENDER_DEPTH_M)
-			# Inside the channel the ground a metre past the water's edge is
-			# always above the water, so only a level over the ground at the
-			# channel's own top needs the live sample.
-			if not has_ref or level > bank_ref[i] - 0.05:
-				# On a worker (no ground callable) the bank top stands in.
-				var bank_y := float(ground_fn.call(pts[i].x + across.x * (half + 1.0),
-					pts[i].y + across.y * (half + 1.0))) if ground_fn.is_valid() \
-					else (bank_ref[i] if has_ref else INF)
-				if level > bank_y:
-					level = bank_y - 0.02
-					half = maxf(half, bed_half + (level - bed[i]) * bank_z)
-			if half > bed_half:
-				half *= 1.0 + EDGE_TUCK
-		var spd := clampf(float(stt.get("velocity_ms", 0.0)) / SPEED_FULL_MS, 0.0, 1.0)
-		var white := clampf((float(stt.get("froude", 0.0)) - 1.0) / 1.2, 0.0, 1.0) \
-			* clampf(depth / 0.25, 0.0, 1.0)
-		var col := Color(tan.x * 0.5 + 0.5, tan.y * 0.5 + 0.5, spd, white)
+		first[i] = vtx
 		for k in ACROSS_VERTS:
-			var lat := -1.0 + 2.0 * float(k) / float(ACROSS_VERTS - 1)
-			var p := pts[i] + across * (lat * half)
-			var y := level
-			if not is_carved:
-				var o := lat * half
-				if has_drape and not ground_fn.is_valid():
-					o = clampf(o, -d_r, d_r)
-				if has_drape and absf(o) <= d_r:
-					var t := (o + d_r) / (2.0 * d_r) * float(d_m - 1)
-					var j := mini(int(t), d_m - 2)
-					y = lerpf(dz[i * d_m + j], dz[i * d_m + j + 1], t - float(j)) + DRAPE_LIFT_M
-				else:
-					y = float(ground_fn.call(p.x, p.y)) + DRAPE_LIFT_M
-			verts.append(Vector3(p.x, y, p.y))
-			norms.append(Vector3.UP)
-			cols.append(col)
-			uvs.append(p)
-			uv2s.append(Vector2(lat, s[i]))
-		if run_open:
-			var a0 := vtx - ACROSS_VERTS
+			verts.append(Vector3(pts[i].x, 0.0, pts[i].y))
+			uv2s.append(Vector2(lateral_of(k), s[i]))
+			cus.append(float(base + i))
+			cus.append(across.x)
+			cus.append(across.y)
+			cus.append(0.0)
+		if i > 0 and first[i - 1] >= 0:
+			var a0 := first[i - 1]
 			var b0 := vtx
 			for k in ACROSS_VERTS - 1:
 				idx.append(a0 + k)
@@ -155,21 +95,168 @@ static func feature_arrays(it: Dictionary, ground_fn: Callable,
 				idx.append(b0 + k)
 				idx.append(b0 + k + 1)
 		vtx += ACROSS_VERTS
-		run_open = true
+		rect = Rect2(pts[i], Vector2.ZERO) if not any else rect.expand(pts[i])
+		any = true
 	if idx.is_empty():
-		return []
+		return {}
 	var arr := []
 	arr.resize(Mesh.ARRAY_MAX)
 	arr[Mesh.ARRAY_VERTEX] = verts
-	arr[Mesh.ARRAY_NORMAL] = norms
-	arr[Mesh.ARRAY_COLOR] = cols
-	arr[Mesh.ARRAY_TEX_UV] = uvs
 	arr[Mesh.ARRAY_TEX_UV2] = uv2s
+	arr[Mesh.ARRAY_CUSTOM0] = cus
 	arr[Mesh.ARRAY_INDEX] = idx
-	return arr
+	return {"arrays": arr, "first": first, "n": n, "base": base, "rect": rect}
 
 
-## The ground just outside each station's channel top (for feature_arrays).
+static func lateral_of(k: int) -> float:
+	return -1.0 + 2.0 * float(k) / float(ACROSS_VERTS - 1)
+
+
+## The strip as a mesh (one surface). CUSTOM0 is four floats a vertex.
+static func mesh_from_strip(strip: Dictionary) -> ArrayMesh:
+	if strip.is_empty():
+		return null
+	var mesh := ArrayMesh.new()
+	var flags := Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, strip["arrays"], [], {}, flags)
+	return mesh
+
+
+## What the flow decides at every station, 4 floats each: (level, half width,
+## speed 0..1, white water 0..1). Level is the water's height (world y) on a
+## carved station, DRAPE_MARK on an uncarved one (the shader drapes it). A
+## station that is closed by the mask, or dry, has half width 0 and the bed as
+## its level, where it can do no harm. `states` = StreamHydraulics.state per
+## station. `bank_ref` (optional): the ground just outside the channel top —
+## the overbank test uses it in place of a live ground query.
+static func station_flow(sec: Dictionary, bed: PackedFloat32Array, states: Array,
+		carved: PackedByteArray, mask: PackedByteArray,
+		bank_ref: PackedFloat32Array = PackedFloat32Array()) -> PackedFloat32Array:
+	var n := states.size()
+	var out := PackedFloat32Array()
+	out.resize(n * FLOW_FLOATS)
+	var bank_z := maxf(float(sec.get("bank_slope", 1.5)), 0.05)
+	var bed_half := float(sec.get("bed_w", 2.0)) * 0.5
+	var has_ref := bank_ref.size() == n
+	for i in n:
+		var o := i * FLOW_FLOATS
+		var stt: Dictionary = states[i]
+		var depth := float(stt.get("depth_m", 0.0))
+		var bed_i := bed[i] if i < bed.size() else 0.0
+		if i >= mask.size() or mask[i] != 1 or depth < DRY_DEPTH_M:
+			out[o] = bed_i
+			continue
+		var top_w := maxf(float(stt.get("top_w_m", 0.0)), MIN_WIDTH_M)
+		var is_carved := i < carved.size() and carved[i] == 1
+		var half := top_w * 0.5
+		var level := DRAPE_MARK
+		if is_carved:
+			level = bed_i + maxf(depth, MIN_RENDER_DEPTH_M)
+			# Inside the channel the ground a metre past the water's edge is
+			# always above the water, so only a level over the ground at the
+			# channel's own top needs the bank sample.
+			var bank_y := bank_ref[i] if has_ref else INF
+			if not has_ref or level > bank_ref[i] - 0.05:
+				if level > bank_y:
+					level = bank_y - 0.02
+					half = maxf(half, bed_half + (level - bed_i) * bank_z)
+			if half > bed_half:
+				half *= 1.0 + EDGE_TUCK
+		out[o] = level
+		out[o + 1] = half
+		out[o + 2] = clampf(float(stt.get("velocity_ms", 0.0)) / SPEED_FULL_MS, 0.0, 1.0)
+		out[o + 3] = clampf((float(stt.get("froude", 0.0)) - 1.0) / 1.2, 0.0, 1.0) \
+			* clampf(depth / 0.25, 0.0, 1.0)
+	return out
+
+
+## How far the drawn surface can reach: {half, y0, y1} = the widest half width
+## and the lowest / highest level of the wet stations. `drape_y` = Vector2(min,
+## max) of the stream's drape heights (drape_range), used where it drapes.
+static func flow_bounds(flow: PackedFloat32Array, drape_y: Vector2) -> Dictionary:
+	var half := 0.0
+	var y0 := INF
+	var y1 := -INF
+	var any := false
+	var i := 0
+	while i + 3 < flow.size():
+		if flow[i + 1] > 0.0:
+			any = true
+			half = maxf(half, flow[i + 1])
+			if flow[i] <= DRAPE_MARK * 0.5:
+				y0 = minf(y0, drape_y.x + DRAPE_LIFT_M)
+				y1 = maxf(y1, drape_y.y + DRAPE_LIFT_M)
+			else:
+				y0 = minf(y0, flow[i])
+				y1 = maxf(y1, flow[i])
+		i += FLOW_FLOATS
+	return {"wet": any, "half": half, "y0": y0 if any else 0.0, "y1": y1 if any else 0.0}
+
+
+## Where texel `t` of an atlas texture sits (the shader's atlas_px).
+static func atlas_px(t: int) -> Vector2i:
+	return Vector2i(t % ATLAS_W, t / ATLAS_W)
+
+
+## A box that holds every vertex the shader can place, from the strip's centre
+## rect and flow_bounds. Pad: the widest half width plus room.
+static func bounds_aabb(rect: Rect2, bounds: Dictionary) -> AABB:
+	var pad := float(bounds["half"]) + 2.0
+	var y0 := float(bounds["y0"]) - 1.0
+	var y1 := float(bounds["y1"]) + 1.0
+	return AABB(Vector3(rect.position.x - pad, y0, rect.position.y - pad),
+		Vector3(rect.size.x + 2.0 * pad, y1 - y0, rect.size.y + 2.0 * pad))
+
+
+## The vertex shader's maths, for CPU readers: where lateral `lat` of a station
+## sits. `flow` = that station's 4 floats, `drape` = its 8 drape floats.
+## Returns the point (x, y, z); a dry station gives its centre.
+static func vertex_at(centre: Vector2, across: Vector2, lat: float,
+		flow: PackedFloat32Array, drape: PackedFloat32Array) -> Vector3:
+	var half := flow[1]
+	var p := centre + across * (lat * half)
+	var y := flow[0]
+	if half > 0.0 and flow[0] <= DRAPE_MARK * 0.5:
+		var r := drape[DRAPE_FLOATS - 1]
+		if r > 0.0:
+			var o := clampf(lat * half, -r, r)
+			var t := (o + r) / (2.0 * r) * float(DRAPE_STEPS - 1)
+			var j := mini(int(t), DRAPE_STEPS - 2)
+			y = lerpf(drape[j], drape[j + 1], t - float(j)) + DRAPE_LIFT_M
+		else:
+			y = 0.0
+	return Vector3(p.x, y, p.y)
+
+
+## The across direction of station i (what CUSTOM0.yz holds).
+static func across_of(pts: PackedVector2Array, i: int) -> Vector2:
+	var t := _tangent(pts, i)
+	return Vector2(-t.y, t.x)
+
+
+## Whether the shader draws a triangle of three stations' vertices: it drops
+## the fragments whose interpolated wet value is under 1, so one dry corner
+## spoils the triangle.
+static func triangle_drawn(flow: PackedFloat32Array, ia: int, ib: int, ic: int) -> bool:
+	return flow[ia * FLOW_FLOATS + 1] > 0.0 and flow[ib * FLOW_FLOATS + 1] > 0.0 \
+		and flow[ic * FLOW_FLOATS + 1] > 0.0
+
+
+## How many triangles of the strip the flow draws.
+static func drawn_triangles(strip: Dictionary, flow: PackedFloat32Array) -> int:
+	if strip.is_empty():
+		return 0
+	var first: PackedInt32Array = strip["first"]
+	var n := first.size()
+	var count := 0
+	for i in range(1, n):
+		if first[i] >= 0 and first[i - 1] >= 0 and flow[i * FLOW_FLOATS + 1] > 0.0 \
+				and flow[(i - 1) * FLOW_FLOATS + 1] > 0.0:
+			count += 2 * (ACROSS_VERTS - 1)
+	return count
+
+
+## The ground just outside each station's channel top (for station_flow).
 static func bank_refs(f: Dictionary, prof: Dictionary, ground_fn: Callable) -> PackedFloat32Array:
 	var pts: PackedVector2Array = prof.get("points", PackedVector2Array())
 	var sec: Dictionary = f["section"]
@@ -187,8 +274,10 @@ static func bank_refs(f: Dictionary, prof: Dictionary, ground_fn: Callable) -> P
 
 
 ## The ground under every UNCARVED station at DRAPE_STEPS lateral offsets
-## across ±(channel top + 1 m) — what feature_arrays drapes onto. Carved
-## stations are level water and need none (left 0).
+## across ±(channel top + 1 m) — what the strip drapes onto. Carved stations
+## are level water and need none (left 0). `z` is already the drape texture's
+## texels: DRAPE_FLOATS floats a station, the DRAPE_STEPS heights then the
+## reach r they span; {y0, y1} = the lowest and highest height sampled.
 const DRAPE_STEPS := 7
 
 
@@ -196,30 +285,26 @@ static func drape_refs(f: Dictionary, prof: Dictionary, carved: PackedByteArray,
 		ground_fn: Callable) -> Dictionary:
 	var pts: PackedVector2Array = prof.get("points", PackedVector2Array())
 	var sec: Dictionary = f["section"]
-	var r := float(sec.get("bed_w", 2.0)) * 0.5 \
-		+ float(sec.get("bank_slope", 1.5)) * float(sec.get("depth", 0.8)) + 1.0
+	var r := float(sec.get("bed_w", 2.0)) * 0.5 		+ float(sec.get("bank_slope", 1.5)) * float(sec.get("depth", 0.8)) + 1.0
 	var m := DRAPE_STEPS
 	var z := PackedFloat32Array()
-	z.resize(pts.size() * m)
+	z.resize(pts.size() * DRAPE_FLOATS)
+	var y0 := INF
+	var y1 := -INF
 	for i in pts.size():
+		z[i * DRAPE_FLOATS + DRAPE_FLOATS - 1] = r
 		if i < carved.size() and carved[i] == 1:
 			continue
 		var t := _tangent(pts, i)
 		var across := Vector2(-t.y, t.x)
 		for j in m:
 			var p := pts[i] + across * (-r + 2.0 * r * float(j) / float(m - 1))
-			z[i * m + j] = float(ground_fn.call(p.x, p.y))
-	return {"z": z, "m": m, "r": r}
-
-
-## A mesh of one surface per non-empty feature arrays.
-static func mesh_from_arrays(list: Array) -> ArrayMesh:
-	var mesh := ArrayMesh.new()
-	for a in list:
-		if (a as Array).is_empty():
-			continue
-		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
-	return mesh if mesh.get_surface_count() > 0 else null
+			var g := float(ground_fn.call(p.x, p.y))
+			z[i * DRAPE_FLOATS + j] = g
+			y0 = minf(y0, g)
+			y1 = maxf(y1, g)
+	return {"z": z, "m": m, "stride": DRAPE_FLOATS, "r": r,
+		"y0": y0 if y0 <= y1 else 0.0, "y1": y1 if y0 <= y1 else 0.0}
 
 
 ## Downstream unit tangent at station i (central difference).

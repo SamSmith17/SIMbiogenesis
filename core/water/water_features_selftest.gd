@@ -22,12 +22,16 @@ extends SceneTree
 ## StreamSimLevel (the live-set rule in every case, player-shaped hollows, the
 ## mapped discharge and its easing, the saved setting) and DrainageCache (a
 ## byte-identical round trip, the key per input, order independence, damaged
-## files rejected, pruning, cached == fresh through the worker's job).
+## files rejected, pruning, cached == fresh through the worker's job) and the
+## static stream strips (a frozen copy of the old strip maths against the new
+## strip + station_flow read through vertex_at: vertices, colours and drawn
+## triangles for carved, uncarved, overbank, dry and culvert cases; the atlas
+## runs and layout; the shader's mirrored constants).
 ##
 ## Run: Godot.exe.exe --headless --path . --script core/water/water_features_selftest.gd
 ## (run --import first after adding a class_name).
 
-const EXPECTED_CHECKS := 187
+const EXPECTED_CHECKS := 251
 
 var _fails := 0
 var _checks := 0
@@ -53,6 +57,7 @@ func _initialize() -> void:
 	_test_basins_erosion()
 	_test_sim_levels()
 	_test_drainage_cache()
+	_test_strips()
 	if _checks != EXPECTED_CHECKS:
 		_fails += 1
 		push_error("FAIL: ran %d checks, expected %d (a runtime error aborted a test?)"
@@ -966,3 +971,311 @@ func _test_drainage_cache() -> void:
 		d.list_dir_end()
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(folder))
 	DrainageCache.dir_override = ""
+
+# ---------------------------------------------------------------------------
+# Static strips + the flow texture (F-044 slice 3)
+# ---------------------------------------------------------------------------
+
+## A frozen copy of the strip maths as it was before slice 3 (the worker's
+## form: no ground callable, the bank and drape caches). The new split, a
+## static strip and station_flow read through vertex_at, must equal it.
+func _old_strip(pts: PackedVector2Array, s: PackedFloat32Array, bed: PackedFloat32Array, sec: Dictionary,
+		states: Array, carved: PackedByteArray, mask: PackedByteArray, bank_ref: PackedFloat32Array,
+		dz: PackedFloat32Array, d_r: float) -> Dictionary:
+	var n := pts.size()
+	var bank_z := maxf(float(sec.get("bank_slope", 1.5)), 0.05)
+	var bed_half := float(sec.get("bed_w", 2.0)) * 0.5
+	var verts := PackedVector3Array()
+	var cols := PackedColorArray()
+	var key := PackedInt32Array()
+	var idx := PackedInt32Array()
+	var vtx := 0
+	var run_open := false
+	var d_m := 7
+	for i in n:
+		var stt: Dictionary = states[i]
+		var depth := float(stt.get("depth_m", 0.0))
+		if mask[i] != 1 or depth < 0.002:
+			run_open = false
+			continue
+		var tan := StreamMeshBuilder._tangent(pts, i)
+		var across := Vector2(-tan.y, tan.x)
+		var top_w := maxf(float(stt.get("top_w_m", 0.0)), 0.4)
+		var is_carved := carved[i] == 1
+		var half := top_w * 0.5
+		var level := 0.0
+		if is_carved:
+			level = bed[i] + maxf(depth, 0.06)
+			if level > bank_ref[i] - 0.05:
+				var bank_y := bank_ref[i]
+				if level > bank_y:
+					level = bank_y - 0.02
+					half = maxf(half, bed_half + (level - bed[i]) * bank_z)
+			if half > bed_half:
+				half *= 1.0 + 0.12
+		var spd := clampf(float(stt.get("velocity_ms", 0.0)) / 2.5, 0.0, 1.0)
+		var white := clampf((float(stt.get("froude", 0.0)) - 1.0) / 1.2, 0.0, 1.0) \
+			* clampf(depth / 0.25, 0.0, 1.0)
+		var col := Color(tan.x * 0.5 + 0.5, tan.y * 0.5 + 0.5, spd, white)
+		for k in 7:
+			var lat := -1.0 + 2.0 * float(k) / 6.0
+			var p := pts[i] + across * (lat * half)
+			var y := level
+			if not is_carved:
+				var o := clampf(lat * half, -d_r, d_r)
+				var t := (o + d_r) / (2.0 * d_r) * float(d_m - 1)
+				var j := mini(int(t), d_m - 2)
+				y = lerpf(dz[i * d_m + j], dz[i * d_m + j + 1], t - float(j)) + 0.10
+			verts.append(Vector3(p.x, y, p.y))
+			cols.append(col)
+			key.append(i * 7 + k)
+		if run_open:
+			var a0 := vtx - 7
+			var b0 := vtx
+			for k in 6:
+				idx.append(a0 + k)
+				idx.append(b0 + k)
+				idx.append(a0 + k + 1)
+				idx.append(a0 + k + 1)
+				idx.append(b0 + k)
+				idx.append(b0 + k + 1)
+		vtx += 7
+		run_open = true
+	return {"verts": verts, "cols": cols, "key": key, "idx": idx}
+
+
+func _tri_key(a: int, b: int, c: int) -> String:
+	var t := [a, b, c]
+	t.sort()
+	return "%d,%d,%d" % [t[0], t[1], t[2]]
+
+
+## One scenario: old and new agree on every vertex that is drawn, on the
+## colour (direction, speed, white water) and on which triangles are drawn.
+func _compare_strip(label: String, pts: PackedVector2Array, s: PackedFloat32Array,
+		bed: PackedFloat32Array, sec: Dictionary, states: Array, carved: PackedByteArray,
+		mask: PackedByteArray, bank_ref: PackedFloat32Array, drape: Dictionary,
+		expect_wet: bool) -> void:
+	var n := pts.size()
+	var dz7 := PackedFloat32Array()
+	dz7.resize(n * 7)
+	var dzf: PackedFloat32Array = drape["z"]
+	for i in n:
+		for j in 7:
+			dz7[i * 7 + j] = dzf[i * 8 + j]
+	var d_r := float(drape["r"])
+	var old := _old_strip(pts, s, bed, sec, states, carved, mask, bank_ref, dz7, d_r)
+	var strip := StreamMeshBuilder.static_strip(pts, s, mask, 100)
+	var flow := StreamMeshBuilder.station_flow(sec, bed, states, carved, mask, bank_ref)
+	if strip.is_empty():
+		_check(label + ": nothing drawn means the old strip drew nothing", (old["idx"] as PackedInt32Array).is_empty())
+		return
+	var first: PackedInt32Array = strip["first"]
+	var okv := true
+	var okc := true
+	var key_pos := {}
+	var old_verts: PackedVector3Array = old["verts"]
+	var old_cols: PackedColorArray = old["cols"]
+	var old_key: PackedInt32Array = old["key"]
+	for v in old_verts.size():
+		key_pos[old_key[v]] = v
+	var new_pos := {}
+	for i in n:
+		if first[i] < 0:
+			continue
+		var across := StreamMeshBuilder.across_of(pts, i)
+		var d8: PackedFloat32Array = dzf.slice(i * 8, i * 8 + 8)
+		var f4: PackedFloat32Array = flow.slice(i * 4, i * 4 + 4)
+		for k in 7:
+			var p := StreamMeshBuilder.vertex_at(pts[i], across, StreamMeshBuilder.lateral_of(k), f4, d8)
+			new_pos[i * 7 + k] = p
+			if key_pos.has(i * 7 + k):
+				var ov := key_pos[i * 7 + k] as int
+				if not _near(p.x, old_verts[ov].x, 1e-4) or not _near(p.y, old_verts[ov].y, 1e-4) \
+						or not _near(p.z, old_verts[ov].z, 1e-4):
+					okv = false
+				var tan := Vector2(across.y, -across.x)
+				var c := old_cols[ov]
+				if not _near(tan.x * 0.5 + 0.5, c.r, 1e-4) or not _near(tan.y * 0.5 + 0.5, c.g, 1e-4) \
+						or not _near(f4[2], c.b, 1e-4) or not _near(f4[3], c.a, 1e-4):
+					okc = false
+	_check(label + ": every drawn vertex is where the old strip put it", okv)
+	_check(label + ": direction, speed and white water are the old colours", okc)
+	# The same triangles are drawn.
+	var old_tris := {}
+	var oi: PackedInt32Array = old["idx"]
+	for t in range(0, oi.size(), 3):
+		old_tris[_tri_key(old_key[oi[t]], old_key[oi[t + 1]], old_key[oi[t + 2]])] = true
+	var emitted: Array = []
+	for i in n:
+		if first[i] >= 0:
+			emitted.append(i)
+	var new_tris := {}
+	var ni: PackedInt32Array = (strip["arrays"] as Array)[Mesh.ARRAY_INDEX]
+	for t in range(0, ni.size(), 3):
+		var ks: Array = []
+		var st: Array = []
+		for q in 3:
+			var vi: int = ni[t + q]
+			var si: int = emitted[vi / 7]
+			st.append(si)
+			ks.append(si * 7 + vi % 7)
+		if StreamMeshBuilder.triangle_drawn(flow, st[0], st[1], st[2]):
+			new_tris[_tri_key(ks[0], ks[1], ks[2])] = true
+	_check(label + ": the same triangles are drawn", old_tris.keys().size() == new_tris.keys().size()
+		and old_tris.keys().all(func(k: String) -> bool: return new_tris.has(k)),
+		"old %d new %d" % [old_tris.size(), new_tris.size()])
+	_check(label + ": drawn_triangles counts them", StreamMeshBuilder.drawn_triangles(strip, flow) == new_tris.size())
+	_check(label + ": wet or dry as expected", (not old_tris.is_empty()) == expect_wet)
+	# The box holds every vertex the shader can place, and none is outside it.
+	var bounds := StreamMeshBuilder.flow_bounds(flow, Vector2(float(drape["y0"]), float(drape["y1"])))
+	var box := StreamMeshBuilder.bounds_aabb(strip["rect"], bounds)
+	var inside := true
+	for key_v in new_pos.keys():
+		var st_i := int(key_v) / 7
+		if flow[st_i * 4 + 1] > 0.0 and not box.has_point(new_pos[key_v]):
+			inside = false
+	_check(label + ": the node's box holds every drawn vertex", inside, str(box))
+
+
+func _test_strips() -> void:
+	var n := 14
+	var pts := PackedVector2Array()
+	var s := PackedFloat32Array()
+	var bed := PackedFloat32Array()
+	var run := 0.0
+	for i in n:
+		pts.append(Vector2(float(i) * 2.0, 3.0 * sin(float(i) * 0.5)))
+		if i > 0:
+			run += pts[i].distance_to(pts[i - 1])
+		s.append(run)
+		bed.append(10.0 - 0.02 * run)
+	var sec := {"bed_w": 2.0, "bank_slope": 1.5, "depth": 0.8}
+	var ground := func(x: float, z: float) -> float: return 10.6 + 0.01 * x + 0.02 * z
+	var carved_all := PackedByteArray()
+	carved_all.resize(n)
+	carved_all.fill(1)
+	var carved_none := PackedByteArray()
+	carved_none.resize(n)
+	var carved_mixed := carved_none.duplicate()
+	for i in range(0, 7):
+		carved_mixed[i] = 1
+	var open_mask := PackedByteArray()
+	open_mask.resize(n)
+	open_mask.fill(1)
+	var wet := {"q_lps": 80.0, "depth_m": 0.42, "top_w_m": 3.1, "velocity_ms": 1.3, "froude": 1.8}
+	var wet_b := {"q_lps": 400.0, "depth_m": 0.9, "top_w_m": 5.5, "velocity_ms": 2.4, "froude": 0.7}
+	var dry := {"q_lps": 0.0, "depth_m": 0.0, "top_w_m": 0.0, "velocity_ms": 0.0, "froude": 0.0}
+	var states: Array = []
+	var states_b: Array = []
+	for i in n:
+		states.append(wet)
+		states_b.append(wet_b)
+	var prof := {"points": pts, "s": s, "bed": bed}
+	var feat := {"section": sec}
+	var drape := StreamMeshBuilder.drape_refs(feat, prof, carved_mixed, ground)
+	# Bank tops: some stations lower than the water (overbank), most higher.
+	var bank := PackedFloat32Array()
+	bank.resize(n)
+	for i in n:
+		bank[i] = 10.8 if i % 4 != 0 else bed[i] + 0.2
+	_compare_strip("carved wet", pts, s, bed, sec, states, carved_all, open_mask, bank, drape, true)
+	_compare_strip("carved overbank", pts, s, bed, sec, states_b, carved_all, open_mask, bank, drape, true)
+	var drape_none := StreamMeshBuilder.drape_refs(feat, prof, carved_none, ground)
+	_compare_strip("uncarved", pts, s, bed, sec, states, carved_none, open_mask, bank, drape_none, true)
+	_compare_strip("half carved", pts, s, bed, sec, states_b, carved_mixed, open_mask, bank, drape, true)
+	var dry_mid: Array = states.duplicate()
+	dry_mid[6] = dry
+	dry_mid[7] = dry
+	_compare_strip("dry in the middle", pts, s, bed, sec, dry_mid, carved_all, open_mask, bank, drape, true)
+	var culvert := open_mask.duplicate()
+	culvert[6] = 0
+	culvert[7] = 0
+	culvert[8] = 0
+	_compare_strip("culvert span", pts, s, bed, sec, states, carved_mixed, culvert, bank, drape, true)
+	var all_dry: Array = []
+	for i in n:
+		all_dry.append(dry)
+	_compare_strip("all dry", pts, s, bed, sec, all_dry, carved_all, open_mask, bank, drape, false)
+	# Dry: no triangle is drawn and the bounds say so (the node hides).
+	var fl_dry := StreamMeshBuilder.station_flow(sec, bed, all_dry, carved_all, open_mask, bank)
+	var strip := StreamMeshBuilder.static_strip(pts, s, open_mask, 40)
+	_check("a dry stream draws no triangle", StreamMeshBuilder.drawn_triangles(strip, fl_dry) == 0
+		and not bool(StreamMeshBuilder.flow_bounds(fl_dry, Vector2.ZERO)["wet"]))
+	# A second flow on the same strip needs no new mesh: the arrays are what they were.
+	var before: PackedVector3Array = (strip["arrays"] as Array)[Mesh.ARRAY_VERTEX]
+	var before_idx: PackedInt32Array = (strip["arrays"] as Array)[Mesh.ARRAY_INDEX]
+	var fl_a := StreamMeshBuilder.station_flow(sec, bed, states, carved_all, open_mask, bank)
+	var fl_b := StreamMeshBuilder.station_flow(sec, bed, states_b, carved_all, open_mask, bank)
+	var after: PackedVector3Array = (strip["arrays"] as Array)[Mesh.ARRAY_VERTEX]
+	_check("a second flow leaves the strip as it was", before == after
+		and before_idx == (strip["arrays"] as Array)[Mesh.ARRAY_INDEX])
+	_check("a bigger flow is wider, deeper and faster", fl_b[1] > fl_a[1] and fl_b[2] > fl_a[2])
+	_check("the strip's vertices are the station centres, one row a station",
+		before.size() == n * 7 and _near(before[7].x, pts[1].x) and _near(before[7].z, pts[1].y)
+		and before[7].y == 0.0)
+	# Atlas layout: global index, texel positions, the drape's two texels a station.
+	var cus: PackedFloat32Array = (strip["arrays"] as Array)[Mesh.ARRAY_CUSTOM0]
+	var ok_idx := true
+	for i in n:
+		for k in 7:
+			if int(cus[(i * 7 + k) * 4]) != 40 + i:
+				ok_idx = false
+	_check("every vertex holds its stream's global station index", ok_idx and cus.size() == n * 7 * 4)
+	var ac := StreamMeshBuilder.across_of(pts, 5)
+	_check("CUSTOM0 holds the across direction", _near(cus[(5 * 7) * 4 + 1], ac.x, 1e-6)
+		and _near(cus[(5 * 7) * 4 + 2], ac.y, 1e-6))
+	_check("atlas texel of an index", StreamMeshBuilder.atlas_px(1500) == Vector2i(476, 1)
+		and StreamMeshBuilder.atlas_px(1023) == Vector2i(1023, 0) and StreamMeshBuilder.atlas_px(1024) == Vector2i(0, 1))
+	_check("a station's two drape texels share a row", StreamMeshBuilder.atlas_px(2 * 511).y
+		== StreamMeshBuilder.atlas_px(2 * 511 + 1).y)
+	_check("the drape's texels are 8 floats a station with the reach last",
+		dzf_ok(drape, n))
+	var fl_m := StreamMeshBuilder.station_flow(sec, bed, states, carved_mixed, open_mask, bank)
+	_check("the drape mark is only on uncarved stations",
+		fl_m[0] > StreamMeshBuilder.DRAPE_MARK * 0.5 and fl_m[(n - 1) * 4] <= StreamMeshBuilder.DRAPE_MARK * 0.5)
+	# The run table and the atlas assembly.
+	var wn := WaterNetwork.new()
+	var a0 := wn._atlas_alloc("a", 10)
+	var b0 := wn._atlas_alloc("b", 5)
+	_check("runs follow each other", a0 == 0 and b0 == 10)
+	_check("the same count keeps its run", wn._atlas_alloc("a", 10) == 0)
+	wn._atlas_release("a")
+	var c0 := wn._atlas_alloc("c", 4)
+	var d0 := wn._atlas_alloc("d", 6)
+	_check("a freed run is reused first-fit and its rest too", c0 == 0 and d0 == 4)
+	var e0 := wn._atlas_alloc("e", 3)
+	_check("past the free runs the table grows", e0 == 15)
+	var src := {"b": PackedFloat32Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]),
+		"c": PackedFloat32Array([11, 12, 13, 14, 15, 16, 17, 18])}
+	var out := wn._assemble_atlas(src, 2)
+	_check("assembly puts each run at its base and zeros the rest",
+		out.size() == 15 * 2 + 3 * 2 and out[0] == 11.0 and out[7] == 18.0 and out[8] == 0.0
+		and out[20] == 1.0 and out[29] == 10.0 and out[30] == 0.0, str(out))
+	wn.free()
+	# The shader's constants are the GDScript ones.
+	var sh := FileAccess.get_file_as_string("res://core/water/stream_water.gdshader")
+	_check("shader ATLAS_W", _shader_const(sh, "ATLAS_W") == float(StreamMeshBuilder.ATLAS_W))
+	_check("shader DRAPE_STEPS", _shader_const(sh, "DRAPE_STEPS") == float(StreamMeshBuilder.DRAPE_STEPS))
+	_check("shader DRAPE_LIFT_M", _near(_shader_const(sh, "DRAPE_LIFT_M"), StreamMeshBuilder.DRAPE_LIFT_M, 1e-6))
+	_check("shader DRAPE_MARK", _shader_const(sh, "DRAPE_MARK") == StreamMeshBuilder.DRAPE_MARK)
+	_check("the shader reads the atlas by texelFetch, no instance uniforms",
+		sh.contains("texelFetch(flow_tex") and sh.contains("texelFetch(drape_tex") and not sh.contains("instance uniform"))
+	_check("the shader drops dry triangles", sh.contains("v_wet < 0.999"))
+	_check("the shader's float arrays hold DRAPE_STEPS values", sh.contains("float d[7] = float[7]("))
+
+
+func dzf_ok(drape: Dictionary, n: int) -> bool:
+	var z: PackedFloat32Array = drape["z"]
+	return z.size() == n * StreamMeshBuilder.DRAPE_FLOATS and int(drape["stride"]) == StreamMeshBuilder.DRAPE_FLOATS \
+		and _near(z[7], float(drape["r"]), 1e-4) and _near(z[8 * (n - 1) + 7], float(drape["r"]), 1e-4)
+
+
+## `const <type> NAME = value;` out of the shader text.
+func _shader_const(text: String, name: String) -> float:
+	var at := text.find(" " + name + " =")
+	if at < 0:
+		return NAN
+	var from := text.find("=", at) + 1
+	var to := text.find(";", from)
+	return text.substr(from, to - from).strip_edges().to_float()

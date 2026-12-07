@@ -8184,8 +8184,15 @@ func water_network() -> WaterNetwork:
 
 
 ## Terrain options' "show water" — the network hides its stream surfaces too.
+## Kept: the stream network asks on every change of flow, and reading the
+## settings file took ~0.5 ms each time.
+var _water_shown := -1
+
+
 func water_visible() -> bool:
-	return _terrain_config().show_water
+	if _water_shown < 0:
+		_water_shown = 1 if bool(_terrain_config().show_water) else 0
+	return _water_shown == 1
 
 
 func _request_water_network_rebuild(force: bool = false) -> void:
@@ -9071,6 +9078,7 @@ func set_show_buildings(on: bool) -> void:
 
 func set_show_water(on: bool) -> void:
 	_save_terrain_config_value("show_water", on)
+	_water_shown = -1
 	if not _built:
 		return
 	_attach_water()

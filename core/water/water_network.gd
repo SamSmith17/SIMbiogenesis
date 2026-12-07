@@ -50,14 +50,10 @@ const BASIN_STEP_H := 2.0 / 60.0
 const BASINS_NODE := "StreamBasins"
 ## Mapped streams (StreamSimLevel): re-meshed one stream at a time, at least this
 ## many real seconds apart, and only after their flow moved by MAPPED_Q_CHANGE.
-const MAPPED_REMESH_GAP_S := 2.5
-## A flow re-mesh's result is uploaded to the GPU a few streams a frame: at most
-## this many streams and this many vertices (one stream is always allowed).
-const UPLOADS_PER_FRAME := 2
-const UPLOAD_VERTS_PER_FRAME := 30000
+const MAPPED_REMESH_GAP_S := 0.8
 ## Main-thread time (µs) one frame spends preparing re-mesh jobs / flooding
 ## hollows for streams that went live.
-const REMESH_PREP_US := 3000
+const REMESH_PREP_US := 1500
 const FLOOD_SLICE_US := 6000
 ## Erosion: re-carve once the bed has dropped this much somewhere since the
 ## last carve (and no more often than EROSION_RECARVE_MS); never deeper than
@@ -129,14 +125,30 @@ var _channel_cache_due_ms := 0
 ## Per feature, the station facts erosion reads every poll: {rev, carved,
 ## surface, slope} — fixed until the next carve.
 var _ero_cache: Dictionary = {}
-## Per feature, its water surface arrays (StreamMeshBuilder.feature_arrays),
-## and the ground beside its channel top per station (bank_refs) — fixed until
-## the next carve.
-var _surf_arrays: Dictionary = {}
+## Per feature, its STATIC water strip (StreamMeshBuilder.static_strip) — fixed
+## until the next carve, edit, mask or display change; a change of flow never
+## touches it. And the ground beside its channel top per station (bank_refs).
+var _strips: Dictionary = {}
+var _strip_gen := 0
 var _bank_refs: Dictionary = {}
 ## Per feature, the ground under its uncarved stations (StreamMeshBuilder.
-## drape_refs) — outside the carved patch, so an erosion re-carve keeps it.
+## drape_refs; also the drape texture's texels) — outside the carved patch, so
+## an erosion re-carve keeps it.
 var _drape_refs: Dictionary = {}
+## What the flow decides per feature: {flow (4 floats a station), wet, half,
+## y0, y1} (StreamMeshBuilder.station_flow / flow_bounds).
+var _flows: Dictionary = {}
+## The flow atlas: every stream owns a run of station indices (Vector2i base,
+## count) in two textures, flow_tex (a texel a station) and drape_tex (two).
+## A run is kept while its stream's station count is; freed runs wait in
+## _atlas_free. The textures are rewritten once a frame at most, only when
+## something changed.
+var _atlas_runs: Dictionary = {}
+var _atlas_free: Array = []
+var _atlas_next := 0
+var _atlas_dirty := false
+var _drape_dirty := false
+var _atlas_tex: Dictionary = {}
 var _surf_masks: Dictionary = {}
 var _hole_sig := ""
 ## Signature of the open-water areas the strip is left out of (see _open_mask).
@@ -168,9 +180,13 @@ var _basin_print: Dictionary = {}
 var _remesh_urgent: Array = []
 var _remesh_rain: Array = []
 var _remesh_fids: Array = []
+## The station states a re-mesh replaced. Letting go of them is most of what a
+## flow change costs (a dictionary a station, 5-8 ms for a long stream), so the
+## next worker job does it.
+var _old_states: Array = []
+var _carved_cache: Dictionary = {}    # feature id -> [key, flags] (_carved_flags)
 var _qs_part: Dictionary = {}    # a flow sum under way (_qs_ready)
 var _mapped_gap_t := 0.0
-var _upload_q: Array = []
 var _half_rev := -1
 var _half_val := 0.0
 var _basin_show_sig := ""
@@ -221,11 +237,12 @@ var _headwall_mat: StandardMaterial3D = null
 var _tracers: StreamTracers = null
 var _flow_chip: Label = null
 
-## "WaterStreams" under Terrain, one MeshInstance3D a stream (_stream_mis), so a
-## flow change uploads the streams that changed and no others.
+## "WaterStreams" under Terrain, one static MeshInstance3D a stream (_stream_mis);
+## a flow change is a write to the flow atlas and touches no mesh.
 var _streams_root: Node3D = null
 var _stream_mis: Dictionary = {}
 var _streams_mat: ShaderMaterial = null
+var _basins_mat: ShaderMaterial = null
 var _hyd_t := 0.0
 var _last_rain := -1.0
 var _last_q: Dictionary = {}      # feature id -> representative Q (L/s) last meshed
@@ -280,7 +297,8 @@ func bind_map(lat: float, lon: float) -> void:
 	_basin_print = {}
 	_remesh_urgent = []
 	_remesh_rain = []
-	_upload_q = []
+	_strips = {}
+	_flows = {}
 
 
 func layer_path() -> String:
@@ -395,7 +413,7 @@ func _process(delta: float) -> void:
 	_pump_floods()
 	_pump_remesh()
 	_process_remesh()
-	_pump_uploads()
+	_flush_atlas()
 	_drive_outlet_vfx(delta)
 	if _task_id >= 0:
 		if WorkerThreadPool.is_task_completed(_task_id):
@@ -651,10 +669,8 @@ func _apply_job_result_inner(res: Dictionary) -> void:
 	# An erosion carve keeps the changed streams' surfaces on screen (beds a few
 	# cm off) until their worker re-mesh lands; any other carve drops them.
 	if not erosion_only:
-		for fid in _surf_arrays.keys():
-			if changed.has(fid):
-				_surf_arrays.erase(fid)
 		for fid in changed.keys():
+			_drop_strip(str(fid))
 			_states.erase(fid)
 	var prev_sigs: Dictionary = _sigs
 	_sigs = res.get("sigs", {})
@@ -1644,7 +1660,7 @@ func _sync_basin_mesh(force: bool = false) -> void:
 		_basins_mi.name = BASINS_NODE
 		_basins_mi.layers = WaterBuilder.WATER_RENDER_LAYER
 		_basins_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		_basins_mi.material_override = _streams_material()
+		_basins_mi.material_override = _basins_material()
 		terrain.add_child(_basins_mi)
 	_basins_mi.mesh = st.commit()
 
@@ -1687,10 +1703,10 @@ func live_ids() -> Dictionary:
 
 
 ## True while the network is still working through a change of its streams'
-## level: hollows to flood, re-meshes to make, meshes to upload.
+## level: hollows to flood, flows to work out, the flow texture to write.
 func sim_busy() -> bool:
 	return not _flood_todo.is_empty() or not _remesh_urgent.is_empty() or _remesh_task >= 0 \
-		or not _upload_q.is_empty() or _drain_refreshing
+		or _atlas_dirty or _drain_refreshing
 
 
 func _live_ctx() -> Dictionary:
@@ -2007,13 +2023,20 @@ func feature_states(f: Dictionary, rain_mmh: float) -> Array:
 func _carved_flags(f: Dictionary, prof: Dictionary, sampler_half: float) -> PackedByteArray:
 	var pts: PackedVector2Array = prof.get("points", PackedVector2Array())
 	var out := PackedByteArray()
+	var on := bool(layer.setting("carve_enabled")) and bool(f.get("carve", true))
+	var key := [_rev, pts.size(), sampler_half, on]
+	var fid := str(f.get("id", ""))
+	if _carved_cache.has(fid) and (_carved_cache[fid] as Array)[0] == key:
+		return (_carved_cache[fid] as Array)[1]
 	out.resize(pts.size())
-	if not bool(layer.setting("carve_enabled")) or not bool(f.get("carve", true)):
+	if not on:
+		_carved_cache[fid] = [key, out]
 		return out
 	var half := sampler_half - ChannelCarver.PATCH_MARGIN_M
 	for i in pts.size():
 		if maxf(absf(pts[i].x), absf(pts[i].y)) <= half:
 			out[i] = 1
+	_carved_cache[fid] = [key, out]
 	return out
 
 
@@ -2142,11 +2165,10 @@ func _rebuild_surfaces_inner(only: Dictionary = {}) -> void:
 		_states = {}
 		_last_q = {}
 		_sample_q = {}
-		_surf_arrays = {}
+		_strips = {}
 		# Everything is rebuilt below: nothing queued is still wanted.
 		_remesh_urgent = []
 		_remesh_rain = []
-		_upload_q = []
 	var ground := Callable(loader, "ground_height_at")
 	for f in _features:
 		var fid: String = f["id"]
@@ -2167,16 +2189,11 @@ func _rebuild_surfaces_inner(only: Dictionary = {}) -> void:
 			"carved": _carved_flags(f, prof, half)}
 		items.append(it)
 		if show:
-			if fresh or not _surf_arrays.has(fid):
+			if fresh or not _strips.has(fid):
 				PerfSpan.begin("water_mesh_build")
-				if not _bank_refs.has(fid):
-					_bank_refs[fid] = StreamMeshBuilder.bank_refs(f, prof, ground)
-				if not _drape_refs.has(fid):
-					_drape_refs[fid] = StreamMeshBuilder.drape_refs(f, prof, it["carved"], ground)
-				if not _surf_masks.has(fid):
-					_surf_masks[fid] = _open_mask(f, prof)
-				_surf_arrays[fid] = StreamMeshBuilder.feature_arrays(it, ground, _bank_refs[fid],
-					_drape_refs[fid], _surf_masks[fid])
+				_ensure_strip(fid, f, prof, it["carved"])
+				_set_flow(fid, StreamMeshBuilder.station_flow(f["section"], prof["bed"], states,
+					it["carved"], _surf_masks[fid], _bank_refs[fid]))
 				PerfSpan.end("water_mesh_build")
 			shown.append(fid)
 	_sync_basin_mesh()
@@ -2184,6 +2201,7 @@ func _rebuild_surfaces_inner(only: Dictionary = {}) -> void:
 	_update_buried_flow()
 	_rebuild_flow_view(items)
 	_sync_stream_nodes(shown)
+	_flush_atlas()
 
 
 ## What the last re-mesh measured at a few stations of a stream: the poll
@@ -2204,7 +2222,7 @@ func _note_flow_samples(fid: String, states: Array) -> void:
 ## flow) go in the next frames, a few at a time; the others (a mapped stream
 ## whose flow moved) wait their turn, one every MAPPED_REMESH_GAP_S. Nothing
 ## here builds a mesh: _pump_remesh makes the jobs, a worker the arrays,
-## _pump_uploads the meshes.
+## _process_remesh stores its result and _flush_atlas writes the texture.
 func _queue_remesh(ids: Dictionary, urgent: bool = true) -> void:
 	for fid in ids.keys():
 		if urgent:
@@ -2264,20 +2282,21 @@ func _make_remesh_job(fid: String) -> Dictionary:
 	var s: PackedFloat32Array = prof.get("s", PackedFloat32Array())
 	if f.is_empty() or s.is_empty():
 		return {}
-	var ground := Callable(loader, "ground_height_at")
 	var carved := _carved_flags(f, prof, _half_now())
-	if not _bank_refs.has(fid):
-		_bank_refs[fid] = StreamMeshBuilder.bank_refs(f, prof, ground)
-	if not _drape_refs.has(fid):
-		_drape_refs[fid] = StreamMeshBuilder.drape_refs(f, prof, carved, ground)
-	if not _surf_masks.has(fid):
-		_surf_masks[fid] = _open_mask(f, prof)
+	var draw := not bool(f.get("covered", false)) and _display_allows(f)
+	# The strip is built once and kept: a flow job only needs the masks and
+	# the ground beside the channel.
+	if draw:
+		_ensure_refs(fid, f, prof, carved)
+		if not _strips.has(fid):
+			_ensure_strip(fid, f, prof, carved)
+	var dr: Dictionary = _drape_refs.get(fid, {})
 	var job := {"fid": fid, "section": (f["section"] as Dictionary).duplicate(),
-		"modes": (f.get("modes", []) as Array).duplicate(), "points": f["points"],
-		"pts": prof.get("points", PackedVector2Array()), "s": s,
-		"bed": prof.get("bed", PackedFloat32Array()), "varc": prof.get("varc", PackedFloat32Array()),
-		"carved": carved, "bank": _bank_refs[fid], "drape": _drape_refs[fid], "mask": _surf_masks[fid],
-		"draw": not bool(f.get("covered", false)) and _display_allows(f)}
+		"bed": prof.get("bed", PackedFloat32Array()), "s": s,
+		"carved": carved, "bank": _bank_refs.get(fid, PackedFloat32Array()),
+		"mask": _surf_masks.get(fid, PackedByteArray()),
+		"drape_y": Vector2(float(dr.get("y0", 0.0)), float(dr.get("y1", 0.0))),
+		"draw": draw}
 	if _live.has(fid):
 		if str(_qs_part.get("fid", "")) == fid and int(_qs_part["i"]) == s.size() and int(_qs_part["rev"]) == _rev:
 			job["qs"] = _qs_part["qs"]
@@ -2295,9 +2314,10 @@ func _make_remesh_job(fid: String) -> Dictionary:
 ## Start the next re-mesh on a worker: the urgent features first (as many as
 ## REMESH_PREP_US of preparing allows), else ONE mapped feature once the gap since
 ## the last one has passed. The flow at each station, the depth / width there
-## (StreamHydraulics.state) and the strip's arrays are made off the main thread;
-## the result is uploaded a few streams a frame (_pump_uploads). A carve or a
-## full rebuild meanwhile makes the result stale (dropped, asked again).
+## (StreamHydraulics.state) and the 4 floats a station are made off the main
+## thread; the result is a texture write (_process_remesh, _flush_atlas), never
+## a new mesh. A carve or a full rebuild meanwhile makes the result stale
+## (dropped, asked again).
 func _pump_remesh() -> void:
 	if _remesh_task >= 0 or loader == null or not is_instance_valid(loader):
 		return
@@ -2333,11 +2353,14 @@ func _pump_remesh() -> void:
 	_remesh_box = box
 	_remesh_rev = _rev * 100000 + _surf_gen
 	_remesh_fids = fids
+	var old := _old_states
+	_old_states = []
 	_remesh_task = WorkerThreadPool.add_task(func() -> void:
+		old.clear()
 		box["result"] = _remesh_job(jobs), false, "WaterNetwork remesh")
 
 
-## Worker: states + strip arrays per feature (pure).
+## Worker: states + the flow texels (and their bounds) per feature (pure).
 static func _remesh_job(jobs: Array) -> Array:
 	var out: Array = []
 	for j_v in jobs:
@@ -2358,13 +2381,12 @@ static func _remesh_job(jobs: Array) -> Array:
 		for i in s.size():
 			states[i] = dry if qs[i] <= 0.0 \
 				else StreamHydraulics.state(qs[i], b, z, ChannelProfile._slope(s, bed, i))
-		var arrays: Array = []
-		if bool(j["draw"]):
-			var f := {"section": sec, "modes": j["modes"], "points": j["points"]}
-			var prof := {"points": j["pts"], "s": s, "bed": bed, "varc": j["varc"]}
-			arrays = StreamMeshBuilder.feature_arrays({"feature": f, "profile": prof,
-				"states": states, "carved": j["carved"]}, Callable(), j["bank"], j["drape"], j["mask"])
-		out.append({"fid": j["fid"], "states": states, "arrays": arrays})
+		var flow := PackedFloat32Array()
+		var bounds := {}
+		if bool(j["draw"]) and (j["mask"] as PackedByteArray).size() == s.size():
+			flow = StreamMeshBuilder.station_flow(sec, bed, states, j["carved"], j["mask"], j["bank"])
+			bounds = StreamMeshBuilder.flow_bounds(flow, j["drape_y"])
+		out.append({"fid": j["fid"], "states": states, "flow": flow, "bounds": bounds})
 	return out
 
 
@@ -2383,33 +2405,31 @@ func _process_remesh() -> void:
 		_remesh_fids = []
 		return
 	_remesh_fids = []
+	if res.is_empty():
+		return
+	# The worker did the work; this only stores what it made and marks the
+	# texture for its one write a frame (_flush_atlas).
+	PerfSpan.begin("water_remesh_swap")
 	for r_v in res:
 		var r: Dictionary = r_v
 		var fid: String = r["fid"]
 		var states: Array = r["states"]
+		_old_states.append(_states.get(fid, []))
 		_states[fid] = states
 		_note_flow_samples(fid, states)
-		_surf_arrays[fid] = r["arrays"]
-		if not _upload_q.has(fid):
-			_upload_q.append(fid)
-
-
-## Upload the re-meshed streams to the GPU: at most UPLOADS_PER_FRAME streams
-## and UPLOAD_VERTS_PER_FRAME vertices a frame (one stream always goes). When the
-## queue empties what reads the states (the buried flow, the flow view, the
-## basins' water) follows once.
-func _pump_uploads() -> void:
-	if _upload_q.is_empty():
-		return
-	PerfSpan.begin("water_remesh_swap")
-	var done := 0
-	var verts := 0
-	while not _upload_q.is_empty() and done < UPLOADS_PER_FRAME and (done == 0 or verts < UPLOAD_VERTS_PER_FRAME):
-		var fid: String = _upload_q.pop_front()
-		verts += _set_stream_mesh(fid)
-		done += 1
-	if _upload_q.is_empty():
-		_after_flow_swap()
+		var flow: PackedFloat32Array = r["flow"]
+		if not flow.is_empty() and not _strips.has(fid):
+			# The strip was dropped while the worker ran: do it again with a new one.
+			if not _remesh_urgent.has(fid):
+				_remesh_urgent.append(fid)
+			continue
+		if flow.is_empty() or (_strips[fid] as Dictionary).is_empty():
+			_flows.erase(fid)
+			_free_stream_mi(fid)
+			continue
+		_set_flow(fid, flow, r["bounds"])
+		_set_stream_node(fid)
+	_after_flow_swap()
 	PerfSpan.end("water_remesh_swap")
 
 
@@ -2438,14 +2458,27 @@ func _after_flow_swap() -> void:
 
 
 # ---------------------------------------------------------------------------
-# The stream meshes: one MeshInstance3D a stream under "WaterStreams"
+# The stream strips: one static MeshInstance3D a stream under "WaterStreams",
+# moved by the flow atlas (StreamMeshBuilder, stream_water.gdshader)
 # ---------------------------------------------------------------------------
 
 func _streams_material() -> ShaderMaterial:
 	if _streams_mat == null:
 		_streams_mat = ShaderMaterial.new()
 		_streams_mat.shader = STREAM_SHADER
+		# Blank textures until the first write: every station reads as dry.
+		_upload_atlas("flow_tex", {}, StreamMeshBuilder.FLOW_FLOATS)
+		_upload_atlas("drape_tex", {}, StreamMeshBuilder.DRAPE_FLOATS)
 	return _streams_mat
+
+
+## A basin's water is a plain mesh with its own positions, not a strip.
+func _basins_material() -> ShaderMaterial:
+	if _basins_mat == null:
+		_basins_mat = ShaderMaterial.new()
+		_basins_mat.shader = STREAM_SHADER
+		_basins_mat.set_shader_parameter("use_strip", false)
+	return _basins_mat
 
 
 func _stream_mi(fid: String, terrain: Node3D) -> MeshInstance3D:
@@ -2475,25 +2508,185 @@ func _free_stream_mi(fid: String) -> void:
 	_stream_mis.erase(fid)
 
 
-## Put one stream's cached arrays on its node (made on first use, freed when
-## the stream shows nothing). Returns the vertices uploaded.
-func _set_stream_mesh(fid: String) -> int:
+## The bank, drape and mask data a strip and its flow are made from (kept
+## until the next carve or mask change).
+func _ensure_refs(fid: String, f: Dictionary, prof: Dictionary, carved: PackedByteArray) -> void:
+	var ground := Callable(loader, "ground_height_at")
+	if not _bank_refs.has(fid):
+		_bank_refs[fid] = StreamMeshBuilder.bank_refs(f, prof, ground)
+	if not _drape_refs.has(fid):
+		_drape_refs[fid] = StreamMeshBuilder.drape_refs(f, prof, carved, ground)
+		_drape_dirty = true
+	if not _surf_masks.has(fid):
+		_surf_masks[fid] = _open_mask(f, prof)
+
+
+## A stream's static strip, built once and kept. An empty dictionary is a
+## strip that draws nothing (kept, so it is not tried again).
+func _ensure_strip(fid: String, f: Dictionary, prof: Dictionary, carved: PackedByteArray) -> void:
+	_ensure_refs(fid, f, prof, carved)
+	if _strips.has(fid):
+		return
+	var pts: PackedVector2Array = prof.get("points", PackedVector2Array())
+	var base := _atlas_alloc(fid, pts.size())
+	var strip := StreamMeshBuilder.static_strip(pts, prof.get("s", PackedFloat32Array()),
+		_surf_masks[fid], base)
+	if not strip.is_empty():
+		_strip_gen += 1
+		strip["gen"] = _strip_gen
+	_strips[fid] = strip
+	_drape_dirty = true
+
+
+## Keep a stream's flow data (4 floats a station and what bounds it).
+func _set_flow(fid: String, flow: PackedFloat32Array, bounds: Dictionary = {}) -> void:
+	if bounds.is_empty():
+		var dr: Dictionary = _drape_refs.get(fid, {})
+		bounds = StreamMeshBuilder.flow_bounds(flow,
+			Vector2(float(dr.get("y0", 0.0)), float(dr.get("y1", 0.0))))
+	bounds["flow"] = flow
+	_flows[fid] = bounds
+	_atlas_dirty = true
+
+
+## First fit from the freed runs, else the end of the atlas. A stream whose
+## station count did not change keeps its run (so its node's mesh stays right).
+func _atlas_alloc(fid: String, n: int) -> int:
+	var cur: Variant = _atlas_runs.get(fid, null)
+	if cur != null and (cur as Vector2i).y == n:
+		return (cur as Vector2i).x
+	_atlas_release(fid)
+	for i in _atlas_free.size():
+		var r: Vector2i = _atlas_free[i]
+		if r.y >= n:
+			_atlas_free.remove_at(i)
+			if r.y > n:
+				_atlas_free.append(Vector2i(r.x + n, r.y - n))
+			_atlas_runs[fid] = Vector2i(r.x, n)
+			return r.x
+	var base := _atlas_next
+	_atlas_next += n
+	_atlas_runs[fid] = Vector2i(base, n)
+	return base
+
+
+func _atlas_release(fid: String) -> void:
+	var cur: Variant = _atlas_runs.get(fid, null)
+	if cur != null:
+		_atlas_free.append(cur)
+		_atlas_runs.erase(fid)
+		_atlas_dirty = true
+		_drape_dirty = true
+
+
+## Forget everything of one stream's surface: strip, flow, atlas run, node.
+func _drop_strip(fid: String) -> void:
+	_strips.erase(fid)
+	_flows.erase(fid)
+	_atlas_release(fid)
+	_free_stream_mi(fid)
+
+
+## The runs in station order, as one array of `stride` floats a station
+## (zeros where nothing lives), from per-stream arrays keyed by id.
+func _assemble_atlas(src: Dictionary, stride: int) -> PackedFloat32Array:
+	var order: Array = []
+	for fid in _atlas_runs.keys():
+		order.append([(_atlas_runs[fid] as Vector2i).x, fid])
+	order.sort_custom(func(a: Array, b: Array) -> bool: return int(a[0]) < int(b[0]))
+	var out := PackedFloat32Array()
+	for e_v in order:
+		var e: Array = e_v
+		var run: Vector2i = _atlas_runs[e[1]]
+		if out.size() < run.x * stride:
+			out.resize(run.x * stride)
+		var arr: Variant = src.get(e[1], null)
+		if arr is PackedFloat32Array and (arr as PackedFloat32Array).size() == run.y * stride:
+			out.append_array(arr)
+		else:
+			out.resize(out.size() + run.y * stride)
+	return out
+
+
+## Write one atlas texture. A texel is 4 floats. The image keeps its size
+## (update); when the run table outgrew it a new, taller texture is made.
+func _upload_atlas(param: String, src: Dictionary, stride: int) -> void:
+	var data := _assemble_atlas(src, stride)
+	var texels := maxi(data.size() / 4, 1)
+	var h := maxi(ceili(float(texels) / float(StreamMeshBuilder.ATLAS_W)), 1)
+	data.resize(StreamMeshBuilder.ATLAS_W * h * 4)
+	var img := Image.create_from_data(StreamMeshBuilder.ATLAS_W, h, false, Image.FORMAT_RGBAF,
+		data.to_byte_array())
+	var tex: ImageTexture = _atlas_tex.get(param, null)
+	if tex != null and tex.get_height() == h:
+		tex.update(img)
+		return
+	tex = ImageTexture.create_from_image(img)
+	_atlas_tex[param] = tex
+	_streams_mat.set_shader_parameter(param, tex)
+
+
+## The one texture write a frame: only what changed.
+func _flush_atlas() -> void:
+	if not _atlas_dirty and not _drape_dirty:
+		return
+	_streams_material()
+	if _atlas_dirty:
+		var src := {}
+		for fid in _flows.keys():
+			src[fid] = (_flows[fid] as Dictionary)["flow"]
+		_upload_atlas("flow_tex", src, StreamMeshBuilder.FLOW_FLOATS)
+		_atlas_dirty = false
+	if _drape_dirty:
+		var dsrc := {}
+		for fid in _drape_refs.keys():
+			dsrc[fid] = (_drape_refs[fid] as Dictionary).get("z", PackedFloat32Array())
+		_upload_atlas("drape_tex", dsrc, StreamMeshBuilder.DRAPE_FLOATS)
+		_drape_dirty = false
+
+
+## Put one stream's static strip on its node (made on first use, freed when
+## the stream shows nothing) and set what the flow made of it. The mesh is
+## built once per strip.
+func _set_stream_node(fid: String) -> void:
 	var terrain := _terrain_node()
 	if terrain == null:
-		return 0
-	var arrays: Array = _surf_arrays.get(fid, [])
+		return
+	var strip: Dictionary = _strips.get(fid, {})
 	var f := feature(fid)
 	var show := bool(loader.call("water_visible")) if loader.has_method("water_visible") else true
-	if f.is_empty() or arrays.is_empty() or not show or bool(f.get("covered", false)) \
+	if f.is_empty() or strip.is_empty() or not show or bool(f.get("covered", false)) \
 			or not _display_allows(f):
 		_free_stream_mi(fid)
-		return 0
-	var mesh := StreamMeshBuilder.mesh_from_arrays([arrays])
-	if mesh == null:
-		_free_stream_mi(fid)
-		return 0
-	_stream_mi(fid, terrain).mesh = mesh
-	return (arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
+		return
+	var mi := _stream_mi(fid, terrain)
+	if mi.mesh == null or not mi.has_meta("strip_gen") or int(mi.get_meta("strip_gen")) != int(strip["gen"]):
+		mi.mesh = StreamMeshBuilder.mesh_from_strip(strip)
+		mi.set_meta("strip_gen", int(strip["gen"]))
+		mi.custom_aabb = AABB()
+	_apply_flow_node(fid)
+
+
+## What a flow change does to a node: shown while any station is wet, and its
+## bounds grown when the water reaches outside them (the shader moves the
+## vertices, so the mesh's own box says nothing).
+func _apply_flow_node(fid: String) -> void:
+	var mi: Variant = _stream_mis.get(fid, null)
+	if not (mi is MeshInstance3D) or not is_instance_valid(mi):
+		return
+	var node := mi as MeshInstance3D
+	var fd: Dictionary = _flows.get(fid, {})
+	var strip: Dictionary = _strips.get(fid, {})
+	if fd.is_empty() or strip.is_empty() or not bool(fd["wet"]):
+		node.visible = false
+		return
+	node.visible = true
+	var need := StreamMeshBuilder.bounds_aabb(strip["rect"], fd)
+	var cur := node.custom_aabb
+	if cur.size == Vector3.ZERO:
+		node.custom_aabb = need.grow(4.0)
+	elif not cur.encloses(need):
+		node.custom_aabb = cur.merge(need.grow(4.0))
 
 
 ## After a full rebuild: a node for every stream in `shown`, none for the rest.
@@ -2504,26 +2697,68 @@ func _sync_stream_nodes(shown: Array) -> void:
 	for fid in _stream_mis.keys():
 		if not want.has(fid):
 			_free_stream_mi(str(fid))
+	for fid in _atlas_runs.keys():
+		if not want.has(fid):
+			_drop_strip(str(fid))
 	for fid in shown:
-		_set_stream_mesh(str(fid))
+		_set_stream_node(str(fid))
 
 
 func streams_material() -> ShaderMaterial:
 	return _streams_mat
 
 
-## How many stream nodes are up and how many vertices they hold (checks).
+## How many stream nodes are up, how many vertices their static strips hold
+## and how many triangles the flow draws (checks).
 func stream_mesh_stats() -> Dictionary:
 	var verts := 0
 	var nodes := 0
+	var tris := 0
 	for fid in _stream_mis.keys():
 		var mi: Variant = _stream_mis[fid]
 		if mi is MeshInstance3D and is_instance_valid(mi) and (mi as MeshInstance3D).mesh != null:
 			nodes += 1
-			var m: Mesh = (mi as MeshInstance3D).mesh
-			for k in m.get_surface_count():
-				verts += (m.surface_get_arrays(k)[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
-	return {"nodes": nodes, "verts": verts}
+			var strip: Dictionary = _strips.get(fid, {})
+			if not strip.is_empty():
+				verts += (strip["arrays"][Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
+				if _flows.has(fid):
+					tris += StreamMeshBuilder.drawn_triangles(strip, (_flows[fid] as Dictionary)["flow"])
+	return {"nodes": nodes, "verts": verts, "triangles": tris}
+
+
+## The drawn surface of a stream at station i: {} when it draws nothing there,
+## else {wet, level, half, speed, white}. `level` is the water's height at the
+## middle of the strip (drape included) — what a reader should take for the
+## water surface. Never read the mesh for this: its vertices are the strip's
+## centres, the shader moves them.
+func stream_surface_at(fid: String, i: int) -> Dictionary:
+	var fd: Dictionary = _flows.get(fid, {})
+	var strip: Dictionary = _strips.get(fid, {})
+	if fd.is_empty() or strip.is_empty() or i < 0 or i >= int(strip["n"]):
+		return {}
+	var v := stream_surface_vertex(fid, i, (StreamMeshBuilder.ACROSS_VERTS - 1) / 2)
+	var flow: PackedFloat32Array = fd["flow"]
+	var o := i * StreamMeshBuilder.FLOW_FLOATS
+	return {"wet": flow[o + 1] > 0.0 and (strip["first"] as PackedInt32Array)[i] >= 0,
+		"level": v.y, "half": flow[o + 1], "speed": flow[o + 2], "white": flow[o + 3]}
+
+
+## Where vertex k (0..ACROSS_VERTS-1) of station i sits: the CPU mirror of the
+## vertex shader. Vector3(NAN, NAN, NAN) where nothing is drawn.
+func stream_surface_vertex(fid: String, i: int, k: int) -> Vector3:
+	var fd: Dictionary = _flows.get(fid, {})
+	var prof: Dictionary = _profiles.get(fid, {})
+	var pts: PackedVector2Array = prof.get("points", PackedVector2Array())
+	if fd.is_empty() or i < 0 or i >= pts.size():
+		return Vector3(NAN, NAN, NAN)
+	var flow: PackedFloat32Array = fd["flow"]
+	var dz: PackedFloat32Array = (_drape_refs.get(fid, {}) as Dictionary).get("z", PackedFloat32Array())
+	var d8 := PackedFloat32Array([0, 0, 0, 0, 0, 0, 0, 0])
+	if dz.size() >= (i + 1) * StreamMeshBuilder.DRAPE_FLOATS:
+		d8 = dz.slice(i * StreamMeshBuilder.DRAPE_FLOATS, (i + 1) * StreamMeshBuilder.DRAPE_FLOATS)
+	return StreamMeshBuilder.vertex_at(pts[i], StreamMeshBuilder.across_of(pts, i),
+		StreamMeshBuilder.lateral_of(k),
+		flow.slice(i * StreamMeshBuilder.FLOW_FLOATS, (i + 1) * StreamMeshBuilder.FLOW_FLOATS), d8)
 
 
 # ---------------------------------------------------------------------------
@@ -2560,14 +2795,15 @@ func _rebuild_flow_view(items: Array) -> void:
 		var dr: Dictionary = _drape_refs.get(f["id"], {})
 		var dz: PackedFloat32Array = dr.get("z", PackedFloat32Array())
 		var dm := int(dr.get("m", 1))
+		var ds := int(dr.get("stride", 1))
 		var vsum := 0.0
 		for i in pts.size():
 			var st: Dictionary = states[i]
 			vsum += float(st.get("velocity_ms", 0.0))
 			if i < carved.size() and carved[i] == 1:
 				lev[i] = bed[i] + maxf(float(st.get("depth_m", 0.0)), StreamMeshBuilder.MIN_RENDER_DEPTH_M)
-			elif dz.size() == pts.size() * dm:
-				lev[i] = dz[i * dm + dm / 2] + StreamMeshBuilder.DRAPE_LIFT_M
+			elif dz.size() == pts.size() * ds:
+				lev[i] = dz[i * ds + dm / 2] + StreamMeshBuilder.DRAPE_LIFT_M
 			else:
 				lev[i] = float(loader.call("ground_height_at", pts[i].x, pts[i].y)) + StreamMeshBuilder.DRAPE_LIFT_M
 		beads.append({"id": f["id"], "points": pts, "s": prof["s"], "level": lev,
@@ -2824,7 +3060,7 @@ func on_terrain_tiles_changed(_keys: Array) -> void:
 	if hs != _hole_sig:
 		_hole_sig = hs
 		_surf_masks = {}
-		_surf_arrays = {}
+		_strips = {}
 	request_rebuild()
 	request_drainage()
 
@@ -2864,6 +3100,7 @@ func on_drawn_areas_changed() -> void:
 		return
 	_areas_sig = sig
 	_surf_masks = {}
+	_strips = {}
 
 
 func _structure_holes() -> Array:
@@ -3116,6 +3353,7 @@ func _refresh_from_drainage(gen: int) -> void:
 		station_tc = tcs
 		station_travel = travel
 		_drape_refs = drapes
+		_drape_dirty = true
 		for st in _storms:
 			_compute_storm_areas(st)
 		_pits = pits_new
@@ -3258,6 +3496,7 @@ func set_display_mode(mode: String) -> void:
 	layer.set_setting("display_mode", mode)
 	save_layer()
 	_surf_masks = {}
+	_strips = {}
 	_areas_sig = OsmWaterClean.areas_signature(_drawn_areas())
 	_eval_live_set(false)
 	rebuild_surfaces()

@@ -11543,13 +11543,9 @@ it only ever writes the procedural CHANNEL tile layer.
     catchment pass), no drainage rerun, the channel cache is saved at most
     every 30 s, and the changed streams re-mesh on a worker.
   - The flow re-mesh the poll asks for runs on a WORKER
-    (`_start_async_remesh` → static `_remesh_job` → `_process_remesh`): q is
-    summed on the main thread, states + strip arrays off it from per-feature
-    caches (`_bank_refs`, `_drape_refs`, `_surf_masks`, `_surf_arrays`); a
-    result whose `_rev`/`_surf_gen` moved is re-queued, never applied.
-    `StreamMeshBuilder.feature_arrays` builds packed arrays directly (no
-    SurfaceTool, UP normals) and with no ground Callable uses the bank tops
-    and the drape cache.
+    (`_pump_remesh` → static `_remesh_job` → `_process_remesh`); a result whose
+    `_rev`/`_surf_gen` moved is re-queued, never applied. Since F-044 slice 3 it
+    makes no mesh (next section: "Static strips").
   - `StreamNetwork.surface_mask` replaces per-station `mode_at` (one pass);
     `StreamHydraulics.normal_depth_m` is Illinois regula falsi, not a
     48-step bisection; `feature_states_now` is vectorised per feature.
@@ -11570,15 +11566,30 @@ it only ever writes the procedural CHANNEL tile layer.
 - **How much is simulated** (`StreamSimLevel`, pure, F-044 slice 2; world setting
   `sim_level` auto | mapped | live, Water toolbar -> View "Detail"). A MAPPED stream's flow
   is base + C·i·A with the rain averaged over the last hour: no travel time, storms or
-  basins; re-meshed on a 35 % change, one stream every 2.5 s. Auto (default) is mapped
+  basins; its surface follows on a 15 % change, one stream every 0.8 s. Auto (default) is mapped
   except: every stream while a Water tool is open (`set_in_use`), in the Flow view or with
   erosion on; a stream a Rain-tool storm reaches; and a stream crossing a hollow PEOPLE
   shaped (`TerrainLoader.player_ground_delta_at`, the channel layer left out), which keeps
   only those basins. `_basins` holds only what is simulated now; `live_ids()`, `is_live`,
   `sim_busy()`. The graph's supply (`station_q_lps`, `pond_inflows`) never reads the level.
   A check that needs every basin calls `set_sim_level("live")` and waits on `is_busy()`.
-- "WaterStreams" is a Node3D with one MeshInstance3D a stream; re-meshes are queued
-  (`_queue_remesh`), built on a worker and uploaded at most two a frame.
+- **Static strips + a flow texture (F-044 slice 3).** "WaterStreams" holds one MeshInstance3D a
+  stream, and a change of flow never touches a mesh:
+  - `StreamMeshBuilder.static_strip` (station centres, across direction and station index in
+    CUSTOM0) is built once per carve / mask / display change. `station_flow` = 4 floats a station
+    (level, half width, speed, white) into ONE RGBAF atlas for every stream (`flow_tex`; the ground
+    under uncarved stations in `drape_tex`), written at most once a frame (`_flush_atlas`). The
+    vertex stage of `stream_water.gdshader` puts the vertices where the water is; a triangle that
+    touches a dry station is discarded (`v_wet`).
+  - ⚠ **Never read the water's height off the mesh**: use `WaterNetwork.stream_surface_at(fid, i)` /
+    `stream_surface_vertex` (`StreamMeshBuilder.vertex_at` is the shader's CPU mirror; keep both in
+    step). Nodes need their `custom_aabb`, grown when the water leaves it.
+  - A basin's water uses the same shader on its own material with `use_strip` false.
+  - ⚠ The old cost was not the mesh upload. Letting go of a long stream's old `_states` (a dictionary
+    a station) took 5-8 ms: `_old_states` hands them to the next worker job.
+    `TerrainLoader.water_visible()` read `terrain_config.cfg` from disk on every change (now kept).
+  - Walton in rain: the main-thread step (`water_remesh_swap`) 4-9 ms at worst -> 0.2-1.2 ms, the
+    preparing 3.1 -> 1.7 ms.
 - **The drainage grid is kept on disk** (`DrainageCache`, `terrain_cache/drainage/`, 3 a
   site), keyed on a hash of everything the analysis reads. Bump its `VERSION` when
   FlowRouting or the sampler's height rule changes.
