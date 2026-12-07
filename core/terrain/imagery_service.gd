@@ -31,11 +31,20 @@ const CACHE_VERSION := "v3"
 const TILE_PX := 256
 const ATTRIBUTION := "Imagery © Esri, Maxar, Earthstar Geographics, and the GIS User Community"
 ## Polite spacing between tiles, and backoff when a tile server throttles us.
-const TILE_DELAY := 0.12
+## Pause of one download slot between its tiles.
+const TILE_DELAY := 0.05
+## Tiles fetched at once (as the globe does from the same server). One at a time, a
+## 6 km square at z17 (~800 tiles) took longer than the load's 180 s wait.
+const SLOTS := 6
+## Finished tiles of a layer still being downloaded, one folder a layer key, so a
+## download cut short (the world closed, a test ended) carries on where it stopped.
+## The folder goes when the layer is done.
+const PARTIAL_DIR := "user://terrain_cache/imagery_partial"
 const RETRY_BACKOFF := 3.0
 const MAX_RETRIES := 4
 
-var _http: HTTPRequest = null
+## The download slots: [{http, i (tile index, -1 idle), src_i, retries}].
+var _slots: Array = []
 ## Attribution per layer tag for the mosaic that tag last received (the
 ## sources its tiles actually came from — see ImagerySources).
 var _attrib_by_tag: Dictionary = {}
@@ -52,7 +61,7 @@ var _warm_images: Dictionary = {}
 var _prewarm_inflight: Dictionary = {}
 var _busy: bool = false
 var _job: Dictionary = {}
-## Pending jobs (base + detail layers serialise through the single HTTPRequest).
+## Pending jobs (one layer downloads at a time, over SLOTS connections).
 var _pending: Array[Dictionary] = []
 ## Bumped per job and per reset_session: a retry timer or a stale HTTP reply
 ## only acts while the job it was armed for is still the current one.
@@ -66,19 +75,33 @@ static var offline_for_test := false
 
 func _ready() -> void:
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(CACHE_DIR))
-	_ensure_http()
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(PARTIAL_DIR))
+	_ensure_slots()
 	if "--imagery-offline" in OS.get_cmdline_user_args():
 		offline_for_test = true
 		print("ImageryService: --imagery-offline — every download will fail")
 
 
-func _ensure_http() -> void:
-	if _http != null and is_instance_valid(_http):
-		return
-	_http = HTTPRequest.new()
-	_http.timeout = 60.0
-	add_child(_http)
-	_http.request_completed.connect(_on_request_completed)
+func _ensure_slots() -> void:
+	while _slots.size() < SLOTS:
+		var http := HTTPRequest.new()
+		http.timeout = 60.0
+		# Off the frame loop: at 10 fps during a load, a request polled once a
+		# frame takes a second.
+		http.use_threads = true
+		add_child(http)
+		var n := _slots.size()
+		_slots.append({"http": http, "i": -1, "src_i": 0, "retries": 0, "open": false})
+		http.request_completed.connect(_on_request_completed.bind(n))
+
+
+func _cancel_slots() -> void:
+	for s_v in _slots:
+		var s: Dictionary = s_v
+		if bool(s["open"]):
+			(s["http"] as HTTPRequest).cancel_request()
+		s["open"] = false
+		s["i"] = -1
 
 
 func attribution() -> String:
@@ -98,8 +121,7 @@ func attribution() -> String:
 ## taken by the new loader. BC7 tasks already running finish and emit; the
 ## loader drops results whose key is not its own (TerrainExtents.key_matches).
 func reset_session() -> void:
-	if _http != null and is_instance_valid(_http):
-		_http.cancel_request()
+	_cancel_slots()
 	_job_seq += 1
 	_busy = false
 	_job = {}
@@ -116,8 +138,7 @@ func cancel_tags(tags: Array) -> void:
 			keep.append(j)
 	_pending = keep
 	if _busy and not _job.is_empty() and tags.has(str(_job.get("tag", ""))):
-		if _http != null and is_instance_valid(_http):
-			_http.cancel_request()
+		_cancel_slots()
 		_job_seq += 1
 		_busy = false
 		_job = {}
@@ -133,7 +154,7 @@ func attribution_for(tag: String) -> String:
 ## (2*half_extent_m) centred on (lat, lon). Emits imagery_ready when done.
 ## `tag` labels the layer ("base", "detail", …) and is echoed back in the signals;
 ## `max_zoom` caps the zoom pick (raise it for a small high-res centre patch).
-## Multiple requests serialise through one HTTPRequest, so base + detail can be
+## Multiple requests run one after another, so base + detail can be
 ## fired together without colliding.
 ##
 ## `sources` is a per-tile fallback chain of ImagerySources ids (empty = plain
@@ -177,6 +198,11 @@ func request_imagery(lat: float, lon: float, half_extent_m: float,
 	for ty in range(int(rng["min_y"]), int(rng["max_y"]) + 1):
 		for tx in range(int(rng["min_x"]), int(rng["max_x"]) + 1):
 			tiles.append(Vector2i(tx, ty))
+	var partial := ""
+	if TerrainCacheSettings.cache_enabled():
+		partial = PARTIAL_DIR.path_join(key)
+		if force_refetch:
+			_drop_partial(partial)
 	var stitched := Image.create(cols * TILE_PX, rows * TILE_PX, false, Image.FORMAT_RGB8)
 	_pending.append({
 		"key": key,
@@ -188,11 +214,12 @@ func request_imagery(lat: float, lon: float, half_extent_m: float,
 		"cols": cols,
 		"rows": rows,
 		"tiles": tiles,
-		"idx": 0,
+		"next": 0,
+		"done": 0,
 		"img": stitched,
-		"retries": 0,
+		"partial": partial,
+		"have": {},
 		"chain": chain,
-		"src_i": 0,
 		"used": {},
 		"hq": hq,
 	})
@@ -207,52 +234,90 @@ func _start_next() -> void:
 	_job_seq += 1
 	_job["seq"] = _job_seq
 	_busy = true
-	_fire_tile()
-
-
-func _fire_tile() -> void:
 	if offline_for_test:
 		_fail.call_deferred("offline (test)")
 		return
-	_ensure_http()
-	var tiles: Array = _job["tiles"]
-	var t: Vector2i = tiles[int(_job["idx"])]
-	var chain: Array = _job.get("chain", ImagerySources.default_chain())
-	var src := str(chain[clampi(int(_job.get("src_i", 0)), 0, chain.size() - 1)])
+	_ensure_slots()
+	_job["have"] = _partial_tiles(str(_job["partial"]))
+	if not (_job["have"] as Dictionary).is_empty():
+		print("ImageryService: '%s' layer: %d of %d tiles were already downloaded" % [
+			_job["tag"], (_job["have"] as Dictionary).size(), (_job["tiles"] as Array).size()])
+	var seq := int(_job["seq"])
+	for n in _slots.size():
+		# A slot that fails at once drops the job.
+		if int(_job.get("seq", -1)) != seq:
+			return
+		_next_tile(n)
+
+
+## Gives slot `n` the next tile of the job (nothing left: it goes idle).
+func _next_tile(n: int) -> void:
+	var s: Dictionary = _slots[n]
+	var i := int(_job["next"])
+	if i >= (_job["tiles"] as Array).size():
+		s["i"] = -1
+		return
+	_job["next"] = i + 1
+	s["i"] = i
+	s["src_i"] = 0
+	s["retries"] = 0
+	_fire_tile(n)
+
+
+func _fire_tile(n: int) -> void:
+	var s: Dictionary = _slots[n]
+	var t: Vector2i = (_job["tiles"] as Array)[int(s["i"])]
+	var have: Dictionary = _job["have"]
+	if have.has(t):
+		var saved: Array = have[t]
+		have.erase(t)
+		var img := _decode_tile(FileAccess.get_file_as_bytes(str(saved[0])))
+		if img != null:
+			s["src_i"] = int(saved[1])
+			_place_tile(n, img, true)
+			return
+	var chain: Array = _job["chain"]
+	var src := str(chain[clampi(int(s["src_i"]), 0, chain.size() - 1)])
 	var url := ImagerySources.tile_url(src, int(_job["z"]), t.x, t.y)
-	var err := ERR_UNAVAILABLE if SimkitMode.blocks("terrain") else _http.request(url)
+	var err := ERR_UNAVAILABLE if SimkitMode.blocks("terrain") else (s["http"] as HTTPRequest).request(url)
 	if err != OK:
 		_fail("HTTPRequest error %d" % err)
+		return
+	s["open"] = true
 
 
 func _on_request_completed(result: int, response_code: int,
-		_headers: PackedStringArray, body: PackedByteArray) -> void:
-	if _job.is_empty():
+		_headers: PackedStringArray, body: PackedByteArray, n: int) -> void:
+	var s: Dictionary = _slots[n]
+	# A reply the job it belonged to did not wait for.
+	if not bool(s["open"]):
+		return
+	s["open"] = false
+	if _job.is_empty() or int(s["i"]) < 0:
 		return
 	if result != HTTPRequest.RESULT_SUCCESS:
-		if _next_source():
+		if _next_source(n):
 			return
 		_fail("fetch failed (result %d, HTTP %d)" % [result, response_code])
 		return
 	if response_code == 429 or response_code >= 500:
-		var retries := int(_job.get("retries", 0)) + 1
-		_job["retries"] = retries
+		var retries := int(s["retries"]) + 1
+		s["retries"] = retries
 		if retries > MAX_RETRIES:
-			if _next_source():
+			if _next_source(n):
 				return
 			_fail("rate limited (HTTP %d) after %d retries" % [response_code, MAX_RETRIES])
 			return
-		_after(RETRY_BACKOFF * float(retries), _fire_tile)
+		_after(RETRY_BACKOFF * float(retries), _fire_tile.bind(n))
 		return
 	if response_code != 200:
-		if _next_source():
+		if _next_source(n):
 			return
 		_fail("fetch failed (result %d, HTTP %d)" % [result, response_code])
 		return
-	var tile_img := Image.new()
-	# ESRI World Imagery serves JPEG; ArcGIS image caches mix JPEG and PNG.
-	if tile_img.load_jpg_from_buffer(body) != OK and tile_img.load_png_from_buffer(body) != OK:
-		if _next_source():
+	var tile_img := _decode_tile(body)
+	if tile_img == null:
+		if _next_source(n):
 			return
 		_fail("tile decode failed")
 		return
@@ -260,44 +325,98 @@ func _on_request_completed(result: int, response_code: int,
 	# placeholder): try the next one in the chain. The LAST source's tile is
 	# kept whatever it holds — the whole-mosaic placeholder test in _finish
 	# still rejects a layer that is nothing but placeholders.
-	var chain: Array = _job.get("chain", ImagerySources.default_chain())
-	if int(_job.get("src_i", 0)) < chain.size() - 1 and ImagerySources.is_blank_tile(tile_img):
-		if _next_source():
+	var chain: Array = _job["chain"]
+	if int(s["src_i"]) < chain.size() - 1 and ImagerySources.is_blank_tile(tile_img):
+		if _next_source(n):
 			return
-	var used: Dictionary = _job.get("used", {})
-	var src_id := str(chain[clampi(int(_job.get("src_i", 0)), 0, chain.size() - 1)])
+	_save_partial(n, body)
+	_place_tile(n, tile_img, false)
+
+
+## ESRI World Imagery serves JPEG; ArcGIS image caches mix JPEG and PNG.
+static func _decode_tile(body: PackedByteArray) -> Image:
+	if body.size() < 8:
+		return null
+	var img := Image.new()
+	var err := ERR_INVALID_DATA
+	if body[0] == 0xFF and body[1] == 0xD8:
+		err = img.load_jpg_from_buffer(body)
+	elif body[0] == 0x89 and body[1] == 0x50:
+		err = img.load_png_from_buffer(body)
+	return img if err == OK else null
+
+
+## Slot `n`'s tile goes into the mosaic, and the slot takes the next one.
+func _place_tile(n: int, tile_img: Image, from_disk: bool) -> void:
+	var s: Dictionary = _slots[n]
+	var chain: Array = _job["chain"]
+	var used: Dictionary = _job["used"]
+	var src_id := str(chain[clampi(int(s["src_i"]), 0, chain.size() - 1)])
 	used[src_id] = int(used.get(src_id, 0)) + 1
-	_job["used"] = used
 	if tile_img.get_format() != Image.FORMAT_RGB8:
 		tile_img.convert(Image.FORMAT_RGB8)
 	var tiles: Array = _job["tiles"]
-	var idx := int(_job["idx"])
-	var t: Vector2i = tiles[idx]
+	var t: Vector2i = tiles[int(s["i"])]
 	var px := (t.x - int(_job["min_x"])) * TILE_PX
 	var py := (t.y - int(_job["min_y"])) * TILE_PX
-	var stitched: Image = _job["img"]
-	stitched.blit_rect(tile_img, Rect2i(0, 0, TILE_PX, TILE_PX), Vector2i(px, py))
-
-	_job["idx"] = idx + 1
-	_job["retries"] = 0
-	_job["src_i"] = 0
-	imagery_progress.emit(idx + 1, tiles.size())
-	if idx + 1 < tiles.size():
-		_after(TILE_DELAY, _fire_tile)
-	else:
+	(_job["img"] as Image).blit_rect(tile_img, Rect2i(0, 0, TILE_PX, TILE_PX), Vector2i(px, py))
+	s["i"] = -1
+	var done := int(_job["done"]) + 1
+	_job["done"] = done
+	var seq := int(_job["seq"])
+	imagery_progress.emit(done, tiles.size())
+	# A listener may have dropped the job.
+	if int(_job.get("seq", -1)) != seq:
+		return
+	if done >= tiles.size():
 		_finish()
+	else:
+		_after(0.0 if from_disk else TILE_DELAY, _next_tile.bind(n))
 
 
-## Move the current tile on to the next source in the chain; false at the end.
-func _next_source() -> bool:
-	var chain: Array = _job.get("chain", [])
-	var i := int(_job.get("src_i", 0)) + 1
-	if i >= chain.size():
+## Move slot `n`'s tile on to the next source in the chain; false at the end.
+func _next_source(n: int) -> bool:
+	var s: Dictionary = _slots[n]
+	if int(s["src_i"]) + 1 >= (_job["chain"] as Array).size():
 		return false
-	_job["src_i"] = i
-	_job["retries"] = 0
-	_after(TILE_DELAY, _fire_tile)
+	s["src_i"] = int(s["src_i"]) + 1
+	s["retries"] = 0
+	_after(TILE_DELAY, _fire_tile.bind(n))
 	return true
+
+
+func _save_partial(n: int, body: PackedByteArray) -> void:
+	var dir := str(_job["partial"])
+	if dir.is_empty():
+		return
+	var s: Dictionary = _slots[n]
+	var t: Vector2i = (_job["tiles"] as Array)[int(s["i"])]
+	if not DirAccess.dir_exists_absolute(dir):
+		DirAccess.make_dir_recursive_absolute(dir)
+	var f := FileAccess.open("%s/%d_%d_%d.tile" % [dir, t.x, t.y, int(s["src_i"])], FileAccess.WRITE)
+	if f != null:
+		f.store_buffer(body)
+
+
+## The tiles an earlier download of this layer left: {Vector2i: [path, source index]}.
+static func _partial_tiles(dir: String) -> Dictionary:
+	var out := {}
+	if dir.is_empty() or not DirAccess.dir_exists_absolute(dir):
+		return out
+	for f in DirAccess.get_files_at(dir):
+		var b := f.get_basename().split("_")
+		if f.get_extension() == "tile" and b.size() == 3:
+			out[Vector2i(int(b[0]), int(b[1]))] = [dir.path_join(f), int(b[2])]
+	return out
+
+
+static func _drop_partial(dir: String) -> void:
+	if not dir.begins_with(PARTIAL_DIR + "/") or not DirAccess.dir_exists_absolute(dir):
+		return
+	for f in DirAccess.get_files_at(dir):
+		if f.get_extension() == "tile":
+			DirAccess.remove_absolute(dir.path_join(f))
+	DirAccess.remove_absolute(dir)
 
 
 func _after(delay: float, cb: Callable) -> void:
@@ -327,6 +446,7 @@ func _finish() -> void:
 	if _region_is_placeholder(region):
 		var bad_tag := str(_job.get("tag", "base"))
 		var bad_z := int(_job["z"])
+		_drop_partial(str(_job["partial"]))
 		_busy = false
 		_job = {}
 		imagery_failed.emit(
@@ -342,6 +462,7 @@ func _finish() -> void:
 		region.save_png("%s/%s.png" % [CACHE_DIR, key])
 		if used.size() > 1 or (used.size() == 1 and not used.has("esri")):
 			_save_sources_sidecar(key, used)
+	_drop_partial(str(_job["partial"]))
 	var used_ids: Array = used.keys()
 	_attrib_by_tag[tag] = ImagerySources.attribution_for(used_ids if not used_ids.is_empty() else ["esri"])
 	if used.size() > 1 or (used.size() == 1 and not used.has("esri")):
@@ -620,6 +741,7 @@ static func can_compress_bc() -> bool:
 
 func _fail(reason: String) -> void:
 	var tag := str(_job.get("tag", "base"))
+	_cancel_slots()
 	_busy = false
 	_job = {}
 	imagery_failed.emit(reason, tag)

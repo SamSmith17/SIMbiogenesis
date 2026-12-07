@@ -130,7 +130,10 @@ commit URLs or tokens).
     through a hard link changes the original, so measure before adding a type.
   - Junctioned: regenerable caches, plus `screenshots/` so PNGs land where they
     always did.
-  - Seeding takes about 1 s. The newest 6 sandboxes are kept and older ones are
+  - Junctioned too since 2026-12-06: `globe_cache` (30,000 small files: copying it took ~28 s a run) and
+    `terrain_cache/drainage` + `imagery_partial` (made in the real folder first, so a run's work is kept).
+    A new cache folder the game fills with many files belongs in `$JunctionDirs` / `$TerrainCacheDirs`.
+  - Seeding takes about 4 s. The newest 6 sandboxes are kept and older ones are
     pruned junction-first.
   - The harness refuses to start (exit 4) without the sandbox marker
     `user://.harness_sandbox`, so a bare `Godot … -- --capture=x` can no longer
@@ -10501,6 +10504,11 @@ pattern):**
   checkerboard) for smooth fBm. ⚠ BC7 runs on WorkerThreadPool and every task
   must be waited on (`_hq_tasks`, `_exit_tree`): an un-waited task crashed
   the engine on quit (0xC0000005).
+- **A download carries on where it stopped (2026-12-06).** `ImageryService` fetches a layer over `SLOTS` 6
+  threaded HTTPRequests and keeps each finished tile in `terrain_cache/imagery_partial/<layer key>/` until the
+  whole layer is saved. Before, tiles came one at a time and a layer cut short saved nothing, so a world whose
+  saved photos were made at another quality tier (Portland, Cottage Grove) downloaded again on every run and the
+  load waited its full 180 s. First visit 180+ s -> ~60 s, cached 6-13 s.
 - **Drapes are read and compressed off the main thread (2026-11-18).** A
   cached layer is decoded, mipped and compressed on a worker
   (`_load_cached_async`: BC7 for an HQ layer, DXT1 by `_compress_drape`

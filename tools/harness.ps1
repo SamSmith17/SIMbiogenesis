@@ -80,8 +80,11 @@ if ([string]::IsNullOrEmpty($Godot)) {
 }
 
 $JunctionDirs = @("weather_cache", "veg_impostors", "veg_photocards", "shader_cache", "vulkan",
-	"site_reports", "graph_previews", "screenshots")
+	"site_reports", "graph_previews", "screenshots", "globe_cache")
 $MixedDirs = @("terrain_cache")    # top-level files copied, subdirs junctioned
+# Cache folders the game makes on first use. Made in the real folder too, or a run
+# keeps its own copy and throws it away (every run worked the drainage out again).
+$TerrainCacheDirs = @("drainage", "imagery_partial")
 $SkipDirs = @("logs", "climelapses", "objectdb_snapshots")
 $LinkExt = @("*.glb", "*.gltf", "*.fbx", "*.stl", "*.mp3", "*.ogg", "*.wav")
 
@@ -160,6 +163,7 @@ function New-Sandbox([string]$sandRoot) {
 			if ($JunctionDirs -contains $name) { New-Junction $dst $item.FullName; continue }
 			if ($MixedDirs -contains $name) {
 				New-Item -ItemType Directory -Force -Path $dst | Out-Null
+				foreach ($c in $TerrainCacheDirs) { New-Item -ItemType Directory -Force -Path (Join-Path $item.FullName $c) | Out-Null }
 				foreach ($sub in Get-ChildItem -LiteralPath $item.FullName -Force) {
 					if ($sub.PSIsContainer) { New-Junction (Join-Path $dst $sub.Name) $sub.FullName }
 					else { Copy-Item -LiteralPath $sub.FullName -Destination (Join-Path $dst $sub.Name) }
