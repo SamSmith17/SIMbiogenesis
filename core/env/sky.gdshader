@@ -91,6 +91,7 @@ group_uniforms clouds;
 	// fBm (the tower's bulk), G = inverted cellular fBm (billow erosion). Unset (black) at tiers 0 and 1.
 	uniform sampler3D cloud_noise3d : repeat_enable, filter_linear;
 	uniform float cloud_halo = 0.0;     // 22 degree halo strength: only a high ice sheet carries one
+	uniform vec2 cloud_wave_tune = vec2( 1.0, 1.0 ); // wave clouds: strength, how close the crests stand ( Settings )
 	uniform vec2 cloud_layer_drift_m[3]; // accumulated drift in metres ( x east, z south ) per ETAGE: 0 low, 1 mid, 2 high wind
 	uniform float cloud_ground_y = 0.0; // world y of the ground under the player
 	// Motion between two pushes of the material (Main and CloudSkyDriver, every frame). Globals,
@@ -1071,7 +1072,8 @@ void sky()
 			_tw_th = cl_tower_entry( EYEDIR, POSITION );
 		}
 		COLOR = clouds_layered( COLOR, EYEDIR, POSITION, LIGHT0_DIRECTION, _sky_color, _sun_warm,
-			_sun_redden, _sunset_amount, _night_amount, _toward_sun, _sun_distance, _tw, _tw_th );
+			_sun_redden, _sunset_amount, _night_amount, _toward_sun, _sun_distance, _tw, _tw_th,
+			LIGHT1_ENABLED ? vec4( LIGHT1_DIRECTION, smoothstep( 0.45, 0.95, _moon_phase_lit ) ) : vec4( 0.0 ) );
 	}
 	else
 	{

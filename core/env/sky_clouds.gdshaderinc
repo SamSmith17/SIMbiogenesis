@@ -371,6 +371,14 @@ float cl_cell_shade( vec3 p, vec2 c, vec2 ca, vec4 hv, vec4 rv, vec3 noff )
 		+ cl_anvil_density( p, c, ca, hv, rv, noff ) * CL_TW_ICE;
 }
 
+// The colour of sunlight that has come along the ground to a cloud whose own sun stands alt_deg
+// over ITS horizon: gold, then orange, then crimson as the last of it goes.
+vec3 cl_low_sun_color( float alt_deg )
+{
+	vec3 c = mix( vec3( 1.0, 0.34, 0.10 ), vec3( 1.0, 0.70, 0.38 ), smoothstep( 1.6, 6.0, alt_deg ) );
+	return mix( vec3( 0.90, 0.17, 0.13 ), c, smoothstep( 0.1, 1.7, alt_deg ) );
+}
+
 // The sun's light on cloud h_km above the ground: ( its colour, how much of it arrives ).
 vec4 cl_tw_sun( float h_km, float sun_alt_deg )
 {
@@ -379,6 +387,8 @@ vec4 cl_tw_sun( float h_km, float sun_alt_deg )
 	float red_c = 1.0 - smoothstep( 0.0, 16.0, alt_c );
 	vec3 sun_col = mix( vec3( 1.0, 0.98, 0.95 ), vec3( 1.0, 0.60, 0.32 ), red_c );
 	sun_col = mix( sun_col, vec3( 0.96, 0.38, 0.30 ), smoothstep( 0.75, 1.0, red_c ) );
+	// Near sunrise and sunset, the light the layers get.
+	sun_col = mix( cl_low_sun_color( alt_c ) * 1.5, sun_col, smoothstep( 4.0, 11.0, alt_c ) );
 	return vec4( sun_col, sunlit );
 }
 
@@ -390,7 +400,8 @@ vec3 cl_tw_colour( vec4 sun, float direct, float hg, float ice, float open, floa
 	// The base is dark, the flanks grey-blue, the anvil paler.
 	float amb = mix( 0.34, 0.74, smoothstep( 0.0, 0.55, hg ) );
 	amb = mix( amb, 0.84, ice * 0.7 ) * ( 0.68 + 0.32 * open );
-	vec3 shade_col = clouds_bottom_color * amb;
+	// Under a red sun the side in shadow is a dark slate blue.
+	vec3 shade_col = clouds_bottom_color * amb * mix( vec3( 1.0 ), vec3( 0.42, 0.47, 0.62 ), smoothstep( 0.35, 1.0, sun.r - sun.b ) );
 	vec3 lit_col = clouds_top_color * sun.rgb;
 	vec3 col = mix( shade_col, lit_col, clamp( direct * sun.a, 0.0, 1.0 ) );
 	col += sun.rgb * ( rim * sun.a * 0.5 );
@@ -660,8 +671,29 @@ vec4 cl_towers_traced( vec3 eye, vec3 cam_pos, vec3 sun_dir, float sun_dist )
 		cl_cell( hit, ro, wind_u, c, ca, hv, rv );
 		vec3 noff = cl_cell_noff( hit );
 		float cell_top = max( hv.y, rv.y > 0.2 ? hv.z + CL_ANVIL_DEPTH_KM : hv.y );
-		acc += cl_stem_colour( ro + eye * t_hit, eye, ldir, c, ca, hv, rv, noff, lm, sun_alt_deg, forward, cell_top ) * trans;
-		trans = 0.0;
+		vec3 col = cl_stem_colour( ro + eye * t_hit, eye, ldir, c, ca, hv, rv, noff, lm, sun_alt_deg, forward, cell_top );
+		// A cloud has no skin. A ray that only grazes the tower passes through little of it, so the
+		// outline fades and frays instead of being cut out of the sky.
+		float skin = smoothstep( 0.0, 0.16, cl_stem_field( ro + eye * ( t_hit + 0.2 * rv.x ), c, hv, rv, noff, 1.0 ) );
+		// Only the outline: a ray that goes on into the tower's body meets more cloud behind a gap.
+		float ta = dot( c - ro.xz, eye.xz ) / max( dot( eye.xz, eye.xz ), 1.0e-6 );
+		vec3 pa = ro + eye * max( ta, 0.0 );
+		float ra = rv.x * cl_tower_profile( int( rv.w + 0.5 ), clamp( ( pa.y - hv.x ) / ( hv.y - hv.x ), 0.0, 0.97 ), rv.z );
+		skin = max( skin, smoothstep( 1.02, 0.72, length( pa.xz - c ) / max( ra, 0.03 ) ) * step( pa.y, hv.y ) );
+		acc += col * ( skin * trans );
+		trans *= 1.0 - skin;
+		// Through the frayed edge the anvil behind shows, not the sky.
+		if( trans > 0.03 )
+		{
+			for( int i = 0; i < 8; i++ )
+			{
+				if( i >= cloud_cell_count || trans < 0.03 )
+					break;
+				if( !cl_cell( i, ro, wind_u, c, ca, hv, rv ) )
+					continue;
+				cl_anvil_over( slices, ro, eye, 1.0e9, ldir, c, ca, hv, rv, cl_cell_noff( i ), sun_alt_deg, forward, acc, trans );
+			}
+		}
 	}
 	float alpha = 1.0 - trans;
 	if( alpha < 0.004 )
@@ -709,7 +741,7 @@ vec4 cl_towers_flat( vec3 eye, vec3 cam_pos, vec3 sun_dir, float sun_dist )
 		vec3 noff = cl_cell_noff( i );
 		vec3 p = ro + eye * ta;
 		float f = cl_stem_field( p, c, hv, rv, noff, 1.0 );
-		float a = smoothstep( 0.0, 0.06, f );
+		float a = smoothstep( 0.0, 0.17, f );
 		// Under an anvil the tower's top goes into the ice: it fades into the sheet.
 		if( rv.y > 0.2 )
 			a *= 1.0 - smoothstep( hv.z + 0.25 * CL_ANVIL_DEPTH_KM, hv.z + 0.85 * CL_ANVIL_DEPTH_KM, p.y );
@@ -853,7 +885,8 @@ struct ClLook
 	float ring;      // 1 = cirrostratus: carries the halo
 };
 
-ClLook cl_look( int genus, int org, float cover, float towers, vec2 rel_km, vec2 base_km, vec2 wind_u,
+// wv = cl_wave for this type and spot (CL_NO_WAVE unless its organisation is waves).
+ClLook cl_look( int genus, int org, float cover, float towers, vec4 wv, vec2 rel_km, vec2 base_km, vec2 wind_u,
 		vec3 eye, float mu, float cam_h, float h_base, float thick, float foot )
 {
 	vec2 p = base_km + rel_km;
@@ -880,7 +913,7 @@ ClLook cl_look( int genus, int org, float cover, float towers, vec2 rel_km, vec2
 	{
 		float across = org == CL_ORG_ROLLS ? 0.4 : ( org == CL_ORG_SHEET ? 0.65 : 0.8 );
 		shape = cl_stratocumulus( p, cl_aniso( rel_km, base_km, wind_u, across ), cover, foot,
-			org == CL_ORG_SHEET ? 1.0 : 0.3 );
+			org == CL_ORG_SHEET ? 1.0 : 0.3, wv );
 		grey = 0.68;
 		cells = 1.0;
 		low = 1.0;
@@ -902,25 +935,25 @@ ClLook cl_look( int genus, int org, float cover, float towers, vec2 rel_km, vec2
 		float lumpy = org == CL_ORG_TOWERS ? 1.0 : 0.0;
 		float across = ( org == CL_ORG_ROLLS || org == CL_ORG_STREAKS ) ? 0.45 : 1.0;
 		shape = cl_cellular( p, cl_aniso( rel_km, base_km, wind_u, across ), cover, foot,
-			mix( 0.2, 0.3, lumpy ), lumpy );
+			mix( 0.2, 0.3, lumpy ), lumpy, wv );
 		grey = 0.82;
 		cells = 1.0;
 		thin = 0.4;
 	}
 	else if( genus == CL_GENUS_CC )
 	{
-		shape = cl_cellular( p, cl_aniso( rel_km, base_km, wind_u, 0.4 ), cover, foot, 0.09, 0.0 );
+		shape = cl_cellular( p, cl_aniso( rel_km, base_km, wind_u, 0.4 ), cover, foot, 0.09, 0.0, wv );
 		ice = 1.0;
 	}
 	else if( genus == CL_GENUS_AS )
 	{
-		shape = cl_veil_sheet( p, p, cover, foot, 0.0 );
+		shape = cl_veil_sheet( p, p, cover, foot, 0.0, wv );
 		grey = 0.66;
 		smudge = 1.0;
 	}
 	else if( genus == CL_GENUS_CS )
 	{
-		shape = cl_veil_sheet( p, cl_aniso( rel_km, base_km, wind_u, 3.0 ), cover, foot, 1.0 );
+		shape = cl_veil_sheet( p, cl_aniso( rel_km, base_km, wind_u, 3.0 ), cover, foot, 1.0, wv );
 		ice = 1.0;
 		ring = 1.0;
 	}
@@ -952,17 +985,128 @@ vec2 cl_ahead_m( int etage )
 	return etage == 0 ? cloud_ahead_lm.xy : ( etage == 1 ? cloud_ahead_lm.zw : cloud_ahead_h );
 }
 
+// The 22 degree ring at `ang_deg` from the sun or moon: a sharp reddish inner edge, a soft
+// bluish-white fade outward, ~1.5 deg wide.
+vec3 cl_halo_ring( float ang_deg )
+{
+	float off = ang_deg - CL_HALO_DEG;
+	if( off < -1.0 || off > 7.0 )
+		return vec3( 0.0 );
+	float ring = smoothstep( -0.9, 0.3, off ) * exp( -max( off, 0.0 ) / 2.0 );
+	return mix( vec3( 1.0, 0.70, 0.52 ), vec3( 0.90, 0.95, 1.0 ), smoothstep( -0.4, 0.9, off ) ) * ring;
+}
+
+// How much of a ring shows with the sun or moon this high ( sine of its altitude ): nothing
+// under 8 degrees, all of it from 35. A low one shines through a long way of uneven cloud and
+// haze, which washes the ring out.
+float cl_halo_up( float sin_alt )
+{
+	return smoothstep( 0.139, 0.574, sin_alt );
+}
+
 // The deck over `col` (the sky with sun, moon, stars and aurora already in it), for a view ray
 // `eye` from a camera at world `cam_pos`. The other arguments are sky()'s shared values: the
 // sun's direction, the sky gradient colour, the warm sun tint, the reddening ramp, the sunset
-// and night amounts, the bearing toward the sun, and the chord distance to the sun.
+// and night amounts, the bearing toward the sun, and the chord distance to the sun. `moon` is
+// the moon's direction and how bright it is ( 0 = not up, or less than about half lit ).
+
+// ---- A low sun: light from below (F-047) -------------------------------------------------------
+// At sunrise and sunset the sun's light comes along the ground and strikes the clouds' undersides.
+// Real skies then have three things a flat tint has not: a bright orange to crimson side on every
+// lump that faces the sun, undersides in shadow that are a dark slate blue, and whole stretches of
+// deck in one or the other, because other cloud and land far away stand in the light.
+
+// cubic_lerp and its slope in t, in one go.
+vec2 cl_cubic_slope( vec4 v, float t )
+{
+	float p = v.w - v.z - ( v.x - v.y );
+	float q = v.x - v.y - p;
+	float m = v.z - v.x;
+	return vec2( ( ( p * t + q ) * t + m ) * t + v.y, ( 3.0 * p * t + 2.0 * q ) * t + m );
+}
+
+// How fast single_value_cubic changes along `dir` at p, and its value: ( value, slope ). One
+// evaluation where two taps of the noise would be two.
+vec2 cl_n_slope( int seed, vec2 p, vec2 dir )
+{
+	vec2 c = floor( p );
+	vec2 f = p - c;
+	int x1 = int( c.x ) * PRIME_X;
+	int x0 = x1 - PRIME_X;
+	int x2 = x1 + PRIME_X;
+	int x3 = x1 + ( PRIME_X << 1 );
+	int y1 = int( c.y ) * PRIME_Y;
+	int y0 = y1 - PRIME_Y;
+	int y2 = y1 + PRIME_Y;
+	int y3 = y1 + ( PRIME_Y << 1 );
+	// Written out: a loop that indexes a vector is slow on some GPUs.
+	vec2 r0 = cl_cubic_slope( vec4( val_coord( seed, x0, y0 ), val_coord( seed, x1, y0 ), val_coord( seed, x2, y0 ), val_coord( seed, x3, y0 ) ), f.x );
+	vec2 r1 = cl_cubic_slope( vec4( val_coord( seed, x0, y1 ), val_coord( seed, x1, y1 ), val_coord( seed, x2, y1 ), val_coord( seed, x3, y1 ) ), f.x );
+	vec2 r2 = cl_cubic_slope( vec4( val_coord( seed, x0, y2 ), val_coord( seed, x1, y2 ), val_coord( seed, x2, y2 ), val_coord( seed, x3, y2 ) ), f.x );
+	vec2 r3 = cl_cubic_slope( vec4( val_coord( seed, x0, y3 ), val_coord( seed, x1, y3 ), val_coord( seed, x2, y3 ), val_coord( seed, x3, y3 ) ), f.x );
+	vec4 val = vec4( r0.x, r1.x, r2.x, r3.x );
+	vec4 slope = vec4( r0.y, r1.y, r2.y, r3.y );
+	vec2 v = cl_cubic_slope( val, f.y );
+	return vec2( v.x, cl_cubic_slope( slope, f.y ).x * dir.x + v.y * dir.y ) / 2.25;
+}
+
+// The share of an underside that faces the low sun, 0..1. A lump hangs lower where the cloud is
+// thicker, so its sunward flank is where the cloud gets thinner toward the sun: the slope, along
+// the sun's bearing, of the octave that makes the genus's lumps. One evaluation.
+float cl_sunward( int genus, int org, float cover, float towers, vec4 wv, vec2 rel_km, vec2 base_km, vec2 wind_u,
+		vec2 sun_u, float foot_km )
+{
+	int seed = 48;              // the sheets (St, Ns, As): a shallow swell
+	float fq = 0.8;
+	float across = 1.0;
+	float bulge = 0.35;
+	vec2 shift = vec2( 0.0 );
+	if( genus == CL_GENUS_AC || genus == CL_GENUS_CC )
+	{
+		seed = 42;
+		fq = genus == CL_GENUS_CC ? 5.56 : ( org == CL_ORG_TOWERS ? 1.67 : 2.5 );
+		across = genus == CL_GENUS_CC ? 0.4 : ( ( org == CL_ORG_ROLLS || org == CL_ORG_STREAKS ) ? 0.45 : 1.0 );
+		bulge = 1.0;
+	}
+	else if( genus == CL_GENUS_SC )
+	{
+		seed = 23;
+		fq = 1.8;
+		across = org == CL_ORG_ROLLS ? 0.4 : ( org == CL_ORG_SHEET ? 0.65 : 0.8 );
+		shift = vec2( 5.3, 2.9 ) + cl_evo( vec2( 0.8, 0.6 ) ) * 1.8;
+		bulge = 0.5;
+	}
+	else if( genus == CL_GENUS_CU || genus == CL_GENUS_TCU || genus == CL_GENUS_CB )
+	{
+		seed = 12;
+		fq = mix( 1.3, 0.7, cl_heavy( genus, org, cover, towers ) ) * 2.4;
+		shift = vec2( 13.1, -7.7 ) + cl_evo( vec2( 0.8, 0.6 ) ) * fq;
+		bulge = 0.7;
+	}
+	// A wave is lit like a lump: on the flank that faces the sun.
+	float wave_face = 0.5;
+	if( wv.z > 0.0 )
+	{
+		float g = dot( wind_u, sun_u );
+		// The fronts bend, so even a sun along them finds some flank.
+		g = ( g < 0.0 ? -1.0 : 1.0 ) * max( abs( g ), 0.45 );
+		wave_face = clamp( 0.5 - 0.62 * g * wv.y - 0.12 * wv.x, 0.0, 1.0 );
+	}
+	float keep = cl_keep( foot_km, 1.0 / fq );
+	if( keep <= 0.001 )
+		return mix( 0.5, wave_face, wv.z );
+	vec2 n = cl_n_slope( seed, cl_aniso( rel_km, base_km, wind_u, across ) * fq + shift, cl_aniso( sun_u, vec2( 0.0 ), wind_u, across ) );
+	// The billow fold, its crease rounded off.
+	float d = -n.y * n.x / sqrt( n.x * n.x + 0.012 ) * ( 4.5 * bulge * keep );
+	return mix( clamp( 0.5 + 0.62 * d / ( 1.0 + abs( d ) ), 0.0, 1.0 ), wave_face, 0.75 * wv.z );
+}
 
 // The convective towers of this pixel ( tower_raw, from cl_towers_traced or cl_towers_flat,
 // alpha 0 = none ) go in between the layers: tower_th is ( distance, height ) of where the ray
 // meets the cell, and every layer whose base is below that height is in front of it.
 vec3 clouds_layered( vec3 col, vec3 eye, vec3 cam_pos, vec3 sun_dir, vec3 sky_color, vec3 sun_warm,
 		float sun_redden, float sunset_amount, float night_amount, float toward_sun, float sun_dist,
-		vec4 tower_raw, vec2 tower_th )
+		vec4 tower_raw, vec2 tower_th, vec4 moon )
 {
 	float mu = eye.y;
 	float above = mu - horizon_height;
@@ -1008,6 +1152,14 @@ vec3 clouds_layered( vec3 col, vec3 eye, vec3 cam_pos, vec3 sun_dir, vec3 sky_co
 		float oj = mix( cl_opacity( int( cloud_layers_a[j].x + 0.5 ) ), cl_opacity( int( cloud_layers_b[j].z + 0.5 ) % 16 ), cloud_layers_b[j].w );
 		lit_slot[j - 1] = lit_slot[j] * ( 1.0 - cj * oj * 0.6 );
 	}
+	// A low sun: where it stands over the ground, and how much the low-sun light rules (0 by day).
+	vec2 sun_u = sun_dir.xz / max( length( sun_dir.xz ), 0.001 );
+	float dusk = 1.0 - smoothstep( 5.0, 12.0, sun_alt_deg );
+	float from_below = 1.0 - smoothstep( 0.0, 5.0, sun_alt_deg );
+	// How far the view is turned toward the sun, without toward_sun's jump at the zenith.
+	float sun_side = dot( eye.xz, sun_u ) * 0.5 + 0.5;
+	float sky_lum = dot( sky_color, vec3( 0.299, 0.587, 0.114 ) );
+	float open_below = 1.0;     // the sky share left open by the layers under this one
 	vec3 halo = vec3( 0.0 );
 	vec3 acc = vec3( 0.0 );     // the cloud light gathered so far
 	float seen = 1.0;           // how much of what lies behind still shows
@@ -1057,9 +1209,15 @@ vec3 clouds_layered( vec3 col, vec3 eye, vec3 cam_pos, vec3 sun_dir, vec3 sky_co
 		vec2 cv = vec2( cover, 0.0 );
 		if( morph > 0.003 )
 			cv = cl_morph_covers( cover, morph );
-		ClLook k = cl_look( genus, org, cv.x, lb.y, rel_km, base_km, wind_u, eye, mu, cam_h, h_base, thick, foot );
+		vec4 wv = CL_NO_WAVE;
+		vec4 wv_b = CL_NO_WAVE;
+		if( org == CL_ORG_WAVES )
+			wv = cl_wave( cam_km + rel_km, base_km + rel_km, wind_u, cl_wave_len( genus ), foot, cloud_wave_tune );
+		if( morph > 0.003 && zb / 16 == CL_ORG_WAVES )
+			wv_b = cl_wave( cam_km + rel_km, base_km + rel_km, wind_u, cl_wave_len( zb % 16 ), foot, cloud_wave_tune );
+		ClLook k = cl_look( genus, org, cv.x, lb.y, wv, rel_km, base_km, wind_u, eye, mu, cam_h, h_base, thick, foot );
 		if( morph > 0.003 )
-			k = cl_look_mix( k, cl_look( zb % 16, zb / 16, cv.y, lb.y, rel_km, base_km, wind_u, eye, mu, cam_h, h_base, thick, foot ), morph );
+			k = cl_look_mix( k, cl_look( zb % 16, zb / 16, cv.y, lb.y, wv_b, rel_km, base_km, wind_u, eye, mu, cam_h, h_base, thick, foot ), morph );
 		vec3 shape = k.shape;
 		float opacity = k.opacity;
 		float grey = k.grey;
@@ -1071,7 +1229,9 @@ vec3 clouds_layered( vec3 col, vec3 eye, vec3 cam_pos, vec3 sun_dir, vec3 sky_co
 		// ---- Light --------------------------------------------------------------------------
 		// The sun's altitude over THIS layer's own horizon: a high cloud is still lit after
 		// the ground's sunset, and the low deck goes grey first.
-		float alt_c = sun_alt_deg + cl_sunlit_depression_deg( h_base );
+		// Cloud further toward the sun still has it when cloud overhead has lost it (a degree
+		// every 111 km), so the light leaves the sky from the far side.
+		float alt_c = sun_alt_deg + cl_sunlit_depression_deg( h_base ) + dot( rel_km, sun_u ) / 111.2;
 		float sunlit = smoothstep( 0.0, 3.0, alt_c );
 		float direct = sunlit * lit_above;
 		float red_c = 1.0 - smoothstep( 0.0, 16.0, alt_c );
@@ -1097,6 +1257,43 @@ vec3 clouds_layered( vec3 col, vec3 eye, vec3 cam_pos, vec3 sun_dir, vec3 sky_co
 			float dusk_lit = clamp( sunny * direct + 0.3 * ( 1.0 - shape.y ), 0.0, 1.0 );
 			body = mix( body, mix( dusk_shade, sunset_pal, dusk_lit ), pal_w );
 		}
+		if( dusk > 0.0 )
+		{
+			// The shaded underside: a dark slate blue against the sky it hangs in.
+			vec3 slate = sky_lum * mix( vec3( 0.34, 0.39, 0.52 ), vec3( 0.14, 0.17, 0.255 ), clamp( shape.y * 0.7 + dark * 0.5, 0.0, 1.0 ) );
+			slate += cl_low_sun_color( alt_c ) * ( 0.04 * sun_side * sunlit );
+			float lit_low = smoothstep( 0.0, 0.9, alt_c );
+			if( lit_low > 0.0 && shape.x * opacity * seen > 0.03 )
+			{
+				// Stretches of light and shadow, drawn out along the light.
+				vec2 pw = base_km + rel_km;
+				vec2 pl = vec2( dot( pw, sun_u ) * 0.035, dot( pw, vec2( -sun_u.y, sun_u.x ) ) * 0.16 );
+				float open = open_below * mix( 1.0, 0.45, smoothstep( 0.8, 1.0, cover ) );
+				float z = cl_broad( 49, pl );
+				// Thick cloud hangs in the shadow of its neighbours first; thin cloud glows.
+				float reach = smoothstep( -0.55, 0.8, z + 2.0 * ( open - 0.55 ) + 1.5 * ( 0.45 - shape.y ) * ( 1.0 - ice ) );
+				// What faces the sun: the sunward flank of each lump from below, the side and
+				// top while it still stands over them.
+				float face = 1.0;
+				if( ice < 0.5 && reach > 0.01 )
+				{
+					// Lump by lump from cloud detail 2 up; at detail 1 the bands alone.
+					face = 0.55;
+					if( cloud_detail >= 2 )
+						face = cl_sunward( genus, org, cv.x, lb.y, wv, rel_km, base_km, wind_u, sun_u, foot );
+					if( cloud_detail >= 2 && morph > 0.003 )
+						face = mix( face, cl_sunward( zb % 16, zb / 16, cv.y, lb.y, wv_b, rel_km, base_km, wind_u, sun_u, foot ), morph );
+					float edge_lit = clamp( sunny + 0.35 * ( 1.0 - shape.y ), 0.0, 1.0 );
+					face = mix( edge_lit, max( face, edge_lit * 0.5 ), from_below );
+				}
+				vec3 low_sun = cl_low_sun_color( alt_c );
+				low_sun = mix( mix( low_sun, vec3( 0.92, 0.42, 0.40 ), 0.5 ) * 0.95, low_sun * 1.95, smoothstep( 0.2, 0.85, sun_side ) );
+				lit_low *= face * reach * mix( lit_above, 1.0, from_below );
+				slate = mix( slate, low_sun, clamp( lit_low, 0.0, 1.0 ) );
+			}
+			body = mix( body, slate, dusk );
+		}
+		open_below *= 1.0 - cover * opacity * 0.8;
 		// Thin cloud in front of the sun whitens; a thin edge near it gets a warm lining.
 		body = mix( body, sun_col, forward * direct * ( 1.0 - 0.7 * shape.y * ( 1.0 - ice ) ) * mix( 1.0, 0.1, dark * ( 1.0 - ice ) ) );
 		body += sun_warm * lining * ( 1.0 - shape.y ) * shape.x * ( 0.6 + sun_redden * 1.4 ) * direct;
@@ -1105,7 +1302,9 @@ vec3 clouds_layered( vec3 col, vec3 eye, vec3 cam_pos, vec3 sun_dir, vec3 sky_co
 			body += sun_col * exp( -sun_ang_deg * sun_ang_deg / 64.0 ) * 0.55 * direct * k.smudge;
 		// Night: the cloud takes the sky's colour, as today, less so while the sun still
 		// reaches the layer.
-		body = mix( body, sky_color, clamp( night_amount, 0.0, 0.98 ) * ( 1.0 - 0.8 * sunlit * after_sunset ) );
+		// In twilight a cloud the sun has left is darker than the sky behind it.
+		float gone = mix( 1.0, mix( 0.5, 1.0, smoothstep( 0.85, 1.0, night_amount ) ), dusk * ( 1.0 - ice ) );
+		body = mix( body, sky_color * gone, clamp( night_amount, 0.0, 0.98 ) * ( 1.0 - 0.8 * sunlit * after_sunset ) );
 		// Storm: today's blue-grey tint and darker middles, on the low decks.
 		body = mix( body, storm_cloud_color, clouds_weight * 0.82 * low );
 		body *= 1.0 - clouds_weight * 0.35 * shape.y * low;
@@ -1124,20 +1323,17 @@ vec3 clouds_layered( vec3 col, vec3 eye, vec3 cam_pos, vec3 sun_dir, vec3 sky_co
 		acc += body * ( alpha * seen );
 
 		// ---- The 22 degree halo: a high ice sheet only ---------------------------------------
-		if( k.ring > 0.0 && cloud_halo > 0.01 && sun_dir.y > -0.02 )
+		if( k.ring > 0.0 && cloud_halo > 0.01 )
 		{
-			float off = sun_ang_deg - CL_HALO_DEG;
-			if( off > -1.0 && off < 7.0 )
-			{
-				// A sharp reddish inner edge, a soft bluish-white fade outward, ~1.5 deg wide.
-				float ring = smoothstep( -0.9, 0.3, off ) * exp( -max( off, 0.0 ) / 2.0 );
-				vec3 ring_col = mix( vec3( 1.0, 0.70, 0.52 ), vec3( 0.90, 0.95, 1.0 ), smoothstep( -0.4, 0.9, off ) );
-				float sheet_thin = 1.0 - smoothstep( 2.0, 5.0, thick );
-				float veil = 0.35 + 0.65 * clamp( shape.x, 0.0, 1.0 );
-				float day = smoothstep( -0.02, 0.06, sun_dir.y ) * ( 1.0 - night_amount );
-				// The layers below hide it; its own veil does not.
-				halo += ring_col * ( ring * k.ring * cloud_halo * sheet_thin * veil * day * lit_above * below_it * low_fade * 0.18 * seen );
-			}
+			// Round the sun by day, round a bright moon by night.
+			vec3 rings = cl_halo_ring( sun_ang_deg ) * ( 0.18 * cl_halo_up( sun_dir.y ) * ( 1.0 - night_amount ) );
+			if( moon.w > 0.0 )
+				rings += cl_halo_ring( degrees( 2.0 * asin( clamp( distance( eye, moon.xyz ) * 0.5, 0.0, 1.0 ) ) ) )
+					* ( 0.035 * cl_halo_up( moon.y ) * moon.w * night_amount );
+			float sheet_thin = 1.0 - smoothstep( 2.0, 5.0, thick );
+			float veil = 0.35 + 0.65 * clamp( shape.x, 0.0, 1.0 );
+			// The layers below hide it; its own veil does not.
+			halo += rings * ( k.ring * cloud_halo * sheet_thin * veil * lit_above * below_it * low_fade * seen );
 		}
 		seen *= 1.0 - alpha;
 		if( seen < 0.025 )

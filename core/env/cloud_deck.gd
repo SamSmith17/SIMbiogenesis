@@ -27,8 +27,14 @@ extends RefCounted
 ## Ids are mirrored by the sky shader's constants (Phase 3) and pinned by the
 ## selftest. Never reorder; append only.
 enum Genus { NONE, ST, SC, CU, TCU, CB, NS, AC, AS, CS, CI, CC }
-## How a layer is drawn: a flat sheet, a field of cells, rolls, streaks, towers.
-enum Org { SHEET, CELLS, ROLLS, STREAKS, TOWERS }
+## How a layer is drawn: a flat sheet, a field of cells, rolls, streaks, towers,
+## waves (undulatus: crests standing across the wind).
+enum Org { SHEET, CELLS, ROLLS, STREAKS, TOWERS, WAVES }
+
+## The share of the hours with the best of wave weather in which a genus shows them, and the
+## score taken when the upper air is not known. Estimates.
+const WAVE_SHARE := {Genus.AC: 0.75, Genus.CC: 0.85, Genus.AS: 0.45, Genus.SC: 0.45}
+const WAVE_BLIND := 0.3
 
 const MAX_LAYERS := 3
 const MAX_CELLS := 8
@@ -100,6 +106,13 @@ const TOWER_CB_BULGE_H0 := 0.55
 const TOWER_CB_BULGE_H1 := 0.88
 const TOWER_CB_BULGE_TOP := 0.94
 
+## The halo rule (`ice_halo`). The share of time the crystals are good enough for a ring is
+## set by the first two, over a walk that takes about half a day to change; the temperatures
+## are where clean plates and columns grow. Estimates: no dataset knows crystal shape.
+const HALO_LUCK_FROM := 0.58
+const HALO_LUCK_FULL := 0.86
+const HALO_COLD_FROM_C := -22.0
+const HALO_COLD_FULL_C := -38.0
 ## Hours between the knots of the slow random walks (`_slow_u`).
 const SLOW_U_H := 9.0
 
@@ -268,6 +281,8 @@ static func _derive(s: Dictionary) -> Dictionary:
 	d["wld"] = _num(s, "wind_low_dir", NAN)
 	d["wh"] = _num(s, "wind_high_ms", NAN)
 	d["whd"] = _num(s, "wind_high_dir", NAN)
+	var air: Variant = s.get("air", [])
+	d["air"] = air if air is Array else []
 	d["low_delta"] = clampf(_num(s, "low_delta", 0.0), -1.0, 1.0)
 	d["has_split"] = is_finite(float(d["cc_low"])) or is_finite(float(d["cc_mid"])) \
 		or is_finite(float(d["cc_high"]))
@@ -398,7 +413,7 @@ static func _classify_low(d: Dictionary) -> Dictionary:
 ## Turns one weather sample into a deck. Input keys, any of which may be NAN or
 ## missing: t_c, td_c, precip_mmh, showers_mmh, cc (the live sky cover, 0..1),
 ## cc_low, cc_mid, cc_high, cape, li, fzl_m, wcode, sun_sin_alt, local_hour,
-## doy, lat_deg, wind_low_ms, wind_low_dir, wind_high_ms, wind_high_dir and
+## air (UpperAir.column_at: the wave clouds), doy, lat_deg, wind_low_ms, wind_low_dir, wind_high_ms, wind_high_dir and
 ## low_delta (Microclimate's cloud_delta: it changes the SKY only, as today).
 ##
 ## Returns {layers:[{genus, base_m, top_m, cover, org, seed}], cells:[...],
@@ -508,11 +523,17 @@ static func resolve(s: Dictionary, abs_hour: float, site_seed: int) -> Dictionar
 		var st3: Dictionary = stubs[i]
 		var base := maxf(_fin(float(st3["base"]), 500.0), 0.0)
 		var top := maxf(_fin(float(st3["top"]), base + 300.0), base + 100.0)
-		layers.append({
+		var org := int(st3["org"])
+		if waves(site_seed, abs_hour, int(st3["genus"]), org, base, d["air"]):
+			org = Org.WAVES
+		var ld := {
 			"genus": int(st3["genus"]), "base_m": base, "top_m": top, "cover": c,
-			"org": int(st3["org"]),
+			"org": org,
 			"seed": _mix(hour_seed, int(st3["genus"])) & 0x7FFFFFFF,
-		})
+		}
+		if etage_of(int(st3["genus"])) == 2:
+			ld["ice"] = ice_halo(site_seed, abs_hour, base, float(d["fzl"]), float(d["t"]), maxf(raw_low, raw_mid))
+		layers.append(ld)
 	layers.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["base_m"]) < float(b["base_m"]))
 	while layers.size() > MAX_LAYERS:
 		layers.pop_back()
@@ -528,6 +549,17 @@ static func resolve(s: Dictionary, abs_hour: float, site_seed: int) -> Dictionar
 		if not layers.is_empty():
 			deck["cells"] = _cells(d, abs_hour, site_seed, genus_low)
 	return deck
+
+
+## Whether a layer is drawn in waves now (undulatus). The upper air says how likely it is
+## (UpperAir.wave_score); which hours of a likely day is a slow draw, for the weather models do not
+## resolve the waves. With no upper air it is a small chance.
+static func waves(site_seed: int, abs_hour: float, genus: int, org: int, base_m: float, air: Array) -> bool:
+	if org == Org.TOWERS or not WAVE_SHARE.has(genus):
+		return false
+	var score := UpperAir.wave_score(air, base_m)
+	var share := float(WAVE_SHARE[genus]) * (score if is_finite(score) else WAVE_BLIND)
+	return _slow_u(site_seed, abs_hour, 16 + etage_of(genus)) < share
 
 
 ## The low-layer stub for a genus.
@@ -637,6 +669,7 @@ static func blend(a: Dictionary, b: Dictionary, f: float) -> Dictionary:
 				"cover": lerpf(float(xa["cover"]), float(xb["cover"]), t),
 				"org": int(xa["org"]) if t < 0.5 else int(xb["org"]),
 				"seed": int(xa["seed"]),
+				"ice": lerpf(float(xa.get("ice", 1.0)), float(xb.get("ice", 1.0)), t),
 			})
 		else:
 			var ca := xa.duplicate()
@@ -696,6 +729,8 @@ static func blend_etages(a: Dictionary, b: Dictionary, f: float) -> Dictionary:
 			l = (xa if t < 0.5 else xb).duplicate()
 			for k in ["base_m", "top_m", "cover"]:
 				l[k] = lerpf(float(xa[k]), float(xb[k]), t)
+			if xa.has("ice") or xb.has("ice"):
+				l["ice"] = lerpf(float(xa.get("ice", 1.0)), float(xb.get("ice", 1.0)), t)
 		if float(l["cover"]) >= 0.005:
 			out.append(l)
 			covers.append(float(l["cover"]))
@@ -840,6 +875,11 @@ static func merge_observed(inferred: Dictionary, obs: Dictionary, weight: float,
 	for l in obs.get("layers", []):
 		if bool((l as Dictionary).get("cb", false)) or bool((l as Dictionary).get("tcu", false)):
 			named = true
+	# Nobody reports waves: a reported layer has them where the inferred one did.
+	var wavy := {}
+	for l in inferred.get("layers", []):
+		if int((l as Dictionary).get("org", -1)) == Org.WAVES:
+			wavy[etage_of(int((l as Dictionary).get("genus", 0)))] = true
 	# 1. The reported layers as deck layers.
 	var rep: Array = []
 	var cum_prev := 0.0
@@ -891,6 +931,8 @@ static func merge_observed(inferred: Dictionary, obs: Dictionary, weight: float,
 			_:
 				top = base + 1200.0
 				org = Org.STREAKS
+		if wavy.has(etage_of(g)) and WAVE_SHARE.has(g):
+			org = Org.WAVES
 		rep.append({"genus": g, "base_m": base, "top_m": maxf(top, base + 100.0),
 			"cover": own, "org": org, "seed": _mix(hseed, g) & 0x7FFFFFFF})
 	var vv := _fin(float(obs.get("vv_m", -1.0)), -1.0)
@@ -1073,7 +1115,8 @@ static func _layer(genus: int, base: float, top: float, cover: float, org: int, 
 
 
 ## A forced deck for the look check and the tour. Unknown names give blank().
-## Names: clear, fair_cu, sc_overcast, ns_rain, tcu, cb_anvil, ac, as, cs_halo, ci.
+## Names: clear, fair_cu, sc_overcast, ns_rain, tcu, cb_anvil, ac, as, cs_halo, ci,
+## ac_waves, sc_waves, cc_waves.
 static func preset(name: String) -> Dictionary:
 	var layers: Array = []
 	var cells: Array = []
@@ -1096,6 +1139,12 @@ static func preset(name: String) -> Dictionary:
 			cells.append(_cell(Genus.TCU, -9000.0, -9000.0, 1200.0, 5500.0, 2400.0, 0.0, 0.0, 0.7))
 		"ac":
 			layers.append(_layer(Genus.AC, 4200.0, 4800.0, 0.5, Org.CELLS, 106))
+		"ac_waves":
+			layers.append(_layer(Genus.AC, 4200.0, 4800.0, 0.62, Org.WAVES, 110))
+		"sc_waves":
+			layers.append(_layer(Genus.SC, 1300.0, 1800.0, 0.65, Org.WAVES, 111))
+		"cc_waves":
+			layers.append(_layer(Genus.CC, 8500.0, 9000.0, 0.45, Org.WAVES, 112))
 		"as":
 			layers.append(_layer(Genus.AS, 3000.0, 5500.0, 0.9, Org.SHEET, 107))
 		"cs_halo":
@@ -1118,7 +1167,26 @@ static func _cell(genus: int, x: float, z: float, base: float, top: float, radiu
 		"genus": genus, "id": 0}
 
 
-## Strength of the 22 degree halo: only a high sheet of ice carries one.
+## How good a ring a high layer's ice makes, 0..1. A 22 degree halo needs clean plates and
+## columns a few tens of microns across, turning as they fall, in a THIN cloud:
+##   - cold at the layer's base (from the freezing level and 6.5 K/km; with no freezing level
+##     from the surface, held to 30 C, since a hot afternoon does not reach the cloud). This is
+##     what makes winter the season for it in the subtropics;
+##   - little cloud under it: a sheet over a thick middle deck is too deep for a ring;
+##   - luck. Most cirrostratus makes none, and no weather data says which.
+## The sun's or moon's height is the sky shader's part (cl_halo_up).
+static func ice_halo(site_seed: int, abs_hour: float, base_m: float, fzl_m: float, t_c: float,
+		below: float) -> float:
+	var fz := fzl_m if is_finite(fzl_m) else maxf(minf(_fin(t_c, 15.0), 30.0), 0.0) / 0.0065
+	var t_ice := clampf(-0.0065 * (base_m - fz), -70.0, 0.0)
+	var cold := smoothstep(HALO_COLD_FROM_C, HALO_COLD_FULL_C, t_ice)
+	var thin := 1.0 - smoothstep(0.2, 0.6, _c01(below))
+	var luck := smoothstep(HALO_LUCK_FROM, HALO_LUCK_FULL, _slow_u(site_seed, abs_hour, 16))
+	return cold * thin * luck
+
+
+## Strength of the 22 degree halo: only a high sheet of ice carries one, and only when its ice
+## is good (`ice` on the layer, 1 when a deck does not say: a preset).
 static func halo_of(deck: Dictionary) -> float:
 	var h := 0.0
 	for l in deck.get("layers", []):
@@ -1128,7 +1196,7 @@ static func halo_of(deck: Dictionary) -> float:
 		var hl := _halo_of_type(g, c)
 		if m > 0.0:
 			hl = lerpf(hl, _halo_of_type(int((l as Dictionary).get("genus_b", 0)), c), m)
-		h = maxf(h, hl)
+		h = maxf(h, hl * _c01(float((l as Dictionary).get("ice", 1.0))))
 	return clampf(h, 0.0, 1.0)
 
 
@@ -1352,6 +1420,8 @@ static func describe(deck: Dictionary) -> String:
 		var nm: String = GENUS_NAMES.get(int(l["genus"]), "cloud")
 		if i == 0:
 			nm = nm.substr(0, 1).to_upper() + nm.substr(1)
+		if int(l.get("org", -1)) == Org.WAVES:
+			nm += " in waves"
 		parts.append("%s at %.1f km" % [nm, float(l["base_m"]) / 1000.0])
 	var text := ", ".join(parts) + "."
 	for c in deck.get("cells", []):

@@ -24,7 +24,7 @@ extends SceneTree
 ## Carries EXPECTED_CHECKS: a Godot runtime error aborts the enclosing test
 ## function while the suite still prints PASS.
 
-const EXPECTED_CHECKS := 132
+const EXPECTED_CHECKS := 136
 
 var _fails := 0
 var _checks := 0
@@ -117,7 +117,7 @@ func _test_ids_and_helpers() -> void:
 		and CloudDeck.Genus.CS == 9 and CloudDeck.Genus.CI == 10 and CloudDeck.Genus.CC == 11)
 	_check("organisation ids pinned",
 		CloudDeck.Org.SHEET == 0 and CloudDeck.Org.CELLS == 1 and CloudDeck.Org.ROLLS == 2
-		and CloudDeck.Org.STREAKS == 3 and CloudDeck.Org.TOWERS == 4)
+		and CloudDeck.Org.STREAKS == 3 and CloudDeck.Org.TOWERS == 4 and CloudDeck.Org.WAVES == 5)
 	_check("limits", CloudDeck.MAX_LAYERS == 3 and CloudDeck.MAX_CELLS == 8
 		and CloudDeck.EARTH_R_M == 6371000.0 and CloudDeck.LCL_M_PER_C == 125.0)
 	# Espy 1836: 125 m per degree of dew-point depression.
@@ -255,7 +255,30 @@ func _test_rules() -> void:
 	var cs := CloudDeck.resolve(_s({"cc": 0.85, "cc_high": 0.85}), 17000.5, SITE)
 	_check("cc_high 0.85 is Cs above 5 km", not _layer_of(cs, CloudDeck.Genus.CS).is_empty()
 		and float(_layer_of(cs, CloudDeck.Genus.CS)["base_m"]) >= 5000.0)
-	_check("a Cs sheet carries a 22 degree halo", CloudDeck.halo_of(cs) > 0.5)
+	_check("a Cs sheet with good ice carries a 22 degree halo, and with bad ice none",
+		CloudDeck.halo_of(CloudDeck.preset("cs_halo")) > 0.5
+		and CloudDeck.halo_of({"layers": [{"genus": CloudDeck.Genus.CS, "cover": 0.8, "ice": 0.0}]}) == 0.0)
+	_check("the resolver says how good the ice is", _layer_of(cs, CloudDeck.Genus.CS).has("ice"))
+	# Good ice: cold, nothing thick below, and not often.
+	var lucky := 0
+	var best_h := 0.0
+	var best := 0.0
+	var ice_ok := true
+	for k in 8760:
+		var v := CloudDeck.ice_halo(SITE, 17000.0 + k, 9500.0, 3000.0, 12.0, 0.0)
+		ice_ok = ice_ok and is_finite(v) and v >= 0.0 and v <= 1.0
+		if v > 0.3:
+			lucky += 1
+		if v > best:
+			best = v
+			best_h = 17000.0 + k
+	_check("cold ice is good enough for a halo part of the time only",
+		ice_ok and lucky > 8760 * 0.05 and lucky < 8760 * 0.45, "%d of 8760 h" % lucky)
+	_check("no halo from warm cloud or over a thick deck",
+		CloudDeck.ice_halo(SITE, best_h, 5500.0, 4500.0, 25.0, 0.0) == 0.0
+		and CloudDeck.ice_halo(SITE, best_h, 9500.0, 3000.0, 12.0, 0.8) == 0.0)
+	_check("ice_halo takes a missing freezing level",
+		is_finite(CloudDeck.ice_halo(SITE, best_h, 9500.0, NAN, NAN, NAN)))
 	var ci_n := 0
 	var cs_n := 0
 	var wrong := 0
@@ -669,7 +692,7 @@ func _test_shader_mirror() -> void:
 	for nm: String in CloudDeck.Org.keys():
 		if _int_after(inc, "const int CL_ORG_%s =" % nm) != int(CloudDeck.Org[nm]):
 			org_ok = false
-	_check("the shader's organisation ids are CloudDeck.Org", org_ok and CloudDeck.Org.size() == 5)
+	_check("the shader's organisation ids are CloudDeck.Org", org_ok and CloudDeck.Org.size() == 6)
 	_check("the shader's Earth radius and halo angle are CloudDeck's",
 		absf(_float_after(inc, "const float CL_EARTH_R_KM =") * 1000.0 - CloudDeck.EARTH_R_M) < 0.5
 		and absf(_float_after(inc, "const float CL_HALO_DEG =") - CloudDeck.HALO_DEG) < 1e-6)
@@ -837,7 +860,7 @@ func _test_towers_plumbing() -> void:
 	_check("the layered branch hands the half-resolution towers to clouds_layered when there are cells",
 		i_lay > i_branch and i_read > i_branch and i_read < i_lay
 		and sky.substr(i_branch, i_read - i_branch).contains("if( cloud_cell_count > 0 )")
-		and sky.substr(i_lay, 260).contains("_tw, _tw_th );"))
+		and sky.substr(i_lay, 260).contains("_tw, _tw_th,"))
 	_check("tier 0 lays the towers under the old blocks, with cells and outside the cubemap pass",
 		i_t0 > i_lay and i_t0 < sky.find("//////////////////// CIRRUS", i_branch)
 		and sky.substr(i_t0 - 260, 260).contains("if( cloud_cell_count > 0 && !AT_CUBEMAP_PASS )")

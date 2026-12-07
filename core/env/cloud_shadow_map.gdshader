@@ -39,6 +39,7 @@ uniform vec4 cloud_cells_a[8];      // ( x, z, base y, top y ), world metres
 uniform vec4 cloud_cells_b[8];      // ( radius, anvil base y, anvil radius, maturity )
 uniform vec4 cloud_cells_c[8];      // ( genus id, seed 0..1, 0, 0 )
 uniform int cloud_cell_count = 0;
+uniform vec2 cloud_wave_tune = vec2( 1.0, 1.0 ); // wave clouds: strength, closeness
 uniform vec2 cloud_layer_drift_m[3]; // accumulated drift, metres ( x east, z south ), per etage
 uniform float cloud_ground_y = 0.0;
 uniform float cirrus_direction = 0.2; // the wind's bearing, as the sky reads it
@@ -108,6 +109,9 @@ float cls_layer( int genus, int org, float cover, float towers, vec2 xz, vec2 sl
 	vec2 base_km = centre_km - drift_km;
 	vec2 rel_km = w_km - centre_km;
 	vec3 shape = vec3( 0.0 );
+	vec4 wv = CL_NO_WAVE;
+	if( org == CL_ORG_WAVES )
+		wv = cl_wave( w_km, p, wind_u, cl_wave_len( genus ), foot, cloud_wave_tune );
 	if( genus == CL_GENUS_CU || genus == CL_GENUS_TCU || genus == CL_GENUS_CB )
 	{
 		float heavy = cl_heavy( genus, org, cover, towers );
@@ -119,7 +123,7 @@ float cls_layer( int genus, int org, float cover, float towers, vec2 xz, vec2 sl
 	{
 		float across = org == CL_ORG_ROLLS ? 0.4 : ( org == CL_ORG_SHEET ? 0.65 : 0.8 );
 		shape = cl_stratocumulus( p, cl_aniso( rel_km, base_km, wind_u, across ), cover, foot,
-			org == CL_ORG_SHEET ? 1.0 : 0.3 );
+			org == CL_ORG_SHEET ? 1.0 : 0.3, wv );
 	}
 	else if( genus == CL_GENUS_ST )
 	{
@@ -134,11 +138,11 @@ float cls_layer( int genus, int org, float cover, float towers, vec2 xz, vec2 sl
 		float lumpy = org == CL_ORG_TOWERS ? 1.0 : 0.0;
 		float across = ( org == CL_ORG_ROLLS || org == CL_ORG_STREAKS ) ? 0.45 : 1.0;
 		shape = cl_cellular( p, cl_aniso( rel_km, base_km, wind_u, across ), cover, foot,
-			mix( 0.2, 0.3, lumpy ), lumpy );
+			mix( 0.2, 0.3, lumpy ), lumpy, wv );
 	}
 	else if( genus == CL_GENUS_AS )
 	{
-		shape = cl_veil_sheet( p, p, cover, foot, 0.0 );
+		shape = cl_veil_sheet( p, p, cover, foot, 0.0, wv );
 	}
 	return clamp( shape.x, 0.0, 1.0 ) * cl_opacity( genus ) * cl_faint( cover );
 }

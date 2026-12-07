@@ -239,6 +239,8 @@ func _arm(main: Node, now: Dictionary) -> void:
 		drift = PackedVector2Array([Vector2.ZERO, Vector2.ZERO, Vector2.ZERO])
 	_mat.set_shader_parameter("cloud_layer_drift_m", drift)
 	_mat.set_shader_parameter("cirrus_direction", _wind_direction(main))
+	if main.has_method("cloud_wave_tune"):
+		_mat.set_shader_parameter("cloud_wave_tune", main.call("cloud_wave_tune"))
 	_centre = now["centre"]
 	_mat.set_shader_parameter("win_centre", _centre)
 	_mat.set_shader_parameter("win_extent", CloudShadowMath.WINDOW_M)

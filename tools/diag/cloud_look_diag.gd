@@ -9,7 +9,7 @@ extends SceneTree
 ## possible. It is also the quickest way to see a sky shader COMPILE error
 ## (they print here; headless has no renderer).
 ##   Godot --path . --windowed --resolution 1280x720 --script tools/diag/cloud_look_diag.gd -- --out=<png>
-##     [--only=fair_cu,ci] [--views=wide,up60,horizon_sun,horizon_anti,sun,tower,tower_wide,anvil]
+##     [--only=fair_cu,ci] [--views=wide,up60,horizon_sun,horizon_anti,sunset,sun,tower,tower_wide,anvil]
 ##     [--no-layers]  the convective towers alone
 ##     [--sun-az=0]  the sun's bearing, degrees from south toward west (the presets' storm
 ##                   cells stand to the north: 0 lights the side you see, 180 backlights them)
@@ -157,7 +157,7 @@ func _run() -> void:
 	var eye := Vector3(0.0, _cam_y, 0.0)
 	for r in names.size():
 		var pname := str(names[r])
-		var deck: Dictionary = CloudDeck.preset(pname)
+		var deck: Dictionary = _deck_of(pname)
 		var total := float(deck.get("total_cover", 0.0))
 		var u: Dictionary = CloudDeck.to_uniforms(deck, 0.0)
 		for k in u:
@@ -212,6 +212,11 @@ func _run() -> void:
 				elif view == "anvil":
 					pitch = 62.0
 					cam.fov = 90.0
+			elif view == "sunset":
+				# The sun low in the frame and the cloud deck over it, as a sunset is photographed.
+				d = bearing
+				pitch = 22.0
+				cam.fov = 70.0
 			elif view == "sun":
 				d = bearing
 				pitch = _sun_alt
@@ -231,3 +236,20 @@ func _run() -> void:
 	var err := sheet.save_png(_out)
 	print("cloud_look_diag: wrote %s (%d x %d) err %d" % [_out, sheet.get_width(), sheet.get_height(), err])
 	quit(0)
+
+
+## A preset, or presets stacked into one deck: "ac+sc_overcast".
+func _deck_of(pname: String) -> Dictionary:
+	if not pname.contains("+"):
+		return CloudDeck.preset(pname)
+	var deck: Dictionary = {}
+	for part in pname.split("+", false):
+		var d: Dictionary = CloudDeck.preset(part)
+		if deck.is_empty():
+			deck = d.duplicate(true)
+		else:
+			(deck["layers"] as Array).append_array((d["layers"] as Array).duplicate(true))
+	var layers: Array = deck["layers"]
+	layers.sort_custom(func(a, b): return float(a["base_m"]) < float(b["base_m"]))
+	layers.resize(mini(layers.size(), CloudDeck.MAX_LAYERS))
+	return deck

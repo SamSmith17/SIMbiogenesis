@@ -97,9 +97,13 @@ var _video_dt := 0.0
 var _video_hps := 0.0
 var _ws: Node = null
 var _connected := false
+var _air: UpperAirService = UpperAirService.new()
 
 
 func _ready() -> void:
+	_air.name = "UpperAir"
+	add_child(_air)
+	_air.upper_air_ready.connect(_on_data_changed)
 	_connect_sources()
 
 
@@ -133,6 +137,11 @@ func _on_data_changed(_a: Variant = null, _b: Variant = null, _c: Variant = null
 # --------------------------------------------------------------------------
 # The public API
 # --------------------------------------------------------------------------
+
+## The upper-air data the wave clouds read (checks: `forced_column`, `pending()`).
+func upper_air() -> UpperAirService:
+	return _air
+
 
 ## Pins the sky to a deck (a CloudDeck.preset, a hand-built one) until
 ## clear_forced(). Clear-sky override still wins.
@@ -473,7 +482,8 @@ func _weather_deck(clock: CelestialClock, lat: float, lon: float, h: float, cove
 		var site := CloudDeck.site_seed(lat, lon)
 		for hh in [h0, h0 + 1]:
 			if not _memo.has(hh):
-				var s := CloudDeckSampler.sample_abs(_ws, clock, lat, float(hh), {"ground_asl_m": asl})
+				var s := CloudDeckSampler.sample_abs(_ws, clock, lat, float(hh), {"ground_asl_m": asl,
+					"air": _air.column_at(lat, lon, utc_unix_of(clock, float(hh)), asl)})
 				var d := CloudDeck.resolve(s, float(hh), site)
 				var conv := false
 				for l in d.get("layers", []):

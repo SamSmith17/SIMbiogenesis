@@ -2275,6 +2275,10 @@ func set_cirrus_user_scale( value: float ) -> void :
 func get_cirrus_user_scale() -> float :
 	return cirrus_user_scale
 
+# The layered sky's wave clouds: ( how strong, how close the crests stand ).
+func cloud_wave_tune() -> Vector2 :
+	return Vector2( cirrus_wave_intensity_scale, cirrus_wave_frequency_scale )
+
 func set_cirrus_wave_frequency_scale( value: float ) -> void :
 	cirrus_wave_frequency_scale = value
 
@@ -3850,7 +3854,8 @@ func _update_clouds() -> void :
 	mat.set_shader_parameter( "cirrus_uv_offset", _cirrus_uv_offset )
 	mat.set_shader_parameter( "cirrus_direction", _cloud_pattern_ang / TAU )
 	
-	# Mackerel sky dynamically tied to cloud speed
+	_sky_set( mat, "cloud_wave_tune", cloud_wave_tune() )
+	# The old flat sky's mackerel waves, tied to the cloud speed
 	var wave_freq = (10.0 + _current_cirrus_vel.length() * 5.0) * cirrus_wave_frequency_scale
 	var wave_int = clampf(_current_cirrus_vel.length() * 0.25, 0.1, 0.7) * cirrus_wave_intensity_scale
 	mat.set_shader_parameter( "cirrus_wave_frequency", wave_freq )

@@ -150,7 +150,7 @@ static func _new_track(l: Dictionary, cover: float, towers: float) -> Dictionary
 	return {"etage": CloudDeck.etage_of(g), "genus": g, "org": int(l.get("org", 0)),
 		"genus_b": g, "org_b": int(l.get("org", 0)), "m": 0.0,
 		"base": base, "thick": maxf(float(l.get("top_m", base)) - base, 1.0),
-		"cover": cover, "towers": towers, "seed": int(l.get("seed", 0)), "wanted": true}
+		"cover": cover, "towers": towers, "seed": int(l.get("seed", 0)), "ice": float(l.get("ice", 1.0)), "wanted": true}
 
 
 ## Which wanted layer each track follows: {of: [index or -1 per track], fresh: [wanted layers
@@ -223,6 +223,7 @@ func _follow(t: Dictionary, w: Dictionary, dt: float, has_cells: bool, drift_ms:
 		t["thick"] = lerpf(float(t["thick"]), want_thick, 1.0 - exp(-dt / THICK_TAU_S))
 	t["cover"] = _ease(cover, clampf(float(w.get("cover", 0.0)), 0.0, 1.0), dt, COVER_TAU_S, 0.001)
 	t["towers"] = _ease(float(t["towers"]), 1.0 if has_cells else 0.0, dt, TOWER_TAU_S, 0.004)
+	t["ice"] = _ease(float(t["ice"]), float(w.get("ice", 1.0)), dt, THICK_TAU_S, 0.004)
 	t["seed"] = int(w.get("seed", 0))
 
 
@@ -313,6 +314,7 @@ func _compose(target: Dictionary) -> Dictionary:
 			"cover": float(td["cover"]), "org": int(td["org"]), "seed": int(td["seed"]),
 			"genus_b": int(td["genus_b"]), "org_b": int(td["org_b"]),
 			"morph": smoothstep(0.0, 1.0, float(td["m"])), "towers": float(td["towers"]),
+			"ice": float(td["ice"]),
 		})
 		covers.append(float(td["cover"]))
 	layers.sort_custom(func(p: Dictionary, q: Dictionary) -> bool: return float(p["base_m"]) < float(q["base_m"]))
