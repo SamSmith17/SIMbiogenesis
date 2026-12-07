@@ -1841,6 +1841,13 @@ Godot.exe.exe --headless --path . --script vegetation/veg_select_detect_selftest
 tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/veg_select_detect_check.gd -Timeout 900
 # In-game "Restore an earlier vegetation look" round trip (sandbox):
 tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/veg_look_restore_check.gd
+# Weather data (offline - WeatherService on canned files and a pinned "now": which dataset answers an hour as it goes
+# from forecast to analysis to reanalysis, New Year, half-hour reads, another place's data never answering (the
+# Portugal -> Bemis bug), retries, SiteClimate, WeatherProvenance). EXPECTED_CHECKS (60); --import first:
+Godot.exe.exe --headless --path . --script core/weather/weather_service_selftest.gd
+# The same in a world (WINDOWED, sandbox; also with -UserArgs @("--window-size=1280x720")): card == hover == service,
+# another world's generated year left in memory is dropped, no data = a marked estimate, a lone HA sensor:
+#   tools\harness.ps1 -World w6b17134d011f -RunScript res://tools/checks/weather_site_switch_check.gd -Label weather_switch
 # Extreme weather (offline — core/weather/): hazard catalog + VTEC mapping, the
 # HazardState algebra (blank() is the IDENTITY element, combine() commutative,
 # worst-wins optics / multiplying energy), Koschmieder + IMPROVE visibility
@@ -13001,17 +13008,51 @@ functions, so they follow for free), persists to `user://location_prefs.cfg`
 
 ## Weather (Open-Meteo)
 
-`core/weather_service.gd` (autoload `WeatherService`): two data sources,
-seamlessly merged in `sample()`:
-- **Archive** (`archive-api.open-meteo.com`): one full calendar year of hourly
-  data cached at `user://weather_cache/`. Sim years without complete archive
-  coverage (current/future) substitute the latest complete year via
-  `effective_year()`.
-- **Forecast** (`api.open-meteo.com`): 5 past + 16 future days (~21-day window),
-  fetched daily when `_sim_year == current calendar year`. Stored in
-  `_forecast_series` with `_forecast_start_hoy` (hour-of-year of first entry).
-  `sample()` silently prefers forecast data for dates in the window; archive is
-  the fallback. No UTC conversion — `timezone=auto` + pure calendar arithmetic.
+`core/weather_service.gd` (autoload `WeatherService`). Reworked 2026-12-07 after
+Bemis Hall showed 84 °F over a hover reading 40 °F: weather GENERATED for a
+Portugal world stayed in the autoload, `covers()` was false at the next world,
+and SolarUI ran on an invented 15–38 °C curve.
+- **Four kinds of data**, each stamped with its place and DROPPED when the
+  place changes (`_note_site`): the forecast window (14 days back, 16 ahead,
+  refetched after 3 h), this year's archive (1 January to today, daily), a full
+  year's archive (the sim year, else the latest complete year as a stand-in,
+  `effective_year()`), and generated years.
+- **`_read()` is the ONE rule for which answers an instant**, in absolute time:
+  - ahead of now: the forecast, then generated weather;
+  - gone by: the archive of its OWN year once SETTLED (the file fetched ≥ 6 days
+    after that hour, `ARCHIVE_SETTLE_SEC`), before that the live feed's
+    analysis of it, then whatever the archive has;
+  - last, another year as a stand-in, which says so (`archive_substitute`).
+
+  So a predicted hour becomes its analysis and then the reanalysis by itself.
+  ERA5 runs ~5 days behind and Open-Meteo fills the gap with model hours and no
+  nulls, so a file's newest days cannot be told by holes.
+- **Every accessor takes `year` LAST. Pass the year of the instant you ask
+  about** (a new caller that leaves it out reads the clock's year, wrong across
+  New Year and in renders). Rain and sunlight are sums of the hour BEFORE the
+  stamp, so they are read half an hour later in the file (`t + 0.5 h`).
+- `sample_info(...)` = the source of one reading; `WeatherProvenance` (pure,
+  core/weather/) is the ONE set of words for it (card, hover, chip). The hover
+  shows the values ON the card, never a second read of the service.
+- `SiteClimate` (pure) = the temperature used when there is no data (latitude,
+  day, hour). The card marks it "~" and the chip "estimate". Never a constant
+  or a fixed curve, and an unknown value is NAN ("—"), never the last one.
+- `data_rev` moves when a dataset is loaded, replaced or dropped: put it in the
+  key of any cache built from weather. `full_year_of(lat, lon)` /
+  `has_full_year`: whole-year users (Site Report, greenhouse year, wind, CSP,
+  challenges) need a full year and must read THAT year.
+- Failed fetches retry by themselves, 15 s doubling to 15 min.
+- **Live (Home Assistant) mode:** the weather data is applied first and linked
+  sensors are laid over it. An unlinked value used to freeze, and a lone
+  temperature sensor cleared the sky. Cloud from a measured sunlight sensor is
+  Haurwitz 1945 + Kasten & Czeplak 1980 (`_cloud_cover_from_ghi`).
+- `AirQualityService` and `ClimateProjectionService` check the place too
+  (`has_projection()`), the former aligning its file's UTC offset to the clock.
+- Gates: `core/weather/weather_service_selftest.gd` (offline, 60, a pinned
+  "now") and `tools/checks/weather_site_switch_check.gd` (Validation list).
+- ⚠ Rain and sunlight moved by half an hour, so the pinned sim hashes
+  (`flow_step_bench`, `fidelity_pin`, `dc_energy_pin`) from before 2026-12-07 may
+  not match: take the before-hash again on the same build.
 
 Variables: shortwave_radiation, diffuse_radiation, wind_speed_10m,
 temperature_2m, precipitation, cloud_cover.
@@ -13037,7 +13078,7 @@ Feb 29 (`to_common_year`) before the engines see them. Checks:
 `_test_weather_leap_index` in source_physics_selftest, and on the world
 `tools\harness.ps1 -World w6ad922917357 -RunScript res://tools/checks/weather_leap_probe.gd`.
 UI indicators: 🌤 green-teal = live forecast; 🌎 blue = historical archive;
-📡 = live HA; 🔄 = synthetic.
+📡 = live HA; 🎲 = generated; "🌎 2025" = another year standing in; "· estimate" = no data.
 **No manual weather picker.** Open-Meteo drives automatically whenever a dataset
 covers the location (synthetic only fills offline/uncovered gaps); solar_ui
 `_update_weather` always calls `_try_apply_open_meteo_weather()`. The bottom-bar

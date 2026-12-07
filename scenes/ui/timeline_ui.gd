@@ -935,6 +935,12 @@ func set_weather_link_display(tip: String, mod: Color) -> void:
 		_weather_card.call("set_link_display", tip, mod)
 
 
+## SolarUI.weather_info(): where the next set_weather_stats values come from.
+func set_weather_info(info: Dictionary) -> void:
+	if is_instance_valid(_weather_card) and _weather_card.has_method("set_weather_info"):
+		_weather_card.call("set_weather_info", info)
+
+
 ## All inputs SI units (°C, m/s, mm/h, mm); the card converts per its unit pref.
 func set_weather_stats(rad: float, temp_c: float, hum: float,
 		wind_ms: float, wind_deg: float, rain_mmh: float, rain_24h_mm: float) -> void:
@@ -1651,7 +1657,7 @@ func _draw_track_inner() -> void:
 				if _md.x > 0:
 					_rec = WeatherService.get_records(_md.x, _md.y)
 					if not _rec.is_empty():
-						_sim_t = WeatherService.temperature_c(_md.x, _md.y, 12.0)
+						_sim_t = WeatherService.temperature_c(_md.x, _md.y, 12.0, _md.z)
 				_weather_pip_cache[_day_key] = {"rec": _rec, "sim_t": _sim_t, "t": _pip_now}
 			if not _rec.is_empty():
 				var _px_pip: float = (_d_pip * 24.0 - win_start) / span * w
@@ -2728,8 +2734,8 @@ func _draw_weather_lane(td : TimelineTrackDef, lane_rect : Rect2, win_start : fl
 	if ws == null or ch.is_empty():
 		return
 	var g := _lane_grid(lane_rect, win_start, span, 0.0)
-	var reader := func(acc : String, m : int, d : int, h : float) -> float:
-		return float(ws.call(acc, m, d, h))
+	var reader := func(acc : String, m : int, d : int, h : float, y : int) -> float:
+		return float(ws.call(acc, m, d, h, y))
 	var wch := td.channel
 	var ww := float(g["w"])
 	var bins : Dictionary = _lane_bins_sliced(td, g, 10.0, func(i0 : int, n : int) -> Dictionary:
@@ -5258,14 +5264,15 @@ func _update_track_alert_tooltip(mouse_pos: Vector2) -> void:
 
 ## Converts absolute hours to (month, day) using the same calendar arithmetic
 ## as _short_date_for_abs(). Returns Vector2i(-1, -1) on failure.
-func _month_day_for_abs(abs_hours: float) -> Vector2i:
+## (month, day, year).
+func _month_day_for_abs(abs_hours: float) -> Vector3i:
 	var clk : CelestialClock = _track_clock()
 	if clk == null:
-		return Vector2i(-1, -1)
+		return Vector3i(-1, -1, 0)
 	var dd: Dictionary = clk.abs_hours_to_date(abs_hours)
 	if dd.is_empty():
-		return Vector2i(-1, -1)
-	return Vector2i(int(dd.get("month", 1)), int(dd.get("day", 1)))
+		return Vector3i(-1, -1, 0)
+	return Vector3i(int(dd.get("month", 1)), int(dd.get("day", 1)), int(dd.get("year", 0)))
 
 
 func _mk_play_btn() -> Button:

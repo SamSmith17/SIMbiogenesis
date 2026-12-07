@@ -56,6 +56,11 @@ var _stat_row: Control = null
 var _last := {"rad": NAN, "temp_c": NAN, "hum": NAN, "wind_ms": NAN,
 		"wind_deg": NAN, "rain_mmh": NAN, "rain_24h_mm": NAN}
 
+# Where they come from (SolarUI.weather_info()), and what the pointer is on.
+var _info: Dictionary = {"source": "none"}
+var _tip_key := ""
+var _tip_anchor: Control = null
+
 # Provenance tooltip (own panel on the UILayer so the card doesn't clip it).
 var _tip_panel: PanelContainer = null
 var _tip_var_lbl: Label = null
@@ -99,6 +104,20 @@ func set_weather_stats(rad: float, temp_c: float, hum: float,
 	_last = {"rad": rad, "temp_c": temp_c, "hum": hum, "wind_ms": wind_ms,
 			"wind_deg": wind_deg, "rain_mmh": rain_mmh, "rain_24h_mm": rain_24h_mm}
 	_render_stats()
+	# The hover describes the numbers on the card, so it follows them.
+	if not _tip_key.is_empty() and is_instance_valid(_tip_anchor):
+		_show_tooltip(_tip_key, _tip_anchor)
+
+
+func set_weather_info(info: Dictionary) -> void:
+	_info = info
+
+
+## The source of one value: a linked sensor, or the weather data's.
+func info_for(key: String) -> Dictionary:
+	if (_info.get("ha", []) as Array).has(key):
+		return {"source": "ha"}
+	return _info
 
 
 func set_source_display(caption: String, mod: Color, tip: String) -> void:
@@ -193,7 +212,6 @@ func _build_content() -> void:
 	_temp_lbl.add_theme_font_size_override("font_size", 30)
 	_temp_lbl.add_theme_color_override("font_color", Color(1.00, 0.55, 0.30, 1.0))
 	_temp_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_temp_lbl.tooltip_text = "Air temperature (hover a tile below for data provenance)"
 	_temp_lbl.mouse_filter = Control.MOUSE_FILTER_STOP
 	_temp_lbl.mouse_entered.connect(_on_tile_entered.bind("temp", _temp_lbl))
 	_temp_lbl.mouse_exited.connect(_on_tile_exited)
@@ -321,6 +339,8 @@ func _render_stats() -> void:
 			_temp_lbl.text = "%.0f°F" % (temp_c * 9.0 / 5.0 + 32.0)
 		else:
 			_temp_lbl.text = "%.0f°C" % temp_c
+		if is_finite(temp_c) and WeatherProvenance.is_estimate(info_for("temp")):
+			_temp_lbl.text = "~" + _temp_lbl.text
 	if _rad_lbl != null:
 		_rad_lbl.text = "—" if is_nan(rad) else "%.0f" % rad
 	if _hum_lbl != null:
@@ -334,7 +354,9 @@ func _render_stats() -> void:
 				spd += " " + _deg_to_compass(wind_deg)
 			_wind_lbl.text = spd
 	if _rain_lbl != null:
-		if is_nan(rain_mmh) or rain_mmh < 0.05:
+		if is_nan(rain_mmh):
+			_rain_lbl.text = "—"
+		elif rain_mmh < 0.05:
 			_rain_lbl.text = "dry"
 		elif _use_imperial:
 			_rain_lbl.text = '%.2f"' % (rain_mmh / 25.4)
@@ -499,10 +521,14 @@ func _mk_tip_label(parent: Control, color: Color, font_size: int) -> Label:
 
 
 func _on_tile_entered(key: String, anchor: Control) -> void:
+	_tip_key = key
+	_tip_anchor = anchor
 	_show_tooltip(key, anchor)
 
 
 func _on_tile_exited() -> void:
+	_tip_key = ""
+	_tip_anchor = null
 	if _tip_panel != null:
 		_tip_panel.visible = false
 
@@ -518,23 +544,7 @@ func _show_tooltip(key: String, anchor: Control) -> void:
 	var year_v: Variant = main.get("year")
 	var sim_year := int(year_v) if year_v != null else 0
 
-	_ensure_solar_ref()
-	var ha_active := false
-	if _solar_ui != null:
-		var wlm: Variant = _solar_ui.get("_weather_live_mode")
-		ha_active = bool(wlm) if wlm != null else false
-
-	var source := WeatherService.get_sample_source(month, day, hour, ha_active)
-	var src_str: String
-	match source:
-		"forecast":
-			src_str = "Open-Meteo GFS Forecast  (GFS/ERA5 blend)"
-		"ha":
-			src_str = "Home Assistant"
-		"archive_current":
-			src_str = "Open-Meteo ERA5 Archive, this year  (~25 km grid)"
-		_:
-			src_str = "Open-Meteo ERA5 Archive  (~25 km grid)"
+	var src_str := WeatherProvenance.describe(info_for(key), sim_year, int(Time.get_unix_time_from_system()))
 
 	var mo_name: String = MONTH_NAMES[clampi(month - 1, 0, 11)]
 	var h_int := int(hour)
@@ -545,10 +555,8 @@ func _show_tooltip(key: String, anchor: Control) -> void:
 	var lon := float(main.get("longitude") if main.get("longitude") != null else 0.0)
 	var stn_name := NwsZoneService.get_station_name(lat, lon)
 	var stn_icao := NwsZoneService.get_station_icao(lat, lon)
-	var stn_str: String
-	if stn_name.is_empty():
-		stn_str = "Nearest NWS station:  — (loading…)"
-	else:
+	var stn_str := ""
+	if not stn_name.is_empty():
 		stn_str = I18n.f("Nearest NWS station:  {stn_name}  ({stn_icao})", {"stn_name": stn_name, "stn_icao": stn_icao})
 
 	var var_names := {
@@ -558,46 +566,57 @@ func _show_tooltip(key: String, anchor: Control) -> void:
 	}
 	_tip_var_lbl.text = var_names.get(key, key.to_upper())
 	_tip_val_lbl.add_theme_color_override("font_color", C_TEXT)
-	_tip_val_lbl.text = _value_str_for_key(key, month, day, hour)
+	_tip_val_lbl.text = _value_str_for_key(key)
 	_tip_time_lbl.text = time_str
 	_tip_src_lbl.text = src_str
 	_tip_stn_lbl.text = stn_str
+	_tip_stn_lbl.visible = not stn_str.is_empty()
 
 	_tip_panel.visible = true
 	_tip_panel.reset_size()
 	var panel_sz := _tip_panel.get_combined_minimum_size()
 	var anchor_rect := anchor.get_global_rect()
 	var vp_sz := get_viewport().get_visible_rect().size
-	var px := clampf(anchor_rect.position.x, 4.0, vp_sz.x - panel_sz.x - 4.0)
-	var py := clampf(anchor_rect.position.y - panel_sz.y - 6.0, 4.0, vp_sz.y - panel_sz.y - 4.0)
-	_tip_panel.position = Vector2(px, py)
+	# Over the card where there is room, else beside it: the card stands at the
+	# top of the screen, and the box used to lie on the number it explains.
+	var card := get_global_rect()
+	var at := Vector2(anchor_rect.position.x, card.position.y - panel_sz.y - 6.0)
+	if at.y < 4.0:
+		at = Vector2(card.end.x + 8.0, card.position.y)
+		if at.x + panel_sz.x > vp_sz.x - 4.0:
+			at.x = card.position.x - panel_sz.x - 8.0
+	_tip_panel.position = Vector2(clampf(at.x, 4.0, maxf(4.0, vp_sz.x - panel_sz.x - 4.0)),
+			clampf(at.y, 4.0, maxf(4.0, vp_sz.y - panel_sz.y - 4.0)))
 
 
-func _value_str_for_key(key: String, month: int, day: int, hour: float) -> String:
+## The value on the card, with more digits. It used to read WeatherService
+## again here, and so could show another number than the card beside it.
+func _value_str_for_key(key: String) -> String:
 	match key:
 		"rad":
-			var v := WeatherService.solar_radiation_wm2(month, day, hour)
+			var v := float(_last["rad"])
 			return "%.0f W/m²" % v if not is_nan(v) else "—"
 		"temp":
-			var v := WeatherService.temperature_c(month, day, hour)
+			var v := float(_last["temp_c"])
 			if is_nan(v): return "—"
 			return "%.0f °F  (%.1f °C)" % [v * 9.0 / 5.0 + 32.0, v] if _use_imperial else "%.1f °C" % v
 		"hum":
-			var v := WeatherService.humidity_pct(month, day, hour)
+			var v := float(_last["hum"])
 			return "%.0f %%" % v if not is_nan(v) else "—"
 		"wind":
-			var v := WeatherService.wind_speed_ms(month, day, hour)
+			var v := float(_last["wind_ms"])
 			if is_nan(v): return "—"
-			var d := WeatherService.wind_direction_deg(month, day, hour)
+			var d := float(_last["wind_deg"])
 			var dir_str := "  " + _deg_to_compass(d) if not is_nan(d) else ""
 			return (I18n.f("{value} mph  ({value_2} m/s){dir}", {"value": "%.0f" % (v * 2.23694), "value_2": "%.1f" % v, "dir": dir_str})) if _use_imperial \
 					else ("%.1f m/s%s" % [v, dir_str])
 		"rain":
-			var v := WeatherService.rain_rate_mmh(month, day, hour)
-			if is_nan(v) or v < 0.05: return "dry"
+			var v := float(_last["rain_mmh"])
+			if is_nan(v): return "—"
+			if v < 0.05: return "dry"
 			return '%.2f"/hr' % (v / 25.4) if _use_imperial else I18n.f("{value} mm/h", {"value": "%.1f" % v})
 		"rain24":
-			var v := WeatherService.rain_24h_mm(month, day, hour)
+			var v := float(_last["rain_24h_mm"])
 			if is_nan(v): return "—"
 			return '%.2f" (24h)' % (v / 25.4) if _use_imperial else I18n.f("{value} mm (24h)", {"value": "%.1f" % v})
 	return "—"

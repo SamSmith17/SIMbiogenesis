@@ -16,7 +16,7 @@ const KINETIC_SLAB_HEIGHT_M := 10.0
 ## Sample atmosphere at a calendar instant. `ws` is WeatherService or null.
 ## Returns {wind_ms, temp_c, humidity_pct, cloud_frac, rain_mmh, has_real}.
 static func sample(lat: float, lon: float, month: int, day: int, hour: float,
-		ws: Node = null) -> Dictionary:
+		ws: Node = null, year: int = 0) -> Dictionary:
 	var out := {
 		"wind_ms": 0.0,
 		"temp_c": 20.0,
@@ -27,27 +27,28 @@ static func sample(lat: float, lon: float, month: int, day: int, hour: float,
 	}
 	if ws == null:
 		return out
+	out["temp_c"] = SiteClimate.temp_on(lat, month, day, hour)
 	if not ws.has_method("covers") or not bool(ws.call("covers", lat, lon)):
 		return out
 	out["has_real"] = true
 	if ws.has_method("wind_speed_ms"):
-		var w: float = float(ws.call("wind_speed_ms", month, day, hour))
+		var w: float = float(ws.call("wind_speed_ms", month, day, hour, year))
 		if not is_nan(w):
 			out["wind_ms"] = maxf(0.0, w)
 	if ws.has_method("temperature_c"):
-		var t: float = float(ws.call("temperature_c", month, day, hour))
+		var t: float = float(ws.call("temperature_c", month, day, hour, year))
 		if not is_nan(t):
 			out["temp_c"] = t
 	if ws.has_method("humidity_pct"):
-		var h: float = float(ws.call("humidity_pct", month, day, hour))
+		var h: float = float(ws.call("humidity_pct", month, day, hour, year))
 		if not is_nan(h):
 			out["humidity_pct"] = clampf(h, 0.0, 100.0)
 	if ws.has_method("cloud_cover_frac"):
-		var c: float = float(ws.call("cloud_cover_frac", month, day, hour))
+		var c: float = float(ws.call("cloud_cover_frac", month, day, hour, year))
 		if not is_nan(c):
 			out["cloud_frac"] = clampf(c, 0.0, 1.0)
 	if ws.has_method("rain_rate_mmh"):
-		var r: float = float(ws.call("rain_rate_mmh", month, day, hour))
+		var r: float = float(ws.call("rain_rate_mmh", month, day, hour, year))
 		if not is_nan(r):
 			out["rain_mmh"] = maxf(0.0, r)
 	return out

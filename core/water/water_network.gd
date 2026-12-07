@@ -1017,7 +1017,7 @@ func rain_mmh_at(abs_h: float) -> float:
 	if ws.has_method("covers") and not bool(ws.call("covers", lat, lon)):
 		return 0.0
 	var d: Dictionary = (clock as Object).call("abs_hours_to_date", abs_h)
-	return float(ws.call("rain_rate_mmh", int(d["month"]), int(d["day"]), float(d["day_time"])))
+	return float(ws.call("rain_rate_mmh", int(d["month"]), int(d["day"]), float(d["day_time"]), int(d["year"])))
 
 
 ## rain_mmh_at for the rain history's samples, now_h − (k + 0.5)·HISTORY_STEP_H
@@ -1046,6 +1046,7 @@ func rain_mmh_series(now_h: float, samples: int) -> PackedFloat64Array:
 	var day_n := -1
 	var mo := 1
 	var dd := 1
+	var yr := 0
 	for k in samples:
 		var h := now_h - (float(k) + 0.5) * StreamRunoff.HISTORY_STEP_H
 		# CelestialClock.abs_hours_to_date's day and day_time.
@@ -1054,9 +1055,10 @@ func rain_mmh_series(now_h: float, samples: int) -> PackedFloat64Array:
 			var d: Dictionary = (clock as Object).call("abs_hours_to_date", h)
 			mo = int(d["month"])
 			dd = int(d["day"])
+			yr = int(d["year"])
 			day_n = total_days
 		var rem := h - float(total_days) * CelestialClock.HOURS_IN_DAY
-		out[k] = float(ws.call("rain_rate_mmh", mo, dd, rem))
+		out[k] = float(ws.call("rain_rate_mmh", mo, dd, rem, yr))
 	return out
 
 

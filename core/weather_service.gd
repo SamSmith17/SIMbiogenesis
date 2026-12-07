@@ -1,16 +1,31 @@
 extends Node
 
-## WeatherService — real historical weather from the Open-Meteo archive API.
+## WeatherService — the weather of the active place, from Open-Meteo.
 ##
-## Fetches one calendar year of hourly data for the active sim location and
-## exposes time-indexed accessors the simulation samples every tick. Data is
-## cached under user://weather_cache/ so each location/year is fetched once.
+## API: https://open-meteo.com/ — no key required, CC BY 4.0. Four kinds of
+## data, all hourly, each stamped with the place it is for:
 ##
-## API: https://open-meteo.com/ — archive endpoint, no key required,
-## CC BY 4.0. Archive coverage runs from 1940 to ~5 days before today, so a
-## sim year whose data is incomplete (the current or a future year)
-## substitutes the latest complete calendar year as a representative real
-## weather year (`effective_year`).
+##   the FORECAST window    14 days back, 16 ahead, refetched every few hours
+##   this year's ARCHIVE    1 January to today, refetched once a day
+##   a full year's ARCHIVE  the sim year, or the latest complete year as a
+##                          stand-in for a year that has none (effective_year)
+##   GENERATED years        made by the stochastic generator, on request
+##
+## Which one answers for an instant is decided in ONE place, _read(), in
+## absolute time (the year counts, so a date across New Year is right):
+##
+##   1. an hour still ahead of now: the forecast (over generated weather only
+##      for FORECAST_OVERRIDE_DAYS), then generated weather
+##   2. an hour gone by: the archive of its own year once it has SETTLED. The
+##      archive's newest days are themselves model output, replaced by the
+##      reanalysis days later, so until then the live feed's analysis is used
+##   3. the forecast window's analysis of the past days, then whatever the
+##      archive has
+##   4. another year's archive as a stand-in, and it says so ("archive_substitute")
+##
+## So a predicted hour becomes the analysis of it, and then the reanalysis,
+## without anyone asking. A dataset of another place never answers: they are
+## dropped when the place changes (_note_site).
 ##
 ## Offline behavior: every accessor returns NAN when data is unavailable;
 ## consumers must keep their synthetic fallbacks.
@@ -77,8 +92,9 @@ const SKY_ARCHIVE_VARS := "cloud_cover_mid,cloud_cover_high,weather_code"
 const SKY_CACHE_VERSION := "v1"
 ## A failed sidecar month is not asked again for this long.
 const SKY_RETRY_SEC := 600
-## Re-fetch the live forecast when older than this (models update several times/day).
-const FORECAST_MAX_AGE_SEC := 6 * 3600
+## Re-fetch the live forecast when older than this (the short-range models
+## update hourly, the global ones every six hours).
+const FORECAST_MAX_AGE_SEC := 3 * 3600
 ## Bump when the generation schema/output changes. v11 = selectable engine
 ## (parametric vs block-bootstrap resampler) recorded in the cache key + payload.
 const GEN_CACHE_VERSION := "v11"
@@ -96,11 +112,35 @@ const FORECAST_PAST_DAYS := 14
 const FORECAST_FUTURE_DAYS := 16
 ## Generated weather yields to real forecast for this many hours ahead of now.
 const FORECAST_OVERRIDE_DAYS := 10
-## The current calendar year's PARTIAL archive (Jan 1 → today; ERA5T lags ~5
-## days, those hours come back null) is refetched once a day. Without it a 2026
-## date outside the forecast window silently showed 2025's weather, because
-## effective_year() maps the current year to the last complete one.
+## The current calendar year's PARTIAL archive (Jan 1 → today) is refetched
+## once a day. Without it a 2026 date outside the forecast window silently
+## showed 2025's weather, because effective_year() maps the current year to the
+## last complete one.
 const CURRENT_YEAR_MAX_AGE_SEC := 24 * 3600
+## An archive hour counts as settled once the file was fetched this long after
+## it. ERA5 runs ~5 days behind; Open-Meteo fills the gap with forecast-model
+## hours and returns no nulls, so a file cannot be told by its holes
+## (measured 2026-12-07 at Bedford MA: those hours were further from the
+## airport's readings than the live feed's).
+const ARCHIVE_SETTLE_SEC := 6 * 86400
+## An unsettled archive hour still beats a forecast fetched this much earlier.
+const ARCHIVE_NEWER_SEC := 12 * 3600
+## Waits between automatic tries after a failed fetch: doubling, up to the top.
+const RETRY_FIRST_SEC := 15.0
+const RETRY_MAX_SEC := 900.0
+## "Too many requests" waits at least this long.
+const RETRY_LIMITED_SEC := 300.0
+## Full years of this place kept in memory beside the loaded one, so a clock
+## crossing New Year (or a look back over it) still reads the year before.
+const KEEP_YEARS := 2
+## Means or sums over the hour BEFORE their timestamp (Open-Meteo's docs): the
+## value stamped 13:00 is 12:00-13:00, so at an instant t the reading is taken
+## half an hour on. Read as instants they ran half an hour late.
+const PRECEDING_HOUR_VARS := {"shortwave_radiation": true, "diffuse_radiation": true,
+	"precipitation": true, "snowfall": true, "showers": true, "windgusts_10m": true}
+## Compass bearings: interpolated the short way round (350° to 10° is 0°).
+const BEARING_VARS := {"wind_direction_10m": true, "wind_direction_80m": true,
+	"wind_direction_180m": true}
 
 ## Locations within this many degrees of the loaded dataset count as covered
 ## (~5.5 km N-S). Archive resolution is ~11 km, so this is conservative.
@@ -135,6 +175,32 @@ var _series: Dictionary = {}  # var name -> PackedFloat32Array
 ## was fetched (no DST changes inside it: measured 2026-10-21, Bombay Beach
 ## 2024 cached at a constant UTC-7). NAN = unknown (treated as the clock's).
 var _data_utc_off_h: float = NAN
+## When the loaded year was fetched (unix), 0 = unknown: taken as settled.
+var _data_fetched_unix: int = 0
+## Other full years of the SAME place: year -> {series, off, fetched, lat, lon}.
+var _kept_years: Dictionary = {}
+## Moves whenever a dataset is loaded, replaced or dropped. Anything that keeps
+## what it worked out from the weather compares this (several loads, cache hits
+## above all, emit no signal).
+var data_rev := 0
+
+## The place the datasets above and below are for (see _note_site).
+var _site_lat: float = NAN
+var _site_lon: float = NAN
+## channel -> {n: failures in a row, at_ms: next automatic try}.
+var _retry: Dictionary = {}
+## The world the generated years were made in (WorldPaths id).
+var _gen_world: String = ""
+
+## What the last _read() used (get_sample_source / sample_info).
+var _src: String = ""
+var _src_year: int = 0
+var _src_fetched: int = 0
+## _pick_year's answer: the archive of one year.
+var _ds_series: Dictionary = {}
+var _ds_off: float = NAN
+var _ds_fetched: int = 0
+var _ds_partial: bool = false
 
 ## Partial archive for the CURRENT calendar year (see CURRENT_YEAR_MAX_AGE_SEC).
 ## Same hour-of-year layout as _series; hours not yet published are NAN.
@@ -344,17 +410,150 @@ func notify_location_changed(lat: float, lon: float) -> void:
 
 func _refresh_weather_datasets(lat: float, lon: float, raw_year: int) -> void:
 	_sim_year = raw_year
+	_note_site(lat, lon)
 
 	# Archive fetch (historical, effective_year substitution for current/future).
-	if not _fetching:
-		var want_year := effective_year(raw_year)
-		if not (has_data() and covers(lat, lon) and _data_year == want_year):
+	var want_year := effective_year(raw_year)
+	var here := not _series.is_empty() and _data_year == want_year and _near(lat, lon, _data_lat, _data_lon)
+	if not here:
+		if _may_try("archive"):
 			request_weather(lat, lon, want_year)
+	elif year_is_provisional(want_year, _data_fetched_unix) and _may_try("archive") \
+			and _now_unix() - _data_fetched_unix > CURRENT_YEAR_MAX_AGE_SEC:
+		# Fetched before its last days had settled: ask again, keep using it.
+		_fetch_year(lat, lon, want_year)
 
-	# Live forecast: only when sim calendar year matches the real-world year.
-	if raw_year == _current_calendar_year():
+	# Live forecast and this year's archive: while the clock is near the present.
+	if _clock_near_present(raw_year):
 		ensure_forecast_fresh(lat, lon)
 		ensure_current_year_archive(lat, lon)
+
+
+## True in the current calendar year, and within the forecast window's reach of
+## it on either side of New Year.
+func _clock_near_present(raw_year: int) -> bool:
+	var this_year := _current_calendar_year()
+	if raw_year == this_year:
+		return true
+	if absi(raw_year - this_year) != 1 or _main_node == null or not is_instance_valid(_main_node):
+		return false
+	var mo_v: Variant = _main_node.get("month")
+	var d_v: Variant = _main_node.get("day")
+	if mo_v == null or d_v == null:
+		return false
+	return absf(_abs_local_h(raw_year, int(mo_v), int(d_v), 12.0) - _now_utc_h()) < 40.0 * 24.0
+
+
+static func _near(lat: float, lon: float, lat2: float, lon2: float) -> bool:
+	if not is_finite(lat2) or not is_finite(lon2):
+		return false
+	return absf(lat - lat2) <= COVERAGE_EPSILON_DEG \
+		and absf(wrapf(lon - lon2, -180.0, 180.0)) <= COVERAGE_EPSILON_DEG
+
+
+## The place the game is at. This service outlives a world, so a change of
+## place drops every dataset of the old one and stops its downloads: until
+## 2026-12-07 a year generated for a world in Portugal stayed loaded, said the
+## next world in Massachusetts was not covered, and the sim there ran on
+## made-up weather. Generated years also belong to the world they were made in.
+func _note_site(lat: float, lon: float) -> void:
+	if (has_generated() or _gen_active or not _pending_generation.is_empty()) \
+			and (_gen_world != WorldPaths.active_world_id() \
+				or (is_finite(_gen_lat) and not _near(lat, lon, _gen_lat, _gen_lon) and not _gen_active)):
+		_drop_generated()
+	if _near(lat, lon, _site_lat, _site_lon):
+		return
+	var first := not is_finite(_site_lat)
+	_site_lat = lat
+	_site_lon = lon
+	data_rev += 1
+	_retry.clear()
+	if not _near(lat, lon, _data_lat, _data_lon):
+		_series = {}
+		_data_year = 0
+		_data_lat = NAN
+		_data_lon = NAN
+		_data_utc_off_h = NAN
+		_data_fetched_unix = 0
+		_kept_years.clear()
+	if not _near(lat, lon, _cy_lat, _cy_lon):
+		_cy_series = {}
+		_cy_year = 0
+		_cy_lat = NAN
+		_cy_lon = NAN
+		_cy_fetched_unix = 0
+	if not _near(lat, lon, _forecast_lat, _forecast_lon):
+		_forecast_series = {}
+		_forecast_start_hoy = -1
+		_forecast_lat = NAN
+		_forecast_lon = NAN
+		_forecast_fetched_unix = 0
+		_forecast_fetched_date = ""
+	if not _near(lat, lon, _records_lat, _records_lon):
+		_records = {}
+		_records_lat = NAN
+		_records_lon = NAN
+	if first:
+		return
+	if not _near(lat, lon, _gen_lat, _gen_lon):
+		_drop_generated()
+	_fetching = _keep_request(_http, _fetching, "pending", lat, lon)
+	_fetching_forecast = _keep_request(_http_forecast, _fetching_forecast, "pending_forecast", lat, lon)
+	_fetching_cy = _keep_request(_http_cy, _fetching_cy, "pending_cy", lat, lon)
+	_fetching_records = _keep_request(_http_records, _fetching_records, "pending_records", lat, lon)
+
+
+## A request already out is kept only if it is for this place.
+func _keep_request(http: HTTPRequest, busy: bool, meta: String, lat: float, lon: float) -> bool:
+	if not busy:
+		return false
+	var p: Dictionary = get_meta(meta, {})
+	if _near(lat, lon, float(p.get("lat", NAN)), float(p.get("lon", NAN))):
+		return true
+	if http != null and is_instance_valid(http):
+		http.cancel_request()
+	return false
+
+
+## True when a reply for (lat, lon) is for the place the game is at now. With
+## no world (selftests, tools) any place is.
+func _is_for_site(lat: float, lon: float) -> bool:
+	_sync_site()
+	return not is_finite(_site_lat) or _near(lat, lon, _site_lat, _site_lon)
+
+
+## _note_site from Main's own coordinates (they can be set without a notice).
+func _sync_site() -> void:
+	if not is_inside_tree():
+		return
+	_resolve_main()
+	if _main_node == null:
+		return
+	var lat: Variant = _main_node.get("latitude")
+	var lon: Variant = _main_node.get("longitude")
+	if lat != null and lon != null:
+		_note_site(float(lat), float(lon))
+
+
+## --- retries: an automatic fetch that failed waits, doubling each time ---
+
+func _may_try(channel: String) -> bool:
+	return Time.get_ticks_msec() >= int((_retry.get(channel, {}) as Dictionary).get("at_ms", 0))
+
+
+func _note_failed(channel: String, http_code: int = 0) -> void:
+	var n := int((_retry.get(channel, {}) as Dictionary).get("n", 0)) + 1
+	_retry[channel] = {"n": n, "at_ms": Time.get_ticks_msec() + int(retry_wait_s(n, http_code) * 1000.0)}
+
+
+func _note_worked(channel: String) -> void:
+	_retry.erase(channel)
+
+
+## Seconds to wait after the n-th failure in a row. Pure.
+static func retry_wait_s(n: int, http_code: int) -> float:
+	var w := minf(RETRY_FIRST_SEC * pow(2.0, float(clampi(n - 1, 0, 10))), RETRY_MAX_SEC)
+	return maxf(w, RETRY_LIMITED_SEC) if http_code == 429 else w
 
 
 ## Load cached forecast if needed and request a network refresh when stale.
@@ -362,14 +561,12 @@ func ensure_forecast_fresh(lat: float, lon: float, force: bool = false) -> void:
 	if not has_forecast() or _forecast_location_mismatch(lat, lon):
 		_try_load_forecast_cache(lat, lon)
 	if force or _forecast_is_stale(lat, lon):
-		if not _fetching_forecast:
+		if not _fetching_forecast and (force or _may_try("forecast")):
 			request_forecast(lat, lon)
 
 
 func _forecast_location_mismatch(lat: float, lon: float) -> bool:
-	return is_nan(_forecast_lat) \
-		or absf(lat - _forecast_lat) > COVERAGE_EPSILON_DEG \
-		or absf(lon - _forecast_lon) > COVERAGE_EPSILON_DEG
+	return not _near(lat, lon, _forecast_lat, _forecast_lon)
 
 
 func _forecast_is_stale(lat: float, lon: float) -> bool:
@@ -377,11 +574,9 @@ func _forecast_is_stale(lat: float, lon: float) -> bool:
 		return true
 	if _forecast_location_mismatch(lat, lon):
 		return true
-	if _forecast_fetched_date != _today_date_str():
-		return true
 	if _forecast_fetched_unix <= 0:
 		return true
-	return Time.get_unix_time_from_system() - _forecast_fetched_unix > FORECAST_MAX_AGE_SEC
+	return _now_unix() - _forecast_fetched_unix > FORECAST_MAX_AGE_SEC
 
 
 static func _forecast_cache_path(lat: float, lon: float) -> String:
@@ -457,33 +652,73 @@ static var _sys_day := 1
 static var _sys_hour := 0
 
 
+## The wall clock, for checks and selftests: >= 0 stands in for the real time.
+static var now_unix_override := -1.0
+
+
+static func _now_unix() -> int:
+	return int(now_unix_override) if now_unix_override >= 0.0 else int(Time.get_unix_time_from_system())
+
+
+## Now in hours since 1970 UTC (the axis of _abs_local_h).
+static func _now_utc_h() -> float:
+	_read_system_date()
+	return _sys_utc_h
+
+
+static var _sys_utc_h := 0.0
+## The computer's own offset from UTC, in hours: only for a run with no clock.
+static var _sys_bias_h := 0.0
+
+
 static func _read_system_date() -> void:
 	var ms := Time.get_ticks_msec()
-	if _sys_ms >= 0 and ms - _sys_ms < SYS_DATE_TTL_MS:
+	if _sys_ms >= 0 and ms - _sys_ms < SYS_DATE_TTL_MS and now_unix_override < 0.0:
 		return
-	var d := Time.get_date_dict_from_system()
-	var t := Time.get_time_dict_from_system()
-	_sys_year = int(d.year)
-	_sys_month = int(d.month)
-	_sys_day = int(d.day)
-	_sys_hour = int(t.hour)
-	_sys_ms = ms
+	var d: Dictionary
+	if now_unix_override >= 0.0:
+		d = Time.get_datetime_dict_from_unix_time(int(now_unix_override))
+		_sys_utc_h = now_unix_override / 3600.0
+		_sys_bias_h = 0.0
+		_sys_ms = -1
+	else:
+		d = Time.get_datetime_dict_from_system()
+		_sys_utc_h = Time.get_unix_time_from_system() / 3600.0
+		_sys_bias_h = float(int(Time.get_time_zone_from_system().get("bias", 0))) / 60.0
+		_sys_ms = ms
+	_sys_year = int(d["year"])
+	_sys_month = int(d["month"])
+	_sys_day = int(d["day"])
+	_sys_hour = int(d["hour"])
 
 
 static func _today_date_str() -> String:
-	var d := Time.get_date_dict_from_system()
-	return "%d-%02d-%02d" % [int(d.year), int(d.month), int(d.day)]
+	_read_system_date()
+	return "%d-%02d-%02d" % [_sys_year, _sys_month, _sys_day]
 
 
-## The calendar year actually fetched for a requested sim year: the archive
-## lags ~5 days behind today, so any year without complete coverage maps to
-## the latest complete year.
+## Today in UTC: the archive refuses an end_date past it, and a computer east of
+## Greenwich is a day ahead for part of every day.
+static func _today_utc_str() -> String:
+	var d := Time.get_datetime_dict_from_unix_time(_now_unix())
+	return "%d-%02d-%02d" % [int(d["year"]), int(d["month"]), int(d["day"])]
+
+
+## The calendar year actually fetched for a requested sim year: any year
+## without complete coverage maps to the latest complete year.
 static func effective_year(sim_year: int) -> int:
-	var today := Time.get_date_dict_from_system()
-	var latest_complete: int = int(today.year) - 1
+	var latest_complete: int = _current_calendar_year() - 1
 	if sim_year >= 1940 and sim_year <= latest_complete:
 		return sim_year
 	return latest_complete
+
+
+## A year file fetched before its last days had settled (it is refetched once a
+## day until then). 0 = fetch time unknown: not provisional.
+static func year_is_provisional(year: int, fetched_unix: int) -> bool:
+	if fetched_unix <= 0:
+		return false
+	return fetched_unix < int(_year_start_h(year + 1) * 3600.0) + ARCHIVE_SETTLE_SEC + 86400
 
 
 ## ---------------------------------------------------------------------------
@@ -515,25 +750,44 @@ func _delete_cache_file(path: String) -> void:
 
 
 func request_weather(lat: float, lon: float, year: int) -> void:
+	_sync_site()
 	if _fetching:
+		var p: Dictionary = get_meta("pending", {})
+		if int(p.get("year", 0)) == year and _near(lat, lon, float(p.get("lat", NAN)), float(p.get("lon", NAN))):
+			return
+		_http.cancel_request()
+		_fetching = false
+	# In memory already? (Emits are deferred so the timing matches the network
+	# path: a consumer that connects right after request_weather() never misses
+	# a notification.)
+	if not _series.is_empty() and _data_year == year and _near(lat, lon, _data_lat, _data_lon) \
+			and _is_for_site(lat, lon):
+		weather_data_ready.emit.call_deferred(lat, lon, year)
+		return
+	if _use_kept_year(lat, lon, year):
+		weather_data_ready.emit.call_deferred(lat, lon, year)
 		return
 	# Cache hit?
 	var cache_path := _cache_path(lat, lon, year)
 	var text := _read_cache_text(cache_path)
 	if not text.is_empty():
-		if parse_archive_json(text, lat, lon, year):
-			# Deferred so the emit timing matches the network path — a
-			# consumer that connects right after request_weather() never
-			# misses a cache-hit notification.
+		if parse_archive_json(text, lat, lon, year, fetch_time_of(text, cache_path)):
 			weather_data_ready.emit.call_deferred(lat, lon, year)
 			return
 		# Corrupt cache — refetch below.
 		_delete_cache_file(cache_path)
+	_fetch_year(lat, lon, year)
+
+
+func _fetch_year(lat: float, lon: float, year: int) -> void:
+	if _fetching:
+		return
 	_ensure_http()
 	var url := "%s?latitude=%.4f&longitude=%.4f&start_date=%d-01-01&end_date=%d-12-31&hourly=%s&timezone=auto" \
 		% [ARCHIVE_URL, lat, lon, year, year, HOURLY_VARS]
 	var err := ERR_UNAVAILABLE if SimkitMode.blocks("weather") else _http.request(url)
 	if err != OK:
+		_note_failed("archive")
 		# Deferred so callers that connect right after request_weather()
 		# still receive the failure.
 		weather_fetch_failed.emit.call_deferred("HTTPRequest error %d" % err)
@@ -551,18 +805,46 @@ func _on_request_completed(result: int, response_code: int,
 	var lon := float(pending.get("lon", 0.0))
 	var year := int(pending.get("year", 0))
 	if result != HTTPRequest.RESULT_SUCCESS or response_code != 200:
+		_note_failed("archive", response_code)
 		weather_fetch_failed.emit("fetch failed (result %d, HTTP %d)" % [result, response_code])
 		return
-	var text := body.get_string_from_utf8()
-	if not parse_archive_json(text, lat, lon, year):
+	var now := _now_unix()
+	var text := stamp_fetch_time(body.get_string_from_utf8(), now)
+	# A reply for a place the game has left is kept on disk, never shown.
+	var here := _is_for_site(lat, lon)
+	if (here and not parse_archive_json(text, lat, lon, year, now)) \
+			or (not here and parse_archive_json_to_series(text).is_empty()):
+		_note_failed("archive")
 		weather_fetch_failed.emit("unparseable archive response")
 		return
+	_note_worked("archive")
 	# Persist raw response for next time.
 	var f := FileAccess.open(_cache_path(lat, lon, year), FileAccess.WRITE)
 	if f != null:
 		f.store_string(text)
 		f.close()
-	weather_data_ready.emit(lat, lon, year)
+	if here:
+		weather_data_ready.emit(lat, lon, year)
+
+
+const FETCH_KEY := "\"_fetched_unix\":"
+
+
+## The response with its fetch time written in as the first key (the file is
+## the API's own JSON; every reader takes only the keys it knows). Pure.
+static func stamp_fetch_time(text: String, unix: int) -> String:
+	if not text.begins_with("{") or text.substr(0, 40).contains(FETCH_KEY):
+		return text
+	return "{%s%d,%s" % [FETCH_KEY, unix, text.substr(1)]
+
+
+## When a cached year was fetched: its own stamp, else the file's date.
+static func fetch_time_of(text: String, path: String) -> int:
+	var head := text.substr(0, 60)
+	var at := head.find(FETCH_KEY)
+	if at >= 0:
+		return int(head.substr(at + FETCH_KEY.length()).get_slice(",", 0))
+	return int(FileAccess.get_modified_time(path)) if not path.is_empty() else 0
 
 
 static func _cache_path(lat: float, lon: float, year: int) -> String:
@@ -581,6 +863,7 @@ func request_forecast(lat: float, lon: float) -> void:
 		% [FORECAST_URL, lat, lon, FORECAST_HOURLY_VARS, FORECAST_FUTURE_DAYS, FORECAST_PAST_DAYS]
 	var err := ERR_UNAVAILABLE if SimkitMode.blocks("forecast") else _http_forecast.request(url)
 	if err != OK:
+		_note_failed("forecast")
 		forecast_fetch_failed.emit.call_deferred("HTTPRequest error %d" % err)
 		return
 	_fetching_forecast = true
@@ -594,12 +877,17 @@ func _on_forecast_request_completed(result: int, response_code: int,
 	var lat := float(pending.get("lat", 0.0))
 	var lon := float(pending.get("lon", 0.0))
 	if result != HTTPRequest.RESULT_SUCCESS or response_code != 200:
+		_note_failed("forecast", response_code)
 		forecast_fetch_failed.emit("fetch failed (result %d, HTTP %d)" % [result, response_code])
+		return
+	if not _is_for_site(lat, lon):
 		return
 	var text := body.get_string_from_utf8()
 	if not parse_forecast_json(text, lat, lon):
+		_note_failed("forecast")
 		forecast_fetch_failed.emit("unparseable forecast response")
 		return
+	_note_worked("forecast")
 	_write_forecast_cache(text, lat, lon)
 	forecast_data_ready.emit(lat, lon)
 
@@ -649,6 +937,7 @@ func parse_forecast_json(text: String, lat: float, lon: float,
 	if new_series.is_empty():
 		return false
 	_forecast_series = new_series
+	data_rev += 1
 	_forecast_utc_off_h = float(int((parsed as Dictionary).get("utc_offset_seconds", 0))) / 3600.0 \
 		if (parsed as Dictionary).has("utc_offset_seconds") else NAN
 	_forecast_start_hoy = start_hoy
@@ -657,31 +946,30 @@ func parse_forecast_json(text: String, lat: float, lon: float,
 	_forecast_lon = lon
 	_forecast_fetched_date = fetched_date if not fetched_date.is_empty() else _today_date_str()
 	_forecast_fetched_unix = fetched_unix if fetched_unix > 0 \
-		else Time.get_unix_time_from_system()
+		else _now_unix()
 	return true
 
 
 ## Array index into _forecast_series for the given calendar position, or -1 if
-## outside the loaded window. Uses calendar arithmetic — no UTC conversion.
-func _forecast_hour_idx(month: int, day: int, hour: float) -> int:
-	if _forecast_series.is_empty() or _forecast_start_hoy < 0:
+## outside the loaded window. With no year the window's own years are tried.
+## Uses calendar arithmetic — no UTC conversion.
+func _forecast_hour_idx(month: int, day: int, hour: float, year: int = 0) -> int:
+	if not has_forecast():
 		return -1
 	var farr: PackedFloat32Array = _forecast_series.get("cloud_cover", PackedFloat32Array())
 	if farr.is_empty():
 		return -1
-	# The window's entries are consecutive hours, so the request is laid out in
-	# the start year's calendar (a window crossing Feb 29 holds that day).
-	var start_leap := is_leap_year(_forecast_start_year)
-	var req_hoy := day_of_year0(month, day, start_leap) * 24 + clampi(int(hour), 0, 23)
-	var offset := req_hoy - _forecast_start_hoy
-	# The window spans a few weeks; a large negative offset means the request
-	# is in January after a December start. January is before any Feb 29, so
-	# only the start year's length matters.
-	if offset < -300 * 24:
-		offset += (366 if start_leap else 365) * 24
-	if offset < 0 or offset >= farr.size():
-		return -1
-	return offset
+	var start := _forecast_start_h()
+	for y in ([year] if year > 0 else [_forecast_start_year, _forecast_start_year + 1]):
+		var i := int(floorf(_abs_local_h(int(y), month, day, hour) - start))
+		if i >= 0 and i < farr.size():
+			return i
+	return -1
+
+
+## The window's first hour on _abs_local_h's axis (in the file's own offset).
+func _forecast_start_h() -> float:
+	return _year_start_h(_forecast_start_year) + float(_forecast_start_hoy)
 
 
 ## True when a forecast window has been loaded for the current location.
@@ -690,8 +978,13 @@ func has_forecast() -> bool:
 
 
 ## True when the given calendar date falls inside the loaded forecast window.
-func is_forecast_date(month: int, day: int) -> bool:
-	return _forecast_hour_idx(month, day, 12.0) >= 0
+func is_forecast_date(month: int, day: int, year: int = 0) -> bool:
+	return _forecast_hour_idx(month, day, 12.0, _year_or_sim(year)) >= 0
+
+
+## When the loaded forecast was fetched (unix), 0 with none.
+func forecast_fetched_unix() -> int:
+	return _forecast_fetched_unix if has_forecast() else 0
 
 
 ## Hour of year in the COMMON layout: it is compared with _gen_effective_hoy,
@@ -705,19 +998,6 @@ func _current_calendar_hoy() -> int:
 	return _calendar_hoy(_sys_month, _sys_day, float(_sys_hour))
 
 
-## Real forecast overrides generated/climate data for now … now+FORECAST_OVERRIDE_DAYS.
-func _forecast_overrides_generated(month: int, day: int, hour: float) -> bool:
-	if _sim_year != _current_calendar_year():
-		return false
-	if not has_forecast():
-		return false
-	if _forecast_hour_idx(month, day, hour) < 0:
-		return false
-	var req := _calendar_hoy(month, day, hour)
-	var now := _current_calendar_hoy()
-	return req >= now and req < now + FORECAST_OVERRIDE_DAYS * 24
-
-
 func _recompute_gen_effective_hoy() -> void:
 	var now := _current_calendar_hoy()
 	if has_forecast():
@@ -728,10 +1008,9 @@ func _recompute_gen_effective_hoy() -> void:
 	_gen_effective_hoy = maxi(_gen_effective_hoy, month_start_hoy)
 
 
-func _generated_covers_date(month: int, day: int, hour: float) -> bool:
-	if not is_generated_year(_sim_year):
-		return false
-	var yr := _sim_year
+## The generated years hold this instant (whether it is USED is _read's call).
+func _generated_covers_date(month: int, day: int, hour: float, year: int = 0) -> bool:
+	var yr := _year_or_sim(year)
 	if not _generated.has(yr):
 		return false
 	var plan: Vector2i = _gen_year_plan.get(yr, Vector2i(1, 12))
@@ -742,23 +1021,25 @@ func _generated_covers_date(month: int, day: int, hour: float) -> bool:
 	return _calendar_hoy(month, day, hour) >= _gen_effective_hoy
 
 
-## Returns the data source for a given calendar position: "forecast", "generated",
-## "archive", or "ha". Pass ha_active=true when a Home Assistant entity is driving the value.
-## Used by the timeline provenance tooltip.
-func get_sample_source(month: int, day: int, hour: float, ha_active: bool = false) -> String:
+## Where the weather at a calendar position comes from: "forecast", "generated",
+## "archive_current" (this year's archive), "archive" (the year's own),
+## "archive_substitute" (another year standing in), "none", or "ha" when
+## ha_active says a Home Assistant entity is driving the value.
+func get_sample_source(month: int, day: int, hour: float, ha_active: bool = false, year: int = 0) -> String:
+	return str(sample_info(month, day, hour, ha_active, year)["source"])
+
+
+## The same with its particulars: {source, data_year (the year the numbers are
+## of), fetched_unix (0 = unknown), ahead_h (hours from now, < 0 gone by)}.
+func sample_info(month: int, day: int, hour: float, ha_active: bool = false, year: int = 0) -> Dictionary:
+	var y := _year_or_sim(year)
+	var ahead := _hours_ahead(_abs_local_h(y, month, day, hour), _clock_offset_h(month, day, hour, y))
 	if ha_active:
-		return "ha"
-	if _forecast_overrides_generated(month, day, hour):
-		return "forecast"
-	if _generated_covers_date(month, day, hour):
-		var t := _sample_series_dict(_generated[_sim_year], "temperature_2m", month, day, hour)
-		if not is_nan(t):
-			return "generated"
-	if not is_nan(_current_year_sample("temperature_2m", month, day, hour)):
-		return "archive_current"
-	if _sim_year == _current_calendar_year() and _forecast_hour_idx(month, day, hour) >= 0:
-		return "forecast"
-	return "archive"
+		return {"source": "ha", "data_year": y, "fetched_unix": 0, "ahead_h": ahead}
+	var t := _read("temperature_2m", month, day, hour, y)
+	if not is_finite(t):
+		return {"source": "none", "data_year": 0, "fetched_unix": 0, "ahead_h": ahead}
+	return {"source": _src, "data_year": _src_year, "fetched_unix": _src_fetched, "ahead_h": ahead}
 
 
 ## Parse archive JSON into a series dict without mutating the active dataset.
@@ -785,14 +1066,46 @@ static func parse_archive_json_to_series(text: String) -> Dictionary:
 	return new_series
 
 
-func parse_archive_json(text: String, lat: float, lon: float, year: int) -> bool:
+## `fetched_unix`: when the file was fetched, 0 = unknown (taken as settled).
+func parse_archive_json(text: String, lat: float, lon: float, year: int, fetched_unix: int = 0) -> bool:
 	var new_series := parse_archive_json_to_series(text)
 	if new_series.is_empty():
 		return false
+	_keep_loaded_year(lat, lon, year)
 	_series = new_series
+	data_rev += 1
 	_data_utc_off_h = utc_offset_hours_of(text)
 	_data_lat = lat
 	_data_lon = lon
+	_data_year = year
+	_data_fetched_unix = fetched_unix
+	return true
+
+
+## The year about to be replaced stays in memory if it is of the same place.
+func _keep_loaded_year(lat: float, lon: float, new_year: int) -> void:
+	if not _near(lat, lon, _data_lat, _data_lon):
+		_kept_years.clear()
+	elif not _series.is_empty() and _data_year > 0 and _data_year != new_year:
+		_kept_years[_data_year] = {"series": _series, "off": _data_utc_off_h,
+			"fetched": _data_fetched_unix, "lat": _data_lat, "lon": _data_lon}
+	_kept_years.erase(new_year)
+	while _kept_years.size() > KEEP_YEARS:
+		_kept_years.erase(_kept_years.keys()[0])
+
+
+func _use_kept_year(lat: float, lon: float, year: int) -> bool:
+	if not _kept_years.has(year):
+		return false
+	var k: Dictionary = _kept_years[year]
+	if not _near(lat, lon, float(k["lat"]), float(k["lon"])):
+		return false
+	_keep_loaded_year(lat, lon, year)
+	_series = k["series"]
+	_data_utc_off_h = float(k["off"])
+	_data_fetched_unix = int(k["fetched"])
+	_data_lat = float(k["lat"])
+	_data_lon = float(k["lon"])
 	_data_year = year
 	return true
 
@@ -800,81 +1113,254 @@ func parse_archive_json(text: String, lat: float, lon: float, year: int) -> bool
 ## ---------------------------------------------------------------------------
 ## Accessors — all return NAN when unavailable
 ## ---------------------------------------------------------------------------
+##
+## Every accessor takes the instant's YEAR last; 0 = the clock's own. Pass it
+## whenever the date was worked out from absolute hours (a look back, a render,
+## a timeline lane), or a date across New Year reads the wrong year.
 
+## Any real weather at all (a year's archive, this year's, or the forecast).
 func has_data() -> bool:
-	return not _series.is_empty()
+	return not _series.is_empty() or not _cy_series.is_empty() or has_forecast()
 
 
+## Some weather for this place. A date may still have none (NAN).
 func covers(lat: float, lon: float) -> bool:
-	if is_generated_year(_sim_year):
-		return not is_nan(_gen_lat) \
-			and absf(lat - _gen_lat) <= COVERAGE_EPSILON_DEG \
-			and absf(lon - _gen_lon) <= COVERAGE_EPSILON_DEG
-	if not has_data():
-		return false
-	return absf(lat - _data_lat) <= COVERAGE_EPSILON_DEG \
-		and absf(lon - _data_lon) <= COVERAGE_EPSILON_DEG
+	if not _series.is_empty() and _near(lat, lon, _data_lat, _data_lon):
+		return true
+	if has_forecast() and _near(lat, lon, _forecast_lat, _forecast_lon):
+		return true
+	if not _cy_series.is_empty() and _near(lat, lon, _cy_lat, _cy_lon):
+		return true
+	return has_generated() and _near(lat, lon, _gen_lat, _gen_lon) and is_generated_year(_year_or_sim(0))
 
 
-## Linear-interpolated sample of an hourly variable at a calendar position.
-## Priority: (1) real forecast for the next FORECAST_OVERRIDE_DAYS when loaded,
-## (2) stochastic generated data when it covers the date, (3) archive year series.
-func sample(var_name: String, month: int, day: int, hour: float) -> float:
-	# The clock's local instant, re-expressed in each real dataset's own fixed
-	# UTC offset (see _data_utc_off_h). The decisions below (forecast window,
-	# generated coverage) stay on the clock's own calendar.
-	var clock_off := _clock_offset_h(month, day, hour)
-	if _forecast_overrides_generated(month, day, hour):
-		var fq := shift_calendar(month, day, hour, _offset_shift(_forecast_utc_off_h, clock_off), _sim_year)
-		var fi := _forecast_hour_idx(int(fq.x), int(fq.y), fq.z)
-		if fi >= 0:
+## A whole year for this place, for anything that sums or averages one.
+func has_full_year(lat: float, lon: float) -> bool:
+	if not _series.is_empty() and _near(lat, lon, _data_lat, _data_lon):
+		return true
+	return has_generated() and _near(lat, lon, _gen_lat, _gen_lon) and is_generated_year(_year_or_sim(0))
+
+
+## Which year that is: the clock's own when it is a generated one, else the
+## archive year in memory. 0 = none. Pass it to the accessors, or every date is
+## read for the CLOCK's year, half of which may not have happened.
+func full_year_of(lat: float, lon: float) -> int:
+	if not has_full_year(lat, lon):
+		return 0
+	var y := _year_or_sim(0)
+	if is_generated_year(y) and _near(lat, lon, _gen_lat, _gen_lon):
+		return y
+	return _data_year
+
+
+## Interpolated sample of an hourly variable at a calendar position, from the
+## dataset _read picks (see the top of this file). NAN when there is none.
+func sample(var_name: String, month: int, day: int, hour: float, year: int = 0) -> float:
+	return _read(var_name, month, day, hour, year)
+
+
+## The year an accessor means by 0: the clock's, live. _sim_year is only polled
+## every few seconds, which put the first moments of a new year in the old one.
+func _year_or_sim(year: int) -> int:
+	if year > 0:
+		return year
+	if _main_node != null and is_instance_valid(_main_node):
+		var y: Variant = _main_node.get("year")
+		if y != null and int(y) > 0:
+			return int(y)
+	return _sim_year if _sim_year > 0 else _current_calendar_year()
+
+
+## Hours from 1970-01-01 to 1 January of `year` (Gregorian). Pure.
+static func _year_start_h(year: int) -> float:
+	var y := year - 1
+	return float((365 * (year - 1970) + floori(y / 4.0) - floori(y / 100.0) + floori(y / 400.0) - 477) * 24)
+
+
+## A calendar instant in hours since 1970, in whatever offset it was given in.
+static func _abs_local_h(year: int, month: int, day: int, hour: float) -> float:
+	return _year_start_h(year) + float(day_of_year0(month, day, is_leap_year(year))) * 24.0 \
+		+ clampf(hour, 0.0, 23.999999)
+
+
+## The inverse: {year, month, day, hour}. Pure.
+static func _date_of_local_h(t: float) -> Dictionary:
+	var y := 1970 + floori(t / 8765.82)
+	while _year_start_h(y) > t:
+		y -= 1
+	while _year_start_h(y + 1) <= t:
+		y += 1
+	var h := t - _year_start_h(y)
+	var doy := floori(h / 24.0)
+	var md := month_day_from_doy0(doy, is_leap_year(y))
+	return {"year": y, "month": md.x, "day": md.y, "hour": h - float(doy) * 24.0}
+
+
+## Hours from the real present to a clock-local instant (< 0 = gone by).
+static func _hours_ahead(t_local: float, clock_off_h: float) -> float:
+	var off := clock_off_h
+	var now := _now_utc_h()
+	if not is_finite(off):
+		off = _sys_bias_h
+	return t_local - off - now
+
+
+## The ONE choice of dataset, described at the top of this file. Sets _src,
+## _src_year and _src_fetched. `nearest` = the nearest hour, never a mean of two.
+func _read(var_name: String, month: int, day: int, hour: float, year: int = 0, nearest: bool = false) -> float:
+	_src = ""
+	_src_year = 0
+	_src_fetched = 0
+	var y := _year_or_sim(year)
+	var t := _abs_local_h(y, month, day, hour)
+	# The clock's local instant is re-expressed in each real dataset's own fixed
+	# UTC offset (see _data_utc_off_h).
+	var off := _clock_offset_h(month, day, hour, y)
+	var pre := 0.5 if PRECEDING_HOUR_VARS.has(var_name) else 0.0
+	var bearing := BEARING_VARS.has(var_name)
+	var ahead := _hours_ahead(t, off)
+
+	var fv := NAN
+	if not _forecast_series.is_empty() and _forecast_start_hoy >= 0:
+		var fi := t + _offset_shift(_forecast_utc_off_h, off) - _forecast_start_h()
+		if fi >= 0.0:
 			var farr: PackedFloat32Array = _forecast_series.get(var_name, PackedFloat32Array())
-			if fi < farr.size():
-				var fa := farr[fi]
-				var fb := farr[mini(fi + 1, farr.size() - 1)]
-				var frac := fq.z - float(int(fq.z))
-				if is_nan(fa):
-					if not is_nan(fb):
-						return fb
-				elif is_nan(fb):
-					return fa
-				else:
-					return lerpf(fa, fb, frac)
-	if _generated_covers_date(month, day, hour):
-		var val := _sample_series_dict(_generated[_sim_year], var_name, month, day, hour)
-		if not is_nan(val):
-			return val
-	# The current year's own archive (real 2026 data for a 2026 date) beats both
-	# the forecast model's past-days analysis and last year's substitute. NAN
-	# (an unpublished recent hour, or a forecast-only var like visibility)
-	# falls through.
-	var cq := shift_calendar(month, day, hour, _offset_shift(_cy_utc_off_h, clock_off), _sim_year)
-	var cy := _current_year_sample(var_name, int(cq.x), int(cq.y), cq.z)
-	if not is_nan(cy):
-		return cy
-	# Fall back to archive series (and forecast outside the override window for the
-	# current calendar year when generated data does not cover the date).
-	if _sim_year == _current_calendar_year() and not _forecast_series.is_empty():
-		var fq2 := shift_calendar(month, day, hour, _offset_shift(_forecast_utc_off_h, clock_off), _sim_year)
-		var fi2 := _forecast_hour_idx(int(fq2.x), int(fq2.y), fq2.z)
-		if fi2 >= 0:
-			var farr2: PackedFloat32Array = _forecast_series.get(var_name, PackedFloat32Array())
-			if fi2 < farr2.size():
-				var fa2 := farr2[fi2]
-				var fb2 := farr2[mini(fi2 + 1, farr2.size() - 1)]
-				var frac2 := fq2.z - float(int(fq2.z))
-				if is_nan(fa2):
-					if not is_nan(fb2):
-						return fb2
-				elif is_nan(fb2):
-					return fa2
-				else:
-					return lerpf(fa2, fb2, frac2)
+			if fi < float(farr.size()):
+				fv = _at_index(farr, fi + pre, bearing, nearest)
+	var made := not _generated.is_empty() and _generated_covers_date(month, day, hour, y)
+
+	# 1. Still ahead of now.
+	if ahead >= 0.0:
+		if is_finite(fv) and (not made or ahead < float(FORECAST_OVERRIDE_DAYS * 24)):
+			return _from("forecast", y, _forecast_fetched_unix, fv)
+		if made:
+			var gs: Dictionary = _generated[y]
+			# A variable the generator does not make is unknown, not last year's.
+			if not gs.has(var_name):
+				_src = "generated"
+				_src_year = y
+				return NAN
+			var gv := _generated_value(gs, var_name, month, day, hour, bearing, nearest)
+			if is_finite(gv):
+				return _from("generated", y, 0, gv)
+
+	# 2. The archive of the instant's own year.
+	var av := _archive_value(var_name, y, t, off, pre, bearing, nearest)
+	if is_finite(av):
+		var utc_h := t - (off if is_finite(off) else (_ds_off if is_finite(_ds_off) else 0.0))
+		var settled := _ds_fetched <= 0 or utc_h * 3600.0 + float(ARCHIVE_SETTLE_SEC) <= float(_ds_fetched)
+		if settled or not is_finite(fv) or _ds_fetched > _forecast_fetched_unix + ARCHIVE_NEWER_SEC:
+			return _from("archive_current" if y == _current_calendar_year() else "archive", y, _ds_fetched, av)
+
+	# 3. The forecast window's analysis of the last two weeks.
+	if is_finite(fv):
+		return _from("forecast", y, _forecast_fetched_unix, fv)
+	if made:
+		var gv2 := _generated_value(_generated[y], var_name, month, day, hour, bearing, nearest)
+		if is_finite(gv2):
+			return _from("generated", y, 0, gv2)
+
+	# 4. Another year standing in.
 	var arr: PackedFloat32Array = _series.get(var_name, PackedFloat32Array())
 	if arr.is_empty():
 		return NAN
-	var aq := shift_calendar(month, day, hour, _offset_shift(_data_utc_off_h, clock_off), _sim_year)
-	return _sample_hourly_array(arr, int(aq.x), int(aq.y), aq.z)
+	var i := hour_index(month, day, hour, is_leap_layout(arr.size())) + _offset_shift(_data_utc_off_h, off) + pre
+	# A whole year wraps round its ends; a short one holds its last hour.
+	if arr.size() >= HOURS_COMMON_YEAR:
+		i = fposmod(i, float(arr.size()))
+	return _from("archive_substitute", _data_year, _data_fetched_unix, _at_index(arr, i, bearing, nearest))
+
+
+func _from(source: String, data_year: int, fetched: int, v: float) -> float:
+	_src = source
+	_src_year = data_year
+	_src_fetched = fetched
+	return v
+
+
+func _generated_value(gs: Dictionary, var_name: String, month: int, day: int, hour: float,
+		bearing: bool, nearest: bool) -> float:
+	var arr: PackedFloat32Array = gs.get(var_name, PackedFloat32Array())
+	if arr.is_empty():
+		return NAN
+	# The resampler copies real hours; the parametric engine works its radiation
+	# out AT the hour (its rain follows the archive's hourly shape).
+	var pre := 0.5 if PRECEDING_HOUR_VARS.has(var_name) \
+		and (_gen_engine_kind == GenEngine.RESAMPLER or not var_name.ends_with("_radiation")) else 0.0
+	return _at_index(arr, hour_index(month, day, hour, is_leap_layout(arr.size())) + pre, bearing, nearest)
+
+
+## The archive of `y`, read at a clock-local instant, NAN where it has none.
+## _ds_off / _ds_fetched are then that file's.
+func _archive_value(var_name: String, y: int, t: float, off: float, pre: float,
+		bearing: bool, nearest: bool) -> float:
+	if not _pick_year(y):
+		return NAN
+	var start := _year_start_h(y)
+	var i := t + _offset_shift(_ds_off, off) + pre - start
+	# The file's own offset (or the half hour) can put the instant in the next
+	# or the last year: read it there if we have it, else hold the end hour.
+	if i < 0.0 and _pick_year(y - 1):
+		i = t + _offset_shift(_ds_off, off) + pre - _year_start_h(y - 1)
+	elif i >= _year_start_h(y + 1) - start:
+		if _pick_year(y + 1):
+			i = maxf(t + _offset_shift(_ds_off, off) + pre - _year_start_h(y + 1), 0.0)
+		else:
+			_pick_year(y)
+	elif i < 0.0:
+		_pick_year(y)
+	i = maxf(i, 0.0)
+	var arr: PackedFloat32Array = _ds_series.get(var_name, PackedFloat32Array())
+	if arr.is_empty():
+		return NAN
+	# A partial year never repeats its last hour for a date past its end.
+	if _ds_partial and (i >= float(arr.size()) or is_nan(arr[int(i)])):
+		return NAN
+	return _at_index(arr, i, bearing, nearest)
+
+
+func _pick_year(y: int) -> bool:
+	if not _cy_series.is_empty() and _cy_year == y:
+		_ds_series = _cy_series
+		_ds_off = _cy_utc_off_h
+		_ds_fetched = _cy_fetched_unix
+		_ds_partial = true
+		return true
+	if not _series.is_empty() and _data_year == y:
+		_ds_series = _series
+		_ds_off = _data_utc_off_h
+		_ds_fetched = _data_fetched_unix
+		_ds_partial = false
+		return true
+	if _kept_years.has(y):
+		var k: Dictionary = _kept_years[y]
+		_ds_series = k["series"]
+		_ds_off = float(k["off"])
+		_ds_fetched = int(k["fetched"])
+		_ds_partial = false
+		return true
+	return false
+
+
+## One read of an hourly array at a fractional index, clamped to its ends. A
+## missing end gives way to the other. Pure.
+static func _at_index(arr: PackedFloat32Array, i: float, bearing: bool, nearest: bool) -> float:
+	if arr.is_empty():
+		return NAN
+	var i0 := clampi(int(i), 0, arr.size() - 1)
+	var i1 := mini(i0 + 1, arr.size() - 1)
+	var frac := clampf(i - float(i0), 0.0, 1.0)
+	if nearest:
+		return arr[i1] if frac >= 0.5 else arr[i0]
+	var a := arr[i0]
+	var b := arr[i1]
+	if is_nan(a):
+		return b
+	if is_nan(b):
+		return a
+	if bearing:
+		return fposmod(a + wrapf(b - a, -180.0, 180.0) * frac, 360.0)
+	return lerpf(a, b, frac)
 
 
 ## --- time-zone alignment ------------------------------------------------------
@@ -888,14 +1374,13 @@ func sample(var_name: String, month: int, day: int, hour: float) -> float:
 
 ## Hours to add to UTC for the clock's local reading at this calendar instant,
 ## or NAN with no clock (selftests: no shift).
-func _clock_offset_h(month: int, day: int, hour: float) -> float:
+func _clock_offset_h(month: int, day: int, hour: float, year: int = 0) -> float:
 	if _main_node == null or not is_instance_valid(_main_node):
 		return NAN
 	var clk: Variant = _main_node.get("clock")
 	if clk == null or not (clk as Object).has_method("zone_offset_hours"):
 		return NAN
-	var y := _sim_year if _sim_year > 0 else _current_calendar_year()
-	return float((clk as Object).call("zone_offset_hours", y, month, day, hour))
+	return float((clk as Object).call("zone_offset_hours", _year_or_sim(year), month, day, hour))
 
 
 ## Hours to add to a clock-local reading to land on the same instant in a
@@ -933,11 +1418,6 @@ static func utc_offset_hours_of(text: String) -> float:
 	return float(int((parsed as Dictionary)["utc_offset_seconds"])) / 3600.0
 
 
-func _sample_series_dict(series: Dictionary, var_name: String, month: int, day: int, hour: float) -> float:
-	var arr: PackedFloat32Array = series.get(var_name, PackedFloat32Array())
-	if arr.is_empty():
-		return NAN
-	return _sample_hourly_array(arr, month, day, hour)
 
 
 ## Gregorian leap year.
@@ -1035,61 +1515,52 @@ static func to_common_year(series: Dictionary) -> Dictionary:
 	return out
 
 
-func _sample_hourly_array(arr: PackedFloat32Array, month: int, day: int, hour: float) -> float:
-	var h := hour_index(month, day, hour, is_leap_layout(arr.size()))
-	var i0 := clampi(int(h), 0, arr.size() - 1)
-	var i1 := mini(i0 + 1, arr.size() - 1)
-	var a := arr[i0]
-	var b := arr[i1]
-	if is_nan(a):
-		return b
-	if is_nan(b):
-		return a
-	return lerpf(a, b, h - float(i0))
-
-
-func wind_speed_ms(month: int, day: int, hour: float) -> float:
+func wind_speed_ms(month: int, day: int, hour: float, year: int = 0) -> float:
 	# Open-Meteo wind_speed_10m is km/h by default.
-	var kmh := sample("wind_speed_10m", month, day, hour)
+	var kmh := _read("wind_speed_10m", month, day, hour, year)
 	# Site calibration (e.g. open playa vs the Gerlach grid cell); identity
 	# unless the map's microclimate profile has a physics wind correction.
 	return MicroclimateCorrections.apply("wind_ms", kmh / 3.6) if not is_nan(kmh) else NAN
 
 
-func wind_gust_ms(month: int, day: int, hour: float) -> float:
-	var kmh := sample("windgusts_10m", month, day, hour)
+func wind_gust_ms(month: int, day: int, hour: float, year: int = 0) -> float:
+	var kmh := _read("windgusts_10m", month, day, hour, year)
 	return MicroclimateCorrections.apply("wind_ms", kmh / 3.6) if not is_nan(kmh) else NAN
 
 
-func temperature_c(month: int, day: int, hour: float) -> float:
-	var t := sample("temperature_2m", month, day, hour)
-	if is_generated_year(_sim_year) or _generated_covers_date(month, day, hour):
-		return t if is_finite(t) else NAN
-	if _sim_year > _current_calendar_year():
+## True after a _read whose numbers are another year's, for a year still to
+## come: the only case the climate projection moves.
+func _wants_projection(year: int) -> bool:
+	return _src == "archive_substitute" and _year_or_sim(year) > _current_calendar_year()
+
+
+func temperature_c(month: int, day: int, hour: float, year: int = 0) -> float:
+	var t := _read("temperature_2m", month, day, hour, year)
+	if not is_finite(t):
+		return NAN
+	if _src == "generated":
+		return t
+	if _wants_projection(year):
 		var cps := _get_climate_svc()
 		if cps != null and bool(cps.call("has_projection")):
-			var dt := float(cps.call("get_temp_delta", _sim_year, month))
-			if not is_nan(dt) and not is_nan(t):
+			var dt := float(cps.call("get_temp_delta", _year_or_sim(year), month))
+			if not is_nan(dt):
 				t += dt
-	if is_finite(t):
-		return clampf(MicroclimateCorrections.apply("t_c", t), -55.0, 55.0)
-	return NAN
+	return clampf(MicroclimateCorrections.apply("t_c", t), -55.0, 55.0)
 
 
-func cloud_cover_frac(month: int, day: int, hour: float) -> float:
-	var pct := sample("cloud_cover", month, day, hour)
+func cloud_cover_frac(month: int, day: int, hour: float, year: int = 0) -> float:
+	var pct := _read("cloud_cover", month, day, hour, year)
 	return clampf(MicroclimateCorrections.apply("cloud", pct / 100.0), 0.0, 1.0) if not is_nan(pct) else NAN
 
 
-func rain_rate_mmh(month: int, day: int, hour: float) -> float:
-	var r := sample("precipitation", month, day, hour)
-	if is_generated_year(_sim_year) or _generated_covers_date(month, day, hour):
-		return r
-	if _sim_year > _current_calendar_year():
+func rain_rate_mmh(month: int, day: int, hour: float, year: int = 0) -> float:
+	var r := _read("precipitation", month, day, hour, year)
+	if not is_nan(r) and _wants_projection(year):
 		var cps := _get_climate_svc()
 		if cps != null and bool(cps.call("has_projection")):
-			var pf := float(cps.call("get_precip_factor", _sim_year, month))
-			if not is_nan(pf) and not is_nan(r):
+			var pf := float(cps.call("get_precip_factor", _year_or_sim(year), month))
+			if not is_nan(pf):
 				r *= pf
 	return r
 
@@ -1103,115 +1574,89 @@ func _get_climate_svc() -> Node:
 
 ## Snowfall over the sampled hour, in centimetres of fresh snow (Open-Meteo unit).
 ## NAN when the dataset lacks snow data (e.g. stochastic-generated years).
-func snowfall_cm(month: int, day: int, hour: float) -> float:
-	return sample("snowfall", month, day, hour)
+func snowfall_cm(month: int, day: int, hour: float, year: int = 0) -> float:
+	return _read("snowfall", month, day, hour, year)
 
 
 ## Snow depth on the ground in metres (Open-Meteo `snow_depth`). This is the
 ## modelled snowpack, so it already integrates accumulation and melt. NAN when
 ## unavailable; callers should fall back to SeasonModel's degree-day estimate.
-func snow_depth_m(month: int, day: int, hour: float) -> float:
-	return sample("snow_depth", month, day, hour)
+func snow_depth_m(month: int, day: int, hour: float, year: int = 0) -> float:
+	return _read("snow_depth", month, day, hour, year)
 
 
 ## True when the active dataset carries real snow_depth samples (archive/forecast).
 ## Generated/synthetic years return false so consumers use the modelled estimate.
-func has_snow_data(month: int, day: int, hour: float) -> bool:
-	return not is_nan(sample("snow_depth", month, day, hour))
+func has_snow_data(month: int, day: int, hour: float, year: int = 0) -> bool:
+	return not is_nan(_read("snow_depth", month, day, hour, year))
 
 
-func solar_radiation_wm2(month: int, day: int, hour: float) -> float:
-	return sample("shortwave_radiation", month, day, hour)
+func solar_radiation_wm2(month: int, day: int, hour: float, year: int = 0) -> float:
+	return _read("shortwave_radiation", month, day, hour, year)
 
 
-func diffuse_radiation_wm2(month: int, day: int, hour: float) -> float:
-	return sample("diffuse_radiation", month, day, hour)
+func diffuse_radiation_wm2(month: int, day: int, hour: float, year: int = 0) -> float:
+	return _read("diffuse_radiation", month, day, hour, year)
 
 
 ## Wind direction in degrees (0 = N, 90 = E, 180 = S, 270 = W — meteorological).
-func wind_direction_deg(month: int, day: int, hour: float) -> float:
-	return sample("wind_direction_10m", month, day, hour)
-
-
-func _sample_forecast_var(var_name: String, month: int, day: int, hour: float) -> float:
-	if not is_forecast_date(month, day):
-		return NAN
-	var fq := shift_calendar(month, day, hour,
-		_offset_shift(_forecast_utc_off_h, _clock_offset_h(month, day, hour)), _sim_year)
-	hour = fq.z
-	var fi := _forecast_hour_idx(int(fq.x), int(fq.y), fq.z)
-	if fi < 0:
-		return NAN
-	var farr: PackedFloat32Array = _forecast_series.get(var_name, PackedFloat32Array())
-	if farr.is_empty() or fi >= farr.size():
-		return NAN
-	# Index by the OFFSET into the window (fi), not by hour-of-year: the window
-	# is ~700 entries, so an hour-of-year index clamped every read to its LAST
-	# hour (the 80 m / 180 m cloud-drift winds were a constant).
-	var i1 := mini(fi + 1, farr.size() - 1)
-	var a := farr[fi]
-	var b := farr[i1]
-	if is_nan(a):
-		return b
-	if is_nan(b):
-		return a
-	var hc := clampf(hour, 0.0, 23.999)
-	return lerpf(a, b, hc - floorf(hc))
+func wind_direction_deg(month: int, day: int, hour: float, year: int = 0) -> float:
+	return _read("wind_direction_10m", month, day, hour, year)
 
 
 ## Low-cloud / cumulus drift: 80 m when forecast has it, else 10 m surface.
-func wind_direction_deg_low(month: int, day: int, hour: float, latitude_deg: float = 33.0) -> float:
-	var v80 := _sample_forecast_var("wind_direction_80m", month, day, hour)
+func wind_direction_deg_low(month: int, day: int, hour: float, _latitude_deg: float = 33.0, year: int = 0) -> float:
+	var v80 := _read("wind_direction_80m", month, day, hour, year)
 	if not is_nan(v80):
 		return v80
-	return wind_direction_deg(month, day, hour)
+	return wind_direction_deg(month, day, hour, year)
 
 
 ## High cirrus drift: 180 m in forecast window, else veered surface wind (archive years).
-func wind_direction_deg_high(month: int, day: int, hour: float, latitude_deg: float = 33.0) -> float:
-	var v180 := _sample_forecast_var("wind_direction_180m", month, day, hour)
+func wind_direction_deg_high(month: int, day: int, hour: float, latitude_deg: float = 33.0, year: int = 0) -> float:
+	var v180 := _read("wind_direction_180m", month, day, hour, year)
 	if not is_nan(v180):
 		return v180
-	var surface := wind_direction_deg(month, day, hour)
+	var surface := wind_direction_deg(month, day, hour, year)
 	if is_nan(surface):
 		return NAN
-	var spd := wind_speed_ms(month, day, hour)
+	var spd := wind_speed_ms(month, day, hour, year)
 	if is_nan(spd):
 		spd = 3.0
 	return WindMath.veered_from_deg(surface, spd, latitude_deg)
 
 
-func wind_speed_ms_low(month: int, day: int, hour: float) -> float:
-	var kmh := _sample_forecast_var("wind_speed_80m", month, day, hour)
+func wind_speed_ms_low(month: int, day: int, hour: float, year: int = 0) -> float:
+	var kmh := _read("wind_speed_80m", month, day, hour, year)
 	if not is_nan(kmh):
 		return kmh / 3.6
-	return wind_speed_ms(month, day, hour)
+	return wind_speed_ms(month, day, hour, year)
 
 
-func wind_speed_ms_high(month: int, day: int, hour: float) -> float:
-	var kmh := _sample_forecast_var("wind_speed_180m", month, day, hour)
+func wind_speed_ms_high(month: int, day: int, hour: float, year: int = 0) -> float:
+	var kmh := _read("wind_speed_180m", month, day, hour, year)
 	if not is_nan(kmh):
 		return kmh / 3.6
-	var s10 := wind_speed_ms(month, day, hour)
+	var s10 := wind_speed_ms(month, day, hour, year)
 	if is_nan(s10):
 		return NAN
 	return s10 * 1.35
 
 
 ## Relative humidity as a percent (0–100). NAN when unavailable.
-func humidity_pct(month: int, day: int, hour: float) -> float:
-	var rh := sample("relative_humidity_2m", month, day, hour)
+func humidity_pct(month: int, day: int, hour: float, year: int = 0) -> float:
+	var rh := _read("relative_humidity_2m", month, day, hour, year)
 	return clampf(MicroclimateCorrections.apply("rh", rh), 0.0, 100.0) if is_finite(rh) else rh
 
 
 ## Dew point (°C). Falls back to the Magnus form from T + RH when the series
 ## has no dew_point_2m (generated years, pre-v5 caches). NAN when neither.
-func dew_point_c(month: int, day: int, hour: float) -> float:
-	var td := sample("dew_point_2m", month, day, hour)
+func dew_point_c(month: int, day: int, hour: float, year: int = 0) -> float:
+	var td := _read("dew_point_2m", month, day, hour, year)
 	if is_finite(td):
 		return td
-	return dew_point_from_rh(sample("temperature_2m", month, day, hour),
-		sample("relative_humidity_2m", month, day, hour))
+	return dew_point_from_rh(_read("temperature_2m", month, day, hour, year),
+		_read("relative_humidity_2m", month, day, hour, year))
 
 
 ## Magnus–Tetens dew point (Alduchov & Eskridge 1996: a = 17.625,
@@ -1225,25 +1670,21 @@ static func dew_point_from_rh(t_c: float, rh_pct: float) -> float:
 
 ## Low-level (< ~2 km) cloud fraction 0..1. In ERA5 a radiation fog appears
 ## HERE, as low cloud at RH 100 % — the cloud sits on the ground.
-func low_cloud_frac(month: int, day: int, hour: float) -> float:
-	var pct := sample("cloud_cover_low", month, day, hour)
+func low_cloud_frac(month: int, day: int, hour: float, year: int = 0) -> float:
+	var pct := _read("cloud_cover_low", month, day, hour, year)
 	return clampf(pct / 100.0, 0.0, 1.0) if is_finite(pct) else NAN
 
 
 ## The forecast model's own surface visibility (m). Forecast window only —
 ## the archive carries none. NAN outside the window.
-func model_visibility_m(month: int, day: int, hour: float) -> float:
-	if _sim_year != _current_calendar_year():
-		return NAN
-	return _sample_forecast_var("visibility", month, day, hour)
+func model_visibility_m(month: int, day: int, hour: float, year: int = 0) -> float:
+	return _read("visibility", month, day, hour, year)
 
 
 ## Surface (station) pressure, hPa: the forecast window only (the last ~14
 ## days and the next 16); NAN outside it or before the forecast carries it.
-func surface_pressure_hpa(month: int, day: int, hour: float) -> float:
-	if _sim_year != _current_calendar_year():
-		return NAN
-	return _sample_forecast_var("surface_pressure", month, day, hour)
+func surface_pressure_hpa(month: int, day: int, hour: float, year: int = 0) -> float:
+	return _read("surface_pressure", month, day, hour, year)
 
 
 ## ---------------------------------------------------------------------------
@@ -1254,26 +1695,7 @@ static func _current_year_cache_path(lat: float, lon: float, year: int) -> Strin
 	return "%s/om_%s_%.2f_%.2f_%d_partial.json" % [CACHE_DIR, CACHE_VERSION, lat, lon, year]
 
 
-func _current_year_sample(var_name: String, month: int, day: int, hour: float) -> float:
-	if _cy_series.is_empty() or _sim_year != _cy_year:
-		return NAN
-	var arr: PackedFloat32Array = _cy_series.get(var_name, PackedFloat32Array())
-	if arr.is_empty():
-		return NAN
-	# A partial year cannot be told leap by its length — use its own year.
-	var h := hour_index(month, day, hour, is_leap_year(_cy_year))
-	var i0 := int(h)
-	# Unlike _sample_hourly_array this never clamps past the end: a date beyond
-	# what the partial year holds must fall through, not repeat the last hour.
-	if i0 >= arr.size():
-		return NAN
-	var a := arr[i0]
-	if is_nan(a):
-		return NAN
-	var b := arr[mini(i0 + 1, arr.size() - 1)]
-	if is_nan(b):
-		return a
-	return lerpf(a, b, h - float(i0))
+
 
 
 ## True when the current calendar year's own archive is loaded.
@@ -1283,15 +1705,13 @@ func has_current_year_archive() -> bool:
 
 func ensure_current_year_archive(lat: float, lon: float) -> void:
 	var year := _current_calendar_year()
-	var here := not is_nan(_cy_lat) and absf(lat - _cy_lat) <= COVERAGE_EPSILON_DEG \
-		and absf(lon - _cy_lon) <= COVERAGE_EPSILON_DEG and _cy_year == year
+	var here := not _cy_series.is_empty() and _cy_year == year and _near(lat, lon, _cy_lat, _cy_lon)
 	if not here:
 		_cy_series = {}
 		_try_load_current_year_cache(lat, lon, year)
 		here = not _cy_series.is_empty()
-	var stale := not here \
-		or Time.get_unix_time_from_system() - _cy_fetched_unix > CURRENT_YEAR_MAX_AGE_SEC
-	if stale and not _fetching_cy:
+	var stale := not here or _now_unix() - _cy_fetched_unix > CURRENT_YEAR_MAX_AGE_SEC
+	if stale and not _fetching_cy and _may_try("current_year"):
 		_request_current_year(lat, lon, year)
 
 
@@ -1303,15 +1723,21 @@ func _try_load_current_year_cache(lat: float, lon: float, year: int) -> bool:
 	if not (parsed is Dictionary):
 		return false
 	var d := parsed as Dictionary
-	var series := parse_archive_json_to_series(str(d.get("response_text", "")))
+	return parse_current_year_json(str(d.get("response_text", "")), lat, lon, year, int(d.get("fetched_unix", 0)))
+
+
+## The current year's archive so far. Public so the selftest can feed it.
+func parse_current_year_json(text: String, lat: float, lon: float, year: int, fetched_unix: int) -> bool:
+	var series := parse_archive_json_to_series(text)
 	if series.is_empty():
 		return false
 	_cy_series = series
-	_cy_utc_off_h = utc_offset_hours_of(str(d.get("response_text", "")))
+	data_rev += 1
+	_cy_utc_off_h = utc_offset_hours_of(text)
 	_cy_year = year
 	_cy_lat = lat
 	_cy_lon = lon
-	_cy_fetched_unix = int(d.get("fetched_unix", 0))
+	_cy_fetched_unix = fetched_unix
 	return true
 
 
@@ -1321,9 +1747,13 @@ func _request_current_year(lat: float, lon: float, year: int) -> void:
 		_http_cy.timeout = 45.0
 		add_child(_http_cy)
 		_http_cy.request_completed.connect(_on_current_year_completed)
+	var end := _today_utc_str()
+	if int(end.get_slice("-", 0)) != year:
+		return   # 1 January here, still December in UTC: nothing to ask for yet
 	var url := "%s?latitude=%.4f&longitude=%.4f&start_date=%d-01-01&end_date=%s&hourly=%s&timezone=auto" \
-		% [ARCHIVE_URL, lat, lon, year, _today_date_str(), HOURLY_VARS]
+		% [ARCHIVE_URL, lat, lon, year, end, HOURLY_VARS]
 	if SimkitMode.blocks("weather") or _http_cy.request(url) != OK:
+		_note_failed("current_year")
 		return
 	_fetching_cy = true
 	set_meta("pending_cy", {"lat": lat, "lon": lon, "year": year})
@@ -1333,20 +1763,18 @@ func _on_current_year_completed(result: int, response_code: int,
 		_headers: PackedStringArray, body: PackedByteArray) -> void:
 	_fetching_cy = false
 	var pending: Dictionary = get_meta("pending_cy", {})
-	# A failure stamps the time anyway, so an outage retries once per age
-	# window instead of on every 3 s location poll.
-	_cy_fetched_unix = Time.get_unix_time_from_system()
 	if result != HTTPRequest.RESULT_SUCCESS or response_code != 200:
+		_note_failed("current_year", response_code)
+		return
+	var lat := float(pending.get("lat", 0.0))
+	var lon := float(pending.get("lon", 0.0))
+	if not _is_for_site(lat, lon):
 		return
 	var text := body.get_string_from_utf8()
-	var series := parse_archive_json_to_series(text)
-	if series.is_empty():
+	if not parse_current_year_json(text, lat, lon, int(pending.get("year", 0)), _now_unix()):
+		_note_failed("current_year")
 		return
-	_cy_series = series
-	_cy_utc_off_h = utc_offset_hours_of(text)
-	_cy_year = int(pending.get("year", 0))
-	_cy_lat = float(pending.get("lat", 0.0))
-	_cy_lon = float(pending.get("lon", 0.0))
+	_note_worked("current_year")
 	var f := FileAccess.open(_current_year_cache_path(_cy_lat, _cy_lon, _cy_year), FileAccess.WRITE)
 	if f != null:
 		f.store_string(JSON.stringify({"fetched_unix": _cy_fetched_unix, "response_text": text}))
@@ -1387,7 +1815,7 @@ static func sky_locate(month: int, day: int, hour: float, shift_h: float, year: 
 
 ## One read of a month array at hour index `i` + `frac`. `nearest` returns the
 ## nearest hour and NEVER lerps (a weather code is a category, not a number).
-## Otherwise it lerps like _sample_hourly_array, a NAN end giving way to the
+## Otherwise it lerps like _at_index, a NAN end giving way to the
 ## other. The index is clamped to the month's ends. Pure.
 static func sky_read(arr: PackedFloat32Array, i: int, frac: float, nearest: bool) -> float:
 	if arr.is_empty():
@@ -1437,43 +1865,46 @@ static func _sky_cache_path(lat: float, lon: float, year: int, month: int) -> St
 	return "%s/omsky_%s_%.2f_%.2f_%d_%02d.json" % [CACHE_DIR, SKY_CACHE_VERSION, lat, lon, year, month]
 
 
-## The sky variable at a calendar position, same precedence as sample(): the
-## forecast window, then the current year's sidecar, then the forecast's past
-## days, then the archive year's sidecar. A generated year has none (NAN).
+## The sky variable at a calendar position, from the dataset that answers for
+## the cloud cover there (_read), so the parts of one sky come from one model:
+## the forecast window, or the month sidecar of the archive year. A generated
+## year has none (NAN). A part the first choice lacks comes from the other.
 ## `nearest` gives the nearest hour, never an interpolation.
-func sky_sample(var_name: String, month: int, day: int, hour: float, nearest: bool = false) -> float:
-	var clock_off := _clock_offset_h(month, day, hour)
-	if _forecast_overrides_generated(month, day, hour):
-		var fv := _forecast_sky_read(var_name, month, day, hour, clock_off, nearest)
+func sky_sample(var_name: String, month: int, day: int, hour: float, nearest: bool = false, year: int = 0) -> float:
+	var y := _year_or_sim(year)
+	_read("cloud_cover", month, day, hour, y)
+	var src := _src
+	if src == "generated":
+		return NAN
+	var clock_off := _clock_offset_h(month, day, hour, y)
+	if src == "forecast":
+		var fv := _forecast_sky_read(var_name, month, day, hour, y, clock_off, nearest)
 		if is_finite(fv):
 			return fv
-	if _generated_covers_date(month, day, hour):
-		return NAN
-	if not _cy_series.is_empty() and _sim_year == _cy_year:
-		var cq := shift_calendar(month, day, hour, _offset_shift(_cy_utc_off_h, clock_off), _sim_year)
-		if is_finite(_current_year_sample("cloud_cover", int(cq.x), int(cq.y), cq.z)):
-			return _sky_read_month(_cy_year, _cy_lat, _cy_lon, _cy_utc_off_h, clock_off,
-				var_name, month, day, hour, nearest)
-	if _sim_year == _current_calendar_year() and not _forecast_series.is_empty():
-		var fv2 := _forecast_sky_read(var_name, month, day, hour, clock_off, nearest)
-		if is_finite(fv2):
-			return fv2
-	if _series.is_empty():
-		return NAN
-	return _sky_read_month(_data_year, _data_lat, _data_lon, _data_utc_off_h, clock_off,
-		var_name, month, day, hour, nearest)
+	var v := NAN
+	if not _cy_series.is_empty() and _cy_year == y:
+		v = _sky_read_month(_cy_year, _cy_lat, _cy_lon, _cy_utc_off_h, clock_off,
+			var_name, month, day, hour, nearest)
+	elif not _series.is_empty():
+		var own := _kept_years.has(y) and _data_year != y
+		v = _sky_read_month(y if own else _data_year, _data_lat, _data_lon,
+			float((_kept_years[y] as Dictionary)["off"]) if own else _data_utc_off_h, clock_off,
+			var_name, month, day, hour, nearest)
+	if is_finite(v) or src == "forecast":
+		return v
+	return _forecast_sky_read(var_name, month, day, hour, y, clock_off, nearest)
 
 
-func _forecast_sky_read(var_name: String, month: int, day: int, hour: float,
+func _forecast_sky_read(var_name: String, month: int, day: int, hour: float, year: int,
 		clock_off: float, nearest: bool) -> float:
-	var fq := shift_calendar(month, day, hour, _offset_shift(_forecast_utc_off_h, clock_off), _sim_year)
-	var fi := _forecast_hour_idx(int(fq.x), int(fq.y), fq.z)
-	if fi < 0:
+	if not has_forecast():
 		return NAN
+	var fi := _abs_local_h(year, month, day, hour) + _offset_shift(_forecast_utc_off_h, clock_off) \
+		- _forecast_start_h()
 	var farr: PackedFloat32Array = _forecast_series.get(var_name, PackedFloat32Array())
-	if farr.is_empty() or fi >= farr.size():
+	if fi < 0.0 or fi >= float(farr.size()):
 		return NAN
-	return sky_read(farr, fi, fq.z - floorf(fq.z), nearest)
+	return _at_index(farr, fi + (0.5 if PRECEDING_HOUR_VARS.has(var_name) else 0.0), false, nearest)
 
 
 ## A read through a dataset year's month sidecar. The month file carries its
@@ -1588,7 +2019,9 @@ func _sky_pump() -> void:
 	var last := days_in_month_of(m, is_leap_year(y))
 	var end := "%d-%02d-%02d" % [y, m, last]
 	if y == _current_calendar_year() and m == _sys_month:
-		end = _today_date_str()
+		end = _today_utc_str()
+		if end < "%d-%02d-01" % [y, m]:
+			end = "%d-%02d-01" % [y, m]
 	if _http_sky == null or not is_instance_valid(_http_sky):
 		_http_sky = HTTPRequest.new()
 		_http_sky.timeout = 30.0
@@ -1633,70 +2066,61 @@ func _on_sky_completed(result: int, response_code: int,
 
 
 ## Mid-level cloud cover, 0..1. NAN when unavailable.
-func cloud_mid_frac(month: int, day: int, hour: float) -> float:
-	var pct := sky_sample("cloud_cover_mid", month, day, hour)
+func cloud_mid_frac(month: int, day: int, hour: float, year: int = 0) -> float:
+	var pct := sky_sample("cloud_cover_mid", month, day, hour, false, year)
 	return clampf(pct / 100.0, 0.0, 1.0) if is_finite(pct) else NAN
 
 
 ## High-level cloud cover, 0..1. NAN when unavailable.
-func cloud_high_frac(month: int, day: int, hour: float) -> float:
-	var pct := sky_sample("cloud_cover_high", month, day, hour)
+func cloud_high_frac(month: int, day: int, hour: float, year: int = 0) -> float:
+	var pct := sky_sample("cloud_cover_high", month, day, hour, false, year)
 	return clampf(pct / 100.0, 0.0, 1.0) if is_finite(pct) else NAN
 
 
 ## CAPE, J/kg. Forecast window only (the archive returns it null).
-func cape_jkg(month: int, day: int, hour: float) -> float:
-	var v := sky_sample("cape", month, day, hour)
+func cape_jkg(month: int, day: int, hour: float, year: int = 0) -> float:
+	var v := sky_sample("cape", month, day, hour, false, year)
 	return maxf(v, 0.0) if is_finite(v) else NAN
 
 
 ## Lifted index, K. Forecast window only.
-func lifted_index(month: int, day: int, hour: float) -> float:
-	return sky_sample("lifted_index", month, day, hour)
+func lifted_index(month: int, day: int, hour: float, year: int = 0) -> float:
+	return sky_sample("lifted_index", month, day, hour, false, year)
 
 
 ## Freezing-level height, m (the model's own reference). Forecast window only.
-func freezing_level_m(month: int, day: int, hour: float) -> float:
-	var v := sky_sample("freezing_level_height", month, day, hour)
+func freezing_level_m(month: int, day: int, hour: float, year: int = 0) -> float:
+	var v := sky_sample("freezing_level_height", month, day, hour, false, year)
 	return maxf(v, 0.0) if is_finite(v) else NAN
 
 
 ## WMO weather code of the NEAREST hour: a category, never interpolated.
 ## In the archive it carries cloud / drizzle / rain / snow classes only; shower
 ## and thunder codes (80-99) are real in the forecast window alone.
-func weather_code_at(month: int, day: int, hour: float) -> float:
-	return sky_sample("weather_code", month, day, hour, true)
+func weather_code_at(month: int, day: int, hour: float, year: int = 0) -> float:
+	return sky_sample("weather_code", month, day, hour, true, year)
 
 
 ## Showers, mm/h (the part of the precipitation that fell as showers).
 ## Forecast window only (0.0 in the archive, so it is not fetched).
-func showers_mmh(month: int, day: int, hour: float) -> float:
-	var v := sky_sample("showers", month, day, hour)
+func showers_mmh(month: int, day: int, hour: float, year: int = 0) -> float:
+	var v := sky_sample("showers", month, day, hour, false, year)
 	return maxf(v, 0.0) if is_finite(v) else NAN
 
 
-## Total precipitation (mm) over the 24 hours ending at the given time.
+## Total precipitation (mm) over the 24 whole hours ending at the given hour.
 ## Returns NAN if no precipitation data is loaded at all.
-func rain_24h_mm(month: int, day: int, hour: float) -> float:
+func rain_24h_mm(month: int, day: int, hour: float, year: int = 0) -> float:
 	var total := 0.0
 	var any_data := false
-	var cur_h := int(hour)
-	var cur_d := day
-	var cur_m := month
-	for _i in 24:
-		var v := sample("precipitation", cur_m, cur_d, float(cur_h))
+	var t0 := _abs_local_h(_year_or_sim(year), month, day, floorf(hour))
+	for i in 24:
+		# The middle of each hour, where the read is that hour's own sum.
+		var d := _date_of_local_h(t0 - 0.5 - float(i))
+		var v := _read("precipitation", int(d["month"]), int(d["day"]), float(d["hour"]), int(d["year"]))
 		if not is_nan(v):
 			total += v
 			any_data = true
-		cur_h -= 1
-		if cur_h < 0:
-			cur_h = 23
-			cur_d -= 1
-			if cur_d < 1:
-				cur_m -= 1
-				if cur_m < 1:
-					cur_m = 12
-				cur_d = _days_in_month(cur_m)
 	return total if any_data else NAN
 
 
@@ -1725,6 +2149,7 @@ func is_generating() -> bool:
 
 
 func clear_generated() -> void:
+	data_rev += 1
 	_generated.clear()
 	_generated_yearbook.clear()
 	_gen_years_done.clear()
@@ -1732,6 +2157,21 @@ func clear_generated() -> void:
 	_gen_year_plan.clear()
 	_gen_active = false
 	_gen_working.clear()
+	_gen_lat = NAN
+	_gen_lon = NAN
+
+
+## Everything made or being made for another place or world.
+func _drop_generated() -> void:
+	clear_generated()
+	_pending_generation.clear()
+	_training_load_active = false
+	_training_load_queue.clear()
+	_training_fetch_queue.clear()
+	if _fetching_training and _http_training != null and is_instance_valid(_http_training):
+		_http_training.cancel_request()
+	_fetching_training = false
+	_gen_world = ""
 
 
 ## Drop cached generated yearbook entries (all years, or a subset).
@@ -1937,7 +2377,7 @@ func _on_training_request_completed(result: int, response_code: int,
 		_training_fetch_queue.clear()
 		_pending_generation.clear()
 		return
-	var text := body.get_string_from_utf8()
+	var text := stamp_fetch_time(body.get_string_from_utf8(), _now_unix())
 	var series := parse_archive_json_to_series(text)
 	if series.is_empty():
 		training_fetch_failed.emit("unparseable training archive response")
@@ -1992,6 +2432,7 @@ func begin_generation(seed: int, num_years: int, lat: float, lon: float, scenari
 		engine_kind = _default_engine_kind
 	engine_kind = clampi(engine_kind, 0, GenEngine.size() - 1)
 	_gen_force_refresh = force_refresh
+	_gen_world = WorldPaths.active_world_id()
 	var today := Time.get_date_dict_from_system()
 	var start_year := int(today.year)
 	var start_month := clampi(int(today.month), 1, 12)
@@ -2167,6 +2608,7 @@ func _configure_gen_engine_for_year(year: int) -> void:
 
 func _commit_generated_year(year: int) -> void:
 	_generated[year] = _gen_working.duplicate(true)
+	data_rev += 1
 	_write_generated_cache(year, _gen_working)
 	# Yearbook is rebuilt incrementally by the record book panel on generation_complete.
 	_generated_yearbook.erase(year)
@@ -2208,6 +2650,7 @@ func _try_load_generated_cache(year: int) -> bool:
 	if not (series_v is Dictionary):
 		return false
 	_generated[year] = StochasticWeatherGenerator.series_from_dict(series_v as Dictionary)
+	data_rev += 1
 	return true
 
 
@@ -2240,9 +2683,6 @@ static func _gen_cache_path_for(year: int, lat: float, lon: float, seed: int, sc
 		% [CACHE_DIR, GEN_CACHE_VERSION, _engine_tag(engine_kind), lat, lon, seed, scenario, year]
 
 
-static func _days_in_month(month: int) -> int:
-	var days: Array[int] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
-	return days[clampi(month, 1, 12) - 1]
 
 
 ## ---------------------------------------------------------------------------
@@ -2277,6 +2717,8 @@ func _on_records_request_completed(result: int, response_code: int,
 	var pending: Dictionary = get_meta("pending_records", {})
 	var lat := float(pending.get("lat", 0.0))
 	var lon := float(pending.get("lon", 0.0))
+	if not _is_for_site(lat, lon):
+		return
 	if result != HTTPRequest.RESULT_SUCCESS or response_code != 200:
 		push_warning("WeatherService: records fetch failed (result %d, HTTP %d)" % [result, response_code])
 		return

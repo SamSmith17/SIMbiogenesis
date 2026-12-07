@@ -8,9 +8,8 @@ extends RefCounted
 ## are kept in SI and converted for display only (the weather card's °F / °C
 ## switch, ui_prefs.cfg [units] imperial).
 ##
-## WeatherService answers by calendar position for its loaded year, so a window
-## that crosses into another year reads that year's dates from the same
-## dataset. NAN (no data loaded, a variable the dataset lacks) leaves a gap.
+## Each sample is read for its own year, so a window that crosses New Year shows
+## both years' weather. NAN (no data loaded, a variable the dataset lacks) leaves a gap.
 
 const SOURCE := "weather"
 
@@ -56,7 +55,7 @@ static func is_weather(id: String) -> bool:
 
 
 ## `n` bins over [t0, t1) absolute hours (the clock's epoch). `reader` is
-## Callable(accessor: String, month: int, day: int, hour: float) -> float, in SI
+## Callable(accessor: String, month: int, day: int, hour: float, year: int) -> float, in SI
 ## (cloud cover arrives as a fraction and is scaled by the channel's "scale").
 static func bins(id: String, t0: float, t1: float, n: int, reader: Callable) -> PackedFloat32Array:
 	var out := PackedFloat32Array()
@@ -77,7 +76,7 @@ static func bins(id: String, t0: float, t1: float, n: int, reader: Callable) -> 
 		for k in subs:
 			var t := t0 + w * (float(b) + (float(k) + 0.5) / float(subs))
 			var d := abs_to_date(t)
-			var v := float(reader.call(acc, int(d["month"]), int(d["day"]), float(d["hour"])))
+			var v := float(reader.call(acc, int(d["month"]), int(d["day"]), float(d["hour"]), int(d["year"])))
 			if is_nan(v) or is_inf(v):
 				continue
 			v *= scale
@@ -101,7 +100,7 @@ static func bins_exact(id: String, w: float, i0: int, n: int, reader: Callable) 
 	var scale := float(ch.get("scale", 1.0))
 	var f := func(t: float) -> float:
 		var d := abs_to_date(t)
-		var v := float(reader.call(acc, int(d["month"]), int(d["day"]), float(d["hour"])))
+		var v := float(reader.call(acc, int(d["month"]), int(d["day"]), float(d["hour"]), int(d["year"])))
 		return v * scale if not is_nan(v) else NAN
 	return TimelineBinning.from_function(f, 1.0, w, i0, n)
 

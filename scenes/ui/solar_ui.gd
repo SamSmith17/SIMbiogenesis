@@ -583,6 +583,8 @@ func _ready() -> void:
 			ws.weather_data_ready.connect(_on_weather_data_ready)
 		if ws.has_signal("forecast_data_ready") and not ws.forecast_data_ready.is_connected(_on_forecast_data_ready):
 			ws.forecast_data_ready.connect(_on_forecast_data_ready)
+		if ws.has_signal("current_year_archive_ready") and not ws.current_year_archive_ready.is_connected(_on_weather_data_ready):
+			ws.current_year_archive_ready.connect(_on_weather_data_ready)
 
 func _on_weather_data_ready(_lat: float, _lon: float, _year: int) -> void:
 	_update_weather_button()
@@ -1231,14 +1233,29 @@ func _format_weather_status_bar() -> String:
 
 func get_weather_cycle_tooltip() -> String:
 	if _weather_live_mode:
-		return "Weather: LIVE from Home Assistant weather station"
-	if _open_meteo_active:
-		if _forecast_active:
-			return "Weather: automatic — live Open-Meteo forecast (next 10 days)"
-		if _generated_weather_active:
-			return "Weather: automatic — stochastic generated scenario (CMIP6 embedded)"
-		return "Weather: automatic — real Open-Meteo archive 🌎"
-	return "Weather: automatic — synthetic fallback (no Open-Meteo data for this location)"
+		return "Weather: live from your own sensors, with weather data for what they do not measure"
+	return I18n.f("Weather: {source}", {"source": WeatherProvenance.describe(_weather_info,
+		int(main_node.get("year")) if main_node != null and main_node.get("year") != null else 0,
+		int(Time.get_unix_time_from_system()))})
+
+
+## Where the weather values on screen come from: WeatherService.sample_info()'s
+## dictionary (source "none" = an estimate), plus `ha`, the card keys one of
+## the player's own sensors is driving.
+func weather_info() -> Dictionary:
+	var out := _weather_info.duplicate()
+	var ha: Array[String] = []
+	if _weather_live_mode:
+		if _ha_solar_radiation_override >= 0.0:
+			ha.append("rad")
+		if _ha_temperature_override > -900.0:
+			ha.append("temp")
+		if _ha_wind_speed_override >= 0.0:
+			ha.append("wind")
+		if _ha_rain_rate_override >= 0.0:
+			ha.append("rain")
+	out["ha"] = ha
+	return out
 
 
 func get_weather_link_tooltip() -> String:
@@ -1271,48 +1288,28 @@ func _apply_live_weather_to_simulation() -> void:
 	if not _weather_live_mode:
 		return
 	
-	# Determine weather type from live data
-	var new_weather := WeatherType.CLEAR
-	var new_cloud_cover := 0.0
-	
-	# Use rain state/rate to determine if raining
-	var is_raining := false
-	if _ha_rain_state_override == 1:
-		is_raining = true
-	elif _ha_rain_rate_override > 0.1:  # More than 0.1 mm/h
-		is_raining = true
-	
+	# What no sensor measures stays as the weather data has it: _update_weather
+	# applies that first. (A lone temperature sensor used to clear the sky.)
+	var new_cloud_cover := _base_cloud_cover
+	var new_weather := weather
+	var rain_linked := _ha_rain_rate_override >= 0.0 or _ha_rain_state_override >= 0
+	var is_raining := _ha_rain_state_override == 1 or _ha_rain_rate_override > 0.1
+
+	var measured := _ha_solar_radiation_override
+	if measured < 0.0 and _ha_lux_override >= 0.0:
+		measured = _ha_lux_override / 110.0
+	var from_sun := _cloud_cover_from_ghi(measured, _sun_direction().y)
+	if from_sun >= 0.0:
+		new_cloud_cover = from_sun
+
 	if is_raining:
 		new_weather = WeatherType.RAINY
-		new_cloud_cover = 0.95
-		# Set rain rate for simulation
-		if _ha_rain_rate_override >= 0:
-			var rain_mm_h := _ha_rain_rate_override
-			# Convert mm/h to inches/h for simulation (1 inch = 25.4 mm)
-			rain_rate_per_hour = rain_mm_h / 25.4
-	else:
-		# Use solar radiation or lux to estimate cloud cover
-		var clear_sky_radiation := 1000.0  # Approximate clear sky W/m² at solar noon
-		var clear_sky_lux := 100000.0  # Approximate clear sky lux
-		
-		if _ha_solar_radiation_override >= 0:
-			# Estimate cloud cover from solar radiation
-			# Lower radiation = more clouds
-			var radiation_ratio := clampf(_ha_solar_radiation_override / clear_sky_radiation, 0.0, 1.0)
-			new_cloud_cover = 1.0 - radiation_ratio
-		elif _ha_lux_override >= 0:
-			# Estimate cloud cover from lux
-			var lux_ratio := clampf(_ha_lux_override / clear_sky_lux, 0.0, 1.0)
-			new_cloud_cover = 1.0 - lux_ratio
-		
-		# Map cloud cover to weather type
-		if new_cloud_cover < 0.15:
-			new_weather = WeatherType.CLEAR
-		elif new_cloud_cover < 0.5:
-			new_weather = WeatherType.PARTLY_CLOUDY
-		else:
-			new_weather = WeatherType.CLOUDY
-	
+		new_cloud_cover = maxf(new_cloud_cover, 0.95)
+		if _ha_rain_rate_override >= 0.0:
+			rain_rate_per_hour = _ha_rain_rate_override / 25.4  # mm/h to in/h
+	elif rain_linked or weather != WeatherType.RAINY:
+		new_weather = _weather_from_cloud_cover(new_cloud_cover)
+
 	# Apply weather if different
 	if weather != new_weather:
 		weather = new_weather
@@ -1325,6 +1322,17 @@ func _apply_live_weather_to_simulation() -> void:
 	_update_sky_visuals()
 	_update_weather_lighting()
 	_update_weather_button()
+
+## Cloud cover from measured sunlight, against what a clear sky gives at this
+## sun height: clear sky by Haurwitz (1945), cover by Kasten & Czeplak (1980),
+## G = Gc (1 - 0.75 n^3.4). -1 = the sun is too low to tell (or no reading).
+static func _cloud_cover_from_ghi(ghi_wm2: float, sin_el: float) -> float:
+	if ghi_wm2 < 0.0 or sin_el < 0.17:
+		return -1.0
+	var clear := 1098.0 * sin_el * exp(-0.057 / sin_el)
+	var k := clampf(ghi_wm2 / clear, 0.0, 1.0)
+	return clampf(pow((1.0 - k) / 0.75, 1.0 / 3.4), 0.0, 1.0)
+
 
 func _generate_simulated_weather_data() -> void:
 	"""Generate plausible simulated weather data based on current simulation state"""
@@ -1352,10 +1360,12 @@ func _generate_simulated_weather_data() -> void:
 		_:
 			_simulated_rain_rate = 0.0
 	
-	# Temperature varies with time of day and weather
-	var base_temp := _estimate_ambient_temp()
-	# Clouds reduce temperature slightly
-	_simulated_temperature = base_temp - cloud_cover * 5.0
+	# The average for this latitude, date and hour. Nothing is known about the
+	# rest: the numbers of the last place or date must not stay up.
+	_simulated_temperature = _climate_temp_now()
+	_simulated_humidity = NAN
+	_simulated_wind_direction = NAN
+	_simulated_rain_24h_mm = NAN
 	
 	# Wind speed: deterministic pseudo-variation seeded by absolute time, so a
 	# rewind/replay reconstructs the exact same series (no randf() — that would
@@ -1371,6 +1381,7 @@ func _generate_simulated_weather_data() -> void:
 			_simulated_wind_speed = 3.0 + w * 5.0  # 3-8 m/s
 		WeatherType.RAINY:
 			_simulated_wind_speed = 4.0 + w * 8.0  # 4-12 m/s
+	_target_wind_speed = _simulated_wind_speed
 
 
 ## Deterministic unit-interval pseudo-noise from a continuous seed (hash of a
@@ -2069,7 +2080,7 @@ func _perf_tick(delta: float) -> void:
 		# Open-Meteo still updates every tick so the display shows the correct
 		# archive/forecast/generated value even while paused.
 		_update_weather(sim_step)
-		if not _open_meteo_active and not _weather_live_mode:
+		if not _open_meteo_active:
 			_generate_simulated_weather_data()
 		PerfSpan.begin("sui_solar")
 		_calculate_solar_power()
@@ -2134,10 +2145,6 @@ func _is_actively_precipitating() -> bool:
 
 ## Update weather/cloud simulation
 func _update_weather(delta: float) -> void:
-	# In live weather mode, apply live data first (overrides simulation)
-	if _weather_live_mode and _has_any_weather_entity_linked():
-		_apply_live_weather_to_simulation()
-	
 	var time_scale : float = 1.0
 	if main_node and "time_scale" in main_node:
 		time_scale = main_node.time_scale
@@ -2145,14 +2152,16 @@ func _update_weather(delta: float) -> void:
 	# delta * time_scale gives sim-hours (day_time is in hours, advanced by delta * time_scale)
 	var sim_hours : float = delta * time_scale
 	
-	# Weather source priority: live HA > real Open-Meteo (forecast/archive) >
-	# synthetic fallback. Real Open-Meteo weather drives automatically whenever a
-	# dataset covers the sim location — there is no manual weather picker. The
-	# synthetic sim only fills in for offline / uncovered locations.
-	if not _weather_live_mode:
-		var applied_real := _try_apply_open_meteo_weather()
-		if not applied_real and _wx_sim_enabled:
-			_wx_advance_simulation(sim_hours)
+	# Weather source priority: the player's sensors (live) > real Open-Meteo
+	# (forecast/archive) > synthetic fallback. Real weather drives whenever a
+	# dataset covers the place; the synthetic sim only fills in offline. Live
+	# mode runs the same step first and lays its readings over it, so what no
+	# sensor measures keeps following the weather instead of freezing.
+	var applied_real := _try_apply_open_meteo_weather()
+	if not applied_real and _wx_sim_enabled:
+		_wx_advance_simulation(sim_hours)
+	if _weather_live_mode and _has_any_weather_entity_linked():
+		_apply_live_weather_to_simulation()
 	
 	# Advance cloud noise time (scaled by simulation speed)
 	_cloud_noise_time += delta * time_scale * 0.1
@@ -2818,6 +2827,8 @@ var _open_meteo_active: bool = false
 var _forecast_active: bool = false
 ## True when stochastic generated weather is the active sample source.
 var _generated_weather_active: bool = false
+## Where the values on screen come from (WeatherService.sample_info()).
+var _weather_info: Dictionary = {"source": "none"}
 
 
 ## Drive weather from the WeatherService Open-Meteo archive dataset when one
@@ -2829,6 +2840,7 @@ func _try_apply_open_meteo_weather() -> bool:
 	_open_meteo_active = false
 	_forecast_active = false
 	_generated_weather_active = false
+	_weather_info = {"source": "none"}
 	if main_node == null:
 		return false
 	# Keep the VISIBLE sky in step with the baked numbers during a clear-sky
@@ -2852,12 +2864,9 @@ func _try_apply_open_meteo_weather() -> bool:
 	if is_nan(cover):
 		return false
 	_open_meteo_active = true
-	if ws.has_method("get_sample_source"):
-		var src := str(ws.call("get_sample_source", m, d, h, false))
-		_forecast_active = src == "forecast"
-		_generated_weather_active = src == "generated"
-	elif ws.has_method("is_forecast_date"):
-		_forecast_active = bool(ws.call("is_forecast_date", m, d))
+	_weather_info = ws.call("sample_info", m, d, h)
+	_forecast_active = str(_weather_info["source"]) == "forecast"
+	_generated_weather_active = str(_weather_info["source"]) == "generated"
 
 	# Cloud cover + weather type (rain wins over the cover-derived type).
 	_base_cloud_cover = clampf(cover, 0.0, 1.0)
@@ -2878,8 +2887,7 @@ func _try_apply_open_meteo_weather() -> bool:
 
 	# Real measurements override the synthetic sensor values.
 	var t: float = float(ws.call("temperature_c", m, d, h))
-	if not is_nan(t):
-		_simulated_temperature = t
+	_simulated_temperature = t if is_finite(t) else _climate_temp_now()
 	var wind: float = float(ws.call("wind_speed_ms", m, d, h))
 	if not is_nan(wind):
 		_target_wind_speed = wind
@@ -2887,8 +2895,13 @@ func _try_apply_open_meteo_weather() -> bool:
 	if not is_nan(rad):
 		_simulated_solar_radiation = rad
 		_simulated_lux = rad * 110.0
-	if not is_nan(rain_mmh):
-		_simulated_rain_rate = maxf(rain_mmh, 0.0)
+	else:
+		# Never the last hour's sunlight: what this sun gives under this cloud.
+		var sin_el := maxf(_sun_direction().y, 0.0)
+		_simulated_solar_radiation = 0.0 if sin_el < 0.01 else \
+			1098.0 * sin_el * exp(-0.057 / sin_el) * (1.0 - 0.75 * pow(_base_cloud_cover, 3.4))
+		_simulated_lux = _simulated_solar_radiation * 110.0
+	_simulated_rain_rate = maxf(rain_mmh, 0.0) if is_finite(rain_mmh) else 0.0
 	# New fields: humidity, wind direction, 24h rain.
 	if ws.has_method("humidity_pct"):
 		_simulated_humidity = float(ws.call("humidity_pct", m, d, h))
@@ -3068,13 +3081,18 @@ func _calculate_solar_power_enhanced() -> void:
 		_raw_solar_kw = 0.0
 		return
 
-	var has_real_ghi : bool = _open_meteo_active and _simulated_solar_radiation > 1.0
+	# Your own light sensor beats the weather data.
+	var ghi_now := _simulated_solar_radiation
+	var has_real_ghi : bool = _open_meteo_active and ghi_now > 1.0
+	if _weather_live_mode and _ha_solar_radiation_override >= 0.0:
+		ghi_now = _ha_solar_radiation_override
+		has_real_ghi = ghi_now > 1.0
 	# Live path: the hazard at the PLAYHEAD (no abs_hours), unlike
 	# evaluate_solar_at below which must resolve at the instant being rendered.
 	var live_aod : float = float(SolarIrradiance.decorate_with_hazard(
 		{}, SolarIrradiance.hazard_at(self)).get("aod", SolarIrradiance.AOD_BASELINE))
 	var kw : float = _compute_solar_kw(sun_el_deg, sun_az_deg, has_real_ghi,
-		_simulated_solar_radiation, cloud_cover, _estimate_ambient_temp(), live_aod)
+		ghi_now, cloud_cover, _estimate_ambient_temp(), live_aod)
 
 	# --- 3D shadow raycast (optional, ~0.1 ms per call) ---
 	# _get_shadow_factor returns a binary 0/1, so scaling kW is exact. The
@@ -3853,21 +3871,21 @@ func _weather_at_abs(abs_hours: float) -> Dictionary:
 	var m : int = int(dd.get("month", 6))
 	var d : int = int(dd.get("day", 15))
 	var h : float = float(dd.get("day_time", 12.0))
+	var y : int = int(dd.get("year", 0))
 	var ws := get_node_or_null("/root/WeatherService")
 	if ws != null and ws.has_method("covers"):
 		var lat_v = main_node.get("latitude")
 		var lon_v = main_node.get("longitude")
 		if lat_v != null and lon_v != null and bool(ws.call("covers", float(lat_v), float(lon_v))):
-			var cover : float = float(ws.call("cloud_cover_frac", m, d, h))
+			var cover : float = float(ws.call("cloud_cover_frac", m, d, h, y))
 			if not is_nan(cover):
 				out["cloud"] = clampf(cover, 0.0, 1.0)
-				var rad : float = float(ws.call("solar_radiation_wm2", m, d, h))
+				var rad : float = float(ws.call("solar_radiation_wm2", m, d, h, y))
 				if not is_nan(rad) and rad > 1.0:
 					out["ghi"] = rad
 					out["has_real"] = true
-				var t : float = float(ws.call("temperature_c", m, d, h))
-				if not is_nan(t):
-					out["temp"] = t
+				var t : float = float(ws.call("temperature_c", m, d, h, y))
+				out["temp"] = t if is_finite(t) else _climate_temp_at(m, d, h)
 				# Extreme weather resolved AT THIS INSTANT, not at the live
 				# playhead: this function is the batch-render/prebake twin of
 				# SolarIrradiance.sample_weather and evaluates arbitrary times.
@@ -3875,13 +3893,31 @@ func _weather_at_abs(abs_hours: float) -> Dictionary:
 				# whole rendered week.
 				return SolarIrradiance.decorate_with_hazard(
 					out, SolarIrradiance.hazard_at(self, abs_hours))
-	out["temp"] = _synthetic_temp_at(h)
+	out["temp"] = _climate_temp_at(m, d, h)
 	return SolarIrradiance.decorate_with_hazard(
 		out, SolarIrradiance.hazard_at(self, abs_hours))
 
 
-## Synthetic diurnal ambient temperature for a time-of-day (offline fallback).
-## Min 15 °C at 5 AM, max 38 °C at 17:00 (extracted from _estimate_ambient_temp).
+## Air temperature with no weather data: the average for this latitude, date
+## and hour. It used to be a fixed 15 to 38 C day for every place and season,
+## which put 84 F on a December night in Massachusetts.
+func _climate_temp_at(month: int, day: int, hour: float) -> float:
+	var lat := 35.0
+	if main_node != null and main_node.get("latitude") != null:
+		lat = float(main_node.get("latitude"))
+	return SiteClimate.temp_on(lat, month, day, hour)
+
+
+func _climate_temp_now() -> float:
+	if main_node == null or main_node.get("month") == null:
+		return 15.0
+	if _clear_sky_override:
+		return _synthetic_temp_at(float(main_node.get("day_time")))
+	return _climate_temp_at(int(main_node.get("month")), int(main_node.get("day")), float(main_node.get("day_time")))
+
+
+## The bootcamp's clear-sky day, the same wherever it is played: 15 C at 5 AM,
+## 38 C at 17:00. Never real weather.
 func _synthetic_temp_at(day_time: float) -> float:
 	var hour_offset : float = day_time - 5.0
 	if hour_offset < 0.0:
@@ -5028,13 +5064,11 @@ func _calculate_iam(cos_incidence: float) -> float:
 	return clampf(iam, 0.0, 1.0)
 
 func _estimate_ambient_temp() -> float:
-	# Prefer real temperature from WeatherService when available.
-	if _open_meteo_active and not is_nan(_simulated_temperature) and _simulated_temperature > -100.0:
+	if _weather_live_mode and _ha_temperature_override > -900.0:
+		return _ha_temperature_override
+	if _open_meteo_active and is_finite(_simulated_temperature) and _simulated_temperature > -100.0:
 		return _simulated_temperature
-	# Fallback: synthetic diurnal cycle (min 15°C at 5 AM, max 38°C at 17:00).
-	if main_node == null:
-		return 25.0
-	return _synthetic_temp_at(float(main_node.get("day_time")))
+	return _climate_temp_now()
 
 ## Check if power is currently available from the system
 func is_power_available() -> bool:
@@ -5527,10 +5561,12 @@ func get_weather_cycle_caption() -> String:
 			mode_indicator = " 🌤"
 		elif _generated_weather_active:
 			mode_indicator = " 🎲"
+		elif str(_weather_info.get("source", "")) == "archive_substitute":
+			mode_indicator = " 🌎 %d" % int(_weather_info.get("data_year", 0))
 		else:
 			mode_indicator = " 🌎"
 	elif _wx_sim_enabled:
-		mode_indicator = " 🔄"
+		mode_indicator = " · " + I18n.t("estimate")
 	match weather:
 		WeatherType.CLEAR:
 			return I18n.f("☀ Clear{mode_indicator}{mud_indicator}", {"mode_indicator": mode_indicator, "mud_indicator": mud_indicator})
@@ -5559,7 +5595,7 @@ func get_weather_cycle_modulate() -> Color:
 					return Color(0.75, 0.55, 1.0, 1.0)
 				return Color(0.4, 0.8, 1.0, 1.0)
 			if _wx_sim_enabled:
-				return Color(0.5, 0.9, 1.0, 1.0)
+				return UITheme.C_WARN
 			if weather == WeatherType.CLEAR:
 				return Color(1.0, 0.9, 0.3, 1.0)
 			if weather == WeatherType.PARTLY_CLOUDY:
@@ -5585,6 +5621,8 @@ func _sync_timeline_weather_row() -> void:
 		tl.call("set_weather_cycle_display", get_weather_cycle_caption(), get_weather_cycle_modulate(), get_weather_cycle_tooltip())
 	if tl.has_method("set_weather_link_display"):
 		tl.call("set_weather_link_display", get_weather_link_tooltip(), get_weather_link_modulate())
+	if tl.has_method("set_weather_info"):
+		tl.call("set_weather_info", weather_info())
 	if tl.has_method("set_weather_stats"):
 		var solar_rad := _ha_solar_radiation_override if (_weather_live_mode and _ha_solar_radiation_override >= 0) else _simulated_solar_radiation
 		var temp := _ha_temperature_override if (_weather_live_mode and _ha_temperature_override > -900.0) else _simulated_temperature

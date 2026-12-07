@@ -129,16 +129,17 @@ func _value(src: String, t: float) -> float:
 	var mo := int(dd.get("month", 1))
 	var dy := int(dd.get("day", 1))
 	var hr := float(dd.get("day_time", 12.0))
+	var yr := int(dd.get("year", 0))
 	var ws := _autoload("WeatherService")
 	match src:
 		"air.temp_c", "probe.temp_c":
-			return _ws(ws, "temperature_c", mo, dy, hr, 15.0, src)
+			return _ws(ws, "temperature_c", mo, dy, hr, yr, SiteClimate.temp_on(lat, mo, dy, hr), src)
 		"air.rh_pct":
-			return _ws(ws, "humidity_pct", mo, dy, hr, 60.0, src)
+			return _ws(ws, "humidity_pct", mo, dy, hr, yr, 60.0, src)
 		"air.pressure_hpa":
 			var p := NAN
 			if ws != null and ws.has_method("surface_pressure_hpa"):
-				p = float(ws.call("surface_pressure_hpa", mo, dy, hr))
+				p = float(ws.call("surface_pressure_hpa", mo, dy, hr, yr))
 			if is_nan(p):
 				_notes[src] = "standard atmosphere at %d m (no pressure in the weather data for this date)" % int(elev_m)
 				return isa_pressure_hpa(elev_m)
@@ -183,11 +184,11 @@ func _value(src: String, t: float) -> float:
 			return 1.0
 		"air.wind_ms":
 			_notes[src] = "the weather's 10 m wind (an anemometer lower down reads less)"
-			return _ws(ws, "wind_speed_ms", mo, dy, hr, 2.0, "air.wind_ms_fallback")
+			return _ws(ws, "wind_speed_ms", mo, dy, hr, yr, 2.0, "air.wind_ms_fallback")
 		"rain.mmh":
 			var r := NAN
 			if ws != null and ws.has_method("rain_rate_mmh"):
-				r = float(ws.call("rain_rate_mmh", mo, dy, hr))
+				r = float(ws.call("rain_rate_mmh", mo, dy, hr, yr))
 			return 0.0 if is_nan(r) else maxf(0.0, r)
 		"leak.wet":
 			_notes[src] = "dry unless it is bound to a tank"
@@ -203,15 +204,15 @@ func _value(src: String, t: float) -> float:
 			return 150.0 if _people(6.0, t) > 0 else 0.0
 		"light.lux":
 			_notes[src] = "sunlight on an open sensor (estimate)"
-			return ghi(t, mo, dy, hr, ws) * LUX_PER_WM2
+			return ghi(t, mo, dy, hr, ws, yr) * LUX_PER_WM2
 		"light.uv_index":
 			_notes[src] = "estimate from sunlight"
-			return ghi(t, mo, dy, hr, ws) * UVI_PER_WM2
+			return ghi(t, mo, dy, hr, ws, yr) * UVI_PER_WM2
 		"soil.moisture_pct":
 			_notes[src] = "rain over the last day (estimate)"
 			var rain := 0.0
 			if ws != null and ws.has_method("rain_24h_mm"):
-				rain = float(ws.call("rain_24h_mm", mo, dy, hr))
+				rain = float(ws.call("rain_24h_mm", mo, dy, hr, yr))
 			return soil_moisture_pct(rain if not is_nan(rain) else 0.0)
 		"motion.present":
 			return 1.0 if _people(7.0, t) > 0 else 0.0
@@ -234,9 +235,9 @@ func _value(src: String, t: float) -> float:
 	return 0.0
 
 
-func _ws(ws: Node, fn: String, mo: int, dy: int, hr: float, fallback: float, src: String) -> float:
+func _ws(ws: Node, fn: String, mo: int, dy: int, hr: float, yr: int, fallback: float, src: String) -> float:
 	if ws != null and ws.has_method(fn):
-		var v := float(ws.call(fn, mo, dy, hr))
+		var v := float(ws.call(fn, mo, dy, hr, yr))
 		if not is_nan(v):
 			_notes.erase(src)
 			return v
@@ -252,9 +253,9 @@ func _people(radius_m: float, t: float) -> int:
 
 ## Global horizontal sunlight, W/m²: the weather's measured value when there
 ## is one, else clear sky at the site.
-func ghi(t: float, mo: int, dy: int, hr: float, ws: Node) -> float:
+func ghi(t: float, mo: int, dy: int, hr: float, ws: Node, yr: int = 0) -> float:
 	if ws != null and ws.has_method("has_data") and bool(ws.call("has_data")) and ws.has_method("solar_radiation_wm2"):
-		var g := float(ws.call("solar_radiation_wm2", mo, dy, hr))
+		var g := float(ws.call("solar_radiation_wm2", mo, dy, hr, yr))
 		if not is_nan(g):
 			return maxf(0.0, g)
 	return maxf(0.0, SolarIrradiance.ghi_wm2(lat, lon, t))

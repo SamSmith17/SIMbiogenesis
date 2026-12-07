@@ -151,7 +151,7 @@ func _resolve_main() -> void:
 ## Temperature delta (°C above 1991–2020 baseline) for the given year+month.
 ## Returns NAN when projections are not loaded.
 func get_temp_delta(year: int, month: int) -> float:
-	if _monthly.is_empty() or _baseline.is_empty():
+	if not has_projection():
 		return NAN
 	var ym: Variant = _monthly.get(year, null)
 	if ym == null:
@@ -182,7 +182,7 @@ func get_temp_delta(year: int, month: int) -> float:
 ## Precipitation multiplier (ratio to 1991–2020 baseline) for year+month.
 ## Returns NAN when projections are not loaded or baseline is zero.
 func get_precip_factor(year: int, month: int) -> float:
-	if _monthly.is_empty() or _baseline.is_empty():
+	if not has_projection():
 		return NAN
 	var ym: Variant = _monthly.get(year, null)
 	if ym == null:
@@ -224,7 +224,14 @@ func get_projected_anomaly(year: int) -> float:
 
 
 func has_projection() -> bool:
-	return not _monthly.is_empty() and not _baseline.is_empty()
+	if _monthly.is_empty() or _baseline.is_empty():
+		return false
+	# One world's projected warming must not heat the next world's weather.
+	_resolve_main()
+	if _main_node == null or is_nan(_proj_lat) or _main_node.get("latitude") == null:
+		return true
+	return absf(float(_main_node.get("latitude")) - _proj_lat) <= COVERAGE_EPSILON_DEG \
+		and absf(float(_main_node.get("longitude")) - _proj_lon) <= COVERAGE_EPSILON_DEG
 
 
 func is_fetching() -> bool:
@@ -310,10 +317,10 @@ func compute_projected_yearbook_for_year(year: int) -> Dictionary:
 
 
 func _era5_temp_for(month: int, day: int) -> float:
-	var key := "%02d-%02d" % [month, day]
+	var key := _era5_key(month, day)
 	if _era5_day_cache.has(key):
 		return float(_era5_day_cache[key])
-	var t := WeatherService.sample("temperature_2m", month, day, 14.0)
+	var t := WeatherService.sample("temperature_2m", month, day, 14.0, _era5_year())
 	_era5_day_cache[key] = t
 	return t
 
@@ -321,17 +328,27 @@ func _era5_temp_for(month: int, day: int) -> float:
 ## Daily-minimum ERA5 temperature proxy for a MM-DD slot (min over the 24 hourly
 ## archive samples). Cached per calendar day; used as the record-low projection base.
 func _era5_min_for(month: int, day: int) -> float:
-	var key := "%02d-%02d" % [month, day]
+	var key := _era5_key(month, day)
 	if _era5_min_cache.has(key):
 		return float(_era5_min_cache[key])
 	var lo := INF
 	for h in range(24):
-		var t := WeatherService.sample("temperature_2m", month, day, float(h))
+		var t := WeatherService.sample("temperature_2m", month, day, float(h), _era5_year())
 		if not is_nan(t):
 			lo = minf(lo, t)
 	var result := lo if lo != INF else NAN
 	_era5_min_cache[key] = result
 	return result
+
+
+## The real year the projection is laid over: the archive year in memory, never
+## the clock's (a far-off year has no weather of its own).
+func _era5_year() -> int:
+	return WeatherService.effective_year(int(Time.get_datetime_dict_from_system()["year"]))
+
+
+func _era5_key(month: int, day: int) -> String:
+	return "%.2f|%.2f|%02d-%02d" % [_proj_lat, _proj_lon, month, day]
 
 
 ## Switch active scenario → clears loaded data → emits scenario_changed.

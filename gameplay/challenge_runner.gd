@@ -429,14 +429,11 @@ static func find_driest_week_start(main_node: Node) -> float:
 	if tree == null:
 		return -1.0
 	var ws: Node = tree.root.get_node_or_null("WeatherService")
-	if ws == null or not ws.has_method("has_data") or not bool(ws.call("has_data")):
+	if ws == null or not ws.has_method("full_year_of") or main_node.get("latitude") == null:
 		return -1.0
-	if not ws.has_method("sample"):
+	var year := int(ws.call("full_year_of", float(main_node.get("latitude")), float(main_node.get("longitude"))))
+	if year == 0:
 		return -1.0
-
-	var year := int(main_node.get("year")) if main_node.get("year") != null else 2024
-	if ws.has_method("effective_year"):
-		year = int(ws.call("effective_year", year))
 
 	var day_totals: PackedFloat32Array = PackedFloat32Array()
 	day_totals.resize(365)
@@ -450,7 +447,7 @@ static func find_driest_week_start(main_node: Node) -> float:
 				break
 			var day_sum := 0.0
 			for hour in range(0, 24):
-				var v: float = float(ws.call("sample", "precipitation", month, day, float(hour)))
+				var v: float = float(ws.call("sample", "precipitation", month, day, float(hour), year))
 				if is_nan(v) or v < 0.0:
 					v = 0.0
 				day_sum += v

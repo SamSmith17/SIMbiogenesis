@@ -279,7 +279,7 @@ static func outdoor_temp_c(clock: Object, abs_h: float) -> float:
 		return NAN
 	var d: Dictionary = clock.call("abs_hours_to_date", abs_h)
 	return float(ws.call("temperature_c", int(d.get("month", 1)), int(d.get("day", 1)),
-		float(d.get("day_time", 12.0))))
+		float(d.get("day_time", 12.0)), int(d.get("year", 0))))
 
 
 ## 0 = Sunday. Absolute day 0 (1 Jan of year 1, proleptic Gregorian) is a Monday.

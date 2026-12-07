@@ -435,6 +435,8 @@ class Year:
 	var lon := -115.0
 	var year := 2026
 	var ws: Node = null
+	## The whole year of weather there is for the place; 0 = none (clear sky).
+	var wx_year := 0
 	var day_step := 2
 	var month := 1
 	var day := 1
@@ -453,7 +455,8 @@ class Year:
 		lat = la
 		lon = lo
 		year = yr
-		ws = w
+		wx_year = int(w.call("full_year_of", la, lo)) if w != null and w.has_method("full_year_of") else 0
+		ws = w if wx_year > 0 else null
 		for _i in 12:
 			thermal_kwh.append(0.0)
 			dni_kwh_m2.append(0.0)
@@ -479,7 +482,7 @@ class Year:
 		var el := float(sun["el"])
 		if el <= 0.0:
 			return
-		var weather := SolarIrradiance.sample_weather(lat, lon, month, day, hour, ws)
+		var weather := SolarIrradiance.sample_weather(lat, lon, month, day, hour, ws, wx_year)
 		var o := CspLabSite.output_now(design, sun["s"] as Vector3, weather, lat)
 		# Each sampled day stands for its share of the month.
 		var dim := CspLabSite.days_in_month(year, month)

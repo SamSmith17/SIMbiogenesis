@@ -158,8 +158,7 @@ func start(main: Node, solar_ui: Node, model: Object, sim_year: int,
 			_data.ghi_zone_label = str(z.get("label", ""))
 
 	# Weather provenance.
-	var covers := _weather != null and _weather.has_method("covers") \
-		and bool(_weather.call("covers", _lat, _lon))
+	var covers := _weather != null and bool(_weather.call("has_full_year", _lat, _lon))
 	_data.has_weather = covers
 	if covers:
 		_data.weather_source = "generated" if (_weather.has_method("is_generated_year") \
@@ -222,15 +221,17 @@ func _compute_day(doy: int) -> void:
 
 		var wspd := NAN
 		if has_ws:
-			var ghi := float(_weather.call("solar_radiation_wm2", m, d, hf))
+			# The report's own year, and sunlight / rain for the hour just
+			# starting (the data gives each hour's total at its end).
+			var ghi := float(_weather.call("solar_radiation_wm2", m, d, hf + 0.5, _year))
 			_ghi[idx] = 0.0 if is_nan(ghi) else maxf(ghi, 0.0)
-			var t := float(_weather.call("temperature_c", m, d, hf))
+			var t := float(_weather.call("temperature_c", m, d, hf, _year))
 			_temp[idx] = t
-			var pr := float(_weather.call("rain_rate_mmh", m, d, hf))
+			var pr := float(_weather.call("rain_rate_mmh", m, d, hf + 0.5, _year))
 			_precip[idx] = 0.0 if is_nan(pr) else maxf(pr, 0.0)
-			wspd = float(_weather.call("wind_speed_ms", m, d, hf))
+			wspd = float(_weather.call("wind_speed_ms", m, d, hf, _year))
 			_wind_ms[idx] = wspd
-			_wind_dir[idx] = float(_weather.call("wind_direction_deg", m, d, hf))
+			_wind_dir[idx] = float(_weather.call("wind_direction_deg", m, d, hf, _year))
 		else:
 			_ghi[idx] = 0.0
 			_precip[idx] = 0.0

@@ -9,9 +9,10 @@ extends RefCounted
 ## dates below and checks the wind the game reads.
 ##   tools\harness.ps1 -World w6ad922917357 -RunScript res://tools/checks/weather_leap_probe.gd
 
-## [year, month, day, hour, expected mph] read off the archive by hand.
+## [year, month, day, hour, expected mph] read off the archive by hand. The
+## file is stamped UTC-7 all year, so a winter 15:00 (UTC-8) is its 16:00 row.
 const CASES := [
-	[2024, 2, 7, 15.0, 19.1],
+	[2024, 2, 7, 15.0, 18.3],
 	[2024, 4, 14, 12.0, 6.3],
 	[2024, 4, 14, 15.0, 28.5],
 	[2024, 4, 14, 22.0, 14.9],

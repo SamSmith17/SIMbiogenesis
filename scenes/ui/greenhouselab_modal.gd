@@ -1124,11 +1124,11 @@ func _climate_key() -> String:
 
 func _weather_for(lat: float, lon: float) -> Dictionary:
 	var ws := get_node_or_null("/root/WeatherService")
-	var real := ws != null and bool(ws.call("has_data")) and bool(ws.call("covers", lat, lon))
-	var k := "%.3f_%.3f_%s" % [lat, lon, str(real)]
+	var wy := int(ws.call("full_year_of", lat, lon)) if ws != null else 0
+	var k := "%.3f_%.3f_%d" % [lat, lon, wy]
 	if not _wx_cache.has(k):
 		_wx_cache.clear()
-		_wx_cache[k] = GreenhouseYear.weather_table(lat, lon, ws if real else null)
+		_wx_cache[k] = GreenhouseYear.weather_table(lat, lon, ws if wy > 0 else null)
 	return _wx_cache[k]
 
 

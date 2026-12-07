@@ -103,6 +103,8 @@ var _dust_ground := NAN
 ## window sum is ~25 WeatherService samples; one per whole hour keeps a bake
 ## sweep cheap, and it is cleared with the memo.
 var _rain_window_cache: Dictionary = {}
+## The weather and air-quality data the memo was worked out from.
+var _data_sig := ""
 
 ## Manual override: {id, severity, from_abs, to_abs}. Never persisted — this is
 ## a testing/storytelling affordance, and a forced hazard surviving a reload
@@ -136,10 +138,15 @@ func _process(delta: float) -> void:
 	# up, rather than waiting on alert history. Most sites have no NWS zone at
 	# all, and a zone that never resolves would otherwise leave the settings tab
 	# reading "Loading…" forever with every hazard UNKNOWN.
-	if not _profile_ready:
-		var ws := get_node_or_null("/root/WeatherService")
-		if ws != null and ws.has_method("has_data") and bool(ws.call("has_data")):
-			refresh_risk_profile()
+	var ws := get_node_or_null("/root/WeatherService")
+	if not _profile_ready and ws != null and _full_weather_year(ws) > 0:
+		refresh_risk_profile()
+	var aq := get_node_or_null("/root/AirQualityService")
+	var sig := "%s|%s|%s" % [ws.get("data_rev") if ws != null else 0,
+		aq.get("_start_abs") if aq != null else 0, aq.get("_fetched_unix") if aq != null else 0]
+	if sig != _data_sig:
+		_data_sig = sig
+		invalidate()
 	var abs_h := _current_abs_hours()
 	if is_nan(abs_h):
 		return
@@ -444,6 +451,7 @@ func _sample_at(abs_hours: float) -> Dictionary:
 	var month := int(dd.get("month", 6))
 	var day := int(dd.get("day", 15))
 	var hour := float(dd.get("day_time", 12.0))
+	var year := int(dd.get("year", 0))
 
 	var aq := get_node_or_null("/root/AirQualityService")
 	if aq != null and bool(aq.call("covers_time", abs_hours)):
@@ -457,11 +465,11 @@ func _sample_at(abs_hours: float) -> Dictionary:
 
 	var ws := get_node_or_null("/root/WeatherService")
 	if ws != null and ws.has_method("has_data") and bool(ws.call("has_data")):
-		out["wind_ms"] = float(ws.call("wind_speed_ms", month, day, hour))
-		out["gust_ms"] = float(ws.call("wind_gust_ms", month, day, hour))
-		out["temp_c"] = float(ws.call("temperature_c", month, day, hour))
-		out["rain_mmh"] = float(ws.call("rain_rate_mmh", month, day, hour))
-		out["humidity_pct"] = float(ws.call("humidity_pct", month, day, hour))
+		out["wind_ms"] = float(ws.call("wind_speed_ms", month, day, hour, year))
+		out["gust_ms"] = float(ws.call("wind_gust_ms", month, day, hour, year))
+		out["temp_c"] = float(ws.call("temperature_c", month, day, hour, year))
+		out["rain_mmh"] = float(ws.call("rain_rate_mmh", month, day, hour, year))
+		out["humidity_pct"] = float(ws.call("humidity_pct", month, day, hour, year))
 		out["has_data"] = true
 		# Wind-blown dust: the dry-ground gate and the player's threshold.
 		out["rain_prev_mm"] = _rain_prev_mm(ws, abs_hours)
@@ -503,7 +511,7 @@ func _rain_prev_mm(ws: Node, abs_hours: float) -> float:
 	var rain_at := func(t: float) -> float:
 		var d: Dictionary = clk.abs_hours_to_date(t)
 		return float(ws.call("rain_rate_mmh", int(d.get("month", 6)),
-			int(d.get("day", 15)), float(d.get("day_time", 12.0))))
+			int(d.get("day", 15)), float(d.get("day_time", 12.0)), int(d.get("year", 0))))
 	var mm := HazardEvaluators.rain_in_window(
 		rain_at, float(hour_key), ExtremeWeatherPrefs.dust_dry_hours)
 	if _rain_window_cache.size() > 4096:
@@ -776,16 +784,17 @@ func _climatology_stats() -> Dictionary:
 	if lat != null:
 		out["latitude"] = float(lat)
 	var ws := get_node_or_null("/root/WeatherService")
-	if ws == null or not ws.has_method("has_data") or not bool(ws.call("has_data")):
+	var full := _full_weather_year(ws)
+	if full == 0:
 		return out
 
-	# Memoized per site + sim year: this sweep is ~11,700 synchronous
+	# Memoized per site + weather year: this sweep is ~11,700 synchronous
 	# WeatherService calls on the main thread, and the settings tab used to
 	# re-run it on every open (sometimes twice — its own not-ready check plus
 	# the Refresh button). Same site + year ⇒ same stats.
 	var lon: Variant = _main_node.get("longitude")
 	var cache_key := "%.4f|%.4f|%d" % [float(lat) if lat != null else 0.0,
-		float(lon) if lon != null else 0.0, _current_year()]
+		float(lon) if lon != null else 0.0, full]
 	if cache_key == _climo_cache_key and not _climo_cache.is_empty():
 		return _climo_cache.duplicate(true)
 
@@ -807,19 +816,19 @@ func _climatology_stats() -> Dictionary:
 		var day_rain := 0.0
 		for step in range(0, 8):
 			var hour := float(step) * 3.0
-			var w := float(ws.call("wind_speed_ms", md.x, md.y, hour))
+			var w := float(ws.call("wind_speed_ms", md.x, md.y, hour, full))
 			if is_finite(w):
 				max_wind = maxf(max_wind, w)
-			var t := float(ws.call("temperature_c", md.x, md.y, hour))
+			var t := float(ws.call("temperature_c", md.x, md.y, hour, full))
 			if is_finite(t):
 				summer_max = maxf(summer_max, t)
 				winter_min = minf(winter_min, t)
 				if t > 35.0:
 					hours_35 += 3.0
-			var r := float(ws.call("rain_rate_mmh", md.x, md.y, hour))
+			var r := float(ws.call("rain_rate_mmh", md.x, md.y, hour, full))
 			if is_finite(r):
 				day_rain += r * 3.0
-			var s := float(ws.call("snowfall_cm", md.x, md.y, hour))
+			var s := float(ws.call("snowfall_cm", md.x, md.y, hour, full))
 			if is_finite(s):
 				snow_total += s
 		precip_total += day_rain
@@ -854,6 +863,18 @@ func _climatology_stats() -> Dictionary:
 	_climo_cache = out.duplicate(true)
 	_climo_cache_key = cache_key
 	return out
+
+
+## The whole year of weather in memory for this place, 0 = none. A climate
+## taken from the clock's own year would be made of half a year, or a forecast.
+func _full_weather_year(ws: Node) -> int:
+	if ws == null or not ws.has_method("full_year_of") or _main_node == null or not is_instance_valid(_main_node):
+		return 0
+	var lat: Variant = _main_node.get("latitude")
+	var lon: Variant = _main_node.get("longitude")
+	if lat == null or lon == null:
+		return 0
+	return int(ws.call("full_year_of", float(lat), float(lon)))
 
 
 func _find_terrain_loader() -> Node:

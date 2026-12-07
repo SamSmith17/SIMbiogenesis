@@ -16636,6 +16636,11 @@ func _weather_sig() -> String:
 	var parts: Array = []
 	parts.append(str(bool(ws.call("has_data"))) if ws.has_method("has_data") else "?")
 	parts.append(str(bool(ws.call("has_forecast"))) if ws.has_method("has_forecast") else "?")
+	# Not data_rev: the forecast is refetched every few hours, and that small a
+	# change is no reason to throw a rendered week away.
+	for v in ["_site_lat", "_site_lon", "_cy_year"]:
+		parts.append(str(ws.get(v)))
+	parts.append(str(ws.call("generated_years")))
 	if ws.has_method("effective_year"):
 		parts.append(str(int(ws.call("effective_year", 2026))))
 	var fs: Variant = ws.get("_forecast_start_hoy")

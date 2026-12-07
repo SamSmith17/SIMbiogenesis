@@ -93,21 +93,22 @@ static func pbi_display_string(ghi_wm2: float, flux_kw: float) -> String:
 
 
 static func sample_weather(lat_deg: float, lon_deg: float, month: int, day: int,
-		hour: float, ws: Node = null) -> Dictionary:
+		hour: float, ws: Node = null, year: int = 0) -> Dictionary:
 	var out := {"ghi": 0.0, "cloud": 0.0, "temp": 25.0, "has_real": false}
 	if ws == null:
 		return out
+	out["temp"] = SiteClimate.temp_on(lat_deg, month, day, hour)
 	if not ws.has_method("covers") or not bool(ws.call("covers", lat_deg, lon_deg)):
 		return out
-	var cover: float = float(ws.call("cloud_cover_frac", month, day, hour))
+	var cover: float = float(ws.call("cloud_cover_frac", month, day, hour, year))
 	if not is_nan(cover):
 		out["cloud"] = clampf(cover, 0.0, 1.0)
-	var rad: float = float(ws.call("solar_radiation_wm2", month, day, hour))
+	var rad: float = float(ws.call("solar_radiation_wm2", month, day, hour, year))
 	if not is_nan(rad) and rad > 1.0:
 		out["ghi"] = rad
 		out["has_real"] = true
 	if ws.has_method("temperature_c"):
-		var t: float = float(ws.call("temperature_c", month, day, hour))
+		var t: float = float(ws.call("temperature_c", month, day, hour, year))
 		if not is_nan(t):
 			out["temp"] = t
 	return out
@@ -148,8 +149,8 @@ static func decorate_with_hazard(out: Dictionary, hazard: Dictionary) -> Diction
 ## the director when one is reachable. `node` is any node in the tree.
 static func sample_weather_with_hazard(lat_deg: float, lon_deg: float, month: int,
 		day: int, hour: float, ws: Node = null, node: Node = null,
-		abs_hours: float = NAN) -> Dictionary:
-	var out := sample_weather(lat_deg, lon_deg, month, day, hour, ws)
+		abs_hours: float = NAN, year: int = 0) -> Dictionary:
+	var out := sample_weather(lat_deg, lon_deg, month, day, hour, ws, year)
 	return decorate_with_hazard(out, hazard_at(node, abs_hours))
 
 

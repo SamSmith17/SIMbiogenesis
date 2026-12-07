@@ -69,8 +69,7 @@ func _process(delta: float) -> void:
 	# the data was missing.
 	var ws := get_node_or_null("/root/WeatherService")
 	if ws != null:
-		var sig := "%s|%s|%s|%s" % [ws.call("has_data"), ws.call("has_forecast"),
-			ws.call("has_current_year_archive"), ws.get("_sim_year")]
+		var sig := str(ws.get("data_rev"))
 		if sig != _data_sig:
 			_data_sig = sig
 			invalidate()
@@ -474,24 +473,25 @@ func sample_features(abs_h: float) -> Dictionary:
 	var month := int(dd.get("month", 6))
 	var day := int(dd.get("day", 15))
 	var hour := float(dd.get("day_time", 12.0))
+	var year := int(dd.get("year", 0))
 	var f := {"hour": hour, "month": float(month)}
 	var ws := get_node_or_null("/root/WeatherService")
 	if ws != null and bool(ws.call("has_data")):
-		var t := float(ws.call("temperature_c", month, day, hour))
-		var td := float(ws.call("dew_point_c", month, day, hour))
+		var t := float(ws.call("temperature_c", month, day, hour, year))
+		var td := float(ws.call("dew_point_c", month, day, hour, year))
 		f["t_c"] = t
 		f["td_c"] = td
 		f["dep_c"] = (t - minf(td, t)) if is_finite(t) and is_finite(td) else NAN
-		f["rh"] = float(ws.call("humidity_pct", month, day, hour))
-		f["wind_ms"] = float(ws.call("wind_speed_ms", month, day, hour))
-		f["gust_ms"] = float(ws.call("wind_gust_ms", month, day, hour))
-		f["cloud"] = float(ws.call("cloud_cover_frac", month, day, hour))
-		f["low"] = float(ws.call("low_cloud_frac", month, day, hour))
-		var vis := float(ws.call("model_visibility_m", month, day, hour))
+		f["rh"] = float(ws.call("humidity_pct", month, day, hour, year))
+		f["wind_ms"] = float(ws.call("wind_speed_ms", month, day, hour, year))
+		f["gust_ms"] = float(ws.call("wind_gust_ms", month, day, hour, year))
+		f["cloud"] = float(ws.call("cloud_cover_frac", month, day, hour, year))
+		f["low"] = float(ws.call("low_cloud_frac", month, day, hour, year))
+		var vis := float(ws.call("model_visibility_m", month, day, hour, year))
 		f["vis_m"] = vis
 		f["vis_km"] = vis / 1000.0 if is_finite(vis) else NAN
-		f["rain_mmh"] = float(ws.call("rain_rate_mmh", month, day, hour))
-		f["source"] = str(ws.call("get_sample_source", month, day, hour, false))
+		f["rain_mmh"] = float(ws.call("rain_rate_mmh", month, day, hour, year))
+		f["source"] = str(ws.call("get_sample_source", month, day, hour, false, year))
 	var jd := clock.abs_hours_to_julian_day_utc(abs_h)
 	var sp := SolarPosition.get_position(clock.latitude, clock.longitude, jd)
 	f["sun_el"] = float(sp.get("elevation_deg", NAN))

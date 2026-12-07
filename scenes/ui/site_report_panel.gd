@@ -546,7 +546,7 @@ func _begin(force: bool) -> void:
 	var lon := float(main.get("longitude")) if main.get("longitude") != null else 0.0
 	var sim_year := _current_sim_year(main)
 
-	var covers := WeatherService.has_method("covers") and bool(WeatherService.call("covers", lat, lon))
+	var covers := WeatherService.has_full_year(lat, lon)
 	var generated := WeatherService.has_method("is_generated_year") \
 		and bool(WeatherService.call("is_generated_year", int(WeatherService.effective_year(sim_year))))
 	var sig := SiteReportBuilder.signature_for(main, solar_ui, model, sim_year, covers, generated)
@@ -588,7 +588,7 @@ func _process(delta: float) -> void:
 		return
 	var lat := float(main.get("latitude")) if main.get("latitude") != null else 0.0
 	var lon := float(main.get("longitude")) if main.get("longitude") != null else 0.0
-	var covers := WeatherService.has_method("covers") and bool(WeatherService.call("covers", lat, lon))
+	var covers := WeatherService.has_full_year(lat, lon)
 	if covers or _weather_wait_left <= 0.0:
 		_waiting_weather = false
 		set_process(false)

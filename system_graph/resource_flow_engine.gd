@@ -5907,6 +5907,7 @@ func _compute_rain_rate_mmh() -> float:
 		main_node = _host.call("_get_scene_main_node")
 	if main_node == null:
 		return 0.0
+	var year: int = int(main_node.get("year")) if main_node.get("year") != null else 2026
 	var month: int = int(main_node.get("month")) if main_node.get("month") != null else 6
 	var day: int = int(main_node.get("day")) if main_node.get("day") != null else 1
 	var hour: float = float(main_node.get("day_time")) if main_node.get("day_time") != null else 12.0
@@ -5914,6 +5915,7 @@ func _compute_rain_rate_mmh() -> float:
 	if _render_ctx_active:
 		var d := _date_at_render()
 		if not d.is_empty():
+			year = int(d.get("year", year))
 			month = int(d.get("month", month))
 			day = int(d.get("day", day))
 			hour = float(d.get("day_time", hour))
@@ -5928,7 +5930,7 @@ func _compute_rain_rate_mmh() -> float:
 	if ws.has_method("covers") and not bool(ws.call("covers", lat, lon)):
 		return 0.0
 	if ws.has_method("rain_rate_mmh"):
-		return float(ws.call("rain_rate_mmh", month, day, hour))
+		return float(ws.call("rain_rate_mmh", month, day, hour, year))
 	return 0.0
 
 
@@ -5957,7 +5959,7 @@ func _compute_sun_ghi_wm2() -> float:
 			hour = float(d.get("day_time", hour))
 	var lat: float = float(main_node.get("latitude")) if main_node.get("latitude") != null else 0.0
 	var lon: float = float(main_node.get("longitude")) if main_node.get("longitude") != null else 0.0
-	var weather := _weather_at(lat, lon, month, day, hour)
+	var weather := _weather_at(lat, lon, month, day, hour, year)
 	return SolarIrradiance.ghi_wm2_at_calendar(lat, lon, month, day, hour, weather, year)
 
 
@@ -5985,7 +5987,7 @@ func _compute_sun_cloud_frac() -> float:
 			hour = float(d.get("day_time", hour))
 	var lat: float = float(main_node.get("latitude")) if main_node.get("latitude") != null else 0.0
 	var lon: float = float(main_node.get("longitude")) if main_node.get("longitude") != null else 0.0
-	var weather := _weather_at(lat, lon, month, day, hour)
+	var weather := _weather_at(lat, lon, month, day, hour, year)
 	return clampf(float(weather.get("cloud", 0.0)), 0.0, 1.0)
 
 
@@ -5996,15 +5998,15 @@ var _wx_key: Array = []
 var _wx_val: Dictionary = {}
 
 
-func _weather_at(lat: float, lon: float, month: int, day: int, hour: float) -> Dictionary:
-	var key := [lat, lon, month, day, hour]
-	if key == _wx_key:
-		return _wx_val
+func _weather_at(lat: float, lon: float, month: int, day: int, hour: float, year: int) -> Dictionary:
 	var ws: Node = null
 	var tree: SceneTree = _host.get_tree() if _host != null else null
 	if tree != null:
 		ws = tree.root.get_node_or_null("WeatherService")
-	_wx_val = SolarIrradiance.sample_weather(lat, lon, month, day, hour, ws)
+	var key := [lat, lon, month, day, hour, year, ws.get("data_rev") if ws != null else null]
+	if key == _wx_key:
+		return _wx_val
+	_wx_val = SolarIrradiance.sample_weather(lat, lon, month, day, hour, ws, year)
 	_wx_key = key
 	return _wx_val
 
@@ -6037,12 +6039,14 @@ func _compute_atmosphere_sample() -> Dictionary:
 		main_node = _host.call("_get_scene_main_node")
 	if main_node == null:
 		return out
+	var year: int = int(main_node.get("year")) if main_node.get("year") != null else 2026
 	var month: int = int(main_node.get("month")) if main_node.get("month") != null else 6
 	var day: int = int(main_node.get("day")) if main_node.get("day") != null else 1
 	var hour: float = float(main_node.get("day_time")) if main_node.get("day_time") != null else 12.0
 	if _render_ctx_active:
 		var d := _date_at_render()
 		if not d.is_empty():
+			year = int(d.get("year", year))
 			month = int(d.get("month", month))
 			day = int(d.get("day", day))
 			hour = float(d.get("day_time", hour))
@@ -6052,7 +6056,7 @@ func _compute_atmosphere_sample() -> Dictionary:
 	var tree: SceneTree = _host.get_tree() if _host != null else null
 	if tree != null:
 		ws = tree.root.get_node_or_null("WeatherService")
-	var sample: Dictionary = AtmospherePbiScript.sample(lat, lon, month, day, hour, ws)
+	var sample: Dictionary = AtmospherePbiScript.sample(lat, lon, month, day, hour, ws, year)
 	if wind_speed_override_ms < 0.0:
 		out["wind_ms"] = float(sample.get("wind_ms", 0.0))
 	if wind_temp_override_c <= -900.0:

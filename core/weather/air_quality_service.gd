@@ -68,12 +68,23 @@ var _pending_url := ""
 
 ## var_name -> PackedFloat32Array, hourly, aligned to _start_abs.
 var _series: Dictionary = {}
-## Absolute hours (CelestialClock epoch) of _series[*][0].
+## Absolute hours (CelestialClock epoch) of _series[*][0], in the file's own
+## local time; _off_h is that time's UTC offset (NAN = not said).
 var _start_abs := NAN
+var _off_h := NAN
 var _lat := NAN
 var _lon := NAN
+## The place last asked for (its cache has been tried).
+var _site_lat := NAN
+var _site_lon := NAN
 var _fetched_date := ""
 var _fetched_unix := 0.0
+
+## After a failure, the next try waits (ticks_msec): 1 minute, doubling to 30.
+var _fail_n := 0
+var _next_try_ms := 0
+var _fetch_lat := NAN
+var _fetch_lon := NAN
 
 var _main_node: Node = null
 var _poll_acc := 0.0
@@ -142,11 +153,25 @@ func window_end_abs() -> float:
 
 
 func ensure_fresh(lat: float, lon: float, force: bool = false) -> void:
+	if _fetching and not _close(lat, lon, _fetch_lat, _fetch_lon):
+		reset_session()   # it is for the place just left
 	if not has_data() or _location_mismatch(lat, lon):
-		_try_load_cache(lat, lon)
-	if force or _is_stale(lat, lon):
+		if not _close(lat, lon, _site_lat, _site_lon):
+			_site_lat = lat
+			_site_lon = lon
+			_fail_n = 0
+			_next_try_ms = 0
+			# One place's smoke must not hang over the next.
+			_series = {}
+			_start_abs = NAN
+			_try_load_cache(lat, lon)
+	if force or (_is_stale(lat, lon) and Time.get_ticks_msec() >= _next_try_ms):
 		if not _fetching:
 			request_air_quality(lat, lon)
+
+
+static func _close(lat: float, lon: float, lat2: float, lon2: float) -> bool:
+	return absf(lat - lat2) <= COVERAGE_EPSILON_DEG and absf(lon - lon2) <= COVERAGE_EPSILON_DEG
 
 
 func request_air_quality(lat: float, lon: float) -> void:
@@ -157,8 +182,11 @@ func request_air_quality(lat: float, lon: float) -> void:
 		% [AQ_URL, lat, lon, AQ_VARS, PAST_DAYS, FORECAST_DAYS]
 	_pending_url = url
 	_retries = 0
+	_fetch_lat = lat
+	_fetch_lon = lon
 	var err := ERR_UNAVAILABLE if SimkitMode.blocks("air_quality") else _http.request(url)
 	if err != OK:
+		_note_failed()
 		# Deferred so a consumer that connects right after this call still sees
 		# the notification — the project-wide rule for this pattern.
 		air_quality_failed.emit.call_deferred("HTTPRequest error %d" % err)
@@ -175,7 +203,7 @@ func sample_at_abs(var_name: String, abs_hours: float) -> float:
 	var arr: PackedFloat32Array = _series.get(var_name, PackedFloat32Array())
 	if arr.is_empty():
 		return NAN
-	var pos := abs_hours - _start_abs
+	var pos := _file_hours(abs_hours) - _start_abs
 	if pos < 0.0 or pos >= float(arr.size()):
 		return NAN
 	var i0 := int(floor(pos))
@@ -282,6 +310,8 @@ func parse_air_quality_json(text: String, lat: float, lon: float,
 
 	_series = new_series
 	_start_abs = start_abs
+	var off: Variant = (parsed as Dictionary).get("utc_offset_seconds", null)
+	_off_h = float(off) / 3600.0 if off != null else NAN
 	_lat = lat
 	_lon = lon
 	_fetched_date = fetched_date if not fetched_date.is_empty() else _today_date_str()
@@ -340,16 +370,24 @@ func _on_completed(result: int, code: int, _headers: PackedStringArray,
 	var text := body.get_string_from_utf8()
 	_fetching = false
 	if not parse_air_quality_json(text, lat, lon):
+		_note_failed()
 		air_quality_failed.emit("unparseable air-quality response")
 		return
+	_fail_n = 0
 	_write_cache(text, lat, lon)
 	print("AirQualityService: loaded %d hourly samples (%s) for %.4f, %.4f" % [
 		_longest_series_size(), ", ".join(available_vars()), lat, lon])
 	air_quality_ready.emit(lat, lon)
 
 
+func _note_failed() -> void:
+	_fail_n += 1
+	_next_try_ms = Time.get_ticks_msec() + int(minf(60.0 * pow(2.0, float(_fail_n - 1)), 1800.0) * 1000.0)
+
+
 func _fail(reason: String) -> void:
 	_fetching = false
+	_note_failed()
 	_pending_url = ""
 	push_warning("AirQualityService: %s" % reason)
 	air_quality_failed.emit(reason)
@@ -362,10 +400,24 @@ func _longest_series_size() -> int:
 	return n
 
 
+## The clock's absolute hour in the file's local time. The file keeps one UTC
+## offset throughout; the clock has its own zone and summer time, and the sun is
+## drawn by it (WeatherService reads its files the same way).
+func _file_hours(abs_hours: float) -> float:
+	if is_nan(_off_h) or _main_node == null or not is_instance_valid(_main_node):
+		return abs_hours
+	var clk: Variant = _main_node.get("clock")
+	if clk == null or not (clk as Object).has_method("zone_offset_hours"):
+		return abs_hours
+	var d: Dictionary = (clk as Object).call("abs_hours_to_date", abs_hours)
+	return abs_hours + _off_h - float((clk as Object).call("zone_offset_hours",
+		int(d["year"]), int(d["month"]), int(d["day"]), float(d["day_time"])))
+
+
 func _index_for(abs_hours: float) -> int:
 	if not has_data() or not is_finite(abs_hours):
 		return -1
-	var pos := abs_hours - _start_abs
+	var pos := _file_hours(abs_hours) - _start_abs
 	if pos < 0.0 or pos >= float(_longest_series_size()):
 		return -1
 	return int(floor(pos))

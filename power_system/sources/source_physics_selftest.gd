@@ -933,7 +933,9 @@ func _test_weather_sky_sidecar() -> void:
 	_check("sky: a month file's own UTC offset is the one applied (PST file: no shift)",
 		own == float(14 * 24 + 15), "got %.1f" % own)
 	# A month that is missing is NAN while it loads, never a stale neighbour.
+	# (Marked as looked for: the player's own cache may hold this very month.)
 	ws.set("_sky_series", {})
+	ws.set("_sky_tried", {202401: true, 202402: true})
 	_check("sky: a month not loaded reads NAN (no fetch outside the tree)",
 		is_nan(float(ws.sky_sample("cloud_cover_mid", 1, 15, 15.0))))
 
@@ -960,7 +962,7 @@ func _test_weather_sky_sidecar() -> void:
 		and float(ws2.cloud_mid_frac(3, 5, 6.0)) == 0.5 and float(ws2.cloud_high_frac(3, 5, 6.0)) == 0.5
 		and float(ws2.lifted_index(3, 5, 6.0)) == float(i5) - 100.0
 		and float(ws2.freezing_level_m(3, 5, 6.0)) == float(i5) - 100.0
-		and float(ws2.showers_mmh(3, 5, 6.0)) == float(i5) - 100.0)
+		and absf(float(ws2.showers_mmh(3, 5, 6.5)) - (float(i5) - 99.0)) < 0.01)  # the hour 6 to 7's
 	ws2.free()
 	ws.free()
 	fake.free()

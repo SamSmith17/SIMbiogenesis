@@ -105,21 +105,22 @@ func run(main: Node, _harness: Node) -> Dictionary:
 				int(ud["day"]), float(ud["day_time"]) + off0))
 			var local := utc + off
 			var ld: Dictionary = scratch.abs_hours_to_date(local)
-			var m := int(ld["month"])
-			var d := int(ld["day"])
-			var h := float(ld["day_time"])
 			if int(ld["year"]) != year:
 				continue
 			# What the file read by wall time (the pre-fix behaviour) gives.
 			var shift := (data_off - off) if is_finite(data_off) else 0.0
-			var od: Dictionary = scratch.abs_hours_to_date(local - shift)
 			for v: String in ref["vars"]:
 				var want_v: Variant = (ev["values"] as Dictionary)[v][i]
 				if want_v == null:
 					continue
 				var want := float(want_v)
-				var got := float(ws.call("sample", v, m, d, h))
-				var old := float(ws.call("sample", v, int(od["month"]), int(od["day"]), float(od["day_time"])))
+				# The reference's rain and sunlight at an hour are the sum of the
+				# hour BEFORE it: the game gives that at the middle of it.
+				var back := 0.5 if v in ["precipitation", "shortwave_radiation"] else 0.0
+				var gd: Dictionary = scratch.abs_hours_to_date(local - back)
+				var got := float(ws.call("sample", v, int(gd["month"]), int(gd["day"]), float(gd["day_time"]), int(gd["year"])))
+				var od: Dictionary = scratch.abs_hours_to_date(local - shift - back)
+				var old := float(ws.call("sample", v, int(od["month"]), int(od["day"]), float(od["day_time"]), int(od["year"])))
 				var err := absf(got - want) if is_finite(got) else INF
 				var oerr := absf(old - want) if is_finite(old) else INF
 				worst[v] = maxf(float(worst.get(v, 0.0)), err)

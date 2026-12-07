@@ -360,7 +360,7 @@ func _test_weather_channels() -> void:
 	_ok(absf(HaObservedStore.unix_from_abs_local(HaObservedStore.abs_hours_local(u)) - u) < 0.01,
 		"real time ↔ timeline axis round trip")
 	# A reader: temperature = 10 × month + hour / 2; rain only at 06:00–07:00.
-	var reader := func(acc: String, m: int, _dd: int, h: float) -> float:
+	var reader := func(acc: String, m: int, _dd: int, h: float, _y: int) -> float:
 		match acc:
 			"temperature_c":
 				return 10.0 * float(m) + h * 0.5

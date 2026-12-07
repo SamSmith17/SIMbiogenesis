@@ -37,12 +37,7 @@ static func month_day(doy0: int) -> Vector2i:
 
 ## Synthetic weather at day-of-year (0-based) and hour.
 static func synthetic(lat: float, doy0: int, hour: float) -> Dictionary:
-	var a := absf(lat)
-	var t_ann := 27.0 - 0.42 * maxf(a - 10.0, 0.0) - 0.004 * maxf(a - 10.0, 0.0) * maxf(a - 10.0, 0.0)
-	var amp := clampf(0.33 * a - 2.0, 1.0, 20.0)
-	var coldest := 15.0 if lat >= 0.0 else 197.0
-	var t_day := t_ann - amp * cos(TAU * (float(doy0) - coldest) / 365.0)
-	var t := t_day + SYN_DAY_AMP * cos(TAU * (hour - 15.0) / 24.0)
+	var t := SiteClimate.temp_c(lat, doy0, hour)
 	var rain := SYN_RAIN_MMH if (doy0 % SYN_RAIN_EVERY == 2 and hour >= 13.0 and hour < 16.0) else 0.0
 	var cloud := 0.85 if doy0 % SYN_RAIN_EVERY == 2 else SYN_CLOUD
 	return {"t": t, "rh": SYN_RH + (20.0 if rain > 0.0 else 0.0), "wind": SYN_WIND, "cloud": cloud, "rain": rain}
@@ -50,12 +45,13 @@ static func synthetic(lat: float, doy0: int, hour: float) -> Dictionary:
 
 ## A year of hourly weather: {data: PackedFloat32Array (8760 × COLS),
 ## monthly_c: [12], real: bool, year}. `ws` is the WeatherService node (or
-## null); it is used only when it has data covering the site.
+## null); it is used only when it holds a whole year for the site, and that
+## year is the table's.
 static func weather_table(lat: float, lon: float, ws: Object = null, year: int = DEFAULT_YEAR) -> Dictionary:
-	var real := false
-	if ws != null and ws.has_method("has_data") and bool(ws.call("has_data")) \
-			and ws.has_method("covers") and bool(ws.call("covers", lat, lon)):
-		real = true
+	var wy := int(ws.call("full_year_of", lat, lon)) if ws != null and ws.has_method("full_year_of") else 0
+	var real := wy > 0
+	if real:
+		year = wy
 	var data := PackedFloat32Array()
 	data.resize(365 * 24 * COLS)
 	var msum := []
@@ -69,9 +65,9 @@ static func weather_table(lat: float, lon: float, ws: Object = null, year: int =
 			var hr := float(h) + 0.5
 			var row := {}
 			if real:
-				row = {"t": float(ws.call("temperature_c", md.x, md.y, hr)), "rh": float(ws.call("humidity_pct", md.x, md.y, hr)),
-					"wind": float(ws.call("wind_speed_ms", md.x, md.y, hr)), "cloud": float(ws.call("cloud_cover_frac", md.x, md.y, hr)),
-					"rain": float(ws.call("rain_rate_mmh", md.x, md.y, hr)), "ghi": float(ws.call("solar_radiation_wm2", md.x, md.y, hr))}
+				row = {"t": float(ws.call("temperature_c", md.x, md.y, hr, wy)), "rh": float(ws.call("humidity_pct", md.x, md.y, hr, wy)),
+					"wind": float(ws.call("wind_speed_ms", md.x, md.y, hr, wy)), "cloud": float(ws.call("cloud_cover_frac", md.x, md.y, hr, wy)),
+					"rain": float(ws.call("rain_rate_mmh", md.x, md.y, hr, wy)), "ghi": float(ws.call("solar_radiation_wm2", md.x, md.y, hr, wy))}
 				var syn := synthetic(lat, d, hr)
 				for k in ["t", "rh", "wind", "cloud", "rain"]:
 					if not is_finite(float(row[k])):

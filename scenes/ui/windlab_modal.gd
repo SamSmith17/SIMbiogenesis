@@ -1158,7 +1158,8 @@ func use_world_wind() -> void:
 		return
 	var lat: Variant = main.get("latitude")
 	var lon: Variant = main.get("longitude")
-	if lat == null or not bool(ws.call("covers", float(lat), float(lon))):
+	var wy := int(ws.call("full_year_of", float(lat), float(lon))) if lat != null and lon != null else 0
+	if wy == 0:
 		_status("The weather data does not cover this world yet.")
 		return
 	var sum := 0.0
@@ -1166,7 +1167,7 @@ func use_world_wind() -> void:
 	for mo in range(1, 13):
 		for dday in [1, 8, 15, 22]:
 			for h in [3.0, 9.0, 15.0, 21.0]:
-				var v := float(ws.call("wind_speed_ms", mo, dday, h))
+				var v := float(ws.call("wind_speed_ms", mo, dday, h, wy))
 				if is_finite(v):
 					sum += v
 					n += 1
