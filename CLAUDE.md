@@ -11347,11 +11347,33 @@ ribbon's mirrored bank points) with a pseudo `osm_id` ≥ 9e11.
   size and nearness to the marker before `MAX_BODIES`. `_water_data` is never merged (ponds
   bind to the graph by their outline's centroid).
 - The stream strip leaves out stations inside an area WaterBuilder really drew
-  (`TerrainLoader.drawn_water_areas()`, `WaterNetwork._open_mask`), except in the Flow view,
-  where the area is under the ground, and under a draped area's floating edge.
+  (`TerrainLoader.drawn_water_areas()`, `WaterNetwork._open_mask`), except in the Flow view
+  and where the area is under the ground. It runs one station into a lake and `RIVER_RUN_ON` 3
+  into a river.
+- **`WaterAreaMesh`** (`core/terrain/water_area_mesh.gd`, pure, thread-safe, F-044 slice 4): the
+  surface of a mapped water AREA is a regular grid clipped to its outline (marching squares on
+  the distance to the bank, shared vertices), never ear-clipped triangles draped corner by corner.
+  - A lake is one level (the level rule is unchanged) and its shape is solved without one.
+  - A river: distance through the water to its outlet (fast marching; the outlet is where a
+    waterway line leaves, else the lower end) gives the flow direction (along the banks, COLOR.rg,
+    speed in b, bank distance in a) and a level in 25 m pieces that never rises downstream.
+  - Cells: ~4 m on a river, a quarter of its width on a narrow one (min 1.5 m), coarser far away.
+  - **Mouths** (`WaterBuilder.mouths_of`): where a carved channel crosses the outline the surface
+    comes down to it, except where another area carries the river on.
+  - Where the broad ground is far from the level (a coarse height map that does not know the
+    river) the surface keeps within 0.5 m under / 1.5 m over the broad ground.
+  - Rivers are fitted to the terrain AS DRAWN (`WaterBuilder.Ground`, `mesh_height`: the far
+    mesh's own triangles, the hi-res patch up to its edge), without the carved channel layer.
+  - Too narrow for a grid: left to the stream strip if one is drawn there, else laid on the ground.
+  - `WaterBuilder.build_water_node(..., {async, lines, strip_lines, layers})` solves on a
+    WorkerThreadPool task (`AreaJob`, meta `area_job`); lakes show the flat outline and rivers
+    appear when it lands (`TerrainLoader._poll_water_jobs`). `water_areas_busy()` is what a check
+    waits on. Solved shapes are remembered (`memo_*`): the water is re-attached ~10 times a load.
+  - Gate: `Godot.exe.exe --headless --path . --script core/terrain/water_area_mesh_selftest.gd`
+    (93; --import first); probe `tools/diag/water_area_probe.gd` (solve times per saved cache).
 - ⚠ `user://terrain_cache/_fast/*.bin` (`TerrainFastCache`) holds the PARSED payload and is
   checked only against the JSON file: bump `MAGIC_OSM` when a deserializer's result changes.
-- Gate: `Godot.exe.exe --headless --path . --script core/terrain/osm_water_selftest.gd` (83);
+- Gate: `Godot.exe.exe --headless --path . --script core/terrain/osm_water_selftest.gd` (88);
   probe `tools/diag/osm_water_clean_probe.gd` (counts per saved cache).
 
 **Water on the land (`core/water/` — the WaterNetwork; plan

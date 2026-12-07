@@ -511,6 +511,8 @@ func _ready() -> void:
 ## Push the current weather-driven ground snow cover to the terrain shader(s).
 ## Cheap (two shader-param sets); runs only once terrain is built.
 func _process(delta: float) -> void:
+	if _water_job != null or not _water_old_jobs.is_empty():
+		_poll_water_jobs()
 	if Engine.is_editor_hint() or not _built or _main == null:
 		return
 	# Hydro Lab suspends world CPU — skip snow/growth/water uniform storm.
@@ -762,6 +764,7 @@ func _connect_load_services() -> void:
 ## can't deliver callbacks into freed nodes. The terrain data services are
 ## persistent autoloads, so their connections outlive this scene unless cleared.
 func _exit_tree() -> void:
+	_wait_water_jobs()
 	_wait_road_graph_task()
 	var es := get_node_or_null("/root/ElevationService")
 	if es != null:
@@ -5392,6 +5395,7 @@ func _find_building_record(building_idx: int) -> Dictionary:
 func _attach_water() -> void:
 	if _main == null:
 		return
+	_retire_water_job()
 	var cfg := _terrain_config()
 	var terrain := _main.get_node_or_null("Terrain")
 	if terrain == null:
@@ -5417,15 +5421,24 @@ func _attach_water() -> void:
 		_footing_grid = _compose_terrain_grids()["footing"]
 	var detail_res := _detail_elev_cols if not _detail_surface_grid.is_empty() else 0
 	var coarse_elev := _built_grid if not _built_grid.is_empty() else _footing_grid
-	# Drape onto the EDITED surface (player sculpt + carved channels), not the
-	# edit-free grids — a pond bank or river reach that was cut used to float.
+	# Lakes drape onto the EDITED surface (player sculpt + carved channels), not
+	# the edit-free grids — a pond bank or river reach that was cut used to float.
 	WaterBuilder.ground_delta_fn = Callable(self, "_edit_tile_delta")
 	# Waterway LINES (anything with a centreline) are drawn by the WaterNetwork
 	# as level surfaces in their carved channels; WaterBuilder keeps the still
-	# water (lakes, ponds, riverbank polygons).
+	# water (lakes, ponds, riverbank polygons). The lines still tell a river
+	# area where it drains (they are drawn downstream).
 	var still_only: Array = []
+	var water_lines: Array = []
+	var strip_lines: Array = []
 	for item in _water_data:
 		if item is Dictionary and (item as Dictionary).has("centerline"):
+			var cl: Variant = (item as Dictionary)["centerline"]
+			if cl is PackedVector2Array:
+				water_lines.append(cl)
+				if not bool((item as Dictionary).get("covered", false)) \
+						and not bool((item as Dictionary).get("culvert", false)):
+					strip_lines.append(cl)
 			continue
 		still_only.append(item)
 	# A gauged lake is drawn by ShorelineHistory's level plane instead.
@@ -5433,9 +5446,17 @@ func _attach_water() -> void:
 	# Bays and estuaries are the sea's while the tide-following plane stands.
 	if bool(_coast_coarse.get("sea", false)):
 		still_only = coast().filter_still(still_only)
+	# The grids are solved on a worker (WaterBuilder.AreaJob): lakes show the
+	# flat outline until they land, rivers appear when they do. The worker's
+	# ground is the base DEM plus the player's edits, terraces and structures,
+	# WITHOUT the carved channels (they run through the river; the water must
+	# not sink into them).
+	_ensure_tile_stack()
 	var node := WaterBuilder.build_water_node(
 		still_only, coarse_elev, MESH_RES, _built_extent, _built_center_elev,
-		_detail_surface_grid, detail_res, _detail_extent_m(), _seam_feather_m, SiteCentre.xz(self))
+		_detail_surface_grid, detail_res, _detail_extent_m(), _seam_feather_m, SiteCentre.xz(self),
+		{"async": true, "lines": water_lines, "strip_lines": strip_lines,
+			"layers": [_edit_tiles.clone(), _structure_tiles.clone(), _terrace_tiles.clone()]})
 	WaterBuilder.ground_delta_fn = Callable()
 	_set_drawn_water_areas(WaterBuilder.last_drawn_areas if node != null else [])
 	if node == null:
@@ -5443,10 +5464,67 @@ func _attach_water() -> void:
 		return
 	terrain.add_child(node)
 	_water_root = node
+	if node.has_meta("area_job"):
+		_water_job = node.get_meta("area_job") as WaterBuilder.AreaJob
 	print("TerrainLoader: draped %d OSM water polygons" % _water_data.size())
 	call_deferred("_refresh_water_reflection_probes")
 	_request_water_network_rebuild()
 	_refresh_pond_level_handles()
+
+
+## The water areas still being solved (WaterBuilder.AreaJob), or null.
+var _water_job: WaterBuilder.AreaJob = null
+## Jobs a newer attach replaced: cancelled, and waited for before they go.
+var _water_old_jobs: Array = []
+
+
+## True while the water's grids are still being solved on the worker.
+func water_areas_busy() -> bool:
+	return _water_job != null
+
+
+## A new attach (or the end of the scene) drops the running job: it is told to
+## stop and kept to be waited for, never freed under its worker.
+func _retire_water_job() -> void:
+	if _water_job != null:
+		_water_job.cancel()
+		_water_old_jobs.append(_water_job)
+		_water_job = null
+
+
+func _wait_water_jobs() -> void:
+	_retire_water_job()
+	for j in _water_old_jobs:
+		(j as WaterBuilder.AreaJob).wait()
+	_water_old_jobs.clear()
+
+
+## Every frame: lands a finished solve and reaps the cancelled ones.
+func _poll_water_jobs() -> void:
+	if not _water_old_jobs.is_empty():
+		var keep: Array = []
+		for j in _water_old_jobs:
+			var oj := j as WaterBuilder.AreaJob
+			if oj.is_done():
+				oj.wait()
+			else:
+				keep.append(oj)
+		_water_old_jobs = keep
+	if _water_job == null or not _water_job.is_done():
+		return
+	var job := _water_job
+	_water_job = null
+	if _water_root == null or not is_instance_valid(_water_root) or job.root != _water_root:
+		job.wait()
+		return
+	# The grids are in: real lakes replace the flat ones, the rivers appear, and
+	# the stream strip yields to them (the areas it left out are new).
+	var areas := WaterBuilder.finish_job(_water_root, job)
+	_flow_pushed = PackedFloat32Array()
+	_set_drawn_water_areas(areas)
+	print("TerrainLoader: water areas solved in %.0f ms (%d drawn)" % [job.ms, areas.size()])
+	call_deferred("_refresh_water_reflection_probes")
+	_request_water_network_rebuild()
 
 
 ## The open-water areas WaterBuilder drew last (see WaterBuilder.last_drawn_areas).

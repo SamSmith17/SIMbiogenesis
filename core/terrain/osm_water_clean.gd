@@ -25,10 +25,10 @@ const MERGE_MAX_BODIES := 1500
 const NEAR_SCALE_M := 400.0
 ## Containment tests compare against at most this many bigger bodies.
 const MAX_CONTAINERS := 1500
-## A draped area this far (m) over the ground is floating, not lying on it.
-const FLOAT_MAX_M := 0.4
 ## Copy keys round to centimetres.
 const KEY_ROUND := 100.0
+## Stations a stream's strip runs on into a river area.
+const RIVER_RUN_ON := 3
 const KEY_OFFSET := 1 << 30
 
 
@@ -321,39 +321,55 @@ static func distance_to_ring(ring: PackedVector2Array, p: Vector2) -> float:
 # The stream strip
 # ---------------------------------------------------------------------------
 
-## Area records for the strip mask: {points, rect, tris, ys}. `ys` is the drawn
-## surface: one height for a level body, or one per corner with its triangles.
-## Empty = unknown (the area counts as drawn everywhere inside).
-static func area_record(points: PackedVector2Array, tris: PackedInt32Array = PackedInt32Array(),
-		ys: PackedFloat32Array = PackedFloat32Array()) -> Dictionary:
+## Area records for the strip mask: {points, rect, ys, grid}. `ys` is one height
+## for a level body (a lake). A river is a grid sheet: `grid` = {ox, oz, cell,
+## nx, nz, ys (nx * nz heights, NAN outside the water), sig}. Neither = unknown
+## (the area counts as drawn everywhere inside).
+static func area_record(points: PackedVector2Array,
+		ys: PackedFloat32Array = PackedFloat32Array(), grid: Dictionary = {}) -> Dictionary:
 	var ring := _open_ring(points)
-	return {"points": ring, "rect": _rect_of(ring), "tris": tris, "ys": ys}
+	return {"points": ring, "rect": _rect_of(ring), "ys": ys, "grid": grid}
 
 
 ## Height of an area's drawn surface at `p`; INF when it is not known.
 static func surface_y(a: Dictionary, p: Vector2) -> float:
+	var grid: Dictionary = a.get("grid", {})
+	if not grid.is_empty():
+		return _grid_y(grid, p)
 	var ys: PackedFloat32Array = a.get("ys", PackedFloat32Array())
 	if ys.size() == 1:
 		return ys[0]
-	var ring: PackedVector2Array = a["points"]
-	var tris: PackedInt32Array = a.get("tris", PackedInt32Array())
-	if ys.size() != ring.size():
-		return INF
-	for t in range(0, tris.size() - 2, 3):
-		var i0 := tris[t]
-		var i1 := tris[t + 1]
-		var i2 := tris[t + 2]
-		var e1 := ring[i1] - ring[i0]
-		var e2 := ring[i2] - ring[i0]
-		var det := e1.cross(e2)
-		if absf(det) < 1e-6:
-			continue
-		var q := p - ring[i0]
-		var u := q.cross(e2) / det
-		var v := e1.cross(q) / det
-		if u >= -1e-4 and v >= -1e-4 and u + v <= 1.0001:
-			return ys[i0] + u * (ys[i1] - ys[i0]) + v * (ys[i2] - ys[i0])
 	return INF
+
+
+## Bilinear height of a grid surface at `p` over the nodes that have water
+## (the others are NAN); INF when none of the four has.
+static func _grid_y(grid: Dictionary, p: Vector2) -> float:
+	var cell := float(grid["cell"])
+	var nx := int(grid["nx"])
+	var nz := int(grid["nz"])
+	var fx := (p.x - float(grid["ox"])) / cell
+	var fz := (p.y - float(grid["oz"])) / cell
+	var i0 := floori(fx)
+	var j0 := floori(fz)
+	if i0 < 0 or j0 < 0 or i0 + 1 >= nx or j0 + 1 >= nz:
+		return INF
+	var tx := fx - float(i0)
+	var tz := fz - float(j0)
+	var ys: PackedFloat32Array = grid["ys"]
+	var base := j0 * nx + i0
+	var sum := 0.0
+	var wsum := 0.0
+	for k in 4:
+		var w := (tx if (k & 1) == 1 else 1.0 - tx) * (tz if (k & 2) == 2 else 1.0 - tz)
+		var v := ys[base + (k & 1) + (k >> 1) * nx]
+		if is_nan(v) or w <= 0.0:
+			continue
+		sum += v * w
+		wsum += w
+	if wsum < 1e-6:
+		return INF
+	return sum / wsum
 
 
 ## A cheap signature of a list of area records (count, corners and sizes).
@@ -367,17 +383,20 @@ static func areas_signature(areas: Array) -> int:
 		parts.append(r.size.x)
 		parts.append(r.size.y)
 		parts.append(float((a["points"] as PackedVector2Array).size()))
-		parts.append(float(hash(a.get("ys", PackedFloat32Array())) % 1000003))
+		var grid: Dictionary = a.get("grid", {})
+		if grid.is_empty():
+			parts.append(float(hash(a.get("ys", PackedFloat32Array())) % 1000003))
+		else:
+			parts.append(float(int(grid.get("sig", 0)) % 1000003))
 	return hash([areas.size(), parts])
 
 
 ## `mask` (1 = draw this station) with the stations deep inside a drawn area
-## taken out. A station goes only when it and both neighbours lie inside, so
-## the strip runs one station into the area and never leaves a gap at the bank.
+## taken out. A station goes only when it and its neighbours lie inside, so the
+## strip runs one station into a lake and RIVER_RUN_ON into a river (whose
+## surface comes down to the stream there) and never leaves a gap at the bank.
 ## `ground` (optional, (x, z) -> height): where the area's surface is under the
-## ground there is no water to see, so the strip stays. A draped area can also
-## float over the ground (corners only on its banks): you see under its edge, so
-## the strip runs on from each end until the area has come down to the ground.
+## ground there is no water to see, so the strip stays.
 static func mask_inside_areas(mask: PackedByteArray, pts: PackedVector2Array,
 		areas: Array, ground: Callable = Callable()) -> PackedByteArray:
 	var n := mini(mask.size(), pts.size())
@@ -405,21 +424,23 @@ static func mask_inside_areas(mask: PackedByteArray, pts: PackedVector2Array,
 					if over < 0.0:
 						inside[i] = 0
 						continue
-					if over > FLOAT_MAX_M and (a.get("tris", PackedInt32Array()) as PackedInt32Array).size() > 0:
+					if not (a.get("grid", {}) as Dictionary).is_empty():
 						inside[i] = 2
 				any = true
 				break
 	if not any:
 		return mask
-	for i in n:
-		if inside[i] == 2 and (i == 0 or inside[i - 1] == 0):
-			inside[i] = 0
-	for i in range(n - 1, -1, -1):
-		if inside[i] == 2 and (i == n - 1 or inside[i + 1] == 0):
-			inside[i] = 0
 	var out := mask.duplicate()
 	for i in n:
-		if inside[i] > 0 and (i == 0 or inside[i - 1] > 0) and (i == n - 1 or inside[i + 1] > 0):
+		if inside[i] == 0:
+			continue
+		var run := RIVER_RUN_ON if inside[i] == 2 else 1
+		var deep := true
+		for k in range(maxi(i - run, 0), mini(i + run, n - 1) + 1):
+			if inside[k] == 0:
+				deep = false
+				break
+		if deep:
 			out[i] = 0
 	return out
 

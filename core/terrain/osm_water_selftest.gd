@@ -3,7 +3,7 @@ extends SceneTree
 ## Headless tests for OSM water ring assembly + river buffering.
 ## Run: godot --headless --path . --script core/terrain/osm_water_selftest.gd
 
-const EXPECTED_CHECKS := 83
+const EXPECTED_CHECKS := 88
 const BuildingServiceScript := preload("res://core/terrain/building_service.gd")
 
 var _failures := 0
@@ -135,7 +135,17 @@ func _test_flat_water_level() -> void:
 		_check("water mesh has one surface", mesh.get_surface_count() == 1)
 		var arrays := mesh.surface_get_arrays(0)
 		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-		_check("two quads = 8 verts", verts.size() == 8, "got %d" % verts.size())
+		var idx: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+		_check("two bodies are a grid each (more than 8 verts)", verts.size() > 8, "got %d" % verts.size())
+		var in_range := true
+		for i in idx:
+			if i < 0 or i >= verts.size():
+				in_range = false
+		_check("every index is a vertex of the mesh", in_range)
+		var area := 0.0
+		for t in range(0, idx.size(), 3):
+			area += absf((verts[idx[t + 1]] - verts[idx[t]]).cross(verts[idx[t + 2]] - verts[idx[t]]).y) * 0.5
+		_check("two 40 m squares cover about 3200 m2", absf(area - 3200.0) < 3200.0 * 0.04, "got %.0f" % area)
 		var flat := true
 		var y0 := verts[0].y
 		for v in verts:
@@ -425,7 +435,7 @@ func _test_strip_mask() -> void:
 	_check("outside the area it is as it was", out[8] == 1 and out[16] == 1 and out[0] == 1 and out[20] == 1)
 	_check("no area, no change", OsmWaterClean.mask_inside_areas(mask, pts, []) == mask)
 	# Where the ground stands over the drawn surface there is no water to yield to.
-	var level_lake := OsmWaterClean.area_record(lake["points"], PackedInt32Array(), PackedFloat32Array([2.0]))
+	var level_lake := OsmWaterClean.area_record(lake["points"], PackedFloat32Array([2.0]))
 	var low := func(_x: float, _z: float) -> float:
 		return 1.0
 	var high := func(_x: float, _z: float) -> float:
@@ -434,24 +444,43 @@ func _test_strip_mask() -> void:
 		OsmWaterClean.mask_inside_areas(mask, pts, [level_lake], low) == out)
 	_check("and stays where the ground stands over the lake",
 		OsmWaterClean.mask_inside_areas(mask, pts, [level_lake], high) == mask)
+	# A river is a grid sheet: heights on the nodes inside the water (NAN
+	# elsewhere), here a slope of 1 m per metre of x over a 10 m square.
+	var ys := PackedFloat32Array()
+	ys.resize(25)
+	ys.fill(NAN)
+	for gj in range(1, 4):
+		for gi in range(1, 4):
+			ys[gj * 5 + gi] = float(gi - 1) * 5.0
+	var grid := {"ox": -5.0, "oz": -5.0, "cell": 5.0, "nx": 5, "nz": 5, "ys": ys, "sig": hash(ys)}
 	var sloped := OsmWaterClean.area_record(PackedVector2Array([Vector2(0, 0), Vector2(10, 0), Vector2(10, 10), Vector2(0, 10)]),
-		PackedInt32Array([0, 1, 2, 0, 2, 3]), PackedFloat32Array([0.0, 10.0, 10.0, 0.0]))
-	# A draped area 0.2 m over the ground but 2 m over it at its first 3 m: the
-	# strip carries on to where the area lies on the ground, then yields.
+		PackedFloat32Array(), grid)
 	var run := PackedVector2Array()
 	for i in 12:
 		run.append(Vector2(-1.5 + float(i), 5.0))
 	var all := PackedByteArray()
 	all.resize(12)
 	all.fill(1)
-	var dips := func(x: float, _z: float) -> float:
-		return x - (2.0 if x < 3.0 else 0.2)
-	var kept := OsmWaterClean.mask_inside_areas(all, run, [sloped], dips)
-	_check("the strip runs on under a floating edge, then yields",
-		kept == PackedByteArray([1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0]), str(kept))
-	_check("a draped area's height is read off its triangles",
+	# Surface 2 m over the ground: the strip runs RIVER_RUN_ON stations in (the
+	# river comes down to the stream there), then yields.
+	var well_above := func(x: float, _z: float) -> float:
+		return x - 2.0
+	var kept := OsmWaterClean.mask_inside_areas(all, run, [sloped], well_above)
+	_check("the strip yields under a grid river however high it stands",
+		kept == PackedByteArray([1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0]), str(kept))
+	var buried := func(x: float, _z: float) -> float:
+		return x + 0.5
+	_check("and stays where the ground stands over the river",
+		OsmWaterClean.mask_inside_areas(all, run, [sloped], buried) == all)
+	_check("a grid river's height is read off its nodes, bilinear",
 		absf(OsmWaterClean.surface_y(sloped, Vector2(3, 1)) - 3.0) < 0.001
 		and absf(OsmWaterClean.surface_y(sloped, Vector2(3, 9)) - 3.0) < 0.001)
+	_check("beside the water it takes the nodes that have water",
+		absf(OsmWaterClean.surface_y(sloped, Vector2(-1.0, 5.0)) - 0.0) < 0.001
+		and OsmWaterClean.surface_y(sloped, Vector2(-30.0, 5.0)) == INF)
+	var sloped2 := OsmWaterClean.area_record(sloped["points"], PackedFloat32Array(), grid.duplicate())
+	_check("grid records with the same heights share a signature",
+		OsmWaterClean.areas_signature([sloped]) == OsmWaterClean.areas_signature([sloped2]))
 	var far := OsmWaterClean.area_record(_poly(60, 500, 20, 20))
 	_check("an area elsewhere changes nothing", OsmWaterClean.mask_inside_areas(mask, pts, [far]) == mask)
 	var shut := mask.duplicate()
