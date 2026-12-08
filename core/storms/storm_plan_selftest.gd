@@ -4,7 +4,7 @@ extends SceneTree
 ## site feels it, and the speed "Watch it" runs at.
 ##   Godot --headless --path . --script core/storms/storm_plan_selftest.gd
 
-const EXPECTED_CHECKS := 72
+const EXPECTED_CHECKS := 85
 const H0 := 17758000.0
 const SITE := Vector2(1200.0, -800.0)
 
@@ -19,6 +19,7 @@ func _initialize() -> void:
 	_test_watch()
 	_test_junk()
 	_test_squall()
+	_test_tornado()
 	if _n != EXPECTED_CHECKS:
 		_fails += 1
 		print("FAIL ran %d checks, expected %d" % [_n, EXPECTED_CHECKS])
@@ -176,3 +177,30 @@ func _test_squall() -> void:
 		print("table %+4d min  wind %.1f gust %.1f rain %.1f dT %.1f dP %.1f cover %.2f/%.2f w %.2f" % [m,
 			(f["wind"] as Vector2).length(), float(f["gust_ms"]), float(f["rain_mmh"]), float(f["temp_d_c"]),
 			float(f["pressure_d_hpa"]), float(f["cover"]), float(f.get("cover_w", f["w"])), float(f["w"])])
+
+
+func _test_tornado() -> void:
+	var ev := StormPlan.make({"kind": "tornado", "arrives_abs_h": H0, "from_deg": 225.0, "miss_m": -100.0, "lat": 45.0}, SITE)
+	_ok(not ev.is_empty() and float(ev["path_m"]) == 15000.0 and not bool(ev["south"]) and float(ev["gust_ratio"]) == 1.0, "a tornado starts from its own defaults")
+	_ok(bool(StormPlan.make({"kind": "tornado", "arrives_abs_h": H0, "lat": -33.0}, SITE)["south"]), "south of the equator it turns the other way")
+	_ok(float(StormPlan.make({"kind": "tornado", "arrives_abs_h": H0, "path_m": 40000.0}, SITE)["path_m"]) == 40000.0, "its path length is a choice")
+	var tr: Array = ev["track"]
+	_ok(Vector2(float((tr[1] as Array)[1]) - float((tr[0] as Array)[1]), float((tr[1] as Array)[2]) - float((tr[0] as Array)[2])).length() >= 120000.0, "the track runs 45 km past its path each side")
+	var s := StormPlan.summary(ev, SITE)
+	_ok(bool(s["hits"]) and absf(float(s["closest_m"]) - 100.0) < 6.0, "passing 100 m from the site hits it", s["closest_m"])
+	_ok(absf(float(s["peak_h"]) - float(s["closest_h"])) * 3600.0 < 15.0 and float(s["peak_wind_ms"]) > 40.0, "the peak is at the closest pass", s["peak_wind_ms"])
+	_ok(absf(float(s["closest_h"]) - H0) * 3600.0 < 6.0, "at the hour asked for")
+	var w := StormPlan.words(ev, SITE)
+	_ok(w.contains("It passes") and w.contains("strongest wind here") and w.contains("(EF"), "the words name the pass and its rating", w)
+	print("tornado words: ", w)
+	var far := StormPlan.summary(StormPlan.make({"kind": "tornado", "arrives_abs_h": H0, "miss_m": 8000.0}, SITE), SITE)
+	_ok(not bool(far["hits"]) and absf(float(far["closest_m"]) - 8000.0) < 100.0, "8 km off it misses and says how far")
+	_ok(StormPlan.words(StormPlan.make({"kind": "tornado", "arrives_abs_h": H0, "miss_m": 8000.0}, SITE), SITE).contains("misses"), "and the words say so")
+	var ws := StormPlan.watch(ev, SITE)
+	_ok(absf(float(ws["start_h"]) - (float(s["peak_h"]) - 0.12)) < 1e-6 and absf(float(ws["end_h"]) - (float(s["peak_h"]) + 0.08)) < 1e-6, "watch it runs round the peak")
+	var tbl := [[28.0, -1], [30.0, 0], [38.0, 0], [40.0, 1], [50.0, 2], [62.0, 3], [80.0, 4], [95.0, 5]]
+	var ok := true
+	for t in tbl:
+		ok = ok and StormPlan.ef(float(t[0])) == int(t[1])
+	_ok(ok, "the EF table: 65, 86, 111, 136, 166, over 200 mph")
+	_ok(StormPlan.words(StormPlan.make(_choice(270.0), SITE), SITE).contains("Over the site"), "other kinds keep their sentence")

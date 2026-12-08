@@ -49,6 +49,14 @@ static func dist_m(m: float, decimals: int = 0) -> String:
 	return dist_mi(m / MI_M, decimals)
 
 
+## A short distance from metres: "300 m" / "980 ft", kilometres / miles from 1 km / 0.5 mi.
+static func dist_short(m: float) -> String:
+	if metric():
+		return "%.0f m" % snappedf(m, 10.0) if m < 1000.0 else "%.1f km" % (m / 1000.0)
+	var ft := m * 3.28084
+	return "%.0f ft" % snappedf(ft, 10.0) if ft < 2640.0 else "%.1f mi" % (m / MI_M)
+
+
 ## Speed from m/s: "34 mph" / "55 km/h".
 static func speed(mps: float) -> String:
 	return I18n.f("{mps} km/h", {"mps": "%.0f" % ((mps * 3.6))}) if metric() else I18n.f("{mps} mph", {"mps": "%.0f" % ((mps * 2.23694))})

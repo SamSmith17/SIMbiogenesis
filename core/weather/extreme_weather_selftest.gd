@@ -1622,6 +1622,8 @@ func _test_wind_blown_dust() -> void:
 	_check("wind dust: 45 mph is the full wall", _wind_dust_at(45.0) > 0.98)
 	_check("wind dust: 12 mph after rain -> none",
 		_approx(_wind_dust_at(12.0, {"rain_prev_mm": 0.4}), 0.0))
+	_check("wind dust: a tornado overhead is not a dust storm",
+		_approx(_wind_dust_at(90.0, {"vortex": true}), 0.0))
 	_check("wind dust: a trace under 0.1 mm does not wet the ground",
 		_wind_dust_at(12.0, {"rain_prev_mm": 0.05}) > 0.02)
 	_check("wind dust: no rain history -> none (offline invents nothing)",

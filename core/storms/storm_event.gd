@@ -50,6 +50,22 @@ const KINDS := {
 		"from_deg": [0.0, 355.0, 5.0, 270.0], "speed_ms": [15.0, 40.0, 1.0, 25.0],
 		"peak_ms": [20.0, 50.0, 1.0, 33.0], "radius_m": [30000.0, 300000.0, 5000.0, 100000.0],
 		"rain_mmh": [10.0, 150.0, 5.0, 60.0], "miss_m": [-100000.0, 100000.0, 5000.0, 0.0]}},
+	# A supercell with a tornado under it for part of its path (F-048 slice 6a). radius_m = half
+	# the width of the damage path (where the wind falls to EF0, 29 m/s); peak_ms = the strongest
+	# wind relative to the ground. `keys` = extra record numbers [least, most, default], `flags` =
+	# extra record booleans, `limits` = this kind's own range for a LIMITS number, `core` = it has
+	# an object (core_at), `rated` = the plan words an EF rating, `reach_m` = how far past its
+	# path the track runs each side. Nothing is destroyed: wind and weather only.
+	"tornado": {"label": "Tornado", "front": false, "watch_h": [0.12, 0.08], "core": true, "rated": true,
+		"reach_m": 45000.0, "keys": {"path_m": [500.0, 200000.0, 15000.0]}, "flags": ["south"],
+		"limits": {"radius_m": [25.0, 1300.0], "peak_ms": [30.0, 130.0]},
+		"labels": {"radius_m": "Width", "path_m": "Path length"},
+		"record": {"temp_drop_c": 5.0, "pressure_drop_hpa": 60.0, "gust_ratio": 1.0},
+		"params": {
+		"from_deg": [0.0, 355.0, 5.0, 225.0], "speed_ms": [3.0, 30.0, 1.0, 15.0],
+		"peak_ms": [30.0, 130.0, 1.0, 65.0], "radius_m": [25.0, 1300.0, 5.0, 150.0],
+		"path_m": [500.0, 200000.0, 500.0, 15000.0],
+		"rain_mmh": [0.0, 150.0, 5.0, 50.0], "miss_m": [-10000.0, 10000.0, 100.0, 300.0]}},
 }
 const SOURCES := ["replay", "transplant", "generated", "directed"]
 const DEFAULTS := {
@@ -101,10 +117,19 @@ static func clean(raw: Variant) -> Dictionary:
 	out["label"] = str(r.get("label", "")).left(120)
 	var src := str(r.get("source", DEFAULTS["source"]))
 	out["source"] = src if SOURCES.has(src) else str(DEFAULTS["source"])
+	var krow: Dictionary = KINDS[kind]
+	var klim: Dictionary = krow.get("limits", {})
 	for k: String in LIMITS:
 		var v := _num(r.get(k, DEFAULTS[k]))
-		var lim: Array = LIMITS[k]
+		var lim: Array = klim.get(k, LIMITS[k])
 		out[k] = clampf(v if is_finite(v) else float(DEFAULTS[k]), float(lim[0]), float(lim[1]))
+	var kkeys: Dictionary = krow.get("keys", {})
+	for k: String in kkeys:
+		var kl: Array = kkeys[k]
+		var v2 := _num(r.get(k, kl[2]))
+		out[k] = clampf(v2 if is_finite(v2) else float(kl[2]), float(kl[0]), float(kl[1]))
+	for k: String in krow.get("flags", []):
+		out[k] = bool(r.get(k, false))
 	var sd := _num(r.get("seed", 1))
 	out["seed"] = int(sd) if is_finite(sd) else 1
 	if str(out["id"]).is_empty():
@@ -188,11 +213,11 @@ static func field_at(ev: Dictionary, x: float, z: float, abs_h: float) -> Dictio
 	var st := state_at(ev, abs_h)
 	if not bool(st["active"]) or not (is_finite(x) and is_finite(z)):
 		return calm()
-	return _shape(ev, st, x - float(st["x"]), z - float(st["z"]))
+	return _shape(ev, st, x - float(st["x"]), z - float(st["z"]), abs_h)
 
 
 ## The ONE place that says what a kind does (dx, dz metres from its centre).
-static func _shape(ev: Dictionary, st: Dictionary, dx: float, dz: float) -> Dictionary:
+static func _shape(ev: Dictionary, st: Dictionary, dx: float, dz: float, abs_h: float) -> Dictionary:
 	var out := calm()
 	match str(ev["kind"]):
 		"windstorm":
@@ -213,6 +238,8 @@ static func _shape(ev: Dictionary, st: Dictionary, dx: float, dz: float) -> Dict
 			out["cover"] = float(ev["cover"])
 		"squall_line":
 			return _squall(ev, st, dx, dz)
+		"tornado":
+			return _tornado(ev, st, dx, dz, abs_h)
 	return out
 
 
@@ -304,11 +331,14 @@ static func _squall(ev: Dictionary, st: Dictionary, dx: float, dz: float) -> Dic
 ## the sky is looked at from: the nearest CloudDeck.MAX_CELLS are returned.
 static func cells_at(ev: Dictionary, abs_h: float, at: Vector2) -> Array:
 	var out: Array = []
-	if str(ev.get("kind", "")) != "squall_line":
+	var kd := str(ev.get("kind", ""))
+	if kd != "squall_line" and kd != "tornado":
 		return out
 	var st := state_at(ev, abs_h)
 	if not bool(st["active"]):
 		return out
+	if kd == "tornado":
+		return _supercell_cells(ev, st)
 	var half := float(ev["radius_m"])
 	var vel: Vector2 = st["vel"]
 	var dir := vel.normalized() if vel.length() > 0.01 else Vector2(1.0, 0.0)
@@ -356,3 +386,199 @@ static func _hash01(sd: int, key: int) -> float:
 
 static func _num(v: Variant) -> float:
 	return float(v) if (v is float or v is int) else NAN
+
+
+# ---- tornado (F-048 slice 6a) -------------------------------------------------
+## Modified Rankine vortex: v = vmax r / Rm inside, vmax (Rm / r)^N outside (the textbook form;
+## N 0.5 to 0.8 is what mobile radars measure, Wood & White 2011). Everything about the
+## supercell round it is an ESTIMATE of the general picture, not of one storm.
+const TOR_N := 0.7
+const TOR_EF0_MS := 29.0           # 65 mph: where the path's edge is
+const TOR_INFLOW_DEG := 20.0
+const TOR_RAIN_AHEAD_M := 6000.0   # the forward-flank rain core: ahead of the vortex...
+const TOR_RAIN_LEFT_M := 4000.0    # ...and to the left of its motion (right in the south)
+const TOR_WANDER := 0.04           # the path wanders sideways by up to this share of its length
+const TOR_AIR_RHO := 1.1
+
+
+## Where the track is at an instant, by length along it: {s, total}.
+static func _arc(ev: Dictionary, abs_h: float) -> Dictionary:
+	var tr: Array = ev["track"]
+	var s := 0.0
+	var total := 0.0
+	var found := false
+	for i in tr.size() - 1:
+		var a: Array = tr[i]
+		var b: Array = tr[i + 1]
+		var seg_len := Vector2(float(b[1]) - float(a[1]), float(b[2]) - float(a[2])).length()
+		if not found and abs_h <= float(b[0]):
+			s = total + seg_len * clampf((abs_h - float(a[0])) / (float(b[0]) - float(a[0])), 0.0, 1.0)
+			found = true
+		total += seg_len
+	if not found:
+		s = total
+	return {"s": s, "total": total}
+
+
+## The sideways wander of the tornado's path at fraction q (0..1) of its length and its slope.
+## Zero at q = 0.5, so it goes where it was aimed.
+static func _wander(ev: Dictionary, q: float) -> Vector2:
+	var sd := int(ev["seed"])
+	var ph1 := TAU * _hash01(sd, 11)
+	var ph2 := TAU * _hash01(sd, 12)
+	var path := float(ev.get("path_m", 15000.0))
+	var amp := TOR_WANDER * path * 0.5
+	var n := 0.6 * sin(TAU * 1.3 * q + ph1) + 0.4 * sin(TAU * 3.1 * q + ph2)
+	var n0 := 0.6 * sin(TAU * 0.65 + ph1) + 0.4 * sin(TAU * 1.55 + ph2)
+	var dn := 0.6 * TAU * 1.3 * cos(TAU * 1.3 * q + ph1) + 0.4 * TAU * 3.1 * cos(TAU * 3.1 * q + ph2)
+	return Vector2(amp * (n - n0), amp * dn)
+
+
+## v at distance r of a modified Rankine vortex.
+static func vortex_vt(r: float, rm: float, vmax: float) -> float:
+	if r <= rm:
+		return vmax * r / maxf(rm, 1e-6)
+	return vmax * pow(rm / r, TOR_N)
+
+
+## The core radius that puts the wind at `radius_m` on EF0's 29 m/s (or 90 % of vmax when weaker).
+static func vortex_rm(radius_m: float, vmax: float) -> float:
+	var target := minf(TOR_EF0_MS, 0.9 * vmax)
+	return radius_m * pow(target / maxf(vmax, 1e-6), 1.0 / TOR_N)
+
+
+## Wind (toward, east / south) at offset p (metres) from a vortex that moves with `fwd`.
+## Counter-clockwise seen from above (north up) in the north: east of it the wind blows north.
+static func vortex_wind(p: Vector2, rm: float, vmax: float, fwd: Vector2, south: bool) -> Vector2:
+	var r := p.length()
+	if r < 1e-3:
+		return fwd
+	var t := Vector2(p.y, -p.x) / r
+	if south:
+		t = -t
+	var vt := vortex_vt(r, rm, vmax)
+	var a := deg_to_rad(TOR_INFLOW_DEG) * smoothstep(rm, 2.0 * rm, r)
+	var inward := -p / r
+	var v := (t * cos(a) + inward * sin(a)) * vt
+	# The motion carries the air along only near the vortex; the right of its track is the strong side.
+	var fade := 1.0 if r <= rm else exp(-(r - rm) / (4.0 * rm))
+	return v + fwd * fade
+
+
+## Pressure fall at r (hPa, positive) from the cyclostrophic balance of that vortex.
+static func vortex_dp_hpa(r: float, rm: float, vmax: float) -> float:
+	var f := 0.0
+	if r <= rm:
+		f = 0.5 * (1.0 - r * r / (rm * rm)) + 1.0 / (2.0 * TOR_N)
+	else:
+		f = pow(rm / r, 2.0 * TOR_N) / (2.0 * TOR_N)
+	return TOR_AIR_RHO * vmax * vmax * f / 100.0
+
+
+## The tornado at an instant: {on, x, z, vel (m/s), strength 0..1 (its life), rm_m, vmax}. Off
+## outside the part of the track it is on the ground for (path_m, centred on the track's middle).
+static func tornado_at(ev: Dictionary, abs_h: float) -> Dictionary:
+	var off := {"on": false, "x": 0.0, "z": 0.0, "vel": Vector2.ZERO, "strength": 0.0, "rm_m": 0.0, "vmax": 0.0}
+	var st := state_at(ev, abs_h)
+	if not bool(st["active"]):
+		return off
+	var path := float(ev.get("path_m", 15000.0))
+	var arc := _arc(ev, abs_h)
+	var q := (float(arc["s"]) - (0.5 * float(arc["total"]) - 0.5 * path)) / path
+	if q <= 0.0 or q >= 1.0:
+		return off
+	var life := smoothstep(0.0, 0.1, q) * smoothstep(0.0, 0.1, 1.0 - q) * float(st["strength"])
+	if life <= 0.0:
+		return off
+	var vel: Vector2 = st["vel"]
+	var spd := vel.length()
+	var dir := vel / spd if spd > 0.01 else Vector2(1.0, 0.0)
+	var right := Vector2(-dir.y, dir.x)
+	var w := _wander(ev, q)
+	var vmax := maxf(float(ev["peak_ms"]) - spd, 10.0)
+	var rm := vortex_rm(float(ev["radius_m"]), vmax) * (0.4 + 0.6 * life)
+	return {"on": true, "x": float(st["x"]) + right.x * w.x, "z": float(st["z"]) + right.y * w.x,
+		"vel": vel + right * (w.y * spd / float(path)), "strength": life, "rm_m": rm,
+		"vmax": vmax * life}
+
+
+## What matters about a storm at an instant, for the plan and the peak-wind map: the tornado for a
+## kind that has one, else the storm's own centre. {on, x, z, vel, strength, rm_m, vmax}.
+static func core_at(ev: Dictionary, abs_h: float) -> Dictionary:
+	if has_core(str(ev.get("kind", ""))):
+		return tornado_at(ev, abs_h)
+	var st := state_at(ev, abs_h)
+	return {"on": bool(st["active"]), "x": float(st["x"]), "z": float(st["z"]), "vel": st["vel"],
+		"strength": float(st["strength"]), "rm_m": 0.0, "vmax": 0.0}
+
+
+static func has_core(kind: String) -> bool:
+	return bool((KINDS.get(kind, {}) as Dictionary).get("core", false))
+
+
+static func _tornado(ev: Dictionary, st: Dictionary, dx: float, dz: float, abs_h: float) -> Dictionary:
+	var out := calm()
+	var vel: Vector2 = st["vel"]
+	var dir := vel.normalized() if vel.length() > 0.01 else Vector2(1.0, 0.0)
+	var right := Vector2(-dir.y, dir.x)
+	var south := bool(ev.get("south", false))
+	var k := float(st["strength"])
+	var p := Vector2(dx, dz)
+	var s := p.dot(dir)
+	var c := p.dot(right)
+	var d := p.length()
+	# The supercell's cloud: ~25 km round, gone by ~45 km, further ahead than behind.
+	var ds := s / 1.6 if s > 0.0 else s / 0.8
+	out["cover"] = 1.0
+	out["cover_w"] = (1.0 - smoothstep(25000.0, 45000.0, sqrt(ds * ds + c * c))) * k
+	# Forward-flank rain, ahead and to the left of its motion (right in the south).
+	var cr := TOR_RAIN_LEFT_M if south else -TOR_RAIN_LEFT_M
+	var dr := Vector2(s - TOR_RAIN_AHEAD_M, c - cr).length()
+	var rw := (1.0 - smoothstep(4000.0, 9000.0, dr)) * k
+	out["rain_w"] = rw
+	out["rain_mmh"] = float(ev["rain_mmh"]) * (1.0 - smoothstep(1500.0, 6000.0, dr))
+	# Cold air in that rain and behind it.
+	var aw := (1.0 - smoothstep(4000.0, 9000.0, absf(c - cr))) \
+		* (1.0 - smoothstep(0.0, 5000.0, s - TOR_RAIN_AHEAD_M)) \
+		* (1.0 - smoothstep(10000.0, 25000.0, TOR_RAIN_AHEAD_M - s)) * k
+	out["air_w"] = aw
+	out["temp_d_c"] = -float(ev["temp_drop_c"])
+	var tor := tornado_at(ev, abs_h)
+	var vtx := 0.0
+	if bool(tor["on"]):
+		var tp := p - Vector2(float(tor["x"]) - float(st["x"]), float(tor["z"]) - float(st["z"]))
+		var rm := float(tor["rm_m"])
+		var vmax := float(tor["vmax"])
+		var r := tp.length()
+		vtx = vortex_vt(r, rm, vmax)
+		out["w"] = smoothstep(8.0, 18.0, vtx)
+		out["vortex"] = vtx > 8.0
+		var wnd := vortex_wind(tp, rm, vmax, tor["vel"], south)
+		out["wind"] = wnd
+		out["gust_ms"] = wnd.length() * float(ev["gust_ratio"])
+		out["pressure_d_hpa"] = -minf(vortex_dp_hpa(r, rm, vmax), float(ev["pressure_drop_hpa"]))
+	var storm_here := float(out["w"]) > 0.0 or rw > 0.05
+	out["code_w"] = (1.0 - smoothstep(13000.0, 15000.0, d)) * k if storm_here else 0.0
+	out["cape_w"] = (1.0 - smoothstep(23000.0, 25000.0, d)) * k if storm_here else 0.0
+	out["wcode"] = 95
+	out["cape"] = 3500.0
+	return out
+
+
+## One big thunderstorm tower, ~3 km ahead and to the left of the vortex, in the middle of its life.
+static func _supercell_cells(ev: Dictionary, st: Dictionary) -> Array:
+	var vel: Vector2 = st["vel"]
+	var dir := vel.normalized() if vel.length() > 0.01 else Vector2(1.0, 0.0)
+	var right := Vector2(-dir.y, dir.x)
+	var side := 3000.0 if bool(ev.get("south", false)) else -3000.0
+	var sd := int(ev["seed"])
+	var cell := CloudDeck.storm_cell(CloudDeck.Genus.CB, 1.0, sd, 4096, 1000.0, 11500.0, 1.0)
+	if cell.is_empty():
+		return []
+	var pos := Vector2(float(st["x"]), float(st["z"])) + dir * 3000.0 + right * side
+	cell["x_m"] = pos.x
+	cell["z_m"] = pos.y
+	cell["vx_ms"] = vel.x
+	cell["vz_ms"] = vel.y
+	cell["thunder"] = 1.0
+	return [cell]

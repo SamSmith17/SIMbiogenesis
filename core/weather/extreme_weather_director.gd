@@ -47,6 +47,8 @@ const HIST_FIRST_YEAR := 1986
 ## function is total and deterministic at any resolution, and the cache is
 ## dropped whenever anything it depends on changes.
 const MEMO_QUANTUM_H := 1.0 / 60.0
+## Inside a storm: a tornado is over the site for well under a minute (F-048 slice 6a).
+const MEMO_STORM_QUANTUM_H := 2.0 / 3600.0
 ## Sized so a prebaked-challenge sweep (up to 20160 samples, each on its own
 ## quantum) fits without thrashing. Memory stays small because a quiet
 ## instant memoizes as a pointer to ONE shared blank dict (most instants are
@@ -198,7 +200,10 @@ func resolve_at(abs_hours: float) -> Dictionary:
 	if not is_enabled() and _forced.is_empty():
 		return HazardState.blank()
 
+	var sw := StormOverlay.weight(abs_hours)
 	var key := int(round(abs_hours / MEMO_QUANTUM_H))
+	if sw > 0.0:
+		key = -int(round(abs_hours / MEMO_STORM_QUANTUM_H))
 	if _memo.has(key):
 		return _memo[key]
 
@@ -221,7 +226,6 @@ func resolve_at(abs_hours: float) -> Dictionary:
 	var out := _memo_blank if states.is_empty() else HazardState.combine_all(states)
 	# Inside a storm the weather's wind already IS the storm's, so the hazard it
 	# raised must not multiply what the trees see by it again.
-	var sw := StormOverlay.weight(abs_hours)
 	if sw > 0.0 and not states.is_empty():
 		out = without_wind_twice(out, sw)
 	if _memo.size() >= MEMO_MAX_ENTRIES:
@@ -633,6 +637,7 @@ func _sample_at(abs_hours: float) -> Dictionary:
 		out["ice_mm"] = _ice_mm(ws, abs_hours)
 		# Wind-blown dust: the dry-ground gate and the player's threshold.
 		out["rain_prev_mm"] = _rain_prev_mm(ws, abs_hours)
+		out["vortex"] = bool(StormOverlay.field(abs_hours).get("vortex", false))
 		out["dust_wind_threshold_ms"] = ExtremeWeatherPrefs.dust_wind_threshold_ms()
 		out["dust_ground"] = _dust_ground if (ExtremeWeatherPrefs.dust_climate_scale
 			and is_finite(_dust_ground)) else 1.0

@@ -35,6 +35,10 @@ const ABS_H_1970 := 719162.0 * 24.0
 const ALOFT_80 := 1.36
 const ALOFT_180 := 1.50
 const COVER_VARS := ["cloud_cover", "cloud_cover_low", "shortwave_radiation", "direct_radiation", "diffuse_radiation"]
+## A kind may weigh a variable by its own key (default `w`): which key each one reads.
+const WEIGHT_KEY := {"precipitation": "rain_w", "temperature_2m": "air_w", "dew_point_2m": "air_w",
+	"weather_code": "code_w", "cape": "cape_w"}
+const WEIGHT_KEYS := ["w", "cover_w", "rain_w", "air_w", "code_w", "cape_w"]
 
 
 ## `events` through StormEvent.clean; `site` where the weather is asked for.
@@ -92,7 +96,13 @@ static func cover_weight(abs_h: float) -> float:
 
 ## How much of one variable is the storm's: its cloud can be here before its wind.
 static func weight_of(var_name: String, abs_h: float) -> float:
-	return cover_weight(abs_h) if COVER_VARS.has(var_name) else weight(abs_h)
+	return _wt(field(abs_h), var_name)
+
+
+static func _wt(f: Dictionary, var_name: String) -> float:
+	if COVER_VARS.has(var_name):
+		return _cover_w(f)
+	return float(f.get(WEIGHT_KEY.get(var_name, "w"), f["w"]))
 
 
 static func _cover_w(f: Dictionary) -> float:
@@ -100,7 +110,11 @@ static func _cover_w(f: Dictionary) -> float:
 
 
 static func _reach(f: Dictionary) -> float:
-	return maxf(float(f["w"]), _cover_w(f))
+	var m := maxf(float(f["w"]), _cover_w(f))
+	for k: String in WEIGHT_KEYS:
+		if f.has(k):
+			m = maxf(m, float(f[k]))
+	return m
 
 
 ## The storms' own thunderstorm towers (StormEvent.cells_at), the nearest
@@ -139,10 +153,10 @@ static func apply(var_name: String, v: float, abs_h: float, base: Callable) -> f
 	var f := field(abs_h)
 	var w := float(f["w"])
 	var cw := _cover_w(f)
-	if w <= 0.0 and cw <= 0.0:
-		return v
-	# Only cloud and sunlight follow the cover weight; the rest wait for the wind's.
-	if w <= 0.0 and not COVER_VARS.has(var_name):
+	# Each variable follows its own weight (cloud and sunlight the cover's, the rest the wind's
+	# unless the kind names another): none of it is the storm's yet = the weather's own bits.
+	var ws := _wt(f, var_name)
+	if ws <= 0.0:
 		return v
 	match var_name:
 		"wind_speed_10m", "wind_direction_10m":
@@ -154,9 +168,9 @@ static func apply(var_name: String, v: float, abs_h: float, base: Callable) -> f
 		"windgusts_10m":
 			return _mix(v, float(f["gust_ms"]) * 3.6, w)
 		"precipitation":
-			return _mix(v, float(f["rain_mmh"]), w)
+			return _mix(v, float(f["rain_mmh"]), ws)
 		"temperature_2m", "dew_point_2m":
-			return v + float(f["temp_d_c"]) * w
+			return v + float(f["temp_d_c"]) * ws
 		"surface_pressure":
 			return v + float(f["pressure_d_hpa"]) * w
 		"cloud_cover", "cloud_cover_low":
@@ -164,9 +178,9 @@ static func apply(var_name: String, v: float, abs_h: float, base: Callable) -> f
 		"shortwave_radiation", "direct_radiation", "diffuse_radiation":
 			return _sun(var_name, v, f, cw, base)
 		"weather_code":
-			return float(f["wcode"]) if int(f["wcode"]) >= 0 and w >= 0.5 else v
+			return float(f["wcode"]) if int(f["wcode"]) >= 0 and ws >= 0.5 else v
 		"cape":
-			return _mix(v, float(f["cape"]), w) if is_finite(float(f["cape"])) else v
+			return _mix(v, float(f["cape"]), ws) if is_finite(float(f["cape"])) else v
 	return v
 
 

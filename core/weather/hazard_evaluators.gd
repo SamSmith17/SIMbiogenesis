@@ -239,6 +239,9 @@ static func evaluate_wind_dust(sample: Dictionary) -> float:
 	# The sum above is per whole hour: rain falling now wets the ground as well.
 	if _num(sample, "rain_mmh") >= WIND_DUST_RAIN_NOW_MMH:
 		return 0.0
+	# A tornado is a whirl a few hundred metres wide, not dust over the whole site.
+	if bool(sample.get("vortex", false)):
+		return 0.0
 	var ut := _num(sample, "dust_wind_threshold_ms")
 	if not is_finite(ut) or ut <= 0.0:
 		ut = WIND_DUST_THRESHOLD_MS

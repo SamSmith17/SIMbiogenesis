@@ -7,7 +7,7 @@ extends SceneTree
 ## ways), what it does at a point, and the CONTRACT with the weather: with no
 ## storm every number is the same bits, in one every reader sees the same storm.
 
-const EXPECTED_CHECKS := 109
+const EXPECTED_CHECKS := 143
 const H0 := 17758000.0
 
 var WS: GDScript = null
@@ -25,6 +25,7 @@ func _initialize() -> void:
 	_test_hazard()
 	_test_squall()
 	_test_squall_cells()
+	_test_tornado()
 	StormOverlay.clear()
 	MicroclimateCorrections.clear()
 	WS.set("now_unix_override", -1.0)
@@ -423,3 +424,124 @@ func _test_squall_cells() -> void:
 	_ok(StormOverlay.cells(H0, Vector2.ZERO) == c0 and StormOverlay.near(H0, Vector2.ZERO), "the overlay hands them over")
 	_ok(not StormOverlay.near(H0 - 3.0, Vector2.ZERO) and StormOverlay.cells(H0 - 5.0, Vector2.ZERO).is_empty(), "and none long before")
 	StormOverlay.clear()
+
+
+# ---- tornado (F-048 slice 6a) -------------------------------------------------
+
+## From the southwest at 15 m/s; its path (15 km) is centred on the origin at H0.
+func _tor(over: Dictionary = {}) -> Dictionary:
+	var r := {"id": "tn", "kind": "tornado", "peak_ms": 65.0, "gust_ratio": 1.0, "rain_mmh": 50.0,
+		"temp_drop_c": 5.0, "pressure_drop_hpa": 60.0, "radius_m": 150.0, "path_m": 15000.0, "seed": 5,
+		"track": StormEvent.straight_track(H0, 0.0, 0.0, 225.0, 15.0, 60000.0)}
+	r.merge(over, true)
+	return StormEvent.clean(r)
+
+
+func _test_tornado() -> void:
+	var ev := _tor()
+	_ok(not ev.is_empty() and StormEvent.has_core("tornado") and not StormEvent.has_core("windstorm"), "a tornado is a kind with an object")
+	# The record: its own numbers, cleaned.
+	_ok(float(_tor({"path_m": 10.0})["path_m"]) == 500.0 and float(_tor({"path_m": 1.0e9})["path_m"]) == 200000.0, "path length is limited")
+	_ok(float(_tor({"radius_m": 5000.0})["radius_m"]) == 1300.0 and float(_tor({"peak_ms": 5.0})["peak_ms"]) == 30.0, "so are its width and peak")
+	_ok(bool(_tor({"south": true})["south"]) and not bool(ev["south"]) and not _storm().has("path_m") and not _storm().has("south"), "south is a flag, and other kinds carry neither")
+	var tp := StormEvent.tornado_at(ev, H0)
+	var st0 := StormEvent.state_at(ev, H0)
+	_ok(bool(tp["on"]) and absf(float(tp["x"]) - float(st0["x"])) < 1e-6 and absf(float(tp["z"]) - float(st0["z"])) < 1e-6, "it passes where it was aimed (no wander in the middle)")
+	_near(float(tp["strength"]), 1.0, 1e-6, "full strength mid path")
+	var vm := float(tp["vmax"])
+	_near(vm, 50.0, 0.01, "vmax = peak less the forward speed")
+	_near(StormEvent.vortex_vt(150.0, float(tp["rm_m"]), vm), 29.0, 0.05, "the wind is 29 m/s at the path's half width")
+	var c := Vector2(float(tp["x"]), float(tp["z"]))
+	# Spin: counter-clockwise from above in the north, the other way in the south.
+	var sw := _tor({"south": true})
+	var rm := float(tp["rm_m"])
+	var spin := true
+	var spin_s := true
+	for q in [[Vector2(200.0, 0.0), 1, -1.0], [Vector2(0.0, -200.0), 0, -1.0], [Vector2(-200.0, 0.0), 1, 1.0], [Vector2(0.0, 200.0), 0, 1.0]]:
+		var p: Vector2 = q[0]
+		var f := StormEvent.field_at(ev, c.x + p.x, c.y + p.y, H0)["wind"] as Vector2
+		var fs := StormEvent.field_at(sw, c.x + p.x, c.y + p.y, H0)["wind"] as Vector2
+		var comp := f[int(q[1])] * float(q[2])
+		var comp_s := fs[int(q[1])] * float(q[2])
+		spin = spin and comp > 5.0
+		spin_s = spin_s and comp_s < 5.0
+		var v0 := StormEvent.vortex_wind(p, rm, vm, Vector2.ZERO, false)
+		var v1 := StormEvent.vortex_wind(p, rm, vm, Vector2.ZERO, true)
+		spin = spin and v0[int(q[1])] * float(q[2]) > 0.0
+		spin_s = spin_s and v1[int(q[1])] * float(q[2]) < 0.0
+	_ok(spin, "it turns counter-clockwise in the north: east of it the wind goes north")
+	_ok(spin_s, "and the other way in the south")
+	# The right side of the track is the strong side.
+	var vel: Vector2 = tp["vel"]
+	var dir := vel.normalized()
+	var right := Vector2(-dir.y, dir.x)
+	var fr := (StormEvent.field_at(ev, c.x + right.x * 150.0, c.y + right.y * 150.0, H0)["wind"] as Vector2).length()
+	var fl := (StormEvent.field_at(ev, c.x - right.x * 150.0, c.y - right.y * 150.0, H0)["wind"] as Vector2).length()
+	_ok(fr > fl + 10.0, "the right of its track is stronger than the left", "%.1f vs %.1f" % [fr, fl])
+	var top := 0.0
+	for ri in range(0, 301, 5):
+		for a in 72:
+			var an := TAU * float(a) / 72.0
+			var f2 := StormEvent.field_at(ev, c.x + cos(an) * ri, c.y + sin(an) * ri, H0)
+			top = maxf(top, float(f2["gust_ms"]))
+	_ok(absf(top - 65.0) < 3.25, "the peak wind is the peak asked for", top)
+	# Before it touches down and after it lifts: the supercell is there, the vortex is not.
+	var t_before := H0 - (7500.0 + 3000.0) / 15.0 / 3600.0
+	var t_after := H0 + (7500.0 + 3000.0) / 15.0 / 3600.0
+	for h in [t_before, t_after]:
+		var sb := StormEvent.state_at(ev, h)
+		var fb := StormEvent.field_at(ev, float(sb["x"]), float(sb["z"]), h)
+		_ok(not bool(StormEvent.tornado_at(ev, h)["on"]) and float(fb["w"]) == 0.0 and float(fb["cover_w"]) > 0.9, "off the ground: no vortex wind, the cloud stays")
+	var t_up := H0 - 7500.0 / 15.0 / 3600.0 + 2.0 / 3600.0
+	_ok(float(StormEvent.tornado_at(ev, t_up)["strength"]) < 0.02 and float(StormEvent.tornado_at(ev, t_up - 10.0 / 3600.0)["strength"]) == 0.0, "it touches down smoothly")
+	# 5 km away.
+	var f5 := StormEvent.field_at(ev, c.x + 5000.0, c.y, H0)
+	_ok(float(f5["w"]) == 0.0 and float(f5["cover_w"]) > 0.9, "5 km off: the cloud, not the wind")
+	var f40 := StormEvent.field_at(ev, c.x + 60000.0, c.y, H0)
+	_ok(float(f40["cover_w"]) == 0.0, "and none 60 km off")
+	# Continuity in 0.2 s of sim time, scrub purity.
+	var cont := true
+	for i in 40:
+		var an2 := TAU * float(i) / 40.0
+		var rr := 150.0 + 40.0 * float(i % 7) + 300.0
+		var px := c.x + cos(an2) * rr
+		var pz := c.y + sin(an2) * rr
+		var fa := StormEvent.field_at(ev, px, pz, H0)
+		var fb2 := StormEvent.field_at(ev, px, pz, H0 + 0.2 / 3600.0)
+		cont = cont and ((fa["wind"] as Vector2) - (fb2["wind"] as Vector2)).length() < 4.0 \
+			and absf(float(fa["w"]) - float(fb2["w"])) < 0.2 and absf(float(fa["rain_mmh"]) - float(fb2["rain_mmh"])) < 3.0
+	_ok(cont, "nothing jumps in 0.2 s")
+	_ok(StormEvent.field_at(ev, c.x + 77.0, c.y - 40.0, H0 + 0.01) == StormEvent.field_at(ev, c.x + 77.0, c.y - 40.0, H0 + 0.01), "a pure function of the clock")
+	# Its path wanders by at most 4 % of its length.
+	var wmax := 0.0
+	for i in 60:
+		var h := H0 - 0.45 + 0.9 * float(i) / 59.0
+		var tt := StormEvent.tornado_at(ev, h)
+		if bool(tt["on"]):
+			var ss := StormEvent.state_at(ev, h)
+			wmax = maxf(wmax, Vector2(float(tt["x"]) - float(ss["x"]), float(tt["z"]) - float(ss["z"])).length())
+	_ok(wmax > 20.0 and wmax <= 600.0 + 1.0, "the path wanders, but under 4 % of its length", wmax)
+	_ok(StormEvent.core_at(_storm(), H0)["rm_m"] == 0.0 and bool(StormEvent.core_at(_storm(), H0)["on"]), "a kind with no object has its centre as its core")
+	# The supercell round it: rain ahead and to the left, cold behind, its own weights.
+	var rain_pt := c + dir * 6000.0 - right * 4000.0
+	StormOverlay.set_events([ev], rain_pt)
+	_ok(StormOverlay.weight_of("precipitation", H0) > 0.95 and StormOverlay.weight_of("wind_speed_10m", H0) == 0.0, "rain falls where the vortex wind is not")
+	_ok(StormOverlay.apply("wind_speed_10m", 10.0, H0, Callable(self, "_base")) == 10.0, "and the wind is the day's there")
+	_near(StormOverlay.apply("precipitation", 0.0, H0, Callable(self, "_base")), 50.0, 3.0, "50 mm/h in its core")
+	_near(StormOverlay.apply("temperature_2m", 25.0, H0, Callable(self, "_base")), 20.0, 0.3, "5 C colder in the rain")
+	_ok(StormOverlay.weight_of("weather_code", H0) > 0.9 and StormOverlay.apply("weather_code", 1.0, H0, Callable(self, "_base")) == 95.0, "a thunderstorm code near it")
+	StormOverlay.set_events([ev], c + right * rm)
+	_ok(StormOverlay.weight_of("wind_speed_10m", H0) > 0.99 and StormOverlay.weight_of("surface_pressure", H0) > 0.99, "under the vortex the wind and pressure are its own")
+	_ok(StormOverlay.apply("surface_pressure", 1000.0, H0, Callable(self, "_base")) < 990.0, "and the pressure falls by about 20 hPa")
+	StormOverlay.set_events([_sq()], Vector2.ZERO)
+	_ok(StormOverlay.weight_of("precipitation", H0) == StormOverlay.weight(H0) and StormOverlay.weight_of("temperature_2m", H0) == StormOverlay.weight(H0), "a kind with no extra weights weighs everything by w")
+	# One big tower, ahead and to the left.
+	var cells := StormEvent.cells_at(ev, H0, Vector2.ZERO)
+	_ok(cells.size() == 1 and float(cells[0]["thunder"]) == 1.0 and int(cells[0]["genus"]) == CloudDeck.Genus.CB, "one thunderstorm tower")
+	if cells.size() == 1:
+		var d0 := (st0["vel"] as Vector2).normalized()
+		var cp := Vector2(float(cells[0]["x_m"]), float(cells[0]["z_m"])) - c
+		_near(cp.dot(d0), 3000.0, 1.0, "3 km ahead")
+		_near(cp.dot(Vector2(-d0.y, d0.x)), -3000.0, 1.0, "and 3 km to the left")
+		_ok(absf(float(cells[0]["vx_ms"]) - float(st0["vel"].x)) < 1e-6, "moving with the storm")
+	_ok(StormEvent.cells_at(ev, H0 - 30.0, Vector2.ZERO).is_empty(), "none before it is there")

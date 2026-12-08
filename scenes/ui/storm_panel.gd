@@ -14,11 +14,11 @@ var close_cb := Callable()
 
 const LABELS := {
 	"from_deg": "Comes from", "speed_ms": "Moves at", "peak_ms": "Peak wind", "radius_m": "Width",
-	"rain_mmh": "Rain", "miss_m": "Misses by",
+	"rain_mmh": "Rain", "miss_m": "Misses by", "path_m": "Path length",
 }
 const KEYS_ID := {
 	"from_deg": "storm_from", "speed_ms": "storm_speed", "peak_ms": "storm_peak",
-	"radius_m": "storm_width", "rain_mmh": "storm_rain", "miss_m": "storm_pass",
+	"radius_m": "storm_width", "rain_mmh": "storm_rain", "miss_m": "storm_pass", "path_m": "storm_path",
 }
 const TIPS := {
 	"miss_m": "0 puts the middle of the storm over the site. Plus passes to the right of the way it is heading, minus to the left.",
@@ -129,8 +129,12 @@ func _now_h() -> float:
 
 
 ## Display unit of a choice: {f (display = internal x f), unit, step}.
-static func disp(key: String) -> Dictionary:
+## `p` = the choice's [least, most, ...]: a choice whose range is under 10 km is shown in metres / feet.
+static func disp(key: String, p: Array = []) -> Dictionary:
 	var metric := UnitsPref.metric()
+	if p.size() >= 3 and key in ["radius_m", "miss_m", "path_m"] and maxf(absf(float(p[0])), absf(float(p[1]))) <= 10000.0:
+		var m := (2.0 if key == "radius_m" else 1.0) * (1.0 if metric else 3.28084)
+		return {"f": m, "unit": " m" if metric else " ft", "step": maxf(1.0, snappedf(float(p[2]) * m, 1.0))}
 	match key:
 		"from_deg":
 			return {"f": 1.0, "unit": "°", "step": 5.0}
@@ -153,7 +157,7 @@ func _build_params() -> void:
 	_vals = StormPlan.defaults(_kind)
 	for k: String in params:
 		var p: Array = params[k]
-		var d := disp(k)
+		var d := disp(k, p)
 		var f := float(d["f"])
 		# Whole steps of the player's unit, or the slider reads 41 where the sentence says 40.
 		var lo := snappedf(float(p[0]) * f, float(d["step"]))
@@ -188,6 +192,9 @@ func choices() -> Dictionary:
 	var c := _vals.duplicate()
 	c["kind"] = _kind
 	c["arrives_abs_h"] = _now_h() + _arrive_in
+	var m := _main()
+	if m != null and m.get("latitude") != null:
+		c["lat"] = float(m.get("latitude"))
 	return c
 
 
@@ -260,7 +267,31 @@ func go_to(id: String) -> void:
 func remove(id: String) -> void:
 	var xw := _xw()
 	if xw != null and bool(xw.call("remove_storm_event", id)):
+		var o := StormSwathOverlay.find(_main())
+		if o != null and o.storm_id == id:
+			StormSwathOverlay.hide_for(_main())
 		refresh()
+
+
+## The "Strongest wind" map of a storm on the ground round the site (one at a time).
+func toggle_map(id: String, on: bool) -> void:
+	var m := _main()
+	var xw := _xw()
+	if m == null or xw == null:
+		return
+	if not on:
+		StormSwathOverlay.hide_for(m)
+		return
+	for e in xw.call("storm_events") as Array:
+		if str((e as Dictionary)["id"]) == id:
+			StormSwathOverlay.show_for(m, e as Dictionary, _site())
+			return
+
+
+## The id of the storm whose map is up ("" = none).
+func map_shown() -> String:
+	var o := StormSwathOverlay.find(_main())
+	return o.storm_id if o != null else ""
 
 
 func _on_enable() -> void:
@@ -362,6 +393,16 @@ func _rebuild_list(events: Array) -> void:
 			b.text = str(spec[1])
 			b.pressed.connect(spec[2] as Callable)
 			row.add_child(b)
+		var mp := Button.new()
+		mp.name = "storm_map_" + id
+		mp.text = "Strongest wind"
+		mp.toggle_mode = true
+		mp.tooltip_text = "Shows the strongest gust every spot round the site feels."
+		mp.button_pressed = map_shown() == id
+		mp.toggled.connect(func(on: bool) -> void: toggle_map(id, on))
+		# A line of storms is strong everywhere at once (and slow to map): only a storm with a core.
+		mp.visible = StormEvent.has_core(str(ev.get("kind", "")))
+		row.add_child(mp)
 		var rm := IconButton.make("trash-2", "Remove this storm", func() -> void: remove(id))
 		rm.name = "storm_remove_" + id
 		row.add_child(rm)

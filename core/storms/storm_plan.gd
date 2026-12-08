@@ -75,6 +75,14 @@ static func make(c: Dictionary, site: Vector2) -> Dictionary:
 	var cz := sz + right.y * miss
 	# Starts and ends well outside what it reaches, so it never appears over the site.
 	var reach := radius * 2.5 + absf(miss) + 10000.0
+	var krow: Dictionary = StormEvent.KINDS[kind]
+	var extra := {}
+	for k: String in krow.get("keys", {}):
+		var kl: Array = (krow["keys"] as Dictionary)[k]
+		extra[k] = clampf(_n(c.get(k, d.get(k, kl[2])), float(kl[2])), float(kl[0]), float(kl[1]))
+	if krow.has("reach_m"):
+		# A kind with an object on the ground starts and ends well off its path.
+		reach = maxf(reach, float(extra.get("path_m", 0.0)) + absf(miss) + float(krow["reach_m"]))
 	if has_front(kind):
 		# Its anvil runs 50 km ahead of the front and its rain 110 km behind it.
 		reach = maxf(reach, radius + absf(miss) + 200000.0)
@@ -86,6 +94,9 @@ static func make(c: Dictionary, site: Vector2) -> Dictionary:
 		"seed": absi(hash([kind, snappedf(pass_h, 0.001), from_deg, miss])) % 100000,
 		"label": str(c.get("label", "")).strip_edges(),
 	}
+	ev.merge(extra)
+	if (krow.get("flags", []) as Array).has("south"):
+		ev["south"] = bool(c.get("south", _n(c.get("lat", 0.0), 0.0) < 0.0))
 	# What a kind's record starts with (a squall line's cold pool and mesohigh).
 	var rec: Dictionary = (StormEvent.KINDS[kind] as Dictionary).get("record", {})
 	for k: String in rec:
@@ -162,7 +173,65 @@ static func summary(ev: Dictionary, site: Vector2) -> Dictionary:
 			out["rain_last_h"] = h
 	if has_front(str(ev.get("kind", ""))) and bool(out["hits"]):
 		_refine_front(ev, site, out, (t1 - t0) / float(n))
+	if StormEvent.has_core(str(ev.get("kind", ""))):
+		_refine_core(ev, site, out, (t1 - t0) / float(n))
 	return out
+
+
+## A kind with an object on the ground (a tornado) passes in tens of seconds, and the coarse scan
+## steps 30 s or more: find the closest approach to the OBJECT, then read the wind half a second
+## at a time round it.
+static func _refine_core(ev: Dictionary, site: Vector2, out: Dictionary, step_h: float) -> void:
+	var t0 := StormEvent.start_h(ev)
+	var t1 := StormEvent.end_h(ev)
+	var best := INF
+	var bh := NAN
+	var n := clampi(int(ceil((t1 - t0) * 3600.0 / 10.0)), 8, 4000)
+	for i in n + 1:
+		var h := t0 + (t1 - t0) * float(i) / float(n)
+		var c := StormEvent.core_at(ev, h)
+		if not bool(c["on"]):
+			continue
+		var d := Vector2(float(c["x"]) - site.x, float(c["z"]) - site.y).length()
+		if d < best:
+			best = d
+			bh = h
+	if not is_finite(bh):
+		return
+	out["closest_m"] = best
+	out["closest_h"] = bh
+	var half := maxf(step_h, 20.0 / 3600.0)
+	var m := int(ceil(half * 7200.0))
+	var best_w := float(out["peak_wind_ms"]) if bool(out["hits"]) else -1.0
+	for i in range(-m, m + 1):
+		var h := bh + float(i) / 7200.0
+		var f := StormEvent.field_at(ev, site.x, site.y, h)
+		if float(f["w"]) < FELT_W:
+			continue
+		if not bool(out["hits"]):
+			out["hits"] = true
+			out["first_h"] = h
+		out["first_h"] = minf(float(out["first_h"]), h) if is_finite(float(out["first_h"])) else h
+		out["last_h"] = maxf(float(out["last_h"]), h) if is_finite(float(out["last_h"])) else h
+		var wind := (f["wind"] as Vector2).length()
+		if wind > best_w + 1e-3:
+			best_w = wind
+			out["peak_h"] = h
+			out["peak_wind_ms"] = wind
+		out["peak_gust_ms"] = maxf(float(out["peak_gust_ms"]), float(f["gust_ms"]))
+
+
+## Enhanced Fujita rating of a 3-second gust (m/s): -1 under 65 mph, else 0..5 (NWS EF scale:
+## 65-85, 86-110, 111-135, 136-165, 166-200, over 200 mph).
+static func ef(gust_ms: float) -> int:
+	var mph := gust_ms * 2.23694
+	if mph < 65.0:
+		return -1
+	var edges := [86.0, 111.0, 136.0, 166.0]
+	for i in 4:
+		if mph < float(edges[i]):
+			return i
+	return 4 if mph <= 200.0 else 5
 
 
 ## A front rises in seconds, and the coarse scan steps 30 s or more: find the
@@ -230,6 +299,16 @@ static func words(ev: Dictionary, site: Vector2) -> String:
 	if not bool(s["hits"]):
 		return I18n.f("From the {dir} at {spd}. It misses the site by {km}.", {"dir": I18n.t(dir), "spd": spd,
 			"km": UnitsPref.dist_m(float(s["closest_m"]), 0) if float(s["closest_m"]) < 1.0e5 else I18n.t("a long way")})
+	if bool((StormEvent.KINDS.get(str(ev.get("kind", "")), {}) as Dictionary).get("rated", false)):
+		var cm := float(s["closest_m"])
+		var cc := StormEvent.core_at(ev, float(s["closest_h"]))
+		var side := compass_word(rad_to_deg(atan2(float(cc["x"]) - site.x, -(float(cc["z"]) - site.y))))
+		var g := float(s["peak_gust_ms"])
+		var rating := ef(g)
+		var tail := I18n.f(" ({ef})", {"ef": "EF%d" % rating}) if rating >= 0 else ""
+		return I18n.f("From the {dir} at {spd}. It passes {dist} to the {side} at {t}; strongest wind here {gust}{tail}.",
+			{"dir": I18n.t(dir), "spd": spd, "dist": UnitsPref.dist_short(cm), "side": I18n.t(side),
+			"t": clock_text(float(s["closest_h"])), "gust": UnitsPref.speed(g), "tail": tail})
 	if has_front(str(ev.get("kind", ""))):
 		var rain_end := float(s["rain_last_h"])
 		if not is_finite(rain_end):
