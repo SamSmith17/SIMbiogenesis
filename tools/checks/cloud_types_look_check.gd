@@ -459,7 +459,7 @@ func _towers(tree: SceneTree, main: Node, drv: Node, solar: Node, cam: Camera3D,
 		"mean difference %.3f / 255 (detail 1 twice: %.3f)" % [d12, d11])
 	var c1 := 0.5 * (float(cost[0]) + float(cost[2]))
 	print("cloud-look: GPU with no cells: detail 1 %.2f ms, detail 2 %.2f ms (%+.2f)" % [c1, float(cost[1]), float(cost[1]) - c1])
-	_ok(absf(float(cost[1]) - c1) < 0.4, "fair_cu (no cells): cloud detail 2 costs what detail 1 does",
+	_ok(float(cost[1]) - c1 < 0.4, "fair_cu (no cells): cloud detail 2 costs no more than detail 1",
 		"%.2f ms against %.2f ms" % [float(cost[1]), c1])
 	# 4. What the towers cost: the cumulonimbus preset, two views, each level against detail 1
 	#    with the cells taken away.

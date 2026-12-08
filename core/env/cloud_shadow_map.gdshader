@@ -37,7 +37,7 @@ uniform vec4 cloud_layers_a[3];     // ( genus id, base y, top y, cover ); y = w
 uniform vec4 cloud_layers_b[3];     // ( organisation id, towers 0..1, second type, morph toward it 0..1 )
 uniform vec4 cloud_cells_a[8];      // ( x, z, base y, top y ), world metres
 uniform vec4 cloud_cells_b[8];      // ( radius, anvil base y, anvil radius, maturity )
-uniform vec4 cloud_cells_c[8];      // ( genus id, seed 0..1, 0, 0 )
+uniform vec4 cloud_cells_c[8];      // ( genus id, seed 0..1, decay 0..2, growth 0..1 )
 uniform int cloud_cell_count = 0;
 uniform vec2 cloud_wave_tune = vec2( 1.0, 1.0 ); // wave clouds: strength, closeness
 uniform vec2 cloud_layer_drift_m[3]; // accumulated drift, metres ( x east, z south ), per etage
@@ -55,10 +55,10 @@ const float CLS_TEX_PX = 256.0;
 // mirror of CloudShadowMath.MIN_SUN_Y: the sun's height is never taken lower than this
 const float CLS_MIN_SUN_Y = 0.03;
 // mirror of CL_TW_R_TCU and CL_TW_R_CB: the drawn radius of a tower as a share of its cell's
-const float CLS_R_TCU = 0.62;
+const float CLS_R_TCU = 0.75;
 const float CLS_R_CB = 0.85;
 // mirror of CL_TW_ANVIL_SHIFT: the anvil sits downwind of its tower by this share of its radius
-const float CLS_ANVIL_SHIFT = 0.3;
+const float CLS_ANVIL_SHIFT = 0.45;
 // mirror of CloudShadowMath.BLOCK_K / _MIN / _MAX: light lost under a cloud, by its depth in km
 const float CLS_BLOCK_K = 1.6;
 const float CLS_BLOCK_MIN = 0.35;
@@ -80,6 +80,7 @@ const float CLS_TAU = 6.28318530718;
 
 #include "res://core/env/sky_noise_value.gdshaderinc"
 #include "res://core/env/sky_clouds_cover.gdshaderinc"
+#include "res://core/env/cloud_layer_alpha.gdshaderinc"
 
 // The share of its light the ground loses under a closed cloud of this type and depth.
 float cls_block( int genus, float thick_km )
@@ -105,46 +106,7 @@ float cls_layer( int genus, int org, float cover, float towers, vec2 xz, vec2 sl
 	// Where the sun's ray through this spot meets the layer, in km, less the drift: the sky's
 	// p = base_km + rel_km for the same point of the shell.
 	vec2 w_km = ( xz + slope * h_m ) * 0.001;
-	vec2 p = w_km - drift_km;
-	vec2 base_km = centre_km - drift_km;
-	vec2 rel_km = w_km - centre_km;
-	vec3 shape = vec3( 0.0 );
-	vec4 wv = CL_NO_WAVE;
-	if( org == CL_ORG_WAVES )
-		wv = cl_wave( w_km, p, wind_u, cl_wave_len( genus ), foot, cloud_wave_tune );
-	if( genus == CL_GENUS_CU || genus == CL_GENUS_TCU || genus == CL_GENUS_CB )
-	{
-		float heavy = cl_heavy( genus, org, cover, towers );
-		float field_cover = genus == CL_GENUS_CU ? cover : cover * cl_tower_field( cover, towers );
-		// Both of the sky's taps at ONE height (see the header): one cloud, one shadow.
-		shape = cl_cumulus( p, p, field_cover, foot, heavy );
-	}
-	else if( genus == CL_GENUS_SC )
-	{
-		float across = org == CL_ORG_ROLLS ? 0.4 : ( org == CL_ORG_SHEET ? 0.65 : 0.8 );
-		shape = cl_stratocumulus( p, cl_aniso( rel_km, base_km, wind_u, across ), cover, foot,
-			org == CL_ORG_SHEET ? 1.0 : 0.3, wv );
-	}
-	else if( genus == CL_GENUS_ST )
-	{
-		shape = cl_stratus( p, cover, foot );
-	}
-	else if( genus == CL_GENUS_NS )
-	{
-		shape = cl_nimbostratus( p, cover, foot );
-	}
-	else if( genus == CL_GENUS_AC )
-	{
-		float lumpy = org == CL_ORG_TOWERS ? 1.0 : 0.0;
-		float across = ( org == CL_ORG_ROLLS || org == CL_ORG_STREAKS ) ? 0.45 : 1.0;
-		shape = cl_cellular( p, cl_aniso( rel_km, base_km, wind_u, across ), cover, foot,
-			mix( 0.2, 0.3, lumpy ), lumpy, wv );
-	}
-	else if( genus == CL_GENUS_AS )
-	{
-		shape = cl_veil_sheet( p, p, cover, foot, 0.0, wv );
-	}
-	return clamp( shape.x, 0.0, 1.0 ) * cl_opacity( genus ) * cl_faint( cover );
+	return cloud_layer_alpha( genus, org, cover, towers, w_km, foot, drift_km, centre_km, wind_u, cloud_wave_tune );
 }
 
 void fragment()
@@ -222,7 +184,8 @@ void fragment()
 			float rr = r * ( genus == CL_GENUS_CB ? 1.0 : mix( 1.0, 0.7, up ) );
 			float soft = max( 0.2 * rr, cls_penumbra_m( h_near ) );
 			float al = 1.0 - smoothstep( rr - soft, rr, d );
-			open *= 1.0 - CLS_BLOCK_TOWER * al;
+			// An old tower is eaten away ( decay 0..1 ), then its anvil thins ( 1..2 ).
+			open *= 1.0 - CLS_BLOCK_TOWER * al * ( 1.0 - clamp( cloud_cells_c[i].z, 0.0, 1.0 ) );
 		}
 		if( abs( b.y ) > 0.001 && b.z > 200.0 )
 		{
@@ -231,7 +194,7 @@ void fragment()
 			vec2 w2 = xz + slope * ha;
 			float soft2 = max( 0.3 * b.z, cls_penumbra_m( ha ) );
 			float aa = 1.0 - smoothstep( b.z - soft2, b.z, length( w2 - ca ) );
-			open *= 1.0 - CLS_BLOCK_ANVIL * aa;
+			open *= 1.0 - CLS_BLOCK_ANVIL * aa * ( 2.0 - clamp( cloud_cells_c[i].z, 1.0, 2.0 ) );
 		}
 	}
 

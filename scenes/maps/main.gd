@@ -830,6 +830,11 @@ var building_shadows_enabled : bool = false :
 			if loader != null and loader.has_method( "set_building_shadows" ) :
 				loader.set_building_shadows( value )
 
+## The rays the clouds' shadows leave in the sky round a low sun (SkyRays); 0 = none.
+var sun_ray_strength : float = 1.0
+## How bright the storms' lightning is (LightningVfx); 0 = none, no flashing.
+var lightning_amount : float = 1.0
+
 ## How deeply a passing cloud can dim the direct sun (0 = off, 1 = strong).
 var cloud_shadow_strength : float = 0.6 :
 	set( value ) :
@@ -2297,6 +2302,18 @@ func set_cloud_shadows_enabled( on: bool ) -> void :
 func get_cloud_shadows_enabled() -> bool :
 	return cloud_shadows_enabled
 
+func set_sun_ray_strength( value: float ) -> void :
+	sun_ray_strength = clampf( value, 0.0, 2.0 ) if is_finite( value ) else 1.0
+
+func get_sun_ray_strength() -> float :
+	return sun_ray_strength
+
+func set_lightning_amount( value: float ) -> void :
+	lightning_amount = clampf( value, 0.0, 1.0 ) if is_finite( value ) else 1.0
+
+func get_lightning_amount() -> float :
+	return lightning_amount
+
 func set_cloud_shadow_strength( value: float ) -> void :
 	cloud_shadow_strength = value
 
@@ -2511,7 +2528,7 @@ func _apply_advanced_rendering_toggles() -> void :
 		env.volumetric_fog_gi_inject = 0.0
 		env.volumetric_fog_ambient_inject = night_fade
 		env.volumetric_fog_albedo = Color( 1.0, 0.95, 0.85 )
-		env.volumetric_fog_anisotropy = -0.37
+		env.volumetric_fog_anisotropy = 0.6   # the air scatters forward: the shafts show toward the sun
 		env.volumetric_fog_sky_affect = 1.0
 		if is_instance_valid( sun ) :
 			# Tie god ray visibility to cloud cover so beams only show when clouds occlude
@@ -2740,8 +2757,8 @@ func _setup_environment_vfx() -> void :
 	add_child( style )
 
 
-func _on_lightning_flash( intensity: float ) -> void :
-	lightning_flash_boost = maxf( lightning_flash_boost, 0.28 + intensity * 0.9 )
+func _on_lightning_flash( boost: float ) -> void :
+	lightning_flash_boost = maxf( lightning_flash_boost, boost )
 	_apply_tonemap_settings()
 
 
@@ -5249,6 +5266,11 @@ func _setup_toast_ui() -> void :
 		var cshadow := CloudShadowMap.new()
 		cshadow.name = "CloudShadowMap"
 		add_child( cshadow )
+	# Where those clouds shade the hazy air toward the sun: the sun rays (F-047 slice 4).
+	if get_node_or_null( "SkyRays" ) == null :
+		var srays := SkyRays.new()
+		srays.name = "SkyRays"
+		add_child( srays )
 	# Hold the x-ray key beside a house to see its wiring and plumbing through the walls
 	# (F-043 Phase 8; input-event driven, no per-frame work).
 	if get_node_or_null( "HouseXray" ) == null :

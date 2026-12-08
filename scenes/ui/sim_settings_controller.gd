@@ -17,7 +17,8 @@ const LIVE_SYNC_INTERVAL: float = 10.0
 ## set_<key>/get_<key> pair saved under [rendering_adv] (apply_sky_setting).
 const HORIZON_FLOAT_KEYS := ["horizon_height_deg", "horizon_softness_deg", "horizon_haze",
 	"horizon_haze_height_deg", "horizon_match_haze", "horizon_weather", "haze_density_mult", "haze_aerial_mult",
-	"haze_sun_glow_mult", "twilight_cool_bias", "late_day_clearing", "cloud_shadow_strength"]
+	"haze_sun_glow_mult", "twilight_cool_bias", "late_day_clearing", "cloud_shadow_strength",
+	"sun_ray_strength", "lightning_amount"]
 const HORIZON_COLOR_KEYS := ["horizon_user_color", "day_haze_color", "sky_zenith_color", "sky_horizon_color"]
 
 ## Single source of truth for FPV drone flight defaults (m/s unless noted).

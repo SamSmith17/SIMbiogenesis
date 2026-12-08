@@ -264,6 +264,7 @@ static func _new_cell(cd: Dictionary, amt: float) -> Dictionary:
 	return {"c": cd, "x": float(cd.get("x_m", 0.0)), "z": float(cd.get("z_m", 0.0)), "base": base,
 		"deep": maxf(float(cd.get("top_m", base)) - base, 0.0), "rad": float(cd.get("radius_m", 0.0)),
 		"anv": float(cd.get("anvil_radius_m", 0.0)), "mat": float(cd.get("maturity", 0.0)),
+		"gro": float(cd.get("growth", 1.0)), "dec": float(cd.get("decay", 0.0)),
 		"amt": amt, "live": true}
 
 
@@ -295,6 +296,8 @@ func _step_cells(want: Array, dt: float, drift_ms: float, rate: float) -> void:
 		e["rad"] = _ease(float(e["rad"]), float(cd.get("radius_m", 0.0)), dt, CELL_SIZE_TAU_S, 0.5)
 		e["anv"] = _ease(float(e["anv"]), float(cd.get("anvil_radius_m", 0.0)), dt, CELL_SIZE_TAU_S, 0.5)
 		e["mat"] = _ease(float(e["mat"]), float(cd.get("maturity", 0.0)), dt, CELL_SIZE_TAU_S, 0.0005)
+		e["gro"] = _ease(float(e["gro"]), float(cd.get("growth", 1.0)), dt, CELL_SIZE_TAU_S, 0.0005)
+		e["dec"] = _ease(float(e["dec"]), float(cd.get("decay", 0.0)), dt, CELL_SIZE_TAU_S, 0.0005)
 		e["amt"] = _ease(float(e["amt"]), 1.0 if bool(e["live"]) else 0.0, dt, CELL_TAU_S, 0.004)
 		if not bool(e["live"]) and float(e["amt"]) < CELL_GONE:
 			gone.append(k)
@@ -333,6 +336,8 @@ func _compose(target: Dictionary) -> Dictionary:
 		c["radius_m"] = float(e["rad"]) * (0.3 + 0.7 * a)
 		c["anvil_radius_m"] = float(e["anv"]) * a
 		c["maturity"] = float(e["mat"]) * a
+		c["growth"] = float(e["gro"]) * a
+		c["decay"] = float(e["dec"])
 		cells.append(c)
 	var out := target.duplicate()
 	out["layers"] = layers

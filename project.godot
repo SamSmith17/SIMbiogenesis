@@ -564,6 +564,22 @@ cloud_evolve_km={
 "type": "float",
 "value": 0.0
 }
+sky_ray_tex={
+"type": "sampler2D",
+"value": ""
+}
+sky_ray_params={
+"type": "vec4",
+"value": Vector4(0, 1, 0, 0)
+}
+sky_flash_a={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+sky_flash_b={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
 water_quality={
 "type": "int",
 "value": 2

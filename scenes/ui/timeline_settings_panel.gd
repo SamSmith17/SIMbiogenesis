@@ -145,6 +145,8 @@ var _hz_haze: HSlider
 var _hz_haze_h: HSlider
 var _hz_weather: HSlider
 var _cloud_shadow_depth: HSlider
+var _sun_rays: HSlider
+var _lightning_amt: HSlider
 var _sky_zenith: ColorPickerButton
 var _sky_horizon: ColorPickerButton
 var _haze_density: HSlider
@@ -2038,6 +2040,10 @@ func _build_environment_tab(tabs: TabContainer) -> void:
 	_cirrus_wave_intensity = _add_slider(v, "Wave clouds: strength", 0.0, 2.0, 0.05, _on_cirrus_wave_intensity)
 	_cloud_shadows      = _add_check(v, "Cloud shadows", _on_cloud_shadows)
 	_cloud_shadow_depth = _add_slider(v, "Cloud shadow depth", 0.0, 1.0, 0.01, _sky_cb("cloud_shadow_strength"))
+	_sun_rays = _add_slider(v, "Sun rays", 0.0, 2.0, 0.05, _sky_cb("sun_ray_strength"))
+	_sun_rays.tooltip_text = "How strongly the clouds' shadows fan out across the sky from a low sun. 0 turns them off."
+	_lightning_amt = _add_slider(v, "Lightning", 0.0, 1.0, 0.05, _sky_cb("lightning_amount"))
+	_lightning_amt.tooltip_text = "How bright thunderstorms flash. 0 turns lightning and its flashing light off."
 	_add_cloud_deck_readout(v)
 	
 	v.add_child(HSeparator.new())
@@ -2175,6 +2181,8 @@ func _sync_horizon_haze_from_snapshot(snap: Dictionary) -> void:
 		"horizon_height_deg": _hz_height, "horizon_softness_deg": _hz_soft,
 		"horizon_haze": _hz_haze, "horizon_haze_height_deg": _hz_haze_h,
 		"horizon_weather": _hz_weather, "cloud_shadow_strength": _cloud_shadow_depth,
+		"sun_ray_strength": _sun_rays,
+		"lightning_amount": _lightning_amt,
 		"haze_density_mult": _haze_density, "haze_aerial_mult": _haze_aerial,
 		"haze_sun_glow_mult": _haze_sun_glow, "twilight_cool_bias": _dusk_cool,
 		"late_day_clearing": _late_clear,
@@ -2324,9 +2332,9 @@ func _build_lighting_tab(tabs: TabContainer) -> void:
 	v.add_child(cloud_hint)
 	_water_quality = _add_option(v, "Water", ["Simple", "Clear", "Reflective", "Full", "Preset's"], _on_water_quality)
 	_water_quality.tooltip_text = "How rivers, streams and lakes are drawn. Simple is the cheapest."
-	_god_rays = _add_check(v, "God rays (light shafts via volumetric fog)", _on_god_rays)
+	_god_rays = _add_check(v, "Light shafts among trees and buildings (volumetric fog)", _on_god_rays)
 	var gr_hint := Label.new()
-	gr_hint.text = "God rays enable a thin volumetric fog so the sun casts crepuscular shafts, strongest at sunrise/sunset. Adds some GPU cost."
+	gr_hint.text = "A thin fog close by, so the sun shines in shafts between things. Adds some GPU cost. The rays in the sky are Environment, Sun rays."
 	gr_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	gr_hint.custom_minimum_size = Vector2(420, 0)
 	gr_hint.add_theme_color_override("font_color", C_TEXT_S)

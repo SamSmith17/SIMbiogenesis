@@ -49,16 +49,24 @@ const MIN_LAYER_COVER := 0.02
 ## Never claim a fully closed sky: 1 - prod(1 - c) cannot reach 1 with c < 1.
 const MAX_TOTAL := 0.995
 
-## Convective life spans, hours. A TCu lasts 0.75-1.0 h, a Cb tower ~1.0-1.2 h
-## and its anvil outlives the tower: 1.5 h from birth.
-const TCU_LIFE_MIN_H := 0.75
-const TCU_LIFE_SPAN_H := 0.25
-const CB_TOWER_MIN_H := 1.0
-const CB_TOWER_SPAN_H := 0.2
-const CB_ANVIL_LIFE_H := 1.5
-## How deep an anvil is: its base is this far under the tower's full height (the
-## shader's CL_ANVIL_DEPTH_KM mirrors it).
+## The life of a convective cell, hours, ranges the cell's own seed picks from. It GROWs to its
+## full height, stands for HOLD, is eaten away from its base up in FADE; a Cb's anvil starts to spread
+## near the end of the growth and outlives the tower, thinning over the last ANVIL_THIN of LIFE.
+## After Byers and Braham 1949 (a cell's three stages are about 20-30 min each).
+const TCU_GROW_H := Vector2(0.35, 0.5)
+const TCU_HOLD_H := Vector2(0.1, 0.25)
+const TCU_FADE_H := Vector2(0.25, 0.35)
+const CB_GROW_H := Vector2(0.5, 0.75)
+const CB_HOLD_H := Vector2(0.4, 0.8)
+const CB_FADE_H := Vector2(0.35, 0.5)
+const CB_LIFE_H := 2.8
+const CB_ANVIL_THIN_H := 0.7
+## How deep an anvil is (the shader's CL_ANVIL_DEPTH_KM mirrors it), and how far the updraught's
+## dome stands over its flat top while the cell is at its strongest.
 const CB_ANVIL_DEPTH_M := 2500.0
+const CB_OVERSHOOT_M := 1100.0
+## How far an anvil spreads (its radius, m), by the cell's seed and how strong the storms are.
+const CB_ANVIL_RADIUS_M := Vector2(9000.0, 24000.0)
 ## Cells are born in the hour slots [h-3, h].
 const CELL_SLOTS_BACK := 3
 
@@ -76,35 +84,6 @@ const PRESET_NAMES := ["clear", "fair_cu", "sc_overcast", "ns_rain", "tcu", "cb_
 ## prism at n = 1.31 (Greenler 1980, "Rainbows, Halos, and Glories"; Tape 1994).
 ## Mirrored by CL_HALO_DEG in core/env/sky_clouds.gdshaderinc.
 const HALO_DEG := 21.84
-
-## The tower's shape (F-042 slice 4a): `tower_profile` is the relative horizontal fill of a
-## convective cell at a normalised height (0 = its base, 1 = its top, 1.0 = the cell's radius_m).
-## The shape numbers are artistic estimates, not data. Every TOWER_* constant is mirrored by a
-## CL_TOWER_* twin in core/env/sky_clouds.gdshaderinc and pinned by cloud_deck_selftest.
-## Towering cumulus: a cauliflower column. From `BASE` at the cell's base it widens to full
-## width at `WIDE_AT`, narrows to `NECK` by where the dome starts (the dome start rises from
-## DOME_YOUNG to DOME_OLD with maturity), then closes in a rounded dome. A young cell is slimmer.
-const TOWER_TCU_BASE := 0.8
-const TOWER_TCU_WIDE_AT := 0.33
-const TOWER_TCU_NECK := 0.9
-const TOWER_TCU_DOME_YOUNG := 0.5
-const TOWER_TCU_DOME_OLD := 0.75
-const TOWER_TCU_SLIM_YOUNG := 0.65
-## Cumulonimbus: the same stem a little narrower, a neck, then the anvil bulge between
-## BULGE_H0 and BULGE_TOP that closes to 0 at the top. The bulge grows in with maturity
-## (none under BULGE_M0, full at BULGE_M1); a young Cb looks like a towering cumulus.
-const TOWER_CB_BASE := 0.75
-const TOWER_CB_WIDE_AT := 0.3
-const TOWER_CB_NECK := 0.78
-const TOWER_CB_DOME_YOUNG := 0.5
-const TOWER_CB_DOME_OLD := 0.97
-const TOWER_CB_SLIM_YOUNG := 0.6
-const TOWER_CB_BULGE := 1.3
-const TOWER_CB_BULGE_M0 := 0.35
-const TOWER_CB_BULGE_M1 := 0.9
-const TOWER_CB_BULGE_H0 := 0.55
-const TOWER_CB_BULGE_H1 := 0.88
-const TOWER_CB_BULGE_TOP := 0.94
 
 ## The halo rule (`ice_halo`). The share of time the crystals are good enough for a ring is
 ## set by the first two, over a walk that takes about half a day to change; the temperatures
@@ -988,6 +967,8 @@ static func merge_observed(inferred: Dictionary, obs: Dictionary, weight: float,
 	if conv >= 0 and ctx.has("sample") and ctx.has("abs_hour"):
 		var d := _derive(ctx["sample"])
 		d["lcl"] = conv_base
+		if storm:
+			d["wcode"] = 95
 		deck["cells"] = _cells(d, float(ctx.get("cell_hour", ctx["abs_hour"])), seed_base, conv)
 	return deck
 
@@ -1023,6 +1004,8 @@ static func _cells(d: Dictionary, abs_hour: float, site_seed: int, genus: int) -
 	var trop := tropopause_m(float(d["lat"]))
 	var vel := _steer(d)   # (east, north) m/s
 	var h0 := int(floor(abs_hour))
+	var wet := float(d["precip"]) if is_finite(float(d["precip"])) else 0.0
+	var bolts := thunder_level(d, genus)
 	for k in range(h0 - CELL_SLOTS_BACK, h0 + 1):
 		var n := 2
 		if genus == Genus.CB:
@@ -1031,56 +1014,95 @@ static func _cells(d: Dictionary, abs_hour: float, site_seed: int, genus: int) -
 			var key := (k * 64 + i) * 16
 			var birth := float(k) + (float(i) + 0.4 * _u(site_seed, key + 1)) / float(n)
 			var age := abs_hour - birth
-			var life: float
-			var tower_life: float
-			if genus == Genus.CB:
-				life = CB_ANVIL_LIFE_H
-				tower_life = CB_TOWER_MIN_H + CB_TOWER_SPAN_H * _u(site_seed, key + 2)
-			else:
-				life = TCU_LIFE_MIN_H + TCU_LIFE_SPAN_H * _u(site_seed, key + 2)
-				tower_life = life
-			if age < 0.0 or age >= life:
+			if age < 0.0:
 				continue
-			var a_t := age / tower_life
-			var maturity := sin(PI * a_t) if a_t < 1.0 else 0.0
-			maturity = clampf(maturity, 0.0, 1.0)
-			var top_full: float
-			var radius_full: float
-			var anvil_base := 0.0
-			var anvil_full := 0.0
-			var anvil_m := 0.0
-			if genus == Genus.CB:
-				top_full = trop * (0.88 + 0.12 * _u(site_seed, key + 3))
-				radius_full = 3000.0 + 3000.0 * _u(site_seed, key + 4)
-				anvil_base = top_full - CB_ANVIL_DEPTH_M
-				anvil_full = 15000.0 + 25000.0 * _u(site_seed, key + 5) * (0.5 + 0.5 * intensity)
-				var a_a := age / CB_ANVIL_LIFE_H
-				anvil_m = smoothstep(0.15, 0.5, a_a) * (1.0 - smoothstep(0.7, 1.0, a_a))
-			else:
-				var span := 0.35 + 0.65 * _u(site_seed, key + 3)
-				top_full = maxf(4000.0 + 3000.0 * span * (0.5 + 0.5 * intensity), lcl + 1500.0)
-				radius_full = 1500.0 + 1500.0 * _u(site_seed, key + 4)
-			var easing := smoothstep(0.0, 1.0, maturity)
+			var c := storm_cell(genus, age, site_seed, key, lcl, trop, intensity)
+			if c.is_empty():
+				continue
+			# A storm that rains here is over us; the others stand anywhere out to where the
+			# whole cloud can be seen.
 			var ang := TAU * _u(site_seed, key + 6)
-			var dist := 3000.0 + 17000.0 * sqrt(_u(site_seed, key + 7))
+			var far := 1.0 if i > 0 or wet < 0.5 else 0.0
+			var dist := lerpf(3000.0 + 11000.0 * sqrt(_u(site_seed, key + 7)), 9000.0 + 52000.0 * sqrt(_u(site_seed, key + 7)), far)
+			if genus != Genus.CB:
+				dist = 4000.0 + 24000.0 * sqrt(_u(site_seed, key + 7))
 			var age_s := age * 3600.0
-			out.append({
-				"x_m": dist * sin(ang) + vel.x * age_s,
-				"z_m": -dist * cos(ang) - vel.y * age_s,
-				"vx_ms": vel.x,
-				"vz_ms": -vel.y,
-				"base_m": lcl,
-				"top_m": lcl + (top_full - lcl) * easing,
-				"radius_m": radius_full * (0.25 + 0.75 * maturity),
-				"anvil_base_m": anvil_base,
-				"anvil_radius_m": anvil_full * anvil_m,
-				"maturity": maturity,
-				"genus": genus,
-				"id": _mix(site_seed, key) & 0x7FFFFFFF,
-			})
+			c["x_m"] = dist * sin(ang) + vel.x * age_s
+			c["z_m"] = -dist * cos(ang) - vel.y * age_s
+			c["vx_ms"] = vel.x
+			c["vz_ms"] = -vel.y
+			c["thunder"] = bolts
+			out.append(c)
 	while out.size() > MAX_CELLS:
 		out.pop_front()
 	return out
+
+
+## One convective cell at `age` hours, without its place: its size and stage of life, a pure function of
+## the age and the seed (`site_seed`, `key`). {} once it is gone.
+##   growth    0 -> 1 while it builds (its top, its width and its turrets follow), then 1;
+##   decay     0 while it lives, 0 -> 1 as the tower is eaten away, 1 -> 2 as the anvil thins;
+##   maturity  how strong the storm is now, 0..1: rain and lightning follow it.
+static func storm_cell(genus: int, age: float, site_seed: int, key: int, lcl: float, trop: float, intensity: float) -> Dictionary:
+	var cb := genus == Genus.CB
+	var grow_h := _pick(CB_GROW_H if cb else TCU_GROW_H, _u(site_seed, key + 2))
+	var hold_h := _pick(CB_HOLD_H if cb else TCU_HOLD_H, _u(site_seed, key + 8))
+	var fade_h := _pick(CB_FADE_H if cb else TCU_FADE_H, _u(site_seed, key + 9))
+	var t_fade := grow_h + hold_h
+	var life := maxf(CB_LIFE_H, t_fade + fade_h + CB_ANVIL_THIN_H) if cb else t_fade + fade_h
+	if age < 0.0 or age >= life:
+		return {}
+	var growth := smoothstep(0.0, grow_h, age)
+	var decay := smoothstep(t_fade, t_fade + fade_h, age)
+	var top_full: float
+	var radius_full: float
+	var anvil_base := 0.0
+	var anvil_r := 0.0
+	var top: float
+	if cb:
+		# The anvil's flat top lies at the tropopause or a little under; the dome goes over it.
+		var flat := trop * (0.86 + 0.12 * _u(site_seed, key + 3))
+		top_full = flat + CB_OVERSHOOT_M * (0.4 + 0.6 * intensity)
+		radius_full = 2800.0 + 3000.0 * _u(site_seed, key + 4)
+		anvil_base = flat - CB_ANVIL_DEPTH_M
+		# Out from the tower's head, fast at first; it goes on creeping out after the tower.
+		var full := _pick(CB_ANVIL_RADIUS_M, _u(site_seed, key + 5) * (0.5 + 0.5 * intensity))
+		anvil_r = full * (1.0 - exp(-maxf(age - 0.7 * grow_h, 0.0) / 0.45)) * smoothstep(0.7 * grow_h, 0.95 * grow_h, age)
+		decay += smoothstep(life - CB_ANVIL_THIN_H, life, age)
+		# As the updraught weakens its dome sinks back into the anvil.
+		top = lerpf(lcl, top_full, growth) - (top_full - flat) * smoothstep(t_fade - 0.1, t_fade + 0.5 * fade_h, age)
+	else:
+		var span := 0.35 + 0.65 * _u(site_seed, key + 3)
+		top_full = maxf(4000.0 + 3000.0 * span * (0.5 + 0.5 * intensity), lcl + 1500.0)
+		radius_full = 1500.0 + 1500.0 * _u(site_seed, key + 4)
+		top = lerpf(lcl, top_full, growth)
+	return {
+		"x_m": 0.0, "z_m": 0.0, "base_m": lcl, "top_m": top,
+		"radius_m": radius_full * (0.3 + 0.7 * growth),
+		"anvil_base_m": anvil_base, "anvil_radius_m": anvil_r,
+		"maturity": clampf(growth * growth * (1.0 - minf(decay, 1.0)), 0.0, 1.0),
+		"growth": growth, "decay": decay,
+		"genus": genus,
+		"id": _mix(site_seed, key) & 0x7FFFFFFF,
+	}
+
+
+## How much lightning the weather gives its storms, 0..1 (StormLightning). 1 where a model or a station reports
+## a thunderstorm; else from the instability; on an archive day, which has neither, from how hard it rains.
+static func thunder_level(d: Dictionary, genus: int) -> float:
+	if genus != Genus.CB:
+		return 0.0
+	if int(d.get("wcode", -1)) in [95, 96, 99]:
+		return 1.0
+	var cape := float(d.get("cape", NAN))
+	if is_finite(cape):
+		return clampf(0.25 + cape / 3500.0, 0.25, 0.95)
+	var precip := float(d.get("precip", NAN))
+	return clampf(0.25 + (precip / 25.0 if is_finite(precip) else 0.0), 0.25, 0.8)
+
+
+static func _pick(span: Vector2, u: float) -> float:
+	return lerpf(span.x, span.y, u)
 
 
 ## The steering wind of a storm (east, north), m/s: 0.6 low-level + 0.4
@@ -1135,7 +1157,7 @@ static func preset(name: String) -> Dictionary:
 			cells.append(_cell(Genus.TCU, -8000.0, -14000.0, 1500.0, 4200.0, 1800.0, 0.0, 0.0, 0.6))
 		"cb_anvil":
 			layers.append(_layer(Genus.CB, 1200.0, 10500.0, 0.55, Org.TOWERS, 105))
-			cells.append(_cell(Genus.CB, 3000.0, -12000.0, 1200.0, 11000.0, 5000.0, 8500.0, 28000.0, 0.95))
+			cells.append(_cell(Genus.CB, 3000.0, -12000.0, 1200.0, 11800.0, 5000.0, 8500.0, 22000.0, 0.95))
 			cells.append(_cell(Genus.TCU, -9000.0, -9000.0, 1200.0, 5500.0, 2400.0, 0.0, 0.0, 0.7))
 		"ac":
 			layers.append(_layer(Genus.AC, 4200.0, 4800.0, 0.5, Org.CELLS, 106))
@@ -1164,7 +1186,7 @@ static func _cell(genus: int, x: float, z: float, base: float, top: float, radiu
 		anvil_base: float, anvil_radius: float, maturity: float) -> Dictionary:
 	return {"x_m": x, "z_m": z, "base_m": base, "top_m": top, "radius_m": radius,
 		"anvil_base_m": anvil_base, "anvil_radius_m": anvil_radius, "maturity": maturity,
-		"genus": genus, "id": 0}
+		"genus": genus, "id": 0, "growth": 1.0, "decay": 0.0, "thunder": 0.8 if genus == Genus.CB else 0.0}
 
 
 ## How good a ring a high layer's ice makes, 0..1. A 22 degree halo needs clean plates and
@@ -1246,43 +1268,6 @@ static func shell_distance_m(elev_deg: float, h_m: float) -> float:
 	return c / (b + root) if b >= 0.0 else root - b
 
 
-## The relative horizontal fill of a convective cell at `h_norm` (0 = base, 1 = top): 1.0 is the
-## cell's full radius_m, a Cb's anvil bulge reaches about 1.65. 0 above the top and below the base,
-## for any genus but TCu and Cb, and for a non-finite h_norm; a non-finite maturity counts as 1.
-## Maturity 0..1 slims a young cell and closes it sooner, so the integral over h_norm rises with
-## it. Mirrored by cl_tower_profile in core/env/sky_clouds.gdshaderinc.
-static func tower_profile(genus: int, h_norm: float, maturity: float = 1.0) -> float:
-	if not is_finite(h_norm) or h_norm < 0.0 or h_norm >= 1.0:
-		return 0.0
-	var m := _c01(_fin(maturity, 1.0))
-	var h := h_norm
-	if genus == Genus.TCU:
-		return _tower_column(h, TOWER_TCU_BASE, TOWER_TCU_WIDE_AT, TOWER_TCU_NECK,
-			lerpf(TOWER_TCU_DOME_YOUNG, TOWER_TCU_DOME_OLD, m), lerpf(TOWER_TCU_SLIM_YOUNG, 1.0, m))
-	if genus == Genus.CB:
-		var col := _tower_column(h, TOWER_CB_BASE, TOWER_CB_WIDE_AT, TOWER_CB_NECK,
-			lerpf(TOWER_CB_DOME_YOUNG, TOWER_CB_DOME_OLD, m), lerpf(TOWER_CB_SLIM_YOUNG, 1.0, m))
-		var k := smoothstep(TOWER_CB_BULGE_M0, TOWER_CB_BULGE_M1, m)
-		var anvil: float = TOWER_CB_BULGE * k * smoothstep(TOWER_CB_BULGE_H0, TOWER_CB_BULGE_H1, h)
-		anvil *= 1.0 - smoothstep(TOWER_CB_BULGE_TOP, 1.0, h)
-		return maxf(col, anvil)
-	return 0.0
-
-
-## The column both towers share: rises from `base` to 1 at `wide_at`, narrows to `neck` at `dome`,
-## then closes in a rounded dome to 0 at h = 1; times `slim`.
-static func _tower_column(h: float, base: float, wide_at: float, neck: float, dome: float, slim: float) -> float:
-	var r := 0.0
-	if h < wide_at:
-		r = lerpf(base, 1.0, smoothstep(0.0, 1.0, h / wide_at))
-	elif h < dome:
-		r = lerpf(1.0, neck, (h - wide_at) / (dome - wide_at))
-	else:
-		var t := (h - dome) / (1.0 - dome)
-		r = neck * sqrt(maxf(1.0 - t * t, 0.0))
-	return r * slim
-
-
 ## The largest layer cover in each étage, as (low, mid, high). Cells count as
 ## low cloud. Main wraps an étage's drift only while its entry is under 0.01.
 static func etage_covers(deck: Dictionary) -> Vector3:
@@ -1362,7 +1347,7 @@ static func _with_covers(deck: Dictionary, covers: Array) -> Dictionary:
 ## its way to the type (genus_b, org_b), 0 = not changing. CloudDeckEase sets all three.
 ##   cloud_cells_a[i]  = (x, z, base, top)
 ##   cloud_cells_b[i]  = (radius, anvil_base, anvil_radius, maturity)
-##   cloud_cells_c[i]  = (genus, seed 0..1 from the cell's id, 0, 0)
+##   cloud_cells_c[i]  = (genus, seed 0..1 from the cell's id, decay 0..2, growth 0..1)
 static func to_uniforms(deck: Dictionary, ground_y: float) -> Dictionary:
 	var gy := _fin(ground_y, 0.0)
 	var la := PackedVector4Array()
@@ -1397,7 +1382,8 @@ static func to_uniforms(deck: Dictionary, ground_y: float) -> Dictionary:
 			gy + ab if ab > 0.0 else 0.0,
 			maxf(_fin(float(c.get("anvil_radius_m", 0.0)), 0.0), 0.0),
 			_c01(float(c.get("maturity", 0.0))))
-		cc[i] = Vector4(float(int(c.get("genus", 0))), float(int(c.get("id", 0)) & 0xFFFF) / 65535.0, 0.0, 0.0)
+		cc[i] = Vector4(float(int(c.get("genus", 0))), float(int(c.get("id", 0)) & 0xFFFF) / 65535.0,
+			clampf(_fin(float(c.get("decay", 0.0)), 0.0), 0.0, 2.0), _c01(float(c.get("growth", 1.0))))
 	return {
 		"cloud_layers_a": la, "cloud_layers_b": lb,
 		"cloud_cells_a": ca, "cloud_cells_b": cb, "cloud_cells_c": cc,

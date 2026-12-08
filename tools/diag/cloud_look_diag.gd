@@ -30,7 +30,14 @@ var _sun_az := 0.0
 var _layers := true
 var _cell := Vector2i(640, 360)
 var _drift := 0.0
+var _rays := 1.0
+var _storm_km := 48.0
+var _storm_age := 0.95
+var _rays_out := ""
 var _cam_y := 1.7
+## --flash=cloud|ground:<seed>[:<t>] lights the deck's cells, all but the first two at most, with that flash.
+var _flash := ""
+var _bolt_nodes: Array = []
 var _shader_path := ""
 
 
@@ -50,6 +57,16 @@ func _initialize() -> void:
 			_layers = false
 		elif a.begins_with("--sun-az="):
 			_sun_az = float(a.substr(9))
+		elif a.begins_with("--rays="):
+			_rays = float(a.substr(7))
+		elif a.begins_with("--rays-out="):
+			_rays_out = a.substr(11)
+		elif a.begins_with("--storm-km="):
+			_storm_km = float(a.substr(11))
+		elif a.begins_with("--storm-age="):
+			_storm_age = float(a.substr(12))
+		elif a.begins_with("--flash="):
+			_flash = a.substr(8)
 		elif a.begins_with("--drift="):
 			_drift = float(a.substr(8))
 		elif a.begins_with("--cam-y="):
@@ -150,6 +167,7 @@ func _run() -> void:
 
 	# The towers' noise volume (the game's CloudSkyDriver makes it on a worker).
 	mat.set_shader_parameter("cloud_noise3d", CloudNoise3D.make_texture(CloudNoise3D.build_images()))
+	var rays := _make_rays()
 	var names: Array = _only if not _only.is_empty() else PRESETS
 	var sheet := Image.create(_views.size() * _cell.x, names.size() * _cell.y, false, Image.FORMAT_RGBA8)
 	var bearing := Vector3(to_sun.x, 0.0, to_sun.z).normalized()
@@ -212,6 +230,13 @@ func _run() -> void:
 				elif view == "anvil":
 					pitch = 62.0
 					cam.fov = 90.0
+			elif view.begins_with("storm"):
+				var vaz := deg_to_rad({"storms": 0.0, "storm_l": -34.0, "storm_m": 0.0, "storm_r": 34.0}.get(view, 0.0))
+				d = Vector3(sin(vaz), 0.0, -cos(vaz))
+				pitch = 12.0
+				cam.fov = 60.0 if view == "storms" else 28.0
+				if view != "storms":
+					pitch = 8.0
 			elif view == "sunset":
 				# The sun low in the frame and the cloud deck over it, as a sunset is photographed.
 				d = bearing
@@ -224,10 +249,16 @@ func _run() -> void:
 			var dir := (d * cos(deg_to_rad(pitch)) + Vector3.UP * sin(deg_to_rad(pitch))).normalized()
 			cam.global_position = eye
 			cam.look_at(eye + dir * 100.0, Vector3.UP if absf(dir.y) < 0.99 else Vector3.FORWARD)
+			_draw_rays(rays, u, to_sun, eye, mat)
+			if _flash != "":
+				_draw_flash(world, deck, eye)
 			tag.text = "%s · %s · tier %d · sun %d°" % [pname, view, _tier, int(_sun_alt)]
 			for _i in 4:
 				await process_frame
 			await RenderingServer.frame_post_draw
+			if c == 0 and _rays_out != "":
+				rays.texture().get_image().save_png("%s_%s_map.png" % [_rays_out, pname.replace("+", "_")])
+				rays.cover_texture().get_image().save_png("%s_%s_cover.png" % [_rays_out, pname.replace("+", "_")])
 			var img := root.get_texture().get_image()
 			img.convert(Image.FORMAT_RGBA8)
 			if img.get_size() != _cell:
@@ -239,7 +270,82 @@ func _run() -> void:
 
 
 ## A preset, or presets stacked into one deck: "ac+sc_overcast".
+## The game's own sun rays (SkyRays), drawn by hand: --rays=<strength>, 1 by default, 0 = none.
+func _make_rays() -> SkyRays:
+	var r := SkyRays.new()
+	root.add_child(r)
+	r.set_process(false)
+	return r
+
+
+func _draw_rays(r: SkyRays, deck_u: Dictionary, sun: Vector3, eye: Vector3, mat: ShaderMaterial) -> void:
+	var dk := deck_u.duplicate()
+	dk["cloud_ground_y"] = 0.0
+	if not _layers:
+		dk["cloud_layers_a"] = mat.get_shader_parameter("cloud_layers_a")
+	var w: Variant = mat.get_shader_parameter("cirrus_direction")
+	r.draw({"deck": dk, "sun": sun, "cam": eye, "drift": mat.get_shader_parameter("cloud_layer_drift_m")},
+		float(w) if w != null else 0.2, Vector2.ONE,
+		_rays * SkyRayMath.strength(_sun_alt, _tier, false, 0.5, 1.0))
+
+
+## A flash held at one instant in two of the deck's storms, as LightningVfx sends it.
+func _draw_flash(world: Node, deck: Dictionary, eye: Vector3) -> void:
+	for n in _bolt_nodes:
+		(n as Node).queue_free()
+	_bolt_nodes.clear()
+	var p := _flash.split(":")
+	var seed := int(p[1]) if p.size() > 1 else 1
+	var kind := StormLightning.Kind.GROUND if p[0] == "ground" else StormLightning.Kind.CLOUD
+	var sent: Array = []
+	for c in deck.get("cells", []):
+		if sent.size() >= 2 or StormLightning.cell_strength(c) < 0.1:
+			continue
+		var f := StormLightning.make_flash(c, 0.0, seed + sent.size(), kind)
+		var t := float(p[2]) if p.size() > 2 else float(f["strokes"][0][0]) + 0.005
+		var lvl := StormLightning.level(f, t)
+		var at := StormLightning.light_pos(f, t)
+		var d := Vector2(at.x - eye.x, at.z - eye.z).length()
+		at.y -= StormLightning.drop_m(d)
+		sent.append(Vector4(at.x * 0.001, at.y * 0.001, at.z * 0.001, lvl * (1.0 if kind == StormLightning.Kind.GROUND else 1.7)))
+		if kind == StormLightning.Kind.GROUND:
+			var down := Vector3(0, StormLightning.drop_m(d), 0)
+			var mi := MeshInstance3D.new()
+			mi.mesh = LightningVfx.bolt_mesh(StormLightning.bolt((f["pos"] as Vector3) - down, (f["foot"] as Vector3) - down, seed))
+			mi.custom_aabb = AABB(Vector3(-2e5, -2e5, -2e5), Vector3(4e5, 4e5, 4e5))
+			var m := ShaderMaterial.new()
+			m.shader = load("res://core/lightning_bolt.gdshader")
+			m.set_shader_parameter("strength", lvl)
+			m.set_shader_parameter("haze", exp(-d / 26000.0))
+			mi.material_override = m
+			world.add_child(mi)
+			_bolt_nodes.append(mi)
+	RenderingServer.global_shader_parameter_set("sky_flash_a", sent[0] if sent.size() > 0 else Vector4.ZERO)
+	RenderingServer.global_shader_parameter_set("sky_flash_b", sent[1] if sent.size() > 1 else Vector4.ZERO)
+
+
+## Storms seen from afar (views "storms", "storm_l", "storm_m", "storm_r"): "life" = one cell at six ages, "kinds" = six cells of one
+## age, "kinds_tcu" the same for towering cumulus. --storm-km= how far off, --storm-age= the age of the kinds.
+func _storms(kind: String) -> Dictionary:
+	var ages := [0.2, 0.4, 0.62, 1.0, 1.55, 2.3]
+	var genus := CloudDeck.Genus.TCU if kind == "kinds_tcu" else CloudDeck.Genus.CB
+	var cells: Array = []
+	for i in 6:
+		var key := (4711 + (0 if kind == "life" else i * 13)) * 16
+		var c := CloudDeck.storm_cell(genus, float(ages[i]) if kind == "life" else _storm_age, 99, key, 1300.0, 12000.0, 0.7)
+		if c.is_empty():
+			continue
+		var az := deg_to_rad(-42.5 + 17.0 * i)
+		c["thunder"] = 0.8
+		c["x_m"] = sin(az) * _storm_km * 1000.0
+		c["z_m"] = -cos(az) * _storm_km * 1000.0
+		cells.append(c)
+	return {"layers": [], "cells": cells, "source": "forced", "inferred": false, "total_cover": 0.2}
+
+
 func _deck_of(pname: String) -> Dictionary:
+	if pname in ["life", "kinds", "kinds_tcu"]:
+		return _storms(pname)
 	if not pname.contains("+"):
 		return CloudDeck.preset(pname)
 	var deck: Dictionary = {}

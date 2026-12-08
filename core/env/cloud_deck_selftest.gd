@@ -12,8 +12,7 @@ extends SceneTree
 ## are born, drift and die continuously, the genus ids the sky shader mirrors,
 ## the geometry the layered sky is drawn with (slice 3b: sunlit depression, shell
 ## distance) and the constants parsed out of core/env/sky_clouds.gdshaderinc.
-## Slice 4a adds the tower profile (CloudDeck.tower_profile and its shader twin's
-## constants), the half-resolution pass's wiring in sky.gdshader and the cells ->
+## Then a storm's life (CloudDeck.storm_cell), the half-resolution pass's wiring in sky.gdshader and the cells ->
 ## uniforms round trip.
 ##
 ## The ARCHIVE facts it encodes (measured 2026-12-04, Open-Meteo ERA5): the
@@ -52,7 +51,7 @@ func _initialize() -> void:
 	_test_driver_helpers()
 	_test_sky_geometry()
 	_test_shader_mirror()
-	_test_tower_profile()
+	_test_storm_life()
 	_test_towers_plumbing()
 	_test_fuzz()
 	_test_cost()
@@ -486,12 +485,12 @@ func _test_cells() -> void:
 		for id in last.keys():
 			if not ids_now.has(id) and t3 > 17000.1:
 				var lc: Dictionary = last[id]
-				if float(lc["maturity"]) > 0.05 or float(lc["anvil_radius_m"]) > 300.0:
+				if float(lc["maturity"]) > 0.05 or float(lc["decay"]) < (1.9 if int(lc["genus"]) == CloudDeck.Genus.CB else 0.9):
 					end_ok = false
 				last.erase(id)
 		t3 += 0.005
 	_check("cells are born with maturity 0 and no anvil (nothing pops in)", born_ok and seen.size() > 5)
-	_check("cells end with maturity 0 and no anvil (nothing pops out)", end_ok)
+	_check("cells end worn away, their anvil thinned to nothing (nothing pops out)", end_ok)
 	# TCu: life under an hour, no anvil, always one about.
 	var ts := _s({"cc": 0.5, "cc_low": 0.5, "cape": 600.0, "li": -3.0})
 	var tmin := 99
@@ -540,7 +539,7 @@ func _test_presets_and_uniforms() -> void:
 	_check("uniforms: layer slot 0 is (genus id, base + ground, top + ground, cover)",
 		int(la[0].x) == CloudDeck.Genus.CB and la[0].y == 1300.0 and la[0].z == 10600.0 and absf(la[0].w - 0.55) < 1e-6)
 	_check("uniforms: cell count and the anvil fields pack",
-		int(u["cloud_cell_count"]) == 2 and (u["cloud_cells_b"] as PackedVector4Array)[0].z == 28000.0
+		int(u["cloud_cell_count"]) == 2 and (u["cloud_cells_b"] as PackedVector4Array)[0].z == 22000.0
 		and (u["cloud_cells_b"] as PackedVector4Array)[0].y == 8600.0)
 	_check("uniforms: the halo is only for a high ice sheet",
 		float(CloudDeck.to_uniforms(CloudDeck.preset("cs_halo"), 0.0)["cloud_halo"]) > 0.5
@@ -737,77 +736,65 @@ func _test_shader_mirror() -> void:
 
 
 # ---------------------------------------------------------------------------
-# Convective towers, slice 4a: the profile, the sky shader's wiring, the cells
+# Convective towers: a cell's life, the sky shader's wiring, the cells
 # ---------------------------------------------------------------------------
 
-func _profile_max(genus: int, m: float, h0: float, h1: float) -> float:
-	var best := 0.0
-	var steps := 200
-	for i in steps + 1:
-		var h := h0 + (h1 - h0) * float(i) / float(steps)
-		if h >= 1.0:
-			break
-		best = maxf(best, CloudDeck.tower_profile(genus, h, m))
-	return best
-
-
-func _profile_integral(genus: int, m: float) -> float:
-	var steps := 400
-	var sum := 0.0
-	for i in steps:
-		sum += CloudDeck.tower_profile(genus, (float(i) + 0.5) / float(steps), m)
-	return sum / float(steps)
-
-
-func _test_tower_profile() -> void:
+## One cell's whole life, as a pure function of its age: it builds, holds, is eaten away and leaves its
+## anvil; nothing jumps on the way; no two are alike.
+func _test_storm_life() -> void:
 	var G := CloudDeck.Genus
+	var trop := 12000.0
 	for g in [G.TCU, G.CB]:
 		var nm: String = "TCu" if g == G.TCU else "Cb"
-		_check("%s profile: 0 at and above the top, 0 below the base" % nm,
-			CloudDeck.tower_profile(g, 1.0, 1.0) == 0.0 and CloudDeck.tower_profile(g, 1.7, 1.0) == 0.0
-			and CloudDeck.tower_profile(g, -0.01, 1.0) == 0.0
-			and CloudDeck.tower_profile(g, 0.0, 1.0) > 0.5 and CloudDeck.tower_profile(g, 0.999, 1.0) < 0.2)
-		_check("%s profile: the integral rises with maturity (0.2, 0.5, 1.0)" % nm,
-			_profile_integral(g, 0.2) < _profile_integral(g, 0.5) and _profile_integral(g, 0.5) < _profile_integral(g, 1.0),
-			"%.3f %.3f %.3f" % [_profile_integral(g, 0.2), _profile_integral(g, 0.5), _profile_integral(g, 1.0)])
-	var wide_h := 0.0
-	var wide_v := 0.0
-	for i in 100:
-		var h := float(i) / 100.0
-		var v := CloudDeck.tower_profile(G.TCU, h, 1.0)
-		if v > wide_v:
-			wide_v = v
-			wide_h = h
-	_check("TCu is widest in the lower half, at about a third of the way up, at full width",
-		wide_h < 0.5 and absf(wide_h - 0.33) < 0.05 and absf(wide_v - 1.0) < 0.02, "h %.2f v %.3f" % [wide_h, wide_v])
-	_check("TCu closes in a dome: the top fifth is narrower than the widest part",
-		_profile_max(G.TCU, 1.0, 0.8, 1.0) < 0.9 * wide_v)
-	var stem := _profile_max(G.CB, 1.0, 0.0, 0.6)
-	var top := _profile_max(G.CB, 1.0, 0.8, 1.0)
-	_check("Cb at maturity 1 bulges for the anvil above 0.8 of its height, past its stem",
-		top > stem and top > 1.2, "stem %.2f top %.2f" % [stem, top])
-	_check("that bulge drops to nothing at the top", CloudDeck.tower_profile(G.CB, 0.9999, 1.0) < 0.1 and CloudDeck.tower_profile(G.CB, 0.95, 1.0) < top)
-	var stem_y := _profile_max(G.CB, 0.2, 0.0, 0.6)
-	var top_y := _profile_max(G.CB, 0.2, 0.8, 1.0)
-	_check("Cb at maturity 0.2 has no bulge (it looks like a towering cumulus)",
-		top_y < stem_y and stem_y <= 1.0, "stem %.2f top %.2f" % [stem_y, top_y])
-	var others_zero := true
-	for g in [G.NONE, G.ST, G.SC, G.CU, G.NS, G.AC, G.AS, G.CS, G.CI, G.CC, -3, 99]:
-		for h in [0.0, 0.2, 0.5, 0.9]:
-			if CloudDeck.tower_profile(g, h, 1.0) != 0.0:
-				others_zero = false
-	_check("every other genus has no tower", others_zero)
-	var finite_ok := true
-	for g in [G.TCU, G.CB, G.CU]:
-		for h in [NAN, INF, -INF, 0.5, 1e30, -1e30]:
-			for m in [NAN, INF, -INF, 0.0, 1.0, 7.0, -2.0]:
-				var v := CloudDeck.tower_profile(g, h, m)
-				if not is_finite(v) or v < 0.0:
-					finite_ok = false
-	_check("the profile is finite and never negative for any input", finite_ok)
-	_check("a non-finite h is 0 and a non-finite maturity counts as full",
-		CloudDeck.tower_profile(G.TCU, NAN, 1.0) == 0.0 and CloudDeck.tower_profile(G.CB, INF, 1.0) == 0.0
-		and CloudDeck.tower_profile(G.CB, 0.9, NAN) == CloudDeck.tower_profile(G.CB, 0.9, 1.0))
+		var dt := 0.01
+		var prev := {}
+		var grows := true
+		var ages := true
+		var biggest := {"growth": 0.0, "decay": 0.0, "maturity": 0.0, "top_m": 0.0, "radius_m": 0.0, "anvil_radius_m": 0.0}
+		var last := {}
+		var peak := {}
+		var t := 0.0
+		while t < 8.0:
+			var c := CloudDeck.storm_cell(g, t, 4242, 96, 1200.0, trop, 0.8)
+			if c.is_empty():
+				break
+			if not prev.is_empty():
+				grows = grows and float(c["growth"]) >= float(prev["growth"]) - 1e-6
+				ages = ages and float(c["decay"]) >= float(prev["decay"]) - 1e-6
+				for k: String in biggest:
+					biggest[k] = maxf(float(biggest[k]), absf(float(c[k]) - float(prev[k])))
+			if peak.is_empty() or float(c["maturity"]) > float(peak["maturity"]):
+				peak = c
+			prev = c
+			last = c
+			t += dt
+		_check("%s: it builds and never shrinks back, then only wears away" % nm, grows and ages)
+		_check("%s: it is gone after some hours, and by then it is worn away" % nm,
+			t > 0.6 and t < 5.0 and float(last["decay"]) > (1.9 if g == G.CB else 0.95) and float(last["maturity"]) < 0.02, "t %.2f decay %.2f" % [t, float(last.get("decay", -1.0))])
+		_check("%s: smooth: in 36 s no more than 4 %% of its life's growth, 300 m of height, 150 m of width, 1 km of anvil" % nm,
+			float(biggest["growth"]) < 0.04 and float(biggest["decay"]) < 0.06 and float(biggest["maturity"]) < 0.08
+			and float(biggest["top_m"]) < 300.0 and float(biggest["radius_m"]) < 150.0 and float(biggest["anvil_radius_m"]) < 1000.0, str(biggest))
+		_check("%s: at its strongest it is full grown" % nm, float(peak["growth"]) > 0.95 and float(peak["maturity"]) > 0.9)
+		if g == G.CB:
+			_check("Cb: at its strongest a dome stands over the anvil's flat top, at about the tropopause",
+				float(peak["top_m"]) > float(peak["anvil_base_m"]) + CloudDeck.CB_ANVIL_DEPTH_M + 200.0
+				and absf(float(peak["anvil_base_m"]) + CloudDeck.CB_ANVIL_DEPTH_M - trop) < 0.2 * trop)
+			_check("Cb: its anvil outlives its tower and is far wider than it",
+				float(last["anvil_radius_m"]) > 2.0 * float(last["radius_m"]) and float(last["decay"]) > 1.0)
+		else:
+			_check("TCu: never an anvil", float(peak["anvil_base_m"]) == 0.0 and float(last["anvil_radius_m"]) == 0.0)
+	var tops := {}
+	var wide := {}
+	var late := {}
+	for i in 12:
+		var c := CloudDeck.storm_cell(G.CB, 0.5, 77, i * 16, 1200.0, trop, 0.8)
+		tops[roundi(float(c["top_m"]) / 100.0)] = true
+		wide[roundi(float(c["radius_m"]) / 100.0)] = true
+		late[roundi(float(c["growth"]) * 20.0)] = true
+	_check("no two alike: twelve storms half an hour old differ in height, width and stage", tops.size() > 6 and wide.size() > 6 and late.size() > 3,
+		"%d tops %d widths %d stages" % [tops.size(), wide.size(), late.size()])
+	_check("before it is born and after it is gone there is no cell",
+		CloudDeck.storm_cell(G.CB, -0.01, 1, 0, 1200.0, trop, 1.0).is_empty() and CloudDeck.storm_cell(G.CB, 9.0, 1, 0, 1200.0, trop, 1.0).is_empty())
 
 
 ## The sky shader's wiring for the half-resolution pass, the TOWER_* mirror and the
@@ -815,19 +802,8 @@ func _test_tower_profile() -> void:
 func _test_towers_plumbing() -> void:
 	var inc := FileAccess.get_file_as_string(INC_PATH) + FileAccess.get_file_as_string(COVER_PATH)
 	var sky := FileAccess.get_file_as_string(SKY_PATH)
-	var consts: Dictionary = (load("res://core/env/cloud_deck.gd") as GDScript).get_script_constant_map()
-	var tower_n := 0
-	var bad := PackedStringArray()
-	for k: String in consts.keys():
-		if k.begins_with("TOWER_"):
-			tower_n += 1
-			var twin := _float_after(inc, "const float CL_%s =" % k)
-			if not is_finite(twin) or absf(twin - float(consts[k])) > 1e-6:
-				bad.append(k)
-	_check("every TOWER_* constant equals its CL_TOWER_* twin in the include", tower_n >= 18 and bad.is_empty(),
-		"%d constants; off: %s" % [tower_n, ", ".join(bad)])
-	_check("the include has cl_tower_profile and both tower renderers",
-		inc.contains("float cl_tower_profile( int genus, float h_norm, float maturity )")
+	_check("the include has the turrets, the trumpet into the anvil and both tower renderers",
+		inc.contains("float cl_turret_r( float hk, float dome, float head )") and inc.contains("float cl_stem_body(")
 		and inc.contains("vec4 cl_towers_traced( vec3 eye, vec3 cam_pos, vec3 sun_dir, float sun_dist )")
 		and inc.contains("vec4 cl_towers_flat( vec3 eye, vec3 cam_pos, vec3 sun_dir, float sun_dist )")
 		and inc.contains("float cl_stem_field(") and inc.contains("float cl_anvil_density(")
@@ -896,7 +872,7 @@ func _test_towers_plumbing() -> void:
 				var want_a := Vector4(float(c["x_m"]), float(c["z_m"]), gy + float(c["base_m"]), gy + float(c["top_m"]))
 				var want_b := Vector4(float(c["radius_m"]), gy + ab if ab > 0.0 else 0.0,
 					float(c["anvil_radius_m"]), float(c["maturity"]))
-				var want_c := Vector4(float(int(c["genus"])), float(int(c["id"]) & 0xFFFF) / 65535.0, 0.0, 0.0)
+				var want_c := Vector4(float(int(c["genus"])), float(int(c["id"]) & 0xFFFF) / 65535.0, float(c.get("decay", 0.0)), float(c.get("growth", 1.0)))
 				if not _near4(ca[i], want_a) or not _near4(cb[i], want_b) or not _near4(cc[i], want_c):
 					ok = false
 					detail += "%s slot %d " % [nm, i]

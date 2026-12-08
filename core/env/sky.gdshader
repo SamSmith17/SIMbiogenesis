@@ -100,6 +100,10 @@ group_uniforms clouds;
 	global uniform vec2 cloud_ahead_h;     // the high etage's
 	global uniform vec2 cloud_ahead_cells; // the convective cells' since cloud_cells_a was sent
 	global uniform float cloud_evolve_km;  // how far the fine octaves have slid over the coarse one
+	global uniform vec4 sky_flash_a; // lightning inside the clouds: where ( km, world ), how bright; two at once
+	global uniform vec4 sky_flash_b;
+	global uniform sampler2D sky_ray_tex : repeat_enable, filter_linear; // the sun rays, round the sun (F-047 slice 4)
+	global uniform vec4 sky_ray_params;    // ( toward the sun as the rays were drawn, strength )
 	uniform float clouds_scale : hint_range( 0.0, 4.0, 0.01 ) = 1.0;
 	uniform float clouds_cutoff : hint_range( 0.0, 1.0, 0.01 ) = 0.3;
 	uniform float clouds_fuzziness : hint_range( 0.0, 2.0, 0.01 ) = 0.5;
@@ -450,6 +454,7 @@ float daylight_fraction( float sin_alt, float tw_len )
 // The cloud deck as layers at their real height (F-042 slice 3b). Included here because it
 // calls the noise functions above and reads the uniforms declared at the top of this file.
 #include "res://core/env/sky_clouds.gdshaderinc"
+#include "res://core/env/sky_ray_polar.gdshaderinc"
 
 void sky()
 {
@@ -1062,6 +1067,25 @@ void sky()
 	// on the ground is the same at every tier.
 	if( cloud_detail >= 1 && !AT_CUBEMAP_PASS )
 	{
+		// The sun rays: hazy air in the light between the clouds' shadows glows, air in shadow is
+		// darker and bluer. Most of that air lies behind the clouds seen from here, some before them.
+		vec3 _ray_back = vec3( 1.0 );
+		vec3 _ray_front = vec3( 1.0 );
+		if( sky_ray_params.w > 0.001 )
+		{
+			vec2 _ruv = sry_uv( EYEDIR, sky_ray_params.xyz );
+			if( _ruv.y < 1.0 )
+			{
+				float _ray = ( textureLod( sky_ray_tex, vec2( _ruv.x, clamp( _ruv.y, 0.006, 0.994 ) ), 0.0 ).r - 0.5 ) * 2.0;
+				_ray *= sky_ray_params.w * smoothstep( 0.0, 0.05, _ruv.y ) * ( 1.0 - smoothstep( 0.55, 1.0, _ruv.y ) )
+					* smoothstep( -0.02, 0.03, EYEDIR.y );
+				// The shaded air loses the sun's own light and keeps the blue of the sky above it.
+				vec3 _ray_col = _ray < 0.0 ? vec3( 0.95, 0.80, 0.58 ) : vec3( 0.62, 0.58, 0.46 );
+				_ray_back = max( vec3( 1.0 ) + _ray_col * _ray, vec3( 0.4 ) );
+				_ray_front = mix( vec3( 1.0 ), _ray_back, 0.3 );
+			}
+		}
+		COLOR *= _ray_back;
 		// The convective towers, drawn in the half-resolution pass. clouds_layered puts them
 		// between its layers by the height at which the ray meets the cell.
 		vec4 _tw = vec4( 0.0 );
@@ -1074,6 +1098,7 @@ void sky()
 		COLOR = clouds_layered( COLOR, EYEDIR, POSITION, LIGHT0_DIRECTION, _sky_color, _sun_warm,
 			_sun_redden, _sunset_amount, _night_amount, _toward_sun, _sun_distance, _tw, _tw_th,
 			LIGHT1_ENABLED ? vec4( LIGHT1_DIRECTION, smoothstep( 0.45, 0.95, _moon_phase_lit ) ) : vec4( 0.0 ) );
+		COLOR *= _ray_front;
 	}
 	else
 	{
@@ -1084,7 +1109,7 @@ void sky()
 			vec2 _tw0_th = cl_tower_entry( EYEDIR, POSITION );
 			vec4 _tw0 = HALF_RES_COLOR;
 			_tw0 = cl_tower_finish( _tw0, _tw0_th, EYEDIR.y, LIGHT0_DIRECTION, _sky_color,
-				min( COLOR, vec3( 1.2 ) ), _night_amount );
+				min( COLOR, vec3( 1.2 ) ), _night_amount, cl_flash( POSITION, EYEDIR, 2.8 ) );
 			COLOR = mix( COLOR, _tw0.rgb, _tw0.a );
 		}
 		//////////////////// CIRRUS //////////////////////////////////////////////////////////////////

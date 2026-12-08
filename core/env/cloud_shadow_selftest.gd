@@ -18,6 +18,7 @@ const P_COVER := "res://core/env/sky_clouds_cover.gdshaderinc"
 const P_NOISE := "res://core/env/sky_noise_value.gdshaderinc"
 const P_READ := "res://core/env/cloud_shadow.gdshaderinc"
 const P_MAP := "res://core/env/cloud_shadow_map.gdshader"
+const P_ALPHA := "res://core/env/cloud_layer_alpha.gdshaderinc"
 const P_TERRAIN_BODY := "res://core/terrain/terrain_detail_body.gdshaderinc"
 const READERS := {
 	"terrain": "res://core/terrain/terrain_detail_body.gdshaderinc",
@@ -242,7 +243,7 @@ func _test_needs_update() -> void:
 
 func _test_mirrors() -> void:
 	var rd := _txt(P_READ)
-	var mp := _txt(P_MAP)
+	var mp := _txt(P_MAP) + _txt(P_ALPHA)
 	var inc := _txt(P_SKY_INC)
 	_check("the reader include, the map shader and the sky include are all there", not rd.is_empty() and not mp.is_empty() and not inc.is_empty())
 	_check("the reader's window edge fade is CloudShadowMath's",
@@ -318,7 +319,7 @@ func _test_moved_text() -> void:
 	var inc := _txt(P_SKY_INC)
 	var cover := _txt(P_COVER)
 	var noise := _txt(P_NOISE)
-	var mp := _txt(P_MAP)
+	var mp := _txt(P_MAP) + _txt(P_ALPHA)
 	_check("the moved files exist", not cover.is_empty() and not noise.is_empty())
 	_check("sky.gdshader includes the noise where the primitives stood, before the fractal that uses them",
 		sky.contains("#include \"%s\"" % P_NOISE) and sky.find("#include \"%s\"" % P_NOISE) < sky.find("float gen_fractal_ping_pong("))

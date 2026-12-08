@@ -56,79 +56,15 @@ vec3 cl_cirrus( vec2 rel_km, vec2 base_km, vec2 wind_u, float cover, float foot_
 	return vec3( hidden, 0.0, 0.0 );
 }
 
-// ---- Convective towers (F-042 Phase 4) ----------------------------------------------------
-// mirror of the TOWER_* constants of CloudDeck: pinned by cloud_deck_selftest, which reads this
-// file. Keep one constant a line, in this form.
-const float CL_TOWER_TCU_BASE = 0.8;
-const float CL_TOWER_TCU_WIDE_AT = 0.33;
-const float CL_TOWER_TCU_NECK = 0.9;
-const float CL_TOWER_TCU_DOME_YOUNG = 0.5;
-const float CL_TOWER_TCU_DOME_OLD = 0.75;
-const float CL_TOWER_TCU_SLIM_YOUNG = 0.65;
-const float CL_TOWER_CB_BASE = 0.75;
-const float CL_TOWER_CB_WIDE_AT = 0.3;
-const float CL_TOWER_CB_NECK = 0.78;
-const float CL_TOWER_CB_DOME_YOUNG = 0.5;
-const float CL_TOWER_CB_DOME_OLD = 0.97;
-const float CL_TOWER_CB_SLIM_YOUNG = 0.6;
-const float CL_TOWER_CB_BULGE = 1.3;
-const float CL_TOWER_CB_BULGE_M0 = 0.35;
-const float CL_TOWER_CB_BULGE_M1 = 0.9;
-const float CL_TOWER_CB_BULGE_H0 = 0.55;
-const float CL_TOWER_CB_BULGE_H1 = 0.88;
-const float CL_TOWER_CB_BULGE_TOP = 0.94;
-
-// mirror of CloudDeck._tower_column: rises from base to 1 at wide_at, narrows to neck at dome,
-// then closes in a rounded dome to 0 at h = 1; times slim.
-float cl_tower_column( float h, float base, float wide_at, float neck, float dome, float slim )
-{
-	float r = 0.0;
-	if( h < wide_at )
-	{
-		r = mix( base, 1.0, smoothstep( 0.0, 1.0, h / wide_at ) );
-	}
-	else if( h < dome )
-	{
-		r = mix( 1.0, neck, ( h - wide_at ) / ( dome - wide_at ) );
-	}
-	else
-	{
-		float t = ( h - dome ) / ( 1.0 - dome );
-		r = neck * sqrt( max( 1.0 - t * t, 0.0 ) );
-	}
-	return r * slim;
-}
-
-// mirror of CloudDeck.tower_profile: the relative horizontal fill of a convective cell at the
-// normalised height h_norm (0 = its base, 1 = its top; 1.0 = the cell's radius). 0 outside
-// [0, 1) and for any genus but TCu and Cb.
-float cl_tower_profile( int genus, float h_norm, float maturity )
-{
-	if( h_norm < 0.0 || h_norm >= 1.0 )
-		return 0.0;
-	float m = clamp( maturity, 0.0, 1.0 );
-	if( genus == CL_GENUS_TCU )
-	{
-		return cl_tower_column( h_norm, CL_TOWER_TCU_BASE, CL_TOWER_TCU_WIDE_AT, CL_TOWER_TCU_NECK,
-			mix( CL_TOWER_TCU_DOME_YOUNG, CL_TOWER_TCU_DOME_OLD, m ), mix( CL_TOWER_TCU_SLIM_YOUNG, 1.0, m ) );
-	}
-	if( genus == CL_GENUS_CB )
-	{
-		float col = cl_tower_column( h_norm, CL_TOWER_CB_BASE, CL_TOWER_CB_WIDE_AT, CL_TOWER_CB_NECK,
-			mix( CL_TOWER_CB_DOME_YOUNG, CL_TOWER_CB_DOME_OLD, m ), mix( CL_TOWER_CB_SLIM_YOUNG, 1.0, m ) );
-		float k = smoothstep( CL_TOWER_CB_BULGE_M0, CL_TOWER_CB_BULGE_M1, m );
-		float anvil = CL_TOWER_CB_BULGE * k * smoothstep( CL_TOWER_CB_BULGE_H0, CL_TOWER_CB_BULGE_H1, h_norm );
-		anvil *= 1.0 - smoothstep( CL_TOWER_CB_BULGE_TOP, 1.0, h_norm );
-		return max( col, anvil );
-	}
-	return 0.0;
-}
-
-// ---- The towers themselves (F-042 slice 4b) -----------------------------------------------
-// A convective cell is a body of revolution round a vertical axis: its radius at a height is
-// radius x cl_tower_profile, pushed in and out by the billows of cloud_noise3d. A cumulonimbus
-// also has an anvil: a lens CL_ANVIL_DEPTH_KM deep from its anvil base, thin at the rim,
-// sitting a little downwind of the tower, and a rain shaft under it once it is mature.
+// ---- Convective towers (F-042 Phase 4, reshaped by F-047's storm pass) ----------------------
+// A convective cell is a cluster of TURRETS: a main updraught and up to three shorter ones on one
+// flank, each a column that swells into a domed head, joined smoothly and leaning downwind with
+// height. Where they stand, how wide and how tall they are comes from the cell's own seed, so no
+// two cells are the same cloud; each flank turret rises at its own time, so a storm builds by
+// pushing up one head after another. The billows of cloud_noise3d push the surface in and out.
+// A cumulonimbus flares out under the tropopause into its anvil: a lens of ice, thick over the
+// tower, drawn out downwind into fibres, with the top of the updraught pushing a dome through it.
+// An old cell is eaten away from its base up and leaves the anvil, which thins last.
 // Kilometres throughout; x east, z south, y up, world axes. The Earth's curve only lowers a
 // far cell (its drop, d^2 / 2R).
 //
@@ -145,28 +81,50 @@ float cl_tower_profile( int genus, float h_norm, float maturity )
 
 // mirror of CloudDeck.CB_ANVIL_DEPTH_M, in kilometres
 const float CL_ANVIL_DEPTH_KM = 2.5;
-// The bounding cylinder over the profile's widest: the billows reach out this far.
-const float CL_TW_PAD = 1.5;
-// The anvil sits downwind of its tower by this share of its radius.
-const float CL_TW_ANVIL_SHIFT = 0.3;
+// The anvil's bounding cylinder sits downwind of its tower by this share of its radius.
+const float CL_TW_ANVIL_SHIFT = 0.45;
+const float CL_TW_ANVIL_REACH = 1.25;
+// The anvil's own reach, as shares of its radius: upwind, downwind, and across at its far end.
+const float CL_ANVIL_UP = 0.62;
+const float CL_ANVIL_DOWN = 1.45;
+const float CL_ANVIL_ACROSS = 0.78;
 // The rain shaft's radius, as a share of the tower's.
 const float CL_TW_SHAFT_R = 0.7;
 // Cells further than this are not drawn.
-const float CL_TW_FAR_KM = 110.0;
+const float CL_TW_FAR_KM = 120.0;
 // The billows' noise tile is this many tower radii across (5 lumps a tile), kept between
 // CL_TW_TILE_MIN and _MAX km.
-const float CL_TW_TILE_R = 3.4;
+const float CL_TW_TILE_R = 2.9;
 const float CL_TW_TILE_MIN = 2.6;
 const float CL_TW_TILE_MAX = 8.0;
 // The drawn radius of a tower as a share of its cell's: a towering cumulus is taller than wide.
-const float CL_TW_R_TCU = 0.62;
+const float CL_TW_R_TCU = 0.75;
 const float CL_TW_R_CB = 0.85;
+// The main turret's radius as a share of that, and how far the whole cluster can reach (with
+// its billows, without its lean).
+const float CL_TW_MAIN = 0.62;
+const float CL_TW_PAD = 1.75;
 // Extinction per km of cloud for the view ray, the light ray and rain.
 const float CL_TW_SIGMA = 7.0;
 const float CL_TW_SIGMA_L = 1.3;
 // An anvil is ice: this share of a water cloud's extinction.
 const float CL_TW_ICE = 0.3;
 const float CL_TW_SIGMA_RAIN = 0.16;
+
+struct ClCell
+{
+	vec2 c;       // the tower's axis at its base ( x, z )
+	vec2 ca;      // the middle of the anvil's bounds
+	vec4 hv;      // ( base y, top y, anvil base y, ground y ), lowered by the Earth's curve
+	vec4 rv;      // ( radius, anvil radius, maturity, genus )
+	vec3 noff;    // where in the noise volume its billows are
+	mat4 tt;      // a turret a column: ( x, z from the axis, radius, height as a share of the tower's )
+	vec2 lean;    // how far downwind its top stands from its base
+	vec2 wind;    // downwind, a unit vector
+	float erode;  // 0 a living tower .. 1 gone
+	float thin;   // 1 a whole anvil .. 0 gone
+	float nf;     // the billows' noise frequency, per km
+};
 
 // A ray against a vertical cylinder of radius r round c, between y0 and y1. False on a miss.
 bool cl_cyl( vec3 ro, vec3 rd, vec2 c, float r, float y0, float y1, out float t0, out float t1 )
@@ -210,73 +168,89 @@ bool cl_cyl( vec3 ro, vec3 rd, vec2 c, float r, float y0, float y1, out float t0
 	return true;
 }
 
-// Where in the noise volume cell i's billows are: its own place (by the cell's seed, so a slot
-// changing hands never changes a cloud), rising slowly so that a tower boils.
-vec3 cl_cell_noff( int i )
+// One of a cell's own random numbers, 0..1, from its seed (16 bits).
+float cl_cell_u( float seed, float k )
 {
-	float seed = cloud_cells_c[i].y;
-	return vec3( seed > 0.00001 ? seed * 37.0 : float( i ) * 5.3 ) - vec3( 0.0, cloud_evolve_km * 1.5, 0.0 );
+	return fract( seed * ( 61.7 + 37.31 * k ) + 0.6180340 * k );
 }
 
-// Cell i as the tower code wants it:
-//   c   the tower's axis ( x, z )            ca  the anvil's centre ( x, z )
-//   hv  ( base y, top y, anvil base y, ground y ), lowered by the Earth's curve
-//   rv  ( radius, anvil radius, maturity, genus )
-// False when the slot holds nothing to draw.
-bool cl_cell( int i, vec3 ro, vec2 wind_u, out vec2 c, out vec2 ca, out vec4 hv, out vec4 rv )
+// Cell i as the tower code wants it. False when the slot holds nothing to draw.
+bool cl_cell( int i, vec3 ro, vec2 wind_u, out ClCell cc )
 {
 	vec4 a = cloud_cells_a[i];
 	vec4 b = cloud_cells_b[i];
-	c = ( a.xy + cloud_ahead_cells ) * 0.001;
-	float r = b.x * 0.001 * ( int( cloud_cells_c[i].x + 0.5 ) == CL_GENUS_CB ? CL_TW_R_CB : CL_TW_R_TCU );
+	vec4 g = cloud_cells_c[i];
+	bool is_cb = int( g.x + 0.5 ) == CL_GENUS_CB;
+	float seed = g.y > 0.00001 ? g.y : fract( float( i ) * 0.3819660 + 0.137 );
+	cc.c = ( a.xy + cloud_ahead_cells ) * 0.001;
+	cc.wind = wind_u;
+	float r = b.x * 0.001 * ( is_cb ? CL_TW_R_CB : CL_TW_R_TCU );
 	// An anvil base of exactly 0 means the cell has no anvil.
 	float ar = abs( b.y ) > 0.001 ? b.z * 0.001 : 0.0;
-	ca = c + wind_u * ( ar * CL_TW_ANVIL_SHIFT );
-	vec2 off = c - ro.xz;
+	cc.ca = cc.c + wind_u * ( ar * CL_TW_ANVIL_SHIFT );
+	vec2 off = cc.c - ro.xz;
 	float d2 = dot( off, off );
 	float drop = d2 / ( 2.0 * CL_EARTH_R_KM );
-	hv = vec4( a.z * 0.001 - drop, a.w * 0.001 - drop, b.y * 0.001 - drop, cloud_ground_y * 0.001 - drop );
-	rv = vec4( r, ar, clamp( b.w, 0.0, 1.0 ), cloud_cells_c[i].x );
+	cc.hv = vec4( a.z * 0.001 - drop, a.w * 0.001 - drop, b.y * 0.001 - drop, cloud_ground_y * 0.001 - drop );
+	cc.rv = vec4( r, ar, clamp( b.w, 0.0, 1.0 ), g.x );
+	cc.erode = clamp( g.z, 0.0, 1.0 );
+	cc.thin = 1.0 - clamp( g.z - 1.0, 0.0, 1.0 );
+	// The billows rise slowly, so a tower boils.
+	cc.noff = vec3( seed * 37.0, seed * 11.0 - cloud_evolve_km * 1.5, seed * 23.0 );
+	cc.nf = 1.0 / clamp( r * CL_TW_TILE_R, CL_TW_TILE_MIN, CL_TW_TILE_MAX );
+	cc.lean = wind_u * ( r * mix( 0.15, 0.95, cl_cell_u( seed, 1.0 ) ) );
 	if( d2 > CL_TW_FAR_KM * CL_TW_FAR_KM )
 		return false;
-	bool stem = r > 0.02 && hv.y > hv.x + 0.05;
-	bool anvil = ar > 0.2;
+	// The turrets. The flank ones stand in a rough line on one side, lower the further out, and
+	// each comes up at its own time of the cell's growth (g.w).
+	float grow = clamp( g.w, 0.0, 1.0 );
+	float main_r = r * CL_TW_MAIN * mix( 0.85, 1.12, cl_cell_u( seed, 2.0 ) );
+	cc.tt[0] = vec4( 0.0, 0.0, main_r, 1.0 );
+	float ang = cl_cell_u( seed, 3.0 ) * 6.28318530718;
+	for( int k = 1; k < 4; k++ )
+	{
+		float fk = float( k );
+		float a_k = ang + ( cl_cell_u( seed, 3.0 + fk ) - 0.5 ) * 2.4 + ( k == 3 ? 2.6 : 0.0 );
+		float d_k = r * mix( 0.45, 0.85, cl_cell_u( seed, 6.0 + fk ) );
+		float w_k = r * mix( 0.30, 0.47, cl_cell_u( seed, 9.0 + fk ) );
+		float h_k = mix( 0.86, 0.42, ( fk - 1.0 ) * 0.5 ) * mix( 0.72, 1.05, cl_cell_u( seed, 12.0 + fk ) );
+		float up = smoothstep( 0.1 * fk, 0.5 + 0.17 * fk, grow );
+		cc.tt[k] = vec4( d_k * cos( a_k ), d_k * sin( a_k ), w_k * mix( 0.5, 1.0, up ), min( h_k, 0.92 ) * mix( 0.12, 1.0, up ) );
+	}
+	bool stem = r > 0.02 && cc.hv.y > cc.hv.x + 0.05 && cc.erode < 0.995;
+	bool anvil = ar > 0.2 && cc.thin > 0.005;
 	return stem || anvil;
 }
 
+bool cl_has_stem( ClCell cc )
+{
+	return cc.rv.x > 0.02 && cc.hv.y > cc.hv.x + 0.05 && cc.erode < 0.995;
+}
+
 // The stretch of the ray inside the tower's own bounding cylinder ( pad = its radius over the
-// profile's: CL_TW_PAD holds every billow ).
-bool cl_body_span( vec3 ro, vec3 rd, vec2 c, vec4 hv, vec4 rv, float pad, out float t0, out float t1 )
+// cell's: CL_TW_PAD holds every billow ).
+bool cl_body_span( vec3 ro, vec3 rd, ClCell cc, float pad, out float t0, out float t1 )
 {
 	t0 = 1.0e9;
 	t1 = -1.0;
-	if( rv.x <= 0.02 || hv.y <= hv.x + 0.05 )
+	if( !cl_has_stem( cc ) )
 		return false;
-	bool is_cb = int( rv.w + 0.5 ) == CL_GENUS_CB;
-	float wide = is_cb ? max( 1.0, CL_TOWER_CB_BULGE * smoothstep( CL_TOWER_CB_BULGE_M0, CL_TOWER_CB_BULGE_M1, rv.z ) ) : 1.0;
-	return cl_cyl( ro, rd, c, rv.x * wide * pad, hv.x, hv.y, t0, t1 );
+	return cl_cyl( ro, rd, cc.c + cc.lean * 0.5, cc.rv.x * pad + length( cc.lean ) * 0.5, cc.hv.x, cc.hv.y, t0, t1 );
+}
+
+// Rain falls from a mature cumulonimbus, and stops as the tower goes.
+float cl_rain_on( ClCell cc )
+{
+	return int( cc.rv.w + 0.5 ) == CL_GENUS_CB ? smoothstep( 0.5, 0.85, cc.rv.z ) * ( 1.0 - cc.erode ) : 0.0;
 }
 
 // The stretch of the ray inside the tower's bounds (and its rain shaft's).
-bool cl_stem_span( vec3 ro, vec3 rd, vec2 c, vec4 hv, vec4 rv, float pad, out float t0, out float t1 )
+bool cl_stem_span( vec3 ro, vec3 rd, ClCell cc, float pad, out float t0, out float t1 )
 {
-	t0 = 1.0e9;
-	t1 = -1.0;
-	if( rv.x <= 0.02 || hv.y <= hv.x + 0.05 )
-		return false;
-	bool hit = false;
+	bool hit = cl_body_span( ro, rd, cc, pad, t0, t1 );
 	float s0;
 	float s1;
-	bool is_cb = int( rv.w + 0.5 ) == CL_GENUS_CB;
-	float wide = is_cb ? max( 1.0, CL_TOWER_CB_BULGE * smoothstep( CL_TOWER_CB_BULGE_M0, CL_TOWER_CB_BULGE_M1, rv.z ) ) : 1.0;
-	if( cl_cyl( ro, rd, c, rv.x * wide * pad, hv.x, hv.y, s0, s1 ) )
-	{
-		t0 = s0;
-		t1 = s1;
-		hit = true;
-	}
-	// The rain shaft under a mature cumulonimbus.
-	if( is_cb && rv.z > 0.5 && cl_cyl( ro, rd, c, rv.x * CL_TW_SHAFT_R * 1.2, hv.w, hv.x, s0, s1 ) )
+	if( cl_rain_on( cc ) > 0.01 && cl_cyl( ro, rd, cc.c, cc.rv.x * CL_TW_SHAFT_R * 1.2, cc.hv.w, cc.hv.x, s0, s1 ) )
 	{
 		t0 = min( t0, s0 );
 		t1 = max( t1, s1 );
@@ -286,89 +260,147 @@ bool cl_stem_span( vec3 ro, vec3 rd, vec2 c, vec4 hv, vec4 rv, float pad, out fl
 }
 
 // The stretch of the ray inside the anvil's slab.
-bool cl_anvil_span( vec3 ro, vec3 rd, vec2 ca, vec4 hv, vec4 rv, out float t0, out float t1 )
+bool cl_anvil_span( vec3 ro, vec3 rd, ClCell cc, out float t0, out float t1 )
 {
 	t0 = 1.0e9;
 	t1 = -1.0;
-	if( rv.y <= 0.2 )
+	if( cc.rv.y <= 0.2 || cc.thin <= 0.005 )
 		return false;
-	return cl_cyl( ro, rd, ca, rv.y * 1.45, hv.z - 0.1, hv.z + CL_ANVIL_DEPTH_KM + 0.1, t0, t1 );
+	return cl_cyl( ro, rd, cc.ca, cc.rv.y * CL_TW_ANVIL_REACH, cc.hv.z - 0.1, cc.hv.z + CL_ANVIL_DEPTH_KM + 0.1, t0, t1 );
 }
 
 // The stretch of the ray inside the cell's bounds: the tower, its rain and the anvil. pad =
-// the tower's bounding radius over its profile ( CL_TW_PAD holds every billow; 1 is the tower
+// the tower's bounding radius over its cell's ( CL_TW_PAD holds every billow; 1 is the tower
 // itself, which is what says whether a layer is in front of it ).
-bool cl_cell_span( vec3 ro, vec3 rd, vec2 c, vec2 ca, vec4 hv, vec4 rv, float pad, out float t0, out float t1 )
+bool cl_cell_span( vec3 ro, vec3 rd, ClCell cc, float pad, out float t0, out float t1 )
 {
 	float a0;
 	float a1;
 	float b0;
 	float b1;
-	bool ha = cl_stem_span( ro, rd, c, hv, rv, pad, a0, a1 );
-	bool hb = cl_anvil_span( ro, rd, ca, hv, rv, b0, b1 );
+	bool ha = cl_stem_span( ro, rd, cc, pad, a0, a1 );
+	bool hb = cl_anvil_span( ro, rd, cc, b0, b1 );
 	t0 = min( a0, b0 );
 	t1 = max( a1, b1 );
 	return ha || hb;
 }
 
-// The tower's shape at p as a signed field: over 0 inside, under 0 outside, about 1 on the
-// axis; -1 above its top and below its base. The billows of cloud_noise3d push the surface in
-// and out by a share of the radius; `fine` 1 adds the turrets on them.
-float cl_stem_field( vec3 p, vec2 c, vec4 hv, vec4 rv, vec3 noff, float fine )
+// A turret's radius at the share hk of its own height: a spread foot, a waist, a head swollen by
+// `head` that closes in a dome from `dome` up.
+float cl_turret_r( float hk, float dome, float head )
 {
-	if( rv.x <= 0.02 || p.y <= hv.x || p.y >= hv.y )
+	float r = mix( 1.3, 0.84, smoothstep( 0.0, 0.4, hk ) ) + head * smoothstep( 0.4, 0.75, hk );
+	float t = clamp( ( hk - dome ) / ( 1.0 - dome ), 0.0, 1.0 );
+	return r * sqrt( 1.0 - t * t );
+}
+
+// The cluster's shape at p without its billows: in main-turret radii, over 0 inside, about 1 on
+// the main axis; -1 above its top and below its base.
+float cl_stem_body( vec3 p, ClCell cc )
+{
+	if( cc.rv.x <= 0.02 || p.y <= cc.hv.x || p.y >= cc.hv.y )
 		return -1.0;
-	float hn = ( p.y - hv.x ) / ( hv.y - hv.x );
-	float rs = rv.x * cl_tower_profile( int( rv.w + 0.5 ), hn, rv.z );
-	vec3 q = vec3( p.x - c.x, p.y - hv.x, p.z - c.y ) + noff;
-	float nf = 1.0 / clamp( rv.x * CL_TW_TILE_R, CL_TW_TILE_MIN, CL_TW_TILE_MAX );
-	vec2 nz = textureLod( cloud_noise3d, q * nf, 0.0 ).rg;
-	float s = 1.0 - length( p.xz - c ) / max( rs, 0.03 ) + ( nz.g - 0.45 ) * 0.75 + ( nz.r - 0.5 ) * 0.3;
+	float hn = ( p.y - cc.hv.x ) / ( cc.hv.y - cc.hv.x );
+	vec2 q = p.xz - cc.c - cc.lean * ( hn * hn );
+	// The main turret. With an anvil it flares out into it, and only its dome goes on above.
+	float dome = 0.7;
+	float flare = 1.0;
+	float head = 0.2;
+	if( cc.rv.y > 0.2 )
+	{
+		float an = smoothstep( 0.2, 3.5, cc.rv.y );
+		float h_top = ( cc.hv.z + CL_ANVIL_DEPTH_KM * 0.55 - cc.hv.x ) / ( cc.hv.y - cc.hv.x );
+		dome = mix( dome, clamp( h_top, 0.5, 0.95 ), an );
+		// A trumpet, not a ball: the sides keep turning outward until they are the anvil's underside.
+		float up = clamp( ( p.y - cc.hv.z + 4.2 ) / 5.2, 0.0, 1.0 );
+		flare += an * 1.25 * up * up * up;
+		head *= 1.0 - an;
+		// Over the anvil's flat top only the updraught's own dome stands.
+		flare *= 1.0 - an * 0.62 * smoothstep( cc.hv.z + 0.9, cc.hv.z + CL_ANVIL_DEPTH_KM, p.y );
+	}
+	float d = cc.tt[0].z * flare * cl_turret_r( hn, dome, head ) - length( q );
+	float soft = cc.rv.x * 0.16;
+	for( int k = 1; k < 4; k++ )
+	{
+		vec4 t = cc.tt[k];
+		float hk = hn / max( t.w, 0.02 );
+		if( hk >= 1.0 )
+			continue;
+		// The flank turrets lean in toward the main one as they rise.
+		float dk = t.z * cl_turret_r( hk, 0.66, 0.2 ) - length( q - t.xy * ( 1.0 - 0.22 * hk ) );
+		// A smooth union: the creases between turrets are valleys, not cuts.
+		float m = clamp( 0.5 + 0.5 * ( dk - d ) / soft, 0.0, 1.0 );
+		d = mix( d, dk, m ) + soft * m * ( 1.0 - m );
+	}
+	return d / max( cc.tt[0].z, 0.02 );
+}
+
+// The tower's shape at p as a signed field, billows and all: over 0 inside, under 0 outside.
+// `fine` 1 adds the small heads on the big ones.
+float cl_stem_field( vec3 p, ClCell cc, float fine )
+{
+	float s = cl_stem_body( p, cc );
+	if( s <= -1.0 && ( p.y <= cc.hv.x || p.y >= cc.hv.y ) )
+		return -1.0;
+	float hn = ( p.y - cc.hv.x ) / ( cc.hv.y - cc.hv.x );
+	vec3 q = vec3( p.x - cc.c.x, p.y - cc.hv.x, p.z - cc.c.y ) + cc.noff;
+	vec2 nz = textureLod( cloud_noise3d, q * cc.nf, 0.0 ).rg;
+	// No crumbs adrift beside the tower; and toward the anvil the water freezes, the hard
+	// cauliflower heads melt into smooth ice.
+	float ice = cc.rv.y > 0.2 ? smoothstep( cc.hv.z - 3.4, cc.hv.z + 0.2, p.y ) * smoothstep( 0.5, 5.0, cc.rv.y ) : 0.0;
+	float rough = smoothstep( -0.5, -0.05, s ) * ( 1.0 - 0.72 * ice );
+	s += ( ( nz.g - 0.45 ) * 0.7 + ( nz.r - 0.5 ) * 0.35 ) * rough;
 	if( fine > 0.5 )
-		s += ( textureLod( cloud_noise3d, q * ( nf * 2.7 ) + vec3( 0.37 ), 0.0 ).g - 0.5 ) * 0.3;
-	// A flat base: the field falls to 0 over the lowest few percent of the height.
-	return min( s, hn * 9.0 );
+		s += ( textureLod( cloud_noise3d, q * ( cc.nf * 2.7 ) + vec3( 0.37 ), 0.0 ).g - 0.5 ) * 0.3 * rough;
+	// An old tower is eaten away, its base first.
+	s -= 2.1 * clamp( cc.erode * 1.7 - hn * 0.7, 0.0, 1.0 );
+	// The condensation level: a flat base, a little ragged.
+	return min( s, ( p.y - cc.hv.x ) * 3.0 - 0.3 * nz.r );
 }
 
 // The anvil's ice at p: 0 .. 0.8. A lens CL_ANVIL_DEPTH_KM deep with a flat top, an underside
-// that rises toward the rim, and a rim frayed by the bulk noise stretched flat.
-float cl_anvil_density( vec3 p, vec2 c, vec2 ca, vec4 hv, vec4 rv, vec3 noff )
+// that rises toward the rim; short upwind, drawn out and fanned downwind, its rim frayed into
+// fibres that lie along the wind.
+float cl_anvil_density( vec3 p, ClCell cc )
 {
-	if( rv.y <= 0.2 )
+	if( cc.rv.y <= 0.2 )
 		return 0.0;
-	float top = hv.z + CL_ANVIL_DEPTH_KM;
-	if( p.y <= hv.z - 0.2 || p.y >= top + 0.1 )
+	float top = cc.hv.z + CL_ANVIL_DEPTH_KM;
+	if( p.y <= cc.hv.z - 0.2 || p.y >= top + 0.1 )
 		return 0.0;
-	vec3 q = vec3( p.x - c.x, p.y - hv.x, p.z - c.y ) + noff;
-	vec2 fib = textureLod( cloud_noise3d, vec3( q.x * 0.04, q.y * 0.25, q.z * 0.04 ), 0.0 ).rg;
-	float u = length( p.xz - ca ) / rv.y * ( 1.0 + ( fib.r - 0.5 ) * 0.9 );
-	float under = hv.z + CL_ANVIL_DEPTH_KM * 0.88 * smoothstep( 0.08, 1.0, u );
-	float sv = min( ( p.y - under ) / ( 0.35 * CL_ANVIL_DEPTH_KM ), ( top - p.y ) / ( 0.15 * CL_ANVIL_DEPTH_KM ) );
-	float sa = min( sv, ( 1.0 - u ) * 2.0 ) + ( fib.g - 0.5 ) * 0.9;
+	vec2 d = p.xz - cc.c - cc.lean;
+	float along = dot( d, cc.wind );
+	float across = dot( d, vec2( -cc.wind.y, cc.wind.x ) );
+	vec2 fib = textureLod( cloud_noise3d, vec3( along * 0.022, ( p.y - cc.hv.x ) * 0.22, across * 0.085 ) + cc.noff, 0.0 ).rg;
+	float la = along / ( cc.rv.y * ( along < 0.0 ? CL_ANVIL_UP : CL_ANVIL_DOWN ) );
+	float lc = across / ( cc.rv.y * mix( 0.52, CL_ANVIL_ACROSS, smoothstep( -0.2, 0.7, la ) ) );
+	float u = sqrt( la * la + lc * lc ) * ( 1.0 + ( fib.r - 0.5 ) * 1.0 );
+	float under = cc.hv.z + CL_ANVIL_DEPTH_KM * 0.88 * smoothstep( 0.1, 1.0, u );
+	float sv = min( ( p.y - under ) / ( 0.35 * CL_ANVIL_DEPTH_KM ), ( top - p.y ) / ( 0.12 * CL_ANVIL_DEPTH_KM ) );
+	float sa = min( sv, ( 1.0 - u ) * 2.0 ) + ( fib.g - 0.5 ) * 0.8;
 	// Thick over the tower, thin and frayed toward the rim.
-	return clamp( sa * 1.3, 0.0, 1.0 ) * mix( 0.8, 0.12, smoothstep( 0.15, 1.0, u ) );
+	return clamp( sa * 1.3, 0.0, 1.0 ) * mix( 0.85, 0.12, smoothstep( 0.2, 1.0, u ) ) * cc.thin;
 }
 
 // Rain under a mature cumulonimbus at p: streaks hanging from the base, fading toward the
 // ground and the shaft's edge. 0 elsewhere.
-float cl_rain_density( vec3 p, vec2 c, vec4 hv, vec4 rv, vec3 noff )
+float cl_rain_density( vec3 p, ClCell cc )
 {
-	if( int( rv.w + 0.5 ) != CL_GENUS_CB || rv.z <= 0.5 || p.y > hv.x || p.y <= hv.w )
+	float on = cl_rain_on( cc );
+	if( on <= 0.01 || p.y > cc.hv.x || p.y <= cc.hv.w )
 		return 0.0;
-	vec3 q = vec3( p.x - c.x, p.y - hv.x, p.z - c.y ) + noff;
-	float sr = rv.x * CL_TW_SHAFT_R;
+	vec3 q = vec3( p.x - cc.c.x, p.y - cc.hv.x, p.z - cc.c.y ) + cc.noff;
+	float sr = cc.rv.x * CL_TW_SHAFT_R;
 	float streak = 0.55 + 0.9 * textureLod( cloud_noise3d, vec3( q.x * 0.9, 0.37, q.z * 0.9 ), 0.0 ).r;
-	float hr = ( p.y - hv.w ) / max( hv.x - hv.w, 0.05 );
-	return ( 1.0 - smoothstep( 0.45 * sr, sr, length( p.xz - c ) ) ) * smoothstep( 0.5, 0.85, rv.z ) * streak
-		* mix( 0.55, 1.0, hr );
+	float hr = ( p.y - cc.hv.w ) / max( cc.hv.x - cc.hv.w, 0.05 );
+	return ( 1.0 - smoothstep( 0.45 * sr, sr, length( p.xz - cc.c ) ) ) * on * streak * mix( 0.55, 1.0, hr );
 }
 
 // How much of the cell there is at p, for the light on its way to a surface: the tower with a
 // soft edge, and the anvil's ice at its share.
-float cl_cell_shade( vec3 p, vec2 c, vec2 ca, vec4 hv, vec4 rv, vec3 noff )
+float cl_cell_shade( vec3 p, ClCell cc )
 {
-	return clamp( cl_stem_field( p, c, hv, rv, noff, 0.0 ) * 3.0, 0.0, 1.0 )
-		+ cl_anvil_density( p, c, ca, hv, rv, noff ) * CL_TW_ICE;
+	return clamp( cl_stem_field( p, cc, 0.0 ) * 3.0, 0.0, 1.0 ) + cl_anvil_density( p, cc ) * CL_TW_ICE;
 }
 
 // The colour of sunlight that has come along the ground to a cloud whose own sun stands alt_deg
@@ -425,18 +457,15 @@ vec2 cl_tower_entry( vec3 eye, vec3 cam_pos )
 	{
 		if( i >= cloud_cell_count )
 			break;
-		vec2 c;
-		vec2 ca;
-		vec4 hv;
-		vec4 rv;
-		if( !cl_cell( i, ro, wind_u, c, ca, hv, rv ) )
+		ClCell cc;
+		if( !cl_cell( i, ro, wind_u, cc ) )
 			continue;
 		float t0;
 		float t1;
-		if( cl_cell_span( ro, eye, c, ca, hv, rv, 1.0, t0, t1 ) && t0 < t_min )
+		if( cl_cell_span( ro, eye, cc, 1.0, t0, t1 ) && t0 < t_min )
 		{
 			t_min = t0;
-			best = vec2( t0, max( ro.y + eye.y * t0 - hv.w, 0.0 ) );
+			best = vec2( t0, max( ro.y + eye.y * t0 - cc.hv.w, 0.0 ) );
 		}
 	}
 	return best;
@@ -446,18 +475,18 @@ vec2 cl_tower_entry( vec3 eye, vec3 cam_pos )
 // Sphere tracing: each step is as long as the field says is safe ( times `relax` ), so the
 // steps are short near the surface and the silhouette is sharp; then a bisection, turrets and
 // all. `fine` 1 traces the turrets too ( cloud detail 3 ).
-float cl_stem_hit( vec3 ro, vec3 eye, float a0, float a1, vec2 c, vec4 hv, vec4 rv, vec3 noff,
+float cl_stem_hit( vec3 ro, vec3 eye, float a0, float a1, ClCell cc,
 		int steps, float relax, float fine )
 {
-	float tile = clamp( rv.x * CL_TW_TILE_R, CL_TW_TILE_MIN, CL_TW_TILE_MAX );
+	float tile = clamp( cc.rv.x * CL_TW_TILE_R, CL_TW_TILE_MIN, CL_TW_TILE_MAX );
 	// The field changes by at most about this much a km ( the billows, the turrets, the radius ).
-	float slope = ( fine > 0.5 ? 11.0 : 6.0 ) / tile + 1.7 / rv.x;
+	float slope = ( fine > 0.5 ? 11.0 : 6.0 ) / tile + 1.7 / cc.rv.x;
 	float safe = relax / slope;
 	float t = a0;
 	float t_prev = a0;
 	for( int k = 0; k < steps; k++ )
 	{
-		float f = cl_stem_field( ro + eye * t, c, hv, rv, noff, fine );
+		float f = cl_stem_field( ro + eye * t, cc, fine );
 		if( f > 0.0 )
 		{
 			float t_out = t_prev;
@@ -465,7 +494,7 @@ float cl_stem_hit( vec3 ro, vec3 eye, float a0, float a1, vec2 c, vec4 hv, vec4 
 			for( int r = 0; r < 4; r++ )
 			{
 				float t_mid = 0.5 * ( t_out + t_in );
-				if( cl_stem_field( ro + eye * t_mid, c, hv, rv, noff, 1.0 ) > 0.0 )
+				if( cl_stem_field( ro + eye * t_mid, cc, 1.0 ) > 0.0 )
 					t_in = t_mid;
 				else
 					t_out = t_mid;
@@ -484,16 +513,16 @@ float cl_stem_hit( vec3 ro, vec3 eye, float a0, float a1, vec2 c, vec4 hv, vec4 
 // the surface's facing: toward the sun it is lit, away from it grey; a crease between two
 // billows is darker than a crown; the light is marched toward the sun through the cell.
 // lm = ( light steps, the first step km, its growth ).
-vec3 cl_stem_colour( vec3 p, vec3 eye, vec3 ldir, vec2 c, vec2 ca, vec4 hv, vec4 rv, vec3 noff,
+vec3 cl_stem_colour( vec3 p, vec3 eye, vec3 ldir, ClCell cc,
 		vec3 lm, float sun_alt_deg, float forward, float cell_top )
 {
-	float tile = clamp( rv.x * CL_TW_TILE_R, CL_TW_TILE_MIN, CL_TW_TILE_MAX );
+	float tile = clamp( cc.rv.x * CL_TW_TILE_R, CL_TW_TILE_MIN, CL_TW_TILE_MAX );
 	float e = tile * 0.015;
-	float f0 = cl_stem_field( p, c, hv, rv, noff, 1.0 );
+	float f0 = cl_stem_field( p, cc, 1.0 );
 	vec3 g = vec3(
-		cl_stem_field( p + vec3( e, 0.0, 0.0 ), c, hv, rv, noff, 1.0 ) - f0,
-		cl_stem_field( p + vec3( 0.0, e, 0.0 ), c, hv, rv, noff, 1.0 ) - f0,
-		cl_stem_field( p + vec3( 0.0, 0.0, e ), c, hv, rv, noff, 1.0 ) - f0 );
+		cl_stem_field( p + vec3( e, 0.0, 0.0 ), cc, 1.0 ) - f0,
+		cl_stem_field( p + vec3( 0.0, e, 0.0 ), cc, 1.0 ) - f0,
+		cl_stem_field( p + vec3( 0.0, 0.0, e ), cc, 1.0 ) - f0 );
 	float gl = length( g );
 	vec3 n = gl > 0.0005 ? -g / gl : -eye;
 	float facing = smoothstep( -0.45, 0.55, dot( n, ldir ) );
@@ -501,7 +530,7 @@ vec3 cl_stem_colour( vec3 p, vec3 eye, vec3 ldir, vec2 c, vec2 ca, vec4 hv, vec4
 	if( gl > 0.0005 )
 	{
 		// A point out along the normal is well outside a crown and still near cloud in a crease.
-		float f_out = cl_stem_field( p + n * ( e * 2.5 ), c, hv, rv, noff, 1.0 );
+		float f_out = cl_stem_field( p + n * ( e * 2.5 ), cc, 1.0 );
 		open = clamp( -f_out / ( 2.5 * gl ), 0.0, 1.0 );
 	}
 	float shade = 0.0;
@@ -511,27 +540,34 @@ vec3 cl_stem_colour( vec3 p, vec3 eye, vec3 ldir, vec2 c, vec2 ca, vec4 hv, vec4
 	for( int j = 0; j < lsteps; j++ )
 	{
 		lp += ldir * ls;
-		shade += cl_cell_shade( lp, c, ca, hv, rv, noff ) * ls;
+		shade += cl_cell_shade( lp, cc ) * ls;
 		ls *= lm.z;
 	}
 	float direct = mix( 0.3, 1.0, exp( -shade * CL_TW_SIGMA_L ) ) * mix( 0.12, 1.0, facing ) * mix( 0.7, 1.0, open ) * 1.12;
-	float hg = clamp( ( p.y - hv.x ) / max( cell_top - hv.x, 0.1 ), 0.0, 1.0 );
-	vec4 sun = cl_tw_sun( max( p.y - hv.w, 0.0 ), sun_alt_deg );
+	float hg = clamp( ( p.y - cc.hv.x ) / max( cell_top - cc.hv.x, 0.1 ), 0.0, 1.0 );
+	vec4 sun = cl_tw_sun( max( p.y - cc.hv.w, 0.0 ), sun_alt_deg );
 	float rim = forward * pow( 1.0 - abs( dot( n, eye ) ), 2.0 );
 	// The sky lights what faces up more than what faces down.
-	return cl_tw_colour( sun, direct, hg, 0.0, open * ( 0.72 + 0.28 * n.y ), rim );
+	vec3 col = cl_tw_colour( sun, direct, hg, 0.0, open * ( 0.72 + 0.28 * n.y ), rim );
+	// While it flashes after dark: the billows' relief, for cl_tower_finish to light from within.
+	if( sky_flash_a.w + sky_flash_b.w > 0.0005 && sun_alt_deg < -4.0 )
+	{
+		float relief = max( dot( n, normalize( vec3( -eye.x, 0.5, -eye.z ) ) ), 0.0 );
+		col = mix( col, vec3( ( 0.35 + 0.6 * open ) * ( 0.38 + 0.6 * relief ) ), smoothstep( -4.0, -9.0, sun_alt_deg ) );
+	}
+	return col;
 }
 
 // The rain shaft of one cell in front of t_max, added to ( acc, trans ): six steps of a soft
 // grey, darker than the base it hangs from.
-void cl_rain_over( vec3 ro, vec3 eye, float t_max, vec2 c, vec4 hv, vec4 rv, vec3 noff,
+void cl_rain_over( vec3 ro, vec3 eye, float t_max, ClCell cc,
 		float sun_alt_deg, inout vec3 acc, inout float trans )
 {
-	if( int( rv.w + 0.5 ) != CL_GENUS_CB || rv.z <= 0.5 )
+	if( cl_rain_on( cc ) <= 0.01 )
 		return;
 	float t0;
 	float t1;
-	if( !cl_cyl( ro, eye, c, rv.x * CL_TW_SHAFT_R, hv.w, hv.x, t0, t1 ) )
+	if( !cl_cyl( ro, eye, cc.c, cc.rv.x * CL_TW_SHAFT_R, cc.hv.w, cc.hv.x, t0, t1 ) )
 		return;
 	t1 = min( t1, t_max );
 	if( t1 <= t0 )
@@ -539,7 +575,7 @@ void cl_rain_over( vec3 ro, vec3 eye, float t_max, vec2 c, vec4 hv, vec4 rv, vec
 	float dt = ( t1 - t0 ) / 6.0;
 	float od = 0.0;
 	for( int k = 0; k < 6; k++ )
-		od += cl_rain_density( ro + eye * ( t0 + ( float( k ) + 0.5 ) * dt ), c, hv, rv, noff ) * dt;
+		od += cl_rain_density( ro + eye * ( t0 + ( float( k ) + 0.5 ) * dt ), cc ) * dt;
 	float a = 1.0 - exp( -od * CL_TW_SIGMA_RAIN );
 	vec4 sun = cl_tw_sun( 0.5, sun_alt_deg );
 	vec3 col = clouds_bottom_color * mix( 0.3, 0.5, sun.a );
@@ -555,37 +591,38 @@ float cl_anvil_direct( float av, float above, vec3 ldir, float sun_alt_deg )
 	return mix( 0.8, through, smoothstep( 3.0, 16.0, sun_alt_deg ) );
 }
 
-// One cell's anvil in front of t_max, added to ( acc, trans ): n level slices from its
+// One cell's anvil between t_min and t_max, added to ( acc, trans ): n level slices from its
 // underside to its top. The slices stand at fixed heights, so nothing swims as the view turns.
-void cl_anvil_over( int n, vec3 ro, vec3 eye, float t_max, vec3 ldir, vec2 c, vec2 ca, vec4 hv, vec4 rv,
-		vec3 noff, float sun_alt_deg, float forward, inout vec3 acc, inout float trans )
+void cl_anvil_over( int n, vec3 ro, vec3 eye, float t_min, float t_max, vec3 ldir, ClCell cc, float sun_alt_deg, float forward, inout vec3 acc, inout float trans )
 {
-	if( rv.y <= 0.2 || eye.y <= 0.004 )
+	if( cc.rv.y <= 0.2 || cc.thin <= 0.005 || eye.y <= 0.004 )
 		return;
-	float top = hv.z + CL_ANVIL_DEPTH_KM;
+	float top = cc.hv.z + CL_ANVIL_DEPTH_KM;
 	float dz = CL_ANVIL_DEPTH_KM / float( n );
 	float path = dz / max( eye.y, 0.1 );
-	float reach = rv.y * 1.45;
+	float reach = cc.rv.y * CL_TW_ANVIL_REACH;
 	for( int j = 0; j < n; j++ )
 	{
-		float y = hv.z + ( float( j ) + 0.5 ) * dz;
+		float y = cc.hv.z + ( float( j ) + 0.5 ) * dz;
 		float t = ( y - ro.y ) / eye.y;
-		if( t <= 0.0 )
+		if( t <= t_min )
 			continue;
 		if( t >= t_max || trans < 0.03 )
 			break;
 		vec3 p = ro + eye * t;
-		vec2 d = p.xz - ca;
+		vec2 d = p.xz - cc.ca;
 		if( dot( d, d ) > reach * reach )
 			continue;
-		float av = cl_anvil_density( p, c, ca, hv, rv, noff );
+		float av = cl_anvil_density( p, cc );
 		if( av <= 0.004 )
 			continue;
 		float a = 1.0 - exp( -av * CL_TW_SIGMA * CL_TW_ICE * path );
 		float direct = cl_anvil_direct( av, top - y, ldir, sun_alt_deg );
-		float hg = clamp( ( y - hv.x ) / max( top - hv.x, 0.1 ), 0.0, 1.0 );
-		vec4 sun = cl_tw_sun( max( y - hv.w, 0.0 ), sun_alt_deg );
+		float hg = clamp( ( y - cc.hv.x ) / max( top - cc.hv.x, 0.1 ), 0.0, 1.0 );
+		vec4 sun = cl_tw_sun( max( y - cc.hv.w, 0.0 ), sun_alt_deg );
 		vec3 col = cl_tw_colour( sun, direct, hg, 1.0, 1.0 - av, forward * ( 1.0 - av ) );
+		if( sky_flash_a.w + sky_flash_b.w > 0.0005 )
+			col = mix( col, vec3( 0.78 - 0.25 * av ), smoothstep( -4.0, -9.0, sun_alt_deg ) );
 		acc += col * ( a * trans );
 		trans *= 1.0 - a;
 	}
@@ -621,18 +658,14 @@ vec4 cl_towers_traced( vec3 eye, vec3 cam_pos, vec3 sun_dir, float sun_dist )
 	{
 		if( i >= cloud_cell_count )
 			break;
-		vec2 c;
-		vec2 ca;
-		vec4 hv;
-		vec4 rv;
-		if( !cl_cell( i, ro, wind_u, c, ca, hv, rv ) )
+		ClCell cc;
+		if( !cl_cell( i, ro, wind_u, cc ) )
 			continue;
 		float a0;
 		float a1;
-		if( !cl_body_span( ro, eye, c, hv, rv, CL_TW_PAD, a0, a1 ) || a0 >= t_hit )
+		if( !cl_body_span( ro, eye, cc, CL_TW_PAD, a0, a1 ) || a0 >= t_hit )
 			continue;
-		vec3 noff = cl_cell_noff( i );
-		float t = cl_stem_hit( ro, eye, a0, a1, c, hv, rv, noff, steps, relax, fine );
+		float t = cl_stem_hit( ro, eye, a0, a1, cc, steps, relax, fine );
 		if( t >= 0.0 && t < t_hit )
 		{
 			t_hit = t;
@@ -648,38 +681,39 @@ vec4 cl_towers_traced( vec3 eye, vec3 cam_pos, vec3 sun_dir, float sun_dist )
 		{
 			if( i >= cloud_cell_count || trans < 0.03 )
 				break;
-			vec2 c;
-			vec2 ca;
-			vec4 hv;
-			vec4 rv;
-			if( !cl_cell( i, ro, wind_u, c, ca, hv, rv ) )
+			ClCell cc;
+			if( !cl_cell( i, ro, wind_u, cc ) )
 				continue;
-			vec3 noff = cl_cell_noff( i );
 			if( pass == 0 )
-				cl_rain_over( ro, eye, t_hit, c, hv, rv, noff, sun_alt_deg, acc, trans );
+				cl_rain_over( ro, eye, t_hit, cc, sun_alt_deg, acc, trans );
 			else
-				cl_anvil_over( slices, ro, eye, t_hit, ldir, c, ca, hv, rv, noff, sun_alt_deg, forward, acc, trans );
+				cl_anvil_over( slices, ro, eye, 0.0, t_hit, ldir, cc, sun_alt_deg, forward, acc, trans );
 		}
 	}
 	// 3. The surface itself.
 	if( hit >= 0 && trans >= 0.03 )
 	{
-		vec2 c;
-		vec2 ca;
-		vec4 hv;
-		vec4 rv;
-		cl_cell( hit, ro, wind_u, c, ca, hv, rv );
-		vec3 noff = cl_cell_noff( hit );
-		float cell_top = max( hv.y, rv.y > 0.2 ? hv.z + CL_ANVIL_DEPTH_KM : hv.y );
-		vec3 col = cl_stem_colour( ro + eye * t_hit, eye, ldir, c, ca, hv, rv, noff, lm, sun_alt_deg, forward, cell_top );
+		ClCell cc;
+		cl_cell( hit, ro, wind_u, cc );
+		float cell_top = max( cc.hv.y, cc.rv.y > 0.2 ? cc.hv.z + CL_ANVIL_DEPTH_KM : cc.hv.y );
+		vec3 col = cl_stem_colour( ro + eye * t_hit, eye, ldir, cc, lm, sun_alt_deg, forward, cell_top );
 		// A cloud has no skin. A ray that only grazes the tower passes through little of it, so the
 		// outline fades and frays instead of being cut out of the sky.
-		float skin = smoothstep( 0.0, 0.16, cl_stem_field( ro + eye * ( t_hit + 0.2 * rv.x ), c, hv, rv, noff, 1.0 ) );
+		float skin = smoothstep( 0.0, 0.16, cl_stem_field( ro + eye * ( t_hit + 0.2 * cc.rv.x ), cc, 1.0 ) );
 		// Only the outline: a ray that goes on into the tower's body meets more cloud behind a gap.
-		float ta = dot( c - ro.xz, eye.xz ) / max( dot( eye.xz, eye.xz ), 1.0e-6 );
+		float ta = dot( cc.c + cc.lean * 0.4 - ro.xz, eye.xz ) / max( dot( eye.xz, eye.xz ), 1.0e-6 );
 		vec3 pa = ro + eye * max( ta, 0.0 );
-		float ra = rv.x * cl_tower_profile( int( rv.w + 0.5 ), clamp( ( pa.y - hv.x ) / ( hv.y - hv.x ), 0.0, 0.97 ), rv.z );
-		skin = max( skin, smoothstep( 1.02, 0.72, length( pa.xz - c ) / max( ra, 0.03 ) ) * step( pa.y, hv.y ) );
+		skin = max( skin, smoothstep( 0.0, 0.3, cl_stem_body( pa, cc ) ) );
+		// An old tower being eaten away is see-through.
+		skin *= 1.0 - 0.6 * cc.erode;
+		// Where the tower turns into the anvil there is no surface any more, only ice: it fades, and
+		// the anvil behind takes over. Only the dome over the flat top has an edge again.
+		if( cc.rv.y > 0.2 )
+		{
+			float hy = ro.y + eye.y * t_hit;
+			float melt = smoothstep( cc.hv.z - 1.0, cc.hv.z + 0.6, hy ) * ( 1.0 - smoothstep( cc.hv.z + CL_ANVIL_DEPTH_KM * 0.85, cc.hv.z + CL_ANVIL_DEPTH_KM, hy ) );
+			skin *= 1.0 - melt * smoothstep( 3.0, 9.0, cc.rv.y );
+		}
 		acc += col * ( skin * trans );
 		trans *= 1.0 - skin;
 		// Through the frayed edge the anvil behind shows, not the sky.
@@ -689,9 +723,9 @@ vec4 cl_towers_traced( vec3 eye, vec3 cam_pos, vec3 sun_dir, float sun_dist )
 			{
 				if( i >= cloud_cell_count || trans < 0.03 )
 					break;
-				if( !cl_cell( i, ro, wind_u, c, ca, hv, rv ) )
+				if( !cl_cell( i, ro, wind_u, cc ) )
 					continue;
-				cl_anvil_over( slices, ro, eye, 1.0e9, ldir, c, ca, hv, rv, cl_cell_noff( i ), sun_alt_deg, forward, acc, trans );
+				cl_anvil_over( slices, ro, eye, t_hit, 1.0e9, ldir, cc, sun_alt_deg, forward, acc, trans );
 			}
 		}
 	}
@@ -723,45 +757,40 @@ vec4 cl_towers_flat( vec3 eye, vec3 cam_pos, vec3 sun_dir, float sun_dist )
 	{
 		if( i >= cloud_cell_count )
 			break;
-		vec2 c;
-		vec2 ca;
-		vec4 hv;
-		vec4 rv;
-		if( !cl_cell( i, ro, wind_u, c, ca, hv, rv ) )
+		ClCell cc;
+		if( !cl_cell( i, ro, wind_u, cc ) )
 			continue;
 		float t0;
 		float t1;
-		if( !cl_body_span( ro, eye, c, hv, rv, CL_TW_PAD, t0, t1 ) )
+		if( !cl_body_span( ro, eye, cc, CL_TW_PAD, t0, t1 ) )
 			continue;
 		// Where the ray passes nearest the tower's axis ( not held inside the bounds: the
 		// slice's top is the shape's own, not the cylinder's lid ).
-		float ta = dot( c - ro.xz, eye.xz ) / eh2;
+		float ta = dot( cc.c + cc.lean * 0.4 - ro.xz, eye.xz ) / eh2;
 		if( ta <= 0.0 || ta >= t_hit )
 			continue;
-		vec3 noff = cl_cell_noff( i );
 		vec3 p = ro + eye * ta;
-		float f = cl_stem_field( p, c, hv, rv, noff, 1.0 );
+		float f = cl_stem_field( p, cc, 1.0 );
 		float a = smoothstep( 0.0, 0.17, f );
 		// Under an anvil the tower's top goes into the ice: it fades into the sheet.
-		if( rv.y > 0.2 )
-			a *= 1.0 - smoothstep( hv.z + 0.25 * CL_ANVIL_DEPTH_KM, hv.z + 0.85 * CL_ANVIL_DEPTH_KM, p.y );
+		if( cc.rv.y > 0.2 )
+			a *= 1.0 - smoothstep( cc.hv.z + 0.25 * CL_ANVIL_DEPTH_KM, cc.hv.z + 0.85 * CL_ANVIL_DEPTH_KM, p.y );
 		if( a < 0.004 )
 			continue;
 		// A painted light: the side of the tower that faces the sun is lit, the base is dark,
 		// and each billow has a bright and a dull side.
-		vec2 lat = ( p.xz - c ) / max( rv.x, 0.05 );
+		vec2 lat = ( p.xz - cc.c ) / max( cc.rv.x, 0.05 );
 		float latl = min( length( lat ), 1.0 );
 		float bulge = sqrt( 1.0 - latl * latl );
 		vec3 nrm = normalize( vec3( lat.x + toward.x * bulge, 0.5, lat.y + toward.y * bulge ) );
-		float cell_top = max( hv.y, rv.y > 0.2 ? hv.z + CL_ANVIL_DEPTH_KM : hv.y );
-		float hg = clamp( ( p.y - hv.x ) / max( cell_top - hv.x, 0.1 ), 0.0, 1.0 );
-		vec3 q = vec3( p.x - c.x, p.y - hv.x, p.z - c.y ) + noff;
-		float nf = 1.0 / clamp( rv.x * CL_TW_TILE_R, CL_TW_TILE_MIN, CL_TW_TILE_MAX );
-		float bump = textureLod( cloud_noise3d, ( q + ldir * 0.5 ) * nf, 0.0 ).g
-			- textureLod( cloud_noise3d, q * nf, 0.0 ).g;
+		float cell_top = max( cc.hv.y, cc.rv.y > 0.2 ? cc.hv.z + CL_ANVIL_DEPTH_KM : cc.hv.y );
+		float hg = clamp( ( p.y - cc.hv.x ) / max( cell_top - cc.hv.x, 0.1 ), 0.0, 1.0 );
+		vec3 q = vec3( p.x - cc.c.x, p.y - cc.hv.x, p.z - cc.c.y ) + cc.noff;
+		float bump = textureLod( cloud_noise3d, ( q + ldir * 0.5 ) * cc.nf, 0.0 ).g
+			- textureLod( cloud_noise3d, q * cc.nf, 0.0 ).g;
 		float direct = clamp( dot( nrm, ldir ) * 0.6 + 0.4 - bump * 1.8, 0.0, 1.0 );
 		direct *= mix( 0.35, 1.0, smoothstep( 0.0, 0.4, hg ) );
-		vec4 sun = cl_tw_sun( max( p.y - hv.w, 0.0 ), sun_alt_deg );
+		vec4 sun = cl_tw_sun( max( p.y - cc.hv.w, 0.0 ), sun_alt_deg );
 		float open = clamp( 0.75 - bump * 2.0, 0.0, 1.0 );
 		stem = vec4( cl_tw_colour( sun, direct, hg, 0.0, open, forward * ( 1.0 - smoothstep( 0.0, 0.5, f ) ) ), a );
 		t_hit = ta;
@@ -775,20 +804,16 @@ vec4 cl_towers_flat( vec3 eye, vec3 cam_pos, vec3 sun_dir, float sun_dist )
 	{
 		if( i >= cloud_cell_count )
 			break;
-		vec2 c;
-		vec2 ca;
-		vec4 hv;
-		vec4 rv;
-		if( !cl_cell( i, ro, wind_u, c, ca, hv, rv ) )
+		ClCell cc;
+		if( !cl_cell( i, ro, wind_u, cc ) )
 			continue;
-		vec3 noff = cl_cell_noff( i );
 		// Rain: the chord through the shaft and one sample at its middle.
 		float t0;
 		float t1;
-		if( int( rv.w + 0.5 ) == CL_GENUS_CB && rv.z > 0.5
-				&& cl_cyl( ro, eye, c, rv.x * CL_TW_SHAFT_R, hv.w, hv.x, t0, t1 ) )
+		if( cl_rain_on( cc ) > 0.01
+				&& cl_cyl( ro, eye, cc.c, cc.rv.x * CL_TW_SHAFT_R, cc.hv.w, cc.hv.x, t0, t1 ) )
 		{
-			float od = cl_rain_density( ro + eye * ( 0.5 * ( t0 + t1 ) ), c, hv, rv, noff ) * ( t1 - t0 );
+			float od = cl_rain_density( ro + eye * ( 0.5 * ( t0 + t1 ) ), cc ) * ( t1 - t0 );
 			float a = 1.0 - exp( -od * CL_TW_SIGMA_RAIN );
 			vec4 sun = cl_tw_sun( 0.5, sun_alt_deg );
 			vec3 col = clouds_bottom_color * mix( 0.3, 0.5, sun.a );
@@ -804,25 +829,25 @@ vec4 cl_towers_flat( vec3 eye, vec3 cam_pos, vec3 sun_dir, float sun_dist )
 			}
 		}
 		// The anvil: one sheet near its top, as thick as the lens is there.
-		if( rv.y > 0.2 && eye.y > 0.004 )
+		if( cc.rv.y > 0.2 && eye.y > 0.004 )
 		{
-			float y = hv.z + CL_ANVIL_DEPTH_KM * 0.85;
+			float y = cc.hv.z + CL_ANVIL_DEPTH_KM * 0.85;
 			float t = ( y - ro.y ) / eye.y;
 			if( t > 0.0 )
 			{
 				vec3 p = ro + eye * t;
-				vec2 d = p.xz - ca;
-				if( dot( d, d ) < rv.y * rv.y * 2.1 )
+				vec2 d = p.xz - cc.ca;
+				if( dot( d, d ) < cc.rv.y * cc.rv.y * CL_TW_ANVIL_REACH * CL_TW_ANVIL_REACH )
 				{
-					float av = cl_anvil_density( p, c, ca, hv, rv, noff );
-					float u = length( d ) / rv.y;
+					float av = cl_anvil_density( p, cc );
+					float u = length( d ) / cc.rv.y;
 					float thick = CL_ANVIL_DEPTH_KM * ( 1.0 - 0.88 * smoothstep( 0.08, 1.0, u ) );
 					float a = 1.0 - exp( -av * CL_TW_SIGMA * CL_TW_ICE * thick / max( eye.y, 0.1 ) );
 					if( a > 0.004 )
 					{
 						float direct = cl_anvil_direct( av, thick * 0.6, ldir, sun_alt_deg );
-						float hg = clamp( ( y - hv.x ) / max( y + 0.4 - hv.x, 0.1 ), 0.0, 1.0 );
-						vec4 sun = cl_tw_sun( max( y - hv.w, 0.0 ), sun_alt_deg );
+						float hg = clamp( ( y - cc.hv.x ) / max( y + 0.4 - cc.hv.x, 0.1 ), 0.0, 1.0 );
+						vec4 sun = cl_tw_sun( max( y - cc.hv.w, 0.0 ), sun_alt_deg );
 						vec3 col = cl_tw_colour( sun, direct, hg, 1.0, 1.0 - av, forward * ( 1.0 - av ) );
 						if( t < t_hit )
 						{
@@ -849,9 +874,32 @@ vec4 cl_towers_flat( vec3 eye, vec3 cam_pos, vec3 sun_dir, float sun_dist )
 	return vec4( acc / alpha, alpha );
 }
 
+// The light of lightning inside the clouds on the cloud along the ray: 0 with none. reach = how far (km) it
+// soaks through the cloud, tight round the channel and faint far out.
+float cl_flash( vec3 cam_pos, vec3 eye, float reach )
+{
+	float o = 0.0;
+	for( int i = 0; i < 2; i++ )
+	{
+		vec4 f = i == 0 ? sky_flash_a : sky_flash_b;
+		if( f.w <= 0.0005 )
+			continue;
+		vec3 v = f.xyz - cam_pos * 0.001;
+		float t = max( dot( v, eye ), 0.0 );
+		vec3 d = v - eye * t;
+		// Far off a pixel is wide: a flash never shrinks to a dot.
+		float r = reach + 0.02 * t;
+		float k = length( d ) / r;
+		o += f.w * ( exp( -k * k ) + 0.13 * exp( -k * 0.8 ) );
+	}
+	return o;
+}
+const vec3 CL_FLASH_COLOR = vec3( 0.70, 0.78, 1.0 );
+
 // A tower's raw ( colour, alpha ) taken through night, storm and haze, as a layer is.
 // th = cl_tower_entry's ( distance, height ), km; airlight = the sky behind, without glare.
-vec4 cl_tower_finish( vec4 tw, vec2 th, float mu, vec3 sun_dir, vec3 sky_color, vec3 airlight, float night_amount )
+// flash = cl_flash's light here: it shows the billows, which is why it goes with the raw colour.
+vec4 cl_tower_finish( vec4 tw, vec2 th, float mu, vec3 sun_dir, vec3 sky_color, vec3 airlight, float night_amount, float flash )
 {
 	if( tw.a < 0.004 )
 		return vec4( 0.0 );
@@ -867,6 +915,11 @@ vec4 cl_tower_finish( vec4 tw, vec2 th, float mu, vec3 sun_dir, vec3 sky_color, 
 	float haze = 1.0 - exp( -dist / ( 70.0 + 14.0 * h ) );
 	haze = max( haze * 0.9, hazard_haze * 0.7 );
 	body = mix( body, airlight, haze );
+	if( flash > 0.0 )
+	{
+		float raw = clamp( dot( tw.rgb, vec3( 0.299, 0.587, 0.114 ) ) * 1.25, 0.0, 1.2 );
+		body += CL_FLASH_COLOR * ( flash * ( 0.1 + 1.7 * raw * raw ) * ( 1.0 - 0.6 * haze ) * mix( 0.12, 1.0, night_amount ) );
+	}
 	float low_fade = smoothstep( 0.0, 0.014, mu - horizon_height );
 	return vec4( body, tw.a * low_fade );
 }
@@ -1163,7 +1216,8 @@ vec3 clouds_layered( vec3 col, vec3 eye, vec3 cam_pos, vec3 sun_dir, vec3 sky_co
 	vec3 halo = vec3( 0.0 );
 	vec3 acc = vec3( 0.0 );     // the cloud light gathered so far
 	float seen = 1.0;           // how much of what lies behind still shows
-	vec4 tower = cl_tower_finish( tower_raw, tower_th, mu, sun_dir, sky_color, airlight, night_amount );
+	bool flashing = sky_flash_a.w + sky_flash_b.w > 0.0005;
+	vec4 tower = cl_tower_finish( tower_raw, tower_th, mu, sun_dir, sky_color, airlight, night_amount, flashing ? cl_flash( cam_pos, eye, 2.8 ) : 0.0 );
 	bool tower_due = tower.a > 0.003;
 	float tower_h = tower_th.x > 0.0 ? tower_th.y : 3.0;
 	// From the lowest layer up, so that a pixel a low deck has closed skips the layers above
@@ -1318,6 +1372,9 @@ vec3 clouds_layered( vec3 col, vec3 eye, vec3 cam_pos, vec3 sun_dir, vec3 sky_co
 		// the distance fog also take: far cloud, the horizon and far ground meet in it.
 		far_col = mix( far_col, mix( weather_air_color, sky_color, clamp( night_amount, 0.0, 1.0 ) * 0.9 ), weather_air );
 		body = mix( body, far_col, haze );
+		// Lightning lights the decks round the storm too: their thin parts most.
+		if( flashing )
+			body += CL_FLASH_COLOR * ( cl_flash( cam_pos, eye, 3.6 ) * mix( 0.5, 0.2, shape.y ) * ( 1.0 - 0.7 * ice ) * ( 1.0 - 0.6 * haze ) * mix( 0.12, 1.0, night_amount ) );
 
 		float alpha = clamp( shape.x, 0.0, 1.0 ) * opacity * below_it * low_fade;
 		acc += body * ( alpha * seen );

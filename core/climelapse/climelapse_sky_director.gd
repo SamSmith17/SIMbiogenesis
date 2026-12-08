@@ -31,6 +31,7 @@ var _ref_sky := Basis.IDENTITY
 var _ref_set := false
 var _ana_day := -1        # analemma day the clock is on (-1 = before the first)
 var _ana_h := NAN         # the instant that day shows
+var _step_s := -1.0       # the video seconds of the last frame (under 0 = not the next one)
 var _cloud_vt := NAN      # the video second the clouds are at (NAN = not started)
 ## A step longer than this is a scrub: the sky of that instant at once.
 const CLOUD_SCRUB_S := 1.0
@@ -127,7 +128,9 @@ func _cloud_step(main: Node, vt: float) -> float:
 	var dt := vt - _cloud_vt if is_finite(_cloud_vt) else -1.0
 	_cloud_vt = vt
 	if dt < 0.0 or dt > CLOUD_SCRUB_S:
+		_step_s = -1.0
 		return -1.0
+	_step_s = dt
 	if dt > 0.0 and main != null and main.has_method("advance_clouds"):
 		main.call("advance_clouds", dt, hours_per_second())
 	return dt
@@ -140,6 +143,13 @@ func place_shadows(main: Node, cam: Camera3D) -> void:
 	if shadow != null and shadow.has_method("set_camera"):
 		shadow.call("set_camera", cam)
 		shadow.call("redraw_now")
+	var rays: Node = main.get_node_or_null("SkyRays") if main != null else null
+	if rays != null:
+		rays.call("set_camera", cam)
+		rays.call("redraw_now")
+	var bolts: Node = main.get_node_or_null("LightningVfx") if main != null else null
+	if bolts != null and bolts.has_method("video_frame"):
+		bolts.call("video_frame", _step_s, hours_per_second(), cam)
 
 
 ## Back to the first frame (the preview looping).
@@ -213,6 +223,12 @@ func end(main: Node) -> void:
 	var shadow := main.get_node_or_null("CloudShadowMap")
 	if shadow != null and shadow.has_method("set_camera"):
 		shadow.call("set_camera", null)
+	var rays := main.get_node_or_null("SkyRays")
+	if rays != null:
+		rays.call("set_camera", null)
+	var bolts := main.get_node_or_null("LightningVfx")
+	if bolts != null and bolts.has_method("clear"):
+		bolts.call("clear")
 	var ss := _stars(main)
 	if ss != null and _prev.has("trails"):
 		ss.star_trails = float(_prev["trails"][0])
