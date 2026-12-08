@@ -72,11 +72,17 @@ static func state_for(id: String, severity: float, source: String = "weather") -
 		"damaging_winds": s = _profile_damaging_winds(sev)
 		"heatwave": s = _profile_heatwave(sev)
 		"storm_surge": s = _profile_storm_surge(sev)
+		"blizzard": s = _profile_blizzard(sev)
+		"ice_storm": s = _profile_ice_storm(sev)
+		"cold_snap": s = _profile_cold_snap(sev)
+		"hailstorm": s = _profile_hailstorm(sev)
+		"thunderstorm": s = _profile_thunderstorm(sev)
 		_: return HazardState.blank()
 	s["id"] = id
 	s["label"] = HazardCatalog.display_name(id)
 	s["severity"] = sev
 	s["source"] = source
+	s["take_cover"] = bool(s["shelter_required"]) and HazardCatalog.shelters_people(id)
 	return HazardState.sanitize(s)
 
 
@@ -138,6 +144,11 @@ static func evaluate(id: String, sample: Dictionary) -> float:
 		"damaging_winds": return evaluate_damaging_winds(sample)
 		"heatwave": return evaluate_heatwave(sample)
 		"storm_surge": return evaluate_storm_surge(sample)
+		"blizzard": return evaluate_blizzard(sample)
+		"ice_storm": return evaluate_ice_storm(sample)
+		"cold_snap": return evaluate_cold_snap(sample)
+		"hailstorm": return evaluate_hailstorm(sample)
+		"thunderstorm": return evaluate_thunderstorm(sample)
 	return 0.0
 
 
@@ -369,6 +380,336 @@ static func evaluate_heatwave(sample: Dictionary) -> float:
 	return clampf(sev, 0.0, 1.0)
 
 
+## The wind chill only `share` of these hours are colder than (NAN for none).
+static func cold_site_threshold(chills: PackedFloat32Array, share: float = COLD_SITE_SHARE) -> float:
+	if chills.is_empty():
+		return NAN
+	var c := chills.duplicate()
+	c.sort()
+	return c[clampi(int(floorf(share * c.size())), 0, c.size() - 1)]
+
+
+## --- winter and convective hazards (F-048 slice 1a) ---------------------------
+##
+## Rules and consequences only: the whiteout, hail and glaze LOOK is slice 1b.
+## Every function here is pure in its sample, with no state, no timer and no
+## randomness, so each scrubs backwards. A missing driver reads NAN and gives 0:
+## nothing is invented. Sample keys added to the ones listed at the top of this
+## file: snow_cm_h, snow_depth_m, ice_mm (see ice_accretion_mm), cold_threshold_c,
+## wcode, cape, li, fzl_m, showers_mmh, dew_c, cloud_low, doy, lat_deg,
+## local_hour, severe_alert (an SV alert covers this instant).
+
+## NWS blizzard: sustained wind or FREQUENT gusts of 35 mph (15.6 m/s) or more,
+## with considerable falling or blowing snow reducing visibility to under a
+## quarter mile (400 m) for 3 hours or more (NWS Directive 10-513). Open-Meteo
+## gives an hourly mean wind and the hour's PEAK gust, so a gust counts at
+## BLIZZARD_GUST_WEIGHT of itself (estimate).
+const BLIZZARD_WIND_NWS_MS := 15.6
+## Wind at which snow starts to blow at all. Li & Pomeroy (1997) put the
+## 10 m threshold for dry snow near 7-8 m/s. Not a data-sheet value for any
+## one site: an estimate for the start of the ramp.
+const BLIZZARD_WIND_ONSET_MS := 8.0
+## Wind at which the wind term is full (estimate; ~49 mph).
+const BLIZZARD_WIND_FULL_MS := 22.0
+## Wind term at the NWS criterion: a warning-level blizzard (estimate).
+const BLIZZARD_AT_NWS := 0.7
+const BLIZZARD_GUST_WEIGHT := 0.8
+## Fresh snow, cm/h, that is a full supply of falling snow (estimate; NWS
+## calls 1 in/h = 2.5 cm/h heavy snow; blowing snow supplies the rest).
+const BLIZZARD_SNOW_FULL_CM_H := 1.5
+## Ground blizzard: settled snow at least 10 cm deep and air at or below -3 C
+## (dry snow, estimate) can blow with no snow falling, but only part as thick.
+const BLOWING_SNOW_MIN_DEPTH_M := 0.10
+const BLOWING_SNOW_MAX_TEMP_C := -3.0
+const BLOWING_SNOW_CAP := 0.6
+## Visibility at warning level: a quarter mile (NWS blizzard definition).
+const BLIZZARD_VIS_WARN_M := 400.0
+const BLIZZARD_VIS_FULL_M := 100.0
+
+## Open-Meteo: "7 cm of snow = 10 mm of water", i.e. 0.7 cm of snowfall per mm.
+const SNOW_CM_PER_MM_WATER := 0.7
+
+## Ice storm. The NWS Ice Storm Warning criterion is ice accretion of 1/4 inch
+## (6.35 mm) or more; the Sperry-Piltz Ice Accumulation index calls 1/2 inch
+## widespread damage. Accretion is a pure function of the previous
+## ICE_WINDOW_H hours (ice_accretion_mm), never a stored total.
+const ICE_WINDOW_H := 36
+## Ice as a share of the freezing liquid precipitation (estimate: a horizontal
+## surface keeps nearly all of it, a wire or branch well under half; Jones 1998).
+const ICE_ACCRETION_FRACTION := 0.5
+## Ice lost per degree-hour above freezing, mm (estimate).
+const ICE_MELT_MM_PER_C_H := 0.25
+## Freezing rain needs air at or below this, C (estimate: a degree above the
+## wet-bulb test, as the surface can be colder than the 2 m air). Below
+## ICE_MIN_AIR_C the precipitation is overwhelmingly snow or ice pellets.
+const ICE_MAX_AIR_C := 1.5
+const ICE_MIN_AIR_C := -10.0
+## A model that says freezing rain/drizzle (WMO 56, 57, 66, 67) is believed up
+## to this air temperature, C.
+const ICE_CODE_MAX_AIR_C := 3.0
+const ICE_ONSET_MM := 0.5
+const ICE_WARNING_MM := 6.35
+const ICE_FULL_MM := 12.7
+## Severity at the NWS warning amount (estimate).
+const ICE_AT_WARNING := 0.65
+
+## Cold snap, judged against the SITE's winters (a mirror of the heatwave's
+## site threshold) and against absolute frostbite danger. Wind chill is the
+## NWS / Environment Canada 2001 formula (valid at or below 10 C and above
+## 4.8 km/h). The site threshold is the wind chill only COLD_SITE_SHARE of the
+## site's year is colder than (the director supplies it). A percentile, not the
+## year's coldest hour: measured from the coldest hour, every year peaked at the
+## same severity and Houston's February 2021 read like a frosty night in Portugal.
+const COLD_SITE_SHARE := 0.02
+const COLD_THRESHOLD_DEFAULT_C := -20.0
+const COLD_FULL_UNDERSHOOT_C := 15.0
+## Cold only counts below freezing: a tropical site's coolest night is not a
+## cold snap, however unusual for it.
+const COLD_REL_MAX_C := 0.0
+## Environment Canada: frostbite risk in 30 minutes starts near a wind chill of
+## -28 C; -48 C is frostbite in about 2 minutes.
+const COLD_FROSTBITE_C := -28.0
+const COLD_EXTREME_C := -48.0
+## However unusual the cold is for the site, it is only as bad as the cold itself:
+## the cap climbs from this at a wind chill of 0 C to 1 at the frostbite line
+## (estimate). A first frost in the desert is a light cold snap, not a deadly one.
+const COLD_CAP_AT_FREEZING := 0.15
+
+## Thunderstorm. Evidence only: weather code 95/96/99 (forecast window), or the
+## CloudDeck convective call (CAPE and lifted index when they exist, else its
+## cautious rain-rate proxy on an archive day). Severity by evidence (estimates):
+const THUNDER_CODE_SEV := {95: 0.5, 96: 0.7, 99: 0.9}
+const THUNDER_CAPE_SCALE := 0.8
+## An archive day has no CAPE or code, so a proxy storm is only ever modest.
+const THUNDER_PROXY_CAP := 0.35
+## The NWS Severe Thunderstorm criterion: gusts of 58 mph (25.9 m/s).
+const THUNDER_SEVERE_GUST_MS := 25.9
+const THUNDER_GUST_ONSET_MS := 15.0
+
+## Hail. SV warnings never raise it (they are the thunderstorm). Measured
+## evidence: weather code 96 (hail) or 99 (heavy hail), or CAPE of at least
+## HAIL_CAPE_ONSET_J with convective rain. Large hail needs strong instability
+## (about 2000 J/kg and more; Johnson & Sugden 2014 reviews it); the numbers are
+## estimates. An SV warning in force eases the CAPE onset.
+const HAIL_CODE_SEV := {96: 0.45, 99: 0.8}
+const HAIL_CAPE_ONSET_J := 1500.0
+const HAIL_CAPE_ONSET_ALERT_J := 1000.0
+const HAIL_CAPE_SPAN_J := 3000.0
+const HAIL_CAPE_MAX_SEV := 0.8
+## Freezing level (Open-Meteo gives it above SEA level): above this, hail has a
+## long warm layer to melt in and counts for less (estimate).
+const HAIL_FZL_FULL_M := 3500.0
+const HAIL_FZL_SPAN_M := 3000.0
+const HAIL_FZL_MIN_FACTOR := 0.3
+## Rain that makes CAPE a storm and not a quiet unstable day, mm/h (estimate).
+const HAIL_RAIN_MIN_MMH := 1.0
+
+
+## Stull (2011), "Wet-Bulb Temperature from Relative Humidity and Air
+## Temperature", J. Appl. Meteor. Climatol. 50: within 0.3 C for RH 5-99 % and
+## T -20..50 C at sea-level pressure. T in C, RH in percent.
+static func wet_bulb_c(t_c: float, rh_pct: float) -> float:
+	if not is_finite(t_c) or not is_finite(rh_pct):
+		return NAN
+	var rh := clampf(rh_pct, 5.0, 99.0)
+	return t_c * atan(0.151977 * sqrt(rh + 8.313659)) + atan(t_c + rh) \
+		- atan(rh - 1.676331) + 0.00391838 * pow(rh, 1.5) * atan(0.023101 * rh) - 4.686035
+
+
+## NWS / Environment Canada wind chill (2001): 13.12 + 0.6215 T - 11.37 V^0.16
+## + 0.3965 T V^0.16, T in C, V in km/h at 10 m. Only defined for T <= 10 C and
+## V > 4.8 km/h; elsewhere the air temperature itself. NAN wind = calm.
+static func wind_chill_c(t_c: float, wind_ms: float) -> float:
+	if not is_finite(t_c):
+		return NAN
+	var v := wind_ms * 3.6 if is_finite(wind_ms) else 0.0
+	if t_c > 10.0 or v <= 4.8:
+		return t_c
+	var vp := pow(v, 0.16)
+	return 13.12 + 0.6215 * t_c - 11.37 * vp + 0.3965 * t_c * vp
+
+
+## Blizzard = a wind term times a snow term. A windless snowfall is not a
+## blizzard (term 0), and neither is wind with nothing to blow.
+static func evaluate_blizzard(sample: Dictionary) -> float:
+	var wind := _num(sample, "wind_ms")
+	if not is_finite(wind):
+		return 0.0
+	var gust := _num(sample, "gust_ms")
+	var eff := wind
+	if is_finite(gust):
+		eff = maxf(wind, gust * BLIZZARD_GUST_WEIGHT)
+	var wterm := 0.0
+	if eff > BLIZZARD_WIND_ONSET_MS:
+		if eff <= BLIZZARD_WIND_NWS_MS:
+			wterm = BLIZZARD_AT_NWS * (eff - BLIZZARD_WIND_ONSET_MS) \
+				/ (BLIZZARD_WIND_NWS_MS - BLIZZARD_WIND_ONSET_MS)
+		else:
+			wterm = lerpf(BLIZZARD_AT_NWS, 1.0, clampf((eff - BLIZZARD_WIND_NWS_MS)
+				/ (BLIZZARD_WIND_FULL_MS - BLIZZARD_WIND_NWS_MS), 0.0, 1.0))
+	if wterm <= 0.0:
+		return 0.0
+	var snow := 0.0
+	var falling := _num(sample, "snow_cm_h")
+	if is_finite(falling) and falling > 0.0:
+		snow = clampf(falling / BLIZZARD_SNOW_FULL_CM_H, 0.0, 1.0)
+	var depth := _num(sample, "snow_depth_m")
+	var t := _num(sample, "temp_c")
+	if is_finite(depth) and is_finite(t) and depth >= BLOWING_SNOW_MIN_DEPTH_M \
+			and t <= BLOWING_SNOW_MAX_TEMP_C:
+		snow = maxf(snow, BLOWING_SNOW_CAP)
+	return clampf(wterm * snow, 0.0, 1.0)
+
+
+## Is liquid precipitation freezing on contact at this hour? A model's own
+## freezing rain / drizzle code is believed to ICE_CODE_MAX_AIR_C; otherwise the
+## wet-bulb (air temperature when humidity is missing) must be at or below 0 C
+## while the air is within [ICE_MIN_AIR_C, ICE_MAX_AIR_C].
+static func freezing_hour(t_c: float, rh_pct: float, zr_code: bool) -> bool:
+	if not is_finite(t_c):
+		return false
+	if zr_code:
+		return t_c <= ICE_CODE_MAX_AIR_C
+	if t_c < ICE_MIN_AIR_C or t_c > ICE_MAX_AIR_C:
+		return false
+	var tw := wet_bulb_c(t_c, rh_pct)
+	if not is_finite(tw):
+		tw = t_c
+	return tw <= 0.0
+
+
+## One hour's contribution to ice: Vector2(ice added mm, degrees above 0 C).
+## Liquid precipitation = total precipitation less the water in the snowfall
+## (snowfall cm / 0.7). With no snowfall reading and no freezing-rain code the
+## liquid is unknown and counts as none: NOTHING is invented from a total.
+static func ice_hour_terms(precip_mm: float, snow_cm: float, t_c: float,
+		rh_pct: float, wcode: float) -> Vector2:
+	if not is_finite(t_c):
+		return Vector2.ZERO
+	var melt := maxf(t_c, 0.0)
+	if not is_finite(precip_mm) or precip_mm <= 0.0:
+		return Vector2(0.0, melt)
+	var code := int(wcode) if is_finite(wcode) else -1
+	var zr := code == 56 or code == 57 or code == 66 or code == 67
+	var liquid := 0.0
+	if zr:
+		liquid = precip_mm
+	elif is_finite(snow_cm):
+		liquid = maxf(precip_mm - maxf(snow_cm, 0.0) / SNOW_CM_PER_MM_WATER, 0.0)
+	if liquid <= 0.0 or not freezing_hour(t_c, rh_pct, zr):
+		return Vector2(0.0, melt)
+	return Vector2(liquid * ICE_ACCRETION_FRACTION, melt)
+
+
+## Ice on the surfaces now, mm, from the hourly terms OLDEST FIRST (the director
+## supplies the last ICE_WINDOW_H + 1 hours, the current one last). Melt is
+## taken before an hour's ice is added; the total never goes under 0.
+static func ice_accretion_mm(terms: Array) -> float:
+	var ice := 0.0
+	for tv: Variant in terms:
+		var v: Vector2 = tv if tv is Vector2 else Vector2.ZERO
+		ice = maxf(ice - v.y * ICE_MELT_MM_PER_C_H, 0.0) + maxf(v.x, 0.0)
+	return ice
+
+
+## Ice storm severity from the accretion `ice_mm`: 0 under ICE_ONSET_MM, 0.65 at
+## the NWS warning amount (1/4 in), 1.0 at 1/2 in. A missing amount is 0.
+static func evaluate_ice_storm(sample: Dictionary) -> float:
+	var ice := _num(sample, "ice_mm")
+	if not is_finite(ice) or ice <= ICE_ONSET_MM:
+		return 0.0
+	if ice <= ICE_WARNING_MM:
+		return ICE_AT_WARNING * (ice - ICE_ONSET_MM) / (ICE_WARNING_MM - ICE_ONSET_MM)
+	return lerpf(ICE_AT_WARNING, 1.0,
+		clampf((ice - ICE_WARNING_MM) / (ICE_FULL_MM - ICE_WARNING_MM), 0.0, 1.0))
+
+
+## Cold snap: the wind chill against the site's own cold threshold, and only
+## below freezing; absolute frostbite danger lifts it (never lowers it).
+static func evaluate_cold_snap(sample: Dictionary) -> float:
+	var t := _num(sample, "temp_c")
+	if not is_finite(t):
+		return 0.0
+	var chill := wind_chill_c(t, _num(sample, "wind_ms"))
+	if not is_finite(chill) or chill > COLD_REL_MAX_C:
+		return 0.0
+	var thr := _num(sample, "cold_threshold_c")
+	if not is_finite(thr):
+		thr = COLD_THRESHOLD_DEFAULT_C
+	thr = minf(thr, COLD_REL_MAX_C)
+	var rel := clampf((thr - chill) / COLD_FULL_UNDERSHOOT_C, 0.0, 1.0)
+	if rel <= 0.0:
+		return 0.0
+	rel = minf(rel, lerpf(COLD_CAP_AT_FREEZING, 1.0, clampf(chill / COLD_FROSTBITE_C, 0.0, 1.0)))
+	var danger := clampf((COLD_FROSTBITE_C - chill) / (COLD_FROSTBITE_C - COLD_EXTREME_C), 0.0, 1.0)
+	return maxf(rel, danger)
+
+
+## The sample as CloudDeck's convective rule wants it (so thunderstorms and the
+## storm clouds in the sky are one decision).
+static func _convective_input(sample: Dictionary) -> Dictionary:
+	return {
+		"t_c": _num(sample, "temp_c"), "td_c": _num(sample, "dew_c"),
+		"precip_mmh": _num(sample, "rain_mmh"), "showers_mmh": _num(sample, "showers_mmh"),
+		"cc_low": _num(sample, "cloud_low"), "cape": _num(sample, "cape"),
+		"li": _num(sample, "li"), "wcode": _num(sample, "wcode"),
+		"doy": _num(sample, "doy"), "lat_deg": _num(sample, "lat_deg"),
+		"local_hour": _num(sample, "local_hour"),
+	}
+
+
+## Thunderstorm severity from evidence: the weather code, else CloudDeck's
+## convective call (CAPE / lifted index, or the rain-rate proxy capped at
+## THUNDER_PROXY_CAP). Strong gusts inside it lift it toward the NWS severe
+## criterion (58 mph). No evidence = 0, however windy.
+static func evaluate_thunderstorm(sample: Dictionary) -> float:
+	var call := CloudDeck.convective_call(_convective_input(sample))
+	if not bool(call.get("cb", false)):
+		return 0.0
+	var wc := _num(sample, "wcode")
+	var code := int(wc) if is_finite(wc) else -1
+	var sev := 0.0
+	if THUNDER_CODE_SEV.has(code):
+		sev = float(THUNDER_CODE_SEV[code])
+	elif bool(call.get("model_conv", false)):
+		sev = float(call.get("level", 0.0)) * THUNDER_CAPE_SCALE
+	else:
+		sev = minf(float(call.get("level", 0.0)) * THUNDER_CAPE_SCALE, THUNDER_PROXY_CAP)
+	if sev <= 0.0:
+		return 0.0
+	var gust := _num(sample, "gust_ms")
+	if is_finite(gust) and gust > THUNDER_GUST_ONSET_MS:
+		var g := clampf((gust - THUNDER_GUST_ONSET_MS) / (THUNDER_SEVERE_GUST_MS - THUNDER_GUST_ONSET_MS), 0.0, 1.0)
+		sev = maxf(sev, lerpf(0.3, 0.8, g))
+	return clampf(sev, 0.0, 1.0)
+
+
+## Hail severity from measured evidence only (see the constants). A warning
+## alone never gets here: the catalog gives hail no VTEC codes.
+static func evaluate_hailstorm(sample: Dictionary) -> float:
+	var sev := 0.0
+	var wc := _num(sample, "wcode")
+	var code := int(wc) if is_finite(wc) else -1
+	if HAIL_CODE_SEV.has(code):
+		sev = float(HAIL_CODE_SEV[code])
+	var cape := _num(sample, "cape")
+	if is_finite(cape):
+		var rain := maxf(_num(sample, "rain_mmh") if is_finite(_num(sample, "rain_mmh")) else 0.0, 0.0)
+		var showers := maxf(_num(sample, "showers_mmh") if is_finite(_num(sample, "showers_mmh")) else 0.0, 0.0)
+		if rain >= HAIL_RAIN_MIN_MMH or showers > 0.0:
+			var onset := HAIL_CAPE_ONSET_ALERT_J if bool(sample.get("severe_alert", false)) \
+				else HAIL_CAPE_ONSET_J
+			if cape >= onset:
+				var s := clampf((cape - onset) / HAIL_CAPE_SPAN_J, 0.0, 1.0) * HAIL_CAPE_MAX_SEV
+				s = maxf(s, 0.15)
+				var fzl := _num(sample, "fzl_m")
+				if is_finite(fzl):
+					s *= clampf(1.0 - (fzl - HAIL_FZL_FULL_M) / HAIL_FZL_SPAN_M,
+						HAIL_FZL_MIN_FACTOR, 1.0)
+				sev = maxf(sev, s)
+	return clampf(sev, 0.0, 1.0)
+
+
 ## PM2.5 / PM10 — the fine-mode fraction that tells smoke from dust. NAN when
 ## either is missing or PM10 is zero.
 static func _fine_fraction(sample: Dictionary) -> float:
@@ -544,6 +885,99 @@ static func _profile_storm_surge(sev: float) -> Dictionary:
 	s["haze_strength"] = 0.22 * sev
 	s["haze_color"] = Color(0.70, 0.74, 0.78)
 	s["shelter_required"] = sev >= 0.85
+	return s
+
+
+## Visibility through falling and blowing snow, m: 400 m (a quarter mile, the
+## NWS blizzard definition) at severity BLIZZARD_AT_NWS, 100 m at 1.0, and a
+## smooth log-linear fall from clear air below it. Optics only, kept sober: the
+## drifting-snow look is slice 1b.
+static func _whiteout_visibility(sev: float) -> float:
+	var clear := HazardState.CLEAR_VISIBILITY_M
+	if sev <= 0.0:
+		return clear
+	if sev < BLIZZARD_AT_NWS:
+		return clear * pow(BLIZZARD_VIS_WARN_M / clear, sev / BLIZZARD_AT_NWS)
+	return BLIZZARD_VIS_WARN_M * pow(BLIZZARD_VIS_FULL_M / BLIZZARD_VIS_WARN_M,
+		(sev - BLIZZARD_AT_NWS) / (1.0 - BLIZZARD_AT_NWS))
+
+
+## Blizzard. Cold, windy and nearly opaque with snow. Consequences: cold
+## (thermal_stress < 0), shelter, a little extra wind (the measured wind is
+## already high), the look-only wind floors, and a modest turbine derate for
+## rime. NO energy factors: measured sunshine already holds the cloud and snow.
+static func _profile_blizzard(sev: float) -> Dictionary:
+	var s := HazardState.blank()
+	s["thermal_stress"] = -0.6 * sev
+	s["visibility_m"] = _whiteout_visibility(sev)
+	s["haze_strength"] = 0.55 * sev
+	s["haze_color"] = Color(0.86, 0.89, 0.93)
+	s["wind_mult"] = lerpf(1.0, 1.15, sev)
+	s["gust_mult"] = lerpf(1.0, 1.3, sev)
+	s["turbulence"] = 0.5 * sev
+	var look := smoothstep(0.0, LOOK_FLOOR_RAMP_SEV, sev)
+	s["wind_look_floor_ms"] = lerpf(BLIZZARD_WIND_ONSET_MS, BLIZZARD_WIND_FULL_MS, sev) * look
+	s["gust_look_floor_ms"] = lerpf(BLIZZARD_WIND_ONSET_MS * 1.5, BLIZZARD_WIND_FULL_MS * 1.4, sev) * look
+	s["wind_derate"] = clampf((sev - 0.6) / 0.4, 0.0, 1.0) * 0.5
+	s["shelter_required"] = sev >= 0.5
+	return s
+
+
+## Ice storm. Glazed, still and hushed: a thin grey haze, a little cold, and the
+## one effect that stops a turbine, ice on the blades. Nothing breaks.
+static func _profile_ice_storm(sev: float) -> Dictionary:
+	var s := HazardState.blank()
+	s["thermal_stress"] = -0.35 * sev
+	s["visibility_m"] = lerpf(HazardState.CLEAR_VISIBILITY_M, 8000.0, sev)
+	s["haze_strength"] = 0.15 * sev
+	s["haze_color"] = Color(0.78, 0.82, 0.88)
+	s["wind_mult"] = lerpf(1.0, 1.1, sev)
+	s["wind_derate"] = clampf((sev - 0.1) / 0.5, 0.0, 1.0)
+	s["shelter_required"] = sev >= 0.5
+	return s
+
+
+## Cold snap. Lives in the thermal channel; the only optical touch is a faint
+## clear-cold haze (ice fog and diamond dust).
+static func _profile_cold_snap(sev: float) -> Dictionary:
+	var s := HazardState.blank()
+	s["thermal_stress"] = -sev
+	s["visibility_m"] = lerpf(HazardState.CLEAR_VISIBILITY_M, 30000.0, sev)
+	s["haze_strength"] = 0.1 * sev
+	s["haze_color"] = Color(0.80, 0.85, 0.92)
+	s["shelter_required"] = sev >= 0.6
+	return s
+
+
+## Hail. A short dark spell inside a thunderstorm: reduced sight, strong gusts,
+## people under cover. Nothing in the world is damaged (the user's rule).
+static func _profile_hailstorm(sev: float) -> Dictionary:
+	var s := HazardState.blank()
+	s["visibility_m"] = lerpf(HazardState.CLEAR_VISIBILITY_M, 5000.0, sev)
+	s["haze_strength"] = 0.2 * sev
+	s["haze_color"] = Color(0.58, 0.60, 0.64)
+	s["wind_mult"] = lerpf(1.0, 1.25, sev)
+	s["gust_mult"] = lerpf(1.0, 1.5, sev)
+	s["turbulence"] = 0.6 * sev
+	s["shelter_required"] = sev >= 0.4
+	return s
+
+
+## Severe thunderstorm: a rain curtain, strong gusts, cover. The look-only wind
+## floors ease in like damaging winds, so a calm archive hour still sways the trees.
+static func _profile_thunderstorm(sev: float) -> Dictionary:
+	var s := HazardState.blank()
+	s["visibility_m"] = lerpf(HazardState.CLEAR_VISIBILITY_M, 4000.0, sev)
+	s["haze_strength"] = 0.25 * sev
+	s["haze_color"] = Color(0.50, 0.52, 0.56)
+	s["wind_mult"] = lerpf(1.0, 1.5, sev)
+	s["gust_mult"] = lerpf(1.0, 2.0, sev)
+	s["turbulence"] = sev
+	var look := smoothstep(0.0, LOOK_FLOOR_RAMP_SEV, sev)
+	s["wind_look_floor_ms"] = lerpf(8.0, 20.0, sev) * look
+	s["gust_look_floor_ms"] = lerpf(THUNDER_GUST_ONSET_MS - 3.0, THUNDER_SEVERE_GUST_MS + 4.0, sev) * look
+	s["wind_derate"] = clampf((sev - 0.7) / 0.3, 0.0, 1.0) * 0.5
+	s["shelter_required"] = sev >= 0.45
 	return s
 
 

@@ -96,6 +96,15 @@ var _profile_ready := false
 ## heatwave in Portland and a Tuesday in Phoenix, so an absolute threshold would
 ## either never fire in one place or never stop firing in the other.
 var _heat_threshold_c := NAN
+## Same for cold (F-048 1a): the wind chill only 2 % of the site's year is
+## colder than (HazardEvaluators.cold_site_threshold). NAN until the profile is built.
+var _cold_threshold_c := NAN
+## Ice-storm bookkeeping. Whole hour -> Vector2(ice added mm, degrees above
+## freezing) for that hour, and whole hour -> the ice on the ground then (the
+## sum over the last ICE_WINDOW_H hours). Both pure in the loaded weather,
+## cleared with the memo.
+var _ice_term_cache: Dictionary = {}
+var _ice_cache: Dictionary = {}
 ## Dust erodibility of the site's ground (HazardEvaluators.dust_ground_factor of
 ## its annual rainfall), set with the risk profile. NAN until then = 1.0.
 var _dust_ground := NAN
@@ -105,6 +114,9 @@ var _dust_ground := NAN
 var _rain_window_cache: Dictionary = {}
 ## The weather and air-quality data the memo was worked out from.
 var _data_sig := ""
+
+## Hazards layer 3 (climatology synthesis) never invents. See _resolve_hazard.
+const NO_SYNTHESIS: Array[String] = ["blizzard", "ice_storm", "cold_snap", "hailstorm", "thunderstorm"]
 
 ## Manual override: {id, severity, from_abs, to_abs}. Never persisted — this is
 ## a testing/storytelling affordance, and a forced hazard surviving a reload
@@ -123,6 +135,11 @@ func _ready() -> void:
 	var svc := _alert_service()
 	if svc != null and svc.has_signal("all_hist_years_ready"):
 		svc.all_hist_years_ready.connect(_on_zone_history_ready)
+	# A sky month (weather code, CAPE) arriving changes what hail, thunder and
+	# freezing rain can see; the director only ever PEEKS at them.
+	var wsv := get_node_or_null("/root/WeatherService")
+	if wsv != null and wsv.has_signal("sky_weather_ready"):
+		wsv.sky_weather_ready.connect(_on_sky_weather_ready)
 
 
 func _process(delta: float) -> void:
@@ -227,10 +244,22 @@ func set_enabled(on: bool) -> void:
 ## or loaded data — a cached severity outliving its inputs is the one way a pure
 ## function can still go wrong.
 func invalidate() -> void:
+	_drop_caches()
+	# A live state stands for one more frame and is then worked out again. It
+	# used to go blank until the next tick, so a storm blinked off for up to a
+	# quarter second whenever alert history or weather data arrived.
+	_tick_acc = TICK_INTERVAL
+	if not is_inside_tree() or (not is_enabled() and _forced.is_empty()):
+		_state = HazardState.blank()
+
+
+## The worked-out answers only.
+func _drop_caches() -> void:
 	_memo.clear()
 	_memo_keys.clear()
 	_rain_window_cache.clear()
-	_state = HazardState.blank()
+	_ice_term_cache.clear()
+	_ice_cache.clear()
 
 
 ## Force a hazard on for a window starting now — the review affordance that
@@ -334,6 +363,7 @@ func refresh_risk_profile() -> void:
 	# top of the ordinary range, and a heatwave is what exceeds it.
 	var smax := float(stats.get("summer_max_c", NAN))
 	_heat_threshold_c = (smax - 4.0) if is_finite(smax) else NAN
+	_cold_threshold_c = float(stats.get("cold_chill_c", NAN))
 	_dust_ground = HazardEvaluators.dust_ground_factor(
 		float(stats.get("annual_precip_mm", NAN)))
 	var climo := HazardRiskProfile.from_climatology(stats)
@@ -378,7 +408,11 @@ func _resolve_hazard(id: String, abs_hours: float, sample: Dictionary) -> Dictio
 	# at this instant (not merely no event). Synthesising onto a day we can
 	# actually measure would invent smoke over a verifiably clean sky.
 	# Storm surge is the Coast's sea level: never synthesised.
-	if sev <= 0.005 and not surge and not bool(sample.get("has_data", false)):
+	# The winter and convective hazards are never synthesised: a blizzard needs
+	# real snow and wind, hail and thunder need real evidence, and a climatology
+	# roll cannot tell July from January or a freezing site from a tropical one.
+	if sev <= 0.005 and not surge and not NO_SYNTHESIS.has(id) \
+			and not bool(sample.get("has_data", false)):
 		sev = _climatology_severity(id, abs_hours)
 		if sev > 0.005:
 			source = "climatology"
@@ -471,6 +505,21 @@ func _sample_at(abs_hours: float) -> Dictionary:
 		out["rain_mmh"] = float(ws.call("rain_rate_mmh", month, day, hour, year))
 		out["humidity_pct"] = float(ws.call("humidity_pct", month, day, hour, year))
 		out["has_data"] = true
+		# Winter and convective drivers (F-048 1a). The sky ones are PEEKED: never
+		# a month fetch from here (a year scan would ask for twelve), so on an
+		# archive day without a cached month they read NAN and give 0.
+		out["snow_cm_h"] = float(ws.call("snowfall_cm", month, day, hour, year))
+		out["snow_depth_m"] = float(ws.call("snow_depth_m", month, day, hour, year))
+		out["dew_c"] = float(ws.call("dew_point_c", month, day, hour, year))
+		out["cloud_low"] = float(ws.call("low_cloud_frac", month, day, hour, year))
+		out["wcode"] = _sky_peek(ws, "weather_code", month, day, hour, year, true)
+		out["cape"] = _sky_peek(ws, "cape", month, day, hour, year, false)
+		out["li"] = _sky_peek(ws, "lifted_index", month, day, hour, year, false)
+		out["fzl_m"] = _sky_peek(ws, "freezing_level_height", month, day, hour, year, false)
+		out["showers_mmh"] = _sky_peek(ws, "showers", month, day, hour, year, false)
+		out["local_hour"] = hour
+		out["doy"] = float(_scratch_clock._calculate_day_of_year(month, day, year))
+		out["ice_mm"] = _ice_mm(ws, abs_hours)
 		# Wind-blown dust: the dry-ground gate and the player's threshold.
 		out["rain_prev_mm"] = _rain_prev_mm(ws, abs_hours)
 		out["dust_wind_threshold_ms"] = ExtremeWeatherPrefs.dust_wind_threshold_ms()
@@ -478,6 +527,15 @@ func _sample_at(abs_hours: float) -> Dictionary:
 			and is_finite(_dust_ground)) else 1.0
 	if is_finite(_heat_threshold_c):
 		out["heat_threshold_c"] = _heat_threshold_c
+	if is_finite(_cold_threshold_c):
+		out["cold_threshold_c"] = _cold_threshold_c
+	if _main_node != null and is_instance_valid(_main_node):
+		var latv: Variant = _main_node.get("latitude")
+		if latv != null:
+			out["lat_deg"] = float(latv)
+	# A Severe Thunderstorm alert in force eases hail's evidence bar (it cannot
+	# make hail by itself: the catalog gives hail no alert codes).
+	out["severe_alert"] = not _span_covering("thunderstorm", abs_hours).is_empty()
 	# The sea (F-005): total water level and flood thresholds.
 	var coast := _coast_service()
 	if coast != null:
@@ -517,6 +575,52 @@ func _rain_prev_mm(ws: Node, abs_hours: float) -> float:
 	if _rain_window_cache.size() > 4096:
 		_rain_window_cache.clear()
 	_rain_window_cache[hour_key] = mm
+	return mm
+
+
+## A sky-sidecar value that never starts a download (WeatherService.sky_sample_cached).
+func _sky_peek(ws: Node, var_name: String, month: int, day: int, hour: float, year: int,
+		nearest: bool) -> float:
+	if not ws.has_method("sky_sample_cached"):
+		return NAN
+	return float(ws.call("sky_sample_cached", var_name, month, day, hour, nearest, year))
+
+
+## One whole hour's ice terms (HazardEvaluators.ice_hour_terms), cached.
+func _ice_terms_at(ws: Node, hour_key: int) -> Vector2:
+	if _ice_term_cache.has(hour_key):
+		return _ice_term_cache[hour_key]
+	var d: Dictionary = _scratch_clock.abs_hours_to_date(float(hour_key))
+	var mo := int(d.get("month", 6))
+	var dy := int(d.get("day", 15))
+	var hr := float(d.get("day_time", 12.0))
+	var yr := int(d.get("year", 0))
+	var terms := HazardEvaluators.ice_hour_terms(
+		float(ws.call("rain_rate_mmh", mo, dy, hr, yr)),
+		float(ws.call("snowfall_cm", mo, dy, hr, yr)),
+		float(ws.call("temperature_c", mo, dy, hr, yr)),
+		float(ws.call("humidity_pct", mo, dy, hr, yr)),
+		_sky_peek(ws, "weather_code", mo, dy, hr, yr, true))
+	if _ice_term_cache.size() > 16384:
+		_ice_term_cache.clear()
+	_ice_term_cache[hour_key] = terms
+	return terms
+
+
+## Ice on the surfaces at the whole hour containing `abs_hours`: accretion over
+## the last ICE_WINDOW_H hours (HazardEvaluators.ice_accretion_mm). A pure
+## function of the loaded weather, so it scrubs backwards.
+func _ice_mm(ws: Node, abs_hours: float) -> float:
+	var hour_key := floori(abs_hours)
+	if _ice_cache.has(hour_key):
+		return float(_ice_cache[hour_key])
+	var terms: Array = []
+	for k in range(HazardEvaluators.ICE_WINDOW_H, -1, -1):
+		terms.append(_ice_terms_at(ws, hour_key - k))
+	var mm := HazardEvaluators.ice_accretion_mm(terms)
+	if _ice_cache.size() > 8192:
+		_ice_cache.clear()
+	_ice_cache[hour_key] = mm
 	return mm
 
 
@@ -655,8 +759,8 @@ func _build_span_index(ugc: String) -> void:
 				_spans[id] = []
 			(_spans[id] as Array).append({
 				"id": id, "from_abs": a, "to_abs": b,
-				"base": HazardCatalog.severity_for_significance(
-					str(row.get("significance", ""))),
+				"base": HazardCatalog.alert_base(str(row.get("phenomena", "")),
+					str(row.get("significance", "")), str(row.get("event", ""))),
 			})
 
 	# NwsAlertService converts IEM timestamps through Main's clock and returns
@@ -737,7 +841,12 @@ func _on_location_changed(_lat: float, _lon: float) -> void:
 	_climo_cache = {}
 	_climo_cache_key = ""
 	_heat_threshold_c = NAN
+	_cold_threshold_c = NAN
 	_dust_ground = NAN
+	invalidate()
+
+
+func _on_sky_weather_ready(_year: int, _month: int) -> void:
 	invalidate()
 
 
@@ -803,6 +912,7 @@ func _climatology_stats() -> Dictionary:
 	var max_wind := 0.0
 	var summer_max := -100.0
 	var winter_min := 100.0
+	var chills := PackedFloat32Array()
 	var hours_35 := 0.0
 	var precip_total := 0.0
 	var max_rain_24h := 0.0
@@ -823,6 +933,9 @@ func _climatology_stats() -> Dictionary:
 			if is_finite(t):
 				summer_max = maxf(summer_max, t)
 				winter_min = minf(winter_min, t)
+				var wch := HazardEvaluators.wind_chill_c(t, w)
+				if is_finite(wch):
+					chills.append(wch)
 				if t > 35.0:
 					hours_35 += 3.0
 			var r := float(ws.call("rain_rate_mmh", md.x, md.y, hour, full))
@@ -846,6 +959,7 @@ func _climatology_stats() -> Dictionary:
 	out["longest_dry_days"] = longest_dry
 	out["summer_max_c"] = summer_max
 	out["winter_min_c"] = winter_min
+	out["cold_chill_c"] = HazardEvaluators.cold_site_threshold(chills)
 	out["annual_snow_cm"] = snow_total
 	out["max_rain_24h_mm"] = max_rain_24h
 	out["hours_above_35c"] = hours_35

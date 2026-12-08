@@ -1892,6 +1892,12 @@ Godot.exe.exe --headless --path . --script core/weather/weather_service_selftest
 # returns base FIELD FOR FIELD, which is what makes "feature off => not one
 # pixel changes" true. Run --import first:
 Godot.exe.exe --headless --path . --script core/weather/extreme_weather_selftest.gd
+# How often the winter and storm hazards fire on REAL weather (NOT a selftest: every archive year in the weather
+# cache; hours a year and the worst hour of each). Run it after changing a rule or a threshold in HazardEvaluators:
+#   Godot.exe.exe --headless --path . --script tools/diag/hazard_year_probe.gd -- --only=2021
+# Winter + convective hazards on a real world (WINDOWED, sandbox): each forced, who reads it (work, the player's
+# health, a wind turbine), a July afternoon with none, the December 2022 cold at Mount Vernon from its own weather:
+#   tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/winter_hazards_check.gd -Label winter_hazards -Timeout 900
 # Microclimate (offline — core/microclimate/): FogDiagnosis pinned to REAL
 # frozen Open-Meteo rows for Walton OR 2026-10-02/03 (testdata/), where the
 # user stood in valley fog ~22–23 h → ~10–11 h: ERA5 shows it as 100 % LOW
@@ -16180,9 +16186,10 @@ while the battery-full clamp wastes sun, so it is the wrong teaching number.
 
 ## Extreme weather (core/weather/)
 
-Eleven hazards in `HazardCatalog`; four SIMULATED so far (wildfire smoke, dust
-storm, damaging winds, heatwave), the rest are risk-profile-only rows marked
-"not yet simulated". Master toggle is `GameplayRules.extreme_weather_enabled`
+Twelve hazards in `HazardCatalog`; ten SIMULATED (wildfire smoke, dust
+storm, damaging winds, heatwave, storm surge, and since F-048 1a blizzard, ice
+storm, cold snap, hailstorm, plus the new "Severe Thunderstorm" row), flooding
+and blackout stay risk-profile-only rows marked "not yet simulated". Master toggle is `GameplayRules.extreme_weather_enabled`
 (**default false**, save- and scenario-scoped like every other mechanic);
 per-hazard opt-ins + the "Drama" slider live in `ExtremeWeatherPrefs`
 (`user://extreme_weather.cfg`). Settings → **Extreme Weather** tab shows the
@@ -16312,6 +16319,37 @@ site (Bombay Beach, `w6ad922917357`) never got dusty. Now:
   res://tools/checks/bombay_dust_check.gd` (2024-04-14 15:00 28.5 mph dry →
   storm; 12:00 6.3 mph → none; 2024-02-07 15:00 19.1 mph after 1.5 mm → none;
   22:00 14.9 mph → light; forced smoke vs dust shots).
+
+**Winter and convective hazards (F-048 slice 1a, rules and consequences only).**
+- Evaluators are pure functions of the hourly sample (`HazardEvaluators`;
+  every estimate constant is labelled in the file): blizzard (NWS 35 mph and
+  under 1/4 mile, or wind plus falling / blowing snow; snowfall cm / 0.7 = mm
+  water), ice storm (a backward 36 h window of freezing rain with melt, cached
+  per hour, cleared in `invalidate()`; 1/4 in and 1/2 in NWS), cold snap
+  (2001 wind chill against the chill only 2 % of the site's year is under,
+  capped by how dangerous the cold itself is; measured from the year's coldest
+  hour, every year peaked at the same 0.33), thunderstorm and hailstorm
+  (weather code 95/96/99, CAPE, freezing level; CloudDeck's convective proxy
+  via `convective_call` when the archive has none, capped low). Missing data
+  gives 0.
+- The archive has no CAPE / code 95+. `WeatherService.sky_sample_cached`
+  reads the sky sidecar WITHOUT fetching, so `_sample_at` never opens a
+  connection (also under SimkitMode).
+- VTEC `SV` maps to `thunderstorm`, never to hail alone. Hail needs measured
+  evidence, so it has no VTEC rows and its risk profile reads "no local
+  record". Alert spans keep priority; per-phenomenon weights (default 1.0)
+  keep a weak warning from outranking the physics.
+- The climatology layer never invents the five (`NO_SYNTHESIS`): it returns 0.
+- Consequences use existing channels only: negative `thermal_stress` (cold),
+  `shelter_required`, wind / gust multipliers, `wind_derate`, look-only wind
+  floors. `aod` stays 0. Catalog flag `npc_shelter` sets the state's `take_cover`
+  (kept through `combine` whichever hazard is louder), which the NPC work gate
+  reads, so older hazards behave as before. New narrow consumers: NPC
+  cold stress, player cold damage, graph wind-node derate
+  (`_hazard_wind_factor`, which damaging winds now also feeds).
+- Gates: `extreme_weather_selftest` (4399 checks) and
+  `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/winter_hazards_check.gd -Label winter_hazards -Timeout 900`.
+- Not done (slice 1b): any look (no new shaders, particles or sky changes).
 
 ## Microclimate calibration (core/microclimate/ + 🌫 timeline drawer)
 

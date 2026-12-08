@@ -19551,11 +19551,24 @@ func _tick_graph_renewables(delta: float) -> void:
 			pass
 		elif ty == "wind":
 			kw = WindTurbineSource.power_kw_from_graph_specs(specs, hour, real_wind_10m)
+			kw *= _hazard_wind_factor()
 		if absf(float(specs.get("current_output_kw", 0.0)) - kw) < 0.0005:
 			continue
 		specs["current_output_kw"] = kw
 		model.update_item(iid, {"specs": specs})
 	refresh_hydro_section_panel()
+
+
+## What an extreme-weather hazard leaves of a wind turbine's output: 1 minus the
+## HazardState `wind_derate` (damaging winds feather the blades, an ice storm
+## ices them; blank() has 0, so no hazard and the subsystem off are both 1.0).
+## Graph wind nodes only: a placed turbine with its own 3D source is not derated.
+func _hazard_wind_factor() -> float:
+	var xw := get_node_or_null("/root/ExtremeWeather")
+	if xw == null:
+		return 1.0
+	var d := float((xw.call("current") as Dictionary).get("wind_derate", 0.0))
+	return 1.0 - clampf(d, 0.0, 1.0) if is_finite(d) else 1.0
 
 
 const _DC_THROTTLE_INTERVAL := 0.25

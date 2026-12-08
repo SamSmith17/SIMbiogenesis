@@ -186,8 +186,9 @@ static func from_climatology(stats: Dictionary) -> Dictionary:
 	# A blackout is a consequence, never an observation. Every grid-connected
 	# site carries some risk, so this is derived rather than measured.
 	_set_level(out, "blackout", HazardCatalog.RISK_MODERATE)
-	# Severe convective hail is not derivable from the monthly aggregates we
-	# have; saying "unknown" is honest, and guessing would not be.
+	# Severe convective hail and thunderstorms are not derivable from the monthly
+	# aggregates we have; saying "unknown" is honest, and guessing would not be.
+	# (With alert history, thunderstorms count from the SV warnings.)
 	return out
 
 
@@ -195,8 +196,10 @@ static func from_climatology(stats: Dictionary) -> Dictionary:
 ## fill hazards the alert record cannot speak to. A zone with 40 years of
 ## history genuinely showing zero dust storms is evidence, so an OBSERVED
 ## zero is kept — climatology only fills RISK_UNKNOWN rows and hazards with no
-## VTEC codes at all (blackout, and hail, whose SV code sweeps in every severe
-## thunderstorm).
+## VTEC codes at all (blackout, and hail: its only candidate code, SV, is a
+## severe thunderstorm warning and counts under `thunderstorm`, since the alert
+## rows carry no hail size). Hail therefore reads "no local record", never "not
+## observed here", which would claim the record had been checked for hail.
 static func merge(vtec: Dictionary, climo: Dictionary) -> Dictionary:
 	if vtec.is_empty():
 		return climo

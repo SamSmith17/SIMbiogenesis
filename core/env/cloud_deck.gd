@@ -385,6 +385,20 @@ static func _classify_low(d: Dictionary) -> Dictionary:
 		"sun_up": sun_up, "late": late, "thunder": thunder, "low": low}
 
 
+## The convective call alone, for callers that need "is this hour a thunderstorm"
+## without a whole deck (the extreme-weather evaluators: one decision for the sky
+## and the hazard). Same input keys as `resolve`; only the low-layer rule runs.
+## Returns {genus, cb (a thunderstorm), rule, model_conv, thunder, level}, where
+## `level` is `thunder_level` (0 unless the genus is Cb).
+static func convective_call(s: Dictionary) -> Dictionary:
+	var d := _derive(s)
+	var cls := _classify_low(d)
+	var genus: int = int(cls["genus"])
+	return {"genus": genus, "cb": genus == Genus.CB, "rule": str(cls["rule"]),
+		"model_conv": bool(cls["model_conv"]), "thunder": bool(cls["thunder"]),
+		"level": thunder_level(d, genus)}
+
+
 # ---------------------------------------------------------------------------
 # Resolving a deck
 # ---------------------------------------------------------------------------

@@ -35,6 +35,7 @@ const HAZARD_IDS: Array[String] = [
 	"blizzard",
 	"ice_storm",
 	"hailstorm",
+	"thunderstorm",
 	"cold_snap",
 	"storm_surge",
 	"blackout",
@@ -54,6 +55,28 @@ const SIGNIFICANCE_SEVERITY: Dictionary = {
 	"Y": 0.45,
 	"S": 0.20,
 }
+
+## How much of the significance's base severity a phenomenon keeps (default
+## 1.0, so every existing hazard is untouched). Several phenomena share one
+## hazard, and without this a Frost Advisory (FR.Y) would carry the same 0.45 as
+## an Extreme Cold advisory, and a Winter Weather Advisory the same as a
+## Blizzard Warning. Estimates: only the ORDER is meant (a frost advisory is
+## well below a wind chill warning, which is below an extreme cold warning).
+const VTEC_WEIGHT: Dictionary = {
+	"BZ": 1.0, "WS": 0.8, "HS": 0.7, "WW": 0.5, "LE": 0.6, "SQ": 0.7,
+	"IS": 1.0, "ZR": 0.8, "IP": 0.5,
+	"EC": 1.0, "WC": 0.8, "CW": 0.5, "HZ": 0.7, "FZ": 0.55, "FR": 0.4,
+	"SV": 0.8,
+}
+
+## The same weights for a row that carries only an English name (cached rows
+## that predate the codes). First phrase found wins, so more specific first.
+const NAME_WEIGHT: Array = [
+	["blizzard", 1.0], ["winter storm", 0.8], ["heavy snow", 0.7], ["winter weather", 0.5],
+	["lake effect", 0.6], ["snow squall", 0.7], ["ice storm", 1.0], ["freezing rain", 0.8],
+	["sleet", 0.5], ["extreme cold", 1.0], ["wind chill", 0.8], ["cold weather", 0.5],
+	["hard freeze", 0.7], ["freeze", 0.55], ["frost", 0.4], ["thunderstorm", 0.8],
+]
 
 ## Risk-rank bands, in events per decade, derived from the site's own VTEC
 ## history. Thresholds are pinned by the selftest so the settings tab's badges
@@ -83,6 +106,12 @@ const RISK_BANDS: Array = [
 ##                     "why is this greyed out" message when a channel is absent)
 ##   default_enabled   opt-in state on a fresh install
 ##   notify_threshold  severity at which a toast fires
+##   npc_shelter       (optional, default false) people take cover while this is
+##                     the hazard in force (HazardState.shelter_required reaches
+##                     the NPC weather gate). Opt-in per row so a hazard that
+##                     never asked for it keeps behaving as it did.
+##   vtec_weight       (optional) phenomenon code -> 0..1 weight on the alert's
+##                     base severity; see VTEC_WEIGHT. Default 1.0.
 const HAZARDS: Dictionary = {
 	"wildfire_smoke": {
 		"name": "Wildfire Smoke",
@@ -148,48 +177,73 @@ const HAZARDS: Dictionary = {
 	"blizzard": {
 		"name": "Blizzard",
 		"icon": "❄",
-		"blurb": "Heavy snow driven by high wind — whiteout visibility and buried arrays.",
+		"blurb": "Snow driven by high wind. Whiteout visibility, outdoor work stops and people take shelter.",
 		"category": "thermal",
-		"simulated": false,
-		"vtec": ["BZ", "WS", "HS", "WW"],
-		"drivers": ["snowfall", "wind_speed_10m", "temperature_2m"],
+		"simulated": true,
+		# BZ = Blizzard, WS = Winter Storm, HS = Heavy Snow, WW = Winter Weather,
+		# LE = Lake Effect Snow, SQ = Snow Squall. NwsAlertService names only some.
+		"vtec": ["BZ", "WS", "HS", "WW", "LE", "SQ"],
+		"drivers": ["snowfall", "wind_speed_10m", "snow_depth", "temperature_2m"],
 		"default_enabled": true,
 		"notify_threshold": 0.35,
+		"npc_shelter": true,
 	},
 	"ice_storm": {
 		"name": "Ice Storm",
 		"icon": "🧊",
-		"blurb": "Freezing rain glazes every surface, loading conductors and stopping turbines.",
+		"blurb": "Freezing rain glazes every surface. Wind turbines ice up and stop, and outdoor work stops.",
 		"category": "thermal",
-		"simulated": false,
+		"simulated": true,
 		# ZR = Freezing Rain, IS = Ice Storm, IP = Sleet.
 		"vtec": ["IS", "ZR", "IP"],
-		"drivers": ["precipitation", "temperature_2m"],
+		"drivers": ["precipitation", "snowfall", "temperature_2m", "relative_humidity_2m"],
 		"default_enabled": true,
 		"notify_threshold": 0.35,
+		"npc_shelter": true,
 	},
 	"hailstorm": {
 		"name": "Hailstorm",
 		"icon": "🌨",
-		"blurb": "Severe convective hail — the classic way a solar array dies in ten minutes.",
+		"blurb": "Hail inside a thunderstorm. Visibility drops and people take cover. Nothing you build is damaged.",
 		"category": "water",
-		"simulated": false,
-		"vtec": ["SV"],
-		"drivers": ["precipitation", "temperature_2m"],
+		"simulated": true,
+		# NO VTEC codes, on purpose. A Severe Thunderstorm Warning (SV) is issued
+		# for wind of 58 mph or more AND/OR hail of 1 inch or more, so it cannot
+		# say hail by itself (it is the `thunderstorm` row). The IEM rows we read
+		# carry no hail size. Hail therefore needs MEASURED evidence (weather
+		# code 96/99, or CAPE with a low freezing level and convective rain).
+		"vtec": [],
+		"drivers": ["weather_code", "cape", "freezing_level_height", "precipitation"],
 		"default_enabled": true,
 		"notify_threshold": 0.40,
+		"npc_shelter": true,
+	},
+	"thunderstorm": {
+		"name": "Severe Thunderstorm",
+		"icon": "⛈",
+		"blurb": "Heavy rain, strong gusts and lightning. Outdoor work stops and people take cover.",
+		"category": "water",
+		"simulated": true,
+		# SV = Severe Thunderstorm. Tornado warnings (TO) are not handled yet.
+		"vtec": ["SV"],
+		"drivers": ["weather_code", "cape", "lifted_index", "precipitation", "windgusts_10m"],
+		"default_enabled": true,
+		"notify_threshold": 0.45,
+		"npc_shelter": true,
 	},
 	"cold_snap": {
 		"name": "Cold Snap",
 		"icon": "🥶",
-		"blurb": "Extreme cold cuts battery capacity and makes every outdoor task dangerous.",
+		"blurb": "Cold that is dangerous for this site, with the wind chill. Outdoor work stops and people take shelter.",
 		"category": "thermal",
-		"simulated": false,
-		# EC = Extreme Cold, WC = Wind Chill, FZ = Freeze, HZ = Hard Freeze, FR = Frost.
-		"vtec": ["EC", "WC", "FZ", "HZ", "FR"],
+		"simulated": true,
+		# EC = Extreme Cold, WC = Wind Chill, FZ = Freeze, HZ = Hard Freeze,
+		# FR = Frost, CW = Cold Weather (the 2024 name for the wind chill advisory).
+		"vtec": ["EC", "WC", "FZ", "HZ", "FR", "CW"],
 		"drivers": ["temperature_2m", "wind_speed_10m"],
 		"default_enabled": true,
 		"notify_threshold": 0.35,
+		"npc_shelter": true,
 	},
 	"storm_surge": {
 		"name": "Storm Surge",
@@ -299,6 +353,8 @@ static func id_for_event_name(event_name: String) -> String:
 	var s := event_name.strip_edges().to_lower()
 	if s.is_empty():
 		return ""
+	# Whole words, never substrings: "ice" is inside "Service" and "Notice".
+	var n := _norm(s)
 	if s.contains("smoke"):
 		return "wildfire_smoke"
 	if s.contains("red flag") or s.contains("fire weather"):
@@ -315,15 +371,75 @@ static func id_for_event_name(event_name: String) -> String:
 		return "storm_surge"
 	if s.contains("flood"):
 		return "flooding"
-	if s.contains("blizzard") or s.contains("snow") or s.contains("winter"):
-		return "blizzard"
-	if s.contains("ice") or s.contains("freezing rain") or s.contains("sleet"):
-		return "ice_storm"
-	if s.contains("thunderstorm") or s.contains("hail"):
+	# Tornado products are not ours yet (F-048 slice 6a); say so before anything
+	# below can read a word in them.
+	if _has_word(n, "tornado"):
+		return ""
+	# A Severe Thunderstorm Warning means wind OR hail, so it is the thunderstorm.
+	# Hail is its own row only when a name says "hail" without a thunderstorm.
+	if _has_word(n, "thunderstorm"):
+		return "thunderstorm"
+	if _has_word(n, "hail"):
 		return "hailstorm"
-	if s.contains("cold") or s.contains("freeze") or s.contains("frost") or s.contains("chill"):
+	if _has_word(n, "blizzard") or _has_word(n, "snow") or _has_word(n, "winter"):
+		return "blizzard"
+	if _has_phrase(n, "ice storm") or _has_phrase(n, "freezing rain") \
+			or _has_phrase(n, "freezing drizzle") or _has_word(n, "sleet") \
+			or (_has_word(n, "ice") and not _has_word(n, "jam")):
+		return "ice_storm"
+	if _has_word(n, "cold") or _has_word(n, "freeze") or _has_word(n, "frost") \
+			or _has_word(n, "chill"):
 		return "cold_snap"
 	return ""
+
+
+## " lower case words separated by single spaces ".
+static func _norm(s: String) -> String:
+	var out := " "
+	var word := ""
+	for i in s.length():
+		var c := s.substr(i, 1)
+		if c >= "a" and c <= "z":
+			word += c
+		else:
+			if not word.is_empty():
+				out += word + " "
+				word = ""
+	if not word.is_empty():
+		out += word + " "
+	return out
+
+
+static func _has_word(norm: String, w: String) -> bool:
+	return norm.contains(" " + w + " ")
+
+
+static func _has_phrase(norm: String, p: String) -> bool:
+	return norm.contains(" " + p + " ")
+
+
+## The phenomenon's weight on its alert's base severity (VTEC_WEIGHT; else by
+## name; else 1.0).
+static func alert_weight(phenomena: String, event_name: String = "") -> float:
+	var code := phenomena.strip_edges().to_upper()
+	if not code.is_empty() and VTEC_WEIGHT.has(code):
+		return float(VTEC_WEIGHT[code])
+	if code.is_empty() and not event_name.is_empty():
+		var n := _norm(event_name.strip_edges().to_lower())
+		for row: Array in NAME_WEIGHT:
+			if _has_phrase(n, str(row[0])):
+				return float(row[1])
+	return 1.0
+
+
+## Base severity of an alert span: its significance, times its phenomenon's weight.
+static func alert_base(phenomena: String, significance: String, event_name: String = "") -> float:
+	return severity_for_significance(significance) * alert_weight(phenomena, event_name)
+
+
+## True when people take cover while this hazard is the one in force.
+static func shelters_people(id: String) -> bool:
+	return bool(get_def(id).get("npc_shelter", false))
 
 
 ## Base severity for an alert of this significance, before measured drivers

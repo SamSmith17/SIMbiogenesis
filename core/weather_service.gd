@@ -1895,6 +1895,17 @@ func sky_sample(var_name: String, month: int, day: int, hour: float, nearest: bo
 	return _forecast_sky_read(var_name, month, day, hour, y, clock_off, nearest)
 
 
+## The same read that NEVER asks for a month file: the forecast window, memory
+## and a month already on disk answer; anything else is NAN. For scans that
+## visit many hours (the extreme-weather director), where one fetch per month
+## would be a request storm. A month that lands later fires `sky_weather_ready`.
+func sky_sample_cached(var_name: String, month: int, day: int, hour: float, nearest: bool = false, year: int = 0) -> float:
+	_sky_peek = true
+	var v := sky_sample(var_name, month, day, hour, nearest, year)
+	_sky_peek = false
+	return v
+
+
 func _forecast_sky_read(var_name: String, month: int, day: int, hour: float, year: int,
 		clock_off: float, nearest: bool) -> float:
 	if not has_forecast():
@@ -1933,6 +1944,9 @@ func _sky_read_month(year: int, lat: float, lon: float, data_off: float, clock_o
 ## The month's entry, from memory, else its cache file (read once), else
 ## queued for fetching (and {} meanwhile). A stale entry is still served while
 ## it is refetched.
+var _sky_peek := false
+
+
 func _sky_entry(year: int, month: int, lat: float, lon: float) -> Dictionary:
 	var loc_key := "%.2f_%.2f" % [lat, lon]
 	if loc_key != _sky_loc_key:
@@ -1947,9 +1961,10 @@ func _sky_entry(year: int, month: int, lat: float, lon: float) -> Dictionary:
 			_sky_tried[key] = true
 			e = _sky_load_cache(key, lat, lon, year, month)
 		if e.is_empty():
-			_sky_queue_fetch(year, month, lat, lon)
+			if not _sky_peek:
+				_sky_queue_fetch(year, month, lat, lon)
 			return {}
-	if _sky_is_stale(e, year, month):
+	if not _sky_peek and _sky_is_stale(e, year, month):
 		_sky_queue_fetch(year, month, lat, lon)
 	return e
 

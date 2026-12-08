@@ -53,6 +53,15 @@ const AIR_STOP_AQI := 300.0
 const AIR_INDOOR_RELIEF := 0.35
 const AIR_SHELTERED_RELIEF := 0.70
 
+## Extreme-weather cold (HazardState.thermal_stress < 0, F-048 1a), 0..1, from
+## the bridge: the air temperature alone misses wind chill. It raises the cold
+## severity like a colder day would, and past COLD_STRESS_STOP outdoor and
+## sheltered work stops (frostbite in well under half an hour, Environment
+## Canada: wind chill -28 C and colder). `shelter` is the hazard's own
+## "take cover" flag (blizzard, ice storm, hail, thunderstorm, cold snap):
+## it stops OUTDOOR work only; sheltered and indoor work carries on.
+const COLD_STRESS_STOP := 0.6
+
 ## However bad it gets, work that is still legal proceeds at this fraction.
 const WEATHER_FLOOR := 0.15
 
@@ -84,6 +93,15 @@ static func aqi(weather: Dictionary) -> float:
 	return a if is_finite(a) else 0.0
 
 
+static func cold_stress(weather: Dictionary) -> float:
+	var c := float(weather.get("cold_stress", NAN))
+	return clampf(c, 0.0, 1.0) if is_finite(c) else 0.0
+
+
+static func shelter_called(weather: Dictionary) -> bool:
+	return bool(weather.get("shelter", false))
+
+
 static func exposure_factor(exposure: String) -> float:
 	match exposure:
 		EXPOSURE_INDOOR: return 0.0
@@ -111,11 +129,12 @@ static func _severity(value: float, comfort: float, stop: float) -> float:
 
 static func temp_severity(weather: Dictionary) -> float:
 	var t := temp_c(weather)
+	var cold := cold_stress(weather)
 	if t > TEMP_COMFORT_MAX:
 		return _severity(t, TEMP_COMFORT_MAX, TEMP_STOP_HOT)
 	if t < TEMP_COMFORT_MIN:
-		return _severity(t, TEMP_COMFORT_MIN, TEMP_STOP_COLD)
-	return 0.0
+		return maxf(_severity(t, TEMP_COMFORT_MIN, TEMP_STOP_COLD), cold)
+	return cold
 
 
 static func wind_severity(weather: Dictionary) -> float:
@@ -169,6 +188,11 @@ static func is_unsafe(weather: Dictionary, exposure: String = EXPOSURE_OUTDOOR) 
 		return false
 	var t := temp_c(weather)
 	if t >= TEMP_STOP_HOT or t <= TEMP_STOP_COLD:
+		return true
+	# Wind chill and the cover-taking hazards (extreme weather only).
+	if cold_stress(weather) >= COLD_STRESS_STOP:
+		return true
+	if exposure == EXPOSURE_OUTDOOR and shelter_called(weather):
 		return true
 	if wind_ms(weather) >= WIND_STOP_MS:
 		return true

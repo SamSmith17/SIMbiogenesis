@@ -3137,6 +3137,12 @@ func _sample_weather(main: Node, hour_of_day: float) -> Dictionary:
 		var hz: Dictionary = xw.call("current")
 		_weather_cache["aqi"] = float(hz.get("aqi", 0.0))
 		_weather_cache["pm25_ugm3"] = float(hz.get("pm25_ugm3", 0.0))
+		# Cold (thermal_stress < 0) and the cover-taking flag, only for the
+		# hazards that ask for it (HazardCatalog npc_shelter): nothing that
+		# existed before F-048 1a changes.
+		var th := float(hz.get("thermal_stress", 0.0))
+		_weather_cache["cold_stress"] = maxf(-th, 0.0) if is_finite(th) else 0.0
+		_weather_cache["shelter"] = bool(hz.get("take_cover", false))
 	_weather_hour = hour_of_day
 	_weather_day = month * 100 + day
 	return _weather_cache

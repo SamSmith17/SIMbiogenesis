@@ -89,6 +89,17 @@ signal damage_taken(amount: float, source: String)
 ## "walls do not solve this one" is the whole character of the hazard.
 const AIR_SHELTER_RELIEF := 0.35
 
+## Damage per second at FULL cold (HazardState.thermal_stress -1: a blizzard, an
+## ice storm or a cold snap; F-048 slice 1a). Like smoke, a slow harm you are
+## meant to be able to retreat from, so far below fire damage (estimate).
+@export var cold_damage_rate: float = 0.25
+## Cold stress below this does nothing (an estimate: a cold snap about 6 C past
+## the site's own threshold is where people begin to be hurt).
+const COLD_DAMAGE_ONSET := 0.5
+## Fraction of cold damage still taken under a roof (estimate): out of the wind
+## and snow, but not warm.
+const COLD_SHELTER_RELIEF := 0.3
+
 ## Overhead-cover raycast: how far up to look, and how often (seconds). Cached
 ## because it is a physics query with two per-frame callers.
 const COVER_RAY_M := 40.0
@@ -316,6 +327,26 @@ func _air_quality_damage_rate() -> float:
 	return air_damage_rate * breath * shelter
 
 
+## Cold damage per second from a hazard's thermal_stress (negative = cold; a
+## heatwave's positive value does nothing here). Pure, so it is pinned.
+static func cold_damage_for(thermal_stress: float, rate: float, covered: bool) -> float:
+	if not is_finite(thermal_stress) or thermal_stress >= -COLD_DAMAGE_ONSET:
+		return 0.0
+	var f := clampf((-thermal_stress - COLD_DAMAGE_ONSET) / (1.0 - COLD_DAMAGE_ONSET), 0.0, 1.0)
+	return rate * f * (COLD_SHELTER_RELIEF if covered else 1.0)
+
+
+func _cold_damage_rate() -> float:
+	var xw := get_node_or_null("/root/ExtremeWeather")
+	if xw == null:
+		return 0.0
+	var hz: Dictionary = xw.call("current")
+	var th := float(hz.get("thermal_stress", 0.0))
+	if th >= -COLD_DAMAGE_ONSET:
+		return 0.0
+	return cold_damage_for(th, cold_damage_rate, _is_under_cover())
+
+
 func _physics_process(delta: float) -> void:
 	var gr := GameplayRulesImpl.from_node(self)
 	if gr == null or not gr.is_survival_active():
@@ -328,6 +359,9 @@ func _physics_process(delta: float) -> void:
 		var air := _air_quality_damage_rate()
 		if air > 0.0:
 			take_damage(air * delta, "smoke")
+		var cold := _cold_damage_rate()
+		if cold > 0.0:
+			take_damage(cold * delta, "cold")
 
 # ===== DAMAGE & HEALING =====
 

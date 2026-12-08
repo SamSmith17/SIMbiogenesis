@@ -104,6 +104,10 @@ static func blank() -> Dictionary:
 		"aqi": 0.0,
 		"thermal_stress": 0.0,     # -1 lethal cold .. +1 lethal heat
 		"shelter_required": false,
+		# People outdoors stop work and take cover. Set only by the hazards whose
+		# catalog row opts in (npc_shelter), and kept through combine() whichever
+		# hazard is the louder: a blizzard inside damaging winds still counts.
+		"take_cover": false,
 	}
 
 
@@ -217,6 +221,7 @@ static func combine(a: Dictionary, b: Dictionary) -> Dictionary:
 	out["thermal_stress"] = ta if absf(ta) >= absf(tb) else tb
 	out["shelter_required"] = bool(a.get("shelter_required", false)) \
 			or bool(b.get("shelter_required", false))
+	out["take_cover"] = bool(a.get("take_cover", false)) or bool(b.get("take_cover", false))
 	return sanitize(out)
 
 

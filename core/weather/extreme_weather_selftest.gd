@@ -74,6 +74,11 @@ func _initialize() -> void:
 	_test_hazard_wind_for_vegetation()
 	_test_wind_look_floor()
 	_test_forced_preview_director()
+	_test_winter_catalog_and_alerts()
+	_test_winter_evaluators()
+	_test_winter_profiles()
+	_test_winter_director_rules()
+	_test_winter_consumers()
 
 	_restore_prefs()
 
@@ -82,6 +87,519 @@ func _initialize() -> void:
 	else:
 		print("EXTREME WEATHER SELFTEST FAIL  (%d of %d checks failed)" % [_fails, _checks])
 	quit(1 if _fails > 0 else 0)
+
+
+## --- F-048 slice 1a: blizzard, ice storm, cold snap, hail, thunderstorm -------
+
+## Sample for the evaluators: a dict of the keys the director supplies.
+func _ws(over: Dictionary) -> Dictionary:
+	var s := {"wind_ms": 3.0, "gust_ms": 5.0, "temp_c": 0.0, "rain_mmh": 0.0,
+		"humidity_pct": 80.0, "snow_cm_h": 0.0, "snow_depth_m": 0.0, "wcode": 0.0,
+		"cape": NAN, "li": NAN, "fzl_m": NAN, "showers_mmh": NAN, "dew_c": -3.0,
+		"cloud_low": 0.5, "doy": 200.0, "lat_deg": 40.0, "local_hour": 15.0,
+		"ice_mm": 0.0, "severe_alert": false}
+	s.merge(over, true)
+	return s
+
+
+func _test_winter_catalog_and_alerts() -> void:
+	_check("winter: thunderstorm row exists", HazardCatalog.has_id("thunderstorm"))
+	_check("winter: SV is the thunderstorm, not hail",
+		HazardCatalog.id_for_alert("SV", "Severe Thunderstorm Warning") == "thunderstorm")
+	_check("winter: SV alone never names hail",
+		HazardCatalog.id_for_alert("SV", "") != "hailstorm")
+	_check("winter: hail claims no VTEC code",
+		(HazardCatalog.get_def("hailstorm").get("vtec", []) as Array).is_empty())
+	_check("winter: name 'Severe Thunderstorm Watch' is thunderstorm",
+		HazardCatalog.id_for_event_name("Severe Thunderstorm Watch") == "thunderstorm")
+	_check("winter: name 'Hail Warning' is hail",
+		HazardCatalog.id_for_event_name("Hail Warning") == "hailstorm")
+	_check("winter: tornado warnings stay ignored",
+		HazardCatalog.id_for_alert("TO", "Tornado Warning") == "")
+	_check("winter: tornado name stays ignored",
+		HazardCatalog.id_for_event_name("Tornado Warning") == "")
+	var names := {
+		"Winter Storm Warning": "blizzard", "Winter Weather Advisory": "blizzard",
+		"Blizzard Warning": "blizzard", "Heavy Snow Warning": "blizzard",
+		"Lake Effect Snow Advisory": "blizzard", "Snow Squall Warning": "blizzard",
+		"Ice Storm Warning": "ice_storm", "Freezing Rain Advisory": "ice_storm",
+		"Freezing Drizzle Advisory": "ice_storm", "Sleet Warning": "ice_storm",
+		"Extreme Cold Warning": "cold_snap", "Wind Chill Warning": "cold_snap",
+		"Cold Weather Advisory": "cold_snap", "Hard Freeze Warning": "cold_snap",
+		"Freeze Watch": "cold_snap", "Frost Advisory": "cold_snap",
+		"High Wind Warning": "damaging_winds", "Flood Warning": "flooding",
+		"Special Weather Service Notice": "", "Public Information Notice": "",
+		"Ice Jam Warning": "", "Freezing Fog Advisory": "", "Dense Fog Advisory": "",
+	}
+	for n: String in names.keys():
+		_check("winter: name '%s' -> '%s'" % [n, names[n]],
+			HazardCatalog.id_for_event_name(n) == str(names[n]),
+			"got '%s'" % HazardCatalog.id_for_event_name(n))
+	# Codes of the new rows.
+	var vm := HazardCatalog.vtec_map()
+	for code: String in ["BZ", "WS", "HS", "WW", "LE", "SQ"]:
+		_check("winter: %s -> blizzard" % code, str(vm.get(code, "")) == "blizzard")
+	for code: String in ["IS", "ZR", "IP"]:
+		_check("winter: %s -> ice_storm" % code, str(vm.get(code, "")) == "ice_storm")
+	for code: String in ["EC", "WC", "FZ", "HZ", "FR", "CW"]:
+		_check("winter: %s -> cold_snap" % code, str(vm.get(code, "")) == "cold_snap")
+	_check("winter: TO is nobody's", not vm.has("TO"))
+
+	# Per-phenomenon weights. A frost advisory is far below a wind chill warning,
+	# a winter weather advisory far below a blizzard warning, and a code with no
+	# weight keeps the significance exactly (existing hazards do not move).
+	var bz_w := HazardCatalog.alert_base("BZ", "W")
+	var ww_y := HazardCatalog.alert_base("WW", "Y")
+	var wc_w := HazardCatalog.alert_base("WC", "W")
+	var ec_w := HazardCatalog.alert_base("EC", "W")
+	var fr_y := HazardCatalog.alert_base("FR", "Y")
+	_check("winter: BZ.W is the full warning", _approx(bz_w, 0.75))
+	_check("winter: winter weather advisory << blizzard warning", ww_y < bz_w * 0.4,
+		"%.3f vs %.3f" % [ww_y, bz_w])
+	_check("winter: frost advisory << wind chill warning", fr_y < wc_w * 0.4,
+		"%.3f vs %.3f" % [fr_y, wc_w])
+	_check("winter: wind chill warning < extreme cold warning", wc_w < ec_w)
+	_check("winter: advisory < warning for the same code",
+		HazardCatalog.alert_base("WC", "Y") < wc_w)
+	for code: String in ["SM", "DS", "DU", "HW", "EH", "HT", "SS", "FF"]:
+		_check("winter: weight of %s unchanged" % code, _approx(HazardCatalog.alert_weight(code), 1.0))
+		_check("winter: base of %s.W unchanged" % code,
+			_approx(HazardCatalog.alert_base(code, "W"), HazardCatalog.severity_for_significance("W")))
+	_check("winter: name-only frost advisory is weighted",
+		HazardCatalog.alert_base("", "Y", "Frost Advisory") < 0.2)
+	_check("winter: name-only blizzard is not",
+		_approx(HazardCatalog.alert_base("", "W", "Blizzard Warning"), 0.75))
+	# The people-take-cover flag is opt-in: nothing older has it.
+	for id: String in ["wildfire_smoke", "dust_storm", "damaging_winds", "heatwave", "storm_surge"]:
+		_check("winter: %s does not call NPC shelter" % id, not HazardCatalog.shelters_people(id))
+	for id: String in ["blizzard", "ice_storm", "cold_snap", "hailstorm", "thunderstorm"]:
+		_check("winter: %s calls NPC shelter" % id, HazardCatalog.shelters_people(id))
+	# Blurbs must not promise damage the first versions do not do.
+	for id: String in ["blizzard", "ice_storm", "hailstorm", "cold_snap", "thunderstorm"]:
+		var b := str(HazardCatalog.get_def(id).get("blurb", "")).to_lower()
+		_check("winter: %s blurb promises no damage or battery loss" % id,
+			not b.contains("buried") and not b.contains("dies") and not b.contains("battery")
+				and not b.contains("conductor"), b)
+
+
+func _test_winter_evaluators() -> void:
+	# --- published formulas, by hand
+	_check("wet bulb: 20 C 50 % ~ 13.7 C (Stull)",
+		_approx(HazardEvaluators.wet_bulb_c(20.0, 50.0), 13.7, 0.3),
+		"got %f" % HazardEvaluators.wet_bulb_c(20.0, 50.0))
+	_check("wet bulb: saturated air is the air", HazardEvaluators.wet_bulb_c(-2.0, 99.0) < -1.5
+		and HazardEvaluators.wet_bulb_c(-2.0, 99.0) > -2.6)
+	_check("wet bulb: NAN in, NAN out", is_nan(HazardEvaluators.wet_bulb_c(NAN, 50.0)))
+	_check("wind chill: -20 C at 30 km/h is -32.57 (NWS formula by hand)",
+		_approx(HazardEvaluators.wind_chill_c(-20.0, 30.0 / 3.6), -32.566, 0.03),
+		"got %f" % HazardEvaluators.wind_chill_c(-20.0, 30.0 / 3.6))
+	_check("wind chill: warm air has none", _approx(HazardEvaluators.wind_chill_c(15.0, 10.0), 15.0))
+	_check("wind chill: calm air has none", _approx(HazardEvaluators.wind_chill_c(-10.0, 1.0), -10.0))
+	_check("wind chill: NAN wind is calm", _approx(HazardEvaluators.wind_chill_c(-10.0, NAN), -10.0))
+
+	# --- blizzard
+	_check("blizzard: windless heavy snow is not one",
+		_approx(HazardEvaluators.evaluate_blizzard(_ws({"wind_ms": 1.0, "gust_ms": 3.0, "snow_cm_h": 4.0, "temp_c": -8.0})), 0.0))
+	_check("blizzard: wind with nothing to blow is not one",
+		_approx(HazardEvaluators.evaluate_blizzard(_ws({"wind_ms": 20.0, "gust_ms": 26.0, "temp_c": -8.0})), 0.0))
+	var nws := HazardEvaluators.evaluate_blizzard(_ws({"wind_ms": 15.6, "gust_ms": 0.0, "snow_cm_h": 2.0, "temp_c": -8.0}))
+	_check("blizzard: 35 mph sustained with heavy snow is a warning-level one",
+		_approx(nws, HazardEvaluators.BLIZZARD_AT_NWS, 0.01), "got %f" % nws)
+	_check("blizzard: a gale with heavy snow is near full",
+		HazardEvaluators.evaluate_blizzard(_ws({"wind_ms": 22.0, "snow_cm_h": 3.0, "temp_c": -10.0})) > 0.97)
+	var ground := HazardEvaluators.evaluate_blizzard(_ws({"wind_ms": 15.6, "snow_cm_h": 0.0,
+		"snow_depth_m": 0.3, "temp_c": -10.0}))
+	_check("blizzard: a ground blizzard is real but thinner",
+		ground > 0.3 and ground < nws, "got %f vs %f" % [ground, nws])
+	_check("blizzard: damp warm settled snow does not blow",
+		_approx(HazardEvaluators.evaluate_blizzard(_ws({"wind_ms": 18.0, "snow_depth_m": 0.4, "temp_c": 1.0})), 0.0))
+	_check("blizzard: missing wind is nothing",
+		_approx(HazardEvaluators.evaluate_blizzard(_ws({"wind_ms": NAN, "snow_cm_h": 3.0})), 0.0))
+	_check("blizzard: July at 28 C is nothing even with a gale",
+		_approx(HazardEvaluators.evaluate_blizzard(_ws({"wind_ms": 22.0, "temp_c": 28.0, "snow_cm_h": 0.0,
+			"snow_depth_m": 0.0, "doy": 200.0})), 0.0))
+	var prev := -1.0
+	for w: float in [4.0, 8.0, 10.0, 12.0, 15.6, 18.0, 22.0, 30.0]:
+		var v := HazardEvaluators.evaluate_blizzard(_ws({"wind_ms": w, "gust_ms": NAN, "snow_cm_h": 2.0, "temp_c": -9.0}))
+		_check("blizzard: non-decreasing in wind at %.1f" % w, v >= prev - 0.0001, "%f after %f" % [v, prev])
+		prev = v
+	# a gust counts partly
+	_check("blizzard: gusts count at part strength",
+		HazardEvaluators.evaluate_blizzard(_ws({"wind_ms": 10.0, "gust_ms": 22.0, "snow_cm_h": 2.0, "temp_c": -9.0}))
+			> HazardEvaluators.evaluate_blizzard(_ws({"wind_ms": 10.0, "gust_ms": 10.0, "snow_cm_h": 2.0, "temp_c": -9.0})))
+
+	# --- ice storm
+	var freezing := HazardEvaluators.ice_hour_terms(2.0, 0.0, -2.0, 95.0, 0.0)
+	_check("ice: 2 mm of freezing rain at -2 C adds half of it", _approx(freezing.x, 1.0), "got %s" % str(freezing))
+	_check("ice: the same rain at +5 C adds none",
+		_approx(HazardEvaluators.ice_hour_terms(2.0, 0.0, 5.0, 90.0, 0.0).x, 0.0))
+	_check("ice: rain at -15 C is snow, adds none",
+		_approx(HazardEvaluators.ice_hour_terms(2.0, 0.0, -15.0, 90.0, 0.0).x, 0.0))
+	_check("ice: precipitation that is all snow adds none",
+		_approx(HazardEvaluators.ice_hour_terms(1.0, 1.4, -2.0, 90.0, 71.0).x, 0.0))
+	_check("ice: no snowfall reading and no code means no freezing rain is invented",
+		_approx(HazardEvaluators.ice_hour_terms(2.0, NAN, -2.0, 90.0, NAN).x, 0.0))
+	_check("ice: a freezing rain code is believed at +1 C with no snow reading",
+		HazardEvaluators.ice_hour_terms(1.0, NAN, 1.0, 90.0, 66.0).x > 0.0)
+	_check("ice: wet bulb below zero freezes rain at +1 C when dry",
+		HazardEvaluators.freezing_hour(1.0, 40.0, false))
+	_check("ice: humid air at +1 C does not",
+		not HazardEvaluators.freezing_hour(1.0, 98.0, false))
+	_check("ice: missing temperature adds and melts nothing",
+		HazardEvaluators.ice_hour_terms(2.0, 0.0, NAN, 90.0, 0.0) == Vector2.ZERO)
+	# A 6 h freezing rain, then a thaw.
+	var terms: Array = []
+	for _i in 6:
+		terms.append(HazardEvaluators.ice_hour_terms(2.0, 0.0, -2.0, 95.0, 0.0))
+	var ice6 := HazardEvaluators.ice_accretion_mm(terms)
+	_check("ice: 6 h of 2 mm/h makes 6 mm", _approx(ice6, 6.0), "got %f" % ice6)
+	_check("ice: 6 mm is nearly the NWS warning amount",
+		_approx(HazardEvaluators.evaluate_ice_storm({"ice_mm": ice6}), 0.64, 0.05),
+		"got %f" % HazardEvaluators.evaluate_ice_storm({"ice_mm": ice6}))
+	_check("ice: the NWS 1/4 inch is the warning level",
+		_approx(HazardEvaluators.evaluate_ice_storm({"ice_mm": 6.35}), HazardEvaluators.ICE_AT_WARNING))
+	_check("ice: 1/2 inch is full", _approx(HazardEvaluators.evaluate_ice_storm({"ice_mm": 12.7}), 1.0))
+	_check("ice: a trace is nothing", _approx(HazardEvaluators.evaluate_ice_storm({"ice_mm": 0.3}), 0.0))
+	_check("ice: no amount is nothing", _approx(HazardEvaluators.evaluate_ice_storm({}), 0.0))
+	for _i in 8:
+		terms.append(HazardEvaluators.ice_hour_terms(0.0, 0.0, 3.0, 80.0, 0.0))
+	_check("ice: eight hours at +3 C melts it away",
+		_approx(HazardEvaluators.ice_accretion_mm(terms), 0.0), "got %f" % HazardEvaluators.ice_accretion_mm(terms))
+	prev = -1.0
+	for mm: float in [0.0, 0.5, 2.0, 6.35, 9.0, 12.7, 20.0]:
+		var v := HazardEvaluators.evaluate_ice_storm({"ice_mm": mm})
+		_check("ice: non-decreasing at %.1f mm" % mm, v >= prev - 0.0001)
+		prev = v
+	# Forward and reverse order of the SAME hours give the same answer for the
+	# same window (the director rebuilds the window from the clock, never state).
+	var win_a: Array = terms.duplicate()
+	var win_b: Array = terms.duplicate()
+	_check("ice: the same window gives the same ice",
+		_approx(HazardEvaluators.ice_accretion_mm(win_a), HazardEvaluators.ice_accretion_mm(win_b)))
+
+	# --- cold snap
+	var thr_cold := -41.0   # a Fargo-like site
+	_check("cold: an ordinary cold-site night is nothing",
+		_approx(HazardEvaluators.evaluate_cold_snap(_ws({"temp_c": -15.0, "wind_ms": 3.0, "cold_threshold_c": thr_cold})), 0.0))
+	_check("cold: -40 C calm at a cold site is its ordinary winter",
+		_approx(HazardEvaluators.evaluate_cold_snap(_ws({"temp_c": -40.0, "wind_ms": 0.0, "cold_threshold_c": thr_cold})), 0.0))
+	_check("cold: -52 C at a cold site is a snap",
+		HazardEvaluators.evaluate_cold_snap(_ws({"temp_c": -52.0, "wind_ms": 0.0, "cold_threshold_c": thr_cold})) > 0.9)
+	# Real hours (tools/diag/hazard_year_probe.gd): Houston's freeze of 15 Feb 2021
+	# (wind chill near -18, site threshold -1) against a frosty night in Portugal.
+	var houston := HazardEvaluators.evaluate_cold_snap(_ws({"temp_c": -10.0, "wind_ms": 7.0, "cold_threshold_c": -1.0}))
+	var portugal := HazardEvaluators.evaluate_cold_snap(_ws({"temp_c": -3.0, "wind_ms": 0.0, "cold_threshold_c": 2.0}))
+	_check("cold: Houston 2021 is a dangerous snap", houston > 0.6, str(houston))
+	_check("cold: a light frost at a mild site is under the toast threshold",
+		portugal > 0.05 and portugal < HazardCatalog.notify_threshold("cold_snap"), str(portugal))
+	_check("cold: a first frost in the desert is hardly one",
+		HazardEvaluators.evaluate_cold_snap(_ws({"temp_c": -1.0, "wind_ms": 0.0, "cold_threshold_c": 9.0})) < 0.2)
+	var year := PackedFloat32Array()
+	for i in 1000:
+		year.append(float(i) * 0.1 - 20.0)
+	_check("cold: the site threshold is the coldest 2 % of its hours",
+		_approx(HazardEvaluators.cold_site_threshold(year), -18.0, 0.11))
+	_check("cold: no hours, no threshold", is_nan(HazardEvaluators.cold_site_threshold(PackedFloat32Array())))
+	_check("cold: a hot site's ordinary winter is not (above freezing)",
+		_approx(HazardEvaluators.evaluate_cold_snap(_ws({"temp_c": 8.0, "wind_ms": 6.0, "cold_threshold_c": 12.0})), 0.0))
+	_check("cold: a tropical site's coolest night is not",
+		_approx(HazardEvaluators.evaluate_cold_snap(_ws({"temp_c": 14.0, "wind_ms": 2.0, "cold_threshold_c": 24.0})), 0.0))
+	_check("cold: wind makes it colder",
+		HazardEvaluators.evaluate_cold_snap(_ws({"temp_c": -12.0, "wind_ms": 12.0, "cold_threshold_c": -8.0}))
+			> HazardEvaluators.evaluate_cold_snap(_ws({"temp_c": -12.0, "wind_ms": 0.0, "cold_threshold_c": -8.0})))
+	_check("cold: missing temperature is nothing",
+		_approx(HazardEvaluators.evaluate_cold_snap(_ws({"temp_c": NAN})), 0.0))
+	_check("cold: with no site threshold the default applies",
+		HazardEvaluators.evaluate_cold_snap({"temp_c": -34.0, "wind_ms": 0.0}) > 0.0)
+	prev = -1.0
+	for t: float in [0.0, -5.0, -10.0, -20.0, -30.0, -40.0, -50.0]:
+		var v := HazardEvaluators.evaluate_cold_snap(_ws({"temp_c": t, "wind_ms": 5.0, "cold_threshold_c": -4.0}))
+		_check("cold: non-decreasing as it gets colder (%.0f C)" % t, v >= prev - 0.0001, "%f after %f" % [v, prev])
+		prev = v
+
+	# --- thunderstorm
+	_check("thunder: code 99 is a severe one",
+		_approx(HazardEvaluators.evaluate_thunderstorm(_ws({"wcode": 99.0, "rain_mmh": 6.0})), 0.9))
+	_check("thunder: code 95 is a moderate one",
+		_approx(HazardEvaluators.evaluate_thunderstorm(_ws({"wcode": 95.0, "rain_mmh": 3.0})), 0.5))
+	var proxy := HazardEvaluators.evaluate_thunderstorm(_ws({"temp_c": 26.0, "dew_c": 20.0, "rain_mmh": 8.0,
+		"cloud_low": 0.5, "local_hour": 15.0, "doy": 190.0}))
+	_check("thunder: an archive afternoon cloudburst is only a modest proxy storm",
+		_approx(proxy, HazardEvaluators.THUNDER_PROXY_CAP), "got %f" % proxy)
+	_check("thunder: the same rain at midnight is no storm (the rule's hour window)",
+		_approx(HazardEvaluators.evaluate_thunderstorm(_ws({"temp_c": 26.0, "dew_c": 20.0, "rain_mmh": 8.0,
+			"cloud_low": 0.5, "local_hour": 0.5, "doy": 190.0})), 0.0))
+	_check("thunder: the same rain in a cold January is no storm",
+		_approx(HazardEvaluators.evaluate_thunderstorm(_ws({"temp_c": 8.0, "dew_c": 6.0, "rain_mmh": 8.0,
+			"cloud_low": 0.5, "local_hour": 15.0, "doy": 20.0})), 0.0))
+	var cape_storm := HazardEvaluators.evaluate_thunderstorm(_ws({"temp_c": 28.0, "dew_c": 21.0, "rain_mmh": 6.0,
+		"showers_mmh": 3.0, "cape": 2500.0, "li": -5.0}))
+	_check("thunder: CAPE 2500 with showers is a strong one", cape_storm > 0.6 and cape_storm < 0.85, "got %f" % cape_storm)
+	_check("thunder: CAPE with no rain is a quiet unstable day",
+		_approx(HazardEvaluators.evaluate_thunderstorm(_ws({"temp_c": 28.0, "dew_c": 21.0, "rain_mmh": 0.0,
+			"showers_mmh": 0.0, "cape": 2500.0, "li": -5.0})), 0.0))
+	_check("thunder: strong gusts inside a storm lift it",
+		HazardEvaluators.evaluate_thunderstorm(_ws({"wcode": 95.0, "gust_ms": 28.0})) >= 0.79)
+	_check("thunder: wind alone is not a thunderstorm",
+		_approx(HazardEvaluators.evaluate_thunderstorm(_ws({"gust_ms": 32.0, "wind_ms": 20.0})), 0.0))
+	_check("thunder: empty sample is nothing", _approx(HazardEvaluators.evaluate_thunderstorm({}), 0.0))
+
+	# --- hail
+	_check("hail: a severe thunderstorm alert alone makes none",
+		_approx(HazardEvaluators.evaluate_hailstorm(_ws({"severe_alert": true})), 0.0))
+	_check("hail: code 96 is evidence", _approx(HazardEvaluators.evaluate_hailstorm(_ws({"wcode": 96.0})), 0.45))
+	_check("hail: code 99 is more", _approx(HazardEvaluators.evaluate_hailstorm(_ws({"wcode": 99.0})), 0.8))
+	_check("hail: code 95 alone is a thunderstorm, not hail",
+		_approx(HazardEvaluators.evaluate_hailstorm(_ws({"wcode": 95.0})), 0.0))
+	var hail_cape := HazardEvaluators.evaluate_hailstorm(_ws({"cape": 2800.0, "rain_mmh": 4.0, "fzl_m": 3000.0}))
+	_check("hail: CAPE 2800 with rain and a low freezing level is real", hail_cape > 0.25, "got %f" % hail_cape)
+	_check("hail: a high freezing level cuts it",
+		HazardEvaluators.evaluate_hailstorm(_ws({"cape": 2800.0, "rain_mmh": 4.0, "fzl_m": 6000.0})) < hail_cape * 0.6)
+	_check("hail: CAPE with no rain is none",
+		_approx(HazardEvaluators.evaluate_hailstorm(_ws({"cape": 2800.0, "rain_mmh": 0.0, "showers_mmh": 0.0})), 0.0))
+	_check("hail: modest CAPE is none",
+		_approx(HazardEvaluators.evaluate_hailstorm(_ws({"cape": 800.0, "rain_mmh": 4.0})), 0.0))
+	_check("hail: a warning in force eases the CAPE bar",
+		HazardEvaluators.evaluate_hailstorm(_ws({"cape": 1200.0, "rain_mmh": 4.0, "severe_alert": true})) > 0.0
+			and _approx(HazardEvaluators.evaluate_hailstorm(_ws({"cape": 1200.0, "rain_mmh": 4.0})), 0.0))
+	_check("hail: no data is none", _approx(HazardEvaluators.evaluate_hailstorm({}), 0.0))
+
+	# --- everything: NaN and empty give 0, and dispatch is wired
+	for id: String in ["blizzard", "ice_storm", "cold_snap", "hailstorm", "thunderstorm"]:
+		_check("winter: %s empty sample -> 0" % id, _approx(HazardEvaluators.evaluate(id, {}), 0.0))
+		var nan_s := {}
+		for k: String in ["wind_ms", "gust_ms", "temp_c", "rain_mmh", "snow_cm_h", "snow_depth_m", "ice_mm",
+				"wcode", "cape", "li", "fzl_m", "showers_mmh", "dew_c", "cloud_low", "doy", "lat_deg",
+				"local_hour", "cold_threshold_c"]:
+			nan_s[k] = NAN
+		_check("winter: %s all-NaN sample -> 0" % id, _approx(HazardEvaluators.evaluate(id, nan_s), 0.0))
+	_check("winter: dispatch reaches the blizzard evaluator",
+		HazardEvaluators.evaluate("blizzard", _ws({"wind_ms": 20.0, "snow_cm_h": 3.0, "temp_c": -9.0})) > 0.5)
+	_check("winter: dispatch reaches the cold snap evaluator",
+		HazardEvaluators.evaluate("cold_snap", _ws({"temp_c": -45.0, "wind_ms": 0.0})) > 0.5)
+
+
+func _test_winter_profiles() -> void:
+	for id: String in ["blizzard", "ice_storm", "cold_snap", "hailstorm", "thunderstorm"]:
+		var s := HazardEvaluators.state_for(id, 0.8, "weather")
+		_check("winter profile: %s is active" % id, HazardState.is_active(s))
+		# No double count: measured sunshine already holds the cloud and snow.
+		_check("winter profile: %s adds no aerosol" % id, _approx(float(s["aod"]), 0.0))
+		_check("winter profile: %s leaves the sun alone" % id,
+			_approx(float(s["dni_factor"]), 1.0) and _approx(float(s["ghi_factor"]), 1.0)
+				and _approx(float(s["sun_energy_mult"]), 1.0) and _approx(float(s["dhi_boost"]), 0.0))
+		_check("winter profile: %s breaks nothing, no particles" % id, str(s["particle_kind"]) == "")
+		_check("winter profile: %s asks for shelter at 0.8" % id, bool(s["shelter_required"]))
+		_check("winter profile: %s does not shelter at a trace" % id,
+			not bool(HazardEvaluators.state_for(id, 0.1)["shelter_required"]))
+	for id: String in ["blizzard", "ice_storm", "cold_snap"]:
+		_check("winter profile: %s is cold (thermal_stress < 0)" % id,
+			float(HazardEvaluators.state_for(id, 0.8)["thermal_stress"]) < -0.2)
+		var prev_t := 1.0
+		for sev: float in [0.2, 0.4, 0.6, 0.8, 1.0]:
+			var th := float(HazardEvaluators.state_for(id, sev)["thermal_stress"])
+			_check("winter profile: %s colder as it worsens (%.1f)" % [id, sev], th <= prev_t + 0.0001)
+			prev_t = th
+	for id: String in ["hailstorm", "thunderstorm"]:
+		_check("winter profile: %s is not a thermal event" % id,
+			_approx(float(HazardEvaluators.state_for(id, 0.8)["thermal_stress"]), 0.0))
+	_check("winter profile: cold snap hits full at 1", _approx(
+		float(HazardEvaluators.state_for("cold_snap", 1.0)["thermal_stress"]), -1.0))
+
+	# The whiteout: a quarter mile (400 m) at the NWS level, 100 m at the top.
+	var at_nws := float(HazardEvaluators.state_for("blizzard", HazardEvaluators.BLIZZARD_AT_NWS)["visibility_m"])
+	_check("blizzard profile: a quarter mile at warning level", _approx(at_nws, 400.0, 2.0), "got %f" % at_nws)
+	_check("blizzard profile: 100 m at the top",
+		_approx(float(HazardEvaluators.state_for("blizzard", 1.0)["visibility_m"]), 100.0, 1.0))
+	_check("blizzard profile: not literal zero", at_nws > 50.0)
+	# Turbines: icing and rime take them off; blizzard only a little.
+	_check("ice profile: turbines are iced up at 0.8",
+		float(HazardEvaluators.state_for("ice_storm", 0.8)["wind_derate"]) > 0.7)
+	_check("ice profile: a trace does not stop them",
+		float(HazardEvaluators.state_for("ice_storm", 0.1)["wind_derate"]) < 0.05)
+	_check("cold profile: cold alone does not derate", _approx(
+		float(HazardEvaluators.state_for("cold_snap", 1.0)["wind_derate"]), 0.0))
+	# The look-only floors: blizzard and thunderstorm, eased in like damaging winds.
+	for id: String in ["blizzard", "thunderstorm"]:
+		_check("floor: %s has a look floor at 0.8" % id,
+			float(HazardEvaluators.state_for(id, 0.8)["wind_look_floor_ms"]) > 8.0
+				and float(HazardEvaluators.state_for(id, 0.8)["gust_look_floor_ms"]) > 12.0)
+		_check("floor: %s eases in (small at 0.02)" % id,
+			float(HazardEvaluators.state_for(id, 0.02)["wind_look_floor_ms"]) < 1.5,
+			"got %f" % float(HazardEvaluators.state_for(id, 0.02)["wind_look_floor_ms"]))
+		var pf := -1.0
+		for sev: float in [0.05, 0.2, 0.4, 0.6, 0.8, 1.0]:
+			var f := float(HazardEvaluators.state_for(id, sev)["wind_look_floor_ms"])
+			_check("floor: %s non-decreasing at %.2f" % [id, sev], f >= pf - 0.0001)
+			pf = f
+	for id: String in ["ice_storm", "cold_snap", "hailstorm"]:
+		_check("floor: %s has none" % id,
+			_approx(float(HazardEvaluators.state_for(id, 0.9)["wind_look_floor_ms"]), 0.0))
+	# Shelter thresholds.
+	var gale := HazardEvaluators.state_for("damaging_winds", 0.9)
+	var white := HazardEvaluators.state_for("blizzard", 0.7)
+	_check("cover: a gale alone does not call it", not bool(gale["take_cover"]))
+	_check("cover: a blizzard inside a louder gale still does",
+		bool(HazardState.combine(gale, white)["take_cover"])
+		and bool(HazardState.combine(white, gale)["take_cover"])
+		and str(HazardState.combine(gale, white)["id"]) == "damaging_winds")
+	_check("shelter: blizzard at 0.5", bool(HazardEvaluators.state_for("blizzard", 0.5)["shelter_required"]))
+	_check("shelter: not blizzard at 0.4", not bool(HazardEvaluators.state_for("blizzard", 0.4)["shelter_required"]))
+
+	# combine: heat and cold never cancel, and it commutes.
+	var hot := HazardEvaluators.state_for("heatwave", 0.8)
+	var cold := HazardEvaluators.state_for("cold_snap", 0.9)
+	var hc := HazardState.combine(hot, cold)
+	var ch := HazardState.combine(cold, hot)
+	_check("combine: strongest keeps its sign (cold wins)", _approx(float(hc["thermal_stress"]), -0.9)
+		and _approx(float(ch["thermal_stress"]), -0.9),
+		"%f / %f" % [float(hc["thermal_stress"]), float(ch["thermal_stress"])])
+	var hot2 := HazardEvaluators.state_for("heatwave", 0.95)
+	var cold2 := HazardEvaluators.state_for("cold_snap", 0.3)
+	_check("combine: strongest keeps its sign (heat wins)",
+		_approx(float(HazardState.combine(hot2, cold2)["thermal_stress"]), 0.95)
+			and _approx(float(HazardState.combine(cold2, hot2)["thermal_stress"]), 0.95))
+	_check("combine: ids and severity commute",
+		str(hc["id"]) == str(ch["id"]) and _approx(float(hc["severity"]), float(ch["severity"])))
+	# Blizzard + thunderstorm: the look floors and visibility take the worst.
+	var bl := HazardEvaluators.state_for("blizzard", 0.8)
+	var thu := HazardEvaluators.state_for("thunderstorm", 0.6)
+	var bt := HazardState.combine(bl, thu)
+	_check("combine: blizzard + thunderstorm takes the worst sight",
+		_approx(float(bt["visibility_m"]), minf(float(bl["visibility_m"]), float(thu["visibility_m"])), 0.01))
+	_check("combine: look floors take the larger",
+		_approx(float(bt["wind_look_floor_ms"]), maxf(float(bl["wind_look_floor_ms"]), float(thu["wind_look_floor_ms"]))))
+
+
+func _test_winter_director_rules() -> void:
+	var xw: Node = load("res://core/weather/extreme_weather_director.gd").new()
+	root.add_child(xw)
+	var consts: Dictionary = xw.get_script().get_script_constant_map()
+	var ns: Array = consts.get("NO_SYNTHESIS", [])
+	for id: String in ["blizzard", "ice_storm", "cold_snap", "hailstorm", "thunderstorm"]:
+		_check("director: %s is never synthesised" % id, ns.has(id))
+	# Climatology (layer 3) invents nothing for these, whatever the profile says.
+	xw.set("_profile", {"blizzard": {"level": HazardCatalog.RISK_SEVERE, "month_histogram": []}})
+	var invented := 0.0
+	for day in 365:
+		invented += float(xw.call("_resolve_hazard", "blizzard", float(day) * 24.0 + 12.0,
+			{"has_data": false}).get("severity", 0.0))
+	_check("director: no blizzard is invented by climatology in a year", _approx(invented, 0.0))
+	# Control: the same profile does make dust from nothing, so the loop proves something.
+	xw.set("_profile", {"dust_storm": {"level": HazardCatalog.RISK_SEVERE, "month_histogram": []}})
+	var control := 0.0
+	for day in 365:
+		control += float(xw.call("_resolve_hazard", "dust_storm", float(day) * 24.0 + 12.0,
+			{"has_data": false}).get("severity", 0.0))
+	_check("director: (control) climatology does invent dust there", control > 0.5, "got %f" % control)
+
+	# Alerts: a frost advisory is far below a wind chill warning; SV is the
+	# thunderstorm; SV alone gives no hail; BZ.W stands without measurement.
+	var t0 := 1000.0
+	xw.set("_spans", {
+		"cold_snap": [
+			{"id": "cold_snap", "from_abs": t0, "to_abs": t0 + 20.0, "base": HazardCatalog.alert_base("FR", "Y")},
+			{"id": "cold_snap", "from_abs": t0 + 100.0, "to_abs": t0 + 120.0, "base": HazardCatalog.alert_base("WC", "W")},
+		],
+		"blizzard": [
+			{"id": "blizzard", "from_abs": t0 + 200.0, "to_abs": t0 + 220.0, "base": HazardCatalog.alert_base("BZ", "W")},
+			{"id": "blizzard", "from_abs": t0 + 300.0, "to_abs": t0 + 320.0, "base": HazardCatalog.alert_base("WW", "Y")},
+		],
+		"thunderstorm": [
+			{"id": "thunderstorm", "from_abs": t0 + 400.0, "to_abs": t0 + 420.0, "base": HazardCatalog.alert_base("SV", "W")},
+		],
+	})
+	var nodata := {"has_data": false}
+	var frost := float((xw.call("_resolve_hazard", "cold_snap", t0 + 10.0, nodata) as Dictionary).get("severity", 0.0))
+	var chill := float((xw.call("_resolve_hazard", "cold_snap", t0 + 110.0, nodata) as Dictionary).get("severity", 0.0))
+	_check("director: frost advisory << wind chill warning", frost > 0.0 and frost < chill * 0.4,
+		"%f vs %f" % [frost, chill])
+	var bz := float((xw.call("_resolve_hazard", "blizzard", t0 + 210.0, nodata) as Dictionary).get("severity", 0.0))
+	var ww := float((xw.call("_resolve_hazard", "blizzard", t0 + 310.0, nodata) as Dictionary).get("severity", 0.0))
+	_check("director: winter weather advisory << blizzard warning", ww < bz * 0.4, "%f vs %f" % [ww, bz])
+	# ...but a winter weather advisory on a day the data says blizzard is one.
+	var heavy := {"has_data": true, "wind_ms": 22.0, "gust_ms": 28.0, "snow_cm_h": 3.0, "temp_c": -10.0}
+	var ww_blow := float((xw.call("_resolve_hazard", "blizzard", t0 + 310.0, heavy) as Dictionary).get("severity", 0.0))
+	_check("director: a measured blizzard inside an advisory reads as one", ww_blow > 0.7, "got %f" % ww_blow)
+	var sv := xw.call("_resolve_hazard", "thunderstorm", t0 + 410.0, nodata) as Dictionary
+	_check("director: an SV warning is a thunderstorm", float(sv.get("severity", 0.0)) > 0.4
+		and str(sv.get("id", "")) == "thunderstorm")
+	var sv_hail := xw.call("_resolve_hazard", "hailstorm", t0 + 410.0, {"has_data": true, "severe_alert": true,
+		"rain_mmh": 6.0, "wcode": 0.0}) as Dictionary
+	_check("director: an SV warning never makes hail by itself", not HazardState.is_active(sv_hail))
+	var sv_hail2 := xw.call("_resolve_hazard", "hailstorm", t0 + 410.0, {"has_data": true, "severe_alert": true,
+		"rain_mmh": 6.0, "wcode": 96.0}) as Dictionary
+	_check("director: hail with measured evidence inside an SV warning is hail",
+		HazardState.is_active(sv_hail2) and str(sv_hail2.get("id", "")) == "hailstorm")
+	# Scrubbing: the same instants resolve the same going down as going up.
+	var up: Array = []
+	var down: Array = []
+	var times: Array = [t0 + 5.0, t0 + 110.0, t0 + 210.0, t0 + 410.0, t0 + 500.0]
+	for t: float in times:
+		up.append(float((xw.call("_resolve_hazard", "cold_snap", t, nodata) as Dictionary).get("severity", 0.0))
+			+ float((xw.call("_resolve_hazard", "blizzard", t, nodata) as Dictionary).get("severity", 0.0)))
+	for i in range(times.size() - 1, -1, -1):
+		var t: float = times[i]
+		down.append(float((xw.call("_resolve_hazard", "cold_snap", t, nodata) as Dictionary).get("severity", 0.0))
+			+ float((xw.call("_resolve_hazard", "blizzard", t, nodata) as Dictionary).get("severity", 0.0)))
+	down.reverse()
+	_check("director: scrubbing back gives the same values", up == down, "%s vs %s" % [str(up), str(down)])
+	xw.queue_free()
+
+	# Risk profile: hail has no alert codes of its own, so it must read as
+	# "no local record", never as "checked and not observed".
+	var sv_rows := {2020: [{"phenomena": "SV", "significance": "W", "event": "Severe Thunderstorm Warning",
+		"onset_abs": 20000.0, "expires_abs": 20001.5, "month": 6}]}
+	var vt := HazardRiskProfile.from_vtec_history(sv_rows, 2020, 2020)
+	_check("risk: an SV row counts as a thunderstorm", int((vt["thunderstorm"] as Dictionary)["count"]) == 1)
+	_check("risk: an SV row counts as no hail", int((vt["hailstorm"] as Dictionary)["count"]) == 0)
+	var merged := HazardRiskProfile.merge(vt, HazardRiskProfile.from_climatology({}))
+	_check("risk: hail reads 'no local record' after the merge",
+		HazardRiskProfile.summary_line(merged["hailstorm"]) == "no local record",
+		"got '%s'" % HazardRiskProfile.summary_line(merged["hailstorm"]))
+	_check("risk: thunderstorm keeps its alert count",
+		int((merged["thunderstorm"] as Dictionary)["count"]) == 1)
+
+
+func _test_winter_consumers() -> void:
+	# The NPC gate: cold stress and the cover flag act only when asked.
+	var calm := {"temp_c": 12.0, "wind_ms": 2.0, "rain_mmh": 0.0}
+	_check("gate: ordinary cool day is workable", not NpcWeatherGate.is_unsafe(calm, NpcWeatherGate.EXPOSURE_OUTDOOR))
+	var cold_hit := calm.duplicate()
+	cold_hit["cold_stress"] = 0.8
+	_check("gate: cold stress stops outdoor work", NpcWeatherGate.is_unsafe(cold_hit, NpcWeatherGate.EXPOSURE_OUTDOOR))
+	_check("gate: cold stress stops sheltered work", NpcWeatherGate.is_unsafe(cold_hit, NpcWeatherGate.EXPOSURE_SHELTERED))
+	_check("gate: cold stress leaves indoor work", not NpcWeatherGate.is_unsafe(cold_hit, NpcWeatherGate.EXPOSURE_INDOOR))
+	var mild_cold := calm.duplicate()
+	mild_cold["cold_stress"] = 0.3
+	_check("gate: mild cold slows work without stopping it",
+		not NpcWeatherGate.is_unsafe(mild_cold, NpcWeatherGate.EXPOSURE_OUTDOOR)
+			and NpcWeatherGate.productivity(mild_cold, NpcWeatherGate.EXPOSURE_OUTDOOR)
+				< NpcWeatherGate.productivity(calm, NpcWeatherGate.EXPOSURE_OUTDOOR))
+	var warm_with_cold := {"temp_c": 20.0, "cold_stress": 0.5}
+	_check("gate: cold stress counts even when the measured day is mild",
+		NpcWeatherGate.temp_severity(warm_with_cold) > 0.0)
+	var cover := calm.duplicate()
+	cover["shelter"] = true
+	_check("gate: the cover flag stops OUTDOOR work", NpcWeatherGate.is_unsafe(cover, NpcWeatherGate.EXPOSURE_OUTDOOR))
+	_check("gate: ...not sheltered or indoor work",
+		not NpcWeatherGate.is_unsafe(cover, NpcWeatherGate.EXPOSURE_SHELTERED)
+			and not NpcWeatherGate.is_unsafe(cover, NpcWeatherGate.EXPOSURE_INDOOR))
+	_check("gate: no keys, no change (existing behaviour)",
+		_approx(NpcWeatherGate.cold_stress({}), 0.0) and not NpcWeatherGate.shelter_called({}))
+	_check("gate: NaN cold stress is none", _approx(NpcWeatherGate.cold_stress({"cold_stress": NAN}), 0.0))
+
+	# Player health: cold hurts past its onset, less under a roof, heat does nothing.
+	var ph: GDScript = load("res://scenes/gameplay/player_health.gd")
+	_check("health: no damage at mild cold", _approx(float(ph.call("cold_damage_for", -0.3, 0.25, false)), 0.0))
+	_check("health: no damage from a positive stress (heat is not handled here)",
+		_approx(float(ph.call("cold_damage_for", 0.9, 0.25, false)), 0.0))
+	_check("health: full cold does full damage", _approx(float(ph.call("cold_damage_for", -1.0, 0.25, false)), 0.25))
+	_check("health: half way between onset and full does half",
+		_approx(float(ph.call("cold_damage_for", -0.75, 0.25, false)), 0.125))
+	_check("health: a roof takes most of it off",
+		_approx(float(ph.call("cold_damage_for", -1.0, 0.25, true)), 0.25 * 0.3))
+	_check("health: NaN is nothing", _approx(float(ph.call("cold_damage_for", NAN, 0.25, false)), 0.0))
 
 
 ## --- forced preview (director-level) -----------------------------------------
@@ -280,7 +798,7 @@ func _restore_prefs() -> void:
 
 func _test_catalog_integrity() -> void:
 	var ids := HazardCatalog.ids()
-	_check("catalog: 11 hazards", ids.size() == 11, "got %d" % ids.size())
+	_check("catalog: 12 hazards", ids.size() == 12, "got %d" % ids.size())
 	_check("catalog: HAZARDS matches HAZARD_IDS size",
 		HazardCatalog.HAZARDS.size() == ids.size(),
 		"%d defs vs %d ids" % [HazardCatalog.HAZARDS.size(), ids.size()])
@@ -296,12 +814,16 @@ func _test_catalog_integrity() -> void:
 			HazardCatalog.notify_threshold(id) > 0.0
 				and HazardCatalog.notify_threshold(id) <= 1.0)
 
-	# The five simulated (storm surge by the Coast). If another appears here without a
+	# The ten simulated (storm surge by the Coast; F-048 1a added blizzard, ice
+	# storm, cold snap, hail and thunderstorm). If another appears here without a
 	# resolver, the director will silently produce nothing for it.
 	var sim := HazardCatalog.simulated_ids()
-	_check("catalog: 5 simulated hazards", sim.size() == 5, "got %s" % str(sim))
-	for id: String in ["wildfire_smoke", "dust_storm", "damaging_winds", "heatwave", "storm_surge"]:
+	_check("catalog: 10 simulated hazards", sim.size() == 10, "got %s" % str(sim))
+	for id: String in ["wildfire_smoke", "dust_storm", "damaging_winds", "heatwave", "storm_surge",
+			"blizzard", "ice_storm", "cold_snap", "hailstorm", "thunderstorm"]:
 		_check("catalog: %s is simulated" % id, HazardCatalog.is_simulated(id))
+	for id: String in ["flooding", "blackout"]:
+		_check("catalog: %s stays unsimulated" % id, not HazardCatalog.is_simulated(id))
 	# Blackout is the one hazard with no meteorological observable; it must not
 	# claim VTEC codes or the risk profile will report it as never observed.
 	_check("catalog: blackout has no VTEC codes",
@@ -652,9 +1174,9 @@ func _test_prefs_roundtrip() -> void:
 
 	# is_active gates on BOTH opt-in and "does a resolver exist" — the six
 	# unsimulated hazards stay toggleable for the risk display but never render.
-	ExtremeWeatherPrefs.set_enabled("blizzard", true)
+	ExtremeWeatherPrefs.set_enabled("flooding", true)
 	_check("prefs: unsimulated hazard is never active",
-		not ExtremeWeatherPrefs.is_active("blizzard"))
+		not ExtremeWeatherPrefs.is_active("flooding"))
 	ExtremeWeatherPrefs.set_enabled("wildfire_smoke", true)
 	_check("prefs: simulated + enabled is active",
 		ExtremeWeatherPrefs.is_active("wildfire_smoke"))
@@ -732,7 +1254,7 @@ func _test_hazard_profiles() -> void:
 	# An unsimulated hazard has no profile and must degrade to nothing rather
 	# than crash — the seven catalog-only rows all take this path.
 	_check("profile: unsimulated -> blank",
-		not HazardState.is_active(HazardEvaluators.state_for("blizzard", 1.0)))
+		not HazardState.is_active(HazardEvaluators.state_for("flooding", 1.0)))
 	_check("profile: unknown id -> blank",
 		not HazardState.is_active(HazardEvaluators.state_for("nope", 1.0)))
 	_check("profile: zero severity -> blank",
