@@ -20,6 +20,7 @@ render_mode unshaded, cull_disabled;
 #include "res://vegetation/leaf_phenology.gdshaderinc"
 #include "res://vegetation/veg_growth.gdshaderinc"
 #include "res://core/env/cloud_shadow.gdshaderinc"
+#include "res://core/weather/winter_look.gdshaderinc"
 #include "res://vegetation/veg_wind_look.gdshaderinc"
 
 uniform sampler2D atlas_tex : source_color, filter_linear_mipmap, repeat_disable;
@@ -213,13 +214,23 @@ void fragment() {
 	albedo = veg_apply_autumn(albedo, autumn * leafy, svar,
 		autumn_warm, autumn_orange, autumn_hot);
 	albedo = veg_apply_winter(albedo, winter * foliage);
-	if (snow_amount > 0.001 && foliage > 0.001) {
+	// F-048 1b: a previewed blizzard's snow cover (look only; 0 = the real cover).
+	float wxl_sa = wxl_snow_amount(snow_amount);
+	float wxl_sd = wxl_snow_depth(snow_depth_m);
+	if (wxl_sa > 0.001 && foliage > 0.001) {
 		// Evergreens hold more snow than bare deciduous branches — the same
 		// `hold` weighting the near-tier canopy shaders use.
 		float hold = mix(0.6, 1.0, 1.0 - deciduousness);
 		albedo = mix(albedo, vec3(0.92, 0.94, 0.97),
-			snow_amount * foliage * hold * 0.55 * clamp(UV.y + 0.35, 0.0, 1.0));
+			wxl_sa * foliage * hold * 0.55 * clamp(UV.y + 0.35, 0.0, 1.0));
 	}
+	// F-048 1b: rime and glaze on the far card (look only; nothing at 0). The card
+	// is unshaded, so only the colour changes.
+	float wxl_ro = 1.0;
+	float wxl_sp = 0.25;
+	vec3 wxl_em;
+	float wxl_cv;
+	wxl_surface((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz, 0.6, 0.55, length(VERTEX), 0.0, albedo, wxl_ro, wxl_sp, wxl_em, wxl_cv);
 	// Unshaded card: the atlas is baked evenly lit, so day/night comes from
 	// the same uniforms the env sync already pushes (no light pass on
 	// thousands of distant quads — this tier must stay cheap). The night end
@@ -235,7 +246,9 @@ void fragment() {
 	// popping. veg_fill only, never veg_sky_fill: this tier's first-person
 	// look is already tuned to the world's light.
 	light_mul += veg_fill * (1.0 - night_factor);
-	ALBEDO = veg_saturate(albedo, veg_saturation) * light_mul;
+	// F-048 1b: under a storm or snow sky the card takes the look's share of the sun and
+	// its soft light, as the lit trees beside it do (x 1 and + 0 with no look).
+	ALBEDO = veg_saturate(albedo, veg_saturation) * light_mul * mix(1.0, wx_light.a, wx_look_receive) + wxl_em;
 	// F-042 slice 6a: the cloud shadow at the tree's foot (this tier is unshaded: dim the albedo).
 	ALBEDO *= cloud_light_at(v_origin);
 	// Unshaded: the Select glow rides ALBEDO (EMISSION is not read here).

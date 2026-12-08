@@ -929,7 +929,7 @@ vec4 cl_tower_finish( vec4 tw, vec2 th, float mu, vec3 sun_dir, vec3 sky_color, 
 	float sunlit = smoothstep( 0.0, 3.0, sun_alt_deg + cl_sunlit_depression_deg( h + 3.0 ) ) * cl_sun_way_h( h + 3.0 );
 	float after_sunset = 1.0 - smoothstep( 0.0, 0.1, sun_dir.y );
 	body = mix( body, sky_color, clamp( night_amount, 0.0, 0.98 ) * ( 1.0 - 0.8 * sunlit * after_sunset ) );
-	body = mix( body, storm_cloud_color, clouds_weight * 0.25 );
+	body = mix( body, storm_cloud_color, max( clouds_weight, hazard_storm ) * 0.25 );
 	float haze = 1.0 - exp( -dist / ( 70.0 + 14.0 * h ) );
 	haze = max( haze * 0.9, hazard_haze * 0.7 );
 	body = mix( body, airlight, haze );
@@ -1380,8 +1380,10 @@ vec3 clouds_layered( vec3 col, vec3 eye, vec3 cam_pos, vec3 sun_dir, vec3 sky_co
 		float gone = mix( 1.0, mix( 0.5, 1.0, smoothstep( 0.85, 1.0, night_amount ) ), dusk * ( 1.0 - ice ) );
 		body = mix( body, sky_color * gone, clamp( night_amount, 0.0, 0.98 ) * ( 1.0 - 0.8 * sunlit * after_sunset ) );
 		// Storm: today's blue-grey tint and darker middles, on the low decks.
-		body = mix( body, storm_cloud_color, clouds_weight * 0.82 * low );
-		body *= 1.0 - clouds_weight * 0.35 * shape.y * low;
+		body = mix( body, storm_cloud_color, max( clouds_weight, hazard_storm ) * 0.82 * low );
+		body *= 1.0 - max( clouds_weight, hazard_storm ) * 0.35 * shape.y * low;
+		// A storm look: the whole underside darker still (slate, not lilac).
+		body *= 1.0 - hazard_storm * 0.4 * low;
 		// Aerial perspective: distant cloud blends into the sky behind it (greyer under a
 		// closed deck), and smoke or dust takes it sooner.
 		float haze = 1.0 - exp( -dist / ( 70.0 + 14.0 * h_base ) );

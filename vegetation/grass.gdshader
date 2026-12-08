@@ -15,6 +15,7 @@ render_mode cull_disabled;
 #include "res://vegetation/wind_vertex.gdshaderinc"
 #include "res://core/soi/shaders/soi_clip.gdshaderinc"
 #include "res://core/env/cloud_shadow.gdshaderinc"
+#include "res://core/weather/winter_look.gdshaderinc"
 
 uniform vec3 root_color : source_color = vec3(0.10, 0.32, 0.08);
 uniform vec3 tip_color : source_color = vec3(0.14, 0.42, 0.12);
@@ -185,13 +186,22 @@ void fragment() {
 
 	// Snow burial: lying snow covers low turf; taller blades poke through.
 	float grass_rough = roughness_value;
-	if (snow_amount > 0.001 || snow_depth_m > 0.001) {
-		float depth_t = clamp(snow_depth_m / 1.2, 0.0, 1.0);
-		float bury = clamp(snow_amount * (1.0 - v_height_t * 0.5) + depth_t * 1.15, 0.0, 1.0);
+	// F-048 1b: a previewed blizzard's snow cover (look only; 0 = the real cover).
+	float wxl_sa = wxl_snow_amount(snow_amount);
+	float wxl_sd = wxl_snow_depth(snow_depth_m);
+	if (wxl_sa > 0.001 || wxl_sd > 0.001) {
+		float depth_t = clamp(wxl_sd / 1.2, 0.0, 1.0);
+		float bury = clamp(wxl_sa * (1.0 - v_height_t * 0.5) + depth_t * 1.15, 0.0, 1.0);
 		albedo = mix(albedo, snow_color, bury);
 		grass_rough = mix(roughness_value, 0.55, bury);
 	}
 
+	// F-048 1b: hail patches, rime and glaze (look only; nothing at 0).
+	float wxl_sp = 0.25;
+	vec3 wxl_em;
+	float wxl_cv;
+	wxl_surface((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz, 0.85, 1.0 - abs(dot(normalize(NORMAL), normalize(VIEW))), length(VERTEX), 1.0, albedo, grass_rough, wxl_sp, wxl_em, wxl_cv);
+	
 	// A gust passing over: bent grass shows lighter (0 in ordinary wind).
 	albedo = vwl_sheen_lift(albedo, v_wind_sheen);
 
@@ -200,8 +210,8 @@ void fragment() {
 
 	ALPHA = alpha;
 	ALBEDO = albedo * cloud_light_at(v_world_pos);
-	EMISSION = albedo * veg_fill_amount() * (1.0 - night_factor);
+	EMISSION = albedo * veg_fill_amount() * (1.0 - night_factor) + wxl_em;
 	ROUGHNESS = grass_rough;
 	METALLIC = 0.0;
-	SPECULAR = 0.25;
+	SPECULAR = wxl_sp;
 }

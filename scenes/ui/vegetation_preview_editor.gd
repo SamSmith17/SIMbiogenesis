@@ -1608,6 +1608,8 @@ func _apply_studio(mat: ShaderMaterial, species: String = "") -> void:
 	mat.set_shader_parameter("use_drape", false)
 	# The studio is a private world: the map's cloud shadows do not fall here.
 	mat.set_shader_parameter("cloud_shadow_receive", 0.0)
+	# Nor the weather look (snow cover, glaze, frost) of a hazard standing outside.
+	mat.set_shader_parameter("wx_look_receive", 0.0)
 	mat.set_shader_parameter("sun_direction", STUDIO_SUN)
 	mat.set_shader_parameter("night_factor", 0.0)
 	mat.set_shader_parameter("haze_strength", 0.12)

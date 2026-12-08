@@ -384,7 +384,9 @@ func _neutral_overrides(mesh: ArrayMesh) -> Array:
 					["wind_strength", 0.0], ["haze_strength", 0.0], ["night_factor", 0.0],
 					["use_drape", false], ["drape_match_strength", 0.0],
 					# The bake's private world is not the map: no cloud shadow in the atlas.
-					["cloud_shadow_receive", 0.0]]:
+					["cloud_shadow_receive", 0.0],
+					# Nor a blizzard, glaze or frost that happens to stand while it bakes.
+					["wx_look_receive", 0.0]]:
 				d.set_shader_parameter(str(pair[0]), pair[1])
 			out.append(d)
 		else:

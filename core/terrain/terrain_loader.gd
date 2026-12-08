@@ -654,6 +654,10 @@ func _push_snow_to_mesh(mi: MeshInstance3D, snow: float, depth_m: float) -> void
 			continue
 		sm.set_shader_parameter("snow_amount", snow)
 		sm.set_shader_parameter("snow_depth_m", depth_m)
+		# World buildings take the weather look (F-048 1b); a studio's copy of
+		# the same shader keeps its 0 (BuildingBuilder.make_*_material).
+		if not TerrainBuilder.is_terrain_detail_shader(sm):
+			sm.set_shader_parameter("wx_look_receive", 1.0)
 
 
 ## Phase 6 leaf litter: the coverage mask (built once per scatter) plus the live

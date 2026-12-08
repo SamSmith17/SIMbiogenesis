@@ -28,6 +28,14 @@ uniform vec3 sky_emission = vec3(0.0);
 uniform vec2 wind_dir = vec2(1.0, 0.0);
 uniform float streak = 0.0;
 uniform float gust_amount = 0.0;
+// Blowing snow (main.gd's SnowDrift): finer gust bands (`gust_scale` > 1) and
+// thinner air round the eye, so the nearest trunks come and go while the
+// distance is gone (`near_clear_m` = the distance at which the layer is whole;
+// within it the density falls to NEAR_KEEP). Defaults change nothing.
+uniform float gust_scale = 1.0;
+uniform float near_clear_m = 0.0;
+uniform vec3 eye_pos = vec3(0.0);
+const float NEAR_KEEP = 0.3;
 
 float hash13(vec3 p) {
 	p = fract(p * 0.1031);
@@ -67,8 +75,11 @@ void fog() {
 	float breakup = mix(1.0, smoothstep(0.15, 0.85, n) * 1.7, noise_amount);
 	// Gust bands: broad, across-wind fronts of denser dust moving downwind.
 	if (gust_amount > 0.001) {
-		float g = vnoise(vec3(along * 0.0045, 0.0, across * 0.0012));
+		float g = vnoise(vec3(along * 0.0045 * gust_scale, 0.0, across * 0.0012 * gust_scale));
 		breakup *= mix(1.0, 0.35 + 1.5 * smoothstep(0.25, 0.8, g), gust_amount);
+	}
+	if (near_clear_m > 0.001) {
+		breakup *= mix(NEAR_KEEP, 1.0, smoothstep(near_clear_m * 0.25, near_clear_m, distance(WORLD_POSITION, eye_pos)));
 	}
 	DENSITY = density_sigma * h * breakup;
 	ALBEDO = albedo;

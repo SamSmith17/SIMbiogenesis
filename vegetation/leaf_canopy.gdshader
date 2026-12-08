@@ -30,6 +30,7 @@ render_mode cull_disabled, diffuse_lambert_wrap;
 #include "res://vegetation/veg_growth.gdshaderinc"
 #include "res://core/soi/shaders/soi_clip.gdshaderinc"
 #include "res://core/env/cloud_shadow.gdshaderinc"
+#include "res://core/weather/winter_look.gdshaderinc"
 
 // 0 = deciduous broadleaf, 1 = conifer needle (grass-style streak mask).
 uniform int canopy_profile = 0;
@@ -312,15 +313,28 @@ void fragment() {
 
 	// Snow settling on the canopy: favours upward-facing normals + the crown top.
 	float snow_rough = roughness_value;
-	if (snow_amount > 0.001 || snow_depth_m > 0.001) {
-		float depth_t = clamp(snow_depth_m / 1.5, 0.0, 1.0);
+	// F-048 1b: a previewed blizzard's snow cover (look only; 0 = the real cover).
+	float wxl_hid = 0.0;
+	float wxl_sa = wxl_snow_amount(snow_amount);
+	float wxl_sd = wxl_snow_depth(snow_depth_m);
+	if (wxl_sa > 0.001 || wxl_sd > 0.001) {
+		float depth_t = clamp(wxl_sd / 1.5, 0.0, 1.0);
 		float up = clamp(wn.y * 0.5 + 0.5, 0.0, 1.0);
 		float hold = mix(0.6, 1.0, 1.0 - deciduousness);
-		float snow_mask = clamp((snow_amount * 0.35 + depth_t * 0.8) * mix(0.3, 1.0, canopy_top) * (0.35 + 0.65 * up) * hold, 0.0, 1.0);
+		float snow_mask = clamp((wxl_sa * 0.35 + depth_t * 0.8) * mix(0.3, 1.0, canopy_top) * (0.35 + 0.65 * up) * hold, 0.0, 1.0);
 		albedo = mix(albedo, snow_color, snow_mask);
 		snow_rough = mix(roughness_value, 0.6, snow_mask);
+		wxl_hid = snow_mask;
 	}
 
+	// F-048 1b: hail patches, rime and glaze (look only; nothing at 0).
+	float wxl_sp = 0.25;
+	vec3 wxl_em;
+	float wxl_cv;
+	wxl_surface((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz, clamp(wn.y * 0.5 + 0.5, 0.0, 1.0), 1.0 - abs(dot(normalize(NORMAL), normalize(VIEW))), length(VERTEX), 0.0, albedo, snow_rough, wxl_sp, wxl_em, wxl_cv);
+	// A covered leaf lets no sun through.
+	BACKLIGHT *= 1.0 - max(wxl_hid, wxl_cv);
+	
 	// A gust passing over: leaf undersides flash lighter (0 in ordinary wind).
 	albedo = vwl_sheen_lift(albedo, v_wind_sheen);
 	albedo *= 1.0 - night_factor * night_darkness;
@@ -328,11 +342,11 @@ void fragment() {
 	float haze_amount = dist_t * haze_strength * (1.0 - night_factor) * veg_haze_mul;
 	ALBEDO = albedo * (1.0 - haze_amount);
 	EMISSION = haze_color * haze_amount
-			+ albedo * (1.0 - haze_amount) * veg_fill_amount() * (1.0 - night_factor);
+			+ albedo * (1.0 - haze_amount) * veg_fill_amount() * (1.0 - night_factor) + wxl_em;
 	ALBEDO = veg_hl_albedo(ALBEDO);
 	ALBEDO *= cloud_light_at(v_world_pos);
 	EMISSION += veg_hl_emission();
 	ROUGHNESS = snow_rough;
 	METALLIC = 0.0;
-	SPECULAR = 0.25;
+	SPECULAR = wxl_sp;
 }

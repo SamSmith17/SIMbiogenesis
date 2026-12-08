@@ -622,6 +622,9 @@ static func make_wall_material(wall_tex: Texture2D = null,
 		wall_tex_size_m: Vector2 = Vector2(4.0, 3.0)) -> Material:
 	var mat := ShaderMaterial.new()
 	mat.shader = WALL_SHADER
+	# A fresh material may be a studio's (a private world): no weather look
+	# until the world says so (TerrainLoader pushes 1 with the snow cover).
+	mat.set_shader_parameter("wx_look_receive", 0.0)
 	if wall_tex != null:
 		mat.set_shader_parameter("use_wall_tex", true)
 		mat.set_shader_parameter("wall_tex", wall_tex)
@@ -633,6 +636,7 @@ static func make_wall_material(wall_tex: Texture2D = null,
 static func make_roof_material() -> Material:
 	var mat := ShaderMaterial.new()
 	mat.shader = ROOF_SHADER
+	mat.set_shader_parameter("wx_look_receive", 0.0)
 	return mat
 
 

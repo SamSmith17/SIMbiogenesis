@@ -72,6 +72,10 @@ const LAYER_SIGMA_HARD_MAX := 0.10
 ## Haze is lit by the sky: at night the hazard colour the fog blends toward
 ## falls to this share, or a dust storm at midnight glows as a pale box.
 const NIGHT_HAZE_LIGHT := 0.10
+## The sky over lying and flying snow at night (HazardState.snow_look), as a
+## share of that: the land under it gets no more light than the sky gives, so a
+## sky at the full share stood as a pale board over black trees.
+const NIGHT_SNOW_SKY := 0.25
 ## Dust-layer volumetrics barely touch the sky: the layer is SHALLOW, and the
 ## sky above it must stay visible or dust reads as smoke aloft again.
 const LAYER_VOL_SKY_AFFECT := 0.35
@@ -276,9 +280,15 @@ static func sky_haze_for(hz: Dictionary, night_amount: float = 0.0) -> Dictionar
 	var bias := float(hz.get("horizon_bias", 0.65))
 	var tint := _clamp01(float(hz.get("sky_tint_strength", 0.0)))
 	var lifted := lift_sky_color(hc)
+	# A storm's sky is dark, a whiteout's is not: the hazard's own gain on the
+	# lifted colour (1 = as lifted, which is every hazard before F-048 1b).
+	var gain := float(hz.get("sky_gain", 1.0))
+	gain = clampf(gain, 0.05, 1.0) if is_finite(gain) else 1.0
+	lifted = Color(lifted.r * gain, lifted.g * gain, lifted.b * gain)
 	# The veil is the same air seen against the sky, lit by it: at night it
 	# darkens with the sky instead of glowing.
-	var veil_col := lifted * lerpf(NIGHT_HAZE_LIGHT, 1.0, day)
+	var night_light := NIGHT_HAZE_LIGHT * lerpf(1.0, NIGHT_SNOW_SKY, _clamp01(float(hz.get("snow_look", 0.0))))
+	var veil_col := lifted * lerpf(night_light, 1.0, day)
 	return {
 		# Already lifted to sky brightness (main.gd used to do this with an
 		# orange-biased per-channel multiply that turned tan dust yellow).

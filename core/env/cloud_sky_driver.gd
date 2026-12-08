@@ -69,6 +69,12 @@ var _waited := 0
 var _pending := false
 var _last_h := NAN
 var _last_key: Array = []
+## The hazard look's deck as last seen, and the change of cover in one step
+## that counts as a jump (see hz_jump).
+const HZ_JUMP_COVER := 0.25
+var _hz_deck_last := ""
+var _hz_cover_last := 0.0
+var _hz_snap := false
 var _last_pushed: Dictionary = {}
 var _mat_id := 0
 var _state: Dictionary = {"noise_ready": false, "noise_ms": 0.0}
@@ -389,7 +395,15 @@ func _resolve_and_push(main: Node, mat: ShaderMaterial, clock: CelestialClock, h
 	var asl := float(main.get("cloud_ground_asl_m"))
 	var clear := bool(main.get("clear_sky_override"))
 	# A held clock with nothing else changed sends nothing and computes nothing.
-	var key: Array = [h, cover, cirrus, gy, clear, _forced, src]
+	# The sky an extreme-weather look asks for (F-048 1b: a snow, ice or storm
+	# deck). Look only; a forced deck and the clear-sky override still win.
+	var hz_deck := ""
+	var hz_cover := 0.0
+	if main.has_method("winter_look_state"):
+		var wl: Dictionary = main.call("winter_look_state")
+		hz_deck = str(wl.get("deck", ""))
+		hz_cover = snappedf(float(wl.get("deck_cover", 0.0)), 0.01) if hz_deck != "" else 0.0
+	var key: Array = [h, cover, cirrus, gy, clear, _forced, src, hz_deck, hz_cover]
 	if key == _last_key and not _snap_next:
 		_pending = false
 		_since = 0.0
@@ -401,7 +415,18 @@ func _resolve_and_push(main: Node, mat: ShaderMaterial, clock: CelestialClock, h
 	# A new place in time: the winds start over too.
 	var jump := not is_finite(_last_h) or (_video and _snap_next) \
 		or (not _video and _is_jump(h - _last_h, ts * dt))
+	# A hazard's sky that arrives or goes all at once (a preview, a clock jump into a
+	# storm) is shown at once: eased, the deck on screen kept its old cloud TYPE for
+	# 45 minutes of the clock (a storm previewed at 1x stood under fair-weather cumulus).
+	# A real storm builds over hours, a few hundredths a step, and is eased as before.
+	if absf(hz_cover - _hz_cover_last) > HZ_JUMP_COVER:
+		_hz_snap = true
+	elif hz_deck != _hz_deck_last and maxf(hz_cover, _hz_cover_last) > HZ_JUMP_COVER:
+		_hz_snap = true
+	_hz_deck_last = hz_deck
+	_hz_cover_last = hz_cover
 	var snap := _snap_next or jump or pinned or _was_pinned or _ease.is_empty() or (not _video and ts == 0.0)
+	snap = snap or _hz_snap
 	if snap or absf(ts) <= CELL_H_PER_S or not is_finite(_cell_h):
 		_cell_h = h
 	else:
@@ -426,6 +451,10 @@ func _resolve_and_push(main: Node, mat: ShaderMaterial, clock: CelestialClock, h
 		source = "total_only"
 	if not _forced and not clear:
 		deck = CloudDeck.scale_high_cover(deck, cirrus)
+		# Raised toward the hazard's sky, never doubled (WinterLook.raise_deck:
+		# cover 0 returns the deck itself).
+		if hz_cover > 0.0:
+			deck = WinterLook.raise_deck(deck, hz_deck, hz_cover)
 	var target := deck
 	if snap:
 		deck = _ease.snap(target)
@@ -438,6 +467,7 @@ func _resolve_and_push(main: Node, mat: ShaderMaterial, clock: CelestialClock, h
 		deck = _ease.step(target, dt, ts, Vector3(wl, 0.5 * (wl + wh), wh) * rate, rate)
 	_moving = not snap and not _ease.arrived(target)
 	_snap_next = false
+	_hz_snap = false
 	_was_pinned = pinned
 	_since = 0.0
 	_push_deck(main, mat, deck, gy)
@@ -451,6 +481,7 @@ func _resolve_and_push(main: Node, mat: ShaderMaterial, clock: CelestialClock, h
 	_state["target"] = target
 	_state["source"] = source
 	_state["forced"] = _forced
+	_state["hazard_deck"] = hz_deck if (hz_cover > 0.0 and not _forced and not clear) else ""
 	_state["abs_hour"] = h
 	_state["memo_size"] = _memo.size()
 	_state["pushes"] = _pushes

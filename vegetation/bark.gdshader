@@ -7,6 +7,7 @@ render_mode cull_disabled;
 #include "res://vegetation/veg_growth.gdshaderinc"
 
 #include "res://core/soi/shaders/soi_clip.gdshaderinc"
+#include "res://core/weather/winter_look.gdshaderinc"
 
 uniform sampler2D albedo_tex : source_color, filter_linear_mipmap_anisotropic;
 uniform vec3  albedo_tint   : source_color = vec3(1.0);
@@ -106,18 +107,26 @@ void fragment() {
 		albedo = mix(albedo, moss_color * (0.7 + 0.5 * blot), clamp(m, 0.0, 1.0));
 		bark_rough = mix(bark_rough, 1.0, m);
 	}
-	if (snow_amount > 0.001 || snow_depth_m > 0.001) {
-		float depth_t = clamp(snow_depth_m / 1.5, 0.0, 1.0);
+	// F-048 1b: a previewed blizzard's snow cover (look only; 0 = the real cover).
+	float wxl_sa = wxl_snow_amount(snow_amount);
+	float wxl_sd = wxl_snow_depth(snow_depth_m);
+	if (wxl_sa > 0.001 || wxl_sd > 0.001) {
+		float depth_t = clamp(wxl_sd / 1.5, 0.0, 1.0);
 		float up = clamp(wn.y * 0.5 + 0.5, 0.0, 1.0);
 		float top = 1.0 - UV.y;
-		float snow_mask = clamp((snow_amount * 0.3 + depth_t * 0.75) * (0.2 + 0.8 * up) * mix(0.4, 1.0, top), 0.0, 1.0);
+		float snow_mask = clamp((wxl_sa * 0.3 + depth_t * 0.75) * (0.2 + 0.8 * up) * mix(0.4, 1.0, top), 0.0, 1.0);
 		albedo = mix(albedo, snow_color, snow_mask);
 		bark_rough = mix(roughness_value, 0.6, snow_mask);
 	}
+	// F-048 1b: hail patches, rime and glaze (look only; nothing at 0).
+	float wxl_sp = 0.2;
+	vec3 wxl_em;
+	float wxl_cv;
+	wxl_surface((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz, clamp(wn.y, 0.0, 1.0), 1.0 - abs(dot(normalize(NORMAL), normalize(VIEW))), length(VERTEX), 0.0, albedo, bark_rough, wxl_sp, wxl_em, wxl_cv);
 	albedo *= 1.0 - night_factor * night_darkness;
 	ALBEDO = veg_hl_albedo(albedo);
-	EMISSION = albedo * veg_fill_amount() * (1.0 - night_factor) + veg_hl_emission();
+	EMISSION = albedo * veg_fill_amount() * (1.0 - night_factor) + veg_hl_emission() + wxl_em;
 	ROUGHNESS = bark_rough;
 	METALLIC = 0.0;
-	SPECULAR = 0.2;
+	SPECULAR = wxl_sp;
 }

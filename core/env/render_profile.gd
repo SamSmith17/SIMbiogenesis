@@ -323,6 +323,23 @@ static func veg_profile(quality: int) -> Dictionary:
 	}
 
 
+## The winter and storm look per quality tier (F-048 slice 1b, WinterLook):
+##   particles  share of the snowflakes / hailstones drawn
+##   hail       whether hailstones are drawn at all
+##   ice_dust   whether a cold snap's diamond dust is drawn
+##   drift      whether the blowing-snow layer over the ground is drawn (it
+##              needs the volumetric fog pass)
+## The surface looks (snow cover, glaze, frost) cost a branch and are on at
+## every tier. Unknown levels fall back to HIGH.
+static func weather_look_profile(quality: int) -> Dictionary:
+	match quality:
+		QUALITY_LOW:
+			return {"particles": 0.45, "hail": true, "ice_dust": false, "drift": false}
+		QUALITY_MEDIUM:
+			return {"particles": 0.7, "hail": true, "ice_dust": true, "drift": true}
+	return {"particles": 1.0, "hail": true, "ice_dust": true, "drift": true}
+
+
 ## Persisted 3D render scale. Kept here with the other render settings so there
 ## is one place that knows the config path and section.
 static func load_render_scale(fallback: float) -> float:

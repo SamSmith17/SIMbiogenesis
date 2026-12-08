@@ -931,6 +931,31 @@ var _mc_state : Dictionary = {}
 var _dust_layer : GroundFogLayer
 var _dust_layer_ground_y : float = NAN
 var _dust_layer_ground_xz : Vector2 = Vector2.INF
+## The winter and storm LOOK (F-048 slice 1b): WinterLook.of( the combined
+## hazard ), refreshed every frame. Look only: it reaches the `wx_look` shader
+## global (snow cover, glaze, frost, hail on surfaces), PrecipitationVfx
+## (snow, hail, ice crystals), the blowing-snow layer below and
+## CloudSkyDriver (the storm deck). Nothing that simulates reads it.
+var _winter_look : Dictionary = {}
+## (-1: nothing pushed yet. The global outlives a scene, so the first frame
+## of every world publishes its own, a zero included.)
+var _wx_look_pushed : Vector4 = Vector4( -1.0, -1.0, -1.0, -1.0 )
+## `wx_light` as last published: the closed sky's soft light and the look's
+## share of the sun (WinterLook.light_vec). (0, 0, 0, 1) with no look.
+var _wx_light_pushed : Vector4 = Vector4( -1.0, -1.0, -1.0, -1.0 )
+## The most opaque the sun's shadows may be under the look's sky (1 = no look).
+## SolarUI writes sun.shadow_opacity every frame and knows nothing of this:
+## while the ceiling is under 1, _cap_sun_shadow runs after every _process
+## (frame_pre_draw) and lowers what was written. When the look goes, the hook
+## is dropped and SolarUI's next write stands as it is.
+var _wx_shadow_ceiling : float = 1.0
+## Blowing snow's low white layer: a third GroundFogLayer (its own colour and
+## streaks, never the player's dust look).
+var _snow_drift : GroundFogLayer
+var _snow_drift_ground_y : float = NAN
+var _snow_drift_ground_xz : Vector2 = Vector2.INF
+## RenderProfile.weather_look_profile for the graphics preset.
+var _weather_look_tier : Dictionary = {}
 ## DaylightModel.sky_light from the last environment update — lights the
 ## ground fog's droplets (GroundFogLayer.update_from).
 var _fog_sky_light : float = 1.0
@@ -2630,6 +2655,120 @@ func _update_dust_layer( delta : float, cam : Camera3D, wind_xz : Vector2 ) -> v
 	_dust_layer.update_from( st, p, wind_xz, delta, _vegetation_night_factor, _fog_sky_light )
 
 
+## The winter and storm look for this frame (see _winter_look). With no
+## hazard look standing this publishes nothing new and draws nothing.
+func _update_winter_look( delta : float ) -> void :
+	var look := WinterLook.of( _combined_visual_hazard() )
+	_winter_look = look
+	var v := WinterLook.shader_vec( look )
+	if v != _wx_look_pushed :
+		_wx_look_pushed = v
+		RenderingServer.global_shader_parameter_set( "wx_look", v )
+	# Under a closed deck the land is lit by the whole sky: soft light on every
+	# surface (the player's ambient can be 0) and the sun's shadows nearly gone.
+	var lv := WinterLook.light_vec( look, _fog_sky_light, ambient_energy_mult )
+	if lv.distance_to( _wx_light_pushed ) > 0.002 or ( lv != _wx_light_pushed and lv == Vector4( 0.0, 0.0, 0.0, 1.0 ) ) :
+		_wx_light_pushed = lv
+		RenderingServer.global_shader_parameter_set( "wx_light", lv )
+	_set_sun_shadow_ceiling( WinterLook.shadow_ceiling( look ) )
+	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
+	if cam == null :
+		return
+	# The wind the trees are drawn in (the look floors included), so the snow
+	# flies the way the canopy leans.
+	var wind_dir := Vector2( 0.0, 1.0 )
+	var wind_ms := 0.0
+	var drv := _autoload( "VegetationWindDriver" )
+	if drv != null and drv.has_method( "state" ) :
+		var ws : Dictionary = drv.call( "state" )
+		var d : Variant = ws.get( "direction", Vector2( 0.0, 1.0 ) )
+		if d is Vector2 and ( d as Vector2 ).length() > 0.001 :
+			wind_dir = ( d as Vector2 ).normalized()
+		wind_ms = float( ws.get( "speed_ms", 0.0 ) )
+	else :
+		var w2 := _frame_wind_xz( 0.0 )
+		if w2.length() > 0.001 :
+			wind_dir = w2.normalized()
+			wind_ms = w2.length()
+	if not is_finite( wind_ms ) :
+		wind_ms = 0.0
+	# A blizzard is never drawn in still air (the hazard's own look floor).
+	wind_ms = maxf( wind_ms, float( look.get( "wind_floor_ms", 0.0 ) ) )
+	var paused := SimFxRate.is_paused( self )
+	if _precipitation_vfx != null and is_instance_valid( _precipitation_vfx ) :
+		_precipitation_vfx.set_look( delta, look, wind_dir, wind_ms, cam.global_position,
+			1.0 - _vegetation_night_factor, paused )
+	_update_snow_drift( delta, cam, look, Vector2.ZERO if paused else wind_dir * wind_ms )
+
+
+## The look globals outlive this world: leave them clear for the next scene.
+func _exit_tree() -> void :
+	if not Engine.is_editor_hint() :
+		RenderingServer.global_shader_parameter_set( "wx_look", Vector4.ZERO )
+		RenderingServer.global_shader_parameter_set( "wx_light", Vector4( 0.0, 0.0, 0.0, 1.0 ) )
+	_set_sun_shadow_ceiling( 1.0 )
+
+
+## See _wx_shadow_ceiling.
+func _set_sun_shadow_ceiling( c : float ) -> void :
+	c = clampf( c, 0.0, 1.0 ) if is_finite( c ) else 1.0
+	_wx_shadow_ceiling = c
+	var hooked := RenderingServer.frame_pre_draw.is_connected( _cap_sun_shadow )
+	if c < 0.999 and not hooked :
+		RenderingServer.frame_pre_draw.connect( _cap_sun_shadow )
+	elif c >= 0.999 and hooked :
+		RenderingServer.frame_pre_draw.disconnect( _cap_sun_shadow )
+
+
+func _cap_sun_shadow() -> void :
+	if is_instance_valid( sun ) and sun.shadow_opacity > _wx_shadow_ceiling :
+		sun.shadow_opacity = _wx_shadow_ceiling
+
+
+## The look as last worked out: WinterLook.of( hazard ). CloudSkyDriver reads
+## `deck` / `deck_cover`; checks read the rest.
+func winter_look_state() -> Dictionary :
+	return _winter_look
+
+
+## Blowing snow over the ground: `_snow_drift`, fed from WinterLook.drift_layer.
+## Like the dust layer its floor is the ground under the camera (sampled when
+## the camera has moved 8 m), and it hides under the graph's section preview.
+func _update_snow_drift( delta : float, cam : Camera3D, look : Dictionary, wind_xz : Vector2 ) -> void :
+	if _snow_drift == null or not is_instance_valid( _snow_drift ) :
+		return
+	var layer : Dictionary = {}
+	if bool( _weather_look_tier.get( "drift", true ) ) :
+		layer = WinterLook.drift_layer( look )
+	if layer.is_empty() or _graph_soi_section_preview_active() :
+		_snow_drift.visible = false
+		return
+	var p := cam.global_position
+	var xz := Vector2( p.x, p.z )
+	if is_nan( _snow_drift_ground_y ) or xz.distance_to( _snow_drift_ground_xz ) > 8.0 :
+		_snow_drift_ground_y = TerrainSurfaceQuery.ground_height_at( self, p.x, p.z )
+		_snow_drift_ground_xz = xz
+	var floor_y := _snow_drift_ground_y if is_finite( _snow_drift_ground_y ) else p.y - 1.7
+	var st := {
+		"fog_sigma": float( layer[ "sigma" ] ),
+		"fog_floor_y": floor_y,
+		"fog_top_y": floor_y + float( layer[ "top_m" ] ),
+		"fog_color": layer[ "color" ],
+		"drift_cap_ms": float( layer[ "drift_cap_ms" ] ),
+		"drift_frac": float( layer[ "drift_frac" ] ),
+		"keep_hue": true,
+		"wind_dir": wind_xz.normalized() if wind_xz.length() > 0.05 else Vector2( 1.0, 0.0 ),
+		"streak": float( layer[ "streak" ] ),
+		"gust": float( layer[ "gust" ] ),
+		"noise_amount": float( layer[ "noise_amount" ] ),
+		"noise_scale": float( layer[ "noise_scale" ] ),
+		"gust_scale": float( layer.get( "gust_scale", 1.0 ) ),
+		"near_clear_m": float( layer.get( "near_clear_m", 0.0 ) ),
+	}
+	_snow_drift.sun_warmth = 0.0
+	_snow_drift.update_from( st, p, wind_xz, delta, _vegetation_night_factor, _fog_sky_light )
+
+
 ## The per-frame VFX passes (hazard particles, ground fog) each asked the
 ## weather service for the wind twice a frame through `/root/…` lookups. One
 ## resolution per frame, shared: downwind XZ × speed (m/s), or a `fallback`
@@ -2750,6 +2889,10 @@ func _setup_environment_vfx() -> void :
 	_dust_layer = GroundFogLayer.new()
 	_dust_layer.name = "DustLayer"
 	add_child( _dust_layer )
+	_snow_drift = GroundFogLayer.new()
+	_snow_drift.name = "SnowDrift"
+	add_child( _snow_drift )
+	_apply_weather_look_tier()
 	# Visual style post pass (Settings → Lighting → Visual style).
 	var style := RenderStyleDriver.new()
 	style.name = "RenderStyle"
@@ -2878,11 +3021,21 @@ func _apply_graphics_quality() -> void :
 	# the terrain loader (which re-scatters or rebuilds as needed).
 	var veg : Dictionary = RenderProfile.veg_profile( graphics_quality )
 	vegetation_shadows_enabled = bool( veg.get( "veg_shadows", false ) )
+	_apply_weather_look_tier()
 	var tl : Node = ServiceLocator.terrain_loader()
 	if tl != null and tl.has_method( "on_graphics_quality_changed" ) :
 		tl.call( "on_graphics_quality_changed", graphics_quality )
 	if sdfgi_user_enabled :
 		_update_sdfgi_state( 0.0, true )
+
+## How much of the winter and storm look the graphics preset draws.
+func _apply_weather_look_tier() -> void :
+	_weather_look_tier = RenderProfile.weather_look_profile( graphics_quality )
+	if _precipitation_vfx != null and is_instance_valid( _precipitation_vfx ) :
+		_precipitation_vfx.quality_scale = float( _weather_look_tier.get( "particles", 1.0 ) )
+		_precipitation_vfx.hail_enabled = bool( _weather_look_tier.get( "hail", true ) )
+		_precipitation_vfx.dust_enabled = bool( _weather_look_tier.get( "ice_dust", true ) )
+
 
 func _get_shadow_profile() -> Dictionary :
 	return RenderProfile.shadow_profile( shadow_quality )
@@ -3345,6 +3498,7 @@ func _process( delta: float ) -> void :
 	_update_hazard_vfx( delta )
 	_update_ground_fog( delta )
 	if not Engine.is_editor_hint() :
+		_update_winter_look( delta )
 		# The cosmetic clocks (fire / crowd / lights) — advanced once per frame
 		# and pushed as global shader uniforms. Frozen while paused.
 		SimFxRate.tick( self )
@@ -4237,6 +4391,7 @@ func _apply_hazard_atmosphere( night_amount : float, sun_height : float ) -> voi
 			if m != null :
 				m.set_shader_parameter( "hazard_haze", 0.0 )
 				m.set_shader_parameter( "hazard_veil", 0.0 )
+				m.set_shader_parameter( "hazard_storm", 0.0 )
 		return
 
 	var env : Environment = environment.environment
@@ -4291,16 +4446,25 @@ func _apply_hazard_atmosphere( night_amount : float, sun_height : float ) -> voi
 			var vc : Color = sh[ "veil_color" ]
 			sky_mat.set_shader_parameter( "hazard_veil_color", Vector3( vc.r, vc.g, vc.b ) )
 			sky_mat.set_shader_parameter( "hazard_veil", float( sh[ "veil" ] ) )
+			# A storm look darkens the low decks' undersides (WinterLook, look only).
+			sky_mat.set_shader_parameter( "hazard_storm", float( WinterLook.of( hz ).get( "storm", 0.0 ) ) )
 
 	# Handed to _update_sun / solar_ui rather than written here: solar_ui owns
 	# weather_light_factor through a per-frame lerp and would fight a direct
 	# write (main.gd:2392 documents that ownership).
-	_hazard_light_factor = float( out[ "sun_energy_mult" ] )
+	# A storm or snow sky's dim light (WinterLook, look only): held against what
+	# the weather already dims the sun to, so a real overcast is not dimmed twice.
+	_hazard_light_factor = float( out[ "sun_energy_mult" ] ) \
+		* WinterLook.sun_factor( float( hz.get( "sun_look_ceiling", 1.0 ) ), weather_light_factor )
 	_hazard_exposure_offset = float( out[ "exposure_offset" ] )
 	# Volumetric fog is owned by _apply_advanced_rendering_toggles, which is
 	# also reachable from the settings panel — so it reads this rather than
 	# being written here, or toggling god-rays would erase the dust wall.
 	_hazard_vol = AtmosphereApplier.volumetric_for( hz, sun_height )
+	# Blowing snow is a FogVolume too: it needs the volumetric pass.
+	if bool( _weather_look_tier.get( "drift", true ) ) :
+		_hazard_vol = WinterLook.volumetric_with_drift( _hazard_vol,
+			WinterLook.drift_layer( WinterLook.of( hz ) ) )
 
 ## Bloom / glow, driven by the same day->night signal as the rest of the
 ## environment.  This is the single post-process pass that turns the camp

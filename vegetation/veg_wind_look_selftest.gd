@@ -700,10 +700,12 @@ func _test_readers() -> void:
 	var allowed := [
 		"res://core/weather/hazard_state.gd", "res://core/weather/hazard_evaluators.gd",
 		"res://vegetation/veg_wind_look.gd", "res://vegetation/vegetation_wind_driver.gd",
+		# The snow in the air flies in the wind the trees are drawn in (look only).
+		"res://core/weather/winter_look.gd",
 	]
 	var offenders: Array = []
 	_scan("res://", allowed, offenders)
-	_check("only the vegetation wind reads the look floor", offenders.is_empty(), str(offenders))
+	_check("only the trees and the drawn snow read the look floor", offenders.is_empty(), str(offenders))
 	var drv := _read("res://vegetation/vegetation_wind_driver.gd")
 	_check("the driver integrates the drift", drv.contains("VegWindLook.step_drift(")
 		and drv.contains("global_shader_parameter_set(GUST_GLOBAL"))

@@ -114,6 +114,18 @@ func _main() -> Node:
 	return tree.get_first_node_in_group("main_scene") if tree != null else null
 
 
+## Debris left in the air when a hazard's snow lies on everything (0..1): loose
+## leaves and twigs are under it (estimate).
+static func snow_keep(snow: float) -> float:
+	return lerpf(1.0, 0.15, clampf(snow, 0.0, 1.0)) if is_finite(snow) else 1.0
+
+
+func _snow_look(main: Node) -> float:
+	if main == null or not main.has_method("winter_look_state"):
+		return 0.0
+	return float((main.call("winter_look_state") as Dictionary).get("snow", 0.0))
+
+
 ## The slow look: is there enough wind, vegetation and open air for debris?
 func _check() -> void:
 	if not enabled or not is_visible_in_tree():
@@ -206,7 +218,7 @@ func _process(delta: float) -> void:
 	var leafy := lerpf(1.0, lerpf(0.45, 1.0, clampf(float(season.get("leaf_coverage", 1.0)), 0.0, 1.0)),
 		_broadleaf)
 	_target = VegWindLook.debris_amount(_speed_ms) * VegWindLook.debris_presence(_trees) \
-			* clampf(keep, 0.0, 1.0) * leafy
+			* clampf(keep, 0.0, 1.0) * leafy * snow_keep(_snow_look(main))
 	_blend = lerpf(_blend, _target, 1.0 - exp(-delta * EASE_PER_S))
 	if _blend <= 0.002:
 		if _particles.emitting:

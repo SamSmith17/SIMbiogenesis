@@ -1898,6 +1898,20 @@ Godot.exe.exe --headless --path . --script core/weather/extreme_weather_selftest
 # Winter + convective hazards on a real world (WINDOWED, sandbox): each forced, who reads it (work, the player's
 # health, a wind turbine), a July afternoon with none, the December 2022 cold at Mount Vernon from its own weather:
 #   tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/winter_hazards_check.gd -Label winter_hazards -Timeout 900
+# The look of the winter and storm hazards (offline - WinterLook, F-048 slice 1b: identity at severity 0, each look
+# monotone and bounded, combine, snow fall / slant / streak and hail terminal speed by hand, the emitter's clock, raised
+# never doubled (precipitation, the deck, the sun ceiling), the drift layer in the air's colour, the closed sky's soft
+# light and shadow ceiling by hand, patchy hail and ground frost, glaze as reflected sky, finite under NaN, the shader
+# mirror's constants and names read as text, the tiers, who may read a look field). EXPECTED_CHECKS (203); --import first:
+Godot.exe.exe --headless --path . --script core/weather/winter_look_selftest.gd
+# The same on a real world (WINDOWED, sandbox; ~12 min): every touched shader compiling, each hazard at 0.4 and 1.0 by
+# day and at 1.0 on a moonlit night (the preview asked for again after the clock jump) from open ground and over the
+# canopy. Measured in the pictures: a whiteout's sky, horizon and land are one value; the snow ground is bright; no hard
+# shadows under a closed deck (and the sun's shadow opacity back after); a storm at 0.4 is closed, dark and not blue on
+# the deck ON SCREEN; hail leaves the crowns alone; every crown takes snow and frost; ground frost lets the green
+# through; the blizzard night has no cloud pattern; paused = still; the frame back after clearing; GPU ms on / off six
+# times. Shots under screenshots\winter_look\:
+#   tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/winter_look_check.gd -Label winter_look -Timeout 1800
 # Microclimate (offline — core/microclimate/): FogDiagnosis pinned to REAL
 # frozen Open-Meteo rows for Walton OR 2026-10-02/03 (testdata/), where the
 # user stood in valley fog ~22–23 h → ~10–11 h: ERA5 shows it as 100 % LOW
@@ -10751,7 +10765,7 @@ energy, turbine, people or sim path reads any of it.
   damaging-winds profile sets them from the evaluator's own onset / full winds (25 / 33 m/s at severity 1, eased
   in over the first 0.2). The driver applies them after `WindMath.apply_hazard_wind`
   (`VegWindLook.apply_look_floor`), so a preview on a still day bends the trees. The selftest scans the project:
-  only the hazard files, VegWindLook and the driver may name the keys.
+  only the hazard files, VegWindLook, the driver and WinterLook (the drawn snow) may name the keys.
 - **Driver**: `set_override({speed, gust, from_deg})` (taken at once; `{}` hands back) and `state()` (speed, gust
   intensity, direction, drift, floor, paused).
 - **Debris** (`VegWindDebris`, under Terrain beside VegLeafFall, so "Show vegetation" hides it;
@@ -16349,7 +16363,75 @@ site (Bombay Beach, `w6ad922917357`) never got dusty. Now:
   (`_hazard_wind_factor`, which damaging winds now also feeds).
 - Gates: `extreme_weather_selftest` (4399 checks) and
   `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/winter_hazards_check.gd -Label winter_hazards -Timeout 900`.
-- Not done (slice 1b): any look (no new shaders, particles or sky changes).
+
+**The look of the winter and storm hazards (F-048 slice 1b; `WinterLook`, core/weather/winter_look.gd, pure).** LOOK
+ONLY: no energy, people, water, snowpack or sim path reads any of it (the selftest scans the project).
+- **Fields** on HazardState (blank 0 / "" / 1): `snow_look`, `glaze_look`, `frost_look`, `hail_look`, `drift_look`,
+  `snowfall_look_cmh`, `rain_look_mmh` (combine: max), `sky_deck_look` + `sky_deck_cover` (the more closed sky names the
+  deck), `sun_look_ceiling` (min), `sky_gain` (how bright the sky tint is; 1 = as before). Each of the five profiles
+  merges `WinterLook.<hazard>(sev)`. `aod` stays 0. `WinterLook.of(hz)` also DERIVES (no field): `fill` (the closed
+  sky's soft light by deck: snow 0.6, ice 0.36, storm 0.24), `storm` (the sky's storm tint), `air_color` (the sky
+  veil's colour by day) and `wind_floor_ms`.
+- **Surfaces**: two globals (project.godot; Main pushes each only when it moves and clears both on exit): `wx_look` =
+  (snow, glaze, frost, hail) and `wx_light` = (rgb the closed sky's soft light, a the look's share of the sun;
+  (0, 0, 0, 1) with no look). Read through `core/weather/winter_look.gdshaderinc` (every name `wxl_` / `WXL_`,
+  mirrored constants) by the terrain, roof, wall, bark, foliage, leaf canopy, grass and impostor shaders.
+  - Snow cover is RAISED to the look (`wxl_snow_amount` / `wxl_snow_depth`, never added).
+  - `wxl_surface(pos, up, fresnel, dist, kind, albedo, rough, spec, out emit, out cover)`, kind 0 plant / 1 ground and
+    grass / 2 built. Every caller ADDS `emit` to EMISSION (the impostor, unshaded, to ALBEDO).
+  - Hail: clumps on up-facing ground with the grass between (a noise threshold, `wxl_patch_level`), at most 48 %; a
+    plant holds 2 % of that.
+  - Frost: on plants and walls matte rime (most on tops and edges); on the GROUND a veil over all the grass
+    (0.65 x frost cubed, 0.4 of that in the hollows, 1.25 on the tips). Patches with edges read as melting snow.
+  - Glaze is glass, not paint: the surface's colour stays and darkens (x 0.72), it turns smooth and shiny, and the
+    SKY is added as light by a Schlick fresnel (so the ground shines toward the horizon), plus glints whose cells
+    double in size with distance (seen to 40 m).
+  - A covered leaf lets no sun through: foliage and leaf canopy scale BACKLIGHT by (1 - cover). A backlit crown (the
+    yellow maple) is lit mostly by BACKLIGHT, which ignores the albedo, and stayed yellow under snow, frost and hail.
+  - Per-material `wx_look_receive` (1 by default; the impostor bake and the Tune-look studio set 0; building materials
+    are made with 0 and TerrainLoader sets 1 on the world's). A new studio that draws one of these shaders must set 0.
+- **Light under a closed deck** (snow, ice, storm): the land is lit by the whole sky.
+  - `WinterLook.light_vec(look, sky_light, ambient_mult)` -> `wx_light`: albedo x fill added on every surface (x 0.6
+    on side faces), full where the player's world ambient is 0 and 35 % of it at ambient 1, 3 % at night. Without it a
+    dimmed sun under an ambient of ~0 left the ground near black.
+  - `WinterLook.shadow_ceiling(look)`: the sun's shadow opacity is capped (0.15 under a closed deck). SolarUI writes
+    `sun.shadow_opacity` every frame and knows nothing of it: while the ceiling is under 1 Main hooks
+    `RenderingServer.frame_pre_draw` (`_cap_sun_shadow`) and lowers what was written; with no look the hook is gone.
+  - The sun itself is held to `sun_look_ceiling` AGAINST `weather_light_factor` (`WinterLook.sun_factor`), so a real
+    overcast is not dimmed twice. The far tree cards (unshaded) take `wx_light.a`.
+- **Particles** (`PrecipitationVfx`, `core/precip_particle.gdshader`): snow lives in WORLD space with a lifetime set
+  once; the emitter's `speed_scale` carries the flake's real speed (fall 0.8 D^0.16 m/s, Locatelli & Hobbs 1974; the
+  wind at eye height x 0.72, never less than the hazard's `wind_look_floor_ms`), the spawn box sits half a path
+  upwind, `amount_ratio` is the density. In a look the flakes take the AIR's colour, each up to 45 % lighter or darker, and
+  never draw under two to three pixels wide. Ordinary snowfall uses the same flakes in white. Hail: 5 to 45 mm,
+  v = 11.45 sqrt(D cm) (Matson & Huggins 1980), drawn 3 mm over its size, a little streaked, bouncing on the roof
+  field. Diamond dust near the eye in a cold snap by day. Rain, hail and snow are lit by the scene
+  (`WinterLook.air_light`; `rain_light` in core/rain_streak.gdshader), and a raindrop nearer the eye than 2.8 m fades
+  out (always). All stand still while the sim is paused. `set_look` (from Main) only RAISES what the weather draws
+  (`WinterLook.precip_for`); `_current_precip_rate_mmh` and SolarUI know nothing of it. `state()` for checks.
+- **Sky**: `CloudSkyDriver` raises the weather's deck with `WinterLook.raise_deck`: a closed nimbostratus sheet for
+  all three decks, plus storm cells for hail and thunder (a cumulonimbus LAYER is thinned to a quarter by the sky
+  wherever cells stand, which left blue sky under a storm). A forced deck, `force_clear` and the clear-sky override
+  still win; a real deck is raised, never doubled.
+  - ⚠ A hazard sky that arrives at once is SHOWN at once (`_hz_snap`: the look's cover moved over 0.25 in one step).
+    Eased, the deck on screen kept its old cloud TYPE for 45 minutes of the clock, so a storm previewed at 1x stood
+    under fair-weather cumulus while `state()["target"]` said storm. Checks read `state()["deck"]`.
+  - `hazard_storm` (sky.gdshader, 0 by default; Main sets it from the look and resets it): the low decks take the
+    storm tint and darker undersides. A storm's air is slate (0.30, 0.33, 0.38) with a trace of veil.
+- **Whiteout**: the sky veil, the distance fog and the drift layer are one colour. Blowing snow is a third
+  GroundFogLayer, "SnowDrift", in the air's colour x `DRIFT_MATCH` 0.74 (an estimate against screenshots), thinner
+  within 15 m of the eye and with gust bands three times finer than the dust's (`near_clear_m`, `gust_scale`,
+  `emission_gain` on ground_fog: defaults change nothing; the valley fog and the dust layer pass none).
+  At night the sky over a snow look keeps a quarter of the other hazards' night light
+  (`AtmosphereApplier.NIGHT_SNOW_SKY`). Wind debris falls to 15 % under a full snow look (`VegWindDebris.snow_keep`).
+  Rain keeps 20 % of its brightness in the dark, hazard or not (`NIGHT_LIGHT` in rain_streak.gdshader).
+- ⚠ A preview (`ExtremeWeather.force_hazard`) stands for its duration in SIM hours from when it is asked for. A check
+  that then moves the clock (day to night) must ask again, or it shoots a night with no hazard.
+- Tiers: `RenderProfile.weather_look_profile` (Low: 45 % of the particles, no drift layer, no diamond dust).
+- Every number but the two cited speeds is an estimate (in the file's header).
+- Not done: a look for placed parametric houses and props, storm cells that move, the look at cloud detail 0 beyond
+  the veil and tint, thumbnails / other private studios opting out, sound, water surfaces under ice.
+- Gates: `core/weather/winter_look_selftest.gd` (203) and `tools/checks/winter_look_check.gd` (Validation list).
 
 ## Microclimate calibration (core/microclimate/ + 🌫 timeline drawer)
 

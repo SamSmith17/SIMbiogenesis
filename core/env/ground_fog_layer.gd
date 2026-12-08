@@ -86,6 +86,10 @@ func update_from(st: Dictionary, cam_pos: Vector3, wind_xz: Vector2, delta: floa
 	_mat.set_shader_parameter("gust_amount", float(st.get("gust", 0.0)))
 	_mat.set_shader_parameter("noise_amount", float(st.get("noise_amount", 0.35)))
 	_mat.set_shader_parameter("noise_scale", float(st.get("noise_scale", 0.018)))
+	# Blowing snow (main.gd's SnowDrift) only; absent keys keep the defaults.
+	_mat.set_shader_parameter("gust_scale", float(st.get("gust_scale", 1.0)))
+	_mat.set_shader_parameter("near_clear_m", float(st.get("near_clear_m", 0.0)))
+	_mat.set_shader_parameter("eye_pos", cam_pos)
 	# Skylight in the droplets, independent of the player's ambient-light pref
 	# (which can be 0). Scaled so a noon fog reads bright grey, not white-out.
 	# Fog is lit by the white sky dome. As the sun warms toward the horizon its
@@ -96,7 +100,7 @@ func update_from(st: Dictionary, cam_pos: Vector3, wind_xz: Vector2, delta: floa
 	# horizon colour below 0°), so warmth only counts while it is not night —
 	# otherwise it overrides the moonlit cool shift above.
 	var warm := sun_warmth * (1.0 - clampf(night_amount, 0.0, 1.0))
-	var sl := clampf(sky_light, 0.0, 1.0) * SKY_EMISSION_GAIN * (1.0 + 0.5 * warm)
+	var sl := clampf(sky_light, 0.0, 1.0) * SKY_EMISSION_GAIN * (1.0 + 0.5 * warm) * float(st.get("emission_gain", 1.0))
 	# Dust keeps its own colour: it is tan because of the grains, not the light.
 	var neutral := col if keep_hue else col.lerp(Color(0.86, 0.88, 0.91), clampf(warm * 1.5, 0.0, 1.0))
 	_mat.set_shader_parameter("albedo", Vector3(neutral.r, neutral.g, neutral.b))

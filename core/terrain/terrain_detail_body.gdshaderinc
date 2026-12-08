@@ -111,6 +111,7 @@ uniform float detail_tex_normal_strength : hint_range(0.0, 2.0) = 1.0;
 
 #include "res://core/soi/shaders/soi_clip.gdshaderinc"
 #include "res://core/env/cloud_shadow.gdshaderinc"
+#include "res://core/weather/winter_look.gdshaderinc"
 
 varying vec3 v_world_normal;
 varying vec3 v_world_pos;
@@ -386,14 +387,17 @@ void fragment() {
 		}
 	}
 
-	if (snow_amount > 0.001 || snow_depth_m > 0.001) {
-		float depth_t = clamp(snow_depth_m / 1.5, 0.0, 1.0);
+	// F-048 1b: a previewed blizzard's snow cover (look only; 0 = the real cover).
+	float wxl_sa = wxl_snow_amount(snow_amount);
+	float wxl_sd = wxl_snow_depth(snow_depth_m);
+	if (wxl_sa > 0.001 || wxl_sd > 0.001) {
+		float depth_t = clamp(wxl_sd / 1.5, 0.0, 1.0);
 		// Flat ground accumulates; steep faces shed. Small spatial break-up so
 		// the snow line is not a perfectly uniform sheet.
 		float slope_hold = smoothstep(snow_slope_min, snow_slope_max, clamp(v_world_normal.y, 0.0, 1.0));
 		// Smooth break-up (a per-12 m-cell hash drew square snow blocks).
 		float n = _fbm(v_world_pos.xz * 0.08) * 2.0 - 1.0;
-		float cover_strength = clamp(snow_amount * 0.35 + depth_t * 0.75, 0.0, 1.0);
+		float cover_strength = clamp(wxl_sa * 0.35 + depth_t * 0.75, 0.0, 1.0);
 		float cover = clamp(cover_strength * (0.40 + 0.60 * slope_hold) + n * 0.05 * cover_strength, 0.0, 1.0);
 		// Deep packs read brighter / softer on horizontal terrain.
 		vec3 pack_col = mix(snow_color, vec3(0.96, 0.98, 1.0), depth_t * slope_hold * 0.35);
@@ -401,8 +405,14 @@ void fragment() {
 		rough = mix(1.0, mix(0.72, 0.88, depth_t), cover);
 	}
 
+	// F-048 1b: hail patches, rime and glaze (look only; nothing at 0).
+	float wxl_sp = 0.5;
+	vec3 wxl_em;
+	float wxl_cv;
+	wxl_surface(v_world_pos, clamp(v_world_normal.y, 0.0, 1.0), 1.0 - abs(dot(normalize(NORMAL), normalize(VIEW))), length(VERTEX), 1.0, col, rough, wxl_sp, wxl_em, wxl_cv);
 	ALBEDO = col * cloud_light_at(v_world_pos);
 	ROUGHNESS = rough;
+	SPECULAR = wxl_sp;
 	METALLIC = 0.0;
 #ifdef TERRAIN_CUSTOM_AMBIENT
 	// Settings → Lighting → "SDFGI on terrain" unchecked: built-in ambient/SDFGI is
@@ -412,6 +422,8 @@ void fragment() {
 	float hemi = 0.84 + 0.16 * clamp(world_n.y, 0.0, 1.0);
 	EMISSION = col * terrain_sky_ambient * hemi;
 #endif
+	// F-048 1b: the sky in the ice, glints and a closed sky's soft light (0 with no look).
+	EMISSION += wxl_em;
 	// Apply the (optionally perturbed) world normal. Far away world_n == the
 	// geometric normal, so the distant look is untouched; NORMAL is view-space.
 	NORMAL = normalize((VIEW_MATRIX * vec4(world_n, 0.0)).xyz);

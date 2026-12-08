@@ -48,6 +48,7 @@ uniform float snow_depth_m = 0.0;
 uniform vec3 snow_color : source_color = vec3(0.90, 0.93, 0.98);
 
 #include "res://core/soi/shaders/soi_clip.gdshaderinc"
+#include "res://core/weather/winter_look.gdshaderinc"
 
 global uniform float npc_night;
 uniform float window_strength : hint_range(0.0, 1.0) = 1.0;
@@ -525,13 +526,26 @@ void fragment() {
 	ROUGHNESS = mix(mix(rough, 0.08, glass_m), 0.9, fnd);
 	METALLIC = metal * (1.0 - fnd) * (1.0 - glass_m);
 	EMISSION = win_emit * (1.0 - fnd);
-	if (snow_amount > 0.001 || snow_depth_m > 0.001) {
-		float depth_t = clamp(snow_depth_m / 1.5, 0.0, 1.0);
+	// F-048 1b: a previewed blizzard's snow cover (look only; 0 = the real cover).
+	float wxl_sa = wxl_snow_amount(snow_amount);
+	float wxl_sd = wxl_snow_depth(snow_depth_m);
+	if (wxl_sa > 0.001 || wxl_sd > 0.001) {
+		float depth_t = clamp(wxl_sd / 1.5, 0.0, 1.0);
 		float up = clamp(v_world_normal.y, 0.0, 1.0);
 		float ledge = smoothstep(0.72, 0.96, up);
-		float cov = clamp(snow_amount * 0.35 + depth_t * 0.7, 0.0, 1.0) * ledge;
+		float cov = clamp(wxl_sa * 0.35 + depth_t * 0.7, 0.0, 1.0) * ledge;
 		ALBEDO = mix(ALBEDO, snow_color, cov);
 		ROUGHNESS = mix(ROUGHNESS, 0.92, cov);
 	}
-	SPECULAR = mix(0.25, 0.55, glass_m);
+	// F-048 1b: hail patches, rime and glaze (look only; nothing at 0).
+	float wxl_sp = mix(0.25, 0.55, glass_m);
+	vec3 wxl_al = ALBEDO;
+	float wxl_ro = ROUGHNESS;
+	vec3 wxl_em;
+	float wxl_cv;
+	wxl_surface((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz, clamp(v_world_normal.y, 0.0, 1.0), 1.0 - abs(dot(normalize(NORMAL), normalize(VIEW))), length(VERTEX), 2.0, wxl_al, wxl_ro, wxl_sp, wxl_em, wxl_cv);
+	ALBEDO = wxl_al;
+	ROUGHNESS = wxl_ro;
+	SPECULAR = wxl_sp;
+	EMISSION += wxl_em;
 }

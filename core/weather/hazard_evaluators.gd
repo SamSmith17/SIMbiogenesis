@@ -910,8 +910,9 @@ static func _profile_blizzard(sev: float) -> Dictionary:
 	var s := HazardState.blank()
 	s["thermal_stress"] = -0.6 * sev
 	s["visibility_m"] = _whiteout_visibility(sev)
-	s["haze_strength"] = 0.55 * sev
-	s["haze_color"] = Color(0.86, 0.89, 0.93)
+	# THE LOOK (slice 1b, WinterLook): white air, the sky closed, snow in the
+	# air and on everything, a drift streaming over the ground. Look only.
+	s.merge(WinterLook.blizzard(sev), true)
 	s["wind_mult"] = lerpf(1.0, 1.15, sev)
 	s["gust_mult"] = lerpf(1.0, 1.3, sev)
 	s["turbulence"] = 0.5 * sev
@@ -929,8 +930,8 @@ static func _profile_ice_storm(sev: float) -> Dictionary:
 	var s := HazardState.blank()
 	s["thermal_stress"] = -0.35 * sev
 	s["visibility_m"] = lerpf(HazardState.CLEAR_VISIBILITY_M, 8000.0, sev)
-	s["haze_strength"] = 0.15 * sev
-	s["haze_color"] = Color(0.78, 0.82, 0.88)
+	# THE LOOK: freezing rain under a closed grey sky, and glaze. Look only.
+	s.merge(WinterLook.ice_storm(sev), true)
 	s["wind_mult"] = lerpf(1.0, 1.1, sev)
 	s["wind_derate"] = clampf((sev - 0.1) / 0.5, 0.0, 1.0)
 	s["shelter_required"] = sev >= 0.5
@@ -945,6 +946,8 @@ static func _profile_cold_snap(sev: float) -> Dictionary:
 	s["visibility_m"] = lerpf(HazardState.CLEAR_VISIBILITY_M, 30000.0, sev)
 	s["haze_strength"] = 0.1 * sev
 	s["haze_color"] = Color(0.80, 0.85, 0.92)
+	# THE LOOK: hoar frost and pale cold light under a clear sky. Look only.
+	s.merge(WinterLook.cold_snap(sev), true)
 	s["shelter_required"] = sev >= 0.6
 	return s
 
@@ -954,8 +957,8 @@ static func _profile_cold_snap(sev: float) -> Dictionary:
 static func _profile_hailstorm(sev: float) -> Dictionary:
 	var s := HazardState.blank()
 	s["visibility_m"] = lerpf(HazardState.CLEAR_VISIBILITY_M, 5000.0, sev)
-	s["haze_strength"] = 0.2 * sev
-	s["haze_color"] = Color(0.58, 0.60, 0.64)
+	# THE LOOK: a dark storm sky, stones among the rain, white patches. Look only.
+	s.merge(WinterLook.hailstorm(sev), true)
 	s["wind_mult"] = lerpf(1.0, 1.25, sev)
 	s["gust_mult"] = lerpf(1.0, 1.5, sev)
 	s["turbulence"] = 0.6 * sev
@@ -968,8 +971,8 @@ static func _profile_hailstorm(sev: float) -> Dictionary:
 static func _profile_thunderstorm(sev: float) -> Dictionary:
 	var s := HazardState.blank()
 	s["visibility_m"] = lerpf(HazardState.CLEAR_VISIBILITY_M, 4000.0, sev)
-	s["haze_strength"] = 0.25 * sev
-	s["haze_color"] = Color(0.50, 0.52, 0.56)
+	# THE LOOK: a dark deck with storm cells and heavy rain. Look only.
+	s.merge(WinterLook.thunderstorm(sev), true)
 	s["wind_mult"] = lerpf(1.0, 1.5, sev)
 	s["gust_mult"] = lerpf(1.0, 2.0, sev)
 	s["turbulence"] = sev

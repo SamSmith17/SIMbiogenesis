@@ -155,6 +155,9 @@ group_uniforms hazard; // Extreme weather (wildfire smoke, dust) — see Atmosph
 	// not. main.gd darkens the colour with the night (AtmosphereApplier).
 	uniform vec3 hazard_veil_color : source_color = vec3( 0.80, 0.76, 0.69 );
 	uniform float hazard_veil : hint_range( 0.0, 1.0, 0.01 ) = 0.0;
+	// A storm look (F-048 1b): the low decks take the storm tint and darker middles as
+	// under heavy weather, whatever clouds_weight says. 0 = no change.
+	uniform float hazard_storm : hint_range( 0.0, 1.0, 0.01 ) = 0.0;
 
 group_uniforms stars;
 	// Stars texture — an EQUIRECTANGULAR (plate carrée) all-sky map in the EQUATORIAL

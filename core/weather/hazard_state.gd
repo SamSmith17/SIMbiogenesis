@@ -92,6 +92,30 @@ static func blank() -> Dictionary:
 		# .apply_look_floor) and nothing else: never energy, turbines or people.
 		"wind_look_floor_ms": 0.0,
 		"gust_look_floor_ms": 0.0,
+		# LOOK ONLY (F-048 slice 1b; rules in WinterLook, which names every
+		# reader). 0..1 each: snow cover drawn on the ground, roofs and plants;
+		# clear ice (glaze); rime frost; hail (stones in the air and white
+		# patches on the ground); the blowing-snow layer over the ground.
+		"snow_look": 0.0,
+		"glaze_look": 0.0,
+		"frost_look": 0.0,
+		"hail_look": 0.0,
+		"drift_look": 0.0,
+		# The least snowfall (cm/h) and rain (mm/h) DRAWN while the hazard
+		# stands. Never the weather's own rate: no rain gauge, stream or mud
+		# reads these.
+		"snowfall_look_cmh": 0.0,
+		"rain_look_mmh": 0.0,
+		# The sky the hazard brings ("" | "snow" | "ice" | "storm") and how
+		# closed it is. CloudSkyDriver raises the weather's deck toward it.
+		"sky_deck_look": "",
+		"sky_deck_cover": 0.0,
+		# The sun's light on the ground is drawn at most this share of a clear
+		# day (1 = no limit). Applied against what the weather already dims.
+		"sun_look_ceiling": 1.0,
+		# Brightness of the sky tint and veil against the lifted haze colour
+		# (1 = as lifted). A storm sky is dark; a whiteout is not.
+		"sky_gain": 1.0,
 		# --- energy ---
 		"dni_factor": 1.0,
 		"dhi_boost": 0.0,          # scattered light RISES as direct beam collapses
@@ -206,6 +230,26 @@ static func combine(a: Dictionary, b: Dictionary) -> Dictionary:
 		float(a.get("wind_look_floor_ms", 0.0)), float(b.get("wind_look_floor_ms", 0.0)))
 	out["gust_look_floor_ms"] = maxf(
 		float(a.get("gust_look_floor_ms", 0.0)), float(b.get("gust_look_floor_ms", 0.0)))
+	for look_key: String in ["snow_look", "glaze_look", "frost_look", "hail_look", "drift_look",
+			"snowfall_look_cmh", "rain_look_mmh"]:
+		out[look_key] = maxf(float(a.get(look_key, 0.0)), float(b.get(look_key, 0.0)))
+	# The more closed sky names the deck; a tie goes to the later name, so the
+	# result does not depend on the order.
+	var da := float(a.get("sky_deck_cover", 0.0))
+	var db := float(b.get("sky_deck_cover", 0.0))
+	var ka := str(a.get("sky_deck_look", ""))
+	var kb := str(b.get("sky_deck_look", ""))
+	out["sky_deck_cover"] = maxf(da, db)
+	if da > db:
+		out["sky_deck_look"] = ka
+	elif db > da:
+		out["sky_deck_look"] = kb
+	else:
+		out["sky_deck_look"] = ka if ka >= kb else kb
+	out["sun_look_ceiling"] = minf(
+		float(a.get("sun_look_ceiling", 1.0)), float(b.get("sun_look_ceiling", 1.0)))
+	out["sky_gain"] = _blend_float(
+		float(a.get("sky_gain", 1.0)), float(b.get("sky_gain", 1.0)), sa, sb)
 
 	out["dni_factor"] = float(a.get("dni_factor", 1.0)) * float(b.get("dni_factor", 1.0))
 	out["ghi_factor"] = float(a.get("ghi_factor", 1.0)) * float(b.get("ghi_factor", 1.0))
