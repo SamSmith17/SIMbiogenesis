@@ -43,6 +43,12 @@ static func _n(v: Variant, fallback: float) -> float:
 	return f if is_finite(f) else fallback
 
 
+## True for a kind with a leading edge (a gust front): its words give the hour the
+## front arrives, and it may name how long "Watch it" runs.
+static func has_front(kind: String) -> bool:
+	return bool((StormEvent.KINDS.get(kind, {}) as Dictionary).get("front", false))
+
+
 ## The record for choices: `c` = {kind, arrives_abs_h (when its centre is
 ## nearest the site), from_deg, speed_ms, peak_ms, radius_m, miss_m (signed, +
 ## = passes to the right of its direction of travel), rain_mmh, label}. Any
@@ -69,6 +75,9 @@ static func make(c: Dictionary, site: Vector2) -> Dictionary:
 	var cz := sz + right.y * miss
 	# Starts and ends well outside what it reaches, so it never appears over the site.
 	var reach := radius * 2.5 + absf(miss) + 10000.0
+	if has_front(kind):
+		# Its anvil runs 50 km ahead of the front and its rain 110 km behind it.
+		reach = maxf(reach, radius + absf(miss) + 200000.0)
 	var ev := {
 		"kind": kind, "source": "directed", "radius_m": radius,
 		"peak_ms": _n(c.get("peak_ms", d.get("peak_ms", 35.0)), 35.0),
@@ -77,6 +86,10 @@ static func make(c: Dictionary, site: Vector2) -> Dictionary:
 		"seed": absi(hash([kind, snappedf(pass_h, 0.001), from_deg, miss])) % 100000,
 		"label": str(c.get("label", "")).strip_edges(),
 	}
+	# What a kind's record starts with (a squall line's cold pool and mesohigh).
+	var rec: Dictionary = (StormEvent.KINDS[kind] as Dictionary).get("record", {})
+	for k: String in rec:
+		ev[k] = float(rec[k])
 	if str(ev["label"]).is_empty():
 		ev["label"] = str((StormEvent.KINDS[kind] as Dictionary).get("label", kind))
 	return StormEvent.clean(ev)
@@ -113,7 +126,7 @@ static func compass_word(deg: float) -> String:
 ## field never reaches it (the other numbers then describe the closest pass).
 static func summary(ev: Dictionary, site: Vector2) -> Dictionary:
 	var out := {"hits": false, "first_h": NAN, "peak_h": NAN, "last_h": NAN, "peak_wind_ms": 0.0,
-		"peak_gust_ms": 0.0, "closest_m": INF, "closest_h": NAN}
+		"peak_gust_ms": 0.0, "closest_m": INF, "closest_h": NAN, "rain_last_h": NAN}
 	if ev.is_empty() or not ev.has("track"):
 		return out
 	var t0 := StormEvent.start_h(ev)
@@ -145,7 +158,30 @@ static func summary(ev: Dictionary, site: Vector2) -> Dictionary:
 			out["peak_h"] = h
 			out["peak_wind_ms"] = wind
 		out["peak_gust_ms"] = maxf(float(out["peak_gust_ms"]), float(f["gust_ms"]))
+		if float(f["rain_mmh"]) >= 0.5:
+			out["rain_last_h"] = h
+	if has_front(str(ev.get("kind", ""))) and bool(out["hits"]):
+		_refine_front(ev, site, out, (t1 - t0) / float(n))
 	return out
+
+
+## A front rises in seconds, and the coarse scan steps 30 s or more: find the
+## peak again a second at a time round it.
+static func _refine_front(ev: Dictionary, site: Vector2, out: Dictionary, step_h: float) -> void:
+	var c0 := float(out["peak_h"])
+	var best_w := -1.0
+	var n := int(ceil(step_h * 3600.0))
+	for i in range(-n, n + 1):
+		var h := c0 + float(i) / 3600.0
+		var f := StormEvent.field_at(ev, site.x, site.y, h)
+		if float(f["w"]) < FELT_W:
+			continue
+		var wind := (f["wind"] as Vector2).length()
+		if wind > best_w + 1e-3:
+			best_w = wind
+			out["peak_h"] = h
+			out["peak_wind_ms"] = maxf(float(out["peak_wind_ms"]), wind)
+		out["peak_gust_ms"] = maxf(float(out["peak_gust_ms"]), float(f["gust_ms"]))
 
 
 ## "Watch it": {start_h, end_h, time_scale}. The scale is sim hours per real
@@ -162,8 +198,19 @@ static func watch(ev: Dictionary, site: Vector2) -> Dictionary:
 		var half := 0.5 * minf(StormEvent.end_h(ev) - StormEvent.start_h(ev), 2.0)
 		a = c - half
 		b = c + half
-	var scale := clampf((b - a) / WATCH_SECONDS, WATCH_MIN_SCALE, WATCH_MAX_SCALE)
-	return {"start_h": maxf(a - WATCH_LEAD_H, StormEvent.start_h(ev)), "end_h": b + WATCH_LEAD_H,
+	var lead := WATCH_LEAD_H
+	var tail := WATCH_LEAD_H
+	var span := b - a
+	var wh: Array = (StormEvent.KINDS.get(str(ev.get("kind", "")), {}) as Dictionary).get("watch_h", [])
+	if wh.size() == 2 and bool(s["hits"]) and is_finite(float(s["peak_h"])):
+		# Hours round the peak, not the whole felt passage (a line's rain trails for hours).
+		a = float(s["peak_h"])
+		b = a
+		lead = float(wh[0])
+		tail = float(wh[1])
+		span = lead + tail
+	var scale := clampf(span / WATCH_SECONDS, WATCH_MIN_SCALE, WATCH_MAX_SCALE)
+	return {"start_h": maxf(a - lead, StormEvent.start_h(ev)), "end_h": b + tail,
 		"time_scale": scale}
 
 
@@ -183,6 +230,13 @@ static func words(ev: Dictionary, site: Vector2) -> String:
 	if not bool(s["hits"]):
 		return I18n.f("From the {dir} at {spd}. It misses the site by {km}.", {"dir": I18n.t(dir), "spd": spd,
 			"km": UnitsPref.dist_m(float(s["closest_m"]), 0) if float(s["closest_m"]) < 1.0e5 else I18n.t("a long way")})
+	if has_front(str(ev.get("kind", ""))):
+		var rain_end := float(s["rain_last_h"])
+		if not is_finite(rain_end):
+			rain_end = float(s["last_h"])
+		return I18n.f("From the {dir} at {spd}. The front arrives at {a}, gusts to {gust}, rain until {b}.",
+			{"dir": I18n.t(dir), "spd": spd, "a": clock_text(float(s["first_h"])),
+			"b": clock_text(rain_end), "gust": UnitsPref.speed(float(s["peak_gust_ms"]))})
 	return I18n.f("From the {dir} at {spd}. Over the site {a} to {b}, gusts to {gust}.", {"dir": I18n.t(dir),
 		"spd": spd, "a": clock_text(float(s["first_h"])), "b": clock_text(float(s["last_h"])),
 		"gust": UnitsPref.speed(float(s["peak_gust_ms"]))})

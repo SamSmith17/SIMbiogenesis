@@ -4,7 +4,7 @@ extends SceneTree
 ## site feels it, and the speed "Watch it" runs at.
 ##   Godot --headless --path . --script core/storms/storm_plan_selftest.gd
 
-const EXPECTED_CHECKS := 58
+const EXPECTED_CHECKS := 72
 const H0 := 17758000.0
 const SITE := Vector2(1200.0, -800.0)
 
@@ -18,6 +18,7 @@ func _initialize() -> void:
 	_test_summary()
 	_test_watch()
 	_test_junk()
+	_test_squall()
 	if _n != EXPECTED_CHECKS:
 		_fails += 1
 		print("FAIL ran %d checks, expected %d" % [_n, EXPECTED_CHECKS])
@@ -141,3 +142,37 @@ func _test_junk() -> void:
 	_ok(StormPlan.speed_ms({}) == 0.0 and StormPlan.from_deg({}) == 0.0, "no track, no speed")
 	var big := StormPlan.summary(StormPlan.make({"kind": "windstorm", "arrives_abs_h": H0, "speed_ms": 1.0}, SITE), SITE)
 	_ok(bool(big["hits"]), "the slowest storm still sampled")
+
+
+func _test_squall() -> void:
+	var ev := StormPlan.make({"kind": "squall_line", "arrives_abs_h": H0}, SITE)
+	_ok(not ev.is_empty() and ev["kind"] == "squall_line" and ev["temp_drop_c"] == 8.0 and ev["pressure_drop_hpa"] == -4.0
+		and absf(float(ev["gust_ratio"]) * float(ev["peak_ms"]) - 46.2) < 0.1, "a squall line starts from its own defaults")
+	_ok(absf(StormPlan.speed_ms(ev) - 25.0) < 0.01 and absf(StormPlan.from_deg(ev) - 270.0) < 0.01, "from the west at 25 m/s")
+	var s := StormPlan.summary(ev, SITE)
+	_ok(bool(s["hits"]), "a default line over the site hits it")
+	# The front reaches the site (1200, -800) when its middle has gone 0 m past it.
+	_ok(absf(float(s["first_h"]) - H0) * 3600.0 < 60.0, "the front arrives within a minute of the asked hour", (float(s["first_h"]) - H0) * 3600.0)
+	_ok(absf(float(s["peak_h"]) - H0) * 3600.0 < 200.0, "the peak wind is found at the front", (float(s["peak_h"]) - H0) * 3600.0)
+	_ok(float(s["peak_gust_ms"]) > 40.0, "gusts of 40 m/s or more", s["peak_gust_ms"])
+	var rl := float(s["rain_last_h"])
+	_ok(rl > H0 + 0.5 and rl < float(s["last_h"]) + 0.01, "rain ends well after the front", (rl - H0))
+	var w := StormPlan.words(ev, SITE)
+	_ok(w.contains("The front arrives at") and w.contains("rain until") and not w.contains("Over the site"), "the words give the front", w)
+	_ok(StormPlan.words(StormPlan.make(_choice(270.0), SITE), SITE).contains("Over the site"), "a kind with no front keeps its sentence")
+	var wt := StormPlan.watch(ev, SITE)
+	_ok(absf(float(wt["start_h"]) - (float(s["peak_h"]) - 0.35)) < 1e-6 and absf(float(wt["end_h"]) - (float(s["peak_h"]) + 0.5)) < 1e-6,
+		"watch it runs round the peak, not the whole passage", wt)
+	_ok(float(wt["time_scale"]) > 0.01 and float(wt["time_scale"]) <= StormPlan.WATCH_MAX_SCALE, "at a sensible speed", wt["time_scale"])
+	var f0 := StormEvent.field_at(ev, SITE.x, SITE.y, StormEvent.start_h(ev) + 0.001)
+	_ok(float(f0["w"]) == 0.0 and float(f0.get("cover_w", 0.0)) == 0.0, "it starts far enough out not to be over the site")
+	var e1 := StormEvent.state_at(ev, StormEvent.end_h(ev) - 0.001)
+	_ok(Vector2(float(e1["x"]) - SITE.x, float(e1["z"]) - SITE.y).length() > 150000.0, "and ends past its trailing rain")
+	var miss := StormPlan.summary(StormPlan.make({"kind": "squall_line", "arrives_abs_h": H0, "miss_m": 150000.0}, SITE), SITE)
+	_ok(not bool(miss["hits"]), "150 km off the end it misses")
+	# The table the report quotes.
+	for m: float in [-25.0, -3.0, 1.0, 10.0, 60.0]:
+		var f := StormEvent.field_at(ev, SITE.x, SITE.y, H0 + m / 60.0)
+		print("table %+4d min  wind %.1f gust %.1f rain %.1f dT %.1f dP %.1f cover %.2f/%.2f w %.2f" % [m,
+			(f["wind"] as Vector2).length(), float(f["gust_ms"]), float(f["rain_mmh"]), float(f["temp_d_c"]),
+			float(f["pressure_d_hpa"]), float(f["cover"]), float(f.get("cover_w", f["w"])), float(f["w"])])

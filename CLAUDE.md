@@ -1912,15 +1912,18 @@ Godot.exe.exe --headless --path . --script core/weather/winter_look_selftest.gd
 # through; the blizzard night has no cloud pattern; paused = still; the frame back after clearing; GPU ms on / off six
 # times. Shots under screenshots\winter_look\:
 #   tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/winter_look_check.gd -Label winter_look -Timeout 1800
+# A squall line over a real world (WINDOWED, sandbox; an open site): cloud, then wind, rain and cold in order, its towers in
+# the sky and moving, scrub, removal, two shots to the west:
+#   tools\harness.ps1 -World walton -RunScript res://tools/checks/squall_line_check.gd -Label squall_line -Timeout 900
 # Storms with a place and a path (offline - core/storms/, F-048 slice 2: the record, its track scrubbed both ways, the
 # field at a point, the overlay through a real WeatherService: with no storm the same bits, in one every reading is the
-# storm's, the site's calibration never multiplies it). EXPECTED_CHECKS (67); --import first:
+# storm's, the site's calibration never multiplies it; the squall line's profile, cells and bow). EXPECTED_CHECKS (109); --import first:
 Godot.exe.exe --headless --path . --script core/storms/storm_event_selftest.gd
 # The same on a real world (WINDOWED, sandbox, ~1.5 min): a storm from the north over the marker, read by the weather, the
 # hazards and the trees; scrub, save / load, the switch off, removed:
 #   tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/storm_event_check.gd -Label storm_event -Timeout 600
 # Making, watching and showing a storm (offline - StormPlan: from all four compass points over the site at the asked hour, the
-# signed miss, the summary against brute force, the watch speed, junk). EXPECTED_CHECKS (58); --import first:
+# signed miss, the summary against brute force, the watch speed, junk). EXPECTED_CHECKS (72); --import first:
 Godot.exe.exe --headless --path . --script core/storms/storm_plan_selftest.gd
 # The same with REAL clicks (WINDOWED, sandbox; also with -UserArgs @("--window-size=1280x720")): Settings > Extreme Weather >
 # Storms, the band on the timeline, Watch handing the speed back, Remove, UiAudit:
@@ -16446,7 +16449,7 @@ ONLY: no energy, people, water, snowpack or sim path reads any of it (the selfte
   the veil and tint, thumbnails / other private studios opting out, sound, water surfaces under ice.
 - Gates: `core/weather/winter_look_selftest.gd` (203) and `tools/checks/winter_look_check.gd` (Validation list).
 
-## Storms with a place and a path (core/storms/, F-048 slices 2-3)
+## Storms with a place and a path (core/storms/, F-048 slices 2, 3, 5a)
 
 A hazard is one set of numbers for the site; a tornado or an eyewall is an object. This is the record for it and how it
 reaches the simulation. No look yet, and nothing is damaged (the user's call).
@@ -16455,7 +16458,15 @@ reaches the simulation. No look yet, and nothing is damaged (the user's call).
   refused), `straight_track(pass_h, x, z, from_deg, speed_ms, reach_m)`, `state_at`, `field_at(ev, x, z, abs_h)` = {w 0..1,
   wind (blowing TOWARD, east / south), gust_ms, rain_mmh, temp_d_c, pressure_d_hpa, cover, wcode, cape}. Everything is a
   function of the record and the clock.
-- **A new kind** = a row in `KINDS` + a branch in `_shape()`, nothing else. Only "windstorm" (a moving disc) exists.
+- **A new kind** = a row in `KINDS` + a branch in `_shape()`, nothing else. Optional row keys: `params` (the sliders),
+  `labels`, `record` (defaults), `front` (the sentence names the front's arrival), `watch_h` [before, after] round the peak.
+  Kinds: "windstorm" (a moving disc) and "squall_line".
+- **"squall_line"** (slice 5a; the numbers are estimates): a bowed front, `radius_m` = half its length. Cloud from 50 km ahead
+  (`cover_w`, the weight of cloud and sunlight alone), the gust front in ~15 s, ~10 km of peak wind, then a long fall, cold and
+  a pressure RISE behind, heavy rain to ~20 km, light rain to 110 km. `StormEvent.cells_at` = its thunderstorm towers as
+  CloudDeck cells. A variable's weight is `StormOverlay.weight_of(name, h)`.
+- **The sky near a storm**: CloudSkyDriver `_storm_deck` resolves the layers for the exact minute (a line passes between two
+  hourly samples), takes the storm's cells and ignores airport reports (they saw the real day).
 - **`StormOverlay`** (static, like MicroclimateCorrections) lays the storm over `WeatherService._read`, the one place every
   reading goes through, so turbines, solar, rain, streams, people and the hazard rules all see it. `idle` = nothing is asked
   and every number is the same bits. Wind speed and bearing are blended as one vector; sunlight follows the cloud CHANGE, so
@@ -16477,7 +16488,7 @@ reaches the simulation. No look yet, and nothing is damaged (the user's call).
     storm has passed, on the player's own speed change, a scrub or `stop()`, and always gives the speed back.
   - Timeline: a band on the clips lane (at least `STORM_MIN_PX` 10 px), hover = the sentence, click = just before it, right
     click = Go to / Watch / Remove; dimmed while extreme weather is off.
-- Not done: any look, any other kind, a Stop button while watching, storms sent to multiplayer guests.
+- Not done: the shelf cloud (5b; near towers are cut off where they meet the deck at 3 min out), a Stop button while watching, storms sent to multiplayer guests.
 
 ## Microclimate calibration (core/microclimate/ + 🌫 timeline drawer)
 

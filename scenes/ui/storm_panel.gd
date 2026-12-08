@@ -159,7 +159,8 @@ func _build_params() -> void:
 		var lo := snappedf(float(p[0]) * f, float(d["step"]))
 		var hi := snappedf(float(p[1]) * f, float(d["step"]))
 		var tip := str(TIPS.get(k, ""))
-		var r := FormRow.slider(I18n.t(str(LABELS.get(k, k))), minf(lo, hi), maxf(lo, hi),
+		var lab := str((row.get("labels", {}) as Dictionary).get(k, LABELS.get(k, k)))
+		var r := FormRow.slider(I18n.t(lab), minf(lo, hi), maxf(lo, hi),
 			float(_vals[k]) * f, float(d["step"]), str(d["unit"]),
 			func(v: float) -> void: _set_val(k, v / f), tip, str(KEYS_ID.get(k, "storm_" + k)))
 		_params_box.add_child(r)

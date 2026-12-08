@@ -206,6 +206,7 @@ const WIND_DUST_FULL_MS := 20.0
 ## 0.1 mm is the resolution of the hourly precipitation data, i.e. "any
 ## measurable rain".
 const WIND_DUST_DRY_HOURS := 24.0
+const WIND_DUST_RAIN_NOW_MMH := 0.5
 const WIND_DUST_RAIN_TRACE_MM := 0.1
 ## Annual rainfall below which ground counts as fully dust-prone: 250 mm is the
 ## conventional desert threshold (the Koppen BW / UNESCO arid band). At
@@ -234,6 +235,9 @@ static func evaluate_wind_dust(sample: Dictionary) -> float:
 	if not is_finite(wind) or not is_finite(rain_prev):
 		return 0.0
 	if rain_prev >= WIND_DUST_RAIN_TRACE_MM:
+		return 0.0
+	# The sum above is per whole hour: rain falling now wets the ground as well.
+	if _num(sample, "rain_mmh") >= WIND_DUST_RAIN_NOW_MMH:
 		return 0.0
 	var ut := _num(sample, "dust_wind_threshold_ms")
 	if not is_finite(ut) or ut <= 0.0:

@@ -7,7 +7,7 @@ extends SceneTree
 ## ways), what it does at a point, and the CONTRACT with the weather: with no
 ## storm every number is the same bits, in one every reader sees the same storm.
 
-const EXPECTED_CHECKS := 67
+const EXPECTED_CHECKS := 109
 const H0 := 17758000.0
 
 var WS: GDScript = null
@@ -23,6 +23,8 @@ func _initialize() -> void:
 	_test_overlay()
 	_test_weather()
 	_test_hazard()
+	_test_squall()
+	_test_squall_cells()
 	StormOverlay.clear()
 	MicroclimateCorrections.clear()
 	WS.set("now_unix_override", -1.0)
@@ -216,6 +218,12 @@ func _test_weather() -> void:
 	_near(float(on[5]), 1.0, 1e-3, "its cloud")
 	_ok(str(ws.get("_src")) == "archive",
 		"what the data is called does not change")
+	# Ahead of a squall line the cloud is the storm's and the wind is still the day's.
+	StormOverlay.set_events([StormPlan.make({"kind": "squall_line", "arrives_abs_h": h + 0.1, "from_deg": 270.0}, Vector2.ZERO)],
+		Vector2.ZERO)
+	var ahead: Array = read.call(12.0)
+	_ok(float(ahead[5]) > 0.9 and float(ahead[6]) < 300.0, "the service gives the anvil's cloud before the wind", ahead)
+	_near(float(ahead[0]), 10.0, 1e-4, "and the day's own calibrated wind")
 	MicroclimateCorrections.clear()
 	_ok(read.call(3.0) == early, "nine hours earlier every reading is the same")
 	StormOverlay.clear()
@@ -233,3 +241,185 @@ func _test_hazard() -> void:
 	_ok(out["wind_mult"] == 1.0 and out["gust_mult"] == 1.0, "inside the storm the trees see its wind once")
 	_ok(hz["wind_mult"] == 2.6, "the shared state is not edited")
 	_ok(dir.call("without_wind_twice", hz, 0.0)["wind_mult"] == 2.6, "outside it nothing changes")
+
+
+# ---- squall line (F-048 slice 5a) -------------------------------------------
+
+## From the west at 25 m/s over the site at H0, half 100 km long.
+func _sq(over: Dictionary = {}) -> Dictionary:
+	var r := {"id": "sq", "kind": "squall_line", "peak_ms": 33.0, "gust_ratio": 1.4, "rain_mmh": 60.0,
+		"temp_drop_c": 8.0, "pressure_drop_hpa": -4.0, "radius_m": 100000.0, "seed": 7, "ramp_h": 0.25,
+		"track": StormEvent.straight_track(H0, 0.0, 0.0, 270.0, 25.0, 300000.0)}
+	r.merge(over, true)
+	return StormEvent.clean(r)
+
+
+func _base(n: String) -> float:
+	return {"wind_speed_10m": 14.4, "wind_direction_10m": 270.0, "cloud_cover": 10.0, "cloud_cover_low": 5.0,
+		"shortwave_radiation": 800.0, "temperature_2m": 25.0, "surface_pressure": 1000.0,
+		"precipitation": 0.0, "windgusts_10m": 25.0}.get(n, NAN)
+
+
+func _first(site: Vector2, test: Callable, h_from: float, h_to: float, dt_s: float = 2.0) -> float:
+	StormOverlay.set_events([_sq()], site)
+	var h := h_from
+	while h <= h_to:
+		if bool(test.call(h)):
+			return h
+		h += dt_s / 3600.0
+	return NAN
+
+
+func _test_squall() -> void:
+	var ev := _sq()
+	_ok(not ev.is_empty() and StormPlan.has_front("squall_line") and not StormPlan.has_front("windstorm"), "a squall line is a kind with a front")
+	var ap := func(n: String, h: float) -> float:
+		return StormOverlay.apply(n, _base(n), h, _base)
+	var lo := H0 - 1.6
+	var hi := H0 + 1.0
+	var t_cloud := _first(Vector2.ZERO, func(h: float) -> bool: return float(ap.call("cloud_cover", h)) > 60.0, lo, hi)
+	var t_w30 := _first(Vector2.ZERO, func(h: float) -> bool: return float(ap.call("wind_speed_10m", h)) > 40.0, lo, hi)
+	var t_w100 := _first(Vector2.ZERO, func(h: float) -> bool: return float(ap.call("wind_speed_10m", h)) > 100.0, lo, hi)
+	var t_rain := _first(Vector2.ZERO, func(h: float) -> bool: return float(ap.call("precipitation", h)) >= 1.0, lo, hi)
+	var t_cold := _first(Vector2.ZERO, func(h: float) -> bool: return float(ap.call("temperature_2m", h)) <= 22.0, lo, hi)
+	var t_press := _first(Vector2.ZERO, func(h: float) -> bool: return float(ap.call("surface_pressure", h)) >= 1002.0, lo, hi)
+	_ok(is_finite(t_cloud) and is_finite(t_w100) and is_finite(t_rain) and is_finite(t_cold) and is_finite(t_press),
+		"every part of the line passes the site", [t_cloud, t_w100, t_rain, t_cold, t_press])
+	_ok(t_cloud < t_w30 - 0.3, "the anvil comes first, 20+ minutes ahead of the wind", (t_w30 - t_cloud) * 60.0)
+	_ok((t_w100 - t_w30) * 3600.0 < 60.0, "the wind jumps from the day's to a gale within a minute", (t_w100 - t_w30) * 3600.0)
+	_ok(t_rain > t_w100 and t_rain - t_w100 < 0.1, "rain after the wind, within minutes", (t_rain - t_w100) * 3600.0)
+	_ok(t_cold >= t_w30 and t_press >= t_w30, "cold and the pressure rise come behind the front")
+	_near(t_w30, H0, 0.02, "the front is at the site when the track says")
+	# Gust and the whole picture at 5 km behind the front.
+	StormOverlay.set_events([ev], Vector2.ZERO)
+	var f5 := StormEvent.field_at(ev, -5000.0, 0.0, H0)
+	_near(float(f5["pressure_d_hpa"]), 4.0, 0.7, "about +4 hPa at 5 km behind")
+	_ok((f5["wind"] as Vector2).x > 25.0 and float(f5["gust_ms"]) > (f5["wind"] as Vector2).length(), "a gale blowing the way it moves, gusting")
+	var f4 := StormEvent.field_at(ev, -4500.0, 0.0, H0)
+	_ok(int(f4["wcode"]) == 95 and float(f4["cape"]) == 2500.0, "thunderstorm code and CAPE in the line")
+	_ok(int(StormEvent.field_at(ev, -40000.0, 0.0, H0)["wcode"]) == 61 and is_nan(float(StormEvent.field_at(ev, -40000.0, 0.0, H0)["cape"])), "trailing rain further back")
+	_near(float(StormEvent.field_at(ev, -40000.0, 0.0, H0)["rain_mmh"]), 5.0 * (0.85 + 0.15), 0.8, "about 5 mm/h in the trailing area")
+	# Ends: z is across the track (it moves east, so the line runs north-south).
+	var mx := 0.0
+	for z: float in [110000.0, 150000.0, -120000.0]:
+		for i in 400:
+			mx = maxf(mx, float(StormEvent.field_at(ev, -i * 500.0 + 60000.0, z, H0)["w"]))
+	_ok(mx == 0.0, "a point off the end of the line feels none of its wind or rain", mx)
+	var cl := 0.0
+	for i in 400:
+		cl = maxf(cl, float(StormEvent.field_at(ev, 30000.0 - i * 500.0, 110000.0, H0).get("cover_w", 0.0)))
+	_ok(cl > 0.3, "but may have its cloud", cl)
+	# Bowing: the middle is hit before the ends.
+	var hit := func(z: float) -> float:
+		for i in 6000:
+			var h := H0 - 0.4 + i * 0.5 / 3600.0
+			if float(StormEvent.field_at(ev, 0.0, z, h)["w"]) >= 0.5:
+				return h
+		return NAN
+	var dt_end := (float(hit.call(80000.0)) - float(hit.call(0.0))) * 3600.0
+	_near(dt_end, 0.25 * 100000.0 * 0.64 / 25.0, 25.0, "the ends lag the middle by the bow")
+	_ok(float(hit.call(0.0)) < float(hit.call(60000.0)) and float(hit.call(60000.0)) < float(hit.call(90000.0)), "and further out lag more")
+	# Continuity over one second of sim time, at three places across the line.
+	var step := {"w": 0.0, "wind": 0.0, "gust": 0.0, "rain": 0.0, "temp": 0.0, "press": 0.0, "cw": 0.0}
+	for z: float in [0.0, 50000.0, -85000.0]:
+		var prev := StormEvent.field_at(ev, 0.0, z, H0 - 1.5)
+		for i in range(1, 10800):
+			var h := H0 - 1.5 + i / 3600.0
+			var f := StormEvent.field_at(ev, 0.0, z, h)
+			# The wind's own numbers only count where the storm has a say.
+			var live := maxf(float(f["w"]), float(prev["w"])) > 0.0
+			step["w"] = maxf(step["w"], absf(float(f["w"]) - float(prev["w"])))
+			step["wind"] = maxf(step["wind"], ((f["wind"] as Vector2) - (prev["wind"] as Vector2)).length() if live else 0.0)
+			step["gust"] = maxf(step["gust"], absf(float(f["gust_ms"]) - float(prev["gust_ms"])) if live else 0.0)
+			step["rain"] = maxf(step["rain"], absf(float(f["rain_mmh"]) - float(prev["rain_mmh"])))
+			step["temp"] = maxf(step["temp"], absf(float(f["temp_d_c"]) - float(prev["temp_d_c"])))
+			step["press"] = maxf(step["press"], absf(float(f["pressure_d_hpa"]) - float(prev["pressure_d_hpa"])))
+			step["cw"] = maxf(step["cw"], absf(float(f.get("cover_w", 0.0)) - float(prev.get("cover_w", 0.0))))
+			prev = f
+	_ok(step["w"] <= 0.1 and step["wind"] <= 1.5 and step["gust"] <= 2.5 and step["rain"] <= 2.5
+		and step["temp"] <= 0.5 and step["press"] <= 0.2 and step["cw"] <= 0.01, "no field jumps more than the front's own rise in a second", step)
+	# Behind the front the wind only falls.
+	var last := 1.0e9
+	var mono := true
+	for i in 120:
+		var wv := (StormEvent.field_at(ev, -3000.0 - i * 800.0, 0.0, H0)["wind"] as Vector2).length()
+		mono = mono and wv <= last + 1e-9
+		last = wv
+	_ok(mono and last < 12.0 and last > 5.0, "behind the core the wind decays toward a following wind", last)
+	# Four directions.
+	for p: Array in [[0.0, Vector2(0, 1)], [90.0, Vector2(-1, 0)], [180.0, Vector2(0, -1)], [270.0, Vector2(1, 0)]]:
+		var e := _sq({"id": "d%d" % int(p[0]), "track": StormEvent.straight_track(H0, 0, 0, float(p[0]), 25.0, 300000.0)})
+		var dir: Vector2 = p[1]
+		var behind := StormEvent.field_at(e, -dir.x * 5000.0, -dir.y * 5000.0, H0)
+		var ahead := StormEvent.field_at(e, dir.x * 5000.0, dir.y * 5000.0, H0)
+		_ok(float(behind["rain_mmh"]) > 40.0 and (behind["wind"] as Vector2).normalized().dot(dir) > 0.99
+			and float(ahead["w"]) < 0.8 and float(ahead["rain_mmh"]) == 0.0, "from %d degrees: the same line, turned" % int(p[0]))
+	# Scrubbing back gives what going forward gave.
+	var up: Array = []
+	var down: Array = []
+	for i in 61:
+		up.append(StormEvent.field_at(ev, -8000.0, 20000.0, H0 - 0.3 + i * 0.01).hash())
+	for i in range(60, -1, -1):
+		down.push_front(StormEvent.field_at(ev, -8000.0, 20000.0, H0 - 0.3 + i * 0.01).hash())
+	_ok(up == down, "a squall line scrubs the same both ways")
+	# Anvil ahead: the cloud weight reaches a long way before the wind weight does.
+	StormOverlay.set_events([ev], Vector2(30000.0, 0.0))
+	_ok(StormOverlay.weight(H0) == 0.0 and StormOverlay.cover_weight(H0) > 0.05, "30 km ahead: cloud and no wind weight")
+	_ok(StormOverlay.apply("wind_speed_10m", 36.0, H0, _base) == 36.0 and StormOverlay.apply("temperature_2m", 25.0, H0, _base) == 25.0
+		and StormOverlay.apply("cloud_cover", 10.0, H0, _base) > 10.0, "the wind and temperature are the day's, bit for bit, and the sky is not")
+	_ok(StormOverlay.apply("shortwave_radiation", 800.0, H0, _base) < 800.0, "sunlight falls under the anvil")
+	# The older kind is what it was.
+	var acc := ""
+	var wst := _storm()
+	for i in 40:
+		for j in 6:
+			acc += str(StormEvent.field_at(wst, -9000.0 + i * 450.0, -3000.0 + j * 1200.0, H0 - 0.3 + i * 0.015))
+	_ok(acc.hash() == 3519518158 and acc.length() == 40486, "the wind storm's field is the same bits as before", [acc.hash(), acc.length()])
+	_ok(StormOverlay.cover_weight(H0) >= 0.0 and not StormEvent.field_at(wst, 0.0, 0.0, H0).has("cover_w"), "a kind with no cover weight is untouched")
+	StormOverlay.clear()
+
+
+func _test_squall_cells() -> void:
+	var ev := _sq()
+	_ok(StormEvent.cells_at(_storm(), H0, Vector2.ZERO).is_empty(), "a kind with no towers has none")
+	_ok(StormEvent.cells_at(ev, H0 - 40.0, Vector2.ZERO).is_empty(), "nor does a storm that is not there")
+	var c0 := StormEvent.cells_at(ev, H0, Vector2.ZERO)
+	_ok(c0.size() == CloudDeck.MAX_CELLS, "the nearest eight of the line's towers", c0.size())
+	var ids := {}
+	var along := true
+	var vel_ok := true
+	for c: Dictionary in c0:
+		ids[int(c["id"])] = true
+		var z := float(c["z_m"])
+		var fs := -0.25 * 100000.0 * (z / 100000.0) * (z / 100000.0)
+		along = along and absf(z) <= 92000.0 and float(c["x_m"]) <= fs - 2999.0 and float(c["x_m"]) >= fs - 6001.0
+		vel_ok = vel_ok and absf(float(c["vx_ms"]) - 25.0) < 1e-6 and absf(float(c["vz_ms"])) < 1e-6 \
+			and float(c["thunder"]) == 1.0 and int(c["genus"]) == CloudDeck.Genus.CB
+	_ok(ids.size() == c0.size(), "each with its own id")
+	_ok(along, "standing along the bowed front, 3 to 6 km behind it")
+	_ok(vel_ok, "moving with the storm, thunder on")
+	_ok(StormEvent.cells_at(ev, H0, Vector2.ZERO) == c0, "a pure function of the clock")
+	var min_n := 99
+	var step_ok := true
+	for i in 90:
+		var h := H0 - 0.5 + i * 0.037
+		var a := StormEvent.cells_at(ev, h, Vector2(0.0, 40000.0))
+		var b := StormEvent.cells_at(ev, h + 1.0 / 3600.0, Vector2(0.0, 40000.0))
+		min_n = mini(min_n, a.size())
+		var pos := {}
+		for c: Dictionary in a:
+			pos[int(c["id"])] = Vector2(float(c["x_m"]), float(c["z_m"]))
+		for c: Dictionary in b:
+			if pos.has(int(c["id"])):
+				step_ok = step_ok and (Vector2(float(c["x_m"]), float(c["z_m"])) - (pos[int(c["id"])] as Vector2)).length() < 26.0
+	_ok(min_n >= 5, "the line is never empty", min_n)
+	_ok(step_ok, "a tower moves 25 m in a second, no more")
+	var far := StormEvent.cells_at(ev, H0, Vector2(0.0, 90000.0))
+	var nearest := INF
+	for c: Dictionary in far:
+		nearest = minf(nearest, Vector2(float(c["x_m"]), float(c["z_m"])).distance_to(Vector2(0.0, 90000.0)))
+	_ok(nearest < 40000.0 and far != c0, "the eight nearest to a point at the end of the line are by it", nearest)
+	StormOverlay.set_events([ev], Vector2.ZERO)
+	_ok(StormOverlay.cells(H0, Vector2.ZERO) == c0 and StormOverlay.near(H0, Vector2.ZERO), "the overlay hands them over")
+	_ok(not StormOverlay.near(H0 - 3.0, Vector2.ZERO) and StormOverlay.cells(H0 - 5.0, Vector2.ZERO).is_empty(), "and none long before")
+	StormOverlay.clear()

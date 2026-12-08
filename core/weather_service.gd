@@ -1216,7 +1216,7 @@ func _read(var_name: String, month: int, day: int, hour: float, year: int = 0, n
 		return v
 	var y := _year_or_sim(year)
 	var h := _abs_local_h(y, month, day, hour) + StormOverlay.ABS_H_1970
-	var w := StormOverlay.weight(h)
+	var w := StormOverlay.weight_of(var_name, h)
 	if w <= 0.0:
 		return v
 	# What the data says stays what it is called: the storm is laid over it.

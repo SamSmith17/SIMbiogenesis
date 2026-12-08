@@ -54,6 +54,7 @@ const CELL_H_PER_S := 0.15
 ## A clock jump over this many hours pushes at once (a scrub, a date change, a video frame).
 const JUMP_H := 0.25
 const MEMO_MAX := 200
+const STORM_MEMO_MAX := 12
 
 ## The deck the caller forced (a harness, the tour); {} = none.
 var _forced_deck: Dictionary = {}
@@ -61,6 +62,8 @@ var _forced := false
 
 var _memo: Dictionary = {}          # whole hour (int) -> {deck, sample, conv}
 var _memo_order: Array = []         # insertion order, for eviction
+var _memo_min: Dictionary = {}      # sim minute (int) -> {deck, sample, conv}, only while a storm is near
+var _memo_min_order: Array = []
 var _memo_storm_rev := 0
 var _memo_asl := NAN
 var _memo_lat := NAN
@@ -501,10 +504,18 @@ func _weather_deck(clock: CelestialClock, lat: float, lon: float, h: float, cove
 			or (is_finite(asl) and absf(asl - _memo_asl) > 50.0):
 		_memo.clear()
 		_memo_order.clear()
+		_memo_min.clear()
+		_memo_min_order.clear()
 		_memo_lat = lat
 		_memo_lon = lon
 		_memo_asl = asl
 		_memo_storm_rev = StormOverlay.rev
+	# A storm's cloud or one of its towers within reach: the deck is resolved for
+	# the exact instant (rounded to a sim minute), since a line of storms passes
+	# between two hourly samples, and its towers come from the storm itself.
+	var storm_at := StormOverlay.site()
+	if not StormOverlay.idle and StormOverlay.near(_cell_h if is_finite(_cell_h) else h, storm_at):
+		return _storm_deck(clock, lat, lon, h, cover, asl, paced, storm_at)
 	var h0 := int(floor(h))
 	var frac := h - float(h0)
 	if not (_memo.has(h0) and _memo.has(h0 + 1)):
@@ -547,6 +558,35 @@ func _weather_deck(clock: CelestialClock, lat: float, lon: float, h: float, cove
 			cells = CloudDeck.cells_at(near["sample"], _cell_h, CloudDeck.site_seed(lat, lon), true)
 		deck["cells"] = cells
 	return _with_observation(deck, near["sample"], clock, lat, lon, h)
+
+
+## The deck while a squall line's cloud or towers are near: layers from the
+## weather at the exact minute, cells from the storm. A forced deck, the clear-sky
+## override and the player's own sky never get here.
+func _storm_deck(clock: CelestialClock, lat: float, lon: float, h: float, cover: float,
+		asl: float, paced: bool, site: Vector2) -> Dictionary:
+	var mk := int(roundf(h * 60.0))
+	if not _memo_min.has(mk):
+		if paced and not FramePacer.claim("cloud_deck", _waited):
+			_waited += 1
+			_pending = true
+			return {}
+		var hq := float(mk) / 60.0
+		var s := CloudDeckSampler.sample_abs(_ws, clock, lat, hq, {"ground_asl_m": asl,
+			"air": _air.column_at(lat, lon, utc_unix_of(clock, hq), asl)})
+		_memo_min[mk] = {"deck": CloudDeck.resolve(s, hq, CloudDeck.site_seed(lat, lon)), "sample": s}
+		_memo_min_order.append(mk)
+		while _memo_min_order.size() > STORM_MEMO_MAX:
+			_memo_min.erase(_memo_min_order.pop_front())
+	var e: Dictionary = _memo_min[mk]
+	var deck: Dictionary = (e["deck"] as Dictionary).duplicate(true)
+	if is_finite(cover):
+		deck = CloudDeck.rescale_cover(deck, cover)
+		if (deck.get("layers", []) as Array).is_empty() and cover >= 0.05:
+			deck = _total_only(clock, lat, lon, h, cover)
+	deck["cells"] = StormOverlay.cells(_cell_h if is_finite(_cell_h) else h, site)
+	# No station report here: the airport saw the real day, not this storm.
+	return deck
 
 
 ## Slice 5: where a station near the site reported the sky at this hour, the

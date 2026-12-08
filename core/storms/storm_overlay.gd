@@ -34,6 +34,7 @@ const ABS_H_1970 := 719162.0 * 24.0
 ## gives ln(80 / 0.03) / ln(10 / 0.03) = 1.36 and 1.50 at 180 m.
 const ALOFT_80 := 1.36
 const ALOFT_180 := 1.50
+const COVER_VARS := ["cloud_cover", "cloud_cover_low", "shortwave_radiation", "direct_radiation", "diffuse_radiation"]
 
 
 ## `events` through StormEvent.clean; `site` where the weather is asked for.
@@ -52,6 +53,11 @@ static func set_events(events: Array, site: Vector2) -> void:
 	rev += 1
 
 
+## The point the weather is asked for.
+static func site() -> Vector2:
+	return Vector2(_x, _z)
+
+
 static func clear() -> void:
 	if not _events.is_empty():
 		set_events([], Vector2.ZERO)
@@ -67,7 +73,7 @@ static func field(abs_h: float) -> Dictionary:
 	var best := StormEvent.calm()
 	for e: Dictionary in _events:
 		var f := StormEvent.field_at(e, _x, _z, abs_h)
-		if float(f["w"]) > float(best["w"]):
+		if _reach(f) > _reach(best):
 			best = f
 	_memo_h = abs_h
 	_memo = best
@@ -78,13 +84,65 @@ static func weight(abs_h: float) -> float:
 	return float(field(abs_h)["w"])
 
 
+## How far the storm's cloud and sunlight replace the day's (a storm's anvil comes
+## before its wind). Equal to weight() for a kind with no `cover_w`.
+static func cover_weight(abs_h: float) -> float:
+	return _cover_w(field(abs_h))
+
+
+## How much of one variable is the storm's: its cloud can be here before its wind.
+static func weight_of(var_name: String, abs_h: float) -> float:
+	return cover_weight(abs_h) if COVER_VARS.has(var_name) else weight(abs_h)
+
+
+static func _cover_w(f: Dictionary) -> float:
+	return float(f.get("cover_w", f["w"]))
+
+
+static func _reach(f: Dictionary) -> float:
+	return maxf(float(f["w"]), _cover_w(f))
+
+
+## The storms' own thunderstorm towers (StormEvent.cells_at), the nearest
+## CloudDeck.MAX_CELLS to `at`. Several storms share the room.
+static func cells(abs_h: float, at: Vector2) -> Array:
+	var out: Array = []
+	if idle or abs_h < _t0 or abs_h > _t1:
+		return out
+	for e: Dictionary in _events:
+		out.append_array(StormEvent.cells_at(e, abs_h, at))
+	if out.size() > CloudDeck.MAX_CELLS:
+		out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			return Vector2(float(a["x_m"]), float(a["z_m"])).distance_squared_to(at) \
+				< Vector2(float(b["x_m"]), float(b["z_m"])).distance_squared_to(at))
+		out.resize(CloudDeck.MAX_CELLS)
+	return out
+
+
+## True while a storm's cloud is over the site or one of its cells within `km`.
+static func near(abs_h: float, at: Vector2, km: float = 70.0) -> bool:
+	if idle or abs_h < _t0 or abs_h > _t1:
+		return false
+	if cover_weight(abs_h) > 0.0:
+		return true
+	var lim := km * 1000.0
+	for c: Dictionary in cells(abs_h, at):
+		if Vector2(float(c["x_m"]), float(c["z_m"])).distance_to(at) < lim:
+			return true
+	return false
+
+
 ## One weather variable (Open-Meteo name and unit) with the storm in it. `base`
 ## takes a variable name and gives the weather's own value at the same instant
 ## (a bearing needs its speed, sunlight needs its cloud).
 static func apply(var_name: String, v: float, abs_h: float, base: Callable) -> float:
 	var f := field(abs_h)
 	var w := float(f["w"])
-	if w <= 0.0:
+	var cw := _cover_w(f)
+	if w <= 0.0 and cw <= 0.0:
+		return v
+	# Only cloud and sunlight follow the cover weight; the rest wait for the wind's.
+	if w <= 0.0 and not COVER_VARS.has(var_name):
 		return v
 	match var_name:
 		"wind_speed_10m", "wind_direction_10m":
@@ -102,9 +160,9 @@ static func apply(var_name: String, v: float, abs_h: float, base: Callable) -> f
 		"surface_pressure":
 			return v + float(f["pressure_d_hpa"]) * w
 		"cloud_cover", "cloud_cover_low":
-			return _mix(v, float(f["cover"]) * 100.0, w)
+			return _mix(v, float(f["cover"]) * 100.0, cw)
 		"shortwave_radiation", "direct_radiation", "diffuse_radiation":
-			return _sun(var_name, v, f, w, base)
+			return _sun(var_name, v, f, cw, base)
 		"weather_code":
 			return float(f["wcode"]) if int(f["wcode"]) >= 0 and w >= 0.5 else v
 		"cape":
