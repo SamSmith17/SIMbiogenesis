@@ -1912,6 +1912,13 @@ Godot.exe.exe --headless --path . --script core/weather/winter_look_selftest.gd
 # through; the blizzard night has no cloud pattern; paused = still; the frame back after clearing; GPU ms on / off six
 # times. Shots under screenshots\winter_look\:
 #   tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/winter_look_check.gd -Label winter_look -Timeout 1800
+# Storms with a place and a path (offline - core/storms/, F-048 slice 2: the record, its track scrubbed both ways, the
+# field at a point, the overlay through a real WeatherService: with no storm the same bits, in one every reading is the
+# storm's, the site's calibration never multiplies it). EXPECTED_CHECKS (67); --import first:
+Godot.exe.exe --headless --path . --script core/storms/storm_event_selftest.gd
+# The same on a real world (WINDOWED, sandbox, ~1.5 min): a storm from the north over the marker, read by the weather, the
+# hazards and the trees; scrub, save / load, the switch off, removed:
+#   tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/storm_event_check.gd -Label storm_event -Timeout 600
 # Microclimate (offline — core/microclimate/): FogDiagnosis pinned to REAL
 # frozen Open-Meteo rows for Walton OR 2026-10-02/03 (testdata/), where the
 # user stood in valley fog ~22–23 h → ~10–11 h: ERA5 shows it as 100 % LOW
@@ -16432,6 +16439,29 @@ ONLY: no energy, people, water, snowpack or sim path reads any of it (the selfte
 - Not done: a look for placed parametric houses and props, storm cells that move, the look at cloud detail 0 beyond
   the veil and tint, thumbnails / other private studios opting out, sound, water surfaces under ice.
 - Gates: `core/weather/winter_look_selftest.gd` (203) and `tools/checks/winter_look_check.gd` (Validation list).
+
+## Storms with a place and a path (core/storms/, F-048 slice 2)
+
+A hazard is one set of numbers for the site; a tornado or an eyewall is an object. This is the record for it and how it
+reaches the simulation. No look yet, and nothing is damaged (the user's call).
+- **`StormEvent`** (pure): {id, label, kind, source replay | transplant | generated | directed, track [[abs_h, x_m, z_m]...],
+  radius_m, peak_ms, gust_ratio, rain_mmh, temp_drop_c, pressure_drop_hpa, cover, ramp_h, seed}. `clean` (limits, {} =
+  refused), `straight_track(pass_h, x, z, from_deg, speed_ms, reach_m)`, `state_at`, `field_at(ev, x, z, abs_h)` = {w 0..1,
+  wind (blowing TOWARD, east / south), gust_ms, rain_mmh, temp_d_c, pressure_d_hpa, cover, wcode, cape}. Everything is a
+  function of the record and the clock.
+- **A new kind** = a row in `KINDS` + a branch in `_shape()`, nothing else. Only "windstorm" (a moving disc) exists.
+- **`StormOverlay`** (static, like MicroclimateCorrections) lays the storm over `WeatherService._read`, the one place every
+  reading goes through, so turbines, solar, rain, streams, people and the hazard rules all see it. `idle` = nothing is asked
+  and every number is the same bits. Wind speed and bearing are blended as one vector; sunlight follows the cloud CHANGE, so
+  an overcast is not dimmed twice. `_read_data` is the data alone. A site calibration does not multiply a storm's own wind.
+- **`ExtremeWeather` owns the list** (`storm_events`, `set_storm_events`, `add_storm_event`, `remove_storm_event`), saved per
+  world (WorldPaths kind `storm_events`), in force only while extreme weather is on. Inside a storm `wind_mult` / `gust_mult`
+  go to 1 (`without_wind_twice`): the weather's wind already is the storm's.
+- A change moves `StormOverlay.rev` and `WeatherService.data_rev`. A new cache worked out from the weather keys on one of them.
+- The site is ONE point (the marker, `SiteCentre.xz`); a visual that needs the storm elsewhere asks `StormEvent.field_at`.
+- **`WindMath.downwind_xz` had north and south swapped** until 2026-12-08: trees, rain, dust and turbines turned the wrong way
+  in a north or south wind while the clouds were right. `from_deg_of` is its inverse.
+- Not done: any look, any other kind, a way for the player to make one, storms sent to multiplayer guests.
 
 ## Microclimate calibration (core/microclimate/ + 🌫 timeline drawer)
 

@@ -376,6 +376,13 @@ func _test_hawt() -> void:
 	var east := WindMathScript.downwind_xz(90.0)   # wind FROM east
 	_check("windmath: from-east has a westward component", east.x < -0.5,
 		"got %s" % str(east))
+	_check("windmath: from-north blows south (+Z)", north.is_equal_approx(Vector2(0.0, 1.0)),
+		"got %s" % str(north))
+	var rt := true
+	for brg: float in [0.0, 45.0, 90.0, 180.0, 270.0, 333.0]:
+		rt = rt and absf(angle_difference(deg_to_rad(WindMathScript.from_deg_of(
+			WindMathScript.downwind_xz(brg))), deg_to_rad(brg))) < 1e-4
+	_check("windmath: from_deg_of is the inverse", rt)
 
 
 func _test_hydro() -> void:

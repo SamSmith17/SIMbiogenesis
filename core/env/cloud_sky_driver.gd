@@ -61,6 +61,7 @@ var _forced := false
 
 var _memo: Dictionary = {}          # whole hour (int) -> {deck, sample, conv}
 var _memo_order: Array = []         # insertion order, for eviction
+var _memo_storm_rev := 0
 var _memo_asl := NAN
 var _memo_lat := NAN
 var _memo_lon := NAN
@@ -495,14 +496,15 @@ func _resolve_and_push(main: Node, mat: ShaderMaterial, clock: CelestialClock, h
 ## The weather deck for the clock's instant, or {} while the frame pacer says wait.
 func _weather_deck(clock: CelestialClock, lat: float, lon: float, h: float, cover: float,
 		asl: float, paced: bool) -> Dictionary:
-	# The memo is only valid for one place and one ground height.
-	if lat != _memo_lat or lon != _memo_lon or (is_finite(asl) != is_finite(_memo_asl)) \
+	# The memo is only valid for one place, one ground height and one set of storms.
+	if _memo_storm_rev != StormOverlay.rev or lat != _memo_lat or lon != _memo_lon or (is_finite(asl) != is_finite(_memo_asl)) \
 			or (is_finite(asl) and absf(asl - _memo_asl) > 50.0):
 		_memo.clear()
 		_memo_order.clear()
 		_memo_lat = lat
 		_memo_lon = lon
 		_memo_asl = asl
+		_memo_storm_rev = StormOverlay.rev
 	var h0 := int(floor(h))
 	var frac := h - float(h0)
 	if not (_memo.has(h0) and _memo.has(h0 + 1)):

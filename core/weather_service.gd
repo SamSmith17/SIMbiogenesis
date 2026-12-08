@@ -196,6 +196,8 @@ var _gen_world: String = ""
 var _src: String = ""
 var _src_year: int = 0
 var _src_fetched: int = 0
+## How much of the last _read() was a storm's own number (0 = none).
+var _storm_w: float = 0.0
 ## _pick_year's answer: the archive of one year.
 var _ds_series: Dictionary = {}
 var _ds_off: float = NAN
@@ -1205,9 +1207,34 @@ static func _hours_ahead(t_local: float, clock_off_h: float) -> float:
 	return t_local - off - now
 
 
+## One variable at an instant: the data, with the site's storms over it
+## (StormOverlay, F-048). With no storm set this IS _read_data.
+func _read(var_name: String, month: int, day: int, hour: float, year: int = 0, nearest: bool = false) -> float:
+	var v := _read_data(var_name, month, day, hour, year, nearest)
+	_storm_w = 0.0
+	if StormOverlay.idle:
+		return v
+	var y := _year_or_sim(year)
+	var h := _abs_local_h(y, month, day, hour) + StormOverlay.ABS_H_1970
+	var w := StormOverlay.weight(h)
+	if w <= 0.0:
+		return v
+	# What the data says stays what it is called: the storm is laid over it.
+	var src := _src
+	var src_year := _src_year
+	var fetched := _src_fetched
+	v = StormOverlay.apply(var_name, v, h, func(n: String) -> float:
+		return _read_data(n, month, day, hour, y))
+	_src = src
+	_src_year = src_year
+	_src_fetched = fetched
+	_storm_w = w
+	return v
+
+
 ## The ONE choice of dataset, described at the top of this file. Sets _src,
 ## _src_year and _src_fetched. `nearest` = the nearest hour, never a mean of two.
-func _read(var_name: String, month: int, day: int, hour: float, year: int = 0, nearest: bool = false) -> float:
+func _read_data(var_name: String, month: int, day: int, hour: float, year: int = 0, nearest: bool = false) -> float:
 	_src = ""
 	_src_year = 0
 	_src_fetched = 0
@@ -1515,17 +1542,24 @@ static func to_common_year(series: Dictionary) -> Dictionary:
 	return out
 
 
+## A site's calibration of the weather cell. It does not touch a storm's own
+## numbers: those are already what blows here.
+func _calibrated(key: String, v: float) -> float:
+	var c := MicroclimateCorrections.apply(key, v)
+	return c if _storm_w <= 0.0 else lerpf(c, v, _storm_w)
+
+
 func wind_speed_ms(month: int, day: int, hour: float, year: int = 0) -> float:
 	# Open-Meteo wind_speed_10m is km/h by default.
 	var kmh := _read("wind_speed_10m", month, day, hour, year)
 	# Site calibration (e.g. open playa vs the Gerlach grid cell); identity
 	# unless the map's microclimate profile has a physics wind correction.
-	return MicroclimateCorrections.apply("wind_ms", kmh / 3.6) if not is_nan(kmh) else NAN
+	return _calibrated("wind_ms", kmh / 3.6) if not is_nan(kmh) else NAN
 
 
 func wind_gust_ms(month: int, day: int, hour: float, year: int = 0) -> float:
 	var kmh := _read("windgusts_10m", month, day, hour, year)
-	return MicroclimateCorrections.apply("wind_ms", kmh / 3.6) if not is_nan(kmh) else NAN
+	return _calibrated("wind_ms", kmh / 3.6) if not is_nan(kmh) else NAN
 
 
 ## True after a _read whose numbers are another year's, for a year still to
@@ -1551,7 +1585,7 @@ func temperature_c(month: int, day: int, hour: float, year: int = 0) -> float:
 
 func cloud_cover_frac(month: int, day: int, hour: float, year: int = 0) -> float:
 	var pct := _read("cloud_cover", month, day, hour, year)
-	return clampf(MicroclimateCorrections.apply("cloud", pct / 100.0), 0.0, 1.0) if not is_nan(pct) else NAN
+	return clampf(_calibrated("cloud", pct / 100.0), 0.0, 1.0) if not is_nan(pct) else NAN
 
 
 func rain_rate_mmh(month: int, day: int, hour: float, year: int = 0) -> float:
@@ -1561,7 +1595,7 @@ func rain_rate_mmh(month: int, day: int, hour: float, year: int = 0) -> float:
 		if cps != null and bool(cps.call("has_projection")):
 			var pf := float(cps.call("get_precip_factor", _year_or_sim(year), month))
 			if not is_nan(pf):
-				r *= pf
+				r *= pf if _storm_w <= 0.0 else lerpf(pf, 1.0, _storm_w)
 	return r
 
 
@@ -1871,6 +1905,15 @@ static func _sky_cache_path(lat: float, lon: float, year: int, month: int) -> St
 ## year has none (NAN). A part the first choice lacks comes from the other.
 ## `nearest` gives the nearest hour, never an interpolation.
 func sky_sample(var_name: String, month: int, day: int, hour: float, nearest: bool = false, year: int = 0) -> float:
+	var v := _sky_data(var_name, month, day, hour, nearest, year)
+	if StormOverlay.idle:
+		return v
+	var h := _abs_local_h(_year_or_sim(year), month, day, hour) + StormOverlay.ABS_H_1970
+	return StormOverlay.apply(var_name, v, h, func(n: String) -> float:
+		return _read_data(n, month, day, hour, year))
+
+
+func _sky_data(var_name: String, month: int, day: int, hour: float, nearest: bool, year: int) -> float:
 	var y := _year_or_sim(year)
 	_read("cloud_cover", month, day, hour, y)
 	var src := _src

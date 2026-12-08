@@ -100,6 +100,7 @@ var _storm_fx: Dictionary = {}    # storm id -> GPUParticles3D
 ## Rain history ending at _hist_now_h (StreamRunoff.history_prefix).
 var _hist_prefix := PackedFloat32Array()
 var _hist_now_h := NAN
+var _hist_storm_rev := 0
 var _hist_override := -1.0
 ## Discharge last meshed at a few sample stations per feature, to tell when a
 ## storm front has moved far enough to remesh.
@@ -1075,7 +1076,8 @@ func _ensure_rain_history() -> void:
 	# (water_poll 3-5 ms a frame on Walton). The flows it feeds lag the clock
 	# by under a minute; rain takes many minutes to travel down a channel.
 	# A forced rain rate that changed counts as an invalidation too.
-	if _hist_override == rain_override_mmh and is_finite(_hist_now_h) and absf(now - _hist_now_h) < HIST_REFRESH_H:
+	if _hist_override == rain_override_mmh and _hist_storm_rev == StormOverlay.rev \
+			and is_finite(_hist_now_h) and absf(now - _hist_now_h) < HIST_REFRESH_H:
 		return
 	# Only the live streams read the long windows; mapped ones need the last
 	# hour. With none live this is 13 weather samples, not up to 100.
@@ -1093,6 +1095,7 @@ func _ensure_rain_history() -> void:
 	PerfSpan.end("water_hist")
 	_hist_now_h = now
 	_hist_override = rain_override_mmh
+	_hist_storm_rev = StormOverlay.rev
 	PerfSpan.begin("water_basins")
 	_refresh_basin_series()
 	PerfSpan.end("water_basins")

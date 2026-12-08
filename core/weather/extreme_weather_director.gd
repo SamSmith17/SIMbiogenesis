@@ -123,6 +123,12 @@ const NO_SYNTHESIS: Array[String] = ["blizzard", "ice_storm", "cold_snap", "hail
 ## would be indistinguishable from a bug.
 var _forced: Dictionary = {}
 
+## The world's storms (F-048): StormEvent records, saved per world. Pushed into
+## StormOverlay, so the WEATHER has them, only while extreme weather is on.
+var _storms: Array = []
+var _storms_path := ""
+var _storm_sig := ""
+
 var _memo: Dictionary = {}
 var _state: Dictionary = {}
 var _active_ids: Dictionary = {}
@@ -149,8 +155,12 @@ func _process(delta: float) -> void:
 	_tick_acc = 0.0
 	_resolve_main()
 	if _main_node == null:
+		_storm_sig = ""
+		StormOverlay.clear()
 		return
 	_maybe_request_history()
+	_load_storms()
+	_push_storms()
 	# Build the climatology profile as soon as Main and the weather series are
 	# up, rather than waiting on alert history. Most sites have no NWS zone at
 	# all, and a zone that never resolves would otherwise leave the settings tab
@@ -209,6 +219,11 @@ func resolve_at(abs_hours: float) -> Dictionary:
 	# Quiet instant: memoize the ONE shared blank rather than a fresh dict —
 	# most instants are quiet, so a 20k-sample sweep stores 20k pointers.
 	var out := _memo_blank if states.is_empty() else HazardState.combine_all(states)
+	# Inside a storm the weather's wind already IS the storm's, so the hazard it
+	# raised must not multiply what the trees see by it again.
+	var sw := StormOverlay.weight(abs_hours)
+	if sw > 0.0 and not states.is_empty():
+		out = without_wind_twice(out, sw)
 	if _memo.size() >= MEMO_MAX_ENTRIES:
 		for _i in mini(MEMO_EVICT_BATCH, _memo_keys.size()):
 			_memo.erase(_memo_keys.pop_front())
@@ -300,6 +315,102 @@ func clear_forced() -> void:
 
 func has_forced() -> bool:
 	return not _forced.is_empty()
+
+
+## --- storms with a place and a path (F-048) ----------------------------------
+
+func storm_events() -> Array:
+	return _storms.duplicate(true)
+
+
+## Replaces the list (through StormEvent.clean_list) and saves it with the world.
+func set_storm_events(events: Array) -> void:
+	_resolve_main()
+	_load_storms()
+	_storms = StormEvent.clean_list(events)
+	_save_storms()
+	_push_storms()
+
+
+## The record as kept ({} = refused). One with the same id is replaced.
+func add_storm_event(raw: Dictionary) -> Dictionary:
+	var ev := StormEvent.clean(raw)
+	if ev.is_empty():
+		return {}
+	var list := storm_events().filter(func(e: Dictionary) -> bool: return e["id"] != ev["id"])
+	if list.size() >= StormEvent.MAX_EVENTS:
+		return {}
+	list.append(ev)
+	set_storm_events(list)
+	return ev.duplicate(true)
+
+
+func remove_storm_event(id: String) -> bool:
+	var list := storm_events().filter(func(e: Dictionary) -> bool: return e["id"] != id)
+	if list.size() == _storms.size():
+		return false
+	set_storm_events(list)
+	return true
+
+
+## A hazard state with its wind multipliers given up by `w`. A copy: states are
+## memoised and shared.
+static func without_wind_twice(hz: Dictionary, w: float) -> Dictionary:
+	var out := hz.duplicate()
+	for k: String in ["wind_mult", "gust_mult"]:
+		out[k] = lerpf(float(hz.get(k, 1.0)), 1.0, clampf(w, 0.0, 1.0))
+	return out
+
+
+## The list of the world that is open now.
+func _load_storms() -> void:
+	var ld := TerrainSurfaceQuery.find_terrain_loader(_main_node) if _main_node != null else null
+	var path := ""
+	if ld != null:
+		var lat: Variant = ld.get("_lat")
+		var lon: Variant = ld.get("_lon")
+		if lat is float and lon is float and not (is_zero_approx(lat) and is_zero_approx(lon)):
+			path = WorldPaths.site_file("storm_events", float(lat), float(lon))
+	if path == _storms_path:
+		return
+	_storms_path = path
+	_storms = []
+	if not path.is_empty() and FileAccess.file_exists(path):
+		var d: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+		if d is Dictionary:
+			_storms = StormEvent.clean_list((d as Dictionary).get("events", []))
+
+
+func _save_storms() -> void:
+	if _storms_path.is_empty():
+		return
+	if _storms.is_empty():
+		if FileAccess.file_exists(_storms_path):
+			DirAccess.remove_absolute(_storms_path)
+		return
+	var f := FileAccess.open(_storms_path, FileAccess.WRITE)
+	if f != null:
+		# Full precision: an absolute hour is 1.8e7 and a tornado lasts minutes.
+		f.store_string(JSON.stringify({"v": 1, "events": _storms}, "\t", true, true))
+
+
+## Hands the storms to the weather when the list, the switch or the site moved.
+func _push_storms() -> void:
+	var on := not _storms.is_empty() and is_enabled()
+	var at := SiteCentre.xz(_main_node) if on else Vector2.ZERO
+	var sig := "%s|%d|%d" % [hash(_storms), roundi(at.x / 50.0), roundi(at.y / 50.0)] if on else ""
+	if sig == _storm_sig:
+		return
+	_storm_sig = sig
+	if on:
+		StormOverlay.set_events(_storms, at)
+	else:
+		StormOverlay.clear()
+	# Everything that keeps answers worked out from the weather compares this.
+	var ws := get_node_or_null("/root/WeatherService")
+	if ws != null:
+		ws.set("data_rev", int(ws.get("data_rev")) + 1)
+	invalidate()
 
 
 ## Live info for the preview badge: {id, label, severity, from_abs, to_abs}.

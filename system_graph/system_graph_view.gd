@@ -16653,6 +16653,8 @@ func _weather_sig() -> String:
 	var cst: Variant = ld.get("_coast") if ld != null else null
 	if cst is Object and is_instance_valid(cst):
 		parts.append(str((cst as Object).call("signature")))
+	# A storm added, changed or switched off (F-048).
+	parts.append(str(StormOverlay.rev))
 	return "|".join(PackedStringArray(parts))
 
 

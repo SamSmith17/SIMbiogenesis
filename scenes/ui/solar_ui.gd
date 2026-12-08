@@ -4311,7 +4311,7 @@ func _refresh_span_key() -> void:
 		var series: Variant = ws.get("_forecast_series")
 		if series is Array:
 			n = (series as Array).size()
-		wx = "%s|%d" % [str(has), n]
+		wx = "%s|%d|%d" % [str(has), n, StormOverlay.rev]
 	# F-021: the battery equation (DC path) and the inverter switch change the
 	# curve as surely as a graph edit; the stored minutes must not replay it.
 	var key := "%d|%d|%.4f|%s|%s|%s|%s|%s" % [urev, srev, BATTERY_CAPACITY_KWH, str(_clear_sky_override), wx,

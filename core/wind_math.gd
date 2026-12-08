@@ -4,12 +4,21 @@ extends RefCounted
 ## Shared wind-direction helpers (meteorological FROM degrees → scene XZ drift).
 
 
-## Downwind unit vector in scene XZ (0=N maps to -Z, 90=E → +X).
+## The way the wind BLOWS in scene XZ (x east, z south, so north is -Z): from the
+## north (0) it goes to +Z, from the east (90) to -X. Until 2026-12-08 north and
+## south were swapped, so trees, rain and turbines disagreed with the clouds.
 static func downwind_xz(from_deg: float) -> Vector2:
 	if is_nan(from_deg):
 		return Vector2(0.0, 1.0)
 	var to_rad := deg_to_rad(from_deg + 180.0)
-	return Vector2(sin(to_rad), cos(to_rad)).normalized()
+	return Vector2(sin(to_rad), -cos(to_rad)).normalized()
+
+
+## The inverse: the compass bearing a wind blowing toward `v` comes FROM. NAN for none.
+static func from_deg_of(v: Vector2) -> float:
+	if v.length_squared() < 1e-12:
+		return NAN
+	return fposmod(rad_to_deg(atan2(-v.x, v.y)), 360.0)
 
 
 ## Sky shader `clouds_direction` / `cirrus_direction` uniform: fraction of full turn.
