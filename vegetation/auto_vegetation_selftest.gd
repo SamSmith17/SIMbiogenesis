@@ -950,7 +950,7 @@ func _test_open_area_exclusion() -> void:
 		_count_trees_in_poly(layer_off, meadow) > 0)
 
 
-## Wetland shrub swarms (92 polys at the Meadow site) must not starve wood
+## Wetland shrub swarms (92 polys at one site) must not starve wood
 ## polygons of the shared tree budget: woods scatter first, wetlands are capped.
 func _test_budget_priority() -> void:
 	var polys: Array = []

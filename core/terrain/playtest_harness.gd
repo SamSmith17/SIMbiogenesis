@@ -77,7 +77,7 @@ extends Node
 ##
 ## Mt. Vernon site-review example:
 ##   Godot.exe.exe --path . --windowed --resolution 1280x720 -- \
-##     --user-map=loc_48p4321_n122p1234.tres --capture=site-review --perf \
+##     --user-map=mtvernon --capture=site-review --perf \
 ##     --shots-dir=mt_vernon_review --quit-after-capture
 ##
 ## Bombay Beach freeform drill + Elev + snowglobe:
@@ -674,9 +674,13 @@ func _resolve_user_map_path(map_file: String) -> String:
 			return found
 		push_error("PlaytestHarness: no user://maps/*.tres matched Mount Vernon alias")
 		return ""
-	# Walton, Oregon — the festival-scale target site (Made Up Road).
-	if key in ["walton", "walton_or", "walton-or", "madeup"]:
-		var found_w := _find_map_by_display_substring(["made up road", "walton"])
+	# Walton, Oregon — the festival-scale target site. Its map file is named in
+	# the world record; its address is never written in the code.
+	if key in ["walton", "walton_or", "walton-or"]:
+		var wm: Variant = WorldStore.get_world(str(HarnessRegistry.WORLD_IDS["walton"])).get("map", {})
+		var found_w := str((wm as Dictionary).get("map_def_path", "")) if wm is Dictionary else ""
+		if found_w.is_empty() or not FileAccess.file_exists(found_w):
+			found_w = _find_map_by_display_substring(["walton"])
 		if not found_w.is_empty():
 			print("PlaytestHarness: --user-map=%s → %s" % [map_file, found_w])
 			return found_w
@@ -7810,16 +7814,39 @@ func _run_veg_dock_capture() -> void:
 
 
 # ==================== POINTS OF INTEREST (--capture=poi) ====================
-# Imports the shipped Google Earth export of the Mount Vernon property
-# (core/poi/testdata/made_up_site.kml) through the loader's REAL import path
+# Imports the made-up pins of core/poi/testdata/made_up_site.kml, moved onto
+# this map's centre (_poi_fixture_at), through the loader's REAL import path
 # and asserts what a PNG cannot: 15 markers built, the House pin standing at
 # GeoMath's xz for its coordinates and ON the ground, nothing outside the map,
 # the Site Plan marker list agreeing with the 3D markers, Go putting the
 # player beside a pin, hide emptying the plan list, and a re-import REPLACING
 # (never doubling). Shoots an aerial over the pins and a street shot at the
-# Top Culvert Inlet. Snapshots and byte-restores the site's poi file + the
-# show_pois pref, so a run never leaves the fixture pins on the player's site
-# (run it on mtvernon, where the pins fall on the actual property).
+# test inlet. Snapshots and byte-restores the site's poi file + the
+# show_pois pref, so a run never leaves the fixture pins on the player's site.
+
+## The made-up site's centre, and its house pin.
+const POI_FIXTURE_AT := [48.4321, -122.1234]
+const POI_FIXTURE_HOUSE := [48.43201234, -122.12331234]
+
+
+## A copy of the made-up KML with its pins round (lat, lon) instead.
+func _poi_fixture_at(src: String, lat: float, lon: float) -> String:
+	var text := FileAccess.get_file_as_string("res://core/poi/testdata/" + src)
+	var re := RegEx.create_from_string("(-?\\d+\\.\\d+),(-?\\d+\\.\\d+),([\\d.]+)")
+	var out := ""
+	var at := 0
+	for m in re.search_all(text):
+		out += text.substr(at, m.get_start() - at)
+		out += "%.8f,%.8f,%s" % [float(m.get_string(1)) - float(POI_FIXTURE_AT[1]) + lon,
+			float(m.get_string(2)) - float(POI_FIXTURE_AT[0]) + lat, m.get_string(3)]
+		at = m.get_end()
+	out += text.substr(at)
+	var path := "user://" + src
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_string(out)
+	f.close()
+	return path
+
 
 func _run_poi_verify() -> void:
 	var loader := await _find_terrain_loader()
@@ -7854,7 +7881,7 @@ func _run_poi_verify() -> void:
 			fails[0] += 1
 
 	const SRC := "made_up_site.kml"
-	var fixture := "res://core/poi/testdata/" + SRC
+	var fixture := _poi_fixture_at(SRC, lat, lon)
 	var res: Dictionary = loader.call("import_kml_file", fixture)
 	check.call("import ok", bool(res.get("ok", false)), str(res.get("error", "")))
 	check.call("15 placemarks added", int(res.get("added", 0)) == 15, str(res.get("added", 0)))
@@ -7878,19 +7905,20 @@ func _run_poi_verify() -> void:
 			continue
 		fixture_ids.append(str(r["id"]))
 		match str(r.get("name", "")):
-			"House":
+			"Test House":
 				house = r
-			"Top Culvert Inlet":
+			"Test Inlet":
 				top = r
-			"Longest Possible Run From Pond":
+			"Test Run From Pond":
 				line = r
-	check.call("House / Top Culvert / pond-run records present", not house.is_empty() and not top.is_empty() and not line.is_empty())
+	check.call("house / inlet / pond-run records present", not house.is_empty() and not top.is_empty() and not line.is_empty())
 	if house.is_empty() or top.is_empty():
 		loader.call("remove_poi_source", SRC)
 		_restore_files(snap)
 		_maybe_quit()
 		return
-	var exp := GeoMath.lonlat_to_local_m(48.4320345, -122.1233539, lat, lon)
+	var exp := GeoMath.lonlat_to_local_m(float(POI_FIXTURE_HOUSE[0]) - float(POI_FIXTURE_AT[0]) + lat,
+		float(POI_FIXTURE_HOUSE[1]) - float(POI_FIXTURE_AT[1]) + lon, lat, lon)
 	var hp: Vector3 = rt.call("marker_position", str(house["id"]))
 	check.call("House pin at GeoMath's xz for its coordinates",
 		Vector2(hp.x, hp.z).distance_to(exp) < 0.05, "%s vs %s" % [str(Vector2(hp.x, hp.z)), str(exp)])
@@ -7919,7 +7947,7 @@ func _run_poi_verify() -> void:
 	await get_tree().physics_frame
 	await get_tree().physics_frame
 	var pp: Vector3 = player.global_position if player != null else Vector3.INF
-	check.call("Go lands beside the Top Culvert Inlet", went and player != null
+	check.call("Go lands beside the test inlet", went and player != null
 		and Vector2(pp.x, pp.z).distance_to(Vector2(tp.x, tp.z)) < 3.5
 		and pp.y > tp.y - 1.5 and pp.y < tp.y + 4.0, "player %s pin %s" % [str(pp), str(tp)])
 	check.call("Go on an unknown id is refused", not bool(loader.call("teleport_to_poi", "poi_nope")))
@@ -7962,7 +7990,7 @@ func _run_poi_verify() -> void:
 		fails[0] += 2
 		print("PlaytestHarness: poi FAIL — Terrain options panel cannot be expanded")
 
-	# Shots: a street view at the Top Culvert Inlet, then an aerial over the lot.
+	# Shots: a street view at the test inlet, then an aerial over the lot.
 	var prev_cam := get_viewport().get_camera_3d()
 	var cam := Camera3D.new()
 	cam.name = "PoiCaptureCam"
@@ -7973,7 +8001,7 @@ func _run_poi_verify() -> void:
 	cam.global_position = eye
 	cam.look_at(tp + Vector3(0.0, PoiRuntime.POLE_H, 0.0), Vector3.UP)
 	await get_tree().create_timer(0.8).timeout
-	await _shoot_ui(dir, "01_street_top_culvert_inlet")
+	await _shoot_ui(dir, "01_street_test_inlet")
 	var centroid := Vector3.ZERO
 	var n := 0
 	for id in fixture_ids:

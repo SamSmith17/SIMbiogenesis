@@ -10,7 +10,8 @@ extends SceneTree
 ## same git ref as the parity fixtures (LINKAGE_PARITY.md). Since LinkageParams
 ## became lossless this tool also keeps every source key it does not model.
 
-const SOURCE_DIR := "C:/Users/someone/Documents/GitHub/LinkageLab/configs/"
+## Beside this repository's folder.
+const SOURCE_DIR := "../LinkageLab/configs/"
 const DEST_DIR := "res://core/linkage/presets/"
 
 ## ⚠ `starshade_soak_2026.json` is DIVERGED from its web-app source and is
@@ -39,7 +40,7 @@ func _init() -> void:
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(DEST_DIR))
 	var fail := false
 	for job in JOBS:
-		var src_path: String = SOURCE_DIR + str(job["src"])
+		var src_path: String = ProjectSettings.globalize_path("res://").path_join(SOURCE_DIR + str(job["src"])).simplify_path()
 		var f := FileAccess.open(src_path, FileAccess.READ)
 		if f == null:
 			push_error("convert_linkage_presets: cannot open " + src_path)

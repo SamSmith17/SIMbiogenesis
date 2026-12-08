@@ -204,7 +204,7 @@ func _test_imagery_sources() -> void:
 ## double precision: the series must match to well under a centimetre on a
 ## 1.2 km site patch and a 120 km base drape, at mid and high latitude.
 func _test_mercator_series() -> void:
-	for case_v: Array in [[48.4321, 600.0], [48.4321, 60000.0], [44.01, 1500.0], [69.6, 30000.0]]:
+	for case_v: Array in [[48.4321, 600.0], [48.4321, 60000.0], [44.12, 1500.0], [69.6, 30000.0]]:
 		var lat: float = case_v[0]
 		var half: float = case_v[1]
 		var bb := GeoMath.bbox_for(lat, -122.0, half)

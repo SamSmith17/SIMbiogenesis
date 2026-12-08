@@ -513,7 +513,7 @@ func _test_drape() -> void:
 			/ (GlobeDrape.merc_exact(deg_to_rad(float(bb.north))) - GlobeDrape.merc_exact(deg_to_rad(float(bb.south))))
 		worst = maxf(worst, absf(GlobeDrape.uv_of(prm, "d0_", lat, -122.1234).y - exact))
 	_check("drape: the d³ series follows exact Mercator (to float32)", worst < 3e-5, "%.9f" % worst)
-	var far := GlobeDrape.uv_of(prm, "d0_", 48.4321, 57.7531)
+	var far := GlobeDrape.uv_of(prm, "d0_", 48.4321, 57.8766)
 	_check("drape: the far side of the world is far outside", absf(far.x - 0.5) > 100.0)
 	var circ := GlobeMode.circle_points(48.4321, -122.1234, 300.0, 36)
 	var dmax := 0.0
@@ -553,13 +553,13 @@ func _test_solar_atlas() -> void:
 	_check("atlas: a layer pixel reads back its value", absf(v - 5.0) < 0.03, "%.3f" % v)
 	_check("atlas: no coverage is NAN", is_nan(GlobeSolarAtlas.sample(img, 0.0, 0.0)))
 	_check("atlas: longitude wraps", absf(GlobeSolarAtlas.sample(img, 48.4321, -122.1234 + 360.0) - v) < 1e-6)
-	_check("atlas: cache keys are 0.001 deg", GlobeSolarAtlas.key_of(48.43214, -122.12346) == "48.432,-122.124")
+	_check("atlas: cache keys are 0.001 deg", GlobeSolarAtlas.key_of(48.43214, -122.12341) == "48.432,-122.123")
 	_check("atlas: legend numbers", GlobeMode._num(3.25) == "3.25" and GlobeMode._num(2.5) == "2.5" and GlobeMode._num(12.0) == "12")
 
 
 func _test_labels_and_climate() -> void:
 	_check("labels: an address becomes its town",
-		GlobeMode.short_name("1234 Fir Road, Mount Vernon, Skagit County, Washington, 98274, United States") == "Mount Vernon")
+		GlobeMode.short_name("1234 Made Up Road, Mount Vernon, Skagit County, Washington, 00000, United States") == "Mount Vernon")
 	_check("labels: a road with no number is skipped",
 		GlobeMode.short_name("Fir Road, Mount Vernon, Washington, United States") == "Mount Vernon")
 	_check("labels: a plain place name stays", GlobeMode.short_name("Bombay Beach, Imperial County, California") == "Bombay Beach")

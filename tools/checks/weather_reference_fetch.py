@@ -20,17 +20,18 @@ import urllib.request
 VARS = ["temperature_2m", "precipitation", "wind_speed_10m", "cloud_cover",
         "shortwave_radiation"]
 
+# Towns and landmarks only, never a home or property.
 # id, site, lat, lon, first UTC day, last UTC day, what happened
 EVENTS = [
-    ("mtv_heat_dome", "Mount Vernon WA", 48.4321, -122.1234, "2021-06-27", "2021-06-28",
+    ("mtv_heat_dome", "Mount Vernon WA", 48.42, -122.33, "2021-06-27", "2021-06-28",
      "Pacific Northwest heat dome"),
-    ("mtv_atmos_river", "Mount Vernon WA", 48.4321, -122.1234, "2021-11-14", "2021-11-15",
+    ("mtv_atmos_river", "Mount Vernon WA", 48.42, -122.33, "2021-11-14", "2021-11-15",
      "Skagit atmospheric river and flood"),
-    ("mtv_arctic", "Mount Vernon WA", 48.4321, -122.1234, "2022-12-21", "2022-12-22",
+    ("mtv_arctic", "Mount Vernon WA", 48.42, -122.33, "2022-12-21", "2022-12-22",
      "December 2022 arctic outbreak"),
-    ("walton_ice", "Walton OR", 44.1234, -123.4321, "2024-01-13", "2024-01-14",
+    ("eugene_ice", "Eugene OR", 44.05, -123.09, "2024-01-13", "2024-01-14",
      "January 2024 Willamette Valley ice storm"),
-    ("walton_heat", "Walton OR", 44.1234, -123.4321, "2021-06-27", "2021-06-28",
+    ("eugene_heat", "Eugene OR", 44.05, -123.09, "2021-06-27", "2021-06-28",
      "Pacific Northwest heat dome"),
     ("bb_hilary", "Bombay Beach CA", 33.3560, -115.7266, "2023-08-20", "2023-08-21",
      "Tropical Storm Hilary rain"),

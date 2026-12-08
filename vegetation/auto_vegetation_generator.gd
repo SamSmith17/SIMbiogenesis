@@ -24,13 +24,13 @@ const TREE_POINT_MIN_HEIGHT_M := 4.0
 const TREE_POINT_MAX_HEIGHT_M := 45.0
 
 ## Wetland shrub scatter may claim at most this share of the tree bulk budget.
-## Sites like Meadow (92 wetland polygons vs 66 woods) otherwise let wetland
+## Wet sites (one had 92 wetland polygons vs 66 woods) otherwise let wetland
 ## shrubs drain MAX_TREE_BULK_TOTAL before any wood polygon scatters.
 const WETLAND_TREE_BUDGET_SHARE := 0.35
 
 ## Partition of AutoVegetationLayer.MAX_GRASS_BULK_TOTAL (40000). Without these
 ## sub-budgets, park/cemetery lawn underlay drained ~31k first-come at the
-## Meadow site, leaving 25 of 29 meadows and all 8 lawn polygons bare.
+## same site, leaving 25 of 29 meadows and all 8 lawn polygons bare.
 const GRASS_LAWN_BUDGET := 40000
 const GRASS_UNDERLAY_BUDGET := 30000
 const GRASS_FIELD_BUDGET := 50000

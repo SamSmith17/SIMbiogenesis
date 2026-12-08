@@ -134,7 +134,7 @@ func run(main: Node, _harness: Node) -> Dictionary:
 	var world := WorldStore.get_world(WorldPaths.active_world_id())
 	var map: Dictionary = world.get("map", {})
 	var place := ("%s %s" % [str(world.get("name", "")), str(map.get("label", loader.get("_map_label") if loader != null else ""))]).to_lower()
-	var walton := place.contains("madeup") or place.contains("walton")
+	var walton := WorldPaths.active_world_id() == str(HarnessRegistry.WORLD_IDS["walton"]) or place.contains("walton")
 	print("spaces-rooms site %s, kitchen areas %d" % ["walton" if walton else "other", kitchen_ids.size()])
 	if walton:
 		_ok(kitchen_ids.size() > 0, "Walton still has kitchen areas", "%d" % kitchen_ids.size())

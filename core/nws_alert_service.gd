@@ -28,11 +28,11 @@ const ACTIVE_TTL_SECONDS := 15 * 60   # 15 minutes
 const POLL_INTERVAL := 60.0           # check for stale active data every 60 s
 
 var _NWS_HEADERS := PackedStringArray([
-	"User-Agent: SIMbiogenesis-NwsAlert/1.0 (someone@example.com)",
+	"User-Agent: SIMbiogenesis-NwsAlert/1.0 (+https://github.com/SamSmith17/SIMbiogenesis)",
 	"Accept: application/geo+json",
 ])
 var _IEM_HEADERS := PackedStringArray([
-	"User-Agent: SIMbiogenesis-NwsAlert/1.0 (someone@example.com)",
+	"User-Agent: SIMbiogenesis-NwsAlert/1.0 (+https://github.com/SamSmith17/SIMbiogenesis)",
 	"Accept: application/json",
 ])
 

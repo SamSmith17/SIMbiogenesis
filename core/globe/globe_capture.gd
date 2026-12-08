@@ -12,12 +12,18 @@ extends RefCounted
 ## and the frame time at the site. One "globe: <what> PASS|FAIL" line each.
 
 const JD_FIXED := 2461120.125   # 2026-03-20 15:00 UTC
-const MV_LAT := 48.4321
-const MV_LON := -122.1234
+## Where the local half looks: the saved Mount Vernon world, read when it runs.
+## Made up (counting digits) until then.
+static var MV_LAT := 48.4321
+static var MV_LON := -122.1234
 
 
 static func run(h: Node, shots_dir: String) -> int:
 	var tree := h.get_tree()
+	var home: Variant = HarnessRegistry.pick_world("mtvernon", WorldStore.list()).get("map", {})
+	if home is Dictionary and (home as Dictionary).has("lat"):
+		MV_LAT = snappedf(float(home["lat"]), 0.0001)
+		MV_LON = snappedf(float(home["lon"]), 0.0001)
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(shots_dir))
 	var fails := 0
 	for _i in 60:
@@ -208,7 +214,7 @@ static func _run_mode(h: Node, shots_dir: String) -> int:
 	# Search by coordinates, typed and submitted with a real Enter.
 	var search := gm.find_child("Search", true, false) as LineEdit
 	await HarnessInput.click(vp, HarnessInput.center_of(search))
-	search.text = "48.4321, -122.1234"
+	search.text = "%.4f, %.4f" % [MV_LAT, MV_LON]
 	await HarnessInput.key(vp, KEY_ENTER)
 	for _f in 5:
 		await tree.process_frame
@@ -405,7 +411,7 @@ static func _run_local(h: Node, gm: GlobeMode, shots_dir: String) -> int:
 	while not gm.globe.drape_on(1) and waited < 600:
 		await tree.process_frame
 		waited += 1
-	fails += _report("local: the world's own photos drape the globe", gm.drape_world() == "48.4321,-122.1234"
+	fails += _report("local: the world's own photos drape the globe", gm.drape_world() == "%.4f,%.4f" % [MV_LAT, MV_LON]
 		and gm.globe.drape_on(0) and gm.globe.drape_on(1), I18n.f("{drape_world} ({waited} frames)", {"drape_world": gm.drape_world(), "waited": "%d" % waited}))
 	await _settle_and_shoot(h, gm.globe, shots_dir, "14_fly_in")
 	gm.globe.cam_tilt = 0.0

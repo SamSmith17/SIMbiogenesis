@@ -10,7 +10,7 @@ extends SceneTree
 ## Carries EXPECTED_CHECKS: a runtime error aborts a test function while the
 ## suite would still print PASS.
 
-const EXPECTED_CHECKS := 41
+const EXPECTED_CHECKS := 42
 const HARNESS_PATH := "res://core/terrain/playtest_harness.gd"
 
 var _checks := 0
@@ -82,17 +82,18 @@ func _rec(id: String, label: String, played: float, scratch := false) -> Diction
 
 func _test_aliases() -> void:
 	var recs := [
-		_rec("w_old", "1234, Made Up Road, Faketown, Mount Vernon, Skagit County", 100.0),
+		_rec("w_old", "1234, Made Up Road, Mount Vernon, Skagit County", 100.0),
 		_rec("w_new", "Something, Mount Vernon, WA", 200.0),
 		_rec("w_scr", "copy of Mount Vernon", 999.0, true),
-		_rec("w_wal", "1234, Made Up Road, Lane County, Oregon", 50.0),
+		_rec(str(HarnessRegistry.WORLD_IDS["walton"]), "1234, Made Up Road, Some County, Oregon", 50.0),
 		_rec("w_npt", "Newport Coast", 60.0),
 	]
 	_ok(str(HarnessRegistry.pick_world("mtvernon", recs).get("id", "")) == "w_new", "mtvernon → newest matching world")
 	_ok(str(HarnessRegistry.pick_world("mt_vernon", recs).get("id", "")) == "w_new", "synonym mt_vernon")
-	_ok(str(HarnessRegistry.pick_world("walton", recs).get("id", "")) == "w_wal", "walton → Made Up Road")
+	_ok(str(HarnessRegistry.pick_world("walton", recs).get("id", "")) == str(HarnessRegistry.WORLD_IDS["walton"]), "walton → its pinned id, whatever the label")
 	_ok(str(HarnessRegistry.pick_world("newport", recs).get("id", "")) == "w_npt", "newport → Newport Coast")
-	_ok(str(HarnessRegistry.pick_world("madeup", recs).get("id", "")) == "w_wal", "synonym madeup")
+	_ok(str(HarnessRegistry.pick_world("walton_or", recs).get("id", "")) == str(HarnessRegistry.WORLD_IDS["walton"]), "synonym walton_or")
+	_ok(str(HarnessRegistry.pick_world("walton", [_rec("w_any", "Walton, Oregon", 5.0)]).get("id", "")) == "w_any", "no pinned world → the needle")
 	_ok(str(HarnessRegistry.pick_world("w_old", recs).get("id", "")) == "w_old", "exact id wins")
 	# A fork whose name CONTAINS the world's name, played more recently, must
 	# not win the alias (2026-11-28: a -Persist fix landed in the fork).

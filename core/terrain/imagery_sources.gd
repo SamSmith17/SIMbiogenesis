@@ -15,10 +15,10 @@ extends RefCounted
 ## available" placeholder) falls through to the next source, so a site on
 ## the edge of a county flight still gets a complete mosaic.
 ##
-## Measured 2026-10-13 at the Mount Vernon (Faketown) site: ESRI z20+ returns
+## Measured 2026-10-13 at a rural site near Mount Vernon WA: ESRI z20+ returns
 ## the placeholder; ESRI z19 is soft; Clarity z19 is crisper; Skagit County's
 ## 2021 9-inch flight shows individual roof panels at z19. The county's 2021
-## 3-inch flight stops at 48.357°N, north of that site, and its 2013/2015
+## 3-inch flight stops short of that site, and its 2013/2015
 ## 4-inch services answer blank tiles there — extent boxes are not footprints,
 ## which is exactly why the per-tile fallback exists.
 

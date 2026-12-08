@@ -33,9 +33,9 @@ def godot_bin() -> str:
     if env:
         return env
     harness = (ROOT / "tools" / "harness.ps1").read_text(encoding="utf-8")
-    m = re.search(r'\$Godot = "([^"]+)"', harness)
-    if m and Path(m.group(1)).is_file():
-        return m.group(1)
+    m = re.search(r'\$Godot = Join-Path \$env:USERPROFILE "([^"]+)"', harness)
+    if m and (Path.home() / m.group(1)).is_file():
+        return str(Path.home() / m.group(1))
     return "Godot"
 
 

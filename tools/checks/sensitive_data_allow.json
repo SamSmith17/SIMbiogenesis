@@ -1,0 +1,23 @@
+{
+	"about": "False alarms of sensitive_data_audit.py. Get an id with --ids. Never list a real secret here: take it out of the file.",
+	"allow": [
+		{
+			"path": "CLAUDE.md",
+			"rule": "email",
+			"id": "47a56be5378cc7bc",
+			"why": "OpenTopography's public contact"
+		},
+		{
+			"path": "core/terrain/elevation_service.gd",
+			"rule": "email",
+			"id": "47a56be5378cc7bc",
+			"why": "OpenTopography's public contact"
+		},
+		{
+			"path": "core/terrain/shoreline/testdata/usgs_site_rdb_salton.txt",
+			"rule": "email",
+			"id": "463734c77dde69fb",
+			"why": "the USGS support address in their own file header"
+		}
+	]
+}

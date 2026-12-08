@@ -13,6 +13,9 @@
 /export/
 /release/
 
+# Editor settings hold this computer's own paths
+/.vscode/
+
 # OS
 .DS_Store
 Thumbs.db

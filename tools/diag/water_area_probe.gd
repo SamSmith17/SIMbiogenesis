@@ -7,7 +7,7 @@ extends SceneTree
 ## run has no DEM). Nothing is written.
 ## Run (point APPDATA at a scratch folder so the engine writes its logs there):
 ##   Godot --headless --path . --script tools/diag/water_area_probe.gd -- --dir=<osm_vectors folder> [--only=<substring>]
-## e.g. --only=52.5154 (Berlin), --only=45.5588, --only=43.7983.
+## e.g. --only=52.5154 (Berlin).
 
 const BuildingServiceScript := preload("res://core/terrain/building_service.gd")
 

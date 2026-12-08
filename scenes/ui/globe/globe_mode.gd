@@ -2750,7 +2750,7 @@ func _do_search(q: String) -> void:
 	_geocode.search(q)
 
 
-## "48.44, -122.13" style input.
+## "48.33, -122.25" style input.
 static func _parse_coords(q: String) -> PackedFloat64Array:
 	var parts := q.replace(";", ",").split(",", false)
 	if parts.size() != 2 or not parts[0].strip_edges().is_valid_float() \

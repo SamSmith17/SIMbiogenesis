@@ -66,6 +66,8 @@ the whole picture.
 
 No accounts or API keys are needed: elevation (Open-Meteo / Copernicus), imagery (Esri World Imagery), OpenStreetMap and weather (Open-Meteo) all work without keys.
 
+**Planning to push changes?** Run `python tools/checks/sensitive_data_audit.py --install-hooks` once in your clone. It stops a commit or push that carries an email, a key or the place you live ([details](docs/LOCAL_CONFIG.md#before-you-push)).
+
 ### What a fresh clone does not include
 
 The repository is kept small. It holds the code, UI, shaders and small shared data. The large bespoke art lives in a separate local asset pack and is gitignored. That art includes the hand-built SOAK festival and Mars maps, the Mixamo NPC pack, some imported models and the detailed player character.

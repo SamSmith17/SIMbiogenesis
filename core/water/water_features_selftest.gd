@@ -933,7 +933,7 @@ func _test_drainage_cache() -> void:
 	_check("a wrong magic or version is rejected", DrainageCache.decode(bad2, key).is_empty() and DrainageCache.decode(bad3, key).is_empty())
 	# Reading and writing on disk, pruning to three per site.
 	var token := DrainageCache.site_token(48.4321, -122.1234)
-	var other := DrainageCache.site_token(48.4321, -122.1226)
+	var other := DrainageCache.site_token(48.4321, -122.1239)
 	_check("nothing is cached before a write", DrainageCache.read(token, key).is_empty())
 	_check("a grid is written", DrainageCache.write(token, key, fresh))
 	var disk := DrainageCache.read(token, key)

@@ -31,6 +31,7 @@ extends SceneTree
 
 const EXPECTED_CHECKS := 117
 
+## Made up (counting digits): never a real home or property.
 const LAT := 44.1234
 const LON := -123.4321
 const LAT2 := 48.4321
@@ -145,7 +146,7 @@ func _test_prefs_codec() -> void:
 
 func _test_site_matching() -> void:
 	_check("site 4dp", AssetPackCatalog.file_names_site("dem_v2_base_openmeteo_44.1234_-123.4321_15000_16.json", LAT, LON))
-	_check("site 5dp (AI patch)", AssetPackCatalog.file_names_site("ai_v1_44.12342_-123.43207_r50.png", LAT, LON))
+	_check("site 5dp (AI patch)", AssetPackCatalog.file_names_site("ai_v1_44.12341_-123.43208_r50.png", LAT, LON))
 	_check("site 2dp (climate)", AssetPackCatalog.file_names_site("climate_proj_1_44.12_-123.43.json", LAT, LON))
 	_check("site 8.4321 is not 48.4321", not AssetPackCatalog.file_names_site("img_v1_8.4321_-122.1234_1500_z17.png", LAT2, LON2))
 	_check("site neighbour not matched", not AssetPackCatalog.file_names_site("osm_v6_44.1235_-123.4321_1500.json", LAT, LON))
@@ -195,7 +196,7 @@ func _seed_sender() -> void:
 	_write(_u("terrain_cache/extents_%s.json" % t1), '{"half_extent_m": 3000}')
 	_write(_u("terrain_cache/dem/dem_v2_base_x_%s_15000_256.json" % t1), "[1,2,3]")
 	_write(_u("terrain_cache/imagery/img_v1_%s_1500_z17.png" % t1), "PNGDATA1")
-	_write(_u("terrain_cache/ai_imagery/ai_v1_44.12342_-123.43207_r50.png"), "AIPATCH")
+	_write(_u("terrain_cache/ai_imagery/ai_v1_44.12341_-123.43208_r50.png"), "AIPATCH")
 	_write(_u("terrain_cache/dem/dem_v2_base_x_%s_15000_256.json" % t2), "[4,5,6]")
 	_write(_u("terrain_cache/dem/dem_v2_base_x_1.0000_2.0000_15000_256.json"), "[7]")
 	_write(_u("weather_cache/forecast_v2_%s.json" % t1), '{"f": 1}')

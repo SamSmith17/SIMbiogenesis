@@ -21,9 +21,10 @@ const CACHE_TTL_SECONDS := 30 * 24 * 3600  # 30 days
 const LOCATION_POLL_INTERVAL := 10.0
 const COVERAGE_EPSILON_DEG := 0.05  # match WeatherService
 
-## NWS requires a User-Agent with contact info in policy.
+## The NWS asks for a contact in the User-Agent: the project's page, never a
+## person's address (every player's copy sends this).
 var _HEADERS := PackedStringArray([
-	"User-Agent: SIMbiogenesis-NwsZone/1.0 (someone@example.com)",
+	"User-Agent: SIMbiogenesis-NwsZone/1.0 (+https://github.com/SamSmith17/SIMbiogenesis)",
 	"Accept: application/geo+json",
 ])
 

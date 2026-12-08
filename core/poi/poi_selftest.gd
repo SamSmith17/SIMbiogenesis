@@ -1,13 +1,13 @@
 extends SceneTree
 
 ## Offline deterministic selftest for the points-of-interest import
-## (core/poi/): KmlPoiParser over the shipped Google Earth export of the Mount
-## Vernon property (testdata/made_up_site.kml — 11 pins + 4 lines, HTML
+## (core/poi/): KmlPoiParser over a made-up file shaped like a Google Earth
+## export (testdata/made_up_site.kml — 11 pins + 4 lines, HTML
 ## descriptions, CascadingStyle/StyleMap colours, a MultiGeometry case built
 ## in-line), the KMZ path through a zip written to a TEMP folder, PoiLayer
 ## records / stable ids / idempotent re-import / file round-trip against a
 ## TEMP path, the WGS84 → site-metre mapping pinned against GeoMath by hand
-## (the House pin is ~7 m east and ~7 m south of the site centre), the
+## (the house pin is ~6 m east and ~10 m south of the site centre), the
 ## WorldPaths registration (legacy path byte-identical, dir-world path), and
 ## PoiRuntime building one marker per record on a flat ground callable.
 ##
@@ -20,7 +20,7 @@ extends SceneTree
 const EXPECTED_CHECKS := 121
 const FIXTURE := "res://core/poi/testdata/made_up_site.kml"
 const TMP_DIR := "user://selftest_tmp_poi"
-## Mount Vernon site centre (the loader's _lat/_lon for that map).
+## The site centre: made up (counting digits), never a real home or property.
 const LAT := 48.4321
 const LON := -122.1234
 
@@ -87,55 +87,55 @@ func _test_parser_fixture() -> void:
 			lines += 1
 	_check("11 points", points == 11, str(points))
 	_check("4 lines", lines == 4, str(lines))
-	_check("no warnings on the real export", (r.get("warnings", []) as Array).is_empty(), str(r.get("warnings", [])))
+	_check("no warnings on an export", (r.get("warnings", []) as Array).is_empty(), str(r.get("warnings", [])))
 
-	var house := _find(pms, "House")
+	var house := _find(pms, "Test House")
 	_check("House found", not house.is_empty())
 	if not house.is_empty():
-		_check("House kml id", str(house["kml_id"]) == "0E1A59DB093A6D7F9133")
+		_check("House kml id", str(house["kml_id"]) == "MADEUP00000000000001")
 		var c: Array = house["coords"][0]
 		# 1e-9°: coordinates must survive as 64-bit floats (a Vector3 would
 		# already be a metre off here).
-		_check("House lon", _near(float(c[0]), -122.1233539, 1e-9), str(c))
-		_check("House lat", _near(float(c[1]), 48.4320345, 1e-9), str(c))
+		_check("House lon", _near(float(c[0]), -122.12331234, 1e-9), str(c))
+		_check("House lat", _near(float(c[1]), 48.43201234, 1e-9), str(c))
 		_check("House alt 0", _near(float(c[2]), 0.0, 1e-9))
 		# Point style: no IconStyle colour, so the Google Earth icon URL's colour.
 		_check("House colour from icon href", str(house["color"]) == "#1976d2", str(house["color"]))
 		_check("House has no description", str(house["description"]).is_empty())
 
-	var pond := _find(pms, "Pond")
-	_check("Pond keeps its altitude", not pond.is_empty() and _near(float(pond["coords"][0][2]), 113.7831840051151, 1e-9))
+	var pond := _find(pms, "Test Pond")
+	_check("Pond keeps its altitude", not pond.is_empty() and _near(float(pond["coords"][0][2]), 123.456789012345, 1e-9))
 
-	var ravine := _find(pms, "Intersection of Path and Ravine")
+	var ravine := _find(pms, "Test Crossing")
 	_check("Ravine found", not ravine.is_empty())
 	if not ravine.is_empty():
 		_check("HTML description stripped to words",
-			str(ravine["description"]) == "bottom path, ravine below pond outlet drainage",
+			str(ravine["description"]) == "made up crossing, below the made up pond",
 			"[%s]" % str(ravine["description"]))
 
-	var upper := _find(pms, "Upper Culvert")
-	_check("CDATA description with <br> stripped", not upper.is_empty() and str(upper["description"]) == "Upper Culvert",
+	var upper := _find(pms, "Test Culvert")
+	_check("CDATA description with <br> stripped", not upper.is_empty() and str(upper["description"]) == "Test Culvert",
 		"[%s]" % str(upper.get("description", "")))
 
-	var hill := _find(pms, "Longest Possible Run from Hillside")
+	var hill := _find(pms, "Test Run From Hill")
 	_check("Hillside line found", not hill.is_empty())
 	if not hill.is_empty():
 		_check("Hillside line is a line", str(hill["kind"]) == KmlPoiParser.KIND_LINE)
 		_check("Hillside line 9 vertices", (hill["coords"] as Array).size() == 9, str((hill["coords"] as Array).size()))
 		var first: Array = hill["coords"][0]
-		_check("Hillside first vertex", _near(float(first[0]), -122.1238945444882, 1e-11) and _near(float(first[1]), 48.43212910848468, 1e-11))
-		# StyleMap __managed_style_2D75… → normal → LineStyle ff2dc0fb (aabbggrr) → #fbc02d.
+		_check("Hillside first vertex", _near(float(first[0]), -122.1238, 1e-11) and _near(float(first[1]), 48.4329, 1e-11))
+		# StyleMap made_up_yellow → normal → LineStyle ff2dc0fb (aabbggrr) → #fbc02d.
 		_check("line colour via StyleMap normal pair", str(hill["color"]) == "#fbc02d", str(hill["color"]))
-	var pond_run := _find(pms, "Longest Possible Run From Pond")
+	var pond_run := _find(pms, "Test Run From Pond")
 	_check("pond run colour (ffd27619 → #1976d2)", not pond_run.is_empty() and str(pond_run["color"]) == "#1976d2",
 		str(pond_run.get("color", "")))
 	# Two placemarks share a name; both must survive as separate entries.
 	var dup := 0
 	for pm in pms:
-		if str(pm["name"]) == "Longest Possible Run from Hillside":
+		if str(pm["name"]) == "Test Run From Hill":
 			dup += 1
 	_check("duplicate names both kept", dup == 2, str(dup))
-	var drain := _find(pms, "Existing Pond Drainage Run")
+	var drain := _find(pms, "Test Short Run")
 	_check("2-vertex line kept", not drain.is_empty() and (drain["coords"] as Array).size() == 2)
 
 
@@ -261,16 +261,16 @@ func _test_layer_records() -> void:
 	var house: Dictionary = {}
 	var hill: Dictionary = {}
 	for rec in layer.records:
-		if str(rec["name"]) == "House":
+		if str(rec["name"]) == "Test House":
 			house = rec
-		elif str(rec["name"]) == "Longest Possible Run from Hillside" and hill.is_empty():
+		elif str(rec["name"]) == "Test Run From Hill" and hill.is_empty():
 			hill = rec
-	_check("record: point lat/lon", not house.is_empty() and _near(float(house["lat"]), 48.4320345, 1e-7) and _near(float(house["lon"]), -122.1233539, 1e-7))
+	_check("record: point lat/lon", not house.is_empty() and _near(float(house["lat"]), 48.43201234, 1e-7) and _near(float(house["lon"]), -122.12331234, 1e-7))
 	_check("record: point has no points list", not house.is_empty() and not house.has("points"))
-	_check("record: source + kml id", not house.is_empty() and str(house["source"]) == "made_up_site.kml" and str(house["kml_id"]) == "0E1A59DB093A6D7F9133")
+	_check("record: source + kml id", not house.is_empty() and str(house["source"]) == "made_up_site.kml" and str(house["kml_id"]) == "MADEUP00000000000001")
 	_check("record: line carries 9 [lat, lon] pairs", not hill.is_empty() and (hill["points"] as Array).size() == 9
-		and (hill["points"][0] as Array).size() == 2 and _near(float(hill["points"][0][0]), 48.43212910848468, 1e-9))
-	_check("record: line anchor is the vertex mean", not hill.is_empty() and _near(float(hill["lat"]), 48.432560, 2e-4) and _near(float(hill["lon"]), -122.12340, 5e-4),
+		and (hill["points"][0] as Array).size() == 2 and _near(float(hill["points"][0][0]), 48.4329, 1e-9))
+	_check("record: line anchor is the vertex mean", not hill.is_empty() and _near(float(hill["lat"]), 48.4325, 1e-6) and _near(float(hill["lon"]), -122.1234, 1e-6),
 		"%s %s" % [str(hill.get("lat", 0)), str(hill.get("lon", 0))])
 	_check("record: colour kept", not hill.is_empty() and str(hill["color"]) == "#fbc02d")
 	_check("get_record by id", not house.is_empty() and layer.get_record(str(house["id"])) == house)
@@ -340,25 +340,25 @@ func _test_layer_roundtrip() -> void:
 
 
 func _test_world_mapping() -> void:
-	# House: 48.4320345, -122.1233539 against the site centre 48.4321, -122.1234.
-	# Δlon = +0.0000944° × (111320 × cos 48.4321°) ≈ +6.99 m east;
-	# Δlat = −0.0000611° × 111320 ≈ 6.80 m SOUTH (+Z).
-	var house := {"lat": 48.4320345, "lon": -122.1233539}
+	# House: 48.43201234, -122.12331234 against the site centre 48.4321, -122.1234.
+	# Δlon = +0.00008766° × (111320 × cos 48.4321°) ≈ +6.47 m east;
+	# Δlat = −0.00008766° × 111320 ≈ 9.76 m SOUTH (+Z).
+	var house := {"lat": 48.43201234, "lon": -122.12331234}
 	var xz := PoiLayer.world_xz(house, LAT, LON)
-	_check("House ~7 m east of centre", _near(xz.x, 6.99, 0.15), str(xz))
-	_check("House ~6.8 m south (+Z) of centre", _near(xz.y, 6.80, 0.15), str(xz))
-	var ref := GeoMath.lonlat_to_local_m(48.4320345, -122.1233539, LAT, LON)
+	_check("House ~6.5 m east of centre", _near(xz.x, 6.47, 0.15), str(xz))
+	_check("House ~9.8 m south (+Z) of centre", _near(xz.y, 9.76, 0.15), str(xz))
+	var ref := GeoMath.lonlat_to_local_m(48.43201234, -122.12331234, LAT, LON)
 	_check("world_xz == GeoMath.lonlat_to_local_m", xz == ref)
-	# Top Culvert Inlet is north-east of the centre: x > 0, z < 0.
-	var top := PoiLayer.world_xz({"lat": 48.4329234, "lon": -122.1227150}, LAT, LON)
-	_check("Top Culvert Inlet NE: x > 0, z < 0", top.x > 50.0 and top.y < -80.0, str(top))
-	_check("Top Culvert ~92 m north", _near(-top.y, 92.1, 0.5), str(top))
+	# The test inlet is north-east of the centre: x > 0, z < 0.
+	var top := PoiLayer.world_xz({"lat": 48.4329, "lon": -122.1227}, LAT, LON)
+	_check("Test inlet NE: x > 0, z < 0", top.x > 50.0 and top.y < -80.0, str(top))
+	_check("Test inlet ~89 m north", _near(-top.y, 89.06, 0.5), str(top))
 	# Round trip through the inverse.
 	# GeoMath's inverse returns a Vector2 of DEGREES (float32), so ~1e-5° is
 	# its own floor; the layer never round-trips through it (records keep the
 	# 64-bit values), this just pins the two mappings as inverses.
 	var back := GeoMath.local_m_to_lonlat(top.x, top.y, LAT, LON)
-	_check("inverse recovers lat/lon", _near(back.y, 48.4329234, 2e-5) and _near(back.x, -122.1227150, 2e-5), str(back))
+	_check("inverse recovers lat/lon", _near(back.y, 48.4329, 2e-5) and _near(back.x, -122.1227, 2e-5), str(back))
 	var line := {"kind": "line", "points": [[48.4321, -122.1234], [48.4321, -122.1224]]}
 	var pts := PoiLayer.points_world_xz(line, LAT, LON)
 	_check("line points: 2 vertices", pts.size() == 2)
@@ -397,9 +397,9 @@ func _test_runtime() -> void:
 	var house: Dictionary = {}
 	var hill: Dictionary = {}
 	for rec in layer.records:
-		if str(rec["name"]) == "House":
+		if str(rec["name"]) == "Test House":
 			house = rec
-		elif str(rec["name"]) == "Longest Possible Run from Hillside" and hill.is_empty():
+		elif str(rec["name"]) == "Test Run From Hill" and hill.is_empty():
 			hill = rec
 	var hp := rt.marker_position(str(house["id"]))
 	var exp_xz := PoiLayer.world_xz(house, LAT, LON)
@@ -407,7 +407,7 @@ func _test_runtime() -> void:
 	_check("runtime: House marker on the ground callable", _near(hp.y, 100.0 + 0.01 * exp_xz.x - 0.02 * exp_xz.y, 1e-4), str(hp))
 	var hn: Node3D = rt.get_node_or_null("Poi_" + str(house["id"]))
 	_check("runtime: point marker has a label with the name", hn != null and hn.get_node_or_null("Label") != null
-		and str((hn.get_node("Label") as Label3D).text) == "House")
+		and str((hn.get_node("Label") as Label3D).text) == "Test House")
 	_check("runtime: point marker has no ribbon", hn != null and hn.get_node_or_null("Ribbon") == null)
 	var ln: Node3D = rt.get_node_or_null("Poi_" + str(hill["id"]))
 	_check("runtime: line marker has a ribbon", ln != null and ln.get_node_or_null("Ribbon") != null)

@@ -2,8 +2,6 @@ extends SceneTree
 
 ## Offline checks for Sphere of Influence config, area math, and shader globals.
 
-const GODOT := "C:/Users/someone/Downloads/Godot/Godot.exe.exe"
-
 func _init() -> void:
 	var fails := 0
 	fails += _check_area_math()

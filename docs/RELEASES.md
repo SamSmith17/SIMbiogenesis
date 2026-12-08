@@ -149,3 +149,7 @@ then failed to compile on a fresh clone, and the chain reached the autoloads.
 The rule is now `/build/`. `python tools/checks/ignored_source_audit.py`
 fails if any `.gd` / `.tscn` / `.gdshader` / … is ever hidden by
 `.gitignore` again. Run it before pushing.
+
+`build_release.py` first runs `tools/checks/sensitive_data_audit.py` and builds
+nothing if it finds private data (see [LOCAL_CONFIG.md](LOCAL_CONFIG.md), "Before
+you push").

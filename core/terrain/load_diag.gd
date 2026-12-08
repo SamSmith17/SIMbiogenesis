@@ -6,8 +6,9 @@ extends SceneTree
 ## phase with idle-frame settle between GPU uploads.
 ## Run: godot --headless --path . --script core/terrain/load_diag.gd
 
-const LAT := 42.4320960
-const LON := -71.1234384
+## Made up (counting digits). Put your own site here to probe it; do not commit it.
+const LAT := 42.4321
+const LON := -71.1234
 const HALF := 15000.0
 const DETAIL_HALF := 1500.0
 const AUTO_VEG_HALF := 1500.0

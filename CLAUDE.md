@@ -45,6 +45,23 @@ commit URLs or tokens).
   `python tools/checks/ignored_source_audit.py`: it fails on any ignored
   `.gd` / `.tscn` / `.gdshader` / `.uid` outside the art folders and
   local-only folders.
+- **Private data never reaches GitHub** (2026-12-07, `docs/LOCAL_CONFIG.md`
+  "Before you push"). `python tools/checks/sensitive_data_audit.py` checks for
+  emails, keys, tokens, home folders, secret files and photo positions, and (on
+  this computer only) for the player's own keys, login name, world coordinates
+  and addresses. `--install-hooks` puts it on every commit and push of a clone;
+  GitHub runs the general half; `build_release.py` refuses to build without it.
+  - Never use `--no-verify`. A real hit: `--redact` (emails, home folders),
+    or tell the user to revoke the key. Never put a real secret in
+    `tools/checks/sensitive_data_allow.json`.
+  - A request that needs a contact uses the project's GitHub page, never a
+    person's email. Paths come from `Path.home()` / `$env:USERPROFILE`.
+  - New test data: no real home or property. Use `48.4321, -122.1234`, "1234 Made Up Road,
+    Faketown" or a landmark. A harness alias whose world has only an address for a name
+    goes in `HarnessRegistry.WORLD_IDS`.
+  - A new secret settings file goes in `SECRET_FILES`
+    (`asset_pack_format.gd`), which the check reads. A new rule gets a sample in
+    `--self-check` (70 checks).
 - **Releases:** `python tools/release/build_release.py` (templates:
   `tools/release/install_export_templates.py`). It writes
   `release/<version>/` (gitignored, `.gdignore`d), containing:
@@ -202,9 +219,9 @@ Error, or whose harness never wrote `user://harness_started.json` within
 ```
 # Godot 4.7.1-stable binary (the examples below use "Godot.exe.exe" as a
 # shorthand for whichever current binary you have on PATH):
-C:\Users\someone\Downloads\Godot_v4.7.1-stable_win64.exe\Godot_v4.7.1-stable_win64_console.exe
+%USERPROFILE%\Downloads\Godot_v4.7.1-stable_win64.exe\Godot_v4.7.1-stable_win64_console.exe
 # (The old 4.6.2 binary — double extension correct — still lives at
-#  C:\Users\someone\Downloads\Godot\Godot.exe.exe for A/B comparison.)
+#  %USERPROFILE%\Downloads\Godot\Godot.exe.exe for A/B comparison.)
 
 # After adding any new class_name script, import once or headless runs fail
 # with "Could not find type":
@@ -311,8 +328,8 @@ Godot.exe.exe --headless --path . --script core/displaylab/display_warp_selftest
 # previews at most 20 a second and UPDATE_DISABLED when paused, on the Flat wall tab and closed; UiAudit:
 tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/displaylab_sphere_check.gd -Label displaylab_sphere -Timeout 900
 tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/displaylab_sphere_check.gd -Label displaylab_sphere_720 -UserArgs @("--window-size=1280x720") -Timeout 900
-# Points of interest / KML import (offline — core/poi/): KmlPoiParser over the
-# shipped Google Earth export of the Mount Vernon property (testdata/
+# Points of interest / KML import (offline — core/poi/): KmlPoiParser over a
+# made-up file shaped like a Google Earth export (testdata/
 # made_up_site.kml: 11 pins + 4 lines, CDATA HTML descriptions, CascadingStyle
 # + StyleMap colours, aabbggrr → #rrggbb), a MultiGeometry / Folder / polygon-
 # with-hole case, the KMZ path through a zip written to a TEMP folder,
@@ -1019,9 +1036,8 @@ Godot.exe.exe --headless --path . --script core/env/daylight_model_selftest.gd
 # distance = the height straight up and sqrt(2Rh + h^2) at the horizon) and the
 # constants PARSED out of core/env/sky_clouds.gdshaderinc (genus / organisation
 # ids, cl_etage, the Earth radius, the halo angle, where sky.gdshader includes it
-# and branches on the tier); the convective tower profile (TCu closes at its top,
-# a mature Cb bulges for the anvil, the fill rises with maturity) with its
-# CL_TOWER_* mirror, the half-resolution pass wiring in sky.gdshader (render
+# and branches on the tier); a storm's life (growth, decay, the anvil spreading,
+# no two alike, smooth in time), the half-resolution pass wiring in sky.gdshader (render
 # mode, no `return` in sky(), both tower renderers), the anvil depth mirror and
 # the cells -> uniforms round trip with the seed.
 # EXPECTED_CHECKS; --import first.
@@ -2680,7 +2696,7 @@ Godot.exe.exe --path . --windowed --resolution 900x900 --script core/placed_mode
 # artifacts), shoot world/ + graph/ (freeform + elevation) + siphon/ Lab, write
 # diagnostics.json + perf/*.json. Alias --user-map=mtvernon resolves Mount Vernon
 # under user://maps/. --perf enables F3 HUD; --no-mutate skips Demo Lab drive:
-Godot.exe.exe --path . --windowed --resolution 1280x720 -- --user-map=loc_48p4321_n122p1234.tres --capture=site-review --perf --shots-dir=mt_vernon_review --quit-after-capture
+Godot.exe.exe --path . --windowed --resolution 1280x720 -- --user-map=mtvernon --capture=site-review --perf --shots-dir=mt_vernon_review --quit-after-capture
 # Vegetation regression capture (WINDOWED — veg overhaul Phase 1 baseline): waits
 # for the auto-veg scatter, then shoots forest-anchored sets (veg_00 close canopy,
 # veg_01 the NEAR→FAR LOD boundary, veg_02 distant, veg_03 aerial) + orbit + a
@@ -6173,7 +6189,7 @@ of SystemGraphView, `sim_renderer()`); `scenes/ui/hud/render_progress_card.gd`.
 
 Slotted plywood furniture, Burning Man "PlayaTech" style, cut on a CNC
 router: Library → Structures → "Flat-pack furniture designer…" (no hotkey).
-Plan: `~/.claude/plans/c-users-someone-documents-playa-tech-glb-dapper-wilkinson.md`.
+Plan: `~/.claude/plans/*-playa-tech-glb-dapper-wilkinson.md`.
 Built from the user's `Playa Tech.glb` (a SimLab export, inches): an 8 ft
 sofa of 12 half-inch parts that sets up upright, reclined or flat as a
 daybed and nests onto exactly three 4×8 sheets. `tools/flatpack_glb_reference.py`
@@ -13366,9 +13382,9 @@ weather (6b). Phase 7 (the SunshineClouds2 add-on as an Ultra mode) was tried st
     lining are reused; near sunrise and sunset the palette goes on what the sun reaches and
     thick middles go dusky violet (the palette over a grey underside printed olive); at
     night a cloud takes the sky's colour as before; `clouds_weight` darkens the low genera.
-  - **22° halo** (Cs only): a ring at `CloudDeck.HALO_DEG` 21.84° from the sun, sharp
-    reddish inside, fading bluish-white outward over ~2°; strength `cloud_halo` × thin veil
-    × what the layers below let through; by day only.
+  - **22° halo** (Cs, a little Ci): a ring at `CloudDeck.HALO_DEG` 21.84° from the sun, or at
+    night from a bright moon, sharp reddish inside, fading bluish-white outward over ~2°. Rare on
+    purpose (F-047, "Low sun and halos" below).
   - **Mirrors pinned by `cloud_deck_selftest`** (it parses the include): the genus and
     organisation ids, `cl_etage` = `CloudDeck.etage_of`, `CL_EARTH_R_KM`, `CL_HALO_DEG`;
     `CloudDeck.sunlit_depression_deg` and `shell_distance_m` are the GDScript forms of
@@ -13400,12 +13416,7 @@ weather (6b). Phase 7 (the SunshineClouds2 add-on as an Ultra mode) was tried st
     body is not re-indented, the closing brace is at the end). The half branch writes colour 0,
     alpha 0 in the cubemap pass or with no cell; otherwise it draws the towers. Alpha 0 is the
     identity: a sky with no cells is the 3b sky.
-  - **`CloudDeck.tower_profile(genus, h_norm, maturity)`**: a cell's relative horizontal fill
-    at a normalised height (0 = base, 1 = top; 1.0 = the cell's `radius_m`). TCu is a column
-    widest a third of the way up that closes in a dome; a mature Cb bulges to 1.3 between
-    0.55 and 0.94 of its height (the anvil's root) and has none when young; other genera give 0. Constants
-    `TOWER_*`, mirrored as `CL_TOWER_*` and `cl_tower_profile` in the include (the selftest
-    compares each pair).
+  - Tower shapes: see "Storms: shape, life and lightning" below.
   - **`CloudNoise3D`** (`core/env/cloud_noise3d.gd`, pure): `build_images(size 64, seed)` = RG8
     slices, R a low Perlin fBm (bulk), G inverted cellular fBm (erosion), seamless in all three
     axes (`FastNoiseLite.get_seamless_image_3d` tiles in z too, measured); `make_texture` = an
@@ -13419,9 +13430,7 @@ weather (6b). Phase 7 (the SunshineClouds2 add-on as an Ultra mode) was tried st
     pass taken out; `half` against it is what the empty pass costs.
 - **The towers (F-042 slice 4b; `cl_towers_traced` / `cl_towers_flat` in the include).**
   - **Cells.** `cloud_cells_a[i]` = (x, z, base y, top y) in world metres, `_b[i]` = (radius,
-    anvil base y or 0, anvil radius, maturity), `_c[i]` = (genus, seed 0..1, 0, 0). A cell is a
-    body of revolution: `cl_stem_field` = `tower_profile` x radius, pushed in and out by the
-    `cloud_noise3d` billows.
+    anvil base y or 0, anvil radius, maturity), `_c[i]` = (genus, seed 0..1, decay, growth).
   - **Cloud detail 2 and 3: a traced surface.** The ray is sphere-traced to the field (24
     steps with 1.35 over-relaxation at detail 2; 48 steps and a finer noise octave at detail
     3; then four bisections). Light = the field's gradient against the sun, a crease term and
@@ -13448,7 +13457,7 @@ weather (6b). Phase 7 (the SunshineClouds2 add-on as an Ultra mode) was tried st
     +0.24 / +0.64. Detail 0 reads -0.35 to +0.27 (its baseline is the layered sky, so it is not
     like for like). The empty half pass (`half` vs `no_qres`) is inside the noise on both
     worlds. A day with no cells costs the same at detail 1 and 2. Budgets were +0.1 (flat),
-    +0.8 (detail 2), +2.0 (detail 3): met, so High keeps cloud detail 2.
+    +0.8 (detail 2), +2.0 (detail 3): met, so High keeps cloud detail 2. The 2026-12-07 storm pass costs a little more (below).
   - ⚠ Whole-frame GPU time read in the look check swings by milliseconds between two grabs:
     tower cost is measured by `sky_cost_bench` (rows `Cb towers`, three alternations). The
     sky also drifts by several levels of 255 over a minute with the clock held: the look check
@@ -13457,9 +13466,104 @@ weather (6b). Phase 7 (the SunshineClouds2 add-on as an Ultra mode) was tried st
     `--sun-az=<deg>`, `--no-layers`.
   - Tour stop `06_weather` forces `fair_cu`, `cb_anvil` (the hero) and `cs_halo` before the
     smoke and dust previews, and clears the forced deck in its teardown.
-  - Not built: lightning, a tower's shadow on the land or on the decks below it, towers in
+  - Not built: a tower's shadow on the decks below it, towers in
     the radiance cubemap (a thunderstorm does not darken the ground light), a volumetric look
     (the towers are lit surfaces), cells seen from inside.
+
+- **Low sun and halos (F-047 slices 1-2, 2026-12-07).**
+  - **Light from below** (`clouds_layered`, weight `dusk` = 1 under 5° of sun, 0 over 12°: no extra noise by day).
+    - The shaded underside is a dark slate blue, a share of the sky's own brightness.
+    - The lit part is gold, orange, then crimson (`cl_low_sun_color`) by the sun's height over the layer's own
+      horizon AT THAT SPOT (a degree every 111 km toward the sun), so the light leaves from the far side.
+    - What is lit = `cl_sunward` (the sunward flank of each lump: the slope of the genus's own lump octave) x
+      `reach` (long stretches of light and shadow along the sun's bearing, fewer under cloud below or a closed
+      deck; thick middles lose it first).
+    - After sunset a water cloud is darker than the sky behind it.
+  - ⚠ Cost. Two taps of two octaves for the slope was +1.8 ms GPU; `cl_n_slope` gets value and slope from ONE
+    evaluation and `cl_broad` is four lattice values: +0.6 to +0.9 ms at 1080p with three layers and the sun on
+    the horizon (three runs), nothing by day. Cloud detail 1 skips `cl_sunward`.
+  - ⚠ A saturated slope on a low deck draws zebra stripes: keep `bulge` small there.
+  - **Halo** = a thin ice sheet x `CloudDeck.ice_halo` (cold at its height, little cloud below, and a slow seeded
+    "good ice" share: no dataset knows crystal shape) x `cl_halo_up` (nothing with the sun or moon under 8°, full
+    from 35°). The layer key `ice`; a deck without it (a preset) has full ice. Moon ring when it is bright.
+  - Days a year, any / strong (the old rule): Bombay Beach 2023 47 / 25 (130), 2024 35 / 18 (115), mostly
+    November to April; Mount Vernon 33 / 16 (156), 34 / 15 (127). `tools/diag/halo_year_probe.gd` counts them.
+  - Check (an open site; `--sunset-tag=`, `--sunset-decks=ac,ac+fair_cu`, `--sunset-alts=`,
+    `--sunset-baseline-shader=` for the cost):
+    `tools\harness.ps1 -World walton -RunScript res://tools/checks/sunset_look_check.gd -Label sunset -Timeout 900`.
+    ⚠ `_hour_for_altitude` is NAN when the sun never gets that high: a NAN `day_time` hangs the whole game.
+  - Not built: the sky toward the sun from a second weather point, a warm tint on the ground.
+
+- **Soft edges and wave clouds (F-047 slice 3, 2026-12-07).**
+  - **Edges.** Cumulus, stratocumulus and altocumulus have one or two octaves more (`cl_broad`, four lattice values,
+    faded by the pixel's footprint), wider edges and a thickness that never levels off: smooth pads with a drawn
+    outline read as mammatus. A traced tower has a `skin`: near its outline the opacity follows a second field probe
+    0.2 radius further along the ray, with the anvil drawn behind. Towers take the low sun's colours too.
+  - **`Org.WAVES`** (5) on Ac, Cc, As and Sc: `cl_wave` (cover include) = (height, slope, strength, fine ripple). The
+    fronts stand over the GROUND (world km, not less the drift) and the cloud runs through them; they bend, each crest
+    is a lens with two ends, and they come in patches. ⚠ Never a plain `sin`: that draws a comb. ⚠ Bend the phase
+    with a broad field or a sine, not a fine `cl_broad` (its flat spots draw zigzags). Worked out once per layer and
+    handed to `cl_look` and `cl_sunward`; `cloud_shadow_map.gdshader` draws them too.
+  - **When** (`CloudDeck.waves`): `WAVE_SHARE` of the genus x `UpperAir.wave_score` (wind x the better of stability
+    and shear) against a slow draw, so it is a function of the clock. Unknown air = `WAVE_BLIND` 0.3. A METAR layer
+    has waves where the inferred one did. At the Salton Sea in 2024: about 32 days in the mid deck, mostly winter.
+  - **`UpperAir`** (pure) / **`UpperAirService`** (child of CloudSkyDriver, `drv.upper_air()`; `forced_column` for
+    checks): temperature, wind and height at 850 / 700 / 500 / 300 hPa from Open-Meteo: the live feed (14 days back,
+    10 ahead) or the historical-forecast API's month (2022 on; a month can take a minute). The ERA5 archive has no
+    pressure levels. Cache `user://weather_cache/upper/`, `SimkitMode.blocks("upper_air")`. The sim never reads it.
+  - Settings -> Environment -> "Wave clouds: closeness / strength" (the old cirrus wave sliders) -> `cloud_wave_tune`.
+  - Cost at 1080p, three layers: edges +0.1 to +0.25 ms, two of them in waves +0.4 to +0.6 in all.
+  - Presets `ac_waves`, `sc_waves`, `cc_waves` (also in `cloud_look_diag.gd`). Gate:
+    `Godot.exe.exe --headless --path . --script core/weather/upper_air_selftest.gd` (30; --import first), and
+    `sunset_look_check` (above; it also prices the waves).
+
+- **Sun rays (F-047 slice 4, 2026-12-07; `core/env/sky_ray*`).**
+  - `SkyRays` (Main child "SkyRays") keeps a 256 x 64 POLAR map round the sun (x = angle, y = distance out to 62
+    degrees). Two passes, bare 2D SubViewports drawn UPDATE_ONCE: `sky_ray_cover.gdshader` (the sky's own clouds,
+    through `cloud_layer_alpha.gdshaderinc`, shared with the shadow map) and `sky_ray_map.gdshader` (the shade run
+    outward from the sun along each spoke, as its DIFFERENCE from the spokes beside it, so a closed or empty sky has no
+    rays and the mean brightness stays). `sky.gdshader` reads it in ONE tap (globals `sky_ray_tex`, `sky_ray_params`).
+  - `SkyRayMath` (pure): the mapping (a mirror of `sky_ray_polar.gdshaderinc`), the strength (none with the sun under
+    -5 or over 28 degrees, whole from -2 to 3; damp air glows more, from HorizonModel's `humid`) and when to redraw (at
+    most 20 times a second). 0 at cloud detail 0, under the clear-sky override and under --headless.
+  - Settings -> Environment -> "Sun rays" (`Main.sun_ray_strength`). Videos: `ClimelapseSkyDirector.place_shadows`.
+  - Cost: the read is +0.03 to +0.09 ms GPU at 1080p. Drawing the map itself was not measured.
+  - Not built: ridges in the map, the sky toward the sun from a second weather point (slice 5).
+  - Gates: `Godot.exe.exe --headless --path . --script core/env/sky_ray_selftest.gd` (41; --import first) and
+    `tools\harness.ps1 -World walton -RunScript res://tools/checks/sky_rays_check.gd -Label sky_rays -Timeout 600`.
+
+- **Storms: shape, life and lightning (2026-12-07).**
+  - **Life** (`CloudDeck.storm_cell(genus, age, site_seed, key, lcl, trop, intensity)`, pure in the age and the seed):
+    `growth` 0 -> 1 while it builds, `decay` 0 -> 1 as the tower is eaten away and 1 -> 2 as the anvil thins,
+    `maturity` = how strong it is now (rain and lightning follow it). The anvil spreads from 0.7 of the growth and goes
+    on creeping out after the tower. Growing, holding and fading times, width and height differ per cell.
+    `cloud_cells_c` = (genus, seed, decay, growth). `TOWER_*` and `tower_profile` are gone.
+  - **Shape** (the include): a main tower and four turrets from the cell's seed (`ClCell`, `cl_turret_r`), each rising
+    at its own time; the tower opens like a TRUMPET into the anvil (`cl_stem_body`) and its billows freeze smooth there.
+    ⚠ A swollen head under the anvil reads as a ball on a stick. ⚠ The anvil behind a tower starts at the tower's hit
+    (`cl_anvil_over`'s `t_min`): drawn twice it left a faint arc.
+  - **How much lightning** (`CloudDeck.thunder_level`, on every cell as `thunder`): 1 where the weather code is 95 / 96 /
+    99 or a METAR says TS, else by CAPE, else (an archive day) by how hard it rains. A towering cumulus has none.
+  - **`StormLightning`** (`core/env/`, pure): three in four flashes stay inside the cloud, the rest strike the ground; a
+    cell flashes by its thunder x its stage (from the anvil on, a few more while it dies); the flicker of each kind, the
+    bolt's path, its light here, the thunder (delay = distance / 343 m/s, none past 22 km). The rates are estimates.
+  - **`LightningVfx`** (`core/lightning_vfx.gd`, the same Main child) draws it. In-cloud flashes light the tower from
+    within through the globals `sky_flash_a` / `_b` (km, strength; `cl_flash`): strong at night ("heat lightning"), faint
+    by day. A bolt is a camera-facing strip mesh (`core/lightning_bolt.gdshader`) from the cell's base to the ground. A
+    shadowless DirectionalLight lights the land while a storm is within 26 km. Thunder plays on its own "Thunder" bus into
+    SFX, low-passed by distance.
+    ⚠ `PROJECTION_MATRIX[1][1]` is negative under Vulkan: use `abs()` for a width in pixels.
+  - Nothing flashes while the clock is held; a fast clock flashes at most 3 x as often. With no weather data, heavy rain
+    counts as a storm overhead. Settings -> Environment -> Clouds -> "Lightning" (`Main.lightning_amount`, 0 = no
+    flashing). Videos step it by the video's own seconds. Checks: `strike_now(kind, i, seed)`, `hold_at(t)`, `state()`.
+  - `assets/vfx/lightning.glb` is no longer used.
+  - Cost at 1080p on Walton: a storm in the sky +0.4 ms, a flash +0.03 to +0.08. Looking straight at a Cb: detail 1
+    +0.25, detail 2 +0.57, detail 3 +0.85 ms (budgets 0.8 and 2.0 at detail 2 and 3).
+  - Studio: `cloud_look_diag.gd` decks `life`, `kinds`, `kinds_tcu`, `--flash=cloud|ground:<seed>[:<t>]`, `--storm-km=`,
+    `--storm-age=`. Gates: `core/env/storm_lightning_selftest.gd` (43; --import first), `cloud_deck_selftest` (137) and
+    `tools\harness.ps1 -World walton -RunScript res://tools/checks/storm_lightning_check.gd -Label storms -Timeout 600`.
+  - Not built: a tower's shadow on the decks below it, a tower that darkens the ground light through the cubemap,
+    lightning strikes doing anything (fires, damage), observed strike data.
 
 - **Clouds in motion (2026-12-07; `core/env/cloud_deck_ease.gd`, `CloudDeckEase`, pure).** The weather's deck is the
   target, `state()["target"]` / `target_deck()`; the deck drawn is `state()["deck"]`.
@@ -20789,7 +20893,7 @@ tile cell each).
 
 ## Earth-sheltered structures: earthworks, Earthships, basements (2026-11-10)
 
-Plan: `~/.claude/plans/c-users-someone-documents-earthship-glb-c-compressed-salamander.md`.
+Plan: `~/.claude/plans/*-earthship-glb-c-compressed-salamander.md`.
 A placed thing can sit below the terrain and be walked into. User's choices:
 the GLBs are presets, the earthworks rules work on ANY placed model (prop
 editor), first version = Earthships + houses with basements.

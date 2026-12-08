@@ -9,8 +9,69 @@ This project does **not** use `.env` files in the repository. Sensitive and user
 - OpenTopography, Copernicus CDS, or other API keys copied from your account.
 - HA CSV data exports (entity history).
 - Any file copied from your machine’s Godot user data folder into the repo.
+- A person's email, name or home folder in code. A service that wants a contact
+  (the NWS does) gets the project's GitHub page: every player's copy sends it.
+- Where somebody lives: exact coordinates, a street address, a Google Earth
+  export of a real property, a photo with a GPS position. Test data uses a public
+  landmark or made-up numbers.
 
 If you need to share structure with collaborators, use the examples in [`config-templates/`](config-templates/README.md) only (placeholders, safe to commit).
+
+## Before you push
+
+Once per clone, install the check. It then runs by itself on every commit and
+every push, and refuses when it finds something or cannot run:
+
+```
+python tools/checks/sensitive_data_audit.py --install-hooks
+```
+
+| Command (`python tools/checks/sensitive_data_audit.py …`) | What it does |
+|---|---|
+| *(nothing)* | Checks every file that is or would be tracked, about half a minute |
+| `--redact` | Blanks emails and home folders, then checks again. Read the diff afterwards. Keys are never blanked: they have to be revoked |
+| `--history` | Checks every version of every file ever committed |
+| `--self-check` | Tests the rules themselves (run it after changing one) |
+
+**What it looks for everywhere** (GitHub runs these too, `.github/workflows/sensitive-data.yml`):
+emails; AWS, Google, GitHub, AI, Slack, Stripe, npm, Hugging Face, Mapillary and
+Discord keys; Home Assistant tokens and cloud addresses; private keys; passwords
+in web addresses or in quotes; community files; home folders; files that never
+belong here (`.env`, key files, anything in `SECRET_FILES`); photos with a GPS
+position; the same in commit messages. A secret added in one commit and removed in
+the next is still found, because the push still carries it.
+
+**What it looks for only on your computer:** your real values. It reads the keys
+and tokens in the game's settings, environment variables named like a key, your
+login name, and the coordinates and street address of each of your worlds that is
+at a numbered address or an unnamed spot (towns and landmarks are not private).
+They stay in memory and are never printed or saved. The files
+themselves must be clean. In an older commit, an email, a name or a place that GitHub
+already shows is listed but does not block. A key always blocks.
+
+Test data that needs a position uses `48.4321, -122.1234` or `44.1234, -123.4321`
+(counting digits, so anyone can see they are made up), and an address is
+"1234 Made Up Road, Faketown". Real weather or map data uses a town or a landmark.
+
+**What it cannot see:** text inside a picture, a place or a name it has no record
+of, a secret that looks like an ordinary word, and what a release `.pck` holds that
+is not in the repository (the art add-on). `git push --no-verify` skips it, so don't.
+
+A new settings file that holds a secret goes in `SECRET_FILES`
+(`core/sharing/asset_pack_format.gd`): asset packs and this check both read that
+list. A new service with its own kind of key gets a rule and a planted sample in
+the self-check. False alarms: make the value obviously fake, or list it in
+`tools/checks/sensitive_data_allow.json` with a reason.
+
+### If something leaked
+
+1. **A key, token, password or webhook: revoke it at the service first.** Deleting
+   it from the repository does not help; public repositories are copied within minutes.
+2. Take it out of the files and commit.
+3. It is still in the history. Not pushed yet: rewrite those commits
+   (`git rebase`). Already pushed: the whole history has to be rewritten
+   (`git filter-repo`), force-pushed, and GitHub asked to clear its caches. Every
+   clone must then be made again, and copies other people took stay out there.
 
 ## Where settings are stored (`user://`)
 
@@ -122,7 +183,7 @@ device in one step.
 ## Code defaults
 
 - No Home Assistant address or token is in the code; [`core/ha/ha_profiles.gd`](../core/ha/ha_profiles.gd) only recognises the old placeholders (`YOUR_LONG_LIVED_TOKEN`) so it never migrates them.
-- [`parked/uisp/uisp_api_client.gd`](../parked/uisp/uisp_api_client.gd) (parked) uses placeholder `YOUR_API_TOKEN` for `@export var api_token`. The in-game UI saves real values to `user://uisp_settings.cfg`. Before pushing to GitHub, confirm no scene or resource overrides embed a real token.
+- [`parked/uisp/uisp_api_client.gd`](../parked/uisp/uisp_api_client.gd) (parked) uses placeholder `YOUR_API_TOKEN` for `@export var api_token`. The in-game UI saves real values to `user://uisp_settings.cfg`. The check above also looks for that token in scenes and resources.
 
 ## `.gitignore`
 

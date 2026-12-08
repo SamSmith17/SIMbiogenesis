@@ -27,18 +27,18 @@ func _run() -> void:
 	var label := "123, Example Road, Smalltown, Some County, Washington, 98000, United States"
 	SitePrivacy.redact = false
 	_check(SitePrivacy.place(label) == label, "redaction off shows the label")
-	_check(SitePrivacy.coords(48.43211, -122.12348) == "48.4321, -122.1234", "redaction off shows coords")
-	_check(SitePrivacy.coords(48.43211, -122.12348, 6) == "48.432106, -122.123478", "decimals honoured")
+	_check(SitePrivacy.coords(48.43211, -122.12343) == "48.4321, -122.1234", "redaction off shows coords")
+	_check(SitePrivacy.coords(48.43211, -122.12343, 6) == "48.432110, -122.123430", "decimals honoured")
 	SitePrivacy.redact = true
 	_check(SitePrivacy.place(label) == SitePrivacy.PLACE_STAND_IN, "redacted label")
 	_check(SitePrivacy.place(label, "map") == "map", "redacted label takes a fallback")
 	_check(SitePrivacy.coords(48.3, -122.2) == SitePrivacy.COORDS_STAND_IN, "redacted coords")
 
-	var tokens := SitePrivacy.sensitive_tokens(label, 48.43211, -122.12348)
+	var tokens := SitePrivacy.sensitive_tokens(label, 48.43211, -122.12343)
 	_check("123" in tokens, "house number is a token")
 	_check("98000" in tokens, "postcode is a token")
 	_check("123, Example Road" in tokens, "first two parts together are a token")
-	_check("48.432" in tokens and "-122.124" in tokens, "coords at 3 dp are tokens")
+	_check("48.432" in tokens and "-122.123" in tokens, "coords at 3 dp are tokens")
 	_check(not ("United States" in tokens) and not ("Washington" in tokens), "region names alone are not tokens")
 	_check(SitePrivacy.sensitive_tokens("Black Rock City, Nevada").size() == 1, "a numberless label yields only its head")
 

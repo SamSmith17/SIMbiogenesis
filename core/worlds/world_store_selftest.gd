@@ -34,6 +34,7 @@ const EXPECTED_CHECKS := 142
 
 var _fails := 0
 var _checks := 0
+## Made up (counting digits): never a real home or property.
 const LAT := 44.1234
 const LON := -123.4321
 const T_LAT := "44p1234"
@@ -233,7 +234,7 @@ func _test_store() -> void:
 	# A second site with NO world data must not become a world.
 	var md := MapDefinition.new()
 	md.scene_path = MapDefinition.GENERATED_SCENE
-	md.display_name = "Made Up Road, Walton, Oregon"
+	md.display_name = "Made Up Road, Faketown, Oregon"
 	md.latitude = LAT
 	md.longitude = LON
 	md.last_loaded_unix = 1700000000.0
@@ -257,7 +258,7 @@ func _test_store() -> void:
 	_check("migrate: nothing moved", FileAccess.file_exists("%s/placed_props_%s.json" % [maps, key])
 		and FileAccess.file_exists("%s/terrain_tiles_%s.bin" % [maps, key]))
 	_check("migrate: name defaults to the map label",
-		WorldStore.display_name(rec) == "Made Up Road, Walton, Oregon")
+		WorldStore.display_name(rec) == "Made Up Road, Faketown, Oregon")
 	var snap := WorldStore.read_snapshot(id, wroot)
 	_check("migrate: old autosave adopted as the snapshot",
 		int((snap.get("main", {}) as Dictionary).get("day", 0)) == 3 and str(snap.get("world_id", "")) == id)
@@ -412,7 +413,7 @@ func _test_cache_token_boundary() -> void:
 	_check("-8.4321 is not 8.4321", not TerrainCacheSettings.filename_has_token(
 		"img_v2_-8.4321_-122.1234_15000_z12.png", short_tok))
 	_check("lon prefix is not a match", not TerrainCacheSettings.filename_has_token(
-		"img_v2_48.4321_-122.12345_15000_z12.png", tok))
+		"img_v2_48.4321_-122.12340_15000_z12.png", tok))
 	_check("empty token never matches", not TerrainCacheSettings.filename_has_token("anything", ""))
 
 
@@ -432,11 +433,11 @@ func _test_picker_helpers() -> void:
 	_check("parse: empty refused", not bool(picker.parse_coord_fields("", "").get("ok", true)))
 	_check("parse: lat range", not bool(picker.parse_coord_fields("91", "0").get("ok", true)))
 	_check("parse: lon range", not bool(picker.parse_coord_fields("0", "-181").get("ok", true)))
-	var rev := {"display_name": "1234, Made Up Road, Walton, Lane County, Oregon, 97490, United States",
-		"address": {"house_number": "18707", "road": "Made Up Road", "hamlet": "Walton",
-			"county": "Lane County", "state": "Oregon", "country": "United States"}}
+	var rev := {"display_name": "1234, Made Up Road, Faketown, Example County, Oregon, 00000, United States",
+		"address": {"house_number": "1234", "road": "Made Up Road", "hamlet": "Faketown",
+			"county": "Example County", "state": "Oregon", "country": "United States"}}
 	_check("reverse label: settlement, county, state",
-		GeocodeClient.compact_label(rev) == "Walton, Lane County, Oregon", GeocodeClient.compact_label(rev))
+		GeocodeClient.compact_label(rev) == "Faketown, Example County, Oregon", GeocodeClient.compact_label(rev))
 	_check("reverse label: falls back to display_name",
 		GeocodeClient.compact_label({"display_name": "Somewhere"}) == "Somewhere")
 

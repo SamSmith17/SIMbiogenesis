@@ -76,7 +76,7 @@ if ([string]::IsNullOrEmpty($Godot)) {
 	$Godot = $env:SIMBIO_GODOT
 }
 if ([string]::IsNullOrEmpty($Godot)) {
-	$Godot = "C:\Users\someone\Downloads\Godot_v4.7.1-stable_win64.exe\Godot_v4.7.1-stable_win64_console.exe"
+	$Godot = Join-Path $env:USERPROFILE "Downloads\Godot_v4.7.1-stable_win64.exe\Godot_v4.7.1-stable_win64_console.exe"
 }
 
 $JunctionDirs = @("weather_cache", "veg_impostors", "veg_photocards", "shader_cache", "vulkan",

@@ -16,7 +16,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
-DEFAULT_GODOT = r"C:\Users\someone\Downloads\Godot_v4.7.1-stable_win64.exe\Godot_v4.7.1-stable_win64_console.exe"
+DEFAULT_GODOT = os.path.join(os.path.expanduser("~"), r"Downloads\Godot_v4.7.1-stable_win64.exe\Godot_v4.7.1-stable_win64_console.exe")
 
 
 def find_esphome(given):

@@ -1,0 +1,33 @@
+# The backstop for a clone without the hooks, and for pull requests. It runs AFTER
+# the data has arrived, so a red run means: revoke or rewrite now
+# (docs/LOCAL_CONFIG.md, "If something leaked"). The hooks are what stop it.
+name: Private data
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The rules work
+        run: python3 tools/checks/sensitive_data_audit.py --self-check
+      - name: The files
+        run: python3 tools/checks/sensitive_data_audit.py --general-only
+      - name: The new commits
+        env:
+          BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            python3 tools/checks/sensitive_data_audit.py --general-only --range "$BEFORE..HEAD"
+          else
+            python3 tools/checks/sensitive_data_audit.py --general-only --range "origin/main..HEAD"
+          fi

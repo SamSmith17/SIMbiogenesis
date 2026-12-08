@@ -341,7 +341,7 @@ Tabs: Buildings · Graph nodes · Vegetation · Structures (+ Linkage Lab entry)
 
 **Siphon Hydroturbine (library → Hydro):** 6″ PVC intake + 8″ culvert out, hoverboard motor ≤250 W DC. Place Model optional (`hydroturbine` GLB — spins in-world with output). Prefer Siphon Lab for levels; **DC +/- → 48 V battery**. Primes at `siphon_start_m`; breaks below `siphon_break_m`.
 
-**Mt Vernon playtest (windowed):** map file is `user://maps/loc_48p4321_n122p1234.tres` (alias `--user-map=mtvernon`). Dig upper pond → Add to graph → Rain to fill → Siphon Hydroturbine (or 8″ culverts) → Elevation / Siphon Lab. Full agent review (world + freeform + site + elev + snowglobe + Lab + diagnostics/perf):
+**Mt Vernon playtest (windowed):** alias `--user-map=mtvernon`. Dig upper pond → Add to graph → Rain to fill → Siphon Hydroturbine (or 8″ culverts) → Elevation / Siphon Lab. Full agent review (world + freeform + site + elev + snowglobe + Lab + diagnostics/perf):
 `Godot.exe.exe --path . --windowed --resolution 1280x720 -- --user-map=mtvernon --capture=site-review --review-sets=world,freeform,site,elevation,snowglobe,siphon --perf --shots-dir=mt_vernon_review --quit-after-capture`
 Output: `user://screenshots/mt_vernon_review/{world,graph,siphon,perf}/` + `diagnostics.json` + `manifest.json`.
 

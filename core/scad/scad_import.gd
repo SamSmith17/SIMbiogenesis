@@ -9,7 +9,7 @@ extends SceneTree
 ##
 ## Run with:
 ##   Godot.exe.exe --headless --path . --script core/scad/scad_import.gd -- \
-##       --src="C:/Users/someone/Documents/OpenSCAD Part Library"
+##       --src="<folder of .scad files>"
 ## Then build the catalog with scad_ingest.gd.
 
 const CatalogScript := preload("res://core/scad/scad_catalog.gd")

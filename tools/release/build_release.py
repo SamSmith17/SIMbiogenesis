@@ -40,7 +40,7 @@ PRESETS = ROOT / "export_presets.cfg"
 PROJECT = ROOT / "project.godot"
 GITHUB_ASSET_LIMIT = 2 * 1024 ** 3          # GitHub release assets: 2 GiB each
 SAFE_LIMIT = int(1.95 * 1024 ** 3)
-DEFAULT_GODOT = r"C:\Users\someone\Downloads\Godot_v4.7.1-stable_win64.exe\Godot_v4.7.1-stable_win64_console.exe"
+DEFAULT_GODOT = str(Path.home() / r"Downloads\Godot_v4.7.1-stable_win64.exe\Godot_v4.7.1-stable_win64_console.exe")
 
 # Game presets in export_presets.cfg: platform key -> (preset name, file inside the build dir).
 GAME_PRESETS = {
@@ -514,6 +514,11 @@ def main() -> None:
         if p not in GAME_PRESETS:
             fail(f"unknown platform '{p}' (choose from {', '.join(GAME_PRESETS)})")
     log(f"SIMbiogenesis {version} ({git_commit()}) with Godot {gver} -> {out}")
+
+    # A release cannot be taken back: the same check as before a push.
+    audit = subprocess.run([sys.executable, str(ROOT / "tools/checks/sensitive_data_audit.py")])
+    if audit.returncode != 0:
+        fail("private data in the files (see above): nothing was built")
 
     sync_game_filters()
     presets_orig = PRESETS.read_bytes()

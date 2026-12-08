@@ -27,8 +27,8 @@ const BUILTIN_SCENES := [
 ## World aliases → label needles, earliest needle wins; among the worlds a
 ## needle matches, the most recently played one.
 const WORLD_ALIASES := {
-	"mtvernon": ["mount vernon", "mt. vernon", "mt vernon", "faketown"],
-	"walton": ["made up road", "walton"],
+	"mtvernon": ["mount vernon", "mt. vernon", "mt vernon"],
+	"walton": ["walton"],
 	"burningman": ["black rock city", "burning man"],
 	"newport": ["newport coast"],
 	# Bombay Beach - Closed Loop Ten: the richest graph (people, greenhouses, reactor, waste loop).
@@ -40,13 +40,16 @@ const WORLD_ALIASES := {
 }
 ## Aliases pinned to one world id, checked FIRST in pick_world (before any
 ## needle): the Berlin world has no name, so a needle could match a later copy.
+## The Walton world's only words are its street address, which must never be
+## written here (sensitive_data_audit.py), so it goes by its id too.
 const WORLD_IDS := {
 	"berlin": "w6b094cfa8ab7",
+	"walton": "w6acadacc22ca",
 }
 const ALIAS_SYNONYMS := {
 	"mt_vernon": "mtvernon", "mt-vernon": "mtvernon", "mountvernon": "mtvernon",
 	"mount_vernon": "mtvernon", "mount-vernon": "mtvernon",
-	"walton_or": "walton", "walton-or": "walton", "madeup": "walton",
+	"walton_or": "walton", "walton-or": "walton",
 	"closed_loop": "closedloop", "closed-loop": "closedloop", "closedloopten": "closedloop",
 	"burning_man": "burningman", "burning-man": "burningman", "brc": "burningman",
 	"pariser_platz": "berlin", "pariser-platz": "berlin", "brandenburg": "berlin",
