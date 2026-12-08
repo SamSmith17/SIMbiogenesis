@@ -4,7 +4,7 @@ extends SceneTree
 ## site feels it, and the speed "Watch it" runs at.
 ##   Godot --headless --path . --script core/storms/storm_plan_selftest.gd
 
-const EXPECTED_CHECKS := 85
+const EXPECTED_CHECKS := 100
 const H0 := 17758000.0
 const SITE := Vector2(1200.0, -800.0)
 
@@ -20,6 +20,7 @@ func _initialize() -> void:
 	_test_junk()
 	_test_squall()
 	_test_tornado()
+	_test_hurricane()
 	if _n != EXPECTED_CHECKS:
 		_fails += 1
 		print("FAIL ran %d checks, expected %d" % [_n, EXPECTED_CHECKS])
@@ -204,3 +205,38 @@ func _test_tornado() -> void:
 		ok = ok and StormPlan.ef(float(t[0])) == int(t[1])
 	_ok(ok, "the EF table: 65, 86, 111, 136, 166, over 200 mph")
 	_ok(StormPlan.words(StormPlan.make(_choice(270.0), SITE), SITE).contains("Over the site"), "other kinds keep their sentence")
+
+
+func _test_hurricane() -> void:
+	var tbl := [[10.0, -1], [20.0, 0], [32.9, 0], [33.0, 1], [43.0, 2], [50.0, 3], [58.0, 4], [70.0, 5], [95.0, 5]]
+	var ok := true
+	for t in tbl:
+		ok = ok and StormPlan.category(float(t[0])) == int(t[1])
+	_ok(ok, "the Saffir-Simpson table: 17.5, 33, 43, 50, 58, 70 m/s")
+	_ok(StormPlan.category_word(3) == "Category 3 hurricane" and StormPlan.category_word(0) == "Tropical storm", "category words")
+	var c := {"kind": "hurricane", "arrives_abs_h": H0, "from_deg": 270.0, "speed_ms": 5.5, "peak_ms": 55.0,
+		"radius_m": 30000.0, "rain_mmh": 60.0, "miss_m": 0.0, "lat": 30.0}
+	var ev := StormPlan.make(c, SITE)
+	_ok(not ev.is_empty() and absf(float(ev["pressure_drop_hpa"]) - 74.0) < 2.0, "the plan gives the wind's central fall", ev.get("pressure_drop_hpa"))
+	var tr: Array = ev["track"]
+	_ok(Vector2(float((tr[1] as Array)[1]) - float((tr[0] as Array)[1]), float((tr[1] as Array)[2]) - float((tr[0] as Array)[2])).length() >= 1.7e6, "the track runs 900 km past each side")
+	var s := StormPlan.summary(ev, SITE)
+	_ok(bool(s["hits"]) and bool(s["eye_over"]) and float(s["closest_m"]) < 50.0, "dead on: the eye is over the site", s["closest_m"])
+	_ok(float(s["eye_to"]) - float(s["eye_from"]) > 1.0 and float(s["eye_from"]) < float(s["closest_h"]) and float(s["closest_h"]) < float(s["eye_to"]), "for over an hour, round the closest pass")
+	_ok(absf(float(s["peak_wind_ms"]) - 55.0) < 3.0, "the strongest wind here is about the peak", s["peak_wind_ms"])
+	var w := StormPlan.words(ev, SITE)
+	_ok(w.begins_with("Category 3 hurricane. The eye passes over the site about") and w.contains("mph"), "the words say the category and the eye", w)
+	print("hurricane words: ", w)
+	var miss := StormPlan.make(c.merged({"miss_m": 60000.0}, true), SITE)
+	var sm := StormPlan.summary(miss, SITE)
+	_ok(bool(sm["hits"]) and not bool(sm["eye_over"]) and absf(float(sm["closest_m"]) - 60000.0) < 500.0, "60 km off the eye passes beside the site", sm["closest_m"])
+	var wm := StormPlan.words(miss, SITE)
+	_ok(wm.contains("It passes") and wm.contains("to the") and wm.begins_with("Category 3"), "and the words say where", wm)
+	var wk := StormPlan.words(StormPlan.make(c.merged({"peak_ms": 40.0}, true), SITE), SITE)
+	_ok(wk.begins_with("Category 1 hurricane"), "a 40 m/s one is a Category 1", wk)
+	_ok(not bool(StormPlan.summary(StormPlan.make(c.merged({"peak_ms": 30.0}, true), SITE), SITE)["eye_over"]), "a tropical storm has no eye over the site")
+	var wt := StormPlan.watch(ev, SITE)
+	_ok(absf(float(wt["start_h"]) - (float(s["peak_h"]) - 14.0)) < 1e-6 and absf(float(wt["end_h"]) - (float(s["peak_h"]) + 10.0)) < 1e-6, "watch it runs 14 h before to 10 h after the peak")
+	_ok(float(wt["time_scale"]) > 0.2 and float(wt["time_scale"]) <= 1.0, "at a speed the bar allows", wt["time_scale"])
+	_ok(absf(StormPlan.speed_ms(ev) - 5.5) < 0.01, "5.5 m/s forward")
+

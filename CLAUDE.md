@@ -1915,6 +1915,11 @@ Godot.exe.exe --headless --path . --script core/weather/winter_look_selftest.gd
 # A squall line over a real world (WINDOWED, sandbox; an open site): cloud, then wind, rain and cold in order, its towers in
 # the sky and moving, scrub, removal, two shots to the west:
 #   tools\harness.ps1 -World walton -RunScript res://tools/checks/squall_line_check.gd -Label squall_line -Timeout 900
+# A hurricane over the Newport Coast world (WINDOWED, sandbox): both eyewalls with the wind turned round, a calm open eye, the
+# pressure, surge and waves, all gone with the storm:
+#   tools\harness.ps1 -World newport -RunScript res://tools/checks/hurricane_check.gd -Label hurricane -Timeout 900
+# A storm's sea (offline - StormSea: shelf, wind setup, surge, hurricane waves; EXPECTED_CHECKS (33); --import first):
+Godot.exe.exe --headless --path . --script core/storms/storm_sea_selftest.gd
 # A tornado past a real world (WINDOWED, sandbox): calm a minute out, a gale at the pass, the wind swinging round, the hazard
 # named, scrub, the strongest-wind map (shots: toward the storm, the map from above):
 #   tools\harness.ps1 -World walton -RunScript res://tools/checks/tornado_check.gd -Label tornado -Timeout 900
@@ -1922,13 +1927,13 @@ Godot.exe.exe --headless --path . --script core/weather/winter_look_selftest.gd
 Godot.exe.exe --headless --path . --script core/storms/storm_swath_selftest.gd
 # Storms with a place and a path (offline - core/storms/, F-048 slice 2: the record, its track scrubbed both ways, the
 # field at a point, the overlay through a real WeatherService: with no storm the same bits, in one every reading is the
-# storm's, the site's calibration never multiplies it; the squall line's profile, cells and bow; the tornado's vortex, path and supercell). EXPECTED_CHECKS (143); --import first:
+# storm's, the site's calibration never multiplies it; the squall line's profile, cells and bow; the tornado's vortex, path and supercell; the hurricane's wind, eye and bands). EXPECTED_CHECKS (178); --import first:
 Godot.exe.exe --headless --path . --script core/storms/storm_event_selftest.gd
 # The same on a real world (WINDOWED, sandbox, ~1.5 min): a storm from the north over the marker, read by the weather, the
 # hazards and the trees; scrub, save / load, the switch off, removed:
 #   tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/storm_event_check.gd -Label storm_event -Timeout 600
 # Making, watching and showing a storm (offline - StormPlan: from all four compass points over the site at the asked hour, the
-# signed miss, the summary against brute force, the watch speed, junk). EXPECTED_CHECKS (85); --import first:
+# signed miss, the summary against brute force, the watch speed, junk). EXPECTED_CHECKS (100); --import first:
 Godot.exe.exe --headless --path . --script core/storms/storm_plan_selftest.gd
 # The same with REAL clicks (WINDOWED, sandbox; also with -UserArgs @("--window-size=1280x720")): Settings > Extreme Weather >
 # Storms, the band on the timeline, Watch handing the speed back, Remove, UiAudit:
@@ -16454,7 +16459,7 @@ ONLY: no energy, people, water, snowpack or sim path reads any of it (the selfte
   the veil and tint, thumbnails / other private studios opting out, sound, water surfaces under ice.
 - Gates: `core/weather/winter_look_selftest.gd` (203) and `tools/checks/winter_look_check.gd` (Validation list).
 
-## Storms with a place and a path (core/storms/, F-048 slices 2, 3, 5a, 6a)
+## Storms with a place and a path (core/storms/, F-048 slices 2, 3, 5a, 6a, 7a)
 
 A hazard is one set of numbers for the site; a tornado or an eyewall is an object. This is the record for it and how it
 reaches the simulation. No look yet, and nothing is damaged (the user's call).
@@ -16480,6 +16485,15 @@ reaches the simulation. No look yet, and nothing is damaged (the user's call).
   - **Strongest wind map** (the Storms list's button, kinds with a core only): `StormSwath.build` (pure, on a worker, ~0.1 s) and
     `StormSwathOverlay` (Main child), painted by `storm_swath.gdshader` through the depth buffer, 4 km round the site. A draped
     mesh sank into the hills.
+- **"hurricane"** (slice 7a): Holland 1980 wind (`hur_vt`), the central pressure from the wind (Atkinson & Holliday 1977), the
+  right of the track stronger, spiral rain bands, an eye from 33 m/s up (no wind, no rain, cover 0.15, `radius_m` = the eyewall),
+  towers round the eyewall. Row flags: `sea`, `slow` (the hazard memo keeps a minute), `eye`, `scale` (Saffir-Simpson words).
+  - **The sea** (`StormSea`, pure): surge = 1 cm per hPa + wind setup over an assumed 1/500 shelf; waves = a local sea running with
+    the wind plus a swell from the centre (Shore Protection Manual 1984), each nothing when it would come off the land. From the
+    south-west onto a west coast the SECOND eyewall brings the surge. No lag behind the wind.
+  - `TwlModel.storm_fn` adds the surge (its own part "storm", never a term); `SeaLevelService.wave_state_at` adds the waves; the
+    service polls `StormOverlay.rev`. With no storm both are the same bits.
+  - The wind does not weaken over land. The weather archive has no surface pressure, so a placed barometer does not see the fall.
 - **The sky near a storm**: CloudSkyDriver `_storm_deck` resolves the layers for the exact minute (a line passes between two
   hourly samples), takes the storm's cells and ignores airport reports (they saw the real day).
 - **`StormOverlay`** (static, like MicroclimateCorrections) lays the storm over `WeatherService._read`, the one place every
@@ -16503,7 +16517,7 @@ reaches the simulation. No look yet, and nothing is damaged (the user's call).
     storm has passed, on the player's own speed change, a scrub or `stop()`, and always gives the speed back.
   - Timeline: a band on the clips lane (at least `STORM_MIN_PX` 10 px), hover = the sentence, click = just before it, right
     click = Go to / Watch / Remove; dimmed while extreme weather is off.
-- Not done: the shelf cloud (5b; near towers are cut off where they meet the deck at 3 min out), the wall cloud, funnel and debris (6b), fallen trees (damage comes later), a Stop button while watching, storms sent to multiplayer guests.
+- Not done: the shelf cloud (5b; near towers are cut off where they meet the deck at 3 min out), the wall cloud, funnel and debris (6b), the eyewall (7b; from the eye only a few separate towers show), fallen trees (damage comes later), a Stop button while watching, storms sent to multiplayer guests.
 
 ## Microclimate calibration (core/microclimate/ + 🌫 timeline drawer)
 
@@ -21581,7 +21595,7 @@ Plan: `plans/THE_COAST_PLAN.md` (idea F-005). Test world **"Newport Coast"
     read as sea; no dikes or land motion. Must import lossless.
   - ⚠ A coarse block-minimum join bridged the Dead Sea to the Mediterranean
     through two blocks that each touch low ground: join on the full grid.
-- Gates: `core/coast/coast_selftest.gd` (offline, 233 checks) and
+- Gates: `core/coast/coast_selftest.gd` (offline, 240 checks) and
   `tools\harness.ps1 -World newport -RunScript res://tools/checks/coast_check.gd -Label coast -Timeout 1500`
   and `tools\harness.ps1 -World newport -RunScript res://tools/checks/coast_surge_check.gd -Label coast_surge -Timeout 1500`
   (the 3 January 2022 king tide replayed) and

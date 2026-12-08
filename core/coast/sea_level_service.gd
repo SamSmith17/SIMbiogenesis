@@ -546,6 +546,7 @@ func _rebuild_model() -> void:
 			m.add(TwlModel.term_series(CoastSurge.year_t0(int(y_v)), 1.0, surge_less_rise(m, int(y_v), sy),
 				"surge_%d" % int(y_v), "measured" if int(sy["obs"]) > 0 else "simplified",
 				"Surge (NOAA observed)" if int(sy["obs"]) > 0 else "Surge (air pressure)"))
+	_attach_storm(m)
 	_model = m
 	var mhhw := CoopsApi.datum_about_msl(_datums, "MHHW")
 	var mllw := CoopsApi.datum_about_msl(_datums, "MLLW")
@@ -820,9 +821,82 @@ func surge_at(abs_h: float) -> float:
 	var parts: Dictionary = _model.breakdown_at(abs_h).get("parts", {})
 	var s := 0.0
 	for k in parts:
-		if str(k).begins_with("surge_"):
+		if str(k).begins_with("surge_") or str(k) == "storm":
 			s += float(parts[k])
 	return s
+
+
+# ---------------------------------------------------------------- storms (F-048 slice 7a)
+
+var _storm_rev := -1
+var _geom_key := ""
+var _geom: Dictionary = {}
+const STORM_SEA_NEAR_M := 30000.0
+
+
+## A storm's surge at a local instant (m): what TwlModel.storm_fn calls.
+func _storm_surge_at(abs_h: float) -> float:
+	return StormOverlay.sea_surge(abs_h, _sea_shelf())
+
+
+## Put the set storm's surge into `m`, or take it out.
+func _attach_storm(m: TwlModel) -> void:
+	_storm_rev = StormOverlay.rev
+	if StormOverlay.has_sea and not m.is_blank():
+		m.storm_fn = Callable(self, "_storm_surge_at")
+		m.storm_sig = "%d" % StormOverlay.rev
+	else:
+		m.storm_fn = Callable()
+		m.storm_sig = ""
+
+
+## Every tick: a storm added, moved or removed changes what the sea does, with the clock held too.
+func _sync_storm() -> void:
+	if StormOverlay.rev == _storm_rev:
+		return
+	_attach_storm(_model)
+	_wave_sig = ""
+	_apply_level(true)
+	var ew := get_node_or_null("/root/ExtremeWeather")
+	if ew != null and ew.has_method("invalidate"):
+		ew.call("invalidate")
+	changed.emit()
+
+
+## The shelf a storm's wind sets the water up over, with the way to open water in `to_sea` (a
+## unit vector, ZERO where no ocean is known). The coarse grid holds no depths, so this is the
+## 1/500 shelf of StormSea (known false); the way out is the mean direction of the ocean cells within
+## 30 km of the site, else the nearest one.
+func _sea_shelf() -> Dictionary:
+	var site := StormOverlay.site()
+	var cb: PackedByteArray = _coarse.get("seeds", PackedByteArray())
+	var cn := int(_coarse.get("n", 0))
+	var key := "%d|%d|%.0f|%.0f" % [cn, cb.size(), site.x, site.y]
+	if key == _geom_key:
+		return _geom
+	var shelf := StormSea.shelf_from_profile([], 0.0)
+	var ch := float(_coarse.get("half", 0.0))
+	if cn >= 2 and cb.size() == cn * cn:
+		var cell := 2.0 * ch / float(cn - 1)
+		var sum := Vector2.ZERO
+		var near_d := INF
+		var near_v := Vector2.ZERO
+		for row in cn:
+			for col in cn:
+				if cb[row * cn + col] < 128:
+					continue
+				var off := Vector2(-ch + float(col) * cell - site.x, -ch + float(row) * cell - site.y)
+				var d := off.length()
+				if d < near_d:
+					near_d = d
+					near_v = off
+				if d <= STORM_SEA_NEAR_M:
+					sum += off
+		var to := sum if sum.length() > 1.0 else near_v
+		shelf["to_sea"] = to.normalized() if to.length() > 1.0 else Vector2.ZERO
+	_geom_key = key
+	_geom = shelf
+	return shelf
 
 
 ## "" | "minor" | "moderate" | "major" flooding at a local instant.
@@ -1155,6 +1229,14 @@ func waves_status() -> Dictionary:
 ## tm_w, dir_w, power_kw_m} (heights linear between hours, directions the
 ## nearer hour); {} where no year is loaded.
 func wave_state_at(abs_h: float) -> Dictionary:
+	var base := _day_wave_state_at(abs_h)
+	if not StormOverlay.has_sea:
+		return base
+	# A hurricane's waves (StormSea) join the day's, or stand alone where no data covers the hour.
+	return StormSea.combine_waves(base, StormOverlay.sea_waves(abs_h, _sea_shelf()["to_sea"]))
+
+
+func _day_wave_state_at(abs_h: float) -> Dictionary:
 	var tu := _model.to_utc(abs_h) if not _model.is_blank() else TwlModel.utc_j2000_h(abs_h, round(_lon / 15.0) * 15.0, "us")
 	var y := CoastSurge.year_of(tu)
 	if not _waves.has(y):
@@ -1195,6 +1277,8 @@ func wave_power_at(abs_h: float) -> float:
 func wave_signature() -> String:
 	var keys := _waves.keys()
 	keys.sort()
+	if StormOverlay.has_sea:
+		return str(keys) + "|storm%d" % StormOverlay.rev
 	return str(keys)
 
 
@@ -1493,6 +1577,7 @@ func _process(delta: float) -> void:
 	if _tick < 0.1:
 		return
 	_tick = 0.0
+	_sync_storm()
 	if _plane != null:
 		PerfSpan.begin("coast_level")
 		_apply_level()

@@ -19,6 +19,10 @@ extends RefCounted
 static var idle := true
 ## Moves whenever the list or the site point changes (caches key on it).
 static var rev := 0
+## A storm that makes the sea's surge and waves is set (StormSea).
+static var has_sea := false
+## Every storm set changes over minutes, not seconds (the hazard memo's step).
+static var slow := false
 
 static var _events: Array = []
 static var _x := 0.0
@@ -37,8 +41,8 @@ const ALOFT_180 := 1.50
 const COVER_VARS := ["cloud_cover", "cloud_cover_low", "shortwave_radiation", "direct_radiation", "diffuse_radiation"]
 ## A kind may weigh a variable by its own key (default `w`): which key each one reads.
 const WEIGHT_KEY := {"precipitation": "rain_w", "temperature_2m": "air_w", "dew_point_2m": "air_w",
-	"weather_code": "code_w", "cape": "cape_w"}
-const WEIGHT_KEYS := ["w", "cover_w", "rain_w", "air_w", "code_w", "cape_w"]
+	"weather_code": "code_w", "cape": "cape_w", "surface_pressure": "press_w"}
+const WEIGHT_KEYS := ["w", "cover_w", "rain_w", "air_w", "code_w", "cape_w", "press_w"]
 
 
 ## `events` through StormEvent.clean; `site` where the weather is asked for.
@@ -52,6 +56,11 @@ static func set_events(events: Array, site: Vector2) -> void:
 		_t0 = minf(_t0, StormEvent.start_h(e))
 		_t1 = maxf(_t1, StormEvent.end_h(e))
 	idle = _events.is_empty()
+	has_sea = false
+	slow = not _events.is_empty()
+	for e: Dictionary in _events:
+		has_sea = has_sea or StormEvent.makes_sea(str(e["kind"]))
+		slow = slow and StormEvent.is_slow(str(e["kind"]))
 	_memo_h = NAN
 	_memo = {}
 	rev += 1
@@ -133,6 +142,46 @@ static func cells(abs_h: float, at: Vector2) -> Array:
 	return out
 
 
+## The sea-making storm nearest the site at an instant: {ev, st, f} (the record, its state and
+## its field at the site), or {} when none is on.
+static func sea_field(abs_h: float) -> Dictionary:
+	if not has_sea or abs_h < _t0 or abs_h > _t1:
+		return {}
+	var best := {}
+	var bd := INF
+	for e: Dictionary in _events:
+		if not StormEvent.makes_sea(str(e["kind"])):
+			continue
+		var st := StormEvent.state_at(e, abs_h)
+		if not bool(st["active"]):
+			continue
+		var d := Vector2(float(st["x"]) - _x, float(st["z"]) - _z).length()
+		if d < bd:
+			bd = d
+			best = {"ev": e, "st": st}
+	if best.is_empty():
+		return best
+	best["f"] = StormEvent.field_at(best["ev"], _x, _z, abs_h)
+	return best
+
+
+## The storm's rise of the sea at the site (m): the air-pressure fall plus wind setup over `shelf`
+## (StormSea.shelf_from_profile). 0 with no sea storm on.
+static func sea_surge(abs_h: float, shelf: Dictionary) -> float:
+	var s := sea_field(abs_h)
+	if s.is_empty():
+		return 0.0
+	return StormSea.surge_m(s["f"], shelf)
+
+
+## The storm's waves at the site: {hs, tm, dir_from} or {}. `to_sea` = unit vector toward open water.
+static func sea_waves(abs_h: float, to_sea: Vector2) -> Dictionary:
+	var s := sea_field(abs_h)
+	if s.is_empty():
+		return {}
+	return StormSea.waves(s["ev"], _x, _z, abs_h, to_sea)
+
+
 ## True while a storm's cloud is over the site or one of its cells within `km`.
 static func near(abs_h: float, at: Vector2, km: float = 70.0) -> bool:
 	if idle or abs_h < _t0 or abs_h > _t1:
@@ -172,7 +221,7 @@ static func apply(var_name: String, v: float, abs_h: float, base: Callable) -> f
 		"temperature_2m", "dew_point_2m":
 			return v + float(f["temp_d_c"]) * ws
 		"surface_pressure":
-			return v + float(f["pressure_d_hpa"]) * w
+			return v + float(f["pressure_d_hpa"]) * ws
 		"cloud_cover", "cloud_cover_low":
 			return _mix(v, float(f["cover"]) * 100.0, cw)
 		"shortwave_radiation", "direct_radiation", "diffuse_radiation":

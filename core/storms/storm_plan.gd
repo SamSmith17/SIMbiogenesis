@@ -101,9 +101,41 @@ static func make(c: Dictionary, site: Vector2) -> Dictionary:
 	var rec: Dictionary = (StormEvent.KINDS[kind] as Dictionary).get("record", {})
 	for k: String in rec:
 		ev[k] = float(rec[k])
+	if is_saffir(kind):
+		# The central fall follows the wind (Atkinson & Holliday 1977) unless the choices name one.
+		var pl: Array = (krow.get("limits", {}) as Dictionary).get("peak_ms", StormEvent.LIMITS["peak_ms"])
+		var pk := clampf(float(ev["peak_ms"]), float(pl[0]), float(pl[1]))
+		ev["pressure_drop_hpa"] = clampf(_n(c.get("pressure_drop_hpa", NAN), StormEvent.hur_dp_hpa(pk)), 10.0, 120.0)
 	if str(ev["label"]).is_empty():
 		ev["label"] = str((StormEvent.KINDS[kind] as Dictionary).get("label", kind))
 	return StormEvent.clean(ev)
+
+
+## True for a kind the plan words as a Saffir-Simpson category.
+static func is_saffir(kind: String) -> bool:
+	return str((StormEvent.KINDS.get(kind, {}) as Dictionary).get("scale", "")) == "saffir"
+
+
+## Saffir-Simpson category of a sustained wind (m/s): -1 under 17.5 (a depression), 0 a tropical
+## storm, 1..5 from 33, 43, 50, 58 and 70 m/s.
+static func category(peak_ms: float) -> int:
+	if peak_ms < 17.5:
+		return -1
+	if peak_ms < 33.0:
+		return 0
+	var edges := [43.0, 50.0, 58.0, 70.0]
+	for i in 4:
+		if peak_ms < float(edges[i]):
+			return i + 1
+	return 5
+
+
+static func category_word(cat: int) -> String:
+	if cat < 0:
+		return "Tropical depression"
+	if cat == 0:
+		return "Tropical storm"
+	return "Category %d hurricane" % cat
 
 
 ## Travel speed in m/s from the first leg of the track.
@@ -137,7 +169,8 @@ static func compass_word(deg: float) -> String:
 ## field never reaches it (the other numbers then describe the closest pass).
 static func summary(ev: Dictionary, site: Vector2) -> Dictionary:
 	var out := {"hits": false, "first_h": NAN, "peak_h": NAN, "last_h": NAN, "peak_wind_ms": 0.0,
-		"peak_gust_ms": 0.0, "closest_m": INF, "closest_h": NAN, "rain_last_h": NAN}
+		"peak_gust_ms": 0.0, "closest_m": INF, "closest_h": NAN, "rain_last_h": NAN,
+		"eye_over": false, "eye_from": NAN, "eye_to": NAN}
 	if ev.is_empty() or not ev.has("track"):
 		return out
 	var t0 := StormEvent.start_h(ev)
@@ -175,7 +208,61 @@ static func summary(ev: Dictionary, site: Vector2) -> Dictionary:
 		_refine_front(ev, site, out, (t1 - t0) / float(n))
 	if StormEvent.has_core(str(ev.get("kind", ""))):
 		_refine_core(ev, site, out, (t1 - t0) / float(n))
+	if bool((StormEvent.KINDS.get(str(ev.get("kind", "")), {}) as Dictionary).get("eye", false)):
+		_refine_eye(ev, site, out, (t1 - t0) / float(n))
 	return out
+
+
+## A hurricane's eyewall passes in an hour or two and the coarse scan steps minutes: scan 800 steps
+## across the pass (three eyewall radii each side of the closest approach) for the true closest
+## approach, the strongest wind and gust, and when the eye (0.75 Rm, only a hurricane has one) is
+## over the site.
+static func _refine_eye(ev: Dictionary, site: Vector2, out: Dictionary, step_h: float) -> void:
+	var c0 := float(out["closest_h"])
+	if not is_finite(c0):
+		return
+	var rm := float(ev["radius_m"])
+	var win := 3.0 * rm / maxf(speed_ms(ev), 0.5) / 3600.0 + 2.0 * step_h
+	var t_a := maxf(c0 - win, StormEvent.start_h(ev))
+	var t_b := minf(c0 + win, StormEvent.end_h(ev))
+	var has_eye := smoothstep(StormEvent.HUR_EYE_FROM_MS, StormEvent.HUR_EYE_FULL_MS, float(ev["peak_ms"])) > 0.5
+	var re := StormEvent.HUR_EYE_R * rm
+	var best := INF
+	var bh := c0
+	var best_w := float(out["peak_wind_ms"]) if bool(out["hits"]) else -1.0
+	var n := 800
+	for i in n + 1:
+		var h := t_a + (t_b - t_a) * float(i) / float(n)
+		var st := StormEvent.state_at(ev, h)
+		if not bool(st["active"]):
+			continue
+		var d := Vector2(float(st["x"]) - site.x, float(st["z"]) - site.y).length()
+		if d < best:
+			best = d
+			bh = h
+		if has_eye and d < re:
+			if not is_finite(float(out["eye_from"])):
+				out["eye_from"] = h
+			out["eye_to"] = h
+		var f := StormEvent.field_at(ev, site.x, site.y, h)
+		if float(f["w"]) < FELT_W:
+			continue
+		if not bool(out["hits"]):
+			out["hits"] = true
+		out["first_h"] = minf(float(out["first_h"]), h) if is_finite(float(out["first_h"])) else h
+		out["last_h"] = maxf(float(out["last_h"]), h) if is_finite(float(out["last_h"])) else h
+		var wind := (f["wind"] as Vector2).length()
+		if wind > best_w + 1e-3:
+			best_w = wind
+			out["peak_h"] = h
+			out["peak_wind_ms"] = wind
+		out["peak_gust_ms"] = maxf(float(out["peak_gust_ms"]), float(f["gust_ms"]))
+		if float(f["rain_mmh"]) >= 0.5:
+			out["rain_last_h"] = h
+	if best < INF:
+		out["closest_m"] = best
+		out["closest_h"] = bh
+	out["eye_over"] = is_finite(float(out["eye_from"]))
 
 
 ## A kind with an object on the ground (a tornado) passes in tens of seconds, and the coarse scan
@@ -283,6 +370,12 @@ static func watch(ev: Dictionary, site: Vector2) -> Dictionary:
 		"time_scale": scale}
 
 
+## Where a storm's centre is at an instant (x east, z south).
+static func core_at_centre(ev: Dictionary, abs_h: float) -> Vector2:
+	var st := StormEvent.state_at(ev, abs_h)
+	return Vector2(float(st["x"]), float(st["z"]))
+
+
 ## 14:05 from absolute hours (the clock's own time of day).
 static func clock_text(abs_h: float) -> String:
 	var m := int(floor(fposmod(abs_h, 24.0) * 60.0 + 0.5)) % 1440
@@ -309,6 +402,19 @@ static func words(ev: Dictionary, site: Vector2) -> String:
 		return I18n.f("From the {dir} at {spd}. It passes {dist} to the {side} at {t}; strongest wind here {gust}{tail}.",
 			{"dir": I18n.t(dir), "spd": spd, "dist": UnitsPref.dist_short(cm), "side": I18n.t(side),
 			"t": clock_text(float(s["closest_h"])), "gust": UnitsPref.speed(g), "tail": tail})
+	if is_saffir(str(ev.get("kind", ""))):
+		var head := I18n.t(category_word(category(float(ev["peak_ms"]))))
+		var wind_txt := UnitsPref.speed(float(s["peak_wind_ms"]))
+		if bool(s["eye_over"]):
+			var mid := 0.5 * (float(s["eye_from"]) + float(s["eye_to"]))
+			return I18n.f("{head}. The eye passes over the site about {t} (from {a} to {b}); strongest sustained wind here {wind}.",
+				{"head": head, "t": clock_text(mid), "a": clock_text(float(s["eye_from"])),
+				"b": clock_text(float(s["eye_to"])), "wind": wind_txt})
+		var ctr := core_at_centre(ev, float(s["closest_h"]))
+		var where := compass_word(rad_to_deg(atan2(ctr.x - site.x, -(ctr.y - site.y))))
+		return I18n.f("{head}. It passes {dist} to the {side} about {t}; strongest sustained wind here {wind}.",
+			{"head": head, "dist": UnitsPref.dist_short(float(s["closest_m"])), "side": I18n.t(where),
+			"t": clock_text(float(s["closest_h"])), "wind": wind_txt})
 	if has_front(str(ev.get("kind", ""))):
 		var rain_end := float(s["rain_last_h"])
 		if not is_finite(rain_end):

@@ -39,6 +39,12 @@ var dst_rule := "us"   # "us" | "none"
 ## A fixed calendar year for the trend and scenario terms (NAN = the clock's
 ## year): the sea of 2100 under today's tides.
 var msl_year := NAN
+## A storm's rise of the sea (F-048 slice 7a): abs_h -> metres, added to the level and shown as its
+## own part "storm" ("simplified"). Invalid = nothing: every number is then the same bits as
+## without it. It is NOT a term, so the tide's own maths (next_king_tide, the tide lane) never see it.
+## `storm_sig` changes whenever the storm's answers do (caches key on the signature).
+var storm_fn := Callable()
+var storm_sig := ""
 
 
 ## No terms at all: level_at() is NAN (draw no sea).
@@ -238,7 +244,17 @@ func level_at(abs_h: float) -> float:
 		var t: Dictionary = t_v
 		if bool(t.get("enabled", true)):
 			s += eval_term(t, tu, msl_year)
+	if storm_fn.is_valid():
+		s += storm_at(abs_h)
 	return s
+
+
+## The storm's part (m) at a local instant; 0 when none is set or it has no answer.
+func storm_at(abs_h: float) -> float:
+	if not storm_fn.is_valid():
+		return 0.0
+	var v := float(storm_fn.call(abs_h))
+	return v if is_finite(v) else 0.0
 
 
 ## The slow part only (datum, calibration, trend, scenario): mean sea level
@@ -287,6 +303,11 @@ func breakdown_at(abs_h: float) -> Dictionary:
 		var v := eval_term(t, tu, msl_year)
 		parts[str(t.get("id", ""))] = v
 		s += v
+	if storm_fn.is_valid():
+		var sv := storm_at(abs_h)
+		parts["storm"] = sv
+		s += sv
+		out["tier"] = _worse_tier(str(out["tier"]), "simplified")
 	out["total"] = s
 	out["parts"] = parts
 	return out
@@ -304,7 +325,11 @@ func max_between(t0: float, t1: float, step_h: float = 0.1) -> float:
 	return maxf(best, level_at(t1))
 
 
-## The worst tier among the enabled terms.
+static func _worse_tier(a: String, b: String) -> String:
+	return a if TIERS.find(a) < TIERS.find(b) else b
+
+
+## The worst tier among the enabled terms (and a set storm's "simplified").
 func tier() -> String:
 	var worst := TIERS.size() - 1
 	var any := false
@@ -314,7 +339,11 @@ func tier() -> String:
 			continue
 		any = true
 		worst = mini(worst, maxi(TIERS.find(str(t.get("tier", "schematic"))), 0))
-	return str(TIERS[worst]) if any else "none"
+	if not any:
+		return "none"
+	if storm_fn.is_valid():
+		worst = mini(worst, TIERS.find("simplified"))
+	return str(TIERS[worst])
 
 
 ## Changes whenever the level any instant would show changes.
@@ -343,4 +372,6 @@ func signature() -> String:
 				var v: PackedFloat64Array = t.get("v", PackedFloat64Array())
 				s += ":%.3f:%d:%d" % [float(t.get("t0", 0.0)), v.size(), hash(v)]
 		parts.append(s)
+	if storm_fn.is_valid():
+		parts.append("storm:" + storm_sig)
 	return "|".join(parts)

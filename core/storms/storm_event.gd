@@ -66,6 +66,23 @@ const KINDS := {
 		"peak_ms": [30.0, 130.0, 1.0, 65.0], "radius_m": [25.0, 1300.0, 5.0, 150.0],
 		"path_m": [500.0, 200000.0, 500.0, 15000.0],
 		"rain_mmh": [0.0, 150.0, 5.0, 50.0], "miss_m": [-10000.0, 10000.0, 100.0, 300.0]}},
+	# A tropical cyclone (F-048 slice 7a): Holland (1980) wind, spiral rain bands, an eye in the cloud
+	# deck, and the sea's surge and waves from the same track (StormSea). radius_m = radius of maximum
+	# wind (the eyewall), peak_ms = strongest sustained wind relative to the ground. `scale` = the plan
+	# words a Saffir-Simpson category, `sea` = it makes surge and waves, `slow` = it changes over
+	# minutes (the hazard memo keeps a minute, not 2 s), `eye` = it may have an eye, `show_radius` =
+	# the panel shows radius_m as a radius, `tips` = this kind's own help for a choice.
+	"hurricane": {"label": "Hurricane", "front": false, "watch_h": [14.0, 10.0], "scale": "saffir",
+		"sea": true, "slow": true, "eye": true, "show_radius": true, "reach_m": 900000.0, "flags": ["south"],
+		"limits": {"radius_m": [8000.0, 120000.0], "peak_ms": [18.0, 95.0]},
+		"labels": {"radius_m": "Eyewall radius"},
+		"tips": {"radius_m": "From the middle of the eye to the strongest wind. Most hurricanes: 20 to 50 km.",
+			"peak_ms": "Strongest sustained wind. 33 m/s (74 mph) and over makes it a hurricane with an eye."},
+		"record": {"temp_drop_c": 3.0, "gust_ratio": 1.3, "ramp_h": 6.0},
+		"params": {
+		"from_deg": [0.0, 355.0, 5.0, 180.0], "speed_ms": [1.0, 20.0, 1.0, 5.5],
+		"peak_ms": [18.0, 95.0, 1.0, 55.0], "radius_m": [8000.0, 120000.0, 1000.0, 30000.0],
+		"rain_mmh": [0.0, 150.0, 5.0, 60.0], "miss_m": [-300000.0, 300000.0, 5000.0, 0.0]}},
 }
 const SOURCES := ["replay", "transplant", "generated", "directed"]
 const DEFAULTS := {
@@ -240,6 +257,8 @@ static func _shape(ev: Dictionary, st: Dictionary, dx: float, dz: float, abs_h: 
 			return _squall(ev, st, dx, dz)
 		"tornado":
 			return _tornado(ev, st, dx, dz, abs_h)
+		"hurricane":
+			return _hurricane(ev, st, dx, dz, abs_h)
 	return out
 
 
@@ -332,13 +351,15 @@ static func _squall(ev: Dictionary, st: Dictionary, dx: float, dz: float) -> Dic
 static func cells_at(ev: Dictionary, abs_h: float, at: Vector2) -> Array:
 	var out: Array = []
 	var kd := str(ev.get("kind", ""))
-	if kd != "squall_line" and kd != "tornado":
+	if kd != "squall_line" and kd != "tornado" and kd != "hurricane":
 		return out
 	var st := state_at(ev, abs_h)
 	if not bool(st["active"]):
 		return out
 	if kd == "tornado":
 		return _supercell_cells(ev, st)
+	if kd == "hurricane":
+		return _hurricane_cells(ev, st, abs_h, at)
 	var half := float(ev["radius_m"])
 	var vel: Vector2 = st["vel"]
 	var dir := vel.normalized() if vel.length() > 0.01 else Vector2(1.0, 0.0)
@@ -582,3 +603,200 @@ static func _supercell_cells(ev: Dictionary, st: Dictionary) -> Array:
 	cell["vz_ms"] = vel.y
 	cell["thunder"] = 1.0
 	return [cell]
+
+
+# ---- hurricane (F-048 slice 7a) -----------------------------------------------
+## Wind: Holland (1980), v(r) = Vrot sqrt((Rm/r)^B exp(1 - (Rm/r)^B)), B = rho e Vrot^2 / dp,
+## clamped 1..2.5. The central fall follows the wind: Atkinson & Holliday (1977), V(kt) = 6.7 dp^0.644
+## (dp in hPa). The motion adds a background wind of ~0.55 of the forward speed (Lin & Chavas 2012),
+## so the strong side is the right of the track (left in the south). Inflow turns from 0 at the
+## centre to ~10 deg at Rm and ~25 deg from 1.2 Rm out (Phadke et al. 2003). Everything else (the
+## reaches, the eye, the rain bands, the cloud shield) is an ESTIMATE of the general picture.
+const HUR_RHO_AIR := 1.15
+const HUR_BG_FRAC := 0.55
+const HUR_BG_TURN_DEG := 20.0
+const HUR_EYE_FROM_MS := 33.0       # 74 mph: an eye from here...
+const HUR_EYE_FULL_MS := 45.0       # ...fully formed here
+const HUR_EYE_R := 0.75             # the eye's radius, in eyewall radii
+const HUR_EYE_RIM := 0.1            # the eye's edge ring is this wide (Rm), where the sky closes
+const HUR_EYE_COVER := 0.15
+const HUR_BAND_RAIN := 0.4          # a rain band's heaviest, against the eyewall's
+
+
+## Central pressure fall (hPa) for a sustained wind (m/s), capped at 120.
+static func hur_dp_hpa(peak_ms: float) -> float:
+	var kt := maxf(peak_ms, 0.0) * 1.943844
+	return minf(pow(kt / 6.7, 1.0 / 0.644), 120.0)
+
+
+## The reaches (m) of what a hurricane of eyewall radius rm does: wind, pressure, cloud, rain.
+static func hur_reach(rm: float) -> Dictionary:
+	return {"rw": minf(12.0 * rm, 600000.0), "rp": minf(16.0 * rm, 700000.0),
+		"rc": clampf(300000.0 + 3.0 * (rm - 30000.0), 250000.0, 600000.0), "rr": minf(8.0 * rm, 350000.0)}
+
+
+## {rm, vrot, b, dp, vel, spd, eye 0..1} of a hurricane at its state `st`.
+static func hur_params(ev: Dictionary, st: Dictionary) -> Dictionary:
+	var vel: Vector2 = st["vel"]
+	var spd := vel.length()
+	var peak := float(ev["peak_ms"])
+	var vrot := maxf(peak - HUR_BG_FRAC * spd, 0.5 * peak)
+	# A record that names no fall of its own (the plain default is 4) takes the wind's.
+	var dp := float(ev.get("pressure_drop_hpa", 0.0))
+	if dp < 10.0:
+		dp = hur_dp_hpa(peak)
+	dp = clampf(dp, 1.0, 120.0)
+	var b := clampf(HUR_RHO_AIR * exp(1.0) * vrot * vrot / (dp * 100.0), 1.0, 2.5)
+	return {"rm": float(ev["radius_m"]), "vrot": vrot, "b": b, "dp": dp, "vel": vel, "spd": spd,
+		"eye": smoothstep(HUR_EYE_FROM_MS, HUR_EYE_FULL_MS, peak)}
+
+
+## Holland's tangential wind at r.
+static func hur_vt(r: float, rm: float, vrot: float, b: float) -> float:
+	if r <= 1.0:
+		return 0.0
+	var x := pow(rm / r, b)
+	return vrot * sqrt(x * exp(1.0 - x))
+
+
+## Rain band strength 0..1 at p: two or three logarithmic spirals (pitch 12-20 deg) that trail the
+## circulation and turn with it, out from 1.2 Rm.
+static func hur_band(ev: Dictionary, p: Vector2, r: float, rm: float, abs_h: float) -> float:
+	var sd := int(ev["seed"])
+	var nb := 2 + int(_hash01(sd, 21) * 2.0)
+	var pitch := deg_to_rad(12.0 + 8.0 * _hash01(sd, 22))
+	var ang := atan2(-p.y, p.x)
+	if bool(ev.get("south", false)):
+		ang = -ang
+	var spin := TAU * (abs_h - start_h(ev)) / 30.0 + TAU * _hash01(sd, 23)
+	var psi := float(nb) * (ang + log(maxf(r, 0.4 * rm) / rm) / tan(pitch) - spin)
+	var b := 0.5 + 0.5 * cos(psi)
+	return b * b * b
+
+
+static func _hurricane(ev: Dictionary, st: Dictionary, dx: float, dz: float, abs_h: float) -> Dictionary:
+	var out := calm()
+	var p := Vector2(dx, dz)
+	var r := p.length()
+	var rm := float(ev["radius_m"])
+	var rc := hur_reach(rm)
+	var far := maxf(maxf(float(rc["rw"]), float(rc["rp"])), maxf(float(rc["rc"]), float(rc["rr"])))
+	if r > far:
+		return out
+	var hp := hur_params(ev, st)
+	var k := float(st["strength"])
+	var south := bool(ev.get("south", false))
+	var vrot := float(hp["vrot"])
+	var eye := float(hp["eye"])
+	var vel: Vector2 = hp["vel"]
+	# Wind.
+	var damp := 1.0 - smoothstep(0.6 * float(rc["rw"]), float(rc["rw"]), r)
+	var v := hur_vt(r, rm, vrot, float(hp["b"])) * damp
+	var ang_deg := 10.0 * smoothstep(0.0, rm, r) + 15.0 * smoothstep(rm, 1.2 * rm, r)
+	var a := deg_to_rad(ang_deg)
+	var wnd := Vector2.ZERO
+	if r > 1e-3:
+		var t := Vector2(p.y, -p.x) / r
+		if south:
+			t = -t
+		wnd = (t * cos(a) - p / r * sin(a)) * v
+	var turn := deg_to_rad(HUR_BG_TURN_DEG) * (1.0 if south else -1.0)
+	wnd += (vel * HUR_BG_FRAC).rotated(turn) * (v / maxf(vrot, 1e-6))
+	out["wind"] = wnd
+	var w := maxf(smoothstep(8.0, 16.0, v), 1.0 - smoothstep(rm, 1.3 * rm, r))
+	out["w"] = w * k
+	var wall_in := 1.0 - eye * (1.0 - smoothstep(HUR_EYE_R * rm, (HUR_EYE_R + HUR_EYE_RIM) * rm, r))
+	# Rain: the eyewall ring, spiral bands, a little drizzle between; none in the eye.
+	var sig := rm * (0.25 if r < rm else 0.5)
+	var ring := exp(-pow((r - rm) / sig, 2.0))
+	var wall := lerpf(lerpf(0.7, 1.0, smoothstep(0.0, rm, r)), ring, eye) if r < rm else ring
+	var rr := float(rc["rr"])
+	var bandv := hur_band(ev, p, r, rm, abs_h)
+	var bands := HUR_BAND_RAIN * bandv * smoothstep(1.2 * rm, 2.0 * rm, r)
+	var mix := maxf(maxf(wall, bands), 0.05)
+	var rain := float(ev["rain_mmh"]) * mix * wall_in * (1.0 - smoothstep(0.5 * rr, 0.9 * rr, r))
+	out["rain_mmh"] = rain
+	out["rain_w"] = (1.0 - smoothstep(0.75 * rr, rr, r)) * k
+	var ratio := float(ev["gust_ratio"]) + 0.15 * bandv * smoothstep(1.2 * rm, 2.0 * rm, r)
+	out["gust_ms"] = wnd.length() * ratio
+	out["temp_d_c"] = -float(ev["temp_drop_c"])
+	out["air_w"] = smoothstep(0.3, 6.0, rain) * float(out["rain_w"])
+	# Pressure: Holland's, further out than the wind.
+	var rp := float(rc["rp"])
+	var fall := float(hp["dp"]) * (1.0 - exp(-pow(rm / maxf(r, 1.0), float(hp["b"]))))
+	out["pressure_d_hpa"] = -fall
+	out["press_w"] = (1.0 - smoothstep(0.7 * rp, rp, r)) * k
+	# Cloud: the shield, and the eye's opening in it.
+	var rcl := float(rc["rc"])
+	out["cover"] = lerpf(1.0, 0.6, smoothstep(0.5 * rcl, rcl, r)) \
+		* lerpf(1.0, HUR_EYE_COVER, eye * (1.0 - smoothstep(HUR_EYE_R * rm, (HUR_EYE_R + HUR_EYE_RIM) * rm, r)))
+	out["cover_w"] = (1.0 - smoothstep(0.6 * rcl, rcl, r)) * k
+	# Weather code and CAPE (eyewall and bands only).
+	var in_eye := eye > 0.5 and r < HUR_EYE_R * rm
+	if in_eye:
+		out["wcode"] = 1
+	elif ring > 0.5 or rain >= 20.0:
+		out["wcode"] = 82
+	elif rain >= 2.0:
+		out["wcode"] = 81
+	else:
+		out["wcode"] = 3
+	out["code_w"] = (1.0 - smoothstep(0.8 * rr, rr, r)) * k
+	out["cape"] = 1500.0
+	out["cape_w"] = smoothstep(1.0, 12.0, rain) * (1.0 - smoothstep(0.8 * rr, rr, r)) * k
+	return out
+
+
+## The hurricane's towers: eight round the eyewall and four in the nearest bands, each with two
+## overlapping lives. They turn with the wind at their radius, a pure function of the clock.
+static func _hurricane_cells(ev: Dictionary, st: Dictionary, abs_h: float, at: Vector2) -> Array:
+	var out: Array = []
+	var hp := hur_params(ev, st)
+	var rm := float(hp["rm"])
+	var vel: Vector2 = st["vel"]
+	var cen := Vector2(float(st["x"]), float(st["z"]))
+	var sd := int(ev["seed"])
+	var sgn := -1.0 if bool(ev.get("south", false)) else 1.0
+	var secs := (abs_h - start_h(ev)) * 3600.0
+	var period := CloudDeck.CB_LIFE_H + 0.4
+	for slot in 12:
+		var rad := 0.0
+		var a0 := 0.0
+		if slot < 8:
+			rad = rm * (0.95 + 0.1 * _hash01(sd, 30 + slot))
+			a0 = TAU * float(slot) / 8.0 + 0.4 * _hash01(sd, 40 + slot)
+		else:
+			rad = rm * (2.0 + 0.7 * float(slot - 8)) * (0.9 + 0.2 * _hash01(sd, 30 + slot))
+			a0 = TAU * _hash01(sd, 50 + slot)
+		var omega := hur_vt(rad, rm, float(hp["vrot"]), float(hp["b"])) / rad
+		var ang := fposmod(a0 + sgn * omega * secs, TAU)
+		var pos := cen + Vector2(cos(ang), -sin(ang)) * rad
+		var cv := vel + Vector2(-sin(ang), -cos(ang)) * rad * omega * sgn
+		for gen in 2:
+			var t := abs_h - start_h(ev) + float(slot) * 0.37 * period + float(gen) * 0.5 * period
+			var pidx := int(floor(t / period))
+			var age := t - float(pidx) * period
+			var key := ((slot * 2 + gen) * 1024 + (pidx & 1023)) * 16
+			var cell := CloudDeck.storm_cell(CloudDeck.Genus.CB, age, sd, key, 1000.0, 11500.0, 1.0)
+			if cell.is_empty():
+				continue
+			cell["x_m"] = pos.x
+			cell["z_m"] = pos.y
+			cell["vx_ms"] = cv.x
+			cell["vz_ms"] = cv.y
+			cell["thunder"] = 1.0
+			out.append(cell)
+	if out.size() > CloudDeck.MAX_CELLS:
+		out.sort_custom(func(a: Dictionary, b2: Dictionary) -> bool:
+			return Vector2(float(a["x_m"]), float(a["z_m"])).distance_squared_to(at) \
+				< Vector2(float(b2["x_m"]), float(b2["z_m"])).distance_squared_to(at))
+		out.resize(CloudDeck.MAX_CELLS)
+	return out
+
+
+static func is_slow(kind: String) -> bool:
+	return bool((KINDS.get(kind, {}) as Dictionary).get("slow", false))
+
+
+static func makes_sea(kind: String) -> bool:
+	return bool((KINDS.get(kind, {}) as Dictionary).get("sea", false))

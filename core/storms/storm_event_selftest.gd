@@ -7,7 +7,7 @@ extends SceneTree
 ## ways), what it does at a point, and the CONTRACT with the weather: with no
 ## storm every number is the same bits, in one every reader sees the same storm.
 
-const EXPECTED_CHECKS := 143
+const EXPECTED_CHECKS := 178
 const H0 := 17758000.0
 
 var WS: GDScript = null
@@ -26,6 +26,7 @@ func _initialize() -> void:
 	_test_squall()
 	_test_squall_cells()
 	_test_tornado()
+	_test_hurricane()
 	StormOverlay.clear()
 	MicroclimateCorrections.clear()
 	WS.set("now_unix_override", -1.0)
@@ -545,3 +546,122 @@ func _test_tornado() -> void:
 		_near(cp.dot(Vector2(-d0.y, d0.x)), -3000.0, 1.0, "and 3 km to the left")
 		_ok(absf(float(cells[0]["vx_ms"]) - float(st0["vel"].x)) < 1e-6, "moving with the storm")
 	_ok(StormEvent.cells_at(ev, H0 - 30.0, Vector2.ZERO).is_empty(), "none before it is there")
+
+
+# ---- hurricane (slice 7a) -------------------------------------------------------
+func _hur(over: Dictionary = {}) -> Dictionary:
+	var c := {"kind": "hurricane", "arrives_abs_h": H0, "from_deg": 270.0, "speed_ms": 5.5, "peak_ms": 55.0,
+		"radius_m": 30000.0, "rain_mmh": 60.0, "miss_m": 0.0, "lat": 30.0}
+	c.merge(over, true)
+	return StormPlan.make(c, Vector2.ZERO)
+
+
+func _wmax(ev: Dictionary, h: float, rm: float) -> float:
+	var best := 0.0
+	var gx := -2.0 * rm
+	while gx <= 2.0 * rm:
+		var gz := -2.0 * rm
+		while gz <= 2.0 * rm:
+			best = maxf(best, (StormEvent.field_at(ev, gx, gz, h)["wind"] as Vector2).length())
+			gz += 2000.0
+		gx += 2000.0
+	return best
+
+
+func _test_hurricane() -> void:
+	var ev := _hur()
+	_ok(not ev.is_empty() and str(ev["kind"]) == "hurricane", "a hurricane record")
+	_near(StormEvent.hur_dp_hpa(55.0), 74.0, 2.0, "dp for 55 m/s by Atkinson & Holliday")
+	_near(StormEvent.hur_dp_hpa(95.0), 120.0, 0.001, "dp is capped at 120")
+	_near(float(ev["pressure_drop_hpa"]), StormEvent.hur_dp_hpa(55.0), 0.01, "the plan gives it the wind's fall")
+	_near(float(_hur({"pressure_drop_hpa": 40.0})["pressure_drop_hpa"]), 40.0, 0.001, "a named fall is kept")
+	var big := StormEvent.clean({"kind": "hurricane", "radius_m": 1.0e6, "peak_ms": 200.0,
+		"track": StormEvent.straight_track(H0, 0.0, 0.0, 270.0, 5.0, 100000.0)})
+	_near(float(big["radius_m"]), 120000.0, 0.001, "radius_m limited for a hurricane")
+	_near(float(big["peak_ms"]), 95.0, 0.001, "peak_ms limited for a hurricane")
+	# The centre is over the site at H0: the eye.
+	var c := StormEvent.field_at(ev, 0.0, 0.0, H0)
+	_ok((c["wind"] as Vector2).length() < 5.0, "calm at the centre", c["wind"])
+	_near(float(c["cover"]), 0.15, 0.01, "the eye opens the cloud deck")
+	_near(float(c["rain_mmh"]), 0.0, 0.001, "no rain in the eye")
+	_ok(float(c["rain_w"]) > 0.99 and float(c["cover_w"]) > 0.99 and float(c["w"]) > 0.99, "the eye is the storm's own")
+	var e := StormEvent.field_at(ev, 30000.0, 0.0, H0)
+	_ok(float(e["rain_mmh"]) >= 55.0, "heavy rain at the eyewall", e["rain_mmh"])
+	_near(float(e["cover"]), 1.0, 0.01, "closed cloud at the eyewall")
+	var wm := _wmax(ev, H0, 30000.0)
+	_ok(absf(wm - 55.0) <= 55.0 * 0.03, "the strongest wind is the peak, within 3 %", wm)
+	var wr := (StormEvent.field_at(ev, 0.0, 30000.0, H0)["wind"] as Vector2).length()
+	var wl := (StormEvent.field_at(ev, 0.0, -30000.0, H0)["wind"] as Vector2).length()
+	_ok(wr > wl + 5.0, "the right of the track is stronger", [wr, wl])
+	var evs := _hur({"lat": -30.0})
+	_ok(bool(evs.get("south", false)), "a southern record flags south")
+	var sr := (StormEvent.field_at(evs, 0.0, 30000.0, H0)["wind"] as Vector2).length()
+	var sl := (StormEvent.field_at(evs, 0.0, -30000.0, H0)["wind"] as Vector2).length()
+	_ok(sl > sr + 5.0, "reversed in the south", [sr, sl])
+	_ok((e["wind"] as Vector2).y < -20.0, "east of the centre the wind blows north", e["wind"])
+	_ok((StormEvent.field_at(evs, 30000.0, 0.0, H0)["wind"] as Vector2).y > 20.0, "south: east of the centre it blows south")
+	_ok(float(c["pressure_d_hpa"]) < -70.0, "the pressure is lowest in the eye", c["pressure_d_hpa"])
+	# A weak storm has no eye.
+	var weak := _hur({"peak_ms": 25.0})
+	var wc := StormEvent.field_at(weak, 0.0, 0.0, H0)
+	_near(float(wc["cover"]), 1.0, 0.01, "a weak storm has no eye in the sky")
+	_ok(float(wc["rain_mmh"]) > 10.0, "and rains in the middle", wc["rain_mmh"])
+	# Continuous along a line through it.
+	var prev := {}
+	var jw := 0.0
+	var jr := 0.0
+	var jc := 0.0
+	var jp := 0.0
+	var x := -400000.0
+	while x <= 400000.0:
+		var f := StormEvent.field_at(ev, x, 10000.0, H0)
+		if not prev.is_empty():
+			jw = maxf(jw, ((f["wind"] as Vector2) - (prev["wind"] as Vector2)).length())
+			jr = maxf(jr, absf(float(f["rain_mmh"]) - float(prev["rain_mmh"])))
+			jc = maxf(jc, absf(float(f["cover"]) - float(prev["cover"])))
+			jp = maxf(jp, absf(float(f["pressure_d_hpa"]) - float(prev["pressure_d_hpa"])))
+		prev = f
+		x += 500.0
+	_ok(jw < 3.0, "wind has no jump along a line", jw)
+	_ok(jr < 15.0, "rain has no jump", jr)
+	_ok(jc < 0.25, "cover has no jump", jc)
+	_ok(jp < 0.6, "pressure has no jump", jp)
+	# Bands: the rain between the eyewall and 5 Rm is not everywhere the same.
+	var lo := INF
+	var hi := 0.0
+	for i in 72:
+		var a := TAU * float(i) / 72.0
+		var rb := StormEvent.field_at(ev, 100000.0 * cos(a), 100000.0 * sin(a), H0)
+		lo = minf(lo, float(rb["rain_mmh"]))
+		hi = maxf(hi, float(rb["rain_mmh"]))
+	_ok(hi > lo + 8.0, "spiral bands round the storm", [lo, hi])
+	# Far away, and scrub purity.
+	_ok(float(StormEvent.field_at(ev, 2.0e6, 0.0, H0)["w"]) == 0.0, "calm far away")
+	_ok(float(StormEvent.field_at(ev, 800000.0, 0.0, H0).get("rain_w", 0.0)) == 0.0, "no rain weight 800 km out")
+	var f1 := StormEvent.field_at(ev, 12345.0, -6789.0, H0 + 3.0)
+	StormEvent.field_at(ev, 0.0, 0.0, H0 - 5.0)
+	var f2 := StormEvent.field_at(ev, 12345.0, -6789.0, H0 + 3.0)
+	_ok(f1["wind"] == f2["wind"] and f1["rain_mmh"] == f2["rain_mmh"] and f1["pressure_d_hpa"] == f2["pressure_d_hpa"], "scrub purity")
+	# Finite everywhere, junk too.
+	var fin := true
+	for pt in [Vector2(0, 0), Vector2(1, 0), Vector2(0.001, 0.001), Vector2(30000, 0), Vector2(1e5, -1e5), Vector2(NAN, 0.0)]:
+		var g := StormEvent.field_at(ev, pt.x, pt.y, H0)
+		fin = fin and is_finite((g["wind"] as Vector2).length()) and is_finite(float(g["rain_mmh"])) and is_finite(float(g["cover"]))
+	_ok(fin, "every number is finite")
+	# Towers.
+	var cn := 0
+	var cfin := true
+	for i in 12:
+		var cells := StormEvent.cells_at(ev, H0 + float(i) * 0.7 - 3.0, Vector2.ZERO)
+		cn = maxi(cn, cells.size())
+		for cell in cells:
+			cfin = cfin and is_finite(float(cell["x_m"])) and is_finite(float(cell["z_m"]))
+	_ok(cn >= 3 and cn <= CloudDeck.MAX_CELLS and cfin, "the eyewall has towers", cn)
+	# Through the overlay.
+	StormOverlay.set_events([ev], Vector2.ZERO)
+	_ok(StormOverlay.has_sea and StormOverlay.slow, "the overlay knows a sea storm that changes slowly")
+	var bf := func(_v: String) -> float: return NAN
+	_near(StormOverlay.apply("surface_pressure", 1013.0, H0, bf), 1013.0 - StormEvent.hur_dp_hpa(55.0), 3.0, "the pressure in the eye")
+	StormOverlay.set_events([_storm()], Vector2.ZERO)
+	_ok(not StormOverlay.has_sea and not StormOverlay.slow, "a wind storm makes no sea and keeps the fine step")
+	StormOverlay.clear()

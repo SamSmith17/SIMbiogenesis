@@ -203,7 +203,9 @@ func resolve_at(abs_hours: float) -> Dictionary:
 	var sw := StormOverlay.weight(abs_hours)
 	var key := int(round(abs_hours / MEMO_QUANTUM_H))
 	if sw > 0.0:
-		key = -int(round(abs_hours / MEMO_STORM_QUANTUM_H))
+		# A storm that changes over minutes (a hurricane) keeps a minute's key, not 2 s: days of 2 s keys
+		# would only churn the memo's cap. A passing front or vortex keeps the fine step.
+		key = -int(round(abs_hours / (MEMO_QUANTUM_H if StormOverlay.slow else MEMO_STORM_QUANTUM_H)))
 	if _memo.has(key):
 		return _memo[key]
 

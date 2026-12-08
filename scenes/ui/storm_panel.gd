@@ -130,7 +130,7 @@ func _now_h() -> float:
 
 ## Display unit of a choice: {f (display = internal x f), unit, step}.
 ## `p` = the choice's [least, most, ...]: a choice whose range is under 10 km is shown in metres / feet.
-static func disp(key: String, p: Array = []) -> Dictionary:
+static func disp(key: String, p: Array = [], as_radius: bool = false) -> Dictionary:
 	var metric := UnitsPref.metric()
 	if p.size() >= 3 and key in ["radius_m", "miss_m", "path_m"] and maxf(absf(float(p[0])), absf(float(p[1]))) <= 10000.0:
 		var m := (2.0 if key == "radius_m" else 1.0) * (1.0 if metric else 3.28084)
@@ -141,8 +141,10 @@ static func disp(key: String, p: Array = []) -> Dictionary:
 		"speed_ms", "peak_ms":
 			return {"f": 3.6 if metric else 2.23694, "unit": " km/h" if metric else " mph", "step": 1.0}
 		"radius_m":
-			# Shown as the width across: twice the radius.
-			return {"f": 2.0 / 1000.0 if metric else 2.0 / 1609.344, "unit": " km" if metric else " mi", "step": 1.0}
+			# Shown as the width across (twice the radius), unless the kind's own number is a radius
+			# (a hurricane's eyewall radius, tens of km: whole km / mi steps).
+			var k2 := 1.0 if as_radius else 2.0
+			return {"f": k2 / 1000.0 if metric else k2 / 1609.344, "unit": " km" if metric else " mi", "step": 1.0}
 		"miss_m":
 			return {"f": 1.0 / 1000.0 if metric else 1.0 / 1609.344, "unit": " km" if metric else " mi", "step": 1.0}
 	return {"f": 1.0, "unit": " mm/h", "step": 1.0}
@@ -157,12 +159,12 @@ func _build_params() -> void:
 	_vals = StormPlan.defaults(_kind)
 	for k: String in params:
 		var p: Array = params[k]
-		var d := disp(k, p)
+		var d := disp(k, p, bool(row.get("show_radius", false)))
 		var f := float(d["f"])
 		# Whole steps of the player's unit, or the slider reads 41 where the sentence says 40.
 		var lo := snappedf(float(p[0]) * f, float(d["step"]))
 		var hi := snappedf(float(p[1]) * f, float(d["step"]))
-		var tip := str(TIPS.get(k, ""))
+		var tip := str((row.get("tips", {}) as Dictionary).get(k, TIPS.get(k, "")))
 		var lab := str((row.get("labels", {}) as Dictionary).get(k, LABELS.get(k, k)))
 		var r := FormRow.slider(I18n.t(lab), minf(lo, hi), maxf(lo, hi),
 			float(_vals[k]) * f, float(d["step"]), str(d["unit"]),

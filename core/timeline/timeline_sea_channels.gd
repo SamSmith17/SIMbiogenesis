@@ -60,6 +60,10 @@ static func value_at(id: String, model: TwlModel, h: float, waves: Object = null
 				if str(t.get("id", "")).begins_with("surge_") and bool(t.get("enabled", true)):
 					s += TwlModel.eval_term(t, tu)
 					any = true
+			if model.storm_fn.is_valid():
+				# A storm's own rise (hurricane: air pressure and wind setup).
+				s += model.storm_at(h)
+				any = true
 			return s if any else NAN
 	return NAN
 

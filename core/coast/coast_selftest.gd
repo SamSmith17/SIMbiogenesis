@@ -13,7 +13,7 @@ extends SceneTree
 ##   Godot.exe --headless --path . --script core/coast/coast_selftest.gd
 
 ## A runtime error aborts a test function while PASS still prints: count.
-const EXPECTED_CHECKS := 233
+const EXPECTED_CHECKS := 240
 const TD := "res://core/coast/testdata/"
 
 var _pass := 0
@@ -26,6 +26,7 @@ func _initialize() -> void:
 	_test_year_seam()
 	_test_utc_rule()
 	_test_model()
+	_test_storm_fn()
 	_test_series_term()
 	_test_coops_parsers()
 	_test_marine_and_fit()
@@ -186,6 +187,28 @@ func _test_model() -> void:
 	_ok(m.tier() == "measured", "a disabled term does not count")
 	var mx := m.max_between(h, h + 25.0, 0.1)
 	_ok(mx >= m.level_at(h) and mx <= 1.324 + 2.0, "max over a day bounds the level (%.2f)" % mx)
+
+
+func _test_storm_fn() -> void:
+	var m := TwlModel.new()
+	m.zone_meridian_deg = -120.0
+	m.add(TwlModel.term_datum(1.0, "measured"))
+	m.add(TwlModel.term_offset(0.2))
+	var h := 17790000.0
+	var l0 := m.level_at(h)
+	var sig0 := m.signature()
+	m.storm_fn = func(_t: float) -> float: return 0.5
+	m.storm_sig = "a"
+	_near(m.level_at(h), l0 + 0.5, 1e-12, "a storm's rise adds to the level")
+	var b := m.breakdown_at(h)
+	_near(float((b["parts"] as Dictionary).get("storm", NAN)), 0.5, 1e-12, "and is its own part")
+	_near(float(b["total"]), l0 + 0.5, 1e-12, "in the total")
+	_ok(m.tier() == "simplified" and m.signature() != sig0, "tier simplified, signature moves")
+	_ok(m.max_between(h, h + 2.0, 0.5) >= l0 + 0.5 - 1e-9, "max_between sees it")
+	m.storm_fn = func(_t: float) -> float: return NAN
+	_ok(m.level_at(h) == l0, "a storm with no answer is nothing")
+	m.storm_fn = Callable()
+	_ok(m.level_at(h) == l0 and m.signature() == sig0 and m.tier() == "measured" and not (m.breakdown_at(h)["parts"] as Dictionary).has("storm"), "no storm: the same bits")
 
 
 func _test_series_term() -> void:
