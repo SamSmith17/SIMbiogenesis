@@ -5266,6 +5266,11 @@ func _setup_toast_ui() -> void :
 		var cshadow := CloudShadowMap.new()
 		cshadow.name = "CloudShadowMap"
 		add_child( cshadow )
+	# What stands between a low sun and those clouds: the weather and the mountains toward it (F-047 slice 5).
+	if get_node_or_null( "SunPath" ) == null :
+		var spath := SunPath.new()
+		spath.name = "SunPath"
+		add_child( spath )
 	# Where those clouds shade the hazy air toward the sun: the sun rays (F-047 slice 4).
 	if get_node_or_null( "SkyRays" ) == null :
 		var srays := SkyRays.new()

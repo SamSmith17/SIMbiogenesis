@@ -2025,6 +2025,9 @@ func _add_cloud_deck_readout(v: VBoxContainer) -> void:
 		var mn := SimSettingsController.main_node if is_instance_valid(SimSettingsController) else null
 		var drv := mn.get_node_or_null("CloudSky") if mn != null else null
 		lbl.text = str(drv.call("describe")) if drv != null and drv.has_method("describe") else ""
+		var path: Node = drv.get_parent().get_node_or_null("SunPath") if drv != null else null
+		if path != null and str(path.call("describe")) != "":
+			lbl.text += " " + str(path.call("describe"))
 	tick.timeout.connect(refresh)
 	lbl.visibility_changed.connect(refresh)
 	refresh.call()

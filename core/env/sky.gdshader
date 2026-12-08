@@ -104,6 +104,10 @@ group_uniforms clouds;
 	global uniform vec4 sky_flash_b;
 	global uniform sampler2D sky_ray_tex : repeat_enable, filter_linear; // the sun rays, round the sun (F-047 slice 4)
 	global uniform vec4 sky_ray_params;    // ( toward the sun as the rays were drawn, strength )
+	global uniform sampler2D sun_way_tex : repeat_disable, filter_linear; // the low sun's light each layer gets, round the camera (F-047 slice 5)
+	global uniform vec4 sun_way;           // ( toward the sun: east, south; how much it counts; is the weather out there known )
+	global uniform vec4 sun_way_h;         // that light 1, 3.5, 7 and 11 km up over the site
+	global uniform float sun_way_glow;     // and in the air toward the sun
 	uniform float clouds_scale : hint_range( 0.0, 4.0, 0.01 ) = 1.0;
 	uniform float clouds_cutoff : hint_range( 0.0, 1.0, 0.01 ) = 0.3;
 	uniform float clouds_fuzziness : hint_range( 0.0, 2.0, 0.01 ) = 0.5;
@@ -555,6 +559,9 @@ void sky()
 		// Horizon glare band around the sun's bearing — the brightest part of the show.
 		float _focus = clamp( 1.0 - pow( _sun_view_dist / 1.25, 2.0 ), 0.0, 1.0 );
 		_tw = mix( _tw, vec3( 1.0, 0.62, 0.26 ), clamp( _sunset_amount * _focus * 0.55 * _drama, 0.0, 1.0 ) );
+		// Cloud far off toward the sun takes the fire out of it and leaves a dull mauve.
+		if( cloud_detail >= 1 && sun_way_glow < 0.999 && !AT_CUBEMAP_PASS )
+			_tw = mix( mix( vec3( dot( _tw, vec3( 0.299, 0.587, 0.114 ) ) ), vec3( 0.36, 0.34, 0.42 ), 0.5 ) * 0.8, _tw, mix( 0.3, 1.0, sun_way_glow ) );
 		_sky_color = mix( _sky_color, _tw, _sunset_amount );
 	}
 
@@ -759,7 +766,7 @@ void sky()
 		{
 			float _aur = pow( max( 0.0, 1.0 - _sun_view_dist / 1.3 ), 2.5 );
 			vec3 _aur_col = mix( vec3( 0.85, 0.88, 0.95 ), sun_aureole_color, _sun_redden );
-			_aur *= sun_aureole * ( 0.30 + _sun_redden * 1.5 * twilight_drama ) * _atmos_illumination * _reveal_dim;
+			_aur *= sun_aureole * mix( 0.35, 1.0, cloud_detail >= 1 && !AT_CUBEMAP_PASS ? sun_way_glow : 1.0 ) * ( 0.30 + _sun_redden * 1.5 * twilight_drama ) * _atmos_illumination * _reveal_dim;
 			COLOR += _aur_col * _aur;
 		}
 

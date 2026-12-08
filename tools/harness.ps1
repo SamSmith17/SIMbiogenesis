@@ -84,7 +84,7 @@ $JunctionDirs = @("weather_cache", "veg_impostors", "veg_photocards", "shader_ca
 $MixedDirs = @("terrain_cache")    # top-level files copied, subdirs junctioned
 # Cache folders the game makes on first use. Made in the real folder too, or a run
 # keeps its own copy and throws it away (every run worked the drainage out again).
-$TerrainCacheDirs = @("drainage", "imagery_partial")
+$TerrainCacheDirs = @("drainage", "imagery_partial", "far")
 $SkipDirs = @("logs", "climelapses", "objectdb_snapshots")
 $LinkExt = @("*.glb", "*.gltf", "*.fbx", "*.stl", "*.mp3", "*.ogg", "*.wav")
 

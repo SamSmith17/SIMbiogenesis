@@ -34,6 +34,11 @@ var _rays := 1.0
 var _storm_km := 48.0
 var _storm_age := 0.95
 var _rays_out := ""
+## --way=<low>[,<mid>,<high>]: the cloud toward the sun 75 to 375 km off, 0..1 (SunPath); four values parted by ":" = the four places.
+var _way := ""
+## --ridge=<km high>@<km off>: a jagged range across the sun's way.
+var _ridge := ""
+var _path: SunPath = null
 var _cam_y := 1.7
 ## --flash=cloud|ground:<seed>[:<t>] lights the deck's cells, all but the first two at most, with that flash.
 var _flash := ""
@@ -59,6 +64,10 @@ func _initialize() -> void:
 			_sun_az = float(a.substr(9))
 		elif a.begins_with("--rays="):
 			_rays = float(a.substr(7))
+		elif a.begins_with("--way="):
+			_way = a.substr(6)
+		elif a.begins_with("--ridge="):
+			_ridge = a.substr(8)
 		elif a.begins_with("--rays-out="):
 			_rays_out = a.substr(11)
 		elif a.begins_with("--storm-km="):
@@ -168,6 +177,7 @@ func _run() -> void:
 	# The towers' noise volume (the game's CloudSkyDriver makes it on a worker).
 	mat.set_shader_parameter("cloud_noise3d", CloudNoise3D.make_texture(CloudNoise3D.build_images()))
 	var rays := _make_rays()
+	_make_path(to_sun)
 	var names: Array = _only if not _only.is_empty() else PRESETS
 	var sheet := Image.create(_views.size() * _cell.x, names.size() * _cell.y, false, Image.FORMAT_RGBA8)
 	var bearing := Vector3(to_sun.x, 0.0, to_sun.z).normalized()
@@ -249,6 +259,7 @@ func _run() -> void:
 			var dir := (d * cos(deg_to_rad(pitch)) + Vector3.UP * sin(deg_to_rad(pitch))).normalized()
 			cam.global_position = eye
 			cam.look_at(eye + dir * 100.0, Vector3.UP if absf(dir.y) < 0.99 else Vector3.FORWARD)
+			_draw_path(u, to_sun, eye)
 			_draw_rays(rays, u, to_sun, eye, mat)
 			if _flash != "":
 				_draw_flash(world, deck, eye)
@@ -278,13 +289,51 @@ func _make_rays() -> SkyRays:
 	return r
 
 
+## The game's own SunPath, drawn by hand: the light past the weather and the mountains toward the sun.
+func _make_path(to_sun: Vector3) -> void:
+	_path = SunPath.new()
+	root.add_child(_path)
+	_path.set_process(false)
+	if _ridge == "":
+		return
+	var p := _ridge.split("@")
+	var u := Vector2(to_sun.x, to_sun.z).normalized()
+	var g := PackedFloat32Array()
+	g.resize(FarTerrain.N * FarTerrain.N)
+	var rng := FastNoiseLite.new()
+	rng.frequency = 0.03
+	for r in FarTerrain.N:
+		for c in FarTerrain.N:
+			var q := Vector2(c + 0.5, r + 0.5) * (2.0 * FarTerrain.HALF_KM / FarTerrain.N) - Vector2.ONE * FarTerrain.HALF_KM
+			var off := absf(q.dot(u) - float(p[1]))
+			var side := q.dot(Vector2(-u.y, u.x))
+			g[r * FarTerrain.N + c] = 1000.0 * float(p[0]) * clampf(1.0 - off / 12.0, 0.0, 1.0) * clampf(0.6 + 1.2 * rng.get_noise_1d(side), 0.05, 1.3)
+	_path.far().call("_set_grid", g)
+
+
+func _draw_path(deck_u: Dictionary, sun: Vector3, eye: Vector3) -> void:
+	var way := []
+	if _way != "":
+		var four := _way.split(":")
+		for k in 4:
+			var v := four[mini(k, four.size() - 1)].split(",")
+			way.append(Vector4(float(SunwardSky.DIST_KM[k]), float(v[0]), float(v[1]) if v.size() > 1 else 0.0, float(v[2]) if v.size() > 2 else 0.0))
+	var la: PackedVector4Array = deck_u["cloud_layers_a"]
+	_path.draw({"alt": _sun_alt, "u": Vector2(sun.x, sun.z).normalized(), "cam": eye, "ground": 0.0, "terrain": _ridge != "",
+		"h": Vector3(la[0].y, la[1].y, la[2].y) * 0.001, "way": way, "known": 1.0 if _way != "" else 0.0}, SunPathMath.weight(_sun_alt))
+
+
 func _draw_rays(r: SkyRays, deck_u: Dictionary, sun: Vector3, eye: Vector3, mat: ShaderMaterial) -> void:
 	var dk := deck_u.duplicate()
 	dk["cloud_ground_y"] = 0.0
 	if not _layers:
 		dk["cloud_layers_a"] = mat.get_shader_parameter("cloud_layers_a")
 	var w: Variant = mat.get_shader_parameter("cirrus_direction")
-	r.draw({"deck": dk, "sun": sun, "cam": eye, "drift": mat.get_shader_parameter("cloud_layer_drift_m")},
+	var sky_tex: Texture2D = null
+	if _ridge != "":
+		var sk := FarTerrain.skyline_of(eye, 0.0, PackedFloat32Array(), 0, 0.0, _path.far().grid())
+		sky_tex = ImageTexture.create_from_image(Image.create_from_data(FarTerrain.SKY_N, 1, false, Image.FORMAT_RF, sk.to_byte_array()))
+	r.draw({"skyline": sky_tex, "deck": dk, "sun": sun, "cam": eye, "drift": mat.get_shader_parameter("cloud_layer_drift_m")},
 		float(w) if w != null else 0.2, Vector2.ONE,
 		_rays * SkyRayMath.strength(_sun_alt, _tier, false, 0.5, 1.0))
 

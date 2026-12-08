@@ -143,6 +143,10 @@ func place_shadows(main: Node, cam: Camera3D) -> void:
 	if shadow != null and shadow.has_method("set_camera"):
 		shadow.call("set_camera", cam)
 		shadow.call("redraw_now")
+	var path: Node = main.get_node_or_null("SunPath") if main != null else null
+	if path != null:
+		path.call("set_camera", cam)
+		path.call("redraw_now")
 	var rays: Node = main.get_node_or_null("SkyRays") if main != null else null
 	if rays != null:
 		rays.call("set_camera", cam)
@@ -223,6 +227,9 @@ func end(main: Node) -> void:
 	var shadow := main.get_node_or_null("CloudShadowMap")
 	if shadow != null and shadow.has_method("set_camera"):
 		shadow.call("set_camera", null)
+	var path := main.get_node_or_null("SunPath")
+	if path != null:
+		path.call("set_camera", null)
 	var rays := main.get_node_or_null("SkyRays")
 	if rays != null:
 		rays.call("set_camera", null)

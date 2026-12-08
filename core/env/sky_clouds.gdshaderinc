@@ -411,11 +411,29 @@ vec3 cl_low_sun_color( float alt_deg )
 	return mix( vec3( 0.90, 0.17, 0.13 ), c, smoothstep( 0.1, 1.7, alt_deg ) );
 }
 
+// How much of a low sun's light gets to layer `slot` of the deck at rel_km from the camera, past the clouds
+// and mountains far off toward the sun ( SunPath, F-047 slice 5 ).
+float cl_sun_way( int slot, vec2 rel_km )
+{
+	// mirror of SunPathMath.MAP_HALF_KM
+	vec2 at = vec2( dot( rel_km, sun_way.xy ), dot( rel_km, vec2( -sun_way.y, sun_way.x ) ) ) / 400.0 + 0.5;
+	return mix( 1.0, textureLod( sun_way_tex, clamp( at, 0.01, 0.99 ), 0.0 )[slot], sun_way.z );
+}
+
+// The same over the site, by height ( the towers ).
+float cl_sun_way_h( float h_km )
+{
+	// mirror of SunPathMath.TOWER_H
+	float w = mix( sun_way_h.x, sun_way_h.y, smoothstep( 1.0, 3.5, h_km ) );
+	w = mix( w, sun_way_h.z, smoothstep( 3.5, 7.0, h_km ) );
+	return mix( 1.0, mix( w, sun_way_h.w, smoothstep( 7.0, 11.0, h_km ) ), sun_way.z );
+}
+
 // The sun's light on cloud h_km above the ground: ( its colour, how much of it arrives ).
 vec4 cl_tw_sun( float h_km, float sun_alt_deg )
 {
 	float alt_c = sun_alt_deg + cl_sunlit_depression_deg( h_km );
-	float sunlit = smoothstep( 0.0, 3.0, alt_c );
+	float sunlit = smoothstep( 0.0, 3.0, alt_c ) * cl_sun_way_h( h_km );
 	float red_c = 1.0 - smoothstep( 0.0, 16.0, alt_c );
 	vec3 sun_col = mix( vec3( 1.0, 0.98, 0.95 ), vec3( 1.0, 0.60, 0.32 ), red_c );
 	sun_col = mix( sun_col, vec3( 0.96, 0.38, 0.30 ), smoothstep( 0.75, 1.0, red_c ) );
@@ -908,7 +926,7 @@ vec4 cl_tower_finish( vec4 tw, vec2 th, float mu, vec3 sun_dir, vec3 sky_color, 
 	vec3 body = tw.rgb;
 	float sun_alt_deg = degrees( asin( clamp( sun_dir.y, -1.0, 1.0 ) ) );
 	// A tall cloud keeps the sun after the ground has lost it.
-	float sunlit = smoothstep( 0.0, 3.0, sun_alt_deg + cl_sunlit_depression_deg( h + 3.0 ) );
+	float sunlit = smoothstep( 0.0, 3.0, sun_alt_deg + cl_sunlit_depression_deg( h + 3.0 ) ) * cl_sun_way_h( h + 3.0 );
 	float after_sunset = 1.0 - smoothstep( 0.0, 0.1, sun_dir.y );
 	body = mix( body, sky_color, clamp( night_amount, 0.0, 0.98 ) * ( 1.0 - 0.8 * sunlit * after_sunset ) );
 	body = mix( body, storm_cloud_color, clouds_weight * 0.25 );
@@ -1286,7 +1304,8 @@ vec3 clouds_layered( vec3 col, vec3 eye, vec3 cam_pos, vec3 sun_dir, vec3 sky_co
 		// Cloud further toward the sun still has it when cloud overhead has lost it (a degree
 		// every 111 km), so the light leaves the sky from the far side.
 		float alt_c = sun_alt_deg + cl_sunlit_depression_deg( h_base ) + dot( rel_km, sun_u ) / 111.2;
-		float sunlit = smoothstep( 0.0, 3.0, alt_c );
+		float way = sun_way.z > 0.001 ? cl_sun_way( slot, rel_km ) : 1.0;
+		float sunlit = smoothstep( 0.0, 3.0, alt_c ) * way;
 		float direct = sunlit * lit_above;
 		float red_c = 1.0 - smoothstep( 0.0, 16.0, alt_c );
 		vec3 sun_col = mix( vec3( 1.0, 0.98, 0.95 ), vec3( 1.0, 0.60, 0.32 ), red_c );
@@ -1316,13 +1335,14 @@ vec3 clouds_layered( vec3 col, vec3 eye, vec3 cam_pos, vec3 sun_dir, vec3 sky_co
 			// The shaded underside: a dark slate blue against the sky it hangs in.
 			vec3 slate = sky_lum * mix( vec3( 0.34, 0.39, 0.52 ), vec3( 0.14, 0.17, 0.255 ), clamp( shape.y * 0.7 + dark * 0.5, 0.0, 1.0 ) );
 			slate += cl_low_sun_color( alt_c ) * ( 0.04 * sun_side * sunlit );
-			float lit_low = smoothstep( 0.0, 0.9, alt_c );
+			float lit_low = smoothstep( 0.0, 0.9, alt_c ) * way;
 			if( lit_low > 0.0 && shape.x * opacity * seen > 0.03 )
 			{
 				// Stretches of light and shadow, drawn out along the light.
 				vec2 pw = base_km + rel_km;
 				vec2 pl = vec2( dot( pw, sun_u ) * 0.035, dot( pw, vec2( -sun_u.y, sun_u.x ) ) * 0.16 );
-				float open = open_below * mix( 1.0, 0.45, smoothstep( 0.8, 1.0, cover ) );
+				// A closed deck is lit from its open edge, and that the weather toward the sun knows.
+				float open = open_below * mix( 1.0, mix( 0.45, 0.9 * way, sun_way.w * sun_way.z ), smoothstep( 0.8, 1.0, cover ) );
 				float z = cl_broad( 49, pl );
 				// Thick cloud hangs in the shadow of its neighbours first; thin cloud glows.
 				float reach = smoothstep( -0.55, 0.8, z + 2.0 * ( open - 0.55 ) + 1.5 * ( 0.45 - shape.y ) * ( 1.0 - ice ) );

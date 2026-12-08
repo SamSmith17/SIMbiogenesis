@@ -572,6 +572,22 @@ sky_ray_params={
 "type": "vec4",
 "value": Vector4(0, 1, 0, 0)
 }
+sun_way_tex={
+"type": "sampler2D",
+"value": ""
+}
+sun_way={
+"type": "vec4",
+"value": Vector4(0, 1, 0, 0)
+}
+sun_way_h={
+"type": "vec4",
+"value": Vector4(1, 1, 1, 1)
+}
+sun_way_glow={
+"type": "float",
+"value": 1.0
+}
 sky_flash_a={
 "type": "vec4",
 "value": Vector4(0, 0, 0, 0)

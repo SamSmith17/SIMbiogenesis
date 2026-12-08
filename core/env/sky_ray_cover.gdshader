@@ -19,6 +19,9 @@ uniform float cirrus_direction = 0.2;
 global uniform float cloud_evolve_km;
 uniform vec3 cam_pos = vec3( 0.0 );
 uniform vec3 sun_dir = vec3( 0.0, 1.0, 0.0 );
+// The skyline: its height over level in degrees, by bearing from north ( FarTerrain ); ridge = how much it counts.
+uniform sampler2D skyline_tex : repeat_enable, filter_linear;
+uniform float ridge = 0.0;
 
 #include "res://core/env/sky_noise_value.gdshaderinc"
 #include "res://core/env/sky_clouds_cover.gdshaderinc"
@@ -111,6 +114,12 @@ void fragment()
 				open *= 1.0 - 0.6 * ( 1.0 - smoothstep( 0.6 * b.z, b.z, d ) ) * ( 2.0 - clamp( life, 1.0, 2.0 ) );
 			}
 		}
+	}
+	// Mountains stand in the light too: every way that ends on one.
+	if( ridge > 0.0 )
+	{
+		float sky_deg = textureLod( skyline_tex, vec2( atan( eye.x, -eye.z ) / 6.28318530718 + 0.001953, 0.5 ), 0.0 ).r;
+		open *= 1.0 - ridge * ( 1.0 - smoothstep( -0.3, 0.3, el_deg - sky_deg ) ) * smoothstep( 0.1, 0.8, sky_deg );
 	}
 	COLOR = vec4( clamp( 1.0 - open, 0.0, 1.0 ), 0.0, 0.0, 1.0 );
 }

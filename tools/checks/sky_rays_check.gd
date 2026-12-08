@@ -94,9 +94,12 @@ func run(main: Node, _harness: Node) -> Dictionary:
 	await _frames(tree, 4)
 	_ok(float(rays.state()["strength"]) == 0.0, "the setting at 0 turns them off")
 	main.call("set_sun_ray_strength", 1.0)
+	# Uneven mountains before the sun throw rays of their own (sun_path_check).
+	rays.override = {"ridges": false}
 	await _force_clear(tree, drv)
 	await _frames(tree, 8)
 	_ok(float(rays.state()["strength"]) == 0.0, "an empty sky has none")
+	rays.override = {}
 	await _force(tree, main, drv, solar, deck)
 	main.set("month", 6)
 	main.set("day_time", 12.5)

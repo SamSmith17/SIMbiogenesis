@@ -13492,7 +13492,7 @@ weather (6b). Phase 7 (the SunshineClouds2 add-on as an Ultra mode) was tried st
     `--sunset-baseline-shader=` for the cost):
     `tools\harness.ps1 -World walton -RunScript res://tools/checks/sunset_look_check.gd -Label sunset -Timeout 900`.
     ⚠ `_hour_for_altitude` is NAN when the sun never gets that high: a NAN `day_time` hangs the whole game.
-  - Not built: the sky toward the sun from a second weather point, a warm tint on the ground.
+  - Not built: a warm tint on the ground.
 
 - **Soft edges and wave clouds (F-047 slice 3, 2026-12-07).**
   - **Edges.** Cumulus, stratocumulus and altocumulus have one or two octaves more (`cl_broad`, four lattice values,
@@ -13528,9 +13528,34 @@ weather (6b). Phase 7 (the SunshineClouds2 add-on as an Ultra mode) was tried st
     most 20 times a second). 0 at cloud detail 0, under the clear-sky override and under --headless.
   - Settings -> Environment -> "Sun rays" (`Main.sun_ray_strength`). Videos: `ClimelapseSkyDirector.place_shadows`.
   - Cost: the read is +0.03 to +0.09 ms GPU at 1080p. Drawing the map itself was not measured.
-  - Not built: ridges in the map, the sky toward the sun from a second weather point (slice 5).
+  - Mountains in the map and the weather toward the sun: "The way to the sun" below.
   - Gates: `Godot.exe.exe --headless --path . --script core/env/sky_ray_selftest.gd` (41; --import first) and
     `tools\harness.ps1 -World walton -RunScript res://tools/checks/sky_rays_check.gd -Label sky_rays -Timeout 600`.
+
+- **The way to the sun (F-047 slice 5, 2026-12-07).** A low sun's light crosses hundreds of km before it reaches a cloud
+  here. What stands there decides whether an evening burns or stays grey.
+  - **`SunPathMath`** (`core/env/`, pure): the ray from a cloud back to the sun, z(d) = h + d tan(alt) + d^2 / 2R. It passes
+    the low, mid and high cloud out there (fading by `REACH_*`, estimates) and the mountains. `sun_path_map.gdshader` is
+    its mirror.
+  - **`SunPath`** (Main child "SunPath"): a 64 x 64 map over 400 km, one colour channel per deck layer, drawn UPDATE_ONCE
+    only when something moved. Globals `sun_way_tex`, `sun_way`, `sun_way_h` (for towers), `sun_way_glow` (the horizon's
+    fire). Counts under 12 degrees of sun, fully under 5. Nothing at cloud detail 0, under the clear-sky override or
+    headless.
+  - **`SunwardSky` / `SunwardSkyService`** (`core/weather/`): cloud cover 75, 150, 250 and 375 km toward the sunrise and
+    the sunset, from Open-Meteo (live window, else the archive's month), cached in `weather_cache/sunward/`, gated by
+    `SimkitMode.blocks("sunward_sky")`. Used only where the deck comes from the weather. Not known = an open way.
+  - **`FarTerrain`** (child of SunPath): the highest ground per 4 km cell out to 320 km from Terrarium tiles, cached in
+    `terrain_cache/far/`. It shades the clouds, and its skyline from the camera cuts the sun rays (`SkyRays`: uneven
+    mountains throw rays in a clear sky too; `rays.override = {"ridges": false}` turns that off).
+  - A failed request is tried again after 15 s, then twice as long each time (`FarTerrain.retry_s`). TLS handshakes fail
+    now and then when several start at once: never wait minutes after a first failure.
+  - It only lights clouds: no cloud forms over a mountain, and the sim never reads any of it.
+  - Settings -> Environment -> Clouds' readout says what is toward the sun. `path.override` {"way", "terrain", "sun"} for checks.
+  - Cost: reading it +0.0 to +0.1 ms GPU at 1080p; a redraw is ~1 ms of script, at most ten a second.
+  - Not built: the low sun's tint on the ground, the way's weather on any bearing but the sunrise's and the sunset's.
+  - Gates: `Godot.exe.exe --headless --path . --script core/env/sun_path_selftest.gd` (60; --import first) and
+    `tools\harness.ps1 -World walton -RunScript res://tools/checks/sun_path_check.gd -Label sun_path -Timeout 700` (at
+    Walton the Cascades shade a low deck at sunrise; the coast range does nothing at sunset).
 
 - **Storms: shape, life and lightning (2026-12-07).**
   - **Life** (`CloudDeck.storm_cell(genus, age, site_seed, key, lcl, trop, intensity)`, pure in the age and the seed):

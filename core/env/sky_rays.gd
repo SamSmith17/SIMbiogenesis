@@ -146,7 +146,12 @@ func _poll() -> void:
 		for k in CloudShadowMath.DECK_KEYS:
 			if pu.has(k):
 				deck[k] = pu[k]
-	if not has_cloud(deck):
+	var path: SunPath = main.get_node_or_null("SunPath")
+	var skyline: Texture2D = path.far().skyline_texture() if path != null and bool(override.get("ridges", true)) else null
+	if path != null:
+		# Little comes through where cloud far off stands in the sun's way.
+		_strength *= lerpf(0.25, 1.0, float(path.state()["glow"]))
+	if not has_cloud(deck) and (skyline == null or not SkyRayMath.ridges_matter(path.far().skyline(), sun)):
 		_strength = 0.0
 		_publish(0.0)
 		return
@@ -159,7 +164,7 @@ func _poll() -> void:
 		drift = (dv as PackedVector2Array).duplicate()
 	if drift.size() < 3:
 		drift = PackedVector2Array([Vector2.ZERO, Vector2.ZERO, Vector2.ZERO])
-	var now := {"t": Time.get_ticks_msec() * 0.001, "sun": sun, "drift": drift, "deck": deck,
+	var now := {"t": Time.get_ticks_msec() * 0.001, "sun": sun, "drift": drift, "deck": deck, "skyline": skyline,
 		"cam": cam.global_position if cam != null else Vector3.ZERO}
 	if _armed_frame < 0 and SkyRayMath.needs_update(_prev, now):
 		PerfSpan.begin("sky_rays")
@@ -193,6 +198,10 @@ func draw(now: Dictionary, wind: float, tune: Vector2, strength: float) -> void:
 	_cover_mat.set_shader_parameter("cloud_wave_tune", tune)
 	_cover_mat.set_shader_parameter("cam_pos", now["cam"])
 	_cover_mat.set_shader_parameter("sun_dir", now["sun"])
+	var skyline: Texture2D = now.get("skyline", null)
+	_cover_mat.set_shader_parameter("ridge", SkyRayMath.RIDGE if skyline != null else 0.0)
+	if skyline != null:
+		_cover_mat.set_shader_parameter("skyline_tex", skyline)
 	_cover_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 	_map_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 	_armed_frame = Engine.get_frames_drawn()
