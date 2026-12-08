@@ -119,6 +119,9 @@ const WIND_DAMAGE_ONSET_MS := 17.0
 const WIND_DAMAGE_FULL_MS := 25.0
 const GUST_DAMAGE_ONSET_MS := 22.0
 const GUST_DAMAGE_FULL_MS := 33.0
+## Severity over which a damaging-winds event's LOOK floor eases in (see
+## _profile_damaging_winds; HazardState wind_look_floor_ms).
+const LOOK_FLOOR_RAMP_SEV := 0.2
 
 ## Heat severity is measured against the SITE's own threshold, not an absolute:
 ## 38 C is a heatwave in Portland and an ordinary Tuesday in Phoenix. The
@@ -514,6 +517,12 @@ static func _profile_damaging_winds(sev: float) -> Dictionary:
 	s["wind_mult"] = lerpf(1.0, 2.6, sev)
 	s["gust_mult"] = lerpf(1.0, 3.0, sev)
 	s["turbulence"] = sev
+	# The LOOK floor (trees and flying leaves only): the wind and gust this
+	# severity MEANS by the evaluator's own thresholds, eased in over the first
+	# LOOK_FLOOR_RAMP_SEV of severity so it never switches on.
+	var look := smoothstep(0.0, LOOK_FLOOR_RAMP_SEV, sev)
+	s["wind_look_floor_ms"] = lerpf(WIND_DAMAGE_ONSET_MS, WIND_DAMAGE_FULL_MS, sev) * look
+	s["gust_look_floor_ms"] = lerpf(GUST_DAMAGE_ONSET_MS, GUST_DAMAGE_FULL_MS, sev) * look
 	s["visibility_m"] = lerpf(HazardState.CLEAR_VISIBILITY_M, 9000.0, sev)
 	s["haze_strength"] = 0.12 * sev
 	s["haze_color"] = Color(0.60, 0.62, 0.66)

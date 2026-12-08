@@ -25,6 +25,78 @@ var _target_speed := CALM_SPEED_MS
 var _target_gust := 0.0
 var _target_dir := Vector2(0.0, 1.0)
 
+## Wind you can see (F-048 slice 4, VegWindLook). Where the gust field has
+## travelled to: integrated here every frame at the wind's own speed (never
+## speed x TIME, which jumps when the speed changes), wrapped to the field's
+## period, still while the world is paused, and published as the shader
+## global `veg_gust_drift` (project.godot [shader_globals]).
+const GUST_GLOBAL := &"veg_gust_drift"
+var _gust_drift := Vector2.ZERO
+var _gust_pushed := Vector2(INF, INF)
+var _paused := false
+var _main_wr: WeakRef = null
+var _pushes := 0
+## The gust speed (m/s) behind _current_gust, kept for readers (the debris).
+var _target_gust_ms := CALM_SPEED_MS
+var _look_floor := Vector2.ZERO
+
+## Checks: {speed, gust, from_deg} (m/s, m/s, degrees the wind comes FROM)
+## replaces the weather, the hazard and the microclimate, and is taken at once
+## (no easing). {} hands the wind back. Use set_override().
+var override := {}
+
+
+func set_override(o: Dictionary) -> void:
+	override = o.duplicate()
+	_poll_weather()
+	if not override.is_empty():
+		_current_speed = _target_speed
+		_current_gust = _target_gust
+		_current_dir = _target_dir
+	_push_uniforms()
+
+
+## What was last pushed to the vegetation materials, and the gust field.
+func state() -> Dictionary:
+	return {
+		"speed_ms": _current_speed,
+		"gust_intensity": _current_gust,
+		"gust_ms": _current_speed * (1.0 + _current_gust),
+		"target_speed_ms": _target_speed,
+		"target_gust_ms": _target_gust_ms,
+		"direction": _current_dir,
+		"drift": _gust_drift,
+		"look_floor": _look_floor,
+		"paused": _paused,
+		"override": not override.is_empty(),
+		"materials": _materials.size(),
+		"pushes": _pushes,
+	}
+
+
+func _main() -> Node:
+	var m: Node = _main_wr.get_ref() as Node if _main_wr != null else null
+	if m != null and is_instance_valid(m):
+		return m
+	var tree := get_tree()
+	if tree == null:
+		return null
+	m = tree.get_first_node_in_group("main_scene")
+	_main_wr = weakref(m) if m != null else null
+	return m
+
+
+## Carries the gust field downwind. Every frame: at 20 m/s a 4 Hz step would
+## move it 4 m at a time.
+func _step_gust(delta: float) -> void:
+	var m := _main()
+	_paused = m != null and SimFxRate.is_paused(m)
+	if not _paused:
+		_gust_drift = VegWindLook.step_drift(_gust_drift, _current_dir, _current_speed, delta)
+	if _gust_drift != _gust_pushed:
+		_gust_pushed = _gust_drift
+		RenderingServer.global_shader_parameter_set(GUST_GLOBAL, _gust_drift)
+
 
 func clear_registered_materials() -> void:
 	_materials.clear()
@@ -77,6 +149,7 @@ func _process(delta: float) -> void:
 	_current_dir = _current_dir.lerp(_target_dir, step)
 	if _current_dir.length_squared() > 1e-6:
 		_current_dir = _current_dir.normalized()
+	_step_gust(delta)
 	if _accum < UPDATE_INTERVAL:
 		return
 	_accum = 0.0
@@ -85,10 +158,16 @@ func _process(delta: float) -> void:
 
 
 func _poll_weather() -> void:
-	var tree := get_tree()
-	if tree == null:
+	if not override.is_empty():
+		var o_speed := maxf(float(override.get("speed", CALM_SPEED_MS)), 0.0)
+		var o_gust := maxf(float(override.get("gust", o_speed)), o_speed)
+		_look_floor = Vector2.ZERO
+		_target_speed = o_speed
+		_target_gust_ms = o_gust
+		_target_gust = clampf((o_gust - o_speed) / maxf(o_speed, 2.0), 0.0, 1.0)
+		_target_dir = WindMath.downwind_xz(float(override.get("from_deg", NAN)))
 		return
-	var main: Node = tree.get_first_node_in_group("main_scene")
+	var main := _main()
 	if main == null:
 		return
 	var month := int(main.get("month")) if main.get("month") != null else 6
@@ -113,6 +192,7 @@ func _poll_weather() -> void:
 	# 2.6×/3.0× and finally reaches the canopy. Pure rule + rationale:
 	# WindMath.apply_hazard_wind (selftest-pinned). The existing LERP_SPEED
 	# easing above ramps a storm in rather than snapping.
+	_look_floor = Vector2.ZERO
 	var xw := get_node_or_null("/root/ExtremeWeather")
 	if xw != null and xw.has_method("current"):
 		var hz: Variant = xw.call("current")
@@ -120,6 +200,14 @@ func _poll_weather() -> void:
 			var sg := WindMath.apply_hazard_wind(speed, gust, hz)
 			speed = sg.x
 			gust = sg.y
+			# The hazard's LOOK floor: a damaging-winds event (or its preview)
+			# on a still day must still bend the trees (VegWindLook). blank()
+			# carries 0 = identity.
+			var fl := VegWindLook.apply_look_floor(speed, gust, hz)
+			_look_floor = Vector2(float((hz as Dictionary).get("wind_look_floor_ms", 0.0)),
+				float((hz as Dictionary).get("gust_look_floor_ms", 0.0)))
+			speed = fl.x
+			gust = fl.y
 	# The site's microclimate VISUAL wind (a calibrated "the playa blows harder
 	# than the data says" look). Physics wind corrections are already inside
 	# WeatherService.wind_speed_ms above; this is the visual-only multiplier.
@@ -134,6 +222,7 @@ func _poll_weather() -> void:
 	var gust_excess := maxf(gust - speed, 0.0)
 	_target_gust = clampf(gust_excess / maxf(speed, 2.0), 0.0, 1.0)
 	_target_speed = speed
+	_target_gust_ms = maxf(gust, speed)
 
 	var from_deg := NAN
 	if WeatherService.has_method("wind_direction_deg"):
@@ -147,6 +236,7 @@ static func _downwind_xz(from_deg: float) -> Vector2:
 
 func _push_uniforms() -> void:
 	var dir := _current_dir
+	_pushes += 1
 	var i := 0
 	while i < _materials.size():
 		var sm := _materials[i]

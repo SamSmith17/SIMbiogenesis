@@ -84,6 +84,8 @@ uniform vec3 autumn_orange : source_color = vec3(0.93, 0.45, 0.06);
 uniform vec3 autumn_hot : source_color = vec3(0.80, 0.13, 0.04);
 uniform vec3 bud_color : source_color = vec3(0.55, 0.78, 0.24);
 
+// The passing gust as a lighter band (VegWindLook sheen), from the vertex stage.
+varying float v_wind_sheen;
 varying float v_view_dist;
 varying vec3 v_world_pos;
 varying vec3 v_inst_pos;
@@ -148,7 +150,9 @@ void vertex() {
 	VERTEX = veg_growth_apply(VERTEX, g_st.x, g_st.y,
 		veg_growth_generation(g_gen, INSTANCE_CUSTOM.w));
 	float vert_phase = dot(VERTEX, vec3(17.3, 31.1, 11.7)) + inst_pos.x * 3.7 + inst_pos.z * 5.1;
-	VERTEX = apply_vegetation_wind(VERTEX, inst_pos, top_mask, vert_phase);
+	float wind_sheen;
+	VERTEX = apply_vegetation_wind(VERTEX, inst_pos, mat3(MODEL_MATRIX), top_mask, vert_phase, wind_sheen);
+	v_wind_sheen = wind_sheen;
 	vec3 world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_view_dist = length((VIEW_MATRIX * vec4(world_pos, 1.0)).xyz);
 	v_world_pos = world_pos;
@@ -317,6 +321,8 @@ void fragment() {
 		snow_rough = mix(roughness_value, 0.6, snow_mask);
 	}
 
+	// A gust passing over: leaf undersides flash lighter (0 in ordinary wind).
+	albedo = vwl_sheen_lift(albedo, v_wind_sheen);
 	albedo *= 1.0 - night_factor * night_darkness;
 
 	float haze_amount = dist_t * haze_strength * (1.0 - night_factor) * veg_haze_mul;

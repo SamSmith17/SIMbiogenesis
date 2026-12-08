@@ -9970,7 +9970,7 @@ func _floor_moss_effective() -> float:
 var _veg_hidden := false
 var _veg_hide_poll := 0.0
 const VEG_ROOT_NAMES: Array[String] = ["Vegetation", "AutoVegetation",
-	VegDeadwood.ROOT_NAME, "VegLeafFall"]
+	VegDeadwood.ROOT_NAME, "VegLeafFall", "VegWindDebris"]
 
 
 func show_vegetation() -> bool:
@@ -10098,6 +10098,54 @@ func forest_trees_within(x: float, z: float, radius_m: float) -> int:
 	return n
 
 
+## Trees within `radius_m` by kind: {trees, broadleaf, conifer} (trees also
+## counts hero trees, whose kind is not known). For the wind debris
+## (VegWindDebris): what is in the air depends on what grows here. The same
+## bbox pass as forest_trees_within; asked every couple of seconds at most.
+func forest_census_within(x: float, z: float, radius_m: float) -> Dictionary:
+	var r2 := radius_m * radius_m
+	var broad := 0
+	var conifer := 0
+	var bulks: Array = []
+	if _vegetation_layer != null:
+		bulks.append(_vegetation_layer.bulk)
+	if _auto_veg_layer != null and _terrain_config().show_auto_vegetation:
+		bulks.append(_auto_veg_layer.bulk)
+	for b in bulks:
+		for species in (b as Dictionary):
+			var fam := VegSpeciesCatalog.mesh_family(str(species))
+			if fam != "pine" and fam != "deciduous":
+				continue
+			var recs: Variant = (b as Dictionary)[species]
+			if not (recs is Array):
+				continue
+			var n := 0
+			for rec in (recs as Array):
+				if not (rec is Dictionary):
+					continue
+				var dx := float((rec as Dictionary).get("x", 0.0)) - x
+				if dx > radius_m or dx < -radius_m:
+					continue
+				var dz := float((rec as Dictionary).get("z", 0.0)) - z
+				if dz > radius_m or dz < -radius_m:
+					continue
+				if dx * dx + dz * dz <= r2:
+					n += 1
+			if fam == "pine":
+				conifer += n
+			else:
+				broad += n
+	var hero := 0
+	if _vegetation_layer != null:
+		for h in _vegetation_layer.hero:
+			if h is Dictionary:
+				var dx := float((h as Dictionary).get("x", 0.0)) - x
+				var dz := float((h as Dictionary).get("z", 0.0)) - z
+				if dx * dx + dz * dz <= r2:
+					hero += 1
+	return {"trees": broad + conifer + hero, "broadleaf": broad, "conifer": conifer}
+
+
 
 func push_vegetation_undo(label: String = "") -> void:
 	if _vegetation_layer == null:
@@ -10202,6 +10250,27 @@ func _ensure_leaf_fall() -> void:
 	if _main.get("graphics_quality") != null:
 		vq = int(_main.get("graphics_quality"))
 	_leaf_fall.set_enabled(bool(RenderProfile.veg_profile(vq).get("leaf_fall", false)))
+	_ensure_wind_debris(terrain, vq)
+
+
+## F-048 slice 4: leaves and twigs in the air in strong wind. One node per map
+## beside the leaf fall, under Terrain so "Show vegetation" hides it too; the
+## graphics tier gates it (RenderProfile.veg_profile "wind_debris").
+var _wind_debris: VegWindDebris = null
+
+
+func _ensure_wind_debris(terrain: Node3D, quality: int) -> void:
+	if _wind_debris == null or not is_instance_valid(_wind_debris):
+		_wind_debris = VegWindDebris.new()
+		_wind_debris.name = "VegWindDebris"
+		terrain.add_child(_wind_debris)
+		_wind_debris.visible = not _veg_hidden
+	_wind_debris.bind_loader(self)
+	_wind_debris.set_enabled(bool(RenderProfile.veg_profile(quality).get("wind_debris", false)))
+
+
+func wind_debris() -> VegWindDebris:
+	return _wind_debris
 
 
 ## Phase 4: graphics preset changed. Re-scatter when the tier moved a

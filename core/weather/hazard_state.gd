@@ -85,6 +85,13 @@ static func blank() -> Dictionary:
 		"particle_kind": "",       # "" | "dust" (wildfire smoke deliberately emits none — see hazard_evaluators.gd)
 		"particle_density": 0.0,
 		"turbulence": 0.0,
+		# LOOK ONLY (F-048 slice 4): the least wind / gust, m/s, the plants and
+		# flying leaves are drawn at while this hazard stands. wind_mult is a
+		# multiplier, so a storm on a 2 m/s day was a 5 m/s breeze in the
+		# trees. 0 = none. Read by VegetationWindDriver (VegWindLook
+		# .apply_look_floor) and nothing else: never energy, turbines or people.
+		"wind_look_floor_ms": 0.0,
+		"gust_look_floor_ms": 0.0,
 		# --- energy ---
 		"dni_factor": 1.0,
 		"dhi_boost": 0.0,          # scattered light RISES as direct beam collapses
@@ -191,6 +198,10 @@ static func combine(a: Dictionary, b: Dictionary) -> Dictionary:
 	out["particle_kind"] = str(pdom.get("particle_kind", ""))
 	out["particle_density"] = maxf(pa, pb)
 	out["turbulence"] = maxf(float(a.get("turbulence", 0.0)), float(b.get("turbulence", 0.0)))
+	out["wind_look_floor_ms"] = maxf(
+		float(a.get("wind_look_floor_ms", 0.0)), float(b.get("wind_look_floor_ms", 0.0)))
+	out["gust_look_floor_ms"] = maxf(
+		float(a.get("gust_look_floor_ms", 0.0)), float(b.get("gust_look_floor_ms", 0.0)))
 
 	out["dni_factor"] = float(a.get("dni_factor", 1.0)) * float(b.get("dni_factor", 1.0))
 	out["ghi_factor"] = float(a.get("ghi_factor", 1.0)) * float(b.get("ghi_factor", 1.0))

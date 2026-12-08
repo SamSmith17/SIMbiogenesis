@@ -20,6 +20,7 @@ render_mode unshaded, cull_disabled;
 #include "res://vegetation/leaf_phenology.gdshaderinc"
 #include "res://vegetation/veg_growth.gdshaderinc"
 #include "res://core/env/cloud_shadow.gdshaderinc"
+#include "res://vegetation/veg_wind_look.gdshaderinc"
 
 uniform sampler2D atlas_tex : source_color, filter_linear_mipmap, repeat_disable;
 uniform sampler2D mask_tex : filter_linear, repeat_disable, hint_default_black;
@@ -75,6 +76,8 @@ varying vec3 v_origin;
 varying float v_rel_yaw;
 varying float v_elev;
 varying float v_growth_leaf;
+// The passing gust as a lighter band (VegWindLook sheen), from the vertex stage.
+varying float v_wind_sheen;
 
 float hash21(vec2 p) {
 	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
@@ -116,24 +119,39 @@ void vertex() {
 			}
 		}
 	}
-	// Distant sway: whole-tree lean, stronger at the top of the quad, scaled
-	// by live wind speed (same 12 m/s reference + 3.0 cap as the near tiers'
-	// wind_vertex.gdshaderinc) with a faster gust wobble on top and a static
-	// downwind lean projected onto the card's own axis.
-	float speed_t = clamp(wind_speed_ms / 12.0, 0.05, 3.0);
+	// Distant sway, scaled by the wind this tree feels (the same 12 m/s
+	// reference + 3.0 cap as the near tiers' wind_vertex.gdshaderinc, and the
+	// same travelling gust field, read at the instance's own origin as there),
+	// with a faster gust wobble on top.
+	vec2 w2 = normalize(wind_direction + vec2(1e-4, 0.0));
+	float look_gate = clamp(wind_strength / VWL_STRENGTH_GATE, 0.0, 1.0);
+	float local_ms = wind_speed_ms;
+	v_wind_sheen = 0.0;
+	if (look_gate > 0.0) {
+		vec2 gust_here = vwl_gust(wind_speed_ms, gust_intensity, MODEL_MATRIX[3].xz, w2);
+		local_ms = gust_here.x;
+		// The same sheen as the near mesh: needles little, broad leaves more.
+		v_wind_sheen = gust_here.y * look_gate * mix(VWL_SHEEN_CONIFER, VWL_SHEEN_BROADLEAF, deciduousness);
+	}
+	float speed_t = clamp(local_ms / 12.0, 0.05, 3.0);
 	float amp = wind_strength * (0.6 + speed_t * 0.9);
 	float freq = 0.5 + speed_t * 0.35;
 	float phase = origin.x * 0.37 + origin.z * 0.53;
 	float osc = sin(TIME * freq + phase)
 		+ gust_intensity * 0.55 * sin(TIME * freq * 2.7 + phase * 1.7);
-	vec2 w2 = normalize(wind_direction + vec2(1e-4, 0.0));
 	float along = dot(vec2(right.x, right.z), w2);
-	float sway = amp * (osc * mix(0.35, 1.0, abs(along))
-		+ 0.30 * speed_t * along) * VERTEX.y;
+	float sway = amp * osc * mix(0.35, 1.0, abs(along)) * VERTEX.y;
 	float g_w = g_st.y * g_var.x;
 	float g_h = g_st.x * g_var.x;
 	vec3 wp = origin + right * (VERTEX.x * sx * g_w) + up_axis * (VERTEX.y * sy * g_h)
 		+ right * (sway * g_h);
+	// The steady lean of the near mesh (VegWindLook), as a WORLD offset: the
+	// card's top goes downwind whichever way the card faces, toward or away
+	// from the camera included, so the handoff from the mesh agrees.
+	if (look_gate > 0.0 && local_ms > VWL_LEAN_CALM_MS) {
+		wp += vwl_lean_world(VERTEX.y * sy * g_h,
+			vwl_lean_rad(local_ms, VWL_LEAN_MAX_RAD) * look_gate, VWL_LEAN_H0_M, w2);
+	}
 	POSITION = PROJECTION_MATRIX * VIEW_MATRIX * vec4(wp, 1.0);
 }
 
@@ -207,6 +225,8 @@ void fragment() {
 	// thousands of distant quads — this tier must stay cheap). The night end
 	// tracks the LIVE scene ambient (see night_ambient_mul above) so dusk
 	// fades continuously and full night lands where the lit near tier does.
+	// A gust passing over: foliage flashes lighter (0 in ordinary wind).
+	albedo = mix(albedo, vwl_sheen_lift(albedo, v_wind_sheen), foliage);
 	float sun_up = clamp(sun_direction.y * 2.0 + 0.35, 0.0, 1.0);
 	float light_mul = mix(night_ambient_mul, mix(0.55, 1.0, sun_up), 1.0 - night_factor);
 	// The preview fill the lit tiers add as EMISSION (veg_fill, 0 in first

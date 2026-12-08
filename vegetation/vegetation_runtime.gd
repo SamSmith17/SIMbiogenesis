@@ -385,7 +385,7 @@ static func _build_impostor_batch(root: Node3D, species: String, records: Array,
 		mi.multimesh = mm
 		# A regrown generation stands up to a metre off the original spot
 		# (veg_growth.gdshaderinc), outside the AABB the transforms imply.
-		mi.extra_cull_margin = 2.0
+		mi.extra_cull_margin = 2.0 + VegWindLook.cull_margin_for(mm)
 		mi.material_override = null
 		# A 2-tri billboard casts a plank shadow — never cast from impostors.
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -459,7 +459,7 @@ static func _build_canopy_single_batch(root: Node3D, species: String, records: A
 		mi.multimesh = mm
 		# A regrown generation stands up to a metre off the original spot
 		# (veg_growth.gdshaderinc), outside the AABB the transforms imply.
-		mi.extra_cull_margin = 2.0
+		mi.extra_cull_margin = 2.0 + VegWindLook.cull_margin_for(mm)
 		mi.material_override = null
 		VegetationShadowPolicy.apply(mi, species)
 		tag_vegetation(mi)
@@ -774,7 +774,7 @@ static func _build_bulk_batch(root: Node3D, species: String, records: Array,
 	mi.multimesh = mm
 	# A regrown generation stands up to a metre off the original spot
 	# (veg_growth.gdshaderinc), outside the AABB the transforms imply.
-	mi.extra_cull_margin = 2.0
+	mi.extra_cull_margin = 2.0 + VegWindLook.cull_margin_for(mm)
 	if use_surface:
 		mi.material_override = null
 	else:

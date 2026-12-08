@@ -1799,6 +1799,21 @@ Godot.exe.exe --headless --path . --script vegetation/veg_species_registry_selft
 # VegLeafFall's drop window vs spring leaf-out, and the VegLitterMask
 # sizing/conifer-exclusion/seasonal-strength rules):
 Godot.exe.exe --headless --path . --script vegetation/veg_phenology_selftest.gd
+# Wind you can see (offline - F-048 slice 4, VegWindLook: no lean in calm, a monotone bounded lean, the bend
+# keeps a trunk's length and its base, bark and foliage lean alike, the same world lean whatever the instance's
+# yaw and scale, the gust field (fronts across the wind, period, travel, no jump on a speed change), the sheen
+# (none in ordinary wind, more on leaves and grass than needles), wind_strength 0 (the impostor bake) = nothing,
+# the hazard look floor's identities, debris 0 under 14 m/s, the debris shapes and atlas, the shader mirror's
+# constants and rules read as text (incl. no local named like a uniform of its shader), who may read the floor).
+# EXPECTED_CHECKS (157); --import first:
+Godot.exe.exe --headless --path . --script vegetation/veg_wind_look_selftest.gd
+# The same on a real world (WINDOWED, sandbox): the wind forced through the driver's override at 2 / 10 / 20 / 32
+# m/s from open ground at eye level (a forest edge 50 m off) and from over the canopy, every wind shader compiling,
+# a gust strip (six canopy frames, three from straight above, each with a "what moved" difference picture), the
+# mesh / far-card handoff across and along the wind, a damaging-winds preview, debris emitting or asleep, the
+# drift's pace and its pause, GPU ms 2 against 32 m/s alternated six times with and without the debris.
+# Shots under screenshots\wind_look\:
+#   tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/wind_look_check.gd -Label wind_look -Timeout 900
 # Food forest yield (offline — Phase 10: VegFoodYield's per-polygon summary
 # over the layer records + species registry, the maturity ramp (nothing below
 # half size), harvest windows INCLUDING the ones that wrap the new year, and
@@ -10691,6 +10706,65 @@ budget. Measure with `tools/diag/veg_handoff_probe.gd` (RunScript: drawn
 mesh trees, in-view triangles and draw calls from 320 spots; `VEGPROBE_SUB`
 sets the cell size it simulates) and `tools/bench/veg_spots_bench.gd` (GPU /
 CPU / draws / primitives from 32 forest views).
+
+**Wind you can see (F-048 slice 4, 2026-12-07; `VegWindLook`, vegetation/veg_wind_look.gd).** Look only: no
+energy, turbine, people or sim path reads any of it.
+- **Rules** (pure; `veg_wind_look.gdshaderinc` is the line-for-line mirror, included by `wind_vertex.gdshaderinc`
+  and `veg_impostor.gdshader`; edit both):
+  - Lean angle = MAX x u² / (1 + u²), u = (wind - 3 m/s) / 20: exactly 0 up to 3 m/s, 1.9 degrees at 8, 13 at 20,
+    21 at 32, never past 31.5. The shape follows plant reconfiguration (de Langre 2008); the numbers are estimates.
+  - A point `h` metres over the base moves downwind by angle x h² / (h + 6 m) and down by half that squared over
+    h (the trunk keeps its length). Grass: larger angle, 0.12 m bend height (`wind_profile` > 2.5).
+  - The lean is a function of HEIGHT IN METRES only (local y x instance scale). Never of `top_mask`,
+    `wind_strength` or `wind_profile`: bark carries 0.3 x the foliage's strength and profile 0.15, and a crown must
+    stay on its trunk. `wind_strength` only GATES it (0 = the impostor bake and still studios: no lean, no gust,
+    so cached atlases stay valid).
+  - `apply_vegetation_wind` takes `mat3(MODEL_MATRIX)`: the wind is a world direction and each instance has its
+    own yaw and scale, so the direction is turned into the instance's frame (the old sway pointed a different way
+    per tree).
+  - The far card adds the same lean as a WORLD offset at its vertices, so it agrees at the handoff whichever way
+    the wind blows.
+- **Gusts**: FRONTS ACROSS THE WIND that travel downwind (`gust_field(xz, drift, downwind)`): two waves along
+  the wind (120 m and 72 m apart, period 360 m), each bent a little along its length by a slow wave across the
+  wind (every 400 m), so a front is wavy and broken. Read at the instance's origin.
+  Local wind = mean x (1 + gust intensity x (1.5 x field - 0.5)), from 6 m/s (full from 14); below that the field
+  is not evaluated and the look is the old one. The drift is ONE distance along the wind (`veg_gust_drift.x`; y
+  stays 0), integrated every frame by `VegetationWindDriver` (0.8 x the wind, wrapped to the period, still while
+  `SimFxRate.is_paused`) and published as the global `veg_gust_drift` (project.godot). Never speed x TIME.
+  A change of wind direction turns the whole pattern at once.
+- **Sheen**: the passing gust as a lighter band. `gust_at` / `vwl_gust` return (local wind, sheen 0..1) from the
+  same field and the same 6 to 14 m/s ramp (full from a gust intensity of 0.4); `apply_vegetation_wind` hands it
+  out (`out float sheen_out`, x the wind_strength gate x `sheen_amount(wind_profile)`: conifer 0.22, broadleaf
+  0.5, shrub 0.4, grass 0.55) and foliage, leaf canopy, grass and the far card lift their albedo in the fragment
+  (`vwl_sheen_lift`: x (1 + 0.6 x sheen) + a pale tint). Bark takes none. 0 in ordinary wind and in the bake.
+- ⚠ A parameter or local in an included shader file named like a uniform of the shader that includes it does not
+  compile ("Redefinition"), and nothing headless sees it: every vegetation shader drew nothing. The look include
+  prefixes its parameters `vwl_`; the selftest checks every including shader; the world check asserts each shader
+  compiles (`RenderingServer.get_shader_parameter_list`).
+- **Hazard look floor**: `HazardState.wind_look_floor_ms` / `gust_look_floor_ms` (blank 0, combine max). The
+  damaging-winds profile sets them from the evaluator's own onset / full winds (25 / 33 m/s at severity 1, eased
+  in over the first 0.2). The driver applies them after `WindMath.apply_hazard_wind`
+  (`VegWindLook.apply_look_floor`), so a preview on a still day bends the trees. The selftest scans the project:
+  only the hazard files, VegWindLook and the driver may name the keys.
+- **Driver**: `set_override({speed, gust, from_deg})` (taken at once; `{}` hands back) and `state()` (speed, gust
+  intensity, direction, drift, floor, paused).
+- **Debris** (`VegWindDebris`, under Terrain beside VegLeafFall, so "Show vegetation" hides it;
+  `TerrainLoader.wind_debris()`): one emitter of at most 2400 particles that follows the camera in plan but
+  starts LOW (a 28 x 10 x 28 m box from the ground up, upwind), carried at the local wind's speed, from 14 m/s
+  (full at 30; 20 m/s is about a third), scaled by trees within 70 m (`forest_census_within`), nothing in an
+  enclosed room. Gate: `RenderProfile.veg_profile` `wind_debris` (off at Low). Idle = not emitting and not
+  processing; a 2 Hz Timer wakes it.
+  - Drawn by `veg_wind_debris.gdshader` (every name `debris_`): the particle system gives only the PLACE; the
+    shader picks each particle's shape from its number (twig 18 %, else an oval or lobed leaf or a needle sprig by
+    the broadleaf share near; bare broadleaves shed twigs), its real size (`VegWindLook.DEBRIS_LEN_MIN / _MAX`:
+    leaves 4 to 9 cm, sprigs 6 to 12, twigs 12 to 30), its colour and a 3D tumble (it goes edge-on). Alpha
+    scissor from a four-cell atlas made in code (`VegWindLook.debris_atlas_image`, shapes by `debris_shape`).
+    Nothing nearer the eye than 1.5 m, a little longer along the wind from 18 m/s, lit like the world plus a floor
+    (22 % of its colour x daylight, `water_sky_zenith.a`), never narrower than about a pixel.
+- Batches: `extra_cull_margin` = 2 + `VegWindLook.cull_margin_for(mm)` (a crown bent at 40 m/s), build time only.
+- Not done: videos (the export holds the clock, so gusts and debris stand still in them; trees still sway),
+  per-family trunk stiffness, branches streaming inside a crown, snapped trees, hero GLB trees, grass gusts per
+  blade (one value per patch instance), sound.
 
 **Seasonal phenology (Phase 6).** `SeasonModel.season_signals` now damps every
 signal by ABSOLUTE latitude (`seasonality_strength`: 0 below ~15°, 1 by ~35°,

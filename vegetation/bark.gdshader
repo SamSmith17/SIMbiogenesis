@@ -71,7 +71,8 @@ void vertex() {
 	VERTEX = veg_growth_apply(VERTEX, g_st.x, g_radial,
 		veg_growth_generation(g_gen, INSTANCE_CUSTOM.w));
 	float vert_phase = dot(VERTEX, vec3(9.1, 21.7, 6.3));
-	VERTEX = apply_vegetation_wind(VERTEX, inst_pos, top_mask, vert_phase);
+	float wind_sheen;
+	VERTEX = apply_vegetation_wind(VERTEX, inst_pos, mat3(MODEL_MATRIX), top_mask, vert_phase, wind_sheen);
 	v_inst_pos = inst_pos;
 }
 

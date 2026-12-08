@@ -616,3 +616,7 @@ water_wind={
 "type": "vec4",
 "value": Vector4(0, 0, 0.3, 0)
 }
+veg_gust_drift={
+"type": "vec2",
+"value": Vector2(0, 0)
+}

@@ -201,6 +201,9 @@ static func shadow_profile(shadow_quality: int) -> Dictionary:
 ##   leaf_fall    whether falling-leaf particles run during the autumn drop
 ##                (Phase 6; High/Ultra — one emitter per NEAR-ring deciduous
 ##                chunk, and only while the canopy is actually shedding).
+##   wind_debris  whether leaves and twigs fly past the camera in strong wind
+##                (F-048 slice 4, VegWindDebris; off at Low. One bounded
+##                emitter, idle below about 14 m/s).
 ##
 ## Overhaul v2 LOD keys: tree_detail_distance_m = how far the real 3D tree
 ## mesh renders before handing off to the baked impostor (camera-based);
@@ -234,6 +237,7 @@ static func veg_profile(quality: int) -> Dictionary:
 				},
 				"veg_shadows": false,
 				"leaf_fall": false,
+				"wind_debris": false,
 			}
 		QUALITY_MEDIUM:
 			return {
@@ -260,6 +264,7 @@ static func veg_profile(quality: int) -> Dictionary:
 				},
 				"veg_shadows": false,
 				"leaf_fall": false,
+				"wind_debris": true,
 			}
 		QUALITY_ULTRA:
 			return {
@@ -286,6 +291,7 @@ static func veg_profile(quality: int) -> Dictionary:
 				},
 				"veg_shadows": true,
 				"leaf_fall": true,
+				"wind_debris": true,
 			}
 	# HIGH, and the fallback: matches the pre-Phase-4 defaults exactly, so an
 	# untouched install renders identically to before quality wiring existed.
@@ -313,6 +319,7 @@ static func veg_profile(quality: int) -> Dictionary:
 		},
 		"veg_shadows": false,
 		"leaf_fall": true,
+		"wind_debris": true,
 	}
 
 

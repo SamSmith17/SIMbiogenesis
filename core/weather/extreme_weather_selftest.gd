@@ -72,6 +72,7 @@ func _initialize() -> void:
 	_test_severity_evaluators()
 	_test_atmosphere_applier()
 	_test_hazard_wind_for_vegetation()
+	_test_wind_look_floor()
 	_test_forced_preview_director()
 
 	_restore_prefs()
@@ -211,6 +212,48 @@ func _test_hazard_wind_for_vegetation() -> void:
 		var v := WindMath.apply_hazard_wind(10.0, 12.0, st)
 		_check("hazard wind monotonic at %.1f" % sev, v.x > prev)
 		prev = v.x
+
+
+## F-048 slice 4: the LOOK floor. wind_mult is a multiplier, so a severity-1
+## damaging-winds event on a 2 m/s day was a 5 m/s breeze in the trees. The
+## profile now also says the least wind the plants are drawn at. It is two
+## more HazardState fields, so the identities above must still hold for them:
+## blank = 0 (none), combine = max and commutative, sanitize drops NaN.
+func _test_wind_look_floor() -> void:
+	var blank := HazardState.blank()
+	_check("blank has no wind look floor", float(blank["wind_look_floor_ms"]) == 0.0
+			and float(blank["gust_look_floor_ms"]) == 0.0)
+	var storm: Dictionary = HazardEvaluators.state_for("damaging_winds", 1.0)
+	_check("full storm floor = the evaluator's own full wind",
+		_approx(float(storm["wind_look_floor_ms"]), HazardEvaluators.WIND_DAMAGE_FULL_MS)
+		and _approx(float(storm["gust_look_floor_ms"]), HazardEvaluators.GUST_DAMAGE_FULL_MS))
+	var half: Dictionary = HazardEvaluators.state_for("damaging_winds", 0.5)
+	_check("half storm floor lies between onset and full",
+		float(half["wind_look_floor_ms"]) > HazardEvaluators.WIND_DAMAGE_ONSET_MS
+		and float(half["wind_look_floor_ms"]) < HazardEvaluators.WIND_DAMAGE_FULL_MS)
+	# The multipliers the sim reads are untouched by the floor.
+	_check("floor leaves wind_mult / gust_mult as they were",
+		_approx(float(storm["wind_mult"]), 2.6) and _approx(float(storm["gust_mult"]), 3.0))
+	var dust: Dictionary = HazardEvaluators.state_for("dust_storm", 0.7)
+	var ab := HazardState.combine(storm, dust)
+	var ba := HazardState.combine(dust, storm)
+	_check("combine takes the larger floor, commutatively",
+		_approx(float(ab["wind_look_floor_ms"]), float(storm["wind_look_floor_ms"]))
+		and _approx(float(ba["wind_look_floor_ms"]), float(ab["wind_look_floor_ms"]))
+		and _approx(float(ba["gust_look_floor_ms"]), float(ab["gust_look_floor_ms"])))
+	_check("combine with blank keeps the floor",
+		_approx(float(HazardState.combine(blank, storm)["wind_look_floor_ms"]),
+			float(storm["wind_look_floor_ms"])))
+	var bad := storm.duplicate()
+	bad["wind_look_floor_ms"] = NAN
+	_check("sanitize turns a NaN floor into none",
+		float(HazardState.sanitize(bad)["wind_look_floor_ms"]) == 0.0)
+	# The whole point: a full storm on a still day reaches the trees as a storm.
+	var sg := WindMath.apply_hazard_wind(2.0, 2.4, storm)
+	var fl := VegWindLook.apply_look_floor(sg.x, sg.y, storm)
+	_check("still day + full storm is drawn at storm wind", sg.x < 6.0 and fl.x >= 24.9 and fl.y >= 32.9)
+	var idn := VegWindLook.apply_look_floor(7.0, 11.0, blank)
+	_check("blank floor is the identity", idn.x == 7.0 and idn.y == 11.0)
 
 
 ## --- prefs file discipline ---------------------------------------------------

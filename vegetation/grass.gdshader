@@ -58,6 +58,8 @@ uniform vec3 summer_color : source_color = vec3(0.68, 0.65, 0.22);
 uniform vec3 dry_color : source_color = vec3(0.52, 0.44, 0.18);   // dormant tan/gold
 uniform vec3 snow_color : source_color = vec3(0.92, 0.94, 0.98);
 
+// The passing gust as a lighter band (VegWindLook sheen), from the vertex stage.
+varying float v_wind_sheen;
 varying float v_view_dist;
 varying float v_height_t;
 varying vec3 v_world_pos;
@@ -79,7 +81,9 @@ void vertex() {
 	vec3 inst_pos = MODEL_MATRIX[3].xyz;
 	v_inst_seed = inst_pos.xz;
 	float vert_phase = dot(VERTEX, vec3(17.3, 31.1, 11.7)) + inst_pos.x * 3.7 + inst_pos.z * 5.1;
-	VERTEX = apply_vegetation_wind(VERTEX, inst_pos, top_mask, vert_phase);
+	float wind_sheen;
+	VERTEX = apply_vegetation_wind(VERTEX, inst_pos, mat3(MODEL_MATRIX), top_mask, vert_phase, wind_sheen);
+	v_wind_sheen = wind_sheen;
 	vec3 world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	POSITION = PROJECTION_MATRIX * VIEW_MATRIX * vec4(world_pos, 1.0);
 	v_view_dist = length((VIEW_MATRIX * vec4(world_pos, 1.0)).xyz);
@@ -187,6 +191,9 @@ void fragment() {
 		albedo = mix(albedo, snow_color, bury);
 		grass_rough = mix(roughness_value, 0.55, bury);
 	}
+
+	// A gust passing over: bent grass shows lighter (0 in ordinary wind).
+	albedo = vwl_sheen_lift(albedo, v_wind_sheen);
 
 	// Darken at night so the moon's directional light can't make turf glow.
 	albedo *= 1.0 - night_factor * night_darkness;

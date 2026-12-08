@@ -384,7 +384,7 @@ static func _build_bulk_batch(root: Node3D, slot: String, species: String, recor
 	mi.multimesh = mm
 	# A regrown generation stands up to a metre off the original spot
 	# (veg_growth.gdshaderinc), outside the AABB the transforms imply.
-	mi.extra_cull_margin = 2.0
+	mi.extra_cull_margin = 2.0 + VegWindLook.cull_margin_for(mm)
 	if use_surface_mats:
 		mi.material_override = null
 	else:
