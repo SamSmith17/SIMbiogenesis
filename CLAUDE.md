@@ -1919,6 +1919,12 @@ Godot.exe.exe --headless --path . --script core/storms/storm_event_selftest.gd
 # The same on a real world (WINDOWED, sandbox, ~1.5 min): a storm from the north over the marker, read by the weather, the
 # hazards and the trees; scrub, save / load, the switch off, removed:
 #   tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/storm_event_check.gd -Label storm_event -Timeout 600
+# Making, watching and showing a storm (offline - StormPlan: from all four compass points over the site at the asked hour, the
+# signed miss, the summary against brute force, the watch speed, junk). EXPECTED_CHECKS (58); --import first:
+Godot.exe.exe --headless --path . --script core/storms/storm_plan_selftest.gd
+# The same with REAL clicks (WINDOWED, sandbox; also with -UserArgs @("--window-size=1280x720")): Settings > Extreme Weather >
+# Storms, the band on the timeline, Watch handing the speed back, Remove, UiAudit:
+#   tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/storm_panel_check.gd -Label storm_panel -Timeout 600
 # Microclimate (offline — core/microclimate/): FogDiagnosis pinned to REAL
 # frozen Open-Meteo rows for Walton OR 2026-10-02/03 (testdata/), where the
 # user stood in valley fog ~22–23 h → ~10–11 h: ERA5 shows it as 100 % LOW
@@ -16440,7 +16446,7 @@ ONLY: no energy, people, water, snowpack or sim path reads any of it (the selfte
   the veil and tint, thumbnails / other private studios opting out, sound, water surfaces under ice.
 - Gates: `core/weather/winter_look_selftest.gd` (203) and `tools/checks/winter_look_check.gd` (Validation list).
 
-## Storms with a place and a path (core/storms/, F-048 slice 2)
+## Storms with a place and a path (core/storms/, F-048 slices 2-3)
 
 A hazard is one set of numbers for the site; a tornado or an eyewall is an object. This is the record for it and how it
 reaches the simulation. No look yet, and nothing is damaged (the user's call).
@@ -16461,7 +16467,17 @@ reaches the simulation. No look yet, and nothing is damaged (the user's call).
 - The site is ONE point (the marker, `SiteCentre.xz`); a visual that needs the storm elsewhere asks `StormEvent.field_at`.
 - **`WindMath.downwind_xz` had north and south swapped** until 2026-12-08: trees, rain, dust and turbines turned the wrong way
   in a north or south wind while the clouds were right. `from_deg_of` is its inverse.
-- Not done: any look, any other kind, a way for the player to make one, storms sent to multiplayer guests.
+- **Slice 3, the player's side.**
+  - Settings -> Extreme Weather -> **Storms** (`scenes/ui/storm_panel.gd`, node "StormPanel"): kind, direction, speed, wind,
+    width, rain, how far it misses, when it arrives; Add / Add and watch; the world's list with Watch, Go to, Remove. Its
+    sliders come from the kind's `params` row in `StormEvent.KINDS` (key -> [min, max, step, default]).
+  - `StormPlan` (pure): `make(choices, site)`, `summary(ev, site)` (first / peak / last hour felt, gusts, closest pass),
+    `watch` (start, end, speed: a passage in about 50 s), `words`, `summaries` (cached: the timeline never samples in _draw).
+  - `StormWatch` (Main child, `StormWatch.start(main, ev, site)` -> "" or why not): clock claim "storm_watch"; ends when the
+    storm has passed, on the player's own speed change, a scrub or `stop()`, and always gives the speed back.
+  - Timeline: a band on the clips lane (at least `STORM_MIN_PX` 10 px), hover = the sentence, click = just before it, right
+    click = Go to / Watch / Remove; dimmed while extreme weather is off.
+- Not done: any look, any other kind, a Stop button while watching, storms sent to multiplayer guests.
 
 ## Microclimate calibration (core/microclimate/ + 🌫 timeline drawer)
 

@@ -1,0 +1,207 @@
+class_name StormPlan
+extends RefCounted
+## What a player's choices make of a storm, and what it does to the site (F-048
+## slice 3). Pure: the Storms panel, the timeline band and "Watch it" all read
+## the same numbers from here, so they cannot disagree.
+##
+## Nothing here knows a kind by name: what may be chosen comes from the kind's
+## `params` row in StormEvent.KINDS, and what the storm does comes from
+## StormEvent.field_at.
+
+## A storm is felt at the site where the field replaces this much of the day's
+## weather (StormEvent's `w`).
+const FELT_W := 0.05
+## Hours of the day before and after the passage that "Watch it" includes.
+const WATCH_LEAD_H := 0.25
+## The passage should last about this long on screen, in real seconds.
+const WATCH_SECONDS := 50.0
+## Fastest "Watch it" runs: 1 sim hour a second (the bar's Max is 2).
+const WATCH_MAX_SCALE := 1.0
+const WATCH_MIN_SCALE := 1.0 / 3600.0
+const MAX_SAMPLES := 600
+const COMPASS := ["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"]
+
+
+## The default of each choice a kind offers.
+static func defaults(kind: String) -> Dictionary:
+	var out := {}
+	var row: Dictionary = StormEvent.KINDS.get(kind, {})
+	var params: Dictionary = row.get("params", {})
+	for k: String in params:
+		out[k] = float((params[k] as Array)[3])
+	return out
+
+
+## `[least, most, step, default]` of one choice, or [] when the kind has none.
+static func param(kind: String, key: String) -> Array:
+	var row: Dictionary = StormEvent.KINDS.get(kind, {})
+	return ((row.get("params", {}) as Dictionary).get(key, []) as Array).duplicate()
+
+
+static func _n(v: Variant, fallback: float) -> float:
+	var f := float(v) if (v is float or v is int) else NAN
+	return f if is_finite(f) else fallback
+
+
+## The record for choices: `c` = {kind, arrives_abs_h (when its centre is
+## nearest the site), from_deg, speed_ms, peak_ms, radius_m, miss_m (signed, +
+## = passes to the right of its direction of travel), rain_mmh, label}. Any
+## missing or junk number takes the kind's default. {} when the kind is unknown.
+static func make(c: Dictionary, site: Vector2) -> Dictionary:
+	var kind := str(c.get("kind", StormEvent.DEFAULTS["kind"]))
+	if not StormEvent.KINDS.has(kind):
+		return {}
+	var d := defaults(kind)
+	var pass_h := _n(c.get("arrives_abs_h", NAN), NAN)
+	if not is_finite(pass_h):
+		return {}
+	var from_deg := fposmod(_n(c.get("from_deg", d.get("from_deg", 270.0)), 270.0), 360.0)
+	var speed := clampf(_n(c.get("speed_ms", d.get("speed_ms", 18.0)), 18.0), 1.0, 80.0)
+	var radius := clampf(_n(c.get("radius_m", d.get("radius_m", 15000.0)), 15000.0),
+		StormEvent.LIMITS["radius_m"][0], StormEvent.LIMITS["radius_m"][1])
+	var miss := clampf(_n(c.get("miss_m", d.get("miss_m", 0.0)), 0.0), -1.0e6, 1.0e6)
+	var sx := site.x if is_finite(site.x) else 0.0
+	var sz := site.y if is_finite(site.y) else 0.0
+	var dir := WindMath.downwind_xz(from_deg)
+	# On a map with north up and z south, the right of a heading (dx, dz) is (-dz, dx).
+	var right := Vector2(-dir.y, dir.x)
+	var cx := sx + right.x * miss
+	var cz := sz + right.y * miss
+	# Starts and ends well outside what it reaches, so it never appears over the site.
+	var reach := radius * 2.5 + absf(miss) + 10000.0
+	var ev := {
+		"kind": kind, "source": "directed", "radius_m": radius,
+		"peak_ms": _n(c.get("peak_ms", d.get("peak_ms", 35.0)), 35.0),
+		"rain_mmh": _n(c.get("rain_mmh", d.get("rain_mmh", 15.0)), 15.0),
+		"track": StormEvent.straight_track(pass_h, cx, cz, from_deg, speed, reach),
+		"seed": absi(hash([kind, snappedf(pass_h, 0.001), from_deg, miss])) % 100000,
+		"label": str(c.get("label", "")).strip_edges(),
+	}
+	if str(ev["label"]).is_empty():
+		ev["label"] = str((StormEvent.KINDS[kind] as Dictionary).get("label", kind))
+	return StormEvent.clean(ev)
+
+
+## Travel speed in m/s from the first leg of the track.
+static func speed_ms(ev: Dictionary) -> float:
+	var tr: Array = ev.get("track", [])
+	if tr.size() < 2:
+		return 0.0
+	var a: Array = tr[0]
+	var b: Array = tr[1]
+	var dt := (float(b[0]) - float(a[0])) * 3600.0
+	return Vector2(float(b[1]) - float(a[1]), float(b[2]) - float(a[2])).length() / maxf(dt, 1e-6)
+
+
+## Compass bearing it comes FROM.
+static func from_deg(ev: Dictionary) -> float:
+	var tr: Array = ev.get("track", [])
+	if tr.size() < 2:
+		return 0.0
+	var a: Array = tr[0]
+	var b: Array = tr[1]
+	return fposmod(WindMath.from_deg_of(Vector2(float(b[1]) - float(a[1]), float(b[2]) - float(a[2]))), 360.0)
+
+
+## "west", "north-east"…
+static func compass_word(deg: float) -> String:
+	return COMPASS[int(roundf(fposmod(deg, 360.0) / 45.0)) % 8]
+
+
+## When and how hard the site feels it: {hits, first_h, peak_h, last_h,
+## peak_wind_ms, peak_gust_ms, closest_m, closest_h}. `hits` false means the
+## field never reaches it (the other numbers then describe the closest pass).
+static func summary(ev: Dictionary, site: Vector2) -> Dictionary:
+	var out := {"hits": false, "first_h": NAN, "peak_h": NAN, "last_h": NAN, "peak_wind_ms": 0.0,
+		"peak_gust_ms": 0.0, "closest_m": INF, "closest_h": NAN}
+	if ev.is_empty() or not ev.has("track"):
+		return out
+	var t0 := StormEvent.start_h(ev)
+	var t1 := StormEvent.end_h(ev)
+	var n := clampi(int(ceil((t1 - t0) * 3600.0 / 30.0)), 8, MAX_SAMPLES)
+	var best_w := -1.0
+	var best_d := INF
+	for i in n + 1:
+		var h := t0 + (t1 - t0) * float(i) / float(n)
+		var st := StormEvent.state_at(ev, h)
+		if bool(st["active"]):
+			var d := Vector2(float(st["x"]) - site.x, float(st["z"]) - site.y).length()
+			if d < float(out["closest_m"]):
+				out["closest_m"] = d
+				out["closest_h"] = h
+		var f := StormEvent.field_at(ev, site.x, site.y, h)
+		if float(f["w"]) < FELT_W:
+			continue
+		out["hits"] = true
+		if not is_finite(float(out["first_h"])):
+			out["first_h"] = h
+		out["last_h"] = h
+		var wind := (f["wind"] as Vector2).length()
+		# The core is a flat top: of equal winds, the peak is where it is nearest.
+		var d_now := Vector2(float(st["x"]) - site.x, float(st["z"]) - site.y).length()
+		if wind > best_w + 1e-3 or (absf(wind - best_w) <= 1e-3 and d_now < best_d):
+			best_w = maxf(wind, best_w)
+			best_d = d_now
+			out["peak_h"] = h
+			out["peak_wind_ms"] = wind
+		out["peak_gust_ms"] = maxf(float(out["peak_gust_ms"]), float(f["gust_ms"]))
+	return out
+
+
+## "Watch it": {start_h, end_h, time_scale}. The scale is sim hours per real
+## second (1/3600 = real time), chosen so the passage over the site lasts about
+## WATCH_SECONDS; a storm that misses is watched round its closest pass.
+static func watch(ev: Dictionary, site: Vector2) -> Dictionary:
+	var s := summary(ev, site)
+	var a := float(s["first_h"])
+	var b := float(s["last_h"])
+	if not bool(s["hits"]):
+		var c := float(s["closest_h"])
+		if not is_finite(c):
+			return {}
+		var half := 0.5 * minf(StormEvent.end_h(ev) - StormEvent.start_h(ev), 2.0)
+		a = c - half
+		b = c + half
+	var scale := clampf((b - a) / WATCH_SECONDS, WATCH_MIN_SCALE, WATCH_MAX_SCALE)
+	return {"start_h": maxf(a - WATCH_LEAD_H, StormEvent.start_h(ev)), "end_h": b + WATCH_LEAD_H,
+		"time_scale": scale}
+
+
+## 14:05 from absolute hours (the clock's own time of day).
+static func clock_text(abs_h: float) -> String:
+	var m := int(floor(fposmod(abs_h, 24.0) * 60.0 + 0.5)) % 1440
+	return "%02d:%02d" % [m / 60, m % 60]
+
+
+## One plain sentence about a record.
+static func words(ev: Dictionary, site: Vector2) -> String:
+	if ev.is_empty():
+		return ""
+	var s := summary(ev, site)
+	var dir := compass_word(from_deg(ev))
+	var spd := UnitsPref.speed(speed_ms(ev))
+	if not bool(s["hits"]):
+		return I18n.f("From the {dir} at {spd}. It misses the site by {km}.", {"dir": I18n.t(dir), "spd": spd,
+			"km": UnitsPref.dist_m(float(s["closest_m"]), 0) if float(s["closest_m"]) < 1.0e5 else I18n.t("a long way")})
+	return I18n.f("From the {dir} at {spd}. Over the site {a} to {b}, gusts to {gust}.", {"dir": I18n.t(dir),
+		"spd": spd, "a": clock_text(float(s["first_h"])), "b": clock_text(float(s["last_h"])),
+		"gust": UnitsPref.speed(float(s["peak_gust_ms"]))})
+
+
+static var _sum_key := ""
+static var _sum_cache: Dictionary = {}
+
+
+## summary() of every record, {id: summary}, kept until the list or the site
+## changes (a drawn timeline asks every frame; sampling the field is not free).
+static func summaries(events: Array, site: Vector2) -> Dictionary:
+	var key := "%d|%d|%d" % [hash(events), roundi(site.x / 50.0), roundi(site.y / 50.0)]
+	if key == _sum_key:
+		return _sum_cache
+	var out := {}
+	for e in events:
+		var ev := e as Dictionary
+		out[str(ev.get("id", ""))] = summary(ev, site)
+	_sum_key = key
+	_sum_cache = out
+	return out

@@ -1890,6 +1890,9 @@ func _draw_deploy_flags(lane_rect : Rect2, lane_y : float, win_start : float, sp
 	PerfSpan.begin("tl_clip_sets")
 	_draw_set_spans(lane_y, win_start, span, w, fnt)
 	PerfSpan.end("tl_clip_sets")
+	PerfSpan.begin("tl_clip_storms")
+	_draw_storm_bands(lane_y, win_start, span, w, fnt)
+	PerfSpan.end("tl_clip_storms")
 	PerfSpan.begin("tl_clip_burns")
 	evs = evs + _burn_flag_events()
 	PerfSpan.end("tl_clip_burns")
@@ -1981,6 +1984,165 @@ func _draw_set_spans(lane_y : float, win_start : float, span : float, w : float,
 		if x1 - x0 > 60.0:
 			_track.draw_string(fnt, Vector2(x0 + 3.0, y - 1.0), str(ev["label"]),
 				HORIZONTAL_ALIGNMENT_LEFT, x1 - x0 - 6.0, 7, Color(col.r, col.g, col.b, 0.9))
+
+
+## --- storms (F-048): a thin band from first to last felt at the site ----------
+## The list and each storm's numbers are kept (refreshed twice a second at most,
+## never sampled in _draw). Hours stay floats: a Vector2 would round them to 2 h.
+
+const STORM_MIN_PX := 10.0
+const STORM_BAND_H := 4.0
+const STORM_COLOR := Color(0.55, 0.75, 1.0)
+const STORM_PREFIX := "storm:"
+var _storm_events: Array = []
+var _storm_sums: Dictionary = {}
+var _storm_site := Vector2.ZERO
+var _storm_on := false
+var _storm_ms := -10000
+var _storm_hits: Array = []             # [{id, x0, x1, y0, y1}] in track pixels
+var _storm_tip_on := false
+
+
+func _storm_refresh() -> void:
+	var now := Time.get_ticks_msec()
+	if now - _storm_ms < 500:
+		return
+	_storm_ms = now
+	var xw := get_node_or_null("/root/ExtremeWeather")
+	if xw == null or not xw.has_method("storm_events"):
+		_storm_events = []
+		return
+	_storm_events = xw.call("storm_events")
+	_storm_on = bool(xw.call("is_enabled"))
+	if _storm_events.is_empty():
+		_storm_sums = {}
+		return
+	_storm_site = SiteCentre.xz(_main)
+	_storm_sums = StormPlan.summaries(_storm_events, _storm_site)
+
+
+func _draw_storm_bands(lane_y : float, win_start : float, span : float, w : float, fnt : Font) -> void:
+	_storm_refresh()
+	_storm_hits.clear()
+	if _storm_events.is_empty() or w <= 0.0 or span <= 0.0:
+		return
+	var y := lane_y + _deploy_flag_band.size.y - 8.0
+	var dim := 1.0 if _storm_on else 0.35
+	for e in _storm_events:
+		var ev := e as Dictionary
+		var id := str(ev.get("id", ""))
+		var sm : Dictionary = _storm_sums.get(id, {})
+		if sm.is_empty():
+			continue
+		var a : float
+		var b : float
+		var hit := bool(sm["hits"])
+		if hit:
+			a = float(sm["first_h"])
+			b = float(sm["last_h"])
+		else:
+			var half := float(ev.get("radius_m", 5000.0)) / maxf(StormPlan.speed_ms(ev), 1.0) / 3600.0
+			a = float(sm["closest_h"]) - half
+			b = float(sm["closest_h"]) + half
+		var x0 := (a - win_start) / span * w
+		var x1 := (b - win_start) / span * w
+		if x1 < 0.0 or x0 > w:
+			continue
+		# Half an hour is a pixel on a three-week view: never less than a mark.
+		if x1 - x0 < STORM_MIN_PX:
+			var mid := (x0 + x1) * 0.5
+			x0 = mid - STORM_MIN_PX * 0.5
+			x1 = mid + STORM_MIN_PX * 0.5
+		x0 = clampf(x0, 0.0, w)
+		x1 = clampf(x1, 0.0, w)
+		var wide := maxf(x1 - x0, 2.0)
+		var al := (0.6 if hit else 0.22) * dim
+		_track.draw_rect(Rect2(x0, y, wide, STORM_BAND_H), Color(STORM_COLOR, al), true)
+		if hit:
+			var pk := (float(sm["peak_h"]) - win_start) / span * w
+			var pw := maxf((x1 - x0) * 0.3, 2.0)
+			_track.draw_rect(Rect2(clampf(pk - pw * 0.5, 0.0, w), y, pw, STORM_BAND_H),
+				Color(0.9, 0.97, 1.0, 0.95 * dim), true)
+		# The name over a wide band, beside a narrow one.
+		var over := wide > 60.0
+		_track.draw_string(fnt, Vector2(x0 + 3.0, y - 1.0) if over else Vector2(x1 + 4.0, y + STORM_BAND_H),
+			I18n.t(str(ev.get("label", ""))), HORIZONTAL_ALIGNMENT_LEFT, wide - 6.0 if over else 90.0, 9,
+			Color(STORM_COLOR, 0.95 * dim))
+		_storm_hits.append({"id": id, "x0": x0, "x1": x0 + wide, "y0": y - 3.0, "y1": y + STORM_BAND_H + 3.0})
+
+
+func _storm_at(p : Vector2) -> String:
+	for h in _storm_hits:
+		if p.x >= float(h["x0"]) - 2.0 and p.x <= float(h["x1"]) + 2.0 \
+				and p.y >= float(h["y0"]) and p.y <= float(h["y1"]):
+			return str(h["id"])
+	return ""
+
+
+func _storm_ev(id : String) -> Dictionary:
+	for e in _storm_events:
+		if str((e as Dictionary).get("id", "")) == id:
+			return e as Dictionary
+	return {}
+
+
+func _storm_hover(p : Vector2) -> void:
+	var id := _storm_at(p) if _deploy_flag_at(p).is_empty() else ""
+	if id.is_empty():
+		if _storm_tip_on:
+			_storm_tip_on = false
+			_update_track_edge_labels()
+		return
+	_storm_tip_on = true
+	var ev := _storm_ev(id)
+	_track.tooltip_text = str(ev.get("label", "")) + "\n" + StormPlan.words(ev, _storm_site) \
+		+ ("" if _storm_on else "\n" + I18n.t("Extreme weather is off: this storm does not count."))
+
+
+## Left click on a storm band: the clock goes to just before it.
+func _storm_jump(id : String) -> void:
+	var w := StormPlan.watch(_storm_ev(id), _storm_site)
+	if not w.is_empty() and _main != null:
+		_main.call("set_absolute_hours", float(w["start_h"]))
+		_update_display()
+
+
+func _open_storm_menu(id : String, screen_at : Vector2) -> void:
+	if _deploy_menu == null:
+		_deploy_menu = PopupMenu.new()
+		_deploy_menu.id_pressed.connect(_on_deploy_menu)
+		add_child(_deploy_menu)
+	_deploy_menu.clear()
+	_deploy_menu_ids.clear()
+	_deploy_menu_ids.append(STORM_PREFIX + id)
+	_deploy_menu.add_item(str(_storm_ev(id).get("label", "Storm")), 99)
+	_deploy_menu.set_item_disabled(0, true)
+	_deploy_menu.add_item("Go to it", 10)
+	_deploy_menu.add_item("Watch it", 11)
+	_deploy_menu.add_separator()
+	_deploy_menu.add_item("Remove this storm", 12)
+	_deploy_menu.popup(Rect2i(Vector2i(screen_at), Vector2i.ZERO))
+
+
+func _on_storm_menu(id : int) -> void:
+	var sid := str(_deploy_menu_ids[0]).substr(STORM_PREFIX.length())
+	var xw := get_node_or_null("/root/ExtremeWeather")
+	match id:
+		10:
+			_storm_jump(sid)
+		11:
+			if not _storm_on:
+				_notify("Switch extreme weather on first: storms only count while it is on.")
+			else:
+				var why := StormWatch.start(_main, _storm_ev(sid), _storm_site)
+				if not why.is_empty():
+					_notify(why)
+		12:
+			if xw != null:
+				xw.call("remove_storm_event", sid)
+				_storm_ms = -10000
+	if _track != null:
+		_track.queue_redraw()
 
 
 ## The flag under track point `p` (its event id), "" for none. The tag row
@@ -2204,6 +2366,9 @@ func _on_burn_menu(id : int) -> void:
 
 
 func _on_deploy_menu(id : int) -> void:
+	if not _deploy_menu_ids.is_empty() and str(_deploy_menu_ids[0]).begins_with(STORM_PREFIX):
+		_on_storm_menu(id)
+		return
 	if (id == 10 or id == 11 or id == 12) and not _deploy_menu_ids.is_empty() \
 			and str(_deploy_menu_ids[0]).begins_with(BURN_FLAG_PREFIX):
 		_on_burn_menu(id)
@@ -2870,6 +3035,10 @@ func _on_track_input(event: InputEvent) -> void:
 				if hit >= 0:
 					_resize_track_idx = hit
 					get_viewport().set_input_as_handled()
+				elif not mb.ctrl_pressed and _deploy_flag_at(mb.position).is_empty() \
+						and not _storm_at(mb.position).is_empty():
+					_storm_jump(_storm_at(mb.position))
+					get_viewport().set_input_as_handled()
 				elif not mb.ctrl_pressed and not _deploy_flag_at(mb.position).is_empty():
 					var fid := _deploy_flag_at(mb.position)
 					if mb.double_click:
@@ -2952,6 +3121,10 @@ func _on_track_input(event: InputEvent) -> void:
 				_open_deploy_menu(sdf, rfid, _track.get_screen_transform() * mb.position)
 			get_viewport().set_input_as_handled()
 		elif mb.button_index == MOUSE_BUTTON_RIGHT and mb.pressed and not mb.alt_pressed \
+				and not _storm_at(mb.position).is_empty():
+			_open_storm_menu(_storm_at(mb.position), _track.get_screen_transform() * mb.position)
+			get_viewport().set_input_as_handled()
+		elif mb.button_index == MOUSE_BUTTON_RIGHT and mb.pressed and not mb.alt_pressed \
 				and _clim_lane_rect.size.x > 0.0 \
 				and absf(mb.position.y - (_clim_lane_rect.position.y + _clim_lane_rect.size.y * 0.5)) <= CLIM_KEY_HIT_PX + 2.0:
 			_on_clim_lane_right_click(mb.position)
@@ -2963,6 +3136,7 @@ func _on_track_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 	elif event is InputEventMouseMotion:
 		var mm := event as InputEventMouseMotion
+		_storm_hover(mm.position)
 		if _resize_track_idx >= 0:
 			_track_layout.apply_resize(_resize_track_idx, mm.relative.y)
 			_sync_scrubber_row_height()

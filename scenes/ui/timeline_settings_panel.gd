@@ -9,6 +9,7 @@ extends Control
 ## and seven of them hid behind the ‹ › scroll arrows. Each page is a
 ## ScrollContainer so content is never clipped by the viewport.
 
+const StormPanelScript := preload("res://scenes/ui/storm_panel.gd")
 const C_PANEL  := UITheme.C_PANEL
 const C_BORDER := UITheme.C_BORDER
 const C_PRIMARY := UITheme.C_PRIMARY
@@ -874,6 +875,12 @@ func _build_extreme_weather_tab(tabs: TabContainer) -> void:
 	v.add_child(hint)
 
 	v.add_child(HSeparator.new())
+	var storms: VBoxContainer = StormPanelScript.new()
+	storms.set("enable_cb", Callable(self, "_storm_enable"))
+	storms.set("close_cb", Callable(self, "close"))
+	v.add_child(storms)
+
+	v.add_child(HSeparator.new())
 	_add_section_lbl(v, "Your site's risk profile")
 
 	_xw_zone_lbl = Label.new()
@@ -1137,6 +1144,12 @@ func _refresh_extreme_weather_tab() -> void:
 			stat.text = I18n.f("{risk} · {line} · not yet simulated", {"risk": HazardCatalog.risk_label(level), "line": line})
 
 	_syncing = prev
+
+
+## The Storms section's "switch it on": the page's own box, so one path.
+func _storm_enable() -> void:
+	if _xw_enabled != null:
+		_xw_enabled.button_pressed = true
 
 
 func _on_xw_enabled(on: bool) -> void:

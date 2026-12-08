@@ -32,7 +32,12 @@ extends RefCounted
 const KINDS := {
 	# A moving disc of straight-line wind. The plainest storm there is: what the
 	# contract is tested on, and what a kind is until its own slice lands.
-	"windstorm": {"label": "Wind storm"},
+	# `params` is what a player may choose when placing one (StormPlan, the Storms
+	# panel): key -> [least, most, step, default]. A kind brings its own.
+	"windstorm": {"label": "Wind storm", "params": {
+		"from_deg": [0.0, 355.0, 5.0, 270.0], "speed_ms": [3.0, 40.0, 1.0, 18.0],
+		"peak_ms": [10.0, 70.0, 1.0, 35.0], "radius_m": [2000.0, 60000.0, 1000.0, 15000.0],
+		"rain_mmh": [0.0, 100.0, 1.0, 15.0], "miss_m": [-40000.0, 40000.0, 1000.0, 0.0]}},
 }
 const SOURCES := ["replay", "transplant", "generated", "directed"]
 const DEFAULTS := {
