@@ -4,10 +4,13 @@ extends SceneTree
 ## inverse, a parallelogram is affine, a perspective quad's centre is NOT the
 ## average of its corners), the layouts, quad validity, and the config: a v2
 ## round trip and a v1 file (absolute pixels, TL/TR/BL/BR) migrated to
-## fractions — all against TEMP paths.
+## fractions — all against TEMP paths. F-049: Ctrl+Z / Ctrl+Y never match the
+## plain-key shortcuts (POV warp on Z, the space dock on Y), Esc leaves a POV
+## warp (first from calibrating, then the warp itself), and the source pins that
+## keep those rules (exact matches in Main, no player look while flying the drone).
 ##   Godot --headless --path . --script scenes/ui/projection/projection_warp_selftest.gd
 
-const EXPECTED_CHECKS := 21
+const EXPECTED_CHECKS := 33
 
 var _checks := 0
 var _fails := 0
@@ -22,6 +25,59 @@ func _check(ok: bool, what: String) -> void:
 
 func _near(a: Vector2, b: Vector2, eps: float = 1e-4) -> bool:
 	return a.distance_to(b) <= eps
+
+
+func _key(code: Key, ctrl: bool = false) -> InputEventKey:
+	var e := InputEventKey.new()
+	e.physical_keycode = code
+	e.keycode = code
+	e.ctrl_pressed = ctrl
+	e.pressed = true
+	return e
+
+
+## F-049: the plain-key shortcuts match exactly, so undo / redo never fire them.
+func _test_f049_keys() -> void:
+	_check(InputMap.has_action("toggle_pov_warp") and InputMap.has_action("space_edit"),
+		"the POV warp and space dock actions exist")
+	_check(_key(KEY_Z).is_action_pressed("toggle_pov_warp", false, true), "plain Z still toggles the POV warp")
+	_check(not _key(KEY_Z, true).is_action_pressed("toggle_pov_warp", false, true), "Ctrl+Z does not match the POV warp exactly")
+	_check(_key(KEY_Z, true).is_action_pressed("toggle_pov_warp"), "a loose match DOES take Ctrl+Z (why exact matters)")
+	_check(not _key(KEY_Y, true).is_action_pressed("space_edit", false, true), "Ctrl+Y does not match the space dock exactly")
+	var main_src := FileAccess.get_file_as_string("res://scenes/maps/main.gd")
+	var a := main_src.find("func _unhandled_input( e : InputEvent ) -> void :")
+	var b := main_src.find("func _setup_save_load_ui()", a)
+	var body := main_src.substr(a, b - a) if a >= 0 and b > a else ""
+	var re := RegEx.create_from_string("e\\.is_action_pressed\\( \"[a-z_]+\" \\)")
+	_check(body != "" and re.search(body) == null, "every shortcut in Main._unhandled_input matches exactly")
+	var tl_src := FileAccess.get_file_as_string("res://core/terrain/terrain_loader.gd")
+	_check(tl_src.contains("is_action_pressed(\"space_edit\", false, true)"), "the space dock's Y matches exactly")
+	var pl_src := FileAccess.get_file_as_string("res://scenes/gameplay/player.gd")
+	var m := pl_src.find("func _handle_mouse_look(")
+	var head := pl_src.substr(m, 400) if m >= 0 else ""
+	_check(head.contains("if is_fpv_drone_mode:"), "the player's mouse look stands down while the drone flies")
+	var ov_src := FileAccess.get_file_as_string("res://scenes/ui/projection/pov_warp_overlay.gd")
+	_check(ov_src.contains("frame_pre_draw") and ov_src.contains("esc_leaves = true"),
+		"the POV warp copies its camera just before drawing and leaves on Esc")
+
+
+## F-049: Esc first ends calibrating, then turns a POV-style warp off.
+func _test_f049_esc() -> ProjectionWarp:
+	var w5 := ProjectionWarp.new()
+	w5.config_path = OS.get_user_data_dir().path_join("pw_f049_missing.cfg")
+	w5.quad_count = 4
+	w5.toggle_key = false
+	w5.esc_leaves = true
+	w5.key_gate = func() -> bool: return w5.active
+	get_root().add_child(w5)
+	w5.setup(null)
+	w5.set_active(true)
+	_check(w5.active and w5.calibrating, "with nothing saved the warp opens on its handles")
+	w5._unhandled_input(_key(KEY_ESCAPE))
+	_check(w5.active and not w5.calibrating, "the first Esc ends calibrating")
+	w5._unhandled_input(_key(KEY_ESCAPE))
+	_check(not w5.active, "the second Esc turns the warp off")
+	return w5
 
 
 func _initialize() -> void:
@@ -110,7 +166,10 @@ func _run() -> void:
 	var back := ConfigFile.new()
 	_check(back.load(w4.config_path) == OK and int(back.get_value("warp", "version", 0)) == 2, "saving writes the new file as v2")
 
-	for n in [w, w2, w3, w4]:
+	_test_f049_keys()
+	var w5 := _test_f049_esc()
+
+	for n in [w, w2, w3, w4, w5]:
 		n.free()
 	for f in ["v1.cfg", "v2.cfg", "missing.cfg"]:
 		DirAccess.remove_absolute(tmp.path_join(f))

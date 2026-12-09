@@ -40,6 +40,9 @@ var title := "Projection mapping"
 ## Called with no arguments; keys are live only while it returns true. Unset =
 ## live while the parent is visible in the tree.
 var key_gate: Callable = Callable()
+## Esc turns the warp off once calibrating has ended (the POV warp sets this:
+## a full-screen warp with the HUD hidden must always have a way out, F-049).
+var esc_leaves := false
 
 var active := false
 var calibrating := false
@@ -457,6 +460,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		select_quad((active_quad + 1) % maxi(_quads.size(), 1))
 	elif calibrating and code == KEY_ESCAPE:
 		_set_calibrating(false)
+	elif esc_leaves and active and code == KEY_ESCAPE:
+		set_active(false)
 	else:
 		return
 	get_viewport().set_input_as_handled()

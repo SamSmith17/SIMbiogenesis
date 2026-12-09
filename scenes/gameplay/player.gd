@@ -1268,6 +1268,11 @@ func _keyboard_captured_by_ui() -> bool:
 	return f is LineEdit or f is TextEdit or f is SpinBox
 
 func _handle_mouse_look(mouse_delta: Vector2) -> void:
+	# The drone does its own look (fpv_drone.gd) and borrows this camera: turning
+	# the parked body here would swing the drone's view until it corrects it
+	# (F-049), and the POV warp mirrored that swing.
+	if is_fpv_drone_mode:
+		return
 	var y_direction := 1.0 if invert_y_axis else -1.0
 	_apply_look(-mouse_delta.x * mouse_sensitivity, mouse_delta.y * mouse_sensitivity * y_direction)
 

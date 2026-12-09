@@ -874,7 +874,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		_edit_toolbar_ui.call("toggle_section", "veg")
 		get_viewport().set_input_as_handled()
 		return
-	if event.is_action_pressed("space_edit") and _space_edit_ui != null:
+	if event.is_action_pressed("space_edit", false, true) and _space_edit_ui != null:
+		# Exact: Ctrl+Y (redo) must not open the space dock (F-049).
 		_close_edit_toolbar()
 		if _terrain_edit_ui != null and _terrain_edit_ui.visible:
 			_terrain_edit_ui.call("_exit_mode")

@@ -1521,7 +1521,10 @@ func _unhandled_input( e : InputEvent ) -> void :
 	# event-scoped: it stays true for every event delivered in the same frame,
 	# so pressing two shortcut keys within one frame made the second event
 	# re-run the first branch and toggle that panel straight back shut.
-	if InputMap.has_action( "toggle_solar_ui" ) and e.is_action_pressed( "toggle_solar_ui" ) :
+	# exact_match (the third argument) is load-bearing too: without it Ctrl+Z
+	# matches the plain-Z POV warp, so reaching for undo turned the warp on
+	# and hid the whole HUD (F-049). The T / V / C docks already match exactly.
+	if InputMap.has_action( "toggle_solar_ui" ) and e.is_action_pressed( "toggle_solar_ui", false, true ) :
 		var solar_node := get_node_or_null( "UILayer/SolarUI" )
 		if solar_node != null :
 			solar_node.visible = not solar_node.visible
@@ -1534,19 +1537,19 @@ func _unhandled_input( e : InputEvent ) -> void :
 	# triggers its panel AND swallows the character being typed.
 	if InputGuard.blocked( get_viewport() ) :
 		return
-	if InputMap.has_action( "placed_props_edit" ) and e.is_action_pressed( "placed_props_edit" ) :
+	if InputMap.has_action( "placed_props_edit" ) and e.is_action_pressed( "placed_props_edit", false, true ) :
 		_ensure_placed_props_ui()
 		if _placed_props_ui != null and _placed_props_ui.has_method( "toggle_mode" ) :
 			_placed_props_ui.call( "toggle_mode" )
 		get_viewport().set_input_as_handled()
 		return
-	if InputMap.has_action( "place_light" ) and e.is_action_pressed( "place_light" ) :
+	if InputMap.has_action( "place_light" ) and e.is_action_pressed( "place_light", false, true ) :
 		# J: the Light Studio dock (scenes/ui/lights/light_dock.gd).
 		PlacedLightService.toggle_studio( self )
 		get_viewport().set_input_as_handled()
 		return
 	var key_event : InputEventKey = e as InputEventKey
-	if InputMap.has_action( "toggle_pov_warp" ) and e.is_action_pressed( "toggle_pov_warp" ) :
+	if InputMap.has_action( "toggle_pov_warp" ) and e.is_action_pressed( "toggle_pov_warp", false, true ) :
 		var pov := ensure_pov_warp_overlay()
 		if is_instance_valid( pov ) and pov.has_method( "toggle_warp_mode" ) :
 			pov.call( "toggle_warp_mode" )
@@ -1569,55 +1572,55 @@ func _unhandled_input( e : InputEvent ) -> void :
 				ToastUI.Level.INFO, 2.5 )
 		get_viewport().set_input_as_handled()
 		return
-	if InputMap.has_action( "toggle_projection_canvas" ) and e.is_action_pressed( "toggle_projection_canvas" ) :
+	if InputMap.has_action( "toggle_projection_canvas" ) and e.is_action_pressed( "toggle_projection_canvas", false, true ) :
 		var pc := ensure_projection_canvas()
 		if is_instance_valid( pc ) :
 			pc.visible = not pc.visible
 			get_viewport().set_input_as_handled()
 			return
 	# Shift+L, checked before the picker's L (an L action also matches Shift+L).
-	if InputMap.has_action( "toggle_globe" ) and e.is_action_pressed( "toggle_globe" ) :
+	if InputMap.has_action( "toggle_globe" ) and e.is_action_pressed( "toggle_globe", false, true ) :
 		toggle_globe_mode()
 		get_viewport().set_input_as_handled()
 		return
-	if InputMap.has_action( "toggle_location_picker" ) and e.is_action_pressed( "toggle_location_picker" ) :
+	if InputMap.has_action( "toggle_location_picker" ) and e.is_action_pressed( "toggle_location_picker", false, true ) :
 		_toggle_location_picker()
 		get_viewport().set_input_as_handled()
 		return
-	if InputMap.has_action( "toggle_site_report" ) and e.is_action_pressed( "toggle_site_report" ) :
+	if InputMap.has_action( "toggle_site_report" ) and e.is_action_pressed( "toggle_site_report", false, true ) :
 		var tl := get_node_or_null( "UILayer/TimelineUI" )
 		if tl != null and tl.has_method( "_on_site_report_pressed" ) :
 			tl.call( "_on_site_report_pressed" )
 		get_viewport().set_input_as_handled()
 		return
-	if InputMap.has_action( "toggle_packing_lab" ) and e.is_action_pressed( "toggle_packing_lab" ) :
+	if InputMap.has_action( "toggle_packing_lab" ) and e.is_action_pressed( "toggle_packing_lab", false, true ) :
 		# Direct entry (Q) — the Lab used to hide three levels deep behind the
 		# Site Report's packing card.
 		load( "res://scenes/ui/packing_lab_modal.gd" ).call( "open_site_cargo", get_tree() )
 		get_viewport().set_input_as_handled()
 		return
-	if InputMap.has_action( "toggle_linkage_lab" ) and e.is_action_pressed( "toggle_linkage_lab" ) :
+	if InputMap.has_action( "toggle_linkage_lab" ) and e.is_action_pressed( "toggle_linkage_lab", false, true ) :
 		open_linkage_lab()
 		get_viewport().set_input_as_handled()
 		return
-	if InputMap.has_action( "toggle_scad_store" ) and e.is_action_pressed( "toggle_scad_store" ) :
+	if InputMap.has_action( "toggle_scad_store" ) and e.is_action_pressed( "toggle_scad_store", false, true ) :
 		open_scad_store()
 		get_viewport().set_input_as_handled()
 		return
-	if InputMap.has_action( "toggle_pallet_rack" ) and e.is_action_pressed( "toggle_pallet_rack" ) :
+	if InputMap.has_action( "toggle_pallet_rack" ) and e.is_action_pressed( "toggle_pallet_rack", false, true ) :
 		var prl := get_node_or_null( "TerrainLoader" )
 		if prl != null and prl.has_method( "open_pallet_rack_builder" ) :
 			prl.call( "open_pallet_rack_builder" )
 		get_viewport().set_input_as_handled()
 		return
-	if InputMap.has_action( "system_graph_toggle" ) and e.is_action_pressed( "system_graph_toggle" ) :
+	if InputMap.has_action( "system_graph_toggle" ) and e.is_action_pressed( "system_graph_toggle", false, true ) :
 		var sgv_mm := ServiceLocator.graph()
 		if sgv_mm != null and sgv_mm.has_method( "is_undocked_window" ) and bool( sgv_mm.call( "is_undocked_window" ) ) :
 			sgv_mm.call( "focus_undocked_window" )
 			show_toast( "Focused Systems Graph window (click ↙ Dock on that monitor to bring it back here)", ToastUI.Level.INFO, 2.5 )
 			get_viewport().set_input_as_handled()
 			return
-	if InputMap.has_action( "toggle_window_wall" ) and e.is_action_pressed( "toggle_window_wall" ) :
+	if InputMap.has_action( "toggle_window_wall" ) and e.is_action_pressed( "toggle_window_wall", false, true ) :
 		# F11: the Window Wall (multi-monitor viewport). While it is open the
 		# modal blocks this branch and the view's own handler closes on F11.
 		toggle_window_wall_view()
