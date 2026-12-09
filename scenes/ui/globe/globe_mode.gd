@@ -3030,12 +3030,12 @@ func _refresh_aurora(u: float) -> void:
 		_wx_text.aurora = ""
 		return
 	var k := sw.kp_at(u)
-	var ov := sw.ovation_for(u)
+	var ov := sw.ovation_for(u) if str(k.source) != "event" else {}
 	_aur = {"kp": float(k.kp), "source": str(k.source), "ovation": ov}
 	globe.set_aurora(true, float(k.kp), ov.get("texture") as Texture2D)
 	var g := AuroraModel.g_scale(float(k.kp))
 	var src := {"observed": "observed", "forecast": "forecast", "archive": "GFZ archive",
-		"assumed": "quiet, assumed: no data for that time"}
+		"assumed": "quiet, assumed: no data for that time", "event": "your solar storm"}
 	_wx_text.aurora = I18n.f("Aurora: Kp {kp}{is_empty} ({source}){is_empty_2}", {"kp": "%.1f" % float(k.kp), "is_empty": (" " + g) if not g.is_empty() else "", "source": str(src.get(str(k.source), k.source)), "is_empty_2": (" · OVATION %s" % _time_text(float(ov.forecast)).get_slice(", ", 1)) if not ov.is_empty() else ""})
 	_refresh_layer_lines()
 

@@ -51,6 +51,8 @@ uniform vec3 snow_color : source_color = vec3(0.90, 0.93, 0.98);
 #include "res://core/weather/winter_look.gdshaderinc"
 
 global uniform float npc_night;
+// 1 = the grid is up, 0 = a solar storm has taken it down (F-048 slice 13): the town's windows go dark.
+global uniform float grid_power;
 uniform float window_strength : hint_range(0.0, 1.0) = 1.0;
 uniform float window_glow : hint_range(0.0, 8.0) = 2.4;
 uniform float trim_strength : hint_range(0.0, 1.0) = 1.0;
@@ -438,7 +440,7 @@ void fragment() {
 			float lit_p = house < v_win.w ? 0.65 : 0.07;
 			float wl = hash2(vec2(cell + row * 13.0 + seed * 311.0, floor(L * 7.0)));
 			float on = door ? 0.0 : step(wl, lit_p);
-			float night = clamp(npc_night, 0.0, 1.0);
+			float night = clamp(npc_night, 0.0, 1.0) * clamp(grid_power, 0.0, 1.0);
 			vec3 warm = mix(vec3(1.0, 0.66, 0.34), vec3(1.0, 0.82, 0.58), hash1(wl * 41.0));
 			if (hash1(wl * 17.0) < 0.08) {
 				warm = vec3(0.55, 0.70, 1.0) * 0.7;  // a television

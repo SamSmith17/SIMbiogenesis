@@ -8,6 +8,8 @@ shader_type spatial;
 render_mode unshaded, cull_disabled, shadows_disabled, blend_add, depth_draw_never, fog_disabled;
 
 global uniform float npc_night;
+// 1 = the grid is up, 0 = a solar storm has taken it down (F-048 slice 13): no house is lit.
+global uniform float grid_power;
 
 uniform float glow_intensity = 3.0;
 uniform float world_size : hint_range(0.05, 5.0) = 0.9;
@@ -28,7 +30,7 @@ void vertex() {
 }
 
 void fragment() {
-	float night = clamp(npc_night, 0.0, 1.0);
+	float night = clamp(npc_night, 0.0, 1.0) * clamp(grid_power, 0.0, 1.0);
 	if (night <= 0.02) {
 		discard;
 	}

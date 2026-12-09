@@ -118,7 +118,8 @@ var _rain_window_cache: Dictionary = {}
 var _data_sig := ""
 
 ## Hazards layer 3 (climatology synthesis) never invents. See _resolve_hazard.
-const NO_SYNTHESIS: Array[String] = ["blizzard", "ice_storm", "cold_snap", "hailstorm", "thunderstorm", "flooding"]
+const NO_SYNTHESIS: Array[String] = ["blizzard", "ice_storm", "cold_snap", "hailstorm", "thunderstorm", "flooding",
+		"geomagnetic_storm", "blackout"]
 
 ## Manual override: {id, severity, from_abs, to_abs}. Never persisted — this is
 ## a testing/storytelling affordance, and a forced hazard surviving a reload
@@ -143,6 +144,18 @@ var _floods: Array = []
 var _floods_path := ""
 var _flood_sig := ""
 
+## The world's solar storms (F-048 slice 13): SolarStormEvent records, saved per world. Laid over the real
+## Kp series (SolarStormOverlay) only while extreme weather is on.
+var _solars: Array = []
+var _solars_path := ""
+var _solar_sig := ""
+## round(abs hours * 60) -> how far the grid is down. Cleared with the memo.
+var _grid_cache: Dictionary = {}
+## The last grid_power given to the shader (1 = on). A getter, since a global cannot be read back.
+var _grid_pushed := 1.0
+var _grid_down := false
+var _grid_toast_ms := -100000
+
 var _memo: Dictionary = {}
 var _state: Dictionary = {}
 var _active_ids: Dictionary = {}
@@ -160,6 +173,10 @@ func _ready() -> void:
 	var wsv := get_node_or_null("/root/WeatherService")
 	if wsv != null and wsv.has_signal("sky_weather_ready"):
 		wsv.sky_weather_ready.connect(_on_sky_weather_ready)
+	# A Kp month or the forecast arriving changes what a solar storm and the grid can see.
+	var spw := get_node_or_null("/root/SpaceWeather")
+	if spw != null and spw.has_signal("updated"):
+		spw.updated.connect(invalidate)
 
 
 func _process(delta: float) -> void:
@@ -172,7 +189,10 @@ func _process(delta: float) -> void:
 		_storm_sig = ""
 		_fire_sig = ""
 		_flood_sig = ""
+		_solar_sig = ""
 		StormOverlay.clear()
+		SolarStormOverlay.clear()
+		_set_grid_power(1.0)
 		return
 	_maybe_request_history()
 	_load_storms()
@@ -181,6 +201,8 @@ func _process(delta: float) -> void:
 	_push_fires()
 	_load_floods()
 	_push_floods()
+	_load_solars()
+	_push_solars()
 	# Build the climatology profile as soon as Main and the weather series are
 	# up, rather than waiting on alert history. Most sites have no NWS zone at
 	# all, and a zone that never resolves would otherwise leave the settings tab
@@ -200,6 +222,7 @@ func _process(delta: float) -> void:
 	var next := resolve_at(abs_h)
 	_diff_and_emit(next)
 	_state = next
+	_push_grid_power(abs_h)
 
 
 ## --- public API --------------------------------------------------------------
@@ -307,6 +330,7 @@ func _drop_caches() -> void:
 	_rain_window_cache.clear()
 	_ice_term_cache.clear()
 	_ice_cache.clear()
+	_grid_cache.clear()
 
 
 ## Force a hazard on for a window starting now — the review affordance that
@@ -386,9 +410,11 @@ func generated_room() -> Dictionary:
 	_load_storms()
 	_load_fires()
 	_load_floods()
+	_load_solars()
 	return {"storm": StormEvent.MAX_EVENTS - _count_not_generated(_storms),
 		"wildfire": WildfireEvent.MAX - _count_not_generated(_fires),
-		"flood": FloodEvent.MAX - _count_not_generated(_floods)}
+		"flood": FloodEvent.MAX - _count_not_generated(_floods),
+		"solar": SolarStormEvent.MAX - _count_not_generated(_solars)}
 
 
 static func _count_not_generated(list: Array) -> int:
@@ -409,13 +435,15 @@ static func _not_generated(list: Array) -> Array:
 ## what does not fit (the soonest are kept) is counted in left_out.
 func add_generated(list: Array) -> Dictionary:
 	var room := generated_room()
-	var keep := {"storm": _not_generated(_storms), "wildfire": _not_generated(_fires), "flood": _not_generated(_floods)}
+	var keep := {"storm": _not_generated(_storms), "wildfire": _not_generated(_fires), "flood": _not_generated(_floods),
+		"solar": _not_generated(_solars)}
 	var had_generated := _storms.size() != (keep["storm"] as Array).size()
 	had_generated = had_generated or _fires.size() != (keep["wildfire"] as Array).size()
 	had_generated = had_generated or _floods.size() != (keep["flood"] as Array).size()
+	had_generated = had_generated or _solars.size() != (keep["solar"] as Array).size()
 	var items := list.duplicate()
 	items.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a.get("at_h", 0.0)) < float(b.get("at_h", 0.0)))
-	var out := {"added": 0, "left_out": 0, "storm": 0, "wildfire": 0, "flood": 0}
+	var out := {"added": 0, "left_out": 0, "storm": 0, "wildfire": 0, "flood": 0, "solar": 0}
 	for it: Dictionary in items:
 		var t := str(it.get("type", ""))
 		if not keep.has(t) or not (it.get("record") is Dictionary):
@@ -430,6 +458,7 @@ func add_generated(list: Array) -> Dictionary:
 		set_storm_events(keep["storm"])
 		set_wildfires(keep["wildfire"])
 		set_floods(keep["flood"])
+		set_solar_storms(keep["solar"])
 	return out
 
 
@@ -439,14 +468,18 @@ func clear_generated() -> int:
 	_load_storms()
 	_load_fires()
 	_load_floods()
+	_load_solars()
 	var st := _not_generated(_storms)
 	var fi := _not_generated(_fires)
 	var fl := _not_generated(_floods)
-	var n := (_storms.size() - st.size()) + (_fires.size() - fi.size()) + (_floods.size() - fl.size())
+	var so := _not_generated(_solars)
+	var n := (_storms.size() - st.size()) + (_fires.size() - fi.size()) + (_floods.size() - fl.size()) \
+		+ (_solars.size() - so.size())
 	if n > 0:
 		set_storm_events(st)
 		set_wildfires(fi)
 		set_floods(fl)
+		set_solar_storms(so)
 	return n
 
 
@@ -621,6 +654,186 @@ func _fire_sample(abs_hours: float, out: Dictionary) -> void:
 	var fm := rt.near_front_at_site(abs_hours)
 	if is_finite(fm):
 		out["fire_front_m"] = fm
+
+
+## --- solar storms (F-048 slice 13) ---------------------------------------------------
+
+func solar_storms() -> Array:
+	return _solars.duplicate(true)
+
+
+func set_solar_storms(events: Array) -> void:
+	_load_solars()
+	_solars = SolarStormEvent.clean_list(events)
+	_save_solars()
+	_push_solars()
+
+
+## Adds a solar storm (an id is made when the record has none). The record kept, {} when refused (it
+## cannot be a storm, or the player already holds SolarStormEvent.MAX_OWN of their own).
+func add_solar_storm(raw: Dictionary) -> Dictionary:
+	_load_solars()
+	var ev := SolarStormEvent.clean(raw)
+	if ev.is_empty():
+		return {}
+	var list := solar_storms().filter(func(e: Dictionary) -> bool: return e["id"] != ev["id"])
+	if str(ev.get("source", "")) != "generated" and _count_not_generated(list) >= SolarStormEvent.MAX_OWN:
+		return {}
+	list.append(ev)
+	if list.size() > SolarStormEvent.MAX:
+		return {}
+	set_solar_storms(list)
+	return ev
+
+
+func remove_solar_storm(id: String) -> bool:
+	var list := solar_storms().filter(func(e: Dictionary) -> bool: return e["id"] != id)
+	if list.size() == _solars.size():
+		return false
+	set_solar_storms(list)
+	return true
+
+
+func _load_solars() -> void:
+	var ld := TerrainSurfaceQuery.find_terrain_loader(_main_node) if _main_node != null else null
+	var path := ""
+	if ld != null:
+		var lat: Variant = ld.get("_lat")
+		var lon: Variant = ld.get("_lon")
+		if lat is float and lon is float and not (is_zero_approx(lat) and is_zero_approx(lon)):
+			path = WorldPaths.site_file("solar_storms", float(lat), float(lon))
+	if path == _solars_path:
+		return
+	_solars_path = path
+	_solars = []
+	if not path.is_empty() and FileAccess.file_exists(path):
+		var d: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+		if d is Dictionary:
+			_solars = SolarStormEvent.clean_list((d as Dictionary).get("events", []))
+
+
+func _save_solars() -> void:
+	if _solars_path.is_empty():
+		return
+	if _solars.is_empty():
+		if FileAccess.file_exists(_solars_path):
+			DirAccess.remove_absolute(_solars_path)
+		return
+	var f := FileAccess.open(_solars_path, FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify({"v": 1, "events": _solars}, "\t", true, true))
+
+
+## The site clock's zone for converting a record's hours to Unix time (the scratch clock follows the site).
+func _site_clock() -> CelestialClock:
+	if _main_node != null and is_instance_valid(_main_node):
+		var lon: Variant = _main_node.get("longitude")
+		if lon != null:
+			_scratch_clock.longitude = float(lon)
+	return _scratch_clock
+
+
+## Hands the records to SolarStormOverlay (so the Kp, the aurora and the globe have them) when the list,
+## the switch or the site moved.
+func _push_solars() -> void:
+	var on := not _solars.is_empty() and is_inside_tree() and is_enabled() and _main_node != null
+	var sig := "%s|%d" % [hash(_solars), roundi(float(_main_node.get("longitude")) * 100.0)] if on else ""
+	if sig == _solar_sig:
+		return
+	_solar_sig = sig
+	if on:
+		var clk := _site_clock()
+		var entries: Array = []
+		for e: Dictionary in _solars:
+			entries.append({"ev": e, "unix0": SiteTime.site_abs_to_unix(clk, SolarStormEvent.start_h(e))})
+		SolarStormOverlay.set_entries(entries)
+	else:
+		SolarStormOverlay.clear()
+	invalidate()
+
+
+## Unix time of an absolute hour on the site's clock.
+func _unix_of(abs_hours: float) -> float:
+	return SiteTime.site_abs_to_unix(_site_clock(), abs_hours)
+
+
+## How far the grid is down at `abs_hours` (0..1): the world's own storms. The real Kp record never fails the
+## grid by itself: most real G5 nights did not (May 2024); the real outages come in as replay records.
+func _grid_sev(abs_hours: float) -> float:
+	var key := int(round(abs_hours * 60.0))
+	if _grid_cache.has(key):
+		return float(_grid_cache[key])
+	var sev := 0.0
+	for e: Dictionary in _solars:
+		sev = maxf(sev, SolarStormEvent.blackout_sev(e, abs_hours))
+	if _grid_cache.size() > 8192:
+		_grid_cache.clear()
+	_grid_cache[key] = sev
+	return sev
+
+
+## What the solar storms and the Kp add to a sample: `kp` + `kp_source`, and `grid_down`.
+func _space_sample(abs_hours: float, out: Dictionary) -> void:
+	if _main_node == null or not is_instance_valid(_main_node):
+		return
+	var unix := _unix_of(abs_hours)
+	var spw := get_node_or_null("/root/SpaceWeather")
+	if spw != null and spw.has_method("kp_at"):
+		var r: Dictionary = spw.call("kp_at", unix)
+		out["kp"] = float(r.get("kp", 0.0))
+		out["kp_source"] = str(r.get("source", "assumed"))
+	elif not SolarStormOverlay.idle():
+		var e := SolarStormOverlay.kp_at(unix)
+		if e > 0.0:
+			out["kp"] = e
+			out["kp_source"] = "event"
+	out["grid_down"] = _grid_sev(abs_hours)
+
+
+## How far the grid is down at an instant, for anything that wants to know (0..1): the same number the
+## blackout hazard has, and the same the town's lights follow.
+func grid_down_at(abs_hours: float) -> float:
+	var sev := 0.0
+	if is_enabled() and ExtremeWeatherPrefs.is_active("blackout"):
+		sev = _grid_sev(abs_hours)
+	if not _forced.is_empty() and str(_forced.get("id", "")) == "blackout" \
+			and abs_hours >= float(_forced["from_abs"]) and abs_hours <= float(_forced["to_abs"]):
+		sev = maxf(sev, float(_forced["severity"]) * _span_shape(_forced, abs_hours))
+	return clampf(sev, 0.0, 1.0)
+
+
+## The `grid_power` shader global as last given (1 = the grid is up).
+func grid_power_pushed() -> float:
+	return _grid_pushed
+
+
+func _set_grid_power(v: float) -> void:
+	if absf(v - _grid_pushed) > 0.004 or (v == 1.0 and _grid_pushed != 1.0):
+		_grid_pushed = v
+		RenderingServer.global_shader_parameter_set("grid_power", v)
+
+
+func _push_grid_power(abs_hours: float) -> void:
+	var down := grid_down_at(abs_hours)
+	_set_grid_power(1.0 - down)
+	# Said once when it goes and when it is back (at most one word a few seconds: a scrub across it
+	# must not make a pile of toasts).
+	var was := _grid_down
+	if down >= 0.5:
+		_grid_down = true
+	elif down < 0.2:
+		_grid_down = false
+	if was == _grid_down or not ExtremeWeatherPrefs.notify:
+		return
+	var now := Time.get_ticks_msec()
+	if now - _grid_toast_ms < 4000:
+		return
+	_grid_toast_ms = now
+	if _main_node != null and _main_node.has_method("show_toast"):
+		if _grid_down:
+			_main_node.call("show_toast", "%s The grid is down. The town goes dark; a system of your own keeps its lights." % HazardCatalog.icon("blackout"), 2, 7.0)  # ToastUI.Level.WARN
+		else:
+			_main_node.call("show_toast", "%s The grid is back." % HazardCatalog.icon("blackout"), 0, 5.0)  # ToastUI.Level.INFO
 
 
 ## --- floods (F-048 slice 9) ---------------------------------------------------------
@@ -815,7 +1028,8 @@ func _resolve_hazard(id: String, abs_hours: float, sample: Dictionary) -> Dictio
 	# never synthesised), like the surge.
 	var flood := id == "flooding"
 	if bool(sample.get("has_data", false)) or (surge and sample.has("twl_m")) \
-			or (id == "wildfire_smoke" and sample.has("fire_smoke")) or (flood and sample.has("flood_depth_m")):
+			or (id == "wildfire_smoke" and sample.has("fire_smoke")) or (flood and sample.has("flood_depth_m")) \
+			or (id == "geomagnetic_storm" and sample.has("kp")) or (id == "blackout" and sample.has("grid_down")):
 		measured = HazardEvaluators.evaluate(id, sample)
 		if measured > 0.005:
 			source = "aq" if bool(sample.get("has_aq", false)) else "weather"
@@ -1004,6 +1218,7 @@ func _sample_at(abs_hours: float) -> Dictionary:
 		out.merge(coast.call("hazard_sample", abs_hours) as Dictionary, true)
 	_fire_sample(abs_hours, out)
 	_flood_sample(abs_hours, out)
+	_space_sample(abs_hours, out)
 	return out
 
 

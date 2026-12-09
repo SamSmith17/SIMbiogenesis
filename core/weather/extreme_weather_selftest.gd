@@ -799,7 +799,7 @@ func _restore_prefs() -> void:
 
 func _test_catalog_integrity() -> void:
 	var ids := HazardCatalog.ids()
-	_check("catalog: 12 hazards", ids.size() == 12, "got %d" % ids.size())
+	_check("catalog: 13 hazards", ids.size() == 13, "got %d" % ids.size())
 	_check("catalog: HAZARDS matches HAZARD_IDS size",
 		HazardCatalog.HAZARDS.size() == ids.size(),
 		"%d defs vs %d ids" % [HazardCatalog.HAZARDS.size(), ids.size()])
@@ -819,12 +819,11 @@ func _test_catalog_integrity() -> void:
 	# storm, cold snap, hail and thunderstorm). If another appears here without a
 	# resolver, the director will silently produce nothing for it.
 	var sim := HazardCatalog.simulated_ids()
-	_check("catalog: 11 simulated hazards", sim.size() == 11, "got %s" % str(sim))
+	_check("catalog: 13 simulated hazards", sim.size() == 13, "got %s" % str(sim))
 	for id: String in ["wildfire_smoke", "dust_storm", "damaging_winds", "heatwave", "storm_surge",
-			"blizzard", "ice_storm", "cold_snap", "hailstorm", "thunderstorm", "flooding"]:
+			"blizzard", "ice_storm", "cold_snap", "hailstorm", "thunderstorm", "flooding", "geomagnetic_storm", "blackout"]:
 		_check("catalog: %s is simulated" % id, HazardCatalog.is_simulated(id))
-	for id: String in ["blackout"]:
-		_check("catalog: %s stays unsimulated" % id, not HazardCatalog.is_simulated(id))
+	_check("catalog: an unknown id is not simulated", not HazardCatalog.is_simulated("nonsense"))
 	# Blackout is the one hazard with no meteorological observable; it must not
 	# claim VTEC codes or the risk profile will report it as never observed.
 	_check("catalog: blackout has no VTEC codes",
@@ -1175,9 +1174,9 @@ func _test_prefs_roundtrip() -> void:
 
 	# is_active gates on BOTH opt-in and "does a resolver exist" — the six
 	# unsimulated hazards stay toggleable for the risk display but never render.
-	ExtremeWeatherPrefs.set_enabled("blackout", true)
-	_check("prefs: unsimulated hazard is never active",
-		not ExtremeWeatherPrefs.is_active("blackout"))
+	ExtremeWeatherPrefs.set_enabled("nonsense", true)
+	_check("prefs: an unknown hazard is never active",
+		not ExtremeWeatherPrefs.is_active("nonsense"))
 	ExtremeWeatherPrefs.set_enabled("wildfire_smoke", true)
 	_check("prefs: simulated + enabled is active",
 		ExtremeWeatherPrefs.is_active("wildfire_smoke"))
@@ -1255,7 +1254,7 @@ func _test_hazard_profiles() -> void:
 	# An unsimulated hazard has no profile and must degrade to nothing rather
 	# than crash — the seven catalog-only rows all take this path.
 	_check("profile: unsimulated -> blank",
-		not HazardState.is_active(HazardEvaluators.state_for("blackout", 1.0)))
+		not HazardState.is_active(HazardEvaluators.state_for("nonsense", 1.0)))
 	_check("profile: flooding is shelter and no haze",
 		bool(HazardEvaluators.state_for("flooding", 1.0).get("shelter_required", false))
 		and float(HazardEvaluators.state_for("flooding", 1.0).get("aod", 0.0)) == 0.0)

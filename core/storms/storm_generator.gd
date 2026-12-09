@@ -24,16 +24,19 @@ const MAX_PER_YEAR := 400
 const MONTHS := ["January", "February", "March", "April", "May", "June", "July", "August", "September",
 	"October", "November", "December"]
 const TYPE_OF := {"tornado": "storm", "hurricane": "storm", "squall_line": "storm", "cloudburst": "storm",
-	"flood": "flood", "wildfire": "wildfire"}
+	"flood": "flood", "wildfire": "wildfire", "solar_storm": "solar"}
 const LABEL_OF := {"tornado": "Tornado, {m} {y}", "hurricane": "Hurricane, {m} {y}", "squall_line": "Derecho, {m} {y}",
-	"cloudburst": "Cloudburst, {m} {y}", "flood": "Flood, {m} {y}", "wildfire": "Wildfire, {m} {y}"}
+	"cloudburst": "Cloudburst, {m} {y}", "flood": "Flood, {m} {y}", "wildfire": "Wildfire, {m} {y}",
+	"solar_storm": "Solar storm, {m} {y}"}
 ## When in the day a made kind starts (hours, local): derechos in the evening and night, cloudbursts
 ## from the afternoon on, fires from midday to dusk.
-const HOURS_OF := {"squall_line": [16.0, 23.5], "cloudburst": [14.0, 23.0], "flood": [0.0, 23.9], "wildfire": [12.0, 17.0]}
+const HOURS_OF := {"squall_line": [16.0, 23.5], "cloudburst": [14.0, 23.0], "flood": [0.0, 23.9], "wildfire": [12.0, 17.0],
+	"solar_storm": [0.0, 23.9]}
 
 
 static func _u(site: Dictionary, sd: int, kind: String, year: int, k: int, salt: String) -> float:
-	var key := "%.2f|%.2f|%d|%s|%d|%d|%s" % [snappedf(float(site["lat"]), 0.01), snappedf(float(site["lon"]), 0.01), sd, kind, year, k, salt]
+	# Whole hundredths of a degree as integers: formatting floats here was most of a 50x plan's time.
+	var key := "%d|%d|%d|%s|%d|%d|%s" % [roundi(float(site["lat"]) * 100.0), roundi(float(site["lon"]) * 100.0), sd, kind, year, k, salt]
 	return float(NpcHash.mix(key) % 16777216) / 16777216.0
 
 
@@ -123,7 +126,7 @@ static func _when(c: Dictionary, site: Dictionary, sd: int, rate: Dictionary, cl
 
 
 ## The record of one candidate ({} when it cannot be made).
-static func _build(c: Dictionary, site: Dictionary, sd: int, clock: CelestialClock) -> Dictionary:
+static func _build(c: Dictionary, site: Dictionary, sd: int, clock: CelestialClock, rate: Dictionary = {}) -> Dictionary:
 	var kind := str(c["kind"])
 	var y := int(c["year"])
 	var k := int(c["k"])
@@ -160,13 +163,19 @@ static func _build(c: Dictionary, site: Dictionary, sd: int, clock: CelestialClo
 			rec = FloodPlan.make(_flood_choices(c, site, sd, at_h))
 		"wildfire":
 			rec = WildfirePlan.make(_fire_choices(c, site, sd, at_h), xz)
+		"solar_storm":
+			rec = SolarStormPlan.make(_solar_choices(c, site, sd, at_h, rate))
 	if rec.is_empty():
 		return {}
 	rec["id"] = id
 	rec["label"] = label
 	rec["source"] = "generated"
 	var t := str(TYPE_OF[kind])
-	rec = StormEvent.clean(rec) if t == "storm" else (FloodEvent.clean(rec) if t == "flood" else WildfireEvent.clean(rec))
+	match t:
+		"storm": rec = StormEvent.clean(rec)
+		"flood": rec = FloodEvent.clean(rec)
+		"solar": rec = SolarStormEvent.clean(rec)
+		_: rec = WildfireEvent.clean(rec)
 	if rec.is_empty():
 		return {}
 	return {"type": t, "kind": kind, "record": rec, "analog": analog, "at_h": at_h, "id": id}
@@ -212,6 +221,18 @@ static func _flood_choices(c: Dictionary, site: Dictionary, sd: int, at_h: float
 		"rise_m": 0.8 + 6.0 * big, "hours": 36.0 + 84.0 * _u(site, sd, kd, y, k, "span")}
 
 
+## A solar storm of G4 or more: G5 with the share NOAA's scales give it (4 of 60 days), else G4 (Kp 8 to
+## 8.6). How long it lasts is drawn between a day and two and a half. The G5 draw is a plain uniform.
+static func _solar_choices(c: Dictionary, site: Dictionary, sd: int, at_h: float, rate: Dictionary) -> Dictionary:
+	var y := int(c["year"])
+	var k := int(c["k"])
+	var kd := "solar_storm"
+	var g5 := _u(site, sd, kd, y, k, "g") < float(rate.get("g5_share", 0.0667))
+	var peak := 9.0 if g5 else 8.0 + 0.6 * _u(site, sd, kd, y, k, "peak")
+	return {"peak_kp": peak, "now_h": at_h, "in_h": 0.0, "source": "generated", "hours": 24.0 + 36.0 * _u(site, sd, kd, y, k, "len"),
+		"seed": int(NpcHash.mix("%s|%d|%d" % [kd, y, k]) & 0x7fffffff), "label": ""}
+
+
 static func _fire_choices(c: Dictionary, site: Dictionary, sd: int, at_h: float) -> Dictionary:
 	var y := int(c["year"])
 	var k := int(c["k"])
@@ -230,6 +251,14 @@ static func _years(clock: CelestialClock, from_h: float, years: float) -> Vector
 
 ## The candidates of a span with their times, nothing built: [{kind, year, k, at_h, ...}] in time order.
 static func candidates(site: Dictionary, rates: Dictionary, from_abs_h: float, years: float, opts: Dictionary = {}) -> Array:
+	return _candidates(site, rates, from_abs_h, years, opts)["list"]
+
+
+## candidates() plus `skipped`: with opts.cap ({kind: n}), a kind stops being drawn in full once n of it are
+## in the span; later years are only counted (they could never be made: the list is full before them).
+static func _candidates(site: Dictionary, rates: Dictionary, from_abs_h: float, years: float, opts: Dictionary = {}) -> Dictionary:
+	var caps: Dictionary = opts.get("cap", {})
+	var skipped := 0
 	var sd := int(opts.get("seed", 0))
 	var times := clampf(float(opts.get("times", 1.0)), 0.0, TIMES_CAP)
 	var clock: CelestialClock = opts.get("clock") if opts.get("clock") is CelestialClock else _clock_for(site)
@@ -237,18 +266,27 @@ static func candidates(site: Dictionary, rates: Dictionary, from_abs_h: float, y
 	var span := _years(clock, from_abs_h, years)
 	var end_h := from_abs_h + years * HOURS_PER_YEAR
 	var out: Array = []
-	for kind: String in kinds:
+	for ki in kinds.size():
+		var kind := str(kinds[ki])
 		var rate: Dictionary = rates.get(kind, {})
 		if rate.is_empty() or not bool(rate.get("known", false)) or float(rate.get("per_year", 0.0)) <= 0.0 or times <= 0.0:
 			continue
 		var lam := float(rate["per_year"]) * TIMES_CAP
 		var keep := times / TIMES_CAP
+		var cap := int(caps.get(kind, -1))
+		var got := 0
 		for y in range(span.x, span.y + 1):
 			var n := _poisson(lam, _u(site, sd, kind, y, 0, "count"))
+			if cap >= 0 and got >= cap and y < span.y:
+				for k in n:
+					if _u(site, sd, kind, y, k, "keep") < keep:
+						skipped += 1
+				continue
 			for k in n:
 				if _u(site, sd, kind, y, k, "keep") >= keep:
 					continue
-				var c := {"kind": kind, "year": y, "k": k}
+				# `tie` orders two at the same hour the way _id would, without building strings in the sort.
+				var c := {"kind": kind, "year": y, "k": k, "tie": (ki * 100000 + y) * 100000 + k}
 				var w := _when(c, site, sd, rate, clock)
 				if w.is_empty():
 					continue
@@ -257,11 +295,12 @@ static func candidates(site: Dictionary, rates: Dictionary, from_abs_h: float, y
 					continue
 				c.merge(w)
 				out.append(c)
+				got += 1
 	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		if float(a["at_h"]) != float(b["at_h"]):
 			return float(a["at_h"]) < float(b["at_h"])
-		return _id(str(a["kind"]), int(a["year"]), int(a["k"])) < _id(str(b["kind"]), int(b["year"]), int(b["k"])))
-	return out
+		return int(a["tie"]) < int(b["tie"]))
+	return {"list": out, "skipped": skipped}
 
 
 static func _clock_for(site: Dictionary) -> CelestialClock:
@@ -272,35 +311,45 @@ static func _clock_for(site: Dictionary) -> CelestialClock:
 
 ## The events of a span. site = {lat, lon, xz (Vector2: the site's place on the map)}; rates =
 ## StormRates.rates(); opts = {times (default 1), seed (0), felt_only (false), clock, kinds, room
-## ({storm, wildfire, flood}: how many of each list may be made, default the lists' own caps)}.
-## Returns {events: [{type "storm" | "wildfire" | "flood", kind, record, analog, at_h, id}] in time order,
+## ({storm, wildfire, flood, solar}: how many of each list may be made, default the lists' own caps)}.
+## Returns {events: [{type "storm" | "wildfire" | "flood" | "solar", kind, record, analog, at_h, id}] in time order,
 ## left_out (how many were not made because a list was full), found (how many candidates there were)}.
 static func plan(site: Dictionary, rates: Dictionary, from_abs_h: float, years: float, opts: Dictionary = {}) -> Dictionary:
 	var sd := int(opts.get("seed", 0))
 	var clock: CelestialClock = opts.get("clock") if opts.get("clock") is CelestialClock else _clock_for(site)
-	var cands := candidates(site, rates, from_abs_h, years, opts)
-	var room := {"storm": StormEvent.MAX_EVENTS, "wildfire": WildfireEvent.MAX, "flood": FloodEvent.MAX}
+	var room := {"storm": StormEvent.MAX_EVENTS, "wildfire": WildfireEvent.MAX, "flood": FloodEvent.MAX, "solar": SolarStormEvent.MAX}
 	var given: Dictionary = opts.get("room", {})
 	for t: String in given:
 		room[t] = int(given[t])
 	var felt := bool(opts.get("felt_only", false))
+	# A kind whose own draws fill its list never needs its later years built. Not storms when only the felt
+	# ones are kept (an early one may be dropped); twice the room in case a record cannot be made.
+	var caps := {}
+	for kind: String in TYPE_OF:
+		var t0 := str(TYPE_OF[kind])
+		if not (felt and t0 == "storm"):
+			caps[kind] = int(room[t0]) * 2
+	var o2 := opts.duplicate()
+	o2["cap"] = caps
+	var cres := _candidates(site, rates, from_abs_h, years, o2)
+	var cands: Array = cres["list"]
 	var xz: Vector2 = site["xz"]
-	var made: Dictionary = {"storm": 0, "wildfire": 0, "flood": 0}
+	var made: Dictionary = {"storm": 0, "wildfire": 0, "flood": 0, "solar": 0}
 	var events: Array = []
-	var left := 0
+	var left := int(cres["skipped"])
 	for c: Dictionary in cands:
 		var t := str(TYPE_OF[str(c["kind"])])
 		if int(made[t]) >= int(room[t]):
 			left += 1
 			continue
-		var e := _build(c, site, sd, clock)
+		var e := _build(c, site, sd, clock, rates.get(str(c["kind"]), {}))
 		if e.is_empty():
 			continue
 		if felt and t == "storm" and not is_felt(e["record"], xz):
 			continue
 		made[t] = int(made[t]) + 1
 		events.append(e)
-	return {"events": events, "left_out": left, "found": cands.size()}
+	return {"events": events, "left_out": left, "found": cands.size() + int(cres["skipped"])}
 
 
 ## Samples across a passage for the weather test below.

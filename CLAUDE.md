@@ -1915,6 +1915,12 @@ Godot.exe.exe --headless --path . --script core/weather/winter_look_selftest.gd
 # A squall line over a real world (WINDOWED, sandbox; an open site): cloud, then wind, rain and cold in order, its towers in
 # the sky and moving, scrub, removal, two shots to the west:
 #   tools\harness.ps1 -World walton -RunScript res://tools/checks/squall_line_check.gd -Label squall_line -Timeout 900
+# Solar storms (offline - the G scale, the event's Kp curve and scrub, clean / JSON, the grid failure rule, the overlay on the
+# real Kp, hazard identity, the famous storms, the plan's words, rates and generated ones). EXPECTED_CHECKS (91); --import first:
+Godot.exe.exe --headless --path . --script core/space/solar_storm_selftest.gd
+# The same with REAL clicks (WINDOWED, sandbox; also with -UserArgs @("--window-size=1280x720")): a G5 in 2 h, the aurora's Kp
+# and the grid at its peak, Go to / Watch, May 2024 on its real day (network), the town at night with the grid up and down:
+#   tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/solar_storm_check.gd -Label solar_storm -Timeout 900
 # Wildfire spread (offline - WildfireSpread: rates by hand, slope, the ellipse, rivers, embers, rain, wind shift, smoke; the
 # land raster; the plan's words). EXPECTED_CHECKS (90); --import first:
 Godot.exe.exe --headless --path . --script core/wildfire/wildfire_selftest.gd
@@ -16568,6 +16574,30 @@ reaches the simulation. No look yet, and nothing is damaged (the user's call).
     window and a budget (the timeline asks for what is on screen); WildfireRuntime / FloodRuntime work out only events within
     `IN_PLAY_H` 72 h of the clock or asked for (`want`).
 - Not done: the shelf cloud (5b; near towers are cut off where they meet the deck at 3 min out), the wall cloud, funnel and debris (6b), the eyewall (7b; from the eye only a few separate towers show), fallen trees (damage comes later), a Stop button while watching, storms sent to multiplayer guests.
+
+## Solar storms (core/space/, F-048 slice 13)
+
+A geomagnetic storm lights the aurora and can take the power grid down. Nothing is damaged.
+- **Kp**: SpaceWeather.kp_at (the real record since 1932, the forecast, else an assumed quiet 2) with the world's own storms laid
+  over it (`SolarStormOverlay`, the stronger wins, source "event"). An assumed Kp never makes a storm. AuroraSky and the globe
+  follow it with no change of their own.
+- **Hazard `geomagnetic_storm`** ("Solar Storm"): severity from Kp on NOAA's G scale (G1 Kp 5 ... G5 Kp 9; `SolarStormEvent.g_level`,
+  G5 from 8.9, `AuroraModel.g_scale` counts 9- as G5: they differ by a hair). Notified from G3. Never synthesised.
+- **`SolarStormEvent`** (pure): {id, label, source directed | replay | generated, start_h, peak_kp 5..9.5, rise_h, hold_h, fall_h, seed,
+  blackout {on, from_h, to_h}}. Kept per world by ExtremeWeather (WorldPaths kind `solar_storms`; `solar_storms`,
+  `set_solar_storms`, add / remove; MAX 24, MAX_OWN 8), in force only while extreme weather is on.
+- **The grid** (hazard `blackout`, now simulated): only a world's own records fail it. G5 always, G4 by a hashed chance 0.3, lower
+  never; from the peak + 0..2 h for 6..30 h (estimates). The real record never fails the grid by itself (most real G5 nights did not:
+  May 2024); a famous storm with a real outage (Quebec 1989, 9 h; Malmo 2003, 1 h) adds it as a replay record "On its real day".
+- **What the outage does**: the shader global `grid_power` (project.godot, pushed by the director, `grid_power_pushed()`) multiplies
+  the OSM houses' night window light (`building_wall.gdshader`, `building_glow.gdshader`). Placed houses, J lights and the player's
+  system keep theirs: the town goes dark, the site does not. Toasts when the grid goes down and comes back.
+- **Famous** (`SolarStormFamous`): May 2024, Halloween 2003, Quebec 1989 (the record drives them), Carrington 1859 and the 1921
+  railroad storm (hand records, Kp 9.5 "beyond the scale", estimates). "On its real day" / "Here, in N h".
+- **UI**: `scenes/ui/solar_storm_panel.gd` (Storms section, after Flood): Kp now and its source, strength G1..G5, arrives in, lasts,
+  Add / Add and watch, the world's list, the famous list. A green band on the timeline (`SolarStormPlan.band`, remembered per record).
+  Storms to come has a `solar_storm` kind (G4+ about 40 storms a cycle, G5 a fifteenth of them; NOAA space weather scales).
+- Not done: radio and GPS effects, a grid-tied system on the graph losing its supply, the aurora's look at Kp 9 overhead (blotchy).
 
 ## Wildfires (core/wildfire/, F-048 slice 8a)
 

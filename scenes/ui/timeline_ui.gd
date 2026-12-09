@@ -1995,6 +1995,7 @@ const STORM_BAND_H := 4.0
 const STORM_COLOR := Color(0.55, 0.75, 1.0)
 const FIRE_COLOR := Color(1.0, 0.5, 0.2)
 const FLOOD_COLOR := Color(0.35, 0.5, 0.65)
+const SOLAR_COLOR := Color(0.62, 0.9, 0.5)
 const STORM_PREFIX := "storm:"
 var _storm_events: Array = []
 var _storm_sums: Dictionary = {}
@@ -2036,6 +2037,13 @@ func _storm_refresh(win_start : float = -INF, span : float = INF) -> void:
 		fld["band_kind"] = "flood"
 		_storm_events.append(fld)
 		_storm_sums[str(fld["id"])] = FloodPlan.band(fld, _flood_map(str(fld["id"])))
+	# The solar storms (F-048 slice 13) too, in green.
+	var solars: Array = xw.call("solar_storms") if xw.has_method("solar_storms") else []
+	for so: Variant in solars:
+		var sod := (so as Dictionary).duplicate()
+		sod["band_kind"] = "solar"
+		_storm_events.append(sod)
+		_storm_sums[str(sod["id"])] = SolarStormPlan.band(sod)
 
 
 func _fire_map(id : String) -> Dictionary:
@@ -2052,10 +2060,16 @@ static func _is_flood(ev : Dictionary) -> bool:
 	return str(ev.get("band_kind", "")) == "flood"
 
 
+static func _is_solar(ev : Dictionary) -> bool:
+	return str(ev.get("band_kind", "")) == "solar"
+
+
 ## Words for any band kind.
 func _band_words(ev : Dictionary, id : String) -> String:
 	if _is_flood(ev):
 		return FloodPlan.words(ev, _flood_map(id))
+	if _is_solar(ev):
+		return SolarStormPlan.words(ev)
 	return WildfirePlan.words(ev, _fire_map(id), _storm_site) if _is_fire(ev) else StormPlan.words(ev, _storm_site)
 
 
@@ -2099,7 +2113,7 @@ func _draw_storm_bands(lane_y : float, win_start : float, span : float, w : floa
 		x1 = clampf(x1, 0.0, w)
 		var wide := maxf(x1 - x0, 2.0)
 		var al := (0.6 if hit else 0.22) * dim
-		var bcol := FLOOD_COLOR if _is_flood(ev) else (FIRE_COLOR if _is_fire(ev) else STORM_COLOR)
+		var bcol := SOLAR_COLOR if _is_solar(ev) else (FLOOD_COLOR if _is_flood(ev) else (FIRE_COLOR if _is_fire(ev) else STORM_COLOR))
 		_track.draw_rect(Rect2(x0, y, wide, STORM_BAND_H), Color(bcol, al), true)
 		if hit:
 			var pk := (float(sm["peak_h"]) - win_start) / span * w
@@ -2145,7 +2159,9 @@ func _storm_hover(p : Vector2) -> void:
 ## Left click on a storm band: the clock goes to just before it.
 func _storm_jump(id : String) -> void:
 	var sev := _storm_ev(id)
-	var w := FloodPlan.watch(sev, _flood_map(id)) if _is_flood(sev) else (WildfirePlan.watch(sev, _fire_map(id)) if _is_fire(sev) else StormPlan.watch(sev, _storm_site))
+	var w := SolarStormPlan.watch(sev) if _is_solar(sev) else (FloodPlan.watch(sev, _flood_map(id)) if _is_flood(sev) else (WildfirePlan.watch(sev, _fire_map(id)) if _is_fire(sev) else StormPlan.watch(sev, _storm_site)))
+	if w.is_empty() and _is_solar(sev):
+		w = {"start_h": SolarStormEvent.start_h(sev) - SolarStormPlan.WATCH_LEAD_H}
 	if w.is_empty() and _is_flood(sev):
 		w = {"start_h": FloodEvent.start_h(sev) - FloodPlan.WATCH_LEAD_H}
 	if w.is_empty() and _is_fire(sev):
@@ -2184,7 +2200,9 @@ func _on_storm_menu(id : int) -> void:
 			else:
 				var sev := _storm_ev(sid)
 				var why := ""
-				if _is_flood(sev):
+				if _is_solar(sev):
+					why = StormWatch.start_plan(_main, SolarStormPlan.watch(sev), str(sev.get("label", "")))
+				elif _is_flood(sev):
 					why = StormWatch.start_plan(_main, FloodPlan.watch(sev, _flood_map(sid)), str(sev.get("label", "")))
 				elif _is_fire(sev):
 					why = StormWatch.start_plan(_main, WildfirePlan.watch(sev, _fire_map(sid)), str(sev.get("label", "")))
@@ -2194,7 +2212,9 @@ func _on_storm_menu(id : int) -> void:
 					_notify(why)
 		12:
 			if xw != null:
-				if _is_flood(_storm_ev(sid)):
+				if _is_solar(_storm_ev(sid)):
+					xw.call("remove_solar_storm", sid)
+				elif _is_flood(_storm_ev(sid)):
 					xw.call("remove_flood", sid)
 				elif _is_fire(_storm_ev(sid)):
 					xw.call("remove_wildfire", sid)

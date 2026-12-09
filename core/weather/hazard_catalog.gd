@@ -38,6 +38,7 @@ const HAZARD_IDS: Array[String] = [
 	"thunderstorm",
 	"cold_snap",
 	"storm_surge",
+	"geomagnetic_storm",
 	"blackout",
 ]
 
@@ -261,16 +262,32 @@ const HAZARDS: Dictionary = {
 		"default_enabled": true,
 		"notify_threshold": 0.40,
 	},
+	"geomagnetic_storm": {
+		"name": "Solar Storm",
+		"icon": "☀",
+		"blurb": "A coronal mass ejection hits the Earth's field: auroras far from the poles, and at the top of the scale the grid can fail.",
+		"category": "system",
+		# Simulated from the planetary Kp index (F-048 slice 13): the real archive, the forecast, and any
+		# solar storm the world holds. No Kp, or only the assumed quiet value, no hazard. Never an alert.
+		"simulated": true,
+		"vtec": [],
+		"drivers": ["kp_index"],
+		"default_enabled": true,
+		# NOAA G3 (Kp 7-) reads 0.46: the first two levels are not announced.
+		"notify_threshold": 0.45,
+	},
 	"blackout": {
 		"name": "Grid Blackout",
 		"icon": "⚡",
-		"blurb": "The utility connection fails — the moment an off-grid system justifies itself.",
+		"blurb": "The utility connection fails and the town goes dark — the moment an off-grid system justifies itself.",
 		"category": "system",
-		"simulated": false,
+		# Simulated from solar storms (F-048 slice 13): a G5 storm brings the grid down, a G4 sometimes.
+		# Its look is the town's windows going dark (the grid_power shader global).
+		"simulated": true,
 		# No VTEC phenomenon: a blackout is a consequence, not a forecast product.
 		# Its risk is derived from the other hazards, never observed directly.
 		"vtec": [],
-		"drivers": [],
+		"drivers": ["kp_index"],
 		"default_enabled": true,
 		"notify_threshold": 0.10,
 	},

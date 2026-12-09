@@ -80,7 +80,8 @@ func push_now() -> void:
 		var k := sw.kp_at(unix)
 		kp = float(k.kp)
 		source = str(k.source)
-		ov = sw.ovation_for(unix)
+		# A storm the world holds is stronger than the measured sky: the nowcast would overrule it.
+		ov = sw.ovation_for(unix) if source != "event" else {}
 	var lat := float(main.get("latitude"))
 	var lon := float(main.get("longitude"))
 	var sun := GlobeMath.sun_dir(jd)

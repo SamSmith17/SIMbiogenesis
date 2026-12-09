@@ -88,7 +88,7 @@ func run(main: Node, _harness: Node) -> Dictionary:
 	for n in ["sc_rates", "sc_often", "sc_years", "sc_felt", "sc_make", "sc_other", "sc_clear", "sc_result"]:
 		_ok(sc.find_child(n, true, false) != null, "control " + n + " is there")
 	var rates: Dictionary = sc.call("rates")
-	_ok(rates.size() == 6, "rates for the six kinds")
+	_ok(rates.size() == StormRates.KINDS.size(), "a rate for every kind (%d)" % rates.size())
 	for k: String in StormRates.KINDS:
 		print("storms-to-come rate %s: %s" % [k, str((rates.get(k, {}) as Dictionary).get("per_year"))])
 	await panel.reveal_control(sc.find_child("sc_result", true, false))

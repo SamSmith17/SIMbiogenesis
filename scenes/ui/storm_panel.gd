@@ -100,6 +100,10 @@ func _ready() -> void:
 	var fl := FloodPanel.new()
 	fl.host = self
 	add_child(fl)
+	# The solar storm block (F-048 slice 13): Kp, the aurora and the grid.
+	var ss := SolarStormPanel.new()
+	ss.host = self
+	add_child(ss)
 	# Storms to come (F-048 slice 11): the disasters the site's own records say will come.
 	var sc := StormsToComePanel.new()
 	sc.host = self

@@ -50,6 +50,7 @@ const KINDS: Array = [
 	["storm_events", "json"],
 	["wildfires", "json"],
 	["floods", "json"],
+	["solar_storms", "json"],
 	["peak_experience", "json"],
 	["window_wall_viewpoint", "json"],
 	["soi", "json"],

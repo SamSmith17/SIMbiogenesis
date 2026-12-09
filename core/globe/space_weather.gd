@@ -97,8 +97,19 @@ static func month_key(unix: float) -> String:
 	return "%04d-%02d" % [d.year, d.month]
 
 
-## {kp, source ("observed" | "forecast" | "archive" | "assumed"), loading}.
-func kp_at(unix: float) -> Dictionary:
+## {kp, source ("observed" | "forecast" | "archive" | "assumed" | "event"), loading}. "event" = a solar
+## storm the world holds (SolarStormOverlay) that is stronger than the real value; `with_events` false
+## asks for the real series alone (the grid rule reads it so).
+func kp_at(unix: float, with_events := true) -> Dictionary:
+	var real := _kp_real(unix)
+	if with_events and not SolarStormOverlay.idle():
+		var e := SolarStormOverlay.kp_at(unix)
+		if e > float(real.kp):
+			return {"kp": e, "source": "event"}
+	return real
+
+
+func _kp_real(unix: float) -> Dictionary:
 	var now := Time.get_unix_time_from_system()
 	if now - _swpc_at > SWPC_REFRESH_S:
 		_fetch("swpc", SWPC_KP)

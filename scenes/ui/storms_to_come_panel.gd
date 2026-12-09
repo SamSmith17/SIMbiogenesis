@@ -17,11 +17,12 @@ const SENTENCES := {
 	"cloudburst": "A cloudburst",
 	"flood": "A flood",
 	"wildfire": "A wildfire near the site",
+	"solar_storm": "A solar storm of G4 or more",
 }
 const NAMES := {"tornado": "tornado", "hurricane": "hurricane", "squall_line": "derecho", "cloudburst": "cloudburst",
-	"flood": "flood", "wildfire": "wildfire"}
+	"flood": "flood", "wildfire": "wildfire", "solar_storm": "solar storm"}
 const PLURALS := {"tornado": "tornadoes", "hurricane": "hurricanes", "squall_line": "derechos", "cloudburst": "cloudbursts",
-	"flood": "floods", "wildfire": "wildfires"}
+	"flood": "floods", "wildfire": "wildfires", "solar_storm": "solar storms"}
 
 var host: Control = null
 
@@ -269,6 +270,9 @@ func next_ones() -> Array:
 	for e: Dictionary in xw.call("floods"):
 		if str(e.get("source", "")) == "generated" and FloodEvent.end_h(e) > now:
 			out.append({"id": str(e["id"]), "label": str(e["label"]), "at_h": FloodEvent.start_h(e), "go_h": FloodEvent.start_h(e) - FloodPlan.WATCH_LEAD_H})
+	for e: Dictionary in xw.call("solar_storms"):
+		if str(e.get("source", "")) == "generated" and SolarStormEvent.end_h(e) > now:
+			out.append({"id": str(e["id"]), "label": str(e["label"]), "at_h": SolarStormEvent.start_h(e), "go_h": SolarStormEvent.start_h(e) - SolarStormPlan.WATCH_LEAD_H})
 	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["at_h"]) < float(b["at_h"]))
 	return out.slice(0, NEXT)
 
@@ -336,7 +340,7 @@ func _show_made() -> void:
 		return
 	# Only what the director kept (its lists may have been full).
 	var counts := {}
-	var taken := {"storm": int(res["storm"]), "wildfire": int(res["wildfire"]), "flood": int(res["flood"])}
+	var taken := {"storm": int(res["storm"]), "wildfire": int(res["wildfire"]), "flood": int(res["flood"]), "solar": int(res["solar"])}
 	for e: Dictionary in events:
 		var t := str(e["type"])
 		if int(taken[t]) <= 0:

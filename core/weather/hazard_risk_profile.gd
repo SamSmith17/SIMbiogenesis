@@ -186,6 +186,8 @@ static func from_climatology(stats: Dictionary) -> Dictionary:
 	# A blackout is a consequence, never an observation. Every grid-connected
 	# site carries some risk, so this is derived rather than measured.
 	_set_level(out, "blackout", HazardCatalog.RISK_MODERATE)
+	# A solar storm is planet wide: the same everywhere, by the space weather scales (G4 about 40 a cycle).
+	_set_level(out, "geomagnetic_storm", HazardCatalog.RISK_MODERATE)
 	# Severe convective hail and thunderstorms are not derivable from the monthly
 	# aggregates we have; saying "unknown" is honest, and guessing would not be.
 	# (With alert history, thunderstorms count from the SV warnings.)

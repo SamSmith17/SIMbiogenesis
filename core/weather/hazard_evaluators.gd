@@ -73,6 +73,7 @@ static func state_for(id: String, severity: float, source: String = "weather") -
 		"heatwave": s = _profile_heatwave(sev)
 		"storm_surge": s = _profile_storm_surge(sev)
 		"flooding": s = _profile_flooding(sev)
+		"geomagnetic_storm", "blackout": s = HazardState.blank()
 		"blizzard": s = _profile_blizzard(sev)
 		"ice_storm": s = _profile_ice_storm(sev)
 		"cold_snap": s = _profile_cold_snap(sev)
@@ -148,6 +149,8 @@ static func evaluate(id: String, sample: Dictionary) -> float:
 		"heatwave": return evaluate_heatwave(sample)
 		"storm_surge": return evaluate_storm_surge(sample)
 		"flooding": return evaluate_flooding(sample)
+		"geomagnetic_storm": return evaluate_geomagnetic_storm(sample)
+		"blackout": return evaluate_blackout(sample)
 		"blizzard": return evaluate_blizzard(sample)
 		"ice_storm": return evaluate_ice_storm(sample)
 		"cold_snap": return evaluate_cold_snap(sample)
@@ -384,6 +387,21 @@ static func evaluate_flooding(sample: Dictionary) -> float:
 	if is_finite(near) and near < FLOOD_NEAR_M:
 		return lerpf(0.3, 0.15, clampf(near / FLOOD_NEAR_M, 0.0, 1.0))
 	return 0.0
+
+
+## A solar storm from the planetary Kp index (`kp`, with `kp_source`): SolarStormEvent.severity_of_kp
+## (0 below Kp 4.5, 1.0 at Kp 9). An ASSUMED Kp (no data for that time) never makes a storm.
+static func evaluate_geomagnetic_storm(sample: Dictionary) -> float:
+	if str(sample.get("kp_source", "assumed")) == "assumed":
+		return 0.0
+	var kp := _num(sample, "kp")
+	return SolarStormEvent.severity_of_kp(kp) if is_finite(kp) else 0.0
+
+
+## The grid failure (`grid_down`, 0..1: the world's solar storm records).
+static func evaluate_blackout(sample: Dictionary) -> float:
+	var g := _num(sample, "grid_down")
+	return clampf(g, 0.0, 1.0) if is_finite(g) else 0.0
 
 
 static func evaluate_damaging_winds(sample: Dictionary) -> float:

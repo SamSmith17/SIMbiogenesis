@@ -133,6 +133,9 @@ func _on_hazard_began(id: String, severity: float) -> void:
 	_refresh()
 	if not ExtremeWeatherPrefs.notify:
 		return
+	# The grid has its own words (the director says when it goes and when it is back).
+	if id == "blackout":
+		return
 	if severity < HazardCatalog.notify_threshold(id):
 		return
 	var main := get_tree().get_first_node_in_group("main_scene")
@@ -145,6 +148,9 @@ func _on_hazard_began(id: String, severity: float) -> void:
 func _on_hazard_ended(id: String) -> void:
 	_refresh()
 	if not ExtremeWeatherPrefs.notify:
+		return
+	# The grid has its own words (the director says when it goes and when it is back).
+	if id == "blackout":
 		return
 	var main := get_tree().get_first_node_in_group("main_scene")
 	if main != null and main.has_method("show_toast"):

@@ -5,7 +5,7 @@ extends SceneTree
 ## the southern hemisphere and the director's batch add.
 ##   Godot --headless --path . --script core/storms/storm_generator_selftest.gd
 
-const EXPECTED_CHECKS := 142
+const EXPECTED_CHECKS := 150
 const H0 := 17758000.0           # late 2026
 const OKC := [35.47, -97.52]
 const GULF := [30.40, -89.07]
@@ -238,7 +238,7 @@ func _test_stability() -> void:
 	var ms := float(Time.get_ticks_usec() - t0) / 1000.0
 	print("storm-generator: 25 years at 50x: %d events, %d left out, %.0f ms" % [(big["events"] as Array).size(), int(big["left_out"]), ms])
 	_ok(ms < 150.0, "25 years at 50x builds in under 150 ms", ms)
-	_ok(int(big["left_out"]) > 0 and (big["events"] as Array).size() <= StormEvent.MAX_EVENTS + WildfireEvent.MAX + FloodEvent.MAX, "...and respects the lists' room")
+	_ok(int(big["left_out"]) > 0 and (big["events"] as Array).size() <= StormEvent.MAX_EVENTS + WildfireEvent.MAX + FloodEvent.MAX + SolarStormEvent.MAX, "...and respects the lists' room")
 
 
 ## Equal, numbers to a few units in the last digit of a double (Godot's JSON parser is off by an ulp or two).
@@ -295,10 +295,10 @@ func _test_records() -> void:
 	for e: Dictionary in evs:
 		var rec: Dictionary = e["record"]
 		var t := str(e["type"])
-		var c: Dictionary = StormEvent.clean(rec) if t == "storm" else (FloodEvent.clean(rec) if t == "flood" else WildfireEvent.clean(rec))
+		var c: Dictionary = StormEvent.clean(rec) if t == "storm" else (FloodEvent.clean(rec) if t == "flood" else (SolarStormEvent.clean(rec) if t == "solar" else WildfireEvent.clean(rec)))
 		clean_all = clean_all and JSON.stringify(c, "", true, true) == JSON.stringify(rec, "", true, true)
 		var back: Variant = JSON.parse_string(JSON.stringify(rec, "", true, true))
-		var back_c: Dictionary = StormEvent.clean(back) if t == "storm" else (FloodEvent.clean(back) if t == "flood" else WildfireEvent.clean(back))
+		var back_c: Dictionary = StormEvent.clean(back) if t == "storm" else (FloodEvent.clean(back) if t == "flood" else (SolarStormEvent.clean(back) if t == "solar" else WildfireEvent.clean(back)))
 		var same := _near(back_c, rec)
 		if not same and round_all:
 			print("round trip differs in ", t, " ", rec.get("id"))
@@ -317,7 +317,7 @@ func _test_records() -> void:
 				names_ok = names_ok and not str(rec["label"]).contains(nm) and not str(rec["label"]).to_lower().contains(nm.to_lower())
 		var lab := str(rec["label"])
 		names_ok = names_ok and (lab.begins_with(I18n.t("Tornado")) or lab.begins_with(I18n.t("Hurricane")) or lab.begins_with("Tropical storm") or lab.begins_with(I18n.t("Derecho"))
-			or lab.begins_with(I18n.t("Cloudburst")) or lab.begins_with(I18n.t("Flood")) or lab.begins_with(I18n.t("Wildfire")))
+			or lab.begins_with(I18n.t("Cloudburst")) or lab.begins_with(I18n.t("Flood")) or lab.begins_with(I18n.t("Wildfire")) or lab.begins_with("Solar storm"))
 	_ok(clean_all, "every record is already clean")
 	_ok(round_all, "every record survives a JSON round trip at full precision")
 	_ok(gen_all, "every record says it is generated")
@@ -360,8 +360,8 @@ func _test_records() -> void:
 		left_cap = left_cap and float(e["at_h"]) >= H0
 	_ok(left_cap, "no event before the start")
 	# Room: a smaller room keeps the soonest.
-	var room := StormGenerator.plan(site, r, H0, 25.0, {"seed": 11, "times": 6.0, "room": {"storm": 5, "wildfire": 0, "flood": 1}})
-	var by := {"storm": 0, "wildfire": 0, "flood": 0}
+	var room := StormGenerator.plan(site, r, H0, 25.0, {"seed": 11, "times": 6.0, "room": {"storm": 5, "wildfire": 0, "flood": 1, "solar": 0}})
+	var by := {"storm": 0, "wildfire": 0, "flood": 0, "solar": 0}
 	for e: Dictionary in room["events"]:
 		by[e["type"]] = int(by[e["type"]]) + 1
 	_ok(by["storm"] == 5 and by["wildfire"] == 0 and by["flood"] == 1, "a small room is filled and no more", by)
@@ -495,7 +495,7 @@ func _test_director() -> void:
 	_ok(not bool(real["ok"]), "a made-up id is refused")
 	xw.call("set_storm_events", [player])
 	var room: Dictionary = xw.call("generated_room")
-	_ok(int(room["storm"]) == StormEvent.MAX_EVENTS - 1 and int(room["wildfire"]) == WildfireEvent.MAX and int(room["flood"]) == FloodEvent.MAX,
+	_ok(int(room["storm"]) == StormEvent.MAX_EVENTS - 1 and int(room["wildfire"]) == WildfireEvent.MAX and int(room["flood"]) == FloodEvent.MAX and int(room["solar"]) == SolarStormEvent.MAX,
 		"the room is the lists' caps less what the player put there", room)
 	var site := _site(OKC)
 	var r := _rates(OKC)

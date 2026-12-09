@@ -18,7 +18,7 @@ extends RefCounted
 ## Result: {kind -> {per_year, months (12 floats summing to 1), n (records it rests on), source, known,
 ## why (one plain sentence), radius_km (tornado, hurricane: the circle counted in)}}.
 
-const KINDS := ["tornado", "hurricane", "squall_line", "cloudburst", "flood", "wildfire"]
+const KINDS := ["tornado", "hurricane", "squall_line", "cloudburst", "flood", "wildfire", "solar_storm"]
 ## "Its path passes within this of the site" is what a tornado rate means.
 const NEAR_KM := 15.0
 ## The rate is counted in the smallest of these circles that holds RATE_ENOUGH tornadoes. A wide circle
@@ -70,9 +70,20 @@ const DEFAULT_MONTHS := {
 	"wildfire": [0.0, 0.0, 0.01, 0.03, 0.07, 0.15, 0.25, 0.28, 0.15, 0.05, 0.01, 0.0],
 }
 
+## Solar storms (F-048 slice 13) are planet wide, so they are known everywhere. NOAA's space weather
+## scales count, per 11-year solar cycle, G4 "severe" on 60 days (100 three-hour readings) and G5
+## "extreme" on 4 days (4 readings). A storm stands over about SOLAR_DAYS_PER_STORM days
+## of those (an ESTIMATE: a big storm keeps the Kp at G4 or more for a day or two), so G4-or-more storms
+## come about SOLAR_G4_DAYS / SOLAR_DAYS_PER_STORM times a cycle, and SOLAR_G5_DAYS / SOLAR_G4_DAYS of
+## those reach G5. Not tied to the solar cycle's phase: the average over it.
+const SOLAR_CYCLE_YEARS := 11.0
+const SOLAR_G4_DAYS := 60.0
+const SOLAR_G5_DAYS := 4.0
+const SOLAR_DAYS_PER_STORM := 1.5
+
 ## What each kind is called in a sentence.
 const NOUNS := {"tornado": "tornadoes", "hurricane": "tropical storms", "squall_line": "derechos",
-	"cloudburst": "cloudbursts", "flood": "floods", "wildfire": "wildfires"}
+	"cloudburst": "cloudbursts", "flood": "floods", "wildfire": "wildfires", "solar_storm": "solar storms"}
 
 static var _pool := {}
 
@@ -258,6 +269,15 @@ static func _warned(kind: String, lat: float, profile: Dictionary) -> Dictionary
 		"why": I18n.f("Estimated from the climate ({l} risk): there is no warning history for this place.", {"l": I18n.t(level)})}
 
 
+## Solar storms of G4 or more: the same at every place, uniform through the year.
+static func _solar() -> Dictionary:
+	var per_cycle := SOLAR_G4_DAYS / SOLAR_DAYS_PER_STORM
+	return {"per_year": per_cycle / SOLAR_CYCLE_YEARS, "months": _norm12([1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]), "n": 0,
+		"source": "scales", "known": true, "radius_km": 0.0, "g5_share": SOLAR_G5_DAYS / SOLAR_G4_DAYS,
+		"why": I18n.f("The space weather scales (NOAA): about {n} G4 or stronger storms in each 11-year solar cycle, {g} of them G5. The same everywhere.",
+			{"n": roundi(per_cycle), "g": roundi(per_cycle * SOLAR_G5_DAYS / SOLAR_G4_DAYS)})}
+
+
 ## The rate of every kind. `profile` = ExtremeWeather.risk_profile() ({} = none loaded).
 static func rates(lat: float, lon: float, profile: Dictionary) -> Dictionary:
 	var out := {}
@@ -269,4 +289,5 @@ static func rates(lat: float, lon: float, profile: Dictionary) -> Dictionary:
 	out["hurricane"] = _hurricane(lat, lon)
 	for k: String in ["squall_line", "cloudburst", "flood", "wildfire"]:
 		out[k] = _warned(k, lat, profile)
+	out["solar_storm"] = _solar()
 	return out
