@@ -4,7 +4,7 @@ extends SceneTree
 ## site feels it, and the speed "Watch it" runs at.
 ##   Godot --headless --path . --script core/storms/storm_plan_selftest.gd
 
-const EXPECTED_CHECKS := 100
+const EXPECTED_CHECKS := 103
 const H0 := 17758000.0
 const SITE := Vector2(1200.0, -800.0)
 
@@ -21,6 +21,7 @@ func _initialize() -> void:
 	_test_squall()
 	_test_tornado()
 	_test_hurricane()
+	_test_cloudburst()
 	if _n != EXPECTED_CHECKS:
 		_fails += 1
 		print("FAIL ran %d checks, expected %d" % [_n, EXPECTED_CHECKS])
@@ -240,3 +241,11 @@ func _test_hurricane() -> void:
 	_ok(float(wt["time_scale"]) > 0.2 and float(wt["time_scale"]) <= 1.0, "at a speed the bar allows", wt["time_scale"])
 	_ok(absf(StormPlan.speed_ms(ev) - 5.5) < 0.01, "5.5 m/s forward")
 
+
+
+func _test_cloudburst() -> void:
+	var ev := StormPlan.make({"kind": "cloudburst", "arrives_abs_h": H0}, SITE)
+	_ok(not ev.is_empty() and ev["kind"] == "cloudburst" and absf(StormPlan.speed_ms(ev) - 2.0) < 0.01, "a cloudburst starts from its own defaults")
+	_ok(absf(float(ev["rain_mmh"]) - 40.0) < 0.01 and float(ev["peak_ms"]) <= 20.0, "40 mm/h, a light wind")
+	var s := StormPlan.summary(ev, SITE)
+	_ok(bool(s["hits"]) and float(s["last_h"]) - float(s["first_h"]) > 2.0, "it rains over the site for hours", float(s["last_h"]) - float(s["first_h"]))

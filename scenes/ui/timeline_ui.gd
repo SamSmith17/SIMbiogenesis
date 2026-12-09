@@ -1994,6 +1994,7 @@ const STORM_MIN_PX := 10.0
 const STORM_BAND_H := 4.0
 const STORM_COLOR := Color(0.55, 0.75, 1.0)
 const FIRE_COLOR := Color(1.0, 0.5, 0.2)
+const FLOOD_COLOR := Color(0.35, 0.5, 0.65)
 const STORM_PREFIX := "storm:"
 var _storm_events: Array = []
 var _storm_sums: Dictionary = {}
@@ -2025,11 +2026,34 @@ func _storm_refresh() -> void:
 		fd["kind"] = "wildfire"
 		_storm_events.append(fd)
 		_storm_sums[str(fd["id"])] = WildfirePlan.band(fd, _fire_map(str(fd["id"])))
+	# The floods (F-048 slice 9) too, in blue-brown.
+	var floods: Array = xw.call("floods") if xw.has_method("floods") else []
+	for fl: Variant in floods:
+		var fld := (fl as Dictionary).duplicate()
+		fld["band_kind"] = "flood"
+		_storm_events.append(fld)
+		_storm_sums[str(fld["id"])] = FloodPlan.band(fld, _flood_map(str(fld["id"])))
 
 
 func _fire_map(id : String) -> Dictionary:
 	var rt := WildfireRuntime.find(_main)
 	return rt.map_of(id) if rt != null else {}
+
+
+func _flood_map(id : String) -> Dictionary:
+	var rt := FloodRuntime.find(_main)
+	return rt.map_of(id) if rt != null else {}
+
+
+static func _is_flood(ev : Dictionary) -> bool:
+	return str(ev.get("band_kind", "")) == "flood"
+
+
+## Words for any band kind.
+func _band_words(ev : Dictionary, id : String) -> String:
+	if _is_flood(ev):
+		return FloodPlan.words(ev, _flood_map(id))
+	return WildfirePlan.words(ev, _fire_map(id), _storm_site) if _is_fire(ev) else StormPlan.words(ev, _storm_site)
 
 
 static func _is_fire(ev : Dictionary) -> bool:
@@ -2072,7 +2096,7 @@ func _draw_storm_bands(lane_y : float, win_start : float, span : float, w : floa
 		x1 = clampf(x1, 0.0, w)
 		var wide := maxf(x1 - x0, 2.0)
 		var al := (0.6 if hit else 0.22) * dim
-		var bcol := FIRE_COLOR if _is_fire(ev) else STORM_COLOR
+		var bcol := FLOOD_COLOR if _is_flood(ev) else (FIRE_COLOR if _is_fire(ev) else STORM_COLOR)
 		_track.draw_rect(Rect2(x0, y, wide, STORM_BAND_H), Color(bcol, al), true)
 		if hit:
 			var pk := (float(sm["peak_h"]) - win_start) / span * w
@@ -2111,14 +2135,16 @@ func _storm_hover(p : Vector2) -> void:
 		return
 	_storm_tip_on = true
 	var ev := _storm_ev(id)
-	_track.tooltip_text = str(ev.get("label", "")) + "\n" + (WildfirePlan.words(ev, _fire_map(id), _storm_site) if _is_fire(ev) else StormPlan.words(ev, _storm_site)) \
+	_track.tooltip_text = str(ev.get("label", "")) + "\n" + _band_words(ev, id) \
 		+ ("" if _storm_on else "\n" + I18n.t("Extreme weather is off: this storm does not count."))
 
 
 ## Left click on a storm band: the clock goes to just before it.
 func _storm_jump(id : String) -> void:
 	var sev := _storm_ev(id)
-	var w := WildfirePlan.watch(sev, _fire_map(id)) if _is_fire(sev) else StormPlan.watch(sev, _storm_site)
+	var w := FloodPlan.watch(sev, _flood_map(id)) if _is_flood(sev) else (WildfirePlan.watch(sev, _fire_map(id)) if _is_fire(sev) else StormPlan.watch(sev, _storm_site))
+	if w.is_empty() and _is_flood(sev):
+		w = {"start_h": FloodEvent.start_h(sev) - FloodPlan.WATCH_LEAD_H}
 	if w.is_empty() and _is_fire(sev):
 		w = {"start_h": WildfireEvent.start_h(sev) - WildfirePlan.WATCH_LEAD_H}
 	if not w.is_empty() and _main != null:
@@ -2154,13 +2180,20 @@ func _on_storm_menu(id : int) -> void:
 				_notify("Switch extreme weather on first: storms only count while it is on.")
 			else:
 				var sev := _storm_ev(sid)
-				var why := StormWatch.start_plan(_main, WildfirePlan.watch(sev, _fire_map(sid)), str(sev.get("label", ""))) \
-					if _is_fire(sev) else StormWatch.start(_main, sev, _storm_site)
+				var why := ""
+				if _is_flood(sev):
+					why = StormWatch.start_plan(_main, FloodPlan.watch(sev, _flood_map(sid)), str(sev.get("label", "")))
+				elif _is_fire(sev):
+					why = StormWatch.start_plan(_main, WildfirePlan.watch(sev, _fire_map(sid)), str(sev.get("label", "")))
+				else:
+					why = StormWatch.start(_main, sev, _storm_site)
 				if not why.is_empty():
 					_notify(why)
 		12:
 			if xw != null:
-				if _is_fire(_storm_ev(sid)):
+				if _is_flood(_storm_ev(sid)):
+					xw.call("remove_flood", sid)
+				elif _is_fire(_storm_ev(sid)):
 					xw.call("remove_wildfire", sid)
 				else:
 					xw.call("remove_storm_event", sid)

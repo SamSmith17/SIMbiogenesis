@@ -7,7 +7,7 @@ extends SceneTree
 ## ways), what it does at a point, and the CONTRACT with the weather: with no
 ## storm every number is the same bits, in one every reader sees the same storm.
 
-const EXPECTED_CHECKS := 178
+const EXPECTED_CHECKS := 183
 const H0 := 17758000.0
 
 var WS: GDScript = null
@@ -27,6 +27,7 @@ func _initialize() -> void:
 	_test_squall_cells()
 	_test_tornado()
 	_test_hurricane()
+	_test_cloudburst()
 	StormOverlay.clear()
 	MicroclimateCorrections.clear()
 	WS.set("now_unix_override", -1.0)
@@ -665,3 +666,17 @@ func _test_hurricane() -> void:
 	StormOverlay.set_events([_storm()], Vector2.ZERO)
 	_ok(not StormOverlay.has_sea and not StormOverlay.slow, "a wind storm makes no sea and keeps the fine step")
 	StormOverlay.clear()
+
+
+func _test_cloudburst() -> void:
+	var ev := _storm({"kind": "cloudburst", "peak_ms": 6.0, "radius_m": 20000.0, "rain_mmh": 60.0,
+		"track": StormEvent.straight_track(H0, 0.0, 0.0, 225.0, 2.0, 40000.0)})
+	_ok(not ev.is_empty() and ev["kind"] == "cloudburst", "a cloudburst is a kind")
+	var mid := StormEvent.field_at(ev, 0.0, 0.0, H0)
+	var edge := StormEvent.field_at(ev, 19000.0, 0.0, H0)
+	_ok(float(mid["rain_mmh"]) > 55.0 and float(edge["rain_mmh"]) < float(mid["rain_mmh"]) * 0.5, "heavy rain at the middle, less at the edge")
+	_ok((mid["wind"] as Vector2).length() <= 6.5 and int(mid["wcode"]) == 95, "little wind, a thunder code in heavy rain")
+	_ok(float(StormEvent.field_at(ev, 30000.0, 0.0, H0)["w"]) == 0.0, "calm outside the rain")
+	var a := StormEvent.field_at(ev, 3000.0, 1000.0, H0 + 1.0)
+	StormEvent.field_at(ev, 0.0, 0.0, H0 - 4.0)
+	_ok(StormEvent.field_at(ev, 3000.0, 1000.0, H0 + 1.0)["rain_mmh"] == a["rain_mmh"], "scrub purity")

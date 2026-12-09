@@ -72,6 +72,7 @@ static func state_for(id: String, severity: float, source: String = "weather") -
 		"damaging_winds": s = _profile_damaging_winds(sev)
 		"heatwave": s = _profile_heatwave(sev)
 		"storm_surge": s = _profile_storm_surge(sev)
+		"flooding": s = _profile_flooding(sev)
 		"blizzard": s = _profile_blizzard(sev)
 		"ice_storm": s = _profile_ice_storm(sev)
 		"cold_snap": s = _profile_cold_snap(sev)
@@ -133,6 +134,8 @@ const LOOK_FLOOR_RAMP_SEV := 0.2
 ## 38 C is a heatwave in Portland and an ordinary Tuesday in Phoenix. The
 ## director supplies `heat_threshold_c` from local climatology; this is the
 ## fallback when it has none.
+const FLOOD_WET_M := 0.1
+const FLOOD_NEAR_M := 200.0
 const HEAT_THRESHOLD_DEFAULT_C := 35.0
 const HEAT_FULL_OVERSHOOT_C := 12.0
 
@@ -144,6 +147,7 @@ static func evaluate(id: String, sample: Dictionary) -> float:
 		"damaging_winds": return evaluate_damaging_winds(sample)
 		"heatwave": return evaluate_heatwave(sample)
 		"storm_surge": return evaluate_storm_surge(sample)
+		"flooding": return evaluate_flooding(sample)
 		"blizzard": return evaluate_blizzard(sample)
 		"ice_storm": return evaluate_ice_storm(sample)
 		"cold_snap": return evaluate_cold_snap(sample)
@@ -363,6 +367,23 @@ static func evaluate_storm_surge(sample: Dictionary) -> float:
 		return 0.0
 	return CoastSurge.severity(float(sample["twl_m"]), float(sample.get("flood_minor_m", NAN)),
 		float(sample.get("flood_moderate_m", NAN)), float(sample.get("flood_major_m", NAN)))
+
+
+## Flooding from the world's own flood water (F-048 slice 9): `flood_depth_m` over the site and
+## `flood_near_m`, the distance to flooded ground (only given within 300 m). 0.35 at 0.1 m, 0.65 at
+## 0.5 m, 1.0 at 1.5 m (knees of an ESTIMATE: ankle deep is a nuisance, a half metre moves a car, a
+## metre and a half is a danger to a building); a dry site with water within 200 m reads 0.15 to 0.3.
+## Never from an alert and never invented: no water, no hazard.
+static func evaluate_flooding(sample: Dictionary) -> float:
+	var depth := _num(sample, "flood_depth_m")
+	if is_finite(depth) and depth > FLOOD_WET_M:
+		if depth < 0.5:
+			return lerpf(0.35, 0.65, (depth - FLOOD_WET_M) / (0.5 - FLOOD_WET_M))
+		return lerpf(0.65, 1.0, clampf((depth - 0.5) / 1.0, 0.0, 1.0))
+	var near := _num(sample, "flood_near_m")
+	if is_finite(near) and near < FLOOD_NEAR_M:
+		return lerpf(0.3, 0.15, clampf(near / FLOOD_NEAR_M, 0.0, 1.0))
+	return 0.0
 
 
 static func evaluate_damaging_winds(sample: Dictionary) -> float:
@@ -891,6 +912,14 @@ static func _profile_damaging_winds(sev: float) -> Dictionary:
 	# is near-total once the hazard is severe.
 	s["wind_derate"] = clampf((sev - 0.4) / 0.6, 0.0, 1.0)
 	s["shelter_required"] = sev >= 0.7
+	return s
+
+
+## Flooding: the water itself is the FloodSurface and the people stop walking in it; what this adds is
+## shelter once it is half a metre deep. NO look fields: the air is clear.
+static func _profile_flooding(sev: float) -> Dictionary:
+	var s := HazardState.blank()
+	s["shelter_required"] = sev >= 0.65
 	return s
 
 

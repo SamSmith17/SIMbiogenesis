@@ -49,6 +49,7 @@ const KINDS: Array = [
 	["microclimate", "json"],
 	["storm_events", "json"],
 	["wildfires", "json"],
+	["floods", "json"],
 	["peak_experience", "json"],
 	["window_wall_viewpoint", "json"],
 	["soi", "json"],

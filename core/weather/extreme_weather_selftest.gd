@@ -173,7 +173,7 @@ func _test_winter_catalog_and_alerts() -> void:
 	# The people-take-cover flag is opt-in: nothing older has it.
 	for id: String in ["wildfire_smoke", "dust_storm", "damaging_winds", "heatwave", "storm_surge"]:
 		_check("winter: %s does not call NPC shelter" % id, not HazardCatalog.shelters_people(id))
-	for id: String in ["blizzard", "ice_storm", "cold_snap", "hailstorm", "thunderstorm"]:
+	for id: String in ["blizzard", "ice_storm", "cold_snap", "hailstorm", "thunderstorm", "flooding"]:
 		_check("winter: %s calls NPC shelter" % id, HazardCatalog.shelters_people(id))
 	# Blurbs must not promise damage the first versions do not do.
 	for id: String in ["blizzard", "ice_storm", "hailstorm", "cold_snap", "thunderstorm"]:
@@ -366,7 +366,7 @@ func _test_winter_evaluators() -> void:
 	_check("hail: no data is none", _approx(HazardEvaluators.evaluate_hailstorm({}), 0.0))
 
 	# --- everything: NaN and empty give 0, and dispatch is wired
-	for id: String in ["blizzard", "ice_storm", "cold_snap", "hailstorm", "thunderstorm"]:
+	for id: String in ["blizzard", "ice_storm", "cold_snap", "hailstorm", "thunderstorm", "flooding"]:
 		_check("winter: %s empty sample -> 0" % id, _approx(HazardEvaluators.evaluate(id, {}), 0.0))
 		var nan_s := {}
 		for k: String in ["wind_ms", "gust_ms", "temp_c", "rain_mmh", "snow_cm_h", "snow_depth_m", "ice_mm",
@@ -381,7 +381,7 @@ func _test_winter_evaluators() -> void:
 
 
 func _test_winter_profiles() -> void:
-	for id: String in ["blizzard", "ice_storm", "cold_snap", "hailstorm", "thunderstorm"]:
+	for id: String in ["blizzard", "ice_storm", "cold_snap", "hailstorm", "thunderstorm", "flooding"]:
 		var s := HazardEvaluators.state_for(id, 0.8, "weather")
 		_check("winter profile: %s is active" % id, HazardState.is_active(s))
 		# No double count: measured sunshine already holds the cloud and snow.
@@ -477,7 +477,7 @@ func _test_winter_director_rules() -> void:
 	root.add_child(xw)
 	var consts: Dictionary = xw.get_script().get_script_constant_map()
 	var ns: Array = consts.get("NO_SYNTHESIS", [])
-	for id: String in ["blizzard", "ice_storm", "cold_snap", "hailstorm", "thunderstorm"]:
+	for id: String in ["blizzard", "ice_storm", "cold_snap", "hailstorm", "thunderstorm", "flooding"]:
 		_check("director: %s is never synthesised" % id, ns.has(id))
 	# Climatology (layer 3) invents nothing for these, whatever the profile says.
 	xw.set("_profile", {"blizzard": {"level": HazardCatalog.RISK_SEVERE, "month_histogram": []}})
@@ -815,15 +815,15 @@ func _test_catalog_integrity() -> void:
 			HazardCatalog.notify_threshold(id) > 0.0
 				and HazardCatalog.notify_threshold(id) <= 1.0)
 
-	# The ten simulated (storm surge by the Coast; F-048 1a added blizzard, ice
+	# The eleven simulated (flooding from the world's own flood water, F-048 slice 9; storm surge by the Coast; F-048 1a added blizzard, ice
 	# storm, cold snap, hail and thunderstorm). If another appears here without a
 	# resolver, the director will silently produce nothing for it.
 	var sim := HazardCatalog.simulated_ids()
-	_check("catalog: 10 simulated hazards", sim.size() == 10, "got %s" % str(sim))
+	_check("catalog: 11 simulated hazards", sim.size() == 11, "got %s" % str(sim))
 	for id: String in ["wildfire_smoke", "dust_storm", "damaging_winds", "heatwave", "storm_surge",
-			"blizzard", "ice_storm", "cold_snap", "hailstorm", "thunderstorm"]:
+			"blizzard", "ice_storm", "cold_snap", "hailstorm", "thunderstorm", "flooding"]:
 		_check("catalog: %s is simulated" % id, HazardCatalog.is_simulated(id))
-	for id: String in ["flooding", "blackout"]:
+	for id: String in ["blackout"]:
 		_check("catalog: %s stays unsimulated" % id, not HazardCatalog.is_simulated(id))
 	# Blackout is the one hazard with no meteorological observable; it must not
 	# claim VTEC codes or the risk profile will report it as never observed.
@@ -1175,9 +1175,9 @@ func _test_prefs_roundtrip() -> void:
 
 	# is_active gates on BOTH opt-in and "does a resolver exist" — the six
 	# unsimulated hazards stay toggleable for the risk display but never render.
-	ExtremeWeatherPrefs.set_enabled("flooding", true)
+	ExtremeWeatherPrefs.set_enabled("blackout", true)
 	_check("prefs: unsimulated hazard is never active",
-		not ExtremeWeatherPrefs.is_active("flooding"))
+		not ExtremeWeatherPrefs.is_active("blackout"))
 	ExtremeWeatherPrefs.set_enabled("wildfire_smoke", true)
 	_check("prefs: simulated + enabled is active",
 		ExtremeWeatherPrefs.is_active("wildfire_smoke"))
@@ -1255,7 +1255,14 @@ func _test_hazard_profiles() -> void:
 	# An unsimulated hazard has no profile and must degrade to nothing rather
 	# than crash — the seven catalog-only rows all take this path.
 	_check("profile: unsimulated -> blank",
-		not HazardState.is_active(HazardEvaluators.state_for("flooding", 1.0)))
+		not HazardState.is_active(HazardEvaluators.state_for("blackout", 1.0)))
+	_check("profile: flooding is shelter and no haze",
+		bool(HazardEvaluators.state_for("flooding", 1.0).get("shelter_required", false))
+		and float(HazardEvaluators.state_for("flooding", 1.0).get("aod", 0.0)) == 0.0)
+	_check("flooding: no water, no hazard; 0.5 m is 0.65; near-but-dry reads low",
+		HazardEvaluators.evaluate_flooding({}) == 0.0
+		and _approx(HazardEvaluators.evaluate_flooding({"flood_depth_m": 0.5}), 0.65, 0.01)
+		and HazardEvaluators.evaluate_flooding({"flood_depth_m": 0.0, "flood_near_m": 100.0}) > 0.14)
 	_check("profile: unknown id -> blank",
 		not HazardState.is_active(HazardEvaluators.state_for("nope", 1.0)))
 	_check("profile: zero severity -> blank",

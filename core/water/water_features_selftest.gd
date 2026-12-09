@@ -31,7 +31,7 @@ extends SceneTree
 ## Run: Godot.exe.exe --headless --path . --script core/water/water_features_selftest.gd
 ## (run --import first after adding a class_name).
 
-const EXPECTED_CHECKS := 283
+const EXPECTED_CHECKS := 288
 
 var _fails := 0
 var _checks := 0
@@ -1288,6 +1288,7 @@ func _test_water_look() -> void:
 		["flow_level_m", "flow_churn", "water_alpha", "use_spill", "spill_tex", "spill_rect", "spill_level"],
 		["flow_width_scale", "flow_level_m", "flow_speed_scale", "flow_churn", "water_alpha"],
 		["flow_tex", "drape_tex", "use_strip", "flow_speed_scale", "flow_churn", "water_alpha"],
+		["flood_tex", "flow_speed_scale"],
 	]
 	var spill := FileAccess.get_file_as_string("res://core/terrain/water_spill.gdshaderinc")
 	var all_text := look

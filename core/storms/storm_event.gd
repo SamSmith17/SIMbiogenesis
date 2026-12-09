@@ -38,6 +38,18 @@ const KINDS := {
 		"from_deg": [0.0, 355.0, 5.0, 270.0], "speed_ms": [3.0, 40.0, 1.0, 18.0],
 		"peak_ms": [10.0, 70.0, 1.0, 35.0], "radius_m": [2000.0, 60000.0, 1000.0, 15000.0],
 		"rain_mmh": [0.0, 100.0, 1.0, 15.0], "miss_m": [-40000.0, 40000.0, 1000.0, 0.0]}},
+	# A cloudburst (F-048 slice 9): a slow, wide area of heavy rain with little wind: what floods a
+	# valley. radius_m = the radius of the rain, which holds its full rate over most of that and
+	# falls away at the edge. It moves slowly (a stalled storm), so the rain over the site lasts
+	# hours. No `front`: nothing arrives ahead of it but cloud.
+	"cloudburst": {"label": "Cloudburst", "front": false, "watch_h": [2.0, 2.0],
+		"limits": {"radius_m": [3000.0, 80000.0], "peak_ms": [0.0, 20.0]},
+		"labels": {"radius_m": "Width of the rain", "peak_ms": "Wind"},
+		"record": {"temp_drop_c": 4.0, "pressure_drop_hpa": 2.0, "gust_ratio": 1.5},
+		"params": {
+		"from_deg": [0.0, 355.0, 5.0, 225.0], "speed_ms": [0.5, 8.0, 0.5, 2.0],
+		"peak_ms": [0.0, 20.0, 1.0, 6.0], "radius_m": [3000.0, 80000.0, 1000.0, 20000.0],
+		"rain_mmh": [10.0, 120.0, 5.0, 40.0], "miss_m": [-40000.0, 40000.0, 1000.0, 0.0]}},
 	# A line of thunderstorms with a bowed gust front (derecho). The centre of the
 	# record is the front at the middle of the line; radius_m is HALF the line's
 	# length. `front` = it has a leading edge (the plan words and watches the
@@ -253,6 +265,27 @@ static func _shape(ev: Dictionary, st: Dictionary, dx: float, dz: float, abs_h: 
 			out["temp_d_c"] = -float(ev["temp_drop_c"])
 			out["pressure_d_hpa"] = -float(ev["pressure_drop_hpa"]) * core
 			out["cover"] = float(ev["cover"])
+		"cloudburst":
+			var rr := sqrt(dx * dx + dz * dz) / float(ev["radius_m"])
+			if rr >= 1.0:
+				return out
+			var kb := float(st["strength"])
+			var rcore := 1.0 - smoothstep(0.55, 1.0, rr)
+			var vb: Vector2 = st["vel"]
+			var db := vb.normalized() if vb.length() > 0.01 else Vector2(1.0, 0.0)
+			out["w"] = (1.0 - smoothstep(0.75, 1.0, rr)) * kb
+			out["wind"] = db * float(ev["peak_ms"]) * (0.4 + 0.6 * rcore)
+			out["gust_ms"] = (out["wind"] as Vector2).length() * float(ev["gust_ratio"])
+			out["rain_mmh"] = float(ev["rain_mmh"]) * rcore
+			out["temp_d_c"] = -float(ev["temp_drop_c"]) * rcore
+			out["pressure_d_hpa"] = -float(ev["pressure_drop_hpa"]) * rcore
+			out["cover"] = float(ev["cover"])
+			# Heavy rain is thunder weather (the sky draws towers; the weather code says so).
+			if float(out["rain_mmh"]) >= 30.0:
+				out["wcode"] = 95
+				out["cape"] = 1500.0
+			elif float(out["rain_mmh"]) >= 4.0:
+				out["wcode"] = 65
 		"squall_line":
 			return _squall(ev, st, dx, dz)
 		"tornado":

@@ -167,12 +167,15 @@ const HAZARDS: Dictionary = {
 		"icon": "🌊",
 		"blurb": "Extreme rainfall overwhelms catchments and inundates low ground.",
 		"category": "water",
-		"simulated": false,
+		# Simulated from the world's own flood water (F-048 slice 9, FloodRuntime): no water on the
+		# ground, no hazard. An NWS alert alone never raises it.
+		"simulated": true,
 		# FF = Flash Flood, FA = Areal Flood, FL = Forecast-point Flood.
 		"vtec": ["FF", "FA", "FL"],
 		"drivers": ["precipitation", "rain_24h"],
 		"default_enabled": true,
 		"notify_threshold": 0.35,
+		"npc_shelter": true,
 	},
 	"blizzard": {
 		"name": "Blizzard",

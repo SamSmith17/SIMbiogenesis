@@ -2610,9 +2610,17 @@ func _sea_wet_fn(main: Node) -> Callable:
 			ld = _find_terrain_loader(main)
 		_sea_loader = weakref(ld) if ld != null else null
 	var c: Variant = ld.get("_coast") if ld != null else null
-	if not (c is Object) or not is_instance_valid(c) or not bool((c as Object).call("active")):
-		return Callable()
-	return Callable(c, "wet_at")
+	var sea := Callable()
+	if c is Object and is_instance_valid(c) and bool((c as Object).call("active")):
+		sea = Callable(c, "wet_at")
+	# Water a flood put on the land (F-048 slice 9) stops people the way the sea does.
+	var fl := FloodRuntime.find(main)
+	if fl == null or fl.ready_maps().is_empty():
+		return sea
+	var flood := Callable(fl, "wet_now")
+	if not sea.is_valid():
+		return flood
+	return func(x: float, z: float) -> bool: return bool(sea.call(x, z)) or bool(flood.call(x, z))
 
 
 ## A living vehicle's spots for ONE of its spaces: its sleep space lies on

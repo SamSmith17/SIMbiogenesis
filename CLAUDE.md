@@ -1921,6 +1921,12 @@ Godot.exe.exe --headless --path . --script core/wildfire/wildfire_selftest.gd
 # A wildfire on a real world (WINDOWED, sandbox): the panel's Add, land and solve times, the fuels found, the hazard, people taking
 # cover, scrub, removal; shots of the map from above:
 #   tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/wildfire_check.gd -Label wildfire -Timeout 900
+# Floods (offline - the land: HAND, beds over holes and road banks, rating curves; river / rain / gauge stages, backwater, a hole that
+# stays dry until its rim, the gauge parser, the mesh, the shader text). EXPECTED_CHECKS (70); --import first:
+Godot.exe.exe --headless --path . --script core/flood/flood_selftest.gd
+# A river flood on a real world (WINDOWED, sandbox; also on mtvernon): the panel's Add, build times, drawn level == level_at, people
+# stopping, scrub, removal; shots before / at the top / after, from a low bank, and the map:
+#   tools\harness.ps1 -World walton -RunScript res://tools/checks/flood_check.gd -Label flood -Timeout 900
 # A hurricane over the Newport Coast world (WINDOWED, sandbox): both eyewalls with the wind turned round, a calm open eye, the
 # pressure, surge and waves, all gone with the storm:
 #   tools\harness.ps1 -World newport -RunScript res://tools/checks/hurricane_check.gd -Label hurricane -Timeout 900
@@ -16543,6 +16549,29 @@ clock, so it scrubs. The map and the hazard only: no flames, char or smoke colum
   front within 1500 m makes people take cover whichever way the smoke goes.
 - UI: Settings -> Extreme Weather -> Storms -> Wildfire (`scenes/ui/wildfire_panel.gd`, `WildfirePlan`); an orange band on the timeline.
 - Not done: changed land (a new road, felled trees) does not work the fire out again until the record changes; fire fighting.
+
+## Floods (core/flood/, F-048 slice 9)
+
+A flood is a STAGE (m over the bed) per channel segment per quarter hour, worked out once from the record and the land, so it
+scrubs. Water level = the cell's bed + its stage, or the backwater if higher. Nothing is damaged.
+- **`FloodEvent`**: the record. Kinds `river` (a rise on the main river), `rain` (hourly rain, the rational method per catchment),
+  `gauge` (a USGS stage record). Owned by ExtremeWeather (`floods`, `add_flood`, `remove_flood`), WorldPaths kind `floods`.
+- **`FloodLand`** (pure, on a worker, 4-6 s): height above the nearest drainage (HAND) on the water network's grid. What a real
+  height map needs, each found by looking at Walton:
+  - `drain_cut`: the mapped streams are cut 40 m in before routing. With the network's own 4 m a valley whose way out the height
+    map missed filled like a bath, with ruler-straight channels across it.
+  - `_beds` / `fit_bed`: a running median, then the closest bed that never rises downstream. A running minimum let one hole drag
+    the bed down all the way below it, and the valley stayed dry.
+  - `gate`: the highest ground on a cell's way to its channel. A hollow is dry until the water is over its rim.
+- **`FloodStage`** (pure, ~1 s): stages, backwater, peak map, site series. `depth_of` is the one wet test. ⚠ The level rule is in
+  four places: `level_cell`, `_peak_map`, `FloodSurface.drawn_level_at` and the vertex stage of `flood_water.gdshaderinc`.
+- **`FloodRuntime`** (Main child "Floods"), **`FloodSurface`** (chunks that never change; a texel a segment moves them; WaterLook's
+  FLOOD surface, muddy), **`FloodOverlay`** (deepest water). `StreamGauge` / `StreamGaugeFetch` = NWIS (its live rows say `uv`,
+  not `iv`), network kind `stream_gauge`.
+- The hazard is `flooding` (water at or near the site); people stop at water over `WALK_STOP_M`. New storm kind `cloudburst`.
+- With no mapped river the main river is the biggest catchment and its biggest feeders. Wave speed, runoff share, Manning n and
+  normal depth are estimates.
+- Not done: mud left behind, floating debris, water in buildings, bridges and culverts holding water back, a levee that breaks.
 
 ## Microclimate calibration (core/microclimate/ + 🌫 timeline drawer)
 

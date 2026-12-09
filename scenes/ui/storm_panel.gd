@@ -92,6 +92,10 @@ func _ready() -> void:
 	var wf := (load("res://scenes/ui/wildfire_panel.gd") as GDScript).new() as VBoxContainer
 	wf.set("host", self)
 	add_child(wf)
+	# And the flood block (F-048 slice 9).
+	var fl := FloodPanel.new()
+	fl.host = self
+	add_child(fl)
 
 
 func _process(delta: float) -> void:

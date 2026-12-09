@@ -20,7 +20,8 @@ extends RefCounted
 const STILL := 0
 const RIVER := 1
 const STREAM := 2
-const SURFACES := ["still", "river", "stream"]
+const FLOOD := 3
+const SURFACES := ["still", "river", "stream", "flood"]
 
 const TIER_SIMPLE := 0
 const TIER_CLEAR := 1
@@ -32,12 +33,14 @@ const BODIES := [
 	"res://core/terrain/terrain_water.gdshaderinc",
 	"res://core/terrain/terrain_river.gdshaderinc",
 	"res://core/water/stream_water.gdshaderinc",
+	"res://core/water/flood_water.gdshaderinc",
 ]
 ## [Simple, screen-reading] per surface.
 const SHADER_PATHS := [
 	["res://core/terrain/terrain_water_simple.gdshader", "res://core/terrain/terrain_water.gdshader"],
 	["res://core/terrain/terrain_river_simple.gdshader", "res://core/terrain/terrain_river.gdshader"],
 	["res://core/water/stream_water_simple.gdshader", "res://core/water/stream_water.gdshader"],
+	["res://core/water/flood_water_simple.gdshader", "res://core/water/flood_water.gdshader"],
 ]
 const LOOK_INCLUDE := "res://core/water/water_look.gdshaderinc"
 
@@ -71,7 +74,8 @@ static var rain_override_mmh := -1.0
 ## Mapped areas draw after stream strips (both write opaque colour, the last
 ## one wins), so where a stream runs into a lake the join is the lake's own
 ## outline. The SoI glass shell (RENDER_PRIORITY_MAX) still draws last.
-const PRIORITY := [2, 2, 0]
+## Flood water (F-048 slice 9) draws over all of them: it is what stands on the land.
+const PRIORITY := [2, 2, 0, 3]
 
 
 static func tier() -> int:

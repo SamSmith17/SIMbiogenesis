@@ -118,7 +118,7 @@ var _rain_window_cache: Dictionary = {}
 var _data_sig := ""
 
 ## Hazards layer 3 (climatology synthesis) never invents. See _resolve_hazard.
-const NO_SYNTHESIS: Array[String] = ["blizzard", "ice_storm", "cold_snap", "hailstorm", "thunderstorm"]
+const NO_SYNTHESIS: Array[String] = ["blizzard", "ice_storm", "cold_snap", "hailstorm", "thunderstorm", "flooding"]
 
 ## Manual override: {id, severity, from_abs, to_abs}. Never persisted — this is
 ## a testing/storytelling affordance, and a forced hazard surviving a reload
@@ -136,6 +136,12 @@ var _storm_sig := ""
 var _fires: Array = []
 var _fires_path := ""
 var _fire_sig := ""
+
+## The world's floods (F-048 slice 9): FloodEvent records, saved per world. Worked out by the
+## FloodRuntime (a Main child) only while extreme weather is on.
+var _floods: Array = []
+var _floods_path := ""
+var _flood_sig := ""
 
 var _memo: Dictionary = {}
 var _state: Dictionary = {}
@@ -165,6 +171,7 @@ func _process(delta: float) -> void:
 	if _main_node == null:
 		_storm_sig = ""
 		_fire_sig = ""
+		_flood_sig = ""
 		StormOverlay.clear()
 		return
 	_maybe_request_history()
@@ -172,6 +179,8 @@ func _process(delta: float) -> void:
 	_push_storms()
 	_load_fires()
 	_push_fires()
+	_load_floods()
+	_push_floods()
 	# Build the climatology profile as soon as Main and the weather series are
 	# up, rather than waiting on alert history. Most sites have no NWS zone at
 	# all, and a zone that never resolves would otherwise leave the settings tab
@@ -228,6 +237,9 @@ func resolve_at(abs_hours: float) -> Dictionary:
 			elif id == "wildfire_smoke" and sample.has("fire_smoke"):
 				# That switch is about smoke in the air-quality data. A fire the player lit here counts.
 				s = _fire_state(sample)
+			elif id == "flooding" and sample.has("flood_depth_m"):
+				# Water the player's own flood put on the ground counts whatever that switch says.
+				s = _flood_state(sample)
 			else:
 				continue
 			if HazardState.is_active(s):
@@ -538,6 +550,112 @@ func _fire_sample(abs_hours: float, out: Dictionary) -> void:
 		out["fire_front_m"] = fm
 
 
+## --- floods (F-048 slice 9) ---------------------------------------------------------
+
+func floods() -> Array:
+	return _floods.duplicate(true)
+
+
+func set_floods(events: Array) -> void:
+	_load_floods()
+	_floods = FloodEvent.clean_list(events)
+	_save_floods()
+	_push_floods()
+
+
+## Adds a flood (an id is made when the record has none). The record kept, {} when refused.
+func add_flood(raw: Dictionary) -> Dictionary:
+	var ev := FloodEvent.clean(raw)
+	if ev.is_empty():
+		return {}
+	var list := floods().filter(func(e: Dictionary) -> bool: return e["id"] != ev["id"])
+	list.append(ev)
+	if list.size() > FloodEvent.MAX:
+		return {}
+	set_floods(list)
+	return ev
+
+
+func remove_flood(id: String) -> bool:
+	var list := floods().filter(func(e: Dictionary) -> bool: return e["id"] != id)
+	if list.size() == _floods.size():
+		return false
+	set_floods(list)
+	return true
+
+
+func flood_runtime() -> FloodRuntime:
+	return FloodRuntime.find(_main_node)
+
+
+func _load_floods() -> void:
+	var ld := TerrainSurfaceQuery.find_terrain_loader(_main_node) if _main_node != null else null
+	var path := ""
+	if ld != null:
+		var lat: Variant = ld.get("_lat")
+		var lon: Variant = ld.get("_lon")
+		if lat is float and lon is float and not (is_zero_approx(lat) and is_zero_approx(lon)):
+			path = WorldPaths.site_file("floods", float(lat), float(lon))
+	if path == _floods_path:
+		return
+	_floods_path = path
+	_floods = []
+	if not path.is_empty() and FileAccess.file_exists(path):
+		var d: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+		if d is Dictionary:
+			_floods = FloodEvent.clean_list((d as Dictionary).get("events", []))
+
+
+func _save_floods() -> void:
+	if _floods_path.is_empty():
+		return
+	if _floods.is_empty():
+		if FileAccess.file_exists(_floods_path):
+			DirAccess.remove_absolute(_floods_path)
+		return
+	var f := FileAccess.open(_floods_path, FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify({"v": 1, "events": _floods}, "\t", true, true))
+
+
+## Hands the floods to the runtime when the list, the switch or the site moved.
+func _push_floods() -> void:
+	var on := not _floods.is_empty() and is_enabled()
+	var at := SiteCentre.xz(_main_node) if on else Vector2.ZERO
+	var sig := "%s|%d|%d" % [hash(_floods), roundi(at.x / 50.0), roundi(at.y / 50.0)] if on else ""
+	if sig == _flood_sig:
+		return
+	_flood_sig = sig
+	var rt := FloodRuntime.find(_main_node)
+	if on:
+		if rt == null:
+			rt = FloodRuntime.new()
+			rt.name = FloodRuntime.NODE_NAME
+			_main_node.add_child(rt)
+			rt.map_ready.connect(func(_id: String) -> void: invalidate())
+		rt.set_events(_floods, _main_node)
+	elif rt != null:
+		rt.set_events([], _main_node)
+	invalidate()
+
+
+## What the floods add to a sample: `flood_depth_m` (the water over the site) and `flood_near_m` (the
+## distance to flooded ground within 300 m), only once a flood is worked out.
+func _flood_sample(abs_hours: float, out: Dictionary) -> void:
+	if _floods.is_empty() or not is_enabled():
+		return
+	var rt := FloodRuntime.find(_main_node)
+	if rt == null:
+		return
+	var d := rt.site_depth(abs_hours)
+	if is_nan(d):
+		return
+	out["flood_depth_m"] = d
+	var nr := rt.site_near(abs_hours)
+	if is_finite(nr):
+		out["flood_near_m"] = nr
+
+
 ## Live info for the preview badge: {id, label, severity, from_abs, to_abs}.
 ## Empty when nothing is forced.
 func forced_info() -> Dictionary:
@@ -620,15 +738,18 @@ func _resolve_hazard(id: String, abs_hours: float, sample: Dictionary) -> Dictio
 	# becomes an hourly curve with a real peak.
 	var measured := 0.0
 	var surge := id == "storm_surge"
+	# Flooding is the world's own flood water: no water on the ground, no hazard (never an alert alone,
+	# never synthesised), like the surge.
+	var flood := id == "flooding"
 	if bool(sample.get("has_data", false)) or (surge and sample.has("twl_m")) \
-			or (id == "wildfire_smoke" and sample.has("fire_smoke")):
+			or (id == "wildfire_smoke" and sample.has("fire_smoke")) or (flood and sample.has("flood_depth_m")):
 		measured = HazardEvaluators.evaluate(id, sample)
 		if measured > 0.005:
 			source = "aq" if bool(sample.get("has_aq", false)) else "weather"
 
 	# Layer 1 — alert spans. Authoritative for TIMING wherever the site has an
 	# NWS zone; the measured curve modulates its amplitude when available.
-	var span := _span_covering(id, abs_hours)
+	var span := _span_covering(id, abs_hours) if not flood else {}
 	if not span.is_empty():
 		var alert_sev := float(span.get("base", 0.45)) * _span_shape(span, abs_hours)
 		if measured > 0.005:
@@ -648,7 +769,7 @@ func _resolve_hazard(id: String, abs_hours: float, sample: Dictionary) -> Dictio
 	# The winter and convective hazards are never synthesised: a blizzard needs
 	# real snow and wind, hail and thunder need real evidence, and a climatology
 	# roll cannot tell July from January or a freezing site from a tropical one.
-	if sev <= 0.005 and not surge and not NO_SYNTHESIS.has(id) \
+	if sev <= 0.005 and not surge and not flood and not NO_SYNTHESIS.has(id) \
 			and not bool(sample.get("has_data", false)):
 		sev = _climatology_severity(id, abs_hours)
 		if sev > 0.005:
@@ -672,6 +793,15 @@ func _fire_state(sample: Dictionary) -> Dictionary:
 		return HazardState.blank()
 	sev = clampf(sev * ExtremeWeatherPrefs.intensity, 0.0, 1.0)
 	return _with_front(HazardEvaluators.state_for("wildfire_smoke", sev, "weather"), sample)
+
+
+## The state of the world's own flood water (F-048 slice 9).
+func _flood_state(sample: Dictionary) -> Dictionary:
+	var sev := HazardEvaluators.evaluate_flooding(sample)
+	if sev <= 0.005:
+		return HazardState.blank()
+	sev = clampf(sev * ExtremeWeatherPrefs.intensity, 0.0, 1.0)
+	return HazardEvaluators.state_for("flooding", sev, "weather")
 
 
 ## A fire's front near the site: people take cover.
@@ -800,6 +930,7 @@ func _sample_at(abs_hours: float) -> Dictionary:
 	if coast != null:
 		out.merge(coast.call("hazard_sample", abs_hours) as Dictionary, true)
 	_fire_sample(abs_hours, out)
+	_flood_sample(abs_hours, out)
 	return out
 
 
