@@ -14,7 +14,7 @@ extends SceneTree
 ## Run: Godot.exe.exe --headless --path . --import   (once, new class_names)
 ##      Godot.exe.exe --headless --path . --script core/globe/globe_selftest.gd
 
-const EXPECTED_CHECKS := 255
+const EXPECTED_CHECKS := 310
 
 var _fails := 0
 var _checks := 0
@@ -40,6 +40,7 @@ func _initialize() -> void:
 	_test_wind_field()
 	_test_drape()
 	_test_solar_atlas()
+	_test_sea_ice()
 	_test_labels_and_climate()
 	_test_aurora()
 	_test_globe_improvements()
@@ -592,6 +593,240 @@ func _test_solar_atlas() -> void:
 	_check("atlas: longitude wraps", absf(GlobeSolarAtlas.sample(img, 48.4321, -122.1234 + 360.0) - v) < 1e-6)
 	_check("atlas: cache keys are 0.001 deg", GlobeSolarAtlas.key_of(48.43214, -122.12341) == "48.432,-122.123")
 	_check("atlas: legend numbers", GlobeMode._num(3.25) == "3.25" and GlobeMode._num(2.5) == "2.5" and GlobeMode._num(12.0) == "12")
+
+
+## A sea-ice file as sea_ice_build.py writes it: header + zlib stream.
+func _ice_bytes(pole: int, kind: int, step: int, ya: int, yb: int, months: Dictionary, w: int, h: int) -> PackedByteArray:
+	var head := PackedByteArray()
+	head.resize(GlobeSeaIce.HEADER_BYTES)
+	head.fill(0)
+	head.encode_u8(0, 0x53)
+	head.encode_u8(1, 0x49)
+	head.encode_u8(2, 0x43)
+	head.encode_u8(3, 0x45)
+	head.encode_u8(4, GlobeSeaIce.VERSION)
+	head.encode_u8(5, pole)
+	head.encode_u8(6, kind)
+	head.encode_u8(7, step)
+	head.encode_u16(8, ya)
+	var mm := 0
+	var body := PackedByteArray()
+	var keys := months.keys()
+	keys.sort()
+	for m in keys:
+		mm |= 1 << (int(m) - 1)
+		body.append_array(months[m])
+	head.encode_u16(10, mm)
+	head.encode_u16(12, w)
+	head.encode_u16(14, h)
+	head.encode_u16(16, yb)
+	head.append_array(body.compress(FileAccess.COMPRESSION_DEFLATE))
+	return head
+
+
+## North-grid extent (million km², cells at 15 % or more x 625 km²) of a month.
+func _ice_extent(pole: int, year: int, month: int) -> float:
+	var pl := GlobeSeaIce.month_plane(pole, year, month)
+	var mk := GlobeSeaIce.mask(pole)
+	if not bool(pl.ok) or not bool(mk.ok):
+		return NAN
+	var cells: PackedByteArray = pl.cells
+	var mc: PackedByteArray = mk.cells
+	var n := 0
+	for i in cells.size():
+		if mc[i] == GlobeSeaIce.CELL_OCEAN and float(cells[i]) * float(pl.step) >= 15.0:
+			n += 1
+	return float(n) * 625.0 / 1.0e6
+
+
+func _test_sea_ice() -> void:
+	# The files and what the build wrote.
+	_check("ice: the data is shipped", GlobeSeaIce.has_data())
+	_check("ice: both poles span 1978..2026",
+		GlobeSeaIce.record_span(0) == Vector2i(1978, 2026) and GlobeSeaIce.record_span(1) == Vector2i(1978, 2026),
+		"%s %s" % [GlobeSeaIce.record_span(0), GlobeSeaIce.record_span(1)])
+	_check("ice: the 1987-88 gap is in the index (north Aug + Dec 1987, Jan 1988)",
+		((GlobeSeaIce.record_mask(0, 1987) >> 7) & 1) == 0 and ((GlobeSeaIce.record_mask(0, 1987) >> 11) & 1) == 0
+		and (GlobeSeaIce.record_mask(0, 1988) & 1) == 0 and (GlobeSeaIce.record_mask(0, 1988) >> 1) == 0x7FF)
+	_check("ice: a whole year has twelve months", GlobeSeaIce.record_mask(1, 2000) == 0xFFF)
+	var total := 0
+	for fn in DirAccess.get_files_at(GlobeSeaIce.DATA_DIR):
+		total += FileAccess.get_file_as_bytes(GlobeSeaIce.DATA_DIR + "/" + fn).size()
+	_check("ice: the shipped data stays under 12 MB", total > 1000000 and total < 12000000, "%d bytes" % total)
+	# The file reader on hand-made bytes.
+	var p1 := PackedByteArray([1, 2, 3, 4, 5, 6])
+	var p3 := PackedByteArray([9, 8, 7, 6, 5, 4])
+	var fb := _ice_bytes(1, GlobeSeaIce.KIND_YEAR, 5, 1999, 1999, {3: p3, 1: p1}, 3, 2)
+	var pf := GlobeSeaIce.parse_file(fb)
+	_check("ice file: a hand-made file parses", bool(pf.ok) and pf.pole == 1 and pf.kind == GlobeSeaIce.KIND_YEAR
+		and pf.step == 5 and pf.year_a == 1999 and pf.w == 3 and pf.h == 2, str(pf.get("error", "")))
+	var pl_a: Array = pf.planes
+	_check("ice file: months land in their own slots", pf.months_mask == 5 and pl_a[0] == p1 and pl_a[2] == p3
+		and pl_a[1].is_empty() and pl_a[11].is_empty())
+	_check("ice file: a bad magic is refused", not bool(GlobeSeaIce.parse_file(PackedByteArray([1, 2, 3])).ok))
+	var bad := fb.duplicate()
+	bad.encode_u8(4, 9)
+	_check("ice file: a newer version is refused", not bool(GlobeSeaIce.parse_file(bad).ok))
+	# The projection against NSIDC's published north-grid corner coordinates.
+	var g: Dictionary = GlobeSeaIce.GRIDS[0]
+	var want := [[168.35, 30.98], [102.34, 31.37], [-80.74, 33.92], [-9.97, 34.35]]
+	var corners := [[0, 0], [304, 0], [0, 448], [304, 448]]
+	var worst := 0.0
+	for i in 4:
+		var ll := GlobeSeaIce.unproject(0, float(g.x0) + corners[i][0] * 25000.0, float(g.y0) - corners[i][1] * 25000.0)
+		# unproject gives (latitude, longitude); `want` is [longitude, latitude].
+		worst = maxf(worst, maxf(absf(ll.x - want[i][1]), absf(wrapf(ll.y - want[i][0], -180.0, 180.0))))
+	_check("ice grid: the north grid's four corners are NSIDC's", worst < 0.01, "%.4f deg off" % worst)
+	var gp := GlobeSeaIce.grid_pos(0, 90.0, 0.0)
+	_check("ice grid: the north pole is cell corner (154, 234)", gp.distance_to(Vector2(154.0, 234.0)) < 1e-6, str(gp))
+	var gs := GlobeSeaIce.grid_pos(1, -90.0, 0.0)
+	_check("ice grid: the south pole is cell corner (158, 174)", gs.distance_to(Vector2(158.0, 174.0)) < 1e-6, str(gs))
+	var rt := 0.0
+	for pole in 2:
+		for lat in [35.0, 60.0, 75.0, 89.0]:
+			for lon in [-170.0, -45.0, 0.0, 77.0, 179.0]:
+				var la: float = lat if pole == 0 else -lat
+				var v := GlobeSeaIce.project(pole, la, lon)
+				var r := GlobeSeaIce.unproject(pole, v.x, v.y)
+				rt = maxf(rt, absf(r.x - la) + absf(wrapf(r.y - lon, -180.0, 180.0)))
+	_check("ice grid: project / unproject round trip (40 points, both poles)", rt < 1e-7, str(rt))
+	# True scale at 70 degrees: a degree of longitude along the parallel.
+	var a70 := GlobeSeaIce.project(0, 70.0, -45.0)
+	var b70 := GlobeSeaIce.project(0, 70.0, -44.0)
+	var phi := deg_to_rad(70.0)
+	var by_hand := GlobeSeaIce.ELL_A * cos(phi) / sqrt(1.0 - GlobeSeaIce.ELL_E2 * sin(phi) * sin(phi)) * deg_to_rad(1.0)
+	_check("ice grid: true scale at 70 N (a degree of longitude, by hand)",
+		absf(a70.distance_to(b70) / by_hand - 1.0) < 3e-4, "%.6f" % (a70.distance_to(b70) / by_hand))
+	# Along each grid's own central meridian the south is the north's mirror image.
+	var up_n := GlobeSeaIce.project(0, 70.0, -45.0)
+	var up_s := GlobeSeaIce.project(1, -70.0, 0.0)
+	_check("ice grid: the south mirrors the north (central meridians 45 W / 0, 70 degrees out)",
+		absf(up_n.x) < 1e-6 and absf(up_s.x) < 1e-6 and absf(up_n.y + up_s.y) < 1e-6 and up_s.y > 0.0)
+	_check("ice grid: the pole follows the latitude's sign", GlobeSeaIce.pole_of(10.0) == 0 and GlobeSeaIce.pole_of(-10.0) == 1)
+	# The mask counts (what the build read from NSIDC's own flags).
+	var mn := GlobeSeaIce.mask(0)
+	var ms := GlobeSeaIce.mask(1)
+	var nl := 0
+	var nc := 0
+	for v in (mn.cells as PackedByteArray):
+		nl += 1 if v == GlobeSeaIce.CELL_LAND else 0
+		nc += 1 if v == GlobeSeaIce.CELL_COAST else 0
+	var sl := 0
+	var sc := 0
+	for v in (ms.cells as PackedByteArray):
+		sl += 1 if v == GlobeSeaIce.CELL_LAND else 0
+		sc += 1 if v == GlobeSeaIce.CELL_COAST else 0
+	_check("ice mask: north 63212 land and 5052 coast cells", mn.w == 304 and mn.h == 448 and nl == 63212 and nc == 5052, "%d %d" % [nl, nc])
+	_check("ice mask: south 21103 land and 902 coast cells", ms.w == 316 and ms.h == 332 and sl == 21103 and sc == 902, "%d %d" % [sl, sc])
+	# Which data a date uses.
+	_check("ice source: a month the record has", GlobeSeaIce.source_for(2000, 3, 0xFFF).kind == "record")
+	_check("ice source: Dec 1987 (the gap) takes the early median", GlobeSeaIce.source_for(1987, 12, 0x7FF).kind == "early")
+	_check("ice source: before 1979 takes early", GlobeSeaIce.source_for(1950, 6, 0).kind == "early")
+	_check("ice source: 2002 with no record takes early, 2003 recent",
+		GlobeSeaIce.source_for(2002, 6, 0).kind == "early" and GlobeSeaIce.source_for(2003, 6, 0).kind == "recent")
+	_check("ice source: past the record takes recent", GlobeSeaIce.source_for(2040, 3, 0).kind == "recent")
+	_check("ice source: Dec 2026 (beyond the last month) takes recent",
+		GlobeSeaIce.source_for(2026, 12, GlobeSeaIce.record_mask(0, 2026)).kind == "recent"
+		and GlobeSeaIce.source_for(2026, 11, GlobeSeaIce.record_mask(0, 2026)).kind == "record")
+	var u := float(Time.get_unix_time_from_datetime_string("2026-12-09T13:30:00"))
+	_check("ice date: a unix time and its Julian date give the same month",
+		GlobeSeaIce.month_of_unix(u) == Vector2i(2026, 12) and GlobeSeaIce.month_of_jd(GlobeMath.jd_from_unix(u)) == Vector2i(2026, 12))
+	_check("ice date: the last second of a month stays in it",
+		GlobeSeaIce.month_of_unix(float(Time.get_unix_time_from_datetime_string("2000-02-29T23:59:59"))) == Vector2i(2000, 2))
+	# The planes: exact cells against the TIFFs (python reads them with its own reader).
+	var m00 := GlobeSeaIce.month_plane(0, 2000, 3)
+	var cn: PackedByteArray = m00.cells
+	_check("ice plane: Mar 2000 north has a plane and a label", bool(m00.ok) and m00.label == "Mar 2000" and m00.step == 5)
+	_check("ice plane: pole hole filled (20 = 100 %), pack ice 19, Greenland 0",
+		cn[234 * 304 + 154] == 20 and cn[200 * 304 + 100] == 19 and cn[120 * 304 + 200] == 0)
+	var m12 := GlobeSeaIce.month_plane(0, 2012, 9)
+	var c12: PackedByteArray = m12.cells
+	_check("ice plane: Sep 2012 pole 75 % and the open Beaufort sea 0",
+		c12[234 * 304 + 154] == 15 and c12[200 * 304 + 100] == 0)
+	var s00 := GlobeSeaIce.month_plane(1, 2000, 9)
+	var cs: PackedByteArray = s00.cells
+	_check("ice plane: Sep 2000 south pack 100 / 75 / 50 %", cs[100 * 316 + 100] == 20 and cs[30 * 316 + 200] == 15 and cs[150 * 316 + 50] == 10)
+	_check("ice plane: a month that does not exist is refused", not bool(GlobeSeaIce.month_plane(0, 2000, 13).ok))
+	# The extents, to what NSIDC publishes (their area table differs a little).
+	var e_mar := _ice_extent(0, 2000, 3)
+	_check("ice extent: north Mar 2000 ~15.3 million km²", e_mar > 14.5 and e_mar < 16.5, "%.2f" % e_mar)
+	var e_sep := _ice_extent(0, 2012, 9)
+	_check("ice extent: north Sep 2012 (the record low) ~3.4", e_sep > 3.0 and e_sep < 4.2, "%.2f" % e_sep)
+	var s_sep := _ice_extent(1, 2000, 9)
+	_check("ice extent: south Sep 2000 ~19", s_sep > 18.0 and s_sep < 21.5, "%.2f" % s_sep)
+	_check("ice extent: the north is smallest in September and largest in March",
+		_ice_extent(0, 2000, 3) > 2.0 * _ice_extent(0, 2000, 9))
+	# The climatologies.
+	var early := GlobeSeaIce.month_plane(0, 1987, 12)
+	var recent := GlobeSeaIce.month_plane(0, 2040, 9)
+	_check("ice clim: early is 1979-1988 and recent the last ten complete years (2016-2025)",
+		early.kind == "early" and early.year_a == 1979 and early.year_b == 1988
+		and recent.kind == "recent" and recent.year_a == 2016 and recent.year_b == 2025)
+	var ok12 := true
+	for pole in 2:
+		for kind in ["early", "recent"]:
+			for m in range(1, 13):
+				ok12 = ok12 and bool(GlobeSeaIce.month_plane(pole, 1960 if kind == "early" else 2040, m).ok)
+	_check("ice clim: all twelve months exist in both climatologies at both poles", ok12)
+	var ee := _ice_extent(0, 1960, 9)
+	var er := _ice_extent(0, 2040, 9)
+	_check("ice clim: the recent September holds far less Arctic ice than the early one", er < 0.8 * ee, "%.2f vs %.2f" % [er, ee])
+	_check("ice clim: the recent September matches the real recent Septembers (~4.5)", er > 3.5 and er < 5.8, "%.2f" % er)
+	# Reading a point.
+	_check("ice point: the pole is ice in March 2000", absf(GlobeSeaIce.concentration(89.5, 0.0, 2000, 3) - 1.0) < 1e-6)
+	_check("ice point: Greenland is not ocean", is_nan(GlobeSeaIce.concentration(72.0, -40.0, 2000, 3)))
+	_check("ice point: the Gulf of Mexico is off the polar grid", is_nan(GlobeSeaIce.concentration(25.0, -90.0, 2000, 3)))
+	_check("ice point: Hudson Bay freezes in March and thaws by September",
+		GlobeSeaIce.concentration(60.0, -85.0, 2000, 3) > 0.6 and GlobeSeaIce.concentration(60.0, -85.0, 2000, 9) < 0.05)
+	_check("ice point: the Weddell Sea gains ice from February to September",
+		GlobeSeaIce.concentration(-72.0, -40.0, 2000, 9) > GlobeSeaIce.concentration(-72.0, -40.0, 2000, 2))
+	_check("ice point: the open Atlantic at 50 N has none", GlobeSeaIce.concentration(50.0, -30.0, 2000, 3) == 0.0)
+	_check("ice point: Antarctica is not ocean", is_nan(GlobeSeaIce.concentration(-85.0, 0.0, 2000, 9)))
+	# The interpolation, on a hand-made plane (a cell centre reads that cell).
+	var hw := 304
+	var hh := 448
+	var cells := PackedByteArray()
+	cells.resize(hw * hh)
+	cells.fill(0)
+	var mk := PackedByteArray()
+	mk.resize(hw * hh)
+	mk.fill(GlobeSeaIce.CELL_OCEAN)
+	cells[300 * hw + 100] = 10
+	cells[300 * hw + 101] = 20
+	for dj in range(-1, 2):             # a coast cell (103, 300) ringed by ocean at 100 %
+		for di in range(-1, 2):
+			cells[(300 + dj) * hw + 103 + di] = 20
+	mk[300 * hw + 103] = GlobeSeaIce.CELL_COAST
+	for dj in range(-3, 4):             # a land block, 7 x 7, round (50, 50)
+		for di in range(-3, 4):
+			mk[(50 + dj) * hw + 50 + di] = GlobeSeaIce.CELL_LAND
+	var pl := {"w": hw, "h": hh, "step": 5, "cells": cells}
+	var mkd := {"w": hw, "h": hh, "cells": mk}
+	var cen := func(i: float, j: float) -> Vector2:
+		return GlobeSeaIce.unproject(0, float(g.x0) + i * 25000.0, float(g.y0) - j * 25000.0)
+	var c0: Vector2 = cen.call(100.5, 300.5)
+	_check("ice sample: a cell centre reads its cell (10 x 5 % = 0.5)", absf(GlobeSeaIce.sample(0, pl, mkd, c0.x, c0.y) - 0.5) < 1e-4)
+	var c1: Vector2 = cen.call(101.0, 300.5)
+	_check("ice sample: halfway between two cells is their mean (0.75)", absf(GlobeSeaIce.sample(0, pl, mkd, c1.x, c1.y) - 0.75) < 1e-4)
+	var c2: Vector2 = cen.call(103.0, 300.5)
+	_check("ice sample: a coast cell does not drag the value down (1.0)", absf(GlobeSeaIce.sample(0, pl, mkd, c2.x, c2.y) - 1.0) < 1e-4)
+	var c3: Vector2 = cen.call(103.5, 300.5)
+	_check("ice sample: the centre of a coast cell reads the nearest ocean cell (1.0)", absf(GlobeSeaIce.sample(0, pl, mkd, c3.x, c3.y) - 1.0) < 1e-4)
+	var c4: Vector2 = cen.call(50.5, 50.5)
+	_check("ice sample: the middle of a land block is NAN", is_nan(GlobeSeaIce.sample(0, pl, mkd, c4.x, c4.y)))
+	_check("ice sample: off the grid is NAN", is_nan(GlobeSeaIce.sample(0, pl, mkd, 20.0, 0.0)))
+	# The cap image a shader will draw.
+	var mar := GlobeSeaIce.month_plane(0, 2000, 3)
+	var img := GlobeSeaIce.equirect_image(0, mar, GlobeSeaIce.mask(0), 60.0, 2.0)
+	_check("ice image: a 60-90 N cap at 2 degrees is 180 x 15 R8", img.get_width() == 180 and img.get_height() == 15
+		and img.get_format() == Image.FORMAT_R8)
+	_check("ice image: ice at the pole row, none over Greenland, none in the open Norwegian Sea",
+		img.get_pixel(90, 0).r > 0.9 and img.get_pixel(int((-40.0 + 180.0) / 2.0), int((90.0 - 72.0) / 2.0)).r == 0.0
+		and img.get_pixel(int((5.0 + 180.0) / 2.0), int((90.0 - 66.0) / 2.0)).r == 0.0)
+	var sep := GlobeSeaIce.month_plane(1, 2000, 9)
+	var simg := GlobeSeaIce.equirect_image(1, sep, GlobeSeaIce.mask(1), 60.0, 2.0)
+	_check("ice image: the south cap runs -60 to -90, ice at its top edge in September, land at the pole",
+		simg.get_height() == 15 and simg.get_pixel(70, 1).r > 0.5 and simg.get_pixel(90, 14).r == 0.0)
 
 
 func _test_labels_and_climate() -> void:

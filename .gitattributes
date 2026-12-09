@@ -1,2 +1,5 @@
 # Normalize EOL for all files that Git considers text files.
 * text=auto eol=lf
+
+# Sea-ice grids (zlib streams, tools/globe/sea_ice_build.py): never touch their bytes.
+core/globe/data/sea_ice/*.bin binary

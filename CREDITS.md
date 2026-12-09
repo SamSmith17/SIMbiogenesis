@@ -273,6 +273,12 @@ usage; confirm each provider's live attribution string before release.**
   - License: `CC-BY-4.0` · Attribution: **"Solar atlas: Global Solar Atlas 2.0 (Solargis, World Bank Group / ESMAP, CC BY 4.0)"**
   - Status: verified
 
+- **NOAA / NSIDC Sea Ice Index, Version 4 (G02135)** — the globe's sea ice: monthly concentration at both poles, January 1979 to the newest complete month, plus a typical-month climatology for dates the record lacks.
+  - Source: https://nsidc.org/data/g02135 (monthly GeoTIFFs at https://noaadata.apps.nsidc.org/NOAA/G02135/, open, no login; kept on NSIDC's own 25 km polar stereographic grids in `core/globe/data/sea_ice/` by `tools/globe/sea_ice_build.py`)
+  - Citation (NSIDC asks for it): Fetterer, F., K. Knowles, W. N. Meier, M. Savoie, and A. K. Windnagel. *Sea Ice Index, Version 4*. Boulder, Colorado USA. NSIDC: National Snow and Ice Data Center.
+  - License: free to use with citation (NSIDC / NOAA data policy) · Attribution: **"Sea ice: NOAA / NSIDC Sea Ice Index v4 (Fetterer et al.)"**
+  - Status: pending-verification
+
 - **NOAA SWPC** (Space Weather Prediction Center) — the planetary Kp index (last week observed + 3-day forecast) and the OVATION aurora nowcast, for the aurora on the globe and in the sky.
   - Source: https://www.swpc.noaa.gov (services.swpc.noaa.gov JSON products; fixtures in `core/globe/testdata/`)
   - License: U.S. Government work (public domain) · Attribution: **"Kp: NOAA SWPC · Aurora: NOAA SWPC OVATION"**
