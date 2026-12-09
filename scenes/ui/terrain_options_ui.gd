@@ -1,9 +1,10 @@
-extends PanelContainer
+extends VBoxContainer
 
-## Runtime toggles for generated-map terrain: road/site leveling, OSM buildings,
-## cache use, auto-vegetation, and per-layer cache refresh. Collapsed by default.
-
-signal expanded_changed(on: bool)
+## Settings → Terrain (in a world with a TerrainLoader): road/site leveling,
+## OSM buildings, cache use, auto-vegetation, per-layer cache refresh, pins,
+## shoreline, the sea. Made by TerrainLoader and adopted into the Settings
+## page (timeline_settings_panel.adopt_terrain_options). It used to be a
+## collapsible HUD panel in the top-right corner.
 
 const C_OK := Color(0.15, 0.90, 0.47, 1.0)
 const C_BUSY := Color(0.95, 0.78, 0.22, 1.0)
@@ -11,8 +12,6 @@ const C_ERR := Color(0.95, 0.35, 0.35, 1.0)
 const C_MUTED := Color(0.58, 0.64, 0.72, 1.0)
 
 var _loader: Node = null
-var _expanded := false
-var _toggle_btn: Button = null
 var _body: VBoxContainer = null
 var _roads_cb: CheckBox = null
 var _sites_cb: CheckBox = null
@@ -25,10 +24,6 @@ var _auto_veg_cb: CheckBox = null
 var _show_veg_cb: CheckBox = null
 var _near_detail_cb: CheckBox = null
 ## Points of interest (KML pins): the list, its toggle, dialogs.
-## The body scrolls: the column outgrew the 620 px it was designed for long
-## ago (measured 1500 px with the KML block), and a PanelContainer anchored
-## top-right simply grows off the bottom of the screen.
-var _scroll: ScrollContainer = null
 var _poi_list: VBoxContainer = null
 var _poi_title: Label = null
 var _poi_show_cb: CheckBox = null
@@ -68,36 +63,9 @@ var _extent_apply_confirm: ConfirmationDialog = null
 
 
 func _ready() -> void:
-	mouse_filter = Control.MOUSE_FILTER_STOP
-	set_anchors_preset(Control.PRESET_TOP_LEFT)
-	size = Vector2(PANEL_W, COLLAPSED_H)
+	size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	add_theme_constant_override("separation", 6)
 	_build_ui()
-	_apply_collapsed_size()
-	# Placement: the HUD layout manager's top-right column (a dock or tool
-	# that claims the right edge tucks this into a pill).
-	HudLayout.register(self, "terrain_options", "top_right", {
-		"order": 0, "priority": 2, "title": "terrain options", "icon": "mountain",
-		# The real minimum width, never less than the design width: a row
-		# that outgrows 260 px must widen the slot, not hang off the screen.
-		"size": func() -> Vector2: return Vector2(maxf(PANEL_W, get_combined_minimum_size().x), _wanted_height()),
-		"compact": func() -> String: return "Terrain options",
-		# The layout may give less height than asked when panels stack above
-		# this one: the scroll must shrink to it, or its minimum holds the
-		# panel at full height and it runs down behind the timeline.
-		"place": func(r: Rect2) -> void: _hud_place(r),
-	})
-
-
-func _hud_place(r: Rect2) -> void:
-	set_anchors_preset(Control.PRESET_TOP_LEFT, true)
-	if _scroll != null and _expanded:
-		# What is not the scroll (header, margins), measured: HEADER_H is
-		# only an estimate and ran ~23 px short.
-		var rest := get_combined_minimum_size().y - _scroll.get_combined_minimum_size().y
-		_scroll.custom_minimum_size = Vector2(0.0, maxf(r.size.y - maxf(rest, 0.0), 0.0))
-	global_position = r.position
-	if not size.is_equal_approx(r.size):
-		size = r.size
 
 
 func bind_loader(loader: Node) -> void:
@@ -129,84 +97,34 @@ func set_status(msg: String, kind: String = "info") -> void:
 	_set_refresh_busy(kind == "busy")
 
 
+## The page is always open now (Settings → Terrain). These stay so callers
+## that used to open the HUD panel keep working: they refresh the page.
 func toggle_expanded() -> void:
-	_set_expanded(not _expanded)
+	refresh()
 
 
-func _set_expanded(on: bool) -> void:
-	_expanded = on
-	if _scroll != null:
-		_scroll.visible = on
-	if _body != null:
-		_body.visible = on
-	if _toggle_btn != null:
-		_toggle_btn.text = "▾ Terrain options" if on else "▸ Terrain options"
-	if on:
-		# Pins can arrive outside this panel (a harness / another UI calling the
-		# loader's import), so the list is rebuilt every time the panel opens.
-		_refresh_poi_list()
-		_refresh_veg_backups()
-	_apply_collapsed_size()
-	expanded_changed.emit(on)
+func _set_expanded(_on: bool) -> void:
+	refresh()
 
 
-const PANEL_W := 260.0
-const COLLAPSED_H := 40.0
-const HEADER_H := 60.0
-
-
-## As tall as the content wants (expanded), but never past the HUD's usable
-## height above the timeline — the scroll container carries the rest.
-func _wanted_height() -> float:
-	if not _expanded:
-		return COLLAPSED_H
-	var want := HEADER_H + (_body.get_combined_minimum_size().y if _body != null else 560.0)
-	var max_h := maxf(220.0, HudLayout.usable_rect().size.y)
-	return minf(want, max_h)
-
-
-func _apply_collapsed_size() -> void:
-	var h := _wanted_height()
-	size = Vector2(PANEL_W, h)
-	if _scroll != null:
-		_scroll.custom_minimum_size = Vector2(0.0, maxf(120.0, h - HEADER_H)) if _expanded else Vector2.ZERO
+## Re-reads everything that can change outside this page: pins imported
+## elsewhere, look backups, the loader's options. Settings calls it when the
+## Terrain page is shown.
+func refresh() -> void:
+	if _loader == null:
+		return
+	_refresh_poi_list()
+	_refresh_veg_backups()
+	_sync_from_loader()
 
 
 func _build_ui() -> void:
-	var margin := MarginContainer.new()
-	margin.add_theme_constant_override("margin_left", 10)
-	margin.add_theme_constant_override("margin_right", 10)
-	margin.add_theme_constant_override("margin_top", 8)
-	margin.add_theme_constant_override("margin_bottom", 8)
-	add_child(margin)
-	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 6)
-	margin.add_child(col)
-
-	var header := HBoxContainer.new()
-	col.add_child(header)
-	_toggle_btn = Button.new()
-	_toggle_btn.text = "▸ Terrain options"
-	_toggle_btn.flat = true
-	_toggle_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	_toggle_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_toggle_btn.pressed.connect(_on_toggle_pressed)
-	header.add_child(_toggle_btn)
-
-	_scroll = ScrollContainer.new()
-	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
-	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_scroll.visible = false
-	col.add_child(_scroll)
 	_body = VBoxContainer.new()
 	_body.add_theme_constant_override("separation", 6)
 	_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_scroll.add_child(_body)
+	add_child(_body)
 
-	# FIRST in the body: the panel is a top-right box with no scrolling, so
-	# anything near the bottom of this long column falls off a 720p / 1080p
-	# screen (the KML import was unfindable down there).
+	# Points of interest first: the KML import is what people come here for.
 	_build_poi_ui(_body)
 	_shore_panel = _SHORE_PANEL.new()
 	_body.add_child(_shore_panel)
@@ -945,10 +863,6 @@ func _set_cb(cb: CheckBox, on: bool) -> void:
 	cb.set_block_signals(false)
 
 
-func _on_toggle_pressed() -> void:
-	toggle_expanded()
-
-
 func _on_loader_status(msg: String, kind: String) -> void:
 	set_status(msg, kind)
 	# Cheap filename-only lookup (ElevationService.cached_dem_source) -- safe to
@@ -1089,8 +1003,6 @@ func _on_reset_site_confirmed() -> void:
 		set_status("Terrain not ready", "error")
 		return
 	_loader.call("reset_site_to_fresh")
-	if not _expanded:
-		_set_expanded(true)
 
 
 func _call_refresh(method: String, label: String) -> void:
@@ -1098,5 +1010,3 @@ func _call_refresh(method: String, label: String) -> void:
 		set_status("Terrain not ready", "error")
 		return
 	_loader.call(method)
-	if not _expanded:
-		_set_expanded(true)

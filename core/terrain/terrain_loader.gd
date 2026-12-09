@@ -9774,12 +9774,20 @@ func _setup_terrain_options_ui() -> void:
 	var ui_layer := _main.get_node_or_null("UILayer")
 	if ui_layer == null:
 		return
-	var opts_ui := PanelContainer.new()
+	# The options are a Settings page (Settings → Terrain), not a HUD panel:
+	# made here, parked hidden under the UI layer, and adopted by the
+	# settings panel (now if it exists, else the next time Settings opens).
+	var opts_ui := VBoxContainer.new()
 	opts_ui.name = "TerrainOptionsUI"
 	opts_ui.set_script(TERRAIN_OPTIONS_UI_SCRIPT)
+	opts_ui.visible = false
 	ui_layer.add_child(opts_ui)
 	opts_ui.bind_loader(self)
 	_terrain_options_ui = opts_ui
+	var tl := ui_layer.get_node_or_null("TimelineUI")
+	var settings: Variant = tl.get("_settings_panel") if tl != null else null
+	if settings is Node and is_instance_valid(settings) and (settings as Node).has_method("adopt_terrain_options"):
+		(settings as Node).call("adopt_terrain_options", opts_ui)
 
 
 func _setup_vegetation_edit_ui() -> void:

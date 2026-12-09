@@ -47,7 +47,7 @@ const CATEGORIES := [
 	["Simulation", ["Gameplay", "NPC", "Extreme Weather", "Live Mode"]],
 	["Player & controls", ["Player", "Controls", "Drone", "Interface", "Keys"]],
 	["Graphics & sky", ["Lighting", "Environment", "Stars & Planets"]],
-	["Site & hardware", ["Location", "Solar", "Multi-Monitor"]],
+	["Site & hardware", ["Terrain", "Location", "Solar", "Multi-Monitor"]],
 	["Integrations", ["Home Assistant", "Network monitoring"]],
 ]
 
@@ -281,6 +281,7 @@ func open() -> void:
 	# its state from GameplayRules / ExtremeWeatherPrefs / the director instead.
 	_refresh_extreme_weather_tab()
 	_refresh_window_wall_tab()
+	_adopt_terrain_options()
 	_request_center_layout()
 	_snapshot_rows.call_deferred()
 	if _tabs != null and _nav_search != null and _nav_search.text.is_empty():
@@ -491,6 +492,7 @@ func _build_ui() -> void:
 		_build_solar_tab(tabs)
 		_build_ha_tab(tabs)
 		_build_uisp_tab(tabs)
+		_build_terrain_tab(tabs)
 		_build_location_tab(tabs)
 		_build_live_tab(tabs)
 		_build_keys_tab(tabs)
@@ -654,6 +656,10 @@ func nav_button(title: String) -> Button:
 func _on_page_changed(_idx: int) -> void:
 	_style_nav()
 	var t := current_page()
+	if t == "Terrain" and visible:
+		_adopt_terrain_options()
+		if _terrain_opts != null and is_instance_valid(_terrain_opts):
+			_terrain_opts.call("refresh")
 	if not t.is_empty() and (_nav_search == null or _nav_search.text.is_empty()):
 		_save_last_page(t)
 
@@ -1408,6 +1414,57 @@ func _build_solar_tab(tabs: TabContainer) -> void:
 	_inv_switch.tooltip_text = "Off: no AC at all and no idle draw. Loads wired to AC go dark."
 	_inv_note = _add_hint(v, "")
 	_refresh_inverter_section()
+
+
+## Settings → Terrain: the map's terrain options (OSM layers, vegetation,
+## pins, shoreline, the sea, map size, cache refresh). The page itself is
+## made by the TerrainLoader (scenes/ui/terrain_options_ui.gd, node
+## "TerrainOptionsUI") once a generated map loads, and adopted here; a scene
+## with no TerrainLoader says so instead. It used to be a HUD panel.
+var _terrain_holder: VBoxContainer = null
+var _terrain_none_lbl: Label = null
+var _terrain_opts: Control = null
+
+
+func _build_terrain_tab(tabs: TabContainer) -> void:
+	var v := _make_tab(tabs, "Terrain")
+	_terrain_holder = v
+	_terrain_none_lbl = Label.new()
+	_terrain_none_lbl.text = "This map has no generated terrain: these options are for maps made from a location."
+	_terrain_none_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_terrain_none_lbl.add_theme_color_override("font_color", UITheme.C_TEXT_M)
+	v.add_child(_terrain_none_lbl)
+
+
+## Moves the loader's terrain options into the Terrain page. Called by the
+## loader when it makes them, and again whenever Settings opens (the loader
+## may come up after this panel).
+func adopt_terrain_options(node: Control = null) -> void:
+	if _terrain_holder == null or not is_instance_valid(_terrain_holder):
+		return
+	if node == null:
+		if _terrain_opts != null and is_instance_valid(_terrain_opts) and _terrain_opts.get_parent() == _terrain_holder:
+			return
+		var scene := get_tree().current_scene if is_inside_tree() else null
+		node = scene.find_child("TerrainOptionsUI", true, false) as Control if scene != null else null
+	if node == null or not is_instance_valid(node):
+		return
+	if node.get_parent() != _terrain_holder:
+		if node.get_parent() != null:
+			node.reparent(_terrain_holder, false)
+		else:
+			_terrain_holder.add_child(node)
+	node.visible = true
+	node.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_terrain_opts = node
+	if _terrain_none_lbl != null and is_instance_valid(_terrain_none_lbl):
+		_terrain_none_lbl.visible = false
+	# The search reads each page's words once at build: add these.
+	_page_text["Terrain"] = ("Terrain " + _collect_text(_terrain_holder)).to_lower()
+
+
+func _adopt_terrain_options() -> void:
+	adopt_terrain_options(null)
 
 
 ## Settings → Network monitoring: the UISP connection (Network Designer

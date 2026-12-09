@@ -21173,16 +21173,17 @@ placemark's exact coordinates so nothing has to be guessed at in the world.
 - UI: `terrain_options_ui._build_poi_ui` — FIRST block in the panel body:
   import button (native FileDialog), the list (colour swatch, name,
   "(path)"/"(area)", Go, ✕; a ScrollContainer past 8 rows), Show + Clear all
-  (confirm). The list is rebuilt every time the panel opens, not only after
-  the panel's own import. ⚠ The Terrain options panel is a 260 px
-  PanelContainer anchored top-right with a FIXED design height, and its
-  column had outgrown both: the body is now in a ScrollContainer clamped to
-  the window height (`_apply_collapsed_size`), and the "Reset map / ALL veg
-  styles" pair is stacked (side by side it was 328 px and pushed the whole
-  panel 84 px off the right edge — measured with a headless min-size probe;
-  any new row wider than ~250 px does it again). Verify with
+  (confirm). The list is rebuilt every time the page is shown.
+- **Terrain options live in Settings → Terrain** (2026-12-09; they were a
+  collapsible top-right HUD panel). `scenes/ui/terrain_options_ui.gd` is a
+  VBoxContainer page made by `TerrainLoader._setup_terrain_options_ui` (node
+  "TerrainOptionsUI", parked hidden under UILayer) and moved into the page by
+  `timeline_settings_panel.adopt_terrain_options` (called by the loader, and
+  again whenever Settings opens); `refresh()` re-reads it when the page is
+  shown. A scene with no TerrainLoader shows a one-line note there. Verify with
   `core/poi/poi_selftest.gd` and `--capture=poi` on mtvernon (Validation
-  list), which asserts the panel and the block are inside the viewport.
+  list), which opens Settings on that page and asserts the KML block is on
+  screen.
 
 ## Terraced fields: rice paddies, reed beds, dry steps (core/terrace/, 2026-11-16)
 

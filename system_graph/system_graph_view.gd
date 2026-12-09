@@ -17880,17 +17880,6 @@ func _on_timeline_stack_height_changed(_height: float) -> void:
 		_apply_layout()
 
 
-func _set_graph_companion_ui_visible(graph_open: bool) -> void:
-	if is_undocked_window():
-		return
-	var ul := _main_ui_layer()
-	if ul == null:
-		return
-	var terrain_opts := ul.get_node_or_null("TerrainOptionsUI")
-	if terrain_opts is CanvasItem:
-		(terrain_opts as CanvasItem).visible = not graph_open
-
-
 func _on_history_state_changed(s: int) -> void:
 	if _history_player == null:
 		return
@@ -17986,7 +17975,6 @@ func _on_history_slider_value_changed(_v: float) -> void:
 # ---------------------------------------------------------------------------
 
 func _apply_mouse_for_graph(graph_open: bool) -> void:
-	_set_graph_companion_ui_visible(graph_open)
 	if is_undocked_window():
 		CursorController.release_modal("system_graph")
 		return

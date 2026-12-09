@@ -163,8 +163,11 @@ func run(main: Node, harness: Node) -> Dictionary:
 	# UiAudit with Terrain options open.
 	clock.call("set_absolute_hours", storm_h)
 	var topt := main.find_child("TerrainOptionsUI", true, false)
-	if topt != null:
-		topt.call("_set_expanded", true)
+	var tl_node := main.find_child("TimelineUI", true, false)
+	var tl_settings: Variant = tl_node.get("_settings_panel") if tl_node != null else null
+	if tl_settings is Node and (tl_settings as Node).has_method("open_page"):
+		(tl_settings as Node).call("open")
+		(tl_settings as Node).call("open_page", "Terrain")
 	await _settle(tree)
 	await _settle(tree)
 	await _settle(tree)

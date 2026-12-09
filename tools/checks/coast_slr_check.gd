@@ -83,8 +83,11 @@ func run(main: Node, harness: Node) -> Dictionary:
 	await _settle(tree)
 	var lv_now := svc.level_at(calm_h)
 	var topt := main.find_child("TerrainOptionsUI", true, false)
-	if topt != null:
-		topt.call("_set_expanded", true)
+	var tl_node := main.find_child("TimelineUI", true, false)
+	var tl_settings: Variant = tl_node.get("_settings_panel") if tl_node != null else null
+	if tl_settings is Node and (tl_settings as Node).has_method("open_page"):
+		(tl_settings as Node).call("open")
+		(tl_settings as Node).call("open_page", "Terrain")
 	var panel := main.find_child("CoastPanel", true, false)
 	var follow: CheckBox = panel.get("_slr_follow") if panel != null else null
 	if follow != null:

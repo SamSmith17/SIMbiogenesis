@@ -7952,43 +7952,38 @@ func _run_poi_verify() -> void:
 		and pp.y > tp.y - 1.5 and pp.y < tp.y + 4.0, "player %s pin %s" % [str(pp), str(tp)])
 	check.call("Go on an unknown id is refused", not bool(loader.call("teleport_to_poi", "poi_nope")))
 
-	# The UI: the Terrain options panel is a top-right box with NO scrolling,
-	# and the KML block was unfindable at the bottom of its long column (the
-	# user's report). Open the real panel, shoot it, and assert the block's
-	# title sits INSIDE the viewport with the import row under it.
+	# The UI: the terrain options are Settings → Terrain now (they were a
+	# HUD panel whose KML block fell off the bottom of the screen). Open the
+	# real Settings on that page, shoot it, and assert the block's title is
+	# on screen with the pin list under it.
 	var opts: Control = loader.get("_terrain_options_ui")
-	check.call("Terrain options panel exists", opts != null)
-	if opts != null and opts.has_method("toggle_expanded"):
-		# _set_capture_conditions hides every CanvasLayer under Main (the HUD),
-		# and is_visible_in_tree() does NOT see a CanvasLayer ancestor — show
-		# the panel's own layer for the shot and hide it again after.
-		var ui_layer := opts.get_parent() as CanvasLayer
+	check.call("Terrain options page exists", opts != null)
+	var tl_node := scene.find_child("TimelineUI", true, false)
+	var settings: Control = tl_node.get("_settings_panel") if tl_node != null else null
+	if opts != null and settings != null and settings.has_method("open_page"):
+		var ui_layer := settings.get_parent() as CanvasLayer
 		var layer_was := ui_layer.visible if ui_layer != null else true
 		if ui_layer != null:
 			ui_layer.visible = true
-		opts.visible = true
-		if not bool(opts.get("_expanded")):
-			opts.call("toggle_expanded")
+		settings.call("open")
+		var paged := bool(settings.call("open_page", "Terrain"))
 		await get_tree().process_frame
 		await get_tree().process_frame
 		var title: Control = opts.get("_poi_title")
 		var vp_rect := Rect2(Vector2.ZERO, get_viewport().get_visible_rect().size)
-		var on_screen := title != null and title.is_visible_in_tree() \
-			and (ui_layer == null or ui_layer.visible) \
-			and vp_rect.encloses(title.get_global_rect()) \
-			and vp_rect.encloses(opts.get_global_rect())
-		check.call("KML block + its panel are on screen in Terrain options", on_screen,
-			"" if title == null else "title %s panel %s viewport %s" % [str(title.get_global_rect()), str(opts.get_global_rect()), str(vp_rect)])
+		var on_screen := paged and title != null and title.is_visible_in_tree() and opts.is_visible_in_tree() and vp_rect.encloses(title.get_global_rect())
+		check.call("KML block is on screen in Settings → Terrain", on_screen,
+			"" if title == null else "title %s viewport %s" % [str(title.get_global_rect()), str(vp_rect)])
 		var list: Control = opts.get("_poi_list")
 		check.call("KML pin list shows the fixture's rows after a programmatic import", list != null
 			and list.get_child_count() > 0 and list.is_visible_in_tree())
 		await _shoot_ui(dir, "00_terrain_options_kml_block")
-		opts.call("toggle_expanded")
+		settings.call("close")
 		if ui_layer != null:
 			ui_layer.visible = layer_was
 	else:
 		fails[0] += 2
-		print("PlaytestHarness: poi FAIL — Terrain options panel cannot be expanded")
+		print("PlaytestHarness: poi FAIL — Settings → Terrain cannot be opened")
 
 	# Shots: a street view at the test inlet, then an aerial over the lot.
 	var prev_cam := get_viewport().get_camera_3d()
