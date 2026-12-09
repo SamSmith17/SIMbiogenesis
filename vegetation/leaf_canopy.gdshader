@@ -346,8 +346,10 @@ void fragment() {
 			+ albedo * (1.0 - haze_amount) * veg_fill_amount() * (1.0 - night_factor) + wxl_em;
 	ALBEDO = veg_hl_albedo(ALBEDO);
 	// F-048 8c: a burnt crown goes dark and lets no sun through (unchanged with no fire).
-	ALBEDO = fire_char_albedo(ALBEDO, v_world_pos, 1.0, cloud_shadow_receive);
-	BACKLIGHT *= 1.0 - fire_char_amount(v_world_pos, cloud_shadow_receive);
+	vec3 fire_e;
+	float fire_a;
+	ALBEDO = fire_ground_mark(ALBEDO, v_world_pos, 1.0, cloud_shadow_receive, fire_e, fire_a);
+	BACKLIGHT *= 1.0 - fire_a;
 	ALBEDO *= cloud_light_at(v_world_pos);
 	EMISSION += veg_hl_emission();
 	ROUGHNESS = snow_rough;

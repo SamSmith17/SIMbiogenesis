@@ -1,15 +1,14 @@
 shader_type spatial;
 // A wildfire you can see from far off (F-048 slice 8b): the smoke column rising from the burning
-// front, the pyrocumulus cap over it when the fire is strong enough, and the smoke layer that drifts
-// downwind. `part` 0 is the column and its cap (one box), 1 the downwind layer (its own box).
+// front and the smoke layer that drifts downwind. `part` 0 is the column (one box), 1 the downwind
+// layer (its own box). The pyrocumulus cap over the column is a surface of its own
+// (wildfire_cap.gdshader), drawn first and into the depth buffer.
 //
-// The column is a ray-marched volume (brown smoke, lit on its sun side and from below by the
-// flames). The cap is a SOLID SURFACE found by sphere tracing a signed field (a dome with turrets
-// and cauliflower billows), then lit from its slope, its creases and a short march toward the sun,
-// so its edges are hard and its sunlit side bright, as a real cumulus is. As the tornado's volumes:
-// the box's back faces are drawn with the depth test off and every march stops at the depth buffer,
-// so a ridge in front hides the plume. Its own haze, not the engine's fog. Look only.
-// WildfireLook says the shapes; WildfireVfx sets the uniforms.
+// Both are ray-marched volumes (brown smoke, lit on its sun side, its billows by a second read of
+// the noise toward the sun, and from below by the flames). As the tornado's volumes: the box's back
+// faces are drawn with the depth test off and every march stops at the depth buffer, so a ridge in
+// front hides the plume and the cap cuts the smoke behind it. Its own haze, not the engine's fog.
+// Look only. WildfireLook says the shapes; WildfireVfx sets the uniforms.
 render_mode unshaded, blend_mix, cull_front, depth_draw_never, depth_test_disabled, fog_disabled, shadows_disabled;
 
 global uniform vec4 water_sky_zenith;   // rgb the sky overhead (linear), a daylight
@@ -50,9 +49,8 @@ uniform vec3 sun_col = vec3(1.0);             // linear, with its energy
 uniform float haze_density = 0.00006;
 uniform vec3 haze_col = vec3(0.5, 0.55, 0.6);
 uniform float exposure = 1.0;
-// Four turrets of the cap: (offset x, offset z in cap radii, width, height share); set per plume.
-uniform vec4 turret[4];
-uniform int debug = 0;            // 1 sun reaching the cap, 2 facing, 3 open (the look studio)
+uniform float haze_cap = 0.62;      // the most the air between may hide of the plume
+uniform int debug = 0;            // 5 no column, 6 nothing (the look studio's timing)
 
 const float SPREAD = 0.3;          // mirror of WildfireLook.SPREAD
 
@@ -82,46 +80,55 @@ float col_dist(vec3 p, out vec2 rel) {
 }
 
 // Smoke per metre at p; `edge` 0 at the core .. 1 at the rim.
-float column(vec3 p, out float edge, out float tex) {
+float column(vec3 p, out float edge, out float tex, out float lit, out vec2 rel, out float r) {
 	edge = 1.0;
 	tex = 0.5;
+	lit = 0.5;
+	rel = vec2(0.0);
+	r = 1.0;
 	float top = cap > 0.0 ? h_c + 0.25 * (h_top - h_c) : h_top;
 	if (p.y < -5.0 || p.y > top * 1.05) {
 		return 0.0;
 	}
-	vec2 rel;
 	float d = col_dist(p, rel);
-	float r = col_rad(p.y);
+	r = col_rad(p.y);
 	if (d > r * 1.45) {
 		return 0.0;
 	}
 	float tile = clamp(r * 2.4, 250.0, 6000.0);
 	vec3 q = vec3(rel.x, p.y - t_fx * 7.0, rel.y) / tile + noff;
 	vec2 n1 = texture(noise_tex, q).rg;
-	vec2 n2 = texture(noise_tex, q * 2.7 + vec3(0.31)).rg;
-	tex = n1.g * 0.6 + n2.g * 0.4;
-	float k = (r - d) / r + (n1.g - 0.45) * 0.55 + (n1.r - 0.5) * 0.4 + (n2.g - 0.5) * 0.25;
+	float k0 = (r - d) / r + (n1.g - 0.45) * 0.6 + (n1.r - 0.5) * 0.4;
 	edge = clamp(d / r, 0.0, 1.0);
-	float dens = smoothstep(0.0, 0.32, k);
+	if (k0 < -0.15) {
+		return 0.0;
+	}
+	// The billows' own light and shade: thinner smoke toward the sun is a lit face. The same read,
+	// at a finer grain, is the small detail.
+	float nc = texture(noise_tex, q * 2.3 + vec3(0.31)).g;
+	tex = n1.g * 0.6 + nc * 0.4;
+	float dens = smoothstep(0.0, 0.2, k0 + (nc - 0.5) * 0.3);
+	// (Only where the smoke is thick enough to have a face: the thin fringe is lit evenly.)
+	if (dens > 0.25) {
+		vec3 sd = sun_dir.y > -0.05 ? sun_dir : vec3(-sun_dir.x, 0.5, -sun_dir.z);
+		float ns = texture(noise_tex, q * 2.3 + sd * 0.07 + vec3(0.31)).g;
+		lit = clamp(0.5 + (nc - ns) * 2.6 + (n1.g - 0.5) * 0.5, 0.0, 1.0);
+	}
 	// Thick at the fire, thinning as it rises and spreads; the top melts into the cap or the layer.
 	float hh = p.y / max(top, 1.0);
 	dens *= mix(1.0, 0.5, smoothstep(0.0, 0.7, hh)) * (1.0 - smoothstep(0.82, 1.04, hh));
 	// Near the ground the smoke is drawn into the fire and lifted: thin at eye height, thick above.
 	dens *= mix(0.12, 1.0, smoothstep(20.0, 350.0, p.y));
-	return dens * amt * 0.006 * (r0 + 300.0) / (r + 300.0);
+	return dens * amt * 0.011 * (r0 + 300.0) / (r + 300.0);
 }
 
 // How much sunlight reaches p inside the column: the chord to the column's sunward edge, analytic.
-float col_sun(vec3 p) {
-	vec2 rel;
-	float d = col_dist(p, rel);
-	float r = col_rad(p.y);
+float col_sun(vec3 p, vec2 off, float r) {
 	vec2 s2 = sun_dir.xz;
 	float sl = length(s2);
 	float path = 0.0;
 	if (sl > 1e-3) {
 		vec2 u = s2 / sl;
-		vec2 off = p.xz - col_axis(p.y);
 		float along = dot(off, u);
 		float perp2 = max(dot(off, off) - along * along, 0.0);
 		float chord = sqrt(max(r * r - perp2, 0.0)) - along;
@@ -142,159 +149,14 @@ vec3 ambient(vec3 n) {
 }
 
 vec3 fire_glow(float y, float dens_w) {
-	float gh = 180.0 + 0.06 * h_c;
+	float gh = 220.0 + 0.1 * h_c;
 	float k = exp(-max(y, 0.0) / gh);
-	return vec3(1.0, 0.36, 0.08) * glow * k * (0.35 + 1.1 * night) * dens_w;
+	return vec3(1.0, 0.36, 0.08) * glow * k * (0.22 + 1.4 * night) * dens_w;
 }
 
 // ---- the cap --------------------------------------------------------------------
 vec2 cap_c() {
 	return down * lean * 1.1;
-}
-
-float turret_r(float hk) {
-	float r = mix(1.15, 0.9, smoothstep(0.0, 0.45, hk));
-	float t = clamp((hk - 0.6) / 0.4, 0.0, 1.0);
-	return r * sqrt(1.0 - t * t);
-}
-
-// The cap's shape without billows, in cap radii: over 0 inside.
-float cap_body(vec3 p) {
-	float span = max(h_top - h_c, 1.0);
-	float hn = (p.y - h_c) / span;
-	if (hn < -0.15 || hn > 1.05) {
-		return -1.0;
-	}
-	vec2 q = (p.xz - cap_c()) / cap_r;
-	float rc0 = clamp(col_rad(min(h_c, h_top)) / cap_r, 0.2, 0.9);
-	// A trunk out of the column, a body of turrets, and a top that spreads and flattens.
-	float body = mix(rc0, 0.62, smoothstep(-0.05, 0.4, hn)) + 0.5 * smoothstep(0.55, 0.85, hn);
-	float t = clamp((hn - 0.84) / 0.16, 0.0, 1.0);
-	body *= sqrt(1.0 - t * t);
-	float d = body - length(q);
-	float soft = 0.16;
-	for (int k = 0; k < 4; k++) {
-		vec4 tk = turret[k];
-		float hk = hn / tk.w;
-		if (hk >= 1.0 || hk < -0.15) {
-			continue;
-		}
-		float dk = tk.z * 0.5 * turret_r(clamp(hk, 0.0, 1.0)) - length(q - tk.xy * (1.0 - 0.25 * hk));
-		float m = clamp(0.5 + 0.5 * (dk - d) / soft, 0.0, 1.0);
-		d = mix(d, dk, m) + soft * m * (1.0 - m);
-	}
-	// A forming cap grows out of the column top.
-	d -= (1.0 - cap) * 1.1;
-	return d;
-}
-
-float cap_field(vec3 p, float fin) {
-	float s = cap_body(p);
-	if (s <= -1.0) {
-		return -1.0;
-	}
-	float tile = cap_r * 2.1;
-	vec3 q = vec3(p.x, p.y - t_fx * 2.0, p.z) / tile + noff;
-	vec2 nz = texture(noise_tex, q).rg;
-	// Billows: the inverted cells are round heads; only near the surface (no crumbs adrift). Toward
-	// the top the water freezes and the heads melt into the smooth spreading top.
-	float hn = (p.y - h_c) / max(h_top - h_c, 1.0);
-	float ice = smoothstep(0.7, 0.95, hn);
-	float rough = smoothstep(-0.32, -0.02, s) * (1.0 - 0.65 * ice);
-	s += ((nz.g - 0.5) * 0.55 + (nz.r - 0.5) * 0.25) * rough;
-	if (fin > 0.5) {
-		s += (texture(noise_tex, q * 2.7 + vec3(0.37)).g - 0.5) * 0.2 * rough;
-	}
-	// A flat-ish, ragged base where the smoke meets the condensation level.
-	float base = (p.y - h_c) / cap_r * 2.2 - 0.45 * (nz.r - 0.5) + 0.12;
-	return min(s, base);
-}
-
-float cap_hit(vec3 ro, vec3 rd, float a0, float a1, int steps, float pix) {
-	float tile = cap_r * 2.1;
-	// The field's typical slope (the billows' steepest bits are rarer): a longer step, more of them.
-	float slope = (1.0 + (fine > 0.5 ? 4.5 : 3.0) * cap_r / tile) / cap_r;
-	float safe = 1.0 / slope;
-	float t = a0;
-	float t_prev = a0;
-	for (int k = 0; k < 128; k++) {
-		if (k >= steps) {
-			break;
-		}
-		float f = cap_field(ro + rd * t, fine);
-		if (f > 0.0) {
-			float t_out = t_prev;
-			float t_in = t;
-			for (int r = 0; r < 5; r++) {
-				float tm = 0.5 * (t_out + t_in);
-				if (cap_field(ro + rd * tm, fine) > 0.0) {
-					t_in = tm;
-				} else {
-					t_out = tm;
-				}
-			}
-			return t_in;
-		}
-		t_prev = t;
-		// Never finer than about two pixels at this distance (a far cap is cheap).
-		t += max(max(-f, 0.02) * safe, 2.0 * pix * t);
-		if (t > a1) {
-			break;
-		}
-	}
-	return -1.0;
-}
-
-vec3 cap_colour(vec3 p, vec3 rd) {
-	float e = cap_r * 0.025;
-	float f0 = cap_field(p, fine);
-	vec3 g = vec3(cap_field(p + vec3(e, 0.0, 0.0), fine) - f0,
-		cap_field(p + vec3(0.0, e, 0.0), fine) - f0,
-		cap_field(p + vec3(0.0, 0.0, e), fine) - f0);
-	float gl = length(g);
-	vec3 n = gl > 1e-6 ? -g / gl : -rd;
-	// A point out along the normal: well outside a crown, still near cloud in a crease.
-	float open = 1.0;
-	if (gl > 1e-6) {
-		float fo = cap_field(p + n * e * 3.0, fine);
-		open = clamp(-fo / (3.0 * gl), 0.0, 1.0);
-	}
-	// The light marched toward the sun through the cap (the coarse field: the same billows, so a
-	// head the noise pushed out is not in its own body's shadow).
-	float shade = 0.0;
-	vec3 lp = p + n * e * 2.0;
-	float ls = cap_r * 0.06;
-	int ln = int(2.0 + 2.0 * quality);
-	for (int j = 0; j < 6; j++) {
-		if (j >= ln) {
-			break;
-		}
-		lp += sun_dir * ls;
-		shade += clamp(cap_field(lp, 0.0) * 4.0 + 0.3, 0.0, 1.0) * ls / cap_r;
-		ls *= 1.7;
-	}
-	float tr_sun = exp(-shade * 6.0);
-	float facing = smoothstep(-0.35, 0.55, dot(n, sun_dir));
-	float direct = facing * tr_sun;
-	float hn = clamp((p.y - h_c) / max(h_top - h_c, 1.0), 0.0, 1.0);
-	// Cloud water is white; the base still carries the smoke it was made from.
-	vec3 alb = mix(vec3(0.66, 0.56, 0.46), vec3(1.0, 0.97, 0.93), smoothstep(0.02, 0.3, hn));
-	vec3 amb = ambient(n) * mix(0.45, 1.0, open) * mix(0.5, 1.0, smoothstep(-0.6, 0.4, n.y));
-	// The shaded side is a cool grey from the sky; the sunlit side near white. A low sun reddens the
-	// light; the sun's own colour carries that.
-	// What the sunlit cloud round a shaded face bounces into it: warm, never black.
-	vec3 bounce = sun_col * 0.16 * (1.0 - direct) * open;
-	// At night the sky and the town light keep it from going black.
-	vec3 col = alb * (amb * 0.8 + bounce + sun_col * direct * 1.9 + vec3(0.02, 0.022, 0.03) * night);
-	if (debug == 1) { return vec3(tr_sun); }
-	if (debug == 2) { return vec3(facing); }
-	if (debug == 3) { return vec3(open); }
-	// A silver edge where a thin crown is seen toward the sun.
-	float rim = pow(1.0 - abs(dot(n, -rd)), 3.0) * max(dot(rd, sun_dir), 0.0) * tr_sun;
-	col += sun_col * rim * 0.35;
-	// The fire's light on the underside, mostly at night.
-	col += vec3(1.0, 0.4, 0.12) * glow * night * 0.1 * (1.0 - smoothstep(0.0, 0.25, hn)) * smoothstep(0.2, -0.6, n.y);
-	return col;
 }
 
 // ---- the downwind layer -----------------------------------------------------------
@@ -304,25 +166,28 @@ float haze(vec3 p, out float tex) {
 	float across = dot(rel, vec2(-down.y, down.x));
 	tex = 0.5;
 	float r = col_rad(min(haze_h, h_c));
-	if (along < -r) {
+	if (along < -r * 2.2) {
 		return 0.0;
 	}
-	float wide = r + max(along, 0.0) * 0.42;
-	vec2 nb = texture(noise_tex, vec3(along / 14000.0, 0.13, across / 9000.0) + noff).rg;
-	float w = 1.0 - smoothstep(0.35, 1.0, abs(across) / wide + (nb.r - 0.5) * 0.6);
-	// Thicker and more ragged as it drifts; its middle wanders up and down.
-	float th = haze_th * (0.55 + 0.45 * smoothstep(0.0, r * 4.0, along)) * (0.7 + 0.6 * nb.g);
-	float dy = (p.y - haze_h - (nb.r - 0.5) * haze_th * 0.8) / th;
-	float v = exp(-dy * dy * 2.2);
-	if (w * v < 0.01) {
+	float wide = r * 1.5 + max(along, 0.0) * 0.42;
+	if (abs(p.y - haze_h) > haze_th * 1.9 || abs(across) > wide * 1.35 || along > haze_len) {
 		return 0.0;
 	}
 	vec3 q = vec3(along / 9000.0, p.y / 2500.0, across / 6000.0) + noff + vec3(-t_fx * 0.0004, 0.0, 0.0);
 	vec2 nz = texture(noise_tex, q).rg;
 	tex = nz.r;
-	float fade = smoothstep(-r, r * 0.5, along) * (1.0 - smoothstep(0.15 * haze_len, haze_len, along));
+	float w = 1.0 - smoothstep(0.35, 1.0, abs(across) / wide + (nz.g - 0.5) * 0.5);
+	// Thicker and more ragged as it drifts; its middle wanders up and down.
+	float wave = sin(along / 2600.0 + noff.x * 40.0) * 0.5 + sin(across / 1700.0 + noff.y * 40.0) * 0.5;
+	float th = haze_th * (0.55 + 0.45 * smoothstep(0.0, r * 4.0, along)) * (0.8 + 0.4 * nz.r);
+	float dy = (p.y - haze_h - wave * haze_th * 0.3) / th;
+	float v = exp(-dy * dy * 2.2);
+	if (w * v < 0.01) {
+		return 0.0;
+	}
+	float fade = smoothstep(-r * 2.2, r * 0.3, along) * (1.0 - smoothstep(0.15 * haze_len, haze_len, along));
 	float k = w * v * fade * smoothstep(0.3, 0.75, nz.r * 0.6 + nz.g * 0.4 + 0.1);
-	return k * haze_amt * 0.00022 * (1.0 + 2.5 * exp(-max(along, 0.0) / max(r * 3.0, 1.0)));
+	return k * haze_amt * 0.0005 * (1.0 + 2.5 * exp(-max(along, 0.0) / max(r * 3.0, 1.0)));
 }
 
 // ----------------------------------------------------------------------------------
@@ -335,9 +200,73 @@ vec2 box_span(vec3 ro, vec3 rd, vec3 lo, vec3 hi) {
 	return vec2(max(max(max(tmn.x, tmn.y), tmn.z), 0.0), min(min(tmx.x, tmx.y), tmx.z));
 }
 
-vec3 aerial(vec3 col, float t, float y) {
-	float hz = 1.0 - exp(-haze_density * t * exp(-max(y, 0.0) / 1400.0));
-	return mix(col, haze_col, hz);
+// The air between the eye (height y0) and a point of the plume (height y, t metres off): the optical
+// depth through a haze that thins with height. Thick smoke near the ground never hides the whole
+// plume (haze_cap): a column that tall is seen from far off, lit on one side and dark on the other.
+vec3 aerial(vec3 col, float t, float y0, float y) {
+	const float HH = 1400.0;
+	float e0 = exp(-max(y0, 0.0) / HH);
+	float e1 = exp(-max(y, 0.0) / HH);
+	float dy = (max(y, 0.0) - max(y0, 0.0)) / HH;
+	float mean = abs(dy) > 0.01 ? (e0 - e1) / dy : e0;
+	float hz = 1.0 - exp(-haze_density * t * mean);
+	return mix(col, haze_col, min(hz, haze_cap));
+}
+
+// The smoke column between ta and tb along the ray, in n steps, onto acc / tr.
+void smoke(vec3 ro, vec3 rd, float ta, float tb, int n, float dith, inout vec3 acc, inout float tr) {
+	float dt = (tb - ta) / float(n);
+	float t = ta + dt * dith;
+	bool entered = false;
+	for (int i = 0; i < 40; i++) {
+		if (i >= n || tr < 0.03) {
+			break;
+		}
+		vec3 p = ro + rd * t;
+		float edge;
+		float tex;
+		float lit;
+		vec2 rel;
+		float r;
+		float dens = column(p, edge, tex, lit, rel, r);
+		// The first smoke the ray meets: find where it begins (the column's face is then a clean
+		// outline, not a speckle of step-sized jumps) and go on from there.
+		if (dens > 0.0 && !entered && i > 0) {
+			float ta0 = t - dt;
+			float tb0 = t;
+			for (int b = 0; b < 3; b++) {
+				float tm = 0.5 * (ta0 + tb0);
+				if (column(ro + rd * tm, edge, tex, lit, rel, r) > 0.0) {
+					tb0 = tm;
+				} else {
+					ta0 = tm;
+				}
+			}
+			t = tb0 + dt * 0.5 * dith;
+			p = ro + rd * t;
+			dens = column(p, edge, tex, lit, rel, r);
+		}
+		if (dens > 0.0) {
+			entered = true;
+			float sun_t = col_sun(p, rel, r);
+			vec3 nrm = normalize(vec3(rel.x, 0.35 * r, rel.y) + vec3(1e-4));
+			float hh = clamp(p.y / max(h_c, 1.0), 0.0, 1.0);
+			// Brown at the fire, greyer as it rises and the ash falls out.
+			vec3 alb = mix(vec3(0.42, 0.29, 0.19), vec3(0.58, 0.49, 0.4), smoothstep(0.1, 0.95, hh));
+			float tt = 0.5 + 0.8 * tex;
+			vec3 amb_c = ambient(nrm);
+			amb_c = mix(vec3(dot(amb_c, vec3(0.2126, 0.7152, 0.0722))), amb_c, 0.5);
+			vec3 sun_w = sun_col * vec3(1.0, 0.88, 0.7);
+			vec3 col = alb * (amb_c * (0.4 + 0.35 * edge) * tt + sun_w * sun_t * (0.25 + 1.45 * lit) * tt);
+			col += alb * vec3(0.04, 0.05, 0.075) * night * (0.4 + 0.6 * lit);
+			col += fire_glow(p.y, 1.0) * (0.6 + 0.4 * (1.0 - edge));
+			col = aerial(col, t, ro.y, p.y);
+			float a = 1.0 - exp(-dens * dt);
+			acc += tr * a * col;
+			tr *= 1.0 - a;
+		}
+		t += dt;
+	}
 }
 
 void fragment() {
@@ -352,7 +281,7 @@ void fragment() {
 	vec4 v = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, dz, 1.0);
 	float scene = dz <= 0.0 ? 1e9 : length(v.xyz / v.w);
 	t1 = min(t1, scene);
-	if (t1 <= t0) {
+	if (t1 <= t0 || debug == 6) {
 		discard;
 	}
 	float dith = ign(FRAGCOORD.xy);
@@ -361,7 +290,7 @@ void fragment() {
 	vec3 acc = vec3(0.0);
 	float tr = 1.0;
 	if (part == 1) {
-		int n = int(10.0 * quality) + 4;
+		int n = int(6.0 * quality) + 3;
 		float dt = (t1 - t0) / float(n);
 		float t = t0 + dt * dith;
 		for (int i = 0; i < 24; i++) {
@@ -374,8 +303,8 @@ void fragment() {
 			if (dens > 0.0) {
 				vec3 amb_h = ambient(vec3(0.0, 1.0, 0.0));
 				amb_h = mix(vec3(dot(amb_h, vec3(0.2126, 0.7152, 0.0722))), amb_h, 0.4);
-				vec3 col = vec3(0.52, 0.42, 0.33) * (amb_h * 0.75 + sun_col * 0.55 * max(sun_dir.y, 0.1) * (0.7 + 0.6 * tex));
-				col = aerial(col, t, p.y);
+				vec3 col = vec3(0.56, 0.44, 0.33) * (amb_h * 0.7 + sun_col * vec3(1.0, 0.88, 0.7) * 0.75 * max(sun_dir.y, 0.12) * (0.55 + 0.9 * tex) + vec3(0.03, 0.035, 0.05) * night);
+				col = aerial(col, t, ro.y, p.y);
 				float a = 1.0 - exp(-dens * dt);
 				acc += tr * a * col;
 				tr *= 1.0 - a;
@@ -383,65 +312,17 @@ void fragment() {
 			t += dt;
 		}
 	} else {
-		// The cap: a surface first, so the smoke in front of it is marched only up to it.
-		float t_cap = -1.0;
-		vec3 cap_col = vec3(0.0);
-		if (cap > 0.001 && debug != 4) {
-			vec2 cc = cap_c();
-			vec3 clo = vec3(cc.x - cap_r * 1.75, h_c - cap_r * 0.35, cc.y - cap_r * 1.75);
-			vec3 chi = vec3(cc.x + cap_r * 1.75, h_top * 1.04, cc.y + cap_r * 1.75);
-			vec2 cs = box_span(ro, rd, clo, chi);
-			cs.y = min(cs.y, t1);
-			if (cs.y > cs.x) {
-				t_cap = cap_hit(ro, rd, cs.x, cs.y, int(56.0 * quality) + 16, pix);
-				if (t_cap > 0.0) {
-					vec3 ph = ro + rd * t_cap;
-					cap_col = aerial(cap_colour(ph, rd), t_cap, ph.y);
-				}
-			}
-		}
-		float t_end = t_cap > 0.0 ? t_cap : t1;
-		// The smoke stays under the cap's base: march only the part of the ray below it.
+		// The smoke stays under the cap's base: march only the part of the ray below it. The cap itself
+		// is a surface of its own (wildfire_cap.gdshader) and is in the depth buffer: the march stops
+		// at it, so the smoke wraps its foot and passes in front of it.
 		vec3 khi = bmax;
 		khi.y = min(bmax.y, min(h_c, h_top) + cap_r * 0.3);
 		vec2 ks = box_span(ro, rd, bmin, khi);
-		t0 = max(t0, ks.x);
-		t_end = min(t_end, ks.y);
-		int n = debug == 5 ? 0 : int(20.0 * quality) + 6;
-		float span = max(t_end - t0, 1.0);
-		float dt = span / float(n);
-		float t = t0 + dt * dith;
-		for (int i = 0; i < 48; i++) {
-			if (i >= n || tr < 0.01 || t_end <= t0) {
-				break;
-			}
-			vec3 p = ro + rd * t;
-			float edge;
-			float tex;
-			float dens = column(p, edge, tex);
-			if (dens > 0.0) {
-				float sun_t = col_sun(p);
-				vec2 rel;
-				col_dist(p, rel);
-				vec3 nrm = normalize(vec3(rel.x, 0.35 * col_rad(p.y), rel.y) + vec3(1e-4));
-				float hh = clamp(p.y / max(h_c, 1.0), 0.0, 1.0);
-				// Brown at the fire, greyer as it rises and the ash falls out.
-				vec3 alb = mix(vec3(0.42, 0.32, 0.23), vec3(0.56, 0.49, 0.42), smoothstep(0.15, 0.95, hh));
-				float tt = 0.55 + 0.75 * tex;
-				vec3 amb_c = ambient(nrm);
-				amb_c = mix(vec3(dot(amb_c, vec3(0.2126, 0.7152, 0.0722))), amb_c, 0.5);
-				vec3 col = alb * (amb_c * (0.45 + 0.4 * edge) * tt + sun_col * sun_t * 1.05 * tt);
-				col += fire_glow(p.y, 1.0) * (0.6 + 0.4 * (1.0 - edge));
-				col = aerial(col, t, p.y);
-				float a = 1.0 - exp(-dens * dt);
-				acc += tr * a * col;
-				tr *= 1.0 - a;
-			}
-			t += dt;
-		}
-		if (t_cap > 0.0) {
-			acc += tr * cap_col;
-			tr = 0.0;
+		float s0 = max(t0, ks.x);
+		float s1 = min(t1, ks.y);
+		int n = debug == 5 ? 0 : int(10.0 * quality) + 3;
+		if (s1 > s0 && n > 0) {
+			smoke(ro, rd, s0, s1, n, dith, acc, tr);
 		}
 	}
 	float alpha = 1.0 - tr;

@@ -222,13 +222,13 @@ static func plume(ev: Dictionary, map: Dictionary, abs_h: float) -> Dictionary:
 	var cap_r := clampf(0.55 * (h_top - h_c) + 0.3 * r_c, 500.0, 4500.0)
 	var amt := smoothstep(MIN_Q, 2.0, q)
 	var glow := 1.0 - exp(-flaming / 25.0)
-	var haze_h := clampf(0.62 * minf(h_top, h_c), 300.0, 4500.0)
+	var haze_h := clampf(0.86 * minf(h_top, h_c), 300.0, 5200.0)
 	var haze_len := clampf((2500.0 + 600.0 * sqrt(q)) * clampf(0.5 + u / 8.0, 0.6, 1.8), 2000.0, 22000.0)
 	return {
 		"on": true, "x": at.x, "z": at.y, "q": q, "ax": ax, "half_len": half_len, "r0": r0,
 		"down": wx["down"], "wind_ms": u, "lean": lean, "h_c": h_c, "h_top": h_top, "cap": cap,
 		"cap_r": cap_r, "amt": amt, "glow": glow, "flaming_ha": flaming,
-		"haze_h": haze_h, "haze_th": clampf(0.6 * haze_h, 250.0, 2600.0), "haze_len": haze_len,
+		"haze_h": haze_h, "haze_th": clampf(0.34 * haze_h, 250.0, 2200.0), "haze_len": haze_len,
 		"haze_amt": amt * smoothstep(0.5, 20.0, q), "seed": int(ev.get("seed", 1)),
 	}
 
@@ -266,7 +266,8 @@ static func boxes(lk: Dictionary) -> Dictionary:
 	var far := cc + down * len
 	var wide := float(lk["haze_len"]) * 0.35 + r_top
 	var side := Vector2(-down.y, down.x) * wide
-	var hp: Array = [cc + side * 0.3, cc - side * 0.3, far + side, far - side]
+	var up := cc - down * r_top * 2.2
+	var hp: Array = [up + side * 0.3, up - side * 0.3, far + side, far - side]
 	var a := Vector2(1e9, 1e9)
 	var b := Vector2(-1e9, -1e9)
 	for p: Vector2 in hp:
@@ -303,8 +304,8 @@ static func flames(map: Dictionary, abs_h: float, ex: float, ez: float, reach_m:
 			continue
 		var k := age / life
 		# Up fast, then down slowly: a crown fire flares and dies.
-		var env := smoothstep(0.0, 0.08, k) * (1.0 - smoothstep(0.35, 1.0, k))
-		var h := float(FLAME_M[f]) * maxf(cover[c], 0.25) * (0.35 + 0.65 * env)
+		var env := smoothstep(0.0, 0.06, k) * (1.0 - smoothstep(0.15, 0.75, k))
+		var h := float(FLAME_M[f]) * maxf(cover[c], 0.25) * (0.15 + 0.85 * env)
 		cand.append([d2, p.x, p.y, h, k, float(c % 997) / 997.0])
 	cand.sort_custom(func(a: Array, b: Array) -> bool: return float(a[0]) < float(b[0]))
 	for i in mini(cand.size(), max_n):

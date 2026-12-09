@@ -59,7 +59,7 @@ vec4 fire_ground_state(vec3 wp, float receive) {
 	float fuel = s.b / s.g;
 	float life = s.a / s.g;
 	// The edge of the burn wanders a little within a cell.
-	float wob = (fg_noise(wp.xz * 0.11) - 0.5) * 0.12 + (fg_noise(wp.xz * 0.37) - 0.5) * 0.05;
+	float wob = (fg_noise(wp.xz * 0.09) - 0.5) * 0.16;
 	float t = fire_ground_b.x - a + wob;
 	float mask = smoothstep(0.25, 0.75, s.g + wob * 2.0) * receive;
 	if (t < 0.0 || mask <= 0.0) {
@@ -72,8 +72,14 @@ vec4 fire_ground_state(vec3 wp, float receive) {
 	return vec4(ch, ember, fl, mask);
 }
 
-// The albedo of ground (kind 0) or a plant (kind 1) after the fire.
-vec3 fire_char_albedo(vec3 albedo, vec3 wp, float kind, float receive) {
+// The fire's whole mark in one go (the state is read once): returns the albedo of ground (kind 0) or
+// a plant (kind 1) after the fire; `emission` the light the ground gives off (the burning edge and,
+// mostly at night, embers in spots); `amount` how far the point is burnt, 0..1.
+// Burnt ground is charcoal with patches of grey ash, at three grains (from the air, from a roof, at
+// your feet); here and there the fire went round an island or only scorched it.
+vec3 fire_ground_mark(vec3 albedo, vec3 wp, float kind, float receive, out vec3 emission, out float amount) {
+	emission = vec3(0.0);
+	amount = 0.0;
 	if (fire_ground.w < 0.5) {
 		return albedo;
 	}
@@ -81,36 +87,55 @@ vec3 fire_char_albedo(vec3 albedo, vec3 wp, float kind, float receive) {
 	if (st.w <= 0.0) {
 		return albedo;
 	}
-	float ash = smoothstep(0.62, 0.85, fg_noise(wp.xz * 0.21) * 0.65 + fg_noise(wp.xz * 1.3) * 0.35);
-	vec3 burnt = mix(vec3(0.028, 0.026, 0.024), vec3(0.30, 0.29, 0.28), ash * (1.0 - kind) * 0.55);
-	// Plants keep a little of their own darkness; scorch browns before it blackens.
-	vec3 scorch = albedo * vec3(0.55, 0.38, 0.22);
-	vec3 c = mix(scorch, burnt, smoothstep(0.35, 1.0, st.x));
-	return mix(albedo, c, st.x * st.w * fire_ground_b.w);
+	// Metres a pixel: a grain finer than the pixel is left out (it would only sparkle).
+	float px = length(fwidth(wp.xz));
+	// Two turned copies a grain: a value noise alone shows its square cells from the air.
+	vec2 pr = vec2(wp.x * 0.8 - wp.z * 0.6, wp.x * 0.6 + wp.z * 0.8);
+	float big = 0.5 * (fg_noise(wp.xz * 0.015 + vec2(3.7, 9.1)) + fg_noise(pr * 0.023 + vec2(11.3, 2.2)));
+	float huge = fg_noise(pr * 0.0052 + vec2(1.3, 5.7));
+	float mid = mix(0.5, fg_noise(pr * 0.13 + vec2(7.3, 1.9)), smoothstep(9.0, 3.0, px));
+	float fine = kind > 0.5 ? 0.5 : mix(0.5, fg_noise(wp.xz * 1.1), smoothstep(1.2, 0.4, px));
+	float island = smoothstep(0.6, 0.7, big * 0.62 + huge * 0.3 + mid * 0.08);
+	float ch = st.x * st.w * fire_ground_b.w * (1.0 - 0.85 * island);
+	// Ash lies in drifts (where the fuel was heavy) with a finer mottle in them.
+	float ash = smoothstep(0.3, 0.72, (1.0 - big) * 0.5 + huge * 0.22 + mid * 0.2 + fine * 0.08);
+	vec3 coal = vec3(0.026, 0.023, 0.021) * (0.7 + 0.6 * fine) * (0.8 + 0.4 * mid);
+	vec3 ashc = mix(vec3(0.13, 0.125, 0.12), vec3(0.3, 0.29, 0.275), fine * 0.5 + mid * 0.5);
+	vec3 burnt = mix(coal, ashc, ash * (1.0 - kind) * 0.75);
+	// Scorch browns before it blackens (and is all an island gets).
+	vec3 scorch = albedo * vec3(0.5, 0.34, 0.2);
+	amount = ch;
+	if (kind < 0.5 && (st.y > 0.0 || st.z > 0.0)) {
+		float night = fire_ground_b.y;
+		// Embers in spots: logs and stumps a few metres across, with smaller sparks in them up close.
+		float speck = smoothstep(0.6, 0.82, mid * 0.6 + fine * 0.25 + big * 0.15);
+		float pulse = 0.7 + 0.3 * fg_hash(floor(wp.xz * 0.5));
+		vec3 e = vec3(1.0, 0.28, 0.05) * st.y * st.y * speck * pulse * (0.05 + 3.2 * night);
+		e += vec3(1.0, 0.45, 0.12) * st.z * (0.45 + 0.75 * mid) * (1.3 + 2.6 * night);
+		emission = e * st.w * fire_ground_b.z * (1.0 - 0.8 * island);
+	}
+	return mix(albedo, mix(scorch, burnt, smoothstep(0.35, 1.0, ch)), ch);
+}
+
+// The albedo of ground (kind 0) or a plant (kind 1) after the fire.
+vec3 fire_char_albedo(vec3 albedo, vec3 wp, float kind, float receive) {
+	vec3 e;
+	float a;
+	return fire_ground_mark(albedo, wp, kind, receive, e, a);
 }
 
 // How far a point is burnt, 0..1 (plants: what keeps the sun out of a burnt crown).
 float fire_char_amount(vec3 wp, float receive) {
-	if (fire_ground.w < 0.5) {
-		return 0.0;
-	}
-	vec4 st = fire_ground_state(wp, receive);
-	return st.x * st.w * fire_ground_b.w;
+	vec3 e;
+	float a;
+	fire_ground_mark(vec3(0.0), wp, 1.0, receive, e, a);
+	return a;
 }
 
 // Light given off by the ground: the burning edge and, mostly at night, the embers.
 vec3 fire_ground_emission(vec3 wp, float receive) {
-	if (fire_ground.w < 0.5) {
-		return vec3(0.0);
-	}
-	vec4 st = fire_ground_state(wp, receive);
-	if (st.w <= 0.0) {
-		return vec3(0.0);
-	}
-	float night = fire_ground_b.y;
-	float speck = smoothstep(0.7, 0.97, fg_noise(wp.xz * 0.45) * 0.6 + fg_noise(wp.xz * 2.1) * 0.4);
-	float pulse = 0.7 + 0.3 * fg_hash(floor(wp.xz * 0.5));
-	vec3 e = vec3(1.0, 0.28, 0.05) * st.y * st.y * st.y * speck * pulse * (0.05 + 1.2 * night);
-	e += vec3(1.0, 0.45, 0.12) * st.z * (0.35 + 0.6 * speck) * (0.6 + 2.4 * night);
-	return e * st.w * fire_ground_b.z;
+	vec3 e;
+	float a;
+	fire_ground_mark(vec3(0.0), wp, 0.0, receive, e, a);
+	return e;
 }

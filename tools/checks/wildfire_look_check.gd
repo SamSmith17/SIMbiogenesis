@@ -87,7 +87,7 @@ func _gpu(main: Node, vp: Viewport, vfx: WildfireVfx, eye: Vector3, target: Vect
 	RenderingServer.viewport_set_measure_render_time(rid, true)
 	var on_ms: Array = []
 	var off_ms: Array = []
-	for rep in 5:
+	for rep in 6:
 		for st: bool in [true, false]:
 			vfx.visible = st
 			WildfireGround.set_enabled(st)
@@ -293,7 +293,7 @@ func run(main: Node, _harness: Node) -> Dictionary:
 		scar_h += fmod(12.0 - fmod(scar_h, 24.0) + 24.0, 24.0)
 		await _go(main, scar_h)
 		var c2: Vector2 = map["centre"]
-		await _shoot(main, vp, Vector3(c2.x, _ground_y(main, c2.x, c2.y) + 3500.0, c2.y + 1.0),
+		await _shoot(main, vp, Vector3(c2.x, _ground_y(main, c2.x, c2.y) + 700.0, c2.y + 900.0),
 			Vector3(c2.x, _ground_y(main, c2.x, c2.y), c2.y), 70.0, "look_e_scar_above")
 
 	# Taken away: the global is cleared.

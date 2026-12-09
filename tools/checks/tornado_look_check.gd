@@ -6,10 +6,11 @@ extends RefCounted
 ## TornadoVfx is idle with no tornado; no view before it touches down; while on the ground one view
 ## stands at TornadoLook's x / z on the ground; after it lifts it is gone; scrubbing back brings the
 ## same view back to the same place; removing the storm puts the node to sleep. Shots from 5 km,
-## 1.5 km and 300 m under screenshots\tornado_look\, and the GPU cost at 1.5 km and 300 m.
+## 1.5 km and 300 m under screenshots\<the -Label>\ (tornado_look with none), and the GPU cost at
+## 1.5 km and 300 m.
 
 const CLAIM := "tornado_look_check"
-const OUT := "user://screenshots/tornado_look"
+const OUT_DEFAULT := "tornado_look"
 
 var _fails: Array = []
 
@@ -91,6 +92,10 @@ func run(main: Node, _harness: Node) -> Dictionary:
 	_ok(vfx != null, "Main has its TornadoVfx")
 	if vfx == null:
 		return {"ok": false, "fails": _fails}
+	var OUT := "user://screenshots/" + OUT_DEFAULT
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--shots-dir=") and a.length() > 12:
+			OUT = "user://screenshots/" + a.substr(12).validate_filename()
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(OUT))
 	var was: bool = gr.get("extreme_weather_enabled")
 	var kept: Array = xw.call("storm_events")

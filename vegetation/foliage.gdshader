@@ -359,8 +359,10 @@ void fragment() {
 	// F-042 slice 6b: a cloud's shadow, on the albedo like the ground beside the tree (so a
 	// forest and a field darken by the same share), before the selection glow.
 	// F-048 8c: a burnt crown goes dark and lets no sun through (unchanged with no fire).
-	ALBEDO    = fire_char_albedo(ALBEDO, v_world_pos, 1.0, cloud_shadow_receive);
-	BACKLIGHT *= 1.0 - fire_char_amount(v_world_pos, cloud_shadow_receive);
+	vec3 fire_e;
+	float fire_a;
+	ALBEDO = fire_ground_mark(ALBEDO, v_world_pos, 1.0, cloud_shadow_receive, fire_e, fire_a);
+	BACKLIGHT *= 1.0 - fire_a;
 	ALBEDO   *= cloud_light_at(v_world_pos);
 	ALBEDO    = veg_hl_albedo(ALBEDO);
 	EMISSION += veg_hl_emission();

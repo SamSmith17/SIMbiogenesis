@@ -16,6 +16,7 @@ const SCENE := "res://scenes/maps/generated_location.tscn"
 const CASES := {
 	"far20": {"d": 20000.0, "h": 400.0, "pitch": 9.0, "fov": 50.0, "sun_alt": 45.0, "yaw": 0.0, "look": "plume"},
 	"photo8": {"d": 22000.0, "h": 1200.0, "pitch": 14.0, "fov": 45.0, "sun_alt": 35.0, "yaw": 0.0, "look": "plume"},
+	"cap": {"d": 22000.0, "h": 1200.0, "pitch": 15.5, "fov": 24.0, "sun_alt": 35.0, "yaw": 0.0, "look": "plume"},
 	"mid2": {"d": 2500.0, "h": 120.0, "pitch": 32.0, "fov": 75.0, "sun_alt": 45.0, "yaw": 0.0, "look": "plume"},
 	"low_sun": {"d": 13000.0, "h": 1500.0, "pitch": 19.0, "fov": 55.0, "sun_alt": 5.0, "yaw": 0.0, "look": "plume"},
 	"night": {"d": 13000.0, "h": 1500.0, "pitch": 15.0, "fov": 55.0, "sun_alt": -18.0, "yaw": 0.0, "look": "plume"},
@@ -88,6 +89,27 @@ static func land_height(x: float, z: float) -> float:
 	return h + 60.0 * sin((x + z) / 2300.0)
 
 
+## The studio's ground as its mesh draws it (GROUND_N quads over GROUND_SPAN, two triangles each).
+const GROUND_N := 300
+const GROUND_SPAN := 90000.0
+
+static func mesh_height(x: float, z: float) -> float:
+	var step := GROUND_SPAN / float(GROUND_N)
+	var gx := (x + GROUND_SPAN * 0.5) / step
+	var gz := (z + GROUND_SPAN * 0.5) / step
+	var x0 := floorf(gx) * step - GROUND_SPAN * 0.5
+	var z0 := floorf(gz) * step - GROUND_SPAN * 0.5
+	var fx := gx - floorf(gx)
+	var fz := gz - floorf(gz)
+	var h0 := land_height(x0, z0)
+	var h1 := land_height(x0 + step, z0)
+	var h2 := land_height(x0 + step, z0 + step)
+	var h3 := land_height(x0, z0 + step)
+	if fx >= fz:
+		return h0 + (h1 - h0) * fx + (h2 - h1) * fz
+	return h0 + (h2 - h3) * fx + (h3 - h0) * fz
+
+
 func _make_fire() -> Array:
 	var n := 301
 	var cell := 20.0
@@ -128,8 +150,8 @@ func _ground_mesh(map: Dictionary) -> ArrayMesh:
 	# A height-mapped grid over 12 km (finer near the fire), drawn with a plain material plus the fire.
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var n := 300
-	var span := 90000.0
+	var n := GROUND_N
+	var span := GROUND_SPAN
 	var step := span / float(n)
 	for j in n:
 		for i in n:
@@ -222,7 +244,7 @@ func _run() -> void:
 		return
 	var px := float(lk["x"])
 	var pz := float(lk["z"])
-	view.position = Vector3(px, land_height(px, pz), pz)
+	view.position = Vector3(px, mesh_height(px, pz), pz)
 	# The ground texture: the game's globals.
 	if not _no_ground:
 		WildfireGround.publish(map, abs_h, 0.0)
@@ -267,19 +289,19 @@ func _run() -> void:
 		var hl := haze.srgb_to_linear()
 		var light := {"sun_dir": to_sun, "sun_col": Vector3(sun.light_color.r, sun.light_color.g, sun.light_color.b) * (sun.light_energy if sun.visible else 0.0),
 			"haze_density": env.fog_density, "haze_col": Vector3(hl.r, hl.g, hl.b), "exposure": 1.0,
-			"quality": WildfireVfx.QUALITY[clampi(_tier, 0, 3)], "fine": 1.0 if _tier >= 3 else 0.0, "night": night}
+			"quality": WildfireVfx.QUALITY[clampi(_tier, 0, 3)], "fine": 1.0 if _tier >= 2 else 0.0, "night": night}
 		var abs_c := float(ev["ignite_h"]) + float(c.get("hours", _hours))
 		var lk_c := WildfireLook.plume(ev, map, abs_c)
 		view.visible = bool(lk_c.get("on", false)) and not _no_plume
 		if view.visible:
-			view.position = Vector3(float(lk_c["x"]), land_height(float(lk_c["x"]), float(lk_c["z"])), float(lk_c["z"]))
+			view.position = Vector3(float(lk_c["x"]), mesh_height(float(lk_c["x"]), float(lk_c["z"])), float(lk_c["z"]))
 			view.apply(lk_c, _t_fx, light)
 		var look := str(c["look"])
 		var d := float(c["d"])
 		var target := Vector3(px, 0.0, pz)
 		var back := Vector2(0.0, 1.0)
 		if look == "front" or look == "down":
-			target = Vector3(fx.x, land_height(fx.x, fx.y), fx.y)
+			target = Vector3(fx.x, mesh_height(fx.x, fx.y), fx.y)
 		if look == "front":
 			# The burning cell nearest the fire's middle, seen from the unburnt side.
 			var fl := WildfireLook.flames(map, abs_c, fx.x, fx.y, 6000.0, 400)
@@ -292,11 +314,11 @@ func _run() -> void:
 					best = Vector2(float(f[0]), float(f[1]))
 			if is_finite(bd):
 				back = (best - fx).normalized() if (best - fx).length() > 1.0 else back
-				target = Vector3(best.x, land_height(best.x, best.y), best.y)
+				target = Vector3(best.x, mesh_height(best.x, best.y), best.y)
 		var eye := Vector3(target.x + back.x * d, 0.0, target.z + back.y * d)
 		if look == "down":
 			eye = Vector3(target.x, 0.0, target.z)
-		eye.y = land_height(eye.x, eye.z) + float(c["h"])
+		eye.y = mesh_height(eye.x, eye.z) + float(c["h"])
 		if look == "front":
 			eye.y = maxf(eye.y, target.y + float(c["h"]))
 		var yaw := deg_to_rad(float(c["yaw"]))
@@ -313,7 +335,7 @@ func _run() -> void:
 			cam.look_at(eye + dir * 100.0, Vector3.UP)
 		if not _no_ground:
 			WildfireGround.publish(map, abs_c, night)
-		flames.update_flames(map, abs_c, eye, _t_fx, night, 1.0, func(x: float, z: float) -> float: return land_height(x, z))
+		flames.update_flames(map, abs_c, eye, _t_fx, night, 1.0, func(x: float, z: float) -> float: return mesh_height(x, z))
 		RenderingServer.global_shader_parameter_set("fx_time_fire", _t_fx)
 		tag.text = "%s · %.1f h · q %.0f ha · top %.1f km · cap %.2f · sun %d°" % [nm, _hours, float(lk["q"]), float(lk["h_top"]) / 1000.0, float(lk["cap"]), int(sun_alt)]
 		tag.visible = false
@@ -356,7 +378,8 @@ func _time_gpu(view: Node3D, flames: Node3D, nm: String) -> void:
 	var old := root.size
 	root.size = Vector2i(1920, 1080)
 	var res := {}
-	for what in ["plume", "haze", "ground"]:
+	var cap_was := (view.get_node("Cap") as Node3D).visible
+	for what in ["plume", "haze", "cap", "column", "ground"]:
 		var on_ms: Array = []
 		var off_ms: Array = []
 		for rep in 6:
@@ -366,7 +389,14 @@ func _time_gpu(view: Node3D, flames: Node3D, nm: String) -> void:
 				elif what == "haze":
 					view.visible = true
 					(view.get_node("Haze") as Node3D).visible = st
+				elif what == "cap":
+					(view.get_node("Haze") as Node3D).visible = true
+					(view.get_node("Cap") as Node3D).visible = st and cap_was
+				elif what == "column":
+					(view.get_node("Cap") as Node3D).visible = cap_was
+					(view.get_node("Column") as Node3D).visible = st
 				else:
+					(view.get_node("Column") as Node3D).visible = true
 					flames.visible = st
 					WildfireGround.set_enabled(st)
 				for _f in 8:
@@ -382,7 +412,8 @@ func _time_gpu(view: Node3D, flames: Node3D, nm: String) -> void:
 	view.visible = not _no_plume
 	(view.get_node("Haze") as Node3D).visible = true
 	flames.visible = true
-	print("wildfire-gpu %s: haze layer +%.3f ms" % [nm, float(res["haze"][0]) - float(res["haze"][1])])
+	print("wildfire-gpu %s: haze layer +%.3f ms, cap +%.3f ms, column +%.3f ms" % [nm, float(res["haze"][0]) - float(res["haze"][1]),
+		float(res["cap"][0]) - float(res["cap"][1]), float(res["column"][0]) - float(res["column"][1])])
 	print("wildfire-gpu %s: plume on %.3f off %.3f (+%.3f) ms; flames+ground on %.3f off %.3f (+%.3f) ms (medians of 6, 1920x1080)" % [nm,
 		float(res["plume"][0]), float(res["plume"][1]), float(res["plume"][0]) - float(res["plume"][1]),
 		float(res["ground"][0]), float(res["ground"][1]), float(res["ground"][0]) - float(res["ground"][1])])

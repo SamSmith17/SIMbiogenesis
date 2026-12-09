@@ -14,6 +14,9 @@ const SCENE := "res://scenes/maps/generated_location.tscn"
 const CASES := {
 	"far8": {"q": 0.5, "rm": 60.0, "vmax": 55.0, "d": 8000.0, "pitch": 3.5, "fov": 55.0, "sun_alt": 40.0, "yaw": -6.0},
 	"mid3": {"q": 0.5, "rm": 60.0, "vmax": 55.0, "d": 3000.0, "pitch": 13.0, "fov": 62.0, "sun_alt": 40.0, "yaw": -5.0},
+	"far5": {"q": 0.5, "rm": 60.0, "vmax": 55.0, "d": 5000.0, "pitch": 6.0, "fov": 55.0, "sun_alt": 40.0, "yaw": -6.0},
+	"mid1500": {"q": 0.5, "rm": 60.0, "vmax": 55.0, "d": 1500.0, "pitch": 18.0, "fov": 68.0, "sun_alt": 40.0, "yaw": -5.0},
+	"near300": {"q": 0.5, "rm": 60.0, "vmax": 55.0, "d": 300.0, "pitch": 30.0, "fov": 80.0, "sun_alt": 40.0, "yaw": 6.0},
 	"near800": {"q": 0.5, "rm": 60.0, "vmax": 55.0, "d": 800.0, "pitch": 26.0, "fov": 75.0, "sun_alt": 40.0, "yaw": -4.0},
 	"near150": {"q": 0.5, "rm": 60.0, "vmax": 55.0, "d": 150.0, "pitch": 30.0, "fov": 80.0, "sun_alt": 40.0, "yaw": 8.0},
 	"rope": {"q": 0.9, "rm": 60.0, "vmax": 55.0, "d": 3000.0, "pitch": 13.0, "fov": 62.0, "sun_alt": 40.0, "yaw": -5.0},
@@ -265,7 +268,10 @@ func _time_gpu(view: TornadoView, nm: String, tag: Label) -> void:
 	view.visible = true
 	on_ms.sort()
 	off_ms.sort()
-	print("tornado-gpu %s: on %.3f ms off %.3f ms (+%.3f, medians of 6 at 1920x1080)" % [nm, on_ms[3], off_ms[3], float(on_ms[3]) - float(off_ms[3])])
+	var diffs: Array = []
+	for k in on_ms.size():
+		diffs.append(float(on_ms[k]) - float(off_ms[k]))
+	print("tornado-gpu %s: on %.3f ms off %.3f ms (+%.3f, medians of 6 at 1920x1080; sorted pairs differ %+.3f .. %+.3f)" % [nm, on_ms[3], off_ms[3], float(on_ms[3]) - float(off_ms[3]), diffs.min(), diffs.max()])
 	# Each part alone (which one costs what).
 	var parts := {}
 	for key: String in TornadoView.PARTS:

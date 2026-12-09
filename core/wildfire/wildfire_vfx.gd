@@ -25,6 +25,8 @@ var _noise_task := -1
 var _noise_imgs: Array = []
 var _timer: Timer
 var _last := {}
+var _no_fuel_fn := Callable()
+var _no_fuel_key := 0
 
 
 static func find(main: Node) -> WildfireVfx:
@@ -139,11 +141,25 @@ func _update() -> bool:
 		if loader != null and loader.has_method("_ground_height_at"):
 			hf = func(x: float, z: float) -> float: return float(loader.call("_ground_height_at", x, z))
 		if not seen.is_empty():
-			_flames.update_flames(ground_map, h, eye, t_fx, night, float(light.get("quality", 1.0)), hf)
+			_flames.update_flames(ground_map, h, eye, t_fx, night, float(light.get("quality", 1.0)), hf, _no_fuel(loader, ground_map))
 		else:
 			_flames.clear()
 	_last = {"burning": seen.keys(), "abs_h": h}
 	return not seen.is_empty()
+
+
+## Where nothing burns whatever the 20 m fuel raster says (a road, water, a building): the loader's
+## own test, made once per fire map.
+func _no_fuel(loader: Node, map: Dictionary) -> Callable:
+	var k := hash([map.get("ignite_h", 0.0), map.get("burned_n", 0), map.get("centre", Vector2.ZERO)])
+	if k != _no_fuel_key:
+		_no_fuel_key = k
+		_no_fuel_fn = Callable()
+		if loader != null and loader.has_method("veg_point_excluded_callable"):
+			var c: Variant = loader.call("veg_point_excluded_callable")
+			if c is Callable:
+				_no_fuel_fn = c
+	return _no_fuel_fn
 
 
 func _ground(main: Node, id: String, x: float, z: float) -> float:
@@ -177,7 +193,7 @@ func _light(main: Node, cam: Camera3D) -> Dictionary:
 		out["haze_col"] = Vector3(hz.r, hz.g, hz.b)
 	var detail := int(main.get("cloud_detail")) if main != null and main.get("cloud_detail") != null else 2
 	out["quality"] = QUALITY[clampi(detail, 0, 3)]
-	out["fine"] = 1.0 if detail >= 3 else 0.0
+	out["fine"] = 1.0 if detail >= 2 else 0.0
 	return out
 
 

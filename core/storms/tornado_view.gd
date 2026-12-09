@@ -1,12 +1,19 @@
 class_name TornadoView
 extends Node3D
-## One tornado drawn (F-048 slice 6b): three boxes, each a volume ray-marched by
-## tornado_volume.gdshader (the funnel, the wall cloud, the debris cloud). Placed at the vortex's
-## ground point; its shape comes from TornadoLook. TornadoVfx owns one per tornado in sight; the
+## One tornado drawn (F-048 slice 6b): three boxes drawn by tornado_volume.gdshader (the funnel, the
+## wall cloud's underside, the dust cloud) and one MultiMesh of bits whirling round its foot
+## (tornado_bits.gdshader, "Bits": seen within BITS_REACH_M). Placed at the vortex's ground point;
+## its shape comes from TornadoLook. TornadoVfx owns one per tornado in sight; the
 ## look studio (tools/diag/tornado_look_diag.gd) uses it alone.
 
 const SHADER := preload("res://core/storms/tornado_volume.gdshader")
+const BITS_SHADER := preload("res://core/storms/tornado_bits.gdshader")
 const PARTS := ["funnel", "wall", "debris"]
+const BITS := 700
+const BITS_REACH_M := 2500.0
+
+var _bits: MultiMeshInstance3D
+var _bits_mat: ShaderMaterial
 
 var _mi: Dictionary = {}
 var _mat: Dictionary = {}
@@ -30,6 +37,32 @@ func _init() -> void:
 		add_child(mi)
 		_mi[key] = mi
 		_mat[key] = m
+	_bits = MultiMeshInstance3D.new()
+	_bits.name = "Bits"
+	_bits.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_bits.set_meta("skip_prop_collision", true)
+	_bits.visibility_range_end = BITS_REACH_M
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_custom_data = true
+	var quad := QuadMesh.new()
+	quad.size = Vector2.ONE
+	mm.mesh = quad
+	mm.instance_count = BITS
+	# Where each bit flies is in its custom data (hashed, the same every time); the shader moves it.
+	var st := 12345
+	for i in BITS:
+		var c := [0.0, 0.0, 0.0, 0.0]
+		for k in 4:
+			st = (st * 1103515245 + 12345) & 0x7fffffff
+			c[k] = float(st >> 8) / float(0x7fffff)
+		mm.set_instance_transform(i, Transform3D.IDENTITY)
+		mm.set_instance_custom_data(i, Color(c[0], c[1], c[2], c[3]))
+	_bits.multimesh = mm
+	_bits_mat = ShaderMaterial.new()
+	_bits_mat.shader = BITS_SHADER
+	_bits.material_override = _bits_mat
+	add_child(_bits)
 
 
 func set_noise(tex: Texture3D) -> void:
@@ -63,9 +96,22 @@ func apply(lk: Dictionary, t_fx: float, light: Dictionary) -> void:
 				"wall_amt", "deb_r", "deb_h", "deb_amt"]:
 			m.set_shader_parameter(u, float(lk[u]))
 		m.set_shader_parameter("bend", lk["bend"])
-		for u: String in ["sun_dir", "sun_col", "sun_vis", "haze_density", "haze_col", "exposure", "quality", "min_px_r"]:
+		for u: String in ["sun_dir", "sun_col", "sun_vis", "haze_density", "haze_col", "haze_cap", "exposure", "quality", "min_px_r"]:
 			if light.has(u):
 				m.set_shader_parameter(u, light[u])
+	_bits.visible = float(lk["deb_amt"]) > 0.05
+	if _bits.visible:
+		var dr := float(lk["deb_r"])
+		var dh := float(lk["deb_h"])
+		_bits.custom_aabb = AABB(Vector3(-dr, -2.0, -dr), Vector3(dr * 2.0, dh * 1.4 + 4.0, dr * 2.0))
+		_bits_mat.set_shader_parameter("t_fx", t_fx)
+		_bits_mat.set_shader_parameter("foot", Vector2.ZERO)
+		_bits_mat.set_shader_parameter("amt", float(lk["deb_amt"]))
+		for u: String in ["spin", "r0", "deb_r", "deb_h"]:
+			_bits_mat.set_shader_parameter(u, float(lk[u]))
+		for u: String in ["exposure", "min_px_r"]:
+			if light.has(u):
+				_bits_mat.set_shader_parameter(u, light[u])
 
 
 func material(part: String) -> ShaderMaterial:

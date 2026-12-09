@@ -16585,6 +16585,12 @@ reaches the simulation. No look yet, and nothing is damaged (the user's call).
   (forming, mature, roping out, lifting) is pure (`TornadoLook.look`), the turning on SimFxRate. Noise from
   `CloudSkyDriver.noise_texture()`. Asleep with no tornado. Known weak: soft and low in contrast against a photo, the wall cloud a
   blurry mass, the funnel lost in haze at 5 km; +0.7 ms at 3 km, +2.1 ms at 800 m, +3.6 ms inside the debris (1080p, detail 2).
+  Second pass (Fable, 2026-12-09): the wall cloud is a height-field underside (first hit, bisected, shaded as a surface: lobes,
+  scud, a ragged rim), helical bands on the funnel, log-spiral debris sheets, 700 whirling flecks (`tornado_bits.gdshader`, on the
+  cosmetic clock), a haze cap so it shows at 5 km; all parts turn counter-clockwise. +1.0 ms at 800 m, +2.4 ms inside the
+  debris. Still weak: the wall cloud reads as a floating dark disc (the sky has no dark storm base over it), lobes look like clay.
+- The shelf cloud's second trial (displaced surface traced through the noise volume) read right at 4 km and not at 2 km; it is
+  saved as plans/reference/F-048/trials/5b_shelf_v2.patch.
 - The shelf cloud (5b) was tried as an analytic surface in the sky (right shape, plastic close up) and set aside by the user;
   the trial is kept in plans/reference/F-048/trials/.
 - Not done: the shelf cloud (5b; near towers are cut off where they meet the deck at 3 min out), the wall cloud, funnel and debris (6b), the eyewall (7b; from the eye only a few separate towers show), fallen trees (damage comes later), a Stop button while watching, storms sent to multiplayer guests.
@@ -16643,6 +16649,11 @@ clock, so it scrubs. The map and the hazard only: no flames, char or smoke colum
   - Known weak (2026-12-09): the cap reads as lumpy tiers, cold white, black at night; in a smoky world the plume is a brown blob;
     flames read as clumps, some over rivers and roads; char is flat black; over budget (plume +1.5-2 ms at 8 km, +3.6 ms close;
     flames + char +1.6-2 ms at 1080p). Not compared pixel for pixel with no fire.
+  - Second pass (Fable, 2026-12-09): the cap is an opaque depth-writing surface (`wildfire_cap.gdshader`: cauliflower lobes
+    under a smooth anvil, warm sun / grey-blue shade, lit from below at night); the column marches only to it, with its own haze
+    capped at 0.62; flames are strips tilted to the ground, skipped where the vegetation exclusion index says no fuel; the char
+    has ash drifts, unburnt islands and grain (`fire_ground_mark`). Studio plume 0.8 ms at 8 km. Still weak in Mount Vernon: no
+    cap in its dry air, a brown block in the hazard haze, faint daytime flames, plume 2.4 ms at 8 km.
 
 ## Floods (core/flood/, F-048 slice 9)
 
