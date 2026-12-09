@@ -129,6 +129,11 @@ func has_tool_overlay() -> bool:
 	return _tool_overlay != ""
 
 
+## Name of the open tool overlay ("" = none).
+func tool_overlay_name() -> String:
+	return _tool_overlay
+
+
 ## RMB press/release while the overlay is up. The raw held flag is stored; every
 ## reader goes through overlay_look_active(), which re-derives against the live
 ## pause/modal state — so a modal stacking mid-hold or a pause cancels look

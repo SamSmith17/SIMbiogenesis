@@ -1146,6 +1146,16 @@ func _flush_transform() -> void:
 		return
 	_dirty_tf = false
 	var patch := _transform_patch()
+	_resolve_main()
+	# One undo entry per committed gizmo move / typed value (F-049).
+	var before_rec: Dictionary = PlacedPropService.get_prop_record(_main, _prop_id).duplicate(true)
+	if _loader.has_method("record_prop_move") and not before_rec.is_empty():
+		# The after pose is the record with the patch laid over it: keys the
+		# patch leaves out must not read as 0 on redo.
+		var after_rec: Dictionary = before_rec.duplicate(true)
+		after_rec.merge(patch, true)
+		_loader.call("record_prop_move", _prop_id, PropMoveHistory.pose_of(before_rec),
+			PropMoveHistory.pose_of(after_rec), before_rec)
 	if str(_rec.get("type", "")) == "osm":
 		if _loader.has_method("update_prop_record"):
 			_loader.call("update_prop_record", _prop_id, patch)

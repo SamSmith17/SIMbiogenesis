@@ -339,6 +339,8 @@ var _placed_props_ui: Control = null
 var _placed_prop_edit_ui: Control = null
 ## Click-to-move from PlacedPropEditUI Move button (see begin_prop_reposition).
 var _reposition_prop: PlacedProp = null
+## Ctrl+Z / Ctrl+Y for placed-prop moves (F-049 slice 2).
+var _prop_moves := PropMoveHistory.new()
 var _reposition_valid := false
 var _reposition_cam_follow := true
 const REPOSITION_FOLLOW_LERP := 4.0
@@ -830,6 +832,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				_confirm_prop_reposition()
 				get_viewport().set_input_as_handled()
 				return
+	if event is InputEventKey and _try_prop_move_undo(event):
+		get_viewport().set_input_as_handled()
+		return
 	# Legacy docks live on Shift+T / Shift+V while the unified toolbar proves
 	# out. These branches MUST run before the plain-key ones: is_action_pressed
 	# without exact_match also matches the shifted chord, so the plain branches
@@ -17273,7 +17278,85 @@ func save_prop_from_node(prop: PlacedProp) -> void:
 		PlacedLightService.follow_prop(_main, prop.prop_id, light_from, _placed_prop_layer.find_by_id(prop.prop_id))
 		# The props standing on it are carried to where it was dropped.
 		PlacedPropHosts.follow(_main, prop.prop_id)
+	# One undo entry per finished drag (grab and Move both end here).
+	record_prop_move(prop.prop_id, PropMoveHistory.pose_of(light_from),
+		PropMoveHistory.pose_of(_placed_prop_layer.find_by_id(prop.prop_id)), light_from)
 	_save_props_and_share()
+
+
+## Push a finished move onto the session undo stack (no-op when nothing changed).
+func record_prop_move(prop_id: String, before: Dictionary, after: Dictionary, rec: Dictionary = {}) -> void:
+	if rec.is_empty() and _placed_prop_layer != null:
+		rec = _placed_prop_layer.find_by_id(prop_id)
+	_prop_moves.push(prop_id, before, after, _prop_label(rec))
+
+
+static func _prop_label(rec: Dictionary) -> String:
+	var s := str(rec.get("label", ""))
+	if s.is_empty():
+		s = str(rec.get("model_id", "")).replace("_", " ")
+	return s if not s.is_empty() else "prop"
+
+
+func _prop_move_alive(prop_id: String) -> bool:
+	return _placed_prop_layer != null and not _placed_prop_layer.find_by_id(prop_id).is_empty()
+
+
+## Ctrl+Z / Ctrl+Y (also Ctrl+Shift+Z) for prop moves. Answers only when no
+## tool that owns its own undo is open. True when the key was ours.
+func _try_prop_move_undo(event: InputEvent) -> bool:
+	if not (event is InputEventKey):
+		return false
+	var k := event as InputEventKey
+	if not k.pressed or k.echo or not k.is_command_or_control_pressed() or k.alt_pressed:
+		return false
+	var code := k.physical_keycode if k.physical_keycode != 0 else k.keycode
+	var redo := false
+	if code == KEY_Y and not k.shift_pressed:
+		redo = true
+	elif code == KEY_Z:
+		redo = k.shift_pressed
+	else:
+		return false
+	if _reposition_prop != null or _main == null or _placed_prop_layer == null:
+		return false
+	# Tools with their own Ctrl+Z keep it.
+	var ov: String = CursorController.tool_overlay_name()
+	if ov != "" and ov != "placed_prop_edit":
+		return false
+	for ui in [_terrain_edit_ui, _vegetation_edit_ui, _camp_scatter_ui]:
+		if ui != null and is_instance_valid(ui) and ui.visible:
+			return false
+	if _placed_props_ui != null and _placed_props_ui.has_method("is_panel_open") \
+			and bool(_placed_props_ui.call("is_panel_open")):
+		return false
+	var sgv := _find_system_graph_view()
+	if sgv != null and sgv is CanvasItem and (sgv as CanvasItem).visible:
+		return false
+	if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		return false
+	apply_prop_move_history(redo)
+	return true
+
+
+## Undo (or redo) the newest move. Applies the pose through the ordinary move
+## path, so lights, hosted props, cargo, earthworks and the graph node follow.
+func apply_prop_move_history(redo: bool) -> bool:
+	var alive := Callable(self, "_prop_move_alive")
+	var e: Dictionary = _prop_moves.redo(alive) if redo else _prop_moves.undo(alive)
+	if e.is_empty():
+		if _main != null and _main.has_method("show_toast"):
+			_main.call("show_toast", "Nothing to redo" if redo else "Nothing to undo")
+		return false
+	var pid := str(e["id"])
+	var pose: Dictionary = (e["after"] if redo else e["before"]).duplicate()
+	if str(_placed_prop_layer.find_by_id(pid).get("type", "")) == "osm":
+		update_prop_record(pid, pose)
+	else:
+		PlacedPropService.update_prop_record(_main, pid, pose, true)
+	if _main != null and _main.has_method("show_toast"):
+		_main.call("show_toast", "%s: %s" % ["Move redone" if redo else "Move undone", str(e["label"])])
+	return true
 
 
 # ---------------------------------------------------------------------------
