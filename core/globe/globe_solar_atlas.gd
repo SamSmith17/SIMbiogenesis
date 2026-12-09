@@ -37,6 +37,18 @@ const RAMP_STEP := 0.75
 const FADE_FAR := 0.09
 const FADE_NEAR := 0.012
 
+## Past the atlas's coverage (65° N, 60° S) the layer goes on from the NASA
+## POWER GHI grid (the solar-zones texture) times a ratio, so the north of
+## Greenland, Scandinavia, Siberia, Alaska and all of Antarctica are coloured.
+## The ratios are PVOUT / GHI measured where both exist (median, 60-65° N:
+## 1.22; 55-60° S: 0.83): an ESTIMATE, there for the picture, not the numbers.
+## The shader mirrors this (globe_surface.gdshader, overlay fill block).
+const FILL_LAT_N := 65.0
+const FILL_LAT_S := -60.0
+const FILL_BLEND_DEG := 3.0
+const FILL_RATIO_N := 1.2
+const FILL_RATIO_S := 0.85
+
 static var _layer_tex: Texture2D
 static var _layer_img: Image
 
@@ -78,6 +90,31 @@ static func sample(img: Image, lat: float, lon: float) -> float:
 	if c.g < 0.5:
 		return NAN
 	return c.r * MAX_PVOUT
+
+
+## How much of a point's value comes from the GHI fill: 0 inside the atlas,
+## 1 past its edge, a smoothstep over FILL_BLEND_DEG before it.
+static func fill_weight(lat: float) -> float:
+	if lat >= 0.0:
+		return smoothstep(FILL_LAT_N - FILL_BLEND_DEG, FILL_LAT_N, lat)
+	return smoothstep(-FILL_LAT_S - FILL_BLEND_DEG, -FILL_LAT_S, -lat)
+
+
+## The PV output the fill gives for a GHI (kWh/m²/day) at a latitude.
+static func fill_from_ghi(ghi: float, lat: float) -> float:
+	return ghi * (FILL_RATIO_N if lat >= 0.0 else FILL_RATIO_S)
+
+
+## The value the layer shows: the atlas, the fill, or a blend of the two.
+## NAN where neither has one. `estimate` is true when the fill counts.
+static func filled_value(atlas: float, ghi: float, lat: float) -> Dictionary:
+	var w := fill_weight(lat)
+	var fill := fill_from_ghi(ghi, lat) if not is_nan(ghi) else NAN
+	if w <= 0.0 or is_nan(fill):
+		return {"value": atlas, "estimate": false}
+	if is_nan(atlas):
+		return {"value": fill, "estimate": true}
+	return {"value": lerpf(atlas, fill, w), "estimate": true}
 
 
 static func key_of(lat: float, lon: float) -> String:

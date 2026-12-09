@@ -637,8 +637,31 @@ func set_overlay(tex: Texture2D, colors: Array, steps: Array, max_value: float,
 		"overlay_offset": offset, "overlay_ramp_lo": ramp_lo, "overlay_ramp_step": ramp_step,
 		"overlay_fade_far": fade_far,
 		"overlay_fade_near": fade_near if fade_near > 0.0 else fade_far * OVERLAY_FADE_RATIO,
-		"overlay_level": 0.0}
+		"overlay_level": 0.0, "has_fill": false}
 	_push_overlay()
+
+
+## Fills the current layer past its coverage from `tex` (R * fill_max, G =
+## land) times a ratio per hemisphere, blended in over `blend` degrees before
+## `lat_n` / `lat_s`. Cleared by the next set_overlay. null = no fill.
+func set_overlay_fill(tex: Texture2D, fill_max: float, lat_n: float, lat_s: float,
+		blend: float, ratio_n: float, ratio_s: float) -> void:
+	if _overlay.is_empty() or not bool(_overlay.get("has_overlay", false)):
+		return
+	_overlay["has_fill"] = tex != null
+	if tex != null:
+		_overlay["fill_tex"] = tex
+		_overlay["fill_max"] = fill_max
+		_overlay["fill_lat_n"] = lat_n
+		_overlay["fill_lat_s"] = lat_s
+		_overlay["fill_blend"] = blend
+		_overlay["fill_ratio_n"] = ratio_n
+		_overlay["fill_ratio_s"] = ratio_s
+	_push_overlay()
+
+
+func has_overlay_fill() -> bool:
+	return bool(_overlay.get("has_fill", false))
 
 
 ## Mode 2's threshold (a flood layer's water level, in the layer's units).

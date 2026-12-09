@@ -1118,19 +1118,32 @@ func _set_colour(mode: int) -> void:
 		return
 	if mode == COLOUR_ZONES and _overlay_tex == null:
 		globe.clear_overlay()
-		var ghi := get_node_or_null("/root/GhiService")
-		if ghi == null:
-			return
-		_hover.text = "Preparing the solar zones…"
-		_overlay_task = GlobeGhiOverlay.build_async(ghi, func(tex: Texture2D) -> void:
-			if _closing or not is_instance_valid(self):
-				return
-			_overlay_tex = tex
-			_hover.text = HINT
-			if _colour == COLOUR_ZONES:
-				_apply_colour())
+		# From the cache the texture arrives inside this call.
+		if _build_ghi_tex() and _overlay_tex == null:
+			_hover.text = "Preparing the solar zones…"
 		return
+	if mode == COLOUR_ATLAS and _overlay_tex == null:
+		# The atlas shows at once; its polar fill comes with the GHI texture.
+		_build_ghi_tex()
 	_apply_colour()
+
+
+## Starts building the solar-zones texture (the GHI grid on land), which is
+## also the solar atlas's fill past 65° N / 60° S. False with no GhiService.
+func _build_ghi_tex() -> bool:
+	if _overlay_task >= 0:
+		return true
+	var ghi := get_node_or_null("/root/GhiService")
+	if ghi == null:
+		return false
+	_overlay_task = GlobeGhiOverlay.build_async(ghi, func(tex: Texture2D) -> void:
+		if _closing or not is_instance_valid(self):
+			return
+		_overlay_tex = tex
+		_hover.text = HINT
+		if _colour == COLOUR_ZONES or _colour == COLOUR_ATLAS:
+			_apply_colour())
+	return true
 
 
 ## Puts the chosen colour layer on the globe (or clears it until its data
@@ -1158,6 +1171,10 @@ func _apply_colour() -> void:
 			globe.set_overlay(GlobeSolarAtlas.layer(), GlobeSolarAtlas.COLORS, GlobeSolarAtlas.STEPS,
 				GlobeSolarAtlas.MAX_PVOUT, m, 0.6, 0.0, GlobeSolarAtlas.RAMP_LO, GlobeSolarAtlas.RAMP_STEP,
 				GlobeSolarAtlas.FADE_FAR)
+			if _overlay_tex != null:
+				globe.set_overlay_fill(_overlay_tex, GlobeGhiOverlay.MAX_GHI,
+					GlobeSolarAtlas.FILL_LAT_N, GlobeSolarAtlas.FILL_LAT_S, GlobeSolarAtlas.FILL_BLEND_DEG,
+					GlobeSolarAtlas.FILL_RATIO_N, GlobeSolarAtlas.FILL_RATIO_S)
 		COLOUR_IRRADIANCE:
 			globe.clear_overlay()
 			globe.set_moon_irradiance(true)
@@ -2190,9 +2207,13 @@ func _on_point_hovered(lat: float, lon: float, on_globe: bool) -> void:
 	if not is_nan(float(zr[0])) and not (zr[1] as Dictionary).is_empty():
 		ztxt = I18n.f(" · {zr} kWh/m²/day ({label})", {"zr": "%.1f" % float(zr[0]), "label": str(zr[1].label)})
 	if _colour == COLOUR_ATLAS:
-		var pv := GlobeSolarAtlas.layer_value(lat, lon)
+		var fv := GlobeSolarAtlas.filled_value(GlobeSolarAtlas.layer_value(lat, lon), float(zr[0]), lat)
+		var pv := float(fv.value)
 		if not is_nan(pv):
-			ztxt += I18n.f(" · PV {pv} kWh/kWp/day", {"pv": "%.2f" % pv})
+			if bool(fv.estimate):
+				ztxt += I18n.f(" · PV about {pv} kWh/kWp/day (estimate)", {"pv": "%.1f" % pv})
+			else:
+				ztxt += I18n.f(" · PV {pv} kWh/kWp/day", {"pv": "%.2f" % pv})
 	if _colour == COLOUR_SEA_RISE:
 		ztxt = sea_rise_text(lat, lon)
 	if globe.primary_body() == "moon":

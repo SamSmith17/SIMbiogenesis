@@ -10,7 +10,11 @@ extends RefCounted
 const MAX_GHI := 8.0
 const W := 360
 const H := 180
-const CACHE := "user://globe_cache/ghi_overlay_v4.png"
+const CACHE := "user://globe_cache/ghi_overlay_v5.png"
+## Natural Earth 110m's Antarctica stops reading as land past about 85° S
+## (the even-odd test fails near the pole), which left a bare ring round the
+## pole. Everything south of this is Antarctica, so it is land.
+const ANTARCTIC_LAND_LAT := -84.0
 const GHI := preload("res://scenes/ui/location_picker/ghi_service.gd")
 
 
@@ -56,7 +60,7 @@ static func build_image(ghi_at: Callable, on_land: Callable) -> Image:
 			for dl in [-0.3, 0.0, 0.3]:
 				if bool(on_land.call(lon, lat + dl)):
 					votes += 1
-			var land := votes >= 2
+			var land := votes >= 2 or lat < ANTARCTIC_LAND_LAT
 			var g := float(ghi_at.call(lat, lon))
 			img.set_pixel(x, y, Color(clampf(g / MAX_GHI, 0.0, 1.0), 1.0 if land else 0.0, 0.0, 1.0))
 	return img

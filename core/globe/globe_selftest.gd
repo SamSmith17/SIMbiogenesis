@@ -14,7 +14,7 @@ extends SceneTree
 ## Run: Godot.exe.exe --headless --path . --import   (once, new class_names)
 ##      Godot.exe.exe --headless --path . --script core/globe/globe_selftest.gd
 
-const EXPECTED_CHECKS := 243
+const EXPECTED_CHECKS := 255
 
 var _fails := 0
 var _checks := 0
@@ -278,6 +278,43 @@ func _test_overlay() -> void:
 	_check("land test: Fiji west of 180 is land", bool(lt.call(179.0, -16.8)))
 	_check("land test: Fiji east of -180 is land", bool(lt.call(-179.5, -16.8)))
 	_check("land test: Antarctica still land", bool(lt.call(0.0, -80.0)))
+	# F-050: Natural Earth's Antarctica stops reading as land near the pole,
+	# which left a bare ring round it. Every row south of 84 S is land.
+	var no_land := func(_lon: float, _lat: float) -> bool: return false
+	var img3 := GlobeGhiOverlay.build_image(ghi, no_land)
+	var ring_ok := true
+	for y in GlobeGhiOverlay.H:
+		var lat := 90.0 - (float(y) + 0.5) * 180.0 / float(GlobeGhiOverlay.H)
+		if lat >= GlobeGhiOverlay.ANTARCTIC_LAND_LAT:
+			continue
+		for x in range(0, GlobeGhiOverlay.W, 7):
+			if img3.get_pixel(x, y).g < 0.5:
+				ring_ok = false
+	_check("overlay: every row south of 84 S is land", ring_ok)
+	_check("overlay: the north pole stays sea", img3.get_pixel(0, 0).g < 0.5)
+	# The solar atlas's fill past 65 N / 60 S.
+	_check("atlas fill: none inside the atlas", GlobeSolarAtlas.fill_weight(50.0) == 0.0 and GlobeSolarAtlas.fill_weight(-40.0) == 0.0)
+	_check("atlas fill: whole past 65 N and 60 S", GlobeSolarAtlas.fill_weight(65.0) == 1.0 and GlobeSolarAtlas.fill_weight(-60.0) == 1.0)
+	_check("atlas fill: blended before the edge", GlobeSolarAtlas.fill_weight(63.5) > 0.0 and GlobeSolarAtlas.fill_weight(63.5) < 1.0)
+	var f70 := GlobeSolarAtlas.filled_value(NAN, 2.5, 70.0)
+	_check("atlas fill: 70 N has a value from GHI", absf(float(f70.value) - 2.5 * GlobeSolarAtlas.FILL_RATIO_N) < 1e-6 and bool(f70.estimate))
+	var fs := GlobeSolarAtlas.filled_value(NAN, 3.0, -80.0)
+	_check("atlas fill: Antarctica uses the southern ratio", absf(float(fs.value) - 3.0 * GlobeSolarAtlas.FILL_RATIO_S) < 1e-6)
+	var f40 := GlobeSolarAtlas.filled_value(4.5, 3.0, 40.0)
+	_check("atlas fill: the atlas itself is untouched", float(f40.value) == 4.5 and not bool(f40.estimate))
+	var fb := GlobeSolarAtlas.filled_value(3.0, 2.0, 63.5)
+	_check("atlas fill: a blend lies between atlas and fill", float(fb.value) < 3.0 and float(fb.value) > 2.0 * GlobeSolarAtlas.FILL_RATIO_N)
+	_check("atlas fill: no GHI leaves the atlas value", is_nan(float(GlobeSolarAtlas.filled_value(NAN, NAN, 70.0).value)))
+	# The shader mirrors the rule: its defaults are the atlas's constants.
+	var sh := FileAccess.get_file_as_string("res://scenes/ui/globe/globe_surface.gdshader")
+	_check("atlas fill: shader mirrors the edges and ratios",
+		sh.contains("fill_lat_n = %.1f" % GlobeSolarAtlas.FILL_LAT_N)
+		and sh.contains("fill_lat_s = %.1f" % GlobeSolarAtlas.FILL_LAT_S)
+		and sh.contains("fill_ratio_n = %s" % str(GlobeSolarAtlas.FILL_RATIO_N))
+		and sh.contains("fill_ratio_s = %s" % str(GlobeSolarAtlas.FILL_RATIO_S))
+		and sh.contains("fill_blend = %.1f" % GlobeSolarAtlas.FILL_BLEND_DEG))
+	_check("overlay: the shader keeps to the data rows (no wrap into the other pole)",
+		sh.contains("clamp(lat_u, 0.5 / ov_h, 1.0 - 0.5 / ov_h)"))
 
 
 func _test_weather() -> void:

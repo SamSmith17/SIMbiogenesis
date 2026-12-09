@@ -83,6 +83,18 @@ uniform float overlay_level = 0.0;
 // km down, so it fades out well above the ground.
 uniform float overlay_fade_far = 0.26;
 uniform float overlay_fade_near = 0.047;
+// Fill past a layer's coverage (the solar atlas stops at 65 N / 60 S): the
+// value comes from fill_tex (R * fill_max, G = land) times fill_ratio_n / _s,
+// blended in over fill_blend degrees before the edge. Mirrors
+// GlobeSolarAtlas.fill_weight / fill_from_ghi.
+uniform sampler2D fill_tex : filter_linear, repeat_enable;
+uniform bool has_fill = false;
+uniform float fill_max = 8.0;
+uniform float fill_lat_n = 65.0;
+uniform float fill_lat_s = -60.0;
+uniform float fill_blend = 3.0;
+uniform float fill_ratio_n = 1.2;
+uniform float fill_ratio_s = 0.85;
 
 varying vec3 w_pos;
 
@@ -145,8 +157,27 @@ void fragment() {
 		}
 		float lat_u = 0.5 - asin(clamp(n_ov.y, -1.0, 1.0)) / PI;
 		float lon_u = atan(n_ov.x, n_ov.z) / (2.0 * PI) + 0.5;
-		vec2 ov = texture(overlay_tex, vec2(lon_u, lat_u)).rg;
+		// Keep to the data rows: the sampler wraps, and the top row would
+		// otherwise blend with the bottom one (the north pole with Antarctica).
+		float ov_h = float(textureSize(overlay_tex, 0).y);
+		vec2 ov = texture(overlay_tex, vec2(lon_u, clamp(lat_u, 0.5 / ov_h, 1.0 - 0.5 / ov_h))).rg;
 		float val = ov.r * overlay_max + overlay_offset;
+		if (has_fill) {
+			float lat_deg = degrees(asin(clamp(n_ov.y, -1.0, 1.0)));
+			float fw = lat_deg >= 0.0
+				? smoothstep(fill_lat_n - fill_blend, fill_lat_n, lat_deg)
+				: smoothstep(-fill_lat_s - fill_blend, -fill_lat_s, -lat_deg);
+			if (fw > 0.0) {
+				float fh = float(textureSize(fill_tex, 0).y);
+				vec2 fv = texture(fill_tex, vec2(lon_u, clamp(lat_u, 0.5 / fh, 1.0 - 0.5 / fh))).rg;
+				float fval = fv.r * fill_max * (lat_deg >= 0.0 ? fill_ratio_n : fill_ratio_s);
+				// Inside the blend the atlas may have no land where the fill
+				// has: take the fill there rather than fading to nothing.
+				float aw = ov.g > 0.5 ? (1.0 - fw) : 0.0;
+				val = mix(fval, val, aw);
+				ov.g = max(ov.g * (1.0 - fw), fv.g * (1.0 - aw));
+			}
+		}
 		vec3 oc = overlay_colors[5].rgb;
 		float flood = 1.0;
 		if (overlay_mode == 2) {
