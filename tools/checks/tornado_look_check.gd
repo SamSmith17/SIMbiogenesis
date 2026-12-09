@@ -151,12 +151,16 @@ func run(main: Node, _harness: Node) -> Dictionary:
 	for cl in hidden:
 		(cl as CanvasLayer).visible = false
 	RenderingServer.viewport_set_measure_render_time(vp.get_viewport_rid(), true)
-	for d: float in [5000.0, 1500.0, 300.0]:
+	# The storm's dark base hangs over it in the sky (StormBase, published by the cloud driver).
+	var sb: Dictionary = (drv.call("state") as Dictionary).get("storm_base", {}) if drv != null else {}
+	_ok(not sb.is_empty() and StormBase.cover_at(sb, pos.x, pos.z) > 0.9, "the storm's dark base is over the tornado in the sky")
+	for d: float in [5000.0, 3000.0, 1500.0, 300.0]:
 		var ex := pos.x + toward.x * d
 		var ez := pos.z + toward.y * d
 		# Walton is hilly: the far views stand on a rise so the hills in between do not hide it.
-		var eye := Vector3(ex, maxf(_ground(main, ex, ez), pos.y) + float({5000.0: 180.0, 1500.0: 60.0}.get(d, 3.0)), ez)
-		var tgt := Vector3(pos.x, pos.y + clampf(d * 0.12, 60.0, 450.0), pos.z)
+		var eye := Vector3(ex, maxf(_ground(main, ex, ez), pos.y) + float({5000.0: 180.0, 3000.0: 120.0, 1500.0: 60.0}.get(d, 3.0)), ez)
+		# From 3 km the view is the reference photo's: the base fills the upper frame.
+		var tgt := Vector3(pos.x, pos.y + (d * 0.3 if d == 3000.0 else clampf(d * 0.12, 60.0, 450.0)), pos.z)
 		var cam := _cam(main, eye, tgt)
 		await _frames(tree, 25)
 		var file := "%s/tornado_%dm.png" % [OUT, int(d)]
@@ -194,6 +198,7 @@ func run(main: Node, _harness: Node) -> Dictionary:
 	await tree.create_timer(2.5).timeout
 	st = vfx.state()
 	_ok(int(st["views"]) == 0 and not bool(st["processing"]), "with it removed nothing is drawn and nothing processes")
+	_ok(drv == null or ((drv.call("state") as Dictionary).get("storm_base", {}) as Dictionary).is_empty(), "and the sky has no storm base")
 
 	xw.call("set_storm_events", kept)
 	gr.set("extreme_weather_enabled", was)

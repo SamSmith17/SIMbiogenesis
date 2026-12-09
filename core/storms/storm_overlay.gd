@@ -157,6 +157,13 @@ static func cells(abs_h: float, at: Vector2) -> Array:
 	return out
 
 
+## The storm base the sky draws (StormBase): the nearest footprint to `at`, {} with none.
+static func base(abs_h: float, at: Vector2) -> Dictionary:
+	if idle or abs_h < _t0 or abs_h > _t1:
+		return {}
+	return StormBase.pick(_events, abs_h, at)
+
+
 ## The sea-making storm nearest the site at an instant: {ev, st, f} (the record, its state and
 ## its field at the site), or {} when none is on.
 static func sea_field(abs_h: float) -> Dictionary:

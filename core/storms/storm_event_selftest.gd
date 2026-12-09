@@ -7,7 +7,7 @@ extends SceneTree
 ## ways), what it does at a point, and the CONTRACT with the weather: with no
 ## storm every number is the same bits, in one every reader sees the same storm.
 
-const EXPECTED_CHECKS := 202
+const EXPECTED_CHECKS := 233
 const H0 := 17758000.0
 
 var WS: GDScript = null
@@ -29,6 +29,7 @@ func _initialize() -> void:
 	_test_hurricane()
 	_test_cloudburst()
 	_test_life()
+	_test_storm_base()
 	StormOverlay.clear()
 	MicroclimateCorrections.clear()
 	WS.set("now_unix_override", -1.0)
@@ -749,3 +750,79 @@ func _test_life() -> void:
 	plain["radius_m"] = 20000.0
 	_ok(var_to_str(StormEvent.field_at(flat, 25000.0, 7000.0, H0 - 1.0)) == var_to_str(StormEvent.field_at(plain, 25000.0, 7000.0, H0 - 1.0)),
 		"a flat life is the same field as no life")
+
+
+## The storm's dark base in the sky (StormBase): the footprint, its fade, which storm is drawn,
+## and the constants the sky shader mirrors.
+func _test_storm_base() -> void:
+	var tor := StormEvent.clean({"id": "tb", "kind": "tornado", "peak_ms": 70.0, "radius_m": 150.0, "path_m": 15000.0,
+		"track": StormEvent.straight_track(H0, 0.0, 0.0, 270.0, 15.0, 60000.0)})
+	var fp := StormBase.footprint(tor, H0)
+	_ok(not fp.is_empty() and int(fp["shape"]) == StormBase.SHAPE_ROUND, "a tornado's storm has a round base", fp)
+	_ok(StormBase.footprint(_storm(), H0).is_empty(), "a plain wind storm has none")
+	_ok(StormBase.footprint(tor, StormEvent.start_h(tor) - 1.0).is_empty(), "none before the storm")
+	_near(float(fp["x"]), StormBase.ROUND_AHEAD_M, 1.0, "its middle is ahead of the vortex (it moves east)")
+	_ok(float(fp["z"]) < 0.0 and float(fp["rain_z"]) < float(fp["z"]), "the rain is left of the motion, further than the middle", fp)
+	_ok(StormBase.inside_m(fp, 0.0, 0.0) > 5000.0, "the vortex is well inside it", StormBase.inside_m(fp, 0.0, 0.0))
+	_near(StormBase.cover_at(fp, 0.0, 0.0), 1.0, 1e-6, "full over the vortex")
+	_ok(StormBase.cover_at(fp, 40000.0, 0.0) == 0.0 and StormBase.cover_at(fp, 0.0, 30000.0) == 0.0, "nothing well outside")
+	var mono := true
+	var last := 2.0
+	var step := 0.0
+	for i in 200:
+		var c := StormBase.cover_at(fp, float(fp["x"]) + float(i) * 100.0, float(fp["z"]))
+		mono = mono and c <= last + 1e-9
+		step = maxf(step, last - c if last <= 1.0 else 0.0)
+		last = c
+	_ok(mono and step < 0.08 and last == 0.0, "it fades out smoothly at its edge", step)
+	_near(StormBase.rain_at(fp, float(fp["rain_x"]), float(fp["rain_z"])), 1.0, 1e-6, "rain in the middle of the core")
+	_ok(StormBase.rain_at(fp, 0.0, 0.0) < 0.05, "none at the vortex: the rain-free base", StormBase.rain_at(fp, 0.0, 0.0))
+	var south := tor.duplicate(true)
+	south["south"] = true
+	_ok(float(StormBase.footprint(south, H0)["rain_z"]) > 0.0, "the rain is on the other side in the south")
+	_ok(StormBase.footprint(tor, H0 + 0.2)["x"] > fp["x"], "it travels with the storm")
+	_ok(StormBase.footprint(tor, H0) == fp, "the same hour gives the same footprint")
+	# A squall line coming from the west: its front's middle is over the site at H0.
+	var sq := StormEvent.clean({"id": "sb", "kind": "squall_line", "peak_ms": 33.0, "radius_m": 100000.0,
+		"track": StormEvent.straight_track(H0, 0.0, 0.0, 270.0, 25.0, 300000.0)})
+	var lf := StormBase.footprint(sq, H0)
+	_ok(int(lf["shape"]) == StormBase.SHAPE_LINE and float(lf["across_m"]) == 100000.0, "a squall line's is a band as long as the line", lf)
+	_ok(StormBase.cover_at(lf, 5000.0, 0.0) == 0.0, "nothing 5 km ahead of the gust front")
+	_near(StormBase.cover_at(lf, -10000.0, 0.0), 1.0, 1e-6, "full 10 km behind it")
+	_ok(StormBase.cover_at(lf, -StormBase.LINE_DEPTH_M - 2000.0, 0.0) == 0.0, "gone behind its depth")
+	_ok(StormBase.cover_at(lf, -10000.0, 110000.0) == 0.0, "and past the line's ends")
+	_ok(StormBase.rain_at(lf, -8000.0, 0.0) > 0.99 and StormBase.rain_at(lf, 2000.0, 0.0) == 0.0
+		and StormBase.rain_at(lf, -30000.0, 0.0) == 0.0, "rain from the front back, not ahead of it")
+	# The bow: at the line's ends the front trails (StormEvent's own bow).
+	_ok(StormBase.cover_at(lf, -10000.0, 80000.0) == 0.0 and StormBase.cover_at(lf, -30000.0, 80000.0) > 0.9,
+		"the base follows the bowed front", StormBase.cover_at(lf, -30000.0, 80000.0))
+	_ok(StormBase.LINE_BOW == StormEvent.SQ_BOW and StormBase.BASE_M == TornadoLook.BASE_M, "one bow and one cloud base for all of it")
+	# Which one is drawn.
+	_ok(StormBase.pick([tor, sq, _storm()], H0, Vector2(0.0, 0.0)) == fp or StormBase.pick([tor, sq], H0, Vector2(0.0, 0.0)) == lf,
+		"of two, the one the viewer is deeper under")
+	_ok(StormBase.pick([tor], H0, Vector2(300000.0, 0.0)).is_empty(), "none when it is far away")
+	_ok(StormBase.to_globals({}) == [Vector4.ZERO, Vector4.ZERO, Vector4.ZERO], "no base: all zero (the sky draws nothing)")
+	var g := StormBase.to_globals(fp)
+	_ok((g[1] as Vector4).w == 1.0 and (g[1] as Vector4).z == StormBase.BASE_M and (g[2] as Vector4).w == 0.0, "the globals carry it", g)
+	StormOverlay.set_events([tor], Vector2.ZERO)
+	_ok(StormOverlay.base(H0, Vector2.ZERO) == fp and StormOverlay.base(H0 - 50.0, Vector2.ZERO).is_empty(), "the overlay hands out the nearest one")
+	StormOverlay.clear()
+	_ok(StormOverlay.base(H0, Vector2.ZERO).is_empty(), "and none with no storm")
+	# The sky shader's mirrors.
+	var src := FileAccess.get_file_as_string("res://core/env/sky_clouds.gdshaderinc")
+	var want := {"CL_SB_BOW": StormBase.LINE_BOW, "CL_SB_LEAD_KM": StormBase.LINE_LEAD_M * 0.001,
+		"CL_SB_REAR_SOFT": StormBase.REAR_SOFT, "CL_SB_EDGE_KM": StormBase.EDGE_M * 0.001}
+	var all := true
+	for nm: String in want:
+		var re := RegEx.create_from_string("const float %s = ([0-9.]+);" % nm)
+		var m := re.search(src)
+		all = all and m != null and absf(float(m.get_string(1)) - float(want[nm])) < 1e-6
+	_ok(all, "the shader's constants are StormBase's")
+	var sky := FileAccess.get_file_as_string("res://core/env/sky.gdshader")
+	var pg := FileAccess.get_file_as_string("res://project.godot")
+	var decl := true
+	for nm: String in ["storm_base_a", "storm_base_b", "storm_base_c"]:
+		decl = decl and sky.contains("global uniform vec4 %s;" % nm) and pg.contains("%s={" % nm)
+	_ok(decl, "its three globals are declared in the sky shader and in project.godot")
+	_ok(src.contains("if( storm_base_b.w > 0.001 )") and sky.contains("if( storm_base_b.w > 0.001 )"),
+		"nothing of it runs at strength 0")

@@ -600,6 +600,18 @@ sun_way_glow={
 "type": "float",
 "value": 1.0
 }
+storm_base_a={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+storm_base_b={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+storm_base_c={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
 sky_flash_a={
 "type": "vec4",
 "value": Vector4(0, 0, 0, 0)

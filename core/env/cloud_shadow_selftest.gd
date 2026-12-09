@@ -399,7 +399,7 @@ func _test_readers() -> void:
 		and _txt("res://core/terrain/terrain_detail_no_sdfgi.gdshader").contains("terrain_detail_body.gdshaderinc"))
 	_check("every reader multiplies its albedo by the one factor (exactly 1.0 at strength 0)",
 		_txt(READERS["terrain"]).contains("ALBEDO = col * cloud_light_at(v_world_pos);")
-		and _txt(READERS["grass"]).contains("ALBEDO = albedo * cloud_light_at(v_world_pos);")
+		and _txt(READERS["grass"]).contains("ALBEDO = fire_char_albedo(albedo, v_world_pos, 1.0, cloud_shadow_receive) * cloud_light_at(v_world_pos);")
 		and _txt(READERS["leaf_canopy"]).contains("ALBEDO *= cloud_light_at(v_world_pos);")
 		and _txt(READERS["foliage"]).contains("ALBEDO   *= cloud_light_at(v_world_pos);")
 		and _txt(READERS["impostor"]).contains("ALBEDO *= cloud_light_at(v_origin);"))

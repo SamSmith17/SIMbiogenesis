@@ -278,6 +278,30 @@ func _rate(hours_per_s: float) -> float:
 	return SimFxRate.target_rate(hours_per_s, 40.0)
 
 
+## The storm's dark base (StormBase): the footprint of the nearest tornado or squall line as three
+## globals the sky reads (cl_storm_base). Zero with none, with a forced or cleared sky and under
+## the clear-sky override: the sky is then exactly what it was. `override_base` is a check's.
+var override_base: Variant = null
+var _base_sent: Array = [Vector4.ZERO, Vector4.ZERO, Vector4.ZERO]
+
+func _push_storm_base(main: Node, h: float) -> void:
+	var fp := {}
+	if override_base is Dictionary:
+		fp = override_base
+	elif not StormOverlay.idle and not is_forced() and main != null and not bool(main.get("clear_sky_override")) and is_finite(h):
+		var at := StormOverlay.site()
+		var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
+		if cam != null:
+			at = Vector2(cam.global_position.x, cam.global_position.z)
+		fp = StormOverlay.base(_cell_h if is_finite(_cell_h) else h, at)
+	var g := StormBase.to_globals(fp)
+	_state["storm_base"] = fp
+	for i in 3:
+		if g[i] != _base_sent[i]:
+			_base_sent[i] = g[i]
+			RenderingServer.global_shader_parameter_set([&"storm_base_a", &"storm_base_b", &"storm_base_c"][i], g[i])
+
+
 ## Where the cells are since the last push, metres: a global, so it marks no radiance dirty.
 func _push_ahead(m: Vector2) -> void:
 	if m == _ahead:
@@ -342,6 +366,8 @@ func _sync_material(mat: ShaderMaterial) -> void:
 
 func _exit_tree() -> void:
 	RenderingServer.global_shader_parameter_set(&"cloud_ahead_cells", Vector2.ZERO)
+	for nm: StringName in [&"storm_base_a", &"storm_base_b", &"storm_base_c"]:
+		RenderingServer.global_shader_parameter_set(nm, Vector4.ZERO)
 	# An un-waited WorkerThreadPool task has crashed this project on quit before.
 	if _noise_task >= 0:
 		WorkerThreadPool.wait_for_task_completion(_noise_task)
@@ -377,6 +403,7 @@ func _do_push(paced: bool) -> void:
 	var h := _abs_hour(main)
 	if clock == null or not is_finite(h):
 		return
+	_push_storm_base(main, h)
 	PerfSpan.begin("cloud_deck")
 	var t0 := Time.get_ticks_usec()
 	var ok := _resolve_and_push(main, mat, clock, h, paced)

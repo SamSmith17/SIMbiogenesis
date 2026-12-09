@@ -100,6 +100,9 @@ group_uniforms clouds;
 	global uniform vec2 cloud_ahead_h;     // the high etage's
 	global uniform vec2 cloud_ahead_cells; // the convective cells' since cloud_cells_a was sent
 	global uniform float cloud_evolve_km;  // how far the fine octaves have slid over the coarse one
+	global uniform vec4 storm_base_a;      // the storm's dark base (StormBase.to_globals): ( middle x, z m; its motion, a unit vector )
+	global uniform vec4 storm_base_b;      // ( half along m, half across m, base over the ground m, strength 0..1: 0 = none )
+	global uniform vec4 storm_base_c;      // ( rain x, z m, rain size m, shape 0 round / 1 line )
 	global uniform vec4 sky_flash_a; // lightning inside the clouds: where ( km, world ), how bright; two at once
 	global uniform vec4 sky_flash_b;
 	global uniform sampler2D sky_ray_tex : repeat_enable, filter_linear; // the sun rays, round the sun (F-047 slice 4)
@@ -1226,6 +1229,21 @@ void sky()
 			_clouds_color = mix( _clouds_color, storm_cloud_color, clouds_weight * 0.82 );
 			_clouds_color *= 1.0 - clouds_weight * 0.35 * ( 1.0 - _noise_top );
 			COLOR = mix( COLOR, _clouds_color, _clouds_amount );
+		}
+	}
+
+	// The storm's dark base (F-048, cl_storm_base): at cloud detail 0 over the old clouds; in the
+	// radiance pass the sky's light on the ground dims under it.
+	if( storm_base_b.w > 0.001 )
+	{
+		if( AT_CUBEMAP_PASS )
+		{
+			COLOR *= 1.0 - CL_SB_GROUND_DIM * cl_sb_over( POSITION );
+		}
+		else if( cloud_detail < 1 )
+		{
+			vec4 _sb = cl_storm_base( EYEDIR, POSITION, LIGHT0_DIRECTION, _sky_color, min( COLOR, vec3( 1.2 ) ), _night_amount, 0.0 );
+			COLOR = mix( COLOR, _sb.rgb, _sb.a );
 		}
 	}
 

@@ -1172,6 +1172,290 @@ float cl_sunward( int genus, int org, float cover, float towers, vec4 wv, vec2 r
 	return mix( clamp( 0.5 + 0.62 * d / ( 1.0 + abs( d ) ), 0.0, 1.0 ), wave_face, 0.75 * wv.z );
 }
 
+// ---- The storm's dark base (F-048) ---------------------------------------------------------
+// The low, heavy ceiling a supercell's wall cloud and tornado hang from, and the one behind a
+// squall line's leading edge: a footprint on the ground that travels with the storm
+// (core/storms/storm_base.gd; CloudSkyDriver publishes it as the storm_base_* globals), drawn
+// on a shell at the storm's cloud base in front of every layer and tower, with the rain under
+// it. Strength 0 = none: nothing here runs.
+// mirrors of StormBase's constants (the storm selftest parses them):
+const float CL_SB_BOW = 0.25;
+const float CL_SB_LEAD_KM = 1.0;
+const float CL_SB_REAR_SOFT = 0.3;
+const float CL_SB_EDGE_KM = 2.5;
+// A squall line's cloud stands about this high over the ground along its front (its towers go higher).
+const float CL_SB_WALL_KM = 6.0;
+// How much of the sky's light the ground loses right under it (the radiance pass).
+const float CL_SB_GROUND_DIM = 0.35;
+
+// mirror of StormBase.inside_m and rain_at, in km: how far inside the footprint p is ( < 0
+// outside ), the rain under it there ( 0..1 ), and q = p in the storm's own frame ( along its
+// motion, across ).
+float cl_sb_inside( vec2 p_km, out float rain, out vec2 q )
+{
+	vec2 c = ( storm_base_a.xy + cloud_ahead_cells ) * 0.001;
+	vec2 u = storm_base_a.zw;
+	vec2 d = p_km - c;
+	q = vec2( dot( d, u ), dot( d, vec2( -u.y, u.x ) ) );
+	float ha = storm_base_b.x * 0.001;
+	float hc = storm_base_b.y * 0.001;
+	float rr = storm_base_c.z * 0.001;
+	if( storm_base_c.w < 0.5 )
+	{
+		vec2 rc = ( storm_base_c.xy + cloud_ahead_cells ) * 0.001;
+		rain = 1.0 - smoothstep( 0.45 * rr, rr, length( p_km - rc ) );
+		return ( 1.0 - length( q / vec2( ha, hc ) ) ) * min( ha, hc );
+	}
+	float uu = q.y / hc;
+	float b = -CL_SB_BOW * hc * uu * uu - q.x;
+	rain = smoothstep( 0.5, 2.5, b ) * ( 1.0 - smoothstep( 0.6 * rr, rr, b ) ) * ( 1.0 - smoothstep( 0.85, 1.0, abs( uu ) ) );
+	return min( min( b + CL_SB_LEAD_KM, ( ha - b ) * CL_SB_REAR_SOFT ), ( 1.0 - abs( uu ) ) * hc * 0.5 );
+}
+
+// How much of the base stands over the camera, 0..1 (the smooth shape).
+float cl_sb_over( vec3 cam_pos )
+{
+	float rain;
+	vec2 q;
+	return smoothstep( 0.0, CL_SB_EDGE_KM, cl_sb_inside( cam_pos.xz * 0.001, rain, q ) ) * clamp( storm_base_b.w, 0.0, 1.0 );
+}
+
+// The base and its rain in this pixel: ( colour, alpha ). airlight = the sky behind, without
+// glare; flash = cl_flash's light here.
+vec4 cl_storm_base( vec3 eye, vec3 cam_pos, vec3 sun_dir, vec3 sky_color, vec3 airlight, float night_amount, float flash )
+{
+	float k = clamp( storm_base_b.w, 0.0, 1.0 );
+	float mu = eye.y;
+	float above = mu - horizon_height;
+	float cam_h = max( cam_pos.y - cloud_ground_y, 0.0 ) * 0.001;
+	float h = storm_base_b.z * 0.001;
+	float dh = h - cam_h;
+	if( above <= 0.0 || dh <= 0.02 || k <= 0.001 )
+		return vec4( 0.0 );
+	float dist = cl_shell_t( mu, cam_h, h );
+	if( dist <= 0.0 )
+		return vec4( 0.0 );
+	vec2 cam_km = cam_pos.xz * 0.001;
+	const vec3 LUM = vec3( 0.299, 0.587, 0.114 );
+	float sun_alt_deg = degrees( asin( clamp( sun_dir.y, -1.0, 1.0 ) ) );
+	float dusk = 1.0 - smoothstep( 5.0, 12.0, sun_alt_deg );
+	float sky_lum = dot( sky_color, LUM );
+	float air_lum = dot( airlight, LUM );
+	vec2 sun_u = sun_dir.xz / max( length( sun_dir.xz ), 0.001 );
+	// The storm's own slate: the cloud underside's colour, cooled.
+	vec3 slate = clouds_bottom_color * vec3( 0.84, 0.92, 1.12 );
+	// What far cloud fades into: one air for the base, the rain and the decks round it.
+	vec3 far_col = mix( airlight, vec3( air_lum ), 0.5 );
+	far_col = mix( far_col, mix( weather_air_color, sky_color, clamp( night_amount, 0.0, 1.0 ) * 0.9 ), weather_air );
+	float ev = cloud_evolve_km * 0.012;
+
+	// ---- The rain under it, in front of the base: a dark hazy curtain to the ground ------------
+	float tau = 0.0;
+	float rain_d = 0.0;      // how far off the rain is, for its haze
+	float wall_a = 0.0;      // a line's own cloud over its base, seen from ahead
+	float wall_tone = 0.1;
+	float wall_d = 0.0;
+	float s_end = min( dist, 70.0 );
+	if( storm_base_c.w < 0.5 )
+	{
+		// A round core: the ray's chord through it, between the ground and the base.
+		float rr = storm_base_c.z * 0.001 * 0.85;
+		vec2 rc = ( storm_base_c.xy + cloud_ahead_cells ) * 0.001;
+		float t0;
+		float t1;
+		if( cl_cyl( vec3( cam_km.x, cam_h, cam_km.y ), eye, rc, rr, -1.0, h, t0, t1 ) )
+		{
+			t1 = min( t1, s_end );
+			float chord = max( t1 - t0, 0.0 );
+			// Thin at its rim, heavy in its middle.
+			tau = chord * smoothstep( 0.0, 1.3, chord / rr ) * 0.3;
+			rain_d = t0;
+			float u0;
+			float u1;
+			if( cl_cyl( vec3( cam_km.x, cam_h, cam_km.y ), eye, rc, rr * 0.5, -1.0, h, u0, u1 ) )
+				tau += max( min( u1, s_end ) - u0, 0.0 ) * 0.45;
+			if( tau > 0.01 )
+			{
+				// Streaks: shafts of heavier and lighter rain, hanging straight down.
+				vec2 pm = cam_km + eye.xz * ( 0.5 * ( t0 + t1 ) ) - rc;
+				tau *= 0.62 + 0.76 * textureLod( cloud_noise3d, vec3( pm / 5.5, 0.43 + ev ), 0.0 ).r;
+			}
+		}
+	}
+	else
+	{
+		// A line: the rain along the ray, sampled over the stretch that lies in its band (found
+		// with the front taken as straight here; the samples use the bowed one).
+		float rr = storm_base_c.z * 0.001;
+		float rn0;
+		vec2 q0;
+		cl_sb_inside( cam_km, rn0, q0 );
+		float uu0 = q0.y / ( storm_base_b.y * 0.001 );
+		float b0 = -CL_SB_BOW * storm_base_b.y * 0.001 * uu0 * uu0 - q0.x;
+		float db = -dot( eye.xz, storm_base_a.zw );
+		float sa = 0.0;
+		float sb = min( s_end, 60.0 );
+		if( abs( db ) > 1.0e-4 )
+		{
+			float x0 = ( -1.0 - b0 ) / db;
+			float x1 = ( rr + 1.0 - b0 ) / db;
+			sa = max( sa, min( x0, x1 ) );
+			sb = min( sb, max( x0, x1 ) );
+		}
+		float ds = max( sb - sa, 0.0 ) / 6.0;
+		float first = -1.0;
+		for( int i = 0; i < 6; i++ )
+		{
+			float s = sa + ( float( i ) + 0.5 ) * ds;
+			float rn;
+			vec2 qq;
+			float e = cl_sb_inside( cam_km + eye.xz * s, rn, qq );
+			float d = rn * smoothstep( -1.0, 1.0, e );
+			tau += d * ds * 0.5;
+			if( first < 0.0 && d > 0.05 )
+				first = s;
+		}
+		rain_d = max( first, 0.0 );
+		// Seen from ahead of it, the line's own cloud stands over its base as a dark wall,
+		// lighter and lumpy toward its top: the ray meets it where it crosses the front.
+		if( b0 < -CL_SB_LEAD_KM && db > 0.02 )
+		{
+			float sw = ( -CL_SB_LEAD_KM - b0 ) / db;
+			float hw = cam_h + mu * sw - sw * sw / ( 2.0 * CL_EARTH_R_KM );
+			// ( from a little under the base: a lip along the leading edge )
+			if( hw > h - 0.22 && sw < 140.0 )
+			{
+				float rnw;
+				vec2 qw;
+				float ew = cl_sb_inside( cam_km + eye.xz * sw, rnw, qw );
+				float along = qw.y;
+				vec2 nw = textureLod( cloud_noise3d, vec3( along / 19.0, hw / 9.0, 0.31 + ev ), 0.0 ).rg;
+				float kw = cl_keep( sw * CL_PIXEL_RAD, 0.3 );
+				vec2 nx = mix( vec2( 0.5 ), textureLod( cloud_noise3d, vec3( along / 5.3, hw / 3.1, 0.77 + ev * 2.0 ), 0.0 ).rg, kw );
+				float top = CL_SB_WALL_KM + ( nw.r - 0.5 ) * 5.0 + ( nx.r - 0.5 ) * 1.4;
+				float up = clamp( ( hw - h ) / max( top - h, 0.5 ), 0.0, 1.0 );
+				wall_a = ( 1.0 - smoothstep( 0.72, 1.0, up + 0.25 * ( 0.5 - nx.g ) ) ) * smoothstep( -3.0, -0.5, ew ) * k;
+				wall_tone = mix( 0.045, 0.26, up * up ) * ( 0.75 + 0.5 * nx.g ) * mix( 0.8, 1.2, nw.g );
+				wall_d = sw;
+			}
+		}
+	}
+	float rain_a = ( 1.0 - exp( -0.42 * tau ) ) * 0.94 * k * smoothstep( 0.0, 0.014, above );
+
+	// ---- The base itself ------------------------------------------------------------------------
+	float base_a = 0.0;
+	float tone = 0.1;
+	float warm = 0.0;
+	if( dist < 140.0 )
+	{
+		vec2 p = cam_km + eye.xz * dist;
+		float rain;
+		vec2 q;
+		float e = cl_sb_inside( p, rain, q );
+		if( e > -6.5 )
+		{
+			float mu_s = sqrt( mu * mu + 2.0 * dh / CL_EARTH_R_KM );
+			float foot = dist * CL_PIXEL_RAD / max( mu_s, 0.02 );
+			// Two scales of the towers' noise volume, anchored to the storm: r = bulk, g = pouches
+			// ( 1 in a pouch's middle, 0 in the creases between ).
+			vec2 na = textureLod( cloud_noise3d, vec3( q / 17.0, 0.23 + ev ), 0.0 ).rg;
+			float kb = cl_keep( foot, 0.5 );
+			vec2 nb = mix( vec2( 0.5 ), textureLod( cloud_noise3d, vec3( q / 4.7 + vec2( 0.37, 0.11 ), 0.61 + ev * 2.0 ), 0.0 ).rg, kb );
+			// A ragged, lobed edge.
+			float edge = e + ( na.r - 0.5 ) * 5.0 + ( nb.r - 0.5 ) * 2.0;
+			// A line's leading edge is abrupt (its wall stands on it); every other edge frays out.
+			bool lead = storm_base_c.w > 0.5 && e < 3.0 && -CL_SB_BOW * q.y * q.y / ( storm_base_b.y * 0.001 ) - q.x < 4.0;
+			if( lead )
+				edge = e + ( nb.r - 0.5 ) * 0.6;
+			base_a = lead ? smoothstep( -0.25, 0.05, edge ) : smoothstep( 0.0, CL_SB_EDGE_KM, edge );
+			if( base_a > 0.002 )
+			{
+				// Its underside as a height field: pouches hang, creases are high.
+				float hang = 0.6 * na.g + 0.4 * nb.g;
+				float fine = 0.5;
+				if( cloud_detail >= 2 )
+				{
+					float kc = cl_keep( foot, 0.12 );
+					if( kc > 0.01 )
+					{
+						vec2 nc = textureLod( cloud_noise3d, vec3( q / 1.15 + vec2( 0.71, 0.29 ), 0.17 + ev * 4.0 ), 0.0 ).rg;
+						fine = mix( 0.5, nc.r, kc );
+						hang = mix( hang, 0.5 * na.g + 0.32 * nb.g + 0.18 * nc.g, kc );
+					}
+				}
+				// Light comes in under it from the open sky round its edge: what hangs catches it,
+				// the creases stay dark, and broad patches are heavier or thinner.
+				tone = mix( 0.03, 0.125, smoothstep( 0.25, 0.8, hang ) );
+				tone *= mix( 0.6, 1.45, smoothstep( 0.25, 0.75, na.r ) ) * ( 0.84 + 0.32 * fine );
+				if( cloud_detail >= 2 )
+				{
+					// The side of each pouch that faces the nearest open sky is lighter.
+					vec2 out_u = storm_base_c.w < 0.5 ? normalize( q / vec2( storm_base_b.x, storm_base_b.y ) + vec2( 1.0e-4, 0.0 ) ) : vec2( 1.0, 0.0 );
+					vec2 q2 = q + out_u * 0.3;
+					float hang2 = 0.6 * textureLod( cloud_noise3d, vec3( q2 / 17.0, 0.23 + ev ), 0.0 ).g
+						+ 0.4 * mix( 0.5, textureLod( cloud_noise3d, vec3( q2 / 4.7 + vec2( 0.37, 0.11 ), 0.61 + ev * 2.0 ), 0.0 ).g, kb );
+					tone *= 1.0 + clamp( ( hang - hang2 ) * 7.0, -0.5, 0.9 );
+				}
+				if( cloud_detail >= 3 )
+				{
+					// Mammatus: small pouches under the thick parts.
+					float km = cl_keep( foot, 0.2 );
+					if( km > 0.01 )
+					{
+						float mm = textureLod( cloud_noise3d, vec3( q / 2.1 + vec2( 0.13, 0.57 ), 0.83 + ev * 3.0 ), 0.0 ).g;
+						tone *= 1.0 + km * 0.5 * ( smoothstep( 0.3, 0.75, mm ) - 0.5 ) * smoothstep( 2.0, 6.0, edge );
+					}
+				}
+				// The rain core: darker, and smooth with the rain in the way.
+				tone = mix( tone, 0.03 + 0.02 * na.r, rain * 0.75 );
+				// Darkest round the updraught, where the wall cloud hangs: opposite the rain.
+				if( storm_base_c.w < 0.5 )
+				{
+					vec2 qr = vec2( dot( storm_base_c.xy - storm_base_a.xy, storm_base_a.zw ), dot( storm_base_c.xy - storm_base_a.xy, vec2( -storm_base_a.w, storm_base_a.z ) ) ) * 0.001;
+					tone *= mix( 0.7, 1.0, smoothstep( 1.0, 4.5, length( q - vec2( -qr.x, -qr.y * 0.54 ) ) ) );
+				}
+				// Toward its edge the cloud thins: lighter, and ragged scud under it. A line's
+				// leading edge is its darkest part and stays so.
+				float thin = lead ? 0.0 : 1.0 - smoothstep( 0.0, 3.5, edge );
+				if( lead )
+					tone *= mix( 0.55, 1.0, smoothstep( 0.0, 4.0, e ) );
+				tone = mix( tone, 0.15 + 0.14 * nb.r, thin * 0.8 );
+				// A low sun reaches under the edge on its own side.
+				warm = dusk * smoothstep( -1.0, 1.5, sun_alt_deg ) * thin * smoothstep( 0.0, 0.8, dot( eye.xz, sun_u ) * 0.5 + 0.5 );
+				base_a *= k * smoothstep( 0.02, 0.12, dh ) * smoothstep( 0.0, 0.014, above );
+			}
+		}
+	}
+	if( wall_a > 0.002 )
+	{
+		// The wall carries on where the base's shell ends: one cloud.
+		tone = mix( wall_tone, tone, base_a );
+		base_a = max( base_a, wall_a * smoothstep( 0.0, 0.014, above ) );
+	}
+	if( rain_a + base_a < 0.002 )
+		return vec4( 0.0 );
+
+	vec3 body = slate * tone;
+	vec3 rain_col = slate * 0.085 * vec3( 0.96, 1.0, 1.06 );
+	// Dusk: slate blue against the sky it hangs in; night: the sky's own colour, darker.
+	body = mix( body, sky_lum * vec3( 0.14, 0.17, 0.255 ) * ( 0.22 + 4.5 * tone ), dusk );
+	rain_col = mix( rain_col, sky_lum * vec3( 0.14, 0.17, 0.255 ) * 0.9, dusk );
+	body = mix( body, cl_low_sun_color( sun_alt_deg + 1.0 ) * 0.8, clamp( warm, 0.0, 1.0 ) * 0.7 );
+	float nightk = clamp( night_amount, 0.0, 0.98 );
+	body = mix( body, sky_color * ( 0.35 + 2.2 * tone ), nightk );
+	rain_col = mix( rain_col, sky_color * 0.55, nightk );
+	if( flash > 0.0 )
+		body += CL_FLASH_COLOR * ( flash * ( 0.25 + 2.5 * tone ) * mix( 0.12, 1.0, night_amount ) );
+	// Aerial perspective, as the layers take it; the rain is hazier than cloud at its distance.
+	float haze = 1.0 - exp( -( wall_a > 0.002 ? min( dist, wall_d ) : dist ) / ( 70.0 + 14.0 * h ) );
+	haze = max( haze * 0.9, hazard_haze * 0.7 );
+	body = mix( body, far_col, haze );
+	float rhaze = 1.0 - exp( -( rain_d + 4.0 ) / 55.0 );
+	rain_col = mix( rain_col, far_col, max( rhaze, hazard_haze * 0.7 ) );
+	float a = rain_a + base_a * ( 1.0 - rain_a );
+	return vec4( ( rain_col * rain_a + body * ( base_a * ( 1.0 - rain_a ) ) ) / max( a, 1.0e-4 ), a );
+}
+
 // The convective towers of this pixel ( tower_raw, from cl_towers_traced or cl_towers_flat,
 // alpha 0 = none ) go in between the layers: tower_th is ( distance, height ) of where the ray
 // meets the cell, and every layer whose base is below that height is in front of it.
@@ -1238,10 +1522,19 @@ vec3 clouds_layered( vec3 col, vec3 eye, vec3 cam_pos, vec3 sun_dir, vec3 sky_co
 	vec4 tower = cl_tower_finish( tower_raw, tower_th, mu, sun_dir, sky_color, airlight, night_amount, flashing ? cl_flash( cam_pos, eye, 2.8 ) : 0.0 );
 	bool tower_due = tower.a > 0.003;
 	float tower_h = tower_th.x > 0.0 ? tower_th.y : 3.0;
+	// The storm's dark base hangs in front of every layer and tower.
+	if( storm_base_b.w > 0.001 )
+	{
+		vec4 sb = cl_storm_base( eye, cam_pos, sun_dir, sky_color, airlight, night_amount, flashing ? cl_flash( cam_pos, eye, 3.6 ) : 0.0 );
+		acc += sb.rgb * sb.a;
+		seen *= 1.0 - sb.a;
+	}
 	// From the lowest layer up, so that a pixel a low deck has closed skips the layers above
 	// it (the same picture as drawing from the top down: "over" is associative).
 	for( int slot = 0; slot < 3; slot++ )
 	{
+		if( seen < 0.025 )
+			break;
 		float lit_above = lit_slot[slot];
 		vec4 la = cloud_layers_a[slot];
 		float cover = clamp( la.w, 0.0, 1.0 );

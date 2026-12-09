@@ -9,6 +9,7 @@ extends SceneTree
 ##     [--gpu] [--tier=2] [--deck=cb_anvil|ns_rain|sc_overcast] [--t=<cosmetic s>]
 
 const SCENE := "res://scenes/maps/generated_location.tscn"
+const STORM_DIR := Vector2(0.3162, -0.9487)
 
 ## name -> {q, rm, vmax, d (m from the camera), pitch, fov, sun_alt, yaw (deg the tornado is off the view's middle)}
 const CASES := {
@@ -24,6 +25,14 @@ const CASES := {
 	"ef0": {"q": 0.5, "rm": 22.0, "vmax": 32.0, "d": 3000.0, "pitch": 13.0, "fov": 62.0, "sun_alt": 40.0, "yaw": -5.0},
 	"wedge": {"q": 0.5, "rm": 230.0, "vmax": 85.0, "d": 3000.0, "pitch": 13.0, "fov": 62.0, "sun_alt": 40.0, "yaw": -5.0},
 	"photo": {"q": 0.45, "rm": 45.0, "vmax": 50.0, "d": 2400.0, "pitch": 17.0, "fov": 38.0, "sun_alt": 40.0, "yaw": 3.0},
+	"far20": {"q": 0.5, "rm": 60.0, "vmax": 55.0, "d": 20000.0, "pitch": 5.0, "fov": 50.0, "sun_alt": 40.0, "yaw": -4.0, "far": 40000.0},
+	"far8w": {"q": 0.5, "rm": 60.0, "vmax": 55.0, "d": 8000.0, "pitch": 9.0, "fov": 62.0, "sun_alt": 40.0, "yaw": -6.0},
+	"under": {"q": 0.5, "rm": 60.0, "vmax": 55.0, "d": 1200.0, "pitch": 55.0, "fov": 85.0, "sun_alt": 40.0, "yaw": -4.0},
+	"photo_dusk": {"q": 0.45, "rm": 45.0, "vmax": 50.0, "d": 2400.0, "pitch": 17.0, "fov": 38.0, "sun_alt": 5.0, "yaw": 3.0},
+	"sq20": {"q": 0.5, "rm": 60.0, "vmax": 55.0, "d": 20000.0, "pitch": 7.0, "fov": 62.0, "sun_alt": 40.0, "yaw": 0.0, "line": true},
+	"sq5": {"q": 0.5, "rm": 60.0, "vmax": 55.0, "d": 5000.0, "pitch": 14.0, "fov": 70.0, "sun_alt": 40.0, "yaw": 0.0, "line": true},
+	"sq5_dusk": {"q": 0.5, "rm": 60.0, "vmax": 55.0, "d": 5000.0, "pitch": 14.0, "fov": 70.0, "sun_alt": 5.0, "yaw": 0.0, "line": true},
+	"sq_in": {"q": 0.5, "rm": 60.0, "vmax": 55.0, "d": -6000.0, "pitch": 18.0, "fov": 75.0, "sun_alt": 40.0, "yaw": 0.0, "line": true},
 	"dusk": {"q": 0.5, "rm": 60.0, "vmax": 55.0, "d": 3000.0, "pitch": 13.0, "fov": 62.0, "sun_alt": 4.0, "yaw": -5.0},
 }
 
@@ -37,6 +46,10 @@ var _deck_name := "storm"
 var _t_fx := 12.0
 ## --solo=<funnel|wall|debris>: only that part, drawn 4x bright (where it is).
 var _solo := ""
+## --base=0: without the storm's dark base in the sky (StormBase).
+var _base := true
+## --gpu-base: times the sky with the storm's base on and off (12 alternations at 1920x1080).
+var _gpu_base := false
 
 
 func _initialize() -> void:
@@ -53,6 +66,10 @@ func _initialize() -> void:
 			_tier = int(a.substr(7))
 		elif a.begins_with("--deck="):
 			_deck_name = a.substr(7)
+		elif a == "--gpu-base":
+			_gpu_base = true
+		elif a.begins_with("--base="):
+			_base = a.substr(7) != "0"
 		elif a.begins_with("--solo="):
 			_solo = a.substr(7)
 		elif a.begins_with("--t="):
@@ -169,6 +186,14 @@ func _run() -> void:
 		mat.set_shader_parameter("clouds_cutoff", 1.0 - total)
 		mat.set_shader_parameter("clouds_weight", 0.5)
 		mat.set_shader_parameter("cirrus_amount", 0.0)
+		# The storm's dark base: the supercell moves away and a little to the right; a line comes at us.
+		var is_line := bool(c.get("line", false))
+		var fp := {}
+		if _base:
+			fp = StormBase.line_fp(Vector2(0.0, at.z), Vector2(0.0, 1.0), 100000.0, 1.0) if is_line 				else StormBase.round_fp(Vector2(at.x, at.z), STORM_DIR, false, 1.0)
+		_set_base(fp)
+		view.visible = not is_line
+		cam.far = float(c.get("far", 20000.0))
 		var lk := TornadoLook.shape(float(c["q"]), float(c["rm"]), float(c["vmax"]), Vector2(8.0, -10.0), 7)
 		var light := {"sun_dir": to_sun, "sun_col": Vector3(sun.light_color.r, sun.light_color.g, sun.light_color.b) * sun.light_energy,
 			"sun_vis": 0.15 if sun_alt > 8.0 else 0.5, "haze_density": env.fog_density,
@@ -200,9 +225,18 @@ func _run() -> void:
 		sheet.blit_rect(img, Rect2i(Vector2i.ZERO, _cell), Vector2i((i % 3) * _cell.x, (i / 3) * _cell.y))
 		if _gpu:
 			await _time_gpu(view, nm, tag)
+		if _gpu_base and not fp.is_empty():
+			await _time_gpu_base(fp, nm, tag)
 	sheet.save_png(_out)
 	print("tornado_look_diag: wrote %s" % _out)
 	quit(0)
+
+
+func _set_base(fp: Dictionary) -> void:
+	var g := StormBase.to_globals(fp)
+	RenderingServer.global_shader_parameter_set(&"storm_base_a", g[0])
+	RenderingServer.global_shader_parameter_set(&"storm_base_b", g[1])
+	RenderingServer.global_shader_parameter_set(&"storm_base_c", g[2])
 
 
 ## The deck the game shows near a tornado: a low dark base and the supercell's tower.
@@ -214,8 +248,10 @@ func _deck(at: Vector3) -> Dictionary:
 	var cells: Array = []
 	var cell := CloudDeck.storm_cell(CloudDeck.Genus.CB, 1.0, 7, 4096, 1000.0, 11500.0, 1.0)
 	if not cell.is_empty():
-		cell["x_m"] = at.x - 2400.0
-		cell["z_m"] = at.z - 1800.0
+		var right := Vector2(-STORM_DIR.y, STORM_DIR.x)
+		var cp := Vector2(at.x, at.z) + STORM_DIR * 3000.0 - right * 3000.0
+		cell["x_m"] = cp.x
+		cell["z_m"] = cp.y
 		cells.append(cell)
 	deck["cells"] = cells
 	for l: Dictionary in deck.get("layers", []):
@@ -289,5 +325,36 @@ func _time_gpu(view: TornadoView, nm: String, tag: Label) -> void:
 		for k2: String in TornadoView.PARTS:
 			(view.get_node(k2.capitalize()) as Node3D).visible = bool((view.get_node(k2.capitalize()) as Node3D).get_meta("was"))
 	print("tornado-gpu %s parts: funnel %+.3f wall %+.3f debris %+.3f ms" % [nm, parts["funnel"], parts["wall"], parts["debris"]])
+	root.size = old
+	tag.visible = true
+
+
+func _time_gpu_base(fp: Dictionary, nm: String, tag: Label) -> void:
+	var rid := root.get_viewport_rid()
+	RenderingServer.viewport_set_measure_render_time(rid, true)
+	var old := root.size
+	root.size = Vector2i(1920, 1080)
+	tag.visible = false
+	var on_ms: Array = []
+	var off_ms: Array = []
+	for rep in 12:
+		for state in [true, false]:
+			_set_base(fp if state else {})
+			for _f in 8:
+				await process_frame
+			var acc := 0.0
+			for _f in 12:
+				await process_frame
+				acc += RenderingServer.viewport_get_measured_render_time_gpu(rid)
+			(on_ms if state else off_ms).append(acc / 12.0)
+	_set_base(fp)
+	var diffs: Array = []
+	for k in on_ms.size():
+		diffs.append(float(on_ms[k]) - float(off_ms[k]))
+	diffs.sort()
+	on_ms.sort()
+	off_ms.sort()
+	print("storm-base-gpu %s tier %d: on %.3f ms off %.3f ms; paired difference median %+.3f (%+.3f .. %+.3f), 12 alternations at 1920x1080" % [
+		nm, _tier, on_ms[6], off_ms[6], (float(diffs[5]) + float(diffs[6])) * 0.5, diffs[1], diffs[10]])
 	root.size = old
 	tag.visible = true

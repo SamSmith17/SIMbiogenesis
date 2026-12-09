@@ -16589,6 +16589,12 @@ reaches the simulation. No look yet, and nothing is damaged (the user's call).
   scud, a ragged rim), helical bands on the funnel, log-spiral debris sheets, 700 whirling flecks (`tornado_bits.gdshader`, on the
   cosmetic clock), a haze cap so it shows at 5 km; all parts turn counter-clockwise. +1.0 ms at 800 m, +2.4 ms inside the
   debris. Still weak: the wall cloud reads as a floating dark disc (the sky has no dark storm base over it), lobes look like clay.
+- **A dark storm base** (2026-12-09, Fable): `StormBase` (pure, core/storms/storm_base.gd) gives the footprint of the nearest
+  supercell (11 x 9 km, rain core left of the motion) or squall line (a 45 km band behind the bowed front); CloudSkyDriver
+  publishes it as the globals `storm_base_a/b/c` (project.godot) and `cl_storm_base()` (sky_clouds.gdshaderinc) draws a dark
+  textured shell at 1000 m in front of every layer and tower, with a rain curtain and a squall line's wall; the cubemap only
+  dims. Strength 0 = no code runs (pixel-identical sky). Known weak: close to a tornado in the world the thunderstorm hazard's
+  fog hides the sky; too closed (no bright break); horizon gap too bright; soft texture; no ground shadow.
 - The shelf cloud's second trial (displaced surface traced through the noise volume) read right at 4 km and not at 2 km; it is
   saved as plans/reference/F-048/trials/5b_shelf_v2.patch.
 - The shelf cloud (5b) was tried as an analytic surface in the sky (right shape, plastic close up) and set aside by the user;

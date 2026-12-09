@@ -172,9 +172,15 @@ func run(main: Node, _harness: Node) -> Dictionary:
 	var hidden := _layers()
 	for cl in hidden:
 		(cl as CanvasLayer).visible = false
-	for m: Array in [[-25.0, "m25"], [-3.0, "m03"]]:
+	for m: Array in [[-25.0, "m25"], [-10.0, "m10"], [-3.0, "m03"], [4.0, "p04"]]:
 		await _go(main, drv, arrive + float(m[0]) / 60.0, 2.5)
 		await _frames(tree, 20)
+		if str(m[1]) == "m03":
+			# The line's dark base (StormBase) stands in the sky to the west, not yet overhead.
+			var sb: Dictionary = (drv.call("state") as Dictionary).get("storm_base", {})
+			_ok(not sb.is_empty() and int(sb.get("shape", -1)) == StormBase.SHAPE_LINE
+				and StormBase.cover_at(sb, site.x, site.y) == 0.0 and StormBase.cover_at(sb, site.x - 15000.0, site.y) > 0.9,
+				"the line's dark base is in the sky behind its front, not yet over the site")
 		var img := vp.get_texture().get_image()
 		var path := "%s/squall_%s.png" % [OUT, m[1]]
 		img.save_png(path)
@@ -197,6 +203,7 @@ func run(main: Node, _harness: Node) -> Dictionary:
 	_ok(_read(main) == day_read, "with the line gone the weather is the day's own again")
 	_ok(absf(_sun(main) - day_solar) < 0.05, "and so is the sun")
 	_ok(_cells(drv, "deck").size() == day_cells, "and the sky's towers")
+	_ok(((drv.call("state") as Dictionary).get("storm_base", {}) as Dictionary).is_empty(), "and no storm base is left in the sky")
 
 	xw.call("set_storm_events", kept)
 	gr.set("extreme_weather_enabled", was)
