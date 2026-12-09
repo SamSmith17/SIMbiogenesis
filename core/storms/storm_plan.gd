@@ -222,11 +222,14 @@ static func _refine_eye(ev: Dictionary, site: Vector2, out: Dictionary, step_h: 
 	if not is_finite(c0):
 		return
 	var rm := float(ev["radius_m"])
+	# A real storm's size changes along its track (`life`): the window takes its widest.
+	var life: Variant = ev.get("life")
+	if life is Array:
+		for e in life as Array:
+			rm = maxf(rm, float((e as Array)[2]))
 	var win := 3.0 * rm / maxf(speed_ms(ev), 0.5) / 3600.0 + 2.0 * step_h
 	var t_a := maxf(c0 - win, StormEvent.start_h(ev))
 	var t_b := minf(c0 + win, StormEvent.end_h(ev))
-	var has_eye := smoothstep(StormEvent.HUR_EYE_FROM_MS, StormEvent.HUR_EYE_FULL_MS, float(ev["peak_ms"])) > 0.5
-	var re := StormEvent.HUR_EYE_R * rm
 	var best := INF
 	var bh := c0
 	var best_w := float(out["peak_wind_ms"]) if bool(out["hits"]) else -1.0
@@ -240,7 +243,9 @@ static func _refine_eye(ev: Dictionary, site: Vector2, out: Dictionary, step_h: 
 		if d < best:
 			best = d
 			bh = h
-		if has_eye and d < re:
+		var evh := StormEvent.with_life(ev, h)
+		var has_eye := smoothstep(StormEvent.HUR_EYE_FROM_MS, StormEvent.HUR_EYE_FULL_MS, float(evh["peak_ms"])) > 0.5
+		if has_eye and d < StormEvent.HUR_EYE_R * float(evh["radius_m"]):
 			if not is_finite(float(out["eye_from"])):
 				out["eye_from"] = h
 			out["eye_to"] = h
@@ -427,20 +432,47 @@ static func words(ev: Dictionary, site: Vector2) -> String:
 		"gust": UnitsPref.speed(float(s["peak_gust_ms"]))})
 
 
-static var _sum_key := ""
+## One storm's summary is kept by its id until the record or the site changes (a drawn timeline asks
+## every frame; sampling the field is not free: a hurricane's is ~50 ms, a tornado's ~12).
 static var _sum_cache: Dictionary = {}
+## How many summaries the last summaries() call left for a later one (a budget stopped it).
+static var pending := 0
 
 
-## summary() of every record, {id: summary}, kept until the list or the site
-## changes (a drawn timeline asks every frame; sampling the field is not free).
-static func summaries(events: Array, site: Vector2) -> Dictionary:
-	var key := "%d|%d|%d" % [hash(events), roundi(site.x / 50.0), roundi(site.y / 50.0)]
-	if key == _sum_key:
-		return _sum_cache
+## summary() of every record, {id: summary}. With a window (from_h .. to_h, absolute hours: a storm
+## whose track is wholly outside it is not summarised and has no entry) and a budget (microseconds:
+## at least one is made per call, then it stops once the budget is spent, and `pending` says how many
+## are left), a world with many storms years apart costs only what is on screen.
+static func summaries(events: Array, site: Vector2, from_h: float = -INF, to_h: float = INF, budget_us: int = 0) -> Dictionary:
+	var skey := "%d|%d" % [roundi(site.x / 50.0), roundi(site.y / 50.0)]
 	var out := {}
+	var todo: Array = []
+	var live := {}
 	for e in events:
 		var ev := e as Dictionary
-		out[str(ev.get("id", ""))] = summary(ev, site)
-	_sum_key = key
-	_sum_cache = out
+		var id := str(ev.get("id", ""))
+		live[id] = true
+		if ev.has("track") and (StormEvent.end_h(ev) < from_h or StormEvent.start_h(ev) > to_h):
+			continue
+		var sig := hash(ev)
+		var c: Variant = _sum_cache.get(id)
+		if c != null and int((c as Dictionary)["sig"]) == sig and str((c as Dictionary)["site"]) == skey:
+			out[id] = (c as Dictionary)["sum"]
+		else:
+			todo.append([id, ev, sig])
+	pending = 0
+	var t0 := Time.get_ticks_usec()
+	for i in todo.size():
+		if budget_us > 0 and i > 0 and Time.get_ticks_usec() - t0 > budget_us:
+			pending = todo.size() - i
+			break
+		var item: Array = todo[i]
+		var sm := summary(item[1], site)
+		_sum_cache[item[0]] = {"sig": item[2], "site": skey, "sum": sm}
+		out[item[0]] = sm
+	# Records that are gone take their summaries with them.
+	if _sum_cache.size() > live.size() + 64:
+		for k: String in _sum_cache.keys():
+			if not live.has(k):
+				_sum_cache.erase(k)
 	return out

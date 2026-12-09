@@ -2005,9 +2005,10 @@ var _storm_hits: Array = []             # [{id, x0, x1, y0, y1}] in track pixels
 var _storm_tip_on := false
 
 
-func _storm_refresh() -> void:
+func _storm_refresh(win_start : float = -INF, span : float = INF) -> void:
 	var now := Time.get_ticks_msec()
-	if now - _storm_ms < 500:
+	# Twice a second; at once again while a budget left storms unsummarised.
+	if now - _storm_ms < (120 if StormPlan.pending > 0 else 500):
 		return
 	_storm_ms = now
 	var xw := get_node_or_null("/root/ExtremeWeather")
@@ -2017,7 +2018,9 @@ func _storm_refresh() -> void:
 	var storms: Array = xw.call("storm_events")
 	_storm_on = bool(xw.call("is_enabled"))
 	_storm_site = SiteCentre.xz(_main)
-	_storm_sums = StormPlan.summaries(storms, _storm_site) if not storms.is_empty() else {}
+	# Only the storms whose track is on screen are summarised, a few milliseconds at a time: a world
+	# with dozens of storms years apart (Storms to come) must not sample them all in one frame.
+	_storm_sums = StormPlan.summaries(storms, _storm_site, win_start, win_start + span, 6000) if not storms.is_empty() else {}
 	_storm_events = storms
 	# The wildfires (F-048 slice 8a) ride the same band: a record of kind "wildfire", its own colour.
 	var fires: Array = xw.call("wildfires") if xw.has_method("wildfires") else []
@@ -2061,7 +2064,7 @@ static func _is_fire(ev : Dictionary) -> bool:
 
 
 func _draw_storm_bands(lane_y : float, win_start : float, span : float, w : float, fnt : Font) -> void:
-	_storm_refresh()
+	_storm_refresh(win_start, span)
 	_storm_hits.clear()
 	if _storm_events.is_empty() or w <= 0.0 or span <= 0.0:
 		return

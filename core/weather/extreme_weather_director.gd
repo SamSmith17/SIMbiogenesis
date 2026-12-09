@@ -377,6 +377,79 @@ func add_storm_event(raw: Dictionary) -> Dictionary:
 	return ev.duplicate(true)
 
 
+## --- generated disasters (F-048 slice 11) -----------------------------------------
+
+## How many more of each list a generator may fill: the lists' own caps less what the player put there
+## (their own storms, real ones, anything not generated).
+func generated_room() -> Dictionary:
+	_resolve_main()
+	_load_storms()
+	_load_fires()
+	_load_floods()
+	return {"storm": StormEvent.MAX_EVENTS - _count_not_generated(_storms),
+		"wildfire": WildfireEvent.MAX - _count_not_generated(_fires),
+		"flood": FloodEvent.MAX - _count_not_generated(_floods)}
+
+
+static func _count_not_generated(list: Array) -> int:
+	var n := 0
+	for e: Variant in list:
+		if str((e as Dictionary).get("source", "")) != "generated":
+			n += 1
+	return n
+
+
+static func _not_generated(list: Array) -> Array:
+	return list.filter(func(e: Dictionary) -> bool: return str(e.get("source", "")) != "generated")
+
+
+## Puts a batch of generated disasters in the world, replacing the earlier generated ones in the three
+## lists and never touching anything else. `list` = [{type "storm" | "wildfire" | "flood", record, at_h}].
+## Each list is written ONCE (one save, one invalidate). Returns {added, left_out, storm, wildfire, flood}:
+## what does not fit (the soonest are kept) is counted in left_out.
+func add_generated(list: Array) -> Dictionary:
+	var room := generated_room()
+	var keep := {"storm": _not_generated(_storms), "wildfire": _not_generated(_fires), "flood": _not_generated(_floods)}
+	var had_generated := _storms.size() != (keep["storm"] as Array).size()
+	had_generated = had_generated or _fires.size() != (keep["wildfire"] as Array).size()
+	had_generated = had_generated or _floods.size() != (keep["flood"] as Array).size()
+	var items := list.duplicate()
+	items.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a.get("at_h", 0.0)) < float(b.get("at_h", 0.0)))
+	var out := {"added": 0, "left_out": 0, "storm": 0, "wildfire": 0, "flood": 0}
+	for it: Dictionary in items:
+		var t := str(it.get("type", ""))
+		if not keep.has(t) or not (it.get("record") is Dictionary):
+			continue
+		if int(out[t]) >= int(room[t]):
+			out["left_out"] = int(out["left_out"]) + 1
+			continue
+		(keep[t] as Array).append((it["record"] as Dictionary).duplicate(true))
+		out[t] = int(out[t]) + 1
+		out["added"] = int(out["added"]) + 1
+	if int(out["added"]) > 0 or had_generated:
+		set_storm_events(keep["storm"])
+		set_wildfires(keep["wildfire"])
+		set_floods(keep["flood"])
+	return out
+
+
+## Takes every generated disaster out of the world. How many went.
+func clear_generated() -> int:
+	_resolve_main()
+	_load_storms()
+	_load_fires()
+	_load_floods()
+	var st := _not_generated(_storms)
+	var fi := _not_generated(_fires)
+	var fl := _not_generated(_floods)
+	var n := (_storms.size() - st.size()) + (_fires.size() - fi.size()) + (_floods.size() - fl.size())
+	if n > 0:
+		set_storm_events(st)
+		set_wildfires(fi)
+		set_floods(fl)
+	return n
+
+
 func remove_storm_event(id: String) -> bool:
 	var list := storm_events().filter(func(e: Dictionary) -> bool: return e["id"] != id)
 	if list.size() == _storms.size():

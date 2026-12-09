@@ -15,6 +15,9 @@ signal map_ready(id: String)
 const NODE_NAME := "Floods"
 ## Water this deep stops a person, m (an ESTIMATE: ankle to shin; NWS "turn around, don't drown" is 6 in).
 const WALK_STOP_M := 0.15
+## A flood is worked out only while the clock is within this many hours of it, or it is asked for
+## (want()): a world with many generated floods years apart must not solve them all at load.
+const IN_PLAY_H := 72.0
 
 class Job extends RefCounted:
 	var result := {}
@@ -22,6 +25,7 @@ class Job extends RefCounted:
 
 var _floods := {}
 var _main: Node = null
+var _wanted := {}
 var _land := {}
 var _land_sig := ""
 var _land_task := -1
@@ -68,6 +72,20 @@ func set_events(list: Array, main: Node) -> void:
 	set_process(_busy())
 
 
+## Asks for one to be worked out whatever the clock says (the panel's Watch).
+func want(id: String) -> void:
+	if _floods.has(id):
+		_wanted[id] = true
+		set_process(true)
+
+
+func _in_play(ev: Dictionary, id: String) -> bool:
+	var now_h := _now_h()
+	if _wanted.has(id) or not is_finite(now_h):
+		return true
+	return now_h >= FloodEvent.start_h(ev) - IN_PLAY_H and now_h <= FloodEvent.end_h(ev) + IN_PLAY_H
+
+
 func _drop(id: String) -> void:
 	if not _floods.has(id):
 		return
@@ -79,6 +97,7 @@ func _drop(id: String) -> void:
 		(sf as Node).get_parent().remove_child(sf as Node)
 		(sf as Node).queue_free()
 	_floods.erase(id)
+	_wanted.erase(id)
 
 
 func _busy() -> bool:
@@ -134,7 +153,7 @@ func _process(delta: float) -> void:
 		var f: Dictionary = _floods[id]
 		match str(f["status"]):
 			"waiting":
-				if _land.is_empty():
+				if _land.is_empty() or not _in_play(f["ev"], id):
 					continue
 				if int(_land.get("ns", 0)) == 0:
 					f["status"] = "no_streams"
@@ -177,6 +196,11 @@ func _on_drainage_changed() -> void:
 ## Starts the land when the drainage is there and none is made (or it is stale).
 func _start_land(delta: float) -> void:
 	if _land_task >= 0 or _main == null or not is_instance_valid(_main) or _floods.is_empty():
+		return
+	var any := false
+	for fid: String in _floods:
+		any = any or _in_play((_floods[fid] as Dictionary)["ev"], fid)
+	if not any:
 		return
 	_fetch_wait += delta
 	if _fetch_wait < 0.25:

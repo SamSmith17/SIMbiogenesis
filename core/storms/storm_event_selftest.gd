@@ -7,7 +7,7 @@ extends SceneTree
 ## ways), what it does at a point, and the CONTRACT with the weather: with no
 ## storm every number is the same bits, in one every reader sees the same storm.
 
-const EXPECTED_CHECKS := 183
+const EXPECTED_CHECKS := 202
 const H0 := 17758000.0
 
 var WS: GDScript = null
@@ -28,6 +28,7 @@ func _initialize() -> void:
 	_test_tornado()
 	_test_hurricane()
 	_test_cloudburst()
+	_test_life()
 	StormOverlay.clear()
 	MicroclimateCorrections.clear()
 	WS.set("now_unix_override", -1.0)
@@ -557,6 +558,20 @@ func _hur(over: Dictionary = {}) -> Dictionary:
 	return StormPlan.make(c, Vector2.ZERO)
 
 
+## The strongest wind within 2 radii of where the storm's centre is at h.
+func _wmax_about(ev: Dictionary, h: float, rm: float) -> float:
+	var st := StormEvent.state_at(ev, h)
+	var best := 0.0
+	var gx := -2.0 * rm
+	while gx <= 2.0 * rm:
+		var gz := -2.0 * rm
+		while gz <= 2.0 * rm:
+			best = maxf(best, (StormEvent.field_at(ev, float(st["x"]) + gx, float(st["z"]) + gz, h)["wind"] as Vector2).length())
+			gz += 2000.0
+		gx += 2000.0
+	return best
+
+
 func _wmax(ev: Dictionary, h: float, rm: float) -> float:
 	var best := 0.0
 	var gx := -2.0 * rm
@@ -680,3 +695,57 @@ func _test_cloudburst() -> void:
 	var a := StormEvent.field_at(ev, 3000.0, 1000.0, H0 + 1.0)
 	StormEvent.field_at(ev, 0.0, 0.0, H0 - 4.0)
 	_ok(StormEvent.field_at(ev, 3000.0, 1000.0, H0 + 1.0)["rain_mmh"] == a["rain_mmh"], "scrub purity")
+
+
+## A real storm's changes of strength (F-048 slice 10): the optional `life` key.
+func _test_life() -> void:
+	# Records with no life keep every number's bits: a frozen hash taken from the code before it existed.
+	_ok(StormFieldHash.value() == 2385306449, "no life: field_at and cells_at are the same bits", StormFieldHash.value())
+	var tr: Array = StormEvent.straight_track(H0, 0.0, 0.0, 270.0, 5.0, 100000.0)
+	var h_a := H0 - 4.0
+	var h_b := H0 + 4.0
+	var life: Array = [[h_a, 30.0, 40000.0], [H0, 80.0, 20000.0], [h_b, 50.0, 30000.0]]
+	var ev := StormEvent.clean({"kind": "hurricane", "radius_m": 30000.0, "peak_ms": 80.0, "track": tr, "life": life})
+	_ok(ev.has("life") and (ev["life"] as Array).size() == 3, "a hurricane keeps its life")
+	_ok(not StormEvent.clean({"kind": "tornado", "track": tr, "life": life}).has("life"), "a kind that has no life drops it")
+	_ok(not StormEvent.clean({"kind": "hurricane", "track": tr, "life": [[1.0, 30.0, 20000.0]]}).has("life"), "one entry is no life")
+	var junk := StormEvent.clean({"kind": "hurricane", "track": tr, "life": [[h_b, 30.0, 20000.0], [h_a, 40.0, 30000.0],
+		[NAN, 1.0, 2.0], ["x", 1, 2], [h_b + 1.0, 500.0, 5.0e6], [h_b + 2.0, 40.0, 30000.0], 7]})
+	_ok(junk.has("life") and (junk["life"] as Array).size() == 3, "junk, backwards and non-finite entries are dropped", junk.get("life"))
+	_near(float((junk["life"] as Array)[1][1]), 95.0, 0.001, "a life's wind is held to the kind's limit")
+	_near(float((junk["life"] as Array)[1][2]), 120000.0, 0.001, "a life's radius is held to the kind's limit")
+	var many: Array = []
+	for i in 300:
+		many.append([H0 + float(i), 40.0, 30000.0])
+	_ok((StormEvent.clean({"kind": "hurricane", "track": tr, "life": many})["life"] as Array).size() == StormEvent.MAX_LIFE,
+		"a life is capped")
+	# Linear in time between entries, held outside.
+	var at := StormEvent.with_life(ev, H0 - 2.0)
+	_near(float(at["peak_ms"]), 55.0, 0.001, "peak halfway up the first leg")
+	_near(float(at["radius_m"]), 30000.0, 0.001, "radius halfway down the first leg")
+	_near(float(StormEvent.with_life(ev, H0 + 2.0)["peak_ms"]), 65.0, 0.001, "peak halfway down the second leg")
+	_near(float(StormEvent.with_life(ev, h_a - 100.0)["peak_ms"]), 30.0, 0.001, "held before the first entry")
+	_near(float(StormEvent.with_life(ev, h_b + 100.0)["radius_m"]), 30000.0, 0.001, "held after the last entry")
+	_ok(StormEvent.with_life(_hur(), H0) == _hur() and not StormEvent.with_life(_hur(), H0).has("life"), "no life: with_life is the record")
+	# The field follows it: the same spot is windier at the peak than when it was weak.
+	var w_weak := _wmax_about(ev, H0 - 3.9, 40000.0)
+	var w_peak := _wmax_about(ev, H0, 20000.0)
+	_ok(w_peak > w_weak + 30.0, "stronger at the peak of its life than at the start", [w_weak, w_peak])
+	_ok(absf(w_peak - 80.0) <= 80.0 * 0.05, "the wind at the peak is the life's peak, within 5 %", w_peak)
+	_ok(w_weak >= 27.0 and w_weak <= 36.0, "the wind at the start is the life's start", w_weak)
+	# The sea reads it too.
+	var c0 := StormEvent.state_at(ev, H0)
+	var c1 := StormEvent.state_at(ev, H0 - 3.9)
+	var wv := StormSea.waves(ev, float(c0["x"]) + 40000.0, float(c0["z"]), H0, Vector2(0.0, 1.0))
+	var wv0 := StormSea.waves(ev, float(c1["x"]) + 40000.0, float(c1["z"]), H0 - 3.9, Vector2(0.0, 1.0))
+	_ok(not wv.is_empty() and not wv0.is_empty() and absf(float(wv["hs"]) - float(wv0["hs"])) > 0.3, "the waves follow the life (the radius and wind it has then)",
+		[wv.get("hs"), wv0.get("hs")])
+	# Same as the record's own numbers with a life that is flat.
+	var flat := ev.duplicate(true)
+	flat["life"] = [[h_a, 80.0, 20000.0], [h_b, 80.0, 20000.0]]
+	var plain := ev.duplicate(true)
+	plain.erase("life")
+	plain["peak_ms"] = 80.0
+	plain["radius_m"] = 20000.0
+	_ok(var_to_str(StormEvent.field_at(flat, 25000.0, 7000.0, H0 - 1.0)) == var_to_str(StormEvent.field_at(plain, 25000.0, 7000.0, H0 - 1.0)),
+		"a flat life is the same field as no life")

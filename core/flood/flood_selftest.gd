@@ -5,7 +5,7 @@ extends SceneTree
 ## the surface's mesh, the shader files read as text, and the timing.
 ##   Godot --headless --path . --script core/flood/flood_selftest.gd   (--import first)
 
-const EXPECTED_CHECKS := 70
+const EXPECTED_CHECKS := 84
 const H0 := 17758000.0
 
 var _n := 0
@@ -28,6 +28,7 @@ func _initialize() -> void:
 	_test_stage_river()
 	_test_stage_rain()
 	_test_gauge()
+	_test_gauge_peaks()
 	_test_surface_and_shaders()
 	_test_hazard()
 	_test_plan()
@@ -372,3 +373,49 @@ func _test_timing() -> void:
 	print("flood timing: n=601 land %.0f ms (ns %d), stages %.0f ms, mesh %.0f ms (%d chunks)" % [
 		float(t1 - t0) / 1000.0, int(land["ns"]), float(t2 - t1) / 1000.0, float(t3 - t2) / 1000.0, chunks.size()])
 	_ck("a 601x601 solve finishes", not map.is_empty() and chunks.size() > 0)
+
+
+## The gauge's yearly peaks, from lines copied from the live NWIS answer for 08074598 (Whiteoak Bayou
+## at Main St, Houston) on 2026-12-08: the "#" notes, the header, the field-width row, tab separated.
+func _test_gauge_peaks() -> void:
+	var head := "#
+# U.S. Geological Survey
+# This file contains the annual peak streamflow data.
+#
+" 		+ "agency_cd	site_no	peak_dt	peak_tm	peak_va	peak_cd	gage_ht	gage_ht_cd	year_last_pk	ag_dt	ag_tm	ag_gage_ht	ag_gage_ht_cd
+" 		+ "5s	15s	10d	6s	8s	33s	8s	27s	4s	10d	6s	8s	27s
+"
+	var rows := "USGS	08074598	1993-03-01				19.22						
+" 		+ "USGS	08074598	1993-11-16				14.94						
+" 		+ "USGS	08074598	1998-09-11				32.75						
+" 		+ "USGS	08074598	2000-05-20				12.12						
+" 		+ "USGS	08074598	2001-06-09				38.59						
+" 		+ "USGS	08074598	2001-12-12				18.30						
+"
+	var peaks := StreamGauge.parse_peaks(head + rows)
+	_ck("the peaks parser reads every row with a stage", peaks.size() == 6, str(peaks.size()))
+	_ck("a peak's date and stage", str((peaks[4] as Dictionary)["date"]) == "2001-06-09" and absf(float((peaks[4] as Dictionary)["stage_ft"]) - 38.59) < 1e-9)
+	_ck("a blank time is kept blank", str((peaks[0] as Dictionary)["time"]).is_empty())
+	var with_time := StreamGauge.parse_peaks(head + "USGS	08074598	2017-08-27	13:30			41.20						
+")
+	_ck("a time is read", with_time.size() == 1 and str((with_time[0] as Dictionary)["time"]) == "13:30")
+	var odd := StreamGauge.parse_peaks(head + "USGS	08074598	1993-00-00				19.22						
+"
+		+ "USGS	08074598	1994-10-17										
+" + "USGS	08074598	1995-12-18				-999999						
+")
+	_ck("an unknown day, a blank stage and no-data are left out", odd.is_empty(), str(odd))
+	_ck("junk gives nothing", StreamGauge.parse_peaks("<html>nothing</html>").is_empty() and StreamGauge.parse_peaks("").is_empty())
+	var top := StreamGauge.biggest(peaks, "", 3)
+	_ck("the biggest are highest first", top.size() == 3 and str((top[0] as Dictionary)["date"]) == "2001-06-09"
+		and str((top[1] as Dictionary)["date"]) == "1998-09-11" and str((top[2] as Dictionary)["date"]) == "1993-03-01")
+	var since := StreamGauge.biggest(peaks, "1999-01-01", 8)
+	_ck("only since the 15-minute record begins", since.size() == 3 and str((since[0] as Dictionary)["date"]) == "2001-06-09", str(since.size()))
+	_ck("peaks_url carries only the gauge number", StreamGauge.peaks_url("08074598") == "https://nwis.waterdata.usgs.gov/nwis/peak?site_no=08074598&agency_cd=USGS&format=rdb")
+	var w := StreamGauge.flood_window("2017-08-27")
+	_ck("two days before to five days after", str(w["start"]) == "2017-08-25" and str(w["end"]) == "2017-09-01", str(w))
+	var w2 := StreamGauge.flood_window("2024-03-01", 2, 5)
+	_ck("across a leap day", str(w2["start"]) == "2024-02-28" and str(w2["end"]) == "2024-03-06", str(w2))
+	_ck("a bad date has no window", StreamGauge.flood_window("soon").is_empty())
+	_ck("that window's iv url asks for the days", StreamGauge.iv_url("08074598", str(w["start"]), str(w["end"])).contains("startDT=2017-08-25T00:00&endDT=2017-09-01T23:59"))
+	_ck("a window's readings make a flood the same way (the existing rows)", not bool(StreamGauge.stage_rows([])["ok"]))

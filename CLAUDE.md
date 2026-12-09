@@ -1927,6 +1927,18 @@ Godot.exe.exe --headless --path . --script core/flood/flood_selftest.gd
 # A river flood on a real world (WINDOWED, sandbox; also on mtvernon): the panel's Add, build times, drawn level == level_at, people
 # stopping, scrub, removal; shots before / at the top / after, from a low bank, and the map:
 #   tools\harness.ps1 -World walton -RunScript res://tools/checks/flood_check.gd -Label flood -Timeout 900
+# Real storms (offline - StormArchive over the shipped index: near / famous / make, moved here and on the real day, hurricanes
+# whose wind and size follow the best track). EXPECTED_CHECKS (100); --import first:
+Godot.exe.exe --headless --path . --script core/storms/storm_archive_selftest.gd
+# The same with REAL clicks (WINDOWED, sandbox, network for the river gauge): Michael moved here, the wind at the eyewall, the best
+# near storm on its real day, a real flood from the nearest gauge with a record:
+#   tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/real_storms_check.gd -Label real_storms -UserArgs @("--window-size=1280x720") -Timeout 900
+# Storms to come (offline - StormRates at four places, StormGenerator: long-run counts, months, the same year whatever the span,
+# a higher setting keeping the lower one's, records clean, no real names). EXPECTED_CHECKS (142); --import first:
+Godot.exe.exe --headless --path . --script core/storms/storm_generator_selftest.gd
+# The same with REAL clicks (WINDOWED, sandbox): Make them, Go to, Other storms, Clear them, the player's own storm kept, the cost of
+# a full list:
+#   tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/storms_to_come_check.gd -Label storms_to_come -UserArgs @("--window-size=1280x720") -Timeout 900
 # A hurricane over the Newport Coast world (WINDOWED, sandbox): both eyewalls with the wind turned round, a calm open eye, the
 # pressure, surge and waves, all gone with the storm:
 #   tools\harness.ps1 -World newport -RunScript res://tools/checks/hurricane_check.gd -Label hurricane -Timeout 900
@@ -16471,7 +16483,7 @@ ONLY: no energy, people, water, snowpack or sim path reads any of it (the selfte
   the veil and tint, thumbnails / other private studios opting out, sound, water surfaces under ice.
 - Gates: `core/weather/winter_look_selftest.gd` (203) and `tools/checks/winter_look_check.gd` (Validation list).
 
-## Storms with a place and a path (core/storms/, F-048 slices 2, 3, 5a, 6a, 7a)
+## Storms with a place and a path (core/storms/, F-048 slices 2, 3, 5a, 6a, 7a, 10, 11)
 
 A hazard is one set of numbers for the site; a tornado or an eyewall is an object. This is the record for it and how it
 reaches the simulation. No look yet, and nothing is damaged (the user's call).
@@ -16529,6 +16541,32 @@ reaches the simulation. No look yet, and nothing is damaged (the user's call).
     storm has passed, on the player's own speed change, a scrub or `stop()`, and always gives the speed back.
   - Timeline: a band on the clips lane (at least `STORM_MIN_PX` 10 px), hover = the sentence, click = just before it, right
     click = Go to / Watch / Remove; dimmed while extreme weather is off.
+- **Real storms** (slice 10; Settings -> Extreme Weather -> Real storms, `RealStormsPanel`): `StormArchive` (pure) reads
+  `core/storms/data/storm_index.dat` (2 MB, committed, its own line in `GAME_INCLUDE`): every US tornado since 1950 (SPC) and every
+  tropical cyclone (HURDAT2, IBTrACS). Rebuild it with `python tools/storms/build_storm_index.py` (downloads to the gitignored
+  `tools/storms/cache/`).
+  - `near(lat, lon)`, `famous()`, `make(id, site, {mode, arrives_abs_h, name})` -> {record, notes}. `replay` = the real track at the
+    real hour; `transplant` = moved so its strongest landfall (or point) is over the site.
+  - A hurricane record may carry `life` [[abs_h, peak_ms, radius_m]...], read only through `StormEvent.with_life`. Without it every
+    number is the same bits (`tools/diag/storm_field_hash.gd`).
+  - `StormFamous` holds pointers only (a date and a place, a name and a year). A tornado's PATH must pass within 30 km of its place:
+    the strongest one near by that day gave Tuscaloosa another town's EF5. The two derechos are written by hand.
+  - Estimates: a tornado's wind is the middle of its rating, its path is straight; eyewall size where not recorded (Willoughby 2006);
+    all rain.
+- **Storms to come** (slice 11; `StormsToComePanel`, under the Flood block):
+  - `StormRates.rates(lat, lon, profile)` = how often each kind comes, per year, with its source: tornadoes and tropical
+    cyclones counted in the index (a tornado in the smallest circle of `RATE_R_KM` holding `RATE_ENOUGH`, scaled to "passes
+    within 15 km"); derechos, cloudbursts, floods and wildfires as a SHARE of the site's own warnings (estimates), else a table
+    by risk level. Unknown = 0, said so.
+  - `StormGenerator.plan(site, rates, from_h, years, opts)`: a year's draw depends only on (site, seed, kind, year), so 1 year
+    and 10 agree; `times` thins a draw made at 50x, so a higher setting keeps the lower one's. Tornadoes and hurricanes are
+    ANALOGS of real ones near by (`StormArchive.make` mode "analog"), labelled by month and year, never the real name.
+  - `ExtremeWeather.add_generated` / `clear_generated` / `generated_room`: source "generated" in the three lists, the player's
+    own never touched; the caps (64 storms, 8 fires, 8 floods) keep the soonest.
+  - Generated ones are left out of the Storms, Wildfire and Flood lists; the block lists the next six with Go to.
+  - Cost: StormOverlay rejects a read outside every storm's own window; `StormPlan.summaries` caches per storm and takes a
+    window and a budget (the timeline asks for what is on screen); WildfireRuntime / FloodRuntime work out only events within
+    `IN_PLAY_H` 72 h of the clock or asked for (`want`).
 - Not done: the shelf cloud (5b; near towers are cut off where they meet the deck at 3 min out), the wall cloud, funnel and debris (6b), the eyewall (7b; from the eye only a few separate towers show), fallen trees (damage comes later), a Stop button while watching, storms sent to multiplayer guests.
 
 ## Wildfires (core/wildfire/, F-048 slice 8a)
@@ -16568,6 +16606,8 @@ scrubs. Water level = the cell's bed + its stage, or the backwater if higher. No
 - **`FloodRuntime`** (Main child "Floods"), **`FloodSurface`** (chunks that never change; a texel a segment moves them; WaterLook's
   FLOOD surface, muddy), **`FloodOverlay`** (deepest water). `StreamGauge` / `StreamGaugeFetch` = NWIS (its live rows say `uv`,
   not `iv`), network kind `stream_gauge`.
+- **A real flood** (slice 10): the panel lists the biggest floods of the nearest gauge with at least `PEAK_ENOUGH` of them (a tidal
+  gauge 2 km nearer had one useless entry) and lays that week's rise on this site's own main stream.
 - The hazard is `flooding` (water at or near the site); people stop at water over `WALK_STOP_M`. New storm kind `cloudburst`.
 - With no mapped river the main river is the biggest catchment and its biggest feeders. Wave speed, runoff share, Manning n and
   normal depth are estimates.

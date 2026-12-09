@@ -29,6 +29,10 @@ static var _x := 0.0
 static var _z := 0.0
 static var _t0 := INF
 static var _t1 := -INF
+## Each storm's own window, so an hour that is inside the span of the list but outside every storm
+## (a world with storms years apart) costs a few comparisons and not a field per storm.
+static var _starts := PackedFloat64Array()
+static var _ends := PackedFloat64Array()
 static var _memo_h := NAN
 static var _memo: Dictionary = {}
 
@@ -52,9 +56,15 @@ static func set_events(events: Array, site: Vector2) -> void:
 	_z = site.y if is_finite(site.y) else 0.0
 	_t0 = INF
 	_t1 = -INF
+	_starts = PackedFloat64Array()
+	_ends = PackedFloat64Array()
 	for e: Dictionary in _events:
-		_t0 = minf(_t0, StormEvent.start_h(e))
-		_t1 = maxf(_t1, StormEvent.end_h(e))
+		var a := StormEvent.start_h(e)
+		var b := StormEvent.end_h(e)
+		_starts.append(a)
+		_ends.append(b)
+		_t0 = minf(_t0, a)
+		_t1 = maxf(_t1, b)
 	idle = _events.is_empty()
 	has_sea = false
 	slow = not _events.is_empty()
@@ -84,8 +94,11 @@ static func field(abs_h: float) -> Dictionary:
 	if abs_h == _memo_h:
 		return _memo
 	var best := StormEvent.calm()
-	for e: Dictionary in _events:
-		var f := StormEvent.field_at(e, _x, _z, abs_h)
+	for i in _events.size():
+		# Outside its own window a storm is calm (state_at: not active): the same answer, unasked.
+		if abs_h < _starts[i] or abs_h > _ends[i]:
+			continue
+		var f := StormEvent.field_at(_events[i], _x, _z, abs_h)
 		if _reach(f) > _reach(best):
 			best = f
 	_memo_h = abs_h
@@ -132,8 +145,10 @@ static func cells(abs_h: float, at: Vector2) -> Array:
 	var out: Array = []
 	if idle or abs_h < _t0 or abs_h > _t1:
 		return out
-	for e: Dictionary in _events:
-		out.append_array(StormEvent.cells_at(e, abs_h, at))
+	for i in _events.size():
+		if abs_h < _starts[i] or abs_h > _ends[i]:
+			continue
+		out.append_array(StormEvent.cells_at(_events[i], abs_h, at))
 	if out.size() > CloudDeck.MAX_CELLS:
 		out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 			return Vector2(float(a["x_m"]), float(a["z_m"])).distance_squared_to(at) \
@@ -149,7 +164,10 @@ static func sea_field(abs_h: float) -> Dictionary:
 		return {}
 	var best := {}
 	var bd := INF
-	for e: Dictionary in _events:
+	for i in _events.size():
+		if abs_h < _starts[i] or abs_h > _ends[i]:
+			continue
+		var e: Dictionary = _events[i]
 		if not StormEvent.makes_sea(str(e["kind"])):
 			continue
 		var st := StormEvent.state_at(e, abs_h)

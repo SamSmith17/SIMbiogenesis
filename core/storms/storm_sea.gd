@@ -85,6 +85,7 @@ static func surge_m(f: Dictionary, shelf: Dictionary) -> float:
 static func waves(ev: Dictionary, x: float, z: float, abs_h: float, to_sea: Vector2) -> Dictionary:
 	if str(ev.get("kind", "")) != "hurricane" or not (is_finite(x) and is_finite(z)):
 		return {}
+	ev = StormEvent.with_life(ev, abs_h)
 	var st := StormEvent.state_at(ev, abs_h)
 	if not bool(st["active"]):
 		return {}

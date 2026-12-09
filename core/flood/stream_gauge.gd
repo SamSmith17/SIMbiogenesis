@@ -13,6 +13,7 @@ const FT_TO_M := 0.3048
 const PARAM := "00065"
 const IV_URL := "https://waterservices.usgs.gov/nwis/iv/?sites=%s&parameterCd=%s&startDT=%s&endDT=%s&format=json"
 const SITE_URL := "https://waterservices.usgs.gov/nwis/site/?format=rdb&bBox=%.4f,%.4f,%.4f,%.4f&siteType=ST&outputDataTypeCd=iv&parameterCd=00065&seriesCatalogOutput=true"
+const PEAK_URL := "https://nwis.waterdata.usgs.gov/nwis/peak?site_no=%s&agency_cd=USGS&format=rdb"
 const SEARCH_RADIUS_KM := 40.0
 const NO_DATA := -999999.0
 const MAX_ROWS := 360
@@ -27,6 +28,84 @@ static func site_search_url(lat: float, lon: float) -> String:
 ## `start` / `end` are "YYYY-MM-DD".
 static func iv_url(site_id: String, start: String, end: String) -> String:
 	return IV_URL % [site_id, PARAM, start + "T00:00", end + "T23:59"]
+
+
+## Up to `n` gauges within SEARCH_RADIUS_KM, nearest first, whose readings have run for `years` or more.
+static func nearest(sites: Array, lat: float, lon: float, n: int, years: float = 8.0) -> Array:
+	var out: Array = []
+	for s_v in sites:
+		var s := pick([s_v], lat, lon)
+		if s.is_empty():
+			continue
+		if str(s["end"]).left(4).to_float() - str(s["begin"]).left(4).to_float() >= years:
+			out.append(s)
+	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["distance_km"]) < float(b["distance_km"]))
+	return out.slice(0, n)
+
+
+## The gauge's yearly highest water (NWIS annual peak streamflow, one row a water year).
+static func peaks_url(site_id: String) -> String:
+	return PEAK_URL % site_id
+
+
+## [{date "YYYY-MM-DD", time "HH:MM" or "", stage_ft}] from an NWIS annual-peaks RDB reply, in the
+## file's order. A row with no gage height, or a date whose month or day is unknown ("1993-00-00"),
+## is left out. [] for anything that is not one.
+static func parse_peaks(body: String) -> Array:
+	var out: Array = []
+	var header: PackedStringArray = []
+	var skipped := false
+	for raw in body.split("\n"):
+		var line := raw.strip_edges(false, true)
+		if line.is_empty() or line.begins_with("#"):
+			continue
+		var cols := line.split("\t")
+		if header.is_empty():
+			header = cols
+			continue
+		if not skipped:
+			skipped = true   # the field-width row ("5s 15s 10d ...")
+			continue
+		var r := {}
+		for i in mini(cols.size(), header.size()):
+			r[header[i]] = cols[i]
+		var date := str(r.get("peak_dt", "")).strip_edges()
+		var ht := str(r.get("gage_ht", "")).strip_edges()
+		if date.length() != 10 or date[4] != "-" or date.substr(5, 2) == "00" or date.substr(8, 2) == "00":
+			continue
+		if ht.is_empty() or not ht.is_valid_float() or ht.to_float() <= NO_DATA + 1.0:
+			continue
+		var tm := str(r.get("peak_tm", "")).strip_edges()
+		out.append({"date": date, "time": tm if tm.length() == 5 else "", "stage_ft": ht.to_float()})
+	return out
+
+
+## The biggest floods since `since` ("YYYY-MM-DD", "" = all): the highest `n` yearly peaks by stage,
+## each {date, time, stage_ft}, highest first.
+static func biggest(peaks: Array, since: String, n: int = 8) -> Array:
+	var rows: Array = []
+	for p in peaks:
+		if since.is_empty() or str((p as Dictionary)["date"]) >= since:
+			rows.append(p)
+	rows.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if float(a["stage_ft"]) != float(b["stage_ft"]):
+			return float(a["stage_ft"]) > float(b["stage_ft"])
+		return str(a["date"]) > str(b["date"]))
+	if rows.size() > n:
+		rows.resize(n)
+	return rows
+
+
+## The days to ask the gauge for round a peak: {start, end} "YYYY-MM-DD", `before` days ahead of it
+## and `after` days after it (the date is the gauge's own day, so a day either side is slack).
+static func flood_window(date: String, before: int = 2, after: int = 5) -> Dictionary:
+	if date.length() != 10 or date[4] != "-" or date[7] != "-" or not (date.substr(0, 4) + date.substr(5, 2) + date.substr(8, 2)).is_valid_int():
+		return {}
+	var u := Time.get_unix_time_from_datetime_string(date + "T12:00:00")
+	if u <= 0.0:
+		return {}
+	var f := func(d: float) -> String: return Time.get_date_string_from_unix_time(int(d))
+	return {"start": f.call(u - float(before) * 86400.0), "end": f.call(u + float(after) * 86400.0)}
 
 
 ## [{id, name, lat, lon, begin, end, count}] of stream gauges with gage height, from an RDB reply.

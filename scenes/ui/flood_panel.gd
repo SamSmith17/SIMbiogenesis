@@ -5,7 +5,8 @@ extends VBoxContainer
 ## by the FloodRuntime. A flood only counts while extreme weather is on.
 
 const KINDS := [["river", "The river comes up"], ["rain", "From rain: a set amount"],
-	["weather", "From this world's rain"], ["gauge", "From the nearest river gauge (US)"]]
+	["weather", "From this world's rain"], ["gauge", "From the nearest river gauge (US): the last week"],
+	["flood", "A real flood at the nearest river gauge (US)"]]
 
 var host: Control = null
 
@@ -21,6 +22,10 @@ var _rows := {}
 var _fetch: StreamGaugeFetch = null
 var _gauge: Dictionary = {}
 var _gauge_msg := ""
+var _peaks: Array = []
+var _peak_site: Dictionary = {}
+var _peak_box: VBoxContainer = null
+var _peak_label: Label = null
 
 
 func _ready() -> void:
@@ -39,6 +44,8 @@ func _ready() -> void:
 			_show_rows()
 			if _kind == "gauge":
 				_ask_gauge()
+			elif _kind == "flood":
+				_ask_peaks()
 			_update_summary(), "", "fl_kind")
 	add_child(_rows["kind"])
 	_rows["rise"] = FormRow.slider("River rises", 0.5 * df, 8.0 * df, float(_c["rise_m"]) * df, 0.1, du,
@@ -67,6 +74,18 @@ func _ready() -> void:
 			_update_summary(), "Hours from the clock until it begins.", "fl_in")
 	for k in ["rise", "hours", "rain", "rain_h", "soak", "in"]:
 		add_child(_rows[k])
+	# The gauge's biggest floods (a list that arrives from the network, so its row is made then).
+	_peak_box = VBoxContainer.new()
+	_peak_box.name = "fl_peaks_box"
+	_peak_box.add_theme_constant_override("separation", 4)
+	_peak_label = Label.new()
+	_peak_label.name = "fl_peaks_note"
+	_peak_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_peak_label.custom_minimum_size = Vector2(380, 0)
+	_peak_label.add_theme_color_override("font_color", UITheme.C_TEXT_S)
+	_peak_label.add_theme_font_size_override("font_size", UITheme.FONT_SM)
+	_peak_box.add_child(_peak_label)
+	add_child(_peak_box)
 	_summary = Label.new()
 	_summary.name = "fl_summary"
 	_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -107,7 +126,9 @@ func _show_rows() -> void:
 	(_rows["rain"] as Control).visible = rain
 	(_rows["rain_h"] as Control).visible = rain
 	(_rows["soak"] as Control).visible = rain or _kind == "weather"
-	(_rows["in"] as Control).visible = _kind != "gauge"
+	(_rows["in"] as Control).visible = _kind != "gauge" and _kind != "flood"
+	if _peak_box != null:
+		_peak_box.visible = _kind == "flood"
 
 
 func _process(delta: float) -> void:
@@ -146,6 +167,14 @@ func _now_h() -> float:
 	return float(m.call("get_absolute_hours")) if m != null else 0.0
 
 
+## The clock of the site's own longitude: a gauge's readings are Unix times.
+func _site_clock() -> CelestialClock:
+	var m := _main()
+	if m != null and m.get("longitude") != null:
+		_clock.longitude = float(m.get("longitude"))
+	return _clock
+
+
 func _runtime() -> FloodRuntime:
 	return FloodRuntime.find(_main())
 
@@ -164,21 +193,90 @@ func _ask_gauge() -> void:
 	var lat := float(m.get("latitude"))
 	var lon := float(m.get("longitude"))
 	var now := _now_h()
-	var d1 := _clock.abs_hours_to_date(now)
-	var d0 := _clock.abs_hours_to_date(now - 8.0 * 24.0)
+	var clk := _site_clock()
+	var d1 := clk.abs_hours_to_date(now)
+	var d0 := clk.abs_hours_to_date(now - 8.0 * 24.0)
 	var fmt := func(d: Dictionary) -> String: return "%04d-%02d-%02d" % [int(d["year"]), int(d["month"]), int(d["day"])]
-	_fetch.fetch(lat, lon, fmt.call(d0), fmt.call(d1), func(res: Dictionary) -> void:
-		if not bool(res.get("ok", false)):
-			_gauge_msg = str(res.get("error", "No gauge."))
+	_fetch.fetch(lat, lon, fmt.call(d0), fmt.call(d1), _on_readings)
+
+
+## A window of a gauge's readings arrived (the last week, or the days of a real flood).
+func _on_readings(res: Dictionary) -> void:
+	if not bool(res.get("ok", false)):
+		_gauge_msg = I18n.t(str(res.get("error", "No gauge.")))
+	else:
+		var st := StreamGauge.stage_rows(res["readings"])
+		if not bool(st["ok"]):
+			_gauge_msg = I18n.t("The gauge has too few readings.")
 		else:
-			var st := StreamGauge.stage_rows(res["readings"])
-			if not bool(st["ok"]):
-				_gauge_msg = I18n.t("The gauge has too few readings.")
-			else:
-				_gauge = st
-				_gauge["site"] = res["site"]
-				_gauge_msg = ""
-		_update_summary())
+			_gauge = st
+			_gauge["site"] = res["site"]
+			_gauge_msg = ""
+	_update_summary()
+
+
+## The nearest gauge's biggest floods since its 15-minute record begins, asked for when "A real flood"
+## is chosen. Picking one asks for the days round it.
+func _ask_peaks() -> void:
+	var m := _main()
+	if m == null or _fetch == null:
+		return
+	_gauge = {}
+	_peaks = []
+	_gauge_msg = ""
+	_peak_label.text = I18n.t("Asking the river gauge for its floods...")
+	_clear_peak_row()
+	_fetch.fetch_peaks(float(m.get("latitude")), float(m.get("longitude")), func(res: Dictionary) -> void:
+		if not bool(res.get("ok", false)):
+			_peak_label.text = I18n.t(str(res.get("error", "No gauge.")))
+			return
+		_peak_site = res["site"]
+		_peaks = res["floods"]
+		_peak_label.text = I18n.f("{n}, {d} away: its biggest floods since {y}.", {
+			"n": str(_peak_site.get("name", "Gauge")), "d": UnitsPref.dist_short(float(_peak_site.get("distance_km", 0.0)) * 1000.0), "y": str(_peak_site.get("begin", "")).left(4)})
+		_build_peak_row())
+
+
+func _clear_peak_row() -> void:
+	var old := _peak_box.get_node_or_null("fl_peak_row")
+	if old != null:
+		_peak_box.remove_child(old)
+		old.queue_free()
+
+
+func _build_peak_row() -> void:
+	_clear_peak_row()
+	var items: Array = [[-1, I18n.t("Choose a flood...")]]
+	for i in _peaks.size():
+		var p: Dictionary = _peaks[i]
+		items.append([i, I18n.f("{d}: stage {s}", {"d": str(p["date"]), "s": UnitsPref.len_small(float(p["stage_ft"]) * StreamGauge.FT_TO_M)})])
+	var row := FormRow.option("Flood", items, func(v: Variant) -> void: _pick_peak(int(v)), "A flood the gauge recorded. The two days before it and the five after are asked for.", "fl_peak")
+	row.name = "fl_peak_row"
+	_peak_box.add_child(row)
+
+
+## Asks the gauge for the days of one of its floods.
+func _pick_peak(i: int) -> void:
+	_gauge = {}
+	if i < 0 or i >= _peaks.size():
+		_update_summary()
+		return
+	var w := StreamGauge.flood_window(str((_peaks[i] as Dictionary)["date"]))
+	if w.is_empty():
+		return
+	_gauge_msg = I18n.t("Asking the river gauge...")
+	_update_summary()
+	_site_clock()
+	_fetch.fetch_window(_peak_site, str(w["start"]), str(w["end"]), _on_readings)
+
+
+## The peak list's choices, for checks.
+func peaks() -> Array:
+	return _peaks.duplicate(true)
+
+
+func pick_peak(i: int) -> void:
+	_pick_peak(i)
 
 
 ## The choices as FloodPlan.make wants them.
@@ -191,14 +289,15 @@ func choices() -> Dictionary:
 		if ws != null and bool(ws.call("has_data")):
 			c["weather"] = true
 			c["rows"] = FloodPlan.weather_rows(ws, _clock, _now_h() + float(c["in_h"]), 48.0)
-	elif _kind == "gauge":
+	elif _kind == "gauge" or _kind == "flood":
 		if _gauge.is_empty():
 			c["kind"] = "none"
 		else:
+			c["kind"] = "gauge"
 			c["stage"] = _gauge["stage"]
 			c["in_h"] = 0.0
 			# Hours since the first reading, on the site's clock.
-			c["now_h"] = SiteTime.unix_to_site_abs(_clock, float(_gauge["start_unix"]))
+			c["now_h"] = SiteTime.unix_to_site_abs(_site_clock(), float(_gauge["start_unix"]))
 			c["source"] = "replay"
 	return c
 
@@ -216,12 +315,14 @@ func _update_summary() -> void:
 		return
 	var ev := preview()
 	var t := ""
-	if _kind == "gauge" and ev.is_empty():
-		t = _gauge_msg
+	if (_kind == "gauge" or _kind == "flood") and ev.is_empty():
+		t = _gauge_msg if not _gauge_msg.is_empty() or _kind == "gauge" else I18n.t("Choose one of the gauge's floods.")
 	elif not ev.is_empty():
 		t = I18n.f("It starts at {t}. Add it to see where the water goes.", {"t": StormPlan.clock_text(FloodEvent.start_h(ev))})
-		if _kind == "gauge":
-			t = I18n.f("{n}: {m} over normal at its highest. ", {"n": str((_gauge.get("site", {}) as Dictionary).get("name", "Gauge")),
+		if _kind == "gauge" or _kind == "flood":
+			# A recorded flood may be years back, so say the day. It is laid on this site's own main stream.
+			t = I18n.f("It starts on {t}. Add it to see where the water goes here.", {"t": SiteTime.format_abs(_site_clock(), FloodEvent.start_h(ev))})
+			t = I18n.f("{n}: {m} over normal at its highest, put on this site's main stream. ", {"n": str((_gauge.get("site", {}) as Dictionary).get("name", "Gauge")),
 				"m": UnitsPref.len_small(float(_gauge["peak_m"]))}) + t
 	if _summary.text != t:
 		_summary.text = t
@@ -261,6 +362,8 @@ func watch(id: String) -> void:
 		return
 	var rt := _runtime()
 	var plan := FloodPlan.watch(_flood(id), rt.map_of(id) if rt != null else {})
+	if plan.is_empty() and rt != null:
+		rt.want(id)
 	if plan.is_empty():
 		_toast("Still working out where the water goes.", 1)
 		return
@@ -332,6 +435,8 @@ func refresh() -> void:
 	_update_summary()
 	var xw := _xw()
 	var floods: Array = xw.call("floods") if xw != null else []
+	# The ones Storms to come made have their own list.
+	floods = floods.filter(func(e: Dictionary) -> bool: return str(e.get("source", "")) != "generated")
 	var sig := str(hash(floods))
 	if sig != _list_sig:
 		_list_sig = sig

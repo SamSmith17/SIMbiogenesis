@@ -24,6 +24,11 @@ extends RefCounted
 ##   cover           cloud cover under it, 0..1
 ##   ramp_h          hours it takes to build at the start and die at the end
 ##   seed            for anything invented about its shape
+##   life            OPTIONAL, only for a kind whose row says `life` (a hurricane): a real storm's
+##                   changes of strength, [[abs_h, peak_ms, radius_m], ...] in time order. Between two
+##                   entries both numbers are linear in time, before the first and after the last they
+##                   hold. peak_ms / radius_m on the record are then the strongest of them (what the
+##                   plan words and the panel show); with no `life` the record is read as it always was.
 ##
 ## A NEW KIND adds a row to KINDS and a branch in _shape(): the ONE place that
 ## says what a kind does at a point. Everything else (weather overlay, hazards,
@@ -85,7 +90,7 @@ const KINDS := {
 	# minutes (the hazard memo keeps a minute, not 2 s), `eye` = it may have an eye, `show_radius` =
 	# the panel shows radius_m as a radius, `tips` = this kind's own help for a choice.
 	"hurricane": {"label": "Hurricane", "front": false, "watch_h": [14.0, 10.0], "scale": "saffir",
-		"sea": true, "slow": true, "eye": true, "show_radius": true, "reach_m": 900000.0, "flags": ["south"],
+		"sea": true, "slow": true, "eye": true, "show_radius": true, "life": true, "reach_m": 900000.0, "flags": ["south"],
 		"limits": {"radius_m": [8000.0, 120000.0], "peak_ms": [18.0, 95.0]},
 		"labels": {"radius_m": "Eyewall radius"},
 		"tips": {"radius_m": "From the middle of the eye to the strongest wind. Most hurricanes: 20 to 50 km.",
@@ -111,6 +116,7 @@ const LIMITS := {
 	"cover": [0.0, 1.0], "ramp_h": [0.0, 48.0],
 }
 const MAX_TRACK := 400
+const MAX_LIFE := 160
 const MAX_EVENTS := 64
 
 
@@ -161,8 +167,66 @@ static func clean(raw: Variant) -> Dictionary:
 		out[k] = bool(r.get(k, false))
 	var sd := _num(r.get("seed", 1))
 	out["seed"] = int(sd) if is_finite(sd) else 1
+	if bool(krow.get("life", false)):
+		var life := _clean_life(r.get("life", []), klim)
+		if not life.is_empty():
+			out["life"] = life
 	if str(out["id"]).is_empty():
 		out["id"] = "storm_%d" % absi(hash([out["kind"], track, out["seed"]]))
+	return out
+
+
+## A `life` list cleaned: finite, in time order, inside the kind's limits, at most MAX_LIFE; [] when it
+## has fewer than two usable entries.
+static func _clean_life(raw: Variant, klim: Dictionary) -> Array:
+	var out: Array = []
+	if not (raw is Array):
+		return out
+	var pl: Array = klim.get("peak_ms", LIMITS["peak_ms"])
+	var rl: Array = klim.get("radius_m", LIMITS["radius_m"])
+	for e in raw as Array:
+		if not (e is Array) or (e as Array).size() < 3:
+			continue
+		var h := _num((e as Array)[0])
+		var v := _num((e as Array)[1])
+		var rd := _num((e as Array)[2])
+		if not (is_finite(h) and is_finite(v) and is_finite(rd)):
+			continue
+		if not out.is_empty() and h <= float((out.back() as Array)[0]):
+			continue
+		out.append([h, clampf(v, float(pl[0]), float(pl[1])), clampf(rd, float(rl[0]), float(rl[1]))])
+		if out.size() >= MAX_LIFE:
+			break
+	return out if out.size() >= 2 else []
+
+
+## The record with the strength and size it has at `abs_h`: the record itself (the same object, so
+## nothing changes by a bit) when it has no `life`, else a copy with peak_ms and radius_m read from it.
+static func with_life(ev: Dictionary, abs_h: float) -> Dictionary:
+	var life: Variant = ev.get("life")
+	if not (life is Array) or (life as Array).size() < 2 or not is_finite(abs_h):
+		return ev
+	var l := life as Array
+	var peak := 0.0
+	var rad := 0.0
+	if abs_h <= float((l[0] as Array)[0]):
+		peak = float((l[0] as Array)[1])
+		rad = float((l[0] as Array)[2])
+	elif abs_h >= float((l.back() as Array)[0]):
+		peak = float((l.back() as Array)[1])
+		rad = float((l.back() as Array)[2])
+	else:
+		var i := 0
+		while i < l.size() - 2 and abs_h > float((l[i + 1] as Array)[0]):
+			i += 1
+		var a: Array = l[i]
+		var b: Array = l[i + 1]
+		var f := (abs_h - float(a[0])) / (float(b[0]) - float(a[0]))
+		peak = lerpf(float(a[1]), float(b[1]), f)
+		rad = lerpf(float(a[2]), float(b[2]), f)
+	var out := ev.duplicate()
+	out["peak_ms"] = peak
+	out["radius_m"] = rad
 	return out
 
 
@@ -242,7 +306,7 @@ static func field_at(ev: Dictionary, x: float, z: float, abs_h: float) -> Dictio
 	var st := state_at(ev, abs_h)
 	if not bool(st["active"]) or not (is_finite(x) and is_finite(z)):
 		return calm()
-	return _shape(ev, st, x - float(st["x"]), z - float(st["z"]), abs_h)
+	return _shape(with_life(ev, abs_h), st, x - float(st["x"]), z - float(st["z"]), abs_h)
 
 
 ## The ONE place that says what a kind does (dx, dz metres from its centre).
@@ -382,6 +446,7 @@ static func _squall(ev: Dictionary, st: Dictionary, dx: float, dz: float) -> Dic
 ## rise and die by their own seed, so the line is always populated. `at` is where
 ## the sky is looked at from: the nearest CloudDeck.MAX_CELLS are returned.
 static func cells_at(ev: Dictionary, abs_h: float, at: Vector2) -> Array:
+	ev = with_life(ev, abs_h)
 	var out: Array = []
 	var kd := str(ev.get("kind", ""))
 	if kd != "squall_line" and kd != "tornado" and kd != "hurricane":

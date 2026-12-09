@@ -88,6 +88,10 @@ func _ready() -> void:
 	_build_params()
 	visibility_changed.connect(refresh)
 	refresh()
+	# The real storms block (F-048 slice 10): real tornadoes and hurricanes, here or moved here.
+	var rs := RealStormsPanel.new()
+	rs.host = self
+	add_child(rs)
 	# The wildfire block (F-048 slice 8a) lives in its own file, under the storms.
 	var wf := (load("res://scenes/ui/wildfire_panel.gd") as GDScript).new() as VBoxContainer
 	wf.set("host", self)
@@ -96,6 +100,10 @@ func _ready() -> void:
 	var fl := FloodPanel.new()
 	fl.host = self
 	add_child(fl)
+	# Storms to come (F-048 slice 11): the disasters the site's own records say will come.
+	var sc := StormsToComePanel.new()
+	sc.host = self
+	add_child(sc)
 
 
 func _process(delta: float) -> void:
@@ -341,12 +349,14 @@ func refresh() -> void:
 	var events: Array = xw.call("storm_events") if xw != null else []
 	var site := _site()
 	var sig := str(hash(events))
+	# The ones Storms to come made are not listed one by one (there can be dozens): a line says so.
+	var mine: Array = events.filter(func(e: Dictionary) -> bool: return str(e.get("source", "")) != "generated")
 	if sig != _list_sig:
 		_list_sig = sig
-		_rebuild_list(events)
-	var sums := StormPlan.summaries(events, site)
+		_rebuild_list(mine, events.size() - mine.size())
+	var sums := StormPlan.summaries(mine, site)
 	var now := _now_h()
-	for e in events:
+	for e in mine:
 		var id := str((e as Dictionary)["id"])
 		var l: Label = _when_labels.get(id)
 		if l != null:
@@ -370,13 +380,21 @@ func _when_text(s: Dictionary, now: float) -> String:
 	return I18n.f("{span}, in {when}", {"span": span, "when": when})
 
 
-func _rebuild_list(events: Array) -> void:
+func _rebuild_list(events: Array, generated := 0) -> void:
 	_when_labels.clear()
 	for c in _list_box.get_children():
 		_list_box.remove_child(c)
 		c.queue_free()
+	if generated > 0:
+		var gl := Label.new()
+		gl.name = "storm_generated_note"
+		gl.text = I18n.f("{n} more were made by Storms to come (below).", {"n": generated})
+		gl.add_theme_color_override("font_color", UITheme.C_TEXT_S)
+		gl.add_theme_font_size_override("font_size", UITheme.FONT_SM)
+		_list_box.add_child(gl)
 	if events.is_empty():
-		_list_box.add_child(EmptyState.row("wind", "No storms yet."))
+		if generated == 0:
+			_list_box.add_child(EmptyState.row("wind", "No storms yet."))
 		return
 	for e in events:
 		var ev := e as Dictionary

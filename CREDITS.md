@@ -283,6 +283,21 @@ usage; confirm each provider's live attribution string before release.**
   - License: U.S. Government work (public domain) · Attribution: **"Tides: NOAA CO-OPS (Tides & Currents)"**
   - Status: verified
 
+- **NOAA Storm Prediction Center, tornado database** — every US tornado since 1950, for real tornadoes in a world (`noaa-spc-tornadoes`).
+  - Source: https://www.spc.noaa.gov/wcm/#data (read once by `tools/storms/build_storm_index.py` into `core/storms/data/storm_index.dat`)
+  - License: U.S. Government work (public domain) · Attribution: **"Tornadoes: NOAA Storm Prediction Center (SPC)"**
+  - Status: verified
+
+- **NOAA National Hurricane Center, HURDAT2** — Atlantic and Northeast / Central Pacific hurricane tracks (`noaa-nhc-hurdat2`).
+  - Source: https://www.nhc.noaa.gov/data/#hurdat
+  - License: U.S. Government work (public domain) · Attribution: **"Hurricanes: NOAA National Hurricane Center HURDAT2"**
+  - Status: verified
+
+- **IBTrACS v04r01** — tropical cyclone tracks of the other basins since 1980 (`noaa-ibtracs`).
+  - Source: https://www.ncei.noaa.gov/products/international-best-track-archive (Knapp et al. 2010)
+  - License: U.S. Government work (public domain) · Attribution: **"Tropical cyclones: IBTrACS v04r01 (Knapp et al. 2010)"**
+  - Status: verified
+
 - **NOAA sea-level trends and 2022 Sea Level Rise Technical Report scenarios** — each US gauge's measured trend and its Low … High relative-sea-level scenarios, for sea-level rise at coastal worlds (`noaa-slr`).
   - Source: https://api.tidesandcurrents.noaa.gov/dpapi/prod/webapi/product/ (`sealvltrends`, `slr_projections`; cached under `terrain_cache/tides/`; fixtures in `core/coast/testdata/`)
   - License: U.S. Government work (public domain) · Attribution: **"Sea-level rise: NOAA CO-OPS trends and the 2022 Sea Level Rise Technical Report (Sweet et al. 2022)"**

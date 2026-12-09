@@ -187,6 +187,8 @@ func watch(id: String) -> void:
 		return
 	var rt := _runtime()
 	var plan := WildfirePlan.watch(_fire(id), rt.map_of(id) if rt != null else {})
+	if plan.is_empty() and rt != null:
+		rt.want(id)
 	if plan.is_empty():
 		_toast("Still working out how it spreads.", 1)
 		return
@@ -258,6 +260,8 @@ func refresh() -> void:
 	_update_summary()
 	var xw := _xw()
 	var fires: Array = xw.call("wildfires") if xw != null else []
+	# The ones Storms to come made have their own list.
+	fires = fires.filter(func(e: Dictionary) -> bool: return str(e.get("source", "")) != "generated")
 	var sig := str(hash(fires))
 	if sig != _list_sig:
 		_list_sig = sig

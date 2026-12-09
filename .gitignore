@@ -162,3 +162,6 @@ __pycache__/
 # Local scratch: model run logs and throwaway debug scripts
 local_llm_loop_log.json
 /tools/diag/_tmp/
+
+# storm index source downloads (tools/storms/build_storm_index.py)
+/tools/storms/cache/

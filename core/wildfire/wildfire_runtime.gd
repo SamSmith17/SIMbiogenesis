@@ -9,6 +9,10 @@ signal map_ready(id: String)
 
 const NODE_NAME := "Wildfires"
 const LAND_BUDGET_US := 3000
+## A fire is worked out only while the clock is within this many hours of it (before its start or after
+## its end), or it is asked for (want()): a world with many generated fires years apart must not solve
+## them all at load (seconds of worker time and a slice of the main thread each).
+const IN_PLAY_H := 72.0
 
 class Job extends RefCounted:
 	var result := {}
@@ -16,6 +20,7 @@ class Job extends RefCounted:
 
 var _fires := {}
 var _main: Node = null
+var _wanted := {}
 
 
 static func find(main: Node) -> WildfireRuntime:
@@ -47,6 +52,20 @@ func set_events(list: Array, main: Node) -> void:
 	set_process(_busy())
 
 
+## Asks for one to be worked out whatever the clock says (the panel's Watch).
+func want(id: String) -> void:
+	if _fires.has(id):
+		_wanted[id] = true
+		set_process(true)
+
+
+## True when the fire is asked for or the clock is near it.
+func _in_play(ev: Dictionary, id: String, now_h: float) -> bool:
+	if _wanted.has(id) or not is_finite(now_h):
+		return true
+	return now_h >= WildfireEvent.start_h(ev) - IN_PLAY_H and now_h <= WildfireEvent.end_h(ev) + IN_PLAY_H
+
+
 func _drop(id: String) -> void:
 	if not _fires.has(id):
 		return
@@ -54,6 +73,7 @@ func _drop(id: String) -> void:
 	if int(f["task"]) >= 0:
 		WorkerThreadPool.wait_for_task_completion(int(f["task"]))
 	_fires.erase(id)
+	_wanted.erase(id)
 
 
 func _busy() -> bool:
@@ -91,13 +111,21 @@ func state(id: String) -> Dictionary:
 
 
 func _process(_delta: float) -> void:
+	var now_h := float(_main.call("get_absolute_hours")) if _main != null and is_instance_valid(_main) else NAN
+	var land_busy := false
+	for id2: String in _fires:
+		land_busy = land_busy or str((_fires[id2] as Dictionary)["status"]) == "land"
 	for id: String in _fires.keys():
 		var f: Dictionary = _fires[id]
 		match str(f["status"]):
 			"waiting":
+				# One land at a time (each takes LAND_BUDGET_US a frame), and only for a fire in play.
+				if land_busy or not _in_play(f["ev"], id, now_h):
+					continue
 				var ld := TerrainSurfaceQuery.find_terrain_loader(_main) if _main != null else null
 				if ld == null:
 					continue
+				land_busy = true
 				var src := WildfireLand.gather(ld, _annual_rain_mm())
 				var ev: Dictionary = f["ev"]
 				f["land"] = WildfireLand.new(src, Vector2(float(ev["x"]), float(ev["z"])), SiteCentre.xz(_main))
