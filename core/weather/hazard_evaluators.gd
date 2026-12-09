@@ -159,7 +159,7 @@ static func evaluate(id: String, sample: Dictionary) -> float:
 static func evaluate_wildfire_smoke(sample: Dictionary) -> float:
 	var pm25 := _num(sample, "pm25")
 	if not is_finite(pm25) or pm25 <= 0.0:
-		return 0.0
+		return _fire_smoke(sample)
 	var sev := clampf(pm25 / SMOKE_PM25_MAX, 0.0, 1.0)
 	# Undo the display curve so severity round-trips through _profile_wildfire_smoke.
 	sev = pow(sev, 1.0 / 1.4)
@@ -176,7 +176,20 @@ static func evaluate_wildfire_smoke(sample: Dictionary) -> float:
 	var aod := _num(sample, "aod")
 	if is_finite(aod) and aod >= 0.0:
 		sev *= clampf(0.55 + aod / SMOKE_AOD_MAX, 0.0, 1.0)
-	return clampf(sev, 0.0, 1.0)
+	return maxf(clampf(sev, 0.0, 1.0), _fire_smoke(sample))
+
+
+## The smoke of a wildfire worked out by WildfireSpread (`fire_smoke`, 0..1). A front within 1500 m
+## (`fire_front_m`) is a hazard whichever way the smoke goes: from 0.1 there to 0.5 at 500 m.
+## 0 with no fire: a sample without the keys is unchanged.
+static func _fire_smoke(sample: Dictionary) -> float:
+	var fs := _num(sample, "fire_smoke")
+	if not is_finite(fs) or fs < 0.0:
+		return 0.0
+	var fm := _num(sample, "fire_front_m")
+	if is_finite(fm) and fm < WildfirePlan.FRONT_NEAR_M:
+		fs = maxf(fs, remap(clampf(fm, 500.0, WildfirePlan.FRONT_NEAR_M), 500.0, WildfirePlan.FRONT_NEAR_M, 0.5, 0.1))
+	return clampf(fs, 0.0, 1.0)
 
 
 ## Dust severity: the WORSE of the measured dust (air-quality data, below) and

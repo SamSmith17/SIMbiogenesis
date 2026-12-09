@@ -131,6 +131,12 @@ var _storms: Array = []
 var _storms_path := ""
 var _storm_sig := ""
 
+## The world's wildfires (F-048 slice 8a): WildfireEvent records, saved per world. Worked out by the
+## WildfireRuntime (a Main child) only while extreme weather is on.
+var _fires: Array = []
+var _fires_path := ""
+var _fire_sig := ""
+
 var _memo: Dictionary = {}
 var _state: Dictionary = {}
 var _active_ids: Dictionary = {}
@@ -158,11 +164,14 @@ func _process(delta: float) -> void:
 	_resolve_main()
 	if _main_node == null:
 		_storm_sig = ""
+		_fire_sig = ""
 		StormOverlay.clear()
 		return
 	_maybe_request_history()
 	_load_storms()
 	_push_storms()
+	_load_fires()
+	_push_fires()
 	# Build the climatology profile as soon as Main and the weather series are
 	# up, rather than waiting on alert history. Most sites have no NWS zone at
 	# all, and a zone that never resolves would otherwise leave the settings tab
@@ -213,9 +222,14 @@ func resolve_at(abs_hours: float) -> Dictionary:
 	if is_enabled():
 		var sample := _sample_at(abs_hours)
 		for id: String in HazardCatalog.simulated_ids():
-			if not ExtremeWeatherPrefs.is_active(id):
+			var s := {}
+			if ExtremeWeatherPrefs.is_active(id):
+				s = _resolve_hazard(id, abs_hours, sample)
+			elif id == "wildfire_smoke" and sample.has("fire_smoke"):
+				# That switch is about smoke in the air-quality data. A fire the player lit here counts.
+				s = _fire_state(sample)
+			else:
 				continue
-			var s := _resolve_hazard(id, abs_hours, sample)
 			if HazardState.is_active(s):
 				states.append(s)
 
@@ -419,6 +433,111 @@ func _push_storms() -> void:
 	invalidate()
 
 
+## --- wildfires (F-048 slice 8a) ---------------------------------------------------
+
+func wildfires() -> Array:
+	return _fires.duplicate(true)
+
+
+func set_wildfires(events: Array) -> void:
+	_load_fires()
+	_fires = WildfireEvent.clean_list(events)
+	_save_fires()
+	_push_fires()
+
+
+## Adds a wildfire (an id is made when the record has none). The record kept, {} when refused.
+func add_wildfire(raw: Dictionary) -> Dictionary:
+	var ev := WildfireEvent.clean(raw)
+	if ev.is_empty():
+		return {}
+	var list := wildfires().filter(func(e: Dictionary) -> bool: return e["id"] != ev["id"])
+	list.append(ev)
+	if list.size() > WildfireEvent.MAX:
+		return {}
+	set_wildfires(list)
+	return ev
+
+
+func remove_wildfire(id: String) -> bool:
+	var list := wildfires().filter(func(e: Dictionary) -> bool: return e["id"] != id)
+	if list.size() == _fires.size():
+		return false
+	set_wildfires(list)
+	return true
+
+
+func fire_runtime() -> WildfireRuntime:
+	return WildfireRuntime.find(_main_node)
+
+
+func _load_fires() -> void:
+	var ld := TerrainSurfaceQuery.find_terrain_loader(_main_node) if _main_node != null else null
+	var path := ""
+	if ld != null:
+		var lat: Variant = ld.get("_lat")
+		var lon: Variant = ld.get("_lon")
+		if lat is float and lon is float and not (is_zero_approx(lat) and is_zero_approx(lon)):
+			path = WorldPaths.site_file("wildfires", float(lat), float(lon))
+	if path == _fires_path:
+		return
+	_fires_path = path
+	_fires = []
+	if not path.is_empty() and FileAccess.file_exists(path):
+		var d: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+		if d is Dictionary:
+			_fires = WildfireEvent.clean_list((d as Dictionary).get("events", []))
+
+
+func _save_fires() -> void:
+	if _fires_path.is_empty():
+		return
+	if _fires.is_empty():
+		if FileAccess.file_exists(_fires_path):
+			DirAccess.remove_absolute(_fires_path)
+		return
+	var f := FileAccess.open(_fires_path, FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify({"v": 1, "events": _fires}, "\t", true, true))
+
+
+## Hands the fires to the runtime when the list, the switch or the site moved.
+func _push_fires() -> void:
+	var on := not _fires.is_empty() and is_enabled()
+	var at := SiteCentre.xz(_main_node) if on else Vector2.ZERO
+	var sig := "%s|%d|%d" % [hash(_fires), roundi(at.x / 50.0), roundi(at.y / 50.0)] if on else ""
+	if sig == _fire_sig:
+		return
+	_fire_sig = sig
+	var rt := WildfireRuntime.find(_main_node)
+	if on:
+		if rt == null:
+			rt = WildfireRuntime.new()
+			rt.name = WildfireRuntime.NODE_NAME
+			_main_node.add_child(rt)
+			rt.map_ready.connect(func(_id: String) -> void: invalidate())
+		rt.set_events(_fires, _main_node)
+	elif rt != null:
+		rt.set_events([], _main_node)
+	invalidate()
+
+
+## What the fires add to a sample: `fire_smoke` (0..1) and `fire_front_m`, only once a fire is worked out.
+func _fire_sample(abs_hours: float, out: Dictionary) -> void:
+	if _fires.is_empty() or not is_enabled():
+		return
+	var rt := WildfireRuntime.find(_main_node)
+	if rt == null:
+		return
+	var s := rt.smoke_at_site(abs_hours)
+	if is_nan(s):
+		return
+	out["fire_smoke"] = s
+	var fm := rt.near_front_at_site(abs_hours)
+	if is_finite(fm):
+		out["fire_front_m"] = fm
+
+
 ## Live info for the preview badge: {id, label, severity, from_abs, to_abs}.
 ## Empty when nothing is forced.
 func forced_info() -> Dictionary:
@@ -501,7 +620,8 @@ func _resolve_hazard(id: String, abs_hours: float, sample: Dictionary) -> Dictio
 	# becomes an hourly curve with a real peak.
 	var measured := 0.0
 	var surge := id == "storm_surge"
-	if bool(sample.get("has_data", false)) or (surge and sample.has("twl_m")):
+	if bool(sample.get("has_data", false)) or (surge and sample.has("twl_m")) \
+			or (id == "wildfire_smoke" and sample.has("fire_smoke")):
 		measured = HazardEvaluators.evaluate(id, sample)
 		if measured > 0.005:
 			source = "aq" if bool(sample.get("has_aq", false)) else "weather"
@@ -540,7 +660,28 @@ func _resolve_hazard(id: String, abs_hours: float, sample: Dictionary) -> Dictio
 	# inside the profiles so the severity that reaches the ENERGY and LIFE
 	# channels can be kept honest if that separation is ever wanted.
 	sev = clampf(sev * ExtremeWeatherPrefs.intensity, 0.0, 1.0)
-	return HazardEvaluators.state_for(id, sev, source)
+	var st := HazardEvaluators.state_for(id, sev, source)
+	return _with_front(st, sample) if id == "wildfire_smoke" else st
+
+
+## The state of the world's own wildfire alone (F-048 slice 8a).
+func _fire_state(sample: Dictionary) -> Dictionary:
+	var sev := HazardEvaluators.evaluate_wildfire_smoke({"fire_smoke": sample["fire_smoke"],
+		"fire_front_m": sample.get("fire_front_m", INF)})
+	if sev <= 0.005:
+		return HazardState.blank()
+	sev = clampf(sev * ExtremeWeatherPrefs.intensity, 0.0, 1.0)
+	return _with_front(HazardEvaluators.state_for("wildfire_smoke", sev, "weather"), sample)
+
+
+## A fire's front near the site: people take cover.
+func _with_front(st: Dictionary, sample: Dictionary) -> Dictionary:
+	if float(sample.get("fire_front_m", INF)) >= WildfirePlan.FRONT_NEAR_M:
+		return st
+	var out := st.duplicate()
+	out["shelter_required"] = true
+	out["take_cover"] = true
+	return out
 
 
 ## Deterministic pseudo-random synthesis for instants with no data at all —
@@ -658,6 +799,7 @@ func _sample_at(abs_hours: float) -> Dictionary:
 	var coast := _coast_service()
 	if coast != null:
 		out.merge(coast.call("hazard_sample", abs_hours) as Dictionary, true)
+	_fire_sample(abs_hours, out)
 	return out
 
 

@@ -88,6 +88,10 @@ func _ready() -> void:
 	_build_params()
 	visibility_changed.connect(refresh)
 	refresh()
+	# The wildfire block (F-048 slice 8a) lives in its own file, under the storms.
+	var wf := (load("res://scenes/ui/wildfire_panel.gd") as GDScript).new() as VBoxContainer
+	wf.set("host", self)
+	add_child(wf)
 
 
 func _process(delta: float) -> void:

@@ -27,17 +27,24 @@ static func find(main: Node) -> StormWatch:
 
 ## Starts watching `ev` from `site`. "" on success, else the reason in words.
 static func start(main: Node, ev: Dictionary, site: Vector2) -> String:
-	if main == null or not main.has_method("push_clock_claim"):
-		return "No world is running."
 	var plan := StormPlan.watch(ev, site)
 	if plan.is_empty():
 		return "That storm never gets near enough to watch."
+	return start_plan(main, plan, str(ev.get("label", "")))
+
+
+## Watches a ready-made plan {start_h, end_h, time_scale} (a wildfire's too). "" or the reason.
+static func start_plan(main: Node, plan: Dictionary, label: String) -> String:
+	if main == null or not main.has_method("push_clock_claim"):
+		return "No world is running."
+	if plan.is_empty():
+		return "There is nothing to watch yet."
 	var w := find(main)
 	if w == null:
 		w = StormWatch.new()
 		w.name = NODE_NAME
 		main.add_child(w)
-	return w._begin(main, plan, str(ev.get("label", "")))
+	return w._begin(main, plan, label)
 
 
 func is_running() -> bool:

@@ -102,3 +102,16 @@ static func reset_for_test(on: bool = false) -> void:
 	_loaded = true
 	_metric = on
 	generation += 1
+
+
+## An area from hectares: "840 ha" / "2,076 acres".
+static func area_ha(ha: float) -> String:
+	if metric():
+		return I18n.f("{n} ha", {"n": UiText.thousands(int(roundf(ha)))}) if ha >= 10.0 else I18n.f("{n} ha", {"n": "%.1f" % ha})
+	var ac := ha * 2.47105
+	return I18n.f("{n} acres", {"n": UiText.thousands(int(roundf(ac)))}) if ac >= 10.0 else I18n.f("{n} acres", {"n": "%.1f" % ac})
+
+
+## A small length from metres: "3.7 m" / "12 ft".
+static func len_small(m: float) -> String:
+	return "%.1f m" % m if metric() else "%.0f ft" % (m * 3.28084)

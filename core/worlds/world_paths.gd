@@ -48,6 +48,7 @@ const KINDS: Array = [
 	["vegetation_style_v3", "json"],
 	["microclimate", "json"],
 	["storm_events", "json"],
+	["wildfires", "json"],
 	["peak_experience", "json"],
 	["window_wall_viewpoint", "json"],
 	["soi", "json"],

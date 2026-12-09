@@ -1915,6 +1915,12 @@ Godot.exe.exe --headless --path . --script core/weather/winter_look_selftest.gd
 # A squall line over a real world (WINDOWED, sandbox; an open site): cloud, then wind, rain and cold in order, its towers in
 # the sky and moving, scrub, removal, two shots to the west:
 #   tools\harness.ps1 -World walton -RunScript res://tools/checks/squall_line_check.gd -Label squall_line -Timeout 900
+# Wildfire spread (offline - WildfireSpread: rates by hand, slope, the ellipse, rivers, embers, rain, wind shift, smoke; the
+# land raster; the plan's words). EXPECTED_CHECKS (90); --import first:
+Godot.exe.exe --headless --path . --script core/wildfire/wildfire_selftest.gd
+# A wildfire on a real world (WINDOWED, sandbox): the panel's Add, land and solve times, the fuels found, the hazard, people taking
+# cover, scrub, removal; shots of the map from above:
+#   tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/wildfire_check.gd -Label wildfire -Timeout 900
 # A hurricane over the Newport Coast world (WINDOWED, sandbox): both eyewalls with the wind turned round, a calm open eye, the
 # pressure, surge and waves, all gone with the storm:
 #   tools\harness.ps1 -World newport -RunScript res://tools/checks/hurricane_check.gd -Label hurricane -Timeout 900
@@ -16518,6 +16524,25 @@ reaches the simulation. No look yet, and nothing is damaged (the user's call).
   - Timeline: a band on the clips lane (at least `STORM_MIN_PX` 10 px), hover = the sentence, click = just before it, right
     click = Go to / Watch / Remove; dimmed while extreme weather is off.
 - Not done: the shelf cloud (5b; near towers are cut off where they meet the deck at 3 min out), the wall cloud, funnel and debris (6b), the eyewall (7b; from the eye only a few separate towers show), fallen trees (damage comes later), a Stop button while watching, storms sent to multiplayer guests.
+
+## Wildfires (core/wildfire/, F-048 slice 8a)
+
+A fire is one ARRIVAL MAP: the hour it got to each 20 m cell. Everything (front, burning, area, smoke) is that hour against the
+clock, so it scrubs. The map and the hazard only: no flames, char or smoke column yet (8b, 8c), and nothing burns down.
+- **`WildfireEvent`**: the record (start, hours, dryness, seed) with its weather FROZEN in it, a row an hour. Owned by
+  ExtremeWeather (`wildfires`, `add_wildfire`, `remove_wildfire`), saved per world (WorldPaths kind `wildfires`), in force only
+  while extreme weather is on.
+- **`WildfireSpread`** (pure, on a worker, under 1 s): grass after Cheney 1998, forest after McArthur Mk5, slope, an ellipse about
+  the wind, minimum travel time over 16 neighbours with the rate changing by the hour; seeded embers cross roads and rivers. A
+  cell goes out only while the weather lets nothing spread. Rasters hold hours SINCE IGNITION.
+- **`WildfireLand`**: height, fuel and continuity over 6 km, in 3 ms slices (~8 s on Mount Vernon). Fuel = the OSM woods, then
+  the standing trees; a wood with no leaf type is what most trees here are. ⚠ The sea's level is in the height map's datum: take
+  `_built_center_elev` off before comparing it with the ground (it made half of Mount Vernon "sea").
+- **`WildfireRuntime`** (Main child "Wildfires") works them out; `WildfireOverlay` paints the map (burnt, burning, an hour a line).
+- The hazard is `wildfire_smoke`, also when the player has that hazard switched off (the switch is about air-quality data). A
+  front within 1500 m makes people take cover whichever way the smoke goes.
+- UI: Settings -> Extreme Weather -> Storms -> Wildfire (`scenes/ui/wildfire_panel.gd`, `WildfirePlan`); an orange band on the timeline.
+- Not done: changed land (a new road, felled trees) does not work the fire out again until the record changes; fire fighting.
 
 ## Microclimate calibration (core/microclimate/ + 🌫 timeline drawer)
 

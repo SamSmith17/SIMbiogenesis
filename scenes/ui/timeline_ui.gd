@@ -1993,6 +1993,7 @@ func _draw_set_spans(lane_y : float, win_start : float, span : float, w : float,
 const STORM_MIN_PX := 10.0
 const STORM_BAND_H := 4.0
 const STORM_COLOR := Color(0.55, 0.75, 1.0)
+const FIRE_COLOR := Color(1.0, 0.5, 0.2)
 const STORM_PREFIX := "storm:"
 var _storm_events: Array = []
 var _storm_sums: Dictionary = {}
@@ -2012,13 +2013,27 @@ func _storm_refresh() -> void:
 	if xw == null or not xw.has_method("storm_events"):
 		_storm_events = []
 		return
-	_storm_events = xw.call("storm_events")
+	var storms: Array = xw.call("storm_events")
 	_storm_on = bool(xw.call("is_enabled"))
-	if _storm_events.is_empty():
-		_storm_sums = {}
-		return
 	_storm_site = SiteCentre.xz(_main)
-	_storm_sums = StormPlan.summaries(_storm_events, _storm_site)
+	_storm_sums = StormPlan.summaries(storms, _storm_site) if not storms.is_empty() else {}
+	_storm_events = storms
+	# The wildfires (F-048 slice 8a) ride the same band: a record of kind "wildfire", its own colour.
+	var fires: Array = xw.call("wildfires") if xw.has_method("wildfires") else []
+	for f: Variant in fires:
+		var fd := (f as Dictionary).duplicate()
+		fd["kind"] = "wildfire"
+		_storm_events.append(fd)
+		_storm_sums[str(fd["id"])] = WildfirePlan.band(fd, _fire_map(str(fd["id"])))
+
+
+func _fire_map(id : String) -> Dictionary:
+	var rt := WildfireRuntime.find(_main)
+	return rt.map_of(id) if rt != null else {}
+
+
+static func _is_fire(ev : Dictionary) -> bool:
+	return str(ev.get("kind", "")) == "wildfire"
 
 
 func _draw_storm_bands(lane_y : float, win_start : float, span : float, w : float, fnt : Font) -> void:
@@ -2057,7 +2072,8 @@ func _draw_storm_bands(lane_y : float, win_start : float, span : float, w : floa
 		x1 = clampf(x1, 0.0, w)
 		var wide := maxf(x1 - x0, 2.0)
 		var al := (0.6 if hit else 0.22) * dim
-		_track.draw_rect(Rect2(x0, y, wide, STORM_BAND_H), Color(STORM_COLOR, al), true)
+		var bcol := FIRE_COLOR if _is_fire(ev) else STORM_COLOR
+		_track.draw_rect(Rect2(x0, y, wide, STORM_BAND_H), Color(bcol, al), true)
 		if hit:
 			var pk := (float(sm["peak_h"]) - win_start) / span * w
 			var pw := maxf((x1 - x0) * 0.3, 2.0)
@@ -2067,7 +2083,7 @@ func _draw_storm_bands(lane_y : float, win_start : float, span : float, w : floa
 		var over := wide > 60.0
 		_track.draw_string(fnt, Vector2(x0 + 3.0, y - 1.0) if over else Vector2(x1 + 4.0, y + STORM_BAND_H),
 			I18n.t(str(ev.get("label", ""))), HORIZONTAL_ALIGNMENT_LEFT, wide - 6.0 if over else 90.0, 9,
-			Color(STORM_COLOR, 0.95 * dim))
+			Color(bcol, 0.95 * dim))
 		_storm_hits.append({"id": id, "x0": x0, "x1": x0 + wide, "y0": y - 3.0, "y1": y + STORM_BAND_H + 3.0})
 
 
@@ -2095,13 +2111,16 @@ func _storm_hover(p : Vector2) -> void:
 		return
 	_storm_tip_on = true
 	var ev := _storm_ev(id)
-	_track.tooltip_text = str(ev.get("label", "")) + "\n" + StormPlan.words(ev, _storm_site) \
+	_track.tooltip_text = str(ev.get("label", "")) + "\n" + (WildfirePlan.words(ev, _fire_map(id), _storm_site) if _is_fire(ev) else StormPlan.words(ev, _storm_site)) \
 		+ ("" if _storm_on else "\n" + I18n.t("Extreme weather is off: this storm does not count."))
 
 
 ## Left click on a storm band: the clock goes to just before it.
 func _storm_jump(id : String) -> void:
-	var w := StormPlan.watch(_storm_ev(id), _storm_site)
+	var sev := _storm_ev(id)
+	var w := WildfirePlan.watch(sev, _fire_map(id)) if _is_fire(sev) else StormPlan.watch(sev, _storm_site)
+	if w.is_empty() and _is_fire(sev):
+		w = {"start_h": WildfireEvent.start_h(sev) - WildfirePlan.WATCH_LEAD_H}
 	if not w.is_empty() and _main != null:
 		_main.call("set_absolute_hours", float(w["start_h"]))
 		_update_display()
@@ -2134,12 +2153,17 @@ func _on_storm_menu(id : int) -> void:
 			if not _storm_on:
 				_notify("Switch extreme weather on first: storms only count while it is on.")
 			else:
-				var why := StormWatch.start(_main, _storm_ev(sid), _storm_site)
+				var sev := _storm_ev(sid)
+				var why := StormWatch.start_plan(_main, WildfirePlan.watch(sev, _fire_map(sid)), str(sev.get("label", ""))) \
+					if _is_fire(sev) else StormWatch.start(_main, sev, _storm_site)
 				if not why.is_empty():
 					_notify(why)
 		12:
 			if xw != null:
-				xw.call("remove_storm_event", sid)
+				if _is_fire(_storm_ev(sid)):
+					xw.call("remove_wildfire", sid)
+				else:
+					xw.call("remove_storm_event", sid)
 				_storm_ms = -10000
 	if _track != null:
 		_track.queue_redraw()

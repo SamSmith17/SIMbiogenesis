@@ -65,6 +65,7 @@ func _initialize() -> void:
 	_test_smoke_dust_look_swap()
 	_test_dust_look_controls()
 	_test_wind_blown_dust()
+	_test_fire_smoke()
 	_test_risk_profile_from_vtec()
 	_test_risk_profile_climatology()
 	_test_risk_profile_merge_and_display()
@@ -1610,6 +1611,24 @@ func _test_dust_look_controls() -> void:
 ## Wind-blown dust from the weather alone: over 10 mph, unless it rained in the
 ## last 24 h. The director copies the window rain and the player threshold
 ## into the sample; everything below is the pure rule.
+## A wildfire's smoke (F-048 slice 8a) joins the measured rule; without its keys nothing changes.
+func _test_fire_smoke() -> void:
+	var plain := {"pm25": 120.0, "pm10": 140.0, "aod": 1.0}
+	var base := HazardEvaluators.evaluate_wildfire_smoke(plain)
+	var with_zero := plain.duplicate()
+	with_zero["fire_smoke"] = 0.0
+	_check("fire smoke: a zero key is the same bits", HazardEvaluators.evaluate_wildfire_smoke(with_zero) == base)
+	_check("fire smoke: no measured smoke, no fire = 0", HazardEvaluators.evaluate_wildfire_smoke({}) == 0.0)
+	_check("fire smoke: the fire alone raises it", _approx(HazardEvaluators.evaluate_wildfire_smoke({"fire_smoke": 0.4}), 0.4))
+	var both := plain.duplicate()
+	both["fire_smoke"] = base + 0.2
+	_check("fire smoke: the worse of the two", _approx(HazardEvaluators.evaluate_wildfire_smoke(both), base + 0.2))
+	_check("fire smoke: at least 0.5 with the front within 500 m",
+		_approx(HazardEvaluators.evaluate_wildfire_smoke({"fire_smoke": 0.1, "fire_front_m": 300.0}), 0.5))
+	_check("fire smoke: a front far off adds nothing", _approx(HazardEvaluators.evaluate_wildfire_smoke({"fire_smoke": 0.1, "fire_front_m": 4000.0}), 0.1))
+	_check("fire smoke: junk is 0", HazardEvaluators.evaluate_wildfire_smoke({"fire_smoke": NAN}) == 0.0)
+
+
 func _test_wind_blown_dust() -> void:
 	var mph := HazardEvaluators.MPH_TO_MS
 	_check("wind dust: 9 mph dry -> none", _approx(_wind_dust_at(9.0), 0.0))
