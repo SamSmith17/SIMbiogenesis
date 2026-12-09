@@ -594,7 +594,8 @@ static func vortex_dp_hpa(r: float, rm: float, vmax: float) -> float:
 	return TOR_AIR_RHO * vmax * vmax * f / 100.0
 
 
-## The tornado at an instant: {on, x, z, vel (m/s), strength 0..1 (its life), rm_m, vmax}. Off
+## The tornado at an instant: {on, x, z, vel (m/s), strength 0..1 (its life), rm_m, vmax, q (0..1, how
+## far along the part of its path it is on the ground: its look forms, ropes out and lifts by it)}. Off
 ## outside the part of the track it is on the ground for (path_m, centred on the track's middle).
 static func tornado_at(ev: Dictionary, abs_h: float) -> Dictionary:
 	var off := {"on": false, "x": 0.0, "z": 0.0, "vel": Vector2.ZERO, "strength": 0.0, "rm_m": 0.0, "vmax": 0.0}
@@ -618,7 +619,7 @@ static func tornado_at(ev: Dictionary, abs_h: float) -> Dictionary:
 	var rm := vortex_rm(float(ev["radius_m"]), vmax) * (0.4 + 0.6 * life)
 	return {"on": true, "x": float(st["x"]) + right.x * w.x, "z": float(st["z"]) + right.y * w.x,
 		"vel": vel + right * (w.y * spd / float(path)), "strength": life, "rm_m": rm,
-		"vmax": vmax * life}
+		"vmax": vmax * life, "q": q}
 
 
 ## What matters about a storm at an instant, for the plan and the peak-wind map: the tornado for a

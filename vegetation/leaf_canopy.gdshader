@@ -31,6 +31,7 @@ render_mode cull_disabled, diffuse_lambert_wrap;
 #include "res://core/soi/shaders/soi_clip.gdshaderinc"
 #include "res://core/env/cloud_shadow.gdshaderinc"
 #include "res://core/weather/winter_look.gdshaderinc"
+#include "res://core/wildfire/fire_ground.gdshaderinc"
 
 // 0 = deciduous broadleaf, 1 = conifer needle (grass-style streak mask).
 uniform int canopy_profile = 0;
@@ -344,6 +345,9 @@ void fragment() {
 	EMISSION = haze_color * haze_amount
 			+ albedo * (1.0 - haze_amount) * veg_fill_amount() * (1.0 - night_factor) + wxl_em;
 	ALBEDO = veg_hl_albedo(ALBEDO);
+	// F-048 8c: a burnt crown goes dark and lets no sun through (unchanged with no fire).
+	ALBEDO = fire_char_albedo(ALBEDO, v_world_pos, 1.0, cloud_shadow_receive);
+	BACKLIGHT *= 1.0 - fire_char_amount(v_world_pos, cloud_shadow_receive);
 	ALBEDO *= cloud_light_at(v_world_pos);
 	EMISSION += veg_hl_emission();
 	ROUGHNESS = snow_rough;

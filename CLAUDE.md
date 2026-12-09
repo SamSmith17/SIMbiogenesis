@@ -1921,6 +1921,12 @@ Godot.exe.exe --headless --path . --script core/space/solar_storm_selftest.gd
 # The same with REAL clicks (WINDOWED, sandbox; also with -UserArgs @("--window-size=1280x720")): a G5 in 2 h, the aurora's Kp
 # and the grid at its peak, Go to / Watch, May 2024 on its real day (network), the town at night with the grid up and down:
 #   tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/solar_storm_check.gd -Label solar_storm -Timeout 900
+# A tornado you can see (WINDOWED, sandbox; F-048 6b): nothing before touch-down, at core_at on the ground, gone after it lifts,
+# the same after a scrub, asleep with no storm; shots at 5 km / 1.5 km / 300 m. Studio: tools/diag/tornado_look_diag.gd:
+#   tools\harness.ps1 -World walton -RunScript res://tools/checks/tornado_look_check.gd -Label tornado_look -Timeout 900
+# A wildfire you can see (WINDOWED, sandbox; F-048 8b/8c): plume over the burning cells, the fire_ground global on while it burns
+# and cleared before ignition and after removal, a scrub identical, GPU on / off. Studio: tools/diag/wildfire_look_diag.gd:
+#   tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/wildfire_look_check.gd -Label wildfire_look -Timeout 900
 # Wildfire spread (offline - WildfireSpread: rates by hand, slope, the ellipse, rivers, embers, rain, wind shift, smoke; the
 # land raster; the plan's words). EXPECTED_CHECKS (90); --import first:
 Godot.exe.exe --headless --path . --script core/wildfire/wildfire_selftest.gd
@@ -16573,6 +16579,14 @@ reaches the simulation. No look yet, and nothing is damaged (the user's call).
   - Cost: StormOverlay rejects a read outside every storm's own window; `StormPlan.summaries` caches per storm and takes a
     window and a budget (the timeline asks for what is on screen); WildfireRuntime / FloodRuntime work out only events within
     `IN_PLAY_H` 72 h of the clock or asked for (`want`).
+- **A tornado you can see** (slice 6b; a FIRST VERSION the user kept, 2026-12-09): `TornadoVfx` (Main child) keeps a
+  `TornadoView` per tornado within 25 km at `core_at` on the ground: funnel, lowered wall cloud and debris whirl as ray-marched
+  world-space boxes (`tornado_volume.gdshader`, depth-tested, so hills in front hide it and hills behind do not); the life
+  (forming, mature, roping out, lifting) is pure (`TornadoLook.look`), the turning on SimFxRate. Noise from
+  `CloudSkyDriver.noise_texture()`. Asleep with no tornado. Known weak: soft and low in contrast against a photo, the wall cloud a
+  blurry mass, the funnel lost in haze at 5 km; +0.7 ms at 3 km, +2.1 ms at 800 m, +3.6 ms inside the debris (1080p, detail 2).
+- The shelf cloud (5b) was tried as an analytic surface in the sky (right shape, plastic close up) and set aside by the user;
+  the trial is kept in plans/reference/F-048/trials/.
 - Not done: the shelf cloud (5b; near towers are cut off where they meet the deck at 3 min out), the wall cloud, funnel and debris (6b), the eyewall (7b; from the eye only a few separate towers show), fallen trees (damage comes later), a Stop button while watching, storms sent to multiplayer guests.
 
 ## Solar storms (core/space/, F-048 slice 13)
@@ -16617,6 +16631,18 @@ clock, so it scrubs. The map and the hazard only: no flames, char or smoke colum
   front within 1500 m makes people take cover whichever way the smoke goes.
 - UI: Settings -> Extreme Weather -> Storms -> Wildfire (`scenes/ui/wildfire_panel.gd`, `WildfirePlan`); an orange band on the timeline.
 - Not done: changed land (a new road, felled trees) does not work the fire out again until the record changes; fire fighting.
+- **The look (slices 8b, 8c; a FIRST VERSION the user kept, 2026-12-09)**. `WildfireVfx` (made by the director beside the runtime)
+  draws fires in play from WildfireRuntime's maps; nothing processes with no fire burning.
+  - Plume (`WildfireLook`, pure; `wildfire_plume.gdshader`, `WildfirePlumeView`): ray-marched boxes (the tornado's technique), a
+    column over the area flaming now, leaning downwind, a pyrocumulus cap where the column reaches the condensation level, a smoke
+    layer downwind. Quality per Main.cloud_detail [0.3, 0.5, 0.75, 1.2].
+  - Ground (`WildfireGround`, `fire_ground.gdshaderinc`): one shader-global arrival texture (`fire_ground_tex`, `fire_ground`,
+    `fire_ground_b` in project.godot [shader_globals]) read by the terrain body and grass / foliage / leaf canopy / impostor / bark:
+    char behind the front, ember glow at night, burnt plants dark. With no fire every read returns its input. Flames are
+    camera-facing cards (`WildfireFlames`, `wildfire_flame.gdshader`) with a few lights.
+  - Known weak (2026-12-09): the cap reads as lumpy tiers, cold white, black at night; in a smoky world the plume is a brown blob;
+    flames read as clumps, some over rivers and roads; char is flat black; over budget (plume +1.5-2 ms at 8 km, +3.6 ms close;
+    flames + char +1.6-2 ms at 1080p). Not compared pixel for pixel with no fire.
 
 ## Floods (core/flood/, F-048 slice 9)
 

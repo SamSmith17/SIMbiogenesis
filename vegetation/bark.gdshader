@@ -8,6 +8,7 @@ render_mode cull_disabled;
 
 #include "res://core/soi/shaders/soi_clip.gdshaderinc"
 #include "res://core/weather/winter_look.gdshaderinc"
+#include "res://core/wildfire/fire_ground.gdshaderinc"
 
 uniform sampler2D albedo_tex : source_color, filter_linear_mipmap_anisotropic;
 uniform vec3  albedo_tint   : source_color = vec3(1.0);
@@ -123,6 +124,8 @@ void fragment() {
 	vec3 wxl_em;
 	float wxl_cv;
 	wxl_surface((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz, clamp(wn.y, 0.0, 1.0), 1.0 - abs(dot(normalize(NORMAL), normalize(VIEW))), length(VERTEX), 0.0, albedo, bark_rough, wxl_sp, wxl_em, wxl_cv);
+	// F-048 8c: a burnt trunk goes black (unchanged with no fire).
+	albedo = fire_char_albedo(albedo, v_inst_pos, 1.0, wx_look_receive);
 	albedo *= 1.0 - night_factor * night_darkness;
 	ALBEDO = veg_hl_albedo(albedo);
 	EMISSION = albedo * veg_fill_amount() * (1.0 - night_factor) + veg_hl_emission() + wxl_em;

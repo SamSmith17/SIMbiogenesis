@@ -16,6 +16,7 @@ render_mode cull_disabled;
 #include "res://core/soi/shaders/soi_clip.gdshaderinc"
 #include "res://core/env/cloud_shadow.gdshaderinc"
 #include "res://core/weather/winter_look.gdshaderinc"
+#include "res://core/wildfire/fire_ground.gdshaderinc"
 
 uniform vec3 root_color : source_color = vec3(0.10, 0.32, 0.08);
 uniform vec3 tip_color : source_color = vec3(0.14, 0.42, 0.12);
@@ -209,7 +210,8 @@ void fragment() {
 	albedo *= 1.0 - night_factor * night_darkness;
 
 	ALPHA = alpha;
-	ALBEDO = albedo * cloud_light_at(v_world_pos);
+	// F-048 8c: burnt behind a wildfire's front (unchanged with no fire).
+	ALBEDO = fire_char_albedo(albedo, v_world_pos, 1.0, cloud_shadow_receive) * cloud_light_at(v_world_pos);
 	EMISSION = albedo * veg_fill_amount() * (1.0 - night_factor) + wxl_em;
 	ROUGHNESS = grass_rough;
 	METALLIC = 0.0;

@@ -313,6 +313,11 @@ func _noise_step(main: Node) -> void:
 			_put_noise(main, mat)
 
 
+## The 3D noise volume once built (null before); TornadoVfx reads the same one.
+func noise_texture() -> Texture3D:
+	return _noise_tex
+
+
 ## The worker task: pure, touches no node.
 func _build_noise() -> void:
 	var t0 := Time.get_ticks_usec()

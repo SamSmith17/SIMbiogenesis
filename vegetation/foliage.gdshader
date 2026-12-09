@@ -20,6 +20,7 @@ render_mode cull_disabled, diffuse_lambert_wrap;
 #include "res://core/soi/shaders/soi_clip.gdshaderinc"
 #include "res://core/env/cloud_shadow.gdshaderinc"
 #include "res://core/weather/winter_look.gdshaderinc"
+#include "res://core/wildfire/fire_ground.gdshaderinc"
 
 uniform sampler2D albedo_tex : source_color, filter_linear_mipmap_anisotropic;
 uniform sampler2D drape_tex : source_color, filter_linear_mipmap, repeat_disable;
@@ -357,6 +358,9 @@ void fragment() {
 			+ albedo * (1.0 - haze_amount) * veg_fill_amount() * (1.0 - night_factor) + wxl_em) * color_fade;
 	// F-042 slice 6b: a cloud's shadow, on the albedo like the ground beside the tree (so a
 	// forest and a field darken by the same share), before the selection glow.
+	// F-048 8c: a burnt crown goes dark and lets no sun through (unchanged with no fire).
+	ALBEDO    = fire_char_albedo(ALBEDO, v_world_pos, 1.0, cloud_shadow_receive);
+	BACKLIGHT *= 1.0 - fire_char_amount(v_world_pos, cloud_shadow_receive);
 	ALBEDO   *= cloud_light_at(v_world_pos);
 	ALBEDO    = veg_hl_albedo(ALBEDO);
 	EMISSION += veg_hl_emission();

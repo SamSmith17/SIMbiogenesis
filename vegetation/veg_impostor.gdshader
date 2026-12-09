@@ -21,6 +21,7 @@ render_mode unshaded, cull_disabled;
 #include "res://vegetation/veg_growth.gdshaderinc"
 #include "res://core/env/cloud_shadow.gdshaderinc"
 #include "res://core/weather/winter_look.gdshaderinc"
+#include "res://core/wildfire/fire_ground.gdshaderinc"
 #include "res://vegetation/veg_wind_look.gdshaderinc"
 
 uniform sampler2D atlas_tex : source_color, filter_linear_mipmap, repeat_disable;
@@ -248,7 +249,8 @@ void fragment() {
 	light_mul += veg_fill * (1.0 - night_factor);
 	// F-048 1b: under a storm or snow sky the card takes the look's share of the sun and
 	// its soft light, as the lit trees beside it do (x 1 and + 0 with no look).
-	ALBEDO = veg_saturate(albedo, veg_saturation) * light_mul * mix(1.0, wx_light.a, wx_look_receive) + wxl_em;
+	// F-048 8c: a burnt far tree goes dark (unchanged with no fire).
+	ALBEDO = veg_saturate(fire_char_albedo(albedo, v_origin, 1.0, cloud_shadow_receive), veg_saturation) * light_mul * mix(1.0, wx_light.a, wx_look_receive) + wxl_em;
 	// F-042 slice 6a: the cloud shadow at the tree's foot (this tier is unshaded: dim the albedo).
 	ALBEDO *= cloud_light_at(v_origin);
 	// Unshaded: the Select glow rides ALBEDO (EMISSION is not read here).

@@ -2878,6 +2878,10 @@ func _setup_environment_vfx() -> void :
 	_lightning_vfx.name = "LightningVfx"
 	add_child( _lightning_vfx )
 	_lightning_vfx.flash_triggered.connect( _on_lightning_flash )
+	# Tornadoes you can see (F-048 slice 6b): idle unless one is in the storm list.
+	var tornado_vfx := TornadoVfx.new()
+	tornado_vfx.name = "TornadoVfx"
+	add_child( tornado_vfx )
 	# Ash / dust grains for extreme weather. The volumetric fog already colours
 	# the air; this is what makes it read as BLOWING rather than painted.
 	_dust_smoke_vfx = DustSmokeVfx.new()

@@ -632,3 +632,15 @@ veg_gust_drift={
 "type": "vec2",
 "value": Vector2(0, 0)
 }
+fire_ground_tex={
+"type": "sampler2D",
+"value": ""
+}
+fire_ground={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+fire_ground_b={
+"type": "vec4",
+"value": Vector4(0, 0, 1, 1)
+}

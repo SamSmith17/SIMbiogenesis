@@ -635,6 +635,11 @@ func _push_fires() -> void:
 			_main_node.add_child(rt)
 			rt.map_ready.connect(func(_id: String) -> void: invalidate())
 		rt.set_events(_fires, _main_node)
+		# The fires seen (F-048 slices 8b, 8c): the plume, the flames and the burnt ground.
+		if WildfireVfx.find(_main_node) == null:
+			var vfx := WildfireVfx.new()
+			vfx.name = WildfireVfx.NODE_NAME
+			_main_node.add_child(vfx)
 	elif rt != null:
 		rt.set_events([], _main_node)
 	invalidate()

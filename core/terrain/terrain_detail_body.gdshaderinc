@@ -112,6 +112,7 @@ uniform float detail_tex_normal_strength : hint_range(0.0, 2.0) = 1.0;
 #include "res://core/soi/shaders/soi_clip.gdshaderinc"
 #include "res://core/env/cloud_shadow.gdshaderinc"
 #include "res://core/weather/winter_look.gdshaderinc"
+#include "res://core/wildfire/fire_ground.gdshaderinc"
 
 varying vec3 v_world_normal;
 varying vec3 v_world_pos;
@@ -410,6 +411,8 @@ void fragment() {
 	vec3 wxl_em;
 	float wxl_cv;
 	wxl_surface(v_world_pos, clamp(v_world_normal.y, 0.0, 1.0), 1.0 - abs(dot(normalize(NORMAL), normalize(VIEW))), length(VERTEX), 1.0, col, rough, wxl_sp, wxl_em, wxl_cv);
+	// F-048 8c: charred behind a wildfire's front (nothing with no fire).
+	col = fire_char_albedo(col, v_world_pos, 0.0, cloud_shadow_receive);
 	ALBEDO = col * cloud_light_at(v_world_pos);
 	ROUGHNESS = rough;
 	SPECULAR = wxl_sp;
@@ -424,6 +427,8 @@ void fragment() {
 #endif
 	// F-048 1b: the sky in the ice, glints and a closed sky's soft light (0 with no look).
 	EMISSION += wxl_em;
+	// F-048 8c: the burning edge and the embers' glow (0 with no fire).
+	EMISSION += fire_ground_emission(v_world_pos, cloud_shadow_receive);
 	// Apply the (optionally perturbed) world normal. Far away world_n == the
 	// geometric normal, so the distant look is untouched; NORMAL is view-space.
 	NORMAL = normalize((VIEW_MATRIX * vec4(world_n, 0.0)).xyz);
