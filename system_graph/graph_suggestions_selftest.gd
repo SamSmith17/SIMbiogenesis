@@ -83,8 +83,11 @@ func _test_anchor_and_ghost() -> void:
 	var unr := _by_label(items, "Urine Nutrient Recovery")
 	_check("ghost: the machine", not unr.is_empty() and int(g["machines"]) == 1)
 	var labels: Array = items.map(func(x): return str(x["label"]))
-	_check("ghost: a urine buffer from the habitat, a nutrients store and a salt pan for the brine",
-		labels.has("Urine (diverted) buffer") and labels.has("Nutrients store") and labels.has("Salt Pan (brine)")
+	# F-053 slice 1: brine is no longer a TERMINAL (the Salt Pan), so its store
+	# is a plain "Brine store"; salt and struvite are the kinds that end in
+	# the named stores now.
+	_check("ghost: a urine buffer from the habitat, a nutrients store and a brine store for the brine",
+		labels.has("Urine (diverted) buffer") and labels.has("Nutrients store") and labels.has("Brine store")
 		and int(g["tanks"]) == 3, str(labels))
 	var types := _types(m, items)
 	var m2m := 0

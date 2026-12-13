@@ -404,7 +404,17 @@ func _rebuild_for_item(item: Dictionary) -> void:
 			_readonly_field("Sunlight factor", "%.0f%%" % (float(specs.get("sunlight_factor", 1.0)) * 100.0))
 			_readonly_field("Biomass rate", str(specs.get("display_value", "—")))
 			_readonly_field("Water draw", "%.2f L/h" % float(specs.get("water_lph", 0.0)))
+			# F-053 slice 2: what the crop asks of the solution, and whether a
+			# tracked store is short of one element (read-only).
+			_readonly_field("Crop's N:P:K", _npk_text(NutrientMix.share(NutrientMix.demand_of(specs))))
+			if not specs.has("limiting_nutrient"):
+				_readonly_field("Limiting nutrient", I18n.t("none (store not tracked)"))
+			elif str(specs["limiting_nutrient"]).is_empty():
+				_readonly_field("Limiting nutrient", I18n.t("none: the solution matches the crop"))
+			else:
+				_readonly_field("Limiting nutrient", I18n.f("{el}-limited", {"el": str(specs["limiting_nutrient"])}))
 			_hint_label("Sunlight factor is 3D site shade (1.0 = unshaded). Water is required; nutrients only limit growth when wired.")
+			_hint_label("A bed on a store that tracks what is in it (Nutrient Solution Tank) grows by its scarcest element. A bed on an untracked store (compost tea and the like) is unchanged: it is never limited this way.")
 			_section("Cost")
 			_num_field("Unit Cost ($)",      specs.get("cost", 0.0),             "specs/cost", 0, 99999, 1.0)
 
@@ -552,6 +562,8 @@ func _rebuild_for_item(item: Dictionary) -> void:
 				_build_process_recipe_section(specs)
 			elif _role == "pp_sheet_press":
 				pass  # recipe picker lives in _build_pp_sheet_press_section
+			if EnduranceGrade.is_well(item):
+				_build_well_section(specs)
 			_section("Cost")
 			_num_field("Unit Cost ($)",      specs.get("cost", 0.0),        "specs/cost", 0, 99999, 1.0)
 			_build_save_to_library_button(item)
@@ -869,6 +881,11 @@ func _build_composition_section(item: Dictionary) -> void:
 			if not emb.is_empty():
 				val += I18n.f(" · {elements} here", {"elements": ElementLedger.fmt_kg(float((emb["elements"] as Dictionary).get(e, 0.0)))})
 			_readonly_field(str(ElementLedger.ELEMENT_NAMES.get(e, e)), val)
+		if kind == "nutrients":
+			# F-053 slice 2: the solution's own N:P:K, what a bed's crop is
+			# held against (NutrientMix.factor). Read-only.
+			_readonly_field("N : P : K here", _npk_text(NutrientMix.share(tracked_mu)))
+			_hint_label("A bed wired to a tracked store grows by its scarcest of these. An untracked store (compost tea and the like) holds the urine ratio and never limits a bed: it is unchanged.")
 		if not emb.is_empty() and float(emb["energy_mj"]) > 0.01:
 			_readonly_field("Energy in it", ElementLedger.fmt_energy_mj(float(emb["energy_mj"])))
 		if unlimited:
@@ -961,6 +978,12 @@ func _build_composition_section(item: Dictionary) -> void:
 			_readonly_field("N in / out", I18n.f("{n} / {n_2} per day", {"n": ElementLedger.fmt_kg(float((din["elements"] as Dictionary).get("N", 0.0)) * 24.0), "n_2": ElementLedger.fmt_kg(float((dout["elements"] as Dictionary).get("N", 0.0)) * 24.0)}))
 		for u in (led["unaccounted"] as Array).slice(0, 2):
 			_hint_label("⚠ %s: %s" % [str(u["name"]), ElementLedger.unaccounted_text(u)])
+
+
+## "N 75 % · P 6.2 % · K 19 %" from a {N, P, K} share (F-053 slice 2).
+func _npk_text(sh: Dictionary) -> String:
+	return I18n.f("N {n} · P {p} · K {k}", {"n": _comp_pct(float(sh.get("N", 0.0))),
+		"p": _comp_pct(float(sh.get("P", 0.0))), "k": _comp_pct(float(sh.get("K", 0.0)))})
 
 
 func _comp_pct(f: float) -> String:
@@ -3133,6 +3156,91 @@ func _find_owner_graph_view() -> Node:
 	return n
 
 
+## Well Pump groundwater (F-053 3b). The preset carries NO recharge number: an
+## empty field means this well shares the site's one budget (area x annual
+## precipitation x the aridity class's recharge share, from the loaded weather
+## archive); a typed value (L/h) is this well's own and goes to specs.recharge_lph.
+## Below it: what all the wells pump, the recharge, and the drawdown when they
+## pump more than comes back.
+func _build_well_section(specs: Dictionary) -> void:
+	_section("Groundwater")
+	var gv := _find_owner_graph_view()
+	var opts: Dictionary = {}
+	if gv != null and gv.has_method("closure_opts"):
+		opts = gv.call("closure_opts") as Dictionary
+	var site: Dictionary = opts.get("site", {}) as Dictionary
+	var site_known := float(site.get("area_m2", 0.0)) > 0.0 and site.has("precip_mm_yr") \
+			and (site.has("aridity") or site.has("aridity_index"))
+	var row := _row_container()
+	var hbox: HBoxContainer = row.get_child(0)
+	hbox.add_child(_key_label("Recharge (L/h)"))
+	var edit := LineEdit.new()
+	edit.text = ("%g" % float(specs["recharge_lph"])) if specs.has("recharge_lph") else ""
+	if site_known:
+		var site_lph := EnduranceGrade.default_recharge_lph(float(site["area_m2"]), float(site["precip_mm_yr"]),
+				site.get("aridity", site.get("aridity_index", "")))
+		edit.placeholder_text = I18n.f("site: {v}", {"v": "%.1f" % site_lph})
+	else:
+		edit.placeholder_text = I18n.t("site: unknown")
+	edit.tooltip_text = I18n.t("Leave empty to share the site's recharge; type L/h to give this well its own")
+	edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	edit.alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	edit.add_theme_font_size_override("font_size", 11)
+	edit.add_theme_color_override("font_color", C_TEXT)
+	_style_edit(edit, false)
+	var commit := func(text: String) -> void:
+		if _updating_form or _model == null:
+			return
+		var cur := _model.get_item(_item_id)
+		if cur.is_empty():
+			return
+		var sp: Dictionary = (cur.get("specs", {}) as Dictionary).duplicate(true)
+		var t := text.strip_edges()
+		if t.is_empty():
+			if not sp.has("recharge_lph"):
+				return
+			sp.erase("recharge_lph")
+		elif t.is_valid_float():
+			var v := maxf(t.to_float(), 0.0)
+			if sp.has("recharge_lph") and float(sp["recharge_lph"]) == v:
+				return
+			sp["recharge_lph"] = v
+		else:
+			return
+		_model.update_item(_item_id, {"specs": sp})
+		_rebuild_current_item()
+	edit.text_submitted.connect(commit)
+	edit.focus_exited.connect(func() -> void: commit.call(edit.text))
+	hbox.add_child(edit)
+	_form_vbox.add_child(row)
+	if _model == null:
+		return
+	var budget: Dictionary = ClosureMetrics._well_budget(_model, opts, 1.0)
+	var keyed := false
+	for it: Dictionary in _model.items:
+		if EnduranceGrade.is_well(it) and (it.get("specs", {}) as Dictionary).has("recharge_lph"):
+			keyed = true
+			break
+	for line in EnduranceText.well_lines(budget, site_known or keyed):
+		_hint_label(str(line))
+
+
+## The seal's air (F-053 3b): the live O2 %, CO2 ppm, RH, the leak and what the
+## air contributes to endurance. Read-only, from the seal's own telemetry.
+func _build_seal_section(item: Dictionary) -> void:
+	_section("Sealed air")
+	var gv := _find_owner_graph_view()
+	var metrics: Dictionary = {}
+	if gv != null and gv.has_method("compute_closure_metrics"):
+		metrics = gv.call("compute_closure_metrics") as Dictionary
+	var part := EnduranceText.seal_part(item, metrics)
+	if part.is_empty():
+		_hint_label(I18n.t("The air starts moving when the clock runs"))
+		return
+	for line in EnduranceText.seal_lines(part):
+		_hint_label(str(line))
+
+
 ## A valve or pump in a line (FlowCtl): what it is doing and its few numbers.
 func _build_flowctl_section(specs: Dictionary) -> void:
 	var kind := FlowCtl.kind_of(specs)
@@ -5164,6 +5272,8 @@ func _build_compound_section(item: Dictionary) -> void:
 	_readonly_field("Output ports", str(int(specs.get("port_out_count", 0))))
 	if kind == "array" or kind == "pv_design":
 		_build_array_layout_row(item)
+	if CabinAir.is_seal(item):
+		_build_seal_section(item)
 	if kind == "array":
 		_readonly_field("Kind", "Solar Array")
 		_readonly_field("Topology", str(specs.get("array_topology", "-")))

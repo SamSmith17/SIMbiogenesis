@@ -68,6 +68,7 @@ func _initialize() -> void:
 	_test_tree_cells()
 	_test_deciduous_branch_distribution()
 	_test_preview_parity()
+	_test_farmland_kind()
 	if _failures == 0:
 		print("AUTO-VEG SELFTEST PASS  (%d checks)" % _checks)
 		quit(0)
@@ -1812,3 +1813,100 @@ func _test_deciduous_branch_distribution() -> void:
 			"built %.2f authored %.1f" % [max_r * 2.0, want_w])
 		_check("%s foot at origin" % sid, m2.get_aabb().position.y >= -0.02,
 			"foot %.3f" % m2.get_aabb().position.y)
+
+## F-054 phase 6: landuse=farmland is its own kind. It scatters neither grass
+## nor trees, drops no wheat tree, vetoes trees from overlapping woods, and the
+## player's designation of a meadow (and the cleanup of its grass) is exact.
+func _test_farmland_kind() -> void:
+	var clat := 47.6
+	var clon := -122.3
+	var d := 0.001
+	# --- The kind split ---
+	_check("landuse=farmland -> farmland", VegService._veg_kind({"landuse": "farmland"}) == "farmland")
+	_check("landuse=meadow -> grass_field", VegService._veg_kind({"landuse": "meadow"}) == "grass_field")
+	_check("natural=grassland -> grass_field", VegService._veg_kind({"natural": "grassland"}) == "grass_field")
+	_check("landuse=grass -> grass_lawn", VegService._veg_kind({"landuse": "grass"}) == "grass_lawn")
+	_check("farmland is a vegetation area", VegService._is_veg_area_tags({"landuse": "farmland"}))
+	var doc := {"elements": [
+		{"type": "node", "id": 1, "lat": clat - d, "lon": clon - d},
+		{"type": "node", "id": 2, "lat": clat - d, "lon": clon + d},
+		{"type": "node", "id": 3, "lat": clat + d, "lon": clon + d},
+		{"type": "node", "id": 4, "lat": clat + d, "lon": clon - d},
+		{"type": "way", "id": 300, "nodes": [1, 2, 3, 4, 1],
+			"tags": {"landuse": "farmland", "crop": "barley"}},
+	]}
+	var parsed: Dictionary = VegService._parse_overpass(doc, clat, clon)
+	_check("a farmland way parses to ONE farmland polygon that keeps its crop tag",
+		(parsed["polygons"] as Array).size() == 1 and str(parsed["polygons"][0]["kind"]) == "farmland"
+		and str(parsed["polygons"][0]["tags"].get("crop", "")) == "barley")
+	# A payload cached before the split filed farmland under grass_field.
+	var old_cache := {"polygons": [
+		{"points": [[0, 0], [10, 0], [10, 10]], "kind": "grass_field", "tags": {"landuse": "farmland"}},
+		{"points": [[0, 0], [10, 0], [10, 10]], "kind": "grass_field", "tags": {"landuse": "meadow"}}]}
+	var re: Dictionary = VegService.deserialize_payload(old_cache)
+	_check("an old cache's farmland is relabelled, its meadow is not",
+		str(re["polygons"][0]["kind"]) == "farmland" and str(re["polygons"][1]["kind"]) == "grass_field")
+	# --- Scatter ---
+	var field := PackedVector2Array([Vector2(-40, -40), Vector2(40, -40), Vector2(40, 40), Vector2(-40, 40)])
+	var ctx := {"latitude": 47.6, "seed": 42, "exclusions": [], "style": {"scatter_lawn_field": true}}
+	var only_field := AutoVegetationGenerator.generate({"polygons": [
+		{"points": field, "kind": "farmland", "tags": {"landuse": "farmland"}}],
+		"tree_points": [], "tree_rows": []}, ctx.duplicate(true))
+	_check("a farmland polygon places no grass shells", (only_field.bulk.get("grass_field", []) as Array).is_empty())
+	_check("a farmland polygon places no tree bulk", only_field.tree_bulk_count() == 0 and only_field.hero.is_empty())
+	_check("a farmland polygon places nothing at all (no wheat tree, no forest)", only_field.is_empty())
+	var meadow_only := AutoVegetationGenerator.generate({"polygons": [
+		{"points": field, "kind": "grass_field", "tags": {"landuse": "meadow"}}],
+		"tree_points": [], "tree_rows": []}, ctx.duplicate(true))
+	_check("the same outline as a meadow still gets grass",
+		(meadow_only.bulk.get("grass_field", []) as Array).size() > 10)
+	var wood := PackedVector2Array([Vector2(-120, -120), Vector2(120, -120), Vector2(120, 120), Vector2(-120, 120)])
+	var woods := AutoVegetationGenerator.generate({"polygons": [
+		{"points": wood, "kind": "wood", "tags": {"natural": "wood"}},
+		{"points": field, "kind": "farmland", "tags": {"landuse": "farmland"}}],
+		"tree_points": [], "tree_rows": []}, ctx.duplicate(true))
+	_check("a wood drawn over a farmland field keeps the field tree-free",
+		_count_trees_in_poly(woods, field) == 0)
+	_check("the wood still forests outside the field", _count_trees_in_poly(woods, wood) > 10)
+	# --- Dropping the grass inside farmland only ---
+	var other := PackedVector2Array([Vector2(100, 100), Vector2(160, 100), Vector2(160, 160), Vector2(100, 160)])
+	var layer := AutoVegetationLayer.create_empty()
+	for i in 10:
+		layer.add_bulk("grass_field", -30.0 + float(i) * 5.0, 0.0, 0.0, 1.0, 0.3)
+		layer.add_bulk("grass_field", 110.0 + float(i) * 4.0, 120.0, 0.0, 1.0, 0.3)
+	var recs: Array = [{"points": field, "kind": "farmland", "tags": {}},
+		{"points": other, "kind": "grass_field", "tags": {}}]
+	var removed := AutoVegetationGenerator.drop_grass_in_farmland(layer, recs)
+	_check("the rebuild deletes the grass inside the farmland polygon only",
+		removed == 10 and layer.grass_bulk_count() == 10 and (layer.bulk["grass_field"] as Array).size() == 10)
+	_check("what is left is the meadow's grass", Geometry2D.is_point_in_polygon(
+		Vector2(float(layer.bulk["grass_field"][0]["x"]), float(layer.bulk["grass_field"][0]["z"])), other))
+	# --- The player's designation ---
+	var tag := AutoVegetationEdits.centroid_tag(field)
+	var meadow_rec := {"points": field, "kind": "grass_field", "tags": {"landuse": "meadow"}}
+	var lawn_rec := {"points": other, "kind": "grass_lawn", "tags": {"landuse": "grass"}}
+	var polys: Array = [meadow_rec, lawn_rec, {"points": wood, "kind": "wood", "tags": {}}]
+	_check("designating relabels the one meadow",
+		AutoVegetationGenerator.apply_farmland_designations(polys, [tag]) == 1
+		and str(meadow_rec["kind"]) == "farmland")
+	_check("a lawn and a wood with other tags are untouched",
+		str(lawn_rec["kind"]) == "grass_lawn" and str((polys[2] as Dictionary)["kind"]) == "wood")
+	var edits := AutoVegetationEdits.create_empty()
+	edits.add_farmland_tag(tag)
+	edits.add_farmland_tag(tag)
+	var rt := AutoVegetationEdits.create_empty()
+	rt.deserialize(edits.serialize())
+	_check("the designation survives the edits file and is not doubled",
+		rt.farmland_tags == [tag] and int(edits.serialize().get("version", 0)) == 4)
+	var designated := {"polygons": [{"points": field, "kind": "grass_field", "tags": {"landuse": "meadow"}}],
+		"tree_points": [], "tree_rows": []}
+	var dctx := ctx.duplicate(true)
+	dctx["farmland_tags"] = [tag]
+	var dstate := AutoVegetationGenerator.prepare_context(designated, dctx)
+	while AutoVegetationGenerator.scatter_batch(dstate, 999999):
+		pass
+	_check("a designated meadow is farmland again after a re-fetch and scatters no grass",
+		str(designated["polygons"][0]["kind"]) == "farmland" and dstate.layer.is_empty())
+	# --- Nothing grows a wheat tree ---
+	_check("SLOT_ALIAS no longer maps crop / farmland to wheat",
+		not AutoVegetationRuntime.SLOT_ALIAS.has("crop") and not AutoVegetationRuntime.SLOT_ALIAS.has("farmland"))

@@ -5,7 +5,7 @@ extends SceneTree
 ##   Godot --headless --path . --script core/composition/process_capabilities_selftest.gd
 ## Carries EXPECTED_CHECKS.
 
-const EXPECTED_CHECKS := 20
+const EXPECTED_CHECKS := 27
 
 var _checks := 0
 var _fails := 0
@@ -24,6 +24,7 @@ func _initialize() -> void:
 	_test_classes()
 	_test_transfers()
 	_test_separate()
+	_test_f053_salt()
 	if _checks != EXPECTED_CHECKS:
 		_fails += 1
 		push_error("FAIL: check count drifted — expected %d, ran %d (a runtime error aborted a test function?)" % [EXPECTED_CHECKS, _checks])
@@ -88,6 +89,59 @@ func _test_transfers() -> void:
 	ProcessCapabilities.index()
 	_check("a second index() is the cache (under 5 ms)", (Time.get_ticks_usec() - t0) < 5000,
 		"%d µs" % (Time.get_ticks_usec() - t0))
+
+
+## F-053 slice 1: sodium as a target, the crystallizer and the halophyte class,
+## struvite as where precipitated P goes.
+func _test_f053_salt() -> void:
+	_check("Na is a target with a label", UnitOps.TARGETS.has("Na") and UnitOps.TARGET_LABELS.get("Na", "") == "Sodium (salt)")
+	var ec: Dictionary = UnitOps.CLASSES.get("evaporative_crystallization", {})
+	var ec_na := 0.0
+	var ec_w := 0.0
+	for g in ec.get("gives", []):
+		if str((g as Dictionary)["target"]) == "Na" and str((g as Dictionary)["to"]) == "salt":
+			ec_na = float((g as Dictionary)["recovery"])
+		if str((g as Dictionary)["target"]) == "water" and str((g as Dictionary)["to"]) == "air":
+			ec_w = float((g as Dictionary)["recovery"])
+	_check("evaporative crystallization: Na → salt 0.95, water → air 0.65, no energy but sun",
+		absf(ec_na - 0.95) < 1e-9 and absf(ec_w - 0.65) < 1e-9 and float(ec.get("kwh_per_kg", 1.0)) == 0.0)
+	_check("… it takes brine and seawater and not urine",
+		UnitOps.accepts("evaporative_crystallization", "brine") and UnitOps.accepts("evaporative_crystallization", "seawater")
+		and not UnitOps.accepts("evaporative_crystallization", "urine"))
+	var hu: Dictionary = UnitOps.CLASSES.get("halophyte_uptake", {})
+	var hu_na := 0.0
+	for g2 in hu.get("gives", []):
+		if str((g2 as Dictionary)["target"]) == "Na" and str((g2 as Dictionary)["to"]) == "food":
+			hu_na = float((g2 as Dictionary)["recovery"])
+	_check("halophyte uptake: Na → food about 0.1, brine and seawater",
+		absf(hu_na - 0.1) < 1e-9 and UnitOps.accepts("halophyte_uptake", "brine") and UnitOps.accepts("halophyte_uptake", "seawater"))
+	var sp: Dictionary = UnitOps.CLASSES.get("struvite_precipitation", {})
+	var sp_to := PackedStringArray()
+	for g3 in sp.get("gives", []):
+		sp_to.append(str((g3 as Dictionary)["to"]))
+	_check("struvite precipitation now gives struvite (not nutrients)", sp_to.has("struvite") and not sp_to.has("nutrients"), str(sp_to))
+	var b := ProcessCapabilities.separate("brine")
+	var b_na: Dictionary = {}
+	for t in b["targets"]:
+		if str(t["target"]) == "Na":
+			b_na = t
+	var crystal_preset := false
+	var crystal_class := false
+	for o in b_na.get("options", []):
+		if str(o["label"]) == "Solar Crystallizer (covered pan)" and str(o["to"]) == "salt":
+			crystal_preset = true
+		if str(o["type"]) == "class" and str(o.get("class", "")) == "evaporative_crystallization":
+			crystal_class = true
+	_check("brine offers sodium: the Solar Crystallizer preset and the crystallization class", crystal_preset and crystal_class,
+		str(b_na.get("options", [])))
+	var u := ProcessCapabilities.separate("urine")
+	var p_struvite := false
+	for t2 in u["targets"]:
+		if str(t2["target"]) == "P":
+			for o2 in t2["options"]:
+				if str(o2["to"]) == "struvite" and str(o2["type"]) != "class":
+					p_struvite = true
+	_check("urine's phosphorus can go to struvite through a preset (the Struvite Settler)", p_struvite)
 
 
 func _test_separate() -> void:

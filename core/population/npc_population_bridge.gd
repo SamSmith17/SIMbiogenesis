@@ -408,7 +408,7 @@ func tick_at(model, flow_engine, main: Node, abs_h: float) -> void:
 		_model_item_cache[iid] = d
 		if _away.has(iid):
 			# Not here yet: nobody to feed (their vehicle is on the road).
-			if flow_engine != null and flow_engine.has_method("set_habitat_demand"):
+			if not _film_mode and flow_engine != null and flow_engine.has_method("set_habitat_demand"):
 				flow_engine.set_habitat_demand(iid, {})
 			continue
 		if str(_tiers.get(iid, CrowdFocus.TIER_FULL)) == CrowdFocus.TIER_LIGHT:
@@ -509,56 +509,64 @@ func tick_at(model, flow_engine, main: Node, abs_h: float) -> void:
 					return true
 				return _nav_grid.is_walkable_world(p2),
 			"trace": func(a: Vector2, b: Vector2, channel: String, m: float) -> void:
-				if _desire != null:
-					_desire.add_segment(a, b, channel, m),
+				if _film_mode or _desire == null:
+					return
+				_desire.add_segment(a, b, channel, m),
 		}
 		ctx.merge(_house_ctx())
 		PerfSpan.begin("npc_full_tick")
 		var demand: Dictionary = engine.tick(abs_h, ctx)
 		PerfSpan.end("npc_full_tick")
 		PerfSpan.begin("npc_full_post")
-		flow_engine.set_habitat_demand(iid, demand)
-		_dispatch_chore_effects(engine, main)
-		_service_alarms(iid, engine, abs_h)
-		_service_machine_chores(iid, engine, model, main, abs_h)
-		_service_oncall(iid, engine, model, abs_h)
-		_service_duty_roster(iid, engine, abs_h)
-		var store := _ensure_project_store(iid, specs)
-		store.sync(engine.chore_board, abs_h)
-		_push_build_progress(store, engine.chore_board, main)
+		# A film steps the bodies and leaves the world: no demand, no project
+		# effects, no log, no saved pop_state. The snapshot taken at the
+		# start of the shot is what end() puts back.
+		if not _film_mode:
+			flow_engine.set_habitat_demand(iid, demand)
+			_dispatch_chore_effects(engine, main)
+			_service_alarms(iid, engine, abs_h)
+			_service_machine_chores(iid, engine, model, main, abs_h)
+			_service_oncall(iid, engine, model, abs_h)
+			_service_duty_roster(iid, engine, abs_h)
+			var store := _ensure_project_store(iid, specs)
+			store.sync(engine.chore_board, abs_h)
+			_push_build_progress(store, engine.chore_board, main)
+			PerfSpan.begin("npc_persist")
+			_maybe_persist(model, iid, engine, abs_h)
+			PerfSpan.end("npc_persist")
 		PerfSpan.end("npc_full_post")
-		PerfSpan.begin("npc_persist")
-		_maybe_persist(model, iid, engine, abs_h)
-		PerfSpan.end("npc_persist")
 
 	# Habitats that stopped being pop-driven (toggle off / deleted) fall back
-	# to the classic constant-rate model.
-	for iid in _engines.keys():
-		if not seen.has(str(iid)):
-			flow_engine.clear_habitat_demand(str(iid))
-			_engines.erase(iid)
-			_configured_count.erase(iid)
-			_last_persist_h.erase(iid)
-			_last_persist_blob.erase(iid)
-			_project_stores.erase(iid)
-	for iid in _cohorts.keys():
-		if not seen.has(str(iid)):
-			flow_engine.clear_habitat_demand(str(iid))
-			_cohorts.erase(iid)
-			_parked.erase(iid)
-			_configured_count.erase(iid)
-			_tiers.erase(iid)
-			_last_persist_h.erase(iid)
-			_last_persist_blob.erase(iid)
-	PerfSpan.begin("npc_peaks")
-	_service_peaks(main, registry, abs_h)
-	PerfSpan.end("npc_peaks")
-	PerfSpan.begin("npc_gifts")
-	gift_tick(main, flow_engine, registry, abs_h)
-	PerfSpan.end("npc_gifts")
-	PerfSpan.begin("npc_time_use")
-	_record_time_use(abs_h)
-	PerfSpan.end("npc_time_use")
+	# to the classic constant-rate model. A film does not: its snapshot is
+	# restored onto these same engines.
+	if not _film_mode:
+		for iid in _engines.keys():
+			if not seen.has(str(iid)):
+				flow_engine.clear_habitat_demand(str(iid))
+				_engines.erase(iid)
+				_configured_count.erase(iid)
+				_last_persist_h.erase(iid)
+				_last_persist_blob.erase(iid)
+				_project_stores.erase(iid)
+		for iid in _cohorts.keys():
+			if not seen.has(str(iid)):
+				flow_engine.clear_habitat_demand(str(iid))
+				_cohorts.erase(iid)
+				_parked.erase(iid)
+				_configured_count.erase(iid)
+				_tiers.erase(iid)
+				_last_persist_h.erase(iid)
+				_last_persist_blob.erase(iid)
+	if not _film_mode:
+		PerfSpan.begin("npc_peaks")
+		_service_peaks(main, registry, abs_h)
+		PerfSpan.end("npc_peaks")
+		PerfSpan.begin("npc_gifts")
+		gift_tick(main, flow_engine, registry, abs_h)
+		PerfSpan.end("npc_gifts")
+		PerfSpan.begin("npc_time_use")
+		_record_time_use(abs_h)
+		PerfSpan.end("npc_time_use")
 
 
 ## Forget a camp entirely (both tiers, its board, projects and pins), as a
@@ -1002,6 +1010,8 @@ func exodus_h(only_iid: String = "") -> float:
 ## LEAVE event a minute after the last one boards, marked `by: "collapse"`
 ## (SiteDeployDirector writes the vehicles' departures from it). Written once.
 func _service_exodus() -> void:
+	if _film_mode:
+		return
 	if _exodus_h > -INF:
 		return
 	var e := exodus_h()
@@ -1288,18 +1298,23 @@ func _tick_light(iid: String, specs: Dictionary, main: Node, flow_engine, model,
 	PerfSpan.begin("crowd_sim")
 	var demand: Dictionary = cohort.tick(abs_h, ctx)
 	PerfSpan.end("crowd_sim")
-	flow_engine.set_habitat_demand(iid, demand)
-	# What was consumed AT bound venues (a portapotty bank, a water station)
-	# lands on those tanks, not on this camp's habitat.
-	var flows := cohort.take_venue_flows()
-	if flow_engine.has_method("add_external_flow"):
-		for item_id in flows:
-			for kind in flows[item_id]:
-				flow_engine.add_external_flow(str(item_id), str(kind), float(flows[item_id][kind]))
-	_light_work_h[iid] = float(_light_work_h.get(iid, 0.0)) + cohort.take_work_hours()
-	PerfSpan.begin("npc_persist")
-	_maybe_persist_light(model, iid, cohort, abs_h)
-	PerfSpan.end("npc_persist")
+	if _film_mode:
+		# Drain the tick's books so the next live tick does not inherit them.
+		cohort.take_venue_flows()
+		cohort.take_work_hours()
+	else:
+		flow_engine.set_habitat_demand(iid, demand)
+		# What was consumed AT bound venues (a portapotty bank, a water station)
+		# lands on those tanks, not on this camp's habitat.
+		var flows := cohort.take_venue_flows()
+		if flow_engine.has_method("add_external_flow"):
+			for item_id in flows:
+				for kind in flows[item_id]:
+					flow_engine.add_external_flow(str(item_id), str(kind), float(flows[item_id][kind]))
+		_light_work_h[iid] = float(_light_work_h.get(iid, 0.0)) + cohort.take_work_hours()
+		PerfSpan.begin("npc_persist")
+		_maybe_persist_light(model, iid, cohort, abs_h)
+		PerfSpan.end("npc_persist")
 
 
 func _ensure_cohort(iid: String, specs: Dictionary, main: Node, registry: SpaceRegistry) -> CrowdCohort:
@@ -1376,7 +1391,7 @@ func _ensure_cohort(iid: String, specs: Dictionary, main: Node, registry: SpaceR
 
 ## The light tier's compact snapshot rides the same specs.pop_state key.
 func _maybe_persist_light(model, iid: String, cohort: CrowdCohort, abs_h: float) -> void:
-	if not _persist_due(iid, abs_h):
+	if _film_mode or not _persist_due(iid, abs_h):
 		return
 	var snap := cohort.snapshot(abs_h)
 	var blob := JSON.stringify(snap)
@@ -2089,7 +2104,7 @@ func _bake_nav_for(budget_us: int) -> void:
 ## Keep the desire map sized to the nav region and apply its retention policy
 ## once per sim-day.
 func _service_desire(abs_h: float, region: Dictionary) -> void:
-	if region.is_empty():
+	if _film_mode or region.is_empty():
 		return
 	if _desire == null or not _desire.is_configured():
 		_desire = NpcDesireMap.new()
@@ -5267,10 +5282,18 @@ func _service_alarms(iid: String, engine: NpcPopulationEngine, abs_h: float) -> 
 ## is still in the tier the snapshot was taken in (a FULL snapshot cannot land
 ## on a LIGHT cohort), and CrowdFocus re-tiers on the viewer's distance.
 var _tiers_frozen: bool = false
+## A climelapse with "Show people" steps the population for the picture only.
+## Persist, demand, projects, desire lines, gifts, the log and the peak file
+## stay the world's (see the guards below).
+var _film_mode: bool = false
 
 
 func freeze_tiers(on: bool) -> void:
 	_tiers_frozen = on
+
+
+func set_film_mode(on: bool) -> void:
+	_film_mode = on
 
 
 func snapshot_all(abs_h: float) -> Dictionary:
@@ -5368,7 +5391,7 @@ func flush_peak_score() -> void:
 
 
 func _maybe_persist(model, iid: String, engine: NpcPopulationEngine, abs_h: float) -> void:
-	if not _persist_due(iid, abs_h):
+	if _film_mode or not _persist_due(iid, abs_h):
 		return
 	var snap := engine.snapshot(abs_h)
 	var store: SiteProjectStore = _project_stores.get(iid)

@@ -330,6 +330,44 @@ func set_growth(year_rel: float, frozen: bool) -> void:
 	_force_push = true
 
 
+## Fruit (F-054 slice 5a): the day of year and, per food species, the crop held
+## on the trees and the year's fruit (`species -> {held, kg}`). One value per
+## species MATERIAL, pushed with the rest in `_push_uniforms` to the leaf-canopy
+## and impostor materials only (they alone carry the fruit_* uniforms). A
+## species missing from `holds` is unpicked: held = kg = 1, so `drop` stays 0
+## and the calendar still swells a food tree. Non-food species stay at 0.
+## Slice 5b adds the species' look beside them (OrchardYear.fruit_look):
+## fruit_color, fruit_form, fruit_hang and fruit_size, on the same materials.
+var _fruit_doy := 1
+var _fruit_holds: Dictionary = {}
+
+
+func set_fruit(doy: int, holds: Dictionary) -> void:
+	_fruit_doy = doy
+	_fruit_holds = holds
+	_force_push = true
+
+
+func _push_fruit(sm: ShaderMaterial) -> void:
+	var path := sm.shader.resource_path if sm.shader != null else ""
+	if path != FOLIAGE_SHADER and path != LEAF_CANOPY_SHADER and path != IMPOSTOR_SHADER:
+		return
+	var species := str(_material_species.get(sm, ""))
+	var h: Dictionary = _fruit_holds.get(species, {}) as Dictionary
+	var fu := OrchardYear.fruit_uniforms(species, _fruit_doy,
+			float(h.get("held", 1.0)), float(h.get("kg", 1.0)))
+	sm.set_shader_parameter("fruit_show", float(fu["show"]))
+	sm.set_shader_parameter("fruit_swell", float(fu["swell"]))
+	sm.set_shader_parameter("fruit_drop", float(fu["drop"]))
+	# Slice 5b: what that species' fruit looks like (form 0 = draws nothing).
+	var look := OrchardYear.fruit_look(species)
+	sm.set_shader_parameter("fruit_color",
+			Vector3(float(look["r"]), float(look["g"]), float(look["b"])))
+	sm.set_shader_parameter("fruit_form", float(look["form"]))
+	sm.set_shader_parameter("fruit_hang", float(look["hang"]))
+	sm.set_shader_parameter("fruit_size", float(look["size"]))
+
+
 func _push_uniforms() -> void:
 	var sun := Vector3(_sun_direction.x, _sun_direction.y, _sun_direction.z)
 	_pushed = {
@@ -365,6 +403,7 @@ func _push_uniforms() -> void:
 		sm.set_shader_parameter("summer", _summer)
 		sm.set_shader_parameter("growth_year", _growth_year)
 		sm.set_shader_parameter("growth_freeze", _growth_freeze)
+		_push_fruit(sm)
 		i += 1
 
 	i = 0

@@ -303,6 +303,8 @@ var _veg_style: Dictionary = {}
 var _auto_rebuild_active := false
 var _auto_rebuild_dirty := false
 var _veg_undo := VegetationUndo.new()
+## F-054 phase 2: plant ids the last Plant on each stand tag appended (its undo).
+var _food_plant_undo: Dictionary = {}
 ## Vegetation growth is a PURE FUNCTION of the calendar (VegGrowthModel): each
 ## plant's birth year rides its MultiMesh instance data and the shaders evaluate
 ## its size from one `growth_year` uniform. The loader's whole job is to say what
@@ -310,6 +312,10 @@ var _veg_undo := VegetationUndo.new()
 ## There is no growth clock, no tick and no kill-and-reseed pass any more.
 var _growth_year_pushed := NAN
 var _growth_frozen_pushed := false
+## Fruit on food trees (F-054 slice 5a): the last day + holds signature handed to
+## VegetationEnvironmentSync.set_fruit, and the msec of the last graph walk.
+var _fruit_sig_pushed := "-"
+var _fruit_walk_msec := -100000
 ## Climelapse pre-bake (Phase 3–4): calendar keyframes + per-instance scale snapshots.
 const CLIMELAPSE_ROOT := "user://climelapses"
 var _export_render_start := NAN
@@ -326,6 +332,10 @@ var _export_fps := 30
 ## moment (ClimelapseKeyframes). Saved per world (WorldPaths kind
 ## "climelapse_keys"), loaded lazily on first use.
 var _clim_keys: ClimelapseKeyframes = null
+## This world's real cameras (F-052; RealCameraStore document, WorldPaths kind
+## "real_cameras"), loaded lazily on first use by real_cameras_doc().
+var _real_cams_doc: Dictionary = {}
+var _real_cams_loaded := false
 var _clim_preview: ClimelapsePreview = null
 var _clim_path_editor: Control = null
 var _placed_prop_layer: PlacedPropLayer = null
@@ -531,6 +541,7 @@ func _process(delta: float) -> void:
 			_veg_hide_poll = 0.5
 			_apply_vegetation_visibility()
 	_push_growth_year()
+	_push_fruit_uniforms()
 	_apply_water_flow(delta)
 	PerfMonitor.end("terrain_tick")
 	PerfMonitor.begin("terrain_season")
@@ -1421,6 +1432,7 @@ func _run_load_sequence() -> void:
 	load_completed = true
 	_ensure_leaf_fall()
 	_resolve_graph_site_elevations()
+	_register_food_stand_provider()
 	map_load_complete.emit()
 	_on_shoreline_changed_for_veg.call_deferred()
 	if _starter_kit_pending:
@@ -3697,7 +3709,15 @@ func add_veg_area_plant_to_graph(idx: int) -> bool:
 	if not bool(info.get("valid", false)):
 		return false
 	var kind := str(info.get("kind", ""))
-	var preferred := kind in ["grass_field", "orchard", "vineyard", "park", "grass_lawn"]
+	# F-054 phase 6: designating a MEADOW as a crop makes it a farmland polygon
+	# (the same kind OSM's landuse=farmland gets) and drops its grass. This is
+	# the existing designate path; there is no new panel.
+	if kind == "grass_field":
+		_designate_farmland(polys as Array, info)
+		kind = "farmland"
+		info["kind"] = kind
+		info["kind_label"] = VegAreaPicker.kind_label(kind)
+	var preferred := kind in ["grass_field", "farmland", "orchard", "vineyard", "park", "grass_lawn"]
 	if not preferred and not kind.is_empty():
 		# Still allow forest/scrub as canopy beds — label reflects kind.
 		pass
@@ -3724,7 +3744,9 @@ func add_veg_area_plant_to_graph(idx: int) -> bool:
 	# Phase 10: if the trees standing in this outline are food species, the bed
 	# becomes a FOOD FOREST node — a rain-fed perennial crop delivered in a
 	# harvest window — instead of the generic annual-crop plant model.
-	var food := _area_food_summary(poly)
+	# F-054 phase 2: FoodStand builds the node's food keys (also for Mark / Plant).
+	var food := _food_stand_payload(poly, tag, label) if kind != "farmland" else {}
+	_register_food_stand_provider()
 	var payload := {
 		"osm_tag": tag,
 		"label": label,
@@ -3735,23 +3757,133 @@ func add_veg_area_plant_to_graph(idx: int) -> bool:
 		"points": poly,
 		"veg_kind": kind,
 	}
-	if float(food.get("kg_per_year", 0.0)) > 0.0:
-		payload["food"] = food
+	if kind == "farmland":
+		# F-054 phase 6: the ONE registration call for a flat crop field. It
+		# supplies the node's label and its field_* specs (add_imported_plant
+		# merges them); the crop is the polygon's OSM `crop` tag, else fallow.
+		var rec: Variant = (polys as Array)[int(info.get("area_idx", -1))]
+		var tg: Variant = (rec as Dictionary).get("tags", {}) if rec is Dictionary else {}
+		payload.merge(FieldCrop.payload(info, tg as Dictionary if tg is Dictionary else {},
+				{"latitude": _lat, "winter_min_c": _site_winter_min_c()}), true)
+	if FoodStand.has_stand(food):
+		payload["food_specs"] = food
 		payload["label"] = I18n.f("{kind} Food Forest", {"kind": str(info.get("kind_label", "area")).capitalize()})
 	var ok: bool = bool(graph.call("add_imported_plant", payload))
 	if ok:
-		if payload.has("food"):
+		if payload.has("food_specs"):
 			_notify_options_status("Added food forest: %s, %.0f kg/yr → system graph"
-				% [UiText.count(int(food.get("trees", 0)), "tree"), float(food.get("kg_per_year", 0.0))], "ok")
+				% [UiText.count(int(food.get("food_trees", 0)), "tree"), float(food.get("food_kg_per_year", 0.0))], "ok")
 			print("TerrainLoader: added food forest '%s' — %d trees, %.0f kg/yr (%.0f kcal/yr), harvest doy %d–%d" % [
-				tag, int(food.get("trees", 0)), float(food.get("kg_per_year", 0.0)),
-				float(food.get("kcal_per_year", 0.0)),
+				tag, int(food.get("food_trees", 0)), float(food.get("food_kg_per_year", 0.0)),
+				float(food.get("food_kcal_per_year", 0.0)),
 				int(food.get("harvest_start_doy", 1)), int(food.get("harvest_end_doy", 365))])
 		else:
 			_notify_options_status(
 					I18n.f("Added crop area: {area} m² ({kind}) → system graph", {"area": "%.0f" % area, "kind": kind}), "ok")
 			print("TerrainLoader: added OSM veg plant '%s' (%.0f m², %s) to the system graph" % [tag, area, kind])
 	return ok
+
+
+## F-054 phase 6: the player designated this MEADOW as a crop field. Its kind
+## becomes farmland now (the live polygon list), the choice is remembered by the
+## polygon's centroid tag so an OSM re-fetch relabels it again
+## (AutoVegetationGenerator.apply_farmland_designations), and the grass_field
+## bulk inside it is deleted. Only grass_field instances INSIDE this one outline
+## go: other meadows keep their grass.
+func _designate_farmland(polys: Array, info: Dictionary) -> void:
+	var idx := int(info.get("area_idx", -1))
+	if idx < 0 or idx >= polys.size() or not (polys[idx] is Dictionary):
+		return
+	var rec: Dictionary = polys[idx]
+	rec["kind"] = "farmland"
+	if _auto_veg_edits == null:
+		_auto_veg_edits = AutoVegetationEdits.create_empty()
+	_auto_veg_edits.add_farmland_tag(str(info.get("tag", "")))
+	_auto_veg_edits.save(_lat, _lon)
+	if _auto_veg_layer == null or not _auto_veg_generated:
+		return
+	if AutoVegetationGenerator.drop_grass_in_farmland(_auto_veg_layer, [rec]) > 0:
+		_rebuild_litter_mask()
+		if not _rebuild_auto_vegetation_chunks(info.get("points", PackedVector2Array())):
+			_rebuild_auto_vegetation()
+	_refresh_field_rows()
+
+
+const _FIELD_ROW_RUNTIME := preload("res://core/terrace/field_row_runtime.gd")
+
+
+## Stalks or haulms for every farmland polygon, plus one canopy sheet; wheat,
+## barley and rye are one cereal shader sheet. Fallow draws nothing. Called when the map finishes
+## loading and when a meadow is designated a field.
+func _refresh_field_rows() -> void:
+	if not is_inside_tree():
+		return
+	var node := get_node_or_null("FieldRows")
+	if node == null:
+		node = _FIELD_ROW_RUNTIME.new()
+		node.name = "FieldRows"
+		add_child(node)
+	if node.has_method("rebuild"):
+		node.call("rebuild", self)
+
+
+## One record per farmland polygon: the crop on its graph node when that node
+## exists, otherwise the polygon's OSM crop tag (fallow when it names nothing).
+func _field_row_records() -> Array:
+	var polys: Variant = _auto_veg_data.get("polygons", [])
+	if not (polys is Array):
+		return []
+	var by_tag := {}
+	var graph := _find_system_graph_view()
+	var model: Variant = graph.get("model") if graph != null else null
+	if model != null and model.get("items") is Array:
+		for it in model.get("items"):
+			if not (it is Dictionary):
+				continue
+			var sp: Dictionary = (it as Dictionary).get("specs", {}) as Dictionary
+			if not sp.has("field_id"):
+				continue
+			var tag := str(sp.get("osm_tag", ""))
+			if tag.is_empty():
+				continue
+			by_tag[tag] = {
+				"crop": FieldCrop.crop_of(sp),
+				"crop_pct": float(sp.get("crop_pct", -1.0)),
+				"field_stage": str(sp.get("field_stage", "")),
+			}
+	var out: Array = []
+	for i in (polys as Array).size():
+		var info := VegAreaPicker.area_info(polys as Array, i)
+		if not bool(info.get("valid", false)) or str(info.get("kind", "")) != "farmland":
+			continue
+		var tag := str(info.get("tag", ""))
+		var rec: Variant = (polys as Array)[i]
+		var tags: Dictionary = (rec as Dictionary).get("tags", {}) if rec is Dictionary else {}
+		var crop := str((by_tag.get(tag, {}) as Dictionary).get("crop", ""))
+		if crop.is_empty():
+			crop = FieldCrop.crop_for_tags(tags)
+		var pct := float((by_tag.get(tag, {}) as Dictionary).get("crop_pct", -1.0))
+		var stage := str((by_tag.get(tag, {}) as Dictionary).get("field_stage", ""))
+		var poly: PackedVector2Array = info["points"]
+		var plan := FieldRowVisual.layout(float(info.get("area_m2", 0.0)), crop)
+		var seed := FieldRowVisual.seed_of(tag)
+		var pts := FieldRowVisual.scatter(poly, plan, seed)
+		var placed: Array = []
+		var ground_y := 0.0
+		var c: Vector2 = info["centroid"]
+		if has_method("ground_height_at"):
+			ground_y = float(call("ground_height_at", c.x, c.y))
+		for p in pts:
+			var gy := ground_y
+			if has_method("ground_height_at"):
+				gy = float(call("ground_height_at", p.x, p.y))
+			placed.append({"x": p.x, "y": gy, "z": p.y})
+		out.append({
+			"tag": tag, "crop": crop, "crop_pct": pct, "field_stage": stage, "n": pts.size(),
+			"points": poly, "plan": plan, "seed": seed, "placed": placed,
+			"ground_y": ground_y,
+		})
+	return out
 
 
 ## Food yield of every food-bearing plant inside a polygon, across BOTH veg
@@ -3764,26 +3896,361 @@ func _area_food_summary(poly: PackedVector2Array) -> Dictionary:
 	if _vegetation_layer == null:
 		return total
 	var manual := VegFoodYield.summarize(_vegetation_layer.bulk, poly, st)
-	if int(manual.get("trees", 0)) <= 0:
-		return total
-	if int(total.get("trees", 0)) <= 0:
-		return manual
-	# Merge: masses add, the dominant species (and so the harvest window) is
-	# whichever layer contributes more.
-	var merged := total.duplicate(true)
-	merged["trees"] = int(total["trees"]) + int(manual["trees"])
-	merged["kg_per_year"] = float(total["kg_per_year"]) + float(manual["kg_per_year"])
-	merged["kcal_per_year"] = float(total["kcal_per_year"]) + float(manual["kcal_per_year"])
-	merged["kcal_per_kg"] = float(merged["kcal_per_year"]) / maxf(float(merged["kg_per_year"]), 0.001)
-	var counts: Dictionary = (total.get("species_counts", {}) as Dictionary).duplicate()
-	for k in (manual.get("species_counts", {}) as Dictionary):
-		counts[k] = int(counts.get(k, 0)) + int((manual["species_counts"] as Dictionary)[k])
-	merged["species_counts"] = counts
-	if float(manual.get("kg_per_year", 0.0)) > float(total.get("kg_per_year", 0.0)):
-		merged["dominant"] = manual.get("dominant", "")
-		merged["harvest_start_doy"] = manual.get("harvest_start_doy", 1)
-		merged["harvest_end_doy"] = manual.get("harvest_end_doy", 365)
-	return merged
+	# Masses add, the dominant species (and so the harvest window) is whichever
+	# layer contributes more; `ages` and the litter merge with them.
+	return VegFoodYield.merge(total, manual)
+
+
+## F-054 phase 2: the food-forest keys for the trees standing in `poly` now
+## (both veg layers), through FoodStand, the one builder import, Mark and Plant
+## share. No food trees: no `food_forest` key, so no node.
+func _food_stand_payload(poly: PackedVector2Array, tag: String, label: String) -> Dictionary:
+	return FoodStand.payload_from_summary(_area_food_summary(poly), label, tag)
+
+
+## F-054 phase 2: write the stand's node to the graph (the phase 1 path: the
+## same `add_imported_plant` the OSM import calls, so a second call with the
+## same tag replaces the node). `planted` / `unplanted` are the plant ids a
+## Plant action appended / an undo took away. Returns {ok, trees, kg, planted}.
+func _commit_food_stand(info: Dictionary, planted: Array = [], unplanted: Array = []) -> Dictionary:
+	var out := {"ok": false, "trees": 0, "kg": 0.0, "reason": ""}
+	var kind := str(info.get("kind", ""))
+	var tag := str(info.get("tag", ""))
+	if kind == "farmland":
+		# FieldCrop stays the authority on a flat crop field.
+		out["reason"] = "farmland"
+		return out
+	if tag.is_empty():
+		out["reason"] = "no_tag"
+		return out
+	var poly: PackedVector2Array = info.get("points", PackedVector2Array())
+	var fp := _food_stand_payload(poly, tag, I18n.f("{kind} Food Forest",
+			{"kind": str(info.get("kind_label", "area")).capitalize()}))
+	out["trees"] = int(fp.get("food_trees", 0))
+	out["kg"] = float(fp.get("food_kg_per_year", 0.0))
+	var graph := _find_system_graph_view()
+	if not FoodStand.has_stand(fp):
+		# Nothing to settle: no node. An undone Plant also drops its own node.
+		if not unplanted.is_empty() and graph != null and graph.has_method("remove_imported_food_stand"):
+			graph.call("remove_imported_food_stand", tag)
+		out["reason"] = "no_food_trees"
+		return out
+	if graph == null or not graph.has_method("add_imported_plant"):
+		out["reason"] = "no_graph"
+		return out
+	var area := float(info.get("area_m2", 0.0))
+	if area <= 0.0 and poly.size() >= 3:
+		area = BuildingBuilder.footprint_area_m2(poly)
+	var lo := poly[0]
+	var hi := poly[0]
+	for p in poly:
+		lo = Vector2(minf(lo.x, p.x), minf(lo.y, p.y))
+		hi = Vector2(maxf(hi.x, p.x), maxf(hi.y, p.y))
+	_register_food_stand_provider()
+	var payload := {
+		"osm_tag": tag,
+		"label": str(fp.get("label", "")),
+		"area_m2": maxf(area, 1.0),
+		"centroid": info.get("centroid", Vector2.ZERO),
+		"width_m": maxf(hi.x - lo.x, 1.0),
+		"depth_m": maxf(hi.y - lo.y, 1.0),
+		"points": poly,
+		"veg_kind": kind,
+		"food_specs": fp,
+		"planted_ids": planted,
+		"unplanted_ids": unplanted,
+	}
+	out["ok"] = bool(graph.call("add_imported_plant", payload))
+	return out
+
+
+## F-054 phase 2, Mark: the trees standing in this area now (both layers) become
+## the phase 1 food-forest node. Zero food trees makes no node.
+## Returns {ok, trees, kg, reason}.
+func mark_food_stand(area_idx: int) -> Dictionary:
+	var info := get_veg_area_info(area_idx)
+	if not bool(info.get("valid", false)):
+		return {"ok": false, "trees": 0, "kg": 0.0, "reason": "invalid"}
+	return _commit_food_stand(info)
+
+
+## Both veg layers' trees within `poly`'s bounds (grass skipped), padded, for the
+## Plant action's spacing check.
+func _existing_tree_points(poly: PackedVector2Array) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	if poly.size() < 3:
+		return out
+	var lo := poly[0]
+	var hi := poly[0]
+	for p in poly:
+		lo = Vector2(minf(lo.x, p.x), minf(lo.y, p.y))
+		hi = Vector2(maxf(hi.x, p.x), maxf(hi.y, p.y))
+	var box := Rect2(lo, hi - lo).grow(FoodStand.MIN_GAP_M)
+	var bulks: Array = []
+	if _vegetation_layer != null:
+		bulks.append(_vegetation_layer.bulk)
+	if _auto_veg_layer != null and _auto_veg_generated:
+		bulks.append(_auto_veg_layer.bulk)
+	for bulk in bulks:
+		for slot in (bulk as Dictionary):
+			if str(slot).begins_with("grass"):
+				continue
+			var recs: Variant = (bulk as Dictionary)[slot]
+			if not (recs is Array):
+				continue
+			for r in recs as Array:
+				if r is Dictionary:
+					var pt := Vector2(float((r as Dictionary).get("x", 0.0)), float((r as Dictionary).get("z", 0.0)))
+					if box.has_point(pt):
+						out.append(pt)
+	return out
+
+
+## True when `species` suits this site's climate envelope. Planting is never
+## refused on it; the drawer only warns.
+func food_species_allowed_here(species: String) -> bool:
+	return VegSpeciesRegistry.species_allowed_at(species, _lat, _site_winter_min_c())
+
+
+## F-054 phase 2, Plant: seedlings of the catalog food species `species` at
+## orchard spacing inside the area (the hand-painted layer, so they persist as
+## ordinary records stamped `born_y`), then the same node as Mark. Not gated on
+## climate (`climate_ok` says whether to warn). The ids appended are kept on the
+## node as `planted_ids` and remembered for undo_food_stand_plant.
+## Returns {ok, planted, trees, kg, climate_ok, reason}.
+func plant_food_stand(area_idx: int, species: String) -> Dictionary:
+	var out := {"ok": false, "planted": 0, "trees": 0, "kg": 0.0, "climate_ok": true, "reason": ""}
+	var info := get_veg_area_info(area_idx)
+	if not bool(info.get("valid", false)):
+		out["reason"] = "invalid"
+		return out
+	if str(info.get("kind", "")) == "farmland":
+		out["reason"] = "farmland"
+		return out
+	if not VegSpeciesRegistry.is_food_species(species) or _vegetation_layer == null:
+		out["reason"] = "not_food"
+		return out
+	out["climate_ok"] = food_species_allowed_here(species)
+	var tag := str(info.get("tag", ""))
+	var poly: PackedVector2Array = info.get("points", PackedVector2Array())
+	var recs := FoodStand.seedling_records(poly, species, float(_growth_style()[VegetationGrowth.KEY_NOW]),
+			tag, _existing_tree_points(poly), _vegetation_layer.remaining_bulk_capacity())
+	_vegetation_layer.ensure_species_keys()
+	if recs.is_empty() or not _vegetation_layer.ensure_species_key(species):
+		out["reason"] = "no_room"
+		return out
+	var ids: Array = []
+	var arr: Array = _vegetation_layer.bulk[species]
+	var cap := VegetationLayer.max_bulk_for_species(VegSpeciesCatalog.mesh_family(species))
+	for rec in recs:
+		if arr.size() >= cap:
+			break
+		arr.append(rec)
+		ids.append(str((rec as Dictionary)["plant_id"]))
+	if ids.is_empty():
+		out["reason"] = "no_room"
+		return out
+	_vegetation_layer.save(_lat, _lon)
+	_rebuild_vegetation()
+	_food_plant_undo[tag] = ids.duplicate()
+	var res := _commit_food_stand(info, ids)
+	out["ok"] = bool(res["ok"])
+	out["planted"] = ids.size()
+	out["trees"] = int(res["trees"])
+	out["kg"] = float(res["kg"])
+	return out
+
+
+## True when the last Plant on this area can still be undone.
+func can_undo_food_stand_plant(area_idx: int) -> bool:
+	var tag := str(get_veg_area_info(area_idx).get("tag", ""))
+	return not tag.is_empty() and _food_plant_undo.has(tag)
+
+
+## Undo the last Plant on this area: removes ONLY the records that action
+## appended (by plant id; pre-existing trees stay), then re-settles the node
+## (dropped when no food trees are left). Returns {ok, removed}.
+func undo_food_stand_plant(area_idx: int) -> Dictionary:
+	var info := get_veg_area_info(area_idx)
+	var tag := str(info.get("tag", ""))
+	if not bool(info.get("valid", false)) or not _food_plant_undo.has(tag) or _vegetation_layer == null:
+		return {"ok": false, "removed": 0}
+	var ids: Array = _food_plant_undo[tag]
+	_food_plant_undo.erase(tag)
+	var removed := FoodStand.remove_planted(_vegetation_layer.bulk, ids)
+	if removed > 0:
+		_vegetation_layer.save(_lat, _lon)
+		_rebuild_vegetation()
+	_commit_food_stand(info, [], ids)
+	return {"ok": true, "removed": removed}
+
+
+## F-054 phase 1: the ONE Callable the flow engine reads at a growth-year
+## boundary, `stand_summary(osm_tag) -> Dictionary`: the trees standing inside
+## the tagged OSM vegetation area now (the _area_food_summary shape, which
+## carries `ages` and `litter_kg_per_year`). {} when the tag is not in this
+## map, so a node from another map keeps its stamped figures.
+func _food_stand_summary(osm_tag: String) -> Dictionary:
+	var polys: Variant = _auto_veg_data.get("polygons", [])
+	if osm_tag.is_empty() or not (polys is Array):
+		return {}
+	for i in (polys as Array).size():
+		var info := VegAreaPicker.area_info(polys as Array, i)
+		if bool(info.get("valid", false)) and str(info.get("tag", "")) == osm_tag:
+			return _area_food_summary(info.get("points", PackedVector2Array()))
+	return {}
+
+
+## Hand the engine the stand provider (idempotent: it replaces the one it has).
+func _register_food_stand_provider() -> void:
+	var sgv := _find_system_graph_view()
+	if sgv == null or not sgv.has_method("resource_flow_engine"):
+		return
+	var eng: Object = sgv.call("resource_flow_engine")
+	if eng != null and eng.has_method("register_food_stand_provider"):
+		eng.call("register_food_stand_provider", Callable(self, "_food_stand_summary"))
+	if eng != null and eng.has_method("register_fresh_pick_provider"):
+		eng.call("register_fresh_pick_provider", Callable(self, "_fresh_pick_progress"))
+	if eng != null and eng.has_method("register_crop_preserve_provider"):
+		eng.call("register_crop_preserve_provider", Callable(self, "_crop_preserve_progress"))
+
+
+## F-054 phase 3: the OSM vegetation polygon (world metres) carrying `tag`.
+func _veg_area_points(tag: String) -> PackedVector2Array:
+	var polys: Variant = _auto_veg_data.get("polygons", [])
+	if tag.is_empty() or not (polys is Array):
+		return PackedVector2Array()
+	for i in (polys as Array).size():
+		var info := VegAreaPicker.area_info(polys as Array, i)
+		if bool(info.get("valid", false)) and str(info.get("tag", "")) == tag:
+			return info.get("points", PackedVector2Array())
+	return PackedVector2Array()
+
+
+## graph node id -> the camp whose crew picks for it (F-054 phase 3).
+var _fresh_pick_crew: Dictionary = {}
+
+
+## F-054 phase 3: THE ONE place the harvest chore meets the chore board (the
+## `register_fresh_pick_provider` Callable; FoodHarvest has the pure half). One
+## outdoor chore per food forest / field, keyed `fresh|<node id>`, worked in a
+## line down the polygon (NpcRowWork), the TerraceRuntime._service_farm pattern.
+## `req.want` false takes it off the board. Returns the chore's progress, or -1
+## when no camp with people can take it.
+func _fresh_pick_progress(req: Dictionary) -> float:
+	var nid := str(req.get("iid", ""))
+	var key := FoodHarvest.chore_key(nid)
+	var sgv := _find_system_graph_view()
+	var bridge: Object = sgv.call("npc_population_bridge") \
+			if sgv != null and sgv.has_method("npc_population_bridge") else null
+	var camp := str(_fresh_pick_crew.get(nid, ""))
+	var board: Object = bridge.call("chore_board_for", camp) if bridge != null and not camp.is_empty() else null
+	if not bool(req.get("want", false)):
+		var gone: Dictionary = board.call("find_by_key", key) if board != null else {}
+		if not gone.is_empty():
+			board.call("remove_chore", str(gone["id"]))
+		if bridge != null and not camp.is_empty():
+			bridge.call("pin_for_work", camp, key, false)
+		_fresh_pick_crew.erase(nid)
+		return -1.0
+	var poly := _veg_area_points(str(req.get("tag", "")))
+	if bridge == null or poly.size() < 3:
+		return -1.0
+	var line := FoodHarvest.spine_for(poly)
+	if board == null:
+		camp = str(bridge.call("nearest_crew_habitat", (line["spine"] as Array)[0]))
+		board = bridge.call("chore_board_for", camp) if not camp.is_empty() else null
+		if board == null:
+			return -1.0
+		_fresh_pick_crew[nid] = camp
+	var base := float(req.get("base_kg", 0.0))
+	var chore: Dictionary = board.call("find_by_key", key)
+	if not chore.is_empty() and FoodHarvest.chore_is_stale(chore, base):
+		board.call("remove_chore", str(chore["id"]))
+		chore = {}
+	if chore.is_empty():
+		var mid: Vector2 = NpcRowWork.along(line["spine"], 0.5)["pos"]
+		var cid := str(board.call("add_chore", FoodHarvest.chore_label(str(req.get("what", ""))),
+			float(req.get("hours", FoodHarvest.MIN_HOURS)), {"repeat": "once",
+			"window": {"start_h": 6.5, "end_h": 18.5}, "exposure": NpcWeatherGate.EXPOSURE_OUTDOOR,
+			"target": {"kind": "pos", "x": mid.x, "z": mid.y}, "chore_key": key}))
+		if cid.is_empty():
+			return -1.0
+		board.call("update_chore", cid, {"row_spine": line["spine"], "row_half_w": float(line["half_w"]),
+			"pose": "dig", "fresh_base": base})
+		bridge.call("pin_for_work", camp, key, bool(bridge.call("needs_pin_to_work", camp)))
+		chore = board.call("find", cid)
+	return FoodHarvest.chore_progress(chore)
+
+
+## graph node id -> camp posting a preserve chore (F-054 slice 4).
+var _crop_preserve_crew: Dictionary = {}
+
+
+## F-054 slice 4: THE ONE place the preserve chore meets the board
+## (`register_crop_preserve_progress` Callable). One outdoor chore per Crop
+## Preserve node at its site plan position.
+func _crop_preserve_progress(req: Dictionary) -> float:
+	var nid := str(req.get("iid", ""))
+	var key := FoodPreserve.chore_key(nid)
+	var sgv := _find_system_graph_view()
+	var bridge: Object = sgv.call("npc_population_bridge") \
+			if sgv != null and sgv.has_method("npc_population_bridge") else null
+	var camp := str(_crop_preserve_crew.get(nid, ""))
+	var board: Object = bridge.call("chore_board_for", camp) if bridge != null and not camp.is_empty() else null
+	if not bool(req.get("want", false)):
+		var gone: Dictionary = board.call("find_by_key", key) if board != null else {}
+		if not gone.is_empty():
+			board.call("remove_chore", str(gone["id"]))
+		if bridge != null and not camp.is_empty():
+			bridge.call("pin_for_work", camp, key, false)
+		_crop_preserve_crew.erase(nid)
+		return -1.0
+	var item: Dictionary = {}
+	if sgv != null and sgv.get("model") != null:
+		var model: Variant = sgv.get("model")
+		if model != null and model.has_method("get_item"):
+			item = model.call("get_item", nid)
+	var wx := 0.0
+	var wz := 0.0
+	var soi := get_node_or_null("/root/SoiService")
+	if not item.is_empty() and GraphSiteLayout.has_site_coords(item) and soi != null \
+			and soi.has_method("world_center"):
+		var center: Vector3 = soi.call("world_center") as Vector3
+		var world := GraphSiteLayout.site_to_world_xz(GraphSiteLayout.site_xz(item), center)
+		wx = world.x
+		wz = world.y
+	if bridge == null:
+		return -1.0
+	if board == null:
+		camp = str(bridge.call("nearest_crew_habitat", Vector2(wx, wz)))
+		board = bridge.call("chore_board_for", camp) if not camp.is_empty() else null
+		if board == null:
+			return -1.0
+		_crop_preserve_crew[nid] = camp
+	var species := str(req.get("species", ""))
+	var base := float(req.get("base_kg", 0.0))
+	var lot_rows: Array = req.get("lots", []) as Array
+	var chore: Dictionary = board.call("find_by_key", key)
+	if not chore.is_empty():
+		if FoodPreserve.chore_lot_gone(chore, lot_rows, species):
+			board.call("remove_chore", str(chore["id"]))
+			chore = {}
+		elif absf(float(chore.get("preserve_base", -1.0)) - base) > 1.0e-6:
+			board.call("remove_chore", str(chore["id"]))
+			chore = {}
+	if chore.is_empty():
+		var cid := str(board.call("add_chore", FoodPreserve.chore_label(str(req.get("what", ""))),
+			float(req.get("hours", FoodPreserve.MIN_HOURS)), {"repeat": "once",
+			"window": {"start_h": 6.5, "end_h": 18.5}, "exposure": NpcWeatherGate.EXPOSURE_OUTDOOR,
+			"target": {"kind": "pos", "x": wx, "z": wz}, "chore_key": key}))
+		if cid.is_empty():
+			return -1.0
+		board.call("update_chore", cid, {"pose": "dig", "preserve_base": base,
+			"preserve_species": species})
+		bridge.call("pin_for_work", camp, key, bool(bridge.call("needs_pin_to_work", camp)))
+		chore = board.call("find", cid)
+	return FoodHarvest.chore_progress(chore)
 
 
 ## Highlight roof / veg by osm_tag for graph ↔ world selection sync.
@@ -10660,6 +11127,8 @@ func _auto_veg_ctx() -> Dictionary:
 		# Phase 7: player per-area fills scatter inside the generator (FILLS
 		# phase) so they obey the same budgets/exclusions as OSM polygons.
 		"fills": _auto_veg_edits.fills.duplicate(true) if _auto_veg_edits != null else [],
+		# F-054 phase 6: meadows the player designated as crop fields.
+		"farmland_tags": _auto_veg_edits.farmland_tags.duplicate() if _auto_veg_edits != null else [],
 		"seed": int(_lat * 10000.0) ^ int(_lon * 10000.0),
 		"exclusions": _auto_veg_exclusions(),
 		"ground_y_at": Callable(self, "_ground_height_at"),
@@ -10866,6 +11335,63 @@ func _push_growth_year() -> void:
 	_growth_frozen_pushed = frozen
 
 
+## F-054 slice 5a: tell the vegetation shaders which food trees show fruit. The
+## day of year is the main clock's `day_of_year` (the same read as
+## _growth_year_now and the food forest's own ResourceFlowEngine._sim_doy). The
+## crop held and the year's fruit are summed per dominant species over the
+## graph's food-forest plant nodes (no vegetation instance is walked). Separate
+## from _push_growth_year: that one returns early on a still growth year. The
+## graph walk is throttled to twice a second; a push happens only when the day
+## or a species' held share (1 % steps) changed.
+func _push_fruit_uniforms() -> void:
+	if _main == null:
+		return
+	var doy_v: Variant = _main.get("day_of_year")
+	if doy_v == null:
+		return
+	var doy := int(doy_v)
+	var now_ms := Time.get_ticks_msec()
+	if _fruit_sig_pushed != "-" and now_ms - _fruit_walk_msec < 500 \
+			and _fruit_sig_pushed.begins_with("%d|" % doy):
+		return
+	_fruit_walk_msec = now_ms
+	var sums: Dictionary = {}
+	var graph := _find_system_graph_view()
+	var model: Variant = graph.get("model") if graph != null else null
+	if model != null and model.get("items") is Array:
+		for it in model.get("items"):
+			if not (it is Dictionary) or str((it as Dictionary).get("type", "")) != "plant":
+				continue
+			var sp: Dictionary = (it as Dictionary).get("specs", {}) as Dictionary
+			if not bool(sp.get("food_forest", false)):
+				continue
+			var dom := str(sp.get("food_dominant", ""))
+			if dom.is_empty():
+				continue
+			var e: Dictionary = sums.get(dom, {"held": 0.0, "kg": 0.0}) as Dictionary
+			e["held"] = float(e["held"]) + maxf(float(sp.get("crop_held_kg", 0.0)), 0.0)
+			e["kg"] = float(e["kg"]) + maxf(float(sp.get("food_kg_per_year", 0.0)), 0.0)
+			sums[dom] = e
+	var keys := sums.keys()
+	keys.sort()
+	var sig := "%d|" % doy
+	for k in keys:
+		var e2: Dictionary = sums[k]
+		var kg := float(e2["kg"])
+		var ratio := 1.0 if kg <= 0.0 else clampf(float(e2["held"]) / kg, 0.0, 1.0)
+		sig += "%s:%d:%d;" % [str(k), roundi(ratio * 100.0), int(kg > 0.0)]
+	if sig == _fruit_sig_pushed:
+		return
+	var tree := get_tree()
+	if tree == null:
+		return
+	var env := tree.root.get_node_or_null("VegetationEnvironmentSync")
+	if env == null or not env.has_method("set_fruit"):
+		return
+	env.call("set_fruit", doy, sums)
+	_fruit_sig_pushed = sig
+
+
 ## Upgrade painted records to calendar birth years right after the manual layer
 ## loads (legacy files carry `birth_h` on a dead per-session clock, or nothing).
 ## Not saved here — the next ordinary save persists it, so merely LOADING a map
@@ -10979,6 +11505,25 @@ func _save_climelapse_keys() -> void:
 	else:
 		keys.save_json(path)
 	climelapse_state_changed.emit()
+
+
+# --- real cameras (F-052) -----------------------------------------------------
+
+func _real_cams_path() -> String:
+	return RealCameraStore.path_for_site(_lat, _lon)
+
+
+## The world's real cameras: {version, active_id, cameras: [record, ...]}. The
+## live document (edit it, then save_real_cameras()).
+func real_cameras_doc() -> Dictionary:
+	if not _real_cams_loaded:
+		_real_cams_doc = RealCameraStore.load_from(_real_cams_path())
+		_real_cams_loaded = true
+	return _real_cams_doc
+
+
+func save_real_cameras() -> bool:
+	return RealCameraStore.save_to(_real_cams_path(), real_cameras_doc())
 
 
 func _active_camera() -> Camera3D:
@@ -11111,7 +11656,10 @@ func start_climelapse_preview(opts: Dictionary, from_abs: float = NAN, paused: b
 	_clim_preview.finished.connect(func() -> void:
 		_clim_preview = null
 		climelapse_state_changed.emit())
-	var ok := _clim_preview.begin(_main, o, rig, from_abs, paused)
+	var real_rec: Dictionary = {}
+	if not str(o.get("real_camera_id", "")).is_empty():
+		real_rec = RealCameraStore.find(real_cameras_doc(), str(o["real_camera_id"])).duplicate(true)
+	var ok := _clim_preview.begin(_main, o, rig, from_abs, paused, real_rec)
 	if not ok:
 		_clim_preview.queue_free()
 		_clim_preview = null
@@ -14616,7 +15164,7 @@ func _preset_for_veg_kind(kind: String) -> int:
 	match kind:
 		"grass_lawn":
 			return VegetationPaint.Preset.GRASS_LAWN
-		"grass_field", "wetland":
+		"grass_field", "wetland", "farmland":
 			return VegetationPaint.Preset.GRASS_FIELD
 		"scrub", "vineyard":
 			return VegetationPaint.Preset.SHRUB
@@ -17807,6 +18355,7 @@ func _check_load_complete() -> void:
 			call_deferred("_run_auto_veg_generate", regen)
 		if _manual_veg_pending:
 			call_deferred("_start_manual_veg_rebuild")
+		call_deferred("_refresh_field_rows")
 		call_deferred("_maybe_schedule_fps_autodrop")
 
 

@@ -2,7 +2,7 @@ class_name VegFoodYield
 extends RefCounted
 
 ## Food-forest yield from the trees actually standing in a polygon (veg overhaul
-## Phase 10).
+## Phase 10; F-054 phase 1: bearing age + litter).
 ##
 ## The graph's `plant` node models an annual crop: photosynthesis → biomass every
 ## hour, gated on a water tank. A food forest is a different thing — perennials
@@ -12,39 +12,82 @@ extends RefCounted
 ##
 ## Pure static math over layer records + the species registry, so it is
 ## testable offline and the same numbers can be shown in a UI, baked, or
-## integrated by the flow engine.
+## integrated by the flow engine. The year's water / pollinator / nutrient
+## factors and the crop held on the tree are OrchardYear's, not this file's.
 
-## Fruit/nut trees carry nothing worth harvesting until they are most of the way
-## grown. Below HALF apparent size a tree yields zero, ramping to full at
-## maturity — the same shape as a real orchard's establishment years, and it
-## keeps a freshly planted fill from reading as a working food forest.
-const YIELD_MATURITY_FLOOR := 0.5
+## Litter (leaf, twig, spent flower mass) per MATURE tree, kg dry matter / year,
+## when a species' food block has no `litter_kg_per_year`. Both are est:
+## temperate fruit-tree leaf fall of roughly 10-20 kg DM per tree-year (an
+## orchard-floor litter range, not a measurement of one species); a palm or
+## cactus food species drops less (est 10).
+const LITTER_TEMPERATE_KG := 15.0
+const LITTER_PALM_CACTUS_KG := 10.0
+
+## Bearing age used when a food block has no `bearing_years` (est, years).
+const BEARING_YEARS_FALLBACK := 4.0
 
 
-## Yield-relevant maturity 0..1 from a plant's apparent growth scale.
-static func maturity_factor(growth_scale: float) -> float:
-	if growth_scale >= 1.0:
+## Age in growth-years before any crop. The catalog's `bearing_years` values are
+## est (horticultural ranges, not measurements): Westwood, Temperate-Zone
+## Pomology (1993), for a grafted apple / pear start; walnut's first commercial
+## crop is often years 7-10; a banana's first bunch comes inside a year.
+static func bearing_years(species: String) -> float:
+	var fd := VegSpeciesRegistry.food(species)
+	return maxf(float(fd.get("bearing_years", BEARING_YEARS_FALLBACK)), 0.0)
+
+
+## Yield fraction 0..1 for a tree of `age` growth-years that reaches full size
+## at `growth_years`. Nothing before `bearing`, a linear ramp from there to
+## full at `growth_years`, full after. A tree AT `bearing` yields 0 on that
+## birthday and ramps after. `growth_years <= 0` means growth is off (every
+## tree stands full size): full yield.
+static func bearing_fraction(age: float, bearing: float, growth_years: float) -> float:
+	if growth_years <= 0.0:
 		return 1.0
-	return clampf((growth_scale - YIELD_MATURITY_FLOOR)
-		/ maxf(1.0 - YIELD_MATURITY_FLOOR, 0.001), 0.0, 1.0)
+	if age < bearing:
+		return 0.0
+	if age >= growth_years:
+		return 1.0
+	return clampf((age - bearing) / maxf(growth_years - bearing, 0.001), 0.0, 1.0)
+
+
+## Litter, kg DM / year, of one MATURE tree of `species`.
+static func litter_per_tree(species: String) -> float:
+	var fd := VegSpeciesRegistry.food(species)
+	if fd.has("litter_kg_per_year"):
+		return maxf(float(fd["litter_kg_per_year"]), 0.0)
+	var fam := str(VegSpeciesRegistry.entry(species).get("family", ""))
+	if fam == "palm" or fam == "cactus":
+		return LITTER_PALM_CACTUS_KG
+	return LITTER_TEMPERATE_KG
 
 
 ## Summarise every food-bearing plant inside `poly`.
 ##
 ## `bulk` is a layer's species → [records] dict; `growth_settings` is what
 ## VegetationGrowth reads (growth_year + the *_growth_years keys), so an
-## immature stand reports a smaller crop. Returns:
+## immature stand reports a smaller crop. Age comes from
+## VegetationGrowth.plant_state(...)["age"], never from the drawn height.
+## With no `growth_year` (or growth frozen / off) every tree stands full size.
+## Returns:
 ##   trees            food-bearing instances counted
+##   bearing_trees    of those, how many yield something now
 ##   species_counts   species id → count
-##   kg_per_year      Σ per-tree yield × maturity
+##   ages             species id → {count, mean, min, max} in growth-years
+##                    (empty while growth is off)
+##   kg_per_year      Σ per-tree yield × bearing fraction (POTENTIAL, before
+##                    water / pollinator / nutrients)
+##   litter_kg_per_year   Σ per-tree litter × bearing fraction (biomass either way)
 ##   kcal_per_kg      yield-weighted mean energy density
 ##   kcal_per_year    kg_per_year × kcal_per_kg
 ##   harvest_start_doy / harvest_end_doy   the dominant species' window
-##   dominant         species id contributing the most mass
+##   dominant         species id contributing the most mass (most numerous when
+##                    nothing bears yet, so the window is still the right one)
 static func summarize(bulk: Dictionary, poly: PackedVector2Array,
 		growth_settings: Dictionary = {}) -> Dictionary:
 	var out := {
-		"trees": 0, "species_counts": {}, "kg_per_year": 0.0,
+		"trees": 0, "bearing_trees": 0, "species_counts": {}, "ages": {},
+		"kg_per_year": 0.0, "litter_kg_per_year": 0.0,
 		"kcal_per_kg": 0.0, "kcal_per_year": 0.0,
 		"harvest_start_doy": 1, "harvest_end_doy": 365, "dominant": "",
 	}
@@ -52,9 +95,13 @@ static func summarize(bulk: Dictionary, poly: PackedVector2Array,
 		return out
 	var per_species_kg := {}
 	var counts := {}
+	var age_stats := {}
 	var total_kg := 0.0
 	var total_kcal := 0.0
+	var total_litter := 0.0
 	var trees := 0
+	var bearing_trees := 0
+	var has_now := growth_settings.has(VegetationGrowth.KEY_NOW)
 	for slot in bulk:
 		var species := str(slot)
 		var food := VegSpeciesRegistry.food(species)
@@ -67,6 +114,12 @@ static func summarize(bulk: Dictionary, poly: PackedVector2Array,
 		var records: Variant = bulk[slot]
 		if not (records is Array):
 			continue
+		var by := bearing_years(species)
+		var litter_tree := litter_per_tree(species)
+		# Maturity (years to full size) resolved once per species; 0 = growth
+		# off or frozen, where the growth facade is the identity.
+		var gy := float(VegetationGrowth.batch_params(species, growth_settings)["maturity"]) \
+				if has_now else 0.0
 		for item in records as Array:
 			if not (item is Dictionary):
 				continue
@@ -76,15 +129,37 @@ static func summarize(bulk: Dictionary, poly: PackedVector2Array,
 				continue
 			trees += 1
 			counts[species] = int(counts.get(species, 0)) + 1
-			var m := maturity_factor(
-				VegetationGrowth.instance_scale_mult(species, d, growth_settings))
-			var kg := per_tree * m
+			var frac := 1.0
+			if gy > 0.0:
+				var age := float(VegetationGrowth.plant_state(
+						species, d, growth_settings)["age"])
+				frac = bearing_fraction(age, by, gy)
+				var st: Dictionary = age_stats.get(species, {
+						"count": 0, "sum": 0.0, "min": INF, "max": -INF})
+				st["count"] = int(st["count"]) + 1
+				st["sum"] = float(st["sum"]) + age
+				st["min"] = minf(float(st["min"]), age)
+				st["max"] = maxf(float(st["max"]), age)
+				age_stats[species] = st
+			if frac > 0.0:
+				bearing_trees += 1
+			var kg := per_tree * frac
 			per_species_kg[species] = float(per_species_kg.get(species, 0.0)) + kg
 			total_kg += kg
 			total_kcal += kg * kcal_kg
+			total_litter += litter_tree * frac
+	var ages := {}
+	for k in age_stats:
+		var st2: Dictionary = age_stats[k]
+		ages[k] = {"count": int(st2["count"]),
+				"mean": float(st2["sum"]) / maxf(float(st2["count"]), 1.0),
+				"min": float(st2["min"]), "max": float(st2["max"])}
 	out["trees"] = trees
+	out["bearing_trees"] = bearing_trees
 	out["species_counts"] = counts
+	out["ages"] = ages
 	out["kg_per_year"] = total_kg
+	out["litter_kg_per_year"] = total_litter
 	out["kcal_per_year"] = total_kcal
 	out["kcal_per_kg"] = (total_kcal / total_kg) if total_kg > 0.0 else 0.0
 	# The harvest window comes from whichever species contributes the most MASS.
@@ -96,12 +171,61 @@ static func summarize(bulk: Dictionary, poly: PackedVector2Array,
 		if float(per_species_kg[k]) > best_kg:
 			best_kg = float(per_species_kg[k])
 			best = str(k)
+	if best.is_empty():
+		# Nothing bears yet: the most numerous species still names the window,
+		# so a young orchard's node shows the right season when it comes in.
+		var best_n := 0
+		for k in counts:
+			if int(counts[k]) > best_n:
+				best_n = int(counts[k])
+				best = str(k)
 	if not best.is_empty():
 		var fd := VegSpeciesRegistry.food(best)
 		out["dominant"] = best
 		out["harvest_start_doy"] = int(fd.get("harvest_start_doy", 1))
 		out["harvest_end_doy"] = int(fd.get("harvest_end_doy", 365))
 	return out
+
+
+## Merge two summaries of the same area from two layers (the auto and the
+## hand-painted veg layer): masses add, the dominant species (and so the harvest
+## window) is whichever layer contributes more.
+static func merge(a: Dictionary, b: Dictionary) -> Dictionary:
+	if int(b.get("trees", 0)) <= 0:
+		return a
+	if int(a.get("trees", 0)) <= 0:
+		return b
+	var m := a.duplicate(true)
+	m["trees"] = int(a["trees"]) + int(b["trees"])
+	m["bearing_trees"] = int(a.get("bearing_trees", 0)) + int(b.get("bearing_trees", 0))
+	m["kg_per_year"] = float(a["kg_per_year"]) + float(b["kg_per_year"])
+	m["litter_kg_per_year"] = float(a.get("litter_kg_per_year", 0.0)) \
+			+ float(b.get("litter_kg_per_year", 0.0))
+	m["kcal_per_year"] = float(a["kcal_per_year"]) + float(b["kcal_per_year"])
+	m["kcal_per_kg"] = float(m["kcal_per_year"]) / maxf(float(m["kg_per_year"]), 0.001)
+	var counts: Dictionary = (a.get("species_counts", {}) as Dictionary).duplicate()
+	for k in (b.get("species_counts", {}) as Dictionary):
+		counts[k] = int(counts.get(k, 0)) + int((b["species_counts"] as Dictionary)[k])
+	m["species_counts"] = counts
+	var ages: Dictionary = (a.get("ages", {}) as Dictionary).duplicate(true)
+	for k in (b.get("ages", {}) as Dictionary):
+		var bs: Dictionary = (b["ages"] as Dictionary)[k]
+		if not ages.has(k):
+			ages[k] = bs.duplicate()
+			continue
+		var as_: Dictionary = ages[k]
+		var n := int(as_["count"]) + int(bs["count"])
+		as_["mean"] = (float(as_["mean"]) * float(as_["count"])
+				+ float(bs["mean"]) * float(bs["count"])) / maxf(float(n), 1.0)
+		as_["min"] = minf(float(as_["min"]), float(bs["min"]))
+		as_["max"] = maxf(float(as_["max"]), float(bs["max"]))
+		as_["count"] = n
+	m["ages"] = ages
+	if float(b.get("kg_per_year", 0.0)) > float(a.get("kg_per_year", 0.0)):
+		m["dominant"] = b.get("dominant", "")
+		m["harvest_start_doy"] = b.get("harvest_start_doy", 1)
+		m["harvest_end_doy"] = b.get("harvest_end_doy", 365)
+	return m
 
 
 ## True when `doy` is inside a (possibly year-wrapping) harvest window.

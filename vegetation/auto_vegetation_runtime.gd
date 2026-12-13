@@ -23,9 +23,10 @@ const SLOT_ALIAS := {
 	"broadleaf": "deciduous",
 	"scrub": "shrub",
 	# Named sub-species / crops keep their SPECS ids when present; biome aliases
-	# above map to a base family. Extra aliases for common OSM labels:
-	"crop": "wheat",
-	"farmland": "wheat",
+	# above map to a base family. Extra aliases for common OSM labels. There is
+	# deliberately NO "crop" / "farmland" alias (it used to give a wheat TREE):
+	# farmland is its own polygon kind that scatters nothing (F-054 phase 6), and
+	# a crop is a FieldCrop node, not a vegetation slot.
 	"orchard_tree": "apple",
 }
 

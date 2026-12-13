@@ -26,6 +26,12 @@ var max_ac_down_hours: float = -1.0
 var min_mean_closure_pct: float = 0.0
 var min_water_closure_pct: float = 0.0
 var min_autonomy_days: float = 0.0
+## F-053: win threshold on ClosureMetrics endurance (days the site runs on
+## its own allowed flows from a bad week; indefinite passes). 0 = ignore.
+var min_endurance_days: float = 0.0
+## F-053: bought electricity counts as available for endurance (the site is
+## energetically open, like Biosphere 2). Read by the view's metrics opts (3b).
+var allow_energy_import: bool = false
 ## "realtime" (default — the classic 1 Hz live run) or "prebake" (the
 ## ChallengeBakeEngine computes the whole span in seconds, plays it back, and
 ## replays the SAME segment on retry).
@@ -76,6 +82,8 @@ static func from_dict(d: Dictionary) -> ChallengeDef:
 	c.min_mean_closure_pct = float(d.get("min_mean_closure_pct", 0.0))
 	c.min_water_closure_pct = float(d.get("min_water_closure_pct", 0.0))
 	c.min_autonomy_days = float(d.get("min_autonomy_days", 0.0))
+	c.min_endurance_days = float(d.get("min_endurance_days", 0.0))
+	c.allow_energy_import = bool(d.get("allow_energy_import", false))
 	c.run_mode = str(d.get("run_mode", "realtime"))
 	c.span = str(d.get("span", ""))
 	c.fail_on_power_failure = bool(d.get("fail_on_power_failure", false))
@@ -84,6 +92,22 @@ static func from_dict(d: Dictionary) -> ChallengeDef:
 	if d.has("process") and d["process"] is Dictionary:
 		c.process = (d["process"] as Dictionary).duplicate(true)
 	return c
+
+
+## The endurance win gate: "" passes, else the fail reason. Indefinite
+## passes; a threshold of 0 never fails, whatever the metrics carry (an old
+## dict without endurance fields included); a threshold above 0 on metrics
+## with no grade fails, since nothing was measured.
+func endurance_fail(metrics: Dictionary) -> String:
+	if min_endurance_days <= 0.0:
+		return ""
+	if bool(metrics.get("endurance_indefinite", false)):
+		return ""
+	if not metrics.has("endurance_days"):
+		return "endurance_low"
+	if float(metrics["endurance_days"]) + 1e-6 < min_endurance_days:
+		return "endurance_low"
+	return ""
 
 
 static func reason_label(reason: String) -> String:
@@ -104,6 +128,8 @@ static func reason_label(reason: String) -> String:
 			return "Water loop closure stayed below 60%."
 		"autonomy_low":
 			return "On-site resource autonomy was too low."
+		"endurance_low":
+			return I18n.t("The site could not run long enough on its own flows.")
 		"no_main":
 			return "Could not start — world not ready."
 		_:
@@ -133,6 +159,8 @@ func to_dict() -> Dictionary:
 		"min_mean_closure_pct": min_mean_closure_pct,
 		"min_water_closure_pct": min_water_closure_pct,
 		"min_autonomy_days": min_autonomy_days,
+		"min_endurance_days": min_endurance_days,
+		"allow_energy_import": allow_energy_import,
 		"run_mode": run_mode,
 		"span": span,
 		"fail_on_power_failure": fail_on_power_failure,

@@ -16,6 +16,7 @@ render_mode cull_disabled, diffuse_lambert_wrap;
 #include "res://vegetation/wind_vertex.gdshaderinc"
 #include "res://vegetation/leaf_phenology.gdshaderinc"
 #include "res://vegetation/veg_growth.gdshaderinc"
+#include "res://vegetation/veg_fruit.gdshaderinc"
 
 #include "res://core/soi/shaders/soi_clip.gdshaderinc"
 #include "res://core/env/cloud_shadow.gdshaderinc"
@@ -103,6 +104,8 @@ varying float v_view_dist;
 varying vec3 v_world_pos;
 varying vec3 v_inst_pos;
 varying float v_growth_leaf;
+// 0 until the tree is about half grown, then 1 (same gate as the shell crown).
+varying float v_fruit_grown;
 
 float hash21(vec2 p) {
 	p = fract(p * vec2(123.34, 456.21));
@@ -138,6 +141,7 @@ void vertex() {
 	float g_gen;
 	vec4 g_st = veg_growth_state(INSTANCE_CUSTOM, g_gen);
 	v_growth_leaf = g_st.w;
+	v_fruit_grown = smoothstep(0.35, 0.6, g_st.x);
 	VERTEX = veg_growth_apply(VERTEX, g_st.x, g_st.y,
 		veg_growth_generation(g_gen, INSTANCE_CUSTOM.w));
 	if (whorl_variation_strength > 0.001 && VERTEX.y > 0.15) {
@@ -296,6 +300,20 @@ void fragment() {
 		autumn_warm, autumn_orange, autumn_hot);
 	albedo = veg_apply_winter(albedo, winter);
 
+	// F-054 5b: species fruit on the close crown (sprays, palms, cactus). Amount
+	// 0 leaves the texel unchanged. One cell per fragment, same rule as the shells.
+	float fruit_seed = hash21(floor(v_inst_pos.xz * 0.5) + 0.5);
+	vec3 fruit_off = v_world_pos - v_inst_pos;
+	vec3 fruit_dir = dot(fruit_off, fruit_off) > 1e-4 ? normalize(fruit_off) : vec3(0.0, 1.0, 0.0);
+	float fruit_shell = spray_mode ? (1.0 - COLOR.r) : 0.85;
+	float fruit_h = spray_mode ? COLOR.g : (1.0 - UV.y);
+	float fruit_lit = 1.0;
+	float fruit_cov = veg_fruit_cluster(fruit_off, fruit_dir, fruit_shell, fruit_h,
+			fruit_seed, fruit_lit) * v_fruit_grown
+			* (1.0 - smoothstep(VEG_FRUIT_NEAR_M, VEG_FRUIT_FAR_M, v_view_dist));
+	albedo = veg_fruit_tint(albedo, fruit_cov, fruit_lit,
+			smoothstep(VEG_FRUIT_WASH_FROM_M, VEG_FRUIT_WASH_FULL_M, v_view_dist));
+
 	if (use_drape && drape_match_strength > 0.0 && drape_extent_m > 0.0) {
 		vec2 duv = (v_world_pos.xz + drape_extent_m * 0.5) / drape_extent_m;
 		if (duv.x >= 0.0 && duv.x <= 1.0 && duv.y >= 0.0 && duv.y <= 1.0) {
@@ -316,7 +334,8 @@ void fragment() {
 		// Real transmission: BACKLIGHT is lit by the sun from BEHIND the leaf.
 		// (Added into ALBEDO it was then multiplied by N·L, which is ~0 exactly
 		// where the glow belongs, and only desaturated the front toward yellow.)
-		BACKLIGHT = highlight_tint * translucency_strength * top_mask * (1.0 - night_factor);
+		BACKLIGHT = highlight_tint * translucency_strength * top_mask * (1.0 - night_factor)
+				* (1.0 - fruit_cov);
 	}
 
 	// Snow settling on the canopy: favours upward-facing normals and the top of

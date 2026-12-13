@@ -251,7 +251,7 @@ static func cap_polygons(payload: Dictionary,
 		if poly.size() < 3:
 			continue
 		var kind := str(d.get("kind", ""))
-		if kind == "grass_lawn" or kind == "grass_field":
+		if kind == "grass_lawn" or kind == "grass_field" or kind == "farmland":
 			open.append(d)
 		else:
 			ranked.append({"rec": d, "area": _poly_area_m2(poly)})
@@ -415,9 +415,15 @@ static func deserialize_payload(raw: Dictionary) -> Dictionary:
 	for p in raw.get("polygons", []):
 		if p is Dictionary:
 			var d: Dictionary = p
+			var dkind := str(d.get("kind", "wood"))
+			# A cache made before F-054 phase 6 filed landuse=farmland under
+			# grass_field: re-derive it from the tags, no re-download.
+			if dkind == "grass_field" and d.get("tags", {}) is Dictionary \
+					and _farmland_tags(d.get("tags", {}) as Dictionary):
+				dkind = "farmland"
 			polys.append({
 				"points": _deser_points(d.get("points", [])),
-				"kind": str(d.get("kind", "wood")),
+				"kind": dkind,
 				"tags": d.get("tags", {}),
 			})
 	var rows: Array = []
@@ -579,14 +585,21 @@ static func _grass_lawn_tags(tags: Dictionary) -> bool:
 	return false
 
 
+## Meadow and natural grassland: the tall grass mat. Farmland is NOT one of
+## these (F-054 phase 6): it is a crop (_farmland_tags), not grass.
 static func _grass_field_tags(tags: Dictionary) -> bool:
 	var lu := str(tags.get("landuse", ""))
 	var nat := str(tags.get("natural", ""))
-	if lu == "meadow" or lu == "farmland":
+	if lu == "meadow":
 		return true
 	if nat == "grassland":
 		return true
 	return false
+
+
+## landuse=farmland: a flat field crop (FieldCrop), drawn with no grass mats.
+static func _farmland_tags(tags: Dictionary) -> bool:
+	return str(tags.get("landuse", "")) == "farmland"
 
 
 static func _is_veg_area_tags(tags: Dictionary) -> bool:
@@ -601,7 +614,7 @@ static func _is_veg_area_tags(tags: Dictionary) -> bool:
 		return true
 	if le == "pitch" and str(tags.get("surface", "")) == "grass":
 		return true
-	return _grass_lawn_tags(tags) or _grass_field_tags(tags)
+	return _grass_lawn_tags(tags) or _grass_field_tags(tags) or _farmland_tags(tags)
 
 
 static func _veg_kind(tags: Dictionary) -> String:
@@ -624,6 +637,8 @@ static func _veg_kind(tags: Dictionary) -> String:
 		return "grass_lawn"
 	if _grass_lawn_tags(tags):
 		return "grass_lawn"
+	if _farmland_tags(tags):
+		return "farmland"
 	if _grass_field_tags(tags):
 		return "grass_field"
 	return "wood"

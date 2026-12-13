@@ -9,7 +9,7 @@ extends SceneTree
 ## said to be stand-ins, sums of the hour before, wind bearings, retry waits,
 ## the words for each source and the estimate used when there is nothing.
 
-const EXPECTED_CHECKS := 60
+const EXPECTED_CHECKS := 69
 
 const BEMIS := Vector2(42.4277, -71.3024)
 const PORTUGAL := Vector2(40.44, -8.09)
@@ -36,6 +36,7 @@ func _initialize() -> void:
 	_test_small_rules()
 	_test_words()
 	_test_estimate()
+	_test_records_retry()
 	WS.set("now_unix_override", -1.0)
 	if _n != EXPECTED_CHECKS:
 		_fails += 1
@@ -310,3 +311,35 @@ func _test_estimate() -> void:
 	_ok(SiteClimate.temp_on(BEMIS.x, 7, 15, 15.0) > 20.0, "a July afternoon there is warm", SiteClimate.temp_on(BEMIS.x, 7, 15, 15.0))
 	_ok(SiteClimate.temp_on(-35.0, 7, 15, 12.0) < SiteClimate.temp_on(-35.0, 1, 15, 12.0), "the south is the other way round")
 	_ok(absf(float(GreenhouseYear.synthetic(45.0, 100, 9.0)["t"]) - SiteClimate.temp_c(45.0, 100, 9.0)) < 1e-9, "one rule, shared with the greenhouse year")
+
+
+func _test_records_retry() -> void:
+	var ws := _service(PORTUGAL, 2026)
+	ws.call("_note_failed", "records", 429)
+	_ok(not bool(ws.call("_may_try", "records")), "records 429 blocks an immediate retry")
+	var retry: Dictionary = ws.get("_retry") as Dictionary
+	var rec := (retry.get("records", {}) as Dictionary).duplicate()
+	rec["at_ms"] = 0
+	retry["records"] = rec
+	ws.set("_retry", retry)
+	_ok(bool(ws.call("_may_try", "records")), "records retry opens after the wait")
+	ws.call("_note_worked", "records")
+	_ok(not (ws.get("_retry") as Dictionary).has("records"), "records success clears retry state")
+	ws.set("_records_want_lat", PORTUGAL.x)
+	ws.set("_records_want_lon", PORTUGAL.y)
+	_ok(str(ws.call("records_book_status")) == "fetching", "a wanted fetch reads as active", ws.call("records_book_status"))
+	ws.set("_fetching_forecast", true)
+	_ok(str(ws.call("records_book_status")) == "waiting", "records wait behind forecast", ws.call("records_book_status"))
+	ws.set("_fetching_forecast", false)
+	ws.set("_fetching_records", true)
+	_ok(bool(ws.call("is_fetching_records")), "in-flight flag is set")
+	_ok(str(ws.call("records_book_status")) == "fetching", "in flight still fetching", ws.call("records_book_status"))
+	ws.set("_fetching_records", false)
+	ws.call("_note_failed", "records", 500)
+	_ok(str(ws.call("records_book_status")) == "retry", "a failure reads as retry not fetch", ws.call("records_book_status"))
+	ws.set("_records_no_data", true)
+	ws.set("_records_no_data_lat", PORTUGAL.x)
+	ws.set("_records_no_data_lon", PORTUGAL.y)
+	ws.set("_records_want_lat", NAN)
+	_ok(str(ws.call("records_book_status")) == "no_data", "an empty book is no data", ws.call("records_book_status"))
+	_free(ws)

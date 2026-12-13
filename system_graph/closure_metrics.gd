@@ -11,6 +11,17 @@ extends RefCounted
 ## Aggregate score (documented constants):
 ##   score = autonomy_person_days * SCORE_AUTONOMY_WEIGHT
 ##         + mean_closure_pct * SCORE_CLOSURE_WEIGHT
+##
+## F-053 phase 3a ("Cabin air contract", plans/BIOSPHERE_CLOSURE_PLAN.md):
+## - `opts` = {bad_week, energy_import_allowed, site {area_m2, precip_mm_yr,
+##   aridity | aridity_index}, atmosphere {seal_id: {rates, stores}}}.
+## - An "atmosphere" channel exists ONLY while an active seal does. The mean
+##   and the autonomy minimum skip it; the score is unchanged.
+## - Well output above its recharge is drawdown, taken off water's local
+##   supply. DORMANT unless a well carries recharge_lph or opts.site has the
+##   facts: without them water closure is exactly what it was.
+## - endurance_* fields come from EnduranceGrade (endurance_days is INF when
+##   indefinite; the score never reads it).
 
 const WINDOW_HOURS := 24.0
 const SCORE_AUTONOMY_WEIGHT := 100.0
@@ -31,7 +42,8 @@ const STATUS_IDLE := "idle"
 static func compute(model: GraphModel, resource_flow: RefCounted,
 		energy_timeline: RefCounted, abs_hours: float,
 		window_hours: float = WINDOW_HOURS,
-		battery_round_trip: float = BATTERY_ROUND_TRIP_EFF) -> Dictionary:
+		battery_round_trip: float = BATTERY_ROUND_TRIP_EFF,
+		opts: Dictionary = {}) -> Dictionary:
 	var t1: float = abs_hours
 	var t0: float = abs_hours - maxf(window_hours, 0.1)
 	var span: float = maxf(t1 - t0, 0.1)
@@ -46,6 +58,14 @@ static func compute(model: GraphModel, resource_flow: RefCounted,
 			float(habitat_demand.get("food", 0.0)), t0, t1, span)
 	var waste := _compute_waste_channel(model, resource_flow, habitat_demand, t0, t1, span)
 
+	var wells := _well_budget(model, opts, span)
+	var drawdown := float(wells["drawdown"])
+	if drawdown > 0.0:
+		water["supply_local"] = maxf(float(water["supply_local"]) - drawdown, 0.0)
+		water["closure_pct"] = _closure_of(float(water["demand"]), float(water["supply_local"]),
+				float(water["supply_import"]), float(water["stock"]))
+	water["supply_drawdown"] = drawdown
+
 	energy["status"] = channel_status(energy)
 	water["status"] = channel_status(water)
 	food["status"] = channel_status(food)
@@ -57,6 +77,13 @@ static func compute(model: GraphModel, resource_flow: RefCounted,
 		"food": food,
 		"waste": waste,
 	}
+	var seals := CabinAir.seals_of(model)
+	var atmos_parts: Array = []
+	if not seals.is_empty():
+		atmos_parts = _seal_parts(model, seals, opts)
+		var atmos := _compute_atmosphere(atmos_parts, span)
+		atmos["status"] = channel_status(atmos)
+		channels["atmosphere"] = atmos
 	var mean_closure := _mean_active_closure(channels)
 	var min_autonomy := _min_active_autonomy(channels)
 	# Without mouths to feed, autonomy score stays 0 (battery-only must not inflate).
@@ -69,6 +96,8 @@ static func compute(model: GraphModel, resource_flow: RefCounted,
 	var score := autonomy_person_days * SCORE_AUTONOMY_WEIGHT \
 			+ mean_closure * SCORE_CLOSURE_WEIGHT
 
+	var grade := _endurance(channels, wells, atmos_parts, seals, occupants, span, opts, model)
+
 	return {
 		"abs_hours": abs_hours,
 		"window_hours": span,
@@ -79,6 +108,14 @@ static func compute(model: GraphModel, resource_flow: RefCounted,
 		"autonomy_person_days": autonomy_person_days,
 		"score": score,
 		"any_starved": _any_habitat_starved(model),
+		"endurance_days": float(grade["days"]),
+		"endurance_person_days": float(grade["person_days"]),
+		"endurance_limiting": str(grade["limiting_channel"]),
+		"endurance_indefinite": bool(grade["indefinite"]),
+		"endurance_est": bool(grade["est"]),
+		"endurance_energy_open": bool(grade["energy_import_allowed"]),
+		"endurance": grade,
+		"supply_drawdown": drawdown,
 	}
 
 
@@ -127,12 +164,15 @@ static func _compute_energy(model: GraphModel, energy_timeline: RefCounted,
 	var supply_local_kwh := 0.0
 	var supply_import_kwh := 0.0
 	var stock_kwh := 0.0
+	var solar_kwh := 0.0
+	var aux_kwh := 0.0
 
 	if energy_timeline != null and energy_timeline.has_method("integrate_channel") \
 			and not bool(energy_timeline.call("is_empty")):
 		demand_kwh = float(energy_timeline.call("integrate_channel", t0, t1, "load"))
-		supply_local_kwh = float(energy_timeline.call("integrate_channel", t0, t1, "solar")) \
-				+ float(energy_timeline.call("integrate_channel", t0, t1, "aux"))
+		solar_kwh = float(energy_timeline.call("integrate_channel", t0, t1, "solar"))
+		aux_kwh = float(energy_timeline.call("integrate_channel", t0, t1, "aux"))
+		supply_local_kwh = solar_kwh + aux_kwh
 		if energy_timeline.has_method("soc_at"):
 			stock_kwh = maxf(float(energy_timeline.call("soc_at", t1)), 0.0)
 
@@ -183,6 +223,8 @@ static func _compute_energy(model: GraphModel, energy_timeline: RefCounted,
 		"demand": demand_kwh,
 		"supply_local": supply_local_kwh,
 		"supply_import": supply_import_kwh,
+		"supply_solar": solar_kwh,
+		"supply_aux": aux_kwh,
 		"stock": stock_kwh,
 		"stock_usable": usable_stock_kwh,
 		"closure_pct": closure,
@@ -249,13 +291,7 @@ static func _compute_resource_channel(model: GraphModel, resource_flow: RefCount
 	var autonomy_days := stock / daily_demand if daily_demand > 0.01 else \
 			(99.0 if stock > 0.01 else 0.0)
 
-	var closure := 0.0
-	if demand > 0.01:
-		closure = clampf(supply_local / demand, 0.0, 1.0)
-	elif supply_import > 0.01:
-		closure = 0.0
-	elif stock > 0.01:
-		closure = 1.0
+	var closure := _closure_of(demand, supply_local, supply_import, stock)
 
 	var starved := false
 	if model != null and demand_rate_ph > 0.0:
@@ -441,7 +477,7 @@ static func _any_habitat_starved(model: GraphModel) -> bool:
 		var specs: Dictionary = item.get("specs", {}) as Dictionary
 		if str(specs.get("role", "")) != "habitat":
 			continue
-		if bool(specs.get("is_starved", false)):
+		if bool(specs.get("is_starved", false)) or bool(specs.get("seal_hypoxic", false)):
 			return true
 		var sk: Array = specs.get("starved_kinds", []) as Array
 		if not sk.is_empty():
@@ -453,6 +489,10 @@ static func _mean_active_closure(channels: Dictionary) -> float:
 	var sum := 0.0
 	var n := 0
 	for key: String in channels.keys():
+		# The air of a seal is a survival store, never a closure average: a
+		# sealed site and the same site unsealed score the same mean.
+		if key == "atmosphere":
+			continue
 		var ch: Dictionary = channels[key] as Dictionary
 		if not bool(ch.get("active", false)):
 			continue
@@ -473,3 +513,349 @@ static func _min_active_autonomy(channels: Dictionary) -> float:
 		m = minf(m, float(ch.get("autonomy_days", 0.0)))
 		any = true
 	return m if any else 0.0
+
+
+## The closure rule every channel shares (it was inlined in the resource channel).
+static func _closure_of(demand: float, supply_local: float, supply_import: float, stock: float) -> float:
+	if demand > 0.01:
+		return clampf(supply_local / demand, 0.0, 1.0)
+	if supply_import > 0.01:
+		return 0.0
+	if stock > 0.01:
+		return 1.0
+	return 0.0
+
+
+# --- F-053 3a: wells, seals, endurance ----------------------------------------------
+
+## Groundwater over the window: {output, recharge, renewable, drawdown} in L
+## over `span`, and `active`. A well with recharge_lph uses its own budget.
+## Wells without the key share ONE site budget, counted once
+## (EnduranceGrade.default_recharge_lph from opts.site), and only when the
+## site facts are given; without them they are fully renewable, as before 3a.
+## Output is specs.live_output_lph (3b writes it) else the nameplate rate,
+## the same convention the import sum uses.
+static func _well_budget(model: GraphModel, opts: Dictionary, span: float) -> Dictionary:
+	var out := {"active": false, "output": 0.0, "recharge": 0.0, "renewable": 0.0, "drawdown": 0.0}
+	if model == null:
+		return out
+	var keyed_out := 0.0
+	var keyed_recharge := 0.0
+	var keyless_out := 0.0
+	for item: Dictionary in model.items:
+		if str(item.get("type", "")) != "processor" or not EnduranceGrade.is_well(item):
+			continue
+		var specs: Dictionary = item.get("specs", {}) as Dictionary
+		var lph := float(specs["live_output_lph"]) if specs.has("live_output_lph") \
+				else _processor_output_rate(specs, "water")
+		if specs.has("recharge_lph"):
+			keyed_out += lph
+			keyed_recharge += maxf(float(specs["recharge_lph"]), 0.0)
+		else:
+			keyless_out += lph
+	var site: Dictionary = opts.get("site", {}) as Dictionary
+	var has_facts := float(site.get("area_m2", 0.0)) > 0.0 and site.has("precip_mm_yr") \
+			and (site.has("aridity") or site.has("aridity_index"))
+	var counted := keyed_out
+	var recharge := keyed_recharge
+	var free_lph := 0.0
+	if keyless_out > 0.0:
+		if has_facts:
+			counted += keyless_out
+			recharge += EnduranceGrade.default_recharge_lph(float(site["area_m2"]),
+					float(site["precip_mm_yr"]), site.get("aridity", site.get("aridity_index", "")))
+		else:
+			free_lph = keyless_out
+	var split := EnduranceGrade.well_split(counted, recharge)
+	out["active"] = counted > 0.0
+	out["output"] = (counted + free_lph) * span
+	out["recharge"] = recharge * span
+	out["renewable"] = (float(split[EnduranceGrade.RENEWABLE]) + free_lph) * span
+	out["drawdown"] = float(split[EnduranceGrade.DRAWDOWN]) * span
+	return out
+
+
+## Per-hour gas traffic a seal reports (3b writes them on the compound as
+## seal_<key>; opts.atmosphere[seal_id] overrides): O2 used / produced /
+## imported (bottled), CO2 produced / taken up, N2 and vented trace (reported).
+const SEAL_RATE_KEYS := ["o2_use_kgph", "o2_prod_kgph", "o2_import_kgph",
+	"co2_prod_kgph", "co2_uptake_kgph", "n2_kgph", "trace_kgph"]
+
+
+## One record per active seal: its spec, stores, rates and leak. Stores come
+## from opts / the seal's oxygen and carbon_dioxide tanks, else the volume at
+## outside air. The leak is CabinAir.leak_kgph unless given (o2_leak_kgph /
+## co2_leak_kgph, + = out).
+static func _seal_parts(model: GraphModel, seals: Array, opts: Dictionary) -> Array:
+	var parts: Array = []
+	var given: Dictionary = opts.get("atmosphere", {}) as Dictionary
+	for s: Dictionary in seals:
+		var sid := str(s["id"])
+		var seal: Dictionary = s["seal"]
+		var cspecs: Dictionary = (s["item"] as Dictionary).get("specs", {}) as Dictionary
+		var src: Dictionary = given.get(sid, {}) as Dictionary
+		var p := {"id": sid, "seal": seal, "hypoxic": false}
+		for k: String in SEAL_RATE_KEYS:
+			p[k] = maxf(float(src.get(k, cspecs.get("seal_" + k, 0.0))), 0.0)
+		var o2_kg := -1.0
+		var co2_kg := -1.0
+		for m: Dictionary in s["members"]:
+			var ms: Dictionary = m.get("specs", {}) as Dictionary
+			var ty := str(m.get("type", ""))
+			if ty == "resource":
+				var kind := str(ms.get("resource_kind", ""))
+				var q := float(ms.get("capacity_qty", 0.0)) * clampf(float(ms.get("level", 0.0)), 0.0, 1.0)
+				if kind == "oxygen":
+					o2_kg = maxf(o2_kg, 0.0) + q
+				elif kind == "carbon_dioxide":
+					co2_kg = maxf(co2_kg, 0.0) + q
+			elif ty == "processor" and bool(ms.get("seal_hypoxic", false)):
+				p["hypoxic"] = true
+		if src.has("o2_kg"):
+			o2_kg = float(src["o2_kg"])
+		if src.has("co2_kg"):
+			co2_kg = float(src["co2_kg"])
+		p["o2_kg"] = o2_kg if o2_kg >= 0.0 else CabinAir.outside_kg(seal, "O2")
+		p["co2_kg"] = co2_kg if co2_kg >= 0.0 else CabinAir.outside_kg(seal, "CO2")
+		p["o2_leak_kgph"] = float(src["o2_leak_kgph"]) if src.has("o2_leak_kgph") \
+				else CabinAir.leak_kgph(float(p["o2_kg"]), "O2", seal)
+		p["co2_leak_kgph"] = float(src["co2_leak_kgph"]) if src.has("co2_leak_kgph") \
+				else CabinAir.leak_kgph(float(p["co2_kg"]), "CO2", seal)
+		var vol := float(seal["volume_m3"])
+		var t := float(seal["t_c"])
+		p["o2_pct"] = CabinAir.o2_pct(float(p["o2_kg"]), vol, t)
+		p["co2_ppm"] = CabinAir.co2_ppm(float(p["co2_kg"]), vol, t)
+		p["o2_stock"] = CabinAir.o2_above_floor(float(p["o2_kg"]), seal)
+		p["co2_headroom"] = CabinAir.co2_headroom(float(p["co2_kg"]), seal)
+		var o2_day := float(p["o2_use_kgph"]) * 24.0
+		var co2_day := float(p["co2_prod_kgph"]) * 24.0
+		var a_o2 := float(p["o2_stock"]) / o2_day if o2_day > 0.0 else 99.0
+		var a_co2 := float(p["co2_headroom"]) / co2_day if co2_day > 0.0 else 99.0
+		p["autonomy_days"] = minf(a_o2, a_co2)
+		parts.append(p)
+	return parts
+
+
+## The atmosphere channel over every active seal: demand = O2 used, local =
+## O2 produced, import = bottled O2 + leak-in, stock = O2 above the floor,
+## autonomy = the worst seal's min(O2 to floor, CO2 to ceiling).
+static func _compute_atmosphere(parts: Array, span: float) -> Dictionary:
+	var demand := 0.0
+	var local := 0.0
+	var imported := 0.0
+	var stock := 0.0
+	var n2 := 0.0
+	var trace := 0.0
+	var leak_out := 0.0
+	var starved := false
+	var worst: Dictionary = {}
+	var ids: Array = []
+	for p: Dictionary in parts:
+		var leak := CabinAir.leak_split(float(p["o2_leak_kgph"]))
+		demand += float(p["o2_use_kgph"]) * span
+		local += float(p["o2_prod_kgph"]) * span
+		imported += (float(p["o2_import_kgph"]) + float(leak["in"])) * span
+		leak_out += float(leak["out"]) * span
+		stock += float(p["o2_stock"])
+		n2 += float(p["n2_kgph"]) * span
+		trace += float(p["trace_kgph"]) * span
+		var seal: Dictionary = p["seal"]
+		if bool(p["hypoxic"]) or float(p["o2_pct"]) < float(seal["o2_floor_pct"]) \
+				or float(p["co2_ppm"]) > float(seal["co2_ceiling_ppm"]):
+			starved = true
+		if worst.is_empty() or float(p["autonomy_days"]) < float(worst["autonomy_days"]):
+			worst = p
+		ids.append(str(p["id"]))
+	return {
+		"kind": "atmosphere",
+		"active": not parts.is_empty(),
+		"demand": demand,
+		"supply_local": local,
+		"supply_import": imported,
+		"leak_out": leak_out,
+		"stock": stock,
+		"closure_pct": _closure_of(demand, local, imported, stock),
+		"autonomy_days": float(worst.get("autonomy_days", 0.0)),
+		"o2_pct": float(worst.get("o2_pct", 0.0)),
+		"co2_ppm": float(worst.get("co2_ppm", 0.0)),
+		"limiting_seal": str(worst.get("id", "")),
+		"seals": ids,
+		"n2_kg": n2,
+		"trace_kg": trace,
+		"unit": "kg O2",
+		"starved": starved,
+	}
+
+
+## F-053 3b supply classes. The energy timeline has ONE aux channel (wind, hydro and
+## graph DC together). When the graph's aux sources report their live output
+## (specs.current_output_kw > 0), the kWh of aux is split by those outputs:
+## wind keeps the wind weather, hydro and a generator on its own fuel are steady,
+## and a generator whose fuel comes from an import moves to RELIANCE (bought
+## power, counted only where energy import is allowed). With no source that
+## reports, nothing changes (the old all-wind-weather mix).
+static func _refine_energy_supply(sup: Dictionary, en: Dictionary, model: GraphModel, sc: float) -> void:
+	var aux_raw := float(en.get("supply_aux", 0.0))
+	if model == null or not (aux_raw > 0.0):
+		return
+	var w := _aux_weights(model)
+	var total := float(w["wind"]) + float(w["steady"]) + float(w["reliance"])
+	if not (total > 0.0):
+		return
+	var rel_raw := aux_raw * float(w["reliance"]) / total
+	sup[EnduranceGrade.RENEWABLE] = maxf(float(sup[EnduranceGrade.RENEWABLE]) - rel_raw * sc, 0.0)
+	sup[EnduranceGrade.RELIANCE] = float(sup[EnduranceGrade.RELIANCE]) + rel_raw * sc
+	sup["mix"] = {"sun": float(en.get("supply_solar", 0.0)),
+		"wind": aux_raw * float(w["wind"]) / total,
+		"steady": aux_raw * float(w["steady"]) / total}
+
+
+## {wind, steady, reliance}: live kW by class over the graph's aux sources.
+static func _aux_weights(model: GraphModel) -> Dictionary:
+	var w := {"wind": 0.0, "steady": 0.0, "reliance": 0.0}
+	for item: Dictionary in model.items:
+		var ty := str(item.get("type", ""))
+		if ty != "wind" and ty != "hydro" and ty != "processor":
+			continue
+		var specs: Dictionary = item.get("specs", {}) as Dictionary
+		var kw := maxf(float(specs.get("current_output_kw", 0.0)), 0.0)
+		if not (kw > 0.0) or bool(specs.get("destroyed", false)):
+			continue
+		if ty == "wind":
+			w["wind"] = float(w["wind"]) + kw
+		elif ty == "hydro":
+			w["steady"] = float(w["steady"]) + kw
+		elif _makes_dc(specs):
+			var key := "reliance" if _fuel_imported(model, str(item.get("id", ""))) else "steady"
+			w[key] = float(w[key]) + kw
+	return w
+
+
+static func _makes_dc(specs: Dictionary) -> bool:
+	for o in specs.get("outputs", []) as Array:
+		if o is Dictionary and str((o as Dictionary).get("kind", "")) == "dc_electricity":
+			return true
+	return false
+
+
+## True when an import (a processor with counts_as_import, or an unlimited /
+## negative-allowed store) feeds the item, directly or through up to three
+## stores in a row. The graph's own tanks are followed back to what fills them.
+static func _fuel_imported(model: GraphModel, item_id: String) -> bool:
+	var frontier: Array = [item_id]
+	var seen := {item_id: true}
+	for _depth in 4:
+		var next: Array = []
+		for c: Dictionary in model.connections:
+			if not frontier.has(str(c.get("target_item_id", ""))):
+				continue
+			var sid := str(c.get("source_item_id", ""))
+			if seen.has(sid):
+				continue
+			seen[sid] = true
+			var src := model.get_item(sid)
+			if src.is_empty():
+				continue
+			if EnduranceGrade.supply_class_of(src) == EnduranceGrade.RELIANCE:
+				return true
+			if str(src.get("type", "")) == "resource":
+				next.append(sid)
+		if next.is_empty():
+			break
+		frontier = next
+	return false
+
+
+## Water: with the site's mean annual precipitation known (opts.site), the
+## renewable that is not the wells' steady supply is split into what the
+## catchments catch (rain: area x runoff x mm/yr / 8766 h per L) and the rest,
+## which is the loop's own recycling (steady). Without site facts the old
+## "everything that is not a well is rain" mix stands.
+static func _refine_water_mix(model: GraphModel, opts: Dictionary, renew: float,
+		steady: float, mix: Dictionary) -> Dictionary:
+	var site: Dictionary = opts.get("site", {}) as Dictionary
+	var area := float(site.get("area_m2", 0.0))
+	if model == null or not (area > 0.0) or not site.has("precip_mm_yr"):
+		return mix
+	var rain_lph := 0.0
+	var any := false
+	for item: Dictionary in model.items:
+		if str(item.get("type", "")) != "catchment" \
+				or EnduranceGrade.supply_class_of(item) != EnduranceGrade.RENEWABLE:
+			continue
+		var specs: Dictionary = item.get("specs", {}) as Dictionary
+		if PbiBiomass.catchment_output_kind(specs) != "rainwater":
+			continue
+		var a := PbiBiomass.effective_area_m2(specs, area)
+		rain_lph += a * float(specs.get("runoff_coeff", 0.85)) * float(site["precip_mm_yr"]) \
+				/ EnduranceGrade.HOURS_PER_YEAR
+		any = true
+	if not any:
+		return mix
+	var rest := maxf(renew - steady, 0.0)
+	var rain := minf(rain_lph * 24.0, rest)
+	var steady_all := steady + (rest - rain)
+	if steady_all <= 0.0 and rain <= 0.0:
+		return mix
+	return {"steady": steady_all, "rain": rain}
+
+
+## The EnduranceGrade inputs from the channels, per day. Waste is not a
+## survival channel. Energy import counts when opts says so, or when every
+## active seal is energy_open (the Biosphere 2 case; default true).
+static func _endurance(channels: Dictionary, wells: Dictionary, parts: Array, seals: Array,
+		occupants: int, span: float, opts: Dictionary, model: GraphModel = null) -> Dictionary:
+	var sc := 24.0 / span
+	var demand: Dictionary = {}
+	var stocks: Dictionary = {}
+	var sup: Dictionary = {}
+	var energy_allowed := bool(opts.get("energy_import_allowed", false))
+	if not energy_allowed and not seals.is_empty():
+		energy_allowed = true
+		for s: Dictionary in seals:
+			if not bool((s["seal"] as Dictionary)["energy_open"]):
+				energy_allowed = false
+	var en: Dictionary = channels["energy"]
+	if bool(en.get("active", false)):
+		demand["energy"] = float(en["demand"]) * sc
+		stocks["energy"] = float(en.get("stock_usable", en["stock"]))
+		sup["energy"] = {EnduranceGrade.RENEWABLE: float(en["supply_local"]) * sc,
+			EnduranceGrade.RELIANCE: float(en["supply_import"]) * sc,
+			"mix": {"sun": float(en.get("supply_solar", 0.0)), "wind": float(en.get("supply_aux", 0.0))}}
+		_refine_energy_supply(sup["energy"], en, model, sc)
+	for key: String in ["water", "food"]:
+		var ch: Dictionary = channels[key]
+		if not bool(ch.get("active", false)):
+			continue
+		var renew := float(ch["supply_local"]) * sc
+		demand[key] = float(ch["demand"]) * sc
+		stocks[key] = float(ch["stock"])
+		var mix := {"sun": 1.0}
+		var drawn := 0.0
+		if key == "water":
+			drawn = float(ch.get("supply_drawdown", 0.0)) * sc
+			var steady := minf(float(wells["renewable"]) * sc, renew)
+			mix = {"steady": steady, "rain": renew - steady} if renew > 0.0 else {"rain": 1.0}
+			if renew > 0.0:
+				mix = _refine_water_mix(model, opts, renew, steady, mix)
+		sup[key] = {EnduranceGrade.RENEWABLE: renew,
+			EnduranceGrade.RELIANCE: float(ch["supply_import"]) * sc,
+			EnduranceGrade.DRAWDOWN: drawn, "mix": mix}
+	for p: Dictionary in parts:
+		var sid := str(p["id"])
+		var o2l := CabinAir.leak_split(float(p["o2_leak_kgph"]))
+		var co2l := CabinAir.leak_split(float(p["co2_leak_kgph"]))
+		var ko := "atmosphere.o2@" + sid
+		demand[ko] = (float(p["o2_use_kgph"]) + float(o2l["out"])) * 24.0
+		stocks[ko] = float(p["o2_stock"])
+		sup[ko] = {EnduranceGrade.RENEWABLE: float(p["o2_prod_kgph"]) * 24.0,
+			EnduranceGrade.RELIANCE: (float(p["o2_import_kgph"]) + float(o2l["in"])) * 24.0}
+		var kc := "atmosphere.co2@" + sid
+		demand[kc] = (float(p["co2_prod_kgph"]) + float(co2l["in"])) * 24.0
+		stocks[kc] = float(p["co2_headroom"])
+		sup[kc] = {EnduranceGrade.RENEWABLE: float(p["co2_uptake_kgph"]) * 24.0,
+			EnduranceGrade.RELIANCE: float(co2l["out"]) * 24.0}
+	var grade := EnduranceGrade.compute(demand, stocks, sup, opts.get("bad_week", {}) as Dictionary,
+			{"energy_import_allowed": energy_allowed, "occupants": occupants})
+	grade["energy_import_allowed"] = energy_allowed
+	return grade

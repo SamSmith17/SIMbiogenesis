@@ -57,6 +57,14 @@ var _cursors: Dictionary = {}    # consumer name -> last seq handed out
 ## kind|subject -> true while an alarm of that identity is standing, so the
 ## relief line fires once and the alarm never repeats.
 var _latched: Dictionary = {}
+## A climelapse that steps the community must not write the shot's hours
+## into the feed. 0 = record; set_suppressed(true) drops adds and leaves
+## standing alarms alone.
+var _suppress := 0
+
+
+func set_suppressed(on: bool) -> void:
+	_suppress = 1 if on else 0
 
 
 static func create_empty() -> SettlementLog:
@@ -69,8 +77,8 @@ static func create_empty() -> SettlementLog:
 ## so every plain-line consumer needs nothing new.
 func add(kind: String, text: String, abs_h: float, severity: int = INFO,
 		subject: String = "", meta: Dictionary = {}) -> void:
-	if PopTestPrefs.mute_alarms():
-		return   # testing switch: no feed, no toasts, no dashboard alerts
+	if _suppress > 0 or PopTestPrefs.mute_alarms():
+		return   # a film, or the testing switch: no feed, no toasts, no dashboard alerts
 	_seq += 1
 	var entry := {
 		"seq": _seq, "abs_h": abs_h, "kind": kind,
@@ -90,6 +98,8 @@ func add(kind: String, text: String, abs_h: float, severity: int = INFO,
 ## strobe the feed with the same line several times an hour.
 func latch(key: String, text: String, abs_h: float,
 		severity: int = ALERT, subject: String = "") -> bool:
+	if _suppress > 0:
+		return false
 	if bool(_latched.get(key, false)):
 		return false
 	_latched[key] = true
@@ -101,6 +111,8 @@ func latch(key: String, text: String, abs_h: float,
 ## alarm was actually up.
 func clear_latch(key: String, relief_text: String, abs_h: float,
 		subject: String = "") -> bool:
+	if _suppress > 0:
+		return false
 	if not bool(_latched.get(key, false)):
 		return false
 	_latched.erase(key)

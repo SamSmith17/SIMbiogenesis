@@ -30,7 +30,7 @@ extends SceneTree
 ## Run: Godot.exe.exe --headless --path . --script core/worlds/world_store_selftest.gd
 ## (--import first after adding class_names.)
 
-const EXPECTED_CHECKS := 142
+const EXPECTED_CHECKS := 144
 
 var _fails := 0
 var _checks := 0
@@ -104,6 +104,9 @@ func _test_legacy_identity() -> void:
 		["window_wall", WindowWallViewpoint.save_path_for_map(LAT, LON), m + "window_wall_viewpoint_%s.json" % t],
 		["window_wall scene", WindowWallViewpoint.save_path_for_scene("res://scenes/maps/soak_festival_2026.tscn"),
 			m + "window_wall_viewpoint_scene_soak_festival_2026.json"],
+		["real_cameras", RealCameraStore.path_for_site(LAT, LON), m + "real_cameras_%s.json" % t],
+		["real_cameras scene", RealCameraStore.path_for_scene("res://scenes/maps/soak_festival_2026.tscn"),
+			m + "real_cameras_scene_soak_festival_2026.json"],
 		["placed_lights site", PlacedLightLayer.path_for_key(t), m + "placed_lights_%s.json" % t],
 		["placed_lights scene", PlacedLightLayer.path_for_key("scene_soak_festival_2026"),
 			m + "placed_lights_scene_soak_festival_2026.json"],

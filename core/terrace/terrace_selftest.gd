@@ -9,7 +9,7 @@ extends SceneTree
 ## and the record store. Carries EXPECTED_CHECKS (a runtime error aborts a
 ## test function while PASS still prints). --import first.
 
-const EXPECTED_CHECKS := 114
+const EXPECTED_CHECKS := 169
 
 var _pass := 0
 var _fail := 0
@@ -29,6 +29,9 @@ func _initialize() -> void:
 	_test_steps_and_build()
 	_test_rows()
 	_test_engine_people()
+	_test_field_crop()
+	_test_field_row_visual()
+	_test_field_engine()
 	var total := _pass + _fail
 	if total != EXPECTED_CHECKS:
 		print("FAIL check count %d, expected %d (a test function stopped early?)" % [total, EXPECTED_CHECKS])
@@ -285,7 +288,7 @@ func _test_misc() -> void:
 	_ok(int(ph["cycle"]) == 1 and absf(float(ph["f"]) - 0.5) < 1e-6, "half way through the second rice crop")
 	rec["crop"] = "fallow"
 	_ok(not bool(TerraceField.crop_phase(rec, 5000.0)["planted"]), "fallow grows nothing")
-	for id in ["rice", "reed", "taro"]:
+	for id in ["rice", "reed", "taro", "beet", "cassava"]:
 		_ok(GardenCrops.triangle_count(id) > 20, "the %s mesh is built" % id)
 	var layer := TerraceLayer.new()
 	var a := layer.add(_circle(30.0, 12))
@@ -640,3 +643,260 @@ func _test_engine_people() -> void:
 	_ok(float(led.get("labour_h", 0.0)) > 10.0, "the node counts the hours (%s)" % str(led))
 	_ok((model.get_item("tf")["specs"] as Dictionary).has("terrace_farm"),
 		"the farm state rides the graph save")
+
+
+# ---------------------------------------------------------------------------
+# F-054 phase 6: a crop on a FLAT field (FieldCrop)
+# ---------------------------------------------------------------------------
+
+static func _field_specs(crop: String, extra: Dictionary = {}) -> Dictionary:
+	var s := {"field_id": "fld_t", "crop": crop, "area_m2": 1000.0, "labour": "free",
+		"climate_factor": 1.0, "flooded": FieldCrop.wants_flood(crop)}
+	s.merge(extra, true)
+	return s
+
+
+## A season in 6 h steps (a dry or wet year by `rain_mmh`, a wired store by
+## `irrig_lph`). Returns what was held, the residue, the irrigation, the last
+## step and the farm state.
+func _run_field(specs: Dictionary, days: float, rain_mmh: float, irrig_lph: float,
+		par: float = 100.0) -> Dictionary:
+	var st := FieldCrop.fresh_state()
+	var h := 0.0
+	var held := 0.0
+	var resid := 0.0
+	var irr_l := 0.0
+	var last := {}
+	for i in int(days * 4.0):
+		h += 6.0
+		var o := FieldCrop.advance(specs, st, {"abs_h": h, "dt_h": 6.0, "hour": fposmod(h, 24.0),
+			"month": 6, "par_wm2": par, "temp_c": 20.0, "rain_mmh": rain_mmh,
+			"irrig_avail_lph": irrig_lph, "nutrient_mix": NAN, "crews": false})
+		st = o["st"]
+		held += float(o["food_kg"])
+		resid += float(o["residue_kg"])
+		irr_l += float(o["irrigation_lph"]) * 6.0
+		last = o
+	return {"held": held, "residue": resid, "irrigation_l": irr_l, "last": last, "st": st}
+
+
+func _test_field_crop() -> void:
+	# --- The crop: from the OSM tag, never defaulted ---
+	_ok(FieldCrop.crop_for_tags({"crop": "wheat"}) == "wheat", "crop=wheat is wheat")
+	_ok(FieldCrop.crop_for_tags({"landuse": "farmland"}) == "fallow", "no crop tag is fallow, not wheat")
+	_ok(FieldCrop.crop_for_tags({"crop": "quinoa"}) == "fallow" and FieldCrop.crop_for_tags({"crop": "yes"}) == "fallow",
+		"a crop tag that names no crop row is fallow")
+	_ok(FieldCrop.crop_for_tags({"crop": "Rye; wheat"}) == "rye", "the first crop of a list that matches")
+	# --- The rows: reachable, but not offered on a hillside ---
+	var rows_ok := true
+	for c in ["maize", "wheat", "barley", "rye", "carrot", "beet", "cassava"]:
+		rows_ok = rows_ok and FieldCrop.is_crop(c) and TerraceField.crop_info(c)["label"] != "Fallow" \
+			and not TerraceField.CROP_ORDER.has(c) and TerraceFarm.LABOUR.has(c) \
+			and TerraceField.crop_info(c).has("climate")
+	_ok(rows_ok, "the seven new rows are in crop_info, LABOUR and have a climate block, and CROP_ORDER does not list them")
+	_ok(is_equal_approx(float(TerraceField.crop_info("maize")["food"]), 0.5)
+		and is_equal_approx(float(TerraceField.crop_info("maize")["lue"]), 3.2)
+		and is_equal_approx(float(TerraceField.crop_info("cassava")["cycle_d"]), 300.0),
+		"maize HI 0.5, LUE 3.2 and cassava's 300 d cycle are the spec's")
+	_ok(FieldCrop.wants_flood("rice") and not FieldCrop.wants_flood("maize"), "rice wants flood and maize does not")
+	# --- Climate: flat fields only ---
+	_ok(FieldCrop.climate_factor("barley", 10.0) <= 0.25, "barley at latitude 10 is at most 0.25 (%.2f)" % FieldCrop.climate_factor("barley", 10.0))
+	_ok(is_equal_approx(FieldCrop.climate_factor("barley", 48.0, -10.0), 1.0), "barley at latitude 48 is 1")
+	_ok(is_equal_approx(FieldCrop.climate_factor("barley", 10.0), FieldCrop.climate_factor("barley", -10.0)), "latitude is by magnitude")
+	_ok(is_equal_approx(FieldCrop.climate_factor("wheat", 48.0, -32.0), 1.0)
+		and FieldCrop.climate_factor("wheat", 48.0, -45.0) < 0.6,
+		"3 degrees of winter slack, then a fall (%.2f)" % FieldCrop.climate_factor("wheat", 48.0, -45.0))
+	_ok(is_equal_approx(FieldCrop.climate_factor("wheat", 48.0, -80.0), FieldCrop.CLIMATE_FLOOR), "the floor is 0.15")
+	_ok(is_equal_approx(FieldCrop.climate_factor("fallow", 80.0, -80.0), 1.0), "a row with no climate block is 1")
+	# --- Nutrients: unwired 1, a tracked store can only raise ---
+	_ok(is_equal_approx(FieldCrop.nutrient_factor(NAN), 1.0) and is_equal_approx(FieldCrop.nutrient_factor(0.2), 1.0),
+		"unwired is 1 and a poor tracked store never lowers it")
+	# --- The one-row table: no steps ---
+	var maize := _field_specs("maize")
+	var trow: Array = (FieldCrop.table_for(maize) as Array)[0]
+	_ok(FieldCrop.table_for(maize).size() == 1 and int(trow[5]) == 0 and (trow[3] as Array).is_empty()
+		and (trow[4] as Array).is_empty() and not maize.has("step_h") and not maize.has("terrace_id"),
+		"a flat maize field is one row with no steps, no paddies below and no solve")
+	_ok(is_equal_approx(float(trow[2]), 1000.0 * TerraceField.DRY_AWC_M * 1000.0)
+		and is_equal_approx(float(((FieldCrop.table_for(_field_specs("rice")) as Array)[0] as Array)[2]), 1000.0 * 0.15 * 1000.0),
+		"maize holds the soil's 80 mm; rice holds water to the 0.15 m bund")
+	# --- Labour: the existing terrace rows ---
+	_ok(is_equal_approx(TerraceFarm.job_hours("maize", "prep", 10000.0), float(TerraceFarm.LABOUR["maize"]["prep"]))
+		and is_equal_approx(FieldCrop.job_hours("maize", "harvest", 10000.0), float(TerraceFarm.LABOUR["maize"]["harvest"])),
+		"1 ha of maize takes the LABOUR row's hours")
+	_ok(FieldCrop.job_verb("wheat", "harvest") == "Cut and carry wheat" and not FieldCrop.job_verb("maize", "harvest").contains("thresh"),
+		"a cereal is cut and carried, not threshed")
+	# --- Registration ---
+	var info := {"tag": "veg_12_-7"}
+	var pl := FieldCrop.payload(info, {"landuse": "farmland", "crop": "barley"}, {"latitude": 10.0, "winter_min_c": NAN})
+	var fsp: Dictionary = pl["field_specs"]
+	_ok(str(fsp["field_id"]) == "fld_veg_12_-7" and str(fsp["crop"]) == "barley" and float(fsp["climate_factor"]) <= 0.25
+		and not fsp.has("food_forest") and not fsp.has("terrace_id") and float(fsp["fresh_held_kg"]) == 0.0,
+		"payload: a field_id node, the OSM crop, its climate factor, no food_forest / terrace_id key")
+	_ok(str((FieldCrop.payload(info, {"landuse": "farmland"}, {})["field_specs"] as Dictionary)["crop"]) == "fallow",
+		"payload: no crop tag is fallow")
+	var sc := {"crop": "maize", "fresh_held_kg": 5.0}
+	FieldCrop.set_crop(sc, "barley", 10.0)
+	_ok(str(sc["crop"]) == "barley" and float(sc["climate_factor"]) <= 0.25 and float(sc["fresh_held_kg"]) == 5.0,
+		"set_crop swaps the crop and its climate and keeps the held crop")
+	# --- A season (6 h steps, 20 C, PAR 100 W/m2) ---
+	var wet := _run_field(maize, 150.0, 0.3, 0.0)
+	var cyc_h := float(TerraceField.crop_info("maize")["cycle_d"]) * 24.0
+	var rate := float(TerraceFarm.PlantGrowthScript.biomass_kg_per_hour(100.0, 1000.0, 3.2, 6, 1.0, 1.0, 1.0, -1.0))
+	var expect := rate * cyc_h * (1.0 - TerraceField.FALLOW) * 0.5
+	_ok(float(wet["held"]) > 0.0 and absf(float(wet["held"]) / expect - 1.0) < 0.03,
+		"the held crop is the season's growth x HI (%.1f kg, expected %.1f)" % [float(wet["held"]), expect])
+	_ok(float(wet["residue"]) > 0.0 and absf(float(wet["residue"]) / float(wet["held"]) - 1.0) < 0.02,
+		"the residue is (1 - HI) of it: maize 50 / 50")
+	var half := _run_field(_field_specs("maize", {"climate_factor": 0.5}), 150.0, 0.3, 0.0)
+	_ok(absf(float(half["held"]) / float(wet["held"]) - 0.5) < 0.01, "a climate factor of 0.5 halves the yield")
+	var dry := _run_field(maize, 150.0, 0.0, 0.0)
+	_ok(float(dry["held"]) < 0.4 * float(wet["held"]) and str((dry["last"] as Dictionary)["stage"]) != "",
+		"a dry year with nothing wired cuts the yield and never blocks (%.1f of %.1f kg)" % [float(dry["held"]), float(wet["held"])])
+	var topped := _run_field(maize, 150.0, 0.0, 1.0e9)
+	_ok(float(topped["held"]) > 2.0 * float(dry["held"]) and float(topped["irrigation_l"]) > 1000.0,
+		"an irrigation top-up raises the dry year (%.1f kg, %.0f L)" % [float(topped["held"]), float(topped["irrigation_l"])])
+	var fal := _run_field(_field_specs("fallow"), 150.0, 0.3, 1.0e9)
+	_ok(float(fal["held"]) == 0.0 and float(fal["residue"]) == 0.0 and float(fal["irrigation_l"]) == 0.0
+		and str((fal["last"] as Dictionary)["stage"]) == TerraceFarm.STAGE_FALLOW,
+		"a fallow field yields 0, takes no water and stays fallow")
+	var peo := _run_field(_field_specs("maize", {"labour": "people"}), 30.0, 0.3, 0.0)
+	var pj: Array = (peo["last"] as Dictionary)["jobs"]
+	_ok(float(peo["held"]) == 0.0 and pj.size() == 1 and str(pj[0]["task"]) == "prep",
+		"people: the chore is recorded as due and nothing moves without a crew")
+	var rice := _run_field(_field_specs("rice", {"climate_factor": 1.0}), 140.0, 0.4, 0.0)
+	_ok(float(rice["held"]) > 0.0 and float((rice["last"] as Dictionary)["store_l"]) <= 150000.0 + 1.0,
+		"rice grows on its one shallow store (%.1f kg)" % float(rice["held"]))
+
+
+func _test_field_row_visual() -> void:
+	_ok(str(TerraceField.crop_info("beet")["mesh"]) == "beet"
+		and str(TerraceField.crop_info("cassava")["mesh"]) == "cassava",
+		"beet and cassava crop_info mesh ids are wired")
+	var roots_ok := true
+	for c in ["potato", "carrot", "sweet_potato", "taro", "beet", "cassava"]:
+		roots_ok = roots_ok and FieldRowVisual.picture_of(c) == "root"
+	_ok(roots_ok, "the six root crops picture as root haulm + canopy")
+	_ok(not TerraceField.CROP_ORDER.has("beet") and not TerraceField.CROP_ORDER.has("cassava"),
+		"beet and cassava are flat-field only, not on a hillside terrace")
+	var cereals_ok := true
+	for c in ["wheat", "barley", "rye"]:
+		cereals_ok = cereals_ok and FieldRowVisual.picture_of(c) == "cereal"
+	_ok(cereals_ok, "wheat, barley and rye picture as cereal")
+	var wheat_l := FieldRowVisual.layout(100000.0, "wheat")
+	_ok(int(wheat_l["count"]) == 0 and not bool(wheat_l["canopy"]) and int(wheat_l["surfaces"]) == 1
+		and str(wheat_l["mesh"]) == "",
+		"10 ha of wheat is one sheet: no instances, no terrace canopy")
+	_ok(float(wheat_l["blade_h"]) == 0.9
+		and float(FieldRowVisual.layout(100000.0, "barley")["blade_h"]) == 0.8
+		and float(FieldRowVisual.layout(100000.0, "rye")["blade_h"]) == 1.2,
+		"cereal look heights are wheat 0.9, barley 0.8, rye 1.2 m")
+	_ok(FieldRowVisual.cereal_form("wheat") == 0 and FieldRowVisual.cereal_form("barley") == 1
+		and FieldRowVisual.cereal_form("rye") == 2 and FieldRowVisual.cereal_form("maize") == 0,
+		"cereal form is wheat, barley, rye")
+	var w_ripe: Array = TerraceField.crop_info("wheat")["ripe"]
+	var b_ripe: Array = TerraceField.crop_info("barley")["ripe"]
+	var r_ripe: Array = TerraceField.crop_info("rye")["ripe"]
+	var w_young: Array = TerraceField.crop_info("wheat")["young"]
+	var r_young: Array = TerraceField.crop_info("rye")["young"]
+	_ok(float(w_ripe[0]) > float(b_ripe[0]) and float(w_ripe[1]) > float(r_ripe[1])
+		and float(r_young[2]) > float(w_young[2]),
+		"ripe wheat is golder than barley, rye ripens browner and starts bluer")
+	_ok(FieldRowVisual.picture_of("fallow") == "bare" and FieldRowVisual.picture_of("potato") == "root"
+		and FieldRowVisual.picture_of("maize") == "stalk"
+		and not TerraceField.CROP_ORDER.has("wheat"),
+		"fallow is bare, roots and maize keep their pictures, wheat is not a terrace crop")
+	var ph_none := true
+	for st in ["unbuilt", "prep", "plant", "fallow", ""]:
+		var p0 := FieldRowVisual.cereal_phase(st, 60.0)
+		var p1 := FieldRowVisual.cereal_phase(st, -1.0)
+		ph_none = ph_none and float(p0["growth"]) == 0.0 and float(p0["ripe"]) == 0.0 \
+			and float(p1["growth"]) == 0.0 and float(p1["ripe"]) == 0.0
+	_ok(ph_none, "cereal phase: unbuilt, prep, plant, fallow and none draw nothing")
+	var ph_mid := FieldRowVisual.cereal_phase("grow", 50.0)
+	var ph_hv := FieldRowVisual.cereal_phase("harvest", 100.0)
+	var ph_full := FieldRowVisual.cereal_phase("grow", 100.0)
+	_ok(is_equal_approx(float(ph_mid["growth"]), 0.5) and float(ph_mid["ripe"]) == 0.0
+		and float(ph_hv["growth"]) == 1.0 and float(ph_hv["ripe"]) == 1.0
+		and float(ph_full["ripe"]) == 1.0 and float(FieldRowVisual.cereal_phase("grow", 78.0)["ripe"]) == 0.0
+		and float(FieldRowVisual.cereal_phase("grow", 89.0)["ripe"]) > 0.0,
+		"cereal phase: growth follows crop_pct, ripe starts at 0.78 and is 1 at harvest")
+	var cs := FileAccess.get_file_as_string("res://vegetation/cereal_field.gdshader")
+	_ok(cs.contains("wind_vertex.gdshaderinc") and cs.contains("uniform float growth")
+		and cs.contains("cereal_form")
+		and not cs.contains("grass.gdshader") and not cs.contains("instance uniform"),
+		"cereal_field.gdshader uses the shared wind, has growth, no grass shader, no instance uniform")
+	var maize_l := FieldRowVisual.layout(100000.0, "maize")
+	_ok(FieldRowVisual.picture_of("maize") == "stalk" and str(maize_l["mesh"]) == "maize"
+		and int(maize_l["count"]) <= TerraceRuntime.MAX_TUFTS and bool(maize_l["canopy"]),
+		"10 ha of maize is its own stalks under the tuft cap (count %d)" % int(maize_l["count"]))
+	var ear_uv: PackedVector2Array = GardenCrops.mesh("maize").surface_get_arrays(0)[Mesh.ARRAY_TEX_UV]
+	var ear_n := 0
+	for u in ear_uv:
+		if u.x > 0.5:
+			ear_n += 1
+	_ok(ear_n >= 3, "the maize ear is part of the stalk mesh (%d fruit verts)" % ear_n)
+	var maize_s := FieldRowVisual.layout(100.0, "maize")
+	_ok(int(maize_s["count"]) > 0 and bool(maize_s["canopy"]),
+		"a small maize field is all near and still has one canopy")
+	var beet_l := FieldRowVisual.layout(100000.0, "beet")
+	_ok(int(beet_l["count"]) <= TerraceRuntime.MAX_TUFTS and bool(beet_l["canopy"])
+		and str(beet_l["mesh"]) == "beet" and float(beet_l["height_m"]) == 0.45,
+		"10 ha of beet caps plants and carries a canopy (count %d)" % int(beet_l["count"]))
+	var sq := PackedVector2Array([Vector2(0, 0), Vector2(10, 0), Vector2(10, 10), Vector2(0, 10)])
+	var sa := FieldRowVisual.scatter(sq, maize_s, 42)
+	var sb := FieldRowVisual.scatter(sq, maize_s, 42)
+	var inside := sa.size() > 0 and sa.size() <= int(maize_s["count"])
+	for p in sa:
+		if not Geometry2D.is_point_in_polygon(p, sq):
+			inside = false
+	_ok(inside and sa == sb, "a seeded scatter stays in the polygon and repeats (n %d)" % sa.size())
+	_ok(is_equal_approx(FieldRowVisual.fixed_f(50.0), 0.5) and FieldRowVisual.fixed_f(-1.0) < 0.0,
+		"the canopy fraction is crop_pct / 100, and -1 when nothing is growing")
+	var beet_run := _run_field(_field_specs("beet"), 100.0, 0.3, 0.0)
+	var beet_tot := float(beet_run["held"]) + float(beet_run["residue"])
+	_ok(beet_tot > 0.0 and absf(float(beet_run["held"]) / beet_tot - 0.65) < 0.03,
+		"beet harvest is HI 0.65 in fresh_held vs haulm residue (%.1f / %.1f kg)" % [float(beet_run["held"]), beet_tot])
+
+
+## The flow engine running a flat field: a season held fresh on the node, the
+## straw delivered, no food anywhere, the ports, the save keys, and an old
+## plant (no field_id) still on the hourly path.
+func _test_field_engine() -> void:
+	var model = load("res://system_graph/data/graph_model.gd").new()
+	model.add_item({"id": "straw", "type": "resource", "x": 200.0, "y": 300.0, "width": 90.0, "height": 100.0,
+		"specs": {"name": "Straw", "resource_kind": "biomass", "capacity_qty": 1000000.0,
+			"capacity_unit": "kg", "level": 0.0}})
+	model.add_item({"id": "fld", "type": "plant", "x": 100.0, "y": 150.0, "width": 160.0, "height": 130.0,
+		"specs": _field_specs("maize", {"name": "Maize field", "osm_tag": "veg_1_1", "osm_import": true})})
+	model.add_item({"id": "old", "type": "plant", "x": 400.0, "y": 150.0, "width": 160.0, "height": 130.0,
+		"specs": {"name": "Old bed", "area_m2": 20.0, "use_soi_area": false, "lue_g_per_mj": 2.0,
+			"water_l_per_kg": 50.0, "nutrient_kg_per_kg": 0.02, "sunlight_factor": 1.0}})
+	model.add_connection({"polarity": "resource", "resource_type": "biomass", "source_item_id": "fld",
+		"source_handle_id": "residue_out", "target_item_id": "straw", "target_handle_id": "input"})
+	var eng = load("res://system_graph/resource_flow_engine.gd").new()
+	eng.setup(model, null)
+	eng.rain_rate_override_mmh = 0.3
+	eng.sun_ghi_override_wm2 = 400.0
+	eng.wind_temp_override_c = 20.0
+	eng.simulate_step_for_test(0.0, 0.0)
+	var h := 0.0
+	while h < 160.0 * 24.0:
+		h += 24.0
+		eng.simulate_step_for_test(h, 24.0)
+	var s: Dictionary = model.get_item("fld")["specs"]
+	_ok(float(s.get("fresh_held_kg", 0.0)) > 1.0, "the engine holds a harvest fresh on the node (%.1f kg)" % float(s.get("fresh_held_kg", 0.0)))
+	_ok(float(s.get("food_kg_h", 1.0)) == 0.0 and _level(model, "straw") > 0.0,
+		"the straw goes to the biomass store and nothing says food")
+	var keys_ok := true
+	for k in ["field_id", "crop", "fresh_held_kg", "field_farm", "climate_factor"]:
+		keys_ok = keys_ok and s.has(k)
+	_ok(keys_ok, "the node carries field_id, crop, fresh_held_kg, field_farm and climate_factor")
+	var ids: Array = []
+	for hh in GraphPortService.resolved_handles(model.get_item("fld"), {}):
+		ids.append(str((hh as Dictionary).get("id", "")))
+	_ok(ids.has("water_in") and ids.has("nutrients_in") and ids.has("residue_out")
+		and not ids.has("water_out") and not ids.has("harvest_out") and not ids.has("biomass_out"),
+		"a field has water_in, nutrients_in and residue_out, no water_out or food port (%s)" % str(ids))
+	_ok(str((model.get_item("old")["specs"] as Dictionary).get("display_value", "")) == "needs water",
+		"a plant with no field_id stays on the hourly path")

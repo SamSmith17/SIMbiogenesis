@@ -61,6 +61,7 @@ var _tank_levels: Dictionary = {}
 var _node_states: Dictionary = {}
 
 var flow: ResourceFlowEngine = null
+var _sealed: SealedAtmosphere = null  # held: a Callable does not keep its object alive
 var _scene_aux := 0.0
 var _dc_kw := 0.0
 ## Per-item accounting over the run (resource_summary()).
@@ -125,6 +126,7 @@ static func from_graph(graph_data: Dictionary, su: Node, clock: Object) -> Exper
 ## with no ponds or streams to ask about.
 func enable_flow(host: Node) -> void:
 	flow = ResourceFlowEngine.new()
+	_sealed = SealedAtmosphere.attach_to(flow)  # a copy with a seal runs its cabin air too
 	flow.setup(model, host)
 	flow.connector_losses_override = 1 if losses_on else 0
 	if not fidelity.is_empty():

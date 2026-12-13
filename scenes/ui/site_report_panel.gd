@@ -60,6 +60,7 @@ var _packing_stat: RichTextLabel = null
 var _site_now_stat: RichTextLabel = null
 var _time_use_bars: TimeUseBars = null
 var _time_use_stat: RichTextLabel = null
+var _worst_week_stat: RichTextLabel = null
 var _data: SiteReportData = null
 var _building: bool = false
 var _waiting_weather: bool = false
@@ -388,6 +389,24 @@ func _build_cards(parent: VBoxContainer) -> void:
 	_time_use_bars.mode = "groups"
 	tu_vb.add_child(_time_use_bars)
 
+	# The worst weeks of the weather year already loaded (WorstWeek, F-009
+	# slice 2): reads WeatherService, never starts a fetch, runs no design.
+	var ww_card := PanelContainer.new()
+	ww_card.name = "WorstWeeksCard"
+	ww_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ww_card.add_theme_stylebox_override("panel", UITheme.card_style())
+	parent.add_child(ww_card)
+	var ww_vb := VBoxContainer.new()
+	ww_vb.add_theme_constant_override("separation", UITheme.SPACE_XS)
+	ww_card.add_child(ww_vb)
+	var ww_title := Label.new()
+	ww_title.text = "🌦 Worst weeks"
+	ww_title.add_theme_color_override("font_color", UITheme.C_TEXT)
+	ww_title.add_theme_font_size_override("font_size", UITheme.FONT_MD)
+	ww_vb.add_child(ww_title)
+	_worst_week_stat = _mk_stat()
+	ww_vb.add_child(_worst_week_stat)
+
 
 func _add_card(parent: Control, title: String, canvas: Control, stat: RichTextLabel,
 		draw_cb: Callable, chart_h: int = 150) -> Control:
@@ -646,6 +665,7 @@ func _populate() -> void:
 	_refresh_packing_card()
 	_refresh_site_now_card()
 	_refresh_time_use_card()
+	_refresh_worst_weeks_card()
 	if _data == null:
 		return
 	var d := _data
@@ -910,6 +930,20 @@ func _refresh_site_now_card() -> void:
 		cost_line += I18n.f(" [color=#{muted}]({unpriced} unpriced)[/color]", {"muted": muted, "unpriced": UiText.count(int(placed["unpriced"]), "structure")})
 	lines.append(cost_line)
 	_site_now_stat.text = "\n".join(lines)
+
+
+## The "Worst weeks" card: WorstWeek words the three windows of the loaded
+## year; this only shows them. No loaded year = a plain note, no fetch.
+func _refresh_worst_weeks_card() -> void:
+	if _worst_week_stat == null:
+		return
+	var sc := WorstWeek.scorecard(WeatherService.loaded_year_series())
+	var muted := UITheme.C_TEXT_M.to_html(false)
+	var lines: Array[String] = []
+	if bool(sc["loaded"]):
+		lines.append("[color=#%s]%s[/color]" % [muted, str(sc["heading"])])
+	lines.append_array(sc["lines"])
+	_worst_week_stat.text = "\n".join(lines)
 
 
 func _refresh_time_use_card() -> void:

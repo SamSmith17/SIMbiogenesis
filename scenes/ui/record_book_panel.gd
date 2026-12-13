@@ -98,6 +98,7 @@ var _hovered_year_idx: int = -1
 var _locked_year_idx:  int = -1
 var _detail_locked:    bool = false
 var _signals_connected: bool = false
+var _nws_zone_unavailable: bool = false
 
 ## Projected record-breaking day counts keyed by future year int (through 2049).
 ## Built incrementally in _process so scrolling stays responsive.
@@ -168,6 +169,10 @@ func _connect_signals() -> void:
 		WeatherService.connect("records_ready", func(_la: float, _lo: float):
 			_invalidate_draw_cache()
 			_ensure_generated_yearbook_queue()
+			_redraw_chart())
+	if WeatherService.has_signal("records_failed"):
+		WeatherService.connect("records_failed", func(_la: float, _lo: float, _c: int, _r: String):
+			_invalidate_draw_cache()
 			_redraw_chart())
 	var cps := get_node_or_null("/root/ClimateProjectionService")
 	if cps != null:
@@ -910,6 +915,9 @@ func _bootstrap_record_book_data() -> void:
 	if zone_svc != null and zone_svc.has_signal("zone_ready") \
 			and not zone_svc.is_connected("zone_ready", _on_zone_ready_for_nws):
 		zone_svc.connect("zone_ready", _on_zone_ready_for_nws)
+	if zone_svc != null and zone_svc.has_signal("zone_failed") \
+			and not zone_svc.is_connected("zone_failed", _on_zone_failed_for_nws):
+		zone_svc.connect("zone_failed", _on_zone_failed_for_nws)
 
 
 func _request_nws_history_if_ready() -> void:
@@ -924,8 +932,15 @@ func _request_nws_history_if_ready() -> void:
 
 func _on_zone_ready_for_nws(_lat: float, _lon: float, _ugc: String,
 		_stn: String, _icao: String) -> void:
+	_nws_zone_unavailable = false
 	_update_header()
 	_request_nws_history_if_ready()
+	_redraw_chart()
+
+
+func _on_zone_failed_for_nws(_reason: String) -> void:
+	_nws_zone_unavailable = true
+	_update_header()
 	_redraw_chart()
 
 
@@ -1024,8 +1039,7 @@ func _update_progress() -> void:
 	_progress_lbl.text = "  ".join(parts)
 	_update_compute_button_state()
 	if _status_lbl != null:
-		var ugc := _current_ugc()
-		var zone_str := (I18n.f(" · Zone: {ugc}", {"ugc": ugc})) if not ugc.is_empty() else " · Zone: resolving…"
+		var zone_str := _zone_status_suffix()
 		var proj_str := ""
 		if cps != null and bool(cps.call("has_projection")):
 			var src := str(cps.call("get_data_source"))
@@ -1309,10 +1323,12 @@ func _draw_chart() -> void:
 
 	# --- Empty-state message ---
 	if not WeatherService.has_records():
-		var msg_x := float(CHART_MARGIN_LEFT) + float((cur_year - CHART_START_YEAR) * BAR_STRIDE) * 0.5
-		_chart_canvas.draw_string(font,
-			Vector2(msg_x - 120.0, float(BASELINE_Y) - 20.0),
-			I18n.t("Fetching temperature records…"), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, C_TEXT_M)
+		var empty_msg := _records_empty_chart_message()
+		if not empty_msg.is_empty():
+			var msg_x := float(CHART_MARGIN_LEFT) + float((cur_year - CHART_START_YEAR) * BAR_STRIDE) * 0.5
+			_chart_canvas.draw_string(font,
+				Vector2(msg_x - 120.0, float(BASELINE_Y) - 20.0),
+				empty_msg, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, C_TEXT_M)
 
 
 # ---------------------------------------------------------------------------
@@ -1489,6 +1505,38 @@ func _current_ugc() -> String:
 	if zone_svc != null and zone_svc.has_method("get_ugc_zone"):
 		return str(zone_svc.call("get_ugc_zone", lat, lon))
 	return ""
+
+
+func _zone_status_suffix() -> String:
+	var ugc := _current_ugc()
+	if not ugc.is_empty():
+		return I18n.f(" · Zone: {ugc}", {"ugc": ugc})
+	if _nws_zone_unavailable:
+		return I18n.t(" · Zone: no US zone")
+	if _main_node != null:
+		var lat := float(_main_node.get("latitude") if _main_node.get("latitude") != null else 0.0)
+		var lon := float(_main_node.get("longitude") if _main_node.get("longitude") != null else 0.0)
+		var zone_svc := get_node_or_null("/root/NwsZoneService")
+		if zone_svc != null:
+			if bool(zone_svc.get("_busy")):
+				return I18n.t(" · Zone: resolving…")
+			if zone_svc.has_method("has_zone") and not bool(zone_svc.call("has_zone", lat, lon)):
+				return I18n.t(" · Zone: resolving…")
+	return I18n.t(" · Zone: no US zone")
+
+
+func _records_empty_chart_message() -> String:
+	match WeatherService.records_book_status():
+		"waiting":
+			return I18n.t("Waiting for temperature records…")
+		"fetching":
+			return I18n.t("Fetching temperature records…")
+		"retry":
+			return I18n.t("Temperature records failed; will try again.")
+		"no_data":
+			return I18n.t("No temperature records for this site.")
+		_:
+			return ""
 
 
 ## Formats up to `max_count` MM-DD strings as "Jan 4, Jul 7, …"

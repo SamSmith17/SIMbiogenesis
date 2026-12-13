@@ -935,6 +935,61 @@ const PROCESSORS: Array = [
 		},
 	},
 	{
+		# F-054 slice 4: racks and tarp — fresh_crop → food + biomass. Nominal
+		# rates are the fruit case; the live split is FoodPreserve per species.
+		"type": "processor", "label": "Crop Preserve", "icon": "🌾",
+		"width": 150.0, "height": 130.0,
+		"specs": {
+			"name": "Crop Preserve", "role": "crop_preserve", "watts": 0.0, "cost": 80.0,
+			"energy_source": "", "efficiency": 1.0, "energy_wh_per_unit": 0.0,
+			"io_absolute": false, "preserve_recipe": "",
+			"daily_note": "Fresh crop in: fruit dries (food + peel), nuts hull, grain threshs, roots cure. Water from drying is not stored — only food and solid biomass (hulls, chaff, trim).",
+			"inputs": [{"kind": "fresh_crop", "rate": 10.0, "unit": "kg/h"}],
+			"outputs": [
+				{"kind": "food", "rate": 2.0, "unit": "kg/h"},
+				{"kind": "biomass", "rate": 0.5, "unit": "kg/h"},
+			],
+		},
+	},
+	{
+		# F-054 slice 11: one bin, three recipes (InsectBin). Nominal rates are the
+		# BSFL case only (Dortmans et al. 2017 band, est). Crew time is a note, not
+		# a chore: InsectBin.hours_for(recipe, kg) says how long tending takes.
+		"type": "processor", "label": "Insect Bin", "icon": "🪰",
+		"width": 150.0, "height": 130.0,
+		"specs": {
+			"name": "Insect Bin", "role": "insect_bin", "recipe": "bsfl",
+			"watts": 0.0, "cost": 60.0,
+			"energy_source": "", "efficiency": 1.0, "energy_wh_per_unit": 0.0,
+			"io_absolute": false, "air": "oxidize",
+			"daily_note": "Writes food directly, the loss already in the ratio: BSFL turn 1 kg of food waste into 0.15 kg food and 0.25 kg frass (kind compost). Water and CO2 are not stored. Mealworm and cricket recipes eat dry biomass, not food waste. Crew: about 2 h per tonne (BSFL), 8 (mealworm), 10 (cricket).",
+			"inputs": [{"kind": "food_waste", "rate": 1.0, "unit": "kg/h"}],
+			"outputs": [
+				{"kind": "food", "rate": 0.15, "unit": "kg/h"},
+				{"kind": "compost", "rate": 0.25, "unit": "kg/h"},
+			],
+		},
+	},
+	{
+		# F-054 slice 12a: one oyster flush (MushroomBed). Nominal rates are the
+		# est ratios. Fresh mass exceeds the dry inlet because the mushrooms
+		# take up water; that water is not stored. Crop Preserve dries the flush.
+		"type": "processor", "label": "Mushroom Bed", "icon": "🍄",
+		"width": 150.0, "height": 130.0,
+		"specs": {
+			"name": "Mushroom Bed", "role": "mushroom_bed", "species": "oyster",
+			"watts": 0.0, "cost": 40.0,
+			"energy_source": "", "efficiency": 1.0, "energy_wh_per_unit": 0.0,
+			"io_absolute": false, "air": "oxidize",
+			"daily_note": "One oyster flush: 0.70 kg fresh mushrooms and 0.40 kg spent substrate (kind compost) per kg of dry biomass (est, Stamets band). The extra mass is water taken up and is not stored. The flush is fresh_crop, species oyster; Crop Preserve dries it. An unharvested flush becomes biomass after 5 days, not food.",
+			"inputs": [{"kind": "biomass", "rate": 1.0, "unit": "kg/h"}],
+			"outputs": [
+				{"kind": "fresh_crop", "rate": 0.70, "unit": "kg/h"},
+				{"kind": "compost", "rate": 0.40, "unit": "kg/h"},
+			],
+		},
+	},
+	{
 		# Passive mixing bed: charged biochar + finished compost → growing
 		# medium. 10% biochar by mass sits inside the IBI soil-amendment
 		# guidance band (5–20% by volume; biochar is roughly half compost's
@@ -1105,6 +1160,201 @@ const PROCESSORS: Array = [
 			],
 		},
 	},
+	# --- Biosphere closure, slice 1 (F-053): phosphorus and salt stop dead-
+	# ending. A struvite settler takes the phosphate out of urine or digestate,
+	# a halophyte bed takes some of the brine, a covered solar pan dries the
+	# rest into salt. Plan: plans/BIOSPHERE_CLOSURE_PLAN.md, Phase 1.
+	{
+		# Struvite (MgNH4PO4·6H2O) settling from stored urine: dose magnesia,
+		# stir, let the crystals drop (Etter et al. 2011, Water Research 45:
+		# 852–862: Mg:P 1.1–1.6 with MgO / MgSO4, > 90 % of urine P recovered).
+		# The arithmetic, per litre of urine (the catalog's own 1.02 kg):
+		#   P in urine ≈ 0.61 g  = 19.8 mmol (Vinnerås et al. 2006)
+		#   Mg:P ≈ 1.3          = 25.7 mmol Mg = 25.7 × 40.30 g/mol = 1.04 g MgO
+		#                         (the 1.0 g/h dose below; est within Etter's range)
+		#   90 % of the P settles = 17.8 mmol × 245.41 g/mol = 4.4 g struvite,
+		#                         carrying 0.25 g N, ~3 % of the urine's N: the
+		#                         "few %" UnitOps struvite_precipitation lists.
+		# The liquor stays kind `urine`, so it wires straight into Urine
+		# Nutrient Recovery. Its static make-up still shows the full urine P
+		# (one composition per kind), so PresetBalance lists this machine in
+		# EXCEPTIONS the way it does the Brownwater Digester; a tracked tank
+		# keeps every element conserved (make_up_selftest holds it to that).
+		# Closed vessel (air ""). ~10 W stirrer, est; its Wh/L is that watt
+		# draw over the 1 L/h feed (the class's own 0.0005 kWh/kg is the bare
+		# mixing floor and ignores the pump and the stirrer's idle).
+		"type": "processor", "label": "Struvite Settler (urine)", "icon": "💎",
+		"width": 160.0, "height": 130.0,
+		"specs": {
+			"name": "Struvite Settler (urine)", "watts": 10.0, "cost": 350.0,
+			"energy_source": "ac",
+			"efficiency": 1.0, "energy_wh_per_unit": 10.0,
+			"io_absolute": true,
+			"daily_note": "Urine 1 L/h + magnesia 1 g/h + a 10 W stirrer → 4.4 g/h struvite (a P fertilizer, ~90 % of the urine's phosphorus) + 1 L/h P-depleted liquor that still carries the urine's N and K.",
+			"unit_ops": ["struvite_precipitation"],
+			"air": "",
+			"inputs": [
+				{"kind": "urine", "rate": 1.0, "unit": "L/h"},
+				{"kind": "magnesia", "rate": 0.001, "unit": "kg/h"},
+			],
+			"outputs": [
+				{"kind": "struvite", "rate": 0.0044, "unit": "kg/h"},
+				{"kind": "urine", "rate": 1.0, "unit": "L/h", "label": "P-depleted liquor"},
+			],
+		},
+	},
+	{
+		# The same machine on brownwater digestate (liquid_fertilizer). The
+		# catalog's digestate carries ~0.096 g P/kg, so 4 L/h (4.04 kg) holds
+		# 0.39 g P = 12.5 mmol; 90 % settles = 11.3 mmol × 245.41 g/mol =
+		# 2.8 g/h struvite. Mg:P 1.3 = 16.3 mmol = 0.66 g/h MgO (est, Etter
+		# et al. 2011). NOTE: most of a digester's phosphorus never reaches
+		# the digestate. It stays in the Brownwater Digester's retained sludge
+		# (retain P, K), so this machine only recovers what dissolved. Getting
+		# the sludge's P needs a sludge port, which is out of scope here.
+		# Not in PresetBalance EXCEPTIONS: the P it moves is under the audit's
+		# floor, so it reads as an estimate (the urine settler needs the entry).
+		"type": "processor", "label": "Struvite Settler (digestate)", "icon": "💎",
+		"width": 160.0, "height": 130.0,
+		"specs": {
+			"name": "Struvite Settler (digestate)", "watts": 10.0, "cost": 350.0,
+			"energy_source": "ac",
+			"efficiency": 1.0, "energy_wh_per_unit": 2.5,
+			"io_absolute": true,
+			"daily_note": "Digestate 4 L/h + magnesia 0.65 g/h + a 10 W stirrer → 2.8 g/h struvite + 4 L/h P-depleted digestate. Only the phosphorus that dissolved is recovered; the digester's sludge keeps most of it.",
+			"unit_ops": ["struvite_precipitation"],
+			"air": "",
+			"inputs": [
+				{"kind": "liquid_fertilizer", "rate": 4.0, "unit": "L/h"},
+				{"kind": "magnesia", "rate": 0.00065, "unit": "kg/h"},
+			],
+			"outputs": [
+				{"kind": "struvite", "rate": 0.0028, "unit": "kg/h"},
+				{"kind": "liquid_fertilizer", "rate": 4.0, "unit": "L/h", "label": "P-depleted digestate"},
+			],
+		},
+	},
+	{
+		# A halophyte bed on urine brine: Salicornia bigelovii, the glasswort
+		# eaten as a salad green. A PROCESSOR like Greenhouse Grow Bed because
+		# a plant node cannot take brine. Same simplification as that bed: a
+		# constant daily-average rate, no sun gating.
+		# Yield: 1.7 kg/m²/yr total dry biomass on seawater, six years of field
+		# trials at Puerto Peñasco (Glenn et al. 1991, Science 251: 1065–1067;
+		# Glenn, Brown & O'Leary 1998, Sci. Am. 279(2): 76–81). 50 m² × 1.7
+		# kg/m²/yr = 85 kg/yr = 9.7 g/h dry; about half is the edible tips
+		# (est): 4.85 g/h dry tips at the game's `food` (37 % solids) = 13 g/h
+		# food, and 4.85 g/h dry stems at `biomass` (80 % solids) = 6.1 g/h.
+		# Salt: the ash is ~30–40 % of the dry matter, mostly NaCl (est), so the
+		# crop takes up ~3.4 g/h of salt: the salts in ~0.02 L/h of brine
+		# (0.02 L × 1.1 kg/L × 0.167 = 3.7 g/h). That is half of one Urine
+		# Nutrient Recovery's 0.04 L/h. Na and Cl are minor elements and not
+		# judged by MassBalance; the uptake is named by UnitOps halophyte_uptake.
+		# Water: the real cost. Brine is ~176 g/L of salts and needs ~5× dilution
+		# to reach seawater's 35 g/L, but the bed's water use is its
+		# evapotranspiration, not the dilution: the lysimeter trials irrigated
+		# 2.3–3.8 m a season for 13.6–23.1 t DM/ha (Glenn et al. 1997, J. Arid
+		# Environ. 36: 711–730), and 2.4 m with a sprinkler gave > 1 kg DM/m²
+		# (Glenn & O'Leary 1985, J. Arid Environ. 9: 81–91). 50 m² × 2.4 m a
+		# year = 120 m³ = 13.7 L/h of reclaimed water, est depth taken from the
+		# bottom of that range. Evapotranspired water leaves by the air side
+		# (air "grow"), and the CO2 the crop fixes comes in with it.
+		# Leaching: seawater beds drain about half their water (Glenn 1997); the
+		# `brine` output "Leachate" here is the small salt purge only, and the
+		# rest of the drain is assumed to run off untracked. The bed keeps the
+		# P and K its crop does not take up (retain).
+		# 20 W of pumps, est (the Greenhouse Grow Bed's 120 W is a closed
+		# recirculating loop); Wh per kg food = 20 W ÷ 0.013 kg/h.
+		"type": "processor", "label": "Salicornia Bed (50 m², brine + reclaimed water)", "icon": "🌿",
+		"width": 160.0, "height": 140.0,
+		"specs": {
+			"name": "Salicornia Bed (brine + reclaimed water)", "watts": 20.0, "cost": 600.0,
+			"energy_source": "ac",
+			"efficiency": 1.0, "energy_wh_per_unit": 1540.0,
+			"io_absolute": true,
+			# A bed planted from seed comes up over about two months.
+			"establish_days": 60.0,
+			"unit_ops": ["growing", "halophyte_uptake"],
+			"air": "grow",
+			"retain": ["P", "K"],
+			"daily_note": "Brine 0.02 L/h + reclaimed water 13.7 L/h + 20 W of pumps → 13 g/h edible glasswort tips (food) + 6 g/h stems (biomass), taking ~3.4 g/h of the brine's salt, once established (about two months). A brine bed costs reclaimed water: halophytes drink metres a year, 2.4 m over 50 m² is 13.7 L/h, far more than the 0.1 L/h that only dilutes the brine. Sunlit bed, constant daily-average rate.",
+			"inputs": [
+				{"kind": "brine", "rate": 0.02, "unit": "L/h"},
+				{"kind": "irrigation_water", "rate": 13.7, "unit": "L/h"},
+			],
+			"outputs": [
+				{"kind": "food", "rate": 0.013, "unit": "kg/h"},
+				{"kind": "biomass", "rate": 0.0061, "unit": "kg/h"},
+				{"kind": "brine", "rate": 0.002, "unit": "L/h", "optional": true, "label": "Leachate"},
+			],
+		},
+	},
+	{
+		# The same bed on seawater alone, for a coastal site: nothing to dilute,
+		# so no brine and no reclaimed water, but the same 13.7 L/h of
+		# seawater (2.4 m a year over 50 m², Glenn et al. 1997). Yield, tips and
+		# stems as the brine bed above (Glenn et al. 1991: the trials ran on
+		# seawater). The leachate is the small salt purge; the rest of the
+		# ~50 % drain runs off untracked. P and K retained.
+		"type": "processor", "label": "Salicornia Bed (50 m², seawater)", "icon": "🌿",
+		"width": 160.0, "height": 140.0,
+		"specs": {
+			"name": "Salicornia Bed (seawater)", "watts": 20.0, "cost": 600.0,
+			"energy_source": "ac",
+			"efficiency": 1.0, "energy_wh_per_unit": 1540.0,
+			"io_absolute": true,
+			"establish_days": 60.0,
+			"unit_ops": ["growing", "halophyte_uptake"],
+			"air": "grow",
+			"retain": ["P", "K"],
+			"daily_note": "Seawater 13.7 L/h + 20 W of pumps → 13 g/h edible glasswort tips (food) + 6 g/h stems (biomass) once established (about two months). 2.4 m of seawater a year over 50 m²; coastal sites only. Sunlit bed, constant daily-average rate.",
+			"inputs": [{"kind": "seawater", "rate": 13.7, "unit": "L/h"}],
+			"outputs": [
+				{"kind": "food", "rate": 0.013, "unit": "kg/h"},
+				{"kind": "biomass", "rate": 0.0061, "unit": "kg/h"},
+				{"kind": "brine", "rate": 0.01, "unit": "L/h", "optional": true, "label": "Leachate"},
+			],
+		},
+	},
+	{
+		# A covered solar pan for urine brine: the sun evaporates the water, the
+		# salt crystallises, and some of the condensate is caught. Basin solar
+		# stills give 2–5 L/m²/day at about 30–45 % efficiency (Kabeel & El-
+		# Agouz 2011, Desalination 276: 1–12), so ~0.3 m² of pan handles the
+		# 0.04 L/h of one Urine Nutrient Recovery. Constant daily average, as
+		# the Atmospheric Water Gen notes its own limit.
+		# The salt: halite crystallises first from a concentrating brine, so the
+		# NaCl share (0.04 L × 1.1 kg/L × 0.113 = 5.0 g/h) comes out. The plan
+		# wrote ~5.6 g/h (all of the dissolved salts' NaCl-and-more); salt is
+		# 97 % NaCl, so the most this brine can give is 5.0 g NaCl ÷ 0.97 =
+		# 5.1 g/h of salt, and the 0.004 L/h bittern carries a tenth of the Na
+		# away, so the landed rate is 4.5 g/h (= 88 % of the brine's Na in the
+		# salt, 10 % in the bittern; UnitOps evaporative_crystallization lists
+		# 95 %, est). Water: 0.044 kg in, 12 g caught as distilled water, 4.4 g
+		# of bittern, 4.5 g inside the salt's crystals, the rest (~23 g/h)
+		# evaporates (air "evaporate").
+		# What stays in the pan: the K, phosphate and organic acids the bittern
+		# does not carry crust the basin and are scraped out now and then, so
+		# this preset retains C, P and K (retain) rather than losing them.
+		"type": "processor", "label": "Solar Crystallizer (covered pan)", "icon": "🧂",
+		"width": 150.0, "height": 130.0,
+		"specs": {
+			"name": "Solar Crystallizer (covered pan)", "watts": 0.0, "cost": 250.0,
+			"energy_source": "",
+			"efficiency": 1.0, "energy_wh_per_unit": 0.0,
+			"io_absolute": true,
+			"daily_note": "Brine 0.04 L/h + sunshine → 4.5 g/h salt, 0.012 L/h distilled water, 0.004 L/h bittern (K, sulfate, phosphate); the rest evaporates. The salt is from urine brine that was nitrified and distilled: call it salt, not food-grade, until it has been tested. Constant daily-average rate on ~0.3 m² of pan.",
+			"unit_ops": ["evaporative_crystallization"],
+			"air": "evaporate",
+			"retain": ["C", "P", "K"],
+			"inputs": [{"kind": "brine", "rate": 0.04, "unit": "L/h"}],
+			"outputs": [
+				{"kind": "salt", "rate": 0.0045, "unit": "kg/h"},
+				{"kind": "distilled_water", "rate": 0.012, "unit": "L/h", "optional": true},
+				{"kind": "brine", "rate": 0.004, "unit": "L/h", "optional": true, "label": "Bittern"},
+			],
+		},
+	},
 	{
 		# A sealed septic digester for the brownwater (faeces + flush) of a
 		# urine-diverting camp: ~3 m³, about a month's retention at 10 people.
@@ -1137,6 +1387,20 @@ const PROCESSORS: Array = [
 		# day plus the urine that missed the bowl, in ~9 L of flush); food-
 		# scrap digestate ~2 g. ~0.6 g a litre recovered. The water is clean
 		# enough to irrigate, not to drink.
+		# F-053 slice 1: the preset's `air` is now oxidize_nh3, not denitrify.
+		# The nitrate is the product, so it is not sent to N2. The aeration
+		# that runs ahead of nitrification strips a few % of the nitrogen as
+		# ammonia (Udert & Wächter 2012, Water Research 46: 453–464): 5 % here,
+		# est, inside the plan's ≤ 10 % cap. The catalog's digestate holds
+		# 7.4 g N in 4 L (N 1.8 g/kg), so the nutrients out are what carries
+		# 95 % of it: 0.95 × 7.4 g ÷ 0.7505 (the N share of N+P+K, Vinnerås
+		# 2006) = 9.4 g/h, found with tools/diag/preset_tune.gd (--free=
+		# nutrients --elements=N --air=oxidize_nh3 gives 9.86 g/h for zero
+		# loss). It was 2.4 g/h under denitrify, which sent three quarters of
+		# the N to the air. P and K stay retained (out < in).
+		# Saved nodes keep their own copied specs: a filter placed before this
+		# change still carries air "denitrify" and its 2.4 g/h, because
+		# MassBalance.air_for prefers the node's own key. No migration.
 		"type": "processor", "label": "Digestate Nitrification Filter", "icon": "🧪",
 		"width": 160.0, "height": 140.0,
 		"specs": {
@@ -1144,14 +1408,103 @@ const PROCESSORS: Array = [
 			"energy_source": "ac",
 			"efficiency": 1.0, "energy_wh_per_unit": 7.5,
 			"io_absolute": true,
-			"daily_note": "Digestate 4 L/h + 30 W (aeration, UV) → 2.4 g/h N+P+K + 3.8 L/h reclaimed water.",
+			"daily_note": "Digestate 4 L/h + 30 W (aeration, UV) → 9.4 g/h N+P+K (the nitrate is kept; ~5 % of the N strips off as ammonia) + 3.8 L/h reclaimed water.",
 			"unit_ops": ["nitrification", "filtration", "disinfection"],
-			"air": "denitrify",
+			"air": "oxidize_nh3",
 			"retain": ["P", "K"],
 			"inputs": [{"kind": "liquid_fertilizer", "rate": 4.0, "unit": "L/h"}],
 			"outputs": [
-				{"kind": "nutrients", "rate": 0.0024, "unit": "kg/h"},
+				{"kind": "nutrients", "rate": 0.0094, "unit": "kg/h"},
 				{"kind": "irrigation_water", "rate": 3.8, "unit": "L/h"},
+			],
+		},
+	},
+	# --- Biosphere closure, slice 2 (F-053): a nutrient solution that carries
+	# its own N:P:K. Two machines put the missing elements into `nutrients`
+	# (the struvite's phosphorus, the char's potassium); the Nutrient Solution
+	# Tank is the tracked store a bed draws from (NutrientMix: a bed grows by
+	# its scarcest element). Plan: plans/BIOSPHERE_CLOSURE_PLAN.md, Phase 2.
+	{
+		# Struvite back into solution: the settlers' crystals dissolved in
+		# reclaimed water, so a bed can have the phosphorus. Struvite is
+		# barely soluble at neutral pH: 169.2 ± 4.3 mg/L in deionized water at
+		# 25 °C (Bhuiyan, Mavinic & Beckie 2007, Environmental Technology 28:
+		# 1015–1026; the solubility product pKsp 13.26 is Ohlinger, Young &
+		# Schroeder 1998, Water Research 32: 3607–3614). Sized to that: one
+		# settler's 4.4 g/h (the Struvite Settler (urine) rate) needs
+		# 4.4 g ÷ 0.169 g/L = 26 L/h of water. The pump that circulates it,
+		# 5 W, is an estimate.
+		# What the machine puts out: struvite is 5.7 % N and 12.6 % P by mass
+		# (MgNH4PO4·6H2O, 245.4 g/mol), so 4.4 g/h carries 0.25 g N and
+		# 0.555 g P. `nutrients` is N + P + K at the urine ratio, only 6.2 %
+		# P, so MakeUp.derive_outputs can only pass on the P that the listed
+		# nutrients rate could carry: 0.009 kg/h × 0.0619 = 0.557 g/h, just
+		# above the struvite's 0.555 g (worked by hand: tools/diag/preset_tune.gd
+		# solves the C, H, O closure and cannot see this carrying limit; the
+		# rate is a carrying mass, not the dry weight of the dissolved N and P,
+		# which is ~0.8 g/h). The remainder, Mg and the
+		# water of crystallization (the leftover Mg, O and H), leaves with the
+		# water, whose rate is 26 + 0.0044 - 0.009 so mass closes. The
+		# derivation never passes more of an element than came in: P is the
+		# struvite's, and the water's own trace nitrate and potassium
+		# (~32 mg/L K) travel with the solution.
+		"type": "processor", "label": "Struvite Dissolver", "icon": "💧",
+		"width": 150.0, "height": 130.0,
+		"specs": {
+			"name": "Struvite Dissolver", "watts": 5.0, "cost": 120.0,
+			"energy_source": "ac",
+			"efficiency": 1.0, "energy_wh_per_unit": 1136.0,
+			"io_absolute": true,
+			"daily_note": "Struvite 4.4 g/h + reclaimed water 26 L/h + a 5 W pump → nutrients (the struvite's phosphorus and nitrogen; 0.17 g/L is all it dissolves at neutral pH, so 26 L/h of water carries 4.4 g/h) + 26 L/h of water. The way phosphorus gets back into a nutrient solution.",
+			"unit_ops": ["mixing"],
+			"air": "",
+			"inputs": [
+				{"kind": "struvite", "rate": 0.0044, "unit": "kg/h"},
+				{"kind": "irrigation_water", "rate": 26.0, "unit": "L/h"},
+			],
+			"outputs": [
+				{"kind": "nutrients", "rate": 0.009, "unit": "kg/h"},
+				{"kind": "irrigation_water", "rate": 25.9954, "unit": "L/h"},
+			],
+		},
+	},
+	{
+		# A barrel of biochar rinsed with reclaimed water: char is the library's
+		# one place a fire's potassium ends up (the pyrolysis class sends 90 %
+		# of the feed's K to the char, Lehmann & Joseph 2015, Biochar for
+		# Environmental Management, 2nd ed.; the catalog's char holds 3.2 % K,
+		# 1.5 % N, 0.93 % P, est). Most of a char's K is in water-soluble
+		# salts; the share that rinses out here, ~60 %, is an ESTIMATE (the
+		# book's figure is a range that depends on the feed and the pyrolysis
+		# temperature). There is no ash kind in the library, so the leached
+		# char goes out as `soil` (the Soil Blender's biochar-and-compost kind).
+		# 0.5 kg/h of char (the Soil Blender's biochar rate) carries 15.2 g/h
+		# K; with the nutrients rate of 0.1 kg/h MakeUp.derive_outputs passes
+		# 9.2 g/h of it (60 %), with the N and P that the fixed N:P:K of the
+		# `nutrients` kind takes with it (6.3 g/h N, 2.8 g/h P, est): K is the
+		# largest share (about half), so the make-up is K-rich. The wetting
+		# water (1 L per kg of char, est) stays in the leached char, which goes
+		# out as 0.9 kg/h of soil: mass in = mass out. Not a static balance
+		# (PresetBalance.EXCEPTIONS): the shared `soil` kind is compost's
+		# make-up, with a fifth of char's carbon and less K. Passive: hand-turned
+		# and gravity-drained.
+		"type": "processor", "label": "Char Leach Barrel", "icon": "🛢",
+		"width": 150.0, "height": 130.0,
+		"specs": {
+			"name": "Char Leach Barrel", "watts": 0.0, "cost": 80.0,
+			"energy_source": "",
+			"efficiency": 1.0, "energy_wh_per_unit": 0.0,
+			"io_absolute": true,
+			"daily_note": "Biochar 0.5 kg/h + reclaimed water 0.5 L/h → nutrients (potassium-rich: about 60 % of the char's K rinses out, est) + 0.9 kg/h leached char (soil). A K source for a nutrient solution; passive.",
+			"unit_ops": ["mixing"],
+			"air": "",
+			"inputs": [
+				{"kind": "biochar", "rate": 0.5, "unit": "kg/h"},
+				{"kind": "irrigation_water", "rate": 0.5, "unit": "L/h"},
+			],
+			"outputs": [
+				{"kind": "nutrients", "rate": 0.1, "unit": "kg/h"},
+				{"kind": "soil", "rate": 0.9, "unit": "kg/h", "label": "Leached char"},
 			],
 		},
 	},
@@ -1299,6 +1652,45 @@ const PROCESSORS: Array = [
 		},
 	},
 	{
+		# The magnesium dose for the struvite settlers (F-053 slice 1): ~1 g of
+		# MgO per litre of urine is a real reliance. Bittern or seawater
+		# magnesium replacing it is a later idea (out of scope). A MATERIAL
+		# import: something to make with, not a supply anybody lives on.
+		"type": "processor", "label": "Magnesia Delivery", "icon": "📦",
+		"width": 130.0, "height": 110.0,
+		"specs": {
+			"name": "Magnesia Delivery", "role": "import",
+			"counts_as_import": true, "material_import": true,
+			"import_kind": "magnesia",
+			"watts": 0.0, "cost": 0.0,
+			"energy_source": "",
+			"efficiency": 1.0, "energy_wh_per_unit": 0.0,
+			"daily_note": "Bring in magnesia (MgO) for the struvite settlers, 0.01 kg/h while running (a sack is 25 kg).",
+			"inputs": [],
+			"outputs": [{"kind": "magnesia", "rate": 0.01, "unit": "kg/h"}],
+		},
+	},
+	{
+		# F-053 phase 3b: oxygen cylinders for a Sealed Atmosphere. A SUPPLY
+		# somebody lives on (not a material import), so it is reliance on the
+		# atmosphere channel. 0.1 kg/h while running is est: about four
+		# people's breathing (0.8 kg O2 a person-day, NASA BVAD), roughly one
+		# 9 kg cylinder (7 m3) every four days.
+		"type": "processor", "label": "Bottled Oxygen Delivery", "icon": "📦",
+		"width": 130.0, "height": 110.0,
+		"specs": {
+			"name": "Bottled Oxygen Delivery", "role": "import",
+			"counts_as_import": true,
+			"import_kind": "oxygen",
+			"watts": 0.0, "cost": 0.0,
+			"energy_source": "",
+			"efficiency": 1.0, "energy_wh_per_unit": 0.0,
+			"daily_note": "Bring in bottled oxygen for a Sealed Atmosphere, 0.1 kg/h while running (a cylinder is about 9 kg). Wire it to the seal's oxygen in port.",
+			"inputs": [],
+			"outputs": [{"kind": "oxygen", "rate": 0.1, "unit": "kg/h"}],
+		},
+	},
+	{
 		# F-041 P13: the street gift station. Its draw is the GIFTS served
 		# (tea: 0.25 L + 0.029 kWh; soup: 0.35 L + 0.12 kg + 0.045 kWh; the
 		# P12 constants), stamped on the node by the population bridge each
@@ -1327,6 +1719,20 @@ const PROCESSORS: Array = [
 # specs.occupants. Water split: ~80% greywater / ~20% blackwater (WHO/UNEP
 # domestic wastewater fractions). Food scraps ~20% of intake as wet biomass.
 # ---------------------------------------------------------------------------
+
+## What a kg of the habitat's SCRAPS output holds, for MassBalance only (the
+## flow engine credits the biomass tank by HABITAT_FOOD_SCRAP_YIELD and never
+## reads this). F-053 phase 3b: the scraps are kitchen waste, ~21 % dry
+## matter, not the dry (80 % solids) plant matter the `biomass` kind stands
+## for; costing them as the dry kind carried 0.114 kg C a day out of a
+## person and left only 0.39 kg O2 / 0.44 kg CO2 a day to breathe (NASA BVAD:
+## 0.82 / 1.04). Water 0.787 and C 0.104 kg/kg are the `food_waste` kind's own
+## (Zhang et al. 2007, TS 22-31 %; est). N, P and K stay the `biomass` kind's:
+## scraps N + the blackwater's N is the food's N (3 % apart), and the nutrient
+## loops route those. H and O stay the kind's (MakeUp.embodied replaces only
+## water, C, N, P, K). est.
+const SCRAPS_MAKE_UP := {"water": 0.787, "C": 0.10397, "N": 0.012, "P": 0.002625, "K": 0.009}
+
 const HABITATS: Array = [
 	{
 		"type": "processor", "label": "Population", "icon": "🏠",
@@ -1355,7 +1761,7 @@ const HABITATS: Array = [
 			"outputs": [
 				{"kind": "greywater", "rate": 1.666, "unit": "L/h"},
 				{"kind": "blackwater", "rate": 0.417, "unit": "L/h"},
-				{"kind": "biomass", "rate": 0.0125, "unit": "kg/h"},
+				{"kind": "biomass", "rate": 0.0125, "unit": "kg/h", "make_up": SCRAPS_MAKE_UP},
 			],
 		},
 	},
@@ -1385,7 +1791,7 @@ const HABITATS: Array = [
 			"outputs": [
 				{"kind": "greywater", "rate": 1.666, "unit": "L/h"},
 				{"kind": "brownwater", "rate": 0.37, "unit": "L/h"},
-				{"kind": "biomass", "rate": 0.0125, "unit": "kg/h"},
+				{"kind": "biomass", "rate": 0.0125, "unit": "kg/h", "make_up": SCRAPS_MAKE_UP},
 				{"kind": "urine", "rate": 0.047, "unit": "L/h"},
 			],
 		},
@@ -1657,6 +2063,18 @@ const RESOURCES: Array = [
 		},
 	},
 	{
+		# F-054 phase 3: where a crew's pick lands (a food forest or a flat
+		# field's `fresh_out`). Not a Food Store: kind fresh_crop, empty, and
+		# its kcal comes from the lots a pick writes (FreshCrop).
+		"type": "resource", "label": "Fresh Crop Store (50 kg)", "icon": "🧺",
+		"width": 90.0, "height": 100.0,
+		"specs": {
+			"name": "Fresh Crop Store", "resource_kind": "fresh_crop",
+			"capacity": "50 kg", "capacity_qty": 50.0, "capacity_unit": "kg",
+			"level": 0.0, "cost": 40.0,
+		},
+	},
+	{
 		# The meal loop's buffer: Kitchen → here → habitat meal input.
 		"type": "resource", "label": "Meal Counter (40 meals)", "icon": "🍲",
 		"width": 90.0, "height": 100.0,
@@ -1743,6 +2161,53 @@ const RESOURCES: Array = [
 			"name": "Salt Pan", "resource_kind": "brine",
 			"capacity": "500 L", "capacity_qty": 500.0, "capacity_unit": "L",
 			"level": 0.0, "cost": 60.0,
+		},
+	},
+	# F-053 slice 1 stores. Each names its resource_kind: the name guesser
+	# (ResourceKinds.infer_kind_from_name) never decides for these.
+	{
+		# A bin for the settlers' struvite, a slow-release P fertilizer.
+		"type": "resource", "label": "Struvite Store", "icon": "💎",
+		"width": 90.0, "height": 100.0,
+		"specs": {
+			"name": "Struvite Store", "resource_kind": "struvite",
+			"capacity": "100 kg", "capacity_qty": 100.0, "capacity_unit": "kg",
+			"level": 0.0, "cost": 40.0,
+		},
+	},
+	{
+		# F-053 slice 2: the store a bed draws a nutrient solution from, with
+		# its own N:P:K. `track_composition` makes the tank keep what the
+		# machines feeding it (the Struvite Dissolver, Urine Nutrient Recovery,
+		# the Char Leach Barrel, the Nitrification Filter) put in, and a bed
+		# wired to it grows by its scarcest element (NutrientMix). The plain
+		# Nutrient Store above stays untracked: a bed on it is never limited.
+		"type": "resource", "label": "Nutrient Solution Tank (200 L)", "icon": "🌱",
+		"width": 90.0, "height": 100.0,
+		"specs": {
+			"name": "Nutrient Solution Tank", "resource_kind": "nutrients",
+			"capacity": "200 L", "capacity_qty": 200.0, "capacity_unit": "L",
+			"level": 0.0, "cost": 90.0, "track_composition": true,
+		},
+	},
+	{
+		# A covered bin for the crystallizer's salt.
+		"type": "resource", "label": "Salt Store (crystal)", "icon": "🧂",
+		"width": 90.0, "height": 100.0,
+		"specs": {
+			"name": "Salt Store", "resource_kind": "salt",
+			"capacity": "100 kg", "capacity_qty": 100.0, "capacity_unit": "kg",
+			"level": 0.0, "cost": 40.0,
+		},
+	},
+	{
+		# Magnesia (MgO) comes in 25 kg sacks.
+		"type": "resource", "label": "Magnesia Sacks (25 kg)", "icon": "🛍",
+		"width": 90.0, "height": 100.0,
+		"specs": {
+			"name": "Magnesia Sacks", "resource_kind": "magnesia",
+			"capacity": "25 kg", "capacity_qty": 25.0, "capacity_unit": "kg",
+			"level": 0.0, "cost": 30.0,
 		},
 	},
 	{
@@ -1988,6 +2453,123 @@ const PLANTS: Array = [
 			"name": "SoI Canopy Bed", "area_m2": 100.0, "use_soi_area": true,
 			"lue_g_per_mj": 1.5, "water_l_per_kg": 40.0, "nutrient_kg_per_kg": 0.015,
 			"sunlight_factor": 1.0, "cost": 0.0,
+		},
+	},
+	# ----- F-053 slice 4 (plans/BIOSPHERE_CLOSURE_PLAN.md, Phase 4) -----------------
+	# Sunlit microalgae panels and two N2-fixing beds. All four are ordinary
+	# `plant` presets: the LUE / PAR path, establishment and the sealed-air CO2
+	# growth modifier (slice 3b) apply with no engine change.
+	#
+	# Microalgae on the LUE model: culture density and temperature are NOT
+	# modelled (a real culture crashes when it is too dense, too hot or too cold,
+	# and a panel is only as good as its operator). The rate here is the sunlit,
+	# well-run figure; it is an upper bound, not a forecast.
+	{
+		# Chlorella in a flat-plate photobioreactor behind glass.
+		# LUE ~2 g DM per MJ of PAR: outdoor flat panels convert about 1.5-3 % of TOTAL
+		# sunlight (about 3-6 % of PAR) into biomass (Tredici 2010, Biofuels 1(1):143),
+		# at ~21 MJ/kg of algal dry matter (est): 2 g/MJ x 21 kJ/g = 4.2 % of PAR,
+		# 1.9 % of total sunlight (PAR is 45 % of it), inside both bands.
+		"type": "plant", "label": "Chlorella Photobioreactor Panel (10 m²)", "icon": "🟢",
+		"width": 160.0, "height": 130.0,
+		"specs": {
+			"name": "Chlorella Panel", "area_m2": 10.0, "use_soi_area": false,
+			"lue_g_per_mj": 2.0,
+			# Picture only (CultureSurface): the tint and the flat surface. No rate.
+			"culture": "chlorella", "culture_surface": true,
+			# Closed culture: only the water that leaves with the harvested paste is
+			# made up (about 5 L per kg dry matter; est). Not the 50 L/kg of a soil bed.
+			"water_l_per_kg": 5.0,
+			# N ~7 % (Chisti 2007, Biotechnol. Adv. 25:294: CH1.83 O0.48 N0.11 = 6.7 % N),
+			# P ~1 % (est), K 2.25 % (est). N-heavy, 0.1025 kg per kg in all. K is above the
+			# ~1 % first guessed: MassBalance.plant_io sizes the inputs per kg of FOOD out,
+			# and with food_fraction 0.3 each kg of food comes with 2.3 kg of residue
+			# carrying its own K (the biomass / food kinds' make-ups), so the balance
+			# only closes (no K "made") at about this K. The engine draws per kg of the
+			# whole crop, so the bag is asked for 2.25 % K of what grows.
+			"nutrient_kg_per_kg": 0.1025,
+			"npk_demand": {"N": 0.07, "P": 0.01, "K": 0.0225},
+			# Glass passes about 90 % of PAR (est).
+			"sunlight_factor": 0.9,
+			# The edible share (est). The rest leaves on the residue port, to compost or
+			# the digester, like any food crop's.
+			"food_fraction": 0.3,
+			"cost": 3000.0,
+			# i18n:extract
+			"daily_note": "A sunlit flat-panel Chlorella culture: dry matter from CO2, water and N-heavy nutrients, giving off oxygen. Large amounts of chlorella in the diet made people ill in BIOS-3, so send most of the harvest to compost or fodder and eat only a little.",
+		},
+	},
+	{
+		# Spirulina (Arthrospira) in a covered raceway. Same pattern as the Chlorella
+		# panel; a raceway is shallower in light use than a flat panel, so a little
+		# less: 1.8 g DM/MJ PAR x 21 kJ/g = 3.8 % of PAR, 1.7 % of total sunlight
+		# (Tredici 2010, Biofuels 1(1):143, band 1.5-3 %).
+		"type": "plant", "label": "Spirulina Raceway Panel (10 m²)", "icon": "🟢",
+		"width": 160.0, "height": 130.0,
+		"specs": {
+			"name": "Spirulina Raceway", "area_m2": 10.0, "use_soi_area": false,
+			"lue_g_per_mj": 1.8,
+			# Picture only (CultureSurface): the tint and the flat surface. No rate.
+			"culture": "spirulina", "culture_surface": true,
+			"water_l_per_kg": 5.0,
+			# Protein ~60 % of dry matter (Habib et al. 2008, FAO Fisheries and Aquaculture
+			# Circular 1034: 60-71 %; the low end) = 9.6 % N at 6.25; P ~1 %, K 2.25 % (est;
+			# K as for the Chlorella panel, so the per-kg-of-food balance closes).
+			"nutrient_kg_per_kg": 0.1285,
+			"npk_demand": {"N": 0.096, "P": 0.01, "K": 0.0225},
+			"sunlight_factor": 0.9,
+			"food_fraction": 0.3,
+			"cost": 1800.0,
+			# i18n:extract
+			"daily_note": "A sunlit Spirulina raceway: about 60 % protein by dry weight, the most N-hungry of the beds. Algae have limits as a staple (BIOS-3 crews fell ill on large amounts of chlorella), so send most of the harvest to compost or fodder.",
+		},
+	},
+	{
+		# A forage legume ley. LUE, water, nutrient rate and light match the Garden Plot.
+		# food_fraction 0: it makes green manure and fodder biomass, not a meal.
+		# n_fixed_share 0.75: perennial forage legumes take 60-90 % of their N from the
+		# air (Carlsson & Huss-Danell 2003, Plant Soil 253:353). NutrientMix.demand_of
+		# takes that share off the N the bed asks of the nutrient bag; the bag withdrawal
+		# itself is unchanged (the bed draws a well-mixed solution), and the element
+		# balance shows the rest arriving as N2 from the air.
+		"type": "plant", "label": "Clover Ley (50 m²)", "icon": "☘",
+		"width": 160.0, "height": 130.0,
+		"specs": {
+			"name": "Clover Ley", "area_m2": 50.0, "use_soi_area": false,
+			"lue_g_per_mj": 2.0, "water_l_per_kg": 50.0, "nutrient_kg_per_kg": 0.02,
+			"sunlight_factor": 1.0, "cost": 150.0,
+			"food_fraction": 0.0,
+			"n_fixed_share": 0.75,
+			"model_id": "grow_bed",
+			# i18n:extract
+			"daily_note": "Clover and grass ley: green manure and fodder, not food. About three quarters of its nitrogen comes from the air, so it asks the nutrient store for much less N.",
+		},
+	},
+	{
+		# A floating mat of Azolla (with its Anabaena partner) on a shallow pond. Phase 7's
+		# rice-azolla-tilapia paddy will reuse this preset; that paddy is not built here.
+		# n_fixed_share 0.9; about 1.1 kg N per hectare per day from the air (Wagner 1997,
+		# Bot. Rev. 63:1). LUE 0.45 g/MJ (est; about 1 % of PAR) is set so a pond makes
+		# about 3 g of dry matter per m² per day at a temperate site's mean PAR
+		# (resource_flow_selftest measures it), which at ~3.7 % N in the dry matter (est)
+		# is 0.11 g N m⁻² d⁻¹ = 1.1 kg N ha⁻¹ d⁻¹. Water-heavy: a mat loses about
+		# 3 L m⁻² d⁻¹ (est) for 3 g of dry matter, ~1000 L per kg.
+		"type": "plant", "label": "Azolla Pond (10 m²)", "icon": "🌿",
+		"width": 160.0, "height": 130.0,
+		"specs": {
+			"name": "Azolla Pond", "area_m2": 10.0, "use_soi_area": false,
+			"lue_g_per_mj": 0.45, "water_l_per_kg": 1000.0,
+			# Picture only (CultureSurface): the tint and the flat surface. No rate.
+			"culture": "azolla", "culture_surface": true,
+			# P ~0.5 % and K ~2 % of the dry matter (est); its N is nearly all fixed.
+			"nutrient_kg_per_kg": 0.065,
+			"npk_demand": {"N": 0.04, "P": 0.005, "K": 0.02},
+			"n_fixed_share": 0.9,
+			"sunlight_factor": 1.0,
+			"food_fraction": 0.0,
+			"cost": 200.0,
+			# i18n:extract
+			"daily_note": "A floating Azolla mat that fixes nitrogen from the air: about 1.1 kg of N per hectare per day. Green manure and fodder, not food. It drinks a lot of water.",
 		},
 	},
 ]
@@ -2855,6 +3437,50 @@ const COMPOUNDS: Array = [
 					"direction": "in", "polarity": "negative", "label": "PV −"},
 				{"handle_id": "ac_out", "child": "inv", "child_handle": "acOutput",
 					"direction": "out", "polarity": "ac", "label": "AC out"},
+			],
+		},
+	},
+	{
+		# F-053 phase 3b ("Cabin air contract", plans/BIOSPHERE_CLOSURE_PLAN.md):
+		# the air of a sealed room. Drag habitats and beds INTO it; they then
+		# breathe into its three stores instead of the sky. The numbers are
+		# CabinAir's for the default seal (1000 m3, 20 C): store_caps and
+		# initial_kg (outside air, RH 0.5), pinned by graph_components_selftest.
+		# Levels are fractions of capacity: O2 at 20.946 % of a 30 % store,
+		# CO2 at 420 ppm of a 5 % store, vapour at half saturation.
+		"type": "compound", "label": "Sealed Atmosphere", "icon": "🫧",
+		"width": 220.0, "height": 150.0,
+		"specs": {"name": "Sealed Atmosphere", "compound_kind": "",
+			"summary": "A sealed room's air: oxygen, CO2 and humidity stores",
+			"sealed_atmosphere": {"sealed": true, "volume_m3": 1000.0, "leak_frac_per_year": 0.10,
+				"energy_open": true, "t_c": 20.0, "o2_floor_pct": 19.5, "co2_ceiling_ppm": 5000.0}},
+		"subgraph": {
+			"items": [
+				{"local_id": "o2", "type": "resource", "dx": -160.0, "dy": -60.0,
+					"specs": {"name": "Cabin oxygen", "resource_kind": "oxygen",
+						"capacity": "399 kg", "capacity_qty": 399.068524730076, "capacity_unit": "kg",
+						"level": 0.6982, "cost": 0.0}},
+				{"local_id": "co2", "type": "resource", "dx": 0.0, "dy": -60.0,
+					"specs": {"name": "Cabin carbon dioxide", "resource_kind": "carbon_dioxide",
+						"capacity": "91 kg", "capacity_qty": 91.476379526254, "capacity_unit": "kg",
+						"level": 0.0084, "cost": 0.0}},
+				{"local_id": "rh", "type": "resource", "dx": 160.0, "dy": -60.0,
+					"specs": {"name": "Cabin humidity", "resource_kind": "cabin_humidity",
+						"capacity": "17 kg", "capacity_qty": 17.275400925853, "capacity_unit": "kg",
+						"level": 0.5, "cost": 0.0}},
+			],
+			"connections": [],
+			"exposed_ports": [
+				{"handle_id": "o2_in", "child": "o2", "child_handle": "input",
+					"direction": "in", "polarity": "resource", "kind": "oxygen", "label": "Oxygen in (bottled)"},
+				{"handle_id": "o2_out", "child": "o2", "child_handle": "output",
+					"direction": "out", "polarity": "resource", "kind": "oxygen", "label": "Oxygen out"},
+				{"handle_id": "co2_in", "child": "co2", "child_handle": "input",
+					"direction": "in", "polarity": "resource", "kind": "carbon_dioxide", "label": "CO2 in"},
+				{"handle_id": "co2_out", "child": "co2", "child_handle": "output",
+					"direction": "out", "polarity": "resource", "kind": "carbon_dioxide", "label": "CO2 out"},
+				{"handle_id": "humidity_out", "child": "rh", "child_handle": "output",
+					"direction": "out", "polarity": "resource", "kind": "cabin_humidity", "label": "Humidity out"},
 			],
 		},
 	},

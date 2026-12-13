@@ -40,6 +40,15 @@ const CROP_VERBS := {
 	"taro": {"prep": "Dig the taro bed", "plant": "Plant taro", "tend": "Weed the taro",
 		"harvest": "Lift taro"},
 	"willow": {"plant": "Plant willow cuttings", "tend": "Weed the willow", "harvest": "Cut the coppice"},
+	# Flat-field crops (FieldCrop). A cereal is "cut and carried": threshing is
+	# a later phase's own job, so it is not charged here.
+	"maize": {"harvest": "Cut and carry maize"},
+	"wheat": {"harvest": "Cut and carry wheat"},
+	"barley": {"harvest": "Cut and carry barley"},
+	"rye": {"harvest": "Cut and carry rye"},
+	"carrot": {"harvest": "Lift carrots"},
+	"beet": {"harvest": "Lift beet"},
+	"cassava": {"harvest": "Lift cassava"},
 }
 
 ## Person-hours per hectare per job (by hand). `tend` is the whole season.
@@ -52,6 +61,15 @@ const LABOUR := {
 	"beans": {"prep": 200.0, "plant": 80.0, "tend": 200.0, "harvest": 250.0},
 	"reed": {"prep": 0.0, "plant": 400.0, "tend": 20.0, "harvest": 200.0},
 	"willow": {"prep": 0.0, "plant": 300.0, "tend": 30.0, "harvest": 300.0},
+	# Flat-field crops (FieldCrop), scaled from sorghum's band above: estimates
+	# like the rest. A cereal's harvest is cut and carry only (no threshing).
+	"maize": {"prep": 200.0, "plant": 60.0, "tend": 150.0, "harvest": 220.0},
+	"wheat": {"prep": 200.0, "plant": 50.0, "tend": 100.0, "harvest": 200.0},
+	"barley": {"prep": 200.0, "plant": 50.0, "tend": 100.0, "harvest": 180.0},
+	"rye": {"prep": 200.0, "plant": 50.0, "tend": 100.0, "harvest": 180.0},
+	"carrot": {"prep": 200.0, "plant": 100.0, "tend": 300.0, "harvest": 300.0},
+	"beet": {"prep": 200.0, "plant": 80.0, "tend": 250.0, "harvest": 250.0},
+	"cassava": {"prep": 200.0, "plant": 120.0, "tend": 150.0, "harvest": 250.0},
 	"fallow": {"prep": 0.0, "plant": 0.0, "tend": 0.0, "harvest": 0.0},
 }
 const PERENNIAL := ["reed", "willow"]

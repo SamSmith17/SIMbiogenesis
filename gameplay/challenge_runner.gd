@@ -202,6 +202,10 @@ func _on_bake_succeeded(bake_result: Dictionary) -> void:
 	if _def.min_pv_utilization_pct > 0.0 and util + 1e-6 < _def.min_pv_utilization_pct:
 		_fail_result(result, "pv_utilization_low")
 		return
+	var endurance_reason := _def.endurance_fail(metrics)
+	if not endurance_reason.is_empty():
+		_fail_result(result, endurance_reason)
+		return
 	var score := float(metrics.get("score", 0.0))
 	# Utilization-focused prebakes may run scoreless closure metrics (pure
 	# power puzzles) — fall back to a utilization-driven score so a clean run
@@ -220,7 +224,7 @@ func _on_bake_succeeded(bake_result: Dictionary) -> void:
 				"utilization_pct": util,
 				"attempts": int(bake_result.get("attempts", 1)),
 				"fidelity": bake_result.get("fidelity", {}),
-			}, str((bake_result.get("fidelity", {}) as Dictionary).get("rank", "full")))
+			}.merged(EnduranceGrade.record_fields(metrics)), str((bake_result.get("fidelity", {}) as Dictionary).get("rank", "full")))
 	result["fidelity"] = bake_result.get("fidelity", {})
 	result["score"] = score
 	result["new_best"] = best > 0.0
@@ -349,19 +353,24 @@ func _check_win(result: Dictionary, metrics: Dictionary) -> Dictionary:
 	if _def.min_autonomy_days > 0.0:
 		if float(metrics.get("min_autonomy_days", 0.0)) + 1e-6 < _def.min_autonomy_days:
 			return _fail_result(result, "autonomy_low")
+	var endurance_reason := _def.endurance_fail(metrics)
+	if not endurance_reason.is_empty():
+		return _fail_result(result, endurance_reason)
 	if _def.require_no_starvation and bool(metrics.get("any_starved", false)):
 		return _fail_result(result, "starvation")
 
 	var score := float(metrics.get("score", 0.0))
 	var lat_lon := _lat_lon()
+	var record := {
+		"mean_closure_pct": float(metrics.get("mean_closure_pct", 0.0)),
+		"autonomy_person_days": float(metrics.get("autonomy_person_days", 0.0)),
+		"elapsed_h": float(result.get("elapsed_h", 0.0)),
+	}
+	record.merge(EnduranceGrade.record_fields(metrics))
 	var best := HighScoreStoreScript.record_if_best(
 			float(lat_lon.get("lat", 0.0)),
 			float(lat_lon.get("lon", 0.0)),
-			_def.id, score, {
-				"mean_closure_pct": float(metrics.get("mean_closure_pct", 0.0)),
-				"autonomy_person_days": float(metrics.get("autonomy_person_days", 0.0)),
-				"elapsed_h": float(result.get("elapsed_h", 0.0)),
-			})
+			_def.id, score, record)
 	result["status"] = "won"
 	result["score"] = score
 	result["new_best"] = best > 0.0

@@ -109,6 +109,20 @@ static func exposure_factor(exposure: String) -> float:
 	return 1.0
 
 
+## The exposure class a Shelter protection class (F-007) works as. Pure and
+## string-keyed so this file does not depend on Shelter: open -> outdoor,
+## covered (a roof, no walls) -> sheltered, every walled class (enclosed,
+## sealed, insulated, earth_sheltered, greenhouse) -> indoor. Unknown = outdoor.
+## Only a mapping: no chore is replanned and no morale rule reads it yet.
+static func exposure_for_shelter_class(class_id: String) -> String:
+	match class_id.strip_edges().to_lower().replace("-", "_"):
+		"covered":
+			return EXPOSURE_SHELTERED
+		"enclosed", "sealed", "insulated", "earth_sheltered", "greenhouse":
+			return EXPOSURE_INDOOR
+	return EXPOSURE_OUTDOOR
+
+
 ## Exposure factor for AIR specifically. Deliberately a second function rather
 ## than a change to the one above: walls stop rain and wind completely, but only
 ## damp smoke. Keeping them separate means adding this driver could not shift a

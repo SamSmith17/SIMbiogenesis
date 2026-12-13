@@ -160,6 +160,13 @@ const COMPONENTS := {
 	"clay": {"elements": {"Si": 0.22, "Al": 0.17, "O": 0.53, "Fe": 0.03, "K": 0.02, "Ca": 0.01,
 		"Mg": 0.01, "H": 0.01}, "name": "clay", "est": true},
 	"steel": {"elements": {"Fe": 0.98, "C": 0.02}, "name": "steel", "est": true},
+	# Struvite, MgNH4PO4·6H2O (M = 245.41): Mg 24.305, N 14.007, P 30.974,
+	# H 16.128 (4 + 12 H), O 159.99 (4 + 6 O) g/mol. Exact, not est.
+	"struvite": {"elements": {"Mg": 0.0990, "N": 0.0571, "P": 0.1262, "H": 0.0657, "O": 0.6519},
+		"name": "struvite", "src": "stoichiometry of MgNH4PO4·6H2O"},
+	# Magnesia, MgO (M = 40.304): Mg 0.603, O 0.397.
+	"mgo": {"elements": {"Mg": 0.603, "O": 0.397}, "name": "magnesia (MgO)",
+		"src": "stoichiometry of MgO"},
 	# --- building materials (Phase 9: what is stored in things) -------------
 	"aluminium": {"elements": {"Al": 1.0}, "name": "aluminium"},
 	"pc": {"formula": "C16H14O3", "name": "polycarbonate"},
@@ -227,6 +234,26 @@ const KINDS := {
 	"brine": {"waste": true, "kg_per_unit": 1.1, "mix": {"nacl": 0.113, "kcl": 0.011, "sulfate": 0.026,
 		"phosphate": 0.007, "organic_acids": 0.01}, "rest": "H2O", "family": "water", "grade": 0,
 		"src": "est (urine-processor brine)", "est": true},
+	# Biosphere closure slice 1 (F-053). Struvite is MgNH4PO4·6H2O and magnesia
+	# is MgO, both exact; the salt a solar pan leaves is mostly halite, because
+	# halite crystallises first from a concentrating brine while K, Mg and
+	# sulfate stay in the bittern (Kabeel & El-Agouz 2011 for the pan itself).
+	# Its 3 % of the rest is KCl, sulfate and a little water. est
+	"struvite": {"kg_per_unit": 1.0, "mix": {"struvite": 1.0}, "family": "mineral",
+		"src": "stoichiometry of MgNH4PO4·6H2O (exact)"},
+	"magnesia": {"kg_per_unit": 1.0, "mix": {"mgo": 1.0}, "family": "mineral",
+		"src": "stoichiometry of MgO (exact)"},
+	"salt": {"kg_per_unit": 1.0, "mix": {"nacl": 0.97, "kcl": 0.008, "sulfate": 0.007},
+		"rest": "H2O", "family": "mineral",
+		"src": "halite precipitates first from a concentrating brine, est", "est": true},
+	# F-053 phase 3b: the three stores of a Sealed Atmosphere (CabinAir). Pure
+	# O2, pure CO2 and water vapour, by mass, exact. Not NON_MATERIAL.
+	"oxygen": {"kg_per_unit": 1.0, "mix": {"O2": 1.0}, "family": "gas",
+		"src": "pure O2 by mass (CabinAir store)"},
+	"carbon_dioxide": {"kg_per_unit": 1.0, "mix": {"CO2": 1.0}, "family": "gas",
+		"src": "pure CO2 by mass (CabinAir store)"},
+	"cabin_humidity": {"kg_per_unit": 1.0, "mix": {"H2O": 1.0}, "family": "gas",
+		"src": "water vapour by mass (CabinAir store)"},
 	# Liquid digestate, ~3 % solids. est
 	"liquid_fertilizer": {"waste": true, "kg_per_unit": 1.01, "mix": {"carbohydrate": 0.004, "protein": 0.0034,
 		"lipid": 0.0005, "ammonium": 0.0073, "phosphate": 0.0003, "kcl": 0.0006, "bio_ash": 0.002},
@@ -241,6 +268,13 @@ const KINDS := {
 	"food": {"kg_per_unit": 1.0, "mix": {"protein": 0.065, "lipid": 0.057, "carbohydrate": 0.224,
 		"fibre": 0.013, "food_minerals": 0.011}, "rest": "H2O", "family": "organic",
 		"food_mj_kg": 6.97, "src": "FAO/WHO/UNU 2007 reference day, est split", "est": true},
+	# F-054 phase 3: crop picked and not yet dried, hulled or threshed. A
+	# water-heavy fruit (apple-like, ~85 % water); the TANK'S kcal comes from
+	# its lots (FreshCrop), never from this row. est
+	"fresh_crop": {"kg_per_unit": 1.0, "mix": {"carbohydrate": 0.14, "fibre": 0.024,
+		"protein": 0.003, "lipid": 0.002, "food_minerals": 0.003}, "rest": "H2O", "family": "organic",
+		"src": "generic water-heavy fresh fruit, est; kcal is carried per species on the store's lots, not by this row",
+		"est": true},
 	"meal": {"kg_per_unit": 0.5, "kinds": {"food": 1.0}, "family": "organic",
 		"food_mj_kg": 6.97, "src": "one meal ≈ 0.5 kg of food (Kitchen preset)"},
 	# Food as it arrives, packaging included (gross). The 12 % packaging is

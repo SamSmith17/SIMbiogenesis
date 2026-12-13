@@ -38,13 +38,19 @@ const MAX_STEPS := 4
 const BEAM := 32
 const MAX_PLANS := 3
 ## Kinds that may safely end a chain whether or not the scope uses them.
-const BENIGN := ["soil", "compost", "biochar", "irrigation_water", "nutrients", "air"]
+## `salt` and `struvite` (F-053 slice 1) are kept products, not open loops:
+## salt in a store is inert, and struvite in a store on a farm is a P
+## fertiliser a later slice gives a consumer.
+const BENIGN := ["soil", "compost", "biochar", "irrigation_water", "nutrients", "air", "salt", "struvite"]
 ## Kinds whose ordinary end is a store, not a machine: a plan may end on one
 ## and the store is added with it (ChainWiring) when the scope has none.
 ## A salvage store nothing draws from is an open loop sized to use its
 ## stock up in a week (Phase 9: what is stored in things).
 const SALVAGE_USE_H := 168.0
-const TERMINAL := {"brine": "Salt Pan (brine)"}
+## Brine is NOT terminal any more (F-053 slice 1): an open brine sink must chain
+## into the Solar Crystallizer or a Salicornia bed. Their salt and struvite
+## are what end in a store.
+const TERMINAL := {"salt": "Salt Store (crystal)", "struvite": "Struvite Store"}
 ## Clean water kinds that answer a need for water.
 const WATER_KINDS := ["water", "distilled_water", "rainwater", "irrigation_water"]
 const W_STEP := 1.0

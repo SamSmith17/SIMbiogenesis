@@ -28,6 +28,7 @@ render_mode cull_disabled, diffuse_lambert_wrap;
 #include "res://vegetation/wind_vertex.gdshaderinc"
 #include "res://vegetation/leaf_phenology.gdshaderinc"
 #include "res://vegetation/veg_growth.gdshaderinc"
+#include "res://vegetation/veg_fruit.gdshaderinc"
 #include "res://core/soi/shaders/soi_clip.gdshaderinc"
 #include "res://core/env/cloud_shadow.gdshaderinc"
 #include "res://core/weather/winter_look.gdshaderinc"
@@ -94,6 +95,11 @@ varying vec3 v_inst_pos;
 varying vec3 v_crown_dir;
 varying float v_shell_t;
 varying float v_growth_leaf;
+// F-054 5b: where this point sits on the MATURE tree (model space, metres,
+// before growth and wind), and (x) its height up the tree 0..1, (y) 0 for a
+// sapling .. 1 for a tree tall enough to carry fruit.
+varying vec3 v_fruit_pos;
+varying vec2 v_fruit_hg;
 
 float hash21(vec2 p) {
 	p = fract(p * vec2(123.34, 456.21));
@@ -149,6 +155,8 @@ void vertex() {
 	float g_gen;
 	vec4 g_st = veg_growth_state(INSTANCE_CUSTOM, g_gen);
 	v_growth_leaf = g_st.w;
+	v_fruit_pos = VERTEX;
+	v_fruit_hg = vec2(top_mask, smoothstep(0.35, 0.6, g_st.x));
 	VERTEX = veg_growth_apply(VERTEX, g_st.x, g_st.y,
 		veg_growth_generation(g_gen, INSTANCE_CUSTOM.w));
 	float vert_phase = dot(VERTEX, vec3(17.3, 31.1, 11.7)) + inst_pos.x * 3.7 + inst_pos.z * 5.1;
@@ -221,6 +229,16 @@ void fragment() {
 		mask = max(mask, 0.92 * broadleaf_cell_mask(cell_f + vec2(0.5, 0.5),
 			seed2 + 7.3, eff_size, leaf_loss, v_shell_t));
 	}
+
+	// F-054 5b: this species' fruit, drawn close up (0 out of season, on a
+	// sapling and for a species with no fruit). It joins the leaf mask HERE,
+	// before every discard below, so a fruit is whole even where its leaf cell
+	// is a gap, and a dead cell (next) still takes it away.
+	float fruit_lit = 1.0;
+	float fruit_cov = veg_fruit_cluster(v_fruit_pos, dir, v_shell_t, v_fruit_hg.x,
+			inst_seed, fruit_lit) * v_fruit_hg.y
+			* (1.0 - smoothstep(VEG_FRUIT_NEAR_M, VEG_FRUIT_FAR_M, v_view_dist));
+	mask = max(mask, fruit_cov);
 
 	// A declining tree loses whole leaf cells until it stands bare, whatever
 	// the season and whether or not it is deciduous (same key as leaf fall).
@@ -299,6 +317,10 @@ void fragment() {
 	albedo = veg_apply_autumn(albedo, autumn * deciduousness, svar,
 		autumn_warm, autumn_orange, autumn_hot);
 	albedo = veg_apply_winter(albedo, winter);
+	// F-054 5a + 5b: the fruit found above in its species' colour, plus the
+	// flat far-off tint the impostor carries on (amount 0 = the leaf unchanged).
+	albedo = veg_fruit_tint(albedo, fruit_cov, fruit_lit,
+			smoothstep(VEG_FRUIT_WASH_FROM_M, VEG_FRUIT_WASH_FULL_M, v_view_dist));
 
 	// AO: inner shells sit deeper in the crown volume and read darker.
 	albedo = mix(albedo, albedo * ao_tint, (1.0 - v_shell_t) * ao_strength);
@@ -309,7 +331,9 @@ void fragment() {
 	if (translucency_strength > 0.001) {
 		// Real transmission through BACKLIGHT (lit from behind the leaf), not
 		// an ALBEDO add that N·L then zeroed exactly where it should glow.
-		BACKLIGHT = highlight_tint * translucency_strength * canopy_top * (1.0 - night_factor);
+		// (A fruit is solid: no leaf-green light through it.)
+		BACKLIGHT = highlight_tint * translucency_strength * canopy_top * (1.0 - night_factor)
+				* (1.0 - fruit_cov);
 	}
 
 	// Snow settling on the canopy: favours upward-facing normals + the crown top.

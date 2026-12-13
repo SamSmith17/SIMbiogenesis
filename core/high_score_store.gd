@@ -71,6 +71,15 @@ static func best_score(lat: float, lon: float, challenge_id: String = "", rank: 
 	return 0.0
 
 
+## The stored entry of a board ({} when there is none): its score plus whatever
+## the run recorded (an entry from before endurance has no endurance keys; read
+## them through EnduranceGrade.from_record, which says "absent", never 0).
+static func best_entry(lat: float, lon: float, challenge_id: String = "", rank: String = "full") -> Dictionary:
+	var data := load_scores(lat, lon)
+	var e: Variant = (data.get("entries", {}) as Dictionary).get(entry_key(challenge_id, rank), {})
+	return (e as Dictionary).duplicate(true) if e is Dictionary else {}
+
+
 ## Record score if it beats the previous best. Returns the new best, or 0 if not improved.
 static func record_if_best(lat: float, lon: float, challenge_id: String, score: float,
 		extra: Dictionary = {}, rank: String = "full") -> float:

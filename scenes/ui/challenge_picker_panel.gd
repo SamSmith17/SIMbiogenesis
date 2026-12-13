@@ -300,6 +300,10 @@ func _make_card(def: ChallengeDef, lat_lon: Dictionary, active_id: String) -> Pa
 	var best_lbl := Label.new()
 	var board := "" if rank == SimFidelity.FULL else " (%s)" % SimFidelity.label(rank)
 	best_lbl.text = (I18n.f("Best{board}: {best}", {"board": board, "best": UiText.thousands(int(round(best)))})) 		if best > 0.01 else I18n.f("Best{board}: —", {"board": board})
+	if best > 0.01:
+		# A record from before endurance existed reads "—", never 0 days.
+		best_lbl.text += " · " + EnduranceText.record_line(HighScoreStoreScript.best_entry(
+				float(lat_lon.get("lat", 0.0)), float(lat_lon.get("lon", 0.0)), def.id, rank))
 	best_lbl.add_theme_color_override("font_color", C_TEXT_M)
 	best_lbl.add_theme_font_size_override("font_size", UITheme.FONT_XS)
 	head.add_child(best_lbl)
@@ -366,6 +370,8 @@ func _build_result_content(challenge_id: String, won: bool, payload: Dictionary)
 		if bool(payload.get("new_best", false)):
 			lines.append("[center][color=#26e577]New personal best![/color][/center]")
 		lines.append("")
+		if EnduranceText.has_grade(metrics):
+			lines.append("[b]%s[/b]" % EnduranceText.summary(metrics))
 		lines.append(I18n.f("Mean closure: [b]{mean_closure_pct}%[/b]", {"mean_closure_pct": "%.0f" % ((float(metrics.get("mean_closure_pct", 0.0)) * 100.0))}))
 		lines.append(I18n.f("Autonomy: [b]{autonomy_person_days}[/b] person-days", {"autonomy_person_days": "%.1f" % (float(metrics.get("autonomy_person_days", 0.0)))}))
 		if payload.has("utilization_pct"):
@@ -376,6 +382,8 @@ func _build_result_content(challenge_id: String, won: bool, payload: Dictionary)
 	else:
 		var reason := str(payload.get("reason", ""))
 		lines.append(ChallengeDefScript.reason_label(reason))
+		if EnduranceText.has_grade(metrics):
+			lines.append(EnduranceText.summary(metrics))
 		if metrics.has("mean_closure_pct"):
 			lines.append(I18n.f("Closure at fail: {mean_closure_pct}%", {"mean_closure_pct": "%.0f" % ((float(metrics.get("mean_closure_pct", 0.0)) * 100.0))}))
 		if def != null and def.is_prebake():

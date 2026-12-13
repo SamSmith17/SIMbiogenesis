@@ -30,6 +30,30 @@ const EXCEPTIONS := {
 	# shared biomass kind's protein share says ~1.2 % (and their moistures
 	# differ). Composition tracking (MakeUp.derive_outputs) still conserves.
 	"Cardboard Shredder": "clean fibre shredded into the shared biomass kind's make-up",
+	# The settler's P-depleted liquor stays the kind `urine` (so it chains into
+	# Urine Nutrient Recovery), and that kind's static make-up still holds all
+	# the feed's phosphorus, so the P taken into struvite looks made from
+	# nothing. F-053 slice 1. (The digestate settler is under the P floor and
+	# reads as an estimate, so it needs no entry.)
+	"Struvite Settler (urine)": "liquor keeps the shared urine make-up, P already in the struvite",
+	# F-053 slice 2. The leached char leaves as the shared `soil` kind (compost's
+	# make-up: about a quarter of char's carbon), and `nutrients` has one fixed
+	# N:P:K that the listed carrying rate overstates against the char's own N, P
+	# and K. The derived make-up of a tracked tank conserves every element
+	# (make_up_selftest).
+	"Char Leach Barrel": "leached char leaves as the shared soil kind, with compost's make-up",
+	# F-054 slice 4: four species-driven recipes; fruit drying loses water that
+	# is not a resource kind; nominal I/O is the fruit case only — kcal is pinned
+	# in food_selftest.
+	"Crop Preserve": "four recipes by species; drying water is not stored; nominal I/O is fruit only",
+	# F-054 slice 11: the bin writes food directly with the loss already in the ratio,
+	# frass is the kind compost, water and CO2 are not stored; nominal I/O is BSFL only
+	# (mealworm and cricket eat biomass, not food_waste).
+	"Insect Bin": "food written directly with the loss in the ratio; frass is compost; water and CO2 not stored; nominal I/O is BSFL only",
+	# F-054 slice 12a: fresh mushrooms carry water taken up in the cycle, so
+	# mass out exceeds the dry inlet. That water is not a stored input. Nominal
+	# I/O is one oyster flush; the five-day fall to biomass is runtime.
+	"Mushroom Bed": "fresh flush carries water taken up in the cycle; spent substrate is compost; nominal I/O is one oyster flush; water is not a stored input",
 }
 
 const GROUP_MACHINES := "Processors and machines"

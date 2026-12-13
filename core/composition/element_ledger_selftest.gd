@@ -12,7 +12,7 @@ extends SceneTree
 ## hand, the unaccounted list, the leaks, and the dashboard rows.
 ## Carries EXPECTED_CHECKS.
 
-const EXPECTED_CHECKS := 30
+const EXPECTED_CHECKS := 40
 
 var _checks := 0
 var _fails := 0
@@ -24,6 +24,52 @@ func _check(name: String, cond: bool, detail: String = "") -> void:
 	if not cond:
 		_fails += 1
 		print("  FAIL ", name, ("  (" + detail + ")") if not detail.is_empty() else "")
+
+
+## F-053 3b: a person in a Sealed Atmosphere breathes into the seal's stores. The
+## ledger books those gases as INTERNAL, never as air.out / air.in (the sky): the
+## same person in the open still does.
+func _sealed_person_ledger(sealed: bool) -> Dictionary:
+	var m := GraphModel.new()
+	m.add_item({"id": "seal", "type": "compound", "child_scope_id": "s_seal",
+		"specs": {"name": "Sealed Atmosphere", "compound_kind": "", "sealed_atmosphere": {"sealed": sealed}}})
+	var spec: Dictionary = (ComponentPresets.find_preset_by_label("Population").get("specs", {}) as Dictionary).duplicate(true)
+	spec["occupants"] = 1
+	m.add_item({"id": "hab", "type": "processor", "scope_id": "s_seal", "specs": spec})
+	var n := 0
+	for side in ["inputs", "outputs"]:
+		for port_v in spec.get(side, []):
+			var port := port_v as Dictionary
+			var kind := str(port.get("kind", ""))
+			var tid := "t_%s_%d" % [side, n]
+			n += 1
+			m.add_item({"id": tid, "type": "resource", "scope_id": "s_seal", "specs": {"name": tid,
+				"resource_kind": kind, "capacity_qty": 1000.0, "level": 0.5}})
+			var c := {"source_item_id": tid if side == "inputs" else "hab", "source_handle_id": "res_out_0",
+				"target_item_id": "hab" if side == "inputs" else tid, "target_handle_id": "res_in_0",
+				"polarity": "resource", "resource_type": kind}
+			m.add_connection(c)
+			c["flow_rate"] = float(port.get("rate", 0.0))
+	return ElementLedger.compute(m, "root")
+
+
+func _test_sealed_members() -> void:
+	var open := _sealed_person_ledger(false)
+	var shut := _sealed_person_ledger(true)
+	var og: Dictionary = (open["air"] as Dictionary)["gases"]
+	var sg: Dictionary = (shut["air"] as Dictionary)["gases"]
+	var si: Dictionary = ((shut["air"] as Dictionary)["internal"] as Dictionary)["gases"]
+	_check("in the open a person breathes the sky: O2 in, CO2 out (air.in / air.out)",
+		float(og.get("O2", 0.0)) < 0.0 and float(og.get("CO2", 0.0)) > 0.0
+		and float(((open["air"] as Dictionary)["out"] as Dictionary).get("kg_h", 0.0)) > 0.0)
+	_check("... and nothing is internal", ((open["air"] as Dictionary)["internal"] as Dictionary)["gases"].is_empty()
+		and (open["scope_sealed"] as Dictionary).is_empty())
+	_check("sealed: the person is marked as a member of the seal", str((shut["scope_sealed"] as Dictionary).get("hab", "")) == "seal")
+	_check("sealed: O2, CO2 and water vapour are absent from air.out / air.in",
+		not sg.has("O2") and not sg.has("CO2") and not sg.has("H2O"), str(sg))
+	_check("sealed: the same gases, to the gram, are internal",
+		_near(float(si.get("O2", 0.0)), float(og.get("O2", 0.0)), 1.0e-12)
+		and _near(float(si.get("CO2", 0.0)), float(og.get("CO2", 0.0)), 1.0e-12), str(si))
 
 
 static func _near(a: float, b: float, tol: float) -> bool:
@@ -173,6 +219,57 @@ func _initialize() -> void:
 	_check("an empty graph gives no rows", empty.is_empty())
 	var none := ElementLedger.compute(null)
 	_check("a null model is safe", is_nan(float((none["water"] as Dictionary)["ratio"])))
+
+	# F-053 slice 1: sodium is reported, not judged.
+	_check("Na is a minor row, not a main element (REPORT_ELEMENTS stays C N P K)",
+		ElementLedger.MINOR_REPORT == ["Na"] and ElementLedger.REPORT_ELEMENTS == ["C", "N", "P", "K"]
+		and not MassBalance.MAIN_ELEMENTS.has("Na"), str(MassBalance.MAIN_ELEMENTS))
+	var m2 := GraphModel.new()
+	m2.add_item({"id": "salt_store", "type": "resource", "specs": {"name": "salt_store", "resource_kind": "salt",
+		"capacity_qty": 100.0, "level": 0.5}})
+	var led2 := ElementLedger.compute(m2, "root")
+	var salt_na := 50.0 * float(CompositionCatalog.elements_of("salt")["Na"])
+	_check("a half-full salt store holds its sodium (50 kg x Na share)",
+		_near(float(((led2["stock"] as Dictionary)["elements"] as Dictionary).get("Na", 0.0)), salt_na, 1e-3),
+		str((led2["stock"] as Dictionary)["elements"]))
+	var rows2 := ElementLedger.rows(led2)
+	var na_row: Dictionary = {}
+	var n_idx := -1
+	var f_idx := -1
+	for i in rows2.size():
+		var rd: Dictionary = rows2[i]
+		if str(rd.get("k", "")) == "Sodium (salt)":
+			na_row = rd
+			n_idx = i
+		if str(rd.get("k", "")) == "Potassium":
+			f_idx = i
+	_check("rows: a 'Sodium (salt)' line follows the four main elements, in kg",
+		not na_row.is_empty() and n_idx > f_idx and str(na_row["v"]) == ElementLedger.fmt_kg(salt_na), str(rows2))
+	# No sodium held or drained: no sodium row.
+	var m3 := GraphModel.new()
+	m3.add_item({"id": "fuel", "type": "resource", "specs": {"name": "fuel", "resource_kind": "propane",
+		"capacity_qty": 100.0, "level": 0.5}})
+	var has_na := false
+	for r3 in ElementLedger.rows(ElementLedger.compute(m3, "root")):
+		if str((r3 as Dictionary).get("k", "")) == "Sodium (salt)":
+			has_na = true
+	_check("rows: no sodium line when the scope holds none", not has_na)
+	# A drained brine: the sodium it carries off site is a note.
+	var m4 := GraphModel.new()
+	m4.add_item({"id": "pan", "type": "processor", "specs": {"name": "pan", "inputs": [{"kind": "brine", "rate": 0.04}],
+		"outputs": [{"kind": "brine", "rate": 0.04, "optional": true}], "output_unconnected_kinds": ["brine"]}})
+	m4.add_item({"id": "bt", "type": "resource", "specs": {"name": "bt", "resource_kind": "brine", "capacity_qty": 10.0, "level": 0.5}})
+	m4.add_connection({"source_item_id": "bt", "source_handle_id": "res_out_0", "target_item_id": "pan",
+		"target_handle_id": "res_in_0", "polarity": "resource", "resource_type": "brine", "flow_rate": 0.04})
+	var led4 := ElementLedger.compute(m4, "root")
+	var drained_na := float((((led4["dumped"] as Dictionary)["elements"]) as Dictionary).get("Na", 0.0))
+	var note_found := false
+	for r4 in ElementLedger.rows(led4):
+		if str((r4 as Dictionary).get("v", "")).begins_with("sodium (salt) drained off site"):
+			note_found = true
+	_check("a brine drained off site is reported as drained sodium", drained_na > 0.0 and note_found, "%s" % drained_na)
+
+	_test_sealed_members()
 
 	if _checks != EXPECTED_CHECKS:
 		_fails += 1

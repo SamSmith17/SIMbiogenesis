@@ -31,6 +31,13 @@ var _replace_chk: CheckBox
 var _fill_btn: Button
 var _clear_btn: Button
 var _tune_btn: Button
+## F-054 phase 2: the food-stand actions (mark what stands, or plant a catalog
+## food species) on the same area. Catalog food ids, NOT the biome list above.
+var _food_ids: Array[String] = []
+var _food_opt: OptionButton
+var _mark_btn: Button
+var _plant_food_btn: Button
+var _undo_plant_btn: Button
 
 
 func _ready() -> void:
@@ -81,6 +88,12 @@ func _build_ui() -> void:
 		"Spacing against the species' own (1 = as the map would scatter it)", "fill_density")
 	_density_slider = dens.control as HSlider
 	plant_col.add_child(dens)
+	_food_opt = OptionButton.new()
+	_food_opt.fit_to_longest_item = false
+	_food_opt.clip_text = true
+	_populate_food_species()
+	plant_col.add_child(FormRow.make("Food tree", _food_opt,
+		"A catalog food species to plant here as seedlings (any climate; a warning only)", "", "fill_food_species"))
 
 	# Size -------------------------------------------------------------------
 	var size_col := Drawer.column(340.0)
@@ -94,6 +107,18 @@ func _build_ui() -> void:
 	_replace_chk.button_pressed = true
 	_replace_chk.tooltip_text = "Clear the area's existing trees before planting"
 	size_col.add_child(FormRow.make("Existing", _replace_chk, "", "", "fill_replace"))
+	var food_btns := HBoxContainer.new()
+	food_btns.add_theme_constant_override("separation", 6)
+	_mark_btn = _food_button("Mark as food stand", "Make the food trees standing here a food forest on the system graph",
+		_on_mark_food, "fill_mark_food")
+	food_btns.add_child(_mark_btn)
+	_plant_food_btn = _food_button("Plant food trees", "Plant the chosen food species at orchard spacing; they bear after their bearing age",
+		_on_plant_food, "fill_plant_food")
+	food_btns.add_child(_plant_food_btn)
+	_undo_plant_btn = _food_button("Undo plant", "Remove only the trees the last Plant put here",
+		_on_undo_plant_food, "fill_undo_plant_food")
+	food_btns.add_child(_undo_plant_btn)
+	size_col.add_child(food_btns)
 
 	# Status + the whole-species edit -------------------------------------------
 	# A fixed width: an autowrapped label in a width-less column reports a
@@ -137,6 +162,43 @@ func _populate_species() -> void:
 		_species_opt.add_item(label, i)
 
 
+## Catalog food species (VegSpeciesRegistry), apart from the biome list above.
+func _populate_food_species() -> void:
+	_food_ids.clear()
+	_food_opt.clear()
+	for id in VegSpeciesRegistry.food_ids():
+		_food_ids.append(id)
+		_food_opt.add_item(VegSpeciesRegistry.label(id), _food_ids.size() - 1)
+
+
+func _food_button(text: String, tip: String, handler: Callable, node_name: String) -> Button:
+	var b := Button.new()
+	b.name = node_name
+	b.text = text
+	b.tooltip_text = tip
+	b.focus_mode = Control.FOCUS_NONE
+	UITheme.style_button(b)
+	b.pressed.connect(handler)
+	return b
+
+
+func _selected_food() -> String:
+	var at := _food_opt.get_selected_id()
+	return _food_ids[at] if at >= 0 and at < _food_ids.size() else ""
+
+
+func _refresh_food_buttons() -> void:
+	_plant_food_btn.disabled = _food_ids.is_empty()
+	_undo_plant_btn.disabled = _loader == null or not _loader.has_method("can_undo_food_stand_plant") \
+		or not bool(_loader.call("can_undo_food_stand_plant", _area_idx))
+	var farm := false
+	if _loader != null and _loader.has_method("get_veg_area_info"):
+		farm = str((_loader.call("get_veg_area_info", _area_idx) as Dictionary).get("kind", "")) == "farmland"
+	# A crop field is FieldCrop's: it is never a food forest.
+	_mark_btn.disabled = farm
+	_plant_food_btn.disabled = _plant_food_btn.disabled or farm
+
+
 func _load_from_loader() -> bool:
 	if _loader == null or not _loader.has_method("get_veg_area_info"):
 		return false
@@ -161,6 +223,7 @@ func _load_from_loader() -> bool:
 	_status_lbl.text = "Filled already — Fill again to change it" if not existing.is_empty() \
 		else "Plants inside the outline; saved with the map"
 	_syncing = false
+	_refresh_food_buttons()
 	return true
 
 
@@ -216,3 +279,63 @@ func _on_tune() -> void:
 	var idx := _area_idx
 	close()
 	_loader.call("open_veg_area_tune", idx)
+
+
+## Mark: the food trees standing in this outline (both layers) become the food
+## forest node the OSM import makes. No food trees, no node.
+func _on_mark_food() -> void:
+	if _loader == null or _syncing or not _loader.has_method("mark_food_stand"):
+		return
+	var res: Dictionary = _loader.call("mark_food_stand", _area_idx)
+	if bool(res.get("ok", false)):
+		_status_lbl.text = I18n.f("Marked a food stand: {trees}, {kg} kg a year", {
+			"trees": UiText.count(int(res.get("trees", 0)), "tree"),
+			"kg": "%.0f" % float(res.get("kg", 0.0))})
+	elif str(res.get("reason", "")) == "farmland":
+		_status_lbl.text = I18n.t("A crop field is set up as a field crop, not a food stand")
+	elif str(res.get("reason", "")) == "no_food_trees":
+		_status_lbl.text = I18n.t("No food trees stand here to mark. Plant some first")
+	else:
+		_status_lbl.text = I18n.t("The system graph is not available")
+	_refresh_food_buttons()
+
+
+## Plant: seedlings of the chosen food species at orchard spacing, then the same
+## node. A climate mismatch warns and plants anyway.
+func _on_plant_food() -> void:
+	if _loader == null or _syncing or not _loader.has_method("plant_food_stand"):
+		return
+	var species := _selected_food()
+	if species.is_empty():
+		return
+	var res: Dictionary = _loader.call("plant_food_stand", _area_idx, species)
+	if not bool(res.get("ok", false)) and int(res.get("planted", 0)) <= 0:
+		match str(res.get("reason", "")):
+			"farmland":
+				_status_lbl.text = I18n.t("A crop field is set up as a field crop, not a food stand")
+			"no_room":
+				_status_lbl.text = I18n.t("No room to plant here: the outline is full or the tree budget is spent")
+			_:
+				_status_lbl.text = I18n.t("Nothing was planted")
+		_refresh_food_buttons()
+		return
+	var msg := I18n.f("Planted {trees} of {species}: seedlings, no crop until they bear", {
+		"trees": UiText.count(int(res.get("planted", 0)), "tree"),
+		"species": VegSpeciesRegistry.label(species)})
+	if not bool(res.get("climate_ok", true)):
+		msg += " " + I18n.f("Warning: {species} is outside its usual climate here and may struggle", {
+			"species": VegSpeciesRegistry.label(species)})
+	_status_lbl.text = msg
+	_refresh_food_buttons()
+
+
+## Undo the last Plant here: only the trees that action added.
+func _on_undo_plant_food() -> void:
+	if _loader == null or _syncing or not _loader.has_method("undo_food_stand_plant"):
+		return
+	var res: Dictionary = _loader.call("undo_food_stand_plant", _area_idx)
+	if bool(res.get("ok", false)):
+		_status_lbl.text = I18n.f("Took out {trees} planted", {"trees": UiText.count(int(res.get("removed", 0)), "tree")})
+	else:
+		_status_lbl.text = I18n.t("There is no plant to undo here")
+	_refresh_food_buttons()

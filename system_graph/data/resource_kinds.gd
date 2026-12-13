@@ -320,6 +320,18 @@ const BUILTIN: Dictionary = {
 		"abbrev": "🍎",
 		"flow_ref_rate": 10.0,
 	},
+	"fresh_crop": {
+		# F-054 phase 3: what a crew picks off the trees (or a flat field)
+		# before anything is dried, hulled or threshed. NOT an alias of
+		# `food`: a Fresh Crop Store carries per-species kcal on its lots
+		# (FreshCrop) and nothing here feeds a habitat.
+		"display": "Fresh Crop",
+		"color": Color(0.560, 0.760, 0.250, 1.0),
+		"unit": "kg",
+		"abbrev": "FC",
+		"flow_ref_rate": 10.0,
+		"aliases": ["fresh_harvest"],
+	},
 	"meal": {
 		# Prepared meals out of a Kitchen processor (meal_prep recipe). One
 		# meal ~ 0.5 kg of raw food — the same sitting the eating activity
@@ -382,6 +394,32 @@ const BUILTIN: Dictionary = {
 		"abbrev": "BR",
 		"flow_ref_rate": 1.0,
 		"aliases": ["salt_brine", "concentrate_brine"],
+	},
+	# Biosphere closure slice 1 (F-053): what brine and seawater are taken to
+	# at the end. `salt` is the crystallizer's halite (a solid, kg); `struvite`
+	# is the settler's P-rich fertiliser (MgNH4PO4·6H2O); `magnesia` is the
+	# MgO dose that makes it. Deliberately NOT named "salt pan" / "brine", so
+	# infer_kind_from_name never takes them for brine.
+	"salt": {
+		"display": "Salt (crystallized)",
+		"color": Color(0.930, 0.930, 0.940, 1.0),
+		"unit": "kg",
+		"abbrev": "NaCl",
+		"flow_ref_rate": 0.01,
+	},
+	"struvite": {
+		"display": "Struvite (P fertilizer)",
+		"color": Color(0.860, 0.840, 0.780, 1.0),
+		"unit": "kg",
+		"abbrev": "ST",
+		"flow_ref_rate": 0.01,
+	},
+	"magnesia": {
+		"display": "Magnesia (MgO)",
+		"color": Color(0.900, 0.880, 0.860, 1.0),
+		"unit": "kg",
+		"abbrev": "MgO",
+		"flow_ref_rate": 0.01,
 	},
 	# Treated greywater, distillate and filtered digestate: clean enough to
 	# irrigate, never to drink. A separate kind so a wire into a drinking
@@ -473,6 +511,30 @@ const BUILTIN: Dictionary = {
 		"unit": "m³",
 		"abbrev": "💨",
 		"flow_ref_rate": 2.0,
+	},
+	# F-053 phase 3b ("Cabin air contract"): the three gases a Sealed Atmosphere
+	# keeps as stores. kg each (an ideal-gas partial density at 101.325 kPa, see
+	# CabinAir). Never named `air` / `atmosphere`: both are wind aliases.
+	"oxygen": {
+		"display": "Oxygen (O2)",
+		"color": Color(0.560, 0.820, 0.960, 1.0),
+		"unit": "kg",
+		"abbrev": "O2",
+		"flow_ref_rate": 1.0,
+	},
+	"carbon_dioxide": {
+		"display": "Carbon dioxide (CO2)",
+		"color": Color(0.560, 0.560, 0.620, 1.0),
+		"unit": "kg",
+		"abbrev": "CO2",
+		"flow_ref_rate": 1.0,
+	},
+	"cabin_humidity": {
+		"display": "Cabin humidity (H2O vapour)",
+		"color": Color(0.700, 0.880, 0.900, 1.0),
+		"unit": "kg",
+		"abbrev": "RH",
+		"flow_ref_rate": 1.0,
 	},
 	"propane": {
 		"display": "Propane",
@@ -872,6 +934,9 @@ static func parse_capacity_text(text: String) -> Dictionary:
 ## Infer resource kind from a container preset name.
 static func infer_kind_from_name(name: String) -> String:
 	var n := name.to_lower()
+	# Before anything that matches a word inside it (food, store, tank...).
+	if "fresh crop" in n or "fresh_crop" in n:
+		return "fresh_crop"
 	if "urine" in n:
 		return "urine"
 	if "brine" in n or "salt pan" in n:

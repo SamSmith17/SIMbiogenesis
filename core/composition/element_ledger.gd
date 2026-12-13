@@ -46,6 +46,13 @@ const SIDE_KEYS := ["kg_h", "water_kg_h", "elements"]
 const UNACCOUNTED_MIN_KG_H := 1e-5
 const UNACCOUNTED_MIN_REL := 0.05
 const REPORT_ELEMENTS := ["C", "N", "P", "K"]
+## Reported but not judged (F-053 slice 1): salt. Na is a minor element, so
+## MassBalance does not judge it and the selftest pins REPORT_ELEMENTS at four
+## rows. `rows()` adds one line per element here, only when the scope holds
+## some or drains some off site.
+const MINOR_REPORT := ["Na"]
+## How each minor element reads on its row.
+const MINOR_LABELS := {"Na": "Sodium (salt)"}
 ## A store this full that still takes inflow is spilling.
 const FULL_LEVEL := 0.999
 
@@ -54,14 +61,15 @@ static func compute(model: GraphModel, scope_id: String = "root") -> Dictionary:
 	var out := {"stock": _empty_stock(), "stores": [], "unknown": [], "nodes": {},
 		"boundary": {"rain": _side(), "imports": _side(), "in": _side(), "out": _side(), "exports": _side()},
 		"unaccounted": [], "leaks": [], "water": {"used_kg_h": 0.0, "recovered_kg_h": 0.0, "ratio": NAN},
-		"air": {"out": _side(), "in": _side(), "gases": {}}, "dumped": _side(), "edges": [],
-		"scope_id": scope_id}
+		"air": {"out": _side(), "in": _side(), "gases": {}, "internal": {"gases": {}}},
+		"dumped": _side(), "edges": [], "scope_id": scope_id, "scope_sealed": {}}
 	if model == null:
 		return out
 	var items: Array = GraphNesting.walk_items(model, scope_id)
 	var inside: Dictionary = {}
 	for it in items:
 		inside[str((it as Dictionary).get("id", ""))] = it
+	_mark_sealed(model, inside, out)
 	_stocks(items, out)
 	# Live rates sit on the model's own connection dicts (flat copies are
 	# cached per revision and carry stale telemetry).
@@ -130,6 +138,25 @@ static func compute(model: GraphModel, scope_id: String = "root") -> Dictionary:
 	_finish_nodes(nodes, out)
 	_leaks(items, inflow_to, out)
 	return out
+
+
+## F-053 slice 3b: which of the scope's members sit inside an ACTIVE sealed
+## atmosphere (CabinAir.seals_of): {item id: seal id} in `out["scope_sealed"]`.
+## One scan of the items, and a scope walk only when a seal exists.
+static func _mark_sealed(model: GraphModel, inside: Dictionary, out: Dictionary) -> void:
+	var any := false
+	for it_v in model.items:
+		if CabinAir.is_seal(it_v as Dictionary):
+			any = true
+			break
+	if not any:
+		return
+	var marks: Dictionary = out["scope_sealed"]
+	for s: Dictionary in CabinAir.seals_of(model):
+		for m: Dictionary in s["members"]:
+			var mid := str(m.get("id", ""))
+			if inside.has(mid):
+				marks[mid] = str(s["id"])
 
 
 # --- stocks -------------------------------------------------------------------
@@ -314,8 +341,15 @@ static func _judge(n: Dictionary, out: Dictionary) -> Dictionary:
 	var mb := MassBalance.check(ins, outs + dumped, [], [], UNACCOUNTED_MIN_REL, air, {"retain": retain})
 	var air_side: Dictionary = out["air"]
 	var gases: Dictionary = mb.get("air", {})
+	var sealed_member: bool = (out["scope_sealed"] as Dictionary).has(str(n["id"]))
 	for g in gases.keys():
 		var kg := float(gases[g])
+		if sealed_member and CabinAir.STORE_OF_GAS.has(str(g)):
+			# A member of a sealed atmosphere breathes into its stores (O2, CO2,
+			# water vapour), not the sky: internal, never air.out / air.in.
+			var internal: Dictionary = (air_side["internal"] as Dictionary)["gases"]
+			internal[g] = float(internal.get(g, 0.0)) + kg
+			continue
 		(air_side["gases"] as Dictionary)[g] = float((air_side["gases"] as Dictionary).get(g, 0.0)) + kg
 		var ge := CompositionCatalog.component_elements(str(g))
 		var emb2 := {"kg": absf(kg), "water_kg": absf(kg) if str(g) == "H2O" else 0.0, "elements": {}}
@@ -477,6 +511,19 @@ static func rows(led: Dictionary) -> Array:
 	var el: Dictionary = st.get("elements", {})
 	for e in REPORT_ELEMENTS:
 		r.append({"t": "kv", "k": str(ELEMENT_NAMES.get(e, e)), "v": fmt_kg(float(el.get(e, 0.0)))})
+	# Minor elements: where the salt sits (every store's make-up, from
+	# CompositionCatalog.embodied) and what is drained off site (`dumped`).
+	var dumped_el: Dictionary = (led.get("dumped", {}) as Dictionary).get("elements", {})
+	for me in MINOR_REPORT:
+		var held := float(el.get(me, 0.0))
+		var drained := float(dumped_el.get(me, 0.0))
+		if held <= 0.0 and drained <= 0.0:
+			continue
+		var mname := str(MINOR_LABELS.get(me, ELEMENT_NAMES.get(me, me)))
+		r.append({"t": "kv", "k": mname, "v": fmt_kg(held)})
+		if drained > UNACCOUNTED_MIN_KG_H:
+			r.append({"t": "note", "k": "", "v": "%s drained off site: %s" % [mname.to_lower(), fmt_kg_h(drained)],
+				"tone": "muted"})
 	var mj := float(st.get("energy_mj", 0.0))
 	if mj > 0.0:
 		r.append({"t": "kv", "k": "Fuel energy", "v": fmt_energy_mj(mj)})

@@ -48,7 +48,7 @@ const GRASS_DETAIL_RADIUS_M := 150.0
 ## priority band, largest polygons scatter first (deterministic exhaustion).
 const KIND_SCATTER_PRIORITY := {
 	"wood": 0, "orchard": 1, "vineyard": 1, "park": 2, "cemetery": 2,
-	"scrub": 3, "wetland": 4, "grass_lawn": 5, "grass_field": 5,
+	"scrub": 3, "wetland": 4, "grass_lawn": 5, "grass_field": 5, "farmland": 5,
 }
 
 const NOMINAL_CARD_H := {
@@ -258,6 +258,10 @@ static func prepare_context(osm_payload: Dictionary, ctx: Dictionary) -> Generat
 	# Phase 7: player per-area fills, replayed as the last scatter phase.
 	var raw_fills: Variant = ctx.get("fills", [])
 	state.fills = (raw_fills as Array).duplicate() if raw_fills is Array else []
+	# F-054 phase 6: meadows the player designated as crop fields are farmland
+	# again after an OSM re-fetch (in place, so the loader's own polygon list
+	# agrees with what the scatter saw).
+	apply_farmland_designations(osm_payload.get("polygons", []), ctx.get("farmland_tags", []))
 	state.polys = _sort_polys_for_budget(
 		_trim_polygons(osm_payload.get("polygons", []), DENSE_POLY_BUDGET))
 	state.dense = state.polys.size() >= DENSE_POLY_SKIP_GAP_FILL
@@ -357,6 +361,8 @@ static func scatter_batch(state: GeneratorState, batch_size: int = SCATTER_BATCH
 							state.exclusion_index, state.ctx))
 			state.fill_idx += n_fills
 			if state.fill_idx >= state.fills.size():
+				# A meadow drawn over a crop field leaves no grass mat on it.
+				drop_grass_in_farmland(state.layer, state.osm_payload.get("polygons", []))
 				state.phase = ScatterPhase.DONE
 				return false
 			return true
@@ -546,6 +552,77 @@ static func _poly_dist_to_origin(poly: PackedVector2Array) -> float:
 	return _dist_to_edge(Vector2.ZERO, poly)
 
 
+## Meadows the player designated as crop fields (`tags`: centroid tags, as
+## VegAreaPicker.area_info / AutoVegetationEdits.centroid_tag) become kind
+## farmland, IN PLACE. Only grass_field records change: lawns, parks, woods and
+## the meadows nobody designated are never touched. Returns how many changed.
+static func apply_farmland_designations(polys: Array, tags: Variant) -> int:
+	if not (tags is Array) or (tags as Array).is_empty():
+		return 0
+	var n := 0
+	for rec in polys:
+		if not (rec is Dictionary):
+			continue
+		var d: Dictionary = rec
+		if str(d.get("kind", "")) != "grass_field":
+			continue
+		var pts: Variant = d.get("points", PackedVector2Array())
+		if not (pts is PackedVector2Array) or (pts as PackedVector2Array).size() < 3:
+			continue
+		if (tags as Array).has(AutoVegetationEdits.centroid_tag(pts as PackedVector2Array)):
+			d["kind"] = "farmland"
+			n += 1
+	return n
+
+
+## The outlines of every farmland polygon in an OSM payload list.
+static func farmland_polygons(polys: Array) -> Array:
+	var out: Array = []
+	for rec in polys:
+		if rec is Dictionary and str((rec as Dictionary).get("kind", "")) == "farmland":
+			var pts: Variant = (rec as Dictionary).get("points", PackedVector2Array())
+			if pts is PackedVector2Array and (pts as PackedVector2Array).size() >= 3:
+				out.append(pts)
+	return out
+
+
+## Delete the `grass_field` bulk that lies inside any farmland polygon of
+## `polys` (a layer saved or scattered before the kind split, or a meadow drawn
+## over a field). ONLY the grass_field slot, ONLY inside farmland: a meadow
+## polygon keeps its grass. Returns how many instances were removed.
+static func drop_grass_in_farmland(layer: AutoVegetationLayer, polys: Array) -> int:
+	if layer == null:
+		return 0
+	var arr: Array = layer.bulk.get("grass_field", []) as Array
+	var fields := farmland_polygons(polys)
+	if arr.is_empty() or fields.is_empty():
+		return 0
+	var rects: Array = []
+	for f in fields:
+		var b := _poly_bounds(f as PackedVector2Array)
+		rects.append(Rect2(float(b["min_x"]), float(b["min_z"]),
+			float(b["max_x"]) - float(b["min_x"]), float(b["max_z"]) - float(b["min_z"])))
+	var kept: Array = []
+	var removed := 0
+	for item in arr:
+		var d: Dictionary = item as Dictionary
+		var pt := Vector2(float(d.get("x", 0.0)), float(d.get("z", 0.0)))
+		var inside := false
+		for i in fields.size():
+			if (rects[i] as Rect2).has_point(pt) \
+					and Geometry2D.is_point_in_polygon(pt, fields[i] as PackedVector2Array):
+				inside = true
+				break
+		if inside:
+			removed += 1
+		else:
+			kept.append(d)
+	if removed > 0:
+		layer.bulk["grass_field"] = kept
+		layer._recount_bulk()
+	return removed
+
+
 ## Open ground (mapped meadow/lawn) polygons as {poly, rect} for the tree-scatter
 ## veto; the Rect2 prefilter keeps the point-in-polygon cost near zero for
 ## non-overlapping areas.
@@ -556,7 +633,7 @@ static func _build_open_area_index(raw_polys: Array) -> Array:
 			continue
 		var d: Dictionary = rec
 		var kind := str(d.get("kind", ""))
-		if kind != "grass_lawn" and kind != "grass_field":
+		if kind != "grass_lawn" and kind != "grass_field" and kind != "farmland":
 			continue
 		var poly: PackedVector2Array = d.get("points", PackedVector2Array())
 		if poly.size() < 3:
@@ -608,6 +685,12 @@ static func _scatter_polygon(layer: AutoVegetationLayer, rec: Dictionary,
 	for key in ["candidates", "placed", "rej_excluded", "rej_slope", "rej_open",
 			"rej_edge", "rej_budget", "rej_distant"]:
 		stats[key] = 0
+	# F-054 phase 6: a crop field is neither grass nor forest. FieldCrop owns it,
+	# so it draws no grass mat and no tree, whatever scatter_lawn_field or an
+	# OSM→species binding says. Returning HERE (before both the grass scatter and
+	# the poisson fall-through) is what keeps farmland from becoming a forest.
+	if kind == "farmland":
+		return
 	# Player-configured OSM→species override (vegetation modal). Empty = biome/tags.
 	var style_d: Dictionary = ctx.get("style", {})
 	# Default: no 3D grass for OSM meadow/lawn/field (ortho shows landcover).

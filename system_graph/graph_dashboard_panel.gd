@@ -30,6 +30,9 @@ var _bat_kwh_lbl: Label = null
 var _status_lbl: Label = null
 var _score_lbl: Label = null
 var _best_lbl: Label = null
+var _endurance_lbl: Label = null
+var _endurance_sub_lbl: Label = null
+var _mean_lbl: Label = null
 var _need_rows: Dictionary = {}  # kind -> {status, detail}
 var _week_note: Label = null
 var _week_back: Dictionary = {}
@@ -258,6 +261,21 @@ func _build_ui() -> void:
 	add_child(closure_wrap)
 	var closure_body := _card_inner(closure_wrap)
 
+	# F-053 3b: the headline is how long the site runs on its own flows; the
+	# puzzle score and the mean closure below it are detail.
+	_endurance_lbl = Label.new()
+	_endurance_lbl.text = EnduranceText.DASH
+	_endurance_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_endurance_lbl.add_theme_font_size_override("font_size", UITheme.FONT_SM)
+	_endurance_lbl.add_theme_color_override("font_color", UITheme.C_PRIMARY)
+	closure_body.add_child(_endurance_lbl)
+	_endurance_sub_lbl = Label.new()
+	_endurance_sub_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_endurance_sub_lbl.add_theme_font_size_override("font_size", UITheme.FONT_XS)
+	_endurance_sub_lbl.add_theme_color_override("font_color", UITheme.C_TEXT_M)
+	_endurance_sub_lbl.visible = false
+	closure_body.add_child(_endurance_sub_lbl)
+
 	var score_row := HBoxContainer.new()
 	score_row.add_theme_constant_override("separation", 10)
 	closure_body.add_child(score_row)
@@ -306,11 +324,19 @@ func _build_ui() -> void:
 			["water", "💧 Water"],
 			["food", "🍎 Food"],
 			["waste", "♻ Waste"],
+			["atmosphere", "🫧 Air"],
 	]:
 		var kind: String = str(kind_meta[0])
 		var row := _need_row(str(kind_meta[1]))
 		closure_body.add_child(row)
 		_need_rows[kind] = row
+		if kind == "atmosphere":
+			row.visible = false  # only while the graph has a sealed atmosphere
+
+	_mean_lbl = Label.new()
+	_mean_lbl.add_theme_font_size_override("font_size", UITheme.FONT_XS)
+	_mean_lbl.add_theme_color_override("font_color", UITheme.C_TEXT_M)
+	closure_body.add_child(_mean_lbl)
 
 	var week_row := HBoxContainer.new()
 	week_row.add_theme_constant_override("separation", 8)
@@ -591,14 +617,30 @@ func _refresh_closure() -> void:
 			lon = float(main.get("longitude")) if main.get("longitude") != null else 0.0
 	var best := _HIGH_SCORE_SCRIPT.best_score(lat, lon, "")
 	_best_lbl.text = (I18n.f("Best: {best}", {"best": UiText.thousands(int(round(best)))})) if best > 0.01 else "Best: —"
+	if best > 0.01:
+		# An entry from before endurance existed reads "—", never 0 days.
+		_best_lbl.text += "\n" + EnduranceText.record_line(_HIGH_SCORE_SCRIPT.best_entry(lat, lon, ""))
 	if _sandboxed():
 		# The site's record has nothing to do with a bootcamp bench circuit.
 		_best_lbl.text = "Bootcamp sandbox"
+
+	_endurance_lbl.text = EnduranceText.headline(m)
+	var limit_line := EnduranceText.limiting_text(m)
+	var est_line := EnduranceText.est_tag(m)
+	if not est_line.is_empty():
+		limit_line = (limit_line + " (" + est_line + ")").strip_edges()
+	_endurance_sub_lbl.text = limit_line
+	_endurance_sub_lbl.visible = not limit_line.is_empty()
+	_mean_lbl.text = I18n.f("Mean closure {v} %", {"v": "%.0f" % (float(m.get("mean_closure_pct", 0.0)) * 100.0)})
 
 	var channels: Dictionary = m.get("channels", {}) as Dictionary
 	var now_msec := Time.get_ticks_msec()
 	for kind: String in _need_rows.keys():
 		var row: PanelContainer = _need_rows[kind] as PanelContainer
+		if kind == "atmosphere":
+			row.visible = channels.has("atmosphere")
+			if not row.visible:
+				continue
 		var status_lbl: Label = row.get_meta("status_lbl") as Label
 		var detail_lbl: Label = row.get_meta("detail_lbl") as Label
 		var sb: StyleBoxFlat = row.get_meta("style") as StyleBoxFlat

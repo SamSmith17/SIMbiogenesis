@@ -127,6 +127,380 @@ commit URLs or tokens).
     as Low instead of Ultra. `TerrainImageryPlan.is_cached` uses the same
     list, so inference and loading always agree.
 
+## Real camera match (core/realcam/, F-052)
+
+Slices 1 to 3 (2026-12-11): the pure lens, record, store, time and EXIF layer,
+the renderer + export path, and the overlay workspace. Slice 4: the clicked-pair
+solver (its contract below). Slice 7: the cube render (paragraph under "In the
+export"). The sun track and the skyline are LATER slices (plan: `plans/REAL_CAMERA_MATCH_PLAN.md`); every file in
+`core/realcam/` except `realcam_renderer.gd`, `realcam_frame_cache.gd` and
+`realcam_world_pick.gd` touches no Node or autoload, so it loads under `--script`.
+
+### Real camera match workspace API (slice 3)
+
+- **Open it:** `main.open_realcam({"camera_id": id, "closed": Callable})` ->
+  the `RealCamWorkspace` Control (script `scenes/ui/realcam/realcam_workspace.gd`,
+  no class_name; Main preloads it, layer `RealCamLayer` above the modal layer).
+  Entry points: the export dialog's "Edit…" and the path editor's "Match a real
+  camera…". It is a `DesignerShell` (`name = realcam_workspace`, modal name
+  `realcam_workspace`); `modal_audit` lists it (`open_realcam`).
+- **Claims, all taken in `open()` and given back by the idempotent `_release()`**
+  (Close, Esc, `_exit_tree`, a failed open): the EXCLUSIVE clock claim
+  `realcam_workspace` (`{time_scale: 0}`, the hour restored after), the EXCLUSIVE
+  camera claim `realcam_workspace` (a proxy `Camera3D`, so the player's camera is
+  untouched), `HudLayout.claim("realcam_workspace", {hide: ["*"]})`, and the root
+  viewport's `disable_3d` (the `ClimelapsePreview` pattern). `claims()` reports them.
+- **Camera readers (audited, not retargeted):** while the proxy camera is current,
+  systems that read the ROOT viewport's camera see the proxy: `veg_wind_debris`,
+  `veg_leaf_fall`, `camp_light_pool`, `soi_marker` and the TerrainLoader pick /
+  road helpers (`_active_camera`). With the 3D off nothing of theirs is drawn;
+  the SoI ring and terrain streaming are player-centred (`set_center_xz`), not
+  camera-following, so nothing re-streams. Nothing else was changed.
+- **Nodes (find by name; `control(id)` returns the registered ones):** left column
+  `camera_list`, `cam_add`, `cam_delete` (press twice), `cam_name`,
+  `src_photo` / `src_video` / `src_live`, `file_path`, `file_browse`,
+  `source_status`, `frame_prev` / `frame_slider` / `frame_spin` / `frame_next`,
+  `time_readout`, `clock_offset`, `interval`, `start_is_local`, `live_toggle`;
+  centre `mode_opacity|difference|edges|flicker|swipe`, `opacity`, `view_fit`,
+  `view_one`, `view_stack` (holds `overlay_view` and `pick_view`), `status`;
+  right `heading`, `pitch`, `roll`, `pos_e|u|s`, `pick_position`, `f_px`,
+  `fov_readout`, `fisheye`, `cx`, `cy`, `image_w|h`, the `advanced` Collapsible
+  (`k1..k4`, `v1..v3`, `near`, `far`), `vignette`, `exposure`, `wb_temp`,
+  `wb_tint`, `saturation`, `match_exposure`, `checks`; footer `save`, `export`,
+  `revert`, `close`. Close and Esc autosave the camera; Revert goes back to how
+  it was when selected.
+- **`RealCamOverlayView.view_to_image(p)` / `image_to_view(q)` / `image_rect()`**
+  map view-local pixels to picture pixels (centres at integers, outer edge at
+  -0.5); they are exact inverses (pure twins in `RealCamDrag`). Pointer: left
+  drag aims, Shift-drag rolls, Alt-drag moves the principal point, the wheel
+  zooms the LENS (f_px x 1.03^n, the pixel under the cursor held), Ctrl+wheel
+  zooms the VIEW, middle-drag pans it, drag the white line in Swipe. Every drag
+  is a function of where it started (position-based, `RealCamDrag`, extra pure
+  file) and one undo step; the render runs at half density while dragging.
+- **Blend modes** (`realcam_blend.gdshader`, mirrored by
+  `RealCamOverlayView.MODES`): 0 opacity, 1 difference, 2 edges, 3 flicker,
+  4 swipe.
+- **Exposure match:** `RealCamExposure` (pure) compares the real frame's lower
+  third with the sim's in linear light; the record carries `color.match_exposure`
+  and `color.ev_by_frame` (`{"<frame>": ev}`, filled as frames are VISITED, not
+  for the whole video; `ev_for_frame` interpolates between visited ones).
+  `RealCamOutput.uses_remap` is true when it is on, and `ClimelapseCapture` adds
+  `ev_for_frame` per exported frame.
+- **Sources:** photo (EXIF size, time, focal length), video (`RealCamFrameCache`:
+  ffprobe / ffmpeg run on worker threads, frames cached as PNG under
+  `user://realcam_cache/<sig>/`, LRU 400 frames / 600 MB, `prune_plan` is the pure
+  part) and live (`DisplayFeedBus` webcam feed). `RealCamWorldPick.pick` ray-picks
+  props, terrain and roofs for "Pick position in world…".
+- **Tour stop** `53b_real_camera` (Labs, burningman): a sim render of a hidden
+  truth record as the "photo", Swipe, Difference, then the yaw nudged back.
+
+- **Slice 2, the render ("Render as camera…"):** `RealCamRenderer` (a Node, the
+  only impure file; the selftest reads it as TEXT and never loads it) builds a
+  LensSVP (output size, a full-rect `ColorRect` with
+  `scenes/ui/realcam/realcam_remap.gdshader`) with the OverscanSVP as its CHILD
+  sharing the root `world_3d`: the engine draws children first, so the remap
+  never samples a stale frame. Not a `CompositorEffect`: a Camera3D's own
+  compositor REPLACES the WorldEnvironment's and would drop RenderStyle.
+  A pinhole with a neutral vignette and colour (`RealCamOutput.uses_remap`)
+  is ONE SVP with a `PROJECTION_FRUSTUM` camera (`frustum_for_pinhole`, size and
+  offset as slice 1 pinned). The shader works in linear light (vignette →
+  2^EV → white balance → saturation), 4 rotated-grid taps where the local
+  Jacobian scale is > 1.5, black outside the overscan and past max theta.
+  `realcam_lens.gdshaderinc` is the GPU twin of `CameraLens.theta_lut` /
+  `RealCamOverscan` / `RealCamColor`; the selftest PARSES its constants as text
+  (nothing headless compiles a shader). `RealCamOutput` is the lens at the
+  VIDEO's size (a different aspect fits the width); the capture, the dialog and
+  the renderer all plan through it.
+- **In the export:** `ClimelapseExportOptions.real_camera_id` (`""` = the
+  player's view; remembered) and `realcam_density` (0.1 to 1). With an id,
+  `ClimelapseCapture` builds a renderer (export mode, cap 8192) instead of
+  `_make_viewport`, poses its camera from the record every frame (keyframes and
+  follow-sun/moon are ignored), grabs `renderer.texture()`, draws the timecode on
+  the renderer's overlay layer (after the remap), and writes `real_camera:
+  {id, lens, plan}` into the manifest (version 5). `copy_render_settings` is the
+  shared quality/MSAA/TAA copy. The dialog's Camera row lists the world's real
+  cameras (`TerrainLoader.real_cameras_doc()` / `save_real_cameras()`);
+  "Match source timing" is `ClimelapseExportOptions.match_source_timing`
+  (ATLi: 15 s frames at 25 fps = 0.1041667 h/s). "Edit…" opens the workspace
+  (slice 3). The dialog warns below `centre_density` 0.8 (a 150°
+  equidistant 1920 lens is 0.221 at the 4096 cap, 0.442 at 8192) on the single
+  overscan path. It no longer refuses `plan.needs_cube`: it says "Cube render: 5×
+  the GPU work" (slice 7, below). The preview shows the renderer full window with
+  the root viewport's 3D off, restored in `end()`.
+- **Slice 7, the cube render (2026-12-11):** `RealCamOverscan.plan` adds
+  `use_cube` (`needs_cube`, or the cap leaving the centre under 0.6 of the density
+  asked: `centre_density / density`, so a deliberate 0.5 preview is not a trigger),
+  `cube_reason`, `corner_theta_deg`, `back_face`, `n_faces` and the face size
+  (`face_px`, `face_f_o`, `face_density`, `face_capped`). Every old number and
+  `needs_cube` itself are unchanged. `RealCamCube` (pure, `realcam_cube.gd`) is the
+  CPU mirror of `scenes/ui/realcam/realcam_remap_cube.gdshader` (the selftest parses
+  its face ids, axes, overlap and tangents as text).
+  - **Faces:** 5 square `SubViewport`s (front, left, right, up, down), each 90° +
+    2 × `OVERLAP_DEG` 5° = 100°, children of the lens viewport (the engine draws
+    them first), with the copied render settings. The back face is added only past
+    `BACK_FACE_THETA_DEG` = 130°, not the plan's 135°: five faces stop covering the
+    diagonals at 130.1°, and the selftest pins the hole at 131°. A face is at most
+    4096 px (`CAP_FACE`), rounded DOWN to even, so the output's f ≥ the face's f_o.
+  - **Shader:** the face is the ray's dominant axis; the feather weight is a
+    smoothstep from 1 at 40° to 0 at 50° off the face axis, and the weights of the
+    faces covering a ray are divided by their sum (always 1). Black past `max_theta`
+    or where no face covers. It uses `cam_ray_full` (the include's new, no-90°-limit
+    twin of `cam_ray`).
+  - **Exposure:** the faces share ONE `CameraAttributes` copy of the player's, with
+    auto exposure off and one `exposure_multiplier` (`opts.cube_exposure`, else the
+    attributes' own). Godot has no readback of a metered value, so nothing is
+    metered. Single and cube therefore look alike only with auto exposure off.
+  - **Modes:** `opts.force_cube` forces it; mask mode keeps one rectilinear viewport
+    and still refuses `needs_cube`. `uses_cube()`, `face_cameras()`, `cube_attributes()`.
+    The export and preview use it with no change of their own; the workspace's old
+    "cannot draw yet" line is now unreachable outside mask mode.
+  - **Check (written, NOT yet run windowed):** `tools/checks/realcam_cube_check.gd`
+    (`w6ad922917357`; 120° both ways < 3/255 outside the bands, 190° and 270° with no
+    black, a sky seam gradient jump < 4/255, frame times logged).
+- **Not yet run windowed:** `tools/checks/realcam_render_check.gd` (Bombay Beach
+  `w6ad922917357`, and the 1280×720 variant) was written without a windowed
+  Godot; run it before trusting the shader (it has only been parsed as text).
+
+- **Frames:** world +X east, +Y up, −Z north. Camera (Godot) forward −Z, right
+  +X, up +Y. Lens (OpenCV) `x=X, y=−Y, z=−Z`; `CameraLens` works in that frame.
+  `RealCamPose.basis_of` = `Basis.from_euler(Vector3(pitch, −heading, −roll),
+  EULER_ORDER_YXZ)`: heading 0 = north, 90 = east; pitch up positive; roll
+  positive = right side dips. Pins: heading 90 → forward +X, pitch 10° →
+  forward.y 0.173648, roll 10° → right (0.984808, −0.173648, 0).
+- **Pixels:** origin top-left, integer coordinates are pixel CENTRES (OpenCV):
+  the 1920×1080 centre is (959.5, 539.5); the image's outer edge is −0.5 and
+  W−0.5 (a shader converts with `px = UV * size − 0.5`).
+- **Precision:** the pure API is float64 scalars and `PackedFloat64Array`
+  (`project_cv/cam` → `[u,v,ok]`, `unproject` → `[x,y,z,ok]`). The
+  `Vector2/3` wrappers are float32 and only pinned to float32 tolerance; never
+  put a unix time or absolute hours in a Vector2.
+- **Curve:** `D(θ) = (1−F)·tanθ + F·θ(1+k1θ²+k2θ⁴+k3θ⁶+k4θ⁸)`, θ via
+  `atan2` (valid past 90°). F=0 is an exact pinhole (k ignored), F=1 is
+  OpenCV's fisheye, F=1,k=0 is equidistant. `max_theta()` is the first
+  D′≤0 (cap π·0.999; just under 90° while F<1) and `project` is `ok=0` beyond
+  it. Unproject is Newton inside a bisection bracket (F<1 runs it on
+  `cos θ·(D−r_d)` so the tan pole does not make it crawl).
+  `remap_px` is the LUT (1024 float32 θ-by-r_d samples) mirror of the future
+  remap shader, within 0.02 px of exact Newton. `bake_to_kb` fits pure KB
+  coefficients to any blend (F=0.5 at 60° leaves 0.2405 px).
+- **Pinhole frustum (KEEP_WIDTH):** `size = near·W/f` is the near-plane WIDTH;
+  `Projection.create_frustum_aspect(..., flip_fov = true)`. The offset is
+  `near·(−(cx−(W−1)/2)/f, +(cy−(H−1)/2)/f)`: the plan's text had both signs
+  inverted, the selftest inverts Godot's own projection and pins these.
+- **Overscan:** `RealCamOverscan.plan(lens, cap_px, density)` walks the image's
+  OUTER pixel edges including the corners, `f_o = f·s`, `Wo = 2·f_o·tx` rounded
+  up to even, capped at `CAP_INTERACTIVE` 4096 / `CAP_EXPORT` 8192 by scaling
+  `s`; a border ray with z ≤ 0.02 (or past max_theta) sets `needs_cube`. The
+  plan's worked numbers (Wo 5474, s 0.748 for a 150° equidistant lens) are the
+  edge-CENTRE rays only; the corners of that lens are at 86° (x/z 12.63), so
+  the real plan is Wo 18520, s 0.2212 at the 4096 cap.
+- **Colour (CPU mirrors for the shader):** vignette `1+v1ρ²+v2ρ⁴+v3ρ⁶` clamped
+  [0,1.5]; `apply` = exposure ×2^EV, white balance (`wb_gains`: green = 1,
+  6500 K = (1,1,1), 3200 K = (0.4809, 1, 2.3172), 10000 K = (1.2014, 1,
+  0.6763)), saturation about Rec.709 luma, clamp.
+- **Record / store:** `RealCameraRecord` (VERSION 1; `from_dict` fills
+  defaults, clamps, replaces non-finite numbers with defaults, keeps unknown
+  keys; `validate` returns message codes, the workspace maps them to I18n).
+  `RealCameraStore` reads and writes `WorldPaths` kind `real_cameras`
+  (`path_for_site` / `path_for_scene`; legacy `user://maps/real_cameras_<lat>_<lon>.json`;
+  `world_store_selftest` pins it). **No local path ever goes in the record:**
+  `time.file_name` is a bare name plus size and a sha1 of the first 64 KB; the
+  machine's full path lives in `user://realcam_sources.cfg`
+  (`RealCameraStore.source_path / set_source_path`).
+- **Time:** `RealCamTime.frame_unix(rec, n, clock) = start_utc_unix +
+  interval_s·n + clock_offset_s` (`start_is_local` first takes the site zone
+  offset off, via `SiteTime`); `photo_unix` uses EXIF OffsetTimeOriginal, else
+  `photo_utc_offset_h`, else `SiteTime.offset_at_local`, plus SubSec and
+  `clock_offset_s`; `site_abs` is `SiteTime.unix_to_site_abs`. Fixture site
+  (48.4321, −122.1234): 2026-03-22T20:29:37Z = 1774211377 = 13:29:37 PDT.
+  `JpegExif.read` is bounds-checked (64-entry cap, loop guard) and returns
+  `ok=false` for anything malformed.
+
+### Real camera solver contract (slice 4): THE contract slices 5 and 6 extend
+
+- **Files:** `RealCamSolver` (`realcam_solver.gd`), `RealCamResiduals`,
+  `RealCamLinalg` (row-major `PackedFloat64Array`: Cholesky, Gauss, Jacobi
+  eigen, condition, Horn). All three are PURE: no TerrainLoader, world clock or
+  viewport. The workspace gathers the world's facts.
+- **`RealCamSolver.solve(rec, items, opts) -> {ok, rec_out, rms_px, n,
+  iterations, ms, sigma, residuals, dropped, message}`.** It also returns
+  `unsolved`, `excluded`, `active`, `refused`, `outliers`, `rms_all_px` and
+  `cost`.
+  - `rec_out` is the record with the solved pose and lens, plus
+    `solve.last {rms_px, n, at:"", sigma, params, unsolved, outliers, dropped}`.
+    The workspace stamps `at` on Accept.
+  - `residuals` holds `[{id, kind, r, w, outlier, u, proj, base, tip, fan}]`.
+  - `plan(rec, items, opts) -> {ok, active, refused, reasons{flag: code},
+    excluded[{id, kind, why}], counts, message}` says what would be solved and
+    why anything is refused. `opts.force` passes the COUNT gates only.
+  - `message` and `reasons` are stable `MSG_*` codes; the workspace words them.
+- **`items`:** `items_of(rec, facts)` = `{pairs: [{id, u, X, frame, on}],
+  horizon: [{id, u, frame, on}], shadows: [{id, base, tip, ground_y, frame,
+  on}], flags, facts: {water_level_y, sun_az_by_frame}}`. These live in the
+  record's `solve` block: `pairs`, `horizon`, `shadows`, `flags {focal, curve
+  "off"|"F"|"k12", principal, position}`, `water_level_y` and `last`.
+- **Parameter vector, fixed, never reordered:**
+  - 0–2: δω, with R ← exp([δω])·R, where R maps world to the Godot camera;
+  - 3: log f;
+  - 4: F;
+  - 5–6: k1, k2 (k12 bakes the blend to KB first, F = 1);
+  - 7–8: cx, cy;
+  - 9–11: Cx, Cy, Cz;
+  - 12: `clock_offset_s`, ON only with a sun / moon track (slice 5, the
+    "Sun and moon track" block below); `plan()` refuses it otherwise.
+- **Residual kinds (`RealCamResiduals.eval(kind, item, state)`):**
+  - `point`: reprojection, Huber;
+  - `horizon`: (asin(ray.y) + dip)·f, with dip = sqrt(2h(1−κ)/R_e), κ 0.13,
+    R_e 6,371,000 m (h = 10 m gives 0.0016526 rad);
+  - `shadow`, weight 0.5: sin(az − (sun + 180°))·|tip − base| px on the
+    ground plane at the click's `ground_y`;
+  - `prior`, plain squares: position σ 5 m horizontal / 1 m vertical,
+    principal 2 % of W, k σ 0.1, F σ 0.5 about the slider.
+
+  `body` (slice 5, below) and `skyline` (slice 6, Cauchy 3 px) were STUBS in
+  slice 4; their slices fill them in. The idea's "5b" (horizon + shadow) is IN
+  slice 4.
+- **Sun and moon track (slice 5): `body` residual + clock-offset gate.**
+  - `core/realcam/realcam_sky.gd` (`RealCamSky`, pure): `detect_sun` /
+    `detect_moon` (blob on a 1/4-scale copy, centroid refined at full scale, a
+    blob cut by the frame edge refused; the moon centroid is biased up to 0.25
+    of the diameter by a crescent, so callers give it `MOON_WEIGHT` 0.5),
+    `body_dir` (float32) / `body_dir64` (the solver's, float64) through
+    `SolarPosition` / `LunarPosition` + `direction_from_horizon` at JD =
+    unix/86400 + 2440587.5 (no second sun model), `predict_in_frame`.
+  - A `body` item is `{body: "sun"|"moon", u, t, frame, weight?, on}`; `t` is
+    the frame's unix time WITHOUT `time.clock_offset_s`, effective time = `t` +
+    the record's offset + param 12 (so an accepted offset is never counted
+    twice). The residual is `project(R·s(t)) − u` (2 values, Huber); the
+    site comes from `facts.lat` / `facts.lon`.
+  - **Param 12 is active only when the bodies span ≥ 4 h or ≥ 2 days** (and
+    ≥ 3 items): `RealCamSolver.clock_gate` returns `MSG_CLOCK` (no track) or
+    `MSG_CLOCK_SHORT` ("confused by a short track"), `force` does not override
+    it, and `solve.last.params.clock_offset_s` / `rec_out.time.clock_offset_s`
+    are written only when it ran. One day of sun ALONE cannot separate the
+    clock from a rotation about the polar axis (σ ≈ 85 s in the selftest):
+    add pairs or a horizon (they pin the rotation), or use a multi-day track.
+  - Bodies count in the focal / curve / principal gates and in the Horn +
+    golden-section init, not in the position gate (no depth at infinity).
+  - **Workspace "Sun & moon" section** (`sun_moon`, `sun_scan`, `sun_cancel`,
+    `sun_progress`, `sun_status`, `sun_items`, `sun_clear`, `solve_clock`):
+    "Scan frames" samples ≤ 120 frames where the current record predicts the
+    sun (else the moon at night) within ±20°, through the frame cache (≤ 2
+    ffmpeg processes), detection on `WorkerThreadPool`; API `scan_sun_moon`,
+    `cancel_scan`, `scan_active`, `sun_state`, `sun_plan`, `clear_scanned_body`.
+    No frame predicted → "The sun never enters this camera's view: use horizon
+    and shadows" and the scan is hidden.
+  - **PNG-folder seam** in `RealCamFrameCache`: a DIRECTORY of `f_<n>.png`
+    given as the video path is read with no ffmpeg / ffprobe (`is_png_folder`,
+    `folder_info`, `folder_signature`; fps 1, the record's `interval_s` times
+    it). A normal file path still goes through ffmpeg; the folder is never
+    modified. Selftest and check use it.
+- **LM details:**
+  - Central differences with Marquardt scaling; IRLS Huber at 2 px. A step is
+    kept only if the robust cost falls.
+  - Steps are refused past a corner's monotonic limit, or for f outside
+    [0.1 W, 20 W] (`rejected_monotone` counts the first kind).
+  - An outlier has norm > max(8 px, 3·1.4826·MAD). It is flagged, never
+    switched off by the solver.
+  - A Jacobi-scaled cond > 1e10 drops params in the order principal → k12 →
+    position → F (listed in `dropped`).
+  - A direction that is still unseen gets a truncated-eigen step and σ = INF,
+    and is listed in `unsolved` (a horizon alone: heading, which is put back
+    at its start).
+  - Init: Horn's rotation plus a log-f golden-section search (25-sample scan,
+    0.3–3 f0), kept only if it beats the record.
+  - Above 10 px RMS the result is `MSG_DID_NOT_FIT`.
+- **Workspace (right column, "Match"):**
+  - Tools: `tool_pair` (a photo click, then the render alone for the world
+    click via `RealCamWorldPick` through the record's camera), `tool_horizon`
+    and `tool_shadow` (base, then tip; `ground_y` is picked at the base and
+    `unix` is stored).
+  - Esc cancels a half item, then stops the tool.
+  - Other controls: `water_level` (pre-filled from `_coast` / `_shoreline`
+    minus `_built_center_elev`), `match_items` (rows `item_<id>` with `on` and
+    `delete`), `solve_focal`, `solve_curve`, `solve_principal`,
+    `solve_position`, `solve_plan` (plan reasons), `solve`, `arrows_x10`,
+    `solve_result`, `solve_drop`, `solve_accept` (ONE undo step) and
+    `solve_discard`.
+  - API: `set_tool`, `solve_now`, `accept_solve`, `discard_solve`,
+    `drop_outliers_and_solve`, `solve_facts`, `last_result`.
+  - Sun azimuth comes from `SolarPosition` at each shadow frame's
+    `RealCamTime.frame_unix`.
+  - The overlay: `set_residuals` draws arrows (green ≤ 2 px, amber ≤ 8 px,
+    red for an outlier), horizon ticks and shadow fans (±3°); `arrow_count()`
+    reports what was drawn.
+  - No new claim was added.
+- **Skyline refinement (slice 6, "Refine on skyline"):** `RealCamSkyline`
+  (`realcam_skyline.gd`, pure) + `RealCamSolver.solve_skyline(rec, {dirs,
+  pyramid}, opts)`. It extends the contract above; the parameter vector is
+  unchanged.
+  - **Real side:** `sky_mask` (top-connected flood fill on a 480-wide copy,
+    Otsu on luminance and blue ratio), `median_masks` (up to 8 frames; the
+    workspace uses the CURRENT frame), `skyline_edge` / `edge_image`,
+    `distance_transform` (exact Felzenszwalb EDT), `dt_pyramid(levels 4)`,
+    bundled by `prepare_real`.
+  - **Sim side:** `RealCamRenderer` mode `MODE_MASK` (magenta BG_COLOR, no
+    fog/sky/RenderStyle, empty `Compositor`, MSAA/TAA off, layers 17 and 19
+    culled: bit 16 is reserved for cloud geometry, bit 18 is the POI labels;
+    the cloud deck lives in the sky shader, which the magenta background
+    replaces, so the sky shader was not touched). `render_mask(far_m)` is a
+    coroutine (UPDATE_ONCE, then DISABLED); the workspace draws it twice,
+    far = the record's and far = `FAR_SPLIT_M` 2000 m. Far skyline pixels become world
+    directions by `sim_skyline_dirs`: only columns whose skyline needs
+    geometry beyond 2000 m count (where the 2000 m render has the same
+    skyline, the near terrain and trees made it and it is skipped). Columns where the sim has open sky but
+    the real picture has a skyline are masked out; the fraction is
+    `masked_out_frac` ("the map ends before the real skyline in N % of the
+    width"), printed in the workspace status.
+  - **Residual** `skyline`: `r_j = DT_level(project(R·d_j))`, bilinear, Cauchy
+    3 px, faded to 0 over `SKY_FADE_PX` 12 px inside the border and 0 outside
+    (a direction rotating out of the picture must not pull the pose). Levels
+    3, 2, 1, 0, each its own LM. Position, principal point and the clock are
+    NEVER active; rotation always, log f / F / k12 by the Solve flags (with
+    their priors).
+  - **Re-render:** the result carries `needs_rerender` when the rotation moved
+    more than `SKY_RERENDER_DEG` 2°; the workspace draws the sim again at the
+    new pose (up to 3 rounds). The pure solver never calls the renderer.
+    Refusals: `MSG_SKY_FEW` (fewer than 20 directions), `MSG_SKY_NO_EDGE`.
+  - **Workspace:** `skyline_refine` (enabled with a picture and a pending
+    solve under 10 px or an accepted one), `skyline_mask_preview`,
+    `skyline_status`; API `refine_skyline()` (coroutine), `skyline_blocked()`,
+    `set_skyline_preview(on)`, `skyline_state()`. The result lands in the same
+    panel (Accept = ONE undo step, Discard). Heavy work is on
+    `WorkerThreadPool`; renders and tree touches stay on the main thread.
+  - **Checks:** `realcam_skyline_selftest.gd` (EXPECTED_CHECKS 63: EDT, flood
+    fill, 1.5° heading + 0.7° roll recovered within 0.05° (0.034° measured),
+    tree-like clutter under 0.1° via Cauchy). The windowed self-match
+    `tools\harness.ps1 -World w6ad922917357 -RunScript
+    res://tools/checks/realcam_skyline_check.gd -Label realcam_skyline
+    -Timeout 900` is WRITTEN, NOT RUN: the mask render has never met a GPU.
+
+```
+# Slice 6, the skyline (offline, EXPECTED_CHECKS 63; needs the --import above):
+Godot.exe.exe --headless --path . --script core/realcam/realcam_skyline_selftest.gd
+Godot.exe.exe --headless --path . --script core/realcam/realcam_selftest.gd   # EXPECTED_CHECKS 289; --import first
+# The solver (offline: pose and lens mirrors, linalg, every residual kind incl. the dip pin, curve F and k12 recovery
+# with outliers, Horn + golden f, horizon-only (heading unsolved), shadow, refusals, monotonicity, priors, determinism,
+# 12 pairs / 7 params < 200 ms). EXPECTED_CHECKS 61:
+Godot.exe.exe --headless --path . --script core/realcam/realcam_solver_selftest.gd
+# Slice 5, the sun / moon track (offline, EXPECTED_CHECKS 59): Gaussian-sun detection within 0.3 px and the clipped
+# refusal, body_dir vs SolarPosition at the fixture site, a 40-frame track solve with a truth fisheye and a 75 s
+# clock error, the clock gate. --import first:
+Godot.exe.exe --headless --path . --script core/realcam/realcam_sky_selftest.gd
+# Self-match with a PNG-folder timelapse of sim frames (WRITTEN, NOT RUN windowed; no footage, frames made and deleted):
+tools\harness.ps1 -World w6ad922917357 -RunScript res://tools/checks/realcam_sky_check.gd -Label realcam_sky -Timeout 900
+# The solve with REAL clicks against the sim rendered through a hidden truth record (written, NOT yet run windowed;
+# optional -UserArgs @("--realcam-pairs=<json>"), never defaulted):
+tools\harness.ps1 -World w6ad922917357 -RunScript res://tools/checks/realcam_solve_check.gd -Label realcam_solve -Timeout 900
+# The workspace with REAL input (written, NOT yet run windowed; optional footage: -UserArgs @("--realcam-video=<file>")):
+tools\harness.ps1 -World w6ad922917357 -RunScript res://tools/checks/realcam_workspace_check.gd -Label realcam_ws -Timeout 900
+tools\harness.ps1 -World w6ad922917357 -RunScript res://tools/checks/realcam_workspace_check.gd -Label realcam_ws_720 -UserArgs @("--window-size=1280x720") -Timeout 900
+tools\harness.ps1 -World w6ad922917357 -RunScript res://tools/checks/realcam_render_check.gd -Label realcam_render -Timeout 900
+tools\harness.ps1 -World w6ad922917357 -RunScript res://tools/checks/realcam_render_check.gd -Label realcam_render_720 -UserArgs @("--window-size=1280x720") -Timeout 900
+# The cube render (slice 7; written, NOT yet run windowed):
+tools\harness.ps1 -World w6ad922917357 -RunScript res://tools/checks/realcam_cube_check.gd -Label realcam_cube -Timeout 900
+```
+
 ## Validation (run before every commit)
 
 ### Harness rules (user, 2026-10-12): read before running ANY windowed capture
@@ -9005,6 +9379,8 @@ legacy `pv_array` rack has "Open in Solar designer…", which converts it
   by hand (parts are picked and listed, not edited).
 
 ## Globe mode (core/globe/ + scenes/ui/globe/, 2026-11-05)
+
+**Sea ice (F-050, slice 2b, 2026-12-10):** `core/globe/sea_ice.gdshaderinc` (included by `globe_surface.gdshader`) draws NSIDC's monthly concentration read straight off the NATIVE polar grids in `core/globe/data/sea_ice/` (texture = `GlobeSeaIce.pair_image`, rebuilt only when the month pair changes); the "Sea ice" check in the Weather row (`ui_prefs.cfg [globe] sea_ice`, off while Satellite is on) and the hover line use `GlobeSeaIce`; slice 3 is the look (soft edge, leads, colour, coast); check: `tools/checks/sea_ice_check.gd`.
 
 Plan: `~/.claude/plans/i-have-been-playing-abstract-frost.md`; spike notes
 `plans/GLOBE_SPIKES.md`. A native 3D Earth for picking places and global

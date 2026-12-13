@@ -220,6 +220,7 @@ var _sim_load_host: Node = null
 
 ## ResourceFlowEngine — reversible multi-resource tank simulation.
 var _resource_flow: RefCounted = null
+var _sealed_atmosphere: SealedAtmosphere = null
 ## NPC population host (one engine per pop-driven habitat; ambient-ticked).
 var _npc_population: NpcPopulationBridge = null
 ## Site Plan provider callables are installed once; see _wire_npc_providers.
@@ -531,6 +532,9 @@ var _autosave_suspended: bool = false
 var _tutorial_director: Node = null
 ## Set by ChallengeBakeEngine while it owns the flow engine (bake/playback).
 var _ambient_flow_suspended: bool = false
+## A climelapse with "Show people" steps the population itself. The ambient
+## tick must not also step it, or the shot's hours would be written into the world.
+var _people_tick_suspended: bool = false
 var _first_load_layout_done: bool = false
 var _fit_deferred_pending: bool = false
 var _checking_voltage: bool = false
@@ -675,6 +679,8 @@ func _exit_tree() -> void:
 func _init_resource_flow() -> void:
 	if _resource_flow == null:
 		_resource_flow = _RESOURCE_FLOW_SCRIPT.new()
+		# F-053 3b: the cabin-air delegate (held here: a Callable does not keep it alive).
+		_sealed_atmosphere = SealedAtmosphere.attach_to(_resource_flow as ResourceFlowEngine)
 	if _resource_flow != null and _resource_flow.has_method("setup"):
 		_resource_flow.call("setup", model, self)
 	if _resource_flow != null and _resource_flow.has_signal("tank_overflow_changed") \
@@ -4168,7 +4174,7 @@ func _on_site_background_clicked(screen_pos: Vector2) -> void:
 				if loader.has_method("pick_veg_area_at_world") else {"valid": false}
 		if bool(vpick.get("valid", false)):
 			var kind := str(vpick.get("kind", ""))
-			if kind in ["grass_field", "orchard", "vineyard", "park", "grass_lawn"] \
+			if kind in ["grass_field", "farmland", "orchard", "vineyard", "park", "grass_lawn"] \
 					or kind.begins_with("grass"):
 				var vidx := int(vpick.get("area_idx", -1))
 				if loader.has_method("add_veg_area_plant_to_graph"):
@@ -10728,6 +10734,24 @@ func _schedule_pond_twin_push() -> void:
 	_pond_twin_push_timer.start()
 
 
+## F-054 phase 2: drop the food-forest node of a stand tag (an undone Plant that
+## left no food trees). Only a food_forest plant goes; the trees are not touched.
+func remove_imported_food_stand(tag: String) -> bool:
+	if model == null or tag.is_empty():
+		return false
+	for it in model.items:
+		if not (it is Dictionary) or str((it as Dictionary).get("type", "")) != "plant":
+			continue
+		var sp: Dictionary = (it as Dictionary).get("specs", {})
+		if str(sp.get("osm_tag", "")) == tag and bool(sp.get("food_forest", false)):
+			model.remove_item(str((it as Dictionary).get("id", "")))
+			_schedule_graph_autosave()
+			_autosave_pending = true
+			_flush_graph_autosave()
+			return true
+	return false
+
+
 ## Import an OSM field / orchard / vineyard as a plant bed. Idempotent per tag.
 func add_imported_plant(payload: Dictionary) -> bool:
 	if model == null:
@@ -10735,6 +10759,7 @@ func add_imported_plant(payload: Dictionary) -> bool:
 	var tag := str(payload.get("osm_tag", ""))
 	if tag.is_empty():
 		return false
+	var prev_planted: Array = []
 	for it in model.items:
 		if not (it is Dictionary):
 			continue
@@ -10742,6 +10767,9 @@ func add_imported_plant(payload: Dictionary) -> bool:
 		if str((it as Dictionary).get("type", "")) != "plant":
 			continue
 		if str(specs0.get("osm_tag", "")) == tag:
+			var pp: Variant = specs0.get("planted_ids", [])
+			if pp is Array:
+				prev_planted = (pp as Array).duplicate()
 			model.remove_item(str((it as Dictionary).get("id", "")))
 			break
 	var centroid: Vector2 = payload.get("centroid", Vector2.ZERO) as Vector2
@@ -10776,19 +10804,34 @@ func add_imported_plant(payload: Dictionary) -> bool:
 	}
 	# Phase 10 food forest: perennials that yield inside a harvest window rather
 	# than photosynthesising a crop hour by hour. ResourceFlowEngine._process_plant
-	# takes a different branch when food_forest is set.
-	var food: Variant = payload.get("food", {})
-	if food is Dictionary and float((food as Dictionary).get("kg_per_year", 0.0)) > 0.0:
-		var fsum: Dictionary = food
-		specs["food_forest"] = true
-		specs["food_trees"] = int(fsum.get("trees", 0))
-		specs["food_kg_per_year"] = float(fsum.get("kg_per_year", 0.0))
-		specs["food_kcal_per_kg"] = float(fsum.get("kcal_per_kg", 0.0))
-		specs["food_kcal_per_year"] = float(fsum.get("kcal_per_year", 0.0))
-		specs["harvest_start_doy"] = int(fsum.get("harvest_start_doy", 1))
-		specs["harvest_end_doy"] = int(fsum.get("harvest_end_doy", 365))
-		specs["food_dominant"] = str(fsum.get("dominant", ""))
-		specs["food_species"] = (fsum.get("species_counts", {}) as Dictionary).duplicate()
+	# takes a different branch when food_forest is set. F-054 phase 2: FoodStand
+	# is the ONE builder of those keys (import, Mark and Plant all call it); this
+	# only merges what the payload already computed.
+	var food_specs: Variant = payload.get("food_specs", {})
+	if food_specs is Dictionary and FoodStand.has_stand(food_specs as Dictionary):
+		for fk in (food_specs as Dictionary):
+			if str(fk) == "label" or str(fk) == "osm_tag":
+				continue
+			var fv: Variant = (food_specs as Dictionary)[fk]
+			specs[fk] = (fv as Dictionary).duplicate() if fv is Dictionary else fv
+		# The trees a Plant action appended stay with the stand across a re-mark
+		# or a re-import (the node is replaced by tag); an undo names what to drop.
+		var planted: Array = []
+		for pid in prev_planted:
+			planted.append(str(pid))
+		for pid in payload.get("planted_ids", []):
+			if str(pid) not in planted:
+				planted.append(str(pid))
+		for pid in payload.get("unplanted_ids", []):
+			planted.erase(str(pid))
+		if not planted.is_empty():
+			specs["planted_ids"] = planted
+	# F-054 phase 6: a crop on a flat field (FieldCrop.payload). Merged last, so a
+	# farmland polygon is never a food forest, even with trees planted in it.
+	var field_specs: Variant = payload.get("field_specs", {})
+	if field_specs is Dictionary and not (field_specs as Dictionary).is_empty():
+		specs.merge(field_specs as Dictionary, true)
+		specs.erase("food_forest")
 	model.add_item({
 		"id": model.generate_item_id(),
 		"type": "plant",
@@ -15031,7 +15074,7 @@ func _build_review_modal() -> Control:
 	var chs: Dictionary = cm.get("channels", {}) as Dictionary
 	var closure_rows: Array = [
 		["Puzzle Score", "%.0f" % float(cm.get("score", 0.0)), C_PRIMARY],
-		["Mean Closure", "%.0f%%" % (float(cm.get("mean_closure_pct", 0.0)) * 100.0), C_TEXT_S],
+		[I18n.t("Endurance"), EnduranceText.summary(cm), C_TEXT_S],
 		["Autonomy", I18n.f("{autonomy_person_days} person-days", {"autonomy_person_days": "%.1f" % (float(cm.get("autonomy_person_days", 0.0)))}), C_TEXT_S],
 	]
 	for nk: String in ["energy", "water", "food", "waste"]:
@@ -15045,6 +15088,11 @@ func _build_review_modal() -> Control:
 				I18n.f("{closure_pct}% closed · {autonomy_days} d autonomy", {"closure_pct": "%.0f" % (float(ch.get("closure_pct", 0.0)) * 100.0), "autonomy_days": "%.1f" % (float(ch.get("autonomy_days", 0.0)))}),
 				_CLOSURE_METRICS_SCRIPT.status_color(st),
 			])
+	if chs.has("atmosphere"):
+		var atm_status := str((chs["atmosphere"] as Dictionary).get("status", "idle"))
+		closure_rows.append([I18n.t("Atmosphere"), EnduranceText.atmosphere_row(cm),
+			_CLOSURE_METRICS_SCRIPT.status_color(atm_status)])
+	closure_rows.append(["Mean Closure", "%.0f%%" % (float(cm.get("mean_closure_pct", 0.0)) * 100.0), C_TEXT_S])
 	outer_vbox.add_child(_rv_section("🔁  CLOSURE METRICS", closure_rows))
 
 	outer_vbox.add_child(_rv_section("🏗  SYSTEM DESIGN", [
@@ -15919,6 +15967,10 @@ func set_ambient_flow_suspended(on: bool) -> void:
 	_ambient_flow_suspended = on
 
 
+func set_people_tick_suspended(on: bool) -> void:
+	_people_tick_suspended = on
+
+
 func resource_flow_engine() -> RefCounted:
 	return _resource_flow
 
@@ -16525,7 +16577,11 @@ func _tick_resource_flow_ambient(delta: float) -> void:
 		_wire_npc_providers()
 	var npcs_on := npcs_enabled()
 	var pop_abs_h := _npc_population.last_abs_h()
-	if npcs_on:
+	if npcs_on and _people_tick_suspended:
+		_npcs_suspended = false
+		_ensure_npc_host()
+		_ensure_crowd_renderer()
+	elif npcs_on:
 		_npcs_suspended = false
 		# Focus follows the player: the bridge promotes the camp the camera is
 		# in to the full engine and runs every other camp as a light crowd.
@@ -18423,10 +18479,62 @@ func compute_closure_metrics() -> Dictionary:
 		var et: Variant = _solar_ui.get("energy_timeline")
 		if et is RefCounted:
 			etl = et as RefCounted
-	_closure_memo = _CLOSURE_METRICS_SCRIPT.compute(model, _resource_flow, etl, abs_h)
+	_closure_memo = _CLOSURE_METRICS_SCRIPT.compute(model, _resource_flow, etl, abs_h,
+			_CLOSURE_METRICS_SCRIPT.WINDOW_HOURS, _CLOSURE_METRICS_SCRIPT.BATTERY_ROUND_TRIP_EFF,
+			_closure_opts())
 	_closure_memo_ms = now_ms
 	_closure_memo_key = key
 	return _closure_memo.duplicate(true)
+
+
+## The facts ClosureMetrics.compute takes from the world (F-053 3b), each left OUT
+## when the game does not have it (the grade then stays an estimate and wells stay
+## fully renewable; nothing is invented):
+## - energy_import_allowed: the active challenge's allow_energy_import (none = false);
+## - bad_week: ArchiveClimate.bad_week over the loaded weather archive (driest /
+##   darkest / calmest 7 days, the scan the challenge's driest-week start makes);
+## - site: SoiService.area_m2() with ArchiveClimate.site_facts (annual precipitation
+##   and the aridity index P / PET from the same archive).
+## The archive scan is cached on WeatherService.data_rev and the SoI area.
+var _climate_rev := -1
+var _climate_area := -1.0
+var _climate_bw: Dictionary = {}
+var _climate_site: Dictionary = {}
+
+
+func _closure_opts() -> Dictionary:
+	var opts := {"energy_import_allowed": false}
+	var tree := get_tree()
+	if tree == null:
+		return opts
+	var runner: Node = tree.get_first_node_in_group("challenge_runner")
+	if runner != null and runner.has_method("active_def") and runner.has_method("is_active") \
+			and bool(runner.call("is_active")):
+		var def: Variant = runner.call("active_def")
+		if def != null:
+			opts["energy_import_allowed"] = bool((def as Object).get("allow_energy_import"))
+	var ws: Node = tree.root.get_node_or_null("WeatherService")
+	if ws == null or not ws.has_method("climate_series"):
+		return opts
+	var soi: Node = tree.root.get_node_or_null("SoiService")
+	var area := float(soi.call("area_m2")) if soi != null and soi.has_method("area_m2") else 0.0
+	var rev := int(ws.get("data_rev"))
+	if rev != _climate_rev or not is_equal_approx(area, _climate_area):
+		var series: Dictionary = ws.call("climate_series")
+		_climate_bw = ArchiveClimate.bad_week(series)
+		_climate_site = ArchiveClimate.site_facts(series, area)
+		_climate_rev = rev
+		_climate_area = area
+	if not _climate_bw.is_empty():
+		opts["bad_week"] = _climate_bw
+	if not _climate_site.is_empty():
+		opts["site"] = _climate_site
+	return opts
+
+
+## The same facts for the inspector (Well Pump recharge, the seal's endurance).
+func closure_opts() -> Dictionary:
+	return _closure_opts()
 
 
 ## Idempotent puzzle starter (habitat + tanks + SoI catchments). Called on challenge start.
@@ -18464,7 +18572,7 @@ func _refresh_closure_telemetry() -> void:
 	_HIGH_SCORE_STORE_SCRIPT.record_if_best(lat, lon, "", float(m.get("score", 0.0)), {
 		"mean_closure_pct": float(m.get("mean_closure_pct", 0.0)),
 		"autonomy_person_days": float(m.get("autonomy_person_days", 0.0)),
-	})
+	}.merged(EnduranceGrade.record_fields(m)))
 	# (The dashboard refreshes on its own cadence and reads the same memoised
 	# metrics; forcing it here re-ran its whole refresh — stores, settlement,
 	# balance — once a second on top of that.)

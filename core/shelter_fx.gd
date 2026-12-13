@@ -61,17 +61,23 @@ func _process(delta: float) -> void:
 
 func _probe_now() -> Dictionary:
 	if not override.is_empty():
-		return override
+		var o := override.duplicate()
+		if not o.has("class"):
+			o["class"] = Shelter.class_from_probe(o)
+		return o
 	var vp := get_viewport()
 	var cam := vp.get_camera_3d() if vp != null else null
 	if cam == null:
-		return {"covered": 0.0, "enclosed": 0.0, "source": "", "box": {}}
+		return {"covered": 0.0, "enclosed": 0.0, "source": "", "box": {}, "class": Shelter.CLASS_OPEN}
 	var exclude: Array = []
 	var main := get_parent()
 	var player: Node = main.get_node_or_null("Player") if main != null else null
 	if player is CollisionObject3D:
 		exclude.append((player as CollisionObject3D).get_rid())
-	return Shelter.probe(self, cam.global_position, exclude)
+	# One probe serves the sound/fog readers and the class (no second set of rays).
+	var p := Shelter.probe(self, cam.global_position, exclude)
+	p["class"] = str(Shelter.at_probed(self, cam.global_position, p)["class"])
+	return p
 
 
 func _update_clear() -> void:
@@ -90,6 +96,14 @@ func _update_clear() -> void:
 ## The eased shelter at the camera: {covered, enclosed, source}.
 func state() -> Dictionary:
 	return {"covered": _covered, "enclosed": _enclosed, "source": str(_raw.get("source", ""))}
+
+
+## The protection class at the camera (open / covered / enclosed / ...) and
+## its seven factors + ground_coupled, from the last probe (Shelter.protection).
+## Not eased: a class is a state, not a blend. Readers that want a word for the
+## player (open / covered / indoors) map this id.
+func protection() -> Dictionary:
+	return Shelter.protection(str(_raw.get("class", Shelter.CLASS_OPEN)))
 
 
 ## What passes at the camera right now (Shelter.gains of the eased state).

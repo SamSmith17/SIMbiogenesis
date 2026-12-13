@@ -17,6 +17,8 @@ extends RefCounted
 ##                night (15°/h of arc, the sky's own rate), closes at dawn
 ##   follow       the camera keeps the sun / moon centred, or turns with the
 ##                sky so the stars hold still on screen
+##   people       ClimelapsePeople: draw the community for the shot camera and
+##                step them through the video's hours (off: the place on its own)
 ## Everything it changes is put back by end(), on every exit path.
 
 const TRAIL_DARK_ALT_DEG := -6.0     # trails open below civil twilight
@@ -33,6 +35,8 @@ var _ana_day := -1        # analemma day the clock is on (-1 = before the first)
 var _ana_h := NAN         # the instant that day shows
 var _step_s := -1.0       # the video seconds of the last frame (under 0 = not the next one)
 var _cloud_vt := NAN      # the video second the clouds are at (NAN = not started)
+var _placed_h := NAN      # the absolute hour place() / place_at() just set
+var _people: ClimelapsePeople = null
 ## A step longer than this is a scrub: the sky of that instant at once.
 const CLOUD_SCRUB_S := 1.0
 
@@ -57,6 +61,9 @@ func begin(main: Node) -> void:
 	_ana_day = -1
 	_ana_h = NAN
 	_cloud_vt = NAN
+	_placed_h = NAN
+	_people = ClimelapsePeople.new(opts)
+	_people.begin(main)
 	if main == null:
 		return
 	if "cloud_video" in main:
@@ -163,11 +170,14 @@ func restart(main: Node) -> void:
 	_ana_day = -1
 	_ana_h = NAN
 	_cloud_vt = NAN
+	if _people != null:
+		_people.rewind()
 	if analemma() > 0 and main != null and main.has_method("analemma_export_begin"):
 		main.call("analemma_export_begin", float(opts.get("start_abs", 0.0)), analemma() - 1)
 
 
 func _after_place(main: Node, abs_h: float, step_s: float) -> void:
+	_placed_h = abs_h
 	# The weather's cover for THIS instant, then the deck on its way to it.
 	var solar: Node = main.get_node_or_null("UILayer/SolarUI") if main != null else null
 	if solar != null and solar.has_method("refresh_sky_now") and step_s != 0.0:
@@ -186,6 +196,13 @@ func _after_place(main: Node, abs_h: float, step_s: float) -> void:
 	_night_start = float(st["night_start"])
 	ss.star_trails = float(st["trails"])
 	ss.star_trail_length = float(st["length"])
+
+
+## The community for this frame, once the camera is posed. place() has already
+## put the clock at the frame's hour.
+func place_people(main: Node, cam: Camera3D) -> void:
+	if _people != null:
+		_people.step(main, _placed_h, cam)
 
 
 ## The camera for this instant: the keyed / locked pose, turned to follow.
@@ -214,6 +231,9 @@ func camera_pose(main: Node, base: Dictionary) -> Dictionary:
 
 
 func end(main: Node) -> void:
+	if _people != null:
+		_people.end(main)
+		_people = null
 	if main == null or not is_instance_valid(main):
 		_prev = {}
 		return

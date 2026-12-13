@@ -1088,6 +1088,9 @@ var netlab_ui : Control = null
 const NETLAB_MODAL_SCRIPT := preload( "res://scenes/ui/netlab_modal.gd" )
 var displaylab_ui : Control = null
 const DISPLAYLAB_MODAL_SCRIPT := preload( "res://scenes/ui/displaylab_modal.gd" )
+## The real camera workspace (F-052, scenes/ui/realcam/realcam_workspace.gd).
+var realcam_ui : Control = null
+const REALCAM_WORKSPACE_SCRIPT := preload( "res://scenes/ui/realcam/realcam_workspace.gd" )
 var material_library_ui : Control = null
 const MATERIAL_LIBRARY_MODAL_SCRIPT := preload( "res://scenes/ui/material_library_modal.gd" )
 const NPC_ANIM_EDITOR_SCRIPT := preload( "res://scenes/ui/npc_anim_editor.gd" )
@@ -6239,6 +6242,39 @@ func open_displaylab( opts: Dictionary = {} ) -> Control :
 		return null
 	displaylab_ui.call( "open", opts )
 	return displaylab_ui
+
+
+## The real camera workspace (scenes/ui/realcam/realcam_workspace.gd), on its
+## own CanvasLayer at LAYER_MODAL + 1, like the Display Lab.
+func _setup_realcam_ui() -> void :
+	var ui_layer := get_node_or_null( "UILayer" )
+	if ui_layer == null :
+		return
+	var existing_layer := ui_layer.get_node_or_null( "RealCamLayer" )
+	if existing_layer != null :
+		realcam_ui = existing_layer.get_node_or_null( "RealCamWorkspace" ) as Control
+		return
+	var layer := CanvasLayer.new()
+	layer.name = "RealCamLayer"
+	layer.layer = UITheme.LAYER_MODAL + 1
+	ui_layer.add_child( layer )
+	var ui := Control.new()
+	ui.name = "RealCamWorkspace"
+	ui.set_anchors_and_offsets_preset( Control.PRESET_FULL_RECT )
+	ui.set_script( REALCAM_WORKSPACE_SCRIPT )
+	layer.add_child( ui )
+	realcam_ui = ui
+
+
+## Open the real camera workspace. opts: {camera_id, closed: Callable(camera_id: String)}.
+## Returns the workspace, or null when it could not be made (no world).
+func open_realcam( opts: Dictionary = {} ) -> Control :
+	if not is_instance_valid( realcam_ui ) :
+		_setup_realcam_ui()
+	if not is_instance_valid( realcam_ui ) :
+		return null
+	realcam_ui.call( "open", opts )
+	return realcam_ui
 
 
 func _setup_material_library_ui() -> void :

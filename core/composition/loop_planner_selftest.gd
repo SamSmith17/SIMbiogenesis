@@ -5,7 +5,7 @@ extends SceneTree
 ##   Godot --headless --path . --script core/composition/loop_planner_selftest.gd
 ## Carries EXPECTED_CHECKS.
 
-const EXPECTED_CHECKS := 28
+const EXPECTED_CHECKS := 37
 
 var _checks := 0
 var _fails := 0
@@ -41,6 +41,7 @@ func _initialize() -> void:
 	_test_synthetic()
 	_test_real_library()
 	_test_scope()
+	_test_f053_brine()
 	if _checks != EXPECTED_CHECKS:
 		_fails += 1
 		push_error("FAIL: check count drifted — expected %d, ran %d (a runtime error aborted a test function?)" % [EXPECTED_CHECKS, _checks])
@@ -162,6 +163,63 @@ func _test_real_library() -> void:
 	var pet := LoopPlanner.plan(lib, "pet_waste", "sink", 1.0, ctx)
 	_check("pet_waste: a plan exists (the shredding class or a machine)", not pet.is_empty(),
 		str(pet.map(func(x): return _labels(x))))
+
+
+## F-053 slice 1: brine is no longer a dead end, salt and struvite are kept
+## products with their own stores.
+func _test_f053_brine() -> void:
+	_check("TERMINAL: salt and struvite have their stores, brine has none",
+		LoopPlanner.TERMINAL.get("salt", "") == "Salt Store (crystal)" and LoopPlanner.TERMINAL.get("struvite", "") == "Struvite Store"
+		and not LoopPlanner.TERMINAL.has("brine"), str(LoopPlanner.TERMINAL))
+	var stores_ok := true
+	for k in LoopPlanner.TERMINAL.keys():
+		var sp := ComponentPresets.find_preset_by_label(str(LoopPlanner.TERMINAL[k]))
+		if sp.is_empty() or str((sp.get("specs", {}) as Dictionary).get("resource_kind", "")) != str(k):
+			stores_ok = false
+	_check("… and each store preset exists and holds that kind", stores_ok)
+	_check("BENIGN now has salt and struvite", LoopPlanner.BENIGN.has("salt") and LoopPlanner.BENIGN.has("struvite"))
+	var ctx := {"used": {"water": true, "food": true}, "made": {"irrigation_water": true}, "stocked": {}, "sinks": {}}
+	# The game's whole library (machines, recipes and classes): a brine sink
+	# still has plans. (A class costs no capital, so at brine's tiny flows it
+	# outranks the machines: the tests below use the machines alone.)
+	var bp_all := LoopPlanner.plan(LoopPlanner.library(), "brine", "sink", 0.05, ctx)
+	_check("an open brine sink has plans in the game's full library", not bp_all.is_empty())
+	# The two real presets alone: crystallizer first, its bittern on to the
+	# bed (which takes brine + the reclaimed water the scope makes).
+	var two: Array = []
+	for pl_label in ["Solar Crystallizer (covered pan)", "Salicornia Bed (50 m², brine + reclaimed water)"]:
+		var pp := ComponentPresets.find_preset_by_label(pl_label)
+		if not pp.is_empty():
+			two.append(pp)
+	_check("both machines are library presets", two.size() == 2)
+	var bp := LoopPlanner.plan(LoopPlanner.build_library(two, [], false), "brine", "sink", 0.05, ctx)
+	var chain := false
+	var crystal_first := false
+	for pl in bp:
+		var labs := _labels(pl)
+		if labs.has("Solar Crystallizer (covered pan)") and labs.has("Salicornia Bed (50 m², brine + reclaimed water)") \
+				and (pl["steps"] as Array).size() == 2:
+			chain = true
+		if not labs.is_empty() and labs[0] == "Solar Crystallizer (covered pan)":
+			crystal_first = true
+	_check("machines alone: the crystallizer, then the salicornia bed on its bittern, in two steps", chain,
+		str(bp.map(func(x): return _labels(x))))
+	_check("… and every plan starts at the crystallizer", crystal_first)
+	# A scope whose crystallizer makes salt: salt is not a leftover, brine is.
+	var m := GraphModel.new()
+	m.add_item({"id": "cry", "type": "processor", "specs": {"inputs": [{"kind": "seawater", "rate": 1.0}],
+		"outputs": [{"kind": "salt", "rate": 0.0045}, {"kind": "brine", "rate": 0.04}]}})
+	var by: Dictionary = {}
+	for o in LoopPlanner.find_open(m, "root")["open"]:
+		by[str(o["kind"]) + ":" + str(o["side"])] = o
+	_check("open: an unwired salt output is not an open loop, brine still is", not by.has("salt:sink") and by.has("brine:sink"), str(by.keys()))
+	var m2 := GraphModel.new()
+	m2.add_item({"id": "set", "type": "processor", "specs": {"inputs": [{"kind": "urine", "rate": 1.0}],
+		"outputs": [{"kind": "struvite", "rate": 0.0044}]}})
+	var by2: Dictionary = {}
+	for o2 in LoopPlanner.find_open(m2, "root")["open"]:
+		by2[str(o2["kind"]) + ":" + str(o2["side"])] = o2
+	_check("open: struvite is a kept product, not an open sink", not by2.has("struvite:sink"), str(by2.keys()))
 
 
 func _test_scope() -> void:

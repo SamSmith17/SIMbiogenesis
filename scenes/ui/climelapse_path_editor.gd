@@ -300,6 +300,9 @@ func _build_ui() -> void:
 	pb.add_child(_smooth_chk)
 	_path_lbl = _label(pb, "")
 	_path_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_button(pb, I18n.t("Match a real camera…"),
+		I18n.t("Open the camera workspace: lay a photo or video of this place over the world and line the view up with it (a real camera's record, not a keyframe)"),
+		_on_match_real_camera)
 
 	_hint_lbl = Label.new()
 	_hint_lbl.add_theme_font_size_override("font_size", UITheme.FONT_XS)
@@ -369,6 +372,14 @@ func _spin(parent: Control, lo: float, hi: float, step: float, suffix: String, t
 	sb.value_changed.connect(func(_v: float) -> void: _on_fields_changed())
 	parent.add_child(sb)
 	return sb
+
+
+## "Match a real camera…": the camera workspace over the world (Main.open_realcam).
+## The editor stays as it is; the workspace is a modal above it.
+func _on_match_real_camera() -> void:
+	_resolve_main()
+	if _main != null and _main.has_method("open_realcam"):
+		_main.call("open_realcam", {})
 
 
 func _hint(text: String) -> void:

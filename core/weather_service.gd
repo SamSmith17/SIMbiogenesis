@@ -39,6 +39,8 @@ signal forecast_data_ready(latitude: float, longitude: float)
 signal forecast_fetch_failed(reason: String)
 ## Emitted when the per-day-of-year temperature record book is ready.
 signal records_ready(latitude: float, longitude: float)
+## Emitted when a records fetch failed (HTTP, network, or unparseable body).
+signal records_failed(latitude: float, longitude: float, http_code: int, reason: String)
 signal generation_progress(year: int, month: int, frac: float)
 signal generation_complete(years: Array)
 signal training_archives_ready(latitude: float, longitude: float)
@@ -255,6 +257,12 @@ var _records: Dictionary = {}
 var _records_lat: float = NAN
 var _records_lon: float = NAN
 var _records_fetch_year: int = 0   # calendar year at last successful fetch
+var _records_want_lat: float = NAN
+var _records_want_lon: float = NAN
+## True after a successful HTTP body that contained no usable daily rows.
+var _records_no_data: bool = false
+var _records_no_data_lat: float = NAN
+var _records_no_data_lon: float = NAN
 
 var _main_node:   Node  = null
 var _poll_acc:    float = 0.0
@@ -429,6 +437,7 @@ func _refresh_weather_datasets(lat: float, lon: float, raw_year: int) -> void:
 	if _clock_near_present(raw_year):
 		ensure_forecast_fresh(lat, lon)
 		ensure_current_year_archive(lat, lon)
+	_try_fetch_records()
 
 
 ## True in the current calendar year, and within the forecast window's reach of
@@ -495,6 +504,11 @@ func _note_site(lat: float, lon: float) -> void:
 		_records = {}
 		_records_lat = NAN
 		_records_lon = NAN
+		_records_want_lat = NAN
+		_records_want_lon = NAN
+		_records_no_data = false
+		_records_no_data_lat = NAN
+		_records_no_data_lon = NAN
 	if first:
 		return
 	if not _near(lat, lon, _gen_lat, _gen_lon):
@@ -825,6 +839,7 @@ func _on_request_completed(result: int, response_code: int,
 	if f != null:
 		f.store_string(text)
 		f.close()
+	_try_fetch_records()
 	if here:
 		weather_data_ready.emit(lat, lon, year)
 
@@ -892,6 +907,7 @@ func _on_forecast_request_completed(result: int, response_code: int,
 	_note_worked("forecast")
 	_write_forecast_cache(text, lat, lon)
 	forecast_data_ready.emit(lat, lon)
+	_try_fetch_records()
 
 
 ## Parse an Open-Meteo forecast response (hourly, timezone=auto) into the
@@ -1159,6 +1175,22 @@ func full_year_of(lat: float, lon: float) -> int:
 ## dataset _read picks (see the top of this file). NAN when there is none.
 func sample(var_name: String, month: int, day: int, hour: float, year: int = 0) -> float:
 	return _read(var_name, month, day, hour, year)
+
+
+## The archive year in memory, hour by hour, for WorstWeek (the Site Report's
+## "Worst weeks" card): {year, shortwave_radiation, wind_speed_10m,
+## temperature_2m, cloud_cover}. The arrays are copies. Empty when no archive
+## year is loaded, or it lacks one of the four. Read only: starts no fetch.
+func loaded_year_series() -> Dictionary:
+	if not has_data() or _series.is_empty():
+		return {}
+	var out := {"year": _data_year}
+	for k in ["shortwave_radiation", "wind_speed_10m", "temperature_2m", "cloud_cover"]:
+		var arr: PackedFloat32Array = _series.get(k, PackedFloat32Array())
+		if arr.is_empty():
+			return {}
+		out[k] = arr.duplicate()
+	return out
 
 
 ## The year an accessor means by 0: the clock's, live. _sim_year is only polled
@@ -1495,6 +1527,17 @@ static func month_day_from_doy0(doy: int, leap: bool) -> Vector2i:
 	return Vector2i(month, day)
 
 
+## The loaded archive's hourly arrays that SiteClimate reads (shared, not copied:
+## a PackedFloat32Array is copy-on-write). {} when nothing is loaded.
+func climate_series() -> Dictionary:
+	var out := {}
+	for k in ["precipitation", "temperature_2m", "shortwave_radiation", "wind_speed_10m"]:
+		var arr: Variant = _series.get(k, null)
+		if arr is PackedFloat32Array:
+			out[k] = arr
+	return out
+
+
 ## The 7-day stretch of the loaded archive with the least precipitation.
 ## {month, day, hour, mm}, or {} when no precipitation series is loaded.
 func driest_week() -> Dictionary:
@@ -1814,6 +1857,7 @@ func _on_current_year_completed(result: int, response_code: int,
 		f.store_string(JSON.stringify({"fetched_unix": _cy_fetched_unix, "response_text": text}))
 		f.close()
 	current_year_archive_ready.emit(_cy_lat, _cy_lon, _cy_year)
+	_try_fetch_records()
 
 
 ## ---------------------------------------------------------------------------
@@ -2748,15 +2792,56 @@ static func _gen_cache_path_for(year: int, lat: float, lon: float, seed: int, sc
 ## ---------------------------------------------------------------------------
 
 func request_records(lat: float, lon: float) -> void:
-	if _fetching_records:
+	_records_want_lat = lat
+	_records_want_lon = lon
+	if _near(lat, lon, _records_lat, _records_lon) and has_records():
+		_records_want_lat = NAN
+		_records_want_lon = NAN
+		records_ready.emit.call_deferred(lat, lon)
 		return
 	var cache_path := _records_cache_path(lat, lon)
 	var text := _read_cache_text(cache_path)
 	if not text.is_empty():
 		if _load_records_cache(text, lat, lon):
+			_records_want_lat = NAN
+			_records_want_lon = NAN
+			_records_no_data = false
 			records_ready.emit.call_deferred(lat, lon)
 			return
 	_delete_cache_file(cache_path)
+	if not _may_try("records"):
+		return
+	_try_fetch_records()
+
+
+func _records_deferred_by_weather() -> bool:
+	if _fetching or _fetching_forecast or _fetching_cy:
+		return true
+	if not is_inside_tree():
+		return false
+	var cps := _get_climate_svc()
+	if cps != null and cps.has_method("is_fetching") and bool(cps.call("is_fetching")):
+		return true
+	return false
+
+
+func _try_fetch_records() -> void:
+	if not is_finite(_records_want_lat) or not is_finite(_records_want_lon):
+		return
+	var lat := _records_want_lat
+	var lon := _records_want_lon
+	if not _is_for_site(lat, lon):
+		return
+	if _fetching_records or has_records() or _records_no_data:
+		return
+	if not _may_try("records"):
+		return
+	if _records_deferred_by_weather():
+		return
+	_start_records_network_fetch(lat, lon)
+
+
+func _start_records_network_fetch(lat: float, lon: float) -> void:
 	_ensure_http_records()
 	var end_year := effective_year(_current_calendar_year())
 	var url := "%s?latitude=%.4f&longitude=%.4f&start_date=1940-01-01&end_date=%d-12-31&daily=%s&timezone=auto" \
@@ -2764,6 +2849,8 @@ func request_records(lat: float, lon: float) -> void:
 	var err := ERR_UNAVAILABLE if SimkitMode.blocks("forecast") else _http_records.request(url)
 	if err != OK:
 		_fetching_records = false
+		_note_failed("records")
+		records_failed.emit(lat, lon, 0, "HTTPRequest error %d" % err)
 		return
 	_fetching_records = true
 	set_meta("pending_records", {"lat": lat, "lon": lon})
@@ -2776,14 +2863,35 @@ func _on_records_request_completed(result: int, response_code: int,
 	var lat := float(pending.get("lat", 0.0))
 	var lon := float(pending.get("lon", 0.0))
 	if not _is_for_site(lat, lon):
+		_try_fetch_records()
 		return
 	if result != HTTPRequest.RESULT_SUCCESS or response_code != 200:
 		push_warning("WeatherService: records fetch failed (result %d, HTTP %d)" % [result, response_code])
+		_note_failed("records", response_code)
+		records_failed.emit(lat, lon, response_code,
+			"fetch failed (result %d, HTTP %d)" % [result, response_code])
+		_try_fetch_records()
 		return
 	var text := body.get_string_from_utf8()
 	if not parse_records_json(text, lat, lon):
 		push_warning("WeatherService: unparseable records response")
+		if text.is_empty() or _records_response_empty(text):
+			_records_no_data = true
+			_records_no_data_lat = lat
+			_records_no_data_lon = lon
+			_records_want_lat = NAN
+			_records_want_lon = NAN
+			_note_worked("records")
+			records_failed.emit(lat, lon, response_code, "empty records response")
+		else:
+			_note_failed("records", response_code)
+			records_failed.emit(lat, lon, response_code, "unparseable records response")
+		_try_fetch_records()
 		return
+	_note_worked("records")
+	_records_no_data = false
+	_records_want_lat = NAN
+	_records_want_lon = NAN
 	# Persist cache.
 	var cache_data := {
 		"fetch_year": _current_calendar_year(),
@@ -2794,6 +2902,43 @@ func _on_records_request_completed(result: int, response_code: int,
 		f.store_string(JSON.stringify(cache_data))
 		f.close()
 	records_ready.emit(lat, lon)
+	_try_fetch_records()
+
+
+## True when daily arrays parsed but held no rows (distinct from a transport failure).
+func _records_response_empty(text: String) -> bool:
+	var parsed: Variant = JSON.parse_string(text)
+	if not (parsed is Dictionary):
+		return false
+	var daily: Dictionary = (parsed as Dictionary).get("daily", {}) as Dictionary
+	if daily.is_empty():
+		return true
+	var times: Array = daily.get("time", []) as Array
+	return times.is_empty()
+
+
+## Panel / harness: "", "waiting", "fetching", "retry", or "no_data".
+func records_book_status() -> String:
+	if has_records():
+		return ""
+	if _records_no_data and is_finite(_records_no_data_lat) \
+			and _near(_records_no_data_lat, _records_no_data_lon, _site_lat, _site_lon):
+		return "no_data"
+	if not is_finite(_records_want_lat):
+		return ""
+	if not _near(_records_want_lat, _records_want_lon, _site_lat, _site_lon):
+		return ""
+	if _fetching_records:
+		return "fetching"
+	if not _may_try("records"):
+		return "retry"
+	if _records_deferred_by_weather():
+		return "waiting"
+	return "fetching"
+
+
+func is_fetching_records() -> bool:
+	return _fetching_records
 
 
 ## Build the per-day-of-year record book from an Open-Meteo daily response.

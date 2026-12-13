@@ -19,6 +19,7 @@ render_mode unshaded, cull_disabled;
 #include "res://vegetation/veg_lighting.gdshaderinc"
 #include "res://vegetation/leaf_phenology.gdshaderinc"
 #include "res://vegetation/veg_growth.gdshaderinc"
+#include "res://vegetation/veg_fruit.gdshaderinc"
 #include "res://core/env/cloud_shadow.gdshaderinc"
 #include "res://core/weather/winter_look.gdshaderinc"
 #include "res://core/wildfire/fire_ground.gdshaderinc"
@@ -215,6 +216,9 @@ void fragment() {
 	albedo = veg_apply_autumn(albedo, autumn * leafy, svar,
 		autumn_warm, autumn_orange, autumn_hot);
 	albedo = veg_apply_winter(albedo, winter * foliage);
+	// F-054 5a + 5b: ripe fruit tints the foliage pixels in its species' colour
+	// (no cluster this far off; amount 0 = unchanged).
+	albedo = mix(albedo, veg_fruit_tint(albedo, 0.0, 1.0, 1.0), foliage);
 	// F-048 1b: a previewed blizzard's snow cover (look only; 0 = the real cover).
 	float wxl_sa = wxl_snow_amount(snow_amount);
 	float wxl_sd = wxl_snow_depth(snow_depth_m);

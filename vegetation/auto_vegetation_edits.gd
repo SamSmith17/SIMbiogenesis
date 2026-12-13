@@ -20,6 +20,11 @@ var forests: Array = []  # Array[Dictionary] user-painted forest zones
 ## centroid, VegAreaPicker.area_info) so a fill survives an OSM re-fetch that
 ## renumbers the polygon list.
 var fills: Array = []
+## Array[String] (F-054 phase 6): the centroid tags of meadow polygons the
+## player designated as a crop field. A re-fetch of OSM brings the polygon back
+## as grass_field; the generator relabels it farmland from this list. ADDITIVE
+## (an old file has no key, an old reader ignores it), so no version bump.
+var farmland_tags: Array = []
 
 
 static func create_empty() -> AutoVegetationEdits:
@@ -28,6 +33,7 @@ static func create_empty() -> AutoVegetationEdits:
 	edits.patches = []
 	edits.forests = []
 	edits.fills = []
+	edits.farmland_tags = []
 	return edits
 
 
@@ -201,6 +207,12 @@ func remove_fill_for_tag(tag: String) -> bool:
 	return true
 
 
+## Remember that the polygon with this centroid tag is a crop field.
+func add_farmland_tag(tag: String) -> void:
+	if not tag.is_empty() and not farmland_tags.has(tag):
+		farmland_tags.append(tag)
+
+
 func remove_forest_at_index(idx: int) -> void:
 	if idx >= 0 and idx < forests.size():
 		forests.remove_at(idx)
@@ -269,7 +281,7 @@ func serialize() -> Dictionary:
 					"seed": int(d.get("seed", 0)),
 				})
 	return {"version": VERSION, "cleared": polys, "patches": patch_arr,
-		"forests": forest_arr, "fills": fill_arr}
+		"forests": forest_arr, "fills": fill_arr, "farmland_tags": farmland_tags.duplicate()}
 
 
 func deserialize(data: Dictionary) -> void:
@@ -279,6 +291,10 @@ func deserialize(data: Dictionary) -> void:
 	# A v3 file simply has no `fills` key — nothing to migrate, the map just
 	# opens with no per-area fills, which is what it had.
 	fills = []
+	farmland_tags = []
+	for raw in data.get("farmland_tags", []):
+		if raw is String and not (raw as String).is_empty() and not farmland_tags.has(raw):
+			farmland_tags.append(raw)
 	for raw in data.get("fills", []):
 		if not (raw is Dictionary):
 			continue

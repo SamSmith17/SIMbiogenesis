@@ -8583,8 +8583,11 @@ func _shoot_ui(dir: String, name: String) -> void:
 # ==================== FOOD FOREST VERIFY (--capture=foodforest) ====================
 # Veg overhaul Phase 10, console-only. Seeds a food-forest bed node + a biomass
 # store on the graph, keeps the graph screen CLOSED the whole time, and asserts
-# the harvest lands on the ambient tick INSIDE the window and stops outside it.
-# The seeded items are removed again so the soak map's autosave is unchanged.
+# the yearly rule (F-054 phase 1) holds the crop on the tree INSIDE the window
+# (crop_held_kg rises, the biomass store gets litter only, the node is never
+# BLOCKED), and that jumping out of the window settles the unpicked crop into
+# biomass exactly once. The seeded node has no osm_tag, so no stand is read and
+# its stamped 8000 kg is the potential. The seeded items are removed again so the soak map's autosave is unchanged.
 
 func _run_food_forest_verify() -> void:
 	var sgv := await _find_graph_view()
@@ -8650,13 +8653,22 @@ func _run_food_forest_verify() -> void:
 	var lvl1 := _spec_float(model, store_id, "level")
 	var bed1: Dictionary = model.get_item(bed_id).get("specs", {}) as Dictionary
 	var in_season := bool(bed1.get("food_in_season", false))
-	var harvested := lvl1 > lvl0 + 1.0e-6
-	print("PlaytestHarness: foodforest — in-season display='%s' rate=%.3f kg/h, store %.6f -> %.6f" % [
-		str(bed1.get("display_value", "")), float(bed1.get("biomass_kg_h", 0.0)), lvl0, lvl1])
-	print("PlaytestHarness: foodforest %s — harvest credited with the graph CLOSED (visible=%s)"
-		% ["PASS" if (in_season and harvested) else "FAIL", str(sgv.visible)])
+	# F-054 phase 1: the edible crop is HELD on the tree (crop_held_kg rises), it
+	# is not credited to the biomass store; the store sees litter only. The node
+	# is never BLOCKED by its biomass port. The store is 100000 kg, so levels are
+	# fractions: ask in kg.
+	var cap_kg := 100000.0
+	var held1 := float(bed1.get("crop_held_kg", 0.0))
+	var store_gain_kg := (lvl1 - lvl0) * cap_kg
+	var not_blocked := str(bed1.get("node_state", "")) != GraphNodeState.BLOCKED
+	print("PlaytestHarness: foodforest — in-season display='%s' held=%.1f kg, litter rate=%.3f kg/h, store gain %.3f kg, state=%s" % [
+		str(bed1.get("display_value", "")), held1, float(bed1.get("biomass_kg_h", 0.0)),
+		store_gain_kg, str(bed1.get("node_state", ""))])
+	print("PlaytestHarness: foodforest %s — crop held on the tree, the biomass store got litter only, node not BLOCKED (graph visible=%s)"
+		% ["PASS" if (in_season and held1 > 1.0 and not_blocked
+			and store_gain_kg < 0.25 * held1) else "FAIL", str(sgv.visible)])
 
-	# --- out of season (mid-January) ---
+	# --- out of season (mid-January): unpicked crop falls as biomass ONCE ---
 	_set_capture_date(main, 1, 15)
 	await get_tree().create_timer(1.0).timeout
 	var lvl2 := _spec_float(model, store_id, "level")
@@ -8668,11 +8680,29 @@ func _run_food_forest_verify() -> void:
 	var lvl3 := _spec_float(model, store_id, "level")
 	var bed2: Dictionary = model.get_item(bed_id).get("specs", {}) as Dictionary
 	var idle := not bool(bed2.get("food_in_season", true))
-	var quiet := absf(lvl3 - lvl2) < 1.0e-6
-	print("PlaytestHarness: foodforest — off-season display='%s', store %.6f -> %.6f" % [
-		str(bed2.get("display_value", "")), lvl2, lvl3])
-	print("PlaytestHarness: foodforest %s — nothing harvested out of season"
-		% ["PASS" if (idle and quiet) else "FAIL"])
+	var fell_kg := (lvl3 - lvl2) * cap_kg
+	var fallen1 := float(bed2.get("crop_fallen_kg", 0.0))
+	var emptied := float(bed2.get("crop_held_kg", -1.0)) == 0.0
+	print("PlaytestHarness: foodforest — off-season display='%s', held %.1f kg -> %.1f kg, store gain %.3f kg, fallen %.1f kg" % [
+		str(bed2.get("display_value", "")), held1, float(bed2.get("crop_held_kg", 0.0)), fell_kg, fallen1])
+	print("PlaytestHarness: foodforest %s — the unpicked crop settled into biomass once and the tree is empty"
+		% ["PASS" if (idle and emptied and fell_kg >= 0.9 * held1 and fallen1 >= 0.9 * held1) else "FAIL"])
+
+	# A further interval: no second lump. Litter keeps crediting at its steady
+	# rate, so the store may creep by that much, and by nothing else.
+	if main != null and "time_scale" in main:
+		main.time_scale = 20.0
+	await get_tree().create_timer(3.0).timeout
+	if main != null and "time_scale" in main:
+		main.time_scale = 0.0
+	var lvl4 := _spec_float(model, store_id, "level")
+	var bed3: Dictionary = model.get_item(bed_id).get("specs", {}) as Dictionary
+	var more_kg := (lvl4 - lvl3) * cap_kg
+	var fallen2 := float(bed3.get("crop_fallen_kg", 0.0))
+	print("PlaytestHarness: foodforest — a further interval: store gain %.3f kg (litter only), fallen %.1f -> %.1f kg" % [
+		more_kg, fallen1, fallen2])
+	print("PlaytestHarness: foodforest %s — no second settle of the same crop"
+		% ["PASS" if (absf(fallen2 - fallen1) < 1.0e-6 and more_kg < 0.05 * held1) else "FAIL"])
 
 	for pid in [bed_id, store_id]:
 		if not (model.get_item(pid) as Dictionary).is_empty():

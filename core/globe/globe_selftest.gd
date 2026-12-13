@@ -14,7 +14,7 @@ extends SceneTree
 ## Run: Godot.exe.exe --headless --path . --import   (once, new class_names)
 ##      Godot.exe.exe --headless --path . --script core/globe/globe_selftest.gd
 
-const EXPECTED_CHECKS := 310
+const EXPECTED_CHECKS := 342
 
 var _fails := 0
 var _checks := 0
@@ -827,6 +827,86 @@ func _test_sea_ice() -> void:
 	var simg := GlobeSeaIce.equirect_image(1, sep, GlobeSeaIce.mask(1), 60.0, 2.0)
 	_check("ice image: the south cap runs -60 to -90, ice at its top edge in September, land at the pole",
 		simg.get_height() == 15 and simg.get_pixel(70, 1).r > 0.5 and simg.get_pixel(90, 14).r == 0.0)
+	_test_sea_ice_layer()
+
+
+## F-050 slice 2b: the shader include's constants, which two months a date
+## shows, the hover words, and the texture the shader reads.
+func _test_sea_ice_layer() -> void:
+	# The include mirrors GlobeSeaIce (the aurora pattern: read it as text).
+	var inc := FileAccess.get_file_as_string("res://core/globe/sea_ice.gdshaderinc")
+	_check("ice shader: the include is shipped and the surface shader includes it",
+		inc.contains("float sea_ice_amount(") and inc.contains("texelFetch(")
+		and FileAccess.get_file_as_string("res://scenes/ui/globe/globe_surface.gdshader").contains("res://core/globe/sea_ice.gdshaderinc"))
+	var gn: Dictionary = GlobeSeaIce.GRIDS[0]
+	var gsd: Dictionary = GlobeSeaIce.GRIDS[1]
+	for pair in [["SI_A", GlobeSeaIce.ELL_A], ["SI_E2", GlobeSeaIce.ELL_E2], ["SI_LAT_TS", gn.lat_ts],
+			["SI_CELL", gn.cell], ["SI_N_W", gn.w], ["SI_N_H", gn.h], ["SI_N_X0", gn.x0], ["SI_N_Y0", gn.y0],
+			["SI_N_LON0", gn.lon0], ["SI_S_W", gsd.w], ["SI_S_H", gsd.h], ["SI_S_X0", gsd.x0],
+			["SI_S_Y0", gsd.y0], ["SI_S_LON0", gsd.lon0], ["SI_MIN", GlobeSeaIce.ICE_MIN],
+			["SI_FADE_FAR", GlobeSeaIce.FADE_FAR], ["SI_FADE_NEAR", GlobeSeaIce.FADE_NEAR]]:
+		var rx := RegEx.create_from_string("const float %s = (-?[0-9.]+);" % pair[0])
+		var mm := rx.search(inc)
+		_check("ice shader: %s == GlobeSeaIce" % pair[0],
+			mm != null and absf(float(mm.get_string(1)) - float(pair[1])) < 1e-9, str(pair[0]))
+	# Which two months a date shows.
+	var jd_of := func(s: String) -> float:
+		return GlobeMath.jd_from_unix(float(Time.get_unix_time_from_datetime_string(s)))
+	var mid := GlobeSeaIce.month_pair(jd_of.call("2012-03-16T12:00:00"))
+	_check("ice pair: the middle of March is all March (A = Mar, B = Apr, weight 0)",
+		mid.ay == 2012 and mid.am == 3 and mid.by == 2012 and mid.bm == 4 and absf(float(mid.w)) < 1e-6, str(mid))
+	var m15 := GlobeSeaIce.month_pair(jd_of.call("2012-03-15T02:00:00"))
+	_check("ice pair: 15 March 2012 is between Feb and Mar, weight 28.6 / 30 days",
+		m15.key == "2012-02|2012-03" and absf(float(m15.w) - 28.583333 / 30.0) < 1e-4, str(m15))
+	var d20 := GlobeSeaIce.month_pair(jd_of.call("2011-12-20T00:00:00"))
+	var j03 := GlobeSeaIce.month_pair(jd_of.call("2012-01-03T00:00:00"))
+	_check("ice pair: Dec 20 and Jan 3 share the Dec 2011 / Jan 2012 pair across the new year",
+		d20.key == "2011-12|2012-01" and j03.key == "2011-12|2012-01", "%s %s" % [d20.key, j03.key])
+	_check("ice pair: the weight grows with the date (3.5 / 31, then 17.5 / 31 days)",
+		absf(float(d20.w) - 3.5 / 31.0) < 1e-4 and absf(float(j03.w) - 17.5 / 31.0) < 1e-4, "%.4f %.4f" % [d20.w, j03.w])
+	# The hover words, one real month and one typical month.
+	var real_txt := GlobeSeaIce.hover_text(89.5, 0.0, 2012, 3)
+	_check("ice hover: a real month names the percentage and the month",
+		real_txt.begins_with(" · sea ice ") and real_txt.ends_with("% (Mar 2012)"), real_txt)
+	var clim_txt := GlobeSeaIce.hover_text(89.5, 0.0, 2040, 3)
+	_check("ice hover: a date past the record says typical month and why",
+		clim_txt.begins_with(" · sea ice ") and clim_txt.contains("typical Mar, 2016–2025")
+		and clim_txt.ends_with("(no record for this date)"), clim_txt)
+	_check("ice hover: open water (50 N, 30 W) and Greenland say nothing",
+		GlobeSeaIce.hover_text(50.0, -30.0, 2012, 3).is_empty() and GlobeSeaIce.hover_text(72.0, -40.0, 2012, 3).is_empty())
+	_check("ice hover: under 15 % (the Beaufort in September 2012) and below 30 degrees say nothing",
+		GlobeSeaIce.hover_text(75.0, 150.0, 2012, 9).is_empty() and GlobeSeaIce.hover_text(10.0, 0.0, 2012, 3).is_empty())
+	# The texture the shader reads, for 15 March 2012 (Feb | Mar).
+	var pr := GlobeSeaIce.month_pair(jd_of.call("2012-03-15T02:00:00"))
+	var bn := GlobeSeaIce.pair_image(0, pr)
+	var bs := GlobeSeaIce.pair_image(1, pr)
+	var ni: Image = bn.get("image")
+	var si: Image = bs.get("image")
+	_check("ice texture: the north is 3 grids of 304 x 448 in R8, step 5 %",
+		ni != null and ni.get_width() == 3 * 304 and ni.get_height() == 448 and ni.get_format() == Image.FORMAT_R8
+		and absf(float(bn.step) - 5.0) < 1e-9)
+	var mar_only := 1.0           # weight 1 = the second month, March 2012
+	_check("ice texture: the pole reads as ice in March 2012 through the texture (>= 0.9)",
+		ni != null and GlobeSeaIce.image_sample(0, ni, float(bn.step), 89.5, 0.0, mar_only) >= 0.9)
+	var worst := 0.0
+	for p in [[89.5, 0.0], [82.0, 100.0], [78.0, -160.0], [85.0, -90.0], [84.0, 30.0]]:
+		var a := GlobeSeaIce.image_sample(0, ni, float(bn.step), p[0], p[1], mar_only)
+		var b := GlobeSeaIce.concentration(p[0], p[1], 2012, 3)
+		worst = maxf(worst, 9.0 if is_nan(a) or is_nan(b) else absf(a - b))
+	_check("ice texture: the north texture reads like GlobeSeaIce.concentration at five ocean points",
+		worst < 0.01, "worst %.4f" % worst)
+	_check("ice texture: Greenland (72 N, 40 W) stays empty (land masked out)",
+		is_nan(GlobeSeaIce.image_sample(0, ni, float(bn.step), 72.0, -40.0, mar_only)))
+	var sp := GlobeSeaIce.month_pair(jd_of.call("2012-09-20T00:00:00"))    # Sep | Oct
+	var bs9 := GlobeSeaIce.pair_image(1, sp)
+	var si9: Image = bs9.get("image")
+	var wd_img := GlobeSeaIce.image_sample(1, si9, float(bs9.step), -72.0, -40.0, 0.0)
+	var wd := GlobeSeaIce.concentration(-72.0, -40.0, 2012, 9)
+	_check("ice texture: the south is 3 grids of 316 x 332 and the Weddell Sea reads as in September 2012",
+		si != null and si.get_width() == 3 * 316 and si.get_height() == 332 and not is_nan(wd_img)
+		and absf(wd_img - wd) < 0.01 and wd > 0.5, "%.3f vs %.3f" % [wd_img, wd])
+	_check("ice texture: Antarctica (85 S, 0) stays empty",
+		is_nan(GlobeSeaIce.image_sample(1, si9, float(bs9.step), -85.0, 0.0, 0.0)))
 
 
 func _test_labels_and_climate() -> void:

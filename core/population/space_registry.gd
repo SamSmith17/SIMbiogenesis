@@ -1024,6 +1024,25 @@ func release(space_id: String, agent_id: String) -> void:
 		_occupancy[space_id] = occ
 
 
+## Who holds which seat, for a climelapse to put back after it steps the day.
+func claim_snapshot() -> Dictionary:
+	return {
+		"occupancy": _occupancy.duplicate(true),
+		"queues": _queues.duplicate(true),
+		"slots": _slots.duplicate(true),
+		"slot_at": _slot_at.duplicate(true),
+	}
+
+
+func restore_claims(s: Dictionary) -> void:
+	if s.is_empty():
+		return
+	_occupancy = (s.get("occupancy", {}) as Dictionary).duplicate(true)
+	_queues = (s.get("queues", {}) as Dictionary).duplicate(true)
+	_slots = (s.get("slots", {}) as Dictionary).duplicate(true)
+	_slot_at = (s.get("slot_at", {}) as Dictionary).duplicate(true)
+
+
 func release_all_for_agent(agent_id: String) -> void:
 	for sid in _occupancy.keys():
 		release(str(sid), agent_id)

@@ -36,6 +36,16 @@ extends RefCounted
 ##   follow               "none" | "sun" | "moon" | "stars": the camera turns
 ##                        to keep the sun / moon centred, or turns with the
 ##                        sky so the stars hold still and the ground wheels
+##   people               draw the community in the shot and step them through
+##                        its hours (the preview uses the same choice). Off,
+##                        the frame is the place on its own. Their lives are
+##                        put back when the preview or the export ends.
+##   real_camera_id       "" = the player's view / keyframes; a real camera's
+##                        id (RealCameraRecord) renders THROUGH that camera:
+##                        its pose and lens, keyframes and the sun / moon aim
+##                        ignored (F-052)
+##   realcam_density      0.1 .. 1: the overscan render's pixel density against
+##                        the output's centre (1 = as sharp as the output)
 ##
 ## A video SECOND, not a real second: the export steps the world itself, so
 ## the time it takes to render has nothing to do with how fast the result plays.
@@ -120,6 +130,9 @@ static func defaults() -> Dictionary:
 		"star_trails": -1,
 		"follow": "none",
 		"camera_timing": "auto",
+		"people": false,
+		"real_camera_id": "",
+		"realcam_density": 1.0,
 	}
 
 
@@ -204,6 +217,11 @@ static func normalize(o: Dictionary) -> Dictionary:
 	out["follow"] = fol if ["none", "sun", "moon", "stars"].has(fol) else "none"
 	var tim := str(out["camera_timing"])
 	out["camera_timing"] = tim if ["auto", "pinned", "spread"].has(tim) else "auto"
+	out["people"] = bool(out["people"])
+	var rcid := str(out["real_camera_id"]).strip_edges()
+	out["real_camera_id"] = rcid if RealCameraRecord.is_valid_id(rcid) else ""
+	var rcd := float(out["realcam_density"])
+	out["realcam_density"] = clampf(rcd if is_finite(rcd) else 1.0, 0.1, 1.0)
 	out["file_name"] = clean_file_name(str(out["file_name"]))
 	out["folder"] = str(out["folder"]).replace("\\", "/")
 	return out
@@ -400,13 +418,47 @@ static func span_label(hours: float) -> String:
 	return "%.1f days" % (hours / 24.0)
 
 
+## "Match source timing" (F-052): the range, speed, frame rate and size that make
+## export frame i the SAME INSTANT as frame i of a real camera's footage.
+## start = site time of frame 0, end = site time of frame N-1, fps = the
+## footage's (a whole number), hours_per_second = interval_s * fps / 3600 (the
+## ATLi's 15 s frames at 25 fps: 0.1041667 h/s), size = the record's image, no
+## analemma. `clock` is the site's CelestialClock (RealCamTime.site_abs). Returns
+## a normalised copy of `o`; a footage of fewer than two frames, or one with no
+## clock, keeps the range and takes only the size and frame rate.
+static func match_source_timing(o: Dictionary, rec: Dictionary, clock: Object) -> Dictionary:
+	var r := RealCameraRecord.from_dict(rec)
+	var tm: Dictionary = r["time"]
+	var img: Dictionary = r["image"]
+	var out := o.duplicate(true)
+	var fps := clampi(int(round(float(tm["fps"]))), 1, 120)
+	var n := int(tm["frame_count"])
+	out["fps"] = fps
+	out["width"] = int(img["w"])
+	out["height"] = int(img["h"])
+	out["analemma"] = 0
+	if clock != null and n >= 2:
+		var t0 := RealCamTime.frame_unix(r, 0, clock)
+		var t1 := RealCamTime.frame_unix(r, n - 1, clock)
+		if is_finite(t0) and is_finite(t1):
+			var interval := float(tm["interval_s"])
+			out["start_abs"] = RealCamTime.site_abs(clock, t0)
+			out["end_abs"] = RealCamTime.site_abs(clock, t1)
+			out["hours_per_second"] = interval * float(fps) / 3600.0
+			# Hours 1.8e7 away from the epoch carry ~4e-9 h of rounding: keep
+			# the last frame from falling to the previous step.
+			if frame_count(out) < n:
+				out["end_abs"] = float(out["end_abs"]) + hours_per_frame(out) * 1.0e-3
+	return normalize(out)
+
+
 # --- remembered choices -------------------------------------------------------
 
 ## `clouds` is not among them: a clear sky is picked for one video. Remembered, it
 ## left every later preview and export without clouds and nothing said why.
 const _PERSIST_KEYS := ["hours_per_second", "fps", "width", "height", "folder", "quality",
 	"shadows", "msaa", "taa", "settle_frames", "timecode", "crf", "analemma", "analemma_days_per_second",
-	"star_trails", "follow", "camera_timing"]
+	"star_trails", "follow", "camera_timing", "people", "real_camera_id"]
 
 
 static func load_prefs(path: String = CFG_PATH) -> Dictionary:

@@ -271,6 +271,62 @@ func _rebuild_conn_index() -> void:
 				(_resource_conns_by_target_item[tid] as Array).append(conn)
 
 
+# --- extension hooks (F-053 slice 3b, SealedAtmosphere) -------------------------
+# Two registration points and nothing else: a delegate that does work after the
+# node loop (gas exchange of a sealed compound), and one that scales a bed's
+# growth. No registrant = the step is exactly what it was.
+var _post_node_passes: Array = []      # Callable(model, conn_flow, net_rates, dt_hours, abs_hours)
+var _plant_growth_modifiers: Array = []  # Callable(item, abs_h) -> float multiplier
+
+
+## Run `cb(model, conn_flow, net_rates, dt_hours, abs_hours)` right after the
+## node loop of every simulated step (before the culvert / siphon / JIT
+## passes), so it may add to `net_rates`.
+func register_post_node_pass(cb: Callable) -> void:
+	if cb.is_valid() and not _post_node_passes.has(cb):
+		_post_node_passes.append(cb)
+
+
+## Multiply a plant bed's growth by `cb(item, abs_h)` (1.0 = no effect).
+func register_plant_growth_modifier(cb: Callable) -> void:
+	if cb.is_valid() and not _plant_growth_modifiers.has(cb):
+		_plant_growth_modifiers.append(cb)
+
+
+## F-054 phase 1: ONE Callable, `stand_summary(osm_tag) -> Dictionary` (the
+## VegFoodYield.summarize shape; {} = unknown tag), registered by TerrainLoader.
+## _process_food_forest reads it only at a growth-year boundary; no veg-layer
+## walk lives in the engine. None registered = the stamped figures stand in.
+var food_stand_provider: Callable = Callable()
+
+
+func register_food_stand_provider(cb: Callable) -> void:
+	food_stand_provider = cb
+
+
+## F-054 phase 3: ONE Callable, `pick_progress(req: Dictionary) -> float`,
+## registered by TerrainLoader. The engine owns no chore board: for a node whose
+## labour is "people" it asks, each step, how far the crew's chore has got. `req`
+## = {iid, want}; with want: {tag (osm_tag), base_kg (the hold the chore is
+## for), hours, what (a display name)}. Returns progress 0..1 of that chore, or
+## -1 when no crew can take it (nothing is picked). want=false removes the
+## chore. None registered = a "people" node simply holds its crop.
+var fresh_pick_provider: Callable = Callable()
+
+
+func register_fresh_pick_provider(cb: Callable) -> void:
+	fresh_pick_provider = cb
+
+
+## F-054 slice 4: same contract as fresh_pick_provider; TerrainLoader registers
+## `_crop_preserve_progress`. `req` adds `species` (dominant lot id).
+var crop_preserve_provider: Callable = Callable()
+
+
+func register_crop_preserve_provider(cb: Callable) -> void:
+	crop_preserve_provider = cb
+
+
 func setup(model: GraphModel, host: Node) -> void:
 	_model = model
 	_host = host
@@ -1233,6 +1289,10 @@ func _simulate_step(abs_hours: float, dt_hours: float) -> void:
 		elif ty == "plant":
 			_process_plant(item, net_rates, dt_hours, abs_hours)
 
+	for pass_cb: Callable in _post_node_passes:
+		if pass_cb.is_valid():
+			pass_cb.call(_model, _conn_flow, net_rates, dt_hours, abs_hours)
+
 	_process_culvert_stage_discharge(net_rates, dt_hours, abs_hours)
 	_process_siphon_hydro(net_rates, dt_hours, abs_hours)
 	_process_jit_transfers(net_rates, dt_hours, abs_hours)
@@ -1686,83 +1746,645 @@ func _terrace_deliver(iid: String, handle: String, kind: String, kg: float,
 	return put
 
 
-## Food forest (veg overhaul Phase 10): the trees standing inside an OSM
-## vegetation area, summarised by VegFoodYield into one bed node.
+## F-054 phase 3: a crew picks what the node HOLDS (`held_key`: an orchard's
+## crop_held_kg or a flat field's fresh_held_kg) into the Fresh Crop Store on its
+## `fresh_out`, and lowers the hold by exactly what went in. `open` is false when
+## nothing may be picked now (an orchard outside its harvest window). Only a store
+## of kind fresh_crop that accepts inflow takes anything; unwired, closed, full or
+## another kind, the kg stay where they are (an orchard's fall at the window's
+## end, a field's sit). Labour "free" credits what fits at once, "people" asks the
+## registered crew (fresh_pick_provider) and counts each tick's progress ONCE
+## (FreshCrop.credit_since), anything else picks nothing. The lot (species, kcal)
+## and the store's kcal_per_kg go on the tank's specs; the mass moves by net_rates
+## like biomass_out's. Never kind food.
+func _fresh_pick(iid: String, specs: Dictionary, held_key: String, species: String,
+		kcal: float, open: bool, net_rates: Dictionary, dt_hours: float, abs_h: float) -> void:
+	if dt_hours <= 1.0e-6:
+		return
+	var held := maxf(float(specs.get(held_key, 0.0)), 0.0)
+	var mode := FoodHarvest.mode_of(specs)
+	var tid := _tank_at_port(iid, "fresh_out", false)
+	var ts: Dictionary = {}
+	var tl: ResourceTimeline = null
+	var room := 0.0
+	if not tid.is_empty():
+		ts = _tank_specs_copy(_model.get_item(tid))
+		tl = _timelines.get(tid) as ResourceTimeline
+		if ResourceKinds.normalize_kind(str(ts.get("resource_kind", ""))) == FreshCrop.KIND \
+				and _tank_accepts_inflow(ts, tl, abs_h):
+			if _tank_is_unlimited(ts) or bool(ts.get("allow_negative", false)):
+				room = INF
+			else:
+				var lvl: float = tl.level_at(abs_h) if tl != null else float(ts.get("level", 0.0))
+				room = maxf(0.998 - lvl, 0.0) * maxf(_effective_capacity_qty(ts), 0.001)
+	var taken := 0.0
+	if not (open and held >= FoodHarvest.MIN_PICK_KG and room > 0.0 and mode != FoodHarvest.LABOUR_NONE):
+		# Nothing to pick or nowhere to put it: the hold stays, the base is forgotten
+		# and any posted chore is taken off the board.
+		specs["fresh_pick_base"] = 0.0
+		specs["fresh_pick_frac"] = 0.0
+		if bool(specs.get("fresh_chore_on", false)):
+			specs["fresh_chore_on"] = false
+			if fresh_pick_provider.is_valid():
+				fresh_pick_provider.call({"iid": iid, "want": false})
+	elif mode == FoodHarvest.LABOUR_FREE:
+		taken = float(FreshCrop.credit(held, 1.0, room)["taken_kg"])
+	else:
+		var base := float(specs.get("fresh_pick_base", 0.0))
+		var frac := float(specs.get("fresh_pick_frac", 0.0))
+		if base <= FreshCrop.EPS or frac >= 1.0 - 1.0e-9:
+			base = held   # a new hold: the last one was picked
+			frac = 0.0
+		var prog := -1.0
+		if fresh_pick_provider.is_valid():
+			prog = float(fresh_pick_provider.call({"iid": iid, "want": true,
+				"tag": str(specs.get("osm_tag", "")), "base_kg": base,
+				"hours": FoodHarvest.hours_for(base), "what": species}))
+		if prog >= 0.0:
+			var r := FreshCrop.credit_since(held, base, frac, prog, room)
+			taken = float(r["taken_kg"])
+			frac = float(r["applied_frac"])
+		specs["fresh_pick_base"] = base
+		specs["fresh_pick_frac"] = frac
+		specs["fresh_chore_on"] = prog >= 0.0
+	if taken > 0.0:
+		var stock := -1.0
+		if tl != null and not _tank_is_unlimited(ts):
+			stock = tl.level_at(abs_h) * _effective_capacity_qty(ts)
+		var lots := FreshCrop.add_lot(FreshCrop.trim_to_stock(ts.get("lots", []) as Array, stock),
+				species, taken, kcal)
+		ts["lots"] = lots
+		ts["kcal_per_kg"] = FreshCrop.kcal_per_kg(lots)
+		_model.update_item(tid, {"specs": ts})
+		net_rates[tid] = float(net_rates.get(tid, 0.0)) + taken / dt_hours
+		specs[held_key] = held - taken
+		specs["fresh_picked_kg"] = float(specs.get("fresh_picked_kg", 0.0)) + taken
+	specs["fresh_kg_h"] = taken / dt_hours
+
+
+## F-054 slice 4: Crop Preserve — fresh_crop → food (+ biomass solids). Never
+## runs the generic processor rates. Water from fruit drying is not stored.
+func _process_crop_preserve(item: Dictionary, specs: Dictionary, net_rates: Dictionary,
+		dt_hours: float, abs_h: float) -> void:
+	var pid := str(item.get("id", ""))
+	if dt_hours <= 1.0e-6:
+		return
+	var mode := FoodHarvest.mode_of(specs)
+	var inputs: Array = specs.get("inputs", []) as Array
+	var outputs: Array = specs.get("outputs", []) as Array
+	var in_idx := -1
+	for i in inputs.size():
+		if ResourceKinds.normalize_kind(str((inputs[i] as Dictionary).get("kind", ""))) == FreshCrop.KIND:
+			in_idx = i
+			break
+	var food_idx := -1
+	var bio_idx := -1
+	for i in outputs.size():
+		var k := ResourceKinds.normalize_kind(str((outputs[i] as Dictionary).get("kind", "")))
+		if k == "food" and food_idx < 0:
+			food_idx = i
+		elif k == "biomass" and bio_idx < 0:
+			bio_idx = i
+	var stop_chore := func() -> void:
+		specs["preserve_base_kg"] = 0.0
+		specs["preserve_frac"] = 0.0
+		if bool(specs.get("preserve_chore_on", false)):
+			specs["preserve_chore_on"] = false
+			if crop_preserve_provider.is_valid():
+				crop_preserve_provider.call({"iid": pid, "want": false})
+
+	if in_idx < 0 or food_idx < 0 or mode == FoodHarvest.LABOUR_NONE:
+		stop_chore.call()
+		specs["preserve_kg_h"] = 0.0
+		_write_node_state(pid, specs, GraphNodeState.IDLE)
+		_model.update_item(pid, {"specs": specs})
+		return
+
+	var inlet_id := _tank_at_port(pid, "res_in_%d" % in_idx, true)
+	if inlet_id.is_empty():
+		inlet_id = _tank_at_port(pid, "input", true)
+	var food_id := _out_port_tank(pid, food_idx, outputs[food_idx] as Dictionary)
+	var bio_id := ""
+	if bio_idx >= 0:
+		bio_id = _out_port_tank(pid, bio_idx, outputs[bio_idx] as Dictionary)
+
+	var in_specs := _tank_specs_copy(_model.get_item(inlet_id)) if not inlet_id.is_empty() else {}
+	var in_tl: ResourceTimeline = _timelines.get(inlet_id) as ResourceTimeline if not inlet_id.is_empty() else null
+	if inlet_id.is_empty() or food_id.is_empty() \
+			or ResourceKinds.normalize_kind(str(in_specs.get("resource_kind", ""))) != FreshCrop.KIND:
+		stop_chore.call()
+		specs["preserve_kg_h"] = 0.0
+		_write_node_state(pid, specs, GraphNodeState.IDLE)
+		_model.update_item(pid, {"specs": specs})
+		return
+
+	var stock_kg := in_tl.level_at(abs_h) * _effective_capacity_qty(in_specs) if in_tl != null \
+			else float(in_specs.get("level", 0.0)) * _effective_capacity_qty(in_specs)
+	var lots: Array = FreshCrop.trim_to_stock(in_specs.get("lots", []) as Array, stock_kg)
+	var dom := FoodPreserve.dominant_lot(lots)
+	var species := str(dom.get("species", ""))
+	var lot_kg := maxf(float(dom.get("kg", 0.0)), 0.0)
+	var inlet_kcal := float(dom.get("kcal_per_kg", in_specs.get("kcal_per_kg", 0.0)))
+	var override := str(specs.get("preserve_recipe", ""))
+	if lot_kg <= FoodPreserve.EPS or species.is_empty():
+		stop_chore.call()
+		specs["preserve_kg_h"] = 0.0
+		_write_node_state(pid, specs, GraphNodeState.IDLE)
+		_model.update_item(pid, {"specs": specs})
+		return
+
+	var probe := FoodPreserve.convert(1.0, inlet_kcal, species, override)
+	var food_frac := float(probe["food_kg"])
+	var bio_frac := float(probe["biomass_kg"])
+	if food_frac <= FoodPreserve.EPS:
+		stop_chore.call()
+		specs["preserve_kg_h"] = 0.0
+		_write_node_state(pid, specs, GraphNodeState.IDLE)
+		_model.update_item(pid, {"specs": specs})
+		return
+
+	var food_specs := _tank_specs_copy(_model.get_item(food_id))
+	var food_tl: ResourceTimeline = _timelines.get(food_id) as ResourceTimeline
+	var food_room := INF
+	if food_tl != null and not _tank_is_unlimited(food_specs) \
+			and _tank_accepts_inflow(food_specs, food_tl, abs_h):
+		var lvl: float = food_tl.level_at(abs_h)
+		food_room = maxf(0.998 - lvl, 0.0) * maxf(_effective_capacity_qty(food_specs), 0.001)
+	elif food_tl != null:
+		food_room = 0.0
+	var max_in_food := food_room / food_frac if food_room < INF else lot_kg
+
+	var bio_room := INF
+	if not bio_id.is_empty() and bio_frac > FoodPreserve.EPS:
+		var bio_specs := _tank_specs_copy(_model.get_item(bio_id))
+		var bio_tl: ResourceTimeline = _timelines.get(bio_id) as ResourceTimeline
+		if bio_tl != null and _tank_accepts_inflow(bio_specs, bio_tl, abs_h) \
+				and not _tank_is_unlimited(bio_specs):
+			var bl: float = bio_tl.level_at(abs_h)
+			bio_room = maxf(0.998 - bl, 0.0) * maxf(_effective_capacity_qty(bio_specs), 0.001)
+		elif bio_tl != null and not _tank_is_unlimited(bio_specs):
+			bio_room = 0.0
+	var max_in_bio := bio_room / bio_frac if bio_room < INF and bio_frac > FoodPreserve.EPS else lot_kg
+
+	var max_in := minf(lot_kg, max_in_food)
+	if bio_frac > FoodPreserve.EPS:
+		max_in = minf(max_in, max_in_bio)
+	if max_in <= FoodPreserve.EPS:
+		stop_chore.call()
+		specs["preserve_kg_h"] = 0.0
+		if food_room <= FoodPreserve.EPS:
+			_write_node_state(pid, specs, GraphNodeState.BLOCKED,
+					GraphNodeState.REASON_OUTPUT_FULL, ["food"])
+		else:
+			_write_node_state(pid, specs, GraphNodeState.IDLE)
+		_model.update_item(pid, {"specs": specs})
+		return
+
+	var processed := 0.0
+	if mode == FoodHarvest.LABOUR_FREE:
+		processed = max_in
+	else:
+		var base := float(specs.get("preserve_base_kg", 0.0))
+		var frac := float(specs.get("preserve_frac", 0.0))
+		var chore_sp := str(specs.get("preserve_chore_species", ""))
+		if base <= FoodPreserve.EPS or frac >= 1.0 - 1.0e-9 or chore_sp != species:
+			base = max_in
+			frac = 0.0
+		var prog := -1.0
+		if crop_preserve_provider.is_valid():
+			prog = float(crop_preserve_provider.call({"iid": pid, "want": true, "base_kg": base,
+				"hours": FoodPreserve.hours_for(base), "what": species, "species": species,
+				"lots": lots}))
+		if prog >= 0.0:
+			var r := FoodPreserve.process_since(max_in, base, frac, prog, max_in)
+			processed = float(r["processed_kg"])
+			frac = float(r["applied_frac"])
+		specs["preserve_base_kg"] = base
+		specs["preserve_frac"] = frac
+		specs["preserve_chore_species"] = species
+		specs["preserve_chore_on"] = prog >= 0.0
+
+	if processed <= FoodPreserve.EPS:
+		specs["preserve_kg_h"] = 0.0
+		_write_node_state(pid, specs, GraphNodeState.READY if mode == FoodHarvest.LABOUR_PEOPLE \
+				else GraphNodeState.IDLE)
+		_model.update_item(pid, {"specs": specs})
+		return
+
+	var out := FoodPreserve.convert(processed, inlet_kcal, species, override)
+	var food_kg := float(out["food_kg"])
+	var bio_kg := float(out["biomass_kg"])
+	var food_kcal_out := float(out["food_kcal_per_kg"])
+
+	lots = FreshCrop.draw_lot(lots, species, processed)
+	lots = FreshCrop.trim_to_stock(lots, maxf(stock_kg - processed, 0.0))
+	in_specs["lots"] = lots
+	in_specs["kcal_per_kg"] = FreshCrop.kcal_per_kg(lots)
+	_model.update_item(inlet_id, {"specs": in_specs})
+	net_rates[inlet_id] = float(net_rates.get(inlet_id, 0.0)) - processed / dt_hours
+
+	var food_lots: Array = FreshCrop.add_lot(food_specs.get("lots", []) as Array, species, food_kg, food_kcal_out)
+	food_specs["lots"] = food_lots
+	food_specs["kcal_per_kg"] = FreshCrop.kcal_per_kg(food_lots)
+	_model.update_item(food_id, {"specs": food_specs})
+	net_rates[food_id] = float(net_rates.get(food_id, 0.0)) + food_kg / dt_hours
+
+	var bio_stored := 0.0
+	if bio_kg > FoodPreserve.EPS:
+		if not bio_id.is_empty() and bio_room > FoodPreserve.EPS:
+			bio_stored = minf(bio_kg, bio_room)
+			net_rates[bio_id] = float(net_rates.get(bio_id, 0.0)) + bio_stored / dt_hours
+		var dropped := bio_kg - bio_stored
+		if dropped > FoodPreserve.EPS:
+			specs["preserve_biomass_dropped_kg"] = float(specs.get("preserve_biomass_dropped_kg", 0.0)) + dropped
+
+	specs["preserve_kg_h"] = processed / dt_hours
+	specs["preserve_food_kg_h"] = food_kg / dt_hours
+	_write_node_state(pid, specs, GraphNodeState.RUNNING)
+	_model.update_item(pid, {"specs": specs})
+
+
+## F-054 slice 11: the Insect Bin (InsectBin). inlet → food (a lot stamped with
+## the recipe's kcal/kg) + compost (frass). Never runs the generic processor
+## rates. The loss (water, CO2) is not stored. Labour "none" or a tank of the
+## wrong kind moves nothing; "free" and "people" both convert (no chore is posted,
+## the crew's hours are a note on the preset, `InsectBin.hours_for`).
+func _process_insect_bin(item: Dictionary, specs: Dictionary, net_rates: Dictionary,
+		dt_hours: float, abs_h: float) -> void:
+	var pid := str(item.get("id", ""))
+	if dt_hours <= 1.0e-6:
+		return
+	var recipe := InsectBin.recipe_of(specs)
+	var inputs: Array = specs.get("inputs", []) as Array
+	var outputs: Array = specs.get("outputs", []) as Array
+	var food_idx := -1
+	var comp_idx := -1
+	for i in outputs.size():
+		var k := ResourceKinds.normalize_kind(str((outputs[i] as Dictionary).get("kind", "")))
+		if k == InsectBin.KIND_FOOD and food_idx < 0:
+			food_idx = i
+		elif k == InsectBin.KIND_COMPOST and comp_idx < 0:
+			comp_idx = i
+	var idle := func() -> void:
+		specs["insect_kg_h"] = 0.0
+		_write_node_state(pid, specs, GraphNodeState.IDLE)
+		_model.update_item(pid, {"specs": specs})
+	if recipe.is_empty() or inputs.is_empty() or food_idx < 0 or comp_idx < 0 \
+			or FoodHarvest.mode_of(specs) == FoodHarvest.LABOUR_NONE:
+		idle.call()
+		return
+
+	var inlet_id := _tank_at_port(pid, "res_in_0", true)
+	if inlet_id.is_empty():
+		inlet_id = _tank_at_port(pid, "input", true)
+	var food_id := _out_port_tank(pid, food_idx, outputs[food_idx] as Dictionary)
+	var comp_id := _out_port_tank(pid, comp_idx, outputs[comp_idx] as Dictionary)
+	if inlet_id.is_empty() or food_id.is_empty() or comp_id.is_empty():
+		idle.call()
+		return
+	var in_specs := _tank_specs_copy(_model.get_item(inlet_id))
+	if not InsectBin.accepts(recipe, str(in_specs.get("resource_kind", ""))):
+		idle.call()
+		return
+
+	var in_tl: ResourceTimeline = _timelines.get(inlet_id) as ResourceTimeline
+	var in_cap := _effective_capacity_qty(in_specs)
+	var stock_kg := in_tl.level_at(abs_h) * in_cap if in_tl != null \
+			else float(in_specs.get("level", 0.0)) * in_cap
+	specs["insect_fill"] = InsectBin.fill_of(stock_kg, in_cap)
+	var offered := minf(maxf(stock_kg, 0.0),
+			maxf(float((inputs[0] as Dictionary).get("rate", 1.0)), 0.0) * dt_hours)
+
+	var food_specs := _tank_specs_copy(_model.get_item(food_id))
+	var comp_specs := _tank_specs_copy(_model.get_item(comp_id))
+	var food_room := _insect_outlet_room(food_specs, _timelines.get(food_id) as ResourceTimeline, abs_h)
+	var comp_room := _insect_outlet_room(comp_specs, _timelines.get(comp_id) as ResourceTimeline, abs_h)
+
+	var r := InsectBin.step(recipe, offered, food_room, comp_room)
+	if not bool(r["ok"]):
+		specs["insect_kg_h"] = 0.0
+		if offered > InsectBin.EPS and (food_room <= InsectBin.EPS or comp_room <= InsectBin.EPS):
+			_write_node_state(pid, specs, GraphNodeState.BLOCKED,
+					GraphNodeState.REASON_OUTPUT_FULL,
+					["food"] if food_room <= InsectBin.EPS else ["compost"])
+		else:
+			_write_node_state(pid, specs, GraphNodeState.IDLE)
+		_model.update_item(pid, {"specs": specs})
+		return
+
+	var consumed := float(r["consumed_kg"])
+	var food_kg := float(r["food_kg"])
+	net_rates[inlet_id] = float(net_rates.get(inlet_id, 0.0)) - consumed / dt_hours
+	# The same lot format FreshCrop / FoodPreserve stamp; the species is the recipe.
+	var food_lots: Array = FreshCrop.add_lot(food_specs.get("lots", []) as Array, recipe,
+			food_kg, float(r["kcal_per_kg"]))
+	food_specs["lots"] = food_lots
+	food_specs["kcal_per_kg"] = FreshCrop.kcal_per_kg(food_lots)
+	_model.update_item(food_id, {"specs": food_specs})
+	net_rates[food_id] = float(net_rates.get(food_id, 0.0)) + food_kg / dt_hours
+	net_rates[comp_id] = float(net_rates.get(comp_id, 0.0)) + float(r["compost_kg"]) / dt_hours
+
+	specs["insect_kg_h"] = consumed / dt_hours
+	specs["insect_loss_kg_h"] = float(r["loss_kg"]) / dt_hours
+	_write_node_state(pid, specs, GraphNodeState.RUNNING)
+	_model.update_item(pid, {"specs": specs})
+
+
+## Room (kg) an insect-bin outlet can take now; INF for an unlimited tank.
+func _insect_outlet_room(tank_specs: Dictionary, tl: ResourceTimeline, abs_h: float) -> float:
+	if tl == null:
+		return INF if _tank_is_unlimited(tank_specs) else 0.0
+	if _tank_is_unlimited(tank_specs):
+		return INF
+	if not _tank_accepts_inflow(tank_specs, tl, abs_h):
+		return 0.0
+	return maxf(0.998 - tl.level_at(abs_h), 0.0) * maxf(_effective_capacity_qty(tank_specs), 0.001)
+
+
+## F-054 slice 12a: the mushroom bed (MushroomBed). biomass → a flush held on the
+## node, spent substrate out as compost. A wired Fresh Crop Store is picked into
+## (species oyster, fresh kcal). Kind food is never written. An unharvested hold
+## older than five days becomes biomass, on a biomass outlet that is not the
+## inlet, or on specs.mushroom_fallen_kg. Labour none converts and picks nothing.
+## The 21-day cycle is not a delay.
+func _process_mushroom_bed(item: Dictionary, specs: Dictionary, net_rates: Dictionary,
+		dt_hours: float, abs_h: float) -> void:
+	var pid := str(item.get("id", ""))
+	if dt_hours <= 1.0e-6:
+		return
+	var held := maxf(float(specs.get("flush_held_kg", 0.0)), 0.0)
+	var ready := float(specs.get("flush_ready_h", -1.0))
+	var fell := MushroomBed.fall(held, ready, abs_h)
+	held = float(fell["held_kg"])
+	ready = float(fell["ready_h"])
+	var fallen := float(fell["biomass_kg"])
+
+	var inputs: Array = specs.get("inputs", []) as Array
+	var outputs: Array = specs.get("outputs", []) as Array
+	var fresh_idx := -1
+	var comp_idx := -1
+	var bio_idx := -1
+	for i in outputs.size():
+		var k := ResourceKinds.normalize_kind(str((outputs[i] as Dictionary).get("kind", "")))
+		if k == FreshCrop.KIND and fresh_idx < 0:
+			fresh_idx = i
+		elif k == MushroomBed.KIND_COMPOST and comp_idx < 0:
+			comp_idx = i
+		elif k == MushroomBed.KIND_BIOMASS and bio_idx < 0:
+			bio_idx = i
+
+	var inlet_id := _tank_at_port(pid, "res_in_0", true)
+	if inlet_id.is_empty():
+		inlet_id = _tank_at_port(pid, "input", true)
+	var in_specs := {}
+	var stock_kg := 0.0
+	var in_cap := 0.0
+	if not inlet_id.is_empty():
+		in_specs = _tank_specs_copy(_model.get_item(inlet_id))
+		in_cap = _effective_capacity_qty(in_specs)
+		var in_tl: ResourceTimeline = _timelines.get(inlet_id) as ResourceTimeline
+		stock_kg = in_tl.level_at(abs_h) * in_cap if in_tl != null \
+				else float(in_specs.get("level", 0.0)) * in_cap
+	specs["fill"] = MushroomBed.fill_of(stock_kg, in_cap)
+
+	if fallen > MushroomBed.EPS:
+		var bio_id := ""
+		if bio_idx >= 0:
+			bio_id = _out_port_tank(pid, bio_idx, outputs[bio_idx] as Dictionary)
+		if not bio_id.is_empty() and bio_id != inlet_id:
+			net_rates[bio_id] = float(net_rates.get(bio_id, 0.0)) + fallen / dt_hours
+		else:
+			specs["mushroom_fallen_kg"] = float(specs.get("mushroom_fallen_kg", 0.0)) + fallen
+
+	var mode := FoodHarvest.mode_of(specs)
+	if mode == FoodHarvest.LABOUR_NONE or inlet_id.is_empty() or comp_idx < 0 \
+			or not MushroomBed.accepts(str(in_specs.get("resource_kind", ""))):
+		_mushroom_commit(pid, specs, held, ready, GraphNodeState.IDLE)
+		return
+
+	var comp_id := _out_port_tank(pid, comp_idx, outputs[comp_idx] as Dictionary)
+	if comp_id.is_empty():
+		_mushroom_commit(pid, specs, held, ready, GraphNodeState.IDLE)
+		return
+	var rate := 1.0
+	if not inputs.is_empty():
+		rate = maxf(float((inputs[0] as Dictionary).get("rate", 1.0)), 0.0)
+	var offered := minf(maxf(stock_kg, 0.0), rate * dt_hours)
+	var comp_specs := _tank_specs_copy(_model.get_item(comp_id))
+	var comp_room := _insect_outlet_room(comp_specs, _timelines.get(comp_id) as ResourceTimeline, abs_h)
+	var r := MushroomBed.step(offered, comp_room)
+	if not bool(r["ok"]):
+		var state := GraphNodeState.IDLE
+		var reason := ""
+		var which: Array = []
+		if offered > MushroomBed.EPS and comp_room <= MushroomBed.EPS:
+			state = GraphNodeState.BLOCKED
+			reason = GraphNodeState.REASON_OUTPUT_FULL
+			which = ["compost"]
+		_mushroom_commit(pid, specs, held, ready, state, reason, which)
+		return
+
+	var consumed := float(r["consumed_kg"])
+	var flush := float(r["flush_kg"])
+	net_rates[inlet_id] = float(net_rates.get(inlet_id, 0.0)) - consumed / dt_hours
+	net_rates[comp_id] = float(net_rates.get(comp_id, 0.0)) + float(r["compost_kg"]) / dt_hours
+	var was := held
+	held += flush
+	if was <= MushroomBed.EPS and held > MushroomBed.EPS:
+		ready = abs_h
+
+	if fresh_idx >= 0 and held > MushroomBed.EPS:
+		var fresh_id := _out_port_tank(pid, fresh_idx, outputs[fresh_idx] as Dictionary)
+		if not fresh_id.is_empty():
+			var fresh_specs := _tank_specs_copy(_model.get_item(fresh_id))
+			var dest := str(fresh_specs.get("resource_kind", ""))
+			var room := _insect_outlet_room(fresh_specs, _timelines.get(fresh_id) as ResourceTimeline, abs_h)
+			var cr := MushroomBed.pick(held, 1.0, room, dest)
+			var taken := float(cr["taken_kg"])
+			held = float(cr["left_kg"])
+			if taken > MushroomBed.EPS and ResourceKinds.normalize_kind(dest) == FreshCrop.KIND:
+				var lots: Array = FreshCrop.add_lot(fresh_specs.get("lots", []) as Array,
+						MushroomBed.SPECIES, taken, MushroomBed.KCAL_PER_KG)
+				fresh_specs["lots"] = lots
+				fresh_specs["kcal_per_kg"] = FreshCrop.kcal_per_kg(lots)
+				_model.update_item(fresh_id, {"specs": fresh_specs})
+				net_rates[fresh_id] = float(net_rates.get(fresh_id, 0.0)) + taken / dt_hours
+	if held <= MushroomBed.EPS:
+		held = 0.0
+		ready = -1.0
+	specs["mushroom_kg_h"] = consumed / dt_hours
+	_mushroom_commit(pid, specs, held, ready, GraphNodeState.RUNNING)
+
+
+func _mushroom_commit(pid: String, specs: Dictionary, held: float, ready: float, state: String,
+		reason: String = "", which: Array = []) -> void:
+	specs["flush_held_kg"] = held
+	specs["flush_ready_h"] = ready
+	if reason.is_empty():
+		_write_node_state(pid, specs, state)
+	else:
+		_write_node_state(pid, specs, state, reason, which)
+	_model.update_item(pid, {"specs": specs})
+
+
+## Food forest (veg overhaul Phase 10; F-054 phase 1): the trees standing inside
+## an OSM vegetation area, summarised by VegFoodYield into one bed node.
 ##
 ## Deliberately NOT the annual-crop model above. These are established
-## perennials: rain-fed (an unwired water port is normal, not a fault), and
-## their whole year of yield is delivered across the harvest window rather than
-## trickled hour by hour — which is what makes a food forest read as a season
-## rather than a pipe. Outside the window the node is idle and says when the
-## next harvest is.
+## perennials on a YEARLY rule (OrchardYear): rain-fed (an unwired water port is
+## normal, not a fault; a wired one irrigates a dry year), the year's crop
+## recomputed once per growth-year from the trees standing now, HELD on the tree
+## through the harvest window (`crop_held_kg`, written to no store) and, when
+## the window closes, the unpicked rest FALLS as biomass. Litter is biomass all
+## year (F-054 phase 3: while the window is open a crew may pick the held crop
+## into a Fresh Crop Store, `_fresh_pick`; what it leaves still falls). Nothing
+## here makes food or writes a food store. An unwired, closed or
+## full biomass port is never a fault: what cannot be stored is counted on the
+## node as `litter_dropped_kg`.
 ##
-## Runs on the same ambient tick as everything else here, so a food forest
-## harvests with the graph screen closed.
+## Hourly work is only the ledger, the held crop and the litter credit; the
+## stand is read (through the one registered Callable) at a growth-year
+## boundary. Runs on the same ambient tick as everything else here, so a food
+## forest works with the graph screen closed.
 func _process_food_forest(item: Dictionary, specs: Dictionary,
 		net_rates: Dictionary, dt_hours: float, abs_h: float) -> void:
 	var iid := str(item.get("id", ""))
-	var kg_year := maxf(float(specs.get("food_kg_per_year", 0.0)), 0.0)
+	var doy := _sim_doy()
+	var year := _food_growth_year_index(doy)
+	var area := maxf(float(specs.get("area_m2", 0.0)), 1.0)
+	var live := dt_hours > 1.0e-6
+
+	# --- The year's water ledger: rain on the polygon (mm), the crop's need
+	# (Σ ET0 × Kc, mm) and, from a wired tank with water in it, irrigation that
+	# makes up the day's shortfall. A wired but empty tank adds 0 mm. ---
+	var water_id := _tank_at_port(iid, "water_in", true)
+	if live:
+		var atmo := _atmosphere_sample()
+		var et0 := TerraceField.et0_mm_day(float(atmo.get("temp_c", 15.0)))
+		var need_mm := et0 * OrchardYear.kc_for(str(specs.get("food_dominant", ""))) \
+				/ 24.0 * dt_hours
+		var rain_mm := _rain_rate_mmh() * dt_hours
+		var irr_mm := 0.0
+		if not water_id.is_empty() and need_mm > rain_mm:
+			var ws: Dictionary = (_model.get_item(water_id).get("specs", {}) as Dictionary).duplicate(true)
+			_rk.migrate_resource_specs(ws)
+			var wtl: ResourceTimeline = _timelines.get(water_id) as ResourceTimeline
+			if _tank_has_supply(ws, wtl, abs_h):
+				var litres := (need_mm - rain_mm) * area
+				if not _tank_is_unlimited(ws):
+					var wlvl: float = wtl.level_at(abs_h) if wtl != null else float(ws.get("level", 0.0))
+					litres = minf(litres, maxf(wlvl, 0.0) * _effective_capacity_qty(ws))
+				if litres > 0.0:
+					net_rates[water_id] = float(net_rates.get(water_id, 0.0)) - litres / dt_hours
+					irr_mm = OrchardYear.litres_to_mm(litres, area)
+		OrchardYear.accrue(specs, rain_mm, need_mm, irr_mm, dt_hours)
+
+	# --- Once a growth-year: settle the year from the trees standing now. ---
+	var pending_fall := 0.0
+	if OrchardYear.needs_settle(specs, year):
+		var ctx := {"year": year, "nutrient_mix_factor": _food_nutrient_mix_factor(iid, specs, abs_h)}
+		var stand := _food_stand_for(specs)
+		if not stand.is_empty():
+			ctx["stand"] = stand
+		ctx.merge(OrchardYear.ledger_totals(specs), true)
+		var res := OrchardYear.settle(specs, ctx)
+		if bool(res["changed"]):
+			OrchardYear.clear_ledger(specs)
+			pending_fall = float(res["fall_kg"])
+
+	# --- The hour: crop held on the tree, litter and any fallen fruit. ---
+	var adv := OrchardYear.advance(specs, dt_hours, doy)
+	# F-054 phase 3: a crew picks the held crop WHILE the window is open, after
+	# this step's fruit is on the tree and before a closed-window step lets what
+	# is left fall (the fall above is already in `adv`). Unpicked stays biomass.
+	if live:
+		var dom := str(specs.get("food_dominant", ""))
+		_fresh_pick(iid, specs, "crop_held_kg", dom if not dom.is_empty() else "orchard",
+				float(specs.get("food_kcal_per_kg", 0.0)), bool(adv["in_window"]),
+				net_rates, dt_hours, abs_h)
+	var to_bio := float(adv["litter_kg"]) + float(adv["fall_kg"]) + pending_fall
+	var put := 0.0
+	var bio_id := _tank_at_port(iid, "biomass_out", false)
+	if to_bio > 0.0 and live and not bio_id.is_empty():
+		var bio_specs: Dictionary = (_model.get_item(bio_id).get("specs", {}) as Dictionary).duplicate(true)
+		_rk.migrate_resource_specs(bio_specs)
+		var bio_tl: ResourceTimeline = _timelines.get(bio_id) as ResourceTimeline
+		# Fallen fruit and litter are biomass, never food: only a biomass store
+		# takes them.
+		if ResourceKinds.normalize_kind(str(bio_specs.get("resource_kind", ""))) == "biomass" \
+				and bool(bio_specs.get("input_valve_open", true)) \
+				and _tank_accepts_inflow(bio_specs, bio_tl, abs_h):
+			put = to_bio
+			if not _tank_is_unlimited(bio_specs):
+				var lvl: float = bio_tl.level_at(abs_h) if bio_tl != null else float(bio_specs.get("level", 0.0))
+				put = minf(put, maxf(0.998 - lvl, 0.0) * maxf(_effective_capacity_qty(bio_specs), 0.001))
+			if put > 0.0:
+				net_rates[bio_id] = float(net_rates.get(bio_id, 0.0)) + put / dt_hours
+	if to_bio > put:
+		specs["litter_dropped_kg"] = float(specs.get("litter_dropped_kg", 0.0)) + (to_bio - put)
+	if live:
+		specs["biomass_kg_h"] = put / dt_hours
+
+	var fruit := maxf(float(specs.get("food_kg_per_year", 0.0)), 0.0)
 	var start_doy := int(specs.get("harvest_start_doy", 1))
 	var end_doy := int(specs.get("harvest_end_doy", 365))
-	var doy := _sim_doy()
-	specs["food_in_season"] = VegFoodYield.in_window(doy, start_doy, end_doy)
-
-	var bio_id := _tank_at_port(iid, "biomass_out", false)
-	if bio_id.is_empty():
-		specs["biomass_kg_h"] = 0.0
-		specs["display_value"] = "unwired out"
-		_write_node_state(iid, specs, GraphNodeState.BLOCKED,
-				GraphNodeState.REASON_OUTPUT_UNWIRED, ["biomass"])
-		_model.update_item(iid, {"specs": specs})
-		return
-	if not bool(specs["food_in_season"]) or kg_year <= 0.0:
+	var in_season := bool(adv["in_window"])
+	specs["food_in_season"] = in_season
+	if in_season and fruit > 0.0:
+		specs["display_value"] = I18n.f("{held} kg on the trees",
+				{"held": "%.0f" % float(specs.get("crop_held_kg", 0.0))})
+		_write_node_state(iid, specs, GraphNodeState.RUNNING)
+	else:
 		var wait := VegFoodYield.days_until_harvest(doy, start_doy, end_doy)
-		specs["biomass_kg_h"] = 0.0
-		specs["display_value"] = I18n.f("harvest in {wait} d", {"wait": "%d" % wait}) if kg_year > 0.0 else "no yield"
+		specs["display_value"] = I18n.f("harvest in {wait} d", {"wait": "%d" % wait}) if fruit > 0.0 else "no yield"
 		_write_node_state(iid, specs, GraphNodeState.IDLE)
-		_model.update_item(iid, {"specs": specs})
-		return
-
-	var bio_item := _model.get_item(bio_id)
-	var bio_specs: Dictionary = (bio_item.get("specs", {}) as Dictionary).duplicate(true)
-	_rk.migrate_resource_specs(bio_specs)
-	var bio_tl: ResourceTimeline = _timelines.get(bio_id) as ResourceTimeline
-	if not bool(bio_specs.get("input_valve_open", true)):
-		specs["biomass_kg_h"] = 0.0
-		specs["display_value"] = "out closed"
-		_write_node_state(iid, specs, GraphNodeState.BLOCKED,
-				GraphNodeState.REASON_OUTPUT_UNWIRED, ["biomass"])
-		_model.update_item(iid, {"specs": specs})
-		return
-	if not _tank_accepts_inflow(bio_specs, bio_tl, abs_h):
-		# A full store during harvest is the interesting failure — the crop is
-		# ready and there is nowhere to put it.
-		specs["biomass_kg_h"] = 0.0
-		specs["display_value"] = "store full"
-		_write_node_state(iid, specs, GraphNodeState.BLOCKED,
-				GraphNodeState.REASON_OUTPUT_FULL, ["biomass"])
-		_model.update_item(iid, {"specs": specs})
-		return
-
-	var rate := VegFoodYield.harvest_rate_kg_per_hour(kg_year, start_doy, end_doy)
-	if not _tank_is_unlimited(bio_specs) and dt_hours > 0.001:
-		var lvl: float = bio_tl.level_at(abs_h) if bio_tl != null else float(bio_specs.get("level", 0.0))
-		var cap: float = maxf(_effective_capacity_qty(bio_specs), 0.001)
-		var headroom: float = maxf(0.998 - lvl, 0.0) * cap
-		rate = minf(rate, headroom / dt_hours)
-	if rate <= 0.0:
-		specs["biomass_kg_h"] = 0.0
-		specs["display_value"] = "store full"
-		_write_node_state(iid, specs, GraphNodeState.BLOCKED,
-				GraphNodeState.REASON_OUTPUT_FULL, ["biomass"])
-		_model.update_item(iid, {"specs": specs})
-		return
-
-	net_rates[bio_id] = float(net_rates.get(bio_id, 0.0)) + rate
-	specs["biomass_kg_h"] = rate
-	specs["display_value"] = I18n.f("{rate} kg/h harvest", {"rate": "%.1f" % rate})
-	_write_node_state(iid, specs, GraphNodeState.RUNNING)
 	_model.update_item(iid, {"specs": specs})
+
+
+## The growth-year index the orchard's yearly figures are settled for: the whole
+## part of VegGrowthModel.growth_year at the sim date.
+func _food_growth_year_index(doy: int) -> int:
+	var year := 2026
+	var lat := 0.0
+	var main_node: Node = null
+	if _host != null and _host.has_method("_get_scene_main_node"):
+		main_node = _host.call("_get_scene_main_node")
+	if main_node != null:
+		if main_node.get("year") != null:
+			year = int(main_node.get("year"))
+		if main_node.get("latitude") != null:
+			lat = float(main_node.get("latitude"))
+	if _render_ctx_active:
+		var d := _date_at_render()
+		if not d.is_empty():
+			year = int(d.get("year", year))
+	return floori(VegGrowthModel.growth_year(year, float(doy), lat))
+
+
+## The registered stand summary for this node's OSM area, or {} (no provider, no
+## tag, or the tag is not in the loaded map: the stamped figures stand in for
+## that one settle). A stand with zero food trees IS a stand.
+func _food_stand_for(specs: Dictionary) -> Dictionary:
+	var tag := str(specs.get("osm_tag", ""))
+	if tag.is_empty() or not food_stand_provider.is_valid():
+		return {}
+	var d: Variant = food_stand_provider.call(tag)
+	return d as Dictionary if d is Dictionary else {}
+
+
+## NutrientMix.factor of a wired, stocked, TRACKED nutrient store, else NAN
+## (unwired, empty or untracked: no effect). Nothing is drawn from the store in
+## this phase.
+func _food_nutrient_mix_factor(iid: String, specs: Dictionary, abs_h: float) -> float:
+	var nid := _tank_at_port(iid, "nutrients_in", true)
+	if nid.is_empty():
+		return NAN
+	var ns: Dictionary = (_model.get_item(nid).get("specs", {}) as Dictionary).duplicate(true)
+	_rk.migrate_resource_specs(ns)
+	var ntl: ResourceTimeline = _timelines.get(nid) as ResourceTimeline
+	if not _tank_has_supply(ns, ntl, abs_h) or not bool(ns.get("track_composition", false)):
+		return NAN
+	return NutrientMix.factor(tank_make_up(nid), NutrientMix.demand_of(specs))
 
 
 ## Grow-bed / plant node: Monteith LUE biomass from ambient PAR (non-blocking
@@ -2028,6 +2650,12 @@ func _process_plant(item: Dictionary, net_rates: Dictionary, dt_hours: float,
 	if specs.has("terrace_id"):
 		_process_terrace(item, specs, net_rates, dt_hours, abs_h)
 		return
+	# F-054 phase 6: a crop on a FLAT field (an OSM farmland polygon). One call:
+	# FieldCrop owns its water, climate, farm stages and harvest, and holds the
+	# crop fresh on the node, so none of the hourly plant path below applies.
+	if specs.has("field_id"):
+		FieldCrop.step(self, item, specs, net_rates, dt_hours, abs_h)
+		return
 
 	# A plant with an edible share (food_fraction) makes FOOD on its output
 	# port; the rest of the library's plants make biomass (firewood).
@@ -2052,6 +2680,13 @@ func _process_plant(item: Dictionary, net_rates: Dictionary, dt_hours: float,
 		season = _gh_crop_factor(specs.get("gh_crops", "garden"), float(gh["t_air"]), float(gh["vpd"]))
 		specs["gh_t_air"] = snappedf(float(gh["t_air"]), 0.1)
 	var potential := PlantGrowthScript.potential_biomass_kg_h(par, area, lue, month, season) * sun_f
+	# A registered modifier (a bed inside a sealed atmosphere, whose CO2 limits
+	# it) scales the whole growth: the gate and the grown mass.
+	var growth_mod := 1.0
+	for mod_cb: Callable in _plant_growth_modifiers:
+		if mod_cb.is_valid():
+			growth_mod *= float(mod_cb.call(item, abs_h))
+	potential *= growth_mod
 	# A bed built from its kit is sown then and comes up over establish_days
 	# (the processor rule, establish_factor): nothing before it is planted.
 	var est := establish_factor(specs, abs_h)
@@ -2119,6 +2754,14 @@ func _process_plant(item: Dictionary, net_rates: Dictionary, dt_hours: float,
 					GraphNodeState.REASON_EMPTY_INPUT, ["nutrients"])
 			_model.update_item(iid, {"specs": specs})
 			return
+		# F-053 slice 2: a TRACKED store grows the bed by its scarcest element
+		# (Liebig, NutrientMix); an untracked store stays at 1.0, as before.
+		specs.erase("limiting_nutrient")
+		if bool(nutrient_specs.get("track_composition", false)):
+			var nutr_mu := tank_make_up(nutrient_id)
+			var nutr_need := NutrientMix.demand_of(specs)
+			nutrient_factor = NutrientMix.factor(nutr_mu, nutr_need)
+			specs["limiting_nutrient"] = NutrientMix.limiting(nutr_mu, nutr_need)
 
 	# --- Biomass output tank (required) ---
 	var bio_id := _tank_at_port(iid, "biomass_out", false)
@@ -2158,7 +2801,7 @@ func _process_plant(item: Dictionary, net_rates: Dictionary, dt_hours: float,
 		return
 
 	var grown := PlantGrowthScript.biomass_kg_per_hour(
-			par, area, lue, month, water_factor, nutrient_factor, sun_f, season) * est
+			par, area, lue, month, water_factor, nutrient_factor, sun_f, season) * est * growth_mod
 	var rate := grown
 	if out_kind == "food":
 		rate *= food_frac   # the edible share of what grew
@@ -2248,6 +2891,8 @@ func _process_plant(item: Dictionary, net_rates: Dictionary, dt_hours: float,
 		specs["display_value"] = I18n.f("{rate} kg/h", {"rate": "%.2f" % rate})
 	else:
 		specs["display_value"] = "%.1f g/h" % (rate * 1000.0)
+	if nutrient_factor < NutrientMix.SHOW_BELOW and not str(specs.get("limiting_nutrient", "")).is_empty():
+		specs["display_value"] = I18n.f("{shown} · {el}-limited", {"shown": str(specs["display_value"]), "el": str(specs["limiting_nutrient"])})
 	_write_node_state(iid, specs, GraphNodeState.RUNNING)
 	_model.update_item(iid, {"specs": specs})
 
@@ -4296,6 +4941,15 @@ func _process_processor(item: Dictionary, net_rates: Dictionary, _dt: float,
 	# watts for the gifts the passers-by stream says were served.
 	if str(specs.get("role", "")) == "gift_station":
 		_process_gift_station(item, specs, net_rates, _dt, abs_h)
+		return
+	if str(specs.get("role", "")) == "crop_preserve":
+		_process_crop_preserve(item, specs, net_rates, _dt, abs_h)
+		return
+	if str(specs.get("role", "")) == "insect_bin":
+		_process_insect_bin(item, specs, net_rates, _dt, abs_h)
+		return
+	if str(specs.get("role", "")) == "mushroom_bed":
+		_process_mushroom_bed(item, specs, net_rates, _dt, abs_h)
 		return
 	# Role-specific machines keep dedicated ticks (CNC / sheet / extruder / …);
 	# process-recipe batch cycles are for generic processors (+ legacy batch_mode).

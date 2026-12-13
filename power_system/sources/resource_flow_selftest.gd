@@ -89,6 +89,10 @@ func _initialize() -> void:
 	_test_urine_diversion()
 	_test_establish_ramp()
 	_test_loop_presets()
+	_test_f053_biosphere_presets()
+	_test_f053_nutrient_bed()
+	_test_f053_sealed_atmosphere()
+	_test_f053_sunlit_beds()
 	_test_unpack_items()
 	_test_manifest_seed()
 	_test_ledger_drain_reconcile()
@@ -448,6 +452,792 @@ func _test_loop_presets() -> void:
 	_check("urine-diverting Population preset exists", found_habitat)
 	for k: String in ["urine", "brine", "irrigation_water", "packaged_food"]:
 		_check("kind %s registered" % k, ResourceKindsScript.has_kind(k))
+
+
+## One processor preset between tanks, run one hour: `ins` / `outs` are
+## [[id, kind, capacity, level 0..1, port]], `powered` wires a controller.
+## Returns {model, engine}.
+func _f053_rig(label: String, ins: Array, outs: Array, powered: bool, abs_h: float = 1.0,
+		patch: Dictionary = {}) -> Dictionary:
+	var specs := _preset_specs(label)
+	specs["current_state"] = "on"
+	specs.merge(patch, true)
+	var model = GraphModelScript.new()
+	model.add_item({"id": "p", "type": "processor", "specs": specs})
+	for t in ins:
+		model.add_item({"id": str(t[0]), "type": "resource", "specs": {"name": str(t[0]), "resource_kind": str(t[1]),
+			"capacity_qty": float(t[2]), "capacity_unit": "kg", "level": float(t[3])}})
+		model.add_connection({"id": "ci_" + str(t[0]), "polarity": "resource", "resource_type": str(t[1]),
+			"source_item_id": str(t[0]), "source_handle_id": "output",
+			"target_item_id": "p", "target_handle_id": "res_in_%d" % int(t[4])})
+	for t2 in outs:
+		model.add_item({"id": str(t2[0]), "type": "resource", "specs": {"name": str(t2[0]), "resource_kind": str(t2[1]),
+			"capacity_qty": float(t2[2]), "capacity_unit": "kg", "level": float(t2[3])}})
+		model.add_connection({"id": "co_" + str(t2[0]), "polarity": "resource", "resource_type": str(t2[1]),
+			"source_item_id": "p", "source_handle_id": "res_out_%d" % int(t2[4]),
+			"target_item_id": str(t2[0]), "target_handle_id": "input"})
+	if powered:
+		model.add_item({"id": "ctrl", "type": "controller", "specs": {"name": "Controller"}})
+		model.add_connection({"id": "c_pwr", "polarity": "ac", "source_item_id": "ctrl",
+			"source_handle_id": "acOutput", "target_item_id": "p", "target_handle_id": "power_in"})
+	var engine = ResourceFlowEngineScript.new()
+	engine.setup(model, null)
+	engine.power_available_override = 1
+	engine.simulate_step_for_test(abs_h - 1.0, 0.0)
+	engine.simulate_step_for_test(abs_h, 1.0)
+	return {"model": model, "engine": engine}
+
+
+func _f053_taken(g: Dictionary, id: String, cap: float, from_level: float) -> float:
+	return (from_level - _tank_level(g["model"], id)) * cap
+
+
+## F-053 slice 1: the struvite settler, crystallizer, salicornia beds, the
+## magnesia import and the nitrification filter's air mode, run in the engine.
+func _test_f053_biosphere_presets() -> void:
+	# Struvite Settler (urine): 1 L urine + 1 g MgO + 10 W -> 4.4 g struvite + 1 L liquor.
+	var g := _f053_rig("Struvite Settler (urine)", [["pee", "urine", 100.0, 1.0, 0], ["mgo", "magnesia", 1.0, 1.0, 1]],
+		[["stv", "struvite", 1.0, 0.0, 0], ["liq", "urine", 100.0, 0.0, 1]], true)
+	_check("settler: 4.4 g/h of struvite lands in the store", absf(_tank_level(g["model"], "stv") * 1.0 - 0.0044) < 0.0003,
+		"%.5f kg" % _tank_level(g["model"], "stv"))
+	_check("settler: takes 1 L/h of urine and 1 g/h of magnesia",
+		absf(_f053_taken(g, "pee", 100.0, 1.0) - 1.0) < 0.05 and absf(_f053_taken(g, "mgo", 1.0, 1.0) - 0.001) < 0.0001,
+		"urine %.3f mgo %.5f" % [_f053_taken(g, "pee", 100.0, 1.0), _f053_taken(g, "mgo", 1.0, 1.0)])
+	_check("settler: the P-depleted liquor leaves as urine, 1 L/h", absf(_tank_level(g["model"], "liq") * 100.0 - 1.0) < 0.05,
+		"%.3f L" % (_tank_level(g["model"], "liq") * 100.0))
+	var dry := _f053_rig("Struvite Settler (urine)", [["pee", "urine", 100.0, 1.0, 0], ["mgo", "magnesia", 1.0, 0.0, 1]],
+		[["stv", "struvite", 1.0, 0.0, 0], ["liq", "urine", 100.0, 0.0, 1]], true)
+	_check("settler: with no magnesia in the sack it makes nothing",
+		_tank_level(dry["model"], "stv") < 1e-6, "%.6f" % _tank_level(dry["model"], "stv"))
+	# Digestate settler.
+	var gd := _f053_rig("Struvite Settler (digestate)", [["dg", "liquid_fertilizer", 100.0, 1.0, 0], ["mgo", "magnesia", 1.0, 1.0, 1]],
+		[["stv", "struvite", 1.0, 0.0, 0], ["liq", "liquid_fertilizer", 100.0, 0.0, 1]], true)
+	_check("digestate settler: 2.8 g/h of struvite", absf(_tank_level(gd["model"], "stv") - 0.0028) < 0.0003,
+		"%.5f" % _tank_level(gd["model"], "stv"))
+	# Solar Crystallizer: no power, the brine goes in, salt comes out; the
+	# distilled water and the bittern are optional and drain when unwired.
+	var gc := _f053_rig("Solar Crystallizer (covered pan)", [["br", "brine", 100.0, 1.0, 0]],
+		[["salt", "salt", 10.0, 0.0, 0]], false)
+	_check("crystallizer: 4.5 g/h of salt with nothing else wired and no power",
+		absf(_tank_level(gc["model"], "salt") * 10.0 - 0.0045) < 0.0003, "%.5f kg" % (_tank_level(gc["model"], "salt") * 10.0))
+	_check("crystallizer: eats 0.04 L/h of brine", absf(_f053_taken(gc, "br", 100.0, 1.0) - 0.04) < 0.005,
+		"%.4f" % _f053_taken(gc, "br", 100.0, 1.0))
+	var gc0 := _f053_rig("Solar Crystallizer (covered pan)", [["br", "brine", 100.0, 0.0, 0]],
+		[["salt", "salt", 10.0, 0.0, 0]], false)
+	_check("crystallizer: an empty brine tank makes no salt", _tank_level(gc0["model"], "salt") < 1e-6)
+	# Salicornia beds, established (planted 100 days before).
+	var late := 2400.0
+	var gb := _f053_rig("Salicornia Bed (50 m², brine + reclaimed water)",
+		[["br", "brine", 100.0, 1.0, 0], ["rw", "irrigation_water", 1000.0, 1.0, 1]],
+		[["fd", "food", 10.0, 0.0, 0], ["bm", "biomass", 10.0, 0.0, 1]], true, late, {"planted_abs_h": 0.0})
+	_check("brine bed: 13 g/h of glasswort tips and 6.1 g/h of stems once established",
+		absf(_tank_level(gb["model"], "fd") * 10.0 - 0.013) < 0.001 and absf(_tank_level(gb["model"], "bm") * 10.0 - 0.0061) < 0.0006,
+		"food %.5f biomass %.5f" % [_tank_level(gb["model"], "fd") * 10.0, _tank_level(gb["model"], "bm") * 10.0])
+	_check("brine bed: draws its 13.7 L/h of reclaimed water and 0.02 L/h of brine",
+		absf(_f053_taken(gb, "rw", 1000.0, 1.0) - 13.7) < 0.5 and absf(_f053_taken(gb, "br", 100.0, 1.0) - 0.02) < 0.003,
+		"water %.3f brine %.4f" % [_f053_taken(gb, "rw", 1000.0, 1.0), _f053_taken(gb, "br", 100.0, 1.0)])
+	var gh := _f053_rig("Salicornia Bed (50 m², brine + reclaimed water)",
+		[["br", "brine", 100.0, 1.0, 0], ["rw", "irrigation_water", 1000.0, 1.0, 1]],
+		[["fd", "food", 10.0, 0.0, 0], ["bm", "biomass", 10.0, 0.0, 1]], true, late, {"planted_abs_h": late - 30.0 * 24.0})
+	_check("brine bed: half established (30 of 60 days) yields half",
+		absf(_tank_level(gh["model"], "fd") * 10.0 - 0.0065) < 0.0012, "%.5f" % (_tank_level(gh["model"], "fd") * 10.0))
+	var gs := _f053_rig("Salicornia Bed (50 m², seawater)", [["sw", "seawater", 1000.0, 1.0, 0]],
+		[["fd", "food", 10.0, 0.0, 0], ["bm", "biomass", 10.0, 0.0, 1]], true, late, {"planted_abs_h": 0.0})
+	_check("seawater bed: the same yield on 13.7 L/h of seawater",
+		absf(_tank_level(gs["model"], "fd") * 10.0 - 0.013) < 0.001 and absf(_f053_taken(gs, "sw", 1000.0, 1.0) - 13.7) < 0.5,
+		"food %.5f seawater %.3f" % [_tank_level(gs["model"], "fd") * 10.0, _f053_taken(gs, "sw", 1000.0, 1.0)])
+	# Magnesia Delivery: an import with no inputs, 10 g/h into a sack.
+	var gi := _f053_rig("Magnesia Delivery", [], [["sack", "magnesia", 25.0, 0.0, 0]], false)
+	_check("magnesia delivery: 10 g/h into the sacks", absf(_tank_level(gi["model"], "sack") * 25.0 - 0.01) < 0.0008,
+		"%.5f kg" % (_tank_level(gi["model"], "sack") * 25.0))
+	# The stores hold their kind and the right size.
+	var store_ok := true
+	for pair in [["Struvite Store", "struvite", 100.0], ["Salt Store (crystal)", "salt", 100.0], ["Magnesia Sacks (25 kg)", "magnesia", 25.0]]:
+		var sp := ComponentPresetsScript.find_preset_by_label(str(pair[0]))
+		var ss: Dictionary = sp.get("specs", {})
+		if sp.is_empty() or str(ss.get("resource_kind", "")) != str(pair[1]) or absf(float(ss.get("capacity_qty", 0.0)) - float(pair[2])) > 0.01:
+			store_ok = false
+	_check("the three stores hold struvite, salt and magnesia at 100, 100 and 25 kg", store_ok)
+	# The nitrification filter: oxidises NH3 now; an old saved node keeps denitrify.
+	var flt := _preset_specs("Digestate Nitrification Filter")
+	_check("filter preset: air mode oxidize_nh3", str(flt.get("air", "")) == "oxidize_nh3", str(flt.get("air", "")))
+	var old_node := {"type": "processor", "specs": {"name": "Digestate Nitrification Filter", "air": "denitrify"}}
+	_check("an old saved filter node keeps its own denitrify air", str(MassBalance.air_for(old_node)) == "denitrify")
+
+
+## A plant bed on a nutrient store, run one sunny hour: `store` is the nutrient
+## tank's extra specs (track_composition, make_up), or null for no nutrient wire.
+## Returns the bed's specs and the nutrient tank's level change.
+func _f053_bed(store: Variant, bed_patch: Dictionary = {}) -> Dictionary:
+	var model = GraphModelScript.new()
+	var bed := {"name": "Bed", "area_m2": 10.0, "lue_g_per_mj": 2.0, "water_l_per_kg": 50.0,
+		"nutrient_kg_per_kg": 0.02, "sunlight_factor": 1.0}
+	bed.merge(bed_patch, true)
+	model.add_item({"id": "bed", "type": "plant", "specs": bed})
+	model.add_item({"id": "water", "type": "resource", "specs": {"name": "Water", "resource_kind": "water",
+		"capacity_qty": 1000.0, "capacity_unit": "L", "level": 0.8, "allow_negative": true}})
+	model.add_item({"id": "bio", "type": "resource", "specs": {"name": "Biomass", "resource_kind": "biomass",
+		"capacity_qty": 100.0, "capacity_unit": "kg", "level": 0.1, "unlimited_capacity": true}})
+	model.add_connection({"id": "c_w", "polarity": "resource", "resource_type": "water",
+		"source_item_id": "water", "source_handle_id": "output", "target_item_id": "bed", "target_handle_id": "water_in"})
+	model.add_connection({"id": "c_b", "polarity": "resource", "resource_type": "biomass",
+		"source_item_id": "bed", "source_handle_id": "biomass_out", "target_item_id": "bio", "target_handle_id": "input"})
+	if store != null:
+		var ns := {"name": "Nutrient solution", "resource_kind": "nutrients", "capacity_qty": 100.0,
+			"capacity_unit": "kg", "level": 0.8}
+		ns.merge(store as Dictionary, true)
+		model.add_item({"id": "nut", "type": "resource", "specs": ns})
+		model.add_connection({"id": "c_n", "polarity": "resource", "resource_type": "nutrients",
+			"source_item_id": "nut", "source_handle_id": "output", "target_item_id": "bed", "target_handle_id": "nutrients_in"})
+	var engine = ResourceFlowEngineScript.new()
+	engine.setup(model, null)
+	engine.sun_ghi_override_wm2 = 800.0
+	engine.soi_area_override_m2 = 1000.0
+	engine.simulate_step_for_test(0.0, 0.0)
+	engine.simulate_step_for_test(1.0, 1.0)
+	return {"specs": model.get_item("bed").get("specs", {}) as Dictionary,
+		"taken": (0.8 - _tank_level(model, "nut")) * 100.0 if store != null else 0.0}
+
+
+## F-053 slice 2: a bed on a tracked nutrient store grows by its scarcest
+## element (NutrientMix, Liebig); a bed on an untracked store is exactly what it was.
+func _test_f053_nutrient_bed() -> void:
+	var sh := NutrientMix.default_share()
+	var dem := NutrientMix.demand_of({"nutrient_kg_per_kg": 0.02})
+	var unwired := _f053_bed(null)
+	var untracked := _f053_bed({})
+	var r_un := float((unwired["specs"] as Dictionary).get("biomass_kg_h", 0.0))
+	var r_ut := float((untracked["specs"] as Dictionary).get("biomass_kg_h", 0.0))
+	_check("a bed grows in the sun at all (the pin below is not 0 = 0)", r_un > 1e-4, "%.6f" % r_un)
+	_check("a bed on an UNTRACKED nutrient store grows exactly as one with no nutrient wire (1e-9), as it always did",
+		absf(r_ut - r_un) < 1e-9, "%.12f vs %.12f" % [r_ut, r_un])
+	_check("… and writes no limiting_nutrient and no phrase on its display",
+		not (untracked["specs"] as Dictionary).has("limiting_nutrient") and not str((untracked["specs"] as Dictionary).get("display_value", "")).contains("limited"))
+	# An untracked store holding a P-poor make-up is still ignored (the flag is the switch).
+	var ignored := _f053_bed({"make_up": {"water": 0.0, "C": 0.0, "N": float(sh["N"]), "P": float(sh["P"]) * 0.1, "K": float(sh["K"])}})
+	_check("a make-up on an untracked store changes nothing (1e-9)",
+		absf(float((ignored["specs"] as Dictionary).get("biomass_kg_h", 0.0)) - r_un) < 1e-9)
+	# Tracked, make-up at the default ratio: factor 1, the same rate.
+	var even := _f053_bed({"track_composition": true})
+	_check("a tracked store at the urine ratio does not limit (rate within 1e-9, no phrase)",
+		absf(float((even["specs"] as Dictionary).get("biomass_kg_h", 0.0)) - r_un) < 1e-9
+		and str((even["specs"] as Dictionary).get("limiting_nutrient", "x")) == "" and not str((even["specs"] as Dictionary).get("display_value", "")).contains("limited"),
+		str((even["specs"] as Dictionary).get("limiting_nutrient", "x")))
+	# Tracked, P at 40 % of its share: the bed grows at the Liebig factor and says P.
+	var mu := {"water": 0.0, "C": 0.0, "N": float(sh["N"]), "P": float(sh["P"]) * 0.4, "K": float(sh["K"])}
+	var want := NutrientMix.factor(mu, dem)
+	var by_hand := (float(sh["P"]) * 0.4 / (float(sh["N"]) + float(sh["P"]) * 0.4 + float(sh["K"]))) / float(sh["P"])
+	var poor := _f053_bed({"track_composition": true, "make_up": mu})
+	var ps: Dictionary = poor["specs"]
+	var r_p := float(ps.get("biomass_kg_h", 0.0))
+	_check("a bed on a P-poor tracked store grows at the Liebig factor (1e-9 of the untracked rate × factor)",
+		absf(r_p - r_un * want) < 1e-9 and absf(want - by_hand) < 1e-12 and want < 0.5, "%.12f vs %.12f (factor %.4f)" % [r_p, r_un * want, want])
+	_check("the display names the limiting element: \"P-limited\"", str(ps.get("display_value", "")).contains("P-limited")
+		and str(ps.get("limiting_nutrient", "")) == "P", str(ps.get("display_value", "")))
+	_check("it draws less solution too (the surplus stays in the store): the bed's nutrient draw scales with the growth",
+		absf(float(ps.get("nutrient_kgph", 0.0)) - float((untracked["specs"] as Dictionary).get("nutrient_kgph", 0.0)) * want) < 1e-9,
+		"%.9f vs %.9f" % [float(ps.get("nutrient_kgph", 0.0)), float((untracked["specs"] as Dictionary).get("nutrient_kgph", 0.0)) * want])
+	var k_poor := _f053_bed({"track_composition": true, "make_up": {"water": 0.0, "C": 0.0, "N": float(sh["N"]), "P": float(sh["P"]), "K": float(sh["K"]) * 0.3}})
+	_check("a K-poor store names K", str((k_poor["specs"] as Dictionary).get("display_value", "")).contains("K-limited"))
+	# A bed with its own demand ratio is held against that ratio.
+	var own := _f053_bed({"track_composition": true, "make_up": mu}, {"npk_demand": {"N": 0.004, "P": 0.012, "K": 0.004}})
+	_check("a bed with its own npk_demand (P-hungry) is more limited by the same P-poor store",
+		float((own["specs"] as Dictionary).get("biomass_kg_h", 1.0)) < r_p - 1e-9 and str((own["specs"] as Dictionary).get("limiting_nutrient", "")) == "P")
+
+
+## ---- F-053 slice 3b: the cabin-air delegate (SealedAtmosphere) ----------------------
+
+## A seal's graph on a real engine. `o`: volume_m3 (10), occupants (0), bed (false),
+## sealed (true), enclosed (false = the same members at the root, no compound),
+## delegate (true), o2_scale / co2_scale (start contents against outside air),
+## seal ({} merged into the seal record, e.g. leak_frac_per_year), bed_m2 (10).
+func _seal_fixture(o: Dictionary = {}) -> Dictionary:
+	PopTestPrefs.reset_defaults()
+	var model = GraphModelScript.new()
+	var seal_raw := {"sealed": true, "volume_m3": float(o.get("volume_m3", 10.0))}
+	seal_raw.merge(o.get("seal", {}) as Dictionary, true)
+	var seal := CabinAir.seal_spec(seal_raw)
+	var caps := CabinAir.store_caps(seal)
+	var ini := CabinAir.initial_kg(seal)
+	var enclosed := bool(o.get("enclosed", true))
+	var sc := "s_seal" if enclosed else "root"
+	if enclosed:
+		var rec := seal_raw.duplicate(true)
+		rec["sealed"] = bool(o.get("sealed", true))
+		model.add_item({"id": "seal", "type": "compound", "child_scope_id": sc,
+			"specs": {"name": "Sealed Atmosphere", "compound_kind": "", "sealed_atmosphere": rec}})
+		var scale := {"oxygen": float(o.get("o2_scale", 1.0)), "carbon_dioxide": float(o.get("co2_scale", 1.0)),
+			"cabin_humidity": 1.0}
+		for k in caps.keys():
+			model.add_item({"id": k, "type": "resource", "scope_id": sc,
+				"specs": {"name": k, "resource_kind": k, "capacity_qty": caps[k], "capacity_unit": "kg",
+					"level": float(ini[k]) * float(scale[k]) / float(caps[k])}})
+	var occ := int(o.get("occupants", 0))
+	if occ > 0:
+		var hs: Dictionary = (ComponentPresetsScript.find_preset_by_label("Population").get("specs", {}) as Dictionary).duplicate(true)
+		hs["occupants"] = occ
+		model.add_item(_in_scope({"id": "hab", "type": "processor", "specs": hs}, sc))
+	if bool(o.get("bed", false)):
+		var bed_specs := {"name": "Bed",
+			"area_m2": float(o.get("bed_m2", 10.0)), "lue_g_per_mj": 2.0, "water_l_per_kg": 50.0,
+			"nutrient_kg_per_kg": 0.02, "sunlight_factor": 1.0}
+		var bio_kind := "biomass"
+		if o.has("bed_specs"):
+			# A library preset's own specs (F-053 slice 4): its output tank holds what it makes.
+			bed_specs = (o["bed_specs"] as Dictionary).duplicate(true)
+			bed_specs["area_m2"] = float(o.get("bed_m2", bed_specs.get("area_m2", 10.0)))
+			if float(bed_specs.get("food_fraction", 0.0)) > 0.0:
+				bio_kind = "food"
+		model.add_item(_in_scope({"id": "bed", "type": "plant", "specs": bed_specs}, sc))
+		model.add_item(_in_scope({"id": "water", "type": "resource", "specs": {"name": "Water",
+			"resource_kind": "water", "capacity_qty": 1000.0, "capacity_unit": "L", "level": 0.8,
+			"allow_negative": true}}, sc))
+		model.add_item(_in_scope({"id": "bio", "type": "resource", "specs": {"name": "Biomass",
+			"resource_kind": bio_kind, "capacity_qty": 100.0, "capacity_unit": "kg", "level": 0.1,
+			"unlimited_capacity": true}}, sc))
+		model.add_connection(_in_scope({"id": "c_w", "polarity": "resource", "resource_type": "water",
+			"source_item_id": "water", "source_handle_id": "output", "target_item_id": "bed",
+			"target_handle_id": "water_in"}, sc))
+		model.add_connection(_in_scope({"id": "c_b", "polarity": "resource", "resource_type": bio_kind,
+			"source_item_id": "bed", "source_handle_id": "biomass_out", "target_item_id": "bio",
+			"target_handle_id": "input"}, sc))
+	var engine = ResourceFlowEngineScript.new()
+	engine.setup(model, null)
+	engine.sun_ghi_override_wm2 = 800.0
+	engine.soi_area_override_m2 = 1000.0
+	engine.power_available_override = 1   # headless: no host, so say the (zero-watt) bottle is powered
+	var sa: SealedAtmosphere = SealedAtmosphere.attach_to(engine) if bool(o.get("delegate", true)) else null
+	model.sim_writing = true
+	engine.simulate_step_for_test(0.0, 0.0)
+	return {"model": model, "engine": engine, "sa": sa, "t": 0.0, "caps": caps, "ini": ini}
+
+
+func _in_scope(d: Dictionary, sc: String) -> Dictionary:
+	if sc != "root":
+		d["scope_id"] = sc
+	return d
+
+
+func _seal_run(g: Dictionary, hours: float, dt: float, each: Callable = Callable()) -> void:
+	var n := int(round(hours / dt))
+	for i in n:
+		g["t"] = float(g["t"]) + dt
+		(g["engine"] as ResourceFlowEngine).simulate_step_for_test(float(g["t"]), dt)
+		if each.is_valid():
+			each.call(g)
+
+
+func _seal_specs(g: Dictionary) -> Dictionary:
+	return (g["model"] as GraphModel).get_item("seal").get("specs", {}) as Dictionary
+
+
+func _store_kg(g: Dictionary, kind: String) -> float:
+	var sp: Dictionary = (g["model"] as GraphModel).get_item(kind).get("specs", {}) as Dictionary
+	return float(sp.get("level", 0.0)) * float(sp.get("capacity_qty", 0.0))
+
+
+## a and b hold the same numbers, ignoring the seal's own seal_* telemetry.
+func _specs_same(a: Dictionary, b: Dictionary, tol: float = 1.0e-9) -> bool:
+	for src in [a, b]:
+		for k in (src as Dictionary).keys():
+			if str(k).begins_with("seal_"):
+				continue
+			if not a.has(k) or not b.has(k):
+				return false
+			var x: Variant = a[k]
+			var y: Variant = b[k]
+			if (x is float or x is int) and (y is float or y is int):
+				if absf(float(x) - float(y)) > tol:
+					return false
+			elif x != y:
+				return false
+	return true
+
+
+func _test_f053_sealed_atmosphere() -> void:
+	# 1. One person, no plants: the air is used at the Population's own rates.
+	var g := _seal_fixture({"occupants": 1})
+	var sa := g["sa"] as SealedAtmosphere
+	var o2_0 := _store_kg(g, "oxygen")
+	var co2_0 := _store_kg(g, "carbon_dioxide")
+	_seal_run(g, 6.0, 0.25)
+	var o2_1 := _store_kg(g, "oxygen")
+	var co2_1 := _store_kg(g, "carbon_dioxide")
+	var sp := _seal_specs(g)
+	_check("a sealed person: O2 falls and CO2 rises", o2_1 < o2_0 and co2_1 > co2_0,
+		"o2 %.4f -> %.4f, co2 %.4f -> %.4f" % [o2_0, o2_1, co2_0, co2_1])
+	_check("the O2 use is the Population's 0.611686 kg/person-day (3b scraps make-up)",
+		absf(float(sp["seal_o2_use_kgph"]) * 24.0 - 0.611686) < 2.0e-3, str(float(sp["seal_o2_use_kgph"]) * 24.0))
+	_check("the CO2 made is the Population's 0.741170 kg/person-day",
+		absf(float(sp["seal_co2_prod_kgph"]) * 24.0 - 0.741170) < 2.0e-3, str(float(sp["seal_co2_prod_kgph"]) * 24.0))
+	_check("six hours of CO2 in the store is the rate x 6 h (leak aside)",
+		absf((co2_1 - co2_0) - float(sp["seal_co2_prod_kgph"]) * 6.0) < 0.02 * float(sp["seal_co2_prod_kgph"]) * 6.0 + 1.0e-4,
+		"%.5f vs %.5f" % [co2_1 - co2_0, float(sp["seal_co2_prod_kgph"]) * 6.0])
+	_check("the seal wrote its telemetry (O2 %, CO2 ppm, RH, display)", float(sp["seal_o2_pct"]) < 20.946
+		and float(sp["seal_co2_ppm"]) > 420.0 and float(sp["seal_rh"]) > 0.0
+		and str(sp["display_value"]).contains("ppm CO2"), str(sp.get("display_value", "")))
+	_check("the index was built once, not every step (the one-flag-check path)",
+		int(sa.stats["rebuilds"]) <= 2, str(sa.stats))
+
+	# 2. The trip at 19.5 % and the clear at 19.7 %, then bottled oxygen as an import.
+	var h := _seal_fixture({"occupants": 1})
+	var st := {"trip": -1.0, "clear": -1.0, "latched": false, "bad": 0, "prev": false, "hab_flag": true}
+	var watch := func(gg: Dictionary) -> void:
+		var s := _seal_specs(gg)
+		var pct := float(s.get("seal_o2_pct", 99.0))
+		var on := bool(s.get("seal_hypoxic", false))
+		var hab_on := bool(((gg["model"] as GraphModel).get_item("hab")["specs"] as Dictionary).get("seal_hypoxic", false))
+		if hab_on != on:
+			st["hab_flag"] = false
+		if pct < 19.498 and not on:
+			st["bad"] += 1
+		elif pct > 19.702 and on:
+			st["bad"] += 1
+		elif pct >= 19.502 and pct <= 19.698 and on != bool(st["prev"]):
+			st["bad"] += 1
+		if on and pct >= 19.502 and pct <= 19.698:
+			st["latched"] = true
+		if on and not bool(st["prev"]) and float(st["trip"]) < 0.0:
+			st["trip"] = float(gg["t"])
+		if not on and bool(st["prev"]):
+			st["clear"] = float(gg["t"])
+		st["prev"] = on
+	_seal_run(h, 9.0, 0.05, watch)
+	_check("seal_hypoxic trips at 19.5 % (a person in 10 m3 at about 7.5 h)",
+		float(st["trip"]) > 7.0 and float(st["trip"]) < 8.3, str(st["trip"]))
+	_check("it sits on the member habitat too", bool(st["hab_flag"]))
+	var bm := (h["model"] as GraphModel)
+	var bs := _preset_specs("Bottled Oxygen Delivery")
+	(bs["outputs"] as Array)[0]["rate"] = 0.04
+	bs["current_state"] = "on"
+	bm.add_item({"id": "bottle", "type": "processor", "scope_id": "s_seal", "specs": bs})
+	bm.add_connection({"id": "c_bottle", "polarity": "resource", "resource_type": "oxygen", "scope_id": "s_seal",
+		"source_item_id": "bottle", "source_handle_id": "res_out_0", "target_item_id": "oxygen",
+		"target_handle_id": "input"})
+	_seal_run(h, 6.0, 0.05, watch)
+	_check("it holds between 19.5 and 19.7 (hysteresis), then clears at 19.7 %",
+		bool(st["latched"]) and float(st["clear"]) > float(st["trip"]), "latched %s clear %s" % [st["latched"], st["clear"]])
+	_check("the flag never disagreed with the O2 reading", int(st["bad"]) == 0, str(st["bad"]))
+	var hsp := _seal_specs(h)
+	_check("bottled oxygen reaches the seal as an import (0.04 kg/h)",
+		absf(float(hsp.get("seal_o2_import_kgph", 0.0)) - 0.04) < 1.0e-6, str(hsp.get("seal_o2_import_kgph")))
+	var cm: Dictionary = ClosureMetrics.compute(bm, h["engine"], null, float(h["t"]))
+	var atm: Dictionary = (cm["channels"] as Dictionary).get("atmosphere", {})
+	_check("... and ClosureMetrics counts it as an atmosphere import", float(atm.get("supply_import", 0.0)) > 0.0,
+		str(atm))
+
+	# 3. A bed: O2 offsets the person's use, CO2 drawdown slows the bed, CO2 does not hit zero.
+	var base := _seal_fixture({"occupants": 1, "volume_m3": 100.0})
+	_seal_run(base, 48.0, 0.25)
+	var plant := _seal_fixture({"occupants": 1, "bed": true, "volume_m3": 100.0})
+	var rates: Array = []
+	var f_first := [-1.0]
+	var track := func(gg: Dictionary) -> void:
+		var r := float(((gg["model"] as GraphModel).get_item("bed")["specs"] as Dictionary).get("biomass_kg_h", 0.0))
+		rates.append(r)
+	_seal_run(plant, 48.0, 0.25, track)
+	var free := _seal_fixture({"enclosed": false, "bed": true, "volume_m3": 100.0, "delegate": false})
+	_seal_run(free, 1.0, 0.25)
+	var r_free := float(((free["model"] as GraphModel).get_item("bed")["specs"] as Dictionary).get("biomass_kg_h", 0.0))
+	var psp := _seal_specs(plant)
+	_check("a bed offsets the person's O2 (more O2 left than with no bed)",
+		_store_kg(plant, "oxygen") > _store_kg(base, "oxygen"), "%.3f vs %.3f" % [_store_kg(plant, "oxygen"), _store_kg(base, "oxygen")])
+	_check("a bed takes CO2 down (less than with no bed)",
+		_store_kg(plant, "carbon_dioxide") < _store_kg(base, "carbon_dioxide"))
+	_check("the bed grows at the unsealed rate while the air is at 420 ppm (first step, 1e-6)",
+		absf(float(rates[0]) - r_free) < 1.0e-6 * maxf(r_free, 1.0), "%.8f vs %.8f" % [float(rates[0]), r_free])
+	_check("... and slower once the CO2 is drawn down (the modifier)",
+		float(rates[rates.size() - 1]) < float(rates[0]) * 0.95, "%.6f -> %.6f" % [float(rates[0]), float(rates[rates.size() - 1])])
+	_check("CO2 does not run to zero: above the compensation point",
+		float(psp["seal_co2_ppm"]) > CabinAir.CO2_COMPENSATION_PPM * 0.9 and _store_kg(plant, "carbon_dioxide") > 0.0,
+		str(psp["seal_co2_ppm"]))
+	_check("the growth factor is published on the seal", float(psp["seal_growth_factor"]) < 0.99
+		and float(psp["seal_growth_factor"]) >= 0.0, str(psp["seal_growth_factor"]))
+
+	# 4. sealed:false = untouched stores, rates identical (1e-9) to a graph with no seal at all.
+	var off := _seal_fixture({"occupants": 1, "bed": true, "sealed": false})
+	var none := _seal_fixture({"occupants": 1, "bed": true, "enclosed": false, "delegate": false})
+	var ini := off["ini"] as Dictionary
+	_seal_run(off, 12.0, 0.25)
+	_seal_run(none, 12.0, 0.25)
+	var untouched := true
+	for k in ["oxygen", "carbon_dioxide", "cabin_humidity"]:
+		if absf(_store_kg(off, k) - float(ini[k])) > 1.0e-12:
+			untouched = false
+	_check("sealed:false leaves the three stores untouched", untouched)
+	_check("... and the bed's numbers equal a graph with no seal (1e-9)",
+		_specs_same((off["model"] as GraphModel).get_item("bed")["specs"], (none["model"] as GraphModel).get_item("bed")["specs"]))
+	_check("... and the habitat's",
+		_specs_same((off["model"] as GraphModel).get_item("hab")["specs"], (none["model"] as GraphModel).get_item("hab")["specs"]))
+	_check("... and the tanks'",
+		absf(_tank_level(off["model"], "water") - _tank_level(none["model"], "water")) < 1.0e-9
+		and absf(_tank_level(off["model"], "bio") - _tank_level(none["model"], "bio")) < 1.0e-9)
+	_check("a graph with no active seal never built an index past the first look",
+		int((off["sa"] as SealedAtmosphere).stats["rebuilds"]) <= 2 and not (off["sa"] as SealedAtmosphere).has_seals())
+
+	# 5. Scrub back: the stores read their earlier timeline levels.
+	var sg := _seal_fixture({"occupants": 1, "bed": true, "volume_m3": 100.0})
+	var snap := {}
+	var take := func(gg: Dictionary) -> void:
+		if absf(float(gg["t"]) - 6.0) < 1.0e-9:
+			for k in ["oxygen", "carbon_dioxide", "cabin_humidity"]:
+				snap[k] = _store_kg(gg, k)
+	var start := {}
+	for k in ["oxygen", "carbon_dioxide", "cabin_humidity"]:
+		start[k] = _store_kg(sg, k)
+	_seal_run(sg, 12.0, 0.25, take)
+	# The engine writes a store's level to its specs only when it moved by 0.0005
+	# of capacity (_apply_tank_sample's EPS), so the 6 h reading is the TIMELINE's:
+	# each store's timeline holds the 6 h level the step wrote then, to that EPS.
+	var back6 := true
+	var distinct := false
+	for k in snap.keys():
+		var cap_k := float((sg["caps"] as Dictionary)[k])
+		var tl6: ResourceTimeline = (sg["engine"] as ResourceFlowEngine).get_timeline(k)
+		if absf(tl6.level_at(6.0) - float(snap[k]) / cap_k) > 1.0e-3:
+			back6 = false
+		if absf(tl6.level_at(6.0) - tl6.level_at(12.0)) > 1.0e-4 or absf(tl6.level_at(6.0) - float(start[k]) / cap_k) > 1.0e-4:
+			distinct = true
+	(sg["engine"] as ResourceFlowEngine)._read_all_tanks_at(6.0)
+	var o2_cap := float((sg["caps"] as Dictionary)["oxygen"])
+	var moved := distinct and absf(_store_kg(sg, "oxygen") - float(snap["oxygen"])) < 1.0e-3 * o2_cap
+	(sg["engine"] as ResourceFlowEngine)._read_all_tanks_at(0.0)
+	var back0 := true
+	for k in start.keys():
+		if absf(_store_kg(sg, k) - float(start[k])) > 1.0e-6 * float((sg["caps"] as Dictionary)[k]):
+			back0 = false
+	_check("scrub back to 6 h: the three stores read their 6 h timeline levels", moved and back6)
+	_check("scrub back to 0 h: the three stores read their start", back0)
+
+	# 6. The leak pulls O2 toward the outside air.
+	var lk := _seal_fixture({"o2_scale": 0.8, "seal": {"leak_frac_per_year": 100.0}})
+	var out_o2 := float((lk["ini"] as Dictionary)["oxygen"])
+	var lo0 := _store_kg(lk, "oxygen")
+	_seal_run(lk, 24.0, 0.25)
+	var lo1 := _store_kg(lk, "oxygen")
+	var lsp := _seal_specs(lk)
+	_check("the leak pulls O2 up toward 20.946 % (and not past it)", lo1 > lo0 and lo1 < out_o2,
+		"%.4f -> %.4f (outside %.4f)" % [lo0, lo1, out_o2])
+	_check("... at the leak rate CabinAir gives", absf((lo1 - lo0) / 24.0 + float(lsp["seal_leak_o2_kgph"])) < 0.15 * absf(float(lsp["seal_leak_o2_kgph"])),
+		"%.5f vs %.5f" % [(lo1 - lo0) / 24.0, float(lsp["seal_leak_o2_kgph"])])
+
+	# 7. A pop-driven habitat costs by the member, not by the headcount.
+	var one := _seal_fixture({"occupants": 1})
+	var many := _seal_fixture({"occupants": 500})
+	var us_one := _seal_step_us(one)
+	var us_many := _seal_step_us(many)
+	var sp_many := _seal_specs(many)
+	_check("500 people are 500x the gas of one, from one cached unit",
+		absf(float(sp_many["seal_o2_use_kgph"]) / maxf(float(_seal_specs(one)["seal_o2_use_kgph"]), 1.0e-12) - 500.0) < 0.5)
+	_check("... for one unit solve each", int((one["sa"] as SealedAtmosphere).stats["unit_solves"])
+		== int((many["sa"] as SealedAtmosphere).stats["unit_solves"]))
+	_check("... at about the same cost per step (x%.2f)" % (us_many / maxf(us_one, 1.0e-6)), us_many < us_one * 3.0 + 5.0,
+		"%.1f vs %.1f us" % [us_many, us_one])
+	var crowd := _seal_fixture({"occupants": 1, "bed": true})
+	var cm_model := crowd["model"] as GraphModel
+	for i in 29:
+		cm_model.add_item({"id": "bed_%d" % i, "type": "plant", "scope_id": "s_seal",
+			"specs": {"name": "Bed", "area_m2": 4.0, "biomass_kg_h": 0.01, "lue_g_per_mj": 2.0}})
+	var us_30 := _seal_step_us(crowd)
+	print("    seal delegate: 1 person %.1f us/step, 500 people %.1f us/step, 31 members %.1f us/step (target 200 us)" % [us_one, us_many, us_30])
+	_check("a 31-member seal's delegate step is inside the 0.2 ms target (or timed: %.1f us)" % us_30, us_30 < 200.0)
+
+	# 8. A fast-forward tick (0.5 h): the CO2 growth factor settles, it does not ring.
+	var ff := _seal_fixture({"occupants": 1, "bed": true, "volume_m3": 100.0})
+	var fs: Array = []
+	var fcap := func(gg: Dictionary) -> void:
+		fs.append((gg["sa"] as SealedAtmosphere).growth_factor_of("seal"))
+	_seal_run(ff, 120.0, ResourceFlowEngine.TICK_INTERVAL_HIGH_SPEED, fcap)
+	var reversals := 0
+	var worst := 0.0
+	var last_d := 0.0
+	for i in range(fs.size() - 60, fs.size()):
+		var d := float(fs[i]) - float(fs[i - 1])
+		worst = maxf(worst, absf(d))
+		if absf(d) > 1.0e-4 and absf(last_d) > 1.0e-4 and (d > 0.0) != (last_d > 0.0):
+			reversals += 1
+		if absf(d) > 1.0e-4:
+			last_d = d
+	_check("the factor moves at most the slew per step", worst <= SealedAtmosphere.GROWTH_SLEW_PER_STEP + 1.0e-9, str(worst))
+	_check("the last 60 high-speed steps do not oscillate (reversals %d)" % reversals, reversals <= 2,
+		"f %.4f .. %.4f" % [float(fs[fs.size() - 60]), float(fs[fs.size() - 1])])
+
+
+## ---- F-053 slice 4: sunlit algae panels, clover and Azolla beds ---------------------
+
+## The fixture site (a made-up coordinate, never a real property).
+const F4_LAT := 48.4321
+const F4_LON := -122.1234
+## Chisti 2007 (Biotechnol. Adv. 25:294): 1.83 kg CO2 fixed per kg of algal dry matter,
+## so 1.83 x 32/44 = 1.331 kg O2 given off.
+const F4_O2_PER_KG_DM := 1.83 * 32.0 / 44.0
+
+var _f4_ghi_cache: Dictionary = {}
+
+
+## Mean clear-sky GHI at the fixture site over a year (12 mid-month days, quarter-hour
+## samples), plain and weighted by the engine's own month curve (PlantGrowth.season_factor),
+## which is what a bed without protected_season really grows with. The engine's own
+## SolarIrradiance, no weather: nothing here is invented.
+func _f4_site_mean_ghi() -> Dictionary:
+	var plain := 0.0
+	var seasonal := 0.0
+	for m in range(1, 13):
+		var s := 0.0
+		for q in 96:
+			s += SolarIrradiance.ghi_wm2_at_calendar(F4_LAT, F4_LON, m, 15, (float(q) + 0.5) * 0.25, {}, 2026)
+		plain += s / 96.0
+		seasonal += s / 96.0 * PlantGrowth.season_factor(m)
+	return {"plain": plain / 12.0, "seasonal": seasonal / 12.0}
+
+
+## The clear-sky GHI the engine would see at sim hour t of June 2026 (day 1 at t = 0), cached.
+func _f4_ghi_at(t_mid: float) -> float:
+	var key := int(floor(t_mid / 0.25))
+	if not _f4_ghi_cache.has(key):
+		var day := 1 + int(floor(t_mid / 24.0))
+		var hod := fposmod(float(key) * 0.25 + 0.125, 24.0)
+		_f4_ghi_cache[key] = SolarIrradiance.ghi_wm2_at_calendar(F4_LAT, F4_LON, 6, day, hod, {}, 2026)
+	return float(_f4_ghi_cache[key])
+
+
+## `_seal_run` with the fixture site's June sun fed to the engine each step.
+func _f4_run(g: Dictionary, hours: float, dt: float, each: Callable = Callable()) -> void:
+	var n := int(round(hours / dt))
+	for i in n:
+		g["t"] = float(g["t"]) + dt
+		var eng := g["engine"] as ResourceFlowEngine
+		eng.sun_ghi_override_wm2 = _f4_ghi_at(float(g["t"]) - dt * 0.5)
+		eng.simulate_step_for_test(float(g["t"]), dt)
+		if each.is_valid():
+			each.call(g)
+
+
+## kg of O2 one kg of what the bed GROWS gives off, from the balance (CabinAir's unit gases).
+## biomass_kg_h is the food rate for a food crop, so the unit is per kg of food out.
+func _f4_o2_per_kg_grown(specs: Dictionary) -> float:
+	var u := CabinAir.unit_gases({"type": "plant", "specs": specs}, {})
+	var ff := float(specs.get("food_fraction", 0.0))
+	return float((u["gases"] as Dictionary)["oxygen"]) * (ff if ff > 0.0 else 1.0)
+
+
+## Kg of dry matter in what plant_io says one unit of the crop is (water of each kind off).
+func _f4_dry_matter_per_unit(specs: Dictionary) -> float:
+	var dm := 0.0
+	for o in (MassBalance.plant_io(specs)[1] as Array):
+		var od: Dictionary = o
+		dm += float(od["rate"]) * (1.0 - float(MakeUp.of_kind(str(od["kind"]))["water"]))
+	return dm
+
+
+## m² of panel one person's oxygen needs at a mean GHI: O2 use / (O2 per kg grown x kg grown per m² per day).
+func _f4_m2_per_person(specs: Dictionary, o2_kg_day: float, mean_ghi: float) -> float:
+	var par := SolarIrradiance.par_wm2_from_ghi(mean_ghi)
+	var grown_kg_m2_day := par * 86400.0 / 1.0e6 * float(specs["lue_g_per_mj"]) / 1000.0 * float(specs["sunlight_factor"])
+	return o2_kg_day / (_f4_o2_per_kg_grown(specs) * grown_kg_m2_day)
+
+
+## a and b hold the same numbers (recursive, floats to tol).
+func _f4_same(a: Variant, b: Variant, tol: float = 1.0e-9) -> bool:
+	if a is Dictionary and b is Dictionary:
+		var da := a as Dictionary
+		var db := b as Dictionary
+		if da.size() != db.size():
+			return false
+		for k in da.keys():
+			if not db.has(k) or not _f4_same(da[k], db[k], tol):
+				return false
+		return true
+	if (a is float or a is int) and (b is float or b is int):
+		return absf(float(a) - float(b)) <= tol * maxf(1.0, absf(float(a)))
+	return a == b
+
+
+func _test_f053_sunlit_beds() -> void:
+	var chl: Dictionary = (ComponentPresetsScript.find_preset_by_label("Chlorella Photobioreactor Panel (10 m²)").get("specs", {}) as Dictionary).duplicate(true)
+	var spi: Dictionary = (ComponentPresetsScript.find_preset_by_label("Spirulina Raceway Panel (10 m²)").get("specs", {}) as Dictionary).duplicate(true)
+	var clo: Dictionary = (ComponentPresetsScript.find_preset_by_label("Clover Ley (50 m²)").get("specs", {}) as Dictionary).duplicate(true)
+	var azo: Dictionary = (ComponentPresetsScript.find_preset_by_label("Azolla Pond (10 m²)").get("specs", {}) as Dictionary).duplicate(true)
+	var gar: Dictionary = (ComponentPresetsScript.find_preset_by_label("Garden Plot (50 m²)").get("specs", {}) as Dictionary).duplicate(true)
+	_check("the four slice-4 presets and the Garden Plot exist as plants",
+		not chl.is_empty() and not spi.is_empty() and not clo.is_empty() and not azo.is_empty() and not gar.is_empty())
+	if chl.is_empty() or spi.is_empty() or clo.is_empty() or azo.is_empty() or gar.is_empty():
+		return
+	_check("clover copies the Garden Plot's LUE, water, nutrient rate and light, with food_fraction 0 and n_fixed_share 0.75",
+		clo["lue_g_per_mj"] == gar["lue_g_per_mj"] and clo["water_l_per_kg"] == gar["water_l_per_kg"]
+		and clo["nutrient_kg_per_kg"] == gar["nutrient_kg_per_kg"] and clo["sunlight_factor"] == gar["sunlight_factor"]
+		and clo["area_m2"] == gar["area_m2"] and float(clo["food_fraction"]) == 0.0 and absf(float(clo["n_fixed_share"]) - 0.75) < 1e-12)
+	_check("Azolla fixes 0.9 of its N and is water-heavy (20x the Garden Plot's litres per kg)",
+		absf(float(azo["n_fixed_share"]) - 0.9) < 1e-12 and float(azo["water_l_per_kg"]) >= 20.0 * float(gar["water_l_per_kg"]))
+	# The LUE sits in Tredici's band (2010, Biofuels 1(1):143): 1.5-3 % of TOTAL sunlight,
+	# at ~21 MJ per kg of dry matter; PAR is 0.45 of the total.
+	var in_band := true
+	for sp in [chl, spi]:
+		var share_total := float((sp as Dictionary)["lue_g_per_mj"]) * 0.021 * SolarIrradiance.PAR_FRACTION
+		if share_total < 0.015 or share_total > 0.03:
+			in_band = false
+	_check("both panels' LUE converts 1.5-3 %% of total sunlight (Tredici 2010): %.2f %% and %.2f %%" % [
+		float(chl["lue_g_per_mj"]) * 2.1 * SolarIrradiance.PAR_FRACTION, float(spi["lue_g_per_mj"]) * 2.1 * SolarIrradiance.PAR_FRACTION], in_band)
+	_check("each panel's npk_demand adds up to its nutrient_kg_per_kg and is N-heavy",
+		absf(float((chl["npk_demand"] as Dictionary)["N"]) + float((chl["npk_demand"] as Dictionary)["P"]) + float((chl["npk_demand"] as Dictionary)["K"]) - float(chl["nutrient_kg_per_kg"])) < 1e-9
+		and absf(float((spi["npk_demand"] as Dictionary)["N"]) + float((spi["npk_demand"] as Dictionary)["P"]) + float((spi["npk_demand"] as Dictionary)["K"]) - float(spi["nutrient_kg_per_kg"])) < 1e-9
+		and float((chl["npk_demand"] as Dictionary)["N"]) > 0.5 * float(chl["nutrient_kg_per_kg"])
+		and float((spi["npk_demand"] as Dictionary)["N"]) > 0.5 * float(spi["nutrient_kg_per_kg"]))
+	_check("the algae's daily note carries the BIOS-3 diet warning", str(chl["daily_note"]).contains("BIOS-3") and str(spi["daily_note"]).contains("BIOS-3"))
+
+	# Honesty pin 1: O2 per kg of algal dry matter against Chisti 2007 (1.83 kg CO2 -> 1.331 kg O2).
+	var ok_o2 := true
+	var o2_txt := ""
+	for sp2 in [chl, spi]:
+		var u := CabinAir.unit_gases({"type": "plant", "specs": sp2}, {})
+		var per_dm := float((u["gases"] as Dictionary)["oxygen"]) / _f4_dry_matter_per_unit(sp2)
+		o2_txt += "%.3f " % per_dm
+		if absf(per_dm / F4_O2_PER_KG_DM - 1.0) > 0.15:
+			ok_o2 = false
+	_check("O2 per kg of algal dry matter is within 15 %% of Chisti's 1.83 x 32/44 = %.3f kg (derived: %s)" % [F4_O2_PER_KG_DM, o2_txt], ok_o2)
+
+	# Honesty pin 2: m² of sunlit panel per person against the Population's own O2 use.
+	var pop := (ComponentPresetsScript.find_preset_by_label("Population").get("specs", {}) as Dictionary).duplicate(true)
+	var pu := CabinAir.unit_gases({"type": "processor", "specs": pop}, {})
+	var o2_day := -float((pu["gases"] as Dictionary)["oxygen"]) * 24.0
+	var ghi := _f4_site_mean_ghi()
+	var area_c := _f4_m2_per_person(chl, o2_day, float(ghi["seasonal"]))
+	var area_c_plain := _f4_m2_per_person(chl, o2_day, float(ghi["plain"]))
+	var area_s := _f4_m2_per_person(spi, o2_day, float(ghi["seasonal"]))
+	var area_c_nasa := _f4_m2_per_person(chl, 0.82, float(ghi["seasonal"]))
+	print("    sunlit panel per person at (%.4f, %.4f): mean GHI %.1f W/m2 plain, %.1f with the month curve (PAR %.1f W/m2)" % [
+		F4_LAT, F4_LON, float(ghi["plain"]), float(ghi["seasonal"]), SolarIrradiance.par_wm2_from_ghi(float(ghi["seasonal"]))])
+	print("    Chlorella %.1f m2 per person at %.3f kg O2/day (%.1f with no month curve, %.1f at NASA's 0.82 kg/day); Spirulina %.1f m2" % [
+		area_c, o2_day, area_c_plain, area_c_nasa, area_s])
+	_check("the Population breathes 0.612 kg O2 per person-day (the 3b figure the pin is against)", absf(o2_day - 0.611686) < 2.0e-3, str(o2_day))
+	_check("a sunlit panel needs at least 20 m2 per person, not BIOS-3's 8 m2 under xenon lamps (Gitelson 2003): %.1f / %.1f m2" % [area_c, area_s],
+		area_c >= 20.0 and area_s >= 20.0 and area_c_plain >= 20.0 and area_c_nasa >= area_c)
+	_check("the measured chlorella area is pinned (45.8 m2 per person, 1 m2)", absf(area_c - 45.8) < 1.0, "%.2f" % area_c)
+
+	# Honesty pin 3: Azolla's design target, 1.1 kg N per hectare per day (Wagner 1997), in dry matter.
+	var par_az := SolarIrradiance.par_wm2_from_ghi(float(ghi["seasonal"]))
+	var az_grown_g := par_az * 86.4 / 1000.0 * float(azo["lue_g_per_mj"]) * 1.0   # g of the biomass kind per m2 per day
+	var az_dm_g := az_grown_g * (1.0 - float(MakeUp.of_kind("biomass")["water"]))
+	var az_n_kg_ha := az_dm_g * 0.037 * 10.0
+	print("    Azolla: %.2f g of biomass (%.2f g dry) per m2 per day, %.2f kg N per ha per day at 3.7 %% N" % [az_grown_g, az_dm_g, az_n_kg_ha])
+	_check("Azolla fixes about 1.1 kg N per ha per day at the mean PAR (0.8-1.4)", az_n_kg_ha >= 0.8 and az_n_kg_ha <= 1.4, "%.3f" % az_n_kg_ha)
+
+	# A sealed person + the panel, 30 sim-days at the fixture site's June sun, in 1000 m3
+	# of cabin (CabinAir's default volume). The panel is the annual-mean area, so June runs
+	# it with more light than that mean and the CO2 growth modifier is what limits it.
+	var n_m2 := ceilf(area_c)
+	var seal_o := {"occupants": 1, "bed": true, "volume_m3": 1000.0, "bed_specs": chl, "bed_m2": n_m2}
+	var panel := _seal_fixture(seal_o)
+	var o2_start := float(_seal_specs(panel).get("seal_o2_pct", 20.946))
+	var st := {"min_o2": 99.0, "max_o2": 0.0, "max_co2": 0.0, "min_co2": 1.0e9, "hypoxic": false, "min_f": 9.0,
+		"first_week_peak": 0.0, "last_week_peak": 0.0, "ever_grew": false}
+	var watch := func(gg: Dictionary) -> void:
+		var s := _seal_specs(gg)
+		var ppm := float(s.get("seal_co2_ppm", 0.0))
+		st["min_o2"] = minf(float(st["min_o2"]), float(s.get("seal_o2_pct", 99.0)))
+		st["max_o2"] = maxf(float(st["max_o2"]), float(s.get("seal_o2_pct", 0.0)))
+		st["max_co2"] = maxf(float(st["max_co2"]), ppm)
+		st["min_co2"] = minf(float(st["min_co2"]), ppm)
+		st["min_f"] = minf(float(st["min_f"]), float(s.get("seal_growth_factor", 9.0)))
+		if float(gg["t"]) <= 7.0 * 24.0:
+			st["first_week_peak"] = maxf(float(st["first_week_peak"]), ppm)
+		if float(gg["t"]) > 23.0 * 24.0:
+			st["last_week_peak"] = maxf(float(st["last_week_peak"]), ppm)
+		if float(((gg["model"] as GraphModel).get_item("bed")["specs"] as Dictionary).get("biomass_kg_h", 0.0)) > 0.0:
+			st["ever_grew"] = true
+		if bool(s.get("seal_hypoxic", false)):
+			st["hypoxic"] = true
+	_f4_run(panel, 30.0 * 24.0, 0.25, watch)
+	var psp := _seal_specs(panel)
+	print("    sealed person + %.0f m2 chlorella in 1000 m3, 30 days: O2 %.3f %% start, min %.3f, max %.3f, final %.3f; CO2 min %.0f, max %.0f, final %.0f ppm (first week peak %.0f, last week peak %.0f); growth factor min %.3f" % [
+		n_m2, o2_start, float(st["min_o2"]), float(st["max_o2"]), float(psp["seal_o2_pct"]), float(st["min_co2"]),
+		float(st["max_co2"]), float(psp["seal_co2_ppm"]), float(st["first_week_peak"]), float(st["last_week_peak"]), float(st["min_f"])])
+	_check("one person + %.0f m2 of chlorella panel holds O2 at or above the 19.5 %% floor for 30 days (min %.2f %%)" % [n_m2, float(st["min_o2"])],
+		bool(st["ever_grew"]) and float(st["min_o2"]) >= CabinAir.O2_FLOOR_PCT and not bool(st["hypoxic"]))
+	_check("... CO2 does not run away upward (max %.0f ppm, last week's peak %.0f vs first week's %.0f; ambient 420)" % [
+		float(st["max_co2"]), float(st["last_week_peak"]), float(st["first_week_peak"])],
+		float(st["max_co2"]) < 1000.0 and float(st["last_week_peak"]) <= float(st["first_week_peak"]) + 50.0)
+	# The cabin's own 420 ppm of CO2 is worth +0.045 points of O2 if fixed whole (0.77 kg
+	# CO2 x 0.78 kg O2 per kg CO2 of 278 kg O2 x 20.946 %); anything above that is O2 from nowhere.
+	_check("... the panel makes no oxygen out of nothing: CO2 never emptied (min %.0f ppm) and O2 never passed its start by more than the cabin's own CO2 is worth (max %.3f %% vs %.3f %%)" % [
+		float(st["min_co2"]), float(st["max_o2"]), o2_start],
+		float(st["min_co2"]) > CabinAir.CO2_COMPENSATION_PPM * 0.5 and float(st["max_o2"]) <= o2_start + 0.06)
+	var bare := _seal_fixture({"occupants": 1, "volume_m3": 100.0})
+	var bare_st := {"hypoxic": false}
+	var bare_watch := func(gg: Dictionary) -> void:
+		if bool(_seal_specs(gg).get("seal_hypoxic", false)):
+			bare_st["hypoxic"] = true
+	_f4_run(bare, 30.0 * 24.0, 0.25, bare_watch)
+	_check("the same seal with no panel goes hypoxic inside the 30 days (the panel is what holds it)", bool(bare_st["hypoxic"]),
+		"o2 %.2f %%" % float(_seal_specs(bare)["seal_o2_pct"]))
+
+	# Unsealed: the panel changes no closure channel against a graph with no seal at all.
+	var open_o := {"occupants": 1, "bed": true, "bed_specs": chl, "bed_m2": n_m2}
+	var off := _seal_fixture(_f4_merge(open_o, {"sealed": false}))
+	var none := _seal_fixture(_f4_merge(open_o, {"enclosed": false, "delegate": false}))
+	var grew := {"off": 0.0, "none": 0.0}
+	var grow_off := func(gg: Dictionary) -> void:
+		grew["off"] = maxf(float(grew["off"]), float(((gg["model"] as GraphModel).get_item("bed")["specs"] as Dictionary).get("biomass_kg_h", 0.0)))
+	var grow_none := func(gg: Dictionary) -> void:
+		grew["none"] = maxf(float(grew["none"]), float(((gg["model"] as GraphModel).get_item("bed")["specs"] as Dictionary).get("biomass_kg_h", 0.0)))
+	_f4_run(off, 48.0, 0.25, grow_off)
+	_f4_run(none, 48.0, 0.25, grow_none)
+	var cm_off: Dictionary = ClosureMetrics.compute(off["model"], off["engine"], null, float(off["t"]))
+	var cm_none: Dictionary = ClosureMetrics.compute(none["model"], none["engine"], null, float(none["t"]))
+	_check("the unsealed panel grows (the comparison is not 0 = 0): %.4f kg/h at its best" % float(grew["off"]),
+		float(grew["off"]) > 1.0e-3 and absf(float(grew["off"]) - float(grew["none"])) < 1.0e-9)
+	_check("the same panel unsealed: every closure channel equals a graph with no seal (1e-9), and no atmosphere channel",
+		_f4_same(cm_off["channels"], cm_none["channels"]) and not (cm_off["channels"] as Dictionary).has("atmosphere")
+		and absf(float(cm_off["score"]) - float(cm_none["score"])) < 1.0e-9)
+	_check("... and the panel's own numbers equal (1e-9)",
+		_specs_same((off["model"] as GraphModel).get_item("bed")["specs"], (none["model"] as GraphModel).get_item("bed")["specs"]))
+
+	# Clover vs a Garden Plot of equal growth, one sunny hour on an untracked bag.
+	var g_clo := _f053_bed({}, clo)
+	var g_gar := _f053_bed({}, gar)
+	var cs: Dictionary = g_clo["specs"]
+	var gs2: Dictionary = g_gar["specs"]
+	var r_clo := float(cs.get("biomass_kg_h", 0.0))
+	var r_gar := float(gs2.get("biomass_kg_h", 0.0))
+	_check("clover and the Garden Plot grow equally (same area, LUE, light): %.6f kg/h" % r_gar,
+		r_gar > 1.0e-4 and absf(r_clo - r_gar) < 1.0e-12)
+	_check("the bag withdrawal is the same for both, to the last digit (nutrient_kgph, kg/h): the bed draws well-mixed solution",
+		float(cs.get("nutrient_kgph", -1.0)) == float(gs2.get("nutrient_kgph", -2.0)) and float(cs.get("nutrient_kgph", 0.0)) > 0.0
+		and absf(float(gs2.get("nutrient_kgph", 0.0)) - 0.02 * r_gar) < 1.0e-15)
+	var n_clo := _f4_balance_n_kgph(clo, r_clo)
+	var n_gar := _f4_balance_n_kgph(gar, r_gar)
+	_check("the N the BALANCE attributes to the nutrient input (plant_io rate x make-up N x growth) is a quarter for clover: %.6f vs %.6f kg N/h" % [n_clo, n_gar],
+		n_gar > 0.0 and n_clo < n_gar * 0.3 and n_clo > n_gar * 0.2)
+	var air_clo := (CabinAir.unit_gases({"type": "plant", "specs": clo}, {})["air"] as Dictionary)
+	var air_gar := (CabinAir.unit_gases({"type": "plant", "specs": gar}, {})["air"] as Dictionary)
+	_check("... and the rest arrives as N2 from the air (taken in, so negative) where the Garden Plot gives N2 off",
+		float(air_clo.get("N2", 0.0)) < 0.0 and float(air_gar.get("N2", 0.0)) > 0.0, "%s vs %s" % [air_clo.get("N2"), air_gar.get("N2")])
+
+
+## kg of N per hour the balance attributes to the nutrient input of a bed growing `rate` kg/h.
+func _f4_balance_n_kgph(specs: Dictionary, rate: float) -> float:
+	var nut: Dictionary = (MassBalance.plant_io(specs)[0] as Array)[1]
+	var emb := MakeUp.embodied("nutrients", float(nut["rate"]), nut.get("make_up", {}) as Dictionary)
+	return float((emb["elements"] as Dictionary).get("N", 0.0)) * rate
+
+
+func _f4_merge(a: Dictionary, b: Dictionary) -> Dictionary:
+	var out := a.duplicate(true)
+	out.merge(b, true)
+	return out
+
+
+## Microseconds per delegate step with nothing else running (the post-node pass
+## alone: a fresh net_rates and an empty conn_flow, so only its own work is timed).
+func _seal_step_us(g: Dictionary) -> float:
+	var sa := g["sa"] as SealedAtmosphere
+	var model := g["model"] as GraphModel
+	sa._step(model, {}, {}, 0.25, float(g["t"]) + 0.25)   # builds the index outside the timing
+	var n := 1000
+	var t0 := Time.get_ticks_usec()
+	for i in n:
+		sa._step(model, {}, {}, 0.25, float(g["t"]) + 0.25)
+	return float(Time.get_ticks_usec() - t0) / float(n)
 
 
 func _test_step_level() -> void:

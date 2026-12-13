@@ -16,7 +16,7 @@ extends RefCounted
 ##   refuses         kinds it will not take even when `accepts` matches
 ##                   (woody lumber: lignin does not compost or digest)
 ##   gives           [{target, to, recovery}]: target "water" | an element
-##                   (C N P K), `to` the kind (or "air") the target leaves
+##                   (C N P K Na), `to` the kind (or "air") the target leaves
 ##                   in, recovery the typical share of it that does
 ##   kwh_per_kg      typical electrical (or heat) energy, kWh per kg of
 ##                   `per`; kwh_min the thermodynamic floor (NAN = none)
@@ -27,8 +27,9 @@ extends RefCounted
 ## Classes with no `gives` transform without separating (shredding, mixing,
 ## molding …): they are listed so every preset tag resolves.
 
-const TARGETS := ["water", "N", "P", "K", "C"]
-const TARGET_LABELS := {"water": "Water", "N": "Nitrogen", "P": "Phosphorus", "K": "Potassium", "C": "Carbon"}
+const TARGETS := ["water", "N", "P", "K", "C", "Na"]
+const TARGET_LABELS := {"water": "Water", "N": "Nitrogen", "P": "Phosphorus", "K": "Potassium", "C": "Carbon",
+	"Na": "Sodium (salt)"}
 
 const CLASSES := {
 	# Not wood vinegar: its acetic acid boils at 118 °C and comes over with
@@ -77,9 +78,27 @@ const CLASSES := {
 	"struvite_precipitation": {"reject": "liquid_fertilizer", "label": "Struvite precipitation",
 		"what": "Dose magnesium; phosphate and ammonium settle out as struvite, a slow fertiliser.",
 		"accepts": ["kind:urine", "kind:liquid_fertilizer", "kind:brownwater", "kind:blackwater"],
-		"gives": [{"target": "P", "to": "nutrients", "recovery": 0.90}, {"target": "N", "to": "nutrients", "recovery": 0.05}],
+		# P's real destination is the struvite kind itself (F-053 slice 1).
+		"gives": [{"target": "P", "to": "struvite", "recovery": 0.90}, {"target": "N", "to": "struvite", "recovery": 0.05}],
 		"kwh_per_kg": 0.0005, "kwh_min": NAN, "per": "feed",
 		"src": "> 90 % of urine P, a few % of its N (Etter et al. 2011)"},
+	# F-053 slice 1. A covered solar pan: the sun drives the water off and the
+	# halite crystallises first, so the sodium goes to the salt and the water
+	# to the air. Costs no energy but sunshine. Split est.
+	"evaporative_crystallization": {"reject": "brine", "label": "Evaporative crystallization",
+		"what": "Let the sun dry a brine in a covered pan: salt crystallises out and the water goes to the air.",
+		"accepts": ["kind:brine", "kind:seawater"],
+		"gives": [{"target": "Na", "to": "salt", "recovery": 0.95}, {"target": "water", "to": "air", "recovery": 0.65}],
+		"kwh_per_kg": 0.0, "kwh_min": NAN, "per": "feed",
+		"src": "solar basin stills, 30–45 % efficient (Kabeel & El-Agouz 2011, Desalination 276: 1–12); split est"},
+	# F-053 slice 1. A salt-tolerant crop takes up a share of the sodium into
+	# its shoots, a tenth of it in the edible tips here. Split est.
+	"halophyte_uptake": {"label": "Halophyte uptake",
+		"what": "Salt-tolerant plants (glasswort, Salicornia) take salt up into their shoots when irrigated with brine or seawater.",
+		"accepts": ["kind:brine", "kind:seawater"],
+		"gives": [{"target": "Na", "to": "food", "recovery": 0.10}],
+		"kwh_per_kg": 0.0, "kwh_min": NAN, "per": "feed",
+		"src": "Salicornia bigelovii on seawater (Glenn et al. 1991, Science 251: 1065); share est"},
 	"nitrification": {"reject": "liquid_fertilizer", "label": "Nitrification", "what": "Bacteria turn ammonia into nitrate so it can be kept.",
 		"accepts": ["kind:urine", "kind:liquid_fertilizer", "kind:brownwater", "kind:blackwater"],
 		"gives": [{"target": "N", "to": "liquid_fertilizer", "recovery": 0.90}],

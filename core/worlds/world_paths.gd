@@ -77,6 +77,7 @@ const KINDS: Array = [
 	["site_blueprints", "json"],
 	["optimizer", "json"],
 	["optimizer_journal", "json"],
+	["real_cameras", "json"],
 ]
 
 static var _world_id: String = ""

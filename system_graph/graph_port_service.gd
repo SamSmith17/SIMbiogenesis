@@ -154,6 +154,27 @@ static func resolved_handles(item: Dictionary, static_handles: Dictionary) -> Ar
 			th.append({"id": "fuel_in", "polarity": "resource", "resource_kind": "diesel",
 				"rx": 0.85, "ry": 0.0})
 		return th
+	if itype == "plant" and specs.has("field_id"):
+		# A crop on a flat field (FieldCrop, F-054 phase 6): optional irrigation
+		# and nutrients in, its straw / tops out as biomass. The crop itself is
+		# held fresh on the node, so there is no food port and no water_out.
+		# F-054 phase 3: `fresh_out` (kind fresh_crop, never food) is where a
+		# crew's pick goes.
+		return [
+			{"id": "water_in", "polarity": "resource", "resource_kind": "water", "rx": 0.22, "ry": 0.0},
+			{"id": "sunlight_in", "polarity": "resource", "resource_kind": "sunlight", "rx": 0.5, "ry": 0.0},
+			{"id": "nutrients_in", "polarity": "resource", "resource_kind": "nutrients", "rx": 0.78, "ry": 0.0},
+			{"id": "residue_out", "polarity": "resource", "resource_kind": "biomass", "rx": 0.5, "ry": 1.0},
+			{"id": "fresh_out", "polarity": "resource", "resource_kind": "fresh_crop", "rx": 0.8, "ry": 1.0},
+		]
+	if itype == "plant" and bool(specs.get("food_forest", false)):
+		# A food forest keeps the generic plant ports (its litter and fallen
+		# fruit leave on biomass_out) and adds `fresh_out`: the crop a crew
+		# picks, as kind fresh_crop (F-054 phase 3). Not food.
+		var ff: Array = (static_handles.get("plant", []) as Array).duplicate()
+		ff.append({"id": "fresh_out", "polarity": "resource", "resource_kind": "fresh_crop",
+			"rx": 0.8, "ry": 1.0})
+		return ff
 	if itype == "plant" and float(specs.get("food_fraction", 0.0)) > 0.0:
 		# A kitchen garden's product is FOOD: its output port takes a food
 		# store (ResourceFlowEngine._process_plant credits the edible share).

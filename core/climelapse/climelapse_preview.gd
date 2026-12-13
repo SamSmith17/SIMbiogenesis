@@ -37,6 +37,17 @@ var _sky: ClimelapseSkyDirector = null
 var _scrub: HSlider = null
 var _scrub_sync := false
 var _ana_frame := -1      # last analemma frame placed (stepping only goes forward)
+## "Render as camera…" (F-052): the real camera's record, the renderer drawing it,
+## the full-window picture and what the root viewport was doing before.
+var _real_rec: Dictionary = {}
+var _rc: RealCamRenderer = null
+var _real_layer: CanvasLayer = null
+var _real_xf := Transform3D.IDENTITY
+var _root_vp: Viewport = null
+var _prev_disable_3d := false
+var _disable_3d_taken := false
+## The widest the preview's picture is drawn (pixels).
+const REAL_PREVIEW_MAX_W := 1280
 ## Seconds a ←/→ press moves the preview.
 const STEP_S := 1.0
 
@@ -50,13 +61,14 @@ func current_hours() -> float:
 
 
 func begin(main: Node, opts: Dictionary, rig: ClimelapseCameraRig, from_abs: float = NAN,
-		paused: bool = false) -> bool:
+		paused: bool = false, real_rec: Dictionary = {}) -> bool:
 	if main == null or rig == null or not rig.is_valid():
 		return false
 	_main = main
 	_opts = opts
 	_rig = rig
 	_paused = paused
+	_real_rec = real_rec
 	var range_start := float(opts["start_abs"])
 	var range_end := float(opts["end_abs"])
 	_t = clampf(from_abs, range_start, range_end) if not is_nan(from_abs) else range_start
@@ -86,6 +98,9 @@ func begin(main: Node, opts: Dictionary, rig: ClimelapseCameraRig, from_abs: flo
 	_cam.attributes = rig.attributes
 	_cam.cull_mask = rig.cull_mask
 	main.add_child(_cam)
+	if not _real_rec.is_empty() and not _begin_real():
+		_abort()
+		return false
 	_apply_instant()
 	if main.has_method("push_camera_claim"):
 		main.call("push_camera_claim", OWNER, {"camera_id": _cam.get_instance_id(),
@@ -96,6 +111,85 @@ func begin(main: Node, opts: Dictionary, rig: ClimelapseCameraRig, from_abs: flo
 		cc.call("request_modal", OWNER, end)
 	HudLayout.claim(OWNER, {"hide": ["*"]})
 	return true
+
+
+## The real-camera picture: a RealCamRenderer at the record's pose, drawn full
+## window over a black ground on a canvas layer, with the root viewport's own
+## 3D switched off while it shows (the world is drawn once, by the renderer).
+## The proxy camera the claim hands out stands at the same pose, so what reads
+## the root camera (streaming, culling) centres on the real camera. end()
+## gives the root viewport back.
+func _begin_real() -> bool:
+	_root_vp = get_tree().root
+	var win := _root_vp.get_visible_rect().size
+	var img: Dictionary = _real_rec.get("image", {})
+	var w := ClimelapseExportOptions.even_size(clampi(int(win.x), 320, REAL_PREVIEW_MAX_W))
+	var h := ClimelapseExportOptions.even_size(int(round(float(w) * float(img.get("h", 1080)) / maxf(float(img.get("w", 1920)), 1.0))))
+	_rc = RealCamRenderer.new()
+	_rc.name = "ClimelapsePreviewRealCam"
+	add_child(_rc)
+	var ok := _rc.setup(_root_vp, null, _real_rec, Vector2i(w, h), {
+		"mode": RealCamRenderer.MODE_INTERACTIVE,
+		"density": float(_opts.get("realcam_density", 1.0)),
+		"environment": _rig.environment, "attributes": _rig.attributes, "cull_mask": _rig.cull_mask})
+	if not ok:
+		return false
+	_real_xf = RealCamRenderer.xform_of(_real_rec)
+	_rc.set_pose(_real_xf)
+	var oc := _rc.overscan_camera()
+	_cam.fov = oc.fov
+	_cam.near = oc.near
+	_cam.far = oc.far
+	_real_layer = CanvasLayer.new()
+	_real_layer.name = "ClimelapsePreviewRealCamView"
+	_real_layer.layer = UITheme.LAYER_WORLD_HINT - 1
+	add_child(_real_layer)
+	var ground := ColorRect.new()
+	ground.color = Color.BLACK
+	ground.set_anchors_preset(Control.PRESET_FULL_RECT)
+	ground.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_real_layer.add_child(ground)
+	var view := TextureRect.new()
+	view.name = "RealCamView"
+	view.texture = _rc.texture()
+	view.set_anchors_preset(Control.PRESET_FULL_RECT)
+	view.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	view.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	view.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_real_layer.add_child(view)
+	_prev_disable_3d = _root_vp.disable_3d
+	_root_vp.disable_3d = true
+	_disable_3d_taken = true
+	return true
+
+
+## begin() failed after the clock was claimed: undo that quietly (the caller
+## frees this node and has no `finished` to wait for).
+func _abort() -> void:
+	_running = false
+	_free_real()
+	if _main != null and is_instance_valid(_main):
+		if _main.has_method("pop_clock_claim"):
+			_main.call("pop_clock_claim", OWNER)
+		if _sky != null:
+			_sky.end(_main)
+		if not is_nan(_prev_hours) and _main.has_method("set_absolute_hours"):
+			_main.call("set_absolute_hours", _prev_hours)
+	if is_instance_valid(_cam):
+		_cam.queue_free()
+
+
+## The real-camera renderer, its picture, and the root viewport's 3D back as it was.
+func _free_real() -> void:
+	if is_instance_valid(_rc):
+		_rc.queue_free()
+	_rc = null
+	if is_instance_valid(_real_layer):
+		_real_layer.queue_free()
+	_real_layer = null
+	if _disable_3d_taken and is_instance_valid(_root_vp):
+		_root_vp.disable_3d = _prev_disable_3d
+	_disable_3d_taken = false
 
 
 func _process(delta: float) -> void:
@@ -132,11 +226,18 @@ func _apply_instant() -> void:
 	if tl != null and tl.has_method("_push_growth_year"):
 		tl.call("_push_growth_year")
 	# Progress through the VIDEO (what the export's frame index gives the rig).
-	var t_norm := clampf(_vt / total_s, 0.0, 1.0) if total_s > 0.0 else 0.0
-	var pose := _sky.camera_pose(_main, _rig.pose_at(_t, t_norm))
-	if is_instance_valid(_cam):
-		_cam.global_transform = pose.get("xform", _rig.global_xform)
-		_cam.fov = float(pose.get("fov", _rig.fov))
+	if is_instance_valid(_rc):
+		# A real camera stands where its record says: no keyframes, no aim.
+		_rc.set_pose(_real_xf)
+		if is_instance_valid(_cam):
+			_cam.global_transform = _real_xf
+	else:
+		var t_norm := clampf(_vt / total_s, 0.0, 1.0) if total_s > 0.0 else 0.0
+		var pose := _sky.camera_pose(_main, _rig.pose_at(_t, t_norm))
+		if is_instance_valid(_cam):
+			_cam.global_transform = pose.get("xform", _rig.global_xform)
+			_cam.fov = float(pose.get("fov", _rig.fov))
+	_sky.place_people(_main, _cam if is_instance_valid(_cam) else null)
 	if _scrub != null and not _scrub_sync:
 		_scrub_sync = true
 		_scrub.max_value = maxf(total_s, 0.01)
@@ -214,6 +315,7 @@ func end() -> void:
 			_sky.end(_main)
 		if not is_nan(_prev_hours) and _main.has_method("set_absolute_hours"):
 			_main.call("set_absolute_hours", _prev_hours)
+	_free_real()
 	if is_instance_valid(_cam):
 		_cam.queue_free()
 	var cc := get_node_or_null("/root/CursorController")
@@ -280,7 +382,9 @@ func _build_hud() -> void:
 ## What the camera does in this shot, one line.
 func _camera_line() -> String:
 	var bits: Array = []
-	if _rig != null and _rig.has_keys():
+	if not _real_rec.is_empty():
+		bits.append(I18n.f("Through the real camera “{name}”: keyframes and the sun / moon aim are ignored", {"name": str(_real_rec.get("name", ""))}))
+	elif _rig != null and _rig.has_keys():
 		var n := _rig.keys.size()
 		if n == 1:
 			bits.append("Camera locked on 1 keyframe")
@@ -291,7 +395,7 @@ func _camera_line() -> String:
 	else:
 		bits.append("Camera still (no keyframes)")
 	var fol := str(_opts.get("follow", "none"))
-	if fol != "none":
+	if fol != "none" and _real_rec.is_empty():
 		bits.append(I18n.f("following the {fol}", {"fol": fol}))
 	if _sky != null and _sky.analemma() > 0:
 		bits.append("analemma")

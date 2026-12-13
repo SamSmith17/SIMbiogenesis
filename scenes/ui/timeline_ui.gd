@@ -369,7 +369,11 @@ var _sel_anchor_abs    : float = NAN
 ## True once SolarUI's compare signals are connected (lazy, once).
 var _solar_signals_connected : bool = false
 var _clim_signals_connected : bool = false
-var _clim_progress_dialog : Window = null
+## Full-viewport export preview (a CanvasLayer, not a child of this bar —
+## the bar clips its children). The root control is what show/hide toggles.
+var _clim_progress_layer : CanvasLayer = null
+var _clim_progress_dialog : Control = null
+var _clim_chrome : PanelContainer = null
 var _clim_progress_bar : ProgressBar = null
 var _clim_progress_lbl : Label = null
 var _clim_cancel_btn : Button = null
@@ -728,6 +732,16 @@ func _process(delta: float) -> void:
 func _perf_tick(delta: float) -> void:
 	if Engine.is_editor_hint() or not _ready_done:
 		return
+	# The export picture exists through the warmup, before the first progress
+	# signal. Pick it up as soon as the capture viewport is up.
+	if _clim_progress_dialog != null and _clim_progress_dialog.visible \
+			and _clim_preview_rect != null and _clim_preview_rect.texture == null:
+		var exporting := false
+		var tl_exp := _get_terrain_loader()
+		if tl_exp != null and tl_exp.has_method("is_climelapse_exporting"):
+			exporting = bool(tl_exp.call("is_climelapse_exporting"))
+		if exporting:
+			_update_clim_progress_dialog()
 	if _main == null:
 		_try_connect_main()
 		return
@@ -3875,14 +3889,14 @@ func _begin_clim_export(opts: Dictionary) -> void:
 	if _main != null and _main.has_method("set_absolute_hours"):
 		_main.call("set_absolute_hours", float(opts.get("start_abs", _playhead_abs())))
 
-	# Progress window first, so there is visible feedback even if the start refuses.
+	# The preview covers the viewport first, so there is something on screen
+	# even if the start refuses.
 	_clim_last_reported_result = ""
 	_ensure_clim_progress_dialog()
 	_clim_progress_bar.value = 0.0
 	_clim_cancel_btn.text = "Cancel"
 	_clim_progress_lbl.text = "Preparing export…"
-	if not _clim_progress_dialog.visible:
-		_clim_progress_dialog.popup_centered()
+	_show_clim_progress_dialog()
 
 	tl.call("start_climelapse_export_with", opts)
 	_update_clim_progress_dialog()
@@ -3890,43 +3904,112 @@ func _begin_clim_export(opts: Dictionary) -> void:
 
 
 func _ensure_clim_progress_dialog() -> void:
-	if _clim_progress_dialog != null:
+	if _clim_progress_dialog != null and is_instance_valid(_clim_progress_dialog):
 		return
-	_clim_progress_dialog = Window.new()
-	_clim_progress_dialog.title = "Exporting video"
-	_clim_progress_dialog.size = Vector2i(660, 500)
-	_clim_progress_dialog.unresizable = true
-	_clim_progress_dialog.close_requested.connect(func() -> void:
-		_clim_progress_dialog.hide())
-	var vb := VBoxContainer.new()
-	vb.set_anchors_preset(Control.PRESET_FULL_RECT)
-	vb.offset_left = 12
-	vb.offset_top = 12
-	vb.offset_right = -12
-	vb.offset_bottom = -12
-	vb.add_theme_constant_override("separation", 8)
-	_clim_progress_dialog.add_child(vb)
-	# The export's own picture, live: the game window stops drawing the world
-	# while the export renders it once per step.
+	# Parent is the UI CanvasLayer, not this bar. The bar's clip_contents and
+	# its short rect used to pin a 660×500 Window to the top-left while
+	# disable_3d left the rest of the viewport gray.
+	var host := get_parent()
+	if host == null:
+		host = self
+	_clim_progress_layer = CanvasLayer.new()
+	_clim_progress_layer.name = "ClimelapseExportOverlay"
+	_clim_progress_layer.layer = UITheme.LAYER_MODAL
+	host.add_child(_clim_progress_layer)
+	_clim_progress_dialog = Control.new()
+	_clim_progress_dialog.name = "ClimelapseExportPreview"
+	_clim_progress_dialog.mouse_filter = Control.MOUSE_FILTER_STOP
+	_clim_progress_dialog.visible = false
+	_clim_progress_layer.add_child(_clim_progress_dialog)
+	UiScreenLayout.pin_fullscreen(_clim_progress_dialog)
+	_clim_progress_dialog.resized.connect(_place_clim_chrome)
+	var backdrop := ColorRect.new()
+	backdrop.color = UITheme.C_BG
+	backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	UiScreenLayout.pin_fullscreen(backdrop)
+	_clim_progress_dialog.add_child(backdrop)
+	# The export's own picture, live, fitted to the whole viewport. The game
+	# window stops drawing the world while the export renders it once per step.
 	_clim_preview_rect = TextureRect.new()
+	_clim_preview_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_clim_preview_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_clim_preview_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	_clim_preview_rect.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_clim_preview_rect.custom_minimum_size = Vector2(0, 300)
-	vb.add_child(_clim_preview_rect)
+	_clim_preview_rect.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	UiScreenLayout.pin_fullscreen(_clim_preview_rect)
+	_clim_progress_dialog.add_child(_clim_preview_rect)
+	_clim_chrome = PanelContainer.new()
+	_clim_chrome.mouse_filter = Control.MOUSE_FILTER_STOP
+	_clim_chrome.add_theme_stylebox_override("panel", UITheme.panel_style(0.92))
+	_clim_progress_dialog.add_child(_clim_chrome)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", UITheme.SPACE_SM)
+	_clim_chrome.add_child(col)
 	_clim_progress_lbl = Label.new()
 	_clim_progress_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_clim_progress_lbl.add_theme_font_override("font", UITheme.font("regular", true))
+	_clim_progress_lbl.add_theme_font_size_override("font_size", UITheme.FONT_SM)
+	_clim_progress_lbl.add_theme_color_override("font_color", UITheme.C_TEXT)
 	_clim_progress_lbl.text = "Preparing export…"
-	vb.add_child(_clim_progress_lbl)
+	col.add_child(_clim_progress_lbl)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", UITheme.SPACE_MD)
+	col.add_child(row)
 	_clim_progress_bar = ProgressBar.new()
-	_clim_progress_bar.custom_minimum_size = Vector2(0, 22)
+	_clim_progress_bar.custom_minimum_size = Vector2(160, 22)
+	_clim_progress_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_clim_progress_bar.show_percentage = true
-	vb.add_child(_clim_progress_bar)
+	_clim_progress_bar.add_theme_color_override("font_color", UITheme.C_TEXT)
+	_clim_progress_bar.add_theme_font_override("font", UITheme.font("regular", true))
+	_clim_progress_bar.add_theme_font_size_override("font_size", UITheme.FONT_XS)
+	UITheme.style_progress(_clim_progress_bar)
+	row.add_child(_clim_progress_bar)
 	_clim_cancel_btn = Button.new()
 	_clim_cancel_btn.text = "Cancel"
+	_clim_cancel_btn.focus_mode = Control.FOCUS_NONE
+	_clim_cancel_btn.custom_minimum_size = Vector2(108, 0)
+	UITheme.style_button(_clim_cancel_btn)
 	_clim_cancel_btn.pressed.connect(_on_clim_cancel_pressed)
-	vb.add_child(_clim_cancel_btn)
-	add_child(_clim_progress_dialog)
+	row.add_child(_clim_cancel_btn)
+
+
+## Show the full-viewport preview. The status strip is placed once the
+## control has a real size.
+func _show_clim_progress_dialog() -> void:
+	if _clim_progress_dialog == null:
+		return
+	if _clim_progress_layer != null:
+		_clim_progress_layer.visible = true
+	_clim_progress_dialog.visible = true
+	call_deferred("_place_clim_chrome")
+
+
+## Float the status strip along the bottom. The picture stays full-viewport
+## behind it.
+func _place_clim_chrome() -> void:
+	if _clim_progress_dialog == null or _clim_chrome == null or _clim_progress_lbl == null:
+		return
+	var vp := _clim_progress_dialog.size
+	if vp.x < 32.0 or vp.y < 32.0:
+		return
+	var side := 28.0
+	var margin := float(UITheme.SPACE_MD) * 2.0
+	_clim_progress_lbl.custom_minimum_size.x = maxf(160.0, vp.x - side * 2.0 - margin)
+	var h := _clim_chrome.get_combined_minimum_size().y
+	_clim_chrome.position = Vector2(side, maxf(side, vp.y - h - side))
+	_clim_chrome.size = Vector2(maxf(0.0, vp.x - side * 2.0), h)
+
+
+## Hold the last export frame after the capture viewport is freed.
+func _freeze_clim_preview_frame() -> void:
+	if _clim_preview_rect == null or _clim_preview_rect.texture == null:
+		return
+	if _clim_preview_rect.texture is ImageTexture:
+		return
+	var img := _clim_preview_rect.texture.get_image()
+	if img == null or img.is_empty():
+		_clim_preview_rect.texture = null
+		return
+	_clim_preview_rect.texture = ImageTexture.create_from_image(img)
 
 
 func _on_clim_cancel_pressed() -> void:
@@ -3936,14 +4019,17 @@ func _on_clim_cancel_pressed() -> void:
 		tl.call("cancel_climelapse_render")
 	elif _clim_progress_dialog != null:
 		_clim_progress_dialog.hide()
+		if _clim_preview_rect != null:
+			_clim_preview_rect.texture = null
 	if _clim_cancel_btn != null:
 		_clim_cancel_btn.text = "Cancel"
 	_update_nle_controls()
 
 
-## Drives the export progress window: frame counter while the sim steps, then
-## the ffmpeg encode, then the final result (which stays on screen until the
-## player closes it — an export that failed must not vanish silently).
+## Drives the full-viewport export preview: the live frame, then the frame
+## counter while the sim steps, then the ffmpeg encode, then the final result
+## (which stays on screen until the player closes it — an export that failed
+## must not vanish silently).
 func _update_clim_progress_dialog() -> void:
 	var tl := _get_terrain_loader()
 	if tl == null or not tl.has_method("get_climelapse_export_stats"):
@@ -3971,12 +4057,13 @@ func _update_clim_progress_dialog() -> void:
 					"prog": "%d" % (int(round(prog * 100.0))),
 				})
 		if not _clim_progress_dialog.visible:
-			_clim_progress_dialog.popup_centered()
+			_show_clim_progress_dialog()
+		call_deferred("_place_clim_chrome")
 		return
 
-	# Finished (or refused) — show the outcome on whichever dialog is open.
-	if _clim_preview_rect != null:
-		_clim_preview_rect.texture = null
+	# Finished (or refused) — keep the last frame up (the capture viewport is
+	# about to be freed) and show the outcome until the player closes it.
+	_freeze_clim_preview_frame()
 	var result := str(st.get("result", ""))
 	if result.is_empty() or _clim_progress_dialog == null or not _clim_progress_dialog.visible:
 		return
@@ -3985,6 +4072,7 @@ func _update_clim_progress_dialog() -> void:
 	_clim_progress_lbl.text = msg if not msg.is_empty() else (
 		"Export finished." if result == "ok" else "Export failed.")
 	_clim_cancel_btn.text = "Close"
+	call_deferred("_place_clim_chrome")
 	if result != _clim_last_reported_result:
 		_clim_last_reported_result = result
 		_notify((I18n.f("Video exported — {msg}", {"msg": msg})) if result == "ok" else (I18n.f("Export failed — {msg}", {"msg": msg})),

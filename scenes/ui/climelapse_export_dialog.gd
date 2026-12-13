@@ -39,6 +39,7 @@ var _taa_opt: OptionButton = null
 var _settle_spin: SpinBox = null
 var _crf_spin: SpinBox = null
 var _timecode_chk: CheckBox = null
+var _people_chk: CheckBox = null
 var _smooth_chk: CheckBox = null
 var _analemma_opt: OptionButton = null
 var _length_spin: SpinBox = null
@@ -50,6 +51,20 @@ var _follow_opt: OptionButton = null
 var _timing_opt: OptionButton = null
 var _sky_note: Label = null
 var _cam_note: Label = null
+## "Render as camera…" (F-052): the Camera row. _real_ids[i] is the real camera
+## id of _cam_opt item i ("" = the player's view / keyframes).
+var _cam_opt: OptionButton = null
+var _real_ids: Array = [""]
+var _density_opt: OptionButton = null
+var _realcam_edit_btn: Button = null
+var _realcam_match_btn: Button = null
+var _realcam_note: Label = null
+var _edit_path_btn: Button = null
+var _preview_btn: Button = null
+## The overscan densities the dialog offers (1 = as sharp as the video's centre).
+const REALCAM_DENSITIES: Array = [1.0, 0.75, 0.5]
+## Below this centre density the dialog warns (the overscan hit its pixel cap).
+const REALCAM_WARN_DENSITY := 0.8
 var _summary: Label = null
 var _export_btn: Button = null
 var _dir_dialog: FileDialog = null
@@ -200,6 +215,12 @@ func _build() -> void:
 	_settle_spin.value_changed.connect(func(_v: float) -> void: _on_changed())
 
 	b.add_child(SectionHeader.make("Sky", "moon", "the preview shows these too"))
+	var pp := _row(b)
+	_people_chk = CheckBox.new()
+	_people_chk.text = "Show people"
+	_people_chk.tooltip_text = "Draw the community in this video and step them forward through its hours, so a morning shows breakfast and a night shows them asleep. The preview uses the same choice. They move forward from the moment it starts; a range that begins earlier holds them until the clock reaches that moment. Their lives are put back when it ends."
+	_people_chk.toggled.connect(func(_p: bool) -> void: _on_changed())
+	pp.add_child(_people_chk)
 	var an := _row(b)
 	_lbl(an, "Analemma")
 	_analemma_opt = _choice(an, ["Off", "Sun: the same time each day", "Moon: its transit each day"])
@@ -214,6 +235,22 @@ func _build() -> void:
 	_sky_note = _note(b, "")
 
 	b.add_child(SectionHeader.make("Camera", "camera"))
+	var rcr := _row(b)
+	_lbl(rcr, I18n.t("Render as"))
+	_cam_opt = OptionButton.new()
+	_cam_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_cam_opt.tooltip_text = I18n.t("The player's view and keyframes, or one of this world's real cameras: the export is drawn through that camera's own pose and lens, vignette and colour.")
+	_cam_opt.item_selected.connect(func(_i: int) -> void: _on_changed())
+	rcr.add_child(_cam_opt)
+	_realcam_edit_btn = _button(rcr, I18n.t("Edit…"), _on_edit_real_camera)
+	_realcam_edit_btn.tooltip_text = I18n.t("Open the camera workspace: lay this camera's photo or video over the world and set its pose, lens and look")
+	_realcam_match_btn = _button(rcr, I18n.t("Match source timing"), _on_match_source_timing)
+	_realcam_match_btn.tooltip_text = I18n.t("Set the range, speed, frame rate and size so that video frame n is the same instant as frame n of the camera's footage")
+	var rcd := _row(b)
+	_lbl(rcd, I18n.t("Sharpness behind the lens"))
+	_density_opt = _choice(rcd, [I18n.t("Full"), I18n.t("Three quarters"), I18n.t("Half")])
+	_density_opt.tooltip_text = I18n.t("How densely the wide picture behind the lens is drawn. Lower is faster and softer.")
+	_realcam_note = _note(b, "")
 	_cam_note = _note(b, "")
 	var fo := _row(b)
 	_lbl(fo, "Aim")
@@ -238,13 +275,14 @@ func _build() -> void:
 		_loader.call("set_climelapse_keys_smooth", on))
 	cr.add_child(_smooth_chk)
 	var edit_btn := _button(cr, "Edit camera path…", _on_edit_path)
+	_edit_path_btn = edit_btn
 	edit_btn.tooltip_text = "See the keyframes as a path in the world, with each one's view, and fine-tune pan, tilt and position"
 
 	b.add_child(SectionHeader.make("Result", "check"))
 	_summary = _note(b, "")
 	_summary.add_theme_color_override("font_color", UITheme.C_TEXT)
 
-	_frame.add_button("Preview", ModalFrame.SECONDARY, _on_preview,
+	_preview_btn = _frame.add_button("Preview", ModalFrame.SECONDARY, _on_preview,
 		"Play the shot in the game window at the export's speed (nothing is saved)")
 	_frame.add_button("Cancel", ModalFrame.SECONDARY, _frame.close)
 	_export_btn = _frame.add_button("Export", ModalFrame.PRIMARY, _on_export)
@@ -341,6 +379,7 @@ func _load_into_controls() -> void:
 	_fps_opt.select(maxi(0, ClimelapseExportOptions.FPS_CHOICES.find(int(_opts["fps"]))))
 	_crf_spin.value = int(_opts["crf"])
 	_timecode_chk.button_pressed = bool(_opts["timecode"])
+	_people_chk.button_pressed = bool(_opts.get("people", false))
 	_quality_opt.select(int(_opts["quality"]) + 1)
 	_shadow_opt.select(int(_opts["shadows"]) + 1)
 	_msaa_opt.select(maxi(0, ClimelapseExportOptions.MSAA_CHOICES.find(int(_opts["msaa"]))))
@@ -361,7 +400,81 @@ func _load_into_controls() -> void:
 	_timing_opt.select(ti)
 	var keys: ClimelapseKeyframes = _loader.call("climelapse_keys") if _loader != null else null
 	_smooth_chk.button_pressed = keys == null or keys.smooth
+	_fill_cameras()
+	var di := 0
+	for i in REALCAM_DENSITIES.size():
+		if is_equal_approx(float(REALCAM_DENSITIES[i]), float(_opts.get("realcam_density", 1.0))):
+			di = i
+	_density_opt.select(di)
 	_updating = false
+
+
+## The Camera row's items: the player's view, then each real camera by name.
+func _fill_cameras() -> void:
+	_cam_opt.clear()
+	_real_ids = [""]
+	_cam_opt.add_item(I18n.t("Player view / keyframes"))
+	var cams: Array = _real_doc().get("cameras", [])
+	for c in cams:
+		if not (c is Dictionary) or str((c as Dictionary).get("id", "")).is_empty():
+			continue
+		_cam_opt.add_item(str((c as Dictionary).get("name", I18n.t("Camera"))))
+		_real_ids.append(str((c as Dictionary)["id"]))
+	var at := _real_ids.find(str(_opts.get("real_camera_id", "")))
+	_cam_opt.select(maxi(at, 0))
+
+
+func _real_doc() -> Dictionary:
+	if _loader != null and _loader.has_method("real_cameras_doc"):
+		return _loader.call("real_cameras_doc")
+	return {}
+
+
+## The real camera picked in the Camera row ({} = the player's view).
+func _selected_real() -> Dictionary:
+	var id := str(_opts.get("real_camera_id", ""))
+	if id.is_empty():
+		return {}
+	for c in _real_doc().get("cameras", []):
+		if c is Dictionary and str((c as Dictionary).get("id", "")) == id:
+			return c
+	return {}
+
+
+## "Edit…": the real-camera workspace (Main.open_realcam) on the picked camera.
+## It hands back the camera it ended on, and the Camera row is filled again
+## (a camera made or renamed there shows up here).
+func _on_edit_real_camera() -> void:
+	if _main == null or not _main.has_method("open_realcam"):
+		return
+	_read_controls()
+	_main.call("open_realcam", {"camera_id": str(_opts.get("real_camera_id", "")),
+		"closed": Callable(self, "_on_realcam_closed")})
+
+
+func _on_realcam_closed(camera_id: String = "") -> void:
+	if not is_instance_valid(_cam_opt):
+		return
+	if not camera_id.is_empty():
+		_opts["real_camera_id"] = camera_id
+	var was := _updating
+	_updating = true
+	_fill_cameras()
+	_updating = was
+	_refresh()
+
+
+## "Match source timing": the range, speed, frame rate and size that make video
+## frame n the same instant as frame n of the camera's footage.
+func _on_match_source_timing() -> void:
+	_read_controls()
+	var rec := _selected_real()
+	if rec.is_empty():
+		return
+	var clock: Object = _main.get("clock") if _main != null else null
+	_opts = ClimelapseExportOptions.match_source_timing(_opts, rec, clock)
+	_load_into_controls()
+	_refresh()
 
 
 func _res_index(w: int, h: int) -> int:
@@ -490,6 +603,7 @@ func _read_controls() -> void:
 	_opts["fps"] = int(ClimelapseExportOptions.FPS_CHOICES[maxi(_fps_opt.selected, 0)])
 	_opts["crf"] = int(_crf_spin.value)
 	_opts["timecode"] = _timecode_chk.button_pressed
+	_opts["people"] = _people_chk.button_pressed
 	_opts["quality"] = _quality_opt.selected - 1
 	_opts["shadows"] = _shadow_opt.selected - 1
 	_opts["msaa"] = int(ClimelapseExportOptions.MSAA_CHOICES[maxi(_msaa_opt.selected, 0)])
@@ -502,6 +616,8 @@ func _read_controls() -> void:
 	_opts["star_trails"] = _trails_opt.selected - 1
 	_opts["follow"] = str(ClimelapseExportOptions.FOLLOW_CHOICES[maxi(_follow_opt.selected, 0)][0])
 	_opts["camera_timing"] = str(ClimelapseExportOptions.CAMERA_TIMING_CHOICES[maxi(_timing_opt.selected, 0)][0])
+	_opts["real_camera_id"] = str(_real_ids[_cam_opt.selected]) if _cam_opt.selected >= 0 and _cam_opt.selected < _real_ids.size() else ""
+	_opts["realcam_density"] = float(REALCAM_DENSITIES[clampi(_density_opt.selected, 0, REALCAM_DENSITIES.size() - 1)])
 
 
 ## Analemma on: the speed row edits days per second, and a range shorter than
@@ -553,6 +669,40 @@ func _refresh() -> void:
 				how += "; outside this range it holds the nearest one"
 		_cam_note.text = I18n.f("{value}, {inside} inside this range: {how}.", {"value": UiText.count(n, "camera keyframe"), "inside": "%d" % inside, "how": how})
 	_smooth_chk.disabled = n < 3
+	# A real camera (F-052): its own pose and lens. Keyframes and the follow
+	# aim are ignored, so those rows stand down and a note says why.
+	var real := _selected_real()
+	var rc_ok := true
+	var rc_bits: Array = []
+	if not real.is_empty():
+		var rplan: Dictionary = {}
+		if RealCamOutput.uses_remap(real):
+			rplan = RealCamOutput.plan_for(real, int(o["width"]), int(o["height"]),
+					RealCamOverscan.CAP_EXPORT, float(o["realcam_density"]))
+		if bool(rplan.get("use_cube", false)):
+			# F-052 slice 7: a very wide lens is drawn from cube faces, not refused.
+			rc_bits.append(I18n.t("Cube render: 5× the GPU work. This lens is too wide for one flat render, so the world is drawn on 5 faces and joined."))
+			if bool(rplan.get("face_capped", false)) and float(rplan.get("face_density", 1.0)) < REALCAM_WARN_DENSITY:
+				rc_bits.append(I18n.f("This lens is very wide at this size: the middle of the picture is drawn at {pct} % of the video's own sharpness, because the render behind the lens is limited to {cap} px. A smaller video size makes it sharper.", {
+					"pct": "%d" % int(round(float(rplan["face_density"]) * 100.0)),
+					"cap": "%d" % RealCamCube.CAP_FACE}))
+		elif float(rplan.get("centre_density", 1.0)) < REALCAM_WARN_DENSITY:
+			rc_bits.append(I18n.f("This lens is very wide at this size: the middle of the picture is drawn at {pct} % of the video's own sharpness, because the render behind the lens is limited to {cap} px. A smaller video size makes it sharper.", {
+				"pct": "%d" % int(round(float(rplan["centre_density"]) * 100.0)),
+				"cap": "%d" % RealCamOverscan.CAP_EXPORT}))
+		if n > 0 or str(o["follow"]) != "none":
+			rc_bits.append(I18n.t("The camera keyframes and the follow aim are ignored: this camera stands where its record says."))
+		if not RealCamOutput.aspect_matches(real, int(o["width"]), int(o["height"])):
+			rc_bits.append(I18n.t("The video's shape differs from the camera's picture: the lens is fitted to the video's width."))
+	_realcam_note.text = " ".join(rc_bits)
+	_realcam_note.visible = not rc_bits.is_empty()
+	_cam_note.visible = real.is_empty()
+	_follow_opt.disabled = not real.is_empty()
+	_timing_opt.disabled = n < 2 or not real.is_empty()
+	_smooth_chk.disabled = n < 3 or not real.is_empty()
+	_edit_path_btn.disabled = not real.is_empty()
+	_density_opt.disabled = real.is_empty()
+	_realcam_match_btn.disabled = real.is_empty()
 	var ana := int(o["analemma"]) > 0
 	var sky_bits: Array = []
 	if ana:
@@ -570,8 +720,10 @@ func _refresh() -> void:
 	_length_spin.value = ClimelapseExportOptions.video_seconds(o)
 	_updating = false
 	var ok := frames > 0 and frames <= ClimelapseExportOptions.MAX_FRAMES \
-		and not str(o["folder"]).is_empty()
+		and not str(o["folder"]).is_empty() and rc_ok
 	var text := ClimelapseExportOptions.summary(o)
+	if bool(o.get("people", false)):
+		text += "\nPeople are in the shot and live through its time. Their lives are put back when it ends."
 	var step_txt := ""
 	if ana:
 		var dpf := ClimelapseExportOptions.analemma_dps(o) / float(int(o["fps"]))
@@ -591,6 +743,8 @@ func _refresh() -> void:
 	_summary.text = text
 	if _export_btn != null:
 		_export_btn.disabled = not ok
+	if _preview_btn != null:
+		_preview_btn.disabled = not rc_ok
 
 
 static func _step_label(h: float) -> String:

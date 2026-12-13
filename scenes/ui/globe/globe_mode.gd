@@ -114,6 +114,7 @@ var _clouds_toggle: CheckBox
 var _rain_toggle: CheckBox
 var _sat_toggle: CheckBox
 var _aurora_toggle: CheckBox
+var _sea_ice_toggle: CheckBox
 var _aur: Dictionary = {}
 var _time_slider: HSlider
 var _time_lbl: Label
@@ -889,6 +890,12 @@ func _build_bottom() -> void:
 	_aurora_toggle = _layer_check(wrow, "AuroraToggle", "Aurora", _pref("aurora", true),
 		"The northern and southern lights at the globe's time: curtains along the field lines from 100 to 400 km. NOAA's OVATION nowcast near the present, else the oval for that time's Kp (NOAA SWPC, GFZ Potsdam).")
 	_aurora_toggle.toggled.connect(func(on: bool) -> void: _set_pref("aurora", on))
+	_sea_ice_toggle = _layer_check(wrow, "SeaIceToggle", "Sea ice", _pref("sea_ice", true),
+		"Sea ice concentration from the NOAA / NSIDC Sea Ice Index: monthly, from 1979 to the last month baked into the game. A date outside the record shows a typical month. Hidden while Satellite is on (the photo already shows the ice).")
+	_sea_ice_toggle.toggled.connect(func(on: bool) -> void:
+		_set_pref("sea_ice", on)
+		_apply_sea_ice())
+	_apply_sea_ice()
 	var prow := HBoxContainer.new()
 	prow.name = "PathRow"
 	prow.add_theme_constant_override("separation", 6)
@@ -2218,6 +2225,8 @@ func _on_point_hovered(lat: float, lon: float, on_globe: bool) -> void:
 		ztxt = sea_rise_text(lat, lon)
 	if globe.primary_body() == "moon":
 		ztxt = " · %.0f W/m²" % MoonGlobe.irradiance_at(lat, lon, globe.current_jd())
+	else:
+		ztxt += sea_ice_text(lat, lon)
 	_hover.text = I18n.f("{lon}{ztxt}{lon_2} · altitude {alt_text}", {"lon": _fmt_ll(lat, lon), "ztxt": ztxt, "lon_2": wind_text(lat, lon), "alt_text": _alt_text()})
 
 
@@ -2957,6 +2966,7 @@ func _offset_phrase() -> String:
 
 func _refresh_weather(u: float) -> void:
 	_refresh_aurora(u)
+	_apply_sea_ice()
 	var now := Time.get_unix_time_from_system()
 	var cloud_gap := GlobeWeather.layer_gap("clouds", u, now)
 	if _clouds_toggle.button_pressed and cloud_gap.is_empty():
@@ -3075,6 +3085,27 @@ func aurora_text(lat: float, lon: float) -> String:
 	if seen.is_empty():
 		return I18n.f("Aurora: Kp {kp}, too far from the oval to see here", {"kp": "%.1f" % float(_aur.kp)})
 	return I18n.f("Aurora: Kp {kp}, after dark it would be {seen}", {"kp": "%.1f" % float(_aur.kp), "seen": seen})
+
+
+## Sea ice is drawn when its check is on and Satellite is off (the MODIS day
+## already shows the ice).
+func sea_ice_active() -> bool:
+	return _sea_ice_toggle != null and _sea_ice_toggle.button_pressed \
+		and not (_sat_toggle != null and _sat_toggle.button_pressed)
+
+
+func _apply_sea_ice() -> void:
+	if globe != null and globe.sea_ice_on() != sea_ice_active():
+		globe.set_sea_ice(sea_ice_active())
+
+
+## The hover words for the ice at a point in the globe's month ("" when the
+## layer is off, on the Moon, over land or under 15 %).
+func sea_ice_text(lat: float, lon: float) -> String:
+	if not sea_ice_active() or globe.primary_body() != "earth":
+		return ""
+	var ym := GlobeSeaIce.month_of_jd(globe.current_jd())
+	return GlobeSeaIce.hover_text(lat, lon, ym.x, ym.y)
 
 
 func _show_data_times() -> void:

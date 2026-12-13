@@ -6,6 +6,10 @@ shader_type spatial;
 // Unshaded: the globe's own World3D has no lights; the shading is here.
 render_mode unshaded, cull_back, depth_draw_opaque;
 #include "res://scenes/ui/globe/globe_eq.gdshaderinc"
+// Sea ice (F-050): has_ice, ice_north / ice_south / ice_step / ice_mix and
+// sea_ice_amount(n), read off NSIDC's native polar grids.
+#include "res://core/globe/sea_ice.gdshaderinc"
+uniform vec3 ice_color : source_color = vec3(0.86, 0.90, 0.94);
 
 uniform sampler2D day_tex : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
 uniform sampler2D night_tex : source_color, filter_linear_mipmap, repeat_disable;
@@ -117,6 +121,16 @@ void fragment() {
 		day = texture(day_tex, day_rect.xy + UV * day_rect.zw).rgb;
 	}
 	float cam_d_drape = length(CAMERA_POSITION_WORLD - w_pos);
+	// Sea ice: ocean only (the masked-out cells read 0), under 15 % nothing,
+	// faded out as the camera nears (a 25 km cell has less to say than the
+	// photo), below about 30 degrees skipped. Before the drapes, so a world's
+	// photo still wins inside its box, and before the lighting, so polar night
+	// darkens it.
+	if (has_ice && abs(n.y) > 0.5) {
+		float ice_c = sea_ice_amount(n);
+		float ice_w = ice_c * step(SI_MIN, ice_c) * smoothstep(SI_FADE_NEAR, SI_FADE_FAR, cam_d_drape);
+		day = mix(day, ice_color, ice_w);
+	}
 	if (has_d0) {
 		vec2 uv0 = drape_uv(n, d0_c, d0_k, d0_box);
 		vec3 c0 = texture(d0_tex, clamp(uv0, 0.0, 1.0)).rgb;

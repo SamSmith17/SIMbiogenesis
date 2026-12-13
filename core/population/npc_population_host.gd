@@ -143,6 +143,52 @@ var _crew_marker_accum := 0.0
 ## scaled — twelve skinned bodies is the budget whatever the viewpoint.
 var _range_scale := 1.0
 var _was_paused := false
+## A climelapse camera. The export's camera lives in another viewport, so the
+## root camera (the player) would cull everyone out of the shot. While set,
+## LOD, the pose clock and "draw nobody" follow the film instead of the game.
+var _film_cam: WeakRef = null
+var _film_hidden := false
+var _film_h_per_s := NAN
+
+
+func view_range_scale() -> float:
+	return _range_scale
+
+
+func set_film(cam: Camera3D, h_per_s: float, hidden: bool) -> void:
+	_film_hidden = hidden
+	_film_h_per_s = NAN if hidden else h_per_s
+	_film_cam = weakref(cam) if cam != null and is_instance_valid(cam) and not hidden else null
+	if hidden and visible:
+		visible = false
+
+
+func clear_film() -> void:
+	_film_hidden = false
+	_film_h_per_s = NAN
+	_film_cam = null
+
+
+func film_active() -> bool:
+	return _film_hidden or is_finite(_film_h_per_s)
+
+
+## The clock the bodies pose on: the video's hours per second while a shot is
+## filming, otherwise the game's time_scale (0 while a climelapse holds it).
+func _clock_scale() -> float:
+	if is_finite(_film_h_per_s):
+		return _film_h_per_s
+	if _main != null and "time_scale" in _main:
+		return float(_main.get("time_scale"))
+	return 0.0
+
+
+func _viewer_cam() -> Camera3D:
+	if _film_cam != null:
+		var filmed := _film_cam.get_ref() as Camera3D
+		if filmed != null and is_instance_valid(filmed):
+			return filmed
+	return get_viewport().get_camera_3d() if is_inside_tree() else null
 ## Hero-pool caps at 300x+ and 1000x+ (festival scale only; see hero_budget).
 const HERO_MAX_BRISK := 24
 const HERO_MAX_FAST := 12
@@ -161,15 +207,22 @@ func setup(bridge, main: Node) -> void:
 func _process(delta: float) -> void:
 	if _bridge == null or _main == null or not is_instance_valid(_main):
 		return
-	_board_door_accum += delta
-	if _board_door_accum >= BOARD_DOOR_POLL_S:
-		_board_door_accum = 0.0
-		_sync_boarding_doors()
+	if _film_hidden:
+		if visible:
+			visible = false
+		return
+	# Opening a vehicle door is a world change. A shot that only borrows the
+	# bodies leaves the doors as the player left them.
+	if not is_finite(_film_h_per_s):
+		_board_door_accum += delta
+		if _board_door_accum >= BOARD_DOOR_POLL_S:
+			_board_door_accum = 0.0
+			_sync_boarding_doors()
 	# The avatar loop is the per-frame cost that scales with the roster (one
 	# NpcAvatar subtree per person today); the bench reads this section to prove
 	# a crowd renderer actually flattened it.
 	# "Draw nobody" hides the full-tier avatars too; the sim is untouched.
-	var draw := NpcDisplayPrefs.crowd_draw() != NpcDisplayPrefs.CROWD_NONE
+	var draw := NpcDisplayPrefs.crowd_draw() != NpcDisplayPrefs.CROWD_NONE or is_finite(_film_h_per_s)
 	if visible != draw:
 		visible = draw
 	if not draw:
@@ -365,7 +418,7 @@ func _process_avatars(delta: float) -> void:
 				# Handing OUT: the crowd figure starts where the avatar stood
 				# and glides on to the sim position over a quarter second.
 				var ap := av0.global_position
-				var ts_h := absf(float(_main.get("time_scale"))) if _main != null and "time_scale" in _main else 0.0
+				var ts_h := absf(_clock_scale())
 				_crowd_prev[aid] = {"pos": sp0, "h": now_h + maxf(0.25 * ts_h, 1e-5),
 					"from": Vector2(ap.x, ap.z), "from_h": now_h, "seen_h": now_h}
 				av0.visible = false
@@ -446,7 +499,7 @@ func _process_avatars(delta: float) -> void:
 			near.append([dist, aid])
 		else:
 			av.set_detail(false)
-		if dist > FAR_DIST_M * _range_scale:
+		if dist > FAR_DIST_M * _range_scale and not is_finite(_film_h_per_s):
 			# Distant figures don't need per-frame smoothing; batch their pose.
 			var acc := float(_far_accum.get(aid, 0.0)) + delta
 			if acc < FAR_POSE_INTERVAL_S:
@@ -961,12 +1014,12 @@ func _pick_ambient(dots: Array, heroes: Dictionary, eye3: Vector3) -> Dictionary
 
 
 func _viewer_pos3() -> Vector3:
-	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
+	var cam := _viewer_cam()
 	return cam.global_position if cam != null else Vector3.ZERO
 
 
 func _viewer_xz() -> Vector2:
-	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
+	var cam := _viewer_cam()
 	if cam == null:
 		return Vector2.ZERO
 	var p := cam.global_position
@@ -1118,8 +1171,9 @@ func _pose_avatar(av: NpcAvatar, aid: String, dot: Dictionary, delta: float) -> 
 	# What a WALK could cover in one tick at the current time scale. A step
 	# beyond that (× margin) is a genuine relocation — catch-up, scrub, an
 	# activity re-seat — and gets the hard snap; a step within it is just
-	# timelapse walking and interpolates.
-	var scale: float = float(_main.get("time_scale")) if "time_scale" in _main else 1.0
+	# timelapse walking and interpolates. A climelapse holds time_scale at 0
+	# and poses on the video's own rate, so a frame step still reads as a walk.
+	var scale := _clock_scale()
 	var expected_step := NpcNav.WALK_SPEED_MPS * absf(scale) * 3600.0 \
 		* float(st["interval"])
 	var tp_threshold := maxf(TELEPORT_SNAP_M, expected_step * TELEPORT_STEP_MARGIN)
@@ -1320,7 +1374,7 @@ func _dwell_left_s(dot: Dictionary) -> float:
 	if _main == null or not _main.has_method("get_absolute_hours"):
 		return INF
 	var now_h := float(_main.call("get_absolute_hours"))
-	var scale: float = float(_main.get("time_scale")) if "time_scale" in _main else 1.0
+	var scale := _clock_scale()
 	if scale <= 0.0001:
 		return INF      # paused: no reason to rush
 	return maxf(ends_h - now_h, 0.0) / scale
@@ -1352,9 +1406,9 @@ func hero_budget() -> int:
 	# for 64 on Walton) is a blur anyway: shrink the hero pool as the clock
 	# speeds up. Only with a light crowd present, so a single-camp map keeps
 	# every body at any speed — and only while "Lighter at high speed" is on.
-	if NpcDisplayPrefs.speed_shed() and _main != null and "time_scale" in _main and _bridge != null \
+	if NpcDisplayPrefs.speed_shed() and _main != null and _bridge != null \
 			and _bridge.has_method("light_cohorts") and not (_bridge.call("light_cohorts") as Dictionary).is_empty():
-		var mult := absf(float(_main.get("time_scale"))) * 3600.0
+		var mult := absf(_clock_scale()) * 3600.0
 		# A player's own number sheds in proportion (the caps are written
 		# against the HIGH tier's 40).
 		var own := NpcDisplayPrefs.full_figures() > 0

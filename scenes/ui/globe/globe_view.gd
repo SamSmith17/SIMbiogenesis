@@ -124,6 +124,11 @@ var _shell_mat: ShaderMaterial
 var _credits_extra: Array = []
 var _has_clouds := false
 var _drape := {}           # shader params for the world drapes ({} = none)
+var _ice_on := false
+var _ice := {}             # sea-ice shader params (has_ice, ice_north / _south, ice_step, ice_mix)
+var _ice_key := ""         # the month pair the textures hold
+var _ice_w := -1.0         # the ice_mix last pushed
+var _ice_tex: Array = [null, null]   # ImageTexture per pole, updated in place
 var _outlines := {}        # id -> MeshInstance3D
 var _wind_mi: MeshInstance3D
 var _wind_lines := 0
@@ -849,6 +854,100 @@ func aurora_on() -> bool:
 	return _aurora_on
 
 
+## The sea-ice layer (F-050): on draws NSIDC's monthly concentration of the
+## globe's date on the surface (the shader's has_ice). The caller turns it off
+## while Satellite is on. Textures are rebuilt only when the month pair changes
+## (_update_sea_ice, from the sun tick); a toggle off keeps them for next time.
+func set_sea_ice(on: bool) -> void:
+	_ice_on = on and GlobeSeaIce.has_data()
+	_ice_key = ""
+	_ice_w = -1.0
+	if _ice_on:
+		_update_sea_ice(current_jd())
+	if not _ice_on:
+		_ice["has_ice"] = false
+		_push_ice(["has_ice"])
+	_update_attribution()
+
+
+func sea_ice_on() -> bool:
+	return _ice_on
+
+
+## The month pair the ice textures hold ("2012-02|2012-03"), "" before any.
+func sea_ice_key() -> String:
+	return _ice_key
+
+
+## ice_mix as last given to the shader: 0 = the first month of the key.
+func sea_ice_weight() -> float:
+	return _ice_w
+
+
+## The R8 image uploaded for a pole (0 north, 1 south): three grids wide, see
+## GlobeSeaIce.pair_image. Null before the layer has been on.
+func sea_ice_image(pole: int) -> Image:
+	var t: ImageTexture = _ice_tex[pole]
+	return t.get_image() if t != null else null
+
+
+## What the surface shader has: the has_ice it was last given (a cap's material).
+func sea_ice_shader_on() -> bool:
+	for c in _caps:
+		var m := c.material_override as ShaderMaterial
+		if m != null:
+			return bool(m.get_shader_parameter("has_ice"))
+	return false
+
+
+func _push_ice(names: Array) -> void:
+	for m: ShaderMaterial in _all_surface_materials():
+		for pn in names:
+			m.set_shader_parameter(pn, _ice[pn])
+
+
+## From the sun tick: the textures when the month pair changed, ice_mix when it
+## moved by more than 1/512 (about 1.5 hours of sim time).
+func _update_sea_ice(jd: float) -> void:
+	if not _ice_on:
+		return
+	var pair := GlobeSeaIce.month_pair(jd)
+	if str(pair.key) != _ice_key:
+		var step := 5.0
+		var imgs := []
+		for pole in 2:
+			var built := GlobeSeaIce.pair_image(pole, pair)
+			if built.is_empty():
+				imgs.append(null)
+				continue
+			imgs.append(built.image)
+			step = float(built.step)
+		if imgs[0] == null or imgs[1] == null:
+			_ice_on = false
+			_ice["has_ice"] = false
+			_push_ice(["has_ice"])
+			return
+		for pole in 2:
+			var img: Image = imgs[pole]
+			var t: ImageTexture = _ice_tex[pole]
+			if t != null and t.get_width() == img.get_width() and t.get_height() == img.get_height():
+				t.update(img)
+			else:
+				_ice_tex[pole] = ImageTexture.create_from_image(img)
+		_ice_key = str(pair.key)
+		_ice["ice_north"] = _ice_tex[0]
+		_ice["ice_south"] = _ice_tex[1]
+		_ice["ice_step"] = step
+		_ice["ice_mix"] = float(pair.w)
+		_ice_w = float(pair.w)
+		_ice["has_ice"] = true
+		_push_ice(["ice_north", "ice_south", "ice_step", "ice_mix", "has_ice"])
+	elif absf(float(pair.w) - _ice_w) > 1.0 / 512.0:
+		_ice_w = float(pair.w)
+		_ice["ice_mix"] = _ice_w
+		_push_ice(["ice_mix"])
+
+
 ## Min and max radius of the curtain mesh, once it has been built. Zero before.
 func aurora_curtain_span() -> Vector2:
 	if _curtain == null or _curtain.mesh == null or _curtain.mesh.get_surface_count() == 0:
@@ -913,6 +1012,8 @@ func _update_attribution() -> void:
 		parts.append(GlobePolarFill.CREDIT)
 	if _moon_photo:
 		parts.append(MoonGlobe.CREDIT)
+	if _ice_on:
+		parts.append(GlobeSeaIce.ATTRIBUTION)
 	_attrib.text = " · ".join(parts)
 
 
@@ -1180,6 +1281,7 @@ func _update_sun() -> void:
 	_update_polar_date(jd)
 	_update_marker(jd)
 	_place_planet_basis(jd)
+	_update_sea_ice(jd)
 
 
 func _all_surface_materials() -> Array:
@@ -1226,6 +1328,8 @@ func _make_patch(k: Vector3i) -> void:
 		m.set_shader_parameter(pn, _wx_ground[pn])
 	for pn in _drape:
 		m.set_shader_parameter(pn, _drape[pn])
+	for pn in _ice:
+		m.set_shader_parameter(pn, _ice[pn])
 	mi.material_override = m
 	_globe.add_child(mi)
 	_patches[k] = mi

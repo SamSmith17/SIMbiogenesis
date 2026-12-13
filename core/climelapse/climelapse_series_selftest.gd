@@ -7,7 +7,7 @@ extends SceneTree
 ## test function while the suite would still print PASS.
 
 const HOURS_PER_YEAR := 8760.0
-const EXPECTED_CHECKS := 64
+const EXPECTED_CHECKS := 66
 
 var _checks := 0
 
@@ -301,6 +301,11 @@ func _test_export_options() -> int:
 	var back := ClimelapseExportOptions.load_prefs(cfg)
 	f += _ok(int(back["width"]) == 1920 and float(back["hours_per_second"]) == 2.0
 		and str(back["folder"]) == "C:/Videos", "prefs round trip")
+	f += _ok(not bool(back["people"]), "people stays off unless asked")
+	o["people"] = true
+	ClimelapseExportOptions.save_prefs(o, cfg)
+	var back2 := ClimelapseExportOptions.load_prefs(cfg)
+	f += _ok(bool(back2["people"]), "people pref round trip")
 	DirAccess.remove_absolute(cfg)
 	return f
 

@@ -40,6 +40,10 @@ var _frames_total := 0
 var _phase := ""
 var _svp: SubViewport = null
 var _opts: Dictionary = {}
+## "Render as camera…" (F-052): the real camera's record (a snapshot) and the
+## renderer drawing it. Empty / null for a player-view export.
+var _real_rec: Dictionary = {}
+var _rc: RealCamRenderer = null
 
 
 func is_active() -> bool:
@@ -66,8 +70,8 @@ func get_options() -> Dictionary:
 	return _opts
 
 
-## The export viewport's live texture (for a preview in the progress window),
-## or null when no export is running.
+## The export viewport's live texture. The timeline draws it across the game
+## window while the export runs. Null when no export is running.
 func get_preview_texture() -> Texture2D:
 	return _svp.get_texture() if is_instance_valid(_svp) else null
 
@@ -106,6 +110,17 @@ func start_capture(loader: Node, opts_in: Dictionary, camera: ClimelapseCameraRi
 		capture_complete.emit(false, out_mp4, "Export would need %s frames (%s of video). Pick a faster speed or a shorter range."
 			% [UiText.thousands(total), ClimelapseExportOptions.duration_label(ClimelapseExportOptions.video_seconds(opts))])
 		return
+	_real_rec = {}
+	var real_id := str(opts.get("real_camera_id", ""))
+	if not real_id.is_empty():
+		var doc: Dictionary = loader.call("real_cameras_doc") if loader.has_method("real_cameras_doc") else {}
+		var found := RealCameraStore.find(doc, real_id)
+		if found.is_empty():
+			capture_complete.emit(false, out_mp4, I18n.t("The real camera chosen for this export is not in this world."))
+			return
+		# A lens past about 150 degrees (or one the 8192 cap would starve) is drawn
+		# by RealCamRenderer's cube mode (slice 7), so nothing is refused here.
+		_real_rec = found.duplicate(true)
 	_opts = opts
 	_active = true
 	_cancel = false
@@ -163,17 +178,46 @@ func _run_capture(loader: Node, opts: Dictionary, camera: ClimelapseCameraRig) -
 		main.call("set_shadow_quality_level", int(opts["shadows"]))
 
 	# The game window stops drawing the 3D world while the export runs (the
-	# progress window shows the export's own picture), so the GPU renders the
-	# world once per step, not twice.
+	# timeline shows this viewport's picture across the whole window), so the
+	# GPU renders the world once per step, not twice.
 	var root_vp := tree.root.get_viewport()
 	prev["root_disable_3d"] = root_vp.disable_3d
 	root_vp.disable_3d = true
 
-	var svp := _make_viewport(root_vp, opts)
-	_svp = svp
-	main.add_child(svp)
-	var lock_cam: Camera3D = camera.spawn_lock_camera(svp)
-	var tc_label := _make_timecode(svp, opts)
+	var svp: SubViewport = null
+	var lock_cam: Camera3D = null
+	var tc_layer: CanvasLayer = null
+	var real_xf := Transform3D.IDENTITY
+	var real_info := {}
+	if _real_rec.is_empty():
+		svp = _make_viewport(root_vp, opts)
+		_svp = svp
+		main.add_child(svp)
+		lock_cam = camera.spawn_lock_camera(svp)
+	else:
+		# Through a real camera: the renderer's overscan (or pinhole) camera is
+		# the lock camera and its lens viewport is the picture. The player's
+		# Environment / CameraAttributes / cull mask come from the rig.
+		_rc = RealCamRenderer.new()
+		_rc.name = "ClimelapseRealCam"
+		main.add_child(_rc)
+		var rc_ok := _rc.setup(root_vp, null, _real_rec, Vector2i(int(opts["width"]), int(opts["height"])), {
+			"mode": RealCamRenderer.MODE_EXPORT, "cap_px": RealCamOverscan.CAP_EXPORT,
+			"density": float(opts["realcam_density"]),
+			"environment": camera.environment, "attributes": camera.attributes, "cull_mask": camera.cull_mask,
+			"msaa": int(opts["msaa"]), "taa": int(opts["taa"])})
+		if not rc_ok:
+			_teardown(loader, null, null)
+			_restore_world(main, cc, prev)
+			_finish(false, out_mp4, I18n.t("The real camera could not be set up for this export."))
+			return
+		svp = _rc.lens_viewport()
+		_svp = svp
+		lock_cam = _rc.overscan_camera()
+		tc_layer = _rc.add_overlay_layer()
+		real_xf = RealCamRenderer.xform_of(_real_rec)
+		real_info = {"id": str(_real_rec["id"]), "lens": _rc.lens().to_dict(), "plan": _rc.plan()}
+	var tc_label := _make_timecode(svp, opts, tc_layer)
 	if loader.has_method("begin_climelapse_export_cull"):
 		loader.call("begin_climelapse_export_cull", lock_cam)
 
@@ -198,11 +242,22 @@ func _run_capture(loader: Node, opts: Dictionary, camera: ClimelapseCameraRig) -
 			loader.call("_push_growth_year")
 		# Pose the camera BEFORE the render waits — posing it afterwards grabbed
 		# the texture drawn from the previous frame's pose.
-		var t_norm := 0.0 if total <= 1 else float(i) / float(total - 1)
-		var pose := sky.camera_pose(main, camera.pose_at(abs_h, t_norm))
-		lock_cam.transform = pose.get("xform", camera.global_xform)
-		lock_cam.fov = float(pose.get("fov", camera.fov))
+		if _rc != null:
+			# A real camera stands where its record says: no keyframes, no aim.
+			_rc.set_pose(real_xf)
+			# "Match exposure to the frame": the EV the workspace measured for the
+			# real frame at this instant (RealCamExposure; the look uniforms only).
+			if RealCamExposure.enabled(_real_rec) and _rc.uses_remap():
+				var rclock: Object = main.get("clock") as Object
+				var fn := RealCamTime.frame_of_unix(_real_rec, SiteTime.site_abs_to_unix(rclock, abs_h), rclock)
+				_rc.set_record(RealCamExposure.record_with_ev(_real_rec, RealCamExposure.ev_for_frame(_real_rec, fn)))
+		else:
+			var t_norm := 0.0 if total <= 1 else float(i) / float(total - 1)
+			var pose := sky.camera_pose(main, camera.pose_at(abs_h, t_norm))
+			lock_cam.transform = pose.get("xform", camera.global_xform)
+			lock_cam.fov = float(pose.get("fov", camera.fov))
 		sky.place_shadows(main, lock_cam)
+		sky.place_people(main, lock_cam)
 		if tc_label != null:
 			tc_label.text = ClimelapseExportOptions.timecode_at(abs_h)
 
@@ -217,7 +272,8 @@ func _run_capture(loader: Node, opts: Dictionary, camera: ClimelapseCameraRig) -
 		if _cancel:
 			break
 
-		var img := svp.get_texture().get_image()
+		var grab_tex: Texture2D = _rc.texture() if _rc != null else svp.get_texture()
+		var img := grab_tex.get_image()
 		if img == null or img.is_empty():
 			reason = I18n.f("The export viewport returned no image at frame {value}.", {"value": "%d" % i})
 			break
@@ -248,7 +304,7 @@ func _run_capture(loader: Node, opts: Dictionary, camera: ClimelapseCameraRig) -
 	var res: Dictionary = await pipe.close(tree)
 	_teardown(loader, svp, lock_cam)
 	_restore_world(main, cc, prev)
-	_write_manifest(out_mp4, opts, camera, manifest)
+	_write_manifest(out_mp4, opts, camera, manifest, real_info)
 	if bool(res.get("ok", false)):
 		_finish(true, out_mp4, I18n.f("Saved {out_mp4} ({manifest}, {fps} at {fps_2} fps, {width} × {height})", {"out_mp4": out_mp4, "manifest": UiText.count(manifest.size(), "frame"), "fps": ClimelapseExportOptions.duration_label(float(manifest.size()) / float(int(opts["fps"]))), "fps_2": "%d" % int(opts["fps"]), "width": "%d" % int(opts["width"]), "height": "%d" % int(opts["height"])}))
 	else:
@@ -259,38 +315,50 @@ func _make_viewport(root_vp: Viewport, opts: Dictionary) -> SubViewport:
 	var svp := SubViewport.new()
 	svp.name = "ClimelapseExportViewport"
 	svp.size = Vector2i(int(opts["width"]), int(opts["height"]))
-	svp.world_3d = root_vp.world_3d
-	svp.own_world_3d = false
-	svp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
-	svp.transparent_bg = false
-	var msaa := int(opts["msaa"])
-	match msaa:
-		-1: svp.msaa_3d = root_vp.msaa_3d
-		0: svp.msaa_3d = Viewport.MSAA_DISABLED
-		2: svp.msaa_3d = Viewport.MSAA_2X
-		4: svp.msaa_3d = Viewport.MSAA_4X
-		8: svp.msaa_3d = Viewport.MSAA_8X
-	var taa := int(opts["taa"])
-	svp.use_taa = root_vp.use_taa if taa < 0 else taa == 1
-	svp.screen_space_aa = root_vp.screen_space_aa
-	svp.use_debanding = root_vp.use_debanding
-	svp.scaling_3d_mode = root_vp.scaling_3d_mode
-	svp.scaling_3d_scale = root_vp.scaling_3d_scale
-	svp.fsr_sharpness = root_vp.fsr_sharpness
-	svp.positional_shadow_atlas_size = maxi(root_vp.positional_shadow_atlas_size, 4096)
-	svp.mesh_lod_threshold = root_vp.mesh_lod_threshold
-	svp.use_occlusion_culling = root_vp.use_occlusion_culling
-	svp.texture_mipmap_bias = root_vp.texture_mipmap_bias
+	copy_render_settings(root_vp, svp, opts)
 	return svp
 
 
-## The date/time strip, drawn by the capture viewport itself.
-func _make_timecode(svp: SubViewport, opts: Dictionary) -> Label:
+## Everything an off-screen 3D render takes from the game window so it looks
+## the same: the world, the AA / scaling / shadow-atlas / LOD / occlusion
+## settings (`opts` "msaa" and "taa" are the export's own choices, -1 = the
+## game's). Does NOT set the size. Shared by the export viewport and
+## RealCamRenderer's overscan viewport.
+static func copy_render_settings(src_vp: Viewport, dst: SubViewport, opts: Dictionary) -> void:
+	dst.world_3d = src_vp.world_3d
+	dst.own_world_3d = false
+	dst.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	dst.transparent_bg = false
+	var msaa := int(opts.get("msaa", -1))
+	match msaa:
+		-1: dst.msaa_3d = src_vp.msaa_3d
+		0: dst.msaa_3d = Viewport.MSAA_DISABLED
+		2: dst.msaa_3d = Viewport.MSAA_2X
+		4: dst.msaa_3d = Viewport.MSAA_4X
+		8: dst.msaa_3d = Viewport.MSAA_8X
+	var taa := int(opts.get("taa", -1))
+	dst.use_taa = src_vp.use_taa if taa < 0 else taa == 1
+	dst.screen_space_aa = src_vp.screen_space_aa
+	dst.use_debanding = src_vp.use_debanding
+	dst.scaling_3d_mode = src_vp.scaling_3d_mode
+	dst.scaling_3d_scale = src_vp.scaling_3d_scale
+	dst.fsr_sharpness = src_vp.fsr_sharpness
+	dst.positional_shadow_atlas_size = maxi(src_vp.positional_shadow_atlas_size, 4096)
+	dst.mesh_lod_threshold = src_vp.mesh_lod_threshold
+	dst.use_occlusion_culling = src_vp.use_occlusion_culling
+	dst.texture_mipmap_bias = src_vp.texture_mipmap_bias
+
+
+## The date/time strip, drawn by the capture viewport itself (or, with
+## `layer`, on a canvas layer the caller made, e.g. the real-camera renderer's
+## overlay layer, which draws after the lens remap).
+func _make_timecode(svp: SubViewport, opts: Dictionary, layer: CanvasLayer = null) -> Label:
 	if not bool(opts.get("timecode", true)):
 		return null
 	var h := maxf(18.0, float(int(opts["height"])) * TIMECODE_BAR_FRAC)
-	var layer := CanvasLayer.new()
-	svp.add_child(layer)
+	if layer == null:
+		layer = CanvasLayer.new()
+		svp.add_child(layer)
 	var bar := ColorRect.new()
 	bar.color = Color(0, 0, 0, 0.62)
 	bar.position = Vector2(0.0, float(int(opts["height"])) - h)
@@ -310,6 +378,9 @@ func _make_timecode(svp: SubViewport, opts: Dictionary) -> Label:
 
 
 func _teardown(_loader: Node, svp: SubViewport, cam: Camera3D) -> void:
+	if is_instance_valid(_rc):
+		_rc.queue_free()
+	_rc = null
 	if cam != null and is_instance_valid(cam):
 		cam.queue_free()
 	if svp != null and is_instance_valid(svp):
@@ -341,15 +412,18 @@ func _restore_world(main: Node, cursor: Node, prev: Dictionary) -> void:
 		cursor.call("release_modal", "climelapse_capture")
 
 
-func _write_manifest(mp4: String, opts: Dictionary, camera: ClimelapseCameraRig, frames: Array) -> void:
+func _write_manifest(mp4: String, opts: Dictionary, camera: ClimelapseCameraRig, frames: Array,
+		real_info: Dictionary = {}) -> void:
 	var doc := {
-		"version": 4,
+		"version": 5,
 		"mp4": mp4.get_file(),
 		"options": opts,
 		"camera_mode": camera.mode,
 		"keyframes": camera.keys.to_dict() if camera.has_keys() else {},
 		"frames": frames,
 	}
+	if not real_info.is_empty():
+		doc["real_camera"] = real_info
 	var path := mp4.get_basename() + ".manifest.json"
 	var mf := FileAccess.open(path, FileAccess.WRITE)
 	if mf != null:

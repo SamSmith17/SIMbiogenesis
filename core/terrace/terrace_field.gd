@@ -62,35 +62,93 @@ const FALLOW := 0.04
 ## RUE ~2.2–2.8 g/MJ PAR (Mitchell et al. 1998; Sinclair & Muchow 1999);
 ## taro HI ~0.5 (corm); reeds (Phragmites) are cut whole (no food) and grow
 ## ~1–3 kg DM/m²/yr. `kc` = FAO-56 mid-season crop coefficient.
+## `climate` (est) is the tree catalog's envelope {abs_lat_min, abs_lat_max,
+## min_winter_c}. ONLY FieldCrop (a flat field) reads it, as a yield factor;
+## solve and the hillside terrace maths never do, so a terrace yields what it
+## always did. A row with no block is unlimited.
 const CROPS := {
 	"rice": {"label": "Rice", "mesh": "rice", "wet": true, "food": 0.45, "lue": 2.4,
 		"cycle_d": 120.0, "height": 0.95, "kc": 1.2, "young": [0.36, 0.62, 0.2],
-		"ripe": [0.82, 0.68, 0.26]},
+		"ripe": [0.82, 0.68, 0.26],
+		"climate": {"abs_lat_min": 0.0, "abs_lat_max": 45.0, "min_winter_c": -40.0}},
 	"reed": {"label": "Reed bed", "mesh": "reed", "wet": true, "food": 0.0, "lue": 2.6,
 		"cycle_d": 365.0, "height": 2.5, "kc": 1.25, "young": [0.32, 0.5, 0.2],
-		"ripe": [0.7, 0.6, 0.38]},
+		"ripe": [0.7, 0.6, 0.38],
+		"climate": {"abs_lat_min": 0.0, "abs_lat_max": 70.0, "min_winter_c": -40.0}},
 	"taro": {"label": "Taro", "mesh": "taro", "wet": true, "food": 0.5, "lue": 2.0,
 		"cycle_d": 270.0, "height": 1.1, "kc": 1.1, "young": [0.24, 0.46, 0.2],
-		"ripe": [0.4, 0.5, 0.24]},
+		"ripe": [0.4, 0.5, 0.24],
+		"climate": {"abs_lat_min": 0.0, "abs_lat_max": 35.0, "min_winter_c": 0.0}},
 	"potato": {"label": "Potato", "mesh": "potato", "wet": false, "food": 0.75, "lue": 2.2,
 		"cycle_d": 110.0, "height": 0.55, "kc": 1.15, "young": [0.28, 0.5, 0.2],
-		"ripe": [0.5, 0.5, 0.26]},
+		"ripe": [0.5, 0.5, 0.26],
+		"climate": {"abs_lat_min": 0.0, "abs_lat_max": 68.0, "min_winter_c": -40.0}},
 	"sweet_potato": {"label": "Sweet potato", "mesh": "sweet_potato", "wet": false, "food": 0.6,
 		"lue": 2.0, "cycle_d": 140.0, "height": 0.3, "kc": 1.15, "young": [0.3, 0.5, 0.22],
-		"ripe": [0.42, 0.46, 0.22]},
+		"ripe": [0.42, 0.46, 0.22],
+		"climate": {"abs_lat_min": 0.0, "abs_lat_max": 40.0, "min_winter_c": -40.0}},
 	"sorghum": {"label": "Sorghum", "mesh": "sorghum", "wet": false, "food": 0.4, "lue": 2.8,
 		"cycle_d": 110.0, "height": 2.3, "kc": 1.05, "young": [0.32, 0.52, 0.2],
-		"ripe": [0.64, 0.44, 0.24]},
+		"ripe": [0.64, 0.44, 0.24],
+		"climate": {"abs_lat_min": 0.0, "abs_lat_max": 45.0, "min_winter_c": -40.0}},
 	"beans": {"label": "Beans", "mesh": "beans", "wet": false, "food": 0.4, "lue": 1.8,
 		"cycle_d": 90.0, "height": 1.95, "kc": 1.1, "young": [0.3, 0.52, 0.22],
-		"ripe": [0.46, 0.5, 0.26]},
+		"ripe": [0.46, 0.5, 0.26],
+		"climate": {"abs_lat_min": 0.0, "abs_lat_max": 55.0, "min_winter_c": -40.0}},
 	"willow": {"label": "Willow coppice", "mesh": "willow", "wet": false, "food": 0.0, "lue": 2.4,
 		"cycle_d": 1095.0, "height": 3.4, "kc": 1.0, "young": [0.36, 0.5, 0.28],
-		"ripe": [0.4, 0.5, 0.3]},
+		"ripe": [0.4, 0.5, 0.3],
+		"climate": {"abs_lat_min": 25.0, "abs_lat_max": 68.0, "min_winter_c": -45.0}},
 	"fallow": {"label": "Fallow", "mesh": "", "wet": false, "food": 0.0, "lue": 0.0,
 		"cycle_d": 365.0, "height": 0.0, "kc": 0.5, "young": [0.4, 0.36, 0.26],
 		"ripe": [0.4, 0.36, 0.26]},
+	# --- FLAT-FIELD crops (F-054 phase 6, FieldCrop) -------------------------
+	# Not in CROP_ORDER, so a terrace hillside never offers them, but crop_info
+	# and TerraceFarm find them. Every number marked est is an estimate, not a
+	# measurement. LUE in g DM / MJ PAR, `food` = harvest index.
+	# maize: HI 0.50 est; LUE 3.2 is the C4 band of Sinclair & Muchow 1999;
+	# Kc 1.20 mid-season, FAO-56 (Allen et al. 1998) Table 12; cycle est.
+	"maize": {"label": "Maize", "mesh": "", "wet": false, "food": 0.5, "lue": 3.2,
+		"cycle_d": 130.0, "height": 2.2, "kc": 1.2, "young": [0.3, 0.52, 0.2],
+		"ripe": [0.72, 0.6, 0.28],
+		"climate": {"abs_lat_min": 0.0, "abs_lat_max": 45.0, "min_winter_c": -40.0}},
+	# wheat: HI 0.45 est; LUE 2.4 is the C3 band cited on rice above; Kc 1.15
+	# (FAO-56 Table 12); cycle est; lat 25-60 est.
+	"wheat": {"label": "Wheat", "mesh": "", "wet": false, "food": 0.45, "lue": 2.4,
+		"cycle_d": 140.0, "height": 0.9, "kc": 1.15, "young": [0.38, 0.56, 0.22],
+		"ripe": [0.86, 0.70, 0.22],
+		"climate": {"abs_lat_min": 25.0, "abs_lat_max": 60.0, "min_winter_c": -30.0}},
+	# barley: HI 0.45 est; LUE 2.2 est; Kc 1.15 (FAO-56); cycle est; envelope
+	# est (lat 35-65, winter -25): a tropical barley is not a full crop.
+	"barley": {"label": "Barley", "mesh": "", "wet": false, "food": 0.45, "lue": 2.2,
+		"cycle_d": 110.0, "height": 0.85, "kc": 1.15, "young": [0.40, 0.52, 0.24],
+		"ripe": [0.70, 0.60, 0.32],
+		"climate": {"abs_lat_min": 35.0, "abs_lat_max": 65.0, "min_winter_c": -25.0}},
+	# rye: HI 0.40 est; LUE 2.2 est; Kc 1.15 (as the other small grains);
+	# cycle est; a colder-hardy envelope than wheat, est.
+	"rye": {"label": "Rye", "mesh": "", "wet": false, "food": 0.4, "lue": 2.2,
+		"cycle_d": 140.0, "height": 1.4, "kc": 1.15, "young": [0.26, 0.44, 0.34],
+		"ripe": [0.68, 0.50, 0.26],
+		"climate": {"abs_lat_min": 35.0, "abs_lat_max": 70.0, "min_winter_c": -35.0}},
+	# carrot: HI 0.70 est (the root is most of the plant); LUE 2.0 est; Kc 1.05
+	# (FAO-56 Table 12, carrots about 1.05: verify against the table); cycle
+	# 80 d matches GardenCrops carrot.
+	"carrot": {"label": "Carrot", "mesh": "carrot", "wet": false, "food": 0.7, "lue": 2.0,
+		"cycle_d": 80.0, "height": 0.32, "kc": 1.05, "young": [0.3, 0.5, 0.2],
+		"ripe": [0.34, 0.5, 0.2],
+		"climate": {"abs_lat_min": 0.0, "abs_lat_max": 70.0, "min_winter_c": -40.0}},
+	# beet and cassava haulm meshes (GardenCrops); flat-field only, not CROP_ORDER. est.
+	"beet": {"label": "Beet", "mesh": "beet", "wet": false, "food": 0.65, "lue": 2.0,
+		"cycle_d": 90.0, "height": 0.45, "kc": 1.1, "young": [0.3, 0.46, 0.22],
+		"ripe": [0.4, 0.44, 0.22],
+		"climate": {"abs_lat_min": 15.0, "abs_lat_max": 65.0, "min_winter_c": -40.0}},
+	"cassava": {"label": "Cassava", "mesh": "cassava", "wet": false, "food": 0.55, "lue": 1.5,
+		"cycle_d": 300.0, "height": 2.5, "kc": 0.8, "young": [0.3, 0.5, 0.22],
+		"ripe": [0.38, 0.5, 0.24],
+		"climate": {"abs_lat_min": 0.0, "abs_lat_max": 30.0, "min_winter_c": 8.0}},
 }
+## The crops a hillside terrace offers (the editor, resolve). The flat-field
+## crops above are deliberately not listed.
 const CROP_ORDER := ["rice", "reed", "taro", "potato", "sweet_potato", "sorghum", "beans",
 	"willow", "fallow"]
 

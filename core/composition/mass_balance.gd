@@ -90,8 +90,18 @@ static func of_item(item: Dictionary, tol: float = DEFAULT_TOL) -> Dictionary:
 ## a food_fraction, else biomass.
 static func plant_io(specs: Dictionary) -> Array:
 	var ff := float(specs.get("food_fraction", 0.0))
-	var ins: Array = [{"kind": "water", "rate": float(specs.get("water_l_per_kg", 0.0))},
-		{"kind": "nutrients", "rate": float(specs.get("nutrient_kg_per_kg", 0.0))}]
+	var nut_in: Dictionary = {"kind": "nutrients", "rate": float(specs.get("nutrient_kg_per_kg", 0.0))}
+	if NutrientMix.has_own_demand(specs):
+		# F-053 slice 2: a bed with its own N:P:K demand (or crop-fixed N) takes
+		# that mix, not the urine ratio; the nitrogen the crop fixes itself is
+		# not asked of the solution (the air mode closes it as N2 taken in).
+		var need := NutrientMix.demand_of(specs)
+		var tot := float(need["N"]) + float(need["P"]) + float(need["K"])
+		nut_in["rate"] = tot
+		if tot > 0.0:
+			nut_in["make_up"] = {"water": 0.0, "C": 0.0, "N": float(need["N"]) / tot,
+				"P": float(need["P"]) / tot, "K": float(need["K"]) / tot}
+	var ins: Array = [{"kind": "water", "rate": float(specs.get("water_l_per_kg", 0.0))}, nut_in]
 	var outs: Array = [{"kind": "food" if ff > 0.0 else "biomass", "rate": 1.0}]
 	if ff > 0.0 and ff < 1.0:
 		outs.append({"kind": "biomass", "rate": (1.0 - ff) / ff})
@@ -369,6 +379,10 @@ static func _side(ios: Array) -> Dictionary:
 			var comp: Variant = d.get("composition", null)
 			if comp is Dictionary and not (comp as Dictionary).is_empty() and CompositionCatalog.row(kind).has("moles") and _all_components(comp):
 				emb = CompositionCatalog.embodied_gas(comp, q)
+			elif d.get("make_up") is Dictionary and not (d["make_up"] as Dictionary).is_empty():
+				# An entry that carries its own make-up (a bed's N:P:K demand):
+				# its water and C, N, P, K are the entry's, the rest the kind's.
+				emb = MakeUp.embodied(kind, q, d["make_up"])
 			else:
 				emb = CompositionCatalog.embodied(kind, q)
 			if not bool(emb["known"]):

@@ -159,6 +159,10 @@ func _ready() -> void:
 
 
 func _process(_delta: float) -> void:
+	if _film_hidden:
+		if visible:
+			visible = false
+		return
 	if _bridge == null or _main == null or not is_instance_valid(_main) or _total == 0:
 		return
 	if _main.has_method("get_absolute_hours") and not is_nan(_time_base):
@@ -176,6 +180,31 @@ func _process(_delta: float) -> void:
 
 
 var _gait_scale := 1.0
+## A climelapse. Hidden: the shot asked for the place on its own. A finite
+## rate: pose and draw for the video even when Settings says draw nobody,
+## and walk at the video's hours per second (the clock itself stays held).
+var _film_hidden := false
+var _film_h_per_s := NAN
+
+
+func set_film(hidden: bool, h_per_s: float = NAN) -> void:
+	_film_hidden = hidden
+	_film_h_per_s = NAN if hidden else h_per_s
+	if hidden:
+		visible = false
+	elif _fig_mat != null:
+		_apply_prefs()
+
+
+func clear_film() -> void:
+	_film_hidden = false
+	_film_h_per_s = NAN
+	if _fig_mat != null:
+		_apply_prefs()
+
+
+func film_active() -> bool:
+	return _film_hidden or is_finite(_film_h_per_s)
 
 
 ## The crowd's walking cadence as SHOWN (NpcGait): the shader's leg phase is
@@ -183,9 +212,12 @@ var _gait_scale := 1.0
 ## display cadence. Pushed only when it moves by more than 1 %.
 func _push_gait_scale() -> void:
 	var ts := 0.0
-	var v: Variant = _main.get("time_scale")
-	if v != null:
-		ts = absf(float(v))
+	if is_finite(_film_h_per_s):
+		ts = absf(_film_h_per_s)
+	else:
+		var v: Variant = _main.get("time_scale")
+		if v != null:
+			ts = absf(float(v))
 	# time_scale is sim-hours per real second: ground metres per real second
 	# at the nominal walk, over the shader's stride length.
 	var true_hz := NpcNav.WALK_SPEED_MPS * 3600.0 * ts / 0.75
@@ -212,7 +244,15 @@ func _apply_prefs() -> void:
 		m.set_shader_parameter("lod_dist", lod)
 		m.set_shader_parameter("figure_dist", figure_dist())
 	_card_mat.set_shader_parameter("card_dist", CARD_DIST_M)
-	visible = draw > 0.5
+	if is_finite(_film_h_per_s):
+		draw = 1.0
+		if NpcDisplayPrefs.light_crowd():
+			light = 1.0
+		_light_on = light > 0.5
+		for m2 in [_fig_mat, _card_mat]:
+			m2.set_shader_parameter("draw_mode", draw)
+			m2.set_shader_parameter("light_draw", light)
+	visible = not _film_hidden and draw > 0.5
 
 
 ## Where the capsule figures give way to dots: the player's number

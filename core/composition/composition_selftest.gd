@@ -15,7 +15,7 @@ extends SceneTree
 ## Carries EXPECTED_CHECKS: a Godot runtime error aborts the enclosing test
 ## function while the suite still prints PASS.
 
-const EXPECTED_CHECKS := 90
+const EXPECTED_CHECKS := 101
 
 var _checks := 0
 var _fails := 0
@@ -40,6 +40,7 @@ func _initialize() -> void:
 	_test_hand_numbers()
 	_test_grades()
 	_test_embodied()
+	_test_f053_minerals()
 	_test_mass_balance()
 	if _checks != EXPECTED_CHECKS:
 		_fails += 1
@@ -266,6 +267,39 @@ func _test_grades() -> void:
 		and ResourceKinds.default_unit("woodgas") == "m³")
 
 
+## F-053 slice 1: struvite, magnesia and salt.
+func _test_f053_minerals() -> void:
+	var st := CompositionCatalog.elements_of("struvite")
+	_check("struvite MgNH4PO4·6H2O: Mg 9.90 %, N 5.71 %, P 12.62 %, H 6.57 %, O 65.19 %",
+		_near(float(st.get("Mg", 0.0)), 0.0990, 0.0005) and _near(float(st.get("N", 0.0)), 0.0571, 0.0005)
+		and _near(float(st.get("P", 0.0)), 0.1262, 0.0005) and _near(float(st.get("H", 0.0)), 0.0657, 0.0005)
+		and _near(float(st.get("O", 0.0)), 0.6519, 0.0005), str(st))
+	# Cross-check against the formula itself (245.41 g/mol).
+	var sf := CompositionCatalog.formula_elements("MgNH4PO4(H2O)6")
+	_check("struvite's fractions agree with its own formula, P 12.62 %",
+		_near(float(sf.get("P", 0.0)), 0.1262, 0.0005) and _near(float(sf.get("N", 0.0)), 0.0571, 0.0005), str(sf))
+	var mg := CompositionCatalog.elements_of("magnesia")
+	_check("magnesia MgO: Mg 60.3 %, O 39.7 %",
+		_near(float(mg.get("Mg", 0.0)), 0.603, 0.0005) and _near(float(mg.get("O", 0.0)), 0.397, 0.0005), str(mg))
+	var sa := CompositionCatalog.elements_of("salt")
+	_check("salt is mostly NaCl: Na 38 %, Cl 59 %",
+		_near(float(sa.get("Na", 0.0)), 0.381, 0.01) and float(sa.get("Cl", 0.0)) > 0.57, str(sa))
+	var fams_ok := true
+	for k in ["struvite", "magnesia", "salt"]:
+		if CompositionCatalog.family_of(k) != "mineral" or not CompositionCatalog.is_material(k):
+			fams_ok = false
+	_check("struvite, magnesia and salt are material minerals", fams_ok)
+	_check("salt has no water grade", CompositionCatalog.grade_of("salt") == -1)
+	_check("salt is flagged an estimate, struvite and magnesia are exact",
+		CompositionCatalog.is_estimate("salt") and not CompositionCatalog.is_estimate("struvite")
+		and not CompositionCatalog.is_estimate("magnesia"))
+	_check("the three new kinds are ResourceKinds builtins",
+		ResourceKinds.BUILTIN.has("struvite") and ResourceKinds.BUILTIN.has("magnesia") and ResourceKinds.BUILTIN.has("salt"))
+	# The name guesser must keep reading a "salt pan" as brine, not as salt.
+	_check("a store named \"Salt Pan (brine)\" still guesses brine",
+		ResourceKinds.infer_kind_from_name("Salt Pan (brine)") == "brine", ResourceKinds.infer_kind_from_name("Salt Pan (brine)"))
+
+
 func _test_embodied() -> void:
 	var e := CompositionCatalog.embodied("urine", 10.0)
 	_check("10 L urine = 10.2 kg", _near(float(e["kg"]), 10.2, 1e-6))
@@ -345,3 +379,15 @@ func _test_mass_balance() -> void:
 	var soil_c := float(CompositionCatalog.elements_of("soil").get("C", 0.0))
 	var mix_c := 0.9 * float(CompositionCatalog.elements_of("compost").get("C", 0.0)) + 0.1 * float(CompositionCatalog.elements_of("biochar").get("C", 0.0))
 	_check("soil is 90 % compost + 10 % biochar", _near(soil_c, mix_c, 1e-6), "%.4f vs %.4f" % [soil_c, mix_c])
+	# F-053 slice 2: an io entry that carries its own make-up sums the make-up's
+	# elements, not the kind's; an entry without one is exactly what it was.
+	var urine_ratio := MassBalance._side([{"kind": "nutrients", "rate": 2.0}])
+	var p_rich := MassBalance._side([{"kind": "nutrients", "rate": 2.0, "make_up": {"water": 0.0, "C": 0.0, "N": 0.2, "P": 0.6, "K": 0.2}}])
+	var pe: Dictionary = p_rich["elements"]
+	_check("a _side entry with a make_up sums its elements (2 kg of 20 % N, 60 % P, 20 % K)",
+		_near(float(pe["N"]), 0.4, 1e-12) and _near(float(pe["P"]), 1.2, 1e-12) and _near(float(pe["K"]), 0.4, 1e-12)
+		and _near(float(p_rich["kg"]), 2.0, 1e-12), str(pe))
+	var ue: Dictionary = urine_ratio["elements"]
+	_check("… and without one it is the kind's own (the urine ratio), to the last digit",
+		_near(float(ue["N"]), 2.0 * float(CompositionCatalog.elements_of("nutrients")["N"]), 1e-15)
+		and _near(float(ue["P"]), 2.0 * float(CompositionCatalog.elements_of("nutrients")["P"]), 1e-15), str(ue))

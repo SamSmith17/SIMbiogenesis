@@ -8,6 +8,9 @@ extends SceneTree
 
 const GraphModelScript := preload("res://system_graph/data/graph_model.gd")
 
+## 49 before F-053 3b, +8 for the Sealed Atmosphere preset.
+const EXPECTED_CHECKS := 57
+
 var _checks := 0
 
 
@@ -25,6 +28,10 @@ func _initialize() -> void:
 	fails += _test_root_promotion_survives_restamp()
 	fails += _test_face_survives_capture_realize()
 	fails += _test_heal_builtin_ports()
+	fails += _test_sealed_atmosphere_preset()
+	if _checks != EXPECTED_CHECKS:
+		fails += 1
+		print("  FAIL: check count drifted — expected %d, ran %d" % [EXPECTED_CHECKS, _checks])
 	if fails == 0:
 		print("GRAPH COMPONENTS SELFTEST PASS  (%d checks)" % _checks)
 	else:
@@ -460,4 +467,108 @@ func _test_heal_builtin_ports() -> int:
 	# Idempotent: a second run adds nothing.
 	f += _check(GraphComponentDefs.heal_builtin_exposed_ports(model) == 0,
 		"second heal run is a no-op")
+	return f
+
+
+## The view's _spawn_subgraph_preset, cut to what the data needs: the compound,
+## its child scope, the children under fresh ids and the promoted ports.
+func _stamp_compound(model: GraphModel, preset: Dictionary) -> String:
+	var sub: Dictionary = preset["subgraph"]
+	var cid := model.generate_item_id()
+	var specs: Dictionary = (preset["specs"] as Dictionary).duplicate(true)
+	specs["compound_kind"] = ""
+	model.add_item({"id": cid, "type": "compound", "x": 0.0, "y": 0.0, "scope_id": "root",
+		"width": 220.0, "height": 150.0, "specs": specs, "handles": [], "is_virtual": false})
+	var scope := "scope_%s" % cid
+	model.ensure_scope(scope, "root", cid, "Sealed Atmosphere")
+	model.update_item(cid, {"child_scope_id": scope})
+	var ids := {}
+	for t_v in sub["items"] as Array:
+		var t := t_v as Dictionary
+		var nid := model.generate_item_id()
+		ids[str(t["local_id"])] = nid
+		model.add_item({"id": nid, "type": str(t["type"]), "x": float(t.get("dx", 0.0)), "y": float(t.get("dy", 0.0)),
+			"width": 120.0, "height": 90.0, "scope_id": scope, "parent_compound_id": cid,
+			"specs": (t["specs"] as Dictionary).duplicate(true), "is_virtual": false})
+	var eps: Array = []
+	for ep_v in sub["exposed_ports"] as Array:
+		var ep := ep_v as Dictionary
+		eps.append({"handle_id": str(ep["handle_id"]), "child_item_id": str(ids[str(ep["child"])]),
+			"child_handle_id": str(ep["child_handle"]), "polarity": str(ep["polarity"]),
+			"kind": str(ep.get("kind", "")), "label": str(ep.get("label", "")), "direction": str(ep["direction"])})
+	var fs: Dictionary = (model.get_item(cid).get("specs", {}) as Dictionary).duplicate(true)
+	fs["exposed_ports"] = eps
+	model.update_item(cid, {"specs": fs})
+	return cid
+
+
+## F-053 3b: the Sealed Atmosphere preset. Its three stores carry the literals
+## CabinAir derives (store_caps / initial_kg for the default seal), so a preset
+## and a hand-made seal start the same; its ports resolve to the right stores;
+## a wire of a kind nothing registered still saves, loads and steps.
+func _test_sealed_atmosphere_preset() -> int:
+	var f := 0
+	var preset: Dictionary = {}
+	for p_v in ComponentPresets.COMPOUNDS:
+		if str((p_v as Dictionary).get("label", "")) == "Sealed Atmosphere":
+			preset = (p_v as Dictionary).duplicate(true)
+	f += _check(not preset.is_empty() and str(preset.get("type", "")) == "compound", "Sealed Atmosphere is a compound preset")
+	if preset.is_empty():
+		return f
+	var seal := CabinAir.seal_spec((preset["specs"] as Dictionary)["sealed_atmosphere"])
+	var caps := CabinAir.store_caps(seal)
+	var ini := CabinAir.initial_kg(seal)
+	var items: Array = (preset["subgraph"] as Dictionary)["items"]
+	f += _check(items.size() == 3, "it holds three stores")
+	var want := {"o2": "oxygen", "co2": "carbon_dioxide", "rh": "cabin_humidity"}
+	var literals_ok := true
+	for t_v in items:
+		var t := t_v as Dictionary
+		var sp: Dictionary = t["specs"]
+		var kind := str(want.get(str(t["local_id"]), ""))
+		if str(sp["resource_kind"]) != kind \
+				or absf(float(sp["capacity_qty"]) - float(caps[kind])) > 1e-9 * float(caps[kind]) \
+				or absf(float(sp["level"]) - float(ini[kind]) / float(caps[kind])) > 1e-4:
+			literals_ok = false
+			print("    literal mismatch: ", t["local_id"], " ", sp["capacity_qty"], " vs ", caps.get(kind), " level ", sp["level"], " vs ", float(ini.get(kind, 0.0)) / maxf(float(caps.get(kind, 1.0)), 1e-12))
+	f += _check(literals_ok, "kinds, capacities and levels equal CabinAir's store_caps / initial_kg")
+	var model: GraphModel = GraphModelScript.new()
+	var cid := _stamp_compound(model, preset)
+	f += _check(CabinAir.is_seal(model.get_item(cid)), "the stamped compound is an active seal")
+	var found := CabinAir.seals_of(model)
+	var stores := 0
+	if found.size() == 1:
+		for m in (found[0] as Dictionary)["members"] as Array:
+			if str((m as Dictionary).get("type", "")) == "resource":
+				stores += 1
+	f += _check(found.size() == 1 and stores == 3, "seals_of finds it with its three stores (%d)" % stores)
+	var ports: Dictionary = {"o2_in": "oxygen", "o2_out": "oxygen", "co2_in": "carbon_dioxide",
+		"co2_out": "carbon_dioxide", "humidity_out": "cabin_humidity"}
+	var ports_ok := true
+	for hid in ports.keys():
+		var leaf := GraphNesting.resolve_port(model, cid, str(hid))
+		var it := model.get_item(str(leaf.get("item_id", "")))
+		if str(((it.get("specs", {}) as Dictionary)).get("resource_kind", "")) != str(ports[hid]):
+			ports_ok = false
+	f += _check(ports_ok, "the five exposed ports reach the right stores")
+	# A wire of a kind nothing registered: saves, loads, steps.
+	var a := model.generate_item_id()
+	var b := model.generate_item_id()
+	for id in [a, b]:
+		model.add_item({"id": id, "type": "resource", "x": 0.0, "y": 0.0, "scope_id": "root",
+			"specs": {"resource_kind": "mystery_gas", "capacity_qty": 10.0, "level": 0.5}})
+	model.add_connection({"source_item_id": a, "target_item_id": b, "polarity": "resource", "resource_type": "mystery_gas"})
+	var round_trip: GraphModel = GraphModelScript.new()
+	round_trip.deserialize(model.serialize())
+	var kept := false
+	for c in round_trip.connections:
+		if str((c as Dictionary).get("resource_type", "")) == "mystery_gas":
+			kept = true
+	f += _check(kept and round_trip.items.size() == model.items.size(), "an unregistered-kind wire survives save and load")
+	var eng := ResourceFlowEngine.new()
+	eng.setup(round_trip, null)
+	round_trip.sim_writing = true
+	eng.simulate_step_for_test(0.0, 0.0)
+	eng.simulate_step_for_test(0.25, 0.25)
+	f += _check(round_trip.connections.size() == model.connections.size(), "and the engine steps it")
 	return f

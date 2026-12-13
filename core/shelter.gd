@@ -72,7 +72,7 @@ static func from_rays(up_hit: bool, side_hits: int, side_total: int, inside_buil
 ## roof_y, box} — `box` = {centre, size, basis} of the room when enclosed
 ## (for clearing fog inside), else {}.
 static func probe(owner: Node3D, pos: Vector3, exclude: Array = []) -> Dictionary:
-	var out := {"covered": 0.0, "enclosed": 0.0, "source": "", "roof_y": NAN, "box": {}}
+	var out := {"covered": 0.0, "enclosed": 0.0, "source": "", "roof_y": NAN, "box": {}, "host_model": ""}
 	if owner == null or not owner.is_inside_tree() or not is_finite(pos.x):
 		return out
 	# OSM buildings: footprint + roof height (no collider).
@@ -85,6 +85,7 @@ static func probe(owner: Node3D, pos: Vector3, exclude: Array = []) -> Dictionar
 				out = from_rays(true, 0, 0, true)
 				out["source"] = "building"
 				out["roof_y"] = float(rs["y"])
+				out["host_model"] = ""
 				out["box"] = _building_box(loader, pos, rs, base)
 				return out
 	var w := owner.get_world_3d()
@@ -133,6 +134,7 @@ static func probe(owner: Node3D, pos: Vector3, exclude: Array = []) -> Dictionar
 	out["source"] = "structure"
 	out["roof_y"] = roof_y
 	out["box"] = {}
+	out["host_model"] = _host_model(up.get("collider", null))
 	if float(out["enclosed"]) > 0.0:
 		var x0 := pos.x - near.y
 		var x1 := pos.x + near.x
@@ -142,6 +144,194 @@ static func probe(owner: Node3D, pos: Vector3, exclude: Array = []) -> Dictionar
 		out["box"] = {"centre": Vector3((x0 + x1) * 0.5, (y0 + roof_y) * 0.5, (z0 + z1) * 0.5),
 			"size": Vector3(x1 - x0, roof_y - y0, z1 - z0), "basis": Basis.IDENTITY}
 	return out
+
+
+# ---------------------------------------------------------------------------
+# Protection classes (F-007, slice 2). One answer other systems can ask:
+# "what does the outdoors get through to where I stand?" Each class is a full
+# set of 0..1 multipliers (1 = the outdoors gets through). Pure table in
+# `protection()`; the live answer is `at()`. gains() above stays the sound /
+# fog / dust-grain table and is not changed by this.
+# ---------------------------------------------------------------------------
+
+const CLASS_OPEN := "open"
+const CLASS_COVERED := "covered"
+const CLASS_ENCLOSED := "enclosed"
+const CLASS_SEALED := "sealed"
+const CLASS_INSULATED := "insulated"
+const CLASS_EARTH_SHELTERED := "earth_sheltered"
+const CLASS_GREENHOUSE := "greenhouse"
+const CLASSES: Array = [CLASS_OPEN, CLASS_COVERED, CLASS_ENCLOSED, CLASS_SEALED, CLASS_INSULATED,
+		CLASS_EARTH_SHELTERED, CLASS_GREENHOUSE]
+## The seven multipliers every class carries.
+const FACTORS: Array = ["rain", "snow", "wind", "dust_smoke", "fog", "sun", "thermal"]
+
+## `enclosed` at or above this reads as a room when picking a class.
+const ENCLOSED_CLASS_FROM := 0.5
+
+## Classes declared by what a thing IS (placed-prop model id). A small static
+## table, not a save field; the first-match rule in `at()` reads it. Doors are
+## treated as closed in this slice. An undeclared shed or carport is left to
+## the geometric probe.
+const MODEL_CLASSES := {
+	"greenhouse_structure": CLASS_GREENHOUSE,
+	"domelab_structure": CLASS_ENCLOSED,
+	"geodesic_dome": CLASS_ENCLOSED,
+	"toroidlab_structure": CLASS_ENCLOSED,
+	"mud_building": CLASS_ENCLOSED,
+	"shiftpod": CLASS_ENCLOSED,
+	"cargo_container": CLASS_ENCLOSED,
+	"intermodal_unit": CLASS_ENCLOSED,
+	"vehicle_camper_van": CLASS_ENCLOSED,
+	"vehicle_tool_bus": CLASS_ENCLOSED,
+	"earthshiplab_structure": CLASS_EARTH_SHELTERED,
+}
+## Every "vehiclelab_*" model (a designed living vehicle) is a body you can be inside.
+const VEHICLE_PREFIX := "vehiclelab_"
+
+
+## What gets through in a class (each 0..1, 1 = as outdoors), plus
+## `ground_coupled`. Pure: never probes. An unknown id is open. "-" and "_" are
+## the same in an id ("earth-sheltered").
+static func protection(class_id: String) -> Dictionary:
+	var id := class_id.strip_edges().to_lower().replace("-", "_")
+	# What indoor air keeps of the outdoor smoke / dust: the one rule
+	# (NpcWeatherGate.AIR_INDOOR_RELIEF), read, not copied.
+	var air := 1.0 - NpcWeatherGate.AIR_INDOOR_RELIEF
+	var f := {"rain": 1.0, "snow": 1.0, "wind": 1.0, "dust_smoke": 1.0, "fog": 1.0, "sun": 1.0, "thermal": 1.0}
+	var ground := false
+	match id:
+		CLASS_COVERED:
+			f["rain"] = 0.0
+			f["snow"] = 0.0
+			f["sun"] = 0.0
+		CLASS_ENCLOSED, CLASS_SEALED, CLASS_INSULATED, CLASS_EARTH_SHELTERED:
+			f["rain"] = 0.0
+			f["snow"] = 0.0
+			f["wind"] = 0.0
+			f["fog"] = 0.0
+			f["sun"] = 0.0
+			f["dust_smoke"] = air
+			if id == CLASS_SEALED:
+				f["dust_smoke"] = 0.0
+			elif id == CLASS_INSULATED:
+				# Only the factor; no temperature is simulated here.
+				f["thermal"] = 0.2
+			elif id == CLASS_EARTH_SHELTERED:
+				f["thermal"] = 0.0
+				ground = true
+		CLASS_GREENHOUSE:
+			f["rain"] = 0.0
+			f["snow"] = 0.0
+			f["wind"] = 0.0
+			f["fog"] = 0.5
+			f["sun"] = 1.0
+			f["dust_smoke"] = air
+			f["thermal"] = 0.8
+		_:
+			id = CLASS_OPEN
+	f["class"] = id
+	f["ground_coupled"] = ground
+	return f
+
+
+## The class a probe result alone gives. Pure: building -> enclosed; else
+## enclosed >= 0.5 -> enclosed; else covered (>= 0.5) -> covered; else open.
+static func class_from_probe(p: Dictionary) -> String:
+	if str(p.get("source", "")) == "building":
+		return CLASS_ENCLOSED
+	var c := float(p.get("covered", 0.0))
+	var e := float(p.get("enclosed", 0.0))
+	if not is_finite(c):
+		c = 0.0
+	if not is_finite(e):
+		e = 0.0
+	if minf(e, c) >= ENCLOSED_CLASS_FROM:
+		return CLASS_ENCLOSED
+	if c >= ENCLOSED_CLASS_FROM:
+		return CLASS_COVERED
+	return CLASS_OPEN
+
+
+## The class a placed prop's model id declares, or "" (leave it to the probe).
+static func declared_class(model_id: String) -> String:
+	if MODEL_CLASSES.has(model_id):
+		return str(MODEL_CLASSES[model_id])
+	if model_id.begins_with(VEHICLE_PREFIX):
+		return CLASS_ENCLOSED
+	return ""
+
+
+## First match wins: inside an earthworks hole (earth-sheltered); the declared
+## class of the thing overhead; else the probe alone. Pure.
+static func choose_class(in_hole: bool, host_model: String, p: Dictionary) -> String:
+	if in_hole:
+		return CLASS_EARTH_SHELTERED
+	var d := declared_class(host_model)
+	if d != "":
+		return d
+	return class_from_probe(p)
+
+
+## The live answer at `pos`: {class, rain, snow, wind, dust_smoke, fog, sun,
+## thermal, ground_coupled, covered, enclosed, source}. Calls probe() (pass
+## `exclude` = RIDs to skip, e.g. the player's body); `protection()` does not.
+static func at(owner: Node3D, pos: Vector3, exclude: Array = []) -> Dictionary:
+	return at_probed(owner, pos, probe(owner, pos, exclude))
+
+
+## `at()` over a probe result already taken (ShelterFx probes once and reuses it).
+static func at_probed(owner: Node3D, pos: Vector3, p: Dictionary) -> Dictionary:
+	var in_hole := _in_earthworks_hole(owner, pos)
+	var cls := choose_class(in_hole, str(p.get("host_model", "")), p)
+	var out := protection(cls)
+	var c := float(p.get("covered", 0.0))
+	var e := float(p.get("enclosed", 0.0))
+	var src := str(p.get("source", ""))
+	# A declared class vouches for its own roof and walls.
+	if cls != CLASS_OPEN:
+		c = 1.0
+	if cls != CLASS_OPEN and cls != CLASS_COVERED:
+		e = 1.0
+	if in_hole:
+		src = "earthworks"
+	elif declared_class(str(p.get("host_model", ""))) != "":
+		src = "prop"
+	out["covered"] = c
+	out["enclosed"] = e
+	out["source"] = src
+	return out
+
+
+## Inside a structure's earthworks opening (a basement, an Earthship's sunken
+## room) and below its roof. False without a loader or earthworks.
+static func _in_earthworks_hole(owner: Node, pos: Vector3) -> bool:
+	if owner == null or not owner.is_inside_tree() or not is_finite(pos.x):
+		return false
+	var loader := _loader(owner)
+	if loader == null or not loader.has_method("earthworks_roofs"):
+		return false
+	var holes: Array = loader.call("earthworks_roofs")
+	if holes.is_empty():
+		return false
+	var h := StructureEarthworks.hole_at(holes, Vector2(pos.x, pos.z))
+	if h.is_empty():
+		return false
+	return pos.y < float(h.get("roof", INF)) and pos.y > float(h.get("floor", -INF)) - 1.0
+
+
+## The placed prop a ray hit belongs to: its model id, or "".
+static func _host_model(collider: Variant) -> String:
+	if not (collider is Node) or not is_instance_valid(collider):
+		return ""
+	var n: Node = collider
+	for _i in 8:
+		if n == null:
+			break
+		if n is PlacedProp:
+			return str((n as PlacedProp).model_id)
+		n = n.get_parent()
+	return ""
 
 
 static func _loader(owner: Node) -> Node:

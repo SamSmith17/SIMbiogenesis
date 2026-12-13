@@ -4,7 +4,7 @@ extends SceneTree
 ## heightfield's snapping and layers, and the ambient sound indoors. Offline.
 ## Run: Godot --headless --path . --script core/shelter_selftest.gd
 
-const EXPECTED_CHECKS := 28
+const EXPECTED_CHECKS := 61
 
 var _n := 0
 var _fail := 0
@@ -23,6 +23,8 @@ func _initialize() -> void:
 	_test_box()
 	_test_field()
 	_test_sound()
+	_test_protection()
+	_test_class_choice()
 	if _n != EXPECTED_CHECKS:
 		print("FAIL  ran %d checks, expected %d" % [_n, EXPECTED_CHECKS])
 		_fail += 1
@@ -115,3 +117,95 @@ func _test_sound() -> void:
 	var inn := AmbientMix.levels(inside)
 	_check("indoors the wind and rain are quieter",
 		float(inn["wind"]) < float(out["wind"]) and float(inn["rain"]) < float(out["rain"]) and float(inn["rain"]) > 0.0)
+
+
+## One class's seven factors + ground_coupled, pinned by hand.
+func _pin(id: String, want: Array, ground: bool) -> void:
+	var p := Shelter.protection(id)
+	var ok := str(p.get("class", "")) == id and bool(p.get("ground_coupled", not ground)) == ground
+	for i in Shelter.FACTORS.size():
+		ok = ok and is_equal_approx(float(p.get(Shelter.FACTORS[i], -1.0)), float(want[i]))
+	_check("class %s: rain snow wind dust_smoke fog sun thermal %s, ground %s" % [id, str(want), str(ground)], ok)
+
+
+func _test_protection() -> void:
+	# Order: rain, snow, wind, dust_smoke, fog, sun, thermal.
+	_pin("open", [1, 1, 1, 1, 1, 1, 1], false)
+	_pin("covered", [0, 0, 1, 1, 1, 0, 1], false)
+	_pin("enclosed", [0, 0, 0, 0.65, 0, 0, 1], false)
+	_pin("sealed", [0, 0, 0, 0.0, 0, 0, 1], false)
+	_pin("insulated", [0, 0, 0, 0.65, 0, 0, 0.2], false)
+	_pin("earth_sheltered", [0, 0, 0, 0.65, 0, 0, 0], true)
+	_pin("greenhouse", [0, 0, 0, 0.65, 0.5, 1, 0.8], false)
+	_check("the factor list is the seven", Shelter.FACTORS == ["rain", "snow", "wind", "dust_smoke", "fog", "sun", "thermal"])
+	_check("every class id is in the list and answers to itself",
+		Shelter.CLASSES.size() == 7 and Shelter.protection(Shelter.CLASSES[3])["class"] == "sealed")
+	_check("an unknown class is open", Shelter.protection("moon_base") == Shelter.protection("open"))
+	_check("the hyphenated id is the same class", Shelter.protection("earth-sheltered") == Shelter.protection("earth_sheltered"))
+	_check("greenhouse lets the sun in", is_equal_approx(float(Shelter.protection("greenhouse")["sun"]), 1.0))
+	_check("sealed lets no dust or smoke in", is_zero_approx(float(Shelter.protection("sealed")["dust_smoke"])))
+	_check("indoor air is the weather gate's rule, not a copy",
+		is_equal_approx(float(Shelter.protection("enclosed")["dust_smoke"]), 1.0 - NpcWeatherGate.AIR_INDOOR_RELIEF))
+	# Slice 1 numbers stay put: the visual dust kept indoors is 0.15.
+	_check("enclosed visual dust stays 0.15", is_equal_approx(float(Shelter.gains(1.0, 1.0)["dust"]), 0.15))
+
+
+func _test_class_choice() -> void:
+	# Building: the OSM footprint probe result, no world.
+	var bld := Shelter.from_rays(false, 0, 0, true)
+	bld["source"] = "building"
+	_check("an OSM building is enclosed", Shelter.class_from_probe(bld) == "enclosed")
+	var roof := Shelter.from_rays(true, 0, 16)
+	roof["source"] = "structure"
+	_check("roof-only rays are covered", Shelter.class_from_probe(roof) == "covered")
+	var carport := Shelter.from_rays(true, 1, 16)
+	carport["source"] = "structure"
+	_check("a carport with one wall stays covered", Shelter.choose_class(false, "", carport) == "covered")
+	var none := Shelter.from_rays(false, 0, 16)
+	_check("no hit is open", Shelter.class_from_probe(none) == "open" and Shelter.class_from_probe({}) == "open")
+	var room := Shelter.from_rays(true, 16, 16)
+	room["source"] = "structure"
+	_check("walls under a roof are enclosed", Shelter.class_from_probe(room) == "enclosed")
+	var doorway := Shelter.from_rays(true, 10, 16)
+	doorway["source"] = "structure"
+	_check("a room with an open side is still covered, below the half mark",
+		float(doorway["enclosed"]) < 0.5 and Shelter.class_from_probe(doorway) == "covered")
+	_check("walls with no roof are open", Shelter.class_from_probe({"covered": 0.0, "enclosed": 1.0}) == "open")
+	_check("NaN is open", Shelter.class_from_probe({"covered": NAN, "enclosed": NAN}) == "open")
+	# First match wins: the hole, then the declared thing, then the probe.
+	_check("inside an earthworks hole is earth-sheltered, whatever the rays say",
+		Shelter.choose_class(true, "greenhouse_structure", none) == "earth_sheltered")
+	_check("a greenhouse overhead is greenhouse even if the rays see a roof only",
+		Shelter.choose_class(false, "greenhouse_structure", roof) == "greenhouse")
+	_check("a dome, a shiftpod and a living vehicle are enclosed",
+		Shelter.declared_class("domelab_structure") == "enclosed" and Shelter.declared_class("shiftpod") == "enclosed"
+		and Shelter.declared_class("vehiclelab_rv") == "enclosed" and Shelter.declared_class("geodesic_dome") == "enclosed")
+	_check("an Earthship model is earth-sheltered", Shelter.declared_class("earthshiplab_structure") == "earth_sheltered")
+	_check("an undeclared prop leaves it to the probe",
+		Shelter.declared_class("space_room") == "" and Shelter.declared_class("pallet_rack") == ""
+		and Shelter.choose_class(false, "pallet_rack", roof) == "covered")
+	_check("the forklift is not a room", Shelter.declared_class("vehicle_forklift") == "")
+	# at() without a world: outdoors, finite, complete.
+	var a := Shelter.at(null, Vector3.ZERO)
+	var keys_ok := true
+	for k in ["class", "rain", "snow", "wind", "dust_smoke", "fog", "sun", "thermal", "ground_coupled", "covered", "enclosed", "source"]:
+		keys_ok = keys_ok and a.has(k)
+	_check("at() with no world is open and complete", keys_ok and a["class"] == "open" and is_zero_approx(float(a["covered"])))
+	var a2 := Shelter.at_probed(null, Vector3.ZERO, bld)
+	_check("at_probed on a building: enclosed, fully covered", a2["class"] == "enclosed" and is_equal_approx(float(a2["enclosed"]), 1.0)
+		and a2["source"] == "building" and is_zero_approx(float(a2["rain"])))
+	# The weather gate's exposure for each class (no chore or morale change).
+	var g := NpcWeatherGate
+	_check("exposure map: open outdoor, covered sheltered, walled indoor, unknown outdoor",
+		g.exposure_for_shelter_class("open") == g.EXPOSURE_OUTDOOR
+		and g.exposure_for_shelter_class("covered") == g.EXPOSURE_SHELTERED
+		and g.exposure_for_shelter_class("enclosed") == g.EXPOSURE_INDOOR
+		and g.exposure_for_shelter_class("sealed") == g.EXPOSURE_INDOOR
+		and g.exposure_for_shelter_class("insulated") == g.EXPOSURE_INDOOR
+		and g.exposure_for_shelter_class("earth_sheltered") == g.EXPOSURE_INDOOR
+		and g.exposure_for_shelter_class("greenhouse") == g.EXPOSURE_INDOOR
+		and g.exposure_for_shelter_class("nonsense") == g.EXPOSURE_OUTDOOR)
+	var every := true
+	for c in Shelter.CLASSES:
+		every = every and g.EXPOSURES.has(g.exposure_for_shelter_class(c))
+	_check("every class maps to an exposure the gate knows", every)

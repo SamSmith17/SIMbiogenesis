@@ -1,8 +1,15 @@
 class_name GlobeSeaIce
 extends RefCounted
 
-## Sea ice on the globe (F-050 slice 2a): the data and its decoder. Pure
-## static; the shader layer, the toggle and the hover are slice 2b.
+## Sea ice on the globe (F-050): the data and its decoder (slice 2a), and
+## (slice 2b) what the plain shader layer needs: `month_pair` (the two months
+## either side of a date and the weight between them), `pair_image` (one R8
+## texture per pole in the NATIVE grid, uploaded once per pair, never per
+## frame), `image_sample` (a GDScript twin of the shader's read of it, for
+## tests) and `hover_text`. Pure static. The shader is core/globe/sea_ice.gdshaderinc
+## (it mirrors the SI_* constants' numbers; globe_selftest reads them back);
+## the toggle and the hover line are in scenes/ui/globe/globe_mode.gd. The
+## look (soft edge, leads, colour, coast) is slice 3.
 ##
 ## The DATA is core/globe/data/sea_ice/, built offline by
 ## tools/globe/sea_ice_build.py from the NOAA / NSIDC Sea Ice Index (G02135 v4,
@@ -51,6 +58,19 @@ const CACHE_MAX := 6
 ## A coast cell has no value of its own: a point there reads the nearest ocean
 ## cell within this many cells.
 const NEAREST_CELLS := 3
+## Under this concentration (0..1) nothing is drawn and the hover stays quiet.
+const ICE_MIN := 0.15
+## The layer's camera distance (globe radii): gone below FADE_NEAR, whole from
+## FADE_FAR out (a 25 km cell says nothing a photo does not, close in).
+const FADE_FAR := 0.03
+const FADE_NEAR := 0.012
+## pair_image's panels, left to right, each one grid wide: the first month's
+## cells, the second month's, and the mask (0 ocean, 1 coast, 2 land).
+const PANEL_A := 0
+const PANEL_B := 1
+const PANEL_MASK := 2
+## The hover says nothing about ice closer to the equator than this many degrees.
+const HOVER_MIN_LAT := 30.0
 
 ## Hughes 1980 ellipsoid, as NSIDC's grids use it.
 const ELL_A := 6378273.0
@@ -357,3 +377,134 @@ static func equirect_image(pole: int, plane: Dictionary, mk: Dictionary, lat_edg
 			data[y * w + x] = 0 if is_nan(v) else clampi(roundi(v * 255.0), 0, 255)
 	img.set_data(w, h, false, Image.FORMAT_R8, data)
 	return img
+
+
+# -- the shader layer (F-050 slice 2b) ---------------------------------------
+
+static func _add_month(y: int, m: int, d: int) -> Vector2i:
+	var k := y * 12 + (m - 1) + d
+	return Vector2i(int(floorf(float(k) / 12.0)), posmod(k, 12) + 1)
+
+
+static func _month_start(y: int, m: int) -> float:
+	return float(Time.get_unix_time_from_datetime_dict(
+		{"year": y, "month": m, "day": 1, "hour": 0, "minute": 0, "second": 0}))
+
+
+## Where the middle of a month falls (unix seconds).
+static func month_centre(y: int, m: int) -> float:
+	var nx := _add_month(y, m, 1)
+	return 0.5 * (_month_start(y, m) + _month_start(nx.x, nx.y))
+
+
+## The two months either side of a Julian date and the weight between them:
+## {ay, am, by, bm, w, key}. A month's picture is true at its middle, so a date
+## before the middle takes the month before (A) and this one (B), a date after
+## it this one (A) and the next (B); w is 0 at A's middle, 1 at B's. `key`
+## names the pair ("2012-02|2012-03"): a texture is rebuilt only when it changes.
+static func month_pair(jd: float) -> Dictionary:
+	var u := GlobeWeather.unix_from_jd(jd)
+	var ym := month_of_unix(u)
+	var c := month_centre(ym.x, ym.y)
+	var a := ym
+	var b := ym
+	if u < c:
+		a = _add_month(ym.x, ym.y, -1)
+	else:
+		b = _add_month(ym.x, ym.y, 1)
+	var ca := month_centre(a.x, a.y)
+	var cb := month_centre(b.x, b.y)
+	return {"ay": a.x, "am": a.y, "by": b.x, "bm": b.y,
+		"w": clampf((u - ca) / (cb - ca), 0.0, 1.0),
+		"key": "%04d-%02d|%04d-%02d" % [a.x, a.y, b.x, b.y]}
+
+
+## What the shader reads for one pole and a month_pair: {image, step} or {}.
+## One FORMAT_R8 image, three grids wide (PANEL_A, PANEL_B, PANEL_MASK), each
+## panel the pole's native grid, the cells as the file holds them (concentration
+## % = byte x step; the mask 0 ocean / 1 coast / 2 land). Nothing is resampled
+## and nothing is decoded per pixel, only whole rows are joined, so a rebuild is
+## cheap enough for the frame a month changes. A month the data lacks reads as
+## the other one (both missing: {}).
+static func pair_image(pole: int, pair: Dictionary) -> Dictionary:
+	var mk := mask(pole)
+	if not bool(mk.ok):
+		return {}
+	var pa := month_plane(pole, int(pair.ay), int(pair.am))
+	var pb := month_plane(pole, int(pair.by), int(pair.bm))
+	if not bool(pa.ok) and not bool(pb.ok):
+		return {}
+	if not bool(pa.ok):
+		pa = pb
+	elif not bool(pb.ok):
+		pb = pa
+	var w := int(pa.w)
+	var h := int(pa.h)
+	var ca: PackedByteArray = pa.cells
+	var cb: PackedByteArray = pb.cells
+	var cm: PackedByteArray = mk.cells
+	var out := PackedByteArray()
+	for j in h:
+		out.append_array(ca.slice(j * w, (j + 1) * w))
+		out.append_array(cb.slice(j * w, (j + 1) * w))
+		out.append_array(cm.slice(j * w, (j + 1) * w))
+	return {"image": Image.create_from_data(3 * w, h, false, Image.FORMAT_R8, out), "step": float(pa.step)}
+
+
+## The shader's read of a pair_image, line for line (the bilinear over ocean
+## cells only, the two months mixed by `mix_w`): concentration 0..1, or NAN
+## where the shader draws nothing (off the grid, land, no ocean cell near).
+## The coast fallback of `sample` is NOT here: the shader has none (slice 3).
+static func image_sample(pole: int, img: Image, step: float, lat: float, lon: float, mix_w: float) -> float:
+	var g: Dictionary = GRIDS[pole]
+	var w := int(g.w)
+	var h := int(g.h)
+	var gp := grid_pos(pole, lat, lon)
+	if gp.x < 0.0 or gp.y < 0.0 or gp.x >= w or gp.y >= h:
+		return NAN
+	var fx := gp.x - 0.5
+	var fy := gp.y - 0.5
+	var i0 := floori(fx)
+	var j0 := floori(fy)
+	var tx := fx - i0
+	var ty := fy - j0
+	var sum := 0.0
+	var wsum := 0.0
+	for dj in 2:
+		for di in 2:
+			var i := i0 + di
+			var j := j0 + dj
+			if i < 0 or j < 0 or i >= w or j >= h:
+				continue
+			if roundi(img.get_pixel(i + PANEL_MASK * w, j).r * 255.0) != CELL_OCEAN:
+				continue
+			var a := float(roundi(img.get_pixel(i + PANEL_A * w, j).r * 255.0))
+			var b := float(roundi(img.get_pixel(i + PANEL_B * w, j).r * 255.0))
+			var wt := (tx if di == 1 else 1.0 - tx) * (ty if dj == 1 else 1.0 - ty)
+			sum += wt * lerpf(a, b, mix_w)
+			wsum += wt
+	if wsum <= 1e-4:
+		return NAN
+	return clampf(sum / wsum * step / 100.0, 0.0, 1.0)
+
+
+## The hover words for a point in a calendar month, or "" when there is nothing
+## to say (land, open water, under 15 %, nearer the equator than 30 degrees, no
+## data). A real month: " · sea ice 85% (Mar 2012)"; a typical month (the record
+## lacks the date): " · sea ice 85% · typical Mar, 2016–2025 (no record for this date)".
+## The globe's hover line calls this; so does globe_selftest.
+static func hover_text(lat: float, lon: float, year: int, month: int) -> String:
+	if absf(lat) < HOVER_MIN_LAT:
+		return ""
+	var c := concentration(lat, lon, year, month)
+	if is_nan(c):
+		return ""
+	var pct := roundi(c * 100.0)
+	if pct < roundi(ICE_MIN * 100.0):
+		return ""
+	var pl := month_plane(pole_of(lat), year, month)
+	if not bool(pl.ok):
+		return ""
+	if pl.kind == "record":
+		return I18n.f(" · sea ice {pct}% ({label})", {"pct": "%d" % pct, "label": str(pl.label)})
+	return I18n.f(" · sea ice {pct}% · {label}", {"pct": "%d" % pct, "label": str(pl.label)})

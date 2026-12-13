@@ -20,6 +20,7 @@ const KIND_LABELS := {
 	"park": "park",
 	"grass_lawn": "lawn",
 	"grass_field": "field",
+	"farmland": "crop field",
 }
 
 

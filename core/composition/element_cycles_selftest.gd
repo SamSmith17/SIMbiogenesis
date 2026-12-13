@@ -5,7 +5,7 @@ extends SceneTree
 ##   Godot --headless --path . --script core/composition/element_cycles_selftest.gd
 ## Carries EXPECTED_CHECKS.
 
-const EXPECTED_CHECKS := 28
+const EXPECTED_CHECKS := 37
 
 var _checks := 0
 var _fails := 0
@@ -55,6 +55,8 @@ func _initialize() -> void:
 	_test_history(led)
 	_test_sankey(led)
 	_test_tracks()
+	_test_struvite_cycle()
+	_test_n_fixers()
 	if _checks != EXPECTED_CHECKS:
 		_fails += 1
 		push_error("FAIL: check count drifted — expected %d, ran %d (a runtime error aborted a test function?)" % [EXPECTED_CHECKS, _checks])
@@ -114,6 +116,44 @@ func _test_history(led: Dictionary) -> void:
 		and str(h.names.get("drink", "")) == "drink")
 
 
+## F-053 slice 1: the phosphorus a Struvite Settler takes out of urine shows
+## up on the wire into the Struvite Store, and the Sankey draws it.
+func _test_struvite_cycle() -> void:
+	var sp := ComponentPresets.find_preset_by_label("Struvite Settler (urine)")
+	_check("the Struvite Settler (urine) preset exists", not sp.is_empty())
+	if sp.is_empty():
+		for _i in 3:
+			_check("(skipped: no preset)", false)
+		return
+	_m = GraphModel.new()
+	_tank("pee", "urine", 100.0, 0.5)
+	_tank("mgo", "magnesia", 25.0, 0.5)
+	_tank("stv", "struvite", 100.0, 0.0)
+	_tank("liq", "urine", 100.0, 0.0)
+	_m.add_item({"id": "set", "type": "processor", "specs": (sp["specs"] as Dictionary).duplicate(true)})
+	var wires := [["pee", "res_out_0", "set", "res_in_0", "urine", 1.0], ["mgo", "res_out_0", "set", "res_in_1", "magnesia", 0.001],
+		["set", "res_out_0", "stv", "res_in_0", "struvite", 0.0044], ["set", "res_out_1", "liq", "res_in_0", "urine", 1.0]]
+	for w in wires:
+		var c := {"source_item_id": w[0], "source_handle_id": w[1], "target_item_id": w[2],
+			"target_handle_id": w[3], "polarity": "resource", "resource_type": w[4]}
+		_m.add_connection(c)
+		c["flow_rate"] = w[5]
+	var led := ElementLedger.compute(_m, "root")
+	var now := ElementHistory.from_ledger(led)
+	var pi := int(ElementLens.INDEX["P"])
+	var p_in := float((now["edges"]["pee>set|urine"] as PackedFloat64Array)[pi]) if (now["edges"] as Dictionary).has("pee>set|urine") else 0.0
+	var p_stv := float((now["edges"]["set>stv|struvite"] as PackedFloat64Array)[pi]) if (now["edges"] as Dictionary).has("set>stv|struvite") else 0.0
+	_check("the urine carries P in and the struvite wire carries most of it out (85-100 %)",
+		p_in > 0.0 and p_stv / p_in >= 0.85 and p_stv / p_in <= 1.0, "in %s out %s" % [p_in, p_stv])
+	var nm := {"set": "Settler", "stv": "Struvite Store"}
+	var sk := ElementSankey.build(now, "P", led["nodes"], nm)
+	_check("the P Sankey draws the settler into the struvite store", _has_link(sk, "M:set", "R:stv"),
+		str((sk["links"] as Array).map(func(l): return "%s>%s" % [l["a"], l["b"]])))
+	var n_stv := ElementLens.amount_of("struvite", 0.0044, "N")
+	var struvite_n := 0.0044 * float(CompositionCatalog.elements_of("struvite")["N"])
+	_check("the struvite wire's N is its kg × 5.71 %", _near(n_stv, struvite_n, 1e-9), "%s vs %s" % [n_stv, struvite_n])
+
+
 func _test_sankey(led: Dictionary) -> void:
 	var now := ElementHistory.from_ledger(led)
 	var sk := ElementSankey.build(now, "N", led["nodes"], {"person": "The camp", "pantry": "Pantry"})
@@ -166,3 +206,76 @@ func _test_tracks() -> void:
 	var rb := TimelineCompositionChannels.recovery_bins(ser, 1.0, 100, 2, 102.0)
 	_check("recovery reads in % per bin", _near(float((rb["mean"] as PackedFloat32Array)[0]), 25.0, 1e-4)
 		and _near(float((rb["mean"] as PackedFloat32Array)[1]), 50.0, 1e-4))
+
+
+## F-053 slice 4: the nitrogen a clover bed or an Azolla pond fixes enters the
+## ledger from the AIR (N2 on air.in), not from a new fertilizer sack. Both beds
+## are wired like any bed: water, the existing nutrient bag at plant_io's rate and
+## make-up, the crop out. The Garden Plot, wired the same, takes its N from the bag.
+func _bed_ledger(label: String, bio_rate: float) -> Dictionary:
+	var pr := ComponentPresets.find_preset_by_label(label)
+	var res := {"ok": not pr.is_empty()}
+	if pr.is_empty():
+		return res
+	var specs: Dictionary = (pr["specs"] as Dictionary).duplicate(true)
+	var io := MassBalance.plant_io(specs)
+	_m = GraphModel.new()
+	_tank("w", "water", 1000.0, 0.5)
+	_tank("nut", "nutrients", 100.0, 0.5)
+	_m.add_item({"id": "bed", "type": "plant", "specs": specs})
+	var ins: Array = io[0]
+	var outs: Array = io[1]
+	var wires: Array = [["w", "bed", "water", float((ins[0] as Dictionary)["rate"]) * bio_rate, {}],
+		["nut", "bed", "nutrients", float((ins[1] as Dictionary)["rate"]) * bio_rate, (ins[1] as Dictionary).get("make_up", {})]]
+	var oi := 0
+	for o in outs:
+		var ok := str((o as Dictionary)["kind"])
+		_tank("out%d" % oi, ok, 1000.0, 0.0)
+		wires.append(["bed", "out%d" % oi, ok, float((o as Dictionary)["rate"]) * bio_rate, {}])
+		oi += 1
+	for w in wires:
+		var c := {"source_item_id": w[0], "source_handle_id": "res_out_0", "target_item_id": w[1],
+			"target_handle_id": "res_in_0", "polarity": "resource", "resource_type": w[2]}
+		if not (w[4] as Dictionary).is_empty():
+			c["make_up"] = (w[4] as Dictionary).duplicate()
+		_m.add_connection(c)
+		c["flow_rate"] = w[3]
+	var led := ElementLedger.compute(_m, "root")
+	var now := ElementHistory.from_ledger(led)
+	var ni := int(ElementLens.INDEX["N"])
+	var key := "nut>bed|nutrients"
+	res["led"] = led
+	res["n2"] = float(((led["air"] as Dictionary)["gases"] as Dictionary).get("N2", 0.0))
+	res["n_wire"] = float((now["edges"][key] as PackedFloat64Array)[ni]) if (now["edges"] as Dictionary).has(key) else -1.0
+	var sacks := 0
+	for it in _m.items:
+		if str((it as Dictionary).get("type", "")) == "resource" and str(((it as Dictionary).get("specs", {}) as Dictionary).get("resource_kind", "")) == "nutrients":
+			sacks += 1
+	res["sacks"] = sacks
+	return res
+
+
+func _test_n_fixers() -> void:
+	var clo := _bed_ledger("Clover Ley (50 m²)", 1.0)
+	var azo := _bed_ledger("Azolla Pond (10 m²)", 1.0)
+	var gar := _bed_ledger("Garden Plot (50 m²)", 1.0)
+	_check("the clover, Azolla and Garden Plot presets exist", bool(clo["ok"]) and bool(azo["ok"]) and bool(gar["ok"]))
+	if not (bool(clo["ok"]) and bool(azo["ok"]) and bool(gar["ok"])):
+		for _i in 3:
+			_check("(skipped: no preset)", false)
+		return
+	_check("clover brings N in from the air: N2 on the air's IN side (negative), not out",
+		float(clo["n2"]) < -1e-6, "N2 %s" % clo["n2"])
+	# The ledger judges a node from wire flows summed BY KIND, so it reads the nutrient
+	# wire at the bag's default N share, not the per-wire make-up its edge shows (a known
+	# limit, left as is). The Azolla pond is therefore pinned on its wire: the bag carries
+	# a tenth of the N its crop holds, the rest has no sack to come from but the air.
+	var biomass_n := float(CompositionCatalog.elements_of("biomass")["N"])
+	_check("Azolla's nutrient wire carries under half the N its biomass holds (the rest is the air's, no extra sack)",
+		float(azo["n_wire"]) >= 0.0 and float(azo["n_wire"]) < 0.5 * biomass_n and int(azo["sacks"]) == 1,
+		"wire %s biomass %s" % [azo["n_wire"], biomass_n])
+	_check("the Garden Plot wired the same fixes nothing: its N2 is not an intake (it sheds or balances)",
+		float(gar["n2"]) >= float(clo["n2"]) and float(gar["n2"]) > -1e-6, "N2 %s vs clover %s" % [gar["n2"], clo["n2"]])
+	_check("clover's nutrient wire carries less N per kg grown than the Garden Plot's, with the same one nutrient store (no new sack)",
+		float(clo["n_wire"]) >= 0.0 and float(clo["n_wire"]) < float(gar["n_wire"]) and int(clo["sacks"]) == 1 and int(gar["sacks"]) == 1,
+		"clover %s garden %s sacks %s/%s" % [clo["n_wire"], gar["n_wire"], clo["sacks"], gar["sacks"]])
