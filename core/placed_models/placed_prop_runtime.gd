@@ -255,6 +255,7 @@ static func _build_prop(rec: Dictionary, ground_y_at: Callable) -> PlacedProp:
 		_maybe_attach_shower_house(prop, rec)
 		KitchenSite.attach(prop, rec)
 		WasteBinRuntime.attach(prop, rec)
+		PbrRuntime.attach(prop, rec)
 		_maybe_attach_vehicle(prop, model, rec)
 		VehicleDriveRuntime.attach(prop, model, rec)
 		VehicleWalkIn.attach(prop, model, rec)

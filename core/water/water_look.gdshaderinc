@@ -41,6 +41,11 @@ global uniform vec4 water_sky_horizon;
 // the CPU). z: wind strength 0..1. w: the downwind direction (radians, atan2(z, x)).
 global uniform vec4 water_wind;
 
+// Algae and water plants (AquaticLife / AquaticRuntime): what lives in the
+// water tints it and shortens the view into it; what floats on it is drawn
+// over it. All zero = the water as before.
+#include "res://core/water/water_life.gdshaderinc"
+
 // What the water body scatters back (its colour where it is deep), linear
 // diffuse reflectance. Natural fresh water: a few percent, grey-green.
 uniform vec3 body_color : source_color = vec3(0.21, 0.27, 0.20);
@@ -371,7 +376,41 @@ struct WlSurface {
 	float bed_hidden;
 	// The pixel's size on the water (m).
 	float foot;
+	// What lives in it (wlf_life_at / wlf_none, set by the body):
+	float life_algae;
+	float life_cover;
+	int life_kind;
+	int life_tint;
+	// Metres to the bank (a large number when the body does not know).
+	float shore_m;
 };
+
+// Fills the life fields of `s` at its own point.
+void wl_set_life(inout WlSurface s, bool flowing, float speed_ms, float wls_bank_m) {
+	WlLife l = wlf_life_at(s.world_pos.xz, flowing, speed_ms);
+	s.life_algae = l.algae;
+	s.life_cover = l.cover;
+	s.life_kind = l.kind;
+	s.life_tint = l.tint;
+	s.shore_m = wls_bank_m;
+}
+
+void wl_no_life(inout WlSurface s) {
+	s.life_algae = 0.0;
+	s.life_cover = 0.0;
+	s.life_kind = WLF_NONE;
+	s.life_tint = 0;
+	s.shore_m = 100.0;
+}
+
+WlLife wl_life_of(WlSurface s) {
+	WlLife l;
+	l.algae = s.life_algae;
+	l.cover = s.life_cover;
+	l.kind = s.life_kind;
+	l.tint = s.life_tint;
+	return l;
+}
 
 struct WlResult {
 	vec3 normal;     // world
@@ -528,6 +567,11 @@ WlResult wl_shade(WlSurface s, vec3 view_pos, vec2 screen_uv, vec2 frag_xy,
 	float own_dist = max(-view_pos.z, 0.05);
 	vec2 slope = s.slope;
 	float rain = water_sky_horizon.a;
+	WlLife life = wl_life_of(s);
+	float mat_p = wlf_presence(s.world_pos.xz, life.cover, s.shore_m, s.foot);
+	WlMat fmat = wlf_mat(s.world_pos.xz, s.foot, life, mat_p);
+	// A floating mat calms the water between its plants.
+	slope *= 1.0 - 0.75 * mat_p * (life.kind == WLF_LILY ? 0.5 : 1.0);
 #ifndef WL_NO_MARCH
 	if (water_quality >= WATER_REFLECTIVE && rain > 0.001 && own_dist < 60.0) {
 		slope += wl_rain_rings(s.world_pos.xz, rain) * (1.0 - smoothstep(30.0, 60.0, own_dist));
@@ -593,7 +637,8 @@ WlResult wl_shade(WlSurface s, vec3 view_pos, vec2 screen_uv, vec2 frag_xy,
 #endif
 	}
 	float path = max(through, wl_path(s.virtual_depth, ndv));
-	vec3 trans = exp(-absorb_per_m * (s.turbidity * path)) * (1.0 - s.bed_hidden);
+	vec3 trans = exp(-(absorb_per_m * s.turbidity + wlf_algae_absorb(life)) * path) * (1.0 - s.bed_hidden);
+	vec3 body_c = wlf_body(body_color, life);
 
 	// --- what is reflected -------------------------------------------------
 	vec3 r = reflect(-s.view_dir, n);
@@ -626,7 +671,7 @@ WlResult wl_shade(WlSurface s, vec3 view_pos, vec2 screen_uv, vec2 frag_xy,
 	float t_avg = dot(trans, vec3(0.333));
 	// Light the water sends back from its own body: lit by the sun through
 	// ALBEDO, by the sky here.
-	vec3 body = body_color * (1.0 - t_avg) * (1.0 - fres);
+	vec3 body = body_c * (1.0 - t_avg) * (1.0 - fres);
 	vec3 sky_light = mix(water_sky_horizon.rgb, water_sky_zenith.rgb, 0.5);
 	vec3 water = under * trans * (1.0 - fres) + refl * fres + body * sky_light;
 	water = mix(water, foam_color * sky_light, foam);
@@ -639,6 +684,17 @@ WlResult wl_shade(WlSurface s, vec3 view_pos, vec2 screen_uv, vec2 frag_xy,
 	// Where a bank or a tree is reflected the sun is not.
 	o.specular = WL_SPECULAR * wet * (1.0 - foam * 0.7) * (1.0 - hit * 0.85);
 	o.alpha = 1.0;
+	// The floating mat over it all: lit by the sun through ALBEDO and by the
+	// sky here (a horizontal diffuse leaf under the sky's radiance).
+	float ma = clamp(fmat.alpha, 0.0, 1.0) * wet;
+	if (ma > 0.0) {
+		vec3 mn = normalize(vec3(-fmat.slope.x, 1.0, -fmat.slope.y));
+		o.emission = mix(o.emission, fmat.albedo * sky_light * WLF_MAT_SKY, ma);
+		o.albedo = mix(o.albedo, fmat.albedo, ma);
+		o.roughness = mix(o.roughness, fmat.roughness, ma);
+		o.specular = mix(o.specular, fmat.specular, ma);
+		o.normal = normalize(mix(o.normal, mn, ma));
+	}
 	return o;
 }
 
@@ -648,7 +704,10 @@ WlResult wl_shade(WlSurface s, vec3 view_pos, vec2 screen_uv, vec2 frag_xy,
 // behind it by how much light the water lets through.
 WlResult wl_shade_simple(WlSurface s) {
 	WlResult o;
-	vec2 slope = wl_visible_slope(s.slope, s.view_dir);
+	WlLife life = wl_life_of(s);
+	float mat_p = wlf_presence(s.world_pos.xz, life.cover, s.shore_m, s.foot);
+	WlMat fmat = wlf_mat(s.world_pos.xz, s.foot, life, mat_p);
+	vec2 slope = wl_visible_slope(s.slope * (1.0 - 0.75 * mat_p), s.view_dir);
 	vec3 n = normalize(vec3(-slope.x, 1.0, -slope.y));
 	o.normal = n;
 	float ndv = max(dot(n, s.view_dir), 0.0);
@@ -658,19 +717,33 @@ WlResult wl_shade_simple(WlSurface s) {
 	r = normalize(r);
 	vec3 refl = wl_sky_model(r) * reflect_gain;
 	float path = wl_path(max(s.virtual_depth, 0.05), ndv);
-	vec3 trans = exp(-absorb_per_m * (s.turbidity * path));
+	vec3 trans = exp(-(absorb_per_m * s.turbidity + wlf_algae_absorb(life)) * path);
 	float t_avg = dot(trans, vec3(0.333));
 	float foam = clamp(s.foam, 0.0, 1.0);
-	vec3 body = body_color * (1.0 - t_avg) * (1.0 - fres);
+	vec3 body_c = wlf_body(body_color, life);
+	vec3 body = body_c * (1.0 - t_avg) * (1.0 - fres);
 	vec3 sky_light = mix(water_sky_horizon.rgb, water_sky_zenith.rgb, 0.5);
 	// What gets through, (1 - fres) * t_avg, is the background's share.
 	float cover = clamp(1.0 - (1.0 - fres) * t_avg * (1.0 - foam), 0.05, 1.0);
 	vec3 lit = mix(refl * fres + body * sky_light, foam_color * sky_light, foam);
 	o.emission = lit / cover;
-	o.albedo = mix(body, foam_color, foam) / cover;
+	o.albedo = mix(body_c, foam_color, foam) / cover;
 	o.roughness = clamp(base_roughness + far_roughness * s.lost + foam * 0.5, 0.02, 1.0);
 	o.specular = WL_SPECULAR * (1.0 - foam * 0.7);
 	o.alpha = cover * s.edge;
+	// The floating mat on the blended water: alpha = mat + (1 - mat) water.
+	float ma = clamp(fmat.alpha, 0.0, 1.0) * s.edge;
+	if (ma > 0.0) {
+		float a_out = ma + (1.0 - ma) * o.alpha;
+		float w_share = (1.0 - ma) * o.alpha / max(a_out, 1e-4);
+		float m_share = ma / max(a_out, 1e-4);
+		o.emission = o.emission * w_share + fmat.albedo * sky_light * WLF_MAT_SKY * m_share;
+		o.albedo = o.albedo * w_share + fmat.albedo * m_share;
+		o.roughness = mix(o.roughness, fmat.roughness, m_share);
+		o.specular = mix(o.specular, fmat.specular, m_share);
+		o.normal = normalize(mix(n, normalize(vec3(-fmat.slope.x, 1.0, -fmat.slope.y)), m_share));
+		o.alpha = a_out;
+	}
 	return o;
 }
 

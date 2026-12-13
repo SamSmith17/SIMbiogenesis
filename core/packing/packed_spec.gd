@@ -111,6 +111,24 @@ const CURATED_MODELS := {
 	# shipped standing.
 	"waste_bin": {"w_m": 0.72, "d_m": 0.84, "h_m": 1.05, "mass_kg": 20.0,
 		"form": "crate", "this_side_up": true, "source": "estimated"},
+	# Photobioreactors and phototrons (PbrBuilder.PACKED): glass packed in
+	# foam, frames flat; masses are estimates.
+	"pbr_tubular": {"w_m": 4.6, "d_m": 0.8, "h_m": 0.7, "mass_kg": 260.0,
+		"form": "crate", "source": "estimated"},
+	"pbr_flat_panel": {"w_m": 2.6, "d_m": 1.4, "h_m": 0.5, "mass_kg": 180.0,
+		"form": "crate", "source": "estimated"},
+	"pbr_column": {"w_m": 2.4, "d_m": 0.9, "h_m": 0.6, "mass_kg": 120.0,
+		"form": "crate", "source": "estimated"},
+	"pbr_bag": {"w_m": 2.5, "d_m": 0.4, "h_m": 0.3, "mass_kg": 45.0,
+		"form": "bundle", "source": "estimated"},
+	"phototron_cabinet": {"w_m": 1.3, "d_m": 0.82, "h_m": 2.05, "mass_kg": 160.0,
+		"form": "crate", "this_side_up": true, "source": "estimated"},
+	"phototron_carboy": {"w_m": 1.6, "d_m": 0.7, "h_m": 0.6, "mass_kg": 70.0,
+		"form": "crate", "source": "estimated"},
+	"culture_raceway": {"w_m": 2.0, "d_m": 1.2, "h_m": 0.8, "mass_kg": 320.0,
+		"form": "crate", "source": "estimated"},
+	"culture_tray": {"w_m": 3.1, "d_m": 0.5, "h_m": 0.3, "mass_kg": 60.0,
+		"form": "bundle", "source": "estimated"},
 	# Shower house: a timber kit (deck, frames, partitions, a tin roof), the
 	# fittings and a 500 L poly tank, ~420 kg for the default four stalls
 	# (est), shipped as a bundle.

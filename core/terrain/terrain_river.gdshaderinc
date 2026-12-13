@@ -59,6 +59,8 @@ void fragment() {
 	WlSurface s;
 	s.world_pos = v_world_pos;
 	s.view_dir = normalize(CAMERA_POSITION_WORLD - v_world_pos);
+	// Algae of the river; floating plants wash off where it runs.
+	wl_set_life(s, true, speed_ms, v_bank);
 	float lost_w = 0.0;
 	float lost_f = 0.0;
 	// How much of the surface the current shapes (0 on a still canal).

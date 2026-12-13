@@ -1317,6 +1317,68 @@ const PROCESSORS: Array = [
 		},
 	},
 	{
+		# An indoor LED culture cabinet ("phototron"): three shelves of 2 L
+		# flasks under LED panels behind a glass door, for starter cultures and
+		# small batches when there is no sun. 240 W of LEDs at ~2.5 umol/J
+		# (current horticultural LEDs; DLC Horticultural QPL) is ~2.2 mol of
+		# photons an hour; flasks turn ~0.9 g of dry algae out of a mol
+		# (est; Blanken et al. 2013, Algal Res. 2:333 give ~1.5 g/mol at best)
+		# = 2 g/h. 60 W more for the fans and the controller (est).
+		# Light is bought with power: ~150 kWh a kg, why algae are grown in
+		# the sun when they can be. Nutrients 5 % of the dry matter, enough
+		# for its P and K (what is left over stays in the medium: retain); its
+		# N, CO2 and O2 come and go by the air side (air "grow").
+		"type": "processor", "label": "Phototron (LED culture cabinet)", "icon": "🟢",
+		"width": 150.0, "height": 140.0,
+		"specs": {
+			"name": "Phototron", "watts": 300.0, "cost": 2400.0,
+			"energy_source": "ac",
+			"efficiency": 1.0, "energy_wh_per_unit": 150000.0,
+			"io_absolute": true,
+			"establish_days": 10.0,
+			"unit_ops": ["growing"],
+			"air": "grow",
+			"retain": ["P", "K"],
+			"culture": "chlorella",
+			"model_id": "phototron_cabinet",
+			# i18n:extract
+			"daily_note": "Water 0.01 L/h + nutrients 0.1 g/h + 300 W of LEDs and fans → 2 g/h of algae (about 50 g a day). Grows a culture with no sun, at about 150 kWh a kilogram: good for starter cultures, not for feeding a camp.",
+			"inputs": [
+				{"kind": "water", "rate": 0.01, "unit": "L/h"},
+				{"kind": "nutrients", "rate": 0.0001, "unit": "kg/h"},
+			],
+			"outputs": [{"kind": "biomass", "rate": 0.002, "unit": "kg/h"}],
+		},
+	},
+	{
+		# A lab rack of six 20 L carboys of Spirulina in front of an LED wall
+		# (the usual way to keep and scale up a culture indoors). 360 W of LEDs
+		# at ~2.5 umol/J = 3.2 mol/h; carboys are thicker than flasks and
+		# self-shade, ~1.5 g/mol (Blanken et al. 2013) = 5 g/h. 60 W of air
+		# pumps (est). Nutrients as the cabinet.
+		"type": "processor", "label": "Phototron Carboy Rack (6 x 20 L)", "icon": "🟢",
+		"width": 150.0, "height": 140.0,
+		"specs": {
+			"name": "Carboy Rack", "watts": 420.0, "cost": 1500.0,
+			"energy_source": "ac",
+			"efficiency": 1.0, "energy_wh_per_unit": 84000.0,
+			"io_absolute": true,
+			"establish_days": 14.0,
+			"unit_ops": ["growing"],
+			"air": "grow",
+			"retain": ["P", "K"],
+			"culture": "spirulina",
+			"model_id": "phototron_carboy",
+			# i18n:extract
+			"daily_note": "Water 0.025 L/h + nutrients 0.25 g/h + 420 W of LEDs and air pumps → 5 g/h of Spirulina (about 120 g a day). The indoor way to keep and scale up a culture before it goes out to a raceway.",
+			"inputs": [
+				{"kind": "water", "rate": 0.025, "unit": "L/h"},
+				{"kind": "nutrients", "rate": 0.00025, "unit": "kg/h"},
+			],
+			"outputs": [{"kind": "biomass", "rate": 0.005, "unit": "kg/h"}],
+		},
+	},
+	{
 		# A covered solar pan for urine brine: the sun evaporates the water, the
 		# salt crystallises, and some of the condensate is caught. Basin solar
 		# stills give 2–5 L/m²/day at about 30–45 % efficiency (Kabeel & El-
@@ -2477,6 +2539,8 @@ const PLANTS: Array = [
 			"lue_g_per_mj": 2.0,
 			# Picture only (CultureSurface): the tint and the flat surface. No rate.
 			"culture": "chlorella", "culture_surface": true,
+			# Placed in the world as a flat-panel reactor (PbrBuilder).
+			"model_id": "pbr_flat_panel",
 			# Closed culture: only the water that leaves with the harvested paste is
 			# made up (about 5 L per kg dry matter; est). Not the 50 L/kg of a soil bed.
 			"water_l_per_kg": 5.0,
@@ -2511,6 +2575,8 @@ const PLANTS: Array = [
 			"lue_g_per_mj": 1.8,
 			# Picture only (CultureSurface): the tint and the flat surface. No rate.
 			"culture": "spirulina", "culture_surface": true,
+			# Placed in the world as an open raceway with a paddlewheel (PbrBuilder).
+			"model_id": "culture_raceway",
 			"water_l_per_kg": 5.0,
 			# Protein ~60 % of dry matter (Habib et al. 2008, FAO Fisheries and Aquaculture
 			# Circular 1034: 60-71 %; the low end) = 9.6 % N at 6.25; P ~1 %, K 2.25 % (est;
@@ -2561,6 +2627,9 @@ const PLANTS: Array = [
 			"lue_g_per_mj": 0.45, "water_l_per_kg": 1000.0,
 			# Picture only (CultureSurface): the tint and the flat surface. No rate.
 			"culture": "azolla", "culture_surface": true,
+			# Placed in the world as a lined tray (PbrBuilder); wired from a pond
+			# tank, the mat is drawn on that pond (AquaticRuntime).
+			"model_id": "culture_tray",
 			# P ~0.5 % and K ~2 % of the dry matter (est); its N is nearly all fixed.
 			"nutrient_kg_per_kg": 0.065,
 			"npk_demand": {"N": 0.04, "P": 0.005, "K": 0.02},
@@ -2570,6 +2639,78 @@ const PLANTS: Array = [
 			"cost": 200.0,
 			# i18n:extract
 			"daily_note": "A floating Azolla mat that fixes nitrogen from the air: about 1.1 kg of N per hectare per day. Green manure and fodder, not food. It drinks a lot of water.",
+		},
+	},
+	# More closed photobioreactors (the algae pass, 2026-12-13). Each grows a
+	# Chlorella culture as the flat panel does (the same N, P and K per kg, the
+	# same edible share and the same water made up with the harvest); they
+	# differ in how well they use light, how much light reaches the culture
+	# and what they cost. `area_m2` is the ground they light.
+	{
+		# A fence-type tubular reactor: 50 mm glass tubes in a serpentine on a
+		# frame, a degassing column and a pump. Tubular reactors reach ~3-5 % of
+		# PAR as biomass outdoors (Acién et al. 2012, Biotechnol. Adv. 30:1344;
+		# Tredici 2010): 2.4 g DM/MJ PAR x 21 kJ/g = 5 % of PAR (high side, est).
+		# Glass and the frame pass about 85 % of the light (est). Cost: a pilot
+		# fence of ~0.4 m³ (est).
+		"type": "plant", "label": "Tubular Photobioreactor (8 m²)", "icon": "🟢",
+		"width": 160.0, "height": 130.0,
+		"specs": {
+			"name": "Tubular Photobioreactor", "area_m2": 8.0, "use_soi_area": false,
+			"lue_g_per_mj": 2.4,
+			"culture": "chlorella", "culture_surface": true,
+			"model_id": "pbr_tubular",
+			"water_l_per_kg": 5.0,
+			"nutrient_kg_per_kg": 0.1025,
+			"npk_demand": {"N": 0.07, "P": 0.01, "K": 0.0225},
+			"sunlight_factor": 0.85,
+			"food_fraction": 0.3,
+			"cost": 9000.0,
+			# i18n:extract
+			"daily_note": "A sunlit tubular Chlorella reactor: glass tubes in a fence, a pump and a degassing column. The densest outdoor culture, and the dearest. Send most of the harvest to compost or fodder and eat only a little.",
+		},
+	},
+	{
+		# Six bubble columns, 0.25 m across and 2.2 m tall, aerated from the
+		# bottom (Sánchez Mirón et al. 1999, J. Biotechnol. 70:249). Light
+		# comes in round the sides, so a small footprint lights ~3 m² (est);
+		# columns shade each other: 1.6 g DM/MJ PAR (est).
+		"type": "plant", "label": "Bubble-Column Photobioreactor (6 columns)", "icon": "🟢",
+		"width": 160.0, "height": 130.0,
+		"specs": {
+			"name": "Bubble Columns", "area_m2": 3.0, "use_soi_area": false,
+			"lue_g_per_mj": 1.6,
+			"culture": "chlorella", "culture_surface": true,
+			"model_id": "pbr_column",
+			"water_l_per_kg": 5.0,
+			"nutrient_kg_per_kg": 0.1025,
+			"npk_demand": {"N": 0.07, "P": 0.01, "K": 0.0225},
+			"sunlight_factor": 0.85,
+			"food_fraction": 0.3,
+			"cost": 2200.0,
+			# i18n:extract
+			"daily_note": "Six glass bubble columns of Chlorella, aerated from below. Small and easy to clean; the columns shade each other.",
+		},
+	},
+	{
+		# Polyethylene bags hung on a frame, aerated from the top: the cheap
+		# hatchery reactor. The film scatters and fouls: 80 % of the light and
+		# 1.4 g DM/MJ PAR (est). The bags are replaced every few months.
+		"type": "plant", "label": "Hanging-Bag Photobioreactor (7 bags)", "icon": "🟢",
+		"width": 160.0, "height": 130.0,
+		"specs": {
+			"name": "Hanging Bags", "area_m2": 4.0, "use_soi_area": false,
+			"lue_g_per_mj": 1.4,
+			"culture": "chlorella", "culture_surface": true,
+			"model_id": "pbr_bag",
+			"water_l_per_kg": 5.0,
+			"nutrient_kg_per_kg": 0.1025,
+			"npk_demand": {"N": 0.07, "P": 0.01, "K": 0.0225},
+			"sunlight_factor": 0.8,
+			"food_fraction": 0.3,
+			"cost": 450.0,
+			# i18n:extract
+			"daily_note": "Seven film bags of Chlorella hung on a frame and bubbled with air: the cheapest closed reactor. The film clouds over and the bags are changed every few months.",
 		},
 	},
 ]

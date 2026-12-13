@@ -23237,6 +23237,63 @@ Connect to a UISP server, poll its devices and links, import them into the Netwo
 - ⚠ GDScript reserves `type` and `signal` as parameter names.
 - Not done: measured links on the diagram / 3D / lenses / timeline / alarms (Phase 6), per-station signal on a PtMP AP, the parked folder marked superseded.
 
+## Algae and water plants: a property of water (core/aquatic/, 2026-12-13)
+
+Algae and floating plants are what a pond or lake LOOKS like, drawn by the water shaders themselves, not props or scatter.
+- **A record per water body** (`AquaticLife`, pure): {algae 0..1, tint green | bluegreen, mat none | duckweed | azolla |
+  water_lettuce | lily_pads | filamentous, cover 0..1, seasonal}. Algae = phytoplankton in the water: chlorophyll
+  2·100^algae µg/L (2 clear … 200 a bloom), Carlson 1977 TSI → Secchi depth → extra attenuation Kd = 1.7 / SD
+  (Poole & Atkins 1929), plus a greener body colour (cyanobacteria turquoise). `mat` floats on top, `cover` its share
+  of the surface at the height of its season. `season_vec(doy, lat)` (water warmth peaking ~day 222; damped to none in
+  the tropics by SeasonModel.seasonality_strength, the south half a year on): algae 0.25–1, floating plants sink in
+  winter, lily leaves die back, blanket weed peaks in late spring.
+- **Saved per world** (`AquaticLayer`, WorldPaths kind `aquatic`): {still, flowing (the site defaults), bodies {key:
+  record}}; keys `pond:<pond_id>` (a dug pond) or `water:<tag>` (OSM water, `osm_water_<x>_<z>`). A blank record =
+  the still default.
+- **One world-space map** (`AquaticMap`, ≤ 1024², texel ≥ 0.5 m): every body with a record of its own (and every pond
+  a floating culture node grows on) painted into RGBA8: R algae, G cover, B = (kind + 8·tint + 16·fixed + 0.5) / 32,
+  A painted. Lake and stream materials are SHARED, so per-body data cannot be a material uniform.
+- **`AquaticRuntime`** (TerrainLoader child "Aquatic", `TerrainLoader.aquatic()`): loads the layer, repaints the map
+  when something it shows changes (checked once a second), publishes the season once a day and the globals
+  `water_life_tex / _rect / _still / _flowing / _season` (project.godot; all zero = water exactly as before).
+  An Azolla / duckweed culture node whose `water_in` comes from a pond tank (`pond_storage` + `osm_water_tag`) draws
+  its mat on THAT pond, cover = density × its area ÷ the pond's. API: `body_for_water_index`, `has_own_record`,
+  `set_body_for_water_index`, `clear_body_for_water_index`, `set_default`, `culture_on_water_index`, `state`,
+  `texel_at`, `season_override` (checks).
+- **Shaders**: `core/water/water_life.gdshaderinc` (the mirror of AquaticLife: `wlf_life_at`, `wlf_algae_absorb`,
+  `wlf_body`, `wlf_presence` (patches drifting with the wind, more along the bank; a logistic quantile so the mean is
+  about `cover`), `wlf_mat` (duckweed fronds, azolla going rust in the cold, water lettuce rosettes, lily pads with a
+  notch and flowers in season, blanket-weed streaks), every octave faded by the pixel's footprint), included by
+  `water_look.gdshaderinc`. Bodies call `wl_set_life(s, flowing, speed_ms, shore_m)`: still areas, rivers (a mat is
+  washed off running water; filamentous holds on longer), streams, basins; floods `wl_no_life`. Ripples are damped
+  under a mat. Both the screen and the simple variants.
+- **UI**: Pond settings → "Algae & water plants" (algae %, algae kind, floating, covers %, seasons; "Use for all
+  water here" = the still default; "Site default" forgets the pond's own; a note with chlorophyll, how far you see
+  and any culture node growing on it). Writes are debounced 0.2 s.
+
+**Photobioreactors and phototrons (PbrBuilder, PbrRuntime).** Procedural models (one MeshInstance3D per material,
+clockwise winding, glass and film see-through and shadowless, skip collision): `pbr_tubular` (50 mm glass serpentine
+fence, degassing column, pump), `pbr_flat_panel` (four acrylic panels, sparger), `pbr_column` (six bubble columns),
+`pbr_bag` (seven film bags on a frame), `phototron_cabinet` (LED cabinet of flasks, a grow light), `phototron_carboy`
+(carboys before an LED wall), `culture_raceway` (oval channel, paddlewheel node "Paddle"), `culture_tray` (lined tray,
+the water life's mat). The culture is `pbr_culture.gdshader` (density-driven green / blue-green, backlight, bubbles on
+`fx_time_water`, an emission share of the sky so it is never black at ambient 0; mode 1 open water, mode 2 the
+pond's own mat look). PbrRuntime (twice a second): density from the bound node (`CultureSurface.density_of`), LEDs lit
+while it runs, the paddle turning on the cosmetic clock, tint / mat from the node's `culture`. Library presets:
+Chlorella panel → flat panel, Spirulina raceway → raceway, Azolla pond → tray (model_id added), new plants Tubular
+(8 m², LUE 2.4), Bubble-Column (3 m², 1.6), Hanging-Bag (4 m², 1.4), new processors Phototron (300 W → 2 g/h) and
+Carboy Rack (420 W → 5 g/h) with air "grow" and retain P, K (rates in component_presets.gd with sources; most are
+estimates). Placed through `_on_lib_place_model_requested` with record kind "culture" (no grow-bed spec).
+- Gates: `Godot.exe.exe --headless --path . --script core/aquatic/aquatic_selftest.gd` (177) and
+  `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/aquatic_look_check.gd -Label aquatic -Timeout 1500`
+  (also at 720: every look on the nearest pond from the bank and above, the map's texel, the drawer's slider and
+  UiAudit, every water shader compiling, every reactor placed with its node, runtime and compiled culture shader,
+  then removed). ⚠ A parameter in the water-life code named like a water body's uniform (`shore_m`) failed every
+  water shader with "Redefinition": the selftest scans for it. A floating mat is lit by `WLF_MAT_SKY` 0.55 of the sky
+  (the full sky made a shaded duckweed mat glow).
+- Not built: algae following nutrients or temperature in the sim (it is a look the player sets), algae on flowing
+  water by default, the culture's own water in the trays reading the pond map, a mat's own collision or shadow.
+
 ## Known pre-existing runtime errors (not regressions)
 
 List re-verified + pruned 2026-08-11: both boot-time "Node not found" errors

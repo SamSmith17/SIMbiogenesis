@@ -38,6 +38,8 @@ void fragment() {
 	WlSurface s;
 	s.world_pos = v_world_pos;
 	s.view_dir = normalize(CAMERA_POSITION_WORLD - v_world_pos);
+	// Algae and water plants of this pond or lake (water_life.gdshaderinc).
+	wl_set_life(s, false, 0.0, v_bank);
 	float lost = 0.0;
 #ifdef WL_SCREEN
 	s.slope = wl_wind_ripples(v_world_pos.xz, foot, 3, water_quality >= WATER_FULL, lost) * flow_churn;

@@ -1433,6 +1433,7 @@ func _run_load_sequence() -> void:
 	_ensure_leaf_fall()
 	_resolve_graph_site_elevations()
 	_register_food_stand_provider()
+	aquatic()
 	map_load_complete.emit()
 	_on_shoreline_changed_for_veg.call_deferred()
 	if _starter_kit_pending:
@@ -8299,6 +8300,19 @@ func ground_without_terraces(x: float, z: float) -> float:
 
 
 ## The Terraces child (created on first use).
+## Algae and water plants on this world's water (core/aquatic/): what each
+## pond or lake holds, painted into the map every water shader reads. Made at
+## the end of the load (and on first ask).
+func aquatic() -> AquaticRuntime:
+	var ar := get_node_or_null(AquaticRuntime.NODE_NAME) as AquaticRuntime
+	if ar == null:
+		ar = AquaticRuntime.new()
+		ar.name = AquaticRuntime.NODE_NAME
+		ar.setup(self, _lat, _lon)
+		add_child(ar)
+	return ar
+
+
 func terraces() -> TerraceRuntime:
 	var tr := get_node_or_null("Terraces") as TerraceRuntime
 	if tr == null:

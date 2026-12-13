@@ -79,6 +79,8 @@ void fragment() {
 	WlSurface s;
 	s.world_pos = v_world_pos;
 	s.view_dir = normalize(CAMERA_POSITION_WORLD - v_world_pos);
+	// Flood water is the land under water: nothing grows in it.
+	wl_no_life(s);
 	float fl_lost_w = 0.0;
 	float fl_lost_f = 0.0;
 	float fl_run = smoothstep(0.02, 0.3, fl_spd);

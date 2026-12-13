@@ -60,6 +60,7 @@ const KINDS: Array = [
 	["terrain_edit", "json"],
 	["earthworks", "json"],
 	["user_water", "json"],
+	["aquatic", "json"],
 	["printed_objects", "json"],
 	["water_features", "json"],
 	["channel_tiles", "bin"],

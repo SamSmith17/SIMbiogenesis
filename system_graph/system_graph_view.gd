@@ -6992,6 +6992,11 @@ func _on_lib_place_model_requested(preset: Dictionary, existing_item_id: String 
 		record_extra["farmbot_spec"] = FarmBotSpec.to_json_safe(specs.get("farmbot_spec", {}) as Dictionary)
 		if main.has_method("get_absolute_hours"):
 			record_extra["plant_abs_h"] = float(main.call("get_absolute_hours"))
+	if PbrBuilder.is_pbr(model_id):
+		# A photobioreactor, phototron or culture pond: its culture is the
+		# graph node's (PbrRuntime colours it), not a grow bed's crops.
+		record_extra["kind"] = "culture"
+		record_extra.erase("grow_bed_spec")
 	if model_id == CspLabBuilder.MODEL_ID:
 		# A designed concentrator carries its design; CspLabRuntime turns it
 		# to the sun.

@@ -269,6 +269,8 @@ static func instantiate(model_id: String, extras: Dictionary = {}) -> Node3D:
 		return ShowerHouseBuilder.build_node(extras.get("shower_spec", {}) as Dictionary)
 	if model_id == WasteBinBuilder.MODEL_ID:
 		return WasteBinBuilder.build_node(extras.get("bin_spec", {}) as Dictionary)
+	if PbrBuilder.is_pbr(model_id):
+		return PbrBuilder.build_node(model_id)
 	if model_id == CampKitchenBuilder.MODEL_ID:
 		var ks: Dictionary = (extras.get("kitchen_spec", {}) as Dictionary).duplicate()
 		if extras.has("space_spec"):
@@ -624,6 +626,34 @@ static func _shipped_models() -> Array[Dictionary]:
 		{"id": "waste_bin", "label": "Waste bin (typed)",
 			"procedural": true, "preserve_scale": true, "category": "structures",
 			"target_height_m": 1.0},
+		# Photobioreactors, phototrons and culture ponds (PbrBuilder): glass
+		# tubes, acrylic panels, columns, film bags, LED cabinets, a raceway
+		# and a tray, with the culture coloured from the bound graph node
+		# (PbrRuntime).
+		{"id": "pbr_tubular", "label": "Tubular photobioreactor",
+			"procedural": true, "preserve_scale": true, "category": "structures",
+			"target_height_m": 2.2},
+		{"id": "pbr_flat_panel", "label": "Flat-panel photobioreactor",
+			"procedural": true, "preserve_scale": true, "category": "structures",
+			"target_height_m": 1.5},
+		{"id": "pbr_column", "label": "Bubble-column photobioreactor",
+			"procedural": true, "preserve_scale": true, "category": "structures",
+			"target_height_m": 2.65},
+		{"id": "pbr_bag", "label": "Hanging-bag photobioreactor",
+			"procedural": true, "preserve_scale": true, "category": "structures",
+			"target_height_m": 2.3},
+		{"id": "phototron_cabinet", "label": "Phototron (LED culture cabinet)",
+			"procedural": true, "preserve_scale": true, "category": "structures",
+			"target_height_m": 1.95},
+		{"id": "phototron_carboy", "label": "Phototron carboy rack",
+			"procedural": true, "preserve_scale": true, "category": "structures",
+			"target_height_m": 1.85},
+		{"id": "culture_raceway", "label": "Raceway pond (paddlewheel)",
+			"procedural": true, "preserve_scale": true, "category": "structures",
+			"target_height_m": 0.6},
+		{"id": "culture_tray", "label": "Azolla / duckweed tray",
+			"procedural": true, "preserve_scale": true, "category": "structures",
+			"target_height_m": 0.42},
 		# Procedural CAMP KITCHEN: the stations a meal is cooked at (store,
 		# prep, stove, wash, serving table; CampKitchenBuilder) under a
 		# shade. Placing one tags a kitchen space; cooks work the meal there

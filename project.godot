@@ -656,3 +656,23 @@ fire_ground_b={
 "type": "vec4",
 "value": Vector4(0, 0, 1, 1)
 }
+water_life_tex={
+"type": "sampler2D",
+"value": ""
+}
+water_life_rect={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+water_life_still={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+water_life_flowing={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+water_life_season={
+"type": "vec4",
+"value": Vector4(1, 1, 1, 1)
+}

@@ -37,6 +37,15 @@ var _ws_preview_btn: Button
 var _ws_clear_btn: Button
 var _ws_designate_btn: Button
 var _ws_remove_btn: Button
+# Algae and water plants (AquaticRuntime): a property of this water.
+var _algae_row: FormRow
+var _tint_row: FormRow
+var _mat_row: FormRow
+var _cover_row: FormRow
+var _season_row: FormRow
+var _life_lbl: Label
+var _life_pending: Dictionary = {}
+var _life_gen := 0
 
 
 func _ready() -> void:
@@ -161,6 +170,45 @@ func _build_ui() -> void:
 	_ws_remove_btn = _small_button("Remove", "Take the catchment off the graph", _on_ws_remove)
 	ws_row.add_child(_ws_remove_btn)
 
+	# Algae and water plants -------------------------------------------
+	var life_col := Drawer.column(330.0)
+	_drawer.body.add_child(life_col)
+	life_col.add_child(SectionHeader.make("Algae & water plants", "sprout"))
+	_algae_row = FormRow.slider("Algae", 0.0, 100.0, 0.0, 1.0, "%", func(_v): _on_life_changed(),
+		"Algae in the water: 0 % is clear, 50 % green, 100 % pea soup (about 2 to 200 µg/L of chlorophyll). It tints the water and shortens how far you see into it.",
+		"algae")
+	life_col.add_child(_algae_row)
+	_tint_row = FormRow.option("Algae kind", [["green", "Green algae"], ["bluegreen", "Blue-green (cyanobacteria)"]],
+		func(_m): _on_life_changed(), "Green algae turn water pea green; blue-green algae (cyanobacteria, spirulina) turquoise",
+		"algae_tint")
+	life_col.add_child(_tint_row)
+	var mat_items: Array = []
+	for k in AquaticLife.KINDS:
+		mat_items.append([k, str(AquaticLife.KIND_LABELS[k])])
+	_mat_row = FormRow.option("Floating", mat_items, func(_m): _on_life_changed(),
+		"What floats on the water", "mat_kind")
+	life_col.add_child(_mat_row)
+	_cover_row = FormRow.slider("Covers", 0.0, 100.0, 0.0, 1.0, "%", func(_v): _on_life_changed(),
+		"The share of the surface it covers at the height of its season (more along the banks)", "mat_cover")
+	life_col.add_child(_cover_row)
+	_season_row = FormRow.check("Seasons", "Follows the seasons", func(_on): _on_life_changed(),
+		"Less in winter: algae fade, duckweed and azolla sink, lily leaves die back (none in the tropics)",
+		"life_seasonal")
+	life_col.add_child(_season_row)
+	var life_btns := HBoxContainer.new()
+	life_btns.add_theme_constant_override("separation", UITheme.SPACE_XS)
+	life_col.add_child(life_btns)
+	var all_btn := _small_button("Use for all water here",
+		"Make this the site's default for every pond and lake that has no setting of its own", _on_life_default)
+	all_btn.name = "life_default"
+	life_btns.add_child(all_btn)
+	var clr_btn := _small_button("Site default",
+		"Forget this pond's own setting: it shows the site's default again", _on_life_clear)
+	clr_btn.name = "life_clear"
+	life_btns.add_child(clr_btn)
+	_life_lbl = _note()
+	life_col.add_child(_life_lbl)
+
 	# Actions -------------------------------------------------------------
 	_graph_btn = _drawer.add_action("Add to graph", Drawer.PRIMARY, _on_graph_toggle,
 		"A pond on the graph is a tank the site's water flows through")
@@ -246,6 +294,7 @@ func _load_from_loader() -> bool:
 	_graph_btn.text = "Remove from graph" if on_graph else "Add to graph"
 	_del_btn.visible = is_user
 	_refresh_watershed_row(info)
+	_refresh_life_rows()
 	_syncing = false
 	return true
 
@@ -339,6 +388,100 @@ func _on_graph_toggle() -> void:
 		if _loader.has_method("add_pond_to_graph"):
 			_loader.call("add_pond_to_graph", _idx)
 	_load_from_loader()
+
+
+func _aquatic() -> AquaticRuntime:
+	if _loader == null or not _loader.has_method("aquatic"):
+		return null
+	return _loader.call("aquatic") as AquaticRuntime
+
+
+func _refresh_life_rows() -> void:
+	var aq := _aquatic()
+	if aq == null or _algae_row == null:
+		return
+	var was := _syncing
+	_syncing = true
+	var r := aq.body_for_water_index(_idx)
+	_algae_row.set_value(float(r["algae"]) * 100.0)
+	_tint_row.set_value(str(r["tint"]))
+	_mat_row.set_value(str(r["mat"]))
+	_cover_row.set_value(float(r["cover"]) * 100.0)
+	_season_row.set_value(bool(r["seasonal"]))
+	_syncing = was
+	_refresh_life_note()
+
+
+func _refresh_life_note() -> void:
+	var aq := _aquatic()
+	if aq == null or _life_lbl == null:
+		return
+	var own := aq.has_own_record(_idx)
+	var r := aq.body_for_water_index(_idx)
+	var sv := aq.season_now()
+	var eff_a := float(r["algae"]) * (sv.x if bool(r["seasonal"]) else 1.0)
+	var chl := AquaticLife.chlorophyll_ugl(eff_a)
+	var txt := I18n.f("{own} · now {chl} µg/L chlorophyll, you see about {sd} into it", {
+		"own": "Its own setting" if own else "The site's default",
+		"chl": "%.0f" % chl, "sd": UiText.num(AquaticLife.secchi_m(chl), "m")})
+	var cult := aq.culture_on_water_index(_idx)
+	if not cult.is_empty():
+		txt += " · " + I18n.f("a culture on the graph grows {kind} on {pct} of it", {
+			"kind": str(AquaticLife.KIND_LABELS.get(str(cult["kind"]), cult["kind"])).to_lower(),
+			"pct": UiText.pct(float(cult["cover"]))})
+	_life_lbl.text = txt
+
+
+func _life_rec() -> Dictionary:
+	return {
+		"algae": float((_algae_row.control as HSlider).value) / 100.0,
+		"tint": str((_tint_row.control as OptionButton).get_selected_metadata()),
+		"mat": str((_mat_row.control as OptionButton).get_selected_metadata()),
+		"cover": float((_cover_row.control as HSlider).value) / 100.0,
+		"seasonal": (_season_row.control as CheckBox).button_pressed,
+	}
+
+
+func _on_life_changed() -> void:
+	if _syncing:
+		return
+	var aq := _aquatic()
+	if aq == null:
+		return
+	var rec := _life_rec()
+	# A blank setting would read as "use the default": keep it as its own
+	# clear record only if the default is not clear (so "no algae here" holds).
+	if AquaticLife.is_blank(rec) and not AquaticLife.is_blank(aq.layer().still):
+		rec["algae"] = 0.001
+	# A slider drags through many values: write the last one a moment later.
+	_life_pending = rec
+	_life_gen += 1
+	var gen := _life_gen
+	get_tree().create_timer(0.2).timeout.connect(func() -> void:
+		if gen != _life_gen or _life_pending.is_empty():
+			return
+		var a2 := _aquatic()
+		if a2 != null:
+			a2.set_body_for_water_index(_idx, _life_pending)
+		_life_pending = {}
+		_refresh_life_note())
+
+
+func _on_life_default() -> void:
+	var aq := _aquatic()
+	if aq == null:
+		return
+	aq.set_default("still", _life_rec())
+	aq.clear_body_for_water_index(_idx)
+	_refresh_life_rows()
+
+
+func _on_life_clear() -> void:
+	var aq := _aquatic()
+	if aq == null:
+		return
+	aq.clear_body_for_water_index(_idx)
+	_refresh_life_rows()
 
 
 func _on_delete() -> void:

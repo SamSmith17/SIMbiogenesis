@@ -111,6 +111,8 @@ void fragment() {
 	WlSurface s;
 	s.world_pos = v_world_pos;
 	s.view_dir = normalize(CAMERA_POSITION_WORLD - v_world_pos);
+	// A stream strip is running water; a basin (no strip) is a still pond.
+	wl_set_life(s, use_strip, speed_ms, (1.0 - lat) * 2.0);
 	float lost_w = 0.0;
 	float lost_f = 0.0;
 	// How much of the surface the current shapes (0 in a still basin).
