@@ -55,7 +55,7 @@ const DESIGNER_IDS := {
 	"building_designer": "building", "pallet_rack": "pallet_rack", "flatpack": "flatpack",
 	"domelab": "domelab", "toroidlab": "toroidlab", "linkage_lab": "linkage", "pvlab": "pvlab",
 	"csplab": "csplab", "batterylab": "batterylab", "ctrllab": "ctrllab", "netlab": "netlab",
-	"displaylab": "displaylab", "farmbotlab": "farmbotlab", "windlab": "windlab", "peltonlab": "peltonlab", "gantrylab": "gantrylab",
+	"displaylab": "displaylab", "farmbotlab": "farmbotlab", "vinelab": "vinelab", "windlab": "windlab", "peltonlab": "peltonlab", "gantrylab": "gantrylab",
 	"tclab": "tclab", "esplab": "esplab", "greenhouse": "greenhouse", "earthship": "earthship",
 	"intermodal": "intermodal", "vehiclelab": "vehiclelab",
 }
@@ -328,6 +328,8 @@ func _populate() -> void:
 			"TVs, monitors and projectors from their spec sheets: what a projector rig lights on a sphere, the picture a throw gives, a screen glowing at night.", "displaylab_display", "monitor"),
 		_designer("farmbotlab", "GrowBots",
 			"A gantry robot on a raised bed of any size: crop mix, packing, its day move by move, labour saved vs cost.", "farmbot", "sprout"),
+		_designer("vinelab", "Vining crops",
+			"Gourd tunnels, hop yards, vineyard rows, bean teepees, or a vine up a shed: the crop, the structure, its season and its harvest.", "vine_trellis", "sprout"),
 		_designer("windlab", "Wind turbines",
 			"Seven rotor types, generator matching, power curve, cut and print files.", "windlab_turbine", "wind"),
 		_designer("peltonlab", "Pelton wheels",
@@ -843,6 +845,10 @@ func _activate(e: Dictionary, force_place: bool) -> void:
 				main_nl.call("open_netlab", {})
 			else:
 				_status.text = "The Network Designer needs a world."
+		"vinelab":
+			var tree_vl := get_tree()
+			close()
+			DesignerRegistry.open("vinelab", tree_vl, {})
 		"displaylab":
 			var main_dl := get_tree().current_scene if get_tree() != null else null
 			if main_dl != null and main_dl.has_method("open_displaylab"):

@@ -23294,6 +23294,68 @@ estimates). Placed through `_on_lib_place_model_requested` with record kind "cul
 - Not built: algae following nutrients or temperature in the sim (it is a look the player sets), algae on flowing
   water by default, the culture's own water in the trays reading the pond map, a mat's own collision or shadow.
 
+## Vining crops on trellises (vegetation/vines/, 2026-12-13)
+
+Plan: `plans/VINE_CROPS_PLAN.md`. Library plant presets Gourd Tunnel, Hop Yard Row, Grape Row, Kiwi Pergola, Bean
+Teepee, Pea Fence, Cucumber A-frame, Squash Patch, Pumpkin Patch place a `vine_trellis` prop (`VineTrellis.MODEL_ID`,
+record key `trellis_spec` {crop, form, sizes, seed, plant_abs_h}, record kind `vine_trellis`) with a bound graph
+plant node (growth is the plant node's model; the vines are look only).
+- `VineCrops`: 11 crops (hops, grape, kiwi, bottle gourd, luffa, tromboncino, cucumber, squash, pumpkin, pole bean,
+  pea): habit twine | tendril | sprawl, twist direction (hops clockwise from above, Darwin 1875), leaf / fruit shapes,
+  the forms each may grow on. `season_f(id, age_days, doy, lat)`: annuals by age in their cycle, perennials (grape,
+  kiwi, hops crown) by the calendar from bud break, the south half a year on; < 0 not planted, > 1 dormant.
+- `TrellisForms`: tunnel, a_frame, panel, pea_fence, hop_yard, vineyard (VSP), pergola, teepee, ground, climb;
+  `resolve`, `surfaces` (a profile in (z, y) swept along x, with which side fruit hangs), `members` (the drawn
+  structure). `climb` has no structure: up a face at z = 0 (the vine on +z) height_m, then width_m back over the top
+  (0 = none). Every climbing crop lists it; pumpkins do not climb.
+- `VineGrower.build(spec)` -> {mesh, structure, stats}: paths first (`plan`, plain Arrays while planning: a packed
+  array read out of a Dictionary is a copy), then stems, leaves, tendrils, flowers and fruit dressed as ONE mesh of
+  the vine fully grown. Fruit hangs under gravity through a tunnel's roof; one is only set where its length clears
+  the ground (`_fruit_allowed`). Fruit lathes have smooth normals (`Kit.tri_n`).
+- `vine.gdshader` grows that mesh through the season from vertex data (UV.x part, UV.y seed / ripe share, UV2.x and
+  CUSTOM0.w the grow window, CUSTOM0.xyz the pivot): stems and leaves by extension share, fruit swells and ripens,
+  flowers in their window, leaves yellow and (perennials) drop, the woody frame stays through winter. It takes the
+  vegetation sky fill (`veg_lighting.gdshaderinc`), or a pergola seen from below is black at the world's ~0 ambient.
+- `VineTrellis` (the ModelRoot) caches built geometry by spec key (12), reads the clock twice a second, and
+  `set_fixed_f(f)` holds a season for checks. The vines skip prop collision; the structure collides.
+  - Two meshes: "Vines" to `NEAR_M` 32 m, "VinesFar" (`VineGrower.build(spec, FAR_DETAIL 0.34)`: every third leaf
+    a little bigger, no tendrils or flowers, half the pods and cones, thinner stems; the same random draws, so it
+    matches) from there to 160 m. A far mesh is 30–55 % of the near one's triangles (`tools/diag/vine_tri_probe.gd`).
+  - Wind: `vine.gdshader` reads the vegetation wind (`veg_wind_look.gdshaderinc`, `wind_speed_ms`, `gust_intensity`,
+    `wind_direction`); leaves and flowers turn about their stalk downwind, edge-on in a gale; fruit swings as a
+    pendulum. The material is registered with `VegetationWindDriver` (VINE_SHADER in its path list), which pushes
+    the world's wind at 4 Hz. A studio sets the wind through the driver's `set_override` (it overwrites a hand-set
+    uniform); `set_wind` for anything off the driver.
+- Harvest: `VineCrops.YIELD_KG` per vine (estimates, sources in the file), `harvest_window` (season shares, ripe to
+  the end of picking), `harvest_kg_h` = the season's yield spread evenly over the window. `VineGrower.vine_count` /
+  `season_yield_kg(spec)`. The placed node carries `vine_yield_kg`; `ResourceFlowEngine._process_plant` takes a food
+  plant with it off the bed's light model: food = that rate × nutrients × modifiers × establishment, `vine_season`
+  stamped, "growing" / "picked" / "dormant" outside the window, and it drinks and feeds all season.
+- **Vining crops designer** (`scenes/ui/vinelab_modal.gd`, `DesignerRegistry` row `vinelab`, record key
+  `trellis_spec`, cat food; library `user://vinelab_library.json` via `VineTrellis.load_library / save_to_library /
+  forget`). Built-ins are the nine vine plant presets (aliases of their labels). Crop, grown on (only the crop's
+  forms), length / width / height / spacing / variation, a season slider (`season`), tiles (vines, harvest,
+  picking days, footprint, leaves, triangles); Save design, Place in world (the library placement path), Apply to
+  a placed one (`apply_to_node` keeps the plant node in step; same crop keeps its planting hour).
+  `VineTrellis.graph_preset(spec)` = the crop's plant preset (same form when there is one) with this spec and bed.
+- **Vines on placed things**: the prop editor's "Plant a vine on it…" (`plant_vine`, anything not a plant, vehicle,
+  crate or trellis) opens the designer with `host_prop_id`: `host_face` measures the host's model in its own frame,
+  takes the face nearest the camera ({pos at its foot, yaw out of it, length, height, depth}), form climb.
+  `plant_on_host` places it through `_on_lib_place_model_requested(preset, "", pos, false, yaw)` (now takes a yaw
+  and returns the prop id) and mounts it on the host owned (`PlacedPropHosts.attach`): it moves and goes with it.
+- Hooks: ModelCatalog entry + instantiate, `PlacedPropRuntime.model_extras` / `configure_from_record` / packed spec,
+  the placement ghost's extras, `SystemGraphView._on_lib_place_model_requested` (kind vine_trellis, no grow bed spec),
+  PackedSpec fallback `vine_trellis`.
+- Not built: vines on OSM buildings (map buildings have no prop to mount on), a vine choosing a face other than
+  the one nearest the camera, harvest as visible picking (the fruit stays on the drawn vine), pruning.
+- Gates: `Godot.exe.exe --headless --path . --script vegetation/vines/vine_selftest.gd` (506),
+  `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/food_vine_look_check.gd -Label food_vine -Timeout 900`,
+  `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/vine_designer_check.gd -Label vine_designer -Timeout 900`
+  (real clicks: Plant a vine on a container, Plant it, the vine following a move, Edit + Apply, harvest into a
+  food store; also at 720),
+  studio sheet `tools/diag/vine_look_diag.gd` (WINDOWED, APPDATA at a scratch folder; `--only=crop:form,...`
+  `--view=side|inside|close` `--f=` `--wind=` `--length= --width= --height=`; a climb draws a shed behind it).
+
 ## Known pre-existing runtime errors (not regressions)
 
 List re-verified + pruned 2026-08-11: both boot-time "Node not found" errors

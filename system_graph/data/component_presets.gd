@@ -2713,6 +2713,132 @@ const PLANTS: Array = [
 			"daily_note": "Seven film bags of Chlorella hung on a frame and bubbled with air: the cheapest closed reactor. The film clouds over and the bags are changed every few months.",
 		},
 	},
+	# Vining crops on a trellis (VineTrellis, record key trellis_spec). The
+	# area is the bed under the structure; growth uses the Garden Plot's light
+	# use efficiency, water and nutrient rates (estimates). food_fraction is
+	# the edible share of the dry matter (estimates; hops are a flavouring).
+	{
+		"type": "plant", "label": "Gourd Tunnel", "icon": "🥒",
+		"width": 160.0, "height": 130.0,
+		"specs": {
+			"name": "Gourd Tunnel", "area_m2": 9.6, "use_soi_area": false,
+			"lue_g_per_mj": 2.0, "water_l_per_kg": 50.0, "nutrient_kg_per_kg": 0.02,
+			"sunlight_factor": 1.0, "cost": 150.0,
+			"food_fraction": 0.50,
+			"vine_crop": "bottle_gourd",
+			"model_id": "vine_trellis",
+			"trellis_spec": {"crop": "bottle_gourd", "form": "tunnel"},
+		},
+	},
+	{
+		"type": "plant", "label": "Hop Yard Row", "icon": "🌿",
+		"width": 160.0, "height": 130.0,
+		"specs": {
+			"name": "Hop Yard Row", "area_m2": 6.0, "use_soi_area": false,
+			"lue_g_per_mj": 2.0, "water_l_per_kg": 50.0,
+			# Per kg of cones: the bines are 85 % of the crop, so the uptake is
+			# high. ~150 kg N and ~150 kg K/ha for 1.5-2 t of dry cones/ha
+			# (hop fertiliser guides, est).
+			"nutrient_kg_per_kg": 0.172,
+			"npk_demand": {"N": 0.08, "P": 0.012, "K": 0.08},
+			"sunlight_factor": 1.0, "cost": 150.0,
+			"food_fraction": 0.15,
+			"vine_crop": "hops",
+			"model_id": "vine_trellis",
+			"trellis_spec": {"crop": "hops", "form": "hop_yard"},
+		},
+	},
+	{
+		"type": "plant", "label": "Grape Row", "icon": "🍇",
+		"width": 160.0, "height": 130.0,
+		"specs": {
+			"name": "Grape Row", "area_m2": 7.2, "use_soi_area": false,
+			"lue_g_per_mj": 2.0, "water_l_per_kg": 50.0, "nutrient_kg_per_kg": 0.02,
+			"sunlight_factor": 1.0, "cost": 150.0,
+			"food_fraction": 0.60,
+			"vine_crop": "grape",
+			"model_id": "vine_trellis",
+			"trellis_spec": {"crop": "grape", "form": "vineyard"},
+		},
+	},
+	{
+		"type": "plant", "label": "Kiwi Pergola", "icon": "🥝",
+		"width": 160.0, "height": 130.0,
+		"specs": {
+			"name": "Kiwi Pergola", "area_m2": 9.0, "use_soi_area": false,
+			"lue_g_per_mj": 2.0, "water_l_per_kg": 50.0, "nutrient_kg_per_kg": 0.02,
+			"sunlight_factor": 1.0, "cost": 150.0,
+			"food_fraction": 0.55,
+			"vine_crop": "kiwi",
+			"model_id": "vine_trellis",
+			"trellis_spec": {"crop": "kiwi", "form": "pergola"},
+		},
+	},
+	{
+		"type": "plant", "label": "Bean Teepee", "icon": "🫘",
+		"width": 160.0, "height": 130.0,
+		"specs": {
+			"name": "Bean Teepee", "area_m2": 2.0, "use_soi_area": false,
+			"lue_g_per_mj": 2.0, "water_l_per_kg": 50.0, "nutrient_kg_per_kg": 0.02,
+			"sunlight_factor": 1.0, "cost": 150.0,
+			"food_fraction": 0.45,
+			"vine_crop": "pole_bean",
+			"model_id": "vine_trellis",
+			"trellis_spec": {"crop": "pole_bean", "form": "teepee"},
+		},
+	},
+	{
+		"type": "plant", "label": "Pea Fence", "icon": "🫛",
+		"width": 160.0, "height": 130.0,
+		"specs": {
+			"name": "Pea Fence", "area_m2": 3.0, "use_soi_area": false,
+			"lue_g_per_mj": 2.0, "water_l_per_kg": 50.0, "nutrient_kg_per_kg": 0.02,
+			"sunlight_factor": 1.0, "cost": 150.0,
+			"food_fraction": 0.45,
+			"vine_crop": "pea",
+			"model_id": "vine_trellis",
+			"trellis_spec": {"crop": "pea", "form": "pea_fence"},
+		},
+	},
+	{
+		"type": "plant", "label": "Cucumber A-frame", "icon": "🥒",
+		"width": 160.0, "height": 130.0,
+		"specs": {
+			"name": "Cucumber A-frame", "area_m2": 3.6, "use_soi_area": false,
+			"lue_g_per_mj": 2.0, "water_l_per_kg": 50.0, "nutrient_kg_per_kg": 0.02,
+			"sunlight_factor": 1.0, "cost": 150.0,
+			"food_fraction": 0.50,
+			"vine_crop": "cucumber",
+			"model_id": "vine_trellis",
+			"trellis_spec": {"crop": "cucumber", "form": "a_frame"},
+		},
+	},
+	{
+		"type": "plant", "label": "Squash Patch", "icon": "🎃",
+		"width": 160.0, "height": 130.0,
+		"specs": {
+			"name": "Squash Patch", "area_m2": 9.0, "use_soi_area": false,
+			"lue_g_per_mj": 2.0, "water_l_per_kg": 50.0, "nutrient_kg_per_kg": 0.02,
+			"sunlight_factor": 1.0, "cost": 150.0,
+			"food_fraction": 0.50,
+			"vine_crop": "squash_vine",
+			"model_id": "vine_trellis",
+			"trellis_spec": {"crop": "squash_vine", "form": "ground"},
+		},
+	},
+	{
+		"type": "plant", "label": "Pumpkin Patch", "icon": "🎃",
+		"width": 160.0, "height": 130.0,
+		"specs": {
+			"name": "Pumpkin Patch", "area_m2": 12.0, "use_soi_area": false,
+			"lue_g_per_mj": 2.0, "water_l_per_kg": 50.0, "nutrient_kg_per_kg": 0.02,
+			"sunlight_factor": 1.0, "cost": 150.0,
+			"food_fraction": 0.50,
+			"vine_crop": "pumpkin",
+			"model_id": "vine_trellis",
+			"trellis_spec": {"crop": "pumpkin", "form": "ground"},
+		},
+	},
 ]
 
 # ---------------------------------------------------------------------------

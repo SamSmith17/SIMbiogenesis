@@ -237,6 +237,8 @@ static func instantiate(model_id: String, extras: Dictionary = {}) -> Node3D:
 	if model_id == GrowBed.MODEL_ID:
 		var bed_spec: Dictionary = extras.get("grow_bed_spec", extras) as Dictionary
 		return GrowBed.build_node(bed_spec)
+	if model_id == VineTrellis.MODEL_ID:
+		return VineTrellis.build_node(extras.get("trellis_spec", {}) as Dictionary)
 	if model_id == GeodesicDomeBuilder.MODEL_ID:
 		var dome_spec: Dictionary = extras.get("dome_spec", extras) as Dictionary
 		return GeodesicDomeBuilder.build_node(dome_spec)
@@ -916,6 +918,10 @@ static func _shipped_models() -> Array[Dictionary]:
 		{"id": "netlab_cabinet", "label": "Comms cabinet (designed)",
 			"procedural": true, "preserve_scale": true, "category": "tools"},
 		{"id": "farmbot", "label": "FarmBot bed (designed)",
+			"procedural": true, "preserve_scale": true, "category": "structures"},
+		# Vining crops on a trellis (VineTrellis; record key trellis_spec: the
+		# crop, the structure and the hour it was planted).
+		{"id": "vine_trellis", "label": "Vine trellis",
 			"procedural": true, "preserve_scale": true, "category": "structures"},
 		# Procedural tri-clamp process assemblies (TcBuilder): the tri-clamp
 		# designer's vessels and sanitary fittings as one prop (record key

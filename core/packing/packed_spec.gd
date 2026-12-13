@@ -272,6 +272,10 @@ const DYNAMIC_MODELS := {
 	# raised bed is built on site. An XL's boxes, estimated.
 	"farmbot": {"w_m": 1.6, "d_m": 0.6, "h_m": 0.45,
 		"mass_kg": 75.0, "form": "crate", "source": "estimated"},
+	# A vine trellis ships as its panels, posts and wire (VineTrellis.packed_spec
+	# for the record's trellis_spec); this fallback is a gourd tunnel's kit.
+	"vine_trellis": {"w_m": 4.9, "d_m": 1.3, "h_m": 0.3,
+		"mass_kg": 45.0, "form": "panel_stack", "source": "estimated"},
 	"windlab_turbine": {"w_m": 3.05, "d_m": 1.27, "h_m": 0.12,
 		"mass_kg": 10.0, "form": "crate", "source": "estimated"},
 	# A designed gantry packs as its extrusion bundle plus boxed parts; the

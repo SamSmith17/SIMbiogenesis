@@ -2263,6 +2263,10 @@ static func _build_ghost(main: Node, model_id: String) -> Node3D:
 			extras["grow_bed_spec"] = rec_extra2["grow_bed_spec"]
 		elif rec_extra2.has("plant_abs_h"):
 			extras["grow_bed_spec"] = {"plant_abs_h": rec_extra2["plant_abs_h"]}
+	elif model_id == VineTrellis.MODEL_ID:
+		var rec_extra_vt: Dictionary = _placement_prep.get("record_extra", {}) as Dictionary
+		if rec_extra_vt.has("trellis_spec"):
+			extras["trellis_spec"] = rec_extra_vt["trellis_spec"]
 	elif model_id == FlatpackBuilder.MODEL_ID:
 		var rec_extra_fp: Dictionary = _placement_prep.get("record_extra", {}) as Dictionary
 		if rec_extra_fp.has("flatpack_spec"):
@@ -2334,7 +2338,7 @@ static func _build_ghost(main: Node, model_id: String) -> Node3D:
 	# must build THAT design, not the builder's default (a concentrator's
 	# ghost was always the default dish).
 	var rec_extra_d: Dictionary = _placement_prep.get("record_extra", {}) as Dictionary
-	for dk in ["display_spec", "net_device_spec", "net_cabinet_spec", "battery_bank_spec", "controller_spec", "csplab_spec", "windlab_spec", "pelton_spec", "tc_spec", "esp_spec", "farmbot_spec", "earthship_spec", "building_spec", "greenhouse_spec", "light_rack_spec", "grow_bed_spec", "space_spec", "kitchen_spec", "shower_spec", "toilet_spec"]:
+	for dk in ["display_spec", "net_device_spec", "net_cabinet_spec", "battery_bank_spec", "controller_spec", "csplab_spec", "windlab_spec", "pelton_spec", "tc_spec", "esp_spec", "farmbot_spec", "earthship_spec", "building_spec", "greenhouse_spec", "light_rack_spec", "grow_bed_spec", "trellis_spec", "space_spec", "kitchen_spec", "shower_spec", "toilet_spec"]:
 		if rec_extra_d.has(dk) and not extras.has(dk):
 			extras[dk] = rec_extra_d[dk]
 	var model := ModelCatalog.instantiate(model_id, extras)

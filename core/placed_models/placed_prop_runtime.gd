@@ -147,6 +147,8 @@ static func _build_prop(rec: Dictionary, ground_y_at: Callable) -> PlacedProp:
 		return null
 	if model is GrowBed:
 		(model as GrowBed).configure_from_record(rec)
+	elif model is VineTrellis:
+		(model as VineTrellis).configure_from_record(rec)
 	var prop := PlacedProp.new()
 	prop.name = "PlacedProp_%s" % str(rec.get("id", "unknown"))
 	prop.prop_id = str(rec.get("id", ""))
@@ -173,6 +175,8 @@ static func _build_prop(rec: Dictionary, ground_y_at: Callable) -> PlacedProp:
 		prop.prompt = "Edit Pelton turbine (click) / Move (drag)"
 	elif model_id == GrowBed.MODEL_ID:
 		prop.prompt = "Edit grow bed (click) / Move (drag)"
+	elif model_id == VineTrellis.MODEL_ID:
+		prop.prompt = "Edit trellis (click) / Move (drag)"
 	elif model_id == MudBuildingStructureBuilder.MODEL_ID:
 		prop.prompt = "Inspect mud building · Move (drag)"
 	elif not PlacedVehicle.profile_for_model(model_id).is_empty():
@@ -345,6 +349,8 @@ static func packed_spec_for_record(rec: Dictionary) -> Dictionary:
 		var fp := FlatpackDesign.packed_spec(FlatpackDesign.solve(rec.get("flatpack_spec") as Dictionary))
 		if not fp.is_empty():
 			return fp
+	if str(rec.get("model_id", "")) == VineTrellis.MODEL_ID and rec.get("trellis_spec") is Dictionary:
+		return PackedSpec.normalize(VineTrellis.packed_spec(rec.get("trellis_spec") as Dictionary))
 	if str(rec.get("model_id", "")) == GrowBed.MODEL_ID and rec.get("grow_bed_spec") is Dictionary 			and (rec.get("grow_bed_spec") as Dictionary).has("layout"):
 		return PackedSpec.normalize(GrowBed.packed_spec(rec.get("grow_bed_spec") as Dictionary))
 	if rec.get("domelab_spec") is Dictionary:
@@ -1021,6 +1027,15 @@ static func model_extras(rec: Dictionary) -> Dictionary:
 		if not bed_spec.has("seed"):
 			bed_spec["seed"] = absi(hash(str(rec.get("id", "")))) % 100000
 		extras["grow_bed_spec"] = bed_spec
+	if model_id == VineTrellis.MODEL_ID:
+		var tr_spec: Dictionary = {}
+		if rec.has("trellis_spec"):
+			tr_spec = (rec.get("trellis_spec", {}) as Dictionary).duplicate(true)
+		if rec.has("plant_abs_h") and not tr_spec.has("plant_abs_h"):
+			tr_spec["plant_abs_h"] = rec.get("plant_abs_h")
+		if not tr_spec.has("seed"):
+			tr_spec["seed"] = absi(hash(str(rec.get("id", "")))) % 100000
+		extras["trellis_spec"] = tr_spec
 	if model_id == GeodesicDomeBuilder.MODEL_ID:
 		var dome_spec: Dictionary = {}
 		if rec.has("dome_spec"):

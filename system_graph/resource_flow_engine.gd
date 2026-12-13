@@ -2805,6 +2805,15 @@ func _process_plant(item: Dictionary, net_rates: Dictionary, dt_hours: float,
 	var rate := grown
 	if out_kind == "food":
 		rate *= food_frac   # the edible share of what grew
+	# A vine trellis: its season's harvest (VineGrower.season_yield_kg, from
+	# the vines on it) is picked evenly over the crop's picking window; water
+	# and nutrients still gate it as above.
+	var vine_f := -1.0
+	var is_vine := out_kind == "food" and specs.has("vine_yield_kg")
+	if is_vine:
+		vine_f = _vine_season(specs, abs_h)
+		rate = _vine_harvest_kg_h(specs, abs_h) * nutrient_factor * growth_mod * maxf(est, 0.0)
+		specs["vine_season"] = snappedf(vine_f, 0.01)
 	# The rest of a food crop (stalks, leaves, vines, roots) goes to a biomass
 	# store on residue_out when one is wired (compost, the digester), else it
 	# is left on the bed.
@@ -2827,9 +2836,12 @@ func _process_plant(item: Dictionary, net_rates: Dictionary, dt_hours: float,
 		var headroom: float = maxf(0.998 - lvl, 0.0) * cap
 		rate = minf(rate, headroom / dt_hours)
 
-	if rate <= 0.0 or potential <= 0.0:
+	var vine_growing := is_vine and vine_f >= 0.0 and vine_f <= 1.0
+	if (rate <= 0.0 and not vine_growing) or potential <= 0.0:
 		specs["biomass_kg_h"] = 0.0
 		specs["display_value"] = "0 kg/h" if ghi <= 1.0 else "idle"
+		if is_vine:
+			specs["display_value"] = VineCrops.harvest_note(str((specs.get("trellis_spec", {}) as Dictionary).get("crop", "")), vine_f)
 		_write_node_state(iid, specs, GraphNodeState.IDLE)
 		_model.update_item(iid, {"specs": specs})
 		return
@@ -2838,6 +2850,9 @@ func _process_plant(item: Dictionary, net_rates: Dictionary, dt_hours: float,
 	# share that is eaten (the rate is capped by the store's headroom above,
 	# so scale the whole plant by the same cap).
 	var whole := rate / food_frac if out_kind == "food" and food_frac > 0.0 else rate
+	if is_vine:
+		# A vine drinks and feeds while it grows, picked or not.
+		whole = grown if vine_growing else 0.0
 	var water_lph := PlantGrowthScript.water_demand_lph(
 			whole, PlantGrowthScript.water_l_per_kg_from_specs(specs))
 	var nut_kgph := 0.0
@@ -2889,6 +2904,9 @@ func _process_plant(item: Dictionary, net_rates: Dictionary, dt_hours: float,
 	specs["nutrient_kgph"] = nut_kgph
 	if rate >= 0.01:
 		specs["display_value"] = I18n.f("{rate} kg/h", {"rate": "%.2f" % rate})
+	elif is_vine and rate <= 0.0:
+		# Growing (or past picking) but nothing to pick yet: say which.
+		specs["display_value"] = VineCrops.harvest_note(str((specs.get("trellis_spec", {}) as Dictionary).get("crop", "")), vine_f)
 	else:
 		specs["display_value"] = "%.1f g/h" % (rate * 1000.0)
 	if nutrient_factor < NutrientMix.SHOW_BELOW and not str(specs.get("limiting_nutrient", "")).is_empty():
@@ -5327,6 +5345,37 @@ func _gap_tank(gid: String, handle: String, want_input: bool) -> String:
 ## no `establish_days` or no `planted_abs_h` (an established bed, every other
 ## machine), the share of the establishment period gone by, or -1.0 before
 ## the planting hour. A pure function of the clock, so it scrubs.
+## A vine trellis's harvest rate now (kg/h), by its crop's season at the
+## clock: an annual from its planting hour, a perennial by the calendar.
+func _vine_harvest_kg_h(specs: Dictionary, abs_h: float) -> float:
+	var a := _vine_args(specs, abs_h)
+	if a.is_empty():
+		return 0.0
+	return VineCrops.harvest_kg_h(str(a["crop"]), float(specs.get("vine_yield_kg", 0.0)),
+		float(a["age_d"]), float(a["doy"]), float(a["lat"]))
+
+
+func _vine_season(specs: Dictionary, abs_h: float) -> float:
+	var a := _vine_args(specs, abs_h)
+	if a.is_empty():
+		return -1.0
+	return VineCrops.season_f(str(a["crop"]), float(a["age_d"]), float(a["doy"]), float(a["lat"]))
+
+
+func _vine_args(specs: Dictionary, abs_h: float) -> Dictionary:
+	var ts: Dictionary = specs.get("trellis_spec", {}) as Dictionary
+	var crop := str(ts.get("crop", specs.get("vine_crop", "")))
+	if crop.is_empty():
+		return {}
+	var planted := float(ts.get("plant_abs_h", specs.get("planted_abs_h", 0.0)))
+	var lat := 45.0
+	if _host != null and _host.has_method("_get_scene_main_node"):
+		var mn: Node = _host.call("_get_scene_main_node")
+		if mn != null and mn.get("latitude") != null:
+			lat = float(mn.get("latitude"))
+	return {"crop": crop, "age_d": (abs_h - planted) / 24.0, "doy": _sim_doy(), "lat": lat}
+
+
 static func establish_factor(specs: Dictionary, abs_h: float) -> float:
 	var days := float(specs.get("establish_days", 0.0))
 	if days <= 0.0 or not specs.has("planted_abs_h"):

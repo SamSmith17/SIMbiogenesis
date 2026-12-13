@@ -17,6 +17,7 @@ const GRASS_SHADER := "res://vegetation/grass.gdshader"
 const IMPOSTOR_SHADER := "res://vegetation/veg_impostor.gdshader"
 ## Wheat, barley and rye on a field polygon (F-054 slice 8a).
 const CEREAL_SHADER := "res://vegetation/cereal_field.gdshader"
+const VINE_SHADER := "res://vegetation/vines/vine.gdshader"
 
 var _materials: Array[ShaderMaterial] = []
 var _accum := 0.0
@@ -113,7 +114,8 @@ func register_material(mat: Material) -> void:
 	var path := sm.shader.resource_path
 	if path != FOLIAGE_SHADER and path != LEAF_CANOPY_SHADER \
 			and path != BARK_SHADER and path != GRASS_SHADER \
-			and path != IMPOSTOR_SHADER and path != CEREAL_SHADER:
+			and path != IMPOSTOR_SHADER and path != CEREAL_SHADER \
+			and path != VINE_SHADER:
 		return
 	_materials.append(sm)
 

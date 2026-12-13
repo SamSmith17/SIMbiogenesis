@@ -6898,7 +6898,7 @@ func _on_lib_custom_component_created(preset: Dictionary) -> void:
 ## `existing_item_id` (inspector "Place in 3D"): bind the already-on-canvas node
 ## instead of minting a duplicate unconnected twin.
 func _on_lib_place_model_requested(preset: Dictionary, existing_item_id: String = "",
-		at_world: Vector3 = Vector3.INF, no_graph_node: bool = false) -> void:
+		at_world: Vector3 = Vector3.INF, no_graph_node: bool = false, at_yaw_deg: float = 0.0) -> String:
 	var specs: Dictionary = (preset.get("specs", {}) as Dictionary).duplicate(true)
 	var ptype_early := str(preset.get("type", "wind"))
 	var model_id_early := str(specs.get("model_id", ""))
@@ -6910,7 +6910,7 @@ func _on_lib_place_model_requested(preset: Dictionary, existing_item_id: String 
 	var allow_component_bind := not existing_item_id.is_empty() and not model_id_early.is_empty()
 	if is_component_preset and not allow_component_bind:
 		_show_toast("Components can't be placed as a single 3D prop")
-		return
+		return ""
 	var model_id := model_id_early
 	# F: any preset without a bespoke GLB places a procedural gray-box
 	# placeholder sized from its footprint (fallback 1 m cube).
@@ -6923,7 +6923,7 @@ func _on_lib_place_model_requested(preset: Dictionary, existing_item_id: String 
 		specs["model_id"] = model_id
 	var main := _get_scene_main_node()
 	if main == null:
-		return
+		return ""
 	# Carry everything PlacedPropService needs to (a) tag the placed prop for the
 	# spin animation and (b) create + bind the 2D node once the player confirms.
 	var dims := ComponentPresets.spawn_dimensions(preset)
@@ -6997,6 +6997,20 @@ func _on_lib_place_model_requested(preset: Dictionary, existing_item_id: String 
 		# graph node's (PbrRuntime colours it), not a grow bed's crops.
 		record_extra["kind"] = "culture"
 		record_extra.erase("grow_bed_spec")
+	if model_id == VineTrellis.MODEL_ID:
+		# A vine trellis carries its crop, structure and planting hour (the
+		# vines grow through their season from it), not a grow bed's spec.
+		record_extra["kind"] = "vine_trellis"
+		record_extra.erase("grow_bed_spec")
+		var tspec: Dictionary = (specs.get("trellis_spec", {}) as Dictionary).duplicate(true)
+		if main.has_method("get_absolute_hours"):
+			tspec["plant_abs_h"] = float(main.call("get_absolute_hours"))
+			record_extra["plant_abs_h"] = tspec["plant_abs_h"]
+		record_extra["trellis_spec"] = tspec
+		# The node's harvest comes from the vines on the trellis (the flow
+		# engine spreads it over the picking window), not the bed's light model.
+		specs["trellis_spec"] = tspec.duplicate(true)
+		specs["vine_yield_kg"] = snappedf(VineGrower.season_yield_kg(tspec), 0.01)
 	if model_id == CspLabBuilder.MODEL_ID:
 		# A designed concentrator carries its design; CspLabRuntime turns it
 		# to the sun.
@@ -7051,18 +7065,18 @@ func _on_lib_place_model_requested(preset: Dictionary, existing_item_id: String 
 	# `at_world` (the lens "Place it here"): commit straight at that ground
 	# point through the ghost's own commit — the graph stays open.
 	if is_finite(at_world.x):
-		var pid := PlacedPropService.place_prepped_at(main, model_id, prep, at_world.x, at_world.z)
+		var pid := PlacedPropService.place_prepped_at(main, model_id, prep, at_world.x, at_world.z, at_yaw_deg)
 		if pid.is_empty():
 			_show_toast("Could not place it there")
-			return
+			return ""
 		var mgr_p := _get_conduit_manager()
 		if mgr_p != null and mgr_p.has_method("sync_all"):
 			mgr_p.call("sync_all")
-		return
+		return pid
 	var r: Dictionary = PlacedPropService.begin_placement(main, model_id, prep)
 	if not bool(r.get("ok", false)):
 		_show_toast("Could not start placement")
-		return
+		return ""
 	# Close the graph so the player can aim + click in the 3D world, restoring the
 	# gameplay/survival state the graph paused on open.
 	visible = false
@@ -7081,6 +7095,7 @@ func _on_lib_place_model_requested(preset: Dictionary, existing_item_id: String 
 		var ppui := main.get_node_or_null("UILayer/PlacedPropsUI")
 		if ppui != null and ppui.has_method("notify_bundle_imported"):
 			ppui.call("notify_bundle_imported", r)
+	return ""
 
 
 ## Record keys a preset's specs may carry for its model (DesignerRegistry's
@@ -7094,7 +7109,7 @@ static func _record_design_keys() -> Array:
 	for k in ["bin_spec", "kitchen_spec", "shower_spec", "toilet_spec", "tank_spec"]:
 		out.append(k)
 	# Already written above with their own conversions.
-	for k in ["gantry_spec", "windlab_spec", "farmbot_spec", "csplab_spec", "pelton_spec", "grow_bed_spec"]:
+	for k in ["gantry_spec", "windlab_spec", "farmbot_spec", "csplab_spec", "pelton_spec", "grow_bed_spec", "trellis_spec"]:
 		out.erase(k)
 	return out
 

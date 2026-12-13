@@ -50,6 +50,8 @@ const DESIGNERS: Array = [
 		"model": "netlab_device", "kind": "node", "cat": "network", "group": "Network devices"},
 	{"id": "displaylab", "label": "Screens and projectors", "icon": "monitor", "emoji": "📺", "key": "display_spec",
 		"model": "displaylab_display", "kind": "node", "cat": "loads", "group": "Screens and projectors"},
+	{"id": "vinelab", "label": "Vining crops", "icon": "sprout", "emoji": "🍇", "key": "trellis_spec",
+		"model": "vine_trellis", "kind": "node", "cat": "food", "group": "Vining crops"},
 	{"id": "farmbotlab", "label": "GrowBots", "icon": "sprout", "emoji": "🤖", "key": "farmbot_spec",
 		"model": "farmbot", "kind": "node", "cat": "food", "group": "GrowBots"},
 	{"id": "greenhouse", "label": "Greenhouses", "icon": "sprout", "emoji": "🏡", "key": "greenhouse_spec",
@@ -84,7 +86,7 @@ const LIBRARY_FILES: Array[String] = [
 	"user://greenhouselab_library.json", "user://peltonlab_library.json", "user://pvlab_library.json",
 	"user://tclab_library.json", "user://toroidlab_library.json", "user://vehiclelab_library.json",
 	"user://windlab_library.json", "user://intermodal_units.json", "user://spaces_library.json",
-	"user://pallet_rack_library.json", "user://displaylab_library.json",
+	"user://pallet_rack_library.json", "user://displaylab_library.json", "user://vinelab_library.json",
 ]
 
 const LINKAGE_DIR := "res://core/linkage/presets/"
@@ -183,6 +185,18 @@ static func builtins(id: String) -> Array:
 				out.append({"id": str(dr["id"]), "label": str(dr["name"]),
 					"blurb": "%s · %s W (estimated)" % [str(dr.get("group", "")), UiText.thousands(roundi(float(dspec.get("sheet_w", 0.0))))],
 					"spec": dspec, "alias": str(dr.get("alias", ""))})
+		"vinelab":
+			# The library's vining-crop plant presets: each is a design here.
+			for p in ComponentPresets.PLANTS:
+				var vp: Dictionary = (p as Dictionary).get("specs", {}) as Dictionary
+				if not vp.has("vine_crop") or not (vp.get("trellis_spec") is Dictionary):
+					continue
+				var vts: Dictionary = vp["trellis_spec"]
+				var vlbl := str((p as Dictionary).get("label", ""))
+				out.append({"id": "%s_%s" % [str(vts.get("crop", "")), str(vts.get("form", ""))], "label": vlbl,
+					"blurb": "%s on a %s" % [VineCrops.label(str(vts.get("crop", ""))),
+						str(TrellisForms.LABELS.get(str(vts.get("form", "")), "")).to_lower()],
+					"spec": vts.duplicate(true), "alias": vlbl})
 		"farmbotlab":
 			var fb: Dictionary = FarmBotPresets.builtins()
 			for k in fb:
@@ -268,6 +282,12 @@ static func library(id: String) -> Array:
 					var dd: Dictionary = de
 					out.append({"id": str(dd.get("id", "")), "label": str(dd.get("name", dd.get("id", ""))),
 						"blurb": "", "spec": DisplaySpec.resolve(dd["spec"] as Dictionary)})
+			return out
+		"vinelab":
+			for ve in VineTrellis.load_library():
+				var vd: Dictionary = ve
+				out.append({"id": str(vd.get("id", "")), "label": str(vd.get("name", vd.get("id", ""))),
+					"blurb": "", "spec": vd.get("spec", {})})
 			return out
 		"farmbotlab":
 			raw = FarmBotPresets.load_library()
@@ -403,6 +423,11 @@ static func graph_preset(id: String, entry: Dictionary) -> Dictionary:
 			p = {"type": "appliance", "specs": {"name": str(ds.get("name", label)),
 				"avg_watts": DisplaySpec.watts_at(ds, br), "max_watts": DisplaySpec.watts_at(ds, 1.0),
 				"display_spec": ds, "requested_state": "on", "current_state": "on"}}
+		"vinelab":
+			var vsp := spec.duplicate(true)
+			if not label.is_empty():
+				vsp["name"] = label
+			p = VineTrellis.graph_preset(vsp)
 		"netlab":
 			p = NetGraph.preset(str(entry.get("id", "")))
 			if not p.is_empty():
@@ -474,7 +499,7 @@ const MODALS := {
 	"farmbotlab_modal.gd": "farmbotlab", "flatpack_designer_modal.gd": "flatpack",
 	"gantrylab_modal.gd": "gantrylab", "greenhouselab_modal.gd": "greenhouse",
 	"intermodal_unit_modal.gd": "intermodal", "netlab_modal.gd": "netlab",
-		"displaylab_modal.gd": "displaylab",
+		"displaylab_modal.gd": "displaylab", "vinelab_modal.gd": "vinelab",
 	"pallet_rack_builder_modal.gd": "pallet_rack", "peltonlab_modal.gd": "peltonlab",
 	"pvlab_modal.gd": "pvlab", "shower_house_modal.gd": "spaces", "spaces_modal.gd": "spaces",
 	"tclab_modal.gd": "tclab", "toroidlab_modal.gd": "toroidlab", "vehiclelab_modal.gd": "vehiclelab",
@@ -594,6 +619,9 @@ static func open(id: String, tree: SceneTree, ctx: Dictionary = {}) -> String:
 			return ""
 		"earthship":
 			load("res://scenes/ui/earthshiplab_modal.gd").call("open", tree, ctx)
+			return ""
+		"vinelab":
+			load("res://scenes/ui/vinelab_modal.gd").call("open", tree, ctx)
 			return ""
 		"spaces":
 			var opts := ctx.duplicate()

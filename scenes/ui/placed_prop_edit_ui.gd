@@ -949,6 +949,13 @@ func _rebuild_dynamic_sections() -> void:
 		var eb := _button(I18n.f("Edit in {designer}…", {"designer": str(dinfo.get("label", did))}),
 			"Open its designer on this one. Apply rebuilds it here.", _model_btns, _on_open_designer)
 		eb.name = "edit_in_designer"
+	# Grow a vine up this thing (a shed, a fence, a container). Not on a vine,
+	# a plant, a vehicle or a crate.
+	if mid != VineTrellis.MODEL_ID and not bool(_rec.get("packed", false)) and not VehicleBuilder.handles(mid) \
+			and str(_rec.get("kind", "")) not in ["grow_bed", "vine_trellis"] and not prop_is_vine_host_blocked(mid):
+		var vb := _button("Plant a vine on it…", "Grow a vining crop up its face (and over its top). It moves with it.",
+			_model_btns, _on_plant_vine)
+		vb.name = "plant_vine"
 	if _rec.get("building_spec") is Dictionary and HouseSync.has_plan(_rec["building_spec"] as Dictionary):
 		# F-043: the Sims views on the house where it stands (not saved).
 		var hv := HouseView.of(prop) if prop != null else null
@@ -1843,6 +1850,19 @@ func _on_earthship() -> void:
 	close()
 	load("res://scenes/ui/earthshiplab_modal.gd").call("open", tree,
 		{"spec": spec if spec is Dictionary else {}, "prop_id": pid})
+
+
+## Plants and trees do not get a vine grown on them from here.
+func prop_is_vine_host_blocked(mid: String) -> bool:
+	var cat := str(ModelCatalog.find(mid).get("category", ""))
+	return cat in ["plants", "vegetation", "trees"]
+
+
+func _on_plant_vine() -> void:
+	var pid := _prop_id
+	var tree := get_tree()
+	close()
+	DesignerRegistry.open("vinelab", tree, {"host_prop_id": pid})
 
 
 func _on_shower_house() -> void:
