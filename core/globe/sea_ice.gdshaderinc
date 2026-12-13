@@ -36,6 +36,9 @@ const float SI_MIN = 0.15;
 // (GlobeSeaIce.FADE_NEAR / FADE_FAR).
 const float SI_FADE_FAR = 0.03;
 const float SI_FADE_NEAR = 0.012;
+// The ice fades out as the ocean share of the four cells round a point falls
+// under this (GlobeSeaIce.SHORE_SHARE).
+const float SI_SHORE = 0.35;
 
 uniform bool has_ice = false;
 uniform sampler2D ice_north : filter_nearest, repeat_disable;
@@ -98,7 +101,11 @@ float sea_ice_conc(sampler2D t, vec3 n, bool north) {
 			wsum += wt;
 		}
 	}
-	return wsum > 1e-4 ? clamp(sum / wsum * ice_step / 100.0, 0.0, 1.0) : 0.0;
+	// Fade out over the last part of the way to land (wsum = the bilinear share
+	// of ocean round the point): averaging the ocean cells alone kept full ice
+	// right up to a grid line next to land and then dropped it, which drew the
+	// coasts as 25 km saw teeth.
+	return wsum > 1e-4 ? clamp(sum / wsum * ice_step / 100.0, 0.0, 1.0) * smoothstep(0.0, SI_SHORE, wsum) : 0.0;
 }
 
 // The concentration under a unit direction on the globe, either pole.

@@ -149,7 +149,7 @@ func run(main: Node, harness: Node) -> Dictionary:
 		"the uploaded north image is three 304 x 448 grids")
 	var pole_mar := _uploaded(gm, 0, 89.5, 0.0)
 	_ok(pole_mar >= 0.9, "from the uploaded image: the north pole is >= 90 % in March", "%.2f" % pole_mar)
-	var sib_mar := _uploaded(gm, 0, 75.0, 150.0)
+	var sib_mar := _uploaded(gm, 0, 76.5, 160.0)
 	var edge_mar := _edge_lat(gm, 35.0, 72.0)
 	_ok(is_nan(_uploaded(gm, 0, 72.0, -40.0)), "Greenland is empty in the uploaded image (land is masked)")
 	gm.globe.look_at_point(80.0, 150.0, 1.35)
@@ -174,8 +174,8 @@ func run(main: Node, harness: Node) -> Dictionary:
 	_ok(gm.globe.sea_ice_key() == "2012-08|2012-09", "15 September 2012 holds the Aug | Sep pair", gm.globe.sea_ice_key())
 	_ok(absf(gm.globe.sea_ice_weight() - float(GlobeSeaIce.month_pair(_jd[0]).w)) < 0.05,
 		"and its weight is 0.97 +- 0.05", "%.3f" % gm.globe.sea_ice_weight())
-	var sib_sep := _uploaded(gm, 0, 75.0, 150.0)
-	_ok(sib_mar - sib_sep >= 0.6, "(75 N, 150 E) holds at least 60 points less ice in September than in March",
+	var sib_sep := _uploaded(gm, 0, 76.5, 160.0)
+	_ok(sib_mar - sib_sep >= 0.6, "(76.5 N, 160 E, open East Siberian Sea) holds at least 60 points less ice in September than in March",
 		"%.2f -> %.2f" % [sib_mar, sib_sep])
 	var edge_sep := _edge_lat(gm, 35.0, 72.0)
 	_ok(edge_sep - edge_mar >= 3.0, "the Barents edge along 35 E is >= 3 degrees further north in September",

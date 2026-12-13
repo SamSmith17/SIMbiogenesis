@@ -126,34 +126,51 @@ void fragment() {
 	// photo), below about 30 degrees skipped. Before the drapes, so a world's
 	// photo still wins inside its box, and before the lighting, so polar night
 	// darkens it.
+	// ice_d = what the ice added to the ground colour (kept so a data layer
+	// that covers the sea can take it back out, below). The edge is a ramp
+	// round SI_MIN, not a cut: a hard 15 % cut drew the 25 km cells as stairs.
+	vec3 ice_d = vec3(0.0);
+	float ice_w = 0.0;
 	if (has_ice && abs(n.y) > 0.5) {
 		float ice_c = sea_ice_amount(n);
-		float ice_w = ice_c * step(SI_MIN, ice_c) * smoothstep(SI_FADE_NEAR, SI_FADE_FAR, cam_d_drape);
-		day = mix(day, ice_color, ice_w);
+		ice_w = ice_c * smoothstep(SI_MIN * 0.4, SI_MIN * 1.6, ice_c)
+			* smoothstep(SI_FADE_NEAR, SI_FADE_FAR, cam_d_drape);
+		ice_d = (ice_color - day) * ice_w;
+		day += ice_d;
 	}
 	if (has_d0) {
 		vec2 uv0 = drape_uv(n, d0_c, d0_k, d0_box);
 		vec3 c0 = texture(d0_tex, clamp(uv0, 0.0, 1.0)).rgb;
-		day = mix(day, c0, drape_w(uv0) * smoothstep(0.032, 0.012, cam_d_drape));
+		float w0 = drape_w(uv0) * smoothstep(0.032, 0.012, cam_d_drape);
+		day = mix(day, c0, w0);
+		ice_d *= 1.0 - w0;
 	}
 	if (has_d1) {
 		vec2 uv1 = drape_uv(n, d1_c, d1_k, d1_box);
 		vec3 c1 = texture(d1_tex, clamp(uv1, 0.0, 1.0)).rgb;
-		day = mix(day, c1, drape_w(uv1) * smoothstep(0.012, 0.0045, cam_d_drape));
+		float w1 = drape_w(uv1) * smoothstep(0.012, 0.0045, cam_d_drape);
+		day = mix(day, c1, w1);
+		ice_d *= 1.0 - w1;
 	}
 	float ndl = dot(n, normalize(sun_dir));
 	float lit = smoothstep(-0.14, 0.20, ndl);
 	// The polar photo has no city lights. Without a higher floor it vanishes
 	// in the polar night and the cap reads as a hole.
-	float amb = (solid && has_cap) ? 0.10 : ambient;
-	vec3 col = day * mix(amb, 1.0, lit) * (0.84 + 0.16 * clamp(ndl * 2.0, 0.0, 1.0));
+	// (Not under the ice: the floor made the white ice glow as a disc in the
+	// polar night.)
+	float amb = (solid && has_cap) ? mix(0.10, ambient, ice_w) : ambient;
+	// The ground colour is lit by one factor (lgt) plus a warm terminator
+	// band; ice_col is the ice's share of the result, by the same light.
+	vec3 lgt = vec3(mix(amb, 1.0, lit) * (0.84 + 0.16 * clamp(ndl * 2.0, 0.0, 1.0)));
 	if (has_cloud_shadow) {
 		vec4 cs = globe_eq_sample(cloud_tex, n);
 		float cover = smoothstep(gray_lo, gray_hi, cs.r) * cs.a;
-		col *= 1.0 - 0.5 * cover * lit * smoothstep(0.004, 0.02, length(CAMERA_POSITION_WORLD - w_pos));
+		lgt *= 1.0 - 0.5 * cover * lit * smoothstep(0.004, 0.02, length(CAMERA_POSITION_WORLD - w_pos));
 	}
 	float tw = exp(-(ndl / 0.07) * (ndl / 0.07));
-	col += day * vec3(0.32, 0.11, 0.02) * tw * 0.6;
+	lgt += vec3(0.32, 0.11, 0.02) * tw * 0.6;
+	vec3 col = day * lgt;
+	vec3 ice_col = ice_d * lgt;
 	if (has_night && !solid) {
 		vec3 nl = texture(night_tex, night_rect.xy + UV * night_rect.zw).rgb;
 		float dark = 1.0 - smoothstep(-0.16, 0.03, ndl);
@@ -216,7 +233,12 @@ void fragment() {
 		// The data is coarse: it fades out as the camera comes down to where
 		// the photo says more than the colour.
 		float cam_d = length(CAMERA_POSITION_WORLD - w_pos);
-		float a = overlay_alpha * flood * smoothstep(0.25, 0.6, ov.g) * smoothstep(overlay_fade_near, overlay_fade_far, cam_d);
+		float cover = flood * smoothstep(0.25, 0.6, ov.g) * smoothstep(overlay_fade_near, overlay_fade_far, cam_d);
+		float a = overlay_alpha * cover;
+		// A layer that covers the sea (temperature, wind power) shows its own
+		// colour there, not its colour over white ice: take the ice back out
+		// where the layer is drawn (it washed the Arctic's blues to lilac).
+		col -= ice_col * cover;
 		// Quieter on the night side, so the lights and the aurora read.
 		a *= mix(0.42, 1.0, lit);
 		col = mix(col, oc * mix(0.38, 1.0, lit), a);

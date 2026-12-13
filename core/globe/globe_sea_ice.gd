@@ -69,6 +69,9 @@ const FADE_NEAR := 0.012
 const PANEL_A := 0
 const PANEL_B := 1
 const PANEL_MASK := 2
+## The drawn ice fades out as the ocean share of the four cells round a point
+## falls under this (the shader's SI_SHORE): no saw teeth along coasts.
+const SHORE_SHARE := 0.35
 ## The hover says nothing about ice closer to the equator than this many degrees.
 const HOVER_MIN_LAT := 30.0
 
@@ -485,7 +488,7 @@ static func image_sample(pole: int, img: Image, step: float, lat: float, lon: fl
 			wsum += wt
 	if wsum <= 1e-4:
 		return NAN
-	return clampf(sum / wsum * step / 100.0, 0.0, 1.0)
+	return clampf(sum / wsum * step / 100.0, 0.0, 1.0) * smoothstep(0.0, SHORE_SHARE, wsum)
 
 
 ## The hover words for a point in a calendar month, or "" when there is nothing

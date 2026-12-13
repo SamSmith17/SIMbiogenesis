@@ -14,7 +14,7 @@ extends SceneTree
 ## Run: Godot.exe.exe --headless --path . --import   (once, new class_names)
 ##      Godot.exe.exe --headless --path . --script core/globe/globe_selftest.gd
 
-const EXPECTED_CHECKS := 342
+const EXPECTED_CHECKS := 343
 
 var _fails := 0
 var _checks := 0
@@ -844,7 +844,8 @@ func _test_sea_ice_layer() -> void:
 			["SI_CELL", gn.cell], ["SI_N_W", gn.w], ["SI_N_H", gn.h], ["SI_N_X0", gn.x0], ["SI_N_Y0", gn.y0],
 			["SI_N_LON0", gn.lon0], ["SI_S_W", gsd.w], ["SI_S_H", gsd.h], ["SI_S_X0", gsd.x0],
 			["SI_S_Y0", gsd.y0], ["SI_S_LON0", gsd.lon0], ["SI_MIN", GlobeSeaIce.ICE_MIN],
-			["SI_FADE_FAR", GlobeSeaIce.FADE_FAR], ["SI_FADE_NEAR", GlobeSeaIce.FADE_NEAR]]:
+			["SI_FADE_FAR", GlobeSeaIce.FADE_FAR], ["SI_FADE_NEAR", GlobeSeaIce.FADE_NEAR],
+			["SI_SHORE", GlobeSeaIce.SHORE_SHARE]]:
 		var rx := RegEx.create_from_string("const float %s = (-?[0-9.]+);" % pair[0])
 		var mm := rx.search(inc)
 		_check("ice shader: %s == GlobeSeaIce" % pair[0],
