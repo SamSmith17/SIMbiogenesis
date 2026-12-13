@@ -728,11 +728,28 @@ class Server:
             out["runs"] = {"cols": ["run", "design", "site", "days", "people", "state", "verdict"], "rows": rows}
         return out
 
-    def _load_catalog(self):
-        if self._catalog is not None:
-            return self._catalog
-        p = self.ws.root / "catalog.json"
+    # The files the module catalog is made from: when any is newer than the
+    # cached catalog, the catalog is built again (a cached copy otherwise
+    # never shows a module added since it was made).
+    CATALOG_SOURCES = ["system_graph/data/component_presets.gd", "core/simkit/simkit_catalog.gd"]
+
+    def _catalog_stale(self, p):
         if not p.exists():
+            return True
+        if not self.cfg.project:
+            return False
+        made = p.stat().st_mtime
+        for rel in self.CATALOG_SOURCES:
+            src = Path(self.cfg.project) / rel
+            if src.exists() and src.stat().st_mtime > made:
+                return True
+        return False
+
+    def _load_catalog(self):
+        p = self.ws.root / "catalog.json"
+        if self._catalog is not None and not self._catalog_stale(p):
+            return self._catalog
+        if self._catalog_stale(p):
             # Build it once with the kernel (a few seconds).
             rid = self.runner.start("catalog", {"nodes": []}, {"id": "none", "lat": 0.0, "lon": 0.0},
                                     {"mode": "catalog"})

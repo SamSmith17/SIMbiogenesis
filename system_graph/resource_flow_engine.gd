@@ -422,6 +422,7 @@ func truncate_timelines_after(abs_hours: float) -> void:
 	# The unpack's banked allowance is time-local state: a replay from the
 	# cut must start it fresh or the re-run diverges from the first run.
 	_unpack_carry.clear()
+	_food_pending.clear()
 
 
 # --- what is in tracked tanks (Phase 10) ------------------------------------
@@ -475,6 +476,18 @@ var _item_ledgers: Dictionary = {}   # tank id -> StoreItemLedger
 var _ledger_loaded: Dictionary = {}  # tank id -> true once specs.item_ledger was read
 var _ledger_stamped: Dictionary = {} # tank id -> [rev, abs_h] of the last specs stamp
 var _unpack_carry: Dictionary = {}   # unpack proc id -> kg allowance carried
+## Food credited by growers and processors since the last mix into each food
+## store: tank id -> [kg, kcal, first abs_h]. Flushed into the store's ledger
+## as ONE mix event every FOOD_MIX_EVERY_H (a mix per step would fill the
+## ledger's event log in days), so every kg of home-grown food carries the
+## calories of what made it, not the density the store happened to hold.
+var _food_pending: Dictionary = {}
+const FOOD_MIX_EVERY_H := 0.25
+## Running totals for reports (the simkit year): kcal of food made on site by
+## each producer (id -> kcal) and kcal unpacked from bought supplies. Not
+## saved and not rewound: a year run reads them once at the end.
+var food_kcal_made: Dictionary = {}
+var food_kcal_unpacked := 0.0
 
 
 func _ledger_eligible(kind: String) -> bool:
@@ -814,6 +827,7 @@ func internal_state_snapshot() -> Dictionary:
 		"last_abs_hours": _last_abs_hours,
 		"item_ledgers": _ledger_snapshots(),
 		"unpack_carry": _unpack_carry.duplicate(true),
+		"food_pending": _food_pending.duplicate(true),
 	}
 
 
@@ -845,6 +859,7 @@ func restore_internal_state(snap: Dictionary) -> void:
 		_item_ledgers[iid] = led
 		_ledger_loaded[iid] = true
 	_unpack_carry = (snap.get("unpack_carry", {}) as Dictionary).duplicate(true)
+	_food_pending = (snap.get("food_pending", {}) as Dictionary).duplicate(true)
 
 
 func _wall_tick_interval() -> float:
@@ -1300,6 +1315,7 @@ func _simulate_step(abs_hours: float, dt_hours: float) -> void:
 	_apply_external_flows(net_rates, dt_hours)
 	_pond_budget_pass(net_rates, dt_hours, abs_hours)
 	_prepare_composition()
+	_flush_food_credits(abs_hours, dt_hours)
 
 	# Integrate timelines
 	for item: Dictionary in _model.items_of_type("resource"):
@@ -1985,8 +2001,10 @@ func _process_crop_preserve(item: Dictionary, specs: Dictionary, net_rates: Dict
 
 	var food_lots: Array = FreshCrop.add_lot(food_specs.get("lots", []) as Array, species, food_kg, food_kcal_out)
 	food_specs["lots"] = food_lots
-	food_specs["kcal_per_kg"] = FreshCrop.kcal_per_kg(food_lots)
+	# The store's kcal_per_kg is its ledger's (every grower mixes into it);
+	# the lots say only what went in, species by species.
 	_model.update_item(food_id, {"specs": food_specs})
+	note_food_credit(food_id, food_kg, food_kcal_out, pid)
 	net_rates[food_id] = float(net_rates.get(food_id, 0.0)) + food_kg / dt_hours
 
 	var bio_stored := 0.0
@@ -2079,8 +2097,8 @@ func _process_insect_bin(item: Dictionary, specs: Dictionary, net_rates: Diction
 	var food_lots: Array = FreshCrop.add_lot(food_specs.get("lots", []) as Array, recipe,
 			food_kg, float(r["kcal_per_kg"]))
 	food_specs["lots"] = food_lots
-	food_specs["kcal_per_kg"] = FreshCrop.kcal_per_kg(food_lots)
 	_model.update_item(food_id, {"specs": food_specs})
+	note_food_credit(food_id, food_kg, float(r["kcal_per_kg"]), pid)
 	net_rates[food_id] = float(net_rates.get(food_id, 0.0)) + food_kg / dt_hours
 	net_rates[comp_id] = float(net_rates.get(comp_id, 0.0)) + float(r["compost_kg"]) / dt_hours
 
@@ -2868,6 +2886,8 @@ func _process_plant(item: Dictionary, net_rates: Dictionary, dt_hours: float,
 	if nutrients_wired and nut_kgph > 0.0:
 		net_rates[nutrient_id] = float(net_rates.get(nutrient_id, 0.0)) - nut_kgph
 	net_rates[bio_id] = float(net_rates.get(bio_id, 0.0)) + rate
+	if out_kind == "food":
+		note_food_credit(bio_id, rate * dt_hours, food_kcal_for(specs), iid)
 
 	# Wire animation
 	for conn: Dictionary in (_resource_conns_by_target_item.get(iid, []) as Array):
@@ -4917,6 +4937,7 @@ func _process_unpack(item: Dictionary, specs: Dictionary, net_rates: Dictionary,
 			if dtl != null:
 				kg0 = maxf(dtl.level_at(abs_h), 0.0) * _effective_capacity_qty(dest_specs)
 			dest_led.record_mix(abs_h, kg0, kg, food_kcal_wsum / maxf(kg, 1e-9))
+			food_kcal_unpacked += food_kcal_wsum
 			_stamp_ledger_specs(tank, abs_h)
 		elif waste_items.has(k):
 			var bucket: Dictionary = waste_items[k]
@@ -5207,6 +5228,8 @@ func _process_processor(item: Dictionary, net_rates: Dictionary, _dt: float,
 		if tank_id.is_empty():
 			continue
 		net_rates[tank_id] = float(net_rates.get(tank_id, 0.0)) + portion
+		if ResourceKinds.normalize_kind(str(outp.get("kind", ""))) == "food":
+			note_food_credit(tank_id, portion * _dt, food_kcal_for(specs, outp), str(item.get("id", "")))
 		for conn: Dictionary in _connections_from_handle(str(item.get("id", "")), "res_out_%d" % i):
 			_cache_conn_flow(str(conn.get("id", "")), portion, str(outp.get("kind", "")))
 		if i == 0 and outputs.size() == 1:
@@ -5697,7 +5720,7 @@ func _process_processor_batch(item: Dictionary, specs: Dictionary, net_rates: Di
 					if push_ok:
 						frame_pushes[tank_ido] = float(frame_pushes.get(tank_ido, 0.0)) + qty_per_hr_o
 						if str(outp.get("kind", "")) == "meal":
-							_stamp_meal_kcal(tank_ido, recipe)
+							_stamp_meal_kcal(tank_ido, recipe, item_id)
 						for conn_o: Dictionary in _connections_from_handle(item_id, "res_out_%d" % i):
 							_cache_conn_flow(str(conn_o.get("id", "")), qty_per_hr_o, str(outp.get("kind", "")))
 						if i == 0 and outputs.size() == 1:
@@ -5729,7 +5752,7 @@ func _process_processor_batch(item: Dictionary, specs: Dictionary, net_rates: Di
 							var qty_per_hr_e := qty_e / dt_hours
 							net_rates[tank_ide] = float(net_rates.get(tank_ide, 0.0)) + qty_per_hr_e
 							if str(outp2.get("kind", "")) == "meal":
-								_stamp_meal_kcal(tank_ide, recipe)
+								_stamp_meal_kcal(tank_ide, recipe, item_id)
 							for conn_e: Dictionary in _connections_from_handle(item_id, "res_out_%d" % i):
 								_cache_conn_flow(str(conn_e.get("id", "")), qty_per_hr_e, str(outp2.get("kind", "")))
 							if i == 0 and outputs.size() == 1:
@@ -6179,8 +6202,8 @@ func habitat_meal_kcal(item_id: String) -> float:
 
 ## Change-gated `kcal_per_meal` stamp on the meal counter a kitchen's batch
 ## is serving into (sim write: the engine runs inside the view's bracket).
-func _stamp_meal_kcal(tank_id: String, recipe: Dictionary) -> void:
-	var kcal := ProcessRecipe.kcal_per_meal(recipe)
+func _stamp_meal_kcal(tank_id: String, recipe: Dictionary, kitchen_id: String = "") -> void:
+	var kcal := ProcessRecipe.kcal_per_meal(recipe, _recipe_input_kcal(recipe, kitchen_id))
 	if kcal <= 0.0:
 		return
 	var t := _model.get_item(tank_id)
@@ -6191,6 +6214,88 @@ func _stamp_meal_kcal(tank_id: String, recipe: Dictionary) -> void:
 		return
 	tspecs["kcal_per_meal"] = kcal
 	_model.update_item(tank_id, {"specs": tspecs})
+
+
+## kcal/kg of each FOOD input of a recipe, read off the store the machine
+## draws it from (that store's ledger density). {} when none is known, and
+## ProcessRecipe.kcal_per_meal then falls back to the kind's catalog figure.
+func _recipe_input_kcal(recipe: Dictionary, machine_id: String) -> Dictionary:
+	var out: Dictionary = {}
+	if machine_id.is_empty():
+		return out
+	var ins: Array = recipe.get("inputs", []) as Array
+	for i in ins.size():
+		var kind := ResourceKinds.normalize_kind(str((ins[i] as Dictionary).get("kind", "")))
+		if kind != "food" or out.has(kind):
+			continue
+		var tid := _tank_at_port(machine_id, "res_in_%d" % i, true)
+		if tid.is_empty():
+			continue
+		var d := float((_model.get_item(tid).get("specs", {}) as Dictionary).get("kcal_per_kg", 0.0))
+		if d > 0.0:
+			out[kind] = d
+	return out
+
+
+## Note `kg` of food credited into `tank_id` at `kcal` per kg this step.
+## A kcal of 0 or less is "not known" and counts at FoodProducts'
+## fallback density.
+func note_food_credit(tank_id: String, kg: float, kcal: float, source_id: String = "") -> void:
+	if kg <= 0.0 or tank_id.is_empty():
+		return
+	var d := kcal if kcal > 0.0 else FoodProducts.FALLBACK_KCAL_PER_KG
+	if not source_id.is_empty():
+		food_kcal_made[source_id] = float(food_kcal_made.get(source_id, 0.0)) + kg * d
+	var e: Array = _food_pending.get(tank_id, [0.0, 0.0, _last_abs_hours])
+	e[0] = float(e[0]) + kg
+	e[1] = float(e[1]) + kg * d
+	_food_pending[tank_id] = e
+
+
+## Every FOOD_MIX_EVERY_H, the food each store took in becomes one mix event on
+## its ledger, at the calorie density of what went in.
+func _flush_food_credits(abs_h: float, _dt_hours: float) -> void:
+	if _food_pending.is_empty():
+		return
+	var done: Array = []
+	for tid in _food_pending:
+		var e: Array = _food_pending[tid]
+		if abs_h - float(e[2]) < FOOD_MIX_EVERY_H:
+			continue
+		done.append(tid)
+		var kg := float(e[0])
+		if kg <= 1e-9:
+			continue
+		var led := ensure_item_ledger(str(tid))
+		if led == null:
+			continue
+		var tspecs: Dictionary = _model.get_item(str(tid)).get("specs", {}) as Dictionary
+		var tl: ResourceTimeline = _timelines.get(tid) as ResourceTimeline
+		var kg_now := maxf(tl.level_at(abs_h), 0.0) * _effective_capacity_qty(tspecs) if tl != null else 0.0
+		led.record_mix(abs_h, maxf(kg_now - kg, 0.0), kg, float(e[1]) / kg)
+		_stamp_ledger_specs(str(tid), abs_h, true)
+	for tid in done:
+		_food_pending.erase(tid)
+
+
+## kcal per kg of the food a grower or processor makes: the node's own
+## `food_kcal_per_kg`, else the output entry's `kcal_per_kg`, else a vine's
+## crop (VineCrops), else -1 (not known).
+static func food_kcal_for(specs: Dictionary, outp: Dictionary = {}) -> float:
+	var d := float(specs.get("food_kcal_per_kg", -1.0))
+	if d > 0.0:
+		return d
+	d = float(outp.get("kcal_per_kg", -1.0))
+	if d > 0.0:
+		return d
+	var vc := str(specs.get("vine_crop", ""))
+	if vc.is_empty() and specs.get("trellis_spec") is Dictionary:
+		vc = str((specs["trellis_spec"] as Dictionary).get("crop", ""))
+	if not vc.is_empty():
+		var v := VineCrops.kcal_per_kg(vc)
+		if v >= 0.0:
+			return maxf(v, 1e-6)
+	return -1.0
 
 
 ## The ideal-supply ledger on the habitat (what a perfect infrastructure

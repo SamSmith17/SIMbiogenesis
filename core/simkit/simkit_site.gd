@@ -121,6 +121,8 @@ static func apply(main: Node, sgv: Node, design: Dictionary) -> Dictionary:
 	if design.get("_origin") is Vector2:
 		c = design["_origin"]
 	design["_start_abs"] = start_abs
+	# Field crops take a climate factor from the site's latitude (FieldCrop).
+	design["_lat"] = float(main.get("latitude")) if main.get("latitude") != null else NAN
 	for n: Dictionary in (design.get("nodes", []) as Array):
 		if str(n.get("preset", "")).begins_with("Population"):
 			var st: Dictionary = n.get("set", {})

@@ -208,6 +208,20 @@ static func yield_kg_per_vine(id: String) -> float:
 	return float(YIELD_KG.get(id, 1.0))
 
 
+## Edible kcal per kg of what is picked, fresh (the yields above are fresh
+## fruit or pods). est: USDA FoodData Central typical raw values, rounded;
+## squash_vine is a winter squash, pole_bean green pods, pea snap-pea pods.
+## Hop cones are a flavouring, not food: 0.
+const KCAL_PER_KG := {"hops": 0.0, "grape": 690.0, "kiwi": 610.0, "bottle_gourd": 140.0,
+	"luffa": 200.0, "tromboncino": 170.0, "cucumber": 150.0, "squash_vine": 450.0,
+	"pumpkin": 260.0, "pole_bean": 310.0, "pea": 420.0}
+
+
+## Kcal per kg of a vine crop's harvest; -1 when the crop has no row.
+static func kcal_per_kg(id: String) -> float:
+	return float(KCAL_PER_KG.get(id, -1.0))
+
+
 ## The share of a season over which the crop is picked: from when the first
 ## fruit is ripe to when picking ends (the leaves turning for crops left on
 ## the vine). [start, end] as season shares.

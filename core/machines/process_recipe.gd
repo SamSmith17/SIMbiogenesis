@@ -124,7 +124,10 @@ static func _normalize_steps(raw: Variant) -> Array:
 const KCAL_PER_MJ := 1.0 / 0.004184
 
 
-static func kcal_per_meal(recipe: Dictionary) -> float:
+## `kcal_by_kind` overrides a kind's catalog energy with the live kcal/kg of
+## the store the machine draws it from (a kitchen fed on home-grown greens
+## serves lighter meals than one fed on grain).
+static func kcal_per_meal(recipe: Dictionary, kcal_by_kind: Dictionary = {}) -> float:
 	var servings := 0.0
 	for outp: Variant in recipe.get("outputs", []) as Array:
 		if str((outp as Dictionary).get("kind", "")) == "meal":
@@ -137,7 +140,11 @@ static func kcal_per_meal(recipe: Dictionary) -> float:
 		var kind := str(d.get("kind", ""))
 		if kind == "electric" or kind == "part":
 			continue
-		mj += float(d.get("qty", d.get("rate", 0.0))) * CompositionCatalog.food_mj_per_kg(kind)
+		var q := float(d.get("qty", d.get("rate", 0.0)))
+		if kcal_by_kind.has(kind):
+			mj += q * float(kcal_by_kind[kind]) / KCAL_PER_MJ
+		else:
+			mj += q * CompositionCatalog.food_mj_per_kg(kind)
 	return mj * KCAL_PER_MJ / servings
 
 

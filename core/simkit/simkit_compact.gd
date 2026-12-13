@@ -60,6 +60,32 @@ static func summary(y: Object, design: Dictionary, res: Dictionary, ids: Diction
 		"morale_mean": _r(float(res.get("mean_morale", 0.0))) if not is_nan(float(res.get("mean_morale", 0.0))) else "n/a",
 		"morale_min": _r(float(p["min_morale"])) if int(p["samples"]) > 0 else "n/a",
 	}
+	# Calories: what was grown or made on site (beds, fields once preserved,
+	# vines, algae, insects) against what bought supplies gave when unpacked,
+	# and what the people need. kcal a day.
+	var fl: Object = y.get("flow")
+	if fl != null:
+		var made: Dictionary = fl.get("food_kcal_made")
+		var grown := 0.0
+		var by: Dictionary = {}
+		for src in made:
+			grown += float(made[src])
+			var nid2 := str(did.get(str(src), str(src)))
+			by[nid2] = float(by.get(nid2, 0.0)) + float(made[src]) / maxf(days, 1e-6)
+		var bought := float(fl.get("food_kcal_unpacked"))
+		var need := float(design.get("people", 0)) * CampProvisioning.kcal_per_person_day()
+		kpi["food_kcal_grown_day"] = _r(grown / maxf(days, 1e-6))
+		kpi["food_kcal_bought_day"] = _r(bought / maxf(days, 1e-6))
+		kpi["food_kcal_need_day"] = _r(need)
+		kpi["food_grown_pct_of_need"] = _r(100.0 * grown / maxf(days, 1e-6) / maxf(need, 1e-6)) if need > 0.0 else "n/a"
+		var top: Array = []
+		for k in by:
+			top.append([k, by[k]])
+		top.sort_custom(func(a, b): return float(a[1]) > float(b[1]))
+		var rows: Array = []
+		for r in top.slice(0, 12):
+			rows.append([r[0], _r(float(r[1]))])
+		kpi["food_kcal_day_by_source"] = {"cols": ["id", "kcal_day"], "rows": rows}
 	var stores := {"cols": ["id", "kind", "unit", "cap", "start", "end", "min", "in", "out",
 		"empty_h", "full_h", "overflow"], "rows": []}
 	var machines := {"cols": ["id", "role", "run_pct", "blocked_h", "starved_h", "kwh", "why_blocked"], "rows": []}

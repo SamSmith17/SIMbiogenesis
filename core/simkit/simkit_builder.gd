@@ -96,6 +96,24 @@ static func build(model: GraphModel, design: Dictionary, sgv: Node = null) -> Di
 						a2["conditions"] = []
 				specs["graph_automations"] = list
 			specs["sysdesign_id"] = nid
+			# A vine trellis's harvest is its vines' season yield, which a placed
+			# trellis gets from its structure (SystemGraphView, on placement). The
+			# kernel has no props, so the same numbers are worked out here, planted
+			# at the node's planted_abs_h or the run's first hour.
+			if specs.get("trellis_spec") is Dictionary and not specs.has("vine_yield_kg"):
+				var ts: Dictionary = (specs["trellis_spec"] as Dictionary).duplicate(true)
+				if not ts.has("plant_abs_h"):
+					var ph := float(specs.get("planted_abs_h", design.get("_start_abs", NAN)))
+					if not is_nan(ph):
+						ts["plant_abs_h"] = ph
+				specs["trellis_spec"] = ts
+				specs["vine_yield_kg"] = snappedf(VineGrower.season_yield_kg(ts), 0.01)
+			# A flat field crop (FieldCrop) on a field of its own: its climate factor
+			# is the site's, worked out the way a map field's is.
+			if specs.has("field_id"):
+				specs["field_id"] = "fld_%s" % iid
+				if not specs.has("climate_factor"):
+					FieldCrop.set_crop(specs, FieldCrop.crop_of(specs), float(design.get("_lat", NAN)))
 			var dims := ComponentPresets.spawn_dimensions(preset)
 			var pos: Variant = n.get("pos", null)
 			var x := float(col) * GRID_X - 700.0
@@ -321,6 +339,10 @@ static func _source_handle(item: Dictionary, kind: String) -> String:
 			# A food crop's food leaves on biomass_out and the rest of the
 			# plant (stalks, leaves, vines) on residue_out.
 			var sp: Dictionary = item.get("specs", {})
+			# A field crop's harvest is fresh crop on fresh_out; its straw is
+			# biomass on residue_out (FieldCrop).
+			if sp.has("field_id"):
+				return "fresh_out" if ResourceKinds.normalize_kind(kind) == "fresh_crop" else "residue_out"
 			if float(sp.get("food_fraction", 0.0)) > 0.0 and ResourceKinds.normalize_kind(kind) == "biomass":
 				return "residue_out"
 			return "biomass_out"

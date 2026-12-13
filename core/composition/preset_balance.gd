@@ -70,6 +70,12 @@ static func rows(tol: float = MassBalance.DEFAULT_TOL) -> Array:
 	for p in ComponentPresets.PLANTS:
 		var pd: Dictionary = p
 		var specs: Dictionary = pd.get("specs", {})
+		if specs.has("field_id"):
+			# A flat field crop runs FieldCrop's own model (yield, water, labour,
+			# straw), not the generic bed rates plant_io reads: runtime.
+			out.append({"group": GROUP_PLANTS, "label": str(pd.get("label", "")), "verdict": "runtime",
+				"mb": {}, "ins": [], "outs": [], "air": "grow"})
+			continue
 		var io := MassBalance.plant_io(specs)
 		var air: Variant = specs.get("air", "grow")
 		out.append(_row(GROUP_PLANTS, str(pd.get("label", "")), io[0], io[1], air,

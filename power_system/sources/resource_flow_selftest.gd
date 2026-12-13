@@ -38,6 +38,7 @@ func _initialize() -> void:
 	_test_habitat_scrub_rewind()
 	_test_habitat_pop_demand_override()
 	_test_habitat_pop_starvation()
+	_test_home_grown_food_kcal()
 	_test_habitat_pop_waste_uncapped()
 	_test_biomass_catchment_manual_area()
 	_test_biodigester_resource_kinds()
@@ -4209,3 +4210,42 @@ func _test_ledger_drain_reconcile() -> void:
 	_check("drain reconcile: the scrap store got the metal",
 		_tank_level(model, "scrap") * 500.0 > 0.4,
 		"%.3f kg" % (_tank_level(model, "scrap") * 500.0))
+
+
+## Home-grown food carries the calories of what made it (2026-12-13): a
+## vegetable bed's dry matter mixes into the pantry at 3,200 kcal/kg, so the
+## store's density moves off the fallback toward the bed's, the engine counts
+## the bed's kcal, and a kitchen fed from that pantry serves meals priced from
+## it (ProcessRecipe.kcal_per_meal with the store's density).
+func _test_home_grown_food_kcal() -> void:
+	var model := GraphModel.new()
+	var bed: Dictionary = (ComponentPresetsScript.find_preset_by_label("Vegetable Bed (10 m²)").get("specs", {}) as Dictionary).duplicate(true)
+	_check("the Vegetable Bed preset names its food's kcal", float(bed.get("food_kcal_per_kg", 0.0)) == 3200.0)
+	bed["area_m2"] = 200.0
+	model.add_item({"id": "bed", "type": "plant", "specs": bed})
+	model.add_item({"id": "water", "type": "resource", "specs": {"name": "Water", "resource_kind": "water",
+		"capacity_qty": 1000.0, "capacity_unit": "L", "level": 0.8, "allow_negative": true}})
+	model.add_item({"id": "pantry", "type": "resource", "specs": {"name": "Pantry", "resource_kind": "food",
+		"capacity_qty": 1000.0, "capacity_unit": "kg", "level": 0.01}})
+	model.add_connection({"id": "c_w", "polarity": "resource", "resource_type": "water",
+		"source_item_id": "water", "source_handle_id": "output", "target_item_id": "bed", "target_handle_id": "water_in"})
+	model.add_connection({"id": "c_f", "polarity": "resource", "resource_type": "food",
+		"source_item_id": "bed", "source_handle_id": "biomass_out", "target_item_id": "pantry", "target_handle_id": "input"})
+	var engine = ResourceFlowEngineScript.new()
+	engine.setup(model, null)
+	engine.sun_ghi_override_wm2 = 800.0
+	model.sim_writing = true
+	engine.simulate_step_for_test(0.0, 0.0)
+	for i in 48:
+		engine.simulate_step_for_test(float(i + 1), 1.0)
+	var d := float((model.get_item("pantry").get("specs", {}) as Dictionary).get("kcal_per_kg", 0.0))
+	_check("the pantry's density moved off the fallback toward the bed's 3,200 kcal/kg",
+		d > FoodProducts.FALLBACK_KCAL_PER_KG + 100.0 and d <= 3200.0 + 1e-6, "%.0f kcal/kg" % d)
+	_check("the engine counted the bed's kcal", float((engine.food_kcal_made as Dictionary).get("bed", 0.0)) > 0.0)
+	_check("food_kcal_for reads a vine's crop", absf(ResourceFlowEngineScript.food_kcal_for({"vine_crop": "grape"}) - 690.0) < 1e-6)
+	_check("food_kcal_for says not known with no figure", ResourceFlowEngineScript.food_kcal_for({}) < 0.0)
+	var rec := {"inputs": [{"kind": "food", "qty": 4.8}], "outputs": [{"kind": "meal", "qty": 8.0}]}
+	var plain := ProcessRecipe.kcal_per_meal(rec)
+	var dense := ProcessRecipe.kcal_per_meal(rec, {"food": 3200.0})
+	_check("a meal is priced from the kitchen's pantry density",
+		absf(dense - 4.8 * 3200.0 / 8.0) < 0.5 and absf(plain - dense) > 100.0, "%.0f vs %.0f" % [plain, dense])

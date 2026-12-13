@@ -865,6 +865,8 @@ const PROCESSORS: Array = [
 			"energy_source": "ac",
 			"efficiency": 1.0, "energy_wh_per_unit": 1200.0,
 			"io_absolute": true,
+			# kcal per kg of the FRESH leafy and fruiting vegetables it makes (USDA FoodData Central, mixed; est)
+			"food_kcal_per_kg": 250.0,
 			# Nutrients are kg of N + P + K: vegetables take about 0.6–1 % of
 			# their fresh weight (lettuce ~6 g/kg, potato ~9 g/kg; Marschner
 			# 2012, Mineral Nutrition of Higher Plants), roots and trimmings
@@ -1272,6 +1274,8 @@ const PROCESSORS: Array = [
 			"energy_source": "ac",
 			"efficiency": 1.0, "energy_wh_per_unit": 1540.0,
 			"io_absolute": true,
+			# kcal per kg of `food` (37 % solids) from the tips: 4.85 g/h of dry tips at ~2,300 kcal/kg (the dry matter is a third ash; est) over 13 g/h
+			"food_kcal_per_kg": 860.0,
 			# A bed planted from seed comes up over about two months.
 			"establish_days": 60.0,
 			"unit_ops": ["growing", "halophyte_uptake"],
@@ -1303,6 +1307,8 @@ const PROCESSORS: Array = [
 			"energy_source": "ac",
 			"efficiency": 1.0, "energy_wh_per_unit": 1540.0,
 			"io_absolute": true,
+			# kcal per kg of `food`, as the brine bed (est)
+			"food_kcal_per_kg": 860.0,
 			"establish_days": 60.0,
 			"unit_ops": ["growing", "halophyte_uptake"],
 			"air": "grow",
@@ -2446,6 +2452,8 @@ const PLANTS: Array = [
 			# Crop Yield, 2006). With it the bed's output port is FOOD and the
 			# flow engine credits a food store, not the firewood pile.
 			"food_fraction": 0.6,
+			# kcal per kg of the edible DRY MATTER this bed credits as food (vegetables run 3,000-3,600 kcal per kg of dry matter: USDA FoodData Central fresh values / dry share; est)
+			"food_kcal_per_kg": 3200.0,
 			"model_id": "grow_bed",
 		},
 	},
@@ -2457,6 +2465,8 @@ const PLANTS: Array = [
 			"lue_g_per_mj": 2.0, "water_l_per_kg": 50.0, "nutrient_kg_per_kg": 0.02,
 			"sunlight_factor": 1.0, "cost": 600.0,
 			"food_fraction": 0.6,
+			# kcal per kg of the edible DRY MATTER this bed credits as food (vegetables run 3,000-3,600 kcal per kg of dry matter: USDA FoodData Central fresh values / dry share; est)
+			"food_kcal_per_kg": 3200.0,
 			"model_id": "grow_bed",
 		},
 	},
@@ -2483,6 +2493,8 @@ const PLANTS: Array = [
 			# all year (PlantGrowth.season_for_specs).
 			"protected_season": 0.9,
 			"food_fraction": 0.6,
+			# kcal per kg of the edible DRY MATTER this bed credits as food (vegetables run 3,000-3,600 kcal per kg of dry matter: USDA FoodData Central fresh values / dry share; est)
+			"food_kcal_per_kg": 3200.0,
 			# Sown section by section when the beds are built; a full harvest about
 			# two months on.
 			"establish_days": 60.0,
@@ -2503,6 +2515,8 @@ const PLANTS: Array = [
 			"name": "FarmBot bed", "area_m2": 18.0, "use_soi_area": false,
 			"lue_g_per_mj": 2.0, "water_l_per_kg": 50.0, "nutrient_kg_per_kg": 0.02,
 			"sunlight_factor": 1.0, "food_fraction": 0.6, "establish_days": 45.0,
+			# kcal per kg of the edible DRY MATTER this bed credits as food (vegetables run 3,000-3,600 kcal per kg of dry matter: USDA FoodData Central fresh values / dry share; est)
+			"food_kcal_per_kg": 3200.0,
 			"cost": 4500.0, "farmbot_spec": {},
 			"daily_note": "A raised bed tended by a gantry robot: it sows, waters, weeds and photographs the bed on its own schedule.",
 			"model_id": "farmbot",
@@ -2558,6 +2572,8 @@ const PLANTS: Array = [
 			# The edible share (est). The rest leaves on the residue port, to compost or
 			# the digester, like any food crop's.
 			"food_fraction": 0.3,
+			# kcal per kg of algal dry matter (dried spirulina 2,900 kcal/kg, USDA FoodData Central; chlorella est the same)
+			"food_kcal_per_kg": 3000.0,
 			"cost": 3000.0,
 			# i18n:extract
 			"daily_note": "A sunlit flat-panel Chlorella culture: dry matter from CO2, water and N-heavy nutrients, giving off oxygen. Large amounts of chlorella in the diet made people ill in BIOS-3, so send most of the harvest to compost or fodder and eat only a little.",
@@ -2585,6 +2601,8 @@ const PLANTS: Array = [
 			"npk_demand": {"N": 0.096, "P": 0.01, "K": 0.0225},
 			"sunlight_factor": 0.9,
 			"food_fraction": 0.3,
+			# kcal per kg of algal dry matter (dried spirulina 2,900 kcal/kg, USDA FoodData Central; chlorella est the same)
+			"food_kcal_per_kg": 3000.0,
 			"cost": 1800.0,
 			# i18n:extract
 			"daily_note": "A sunlit Spirulina raceway: about 60 % protein by dry weight, the most N-hungry of the beds. Algae have limits as a staple (BIOS-3 crews fell ill on large amounts of chlorella), so send most of the harvest to compost or fodder.",
@@ -2665,6 +2683,8 @@ const PLANTS: Array = [
 			"npk_demand": {"N": 0.07, "P": 0.01, "K": 0.0225},
 			"sunlight_factor": 0.85,
 			"food_fraction": 0.3,
+			# kcal per kg of algal dry matter (dried spirulina 2,900 kcal/kg, USDA FoodData Central; chlorella est the same)
+			"food_kcal_per_kg": 3000.0,
 			"cost": 9000.0,
 			# i18n:extract
 			"daily_note": "A sunlit tubular Chlorella reactor: glass tubes in a fence, a pump and a degassing column. The densest outdoor culture, and the dearest. Send most of the harvest to compost or fodder and eat only a little.",
@@ -2687,6 +2707,8 @@ const PLANTS: Array = [
 			"npk_demand": {"N": 0.07, "P": 0.01, "K": 0.0225},
 			"sunlight_factor": 0.85,
 			"food_fraction": 0.3,
+			# kcal per kg of algal dry matter (dried spirulina 2,900 kcal/kg, USDA FoodData Central; chlorella est the same)
+			"food_kcal_per_kg": 3000.0,
 			"cost": 2200.0,
 			# i18n:extract
 			"daily_note": "Six glass bubble columns of Chlorella, aerated from below. Small and easy to clean; the columns shade each other.",
@@ -2708,6 +2730,8 @@ const PLANTS: Array = [
 			"npk_demand": {"N": 0.07, "P": 0.01, "K": 0.0225},
 			"sunlight_factor": 0.8,
 			"food_fraction": 0.3,
+			# kcal per kg of algal dry matter (dried spirulina 2,900 kcal/kg, USDA FoodData Central; chlorella est the same)
+			"food_kcal_per_kg": 3000.0,
 			"cost": 450.0,
 			# i18n:extract
 			"daily_note": "Seven film bags of Chlorella hung on a frame and bubbled with air: the cheapest closed reactor. The film clouds over and the bags are changed every few months.",
@@ -2837,6 +2861,84 @@ const PLANTS: Array = [
 			"vine_crop": "pumpkin",
 			"model_id": "vine_trellis",
 			"trellis_spec": {"crop": "pumpkin", "form": "ground"},
+		},
+	},
+	# Flat field crops (FieldCrop, F-054 phase 6) as library nodes, for a site
+	# with no mapped farmland: the same node a map field makes (terrace yield,
+	# labour and water, no steps), on a 0.1 ha plot. The harvest is FRESH crop
+	# on fresh_out (Fresh Crop Store, then Crop Preserve makes it food), the
+	# straw / haulm biomass on residue_out. The builder (and the world) sets
+	# field_id and the climate factor for the site.
+	{
+		"type": "plant", "label": "Wheat Field (0.1 ha)", "icon": "🌾",
+		"width": 160.0, "height": 130.0,
+		"specs": {
+			"name": "Wheat Field", "area_m2": 1000.0, "use_soi_area": false,
+			"field_id": "fld_lib", "crop": "wheat", "labour": "free",
+			"fresh_held_kg": 0.0, "cost": 400.0,
+		},
+	},
+	{
+		"type": "plant", "label": "Barley Field (0.1 ha)", "icon": "🌾",
+		"width": 160.0, "height": 130.0,
+		"specs": {
+			"name": "Barley Field", "area_m2": 1000.0, "use_soi_area": false,
+			"field_id": "fld_lib", "crop": "barley", "labour": "free",
+			"fresh_held_kg": 0.0, "cost": 400.0,
+		},
+	},
+	{
+		"type": "plant", "label": "Maize Field (0.1 ha)", "icon": "🌽",
+		"width": 160.0, "height": 130.0,
+		"specs": {
+			"name": "Maize Field", "area_m2": 1000.0, "use_soi_area": false,
+			"field_id": "fld_lib", "crop": "maize", "labour": "free",
+			"fresh_held_kg": 0.0, "cost": 400.0,
+		},
+	},
+	{
+		"type": "plant", "label": "Sorghum Field (0.1 ha)", "icon": "🌾",
+		"width": 160.0, "height": 130.0,
+		"specs": {
+			"name": "Sorghum Field", "area_m2": 1000.0, "use_soi_area": false,
+			"field_id": "fld_lib", "crop": "sorghum", "labour": "free",
+			"fresh_held_kg": 0.0, "cost": 400.0,
+		},
+	},
+	{
+		"type": "plant", "label": "Beans Field (0.1 ha)", "icon": "🫘",
+		"width": 160.0, "height": 130.0,
+		"specs": {
+			"name": "Beans Field", "area_m2": 1000.0, "use_soi_area": false,
+			"field_id": "fld_lib", "crop": "beans", "labour": "free",
+			"fresh_held_kg": 0.0, "cost": 400.0,
+		},
+	},
+	{
+		"type": "plant", "label": "Potato Field (0.1 ha)", "icon": "🥔",
+		"width": 160.0, "height": 130.0,
+		"specs": {
+			"name": "Potato Field", "area_m2": 1000.0, "use_soi_area": false,
+			"field_id": "fld_lib", "crop": "potato", "labour": "free",
+			"fresh_held_kg": 0.0, "cost": 400.0,
+		},
+	},
+	{
+		"type": "plant", "label": "Sweet Potato Field (0.1 ha)", "icon": "🍠",
+		"width": 160.0, "height": 130.0,
+		"specs": {
+			"name": "Sweet Potato Field", "area_m2": 1000.0, "use_soi_area": false,
+			"field_id": "fld_lib", "crop": "sweet_potato", "labour": "free",
+			"fresh_held_kg": 0.0, "cost": 400.0,
+		},
+	},
+	{
+		"type": "plant", "label": "Cassava Field (0.1 ha)", "icon": "🥔",
+		"width": 160.0, "height": 130.0,
+		"specs": {
+			"name": "Cassava Field", "area_m2": 1000.0, "use_soi_area": false,
+			"field_id": "fld_lib", "crop": "cassava", "labour": "free",
+			"fresh_held_kg": 0.0, "cost": 400.0,
 		},
 	},
 ]
