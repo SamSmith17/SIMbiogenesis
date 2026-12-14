@@ -9780,6 +9780,16 @@ designs into the game, secure, no AI inside the game, easy for local LLMs.
   ⚠ Python on Windows reads files as cp1252 unless told: "m³" in a design
   shows as "mÂ³" — that is the reader, not the file.
 
+## The biosphere village, Year One (core/village/, 2026-12-13, F-056)
+
+Plans: `plans/BIOSPHERE_VILLAGE_ROADMAP.md`, `plans/YEAR_ONE_SLICE_PLAN.md`. A year run where the camp arrives with the basics and BUILDS the rest toward goals in a charter, written up as a bullet-point chronicle. The user's choices: prices realistic where known (else labelled estimates); permits and laws later; children, aging and livestock in scope later; the story is plot points first, prose later.
+- **Pure core:** `VillageCharter` (goals on METRICS food_from_site_pct, truck_water_m3, housed_pct, power_ok_pct, people, cash_usd; `evaluate` = met / on_track / behind / missed / failed with a 30-day line forecast; `urgency`), `VillagePrices` (TABLE with source + note per row: project usd > table > the presets' `cost` > a flat estimate; restocks supplies_kg, water_truck_m3, dump_run), `VillageLedger` (cash entries by kind, months, the low point), `VillageAgenda` (weekly council: goals by urgency, the first helping project whose `after` is done and that the fund less its reserve can pay; at most PIPELINE_DAYS of goal work queued; jobs under SMALL_JOB_H take no crew slot; with every goal on track it orders `auto` projects with no metric), `VillageChronicle` (plot points by month, folded repeats, MAX_PER_MONTH, `markdown`).
+- **In the year kernel:** design keys `charter` + `development` (SimkitGuard + the MCP mirror). `SimkitVillage.prepare` packs every project's nodes before `SimkitYear.begin` and books what is not in a project as the opening; `SimkitYear.on_day` calls it once a sim-day. People as agents: a started project is a board chore (`village|<id>`, 7–18 h); people as rates: `RATE_BUILD_H_PER_PERSON_DAY` 2.5. Done = nodes unpacked (crops planted that day, SolarUI re-synced for power). Supplies under 30 % and water under 7 days are bought; `dump_bins` are hauled away until their emptying machine is built (a 15 kg glass bin full on day 6 once blocked the unpacking all year and the whole crew left). The runner writes `chronicle.md` and summary `village`.
+- **Design** `bombay_ten_v14` (made by `tools/sysdesign/make_radial_ten_year_one.py` from v13): 10 people, one array, the kitchen and water basics on day 0; 8 houses, 12 greenhouses (1000 person-hours, $36k each), vines and the loops as projects. Agents year (2026-12-13): housed by day 72, 3 greenhouses, food 22 %, five left in the summer heat, two joined, the fund briefly below zero.
+- ⚠ A running MCP server keeps its old key list: restart it after adding a design key.
+- Gate: `Godot.exe.exe --headless --path . --script core/village/village_selftest.gd` (52).
+- Not built: in-game charter / agenda / chronicle windows, members as individuals, wear and repair, a crew sized from the camp.
+
 ## Whole-system design harness + the closed-loop world (tools/sysdesign/, 2026-11-09)
 
 Design a site as data, build it from library presets, run it a year on the

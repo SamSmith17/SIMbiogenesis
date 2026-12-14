@@ -207,6 +207,12 @@ func _do_run(validate_only: bool) -> int:
 		model.items.size(), model.connections.size(), n_spaces])
 	_write(_out.path_join("graph.json"), JSON.stringify(model.serialize()))
 
+	# F-056 Year One: a design with a charter starts with what it arrived with
+	# and builds the rest; its projects' nodes are packed before the year begins.
+	var village: SimkitVillage = null
+	if SimkitVillage.wants(design as Dictionary):
+		village = SimkitVillage.new()
+		village.prepare(sgv, design as Dictionary, built["ids"] as Dictionary)
 	var y := Year.new()
 	var err := y.begin(main, sgv, {"logic": ScadaLogicRun.remap(design.get("logic", []) as Array, built["ids"] as Dictionary),
 		"alarms": ScadaLogicRun.remap(design.get("alarms", []) as Array, built["ids"] as Dictionary),
@@ -216,6 +222,8 @@ func _do_run(validate_only: bool) -> int:
 	if not err.is_empty():
 		return _fail(err)
 	y.mark_weather_year(int(d0.get("year", 0)))
+	if village != null:
+		village.attach(y)
 	var deadline_ms := int(clampf(float(_job.get("max_wall_s", 7200.0)), 60.0, 86400.0) * 1000.0)
 	while not y.done():
 		var wy := y.weather_year_due()
@@ -252,6 +260,9 @@ func _do_run(validate_only: bool) -> int:
 		"site_id": str(site.get("id", "")), "pv_kwp": float(y.solar.get("PEAK_CAPACITY_KW")) \
 			if y.solar != null else 0.0}
 	var summary := Compact.summary(y, design, res, built.get("ids", {}), meta)
+	if village != null:
+		summary["village"] = village.finish()
+		_write(_out.path_join("chronicle.md"), village.chronicle_markdown())
 	_write(_out.path_join("summary.json"), JSON.stringify(summary))
 	_write(_out.path_join("report.md"), Report.markdown(y, design, res))
 	_write(_out.path_join("daily.csv"), Report.csv(y))

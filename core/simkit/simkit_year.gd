@@ -88,6 +88,9 @@ var conn_tot := {}
 ## {t0, dt, solar_kw, raw_kw, demand_kw, aux_kw, ac_on}. Measurement tools
 ## (F-021 Phase 0) run shadow batteries off it; nothing in the game sets it.
 var on_step: Callable = Callable()
+## Called once a sim-day as the day closes: (day index, abs hour). The village
+## layer (SimkitVillage) hangs here.
+var on_day: Callable = Callable()
 var _live_engine: Node = null
 var _live_engine_was := false
 
@@ -533,6 +536,8 @@ func _close_day(t: float) -> void:
 	row["people"] = int(last.get("count", 0))
 	row["morale"] = float(last.get("mean_morale", 0.0))
 	daily.append(row)
+	if on_day.is_valid():
+		on_day.call(_last_day, t)
 
 
 ## Overflow totals are on the tanks' timelines (the engine counts what the

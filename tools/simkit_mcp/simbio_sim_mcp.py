@@ -46,7 +46,7 @@ PROJECT_NAME = "SIMbiogenesis"
 
 # Kept in step with core/simkit/simkit_guard.gd (the kernel checks again).
 TOP_KEYS = {"name", "people", "start", "days", "step_min", "start_soc", "infinite_labor",
-            "nodes", "solar", "dc", "ac", "wires", "spaces", "note", "description", "world", "base", "logic", "alarms", "gifts"}
+            "nodes", "solar", "dc", "ac", "wires", "spaces", "note", "description", "world", "base", "logic", "alarms", "gifts", "charter", "development"}
 LOGIC_KINDS = {"band", "pid", "interlock", "timer", "counter", "sequence", "duty"}
 GIFT_KEYS = {"site", "servers", "p_stop", "soup_share", "join_base", "open_from", "open_to",
              "beds", "uncapped", "water_tank", "food_tank", "habitat", "boost"}

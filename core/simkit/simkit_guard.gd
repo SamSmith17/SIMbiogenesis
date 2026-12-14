@@ -29,7 +29,7 @@ const GIFT_SITES := ["berlin", "walton"]
 const LOGIC_KINDS := ["band", "pid", "interlock", "timer", "counter", "sequence", "duty"]
 
 const TOP_KEYS := ["name", "people", "start", "days", "step_min", "start_soc", "infinite_labor",
-	"nodes", "solar", "dc", "ac", "wires", "spaces", "note", "description", "world", "base", "logic", "alarms", "gifts"]
+	"nodes", "solar", "dc", "ac", "wires", "spaces", "note", "description", "world", "base", "logic", "alarms", "gifts", "charter", "development"]
 const NODE_KEYS := ["id", "preset", "count", "set", "state", "recipe", "recipe_file",
 	"recipe_def", "automations", "pos", "sync_reset_level", "note"]
 const ACTION_KINDS := ["scene_node", "delay"]
