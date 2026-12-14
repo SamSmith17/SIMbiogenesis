@@ -255,9 +255,9 @@ func next_present_h(t: float) -> float:
 
 ## Everything the crews would be handed right now for `action` (what the
 ## chip's menu counts): [{kind, id, label, pos, …}].
-func inventory(action: String) -> Array:
+func inventory(action: String, include_held: bool = false) -> Array:
 	bind(_main)
-	return _inventory(action)
+	return _inventory(action, include_held)
 
 
 ## What is going on: {active (bool), action, done, total, pending, crews,
@@ -1425,7 +1425,9 @@ static func _without_id(list: Array, pid: String) -> Array:
 # Inventory
 # ---------------------------------------------------------------------------
 
-func _inventory(action: String) -> Array:
+## include_held: also kits the village holds back (`village_hold`, F-056:
+## a project not built yet). Only the village's own queue asks for those.
+func _inventory(action: String, include_held: bool = false) -> Array:
 	var out: Array = []
 	if _loader == null:
 		return out
@@ -1448,6 +1450,8 @@ func _inventory(action: String) -> Array:
 			if model_id.is_empty() or model_id == "cargo_container" \
 					or model_id == ForkliftBuilder.MODEL_ID or VehicleBuilder.handles(model_id) \
 					or bool(rec.get("hidden_3d", false)):
+				continue
+			if bool(rec.get("village_hold", false)) and not include_held:
 				continue
 			var host := str(rec.get("stowed_in", ""))
 			if not host.is_empty():
@@ -1564,7 +1568,8 @@ func queue_item(kind: String, id: String, action: String, opts: Dictionary = {})
 	var item := {}
 	# A caller queueing many at once hands in one inventory (`opts.inventory`):
 	# each takes a pass over every placed prop.
-	var inv: Array = opts["inventory"] if opts.get("inventory") is Array else _inventory(action)
+	var inv: Array = opts["inventory"] if opts.get("inventory") is Array \
+		else _inventory(action, bool(opts.get("include_held", false)))
 	for it in inv:
 		if str((it as Dictionary).get("kind", "")) == kind and str((it as Dictionary).get("id", "")) == id:
 			item = it

@@ -99,3 +99,24 @@ func markdown(title: String, goal_lines: Array, money_lines: Array) -> String:
 
 func to_array() -> Array:
 	return points.duplicate(true)
+
+
+func to_state() -> Dictionary:
+	return {"start_month": start_month, "points": points.duplicate(true)}
+
+
+func from_state(d: Dictionary) -> void:
+	start_month = clampi(int(d.get("start_month", 1)), 1, 12)
+	points = []
+	_seen = {}
+	for p in (d.get("points", []) as Array):
+		if not (p is Dictionary):
+			continue
+		var q: Dictionary = (p as Dictionary).duplicate()
+		q["day"] = int(q.get("day", 0))
+		q["weight"] = clampi(int(q.get("weight", 1)), 1, 3)
+		q["count"] = maxi(int(q.get("count", 1)), 1)
+		var fk := str(q.get("fold", ""))
+		if fk != "":
+			_seen["%d|%s" % [int(q["day"]) / MONTH_DAYS, fk]] = points.size()
+		points.append(q)

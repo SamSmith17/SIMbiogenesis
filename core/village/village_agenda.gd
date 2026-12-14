@@ -70,6 +70,7 @@ static func resolve_project(p: Dictionary) -> Dictionary:
 		"beds": clampi(int(p.get("beds", 0)), 0, 20),
 		"after": (p.get("after", []) as Array).duplicate() if p.get("after", []) is Array else [],
 		"auto": bool(p.get("auto", true)),
+		"props": (p.get("props", []) as Array).duplicate() if p.get("props", []) is Array else [],
 		"state": "proposed", "ordered_day": -1, "arrive_day": -1, "started_day": -1,
 		"done_day": -1, "progress_h": 0.0,
 	}
@@ -364,6 +365,137 @@ func to_dict() -> Dictionary:
 		var ev: Dictionary = goal_state.get(str(g["id"]), {})
 		gs.append({"id": g["id"], "label": g["label"], "metric": g["metric"], "target": g["target"],
 			"by_day": g["by_day"], "state": ev.get("state", ""),
-			"value": float(ev.get("value", 0.0)) if is_finite(float(ev.get("value", NAN))) else null,
+			"value": float(ev["value"]) if ev.get("value") is float and is_finite(float(ev["value"])) else null,
 			"words": ev.get("words", "")})
 	return {"goals": gs, "projects": ps, "money": ledger.to_dict(), "chronicle": chronicle.bullets()}
+
+
+# -- The player's say -------------------------------------------------------------
+
+## Order a proposed project now, whatever the council would do. -> "" or why not.
+func order_now(id: String, day: int) -> String:
+	var p := project(id)
+	if p.is_empty():
+		return "no such project"
+	if str(p["state"]) != "proposed" and str(p["state"]) != "held":
+		return "already %s" % str(p["state"])
+	if not _after_done(p):
+		return "it waits for %s" % ", ".join(_waiting_on(p))
+	if float(p["usd"]) > ledger.cash:
+		return "the fund has $%s, it costs $%s" % [UiText.thousands(roundi(ledger.cash)), UiText.thousands(roundi(float(p["usd"])))]
+	_order(p, day, "because the members asked for it")
+	return ""
+
+
+## Keep the council from ordering a project (held) or let it again.
+func set_held(id: String, held: bool) -> bool:
+	var p := project(id)
+	if p.is_empty():
+		return false
+	if held and str(p["state"]) == "proposed":
+		p["state"] = "held"
+		return true
+	if not held and str(p["state"]) == "held":
+		p["state"] = "proposed"
+		return true
+	return false
+
+
+## Move a not-yet-ordered project up or down the list (the council takes the
+## first one that helps a goal, so the list order is the members' priority).
+func move(id: String, dir: int) -> bool:
+	if not _by_id.has(id):
+		return false
+	var i := int(_by_id[id])
+	var j := i + (1 if dir > 0 else -1)
+	while j >= 0 and j < projects.size() and not (str((projects[j] as Dictionary)["state"]) in ["proposed", "held"]):
+		j += 1 if dir > 0 else -1
+	if j < 0 or j >= projects.size():
+		return false
+	var a: Dictionary = projects[i]
+	projects[i] = projects[j]
+	projects[j] = a
+	_reindex()
+	return true
+
+
+## The members change the charter: goals, budget, events. History stays.
+func set_charter(c: Dictionary) -> void:
+	charter = VillageCharter.resolve(c)
+	var keep := {}
+	for g: Dictionary in (charter["goals"] as Array):
+		if goal_state.has(str(g["id"])):
+			keep[str(g["id"])] = goal_state[str(g["id"])]
+	goal_state = keep
+
+
+func waiting_on(id: String) -> Array:
+	var p := project(id)
+	return [] if p.is_empty() else _waiting_on(p)
+
+
+func _waiting_on(p: Dictionary) -> Array:
+	var out: Array = []
+	for a in (p["after"] as Array):
+		var q := project(str(a))
+		if q.is_empty() or str(q["state"]) != "done":
+			out.append(str(q.get("label", a)))
+	return out
+
+
+func _reindex() -> void:
+	_by_id.clear()
+	for i in projects.size():
+		_by_id[str((projects[i] as Dictionary)["id"])] = i
+
+
+func last_day() -> int:
+	return _last_day
+
+
+func to_state() -> Dictionary:
+	return {"charter": charter.duplicate(true), "projects": projects.duplicate(true),
+		"ledger": ledger.to_state(), "chronicle": chronicle.to_state(), "history": history.duplicate(true),
+		"goal_state": _no_nan(goal_state), "restocks": restocks.duplicate(true),
+		"last_day": _last_day, "started": _started}
+
+
+func from_state(d: Dictionary) -> void:
+	charter = VillageCharter.resolve(d.get("charter", {}) if d.get("charter") is Dictionary else {})
+	projects = []
+	for p in (d.get("projects", []) as Array):
+		if p is Dictionary:
+			var q: Dictionary = (p as Dictionary).duplicate(true)
+			for k in ["ordered_day", "arrive_day", "started_day", "done_day", "crew_min", "crew_max", "beds", "lead_days"]:
+				q[k] = int(q.get(k, -1))
+			projects.append(q)
+	_reindex()
+	ledger.from_state(d.get("ledger", []) if d.get("ledger") is Array else [])
+	chronicle.from_state(d.get("chronicle", {}) if d.get("chronicle") is Dictionary else {})
+	history = (d.get("history", {}) as Dictionary).duplicate(true) if d.get("history") is Dictionary else {}
+	goal_state = (d.get("goal_state", {}) as Dictionary).duplicate(true) if d.get("goal_state") is Dictionary else {}
+	# JSON keeps no NAN: a number it wrote as null is NAN again.
+	for gid in goal_state:
+		var ev: Variant = goal_state[gid]
+		if ev is Dictionary:
+			for k in (ev as Dictionary).keys():
+				if (ev as Dictionary)[k] == null:
+					(ev as Dictionary)[k] = NAN
+	restocks = (d.get("restocks", []) as Array).duplicate(true) if d.get("restocks") is Array else []
+	for r: Dictionary in restocks:
+		r["arrive_day"] = int(r.get("arrive_day", 0))
+	_last_day = int(d.get("last_day", -1))
+	_started = bool(d.get("started", false))
+
+
+static func _no_nan(d: Dictionary) -> Dictionary:
+	var out := {}
+	for k in d:
+		var v: Variant = d[k]
+		if v is Dictionary:
+			out[k] = _no_nan(v)
+		elif v is float and not is_finite(float(v)):
+			out[k] = null
+		else:
+			out[k] = v
+	return out

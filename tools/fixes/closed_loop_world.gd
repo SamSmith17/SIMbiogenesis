@@ -108,6 +108,18 @@ func run(p_main: Node, _harness: Node) -> Dictionary:
 	print("closed_loop_world: %d kits (%d in the container), %d vehicles, %d area spaces" % [
 		kits.size(), stowed, vehicle_ids.size(), n_spaces])
 
+	# 5b. A design with a charter (F-056) is a village that builds the rest
+	# over the year: its project kits are held back from the deploy and the
+	# council orders them one by one.
+	var village := {}
+	if VillageHost.wants(design):
+		var vrt: Node = main.call("village") if main.has_method("village") else null
+		if vrt == null:
+			notes.append("the design has a charter but this build has no village runtime")
+		else:
+			village = vrt.call("start_from_design", design, ids, t0)
+			print("closed_loop_world: village: %s" % str(village))
+
 	# 6. The schedule: everybody drives in, then the crew deploys the site.
 	var sched: Dictionary = await ap.schedule_arrive_deploy(vehicle_ids, t0 + 0.1, 0.25)
 	var arrive_h := float(sched["arrive_h"])
@@ -155,7 +167,7 @@ func run(p_main: Node, _harness: Node) -> Dictionary:
 		print("closed_loop_world: note: ", n)
 	print("closed_loop_world: %d standing chores; start %s %02d:00" % [n_chores, str(design.get("name", "")), int(world.get("start_hour", 8.0))])
 	return {"ok": true, "kits": kits.size(), "stowed": stowed, "vehicles": vehicle_ids.size(),
-		"deploy_h": deploy_h, "t0": t0, "notes": notes}
+		"deploy_h": deploy_h, "t0": t0, "notes": notes, "village": village}
 
 
 func _frames(n: int) -> void:

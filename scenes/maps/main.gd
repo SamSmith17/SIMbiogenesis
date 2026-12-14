@@ -1177,6 +1177,7 @@ func _ready() -> void :
 	_setup_help_overlay_ui()
 	_setup_unified_library_ui()
 	_setup_optimizer()
+	_setup_village()
 	_maybe_show_first_run_help()
 	# Designs an AI tool simulated and sent to the game (docs/SIMKIT_MCP.md).
 	if not SimkitMode.active() :
@@ -6780,6 +6781,69 @@ func _setup_optimizer() -> void :
 
 func optimizer() -> Node :
 	return _optimizer
+
+
+## The village (F-056, core/village/): a world with a charter lives it a
+## sim-day at a time; its charter and chronicle windows are in scenes/ui/village/.
+var _village : Node = null
+var _village_pill : Control = null
+var _village_window : Node = null
+var _village_chronicle : Node = null
+
+func _setup_village() -> void :
+	if SimkitMode.active() :
+		return
+	_village = VillageRuntime.new()
+	_village.name = "Village"
+	add_child( _village )
+	_village.call( "setup", self )
+	var ui := get_node_or_null( "UILayer" )
+	var pill_script := load( "res://scenes/ui/village/village_pill.gd" ) as Script
+	if ui != null and pill_script != null :
+		_village_pill = Button.new()
+		_village_pill.set_script( pill_script )
+		_village_pill.name = "VillagePill"
+		ui.add_child( _village_pill )
+		_village_pill.call( "setup", _village, self )
+
+
+func village() -> Node :
+	return _village
+
+
+## The charter window (goals, the agenda, money). tab: "charter" | "agenda" | "money".
+func open_village_charter( tab: String = "" ) -> Node :
+	if _village == null :
+		return null
+	if _village_window == null or not is_instance_valid( _village_window ) :
+		_village_window = _make_village_window( "res://scenes/ui/village/charter_window.gd", "VillageCharter" )
+	if _village_window != null :
+		_village_window.call( "open", tab )
+	return _village_window
+
+
+## The chronicle window: the year as bullet points by month.
+func open_village_chronicle() -> Node :
+	if _village == null :
+		return null
+	if _village_chronicle == null or not is_instance_valid( _village_chronicle ) :
+		_village_chronicle = _make_village_window( "res://scenes/ui/village/chronicle_window.gd", "VillageChronicle" )
+	if _village_chronicle != null :
+		_village_chronicle.call( "open" )
+	return _village_chronicle
+
+
+func _make_village_window( path: String, node_name: String ) -> Node :
+	var script := load( path ) as Script
+	var ui := get_node_or_null( "UILayer" )
+	if script == null or ui == null :
+		return null
+	var w := Node.new()
+	w.set_script( script )
+	w.name = node_name
+	ui.add_child( w )
+	w.call( "setup", _village, self )
+	return w
 
 
 ## Open (or close) the optimizer dock. Returns the dock.

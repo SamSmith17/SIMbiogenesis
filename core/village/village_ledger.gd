@@ -59,3 +59,18 @@ func months() -> Array:
 func to_dict() -> Dictionary:
 	return {"cash": cash, "min_cash": min_cash if is_finite(min_cash) else cash,
 		"min_cash_day": min_cash_day, "by_kind": by_kind(), "months": months()}
+
+
+func to_state() -> Array:
+	return entries.duplicate(true)
+
+
+func from_state(a: Array) -> void:
+	cash = 0.0
+	entries = []
+	min_cash = INF
+	min_cash_day = -1
+	_by_kind = {}
+	for e in a:
+		if e is Dictionary:
+			add(int(e.get("day", 0)), float(e.get("usd", 0.0)), str(e.get("kind", "")), str(e.get("label", "")))
