@@ -5300,11 +5300,6 @@ func _position_analemma_path() -> void :
 			if is_instance_valid( node ) :
 				node.global_transform = Transform3D( sky_basis, cam.global_position )
 
-## Inclusive [min, max] sim-year range the ∞ analemma view cycles through: the
-## full weather archive, from 1940 (the ERA5 archive start) up to the newest
-## complete year — extended FORWARD through any generated future weather so the
-## analemma also scrubs the projected years with their synthesized weather
-## (snow/cloud/temperature) instead of stopping at real history.
 ## A world whose site has been built or whose village has started is not
 ## wrapped back to 1940 by analemma mode: to the deploy schedule that is a
 ## scrub back, which strikes the whole site, and the village would stop. The
@@ -5319,6 +5314,11 @@ func _analemma_world_is_lived_in() -> bool :
 			return true
 	return false
 
+## Inclusive [min, max] sim-year range the ∞ analemma view cycles through: the
+## full weather archive, from 1940 (the ERA5 archive start) up to the newest
+## complete year — extended FORWARD through any generated future weather so the
+## analemma also scrubs the projected years with their synthesized weather
+## (snow/cloud/temperature) instead of stopping at real history.
 func _analemma_year_bounds() -> Vector2i :
 	var hi : int = int( Time.get_date_dict_from_system().year )
 	hi = maxi( hi, clock.year )
