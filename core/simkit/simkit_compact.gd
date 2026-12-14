@@ -68,9 +68,11 @@ static func summary(y: Object, design: Dictionary, res: Dictionary, ids: Diction
 		var made: Dictionary = fl.get("food_kcal_made")
 		var grown := 0.0
 		var by: Dictionary = {}
+		# Copies of one design node (ghb_1 .. ghb_12) are summed under its id.
+		var copy_re := RegEx.create_from_string("_\\d+$")
 		for src in made:
 			grown += float(made[src])
-			var nid2 := str(did.get(str(src), str(src)))
+			var nid2 := copy_re.sub(str(did.get(str(src), str(src))), "")
 			by[nid2] = float(by.get(nid2, 0.0)) + float(made[src]) / maxf(days, 1e-6)
 		var bought := float(fl.get("food_kcal_unpacked"))
 		var need := float(design.get("people", 0)) * CampProvisioning.kcal_per_person_day()
@@ -83,7 +85,7 @@ static func summary(y: Object, design: Dictionary, res: Dictionary, ids: Diction
 			top.append([k, by[k]])
 		top.sort_custom(func(a, b): return float(a[1]) > float(b[1]))
 		var rows: Array = []
-		for r in top.slice(0, 12):
+		for r in top.slice(0, 16):
 			rows.append([r[0], _r(float(r[1]))])
 		kpi["food_kcal_day_by_source"] = {"cols": ["id", "kcal_day"], "rows": rows}
 	var stores := {"cols": ["id", "kind", "unit", "cap", "start", "end", "min", "in", "out",

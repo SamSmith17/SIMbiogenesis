@@ -1869,7 +1869,7 @@ func _process_crop_preserve(item: Dictionary, specs: Dictionary, net_rates: Dict
 			if crop_preserve_provider.is_valid():
 				crop_preserve_provider.call({"iid": pid, "want": false})
 
-	if in_idx < 0 or food_idx < 0 or mode == FoodHarvest.LABOUR_NONE:
+	if in_idx < 0 or food_idx < 0 or mode == FoodHarvest.LABOUR_NONE or _switched_off(specs):
 		stop_chore.call()
 		specs["preserve_kg_h"] = 0.0
 		_write_node_state(pid, specs, GraphNodeState.IDLE)
@@ -1998,6 +1998,7 @@ func _process_crop_preserve(item: Dictionary, specs: Dictionary, net_rates: Dict
 	in_specs["kcal_per_kg"] = FreshCrop.kcal_per_kg(lots)
 	_model.update_item(inlet_id, {"specs": in_specs})
 	net_rates[inlet_id] = float(net_rates.get(inlet_id, 0.0)) - processed / dt_hours
+	_stamp_port_flow(pid, "res_in_%d" % in_idx, true, processed / dt_hours, FreshCrop.KIND)
 
 	var food_lots: Array = FreshCrop.add_lot(food_specs.get("lots", []) as Array, species, food_kg, food_kcal_out)
 	food_specs["lots"] = food_lots
@@ -2006,12 +2007,14 @@ func _process_crop_preserve(item: Dictionary, specs: Dictionary, net_rates: Dict
 	_model.update_item(food_id, {"specs": food_specs})
 	note_food_credit(food_id, food_kg, food_kcal_out, pid)
 	net_rates[food_id] = float(net_rates.get(food_id, 0.0)) + food_kg / dt_hours
+	_stamp_port_flow(pid, "res_out_%d" % food_idx, false, food_kg / dt_hours, "food")
 
 	var bio_stored := 0.0
 	if bio_kg > FoodPreserve.EPS:
 		if not bio_id.is_empty() and bio_room > FoodPreserve.EPS:
 			bio_stored = minf(bio_kg, bio_room)
 			net_rates[bio_id] = float(net_rates.get(bio_id, 0.0)) + bio_stored / dt_hours
+			_stamp_port_flow(pid, "res_out_%d" % bio_idx, false, bio_stored / dt_hours, "biomass")
 		var dropped := bio_kg - bio_stored
 		if dropped > FoodPreserve.EPS:
 			specs["preserve_biomass_dropped_kg"] = float(specs.get("preserve_biomass_dropped_kg", 0.0)) + dropped
@@ -2031,6 +2034,11 @@ func _process_insect_bin(item: Dictionary, specs: Dictionary, net_rates: Diction
 		dt_hours: float, abs_h: float) -> void:
 	var pid := str(item.get("id", ""))
 	if dt_hours <= 1.0e-6:
+		return
+	if _switched_off(specs):
+		specs["insect_kg_h"] = 0.0
+		_write_node_state(pid, specs, GraphNodeState.IDLE)
+		_model.update_item(pid, {"specs": specs})
 		return
 	var recipe := InsectBin.recipe_of(specs)
 	var inputs: Array = specs.get("inputs", []) as Array
@@ -2101,6 +2109,9 @@ func _process_insect_bin(item: Dictionary, specs: Dictionary, net_rates: Diction
 	note_food_credit(food_id, food_kg, float(r["kcal_per_kg"]), pid)
 	net_rates[food_id] = float(net_rates.get(food_id, 0.0)) + food_kg / dt_hours
 	net_rates[comp_id] = float(net_rates.get(comp_id, 0.0)) + float(r["compost_kg"]) / dt_hours
+	_stamp_port_flow(pid, "res_in_0", true, consumed / dt_hours, str(in_specs.get("resource_kind", "")))
+	_stamp_port_flow(pid, "res_out_%d" % food_idx, false, food_kg / dt_hours, "food")
+	_stamp_port_flow(pid, "res_out_%d" % comp_idx, false, float(r["compost_kg"]) / dt_hours, "compost")
 
 	specs["insect_kg_h"] = consumed / dt_hours
 	specs["insect_loss_kg_h"] = float(r["loss_kg"]) / dt_hours
@@ -2188,6 +2199,8 @@ func _process_mushroom_bed(item: Dictionary, specs: Dictionary, net_rates: Dicti
 	if not inputs.is_empty():
 		rate = maxf(float((inputs[0] as Dictionary).get("rate", 1.0)), 0.0)
 	var offered := minf(maxf(stock_kg, 0.0), rate * dt_hours)
+	if _switched_off(specs):
+		offered = 0.0   # switched off: no new spawn (a flush is picked every step)
 	var comp_specs := _tank_specs_copy(_model.get_item(comp_id))
 	var comp_room := _insect_outlet_room(comp_specs, _timelines.get(comp_id) as ResourceTimeline, abs_h)
 	var r := MushroomBed.step(offered, comp_room)
@@ -2206,6 +2219,8 @@ func _process_mushroom_bed(item: Dictionary, specs: Dictionary, net_rates: Dicti
 	var flush := float(r["flush_kg"])
 	net_rates[inlet_id] = float(net_rates.get(inlet_id, 0.0)) - consumed / dt_hours
 	net_rates[comp_id] = float(net_rates.get(comp_id, 0.0)) + float(r["compost_kg"]) / dt_hours
+	_stamp_port_flow(pid, "res_in_0", true, consumed / dt_hours, MushroomBed.KIND_BIOMASS)
+	_stamp_port_flow(pid, "res_out_%d" % comp_idx, false, float(r["compost_kg"]) / dt_hours, MushroomBed.KIND_COMPOST)
 	var was := held
 	held += flush
 	if was <= MushroomBed.EPS and held > MushroomBed.EPS:
@@ -2227,6 +2242,7 @@ func _process_mushroom_bed(item: Dictionary, specs: Dictionary, net_rates: Dicti
 				fresh_specs["kcal_per_kg"] = FreshCrop.kcal_per_kg(lots)
 				_model.update_item(fresh_id, {"specs": fresh_specs})
 				net_rates[fresh_id] = float(net_rates.get(fresh_id, 0.0)) + taken / dt_hours
+				_stamp_port_flow(pid, "res_out_%d" % fresh_idx, false, taken / dt_hours, FreshCrop.KIND)
 	if held <= MushroomBed.EPS:
 		held = 0.0
 		ready = -1.0
@@ -6574,6 +6590,16 @@ func _idle_switched_off_turbine(item: Dictionary, specs: Dictionary, proc_id: St
 		_model.update_item(proc_id, {"specs": specs})
 
 
+## A machine switched OFF on purpose (the player's switch, an automation, or a
+## packed crate). The food machines that run themselves (crop preserve, insect
+## bin, mushroom bed) honour this; unlike _processor_switched_on, a node with
+## no switch state at all is NOT off, so worlds built before they obeyed a
+## switch keep running.
+func _switched_off(specs: Dictionary) -> bool:
+	return bool(specs.get("packed_3d", false)) \
+			or str(specs.get("requested_state", "")).to_lower() == "off"
+
+
 func _processor_switched_on(specs: Dictionary) -> bool:
 	# Packed 3D twin (PACKING_PLAN.md Phase 5): a machine in its shipping
 	# crate cannot run, whatever the switch says. One gate here covers every
@@ -6968,6 +6994,17 @@ func _wired_gas_lhv(item_id: String, depth: int) -> float:
 
 func _connections_to_handle(item_id: String, handle_id: String) -> Array:
 	return _conn_by_target.get(item_id + "|" + handle_id, []) as Array
+
+
+## Stamp the flow (per hour) on the wires of a node's port, the way the
+## generic processor does, for machines that credit their stores themselves
+## (crop preserve, insect bin, mushroom bed): the wire glows and the per-wire
+## ledger (a year run's store in / out) sees what moved. `inlet` true = the
+## node's input port `handle`, else its output port `res_out_<idx>`.
+func _stamp_port_flow(pid: String, handle: String, inlet: bool, rate: float, kind: String) -> void:
+	var conns: Array = _connections_to_handle(pid, handle) if inlet else _connections_from_handle(pid, handle)
+	for conn: Dictionary in conns:
+		_cache_conn_flow(str(conn.get("id", "")), rate, kind)
 
 
 ## Write an item's specs only when one of `keys` differs from what the model

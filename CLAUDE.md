@@ -23029,6 +23029,28 @@ that fill (no stray litter).
   old 1.5 kg/day); a meal satisfies hunger by `kcal_per_meal / (daily/3)`
   (unknown kcal = 1.0, the old behaviour). `NpcMetabolism.daily_kcal`,
   `CampProvisioning.kcal_per_person_day`. The tier equivalence pins hold.
+- **Home-grown food carries its calories (2026-12-13).** Every grower and
+  food processor calls `ResourceFlowEngine.note_food_credit(tank, kg, kcal,
+  source)`. `food_kcal_for(specs, outp)` reads the node's
+  `food_kcal_per_kg`, then the output's `kcal_per_kg`, then the vine crop's
+  (`VineCrops.kcal_per_kg`), and -1 means the 1666 fallback. Beds and
+  algae are dry matter at 3200 / 3000; a Greenhouse Grow Bed is fresh at 250;
+  Salicornia 860. The credits are mixed into the store's item ledger every
+  `FOOD_MIX_EVERY_H` (0.25 h), which stamps `kcal_per_kg`. A kitchen prices
+  meals from the pantry it draws from (`ProcessRecipe.kcal_per_meal(recipe,
+  {kind: kcal})`). `food_kcal_made` (by source) and `food_kcal_unpacked` are
+  totals for reports; they are not saved. The simkit compact KPIs are
+  `food_kcal_grown_day` / `_bought_day` / `_need_day` /
+  `food_grown_pct_of_need` / `food_kcal_day_by_source`.
+- Machines that credit their own stores (crop preserve, insect bin, mushroom
+  bed) stamp their port wires with `_stamp_port_flow`. Without it a year
+  run's per-wire store ledger missed what they moved, and the "no store
+  handed out more than it held" check failed.
+- **Field crops in the kernel**: eight `<Crop> Field (0.1 ha)` presets (plant
+  + `field_id`, FieldCrop's own model, judged "runtime" by PresetBalance).
+  The builder sets `field_id` and the site's climate factor (`design._lat`),
+  and wires fresh_crop to `fresh_out` and biomass to `residue_out`. Vine
+  nodes get `vine_yield_kg` + `plant_abs_h` in the builder.
 - **Shopping** (`ShoppingPlan`, pure; `scenes/ui/food_shopping_panel.gd`,
   `SystemGraphView.open_food_shopping(store_id)`, from the Supply Store
   inspector and the habitat Provision row): people × days × menu → lines,

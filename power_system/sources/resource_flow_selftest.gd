@@ -39,6 +39,7 @@ func _initialize() -> void:
 	_test_habitat_pop_demand_override()
 	_test_habitat_pop_starvation()
 	_test_home_grown_food_kcal()
+	_test_food_machine_switch_and_wires()
 	_test_habitat_pop_waste_uncapped()
 	_test_biomass_catchment_manual_area()
 	_test_biodigester_resource_kinds()
@@ -4249,3 +4250,48 @@ func _test_home_grown_food_kcal() -> void:
 	var dense := ProcessRecipe.kcal_per_meal(rec, {"food": 3200.0})
 	_check("a meal is priced from the kitchen's pantry density",
 		absf(dense - 4.8 * 3200.0 / 8.0) < 0.5 and absf(plain - dense) > 100.0, "%.0f vs %.0f" % [plain, dense])
+
+
+## The food machines that credit their own stores (insect bin here) obey an
+## explicit OFF and stamp their wires (2026-12-13): an automation could not
+## stop them, and a year run's per-wire ledger missed what they moved.
+func _test_food_machine_switch_and_wires() -> void:
+	var model := GraphModel.new()
+	var bin: Dictionary = (ComponentPresetsScript.find_preset_by_label("Insect Bin").get("specs", {}) as Dictionary).duplicate(true)
+	bin["recipe"] = "mealworm"
+	bin["inputs"] = [{"kind": "biomass", "rate": 1.0, "unit": "kg/h"}]
+	model.add_item({"id": "bio", "type": "resource", "specs": {"name": "Biomass", "resource_kind": "biomass",
+		"capacity_qty": 100.0, "capacity_unit": "kg", "level": 0.5}})
+	model.add_item({"id": "bin", "type": "processor", "specs": bin})
+	model.add_item({"id": "pantry", "type": "resource", "specs": {"name": "Pantry", "resource_kind": "food",
+		"capacity_qty": 100.0, "capacity_unit": "kg", "level": 0.0}})
+	model.add_item({"id": "frass", "type": "resource", "specs": {"name": "Frass", "resource_kind": "compost",
+		"capacity_qty": 100.0, "capacity_unit": "kg", "level": 0.0}})
+	model.add_connection({"id": "c_in", "polarity": "resource", "resource_type": "biomass",
+		"source_item_id": "bio", "source_handle_id": "output", "target_item_id": "bin", "target_handle_id": "res_in_0"})
+	model.add_connection({"id": "c_food", "polarity": "resource", "resource_type": "food",
+		"source_item_id": "bin", "source_handle_id": "res_out_0", "target_item_id": "pantry", "target_handle_id": "input"})
+	model.add_connection({"id": "c_frass", "polarity": "resource", "resource_type": "compost",
+		"source_item_id": "bin", "source_handle_id": "res_out_1", "target_item_id": "frass", "target_handle_id": "input"})
+	var engine = ResourceFlowEngineScript.new()
+	engine.setup(model, null)
+	model.sim_writing = true
+	var sp: Dictionary = (model.get_item("bin").get("specs", {}) as Dictionary).duplicate(true)
+	sp["requested_state"] = "off"
+	model.update_item("bin", {"specs": sp})
+	engine.simulate_step_for_test(0.0, 0.0)
+	for i in 4:
+		engine.simulate_step_for_test(float(i + 1), 1.0)
+	var lvl := func(id: String) -> float: return float((model.get_item(id).get("specs", {}) as Dictionary).get("level", 0.0))
+	_check("an insect bin switched off eats nothing", absf(float(lvl.call("bio")) - 0.5) < 1e-6,
+		"biomass level %.4f" % float(lvl.call("bio")))
+	sp = (model.get_item("bin").get("specs", {}) as Dictionary).duplicate(true)
+	sp["requested_state"] = "on"
+	model.update_item("bin", {"specs": sp})
+	engine.simulate_step_for_test(5.0, 1.0)
+	var flows: Dictionary = engine.get("_conn_flow")
+	_check("switched on, it eats biomass", float(lvl.call("bio")) < 0.5 - 1e-4)
+	_check("its in, food and frass wires carry the flow",
+		float((flows.get("c_in", {}) as Dictionary).get("rate", 0.0)) > 0.0
+		and float((flows.get("c_food", {}) as Dictionary).get("rate", 0.0)) > 0.0
+		and float((flows.get("c_frass", {}) as Dictionary).get("rate", 0.0)) > 0.0, str(flows))
