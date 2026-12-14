@@ -89,6 +89,7 @@ func _initialize() -> void:
 	_test_ro_purifier_mass_balance()
 	_test_soil_blender_passive()
 	_test_urine_diversion()
+	_test_grown_share()
 	_test_establish_ramp()
 	_test_loop_presets()
 	_test_f053_biosphere_presets()
@@ -352,6 +353,33 @@ func _test_urine_diversion() -> void:
 		"urine %.3f + black %.3f vs %.3f" % [urine_l, black_l, water_lph * ResourceFlowEngineScript.HABITAT_BLACKWATER_YIELD])
 	_check("urine is about 1.1 L a person a day", absf(want_u / 10.0 * 24.0 - 1.14) < 0.05,
 		"%.3f L/p/d" % (want_u / 10.0 * 24.0))
+
+
+## A store's grown share: what a grower credits mixes in at 1, what is unpacked
+## from bought supplies at 0; food_on_hand weighs every food store by kcal and
+## counts a fresh-crop store as grown; a full store keeps its share.
+func _test_grown_share() -> void:
+	var model := GraphModelScript.new()
+	model.add_item({"id": "pantry", "type": "resource", "specs": {"name": "Pantry", "resource_kind": "food",
+		"capacity_qty": 100.0, "capacity_unit": "kg", "level": 0.5, "kcal_per_kg": 2000.0}})
+	model.add_item({"id": "fresh", "type": "resource", "specs": {"name": "Fresh", "resource_kind": "fresh_crop",
+		"capacity_qty": 10.0, "capacity_unit": "kg", "level": 1.0, "kcal_per_kg": 500.0}})
+	var engine = ResourceFlowEngineScript.new()
+	engine.setup(model, null)
+	engine.simulate_step_for_test(0.0, 0.0)
+	var fh: Dictionary = engine.food_on_hand(0.0)
+	_check("grown share: an opening store with none is bought food, fresh crop all grown",
+		absf(float(fh["share"]) - 5000.0 / 105000.0) < 1e-3 and absf(float(fh["kcal"]) - 105000.0) < 1.0, str(fh))
+	engine._mix_grown_share("pantry", 50.0, 50.0, 1.0)
+	_check("grown share: 50 kg grown into 50 kg bought is half",
+		absf(float((model.get_item("pantry")["specs"] as Dictionary).get("grown_share", -1.0)) - 0.5) < 1e-4)
+	engine._mix_grown_share("pantry", 100.0, 100.0, 0.0)
+	_check("grown share: as much bought again halves it",
+		absf(float((model.get_item("pantry")["specs"] as Dictionary).get("grown_share", -1.0)) - 0.25) < 1e-4)
+	fh = engine.food_on_hand(0.0)
+	var want := (100000.0 * 0.25 + 5000.0) / 105000.0
+	_check("grown share: food on hand weighs the stores by kcal",
+		absf(float(fh["share"]) - want) < 0.01, "%.4f want %.4f" % [float(fh["share"]), want])
 
 
 ## establish_factor: 1 with no planting stamp, -1 before the planting hour,

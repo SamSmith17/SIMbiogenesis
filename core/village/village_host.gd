@@ -38,7 +38,7 @@ var water_id := ""
 var opening_usd := 0.0
 var opening_priced := 0.0
 var title := "The village"
-var _food_hist: Array = []        # [[grown_kcal, need_kcal]] per day
+var _food_hist: Array = []        # the food share grown here (%) per day
 var _acoff_hist: Array = []
 var _kcal_last := -1.0
 var _departures_seen := 0
@@ -137,6 +137,19 @@ func _people() -> int:
 
 func _flow() -> Object:
 	return sgv.get("_resource_flow") if sgv != null else null
+
+
+## One day's share of the people's food that came from the site, 0..100:
+## the grown share of the food on hand while there is a day's worth of it
+## (a full pantry stops the growers crediting anything, though people eat
+## their own harvest from it), else what was grown today against the need.
+func _food_day_pct(grown_kcal: float, need_kcal: float) -> float:
+	var flow := _flow()
+	if flow != null and flow.has_method("food_on_hand"):
+		var fh: Dictionary = flow.call("food_on_hand", -1.0)
+		if float(fh.get("kcal", 0.0)) >= maxf(need_kcal, 1.0):
+			return 100.0 * clampf(float(fh.get("share", 0.0)), 0.0, 1.0)
+	return 100.0 * clampf(grown_kcal / need_kcal, 0.0, 1.0) if need_kcal > 1.0 else 0.0
 
 
 func _kcal_made() -> float:
@@ -280,14 +293,13 @@ func day(d: int, t: float) -> void:
 	var kc := _kcal_made()
 	var grown := maxf(kc - _kcal_last, 0.0) if _kcal_last >= 0.0 else 0.0
 	_kcal_last = kc
-	_food_hist.append([grown, float(people) * CampProvisioning.kcal_per_person_day()])
+	_food_hist.append(_food_day_pct(grown, float(people) * CampProvisioning.kcal_per_person_day()))
 	if _food_hist.size() > 30:
 		_food_hist.pop_front()
-	var g := 0.0
-	var need := 0.0
+	var food_pct := 0.0
 	for r in _food_hist:
-		g += float(r[0])
-		need += float(r[1])
+		food_pct += float(r)
+	food_pct /= maxf(float(_food_hist.size()), 1.0)
 	_acoff_hist.append(_ac_off_today())
 	if _acoff_hist.size() > 30:
 		_acoff_hist.pop_front()
@@ -295,7 +307,7 @@ func day(d: int, t: float) -> void:
 	for o in _acoff_hist:
 		off_sum += float(o)
 	var m := {
-		"food_from_site_pct": clampf(100.0 * g / need, 0.0, 999.0) if need > 1.0 else 0.0,
+		"food_from_site_pct": food_pct,
 		"truck_water_m3": _truck_m3,
 		"housed_pct": minf(100.0 * float(agenda.housed_beds()) / maxf(float(people), 1.0), 100.0),
 		"power_ok_pct": 100.0 * (1.0 - off_sum / maxf(24.0 * float(_acoff_hist.size()), 1.0)),
@@ -500,7 +512,13 @@ func from_state(s: Dictionary) -> void:
 	water_id = str(s.get("water", ""))
 	opening_usd = float(s.get("opening_usd", 0.0))
 	opening_priced = float(s.get("opening_priced", 0.0))
-	_food_hist = (s.get("food_hist", []) as Array).duplicate(true) if s.get("food_hist") is Array else []
+	_food_hist = []
+	for r in (s.get("food_hist", []) if s.get("food_hist") is Array else []):
+		if r is Array:   # older saves: [grown kcal, need kcal]
+			var ra: Array = r
+			_food_hist.append(100.0 * clampf(float(ra[0]) / float(ra[1]), 0.0, 1.0) if ra.size() >= 2 and float(ra[1]) > 1.0 else 0.0)
+		else:
+			_food_hist.append(float(r))
 	_acoff_hist = (s.get("acoff_hist", []) as Array).duplicate() if s.get("acoff_hist") is Array else []
 	_kcal_last = float(s.get("kcal_last", -1.0))
 	_departures_seen = int(s.get("departures_seen", 0))

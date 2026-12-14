@@ -1064,6 +1064,22 @@ static func food_draw_rate(ctx: Dictionary) -> float:
 	return SITTING_DRAW_KCAL / HUNGER_SITTING_H / d
 
 
+## One person's consumption an hour averaged over an ordinary day: what a
+## skipped span (a jump past CATCHUP_JUMP_H, analemma mode's day a frame) is
+## billed at, both tiers. Before this a skipped span billed what everyone was
+## doing right after the reset, which is nothing: under analemma mode nobody
+## ate or drank. Three sittings a day (meals from the counter while one is
+## stocked, else raw food by calories) and the classic day's water.
+static func coping_rates(ctx: Dictionary) -> Dictionary:
+	var sittings_h := 3.0 * HUNGER_SITTING_H / 24.0
+	var out := {"water": float(CampProvisioning.RATES_PER_PERSON_DAY["water"]) / 24.0}
+	if bool(ctx.get("meal_available", false)):
+		out["meal"] = MEAL_PER_H * sittings_h
+	else:
+		out["food"] = food_draw_rate(ctx) * sittings_h
+	return out
+
+
 ## How much hunger a finished MEAL sitting leaves unmet (decision D6): a
 ## meal satisfies kcal_per_meal / (a third of the 2000 kcal day), clamped to
 ## 1. The kitchen's recipe stamps ctx.meal_kcal; unknown (<= 0) -> 0 residual,

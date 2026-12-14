@@ -619,8 +619,11 @@ func _test_scrub_and_catchup() -> void:
 	var d := c.tick(9.0, _ctx(reg, 9.0))   # backward
 	_check("scrub back: empty demand, needs frozen", d.is_empty() and c.needs == before)
 	var jump := c.tick(40.0, _ctx(reg, 40.0))   # +31 h in one tick
-	_check("a >6 h jump takes the coarse path (empty demand, everyone idle)", jump.is_empty()
-		and c.state[0] == CrowdCohort.S_IDLE and c._catchups == 1)
+	var per := NpcAgent.coping_rates(_ctx(reg, 40.0))
+	_check("a >6 h jump takes the coarse path (everyone idle, billed at an ordinary day's mean)",
+		c.state[0] == CrowdCohort.S_IDLE and c._catchups == 1
+		and absf(float(jump.get("water", 0.0)) - float(per["water"]) * float(c.alive_count())) < 1e-6
+		and float(jump.get("food", 0.0)) + float(jump.get("meal", 0.0)) > 0.0, str(jump))
 	var ok := true
 	for i in c.count():
 		for k in 5:

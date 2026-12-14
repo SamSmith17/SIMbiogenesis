@@ -278,7 +278,8 @@ func _after_done(p: Dictionary) -> bool:
 func _council(day: int, people: int, build_h_day: float) -> Array:
 	var ordered: Array = []
 	var cap_h := maxf(build_h_day, 1.0) * PIPELINE_DAYS
-	var spendable := ledger.cash - reserve_usd(people)
+	var reserve := reserve_usd(people)
+	var spendable := ledger.cash - reserve
 	var ranked: Array = []
 	for g: Dictionary in (charter["goals"] as Array):
 		var ev: Dictionary = goal_state.get(str(g["id"]), {})
@@ -287,31 +288,52 @@ func _council(day: int, people: int, build_h_day: float) -> Array:
 			ranked.append([u, g])
 	ranked.sort_custom(func(a: Array, bb: Array) -> bool: return float(a[0]) > float(bb[0]))
 	var why := {}
+	var short_for := {}   # goal id -> the project the fund is too low for
 	var saving_for := {}
 	var acted := false   # a more urgent goal had something to order
 	for pair in ranked:
 		var g: Dictionary = pair[1]
+		var cands: Array = []
 		for p: Dictionary in projects:
-			if str(p["state"]) != "proposed" or str(p["metric"]) != str(g["metric"]) or not _after_done(p):
-				continue
-			var queued := _pipeline_h(true)
-			if queued > 0.0 and queued + float(p["hours"]) > cap_h:
-				why[str(g["id"])] = "busy"
-				# The next project of the most urgent goal that has one does not
-				# fit yet: the council orders nothing else and lets the queue run
-				# down, or a project bigger than the queue (a 1000-hour
-				# greenhouse) is skipped for smaller work at every meeting and
-				# never built.
-				if not acted:
-					saving_for = p
-				break
+			if str(p["state"]) == "proposed" and str(p["metric"]) == str(g["metric"]) and _after_done(p):
+				cands.append(p)
+		if cands.is_empty():
+			continue
+		var first: Dictionary = cands[0]
+		var queued := _pipeline_h(true)
+		var busy := queued > 0.0 and queued + float(first["hours"]) > cap_h
+		if not busy and float(first["usd"]) <= spendable:
 			acted = true
-			if float(p["usd"]) > spendable:
-				why[str(g["id"])] = "short of money"
-				break
-			_order(p, day, "for the goal \"%s\"" % str(g["label"]))
-			spendable -= float(p["usd"])
-			ordered.append(str(p["id"]))
+			_order(first, day, "for the goal \"%s\"" % str(g["label"]))
+			spendable -= float(first["usd"])
+			ordered.append(str(first["id"]))
+			continue
+		if busy:
+			why[str(g["id"])] = "busy"
+			# The next project of the most urgent goal that has one does not
+			# fit yet: the council orders nothing big and lets the queue run
+			# down, or a project bigger than the queue (a 1000-hour greenhouse)
+			# is skipped for smaller work at every meeting and never built.
+			if not acted:
+				saving_for = first
+		else:
+			acted = true
+			why[str(g["id"])] = "short of money"
+			short_for[str(g["id"])] = first
+		# Meanwhile one smaller project for the same goal that fits: a job
+		# that takes no crew slot while saving crew time, an affordable one
+		# while saving money.
+		for k in range(1, cands.size()):
+			var q: Dictionary = cands[k]
+			if float(q["usd"]) > spendable:
+				continue
+			if busy and float(q["hours"]) >= SMALL_JOB_H:
+				continue
+			if not busy and queued > 0.0 and queued + float(q["hours"]) > cap_h:
+				continue
+			_order(q, day, "for the goal \"%s\" while waiting for %s" % [str(g["label"]), _short(first)])
+			spendable -= float(q["usd"])
+			ordered.append(str(q["id"]))
 			break
 		if not saving_for.is_empty():
 			break
@@ -319,20 +341,49 @@ func _council(day: int, people: int, build_h_day: float) -> Array:
 		chronicle.add(day, "event", "The council is keeping crew time free for %s." % _short(saving_for), 1,
 			"saving_" + str(saving_for["id"]))
 		return ordered
-	# Every goal on track and crews to spare: keep developing.
-	if ordered.is_empty() and _pipeline_h() < 0.5 * cap_h:
+	# Every goal on track and crews to spare: keep developing, but not with
+	# money a goal is saving up for.
+	if ordered.is_empty() and short_for.is_empty() and _pipeline_h() < 0.5 * cap_h:
 		for p: Dictionary in projects:
 			if str(p["state"]) == "proposed" and bool(p["auto"]) and _after_done(p) \
 					and float(p["usd"]) <= spendable and str(p["metric"]) == "":
 				_order(p, day, "to keep the camp growing")
 				ordered.append(str(p["id"]))
 				break
-	for gid in why:
-		if str(why[gid]) != "short of money":
-			continue
-		chronicle.add(day, "money", "The council wanted to build for \"%s\" but the fund was too low." % _goal_label(str(gid)),
-			2, "short_" + str(gid))
+	for gid in short_for:
+		var p: Dictionary = short_for[gid]
+		chronicle.add(day, "money", "The council is saving for %s for \"%s\": %s." % [_short(p),
+			_goal_label(str(gid)), saving_words(float(p["usd"]), reserve)], 2, "short_" + str(gid))
 	return ordered
+
+
+## How far the fund is from paying `usd` and keeping `reserve`, and how long
+## that takes at the last three whole months' savings.
+func saving_words(usd: float, reserve: float) -> String:
+	var need := usd + reserve
+	var gap := need - ledger.cash
+	var s := "$%s needed with the reserve, $%s in the fund" % [UiText.thousands(roundi(need)),
+		UiText.thousands(roundi(ledger.cash))]
+	if gap <= 0.0:
+		return s
+	var net := monthly_savings()
+	if net <= 1.0:
+		return s + ", and the fund is not growing"
+	return s + ", about %s at the last months' savings" % UiText.count(ceili(gap / net), "month")
+
+
+## The fund's mean change a month over the last three whole months (0 with
+## fewer than one whole month).
+func monthly_savings() -> float:
+	var ms := ledger.months()
+	var whole: Array = ms.slice(1, ms.size() - 1)   # not the opening month or the running one
+	if whole.is_empty():
+		return 0.0
+	var take: Array = whole.slice(maxi(whole.size() - 3, 0))
+	var tot := 0.0
+	for m: Dictionary in take:
+		tot += float(m["in"]) - float(m["out"])
+	return tot / float(take.size())
 
 
 func _order(p: Dictionary, day: int, reason: String) -> void:

@@ -91,6 +91,14 @@ var chore_ledger: ChoreLedger = null
 ## pure function of absolute time (deterministic, reproducible pre-render + scrub).
 var _render_ctx_active: bool = false
 var _render_abs_hours: float = 0.0
+## The instant one sub-step of a long live step reads (NAN = the live clock).
+## A live step longer than LIVE_SUBSTEP_H (analemma mode moves the clock a day
+## a frame) is worked out as sub-steps, each with the sun, weather and day of
+## its own hour: worked out at the clock's one hour, a greenhouse parked at
+## night grew nothing all year and one parked at noon got 24 hours of noon sun.
+var _live_sample_abs_h: float = NAN
+const LIVE_SUBSTEP_H := 3.0
+const LIVE_MAX_SUBSTEPS := 8
 
 ## migrate_resource_specs/migrate_processor_specs are stateless instance
 ## methods — one shared instance avoids a RefCounted allocation per item per
@@ -946,8 +954,11 @@ func tick(delta: float) -> void:
 			var last_dem: Dictionary = {}
 			if coarse:
 				last_dem = _live_demand_apply_mean()
-			_simulate_step(abs_hours, dt_hours)
-			_ledger_step(dt_hours)
+			if dt_hours > LIVE_SUBSTEP_H * 1.001:
+				_simulate_substeps(abs_hours, dt_hours)
+			else:
+				_simulate_step(abs_hours, dt_hours)
+				_ledger_step(dt_hours)
 			if coarse:
 				for iid in last_dem:
 					_habitat_demand[iid] = last_dem[iid]
@@ -959,6 +970,22 @@ func tick(delta: float) -> void:
 				_apply_lab_sim_inflow_realtime(wall_dt_s)
 
 	_last_abs_hours = abs_hours
+
+
+## A long live step as up to LIVE_MAX_SUBSTEPS equal sub-steps, each reading
+## the sun, weather and day of its own instant (see _live_sample_abs_h).
+func _simulate_substeps(abs_hours: float, dt_hours: float) -> void:
+	var n := clampi(ceili(dt_hours / LIVE_SUBSTEP_H), 1, LIVE_MAX_SUBSTEPS)
+	var h := dt_hours / float(n)
+	var t0 := abs_hours - dt_hours
+	for k in range(1, n + 1):
+		var t := t0 + h * float(k)
+		_live_sample_abs_h = t if k < n else NAN
+		_last_abs_hours = t - h   # where a step's own start is read, as a plain step sees it
+		_conn_flow.clear()
+		_simulate_step(t, h)
+		_ledger_step(h)
+	_live_sample_abs_h = NAN
 
 
 ## Advance the engine to an explicit absolute-hours timestamp (offline / tools /
@@ -2388,7 +2415,7 @@ func _food_growth_year_index(doy: int) -> int:
 			year = int(main_node.get("year"))
 		if main_node.get("latitude") != null:
 			lat = float(main_node.get("latitude"))
-	if _render_ctx_active:
+	if _sampling_instant():
 		var d := _date_at_render()
 		if not d.is_empty():
 			year = int(d.get("year", year))
@@ -4315,7 +4342,7 @@ func _soi_area_m2() -> float:
 func _sim_doy() -> int:
 	var month := 6
 	var day := 15
-	if _render_ctx_active:
+	if _sampling_instant():
 		var d := _date_at_render()
 		if not d.is_empty():
 			month = int(d.get("month", month))
@@ -4342,7 +4369,7 @@ static func _doy_from(month: int, day: int) -> int:
 
 
 func _sim_month() -> int:
-	if _render_ctx_active:
+	if _sampling_instant():
 		var d := _date_at_render()
 		if not d.is_empty():
 			return int(d.get("month", 6))
@@ -4356,6 +4383,12 @@ func _sim_month() -> int:
 
 ## Calendar date for the current render instant (via the world clock's pure
 ## abs-hours→date helper). Empty when unavailable.
+## True while the sim reads the date, sun and weather of an instant other than
+## the live clock's: a pre-render step, or one sub-step of a long live step.
+func _sampling_instant() -> bool:
+	return _render_ctx_active or not is_nan(_live_sample_abs_h)
+
+
 func _date_at_render() -> Dictionary:
 	var main_node: Node = null
 	if _host != null and _host.has_method("_get_scene_main_node"):
@@ -4364,7 +4397,8 @@ func _date_at_render() -> Dictionary:
 		return {}
 	var clock: Object = main_node.get("clock")
 	if clock != null and clock.has_method("abs_hours_to_date"):
-		return clock.call("abs_hours_to_date", _render_abs_hours)
+		return clock.call("abs_hours_to_date",
+			_render_abs_hours if _render_ctx_active else _live_sample_abs_h)
 	return {}
 
 
@@ -4953,6 +4987,7 @@ func _process_unpack(item: Dictionary, specs: Dictionary, net_rates: Dictionary,
 			if dtl != null:
 				kg0 = maxf(dtl.level_at(abs_h), 0.0) * _effective_capacity_qty(dest_specs)
 			dest_led.record_mix(abs_h, kg0, kg, food_kcal_wsum / maxf(kg, 1e-9))
+			_mix_grown_share(tank, kg0, kg, 0.0)
 			food_kcal_unpacked += food_kcal_wsum
 			_stamp_ledger_specs(tank, abs_h)
 		elif waste_items.has(k):
@@ -6268,6 +6303,59 @@ func note_food_credit(tank_id: String, kg: float, kcal: float, source_id: String
 	_food_pending[tank_id] = e
 
 
+## Mix `kg_in` of food, `share_in` of it grown on site (1 from a grower, 0
+## unpacked from bought supplies), into a store holding `kg0`: the store's
+## `grown_share` (specs, so it scrubs and saves with the graph; none = 0, the
+## opening stock was bought). People eat the store's mix, so this is the share
+## of their food that came from the site, whether or not the store is full.
+func _mix_grown_share(tid: String, kg0: float, kg_in: float, share_in: float) -> void:
+	if kg_in <= 1e-9 or _model == null:
+		return
+	var item := _model.get_item(tid)
+	if item.is_empty():
+		return
+	var sp: Dictionary = item.get("specs", {}) as Dictionary
+	var s0 := clampf(float(sp.get("grown_share", 0.0)), 0.0, 1.0)
+	var s1 := clampf((s0 * maxf(kg0, 0.0) + share_in * kg_in) / (maxf(kg0, 0.0) + kg_in), 0.0, 1.0)
+	if absf(s1 - s0) < 0.0005 and sp.has("grown_share"):
+		return
+	var ns: Dictionary = sp.duplicate()
+	ns["grown_share"] = snappedf(s1, 0.0001)
+	_model.update_item(tid, {"specs": ns})
+
+
+## The food on hand now: {kcal, share} over every food store (kind food, at
+## its grown_share) and fresh-crop store (all grown here), kcal-weighted.
+## Bought supplies still in their packaging are not counted (not food yet).
+func food_on_hand(abs_h: float = -1.0) -> Dictionary:
+	var t := abs_h if abs_h >= 0.0 else _last_abs_hours
+	var kcal := 0.0
+	var grown := 0.0
+	if _model == null:
+		return {"kcal": 0.0, "share": 0.0}
+	for it: Dictionary in _model.items_of_type("resource"):
+		var sp: Dictionary = it.get("specs", {}) as Dictionary
+		var kind := ResourceKinds.normalize_kind(str(sp.get("resource_kind", "")))
+		var share := 0.0
+		if kind == "food":
+			share = clampf(float(sp.get("grown_share", 0.0)), 0.0, 1.0)
+		elif kind == "fresh_crop":
+			share = 1.0
+		else:
+			continue
+		if _tank_is_unlimited(sp):
+			continue
+		var tl: ResourceTimeline = _timelines.get(str(it.get("id", ""))) as ResourceTimeline
+		var lvl := tl.level_at(maxf(t, 0.0)) if tl != null else float(sp.get("level", 0.0))
+		var kg := maxf(lvl, 0.0) * _effective_capacity_qty(sp)
+		var d := float(sp.get("kcal_per_kg", 0.0))
+		if d <= 0.0:
+			d = FoodProducts.FALLBACK_KCAL_PER_KG
+		kcal += kg * d
+		grown += kg * d * share
+	return {"kcal": kcal, "share": grown / kcal if kcal > 1.0 else 0.0}
+
+
 ## Every FOOD_MIX_EVERY_H, the food each store took in becomes one mix event on
 ## its ledger, at the calorie density of what went in.
 func _flush_food_credits(abs_h: float, _dt_hours: float) -> void:
@@ -6289,6 +6377,7 @@ func _flush_food_credits(abs_h: float, _dt_hours: float) -> void:
 		var tl: ResourceTimeline = _timelines.get(tid) as ResourceTimeline
 		var kg_now := maxf(tl.level_at(abs_h), 0.0) * _effective_capacity_qty(tspecs) if tl != null else 0.0
 		led.record_mix(abs_h, maxf(kg_now - kg, 0.0), kg, float(e[1]) / kg)
+		_mix_grown_share(str(tid), maxf(kg_now - kg, 0.0), kg, 1.0)
 		_stamp_ledger_specs(str(tid), abs_h, true)
 	for tid in done:
 		_food_pending.erase(tid)
@@ -6746,7 +6835,7 @@ func _compute_rain_rate_mmh() -> float:
 	var day: int = int(main_node.get("day")) if main_node.get("day") != null else 1
 	var hour: float = float(main_node.get("day_time")) if main_node.get("day_time") != null else 12.0
 	# During a render, weather is sampled at the render instant, not the live clock.
-	if _render_ctx_active:
+	if _sampling_instant():
 		var d := _date_at_render()
 		if not d.is_empty():
 			year = int(d.get("year", year))
@@ -6784,7 +6873,7 @@ func _compute_sun_ghi_wm2() -> float:
 	var month: int = int(main_node.get("month")) if main_node.get("month") != null else 6
 	var day: int = int(main_node.get("day")) if main_node.get("day") != null else 1
 	var hour: float = float(main_node.get("day_time")) if main_node.get("day_time") != null else 12.0
-	if _render_ctx_active:
+	if _sampling_instant():
 		var d := _date_at_render()
 		if not d.is_empty():
 			year = int(d.get("year", year))
@@ -6812,7 +6901,7 @@ func _compute_sun_cloud_frac() -> float:
 	var month: int = int(main_node.get("month")) if main_node.get("month") != null else 6
 	var day: int = int(main_node.get("day")) if main_node.get("day") != null else 1
 	var hour: float = float(main_node.get("day_time")) if main_node.get("day_time") != null else 12.0
-	if _render_ctx_active:
+	if _sampling_instant():
 		var d := _date_at_render()
 		if not d.is_empty():
 			year = int(d.get("year", year))
@@ -6877,7 +6966,7 @@ func _compute_atmosphere_sample() -> Dictionary:
 	var month: int = int(main_node.get("month")) if main_node.get("month") != null else 6
 	var day: int = int(main_node.get("day")) if main_node.get("day") != null else 1
 	var hour: float = float(main_node.get("day_time")) if main_node.get("day_time") != null else 12.0
-	if _render_ctx_active:
+	if _sampling_instant():
 		var d := _date_at_render()
 		if not d.is_empty():
 			year = int(d.get("year", year))

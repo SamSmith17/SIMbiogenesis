@@ -915,7 +915,10 @@ func _test_catchup_work() -> void:
 	var ctx := {"registry": site["registry"], "pos_of": site["pos_of"], "hour_of_day": 8.0}
 	engine.tick(8.0, ctx)
 	ctx["hour_of_day"] = 8.0
-	engine.tick(32.0, ctx)
+	var jd: Dictionary = engine.tick(32.0, ctx)
+	_check("a day-long jump bills the people's ordinary day (water %.2f L/h)" % float(jd.get("water", 0.0)),
+		absf(float(jd.get("water", 0.0)) - 4.0 * 50.0 / 24.0) < 1e-6
+		and float(jd.get("food", 0.0)) + float(jd.get("meal", 0.0)) > 0.0)
 	var hpd := engine.catchup_work_h_per_day(false)
 	var done_h := float(board.find(house).get("progress_h", 0.0)) \
 			+ float(board.find(roof).get("progress_h", 0.0)) + float(board.find(after).get("progress_h", 0.0))

@@ -679,7 +679,14 @@ func tick(abs_h: float, ctx_in: Dictionary) -> Dictionary:
 		_catch_up(abs_h, dt, ctx)
 		_last_abs_h = abs_h
 		_process_departures(abs_h, ctx)
-		return {}
+		# A skipped span is billed at an ordinary day's mean, as the full tier
+		# bills it (NpcAgent.coping_rates).
+		var per := NpcAgent.coping_rates(ctx)
+		var n := float(alive_count())
+		var dem := {}
+		for kind in per:
+			dem[kind] = float(per[kind]) * n
+		return dem
 	for _pass in MAX_EVENT_PASSES:
 		var due: Array = []
 		for i in _n:

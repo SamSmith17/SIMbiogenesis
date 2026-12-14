@@ -260,7 +260,7 @@ func tick(abs_hours: float, ctx_in: Dictionary) -> Dictionary:
 		_catchups += 1
 		_catch_up(abs_hours, dt, ctx)
 		_last_abs_h = abs_hours
-		return _sum_demand(ctx)
+		return _coping_demand(ctx)
 	# Sub-step so need thresholds/activity durations resolve at sane
 	# granularity even on coarse ticks (e.g. 450x realtime -> dt ~= 0.06 h).
 	# Demand is TIME-AVERAGED over the substeps (rate x fraction of the tick
@@ -909,6 +909,19 @@ func evacuate_from(centre: Vector2, r: float, registry: SpaceRegistry) -> int:
 		if (a as NpcAgent).evacuate_from(centre, r, ctx):
 			n += 1
 	return n
+
+
+## What a skipped span is billed at: every person on site at an ordinary
+## day's mean (NpcAgent.coping_rates); a possessed person as they are.
+func _coping_demand(ctx: Dictionary) -> Dictionary:
+	var out: Dictionary = {}
+	var per := NpcAgent.coping_rates(ctx)
+	for a in agents:
+		var ag := a as NpcAgent
+		var c: Dictionary = ag.current_consumption(ctx) if ag.controlled_by_peer != 0 else per
+		for kind in c:
+			out[kind] = float(out.get(kind, 0.0)) + float(c[kind])
+	return out
 
 
 func _sum_demand(ctx: Dictionary) -> Dictionary:

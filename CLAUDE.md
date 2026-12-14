@@ -9814,6 +9814,21 @@ Plans: `plans/BIOSPHERE_VILLAGE_ROADMAP.md`, `plans/YEAR_ONE_SLICE_PLAN.md`. A y
     "half our food" met for good). When the next project of the most urgent goal that has one does not fit the
     21-day queue, the council orders nothing else ("keeping crew time free for Greenhouse 1"): a 1000-hour greenhouse
     was skipped for houses at every meeting.
+  - A skipped span is billed at an ordinary day's consumption (`NpcAgent.coping_rates`, both tiers: three sittings,
+    meals while a counter is stocked, else raw food by kcal, and 50 L of water). It billed what everyone was doing
+    right after the reset, which is nothing: under analemma mode nobody ate or drank.
+  - A live flow step over `LIVE_SUBSTEP_H` (3 h) is worked as up to `LIVE_MAX_SUBSTEPS` 8 sub-steps, each reading
+    the sun, weather and date of its own instant (`_live_sample_abs_h`, `_sampling_instant()`: the seven
+    `_date_at_render` sites). Read at the clock's one hour, a greenhouse parked at night grew nothing and one at noon
+    got 24 hours of noon sun. Costs ~40 ms an analemma frame on Year One (126 -> 165 ms median).
+  - Food from the site is a SHARE of the food on hand: every food store keeps `grown_share` (specs; growers mix in
+    at 1 through `_flush_food_credits`, unpacked supplies at 0; none = 0, the opening stock was bought), and
+    `food_on_hand()` weighs the food and fresh-crop stores by kcal. `VillageHost._food_day_pct` uses it while a
+    day's food is on hand, else what was grown today against the need; the goal is the 30-day mean. Counting credits
+    read 0 % whenever the pantry was full (a full store stops its growers) though people ate their own harvest.
+  - While a goal waits on money its council orders one smaller project for the same goal that fits, buys nothing
+    outside the goals, and the chronicle says what it is saving for and how long that takes (`saving_words`,
+    `monthly_savings`).
   - Gate: `tools\harness.ps1 -World w6b1f9cff9a4f -RunScript res://tools/checks/village_analemma_check.gd -Label village_analemma -Timeout 900`.
 - Not built: members as individuals, wear and repair, a crew sized from the camp, the charter editing a project's price or adding new projects.
 

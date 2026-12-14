@@ -3,7 +3,7 @@ extends SceneTree
 ## Village charter, prices, ledger, agenda and chronicle (F-056 Year One).
 ## Offline: Godot.exe --headless --path . --script core/village/village_selftest.gd
 
-const EXPECTED_CHECKS := 67
+const EXPECTED_CHECKS := 70
 
 var _n := 0
 var _fail := 0
@@ -175,6 +175,22 @@ func _test_agenda() -> void:
 	ag2.step(1, {"people": 2, "metrics": {"housed_pct": 0.0}})
 	_ok(str(ag2.project("h")["state"]) == "building", "lead 0: building the next day")
 	_ok(ag2.set_progress("h", 50.0, 2) and ag2.housed_beds() == 2, "board progress finishes it; beds count")
+	# Saving money: a too-dear project first in line does not stop a cheap one
+	# for the same goal, and nothing outside the goals is bought meanwhile.
+	var ag3 := VillageAgenda.new()
+	ag3.setup(_charter(), [
+		{"id": "big", "label": "Big greenhouse", "metric": "food_from_site_pct", "hours": 100, "usd": 90000, "lead_days": 5},
+		{"id": "cheap", "label": "Mushroom room", "metric": "food_from_site_pct", "hours": 12, "usd": 300, "lead_days": 5},
+		{"id": "extra", "label": "Shredder", "hours": 10, "usd": 500, "lead_days": 5, "auto": true}], 1)
+	var r3 := ag3.step(0, {"people": 10, "metrics": {"food_from_site_pct": 0.0, "truck_water_m3": 0.0}})
+	_ok((r3["ordered"] as Array).has("cheap") and str(ag3.project("big")["state"]) == "proposed",
+		"a cheap project for the goal while the fund is short for the big one")
+	_ok(str(ag3.project("extra")["state"]) == "proposed", "nothing outside the goals bought while saving")
+	var said := false
+	for e: Dictionary in ag3.chronicle.points:
+		if str(e["text"]).contains("saving for Big greenhouse"):
+			said = true
+	_ok(said, "the chronicle says what it is saving for")
 
 
 func _test_chronicle() -> void:
