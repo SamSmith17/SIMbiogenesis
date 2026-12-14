@@ -1014,8 +1014,113 @@ func _catch_up(abs_hours: float, dt: float, ctx: Dictionary) -> void:
 	if chore_board != null:
 		for a2 in agents:
 			chore_board.release_all_for_agent((a2 as NpcAgent).id)
+		_catch_up_work(abs_hours, dt, ctx)
 	_process_consequences(abs_hours, ctx)
 	_process_departures(abs_hours, ctx)
+
+
+## Share of a working block a person spends on the job across a skipped span
+## (the rest is walking, needs, breaks). An estimate.
+const CATCHUP_WORK_SHARE := 0.8
+## A skipped span is worked in slices this long (a job finished in one slice
+## lets the job waiting on it start in the next).
+const CATCHUP_SLICE_H := 2.0
+const CATCHUP_MAX_SLICES := 96
+
+
+## Work hours a person gives the board on an ordinary day of this camp's
+## routine: its WORK blocks, or half its FREE time when it has none. With
+## ALL HANDS the leisure blocks count too.
+func catchup_work_h_per_day(all_hands: bool) -> float:
+	var r: NpcRoutine = routine if routine != null else NpcRoutine.default_day()
+	var work := 0.0
+	var leisure := 0.0
+	for b in r.blocks:
+		var len_h := fposmod(float(b["end_h"]) - float(b["start_h"]), 24.0)
+		match str(b["kind"]):
+			NpcRoutine.WORK:
+				work += len_h
+			NpcRoutine.FREE, NpcRoutine.SOCIAL, NpcRoutine.ENRICHMENT:
+				leisure += len_h
+	var h := work + leisure if all_hands else (work if work > 0.0 else leisure * 0.5)
+	return h * CATCHUP_WORK_SHARE
+
+
+## The work the camp did over a span the sim skipped (a jump past
+## CATCHUP_JUMP_H: a day-a-frame analemma, a long frame, a scrub forward).
+## Before this a jump credited nothing, so a clock that only ever jumped built
+## nothing at all. Each person gives `catchup_work_h_per_day` x days x their
+## productivity; the jobs take it in the board's order (priority, then the one
+## nearest done), each no faster than its crew could work in that time, deps
+## first. Through credit(), so completion and its effects run as usual.
+func _catch_up_work(abs_hours: float, dt: float, ctx: Dictionary) -> void:
+	var board := chore_board
+	if board == null or bool(board.rules.get("tools_down", false)) or agents.is_empty():
+		return
+	var hpd := catchup_work_h_per_day(bool(ctx.get("all_hands", false)))
+	if hpd <= 0.0:
+		return
+	var people: Array = []
+	var prod: Dictionary = {}
+	for item in agents:
+		var a: NpcAgent = item
+		if a.controlled_by_peer != 0:
+			continue
+		people.append(a.id)
+		prod[a.id] = NpcMorale.productivity(a.morale)
+	var roster := people.size()
+	if roster == 0:
+		return
+	# The span in slices of CATCHUP_SLICE_H: each slice everyone takes a job
+	# again, so the job waiting on one just finished is picked up next.
+	var slices := clampi(int(ceil(dt / CATCHUP_SLICE_H)), 1, CATCHUP_MAX_SLICES)
+	var slice_h := hpd * (dt / 24.0) / float(slices)
+	for _s in slices:
+		var jobs: Array = []
+		for c in board.chores:
+			var ch: Dictionary = c
+			board._arm_cycle(ch, abs_hours)
+			if bool(ch.get("held", false)) or int(ch.get("min_workers", 1)) > roster:
+				continue
+			if float(ch.get("chore_hours", 0.0)) <= 0.0:
+				continue
+			if not board._is_due(ch, abs_hours) or not board._deps_met(ch, abs_hours):
+				continue
+			jobs.append(ch)
+		if jobs.is_empty():
+			return
+		jobs.sort_custom(func(x: Dictionary, y: Dictionary) -> bool:
+			var px := int(x.get("priority", 0))
+			var py := int(y.get("priority", 0))
+			if px != py:
+				return px < py
+			return board._remaining(x) < board._remaining(y))
+		var free: Array = people.duplicate()
+		for j in jobs:
+			if free.is_empty():
+				break
+			var ch: Dictionary = j
+			var cid := str(ch.get("id", ""))
+			var crew_n := clampi(int(ch.get("max_workers", 1)), int(ch.get("min_workers", 1)), roster)
+			if free.size() < int(ch.get("min_workers", 1)):
+				continue
+			var crew: Array = free.slice(0, mini(crew_n, free.size()))
+			var pool := 0.0
+			for pid in crew:
+				pool += slice_h * float(prod[pid])
+			for pid in crew:
+				board.claim(cid, str(pid))
+			var applied := board.credit(cid, pool, abs_hours)
+			for pid in crew:
+				board.release(cid, str(pid))
+			if applied <= 0.0:
+				continue
+			for pid in crew:
+				free.erase(pid)
+				_bank_labour(str(pid), applied / float(crew.size()), NpcWorkPose.family_for(ch))
+		# Next slice the first in line changes, so the same few are not always
+		# the crew of the first job.
+		people.push_back(people.pop_front())
 
 
 # --- telemetry / UI ---------------------------------------------------------

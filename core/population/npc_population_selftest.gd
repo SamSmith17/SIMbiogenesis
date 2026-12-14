@@ -899,6 +899,39 @@ func _test_scrub_and_catchup() -> void:
 		var ag: NpcAgent = a
 		_check("catch-up leaves valid needs", float(ag.needs["hunger"]) <= 1.0)
 		_check("catch-up slept the night", float(ag.needs["sleep"]) < 0.5)
+	_test_catchup_work()
+
+
+## A jump past CATCHUP_JUMP_H used to credit no work at all, so a clock that
+## only jumps (analemma mode: a day a frame) built nothing, ever.
+func _test_catchup_work() -> void:
+	var site := _make_test_site()
+	var engine := NpcPopulationEngine.new()
+	engine.configure(4, "jump_hab", Vector2.ZERO)
+	var board: NpcChoreBoard = engine.chore_board
+	var house := board.add_chore("Build a house", 240.0, {"max_workers": 4, "min_workers": 2, "repeat": "once"})
+	var roof := board.add_chore("Roof it", 4.0, {"max_workers": 2, "repeat": "once"})
+	var after := board.add_chore("Paint it", 2.0, {"repeat": "once", "depends_on": [roof]})
+	var ctx := {"registry": site["registry"], "pos_of": site["pos_of"], "hour_of_day": 8.0}
+	engine.tick(8.0, ctx)
+	ctx["hour_of_day"] = 8.0
+	engine.tick(32.0, ctx)
+	var hpd := engine.catchup_work_h_per_day(false)
+	var done_h := float(board.find(house).get("progress_h", 0.0)) \
+			+ float(board.find(roof).get("progress_h", 0.0)) + float(board.find(after).get("progress_h", 0.0))
+	_check("a day-long jump got work done (%.1f h)" % done_h, done_h > 0.0)
+	_check("never more than the people could give (%.1f <= %.1f)" % [done_h, 4.0 * hpd * 1.15],
+			done_h <= 4.0 * hpd * 1.15 + 1e-6)
+	_check("a small job finished inside the jump", board.remaining(roof) <= 0.0)
+	_check("and the one waiting on it after it", board.remaining(after) <= 0.0)
+	_check("a crew job no faster than its crew", float(board.find(house).get("progress_h", 0.0)) <= 4.0 * hpd + 1e-6)
+	var nobody := board.add_chore("Held", 1.0, {"repeat": "once"})
+	board.update_chore(nobody, {"held": true})
+	engine.tick(56.0, ctx)
+	_check("a held job is left alone", float(board.find(nobody).get("progress_h", 0.0)) == 0.0)
+	_check("the house kept moving on the next jump",
+			float(board.find(house).get("progress_h", 0.0)) > 0.0)
+	_check("claims released after the jump", (board.find(house).get("workers", []) as Array).is_empty())
 
 
 func _test_engine_snapshot() -> void:

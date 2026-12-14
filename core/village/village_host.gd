@@ -44,6 +44,7 @@ var _kcal_last := -1.0
 var _departures_seen := 0
 var _truck_m3 := 0.0
 var _chore_of := {}               # project id -> chore id
+var _chore_base := {}             # project id -> hours already done when its chore was made
 var _dump: Array = []             # [{bin: graph id, until: project id, name}]
 var _dump_runs := 0
 var _last_metrics := {}
@@ -188,29 +189,47 @@ func _grow(k: int) -> void:
 
 ## A building project begins: by default a chore on the camp's board.
 func _start_build(pid: String, _t: float) -> void:
+	_add_build_chore(pid)
+
+
+## The crew's job for a building project, for the hours still to do. Also made
+## later for a project that has none: one started while the board did not
+## exist yet (the first frames after a load) or whose chore was lost held a
+## crew slot for ever.
+func _add_build_chore(pid: String) -> void:
 	var board := _board()
 	if board == null:
 		return
 	var p := agenda.project(pid)
-	var cid := board.add_chore("Build: %s" % str(p["label"]), float(p["hours"]), {
+	var done := float(p.get("progress_h", 0.0))
+	var left := float(p["hours"]) - done
+	if left <= 1e-6:
+		return
+	var cid := board.add_chore("Build: %s" % str(p["label"]), left, {
 		"repeat": "once", "min_workers": int(p["crew_min"]), "max_workers": int(p["crew_max"]),
 		"window": {"start_h": 7.0, "end_h": 18.0}, "priority": NpcChoreBoard.PRIORITY_NORMAL,
 		"chore_key": CHORE_KEY + pid})
 	if not cid.is_empty():
 		_chore_of[pid] = cid
+		_chore_base[pid] = done
 
 
 ## Person-hours done on a project, or -1 when nothing reports it.
 func _build_progress(pid: String) -> float:
 	var board := _board()
-	if board == null or not _chore_of.has(pid):
+	if board == null:
 		return -1.0
-	var c: Dictionary = board.find(str(_chore_of[pid]))
+	var c: Dictionary = board.find(str(_chore_of.get(pid, "")))
 	if c.is_empty():
-		return -1.0
+		_chore_of.erase(pid)
+		_add_build_chore(pid)
+		c = board.find(str(_chore_of.get(pid, "")))
+		if c.is_empty():
+			return -1.0
+	var base := float(_chore_base.get(pid, 0.0))
 	if int(c.get("done_day", -1)) >= 0:
-		return float(c.get("chore_hours", 0.0))
-	return float(c.get("progress_h", 0.0))
+		return base + float(c.get("chore_hours", 0.0))
+	return base + float(c.get("progress_h", 0.0))
 
 
 func _unpack_node(gid: String) -> void:
@@ -336,6 +355,7 @@ func commission(pid: String, t: float) -> void:
 	if board != null and _chore_of.has(pid):
 		board.remove_chore(str(_chore_of[pid]))
 	_chore_of.erase(pid)
+	_chore_base.erase(pid)
 
 
 func _deliver(dv: Dictionary, d: int, t: float) -> void:
@@ -469,7 +489,7 @@ func to_state() -> Dictionary:
 		"opening_usd": opening_usd, "opening_priced": opening_priced,
 		"food_hist": _food_hist.duplicate(true), "acoff_hist": _acoff_hist.duplicate(),
 		"kcal_last": _kcal_last, "departures_seen": _departures_seen, "truck_m3": _truck_m3,
-		"chore_of": _chore_of.duplicate(), "dump": _dump.duplicate(true), "dump_runs": _dump_runs,
+		"chore_of": _chore_of.duplicate(), "chore_base": _chore_base.duplicate(), "dump": _dump.duplicate(true), "dump_runs": _dump_runs,
 		"agenda": agenda.to_state()}
 
 
@@ -486,6 +506,7 @@ func from_state(s: Dictionary) -> void:
 	_departures_seen = int(s.get("departures_seen", 0))
 	_truck_m3 = float(s.get("truck_m3", 0.0))
 	_chore_of = (s.get("chore_of", {}) as Dictionary).duplicate() if s.get("chore_of") is Dictionary else {}
+	_chore_base = (s.get("chore_base", {}) as Dictionary).duplicate() if s.get("chore_base") is Dictionary else {}
 	_dump = (s.get("dump", []) as Array).duplicate(true) if s.get("dump") is Array else []
 	_dump_runs = int(s.get("dump_runs", 0))
 	agenda.from_state(s.get("agenda", {}) if s.get("agenda") is Dictionary else {})

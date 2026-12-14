@@ -117,7 +117,12 @@ static func satisfies(goal: Dictionary, value: float) -> bool:
 
 ## The goal now. `history` = [[day, value], ...] (one a day, oldest first) of
 ## the goal's metric. -> {value, met, met_day, failed, forecast, on_track, state,
-## words}. state: "met" | "on_track" | "behind" | "missed" | "failed".
+## words}. state: "met" | "on_track" | "behind" | "missed" | "failed" |
+## "slipped" (a by-goal reached once, now more than SLIP_SHARE of its target
+## the wrong side of it).
+const SLIP_SHARE := 0.2
+
+
 static func evaluate(goal: Dictionary, history: Array, today: int) -> Dictionary:
 	var out := {"value": NAN, "met": false, "met_day": -1, "failed": false,
 		"forecast": NAN, "on_track": false, "state": "behind", "words": ""}
@@ -149,7 +154,16 @@ static func evaluate(goal: Dictionary, history: Array, today: int) -> Dictionary
 		var fc := forecast(history, by)
 		out["forecast"] = fc
 		out["on_track"] = satisfies(goal, fc)
-		if out["met"]:
+		var slack := SLIP_SHARE * maxf(absf(float(goal["target"])), 1.0)
+		var fell := (v < float(goal["target"]) - slack) if str(goal.get("cmp", ">=")) == ">=" \
+			else (v > float(goal["target"]) + slack)
+		if out["met"] and fell:
+			# Reached once (a harvest spike in a 30-day share), fallen well
+			# below since: not met. It latched met for good before, and the
+			# council never built for food again.
+			out["met"] = false
+			out["state"] = "slipped"
+		elif out["met"]:
 			out["state"] = "met"
 		elif today > by:
 			out["state"] = "missed"
@@ -192,8 +206,14 @@ static func forecast(history: Array, day: int) -> float:
 ## How far a goal is behind, 0 (fine) .. 1 (far behind and soon due): what the
 ## council uses to pick which goal gets the next project.
 static func urgency(goal: Dictionary, ev: Dictionary, today: int) -> float:
-	if bool(ev.get("met", false)) or str(ev.get("state", "")) in ["missed", "failed"]:
+	# A broken "always" goal cannot be mended (what happened, happened).
+	if bool(ev.get("met", false)) or str(ev.get("state", "")) == "failed":
 		return 0.0
+	# A goal MISSED (its day passed) still pulls: the camp keeps working toward
+	# it, by how far it is from it, with no deadline pressure. At 0 the council
+	# stopped ordering anything for it, so a camp that missed "half our food by
+	# day 365" never built another greenhouse.
+	var late := str(ev.get("state", "")) in ["missed", "slipped"]
 	var target := float(goal["target"])
 	var v := float(ev.get("value", NAN))
 	var fc := float(ev.get("forecast", NAN))
@@ -207,7 +227,9 @@ static func urgency(goal: Dictionary, ev: Dictionary, today: int) -> float:
 		# On track: a little pull still, so the camp works ahead.
 		gap = 0.05 if str(goal.get("mode", "by")) == "by" else 0.0
 	var days_left := maxf(float(int(goal["by_day"]) - today), 1.0)
-	var time_pull := clampf(60.0 / days_left, 0.2, 3.0)
+	var time_pull := 1.0 if late else clampf(60.0 / days_left, 0.2, 3.0)
+	if late and gap <= 0.05:
+		return 0.0
 	return clampf(gap, 0.0, 1.0) * time_pull * float(goal.get("priority", 1.0))
 
 
@@ -239,6 +261,8 @@ static func words(goal: Dictionary, ev: Dictionary, today: int) -> String:
 			return "broken (now %s, target %s)" % [now, tgt]
 		"missed":
 			return "missed: %s against %s by day %d" % [now, tgt, int(goal["by_day"])]
+		"slipped":
+			return "slipped: reached on day %d, now %s against %s" % [int(ev["met_day"]), now, tgt]
 		"on_track":
 			if str(goal.get("mode", "by")) == "always":
 				return "holding (%s)" % now

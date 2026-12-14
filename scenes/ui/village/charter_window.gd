@@ -16,7 +16,7 @@ const STATE_WORDS := {"proposed": "Planned", "held": "On hold", "ordered": "Orde
 	"delivered": "Delivered", "building": "Building", "done": "Built"}
 const STATE_ORDER := ["building", "delivered", "ordered", "proposed", "held", "done"]
 const GOAL_COLORS := {"met": UITheme.C_OK, "on_track": UITheme.C_OK, "behind": UITheme.C_WARN,
-	"missed": UITheme.C_ERROR, "failed": UITheme.C_ERROR}
+	"missed": UITheme.C_ERROR, "failed": UITheme.C_ERROR, "slipped": UITheme.C_WARN}
 
 var _rt: Node = null
 var _main: Node = null

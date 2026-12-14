@@ -125,15 +125,17 @@ func run(main: Node, harness: Node) -> Dictionary:
 			_ok(str(host.agenda.project(planned)["state"]) == "held", "a REAL click on Hold holds it")
 		await _wait(tree, 0.3)
 		var ab := _find(fr, "allow_" + planned)
-		print("%s: allow button %s at %s, visible %s, vp %s" % [PREFIX, ab != null,
-			ab.get_global_rect() if ab != null else Rect2(), ab.is_visible_in_tree() if ab != null else false, vp.get_visible_rect().size])
 		if ab != null:
 			await _click(vp, tree, ab)
 		_ok(str(host.agenda.project(planned)["state"]) == "proposed", "a REAL click on Allow puts it back")
 		var cash0 := host.agenda.ledger.cash
+		await _wait(tree, 0.3)
 		var ob := _find(fr, "order_" + planned)
 		if ob != null:
 			await _click(vp, tree, ob)
+		if str(host.agenda.project(planned)["state"]) != "ordered":
+			print("%s: Order now did not order it (waiting on: %s, fund $%d)" % [PREFIX,
+				str(host.agenda.waiting_on(planned)), roundi(host.agenda.ledger.cash)])
 		_ok(str(host.agenda.project(planned)["state"]) == "ordered" and host.agenda.ledger.cash < cash0,
 			"a REAL click on Order now buys it ($%d left)" % roundi(host.agenda.ledger.cash))
 	await _wait(tree, 0.4)

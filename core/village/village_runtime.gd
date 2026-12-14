@@ -22,6 +22,8 @@ signal changed
 
 const KIND := "village"
 const HOLD_KEY := "village_hold"
+const SAVE_EVERY_S := 2.0
+var _saved_ms := 0
 const TICK_S := 0.5
 const DAYS_PER_TICK := 7
 const MAX_GAP_H := 6.0
@@ -70,24 +72,54 @@ class LiveHost extends VillageHost:
 		if props.is_empty():
 			super._start_build(pid, t)
 			return
-		var dir: Object = sgv.call("site_deploy") if sgv.has_method("site_deploy") else null
 		var queued: Array = []
 		for prop_id in props:
 			rt.set_hold(str(prop_id), false)
-			if dir != null:
-				var r: Dictionary = dir.call("queue_item", "prop", str(prop_id), SiteDeploySchedule.ACTION_DEPLOY,
-					{"include_held": true, "all_hands": false})
-				if not bool(r.get("ok", false)):
-					agenda.chronicle.add(agenda.last_day(), "event", "%s could not go to the crew yet: %s." % [
-						str(p["label"]), str(r.get("error", "?"))], 1, "queue_" + pid)
 			queued.append(str(prop_id))
 		prop_runs[pid] = queued
+		_hand_to_crew(pid, queued)
+
+	## Hand a project's kits to the site's crew. A kit the director cannot take
+	## yet (no population running in the first frames after a load, nobody on
+	## site) is asked for again every day by _build_progress: before, it was
+	## counted as handed over and waited packed for ever.
+	func _hand_to_crew(pid: String, ids: Array) -> void:
+		var dir: Object = sgv.call("site_deploy") if sgv != null and sgv.has_method("site_deploy") else null
+		var b := _bridge()
+		if dir == null or b == null:
+			return
+		dir.call("bind", rt.main(), b)
+		var inv: Array = dir.call("inventory", SiteDeploySchedule.ACTION_DEPLOY, true)
+		for prop_id in ids:
+			var r: Dictionary = dir.call("queue_item", "prop", str(prop_id), SiteDeploySchedule.ACTION_DEPLOY,
+				{"include_held": true, "all_hands": false, "inventory": inv})
+			if not bool(r.get("ok", false)):
+				agenda.chronicle.add(agenda.last_day(), "event", "%s is waiting for a crew: %s." % [
+					str(agenda.project(pid)["label"]), str(r.get("error", "?"))], 1, "queue_" + pid)
+
+	## Kits of this project still packed with no crew on them or waiting.
+	func _stranded(pid: String) -> Array:
+		var dir: Object = sgv.call("site_deploy") if sgv != null and sgv.has_method("site_deploy") else null
+		var out: Array = []
+		for prop_id in prop_runs.get(pid, []):
+			var rec: Dictionary = PlacedPropService.get_prop_record(rt.main(), str(prop_id))
+			if rec.is_empty() or not bool(rec.get("packed", false)):
+				continue
+			if rec.get("build_state") is Dictionary and not (rec["build_state"] as Dictionary).is_empty():
+				continue
+			if dir != null and bool(dir.call("has_item", str(prop_id))):
+				continue
+			out.append(str(prop_id))
+		return out
 
 	func _build_progress(pid: String) -> float:
 		if not prop_runs.has(pid):
 			return super._build_progress(pid)
 		var p := agenda.project(pid)
 		var props: Array = prop_runs[pid]
+		var stranded := _stranded(pid)
+		if not stranded.is_empty():
+			_hand_to_crew(pid, stranded)
 		if props.is_empty():
 			return float(p["hours"])
 		var done := 0.0
@@ -247,11 +279,21 @@ func today() -> int:
 
 func _process(delta: float) -> void:
 	_acc += delta
-	if _acc < TICK_S:
+	# Behind the clock (a fast clock, analemma mode's day a frame), the days
+	# are lived every frame until it has caught up, not twice a second: at a
+	# day a frame the village fell hundreds of days behind.
+	var behind := host != null and _main != null and not is_nan(start_h) \
+		and host.agenda.last_day() < int(floor((float(_main.call("get_absolute_hours")) - start_h) / 24.0))
+	if _acc < TICK_S and not behind:
 		return
 	_acc = 0.0
 	_ensure_loaded()
 	if host == null or _main == null or is_nan(start_h):
+		return
+	# After a load the village waits for its camp's people to be running (at
+	# most POP_WAIT_S): a day lived before the board exists starts a build
+	# with no crew job behind it.
+	if not _pop_ready():
 		return
 	var t := float(_main.call("get_absolute_hours"))
 	if not is_nan(_last_h):
@@ -269,8 +311,26 @@ func _process(delta: float) -> void:
 		n += 1
 	if n > 0:
 		_dirty = true
-		save()
+		# Saved at most every SAVE_EVERY_S while days run by the frame.
+		if Time.get_ticks_msec() - _saved_ms >= SAVE_EVERY_S * 1000 or host.agenda.last_day() >= want:
+			_saved_ms = Time.get_ticks_msec()
+			save()
 		changed.emit()
+
+
+const POP_WAIT_S := 20.0
+var _pop_wait_from_ms := -1
+
+
+func _pop_ready() -> bool:
+	if host.hab_id.is_empty():
+		return true
+	var b: Object = host.call("_bridge")
+	if b != null and not (b.call("summary_for", host.hab_id) as Dictionary).is_empty():
+		return true
+	if _pop_wait_from_ms < 0:
+		_pop_wait_from_ms = Time.get_ticks_msec()
+	return Time.get_ticks_msec() - _pop_wait_from_ms > int(POP_WAIT_S * 1000.0)
 
 
 # -- The members' say (the charter window) ----------------------------------------
@@ -320,7 +380,7 @@ func pill_text() -> String:
 	var behind := 0
 	for g: Dictionary in (host.agenda.charter.get("goals", []) as Array):
 		var st := str((host.agenda.goal_state.get(str(g["id"]), {}) as Dictionary).get("state", ""))
-		if st in ["behind", "missed", "failed"]:
+		if st in ["behind", "missed", "failed", "slipped"]:
 			behind += 1
 	var d := today()
 	var s := "%s · day %d" % [host.title, maxi(d, 0)]

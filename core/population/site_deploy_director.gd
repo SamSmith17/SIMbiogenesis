@@ -168,6 +168,12 @@ func events() -> Array:
 	return SiteDeploySchedule.events_sorted(_rec)
 
 
+## Has any event fired (the site has been lived in)? Analemma mode will not
+## wrap the clock back to 1940 then: that rewind undoes every deploy.
+func any_fired() -> bool:
+	return not (_rec.get("fired", {}) as Dictionary).is_empty()
+
+
 func event_of(action: String) -> Dictionary:
 	return SiteDeploySchedule.event_of(_rec, action)
 
@@ -663,6 +669,23 @@ func _collect_runs() -> Array:
 	if not manual.is_empty() and not bool(manual.get("done", false)):
 		runs.append([str(manual.get("action", SiteDeploySchedule.ACTION_DEPLOY)), manual, ""])
 	return runs
+
+
+## Is this structure waiting for a crew or being built / packed by one now?
+func has_item(id: String) -> bool:
+	bind(_main)
+	for run in _collect_runs():
+		var info: Dictionary = (run as Array)[1]
+		for it in info.get("pending", []):
+			if str((it as Dictionary).get("id", "")) == id:
+				return true
+		for pr in info.get("projects", []):
+			var pd := pr as Dictionary
+			if bool(pd.get("lost", false)) or pd.has("done_h"):
+				continue
+			if str((pd.get("item", {}) as Dictionary).get("id", "")) == id:
+				return true
+	return false
 
 
 ## The structures each crew has in progress now, over every run (deploy,

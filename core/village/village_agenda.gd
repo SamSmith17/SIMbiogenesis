@@ -198,6 +198,8 @@ func step(day: int, ctx: Dictionary) -> Dictionary:
 				chronicle.add(day, "goal", "Goal broken: %s (%s)." % [str(g["label"]), VillageCharter.fmt(str(g["metric"]), float(ev["value"]))], 3)
 			elif st == "missed":
 				chronicle.add(day, "goal", "Goal missed: %s, %s." % [str(g["label"]), str(ev["words"])], 3)
+			elif st == "slipped":
+				chronicle.add(day, "goal", "Goal slipped: %s, %s." % [str(g["label"]), str(ev["words"])], 3)
 		goal_state[str(g["id"])] = ev
 	# The council.
 	if day % COUNCIL_EVERY_D == 0:
@@ -285,6 +287,8 @@ func _council(day: int, people: int, build_h_day: float) -> Array:
 			ranked.append([u, g])
 	ranked.sort_custom(func(a: Array, bb: Array) -> bool: return float(a[0]) > float(bb[0]))
 	var why := {}
+	var saving_for := {}
+	var acted := false   # a more urgent goal had something to order
 	for pair in ranked:
 		var g: Dictionary = pair[1]
 		for p: Dictionary in projects:
@@ -293,7 +297,15 @@ func _council(day: int, people: int, build_h_day: float) -> Array:
 			var queued := _pipeline_h(true)
 			if queued > 0.0 and queued + float(p["hours"]) > cap_h:
 				why[str(g["id"])] = "busy"
-				continue
+				# The next project of the most urgent goal that has one does not
+				# fit yet: the council orders nothing else and lets the queue run
+				# down, or a project bigger than the queue (a 1000-hour
+				# greenhouse) is skipped for smaller work at every meeting and
+				# never built.
+				if not acted:
+					saving_for = p
+				break
+			acted = true
 			if float(p["usd"]) > spendable:
 				why[str(g["id"])] = "short of money"
 				break
@@ -301,6 +313,12 @@ func _council(day: int, people: int, build_h_day: float) -> Array:
 			spendable -= float(p["usd"])
 			ordered.append(str(p["id"]))
 			break
+		if not saving_for.is_empty():
+			break
+	if not saving_for.is_empty():
+		chronicle.add(day, "event", "The council is keeping crew time free for %s." % _short(saving_for), 1,
+			"saving_" + str(saving_for["id"]))
+		return ordered
 	# Every goal on track and crews to spare: keep developing.
 	if ordered.is_empty() and _pipeline_h() < 0.5 * cap_h:
 		for p: Dictionary in projects:

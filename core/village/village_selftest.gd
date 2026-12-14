@@ -3,7 +3,7 @@ extends SceneTree
 ## Village charter, prices, ledger, agenda and chronicle (F-056 Year One).
 ## Offline: Godot.exe --headless --path . --script core/village/village_selftest.gd
 
-const EXPECTED_CHECKS := 64
+const EXPECTED_CHECKS := 67
 
 var _n := 0
 var _fail := 0
@@ -69,6 +69,11 @@ func _test_charter() -> void:
 	_ok(VillageCharter.urgency(g, ev, 3) > 0.0, "behind has urgency")
 	ev = VillageCharter.evaluate(g, flat, 130)
 	_ok(str(ev["state"]) == "missed", "past the date: missed")
+	_ok(VillageCharter.urgency(g, ev, 130) > 0.0, "a missed goal still pulls the council")
+	var spike: Array = [[0, 0.0], [10, 60.0], [20, 5.0], [30, 2.0]]
+	ev = VillageCharter.evaluate(g, spike, 30)
+	_ok(str(ev["state"]) == "slipped" and not bool(ev["met"]), "reached once and fallen well below: slipped, not met")
+	_ok(VillageCharter.urgency(g, ev, 30) > 0.0, "a slipped goal pulls the council")
 	var wh: Array = [[0, 0.0], [1, 0.0], [2, 15.0]]
 	ev = VillageCharter.evaluate(w, wh, 2)
 	_ok(str(ev["state"]) == "failed", "an always goal broken stays broken")

@@ -9793,6 +9793,28 @@ Plans: `plans/BIOSPHERE_VILLAGE_ROADMAP.md`, `plans/YEAR_ONE_SLICE_PLAN.md`. A y
   - **Windows** (scenes/ui/village/): `charter_window.gd` (`Main.open_village_charter(tab)`: Charter = name, vision, goals with how each is going, money settings, events; edits wait for Apply. Agenda = projects by state, Order now / Hold / Allow / move up or down. Money = tiles and month by month), `chronicle_window.gd` (`Main.open_village_chronicle()`: goals, money, months as folds, Export to `user://village_chronicles/`), `village_pill.gd` (HudLayout top centre, only in a world with a village). The members' say: `VillageAgenda.order_now`, `set_held` (state "held"), `move`, `set_charter`. Modal audit ids `village_charter`, `village_chronicle`.
   - World "Bombay Beach - Radial Ten Year One" `w6b1f9cff9a4f` (bombay_ten_v14, made from Radial Ten's map; Radial Ten `w6b1f2503c091` is untouched).
 - Gates: `Godot.exe.exe --headless --path . --script core/village/village_selftest.gd` (64) and `tools\harness.ps1 -World w6b1f9cff9a4f -RunScript res://tools/checks/village_windows_check.gd -Label village_windows` (also at 720).
+- **Fast clocks (2026-12-14, after analemma mode stalled every build).** Analemma mode moves the clock a whole day a frame,
+  and to the people sim a jump over `CATCHUP_JUMP_H` (6 h) was "time skipped": everyone reset, NO work credited, so a
+  clock that only jumps built nothing. Now:
+  - `NpcPopulationEngine._catch_up_work` credits the skipped span: each person gives `catchup_work_h_per_day` (WORK
+    hours, or half the FREE time; with ALL HANDS the leisure blocks too; × `CATCHUP_WORK_SHARE` 0.8) × days × morale
+    productivity, in `CATCHUP_SLICE_H` 2 h slices (a job finished in one slice lets the one waiting on it start in the
+    next), jobs in priority then nearest-done order, no faster than their crew, deps and holds respected, through
+    `credit()` so completions and effects run as usual.
+  - Analemma mode no longer wraps a lived-in world back to 1940 (`Main._analemma_world_is_lived_in`: a village, or any
+    fired deploy event, `SiteDeployDirector.any_fired`): that rewind undid every deploy.
+  - `VillageRuntime` lives days every frame while it is behind the clock (saved at most every 2 s), and after a load
+    waits up to `POP_WAIT_S` for the camp's people before living a day.
+  - A building project with no crew job (started before the board existed, or its chore lost) gets one on the next
+    day for the hours left (`VillageHost._add_build_chore`, `chore_base`); one sat "building" for 400 days holding a
+    crew slot. A kit the director could not take (`queue_item` before the population ran) is handed over again daily
+    (`LiveHost._stranded`, director `has_item`).
+  - The council: a MISSED goal still pulls (urgency by its gap, no deadline pressure); a by-goal reached once and now
+    more than `SLIP_SHARE` 0.2 of its target the wrong side is "slipped" (not met, pulls; a harvest spike latched
+    "half our food" met for good). When the next project of the most urgent goal that has one does not fit the
+    21-day queue, the council orders nothing else ("keeping crew time free for Greenhouse 1"): a 1000-hour greenhouse
+    was skipped for houses at every meeting.
+  - Gate: `tools\harness.ps1 -World w6b1f9cff9a4f -RunScript res://tools/checks/village_analemma_check.gd -Label village_analemma -Timeout 900`.
 - Not built: members as individuals, wear and repair, a crew sized from the camp, the charter editing a project's price or adding new projects.
 
 ## Whole-system design harness + the closed-loop world (tools/sysdesign/, 2026-11-09)

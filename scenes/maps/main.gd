@@ -4774,7 +4774,7 @@ func _advance_analemma_one_day() -> bool :
 		# of year bounds.y + 1). Playheads already above bounds.y (e.g. current calendar
 		# year) must not snap to 1940 on the first ∞ step.
 		var bounds : Vector2i = _analemma_year_bounds()
-		if start_year <= bounds.y and clock.year > bounds.y :
+		if start_year <= bounds.y and clock.year > bounds.y and not _analemma_world_is_lived_in() :
 			var abs_before : float = clock.get_absolute_hours()
 			clock.year = bounds.x
 			clock.month = 1
@@ -5305,6 +5305,20 @@ func _position_analemma_path() -> void :
 ## complete year — extended FORWARD through any generated future weather so the
 ## analemma also scrubs the projected years with their synthesized weather
 ## (snow/cloud/temperature) instead of stopping at real history.
+## A world whose site has been built or whose village has started is not
+## wrapped back to 1940 by analemma mode: to the deploy schedule that is a
+## scrub back, which strikes the whole site, and the village would stop. The
+## clock runs on into years with generated weather instead.
+func _analemma_world_is_lived_in() -> bool :
+	if _village != null and is_instance_valid( _village ) and _village.call( "active" ) :
+		return true
+	var sgv : Node = ServiceLocator.graph()
+	if sgv != null and sgv.has_method( "site_deploy" ) :
+		var dir : Object = sgv.call( "site_deploy" )
+		if dir != null and dir.has_method( "any_fired" ) and bool( dir.call( "any_fired" ) ) :
+			return true
+	return false
+
 func _analemma_year_bounds() -> Vector2i :
 	var hi : int = int( Time.get_date_dict_from_system().year )
 	hi = maxi( hi, clock.year )
