@@ -14171,6 +14171,38 @@ weather (6b). Phase 7 (the SunshineClouds2 add-on as an Ultra mode) was tried st
   - Studio: `cloud_look_diag.gd` decks `life`, `kinds`, `kinds_tcu`, `--flash=cloud|ground:<seed>[:<t>]`, `--storm-km=`,
     `--storm-age=`. Gates: `core/env/storm_lightning_selftest.gd` (43; --import first), `cloud_deck_selftest` (137) and
     `tools\harness.ps1 -World walton -RunScript res://tools/checks/storm_lightning_check.gd -Label storms -Timeout 600`.
+  - **Look pass (2026-12-14: softer, less alike, no mushrooms).** Each cell has its own build from its seed
+    (`ClCell.shp` foot / waist / roughness / flare, `ClCell.anv`). A Cb's flank turrets stand UPWIND of the main one.
+    The anvil is a plume: `cl_anvil_l` puts its rim near the tower upwind and beside it (`anv.x`, km, from the tower's
+    radius; a few storms spread nearly round) and far and fanned downwind, blunt upwind, a thin sheet downwind, with
+    lobes. Its density fades out before its bounds (the clipped arc on the rim is gone).
+    - Soft outline: the trace stops `CL_TW_FUZZ` outside the shape; opacity = three samples of the shape behind the hit.
+      Hard cauliflower only on the crowns (`crisp`); lower and dying cloud has broad billows. Shade is gentler (wrap
+      light, lighter creases); a grown Cb's lower third is darker; the anvil shades the tower under it analytically
+      (plan only, in `cl_stem_colour`).
+    - ⚠ The light march must not sample the anvil: three long steps into its slab drew lines across the tower.
+    - ⚠ `cl_tower_entry` is a WEIGHTED MEAN over the cells (a tower by how near the ray passes its axis, an anvil by
+      `cl_anvil_l` at mid-depth; each weight falls to nothing where its cloud does), never "the first bounds the ray
+      enters". Entering bounds made the haze jump: a line across every Cb, and under one storm's anvil a hard arc
+      across the sky. A tower's axis pass is held at the eye (beside a tower, rays pointing away still see it).
+    - `clouds_layered` moves the tower from behind to in front of a layer over a kilometre either side of the layer's
+      base (`tower_done`, by shares). A hard switch drew an edge wherever an anvil veil crossed a deck's height.
+    - A tall Cb on a narrow foot (height over 2 to 4.5 radii: the tropics) is drawn up to 1.7 times wider (`slim` in
+      `cl_cell`) and flares more into its anvil; as mapped it was a stalk under a plate. The shadow map does not
+      widen with it.
+    - Looked at in a world: `tools\harness.ps1 -World <world> -RunScript res://tools/diag/storm_world_look_diag.gd
+      -Label storm_world -Timeout 900` walks the last days' afternoons and shoots wherever the deck has cells (env
+      `SWL_DAYS`, `SWL_HOURS`, `SWL_LIFT`, `SWL_DETAIL`; `SWL_ONLY=<mmdd_hhh>` also shoots that hour with layers /
+      anvils / cells left out). The world "Ubud Bali" (`w6b2086e1e016`) has storms most afternoons. The studio shows
+      none of the edges above: they need real decks, haze and a camera under an anvil.
+    - Anvil slices are weighted by the share of their slab the ray crosses before / behind the tower (`part`).
+    - Cost looking straight at a Cb on Walton at 1080p (noise about ±0.3 ms): detail 1 +0.33, detail 2 +0.98 (was +0.57;
+      over the 0.8 budget, kept by the user's choice), detail 3 +1.55 (was +0.85; budget 2.0). Toward the sun with a storm in the sky: +0.14 to +0.24.
+      The towers are wider, so they cover more pixels. `cl_stem_field` reads no noise well outside the cluster.
+    - Turrets must stay inside `CL_TW_PAD` x the cell radius, or the surface is cut on the bounding cylinder (a tan
+      square at the foot).
+    - ⚠ `storm_lightning_selftest` "towers and decks are both lit by them" fails on the committed code (it counts two
+      `cl_flash( cam_pos, eye,` calls; the storm base added a third).
   - Not built: a tower's shadow on the decks below it, a tower that darkens the ground light through the cubemap,
     lightning strikes doing anything (fires, damage), observed strike data.
 
