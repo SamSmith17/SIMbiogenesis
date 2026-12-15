@@ -14201,6 +14201,14 @@ weather (6b). Phase 7 (the SunshineClouds2 add-on as an Ultra mode) was tried st
       The towers are wider, so they cover more pixels. `cl_stem_field` reads no noise well outside the cluster.
     - Turrets must stay inside `CL_TW_PAD` x the cell radius, or the surface is cut on the bounding cylinder (a tan
       square at the foot).
+    - **Second pass (2026-12-14).** `CL_TW_LOBE`: big lobes cut bays into the MAIN turret (each storm's own phase,
+      `cc.anv.w`; cut only, a bulge past the cell's bounds is cut off straight and drew a dark wedge from inside a
+      storm; worked out only near the surface). `cl_stem_colour` mixes the broad form's normal (`cl_stem_body`) into
+      the facing, so the pile has a shaded side; a rougher base; a shaded foot on towering cumulus too.
+      ⚠ Sky showing through holes in the middle of a tower was the trace running out of steps in the frayed air
+      beside a billow, not the shape: `cl_stem_hit` now goes the rest of the way in six strides against the solid
+      shape (not from inside the cell's bounds). Cost, same view: detail 1 +0.31, detail 2 +1.22, detail 3 +1.91 ms.
+      Still there: specks where a far tower melts into its anvil.
     - ⚠ `storm_lightning_selftest` "towers and decks are both lit by them" fails on the committed code (it counts two
       `cl_flash( cam_pos, eye,` calls; the storm base added a third).
   - Not built: a tower's shadow on the decks below it, a tower that darkens the ground light through the cubemap,

@@ -113,6 +113,8 @@ const float CL_TW_PAD = 2.05;
 // A cloud has no skin: the traced surface stands this far outside the shape (in main-turret radii), and what
 // lies between is thin cloud, see-through where the ray only grazes it.
 const float CL_TW_FUZZ = 0.12;
+// How deep the big lobes cut into a tower, as a share of the cell's radius.
+const float CL_TW_LOBE = 0.22;
 // Extinction per km of cloud for the view ray, the light ray and rain.
 const float CL_TW_SIGMA = 7.0;
 const float CL_TW_SIGMA_L = 1.3;
@@ -352,6 +354,18 @@ float cl_stem_body( vec3 p, ClCell cc )
 		flare *= 1.0 - an * 0.62 * smoothstep( cc.hv.z + 0.9, cc.hv.z + CL_ANVIL_DEPTH_KM, p.y );
 	}
 	float d = cc.tt[0].z * flare * cl_turret_rp( hn, dome, head, cc.shp.x, cc.shp.y ) - length( q );
+	// Big lobes, a good part of the tower's width across and each storm's own: bays cut into the pile,
+	// never bulges out of it ( a bulge past the cell's bounds is cut off straight ), so the outline is a heap of cloud and never a straight-sided column.
+	// ( No noise read: this is the shape the trace steps through. On the main turret only: cut into the
+	// thin flank turrets too, they opened holes right through the pile. )
+	// Only near the surface: far outside a cut changes nothing the trace needs, deep inside nothing shows.
+	if( d > -0.4 * cc.rv.x && d < 0.45 * cc.rv.x )
+	{
+		vec3 lq = vec3( q.x, p.y - cc.hv.x, q.y ) * ( 3.4 / cc.rv.x );
+		float ph = cc.anv.w;
+		float lob = 0.5 * ( sin( lq.x + ph ) * cos( lq.y * 0.8 + 2.0 * ph ) + sin( lq.z * 1.13 + 3.0 * ph ) * cos( lq.y * 0.8 + ph + 1.9 ) );
+		d += cc.rv.x * CL_TW_LOBE * min( lob - 0.25, 0.0 ) * 1.3 * smoothstep( 0.03, 0.25, hn );
+	}
 	float soft = cc.rv.x * 0.11;
 	for( int k = 1; k < 4; k++ )
 	{
@@ -395,7 +409,7 @@ float cl_stem_field( vec3 p, ClCell cc, float fine )
 	// An old tower is eaten away, its base first.
 	s -= 2.1 * clamp( cc.erode * 1.7 - hn * 0.7, 0.0, 1.0 );
 	// The condensation level: a flat base, a little ragged.
-	return min( s, ( p.y - cc.hv.x ) * 3.0 - 0.3 * nz.r );
+	return min( s, ( p.y - cc.hv.x ) * 3.0 - 0.75 * nz.r + 0.15 );
 }
 
 // Where d ( km from the top of the tower's axis ) lies in the anvil's plan: ( along the wind, across it ),
@@ -586,7 +600,7 @@ float cl_stem_hit( vec3 ro, vec3 eye, float a0, float a1, ClCell cc,
 {
 	float tile = clamp( cc.rv.x * CL_TW_TILE_R, CL_TW_TILE_MIN, CL_TW_TILE_MAX );
 	// The field changes by at most about this much a km ( the billows, the turrets, the radius ).
-	float slope = ( fine > 0.5 ? 11.0 : 6.0 ) / tile + 1.7 / cc.rv.x;
+	float slope = ( fine > 0.5 ? 11.0 : 6.0 ) / tile + 2.5 / cc.rv.x;
 	float safe = relax / slope;
 	float t = a0;
 	float t_prev = a0;
@@ -610,7 +624,33 @@ float cl_stem_hit( vec3 ro, vec3 eye, float a0, float a1, ClCell cc,
 		t_prev = t;
 		t += max( -f, 0.07 ) * safe;
 		if( t > a1 )
-			break;
+			return -1.0;
+	}
+	// Out of steps, in the frayed air beside a billow, with the ray not through yet: without this the
+	// sky showed through holes in the middle of a tower. The rest of the way in six coarse strides
+	// against the shape, then halved.
+	// Not from inside the storm's own bounds: there the strides are km long and drew a hard wedge.
+	if( a0 < 0.05 )
+		return -1.0;
+	float stride = ( a1 - t ) / 6.0;
+	for( int k = 0; k < 6; k++ )
+	{
+		t += stride;
+		// The solid shape only, no billows: a stride that lands on a crumb of noise is a speck.
+		if( cl_stem_body( ro + eye * t, cc ) > 0.12 )
+		{
+			float t_out = t - stride;
+			float t_in = t;
+			for( int r = 0; r < 4; r++ )
+			{
+				float t_mid = 0.5 * ( t_out + t_in );
+				if( cl_stem_body( ro + eye * t_mid, cc ) > 0.12 )
+					t_in = t_mid;
+				else
+					t_out = t_mid;
+			}
+			return t_in;
+		}
 	}
 	return -1.0;
 }
@@ -632,7 +672,15 @@ vec3 cl_stem_colour( vec3 p, vec3 eye, vec3 ldir, ClCell cc,
 	float gl = length( g );
 	vec3 n = gl > 0.0005 ? -g / gl : -eye;
 	// Light soaks into a cloud and comes out all over it: the side away from the sun is dimmer, not dark.
-	float facing = smoothstep( -0.7, 0.7, dot( n, ldir ) );
+	// The big form as well as the billows: the side of the whole pile that is turned from the sun is in
+	// shade, which is what makes it a body and not a white cut-out.
+	float eb = cc.rv.x * 0.2;
+	float b0 = cl_stem_body( p, cc );
+	vec3 gb = vec3( cl_stem_body( p + vec3( eb, 0.0, 0.0 ), cc ) - b0, cl_stem_body( p + vec3( 0.0, eb, 0.0 ), cc ) - b0,
+		cl_stem_body( p + vec3( 0.0, 0.0, eb ), cc ) - b0 );
+	float gbl = length( gb );
+	vec3 nb = gbl > 0.0005 && b0 > -0.9 ? -gb / gbl : n;
+	float facing = smoothstep( -0.7, 0.7, dot( normalize( mix( n, nb, 0.35 ) ), ldir ) );
 	float open = 1.0;
 	if( gl > 0.0005 )
 	{
@@ -650,7 +698,7 @@ vec3 cl_stem_colour( vec3 p, vec3 eye, vec3 ldir, ClCell cc,
 		shade += cl_cell_shade( lp, cc ) * ls;
 		ls *= lm.z;
 	}
-	float direct = mix( 0.42, 1.0, exp( -shade * CL_TW_SIGMA_L ) ) * mix( 0.2, 1.0, facing ) * mix( 0.76, 1.0, open ) * 1.12;
+	float direct = mix( 0.42, 1.0, exp( -shade * CL_TW_SIGMA_L ) ) * mix( 0.2, 1.0, facing ) * mix( 0.8, 1.0, open ) * 1.12;
 	// The anvil's shadow on the tower under it: where the sun's ray to this point comes through the ice.
 	if( cc.rv.y > 0.2 )
 	{
@@ -668,8 +716,9 @@ vec3 cl_stem_colour( vec3 p, vec3 eye, vec3 ldir, ClCell cc,
 	// The sky lights what faces up more than what faces down.
 	vec3 col = cl_tw_colour( sun, direct, hg, 0.0, mix( 1.0, open, 0.6 ) * ( 0.72 + 0.28 * n.y ), rim );
 	// A grown storm is deep: its lower third is heavy and blue-grey, whatever the sun does.
-	if( int( cc.rv.w + 0.5 ) == CL_GENUS_CB )
-		col *= mix( 1.0, mix( 0.74, 1.0, smoothstep( 0.0, 0.4, hg ) ), cc.rv.z );
+	// A towering cumulus has a shaded foot too, less of one.
+	float foot_shade = 1.0 - smoothstep( 0.0, 0.45, hg );
+	col *= mix( vec3( 1.0 ), vec3( 0.6, 0.64, 0.7 ), foot_shade * ( int( cc.rv.w + 0.5 ) == CL_GENUS_CB ? cc.rv.z : 0.45 ) );
 	// While it flashes after dark: the billows' relief, for cl_tower_finish to light from within.
 	if( sky_flash_a.w + sky_flash_b.w > 0.0005 && sun_alt_deg < -4.0 )
 	{
