@@ -9,7 +9,7 @@ extends SceneTree
 ## Run (after --import):
 ##   Godot --headless --path . --script core/house/house_interior_selftest.gd
 
-const EXPECTED_CHECKS := 102
+const EXPECTED_CHECKS := 103
 
 ## Vertex pins of BuildingBuilder.build_node(preset) taken BEFORE the plan work:
 ## [surfaces, vertices, hash, child nodes].
@@ -264,6 +264,14 @@ func _test_walls_and_floors() -> void:
 	var no_leaf := (HouseInteriorBuilder.build_all(leafless)["storeys"][0] as HouseMesh).vertex_count("walls")
 	var with_leaf := (HouseInteriorBuilder.build_all(_house("u", 1))["storeys"][0] as HouseMesh).vertex_count("walls")
 	_ok(with_leaf - no_leaf == 2 * 36, "each single door is a closed leaf box (24 triangles... 36 vertices apiece): %d" % (with_leaf - no_leaf))
+	var garage := _house("u", 1)
+	var gp := HouseDoc.storey(garage, 0)
+	for oid4: String in HousePlan.openings_on(gp, _wall_between(gp, Vector2(0, 0), Vector2(0, 3.9))):
+		gp["openings"][oid4]["style"] = "garage"
+	for oid5: String in HousePlan.openings_on(gp, _wall_between(gp, Vector2(4.9, 3.9), Vector2(0, 3.9))):
+		gp["openings"][oid5]["style"] = "garage"
+	var garage_v := (HouseInteriorBuilder.build_all(garage)["storeys"][0] as HouseMesh).vertex_count("walls")
+	_ok(garage_v == no_leaf, "a garage door has no leaf, like a sliding one (%d vs %d)" % [garage_v, no_leaf])
 	var tree_ok := true
 	for si in storeys.size():
 		tree_ok = tree_ok and (storeys[si] as HouseMesh).vertex_count("walls") > 0

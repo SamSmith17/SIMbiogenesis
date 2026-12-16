@@ -7,7 +7,7 @@ extends SceneTree
 ## Run:
 ##   Godot --headless --path . --script core/house/house_plan_edit_selftest.gd
 
-const EXPECTED_CHECKS := 159
+const EXPECTED_CHECKS := 163
 
 var _pass := 0
 var _fail := 0
@@ -283,6 +283,10 @@ func _test_openings() -> void:
 	_near(float(plan["openings"][oid]["w"]), 1.1, 1e-9, "and nothing changed")
 	HousePlanEdit.set_opening(plan, oid, {"swing": "r", "flip": true})
 	_ok(str(plan["openings"][oid]["swing"]) == "r" and bool(plan["openings"][oid]["flip"]), "swing and flip")
+	_ok(HousePlanEdit.door_marks("single") == ["leaf", "arc"], "a single door draws a leaf and an arc")
+	_ok(HousePlanEdit.door_marks("double") == ["leaf", "arc", "leaf", "arc"], "a double door draws two of each")
+	_ok(HousePlanEdit.door_marks("sliding") == ["track"], "a sliding door draws a track and no swing")
+	_ok(HousePlanEdit.door_marks("pocket") == ["track"] and HousePlanEdit.door_marks("garage") == ["track"], "pocket and garage doors draw a track")
 
 
 func _test_pick_delete() -> void:

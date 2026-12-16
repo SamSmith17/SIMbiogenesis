@@ -8,7 +8,7 @@ extends SceneTree
 ## Run:
 ##   Godot --headless --path . --script core/house/house_doc_selftest.gd
 
-const EXPECTED_CHECKS := 111
+const EXPECTED_CHECKS := 119
 
 var _pass := 0
 var _fail := 0
@@ -28,6 +28,7 @@ func _initialize() -> void:
 	_test_normalize_and_json()
 	_test_features_footprint()
 	_test_sync()
+	_test_styles()
 	var total := _pass + _fail
 	if total != EXPECTED_CHECKS:
 		_fail += 1
@@ -451,3 +452,31 @@ func _test_sync() -> void:
 	_ok(up_ok, "and the upper one has its sill over the first floor (2.7 + 0.9)")
 	var emp := HouseSync.exterior_elements({})
 	_ok(emp.is_empty(), "no plan, no elements")
+
+
+## Phase 0 of F-057: the plan's door and window styles are the facade's.
+func _test_styles() -> void:
+	var door_ok := true
+	for st: String in BuildingFeatures.DOOR_STYLES:
+		door_ok = door_ok and HouseSync._style_for("door", st) == st
+	_ok(door_ok, "every listed door style goes to the facade unchanged")
+	var win_ok := true
+	for st: String in BuildingFeatures.WINDOW_STYLES:
+		win_ok = win_ok and HouseSync._style_for("window", st) == st
+	_ok(win_ok, "every listed window style goes to the facade unchanged")
+	_ok(HouseSync._style_for("door", "trapdoor") == "single", "an unknown door style falls back to single")
+	_ok(HouseSync._style_for("window", "bay") == "double_hung", "an unknown window style falls back to double hung")
+	var doc := HouseDoc.from_footprint(_poly(RECT), 1)
+	var p0 := HouseDoc.storey(doc, 0)
+	_open_at(p0, Vector2(2, 0.1), 0.9, {"type": "door", "style": "pocket"})
+	_open_at(p0, Vector2(5, 0.1), 1.0, {"type": "window", "style": "casement"})
+	_open_at(p0, Vector2(2, 7.9), 1.0, {"type": "window", "style": "fixed"})
+	_open_at(p0, Vector2(6, 7.9), 1.0, {"type": "window", "style": "slider"})
+	var els := HouseSync.apply_plan({}, doc)["elements"] as Array
+	var styles := {}
+	for e: Dictionary in els:
+		styles[str(e["style"])] = true
+	_ok(styles.has("pocket"), "a pocket door stays pocket in the exterior elements")
+	_ok(styles.has("casement"), "a casement window stays casement")
+	_ok(styles.has("fixed"), "a fixed window stays fixed")
+	_ok(styles.has("slider"), "a slider window stays slider")

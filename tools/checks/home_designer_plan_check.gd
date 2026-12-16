@@ -50,6 +50,15 @@ func _click_tool(ui: HomeDesignerModal, tree: SceneTree, vp: Viewport, id: Strin
 	await _frames(tree, 4)
 
 
+## Picks a style in a tool's dropdown by its id (the popup's rows are not clicked).
+func _pick_style(_ui: HomeDesignerModal, tree: SceneTree, _vp: Viewport, ob: OptionButton, id: String) -> void:
+	for i in ob.item_count:
+		if str(ob.get_item_metadata(i)) == id:
+			ob.select(i)
+			ob.item_selected.emit(i)
+	await _frames(tree, 2)
+
+
 func _click_btn(ui: HomeDesignerModal, tree: SceneTree, vp: Viewport, b: Button) -> void:
 	var shell = ui.shell() if ui != null else null
 	var in_left: bool = shell != null and shell.is_folded() and b.name in [&"add_storey", &"remove_storey"]
@@ -278,6 +287,32 @@ func run(main: Node, harness: Node) -> Dictionary:
 	_ok(win_on_outer, "a window clicked onto an outer wall")
 	await _shot(vp, "03_door_window")
 
+	# --- 5b. F-057 Phase 0: the door ghost draws the tool's own style.
+	await _click_tool(ui, tree, vp, "door")
+	var style_opt := ui.find_child("new_style", true, false) as OptionButton
+	_ok(style_opt != null, "the Door tool offers a Style")
+	if style_opt != null:
+		await _pick_style(ui, tree, vp, style_opt, "sliding")
+		await HarnessInput.mouse_move(vp, _pt(ui, Vector2(-2.6, -2.88)))
+		await HarnessInput.mouse_move(vp, _pt(ui, Vector2(-2.58, -2.9)))
+		await _frames(tree, 4)
+		_ok(cv.ghost_marks == ["track"], "Sliding: the ghost draws a track and no swing (%s)" % str(cv.ghost_marks))
+		await _pick_style(ui, tree, vp, style_opt, "single")
+		await HarnessInput.mouse_move(vp, _pt(ui, Vector2(-2.6, -2.88)))
+		await HarnessInput.mouse_move(vp, _pt(ui, Vector2(-2.58, -2.9)))
+		await _frames(tree, 4)
+		_ok(cv.ghost_marks == ["leaf", "arc"], "Single: the ghost draws a leaf and an arc (%s)" % str(cv.ghost_marks))
+		await _pick_style(ui, tree, vp, style_opt, "pocket")
+		await HarnessInput.click(vp, _pt(ui, Vector2(-2.58, -2.9)))
+		await _frames(tree, 4)
+		var pocket_n := 0
+		var plan_p := HouseDoc.storey(ui.doc(), 0)
+		for oid_p: String in plan_p["openings"]:
+			if str(plan_p["openings"][oid_p]["style"]) == "pocket":
+				pocket_n += 1
+		_ok(pocket_n == 1, "a pocket door is placed with its own style")
+		await HarnessInput.key(vp, KEY_ESCAPE)
+
 	# --- 6. Name a room (Name tool + the kind and name fields).
 	await _click_tool(ui, tree, vp, "name")
 	var nm := ui.find_child("name_text", true, false) as LineEdit
@@ -364,6 +399,11 @@ func run(main: Node, harness: Node) -> Dictionary:
 	_ok(float(spec.get("height_m", 0.0)) > 5.6, "its height follows 2 storeys (%.2f m)" % float(spec.get("height_m", 0.0)))
 	_ok(not HouseSync.has_plan(spec_before), "(it had no plan before)")
 	_ok(float(spec.get("wall_top_m", 0.0)) > 5.6, "wall_top_m is written")
+	var pocket_el := false
+	for el: Dictionary in spec.get("elements", []):
+		if bool(el.get("from_plan", false)) and str(el.get("style", "")) == "pocket":
+			pocket_el = true
+	_ok(pocket_el, "the pocket door's element style is pocket after Apply")
 	var node := PlacedPropRuntime.find_by_prop_id(main, pid)
 	_ok(node != null and is_instance_valid(node), "the prop was rebuilt")
 

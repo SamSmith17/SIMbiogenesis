@@ -35,6 +35,7 @@ func _initialize() -> void:
 	_test_street_variety()
 	_test_modal_script()
 	_test_facade_elements()
+	_test_plan_facade_styles()
 	_test_wall_pick()
 	_test_messy_footprints_render()
 	_test_element_layout()
@@ -952,6 +953,45 @@ func _test_facade_elements() -> void:
 		_check("facade: oversize clamped into wall", inside)
 	if mi != null:
 		mi.free()
+
+## F-057 Phase 0: a window of a floor plan is an open hole (frame only, no
+## panel), and the new door / window styles draw. Counts the vertices of the
+## facade surface (6 per quad).
+func _facade_verts(elem: Dictionary) -> int:
+	var d := {"idx": 0, "points": _square_poly(5.0), "height_m": 8.0, "tags": {},
+		"roof": _roof_spec("flat")}
+	var mi := BuildingBuilder.build_single_building(
+		d, {"elements": [elem]}, _flat_grid(), GRID_RES, EXTENT_M, 0.0)
+	if mi == null or mi.mesh.get_surface_count() < 3:
+		if mi != null:
+			mi.free()
+		return -1
+	var n := (mi.mesh.surface_get_arrays(2)[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
+	mi.free()
+	return n
+
+
+func _test_plan_facade_styles() -> void:
+	var win := {"kind": "window", "edge": 0, "u_m": 5.0, "v_m": 0.9, "w_m": 1.2, "h_m": 1.2}
+	var plain := _facade_verts(win.merged({"style": "double_hung"}))
+	var planned := _facade_verts(win.merged({"style": "double_hung", "from_plan": true}))
+	_check("plan facade: a from_plan window emits only frame quads (one panel less)",
+		plain == 42 and planned == 36, "plain %d planned %d" % [plain, planned])
+	_check("plan facade: a plain fixed window still emits its panel",
+		_facade_verts(win.merged({"style": "fixed"})) == 30)
+	_check("plan facade: casement and slider draw the pair's mullion",
+		_facade_verts(win.merged({"style": "casement", "from_plan": true})) == 30
+		and _facade_verts(win.merged({"style": "slider", "from_plan": true})) == 30)
+	_check("plan facade: fixed draws like picture (frame only, no mullion)",
+		_facade_verts(win.merged({"style": "fixed", "from_plan": true})) == _facade_verts(win.merged({"style": "picture", "from_plan": true}))
+		and _facade_verts(win.merged({"style": "fixed", "from_plan": true})) == 24)
+	var door := {"kind": "door", "edge": 0, "u_m": 5.0, "v_m": 0.0, "w_m": 1.0, "h_m": 2.05}
+	_check("plan facade: a pocket door draws like sliding without the mid strip",
+		_facade_verts(door.merged({"style": "pocket"})) + 6 == _facade_verts(door.merged({"style": "sliding"})))
+	_check("plan facade: the new styles are listed after the old ones",
+		BuildingFeatures.DOOR_STYLES.slice(0, 4) == ["single", "double", "sliding", "garage"]
+		and BuildingFeatures.WINDOW_STYLES.slice(0, 3) == ["double_hung", "picture", "pair"]
+		and BuildingFeatures.DOOR_STYLES.has("pocket") and BuildingFeatures.WINDOW_STYLES.has("slider"))
 
 
 func _test_wall_pick() -> void:

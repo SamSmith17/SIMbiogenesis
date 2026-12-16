@@ -102,6 +102,7 @@ var _typed := ""
 var _auto_fit := true
 var _zoom_box: HBoxContainer
 var _last_opening: Dictionary = {}
+var ghost_marks: Array = []            ## what the door ghost drew last (for checks)
 ## Furnish: what stands in the house (HouseSpaces.items), what is wrong with it
 ## (uid -> true), the piece armed from the palette ("fixture:<id>" | "module:<id>"),
 ## the selected piece's uid, and the ghost under the pointer.
@@ -1119,8 +1120,10 @@ static func door_geometry(c: Vector2, d: Vector2, n: Vector2, w: float, o: Dicti
 	return {"hinge": h, "closed": closed, "open": open_tip}
 
 
-func _draw_door(c: Vector2, d: Vector2, n: Vector2, w: float, o: Dictionary, col: Color) -> void:
+## Draws a door and returns the marks it drew (HousePlanEdit.door_marks).
+func _draw_door(c: Vector2, d: Vector2, n: Vector2, w: float, o: Dictionary, col: Color) -> Array:
 	var style := str(o.get("style", "single"))
+	var marks := HousePlanEdit.door_marks(style)
 	if style == "double":
 		var half := {"swing": "l", "flip": o.get("flip", false)}
 		var gl := door_geometry(c - d * w * 0.25, d, n, w * 0.5, half)
@@ -1129,13 +1132,14 @@ func _draw_door(c: Vector2, d: Vector2, n: Vector2, w: float, o: Dictionary, col
 		for g: Dictionary in [gl, gr]:
 			draw_line(to_screen(g["hinge"]), to_screen(g["open"]), col, 2.0, true)
 			_arc(g["hinge"], g["closed"], g["open"], col)
-		return
-	if style == "sliding" or style == "pocket":
+		return marks
+	if marks == ["track"]:
 		draw_line(to_screen(c - d * w * 0.5 + n * 0.03), to_screen(c + d * w * 0.5 + n * 0.03), col, 2.0, true)
-		return
+		return marks
 	var g := door_geometry(c, d, n, w, o)
 	draw_line(to_screen(g["hinge"]), to_screen(g["open"]), col, 2.0, true)
 	_arc(g["hinge"], g["closed"], g["open"], col)
+	return marks
 
 
 func _arc(h: Vector2, from: Vector2, to: Vector2, col: Color) -> void:
@@ -1331,6 +1335,7 @@ func _draft_room(a: Vector2, b: Vector2) -> void:
 
 
 func _draw_opening_ghost() -> void:
+	ghost_marks = []
 	var r := _last_opening
 	var col := COL_OK if bool(r["ok"]) else COL_WARN
 	if str(r.get("wid", "")) == "" or not (plan()["walls"] as Dictionary).has(str(r["wid"])):
@@ -1348,11 +1353,11 @@ func _draw_opening_ghost() -> void:
 	_fill(_scr(box), Color(col, 0.4))
 	_line_poly(_scr(box), col, 1.5)
 	if bool(r["ok"]):
-		var fake := {"swing": "l", "flip": false}
 		if tool == "door":
-			var g := door_geometry(c, d, n, w, fake)
-			draw_line(to_screen(g["hinge"]), to_screen(g["open"]), col, 1.5, true)
-			_arc(g["hinge"], g["closed"], g["open"], col)
+			# The tool's own style, drawn the way the finished door will be.
+			var dopts: Dictionary = (opening_opts.get("door", {}) as Dictionary).duplicate()
+			dopts["swing"] = "l"
+			ghost_marks = _draw_door(c, d, n, w, dopts, col)
 		_pill(to_screen(c) - n * 22.0, HousePlanEdit.format_length(w))
 
 

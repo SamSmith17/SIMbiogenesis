@@ -298,11 +298,19 @@ static func place_module(main: Node, house_id: String, doc: Dictionary, module_i
 	var row := HouseModuleCatalog.row(module_id)
 	if row.is_empty():
 		return _err("That is not on the list")
+	var up := float(row.get("mount_y", 0.0)) if bool(row.get("wall", false)) else 0.0
+	return _place_module_local(main, house_id, module_id, HouseRooms.local_frame(doc, storey, centre, yaw_deg, up))
+
+
+## Puts a module on the house at a frame given in the house's own frame.
+static func _place_module_local(main: Node, house_id: String, module_id: String, local: Transform3D) -> Dictionary:
+	var row := HouseModuleCatalog.row(module_id)
+	if row.is_empty():
+		return _err("That is not on the list")
 	var hrec := PlacedPropService.get_prop_record(main, house_id)
 	if hrec.is_empty():
 		return _err("The house is not placed")
-	var up := float(row.get("mount_y", 0.0)) if bool(row.get("wall", false)) else 0.0
-	var world := PlacedPropHosts.record_frame(main, hrec) * HouseRooms.local_frame(doc, storey, centre, yaw_deg, up)
+	var world := PlacedPropHosts.record_frame(main, hrec) * local
 	var model_id := str(row["model_id"])
 	var extra := PlacedPropHosts.child_patch(main, {"model_id": model_id}, world)
 	extra.merge(HouseModuleCatalog.record_extra(module_id), true)
@@ -380,3 +388,85 @@ static func remove_item(main: Node, house_id: String, item: Dictionary, doc: Dic
 ## Furniture and equipment of the house now (the checks' input).
 static func problems(main: Node, house_id: String, doc: Dictionary) -> Array:
 	return HouseRooms.checks(doc, items(main, house_id, doc), room_specs(main, house_id))
+
+
+# --- undo: the furniture half of one step ---------------------------------------------
+
+## What the house's furniture is now, for the designer's undo:
+## {rooms: {room prop id: space_spec copy},
+##  modules: {prop id: {model_id, house_module, local: [x, y, z, yaw_deg], extra}}}.
+## `local` is the module's pose in the house's frame. `extra` is reserved (empty).
+static func snapshot(main: Node, house_id: String) -> Dictionary:
+	var rooms := {}
+	var mods := {}
+	for rec: Dictionary in children(main, house_id):
+		var pid := str(rec.get("id", ""))
+		if str(rec.get(KEY_ROOM, "")) != "":
+			var sp: Variant = rec.get("space_spec")
+			rooms[pid] = (sp as Dictionary).duplicate(true) if sp is Dictionary else {}
+			continue
+		var mid := str(rec.get(KEY_MODULE, ""))
+		if mid == "":
+			continue
+		var link := PlacedPropHosts.link_of(rec)
+		if not (link.get("local") is Array):
+			continue
+		var xf := PlacedPropHosts.xf_from_array(link["local"])
+		var yaw := rad_to_deg(xf.basis.orthonormalized().get_euler(EULER_ORDER_YXZ).y)
+		mods[pid] = {"model_id": str(rec.get("model_id", "")), "house_module": mid,
+			"local": [xf.origin.x, xf.origin.y, xf.origin.z, yaw], "extra": {}}
+	return {"rooms": rooms, "modules": mods}
+
+
+## Brings the live props back to `snap`: room props get their space_spec back,
+## modules go back to their pose, extra modules are deleted, missing ones are
+## placed again (a NEW prop id and graph node; its wires are not restored).
+## -> {moved, placed, removed}.
+static func restore(main: Node, house_id: String, doc: Dictionary, snap: Dictionary) -> Dictionary:
+	var out := {"moved": 0, "placed": 0, "removed": 0}
+	var rooms: Dictionary = snap.get("rooms", {})
+	var mods: Dictionary = snap.get("modules", {})
+	var rooms_changed := false
+	var live := {}
+	for rec: Dictionary in children(main, house_id):
+		live[str(rec.get("id", ""))] = rec
+	for pid: String in rooms:
+		if not live.has(pid):
+			continue
+		var cur: Variant = (live[pid] as Dictionary).get("space_spec")
+		if not (cur is Dictionary) or (cur as Dictionary).hash() != (rooms[pid] as Dictionary).hash():
+			PlacedPropService.update_prop_record(main, pid, {"space_spec": (rooms[pid] as Dictionary).duplicate(true)}, true)
+			out["moved"] = int(out["moved"]) + 1
+			rooms_changed = true
+	var loader := TerrainSurfaceQuery.find_terrain_loader(main)
+	for rec: Dictionary in module_props(main, house_id):
+		var pid2 := str(rec.get("id", ""))
+		if mods.has(pid2):
+			continue
+		if loader != null and loader.has_method("delete_prop_by_id") and bool(loader.call("delete_prop_by_id", pid2)):
+			out["removed"] = int(out["removed"]) + 1
+	var hrec := PlacedPropService.get_prop_record(main, house_id)
+	for pid3: String in mods:
+		var m: Dictionary = mods[pid3]
+		var loc: Array = m["local"]
+		var xf := Transform3D(Basis(Vector3.UP, deg_to_rad(float(loc[3]))), Vector3(float(loc[0]), float(loc[1]), float(loc[2])))
+		var rec3 := PlacedPropService.get_prop_record(main, pid3)
+		if rec3.is_empty() or PlacedPropHosts.host_of(rec3) != house_id:
+			var res := _place_module_local(main, house_id, str(m["house_module"]), xf)
+			if bool(res.get("ok", false)):
+				out["placed"] = int(out["placed"]) + 1
+			continue
+		var link := PlacedPropHosts.link_of(rec3)
+		var cur_xf := PlacedPropHosts.xf_from_array(link.get("local"))
+		if cur_xf.origin.distance_to(xf.origin) < 0.001 and absf(angle_difference(
+				cur_xf.basis.orthonormalized().get_euler(EULER_ORDER_YXZ).y, deg_to_rad(float(loc[3])))) < 0.001:
+			continue
+		if hrec.is_empty():
+			continue
+		var world := PlacedPropHosts.record_frame(main, hrec) * xf
+		PlacedPropService.update_prop_record(main, pid3, PlacedPropHosts.child_patch(main, rec3, world), true)
+		PlacedPropHosts.attach(main, pid3, house_id, true)
+		out["moved"] = int(out["moved"]) + 1
+	if rooms_changed:
+		sync(main, house_id, doc)
+	return out

@@ -380,11 +380,11 @@ static func _reveal(m: HouseMesh, a: Vector2, d: Vector2, nl: Vector2, h: float,
 ## Door leaves standing open at 90 degrees. "l" hinges at the a-side jamb, "r"
 ## at the b-side; the leaf opens to the left of a to b, `flip` to the right.
 ## A door in an outside wall opens to the inside. Sliding and pocket doors are
-## drawn as an open doorway.
+## drawn as an open doorway, and a garage door rolls up (no leaf).
 static func _leaves(m: HouseMesh, a: Vector2, d: Vector2, nl: Vector2, h: float, o: Dictionary,
 		fy: float, cy: float, both_sides: bool, left_exposed: bool) -> void:
 	var style := str(o.get("style", "single"))
-	if style in ["sliding", "pocket"]:
+	if style in ["sliding", "pocket", "garage"]:
 		return
 	var at := float(o["at"])
 	var wd := float(o["w"])

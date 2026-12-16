@@ -159,6 +159,30 @@ func run(main: Node, harness: Node) -> Dictionary:
 							glowing = true
 							break
 	_ok(glowing, "the cottage windows glow at night")
+	# F-057 Phase 0: on a planned house only Door and Window leave the builder;
+	# the porch tool stays, and Width / Depth / Height / Stories are hidden.
+	var planned_spec := HouseSync.apply_plan(BuildingPresets.cottage(),
+		HouseDoc.from_footprint(PackedVector2Array([Vector2(-4, -3), Vector2(4, -3), Vector2(4, 3), Vector2(-4, 3)]), 1))
+	var plan_id := PlacedPropService.place_prepped_at(main, BuildingFeatures.MODEL_ID, {
+		"record_extra": {"building_spec": planned_spec},
+	}, px + 16.0, pz, 0.0)
+	_ok(not plan_id.is_empty(), "a house with a floor plan placed")
+	await _settle(tree, 20)
+	if not plan_id.is_empty():
+		loader.call("open_building_builder_for_prop", plan_id)
+		await _settle(tree, 25)
+		var pui: Node = loader.get("_building_builder_ui")
+		var tools: Dictionary = pui.get("_tool_buttons") if pui != null else {}
+		_ok(tools.has("porch") and (tools["porch"] as Button).visible, "on a planned house the Porch tool is visible")
+		_ok(tools.has("door") and not (tools["door"] as Button).visible, "and the Door tool is hidden")
+		var wsl: Control = pui.get("_width_slider") if pui != null else null
+		_ok(wsl != null and not wsl.get_parent().visible, "the Width row is hidden")
+		var ssl: Control = pui.get("_stories_slider") if pui != null else null
+		_ok(ssl != null and not ssl.get_parent().visible, "and so is Stories")
+		if pui != null and pui.has_method("close"):
+			pui.call("close")
+		if loader.has_method("delete_prop_by_id"):
+			loader.call("delete_prop_by_id", plan_id)
 	if not prop_id.is_empty() and loader.has_method("delete_prop_by_id"):
 		loader.call("delete_prop_by_id", prop_id)
 	if saved.is_empty() and loader.has_method("clear_building_style"):

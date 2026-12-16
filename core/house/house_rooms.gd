@@ -332,7 +332,7 @@ static func swing_zones(plan: Dictionary) -> Array:
 		if str(o["type"]) != "door":
 			continue
 		var style := str(o.get("style", "single"))
-		if style == "sliding" or style == "pocket":
+		if style == "sliding" or style == "pocket" or style == "garage":
 			continue
 		var w: Dictionary = plan["walls"][str(o["wall"])]
 		var a := HousePlan.pos(plan, str(w["a"]))

@@ -390,6 +390,18 @@ static func set_wall(plan: Dictionary, wid: String, patch: Dictionary) -> bool:
 
 # --- openings -------------------------------------------------------------------
 
+## What a door of this style draws in the plan: "leaf" + "arc" per swinging
+## leaf (two of each for a double), one "track" line for sliding, pocket and
+## garage doors. The finished plan and the placement ghost both draw from it.
+static func door_marks(style: String) -> Array:
+	match style:
+		"double":
+			return ["leaf", "arc", "leaf", "arc"]
+		"sliding", "pocket", "garage":
+			return ["track"]
+	return ["leaf", "arc"]
+
+
 ## Where an opening of type/width would land when the pointer is at p: the
 ## nearest wall, clamped to the jamb rule, slid to the nearest free spot.
 ## Returns {ok, wid, at, w}; nothing is changed.

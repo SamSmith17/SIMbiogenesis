@@ -316,6 +316,62 @@ func run(main: Node, harness: Node) -> Dictionary:
 		_ok(ui.furniture().size() == n0 - 1, "Delete takes the selected piece out (%d -> %d)" % [n0, ui.furniture().size()])
 		_ok(PlacedPropService.get_prop_record(main, str(extra_inv["id"])).is_empty(), "and its prop is gone")
 
+	# --- 8b. F-057 Phase 0: furniture is in the plan's undo.
+	var chair2 := _item(ui, "flat_chair")
+	if not chair2.is_empty():
+		var c0: Vector2 = chair2["centre"]
+		await HarnessInput.click(vp, _pt(ui, c0))
+		await _frames(tree, 6)
+		await HarnessInput.drag(vp, _pt(ui, c0), _pt(ui, c0 + Vector2(1.2, 0.9)))
+		await _frames(tree, 20)
+		var c1: Vector2 = _item(ui, "flat_chair").get("centre", c0)
+		_ok(c1.distance_to(c0) > 0.5, "a dragged chair moved (%s -> %s)" % [str(c0), str(c1)])
+		await HarnessInput.key(vp, KEY_Z, true)
+		await _frames(tree, 20)
+		var c2: Vector2 = _item(ui, "flat_chair").get("centre", Vector2.INF)
+		_ok(c2.distance_to(c0) < 0.01, "Ctrl+Z puts the chair back within 1 cm (%.3f m off)" % c2.distance_to(c0))
+		await HarnessInput.key(vp, KEY_Y, true)
+		await _frames(tree, 20)
+		var c3: Vector2 = _item(ui, "flat_chair").get("centre", Vector2.INF)
+		_ok(c3.distance_to(c1) < 0.01, "Ctrl+Y moves it again (%.3f m off)" % c3.distance_to(c1))
+	var banks0 := 0
+	for it: Dictionary in ui.furniture():
+		if str(it.get("module", "")) == "battery_bank":
+			banks0 += 1
+	_ok(await _palette(ui, tree, vp, "mod_battery_bank"), "Battery bank armed for the undo check")
+	await HarnessInput.click(vp, _pt(ui, Vector2(-4.2, 3.3)))
+	await _frames(tree, 20)
+	var banks1 := 0
+	for it: Dictionary in ui.furniture():
+		if str(it.get("module", "")) == "battery_bank":
+			banks1 += 1
+	_ok(banks1 == banks0 + 1, "a second battery bank is placed (%d -> %d)" % [banks0, banks1])
+	await HarnessInput.key(vp, KEY_Z, true)
+	await _frames(tree, 20)
+	var banks2 := 0
+	for it: Dictionary in ui.furniture():
+		if str(it.get("module", "")) == "battery_bank":
+			banks2 += 1
+	_ok(banks2 == banks0, "Ctrl+Z takes the placed battery bank away (%d)" % banks2)
+	var sink := _item(ui, "sink")
+	if not sink.is_empty():
+		var fx_n := 0
+		for it: Dictionary in ui.furniture():
+			if str(it["kind"]) == "fixture":
+				fx_n += 1
+		await HarnessInput.click(vp, _pt(ui, sink["centre"]))
+		await _frames(tree, 6)
+		await HarnessInput.key(vp, KEY_DELETE)
+		await _frames(tree, 20)
+		var fx_n2 := 0
+		for it: Dictionary in ui.furniture():
+			if str(it["kind"]) == "fixture":
+				fx_n2 += 1
+		_ok(fx_n2 == fx_n - 1, "Delete takes the sink out (%d -> %d)" % [fx_n, fx_n2])
+		await HarnessInput.key(vp, KEY_Z, true)
+		await _frames(tree, 20)
+		_ok(not _item(ui, "sink").is_empty(), "Ctrl+Z brings the sink back")
+
 	# --- 9. The house moves: everything stands where it did in the house.
 	var before: Dictionary = {}
 	for it: Dictionary in ui.furniture():

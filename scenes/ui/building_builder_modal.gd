@@ -34,6 +34,7 @@ var _active := false
 var _building_idx := -1
 var _edit_house_btn: Button
 var _edit_house_note: Label
+var _plan_size_note: Label
 var _edit_house_armed := false
 var _record: Dictionary = {}          # centered copy of the building record
 var _working_style: Dictionary = {}
@@ -439,6 +440,14 @@ func _build_right(side: VBoxContainer) -> void:
 			_queue_rebuild(), "m")
 
 	side.add_child(SectionHeader.make("Massing"))
+	_plan_size_note = Label.new()
+	_plan_size_note.name = "plan_size_note"
+	_plan_size_note.text = "Size and storeys come from the floor plan"
+	_plan_size_note.visible = false
+	_plan_size_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_plan_size_note.add_theme_font_size_override("font_size", UITheme.FONT_SM)
+	_plan_size_note.add_theme_color_override("font_color", UITheme.C_TEXT_S)
+	side.add_child(_plan_size_note)
 	_height_slider = _labeled_slider(side, "Height", 2.0, 30.0, 8.0, 0.1,
 		func(v: float) -> void:
 			_working_style["height_m"] = v
@@ -632,6 +641,13 @@ func _rebuild_preview() -> void:
 	# Flat 2×2 zero DEM: the studio building seats at y = 0 through the same
 	# geometry path the world uses.
 	var flat := PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
+	if _prop_id != "" and HouseSync.has_plan(_working_style):
+		# A planned house previews through the shell and interior the world draws.
+		var planned := BuildingBuilder.build_node(_working_style, "Building")
+		if planned != null:
+			_holder.add_child(planned)
+			_ensure_ghost()
+			return
 	var mi := BuildingBuilder.build_single_building(
 		_record, _working_style, flat, 2, STUDIO_EXTENT_M, 0.0,
 		PackedFloat32Array(), 0, 0, 0.0, true, _world_pack())
@@ -1403,14 +1419,26 @@ func _refresh_action_labels() -> void:
 		else:
 			_edit_house_note.text = ""
 		_edit_house_note.visible = _edit_house_note.text != ""
+		# Only doors and windows move to the plan; porch, steps, column and light stay here.
 		for id in _tool_buttons:
-			(_tool_buttons[id] as Button).visible = not planned
+			(_tool_buttons[id] as Button).visible = not (planned and id in ["door", "window"])
 	if _width_slider != null:
 		_width_slider.get_parent().visible = designed
 	if _depth_slider != null:
 		_depth_slider.get_parent().visible = designed
 	if _wing_opt != null:
 		_wing_opt.get_parent().visible = designed
+	# apply_plan overwrites size, wing, height and storeys, so a planned house hides them.
+	var plan_size := _prop_id != "" and _working_style.has("plan")
+	for sl in [_width_slider, _depth_slider, _height_slider, _stories_slider]:
+		if sl != null and plan_size:
+			(sl as Control).get_parent().visible = false
+		elif sl != null and sl != _width_slider and sl != _depth_slider:
+			(sl as Control).get_parent().visible = true
+	if _wing_opt != null and plan_size:
+		_wing_opt.get_parent().visible = false
+	if _plan_size_note != null:
+		_plan_size_note.visible = plan_size
 
 
 func _refresh_designed_footprint() -> void:
@@ -1653,7 +1681,7 @@ func _rebuild_inspector() -> void:
 			var cur := str(el.get(key, ""))
 			var sel := 0
 			for i in choices.size():
-				opt.add_item(str(choices[i]).capitalize())
+				opt.add_item(BuildingFeatures.style_label(str(choices[i])))
 				if str(choices[i]) == cur:
 					sel = i
 			opt.select(sel)

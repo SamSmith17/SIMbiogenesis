@@ -41,8 +41,17 @@ const ROOM_TYPES := [["", "(none)"], ["living", "Living"], ["kitchen", "Kitchen"
 const FLOORS := [["", "Default"], ["wood", "Wood"], ["tile", "Tile"], ["carpet", "Carpet"], ["concrete", "Concrete"], ["stone", "Stone"]]
 const PAINTS := [["", "Default"], ["white", "White"], ["cream", "Cream"], ["grey", "Grey"], ["blue", "Blue"], ["green", "Green"], ["yellow", "Yellow"]]
 const WALL_T := [[0.09, "Thin partition 9 cm"], [0.12, "Interior 12 cm"], [0.2, "Exterior 20 cm"], [0.3, "Thick 30 cm"]]
-const DOOR_STYLES := [["single", "Single"], ["double", "Double"], ["sliding", "Sliding"], ["pocket", "Pocket"]]
-const WINDOW_STYLES := [["double_hung", "Double hung"], ["casement", "Casement"], ["fixed", "Fixed"], ["slider", "Slider"]]
+## The exterior designer's own lists, so a style picked here is one the facade draws.
+static var DOOR_STYLES: Array = _style_pairs(BuildingFeatures.DOOR_STYLES)
+static var WINDOW_STYLES: Array = _style_pairs(BuildingFeatures.WINDOW_STYLES)
+
+
+static func _style_pairs(ids: Array) -> Array:
+	var out: Array = []
+	for id: String in ids:
+		out.append([id, BuildingFeatures.style_label(id)])
+	return out
+
 
 var _active := false
 var _doc: Dictionary = {}
@@ -979,6 +988,7 @@ func _on_furnish_place(pick: String, centre: Vector2, yaw: float) -> void:
 		_say("Place the house first")
 		return
 	_ensure_applied()
+	_push_undo()
 	var main := _main if _main != null else get_tree().current_scene
 	var res: Dictionary
 	if pick.begins_with("fixture:"):
@@ -986,6 +996,7 @@ func _on_furnish_place(pick: String, centre: Vector2, yaw: float) -> void:
 	else:
 		res = HouseSpaces.place_module(main, _prop_id, _doc, pick.substr(7), centre, yaw, _canvas.si)
 	if not bool(res.get("ok", false)):
+		_pop_undo()
 		_say(str(res.get("error", "That did not work")))
 		return
 	_say("Put down")
@@ -998,8 +1009,10 @@ func _on_furnish_move(uid: String, centre: Vector2, yaw: float) -> void:
 	if it.is_empty():
 		return
 	var main := _main if _main != null else get_tree().current_scene
+	_push_undo()
 	var res := HouseSpaces.move_item(main, _prop_id, _doc, it, centre, yaw)
 	if not bool(res.get("ok", false)):
+		_pop_undo()
 		_say(str(res.get("error", "That did not work")))
 	_refresh_furniture()
 
@@ -1009,6 +1022,7 @@ func _on_furnish_remove(uid: String) -> void:
 	if it.is_empty():
 		return
 	var main := _main if _main != null else get_tree().current_scene
+	_push_undo()
 	HouseSpaces.remove_item(main, _prop_id, it, _doc)
 	_canvas.select_furn("")
 	_refresh_furniture()
@@ -1154,8 +1168,20 @@ func _plan() -> Dictionary:
 	return HouseDoc.storey(_doc, _canvas.si)
 
 
+## The furniture half of an undo entry: {} until a house stands (nothing to restore).
+func _furn_snap() -> Dictionary:
+	if _prop_id == "":
+		return {}
+	var main := _main if _main != null else get_tree().current_scene
+	return HouseSpaces.snapshot(main, _prop_id)
+
+
+func _entry() -> Dictionary:
+	return {"doc": _doc.duplicate(true), "furn": _furn_snap()}
+
+
 func _push_undo() -> void:
-	_undo.append(_doc.duplicate(true))
+	_undo.append(_entry())
 	if _undo.size() > UNDO_LIMIT:
 		_undo.pop_front()
 	_redo.clear()
@@ -1176,16 +1202,29 @@ func undo() -> void:
 	if _undo.is_empty():
 		return
 	_canvas.cancel_draft()
-	_redo.append(_doc.duplicate(true))
-	_set_doc(_undo.pop_back())
+	_redo.append(_entry())
+	_restore_entry(_undo.pop_back())
 
 
 func redo() -> void:
 	if _redo.is_empty():
 		return
 	_canvas.cancel_draft()
-	_undo.append(_doc.duplicate(true))
-	_set_doc(_redo.pop_back())
+	_undo.append(_entry())
+	_restore_entry(_redo.pop_back())
+
+
+## Brings the doc back, and the furniture too when it differs from now.
+func _restore_entry(e: Dictionary) -> void:
+	var furn: Dictionary = e.get("furn", {})
+	_set_doc(e["doc"])
+	if furn.is_empty() or _prop_id == "":
+		return
+	if furn.hash() != _furn_snap().hash():
+		_ensure_applied()
+		var main := _main if _main != null else get_tree().current_scene
+		HouseSpaces.restore(main, _prop_id, _doc, furn)
+		_refresh_furniture()
 
 
 func _set_doc(d: Dictionary) -> void:

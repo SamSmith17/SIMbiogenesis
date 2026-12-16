@@ -1345,9 +1345,10 @@ static func _append_facade_element(st: SurfaceTool, poly: PackedVector2Array,
 		frame_col = frame_col.lerp(FACADE_SELECT_TINT, 0.45)
 	var nrm := Vector3(out.x, 0.0, out.y)
 
-	# Panel 4 cm proud; frame strips 8 cm proud (doors skip the sill). A door of
-	# a floor plan is an open doorway (the leaf is drawn inside), so no slab.
-	if not (kind == "door" and bool(elem.get("from_plan", false))):
+	# Panel 4 cm proud; frame strips 8 cm proud (doors skip the sill). A door or
+	# window of a floor plan is an open hole (the leaf / glass is drawn inside),
+	# so no slab: from inside you would see its back.
+	if not bool(elem.get("from_plan", false)):
 		_facade_quad(st, p_i, dir, out, u - w * 0.5, u + w * 0.5,
 			base_y + v, base_y + v + h, FACADE_PROUD_M, col, nrm)
 	var fw := FACADE_FRAME_W_M
@@ -1364,7 +1365,7 @@ static func _append_facade_element(st: SurfaceTool, poly: PackedVector2Array,
 	if kind == "door" and look in ["double", "sliding", "garage"]:
 		_facade_quad(st, p_i, dir, out, u - 0.03, u + 0.03,
 			base_y + v, base_y + v + h, 0.05, frame_col, nrm)
-	elif kind == "window" and look in ["double_hung", "pair"]:
+	elif kind == "window" and look in ["double_hung", "pair", "casement", "slider"]:
 		_facade_quad(st, p_i, dir, out, u - 0.02, u + 0.02,
 			base_y + v, base_y + v + h, 0.05, frame_col, nrm)
 		if look == "double_hung":

@@ -253,6 +253,27 @@ func _one(main: Node, tree: SceneTree, player: CharacterBody3D, doc: Dictionary,
 	_face(player, Vector3(o.x - 3.0, ground_y + 1.5, o.z + 1.9))
 	await _frames(tree, 10)
 	await _shot(main, "%s_2_kitchen" % shape)
+	if shape == "u":
+		# F-057 Phase 0: from inside, a window is a hole with glass, not a solid
+		# panel in WINDOW_COLOR. Stand in the kitchen facing the east window.
+		player.global_position = Vector3(o.x + 2.2, o.y + 0.05, o.z - 1.9)
+		player.velocity = Vector3.ZERO
+		await _frames(tree, 10)
+		_face(player, Vector3(o.x + 5.0, o.y + 1.5, o.z - 1.9))
+		await _frames(tree, 10)
+		await RenderingServer.frame_post_draw
+		var img := main.get_viewport().get_texture().get_image()
+		var want := BuildingBuilder.WINDOW_COLOR
+		var hits := 0
+		var box := Rect2i(Vector2i(img.get_width() * 3 / 8, img.get_height() * 3 / 8),
+			Vector2i(img.get_width() / 4, img.get_height() / 4))
+		for yy in range(box.position.y, box.end.y):
+			for xx in range(box.position.x, box.end.x):
+				var c := img.get_pixel(xx, yy)
+				if absf(c.r - want.r) < 0.04 and absf(c.g - want.g) < 0.04 and absf(c.b - want.b) < 0.04:
+					hits += 1
+		_ok(hits == 0, "%s: no solid window panel seen from inside (%d pixels of WINDOW_COLOR)" % [shape, hits])
+		await _shot(main, "%s_2b_window_inside" % shape)
 	# Through the doorway in the partition (z = 1.95, from x 2.45 to -2.5): face west.
 	player.global_position = Vector3(o.x + 2.5, o.y + 0.05, o.z + 1.95)
 	player.velocity = Vector3.ZERO

@@ -12,8 +12,19 @@ const GAP_M := 0.5
 
 const TYPES := ["door", "window", "porch", "steps", "column", "light"]
 
-const DOOR_STYLES := ["single", "double", "sliding", "garage"]
-const WINDOW_STYLES := ["double_hung", "picture", "pair"]
+## New styles are APPENDED so an old option index keeps its meaning.
+const DOOR_STYLES := ["single", "double", "sliding", "garage", "pocket"]
+const WINDOW_STYLES := ["double_hung", "picture", "pair", "casement", "fixed", "slider"]
+## The one label table for both designers.
+const STYLE_LABELS := {
+	"single": "Single", "double": "Double", "sliding": "Sliding", "garage": "Garage", "pocket": "Pocket",
+	"double_hung": "Double hung", "picture": "Picture", "pair": "Pair", "casement": "Casement",
+	"fixed": "Fixed", "slider": "Slider",
+}
+
+## A style's words for a player: its label, else the id with spaces.
+static func style_label(id: String) -> String:
+	return str(STYLE_LABELS.get(id, id.replace("_", " ").capitalize()))
 const LIGHT_STYLES := ["sconce", "hanging", "down"]
 const LIT_MODES := ["auto", "on", "off"]
 const FOUNDATIONS := ["slab", "stem", "piers"]
