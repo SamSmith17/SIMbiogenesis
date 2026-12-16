@@ -282,7 +282,7 @@ static func wall_gap(plan: Dictionary, centre: Vector2, size: Vector2, yaw_deg: 
 static func fixture_item(room_key: String, room_prop: String, origin: Vector2, storey: int, fix: Dictionary) -> Dictionary:
 	var cat := str(fix.get("catalog", ""))
 	var row := SpaceFixtureCatalog.row(cat)
-	var size := SpaceFixtureCatalog.size_of(cat)
+	var size := SpaceFixtureCatalog.size_for(fix)
 	var body := SpaceFixtureCatalog.body_centre(fix)
 	return {"uid": "%s/%s" % [room_prop, str(fix.get("id", ""))], "id": str(fix.get("id", "")),
 		"kind": "fixture", "catalog": cat, "label": str(row.get("label", cat)), "storey": storey,

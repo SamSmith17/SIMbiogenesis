@@ -936,6 +936,8 @@ func _draw() -> void:
 		return
 	_draw_stairs()
 	_draw_furniture()
+	if furn_sel != "":
+		_draw_resize_marks({"kind": "furn", "id": furn_sel, "storey": si})
 	_draw_services()
 	if show_dims and zoom >= LABEL_MIN_ZOOM:
 		_draw_dims(pl)
@@ -1683,6 +1685,24 @@ func _draw_furniture() -> void:
 		_furn_shape(g["centre"], g["size"], float(g["yaw_deg"]), _pick_back(furn_pick), false, true, "", furn_pick.begins_with("module:") and bool(HouseModuleCatalog.row(furn_pick.substr(7)).get("wall", false)), true)
 
 
+## The handles the 3D view pulls a selected piece of furniture or a deck by, drawn on
+## the plan (HouseHandles.plan_marks, the same rules): a square on a side, a ring on a
+## corner. A deck's corners are drawn already, so `edges_only` leaves them out.
+func _draw_resize_marks(pk: Dictionary, edges_only: bool = false) -> void:
+	var spec: Dictionary = outside_spec
+	for m: Dictionary in HouseHandles.plan_marks(pk, doc, spec, furn_items):
+		if edges_only and bool(m["round"]):
+			continue
+		var q := to_screen(m["at"])
+		if bool(m["round"]):
+			draw_circle(q, 5.0, COL_SEL)
+			draw_arc(q, 5.0, 0.0, TAU, 16, COL_BG, 1.5, true)
+		else:
+			var r := Rect2(q - Vector2(4, 4), Vector2(8, 8))
+			draw_rect(r, COL_SEL)
+			draw_rect(r, COL_BG, false, 1.5)
+
+
 func _furn_shape(c: Vector2, size: Vector2, yaw: float, back: Vector2, warn: bool, selected: bool,
 		label: String, wall_unit: bool, ghost: bool = false) -> void:
 	var poly := _scr(HouseRooms.item_poly(c, size, yaw))
@@ -2158,6 +2178,8 @@ func _draw_outdoor() -> void:
 		if picked and tool == "outside":
 			for q in sp:
 				draw_rect(Rect2(q - Vector2(4, 4), Vector2(8, 8)), COL_SEL)
+		if picked:
+			_draw_resize_marks({"kind": "outdoor", "id": outside_sel, "storey": 0}, true)
 	if tool == "outside" and not _out_drag.is_empty() and str(_out_drag["mode"]) == "draw":
 		var r := HouseOutdoor.snap_poly(doc, HouseOutdoor.rect(_out_drag["a"], _out_drag["b"]))
 		var gs := _out_poly_screen(r)

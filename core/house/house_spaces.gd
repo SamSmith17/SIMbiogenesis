@@ -370,6 +370,26 @@ static func move_item(main: Node, house_id: String, doc: Dictionary, item: Dicti
 	return {"ok": true}
 
 
+## Resizes a fixture whose catalog row allows it (counters, tables, a bench, a
+## clothes line) to `size` (w, d), clamped, with its body's middle at `centre`
+## (plan). A fixture stays in its own room record. -> {ok, size} or {ok false, error}.
+static func resize_item(main: Node, house_id: String, doc: Dictionary, item: Dictionary,
+		size: Vector2, centre: Vector2) -> Dictionary:
+	if str(item.get("kind", "")) != "fixture":
+		return _err("That keeps its size")
+	var cat := str(item.get("catalog", ""))
+	if SpaceFixtureCatalog.resizable_of(cat).is_empty():
+		return _err("That keeps its size")
+	var rec := PlacedPropService.get_prop_record(main, str(item.get("room_prop", "")))
+	if rec.is_empty():
+		return _err("That room is gone")
+	var spec: Dictionary = rec.get("space_spec", {}) as Dictionary if rec.get("space_spec") is Dictionary else {}
+	spec = SpaceDesign.set_item_size(spec, str(item["id"]), size)
+	spec = HouseRooms.move_fixture_to(spec, str(item["id"]), prop_origin(rec), centre, float(item.get("yaw", 0.0)))
+	PlacedPropService.update_prop_record(main, str(rec["id"]), {"space_spec": spec}, true)
+	return {"ok": true, "size": SpaceFixtureCatalog.size_for(SpaceDesign.item_by_id(spec, str(item["id"])))}
+
+
 static func remove_item(main: Node, house_id: String, item: Dictionary, doc: Dictionary = {}) -> bool:
 	if str(item["kind"]) == "fixture":
 		var rec := PlacedPropService.get_prop_record(main, str(item["room_prop"]))

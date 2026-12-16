@@ -7,7 +7,7 @@ extends SceneTree
 ##
 ##   Godot --headless --path . --script core/spaces/space_design_selftest.gd
 
-const EXPECTED_CHECKS := 63
+const EXPECTED_CHECKS := 70
 
 var _checks := 0
 var _failed := 0
@@ -25,6 +25,7 @@ func _initialize() -> void:
 	_test_occupy()
 	_test_layout_editing()
 	_test_people_choose()
+	_test_item_size()
 	if _checks != EXPECTED_CHECKS:
 		_failed += 1
 		print("  FAIL: ran %d checks, expected %d (a test function aborted?)" % [_checks, EXPECTED_CHECKS])
@@ -434,3 +435,38 @@ func _test_people_choose() -> void:
 		"dining", 4, "Far dining")
 	_check("a table 100 m off does not pull people past the kitchen",
 		str(far.nearest_for_need("hunger", Vector2.ZERO, pos_of, true, "a").get("id", "")) == k3)
+
+
+## F-057 phase 6: a fixture can be sized within its row's `resizable` range; a record
+## with no size is exactly what it was.
+func _test_item_size() -> void:
+	var spec := SpaceDesign.preset("dining_4")
+	var tid := ""
+	var fid := ""
+	for f in spec["fixtures"]:
+		if str((f as Dictionary)["catalog"]) == "table" and tid == "":
+			tid = str(f["id"])
+	var kit := SpaceDesign.preset("camp_kitchen")
+	for f in kit["fixtures"]:
+		if str((f as Dictionary)["catalog"]) == "fridge":
+			fid = str(f["id"])
+	var before := SpaceDesign.item_boxes(spec)
+	var base := SpaceFixtureCatalog.size_of("table")
+	_check("a record with no size is the row's size", SpaceFixtureCatalog.size_for({"catalog": "table"}).is_equal_approx(base))
+	spec = SpaceDesign.set_item_size(spec, tid, Vector2(1.5, 0.9))
+	var it := SpaceDesign.item_by_id(spec, tid)
+	_check("set_item_size stores the size", it.has("size") and absf(float(it["size"][0]) - 1.5) < 1e-6, str(it.get("size")))
+	var wmax: float = float(SpaceFixtureCatalog.resizable_of("table")["w"][1])
+	spec = SpaceDesign.set_item_size(spec, tid, Vector2(99.0, 0.01))
+	var it2 := SpaceDesign.item_by_id(spec, tid)
+	_check("a size past the range clamps", absf(float(it2["size"][0]) - wmax) < 1e-6 and float(it2["size"][1]) >= 0.5 - 1e-6, str(it2.get("size")))
+	spec = SpaceDesign.set_item_size(spec, tid, Vector2(base.x, base.y))
+	_check("the row's own size drops the key", not SpaceDesign.item_by_id(spec, tid).has("size"))
+	_check("with the size removed the boxes are what they were", var_to_str(SpaceDesign.item_boxes(spec)) == var_to_str(before))
+	var kit_before := var_to_str(SpaceDesign.item_boxes(kit))
+	kit = SpaceDesign.set_item_size(kit, fid, Vector2(3.0, 3.0))
+	_check("a fridge keeps its size", var_to_str(SpaceDesign.item_boxes(kit)) == kit_before and not SpaceDesign.item_by_id(kit, fid).has("size"))
+	var spec2 := SpaceDesign.preset("dining_4")
+	spec2 = SpaceDesign.set_item_size(spec2, tid, Vector2(1.5, 0.9))
+	var norm := SpaceDesign.normalize(spec2)
+	_check("a size survives normalize", SpaceDesign.item_by_id(norm, tid).has("size"))

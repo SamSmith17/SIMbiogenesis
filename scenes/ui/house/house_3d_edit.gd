@@ -25,6 +25,7 @@ const COL_HOVER := Color(0.55, 0.85, 1.0)
 const COL_GHOST := Color(0.35, 1.0, 0.55)
 
 var host: Control = null
+var overlay: Control = null          ## the resize handles (HouseHandleOverlay), told when the selection or the picture changes
 var _studio: StudioViewport = null
 var _house: Node3D = null
 var _root: Node3D = null
@@ -51,6 +52,11 @@ func _init(modal: Control) -> void:
 func _studio_ref() -> StudioViewport:
 	_studio = host.call("studio") as StudioViewport
 	return _studio
+
+
+## The house node the outlines hang under (the studio's subject).
+func house_node() -> Node3D:
+	return _house if _house != null and is_instance_valid(_house) else null
 
 
 func is_dragging() -> bool:
@@ -259,6 +265,45 @@ func commit(pk: Dictionary, delta: Vector2, tol: float = 0.1) -> bool:
 	return true
 
 
+## What the handle drag `h` (HouseHandles) by `value` makes: ONE undo step, one
+## rebuild (the roof and furniture go through the designer's own writers, which push
+## their own undo step). True when something changed. Also what the harness can call.
+func commit_resize(h: Dictionary, value: Variant) -> bool:
+	var doc: Dictionary = host.call("doc")
+	var kind := str(h.get("kind", ""))
+	var id := str(h.get("oid", ""))
+	var state := {"doc": doc, "spec": host.call("pick_spec"), "pieces": (host.call("_roof_pieces") as Array).duplicate(true),
+		"items": (host.call("furniture") as Array).duplicate(true)}
+	if kind == "roof":
+		if not HouseHandles.apply(state, h, value):
+			return false
+		host.call("_roof_set", state["pieces"], id, "Roof reshaped")
+		stat_edits += 1
+		return true
+	if kind == "furn":
+		if not HouseHandles.apply(state, h, value) or not state.has("furn"):
+			return false
+		var f: Dictionary = state["furn"]
+		host.call("_on_furn_resize", str(f["uid"]), f["size"], f["centre"])
+		stat_edits += 1
+		return true
+	host.call("_push_undo")
+	if not HouseHandles.apply(state, h, value):
+		host.call("_pop_undo")
+		return false
+	stat_edits += 1
+	host.call("_after_edit")
+	return true
+
+
+## A copy of what a handle drag works on, for the preview: the designer's doc and
+## furniture, deep copied, and its roof pieces.
+func state_copy(spec: Dictionary = {}) -> Dictionary:
+	return {"doc": (host.call("doc") as Dictionary).duplicate(true), "spec": spec if not spec.is_empty() else host.call("pick_spec"),
+		"pieces": (host.call("_roof_pieces") as Array).duplicate(true),
+		"items": (host.call("furniture") as Array).duplicate(true)}
+
+
 func _ridge(pc: Dictionary) -> Vector2:
 	var a: Array = pc.get("a", [0.0, 0.0])
 	var b: Array = pc.get("b", [1.0, 0.0])
@@ -376,21 +421,30 @@ func _set_lines(mi: MeshInstance3D, lines: PackedVector3Array, col: Color) -> vo
 
 
 func _lines_of(sel: Dictionary) -> PackedVector3Array:
+	return lines_for(sel, host.call("doc"), _spec_cache, host.call("furniture"), host.call("_roof_pieces"), boxes())
+
+
+## The outline of a selection {kind, id, storey} in the given doc / furniture / roof
+## pieces (the preview of a resize passes its working copy and its own boxes).
+func lines_for(sel: Dictionary, doc: Dictionary, _spec: Dictionary, _items: Array, pieces: Array, bs: Array) -> PackedVector3Array:
 	var out := PackedVector3Array()
 	var kind := str(sel.get("kind", ""))
 	if kind == "roof":
-		var pieces: Array = host.call("_roof_pieces")
 		var pc := HouseRoofEdit.get_piece(pieces, str(sel.get("id", "")))
 		if not pc.is_empty():
 			var poly := RoofPieces.region_poly(pc)
-			var y := float(HouseRoofEdit.eaves_for(host.call("doc")).get(-1, 3.0)) + 0.03
+			var y := float(HouseRoofEdit.eaves_for(doc).get(-1, 3.0)) + 0.03
 			for i in poly.size():
 				var p := poly[i]
 				var q := poly[(i + 1) % poly.size()]
 				out.append(Vector3(p.x, y, p.y))
 				out.append(Vector3(q.x, y, q.y))
+			# the ridge at its height: what a pitch drag changes
+			var rh := HouseRoofEdit.ridge_height(pc, HouseRoofEdit.eaves_for(doc))
+			out.append(Vector3(float(pc["a"][0]), rh, float(pc["a"][1])))
+			out.append(Vector3(float(pc["b"][0]), rh, float(pc["b"][1])))
 		return out
-	for b: Dictionary in HousePick3D.boxes_of(boxes(), sel):
+	for b: Dictionary in HousePick3D.boxes_of(bs, sel):
 		out.append_array(_box_lines(b))
 	return out
 
@@ -403,6 +457,8 @@ func refresh_highlight() -> void:
 	_set_lines(_sel_mi, _lines_of(sel) if not sel.is_empty() else PackedVector3Array(), COL_SEL)
 	_hover = {}
 	_set_lines(_hover_mi, PackedVector3Array(), COL_HOVER)
+	if overlay != null and is_instance_valid(overlay):
+		overlay.call("refresh")
 
 
 func on_hover(pos: Vector2) -> void:
@@ -420,6 +476,22 @@ func on_hover(pos: Vector2) -> void:
 		_set_lines(_hover_mi, PackedVector3Array(), COL_HOVER)
 	else:
 		_set_lines(_hover_mi, _lines_of(pk), COL_HOVER)
+
+
+## The resize preview: an outline of what the handle drag would make (nothing is
+## rebuilt while it moves). `lines` = [] clears it.
+func show_ghost_lines(lines: PackedVector3Array) -> void:
+	if _ghost == null or not is_instance_valid(_ghost):
+		return
+	_clear_ghost()
+	if lines.is_empty():
+		return
+	var mi := MeshInstance3D.new()
+	mi.name = "G"
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_ghost.add_child(mi)
+	_ghost.position = Vector3.ZERO
+	_set_lines(mi, lines, COL_GHOST)
 
 
 func hover_key() -> String:

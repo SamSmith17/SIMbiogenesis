@@ -289,7 +289,7 @@ static func normalize(spec: Dictionary) -> Dictionary:
 		var params: Dictionary = {}
 		if fd.has("params") and fd["params"] is Dictionary:
 			params = (fd["params"] as Dictionary).duplicate(true)
-		fixtures.append({
+		var fx := {
 			"id": str(fd.get("id", "fx%d" % fixtures.size())),
 			"catalog": str(fd.get("catalog", "")),
 			"x": float(fd.get("x", 0.0)),
@@ -298,7 +298,13 @@ static func normalize(spec: Dictionary) -> Dictionary:
 			"yaw_deg": float(fd.get("yaw_deg", 0.0)),
 			"params": params,
 			"serviceable": bool(fd.get("serviceable", false)),
-		})
+		}
+		# `size` [w, d, h] only on a resizable row, only when the record has one (F-057 phase 6).
+		if fd.get("size") is Array and (fd["size"] as Array).size() >= 2 \
+				and not SpaceFixtureCatalog.resizable_of(str(fx["catalog"])).is_empty():
+			var sz := SpaceFixtureCatalog.size_for(fd)
+			fx["size"] = [sz.x, sz.y, sz.z]
+		fixtures.append(fx)
 	var hosts: Array = []
 	if spec.has("hosts") and spec["hosts"] is Array:
 		for h in spec["hosts"]:
@@ -399,7 +405,7 @@ static func derive(spec: Dictionary) -> Dictionary:
 			var places := maxi(int(row.get("seats", 1)), 1)
 			var yaw := deg_to_rad(float(fd["yaw_deg"]))
 			var along := Basis(Vector3.UP, yaw) * Vector3.RIGHT
-			var span := SpaceFixtureCatalog.size_of(str(fd["catalog"])).x
+			var span := SpaceFixtureCatalog.size_for(fd).x
 			for k in places:
 				var off := (float(k) - float(places - 1) * 0.5) * (span / float(places))
 				seats.append({
@@ -513,7 +519,7 @@ static func item_boxes(spec: Dictionary) -> Array:
 			continue
 		out.append({"id": str(fd["id"]), "kind": "fixture", "label": str(row.get("label", fd["catalog"])),
 			"centre": SpaceFixtureCatalog.body_centre(fd),
-			"size": SpaceFixtureCatalog.size_of(str(fd["catalog"])),
+			"size": SpaceFixtureCatalog.size_for(fd),
 			"yaw": deg_to_rad(float(fd["yaw_deg"]))})
 	for h in s["hosts"]:
 		var hd: Dictionary = h
@@ -711,6 +717,37 @@ static func set_item_pose(spec: Dictionary, id: String, body_x: float, body_z: f
 				d["x"] = body_x - off.x
 				d["z"] = body_z - off.z
 			return s
+	return s
+
+
+## Sets a resizable fixture's size [w, d] (metres), clamped to its row's ranges.
+## A size equal to the row's own is not kept (the record is as it was). Fixed rows
+## and hosts are left as they are. Returns the normalized spec.
+static func set_item_size(spec: Dictionary, id: String, size: Variant) -> Dictionary:
+	var s := normalize(spec)
+	for it in s["fixtures"]:
+		var d: Dictionary = it
+		if str(d["id"]) != id:
+			continue
+		var cat := str(d["catalog"])
+		if SpaceFixtureCatalog.resizable_of(cat).is_empty():
+			return s
+		var want := Vector3.ZERO
+		if size is Vector2:
+			want = Vector3((size as Vector2).x, (size as Vector2).y, 0.0)
+		elif size is Vector3:
+			want = size
+		elif size is Array and (size as Array).size() >= 2:
+			want = Vector3(float(size[0]), float(size[1]), 0.0)
+		else:
+			return s
+		var sz := SpaceFixtureCatalog.clamp_size(cat, want)
+		var base := SpaceFixtureCatalog.size_of(cat)
+		if absf(sz.x - base.x) < 1e-6 and absf(sz.y - base.y) < 1e-6:
+			d.erase("size")
+		else:
+			d["size"] = [sz.x, sz.y, base.z]
+		return s
 	return s
 
 

@@ -12,6 +12,11 @@ extends RefCounted
 ## builders, the designer's picking and the layout checks all read it.
 ## `look` names how it is drawn (SpaceRoomBuilder.draw_fixture).
 ##
+## `resizable` ({"w": [min, max], "d": [min, max]}, metres; a missing axis is
+## fixed) says which sides the House designer's 3D handles may pull. A fixture
+## record then carries `size` [w, d, h]; absent = the row's own size, so a room
+## saved before changes nothing. Appliances and chairs have none.
+##
 ## A kitchen fixture's x/z is where the COOK stands; its counter is drawn
 ## half a metre in front of them (`stand` true). Every other fixture's x/z
 ## is its own middle.
@@ -19,10 +24,12 @@ extends RefCounted
 const ROWS: Array[Dictionary] = [
 	{"id": "counter_store", "type": "kitchen", "label": "Store shelves", "emits": "store",
 		"primary": true, "watts": 0.0, "uses": [], "size": [1.0, 0.6, 0.9],
+		"resizable": {"w": [0.6, 3.0], "d": [0.4, 1.2]},
 		"look": "store", "stand": true, "icon": "package",
 		"tip": "Where the cooks fetch produce. Prep cannot start without one."},
 	{"id": "counter_prep", "type": "kitchen", "label": "Prep counter", "emits": "prep",
 		"primary": true, "watts": 0.0, "uses": [], "size": [1.5, 0.6, 0.9],
+		"resizable": {"w": [0.6, 4.0], "d": [0.4, 1.2]},
 		"look": "counter", "stand": true, "icon": "box",
 		"tip": "Chopping happens here. A second counter lets two cooks chop side by side."},
 	{"id": "stove", "type": "kitchen", "label": "Stove", "emits": "stove",
@@ -35,6 +42,7 @@ const ROWS: Array[Dictionary] = [
 		"tip": "Washing up after serving happens here."},
 	{"id": "serve_table", "type": "kitchen", "label": "Serving table", "emits": "serve",
 		"primary": true, "watts": 0.0, "uses": [], "size": [2.0, 0.7, 0.8],
+		"resizable": {"w": [1.0, 4.0], "d": [0.5, 1.2]},
 		"look": "table", "stand": true, "icon": "box",
 		"tip": "Servers stand behind it and plate up toward the diners."},
 	{"id": "blender", "type": "kitchen", "label": "Blender", "emits": "prep",
@@ -60,18 +68,22 @@ const ROWS: Array[Dictionary] = [
 		"look": "dryer", "icon": "sun"},
 	{"id": "folding_table", "type": "laundry", "label": "Folding table", "emits": "",
 		"primary": false, "watts": 0.0, "uses": [], "size": [1.2, 0.6, 0.76],
+		"resizable": {"w": [0.6, 2.4], "d": [0.4, 1.2]},
 		"look": "table", "icon": "box"},
 	{"id": "clothes_line", "type": "laundry", "label": "Clothes line", "emits": "",
 		"primary": false, "watts": 0.0, "uses": [], "size": [2.4, 0.3, 1.8],
+		"resizable": {"w": [1.2, 5.0]},
 		"look": "line", "icon": "box"},
 	{"id": "chair", "type": "dining", "label": "Chair", "emits": "seat",
 		"primary": true, "watts": 0.0, "uses": [], "size": [0.44, 0.44, 0.9],
 		"look": "chair", "icon": "box"},
 	{"id": "bench", "type": "dining", "label": "Bench (seats 3)", "emits": "seat",
 		"primary": true, "watts": 0.0, "uses": [], "size": [1.8, 0.36, 0.45],
+		"resizable": {"w": [0.9, 3.0]},
 		"look": "bench", "seats": 3, "icon": "box"},
 	{"id": "table", "type": "dining", "label": "Table", "emits": "",
 		"primary": false, "watts": 0.0, "uses": [], "size": [1.8, 0.8, 0.75],
+		"resizable": {"w": [0.6, 3.6], "d": [0.5, 1.4]},
 		"look": "table", "icon": "box"},
 	# Not a room's fixture in the Spaces designer (no room type lists "utility"):
 	# the Home designer's water heater is one of these on its own prop.
@@ -104,6 +116,37 @@ static func rows_for(room_type: String) -> Array[Dictionary]:
 static func size_of(id: String) -> Vector3:
 	var s: Array = row(id).get("size", [0.6, 0.6, 0.6])
 	return Vector3(float(s[0]), float(s[1]), float(s[2]))
+
+
+## The size ranges of a resizable row ({} = fixed).
+static func resizable_of(id: String) -> Dictionary:
+	var r: Variant = row(id).get("resizable", {})
+	return r if r is Dictionary else {}
+
+
+## `size` clamped to the row's ranges (an axis the row does not list keeps the row's size).
+static func clamp_size(id: String, size: Vector3) -> Vector3:
+	var base := size_of(id)
+	var rz := resizable_of(id)
+	var out := base
+	if rz.has("w"):
+		out.x = clampf(size.x, float((rz["w"] as Array)[0]), float((rz["w"] as Array)[1]))
+	if rz.has("d"):
+		out.y = clampf(size.y, float((rz["d"] as Array)[0]), float((rz["d"] as Array)[1]))
+	return out
+
+
+## The size a fixture RECORD stands at: its own `size` [w, d, h] when the row is
+## resizable and the record has one (clamped), else the row's. The room builder,
+## the picking, the checks and the House designer's items all read this.
+static func size_for(fix: Dictionary) -> Vector3:
+	var id := str(fix.get("catalog", ""))
+	var base := size_of(id)
+	var sz: Variant = fix.get("size")
+	if not (sz is Array) or (sz as Array).size() < 2 or resizable_of(id).is_empty():
+		return base
+	var a: Array = sz
+	return clamp_size(id, Vector3(float(a[0]), float(a[1]), base.z))
 
 
 ## Where a fixture's own middle is in the room, from its record. A kitchen

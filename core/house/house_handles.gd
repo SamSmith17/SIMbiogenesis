@@ -1,0 +1,538 @@
+class_name HouseHandles
+extends RefCounted
+
+## The resize handles of the House designer's 3D tab (F-057 phase 6). Pure and
+## autoload-free: what handles a selection has, where they are, and what pulling
+## one does. Every edit is one of the pure plan functions the Plan tab and the
+## inspector already use (set_wall_length, set_opening, HouseOutdoor.move_edge,
+## HouseRoofEdit.move_ridge_end, SpaceDesign.set_item_size ...), so undo, clamps
+## and the checks are the same however a size was changed.
+##
+##   var hs := HouseHandles.handles_for(pick, doc, spec, items, view)
+##   var t := HouseHandles.axis_drag(ray_origin, ray_dir, h["at"], h["axis"])   # axis handle
+##   var d := HouseHandles.plane_drag(ray_origin, ray_dir, h["at"])             # corner: Vector2
+##   var state := {"doc": doc, "spec": spec, "pieces": pieces, "items": items}
+##   HouseHandles.apply(state, h, t)        # mutates state; false = nothing changed
+##
+## A handle is {id, kind, oid, storey, at: Vector3 (house frame, x / z = the plan,
+## y = height), axis: Vector3 (a unit vector, ZERO for a plane handle), mode:
+## "axis" | "plane", op, k (what the op needs)}. For an axis handle `t` is the
+## distance pulled along the axis; for a plane handle it is a Vector2 plan offset.
+## `t` is always measured from the handle's `at` at the moment of the grab, so the
+## edit is a function of where the drag started (apply it to a fresh copy of the
+## state for a preview).
+##
+## Kinds and ops:
+##   wall      end_a / end_b (the inside length, the other end stays), side_p / side_n
+##             (the face follows: thickness grows 2 t), top (height)
+##   opening   left / right (the other jamb stays), top (head), bottom (a window's
+##             sill: the head stays)
+##   outdoor   v<i> (a corner, plane), e<i> (an edge across), top (deck height, or a
+##             pergola's)
+##   roof      ridge_a / ridge_b (along the ridge), eave_l / eave_r (the wall line),
+##             ridge_h (both pitches while the ridge stays level; one only when the
+##             piece is already off level, the side that makes the ridge)
+##   furn      w_p / w_n / d_p / d_n (a side) and c_pp / c_pn / c_np / c_nn (a corner,
+##             plane) within the row's `resizable` range; the far side stays.
+## Appliances and chairs have no handles.
+
+const SNAP_M := 0.05
+const MIN_PITCH := 5.0
+const MAX_PITCH := 75.0
+const PERGOLA_H_MIN := 1.8
+const PERGOLA_H_MAX := 5.0
+const LEVEL_TOL_M := 0.05
+
+
+static func _h(kind: String, oid: String, si: int, id: String, at: Vector3, axis: Vector3, op: String, k: Variant = null) -> Dictionary:
+	return {"id": id, "kind": kind, "oid": oid, "storey": si, "at": at, "axis": axis,
+		"mode": "axis" if axis.length_squared() > 0.5 else "plane", "op": op, "k": k}
+
+
+static func _v3(p: Vector2, y: float) -> Vector3:
+	return Vector3(p.x, y, p.y)
+
+
+static func _dir3(d: Vector2) -> Vector3:
+	return Vector3(d.x, 0.0, d.y)
+
+
+# --- which handles --------------------------------------------------------------------
+
+## The handles of the selected thing `pk` ({kind, id, storey}); [] when it has none.
+## `view` (HousePick3D.view_of) leaves out a handle on a part the cut view lowered.
+static func handles_for(pk: Dictionary, doc: Dictionary, spec: Dictionary, items: Array, view: Dictionary = {}) -> Array:
+	var kind := str(pk.get("kind", ""))
+	var id := str(pk.get("id", ""))
+	var si := clampi(int(pk.get("storey", 0)), 0, maxi(HouseDoc.count(doc) - 1, 0))
+	match kind:
+		"wall":
+			return _wall_handles(doc, si, id, view)
+		"opening":
+			return _opening_handles(doc, si, id, view)
+		"outdoor":
+			return _outdoor_handles(doc, spec, id)
+		"roof":
+			return _roof_handles(doc, spec, id)
+		"furn":
+			return _furn_handles(doc, items, id)
+	return []
+
+
+static func _cut_ids(doc: Dictionary, si: int, view: Dictionary) -> Array:
+	if view.is_empty() or int(view.get("shown", si)) != si:
+		return []
+	return HouseCut.walls_to_cut(doc, si, view.get("view_dir", Vector2(0, -1)), int(view.get("mode", HouseCut.UP)))
+
+
+static func _wall_handles(doc: Dictionary, si: int, wid: String, view: Dictionary) -> Array:
+	var plan := HouseDoc.storey(doc, si)
+	if not (plan.get("walls", {}) as Dictionary).has(wid):
+		return []
+	var w: Dictionary = plan["walls"][wid]
+	var a := HousePlan.pos(plan, str(w["a"]))
+	var b := HousePlan.pos(plan, str(w["b"]))
+	var ln := a.distance_to(b)
+	if ln < 1e-4:
+		return []
+	var d := (b - a) / ln
+	var n := Vector2(-d.y, d.x)
+	var sy := HouseDoc.storey_y(doc, si)
+	var hgt := float(w.get("h", HousePlan.WALL_H))
+	var cut := _cut_ids(doc, si, view).has(wid)
+	var ymid := sy + (HouseCut.KNEE_M if cut else minf(hgt, HouseDoc.ceiling_y(doc, si) - sy)) * 0.5
+	var mid := (a + b) * 0.5
+	var th := float(w["t"])
+	var out: Array = [
+		_h("wall", wid, si, "end_a", _v3(a, ymid), _dir3(-d), "wall_end", "a"),
+		_h("wall", wid, si, "end_b", _v3(b, ymid), _dir3(d), "wall_end", "b"),
+		_h("wall", wid, si, "side_p", _v3(mid + n * th * 0.5, ymid), _dir3(n), "wall_side", 1.0),
+		_h("wall", wid, si, "side_n", _v3(mid - n * th * 0.5, ymid), _dir3(-n), "wall_side", -1.0)]
+	if not cut:
+		out.append(_h("wall", wid, si, "top", _v3(mid, sy + hgt), Vector3.UP, "wall_top"))
+	return out
+
+
+static func _opening_handles(doc: Dictionary, si: int, oid: String, view: Dictionary) -> Array:
+	var plan := HouseDoc.storey(doc, si)
+	if not (plan.get("openings", {}) as Dictionary).has(oid):
+		return []
+	var o: Dictionary = plan["openings"][oid]
+	var wid := str(o["wall"])
+	if not (plan["walls"] as Dictionary).has(wid):
+		return []
+	var w: Dictionary = plan["walls"][wid]
+	var a := HousePlan.pos(plan, str(w["a"]))
+	var b := HousePlan.pos(plan, str(w["b"]))
+	if a.distance_to(b) < 1e-4:
+		return []
+	var d := (b - a).normalized()
+	var c := a + d * float(o["at"])
+	var sy := HouseDoc.storey_y(doc, si)
+	var y0 := sy + float(o["sill"])
+	var y1 := minf(y0 + float(o["h"]), HouseDoc.ceiling_y(doc, si))
+	var clipped := false
+	if _cut_ids(doc, si, view).has(wid):
+		y1 = minf(y1, sy + HouseCut.KNEE_M)
+		clipped = true
+	if y1 - y0 < 0.05:
+		return []
+	var ymid := (y0 + y1) * 0.5
+	var hw := float(o["w"]) * 0.5
+	var out: Array = [
+		_h("opening", oid, si, "left", _v3(c - d * hw, ymid), _dir3(-d), "open_side", -1.0),
+		_h("opening", oid, si, "right", _v3(c + d * hw, ymid), _dir3(d), "open_side", 1.0)]
+	if not clipped:
+		out.append(_h("opening", oid, si, "top", _v3(c, y1), Vector3.UP, "open_top"))
+	if str(o.get("type", "")) == "window":
+		out.append(_h("opening", oid, si, "bottom", _v3(c, y0), Vector3.DOWN, "open_bottom"))
+	return out
+
+
+static func _outdoor_handles(doc: Dictionary, spec: Dictionary, id: String) -> Array:
+	var o := HouseOutdoor.find(doc, id)
+	if o.is_empty():
+		return []
+	var poly := HouseOutdoor.poly_of(o)
+	if poly.size() < 3:
+		return []
+	var top := HouseOutdoor.top_y(o, HouseOutdoor.floor_step(spec))
+	var out: Array = []
+	for i in poly.size():
+		out.append(_h("outdoor", id, 0, "v%d" % i, _v3(poly[i], top), Vector3.ZERO, "out_vertex", i))
+	for i in poly.size():
+		var f := HouseOutdoor.edge_frame(o, i)
+		if f.is_empty():
+			continue
+		var mid: Vector2 = ((f["p0"] as Vector2) + (f["p1"] as Vector2)) * 0.5
+		out.append(_h("outdoor", id, 0, "e%d" % i, _v3(mid, top), _dir3(f["out"]), "out_edge", i))
+	var bb := HouseGeo.bounds(poly)
+	var is_perg := str(o.get("kind", "deck")) == "pergola"
+	out.append(_h("outdoor", id, 0, "top", _v3(bb.get_center(), top + (0.0 if is_perg else 0.0)), Vector3.UP,
+		"out_h" if is_perg else "out_top"))
+	return out
+
+
+static func _piece_eave_y(p: Dictionary, eaves: Dictionary) -> float:
+	var si := int(p.get("storey", -1))
+	var e := float(eaves.get(si, eaves.get(-1, 0.0)))
+	if str(p.get("kind", "main")) == "dormer" and p.has("base_y"):
+		e = float(p["base_y"])
+	return e
+
+
+static func _roof_handles(doc: Dictionary, spec: Dictionary, id: String) -> Array:
+	var pieces_v: Variant = spec.get("roof_pieces", [])
+	if not (pieces_v is Array):
+		return []
+	return roof_handles_of(doc, pieces_v, id)
+
+
+## The roof handles of piece `id` in `pieces` (the designer passes its own pieces).
+static func roof_handles_of(doc: Dictionary, pieces: Array, id: String) -> Array:
+	var p := HouseRoofEdit.get_piece(RoofPieces.normalize(pieces), id)
+	if p.is_empty():
+		return []
+	var eaves := HouseRoofEdit.eaves_for(doc)
+	var e := _piece_eave_y(p, eaves)
+	var rh := HouseRoofEdit.ridge_height(p, eaves)
+	var a := Vector2(float(p["a"][0]), float(p["a"][1]))
+	var b := Vector2(float(p["b"][0]), float(p["b"][1]))
+	var d := (b - a).normalized() if a.distance_to(b) > 1e-9 else Vector2(1, 0)
+	var il: Array = HouseRoofEdit.eave_line(p, "l")
+	var ir: Array = HouseRoofEdit.eave_line(p, "r")
+	var n := Vector2(-d.y, d.x)
+	return [
+		_h("roof", id, 0, "ridge_a", _v3(a, rh), _dir3(-d), "ridge_end", "a"),
+		_h("roof", id, 0, "ridge_b", _v3(b, rh), _dir3(d), "ridge_end", "b"),
+		_h("roof", id, 0, "ridge_h", _v3((a + b) * 0.5, rh), Vector3.UP, "ridge_h"),
+		_h("roof", id, 0, "eave_l", _v3(((il[0] as Vector2) + (il[1] as Vector2)) * 0.5, e), _dir3(n), "eave", "l"),
+		_h("roof", id, 0, "eave_r", _v3(((ir[0] as Vector2) + (ir[1] as Vector2)) * 0.5, e), _dir3(-n), "eave", "r")]
+
+
+static func _find_item(items: Array, uid: String) -> Dictionary:
+	for it: Variant in items:
+		if str((it as Dictionary).get("uid", "")) == uid:
+			return it
+	return {}
+
+
+static func _furn_axes(it: Dictionary) -> Array:
+	var bas := Basis(Vector3.UP, deg_to_rad(float(it["yaw"])))
+	var bx := bas * Vector3.RIGHT
+	var bz := bas * Vector3.BACK
+	return [Vector2(bx.x, bx.z), Vector2(bz.x, bz.z)]
+
+
+static func _furn_handles(doc: Dictionary, items: Array, uid: String) -> Array:
+	var it := _find_item(items, uid)
+	if it.is_empty() or str(it.get("kind", "")) != "fixture":
+		return []
+	var rz := SpaceFixtureCatalog.resizable_of(str(it.get("catalog", "")))
+	if rz.is_empty():
+		return []
+	var si := int(it.get("storey", 0))
+	var size: Vector2 = it["size"]
+	var c: Vector2 = it["centre"]
+	var ax: Array = _furn_axes(it)
+	var bx: Vector2 = ax[0]
+	var bz: Vector2 = ax[1]
+	var y := HouseDoc.storey_y(doc, si) + clampf(HousePick3D.item_height(it) * 0.5, 0.15, 0.6)
+	var out: Array = []
+	var has_w := rz.has("w")
+	var has_d := rz.has("d")
+	if has_w:
+		out.append(_h("furn", uid, si, "w_p", _v3(c + bx * size.x * 0.5, y), _dir3(bx), "furn_side", [0, 1.0]))
+		out.append(_h("furn", uid, si, "w_n", _v3(c - bx * size.x * 0.5, y), _dir3(-bx), "furn_side", [0, -1.0]))
+	if has_d:
+		out.append(_h("furn", uid, si, "d_p", _v3(c + bz * size.y * 0.5, y), _dir3(bz), "furn_side", [1, 1.0]))
+		out.append(_h("furn", uid, si, "d_n", _v3(c - bz * size.y * 0.5, y), _dir3(-bz), "furn_side", [1, -1.0]))
+	if has_w and has_d:
+		for sx: float in [1.0, -1.0]:
+			for sz: float in [1.0, -1.0]:
+				out.append(_h("furn", uid, si, "c_%s%s" % ["p" if sx > 0 else "n", "p" if sz > 0 else "n"],
+					_v3(c + bx * size.x * 0.5 * sx + bz * size.y * 0.5 * sz, y), Vector3.ZERO, "furn_corner", [sx, sz]))
+	return out
+
+
+# --- dragging -------------------------------------------------------------------------
+
+## How far along the line `p0 + axis * t` the ray `origin + dir * s` passes closest
+## (the grab point of a handle drag). 0 when the ray runs along the axis.
+static func axis_drag(origin: Vector3, dir: Vector3, p0: Vector3, axis: Vector3) -> float:
+	var d1 := dir.normalized()
+	var d2 := axis.normalized()
+	var r := origin - p0
+	var b := d1.dot(d2)
+	var d := d1.dot(r)
+	var e := d2.dot(r)
+	var den := 1.0 - b * b
+	if absf(den) < 1e-6:
+		return 0.0
+	return (e - b * d) / den
+
+
+## Where a ray meets the horizontal plane through `p0`, as the plan point (x, z);
+## null when it runs along the plane.
+static func plane_drag(origin: Vector3, dir: Vector3, p0: Vector3) -> Variant:
+	if absf(dir.y) < 1e-4:
+		return null
+	var s := (p0.y - origin.y) / dir.y
+	if s < 0.0 or s > 400.0:
+		return null
+	var q := origin + dir * s
+	return Vector2(q.x, q.z)
+
+
+## The handle grabbed: `t0` (axis) or the plane point (corner) the ray gave at the press.
+## Returns what `apply` wants for the pointer now: a float, or a Vector2 offset.
+static func drag_value(h: Dictionary, grab: Variant, origin: Vector3, dir: Vector3) -> Variant:
+	if str(h.get("mode", "axis")) == "axis":
+		return axis_drag(origin, dir, h["at"], h["axis"]) - float(grab)
+	var now: Variant = plane_drag(origin, dir, h["at"])
+	if now == null or not (grab is Vector2):
+		return null
+	return (now as Vector2) - (grab as Vector2)
+
+
+## What the grab starts from (the value `drag_value` is measured against).
+static func grab_value(h: Dictionary, origin: Vector3, dir: Vector3) -> Variant:
+	if str(h.get("mode", "axis")) == "axis":
+		return axis_drag(origin, dir, h["at"], h["axis"])
+	return plane_drag(origin, dir, h["at"])
+
+
+# --- editing --------------------------------------------------------------------------
+
+static func _snap(v: float) -> float:
+	return snappedf(v, SNAP_M)
+
+
+## Applies a drag of `handle` by `t` to `state` ({doc, spec, pieces, items}); true
+## when something changed. The roof's edit lands in state["pieces"], a piece of
+## furniture in state["items"] and state["furn"] = {uid, id, size: Vector2,
+## centre: Vector2} (what the modal writes back).
+static func apply(state: Dictionary, handle: Dictionary, t: Variant) -> bool:
+	var doc: Dictionary = state.get("doc", {})
+	var si := int(handle.get("storey", 0))
+	var oid := str(handle.get("oid", ""))
+	var op := str(handle.get("op", ""))
+	var tf := float(t) if not (t is Vector2) else 0.0
+	var tv: Vector2 = t if t is Vector2 else Vector2.ZERO
+	match op:
+		"wall_end":
+			var plan := HouseDoc.storey(doc, si)
+			if not (plan["walls"] as Dictionary).has(oid):
+				return false
+			var cur := HousePlanEdit.wall_inside_len(plan, oid)
+			var keep := "b" if str(handle["k"]) == "a" else "a"
+			var r := HousePlanEdit.set_wall_length(plan, oid, maxf(cur + tf, HousePlan.SNAP_M), keep, "inside")
+			return bool(r.get("ok", false))
+		"wall_side":
+			var plan2 := HouseDoc.storey(doc, si)
+			if not (plan2["walls"] as Dictionary).has(oid):
+				return false
+			return HousePlanEdit.set_wall(plan2, oid, {"t": float(plan2["walls"][oid]["t"]) + 2.0 * tf})
+		"wall_top":
+			var plan3 := HouseDoc.storey(doc, si)
+			if not (plan3["walls"] as Dictionary).has(oid):
+				return false
+			return HousePlanEdit.set_wall(plan3, oid, {"h": float(plan3["walls"][oid]["h"]) + tf})
+		"open_side":
+			var plan4 := HouseDoc.storey(doc, si)
+			if not (plan4["openings"] as Dictionary).has(oid):
+				return false
+			var o: Dictionary = plan4["openings"][oid]
+			var sgn := float(handle["k"])
+			return HousePlanEdit.set_opening(plan4, oid, {"w": float(o["w"]) + tf, "at": float(o["at"]) + sgn * tf * 0.5})
+		"open_top":
+			var plan5 := HouseDoc.storey(doc, si)
+			if not (plan5["openings"] as Dictionary).has(oid):
+				return false
+			var o5: Dictionary = plan5["openings"][oid]
+			var room := HouseDoc.ceiling_y(doc, si) - HouseDoc.storey_y(doc, si) - float(o5["sill"]) - 0.02
+			return HousePlanEdit.set_opening(plan5, oid, {"h": clampf(float(o5["h"]) + tf, 0.3, maxf(room, 0.3))})
+		"open_bottom":
+			var plan6 := HouseDoc.storey(doc, si)
+			if not (plan6["openings"] as Dictionary).has(oid):
+				return false
+			var o6: Dictionary = plan6["openings"][oid]
+			var sill := float(o6["sill"])
+			var hh := float(o6["h"])
+			var ns := clampf(sill - tf, 0.0, sill + hh - 0.3)
+			return HousePlanEdit.set_opening(plan6, oid, {"sill": ns, "h": minf(hh + sill - ns, 4.0)})
+		"out_vertex":
+			var ob := HouseOutdoor.find(doc, oid)
+			if ob.is_empty():
+				return false
+			var poly := HouseOutdoor.poly_of(ob)
+			var vi := int(handle["k"])
+			if vi < 0 or vi >= poly.size():
+				return false
+			var to := poly[vi] + tv
+			return HouseOutdoor.move_vertex(doc, oid, vi, Vector2(_snap(to.x), _snap(to.y)))
+		"out_edge":
+			return HouseOutdoor.move_edge(doc, oid, int(handle["k"]), _snap(tf))
+		"out_top":
+			var od := HouseOutdoor.find(doc, oid)
+			if od.is_empty():
+				return false
+			var fs := HouseOutdoor.floor_step(state.get("spec", {}))
+			var nt := clampf(float(od.get("top_m", 0.0)) + tf, 0.1 - fs, 1.5)
+			return HouseOutdoor.set_keys(doc, oid, {"top_m": _snap(nt)})
+		"out_h":
+			var op2 := HouseOutdoor.find(doc, oid)
+			if op2.is_empty():
+				return false
+			var nh := clampf(float(op2.get("h_m", HouseOutdoor.DEFAULT_ROOF_H)) + tf, PERGOLA_H_MIN, PERGOLA_H_MAX)
+			return HouseOutdoor.set_keys(doc, oid, {"h_m": _snap(nh)})
+		"ridge_end":
+			var pieces: Array = state.get("pieces", [])
+			var pc := HouseRoofEdit.get_piece(pieces, oid)
+			if pc.is_empty():
+				return false
+			var which := str(handle["k"])
+			var e0 := Vector2(float(pc[which][0]), float(pc[which][1]))
+			var np := e0 + Vector2((handle["axis"] as Vector3).x, (handle["axis"] as Vector3).z) * tf
+			state["pieces"] = HouseRoofEdit.move_ridge_end(pieces, oid, which, np, true)
+			return true
+		"eave":
+			var pieces2: Array = state.get("pieces", [])
+			if HouseRoofEdit.get_piece(pieces2, oid).is_empty():
+				return false
+			state["pieces"] = HouseRoofEdit.move_eave(pieces2, oid, str(handle["k"]), tf)
+			return true
+		"ridge_h":
+			return _apply_ridge_h(state, oid, tf)
+		"furn_side":
+			return _apply_furn(state, oid, handle, tf, Vector2.ZERO)
+		"furn_corner":
+			return _apply_furn(state, oid, handle, 0.0, tv)
+	return false
+
+
+static func _apply_ridge_h(state: Dictionary, id: String, t: float) -> bool:
+	var pieces: Array = state.get("pieces", [])
+	var pc := HouseRoofEdit.get_piece(RoofPieces.normalize(pieces), id)
+	if pc.is_empty():
+		return false
+	var wl := float(pc["w"][0])
+	var wr := float(pc["w"][1])
+	var tl := tan(deg_to_rad(float(pc["pitch"][0])))
+	var tr := tan(deg_to_rad(float(pc["pitch"][1])))
+	var rl := wl * tl
+	var rr := wr * tr
+	var rise := maxf(rl, rr)
+	var nrise := maxf(rise + t, 0.2)
+	var level := absf(rl - rr) <= LEVEL_TOL_M
+	var np: Array = [float(pc["pitch"][0]), float(pc["pitch"][1])]
+	if level or rl >= rr:
+		np[0] = clampf(rad_to_deg(atan(nrise / wl)), MIN_PITCH, MAX_PITCH)
+	if level or rr > rl:
+		np[1] = clampf(rad_to_deg(atan(nrise / wr)), MIN_PITCH, MAX_PITCH)
+	state["pieces"] = HouseRoofEdit.set_piece(pieces, id, {"pitch": np})
+	return true
+
+
+static func _apply_furn(state: Dictionary, uid: String, handle: Dictionary, tf: float, tv: Vector2) -> bool:
+	var items: Array = state.get("items", [])
+	var it := _find_item(items, uid)
+	if it.is_empty():
+		return false
+	var cat := str(it.get("catalog", ""))
+	var rz := SpaceFixtureCatalog.resizable_of(cat)
+	if rz.is_empty():
+		return false
+	var size: Vector2 = it["size"]
+	var c: Vector2 = it["centre"]
+	var ax: Array = _furn_axes(it)
+	var ns := size
+	var nc := c
+	var k: Array = handle["k"]
+	if str(handle["op"]) == "furn_side":
+		var idx := int(k[0])
+		var sgn := float(k[1])
+		var want := size
+		want[idx] = size[idx] + tf
+		var cl := SpaceFixtureCatalog.clamp_size(cat, Vector3(want.x, want.y, 0.0))
+		ns = Vector2(cl.x, cl.y)
+		nc = c + (ax[idx] as Vector2) * sgn * (ns[idx] - size[idx]) * 0.5
+	else:
+		var sx := float(k[0])
+		var sz := float(k[1])
+		var want2 := Vector2(size.x + tv.dot(ax[0] as Vector2) * sx, size.y + tv.dot(ax[1] as Vector2) * sz)
+		var cl2 := SpaceFixtureCatalog.clamp_size(cat, Vector3(want2.x, want2.y, 0.0))
+		ns = Vector2(cl2.x, cl2.y)
+		nc = c + (ax[0] as Vector2) * sx * (ns.x - size.x) * 0.5 + (ax[1] as Vector2) * sz * (ns.y - size.y) * 0.5
+	if ns.is_equal_approx(size):
+		return false
+	it["size"] = ns
+	it["centre"] = nc
+	state["furn"] = {"uid": uid, "id": str(it.get("id", "")), "size": ns, "centre": nc}
+	return true
+
+
+# --- words ----------------------------------------------------------------------------
+
+## A short readout of what the handle sets, for the drag's label ("Width 1.30 m").
+static func readout(state: Dictionary, handle: Dictionary) -> String:
+	var doc: Dictionary = state.get("doc", {})
+	var si := int(handle.get("storey", 0))
+	var oid := str(handle.get("oid", ""))
+	var f := func(m: float) -> String: return HousePlanEdit.format_length(m)
+	match str(handle.get("op", "")):
+		"wall_end":
+			return "Length %s" % f.call(HousePlanEdit.wall_inside_len(HouseDoc.storey(doc, si), oid))
+		"wall_side":
+			return "Thickness %s" % f.call(float(HouseDoc.storey(doc, si)["walls"][oid]["t"]))
+		"wall_top":
+			return "Height %s" % f.call(float(HouseDoc.storey(doc, si)["walls"][oid]["h"]))
+		"open_side":
+			return "Width %s" % f.call(float(HouseDoc.storey(doc, si)["openings"][oid]["w"]))
+		"open_top":
+			return "Height %s" % f.call(float(HouseDoc.storey(doc, si)["openings"][oid]["h"]))
+		"open_bottom":
+			return "Sill %s" % f.call(float(HouseDoc.storey(doc, si)["openings"][oid]["sill"]))
+		"out_vertex", "out_edge":
+			var bb := HouseGeo.bounds(HouseOutdoor.poly_of(HouseOutdoor.find(doc, oid)))
+			return "%s x %s" % [f.call(bb.size.x), f.call(bb.size.y)]
+		"out_top":
+			return "Top %s" % f.call(float(HouseOutdoor.find(doc, oid).get("top_m", 0.0)))
+		"out_h":
+			return "Height %s" % f.call(float(HouseOutdoor.find(doc, oid).get("h_m", 0.0)))
+		"ridge_end", "eave", "ridge_h":
+			var p := HouseRoofEdit.get_piece(RoofPieces.normalize(state.get("pieces", [])), oid)
+			if p.is_empty():
+				return ""
+			var rh := HouseRoofEdit.ridge_height(p, HouseRoofEdit.eaves_for(doc))
+			return "Ridge %s, pitch %d / %d" % [f.call(rh), int(round(float(p["pitch"][0]))), int(round(float(p["pitch"][1])))]
+		"furn_side", "furn_corner":
+			var it := _find_item(state.get("items", []), oid)
+			if it.is_empty():
+				return ""
+			var s: Vector2 = it["size"]
+			return "%s x %s" % [f.call(s.x), f.call(s.y)]
+	return ""
+
+
+## The handle `id` of a handle list, or {}.
+static func find(hs: Array, id: String) -> Dictionary:
+	for h: Variant in hs:
+		if str((h as Dictionary).get("id", "")) == id:
+			return h
+	return {}
+
+
+## Handles worth drawing on the plan (the floor ones: corners, edges, sides), as
+## [{at: Vector2, round: bool}]; the height handles have no place in a plan.
+static func plan_marks(pk: Dictionary, doc: Dictionary, spec: Dictionary, items: Array) -> Array:
+	var out: Array = []
+	for h: Dictionary in handles_for(pk, doc, spec, items):
+		if str(h["kind"]) != "outdoor" and str(h["kind"]) != "furn":
+			continue
+		var op := str(h["op"])
+		if op == "out_top" or op == "out_h":
+			continue
+		var at: Vector3 = h["at"]
+		out.append({"at": Vector2(at.x, at.z), "round": str(h["mode"]) == "plane"})
+	return out

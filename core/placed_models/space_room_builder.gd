@@ -83,7 +83,7 @@ static func draw_fixture(buckets: Dictionary, fix: Dictionary) -> void:
 	var row := SpaceFixtureCatalog.row(cat)
 	if row.is_empty():
 		return
-	var size := SpaceFixtureCatalog.size_of(cat)
+	var size := SpaceFixtureCatalog.size_for(fix)
 	var w := size.x
 	var d := size.y
 	var h := size.z

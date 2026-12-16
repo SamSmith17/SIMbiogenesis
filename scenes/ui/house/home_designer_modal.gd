@@ -77,6 +77,7 @@ var _view_storey_lbl: Label = null
 var _view_yaw := INF
 var _house3d: Node3D = null
 var _edit3d: House3DEdit = null         ## selecting and moving in the 3D tab (phase 5)
+var _handles: HouseHandleOverlay = null ## the resize handles over the studio (phase 6)
 var _furn_prev: HouseFurnishPreview = null
 var _sel: Dictionary = {}               ## the shared selection {kind, id, storey}
 var _t3d := 0.0
@@ -981,6 +982,10 @@ func set_tab(i: int) -> void:
 			_shell.centre.move_child(_studio, 1)
 			_studio.input_hook = _studio_input
 			_edit3d = House3DEdit.new(self)
+			_handles = HouseHandleOverlay.new(self, _edit3d, _studio)
+			_studio.container.add_child(_handles)
+			_handles.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+			_edit3d.overlay = _handles
 			_studio.hovered.connect(func(pos: Vector2) -> void:
 				if _tab == 1 and _edit3d != null and _has_plan:
 					_edit3d.on_hover(pos))
@@ -1113,6 +1118,8 @@ func _studio_input(e: InputEvent) -> bool:
 	if _facade != null and _facade.on_input(e):
 		return true
 	if _edit3d != null and _has_plan and not _is_osm() and (_facade == null or _facade.armed_tool() == ""):
+		if _handles != null and _handles.on_input(e):
+			return true
 		return _edit3d.on_input(e)
 	return false
 
@@ -1121,6 +1128,11 @@ func _studio_input(e: InputEvent) -> bool:
 
 func edit3d() -> House3DEdit:
 	return _edit3d
+
+
+## The resize handles over the 3D view (phase 6).
+func handles() -> HouseHandleOverlay:
+	return _handles
 
 
 func furnish_preview() -> HouseFurnishPreview:
@@ -1648,6 +1660,20 @@ func _on_furnish_move(uid: String, centre: Vector2, yaw: float) -> void:
 	_refresh_furniture()
 
 
+## A resize handle pulled a piece of furniture to `size` with its body at `centre`: ONE undo step.
+func _on_furn_resize(uid: String, size: Vector2, centre: Vector2) -> void:
+	var it := _canvas.furn_item(uid)
+	if it.is_empty():
+		return
+	var main := _main if _main != null else get_tree().current_scene
+	_push_undo()
+	var res := HouseSpaces.resize_item(main, _prop_id, _doc, it, size, centre)
+	if not bool(res.get("ok", false)):
+		_pop_undo()
+		_say(str(res.get("error", "That did not work")))
+	_refresh_furniture()
+
+
 func _on_furnish_remove(uid: String) -> void:
 	var it := _canvas.furn_item(uid)
 	if it.is_empty():
@@ -1678,6 +1704,8 @@ func _refresh_furniture() -> void:
 	_canvas.furn_warn = warn
 	if _canvas.furn_sel != "" and _canvas.furn_item(_canvas.furn_sel).is_empty():
 		_canvas.furn_sel = ""
+	if _handles != null:
+		_handles.refresh()
 	_dirty = true
 	_insp_dirty = true
 	_canvas.queue_redraw()
@@ -2840,6 +2868,9 @@ func _unhandled_key_input(e: InputEvent) -> void:
 	if focus is LineEdit or focus is TextEdit:
 		return
 	if _tab == 1 and not k.ctrl_pressed:
+		if k.keycode == KEY_ESCAPE and _handles != null and _handles.cancel():
+			get_viewport().set_input_as_handled()
+			return
 		if k.keycode == KEY_ESCAPE and _facade.handle_escape():
 			get_viewport().set_input_as_handled()
 			return
