@@ -1,5 +1,7 @@
 extends RefCounted
 
+const HouseCheckSpot := preload("res://tools/checks/house_check_spot.gd")
+
 ## F-043 Phase 8 on a REAL world (sandbox): the systems view scoped to one house
 ## and the first-person x-ray key.
 ##   tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/home_systems_check.gd -Label home_systems -Timeout 1500
@@ -76,7 +78,7 @@ func run(main: Node, harness: Node) -> Dictionary:
 
 	# --- 1. The house, a mounted bin, a far bin, a free tank.
 	var p0 := player.global_position
-	var at := Vector2(p0.x + 16.0, p0.z + 8.0)
+	var at := HouseCheckSpot.free_spot(main, Vector2(p0.x, p0.z), 14.0)
 	var made := HouseDemo.place(main, at.x, at.y)
 	_ok(not made.is_empty(), "the demo house is placed")
 	if made.is_empty():

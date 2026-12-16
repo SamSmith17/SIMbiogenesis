@@ -8,11 +8,11 @@ var _had_style := false
 func _init() -> void:
 	id = "building_builder"
 	added = "2026-10-16"
-	title = "Building builder"
+	title = "House designer: the look"
 	chapter = "Build"
-	summary = "Restyle an OSM building or design a house: roof, walls, doors, windows and a porch."
+	summary = "Restyle a street house or design a new one: style, roof, walls, doors, windows and a porch."
 	how = PackedStringArray(["Aim at a building and press B, or open Building designer…",
-		"Place a door, a window and a porch on the wall",
+		"Pick a style, then a door, a window and a porch on the wall",
 		"Place in world drops the house on the map"])
 	action = "building_builder"
 	world = "burningman"
@@ -76,7 +76,7 @@ func run(ctx: TourContext) -> void:
 	await ctx.wait(2.2)
 	ctx.loader.call("open_building_builder", best)
 	await ctx.wait(2.0)
-	ctx.caption("A porch, and openings cut through the wall", 3.0)
+	ctx.caption("The Look section sets the roof and walls; the 3D view follows", 3.0)
 	await ctx.wait(2.5)
 	await ctx.hero()
 	await ctx.wait(1.0)
@@ -85,8 +85,9 @@ func run(ctx: TourContext) -> void:
 func teardown(ctx: TourContext) -> void:
 	if ctx.loader == null:
 		return
-	var ui: Variant = ctx.loader.get("_building_builder_ui")
-	if ui != null and is_instance_valid(ui) and (ui as Object).has_method("close"):
+	var scene := ctx.loader.get_tree().current_scene
+	var ui: Node = scene.get_node_or_null("UILayer/HomeDesignerLayer/HomeDesignerModal") if scene != null else null
+	if ui != null and ui.has_method("close"):
 		ui.call("close")
 	if ctx.loader.has_method("set_building_focus_idx"):
 		ctx.loader.call("set_building_focus_idx", -1)

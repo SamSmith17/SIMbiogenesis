@@ -1,11 +1,13 @@
 extends RefCounted
 
+const HouseCheckSpot := preload("res://tools/checks/house_check_spot.gd")
+
 ## The Home designer's plan editor on a REAL world with REAL input (sandbox):
 ##   tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/home_designer_plan_check.gd -Label home_plan -Timeout 900
 ## Run it at 1080 and with -UserArgs @("--window-size=1280x720") (the left
 ## column folds; the check opens it to click the tools).
-## A cottage is placed, opened through DesignerRegistry (the Building Builder),
-## Floor plan… is clicked, and then everything is drawn with real clicks,
+## A cottage is placed and opened through DesignerRegistry (the House designer,
+## straight on an unplanned house), Draw the floor plan is clicked, and then everything is drawn with real clicks,
 ## drags and keys: an interior wall in 2 clicks, typed lengths (3.2m and
 ## 10'6"), a dragged corner with Ctrl+Z, a door and a window dropped on walls,
 ## a named room, the tape measure, a stair and an open-to-below void on a copied
@@ -153,32 +155,33 @@ func run(main: Node, harness: Node) -> Dictionary:
 		(main.get("settlement_view") as Node).call("close")
 		await _frames(tree, 20)
 
-	# --- A cottage, opened through the registry: the Building Builder first.
+	# --- A cottage, opened through the registry: straight into the House designer.
 	var p0 := player.global_position
-	var at := Vector2(p0.x + 14.0, p0.z + 6.0)
+	var at := HouseCheckSpot.free_spot(main, Vector2(p0.x, p0.z))
 	var pid := PlacedPropService.place_prepped_at(main, BuildingFeatures.MODEL_ID,
 		{"record_extra": {"building_spec": BuildingPresets.cottage(), "collision_enabled": true}}, at.x, at.y, 0.0)
 	_ok(not pid.is_empty(), "a cottage placed")
 	await _frames(tree, 20)
 	var err := DesignerRegistry.open("building", tree, {"prop_id": pid})
 	await _frames(tree, 25)
-	_ok(err == "", "the registry opens the building designer (%s)" % err)
-	var builder := loader.get("_building_builder_ui") as Control
-	_ok(builder != null and bool(builder.get("_active")), "the Building Builder is open on the house")
-	var fp_btn := builder.find_child("floor_plan", true, false) as Button if builder != null else null
-	_ok(fp_btn != null and fp_btn.is_visible_in_tree(), "it has a Floor plan… button")
-	if fp_btn == null:
-		return {"ok": false, "fails": _fails}
-
-	# --- 1. Floor plan… by a real click.
-	await _click_btn(null, tree, vp, fp_btn)
-	await _frames(tree, 25)
+	_ok(err == "", "the registry opens the house designer (%s)" % err)
 	var layer := main.get_node_or_null("UILayer/HomeDesignerLayer")
 	var ui := layer.get_node_or_null("HomeDesignerModal") as HomeDesignerModal if layer != null else null
-	_ok(ui != null and ui.is_open(), "Floor plan… opens the home designer")
+	_ok(ui != null and ui.is_open(), "it opens on an unplanned cottage")
 	if ui == null or not ui.is_open():
 		return {"ok": false, "fails": _fails}
-	_ok(not bool(builder.get("_active")), "and closes the Building Builder")
+	_ok(not ui.has_plan() and str(ui.target().get("kind", "")) == "prop", "the cottage has no floor plan yet")
+
+	# --- 1. Draw the floor plan: a real click on its button on the Plan tab.
+	await HarnessInput.click(vp, HarnessInput.center_of(ui.shell().find_child("tab_plan", true, false) as Button))
+	await _frames(tree, 6)
+	var draw_btn := ui.find_child("draw_floor_plan", true, false) as Button
+	_ok(draw_btn != null and draw_btn.is_visible_in_tree(), "the Plan tab offers Draw the floor plan")
+	if draw_btn == null:
+		return {"ok": false, "fails": _fails}
+	await _click_btn(null, tree, vp, draw_btn)
+	await _frames(tree, 25)
+	_ok(ui.has_plan(), "Draw the floor plan gives the house a plan")
 	var shell := ui.shell()
 	var cv := ui.canvas()
 	cv.fit()

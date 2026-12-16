@@ -3,7 +3,7 @@ extends RefCounted
 ## A house with a basement on a real world (sandbox, REAL input for the walk):
 ##   tools\harness.ps1 -World w6ad922917357 -RunScript res://tools/checks/basement_check.gd -Label basement -Timeout 900
 ## Places a parametric cottage with a 2.4 m walkout basement through the
-## Building Builder's own placement prep: the ground inside reads the
+## the House designer's own placement prep: the ground inside reads the
 ## basement floor, the walkout side is dug down to it with a ramp up, and
 ## holding Forward walks the player down the ramp, through the basement door
 ## and in under the house. Then an areaway basement (steps in a narrow trench).

@@ -1773,9 +1773,9 @@ func _on_house_view() -> void:
 
 func _on_building() -> void:
 	var pid := _prop_id
-	if _loader != null and _loader.has_method("open_building_builder_for_prop"):
+	if _loader != null:
 		close()
-		_loader.call("open_building_builder_for_prop", pid)
+		HomeDesignerModal.open_for(get_tree(), {"target": {"kind": "prop", "prop_id": pid}, "loader": _loader})
 
 
 func _on_flatpack() -> void:

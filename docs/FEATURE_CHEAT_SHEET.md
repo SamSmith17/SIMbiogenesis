@@ -100,7 +100,7 @@ Godot.exe.exe --headless --path . --script core/terrain/watershed_selftest.gd
 | **T** | Edit toolbar - terrain tools | Unified toolbar; keep walking/looking (RMB) while you edit |
 | **V** | Edit toolbar - vegetation tools | Same toolbar, plants section |
 | **Shift+T / Shift+V** | Classic sculpt / paint docks | Legacy modals, kept until the toolbar fully replaces them |
-| **B** | Building Builder (aimed building) | Or Interact on amber-highlighted building |
+| **B** | House designer (aimed building) | Or Interact on amber-highlighted building |
 | **J** | Light place mode | LMB place, RMB / J exit; Ctrl/Alt+click existing light to edit |
 | **N** | Linkage Lab | |
 | **K** | Site Report | Also timeline 📊 |
@@ -328,7 +328,7 @@ Tabs: Buildings · Graph nodes · Vegetation · Structures (+ Linkage Lab entry)
 | SoI pin | — | Snowglobe / SoI panel |
 | OSM solar array | Red | Add array compound to graph (idempotent per tag) |
 | Still water / pond | Blue | Pond settings drawer |
-| OSM building | Amber outline | Building Builder (**B** also) |
+| OSM building | Amber outline | House designer (**B** also) |
 | Placed prop | — | Edit drawer / special (Linkage deploy, printer, pallet rack…) |
 | Placed light | Gizmo spheres in place mode | Brightness/color modal |
 | OSM veg area | — | Tune-look for that area (if nothing else focused) |
@@ -577,7 +577,7 @@ a freshly loaded map looks unchanged:
 | Placed prop | Hold **Ctrl** or **Alt**, aim at it → **O** (or click) → bottom drawer → **NPC space** dropdown + capacity |
 | StarShade / pallet rack | Same, but these open their own editor — the **NPC space** row is in that modal |
 | An **area** of ground | Press **Y** → pick a type + capacity → **Draw area** → click corners on the ground, click the first corner (or right-click) to close |
-| OSM building | Hold **Ctrl**/**Alt**, aim at it → **O** or **B** → Building Builder → **NPC space** row (Customize tab) |
+| OSM building | Hold **Ctrl**/**Alt**, aim at it → **O** or **B** → House designer → People section, **NPC space** row |
 
 Types: **Restroom · Kitchen/Eating · Sleeping · Water Point · Shower/Wash**, plus
 enrichment: **Fire Circle · Dance/Movement · Quiet · Making/Craft**.

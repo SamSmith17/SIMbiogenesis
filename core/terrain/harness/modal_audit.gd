@@ -84,7 +84,15 @@ func run() -> Dictionary:
 	if loader != null:
 		entries.append({"id": "veg_tune", "open": func() -> void: loader.call("open_vegetation_preview_editor")})
 		if not (loader.get("_buildings_data") as Array).is_empty():
-			entries.append({"id": "building_builder", "open": func() -> void: loader.call("open_building_builder", 0)})
+			# The House designer on a street house, and on a placed one when there is one.
+			entries.append({"id": "house_designer_street",
+				"open": func() -> void: loader.call("open_house_designer", {"kind": "osm", "building_idx": 0}),
+				"close": _close_house_designer})
+		var house_pid := _first_house_prop(loader)
+		if not house_pid.is_empty():
+			entries.append({"id": "house_designer_prop",
+				"open": func() -> void: loader.call("open_house_designer", {"kind": "prop", "prop_id": house_pid}),
+				"close": _close_house_designer})
 	# The conduit style modal (on the first 3D-routable wire) and the
 	# connection-port modal (on the first prop-bound node).
 	var model: Variant = gv.get("model") if gv != null else null
@@ -395,6 +403,23 @@ func _first_prop(loader: Node, prefixes: Array) -> String:
 			if mid == str(pf) or mid.begins_with(str(pf)):
 				return str(rec.get("id", ""))
 	return ""
+
+
+## The id of a placed house (a prop with a building_spec), or "".
+func _first_house_prop(loader: Node) -> String:
+	if loader == null or not loader.has_method("placed_prop_records"):
+		return ""
+	for r in (loader.call("placed_prop_records") as Array):
+		var rec: Dictionary = r
+		if rec.get("building_spec") is Dictionary and str(rec.get("type", "")) != "osm":
+			return str(rec.get("id", ""))
+	return ""
+
+
+func _close_house_designer() -> void:
+	var hd := get_tree().current_scene.get_node_or_null("UILayer/HomeDesignerLayer/HomeDesignerModal")
+	if hd != null and hd.has_method("close"):
+		hd.call("close")
 
 
 func _has_mud_printer(gv: Node) -> bool:

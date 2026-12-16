@@ -900,7 +900,7 @@ func _test_single_building_parity() -> void:
 
 
 func _test_modal_script() -> void:
-	var script := load("res://scenes/ui/building_builder_modal.gd")
+	var script := load("res://scenes/ui/house/home_designer_modal.gd")
 	_check("modal: script loads", script != null and script is GDScript)
 	_check("modal: hotkey action registered", InputMap.has_action("building_builder"))
 

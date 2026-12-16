@@ -1,8 +1,11 @@
 extends RefCounted
 
-## Building designer on Mount Vernon (sandbox). Opens a real OSM house, places
-## a door and a porch, changes a width, undoes it, applies, then places a
-## cottage and shoots it at night with the windows lit.
+const HouseCheckSpot := preload("res://tools/checks/house_check_spot.gd")
+
+## House designer on a street house, Mount Vernon (sandbox). Opens a real OSM
+## house, places a door and a porch, changes a width, undoes it, places a window
+## with a real click, applies, then places a cottage and shoots it at night with
+## the windows lit. A planned house shows only the tools the plan leaves.
 ##
 ##   tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/building_designer_check.gd -Label building_designer
 
@@ -27,6 +30,16 @@ func _shot(vp: Viewport, path: String) -> void:
 		return
 	img.save_png(path)
 	_ok(img.get_width() > 8, "shot %s" % path.get_file())
+
+
+func _ui(main: Node) -> HomeDesignerModal:
+	var layer := main.get_node_or_null("UILayer/HomeDesignerLayer")
+	return layer.get_node_or_null("HomeDesignerModal") as HomeDesignerModal if layer != null else null
+
+
+func _elements(ui: HomeDesignerModal) -> Array:
+	var v: Variant = ui.spec().get("elements", [])
+	return v as Array if v is Array else []
 
 
 func _aim(main: Node, at: Vector3) -> void:
@@ -78,51 +91,62 @@ func run(main: Node, harness: Node) -> Dictionary:
 		player.set_physics_process(false)
 	loader.call("open_building_builder", idx)
 	await _settle(tree, 25)
-	var ui: Node = loader.get("_building_builder_ui")
-	_ok(ui != null and bool(ui.get("visible")), "the designer opened on the house")
-	if ui == null:
+	var layer := main.get_node_or_null("UILayer/HomeDesignerLayer")
+	var ui := layer.get_node_or_null("HomeDesignerModal") as HomeDesignerModal if layer != null else null
+	_ok(ui != null and ui.is_open() and str(ui.target().get("kind", "")) == "osm",
+		"the House designer opened on the street house")
+	if ui == null or not ui.is_open():
 		print("buildingdesigner FAIL")
 		return {"ok": false}
-	var before := 0
-	var style: Dictionary = ui.get("_working_style")
-	var listed: Variant = style.get("elements", [])
-	if listed is Array:
-		before = (listed as Array).size()
+	var ft := ui.facade_tool()
+	var before := _elements(ui).size()
 	var elems: Array = []
-	ui.call("place_feature", "door", 0, 2.0)
-	style = ui.get("_working_style")
-	elems = style.get("elements", []) if style.get("elements", []) is Array else []
+	ft.place_feature("door", 0, 2.0)
+	elems = _elements(ui)
 	if elems.size() < before + 1:
 		for trial in [1.2, 3.4, 5.5, 8.0, 11.0, 15.0]:
-			ui.call("place_feature", "door", 0, float(trial))
-			style = ui.get("_working_style")
-			elems = style.get("elements", []) if style.get("elements", []) is Array else []
+			ft.place_feature("door", 0, float(trial))
+			elems = _elements(ui)
 			if elems.size() >= before + 1:
 				break
-	ui.call("place_feature", "porch", 0, 4.0)
-	style = ui.get("_working_style")
-	elems = style.get("elements", []) if style.get("elements", []) is Array else []
+	ft.place_feature("porch", 0, 4.0)
+	elems = _elements(ui)
 	_ok(elems.size() >= before + 2, "a door and a porch landed on the wall")
-	ui.call("set_selected_width", 1.2)
-	style = ui.get("_working_style")
-	elems = style.get("elements", [])
+	ft.set_selected_width(1.2)
+	elems = _elements(ui)
 	var widened := false
 	if elems.size() > 0 and elems[elems.size() - 1] is Dictionary:
 		widened = is_equal_approx(float((elems[elems.size() - 1] as Dictionary).get("w_m", 0.0)), 1.2)
 	_ok(widened, "the selected width changed")
-	ui.call("undo_style")
-	style = ui.get("_working_style")
-	elems = style.get("elements", []) if style.get("elements", []) is Array else []
+	ui.undo()
+	elems = _elements(ui)
 	var restored := true
 	if elems.size() > 0 and elems[elems.size() - 1] is Dictionary:
 		restored = not is_equal_approx(float((elems[elems.size() - 1] as Dictionary).get("w_m", -1.0)), 1.2)
 	_ok(restored, "undo put the width back")
+	# One REAL click on the wall with the window tool armed.
 	await _settle(tree, 20)
-	var studio: SubViewport = ui.get("_viewport")
-	if studio != null:
-		_shot(studio, "%s/studio.png" % dir)
-	ui.call("_apply_to_map")
+	var studio := ui.studio()
+	var n_before := _elements(ui).size()
+	ft.arm("window")
+	var params := BuildingBuilder.resolve_building_params(ui.osm_record(), ui.view_spec())
+	var poly: PackedVector2Array = params["poly"]
+	var mid := (poly[0] + poly[1]) * 0.5
+	var at := Vector3(mid.x, float(params["base_offset_m"]) + 1.5, mid.y)
+	var click_at := studio.screen_pos(studio.camera.unproject_position(at))
+	await HarnessInput.click(main.get_viewport(), click_at)
+	await _settle(tree, 6)
+	_ok(_elements(ui).size() == n_before + 1, "a real click on the wall placed a window")
+	ft.arm("")
+	if studio != null and studio.image() != null:
+		studio.image().save_png("%s/studio.png" % dir)
+	ui.apply()
 	await _settle(tree, 30)
+	var applied: Dictionary = loader.call("get_building_style", idx)
+	var applied_n: int = (applied.get("elements", []) as Array).size() if applied.get("elements", []) is Array else 0
+	_ok(applied_n == _elements(ui).size() and applied_n >= before + 3, "Apply wrote the doors, porch and window to the style layer")
+	_ok(not applied.has("plan") and not applied.has("footprint"), "and no plan or outline")
+	ui.close()
 	var gy := float(loader.call("ground_height_at", centre.x, centre.y))
 	var house_at := Vector3(centre.x, gy, centre.y)
 	_aim(main, house_at)
@@ -133,8 +157,9 @@ func run(main: Node, harness: Node) -> Dictionary:
 	lights.append({"type": "light", "style": "sconce", "edge": 0, "u_m": 5.4,
 		"v_m": 1.8, "lit": "on", "energy": 1.2})
 	spec["elements"] = lights
-	var px := centre.x + 22.0
-	var pz := centre.y + 8.0
+	var _spot := HouseCheckSpot.free_spot(main, centre)
+	var px := _spot.x
+	var pz := _spot.y
 	var prop_id := PlacedPropService.place_prepped_at(main, BuildingFeatures.MODEL_ID, {
 		"record_extra": {"building_spec": spec},
 	}, px, pz, 0.0)
@@ -163,24 +188,27 @@ func run(main: Node, harness: Node) -> Dictionary:
 	# the porch tool stays, and Width / Depth / Height / Stories are hidden.
 	var planned_spec := HouseSync.apply_plan(BuildingPresets.cottage(),
 		HouseDoc.from_footprint(PackedVector2Array([Vector2(-4, -3), Vector2(4, -3), Vector2(4, 3), Vector2(-4, 3)]), 1))
+	var _spot_b := HouseCheckSpot.free_spot(main, _spot)
 	var plan_id := PlacedPropService.place_prepped_at(main, BuildingFeatures.MODEL_ID, {
 		"record_extra": {"building_spec": planned_spec},
-	}, px + 16.0, pz, 0.0)
+	}, _spot_b.x, _spot_b.y, 0.0)
 	_ok(not plan_id.is_empty(), "a house with a floor plan placed")
 	await _settle(tree, 20)
 	if not plan_id.is_empty():
 		loader.call("open_building_builder_for_prop", plan_id)
 		await _settle(tree, 25)
-		var pui: Node = loader.get("_building_builder_ui")
-		var tools: Dictionary = pui.get("_tool_buttons") if pui != null else {}
-		_ok(tools.has("porch") and (tools["porch"] as Button).visible, "on a planned house the Porch tool is visible")
-		_ok(tools.has("door") and not (tools["door"] as Button).visible, "and the Door tool is hidden")
-		var wsl: Control = pui.get("_width_slider") if pui != null else null
-		_ok(wsl != null and not wsl.get_parent().visible, "the Width row is hidden")
-		var ssl: Control = pui.get("_stories_slider") if pui != null else null
-		_ok(ssl != null and not ssl.get_parent().visible, "and so is Stories")
-		if pui != null and pui.has_method("close"):
-			pui.call("close")
+		var pui := _ui(main)
+		_ok(pui != null and pui.is_open() and pui.has_plan(), "the House designer opened on the planned house")
+		var ptool := pui.facade_tool().tool_button("porch") if pui != null else null
+		var dtool := pui.facade_tool().tool_button("door") if pui != null else null
+		_ok(ptool != null and ptool.visible, "on a planned house the Porch tool is visible")
+		_ok(dtool != null and not dtool.visible, "and the Door tool is hidden")
+		var wrow := pui.look_panel().row("width") if pui != null else null
+		_ok(wrow != null and not wrow.visible, "the Width row is hidden")
+		var srow := pui.look_panel().row("stories") if pui != null else null
+		_ok(srow != null and not srow.visible, "and so is Stories")
+		if pui != null:
+			pui.close()
 		if loader.has_method("delete_prop_by_id"):
 			loader.call("delete_prop_by_id", plan_id)
 	if not prop_id.is_empty() and loader.has_method("delete_prop_by_id"):

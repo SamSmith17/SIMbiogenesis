@@ -1,5 +1,7 @@
 extends RefCounted
 
+const HouseCheckSpot := preload("res://tools/checks/house_check_spot.gd")
+
 ## The Home designer's Services mode on a REAL world with REAL input (sandbox):
 ##   tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/home_services_check.gd -Label home_services -Timeout 1500
 ## Run it at 1080 and with -UserArgs @("--window-size=1280x720").
@@ -121,7 +123,8 @@ func _magenta(img: Image) -> int:
 	for j in range(0, img.get_height(), 2):
 		for i in range(0, img.get_width(), 2):
 			var c := img.get_pixel(i, j)
-			if c.r > 0.85 and c.b > 0.85 and c.g < 0.2:
+			# Pure magenta comes out near (0.78, 0, 0.75) after tone mapping.
+			if c.r > 0.6 and c.b > 0.6 and c.g < 0.2:
 				n += 1
 	return n
 
@@ -165,7 +168,7 @@ func run(main: Node, harness: Node) -> Dictionary:
 
 	# --- The house, on a crawl space, opened in the designer.
 	var p0 := player.global_position
-	var at := Vector2(p0.x + 16.0, p0.z + 8.0)
+	var at := HouseCheckSpot.free_spot(main, Vector2(p0.x, p0.z))
 	var spec := HouseSync.apply_plan(BuildingPresets.cottage(), _house())
 	spec["foundation"] = "stem"
 	var pid := PlacedPropService.place_prepped_at(main, BuildingFeatures.MODEL_ID,

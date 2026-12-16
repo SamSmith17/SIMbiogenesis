@@ -6,12 +6,20 @@ extends Control
 ## options, the selected thing and the checks. Footer: Apply writes the plan
 ## into the house (HouseSync.apply_plan) and the shell and massing follow.
 ##
-## Open it with HomeDesignerModal.open_for(tree, {spec, prop_id, loader}): a
-## placed house is written back on Apply, a new design is handed to the
-## placement ghost (`loader.begin_building_placement`). The 3D interior is
-## Phase 3: this phase is the plan.
+## Open it with HomeDesignerModal.open_for(tree, {target, loader}) where target
+## is {kind: "prop", prop_id} (a placed house; written back on Apply) or
+## {kind: "osm", building_idx} (a street house: its look is written to the
+## style layer, and "Draw the floor plan" turns it into a placed house) or
+## {kind: "new", spec?} (handed to the placement ghost). The old
+## {spec, prop_id, loader} form still works. A house with no floor plan gets
+## the Look rows and the facade tools, and one button to draw its plan.
 ##
-## Every edit rule is in HousePlanEdit. Undo is whole-document snapshots.
+## F-057: one window for every house. The right column also carries the Look
+## rows (HouseLookPanel) and the facade tools (HouseFacadeTool) that used to
+## live in the Building Builder.
+##
+## Every edit rule is in HousePlanEdit. Undo is whole-state snapshots
+## ({spec, doc, furn}), look edits included.
 
 signal applied(spec: Dictionary)
 
@@ -19,6 +27,7 @@ const MODAL_NAME := "home_designer"
 const WANT := Vector2(1640, 980)
 const UNDO_LIMIT := 200
 const LAYER_NAME := "HomeDesignerLayer"
+const STUDIO_EXTENT_M := 400.0          ## the flat 2 x 2 DEM a street house is built on in the studio
 const TOOL_DEFS := [
 	["select", "Select", "mouse-pointer-2", KEY_V, "Pick things, drag corners, walls, doors and stairs"],
 	["wall", "Wall", "pencil", KEY_W, "Draw walls: click, click. Type a length and Enter."],
@@ -92,7 +101,6 @@ var _checks_box: VBoxContainer
 var _summary: Label
 var _status: Label
 var _apply_btn: Button
-var _ext_btn: Button
 var _sys_btn: Button
 var _built_btn: Button
 var _reset_btn: Button
@@ -107,6 +115,26 @@ var _ul_opacity: HSlider
 var _ul_show: FormRow
 var _ul_dialog: FileDialog
 var _ul_cache: Dictionary = {}
+var _target: Dictionary = {}
+var _has_plan := true                   ## false: a placed house with no plan yet
+var _look: HouseLookPanel = null
+var _facade: HouseFacadeTool = null
+var _empty: Control = null
+var _start_box: VBoxContainer = null
+var _spec_sig := 0                      ## the doc the spec was last synced to
+var _look_sync_pending := false
+var _osm_idx := -1                      ## the street building (osm target)
+var _osm_rec: Dictionary = {}           ## its record, centred on the origin for the studio
+var _osm_raw: Dictionary = {}           ## ... and as the map has it
+var _draw_armed := false                ## "Draw the floor plan" on a street house: one click armed
+var _tab_photos: Button = null
+var _photos: HouseReferencePanel = null
+var _col: DesignerColumn = null
+var _night := false
+var _reset_map_btn: Button = null
+var _night_btn: Button = null
+const CONTINUOUS_KEYS := ["roof_pitch_deg", "overhang_m", "roof_color", "wall_color", "wall_tex_w_m",
+	"wall_tex_h_m", "height_m", "base_y_offset_m", "width_m", "depth_m", "basement"]
 
 
 ## Opens (or reuses) the designer on Main's UI layer. opts: spec (a
@@ -147,24 +175,36 @@ func _ready() -> void:
 # --- open / close ---------------------------------------------------------------
 
 func open(opts: Dictionary = {}) -> void:
+	var loader := opts.get("loader") as Node
+	var want := _target_of(opts)
+	var kind := str(want.get("kind", HouseLook.KIND_NEW))
+	if kind == HouseLook.KIND_OSM and not _load_osm(loader, int(want.get("building_idx", -1))):
+		return                          # no such street house: leave what is open alone
 	if _active:
 		close()
-	_prop_id = str(opts.get("prop_id", ""))
-	_loader = opts.get("loader") as Node
+	_loader = loader
 	_main = get_tree().current_scene
-	var spec: Dictionary = (opts.get("spec", {}) as Dictionary).duplicate(true)
-	if spec.is_empty() and _prop_id != "":
+	_target = want
+	_draw_armed = false
+	_prop_id = str(_target.get("prop_id", "")) if kind == HouseLook.KIND_PROP else ""
+	if kind != HouseLook.KIND_OSM:
+		_osm_idx = -1
+		_osm_rec = {}
+		_osm_raw = {}
+	var spec: Dictionary = (_target.get("spec", {}) as Dictionary).duplicate(true) \
+		if _target.get("spec") is Dictionary else {}
+	if kind == HouseLook.KIND_OSM:
+		spec = _osm_style_of(_osm_idx)
+	elif spec.is_empty() and _prop_id != "":
 		var rec := PlacedPropService.get_prop_record(_main, _prop_id)
 		spec = (rec.get("building_spec", {}) as Dictionary).duplicate(true) if rec.get("building_spec") is Dictionary else {}
-	if spec.is_empty():
+	if spec.is_empty() and kind != HouseLook.KIND_OSM:
 		spec = BuildingPresets.cottage()
 	_spec = spec
-	if HouseSync.has_plan(spec):
-		_doc = HouseDoc.normalize((spec["plan"] as Dictionary).duplicate(true))
-	else:
-		_doc = HouseDoc.from_footprint(BuildingFeatures.footprint_of(spec), 1)
+	_load_doc()
 	_undo.clear()
 	_redo.clear()
+	_spec_sig = 0
 	_canvas.doc = _doc
 	_canvas.si = 0
 	_canvas.sel = {}
@@ -178,10 +218,13 @@ func open(opts: Dictionary = {}) -> void:
 	visible = true
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	set_process(true)
-	_shell.set_subtitle("a placed house" if _prop_id != "" else "a new house")
-	_ext_btn.visible = _prop_id != "" and _loader != null
-	_sys_btn.visible = _prop_id != ""
-	_built_btn.visible = _prop_id != ""
+	_shell.set_subtitle("a street house" if kind == HouseLook.KIND_OSM \
+		else ("a placed house" if _prop_id != "" else "a new house"))
+	_night = false
+	_sync_night_btn()
+	_reset_map_btn.visible = kind == HouseLook.KIND_OSM
+	_sys_btn.visible = _prop_id != "" and _has_plan
+	_built_btn.visible = _prop_id != "" and _has_plan
 	_reset_armed = false
 	_reset_btn.text = "Put the map's house back"
 	_reset_btn.visible = _prop_id != "" and _loader != null and _spec.has("osm")
@@ -193,14 +236,151 @@ func open(opts: Dictionary = {}) -> void:
 	_shell.scroll_top()
 	_set_tool("select")
 	_refresh_furniture()
+	_look.bind(_loader, _world_pack())
+	_look.set_osm(_osm_idx)
+	_look.set_target(kind, _has_plan)
+	_photos.bind(_loader)
+	_tab_photos.visible = kind != HouseLook.KIND_NEW
+	_set_empty_text()
+	_sync_sections()
+	_facade.arm("")
+	_facade.select_element(-1)
 	_all_changed()
+	_sync_look()
+	_facade.refresh()
+	_sync_plan_views()
 	_canvas.fit()
 	_canvas.fit.call_deferred()
+	# A house with no plan opens on the 3D tab: its look is what there is to edit.
+	set_tab(0 if _has_plan else 1)
+
+
+## Opens the designer on another target (a street house that just got a plan).
+func retarget(target: Dictionary) -> void:
+	open({"target": target, "loader": _loader})
+
+
+## The target an opts dict names ({target} or the old {prop_id, spec}).
+func _target_of(opts: Dictionary) -> Dictionary:
+	if opts.get("target") is Dictionary:
+		var t: Dictionary = (opts["target"] as Dictionary).duplicate(true)
+		if not t.has("kind"):
+			t["kind"] = HouseLook.KIND_NEW
+		if str(t["kind"]) == HouseLook.KIND_NEW and not t.has("spec") and opts.get("spec") is Dictionary:
+			t["spec"] = (opts["spec"] as Dictionary).duplicate(true)
+		if str(t["kind"]) == HouseLook.KIND_PROP and not t.has("prop_id"):
+			t["prop_id"] = str(opts.get("prop_id", ""))
+		return t
+	var pid := str(opts.get("prop_id", ""))
+	var t2 := {"kind": HouseLook.KIND_PROP if pid != "" else HouseLook.KIND_NEW, "prop_id": pid}
+	if opts.get("spec") is Dictionary:
+		t2["spec"] = (opts["spec"] as Dictionary).duplicate(true)
+	return t2
+
+
+## Reads the plan from the spec; a placed house with none starts empty.
+func _load_doc() -> void:
+	if HouseSync.has_plan(_spec):
+		_doc = HouseDoc.normalize((_spec["plan"] as Dictionary).duplicate(true))
+		_has_plan = true
+	elif _prop_id != "" or _is_osm():
+		_doc = HouseDoc.empty()
+		_has_plan = false
+	else:
+		_doc = HouseDoc.from_footprint(BuildingFeatures.footprint_of(_spec), 1)
+		_has_plan = true
+
+
+func _world_pack() -> String:
+	if _loader != null and _loader.has_method("get_street_style"):
+		return str(_loader.call("get_street_style"))
+	return BuildingStylePacks.DEFAULT_ID
+
+
+func _is_osm() -> bool:
+	return str(_target.get("kind", "")) == HouseLook.KIND_OSM
+
+
+## The street building's record from the loader, kept centred (studio) and raw.
+func _load_osm(loader: Node, idx: int) -> bool:
+	if loader == null or idx < 0 or not loader.has_method("get_building_record"):
+		return false
+	var rec: Dictionary = loader.call("get_building_record", idx)
+	var centred := _centered_record(rec)
+	if centred.is_empty():
+		return false
+	_osm_idx = idx
+	_osm_raw = rec
+	_osm_rec = centred
+	return true
+
+
+## The style layer's entry for the street house (a copy; no editing marker).
+func _osm_style_of(idx: int) -> Dictionary:
+	var st: Dictionary = {}
+	if _loader != null and _loader.has_method("get_building_style"):
+		st = (_loader.call("get_building_style", idx) as Dictionary).duplicate(true)
+	st.erase("selected_element")
+	return st
+
+
+## The record with its footprint centred on the origin, so the studio can orbit it.
+static func _centered_record(rec: Dictionary) -> Dictionary:
+	var pts: Variant = rec.get("points", PackedVector2Array())
+	if not (pts is PackedVector2Array) or (pts as PackedVector2Array).size() < 3:
+		return {}
+	var poly: PackedVector2Array = pts
+	var c := Vector2.ZERO
+	for p in poly:
+		c += p
+	c /= float(poly.size())
+	var centred := PackedVector2Array()
+	for p in poly:
+		centred.append(p - c)
+	var out := rec.duplicate(true)
+	out["points"] = centred
+	return out
+
+
+## Where the house stands (site metres): a street house's footprint centre, a
+## placed house's position. Vector2.INF when there is none.
+func _house_centroid() -> Vector2:
+	if _is_osm():
+		var pts: Variant = _osm_raw.get("points", PackedVector2Array())
+		if pts is PackedVector2Array and (pts as PackedVector2Array).size() >= 3:
+			var c := Vector2.ZERO
+			for p in (pts as PackedVector2Array):
+				c += p
+			return c / float((pts as PackedVector2Array).size())
+	elif _prop_id != "":
+		var main := _main if _main != null else get_tree().current_scene
+		var rec := PlacedPropService.get_prop_record(main, _prop_id)
+		if not rec.is_empty():
+			return Vector2(float(rec.get("x", 0.0)), float(rec.get("z", 0.0)))
+	return Vector2.INF
+
+
+## The street building's record as the studio builds it ({} for any other target).
+func _facade_record() -> Dictionary:
+	return _osm_rec if _is_osm() else {}
+
+
+func osm_record() -> Dictionary:
+	return _osm_rec
+
+
+func building_idx() -> int:
+	return _osm_idx
+
+
+func photos_panel() -> HouseReferencePanel:
+	return _photos
 
 
 func close() -> void:
 	if not _active:
 		return
+	_draw_armed = false
 	_active = false
 	visible = false
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -235,6 +415,27 @@ func prop_id() -> String:
 	return _prop_id
 
 
+func target() -> Dictionary:
+	return _target
+
+
+func has_plan() -> bool:
+	return _has_plan
+
+
+func look_panel() -> HouseLookPanel:
+	return _look
+
+
+func facade_tool() -> HouseFacadeTool:
+	return _facade
+
+
+## The designer's spec as the 3D view builds it (the plan applied).
+func view_spec() -> Dictionary:
+	return _view_spec()
+
+
 func tool_button(id: String) -> Button:
 	return _tool_btns.get(id) as Button
 
@@ -258,24 +459,33 @@ func inspector() -> Control:
 # --- ui -------------------------------------------------------------------------
 
 func _build_ui() -> void:
-	_shell = DesignerShell.create("Home designer", "house", {
+	_shell = DesignerShell.create("House designer", "house", {
 		"name_id": MODAL_NAME, "want": WANT, "undo": true,
 		"left_label": "Tools", "left_w": 220.0, "right_w": 400.0})
 	add_child(_shell)
 	_shell.undo_requested.connect(undo)
 	_shell.redo_requested.connect(redo)
 	_shell.closed.connect(close)
+	_look = HouseLookPanel.new()
+	add_child(_look)
+	_look.edit_begin.connect(_push_undo)
+	_look.look_changed.connect(_on_look_changed)
+	_look.action.connect(_on_look_action)
+	_facade = HouseFacadeTool.new({
+		"spec": _facade_spec, "view_spec": _view_spec,
+		"planned": func() -> bool: return _has_plan,
+		"record": _facade_record,
+		"studio": func() -> StudioViewport: return _studio,
+		"house": func() -> Node3D: return _house3d,
+		"begin": _push_undo, "changed": _on_spec_changed, "undo": undo, "say": _say})
 	_build_left()
 	_build_centre()
 	_build_right()
-	_shell.set_hint("V select · W wall · R room · D door · N window · T name · M measure · H open to below · S stair · " +
+	_shell.set_hint("Click a wall in 3D to place the armed door, window or porch · V select · W wall · R room · D door · N window · T name · M measure · H open to below · S stair · " +
 		"type a length with a wall or room under way · Delete removes · F fits · Ctrl+Z undoes · PgUp / PgDn change storey · Esc")
 	_apply_btn = _shell.add_button("Apply", DesignerShell.PRIMARY, apply,
 		"Write this plan into the house: the walls, roof and basement follow")
 	_apply_btn.name = "apply"
-	_ext_btn = _shell.add_button("Exterior look…", DesignerShell.SECONDARY, _open_exterior,
-		"Apply the plan, then change the roof, colours and porch in the Building Builder")
-	_ext_btn.name = "exterior_look"
 	_sys_btn = _shell.add_button("Systems", DesignerShell.SECONDARY, func() -> void: _open_systems(false),
 		"Apply the plan, then show only this house's wiring and plumbing in the graph's Process lens")
 	_sys_btn.name = "house_systems"
@@ -286,6 +496,10 @@ func _build_ui() -> void:
 		"Delete this house and bring back the one the map had. Two clicks.")
 	_reset_btn.name = "reset_osm"
 	_reset_btn.visible = false
+	_reset_map_btn = _shell.add_button("Reset to the map", DesignerShell.SECONDARY, _on_reset_map,
+		"Forget this house's look and go back to what the map draws. Undo brings the look back; Apply keeps it.")
+	_reset_map_btn.name = "reset_map"
+	_reset_map_btn.visible = false
 	var cancel := _shell.add_button("Cancel", DesignerShell.SECONDARY, close, "Close without applying")
 	cancel.name = "cancel"
 
@@ -324,6 +538,65 @@ func _build_left() -> void:
 	(below.control as CheckBox).set_pressed_no_signal(true)
 	box.add_child(below)
 	_build_underlay_ui(box)
+	_build_start_from(box)
+	_facade.build_palette(box)
+
+
+## The built-in houses as starting points: a new design takes the whole house;
+## a placed one takes only its look.
+func _build_start_from(box: VBoxContainer) -> void:
+	box.add_child(SectionHeader.make("Start from"))
+	_start_box = VBoxContainer.new()
+	_start_box.add_theme_constant_override("separation", 3)
+	box.add_child(_start_box)
+	for item: Dictionary in BuildingPresets.builtins():
+		var id := str(item["id"])
+		var b := Button.new()
+		b.name = "start_%s" % id
+		b.text = str(item["name"])
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.focus_mode = Control.FOCUS_NONE
+		b.tooltip_text = I18n.f("A new house like the {name}: its shape, roof and walls. A placed house keeps its walls and takes only the look.",
+			{"name": str(item["name"]).to_lower()})
+		UITheme.style_button(b)
+		b.pressed.connect(_start_from.bind(id), CONNECT_DEFERRED)
+		_start_box.add_child(b)
+
+
+func _start_from(id: String) -> void:
+	var preset := BuildingPresets.by_id(id)
+	if preset.is_empty():
+		return
+	_canvas.cancel_draft()
+	_push_undo()
+	if _is_osm():
+		_start_look_from(preset)
+	elif _prop_id == "":
+		_spec = preset.duplicate(true)
+		_doc = HouseDoc.from_footprint(BuildingFeatures.footprint_of(_spec), 1)
+		_has_plan = true
+		_canvas.doc = _doc
+		_canvas.si = 0
+		_canvas.sel = {}
+	else:
+		_spec = HouseLook.with_look(_spec, HouseLook.split(preset)["look"])
+		if not _has_plan:
+			for k: String in HouseLook.MASSING_KEYS:
+				if preset.has(k):
+					_spec[k] = preset[k]
+	_spec_sig = 0
+	_after_spec_change(true)
+
+
+## A street house keeps its footprint: it takes the preset's look, and the
+## preset's doors and windows are fitted to its walls.
+func _start_look_from(preset: Dictionary) -> void:
+	for key: String in ["roof_shape", "roof_pitch_deg", "height_m", "foundation", "overhang_m",
+			"corner_trim", "light_windows", "wall_mode", "wall_color", "roof_color", "foundation_color"]:
+		if preset.has(key):
+			_spec[key] = preset[key]
+	var dest: PackedVector2Array = _osm_rec.get("points", PackedVector2Array())
+	_spec["elements"] = BuildingFeatures.fit_elements(preset, dest)
 
 
 # --- the plan picture (underlay) -------------------------------------------------------
@@ -611,12 +884,33 @@ func _build_centre() -> void:
 	_tab_3d.toggle_mode = true
 	_tab_3d.pressed.connect(func() -> void: set_tab(1))
 	tabs.add_child(_tab_3d)
+	_tab_photos = Button.new()
+	_tab_photos.name = "tab_photos"
+	_tab_photos.text = "Photos"
+	_tab_photos.toggle_mode = true
+	_tab_photos.tooltip_text = "Street photos of real houses nearby: click one to take its colour"
+	_tab_photos.pressed.connect(func() -> void: set_tab(2))
+	_tab_photos.visible = false
+	tabs.add_child(_tab_photos)
 	_canvas = HousePlanCanvas.new()
 	_canvas.name = "house_plan_canvas"
 	_canvas.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_canvas.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_canvas.custom_minimum_size = Vector2(300, 200)
 	col.add_child(_canvas)
+	_empty = EmptyState.make("pencil",
+		"This house has no floor plan yet. Draw one to edit its rooms, or just change how it looks.",
+		"Draw the floor plan", _draw_floor_plan)
+	_empty.name = "no_plan"
+	for b in _empty.find_children("*", "Button", true, false):
+		b.name = "draw_floor_plan"
+	col.add_child(_empty)
+	col.move_child(_empty, _canvas.get_index())
+	_empty.visible = false
+	_photos = HouseReferencePanel.new()
+	_photos.visible = false
+	_photos.color_picked.connect(_on_photo_color)
+	col.add_child(_photos)
 	_canvas.edit_begin.connect(_push_undo)
 	_canvas.edit_cancelled.connect(_pop_undo)
 	_canvas.changed.connect(func() -> void: _all_changed(false))
@@ -649,29 +943,127 @@ func set_tab(i: int) -> void:
 	_tab = i
 	_tab_plan.set_pressed_no_signal(i == 0)
 	_tab_3d.set_pressed_no_signal(i == 1)
-	_canvas.visible = i == 0
+	_tab_photos.set_pressed_no_signal(i == 2)
+	_sync_plan_views()
 	if i == 1:
 		if _studio == null:
 			_studio = StudioViewport.create({"ground": true, "size": Vector2i(960, 720), "fov": 48.0})
 			_studio.name = "house_3d"
 			_shell.centre.add_child(_studio)
 			_shell.centre.move_child(_studio, 1)
+			_studio.input_hook = _studio_input
 			_build_view_strip()
 		_studio.visible = true
 		_rebuild_3d()
 		_studio.frame_subject()
 	elif _studio != null:
 		_studio.visible = false
+	if i == 2:
+		_photos.set_centroid(_house_centroid())
+		_photos.refresh()
 
 
 func _rebuild_3d() -> void:
 	if _studio == null:
 		return
 	_studio.clear()
-	var spec := HouseSync.apply_plan(_spec.duplicate(true), _doc)
-	_house3d = BuildingBuilder.build_node(spec)
+	if _is_osm():
+		_house3d = _build_osm_preview()
+		if _house3d != null:
+			_studio.holder.add_child(_house3d)
+		return
+	_house3d = BuildingBuilder.build_node(_view_spec())
 	_studio.holder.add_child(_house3d)
 	_apply_view_mode()
+
+
+## A street house in the studio: the same path the world uses, on a flat 2 x 2
+## DEM so it seats at y = 0.
+func _build_osm_preview() -> Node3D:
+	if _osm_rec.is_empty():
+		return null
+	var flat := PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
+	var mi := BuildingBuilder.build_single_building(_osm_rec, _view_spec(), flat, 2, STUDIO_EXTENT_M, 0.0,
+		PackedFloat32Array(), 0, 0, 0.0, true, _world_pack())
+	if mi != null:
+		_apply_facade_texture_preview(mi)
+	return mi
+
+
+## The styled-wall photo strip, in the studio as in the world (the loader's
+## _apply_styled_wall_material uses the same keys).
+func _apply_facade_texture_preview(mi: MeshInstance3D) -> void:
+	var file := str(_spec.get("wall_texture", ""))
+	if file.is_empty() or _loader == null or not _loader.has_method("_facade_texture"):
+		return
+	var tex: Texture2D = _loader.call("_facade_texture", file)
+	if tex == null:
+		return
+	var size := Vector2(clampf(float(_spec.get("wall_tex_w_m", 4.0)), 0.5, 50.0),
+		clampf(float(_spec.get("wall_tex_h_m", 3.0)), 0.5, 50.0))
+	mi.set_surface_override_material(0, BuildingBuilder.make_wall_material(tex, size))
+
+
+func _toggle_night() -> void:
+	_night = not _night
+	_sync_night_btn()
+	_dirty3d = true
+	_t3d = 0.3
+
+
+func _sync_night_btn() -> void:
+	if _night_btn != null:
+		_night_btn.set_pressed_no_signal(_night)
+
+
+## A photo's colour becomes the wall or roof colour: one undo step.
+func _on_photo_color(kind: String, col: Color) -> void:
+	_push_undo()
+	HouseLook.set_key(_spec, "wall_color" if kind == "wall" else "roof_color", col)
+	_sync_look()
+	_dirty3d = true
+	_t3d = 0.2
+
+
+## The plan canvas or the "no plan" prompt, whichever the Plan tab shows.
+func _sync_plan_views() -> void:
+	if _canvas == null:
+		return
+	_canvas.visible = _tab == 0 and _has_plan
+	if _empty != null:
+		_empty.visible = _tab == 0 and not _has_plan
+	if _photos != null:
+		_photos.visible = _tab == 2
+
+
+## The spec as built: the plan applied when there is one.
+func _view_spec() -> Dictionary:
+	var out: Dictionary = HouseSync.apply_plan(_spec.duplicate(true), _doc) if _has_plan else _spec.duplicate(true)
+	if _night:
+		out["_preview_night"] = true    # never written: public_style drops "_" keys
+	return out
+
+
+## The spec the facade tools edit. With a plan it first takes the plan's
+## outline, so an element's wall number means the wall the 3D view shows.
+func _facade_spec() -> Dictionary:
+	if _has_plan:
+		var h := _doc.hash()
+		if h != _spec_sig:
+			_spec = HouseSync.apply_plan(_spec, _doc)
+			_spec_sig = h
+	return _spec
+
+
+func _studio_input(e: InputEvent) -> bool:
+	return _tab == 1 and _facade != null and _facade.on_input(e)
+
+
+## A facade edit changed the spec: redraw the 3D view soon.
+func _on_spec_changed() -> void:
+	_dirty3d = true
+	_t3d = 0.25
+	_insp_dirty = true
 
 
 # --- the 3D tab's views (Phase 4): walls up / cutaway / walls down / x-ray ----------
@@ -715,6 +1107,10 @@ func _build_view_strip() -> void:
 	var up := IconButton.make("chevron-up", "Look into the storey above", func() -> void: step_view_storey(1))
 	up.name = "view_storey_up"
 	strip.add_child(up)
+	_night_btn = IconButton.make("moon", "Preview the windows and porch lights after dusk", _toggle_night, "Day / night")
+	_night_btn.name = "view_night"
+	_night_btn.toggle_mode = true
+	strip.add_child(_night_btn)
 	_sync_view_strip()
 
 
@@ -751,7 +1147,7 @@ func _sync_view_strip() -> void:
 
 
 func _apply_view_mode() -> void:
-	if _studio == null or _house3d == null or not is_instance_valid(_house3d):
+	if _studio == null or _house3d == null or not is_instance_valid(_house3d) or not _has_plan:
 		return
 	var old := _house3d.get_node_or_null("XrayRuns")
 	if old != null:
@@ -836,6 +1232,25 @@ func _build_right() -> void:
 	_checks_box.name = "checks"
 	_checks_box.add_theme_constant_override("separation", 4)
 	box.add_child(_checks_box)
+	_look.build(box)
+	_facade.build_features(box)
+	_col = DesignerColumn.setup(box, "home_designer", {"tiles": false,
+		"fold": ["Style", "Roof", "Walls", "Foundation and basement", "Massing", "People", "Swap"],
+		"open": ["Style"]})
+
+
+## Sections with no row to show for this target are put away.
+func _sync_sections() -> void:
+	if _col == null or _look == null:
+		return
+	var osm := _is_osm()
+	for title: String in ["People", "Swap"]:
+		var sec := _col.section(title)
+		if sec != null:
+			sec.visible = osm
+	var mass := _col.section("Massing")
+	if mass != null:
+		mass.visible = _look.shows_massing()
 
 
 func _say(t: String) -> void:
@@ -1031,7 +1446,7 @@ func _on_furnish_remove(uid: String) -> void:
 
 ## Reads what stands in the house now: the plan draws it, the checks judge it.
 func _refresh_furniture() -> void:
-	if _prop_id == "" or _canvas == null:
+	if _prop_id == "" or _canvas == null or not _has_plan:
 		return
 	var main := _main if _main != null else get_tree().current_scene
 	var items := HouseSpaces.items(main, _prop_id, _doc)
@@ -1177,7 +1592,9 @@ func _furn_snap() -> Dictionary:
 
 
 func _entry() -> Dictionary:
-	return {"doc": _doc.duplicate(true), "furn": _furn_snap()}
+	var sp := _spec.duplicate(true)
+	sp.erase("plan")                    # the plan is the doc: not kept twice
+	return {"spec": sp, "doc": _doc.duplicate(true), "furn": _furn_snap(), "planned": _has_plan}
 
 
 func _push_undo() -> void:
@@ -1217,7 +1634,12 @@ func redo() -> void:
 ## Brings the doc back, and the furniture too when it differs from now.
 func _restore_entry(e: Dictionary) -> void:
 	var furn: Dictionary = e.get("furn", {})
+	if e.get("spec") is Dictionary:
+		_spec = (e["spec"] as Dictionary).duplicate(true)
+		_spec_sig = 0
+	_has_plan = bool(e.get("planned", _has_plan))
 	_set_doc(e["doc"])
+	_after_spec_change(false)
 	if furn.is_empty() or _prop_id == "":
 		return
 	if furn.hash() != _furn_snap().hash():
@@ -1227,11 +1649,122 @@ func _restore_entry(e: Dictionary) -> void:
 		_refresh_furniture()
 
 
+## The spec changed outside the plan (a look edit, a preset, an undo).
+func _after_spec_change(rows: bool) -> void:
+	_canvas.refresh()
+	_look.set_target(str(_target.get("kind", HouseLook.KIND_NEW)), _has_plan)
+	_sync_sections()
+	_sync_look()
+	_facade.refresh()
+	_sync_plan_views()
+	_dirty3d = true
+	_t3d = 0.3
+	_sys_btn.visible = _prop_id != "" and _has_plan
+	_built_btn.visible = _prop_id != "" and _has_plan
+	if rows:
+		_all_changed()
+	if _tab == 1 and _studio != null:
+		_rebuild_3d()
+		_dirty3d = false
+
+
+func _sync_look() -> void:
+	var vs := _view_spec()
+	_look.sync_from(vs, _osm_rec if _is_osm() else BuildingFeatures.record_for(vs))
+
+
+func _on_look_changed(key: String, value: Variant) -> void:
+	if key == "street_style":
+		_spec = HouseLook.pick_style(_spec, str(value), str(_target.get("kind", "")) != HouseLook.KIND_OSM)
+	else:
+		HouseLook.set_key(_spec, key, value)
+	_dirty3d = true
+	_t3d = 0.2
+	if not CONTINUOUS_KEYS.has(key) or key == "basement":
+		_sync_look()
+
+
+func _on_look_action(id: String) -> void:
+	if id == "style_all" and _loader != null and _loader.has_method("set_street_style"):
+		_loader.call("set_street_style", str(_spec.get("street_style", BuildingStylePacks.DEFAULT_ID)))
+		_say("Every mapped house here takes this style")
+	elif id == "swap" and _is_osm() and _loader != null and _loader.has_method("replace_osm_building"):
+		var model := _look.swap_model_id()
+		if model != "" and bool(_loader.call("replace_osm_building", _osm_idx, model)):
+			close()
+
+
+## "Draw the floor plan": the outline becomes four walls and the doors and
+## windows on the outside move onto the plan. One undo step.
+func _draw_floor_plan() -> void:
+	if _has_plan:
+		return
+	if _is_osm():
+		_draw_floor_plan_osm()
+		return
+	_push_undo()
+	_doc = HouseDoc.from_footprint(BuildingFeatures.footprint_of(_spec), 1)
+	HouseSync.import_elements(_spec, _doc)
+	_has_plan = true
+	_spec_sig = 0
+	_canvas.doc = _doc
+	_canvas.si = 0
+	_canvas.sel = {}
+	_after_spec_change(true)
+	_canvas.fit()
+	_say("Floor plan drawn from the outline")
+
+
+## A street house: the first click arms it, the second applies the look,
+## turns the house into a placed one with a one-storey plan, and opens that.
+func _draw_floor_plan_osm() -> void:
+	var btn := _empty.find_child("draw_floor_plan", true, false) as Button
+	if not _draw_armed:
+		_draw_armed = true
+		if btn != null:
+			btn.text = "Yes, draw its rooms"
+		_set_empty_text()
+		_say("Click again: this house becomes one you can draw rooms in. Its look stays.")
+		return
+	_draw_armed = false
+	if _loader == null or not _loader.has_method("extract_house"):
+		return
+	# The look made so far goes with it, but only when it differs from what the
+	# style layer holds: a house nobody restyled must not get a style entry (it
+	# would be drawn as its own mesh after "Put the map's house back").
+	if not HouseLook.equal_look(_osm_style_of(_osm_idx), HouseLook.osm_style(_spec)):
+		_apply_osm()
+	var pid := str(_loader.call("extract_house", _osm_idx))
+	if pid == "":
+		if btn != null:
+			btn.text = "Draw the floor plan"
+		_set_empty_text()
+		return
+	retarget({"kind": HouseLook.KIND_PROP, "prop_id": pid})
+
+
+## The Plan tab's sentence: it says what the second click will do.
+func _set_empty_text() -> void:
+	if _empty == null:
+		return
+	var labels := _empty.find_children("*", "Label", true, false)
+	if labels.is_empty():
+		return
+	var lbl: Label = labels[0]
+	var t := "This house has no floor plan yet. Draw one to edit its rooms, or just change how it looks."
+	if _is_osm():
+		t = "This house comes from the map and has no floor plan. Draw one to edit its rooms: its look stays. Or just change how it looks."
+		if _draw_armed:
+			t = "Click again to turn this house into one you can draw rooms in. Its look stays; the map's house is replaced."
+	lbl.text = t
+
+
 func _set_doc(d: Dictionary) -> void:
 	_doc = d
 	_canvas.doc = _doc
 	_canvas.si = clampi(_canvas.si, 0, HouseDoc.count(_doc) - 1)
 	_canvas.sel = {}
+	_canvas.refresh()                   # its rooms cache is keyed on a rev, not on the doc
 	_sync_undo()
 	_all_changed()
 
@@ -1627,7 +2160,15 @@ func _unhandled_key_input(e: InputEvent) -> void:
 	var focus := get_viewport().gui_get_focus_owner()
 	if focus is LineEdit or focus is TextEdit:
 		return
-	if _canvas.handle_key(k):
+	if _tab == 1 and not k.ctrl_pressed:
+		if k.keycode == KEY_ESCAPE and _facade.handle_escape():
+			get_viewport().set_input_as_handled()
+			return
+		if (k.keycode == KEY_DELETE or k.keycode == KEY_BACKSPACE) and _facade.selected_index() >= 0:
+			_facade.delete_selected()
+			get_viewport().set_input_as_handled()
+			return
+	if _has_plan and _canvas.visible and _canvas.handle_key(k):
 		get_viewport().set_input_as_handled()
 		return
 	if k.ctrl_pressed:
@@ -1686,8 +2227,13 @@ func _unhandled_key_input(e: InputEvent) -> void:
 ## design goes to the placement ghost and the designer closes.
 func apply() -> Dictionary:
 	_canvas.cancel_draft()
+	if _is_osm():
+		return _apply_osm()
+	if not _has_plan:
+		return _apply_look_only()
 	var spec := HouseSync.apply_plan(_spec, _doc)
 	_spec = spec
+	_spec_sig = _doc.hash()
 	if _prop_id != "":
 		var main := _main if _main != null else get_tree().current_scene
 		PlacedPropService.update_prop_record(main, _prop_id, {"building_spec": spec.duplicate(true)}, true)
@@ -1700,6 +2246,42 @@ func apply() -> Dictionary:
 		_loader.call("begin_building_placement", spec.duplicate(true))
 		close()
 		return spec
+	applied.emit(spec)
+	return spec
+
+
+## A street house: its look goes to the style layer. The map's own mesh keeps
+## it (the loader pulls only this house out of the merged street).
+func _apply_osm() -> Dictionary:
+	var style := HouseLook.osm_style(_spec)
+	if _loader != null and _loader.has_method("apply_building_style"):
+		_loader.call("apply_building_style", _osm_idx, style)
+	_say("Applied: this house has its new look")
+	applied.emit(style)
+	return style
+
+
+## Back to what the map draws: the style entry goes. One undo step in the
+## designer; Apply writes the look again if it is brought back.
+func _on_reset_map() -> void:
+	if not _is_osm():
+		return
+	_push_undo()
+	_spec = {}
+	_spec_sig = 0
+	if _loader != null and _loader.has_method("clear_building_style"):
+		_loader.call("clear_building_style", _osm_idx)
+	_after_spec_change(false)
+	_say("Back to the map's house")
+
+
+## A placed house with no plan: only its look is written back.
+func _apply_look_only() -> Dictionary:
+	var spec := BuildingFeatures.public_style(_spec)
+	if _prop_id != "":
+		var main := _main if _main != null else get_tree().current_scene
+		PlacedPropService.update_prop_record(main, _prop_id, {"building_spec": spec.duplicate(true)}, true)
+		_say("Applied: the house follows its new look")
 	applied.emit(spec)
 	return spec
 
@@ -1733,14 +2315,3 @@ func _open_systems(built: bool) -> void:
 		return
 	close()
 	sgv.call("open_process_scoped", pid, built)
-
-
-func _open_exterior() -> void:
-	var pid := _prop_id
-	var loader := _loader
-	if pid == "" or loader == null:
-		return
-	apply()
-	close()
-	if loader.has_method("open_building_builder_for_prop"):
-		loader.call("open_building_builder_for_prop", pid)

@@ -3,8 +3,8 @@ extends RefCounted
 ## "Edit this house" on a map building, with REAL input (sandbox):
 ##   tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/home_edit_osm_check.gd -Label home_edit_osm -Timeout 900
 ## Also with -UserArgs @("--window-size=1280x720").
-## Aim at an OSM house, press Interact (the Building Builder opens), click
-## Edit this house twice. The resolved look matches before and after, the prop
+## Aim at an OSM house, press Interact (the House designer opens on the street house), click
+## Draw the floor plan twice. The resolved look matches before and after, the prop
 ## exists, the street mesh lost the house (still two surfaces), the plan editor
 ## opens on the footprint with the seeded windows and a front door, the aerial
 ## photo is under the plan, a picture is loaded and scaled with two real clicks
@@ -204,13 +204,17 @@ func run(main: Node, harness: Node) -> Dictionary:
 		print("homeedit: ground pick ", str(loader.call("terrain_pick_ray", vp.get_visible_rect().size * 0.5)))
 	HarnessInput.press_action("interact")
 	await _frames(tree, 30)
-	var builder := loader.get("_building_builder_ui") as Control
-	var edit := builder.find_child("edit_this_house", true, false) as Button if builder != null else null
-	var bshell: Variant = builder.get("_shell") if builder != null else null
-	if bshell != null and bshell.is_folded():
-		bshell.show_left_popup()
-		await _frames(tree, 8)
-	_ok(edit != null and edit.is_visible_in_tree(), "the Building Builder offers Edit this house")
+	var layer0 := main.get_node_or_null("UILayer/HomeDesignerLayer")
+	var ui0 := layer0.get_node_or_null("HomeDesignerModal") as HomeDesignerModal if layer0 != null else null
+	_ok(ui0 != null and ui0.is_open() and str(ui0.target().get("kind", "")) == "osm",
+		"Interact opens the House designer on the street house")
+	if ui0 == null or not ui0.is_open():
+		return {"ok": false, "fails": _fails}
+	_ok(ui0.studio() != null and ui0.studio().visible, "it opens on the 3D tab")
+	await HarnessInput.click(vp, HarnessInput.center_of(ui0.find_child("tab_plan", true, false) as Button))
+	await _frames(tree, 6)
+	var edit := ui0.find_child("draw_floor_plan", true, false) as Button
+	_ok(edit != null and edit.is_visible_in_tree(), "the Plan tab offers Draw the floor plan")
 	if edit == null:
 		return {"ok": false, "fails": _fails}
 	await HarnessInput.click(vp, HarnessInput.center_of(edit))
@@ -242,7 +246,8 @@ func run(main: Node, harness: Node) -> Dictionary:
 	# The designer.
 	var layer := main.get_node_or_null("UILayer/HomeDesignerLayer")
 	var ui := layer.get_node_or_null("HomeDesignerModal") as HomeDesignerModal if layer != null else null
-	_ok(ui != null and ui.is_open() and ui.prop_id() == pid, "the home designer opened on the prop")
+	_ok(ui != null and ui.is_open() and ui.prop_id() == pid and str(ui.target().get("kind", "")) == "prop",
+		"the designer is now on the prop")
 	if ui == null or not ui.is_open():
 		return {"ok": false, "fails": _fails}
 	await _frames(tree, 20)

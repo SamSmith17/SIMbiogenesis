@@ -14,7 +14,7 @@ Lines starting with # are skipped. Each output is a 1024px-class PNG named
 (mean absolute difference between the left and right edge columns, 0-255) and
 prints a warning above WARN_EDGE_DIFF — regenerate or hand-crop those.
 
-Workflow: pick a building in the Building Builder's Reference tab (real
+Workflow: pick a building in the House designer's Photos tab (real
 Mapillary photos), describe its facade in a prompt line here, run the script,
 then assign the texture in the modal's "Facade tex" dropdown (Tile W/H set the
 real-world metres one tile covers). Photos are reference only — the generated

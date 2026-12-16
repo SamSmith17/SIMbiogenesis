@@ -1,5 +1,7 @@
 extends RefCounted
 
+const HouseCheckSpot := preload("res://tools/checks/house_check_spot.gd")
+
 ## Walking into a house drawn in the Home designer (sandbox, REAL input):
 ##   tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/home_interior_check.gd -Label home_interior -Timeout 1200
 ## Also with -UserArgs @("--window-size=1280x720").
@@ -328,17 +330,13 @@ func _designer_tab(main: Node, tree: SceneTree, loader: Node, p0: Vector3) -> vo
 	var vp := main.get_viewport()
 	var doc := _house("u")
 	var spec := HouseSync.apply_plan(BuildingPresets.cottage(), doc)
+	var _spot2 := HouseCheckSpot.free_spot(main, Vector2(p0.x, p0.z) + Vector2(0.0, 30.0), 10.0)
 	var pid := PlacedPropService.place_prepped_at(main, BuildingFeatures.MODEL_ID,
-		{"record_extra": {"building_spec": spec, "collision_enabled": true}}, p0.x + 14.0, p0.z + 30.0, 0.0)
+		{"record_extra": {"building_spec": spec, "collision_enabled": true}}, _spot2.x, _spot2.y, 0.0)
 	await _frames(tree, 20)
 	DesignerRegistry.open("building", tree, {"prop_id": pid})
 	await _frames(tree, 25)
-	var builder := loader.get("_building_builder_ui") as Control
-	var fp := builder.find_child("floor_plan", true, false) as Button if builder != null else null
-	_ok(fp != null, "the Building Builder offers Floor plan…")
-	if fp != null:
-		await HarnessInput.click(vp, HarnessInput.center_of(fp))
-		await _frames(tree, 30)
+	# The house designer opens straight on a planned house (no extra hop).
 	var layer := main.get_node_or_null("UILayer/HomeDesignerLayer")
 	var ui := layer.get_node_or_null("HomeDesignerModal") as HomeDesignerModal if layer != null else null
 	_ok(ui != null and ui.is_open(), "the home designer is open")

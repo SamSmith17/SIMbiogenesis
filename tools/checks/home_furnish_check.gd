@@ -1,5 +1,7 @@
 extends RefCounted
 
+const HouseCheckSpot := preload("res://tools/checks/house_check_spot.gd")
+
 ## The Home designer's Furnish mode on a REAL world with REAL input (sandbox):
 ##   tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/home_furnish_check.gd -Label home_furnish -Timeout 1200
 ## Run it at 1080 and with -UserArgs @("--window-size=1280x720").
@@ -133,7 +135,7 @@ func run(main: Node, harness: Node) -> Dictionary:
 
 	# --- The house, with a plan, opened in the designer.
 	var p0 := player.global_position
-	var at := Vector2(p0.x + 16.0, p0.z + 8.0)
+	var at := HouseCheckSpot.free_spot(main, Vector2(p0.x, p0.z))
 	var spec := HouseSync.apply_plan(BuildingPresets.cottage(), _house())
 	var pid := PlacedPropService.place_prepped_at(main, BuildingFeatures.MODEL_ID,
 		{"record_extra": {"building_spec": spec, "collision_enabled": true}}, at.x, at.y, 0.0)

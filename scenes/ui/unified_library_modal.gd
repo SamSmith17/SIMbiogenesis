@@ -751,11 +751,11 @@ func _activate(e: Dictionary, force_place: bool) -> void:
 		"veg_tune", "veg_species":
 			_open_veg_tune(str(e.get("species", "")))
 		"building_designer":
-			if _loader != null and _loader.has_method("open_building_builder"):
-				_loader.call("open_building_builder", -1)
+			if _loader != null and _loader.has_method("begin_building_placement"):
 				close()
+				HomeDesignerModal.open_for(get_tree(), {"target": {"kind": "new"}, "loader": _loader})
 			else:
-				_status.text = "Building designer needs a location map (TerrainLoader)."
+				_status.text = "The house designer needs a location map (TerrainLoader)."
 		"pallet_rack":
 			if _loader != null and _loader.has_method("open_pallet_rack_builder"):
 				_loader.call("open_pallet_rack_builder")

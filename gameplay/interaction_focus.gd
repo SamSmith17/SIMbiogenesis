@@ -1277,6 +1277,15 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if not CursorController.should_capture_look():
 		return
+	# B: the House designer on the building under the crosshair, else a new house.
+	if event.is_action_pressed("building_builder"):
+		if _loader != null and _loader.has_method("open_building_builder"):
+			var bidx := -1
+			if _loader.has_method("get_building_focus_idx"):
+				bidx = int(_loader.call("get_building_focus_idx"))
+			_loader.call("open_building_builder", bidx)
+			get_viewport().set_input_as_handled()
+		return
 	var is_click: bool = event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed
 	var is_interact := event.is_action_pressed("interact")
 	var is_veg_edit := event.is_action_pressed("vegetation_area_edit")
@@ -1396,7 +1405,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		_loader.call("open_water_tools_on", _stream_focus_id)
 		get_viewport().set_input_as_handled()
 		return
-	# Focused OSM building → open the Building Builder modal.
+	# Focused OSM building → open the House designer on it.
 	if _loader != null and _loader.has_method("get_building_focus_idx") \
 			and _loader.has_method("open_building_builder"):
 		var bidx := int(_loader.call("get_building_focus_idx"))

@@ -125,7 +125,6 @@ const CAMP_SCATTER_UI_SCRIPT := preload("res://scenes/ui/camp_scatter_ui.gd")
 const SPACE_EDIT_UI_SCRIPT := preload("res://scenes/ui/space_edit_ui.gd")
 const PLACED_PROPS_UI_SCRIPT := preload("res://scenes/ui/placed_props_ui.gd")
 const PLACED_PROP_EDIT_UI_SCRIPT: GDScript = preload("res://scenes/ui/placed_prop_edit_ui.gd")
-const BUILDING_BUILDER_MODAL_SCRIPT := preload("res://scenes/ui/building_builder_modal.gd")
 const POND_EDIT_MODAL_SCRIPT := preload("res://scenes/ui/pond_edit_ui.gd")
 const VEG_AREA_FILL_UI_SCRIPT := preload("res://scenes/ui/veg_area_fill_ui.gd")
 const STARSHADE_EDIT_MODAL_SCRIPT := preload("res://scenes/ui/starshade_edit_modal.gd")
@@ -362,7 +361,6 @@ var _building_style_layer: BuildingStyleLayer = null
 ## Player-tagged NPC spaces (restroom/kitchen/sleep/water point) for this map.
 var npc_spaces: SpaceRegistry = null
 var _custom_buildings_root: Node3D = null
-var _building_builder_ui: Control = null
 var _starshade_edit_ui: Control = null
 var _pond_edit_ui: Control = null
 ## The player's MAX FILL LEVEL per still-water body (tag -> world Y): a dam
@@ -14644,7 +14642,6 @@ func _setup_placed_props() -> void:
 		npc_spaces.load_for_map(_lat, _lon)
 	_setup_placed_props_ui()
 	_setup_placed_prop_edit_ui()
-	_setup_building_builder_ui()
 	_setup_starshade_edit_ui()
 	_setup_pond_edit_ui()
 	_setup_pallet_rack_builder_ui()
@@ -15190,27 +15187,8 @@ func _preset_for_veg_kind(kind: String) -> int:
 
 
 ## ---------------------------------------------------------------------------
-## Per-building styles (Building Builder)
+## Per-building styles (the House designer's street-house target)
 ## ---------------------------------------------------------------------------
-
-func _setup_building_builder_ui() -> void:
-	if _main == null:
-		return
-	var ui_layer := _main.get_node_or_null("UILayer")
-	if ui_layer == null:
-		return
-	var layer := CanvasLayer.new()
-	layer.name = "BuildingBuilderLayer"
-	layer.layer = 26
-	ui_layer.add_child(layer)
-	var ui := Control.new()
-	ui.name = "BuildingBuilderModal"
-	ui.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	ui.set_script(BUILDING_BUILDER_MODAL_SCRIPT)
-	layer.add_child(ui)
-	ui.bind_loader(self)
-	_building_builder_ui = ui
-
 
 ## Per-area vegetation Fill drawer (Phase 7). Created lazily on first use — an
 ## area fill is an occasional action, and the drawer costs nothing until then.
@@ -15631,19 +15609,31 @@ func begin_pallet_rack_placement(rack_spec: Dictionary, collision_enabled: bool 
 	return true
 
 
+## The one entry to the House designer (F-057). `target` is {kind: "osm",
+## building_idx}, {kind: "prop", prop_id} or {kind: "new", spec?}.
+func open_house_designer(target: Dictionary) -> Control:
+	return HomeDesignerModal.open_for(get_tree(), {"target": target, "loader": self})
+
+
+## Old name, kept for its callers (the crosshair, the Library, the timeline):
+## a street house, or a new design when `building_idx` < 0. A street house that
+## has been turned into a placed house with a plan opens as that house.
 func open_building_builder(building_idx: int) -> void:
-	if _building_builder_ui == null:
-		return
 	if building_idx < 0:
-		if _building_builder_ui.has_method("open_designer"):
-			_building_builder_ui.call("open_designer")
-	elif _building_builder_ui.has_method("open"):
-		_building_builder_ui.call("open", building_idx)
+		open_house_designer({"kind": "new"})
+		return
+	var pid := extract_house_prop_of(building_idx)
+	if pid != "" and _placed_prop_layer != null \
+			and (_placed_prop_layer.find_by_id(pid).get("building_spec", {}) as Dictionary).has("plan"):
+		open_house_designer({"kind": "prop", "prop_id": pid})
+	else:
+		open_house_designer({"kind": "osm", "building_idx": building_idx})
 
 
+## Old name: a placed house.
 func open_building_builder_for_prop(prop_id: String) -> void:
-	if _building_builder_ui != null and _building_builder_ui.has_method("open_for_prop"):
-		_building_builder_ui.call("open_for_prop", prop_id)
+	if not prop_id.is_empty():
+		open_house_designer({"kind": "prop", "prop_id": prop_id})
 
 
 func begin_building_placement(building_spec: Dictionary) -> bool:

@@ -2,7 +2,7 @@
 # A "seamless tileable, orthographic, photoreal" style suffix is appended
 # automatically. Aim each prompt at ONE material strip, not a whole house.
 # Starter set tuned to Bombay Beach, CA (weathered Salton Sea trailer town);
-# use the Building Builder's Reference tab (Mapillary) to write new ones.
+# use the House designer's Photos tab (Mapillary) to write new ones.
 
 trailer_white_ribbed|weathered white ribbed aluminum mobile home siding, horizontal ribs, faded chalky paint, light rust streaks below rivet lines, desert dust film near the bottom
 trailer_turquoise|sun-faded turquoise painted ribbed aluminum trailer siding, horizontal ribs, peeling paint patches showing dull silver metal, rust blooms

@@ -3691,9 +3691,18 @@ Plan: `plans/HOME_DESIGNER_PLAN.md` (build logs per phase). A house is a PLAN
 (walls with thickness, rooms found from them, openings, storeys, stairs, voids,
 fixtures); Apply writes it into a placed `parametric_building` record
 (`building_spec.plan`, `HouseSync.apply_plan`) and the shell, interior,
-collision, NPC nav and services all follow. Opens from Building Builder →
-"Floor plan…" / "Edit this house…" (an OSM house), `DesignerRegistry.open("building",
-tree, {prop_id})` or `HomeDesignerModal.open_for`.
+collision, NPC nav and services all follow. It is the ONE house window (F-057): a
+target is `{kind: "prop", prop_id}` (a placed house), `{kind: "osm", building_idx}`
+(a street house) or `{kind: "new"}`. Open it with `TerrainLoader.open_house_designer(target)`,
+`DesignerRegistry.open("building", tree, {prop_id})` or `HomeDesignerModal.open_for`; the
+B key and Interact on a building go through `open_building_builder(idx)`, which opens a
+street house on the osm target (or as the placed house when it already has a plan).
+The Look section (`HouseLookPanel`, `core/house/house_look.gd`) holds the style and the
+look rows for every target; a street house also has People (`npc_space` through
+`SpaceRegistry`, never the style layer), Swap for a model and a Photos tab
+(`HouseReferencePanel`, Mapillary). On a street house Apply writes only the look
+(`HouseLook.osm_style`) to the style layer; "Draw the floor plan" (two clicks) turns it
+into a placed house. `building_builder_modal.gd` is gone.
 - **Pure core (plan frame = (x, z) metres, house-local):** `HousePlan` (walls,
   rooms, openings, tags, voids; ids sequential, rooms sorted), `HouseDoc`
   (storeys, `copy_up`, per-storey outer loops, `footprint` = storey 0,
@@ -10241,12 +10250,11 @@ facade `elements` (doors/windows as proud quads on a 3rd surface); styled buildi
 are EXCLUDED from the merged mesh and rebuilt as `BuildingsCustom/B_<tag>` children
 via `build_single_building` (same `_append_footprint` path; the modal previews with
 a flat 2×2 DEM). Crosshair focus draws an amber roof-level outline; Interact or B
-(`building_builder` action) opens `scenes/ui/building_builder_modal.gd` (veg
-"Tune look" pattern: SubViewport studio + debounced sidebar; clicking the preview
-ray-picks the wall via `pick_wall_point` — pure math, no studio physics — to place
-doors/windows; Library tab lists `ModelCatalog.models_in_category("structures")`
-incl. StarShade and hands off to `PlacedPropService` ghost placement or
-`replace_osm_building`). `apply_building_style` rebuilds one child; entering/leaving
+(`building_builder` action) opens the House designer on that building
+(`scenes/ui/house/home_designer_modal.gd`, osm target; the old Building Builder modal is
+retired). It builds the same studio preview, and clicking it ray-picks the wall via
+`pick_wall_point` (`HouseFacadeTool`) to place doors/windows; the Swap row hands off to
+`replace_osm_building`, a new design to the `PlacedPropService` ghost placement). `apply_building_style` rebuilds one child; entering/leaving
 the styled set re-runs `_attach_buildings`. Selftest:
 `core/terrain/building_builder_selftest.gd` (148 checks).
 
@@ -10660,7 +10668,7 @@ still two surfaces and no extra nodes per house:
   `two_storey` (colonial, Victorian). One per world:
   `BuildingStyleLayer.street_style` (saved in the building-styles file),
   `TerrainLoader.get_street_style / set_street_style` (rebuilds the merged mesh,
-  part of its signature), Terrain options → House style, Building Builder →
+  part of its signature), Terrain options → House style, House designer →
   Style (per house, `style["street_style"]`) + "Use for every house here".
   OSM material / colour / roof:shape and the house's own style keys win.
 - Gates: `building_builder_selftest` (275; `_test_street_variety`: a 60-house
@@ -15571,7 +15579,7 @@ movement/quiet/workshop_social, with `COLORS`/`ICONS` for markers) +
 `SpaceRegistry` (per-map `user://maps/npc_spaces_*.json`; targets = prop id /
 `building_tag` / area polygon [v2-reserved]; runtime occupancy never
 persisted). Tag via the prop edit drawer ("Space:" OptionButton + capacity) or
-Building Builder's "NPC space" row — registry only, NEVER BuildingStyleLayer
+the House designer's People row — registry only, NEVER BuildingStyleLayer
 (styling de-merges the building). `TerrainLoader.npc_spaces` owns it on
 generated maps; `NpcPopulationBridge` falls back to a scene-keyed registry on
 built-in maps. **Agents:** `NpcAgent` (pure RefCounted FSM
@@ -21930,7 +21938,7 @@ editor), first version = Earthships + houses with basements.
       roof off per preset.
 - **Basements** (`BasementBuilder`, building spec key `basement` {depth_m,
   wall_t, entry areaway | walkout | none, edge, door_at}): foundation walls with
-  a door, a slab; Building Builder → Basement section.
+  a door, a slab; the House designer's Massing/Basement rows.
   ⚠ `PlacedPropRuntime.model_extras` never passed `building_spec`, so EVERY
   placed parametric building drew the default cottage (and no basement had
   walls or a floor to stand on); fixed here, the ghost too.

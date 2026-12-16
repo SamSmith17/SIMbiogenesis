@@ -1202,6 +1202,8 @@ func _draw_dims(pl: Dictionary) -> void:
 	for r: Dictionary in _rooms:
 		var cen: Vector2 = r["centroid"]
 		for wid: String in r["walls"]:
+			if not (pl["walls"] as Dictionary).has(wid):
+				continue
 			var w: Dictionary = pl["walls"][wid]
 			var a := HousePlan.pos(pl, str(w["a"]))
 			var b := HousePlan.pos(pl, str(w["b"]))
