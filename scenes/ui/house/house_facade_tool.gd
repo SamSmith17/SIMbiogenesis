@@ -22,7 +22,7 @@ extends RefCounted
 ##   undo()                  take the last step back (a cancelled drag)
 ##   say(text)
 
-const PLAN_TOOLS := ["porch", "steps", "column", "light"]
+const PLAN_TOOLS := ["column", "light"]   ## a planned house has porch and steps as plan objects (Outside tool)
 
 var _host: Dictionary = {}
 var _armed := ""

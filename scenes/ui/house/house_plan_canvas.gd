@@ -32,8 +32,10 @@ signal furn_pick_changed(pick: String)
 signal service_place(kind: String, p: Vector2)
 signal service_picked(fid: String, p: Vector2)
 signal service_remove(fid: String)
+signal roof_commit(pieces: Array, sel_id: String, msg: String)
+signal roof_selected(id: String)
 
-const TOOLS := ["select", "wall", "room", "door", "window", "opening", "name", "measure", "delete", "void", "stair", "furnish", "services"]
+const TOOLS := ["select", "wall", "room", "door", "window", "opening", "name", "measure", "delete", "void", "stair", "furnish", "services", "roof", "outside"]
 const ZOOM_MIN := 8.0
 const ZOOM_MAX := 400.0
 const CLICK_PX := 4.0
@@ -210,6 +212,10 @@ func tool_hint() -> String:
 			return "Pick a piece on the right, click to put it down · R turns it · drag a piece to move it · Delete removes it"
 		"services":
 			return "Pick a fixture on the right and click a wall (a light or drain: a spot on the floor) · Circuit: click a panel, then what it feeds, then Enter · Pipe / Duct: click two fixtures"
+		"roof":
+			return roof_hint()
+		"outside":
+			return outside_hint()
 	return ""
 
 
@@ -230,6 +236,10 @@ func fit() -> void:
 			for q: Vector2 in poly:
 				lo = Vector2(minf(lo.x, q.x), minf(lo.y, q.y))
 				hi = Vector2(maxf(hi.x, q.x), maxf(hi.y, q.y))
+	for oo: Dictionary in HouseOutdoor.list(doc):
+		for q: Vector2 in HouseOutdoor.poly_of(oo):
+			lo = Vector2(minf(lo.x, q.x), minf(lo.y, q.y))
+			hi = Vector2(maxf(hi.x, q.x), maxf(hi.y, q.y))
 	if lo.x == INF:
 		zoom = 50.0
 		pan = size * 0.5 - Vector2(3, 2) * zoom
@@ -261,7 +271,7 @@ func typed() -> String:
 
 
 func draft_active() -> bool:
-	return _chain != null or _room_a != null or _meas_a != null or _void_a != null or not _drag.is_empty()
+	return _chain != null or _room_a != null or _meas_a != null or _void_a != null or not _drag.is_empty() or not _out_drag.is_empty()
 
 
 func chain_from() -> Variant:
@@ -284,6 +294,12 @@ func cancel_draft() -> void:
 		_rev += 1
 		edit_cancelled.emit()
 		changed.emit()
+	if not _out_drag.is_empty() and _edit_open and _out_drag.has("base"):
+		_restore(_out_drag["base"])
+		_rev += 1
+		edit_cancelled.emit()
+		changed.emit()
+	_out_drag = {}
 	_drag = {}
 	_chain = null
 	_room_a = null
@@ -456,6 +472,10 @@ func _on_press(mb: InputEventMouseButton) -> void:
 			_furnish_press(p)
 		"services":
 			_services_press(p)
+		"roof":
+			_roof_press(p, mods)
+		"outside":
+			_out_press(p, mods)
 		"stair":
 			if si > HouseDoc.count(doc) - 2:
 				status.emit("Add a storey above first: a stair goes up to the next one")
@@ -491,6 +511,10 @@ func _on_motion(mm: InputEventMouseMotion) -> void:
 		queue_redraw()
 		return
 	match tool:
+		"roof":
+			_roof_motion(p, mods, left)
+		"outside":
+			_out_motion(p, mods, left)
 		"select":
 			if not _drag.is_empty() and left:
 				_drag_motion(mm, p, mods)
@@ -569,6 +593,10 @@ func _on_release(mb: InputEventMouseButton) -> void:
 	if _pan_mode and _press_btn == MOUSE_BUTTON_LEFT:
 		_pan_mode = false
 	match tool:
+		"roof":
+			_roof_release(p)
+		"outside":
+			_out_release(p, mods)
 		"furnish":
 			_furnish_release(p)
 		"select":
@@ -722,6 +750,33 @@ func handle_key(k: InputEventKey) -> bool:
 			queue_redraw()
 			service_picked.emit("", Vector2.INF)
 			return true
+	if tool == "outside" and not k.ctrl_pressed:
+		if k.keycode == KEY_ESCAPE and (not _out_drag.is_empty() or outside_sub != "edit" or outside_sel != ""):
+			if not _out_drag.is_empty():
+				cancel_draft()
+			elif outside_sub != "edit":
+				set_outside_sub("edit")
+			else:
+				select_outside("")
+			queue_redraw()
+			return true
+		if (k.keycode == KEY_DELETE or k.keycode == KEY_BACKSPACE) and outside_sel != "":
+			outside_delete_selected()
+			return true
+	if tool == "roof" and not k.ctrl_pressed:
+		if k.keycode == KEY_ESCAPE and (not _roof_drag.is_empty() or roof_sub != "edit" or roof_sel != ""):
+			if not _roof_drag.is_empty():
+				_roof_drag = {}
+			elif roof_sub != "edit":
+				set_roof_sub("edit")
+			else:
+				roof_sel = ""
+				roof_selected.emit("")
+			queue_redraw()
+			return true
+		if (k.keycode == KEY_DELETE or k.keycode == KEY_BACKSPACE) and roof_sel != "":
+			roof_delete()
+			return true
 	if tool == "furnish" and not k.ctrl_pressed:
 		if k.keycode == KEY_R:
 			furnish_turn(-90.0 if k.shift_pressed else 90.0)
@@ -874,6 +929,11 @@ func _draw() -> void:
 	_draw_voids()
 	_draw_walls(pl)
 	_draw_openings(pl)
+	_draw_outdoor()
+	if tool == "roof":
+		_draw_roof()
+		_draw_scale_bar()
+		return
 	_draw_stairs()
 	_draw_furniture()
 	_draw_services()
@@ -1640,3 +1700,471 @@ func _furn_shape(c: Vector2, size: Vector2, yaw: float, back: Vector2, warn: boo
 		_dashed(to_screen(mid - along), to_screen(mid + along), COL_TEXT)
 	if label != "" and zoom >= 22.0:
 		_text(to_screen(c), label, COL_TEXT, 11, true, true)
+
+
+# --- the roof tool (F-057 phase 3) ----------------------------------------------------
+
+var roof_source: Callable = Callable()   ## returns the house's roof pieces (the modal's spec)
+var roof_sel := ""                       ## the selected piece
+var roof_sub := "edit"                   ## "edit" | "dormer"
+var _roof_drag: Dictionary = {}          ## {kind, id, base, start, work, moved}
+var _roof_hover: Dictionary = {}
+var roof_marks: Array = []               ## what the roof plan drew last (for checks): [{kind, id, at}]
+
+const COL_RIDGE := Color(1.0, 0.8, 0.3)
+const COL_HIP := Color(1.0, 0.58, 0.25)
+const COL_VALLEY := Color(0.45, 0.72, 1.0)
+const COL_ROOF_EDGE := Color(0.7, 0.74, 0.82)
+const ROOF_HANDLE_PX := 6.0
+
+
+func roof_hint() -> String:
+	if roof_sub == "dormer":
+		return "Click on a roof slope to put a dormer there · Esc goes back to editing"
+	if _roof_list().is_empty():
+		return "This house has one ridge over everything · Fit to the wings on the right splits it by wing"
+	return "Drag a ridge end, the ridge or an eave line · click a slope to select its piece · Shift: no snapping · Delete removes a piece"
+
+
+func set_roof_sub(sub: String) -> void:
+	roof_sub = sub if sub == "dormer" else "edit"
+	_roof_drag = {}
+	status.emit(roof_hint())
+	queue_redraw()
+
+
+func _roof_list() -> Array:
+	if roof_source.is_valid():
+		var v: Variant = roof_source.call()
+		if v is Array:
+			return v
+	return []
+
+
+func _roof_eaves() -> Dictionary:
+	return HouseRoofEdit.eaves_for(doc)
+
+
+## The pieces on screen: the drag's working copy while one runs.
+func _roof_shown() -> Array:
+	if not _roof_drag.is_empty() and _roof_drag.has("work"):
+		return _roof_drag["work"]
+	return _roof_list()
+
+
+func roof_select(id: String) -> void:
+	if roof_sel == id:
+		return
+	roof_sel = id
+	roof_selected.emit(id)
+	queue_redraw()
+
+
+func roof_delete() -> void:
+	if roof_sel == "":
+		return
+	var out := HouseRoofEdit.remove(_roof_list(), roof_sel)
+	roof_sel = ""
+	roof_selected.emit("")
+	roof_commit.emit(out, "", "Piece removed")
+
+
+func _roof_press(p: Vector2, mods: Dictionary) -> void:
+	var pieces := _roof_list()
+	if roof_sub == "dormer":
+		var r := HouseRoofEdit.add_dormer(pieces, p, {"wall_top": HouseDoc.wall_top_m(doc), "eaves": _roof_eaves()})
+		if bool(r["ok"]):
+			roof_sub = "edit"
+			roof_commit.emit(r["pieces"], str(r["id"]), "Dormer added")
+		else:
+			status.emit(str(r["error"]))
+		return
+	var pk := HouseRoofEdit.pick(pieces, p, _tol())
+	if pk.is_empty():
+		roof_select("")
+		_pan_mode = true
+		_press_btn = MOUSE_BUTTON_LEFT
+		return
+	roof_select(str(pk["id"]))
+	var kind := str(pk["kind"])
+	if kind != "piece":
+		_roof_drag = {"kind": kind, "id": str(pk["id"]), "base": pieces.duplicate(true), "start": p, "moved": false}
+
+
+func _roof_motion(p: Vector2, mods: Dictionary, left: bool) -> void:
+	if _roof_drag.is_empty() or not left:
+		_roof_hover = HouseRoofEdit.pick(_roof_list(), p, _tol()) if roof_sub == "edit" else {}
+		return
+	var base: Array = _roof_drag["base"]
+	var id := str(_roof_drag["id"])
+	var pc := HouseRoofEdit.get_piece(base, id)
+	if pc.is_empty():
+		return
+	var nopts := bool(mods.get("shift", false))
+	var e := HouseRoofEdit._ends(pc)
+	var a: Vector2 = e[0]
+	var b: Vector2 = e[1]
+	var d := (b - a).normalized() if a.distance_to(b) > 1e-9 else Vector2(1, 0)
+	var n := Vector2(-d.y, d.x)
+	var start: Vector2 = _roof_drag["start"]
+	var work: Array = base
+	match str(_roof_drag["kind"]):
+		"ridge_a", "ridge_b":
+			var which := "a" if str(_roof_drag["kind"]) == "ridge_a" else "b"
+			var o := b if which == "a" else a
+			var sn := HouseRoofEdit.snap(doc, base, p, {"tol": _tol(), "skip_id": id, "shift": nopts,
+				"axis": {"o": o, "d": d}})
+			_snap = {"p": sn["p"], "kind": sn["kind"]}
+			work = HouseRoofEdit.move_ridge_end(base, id, which, sn["p"], true)
+		"ridge":
+			var dl := (p - start).dot(n)
+			if not nopts:
+				dl = snappedf(dl, 0.05)
+			work = HouseRoofEdit.move_ridge(base, id, dl)
+		"eave_l", "eave_r":
+			var sgn := 1.0 if str(_roof_drag["kind"]) == "eave_l" else -1.0
+			var de := (p - start).dot(n) * sgn
+			if not nopts:
+				de = snappedf(de, 0.05)
+			work = HouseRoofEdit.move_eave(base, id, "l" if sgn > 0.0 else "r", de)
+	_roof_drag["work"] = work
+	_roof_drag["moved"] = (p - start).length() > 0.02
+	queue_redraw()
+
+
+func _roof_release(_p: Vector2) -> void:
+	if _pan_mode:
+		_pan_mode = false
+	if _roof_drag.is_empty():
+		return
+	var d := _roof_drag
+	_roof_drag = {}
+	_snap = {}
+	if bool(d.get("moved", false)) and d.has("work"):
+		roof_commit.emit(d["work"], str(d["id"]), "Roof edited")
+	queue_redraw()
+
+
+func _draw_roof() -> void:
+	roof_marks = []
+	draw_rect(Rect2(Vector2.ZERO, size), Color(COL_BG.r, COL_BG.g, COL_BG.b, 0.62))
+	var pieces := _roof_shown()
+	if pieces.is_empty():
+		var msg := "One ridge over the whole house"
+		draw_string(_font, Vector2(14, 28), I18n.t(msg), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, COL_TEXT_S)
+		return
+	var m := RoofPieces.model(RoofPieces.normalize(pieces), _roof_eaves(), 0.0)
+	for sg: Dictionary in RoofPieces.crease_segments(m):
+		var col := COL_ROOF_EDGE
+		var w := 1.5
+		match str(sg["kind"]):
+			"ridge":
+				col = COL_RIDGE
+				w = 2.5
+			"hip":
+				col = COL_HIP
+				w = 2.0
+			"valley":
+				col = COL_VALLEY
+				w = 2.0
+		var on_sel := roof_sel != "" and str(sg.get("piece", "")) == roof_sel
+		if on_sel:
+			w += 1.5
+		draw_line(to_screen(sg["a"]), to_screen(sg["b"]), col if on_sel or roof_sel == "" else col.darkened(0.35), w, true)
+	for pc: Dictionary in RoofPieces.normalize(pieces):
+		var id := str(pc["id"])
+		var e := HouseRoofEdit._ends(pc)
+		var sel := id == roof_sel
+		var hot := not _roof_hover.is_empty() and str(_roof_hover.get("id", "")) == id
+		var col := COL_SEL if sel else (COL_HOVER if hot else COL_RIDGE.darkened(0.2))
+		var a := to_screen(e[0])
+		var b := to_screen(e[1])
+		draw_circle(a, ROOF_HANDLE_PX, col)
+		draw_circle(b, ROOF_HANDLE_PX, col)
+		draw_circle(a, ROOF_HANDLE_PX, COL_WALL_EDGE, false, 1.5)
+		draw_circle(b, ROOF_HANDLE_PX, COL_WALL_EDGE, false, 1.5)
+		var mid := (a + b) * 0.5
+		draw_rect(Rect2(mid - Vector2(ROOF_HANDLE_PX, ROOF_HANDLE_PX), Vector2.ONE * ROOF_HANDLE_PX * 2.0), col)
+		roof_marks.append({"kind": "ridge_a", "id": id, "at": a})
+		roof_marks.append({"kind": "ridge_b", "id": id, "at": b})
+		roof_marks.append({"kind": "ridge", "id": id, "at": mid})
+		for side in ["l", "r"]:
+			var ln := HouseRoofEdit.eave_line(pc, side)
+			var ma := to_screen(((ln[0] as Vector2) + (ln[1] as Vector2)) * 0.5)
+			var dir := (to_screen(ln[1]) - to_screen(ln[0]))
+			dir = dir.normalized() * minf(HouseRoofEdit.BAR_HALF_M * zoom, 40.0) if dir.length() > 1.0 else Vector2(10, 0)
+			draw_line(ma - dir, ma + dir, col, 4.0, true)
+			roof_marks.append({"kind": "eave_" + side, "id": id, "at": ma})
+		if sel or zoom >= LABEL_MIN_ZOOM:
+			var eaves := _roof_eaves()
+			var txt := "%s  %s" % [id, HousePlanEdit.format_length(HouseRoofEdit.ridge_height(pc, eaves) - float(eaves.get(int(pc.get("storey", -1)), eaves[-1])))]
+			draw_string(_font, mid + Vector2(10, -10), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, COL_TEXT if sel else COL_TEXT_S)
+	if not _snap.is_empty() and not _roof_drag.is_empty() and _snap.has("p"):
+		var q := to_screen(_snap["p"])
+		draw_circle(q, 8.0, COL_OK, false, 2.0)
+
+
+# --- the Outside tool (F-057 phase 4) --------------------------------------------------
+## Decks, porches and pergolas (HouseOutdoor), drawn on the ground storey. The
+## doc is edited through HouseOutdoor on a copy that is restored every motion,
+## and committed on release: one undo step each.
+
+signal outside_selected(id: String)
+
+var outside_sub := "edit"               ## edit | deck | porch | pergola | stair | rail
+var outside_sel := ""                    ## the selected object's id
+var outside_sel_stair := ""
+var outside_spec: Dictionary = {}        ## the house spec (the floor step); the modal keeps it current
+var outside_opts: Dictionary = {}        ## keys the next object starts with (top_m, h_m, board, ...)
+var _out_drag: Dictionary = {}
+
+const COL_DECK := Color(0.72, 0.58, 0.40)
+const COL_PORCH := Color(0.82, 0.55, 0.38)
+const COL_PERGOLA := Color(0.55, 0.78, 0.45)
+const COL_RAIL := Color(0.95, 0.95, 0.92)
+
+
+func outside_hint() -> String:
+	match outside_sub:
+		"deck", "porch", "pergola":
+			return "Drag out the %s (it sticks to the house wall) · Esc goes back to editing" % outside_sub
+		"stair":
+			return "Click an edge of a deck or porch to put a stair there"
+		"rail":
+			return "Click an edge to put a rail on it or take it away"
+	return "Click to select · drag a corner, an edge or the whole thing · Delete removes it"
+
+
+func set_outside_sub(sub: String) -> void:
+	outside_sub = sub if ["edit", "deck", "porch", "pergola", "stair", "rail"].has(sub) else "edit"
+	cancel_draft()
+	status.emit(outside_hint())
+	queue_redraw()
+
+
+func _out_fs() -> float:
+	return HouseOutdoor.floor_step(outside_spec) if not outside_spec.is_empty() else 0.35
+
+
+func _out_snap(p: Vector2, mods: Dictionary) -> Vector2:
+	return HousePlanEdit.snap(plan(), p, null, _snap_opts(mods, {"grid": 0.1}))["p"]
+
+
+func select_outside(id: String, sid: String = "") -> void:
+	outside_sel = id
+	outside_sel_stair = sid
+	outside_selected.emit(id)
+	queue_redraw()
+
+
+## The nearest edge of any object within reach of p that is off the house: {id, i, at}.
+func _out_edge_at(p: Vector2) -> Dictionary:
+	var best := {}
+	var bd := _tol() * 1.5
+	for o: Dictionary in HouseOutdoor.list(doc):
+		var poly := HouseOutdoor.poly_of(o)
+		for i in poly.size():
+			if HouseOutdoor.touches_house(doc, o, i):
+				continue
+			var f := HouseOutdoor.edge_frame(o, i)
+			var c := Geometry2D.get_closest_point_to_segment(p, f["p0"], f["p1"])
+			var d := p.distance_to(c)
+			if d < bd:
+				bd = d
+				best = {"id": str(o["id"]), "i": i, "at": ((c - (f["p0"] as Vector2)).dot(f["dir"] as Vector2))}
+	return best
+
+
+func _out_press(p: Vector2, mods: Dictionary) -> void:
+	if si != 0:
+		status.emit("Decks and porches stand on the ground storey")
+		return
+	match outside_sub:
+		"deck", "porch", "pergola":
+			var s := _out_snap(p, mods)
+			_out_drag = {"mode": "draw", "a": s, "b": s, "moved": false}
+		"stair":
+			var e := _out_edge_at(p)
+			if e.is_empty():
+				status.emit("Click an edge of a deck or porch that is away from the house")
+				return
+			_begin_edit()
+			var sid := HouseOutdoor.add_stair(doc, str(e["id"]), int(e["i"]), snappedf(float(e["at"]), 0.05))
+			_end_edit()
+			if sid == "":
+				status.emit("There is no room for a stair there")
+				return
+			select_outside(str(e["id"]), sid)
+			_done()
+		"rail":
+			var e2 := _out_edge_at(p)
+			if e2.is_empty():
+				return
+			var o := HouseOutdoor.find(doc, str(e2["id"]))
+			if str(o.get("kind", "")) == "pergola":
+				status.emit("A pergola has no rail")
+				return
+			_begin_edit()
+			var rails := HouseOutdoor.rails_of(doc, _out_fs(), o)
+			rails[int(e2["i"])] = not bool(rails[int(e2["i"])])
+			o["rails"] = rails
+			_end_edit()
+			select_outside(str(e2["id"]))
+			_done()
+		_:
+			var pk := HouseOutdoor.pick(doc, p, _tol(), outside_spec)
+			if pk.is_empty():
+				select_outside("")
+				_pan_mode = true
+				_press_btn = MOUSE_BUTTON_LEFT
+				return
+			select_outside(str(pk["id"]), str(pk.get("sid", "")))
+			if ["vertex", "edge", "body"].has(str(pk["part"])):
+				_out_drag = {"mode": str(pk["part"]), "id": str(pk["id"]), "i": int(pk.get("i", 0)),
+					"base": doc.duplicate(true), "from": p, "moved": false}
+
+
+func _out_motion(p: Vector2, mods: Dictionary, left: bool) -> void:
+	if _out_drag.is_empty():
+		_hover = HouseOutdoor.pick(doc, p, _tol(), outside_spec) if outside_sub == "edit" else {}
+		return
+	if str(_out_drag["mode"]) == "draw":
+		_out_drag["b"] = _out_snap(p, mods)
+		if _mouse.distance_to(_press_s) >= CLICK_PX:
+			_out_drag["moved"] = true
+		return
+	if not left:
+		return
+	if not bool(_out_drag["moved"]):
+		if _mouse.distance_to(_press_s) < CLICK_PX:
+			return
+		_out_drag["moved"] = true
+		_begin_edit()
+	_restore(_out_drag["base"])
+	var id := str(_out_drag["id"])
+	var from: Vector2 = _out_drag["from"]
+	match str(_out_drag["mode"]):
+		"vertex":
+			var to := HouseOutdoor.snap_poly(doc, PackedVector2Array([_out_snap(p, mods)]))[0]
+			HouseOutdoor.move_vertex(doc, id, int(_out_drag["i"]), to)
+		"edge":
+			var f := HouseOutdoor.edge_frame(HouseOutdoor.find(doc, id), int(_out_drag["i"]))
+			if not f.is_empty():
+				var across := snappedf((p - from).dot(f["out"] as Vector2), 0.05)
+				HouseOutdoor.move_edge(doc, id, int(_out_drag["i"]), across)
+		"body":
+			var dl := p - from
+			HouseOutdoor.move(doc, id, Vector2(snappedf(dl.x, 0.05), snappedf(dl.y, 0.05)))
+	_rev += 1
+	changed.emit()
+
+
+func _out_release(p: Vector2, mods: Dictionary) -> void:
+	if _out_drag.is_empty():
+		return
+	var d := _out_drag
+	_out_drag = {}
+	if str(d["mode"]) == "draw":
+		var a: Vector2 = d["a"]
+		var b := _out_snap(p, mods)
+		if not bool(d["moved"]) or absf(a.x - b.x) < 0.3 or absf(a.y - b.y) < 0.3:
+			status.emit("Drag out a rectangle at least 30 cm each way")
+			return
+		_begin_edit()
+		var poly := HouseOutdoor.snap_poly(doc, HouseOutdoor.rect(a, b))
+		var opts := outside_opts.duplicate(true)
+		if outside_sub == "pergola":
+			opts.erase("top_m")
+		var id := HouseOutdoor.add(doc, outside_sub, poly, opts)
+		_end_edit()
+		if id == "":
+			edit_cancelled.emit()
+			status.emit("That does not fit: too small, or inside the house")
+			return
+		select_outside(id)
+		_done()
+		return
+	if bool(d["moved"]):
+		_end_edit()
+		_done()
+
+
+func outside_delete_selected() -> bool:
+	if outside_sel == "":
+		return false
+	_begin_edit()
+	var ok := false
+	if outside_sel_stair != "":
+		ok = HouseOutdoor.remove_stair(doc, outside_sel, outside_sel_stair)
+		outside_sel_stair = ""
+	else:
+		ok = HouseOutdoor.remove(doc, outside_sel)
+		outside_sel = ""
+	_end_edit()
+	if not ok:
+		edit_cancelled.emit()
+		return false
+	outside_selected.emit(outside_sel)
+	_done()
+	return true
+
+
+func _out_poly_screen(poly: PackedVector2Array) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for q in poly:
+		out.append(to_screen(q))
+	return out
+
+
+## The objects on the plan (ground storey) and, with the tool up, the draw ghost.
+func _draw_outdoor() -> void:
+	if si != 0:
+		return
+	var fs := _out_fs()
+	for o: Dictionary in HouseOutdoor.list(doc):
+		var poly := HouseGeo.ccw(HouseOutdoor.poly_of(o))
+		if poly.size() < 3:
+			continue
+		var sp := _out_poly_screen(poly)
+		var kind := str(o["kind"])
+		var base := COL_PERGOLA if kind == "pergola" else (COL_PORCH if kind == "porch" else COL_DECK)
+		var picked := str(o["id"]) == outside_sel
+		if kind != "pergola":
+			draw_colored_polygon(sp, Color(base.r, base.g, base.b, 0.55))
+		else:
+			draw_colored_polygon(sp, Color(base.r, base.g, base.b, 0.12))
+		var closed := sp.duplicate()
+		closed.append(sp[0])
+		draw_polyline(closed, COL_SEL if picked else base, 2.0 if picked else 1.5, true)
+		if kind == "pergola":
+			for r: Array in HouseOutdoor.rafters(o):
+				draw_line(to_screen(r[0]), to_screen(r[1]), Color(base.r, base.g, base.b, 0.45), 1.0)
+		elif kind == "deck" or kind == "porch":
+			for r: Array in HouseOutdoor.rail_runs(doc, fs, o):
+				draw_line(to_screen(r[0]), to_screen(r[1]), COL_RAIL, 3.0)
+		for s: Variant in o.get("stairs", []):
+			var sol := HouseOutdoor.stair_solved_fs(doc, fs, str(o["id"]), str((s as Dictionary)["id"]))
+			var sel_s := picked and str((s as Dictionary)["id"]) == outside_sel_stair
+			for fpoly: PackedVector2Array in sol.get("footprint", []):
+				var fp2 := _out_poly_screen(fpoly)
+				draw_colored_polygon(fp2, Color(COL_STAIR.r, COL_STAIR.g, COL_STAIR.b, 0.8))
+				var cl := fp2.duplicate()
+				cl.append(fp2[0])
+				draw_polyline(cl, COL_SEL if sel_s else COL_WALL_EDGE, 1.5, true)
+		if zoom >= LABEL_MIN_ZOOM:
+			var bb := HouseGeo.bounds(poly)
+			var label := "%s  %s x %s" % [kind.capitalize(), HousePlanEdit.format_length(bb.size.x), HousePlanEdit.format_length(bb.size.y)]
+			draw_string(_font, to_screen(bb.get_center()) - Vector2(40, -4), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, COL_TEXT)
+		if picked and tool == "outside":
+			for q in sp:
+				draw_rect(Rect2(q - Vector2(4, 4), Vector2(8, 8)), COL_SEL)
+	if tool == "outside" and not _out_drag.is_empty() and str(_out_drag["mode"]) == "draw":
+		var r := HouseOutdoor.snap_poly(doc, HouseOutdoor.rect(_out_drag["a"], _out_drag["b"]))
+		var gs := _out_poly_screen(r)
+		draw_colored_polygon(gs, Color(COL_SEL.r, COL_SEL.g, COL_SEL.b, 0.25))
+		var gc := gs.duplicate()
+		gc.append(gs[0])
+		draw_polyline(gc, COL_SEL, 1.5, true)
+		var bb2 := HouseGeo.bounds(r)
+		draw_string(_font, _mouse + Vector2(14, -10), "%s x %s" % [HousePlanEdit.format_length(bb2.size.x),
+			HousePlanEdit.format_length(bb2.size.y)], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, COL_TEXT)

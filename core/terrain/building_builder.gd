@@ -1126,7 +1126,10 @@ static func build_single_building(d: Dictionary, style: Dictionary,
 	# Facade elements (doors/windows) ride on a third surface with their own
 	# flat-color material — only styled buildings pay for it.
 	var has_facade := false
-	if not elements.is_empty():
+	var dormer_wins: Array = []
+	if str(params["roof"].get("shape", "")) == "pieces":
+		dormer_wins = _dormer_windows(params["roof"], poly, base_y, height_m)
+	if not elements.is_empty() or not dormer_wins.is_empty():
 		var selected := int(TerrainBuilder.dict_float(style, "selected_element", -1.0))
 		var st_fac := SurfaceTool.new()
 		st_fac.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -1135,6 +1138,9 @@ static func build_single_building(d: Dictionary, style: Dictionary,
 				if _append_facade_element(st_fac, poly, base_y,
 						height_m, elements[e_i], e_i == selected):
 					has_facade = true
+		if not dormer_wins.is_empty():
+			_append_dormer_windows(st_fac, dormer_wins)
+			has_facade = true
 		if has_facade:
 			mesh = st_fac.commit(mesh)
 	var st_trim := SurfaceTool.new()
@@ -1387,6 +1393,36 @@ static func _append_facade_element(st: SurfaceTool, poly: PackedVector2Array,
 	return true
 
 
+## The proud windows of a roof's dormers.
+static func _dormer_windows(roof: Dictionary, poly: PackedVector2Array, base_y: float,
+		height_m: float) -> Array:
+	if not roof.get("pieces") is Array:
+		return []
+	var wall_h := _wall_height_m(height_m, roof, poly)
+	var m := RoofPieces.model(roof["pieces"], {-1: base_y + wall_h}, base_y)
+	return RoofPieces.dormer_geometry(m)["windows"]
+
+
+static func _append_dormer_windows(st: SurfaceTool, windows: Array) -> void:
+	for w: Dictionary in windows:
+		var p: Vector2 = w["p"]
+		var dir: Vector2 = w["dir"]
+		var out: Vector2 = w["out"]
+		var nrm := Vector3(out.x, 0.0, out.y)
+		var u0 := float(w["u0"])
+		var u1 := float(w["u1"])
+		var y0 := float(w["y0"])
+		var y1 := float(w["y1"])
+		var fw := FACADE_FRAME_W_M
+		var frame_col := Color(0.9, 0.9, 0.88)
+		_facade_quad(st, p, dir, out, u0, u1, y0, y1, FACADE_PROUD_M, WINDOW_COLOR, nrm)
+		_facade_quad(st, p, dir, out, u0 - fw, u1 + fw, y1, y1 + fw, FACADE_FRAME_PROUD_M, frame_col, nrm)
+		_facade_quad(st, p, dir, out, u0 - fw, u1 + fw, y0 - fw, y0, FACADE_FRAME_PROUD_M, frame_col, nrm)
+		_facade_quad(st, p, dir, out, u0 - fw, u0, y0, y1, FACADE_FRAME_PROUD_M, frame_col, nrm)
+		_facade_quad(st, p, dir, out, u1, u1 + fw, y0, y1, FACADE_FRAME_PROUD_M, frame_col, nrm)
+		_facade_quad(st, p, dir, out, -0.02, 0.02, y0, y1, 0.05, frame_col, nrm)
+
+
 static func _facade_quad(st: SurfaceTool, p_i: Vector2, dir: Vector2, out: Vector2,
 		u0: float, u1: float, y0: float, y1: float, proud: float,
 		col: Color, nrm: Vector3) -> void:
@@ -1538,6 +1574,8 @@ static func _append_footprint(st_walls: SurfaceTool, st_roof: SurfaceTool,
 		_emit_pitched_roof(pitched_roof, roof_poly, roof_tris, frame)
 		if frame.has("model"):
 			_mark_membrane(pitched_roof, frame["model"])
+			_mark_materials(pitched_roof, frame["model"], float(BuildingStylePacks.ROOF_MAT_ALPHA.get(
+				str(look.get("roof_material", "shingle")), 1.0)))
 		if frame.has("ext") or bool(frame.get("fascia", false)):
 			_emit_fascia(pitched_roof, roof_poly, frame)
 		if bool(look.get("chimney", false)):
@@ -1548,6 +1586,8 @@ static func _append_footprint(st_walls: SurfaceTool, st_roof: SurfaceTool,
 		else:
 			roof_faces.append_array(pitched_roof)
 			_emit_pitched_walls(wall_faces, poly, frame, skirt_y, base_y, openings)
+			if frame.has("model"):
+				_emit_dormer_walls(wall_faces, frame["model"], base_y)
 	if used_flat:
 		_emit_flat_walls_roof(wall_faces, roof_faces, poly, tri_indices,
 			skirt_y, top_y, base_y, openings)
@@ -1607,7 +1647,14 @@ static func _append_footprint(st_walls: SurfaceTool, st_roof: SurfaceTool,
 		var uvs := _roof_face_uvs(a, b, c, nrm)
 		var rc := roof_col
 		if (f as Array).size() > 3:
-			rc = membrane_col if str(f[3]) == "membrane" else fascia_col
+			var tag := str(f[3])
+			if tag == "membrane":
+				rc = membrane_col
+			elif tag.begins_with("mat:"):
+				rc = roof_col
+				rc.a = float(tag.substr(4))
+			else:
+				rc = fascia_col
 		for k in 3:
 			st_roof.set_normal(nrm)
 			st_roof.set_color(rc)
@@ -1856,6 +1903,49 @@ static func _mark_membrane(faces: Array, model: Dictionary) -> void:
 		var c := Vector2(f[0].x + f[1].x + f[2].x, f[0].z + f[1].z + f[2].z) / 3.0
 		if not RoofPieces.is_covered(model, c):
 			(f as Array).append("membrane")
+
+
+## A piece with a material of its own (building_spec.roof_pieces[i].material)
+## gets that material's COLOR.a on the faces it shows; a piece that matches the
+## house, or has none, is left as it was.
+static func _mark_materials(faces: Array, model: Dictionary, house_alpha: float) -> void:
+	var alphas := {}
+	for pm: Dictionary in model["pieces"]:
+		var mat := str(pm.get("material", ""))
+		if mat != "" and BuildingStylePacks.ROOF_MAT_ALPHA.has(mat):
+			var al := float(BuildingStylePacks.ROOF_MAT_ALPHA[mat])
+			if absf(al - house_alpha) > 0.001:
+				alphas[str(pm["id"])] = al
+	if alphas.is_empty():
+		return
+	for f in faces:
+		if (f as Array).size() > 3:
+			continue
+		var c := Vector2(f[0].x + f[1].x + f[2].x, f[0].z + f[1].z + f[2].z) / 3.0
+		var id := RoofPieces.piece_at(model, c)
+		if alphas.has(id):
+			(f as Array).append("mat:%.3f" % float(alphas[id]))
+
+
+## Dormer front walls and cheeks (RoofPieces.dormer_geometry) as wall faces,
+## standing on the host roof. Length 0: the wall shader paints no windows on
+## them; the proud window is a facade element.
+static func _emit_dormer_walls(wall_faces: Array, model: Dictionary, base_y: float) -> void:
+	var geo := RoofPieces.dormer_geometry(model)
+	for f: Dictionary in geo["faces"]:
+		var t: Array = f["tri"]
+		var a: Vector3 = t[0]
+		var b: Vector3 = t[1]
+		var c: Vector3 = t[2]
+		var nrm := (b - a).cross(c - a)
+		var horiz := Vector2(-nrm.z, nrm.x)
+		if horiz.length_squared() < 1e-12:
+			horiz = Vector2(1, 0)
+		horiz = horiz.normalized()
+		wall_faces.append([a, b, c,
+			Vector2(a.x * horiz.x + a.z * horiz.y, a.y - base_y),
+			Vector2(b.x * horiz.x + b.z * horiz.y, b.y - base_y),
+			Vector2(c.x * horiz.x + c.z * horiz.y, c.y - base_y)])
 
 
 ## Count roof triangles that survive the degenerate-normal filter, so the

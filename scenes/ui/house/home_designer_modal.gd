@@ -41,6 +41,8 @@ const TOOL_DEFS := [
 	["stair", "Stair", "trending-up", KEY_S, "Place a stair up to the next storey"],
 	["furnish", "Furnish", "package", KEY_U, "Put furniture and equipment in the house"],
 	["services", "Services", "zap", KEY_E, "Outlets, lights, taps and drains, and the wires and pipes between them"],
+	["roof", "Roof", "house", KEY_NONE, "Edit the roof's ridges, ends, pitches and dormers (no key: use the button)"],
+	["outside", "Outside", "trees", KEY_NONE, "Decks, porches, pergolas and their stairs and rails (no key: use the button)"],
 	["delete", "Delete", "trash-2", KEY_X, "Click a thing to delete it"],
 ]
 const ROOM_TYPES := [["", "(none)"], ["living", "Living"], ["kitchen", "Kitchen"], ["dining", "Dining"],
@@ -207,8 +209,14 @@ func open(opts: Dictionary = {}) -> void:
 	_spec_sig = 0
 	_roof_sig = 0
 	_seed_msg = ""
+	_open_pushed = false
+	_migrate_outdoor_at_open()
 	_roof_seed_at_open()
 	_canvas.doc = _doc
+	_canvas.outside_spec = _spec
+	_canvas.outside_sub = "edit"
+	_canvas.outside_sel = ""
+	_canvas.outside_sel_stair = ""
 	_canvas.si = 0
 	_canvas.sel = {}
 	_applied_sig = _doc.hash()
@@ -518,7 +526,7 @@ func _build_left() -> void:
 		b.name = "tool_%s" % str(t[0])
 		b.toggle_mode = true
 		b.button_group = group
-		b.text = "%s  (%s)" % [str(t[1]), OS.get_keycode_string(int(t[3]))]
+		b.text = "%s  (%s)" % [str(t[1]), OS.get_keycode_string(int(t[3]))] if int(t[3]) != 0 else str(t[1])
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		UiIcons.apply(b, str(t[2]), str(t[4]))
 		UITheme.style_button(b)
@@ -934,6 +942,10 @@ func _build_centre() -> void:
 			(_furn_btns[k] as Button).set_pressed_no_signal(k == pick))
 	_canvas.furnish_selected.connect(func(_u: String) -> void: _insp_dirty = true)
 	_canvas.tool_finished.connect(func() -> void: pass)
+	_canvas.roof_source = Callable(self, "_roof_pieces")
+	_canvas.roof_commit.connect(_on_roof_commit)
+	_canvas.roof_selected.connect(func(_id: String) -> void: _insp_dirty = true)
+	_canvas.outside_selected.connect(func(_id: String) -> void: _insp_dirty = true)
 	_status = Label.new()
 	_status.name = "plan_status"
 	_status.add_theme_font_size_override("font_size", UITheme.FONT_SM)
@@ -1270,6 +1282,12 @@ func _set_tool(id: String) -> void:
 	if id != "furnish":
 		_canvas.set_furn_pick("")
 		_canvas.furn_sel = ""
+	if id != "roof":
+		_canvas.roof_sub = "edit"
+	if id != "outside":
+		_canvas.outside_sub = "edit"
+		_canvas.outside_sel = ""
+		_canvas.outside_sel_stair = ""
 	if id != "services":
 		_canvas.set_svc_pick("")
 		_canvas.svc_sel = ""
@@ -1339,6 +1357,11 @@ func _rebuild_tool_opts() -> void:
 		"services":
 			_svc.palette(_opts_box)
 			_svc.refresh_marks()
+		"roof":
+			_roof_tool_rows()
+		"outside":
+			_canvas.outside_spec = _spec
+			_outside_tool_rows()
 		_:
 			_hint("")
 
@@ -1659,11 +1682,19 @@ func _restore_entry(e: Dictionary) -> void:
 const ROOF_KEYS := ["roof_pitch_deg", "roof_shape", "ridge_axis", "overhang_m", "street_style"]
 var _roof_sig := 0
 var _seed_msg := ""
+var _open_pushed := false       ## the open's one undo step (migration + roof seeding) is taken
+var _roof_same := false
 
 
 func _roof_pieces() -> Array:
 	var v: Variant = _spec.get("roof_pieces", [])
-	return v if v is Array else []
+	var out: Array = []
+	if v is Array:
+		for pc: Variant in v:
+			if pc is Dictionary and str((pc as Dictionary).get("kind", "main")) == "porch":
+				continue            # a porch's roof follows its porch (Outside tool)
+			out.append(pc)
+	return out
 
 
 ## What the roof should be while its pieces are the automatic ones:
@@ -1683,9 +1714,10 @@ func _roof_seed_at_open() -> void:
 	var want := _roof_wanted()
 	if want.is_empty():
 		return
-	_spec["roof_fit"] = "one"
-	_push_undo()
-	_spec.erase("roof_fit")
+	if not _open_pushed:         # a migration at open already took the one undo step for both
+		_spec["roof_fit"] = "one"
+		_push_undo()
+		_spec.erase("roof_fit")
 	_spec["roof_pieces"] = want
 	_roof_sig = _roof_signature()
 	_seed_msg = I18n.f("The roof now follows the wings ({n} pieces). Ctrl+Z keeps one ridge.", {"n": want.size()})
@@ -1748,6 +1780,340 @@ func _roof_fit_wings() -> void:
 	_roof_sig = _roof_signature()
 	_after_spec_change(true)
 	_say(I18n.f("The roof follows the wings ({n} pieces)", {"n": want.size()}))
+
+
+# --- the outside tool (F-057 phase 4) ------------------------------------------------
+
+const OUTSIDE_SUBS := [
+	["out_sub_edit", "Edit", "edit", "Select and drag corners, edges and the whole thing"],
+	["out_sub_deck", "Deck", "deck", "Drag out a deck (it sticks to the wall)"],
+	["out_sub_porch", "Porch", "porch", "Drag out a porch with a roof"],
+	["out_sub_pergola", "Pergola", "pergola", "Drag out a pergola in the yard"],
+	["out_sub_stair", "Stair", "stair", "Click an edge to put a stair on it"],
+	["out_sub_rail", "Rail", "rail", "Click an edge to rail it or leave it open"]]
+const BOARDS := [["wood", "Wood"], ["grey", "Weathered grey"], ["dark", "Dark stain"], ["paint", "Painted"]]
+const SHADES := [["slats", "Open slats"], ["cloth", "Shade cloth"]]
+
+
+func _outside_tool_rows() -> void:
+	var group := ButtonGroup.new()
+	for row: Array in OUTSIDE_SUBS:
+		var b := Button.new()
+		b.name = str(row[0])
+		b.text = str(row[1])
+		b.toggle_mode = true
+		b.button_group = group
+		b.tooltip_text = str(row[3])
+		UITheme.style_button(b)
+		b.focus_mode = Control.FOCUS_NONE
+		b.set_pressed_no_signal(_canvas.outside_sub == str(row[2]))
+		var sub := str(row[2])
+		b.pressed.connect(func() -> void:
+			_canvas.set_outside_sub(sub)
+			_say(_canvas.tool_hint()), CONNECT_DEFERRED)
+		_opts_box.add_child(b)
+	_hint("Drag out a deck, porch or pergola; a deck against the house stands level with the floor. Esc goes back to editing.")
+
+
+func _outdoor_sel() -> Dictionary:
+	return HouseOutdoor.find(_doc, _canvas.outside_sel) if _canvas.outside_sel != "" else {}
+
+
+func _outdoor_edit(msg: String, fn: Callable) -> void:
+	_edit_then(fn)
+	if msg != "":
+		_say(msg)
+
+
+func _insp_outside() -> void:
+	var o := _outdoor_sel()
+	if o.is_empty():
+		_hint_insp("Click a deck, porch or pergola on the plan. Drag a corner to reshape it, an edge to push it out.")
+		return
+	var id := str(o["id"])
+	var kind := str(o["kind"])
+	var fs := HouseOutdoor.floor_step(_spec)
+	_insp_box.add_child(KVRow.make("Kind", kind.capitalize()))
+	var bb := HouseGeo.bounds(HouseOutdoor.poly_of(o))
+	_insp_box.add_child(KVRow.make("Size", "%s x %s" % [HousePlanEdit.format_length(bb.size.x), HousePlanEdit.format_length(bb.size.y)]))
+	if kind != "pergola":
+		_insp_box.add_child(_len_edit("out_height", "Height over the ground", fs + float(o.get("top_m", 0.0)),
+			func(v: float) -> void:
+				_outdoor_edit("", func() -> void:
+					HouseOutdoor.set_keys(_doc, id, {"top_m": clampf(v, 0.1, fs + 1.5) - fs})),
+			"How high the boards stand over the ground. The house floor is " + HousePlanEdit.format_length(fs) + " up."))
+	if kind != "deck":
+		_insp_box.add_child(_len_edit("out_clear", "Clear height", float(o.get("h_m", 2.4)), func(v: float) -> void:
+			_outdoor_edit("", func() -> void: HouseOutdoor.set_keys(_doc, id, {"h_m": clampf(v, 1.5, 4.5)})),
+			"From the boards to the roof or the beams"))
+	if kind == "porch":
+		var rf := FormRow.check("Roof", "A roof over it", func(on: bool) -> void:
+			_outdoor_edit("", func() -> void: HouseOutdoor.set_keys(_doc, id, {"roof": on})), "", "out_roof")
+		(rf.control as CheckBox).set_pressed_no_signal(bool(o.get("roof", true)))
+		_insp_box.add_child(rf)
+		_insp_box.add_child(_num_edit("out_pitch", "Roof pitch", float(o.get("pitch_deg", 10.0)), func(v: float) -> void:
+			_outdoor_edit("", func() -> void: HouseOutdoor.set_keys(_doc, id, {"pitch_deg": clampf(v, 5.0, 45.0)})),
+			"How steeply the porch roof falls"))
+	if kind == "pergola":
+		var sh := FormRow.option("Cover", SHADES, func(v: Variant) -> void:
+			_outdoor_edit("", func() -> void: HouseOutdoor.set_keys(_doc, id, {"shade": str(v)})), "", "out_shade")
+		FormRow.select_meta(sh.control as OptionButton, str(o.get("shade", "slats")) if str(o.get("shade", "slats")) != "none" else "slats")
+		_insp_box.add_child(sh)
+		_insp_box.add_child(_len_edit("out_rafter", "Rafter spacing", float(o.get("rafter_m", 0.5)), func(v: float) -> void:
+			_outdoor_edit("", func() -> void: HouseOutdoor.set_keys(_doc, id, {"rafter_m": clampf(v, 0.2, 1.5)}))))
+	var bd := FormRow.option("Boards", BOARDS, func(v: Variant) -> void:
+		_outdoor_edit("", func() -> void: HouseOutdoor.set_keys(_doc, id, {"board": str(v)})), "", "out_board")
+	FormRow.select_meta(bd.control as OptionButton, str(o.get("board", "wood")))
+	_insp_box.add_child(bd)
+	var ps := FormRow.check("Posts", "Posts to the ground", func(on: bool) -> void:
+		_outdoor_edit("", func() -> void: HouseOutdoor.set_keys(_doc, id, {"posts": on})), "", "out_posts")
+	(ps.control as CheckBox).set_pressed_no_signal(bool(o.get("posts", true)))
+	_insp_box.add_child(ps)
+	if kind != "pergola":
+		var mode := "auto"
+		var rl: Array = o.get("rails", [])
+		if not rl.is_empty():
+			mode = "all" if not rl.has(false) else ("none" if not rl.has(true) else "custom")
+		var modes := [["auto", "By the code rule"], ["all", "Every open edge"], ["none", "None"]]
+		if mode == "custom":
+			modes.append(["custom", "As drawn"])
+		var rr := FormRow.option("Rails", modes, func(v: Variant) -> void:
+			_outdoor_edit("", func() -> void:
+				var n := HouseOutdoor.edge_count(o)
+				var arr: Array = []
+				match str(v):
+					"all":
+						for i in n:
+							arr.append(not HouseOutdoor.touches_house(_doc, o, i))
+					"none":
+						for i in n:
+							arr.append(false)
+				HouseOutdoor.set_keys(_doc, id, {"rails": arr})), "A guard is wanted where the floor stands 76 cm or more over the ground", "out_rails")
+		FormRow.select_meta(rr.control as OptionButton, mode)
+		_insp_box.add_child(rr)
+		var stairs: Array = o.get("stairs", [])
+		_insp_box.add_child(KVRow.make("Stairs", str(stairs.size())))
+		if _canvas.outside_sel_stair != "":
+			var st := HouseOutdoor.find_stair(o, _canvas.outside_sel_stair)
+			if not st.is_empty():
+				var sid := str(st["id"])
+				_insp_box.add_child(_len_edit("out_stair_w", "Stair width", float(st.get("w", 1.1)), func(v: float) -> void:
+					_outdoor_edit("", func() -> void: HouseOutdoor.set_stair_keys(_doc, id, sid, {"w": clampf(v, 0.7, 3.0)}))))
+				var ss := FormRow.option("Stair shape", [["straight", "Straight"], ["l", "Turns once (L)"], ["u", "Doubles back (U)"]], func(v: Variant) -> void:
+					_outdoor_edit("", func() -> void: HouseOutdoor.set_stair_keys(_doc, id, sid, {"shape": str(v)})), "", "out_stair_shape")
+				FormRow.select_meta(ss.control as OptionButton, str(st.get("shape", "straight")))
+				_insp_box.add_child(ss)
+		else:
+			_hint_insp("Click a stair on the plan to change it, or use the Stair tool to add one.")
+	var dl := Button.new()
+	dl.name = "out_delete"
+	dl.text = "Delete stair" if _canvas.outside_sel_stair != "" else "Delete " + kind
+	UITheme.style_button(dl)
+	UiIcons.apply(dl, "trash-2", "Take it away (Delete)")
+	dl.pressed.connect(func() -> void: _canvas.outside_delete_selected(), CONNECT_DEFERRED)
+	_insp_box.add_child(dl)
+
+
+## An older house keeps its porch and steps as wall features: on opening they
+## become plan objects (a porch with rails and a stair, or a landing and a stair).
+func _migrate_outdoor_at_open() -> void:
+	if not _has_plan or not HouseOutdoor.needs_migration(_spec):
+		return
+	var r := HouseOutdoor.migrate(_spec, _doc)
+	if int(r["count"]) <= 0:
+		return
+	# One undo step for the whole open: the roof seeding that follows shares it.
+	var seeds := _roof_pieces().is_empty() and str(_spec.get("roof_fit", "")) != "one" and not _roof_wanted().is_empty()
+	if seeds:
+		_spec["roof_fit"] = "one"
+	_push_undo()
+	_open_pushed = seeds
+	if seeds:
+		_spec.erase("roof_fit")
+	_doc = r["doc"]
+	_spec["elements"] = r["elements"]
+	_spec_sig = 0
+	var msg := I18n.f("The porch and steps are on the plan now ({n} objects). Ctrl+Z keeps them as they were.", {"n": int(r["count"])})
+	_seed_msg = msg if _seed_msg == "" else _seed_msg + " " + msg
+
+
+# --- the roof tool (F-057 phase 3) ---------------------------------------------------
+
+const END_KINDS := [["gable", "Gable"], ["hip", "Hip"], ["clipped", "Clipped (jerkinhead)"]]
+const PIECE_MATERIALS := [["", "Like the house"], ["shingle", "Shingle"], ["metal", "Metal"], ["tile", "Tile"]]
+
+
+func _roof_tool_rows() -> void:
+	var group := ButtonGroup.new()
+	for row: Array in [["roof_sub_edit", "Edit", "edit", "Drag ridge ends, ridges and eave lines"],
+			["roof_sub_dormer", "Dormer", "dormer", "Click a slope to put a dormer on it"]]:
+		var b := Button.new()
+		b.name = str(row[0])
+		b.text = str(row[1])
+		b.toggle_mode = true
+		b.button_group = group
+		b.tooltip_text = str(row[3])
+		UITheme.style_button(b)
+		b.focus_mode = Control.FOCUS_NONE
+		b.set_pressed_no_signal(_canvas.roof_sub == str(row[2]))
+		var sub := str(row[2])
+		b.pressed.connect(func() -> void:
+			_canvas.set_roof_sub(sub)
+			_say(_canvas.tool_hint()), CONNECT_DEFERRED)
+		_opts_box.add_child(b)
+	_hint("Drag a ridge end (it sticks to wall lines and other ridges), the ridge itself, or an eave line. Shift turns snapping off.")
+
+
+## Sets the roof pieces from a canvas drag or an inspector edit: ONE undo step.
+func _roof_set(pieces: Array, sel_id: String, msg: String = "") -> void:
+	_push_undo()
+	if pieces.is_empty():
+		_spec.erase("roof_pieces")
+		_spec["roof_fit"] = "one"
+	else:
+		_spec["roof_pieces"] = pieces
+		_spec.erase("roof_fit")
+	_roof_sig = _roof_signature()
+	_canvas.roof_sel = sel_id
+	_after_spec_change(true)
+	_insp_dirty = true
+	if msg != "":
+		_say(msg)
+
+
+func _on_roof_commit(pieces: Array, sel_id: String, msg: String) -> void:
+	_roof_set(pieces, sel_id, msg)
+
+
+func _roof_edit(fn: Callable, msg: String = "") -> void:
+	var id := _canvas.roof_sel
+	if id == "":
+		return
+	_roof_set(fn.call(_roof_pieces()), id, msg)
+
+
+func _num_edit(id: String, label: String, value: float, cb: Callable, tip: String = "") -> FormRow:
+	var e := LineEdit.new()
+	e.text = str(snappedf(value, 0.1))
+	e.select_all_on_focus = true
+	# The value last committed: Enter commits, and the focus leaving the box
+	# afterwards must not commit the same number a second time.
+	var held := [value]
+	var submit := func(t: String) -> void:
+		if not t.is_valid_float():
+			e.text = str(snappedf(float(held[0]), 0.1))
+			return
+		var v := clampf(float(t), 5.0, 70.0)
+		if absf(v - float(held[0])) < 0.05:
+			return
+		held[0] = v
+		cb.call(v)
+	e.text_submitted.connect(submit)
+	e.focus_exited.connect(func() -> void: submit.call(e.text))
+	return FormRow.make(label, e, tip, "", id)
+
+
+func _insp_roof() -> void:
+	var pieces := _roof_pieces()
+	var id := _canvas.roof_sel
+	var pc := HouseRoofEdit.get_piece(pieces, id)
+	if pc.is_empty():
+		if pieces.is_empty():
+			_hint_insp("One ridge over the whole house. Fit to the wings gives each wing its own gable.")
+		else:
+			_hint_insp("Click a roof piece, or a handle on the roof plan.")
+	else:
+		pc = RoofPieces.normalize([pc])[0]
+		var eaves := HouseRoofEdit.eaves_for(_doc)
+		var dormer := str(pc.get("kind", "main")) == "dormer"
+		_insp_box.add_child(KVRow.make("Roof piece", "%s · %s" % [id, str(pc.get("kind", "main"))]))
+		var rh := HouseRoofEdit.ridge_height(pc, eaves)
+		_insp_box.add_child(KVRow.make("Ridge height", "%s over the floor" % HousePlanEdit.format_length(rh)))
+		for k in 2:
+			if str((pc["ends"] as Array)[k]) == "join":
+				continue
+			var which := "a" if k == 0 else "b"
+			var r := FormRow.option("End %s" % which.to_upper(), END_KINDS, func(v: Variant) -> void:
+				_roof_edit(func(ps: Array) -> Array: return HouseRoofEdit.set_piece(ps, id, {"end_" + which: str(v)})),
+				"How the roof finishes at this end of the ridge", "roof_end_" + which)
+			FormRow.select_meta(r.control as OptionButton, str((pc["ends"] as Array)[k]))
+			_insp_box.add_child(r)
+		_insp_box.add_child(_num_edit("roof_pitch_l", "Pitch left", float(pc["pitch"][0]), func(v: float) -> void:
+			_roof_edit(func(ps: Array) -> Array: return HouseRoofEdit.set_piece(ps, id, {"pitch_l": v, "same_pitch": _roof_same})),
+			"Degrees: the slope on the left of the ridge (looking from end A to end B)"))
+		_insp_box.add_child(_num_edit("roof_pitch_r", "Pitch right", float(pc["pitch"][1]), func(v: float) -> void:
+			_roof_edit(func(ps: Array) -> Array: return HouseRoofEdit.set_piece(ps, id, {"pitch_r": v, "same_pitch": _roof_same})),
+			"Degrees: the slope on the right of the ridge"))
+		var same := FormRow.check("", "Same pitch", func(on: bool) -> void: _roof_same = on,
+			"Typing one pitch gives the other side the same one", "roof_same_pitch")
+		(same.control as CheckBox).set_pressed_no_signal(_roof_same)
+		_insp_box.add_child(same)
+		var lvl := Button.new()
+		lvl.name = "roof_level"
+		lvl.text = "Level the eaves"
+		lvl.tooltip_text = "Set the right pitch so both slopes meet over the ridge and both eaves sit at the wall top"
+		UITheme.style_button(lvl)
+		lvl.focus_mode = Control.FOCUS_NONE
+		lvl.pressed.connect(func() -> void:
+			_roof_edit(func(ps: Array) -> Array: return HouseRoofEdit.level_eaves(ps, id), "Eaves levelled"), CONNECT_DEFERRED)
+		_insp_box.add_child(lvl)
+		_insp_box.add_child(_len_edit("roof_eave", "Eave", float(pc.get("eave_m", 0.3)), func(v: float) -> void:
+			_roof_edit(func(ps: Array) -> Array: return HouseRoofEdit.set_piece(ps, id, {"eave_m": clampf(v, 0.0, 2.0)})),
+			"How far the roof overhangs the wall"))
+		var mr := FormRow.option("Material", PIECE_MATERIALS, func(v: Variant) -> void:
+			_roof_edit(func(ps: Array) -> Array: return HouseRoofEdit.set_piece(ps, id, {"material": str(v)})),
+			"The roofing on this piece only", "roof_material_piece")
+		FormRow.select_meta(mr.control as OptionButton, str(pc.get("material", "")))
+		_insp_box.add_child(mr)
+		if HouseDoc.count(_doc) > 1 and not dormer:
+			var opts: Array = [[-1, "Top storey"]]
+			for i in HouseDoc.count(_doc) - 1:
+				opts.append([i, "Over storey %d" % (i + 1)])
+			var sr := FormRow.option("Storey", opts, func(v: Variant) -> void:
+				_roof_edit(func(ps: Array) -> Array: return HouseRoofEdit.set_piece(ps, id, {"storey": int(v)})),
+				"Which storey's walls this roof sits on", "roof_storey")
+			FormRow.select_meta(sr.control as OptionButton, int(pc.get("storey", -1)))
+			_insp_box.add_child(sr)
+		var dm := Button.new()
+		dm.name = "roof_add_dormer"
+		dm.text = "Add dormer"
+		dm.tooltip_text = "Then click the slope where it goes"
+		UITheme.style_button(dm)
+		dm.focus_mode = Control.FOCUS_NONE
+		dm.pressed.connect(func() -> void:
+			_canvas.set_roof_sub("dormer")
+			_rebuild_tool_opts(), CONNECT_DEFERRED)
+		_insp_box.add_child(dm)
+		var dl := Button.new()
+		dl.name = "roof_delete_piece"
+		dl.text = "Delete piece"
+		UiIcons.apply(dl, "trash-2", "Take this roof piece away (Delete)")
+		UITheme.style_button(dl)
+		dl.focus_mode = Control.FOCUS_NONE
+		dl.pressed.connect(func() -> void: _canvas.roof_delete(), CONNECT_DEFERRED)
+		_insp_box.add_child(dl)
+	if _has_plan:
+		var fit := Button.new()
+		fit.name = "roof_fit_wings"
+		fit.text = "Fit to the wings"
+		fit.tooltip_text = "Throw away the hand edits: one piece per wing of the outline"
+		UITheme.style_button(fit)
+		fit.focus_mode = Control.FOCUS_NONE
+		fit.pressed.connect(func() -> void:
+			_roof_fit_wings()
+			_insp_dirty = true, CONNECT_DEFERRED)
+		_insp_box.add_child(fit)
+		var one := Button.new()
+		one.name = "roof_one_ridge"
+		one.text = "One ridge"
+		one.tooltip_text = "One ridge over the whole house"
+		UITheme.style_button(one)
+		one.focus_mode = Control.FOCUS_NONE
+		one.pressed.connect(func() -> void:
+			_canvas.roof_sel = ""
+			_roof_one_ridge()
+			_insp_dirty = true, CONNECT_DEFERRED)
+		_insp_box.add_child(one)
 
 
 ## The spec changed outside the plan (a look edit, a preset, an undo).
@@ -1946,9 +2312,13 @@ func _refresh_checks() -> void:
 		c.queue_free()
 	var found := HouseDoc.check(_doc)
 	found.append_array(_furn_problems)
-	if _spec.get("roof_pieces") is Array and not (_spec["roof_pieces"] as Array).is_empty() and _has_plan:
-		found.append_array(RoofPieces.check(_spec["roof_pieces"],
+	if not _roof_pieces().is_empty() and _has_plan:
+		found.append_array(RoofPieces.check(_roof_pieces(),
 			HouseDoc.storey_footprint(_doc, HouseDoc.count(_doc) - 1)))
+	if _has_plan:
+		_canvas.outside_spec = _spec
+		for oc: Dictionary in HouseOutdoor.check(_doc, _spec):
+			found.append(oc)
 	var errors := 0
 	var warns := 0
 	for ch: Dictionary in found:
@@ -1984,6 +2354,12 @@ func _rebuild_inspector() -> void:
 		c.queue_free()
 	var sel := _canvas.sel
 	var plan := _plan()
+	if _canvas.tool == "roof":
+		_insp_roof()
+		return
+	if _canvas.tool == "outside":
+		_insp_outside()
+		return
 	if _canvas.tool == "services":
 		if _canvas.svc_sel != "":
 			_svc.inspector(_insp_box)
@@ -2326,7 +2702,7 @@ func _unhandled_key_input(e: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	for t: Array in TOOL_DEFS:
-		if int(t[3]) == k.keycode:
+		if int(t[3]) != 0 and int(t[3]) == k.keycode:
 			_set_tool(str(t[0]))
 			get_viewport().set_input_as_handled()
 			return

@@ -110,8 +110,18 @@ static func build_all(doc: Dictionary, step_m: float = -1.0, pieces: Array = [])
 		return float(a["area"]) > float(b["area"]))
 	if lights.size() > MAX_LIGHTS:
 		lights.resize(MAX_LIGHTS)
-	return {"storeys": storeys, "collision": collision_mesh(doc, step_m, pieces), "lights": lights, "gaps": gaps,
+	var res := {"storeys": storeys, "collision": collision_mesh(doc, step_m, pieces), "lights": lights, "gaps": gaps,
 		"stats": {"wall_area": wall_area, "wall_expected": wall_expected, "floor_area": floor_area}}
+	if HouseOutdoor.has_any(doc):
+		var om := HouseMesh.new()
+		HouseOutdoorBuilder.emit(om, doc, outdoor_fs(step_m))
+		res["outdoor"] = om
+	return res
+
+
+## The floor step the outdoor objects are built against (the shell's, else a plain 0.35 m).
+static func outdoor_fs(step_m: float) -> float:
+	return step_m if step_m > 0.0 else 0.35
 
 
 static func _paint_color(id: String) -> Color:
@@ -594,6 +604,7 @@ static func door_gaps(doc: Dictionary, si: int, plan: Dictionary = {}) -> Array:
 		plan = HouseDoc.storey(doc, si)
 	var out: Array = []
 	var outer := HousePlan.outer_poly(plan)
+	var has_decks := HouseOutdoor.has_any(doc)
 	var wids: Array = (plan["walls"] as Dictionary).keys()
 	wids.sort()
 	for wid: String in wids:
@@ -618,6 +629,14 @@ static func door_gaps(doc: Dictionary, si: int, plan: Dictionary = {}) -> Array:
 			out.append({"storey": si, "wall": wid, "opening": oid, "u0": u0, "u1": u1,
 				"p0": a + d * u0, "p1": a + d * u1, "width": u1 - u0, "h": float(o["h"]),
 				"outside": out_l or out_r, "out_normal": (nl if out_l else -nl) if (out_l or out_r) else Vector2.ZERO})
+			if si == 0 and (out_l or out_r) and has_decks:
+				var g: Dictionary = out[out.size() - 1]
+				var probe: Vector2 = ((g["p0"] as Vector2) + (g["p1"] as Vector2)) * 0.5 \
+					+ (g["out_normal"] as Vector2) * (float(w["t"]) * 0.5 + 0.35)
+				for dk: Dictionary in HouseOutdoor.list(doc):
+					if str(dk["kind"]) != "pergola" and Geometry2D.is_point_in_polygon(probe, HouseOutdoor.poly_of(dk)):
+						g["on_deck"] = true       # the door opens onto a deck: no ramp, no steps
+						break
 	return out
 
 
@@ -658,6 +677,8 @@ static func collision_mesh(doc: Dictionary, step_m: float = -1.0, pieces: Array 
 		if top_outer.size() >= 3:
 			var cyt := HouseDoc.ceiling_y(doc, count - 1)
 			slab(m, top_outer, [], cyt, cyt + CEIL_T)
+	if HouseOutdoor.has_any(doc):
+		HouseOutdoorBuilder.collision(m, doc, outdoor_fs(step_m))
 	return m
 
 
@@ -712,7 +733,7 @@ static func _wall_solids(m: HouseMesh, all_gaps: Array, plan: Dictionary, wid: S
 	piece.call(cursor, wl + h, fy, top_y)
 	# an invisible ramp outside a ground-floor door whose sill stands over the ground
 	for g: Dictionary in gaps:
-		if int(g["storey"]) != 0 or not bool(g["outside"]):
+		if int(g["storey"]) != 0 or not bool(g["outside"]) or bool(g.get("on_deck", false)):
 			continue
 		var no: Vector2 = g["out_normal"]
 		var n3 := Vector3(no.x, 0.0, no.y)
@@ -761,7 +782,7 @@ static func _door_steps(m: HouseMesh, plan: Dictionary, gaps: Array, fy: float, 
 	var rise := rr.y / float(n)
 	var tread := rr.x / float(n)
 	for g: Dictionary in gaps:
-		if not bool(g["outside"]):
+		if not bool(g["outside"]) or bool(g.get("on_deck", false)):
 			continue
 		var w: Dictionary = plan["walls"][str(g["wall"])]
 		var no: Vector2 = g["out_normal"]
@@ -825,6 +846,11 @@ static func meshes_for(spec: Dictionary) -> Dictionary:
 	var col: HouseMesh = all["collision"]
 	var entry := {"meshes": meshes, "col": col.to_mesh(["col"]), "lights": all["lights"],
 		"stats": all["stats"], "gaps": all["gaps"]}
+	if all.has("outdoor"):
+		var kept_o: Array = []
+		entry["outdoor"] = (all["outdoor"] as HouseMesh).to_mesh(["wood", "trim"], kept_o)
+		entry["outdoor_kept"] = kept_o
+		entry["outdoor_tris"] = (all["outdoor"] as HouseMesh).triangle_count()
 	_cache[key] = entry
 	_cache_order.append(key)
 	while _cache_order.size() > CACHE_MAX:
@@ -901,6 +927,17 @@ static func attach(root: Node3D, spec: Dictionary) -> void:
 		lamp.set_meta("bld_light_mode", "on")
 		lamp.set_meta("storey", int(l["storey"]))
 		inner.add_child(lamp)
+	if e.has("outdoor") and (e["outdoor"] as ArrayMesh).get_surface_count() > 0:
+		var ok: Array = e["outdoor_kept"]
+		var om := MeshInstance3D.new()
+		om.name = "Outdoor"
+		om.mesh = e["outdoor"]
+		for s in ok.size():
+			om.set_surface_override_material(s, _material("opaque"))
+		om.set_meta("skip_prop_collision", true)
+		om.visibility_range_end = VISIBLE_END_M
+		om.visibility_range_end_margin = 5.0
+		root.add_child(om)
 	var col: ArrayMesh = e["col"]
 	if col != null and col.get_surface_count() > 0:
 		var cm := MeshInstance3D.new()

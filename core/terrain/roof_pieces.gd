@@ -138,7 +138,8 @@ static func _clean(v: Dictionary, idx: int) -> Dictionary:
 static func max_rise(pieces: Array) -> float:
 	var best := 0.0
 	for p: Dictionary in normalize(pieces):
-		if str(p.get("kind", "main")) == "dormer":
+		var kd := str(p.get("kind", "main"))
+		if kd == "dormer" or kd == "porch":
 			continue
 		best = maxf(best, _rise_of(_geo(p)))
 	return best
@@ -331,7 +332,7 @@ static func _build(pcs: Array, eaves: Dictionary, floor_y: float) -> Dictionary:
 		var g := _geo(pc)
 		var si := int(pc.get("storey", -1))
 		var e := float(eaves.get(si, eaves.get(-1, floor_y)))
-		if str(pc.get("kind", "")) == "dormer" and pc.has("base_y"):
+		if (str(pc.get("kind", "")) == "dormer" or str(pc.get("kind", "")) == "porch") and pc.has("base_y"):
 			e = floor_y + float(pc["base_y"])
 		var ex := _extents(g)
 		var pl := _planes_of(g, e)
@@ -347,14 +348,14 @@ static func _build(pcs: Array, eaves: Dictionary, floor_y: float) -> Dictionary:
 		var corners := _corners(g)
 		regions.append(corners)
 		var apex := e + _rise_of(g)
-		if str(pc.get("kind", "")) != "dormer":
+		if str(pc.get("kind", "")) != "dormer" and str(pc.get("kind", "")) != "porch":
 			eave_min = minf(eave_min, e)
 		top = maxf(top, apex)
 		max_eave = maxf(max_eave, float(g["eave"]))
 		ps.append({"i": i, "id": str(pc["id"]), "g": g, "ax": a.x, "az": a.y, "dx": d.x, "dz": d.y,
 			"nx": n.x, "nz": n.y, "len": g["len"], "t0": ex[0], "t1": ex[1], "s0": ex[2], "s1": ex[3],
 			"corners": corners, "planes": pl, "pf": pf, "lo": _lo_of(g, e), "eave_y": e, "apex": apex,
-			"eave_m": g["eave"], "kind": str(pc.get("kind", "main")),
+			"eave_m": g["eave"], "kind": str(pc.get("kind", "main")), "material": str(pc.get("material", "")),
 			"wavg": (float(g["wl"]) + float(g["wr"])) * 0.5, "area": (ex[1] - ex[0]) * (ex[3] - ex[2])})
 	if ps.is_empty():
 		eave_min = floor_y
@@ -754,7 +755,7 @@ static func frame(m: Dictionary) -> Dictionary:
 		"fascia": bool(m["has_eave"])}
 	var best: Dictionary = {}
 	for pm: Dictionary in ps:
-		if bool((pm["g"] as Dictionary)["skill"]) or str(pm["kind"]) == "dormer":
+		if bool((pm["g"] as Dictionary)["skill"]) or str(pm["kind"]) == "dormer" or str(pm["kind"]) == "porch":
 			continue
 		if best.is_empty() or float(pm["area"]) > float(best["area"]):
 			best = pm
@@ -813,6 +814,178 @@ static func ray_hit(m: Dictionary, origin: Vector3, dir: Vector3, tmax: float = 
 ## The crease lines of a model (Vector3 ca, cb, c0 over plan x, z).
 static func lines(m: Dictionary) -> Array:
 	return m["lines"]
+
+
+# --- dormers (F-057 phase 3) -----------------------------------------------------
+
+const DORMER_STEPS := 8
+const DORMER_WINDOW_MAX_W := 1.0
+const DORMER_WINDOW_MAX_H := 1.1
+
+## The roof's height at p counting only the pieces that are not dormers (what a
+## dormer stands on); -INF where no host piece covers p.
+static func host_height_at(m: Dictionary, p: Vector2) -> float:
+	var best := -INF
+	for pm: Dictionary in m["pieces"]:
+		if str(pm["kind"]) == "dormer":
+			continue
+		if _covers(pm, p.x, p.y, EPS):
+			best = maxf(best, _piece_h(pm, p.x, p.y))
+	return best
+
+
+## The piece record of a model by id ({} when there is none).
+static func piece_model(m: Dictionary, id: String) -> Dictionary:
+	for pm: Dictionary in m["pieces"]:
+		if str(pm["id"]) == id:
+			return pm
+	return {}
+
+
+## A triangle turned so its cross product (BuildingBuilder's convention: the
+## normal comes from the winding) points along `out`.
+static func _tri_out(a: Vector3, b: Vector3, c: Vector3, out: Vector3) -> Array:
+	if (b - a).cross(c - a).dot(out) < 0.0:
+		return [a, c, b]
+	return [a, b, c]
+
+
+static func _tri_area2(a: Vector3, b: Vector3, c: Vector3) -> float:
+	return (b - a).cross(c - a).length()
+
+
+## A vertical wall along p0 -> p1 (plan), from the host roof up to the piece's
+## own surface, wherever the piece stands above the host. Sampled at `steps`
+## points, which both surfaces are straight between, so the wall is exactly on
+## them and where they cross the wall tapers to a point.
+static func _wall_strip(faces: Array, m: Dictionary, pm: Dictionary, p0: Vector2, p1: Vector2,
+		out: Vector2, steps: int, kind: String) -> void:
+	var out3 := Vector3(out.x, 0.0, out.y)
+	var id := str(pm["id"])
+	var pp := p0
+	var pb := 0.0
+	var pt := 0.0
+	var have := false
+	for i in steps + 1:
+		var p := p0.lerp(p1, float(i) / float(steps))
+		var top := _piece_h(pm, p.x, p.y)
+		var bot := host_height_at(m, p)
+		if bot == -INF or not is_finite(bot):
+			bot = top
+		if have:
+			var d0 := pt - pb
+			var d1 := top - bot
+			var B0 := Vector3(pp.x, pb, pp.y)
+			var T0 := Vector3(pp.x, pt, pp.y)
+			var B1 := Vector3(p.x, bot, p.y)
+			var T1 := Vector3(p.x, top, p.y)
+			if d0 >= 0.0 and d1 >= 0.0:
+				for tri: Array in [[B0, T0, T1], [B0, T1, B1]]:
+					if _tri_area2(tri[0], tri[1], tri[2]) > 1e-7:
+						var t := _tri_out(tri[0], tri[1], tri[2], out3)
+						faces.append({"tri": t, "kind": kind, "piece": id, "out": out3})
+			elif d0 > 0.0 or d1 > 0.0:
+				var u := d0 / (d0 - d1)
+				var xp := pp.lerp(p, u)
+				var xh := lerpf(pb, bot, u)
+				var X := Vector3(xp.x, xh, xp.y)
+				var tri2: Array = [B0, T0, X] if d0 > 0.0 else [X, T1, B1]
+				if _tri_area2(tri2[0], tri2[1], tri2[2]) > 1e-7:
+					faces.append({"tri": _tri_out(tri2[0], tri2[1], tri2[2], out3), "kind": kind, "piece": id, "out": out3})
+		pp = p
+		pb = bot
+		pt = top
+		have = true
+
+
+## The walls of every dormer: a front wall on each end that is not a join,
+## and a cheek along each side, all from the host roof up to the dormer's own
+## surface. {faces: [{tri: [Vector3 x3], kind: front|cheek, piece}], windows:
+## [{p: Vector2 (the window's middle on the wall), dir, out, u0, u1, y0, y1,
+## piece}]}. Triangles wind so cross(b - a, c - a) points out of the dormer
+## (BuildingBuilder takes its normals from the winding).
+static func dormer_geometry(m: Dictionary) -> Dictionary:
+	var faces: Array = []
+	var windows: Array = []
+	for pm: Dictionary in m["pieces"]:
+		if str(pm["kind"]) != "dormer":
+			continue
+		var g: Dictionary = pm["g"]
+		var a: Vector2 = g["a"]
+		var d: Vector2 = g["d"]
+		var n: Vector2 = g["n"]
+		var len: float = g["len"]
+		var wl: float = g["wl"]
+		var wr: float = g["wr"]
+		var run := (wl + wr) * 0.5
+		var ends: Array = g["ends"]
+		var tl: float = g["tl"]
+		var tr: float = g["tr"]
+		var t_end: Array = [0.0, len]
+		for k in 2:
+			if str(ends[k]) == "hip":
+				t_end[k] = (-run) if k == 0 else (len + run)
+		var s_apex := (tl * wl - tr * wr) / (tl + tr)
+		for k in 2:
+			var kind := str(ends[k])
+			if kind == "join":
+				continue
+			var t: float = t_end[k]
+			var out2: Vector2 = -d if k == 0 else d
+			var q0 := a + d * t - n * wr
+			var q1 := a + d * t + n * wl
+			var cuts: Array = [0.0]
+			if s_apex > -wr + 0.01 and s_apex < wl - 0.01:
+				cuts.append((s_apex + wr) / (wr + wl))
+			cuts.append(1.0)
+			for ci in cuts.size() - 1:
+				_wall_strip(faces, m, pm, q0.lerp(q1, float(cuts[ci])), q0.lerp(q1, float(cuts[ci + 1])),
+					out2, DORMER_STEPS, "front")
+			if kind != "hip":
+				var win := _dormer_window(m, pm, a + d * t + n * ((wl - wr) * 0.5), out2)
+				if not win.is_empty():
+					windows.append(win)
+		var tlo: float = minf(float(t_end[0]), 0.0) if str(ends[0]) == "hip" else 0.0
+		var thi: float = maxf(float(t_end[1]), len) if str(ends[1]) == "hip" else len
+		for side in 2:
+			var s := wl if side == 1 else -wr
+			var o2 := n if side == 1 else -n
+			_wall_strip(faces, m, pm, a + d * tlo + n * s, a + d * thi + n * s, o2, DORMER_STEPS * 2, "cheek")
+	return {"faces": faces, "windows": windows}
+
+
+## The proud window on a dormer's front wall, centred at plan point `c` on the
+## wall: as wide as fits, between the host roof and the dormer roof.
+static func _dormer_window(m: Dictionary, pm: Dictionary, c: Vector2, out: Vector2) -> Dictionary:
+	var g: Dictionary = pm["g"]
+	var width := float(g["wl"]) + float(g["wr"])
+	var ww := minf(DORMER_WINDOW_MAX_W, width * 0.5)
+	if ww < 0.35:
+		return {}
+	var dir := Vector2(-out.y, out.x)
+	var lo := INF
+	var hi := -INF
+	var hh := -INF
+	var ht := INF
+	for u in [-ww * 0.5, 0.0, ww * 0.5]:
+		var p: Vector2 = c + dir * float(u)
+		var top := _piece_h(pm, p.x, p.y)
+		var bot := host_height_at(m, p)
+		if bot == -INF:
+			return {}
+		hh = maxf(hh, bot)
+		ht = minf(ht, top)
+	var y0 := hh + 0.12
+	var y1 := ht - 0.12
+	if y1 - y0 < 0.3:
+		return {}
+	if y1 - y0 > DORMER_WINDOW_MAX_H:
+		var mid := (y0 + y1) * 0.5
+		y0 = mid - DORMER_WINDOW_MAX_H * 0.5
+		y1 = mid + DORMER_WINDOW_MAX_H * 0.5
+	lo = -ww * 0.5
+	hi = ww * 0.5
+	return {"p": c, "dir": dir, "out": out, "u0": lo, "u1": hi, "y0": y0, "y1": y1, "piece": str(pm["id"])}
 
 
 # --- from the old one-ridge roof -------------------------------------------------
@@ -1116,6 +1289,8 @@ static func check(pieces: Array, footprint: PackedVector2Array) -> Array:
 	var grown := _expanded(_ccw(footprint), 2.0)
 	var stray: Array = []
 	for pm: Dictionary in m["pieces"]:
+		if str(pm["kind"]) == "porch":
+			continue        # a porch roof stands out from the wall by design
 		var g: Dictionary = pm["g"]
 		var inside_any := false
 		for q: Vector2 in [g["a"], g["b"], ((g["a"] as Vector2) + (g["b"] as Vector2)) * 0.5]:

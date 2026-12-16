@@ -198,6 +198,22 @@ func _four_sides(main: Node, vp: Viewport, loader: Node, tree: SceneTree, root: 
 	cam.queue_free()
 
 
+## The wing pieces of a list: the cottage fixture's porch is migrated onto the plan on
+## opening (F-057 phase 4) and brings its own derived roof piece (kind porch), which is
+## not a wing. The checks count wings; the porch piece is asserted on its own.
+func _wing_list(v: Variant) -> Array:
+	var out: Array = []
+	if v is Array:
+		for p: Variant in v:
+			if not (p is Dictionary and str((p as Dictionary).get("kind", "main")) == "porch"):
+				out.append(p)
+	return out
+
+
+func _wings(ui: HomeDesignerModal) -> Array:
+	return _wing_list(ui.spec().get("roof_pieces", []))
+
+
 func _face(player: CharacterBody3D, at: Vector3) -> void:
 	var cam := player.get_viewport().get_camera_3d()
 	var eye := cam.global_position if cam != null else player.global_position + Vector3(0, 1.7, 0)
@@ -247,7 +263,12 @@ func run(main: Node, harness: Node) -> Dictionary:
 	_ok(ui != null and ui.is_open(), "the designer opens on it")
 	if ui == null or not ui.is_open():
 		return {"ok": false, "fails": _fails}
-	var pcs: Array = ui.spec().get("roof_pieces", [])
+	var pcs: Array = _wings(ui)
+	var porch_pieces := 0
+	for pp: Dictionary in ui.spec().get("roof_pieces", []):
+		if str(pp.get("kind", "")) == "porch":
+			porch_pieces += 1
+	_ok(porch_pieces == 1, "the fixture's migrated porch has its own roof piece (%d)" % porch_pieces)
 	_ok(pcs.size() == 2 and RoofPieces.all_auto(pcs), "opening the L seeds two automatic roof pieces (%d)" % pcs.size())
 	var tab := ui.find_child("tab_3d", true, false) as Button
 	await HarnessInput.click(vp, HarnessInput.center_of(tab))
@@ -255,7 +276,7 @@ func run(main: Node, harness: Node) -> Dictionary:
 	var info := ui.find_child("roof_pieces_info", true, false) as Label
 	_ok(info != null and info.text.contains("2 pieces"), "the Roof section says so (%s)" % (info.text if info != null else "-"))
 	await _shot(vp, "01_designer_l_two_gables")
-	var issues := RoofPieces.check(ui.spec().get("roof_pieces", []), _l_poly())
+	var issues := RoofPieces.check(_wings(ui), _l_poly())
 	_ok(issues.is_empty(), "the pieces cover the L (no roof problem)")
 
 	var one := HarnessInput.find_button_revealing(ui, "One ridge")
@@ -265,12 +286,12 @@ func run(main: Node, harness: Node) -> Dictionary:
 		await _frames(tree, 6)
 		await HarnessInput.click(vp, HarnessInput.center_of(one))
 		await _frames(tree, 30)
-		_ok((ui.spec().get("roof_pieces", []) as Array).is_empty() and str(ui.spec().get("roof_fit", "")) == "one",
+		_ok((_wings(ui) as Array).is_empty() and str(ui.spec().get("roof_fit", "")) == "one",
 			"One ridge takes the pieces away")
 		await _shot(vp, "02_designer_l_one_ridge")
 		ui.undo()
 		await _frames(tree, 20)
-		_ok((ui.spec().get("roof_pieces", []) as Array).size() == 2, "Ctrl+Z brings the two pieces back")
+		_ok((_wings(ui) as Array).size() == 2, "Ctrl+Z brings the two pieces back")
 		var one2 := HarnessInput.find_button_revealing(ui, "One ridge")
 		await _frames(tree, 6)
 		await HarnessInput.click(vp, HarnessInput.center_of(one2))
@@ -279,7 +300,7 @@ func run(main: Node, harness: Node) -> Dictionary:
 		await _frames(tree, 6)
 		await HarnessInput.click(vp, HarnessInput.center_of(fit))
 		await _frames(tree, 30)
-		_ok((ui.spec().get("roof_pieces", []) as Array).size() == 2, "Fit to the wings lays them out again")
+		_ok((_wings(ui) as Array).size() == 2, "Fit to the wings lays them out again")
 
 	# --- 4. the outline moves, the pieces follow; an edited piece is left alone
 	# The main wing's east end: every outline corner at the largest x. The plan
@@ -300,7 +321,7 @@ func run(main: Node, harness: Node) -> Dictionary:
 	_ok(moved, "the main wing's east end moved 2 m (%d corners)" % ends.size())
 	ui.call("_all_changed")
 	await _frames(tree, 20)
-	var after: Array = ui.spec().get("roof_pieces", [])
+	var after: Array = _wings(ui)
 	var main_b := 0.0
 	for p: Dictionary in after:
 		main_b = maxf(main_b, maxf(float(p["a"][0]), float(p["b"][0])))
@@ -317,7 +338,7 @@ func run(main: Node, harness: Node) -> Dictionary:
 	await _frames(tree, 40)
 	var saved: Dictionary = PlacedPropService.get_prop_record(main, lpid)
 	var bs: Dictionary = saved.get("building_spec", {})
-	_ok(bs.get("roof_pieces") is Array and (bs["roof_pieces"] as Array).size() == 2, "Apply writes the pieces to the record")
+	_ok(bs.get("roof_pieces") is Array and _wing_list(bs["roof_pieces"]).size() == 2, "Apply writes the pieces to the record")
 	var prop1 := PlacedPropRuntime.find_by_prop_id(main, lpid)
 	var root1 := HouseView.find_root(prop1)
 	_ok(root1 != null, "the placed house is rebuilt")
@@ -350,7 +371,7 @@ func run(main: Node, harness: Node) -> Dictionary:
 	await _frames(tree, 30)
 	var ui2 := HomeDesignerModal.open_for(tree, {"prop_id": rpid, "loader": loader})
 	await _frames(tree, 30)
-	_ok(ui2 != null and ui2.is_open() and (ui2.spec().get("roof_pieces", []) as Array).is_empty(),
+	_ok(ui2 != null and ui2.is_open() and (_wings(ui2) as Array).is_empty(),
 		"a rectangle is not given roof pieces")
 	var ru := HouseView.find_root(PlacedPropRuntime.find_by_prop_id(main, rpid))
 	_ok(ru != null, "and still builds")
@@ -372,21 +393,21 @@ func run(main: Node, harness: Node) -> Dictionary:
 	_ok(err == "" and ui3 != null and ui3.is_open(), "DesignerRegistry.open opens the house designer on it (%s)" % err)
 	var t_pieces := 0
 	if ui3 != null and ui3.is_open():
-		t_pieces = (ui3.spec().get("roof_pieces", []) as Array).size()
+		t_pieces = (_wings(ui3) as Array).size()
 		_ok(t_pieces == 2, "the T is seeded with two roof pieces (%d)" % t_pieces)
 		_ok(ui3.status_text().contains("2 pieces"), "the status says 2 pieces (%s)" % ui3.status_text())
 		ui3.undo()
 		await _frames(tree, 10)
-		_ok((ui3.spec().get("roof_pieces", []) as Array).is_empty(), "Ctrl+Z gives one ridge")
+		_ok((_wings(ui3) as Array).is_empty(), "Ctrl+Z gives one ridge")
 		ui3.redo()
 		await _frames(tree, 10)
-		_ok((ui3.spec().get("roof_pieces", []) as Array).size() == 2, "Ctrl+Y gives the pieces back")
+		_ok((_wings(ui3) as Array).size() == 2, "Ctrl+Y gives the pieces back")
 		ui3.apply()
 		await _frames(tree, 40)
 		ui3.close()
 		await _frames(tree, 10)
 	var tsaved: Dictionary = PlacedPropService.get_prop_record(main, tpid).get("building_spec", {})
-	_ok(tsaved.get("roof_pieces") is Array and (tsaved["roof_pieces"] as Array).size() == 2, "Apply wrote the T's pieces")
+	_ok(tsaved.get("roof_pieces") is Array and _wing_list(tsaved["roof_pieces"]).size() == 2, "Apply wrote the T's pieces")
 
 	# --- 7. the built meshes
 	var lrec: Dictionary = PlacedPropService.get_prop_record(main, lpid).get("building_spec", {})

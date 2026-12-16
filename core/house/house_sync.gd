@@ -88,6 +88,19 @@ static func apply_plan(spec: Dictionary, doc: Dictionary) -> Dictionary:
 		else:
 			out["roof_pieces"] = kept
 			out["height_m"] = top + RoofPieces.max_rise(kept)
+	# A porch's roof is derived from the plan's porch objects (never kept in the doc).
+	var porch := HouseOutdoor.porch_pieces(doc, top)
+	if not porch.is_empty():
+		var mains: Array = []
+		for pc: Variant in out.get("roof_pieces", []):
+			if pc is Dictionary and str((pc as Dictionary).get("kind", "main")) != "porch":
+				mains.append(pc)
+		if mains.is_empty():
+			mains = RoofPieces.from_frame(fp, roof, top, top + BuildingBuilder.roof_rise_m(roof, fp))
+			for mp: Dictionary in mains:
+				mp["auto"] = true
+		if not mains.is_empty():
+			out["roof_pieces"] = mains + RoofPieces.normalize(porch)
 	var keep: Array = []
 	for e: Variant in spec.get("elements", []):
 		if e is Dictionary and KEPT_TYPES.has(BuildingFeatures.element_type(e)):

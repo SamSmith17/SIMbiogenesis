@@ -489,7 +489,11 @@ func sync_from(spec: Dictionary, record: Dictionary) -> void:
 	_put("stories", clampf(roundf(float(spec.get("height_m", 2.8)) / BuildingBuilder.LEVELS_TO_METRES), 1.0, 3.0))
 	if _pieces_lbl != null:
 		var pcs: Variant = spec.get("roof_pieces", [])
-		var np := (pcs as Array).size() if pcs is Array else 0
+		var np := 0
+		if pcs is Array:
+			for pc: Variant in pcs:       # a porch's roof follows its porch: not a wing
+				if not (pc is Dictionary and str((pc as Dictionary).get("kind", "main")) == "porch"):
+					np += 1
 		_pieces_lbl.text = I18n.f("The roof has {n} pieces, one over each wing.", {"n": np}) if np > 1 \
 			else (I18n.t("The roof has one piece.") if np == 1 else I18n.t("One ridge over the whole house."))
 	var src := str(roof.get("source", "default"))

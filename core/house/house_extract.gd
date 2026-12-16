@@ -284,6 +284,12 @@ static func extract(d: Dictionary, style: Dictionary, ctx: Dictionary = {}) -> D
 		# added only when none of them is one.
 		if not bool(built["user_door"]) and enterable:
 			seeded = seed_openings(doc, loop, 0, attract_local, false, true)
+	# A mapped house's porch and steps become plan objects (decks, stairs).
+	if HouseOutdoor.needs_migration(spec):
+		var mg := HouseOutdoor.migrate(spec, doc)
+		if int(mg["count"]) > 0:
+			doc = mg["doc"]
+			spec["elements"] = mg["elements"]
 	spec = HouseSync.apply_plan(spec, doc)
 	return {"ok": true, "spec": spec, "centroid": c, "yaw_deg": yaw, "params": params,
 		"storeys": n, "windows": int(seeded["windows"]), "doors": int(seeded["doors"]),
