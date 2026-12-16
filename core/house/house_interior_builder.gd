@@ -72,7 +72,7 @@ static var _mats: Dictionary = {}
 ## Everything the interior needs, pure:
 ## {storeys: [HouseMesh], collision: HouseMesh, lights: [..], gaps: [..],
 ##  stats: {wall_area, wall_expected, ...}}
-static func build_all(doc: Dictionary, step_m: float = -1.0) -> Dictionary:
+static func build_all(doc: Dictionary, step_m: float = -1.0, pieces: Array = []) -> Dictionary:
 	var storeys: Array = []
 	var lights: Array = []
 	var gaps: Array = []
@@ -110,7 +110,7 @@ static func build_all(doc: Dictionary, step_m: float = -1.0) -> Dictionary:
 		return float(a["area"]) > float(b["area"]))
 	if lights.size() > MAX_LIGHTS:
 		lights.resize(MAX_LIGHTS)
-	return {"storeys": storeys, "collision": collision_mesh(doc, step_m), "lights": lights, "gaps": gaps,
+	return {"storeys": storeys, "collision": collision_mesh(doc, step_m, pieces), "lights": lights, "gaps": gaps,
 		"stats": {"wall_area": wall_area, "wall_expected": wall_expected, "floor_area": floor_area}}
 
 
@@ -627,7 +627,7 @@ static func door_gaps(doc: Dictionary, si: int, plan: Dictionary = {}) -> Array:
 ## the floor slab (voids cut), every wall in pieces with the doorways left open
 ## and a header over them, the stairs, the decks of a setback, the ceiling slab
 ## on top, and a ramp outside each ground-floor door.
-static func collision_mesh(doc: Dictionary, step_m: float = -1.0) -> HouseMesh:
+static func collision_mesh(doc: Dictionary, step_m: float = -1.0, pieces: Array = []) -> HouseMesh:
 	var m := HouseMesh.new()
 	var count := HouseDoc.count(doc)
 	for si in count:
@@ -649,7 +649,8 @@ static func collision_mesh(doc: Dictionary, step_m: float = -1.0) -> HouseMesh:
 				HouseStairs.collision(m, HouseDoc.stair_solved(doc, str(st["id"])), fy)
 		if si < count - 1:
 			var ytop := HouseDoc.storey_y(doc, si + 1)
-			for dp: PackedVector2Array in HouseDoc.deck_polys(doc, si):
+			var cover: Array = RoofPieces.cover_polys(pieces, si, count) if not pieces.is_empty() else []
+			for dp: PackedVector2Array in HouseDoc.deck_polys(doc, si, cover):
 				slab(m, dp, [], ytop - 0.2, ytop)
 	if count > 0:
 		var top_plan := HouseDoc.storey(doc, count - 1)
@@ -778,7 +779,9 @@ static func _door_steps(m: HouseMesh, plan: Dictionary, gaps: Array, fy: float, 
 # --- nodes -----------------------------------------------------------------------------
 
 static func key_of(spec: Dictionary) -> String:
-	return str(("%s|%.3f" % [JSON.stringify(spec.get("plan", {})), floor_step_m(spec)]).hash())
+	var pieces: Variant = spec.get("roof_pieces", [])
+	var extra := "" if not (pieces is Array and not (pieces as Array).is_empty()) else "|" + JSON.stringify(pieces)
+	return str(("%s|%.3f%s" % [JSON.stringify(spec.get("plan", {})), floor_step_m(spec), extra]).hash())
 
 
 const SHADER_SURFACE := "res://core/house/house_surface.gdshader"
@@ -812,7 +815,8 @@ static func meshes_for(spec: Dictionary) -> Dictionary:
 		_cache_order.append(key)
 		return _cache[key]
 	stat_builds += 1
-	var all := build_all(spec["plan"], floor_step_m(spec))
+	var rp: Variant = spec.get("roof_pieces", [])
+	var all := build_all(spec["plan"], floor_step_m(spec), rp if rp is Array else [])
 	var meshes: Array = []
 	for hm: HouseMesh in all["storeys"]:
 		var kept: Array = []

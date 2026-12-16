@@ -205,6 +205,9 @@ func open(opts: Dictionary = {}) -> void:
 	_undo.clear()
 	_redo.clear()
 	_spec_sig = 0
+	_roof_sig = 0
+	_seed_msg = ""
+	_roof_seed_at_open()
 	_canvas.doc = _doc
 	_canvas.si = 0
 	_canvas.sel = {}
@@ -253,6 +256,8 @@ func open(opts: Dictionary = {}) -> void:
 	_canvas.fit.call_deferred()
 	# A house with no plan opens on the 3D tab: its look is what there is to edit.
 	set_tab(0 if _has_plan else 1)
+	if _seed_msg != "":
+		_say(_seed_msg)
 
 
 ## Opens the designer on another target (a street house that just got a plan).
@@ -1649,6 +1654,102 @@ func _restore_entry(e: Dictionary) -> void:
 		_refresh_furniture()
 
 
+# --- roof pieces (F-057 phase 2) ---------------------------------------------------
+
+const ROOF_KEYS := ["roof_pitch_deg", "roof_shape", "ridge_axis", "overhang_m", "street_style"]
+var _roof_sig := 0
+var _seed_msg := ""
+
+
+func _roof_pieces() -> Array:
+	var v: Variant = _spec.get("roof_pieces", [])
+	return v if v is Array else []
+
+
+## What the roof should be while its pieces are the automatic ones:
+## [] = one ridge. Never asked for a house the player cut by hand.
+func _roof_wanted() -> Array:
+	return HouseSync.auto_pieces(_spec, _doc)
+
+
+## Opening a house with several wings gives it a gable for each, as one undo
+## step ("One ridge" or Ctrl+Z puts the single ridge back).
+func _roof_seed_at_open() -> void:
+	if not _has_plan:
+		return
+	var cur := _roof_pieces()
+	if not cur.is_empty() or str(_spec.get("roof_fit", "")) == "one":
+		return
+	var want := _roof_wanted()
+	if want.is_empty():
+		return
+	_spec["roof_fit"] = "one"
+	_push_undo()
+	_spec.erase("roof_fit")
+	_spec["roof_pieces"] = want
+	_roof_sig = _roof_signature()
+	_seed_msg = I18n.f("The roof now follows the wings ({n} pieces). Ctrl+Z keeps one ridge.", {"n": want.size()})
+	_say(_seed_msg)
+
+
+func _roof_signature() -> int:
+	return hash([_doc.hash() if _has_plan else 0, _spec.get("roof_shape", ""), _spec.get("roof_pitch_deg", 0),
+		_spec.get("ridge_axis", ""), _spec.get("overhang_m", 0), _spec.get("street_style", "")])
+
+
+## Keeps automatic pieces in step with the outline and the roof's look. A roof
+## the player edited (any piece not `auto`) is never touched. `force` skips
+## the "nothing changed" test.
+func _roof_follow(force: bool = false) -> void:
+	if not _has_plan:
+		return
+	var sig := _roof_signature()
+	if sig == _roof_sig and not force:
+		return
+	_roof_sig = sig
+	var cur := _roof_pieces()
+	if not cur.is_empty() and not RoofPieces.all_auto(cur):
+		return
+	if cur.is_empty() and str(_spec.get("roof_fit", "")) == "one":
+		return
+	var want := _roof_wanted()
+	if var_to_str(want) == var_to_str(cur):
+		return
+	if want.is_empty():
+		_spec.erase("roof_pieces")
+	else:
+		_spec["roof_pieces"] = want
+	_dirty3d = true
+	_t3d = 0.2
+
+
+func _roof_one_ridge() -> void:
+	if not _has_plan:
+		return
+	_push_undo()
+	_spec.erase("roof_pieces")
+	_spec["roof_fit"] = "one"
+	_after_spec_change(true)
+	_say("One ridge over the whole house")
+
+
+func _roof_fit_wings() -> void:
+	if not _has_plan:
+		return
+	_push_undo()
+	_spec.erase("roof_fit")
+	var want := _roof_wanted()
+	if want.is_empty():
+		_spec.erase("roof_pieces")
+		_after_spec_change(true)
+		_say("The house is one box: one ridge fits it")
+		return
+	_spec["roof_pieces"] = want
+	_roof_sig = _roof_signature()
+	_after_spec_change(true)
+	_say(I18n.f("The roof follows the wings ({n} pieces)", {"n": want.size()}))
+
+
 ## The spec changed outside the plan (a look edit, a preset, an undo).
 func _after_spec_change(rows: bool) -> void:
 	_canvas.refresh()
@@ -1678,6 +1779,8 @@ func _on_look_changed(key: String, value: Variant) -> void:
 		_spec = HouseLook.pick_style(_spec, str(value), str(_target.get("kind", "")) != HouseLook.KIND_OSM)
 	else:
 		HouseLook.set_key(_spec, key, value)
+	if ROOF_KEYS.has(key):
+		_roof_follow(true)
 	_dirty3d = true
 	_t3d = 0.2
 	if not CONTINUOUS_KEYS.has(key) or key == "basement":
@@ -1685,7 +1788,11 @@ func _on_look_changed(key: String, value: Variant) -> void:
 
 
 func _on_look_action(id: String) -> void:
-	if id == "style_all" and _loader != null and _loader.has_method("set_street_style"):
+	if id == "roof_one":
+		_roof_one_ridge()
+	elif id == "roof_fit":
+		_roof_fit_wings()
+	elif id == "style_all" and _loader != null and _loader.has_method("set_street_style"):
 		_loader.call("set_street_style", str(_spec.get("street_style", BuildingStylePacks.DEFAULT_ID)))
 		_say("Every mapped house here takes this style")
 	elif id == "swap" and _is_osm() and _loader != null and _loader.has_method("replace_osm_building"):
@@ -1775,6 +1882,7 @@ func _after_edit() -> void:
 
 
 func _all_changed(rebuild_storeys: bool = true) -> void:
+	_roof_follow()
 	_dirty = true
 	_dirty3d = true
 	_insp_dirty = true
@@ -1838,6 +1946,9 @@ func _refresh_checks() -> void:
 		c.queue_free()
 	var found := HouseDoc.check(_doc)
 	found.append_array(_furn_problems)
+	if _spec.get("roof_pieces") is Array and not (_spec["roof_pieces"] as Array).is_empty() and _has_plan:
+		found.append_array(RoofPieces.check(_spec["roof_pieces"],
+			HouseDoc.storey_footprint(_doc, HouseDoc.count(_doc) - 1)))
 	var errors := 0
 	var warns := 0
 	for ch: Dictionary in found:
@@ -2231,6 +2342,7 @@ func apply() -> Dictionary:
 		return _apply_osm()
 	if not _has_plan:
 		return _apply_look_only()
+	_roof_follow()
 	var spec := HouseSync.apply_plan(_spec, _doc)
 	_spec = spec
 	_spec_sig = _doc.hash()

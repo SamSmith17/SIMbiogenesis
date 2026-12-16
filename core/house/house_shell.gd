@@ -86,9 +86,17 @@ static func _storey_style(spec: Dictionary, look: Dictionary, si: int, count: in
 		height_m: float, elements: Array) -> Dictionary:
 	var style := {}
 	for k: String in spec:
-		if k != "plan" and k != "elements" and k != "footprint":
+		if k != "plan" and k != "elements" and k != "footprint" and k != "roof_pieces":
 			style[k] = spec[k]
 	var top := si == count - 1
+	# A storey's own roof pieces (an absent `storey` is the top one's). Such a
+	# body stands exactly as high as its level; its roof_pieces fix the rest.
+	var mine: Array = []
+	if spec.get("roof_pieces") is Array:
+		mine = RoofPieces.for_storey(spec["roof_pieces"], si, count)
+	if not mine.is_empty():
+		style["roof_pieces"] = mine
+		style.erase("wall_top_m")
 	var colors: Dictionary = look["colors"]
 	style["wall_color"] = colors["wall"]
 	style["roof_color"] = colors["roof"]
@@ -135,7 +143,12 @@ static func stepped_bodies(spec: Dictionary, doc: Dictionary) -> Array:
 		var elems: Array = keep + storey_elements(doc, si, loop)
 		var rec := {"points": loop, "tags": {"building": "yes"}, "height_fixed": true}
 		var h := HouseDoc.level_h(doc, si)
-		if top:
+		var mine: Array = []
+		if spec.get("roof_pieces") is Array:
+			mine = RoofPieces.for_storey(spec["roof_pieces"], si, count)
+		if not mine.is_empty():
+			h = HouseDoc.level_h(doc, si) + HouseDoc.PLATE_M + RoofPieces.max_rise(mine)
+		elif top:
 			var roof := {"shape": shape, "angle_deg": pitch, "source": "user"}
 			var wall_m := HouseDoc.level_h(doc, si) + HouseDoc.PLATE_M
 			roof["wall_m"] = wall_m

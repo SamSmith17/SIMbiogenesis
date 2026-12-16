@@ -46,6 +46,8 @@ func _initialize() -> void:
 	_test_roof_ortho_uv2()
 	_test_roof_ortho_uv_scale()
 	_test_wall_modes()
+	_test_roof_pins()
+	_test_roof_pieces_style()
 	if _failures == 0:
 		print("BUILDING SELFTEST PASS  (%d checks)" % _checks)
 		quit(0)
@@ -1618,3 +1620,84 @@ func _test_street_variety() -> void:
 	_check("look: wall alpha carries the trim index", wcol.size() > 0
 		and int(wcol[0].a * 8.0) == 4, "%f" % (wcol[0].a if wcol.size() > 0 else -1.0))
 	mi.free()
+
+
+## Vertex-array hashes of build_single_building at the commit BEFORE roof
+## pieces (F-057 phase 2). A house with no `roof_pieces` must build exactly as
+## it did: any change to these means an old house moved. PIN_RECORD=1 prints
+## the current hashes instead of checking.
+const ROOF_PINS := {
+	"gabled": -5543565534510986203, "hipped": 8928010971070868009,
+	"pyramidal": -4748134812868529205, "skillion": -5957272004612471144,
+	"l_gabled": -8326697640374511253, "overhang": -5542063021373432971,
+	"chimney": 8412274842798131014}
+
+
+func _l_poly() -> PackedVector2Array:
+	return PackedVector2Array([Vector2(-6, -3), Vector2(6, -3), Vector2(6, 1),
+		Vector2(-2, 1), Vector2(-2, 6), Vector2(-6, 6)])
+
+
+func _arrays_hash(mi: MeshInstance3D) -> int:
+	var h := 17
+	for s in mi.mesh.get_surface_count():
+		var a: Array = mi.mesh.surface_get_arrays(s)
+		for k in [Mesh.ARRAY_VERTEX, Mesh.ARRAY_NORMAL, Mesh.ARRAY_COLOR,
+				Mesh.ARRAY_TEX_UV, Mesh.ARRAY_TEX_UV2]:
+			h = h * 31 + hash(a[k])
+	return h
+
+
+func _pin_cases() -> Dictionary:
+	var out := {}
+	var rect := _rect_poly(5.0, 3.5)
+	var shapes := {"gabled": rect, "hipped": rect, "pyramidal": _rect_poly(4.0, 4.0),
+		"skillion": rect, "l_gabled": _l_poly()}
+	for name in shapes:
+		var poly: PackedVector2Array = shapes[name]
+		var shape: String = "gabled" if name == "l_gabled" else name
+		var d := {"idx": 0, "points": poly, "height_m": 7.0, "tags": {"building": "house"},
+			"roof": _roof_spec(shape, 30.0)}
+		var mi := BuildingBuilder.build_single_building(d, {"height_m": 7.0},
+			_flat_grid(), GRID_RES, EXTENT_M, 0.0)
+		out[name] = _arrays_hash(mi) if mi != null else 0
+		if mi != null:
+			mi.free()
+	var d2 := {"idx": 0, "points": rect, "height_m": 7.0, "tags": {"building": "house"},
+		"roof": _roof_spec("gabled", 30.0)}
+	var mi2 := BuildingBuilder.build_single_building(d2, {"height_m": 7.0, "overhang_m": 0.4},
+		_flat_grid(), GRID_RES, EXTENT_M, 0.0)
+	out["overhang"] = _arrays_hash(mi2) if mi2 != null else 0
+	if mi2 != null:
+		mi2.free()
+	var mi3 := BuildingBuilder.build_single_building(d2, {"height_m": 7.0, "overhang_m": 0.4,
+		"chimney": true}, _flat_grid(), GRID_RES, EXTENT_M, 0.0)
+	out["chimney"] = _arrays_hash(mi3) if mi3 != null else 0
+	if mi3 != null:
+		mi3.free()
+	return out
+
+
+func _test_roof_pins() -> void:
+	var now := _pin_cases()
+	if OS.get_environment("PIN_RECORD") == "1":
+		print("ROOF_PINS := ", now)
+		return
+	for name in now:
+		_check("pin: %s builds exactly as before roof pieces" % name,
+			ROOF_PINS.has(name) and int(ROOF_PINS[name]) == int(now[name]),
+			"%s now %d" % [name, int(now[name])])
+
+
+## roof_pieces in a style: its own roof shape, the walls below the highest ridge.
+func _test_roof_pieces_style() -> void:
+	var ps := [{"id": "rp1", "a": [-3, 0], "b": [3, 0], "w": [3, 3], "pitch": [30, 30]}]
+	var d := {"id": "p", "points": _rect_poly(6.0, 3.0), "height_m": 7.0, "tags": {}}
+	var r := BuildingBuilder.resolve_building_params(d, {"roof_pieces": ps})
+	var rise := 3.0 * tan(deg_to_rad(30.0))
+	_check("a style with pieces resolves to the pieces shape", str(r["roof"]["shape"]) == "pieces"
+		and (r["roof"]["pieces"] as Array).size() == 1)
+	_check("walls stand below the highest ridge", absf(float(r["roof"]["wall_m"]) - (7.0 - rise)) < 1e-6)
+	_check("roof_rise_m is the highest ridge", absf(BuildingBuilder.roof_rise_m(r["roof"], _rect_poly(6.0, 3.0)) - rise) < 1e-6)
+	var r2 := BuildingBuilder.resolve_building_params(d, {"roof_pieces": ps, "wall_top_m": 4.0})
+	_check("a plan's wall top wins", absf(float(r2["roof"]["wall_m"]) - 4.0) < 1e-6)

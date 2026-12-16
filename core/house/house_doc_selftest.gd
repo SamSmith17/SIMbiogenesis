@@ -8,7 +8,7 @@ extends SceneTree
 ## Run:
 ##   Godot --headless --path . --script core/house/house_doc_selftest.gd
 
-const EXPECTED_CHECKS := 119
+const EXPECTED_CHECKS := 122
 
 var _pass := 0
 var _fail := 0
@@ -29,6 +29,7 @@ func _initialize() -> void:
 	_test_features_footprint()
 	_test_sync()
 	_test_styles()
+	_test_roof_pieces()
 	var total := _pass + _fail
 	if total != EXPECTED_CHECKS:
 		_fail += 1
@@ -480,3 +481,32 @@ func _test_styles() -> void:
 	_ok(styles.has("casement"), "a casement window stays casement")
 	_ok(styles.has("fixed"), "a fixed window stays fixed")
 	_ok(styles.has("slider"), "a slider window stays slider")
+
+
+func _test_roof_pieces() -> void:
+	# A roof piece's region is cut out of a setback's deck.
+	var doc := _house(2)
+	var plan1 := HouseDoc.storey(doc, 1)
+	for nid: String in HousePlan.outer_nodes(plan1):
+		var p := HousePlan.pos(plan1, nid)
+		if p.x > 5.0:
+			HousePlan.move_node(plan1, nid, p + Vector2(-4.0, 0.0))
+	var deck := HouseDoc.deck_polys(doc, 0)
+	var cover := [PackedVector2Array([Vector2(6, -1), Vector2(10.5, -1), Vector2(10.5, 5), Vector2(6, 5)])]
+	var cut := HouseDoc.deck_polys(doc, 0, cover)
+	var cut_area := 0.0
+	for d: PackedVector2Array in cut:
+		cut_area += _area(d)
+	_ok(not deck.is_empty() and cut_area < _area(deck[0]) - 10.0, "a roof piece's region is cut out of the deck")
+	# apply_plan keeps the pieces that stand on the house and sets the height from the highest ridge.
+	var cottage := BuildingPresets.cottage()
+	var d1 := HouseDoc.from_footprint(BuildingFeatures.footprint_of(cottage), 1)
+	var spec := cottage.duplicate(true)
+	spec["roof_pieces"] = [
+		{"id": "rp1", "a": [-2, 0], "b": [2, 0], "w": [3, 3], "pitch": [30, 30]},
+		{"id": "rp2", "a": [60, 60], "b": [64, 60], "w": [3, 3], "pitch": [30, 30]}]
+	var out := HouseSync.apply_plan(spec, d1)
+	_ok((out["roof_pieces"] as Array).size() == 1 and str(out["roof_pieces"][0]["id"]) == "rp1",
+		"a piece standing off the house is dropped")
+	_near(float(out["height_m"]), float(out["wall_top_m"]) + 3.0 * tan(deg_to_rad(30.0)), 0.02,
+		"the height is the wall top plus the highest ridge")

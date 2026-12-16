@@ -351,6 +351,16 @@ static func resolve_building_params(d: Dictionary, style: Dictionary,
 	# A house with a floor plan: its walls stand as high as the plan's storeys.
 	if style.has("wall_top_m") and float(style["wall_top_m"]) > 0.0:
 		roof["wall_m"] = float(style["wall_top_m"])
+	# A roof made of pieces (core/terrain/roof_pieces.gd): its own shape, and
+	# the walls stand as high as the plan says, else below the highest ridge.
+	if style.get("roof_pieces") is Array and not (style["roof_pieces"] as Array).is_empty():
+		var rp := RoofPieces.normalize(style["roof_pieces"])
+		if not rp.is_empty():
+			roof["pieces"] = rp
+			roof["shape"] = "pieces"
+			roof["source"] = "user"
+			if not (style.has("wall_top_m") and float(style["wall_top_m"]) > 0.0):
+				roof["wall_m"] = clampf(height_m - RoofPieces.max_rise(rp), 0.5, height_m)
 	# An extracted house (core/house/) carries the OSM tag its look was hashed
 	# from, so turning and centring its outline changes nothing about it.
 	var stable_tag := str(style.get("seed_tag", ""))
@@ -511,6 +521,8 @@ static func roof_rise_m(roof: Dictionary, poly: PackedVector2Array) -> float:
 	var shape := str(roof.get("shape", "flat"))
 	if shape in ["flat", ""]:
 		return 0.0
+	if shape == "pieces" and roof.get("pieces") is Array:
+		return RoofPieces.max_rise(roof["pieces"])
 	var rh := TerrainBuilder.dict_float(roof, "roof_height_m", 0.0)
 	if rh > 0.0:
 		return rh
@@ -1509,7 +1521,13 @@ static func _append_footprint(st_walls: SurfaceTool, st_roof: SurfaceTool,
 		var pitched_roof: Array = []
 		var roof_poly := poly
 		var roof_tris := tri_indices
-		if overhang_m > 0.02:
+		if frame.has("model"):
+			var ol := RoofPieces.outline(frame["model"], poly)
+			var ol_tris := Geometry2D.triangulate_polygon(ol)
+			if not ol_tris.is_empty():
+				roof_poly = ol
+				roof_tris = ol_tris
+		elif overhang_m > 0.02:
 			var ext := _expanded_footprint(poly, overhang_m)
 			if not ext.is_empty():
 				var ext_tris := Geometry2D.triangulate_polygon(ext)
@@ -1518,7 +1536,9 @@ static func _append_footprint(st_walls: SurfaceTool, st_roof: SurfaceTool,
 					roof_poly = ext
 					roof_tris = ext_tris
 		_emit_pitched_roof(pitched_roof, roof_poly, roof_tris, frame)
-		if frame.has("ext"):
+		if frame.has("model"):
+			_mark_membrane(pitched_roof, frame["model"])
+		if frame.has("ext") or bool(frame.get("fascia", false)):
 			_emit_fascia(pitched_roof, roof_poly, frame)
 		if bool(look.get("chimney", false)):
 			_emit_chimney(wall_faces, frame, base_y, wall_seed)
@@ -1543,6 +1563,8 @@ static func _append_footprint(st_walls: SurfaceTool, st_roof: SurfaceTool,
 		str(look.get("roof_material", "shingle")), 1.0))
 	var fascia_col: Color = BuildingStylePacks.TRIM[trim_i]
 	fascia_col.a = 0.25
+	var membrane_col := roof_col
+	membrane_col.a = 0.0
 	var chim_col := Color(0.55, 0.30, 0.24, wall_col.a)
 
 	# UV2 on walls carries (material mode + 0.5, per-building weathering seed)
@@ -1583,7 +1605,9 @@ static func _append_footprint(st_walls: SurfaceTool, st_roof: SurfaceTool,
 			continue
 		nrm = nrm.normalized()
 		var uvs := _roof_face_uvs(a, b, c, nrm)
-		var rc := fascia_col if (f as Array).size() > 3 else roof_col
+		var rc := roof_col
+		if (f as Array).size() > 3:
+			rc = membrane_col if str(f[3]) == "membrane" else fascia_col
 		for k in 3:
 			st_roof.set_normal(nrm)
 			st_roof.set_color(rc)
@@ -1641,7 +1665,13 @@ static func _emit_fascia(roof_faces: Array, poly: PackedVector2Array, frame: Dic
 ## A brick chimney through one slope near the ridge: a 0.65 m box from below
 ## the roof to 0.7 m over the ridge, with a cap. Faces carry slot 7 so the
 ## wall pass draws them as brick with no windows or trim.
-static func _emit_chimney(faces: Array, frame: Dictionary, base_y: float, seed: float) -> void:
+static func _emit_chimney(faces: Array, frame_in: Dictionary, base_y: float, seed: float) -> void:
+	# A roof of pieces puts it on its biggest ridged piece.
+	var frame := frame_in
+	if frame_in.has("model"):
+		if not frame_in.has("chim"):
+			return
+		frame = frame_in["chim"]
 	var shape := str(frame.get("shape", ""))
 	if shape in ["skillion", "lean_to", "flat", ""]:
 		return
@@ -1657,7 +1687,7 @@ static func _emit_chimney(faces: Array, frame: Dictionary, base_y: float, seed: 
 		c + (-axis - perp) * hw, c + (-axis + perp) * hw]
 	var low := INF
 	for q in corners:
-		low = minf(low, _roof_height_at(q, frame))
+		low = minf(low, _roof_height_at(q, frame_in))
 	var y0 := low - 0.15
 	var y1 := float(frame["top_y"]) + 1.0
 	for i in 4:
@@ -1800,8 +1830,11 @@ static func _emit_pitched_roof(roof_faces: Array, poly: PackedVector2Array,
 	for t in range(0, tri_indices.size(), 3):
 		tris2d.append([poly[tri_indices[t]], poly[tri_indices[t + 1]],
 			poly[tri_indices[t + 2]]])
-	for line in creases:
-		tris2d = _split_tris_at_line(tris2d, frame, line)
+	if frame.has("model"):
+		tris2d = RoofPieces.split(tris2d, frame["model"])
+	else:
+		for line in creases:
+			tris2d = _split_tris_at_line(tris2d, frame, line)
 	for tri2 in tris2d:
 		var p0: Vector2 = tri2[0]
 		var p1: Vector2 = tri2[1]
@@ -1813,6 +1846,16 @@ static func _emit_pitched_roof(roof_faces: Array, poly: PackedVector2Array,
 		roof_faces.append([Vector3(p0.x, _roof_height_at(p0, frame), p0.y),
 			Vector3(p1.x, _roof_height_at(p1, frame), p1.y),
 			Vector3(p2.x, _roof_height_at(p2, frame), p2.y)])
+
+
+## Faces of a roof of pieces no piece covers are a flat membrane at the eave.
+static func _mark_membrane(faces: Array, model: Dictionary) -> void:
+	for f in faces:
+		if (f as Array).size() > 3:
+			continue
+		var c := Vector2(f[0].x + f[1].x + f[2].x, f[0].z + f[1].z + f[2].z) / 3.0
+		if not RoofPieces.is_covered(model, c):
+			(f as Array).append("membrane")
 
 
 ## Count roof triangles that survive the degenerate-normal filter, so the
@@ -2003,6 +2046,10 @@ static func _wall_height_m(total_m: float, roof: Dictionary, poly: PackedVector2
 static func _roof_frame(poly: PackedVector2Array, roof: Dictionary, base_y: float,
 		wall_h: float, height_m: float) -> Dictionary:
 	var shape := str(roof.get("shape", "flat"))
+	if shape == "pieces":
+		if not roof.get("pieces") is Array:
+			return {}
+		return RoofPieces.frame(RoofPieces.model(roof["pieces"], {-1: base_y + wall_h}, base_y))
 	if shape in ["flat", ""] or wall_h >= height_m - 0.001:
 		return {}
 	if not shape in ["gabled", "saltbox", "hipped", "pyramidal", "round", "mansard",
@@ -2043,6 +2090,9 @@ static func _roof_frame(poly: PackedVector2Array, roof: Dictionary, base_y: floa
 ## to the ridge segment (u = max(|b|, |a| - ridge_half_len)) which produces the
 ## classic planar gable/hip/pyramid faces; skillion is a one-sided ramp.
 static func _roof_height_at(p: Vector2, frame: Dictionary) -> float:
+	if frame.has("model"):
+		var hp := RoofPieces.height_at(frame["model"], p)
+		return float(frame["eave_y"]) if hp == -INF else hp
 	var rel: Vector2 = p - (frame["center"] as Vector2)
 	var a := rel.dot(frame["axis"] as Vector2)
 	var b := rel.dot(frame["perp"] as Vector2)
@@ -2089,6 +2139,8 @@ static func roof_plane_at(poly: PackedVector2Array, roof: Dictionary, height_m: 
 ## Crease lines of the roof height field as Vector3(ca, cb, c0) coefficients
 ## over ridge-frame coordinates: the crease is the zero set of ca*a + cb*b + c0.
 static func _crease_lines(frame: Dictionary) -> Array:
+	if frame.has("model"):
+		return RoofPieces.lines(frame["model"])
 	var shape := str(frame["shape"])
 	if shape in ["skillion", "lean_to"]:
 		var lines: Array = [Vector3(0, 1, 0)]

@@ -45,6 +45,7 @@ var _world_pack := BuildingStylePacks.DEFAULT_ID
 var _kind := HouseLook.KIND_NEW
 var _planned := false
 var _prov: Label = null
+var _pieces_lbl: Label = null
 var _osm_idx := -1
 var _swap_models: Array = []
 
@@ -93,6 +94,29 @@ func build(box: VBoxContainer) -> void:
 		_discrete("ridge_axis", "across" if on else null))
 	_check("skillion_flip", "Slope", "Flip it", "A skillion roof falls the other way", func(on: bool) -> void:
 		_discrete("skillion_flip", true if on else null))
+	var pieces_box := VBoxContainer.new()
+	pieces_box.name = "roof_pieces"
+	_pieces_lbl = Label.new()
+	_pieces_lbl.name = "roof_pieces_info"
+	_pieces_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_pieces_lbl.add_theme_font_size_override("font_size", UITheme.FONT_XS)
+	_pieces_lbl.add_theme_color_override("font_color", UITheme.C_TEXT_S)
+	pieces_box.add_child(_pieces_lbl)
+	var pieces_row := HBoxContainer.new()
+	for spec: Array in [["roof_one_ridge", "One ridge", "roof_one",
+			"Take the roof pieces away: one ridge over the whole house"],
+			["roof_fit_wings", "Fit to the wings", "roof_fit",
+			"Give each wing of the house its own gable"]]:
+		var b := Button.new()
+		b.name = str(spec[0])
+		b.text = str(spec[1])
+		b.tooltip_text = str(spec[3])
+		UITheme.style_button(b)
+		var act := str(spec[2])
+		b.pressed.connect(func() -> void: action.emit(act))
+		pieces_row.add_child(b)
+	pieces_box.add_child(pieces_row)
+	_add_extra("roof_pieces", pieces_box)
 	_option("chimney", "Chimney", CHIMNEYS, func(v: Variant) -> void:
 		_discrete("chimney", null if str(v) == "" else (str(v) == "yes")), "A brick chimney through the roof")
 	var trim_items: Array = [["", "Auto"]]
@@ -187,6 +211,8 @@ func set_target(kind: String, planned: bool) -> void:
 	var shown := HouseLook.rows_for(kind, planned)
 	for id: String in _rows:
 		(_rows[id] as Control).visible = shown.has(id)
+	if _rows.has("roof_pieces"):
+		(_rows["roof_pieces"] as Control).visible = planned
 	refresh_people()
 
 
@@ -461,6 +487,11 @@ func sync_from(spec: Dictionary, record: Dictionary) -> void:
 	_put("depth", float(spec.get("depth_m", 6.0)))
 	_put("wing", str(spec.get("wing", "none")))
 	_put("stories", clampf(roundf(float(spec.get("height_m", 2.8)) / BuildingBuilder.LEVELS_TO_METRES), 1.0, 3.0))
+	if _pieces_lbl != null:
+		var pcs: Variant = spec.get("roof_pieces", [])
+		var np := (pcs as Array).size() if pcs is Array else 0
+		_pieces_lbl.text = I18n.f("The roof has {n} pieces, one over each wing.", {"n": np}) if np > 1 \
+			else (I18n.t("The roof has one piece.") if np == 1 else I18n.t("One ridge over the whole house."))
 	var src := str(roof.get("source", "default"))
 	var src_txt := "the map's tag" if src == "osm" else ("your override" if src == "user" else "default")
 	if _prov != null:

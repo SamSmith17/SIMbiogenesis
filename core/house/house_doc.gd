@@ -314,10 +314,18 @@ static func _outer_only(polys: Array) -> Array:
 
 ## Where storey i's roof is exposed: its outline minus the storey above's
 ## (the part left over where the upper floor sets back). A deck.
-static func deck_polys(doc: Dictionary, i: int) -> Array:
+## `cover` = polygons a roof piece stands over (RoofPieces regions): they are
+## cut out, since that part of the setback is under a pitched roof, not a deck.
+static func deck_polys(doc: Dictionary, i: int, cover: Array = []) -> Array:
 	if i + 1 >= count(doc):
 		return []
-	return _outer_only(Geometry2D.clip_polygons(storey_footprint(doc, i), storey_footprint(doc, i + 1)))
+	var decks := _outer_only(Geometry2D.clip_polygons(storey_footprint(doc, i), storey_footprint(doc, i + 1)))
+	for c: PackedVector2Array in cover:
+		var left: Array = []
+		for d: PackedVector2Array in decks:
+			left.append_array(Geometry2D.clip_polygons(d, c))
+		decks = _outer_only(left)
+	return decks
 
 
 ## Where the storey above overhangs storey i: its outline minus storey i's.

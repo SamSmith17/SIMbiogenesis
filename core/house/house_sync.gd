@@ -79,6 +79,15 @@ static func apply_plan(spec: Dictionary, doc: Dictionary) -> Dictionary:
 		roof = rp["roof"]
 	out["wall_top_m"] = top
 	out["height_m"] = top + BuildingBuilder.roof_rise_m(roof, fp)
+	# Roof pieces: the walls end where the plan ends and the highest ridge
+	# sets the height; a piece left standing off the house is dropped.
+	if spec.get("roof_pieces") is Array and not (spec["roof_pieces"] as Array).is_empty():
+		var kept := kept_pieces(spec["roof_pieces"], fp)
+		if kept.is_empty():
+			out.erase("roof_pieces")
+		else:
+			out["roof_pieces"] = kept
+			out["height_m"] = top + RoofPieces.max_rise(kept)
 	var keep: Array = []
 	for e: Variant in spec.get("elements", []):
 		if e is Dictionary and KEPT_TYPES.has(BuildingFeatures.element_type(e)):
@@ -87,6 +96,38 @@ static func apply_plan(spec: Dictionary, doc: Dictionary) -> Dictionary:
 	out["elements"] = keep
 	out["elements"] = keep + exterior_elements(out)
 	return out
+
+
+## The pieces whose ridge still lies within 2 m of the footprint.
+static func kept_pieces(pieces: Array, fp: PackedVector2Array) -> Array:
+	var grown := fp
+	for r: PackedVector2Array in Geometry2D.offset_polygon(fp, 2.0, Geometry2D.JOIN_MITER):
+		grown = r
+		break
+	var out: Array = []
+	for p: Dictionary in RoofPieces.normalize(pieces):
+		var a := Vector2(p["a"][0], p["a"][1])
+		var b := Vector2(p["b"][0], p["b"][1])
+		if Geometry2D.is_point_in_polygon(a, grown) or Geometry2D.is_point_in_polygon(b, grown) \
+				or Geometry2D.is_point_in_polygon((a + b) * 0.5, grown):
+			out.append(p)
+	return out
+
+
+## The automatic roof for a plan: one piece per wing of the top storey's
+## outline (RoofPieces.auto_split) at the spec's roof shape and pitch; []
+## when the house is one box.
+static func auto_pieces(spec: Dictionary, doc: Dictionary) -> Array:
+	var loop := HouseDoc.storey_footprint(doc, HouseDoc.count(doc) - 1)
+	if loop.size() < 4:
+		return []
+	var tmp := spec.duplicate(true)
+	tmp.erase("roof_pieces")
+	tmp["footprint"] = _pairs(loop)
+	var rp := BuildingBuilder.resolve_building_params(BuildingFeatures.record_for(tmp), tmp)
+	var roof: Dictionary = rp["roof"]
+	return RoofPieces.auto_split(rp["poly"], roof, {"eave_m": float(rp["overhang_m"]),
+		"pitch_deg": float(roof.get("angle_deg", BuildingBuilder.DEFAULT_GABLED_ANGLE_DEG))})
 
 
 ## The door and window elements the shell needs, from the plan's openings on

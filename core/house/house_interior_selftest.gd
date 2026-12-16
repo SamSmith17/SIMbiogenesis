@@ -9,7 +9,7 @@ extends SceneTree
 ## Run (after --import):
 ##   Godot --headless --path . --script core/house/house_interior_selftest.gd
 
-const EXPECTED_CHECKS := 103
+const EXPECTED_CHECKS := 106
 
 ## Vertex pins of BuildingBuilder.build_node(preset) taken BEFORE the plan work:
 ## [surfaces, vertices, hash, child nodes].
@@ -32,6 +32,7 @@ func _initialize() -> void:
 	_test_shell()
 	_test_cache_and_nodes()
 	_test_old_houses()
+	_test_roof_pieces()
 	var total := _pass + _fail
 	if total != EXPECTED_CHECKS:
 		_fail += 1
@@ -531,3 +532,37 @@ func _test_old_houses() -> void:
 		_ok(surfaces == int(pin[0]) and verts == int(pin[1]) and h == int(pin[2]) and kids == int(pin[3]),
 			"%s with no plan builds as before (%d surfaces, %d vertices, hash %d, %d nodes)" % [id, surfaces, verts, h, kids])
 		root.free()
+
+
+func _test_roof_pieces() -> void:
+	var doc := _house("u")
+	var spec := _spec(doc)
+	var k0 := HouseInteriorBuilder.key_of(spec)
+	var with := spec.duplicate(true)
+	with["roof_pieces"] = [{"id": "rp1", "a": [-3, 0], "b": [3, 0], "w": [3, 3], "pitch": [30, 30]}]
+	_ok(HouseInteriorBuilder.key_of(with) != k0 and HouseInteriorBuilder.key_of(spec) == k0,
+		"pieces are part of the interior's cache key, and only when there are any")
+	# A setback house whose deck sits under a roof piece: the deck's collision shrinks.
+	var sb := _house("u")
+	var up := HouseDoc.storey(sb, 1)
+	var small := HousePlan.from_footprint(PackedVector2Array([Vector2(-5, -4), Vector2(0, -4), Vector2(0, 4), Vector2(-5, 4)]))
+	small["level_h"] = up["level_h"]
+	small["joist_m"] = up["joist_m"]
+	(sb["storeys"] as Array)[1] = small
+	sb["stairs"] = []
+	var plain := HouseInteriorBuilder.collision_mesh(sb, -1.0)
+	var covered := HouseInteriorBuilder.collision_mesh(sb, -1.0, [{"id": "rp1", "a": [2.5, -6.0], "b": [2.5, 6.0], "w": [3.0, 3.0],
+		"pitch": [30, 30], "storey": 0, "ends": ["gable", "gable"], "eave_m": 0.3}])
+	_ok(covered.triangle_count() < plain.triangle_count(), "a roof piece takes the deck's slab out of the collision")
+	var sspec := _spec(sb)
+	sspec["roof_pieces"] = [{"id": "rp1", "a": [-4.0, 0.0], "b": [-1.0, 0.0], "w": [3.0, 3.0], "pitch": [30, 30]}]
+	var node := BuildingBuilder.build_node(sspec)
+	var top := node.get_node_or_null("Mesh_S1") as MeshInstance3D
+	var peak := -INF
+	if top != null:
+		for s in top.mesh.get_surface_count():
+			for v: Vector3 in top.mesh.surface_get_arrays(s)[Mesh.ARRAY_VERTEX]:
+				peak = maxf(peak, v.y)
+	var want := HouseDoc.level_h(sb, 1) + HouseDoc.PLATE_M + RoofPieces.max_rise(sspec["roof_pieces"])
+	_ok(top != null and absf(peak - want) < 0.02, "the stepped top body stands as high as its pieces (%.3f vs %.3f)" % [peak, want])
+	node.free()

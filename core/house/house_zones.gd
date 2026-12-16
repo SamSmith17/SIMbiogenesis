@@ -62,6 +62,10 @@ static func roof_fn_for(spec: Dictionary, doc: Dictionary) -> Callable:
 	var roof := {"shape": shape, "angle_deg": pitch, "source": "user"}
 	var wall_m := HouseDoc.level_h(doc, top) + HouseDoc.PLATE_M
 	roof["wall_m"] = wall_m
+	var pcs: Array = RoofPieces.for_storey(spec["roof_pieces"], top, HouseDoc.count(doc)) \
+		if spec.get("roof_pieces") is Array else []
+	if not pcs.is_empty():
+		roof = {"shape": "pieces", "pieces": RoofPieces.normalize(pcs), "source": "user", "wall_m": wall_m}
 	var height_m := wall_m + BuildingBuilder.roof_rise_m(roof, loop)
 	var base_y := HouseDoc.storey_y(doc, top)
 	return func(p: Vector2) -> float:
@@ -139,6 +143,8 @@ static func key_of(doc: Dictionary, spec: Dictionary = {}) -> int:
 	parts.append(str(spec.get("roof_shape", "")))
 	parts.append(snappedf(float(spec.get("roof_pitch_deg", 0.0)), 0.1))
 	parts.append(str(spec.get("foundation", "slab")))
+	if spec.get("roof_pieces") is Array and not (spec["roof_pieces"] as Array).is_empty():
+		parts.append(JSON.stringify(spec["roof_pieces"]))
 	parts.append((doc.get("attic", {}) as Dictionary).get("zone", true))
 	return parts.hash()
 
