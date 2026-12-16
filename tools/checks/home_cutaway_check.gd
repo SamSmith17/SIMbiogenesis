@@ -366,8 +366,13 @@ func run(main: Node, harness: Node) -> Dictionary:
 			# a real orbit drag: half a turn
 			var mid := st.screen_pos(st.container.size * 0.5)
 			var yaw0 := st.yaw
-			await HarnessInput.drag(vp, mid + Vector2(-140, 60), mid + Vector2(160, 60), 14)
+			# from empty space (a press on the house is a move since F-057 phase 5) and the house must not change
+			var doc_json0 := JSON.stringify(ui.doc())
+			var undo_n0 := ui.undo_depth()
+			var corner := st.screen_pos(Vector2(10, 10))
+			await HarnessInput.drag(vp, corner, corner + Vector2(300, 0), 14)
 			await _frames(tree, 12)
+			_ok(JSON.stringify(ui.doc()) == doc_json0 and ui.undo_depth() == undo_n0, "...and an orbit leaves the house as it was")
 			_ok(absf(st.yaw - yaw0) > 0.4, "a real drag orbits the view (%.2f rad)" % absf(st.yaw - yaw0))
 			var hv3 := HouseView.of(ui.house_3d())
 			_ok(hv3 != null and not hv3.view().is_equal_approx(view0), "...and the cut set follows the view across a sector")

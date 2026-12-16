@@ -76,6 +76,9 @@ var _view_btns: Array = []
 var _view_storey_lbl: Label = null
 var _view_yaw := INF
 var _house3d: Node3D = null
+var _edit3d: House3DEdit = null         ## selecting and moving in the 3D tab (phase 5)
+var _furn_prev: HouseFurnishPreview = null
+var _sel: Dictionary = {}               ## the shared selection {kind, id, storey}
 var _t3d := 0.0
 var _dirty3d := false
 var _prop_id := ""
@@ -927,7 +930,9 @@ func _build_centre() -> void:
 	_canvas.edit_begin.connect(_push_undo)
 	_canvas.edit_cancelled.connect(_pop_undo)
 	_canvas.changed.connect(func() -> void: _all_changed(false))
-	_canvas.selection_changed.connect(func(_pk: Dictionary) -> void: _insp_dirty = true)
+	_canvas.selection_changed.connect(func(_pk: Dictionary) -> void:
+		_insp_dirty = true
+		selection())
 	_canvas.status.connect(_say)
 	_canvas.name_requested.connect(_on_name_requested)
 	_canvas.furnish_place.connect(_on_furnish_place)
@@ -940,12 +945,18 @@ func _build_centre() -> void:
 	_canvas.furn_pick_changed.connect(func(pick: String) -> void:
 		for k: String in _furn_btns:
 			(_furn_btns[k] as Button).set_pressed_no_signal(k == pick))
-	_canvas.furnish_selected.connect(func(_u: String) -> void: _insp_dirty = true)
+	_canvas.furnish_selected.connect(func(_u: String) -> void:
+		_insp_dirty = true
+		selection())
 	_canvas.tool_finished.connect(func() -> void: pass)
 	_canvas.roof_source = Callable(self, "_roof_pieces")
 	_canvas.roof_commit.connect(_on_roof_commit)
-	_canvas.roof_selected.connect(func(_id: String) -> void: _insp_dirty = true)
-	_canvas.outside_selected.connect(func(_id: String) -> void: _insp_dirty = true)
+	_canvas.roof_selected.connect(func(_id: String) -> void:
+		_insp_dirty = true
+		selection())
+	_canvas.outside_selected.connect(func(_id: String) -> void:
+		_insp_dirty = true
+		selection())
 	_status = Label.new()
 	_status.name = "plan_status"
 	_status.add_theme_font_size_override("font_size", UITheme.FONT_SM)
@@ -969,6 +980,10 @@ func set_tab(i: int) -> void:
 			_shell.centre.add_child(_studio)
 			_shell.centre.move_child(_studio, 1)
 			_studio.input_hook = _studio_input
+			_edit3d = House3DEdit.new(self)
+			_studio.hovered.connect(func(pos: Vector2) -> void:
+				if _tab == 1 and _edit3d != null and _has_plan:
+					_edit3d.on_hover(pos))
 			_build_view_strip()
 		_studio.visible = true
 		_rebuild_3d()
@@ -983,6 +998,10 @@ func set_tab(i: int) -> void:
 func _rebuild_3d() -> void:
 	if _studio == null:
 		return
+	if _edit3d != null:
+		_edit3d.detach()
+	if _furn_prev != null and is_instance_valid(_furn_prev) and _furn_prev.get_parent() != null:
+		_furn_prev.get_parent().remove_child(_furn_prev)    # kept across rebuilds; clear() would free it
 	_studio.clear()
 	if _is_osm():
 		_house3d = _build_osm_preview()
@@ -992,6 +1011,22 @@ func _rebuild_3d() -> void:
 	_house3d = BuildingBuilder.build_node(_view_spec())
 	_studio.holder.add_child(_house3d)
 	_apply_view_mode()
+	if _has_plan:
+		_attach_edit3d()
+
+
+## The furniture and the selection outline go under a freshly built house.
+func _attach_edit3d() -> void:
+	if _house3d == null or not is_instance_valid(_house3d):
+		return
+	if _furn_prev == null or not is_instance_valid(_furn_prev):
+		_furn_prev = HouseFurnishPreview.new()
+		_furn_prev.name = "FurnishPreview"
+	_house3d.add_child(_furn_prev)
+	_furn_prev.set_items(_canvas.furn_items, _doc)
+	_furn_prev.set_shown(_pick_shown())
+	if _edit3d != null:
+		_edit3d.attach(_house3d)
 
 
 ## A street house in the studio: the same path the world uses, on a flat 2 x 2
@@ -1073,7 +1108,156 @@ func _facade_spec() -> Dictionary:
 
 
 func _studio_input(e: InputEvent) -> bool:
-	return _tab == 1 and _facade != null and _facade.on_input(e)
+	if _tab != 1:
+		return false
+	if _facade != null and _facade.on_input(e):
+		return true
+	if _edit3d != null and _has_plan and not _is_osm() and (_facade == null or _facade.armed_tool() == ""):
+		return _edit3d.on_input(e)
+	return false
+
+
+# --- the shared selection and picking in 3D (phase 5) --------------------------------
+
+func edit3d() -> House3DEdit:
+	return _edit3d
+
+
+func furnish_preview() -> HouseFurnishPreview:
+	return _furn_prev
+
+
+## Which storey the 3D view shows: the top one with the walls up, else the one being edited.
+func _pick_shown() -> int:
+	var top := maxi(HouseDoc.count(_doc) - 1, 0)
+	return top if _view_mode == HouseCut.UP else clampi(_canvas.si, 0, top)
+
+
+## The view a 3D pick is made in (HousePick3D.view_of).
+func pick_view() -> Dictionary:
+	var vd := Vector2(0, -1)
+	if _house3d != null and is_instance_valid(_house3d):
+		var hv := HouseView.of(_house3d)
+		if hv != null:
+			vd = hv.view()
+	return HousePick3D.view_of(_doc, _view_mode, _pick_shown(), vd)
+
+
+## What the pick boxes depend on besides the view.
+func pick_sig() -> int:
+	return hash([_doc.hash(), _spec.get("roof_pieces", []), _spec.get("foundation", ""), _spec.get("skirt_m", 0.0),
+		_canvas.furn_items])
+
+
+## The spec the boxes are made from: the plan applied (roof pieces, porch roofs).
+func pick_spec() -> Dictionary:
+	return _view_spec()
+
+
+func _after_service_edit() -> void:
+	_svc.changed()
+
+
+## The selection as the 3D view and the inspector see it: {} or {kind, id, storey}.
+func selection() -> Dictionary:
+	var s := _compute_sel()
+	if s != _sel:
+		_sel = s
+		if _tab == 1 and _edit3d != null:
+			_edit3d.refresh_highlight()
+	return _sel
+
+
+func _compute_sel() -> Dictionary:
+	if _canvas == null:
+		return {}
+	match _canvas.tool:
+		"roof":
+			if _canvas.roof_sel != "":
+				return {"kind": "roof", "id": _canvas.roof_sel, "storey": 0}
+		"outside":
+			if _canvas.outside_sel != "":
+				return {"kind": "outdoor", "id": _canvas.outside_sel, "storey": 0}
+		"services":
+			if _canvas.svc_sel != "":
+				var e := HouseFixtures.find(_doc, _canvas.svc_sel)
+				return {"kind": "fixture", "id": _canvas.svc_sel, "storey": int(e.get("storey", _canvas.si))}
+			return {}
+	if _canvas.furn_sel != "":
+		var it := _canvas.furn_item(_canvas.furn_sel)
+		return {"kind": "furn", "id": _canvas.furn_sel, "storey": int(it.get("storey", _canvas.si))}
+	if not _canvas.sel.is_empty():
+		return {"kind": str(_canvas.sel.get("kind", "")), "id": str(_canvas.sel.get("id", "")), "storey": _canvas.si}
+	return {}
+
+
+## What a container position of the 3D view points at: the pick dict, nothing selected.
+func pick_3d(container_pos: Vector2) -> Dictionary:
+	if _edit3d == null:
+		return {}
+	return _edit3d.pick_at(container_pos)
+
+
+## Selects what a pick names (from the 3D view or a check), in the tool that shows it.
+## An empty pick (or the roof's top) clears the selection.
+func select(pk: Dictionary) -> void:
+	var kind := str(pk.get("kind", ""))
+	var id := str(pk.get("id", ""))
+	if pk.is_empty() or kind == "" or kind == "cap" or (kind == "roof" and id == ""):
+		if _canvas.tool != "select":
+			_set_tool("select")
+		_canvas.select_furn("")
+		_canvas.select({})
+		selection()
+		return
+	var si := int(pk.get("storey", _canvas.si))
+	if kind != "outdoor" and kind != "roof" and si != _canvas.si and si >= 0 and si < HouseDoc.count(_doc):
+		set_storey(si)
+	match kind:
+		"furn":
+			if _canvas.tool in ["roof", "outside", "services"]:
+				_set_tool("select")
+			_canvas.select({})
+			_canvas.select_furn(id)
+		"fixture":
+			_set_tool("services")
+			_canvas.select({})
+			_canvas.svc_sel = id
+			_canvas.queue_redraw()
+		"outdoor":
+			_set_tool("outside")
+			_canvas.select_outside(id)
+		"roof":
+			_set_tool("roof")
+			_canvas.roof_select(id)
+		_:
+			if _canvas.tool != "select":
+				_set_tool("select")
+			_canvas.select_furn("")
+			_canvas.select({"kind": kind, "id": id})
+	_insp_dirty = true
+	selection()
+
+
+## Delete on the 3D tab: the selected thing, whatever kind it is.
+func _delete_3d() -> bool:
+	var s := selection()
+	if s.is_empty():
+		return false
+	var ok := true
+	match str(s["kind"]):
+		"furn":
+			_on_furnish_remove(str(s["id"]))
+		"fixture":
+			_svc.on_remove(str(s["id"]))
+		"outdoor":
+			ok = _canvas.outside_delete_selected()
+		"roof":
+			_canvas.roof_delete()
+		_:
+			ok = _canvas.delete_selected()
+	selection()
+	return ok
 
 
 ## A facade edit changed the spec: redraw the 3D view soon.
@@ -1176,6 +1360,10 @@ func _apply_view_mode() -> void:
 		v.update_from_camera(_studio.camera)
 	if _view_mode == HouseCut.XRAY:
 		_add_xray_runs()
+	if _furn_prev != null and is_instance_valid(_furn_prev):
+		_furn_prev.set_shown(_pick_shown())
+	if _edit3d != null:
+		_edit3d.refresh_highlight()
 
 
 ## The placed house's service runs, drawn into the studio in their service
@@ -1479,6 +1667,9 @@ func _refresh_furniture() -> void:
 	var main := _main if _main != null else get_tree().current_scene
 	var items := HouseSpaces.items(main, _prop_id, _doc)
 	_canvas.furn_items = items
+	if _furn_prev != null and is_instance_valid(_furn_prev) and _furn_prev.is_inside_tree():
+		_furn_prev.set_items(items, _doc)
+		_furn_prev.set_shown(_pick_shown())
 	_furn_problems = HouseRooms.checks(_doc, items, HouseSpaces.room_specs(main, _prop_id))
 	var warn := {}
 	for ch: Dictionary in _furn_problems:
@@ -2349,6 +2540,7 @@ func _refresh_checks() -> void:
 # --- inspector ------------------------------------------------------------------
 
 func _rebuild_inspector() -> void:
+	selection()      # the shared selection follows what the inspector is about to show
 	for c in _insp_box.get_children():
 		_insp_box.remove_child(c)
 		c.queue_free()
@@ -2655,6 +2847,9 @@ func _unhandled_key_input(e: InputEvent) -> void:
 			_facade.delete_selected()
 			get_viewport().set_input_as_handled()
 			return
+		if (k.keycode == KEY_DELETE or k.keycode == KEY_BACKSPACE) and _has_plan and _delete_3d():
+			get_viewport().set_input_as_handled()
+			return
 	if _has_plan and _canvas.visible and _canvas.handle_key(k):
 		get_viewport().set_input_as_handled()
 		return
@@ -2719,6 +2914,16 @@ func apply() -> Dictionary:
 	if not _has_plan:
 		return _apply_look_only()
 	_roof_follow()
+	# A porch / steps element still on the spec becomes plan objects now, so what is saved is
+	# what the next opening finds (the open-time migration then has nothing to do).
+	if HouseOutdoor.needs_migration(_spec):
+		var mig := HouseOutdoor.migrate(_spec, _doc)
+		if int(mig["count"]) > 0:
+			_doc = mig["doc"]
+			_spec["elements"] = mig["elements"]
+			_canvas.doc = _doc
+			_canvas.refresh()
+			_all_changed()
 	var spec := HouseSync.apply_plan(_spec, _doc)
 	_spec = spec
 	_spec_sig = _doc.hash()

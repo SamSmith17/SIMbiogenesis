@@ -4,7 +4,7 @@ extends SceneTree
 ## porches and pergolas as plan objects. Run (after --import):
 ##   Godot --headless --path . --script core/house/house_outdoor_selftest.gd
 
-const EXPECTED_CHECKS := 104
+const EXPECTED_CHECKS := 105
 
 ## Pins of a plan with NO outdoor objects (taken before this phase): the
 ## storey meshes' vertex hashes and the collision mesh [hash, triangles], per
@@ -387,6 +387,9 @@ func _test_migrate() -> void:
 	for e: Dictionary in kept:
 		types.append(BuildingFeatures.element_type(e))
 	_ok(not types.has("porch") and not types.has("steps"), "no porch or steps element is left")
+	var again := HouseOutdoor.migrate({"elements": kept}, r["doc"])
+	_ok(not HouseOutdoor.needs_migration({"elements": kept}) and int(again["count"]) == 0 and var_to_str(again["doc"]) == var_to_str(r["doc"]),
+		"migrating twice changes nothing (opening an applied house leaves its doc alone)")
 	_ok(types.count("column") == 1 and types.has("light") and types.has("door"), "one column, the light and the door stay")
 	var d2: Dictionary = r["doc"]
 	var objs := HouseOutdoor.list(d2)
