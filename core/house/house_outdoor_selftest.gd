@@ -4,7 +4,7 @@ extends SceneTree
 ## porches and pergolas as plan objects. Run (after --import):
 ##   Godot --headless --path . --script core/house/house_outdoor_selftest.gd
 
-const EXPECTED_CHECKS := 105
+const EXPECTED_CHECKS := 109
 
 ## Pins of a plan with NO outdoor objects (taken before this phase): the
 ## storey meshes' vertex hashes and the collision mesh [hash, triangles], per
@@ -28,6 +28,7 @@ func _initialize() -> void:
 	_test_pergola_porch()
 	_test_checks_and_pick()
 	_test_winding()
+	_test_look()
 	_test_migrate()
 	_test_migrated_door_reachable()
 	_test_pins()
@@ -365,6 +366,40 @@ func _test_winding() -> void:
 	_ok(e.has("outdoor") and (e["outdoor"] as ArrayMesh).get_surface_count() == 2, "the cached entry carries it as two surfaces")
 	var bare := HouseInteriorBuilder.build_all(_house("straight", 1), 0.85)
 	_ok(not bare.has("outdoor"), "and not when there is none")
+
+
+## Phase 7: balusters a 4 inch ball cannot pass (IRC R312.1.3), boards and cloth.
+func _test_look() -> void:
+	var worst := 0.0
+	var fewest := 99
+	for ln: float in [0.5, 0.9, 1.2, 1.37, 1.8, 2.4, 3.05]:
+		var offs := HouseOutdoorBuilder.baluster_offsets(ln)
+		fewest = mini(fewest, offs.size())
+		var prev := HouseOutdoorBuilder.RAIL_POST_W * 0.5
+		for o: float in offs:
+			worst = maxf(worst, o - HouseOutdoorBuilder.BALUSTER_W * 0.5 - prev)
+			prev = o + HouseOutdoorBuilder.BALUSTER_W * 0.5
+		worst = maxf(worst, ln - HouseOutdoorBuilder.RAIL_POST_W * 0.5 - prev)
+	_ok(worst <= 0.1016 and fewest >= 1, "no gap between balusters lets a 4 inch ball through (widest %.4f m)" % worst)
+	var doc := _house("straight", 1)
+	_with_deck(doc)
+	var plain := HouseMesh.new()
+	HouseOutdoorBuilder.emit(plain, doc, 0.85)
+	_ok(plain.triangle_count() > 600 and plain.winding_ok("wood") and plain.winding_ok("trim"),
+		"a deck is boards, joists, rails and balusters (%d triangles)" % plain.triangle_count())
+	var d2 := _house("straight", 1)
+	HouseOutdoor.add(d2, "pergola", HouseOutdoor.rect(Vector2(6.0, -2.0), Vector2(10.0, 2.0)), {"shade": "cloth"})
+	var cloth := HouseMesh.new()
+	HouseOutdoorBuilder.emit(cloth, d2, 0.85)
+	var d3 := _house("straight", 1)
+	HouseOutdoor.add(d3, "pergola", HouseOutdoor.rect(Vector2(6.0, -2.0), Vector2(10.0, 2.0)), {"shade": "open"})
+	var open := HouseMesh.new()
+	HouseOutdoorBuilder.emit(open, d3, 0.85)
+	_ok(cloth.triangle_count() > open.triangle_count() and cloth.winding_ok("wood") and cloth.winding_ok("trim"),
+		"a cloth pergola draws its cloth between the rafters")
+	var cc := HouseMesh.new()
+	HouseOutdoorBuilder.collision(cc, doc, 0.85)
+	_ok(cc.triangle_count() < plain.triangle_count() / 4, "the look adds nothing to what is walked on (%d collision triangles)" % cc.triangle_count())
 
 
 func _test_migrate() -> void:

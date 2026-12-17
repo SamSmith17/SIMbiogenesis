@@ -381,7 +381,7 @@ func _test_material() -> void:
 	var same := HouseRoofEdit.set_piece(pieces, "rp2", {"material": "shingle"})
 	var shingle := _build_l(same)
 	_ok(_hash_of(shingle) == _hash_of(plain), "a piece with the house's own material builds exactly as before")
-	var roof_s := metal.mesh.get_surface_count() - 1
+	var roof_s := 1    # the roof is always surface 1; a roof of pieces may carry its trim after it
 	var arr := metal.mesh.surface_get_arrays(roof_s)
 	var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
 	var col: PackedColorArray = arr[Mesh.ARRAY_COLOR]

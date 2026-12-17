@@ -49,7 +49,7 @@ func palette(box: VBoxContainer) -> void:
 	box.add_child(SectionHeader.make("Fixtures"))
 	for k: String in HouseFixtures.ORDER:
 		var kd: Dictionary = HouseFixtures.KINDS[k]
-		box.add_child(_btn("svc_%s" % k, str(kd["label"]), str(kd["icon"]), _tip_for(k), k))
+		box.add_child((m.get("_drop") as HouseFurnDrop).card("svc_%s" % k, str(kd["label"]), str(kd["icon"]), _tip_for(k), "svc:%s" % k))
 	box.add_child(SectionHeader.make("Wiring and pipes"))
 	box.add_child(_btn("svc_circuit", "Circuit", "zap",
 		"Click a panel, then the outlets, lights and switches it feeds, then Make circuit", "circuit"))
@@ -85,10 +85,10 @@ func palette(box: VBoxContainer) -> void:
 func _tip_for(kind: String) -> String:
 	match HouseFixtures.mount_of(kind):
 		"wall":
-			return "Click a wall face to put a %s there" % HouseFixtures.label_of(kind).to_lower()
+			return "Goes on a wall: a %s" % HouseFixtures.label_of(kind).to_lower()
 		"ceiling":
-			return "Click a spot in a room: it hangs from the ceiling"
-	return "Click a spot on the floor"
+			return "Hangs from the ceiling of a room"
+	return "Stands on the floor"
 
 
 func _btn(id: String, label: String, icon: String, tip: String, pick: String) -> Button:

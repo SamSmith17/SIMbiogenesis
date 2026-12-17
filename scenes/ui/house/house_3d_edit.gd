@@ -480,7 +480,7 @@ func on_hover(pos: Vector2) -> void:
 
 ## The resize preview: an outline of what the handle drag would make (nothing is
 ## rebuilt while it moves). `lines` = [] clears it.
-func show_ghost_lines(lines: PackedVector3Array) -> void:
+func show_ghost_lines(lines: PackedVector3Array, col: Color = COL_GHOST) -> void:
 	if _ghost == null or not is_instance_valid(_ghost):
 		return
 	_clear_ghost()
@@ -491,7 +491,7 @@ func show_ghost_lines(lines: PackedVector3Array) -> void:
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_ghost.add_child(mi)
 	_ghost.position = Vector3.ZERO
-	_set_lines(mi, lines, COL_GHOST)
+	_set_lines(mi, lines, col)
 
 
 func hover_key() -> String:

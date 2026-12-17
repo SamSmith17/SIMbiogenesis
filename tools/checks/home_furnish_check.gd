@@ -95,13 +95,29 @@ func _click_tool(ui: HomeDesignerModal, tree: SceneTree, vp: Viewport, id: Strin
 	await _frames(tree, 6)
 
 
-func _palette(ui: HomeDesignerModal, tree: SceneTree, vp: Viewport, name: String) -> bool:
+## F-057 Phase 8: a palette card is DRAGGED into the plan (no armed pick). Returns false when the
+## card is not on the palette.
+func _place(ui: HomeDesignerModal, tree: SceneTree, vp: Viewport, name: String, at: Vector2, free: bool = false) -> bool:
 	var b := ui.find_child(name, true, false) as Button
 	if b == null:
 		return false
-	await _click_btn(tree, vp, b)
-	var armed := ui.canvas().furn_pick != ""
-	return armed
+	var p := b.get_parent()
+	while p != null:
+		if p is ScrollContainer:
+			(p as ScrollContainer).ensure_control_visible(b)
+		p = p.get_parent()
+	await _frames(tree, 3)
+	var a := HarnessInput.center_of(b)
+	var to := _pt(ui, at)
+	await HarnessInput.mouse_move(vp, a)
+	await HarnessInput.mouse_press(vp, a, true)
+	for i in range(1, 15):
+		await HarnessInput.mouse_move(vp, a.lerp(to, float(i) / 14.0), false, false, true)
+	await _frames(tree, 3)
+	HarnessInput._push_motion(vp, to, false, false, true)
+	await HarnessInput.mouse_press(vp, to, false)
+	await _frames(tree, 14)
+	return true
 
 
 func _item(ui: HomeDesignerModal, catalog: String) -> Dictionary:
@@ -164,11 +180,7 @@ func run(main: Node, harness: Node) -> Dictionary:
 	await _shot(vp, "01_palette")
 
 	# --- 2. A stove against the kitchen's north wall.
-	_ok(await _palette(ui, tree, vp, "fx_stove"), "clicking Stove arms it")
-	await HarnessInput.mouse_move(vp, _pt(ui, Vector2(2.6, -3.55)))
-	await _frames(tree, 3)
-	await HarnessInput.click(vp, _pt(ui, Vector2(2.6, -3.55)))
-	await _frames(tree, 12)
+	_ok(await _place(ui, tree, vp, "fx_stove", Vector2(2.6, -3.55)), "dragging Stove into the kitchen")
 	var stove := _item(ui, "stove")
 	_ok(not stove.is_empty(), "the stove is in the house")
 	if not stove.is_empty():
@@ -188,9 +200,7 @@ func run(main: Node, harness: Node) -> Dictionary:
 
 	# --- 3. More kitchen pieces by clicks.
 	for spot in [["fx_fridge", Vector2(4.3, -3.4)], ["fx_sink", Vector2(1.3, -3.55)], ["fx_counter_prep", Vector2(3.5, -3.55)]]:
-		_ok(await _palette(ui, tree, vp, str(spot[0])), "%s armed" % str(spot[0]))
-		await HarnessInput.click(vp, _pt(ui, spot[1] as Vector2))
-		await _frames(tree, 10)
+		_ok(await _place(ui, tree, vp, str(spot[0]), spot[1] as Vector2), "%s dragged in" % str(spot[0]))
 	var kitchen_items := 0
 	for it: Dictionary in ui.furniture():
 		if str(it["kind"]) == "fixture":
@@ -212,33 +222,32 @@ func run(main: Node, harness: Node) -> Dictionary:
 	await _shot(vp, "02_kitchen")
 
 	# --- 4. A fixture in a room of the wrong kind says why.
-	_ok(await _palette(ui, tree, vp, "fx_stove"), "Stove armed again")
-	await HarnessInput.click(vp, _pt(ui, Vector2(-2.5, -1.0)))
-	await _frames(tree, 6)
-	_ok(ui.status_text().find("kitchen") >= 0, "a stove in the living room is refused in words (%s)" % ui.status_text())
-	await HarnessInput.key(vp, KEY_ESCAPE)
-	await _frames(tree, 3)
+	var stoves0 := 0
+	for it0: Dictionary in ui.furniture():
+		if str(it0.get("catalog", "")) == "stove":
+			stoves0 += 1
+	_ok(await _place(ui, tree, vp, "fx_stove", Vector2(-2.5, -1.0)), "a stove dragged into the living room")
+	_ok(ui.status_text().find("kitchen") >= 0, "it is refused in words (%s)" % ui.status_text())
+	var stoves1 := 0
+	for it1: Dictionary in ui.furniture():
+		if str(it1.get("catalog", "")) == "stove":
+			stoves1 += 1
+	_ok(stoves1 == stoves0, "and not placed")
 
 	# --- 5. Equipment: a battery bank, a water heater, an inverter on a wall.
-	_ok(await _palette(ui, tree, vp, "mod_battery_bank"), "Battery bank armed")
-	await HarnessInput.click(vp, _pt(ui, Vector2(-4.2, 3.0)))
-	await _frames(tree, 20)
+	_ok(await _place(ui, tree, vp, "mod_battery_bank", Vector2(-4.2, 3.0)), "Battery bank dragged in")
 	var bank := _item(ui, "battery_bank")
 	_ok(not bank.is_empty(), "the battery bank is in the house")
 	var bank_rec := PlacedPropService.get_prop_record(main, str(bank.get("id", "")))
 	_ok(str(PlacedPropHosts.link_of(bank_rec).get("id", "")) == pid and bool(PlacedPropHosts.link_of(bank_rec).get("owned", false)),
 		"mounted on the house, owned")
 	_ok(not str(bank_rec.get("graph_item_id", "")).is_empty(), "it is a battery on the graph (%s)" % str(bank_rec.get("graph_item_id", "")))
-	_ok(await _palette(ui, tree, vp, "mod_water_heater"), "Water heater armed")
-	await HarnessInput.click(vp, _pt(ui, Vector2(-4.2, 0.9)))
-	await _frames(tree, 20)
+	_ok(await _place(ui, tree, vp, "mod_water_heater", Vector2(-4.2, 0.9)), "Water heater dragged in")
 	var heater := _item(ui, "water_heater")
 	_ok(not heater.is_empty(), "the water heater is in the house")
 	var heater_rec := PlacedPropService.get_prop_record(main, str(heater.get("id", "")))
 	_ok(not str(heater_rec.get("graph_item_id", "")).is_empty(), "it is a water heater on the graph")
-	_ok(await _palette(ui, tree, vp, "mod_controller"), "Inverter armed")
-	await HarnessInput.click(vp, _pt(ui, Vector2(-2.5, -3.6)))
-	await _frames(tree, 20)
+	_ok(await _place(ui, tree, vp, "mod_controller", Vector2(-2.5, -3.6)), "Inverter dragged in")
 	var inv := _item(ui, "controller")
 	_ok(not inv.is_empty(), "the inverter is in the house")
 	if not inv.is_empty():
@@ -248,12 +257,10 @@ func run(main: Node, harness: Node) -> Dictionary:
 	await _shot(vp, "03_equipment")
 
 	# --- 6. Furniture: a daybed in the bedroom.
-	_ok(await _palette(ui, tree, vp, "mod_flat_daybed"), "Daybed armed")
-	await HarnessInput.click(vp, _pt(ui, Vector2(3.0, 3.3)))
-	await _frames(tree, 20)
+	_ok(await _place(ui, tree, vp, "mod_flat_daybed", Vector2(3.0, 3.3)), "Daybed dragged in")
 	var bed := _item(ui, "flat_daybed")
 	_ok(not bed.is_empty(), "the daybed is in the house")
-	_ok(cv.furn_pick == "" and cv.tool == "furnish", "a piece put down is not armed again")
+	_ok(cv.tool == "furnish" and cv.drop_view.is_empty(), "a piece put down leaves no outline")
 
 	# --- 7. Select, drag, turn, delete.
 	await HarnessInput.click(vp, _pt(ui, bank["centre"]))
@@ -274,16 +281,10 @@ func run(main: Node, harness: Node) -> Dictionary:
 	_ok(str(PlacedPropHosts.link_of(rec3).get("id", "")) == pid, "it is still mounted on the house")
 
 	# --- 8. Complaints: a chair in the kitchen door's swing, an inverter hanging on nothing.
-	_ok(await _palette(ui, tree, vp, "fx_chair"), "Chair armed (a chair needs a dining room: refused here)")
-	await HarnessInput.click(vp, _pt(ui, Vector2(0.45, -1.95)))
-	await _frames(tree, 8)
-	await HarnessInput.key(vp, KEY_ESCAPE)
-	_ok(cv.furn_pick == "" and cv.tool == "furnish", "Esc puts the armed piece down and keeps the tool")
-	_ok(await _palette(ui, tree, vp, "mod_flat_chair"), "the flat-pack chair armed")
-	await HarnessInput.mouse_move(vp, _pt(ui, Vector2(0.55, -1.95)))
-	await HarnessInput.mouse_press(vp, _pt(ui, Vector2(0.55, -1.95)), true, false, false, false)
-	await HarnessInput.mouse_press(vp, _pt(ui, Vector2(0.55, -1.95)), false)
-	await _frames(tree, 20)
+	_ok(await _place(ui, tree, vp, "fx_chair", Vector2(0.45, -1.95)), "a chair (needs a dining room) dragged by the kitchen door: refused here")
+	_ok(cv.tool == "furnish" and cv.drop_view.is_empty(), "the refusal leaves the tool and no outline")
+	_ok(await _place(ui, tree, vp, "mod_flat_chair", Vector2(0.55, -1.95)), "the flat-pack chair dragged in")
+	await _frames(tree, 10)
 	var chair := _item(ui, "flat_chair")
 	_ok(not chair.is_empty(), "a chair stands by the kitchen door")
 	var swing_problem := false
@@ -291,12 +292,10 @@ func run(main: Node, harness: Node) -> Dictionary:
 		if str(ch["text"]).find("door") >= 0:
 			swing_problem = true
 	_ok(swing_problem, "the checks say it is in the way of a door")
-	_ok(await _palette(ui, tree, vp, "mod_controller"), "Inverter armed again")
-	var alt_pos := _pt(ui, Vector2(-2.3, 2.2))
-	await HarnessInput.mouse_move(vp, alt_pos)
-	await HarnessInput.mouse_press(vp, alt_pos, true)
-	await HarnessInput.mouse_press(vp, alt_pos, false)
-	await _frames(tree, 20)
+	# Alt skips the wall snap: the controller then hangs where it was dropped (the drop reads Alt from the keyboard,
+	# which a pushed event cannot hold, so a dropped inverter far from every wall is what shows the complaint)
+	_ok(await _place(ui, tree, vp, "mod_controller", Vector2(-2.3, 2.2)), "Inverter dragged away from the walls")
+	await _frames(tree, 10)
 	var hung := false
 	for ch2: Dictionary in ui.furniture_problems():
 		if str(ch2["text"]).find("hangs on nothing") >= 0:
@@ -340,9 +339,8 @@ func run(main: Node, harness: Node) -> Dictionary:
 	for it: Dictionary in ui.furniture():
 		if str(it.get("module", "")) == "battery_bank":
 			banks0 += 1
-	_ok(await _palette(ui, tree, vp, "mod_battery_bank"), "Battery bank armed for the undo check")
-	await HarnessInput.click(vp, _pt(ui, Vector2(-4.2, 3.3)))
-	await _frames(tree, 20)
+	_ok(await _place(ui, tree, vp, "mod_battery_bank", Vector2(-4.2, 3.3)), "Battery bank dragged in for the undo check")
+	await _frames(tree, 6)
 	var banks1 := 0
 	for it: Dictionary in ui.furniture():
 		if str(it.get("module", "")) == "battery_bank":

@@ -165,6 +165,12 @@ static func add(doc: Dictionary, si: int, kind: String, p: Vector2, opts: Dictio
 	return {"ok": true, "id": fid, "why": ""}
 
 
+## Whether `add` would put a fixture at `p`, without putting it anywhere: {ok, why}.
+static func check(doc: Dictionary, si: int, kind: String, p: Vector2) -> Dictionary:
+	var r := add(doc.duplicate(true), si, kind, p)
+	return {"ok": bool(r["ok"]), "why": str(r["why"])}
+
+
 static func _in_opening(plan: Dictionary, wid: String, at: float) -> bool:
 	for oid: String in HousePlan.openings_on(plan, wid):
 		var o: Dictionary = plan["openings"][oid]

@@ -94,14 +94,27 @@ func _pal(ui: HomeDesignerModal, tree: SceneTree, vp: Viewport, name: String) ->
 	return true
 
 
-## Arms a palette button and clicks the plan at `p`.
+## F-057 Phase 8: a fixture card is DRAGGED from the palette onto the plan at `p` (no armed pick).
 func _put(ui: HomeDesignerModal, tree: SceneTree, vp: Viewport, name: String, p: Vector2) -> void:
 	var pb := ui.find_child(name, true, false) as Button
-	if pb == null or not pb.button_pressed:
-		await _pal(ui, tree, vp, name)
-	await HarnessInput.mouse_move(vp, _pt(ui, p))
-	await _frames(tree, 2)
-	await HarnessInput.click(vp, _pt(ui, p))
+	if pb == null:
+		print("homeservices debug: no card %s" % name)
+		return
+	var q := pb.get_parent()
+	while q != null:
+		if q is ScrollContainer:
+			(q as ScrollContainer).ensure_control_visible(pb)
+		q = q.get_parent()
+	await _frames(tree, 3)
+	var a := HarnessInput.center_of(pb)
+	var to := _pt(ui, p)
+	await HarnessInput.mouse_move(vp, a)
+	await HarnessInput.mouse_press(vp, a, true)
+	for i in range(1, 15):
+		await HarnessInput.mouse_move(vp, a.lerp(to, float(i) / 14.0), false, false, true)
+	await _frames(tree, 3)
+	HarnessInput._push_motion(vp, to, false, false, true)
+	await HarnessInput.mouse_press(vp, to, false)
 	await _frames(tree, 10)
 
 

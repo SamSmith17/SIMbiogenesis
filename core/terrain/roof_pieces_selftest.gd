@@ -5,7 +5,7 @@ extends SceneTree
 
 const GRID_RES := 8
 const EXTENT_M := 100.0
-const EXPECTED_CHECKS := 63
+const EXPECTED_CHECKS := 74
 
 var _failures := 0
 var _checks := 0
@@ -19,6 +19,7 @@ func _initialize() -> void:
 	_test_check()
 	_test_build()
 	_test_more()
+	_test_trim()
 	if _checks != EXPECTED_CHECKS:
 		_check("check count is %d (got %d)" % [EXPECTED_CHECKS, _checks], false)
 	if _failures == 0:
@@ -258,9 +259,10 @@ func _test_build() -> void:
 	_check("both build", m1 != null and m2 != null)
 	if m1 == null or m2 == null:
 		return
-	_check("surface count unchanged", m1.mesh.get_surface_count() == m2.mesh.get_surface_count(),
+	# A roof of pieces carries its trim (caps, flashing, gutters: phase 7) on one more surface.
+	_check("at most one more surface than a one-ridge roof", m2.mesh.get_surface_count() - m1.mesh.get_surface_count() in [0, 1],
 		"%d vs %d" % [m1.mesh.get_surface_count(), m2.mesh.get_surface_count()])
-	var roof_s := m2.mesh.get_surface_count() - 1
+	var roof_s := 1
 	var tris := _surface_tris(m2, roof_s)
 	print("  L roof: %d triangles, %.2f ms build (one ridge %.2f ms)" % [tris, float(two["ms"]), float(one["ms"])])
 	_check("roof stays under the triangle budget", tris <= 800, str(tris))
@@ -324,8 +326,21 @@ func _test_build() -> void:
 	var t := Time.get_ticks_usec()
 	var mi4 := BuildingBuilder.build_single_building(d4, spec4, _flat_grid(), GRID_RES, EXTENT_M, 0.0)
 	var ms4 := float(Time.get_ticks_usec() - t) / 1000.0
-	var t4 := _surface_tris(mi4, mi4.mesh.get_surface_count() - 1)
-	print("  4-piece roof: %d triangles, %.2f ms cold node build" % [t4, ms4])
+	var t4 := _surface_tris(mi4, 1)
+	# the same house without the roof's trim, cold again: what the trim costs
+	RoofPieces.clear_cache()
+	var bare4 := spec4.duplicate(true)
+	bare4["no_roof_trim"] = true
+	t = Time.get_ticks_usec()
+	BuildingBuilder.build_single_building(d4, bare4, _flat_grid(), GRID_RES, EXTENT_M, 0.0).free()
+	var bare_ms := float(Time.get_ticks_usec() - t) / 1000.0
+	RoofPieces.clear_cache()
+	t = Time.get_ticks_usec()
+	BuildingBuilder.build_single_building(d4, spec4, _flat_grid(), GRID_RES, EXTENT_M, 0.0).free()
+	var again_ms := float(Time.get_ticks_usec() - t) / 1000.0
+	var trim_tris := _surface_tris(mi4, mi4.mesh.get_surface_count() - 1) if mi4.mesh.get_surface_count() > 2 else 0
+	print("  4-piece roof: %d triangles, %.2f ms cold node build (again %.2f ms; %.2f ms without its trim, %d trim triangles)" % [
+		t4, ms4, again_ms, bare_ms, trim_tris])
 	_check("cold build under 25 ms", ms4 <= 25.0, "%.2f" % ms4)
 	_check("4-piece roof under 800 triangles", t4 <= 800, str(t4))
 
@@ -369,7 +384,8 @@ func _test_more() -> void:
 		var fm := RoofPieces.model(hl, {-1: 7.5 - RoofPieces.max_rise(hl)})
 		for si in mi.mesh.get_surface_count():
 			for v: Vector3 in mi.mesh.surface_get_arrays(si)[Mesh.ARRAY_VERTEX]:
-				if v.y > float(top) + 1e-3:
+				# walls and roof stop at the top; the ridge cap lies CAP_LIFT_M over it
+				if v.y > float(top) + (1e-3 if si < 2 else RoofTrim.CAP_LIFT_M + 1e-3):
 					above += 1
 		for v: Vector3 in mi.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]:
 			var h := RoofPieces.height_at(fm, Vector2(v.x, v.z))
@@ -389,8 +405,7 @@ func _test_more() -> void:
 	# a piece alone leaves the other wing a flat membrane
 	var one := _build({"roof_shape": "gabled", "roof_pitch_deg": 30.0, "height_m": 7.5,
 		"roof_pieces": [_l_pieces()[0]]})
-	var cols: PackedColorArray = (one["mi"] as MeshInstance3D).mesh.surface_get_arrays(
-		(one["mi"] as MeshInstance3D).mesh.get_surface_count() - 1)[Mesh.ARRAY_COLOR]
+	var cols: PackedColorArray = (one["mi"] as MeshInstance3D).mesh.surface_get_arrays(1)[Mesh.ARRAY_COLOR]
 	var zero := 0
 	for c in cols:
 		if c.a < 0.01:
@@ -404,3 +419,92 @@ func _test_more() -> void:
 	_check("cover_polys has a polygon a piece", RoofPieces.cover_polys(_l_pieces(), 0, 1).size() == 2)
 	_check("max_rise ignores a dormer", RoofPieces.max_rise([{"a": [0, 0], "b": [2, 0], "w": [1, 1], "pitch": [30, 30]},
 		{"a": [0, 5], "b": [2, 5], "w": [9, 9], "pitch": [60, 60], "kind": "dormer"}]) < 1.0)
+
+
+## The roof's trim (phase 7): caps, valley flashing, drip edges, soffits,
+## gutters and downspouts, on a roof of pieces only.
+func _test_trim() -> void:
+	var ps := _l_pieces()
+	var m := RoofPieces.model(ps, {-1: 3.0})
+	var hm := HouseMesh.new()
+	var st := RoofTrim.emit(hm, m, _l_poly(), {"ground_y": 0.0})
+	_check("trim: every triangle wound clockwise from its normal", hm.winding_ok(RoofTrim.SURFACE))
+	_check("trim: ridge caps, a valley, gutters and downspouts",
+		int(st["caps"]) >= 2 and int(st["valleys"]) >= 1 and int(st["gutters"]) >= 2 and int(st["spouts"]) >= 2, str(st))
+	_check("trim: soffits and drip edges", int(st["soffit"]) > 0 and int(st["drip"]) > 0, str(st))
+	var ol := RoofPieces.outline(m, _l_poly())
+	var segs := RoofTrim._edge_segments(m, RoofTrim._ccw(ol))
+	var level := true
+	var rakes := 0
+	for sg: Dictionary in segs:
+		if str(sg["kind"]) == "rake":
+			rakes += 1
+		if str(sg["kind"]) == "eave" and absf(float(sg["ha"]) - float(sg["hb"])) > 0.006:
+			level = false
+	var runs := RoofTrim.eave_runs(segs)
+	_check("trim: gutters hang on level eaves only, and the roof has rakes without one",
+		level and rakes >= 2 and runs.size() == int(st["gutters"]), "%d rakes, %d runs" % [rakes, runs.size()])
+	var arr := hm.arrays_of(RoofTrim.SURFACE)
+	var lo := INF
+	var hi := -INF
+	for v: Vector3 in (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array):
+		lo = minf(lo, v.y)
+		hi = maxf(hi, v.y)
+	_check("trim: downspouts reach the ground and nothing stands over the cap",
+		lo < RoofTrim.SPOUT_FOOT_M + 0.05 and lo >= -1e-4 and hi <= float(m["top_y"]) + RoofTrim.CAP_LIFT_M + 1e-3, "%.3f..%.3f" % [lo, hi])
+	var no_gut := HouseMesh.new()
+	var st2 := RoofTrim.emit(no_gut, m, _l_poly(), {"ground_y": 0.0, "gutters": false})
+	_check("trim: gutters can be left off", int(st2["gutters"]) == 0 and int(st2["spouts"]) == 0 and int(st2["caps"]) == int(st["caps"]))
+
+	# In the building: one optional surface, never on a one-ridge roof, never on the street's merged mesh.
+	var base := {"roof_shape": "gabled", "roof_pitch_deg": 30.0, "height_m": 7.5}
+	var spec := base.duplicate(true)
+	spec["roof_pieces"] = ps
+	var bare := spec.duplicate(true)
+	bare["no_roof_trim"] = true
+	var with_t: MeshInstance3D = _build(spec)["mi"]
+	var without: MeshInstance3D = _build(bare)["mi"]
+	_check("trim: at most one more surface than the same roof without it",
+		with_t.mesh.get_surface_count() - without.mesh.get_surface_count() in [0, 1])
+	var ra := with_t.mesh.surface_get_arrays(1)
+	var rb := without.mesh.surface_get_arrays(1)
+	_check("trim: the roof surface itself is the same with and without it",
+		ra[Mesh.ARRAY_VERTEX] == rb[Mesh.ARRAY_VERTEX] and ra[Mesh.ARRAY_TEX_UV] == rb[Mesh.ARRAY_TEX_UV])
+	var plain := base.duplicate(true)
+	var plain_bare := base.duplicate(true)
+	plain_bare["no_roof_trim"] = true
+	var p1: MeshInstance3D = _build(plain)["mi"]
+	var p2: MeshInstance3D = _build(plain_bare)["mi"]
+	var same := p1.mesh.get_surface_count() == p2.mesh.get_surface_count()
+	for si in p1.mesh.get_surface_count():
+		if same and p1.mesh.surface_get_arrays(si)[Mesh.ARRAY_VERTEX] != p2.mesh.surface_get_arrays(si)[Mesh.ARRAY_VERTEX]:
+			same = false
+	_check("trim: a one-ridge roof gets none", same)
+	var src := FileAccess.get_file_as_string("res://core/terrain/building_builder.gd")
+	var calls := src.count("_append_roof_trim(")
+	var a := src.find("static func build_single_building(")
+	var b := src.find("\nstatic func ", a + 10)
+	_check("trim: only build_single_building asks for it (the street's merged mesh pays nothing)",
+		calls == 2 and a >= 0 and src.substr(a, b - a).count("_append_roof_trim(") == 1, str(calls))
+
+	# Shingle courses: on a roof of pieces V is the height over the eave along the slope,
+	# so two planes of one pitch carry the same course at the same height.
+	var uv: PackedVector2Array = ra[Mesh.ARRAY_TEX_UV]
+	var vx: PackedVector3Array = ra[Mesh.ARRAY_VERTEX]
+	var nm: PackedVector3Array = ra[Mesh.ARRAY_NORMAL]
+	var by_h := {}
+	var worst := 0.0
+	var dirs := {}
+	for i in vx.size():
+		if nm[i].y > 0.99 or nm[i].y < 0.3:
+			continue
+		var key := "%d|%d" % [int(round(vx[i].y * 1000.0)), int(round(nm[i].y * 1000.0))]
+		dirs["%d,%d" % [int(round(nm[i].x * 10.0)), int(round(nm[i].z * 10.0))]] = true
+		if by_h.has(key):
+			worst = maxf(worst, absf(float(by_h[key]) - uv[i].y))
+		else:
+			by_h[key] = uv[i].y
+	_check("trim: shingle courses line up across the valley", dirs.size() >= 3 and worst < 1e-3, "%d slopes, %.5f" % [dirs.size(), worst])
+	for mi: MeshInstance3D in [with_t, without, p1, p2]:
+		mi.free()
+

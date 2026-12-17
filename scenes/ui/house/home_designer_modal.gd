@@ -28,6 +28,7 @@ const WANT := Vector2(1640, 980)
 const UNDO_LIMIT := 200
 const LAYER_NAME := "HomeDesignerLayer"
 const STUDIO_EXTENT_M := 400.0          ## the flat 2 x 2 DEM a street house is built on in the studio
+const STUDIO_FRAME_PAD := 0.92     ## the house fills the 3D tab (the kit's 1.25 left it a third of the view)
 const TOOL_DEFS := [
 	["select", "Select", "mouse-pointer-2", KEY_V, "Pick things, drag corners, walls, doors and stairs"],
 	["wall", "Wall", "pencil", KEY_W, "Draw walls: click, click. Type a length and Enter."],
@@ -45,6 +46,8 @@ const TOOL_DEFS := [
 	["outside", "Outside", "trees", KEY_NONE, "Decks, porches, pergolas and their stairs and rails (no key: use the button)"],
 	["delete", "Delete", "trash-2", KEY_X, "Click a thing to delete it"],
 ]
+## Tools that stay tools (a click or drag is the tool's own gesture): Esc stops them from anywhere.
+const DRAW_TOOLS := ["wall", "room", "door", "window", "opening", "name", "measure", "void", "stair", "roof", "outside", "delete"]
 const ROOM_TYPES := [["", "(none)"], ["living", "Living"], ["kitchen", "Kitchen"], ["dining", "Dining"],
 	["bedroom", "Bedroom"], ["bathroom", "Bathroom"], ["office", "Office"], ["hall", "Hall"],
 	["utility", "Utility"], ["storage", "Storage"], ["garage", "Garage"], ["laundry", "Laundry"],
@@ -89,7 +92,8 @@ var _undo: Array = []
 var _redo: Array = []
 var _applied_sig := 0
 var _furn_problems: Array = []
-var _furn_btns: Dictionary = {}
+var _drop: HouseFurnDrop = null           ## drag and drop of palette cards (phase 8)
+var _offer_btn: Button = null             ## "Make this room a kitchen" after a refused drop
 var _dirty := true
 var _dirty_t := 0.0
 var _insp_dirty := true
@@ -227,7 +231,6 @@ func open(opts: Dictionary = {}) -> void:
 	_canvas.furn_items = []
 	_canvas.furn_warn = {}
 	_canvas.furn_sel = ""
-	_canvas.set_furn_pick("")
 	_canvas.cancel_draft()
 	_active = true
 	visible = true
@@ -940,12 +943,11 @@ func _build_centre() -> void:
 	_canvas.furnish_move.connect(_on_furnish_move)
 	_canvas.furnish_remove.connect(_on_furnish_remove)
 	_svc = HouseServicesPanel.new(self)
+	_drop = HouseFurnDrop.new(self)
+	_canvas.drop_ctl = _drop
 	_canvas.service_place.connect(_svc.on_place)
 	_canvas.service_picked.connect(_svc.on_picked)
 	_canvas.service_remove.connect(_svc.on_remove)
-	_canvas.furn_pick_changed.connect(func(pick: String) -> void:
-		for k: String in _furn_btns:
-			(_furn_btns[k] as Button).set_pressed_no_signal(k == pick))
 	_canvas.furnish_selected.connect(func(_u: String) -> void:
 		_insp_dirty = true
 		selection())
@@ -964,6 +966,13 @@ func _build_centre() -> void:
 	_status.add_theme_color_override("font_color", UITheme.C_TEXT_S)
 	_status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	col.add_child(_status)
+	_offer_btn = Button.new()
+	_offer_btn.name = "drop_make_room"
+	UITheme.style_button(_offer_btn)
+	_offer_btn.focus_mode = Control.FOCUS_NONE
+	_offer_btn.visible = false
+	_offer_btn.pressed.connect(func() -> void: _drop.accept_offer(), CONNECT_DEFERRED)
+	col.add_child(_offer_btn)
 
 
 ## 0 = the plan, 1 = the house in 3D (built when first shown, rebuilt a
@@ -981,6 +990,8 @@ func set_tab(i: int) -> void:
 			_shell.centre.add_child(_studio)
 			_shell.centre.move_child(_studio, 1)
 			_studio.input_hook = _studio_input
+			# a palette card dropped on the 3D view (phase 8)
+			_studio.container.set_drag_forwarding(Callable(), _can_drop_3d, _drop_3d)
 			_edit3d = House3DEdit.new(self)
 			_handles = HouseHandleOverlay.new(self, _edit3d, _studio)
 			_studio.container.add_child(_handles)
@@ -992,7 +1003,7 @@ func set_tab(i: int) -> void:
 			_build_view_strip()
 		_studio.visible = true
 		_rebuild_3d()
-		_studio.frame_subject()
+		_studio.frame_subject(null, STUDIO_FRAME_PAD)
 	elif _studio != null:
 		_studio.visible = false
 	if i == 2:
@@ -1112,9 +1123,25 @@ func _facade_spec() -> Dictionary:
 	return _spec
 
 
+## A card held over the 3D view: the outline follows it, red where it cannot stand.
+func _can_drop_3d(at: Vector2, data: Variant) -> bool:
+	if _tab != 1 or _drop == null or not (data is Dictionary) or not (data as Dictionary).has("house_furn"):
+		return false
+	return _drop.hover_3d(str((data as Dictionary)["house_furn"]), at, Input.is_key_pressed(KEY_ALT))
+
+
+func _drop_3d(at: Vector2, data: Variant) -> void:
+	if _drop != null and data is Dictionary:
+		_drop.drop_3d(str((data as Dictionary).get("house_furn", "")), at, Input.is_key_pressed(KEY_ALT))
+
+
 func _studio_input(e: InputEvent) -> bool:
 	if _tab != 1:
 		return false
+	if _drop != null and _drop.dragging and e is InputEventMouseButton and (e as InputEventMouseButton).pressed \
+			and ((e as InputEventMouseButton).button_index == MOUSE_BUTTON_WHEEL_UP or (e as InputEventMouseButton).button_index == MOUSE_BUTTON_WHEEL_DOWN):
+		_drop.turn(90.0 if (e as InputEventMouseButton).button_index == MOUSE_BUTTON_WHEEL_UP else -90.0)
+		return true
 	if _facade != null and _facade.on_input(e):
 		return true
 	if _edit3d != null and _has_plan and not _is_osm() and (_facade == null or _facade.armed_tool() == ""):
@@ -1479,8 +1506,8 @@ func _say(t: String) -> void:
 
 func _set_tool(id: String) -> void:
 	_canvas.set_tool(id)
+	_hide_drop_offer()
 	if id != "furnish":
-		_canvas.set_furn_pick("")
 		_canvas.furn_sel = ""
 	if id != "roof":
 		_canvas.roof_sub = "edit"
@@ -1493,8 +1520,10 @@ func _set_tool(id: String) -> void:
 		_canvas.svc_sel = ""
 		_canvas.svc_first = ""
 		_canvas.svc_marks = []
-	if _tool_btns.has(id):
-		(_tool_btns[id] as Button).set_pressed_no_signal(true)
+	# One tool lit: set_pressed_no_signal does not release the group's other
+	# buttons, so a tool chosen by the code (a pick in 3D) left two pressed.
+	for k: String in _tool_btns:
+		(_tool_btns[k] as Button).set_pressed_no_signal(k == id)
 	_shell.set_mode("" if id == "select" else "%s · Esc to put it down" % _tool_label(id))
 	_rebuild_tool_opts()
 	_say(_canvas.tool_hint())
@@ -1569,23 +1598,10 @@ func _rebuild_tool_opts() -> void:
 # --- furnish --------------------------------------------------------------------
 
 func _furn_btn(id: String, label: String, icon: String, tip: String, pick: String) -> Button:
-	var b := Button.new()
-	b.name = id
-	b.text = label
-	b.toggle_mode = true
-	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	UiIcons.apply(b, icon, tip)
-	UITheme.style_button(b)
-	b.focus_mode = Control.FOCUS_NONE
-	b.set_pressed_no_signal(_canvas.furn_pick == pick)
-	b.pressed.connect(func() -> void:
-		_arm_furniture(pick if _canvas.furn_pick != pick else ""), CONNECT_DEFERRED)
-	_furn_btns[pick] = b
-	return b
+	return _drop.card(id, label, icon, tip, pick)
 
 
 func _build_furnish_palette() -> void:
-	_furn_btns.clear()
 	if _prop_id == "":
 		_hint("Place the house first. Furniture stands in a placed house.")
 		return
@@ -1608,15 +1624,24 @@ func _build_furnish_palette() -> void:
 		for r: Dictionary in SpaceFixtureCatalog.rows_for(ft):
 			_opts_box.add_child(_furn_btn("fx_%s" % str(r["id"]), str(r["label"]), str(r.get("icon", "box")),
 				str(r.get("tip", "Goes in a %s. Name the room first (T)." % ft)), "fixture:%s" % str(r["id"])))
-	_hint("Click a piece, then click in the plan. Its back leans on a wall. R turns it, Alt skips the wall.")
+	_hint("Drag a piece into the plan or the 3D view, or click it for a free spot. Its back leans on a wall. R or the wheel turns it while you hold it, Alt skips the wall.")
 
 
-func _arm_furniture(pick: String) -> void:
-	_canvas.set_furn_pick(pick)
-	for k: String in _furn_btns:
-		(_furn_btns[k] as Button).set_pressed_no_signal(k == pick)
-	if pick != "":
-		_say("Click in the plan to put it down · R turns it · Esc puts it away")
+## The one-click fix after a refused drop: "Make this room a kitchen".
+func _show_drop_offer(text: String, _offer: Dictionary) -> void:
+	if _offer_btn == null:
+		return
+	_offer_btn.text = text
+	_offer_btn.visible = true
+
+
+func _hide_drop_offer() -> void:
+	if _offer_btn != null:
+		_offer_btn.visible = false
+
+
+func drop_ctl() -> HouseFurnDrop:
+	return _drop
 
 
 ## Writes the plan into the house when it has changed since the last time, so
@@ -1626,20 +1651,23 @@ func _ensure_applied() -> void:
 		apply()
 
 
-func _on_furnish_place(pick: String, centre: Vector2, yaw: float) -> void:
+func _on_furnish_place(pick: String, centre: Vector2, yaw: float, storey: int = -1, push_undo: bool = true) -> void:
 	if _prop_id == "":
 		_say("Place the house first")
 		return
+	var st := _canvas.si if storey < 0 else storey
 	_ensure_applied()
-	_push_undo()
+	if push_undo:
+		_push_undo()
 	var main := _main if _main != null else get_tree().current_scene
 	var res: Dictionary
 	if pick.begins_with("fixture:"):
-		res = HouseSpaces.place_fixture(main, _prop_id, _doc, pick.substr(8), centre, yaw, _canvas.si)
+		res = HouseSpaces.place_fixture(main, _prop_id, _doc, pick.substr(8), centre, yaw, st)
 	else:
-		res = HouseSpaces.place_module(main, _prop_id, _doc, pick.substr(7), centre, yaw, _canvas.si)
+		res = HouseSpaces.place_module(main, _prop_id, _doc, pick.substr(7), centre, yaw, st)
 	if not bool(res.get("ok", false)):
-		_pop_undo()
+		if push_undo:
+			_pop_undo()
 		_say(str(res.get("error", "That did not work")))
 		return
 	_say("Put down")
@@ -2480,6 +2508,8 @@ func _all_changed(rebuild_storeys: bool = true) -> void:
 func _process(delta: float) -> void:
 	if not _active:
 		return
+	if _drop != null:
+		_drop.tick()
 	_dirty_t += delta
 	if _tab == 1 and _studio != null and _view_mode == HouseCut.CUT and not is_equal_approx(_studio.yaw, _view_yaw):
 		# the cut set follows the orbit, but only when the view crosses a sector
@@ -2858,11 +2888,65 @@ func rotate_stair(sid: String, deg: float) -> void:
 
 # --- keys -----------------------------------------------------------------------
 
+## A draw tool (walls, rooms, doors, decks, roof, dormers ...) or a half-made line is live: Esc
+## stops it from anywhere in the window.
+func draw_tool_live() -> bool:
+	if _canvas == null or not _has_plan:
+		return false
+	if DRAW_TOOLS.has(_canvas.tool) or _canvas.draft_active():
+		return true
+	if _canvas.svc_pick != "" or _canvas.svc_first != "" or not _canvas.svc_members.is_empty():
+		return true
+	return _facade != null and _facade.armed_tool() != ""
+
+
+## Esc ahead of every control: a focused field, a button, the 3D view, the plan. It ends the
+## half-made line first and the tool second.
+func _input(e: InputEvent) -> void:
+	if not _active or not visible or not (e is InputEventKey):
+		return
+	var k := e as InputEventKey
+	if not k.pressed or k.echo or k.keycode != KEY_ESCAPE or k.ctrl_pressed:
+		return
+	if get_viewport().gui_is_dragging() or not draw_tool_live():
+		return
+	var focus := get_viewport().gui_get_focus_owner()
+	if focus != null and (focus is LineEdit or focus is TextEdit):
+		focus.release_focus()
+	get_viewport().set_input_as_handled()
+	press_escape()
+
+
+## What one Esc does to the draw tools. Also what the harness calls.
+func press_escape() -> bool:
+	if _drop != null and _drop.cancel_drag():
+		return true
+	if _tab == 1:
+		if _handles != null and _handles.cancel():
+			return true
+		if _facade != null and _facade.handle_escape():
+			return true
+	if _has_plan:
+		var ev := InputEventKey.new()
+		ev.keycode = KEY_ESCAPE
+		ev.pressed = true
+		if _canvas.handle_key(ev):
+			return true
+	if _canvas.tool != "select" or _canvas.svc_pick != "":
+		_set_tool("select")
+		return true
+	return false
+
+
 func _unhandled_key_input(e: InputEvent) -> void:
 	if not _active or not (e is InputEventKey):
 		return
 	var k := e as InputEventKey
 	if not k.pressed:
+		return
+	if k.keycode == KEY_R and not k.ctrl_pressed and _drop != null and _drop.dragging:
+		_drop.turn(-90.0 if k.shift_pressed else 90.0)
+		get_viewport().set_input_as_handled()
 		return
 	var focus := get_viewport().gui_get_focus_owner()
 	if focus is LineEdit or focus is TextEdit:

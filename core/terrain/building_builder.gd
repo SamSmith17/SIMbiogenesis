@@ -878,6 +878,60 @@ static func _trim_material() -> StandardMaterial3D:
 	return mat
 
 
+const ROOF_TRIM_MEMO_MAX := 8
+static var _roof_trim_memo: Array = []
+
+
+## Ridge and hip caps, valley flashing, drip edges, soffits, gutters and
+## downspouts of a roof made of pieces (core/terrain/roof_trim.gd), added to
+## the house's one trim surface. Normals are RoofTrim's own, written by hand.
+static func _append_roof_trim(st: SurfaceTool, poly: PackedVector2Array, params: Dictionary,
+		base_y: float, height_m: float) -> bool:
+	var roof: Dictionary = params["roof"]
+	if not roof.get("pieces") is Array:
+		return false
+	var wall_h := _wall_height_m(height_m, roof, poly)
+	var model := RoofPieces.model(roof["pieces"], {-1: base_y + wall_h}, base_y)
+	var skirt := FOUNDATION_SKIRT_M
+	if float(params.get("skirt_m", 0.0)) > 0.0:
+		skirt = clampf(float(params["skirt_m"]), FOUNDATION_SKIRT_M, MAX_FOUNDATION_STEP_M)
+	var roof_col: Color = (params["colors"] as Dictionary).get("roof", Color(0.35, 0.33, 0.32))
+	var trim_i := clampi(int(params.get("trim", 0)), 0, 7)
+	var material := str(params.get("roof_material", "shingle"))
+	var ground_y := base_y - skirt
+	# The trim of one roof model is kept: a rebuild that did not change the roof
+	# (a moved window, a new wall colour's neighbour) pays for it once. Keyed on
+	# the model ITSELF, so RoofPieces.clear_cache also drops it.
+	var key := hash([poly, roof_col, trim_i, material, ground_y])
+	var arr: Array = []
+	for e: Dictionary in _roof_trim_memo:
+		if is_same(e["model"], model) and int(e["key"]) == key:
+			arr = e["arr"]
+			break
+	if arr.is_empty():
+		var hm := HouseMesh.new()
+		RoofTrim.emit(hm, model, poly, {
+			"roof": roof_col,
+			"trim": BuildingStylePacks.TRIM[trim_i],
+			"material": material,
+			"ground_y": ground_y,
+		})
+		if not hm.has_surface(RoofTrim.SURFACE):
+			return false
+		arr = hm.arrays_of(RoofTrim.SURFACE)
+		_roof_trim_memo.append({"model": model, "key": key, "arr": arr})
+		if _roof_trim_memo.size() > ROOF_TRIM_MEMO_MAX:
+			_roof_trim_memo.remove_at(0)
+	var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var ns: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+	var cs: PackedColorArray = arr[Mesh.ARRAY_COLOR]
+	for i in vs.size():
+		st.set_normal(ns[i])
+		st.set_color(cs[i])
+		st.add_vertex(vs[i])
+	return true
+
+
 static func _append_trim(st: SurfaceTool, poly: PackedVector2Array, params: Dictionary,
 		base_y: float, height_m: float) -> bool:
 	var wrote := [false]
@@ -1146,6 +1200,11 @@ static func build_single_building(d: Dictionary, style: Dictionary,
 	var st_trim := SurfaceTool.new()
 	st_trim.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var has_trim := _append_trim(st_trim, poly, params, base_y, height_m)
+	# The roof's own trim (caps, flashing, gutters, soffits): only a roof made
+	# of pieces has it, so the street's merged mesh and plain roofs pay nothing.
+	if str(params["roof"].get("shape", "")) == "pieces" and not bool(style.get("no_roof_trim", false)):
+		if _append_roof_trim(st_trim, poly, params, base_y, height_m):
+			has_trim = true
 	if has_trim:
 		mesh = st_trim.commit(mesh)
 
@@ -1636,6 +1695,7 @@ static func _append_footprint(st_walls: SurfaceTool, st_roof: SurfaceTool,
 			st_walls.set_custom(0, cust)
 			st_walls.add_vertex(f[k])
 		emitted = true
+	var piece_uv := not used_flat and frame.has("model")
 	for f in roof_faces:
 		var a: Vector3 = f[0]
 		var b: Vector3 = f[1]
@@ -1645,6 +1705,8 @@ static func _append_footprint(st_walls: SurfaceTool, st_roof: SurfaceTool,
 			continue
 		nrm = nrm.normalized()
 		var uvs := _roof_face_uvs(a, b, c, nrm)
+		if piece_uv:
+			_piece_course_uvs(uvs, a, b, c, nrm, float(frame["eave_y"]))
 		var rc := roof_col
 		if (f as Array).size() > 3:
 			var tag := str(f[3])
@@ -2106,6 +2168,23 @@ static func _roof_face_uvs(a: Vector3, b: Vector3, c: Vector3, nrm: Vector3) -> 
 		Vector2(b.dot(course), b.dot(slope_dir)),
 		Vector2(c.dot(course), c.dot(slope_dir)),
 	]
+
+
+## A roof of pieces: V counts courses up the slope from the eave height, so
+## two planes of one pitch carry their courses at the same heights and the
+## rows meet across a valley or a hip (the plain V depends on where each
+## plane happens to stand). Only roofs of pieces use it.
+static func _piece_course_uvs(uvs: Array, a: Vector3, b: Vector3, c: Vector3, nrm: Vector3,
+		eave_y: float) -> void:
+	if nrm.y > 0.99:
+		return
+	var course := Vector3(nrm.z, 0.0, -nrm.x).normalized()
+	var sy := nrm.cross(course).normalized().y
+	if absf(sy) < 0.05:
+		return
+	uvs[0] = Vector2((uvs[0] as Vector2).x, (a.y - eave_y) / sy)
+	uvs[1] = Vector2((uvs[1] as Vector2).x, (b.y - eave_y) / sy)
+	uvs[2] = Vector2((uvs[2] as Vector2).x, (c.y - eave_y) / sy)
 
 
 ## Wall height below the OSM total height; remainder is reserved for roof slope.

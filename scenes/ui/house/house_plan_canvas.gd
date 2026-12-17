@@ -28,7 +28,8 @@ signal furnish_place(pick: String, centre: Vector2, yaw_deg: float)
 signal furnish_move(uid: String, centre: Vector2, yaw_deg: float)
 signal furnish_remove(uid: String)
 signal furnish_selected(uid: String)
-signal furn_pick_changed(pick: String)
+signal furn_dropped(pick: String, centre: Vector2, yaw_deg: float)   ## a card dropped on a place that takes it
+signal furn_drop_refused(pick: String, centre: Vector2, yaw_deg: float, verdict: Dictionary)   ## ... on a room the wrong type
 signal service_place(kind: String, p: Vector2)
 signal service_picked(fid: String, p: Vector2)
 signal service_remove(fid: String)
@@ -106,14 +107,14 @@ var _zoom_box: HBoxContainer
 var _last_opening: Dictionary = {}
 var ghost_marks: Array = []            ## what the door ghost drew last (for checks)
 ## Furnish: what stands in the house (HouseSpaces.items), what is wrong with it
-## (uid -> true), the piece armed from the palette ("fixture:<id>" | "module:<id>"),
-## the selected piece's uid, and the ghost under the pointer.
+## (uid -> true), the selected piece's uid. A palette card is DRAGGED in (F-057 phase 8):
+## `drop_ctl` (HouseFurnDrop) answers where it would land; `drop_view` is what the outline
+## under the pointer shows ({pick, aim, verdict, storey}; {} = nothing is being dragged).
 var furn_items: Array = []
 var furn_warn: Dictionary = {}
-var furn_pick := ""
-var furn_yaw := 0.0
 var furn_sel := ""
-var _furn_ghost: Dictionary = {}
+var drop_ctl: RefCounted = null
+var drop_view: Dictionary = {}
 var _furn_drag: Dictionary = {}
 
 
@@ -148,6 +149,31 @@ func _notification(what: int) -> void:
 		_zoom_box.position = Vector2(size.x - _zoom_box.get_combined_minimum_size().x - 10.0, 8.0)
 	if (what == NOTIFICATION_RESIZED or what == NOTIFICATION_VISIBILITY_CHANGED) and _auto_fit and is_visible_in_tree():
 		fit.call_deferred()
+	if what == NOTIFICATION_DRAG_END or what == NOTIFICATION_MOUSE_EXIT:
+		if not drop_view.is_empty():
+			drop_view = {}
+			queue_redraw()
+
+
+## Drag and drop of a palette card (F-057 phase 8). The outline follows the pointer; a spot that
+## cannot take it is red with the reason; a room of the wrong type still takes the drop, which
+## then offers to rename the room.
+func _can_drop_data(at_position: Vector2, data: Variant) -> bool:
+	if drop_ctl == null or not (data is Dictionary) or not (data as Dictionary).has("house_furn"):
+		return false
+	var ok: bool = drop_ctl.call("hover_plan", str((data as Dictionary)["house_furn"]), to_plan(at_position),
+		Input.is_key_pressed(KEY_ALT))
+	queue_redraw()
+	return ok
+
+
+func _drop_data(at_position: Vector2, data: Variant) -> void:
+	if drop_ctl == null or not (data is Dictionary):
+		return
+	drop_ctl.call("drop_plan", str((data as Dictionary).get("house_furn", "")), to_plan(at_position),
+		Input.is_key_pressed(KEY_ALT))
+	drop_view = {}
+	queue_redraw()
 
 
 # --- view -----------------------------------------------------------------------
@@ -209,9 +235,9 @@ func tool_hint() -> String:
 		"stair":
 			return "Click where the first step starts · R turns it"
 		"furnish":
-			return "Pick a piece on the right, click to put it down · R turns it · drag a piece to move it · Delete removes it"
+			return "Drag a piece from the right into the plan (or click it for a free spot) · R turns it · drag a placed piece to move it · Delete removes it"
 		"services":
-			return "Pick a fixture on the right and click a wall (a light or drain: a spot on the floor) · Circuit: click a panel, then what it feeds, then Enter · Pipe / Duct: click two fixtures"
+			return "Drag a fixture from the right onto a wall (a light or drain: a spot on the floor) · Circuit: click a panel, then what it feeds, then Enter · Pipe / Duct: click two fixtures"
 		"roof":
 			return roof_hint()
 		"outside":
@@ -355,7 +381,10 @@ func _gui_input(e: InputEvent) -> void:
 		var mb := e as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_WHEEL_UP or mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			if mb.pressed:
-				_zoom_about(mb.position, 1.15 if mb.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / 1.15)
+				if not drop_view.is_empty() and drop_ctl != null:
+					drop_ctl.call("turn", 90.0 if mb.button_index == MOUSE_BUTTON_WHEEL_UP else -90.0)
+				else:
+					_zoom_about(mb.position, 1.15 if mb.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / 1.15)
 			accept_event()
 			return
 		if mb.button_index == MOUSE_BUTTON_MIDDLE or mb.button_index == MOUSE_BUTTON_RIGHT:
@@ -783,9 +812,6 @@ func handle_key(k: InputEventKey) -> bool:
 			return true
 		if (k.keycode == KEY_DELETE or k.keycode == KEY_BACKSPACE) and furn_sel != "":
 			furnish_remove.emit(furn_sel)
-			return true
-		if k.keycode == KEY_ESCAPE and furn_pick != "":
-			set_furn_pick("")
 			return true
 	if k.keycode == KEY_ESCAPE:
 		if _typed != "":
@@ -1491,9 +1517,6 @@ func set_svc_pick(pick: String) -> void:
 
 
 func _services_press(p: Vector2) -> void:
-	if HouseFixtures.KINDS.has(svc_pick):
-		service_place.emit(svc_pick, p)
-		return
 	var fid := HouseFixtures.pick(doc, si, p, 0.4)
 	if fid == "":
 		svc_sel = ""
@@ -1527,10 +1550,6 @@ func _draw_services() -> void:
 			draw_arc(c, 12.0, 0.0, TAU, 24, COL_SEL, 2.0)
 		if svc_members.has(fid) or fid == svc_first:
 			draw_arc(c, 12.0, 0.0, TAU, 24, COL_OK, 2.0)
-	if HouseFixtures.KINDS.has(svc_pick):
-		var kd2: Dictionary = HouseFixtures.KINDS[svc_pick]
-		var col2: Color = SVC_COLORS.get(str(kd2["domain"]), COL_TEXT)
-		draw_arc(_mouse, 8.0, 0.0, TAU, 20, Color(col2, 0.7), 2.0)
 
 
 # --- furnish ---------------------------------------------------------------------------
@@ -1542,68 +1561,19 @@ func furn_item(uid: String) -> Dictionary:
 	return {}
 
 
-## Arms a piece from the palette ("" puts it down).
-func set_furn_pick(pick: String) -> void:
-	furn_pick = pick
-	furn_yaw = 0.0
-	_furn_ghost = {}
-	if pick != "":
-		furn_sel = ""
-		furnish_selected.emit("")
-	furn_pick_changed.emit(pick)
-	queue_redraw()
-
-
 func select_furn(uid: String) -> void:
 	furn_sel = uid
-	if uid != "" and furn_pick != "":
-		furn_pick = ""
-		_furn_ghost = {}
-		furn_pick_changed.emit("")
 	furnish_selected.emit(uid)
 	queue_redraw()
 
 
-## Turns the selected piece, or the armed one, a quarter turn.
+## Turns the selected piece a quarter turn.
 func furnish_turn(deg: float) -> void:
-	if furn_pick != "":
-		furn_yaw = wrapf(furn_yaw + deg, -180.0, 180.0)
-		_furn_ghost = {}
-		if not _snap.is_empty():
-			_furnish_aim(to_plan(_mouse), false)
-	elif furn_sel != "":
+	if furn_sel != "":
 		var it := furn_item(furn_sel)
 		if not it.is_empty():
 			furnish_move.emit(furn_sel, it["centre"], wrapf(float(it["yaw"]) + deg, -180.0, 180.0))
 	queue_redraw()
-
-
-func _pick_size(pick: String) -> Vector2:
-	if pick.begins_with("fixture:"):
-		var s3 := SpaceFixtureCatalog.size_of(pick.substr(8))
-		return Vector2(s3.x, s3.y)
-	return HouseModuleCatalog.size_of(pick.substr(7))
-
-
-func _pick_back(pick: String) -> Vector2:
-	if pick.begins_with("fixture:"):
-		return HouseRooms.back_local(pick.substr(8))
-	return Vector2(0, -1)
-
-
-## Where the armed piece (or the dragged one) would stand with p under the pointer:
-## the back leans on a wall face when one is near.
-func _furnish_aim(p: Vector2, free: bool) -> Dictionary:
-	var size := _pick_size(furn_pick)
-	var back := _pick_back(furn_pick)
-	var r := {"centre": p, "yaw_deg": furn_yaw, "snapped": false, "wid": ""}
-	if not free:
-		r = HouseRooms.back_snap(plan(), p, size, furn_yaw, back)
-	r["size"] = size
-	r["pick"] = furn_pick
-	_furn_ghost = r
-	_snap = {"p": p, "kind": "none"}
-	return r
 
 
 func _furn_at(p: Vector2) -> Dictionary:
@@ -1622,10 +1592,6 @@ func _furn_at(p: Vector2) -> Dictionary:
 
 
 func _furnish_press(p: Vector2) -> void:
-	if furn_pick != "":
-		var g := _furnish_aim(p, false)
-		furnish_place.emit(furn_pick, g["centre"], float(g["yaw_deg"]))
-		return
 	var it := _furn_at(p)
 	if it.is_empty():
 		select_furn("")
@@ -1637,9 +1603,6 @@ func _furnish_press(p: Vector2) -> void:
 
 
 func _furnish_motion(mm: InputEventMouseMotion, p: Vector2, left: bool) -> void:
-	if furn_pick != "":
-		_furnish_aim(p, bool(mm.alt_pressed))
-		return
 	if not _furn_drag.is_empty() and left:
 		if not bool(_furn_drag["started"]):
 			if mm.position.distance_to(_press_s) < CLICK_PX:
@@ -1680,9 +1643,40 @@ func _draw_furniture() -> void:
 			yaw = float(_furn_drag["yaw"])
 		_furn_shape(c, it["size"], yaw, it["back"], bool(furn_warn.get(uid, false)), uid == furn_sel,
 			str(it["label"]), bool(it.get("wall", false)))
-	if tool == "furnish" and furn_pick != "" and not _furn_ghost.is_empty():
-		var g := _furn_ghost
-		_furn_shape(g["centre"], g["size"], float(g["yaw_deg"]), _pick_back(furn_pick), false, true, "", furn_pick.begins_with("module:") and bool(HouseModuleCatalog.row(furn_pick.substr(7)).get("wall", false)), true)
+	_draw_drop()
+
+
+## The outline of the card being dragged over the plan.
+func _draw_drop() -> void:
+	if drop_view.is_empty():
+		return
+	var pick := str(drop_view["pick"])
+	var aimed: Dictionary = drop_view["aim"]
+	var v: Dictionary = drop_view["verdict"]
+	var good := bool(v["ok"])
+	var col := COL_OK if good else COL_WARN
+	var anchor: Vector2
+	if HouseDrop.is_body(pick):
+		var poly := _scr(HouseRooms.item_poly(aimed["centre"], aimed["size"], float(aimed["yaw_deg"])))
+		_fill(poly, Color(col, 0.28))
+		_line_poly(poly, col, 2.4)
+		var b := HouseRooms.rot((aimed["back"] as Vector2).normalized(), float(aimed["yaw_deg"]))
+		var ax := HouseRooms.rot(Vector2(1, 0), float(aimed["yaw_deg"]))
+		var half := absf((aimed["back"] as Vector2).y) * (aimed["size"] as Vector2).y * 0.5
+		var mid: Vector2 = (aimed["centre"] as Vector2) + b * half
+		var along := ax * (aimed["size"] as Vector2).x * 0.5
+		draw_line(to_screen(mid - along), to_screen(mid + along), col, 3.5)
+		anchor = to_screen(aimed["centre"])
+	else:
+		anchor = to_screen(aimed["centre"])
+		draw_circle(anchor, 7.0, Color(col, 0.35))
+		draw_arc(anchor, 9.0, 0.0, TAU, 20, col, 2.2)
+	var txt := str(v["reason"]) if not good else HouseDrop.label_of(pick)
+	var w := _font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x + 12.0
+	var r := Rect2(anchor + Vector2(14, -26), Vector2(w, 20))
+	draw_rect(r, Color(COL_BG, 0.92))
+	draw_rect(r, col, false, 1.0)
+	_text(r.position + Vector2(6, 14), txt, COL_TEXT, 12, false)
 
 
 ## The handles the 3D view pulls a selected piece of furniture or a deck by, drawn on
