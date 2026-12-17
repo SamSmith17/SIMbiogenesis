@@ -71,6 +71,8 @@ static func handles_for(pk: Dictionary, doc: Dictionary, spec: Dictionary, items
 		"opening":
 			return _opening_handles(doc, si, id, view)
 		"outdoor":
+			if str(pk.get("sid", "")) != "":
+				return _stair_handles(doc, spec, id, str(pk["sid"]))
 			return _outdoor_handles(doc, spec, id)
 		"roof":
 			return _roof_handles(doc, spec, id)
@@ -171,6 +173,28 @@ static func _outdoor_handles(doc: Dictionary, spec: Dictionary, id: String) -> A
 	out.append(_h("outdoor", id, 0, "top", _v3(bb.get_center(), top + (0.0 if is_perg else 0.0)), Vector3.UP,
 		"out_h" if is_perg else "out_top"))
 	return out
+
+
+## A deck stair's handles: its middle (slides it along its edge) and its two sides
+## (the width: the opposite side stays). Where the stair meets the deck edge, at the
+## deck's height.
+static func _stair_handles(doc: Dictionary, spec: Dictionary, id: String, sid: String) -> Array:
+	var o := HouseOutdoor.find(doc, id)
+	var st := HouseOutdoor.find_stair(o, sid)
+	if st.is_empty():
+		return []
+	var f := HouseOutdoor.edge_frame(o, int(st["edge"]))
+	if f.is_empty():
+		return []
+	var top := HouseOutdoor.top_y(o, HouseOutdoor.floor_step(spec)) + 0.05
+	var d: Vector2 = f["dir"]
+	var at := float(st["at"])
+	var hw := float(st["w"]) * 0.5
+	var p0: Vector2 = f["p0"]
+	return [
+		_h("outdoor", id, 0, "sm", _v3(p0 + d * at, top), _dir3(d), "out_stair_move", sid),
+		_h("outdoor", id, 0, "sw0", _v3(p0 + d * (at - hw), top), _dir3(-d), "out_stair_w", sid),
+		_h("outdoor", id, 0, "sw1", _v3(p0 + d * (at + hw), top), _dir3(d), "out_stair_w", sid)]
 
 
 static func _piece_eave_y(p: Dictionary, eaves: Dictionary) -> float:
@@ -373,6 +397,21 @@ static func apply(state: Dictionary, handle: Dictionary, t: Variant) -> bool:
 			return HouseOutdoor.move_vertex(doc, oid, vi, Vector2(_snap(to.x), _snap(to.y)))
 		"out_edge":
 			return HouseOutdoor.move_edge(doc, oid, int(handle["k"]), _snap(tf))
+		"out_stair_move":
+			var sm := HouseOutdoor.find_stair(HouseOutdoor.find(doc, oid), str(handle["k"]))
+			if sm.is_empty():
+				return false
+			return HouseOutdoor.move_stair(doc, oid, str(handle["k"]), float(sm["at"]) + _snap(tf))
+		"out_stair_w":
+			var sw := HouseOutdoor.find_stair(HouseOutdoor.find(doc, oid), str(handle["k"]))
+			if sw.is_empty():
+				return false
+			var sg := 1.0 if str(handle["id"]) == "sw1" else -1.0
+			var grow := _snap(tf)
+			var w0 := float(sw["w"])
+			var w1 := clampf(w0 + grow, HouseOutdoor.STAIR_W_MIN, HouseOutdoor.STAIR_W_MAX)
+			# the far side stays: the centre follows half of what the width gained
+			return HouseOutdoor.set_stair_keys(doc, oid, str(handle["k"]), {"w": w1, "at": float(sw["at"]) + sg * (w1 - w0) * 0.5})
 		"out_top":
 			var od := HouseOutdoor.find(doc, oid)
 			if od.is_empty():
@@ -496,6 +535,12 @@ static func readout(state: Dictionary, handle: Dictionary) -> String:
 		"out_vertex", "out_edge":
 			var bb := HouseGeo.bounds(HouseOutdoor.poly_of(HouseOutdoor.find(doc, oid)))
 			return "%s x %s" % [f.call(bb.size.x), f.call(bb.size.y)]
+		"out_stair_move":
+			var sr := HouseOutdoor.find_stair(HouseOutdoor.find(doc, oid), str(handle["k"]))
+			return "Stair %s from the corner" % f.call(float(sr.get("at", 0.0))) if not sr.is_empty() else ""
+		"out_stair_w":
+			var sr2 := HouseOutdoor.find_stair(HouseOutdoor.find(doc, oid), str(handle["k"]))
+			return "Stair width %s" % f.call(float(sr2.get("w", 0.0))) if not sr2.is_empty() else ""
 		"out_top":
 			return "Top %s" % f.call(float(HouseOutdoor.find(doc, oid).get("top_m", 0.0)))
 		"out_h":
@@ -531,7 +576,7 @@ static func plan_marks(pk: Dictionary, doc: Dictionary, spec: Dictionary, items:
 		if str(h["kind"]) != "outdoor" and str(h["kind"]) != "furn":
 			continue
 		var op := str(h["op"])
-		if op == "out_top" or op == "out_h":
+		if op == "out_top" or op == "out_h" or op == "out_stair_move":
 			continue
 		var at: Vector3 = h["at"]
 		out.append({"at": Vector2(at.x, at.z), "round": str(h["mode"]) == "plane"})

@@ -253,7 +253,16 @@ func commit(pk: Dictionary, delta: Vector2, tol: float = 0.1) -> bool:
 				var q := HouseFixtures.plan_point(doc, int(fe["storey"]), fe["fx"]) + delta
 				ok = bool(HouseFixtures.move(doc, id, q).get("ok", false))
 		"outdoor":
-			ok = HouseOutdoor.move(doc, id, Vector2(snappedf(delta.x, 0.05), snappedf(delta.y, 0.05)))
+			if str(pk.get("sid", "")) != "":
+				# a stair slides along its edge
+				var od := HouseOutdoor.find(doc, id)
+				var sst := HouseOutdoor.find_stair(od, str(pk["sid"]))
+				var sf := HouseOutdoor.edge_frame(od, int(sst.get("edge", -1))) if not sst.is_empty() else {}
+				if not sf.is_empty():
+					ok = HouseOutdoor.move_stair(doc, id, str(pk["sid"]),
+						snappedf(float(sst["at"]) + delta.dot(sf["dir"] as Vector2), 0.05))
+			else:
+				ok = HouseOutdoor.move(doc, id, Vector2(snappedf(delta.x, 0.05), snappedf(delta.y, 0.05)))
 	if not ok:
 		host.call("_pop_undo")
 		return false

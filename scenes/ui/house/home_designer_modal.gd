@@ -1216,7 +1216,10 @@ func _compute_sel() -> Dictionary:
 				return {"kind": "roof", "id": _canvas.roof_sel, "storey": 0}
 		"outside":
 			if _canvas.outside_sel != "":
-				return {"kind": "outdoor", "id": _canvas.outside_sel, "storey": 0}
+				var osel := {"kind": "outdoor", "id": _canvas.outside_sel, "storey": 0}
+				if _canvas.outside_sel_stair != "":
+					osel["sid"] = _canvas.outside_sel_stair
+				return osel
 		"services":
 			if _canvas.svc_sel != "":
 				var e := HouseFixtures.find(_doc, _canvas.svc_sel)
@@ -1265,7 +1268,7 @@ func select(pk: Dictionary) -> void:
 			_canvas.queue_redraw()
 		"outdoor":
 			_set_tool("outside")
-			_canvas.select_outside(id)
+			_canvas.select_outside(id, str(pk.get("sid", "")))
 		"roof":
 			_set_tool("roof")
 			_canvas.roof_select(id)
@@ -2144,14 +2147,38 @@ func _insp_outside() -> void:
 			var st := HouseOutdoor.find_stair(o, _canvas.outside_sel_stair)
 			if not st.is_empty():
 				var sid := str(st["id"])
+				var sol := HouseOutdoor.stair_solved_fs(_doc, fs, id, sid)
+				if not sol.is_empty():
+					_insp_box.add_child(KVRow.make("Climb", "%s in %d steps (rise %s, tread %s)" % [
+						HousePlanEdit.format_length(float(sol["climb"])), int(sol["n"]),
+						HousePlanEdit.format_length(float(sol["riser"])), HousePlanEdit.format_length(float(sol["tread"]))]))
+					if str(sol.get("auto_shape", "")) != "":
+						_hint_insp("This stair got a %s: one straight flight would %s." % [
+							"landing" if str(sol["auto_shape"]) == "landing" else "turn",
+							"be over 12 ft tall" if float(sol["climb"]) > HouseOutdoor.MAX_FLIGHT_RISE_M else "run into something"])
 				_insp_box.add_child(_len_edit("out_stair_w", "Stair width", float(st.get("w", 1.1)), func(v: float) -> void:
-					_outdoor_edit("", func() -> void: HouseOutdoor.set_stair_keys(_doc, id, sid, {"w": clampf(v, 0.7, 3.0)}))))
-				var ss := FormRow.option("Stair shape", [["straight", "Straight"], ["l", "Turns once (L)"], ["u", "Doubles back (U)"]], func(v: Variant) -> void:
+					_outdoor_edit("", func() -> void: HouseOutdoor.set_stair_width(_doc, id, sid, v)),
+					"Between 2 ft and 6 ft 7 in; drag the squares at its ends to change it"))
+				_insp_box.add_child(_len_edit("out_stair_at", "Along the edge", float(st.get("at", 0.0)), func(v: float) -> void:
+					_outdoor_edit("", func() -> void: HouseOutdoor.move_stair(_doc, id, sid, v)),
+					"Where the middle of the stair is, from the edge's start. Drag the stair to slide it."))
+				var ss := FormRow.option("Stair shape", [["straight", "Straight"], ["landing", "Straight with a landing"], ["l", "Turns once (L)"], ["u", "Doubles back (U)"]], func(v: Variant) -> void:
 					_outdoor_edit("", func() -> void: HouseOutdoor.set_stair_keys(_doc, id, sid, {"shape": str(v)})), "", "out_stair_shape")
 				FormRow.select_meta(ss.control as OptionButton, str(st.get("shape", "straight")))
 				_insp_box.add_child(ss)
+				var tn := FormRow.option("Turns to the", [["left", "Left"], ["right", "Right"]], func(v: Variant) -> void:
+					_outdoor_edit("", func() -> void: HouseOutdoor.set_stair_keys(_doc, id, sid, {"turn": str(v)})), "", "out_stair_turn")
+				FormRow.select_meta(tn.control as OptionButton, str(st.get("turn", "left")))
+				_insp_box.add_child(tn)
 		else:
-			_hint_insp("Click a stair on the plan to change it, or use the Stair tool to add one.")
+			var add := Button.new()
+			add.name = "out_add_stairs"
+			add.text = "Add stairs"
+			UITheme.style_button(add)
+			UiIcons.apply(add, "plus", "Put a stair on the longest open edge. Or use the Stair tool and click an edge.")
+			add.pressed.connect(func() -> void: add_deck_stairs(id), CONNECT_DEFERRED)
+			_insp_box.add_child(add)
+			_hint_insp("Click a stair on the plan or in 3D to change it; drag it along its edge, drag the squares at its ends to widen it.")
 	var dl := Button.new()
 	dl.name = "out_delete"
 	dl.text = "Delete stair" if _canvas.outside_sel_stair != "" else "Delete " + kind
@@ -2706,7 +2733,12 @@ func _len_edit(id: String, label: String, value_m: float, cb: Callable, tip: Str
 	var e := LineEdit.new()
 	e.text = HousePlanEdit.format_length(value_m)
 	e.select_all_on_focus = true
+	var shown := e.text
 	var submit := func(t: String) -> void:
+		# text the player never changed is no edit: the shown length is rounded, and a focus
+		# loss on a rebuilt card must not push an undo step or nudge the value
+		if t == shown:
+			return
 		var v := HousePlanEdit.parse_length(t)
 		if is_nan(v):
 			e.text = HousePlanEdit.format_length(value_m)
@@ -3123,3 +3155,24 @@ func _open_systems(built: bool) -> void:
 		return
 	close()
 	sgv.call("open_process_scoped", pid, built)
+
+
+## "Add stairs" on a deck's or porch's card: a stair on its best open edge (the longest
+## whose stair runs into nothing), selected. One undo step. False, with a word in the
+## status line, when there is no edge for one.
+func add_deck_stairs(id: String) -> bool:
+	var e := HouseOutdoor.best_stair_edge(_doc, _spec, id)
+	if e.is_empty():
+		_say("No open edge is long enough for a stair")
+		return false
+	var made := [""]
+	_edit_then(func() -> void:
+		made[0] = HouseOutdoor.add_stair(_doc, id, int(e["i"]), float(e["at"])))
+	if str(made[0]) == "":
+		_say("There is no room for a stair there")
+		return false
+	_canvas.select_outside(id, str(made[0]))
+	_say("Stair added: drag it along the edge, or drag the squares at its ends to widen it")
+	_insp_dirty = true
+	selection()
+	return true

@@ -1989,6 +1989,23 @@ func _out_edge_at(p: Vector2) -> Dictionary:
 	return best
 
 
+## -1 / +1 when `p` is on the start / end width handle of the selected stair, else 0.
+func _stair_w_at(p: Vector2) -> float:
+	var o := HouseOutdoor.find(doc, outside_sel)
+	var st := HouseOutdoor.find_stair(o, outside_sel_stair)
+	if st.is_empty():
+		return 0.0
+	var f := HouseOutdoor.edge_frame(o, int(st["edge"]))
+	if f.is_empty():
+		return 0.0
+	var gap := HouseOutdoor.stair_gap(st)
+	for k in [-1.0, 1.0]:
+		var q: Vector2 = (f["p0"] as Vector2) + (f["dir"] as Vector2) * float(gap[0] if k < 0.0 else gap[1])
+		if p.distance_to(q) <= _tol() * 1.2:
+			return k
+	return 0.0
+
+
 func _out_press(p: Vector2, mods: Dictionary) -> void:
 	if si != 0:
 		status.emit("Decks and porches stand on the ground storey")
@@ -2026,6 +2043,13 @@ func _out_press(p: Vector2, mods: Dictionary) -> void:
 			select_outside(str(e2["id"]))
 			_done()
 		_:
+			# the width handles of the selected stair come before anything under them
+			if outside_sel_stair != "":
+				var wk := _stair_w_at(p)
+				if wk != 0.0:
+					_out_drag = {"mode": "stair_w", "id": outside_sel, "sid": outside_sel_stair, "k": wk,
+						"base": doc.duplicate(true), "from": p, "moved": false}
+					return
 			var pk := HouseOutdoor.pick(doc, p, _tol(), outside_spec)
 			if pk.is_empty():
 				select_outside("")
@@ -2033,9 +2057,9 @@ func _out_press(p: Vector2, mods: Dictionary) -> void:
 				_press_btn = MOUSE_BUTTON_LEFT
 				return
 			select_outside(str(pk["id"]), str(pk.get("sid", "")))
-			if ["vertex", "edge", "body"].has(str(pk["part"])):
+			if ["vertex", "edge", "body", "stair"].has(str(pk["part"])):
 				_out_drag = {"mode": str(pk["part"]), "id": str(pk["id"]), "i": int(pk.get("i", 0)),
-					"base": doc.duplicate(true), "from": p, "moved": false}
+					"sid": str(pk.get("sid", "")), "base": doc.duplicate(true), "from": p, "moved": false}
 
 
 func _out_motion(p: Vector2, mods: Dictionary, left: bool) -> void:
@@ -2069,6 +2093,24 @@ func _out_motion(p: Vector2, mods: Dictionary, left: bool) -> void:
 		"body":
 			var dl := p - from
 			HouseOutdoor.move(doc, id, Vector2(snappedf(dl.x, 0.05), snappedf(dl.y, 0.05)))
+		"stair":
+			# slides along its own edge
+			var sid := str(_out_drag.get("sid", ""))
+			var ob0 := HouseOutdoor.find(_out_drag["base"], id)
+			var st0 := HouseOutdoor.find_stair(ob0, sid)
+			var sf := HouseOutdoor.edge_frame(ob0, int(st0.get("edge", -1))) if not st0.is_empty() else {}
+			if not sf.is_empty():
+				HouseOutdoor.move_stair(doc, id, sid, float(st0["at"]) + snappedf((p - from).dot(sf["dir"] as Vector2), 0.05))
+		"stair_w":
+			var sid2 := str(_out_drag["sid"])
+			var ob1 := HouseOutdoor.find(_out_drag["base"], id)
+			var st1 := HouseOutdoor.find_stair(ob1, sid2)
+			var sf1 := HouseOutdoor.edge_frame(ob1, int(st1.get("edge", -1))) if not st1.is_empty() else {}
+			if not sf1.is_empty():
+				var kk: float = _out_drag["k"]
+				var w0 := float(st1["w"])
+				var w1 := clampf(w0 + snappedf((p - from).dot((sf1["dir"] as Vector2) * kk), 0.05), HouseOutdoor.STAIR_W_MIN, HouseOutdoor.STAIR_W_MAX)
+				HouseOutdoor.set_stair_keys(doc, id, sid2, {"w": w1, "at": float(st1["at"]) + kk * (w1 - w0) * 0.5})
 	_rev += 1
 	changed.emit()
 
@@ -2173,7 +2215,10 @@ func _draw_outdoor() -> void:
 			for q in sp:
 				draw_rect(Rect2(q - Vector2(4, 4), Vector2(8, 8)), COL_SEL)
 		if picked:
-			_draw_resize_marks({"kind": "outdoor", "id": outside_sel, "storey": 0}, true)
+			var mark_pk := {"kind": "outdoor", "id": outside_sel, "storey": 0}
+			if outside_sel_stair != "":
+				mark_pk["sid"] = outside_sel_stair
+			_draw_resize_marks(mark_pk, true)
 	if tool == "outside" and not _out_drag.is_empty() and str(_out_drag["mode"]) == "draw":
 		var r := HouseOutdoor.snap_poly(doc, HouseOutdoor.rect(_out_drag["a"], _out_drag["b"]))
 		var gs := _out_poly_screen(r)

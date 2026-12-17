@@ -237,6 +237,21 @@ static func entries(doc: Dictionary, xf: Transform3D) -> Array:
 	return out
 
 
+## Where each deck or porch stair meets the ground, for the people who walk to it
+## (F-057 phase 9): [{id, sid, foot (world xz), top (world xz), width, climb}]. Not in
+## `entries`: the deck floors are not on the grid yet (NPCs do not use decks).
+static func deck_stair_entries(doc: Dictionary, xf: Transform3D, fs: float) -> Array:
+	var out: Array = []
+	for o: Dictionary in HouseOutdoor.list(doc):
+		for st: Variant in o.get("stairs", []):
+			var e := HouseOutdoor.stair_entry(doc, fs, str(o["id"]), str((st as Dictionary)["id"]))
+			if e.is_empty():
+				continue
+			out.append({"id": str(o["id"]), "sid": str(e["sid"]), "foot": world_xz(xf, e["foot"]),
+				"top": world_xz(xf, e["top"]), "width": float(e["width"]), "climb": float(e["climb"])})
+	return out
+
+
 ## World bounds (padded) of everything the house nav touches.
 static func bounds(doc: Dictionary, xf: Transform3D) -> Rect2:
 	var r := Rect2()

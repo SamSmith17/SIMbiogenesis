@@ -43,6 +43,9 @@ const RAIL_POST_GAP := 1.2
 const RAIL_T := 0.045
 const RAIL_BOX_T := 0.08
 const CEIL_T := 0.1
+const STAIR_POST_GAP := 1.2
+const STAIR_BOTTOM_Y := 0.1        ## the pitched bottom rail's height over the nosing line
+const STAIR_SIDE_BOX_T := 0.08
 
 
 static func board_color(o: Dictionary) -> Color:
@@ -71,7 +74,8 @@ static func emit(m: HouseMesh, doc: Dictionary, fs: float) -> void:
 		for s: Variant in o.get("stairs", []):
 			var sol := HouseOutdoor.stair_solved_fs(doc, fs, str(o["id"]), str((s as Dictionary)["id"]))
 			if not sol.is_empty():
-				HouseStairs.emit(m, sol, -fs)
+				HouseStairs.emit(m, sol, -fs, false)
+				_stair_rails(m, sol, -fs)
 
 
 static func _floor(m: HouseMesh, doc: Dictionary, o: Dictionary, fs: float) -> void:
@@ -202,6 +206,165 @@ static func _rail(m: HouseMesh, p: Vector2, q: Vector2, top: float) -> void:
 				var b := c3 + nrm * hb + along * hb
 				m.quad("trim", Vector3(a.x, y0, a.z), Vector3(b.x, y0, b.z), Vector3(b.x, y1, b.z), Vector3(a.x, y1, a.z),
 					nrm, PAINT if absf(nrm.dot(side)) > 0.5 else shade)
+
+
+# --- the rails of a deck stair ------------------------------------------------------
+
+## A flight's nosing line: the height of the front edge of the steps at `s` metres
+## along the flight (the first step's riser stands at s = 0), in the house frame.
+static func nosing_y(sol: Dictionary, f: Dictionary, s: float, fy: float) -> float:
+	var tread := float(sol["tread"])
+	return fy + float(f["y0"]) + (s + tread) * float(sol["riser"]) / tread
+
+
+## Where the stair's rails stand, as plain data (what the selftest reads and the
+## drawing follows). Each flight of four risers or more has a handrail on both sides
+## at HouseStairs.RAIL_H over the nosing line, parallel to the pitch (IRC R311.7.8:
+## 34 to 38 in); posts at both ends and at most STAIR_POST_GAP apart; balusters no
+## more than BALUSTER_CLEAR_MAX apart along any flight that climbs 30 in or more over
+## the ground (R312.1.1). Landings 30 in up have a guard on their open edges.
+## {hand: [{a, b, side, flight}], posts: [{at: Vector3, h}], balusters: [{x, z, y0, y1, d}],
+##  landing_runs: [{p, q, y}]}.
+static func stair_guard(sol: Dictionary, fy: float) -> Dictionary:
+	var out := {"hand": [], "posts": [], "balusters": [], "landing_runs": []}
+	if sol.is_empty() or str(sol.get("shape", "")) == "spiral":
+		return out
+	var tread := float(sol["tread"])
+	var w := float(sol["width"])
+	var fi := 0
+	for f: Dictionary in sol["flights"]:
+		fi += 1
+		var foot: Vector2 = f["foot"]
+		var dir: Vector2 = f["dir"]
+		var run := float(f["run"])
+		var d3 := Vector3(dir.x, 0.0, dir.y)
+		if int(f["m"]) < HouseOutdoor.HANDRAIL_RISERS:
+			continue
+		var s_a := -tread * 0.5
+		var np := maxi(int(ceil((run - s_a) / STAIR_POST_GAP - 1e-6)), 1)
+		var bay := (run - s_a) / float(np)
+		for side in [-1.0, 1.0]:
+			var lat: float = side * w * 0.5
+			var lat_v := Vector2(-dir.y, dir.x) * lat
+			var hand_a := Vector3(foot.x + lat_v.x + dir.x * s_a, nosing_y(sol, f, s_a, fy) + HouseStairs.RAIL_H, foot.y + lat_v.y + dir.y * s_a)
+			var hand_b := Vector3(foot.x + lat_v.x + dir.x * run, nosing_y(sol, f, run, fy) + HouseStairs.RAIL_H, foot.y + lat_v.y + dir.y * run)
+			out["hand"].append({"a": hand_a, "b": hand_b, "side": side, "flight": fi - 1})
+			for k in range(0, np + 1):
+				var sk := s_a + bay * float(k)
+				var q := foot + lat_v + dir * sk
+				out["posts"].append({"at": Vector3(q.x, nosing_y(sol, f, sk, fy) - 0.05, q.y), "h": HouseStairs.RAIL_H + 0.1})
+			for k in np:
+				for off in baluster_offsets(bay):
+					var sb := s_a + bay * float(k) + float(off)
+					var yl := nosing_y(sol, f, sb, fy)
+					if float(f["y1"]) < HouseOutdoor.GUARD_DROP_M - 1e-6:
+						continue   # the side never stands 30 in over the ground
+					var q2 := foot + lat_v + dir * sb
+					out["balusters"].append({"x": q2.x, "z": q2.y, "y0": yl + STAIR_BOTTOM_Y + 0.035,
+						"y1": yl + HouseStairs.RAIL_H - 0.04, "d": d3})
+	var lands: Array = sol["landings"]
+	for li in lands.size():
+		var l: Dictionary = lands[li]
+		if float(l["y"]) < HouseOutdoor.GUARD_DROP_M - 1e-6:
+			continue
+		var centres: Array = []
+		centres.append(((sol["flights"][li] as Dictionary)["foot"] as Vector2) + ((sol["flights"][li] as Dictionary)["dir"] as Vector2) * float((sol["flights"][li] as Dictionary)["run"]))
+		if li + 1 < (sol["flights"] as Array).size():
+			centres.append((sol["flights"][li + 1] as Dictionary)["foot"])
+		var poly: PackedVector2Array = l["poly"]
+		for i in poly.size():
+			for piece: Array in _cut_edge(poly[i], poly[(i + 1) % poly.size()], centres, w * 0.5):
+				out["landing_runs"].append({"p": piece[0], "q": piece[1], "y": fy + float(l["y"])})
+	return out
+
+
+## The pieces of the edge p-q left after cutting `hw` each side of every centre that
+## lies on the edge (where a flight joins the landing).
+static func _cut_edge(p: Vector2, q: Vector2, centres: Array, hw: float) -> Array:
+	var ln := p.distance_to(q)
+	if ln < 1e-4:
+		return []
+	var d := (q - p) / ln
+	var cuts: Array = []
+	for c: Vector2 in centres:
+		var t := (c - p).dot(d)
+		if t < -0.02 or t > ln + 0.02 or p.distance_to(c) > 1e6:
+			continue
+		if (p + d * clampf(t, 0.0, ln)).distance_to(c) > 0.06:
+			continue
+		cuts.append([t - hw, t + hw])
+	cuts.sort_custom(func(a: Array, b: Array) -> bool: return float(a[0]) < float(b[0]))
+	var out: Array = []
+	var cursor := 0.0
+	for c: Array in cuts:
+		if float(c[0]) - cursor > 0.05:
+			out.append([p + d * cursor, p + d * float(c[0])])
+		cursor = maxf(cursor, float(c[1]))
+	if ln - cursor > 0.05:
+		out.append([p + d * cursor, q])
+	return out
+
+
+static func _stair_rails(m: HouseMesh, sol: Dictionary, fy: float) -> void:
+	var g := stair_guard(sol, fy)
+	var shade := PAINT.darkened(0.07)
+	for h: Dictionary in g["hand"]:
+		var a: Vector3 = h["a"]
+		var b: Vector3 = h["b"]
+		m.bar("trim", a, b, 0.06, 0.04, PAINT)
+		var down := Vector3(0.0, HouseStairs.RAIL_H - STAIR_BOTTOM_Y, 0.0)
+		m.bar("trim", a - down, b - down, 0.04, 0.07, shade)
+	for pst: Dictionary in g["posts"]:
+		var at: Vector3 = pst["at"]
+		var ph := float(pst["h"])
+		m.box("trim", Vector3(at.x, at.y + ph * 0.5, at.z), Vector3(RAIL_POST_W, ph, RAIL_POST_W), PAINT)
+		m.box("trim", Vector3(at.x, at.y + ph + 0.015, at.z), Vector3(RAIL_POST_W + 0.04, 0.03, RAIL_POST_W + 0.04), PAINT)
+	var hb := BALUSTER_W * 0.5
+	for b: Dictionary in g["balusters"]:
+		var d3: Vector3 = b["d"]
+		var side := Vector3(-d3.z, 0.0, d3.x)
+		var c3 := Vector3(float(b["x"]), 0.0, float(b["z"]))
+		var y0 := float(b["y0"])
+		var y1 := float(b["y1"])
+		for f: Array in [[d3, side], [-d3, -side], [side, -d3], [-side, d3]]:
+			var nrm: Vector3 = f[0]
+			var along: Vector3 = f[1]
+			var a := c3 + nrm * hb - along * hb
+			var e := c3 + nrm * hb + along * hb
+			m.quad("trim", Vector3(a.x, y0, a.z), Vector3(e.x, y0, e.z), Vector3(e.x, y1, e.z), Vector3(a.x, y1, a.z),
+				nrm, PAINT if absf(nrm.dot(side)) > 0.5 else shade)
+	for r: Dictionary in g["landing_runs"]:
+		_rail(m, r["p"], r["q"], float(r["y"]))
+
+
+## The side walls of a flight (where it stands 30 in or more over the ground) and the
+## landings' guards, for the player.
+static func _stair_collision(m: HouseMesh, sol: Dictionary, fy: float) -> void:
+	if sol.is_empty() or str(sol.get("shape", "")) == "spiral":
+		return
+	var tread := float(sol["tread"])
+	var w := float(sol["width"])
+	for f: Dictionary in sol["flights"]:
+		if float(f["y1"]) < HouseOutdoor.GUARD_DROP_M:
+			continue
+		var foot: Vector2 = f["foot"]
+		var dir: Vector2 = f["dir"]
+		var run := float(f["run"])
+		var n := Vector2(-dir.y, dir.x)
+		for side in [-1.0, 1.0]:
+			var lat: Vector2 = n * (side * (w * 0.5 + STAIR_SIDE_BOX_T * 0.5))
+			var a := foot + lat + dir * (-tread)
+			var b := foot + lat + dir * run
+			m.bar("col", Vector3(a.x, nosing_y(sol, f, -tread, fy) + 0.5, a.y),
+				Vector3(b.x, nosing_y(sol, f, run, fy) + 0.5, b.y), STAIR_SIDE_BOX_T, 1.0, WOOD)
+	for r: Dictionary in stair_guard(sol, fy)["landing_runs"]:
+		var p: Vector2 = r["p"]
+		var q: Vector2 = r["q"]
+		var d := (q - p).normalized()
+		var d3 := Vector3(d.x, 0.0, d.y)
+		var c := (p + q) * 0.5
+		m.obox("col", Transform3D(Basis(d3, Vector3.UP, d3.cross(Vector3.UP)), Vector3(c.x, float(r["y"]) + 0.5, c.y)),
+			Vector3(p.distance_to(q), HouseOutdoor.RAIL_H, RAIL_BOX_T), WOOD)
 
 
 static func _porch_roof(m: HouseMesh, doc: Dictionary, o: Dictionary, fs: float) -> void:
@@ -352,6 +515,7 @@ static func collision(m: HouseMesh, doc: Dictionary, fs: float) -> void:
 			var sol := HouseOutdoor.stair_solved_fs(doc, fs, str(o["id"]), str((s as Dictionary)["id"]))
 			if not sol.is_empty():
 				HouseStairs.collision(m, sol, -fs)
+				_stair_collision(m, sol, -fs)
 		if kind == "porch" and bool(o.get("roof", true)):
 			var hh := float(o.get("h_m", HouseOutdoor.DEFAULT_ROOF_H))
 			HouseInteriorBuilder.slab(m, poly, [], top + hh - CEIL_T, top + hh)

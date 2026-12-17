@@ -26,13 +26,15 @@ const LANDING_T := 0.12
 const TRIM := "trim"
 
 
-static func emit(m: HouseMesh, sol: Dictionary, fy: float) -> void:
+## `rails` false leaves the side rails to the caller (a deck's stair draws its own,
+## with balusters and a gap in the deck's guard: HouseOutdoorBuilder).
+static func emit(m: HouseMesh, sol: Dictionary, fy: float, rails: bool = true) -> void:
 	if sol.is_empty():
 		return
 	if str(sol["shape"]) == "spiral":
 		_emit_spiral(m, sol, fy)
 	else:
-		_emit_flights(m, sol, fy)
+		_emit_flights(m, sol, fy, rails)
 
 
 static func collision(m: HouseMesh, sol: Dictionary, fy: float) -> void:
@@ -57,7 +59,7 @@ static func _frame(dir: Vector2) -> Basis:
 	return Basis(d3, Vector3.UP, d3.cross(Vector3.UP))
 
 
-static func _emit_flights(m: HouseMesh, sol: Dictionary, fy: float) -> void:
+static func _emit_flights(m: HouseMesh, sol: Dictionary, fy: float, rails: bool = true) -> void:
 	var tread := float(sol["tread"])
 	var riser := float(sol["riser"])
 	var w := float(sol["width"])
@@ -87,6 +89,8 @@ static func _emit_flights(m: HouseMesh, sol: Dictionary, fy: float) -> void:
 			var lat: float = side * (w * 0.5 + 0.02)
 			m.bar(TRIM, _pt(foot, dir, s_a, lat, y_a - STRINGER_H * 0.5),
 				_pt(foot, dir, run, lat, y_b - STRINGER_H * 0.5), STRINGER_T, STRINGER_H, DARK)
+			if not rails:
+				continue
 			var y_r := y_a + slope * (s_r - s_a)
 			m.bar(TRIM, _pt(foot, dir, s_r, lat, y_r + RAIL_H), _pt(foot, dir, run, lat, y_b + RAIL_H),
 				0.05, 0.05, RAIL)

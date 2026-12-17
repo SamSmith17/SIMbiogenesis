@@ -30,6 +30,7 @@ const OPEN_PAD := 0.02            ## an opening's box stands this proud of its w
 const SLAB_T := 0.08              ## the floor slab a room is picked on
 const TIE_M := 0.02               ## within this of the nearest hit the higher prio wins
 const DECK_T := 0.25
+const STAIR_PICK_ABOVE := 0.05
 const POST_W := 0.12
 const CAP_T := 0.12
 const RAY_MAX := 400.0
@@ -225,6 +226,15 @@ static func _outdoor_boxes(out: Array, doc: Dictionary, spec: Dictionary) -> voi
 			var pp := PackedVector2Array([q + Vector2(-POST_W, -POST_W) * 0.5, q + Vector2(POST_W, -POST_W) * 0.5,
 				q + Vector2(POST_W, POST_W) * 0.5, q + Vector2(-POST_W, POST_W) * 0.5])
 			out.append(_prism("outdoor", id, 0, pp, -fs, post_top, PRIO_BODY))
+		# each stair of a deck or porch is its own pick (kind outdoor, with `sid`)
+		for st_v: Variant in o.get("stairs", []):
+			var sid := str((st_v as Dictionary)["id"])
+			var sol := HouseOutdoor.stair_solved_fs(doc, fs, id, sid)
+			for fpoly: PackedVector2Array in sol.get("footprint", []):
+				if fpoly.size() >= 3:
+					var sb := _prism("outdoor", id, 0, fpoly, -fs, -fs + float(sol["climb"]) + STAIR_PICK_ABOVE, PRIO_SMALL)
+					sb["sid"] = sid
+					out.append(sb)
 
 
 static func _shell_boxes(out: Array, doc: Dictionary, spec: Dictionary, top: int) -> void:
@@ -382,6 +392,8 @@ static func ray(bs: Array, origin: Vector3, dir: Vector3) -> Dictionary:
 	var bx: Dictionary = bs[best]
 	var out := {"kind": str(bx["kind"]), "id": str(bx["id"]), "storey": int(bx["storey"]), "t": best_t,
 		"point": origin + dir * best_t, "index": best}
+	if bx.has("sid"):
+		out["sid"] = str(bx["sid"])
 	if bx.has("model"):
 		if best_rid.begins_with("po_"):
 			out["kind"] = "outdoor"
@@ -405,6 +417,9 @@ static func boxes_of(bs: Array, sel: Dictionary) -> Array:
 	for b_v: Variant in bs:
 		var b: Dictionary = b_v
 		if str(b["kind"]) == kind and str(b["id"]) == id and not b.has("model"):
+			# a stair's boxes belong to the stair: a selected deck outlines only its own
+			if str(b.get("sid", "")) != str(sel.get("sid", "")):
+				continue
 			out.append(b)
 	return out
 
@@ -455,8 +470,14 @@ static func drag_plane(pick: Dictionary, doc: Dictionary, items: Array = [], spe
 			var o := HouseOutdoor.find(doc, str(pick["id"]))
 			if o.is_empty():
 				return {}
+			var axis := Vector3.ZERO
+			if str(pick.get("sid", "")) != "":
+				var stp := HouseOutdoor.find_stair(o, str(pick["sid"]))
+				var sf := HouseOutdoor.edge_frame(o, int(stp.get("edge", -1))) if not stp.is_empty() else {}
+				if not sf.is_empty():
+					axis = Vector3((sf["dir"] as Vector2).x, 0.0, (sf["dir"] as Vector2).y)
 			return {"normal": Vector3.UP, "point": Vector3(pt.x, HouseOutdoor.top_y(o, HouseOutdoor.floor_step(spec)), pt.z),
-				"mode": "floor", "axis": Vector3.ZERO}
+				"mode": "floor", "axis": axis}
 		"roof":
 			var ey := float(HouseRoofEdit.eaves_for(doc).get(-1, HouseDoc.wall_top_m(doc)))
 			return {"normal": Vector3.UP, "point": Vector3(pt.x, ey, pt.z), "mode": "floor", "axis": Vector3.ZERO}

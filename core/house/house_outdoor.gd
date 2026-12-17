@@ -27,6 +27,15 @@ const DEFAULT_PITCH := 10.0
 const MIN_AREA_M2 := 0.5
 const MIN_CLIMB_M := 0.1
 const STAIR_W := 1.1
+const STAIR_W_MIN := 0.6           ## HouseStair clamps its width to this and STAIR_W_MAX
+const STAIR_W_MAX := 2.0
+const MAX_RISER_CODE_M := 0.1969   ## IRC R311.7.5.1: 7 3/4 in
+const MIN_TREAD_CODE_M := 0.254    ## IRC R311.7.5.2: 10 in
+const MAX_FLIGHT_RISE_M := 3.658   ## IRC R311.7.3: 12 ft 3 in between landings
+const HANDRAIL_MIN_M := 0.864      ## IRC R311.7.8.1: 34 in above the nosings ...
+const HANDRAIL_MAX_M := 0.965      ## ... to 38 in
+const HANDRAIL_RISERS := 4         ## a flight of four risers or more needs a handrail
+const STAIR_EDGE_M := 0.05         ## a stair keeps this far in from the ends of its edge
 
 
 # --- the list ---------------------------------------------------------------------
@@ -247,6 +256,7 @@ static func move_vertex(doc: Dictionary, id: String, vi: int, to: Vector2) -> bo
 	if HouseGeo.area(poly) < MIN_AREA_M2:
 		return false
 	o["poly"] = _pairs(poly)
+	refit_stairs(o)
 	return true
 
 
@@ -267,6 +277,7 @@ static func move_edge(doc: Dictionary, id: String, ei: int, across: float) -> bo
 	if HouseGeo.area(poly) < MIN_AREA_M2:
 		return false
 	o["poly"] = _pairs(poly)
+	refit_stairs(o)
 	return true
 
 
@@ -292,19 +303,19 @@ static func add_stair(doc: Dictionary, id: String, edge: int, at: float = -1.0, 
 	if f.is_empty() or touches_house(doc, o, edge):
 		return ""
 	var ln: float = f["len"]
-	w = clampf(w, 0.6, 2.0)
-	if ln < w + 0.1:
+	w = clampf(w, STAIR_W_MIN, STAIR_W_MAX)
+	if ln < w + STAIR_EDGE_M * 2.0:
 		return ""
-	var a := ln * 0.5 if at < 0.0 else at
-	a = clampf(a, w * 0.5 + 0.05, ln - w * 0.5 - 0.05)
 	var ids: Array = []
 	for s: Variant in o.get("stairs", []):
 		ids.append(str((s as Dictionary).get("id", "")))
 	var sid := _next_id(doc, "s", ids)
 	if not o.get("stairs") is Array:
 		o["stairs"] = []
-	(o["stairs"] as Array).append({"id": sid, "edge": posmod(edge, edge_count(o)), "at": snappedf(a, 0.01),
-		"w": w, "shape": shape if SHAPES.has(shape) else "straight", "turn": "left"})
+	var st := {"id": sid, "edge": posmod(edge, edge_count(o)), "at": ln * 0.5 if at < 0.0 else at,
+		"w": w, "shape": shape if SHAPES.has(shape) else "straight", "turn": "left"}
+	clamp_stair(o, st)
+	(o["stairs"] as Array).append(st)
 	return sid
 
 
@@ -316,12 +327,87 @@ static func find_stair(o: Dictionary, sid: String) -> Dictionary:
 
 
 static func set_stair_keys(doc: Dictionary, id: String, sid: String, patch: Dictionary) -> bool:
-	var st := find_stair(find(doc, id), sid)
+	var o := find(doc, id)
+	var st := find_stair(o, sid)
 	if st.is_empty():
 		return false
 	for k: String in patch:
 		st[k] = patch[k]
+	clamp_stair(o, st)
 	return true
+
+
+## Keeps a stair on its edge: its width in range and inside the edge's length, its
+## centre far enough in that the whole width stays on the edge. False when the edge
+## cannot hold even the narrowest stair.
+static func clamp_stair(o: Dictionary, st: Dictionary) -> bool:
+	var f := edge_frame(o, int(st.get("edge", -1)))
+	if f.is_empty():
+		return false
+	var ln: float = f["len"]
+	var w := clampf(float(st.get("w", STAIR_W)), STAIR_W_MIN, STAIR_W_MAX)
+	w = minf(w, ln - STAIR_EDGE_M * 2.0)
+	if w < STAIR_W_MIN - 1e-6:
+		return false
+	st["w"] = snappedf(w, 0.01)
+	var a := clampf(float(st.get("at", ln * 0.5)), w * 0.5 + STAIR_EDGE_M, ln - w * 0.5 - STAIR_EDGE_M)
+	st["at"] = snappedf(a, 0.01)
+	return true
+
+
+## After a corner or an edge moved: every stair is brought back onto its edge, and a
+## stair whose edge became too short for one is taken away.
+static func refit_stairs(o: Dictionary) -> void:
+	var arr: Array = o.get("stairs", [])
+	var i := arr.size() - 1
+	while i >= 0:
+		if not clamp_stair(o, arr[i] as Dictionary):
+			arr.remove_at(i)
+		i -= 1
+
+
+## Slides a stair along its edge: its centre `at` metres from the edge's start.
+static func move_stair(doc: Dictionary, id: String, sid: String, at: float) -> bool:
+	return set_stair_keys(doc, id, sid, {"at": at})
+
+
+## Sets a stair's width, its centre staying where it is (as far as the edge allows).
+static func set_stair_width(doc: Dictionary, id: String, sid: String, w: float) -> bool:
+	return set_stair_keys(doc, id, sid, {"w": w})
+
+
+## The stretch of its edge a stair takes: [from, to] metres along the edge. The
+## deck's guard leaves exactly this gap.
+static func stair_gap(st: Dictionary) -> Array:
+	var half := clampf(float(st.get("w", STAIR_W)), STAIR_W_MIN, STAIR_W_MAX) * 0.5
+	return [float(st.get("at", 0.0)) - half, float(st.get("at", 0.0)) + half]
+
+
+## The best edge of an object for a stair: the longest edge off the house whose stair
+## runs into nothing; "" when there is none. {i, at} of the edge middle.
+static func best_stair_edge(doc: Dictionary, spec: Dictionary, id: String, w: float = STAIR_W) -> Dictionary:
+	var o := find(doc, id)
+	if o.is_empty() or str(o.get("kind", "deck")) == "pergola":
+		return {}
+	var fs := floor_step(spec)
+	var order: Array = []
+	for i in edge_count(o):
+		var f := edge_frame(o, i)
+		if f.is_empty() or touches_house(doc, o, i) or float(f["len"]) < w + STAIR_EDGE_M * 2.0 + 0.05:
+			continue
+		order.append([float(f["len"]), i])
+	order.sort_custom(func(a: Array, b: Array) -> bool: return float(a[0]) > float(b[0]))
+	var fallback := {}
+	for e: Array in order:
+		var i: int = e[1]
+		var f2 := edge_frame(o, i)
+		var probe := {"id": "_probe", "edge": i, "at": float(f2["len"]) * 0.5, "w": w, "shape": "straight", "turn": "left"}
+		var sol := _solve_stair(doc, o, probe, maxf(above_ground(o, fs), MIN_CLIMB_M), "straight", "left")
+		if fallback.is_empty():
+			fallback = {"i": i, "at": float(f2["len"]) * 0.5}
+		if not sol.is_empty() and not _stair_hits(doc, o, sol):
+			return {"i": i, "at": float(f2["len"]) * 0.5}
+	return fallback
 
 
 static func remove_stair(doc: Dictionary, id: String, sid: String) -> bool:
@@ -349,14 +435,47 @@ static func stair_solved_fs(doc: Dictionary, fs: float, id: String, sid: String)
 	if o.is_empty():
 		return {}
 	var st := find_stair(o, sid)
-	var f := edge_frame(o, int(st.get("edge", -1))) if not st.is_empty() else {}
-	if f.is_empty():
+	if st.is_empty():
 		return {}
 	var climb := above_ground(o, fs)
 	if climb < MIN_CLIMB_M:
 		return {}
-	var rec := {"shape": str(st.get("shape", "straight")), "turn": str(st.get("turn", "left")),
-		"width_m": float(st.get("w", STAIR_W)), "at": [0.0, 0.0], "yaw_deg": 0.0}
+	var shape := str(st.get("shape", "straight"))
+	var turn := str(st.get("turn", "left"))
+	var sol := _solve_stair(doc, o, st, climb, shape, turn)
+	if sol.is_empty():
+		return {}
+	# A straight flight that is too tall for one run, or runs into something, turns
+	# or lands instead: the first of these that is clear (and why is said in `auto`).
+	if shape == "straight":
+		var tall := climb > MAX_FLIGHT_RISE_M + 1e-6
+		if tall or _stair_hits(doc, o, sol):
+			var first := {}
+			for cand: Array in [["landing", "left"], ["l", "left"], ["l", "right"], ["u", "left"], ["u", "right"]]:
+				var s2 := _solve_stair(doc, o, st, climb, str(cand[0]), str(cand[1]))
+				if s2.is_empty():
+					continue
+				if first.is_empty():
+					first = s2
+					first["auto_shape"] = str(cand[0])
+				if not _stair_hits(doc, o, s2):
+					sol = s2
+					sol["auto_shape"] = str(cand[0])
+					break
+			if tall and str(sol.get("auto_shape", "")) == "" and not first.is_empty():
+				sol = first
+	sol["climb"] = climb
+	return sol
+
+
+## One HouseStair record solved for the climb, placed so its last riser lands on the
+## stair's edge point and it leaves the deck outward.
+static func _solve_stair(doc: Dictionary, o: Dictionary, st: Dictionary, climb: float, shape: String, turn: String) -> Dictionary:
+	var f := edge_frame(o, int(st.get("edge", -1)))
+	if f.is_empty():
+		return {}
+	var rec := {"shape": shape, "turn": turn,
+		"width_m": clampf(float(st.get("w", STAIR_W)), STAIR_W_MIN, STAIR_W_MAX), "at": [0.0, 0.0], "yaw_deg": 0.0}
 	var s0 := HouseStair.solve(rec, climb, 0.0)
 	var into: Vector2 = -(f["out"] as Vector2)
 	rec["yaw_deg"] = rad_to_deg(into.angle() - (s0["top_dir"] as Vector2).angle())
@@ -365,9 +484,35 @@ static func stair_solved_fs(doc: Dictionary, fs: float, id: String, sid: String)
 	var at := target - (s1["top"] as Vector2)
 	rec["at"] = [at.x, at.y]
 	var sol := HouseStair.solve(rec, climb, 0.0)
-	sol["climb"] = climb
 	sol["edge_pt"] = target
 	return sol
+
+
+## True when the stair's footprint runs into the house or into its own deck.
+static func _stair_hits(doc: Dictionary, o: Dictionary, sol: Dictionary) -> bool:
+	var fp := HouseDoc.footprint(doc)
+	var own := HouseGeo.ccw(poly_of(o))
+	for fpoly: PackedVector2Array in sol.get("footprint", []):
+		for other: PackedVector2Array in [fp, own]:
+			if other.size() < 3:
+				continue
+			var hit := 0.0
+			for r in Geometry2D.intersect_polygons(fpoly, other):
+				hit += absf(HouseGeo.area(r))
+			if hit > 0.05:
+				return true
+	return false
+
+
+## Where a stair meets the ground, for the people who walk to it: the bottom of the
+## first flight (on the ground), the deck edge it climbs to, its width and climb.
+## {} when the stair has no solve (the deck stands at the ground).
+static func stair_entry(doc: Dictionary, fs: float, id: String, sid: String) -> Dictionary:
+	var sol := stair_solved_fs(doc, fs, id, sid)
+	if sol.is_empty():
+		return {}
+	return {"foot": sol["bottom"], "foot_dir": sol["bottom_dir"], "top": sol["top"], "width": float(sol["width"]),
+		"climb": float(sol["climb"]), "id": id, "sid": sid}
 
 
 # --- rails ------------------------------------------------------------------------
@@ -415,8 +560,7 @@ static func rail_runs(doc: Dictionary, fs: float, o: Dictionary) -> Array:
 		for s: Variant in o.get("stairs", []):
 			var st := s as Dictionary
 			if posmod(int(st["edge"]), rails.size()) == i:
-				var half := float(st["w"]) * 0.5 + 0.05
-				cuts.append([float(st["at"]) - half, float(st["at"]) + half])
+				cuts.append(stair_gap(st))
 		cuts.sort_custom(func(a: Array, b: Array) -> bool: return float(a[0]) < float(b[0]))
 		var cursor := 0.0
 		var ln: float = f["len"]
@@ -599,14 +743,31 @@ static func check(doc: Dictionary, spec: Dictionary) -> Array:
 						break
 			for s: Variant in o.get("stairs", []):
 				var sol := stair_solved_fs(doc, fs, id, str((s as Dictionary)["id"]))
+				if sol.is_empty():
+					continue
+				var hit_wall := false
 				for fpoly: PackedVector2Array in sol.get("footprint", []):
 					var hit := 0.0
 					if fp.size() >= 3:
 						for r in Geometry2D.intersect_polygons(fpoly, fp):
 							hit += absf(HouseGeo.area(r))
 					if hit > 0.05:
-						out.append({"level": "error", "text": "A stair of %s runs into a wall." % label, "id": id})
+						hit_wall = true
 						break
+				if hit_wall:
+					var why := ""
+					if str((s as Dictionary).get("shape", "straight")) == "straight":
+						why = " There is no room to turn or land it either: move it to another edge." if str(sol.get("auto_shape", "")) != "" or float(sol.get("climb", 0.0)) > MAX_FLIGHT_RISE_M else " Move it to another edge."
+					out.append({"level": "error", "text": "A stair of %s runs into a wall.%s" % [label, why], "id": id})
+				if float(sol.get("riser", 0.0)) > MAX_RISER_CODE_M + 1e-6:
+					out.append({"level": "error", "text": "A stair of %s has risers over 7 3/4 in (%s)." % [label, HousePlanEdit.format_length(float(sol["riser"]))], "id": id})
+				if float(sol.get("tread", 1.0)) < MIN_TREAD_CODE_M - 1e-6:
+					out.append({"level": "error", "text": "A stair of %s has treads under 10 in (%s)." % [label, HousePlanEdit.format_length(float(sol["tread"]))], "id": id})
+				if str(sol.get("auto_shape", "")) != "" and not hit_wall:
+					out.append({"level": "warn", "text": "The stair of %s %s: one straight flight %s (%s climb)." % [label,
+						"has a landing" if str(sol["auto_shape"]) == "landing" else "turns",
+						"would be too tall (over 12 ft between landings)" if float(sol["climb"]) > MAX_FLIGHT_RISE_M else "ran into something",
+						HousePlanEdit.format_length(float(sol["climb"]))], "id": id})
 			if kind == "porch" and bool(o.get("roof", true)):
 				var clear := float(o.get("h_m", DEFAULT_ROOF_H))
 				if clear < MIN_CLEAR_M:

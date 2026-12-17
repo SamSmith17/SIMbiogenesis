@@ -4,7 +4,7 @@ extends SceneTree
 ## porches and pergolas as plan objects. Run (after --import):
 ##   Godot --headless --path . --script core/house/house_outdoor_selftest.gd
 
-const EXPECTED_CHECKS := 109
+const EXPECTED_CHECKS := 139
 
 ## Pins of a plan with NO outdoor objects (taken before this phase): the
 ## storey meshes' vertex hashes and the collision mesh [hash, triangles], per
@@ -25,6 +25,7 @@ func _initialize() -> void:
 	_test_shapes_and_edits()
 	_test_rails_and_stairs()
 	_test_walk()
+	_test_deck_stairs()
 	_test_pergola_porch()
 	_test_checks_and_pick()
 	_test_winding()
@@ -206,6 +207,200 @@ func _test_rails_and_stairs() -> void:
 		total += (rr[0] as Vector2).distance_to(rr[1] as Vector2)
 	_ok(total < 3.0 + 4.0 + 3.0 - 1.0, "the stairs cut gaps in the rails")
 	_ok(HouseOutdoor.remove_stair(doc, id, lid), "a stair can be removed")
+
+
+## Phase 9: stairs on decks, the guard's gap, rails along the pitch.
+func _runs_on(runs: Array, z: float) -> Array:
+	var out: Array = []
+	for r: Array in runs:
+		if absf((r[0] as Vector2).y - z) < 1e-4 and absf((r[1] as Vector2).y - z) < 1e-4:
+			out.append(r)
+	return out
+
+
+func _run_len(runs: Array) -> float:
+	var t := 0.0
+	for r: Array in runs:
+		t += (r[0] as Vector2).distance_to(r[1] as Vector2)
+	return t
+
+
+func _covered(runs: Array, x: float) -> bool:
+	for r: Array in runs:
+		var a := minf((r[0] as Vector2).x, (r[1] as Vector2).x)
+		var b := maxf((r[0] as Vector2).x, (r[1] as Vector2).x)
+		if x > a + 1e-6 and x < b - 1e-6:
+			return true
+	return false
+
+
+func _test_deck_stairs() -> void:
+	var fs := 0.85
+	var spec := {"foundation": "stem"}
+	var doc := _house("straight", 1)
+	var id := _with_deck(doc)
+	var best := HouseOutdoor.best_stair_edge(doc, spec, id, 1.2)
+	_ok(not best.is_empty() and int(best["i"]) == 2, "the best edge for a stair is the longest open one (far edge)")
+	var sid := HouseOutdoor.add_stair(doc, id, 2, 2.0, 1.2)
+	var o := HouseOutdoor.find(doc, id)
+	var runs := _runs_on(HouseOutdoor.rail_runs(doc, fs, o), 7.0)
+	_near(_run_len(runs), 4.0 - 1.2, 1e-6, "the guard's gap is exactly the stair's width")
+	_ok(not _covered(runs, 2.5) and _covered(runs, 1.5) and _covered(runs, 3.6), "and sits where the stair lands")
+	HouseOutdoor.move_stair(doc, id, sid, 1.0)
+	runs = _runs_on(HouseOutdoor.rail_runs(doc, fs, o), 7.0)
+	_ok(not _covered(runs, 3.5) and _covered(runs, 2.5) and _covered(runs, 4.3), "moving the stair moves the gap")
+	_near(_run_len(runs), 2.8, 1e-6, "(the same width)")
+	HouseOutdoor.move_stair(doc, id, sid, -3.0)
+	_near(float(HouseOutdoor.find_stair(o, sid)["at"]), 0.65, 1e-6, "a stair slid off the end stops with its whole width on the edge")
+	HouseOutdoor.move_stair(doc, id, sid, 2.0)
+	HouseOutdoor.set_stair_width(doc, id, sid, 1.6)
+	runs = _runs_on(HouseOutdoor.rail_runs(doc, fs, o), 7.0)
+	_near(_run_len(runs), 2.4, 1e-6, "widening it widens the gap")
+	HouseOutdoor.set_stair_width(doc, id, sid, 9.0)
+	_near(float(HouseOutdoor.find_stair(o, sid)["w"]), 2.0, 1e-6, "a stair is at most 2 m wide")
+	HouseOutdoor.set_stair_width(doc, id, sid, 1.2)
+	# code numbers
+	var sol := HouseOutdoor.stair_solved_fs(doc, fs, id, sid)
+	_ok(float(sol["riser"]) <= HouseOutdoor.MAX_RISER_CODE_M and float(sol["tread"]) >= HouseOutdoor.MIN_TREAD_CODE_M,
+		"risers at most 7 3/4 in, treads at least 10 in (%.3f, %.3f)" % [float(sol["riser"]), float(sol["tread"])])
+	# rails along the pitch at code heights
+	var g := HouseOutdoorBuilder.stair_guard(sol, -fs)
+	var hand: Array = g["hand"]
+	_ok(hand.size() == 2, "a flight of five risers has a handrail each side")
+	var pitch_ok := true
+	var h_ok := true
+	var lat_ok := true
+	var fl: Dictionary = sol["flights"][0]
+	for hr: Dictionary in hand:
+		var a: Vector3 = hr["a"]
+		var b: Vector3 = hr["b"]
+		var run_h := Vector2(b.x - a.x, b.z - a.z).length()
+		pitch_ok = pitch_ok and absf((b.y - a.y) / run_h - float(sol["riser"]) / float(sol["tread"])) < 1e-5
+		for e: Vector3 in [a, b]:
+			var s_e := (Vector2(e.x, e.z) - (fl["foot"] as Vector2)).dot(fl["dir"] as Vector2)
+			var hh := e.y - HouseOutdoorBuilder.nosing_y(sol, fl, s_e, -fs)
+			h_ok = h_ok and hh >= HouseOutdoor.HANDRAIL_MIN_M - 1e-6 and hh <= HouseOutdoor.HANDRAIL_MAX_M + 1e-6
+			var lat := absf((Vector2(e.x, e.z) - (fl["foot"] as Vector2)).dot(Vector2(-(fl["dir"] as Vector2).y, (fl["dir"] as Vector2).x)))
+			lat_ok = lat_ok and absf(lat - 0.6) < 1e-5
+	_ok(pitch_ok, "the handrails follow the stair's pitch")
+	_ok(h_ok, "34 to 38 in above the nosings, at both ends")
+	_ok(lat_ok, "on the flight's two sides")
+	var bal: Array = g["balusters"]
+	_ok(bal.size() > 4, "balusters stand along a flight that climbs over 30 in (%d)" % bal.size())
+	var plumb := true
+	for bb: Dictionary in bal:
+		plumb = plumb and float(bb["y1"]) > float(bb["y0"]) + 0.5
+	_ok(plumb, "each a full rail tall")
+	# along a bay the clear between balusters is under 4 in
+	var worst := 0.0
+	var by_side := {}
+	for bb: Dictionary in bal:
+		var s_b2 := (Vector2(float(bb["x"]), float(bb["z"])) - (fl["foot"] as Vector2)).dot(fl["dir"] as Vector2)
+		var lat2 := snappedf((Vector2(float(bb["x"]), float(bb["z"])) - (fl["foot"] as Vector2)).dot(Vector2(-(fl["dir"] as Vector2).y, (fl["dir"] as Vector2).x)), 0.01)
+		if not by_side.has(lat2):
+			by_side[lat2] = []
+		(by_side[lat2] as Array).append(s_b2)
+	for k: Variant in by_side:
+		var arr: Array = by_side[k]
+		arr.sort()
+		var s_a := -float(sol["tread"]) * 0.5
+		var np := maxi(int(ceil((float(fl["run"]) - s_a) / HouseOutdoorBuilder.STAIR_POST_GAP - 1e-6)), 1)
+		var bay_len := (float(fl["run"]) - s_a) / float(np)
+		for i in range(1, arr.size()):
+			var gap := float(arr[i]) - float(arr[i - 1]) - HouseOutdoorBuilder.BALUSTER_W
+			if int(floor((float(arr[i]) - s_a) / bay_len)) == int(floor((float(arr[i - 1]) - s_a) / bay_len)):
+				worst = maxf(worst, gap)
+	_ok(worst <= 0.1016 and by_side.size() == 2, "no 4 inch ball passes between the stair's balusters (widest %.4f m)" % worst)
+	var sm := HouseMesh.new()
+	HouseOutdoorBuilder.emit(sm, doc, fs)
+	_ok(sm.winding_ok("trim") and sm.winding_ok("wood"), "a deck with a railed stair is wound clockwise from its normals")
+	# no handrail under four risers, no guard under 30 in
+	HouseOutdoor.set_keys(doc, id, {"top_m": -0.5})   # a deck 0.35 m over the ground on a stem wall
+	var low_sol := HouseOutdoor.stair_solved_fs(doc, fs, id, sid)
+	var lg := HouseOutdoorBuilder.stair_guard(low_sol, -fs)
+	_ok((lg["hand"] as Array).is_empty() and (lg["balusters"] as Array).is_empty(), "a two-step stair has no rail (under four risers, under 30 in)")
+	HouseOutdoor.set_keys(doc, id, {"top_m": 0.0})
+	# the foot of the stair, for people
+	var ent := HouseOutdoor.stair_entry(doc, fs, id, sid)
+	_ok(not ent.is_empty() and absf(float(ent["climb"]) - 0.85) < 1e-6 and (ent["foot"] as Vector2).y > 7.5, "the entry is at the foot, out in the yard")
+	# collision: a side wall on the flight, the middle stays open
+	var cm := HouseMesh.new()
+	HouseOutdoorBuilder.collision(cm, doc, fs)
+	var tris := cm.triangles("col")
+	var dir: Vector2 = fl["dir"]
+	var n2 := Vector2(-dir.y, dir.x)
+	var top_pt: Vector2 = (fl["foot"] as Vector2) + dir * float(fl["run"])
+	var from_pt := top_pt + n2 * 0.9
+	var to_pt := top_pt - n2 * 0.0
+	var yy := -fs + 0.85 + 0.5
+	_ok(_seg(tris, Vector3(from_pt.x, yy, from_pt.y), Vector3(to_pt.x, yy, to_pt.y)) >= 0.0, "the stair's side stops a body stepping off it")
+	# a deck too high for one flight gets a landing, with a guard round it
+	var d2 := _house("straight", 1)
+	var id2 := _with_deck(d2)
+	HouseOutdoor.set_keys(d2, id2, {"top_m": 3.5})
+	var sid2 := HouseOutdoor.add_stair(d2, id2, 2, 2.0, 1.2)
+	var sol2 := HouseOutdoor.stair_solved_fs(d2, fs, id2, sid2)
+	_ok(str(sol2.get("auto_shape", "")) == "landing" and (sol2["flights"] as Array).size() == 2, "a deck 4.35 m up gets a landing")
+	var rise_ok := true
+	for f2: Dictionary in sol2["flights"]:
+		rise_ok = rise_ok and float(f2["y1"]) - float(f2["y0"]) <= HouseOutdoor.MAX_FLIGHT_RISE_M
+	_ok(rise_ok and float(sol2["riser"]) <= HouseOutdoor.MAX_RISER_CODE_M, "no flight climbs over 12 ft, risers still within the code")
+	var g2 := HouseOutdoorBuilder.stair_guard(sol2, -fs)
+	var per := 0.0
+	var lpoly: PackedVector2Array = (sol2["landings"][0] as Dictionary)["poly"]
+	for i in lpoly.size():
+		per += lpoly[i].distance_to(lpoly[(i + 1) % lpoly.size()])
+	var lr := 0.0
+	for r: Dictionary in g2["landing_runs"]:
+		lr += (r["p"] as Vector2).distance_to(r["q"] as Vector2)
+	_near(lr, per - 2.0 * 1.2, 0.03, "the landing is guarded all round except where the two flights join it")
+	_ok(not HouseOutdoor.check(d2, spec).is_empty() and _has_text(HouseOutdoor.check(d2, spec), "landing"), "the checks say why it has a landing")
+	var sm2 := HouseMesh.new()
+	HouseOutdoorBuilder.emit(sm2, d2, fs)
+	_ok(sm2.winding_ok("trim"), "the landing's guards are wound clockwise too")
+	# an edge that shrinks takes its stair with it back in
+	var d3 := _house("straight", 1)
+	var id3 := _with_deck(d3)
+	var sid3 := HouseOutdoor.add_stair(d3, id3, 2, 3.0, 1.2)
+	HouseOutdoor.move_vertex(d3, id3, 3, Vector2(2.5, 7.0))
+	var st3 := HouseOutdoor.find_stair(HouseOutdoor.find(d3, id3), sid3)
+	var f3 := HouseOutdoor.edge_frame(HouseOutdoor.find(d3, id3), 2)
+	_ok(not st3.is_empty() and float(st3["at"]) + float(st3["w"]) * 0.5 <= float(f3["len"]) + 1e-6 and float(st3["at"]) - float(st3["w"]) * 0.5 >= -1e-6,
+		"a shorter edge brings its stair back onto it")
+	# 3D handles and picks
+	var hs := HouseHandles.handles_for({"kind": "outdoor", "id": id, "storey": 0, "sid": sid}, doc, spec, [])
+	_ok(hs.size() == 3 and str((hs[0] as Dictionary)["op"]) == "out_stair_move", "a selected stair has a middle and two side handles")
+	var st := HouseOutdoor.find_stair(HouseOutdoor.find(doc, id), sid)
+	var at0 := float(st["at"])
+	var w0 := float(st["w"])
+	var state := {"doc": doc, "spec": spec, "pieces": [], "items": []}
+	_ok(HouseHandles.apply(state, HouseHandles.find(hs, "sm"), 0.5) and absf(float(st["at"]) - (at0 + 0.5)) < 1e-6, "the middle handle slides it along the edge")
+	HouseOutdoor.move_stair(doc, id, sid, at0)
+	_ok(HouseHandles.apply(state, HouseHandles.find(hs, "sw1"), 0.3) and absf(float(st["w"]) - (w0 + 0.3)) < 1e-6
+		and absf(float(st["at"]) - (at0 + 0.15)) < 1e-6, "a side handle widens it with the far side held")
+	var bx := HousePick3D.boxes(doc, spec, [], {})
+	var with_sid := 0
+	for b_v: Variant in bx:
+		if (b_v as Dictionary).has("sid"):
+			with_sid += 1
+	_ok(with_sid >= 1 and HousePick3D.boxes_of(bx, {"kind": "outdoor", "id": id, "sid": sid}).size() == with_sid
+		and HousePick3D.boxes_of(bx, {"kind": "outdoor", "id": id}).size() == bx.size() - with_sid - _others(bx, id), "a stair is its own pick, outlined alone")
+
+
+func _others(bx: Array, id: String) -> int:
+	var n := 0
+	for b_v: Variant in bx:
+		var b: Dictionary = b_v
+		if not (str(b["kind"]) == "outdoor" and str(b["id"]) == id):
+			n += 1
+	return n
+
+
+func _has_text(list: Array, word: String) -> bool:
+	for e: Dictionary in list:
+		if str(e.get("text", "")).contains(word):
+			return true
+	return false
 
 
 func _test_walk() -> void:
