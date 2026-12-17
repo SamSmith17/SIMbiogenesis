@@ -117,6 +117,8 @@ static func rooms(doc: Dictionary) -> Array:
 				net = r["poly"]
 			out.append({"key": key_of(si, tag), "tag_id": tag, "storey": si, "name": str(r.get("name", "")),
 				"type": ty, "poly": net, "point": room_point(r), "area": float(r.get("net_area", 0.0))})
+	if HouseOutdoor.has_any(doc):
+		out.append_array(HouseGarage.rooms(doc))      # a garage is a room typed "garage" (no NPC role)
 	return out
 
 

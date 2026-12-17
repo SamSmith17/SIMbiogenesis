@@ -1925,7 +1925,7 @@ func _draw_roof() -> void:
 
 signal outside_selected(id: String)
 
-var outside_sub := "edit"               ## edit | deck | porch | pergola | stair | rail
+var outside_sub := "edit"               ## edit | deck | porch | pergola | garage | stair | rail
 var outside_sel := ""                    ## the selected object's id
 var outside_sel_stair := ""
 var outside_spec: Dictionary = {}        ## the house spec (the floor step); the modal keeps it current
@@ -1935,6 +1935,8 @@ var _out_drag: Dictionary = {}
 const COL_DECK := Color(0.72, 0.58, 0.40)
 const COL_PORCH := Color(0.82, 0.55, 0.38)
 const COL_PERGOLA := Color(0.55, 0.78, 0.45)
+const COL_GARAGE := Color(0.62, 0.66, 0.78)
+const COL_GARAGE_DOOR := Color(0.96, 0.96, 0.93)
 const COL_RAIL := Color(0.95, 0.95, 0.92)
 
 
@@ -1942,6 +1944,8 @@ func outside_hint() -> String:
 	match outside_sub:
 		"deck", "porch", "pergola":
 			return "Drag out the %s (it sticks to the house wall) · Esc goes back to editing" % outside_sub
+		"garage":
+			return "Click to put a garage down (against a house wall it joins the house) or drag out any size · Esc goes back"
 		"stair":
 			return "Click an edge of a deck or porch to put a stair there"
 		"rail":
@@ -1950,7 +1954,7 @@ func outside_hint() -> String:
 
 
 func set_outside_sub(sub: String) -> void:
-	outside_sub = sub if ["edit", "deck", "porch", "pergola", "stair", "rail"].has(sub) else "edit"
+	outside_sub = sub if ["edit", "deck", "porch", "pergola", "garage", "stair", "rail"].has(sub) else "edit"
 	cancel_draft()
 	status.emit(outside_hint())
 	queue_redraw()
@@ -2011,7 +2015,7 @@ func _out_press(p: Vector2, mods: Dictionary) -> void:
 		status.emit("Decks and porches stand on the ground storey")
 		return
 	match outside_sub:
-		"deck", "porch", "pergola":
+		"deck", "porch", "pergola", "garage":
 			var s := _out_snap(p, mods)
 			_out_drag = {"mode": "draw", "a": s, "b": s, "moved": false}
 		"stair":
@@ -2123,6 +2127,9 @@ func _out_release(p: Vector2, mods: Dictionary) -> void:
 	if str(d["mode"]) == "draw":
 		var a: Vector2 = d["a"]
 		var b := _out_snap(p, mods)
+		if outside_sub == "garage":
+			_garage_release(a, b, bool(d["moved"]))
+			return
 		if not bool(d["moved"]) or absf(a.x - b.x) < 0.3 or absf(a.y - b.y) < 0.3:
 			status.emit("Drag out a rectangle at least 30 cm each way")
 			return
@@ -2143,6 +2150,42 @@ func _out_release(p: Vector2, mods: Dictionary) -> void:
 	if bool(d["moved"]):
 		_end_edit()
 		_done()
+
+
+## The size (width, depth) of the garage the tool puts down on a click.
+func garage_size() -> Vector2:
+	var pre := str(outside_opts.get("garage_preset", "double"))
+	if pre == "typed":
+		return Vector2(clampf(float(outside_opts.get("garage_w", 4.0)), HouseGarage.MIN_W, HouseGarage.MAX_SIDE),
+			clampf(float(outside_opts.get("garage_d", 6.0)), HouseGarage.MIN_D, HouseGarage.MAX_SIDE))
+	return HouseGarage.preset_size(pre)
+
+
+func _garage_opts() -> Dictionary:
+	var out: Dictionary = {}
+	for k: String in ["roof", "door_style", "door_w", "door_h", "wall_h", "pitch_deg"]:
+		if outside_opts.has(k):
+			out[k] = outside_opts[k]
+	return out
+
+
+## A click puts the chosen size down (against the nearest house wall when one is in
+## reach); a drag draws any rectangle, its door on the side facing away from the house.
+func _garage_release(a: Vector2, b: Vector2, moved: bool) -> void:
+	_begin_edit()
+	var id := ""
+	if not moved or absf(a.x - b.x) < 0.3 or absf(a.y - b.y) < 0.3:
+		var sz := garage_size()
+		id = HouseGarage.add_at(doc, b, sz.x, sz.y, _garage_opts())
+	else:
+		id = HouseGarage.add_rect(doc, HouseOutdoor.rect(a, b), _garage_opts())
+	_end_edit()
+	if id == "":
+		edit_cancelled.emit()
+		status.emit("That does not fit: too small, or inside the house")
+		return
+	select_outside(id)
+	_done()
 
 
 func outside_delete_selected() -> bool:
@@ -2173,6 +2216,25 @@ func _out_poly_screen(poly: PackedVector2Array) -> PackedVector2Array:
 
 
 ## The objects on the plan (ground storey) and, with the tool up, the draw ghost.
+## The door of a garage drawn as a thick light bar on its door edge (no swing, like a
+## sliding door), with a line for each panel joint, and the shared house door as a gap.
+func _draw_garage(o: Dictionary, base: Color) -> void:
+	var sp := HouseGarage.door_span(o)
+	var f := HouseOutdoor.edge_frame(o, 0)
+	if f.is_empty():
+		return
+	var p0: Vector2 = f["p0"]
+	var d: Vector2 = f["dir"]
+	var a := to_screen(p0 + d * float(sp[0]))
+	var b := to_screen(p0 + d * float(sp[1]))
+	draw_line(a, b, COL_GARAGE_DOOR, 5.0)
+	draw_line(a, b, base.darkened(0.45), 1.5)
+	var inn := (f["out"] as Vector2) * -1.0
+	for k in range(1, 4):
+		var q := p0 + d * lerpf(float(sp[0]), float(sp[1]), float(k) / 4.0)
+		draw_line(to_screen(q), to_screen(q + inn * 0.25), COL_GARAGE_DOOR.darkened(0.2), 1.0)
+
+
 func _draw_outdoor() -> void:
 	if si != 0:
 		return
@@ -2183,7 +2245,7 @@ func _draw_outdoor() -> void:
 			continue
 		var sp := _out_poly_screen(poly)
 		var kind := str(o["kind"])
-		var base := COL_PERGOLA if kind == "pergola" else (COL_PORCH if kind == "porch" else COL_DECK)
+		var base := COL_PERGOLA if kind == "pergola" else (COL_PORCH if kind == "porch" else (COL_GARAGE if kind == "garage" else COL_DECK))
 		var picked := str(o["id"]) == outside_sel
 		if kind != "pergola":
 			draw_colored_polygon(sp, Color(base.r, base.g, base.b, 0.55))
@@ -2198,6 +2260,8 @@ func _draw_outdoor() -> void:
 		elif kind == "deck" or kind == "porch":
 			for r: Array in HouseOutdoor.rail_runs(doc, fs, o):
 				draw_line(to_screen(r[0]), to_screen(r[1]), COL_RAIL, 3.0)
+		elif kind == "garage":
+			_draw_garage(o, base)
 		for s: Variant in o.get("stairs", []):
 			var sol := HouseOutdoor.stair_solved_fs(doc, fs, str(o["id"]), str((s as Dictionary)["id"]))
 			var sel_s := picked and str((s as Dictionary)["id"]) == outside_sel_stair
@@ -2219,6 +2283,15 @@ func _draw_outdoor() -> void:
 			if outside_sel_stair != "":
 				mark_pk["sid"] = outside_sel_stair
 			_draw_resize_marks(mark_pk, true)
+	if tool == "outside" and outside_sub == "garage" and _out_drag.is_empty() and Rect2(Vector2.ZERO, size).has_point(_mouse):
+		# the garage a click would put down, at the pointer
+		var sz := garage_size()
+		var pl := HouseGarage.place_poly(doc, to_plan(_mouse), sz.x, sz.y)
+		var gp := _out_poly_screen(pl["poly"])
+		draw_colored_polygon(gp, Color(COL_GARAGE.r, COL_GARAGE.g, COL_GARAGE.b, 0.3))
+		var gl := gp.duplicate()
+		gl.append(gp[0])
+		draw_polyline(gl, COL_SEL, 1.5, true)
 	if tool == "outside" and not _out_drag.is_empty() and str(_out_drag["mode"]) == "draw":
 		var r := HouseOutdoor.snap_poly(doc, HouseOutdoor.rect(_out_drag["a"], _out_drag["b"]))
 		var gs := _out_poly_screen(r)

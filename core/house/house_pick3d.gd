@@ -217,6 +217,10 @@ static func _outdoor_boxes(out: Array, doc: Dictionary, spec: Dictionary) -> voi
 			continue
 		var id := str(o["id"])
 		var top := HouseOutdoor.top_y(o, fs)
+		if str(o.get("kind", "")) == "garage":
+			# the whole garage is one pick: its slab up to its wall tops
+			out.append(_prism("outdoor", id, 0, poly, top - DECK_T, HouseGarage.wall_top(o, fs), PRIO_BODY))
+			continue
 		out.append(_prism("outdoor", id, 0, poly, top - DECK_T, top, PRIO_BODY))
 		var kind := str(o.get("kind", "deck"))
 		var post_top := top

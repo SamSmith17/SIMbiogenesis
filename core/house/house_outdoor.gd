@@ -13,7 +13,7 @@ extends RefCounted
 ## An edge i runs poly[i] -> poly[i + 1]; its outward normal is (d.y, -d.x).
 ## A doc with no `outdoor` key is exactly what it was before this file existed.
 
-const KINDS := ["deck", "porch", "pergola"]
+const KINDS := ["deck", "porch", "pergola", "garage"]
 const SHAPES := ["straight", "landing", "l", "u"]
 const RAIL_H := 1.0
 const GUARD_DROP_M := 0.76         ## IRC R312.1.1: 30 in, a guard where the drop is over it
@@ -179,12 +179,16 @@ static func floor_step(spec: Dictionary) -> float:
 static func above_ground(o: Dictionary, fs: float) -> float:
 	if str(o.get("kind", "deck")) == "pergola":
 		return 0.0
+	if str(o.get("kind", "deck")) == "garage":
+		return fs + HouseGarage.floor_y(o, fs)
 	return fs + float(o.get("top_m", 0.0))
 
 
 static func top_y(o: Dictionary, fs: float) -> float:
 	if str(o.get("kind", "deck")) == "pergola":
 		return -fs + float(o.get("h_m", DEFAULT_ROOF_H))
+	if str(o.get("kind", "deck")) == "garage":
+		return HouseGarage.floor_y(o, fs)
 	return float(o.get("top_m", 0.0))
 
 
@@ -213,6 +217,8 @@ static func add(doc: Dictionary, kind: String, poly: PackedVector2Array, opts: D
 	for k: String in opts:
 		o[k] = opts[k]
 	(doc["outdoor"] as Array).append(o)
+	if kind == "garage":
+		HouseGarage.refresh(doc, str(o["id"]))
 	return str(o["id"])
 
 
@@ -230,6 +236,8 @@ static func set_keys(doc: Dictionary, id: String, patch: Dictionary) -> bool:
 			o["poly"] = arr
 		else:
 			o[k] = patch[k]
+	if str(o.get("kind", "")) == "garage":
+		HouseGarage.refresh(doc, id, false)
 	return true
 
 
@@ -241,6 +249,8 @@ static func move(doc: Dictionary, id: String, offset: Vector2) -> bool:
 	for i in poly.size():
 		poly[i] += offset
 	o["poly"] = _pairs(poly)
+	if str(o.get("kind", "")) == "garage":
+		HouseGarage.refresh(doc, id, false)
 	return true
 
 
@@ -249,6 +259,8 @@ static func move_vertex(doc: Dictionary, id: String, vi: int, to: Vector2) -> bo
 	var o := find(doc, id)
 	if o.is_empty():
 		return false
+	if str(o.get("kind", "")) == "garage":
+		return HouseGarage.move_corner(doc, id, vi, to)
 	var poly := poly_of(o)
 	if vi < 0 or vi >= poly.size():
 		return false
@@ -278,6 +290,8 @@ static func move_edge(doc: Dictionary, id: String, ei: int, across: float) -> bo
 		return false
 	o["poly"] = _pairs(poly)
 	refit_stairs(o)
+	if str(o.get("kind", "")) == "garage":
+		HouseGarage.refresh(doc, id, false)
 	return true
 
 
@@ -285,6 +299,8 @@ static func remove(doc: Dictionary, id: String) -> bool:
 	var arr := list(doc)
 	for i in arr.size():
 		if str((arr[i] as Dictionary).get("id", "")) == id:
+			if str((arr[i] as Dictionary).get("kind", "")) == "garage":
+				HouseGarage.drop_link(doc, id)
 			arr.remove_at(i)
 			if arr.is_empty():
 				doc.erase("outdoor")
@@ -297,7 +313,7 @@ static func remove(doc: Dictionary, id: String) -> bool:
 static func add_stair(doc: Dictionary, id: String, edge: int, at: float = -1.0, w: float = STAIR_W,
 		shape: String = "straight") -> String:
 	var o := find(doc, id)
-	if o.is_empty() or str(o["kind"]) == "pergola":
+	if o.is_empty() or str(o["kind"]) == "pergola" or str(o["kind"]) == "garage":
 		return ""
 	var f := edge_frame(o, edge)
 	if f.is_empty() or touches_house(doc, o, edge):
@@ -525,7 +541,7 @@ static func default_rails(doc: Dictionary, spec: Dictionary, id: String) -> Arra
 
 static func _default_rails(doc: Dictionary, fs: float, o: Dictionary) -> Array:
 	var out: Array = []
-	var need := not o.is_empty() and str(o.get("kind", "deck")) != "pergola" \
+	var need := not o.is_empty() and str(o.get("kind", "deck")) != "pergola" and str(o.get("kind", "deck")) != "garage" \
 		and above_ground(o, fs) >= GUARD_DROP_M - 1e-6
 	for i in edge_count(o):
 		out.append(need and not touches_house(doc, o, i))
@@ -534,7 +550,7 @@ static func _default_rails(doc: Dictionary, fs: float, o: Dictionary) -> Array:
 
 ## The rails of an object as drawn: its own list, else the rule.
 static func rails_of(doc: Dictionary, fs: float, o: Dictionary) -> Array:
-	if str(o.get("kind", "deck")) == "pergola":
+	if str(o.get("kind", "deck")) == "pergola" or str(o.get("kind", "deck")) == "garage":
 		return []
 	var own: Variant = o.get("rails", [])
 	if own is Array and (own as Array).size() == edge_count(o) and not (own as Array).is_empty():
@@ -652,7 +668,7 @@ static func rafters(o: Dictionary) -> Array:
 ## carried by it) and one at each stair-free corner.
 static func posts(doc: Dictionary, o: Dictionary) -> Array:
 	var out: Array = []
-	if not bool(o.get("posts", true)):
+	if not bool(o.get("posts", true)) or str(o.get("kind", "")) == "garage":
 		return out
 	var fp := HouseDoc.footprint(doc)
 	var poly := poly_of(o)
@@ -732,6 +748,8 @@ static func check(doc: Dictionary, spec: Dictionary) -> Array:
 				over += absf(HouseGeo.area(r))
 			if over > 0.1:
 				out.append({"level": "error", "text": "%s is inside the house: move it out against a wall." % label, "id": id})
+		if kind == "garage":
+			continue
 		if kind != "pergola":
 			var rails := rails_of(doc, fs, o)
 			var dropped := above_ground(o, fs) >= GUARD_DROP_M - 1e-6
@@ -777,6 +795,7 @@ static func check(doc: Dictionary, spec: Dictionary) -> Array:
 			if float(o.get("h_m", DEFAULT_ROOF_H)) < MIN_CLEAR_M:
 				out.append({"level": "warn", "text": "%s stands only %s high: under %s you bump your head." % [
 					label, HousePlanEdit.format_length(float(o.get("h_m", 0.0))), HousePlanEdit.format_length(MIN_CLEAR_M)], "id": id})
+	out.append_array(HouseGarage.checks(doc, spec))
 	return out
 
 

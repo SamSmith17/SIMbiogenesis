@@ -67,6 +67,8 @@ static func emit(m: HouseMesh, doc: Dictionary, fs: float) -> void:
 		match str(o["kind"]):
 			"pergola":
 				_pergola(m, doc, o, fs)
+			"garage":
+				HouseGarageBuilder.emit(m, doc, o, fs)
 			_:
 				_floor(m, doc, o, fs)
 				if str(o["kind"]) == "porch" and bool(o.get("roof", true)):
@@ -500,6 +502,9 @@ static func collision(m: HouseMesh, doc: Dictionary, fs: float) -> void:
 			var top := -fs + float(o.get("h_m", HouseOutdoor.DEFAULT_ROOF_H))
 			for q: Vector2 in HouseOutdoor.posts(doc, o):
 				m.box("col", Vector3(q.x, (top - fs) * 0.5, q.y), Vector3(POST_W, top + fs, POST_W), WOOD)
+			continue
+		if kind == "garage":
+			HouseGarageBuilder.collision(m, doc, o, fs)
 			continue
 		var top := float(o.get("top_m", 0.0))
 		HouseInteriorBuilder.slab(m, poly, [], top - 0.2, top)

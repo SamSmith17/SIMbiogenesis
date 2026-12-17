@@ -170,6 +170,8 @@ static func _outdoor_handles(doc: Dictionary, spec: Dictionary, id: String) -> A
 		out.append(_h("outdoor", id, 0, "e%d" % i, _v3(mid, top), _dir3(f["out"]), "out_edge", i))
 	var bb := HouseGeo.bounds(poly)
 	var is_perg := str(o.get("kind", "deck")) == "pergola"
+	if str(o.get("kind", "")) == "garage":
+		return out         # a garage has no height handle: its walls are set in the inspector
 	out.append(_h("outdoor", id, 0, "top", _v3(bb.get_center(), top + (0.0 if is_perg else 0.0)), Vector3.UP,
 		"out_h" if is_perg else "out_top"))
 	return out

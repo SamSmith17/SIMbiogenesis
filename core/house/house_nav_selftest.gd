@@ -8,7 +8,7 @@ extends SceneTree
 ## Run (after --import):
 ##   Godot --headless --path . --script core/house/house_nav_selftest.gd
 
-const EXPECTED_CHECKS := 99
+const EXPECTED_CHECKS := 104
 
 var _pass := 0
 var _fail := 0
@@ -22,6 +22,7 @@ func _initialize() -> void:
 		_test_house(shape)
 	_test_no_house()
 	_test_floor_gone()
+	_test_garage_nav()
 	var total := _pass + _fail
 	if total != EXPECTED_CHECKS:
 		_fail += 1
@@ -318,3 +319,26 @@ func _test_floor_gone() -> void:
 	c.drop_floor_levels()
 	_ok(c._walk_h.is_empty() and c._leg_h.is_empty(), "a dropped floor puts the crowd on the ground")
 	_ok(c._dirty.has(3) and c._dirty.has(4), "...and redraws them")
+
+
+## A garage is a walled room: its door is a gap in its wall only while it is open.
+func _test_garage_nav() -> void:
+	var doc := _house("straight")
+	var plain := HouseNav.entries(doc, _xf)
+	var gid := HouseGarage.add_at(doc, Vector2(0.0, 5.0), 20.0 * HouseGarage.FT, 22.0 * HouseGarage.FT)
+	_ok(gid != "", "a garage can be added to the nav house")
+	var shut := HouseNav.entries(doc, _xf)
+	_ok(shut.size() == plain.size() + 2, "a garage adds its floor and its walls to the nav (%d vs %d)" % [shut.size(), plain.size()])
+	var g0 := _gaps_in(plain)
+	_ok(_gaps_in(shut) == g0 + 1, "a shut garage door is a wall: only the shared person door is a new gap")
+	_ok(_gaps_in(HouseNav.entries(doc, _xf, {gid: true})) == g0 + 2, "an open one leaves exactly one more gap")
+	_ok(HouseNav.entries(_house("straight"), _xf).size() == plain.size(), "a house with no garage has the same nav entries as before")
+
+
+func _gaps_in(entries: Array) -> int:
+	var n := 0
+	for e: Dictionary in entries:
+		if e.has("walls"):
+			for w: Dictionary in e["walls"]:
+				n += (w["gaps"] as Array).size()
+	return n

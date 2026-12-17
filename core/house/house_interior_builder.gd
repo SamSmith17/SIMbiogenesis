@@ -969,3 +969,6 @@ static func attach(root: Node3D, spec: Dictionary) -> void:
 		cm.mesh = col
 		cm.visible = false
 		root.add_child(cm)
+	# the garage doors move, so they are nodes of their own, not part of the cached meshes
+	if spec.get("plan") is Dictionary and HouseOutdoor.has_any(spec["plan"] as Dictionary):
+		GarageDoors.attach(root, spec)

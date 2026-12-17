@@ -2291,7 +2291,7 @@ func _collect_nav_obstacles(main: Node, registry: SpaceRegistry,
 		out.append_array(loader.call("earthworks_nav_entries"))
 	# Edited houses: walls and doorways per storey, stairs, upper floors.
 	for h: Dictionary in _houses:
-		out.append_array(HouseNav.entries(h["doc"], h["xf"]))
+		out.append_array(HouseNav.entries(h["doc"], h["xf"], HouseGarage.open_for(str(h.get("id", "")))))
 	return out
 
 
@@ -2976,6 +2976,8 @@ func _refresh_houses(main: Node) -> void:
 		revs.append(h["rev"])
 		if int(h["osm_idx"]) >= 0:
 			_house_osm_idxs[int(h["osm_idx"])] = true
+	if HouseGarage.open_rev > 0:
+		revs.append(HouseGarage.open_rev)          # a garage door opening or shutting re-bakes the nav
 	_houses = list
 	var was_rev := _house_rev
 	_house_rev = 0 if list.is_empty() else absi(hash(revs)) % 1000003 + 1

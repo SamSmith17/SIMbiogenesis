@@ -219,7 +219,7 @@ static func stair_blocks(doc: Dictionary, xf: Transform3D) -> Array:
 ## The grid obstacles for one placed house (see NpcNavGrid: the entries with a
 ## "walls" list or a "layer" stamp one layer; layers above 0 are stamped after
 ## the upper surfaces are known).
-static func entries(doc: Dictionary, xf: Transform3D) -> Array:
+static func entries(doc: Dictionary, xf: Transform3D, garage_open: Dictionary = {}) -> Array:
 	var out: Array = []
 	for si in layers_of(doc):
 		var fp := HouseDoc.storey_footprint(doc, si)
@@ -234,6 +234,33 @@ static func entries(doc: Dictionary, xf: Transform3D) -> Array:
 	for b: Dictionary in stair_blocks(doc, xf):
 		out.append({"layer": int(b["layer"]), "poly": b["poly"],
 			"flags": NpcNavGrid.F_BLOCKED | NpcNavGrid.F_STRUCTURE})
+	if HouseGarage.has_any(doc):
+		out.append_array(garage_entries(doc, xf, garage_open))
+	return out
+
+
+## Each garage as a room: its floor, its walls, and the door in the door wall only
+## while that door is open (`open` = {garage id: true}); shut, it is a wall.
+static func garage_entries(doc: Dictionary, xf: Transform3D, open: Dictionary = {}) -> Array:
+	var out: Array = []
+	for o: Dictionary in HouseGarage.garages(doc):
+		var inner := HouseGarage.inner_poly(doc, o)
+		if inner.size() < 3:
+			continue
+		out.append({"poly": world_poly(xf, inner), "flags": NpcNavGrid.F_STRUCTURE,
+			"interior_flags": NpcNavGrid.F_INTERIOR | NpcNavGrid.F_STRUCTURE})
+		var ws: Array = []
+		for w: Dictionary in HouseGarage.walls(doc, o):
+			var a: Vector2 = w["a"]
+			var d: Vector2 = w["d"]
+			var gaps: Array = []
+			var dr: Array = w["door"]
+			if not dr.is_empty() and bool(open.get(str(o["id"]), false)):
+				gaps.append([world_xz(xf, a + d * float(dr[0])), world_xz(xf, a + d * float(dr[1]))])
+			ws.append({"a": world_xz(xf, a), "b": world_xz(xf, w["b"]),
+				"band": maxf(WALL_BAND_M, HouseGarage.WALL_T * 0.5 + 0.1), "gaps": gaps})
+		out.append({"layer": 0, "walls": ws,
+			"flags": NpcNavGrid.F_BLOCKED | NpcNavGrid.F_WALL | NpcNavGrid.F_STRUCTURE})
 	return out
 
 

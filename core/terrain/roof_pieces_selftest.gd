@@ -5,7 +5,7 @@ extends SceneTree
 
 const GRID_RES := 8
 const EXTENT_M := 100.0
-const EXPECTED_CHECKS := 74
+const EXPECTED_CHECKS := 77
 
 var _failures := 0
 var _checks := 0
@@ -20,6 +20,7 @@ func _initialize() -> void:
 	_test_build()
 	_test_more()
 	_test_trim()
+	_test_garage_join()
 	if _checks != EXPECTED_CHECKS:
 		_check("check count is %d (got %d)" % [EXPECTED_CHECKS, _checks], false)
 	if _failures == 0:
@@ -508,3 +509,20 @@ func _test_trim() -> void:
 	for mi: MeshInstance3D in [with_t, without, p1, p2]:
 		mi.free()
 
+
+
+## A garage's gable runs into the house roof: its piece ends in a join, and a valley forms.
+func _test_garage_join() -> void:
+	var main := RoofPieces.from_frame(_rect(5.0, 4.0), _roof("gabled", 30.0), 3.0, 5.5)
+	var g := {"id": "go_t", "a": [0.0, 2.0], "b": [0.0, 10.4], "w": [3.0, 3.0], "pitch": [18.0, 18.0],
+		"ends": ["join", "gable"], "clip": [0.35, 0.35], "eave_m": 0.3, "kind": "porch", "auto": true,
+		"storey": 0, "base_y": 2.58, "outdoor_id": "o1", "garage": true}
+	var ps := RoofPieces.normalize(main + [g])
+	var m := RoofPieces.model(ps, {-1: 3.0}, 0.0)
+	var kinds := {}
+	for sg: Dictionary in RoofPieces.crease_segments(m):
+		kinds[str(sg["kind"])] = true
+	_check("a garage gable joined to the house roof makes a valley", kinds.has("valley"), str(kinds.keys()))
+	var eave := RoofPieces.height_at(m, Vector2(2.5, 10.2))
+	_check("its eave stands under the house's", eave < 3.0 and eave > 2.0, "%.2f" % eave)
+	_check("normalize keeps the garage's own keys", str(ps[ps.size() - 1].get("outdoor_id", "")) == "o1")

@@ -90,6 +90,8 @@ static func apply_plan(spec: Dictionary, doc: Dictionary) -> Dictionary:
 			out["height_m"] = top + RoofPieces.max_rise(kept)
 	# A porch's roof is derived from the plan's porch objects (never kept in the doc).
 	var porch := HouseOutdoor.porch_pieces(doc, top)
+	if HouseGarage.has_any(doc):
+		porch.append_array(HouseGarage.pieces(doc, top, float(roof.get("angle_deg", 28.0)), HouseInteriorBuilder.floor_step_m(out)))
 	if not porch.is_empty():
 		var mains: Array = []
 		for pc: Variant in out.get("roof_pieces", []):

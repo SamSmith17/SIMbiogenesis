@@ -2039,6 +2039,7 @@ const OUTSIDE_SUBS := [
 	["out_sub_deck", "Deck", "deck", "Drag out a deck (it sticks to the wall)"],
 	["out_sub_porch", "Porch", "porch", "Drag out a porch with a roof"],
 	["out_sub_pergola", "Pergola", "pergola", "Drag out a pergola in the yard"],
+	["out_sub_garage", "Garage", "garage", "Click to put a garage down: against a wall it joins the house, else it stands beside it"],
 	["out_sub_stair", "Stair", "stair", "Click an edge to put a stair on it"],
 	["out_sub_rail", "Rail", "rail", "Click an edge to rail it or leave it open"]]
 const BOARDS := [["wood", "Wood"], ["grey", "Weathered grey"], ["dark", "Dark stain"], ["paint", "Painted"]]
@@ -2060,9 +2061,48 @@ func _outside_tool_rows() -> void:
 		var sub := str(row[2])
 		b.pressed.connect(func() -> void:
 			_canvas.set_outside_sub(sub)
+			var gr := _opts_box.get_node_or_null("garage_rows") as Control
+			if gr != null:
+				gr.visible = sub == "garage"
 			_say(_canvas.tool_hint()), CONNECT_DEFERRED)
 		_opts_box.add_child(b)
+	_garage_tool_rows()
 	_hint("Drag out a deck, porch or pergola; a deck against the house stands level with the floor. Esc goes back to editing.")
+
+
+## What the next garage starts as: a size (single, double or typed), its door and its roof.
+func _garage_tool_rows() -> void:
+	var box := VBoxContainer.new()
+	box.name = "garage_rows"
+	box.visible = _canvas.outside_sub == "garage"
+	var oo: Dictionary = _canvas.outside_opts
+	var presets: Array = []
+	for k: String in HouseGarage.PRESET_ORDER:
+		presets.append([k, str(HouseGarage.PRESETS[k]["label"])])
+	presets.append(["typed", "Typed size"])
+	var pr := FormRow.option("Garage size", presets, func(v: Variant) -> void:
+		_set_opt(oo, {"garage_preset": str(v)}), "A click puts this size down. Drag instead to draw any rectangle.", "garage_preset")
+	FormRow.select_meta(pr.control as OptionButton, str(oo.get("garage_preset", "double")))
+	box.add_child(pr)
+	var sz: Vector2 = _canvas.garage_size()
+	box.add_child(_len_edit("garage_w", "Typed width", sz.x, func(v: float) -> void:
+		_set_opt(oo, {"garage_w": clampf(v, HouseGarage.MIN_W, HouseGarage.MAX_SIDE), "garage_preset": "typed"}),
+		"Used by the Typed size"))
+	box.add_child(_len_edit("garage_d", "Typed depth", sz.y, func(v: float) -> void:
+		_set_opt(oo, {"garage_d": clampf(v, HouseGarage.MIN_D, HouseGarage.MAX_SIDE), "garage_preset": "typed"}),
+		"Front to back"))
+	var styles: Array = []
+	for st: String in HouseGarage.STYLES:
+		styles.append([st, str(HouseGarage.STYLE_LABELS[st])])
+	var ds := FormRow.option("Door", styles, func(v: Variant) -> void:
+		_set_opt(oo, {"door_style": str(v)}), "", "garage_door_style")
+	FormRow.select_meta(ds.control as OptionButton, str(oo.get("door_style", "sectional")))
+	box.add_child(ds)
+	var rf := FormRow.option("Roof", [["gable", "Gable"], ["lean_to", "Lean-to"]], func(v: Variant) -> void:
+		_set_opt(oo, {"roof": str(v)}), "A garage against the house joins its roof to the house's", "garage_roof")
+	FormRow.select_meta(rf.control as OptionButton, str(oo.get("roof", "gable")))
+	box.add_child(rf)
+	_opts_box.add_child(box)
 
 
 func _outdoor_sel() -> Dictionary:
@@ -2083,6 +2123,9 @@ func _insp_outside() -> void:
 	var id := str(o["id"])
 	var kind := str(o["kind"])
 	var fs := HouseOutdoor.floor_step(_spec)
+	if kind == "garage":
+		_insp_garage(o)
+		return
 	_insp_box.add_child(KVRow.make("Kind", kind.capitalize()))
 	var bb := HouseGeo.bounds(HouseOutdoor.poly_of(o))
 	_insp_box.add_child(KVRow.make("Size", "%s x %s" % [HousePlanEdit.format_length(bb.size.x), HousePlanEdit.format_length(bb.size.y)]))
@@ -2186,6 +2229,87 @@ func _insp_outside() -> void:
 	UiIcons.apply(dl, "trash-2", "Take it away (Delete)")
 	dl.pressed.connect(func() -> void: _canvas.outside_delete_selected(), CONNECT_DEFERRED)
 	_insp_box.add_child(dl)
+
+
+## A garage: its size, door, roof and walls, and whether it stands on the house.
+func _insp_garage(o: Dictionary) -> void:
+	var id := str(o["id"])
+	var fr := HouseGarage.frame(o)
+	_insp_box.add_child(KVRow.make("Kind", "Garage, " + ("attached" if bool(o.get("attached", false)) else "detached")))
+	if not fr.is_empty():
+		_insp_box.add_child(KVRow.make("Size", "%s x %s" % [HousePlanEdit.format_length(float(fr["w"])), HousePlanEdit.format_length(float(fr["depth"]))]))
+	var cs := HouseGarage.clear_size(_doc, o)
+	_insp_box.add_child(KVRow.make("Clear inside", "%s x %s%s" % [HousePlanEdit.format_length(cs.x), HousePlanEdit.format_length(cs.y),
+		"  (a car fits)" if HouseGarage.car_fits(_doc, o) else "  (too small for a car)"]))
+	var styles: Array = []
+	for st: String in HouseGarage.STYLES:
+		styles.append([st, str(HouseGarage.STYLE_LABELS[st])])
+	var ds := FormRow.option("Door", styles, func(v: Variant) -> void:
+		_outdoor_edit("", func() -> void: HouseGarage.set_door(_doc, id, {"style": str(v)})), "How the door moves in the 3D view (the plan draws it with no swing)", "garage_door_style")
+	FormRow.select_meta(ds.control as OptionButton, str(o.get("door_style", "sectional")))
+	_insp_box.add_child(ds)
+	var widths: Array = []
+	for w: float in HouseGarage.DOOR_WIDTHS:
+		widths.append([snappedf(w, 0.0001), "%d ft" % roundi(w / HouseGarage.FT)])
+	var dw := FormRow.option("Door width", widths, func(v: Variant) -> void:
+		_outdoor_edit("", func() -> void: HouseGarage.set_door(_doc, id, {"w": float(v)})), "Standard garage door widths: 8, 9, 16 and 18 ft", "garage_door_w")
+	_select_near(dw.control as OptionButton, float(o.get("door_w", 2.4)))
+	_insp_box.add_child(dw)
+	var heights: Array = []
+	for h: float in HouseGarage.DOOR_HEIGHTS:
+		heights.append([snappedf(h, 0.0001), "%d ft" % roundi(h / HouseGarage.FT)])
+	var dh := FormRow.option("Door height", heights, func(v: Variant) -> void:
+		_outdoor_edit("", func() -> void: HouseGarage.set_door(_doc, id, {"h": float(v)})), "7 ft or 8 ft", "garage_door_h")
+	_select_near(dh.control as OptionButton, float(o.get("door_h", 2.13)))
+	_insp_box.add_child(dh)
+	_insp_box.add_child(_len_edit("garage_door_at", "Door position", HouseGarage.door_at_m(o, float(fr.get("w", 6.0))) if not fr.is_empty() else 0.0,
+		func(v: float) -> void:
+			_outdoor_edit("", func() -> void: HouseGarage.set_door(_doc, id, {"at": v})),
+		"Where the middle of the door is along its wall"))
+	_insp_box.add_child(_len_edit("garage_wall_h", "Wall height", float(o.get("wall_h", HouseGarage.DEFAULT_WALL_H)), func(v: float) -> void:
+		_outdoor_edit("", func() -> void: HouseOutdoor.set_keys(_doc, id, {"wall_h": clampf(v, 2.2, 4.0)}))))
+	var rf := FormRow.option("Roof", [["gable", "Gable"], ["lean_to", "Lean-to"]], func(v: Variant) -> void:
+		_outdoor_edit("", func() -> void: HouseOutdoor.set_keys(_doc, id, {"roof": str(v),
+			"pitch_deg": HouseGarage.PITCH_GABLE if str(v) == "gable" else HouseGarage.PITCH_LEAN})), "An attached garage's roof joins the house roof", "garage_roof")
+	FormRow.select_meta(rf.control as OptionButton, str(o.get("roof", "gable")))
+	_insp_box.add_child(rf)
+	_insp_box.add_child(_num_edit("garage_pitch", "Roof pitch", float(o.get("pitch_deg", HouseGarage.PITCH_GABLE)), func(v: float) -> void:
+		_outdoor_edit("", func() -> void: HouseOutdoor.set_keys(_doc, id, {"pitch_deg": clampf(v, 5.0, 45.0)})), "How steeply the garage roof falls"))
+	var turn := Button.new()
+	turn.name = "garage_turn_door"
+	turn.text = "Door on another side"
+	UITheme.style_button(turn)
+	UiIcons.apply(turn, "rotate-cw", "Turn the garage so its door faces the next free side")
+	turn.pressed.connect(func() -> void:
+		_outdoor_edit("", func() -> void: HouseGarage.next_door_edge(_doc, id)), CONNECT_DEFERRED)
+	_insp_box.add_child(turn)
+	if bool(o.get("attached", false)):
+		_hint_insp("The shared wall has a person door to the house. The garage floor is one step under the house floor.")
+	else:
+		_hint_insp("A detached garage is part of this house: it moves, packs and goes with it. Interact on its door in the world to open it.")
+	var dl := Button.new()
+	dl.name = "out_delete"
+	dl.text = "Delete garage"
+	UITheme.style_button(dl)
+	UiIcons.apply(dl, "trash-2", "Take it away (Delete)")
+	dl.pressed.connect(func() -> void: _canvas.outside_delete_selected(), CONNECT_DEFERRED)
+	_insp_box.add_child(dl)
+
+
+static func _set_opt(d: Dictionary, patch: Dictionary) -> void:
+	for k: String in patch:
+		d[k] = patch[k]
+
+
+static func _select_near(o: OptionButton, v: float) -> void:
+	var best := 0
+	var bd := INF
+	for i in o.item_count:
+		var d := absf(float(o.get_item_metadata(i)) - v)
+		if d < bd:
+			bd = d
+			best = i
+	o.select(best)
 
 
 ## An older house keeps its porch and steps as wall features: on opening they

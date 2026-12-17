@@ -4,7 +4,7 @@ extends SceneTree
 ## porches and pergolas as plan objects. Run (after --import):
 ##   Godot --headless --path . --script core/house/house_outdoor_selftest.gd
 
-const EXPECTED_CHECKS := 139
+const EXPECTED_CHECKS := 177
 
 ## Pins of a plan with NO outdoor objects (taken before this phase): the
 ## storey meshes' vertex hashes and the collision mesh [hash, triangles], per
@@ -33,6 +33,7 @@ func _initialize() -> void:
 	_test_migrate()
 	_test_migrated_door_reachable()
 	_test_pins()
+	_test_garage()
 	var total := _pass + _fail
 	if total != EXPECTED_CHECKS:
 		_fail += 1
@@ -713,3 +714,110 @@ func _test_migrated_door_reachable() -> void:
 	_near(_ground_y(tris, 2.45, 4.9, 2.0), 0.0, 0.01, "the porch floor reaches the door sill")
 	# without the stair the rails keep a body off the deck from the side
 	_ok(_seg(tris, Vector3(2.0, 0.5, 6.5), Vector3(2.0, 0.5, 5.0)) >= 0.0, "the porch rail stops a body climbing over it")
+
+
+# --- garages (F-057 phase 11) --------------------------------------------------------
+
+func _test_garage() -> void:
+	var fs := 0.35
+	var doc := _house("straight", 1)
+	var before := HouseInteriorBuilder.build_all(doc, fs)
+	# an attached double garage drawn against the south wall
+	var dw := HouseGarage.PRESETS["double"]
+	var gid := HouseGarage.add_at(doc, Vector2(0.0, 5.0), float(dw["w"]), float(dw["d"]))
+	var g := HouseOutdoor.find(doc, gid)
+	_ok(gid != "" and bool(g.get("attached", false)), "a double garage drawn against the wall is attached")
+	var fr := HouseGarage.frame(g)
+	_near((fr["out"] as Vector2).y, 1.0, 0.001, "its door edge faces away from the house")
+	_ok(HouseOutdoor.touches_house(doc, g, 2), "its back edge is the house wall")
+	_near(float(fr["w"]), 20.0 * HouseGarage.FT, 0.01, "a double garage is 20 ft wide")
+	_near(float(fr["depth"]), 22.0 * HouseGarage.FT, 0.01, "and 22 ft deep")
+	_near(float(g["door_w"]), 16.0 * HouseGarage.FT, 0.001, "its door is 16 ft wide")
+	_near(float(g["door_h"]), 7.0 * HouseGarage.FT, 0.001, "and 7 ft high")
+	var plan := HouseDoc.storey(doc, 0)
+	var link := str(g.get("link", ""))
+	_ok(link != "" and (plan["openings"] as Dictionary).has(link), "the shared wall got a person door")
+	if link != "":
+		var op: Dictionary = plan["openings"][link]
+		_ok(str(op["type"]) == "door" and absf(float(op["w"]) - HouseGarage.LINK_W) < 0.01, "a 0.9 m door")
+	_near(HouseGarage.floor_y(g, fs), -HouseGarage.STEP_M, 0.001, "the slab is one step under the house floor")
+	_near(HouseGarage.floor_y(g, 0.1), -0.1, 0.001, "never lower than the ground")
+	# standard door sizes
+	for want: float in [8.0, 9.0, 16.0, 18.0]:
+		_near(HouseGarage.snap_door_w(want * HouseGarage.FT + 0.04, 7.0), want * HouseGarage.FT, 0.001, "the %d ft door width is a standard one" % int(want))
+	_near(HouseGarage.snap_door_h(2.3, 2.75), 8.0 * HouseGarage.FT, 0.001, "a door height snaps to 8 ft")
+	HouseGarage.set_door(doc, gid, {"w": 2.5, "h": 2.4, "style": "carriage"})
+	g = HouseOutdoor.find(doc, gid)
+	_near(float(g["door_w"]), 8.0 * HouseGarage.FT, 0.001, "a typed door width snaps to a standard one")
+	_ok(str(g["door_style"]) == "carriage" and absf(float(g["door_h"]) - 8.0 * HouseGarage.FT) < 0.001, "and the style and 8 ft height are kept")
+	HouseGarage.set_door(doc, gid, {"w": 16.0 * HouseGarage.FT, "style": "sectional", "h": 7.0 * HouseGarage.FT})
+	g = HouseOutdoor.find(doc, gid)
+	# a car fits
+	_ok(HouseGarage.car_fits(doc, g), "a car fits a double garage")
+	var sgid := HouseGarage.add_at(doc, Vector2(9.0, 9.0), 12.0 * HouseGarage.FT, 20.0 * HouseGarage.FT, {}, false)
+	var sg := HouseOutdoor.find(doc, sgid)
+	_ok(sgid != "" and not bool(sg.get("attached", false)) and str(sg.get("link", "")) == "", "a detached single garage has no shared door")
+	_ok(HouseGarage.car_fits(doc, sg), "a car fits a 12 x 20 ft garage")
+	_ok(not HouseGarage.car_fits(doc, sg, Vector3(2.3, 5.8, 1.9)), "a long van does not")
+	# its rooms are typed garage, no NPC role
+	var rooms := HouseGarage.rooms(doc)
+	_ok(rooms.size() == 2 and str(rooms[0]["type"]) == "garage" and not HouseRooms.wants_prop("garage"), "garages are rooms typed garage with no auto-furniture")
+	var in_list := false
+	for r: Dictionary in HouseRooms.rooms(doc):
+		in_list = in_list or str(r["type"]) == "garage"
+	_ok(in_list, "HouseRooms lists them")
+	# the roof: a piece joined to the house roof, with a valley where they meet
+	var top := HouseDoc.wall_top_m(doc)
+	var pcs := HouseGarage.pieces(doc, top, 28.0, fs)
+	_ok(pcs.size() == 1 and str(pcs[0]["kind"]) == "porch" and (pcs[0]["ends"] as Array).has("join"), "the attached garage gives one joined roof piece")
+	var spec := HouseSync.apply_plan(BuildingPresets.cottage(), doc)
+	var rp: Array = spec.get("roof_pieces", [])
+	var has_garage_piece := false
+	for pc: Dictionary in rp:
+		has_garage_piece = has_garage_piece or str(pc.get("id", "")).begins_with("go_")
+	_ok(has_garage_piece, "apply_plan gives the house its roof and the garage's")
+	var model := RoofPieces.model(rp, HouseRoofEdit.eaves_for(doc), 0.0)
+	var kinds := {}
+	for sgm: Dictionary in RoofPieces.crease_segments(model):
+		kinds[str(sgm["kind"])] = true
+	_ok(kinds.has("valley"), "the garage roof meets the house roof in a valley (%s)" % str(kinds.keys()))
+	# meshes: wound clockwise, the doorway open in the collision
+	var all := HouseInteriorBuilder.build_all(doc, fs)
+	var om: HouseMesh = all["outdoor"]
+	_ok(om.vertex_count("wood") > 0 and om.winding_ok("wood") and om.winding_ok("trim"), "the garages are wound clockwise from their normals")
+	var cm: HouseMesh = all["collision"]
+	var tris := cm.triangles("col")
+	var gx := (fr["p0"] as Vector2).x - (float(fr["w"]) * 0.5)
+	# the door edge is at z = 4 + depth; walk in through the doorway at the door's middle
+	var dz := 4.0 + float(fr["depth"])
+	var mid_x := ((fr["p0"] as Vector2).x + (fr["p1"] as Vector2).x) * 0.5
+	_ok(_seg(tris, Vector3(mid_x, -0.1, dz + 1.0), Vector3(mid_x, -0.1, dz - 1.0)) < 0.0, "the doorway is open: a body walks straight in")
+	_ok(_seg(tris, Vector3(mid_x + float(g["door_w"]) * 0.5 + 0.4, 0.5, dz + 1.0), Vector3(mid_x + float(g["door_w"]) * 0.5 + 0.4, 0.5, dz - 1.0)) >= 0.0, "the wall beside it is solid")
+	_ok(gx == gx and _ground_y(tris, mid_x, 6.0, 1.0) > -0.3, "the garage floor is solid, one step under the house floor")
+	# detached: moves, saves and deletes with the record
+	var spec_a := HouseSync.apply_plan(BuildingPresets.cottage(), doc)
+	var doc2: Dictionary = (spec_a["plan"] as Dictionary).duplicate(true)
+	_ok(HouseGarage.garages(doc2).size() == 2, "both garages are part of the saved plan")
+	var sg0 := HouseOutdoor.find(doc2, sgid)
+	var c0 := HouseOutdoor.poly_of(sg0)[0]
+	HouseOutdoor.move(doc2, sgid, Vector2(1.5, -0.5))
+	_near(HouseOutdoor.poly_of(HouseOutdoor.find(doc2, sgid))[0].x - c0.x, 1.5, 0.001, "a detached garage moves with its record")
+	_ok(str(HouseOutdoor.find(doc2, sgid).get("link", "")) == "", "and stays detached")
+	# removing the attached one takes its person door out too
+	var n_open := (plan["openings"] as Dictionary).size()
+	HouseOutdoor.remove(doc, gid)
+	_ok((plan["openings"] as Dictionary).size() == n_open - 1, "deleting an attached garage takes the shared door out")
+	HouseOutdoor.remove(doc, sgid)
+	var after := HouseInteriorBuilder.build_all(doc, fs)
+	var same := true
+	for i in (before["storeys"] as Array).size():
+		same = same and (before["storeys"][i] as HouseMesh).vertex_hash() == (after["storeys"][i] as HouseMesh).vertex_hash()
+	_ok(same and (before["collision"] as HouseMesh).vertex_hash() == (after["collision"] as HouseMesh).vertex_hash(), "a house with the garages deleted builds exactly as before")
+	# lean-to roof
+	var d3 := _house("straight", 1)
+	var lid := HouseGarage.add_at(d3, Vector2(0.0, 5.0), 12.0 * HouseGarage.FT, 20.0 * HouseGarage.FT, {"roof": "lean_to"})
+	var lp := HouseGarage.pieces(d3, HouseDoc.wall_top_m(d3), 28.0, fs)
+	_ok(lid != "" and lp.size() == 1 and str(lp[0].get("shape", "")) == "skillion", "a lean-to garage roof is one sloped piece")
+	var lm := HouseMesh.new()
+	HouseOutdoorBuilder.emit(lm, d3, fs)
+	_ok(lm.winding_ok("wood") and lm.winding_ok("trim"), "the lean-to garage is wound clockwise")

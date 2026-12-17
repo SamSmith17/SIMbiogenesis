@@ -8,7 +8,7 @@ extends SceneTree
 ## Run:
 ##   Godot --headless --path . --script core/house/house_doc_selftest.gd
 
-const EXPECTED_CHECKS := 122
+const EXPECTED_CHECKS := 129
 
 var _pass := 0
 var _fail := 0
@@ -30,6 +30,7 @@ func _initialize() -> void:
 	_test_sync()
 	_test_styles()
 	_test_roof_pieces()
+	_test_garage_doc()
 	var total := _pass + _fail
 	if total != EXPECTED_CHECKS:
 		_fail += 1
@@ -510,3 +511,23 @@ func _test_roof_pieces() -> void:
 		"a piece standing off the house is dropped")
 	_near(float(out["height_m"]), float(out["wall_top_m"]) + 3.0 * tan(deg_to_rad(30.0)), 0.02,
 		"the height is the wall top plus the highest ridge")
+
+
+## A garage is part of the saved plan: it survives normalize and JSON, with its door.
+func _test_garage_doc() -> void:
+	var doc := _house(1)
+	var bb := HouseGeo.bounds(HouseDoc.footprint(doc))
+	var gid := HouseGarage.add_at(doc, Vector2(bb.get_center().x, bb.end.y + 2.0), 20.0 * HouseGarage.FT, 22.0 * HouseGarage.FT)
+	_ok(gid != "", "a garage is added to a plan")
+	var back: Variant = JSON.parse_string(JSON.stringify(doc))
+	_ok(back is Dictionary, "the plan with a garage is JSON")
+	var d2 := HouseDoc.normalize(back as Dictionary)
+	var g2 := HouseOutdoor.find(d2, gid)
+	_ok(not g2.is_empty() and str(g2["kind"]) == "garage" and bool(g2["attached"]), "the garage and its attachment survive a save")
+	_near(float(g2["door_w"]), 16.0 * HouseGarage.FT, 0.001, "and its 16 ft door")
+	_ok(str(g2["link"]) != "" and (HouseDoc.storey(d2, 0)["openings"] as Dictionary).has(str(g2["link"])), "and the shared door in the wall")
+	var spec := HouseSync.apply_plan(BuildingPresets.cottage(), doc)
+	var moved: Dictionary = (spec["plan"] as Dictionary).duplicate(true)
+	_ok(HouseGarage.garages(moved).size() == 1, "the placed record carries the garage (it moves and packs with the house)")
+	HouseOutdoor.remove(d2, gid)
+	_ok(not HouseOutdoor.has_any(d2) and not (HouseDoc.storey(d2, 0)["openings"] as Dictionary).has(str(g2["link"])), "deleting it takes the door and the object out")

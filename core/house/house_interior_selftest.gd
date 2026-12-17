@@ -9,7 +9,7 @@ extends SceneTree
 ## Run (after --import):
 ##   Godot --headless --path . --script core/house/house_interior_selftest.gd
 
-const EXPECTED_CHECKS := 127
+const EXPECTED_CHECKS := 137
 
 ## Vertex pins of BuildingBuilder.build_node(preset) taken BEFORE the plan work:
 ## [surfaces, vertices, hash, child nodes].
@@ -34,6 +34,7 @@ func _initialize() -> void:
 	_test_old_houses()
 	_test_roof_pieces()
 	_test_vault()
+	_test_garage_doors()
 	var total := _pass + _fail
 	if total != EXPECTED_CHECKS:
 		_fail += 1
@@ -685,3 +686,48 @@ func _test_vault() -> void:
 	_ok(lit, "and the built node's light follows it")
 	# collision is still the flat slab (a body never reaches the roof)
 	_ok((all["collision"] as HouseMesh).triangle_count() > 0, "the collision still builds")
+
+
+## The garage door's poses (pure): closed it fills the opening, open it is out of the way.
+func _test_garage_doors() -> void:
+	var o := HouseGarage.defaults(6.1)
+	o["door_w"] = 16.0 * HouseGarage.FT
+	o["door_h"] = 7.0 * HouseGarage.FT
+	var parts := HouseGarage.door_parts(o)
+	_ok(parts.size() == 4, "a sectional door is four panels")
+	var lo := INF
+	var hi := -INF
+	for k in parts.size():
+		var xf := HouseGarage.part_xf(o, k, 0.0)
+		var h := (parts[k]["size"] as Vector3).y
+		lo = minf(lo, xf.origin.y - h * 0.5)
+		hi = maxf(hi, xf.origin.y + h * 0.5)
+	_near(lo, 0.0, 0.02, "shut, the panels start at the floor")
+	_near(hi, float(o["door_h"]), 0.02, "and end at the door's height")
+	var up := true
+	var back := true
+	for k in parts.size():
+		var xf2 := HouseGarage.part_xf(o, k, 1.0)
+		up = up and xf2.origin.y > float(o["door_h"]) - 0.05
+		back = back and xf2.origin.z > 0.0 + 0.2
+	_ok(up and back, "open, the panels roll up and back under the ceiling, out of the doorway")
+	var c := o.duplicate()
+	c["door_style"] = "carriage"
+	_ok(HouseGarage.door_parts(c).size() == 2, "a carriage door is two leaves")
+	var swung := HouseGarage.part_xf(c, 0, 1.0)
+	_ok(swung.origin.z < -0.3, "the leaves swing outward")
+	var t := o.duplicate()
+	t["door_style"] = "tilt"
+	var tilted := HouseGarage.part_xf(t, 0, 1.0)
+	_ok(tilted.origin.z < -float(o["door_h"]) * 0.4 and tilted.origin.y > float(o["door_h"]) - 0.2, "a tilt-up door swings up and out")
+	var box := HouseGarage.opening_box(o)
+	_near((box["size"] as Vector3).x, float(o["door_w"]), 0.001, "the opening box is the door's width")
+	# a no-garage house has no door node; one with a garage does
+	var spec := {"plan": _house("straight", 1)}
+	var root := Node3D.new()
+	GarageDoors.attach(root, spec)
+	_ok(root.get_node_or_null("GarageDoors") == null, "a house with no garage gets no door node")
+	HouseGarage.add_at(spec["plan"], Vector2(0.0, 5.0), 20.0 * HouseGarage.FT, 22.0 * HouseGarage.FT)
+	GarageDoors.attach(root, spec)
+	_ok(root.get_node_or_null("GarageDoors") != null, "a house with a garage gets its doors")
+	root.free()
