@@ -4,7 +4,7 @@ extends SceneTree
 ## the interior builder writes for it.
 ##   Godot --headless --path . --script core/house/house_cut_selftest.gd
 
-const EXPECTED_CHECKS := 52
+const EXPECTED_CHECKS := 55
 
 var _n := 0
 var _fails := 0
@@ -172,6 +172,7 @@ func _initialize() -> void:
 	_check("the collision is not part of it (no skin, no cut data needed)", not (all["collision"] as HouseMesh).has_surface(HouseInteriorBuilder.SKIN))
 
 	_test_joints(doc)
+	_test_vault_cut()
 
 	print("")
 	if _n != EXPECTED_CHECKS:
@@ -179,6 +180,34 @@ func _initialize() -> void:
 		print("FAIL check count %d != EXPECTED_CHECKS %d" % [_n, EXPECTED_CHECKS])
 	print("HOUSE CUT SELFTEST %s  (%d checks)" % ["PASS" if _fails == 0 else "FAILED", _n])
 	quit(0 if _fails == 0 else 1)
+
+
+## F-057 phase 10: a vaulted room's ceiling goes with the ceilings, and its gable walls drop like any wall.
+func _test_vault_cut() -> void:
+	var doc := _four_rooms()
+	var plan := HouseDoc.storey(doc, 0)
+	var tid := HousePlan.tag_room(plan, Vector2(-2.5, 2.0), "Living", "living")
+	doc = HouseDoc.normalize(doc)
+	HousePlanEdit.set_room(HouseDoc.storey(doc, 0), tid, {"ceiling": HouseVault.make("vaulted", 0.25, 3.2, true)})
+	var pieces := [{"id": "rp1", "a": [-5.0, 0.0], "b": [5.0, 0.0], "w": [4.2, 4.2], "pitch": [30.0, 30.0],
+		"ends": ["gable", "gable"], "eave_m": 0.3}]
+	var m: HouseMesh = HouseInteriorBuilder.build_all(doc, -1.0, pieces)["storeys"][0]
+	var cy := HouseDoc.ceiling_y(doc, 0)
+	var high := false
+	for t: Array in _cut_tris(m, HouseCut.SH_NONE, Vector2(0, -1)):
+		for v: Vector3 in t:
+			high = high or v.y > cy + 1.0
+	_check("as built, the vault stands over the flat ceiling", high)
+	var over_open := false
+	for t: Array in _cut_tris(m, HouseCut.SH_OPEN, Vector2(0, -1)):
+		for v: Vector3 in t:
+			over_open = over_open or (v.y > cy + 0.05)
+	_check("opened from above, the sloped ceiling is gone but the walls stay up to the roof", over_open)
+	var worst := 0.0
+	for t: Array in _cut_tris(m, HouseCut.SH_DOWN, Vector2(0, -1), false):
+		for v: Vector3 in t:
+			worst = maxf(worst, v.y - (m.c1.r + HouseCut.KNEE_M))
+	_check("walls down: the gable walls drop to the knee with the rest (%.3f over)" % worst, worst < 0.005)
 
 
 ## The storey's wall triangles as the shader leaves them in `sh` looking along

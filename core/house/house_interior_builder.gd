@@ -72,7 +72,9 @@ static var _mats: Dictionary = {}
 ## Everything the interior needs, pure:
 ## {storeys: [HouseMesh], collision: HouseMesh, lights: [..], gaps: [..],
 ##  stats: {wall_area, wall_expected, ...}}
-static func build_all(doc: Dictionary, step_m: float = -1.0, pieces: Array = []) -> Dictionary:
+static func build_all(doc: Dictionary, step_m: float = -1.0, pieces: Array = [], vault_pieces: Array = []) -> Dictionary:
+	# vaulted ceilings (HouseVault) follow the roof pieces; {} = every ceiling flat
+	var vctx := HouseVault.context(doc, vault_pieces if not vault_pieces.is_empty() else pieces)
 	var storeys: Array = []
 	var lights: Array = []
 	var gaps: Array = []
@@ -85,10 +87,11 @@ static func build_all(doc: Dictionary, step_m: float = -1.0, pieces: Array = [])
 		var rooms := HousePlan.rooms(plan)
 		var m := HouseMesh.new()
 		m.c1 = Color(HouseDoc.storey_y(doc, si), HouseDoc.ceiling_y(doc, si), 0.0, 0.0)
-		var ex := _walls(m, doc, si, plan, rooms)
+		var vc: Dictionary = vctx if si == HouseDoc.count(doc) - 1 else {}
+		var ex := _walls(m, doc, si, plan, rooms, vc)
 		m.c0 = Color(0, 0, 0, 0)
 		wall_expected += ex
-		_floors(m, doc, si, plan, rooms)
+		_floors(m, doc, si, plan, rooms, vc)
 		m.c0 = Color(0, 0, 0, 0)
 		m.c1.b = 0.0
 		_rims(m, doc, si, plan)
@@ -100,7 +103,7 @@ static func build_all(doc: Dictionary, step_m: float = -1.0, pieces: Array = [])
 		wall_area += float(m.tags.get("wallface", 0.0))
 		floor_area += float(m.tags.get("floor", 0.0))
 		storeys.append(m)
-		lights.append_array(_room_lights(doc, si, rooms))
+		lights.append_array(_room_lights(doc, si, rooms, vc))
 		var sgaps := door_gaps(doc, si, plan)
 		gaps.append_array(sgaps)
 		if si == 0 and step_m > 0.0:
@@ -170,7 +173,7 @@ static func _is_exposed(outer: PackedVector2Array, probe: Vector2) -> bool:
 ## The wall faces of one storey into m ("walls"), the jambs, door leaves and
 ## interior glass. Returns the area the faces SHOULD have (the check pins the
 ## emitted area to it).
-static func _walls(m: HouseMesh, doc: Dictionary, si: int, plan: Dictionary, rooms: Array) -> float:
+static func _walls(m: HouseMesh, doc: Dictionary, si: int, plan: Dictionary, rooms: Array, vc: Dictionary = {}) -> float:
 	var fy := HouseDoc.storey_y(doc, si)
 	var cy := HouseDoc.ceiling_y(doc, si)
 	var outer := HousePlan.outer_poly(plan)
@@ -242,6 +245,13 @@ static func _walls(m: HouseMesh, doc: Dictionary, si: int, plan: Dictionary, roo
 				m.quad("walls", _fp(a, d, n2, h, float(r[0]), float(r[2])), _fp(a, d, n2, h, float(r[1]), float(r[2])),
 					_fp(a, d, n2, h, float(r[1]), float(r[3])), _fp(a, d, n2, h, float(r[0]), float(r[3])), n3, col)
 				m.add_tag_area("wallface", (float(r[1]) - float(r[0])) * (float(r[3]) - float(r[2])))
+			if not vc.is_empty():
+				var vs := HouseVault.setting(room)
+				if not vs.is_empty():
+					var prof := HouseVault.face_profile(vc["model"], vs, fy, cy, a, d, n2 * h, lo, hi)
+					if not prof.is_empty():
+						HouseVault.emit_face(m, prof, cy, n3, col, func(u: float, y: float) -> Vector3:
+							return _fp(a, d, n2, h, u, y))
 			var hole_a := 0.0
 			for hl: Array in holes:
 				var cu0 := clampf(float(hl[0]), lo, hi)
@@ -480,7 +490,7 @@ static func _casing(m: HouseMesh, a: Vector2, d: Vector2, n: Vector2, h: float, 
 
 # --- floors, ceilings -----------------------------------------------------------
 
-static func _floors(m: HouseMesh, doc: Dictionary, si: int, plan: Dictionary, rooms: Array) -> void:
+static func _floors(m: HouseMesh, doc: Dictionary, si: int, plan: Dictionary, rooms: Array, vc: Dictionary = {}) -> void:
 	var fy := HouseDoc.storey_y(doc, si)
 	var cy := HouseDoc.ceiling_y(doc, si)
 	var voids: Array = HouseDoc.voids(doc, si) if si > 0 else []
@@ -496,7 +506,12 @@ static func _floors(m: HouseMesh, doc: Dictionary, si: int, plan: Dictionary, ro
 		m.fill("floors", r["net"], keep + voids, fy + FLOOR_LIFT, true, _floor_color(r), "floor")
 		m.c1.b = 0.0
 		m.c0 = Color(0, 0, 0, float(HouseCut.ROLE_CEILING))
-		m.fill("walls", r["net"], keep + choles, cy, false, CEILING, "ceiling")
+		var vs: Dictionary = HouseVault.setting(r) if not vc.is_empty() else {}
+		if vs.is_empty():
+			m.fill("walls", r["net"], keep + choles, cy, false, CEILING, "ceiling")
+		else:
+			HouseVault.emit_ceiling(m, r["net"], keep + choles, vs, vc, CEILING)
+			HouseVault.emit_beams(m, r["net"], vs, vc)
 		m.c0 = Color(0, 0, 0, 0)
 		m.add_tag_area("ceiling_n", 1.0)
 
@@ -578,7 +593,7 @@ static func _guard(m: HouseMesh, p: Vector2, q: Vector2, fy: float) -> void:
 
 ## A soft light for each named room (the bigger ones first; the caller keeps
 ## MAX_LIGHTS). Unnamed rooms of 6 m2 or more also get one when nothing is named.
-static func _room_lights(doc: Dictionary, si: int, rooms: Array) -> Array:
+static func _room_lights(doc: Dictionary, si: int, rooms: Array, vc: Dictionary = {}) -> Array:
 	var out: Array = []
 	var fy := HouseDoc.storey_y(doc, si)
 	var cy := HouseDoc.ceiling_y(doc, si)
@@ -588,7 +603,12 @@ static func _room_lights(doc: Dictionary, si: int, rooms: Array) -> Array:
 			continue
 		var c := HouseGeo.inner_point(r["net"])
 		var rng := clampf(sqrt(maxf(float(r["net_area"]), 1.0)) * 1.3 + 1.5, 3.0, 9.0)
-		out.append({"storey": si, "pos": Vector3(c.x, cy - 0.25, c.y), "range": rng,
+		var ly := cy - 0.25
+		var vs: Dictionary = HouseVault.setting(r) if not vc.is_empty() else {}
+		if not vs.is_empty():
+			ly = HouseVault.light_y(vc["model"], c, vs, fy, cy)
+			rng += maxf(ly - (cy - 0.25), 0.0)
+		out.append({"storey": si, "pos": Vector3(c.x, ly, c.y), "range": rng,
 			"energy": 0.9, "area": float(r["net_area"]), "room": str(r["name"]), "floor_y": fy})
 	return out
 
@@ -802,6 +822,10 @@ static func _door_steps(m: HouseMesh, plan: Dictionary, gaps: Array, fy: float, 
 static func key_of(spec: Dictionary) -> String:
 	var pieces: Variant = spec.get("roof_pieces", [])
 	var extra := "" if not (pieces is Array and not (pieces as Array).is_empty()) else "|" + JSON.stringify(pieces)
+	# a vaulted ceiling follows the roof the spec draws, so the roof's own keys join the key
+	if HouseVault.has_any(spec.get("plan", {})):
+		extra += "|v%s,%s,%s,%s" % [str(spec.get("roof_shape", "")), str(spec.get("roof_pitch_deg", "")),
+			str(spec.get("overhang_m", "")), str(spec.get("height_m", ""))]
 	return str(("%s|%.3f%s" % [JSON.stringify(spec.get("plan", {})), floor_step_m(spec), extra]).hash())
 
 
@@ -837,7 +861,7 @@ static func meshes_for(spec: Dictionary) -> Dictionary:
 		return _cache[key]
 	stat_builds += 1
 	var rp: Variant = spec.get("roof_pieces", [])
-	var all := build_all(spec["plan"], floor_step_m(spec), rp if rp is Array else [])
+	var all := build_all(spec["plan"], floor_step_m(spec), rp if rp is Array else [], HouseVault.pieces_for(spec))
 	var meshes: Array = []
 	for hm: HouseMesh in all["storeys"]:
 		var kept: Array = []

@@ -9,7 +9,7 @@ extends SceneTree
 ## Run (after --import):
 ##   Godot --headless --path . --script core/house/house_zones_selftest.gd
 
-const EXPECTED_CHECKS := 48
+const EXPECTED_CHECKS := 52
 const NO_ZONE_PIN := 503790309
 
 var _pass := 0
@@ -22,6 +22,7 @@ func _initialize() -> void:
 	_test_drain()
 	_test_moved_house()
 	_test_attic_roof()
+	_test_vault_zones()
 	_test_ducts()
 	_test_no_zone_pin()
 	var total := _pass + _fail
@@ -247,6 +248,33 @@ func _test_attic_roof() -> void:
 	_ok(ok_under, "no attic cell reaches the roof's underside")
 	var flat := HouseZones.zones(doc, Callable(), "slab")
 	_ok(_count(flat, "attic") >= n, "with no roof function the attic is the plain depth")
+
+
+func _atticc(zs: Array, p: Vector2) -> int:
+	var n := 0
+	for z: Dictionary in zs:
+		if str(z["kind"]) == "attic":
+			var mn: Vector3 = z["min"]
+			var mx: Vector3 = z["max"]
+			if p.x >= mn.x and p.x <= mx.x and p.y >= mn.z and p.y <= mx.z:
+				n += 1
+	return n
+
+
+## F-057 phase 10: no attic zone over a vaulted room.
+func _test_vault_zones() -> void:
+	var doc := _house(1)
+	var plan := HouseDoc.storey(doc, 0)
+	var tid := HousePlan.tag_room(plan, Vector2(-2.5, 2.0), "Living", "living")
+	doc = HouseDoc.normalize(doc)
+	var k0 := HouseZones.key_of(doc)
+	var before := HouseZones.zones(doc, Callable(), "slab")
+	_ok(_atticc(before, Vector2(-2.5, 2.0)) > 0, "an attic over the room before it is vaulted")
+	HousePlanEdit.set_room(HouseDoc.storey(doc, 0), tid, {"ceiling": HouseVault.make("vaulted")})
+	var after := HouseZones.zones(doc, Callable(), "slab")
+	_ok(_atticc(after, Vector2(-2.5, 2.0)) == 0, "no attic zone over a vaulted room")
+	_ok(_atticc(after, Vector2(2.5, 2.0)) > 0, "the flat rooms keep theirs")
+	_ok(HouseZones.key_of(doc) != k0, "the zones' key moves when a room is vaulted")
 
 
 func _test_ducts() -> void:

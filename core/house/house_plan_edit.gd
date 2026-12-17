@@ -557,7 +557,7 @@ static func name_room(plan: Dictionary, p: Vector2, room_name: String, room_type
 static func set_room(plan: Dictionary, tag_id: String, patch: Dictionary) -> bool:
 	for tg: Dictionary in plan["tags"]:
 		if str(tg["id"]) == tag_id:
-			for k: String in ["name", "type", "floor", "paint", "open"]:
+			for k: String in ["name", "type", "floor", "paint", "open", "ceiling"]:
 				if patch.has(k):
 					tg[k] = patch[k]
 			return true

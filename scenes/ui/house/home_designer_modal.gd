@@ -2860,6 +2860,8 @@ func _insp_room(plan: Dictionary, r: Dictionary) -> void:
 			HousePlanEdit.set_room(_plan(), id, {"paint": str(v)})), "", "ins_paint")
 	FormRow.select_meta(pa.control as OptionButton, str(r.get("paint", "")))
 	_insp_box.add_child(pa)
+	if _canvas.si == HouseDoc.count(_doc) - 1:
+		_ceiling_rows(r, ensure)
 	if _canvas.si > 0:
 		var op := FormRow.check("Floor", "Open to the storey below", func(on: bool) -> void:
 			_edit_then(func() -> void:
@@ -2870,6 +2872,40 @@ func _insp_room(plan: Dictionary, r: Dictionary) -> void:
 	_insp_box.add_child(KVRow.make("Area", HousePlanEdit.format_area(float(r["net_area"]))))
 	if key == "":
 		return
+
+
+## The Ceiling rows of a top-storey room's card (HouseVault): Flat / Vaulted /
+## Tray, how far under the roof it hangs, the tray's flat height, exposed beams.
+func _ceiling_rows(r: Dictionary, ensure: Callable) -> void:
+	var cur := HouseVault.setting(r)
+	var kind := str(cur.get("kind", "flat"))
+	var write := func(patch: Dictionary) -> void:
+		var base: Dictionary = {"kind": kind,
+			"depth": float(cur.get("depth", HouseVault.DEPTH_DEFAULT)),
+			"tray_h": float(cur.get("tray_h", HouseVault.TRAY_DEFAULT_M)),
+			"beams": bool(cur.get("beams", false))}
+		base.merge(patch, true)
+		_edit_then(func() -> void:
+			var id: String = ensure.call()
+			HousePlanEdit.set_room(_plan(), id, {"ceiling": base}))
+	var ce := FormRow.option("Ceiling", [["flat", "Flat"], ["vaulted", "Vaulted (follows the roof)"],
+		["tray", "Tray (vaulted, flat middle)"]], func(v: Variant) -> void:
+			write.call({"kind": str(v)}), "Vaulted: no attic over this room, the ceiling follows the roof's slope.", "ins_ceiling")
+	FormRow.select_meta(ce.control as OptionButton, kind)
+	_insp_box.add_child(ce)
+	if kind == "flat":
+		return
+	_insp_box.add_child(_len_edit("ins_ceiling_depth", "Under the roof", float(cur["depth"]),
+		func(v: float) -> void: write.call({"depth": v}),
+		"How far the ceiling hangs under the roof: rafters and insulation."))
+	if kind == "tray":
+		_insp_box.add_child(_len_edit("ins_ceiling_tray", "Flat at", float(cur["tray_h"]),
+			func(v: float) -> void: write.call({"tray_h": v}), "The height of the flat middle over this room's floor."))
+	else:
+		var bm := FormRow.check("Beams", "Exposed beams", func(on: bool) -> void:
+			write.call({"beams": on}), "A ridge beam and collar ties under the roof.", "ins_ceiling_beams")
+		(bm.control as CheckBox).set_pressed_no_signal(bool(cur["beams"]))
+		_insp_box.add_child(bm)
 
 
 func _stair_shape_rows(rec: Dictionary, set_cb: Callable, prefix: String) -> void:

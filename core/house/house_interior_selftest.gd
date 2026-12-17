@@ -9,7 +9,7 @@ extends SceneTree
 ## Run (after --import):
 ##   Godot --headless --path . --script core/house/house_interior_selftest.gd
 
-const EXPECTED_CHECKS := 106
+const EXPECTED_CHECKS := 127
 
 ## Vertex pins of BuildingBuilder.build_node(preset) taken BEFORE the plan work:
 ## [surfaces, vertices, hash, child nodes].
@@ -33,6 +33,7 @@ func _initialize() -> void:
 	_test_cache_and_nodes()
 	_test_old_houses()
 	_test_roof_pieces()
+	_test_vault()
 	var total := _pass + _fail
 	if total != EXPECTED_CHECKS:
 		_fail += 1
@@ -566,3 +567,121 @@ func _test_roof_pieces() -> void:
 	var want := HouseDoc.level_h(sb, 1) + HouseDoc.PLATE_M + RoofPieces.max_rise(sspec["roof_pieces"])
 	_ok(top != null and absf(peak - want) < 0.02, "the stepped top body stands as high as its pieces (%.3f vs %.3f)" % [peak, want])
 	node.free()
+
+
+# --- vaulted ceilings (F-057 phase 10) -------------------------------------------
+
+## The ceiling triangles' height at plan point p ("walls" surface, role ceiling), NAN where none.
+func _ceil_y(m: HouseMesh, p: Vector2) -> float:
+	var tris := m.triangles("walls")
+	var c0s := m.triangle_c0("walls")
+	var best := NAN
+	for i in tris.size():
+		if int((c0s[i] as Color).a + 0.5) != HouseCut.ROLE_CEILING:
+			continue
+		var t: Array = tris[i]
+		var a := Vector2((t[0] as Vector3).x, (t[0] as Vector3).z)
+		var b := Vector2((t[1] as Vector3).x, (t[1] as Vector3).z)
+		var c := Vector2((t[2] as Vector3).x, (t[2] as Vector3).z)
+		var den := (b - a).cross(c - a)
+		if absf(den) < 1e-9:
+			continue
+		var u := (p - a).cross(c - a) / den
+		var v := (b - a).cross(p - a) / den
+		if u < -1e-4 or v < -1e-4 or u + v > 1.0 + 1e-4:
+			continue
+		var y := (t[0] as Vector3).y * (1.0 - u - v) + (t[1] as Vector3).y * u + (t[2] as Vector3).y * v
+		best = y if is_nan(best) else maxf(best, y)
+	return best
+
+
+func _test_vault() -> void:
+	var doc := _house("u", 1)
+	var plan := HouseDoc.storey(doc, 0)
+	var living: Dictionary = {}
+	for r: Dictionary in HousePlan.rooms(plan):
+		if str(r["name"]) == "Living":
+			living = r
+	var pieces := [{"id": "rp1", "a": [-5.0, 0.0], "b": [5.0, 0.0], "w": [4.2, 4.2], "pitch": [30.0, 30.0],
+		"ends": ["gable", "gable"], "eave_m": 0.3}]
+	var fy := HouseDoc.storey_y(doc, 0)
+	var cy := HouseDoc.ceiling_y(doc, 0)
+	var flat := HouseInteriorBuilder.build_all(doc, -1.0, pieces)
+	var hash_flat := (flat["storeys"][0] as HouseMesh).vertex_hash()
+	HousePlanEdit.set_room(plan, str(living["tag"]), {"ceiling": {"kind": "flat"}})
+	_ok((HouseInteriorBuilder.build_all(doc, -1.0, pieces)["storeys"][0] as HouseMesh).vertex_hash() == hash_flat,
+		"a room set to flat builds byte-identically")
+	HousePlanEdit.set_room(plan, str(living["tag"]), {"ceiling": HouseVault.make("vaulted", 0.25)})
+	var model := HouseVault.model_of(doc, pieces)
+	var all := HouseInteriorBuilder.build_all(doc, -1.0, pieces)
+	var m: HouseMesh = all["storeys"][0]
+	var p := Vector2(-2.5, 2.0)
+	var want := RoofPieces.height_at(model, p) - 0.25
+	_ok(want > cy + 0.3, "the roof stands well over the flat ceiling there (%.2f vs %.2f)" % [want, cy])
+	_near(_ceil_y(m, p), want, 0.02, "the ceiling is the roof's underside less the depth")
+	_near(_ceil_y(m, Vector2(-2.5, 0.6)), RoofPieces.height_at(model, Vector2(-2.5, 0.6)) - 0.25, 0.02, "and near the ridge")
+	_ok(_ceil_y(m, Vector2(-2.5, 0.6)) > _ceil_y(m, Vector2(-2.5, 3.4)), "it rises toward the ridge")
+	_near(_ceil_y(m, Vector2(2.5, -2.0)), cy, 1e-4, "another room's ceiling stays flat")
+	# the walls reach it: every wall vertex above the flat top lies on the ceiling surface
+	var wt := m.triangles("walls")
+	var c0s := m.triangle_c0("walls")
+	var above := 0
+	var worst := 0.0
+	for i in wt.size():
+		if int((c0s[i] as Color).a + 0.5) != HouseCut.ROLE_WALL:
+			continue
+		for v: Vector3 in wt[i]:
+			if v.y > cy + 0.01:
+				var cyp := _ceil_y(m, Vector2(v.x, v.z))
+				if is_nan(cyp):
+					continue
+				above += 1
+				worst = maxf(worst, absf(cyp - v.y))
+	_ok(above > 8, "the gable and side walls rise above the flat top (%d vertices)" % above)
+	_ok(worst < 0.01, "and meet the ceiling with no gap (%.4f)" % worst)
+	_ok(m.winding_ok("walls"), "every triangle of the vaulted room is wound to its normal")
+	var peak := -INF
+	for t: Array in wt:
+		for v: Vector3 in t:
+			peak = maxf(peak, v.y)
+	var ridge := RoofPieces.height_at(model, Vector2(-2.5, 0.0)) - 0.25
+	_ok(peak <= ridge + 0.02 and peak > ridge - 0.5, "nothing stands above the ridge's underside (%.2f vs %.2f)" % [peak, ridge])
+	_ok((all["lights"] as Array).any(func(l: Dictionary) -> bool: return str(l["room"]) == "Living" and (l["pos"] as Vector3).y > cy),
+		"the room's light hangs higher under the vault")
+	# a tray: the slopes rise, then the middle is flat
+	HousePlanEdit.set_room(plan, str(living["tag"]), {"ceiling": HouseVault.make("tray", 0.25, 3.4)})
+	var mt: HouseMesh = HouseInteriorBuilder.build_all(doc, -1.0, pieces)["storeys"][0]
+	_near(_ceil_y(mt, Vector2(-2.5, 0.8)), fy + 3.4, 0.01, "a tray is flat at its height")
+	_near(_ceil_y(mt, Vector2(-2.5, 1.9)), fy + 3.4, 0.01, "all across its middle")
+	_ok(_ceil_y(mt, Vector2(-2.5, 3.8)) < fy + 3.4 - 0.001 or absf(_ceil_y(mt, Vector2(-2.5, 3.8)) - cy) < 0.5, "the sloped edge is under the tray")
+	var tmax := -INF
+	var tmin := INF
+	for i in mt.triangles("walls").size():
+		if int((mt.triangle_c0("walls")[i] as Color).a + 0.5) == HouseCut.ROLE_CEILING:
+			for v: Vector3 in mt.triangles("walls")[i]:
+				if absf(v.x + 2.5) < 2.4 and v.z > 0.1:
+					tmax = maxf(tmax, v.y)
+					tmin = minf(tmin, v.y)
+	_ok(tmax <= fy + 3.4 + 0.01 and tmin >= cy - 1e-4, "the tray never goes over its height or under the flat ceiling")
+	# exposed beams
+	HousePlanEdit.set_room(plan, str(living["tag"]), {"ceiling": HouseVault.make("vaulted", 0.25, 3.2, true)})
+	var mb: HouseMesh = HouseInteriorBuilder.build_all(doc, -1.0, pieces)["storeys"][0]
+	_ok(mb.has_surface("trim") and mb.vertex_count("trim") > m.vertex_count("trim") + 24, "exposed beams add a ridge beam and ties")
+	_ok(mb.winding_ok("trim"), "the beams are wound to their normals")
+	# no pieces: the spec's own roof shape is the vault
+	var spec := _spec(doc)
+	spec.erase("roof_pieces")
+	var derived := HouseVault.pieces_for(spec)
+	_ok(not derived.is_empty() and not HouseVault.model_of(doc, derived).is_empty(), "no pieces: the ceiling follows the spec's roof frame")
+	var k1 := HouseInteriorBuilder.key_of(spec)
+	var spec2 := spec.duplicate(true)
+	spec2["roof_pitch_deg"] = 40.0
+	_ok(HouseInteriorBuilder.key_of(spec2) != k1, "a vaulted house's cache key follows the roof pitch")
+	var ents := HouseInteriorBuilder.meshes_for(spec)
+	var lit := false
+	for l: Dictionary in ents["lights"]:
+		if str(l["room"]) == "Living" and (l["pos"] as Vector3).y > cy:
+			lit = true
+	_ok(lit, "and the built node's light follows it")
+	# collision is still the flat slab (a body never reaches the roof)
+	_ok((all["collision"] as HouseMesh).triangle_count() > 0, "the collision still builds")

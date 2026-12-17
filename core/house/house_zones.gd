@@ -111,8 +111,11 @@ static func zones(doc: Dictionary, roof_fn: Callable = Callable(), foundation: S
 		var top := n - 1
 		var ceil_y := HouseDoc.ceiling_y(doc, top)
 		var tloop := _inset(HouseDoc.storey_footprint(doc, top), ATTIC_INSET_M)
+		var vnets: Array = HouseVault.vault_nets(doc)         # no attic over a vaulted room
 		for r: Rect2 in rects(tloop):
 			for cell: Rect2 in _cells(r, ATTIC_CELL_M):
+				if not vnets.is_empty() and HouseVault.under_vault(vnets, cell.get_center()):
+					continue
 				var top_y := ceil_y + ATTIC_DEPTH_M
 				if roof_fn.is_valid():
 					for p: Vector2 in _sample_pts(cell):
@@ -146,6 +149,9 @@ static func key_of(doc: Dictionary, spec: Dictionary = {}) -> int:
 	if spec.get("roof_pieces") is Array and not (spec["roof_pieces"] as Array).is_empty():
 		parts.append(JSON.stringify(spec["roof_pieces"]))
 	parts.append((doc.get("attic", {}) as Dictionary).get("zone", true))
+	if HouseVault.has_any(doc):
+		for v: Dictionary in HouseVault.vaulted_rooms(doc):
+			parts.append([v["set"], v["room"]["net"]])
 	return parts.hash()
 
 

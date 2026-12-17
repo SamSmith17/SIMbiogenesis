@@ -22,7 +22,8 @@ extends RefCounted
 ##    nodes: {id: [x, z]},
 ##    walls: {id: {a, b, t, h, ext?, fin?: {l, r}}},
 ##    openings: {id: {wall, at, w, h, sill, type, style, swing, flip}},
-##    tags: [{id, name, type, at: [x, z], floor?, paint?, open?}],
+##    tags: [{id, name, type, at: [x, z], floor?, paint?, open?, ceiling?}],
+##    (ceiling: {kind flat|vaulted|tray, depth, tray_h, beams}, see HouseVault)
 ##    fixtures: [...], voids: [{id, poly: [[x, z], ...]}]}
 ## An opening's `at` is its centre in metres from node `a` along the wall.
 ## Fixtures are Phase 7 and only survive edits here.
@@ -1165,7 +1166,7 @@ static func _centroid(poly: PackedVector2Array) -> Vector2:
 static func tag_room(plan: Dictionary, at: Vector2, room_name: String, room_type: String = "",
 		opts: Dictionary = {}) -> String:
 	var tag := {"id": _new_id(plan, "t"), "name": room_name, "type": room_type, "at": [at.x, at.y]}
-	for k: String in ["floor", "paint", "open"]:
+	for k: String in ["floor", "paint", "open", "ceiling"]:
 		if opts.has(k):
 			tag[k] = opts[k]
 	(plan["tags"] as Array).append(tag)
@@ -1182,7 +1183,7 @@ static func _label(plan: Dictionary, rs: Array) -> void:
 			if Geometry2D.is_point_in_polygon(p, r["poly"]):
 				r["name"] = str(tag["name"])
 				r["type"] = str(tag.get("type", ""))
-				for k: String in ["floor", "paint", "open"]:
+				for k: String in ["floor", "paint", "open", "ceiling"]:
 					if tag.has(k):
 						r[k] = tag[k]
 				r["tag"] = str(tag.get("id", ""))
