@@ -692,6 +692,49 @@ static func posts(doc: Dictionary, o: Dictionary) -> Array:
 	return out
 
 
+## The columns a roofed porch always has: the header over its free edges rests on a
+## post at each free corner, even with the "posts" switch off (that switch is about
+## the posts between them). A corner on the house wall is carried by the wall.
+static func roof_corner_posts(doc: Dictionary, o: Dictionary) -> Array:
+	var out: Array = []
+	if str(o.get("kind", "")) != "porch" or not bool(o.get("roof", true)):
+		return out
+	var fp := HouseDoc.footprint(doc)
+	var poly := HouseGeo.ccw(poly_of(o))
+	var n := poly.size()
+	for i in n:
+		# a corner is carried when both of its edges lie on the house
+		var e0 := (i + n - 1) % n
+		if touches_house(doc, o, i) and touches_house(doc, o, e0):
+			continue
+		var q := poly[i]
+		if fp.size() >= 3 and HouseGeo.edge_dist(q, fp) < TOUCH_M:
+			continue
+		out.append(q)
+	return out
+
+
+## The posts a porch roof stands on: its posts, else just the corners.
+static func roof_posts(doc: Dictionary, o: Dictionary) -> Array:
+	var ps := posts(doc, o)
+	return ps if not ps.is_empty() else roof_corner_posts(doc, o)
+
+
+## The top surface of a porch's roof at plan point q (house frame), from the derived
+## piece: its low eave rising toward the house at the piece's slope. NAN with no roof.
+static func porch_roof_y(doc: Dictionary, o: Dictionary, q: Vector2, wall_top: float) -> float:
+	for pc: Dictionary in porch_pieces(doc, wall_top):
+		if str(pc.get("outdoor_id", "")) != str(o.get("id", "")):
+			continue
+		var a := Vector2(pc["a"][0], pc["a"][1])
+		var b := Vector2(pc["b"][0], pc["b"][1])
+		var d := (b - a).normalized()
+		var nrm := Vector2(-d.y, d.x)
+		var s := (q - a).dot(nrm)
+		return float(pc["base_y"]) + clampf(float(pc["slope"]) * s, 0.0, float(pc["rise"]))
+	return NAN
+
+
 # --- picking ----------------------------------------------------------------------
 
 ## What is under plan point p: {kind: "outdoor", id, part vertex | edge | stair | body, i or sid}.

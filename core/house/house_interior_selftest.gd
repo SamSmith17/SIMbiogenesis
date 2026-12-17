@@ -9,7 +9,7 @@ extends SceneTree
 ## Run (after --import):
 ##   Godot --headless --path . --script core/house/house_interior_selftest.gd
 
-const EXPECTED_CHECKS := 137
+const EXPECTED_CHECKS := 146
 
 ## Vertex pins of BuildingBuilder.build_node(preset) taken BEFORE the plan work:
 ## [surfaces, vertices, hash, child nodes].
@@ -35,6 +35,7 @@ func _initialize() -> void:
 	_test_roof_pieces()
 	_test_vault()
 	_test_garage_doors()
+	_test_baseboard_and_inhouse_garage()
 	var total := _pass + _fail
 	if total != EXPECTED_CHECKS:
 		_fail += 1
@@ -731,3 +732,37 @@ func _test_garage_doors() -> void:
 	GarageDoors.attach(root, spec)
 	_ok(root.get_node_or_null("GarageDoors") != null, "a house with a garage gets its doors")
 	root.free()
+
+
+## Baseboards stop at doorways (the jambs carry CUSTOM1.w = 1, the shader skips skirting),
+## and a garage door in the house's own wall is a door node, not a roof piece.
+func _test_baseboard_and_inhouse_garage() -> void:
+	var doc := _house("straight", 1)
+	var m: HouseMesh = HouseInteriorBuilder.build_all(doc)["storeys"][0]
+	var flagged := 0
+	var plain := 0
+	for c: Variant in (m._s["walls"]["c1"] as Array):
+		if (c as Color).a > 0.5:
+			flagged += 1
+		else:
+			plain += 1
+	_ok(flagged > 0 and plain > flagged, "doorway jambs are flagged (no skirting) and the walls are not")
+	_ok(HouseGarage.plan_doors(doc).is_empty(), "no garage-style door, no in-house garage door")
+	var plan := HouseDoc.storey(doc, 0)
+	var east := _wall_between(plan, Vector2(4.9, -3.9), Vector2(4.9, 0))
+	var east2 := _wall_between(plan, Vector2(4.9, 0), Vector2(4.9, 3.9))
+	var oid := HousePlan.add_opening(plan, east2, 1.95, 0.0, {"type": "door", "style": "garage"})
+	_ok(oid != "" and absf(float((plan["openings"][oid] as Dictionary)["w"]) - HousePlan.GARAGE_DOOR_W) < 0.01, "a garage-style door is a 9 ft door")
+	var pd := HouseGarage.plan_doors(doc)
+	_ok(pd.size() == 1 and str(pd[0]["id"]) == "po_" + oid, "the house has one garage door of its own")
+	var before := HouseSync.apply_plan(BuildingPresets.cottage(), _house("straight", 1))
+	var after := HouseSync.apply_plan(BuildingPresets.cottage(), doc)
+	_ok((before.get("roof_pieces", []) as Array).size() == (after.get("roof_pieces", []) as Array).size(), "an in-house garage door adds no roof piece")
+	var root := Node3D.new()
+	GarageDoors.attach(root, {"plan": doc})
+	_ok(root.get_node_or_null("GarageDoors") != null, "the in-house garage door gets a door node")
+	root.free()
+	_ok(east != "", "wall lookup")
+	var lifted := {"base_y_offset_m": 0.5}
+	_near(HouseInteriorBuilder.house_lift_m(lifted), 0.5, 0.001, "the Raise lifts the interior with the shell")
+	_near(HouseInteriorBuilder.house_lift_m({}), 0.0, 0.001, "no Raise, no lift")

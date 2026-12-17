@@ -166,6 +166,8 @@ static func exterior_elements(spec: Dictionary) -> Array:
 			var o: Dictionary = plan["openings"][oid]
 			if not outer.has(str(o["wall"])):
 				continue
+			if str(o.get("style", "")) == "garage" and str(o["type"]) == "door":
+				continue                # its own door (GarageDoors) fills the opening
 			var c := HousePlan.opening_pos(plan, oid)
 			var tol := float(plan["walls"][str(o["wall"])]["t"]) * 0.5 + EDGE_TOL_M
 			var edge := -1

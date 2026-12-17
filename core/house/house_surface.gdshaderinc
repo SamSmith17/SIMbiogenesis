@@ -7,7 +7,7 @@
 //       kind 0 none, 1 partition, 2 outer wall (the normal points OUT)
 //       role 0 wall geometry, 1 goes with its wall, 2 ceiling, 3 a wall joint
 //       (inside the walls: nothing as built, wall geometry once a storey is opened)
-//   CUSTOM1 = (storey floor y, storey ceiling y, floor pattern, spare)
+//   CUSTOM1 = (storey floor y, storey ceiling y, floor pattern, 1 on a doorway's jambs: no skirting)
 //       pattern 0 none, 1 wood, 2 tile, 3 carpet, 4 concrete, 5 stone
 // HouseCut (core/house/house_cut.gd) MIRRORS the rule and the two constants:
 // edit both (house_cut_selftest parses them).
@@ -122,7 +122,7 @@ vec3 house_albedo(vec3 base, vec3 p, vec3 n_local, vec4 c0, vec4 c1, vec2 fw) {
 		// a wall face: skirting board at its foot, and a soft shade into the corners
 		float h = p.y - c1.x;
 		float room = max(c1.y - c1.x, 1.0);
-		if (h < baseboard_m && h > -0.001) {
+		if (h < baseboard_m && h > -0.001 && c1.w < 0.5) {
 			col = trim_color * (0.9 + 0.1 * smoothstep(0.0, baseboard_m, h));
 		} else {
 			col *= 1.0 - 0.10 * (1.0 - smoothstep(baseboard_m, baseboard_m + 0.02, h));

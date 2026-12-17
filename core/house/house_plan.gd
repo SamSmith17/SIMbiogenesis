@@ -674,6 +674,12 @@ static func unsplit_pairs(plan: Dictionary) -> Array:
 
 # --- openings --------------------------------------------------------------
 
+## A garage door in the house's own wall (a door opening styled "garage"): a standard
+## 9 x 7 ft sectional unless the player typed another width.
+const GARAGE_DOOR_W := 2.74
+const GARAGE_DOOR_H := 2.13
+
+
 static func _opening_defaults(typ: String) -> Dictionary:
 	match typ:
 		"window":
@@ -757,6 +763,10 @@ static func add_opening(plan: Dictionary, wid: String, at: float, w: float = 0.0
 			o[k] = opts[k]
 	if w > 0.0:
 		o["w"] = w
+	elif str(o.get("style", "")) == "garage" and str(o["type"]) == "door":
+		o["w"] = GARAGE_DOOR_W
+		if not opts.has("h"):
+			o["h"] = GARAGE_DOOR_H
 	var wall: Dictionary = plan["walls"][wid]
 	var avail := wall_len(plan, wid) - _end_inset(plan, wid, str(wall["a"])) \
 		- _end_inset(plan, wid, str(wall["b"])) - 2.0 * JAMB_M

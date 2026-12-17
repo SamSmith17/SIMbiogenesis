@@ -31,7 +31,7 @@ static func attach(root: Node3D, spec: Dictionary) -> void:
 	if not (plan_v is Dictionary):
 		return
 	var doc := HouseDoc.normalize((plan_v as Dictionary).duplicate(true))
-	if not HouseGarage.has_any(doc):
+	if HouseGarage.all_doors(doc).is_empty():
 		return
 	var n := GarageDoors.new()
 	n.name = NODE_NAME
@@ -48,9 +48,9 @@ func _ready() -> void:
 	body.collision_layer = 1
 	body.collision_mask = 1
 	add_child(body)
-	for o: Dictionary in HouseGarage.garages(_doc):
+	for o: Dictionary in HouseGarage.all_doors(_doc):
 		var id := str(o["id"])
-		var xf := HouseGarage.door_xf(o, _fs)
+		var xf: Transform3D = o["xf"] if o.has("xf") else HouseGarage.door_xf(o, _fs)
 		var pivot := Node3D.new()
 		pivot.name = "Door_" + id
 		pivot.transform = xf

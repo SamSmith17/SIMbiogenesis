@@ -43,6 +43,9 @@ const RAIL_POST_GAP := 1.2
 const RAIL_T := 0.045
 const RAIL_BOX_T := 0.08
 const CEIL_T := 0.1
+const HEADER_H := 0.2
+const ROOF_T := 0.16               ## the porch roof's thickness under its surface (soffit included)
+const HEADER_EMBED_M := 0.12       ## how far a header's top reaches up into the roof
 const STAIR_POST_GAP := 1.2
 const STAIR_BOTTOM_Y := 0.1        ## the pitched bottom rail's height over the nosing line
 const STAIR_SIDE_BOX_T := 0.08
@@ -384,18 +387,35 @@ static func _porch_roof(m: HouseMesh, doc: Dictionary, o: Dictionary, fs: float)
 		var w := ax * (BEAD_GROOVE_W * 0.5)
 		m.quad("wood", Vector3(g0.x - w.x, cy - 0.004, g0.y - w.y), Vector3(g1.x - w.x, cy - 0.004, g1.y - w.y),
 			Vector3(g1.x + w.x, cy - 0.004, g1.y + w.y), Vector3(g0.x + w.x, cy - 0.004, g0.y + w.y), Vector3.DOWN, groove)
+	# The header over every free edge follows the roof's underside up toward the house: its
+	# top is HEADER_EMBED_M inside the roof, so it meets the roof along its whole run
+	# (the roof is thicker than the beam, and the beam ends reach the posts).
+	var wt := HouseDoc.wall_top_m(doc)
+	var posts := HouseOutdoor.roof_posts(doc, o)
 	for i in poly.size():
 		if HouseOutdoor.touches_house(doc, o, i):
 			continue
 		var f := HouseOutdoor.edge_frame(o, i)
 		var p0: Vector2 = f["p0"]
 		var p1: Vector2 = f["p1"]
-		m.bar("wood", Vector3(p0.x, top + hh - 0.14, p0.y), Vector3(p1.x, top + hh - 0.14, p1.y), 0.12, 0.2, PAINT.darkened(0.05))
-	for q: Vector2 in HouseOutdoor.posts(doc, o):
-		m.box("wood", Vector3(q.x, top + hh * 0.5, q.y), Vector3(POST_W, hh, POST_W), PAINT)
+		m.bar("wood", Vector3(p0.x, header_top(doc, o, p0, wt, top + hh) - HEADER_H * 0.5, p0.y),
+			Vector3(p1.x, header_top(doc, o, p1, wt, top + hh) - HEADER_H * 0.5, p1.y), 0.12, HEADER_H, PAINT.darkened(0.05))
+	for q: Vector2 in posts:
+		var ht := header_top(doc, o, q, wt, top + hh)
+		var ph := ht - HEADER_H * 0.5 - top
+		m.box("wood", Vector3(q.x, top + ph * 0.5, q.y), Vector3(POST_W, ph, POST_W), PAINT)
 		# a base and a capital, so a post reads as a porch column
 		m.box("wood", Vector3(q.x, top + 0.06, q.y), Vector3(POST_W + 0.07, 0.12, POST_W + 0.07), PAINT)
-		m.box("wood", Vector3(q.x, top + hh - 0.28, q.y), Vector3(POST_W + 0.07, 0.07, POST_W + 0.07), PAINT)
+		m.box("wood", Vector3(q.x, top + ph - 0.2, q.y), Vector3(POST_W + 0.07, 0.07, POST_W + 0.07), PAINT)
+
+
+## The top of a porch header at plan point q: HEADER_EMBED_M inside the roof's
+## underside there (the roof is ROOF_T thick); `fallback` with no roof piece.
+static func header_top(doc: Dictionary, o: Dictionary, q: Vector2, wall_top: float, fallback: float) -> float:
+	var y := HouseOutdoor.porch_roof_y(doc, o, q, wall_top)
+	if is_nan(y):
+		return fallback - 0.04
+	return y - ROOF_T + HEADER_EMBED_M
 
 
 static func _pergola(m: HouseMesh, doc: Dictionary, o: Dictionary, fs: float) -> void:
@@ -524,5 +544,5 @@ static func collision(m: HouseMesh, doc: Dictionary, fs: float) -> void:
 		if kind == "porch" and bool(o.get("roof", true)):
 			var hh := float(o.get("h_m", HouseOutdoor.DEFAULT_ROOF_H))
 			HouseInteriorBuilder.slab(m, poly, [], top + hh - CEIL_T, top + hh)
-			for q: Vector2 in HouseOutdoor.posts(doc, o):
+			for q: Vector2 in HouseOutdoor.roof_posts(doc, o):
 				m.box("col", Vector3(q.x, top + hh * 0.5, q.y), Vector3(POST_W, hh, POST_W), WOOD)

@@ -28,7 +28,7 @@ const DOOR_HEIGHTS := [7.0 * FT, 8.0 * FT]
 const STYLES := ["sectional", "carriage", "tilt"]
 const STYLE_LABELS := {"sectional": "Sectional (rolls up)", "carriage": "Carriage (swings out)",
 	"tilt": "Tilt-up (swings up and out)"}
-const ROOFS := ["gable", "lean_to"]
+const ROOFS := ["gable", "lean_to", "none"]   ## "none": an attached garage under the house roof (no roof piece)
 const WALL_T := 0.15
 const SLAB_T := 0.15
 const STEP_M := 0.17               ## the garage floor stands this far under the house floor
@@ -73,6 +73,43 @@ static func garages(doc: Dictionary) -> Array:
 		if o is Dictionary and is_garage(o as Dictionary):
 			out.append(o)
 	return out
+
+
+## The garage doors that stand in the HOUSE's own outer walls (a door opening styled
+## "garage"): a garage inside the house, under the house roof, with no roof piece of its
+## own. Each is a garage-shaped dict {id "po_<opening>", plan_door, door_w, door_h,
+## door_style, xf (the door's frame in the house: x along it, z into the house, origin at
+## the wall's outer face on the floor)}.
+static func plan_doors(doc: Dictionary) -> Array:
+	var out: Array = []
+	if HouseDoc.count(doc) < 1:
+		return out
+	var plan := HouseDoc.storey(doc, 0)
+	if plan.is_empty():
+		return out
+	for g: Dictionary in HouseInteriorBuilder.door_gaps(doc, 0, plan):
+		if str(g.get("style", "")) != "garage" or not bool(g.get("outside", false)):
+			continue
+		var oid := str(g["opening"])
+		var op: Dictionary = plan["openings"][oid]
+		if str(op.get("type", "door")) != "door":
+			continue
+		var w: Dictionary = plan["walls"][str(g["wall"])]
+		var no: Vector2 = g["out_normal"]
+		var c := HousePlan.opening_pos(plan, oid) + no * (float(w["t"]) * 0.5)
+		var d := Vector2(-no.y, no.x)
+		var inn := -no
+		out.append({"id": "po_" + oid, "kind": "plan_garage_door", "plan_door": true, "opening": oid,
+			"door_w": float(op["w"]), "door_h": float(op["h"]),
+			"door_style": str(op.get("garage_style", "sectional")),
+			"xf": Transform3D(Basis(Vector3(d.x, 0.0, d.y), Vector3.UP, Vector3(inn.x, 0.0, inn.y)),
+				Vector3(c.x, 0.0, c.y))})
+	return out
+
+
+## Every garage door of a house: the outdoor garages' and the ones in its own walls.
+static func all_doors(doc: Dictionary) -> Array:
+	return garages(doc) + plan_doors(doc)
 
 
 static func has_any(doc: Dictionary) -> bool:
@@ -629,7 +666,7 @@ static func drop_link(doc: Dictionary, id: String) -> void:
 static func pieces(doc: Dictionary, house_wall_top: float, house_pitch_deg: float = 28.0, fs: float = 0.35) -> Array:
 	var out: Array = []
 	for o: Dictionary in garages(doc):
-		if not bool(o.get("attached", false)):
+		if not bool(o.get("attached", false)) or str(o.get("roof", "gable")) == "none":
 			continue
 		var fr := frame(o)
 		if fr.is_empty():

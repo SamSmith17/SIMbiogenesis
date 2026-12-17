@@ -45,6 +45,7 @@ const VISIBLE_END_M := 60.0
 const WALL_DEFAULT := Color(0.89, 0.86, 0.80)
 const CEILING := Color(0.93, 0.92, 0.89)
 const REVEAL := Color(0.90, 0.89, 0.86)
+const REVEAL_FLAG := 1.0           ## CUSTOM1.w on a doorway's jambs: house_albedo paints no skirting there
 const RIM := Color(0.74, 0.70, 0.64)
 const LEAF := Color(0.78, 0.73, 0.64)
 const GLASS := Color(0.62, 0.76, 0.86, 0.28)
@@ -381,6 +382,10 @@ static func _reveal(m: HouseMesh, a: Vector2, d: Vector2, nl: Vector2, h: float,
 		y0 = fy + FLOOR_LIFT
 	var y1 := minf(fy + float(o["sill"]) + float(o["h"]), cy)
 	var d3 := Vector3(d.x, 0.0, d.y)
+	# the jambs are not wall faces: no skirting board runs round them into the opening
+	# (CUSTOM1.w = 1 tells house_albedo so)
+	var c1_keep := m.c1
+	m.c1.a = REVEAL_FLAG
 	# a sill over the knee would lie in the cut wall's top: it goes with the wall
 	var c_keep := m.c0
 	if y0 > fy + HouseCut.KNEE_M - 1e-3:
@@ -395,6 +400,7 @@ static func _reveal(m: HouseMesh, a: Vector2, d: Vector2, nl: Vector2, h: float,
 		_fp(a, d, nl, -h, u0, y0), d3, REVEAL)
 	m.quad("walls", _fp(a, d, nl, h, u1, y0), _fp(a, d, nl, h, u1, y1), _fp(a, d, nl, -h, u1, y1),
 		_fp(a, d, nl, -h, u1, y0), -d3, REVEAL)
+	m.c1 = c1_keep
 
 
 ## Door leaves standing open at 90 degrees. "l" hinges at the a-side jamb, "r"
@@ -646,7 +652,7 @@ static func door_gaps(doc: Dictionary, si: int, plan: Dictionary = {}) -> Array:
 			var half := maxf(float(o["w"]), WALK_GAP_M) * 0.5
 			var u0 := maxf(float(o["at"]) - half, 0.0)
 			var u1 := minf(float(o["at"]) + half, wl)
-			out.append({"storey": si, "wall": wid, "opening": oid, "u0": u0, "u1": u1,
+			out.append({"storey": si, "wall": wid, "opening": oid, "u0": u0, "u1": u1, "style": str(o.get("style", "")),
 				"p0": a + d * u0, "p1": a + d * u1, "width": u1 - u0, "h": float(o["h"]),
 				"outside": out_l or out_r, "out_normal": (nl if out_l else -nl) if (out_l or out_r) else Vector2.ZERO})
 			if si == 0 and (out_l or out_r) and has_decks:
@@ -802,7 +808,7 @@ static func _door_steps(m: HouseMesh, plan: Dictionary, gaps: Array, fy: float, 
 	var rise := rr.y / float(n)
 	var tread := rr.x / float(n)
 	for g: Dictionary in gaps:
-		if not bool(g["outside"]) or bool(g.get("on_deck", false)):
+		if not bool(g["outside"]) or bool(g.get("on_deck", false)) or str(g.get("style", "")) == "garage":
 			continue
 		var w: Dictionary = plan["walls"][str(g["wall"])]
 		var no: Vector2 = g["out_normal"]
@@ -900,12 +906,22 @@ static func skin_color(spec: Dictionary) -> Color:
 	return Color(0.86, 0.83, 0.77)
 
 
+## How far the look's Raise lifts the shell (BuildingBuilder clamps it to +-5 m).
+static func house_lift_m(spec: Dictionary) -> float:
+	return clampf(float(spec.get("base_y_offset_m", 0.0)), -5.0, 5.0)
+
+
 ## Adds the interior and the collision to a built house: "Interior" (a mesh per
 ## storey S0, S1, ... and a few lights) and the hidden "CollisionMesh".
 static func attach(root: Node3D, spec: Dictionary) -> void:
 	var e := meshes_for(spec)
 	var inner := Node3D.new()
 	inner.name = "Interior"
+	# The look's "Raise" (base_y_offset_m) lifts the shell; the rooms, the porches and the
+	# collision stand in the same frame, so they rise with it (else the porch header and the
+	# roof, and every floor and door sill, were that far apart).
+	var lift := house_lift_m(spec)
+	inner.position.y = lift
 	root.add_child(inner)
 	inner.set_meta("skin_color", skin_color(spec))
 	var idx := 0
@@ -961,6 +977,7 @@ static func attach(root: Node3D, spec: Dictionary) -> void:
 		om.set_meta("skip_prop_collision", true)
 		om.visibility_range_end = VISIBLE_END_M
 		om.visibility_range_end_margin = 5.0
+		om.position.y = lift
 		root.add_child(om)
 	var col: ArrayMesh = e["col"]
 	if col != null and col.get_surface_count() > 0:
@@ -968,7 +985,12 @@ static func attach(root: Node3D, spec: Dictionary) -> void:
 		cm.name = "CollisionMesh"
 		cm.mesh = col
 		cm.visible = false
+		cm.position.y = lift
 		root.add_child(cm)
 	# the garage doors move, so they are nodes of their own, not part of the cached meshes
-	if spec.get("plan") is Dictionary and HouseOutdoor.has_any(spec["plan"] as Dictionary):
+	if spec.get("plan") is Dictionary and (HouseOutdoor.has_any(spec["plan"] as Dictionary)
+			or not HouseGarage.plan_doors(spec["plan"] as Dictionary).is_empty()):
 		GarageDoors.attach(root, spec)
+		var gdn := root.get_node_or_null("GarageDoors") as Node3D
+		if gdn != null:
+			gdn.position.y = lift

@@ -506,6 +506,11 @@ static func set_opening(plan: Dictionary, oid: String, patch: Dictionary) -> boo
 			o[k] = patch[k]
 	if patch.has("w"):
 		o["w"] = clampf(float(patch["w"]), HousePlan.MIN_OPENING_M, 6.0)
+	elif str(patch.get("style", "")) == "garage" and str(o["type"]) == "door" and float(o["w"]) < 1.5:
+		# turning a door into a garage door makes it a garage-door size
+		o["w"] = HousePlan.GARAGE_DOOR_W
+		if not patch.has("h"):
+			o["h"] = HousePlan.GARAGE_DOOR_H
 	o["h"] = clampf(float(o["h"]), 0.3, 4.0)
 	o["sill"] = clampf(float(o["sill"]), 0.0, 3.0)
 	var wid := str(o["wall"])

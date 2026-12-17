@@ -8,7 +8,7 @@ extends SceneTree
 ## Run (after --import):
 ##   Godot --headless --path . --script core/house/house_nav_selftest.gd
 
-const EXPECTED_CHECKS := 104
+const EXPECTED_CHECKS := 106
 
 var _pass := 0
 var _fail := 0
@@ -333,6 +333,13 @@ func _test_garage_nav() -> void:
 	_ok(_gaps_in(shut) == g0 + 1, "a shut garage door is a wall: only the shared person door is a new gap")
 	_ok(_gaps_in(HouseNav.entries(doc, _xf, {gid: true})) == g0 + 2, "an open one leaves exactly one more gap")
 	_ok(HouseNav.entries(_house("straight"), _xf).size() == plain.size(), "a house with no garage has the same nav entries as before")
+	var d2 := _house("straight")
+	var p2 := HouseDoc.storey(d2, 0)
+	var east := _wall_between(p2, Vector2(4.9, 0), Vector2(4.9, 3.9))
+	var oid := HousePlan.add_opening(p2, east, 1.95, 0.0, {"type": "door", "style": "garage"})
+	var base := _gaps_in(HouseNav.entries(_house("straight"), _xf))
+	_ok(oid != "" and _gaps_in(HouseNav.entries(d2, _xf)) == base, "a shut in-house garage door is a wall")
+	_ok(_gaps_in(HouseNav.entries(d2, _xf, {"po_" + oid: true})) == base + 1, "an open one is a gap")
 
 
 func _gaps_in(entries: Array) -> int:

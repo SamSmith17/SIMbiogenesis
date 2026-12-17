@@ -2098,7 +2098,7 @@ func _garage_tool_rows() -> void:
 		_set_opt(oo, {"door_style": str(v)}), "", "garage_door_style")
 	FormRow.select_meta(ds.control as OptionButton, str(oo.get("door_style", "sectional")))
 	box.add_child(ds)
-	var rf := FormRow.option("Roof", [["gable", "Gable"], ["lean_to", "Lean-to"]], func(v: Variant) -> void:
+	var rf := FormRow.option("Roof", [["gable", "Gable"], ["lean_to", "Lean-to"], ["none", "Under the house roof (no roof of its own)"]], func(v: Variant) -> void:
 		_set_opt(oo, {"roof": str(v)}), "A garage against the house joins its roof to the house's", "garage_roof")
 	FormRow.select_meta(rf.control as OptionButton, str(oo.get("roof", "gable")))
 	box.add_child(rf)
@@ -2268,9 +2268,9 @@ func _insp_garage(o: Dictionary) -> void:
 		"Where the middle of the door is along its wall"))
 	_insp_box.add_child(_len_edit("garage_wall_h", "Wall height", float(o.get("wall_h", HouseGarage.DEFAULT_WALL_H)), func(v: float) -> void:
 		_outdoor_edit("", func() -> void: HouseOutdoor.set_keys(_doc, id, {"wall_h": clampf(v, 2.2, 4.0)}))))
-	var rf := FormRow.option("Roof", [["gable", "Gable"], ["lean_to", "Lean-to"]], func(v: Variant) -> void:
+	var rf := FormRow.option("Roof", [["gable", "Gable"], ["lean_to", "Lean-to"], ["none", "Under the house roof (no roof of its own)"]], func(v: Variant) -> void:
 		_outdoor_edit("", func() -> void: HouseOutdoor.set_keys(_doc, id, {"roof": str(v),
-			"pitch_deg": HouseGarage.PITCH_GABLE if str(v) == "gable" else HouseGarage.PITCH_LEAN})), "An attached garage's roof joins the house roof", "garage_roof")
+			"pitch_deg": HouseGarage.PITCH_LEAN if str(v) == "lean_to" else HouseGarage.PITCH_GABLE})), "An attached garage's roof joins the house roof", "garage_roof")
 	FormRow.select_meta(rf.control as OptionButton, str(o.get("roof", "gable")))
 	_insp_box.add_child(rf)
 	_insp_box.add_child(_num_edit("garage_pitch", "Roof pitch", float(o.get("pitch_deg", HouseGarage.PITCH_GABLE)), func(v: float) -> void:

@@ -147,7 +147,7 @@ static func surface_heights(doc: Dictionary, p: Vector2) -> PackedFloat32Array:
 # --- walls ----------------------------------------------------------------------
 
 ## One storey's walls as world-space bands: [{a, b, gaps: [[p0, p1]]}].
-static func walls(doc: Dictionary, si: int, xf: Transform3D) -> Array:
+static func walls(doc: Dictionary, si: int, xf: Transform3D, garage_open: Dictionary = {}) -> Array:
 	var out: Array = []
 	var plan := HouseDoc.storey(doc, si)
 	if plan.is_empty():
@@ -155,6 +155,9 @@ static func walls(doc: Dictionary, si: int, xf: Transform3D) -> Array:
 	var gaps_by_wall := {}
 	for g: Dictionary in HouseInteriorBuilder.door_gaps(doc, si, plan):
 		var wid := str(g["wall"])
+		# a garage door in the house's own wall is a wall until it is opened
+		if str(g.get("style", "")) == "garage" and not bool(garage_open.get("po_" + str(g["opening"]), false)):
+			continue
 		if not gaps_by_wall.has(wid):
 			gaps_by_wall[wid] = []
 		(gaps_by_wall[wid] as Array).append([world_xz(xf, g["p0"]), world_xz(xf, g["p1"])])
@@ -229,7 +232,7 @@ static func entries(doc: Dictionary, xf: Transform3D, garage_open: Dictionary = 
 				e["interior_flags"] = NpcNavGrid.F_INTERIOR | NpcNavGrid.F_STRUCTURE
 				e["floor_y"] = xf.origin.y
 			out.append(e)
-		out.append({"layer": si, "walls": walls(doc, si, xf),
+		out.append({"layer": si, "walls": walls(doc, si, xf, garage_open),
 			"flags": NpcNavGrid.F_BLOCKED | NpcNavGrid.F_WALL | NpcNavGrid.F_STRUCTURE})
 	for b: Dictionary in stair_blocks(doc, xf):
 		out.append({"layer": int(b["layer"]), "poly": b["poly"],

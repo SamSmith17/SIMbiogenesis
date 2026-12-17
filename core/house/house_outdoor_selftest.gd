@@ -4,7 +4,7 @@ extends SceneTree
 ## porches and pergolas as plan objects. Run (after --import):
 ##   Godot --headless --path . --script core/house/house_outdoor_selftest.gd
 
-const EXPECTED_CHECKS := 177
+const EXPECTED_CHECKS := 181
 
 ## Pins of a plan with NO outdoor objects (taken before this phase): the
 ## storey meshes' vertex hashes and the collision mesh [hash, triangles], per
@@ -502,6 +502,29 @@ func _test_pergola_porch() -> void:
 	for p: Dictionary in spec.get("roof_pieces", []):
 		kinds.append(str(p.get("kind", "main")))
 	_ok(kinds.has("porch") and kinds.has("main"), "apply_plan gives the house its roof and the porch's")
+	# the porch roof's header sits in the roof's underside and meets its posts
+	var po2 := HouseOutdoor.find(d2, porch)
+	var wt := HouseDoc.wall_top_m(d2)
+	var rposts := HouseOutdoor.roof_posts(d2, po2)
+	_ok(rposts.size() >= 2, "a roofed porch always has posts under its header (%d)" % rposts.size())
+	var q0 := Vector2(2.5, 5.7)
+	var ry := HouseOutdoor.porch_roof_y(d2, po2, q0, wt)
+	var ht := HouseOutdoorBuilder.header_top(d2, po2, q0, wt, 2.4)
+	_ok(not is_nan(ry) and ht < ry and ht > ry - HouseOutdoorBuilder.ROOF_T, "the header's top is inside the roof, not under or through it (%.2f vs %.2f)" % [ht, ry])
+	var q1 := Vector2(2.5, 4.4)
+	_ok(HouseOutdoorBuilder.header_top(d2, po2, q1, wt, 2.4) > ht, "the header follows the roof's slope toward the house")
+	# the user's garage inside the house roof has no piece of its own
+	var d3 := _house("straight", 1)
+	var dw2 := HouseGarage.PRESETS["double"]
+	var g3 := HouseGarage.add_at(d3, Vector2(0.0, 5.0), float(dw2["w"]), float(dw2["d"]))
+	var had_go := false
+	for pc0: Dictionary in HouseSync.apply_plan(BuildingPresets.cottage(), d3).get("roof_pieces", []):
+		had_go = had_go or str(pc0.get("id", "")).begins_with("go_")
+	HouseOutdoor.set_keys(d3, g3, {"roof": "none"})
+	var has_go := false
+	for pc: Dictionary in HouseSync.apply_plan(BuildingPresets.cottage(), d3).get("roof_pieces", []):
+		has_go = has_go or str(pc.get("id", "")).begins_with("go_")
+	_ok(had_go and not has_go and HouseGarage.pieces(d3, HouseDoc.wall_top_m(d3), 28.0, 0.35).is_empty(), "an attached garage under the house roof adds no roof piece")
 	var no_porch := HouseSync.apply_plan(BuildingPresets.cottage(), _house("straight", 1))
 	_near(float(spec["height_m"]), float(no_porch["height_m"]), 0.001, "a porch roof does not change the house's height")
 

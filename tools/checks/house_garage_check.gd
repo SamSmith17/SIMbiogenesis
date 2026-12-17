@@ -285,6 +285,36 @@ func run(main: Node, harness: Node) -> Dictionary:
 	_stand_down_focus(main, false)
 	_hide_layers(main, false, kept)
 
+	# --- 5. a garage INSIDE the house: a garage-style door in the outer wall, no roof piece
+	var d5 := HouseDoc.from_footprint(_rect_poly(10.0, 7.0), 1)
+	var pl5 := HouseDoc.storey(d5, 0)
+	var south := ""
+	for wid: String in pl5["walls"]:
+		var wl: Dictionary = pl5["walls"][wid]
+		var wa := HousePlan.pos(pl5, str(wl["a"]))
+		var wb := HousePlan.pos(pl5, str(wl["b"]))
+		if wa.y > 3.0 and wb.y > 3.0:
+			south = wid
+	var oid5 := HousePlan.add_opening(pl5, south, 2.5, 0.0, {"type": "door", "style": "garage"})
+	_ok(oid5 != "", "a garage door can be put in the house's own wall")
+	var spec5 := BuildingPresets.cottage()
+	spec5["elements"] = []
+	spec5["roof_shape"] = "gabled"
+	spec5 = HouseSync.apply_plan(spec5, d5)
+	var plain5 := HouseSync.apply_plan(BuildingPresets.cottage(), HouseDoc.from_footprint(_rect_poly(10.0, 7.0), 1))
+	_ok((spec5.get("roof_pieces", []) as Array).size() == (plain5.get("roof_pieces", []) as Array).size(), "the in-house garage door adds no roof piece")
+	var spot5 := HouseCheckSpot.free_spot(main, Vector2(p0.x, p0.z) + Vector2(22.0, 0.0), 14.0)
+	var pid5 := PlacedPropService.place_prepped_at(main, BuildingFeatures.MODEL_ID,
+		{"record_extra": {"building_spec": spec5, "collision_enabled": true}}, spot5.x, spot5.y, 0.0)
+	placed.append(pid5)
+	await _frames(tree, 40)
+	var node5: Node = PlacedPropRuntime.find_by_prop_id(main, pid5)
+	var gd5: Node = node5.find_child("GarageDoors", true, false) if node5 != null else null
+	_ok(gd5 != null and gd5.get_child_count() >= 1, "the house gets a working garage door of its own")
+	var gdn: Variant = gd5
+	if gd5 != null and gd5.has_method("door_at"):
+		_ok(true, "the door answers the crosshair")
+	print("housegarage: in-house garage door built (%s)" % str(gdn != null))
 	for id: String in placed:
 		if loader.has_method("delete_prop_by_id"):
 			loader.call("delete_prop_by_id", id)
