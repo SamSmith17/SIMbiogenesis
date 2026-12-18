@@ -3738,7 +3738,7 @@ into a placed house. `building_builder_modal.gd` is gone.
   ONE group named after it; circuits are `acbreaker` items; a house run is a
   connection with `conduit_style.house` = the prop id, solved in house-local space
   through the zones (memoised, so moving or turning the house is a cache hit).
-  Runs use `ConduitManager.house_material` (depth-tested) so walls hide them in
+  Runs are drawn by `HouseRunMesh` (depth-tested) so walls hide them in
   first person. Drains are lowered by `slope_drain` (≥ 2.08 %, IPC 704.1); ducts
   carry `HouseZones.DUCT_NOTE`. `acoutlet` is a pass-through type: a test load is
   an `appliance` plugged into its output.
@@ -3870,7 +3870,27 @@ into a placed house. `building_builder_modal.gd` is gone.
   Gate (real input, also at 720; on a world with no furnished house it makes and raises the demo house):
   `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/furniture_mover_check.gd -Label furniture_mover`.
   Probes: `tools/diag/house_items_probe.gd` (each piece against the floor you walk on), `house_floaters_probe.gd`.
-- Not built: a storey switch in the scoped As built, hot water, angled-wall
+- **Automatic wiring and plumbing (2026-12-18).** Designer → Services → "Wire and plumb the house" (API
+  `wire_house()` / `clear_auto()` / `set_choice(key, value)`): what is placed asks for what it needs, and the runs are laid
+  in walls, under the floor and over the ceiling.
+  - `HouseAutowire` (pure): `plan(doc, items, {foundation, roof_y})` -> {doc, notes, stats}. Needs per furniture kind and
+    opening, outlets along the walls, lights with their switch, circuits, taps, drains to stacks with vents, gas. It
+    adds fixtures (`auto`, `akey`, `serves`), circuits and `doc.runs` (path per key); hand-placed ones are kept and used;
+    `doc.services` = the choices (wires, drains, water, gas, heater, stove, fireplace, `look`, `auto_update`, `skip` = auto
+    ones the player removed). No panel, heater or entry placed = an assumed spot, named in the notes.
+  - `HouseRunRouter` (pure): the lanes (stud cavities, joists, ceiling) and the paths; drains only fall.
+  - `HouseRunMesh`: the look. `look` "service" = service colours, "real" = Romex, PEX / copper, ABS / PVC, black iron.
+  - A run's connection carries `conduit_style.plan_run`: its path is in the plan, so ConduitManager places it as it is
+    (no solve), keys it on the house's frame + plan (`_house_run_key`) and skips it between its 10 Hz checks.
+  - `HouseServices.touch(main, house_id)` plans again when a piece moves, if "When things move" is on.
+  - Traps: fixture ids are unique across storeys (`HouseFixtures.new_id`); ConduitManager sleeps with 3D wires off until
+    something must be drawn (`_schedule_sync` wakes it); `HouseFixtures.connection_ports` is cached on the plan object
+    (worked out per call, 108 runs made every frame 200 ms); no-depth runs use the alpha pass or ghosted walls veil them.
+  - Estimates, not a code check: outlet spacing, wire and pipe sizes, the circuits' split.
+  - Gates: `core/house/house_autowire_selftest.gd` (64) and `tools\harness.ps1 -World mtvernon -RunScript
+    res://tools/checks/home_autowire_check.gd -Label home_autowire -Timeout 900` (also at 720; with
+    `-UserArgs @("--autowire-reload")` it leaves the world and opens it again). Probe: `tools/diag/house_autowire_probe.gd`.
+- Not built: a storey switch in the scoped As built, angled-wall
   cavities, furniture-aware runs, an in-wall `ducting` cavity width check.
 
 ## Spaces designer (core/spaces/, 2026-11-28, F-031 + audit pass)

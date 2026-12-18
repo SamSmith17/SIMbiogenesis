@@ -650,6 +650,7 @@ func _commit(it: Dictionary, centre: Vector2, yaw: float) -> bool:
 			{"space_spec": (after["space_spec"] as Dictionary).duplicate(true)}, str(it["label"]))
 	else:
 		_loader.call("record_prop_move", pid, PropMoveHistory.pose_of(before), PropMoveHistory.pose_of(after), before)
+	HouseServices.touch(main, _house)          # its outlet, water and drain follow
 	_refresh(true)
 	update_target()
 	_show_outline()

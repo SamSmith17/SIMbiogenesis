@@ -17928,6 +17928,9 @@ func apply_prop_move_history(redo: bool) -> bool:
 		update_prop_record(pid, pose)
 	else:
 		PlacedPropService.update_prop_record(_main, pid, pose, true)
+		var host: Variant = _placed_prop_layer.find_by_id(pid).get("mount_host")
+		if host is Dictionary:
+			HouseServices.touch(_main, str((host as Dictionary).get("id", "")))
 	if _main != null and _main.has_method("show_toast"):
 		_main.call("show_toast", "%s: %s" % ["Move redone" if redo else "Move undone", str(e["label"])])
 	return true

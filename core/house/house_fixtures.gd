@@ -40,12 +40,24 @@ const KINDS := {
 		"type": "appliance", "w": 0.07, "h": 0.115},
 	"entry": {"label": "Water entry", "icon": "droplet", "mount": "wall", "y": 0.5, "domain": "water",
 		"type": "resource", "w": 0.1, "h": 0.1},
+	"tap_hot": {"label": "Hot tap", "icon": "droplet", "mount": "wall", "y": 0.9, "domain": "hot",
+		"type": "processor", "w": 0.08, "h": 0.1},
+	"heater": {"label": "Water heater", "icon": "flame", "mount": "wall", "y": 1.4, "domain": "hot",
+		"type": "processor", "w": 0.45, "h": 0.7},
+	"gas": {"label": "Gas tap", "icon": "flame", "mount": "wall", "y": 0.2, "domain": "gas",
+		"type": "processor", "w": 0.06, "h": 0.08},
+	"gas_entry": {"label": "Gas entry", "icon": "flame", "mount": "wall", "y": 0.6, "domain": "gas",
+		"type": "resource", "w": 0.16, "h": 0.2},
+	"roof_vent": {"label": "Roof vent", "icon": "wind", "mount": "ceiling", "y": 0.0, "domain": "drain",
+		"type": "resource", "w": 0.08, "h": 0.08},
 }
 
-const ORDER := ["outlet", "switch", "light", "panel", "tap", "drain", "stack", "vent", "data", "entry"]
+const ORDER := ["outlet", "switch", "light", "panel", "tap", "tap_hot", "heater", "drain", "stack", "vent", "data", "entry",
+	"gas", "gas_entry"]
 const SEAT_Y_CAVITY := 0.08    ## a ceiling fixture's cavity point above the ceiling, a drain's below the floor
 const STORE_L := 1.0e9
 const PANEL_CIRCUITS := 8
+const PANEL_MAX := 40          ## the biggest panel the automatic wiring makes
 const DEFAULT_AMPS := 15.0
 const OUTLET_W := 180.0        ## the load a "test load" row puts on an outlet by default
 
@@ -54,6 +66,8 @@ const COL_PANEL := Color(0.55, 0.57, 0.60)
 const COL_METAL := Color(0.72, 0.74, 0.77)
 const COL_BLUE := Color(0.25, 0.45, 0.80)
 const COL_DRAIN := Color(0.30, 0.31, 0.33)
+const COL_HOT := Color(0.78, 0.26, 0.22)
+const COL_GAS := Color(0.80, 0.62, 0.22)
 const COL_LIGHT := Color(1.0, 0.96, 0.82)
 
 
@@ -63,6 +77,20 @@ static func known(kind: String) -> bool:
 
 static func mount_of(kind: String) -> String:
 	return str((KINDS.get(kind, {}) as Dictionary).get("mount", "wall"))
+
+
+## How one fixture is mounted. A wall kind with no wall (the sink of an island)
+## comes up through the floor.
+static func mount_for(fx: Dictionary) -> String:
+	if str(fx.get("wall", "")) != "":
+		return "wall"
+	var m := mount_of(str(fx.get("kind", "outlet")))
+	return "floor" if m == "wall" else m
+
+
+## How many circuits a panel holds.
+static func panel_slots(fx: Dictionary) -> int:
+	return maxi(int(fx.get("slots", PANEL_CIRCUITS)), PANEL_CIRCUITS)
 
 
 static func label_of(kind: String) -> String:
@@ -89,6 +117,16 @@ static func find(doc: Dictionary, fid: String) -> Dictionary:
 		if str((e["fx"] as Dictionary).get("id", "")) == fid:
 			return e
 	return {}
+
+
+## A fixture id no storey has (each plan counts its own ids, and the graph knows a
+## fixture by its id alone). `avoid`: more ids that are spoken for.
+static func new_id(doc: Dictionary, si: int, avoid: Array = []) -> String:
+	var plan := HouseDoc.storey(doc, si)
+	var fid := HousePlan._new_id(plan, "f")
+	while avoid.has(fid) or not find(doc, fid).is_empty():
+		fid = HousePlan._new_id(plan, "f")
+	return fid
 
 
 static func of_kind(doc: Dictionary, kind: String) -> Array:
@@ -159,7 +197,7 @@ static func add(doc: Dictionary, si: int, kind: String, p: Vector2, opts: Dictio
 		fx["p"] = [snappedf(p.x, 0.01), snappedf(p.y, 0.01)]
 	if kind == "panel":
 		fx["circuits"] = []
-	var fid := HousePlan._new_id(plan, "f")
+	var fid := new_id(doc, si)
 	fx["id"] = fid
 	(plan["fixtures"] as Array).append(fx)
 	return {"ok": true, "id": fid, "why": ""}
@@ -192,6 +230,13 @@ static func remove(doc: Dictionary, fid: String) -> bool:
 		for fx_v: Variant in plan["fixtures"]:
 			if str((fx_v as Dictionary).get("id", "")) == fid:
 				hit = true
+				var ak := str((fx_v as Dictionary).get("akey", ""))
+				if ak.get_slice(":", 0) in ["wall", "light", "switch"]:
+					var sv: Dictionary = doc["services"] if doc.get("services") is Dictionary else {}
+					var sk: Array = sv.get("skip", []) as Array
+					sk.append(ak)                    # HouseAutowire does not put it back
+					sv["skip"] = sk
+					doc["services"] = sv
 				continue
 			keep.append(fx_v)
 		if hit:
@@ -222,10 +267,14 @@ static func move(doc: Dictionary, fid: String, p: Vector2) -> Dictionary:
 		fx["wall"] = hit["wall"]
 		fx["at"] = clampf(float(hit["at"]), 0.15, maxf(wlen - 0.15, 0.15))
 		fx["side"] = hit["side"]
+		if not fx.has("y"):
+			fx["y"] = float((KINDS[kind] as Dictionary)["y"])
+		fx.erase("p")
 	else:
 		if not _inside_footprint(doc, si, p):
 			return {"ok": false, "why": "Put it inside the house."}
 		fx["p"] = [snappedf(p.x, 0.01), snappedf(p.y, 0.01)]
+	fx.erase("auto")                 # moved by hand: the automatic wiring leaves it there
 	return {"ok": true, "why": ""}
 
 
@@ -267,7 +316,7 @@ static func plan_point(doc: Dictionary, si: int, fx: Dictionary) -> Vector2:
 static func pose(doc: Dictionary, si: int, fx: Dictionary) -> Dictionary:
 	var kind := str(fx.get("kind", "outlet"))
 	var y0 := HouseDoc.storey_y(doc, si)
-	var mount := mount_of(kind)
+	var mount := mount_for(fx)
 	if mount == "wall":
 		var plan := HouseDoc.storey(doc, si)
 		var wid := str(fx.get("wall", ""))
@@ -308,12 +357,14 @@ static func port_handles(kind: String) -> Array:
 		"panel":
 			# Its breakers are bound to it too: every handle lands on the panel's face.
 			var hs: Array = ["ac_in", "input", "output"]
-			for i in PANEL_CIRCUITS:
+			for i in PANEL_MAX:
 				hs.append("circuit_%d" % i)
 			return hs
-		"tap":
+		"tap", "tap_hot", "gas":
 			return ["res_in_0", "res_out_0"]
-		"drain", "stack", "vent", "entry":
+		"heater":
+			return ["res_in_0", "res_out_0", "power_in"]
+		"drain", "stack", "vent", "entry", "gas_entry", "roof_vent":
 			return ["input", "output"]
 	return ["input"]
 
@@ -326,13 +377,60 @@ static func connection_ports(rec: Dictionary, fid: String = "") -> Array:
 	var bs: Variant = rec.get("building_spec")
 	if not (bs is Dictionary) or not ((bs as Dictionary).get("plan") is Dictionary):
 		return out
-	var doc := HouseDoc.normalize(((bs as Dictionary)["plan"] as Dictionary).duplicate(true))
+	var by_id := _ports_of(bs as Dictionary)
+	if fid != "":
+		return (by_id.get(fid, []) as Array).duplicate(true)
+	for id: String in by_id:
+		out.append_array((by_id[id] as Array).duplicate(true))
+	return out
+
+
+const PORTS_RECHECK_MS := 250
+## [plan dictionary, its hash, the lift, when last checked (ms), {fixture id: ports}, fixtures], newest first.
+static var _ports_cache: Array = []
+
+
+## Every fixture's ports of one house, kept while its plan stays the same. A wired house has a
+## hundred runs and the wires, the plugs and the crosshair all ask for their ends many times a
+## second: working the plan through for each made a frame 200 ms long.
+static func _ports_of(bs: Dictionary) -> Dictionary:
+	var raw: Dictionary = bs["plan"]
+	var now := Time.get_ticks_msec()
 	# ports are in the model's frame; a raised house's rooms stand higher in it
-	var lift := HouseInteriorBuilder.house_lift_m(bs as Dictionary)
+	var lift := HouseInteriorBuilder.house_lift_m(bs)
+	var h := 0
+	for i in _ports_cache.size():
+		var e: Array = _ports_cache[i]
+		if not is_same(e[0], raw) or float(e[2]) != lift:
+			continue
+		if now - int(e[3]) < PORTS_RECHECK_MS and int(e[5]) == _count_raw(raw):
+			return e[4]
+		h = raw.hash()
+		if h == int(e[1]):
+			e[3] = now
+			return e[4]
+		_ports_cache.remove_at(i)
+		break
+	var made := _ports_now(HouseDoc.normalize(raw.duplicate(true)), lift)
+	_ports_cache.push_front([raw, h if h != 0 else raw.hash(), lift, now, made, _count_raw(raw)])
+	if _ports_cache.size() > 8:
+		_ports_cache.pop_back()
+	return made
+
+
+## How many fixtures a plan holds as it stands: an added one is seen at once.
+static func _count_raw(raw: Dictionary) -> int:
+	var n := (raw.get("fixtures", []) as Array).size()
+	for st: Variant in raw.get("storeys", []):
+		n += ((st as Dictionary).get("fixtures", []) as Array).size()
+	return n
+
+
+static func _ports_now(doc: Dictionary, lift: float) -> Dictionary:
+	var by_id := {}
 	for e: Dictionary in all(doc):
 		var fx: Dictionary = e["fx"]
-		if fid != "" and str(fx.get("id", "")) != fid:
-			continue
+		var out: Array = []
 		var ps := pose(doc, int(e["storey"]), fx)
 		if ps.is_empty():
 			continue
@@ -340,15 +438,16 @@ static func connection_ports(rec: Dictionary, fid: String = "") -> Array:
 		var dom := str((KINDS[kind] as Dictionary)["domain"])
 		var pol := "ac" if dom == "power" else ("data" if dom == "data" else "resource")
 		var rk := {"power": "electricity", "water": "water", "drain": "greywater", "air": "thermal",
-			"data": "data"}.get(dom, "water") as String
+			"data": "data", "hot": "hot_water", "gas": "propane"}.get(dom, "water") as String
 		var pos: Vector3 = ps["pos"]
 		var n: Vector3 = ps["n"]
 		for h: String in port_handles(kind):
 			out.append({"id": "hf_%s_%s" % [fx["id"], h], "label": label_of(kind), "handle_id": h,
-				"polarity": pol, "resource_kind": rk, "x": pos.x, "y": pos.y + lift, "z": pos.z,
+				"polarity": "ac" if h == "power_in" else pol, "resource_kind": rk, "x": pos.x, "y": pos.y + lift, "z": pos.z,
 				"nx": n.x, "ny": n.y, "nz": n.z, "approach_m": 0.12,
 				"preferred_conduit_type": preferred_conduit(kind, h)})
-	return out
+		by_id[str(fx.get("id", ""))] = out
+	return by_id
 
 
 static func preferred_conduit(kind: String, handle: String = "") -> String:
@@ -359,7 +458,11 @@ static func preferred_conduit(kind: String, handle: String = "") -> String:
 			return "pex_blue"
 		"entry":
 			return "pex_blue"
-		"drain", "stack":
+		"tap_hot", "heater":
+			return "pex_red"
+		"gas", "gas_entry":
+			return "gas_iron"
+		"drain", "stack", "roof_vent":
 			return "abs_dwv"
 		"vent":
 			return "ducting"
@@ -392,6 +495,8 @@ static func emit(m: HouseMesh, doc: Dictionary, si: int) -> void:
 		var h := float(kd["h"])
 		var col := COL_PLATE
 		var depth := 0.012
+		if kind == "roof_vent" or (kind == "heater" and bool(fx.get("placed", false))):
+			continue                     # drawn by its pipe, or by the heater standing there
 		match kind:
 			"panel":
 				col = COL_PANEL
@@ -413,6 +518,17 @@ static func emit(m: HouseMesh, doc: Dictionary, si: int) -> void:
 			"entry":
 				col = COL_BLUE
 				depth = 0.05
+			"tap_hot":
+				col = COL_HOT
+				depth = 0.06
+			"heater":
+				depth = 0.24
+			"gas":
+				col = COL_GAS
+				depth = 0.05
+			"gas_entry":
+				col = COL_GAS
+				depth = 0.12
 		# What a cutaway does with it (HouseCut): a ceiling fixture goes with the
 		# ceiling, a wall fixture above the knee goes with its wall.
 		m.c0 = Color(0, 0, 0, 0)
@@ -425,7 +541,7 @@ static func emit(m: HouseMesh, doc: Dictionary, si: int) -> void:
 			m.c0 = Color(wn_c.x, wn_c.y, float(info_c["kind"]), float(HouseCut.ROLE_WITH_WALL))
 		var centre := pos + n * depth * 0.5
 		var xf := Transform3D(Basis(side, up, n), centre)
-		if kind == "light" or kind == "drain" or kind == "vent":
+		if kind == "light" or kind == "vent" or (kind == "drain" and mount_c == "floor"):
 			# Round fixtures lie in the ceiling / floor plane: a flat plate.
 			xf = Transform3D(Basis(Vector3.RIGHT, Vector3.UP, Vector3.BACK), centre)
 			var r := w * 0.5
@@ -476,7 +592,7 @@ static func add_circuit(doc: Dictionary, panel_id: String, members: Array, amps:
 		return ""
 	var panel: Dictionary = pe["fx"]
 	var cs: Array = panel.get("circuits", []) as Array
-	if cs.size() >= PANEL_CIRCUITS:
+	if cs.size() >= panel_slots(panel):
 		return ""
 	var n := 1
 	for c_v: Variant in cs:
@@ -545,6 +661,13 @@ static func circuit_of(doc: Dictionary, fid: String) -> Dictionary:
 ## How a circuit is wired: [{from, to}] with `from` = "panel" | a switch's fixture id.
 ## A light with a switch of its room on the same circuit hangs off that switch.
 static func circuit_wiring(doc: Dictionary, cid: String) -> Array:
+	var planned: Array = []
+	for r_v: Variant in doc.get("runs", []):          # HouseAutowire's own cables, box to box
+		var r: Dictionary = r_v
+		if str(r.get("circuit", "")) == cid:
+			planned.append({"from": str(r["from"]) if str(r["from"]) != "" else "panel", "to": str(r["to"])})
+	if not planned.is_empty():
+		return planned
 	var members := circuit_members(doc, cid)
 	var switches: Dictionary = {}   # room key -> switch id
 	for fid: String in members:
@@ -560,7 +683,9 @@ static func circuit_wiring(doc: Dictionary, cid: String) -> Array:
 		var e := find(doc, fid)
 		var fx: Dictionary = e["fx"]
 		var src := "panel"
-		if str(fx["kind"]) == "light":
+		if str(fx["kind"]) == "light" and members.has(str(fx.get("switch", ""))):
+			src = str(fx["switch"])
+		elif str(fx["kind"]) == "light":
 			var plan := HouseDoc.storey(doc, int(e["storey"]))
 			var k := room_key(plan, room_point(doc, int(e["storey"]), fx))
 			if k != "" and switches.has(k):
@@ -575,7 +700,8 @@ static func circuit_wiring(doc: Dictionary, cid: String) -> Array:
 ## prefixes its name; `bound_prop_id` binds it to the house.
 static func item_for(fx: Dictionary, house_id: String, label: String) -> Dictionary:
 	var kind := str(fx.get("kind", "outlet"))
-	var nm := "%s · %s" % [label_of(kind), str(fx.get("id", ""))]
+	var what := str(fx.get("name", ""))
+	var nm := "%s · %s" % [label_of(kind), what if what != "" else str(fx.get("id", ""))]
 	var specs := {"name": nm, "bound_prop_id": house_id, "house_fixture": str(fx.get("id", "")),
 		"house_kind": kind}
 	var type := str((KINDS[kind] as Dictionary)["type"])
@@ -591,20 +717,33 @@ static func item_for(fx: Dictionary, house_id: String, label: String) -> Diction
 			specs["house_switch"] = true
 			size = Vector2(80, 90)
 		"panel":
-			specs.merge({"passthrough": true, "channel_count": PANEL_CIRCUITS, "main_on": true,
-				"main_amps": 100.0, "max_amps_per_circuit": 20.0, "cost": 320.0})
-			for i in PANEL_CIRCUITS:
-				specs["c%d_name" % i] = "Circuit %d" % (i + 1)
-				specs["c%d_power_w" % i] = 0.0
-				specs["c%d_on" % i] = true
+			specs.merge(panel_specs(fx))
 			size = Vector2(170, 150)
-		"tap":
-			specs.merge({"role": "flowctl", "ctl_kind": "valve", "ctl_resource": "water", "max_rate": 600.0,
+		"tap", "tap_hot", "gas":
+			var res: String = {"tap": "water", "tap_hot": "hot_water", "gas": "propane"}[kind]
+			var rate := 600.0 if kind != "gas" else 2.0
+			var unit := "L/h" if kind != "gas" else "kg/h"
+			specs.merge({"role": "flowctl", "ctl_kind": "valve", "ctl_resource": res, "max_rate": rate,
 				"open": 1.0, "requested_state": "off", "efficiency": 1.0, "unit_ops": [], "watts": 0.0,
 				"energy_source": "", "throttle": false, "cost": 18.0,
-				"inputs": [{"kind": "water", "rate": 600.0, "unit": "L/h"}],
-				"outputs": [{"kind": "water", "rate": 600.0, "unit": "L/h"}]})
+				"inputs": [{"kind": res, "rate": rate, "unit": unit}],
+				"outputs": [{"kind": res, "rate": rate, "unit": unit}]})
 			size = Vector2(130, 110)
+		"heater":
+			# the library's Water Heater, switched off: a house with no tanks on its taps makes nothing
+			specs.merge({"watts": 4500.0, "cost": 500.0, "unit_ops": ["heating"], "energy_source": "ac",
+				"efficiency": 0.98, "energy_wh_per_unit": 112.5, "requested_state": "off",
+				"inputs": [{"kind": "water", "rate": 40.0, "unit": "L/h"}],
+				"outputs": [{"kind": "hot_water", "rate": 40.0, "unit": "L/h"}]})
+			size = Vector2(130, 120)
+		"gas_entry":
+			specs.merge({"resource_kind": "propane", "capacity_qty": STORE_L, "capacity_unit": "kg", "level": 1.0,
+				"unlimited_capacity": true, "allow_negative": true, "cost": 0.0})
+			size = Vector2(90, 100)
+		"roof_vent":
+			specs.merge({"resource_kind": "greywater", "capacity_qty": 1.0, "capacity_unit": "L", "level": 0.0,
+				"cost": 0.0})
+			size = Vector2(90, 100)
 		"entry":
 			specs.merge({"resource_kind": "water", "capacity_qty": STORE_L, "capacity_unit": "L", "level": 1.0,
 				"unlimited_capacity": true, "allow_negative": true, "cost": 0.0})
@@ -627,12 +766,43 @@ static func item_for(fx: Dictionary, house_id: String, label: String) -> Diction
 	return {"type": type, "width": size.x, "height": size.y, "specs": specs}
 
 
+## A panel's specs for the circuits it carries: {channel_count, c0_name, ...}.
+static func panel_specs(fx: Dictionary) -> Dictionary:
+	var n := panel_slots(fx)
+	var out := {"passthrough": true, "channel_count": n, "main_on": true, "main_amps": 100.0 if n <= 8 else 200.0,
+		"max_amps_per_circuit": 20.0 if n <= 8 else 50.0, "cost": 320.0}
+	var cs: Array = fx.get("circuits", []) as Array
+	for i in n:
+		out["c%d_name" % i] = str((cs[i] as Dictionary).get("name", "Circuit %d" % (i + 1))) if i < cs.size() else "Circuit %d" % (i + 1)
+		out["c%d_power_w" % i] = 0.0
+		out["c%d_on" % i] = true
+	return out
+
+
+## The graph handles of a panel with more circuits than the stock breaker panel's
+## eight ([] = the stock ones).
+static func panel_handles(fx: Dictionary) -> Array:
+	var n := panel_slots(fx)
+	if n <= PANEL_CIRCUITS:
+		return []
+	var out: Array = [{"id": "ac_in", "polarity": "ac", "rx": 0.5, "ry": 0.0}]
+	for i in n:
+		out.append({"id": "circuit_%d" % i, "polarity": "ac", "rx": 0.05 + 0.9 * float(i) / float(n - 1), "ry": 1.0})
+	return out
+
+
 ## The conduit type and graph polarity a run between two fixture kinds uses, or {}
 ## when the pair is not a service ("outlet" to "outlet" is nothing).
 static func run_kind(a_kind: String, b_kind: String) -> Dictionary:
 	var pair := [a_kind, b_kind]
 	if pair.has("entry") and pair.has("tap"):
 		return {"conduit": "pex_blue", "polarity": "resource", "resource": "water", "service": "water"}
+	if pair.has("heater") and pair.has("tap_hot"):
+		return {"conduit": "pex_red", "polarity": "resource", "resource": "hot_water", "service": "hot"}
+	if pair.has("entry") and pair.has("heater"):
+		return {"conduit": "pex_blue", "polarity": "resource", "resource": "water", "service": "water"}
+	if pair.has("gas_entry") and pair.has("gas"):
+		return {"conduit": "gas_iron", "polarity": "resource", "resource": "propane", "service": "gas"}
 	if pair.has("drain") and pair.has("stack"):
 		return {"conduit": "abs_dwv", "polarity": "resource", "resource": "greywater", "service": "drain"}
 	if a_kind == "vent" and b_kind == "vent":

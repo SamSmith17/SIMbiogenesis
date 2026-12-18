@@ -1736,7 +1736,7 @@ var svc_marks: Array = []      ## [{a: Vector2, b: Vector2, col: Color}] the run
 var svc_warn: Dictionary = {}  ## fixture id -> true: draw it in the warning colour
 
 const SVC_COLORS := {"power": Color(0.98, 0.78, 0.2), "water": Color(0.35, 0.65, 1.0), "drain": Color(0.62, 0.64, 0.68),
-	"air": Color(0.7, 0.9, 0.9), "data": Color(0.35, 0.85, 0.75)}
+	"hot": Color(0.95, 0.35, 0.28), "gas": Color(0.92, 0.6, 0.18), "air": Color(0.7, 0.9, 0.9), "data": Color(0.35, 0.85, 0.75)}
 
 
 func set_svc_pick(pick: String) -> void:
@@ -1765,7 +1765,7 @@ func _draw_services() -> void:
 	if tool != "services":
 		return
 	for m: Dictionary in svc_marks:
-		draw_line(to_screen(m["a"]), to_screen(m["b"]), Color(m["col"], 0.8), 2.0)
+		draw_line(to_screen(m["a"]), to_screen(m["b"]), Color(m["col"], (m["col"] as Color).a * 0.8), 2.0)
 	for fx_v: Variant in HouseFixtures.list(doc, si):
 		var fx: Dictionary = fx_v
 		var fid := str(fx["id"])

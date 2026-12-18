@@ -108,6 +108,7 @@ var _name_text := ""
 var _name_type := ""
 
 var _svc: HouseServicesPanel = null
+var _svc_due := 0.0              ## until the automatic wires and pipes follow an edit (s)
 var _shell: DesignerShell
 var _canvas: HousePlanCanvas
 var _tool_btns: Dictionary = {}
@@ -1327,7 +1328,7 @@ const VIEW_TIPS := [
 	"The house as built, roof on",
 	"Walls between you and the rooms drop to knee height as you turn the view",
 	"Every wall at knee height: the whole floor at once",
-	"Walls ghosted, wiring and pipes drawn through them in their service colours"]
+	"Walls ghosted, wiring and pipes drawn through them, a little thicker than they are"]
 
 
 func _build_view_strip() -> void:
@@ -1420,8 +1421,14 @@ func _apply_view_mode() -> void:
 		_edit3d.refresh_highlight()
 
 
-## The placed house's service runs, drawn into the studio in their service
-## colours over everything (the x-ray view). A house not placed yet has none.
+## The services changed: the x-ray view shows them as they are now.
+func refresh_xray() -> void:
+	if _view_mode == HouseCut.XRAY:
+		_apply_view_mode()
+
+
+## The placed house's service runs, drawn into the studio over everything as they
+## look in the world: service colours, or the real pipe and cable (the x-ray view). A house not placed yet has none.
 func _add_xray_runs() -> void:
 	if _prop_id == "" or _main == null:
 		return
@@ -1434,32 +1441,39 @@ func _add_xray_runs() -> void:
 	if root == null:
 		return
 	var inv := root.global_transform.affine_inverse()
-	var hm := HouseMesh.new()
+	var st := HouseRunMesh.empty()
 	var top := HouseCut.storey_mode(HouseCut.XRAY, 0, _canvas.si, HouseDoc.count(_doc) - 1)
 	var y_max := HouseDoc.storey_y(_doc, _canvas.si + 1) + 0.05 if top >= 0 else INF
+	var planned := {}
+	for r: Dictionary in _doc.get("runs", []):
+		planned[str(r["key"])] = r
 	for c: Dictionary in HouseServices.connections_of(view.get("model") as GraphModel, _prop_id):
-		var pts := mgr.run_corners(str(c.get("id", "")))
+		var style: Dictionary = c.get("conduit_style", {}) as Dictionary
+		var pts := PackedVector3Array()
+		if planned.has(str(style.get("plan_run", ""))):
+			pts = HouseAutowire.path_of(planned[str(style["plan_run"])])
+		else:
+			for q0: Vector3 in mgr.run_corners(str(c.get("id", ""))):
+				pts.append(inv * q0)
 		if pts.size() < 2:
 			continue
-		var col := ServicePalette.color_for(c)
-		for i in range(pts.size() - 1):
-			var a := inv * pts[i]
-			var b := inv * pts[i + 1]
-			if minf(a.y, b.y) > y_max:
-				continue
-			hm.bar("runs", a, b, 0.035, 0.035, col)
-	if not hm.has_surface("runs"):
+		var opts := {"real": HouseRunMesh.is_real(c), "service": ServicePalette.color_for(c), "tee": str(style.get("tee", "")), "min_r": 0.02, "grow": 0.006}
+		# the stretches under this storey's ceiling, each drawn as one piece
+		var part := PackedVector3Array()
+		for i in pts.size():
+			var q := pts[i]
+			if q.y <= y_max or (i > 0 and pts[i - 1].y <= y_max):
+				part.append(q)
+			else:
+				HouseRunMesh.append(st, part, str(c.get("conduit_type", "romex")), style, opts)
+				part = PackedVector3Array([q])
+		HouseRunMesh.append(st, part, str(c.get("conduit_type", "romex")), style, opts)
+	if (st["v"] as PackedVector3Array).is_empty():
 		return
 	var mi := MeshInstance3D.new()
 	mi.name = "XrayRuns"
-	mi.mesh = hm.to_mesh(["runs"])
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.vertex_color_use_as_albedo = true
-	mat.vertex_color_is_srgb = true
-	mat.no_depth_test = true
-	mat.render_priority = 10
-	mi.material_override = mat
+	mi.mesh = HouseRunMesh.to_mesh(st)
+	mi.material_override = HouseRunMesh.material({"metallic": 0.0, "roughness": 0.6}, true)
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.set_meta("studio_no_frame", true)
 	_house3d.add_child(mi)
@@ -1771,6 +1785,7 @@ func _refresh_furniture() -> void:
 	var main := _main if _main != null else get_tree().current_scene
 	var items := HouseSpaces.items(main, _prop_id, _doc)
 	_canvas.furn_items = items
+	_svc_due = 0.5
 	if _furn_prev != null and is_instance_valid(_furn_prev) and _furn_prev.is_inside_tree():
 		_furn_prev.set_items(items, _doc)
 		_furn_prev.set_shown(_pick_shown())
@@ -1976,8 +1991,13 @@ func _restore_entry(e: Dictionary) -> void:
 		_spec = (e["spec"] as Dictionary).duplicate(true)
 		_spec_sig = 0
 	_has_plan = bool(e.get("planned", _has_plan))
+	var services := _prop_id != "" and _has_plan and HouseServices.plan_differs(_doc, e["doc"])
 	_set_doc(e["doc"])
 	_after_spec_change(false)
+	if services:
+		_svc.sync()                 # the world's wires and pipes go back with the plan
+		if _canvas.tool == "services":
+			_rebuild_tool_opts()
 	if furn.is_empty() or _prop_id == "":
 		return
 	if furn.hash() != _furn_snap().hash():
@@ -2726,6 +2746,12 @@ func _set_doc(d: Dictionary) -> void:
 	_all_changed()
 
 
+## The automatic wiring's new plan: the same house with other fixtures and runs.
+func _take_doc(d: Dictionary) -> void:
+	_doc = d
+	_canvas.doc = _doc
+
+
 func _after_edit() -> void:
 	_canvas.refresh()
 	_all_changed()
@@ -2736,6 +2762,7 @@ func _all_changed(rebuild_storeys: bool = true) -> void:
 	_dirty = true
 	_dirty3d = true
 	_insp_dirty = true
+	_svc_due = 0.5
 	_sync_underlay()
 	if rebuild_storeys:
 		_rebuild_storeys()
@@ -2748,6 +2775,10 @@ func _process(delta: float) -> void:
 	if _drop != null:
 		_drop.tick()
 	_dirty_t += delta
+	if _svc_due > 0.0 and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		_svc_due -= delta
+		if _svc_due <= 0.0 and _svc != null and _has_plan:
+			_svc.follow()
 	if _tab == 1 and _studio != null and _view_mode == HouseCut.CUT and not is_equal_approx(_studio.yaw, _view_yaw):
 		# the cut set follows the orbit, but only when the view crosses a sector
 		_view_yaw = _studio.yaw

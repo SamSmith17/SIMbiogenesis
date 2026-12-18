@@ -46,6 +46,7 @@ func prop_id() -> String:
 
 func palette(box: VBoxContainer) -> void:
 	_btns.clear()
+	_auto_rows(box)
 	box.add_child(SectionHeader.make("Fixtures"))
 	for k: String in HouseFixtures.ORDER:
 		var kd: Dictionary = HouseFixtures.KINDS[k]
@@ -80,6 +81,158 @@ func palette(box: VBoxContainer) -> void:
 		l2.add_theme_color_override("font_color", UITheme.C_WARN)
 		box.add_child(l2)
 	_sync_btns()
+
+
+# --- the house wires itself ----------------------------------------------------------------
+
+const CHOICE_ROWS := [["look", "Show as", "What the wires and pipes look like in the world and in the x-ray view"],
+	["wire", "Wires", "The cable in the walls"], ["drain", "Drains", "Drain and vent pipe"],
+	["water", "Water", "Hot and cold water pipe"], ["gas", "Gas pipe", ""],
+	["heater", "Water heater", "What heats the water"], ["stove", "Stoves", "Every stove in the house"],
+	["fire", "Fireplaces", "A gas fireplace gets a gas line"]]
+
+
+## The button that wires and plumbs the house from what stands in it, and how it is done.
+func _auto_rows(box: VBoxContainer) -> void:
+	box.add_child(SectionHeader.make("Automatic"))
+	var b := Button.new()
+	b.name = "svc_auto"
+	b.text = "Wire and plumb the house"
+	UiIcons.apply(b, "wand-2" if UiIcons.has("wand-2") else "zap", "Puts in the outlets, circuits, water, drains, vents and gas that everything in the house needs, through the walls and under the floor. What you put in yourself stays.")
+	UITheme.style_button(b)
+	b.focus_mode = Control.FOCUS_NONE
+	b.disabled = prop_id() == ""
+	b.pressed.connect(wire_house, CONNECT_DEFERRED)
+	box.add_child(b)
+	var ch := HouseAutowire.choices_of(doc())
+	box.add_child(FormRow.check("Keep up to date", "When things move", func(v: Variant) -> void: set_choice("auto", bool(v)),
+		"Plans the wires and pipes again whenever something is added, moved or taken away", "svc_keep"))
+	var cb := (box.get_child(box.get_child_count() - 1) as FormRow).control
+	(cb as BaseButton).set_pressed_no_signal(bool(ch["auto"]))
+	for r: Array in CHOICE_ROWS:
+		var k := str(r[0])
+		var row := FormRow.option(str(r[1]), HouseAutowire.CHOICES[k], func(v: Variant) -> void: set_choice(k, v), str(r[2]), "svc_opt_%s" % k)
+		FormRow.select_meta(row.control as OptionButton, ch[k])
+		box.add_child(row)
+	_note_box = VBoxContainer.new()
+	_note_box.name = "svc_notes"
+	box.add_child(_note_box)
+	_fill_notes()
+	var cl := Button.new()
+	cl.name = "svc_auto_clear"
+	cl.text = "Take the automatic ones out"
+	UITheme.style_button(cl)
+	cl.focus_mode = Control.FOCUS_NONE
+	cl.pressed.connect(clear_auto, CONNECT_DEFERRED)
+	box.add_child(cl)
+
+
+func _fill_notes() -> void:
+	if _note_box == null or not is_instance_valid(_note_box):
+		return
+	for c in _note_box.get_children():
+		c.queue_free()
+	var st := HouseAutowire.stats(doc())
+	var lines: Array = []
+	if not (doc().get("runs", []) as Array).is_empty():
+		lines.append("%d circuits, %.0f m of cable, %.0f m of water pipe, %.0f m of drain" % [
+			int(st["circuits"]), float(st["power_m"]), float(st["cold_m"]) + float(st["hot_m"]), float(st["drain_m"])])
+	lines.append_array(_notes)
+	for t: String in lines:
+		var l := Label.new()
+		l.text = t
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l.custom_minimum_size = Vector2(120, 0)
+		l.add_theme_font_size_override("font_size", UITheme.FONT_XS)
+		l.add_theme_color_override("font_color", UITheme.C_TEXT_M)
+		_note_box.add_child(l)
+
+
+var _note_box: VBoxContainer = null
+var _notes: Array = []
+
+
+## Plans the house from what stands in it, one undo step, and writes it into the world.
+func wire_house() -> void:
+	if prop_id() == "":
+		m.call("_say", "Place the house first: it is wired from what stands in it")
+		return
+	m.call("_push_undo")
+	var sv := HouseAutowire.choices_of(doc())
+	sv["auto"] = true
+	sv.erase("skip")                  # pressing the button asks for everything again
+	doc()["services"] = sv
+	_replan()
+	changed()
+	m.call("_rebuild_tool_opts")
+	m.call("_say", "The house is wired and plumbed")
+
+
+func clear_auto() -> void:
+	m.call("_push_undo")
+	var sv := HouseAutowire.choices_of(doc())
+	sv["auto"] = false
+	sv.erase("skip")
+	HouseAutowire.strip(doc())
+	doc()["services"] = sv
+	_notes = []
+	changed()
+	m.call("_rebuild_tool_opts")
+	m.call("_say", "The automatic wires and pipes are out")
+
+
+func set_choice(key: String, v: Variant) -> void:
+	var sv := HouseAutowire.choices_of(doc())
+	if sv[key] == v:
+		return
+	m.call("_push_undo")
+	sv[key] = v
+	doc()["services"] = sv
+	var wired := not (doc().get("runs", []) as Array).is_empty()
+	if wired and (key in ["heater", "stove", "fire"] or (key == "auto" and bool(v))):
+		_replan()
+	if prop_id() != "":
+		changed()
+	else:
+		m.call("_after_edit")
+	_fill_notes()
+
+
+func _replan() -> void:
+	var r := HouseServices.plan_auto(main(), prop_id(), doc(), m.get("_spec") as Dictionary)
+	_notes = r["notes"]
+	m.call("_take_doc", r["doc"])
+
+
+var _follow_sig := 0
+
+
+func _sig_now() -> int:
+	return hash([doc().hash(), str(m.call("furniture")).hash(), str((m.get("_spec") as Dictionary).get("foundation", ""))])
+
+
+## Something in the house changed: plan again when it is kept up to date. No undo step of
+## its own (it follows the edit that caused it). Writes the world only when the plan's
+## other edits are in it already.
+func follow() -> void:
+	if prop_id() == "" or not bool(HouseAutowire.choices_of(doc())["auto"]):
+		return
+	var before := doc()
+	if _follow_sig == _sig_now():
+		return
+	var r := HouseServices.plan_auto(main(), prop_id(), before, m.get("_spec") as Dictionary)
+	_notes = r["notes"]
+	if not HouseServices.plan_differs(before, r["doc"]):
+		_follow_sig = _sig_now()
+		return
+	var live: bool = before.hash() == int(m.get("_applied_sig"))
+	m.call("_take_doc", r["doc"])
+	_follow_sig = _sig_now()
+	m.call("_after_edit")
+	if live:
+		sync()
+	refresh_marks()
+	_fill_notes()
 
 
 func _tip_for(kind: String) -> String:
@@ -236,6 +389,7 @@ func sync() -> void:
 		return
 	m.call("_ensure_applied")
 	HouseServices.sync(main(), prop_id(), doc(), "House")
+	m.call("refresh_xray")
 
 
 # --- marks on the plan -------------------------------------------------------------------
@@ -245,6 +399,9 @@ func refresh_marks() -> void:
 	var marks: Array = []
 	var d := doc()
 	var si := cv.si
+	var laid := {}
+	for r_v: Variant in d.get("runs", []):
+		laid[str((r_v as Dictionary)["to"])] = true
 	for e: Dictionary in HouseFixtures.all(d):
 		if int(e["storey"]) != si:
 			continue
@@ -255,8 +412,10 @@ func refresh_marks() -> void:
 		var pe := HouseFixtures.find(d, cid.get_slice(".", 0))
 		if pe.is_empty() or int(pe["storey"]) != si:
 			continue
-		marks.append({"a": HouseFixtures.plan_point(d, si, pe["fx"]), "b": HouseFixtures.plan_point(d, si, fx),
-			"col": Color(0.98, 0.78, 0.2)})
+		if not laid.has(str(fx["id"])):      # its cable has no planned way yet: a straight line
+			marks.append({"a": HouseFixtures.plan_point(d, si, pe["fx"]), "b": HouseFixtures.plan_point(d, si, fx),
+				"col": Color(0.98, 0.78, 0.2)})
+	marks.append_array(_planned_marks(d, si))
 	var mdl := HouseServices.model_of(main()) if prop_id() != "" else null
 	if mdl != null:
 		var idx := HouseServices.index(mdl, prop_id())
@@ -264,6 +423,8 @@ func refresh_marks() -> void:
 		for fid: String in (idx["fixtures"] as Dictionary):
 			inv[str((idx["fixtures"] as Dictionary)[fid])] = fid
 		for c: Dictionary in HouseServices.runs_of(mdl, prop_id()):
+			if c.has("house_wire"):
+				continue
 			var fa := str(inv.get(str(c.get("source_item_id", "")), ""))
 			var fb := str(inv.get(str(c.get("target_item_id", "")), ""))
 			var ea := HouseFixtures.find(d, fa)
@@ -275,6 +436,26 @@ func refresh_marks() -> void:
 				"col": HousePlanCanvas.SVC_COLORS.get(dom, Color.WHITE)})
 	cv.svc_marks = marks
 	cv.queue_redraw()
+
+
+## The planned runs, seen from above on this storey's plan.
+func _planned_marks(d: Dictionary, si: int) -> Array:
+	var out: Array = []
+	for r_v: Variant in d.get("runs", []):
+		var r: Dictionary = r_v
+		var to := HouseFixtures.find(d, str(r["to"]))
+		if to.is_empty() or int(to["storey"]) != si:
+			continue
+		var p := HouseAutowire.path_of(r)
+		var col: Color = HousePlanCanvas.SVC_COLORS.get({"cold": "water", "vent": "drain"}.get(str(r["svc"]), str(r["svc"])), Color.WHITE)
+		if str(r["svc"]) == "power":
+			col.a = 0.55
+		for i in range(p.size() - 1):
+			var a := Vector2(p[i].x, p[i].z)
+			var b := Vector2(p[i + 1].x, p[i + 1].z)
+			if a.distance_to(b) > 0.02:
+				out.append({"a": a, "b": b, "col": col})
+	return out
 
 
 # --- the selected fixture ------------------------------------------------------------------
@@ -345,6 +526,14 @@ func inspector(box: VBoxContainer) -> void:
 			box.add_child(rs)
 	if mdl != null and iid != "":
 		_runs_card(box, mdl, iid, fid)
+	var ch := HouseAutowire.choices_of(doc())
+	for r_v: Variant in doc().get("runs", []):          # what the automatic plan brought here
+		var r: Dictionary = r_v
+		if str(r["to"]) != fid and not (str(r["from"]) == fid and kind == "drain"):
+			continue
+		var cd := HouseAutowire.conduit_for(r, ch)
+		box.add_child(KVRow.make({"power": "Cable", "cold": "Cold water", "hot": "Hot water", "drain": "Drain", "vent": "Vent", "gas": "Gas"}.get(str(r["svc"]), "Run"),
+			"%s · %.1f m" % [str(ConduitSpecs.row(str(cd["type"]), cd["style"]).get("label", "")), HouseRunRouter.length(HouseAutowire.path_of(r))]))
 	var rm := Button.new()
 	rm.name = "svc_remove"
 	rm.text = "Remove fixture"

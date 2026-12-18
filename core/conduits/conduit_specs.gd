@@ -44,6 +44,9 @@ const BEND_RULES: Dictionary = {
 	# Rigid copper joins with wrought short-radius elbows: about 1 × OD on the
 	# centreline (ASME B16.22).
 	"copper_type_l": {"mult_od": 1.0, "src": "ASME B16.22 elbows"},
+	# Malleable iron 90s: the centre is about 1.3 × OD from the pipe's end (ASME B16.3).
+	"gas_iron": {"mult_od": 1.3, "src": "ASME B16.3 elbows"},
+	"gas_csst": {"mult_od": 4.0, "src": "CSST makers, 3 in at ½ in"},
 	# NEC Chapter 9 Table 2, one-shot and full-shoe benders (mm by trade size).
 	"emt_conduit": {"table": {0.5: 101.6, 0.75: 114.3, 1.0: 146.1, 1.25: 184.2,
 		1.5: 209.6, 2.0: 241.3}, "src": "NEC Ch. 9 Table 2"},
@@ -67,6 +70,7 @@ const BEND_RULES: Dictionary = {
 const ALLOWED_ANGLES: Dictionary = {
 	"emt_conduit": [90.0, 45.0, 30.0, 22.5],
 	"copper_type_l": [90.0, 45.0],
+	"gas_iron": [90.0, 45.0],
 	"pvc_pipe": [90.0, 45.0],
 	"pvc_4in": [90.0, 45.0],
 	"pvc_6in": [90.0, 45.0],
@@ -84,7 +88,7 @@ const SUPPORT_SPACING_M: Dictionary = {
 	"emt_conduit": 3.0, "romex": 1.4, "pvc_pipe": 1.2, "pvc_4in": 1.5,
 	"pvc_6in": 1.8, "abs_dwv": 1.2, "copper_type_l": 1.8, "pex_red": 0.8,
 	"pex_blue": 0.8, "pex_white": 0.8, "ethernet": 1.5, "ducting": 2.4,
-	"dc_solar": 1.0, "battery_cable_pos": 1.0, "battery_cable_neg": 1.0,
+	"gas_iron": 1.8, "gas_csst": 1.2, "dc_solar": 1.0, "battery_cable_pos": 1.0, "battery_cable_neg": 1.0,
 }
 
 ## How a kind is laid. The run solver and the mesh read this one word.
@@ -100,6 +104,7 @@ const ROUTING_STYLE: Dictionary = {
 	"ethernet": "flex_route", "dc_solar": "flex_route",
 	"battery_cable_pos": "flex_route", "battery_cable_neg": "flex_route",
 	"romex": "rigid_ortho", "emt_conduit": "rigid_ortho",
+	"gas_iron": "rigid_ortho", "gas_csst": "flex_route",
 	"copper_type_l": "rigid_ortho", "pvc_pipe": "rigid_ortho",
 	"pvc_4in": "rigid_ortho", "pvc_6in": "rigid_ortho", "abs_dwv": "rigid_ortho",
 	"ducting": "rigid_ortho", "conceptual_flow": "rigid_ortho",
@@ -124,6 +129,10 @@ const _NM_ROWS := [
 		"ampacity_a": 15.0, "ohm_m": 0.0166},
 	{"awg": 10, "label": "10/2 NM-B", "od_mm": 11.4, "kg_m": 0.15, "usd_m": 1.45,
 		"ampacity_a": 30.0, "ohm_m": 0.0066},
+	{"awg": 8, "label": "8/3 NM-B", "od_mm": 17.0, "kg_m": 0.38, "usd_m": 5.2,
+		"ampacity_a": 40.0, "ohm_m": 0.0041},
+	{"awg": 6, "label": "6/3 NM-B", "od_mm": 20.0, "kg_m": 0.56, "usd_m": 7.6,
+		"ampacity_a": 55.0, "ohm_m": 0.0026},
 ]
 
 const _PV_ROWS := [
@@ -207,6 +216,20 @@ static func table(type_id: String) -> Dictionary:
 				_tube_row(0.75, "3/4\" Type L", 22.2, 19.9, 0.68, 14.0, 600.0, 59.0),
 				_tube_row(0.5, "1/2\" Type L", 15.9, 13.8, 0.42, 9.0, 650.0, 30.0),
 				_tube_row(1.0, "1\" Type L", 28.6, 26.0, 0.97, 21.0, 500.0, 100.0),
+			]}
+		"gas_iron":
+			# ASTM A53 Sch40; house gas is a fraction of 1 psi, the pipe stands 150.
+			return {"key": "size_in", "rows": [
+				_tube_row(0.5, "1/2\" black iron", 21.3, 15.8, 1.27, 6.0, 150.0, 0.0),
+				_tube_row(0.75, "3/4\" black iron", 26.7, 20.9, 1.69, 7.5, 150.0, 0.0),
+				_tube_row(1.0, "1\" black iron", 33.4, 26.6, 2.50, 10.5, 150.0, 0.0),
+			]}
+		"gas_csst":
+			# ANSI LC 1; outside size over the jacket, makers' sheets.
+			return {"key": "size_in", "rows": [
+				_tube_row(0.5, "1/2\" CSST", 19.0, 14.5, 0.16, 7.0, 25.0, 0.0),
+				_tube_row(0.75, "3/4\" CSST", 26.0, 20.0, 0.25, 11.0, 25.0, 0.0),
+				_tube_row(1.0, "1\" CSST", 33.0, 26.0, 0.36, 16.0, 25.0, 0.0),
 			]}
 		"pvc_pipe":
 			return _sch40_table(1.25, true)

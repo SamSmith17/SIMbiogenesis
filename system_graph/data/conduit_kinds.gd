@@ -330,6 +330,30 @@ const BUILTIN: Dictionary = {
 		"max_flow_lpm": 59.0,
 		"burst_pressure_psi": 600.0,
 	},
+	# Threaded black steel gas pipe (ASTM A53) and the flexible stainless tube that
+	# replaces it in newer houses (yellow jacket).
+	"gas_iron": {
+		"label": "Gas Pipe (Black Iron)",
+		"radius_m": 0.0107,  # ½″ Sch40 steel, 0.840″ OD
+		"color": Color(0.13, 0.13, 0.14, 1.0),
+		"roughness": 0.55,
+		"metallic": 0.6,
+		"flexible": false,
+		"sag_amount": 0.0,
+		"route_mode": "ortho",
+		"fitting_color": Color(0.18, 0.18, 0.19, 1.0),
+		"inner_diameter_m": 0.0158,
+	},
+	"gas_csst": {
+		"label": "Gas Tube (CSST)",
+		"radius_m": 0.0095,
+		"color": Color(0.93, 0.76, 0.12, 1.0),
+		"roughness": 0.45,
+		"metallic": 0.0,
+		"flexible": true,
+		"sag_amount": 0.0,
+		"inner_diameter_m": 0.0145,
+	},
 	"culvert_pipe": {
 		"label": "Culvert Pipe",
 		"radius_m": 0.12,  # ~8″ OD/2 fallback; kit OD wins at runtime

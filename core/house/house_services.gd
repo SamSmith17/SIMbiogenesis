@@ -167,7 +167,23 @@ static func sync(main: Node, house_id: String, doc: Dictionary, label: String = 
 	var m := model_of(main)
 	if m == null or house_id.is_empty():
 		return {}
-	return edit(main, func() -> Dictionary: return _sync(m, house_id, doc, label)) as Dictionary
+	return _in_bulk(main, func() -> Dictionary: return _sync(m, house_id, doc, label)) as Dictionary
+
+
+## `fn` as one undo step with one refresh of the view at its end: a whole house is a
+## hundred items and wires, and each write alone makes the view work everything out again.
+static func _in_bulk(main: Node, fn: Callable) -> Variant:
+	var sgv := view(main)
+	if sgv == null or not ("_sim_bulk_update" in sgv):
+		return edit(main, fn)
+	return edit(main, func() -> Variant:
+		var was: bool = bool(sgv.get("_sim_bulk_update"))
+		sgv.set("_sim_bulk_update", true)
+		var res: Variant = fn.call()
+		sgv.set("_sim_bulk_update", was)
+		if not was and sgv.has_method("_on_model_changed"):
+			sgv.call("_on_model_changed", "add_item")
+		return res)
 
 
 static func _sync(m: GraphModel, house_id: String, doc: Dictionary, label: String) -> Dictionary:
@@ -185,12 +201,18 @@ static func _sync(m: GraphModel, house_id: String, doc: Dictionary, label: Strin
 		var fid := str(fx["id"])
 		want_fx[fid] = true
 		if fx_items.has(fid) and not m.get_item(str(fx_items[fid])).is_empty():
+			_refresh_item(m, m.get_item(str(fx_items[fid])), fx, house_id, label)
 			continue
 		var proto := HouseFixtures.item_for(fx, house_id, label)
 		var col := n % 3
 		var row := n / 3
 		var it := {"type": proto["type"], "scope_id": scope, "x": 40.0 + col * 230.0, "y": 40.0 + row * 150.0,
 			"width": proto["width"], "height": proto["height"], "specs": proto["specs"], "parent_compound_id": str(grp["id"])}
+		if str(fx["kind"]) == "panel":
+			var ph := HouseFixtures.panel_handles(fx)
+			if not ph.is_empty():
+				it["handles"] = ph
+				it["width"] = 24.0 + 26.0 * float(ph.size() - 1)
 		m.add_item(it)
 		fx_items[fid] = str(it["id"])
 		n += 1
@@ -214,12 +236,15 @@ static func _sync(m: GraphModel, house_id: String, doc: Dictionary, label: Strin
 			if cc_items.has(cid) and not m.get_item(str(cc_items[cid])).is_empty():
 				var bit := m.get_item(str(cc_items[cid]))
 				var bsp: Dictionary = (bit.get("specs", {}) as Dictionary).duplicate(true)
-				if absf(float(bsp.get("rating_a", 0.0)) - amps) > 0.01:
+				var bn := "%s · %d A" % [str(c.get("name", cid)), int(amps)]
+				if absf(float(bsp.get("rating_a", 0.0)) - amps) > 0.01 or (bool(c.get("auto", false)) and str(bsp.get("name", "")) != bn):
 					bsp["rating_a"] = amps
-					bsp["name"] = "%s · %d A" % [str(c.get("name", cid)), int(amps)]
+					bsp["name"] = bn
+					bsp["volts"] = float(c.get("volts", 120.0))
 					m.update_item(str(bit["id"]), {"specs": bsp})
 			else:
 				var specs := BreakerTrip.make_specs("%s · %d A" % [str(c.get("name", cid)), int(amps)], amps)
+				specs["volts"] = float(c.get("volts", 120.0))
 				specs["bound_prop_id"] = house_id
 				specs[KEY_FIXTURE] = pid
 				specs[KEY_CIRCUIT] = cid
@@ -238,13 +263,15 @@ static func _sync(m: GraphModel, house_id: String, doc: Dictionary, label: Strin
 				if src_item == "" or dst_item == "":
 					continue
 				wires.append({"key": "%s>%s" % [cid if src == "panel" else src, str(w["to"])], "from": src_item,
-					"fh": "output", "to": dst_item, "th": "input", "route": true})
+					"fh": "output", "to": dst_item, "th": _power_in(m.get_item(dst_item)), "route": true,
+					"svc": "power", "awg": _awg_for(amps)})
 			k += 1
+	_planned_pipes(m, doc, fx_items, wires)
 	for cid: String in cc_items.keys():
 		if not want_cc.has(cid):
 			_remove_item(m, str(cc_items[cid]))
 			cc_items.erase(cid)
-	_sync_wires(m, house_id, scope, wires)
+	_sync_wires(m, house_id, scope, wires, doc)
 	_expose(m, str(grp["id"]), doc, fx_items)
 	return {"group": str(grp["id"]), "fixtures": fx_items, "circuits": cc_items}
 
@@ -257,31 +284,201 @@ static func _remove_item(m: GraphModel, iid: String) -> void:
 	m.remove_item(iid)
 
 
-static func _sync_wires(m: GraphModel, house_id: String, scope: String, wires: Array) -> void:
+static func _power_in(it: Dictionary) -> String:
+	return "power_in" if str(it.get("type", "")) == "processor" else "input"
+
+
+static func _awg_for(amps: float) -> int:
+	return int(HouseAutowire.AWG.get(int(amps), 12))
+
+
+## An item whose fixture changed: a panel with more circuits, a renamed stub.
+static func _refresh_item(m: GraphModel, it: Dictionary, fx: Dictionary, house_id: String, label: String) -> void:
+	var sp: Dictionary = it.get("specs", {}) as Dictionary
+	var want := HouseFixtures.item_for(fx, house_id, label)
+	var ws: Dictionary = want["specs"]
+	var patch := {}
+	if str(fx["kind"]) == "panel":
+		var ns := sp.duplicate(true)
+		for k: String in HouseFixtures.panel_specs(fx):
+			if k == "channel_count" or k.ends_with("_name") or k == "main_amps" or k == "max_amps_per_circuit" or not ns.has(k):
+				ns[k] = ws[k]
+		if ns.hash() != sp.hash():
+			patch["specs"] = ns
+		var ph := HouseFixtures.panel_handles(fx)
+		if (it.get("handles", []) as Array).size() != ph.size():
+			patch["handles"] = ph
+			patch["width"] = 24.0 + 26.0 * float(ph.size() - 1) if not ph.is_empty() else float(want["width"])
+	elif str(sp.get("name", "")) != str(ws.get("name", "")) and (fx.has("akey") or fx.has("name")):
+		var ns2 := sp.duplicate(true)
+		ns2["name"] = ws["name"]
+		patch["specs"] = ns2
+	if not patch.is_empty():
+		m.update_item(str(it["id"]), patch)
+
+
+const PIPE_KIND := {"cold": "water", "hot": "hot_water", "gas": "propane", "drain": "greywater", "vent": "greywater"}
+
+
+## The pipes HouseAutowire laid, as wires between their fixtures.
+static func _planned_pipes(m: GraphModel, doc: Dictionary, fx_items: Dictionary, wires: Array) -> void:
+	for r_v: Variant in doc.get("runs", []):
+		var r: Dictionary = r_v
+		var svc := str(r.get("svc", ""))
+		if not PIPE_KIND.has(svc):
+			continue
+		var a := m.get_item(str(fx_items.get(str(r["from"]), "")))
+		var b := m.get_item(str(fx_items.get(str(r["to"]), "")))
+		if a.is_empty() or b.is_empty():
+			continue
+		var kind := str(PIPE_KIND[svc])
+		wires.append({"key": str(r["key"]), "from": str(a["id"]), "fh": ProcessEdit.source_handle(a, kind),
+			"to": str(b["id"]), "th": ProcessEdit.target_handle(b, kind), "route": true, "svc": svc, "kind": kind,
+			"size": float(r.get("size", 0.0))})
+
+
+## What a house's run is drawn as: its conduit type, style and what it carries, for the
+## player's choice of materials and look.
+static func _dress(house_id: String, w: Dictionary, choice: Dictionary, planned: Dictionary) -> Dictionary:
+	var out := {"visible_3d": true, "route_solver": "v2"}
+	var style := {"house": house_id}
+	var svc := str(w.get("svc", "power"))
+	var run: Dictionary = planned.get(str(w["key"]), {}) as Dictionary
+	var cd := HouseAutowire.conduit_for(run if not run.is_empty() else w, choice)
+	style.merge(cd.get("style", {}) as Dictionary)
+	out["conduit_type"] = str(cd.get("type", "romex"))
+	if str(choice.get("look", "")) == "real":
+		style["house_look"] = "real"
+	if not run.is_empty():
+		style["plan_run"] = str(run["key"])
+		style["plan_sig"] = hash(run["path"])
+		if str(run.get("tee", "")) != "":
+			style["tee"] = str(run["tee"])
+	if svc != "power":
+		out["house_service"] = {"cold": "water"}.get(svc, svc)
+		out["resource_kind"] = str(w["kind"])
+		out["resource_type"] = str(w["kind"])
+		if svc == "drain":
+			out["house_drain"] = true
+	out["conduit_style"] = style
+	return out
+
+
+static func _sync_wires(m: GraphModel, house_id: String, scope: String, wires: Array, doc: Dictionary) -> void:
+	var choice := HouseAutowire.choices_of(doc)
+	var planned := {}
+	for r_v: Variant in doc.get("runs", []):
+		planned[str((r_v as Dictionary)["key"])] = r_v
 	var have := {}
 	for c: Dictionary in connections_of(m, house_id):
 		if str(c.get(KEY_WIRE, "")) != "":
 			have[str(c[KEY_WIRE])] = c
+		elif bool(c.get(KEY_RUN, false)):
+			_dress_by_hand(m, house_id, c, choice)
 	var want := {}
 	for w: Dictionary in wires:
 		var key := str(w["key"])
 		want[key] = true
+		var dress := _dress(house_id, w, choice, planned) if bool(w["route"]) else {}
 		if have.has(key):
 			var old: Dictionary = have[key]
-			if str(old.get("source_item_id", "")) == str(w["from"]) and str(old.get("target_item_id", "")) == str(w["to"]):
+			if str(old.get("source_item_id", "")) == str(w["from"]) and str(old.get("target_item_id", "")) == str(w["to"]) \
+					and str(old.get("source_handle_id", "")) == str(w["fh"]):
+				var patch := {}
+				for k: String in dress:
+					if not old.has(k) or not _same(old[k], dress[k]):
+						patch[k] = dress[k]
+				if not patch.is_empty():
+					m.update_connection(str(old["id"]), patch)
 				continue
 			m.remove_connection(str(old["id"]))
-		var conn := {"polarity": "ac", "scope_id": scope, "source_item_id": w["from"], "source_handle_id": w["fh"],
-			"target_item_id": w["to"], "target_handle_id": w["th"], KEY_WIRE: key,
+		var conn := {"polarity": "resource" if w.has("kind") else "ac", "scope_id": scope, "source_item_id": w["from"],
+			"source_handle_id": w["fh"], "target_item_id": w["to"], "target_handle_id": w["th"], KEY_WIRE: key,
 			"conduit_style": {"house": house_id}}
-		if bool(w["route"]):
-			conn["visible_3d"] = true
-			conn["conduit_type"] = "romex"
-			conn["route_solver"] = "v2"
+		conn.merge(dress, true)
 		m.add_connection(conn)
 	for key: String in have.keys():
 		if not want.has(key):
 			m.remove_connection(str((have[key] as Dictionary)["id"]))
+
+
+static func _same(a: Variant, b: Variant) -> bool:
+	return JSON.stringify(a, "", true) == JSON.stringify(b, "", true)
+
+
+## A pipe the player drew takes the house's materials and look too.
+static func _dress_by_hand(m: GraphModel, house_id: String, c: Dictionary, choice: Dictionary) -> void:
+	var svc := str({"water": "cold", "hot": "hot", "drain": "drain", "gas": "gas"}.get(str(c.get("house_service", "")), ""))
+	var style: Dictionary = (c.get("conduit_style", {}) as Dictionary).duplicate(true)
+	var patch := {}
+	if svc != "":
+		var cd := HouseAutowire.conduit_for({"svc": svc, "size": 2.0 if svc == "drain" else 0.5}, choice)
+		if str(c.get("conduit_type", "")) != str(cd["type"]):
+			patch["conduit_type"] = str(cd["type"])
+			style = {"house": house_id}
+			style.merge(cd["style"])
+		if str(c.get("resource_kind", "")) == "":
+			patch["resource_kind"] = str(PIPE_KIND[svc])
+	if str(choice.get("look", "")) == "real":
+		style["house_look"] = "real"
+	else:
+		style.erase("house_look")
+	if not _same(style, c.get("conduit_style", {})):
+		patch["conduit_style"] = style
+	if not patch.is_empty():
+		m.update_connection(str(c["id"]), patch)
+
+
+# --- wiring the house by itself ---------------------------------------------------------------
+
+## Plans a placed house's wiring and plumbing from what stands in it (HouseAutowire).
+## Returns its {doc, notes, stats}; nothing is written.
+static func plan_auto(main: Node, house_id: String, doc: Dictionary, spec: Dictionary) -> Dictionary:
+	var items := HouseSpaces.items(main, house_id, doc) if house_id != "" else []
+	return HouseAutowire.plan(doc, items, {"foundation": str(spec.get("foundation", "slab")),
+		"roof_y": HouseZones.roof_fn_for(spec, doc)})
+
+
+## Did planning change anything that is drawn or wired?
+static func plan_differs(a: Dictionary, b: Dictionary) -> bool:
+	var sig := func(d: Dictionary) -> String:
+		var fx: Array = []
+		for e: Dictionary in HouseFixtures.all(d):
+			fx.append([e["storey"], e["fx"]])
+		return JSON.stringify([fx, d.get("runs", []), d.get("services", {})], "", true)
+	return sig.call(a) != sig.call(b)
+
+
+static var _auto_due := {}
+
+
+## Something in a house moved, came or went (first person, the designer's own edits go
+## through the designer): plans it again when the house keeps its wiring up to date.
+static func touch(main: Node, house_id: String) -> void:
+	if main == null or house_id.is_empty() or _auto_due.has(house_id):
+		return
+	var doc := HouseSpaces.house_doc(main, house_id)
+	if doc.is_empty() or not bool(HouseAutowire.choices_of(doc)["auto"]) or not main.is_inside_tree():
+		return
+	_auto_due[house_id] = true
+	main.get_tree().create_timer(0.3).timeout.connect(func() -> void:
+		_auto_due.erase(house_id)
+		if is_instance_valid(main):
+			_replan_placed(main, house_id))
+
+
+static func _replan_placed(main: Node, house_id: String) -> void:
+	var rec := PlacedPropService.get_prop_record(main, house_id)
+	var doc := HouseSpaces.house_doc(main, house_id)
+	if rec.is_empty() or doc.is_empty():
+		return
+	var spec: Dictionary = (rec["building_spec"] as Dictionary).duplicate(true)
+	var r := plan_auto(main, house_id, doc, spec)
+	if not plan_differs(doc, r["doc"]):
+		return
+	spec["plan"] = r["doc"]
+	PlacedPropService.update_prop_record(main, house_id, {"building_spec": spec}, true)
+	sync(main, house_id, r["doc"])
 
 
 static func _make_group(m: GraphModel, house_id: String, label: String, scope: String) -> Dictionary:
@@ -350,7 +547,8 @@ static func add_run(main: Node, house_id: String, doc: Dictionary, from_fid: Str
 		return {"ok": false, "why": "%s to %s is not a service. Try water entry to tap, drain to stack, vent to vent, or data to data." \
 			% [HouseFixtures.label_of(ka), HouseFixtures.label_of(kb)]}
 	# Flow runs from entry -> tap and drain -> stack; swap a run drawn the other way.
-	var swap := (ka == "tap" and kb == "entry") or (ka == "stack" and kb == "drain")
+	var swap := (ka == "tap" and kb == "entry") or (ka == "stack" and kb == "drain") \
+		or (kb == "entry" and ka == "heater") or (ka == "tap_hot" and kb == "heater") or (ka == "gas" and kb == "gas_entry")
 	var src_f := to_fid if swap else from_fid
 	var dst_f := from_fid if swap else to_fid
 	var res := {}
@@ -386,6 +584,7 @@ static func add_run(main: Node, house_id: String, doc: Dictionary, from_fid: Str
 			return
 		conn["polarity"] = "resource"
 		conn["resource_type"] = str(rk["resource"])
+		conn["resource_kind"] = str(rk["resource"])
 		conn["source_handle_id"] = ProcessEdit.source_handle(a, str(rk["resource"]))
 		conn["target_handle_id"] = ProcessEdit.target_handle(b, str(rk["resource"]))
 		if str(rk["service"]) == "duct":

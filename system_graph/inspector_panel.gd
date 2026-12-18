@@ -4587,7 +4587,7 @@ func _build_shelly4pm_controls_section(item: Dictionary) -> void:
 	_section("Circuit Switch Controls")
 	var specs: Dictionary = item.get("specs", {}) as Dictionary
 	var itype := str(item.get("type", "shelly4pm"))
-	var nchan := clampi(int(specs.get("channel_count", 4)), 1, 8)
+	var nchan := clampi(int(specs.get("channel_count", 4)), 1, 40)
 	if itype == "breaker_panel":
 		var main_row := HBoxContainer.new()
 		main_row.add_theme_constant_override("separation", 6)

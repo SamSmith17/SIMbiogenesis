@@ -41,7 +41,7 @@ const _KIND_SERVICE: Dictionary = {
 const _CONDUIT_SERVICE: Dictionary = {
 	"pex_red": "hot_water", "pex_blue": "cold_water", "ethernet": "data",
 	"ducting": "air", "dc_solar": "power_dc", "abs_dwv": "drain",
-	"culvert_pipe": "drain",
+	"culvert_pipe": "drain", "gas_iron": "fuel", "gas_csst": "fuel",
 }
 
 

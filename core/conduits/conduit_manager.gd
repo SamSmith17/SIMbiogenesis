@@ -183,6 +183,9 @@ func _autoload(name: String) -> Node:
 	return null
 
 
+const FIRST_DRAW_BUDGET_US := 5000      ## a frame's worth of runs drawn for the first time
+
+
 func set_global_visibility(visible: bool) -> void:
 	_global_visible = visible
 	_refresh_world_visibility()
@@ -400,6 +403,10 @@ func _on_model_changed(reason: String) -> void:
 
 
 func _schedule_sync() -> void:
+	# The manager sleeps while the 3D wires are off and no run was drawn: the first
+	# one that must be drawn anyway (a house's wiring) wakes it.
+	_explicit_seen = _explicit_seen or _any_explicit_visible()
+	set_process(true)
 	_sync_pending = true
 	_sync_timer = SYNC_DEBOUNCE_S
 
@@ -600,6 +607,7 @@ func _process(delta: float) -> void:
 	if do_follow:
 		_follow_timer = FOLLOW_THROTTLE_S
 	_perf_begin("conduits_3d")
+	var first_until := Time.get_ticks_usec() + FIRST_DRAW_BUDGET_US
 	for conn: Dictionary in _model.connections:
 		var cid: String = str(conn.get("id", ""))
 		if cid.is_empty():
@@ -608,12 +616,18 @@ func _process(delta: float) -> void:
 				and (cid == _focus_id or conn.get("visible_3d") == true)
 		if not focus_only and not _instances.has(cid):
 			continue
+		# a house's own runs (a hundred of them) carry no flow marks and only move with the house
+		if not do_follow and _instances.has(cid) and cid != _focus_id \
+				and (conn.get("conduit_style", {}) as Dictionary).has("plan_run"):
+			continue
 		if not _model.connection_is_3d_routable(conn):
 			continue
 		if not ConduitKinds.resolve_visible_3d(conn, _global_visible or focus_only, _model):
 			continue
 		if focus_only and not _instances.has(cid):
-			_rebuild_if_dirty(conn, true)
+			# a whole house of them at once is a long frame: a few a frame, the focused one now
+			if cid == _focus_id or Time.get_ticks_usec() < first_until:
+				_rebuild_if_dirty(conn, true)
 		elif do_follow:
 			_rebuild_if_dirty(conn, false)
 		var type_id: String = ConduitKinds.derive_type_for_connection(conn)
@@ -1677,6 +1691,10 @@ func _solver_control_points(conn: Dictionary, src: Dictionary, tgt: Dictionary,
 	var info := {}
 	var cid := str(conn.get("id", ""))
 	var house_id := str(style_ov.get("house", ""))
+	if house_id != "" and style_ov.has("plan_run"):
+		var laid := _planned_house_run(cid, house_id, str(style_ov["plan_run"]), bool(conn.get("house_drain", false)))
+		if laid.size() >= 2:
+			return laid
 	var pts := ConduitRouteDispatch.solver_points(ends, type_id, style_ov, wps, {
 		"field": obstacle_field(), "ground_fn": Callable(self, "ground_y_at"),
 		"info": info, "bundle_fn": _bundle_lookup.bind(cid),
@@ -1697,6 +1715,84 @@ func _solver_control_points(conn: Dictionary, src: Dictionary, tgt: Dictionary,
 
 
 # --- house runs (F-043 Phase 7) -------------------------------------------------
+## A run the house's own wiring laid (HouseAutowire): its path is in the plan, so it is
+## put into the world as it is. [] = the plan no longer has it.
+func _planned_house_run(cid: String, house_id: String, key: String, drain: bool) -> Array:
+	var ctx := house_ctx(house_id)
+	var local: PackedVector3Array = (ctx.get("planned", {}) as Dictionary).get(key, PackedVector3Array())
+	if local.size() < 2:
+		return []
+	var xf: Transform3D = ctx["xf"]
+	var pts := PackedVector3Array()
+	var out: Array = []
+	for p: Vector3 in local:
+		pts.append(xf * p)
+		out.append(xf * p)
+	if cid != "":
+		var info := {"house": true, "house_inside": 1.0, "house_drain_out_m": 0.0, "corners": pts}
+		if drain:
+			info["invert_in_m"] = pts[0].y
+			var low := INF                     # its last leg is the stack itself, which rises
+			for p: Vector3 in pts:
+				low = minf(low, p.y)
+			info["invert_out_m"] = low
+		_run_info[cid] = info
+		if _raw_hash.erase(cid):
+			_bundle_dirty = true
+		_write_house_run_keys(cid, info)
+	return out
+
+
+## What a laid run depends on: where its house stands and the plan. 0 = the plan has no such run.
+func _house_run_key(house_id: String, run_key: String) -> int:
+	var frame := Engine.get_process_frames()
+	var e: Array = _house_keys.get(house_id, [])
+	if e.is_empty() or int(e[0]) != frame:
+		var ctx := house_ctx(house_id)
+		e = [frame, 0, {}]
+		if not ctx.is_empty():
+			e = [frame, hash([ctx["xf"], int((_house_ctx_cache[house_id] as Dictionary)["sig"])]), ctx["planned"]]
+		_house_keys[house_id] = e
+	return int(e[1]) if (e[2] as Dictionary).has(run_key) else 0
+
+
+var _house_keys: Dictionary = {}           ## house prop id -> [frame, key, its laid runs]
+
+
+## Draws a house run as what it is (HouseRunMesh): pipe with elbows, or bent cable.
+func _rebuild_house_run(cid: String, conn: Dictionary, type_id: String, style: Dictionary, control: Array) -> void:
+	PipePartsAssembler.clear(self, cid)
+	CulvertAssembler.clear(self, cid)
+	_parts_active.erase(cid)
+	_clear_fittings(cid)
+	_fitting_sig.erase(cid)
+	var pts: PackedVector3Array = run_info(cid).get("corners", PackedVector3Array()) as PackedVector3Array
+	if pts.size() < 2:
+		pts = _control_signature(control)
+	var inst: MeshInstance3D = _instances.get(cid, null)
+	if inst == null or not is_instance_valid(inst):
+		inst = MeshInstance3D.new()
+		inst.name = "Conduit_%s" % cid
+		inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		inst.visibility_range_end = VISIBILITY_RANGE_M
+		inst.visibility_range_end_margin = 8.0
+		add_child(inst)
+		_instances[cid] = inst
+	var opts := {"real": HouseRunMesh.is_real(conn), "service": ServicePalette.color_for(conn), "tee": str(style.get("tee", ""))}
+	inst.mesh = HouseRunMesh.build(pts, type_id, style, opts)
+	inst.material_override = HouseRunMesh.material(HouseRunMesh.look_of(type_id, style, opts["real"], opts["service"]))
+	inst.set_meta("cond_mat_key", "house")
+	inst.transparency = 0.0
+	inst.visible = true
+	_sample_cache[cid] = pts
+	_sample_rev += 1
+	_sync_light_runtime(cid, conn, type_id, {"bulb_positions": PackedVector3Array()}, inst)
+	_apply_severed_state(cid, bool(conn.get("severed", false)))
+	var arc := ConduitKinds.polyline_length_m(pts)
+	_write_length_back(cid, arc)
+	_run_labels_node().set_run(cid, pts, arc, type_id)
+
+
 var _house_ctx_cache: Dictionary = {}     ## house prop id -> {sig, ctx}
 var _house_xray := {}                      ## {house, centre, radius} while on
 var _house_xray_forced := false            ## the x-ray is showing runs while 3D wires are off
@@ -1719,8 +1815,12 @@ func house_ctx(house_id: String) -> Dictionary:
 	if not (bs is Dictionary) or not HouseSync.has_plan(bs as Dictionary):
 		return {}
 	xf = HouseInteriorBuilder.plan_xf(xf, bs as Dictionary)
-	var sig := hash(JSON.stringify((bs as Dictionary).get("plan", {})))
 	var ent: Dictionary = _house_ctx_cache.get(house_id, {})
+	var raw: Variant = (bs as Dictionary).get("plan", {})
+	var now := Time.get_ticks_msec()
+	# Every run of the house asks: the plan is read through a few times a second, not once a run.
+	var seen := not ent.is_empty() and now - int(ent["seen_ms"]) < 250 and is_same(ent["raw"], raw)
+	var sig := int(ent["sig"]) if seen else hash(JSON.stringify(raw))
 	if ent.is_empty() or int(ent.get("sig", 0)) != sig:
 		var doc := HouseDoc.normalize(((bs as Dictionary)["plan"] as Dictionary).duplicate(true))
 		var zs := HouseZones.zones(doc, HouseZones.roof_fn_for(bs as Dictionary, doc),
@@ -1730,9 +1830,15 @@ func house_ctx(house_id: String) -> Dictionary:
 			var ps := HouseFixtures.pose(doc, int(e["storey"]), e["fx"] as Dictionary)
 			if not ps.is_empty():
 				cav.append([ps["pos"], ps["cavity"]])
+		var planned := {}
+		for r_v: Variant in doc.get("runs", []):
+			planned[str((r_v as Dictionary)["key"])] = HouseAutowire.path_of(r_v as Dictionary)
 		ent = {"sig": sig, "ctx": {"zones": zs, "zones_key": HouseZones.key_of(doc, bs as Dictionary),
-			"lines": HouseZones.lines(doc, zs), "cavities": cav}}
+			"lines": HouseZones.lines(doc, zs), "cavities": cav, "planned": planned}}
 		_house_ctx_cache[house_id] = ent
+	if not seen:
+		ent["seen_ms"] = now
+	ent["raw"] = raw
 	var ctx: Dictionary = (ent["ctx"] as Dictionary).duplicate()
 	ctx["xf"] = xf
 	return ctx
@@ -1792,7 +1898,7 @@ func set_house_xray(house_id: String, centre: Vector3, radius: float) -> void:
 			var box := inst.global_transform * inst.mesh.get_aabb()
 			on = box.grow(radius).has_point(centre)
 		if on:
-			var mat := house_xray_material(ServicePalette.color_for(conn))
+			var mat := house_xray_material(house_run_color(conn))
 			mat.set_shader_parameter("xray_centre", centre)
 			mat.set_shader_parameter("xray_radius", radius)
 			inst.material_overlay = mat
@@ -1836,21 +1942,12 @@ func house_xray_state() -> Dictionary:
 	return _house_xray.duplicate()
 
 
-static var _house_mats: Dictionary = {}
-
-
-## A house run's own material: depth-tested and lit, in its service colour, so a wall
-## in front of it hides it. Never the flow shader, never the x-ray look.
-static func house_material(conn: Dictionary) -> StandardMaterial3D:
-	var c := ServicePalette.color_for(conn)
-	var key := c.to_html()
-	if not _house_mats.has(key):
-		var m := StandardMaterial3D.new()
-		m.albedo_color = c
-		m.roughness = 0.6
-		m.no_depth_test = false
-		_house_mats[key] = m
-	return _house_mats[key]
+## The colour a house run shows: its service's, or the real pipe's or cable's. Black pipe is
+## lifted a little so the x-ray can show it.
+static func house_run_color(conn: Dictionary) -> Color:
+	var c: Color = HouseRunMesh.look_of(ConduitKinds.derive_type_for_connection(conn),
+		conn.get("conduit_style", {}) as Dictionary, HouseRunMesh.is_real(conn), ServicePalette.color_for(conn))["pipe"]
+	return c.lightened(0.14) if c.get_luminance() < 0.1 else c
 
 
 ## The bundler's lane for a run, if it was worked out from these corners.
@@ -2244,6 +2341,11 @@ func _cheap_dirty_key(conn: Dictionary) -> String:
 		tree = Engine.get_main_loop() as SceneTree
 	if tree == null or _model == null:
 		return ""
+	var own: Dictionary = conn.get("conduit_style", {}) as Dictionary
+	if own.has("plan_run"):
+		var hk := _house_run_key(str(own.get("house", "")), str(own["plan_run"]))
+		if hk != 0:
+			return "house|%d|%d|%s|%s" % [hk, own.hash(), str(conn.get("conduit_type", "")), str(conn.get("kind", ""))]
 	var src := _model.get_item(str(conn.get("source_item_id", "")))
 	var tgt := _model.get_item(str(conn.get("target_item_id", "")))
 	var a: Vector3 = anchor_global_for_item(
@@ -2323,6 +2425,9 @@ func _rebuild_if_dirty(conn: Dictionary, force: bool = false) -> void:
 		tint = style_ov["color"] as Color
 	elif ConduitKinds.is_conceptual_type(type_id):
 		tint = ConduitKinds.flow_tint_for_connection(conn)
+	if str(style_ov.get("house", "")) != "":
+		_rebuild_house_run(cid, conn, type_id, style_ov, control)
+		return
 	# ABS DWV (etc.): assemble real straight + elbow GLB parts when the kit loads.
 	if _try_rebuild_pipe_parts(cid, conn, type_id, control, tint, severed):
 		_apply_burial_trace(cid, type_id, get_sample_points(cid), tint)
@@ -2349,9 +2454,8 @@ func _rebuild_if_dirty(conn: Dictionary, force: bool = false) -> void:
 		built = ConduitMeshBuilder.build_light_string(control, type_id, segs, ground_fn, mesh_style)
 	else:
 		built = ConduitMeshBuilder.build(control, type_id, segs, ground_fn, mesh_style)
-	var is_house_run := str(style_ov.get("house", "")) != ""
-	var use_flow := (ConduitKinds.is_conceptual_type(type_id) or glow_on \
-			or bool(style_ov.get("use_flow_shader", false))) and not is_house_run
+	var use_flow := ConduitKinds.is_conceptual_type(type_id) or glow_on \
+			or bool(style_ov.get("use_flow_shader", false))
 	# Quiet conceptual: low emission, no marching pulse unless glow/focus.
 	var flow_str := 0.0
 	if glow_on:
@@ -2393,16 +2497,12 @@ func _rebuild_if_dirty(conn: Dictionary, force: bool = false) -> void:
 				or str(inst.get_meta("cond_mat_key", "")) != mat_key:
 			inst.material_override = ConduitKinds.make_material(type_id, tint)
 			inst.set_meta("cond_mat_key", mat_key)
-	if is_house_run:
-		inst.material_override = house_material(conn)
-		inst.set_meta("cond_mat_key", "house")
 	inst.transparency = 0.0
 	inst.visible = true
 	var samples: PackedVector3Array = built.get("sample_points", PackedVector3Array())
 	_sample_cache[cid] = samples
 	_sample_rev += 1
-	if not is_house_run:
-		_apply_burial_cue(cid, inst, type_id, samples, tint, is_light, use_flow)
+	_apply_burial_cue(cid, inst, type_id, samples, tint, is_light, use_flow)
 	_sync_light_runtime(cid, conn, type_id, built, inst)
 	_sync_end_fittings(cid, conn, type_id, control, samples)
 	_apply_severed_state(cid, severed)
