@@ -151,6 +151,63 @@ const CROPS := {
 		"frost_kill": -1.5, "lue": 3.0, "hi": 0.9, "dli_target": 30.0, "dli_min": 18.0,
 		"kc": 1.05, "vpd_lo": 1.0, "vpd_hi": 2.5, "yield": 5.0, "dm": 0.20, "tt": 1000.0,
 		"est": ["hi", "dli_target", "dli_min", "dm"]},
+	# Field crops (F-054): grains, paddy, reeds and the starchy roots. Their tt
+	# is again cycle x the 20 deg C rate. Cardinal temperatures: maize 8/30/40
+	# (Sanchez et al. 2014, Global Change Biology 20:408), rice 10/28/40 and
+	# wheat / barley 0/21/34 (Porter & Gawith 1999, Eur. J. Agronomy 10:23 and
+	# Luo 2011), cassava 12/27/40 (Alves 2002, "Cassava: Biology, Production
+	# and Utilization", ch. 5); reed, taro, beet and rye are estimates from
+	# growing guides. Kc: FAO-56 Table 12 mid-season (maize 1.20, rice 1.20,
+	# wheat 1.15, barley 1.15, table beet 1.05, cassava year 1 0.80, cattails /
+	# reeds 1.20); taro and rye have no row (marked). The plateau ends are
+	# estimates as for every row. LUE: Sinclair & Muchow 1999 solar RUE converted to PAR
+	# (x ~2.1): maize 3.5, wheat / barley 2.6, rice 2.5; the rest estimates.
+	# Harvest index: grain crops 0.45-0.5, rye 0.38 (literature ranges, marked
+	# est); taro / beet / cassava follow TerraceField's food shares. Dry matter
+	# from USDA FoodData Central: grain at ~13 % moisture, taro 0.29, beet
+	# 0.12, cassava 0.40. Yields are per-m2 field figures (grain t/ha / 1000),
+	# all estimates. Reeds are cut whole (no food): the "edible" part is the
+	# harvested cane.
+	"maize": {"base": 8.0, "opt_low": 28.0, "opt_high": 32.0, "max": 40.0,
+		"frost_kill": -1.5, "lue": 3.5, "hi": 0.5, "dli_target": 30.0, "dli_min": 20.0,
+		"kc": 1.20, "vpd_lo": 1.0, "vpd_hi": 2.5, "yield": 1.0, "dm": 0.87, "tt": 1560.0,
+		"est": ["opt_low", "opt_high", "frost_kill", "hi", "dli_target", "dli_min", "vpd_lo", "vpd_hi", "yield"]},
+	"rice": {"base": 10.0, "opt_low": 25.0, "opt_high": 30.0, "max": 40.0,
+		"frost_kill": 0.0, "lue": 2.5, "hi": 0.45, "dli_target": 30.0, "dli_min": 20.0,
+		"kc": 1.20, "vpd_lo": 0.5, "vpd_hi": 1.5, "yield": 0.6, "dm": 0.86, "tt": 1200.0,
+		"est": ["opt_low", "opt_high", "frost_kill", "hi", "dli_target", "dli_min", "vpd_lo", "vpd_hi", "yield"]},
+	"reed": {"base": 8.0, "opt_low": 22.0, "opt_high": 30.0, "max": 40.0,
+		"frost_kill": -25.0, "lue": 2.0, "hi": 0.6, "dli_target": 25.0, "dli_min": 15.0,
+		"kc": 1.20, "vpd_lo": 0.5, "vpd_hi": 2.0, "yield": 2.0, "dm": 0.50, "tt": 4380.0,
+		"est": ["base", "opt_low", "opt_high", "max", "frost_kill", "lue", "hi", "dli_target", "dli_min",
+			"vpd_lo", "vpd_hi", "yield", "dm"]},
+	"taro": {"base": 10.0, "opt_low": 25.0, "opt_high": 30.0, "max": 38.0,
+		"frost_kill": 0.0, "lue": 2.0, "hi": 0.5, "dli_target": 20.0, "dli_min": 12.0,
+		"kc": 1.05, "vpd_lo": 0.4, "vpd_hi": 1.2, "yield": 2.5, "dm": 0.29, "tt": 2700.0,
+		"est": ["base", "opt_low", "opt_high", "max", "frost_kill", "lue", "dli_target", "dli_min", "kc",
+			"vpd_lo", "vpd_hi", "yield"]},
+	"beet": {"base": 4.0, "opt_low": 15.0, "opt_high": 22.0, "max": 30.0,
+		"frost_kill": -4.0, "lue": 2.0, "hi": 0.65, "dli_target": 17.0, "dli_min": 12.0,
+		"kc": 1.05, "vpd_lo": 0.4, "vpd_hi": 1.2, "yield": 4.0, "dm": 0.12, "tt": 1440.0,
+		"est": ["base", "opt_low", "opt_high", "max", "frost_kill", "lue", "dli_target", "dli_min",
+			"vpd_lo", "vpd_hi", "yield"]},
+	"cassava": {"base": 12.0, "opt_low": 25.0, "opt_high": 29.0, "max": 40.0,
+		"frost_kill": 0.0, "lue": 2.4, "hi": 0.6, "dli_target": 25.0, "dli_min": 15.0,
+		"kc": 0.80, "vpd_lo": 0.6, "vpd_hi": 2.0, "yield": 3.0, "dm": 0.40, "tt": 2400.0,
+		"est": ["frost_kill", "lue", "dli_target", "dli_min", "vpd_lo", "vpd_hi", "yield"]},
+	"wheat": {"base": 0.0, "opt_low": 18.0, "opt_high": 24.0, "max": 34.0,
+		"frost_kill": -10.0, "lue": 2.6, "hi": 0.45, "dli_target": 30.0, "dli_min": 18.0,
+		"kc": 1.15, "vpd_lo": 0.6, "vpd_hi": 1.8, "yield": 0.5, "dm": 0.87, "tt": 2400.0,
+		"est": ["opt_low", "opt_high", "frost_kill", "hi", "dli_target", "dli_min", "vpd_lo", "vpd_hi", "yield"]},
+	"barley": {"base": 0.0, "opt_low": 17.0, "opt_high": 22.0, "max": 34.0,
+		"frost_kill": -8.0, "lue": 2.6, "hi": 0.45, "dli_target": 30.0, "dli_min": 18.0,
+		"kc": 1.15, "vpd_lo": 0.6, "vpd_hi": 1.8, "yield": 0.45, "dm": 0.89, "tt": 2000.0,
+		"est": ["opt_low", "opt_high", "frost_kill", "hi", "dli_target", "dli_min", "vpd_lo", "vpd_hi", "yield"]},
+	"rye": {"base": 0.0, "opt_low": 15.0, "opt_high": 22.0, "max": 32.0,
+		"frost_kill": -25.0, "lue": 2.4, "hi": 0.38, "dli_target": 28.0, "dli_min": 16.0,
+		"kc": 1.15, "vpd_lo": 0.6, "vpd_hi": 1.8, "yield": 0.35, "dm": 0.89, "tt": 2600.0,
+		"est": ["base", "opt_low", "opt_high", "max", "frost_kill", "lue", "hi", "dli_target", "dli_min",
+			"kc", "vpd_lo", "vpd_hi", "yield"]},
 	GENERIC_ID: {"base": 4.0, "opt_low": 15.0, "opt_high": 22.0, "max": 30.0,
 		"frost_kill": -3.0, "lue": 1.8, "hi": 0.8, "dli_target": 15.0, "dli_min": 10.0,
 		"kc": 1.00, "vpd_lo": 0.4, "vpd_hi": 1.2, "yield": 3.0, "dm": 0.07, "tt": 960.0,

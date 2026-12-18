@@ -142,8 +142,8 @@ func run(main: Node, _harness: Node) -> Dictionary:
 	await _frames(tree, 30)
 	var rows: Node = loader.get_node_or_null("FieldRows")
 	var field: Node = rows.get_node_or_null("Field_%s" % tag) if rows != null else null
-	var crop := field.get_node_or_null("Crop") if field != null else null
-	var sheet := field.get_node_or_null("Canopy") if field != null else null
+	var crop := field.get_node_or_null("Crop_0") if field != null else null
+	var sheet := field.get_node_or_null("Canopy_0") if field != null else null
 	var n_inst := 0
 	if crop is MultiMeshInstance3D and (crop as MultiMeshInstance3D).multimesh != null:
 		n_inst = (crop as MultiMeshInstance3D).multimesh.instance_count

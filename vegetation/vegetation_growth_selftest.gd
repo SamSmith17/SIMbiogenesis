@@ -9,7 +9,7 @@ extends SceneTree
 const HPY := VegetationGrowth.HOURS_PER_YEAR
 ## A Godot runtime error aborts the enclosing test function while the suite
 ## still prints PASS, so the check COUNT is pinned too.
-const EXPECTED_CHECKS := 115
+const EXPECTED_CHECKS := 122
 
 var _failures: int = 0
 var _checks: int = 0
@@ -31,6 +31,7 @@ func _initialize() -> void:
 	_test_shader_mirror_constants()
 	_test_settings_with_variant_non_clobber()
 	_test_size_var_scales()
+	_test_catalogue_growth_years()
 	if _checks != EXPECTED_CHECKS:
 		_failures += 1
 		print("  FAIL: ran %d checks, expected %d (a test function aborted?)"
@@ -489,7 +490,8 @@ func _test_instance_custom() -> void:
 	var d := {"x": 12.0, "z": 34.0, "born_y": 2010.5}
 	var c := VegetationGrowth.instance_custom("cedar", d, st)
 	_check("custom.r = born - base year", _approx(c.r, 10.5, 1e-4))
-	_check("custom.g = maturity (subspecies reads its family's key)", _approx(c.g, 47.0, 1e-4))
+	_check("custom.g = maturity (a named species reads its catalogue time)",
+		_approx(c.g, VegSpeciesRegistry.growth_years("cedar", 0.0), 1e-4))
 	_check("custom.b = jittered catalog lifespan (cedar 500 x 0.7..1.3)",
 		c.b >= 350.0 - 1e-3 and c.b <= 650.0 + 1e-3, "got %f" % c.b)
 	_check("custom.a = seed", c.a >= 0.0 and c.a < 1.0
@@ -645,3 +647,29 @@ func _test_size_var_scales() -> void:
 	_check("size var 25% → 0.75..1.25",
 		_approx(mid.x, 0.75, 1e-6) and _approx(mid.y, 1.25, 1e-6),
 		"got %s" % mid)
+
+
+## A named species grows in its catalogue time whatever the family's Maturity
+## age; the family's generic species follow the family; an explicit species key
+## beats both; a family switched off (0) keeps the species off.
+func _test_catalogue_growth_years() -> void:
+	var st := {"deciduous_growth_years": 53.0, "pine_growth_years": 47.0}
+	var apple_cat := VegSpeciesRegistry.growth_years("apple", 0.0)
+	_check("the catalogue gives apple its own growth time", apple_cat > 0.0 and apple_cat < 53.0,
+		"%.1f" % apple_cat)
+	_check("apple grows in its catalogue time, not the broadleaf slider's",
+		is_equal_approx(VegetationGrowth.growth_years("apple", st), apple_cat))
+	_check("douglas fir follows the catalogue too",
+		is_equal_approx(VegetationGrowth.growth_years("douglas_fir", st),
+			VegSpeciesRegistry.growth_years("douglas_fir", 0.0)))
+	_check("the generic deciduous species follows the slider",
+		is_equal_approx(VegetationGrowth.growth_years("deciduous", st), 53.0))
+	_check("a palm (generic) follows its family's slider",
+		is_equal_approx(VegetationGrowth.growth_years("palm", st), 53.0))
+	var st2 := st.duplicate()
+	st2["apple_growth_years"] = 5.0
+	_check("an explicit apple setting beats the catalogue",
+		is_equal_approx(VegetationGrowth.growth_years("apple", st2), 5.0))
+	var st3 := {"deciduous_growth_years": 0.0}
+	_check("growth switched off for the family keeps apple off",
+		VegetationGrowth.growth_years("apple", st3) == 0.0)

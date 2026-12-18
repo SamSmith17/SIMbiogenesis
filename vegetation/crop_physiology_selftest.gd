@@ -232,4 +232,4 @@ func _test_determinism() -> void:
 			for t in [2.0, 12.0, 19.0, 24.0, 33.0]:
 				out.append(CropPhysiology.daily_growth_kg_dm(id, 8.5, 3.0, t, 1.1, 0.8, 0.95))
 				out.append(CropPhysiology.thermal_time_rate(id, t))
-	_check("same inputs give the same numbers", a == b and a.size() == 18 * 5 * 2)
+	_check("same inputs give the same numbers", a == b and a.size() == CropPhysiology.ids().size() * 5 * 2 and CropPhysiology.ids().size() >= 27)

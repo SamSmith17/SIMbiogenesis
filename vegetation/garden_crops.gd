@@ -62,6 +62,11 @@ const CROPS := {
 	"taro": {"spacing": 0.6, "cycle": 270.0, "mature": 0.5, "height": 1.1, "label": "Taro"},
 	"beet": {"spacing": 0.3, "cycle": 90.0, "mature": 0.6, "height": 0.45, "label": "Beet"},
 	"cassava": {"spacing": 1.0, "cycle": 300.0, "mature": 0.5, "height": 2.5, "shadow": true, "label": "Cassava"},
+	# Flat-field cereals (FieldRowRuntime): one mesh is a clump of tillers, the
+	# field's carpet sheet fills between them. Heights as FieldRowVisual's.
+	"wheat": {"spacing": 0.22, "cycle": 120.0, "mature": 0.75, "height": 0.9, "label": "Wheat"},
+	"barley": {"spacing": 0.22, "cycle": 100.0, "mature": 0.75, "height": 0.8, "label": "Barley"},
+	"rye": {"spacing": 0.22, "cycle": 130.0, "mature": 0.75, "height": 1.2, "label": "Rye"},
 }
 
 ## Crop plans by ring (outer first) for a mixed kitchen garden: tall and
@@ -123,6 +128,9 @@ static func mesh(id: String) -> ArrayMesh:
 		"taro": _taro(k)
 		"beet": _beet(k)
 		"cassava": _cassava(k)
+		"wheat": _cereal(k, 0)
+		"barley": _cereal(k, 1)
+		"rye": _cereal(k, 2)
 		_: _lettuce(k, Color(0.46, 0.74, 0.26), Color(0.66, 0.86, 0.38), false)
 	var m := k.commit()
 	_cache[id] = m
@@ -300,15 +308,24 @@ static func _beans(k: Kit) -> void:
 				k.part = PART_LEAF
 				k.fruit_from = 0.0
 
+## Carrots: three plants a 20 cm cell, each a tuft of five finely cut fronds:
+## a thin stalk rising steeply, then a lacy blade arching out and down ("fern"
+## width alternates, so the blade reads as leaflets with gaps).
 static func _carrots(k: Kit) -> void:
-	for pl in 4:
-		var c := Vector3(k.jitter(0.07), 0.0, k.jitter(0.07))
-		for f in 3:
-			k.leaf(c, _dir(float(f) * 2.1 + float(pl)), deg_to_rad(68.0 + k.jitter(10.0)), 0.28, 0.07, 0.6,
-				Color(0.28, 0.54, 0.17), "fern", 0.0, 4)
+	for pl in 3:
+		var c := Vector3(k.jitter(0.06), 0.0, k.jitter(0.06))
+		var yaw0 := k.rng.randf() * TAU
+		for f in 5:
+			var d := _dir(yaw0 + float(f) * 1.2566 + k.jitter(0.35))
+			var rise := 0.09 + k.rng.randf() * 0.05
+			var top := c + d * (0.025 + k.rng.randf() * 0.03) + Vector3.UP * rise
+			var col := Color(0.3, 0.56, 0.2).lerp(Color(0.4, 0.62, 0.24), k.rng.randf())
+			k.stem(c + Vector3.UP * 0.005, top, 0.0028, 0.0018, col.darkened(0.1))
+			k.leaf(top, d, deg_to_rad(60.0 + k.jitter(10.0)), 0.17 + k.jitter(0.03), 0.045, 1.6,
+				col, "fern", 0.0, 8)
 		k.part = PART_FRUIT
 		k.fruit_from = 0.65
-		k.blob(c + Vector3(0.0, 0.004, 0.0), Vector3(0.014, 0.01, 0.014), Color(0.92, 0.48, 0.12), 0)
+		k.blob(c + Vector3(0.0, 0.004, 0.0), Vector3(0.012, 0.009, 0.012), Color(0.92, 0.48, 0.12), 0)
 		k.part = PART_LEAF
 		k.fruit_from = 0.0
 
@@ -356,7 +373,11 @@ static func _sweet_potato(k: Kit) -> void:
 			var p := d * (0.09 + 0.09 * float(i + 1)) + Vector3(k.jitter(0.03), 0.02, k.jitter(0.03))
 			k.stem(prev, p, 0.005, 0.005, Color(0.42, 0.34, 0.22))
 			prev = p
-			var col := Color(0.24, 0.5, 0.2) if (i + v) % 3 != 0 else Color(0.36, 0.3, 0.28)
+			# Older leaves deep green; the newest near a runner's tip a lighter,
+			# bronzed green (purple-leaved kinds are not drawn).
+			var col := Color(0.22, 0.46, 0.18).lerp(Color(0.26, 0.5, 0.2), k.rng.randf())
+			if i == 5:
+				col = Color(0.42, 0.5, 0.22)
 			for f in 2:
 				var lp := p + Vector3(k.jitter(0.03), 0.06 + 0.06 * float(f) + k.jitter(0.03), k.jitter(0.03))
 				k.leaf(lp, _dir(k.rng.randf() * TAU), deg_to_rad(18.0), 0.12, 0.11, 0.4, col, "heart", 0.0, 2)
@@ -470,13 +491,66 @@ static func _reed(k: Kit) -> void:
 		k.fruit_from = 0.0
 
 
+## A clump of cereal tillers (form 0 wheat, 1 barley, 2 rye): thin stems
+## leaning a little outward, one arching leaf each, and an ear on top that
+## shows from half the cycle and ripens gold (the shader's ripen_from turns the
+## straw gold too). Wheat: a short ear with fine awns; barley: a plump ear with
+## long awns; rye: a long slim ear.
+static func _cereal(k: Kit, form: int) -> void:
+	var tillers := 7 if form == 0 else 6
+	var ear_len := [0.09, 0.08, 0.13][form] as float
+	var ear_r := [Vector3(0.011, 0.0, 0.009), Vector3(0.013, 0.0, 0.012), Vector3(0.008, 0.0, 0.007)][form] as Vector3
+	var awn_n := [3, 4, 2][form] as int
+	var awn_len := [0.05, 0.12, 0.035][form] as float
+	var stalk := Color(0.36, 0.55, 0.22)
+	for t in tillers:
+		var d := _dir(float(t) * 2.39996 + k.jitter(0.3))
+		var foot := d * k.rng.randf_range(0.0, 0.06)
+		var top_h := (k.height - ear_len) * k.rng.randf_range(0.86, 1.0)
+		var lean := d * k.rng.randf_range(0.02, 0.07 if form != 2 else 0.04)
+		var top := foot + lean + Vector3(0.0, top_h, 0.0)
+		k.stem(foot, top, 0.0035, 0.002, stalk.lerp(Color(0.44, 0.6, 0.26), k.rng.randf()))
+		var at := foot.lerp(top, k.rng.randf_range(0.18, 0.4))
+		k.leaf(at, _dir(float(t) * 2.39996 + 1.4), deg_to_rad(48.0), k.height * 0.32, 0.012, 1.1,
+			Color(0.3, 0.52, 0.2).lerp(Color(0.42, 0.62, 0.26), k.rng.randf()), "strap", 0.0, 2)
+		k.part = PART_FRUIT
+		k.fruit_from = 0.5
+		var mid := top + Vector3(0.0, ear_len * 0.5, 0.0)
+		k.blob(mid, Vector3(ear_r.x, ear_len * 0.5, ear_r.z), Color(0.86, 0.7, 0.3), 0)
+		var tip := top + Vector3(0.0, ear_len * 0.85, 0.0)
+		for a in awn_n:
+			k.leaf(tip, _dir(float(a) * TAU / float(awn_n) + float(t)), deg_to_rad(74.0 if form != 1 else 66.0),
+				awn_len, 0.004, 0.1, Color(0.9, 0.76, 0.36), "strap", 0.0, 1)
+		k.part = PART_LEAF
+		k.fruit_from = 0.0
+
+
 ## Taro: a few long stalks, each holding a big heart-shaped leaf.
+## Taro: a clump of thick, juicy petioles rising from the corm and fanning
+## out, each carrying a big arrow-shaped leaf hung from near its middle
+## (peltate), tip pointing down and away. Young leaves stand straighter.
 static func _taro(k: Kit) -> void:
-	for i in 5:
-		var d := _dir(float(i) * 2.39996)
-		var top := d * 0.22 + Vector3(0.0, 0.85 + k.jitter(0.12), 0.0)
-		k.stem(Vector3.ZERO, top, 0.012, 0.008, Color(0.36, 0.48, 0.3))
-		k.leaf(top, d, deg_to_rad(-12.0), 0.5, 0.36, 0.4, Color(0.24, 0.44, 0.2), "heart", 0.15, 4)
+	# The top of the corm at the soil, mostly buried.
+	k.blob(Vector3(0.0, -0.01, 0.0), Vector3(0.06, 0.03, 0.06), Color(0.46, 0.4, 0.32), 1)
+	var n := 6
+	for i in n:
+		var young := i >= n - 2
+		var d := _dir(float(i) * 2.39996 + k.jitter(0.2))
+		var base := d * 0.035 + Vector3(0.0, 0.04, 0.0)
+		var h := (0.62 if young else 0.88) + k.jitter(0.1)
+		var reach := (0.1 if young else 0.26) + k.jitter(0.05)
+		var mid := base + d * reach * 0.35 + Vector3.UP * h * 0.55
+		var top := base + d * reach + Vector3.UP * h
+		var pcol := Color(0.4, 0.55, 0.34).lerp(Color(0.46, 0.4, 0.36), k.rng.randf() * 0.4)
+		k.stem(base, mid, 0.022, 0.017, pcol)
+		k.stem(mid, top, 0.017, 0.011, pcol)
+		var ln := (0.34 if young else 0.5) + k.jitter(0.05)
+		var lcol := Color(0.22, 0.44, 0.2).lerp(Color(0.3, 0.52, 0.24), k.rng.randf())
+		# The blade's notch sits a third of its length behind where the
+		# petiole meets it.
+		var pitch := deg_to_rad(-8.0 if young else -24.0 + k.jitter(8.0))
+		var back := top - d * ln * 0.3 + Vector3.UP * ln * 0.3 * sin(-pitch)
+		k.leaf(back, d, pitch, ln, ln * 0.78, 0.35, lcol, "heart", 0.12, 5)
 
 
 ## Beet: broad rosette leaves; a small burgundy shoulder at the soil (not a tuber).
@@ -496,19 +570,55 @@ static func _beet(k: Kit) -> void:
 
 
 ## Cassava: woody stems and palmate leaves; no tuber mesh.
+## Cassava: three woody stems, pale grey-brown and scarred below, branching in
+## two near the top; leaves spiral round the upper stems, each a long reddish
+## petiole holding a hand of 5-7 narrow lobes.
 static func _cassava(k: Kit) -> void:
-	for s in 4:
-		var d := _dir(float(s) * TAU / 4.0 + k.jitter(0.25))
+	for s in 3:
+		var d := _dir(float(s) * TAU / 3.0 + k.jitter(0.3))
+		var tips: Array = []
 		var prev := Vector3.ZERO
-		var nodes := 9
-		for i in nodes:
-			var t := float(i + 1) / float(nodes)
-			var p := d * (0.06 + 0.14 * t) + Vector3(0.0, t * 2.4 + k.jitter(0.04), 0.0)
-			k.stem(prev, p, lerpf(0.016, 0.01, t), lerpf(0.012, 0.008, t), Color(0.4, 0.44, 0.3))
+		var fork := 6
+		for i in fork:
+			var t := float(i + 1) / 10.0
+			var p := d * (0.04 + 0.1 * t) + Vector3(k.jitter(0.015), t * 2.2, k.jitter(0.015))
+			k.stem(prev, p, lerpf(0.02, 0.014, t), lerpf(0.017, 0.012, t),
+				Color(0.56, 0.52, 0.44).lerp(Color(0.48, 0.5, 0.36), t))
 			prev = p
-			if i >= 1 and i % 2 == 0:
-				k.leaf(p, d, deg_to_rad(-18.0 + k.jitter(10.0)), 0.38, 0.3, 0.32,
-					Color(0.26, 0.5, 0.2).lerp(Color(0.34, 0.56, 0.24), k.rng.randf()), "palmate", 0.1, 5)
+		for b in 2:
+			var bd := (d + _dir(float(s) * TAU / 3.0 + (1.1 if b == 0 else -1.1)) * 0.6).normalized()
+			var q := prev
+			for i in 4:
+				var t := float(i + 1) / 4.0
+				var np := q + bd * 0.06 + Vector3(0.0, 0.22, 0.0)
+				k.stem(q, np, lerpf(0.012, 0.007, t), lerpf(0.011, 0.006, t),
+					Color(0.48, 0.5, 0.36).lerp(Color(0.44, 0.52, 0.3), t))
+				tips.append([np, float(i)])
+				q = np
+		var ph := float(s) * 1.3
+		for tp in tips:
+			var node: Vector3 = tp[0]
+			for j in 2:
+				ph += 2.39996
+				_cassava_leaf(k, node + Vector3(0.0, -0.06 * float(j), 0.0), _dir(ph), 1.15 - float(tp[1]) * 0.12)
+		# The leafy crown starts a little below the fork too.
+		for j in 3:
+			ph += 2.39996
+			_cassava_leaf(k, d * 0.12 + Vector3(0.0, 1.0 + float(j) * 0.16, 0.0), _dir(ph), 1.2)
+
+
+static func _cassava_leaf(k: Kit, at: Vector3, d: Vector3, size: float) -> void:
+	var pet := 0.2 * size
+	var tip := at + d * pet * 0.85 + Vector3.UP * pet * 0.35
+	k.stem(at, tip, 0.004, 0.003, Color(0.62, 0.24, 0.2))
+	var lobes := 7 if size > 0.9 else 5
+	var col := Color(0.2, 0.42, 0.17).lerp(Color(0.3, 0.5, 0.22), k.rng.randf())
+	var yaw := atan2(d.x, d.z)
+	for l in lobes:
+		var a := (float(l) / float(lobes - 1) - 0.5) * deg_to_rad(150.0)
+		var mid_lobe := 1.0 - absf(float(l) / float(lobes - 1) - 0.5) * 0.9
+		k.leaf(tip, _dir(yaw + a), deg_to_rad(-6.0 + k.jitter(8.0)), 0.22 * size * mid_lobe + 0.06, 0.06 * size,
+			0.5, col, "lance", 0.0, 2)
 
 
 static func _dir(yaw: float) -> Vector3:

@@ -24,6 +24,10 @@ uniform float sway = 0.012;
 uniform float fixed_f = -1.0;
 uniform float rank_show = 2.0;
 uniform float rank_cut = -1.0;
+// A cereal's straw turns gold with the ear: foliage takes ripe_foliage from
+// ripen_from on (FieldRowRuntime). The default never ripens a grow bed.
+uniform float ripen_from = 2.0;
+uniform vec3 ripe_foliage : source_color = vec3(0.8, 0.66, 0.3);
 
 varying vec3 v_col;
 varying float v_part;
@@ -65,6 +69,7 @@ void vertex() {
 		// The last weeks of a planting go yellow before it is cleared.
 		float old_age = smoothstep(0.9, 1.0, f);
 		col = mix(col, vec3(0.62, 0.56, 0.24), old_age * 0.6);
+		col = mix(col, ripe_foliage, smoothstep(ripen_from, ripen_from + 0.18, f) * 0.85);
 	}
 	if (absent) {
 		VERTEX = vec3(0.0);
@@ -84,6 +89,11 @@ void fragment() {
 	SPECULAR = 0.35;
 	// Leaves are lit through from behind a little.
 	BACKLIGHT = v_part < 0.5 ? vec3(0.18, 0.24, 0.1) : vec3(0.0);
+	if (ripen_from < 1.5 && v_part > 0.5 && v_part < 1.5) {
+		// A cereal ear is thin chaff: lit through, so its shaded side is not
+		// black where the world's ambient light is low.
+		BACKLIGHT = v_col * 0.7;
+	}
 	AO = mix(0.6, 1.0, clamp(v_h * 1.6 + 0.2, 0.0, 1.0));
 	AO_LIGHT_AFFECT = 0.4;
 }

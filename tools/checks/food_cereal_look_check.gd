@@ -8,7 +8,7 @@ extends RefCounted
 ## sheet; a crop tag alone leaves growth at 0 and the sheet under the ground.
 ## Nothing is saved.
 ##
-## Pictures, under user://screenshots/food_cereal/: wheat, barley, rye.
+## Pictures, under user://screenshots/food_cereal/: wheat, wheat_far, wheat_edge, barley, rye.
 ## Prints `food_cereal_look_check note: ...` lines and ONE result line.
 
 const DIR := "user://screenshots/food_cereal"
@@ -168,9 +168,17 @@ func run(main: Node, _harness: Node) -> Dictionary:
 		var after := _grass_in(loader, poly)
 		_ok(after <= before, "%s added no grass (before %d, after %d)" % [crop, before, after])
 		var field: Node = rows.get_node_or_null("Field_%s" % tag) if rows != null else null
-		var sheet := field.get_node_or_null("Cereal") if field != null else null
-		var mm := field.get_node_or_null("Crop") if field != null else null
-		_ok(mm == null, "%s is not a stalk mesh" % crop)
+		var sheet := field.get_node_or_null("Cereal_0") if field != null else null
+		var mm := field.get_node_or_null("Crop_0") if field != null else null
+		var clumps := 0
+		if mm is MultiMeshInstance3D and (mm as MultiMeshInstance3D).multimesh != null:
+			clumps = (mm as MultiMeshInstance3D).multimesh.instance_count
+		_ok(clumps > 100, "%s stands as clumps of tillers (%d)" % [crop, clumps])
+		var ff := -1.0
+		if mm is MultiMeshInstance3D and (mm as MultiMeshInstance3D).material_override is ShaderMaterial:
+			var fv: Variant = ((mm as MultiMeshInstance3D).material_override as ShaderMaterial).get_shader_parameter("fixed_f")
+			ff = float(fv) if fv != null else -1.0
+		_ok(ff > 0.9, "%s clumps are ripe (fixed_f %.2f)" % [crop, ff])
 		var shader_path := ""
 		var growth := -1.0
 		var form := -1.0
@@ -188,12 +196,18 @@ func run(main: Node, _harness: Node) -> Dictionary:
 		_ok(shader_path == CEREAL_SHADER, "%s uses the cereal shader (%s)" % [crop, shader_path])
 		_ok(growth > 0.9, "%s is standing (growth %.2f)" % [crop, growth])
 		_ok(is_equal_approx(form, float(i)), "%s form is %d (got %.0f)" % [crop, i, form])
-		_ok(is_equal_approx(blade, float(BLADE_H[i])),
+		_ok(is_equal_approx(blade, float(BLADE_H[i]) * FieldRowVisual.CEREAL_SHEET_FRAC),
 			"%s height is %.1f m (got %.2f)" % [crop, float(BLADE_H[i]), blade])
 		var gy := float(loader.call("ground_height_at", centroid.x, centroid.y))
 		var at := Vector3(centroid.x, gy + float(BLADE_H[i]) * 0.6, centroid.y)
 		await _look(tree, loader, player, origin + Vector2(-8.0, SIDE_M * 0.5), at)
 		await _shot(main, crop)
+		if i == 0:
+			# From further off: the carpet alone, past the clumps' range.
+			await _look(tree, loader, player, origin + Vector2(-(TerraceRuntime.CROP_DRAW_M + 16.0), SIDE_M * 0.5), at)
+			await _shot(main, "wheat_far")
+			await _look(tree, loader, player, origin + Vector2(-3.0, -3.0), at)
+			await _shot(main, "wheat_edge")
 	if polys.size() > n0:
 		polys.resize(n0)
 	if graph != null and not item_id.is_empty():

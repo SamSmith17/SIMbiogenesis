@@ -3811,8 +3811,8 @@ func _designate_farmland(polys: Array, info: Dictionary) -> void:
 const _FIELD_ROW_RUNTIME := preload("res://core/terrace/field_row_runtime.gd")
 
 
-## Stalks or haulms for every farmland polygon, plus one canopy sheet; wheat,
-## barley and rye are one cereal shader sheet. Fallow draws nothing. Called when the map finishes
+## Stalks or haulms for every farmland polygon, plus canopy sheets; wheat,
+## barley and rye are clumps in a cereal shader carpet. Fallow draws nothing. Called when the map finishes
 ## loading and when a meadow is designated a field.
 func _refresh_field_rows() -> void:
 	if not is_inside_tree():
@@ -3828,7 +3828,9 @@ func _refresh_field_rows() -> void:
 
 ## One record per farmland polygon: the crop on its graph node when that node
 ## exists, otherwise the polygon's OSM crop tag (fallow when it names nothing).
-func _field_row_records() -> Array:
+## `with_ground` false skips the ground heights (FieldRowRuntime's once-a-second
+## look only compares crops and counts).
+func _field_row_records(with_ground: bool = true) -> Array:
 	var polys: Variant = _auto_veg_data.get("polygons", [])
 	if not (polys is Array):
 		return []
@@ -3872,11 +3874,12 @@ func _field_row_records() -> Array:
 		var c: Vector2 = info["centroid"]
 		if has_method("ground_height_at"):
 			ground_y = float(call("ground_height_at", c.x, c.y))
-		for p in pts:
-			var gy := ground_y
-			if has_method("ground_height_at"):
-				gy = float(call("ground_height_at", p.x, p.y))
-			placed.append({"x": p.x, "y": gy, "z": p.y})
+		if with_ground:
+			for p in pts:
+				var gy := ground_y
+				if has_method("ground_height_at"):
+					gy = float(call("ground_height_at", p.x, p.y))
+				placed.append({"x": p.x, "y": gy, "z": p.y})
 		out.append({
 			"tag": tag, "crop": crop, "crop_pct": pct, "field_stage": stage, "n": pts.size(),
 			"points": poly, "plan": plan, "seed": seed, "placed": placed,

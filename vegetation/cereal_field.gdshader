@@ -1,8 +1,8 @@
 shader_type spatial;
 render_mode cull_disabled, diffuse_burley;
 
-// Wheat, barley and rye on a field polygon (F-054 slice 8a): ONE draped sheet
-// (FieldRowRuntime._canopy_mesh), no instances. The blades are stripes in the
+// Wheat, barley and rye on a field polygon (F-054 slice 8a): the carpet under
+// the clumps (FieldRowRuntime.sheet_mesh, one per 32 m square). The blades are stripes in the
 // fragment, the grain heads are hashed cells near the tip, and the wind is the
 // shared vegetation wind on the sheet's height. Mesh contract (same as the
 // terrace canopy): UV = world XZ, UV2.y = 0 at the ground and 1 at the tip,
@@ -42,7 +42,10 @@ void vertex() {
 		// Prep, fallow or just cut: nothing standing, sheet below the ground.
 		VERTEX.y -= 0.6;
 	} else {
-		VERTEX.y += UV2.y * blade_h * growth;
+		// A ragged top: the same world noise on the top and on a wall's top
+		// edge, so they meet.
+		float rag = 0.84 + 0.3 * cf_noise(UV * 0.45) + 0.08 * cf_noise(UV * 3.1);
+		VERTEX.y += UV2.y * blade_h * growth * rag;
 		vec3 inst_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 		float vert_phase = dot(VERTEX, vec3(17.3, 31.1, 11.7));
 		float sheen;
@@ -63,10 +66,26 @@ void fragment() {
 	// Cycles per metre along the row: wheat fine, barley broader, rye between.
 	float pitch = cereal_form < 0.5 ? 14.0 : (cereal_form < 1.5 ? 7.0 : 10.0);
 	float stalk = 0.5 + 0.5 * sin((p.x + p.y) * pitch + bend);
-	float blades = mix(0.28, 1.0, smoothstep(0.15, 0.85, stalk));
+	// Taken outside the branch: derivatives in uneven control flow are undefined.
+	float near = 1.0 - smoothstep(0.02, 0.06, length(fwidth(p)));
+	if (v_side > 0.5) {
+		// A wall runs any way across the world: stalks on both axes.
+		stalk = 0.5 + 0.25 * (sin(p.x * pitch + bend) + sin(p.y * pitch * 1.13 + bend * 0.7));
+		// A comb of stalk tips instead of a straight edge, up close only (far
+		// off it would alias into beads).
+		float near = 1.0 - smoothstep(0.02, 0.06, length(fwidth(p)));
+		if (v_tip > 1.0 - near * (0.34 - 0.3 * stalk + 0.1 * cf_noise(p * 11.0))) {
+			discard;
+		}
+	}
+	// Seen from above, hard stripes read as rows of corrugation: keep them soft
+	// and broken by the noise.
+	float blades = mix(v_side > 0.5 ? 0.5 : mix(0.62, 0.82, n), 1.0, smoothstep(0.15, 0.85, stalk));
 	vec3 col = mix(young, ripe_color, clamp(ripe, 0.0, 1.0));
 	col *= (0.82 + 0.28 * n) * blades;
 	col = mix(col * 0.55, col, smoothstep(0.02, 0.22, v_tip));
+	// The stems low on a wall are in the crop's own shade.
+	col = mix(col, col * mix(0.42, 1.0, smoothstep(0.1, 0.8, v_tip)), v_side);
 	// Heads on the side as well as the top. Wheat: modest head, fine awns.
 	// Barley: a short wide dense head. Rye: a long sparse head.
 	float head_y0 = 0.72;

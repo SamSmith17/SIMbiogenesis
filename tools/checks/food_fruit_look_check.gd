@@ -18,7 +18,7 @@ extends RefCounted
 ##     a material of a species with no food block stays at 0;
 ##   - day 100 (outside both): show, swell and drop are 0.
 ## Pictures, under user://screenshots/food_fruit/, through the player's own camera:
-##   apple_close_in, walnut_close_in, both_wide_in, apple_close_out, walnut_close_out.
+##   apple_close_in, apple_close_in_realistic (when the world has a visual style), walnut_close_in, both_wide_in, apple_close_out, walnut_close_out.
 ##
 ## Prints `food_fruit_look_check note: ...` lines and ONE result line.
 
@@ -336,10 +336,20 @@ func run(main: Node, _harness: Node) -> Dictionary:
 	var gy := float(loader.call("ground_height_at", site.x, site.y))
 	var apple_at := Vector3(site.x + APPLES[1].x, gy + 3.8, site.y + APPLES[1].y)
 	var apple_from := site + Vector2(-1.5, 0.0)
-	var walnut_at := Vector3(site.x + WALNUTS[0].x - 4.0, gy + 11.0, site.y + WALNUTS[0].y)
-	var walnut_from := site + Vector2(2.0, WALNUTS[0].y)
+	# Level with the crown from 7 m off, so the walnut fills the picture (from
+	# further back and looking up, the shot was a neighbouring conifer and sky).
+	var walnut_at := Vector3(site.x + WALNUTS[0].x, gy + 5.5, site.y + WALNUTS[0].y)
+	var walnut_from := site + Vector2(WALNUTS[0].x - 7.0, WALNUTS[0].y)
 	await _look(tree, loader, player, apple_from, apple_at)
 	await _shot(main, "apple_close_in")
+	# The same without the world's visual style (a grade shifts the fruit's colour).
+	var style0 := RenderStylePrefs.style()
+	if style0 != RenderStyle.REALISTIC:
+		RenderStylePrefs.set_style(RenderStyle.REALISTIC)
+		await _secs(tree, 1.0)
+		await _shot(main, "apple_close_in_realistic")
+		RenderStylePrefs.set_style(style0)
+		await _secs(tree, 0.5)
 	await _look(tree, loader, player, walnut_from, walnut_at)
 	await _shot(main, "walnut_close_in")
 	await _look(tree, loader, player, site + Vector2(2.0, 40.0), Vector3(site.x + 2.0, gy + 6.0, site.y))

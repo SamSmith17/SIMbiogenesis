@@ -80,8 +80,13 @@ float veg_fruit_hash3(vec3 fr_p) {
 //   fr_height  0 foot .. 1 top of the tree
 //   fr_seed    one stable 0..1 number per tree
 // At most ONE fruit is tested per fragment (its own cell): no loop.
-float veg_fruit_cluster(vec3 fr_pos, vec3 fr_dir, float fr_shell, float fr_height,
-		float fr_seed, out float fr_shade) {
+// The same, seen along `fr_view` (the eye's ray in the same model space, any
+// length; zero = cut, as above): a leaf card anywhere in the fruit's cell draws
+// the fruit's OUTLINE as the eye sees it, not the thin slice the card's plane
+// cuts through it. The spray crown is cards with gaps between them; a slice
+// came out as a few flecks.
+float veg_fruit_cluster_seen(vec3 fr_pos, vec3 fr_dir, float fr_shell, float fr_height,
+		float fr_seed, vec3 fr_view, out float fr_shade) {
 	fr_shade = 1.0;
 	if (veg_fruit_amount() <= 0.001) {
 		return 0.0;
@@ -141,6 +146,11 @@ float veg_fruit_cluster(vec3 fr_pos, vec3 fr_dir, float fr_shell, float fr_heigh
 	vec3 fr_centre = fr_margin + fr_jit * (1.0 - 2.0 * fr_margin);
 	// Offset from the centre in fruit radii (1 = the skin).
 	vec3 fr_q = (fract(fr_g) - fr_centre) * fr_cell_m / fr_rad_m;
+	if (dot(fr_view, fr_view) > 1e-8) {
+		// The offset across the eye's ray, in fruit radii.
+		vec3 fr_vn = normalize(fr_view / fr_rad_m);
+		fr_q -= dot(fr_q, fr_vn) * fr_vn;
+	}
 	float fr_d = length(fr_q);
 	float fr_cov = 0.0;
 
@@ -167,6 +177,14 @@ float veg_fruit_cluster(vec3 fr_pos, vec3 fr_dir, float fr_shell, float fr_heigh
 		fr_shade = 1.0 - 0.40 * fr_d * fr_d;
 	}
 	return fr_cov * smoothstep(0.1, 0.45, fr_zone);
+}
+
+// The shell crown cuts the fruit with its leaf shells (a shell is a surface
+// round the crown, so the cut is a whole fruit).
+float veg_fruit_cluster(vec3 fr_pos, vec3 fr_dir, float fr_shell, float fr_height,
+		float fr_seed, out float fr_shade) {
+	return veg_fruit_cluster_seen(fr_pos, fr_dir, fr_shell, fr_height, fr_seed,
+			vec3(0.0), fr_shade);
 }
 
 // The leaf colour with this species' fruit on it.

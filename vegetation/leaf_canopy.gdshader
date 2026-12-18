@@ -156,7 +156,7 @@ void vertex() {
 	vec4 g_st = veg_growth_state(INSTANCE_CUSTOM, g_gen);
 	v_growth_leaf = g_st.w;
 	v_fruit_pos = VERTEX;
-	v_fruit_hg = vec2(top_mask, smoothstep(0.35, 0.6, g_st.x));
+	v_fruit_hg = vec2(top_mask, smoothstep(0.18, 0.32, g_st.x));
 	VERTEX = veg_growth_apply(VERTEX, g_st.x, g_st.y,
 		veg_growth_generation(g_gen, INSTANCE_CUSTOM.w));
 	float vert_phase = dot(VERTEX, vec3(17.3, 31.1, 11.7)) + inst_pos.x * 3.7 + inst_pos.z * 5.1;
@@ -327,7 +327,7 @@ void fragment() {
 
 	vec3 lit_dir = normalize(sun_direction);
 	float sun_up = max(0.0, dot(lit_dir, wn)) * (1.0 - night_factor);
-	albedo += highlight_tint * sun_up * subsurface_strength * canopy_top;
+	albedo += highlight_tint * sun_up * subsurface_strength * canopy_top * (1.0 - fruit_cov);
 	if (translucency_strength > 0.001) {
 		// Real transmission through BACKLIGHT (lit from behind the leaf), not
 		// an ALBEDO add that N·L then zeroed exactly where it should glow.

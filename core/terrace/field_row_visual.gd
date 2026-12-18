@@ -12,6 +12,9 @@ const _CEREAL := ["wheat", "barley", "rye"]
 const _CEREAL_H := {"wheat": 0.9, "barley": 0.8, "rye": 1.2}
 ## Growth at which a cereal starts to ripen.
 const CEREAL_RIPEN_FROM := 0.78
+## The cereal carpet's top as a share of the blade height: the ears of the
+## clumps stand above it.
+const CEREAL_SHEET_FRAC := 0.8
 
 
 static func picture_of(crop: String) -> String:
@@ -25,8 +28,10 @@ static func picture_of(crop: String) -> String:
 
 
 static func mesh_id(crop: String) -> String:
-	if picture_of(crop) == "bare" or picture_of(crop) == "cereal":
+	if picture_of(crop) == "bare":
 		return ""
+	if picture_of(crop) == "cereal":
+		return crop
 	if crop == "maize":
 		return "maize"
 	var m := str(TerraceField.crop_info(crop).get("mesh", ""))
@@ -39,8 +44,15 @@ static func layout(area_m2: float, crop: String) -> Dictionary:
 		return {"picture": "bare", "mesh": "", "spacing": 0.0, "count": 0, "canopy": false}
 	var row := TerraceField.crop_info(crop)
 	if pic == "cereal":
+		# Clumps of tillers stand in a carpet sheet a little lower than the
+		# ears (CEREAL_SHEET_FRAC): the sheet is always drawn, near and far,
+		# and the clumps give the field its stalks and ears up close.
+		var c_mid := mesh_id(crop)
+		var c_spacing := maxf(GardenCrops.spacing(c_mid), sqrt(maxf(area_m2, 0.0) / float(TerraceRuntime.MAX_TUFTS)))
 		return {
-			"picture": "cereal", "mesh": "", "spacing": 0.0, "count": 0, "canopy": false,
+			"picture": "cereal", "mesh": c_mid, "spacing": c_spacing,
+			"count": mini(int(floor(area_m2 / (c_spacing * c_spacing))), TerraceRuntime.MAX_TUFTS),
+			"canopy": false,
 			"surfaces": 1,
 			"blade_h": float(_CEREAL_H.get(crop, 0.9)),
 			"cycle": float(row["cycle_d"]),

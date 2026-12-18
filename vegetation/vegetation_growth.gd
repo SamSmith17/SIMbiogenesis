@@ -101,12 +101,34 @@ const _SLOT_ALIAS := {
 
 # ---- settings → spans ----------------------------------------------------
 
+## Years to full size. Resolution, strongest first:
+##   1. an explicit `<species>_growth_years` setting;
+##   2. the family's setting when it is 0 or less (growth switched off);
+##   3. the species catalogue's `growth_years` for a NAMED species (an apple
+##      tree is grown in 8 years whatever the world's broadleaf forest takes);
+##   4. the family's `<family>_growth_years` setting (the Maturity age slider),
+##      which is what the generic species (pine, deciduous, shrub, palm,
+##      cactus, the grasses) and anything uncatalogued follow.
 static func growth_years(species: String, settings: Dictionary) -> float:
 	var key := "%s_growth_years" % species
 	if settings.has(key):
 		return float(settings[key])
 	var fam := _species_for_slot(species)
-	return float(settings.get("%s_growth_years" % fam, 0.0))
+	var fam_years := float(settings.get("%s_growth_years" % fam, 0.0))
+	if fam_years <= 0.0 or is_generic_species(species):
+		return fam_years
+	var cat := VegSpeciesRegistry.growth_years(species, 0.0)
+	return cat if cat > 0.0 else fam_years
+
+
+## A family's own stand-in species rather than a named one: these follow the
+## family's Maturity age setting, never a catalogue value.
+static func is_generic_species(species: String) -> bool:
+	return species in _SPECIES or species in GENERIC_SPECIES
+
+
+## Generic catalogue ids that are not growth slots themselves.
+const GENERIC_SPECIES: Array[String] = ["palm", "cactus"]
 
 
 ## Crop / short-cycle species: growth length in days (takes precedence when > 0).

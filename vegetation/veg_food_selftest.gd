@@ -15,7 +15,7 @@ extends SceneTree
 const HPY := VegetationGrowth.HOURS_PER_YEAR
 ## A Godot runtime error aborts the enclosing test function while the suite
 ## still prints PASS, so the run pins its own check count.
-const EXPECTED_CHECKS := 268
+const EXPECTED_CHECKS := 269
 
 var _failures := 0
 var _checks := 0
@@ -789,6 +789,13 @@ func _test_fruit_look() -> void:
 	_check("shader: the canopy tints with the cluster it found",
 			canopy.contains("veg_fruit_tint(albedo, fruit_cov, fruit_lit,")
 			and _balanced(canopy, "{", "}") and _balanced(canopy, "(", ")"))
+	var foliage := FileAccess.get_file_as_string("res://vegetation/foliage.gdshader")
+	var f_call := foliage.find("veg_fruit_cluster_seen(")
+	_check("shader: the spray crown draws the fruit's outline before its first discard",
+			f_call > 0 and f_call < foliage.find("discard;")
+			and foliage.find("alpha = max(alpha, fruit_cov);") > f_call
+			and foliage.find("alpha = max(alpha, fruit_cov);") < foliage.find("discard;")
+			and inc.find("float veg_fruit_cluster_seen(") < inc.find("float veg_fruit_cluster("))
 	var impostor := FileAccess.get_file_as_string("res://vegetation/veg_impostor.gdshader")
 	_check("shader: the impostor is a tint only, no cluster",
 			impostor.contains("veg_fruit_tint(albedo, 0.0, 1.0, 1.0)")

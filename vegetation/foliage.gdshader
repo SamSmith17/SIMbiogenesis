@@ -104,8 +104,14 @@ varying float v_view_dist;
 varying vec3 v_world_pos;
 varying vec3 v_inst_pos;
 varying float v_growth_leaf;
-// 0 until the tree is about half grown, then 1 (same gate as the shell crown).
+// 0 on a sapling, 1 from about a third of full height (same gate as the shell
+// crown): a "Maturity age" of decades must not hide a bearing orchard's fruit.
 varying float v_fruit_grown;
+// The point on the MATURE tree in model space (before growth and wind), so a
+// fruit rides the leaves it sits on.
+varying vec3 v_fruit_pos;
+// The eye's ray to this vertex in the tree's model space.
+varying vec3 v_fruit_view;
 
 float hash21(vec2 p) {
 	p = fract(p * vec2(123.34, 456.21));
@@ -141,7 +147,8 @@ void vertex() {
 	float g_gen;
 	vec4 g_st = veg_growth_state(INSTANCE_CUSTOM, g_gen);
 	v_growth_leaf = g_st.w;
-	v_fruit_grown = smoothstep(0.35, 0.6, g_st.x);
+	v_fruit_grown = smoothstep(0.18, 0.32, g_st.x);
+	v_fruit_pos = VERTEX;
 	VERTEX = veg_growth_apply(VERTEX, g_st.x, g_st.y,
 		veg_growth_generation(g_gen, INSTANCE_CUSTOM.w));
 	if (whorl_variation_strength > 0.001 && VERTEX.y > 0.15) {
@@ -173,6 +180,7 @@ void vertex() {
 	v_view_dist = length((VIEW_MATRIX * vec4(world_pos, 1.0)).xyz);
 	v_world_pos = world_pos;
 	v_inst_pos = inst_pos;
+	v_fruit_view = inverse(mat3(MODEL_MATRIX)) * (world_pos - CAMERA_POSITION_WORLD);
 }
 
 // Godot's diffuse_lambert_wrap, re-stated so the sun's shadow can be floored
@@ -204,6 +212,22 @@ void fragment() {
 		float inner = tex.a * (0.88 + 0.12 * fur_tuft);
 		alpha = mix(tex.a, inner, fur_strength);
 	}
+	// F-054 5b: species fruit on the close crown (sprays, palms, cactus). It
+	// joins the leaf's alpha HERE, before the cutout below: a spray card is
+	// mostly gaps between its leaves, and a fruit drawn only on leaf texels came
+	// out as a few flecks. A card passing through a fruit now shows the whole
+	// disc of it, so the cards round a fruit add up to a round fruit. Amount 0
+	// costs one branch.
+	float fruit_seed = hash21(floor(v_inst_pos.xz * 0.5) + 0.5);
+	vec3 fruit_dir = dot(v_fruit_pos, v_fruit_pos) > 1e-4 ? normalize(v_fruit_pos) : vec3(0.0, 1.0, 0.0);
+	float fruit_shell = spray_mode ? (1.0 - COLOR.r) : 0.85;
+	float fruit_h = spray_mode ? COLOR.g : (1.0 - UV.y);
+	float fruit_lit = 1.0;
+	float fruit_cov = veg_fruit_cluster_seen(v_fruit_pos, fruit_dir, fruit_shell, fruit_h,
+			fruit_seed, v_fruit_view, fruit_lit) * v_fruit_grown
+			* (1.0 - smoothstep(VEG_FRUIT_NEAR_M, VEG_FRUIT_FAR_M, v_view_dist));
+	alpha = max(alpha, fruit_cov);
+
 	ALPHA = alpha;
 	ALPHA_SCISSOR_THRESHOLD = 0.02;  // opaque pass; the discards below are the cutout
 
@@ -244,7 +268,8 @@ void fragment() {
 		leaf_key = floor(UV * vec2(7.0, 3.0)) + vec2(COLOR.b * 211.0 + leaf_inst_seed * 19.3,
 			COLOR.b * 57.0 + leaf_inst_seed * 7.7);
 	}
-	if (veg_leaf_fallen(leaf_key, leaf_coverage, deciduousness)) {
+	// A fruit hangs on after its leaves have gone.
+	if (fruit_cov < 0.5 && veg_leaf_fallen(leaf_key, leaf_coverage, deciduousness)) {
 		discard;
 	}
 	// A declining tree thins to a bare snag whatever the season, evergreen or not.
@@ -300,17 +325,7 @@ void fragment() {
 		autumn_warm, autumn_orange, autumn_hot);
 	albedo = veg_apply_winter(albedo, winter);
 
-	// F-054 5b: species fruit on the close crown (sprays, palms, cactus). Amount
-	// 0 leaves the texel unchanged. One cell per fragment, same rule as the shells.
-	float fruit_seed = hash21(floor(v_inst_pos.xz * 0.5) + 0.5);
-	vec3 fruit_off = v_world_pos - v_inst_pos;
-	vec3 fruit_dir = dot(fruit_off, fruit_off) > 1e-4 ? normalize(fruit_off) : vec3(0.0, 1.0, 0.0);
-	float fruit_shell = spray_mode ? (1.0 - COLOR.r) : 0.85;
-	float fruit_h = spray_mode ? COLOR.g : (1.0 - UV.y);
-	float fruit_lit = 1.0;
-	float fruit_cov = veg_fruit_cluster(fruit_off, fruit_dir, fruit_shell, fruit_h,
-			fruit_seed, fruit_lit) * v_fruit_grown
-			* (1.0 - smoothstep(VEG_FRUIT_NEAR_M, VEG_FRUIT_FAR_M, v_view_dist));
+	// The fruit worked out above, before the cutout.
 	albedo = veg_fruit_tint(albedo, fruit_cov, fruit_lit,
 			smoothstep(VEG_FRUIT_WASH_FROM_M, VEG_FRUIT_WASH_FULL_M, v_view_dist));
 
@@ -318,7 +333,8 @@ void fragment() {
 		vec2 duv = (v_world_pos.xz + drape_extent_m * 0.5) / drape_extent_m;
 		if (duv.x >= 0.0 && duv.x <= 1.0 && duv.y >= 0.0 && duv.y <= 1.0) {
 			vec3 drape = texture(drape_tex, duv).rgb;
-			albedo = mix(albedo, albedo * drape / max(drape.g, 0.05), drape_match_strength);
+			// Not on a fruit: the photo's green would brown a red apple.
+			albedo = mix(albedo, albedo * drape / max(drape.g, 0.05), drape_match_strength * (1.0 - fruit_cov));
 		}
 	}
 
@@ -329,7 +345,8 @@ void fragment() {
 	vec3 lit_dir = normalize(sun_direction);
 	float sun_up = max(0.0, dot(lit_dir, wn)) * (1.0 - night_factor);
 	float top_mask = spray_mode ? 1.0 - COLOR.r : 1.0 - UV.y;
-	albedo += highlight_tint * sun_up * subsurface_strength * top_mask;
+	// The leaves' yellow-green sun glow, not on a fruit (it turned red apples brown).
+	albedo += highlight_tint * sun_up * subsurface_strength * top_mask * (1.0 - fruit_cov);
 	if (translucency_strength > 0.001) {
 		// Real transmission: BACKLIGHT is lit by the sun from BEHIND the leaf.
 		// (Added into ALBEDO it was then multiplied by N·L, which is ~0 exactly

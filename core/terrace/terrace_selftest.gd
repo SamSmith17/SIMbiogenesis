@@ -9,7 +9,7 @@ extends SceneTree
 ## and the record store. Carries EXPECTED_CHECKS (a runtime error aborts a
 ## test function while PASS still prints). --import first.
 
-const EXPECTED_CHECKS := 169
+const EXPECTED_CHECKS := 170
 
 var _pass := 0
 var _fail := 0
@@ -784,9 +784,17 @@ func _test_field_row_visual() -> void:
 		cereals_ok = cereals_ok and FieldRowVisual.picture_of(c) == "cereal"
 	_ok(cereals_ok, "wheat, barley and rye picture as cereal")
 	var wheat_l := FieldRowVisual.layout(100000.0, "wheat")
-	_ok(int(wheat_l["count"]) == 0 and not bool(wheat_l["canopy"]) and int(wheat_l["surfaces"]) == 1
-		and str(wheat_l["mesh"]) == "",
-		"10 ha of wheat is one sheet: no instances, no terrace canopy")
+	_ok(int(wheat_l["count"]) <= TerraceRuntime.MAX_TUFTS and int(wheat_l["count"]) > 0
+		and not bool(wheat_l["canopy"]) and int(wheat_l["surfaces"]) == 1
+		and str(wheat_l["mesh"]) == "wheat",
+		"10 ha of wheat is a carpet sheet plus clumps under the tuft cap, no terrace canopy")
+	var ear_w := 0
+	for u in GardenCrops.mesh("wheat").surface_get_arrays(0)[Mesh.ARRAY_TEX_UV]:
+		if (u as Vector2).x > 0.5:
+			ear_w += 1
+	_ok(ear_w > 0 and GardenCrops.triangle_count("wheat") < 260
+		and GardenCrops.triangle_count("barley") < 260 and GardenCrops.triangle_count("rye") < 260,
+		"a cereal clump has ears and stays under 260 triangles (wheat %d)" % GardenCrops.triangle_count("wheat"))
 	_ok(float(wheat_l["blade_h"]) == 0.9
 		and float(FieldRowVisual.layout(100000.0, "barley")["blade_h"]) == 0.8
 		and float(FieldRowVisual.layout(100000.0, "rye")["blade_h"]) == 1.2,
