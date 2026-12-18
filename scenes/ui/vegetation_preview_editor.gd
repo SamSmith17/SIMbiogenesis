@@ -46,6 +46,8 @@ const SPECIES_SHAPE_SLIDERS := {
 		{"key": "deciduous_branchiness", "label": "Branchiness", "min": 0.0, "max": 1.0},
 		{"key": "deciduous_crookedness", "label": "Crookedness", "min": 0.0, "max": 1.0},
 		{"key": "deciduous_droop", "label": "Droop", "min": 0.0, "max": 1.0},
+		{"key": "deciduous_branch_thickness", "label": "Branch thickness", "min": 0.3, "max": 2.5},
+		{"key": "deciduous_branch_forking", "label": "Forking", "min": 0.0, "max": 1.0},
 		{"key": "deciduous_foliage_density", "label": "Foliage", "min": 0.0, "max": 1.0},
 		{"key": "deciduous_growth_years", "label": "Maturity age (yr)", "min": 0.0, "max": 80.0},
 		{"key": "deciduous_trunk_taper", "label": "Trunk taper", "min": 0.12, "max": 1.0},
@@ -128,6 +130,8 @@ const SLIDER_TIPS := {
 	"deciduous_variant_seed": "Pick one of 10 branch-structure variants — same shape, different tree",
 	"deciduous_branchiness": "How many limbs and twigs the tree grows",
 	"deciduous_crookedness": "Straight poplar habit (0) → wandering gnarled oak (1)",
+	"deciduous_branch_thickness": "How thick the limbs and twigs are: 1 is the built-in look; raise it when bare winter trees look scrawny",
+	"deciduous_branch_forking": "How often a limb splits again: a few long limbs (0) → a fine fractal of forks (1). 0.5 is the built-in growth",
 	"deciduous_droop": "Limb gravity: upright (0) → weeping (1)",
 	"deciduous_foliage_density": "Sparse airy canopy (0) → dense solid foliage (1)",
 	"deciduous_trunk_taper": "How much the trunk narrows toward the top (1 = cylinder)",
@@ -1344,7 +1348,8 @@ func _build_lod_chain_row(fam: String) -> void:
 ## slider to SPECIES_SHAPE_SLIDERS files it automatically — a per-entry
 ## "section" field on ~60 specs would drift the first time someone forgot one.
 static func slider_section(key: String) -> String:
-	for frag in ["branchiness", "crookedness", "_droop", "foliage_density"]:
+	for frag in ["branchiness", "crookedness", "_droop", "foliage_density", "branch_thickness",
+			"branch_forking"]:
 		if frag in key:
 			return SECTION_CHARACTER
 	if key.ends_with("_growth_years") or key.ends_with("_senescence_years"):

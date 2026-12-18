@@ -250,11 +250,33 @@ static func _furn_axes(it: Dictionary) -> Array:
 	return [Vector2(bx.x, bx.z), Vector2(bz.x, bz.z)]
 
 
+## Which sides of a piece may be pulled: {"w"|"d"|"h": [min, max]} ({} = fixed).
+## A room fixture's from its catalog row, a furniture piece's from HomeFurniture.
+static func item_ranges(it: Dictionary) -> Dictionary:
+	if str(it.get("kind", "")) == "fixture":
+		return SpaceFixtureCatalog.resizable_of(str(it.get("catalog", "")))
+	var fk := str(it.get("furniture_kind", ""))
+	if fk != "":
+		return HomeFurniture.ranges(fk)
+	return {}
+
+
+## `size` (w, d, h; h <= 0 = keep) held inside the piece's ranges.
+static func item_clamp(it: Dictionary, size: Vector3) -> Vector3:
+	if str(it.get("kind", "")) == "fixture":
+		return SpaceFixtureCatalog.clamp_size(str(it.get("catalog", "")), size)
+	var fk := str(it.get("furniture_kind", ""))
+	if fk != "":
+		var h := size.z if size.z > 0.0 else float(it.get("height", HomeFurniture.default_size(fk).z))
+		return HomeFurniture.clamp_size(fk, Vector3(size.x, size.y, h))
+	return size
+
+
 static func _furn_handles(doc: Dictionary, items: Array, uid: String) -> Array:
 	var it := _find_item(items, uid)
-	if it.is_empty() or str(it.get("kind", "")) != "fixture":
+	if it.is_empty():
 		return []
-	var rz := SpaceFixtureCatalog.resizable_of(str(it.get("catalog", "")))
+	var rz := item_ranges(it)
 	if rz.is_empty():
 		return []
 	var si := int(it.get("storey", 0))
@@ -278,6 +300,9 @@ static func _furn_handles(doc: Dictionary, items: Array, uid: String) -> Array:
 			for sz: float in [1.0, -1.0]:
 				out.append(_h("furn", uid, si, "c_%s%s" % ["p" if sx > 0 else "n", "p" if sz > 0 else "n"],
 					_v3(c + bx * size.x * 0.5 * sx + bz * size.y * 0.5 * sz, y), Vector3.ZERO, "furn_corner", [sx, sz]))
+	if rz.has("h"):
+		var top := HouseDoc.storey_y(doc, si) + HousePick3D.item_height(it)
+		out.append(_h("furn", uid, si, "h_p", _v3(c, top), Vector3.UP, "furn_top", [2, 1.0]))
 	return out
 
 
@@ -449,6 +474,8 @@ static func apply(state: Dictionary, handle: Dictionary, t: Variant) -> bool:
 			return _apply_furn(state, oid, handle, tf, Vector2.ZERO)
 		"furn_corner":
 			return _apply_furn(state, oid, handle, 0.0, tv)
+		"furn_top":
+			return _apply_furn_top(state, oid, tf)
 	return false
 
 
@@ -475,13 +502,27 @@ static func _apply_ridge_h(state: Dictionary, id: String, t: float) -> bool:
 	return true
 
 
+## The top handle: the height of a piece that allows it.
+static func _apply_furn_top(state: Dictionary, uid: String, tf: float) -> bool:
+	var it := _find_item(state.get("items", []), uid)
+	if it.is_empty() or not item_ranges(it).has("h"):
+		return false
+	var h0 := HousePick3D.item_height(it)
+	var size: Vector2 = it["size"]
+	var cl := item_clamp(it, Vector3(size.x, size.y, maxf(h0 + tf, 0.01)))
+	if absf(cl.z - h0) < 0.0005:
+		return false
+	it["height"] = cl.z
+	state["furn"] = {"uid": uid, "id": str(it.get("id", "")), "size": size, "centre": it["centre"], "height": cl.z}
+	return true
+
+
 static func _apply_furn(state: Dictionary, uid: String, handle: Dictionary, tf: float, tv: Vector2) -> bool:
 	var items: Array = state.get("items", [])
 	var it := _find_item(items, uid)
 	if it.is_empty():
 		return false
-	var cat := str(it.get("catalog", ""))
-	var rz := SpaceFixtureCatalog.resizable_of(cat)
+	var rz := item_ranges(it)
 	if rz.is_empty():
 		return false
 	var size: Vector2 = it["size"]
@@ -495,14 +536,14 @@ static func _apply_furn(state: Dictionary, uid: String, handle: Dictionary, tf: 
 		var sgn := float(k[1])
 		var want := size
 		want[idx] = size[idx] + tf
-		var cl := SpaceFixtureCatalog.clamp_size(cat, Vector3(want.x, want.y, 0.0))
+		var cl := item_clamp(it, Vector3(want.x, want.y, 0.0))
 		ns = Vector2(cl.x, cl.y)
 		nc = c + (ax[idx] as Vector2) * sgn * (ns[idx] - size[idx]) * 0.5
 	else:
 		var sx := float(k[0])
 		var sz := float(k[1])
 		var want2 := Vector2(size.x + tv.dot(ax[0] as Vector2) * sx, size.y + tv.dot(ax[1] as Vector2) * sz)
-		var cl2 := SpaceFixtureCatalog.clamp_size(cat, Vector3(want2.x, want2.y, 0.0))
+		var cl2 := item_clamp(it, Vector3(want2.x, want2.y, 0.0))
 		ns = Vector2(cl2.x, cl2.y)
 		nc = c + (ax[0] as Vector2) * sx * (ns.x - size.x) * 0.5 + (ax[1] as Vector2) * sz * (ns.y - size.y) * 0.5
 	if ns.is_equal_approx(size):
@@ -559,6 +600,11 @@ static func readout(state: Dictionary, handle: Dictionary) -> String:
 				return ""
 			var s: Vector2 = it["size"]
 			return "%s x %s" % [f.call(s.x), f.call(s.y)]
+		"furn_top":
+			var it2 := _find_item(state.get("items", []), oid)
+			if it2.is_empty():
+				return ""
+			return "Height %s" % f.call(HousePick3D.item_height(it2))
 	return ""
 
 

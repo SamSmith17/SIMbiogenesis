@@ -294,17 +294,27 @@ static func fixture_item(room_key: String, room_prop: String, origin: Vector2, s
 	var body := SpaceFixtureCatalog.body_centre(fix)
 	return {"uid": "%s/%s" % [room_prop, str(fix.get("id", ""))], "id": str(fix.get("id", "")),
 		"kind": "fixture", "catalog": cat, "label": str(row.get("label", cat)), "storey": storey,
-		"centre": origin + Vector2(body.x, body.z), "size": Vector2(size.x, size.y),
+		"centre": origin + Vector2(body.x, body.z), "size": Vector2(size.x, size.y), "height": size.z,
 		"yaw": float(fix.get("yaw_deg", 0.0)), "back": back_local(cat), "wall": false,
 		"room_key": room_key, "room_prop": room_prop}
 
 
 ## A module (a prop mounted on the house) as an item.
+## `size3` (w, d, h) is the placed piece's own size when it has one (a
+## HomeFurniture piece), else the catalog row's.
 static func module_item(prop_id: String, module: String, label: String, storey: int,
-		centre: Vector2, yaw_deg: float, wall: bool) -> Dictionary:
-	return {"uid": prop_id, "id": prop_id, "kind": "module", "module": module, "label": label,
-		"storey": storey, "centre": centre, "size": HouseModuleCatalog.size_of(module), "yaw": yaw_deg,
+		centre: Vector2, yaw_deg: float, wall: bool, size3: Vector3 = Vector3.ZERO) -> Dictionary:
+	var sz := HouseModuleCatalog.size_of(module)
+	var h := HouseModuleCatalog.height_of(module)
+	if size3.x > 0.0:
+		sz = Vector2(size3.x, size3.y)
+		h = size3.z
+	var it := {"uid": prop_id, "id": prop_id, "kind": "module", "module": module, "label": label,
+		"storey": storey, "centre": centre, "size": sz, "height": h, "yaw": yaw_deg,
 		"back": Vector2(0, -1), "wall": wall, "room_key": "", "room_prop": ""}
+	if module.begins_with("hf_"):
+		it["furniture_kind"] = HomeFurniture.kind_of_module(module)
+	return it
 
 
 ## `spec` with one more fixture (a room's space_spec) whose body stands at

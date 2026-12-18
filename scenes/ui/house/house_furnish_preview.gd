@@ -25,7 +25,8 @@ var stat_builds := 0               ## nodes made (a kept node does not count)
 
 static func item_key(it: Dictionary, doc: Dictionary) -> String:
 	var sz: Vector2 = it.get("size", Vector2.ZERO)
-	return "%s|%s|%s|%.3f,%.3f|%.2f|%d|%.3f|%.3f,%.3f" % [str(it.get("kind", "")), str(it.get("catalog", it.get("module", ""))),
+	var fs: Variant = it.get("furniture_spec")
+	return ("%d|" % (fs as Dictionary).hash() if fs is Dictionary else "") + ("%.3f|" % float(it.get("height", 0.0))) + "%s|%s|%s|%.3f,%.3f|%.2f|%d|%.3f|%.3f,%.3f" % [str(it.get("kind", "")), str(it.get("catalog", it.get("module", ""))),
 		str(it.get("wall", false)), (it["centre"] as Vector2).x, (it["centre"] as Vector2).y,
 		float(it["yaw"]), int(it.get("storey", 0)), HouseDoc.storey_y(doc, int(it.get("storey", 0))), sz.x, sz.y]
 
@@ -92,7 +93,7 @@ func _make(it: Dictionary, doc: Dictionary) -> Node3D:
 		var isz: Vector2 = it.get("size", Vector2.ZERO)
 		var fix := {"catalog": cat, "x": 0.0, "z": 0.0, "yaw_deg": yaw}
 		if isz.x > 0.0 and not SpaceFixtureCatalog.resizable_of(cat).is_empty():
-			fix["size"] = [isz.x, isz.y, SpaceFixtureCatalog.size_of(cat).z]
+			fix["size"] = [isz.x, isz.y, float(it.get("height", SpaceFixtureCatalog.size_of(cat).z))]
 		var buckets := {}
 		SpaceRoomBuilder.draw_fixture(buckets, fix)
 		if buckets.is_empty():
@@ -105,7 +106,10 @@ func _make(it: Dictionary, doc: Dictionary) -> Node3D:
 	var row := HouseModuleCatalog.row(str(it.get("module", "")))
 	var model: Node3D = null
 	if not row.is_empty():
-		model = ModelCatalog.instantiate(str(row["model_id"]), HouseModuleCatalog.record_extra(str(it["module"])))
+		var ex := HouseModuleCatalog.record_extra(str(it["module"]))
+		if it.get("furniture_spec") is Dictionary:
+			ex[HomeFurniture.KEY] = it["furniture_spec"]
+		model = ModelCatalog.instantiate(str(row["model_id"]), ex)
 	if model == null:
 		return _box_stand_in(it, root, c, sy)
 	root.add_child(model)

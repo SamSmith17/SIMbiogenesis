@@ -294,7 +294,7 @@ func _test_modules() -> void:
 	var buckets := {}
 	SpaceRoomBuilder.draw_fixture(buckets, {"catalog": "water_heater", "x": 0.0, "z": 0.0, "yaw_deg": 0.0})
 	_ok(not buckets.is_empty(), "the water heater is drawn")
-	_ok(HouseModuleCatalog.ids().size() == 10, "ten module ids in all")
+	_ok(HouseModuleCatalog.ids().size() == 10 + HomeFurniture.ROWS.size(), "every module id in all")
 	var sample := item_back_checks()
 	_ok(sample, "an item's back is -Z unless it is served from the front")
 

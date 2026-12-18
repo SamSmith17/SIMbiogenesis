@@ -135,6 +135,8 @@ static func _after_place(main: Node, model_id: String, prop_id: String, seed_pre
 		_auto_tag_bed_space(main, prop_id)
 	elif model_id == FlatpackBuilder.MODEL_ID:
 		tag_flatpack_space(main, prop_id)
+	elif model_id == HomeFurniture.MODEL_ID:
+		tag_home_furniture_space(main, prop_id)
 	elif model_id == FirepitBuilder.MODEL_ID:
 		_auto_tag_space(main, prop_id, "fire_circle", SpaceRegistry.CAPACITY_AUTO, "Firepit")
 	elif model_id == GiftStationBuilder.MODEL_ID:
@@ -899,6 +901,29 @@ static func tag_flatpack_space(main: Node, prop_id: String) -> void:
 		_auto_tag_space(main, prop_id, "quiet", sit, label)
 	else:
 		_auto_tag_space(main, prop_id, "", 0, label)
+
+
+## A furniture piece is the space it is for: a bed sleeps its places, a
+## toilet is a restroom with one stall, a shower a shower, a sofa or chair a
+## quiet seat. Anything else is not a space. Re-run when the piece changes
+## (a wider bed sleeps two).
+static func tag_home_furniture_space(main: Node, prop_id: String) -> void:
+	var rec := get_prop_record(main, prop_id)
+	if not (rec.get(HomeFurniture.KEY) is Dictionary):
+		return
+	var spec := HomeFurniture.resolve(rec[HomeFurniture.KEY] as Dictionary)
+	var row := HomeFurniture.row(str(spec["kind"]))
+	var label := str(row.get("label", "Furniture"))
+	var n := HomeFurniture.places(spec)
+	match str(row.get("spots", "")):
+		"lie":
+			_auto_tag_space(main, prop_id, "sleep", n, label)
+		"sit":
+			_auto_tag_space(main, prop_id, "quiet", n, label)
+		"toilet":
+			_auto_tag_space(main, prop_id, "restroom", 1, label)
+		"shower":
+			_auto_tag_space(main, prop_id, "shower", 1, label)
 
 
 ## Tag a just-placed prop as a space of `space_type` (a bed sleeps one, a
@@ -2271,6 +2296,10 @@ static func _build_ghost(main: Node, model_id: String) -> Node3D:
 		var rec_extra_fp: Dictionary = _placement_prep.get("record_extra", {}) as Dictionary
 		if rec_extra_fp.has("flatpack_spec"):
 			extras["flatpack_spec"] = rec_extra_fp["flatpack_spec"]
+	elif model_id == HomeFurniture.MODEL_ID:
+		var rec_extra_hf: Dictionary = _placement_prep.get("record_extra", {}) as Dictionary
+		if rec_extra_hf.has(HomeFurniture.KEY):
+			extras[HomeFurniture.KEY] = rec_extra_hf[HomeFurniture.KEY]
 	elif model_id == IntermodalUnitBuilder.MODEL_ID:
 		var rec_extra_iu: Dictionary = _placement_prep.get("record_extra", {}) as Dictionary
 		if rec_extra_iu.has("intermodal_spec"):

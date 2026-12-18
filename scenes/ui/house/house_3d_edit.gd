@@ -293,7 +293,7 @@ func commit_resize(h: Dictionary, value: Variant) -> bool:
 		if not HouseHandles.apply(state, h, value) or not state.has("furn"):
 			return false
 		var f: Dictionary = state["furn"]
-		host.call("_on_furn_resize", str(f["uid"]), f["size"], f["centre"])
+		host.call("_on_furn_resize", str(f["uid"]), f["size"], f["centre"], float(f.get("height", -1.0)))
 		stat_edits += 1
 		return true
 	host.call("_push_undo")

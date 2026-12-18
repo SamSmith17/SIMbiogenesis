@@ -4,7 +4,7 @@ extends SceneTree
 ## what pulling each kind of handle does to the plan. Run (after --import):
 ##   Godot --headless --path . --script core/house/house_handles_selftest.gd
 
-const EXPECTED_CHECKS := 45
+const EXPECTED_CHECKS := 49
 
 var _pass := 0
 var _fail := 0
@@ -210,9 +210,23 @@ func _test_furniture() -> void:
 	var items := [
 		{"uid": "t1", "id": "t1", "kind": "fixture", "catalog": "table", "storey": 0, "centre": Vector2(1.0, 1.0),
 			"size": Vector2(1.2, 0.8), "yaw": 0.0, "wall": false},
-		{"uid": "f1", "id": "f1", "kind": "fixture", "catalog": "fridge", "storey": 0, "centre": Vector2(2.0, 1.0),
-			"size": Vector2(0.7, 0.7), "yaw": 0.0, "wall": false}]
-	_ok(HouseHandles.handles_for({"kind": "furn", "id": "f1", "storey": 0}, doc, {}, items).is_empty(), "a fridge has no size handles")
+		{"uid": "f1", "id": "f1", "kind": "fixture", "catalog": "chair", "storey": 0, "centre": Vector2(2.0, 1.0),
+			"size": Vector2(0.44, 0.44), "yaw": 0.0, "wall": false},
+		{"uid": "z1", "id": "z1", "kind": "fixture", "catalog": "fridge", "storey": 0, "centre": Vector2(3.0, 1.0),
+			"size": Vector2(0.7, 0.7), "height": 1.8, "yaw": 0.0, "wall": false},
+		{"uid": "b1", "id": "b1", "kind": "module", "module": "hf_bed", "furniture_kind": "bed", "storey": 0,
+			"centre": Vector2(4.0, 3.0), "size": Vector2(1.52, 2.03), "height": 0.55, "yaw": 0.0, "wall": false}]
+	_ok(HouseHandles.handles_for({"kind": "furn", "id": "f1", "storey": 0}, doc, {}, items).is_empty(), "a chair has no size handles")
+	var fz := HouseHandles.handles_for({"kind": "furn", "id": "z1", "storey": 0}, doc, {}, items)
+	_ok(fz.size() == 9, "a fridge has sides, corners and a top (%d)" % fz.size())
+	var bh := HouseHandles.handles_for({"kind": "furn", "id": "b1", "storey": 0}, doc, {}, items)
+	_ok(bh.size() == 9, "a bed has sides, corners and a top (%d)" % bh.size())
+	var sth := {"doc": doc, "items": items.duplicate(true)}
+	var top := HouseHandles.find(bh, "h_p")
+	_ok(HouseHandles.apply(sth, top, 0.1) and is_equal_approx(float(sth["furn"]["height"]), 0.65), "the top handle raises the bed")
+	var st2 := {"doc": doc, "items": items.duplicate(true)}
+	_ok(HouseHandles.apply(st2, HouseHandles.find(bh, "w_p"), 5.0) and is_equal_approx((st2["furn"]["size"] as Vector2).x, 2.10),
+		"a bed widens only to a king's")
 	var hs := HouseHandles.handles_for({"kind": "furn", "id": "t1", "storey": 0}, doc, {}, items)
 	_ok(hs.size() == 8, "a table has four sides and four corners (%d)" % hs.size())
 	var st := _state(doc, {}, [], items)

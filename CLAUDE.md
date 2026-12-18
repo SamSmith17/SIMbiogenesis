@@ -3830,6 +3830,21 @@ into a placed house. `building_builder_modal.gd` is gone.
   `chimney_at`). Not built: an outdoor fireplace opening to the outside of an outer wall, a flue on
   upper storeys, smoke. Gate: `house_interior_selftest` (180) and
   `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/home_spaces_fireplace_check.gd -Label home_spaces`.
+- **Furniture and fittings (2026-12-17):** `HomeFurniture` (core/house/, pure: kinds, groups bath / bed / living / office,
+  sizes with min / max, bed presets Twin / Full / Queen / King, `places`) and `HomeFurnitureBuilder` (procedural meshes:
+  toilet, shower, bathtub, vanity, pedestal sink, bed, bunk, nightstand, dresser, wardrobe, sofa, armchair, tables, chairs,
+  TV stand, bookshelf, rug, lamp, desk, office chair, filing cabinet, shelving; glass and mirrors in a "Glass" node). Each is
+  a house module `hf_<kind>` (HouseModuleCatalog `home_row`), model id `home_furniture`, record key `furniture_spec`
+  {kind, size [w, d, h], color}. Any room takes them (fixtures stay kitchen / dining / laundry only). Placing one tags its own
+  space (`PlacedPropService.tag_home_furniture_space`: a bed sleeps one per 0.75 m of width, a sofa / chair is quiet, a toilet
+  a restroom, a shower a shower; seats through `furniture_spots`). **Resizing:** the inspector's Width / Depth / Height
+  fields (`furn_w` / `furn_d` / `furn_h`), bed presets (`furn_size_<id>`), a colour (`furn_color`), and in 3D a top handle
+  (`furn_top`) beside the side / corner ones. Appliances (stove, sink, fridge, washer, small ones) are resizable too
+  (`SpaceFixtureCatalog.resizable` has h; `SpaceDesign.set_item_size` takes a Vector3). A field commits on Enter AND on
+  losing focus: `_furn_resize_to` ignores an unchanged second commit so Ctrl+Z still undoes. Gates:
+  `core/house/home_furniture_selftest.gd` (554), `tools\harness.ps1 -World mtvernon -RunScript
+  res://tools/checks/home_bath_bed_check.gd -Label home_bath_bed` (also at 720); look sheet
+  `tools/diag/home_furniture_look_diag.gd`.
 - Not built: a storey switch in the scoped As built, hot water, angled-wall
   cavities, furniture-aware runs, an in-wall `ducting` cavity width check.
 
@@ -11546,6 +11561,13 @@ layers and keeps surviving leaves near-OPAQUE. **Bump
 cached impostors serve the old silhouette forever. Verify with
 `--capture=tree` (pinned to July 15 so seasonal thinning can't fake or hide a
 shape defect) and `--capture=veg`.
+
+**Branch thickness and Forking (2026-12-17, Tune look → Character, broadleaf only).** `deciduous_branch_thickness`
+(0.3–2.5, default 1) multiplies every branch radius after the trunk cap (`min(r × k, max(r, cap))`), so winter trees are
+not scrawny; the twig taper is unchanged. `deciduous_branch_forking` (0–1, default 0.5 = the old tree, byte for byte):
+below 0.5 coarser growth steps and fewer attractors; above it finer steps, up to 2.1× the attractors (cap 820) and a node
+whose attractors pull apart grows two children (`_fork_dirs`). Look sheet `tools/diag/tree_branch_look_diag.gd`
+(`--species=`). Conifers have neither.
 
 **v3 parameter model (Overhaul v2 — REAL UNITS + ARCHETYPES).** Tree families
 are authored as: `<fam>_height_m` (total, EXACT — `_normalize_tree_surfaces`

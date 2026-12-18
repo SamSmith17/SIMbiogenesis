@@ -741,12 +741,16 @@ static func set_item_size(spec: Dictionary, id: String, size: Variant) -> Dictio
 			want = Vector3(float(size[0]), float(size[1]), 0.0)
 		else:
 			return s
+		if size is Array and (size as Array).size() >= 3:
+			want.z = float(size[2])
+		if want.z <= 0.0:
+			want.z = SpaceFixtureCatalog.size_for(d).z
 		var sz := SpaceFixtureCatalog.clamp_size(cat, want)
 		var base := SpaceFixtureCatalog.size_of(cat)
-		if absf(sz.x - base.x) < 1e-6 and absf(sz.y - base.y) < 1e-6:
+		if absf(sz.x - base.x) < 1e-6 and absf(sz.y - base.y) < 1e-6 and absf(sz.z - base.z) < 1e-6:
 			d.erase("size")
 		else:
-			d["size"] = [sz.x, sz.y, base.z]
+			d["size"] = [sz.x, sz.y, sz.z]
 		return s
 	return s
 

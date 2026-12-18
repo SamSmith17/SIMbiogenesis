@@ -104,8 +104,14 @@ static func items(main: Node, house_id: String, doc: Dictionary) -> Array:
 			var row := HouseModuleCatalog.row(mid)
 			if row.is_empty():
 				continue
-			out.append(HouseRooms.module_item(str(rec["id"]), mid, str(row["label"]),
-				HouseRooms.storey_at_y(doc, float(pose["y"])), pose["p"], float(pose["yaw"]), bool(row.get("wall", false))))
+			var s3 := Vector3.ZERO
+			if rec.get(HomeFurniture.KEY) is Dictionary:
+				s3 = HomeFurniture.size_of(rec[HomeFurniture.KEY] as Dictionary)
+			var mit := HouseRooms.module_item(str(rec["id"]), mid, str(row["label"]),
+				HouseRooms.storey_at_y(doc, float(pose["y"])), pose["p"], float(pose["yaw"]), bool(row.get("wall", false)), s3)
+			if rec.get(HomeFurniture.KEY) is Dictionary:
+				mit["furniture_spec"] = HomeFurniture.resolve(rec[HomeFurniture.KEY] as Dictionary)
+			out.append(mit)
 	return out
 
 
@@ -294,17 +300,21 @@ static func place_fixture(main: Node, house_id: String, doc: Dictionary, catalog
 
 
 ## A piece of equipment or furniture on the house at `centre` on `storey`.
+## `extra_over` is laid over the row's record keys (a furniture piece's own
+## `furniture_spec`, its size).
 static func place_module(main: Node, house_id: String, doc: Dictionary, module_id: String,
-		centre: Vector2, yaw_deg: float, storey: int) -> Dictionary:
+		centre: Vector2, yaw_deg: float, storey: int, extra_over: Dictionary = {}) -> Dictionary:
 	var row := HouseModuleCatalog.row(module_id)
 	if row.is_empty():
 		return _err("That is not on the list")
 	var up := float(row.get("mount_y", 0.0)) if bool(row.get("wall", false)) else 0.0
-	return _place_module_local(main, house_id, module_id, HouseRooms.local_frame(doc, storey, centre, yaw_deg, up))
+	return _place_module_local(main, house_id, module_id, HouseRooms.local_frame(doc, storey, centre, yaw_deg, up),
+		extra_over)
 
 
 ## Puts a module on the house at a frame given in the house's own frame.
-static func _place_module_local(main: Node, house_id: String, module_id: String, local: Transform3D) -> Dictionary:
+static func _place_module_local(main: Node, house_id: String, module_id: String, local: Transform3D,
+		extra_over: Dictionary = {}) -> Dictionary:
 	var row := HouseModuleCatalog.row(module_id)
 	if row.is_empty():
 		return _err("That is not on the list")
@@ -315,6 +325,7 @@ static func _place_module_local(main: Node, house_id: String, module_id: String,
 	var model_id := str(row["model_id"])
 	var extra := PlacedPropHosts.child_patch(main, {"model_id": model_id}, world)
 	extra.merge(HouseModuleCatalog.record_extra(module_id), true)
+	extra.merge(extra_over, true)
 	extra[KEY_MODULE] = module_id
 	extra["collision_enabled"] = true
 	var res: Dictionary = PlacedPropService.place_model_at_xz(main, model_id, float(extra["x"]), float(extra["z"]), extra)
@@ -375,7 +386,9 @@ static func move_item(main: Node, house_id: String, doc: Dictionary, item: Dicti
 ## clothes line) to `size` (w, d), clamped, with its body's middle at `centre`
 ## (plan). A fixture stays in its own room record. -> {ok, size} or {ok false, error}.
 static func resize_item(main: Node, house_id: String, doc: Dictionary, item: Dictionary,
-		size: Vector2, centre: Vector2) -> Dictionary:
+		size: Vector2, centre: Vector2, height: float = -1.0) -> Dictionary:
+	if str(item.get("kind", "")) == "module":
+		return _resize_module(main, house_id, doc, item, size, centre, height)
 	if str(item.get("kind", "")) != "fixture":
 		return _err("That keeps its size")
 	var cat := str(item.get("catalog", ""))
@@ -385,10 +398,51 @@ static func resize_item(main: Node, house_id: String, doc: Dictionary, item: Dic
 	if rec.is_empty():
 		return _err("That room is gone")
 	var spec: Dictionary = rec.get("space_spec", {}) as Dictionary if rec.get("space_spec") is Dictionary else {}
-	spec = SpaceDesign.set_item_size(spec, str(item["id"]), size)
+	spec = SpaceDesign.set_item_size(spec, str(item["id"]), Vector3(size.x, size.y, height))
 	spec = HouseRooms.move_fixture_to(spec, str(item["id"]), prop_origin(rec), centre, float(item.get("yaw", 0.0)))
 	PlacedPropService.update_prop_record(main, str(rec["id"]), {"space_spec": spec}, true)
-	return {"ok": true, "size": SpaceFixtureCatalog.size_for(SpaceDesign.item_by_id(spec, str(item["id"])))}
+	var fsz := SpaceFixtureCatalog.size_for(SpaceDesign.item_by_id(spec, str(item["id"])))
+	return {"ok": true, "size": Vector2(fsz.x, fsz.y), "height": fsz.z}
+
+
+## A HomeFurniture piece to `size` (w, d) and `height` (< 0 = as it is),
+## clamped to its kind's range, its middle at `centre`.
+static func _resize_module(main: Node, house_id: String, doc: Dictionary, item: Dictionary,
+		size: Vector2, centre: Vector2, height: float) -> Dictionary:
+	var rec := PlacedPropService.get_prop_record(main, str(item.get("id", "")))
+	if rec.is_empty():
+		return _err("That is gone")
+	if not (rec.get(HomeFurniture.KEY) is Dictionary):
+		return _err("That keeps its size")
+	var spec := HomeFurniture.resolve(rec[HomeFurniture.KEY] as Dictionary)
+	var cur := HomeFurniture.size_of(spec)
+	var want := Vector3(size.x if size.x > 0.0 else cur.x, size.y if size.y > 0.0 else cur.y,
+		height if height > 0.0 else cur.z)
+	spec["size"] = [want.x, want.y, want.z]
+	spec = HomeFurniture.resolve(spec)
+	var patch := {HomeFurniture.KEY: spec}
+	var hrec := PlacedPropService.get_prop_record(main, house_id)
+	if not hrec.is_empty():
+		var si := int(item.get("storey", 0))
+		var world := PlacedPropHosts.record_frame(main, hrec) * HouseRooms.local_frame(doc, si, centre,
+			float(item.get("yaw", 0.0)), 0.0)
+		patch.merge(PlacedPropHosts.child_patch(main, rec, world), true)
+	PlacedPropService.update_prop_record(main, str(rec["id"]), patch, true)
+	PlacedPropHosts.attach(main, str(rec["id"]), house_id, true)
+	PlacedPropService.tag_home_furniture_space(main, str(rec["id"]))
+	var got := HomeFurniture.size_of(spec)
+	return {"ok": true, "size": Vector2(got.x, got.y), "height": got.z}
+
+
+## Sets a HomeFurniture piece's colour.
+static func set_item_color(main: Node, item: Dictionary, col: Color) -> bool:
+	var rec := PlacedPropService.get_prop_record(main, str(item.get("id", "")))
+	if rec.is_empty() or not (rec.get(HomeFurniture.KEY) is Dictionary):
+		return false
+	var spec := HomeFurniture.resolve(rec[HomeFurniture.KEY] as Dictionary)
+	spec["color"] = [col.r, col.g, col.b]
+	PlacedPropService.update_prop_record(main, str(rec["id"]), {HomeFurniture.KEY: HomeFurniture.resolve(spec)}, true)
+	return true
 
 
 static func remove_item(main: Node, house_id: String, item: Dictionary, doc: Dictionary = {}) -> bool:
@@ -434,8 +488,11 @@ static func snapshot(main: Node, house_id: String) -> Dictionary:
 			continue
 		var xf := PlacedPropHosts.xf_from_array(link["local"])
 		var yaw := rad_to_deg(xf.basis.orthonormalized().get_euler(EULER_ORDER_YXZ).y)
+		var ex := {}
+		if rec.get(HomeFurniture.KEY) is Dictionary:
+			ex[HomeFurniture.KEY] = (rec[HomeFurniture.KEY] as Dictionary).duplicate(true)
 		mods[pid] = {"model_id": str(rec.get("model_id", "")), "house_module": mid,
-			"local": [xf.origin.x, xf.origin.y, xf.origin.z, yaw], "extra": {}}
+			"local": [xf.origin.x, xf.origin.y, xf.origin.z, yaw], "extra": ex}
 	return {"rooms": rooms, "modules": mods}
 
 
@@ -473,10 +530,16 @@ static func restore(main: Node, house_id: String, doc: Dictionary, snap: Diction
 		var xf := Transform3D(Basis(Vector3.UP, deg_to_rad(float(loc[3]))), Vector3(float(loc[0]), float(loc[1]), float(loc[2])))
 		var rec3 := PlacedPropService.get_prop_record(main, pid3)
 		if rec3.is_empty() or PlacedPropHosts.host_of(rec3) != house_id:
-			var res := _place_module_local(main, house_id, str(m["house_module"]), xf)
+			var res := _place_module_local(main, house_id, str(m["house_module"]), xf,
+				m.get("extra", {}) as Dictionary)
 			if bool(res.get("ok", false)):
 				out["placed"] = int(out["placed"]) + 1
 			continue
+		var ex3: Dictionary = m.get("extra", {}) as Dictionary
+		if ex3.has(HomeFurniture.KEY) and rec3.get(HomeFurniture.KEY) is Dictionary \
+				and (rec3[HomeFurniture.KEY] as Dictionary).hash() != (ex3[HomeFurniture.KEY] as Dictionary).hash():
+			PlacedPropService.update_prop_record(main, pid3, {HomeFurniture.KEY: (ex3[HomeFurniture.KEY] as Dictionary).duplicate(true)}, true)
+			out["moved"] = int(out["moved"]) + 1
 		var link := PlacedPropHosts.link_of(rec3)
 		var cur_xf := PlacedPropHosts.xf_from_array(link.get("local"))
 		if cur_xf.origin.distance_to(xf.origin) < 0.001 and absf(angle_difference(

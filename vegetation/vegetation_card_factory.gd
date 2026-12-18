@@ -1501,6 +1501,40 @@ const _BRANCH_SEED := 0x2f9a37
 ## `emit` false collects TIPS ONLY (no bark geometry) — the FAR tier needs the
 ## same anchor points so its cards share the NEAR silhouette, without paying for
 ## a skeleton it never draws.
+## Two growth directions for a node whose attractors pull apart, or [] when they
+## agree. The pulls are split by which side of the spread axis (the pull least
+## like the mean, less the mean) they fall on; a split happens when the mean
+## resultant length |sum| / n is under `below` and both halves have pulls.
+static func _fork_dirs(pulls: Array, sum: Vector3, below: float) -> Array:
+	var n := pulls.size()
+	if n < 2:
+		return []
+	var mean := sum.normalized()
+	if sum.length() / float(n) >= below:
+		return []
+	var far: Vector3 = pulls[0]
+	var far_d := 2.0
+	for p: Vector3 in pulls:
+		var d := p.dot(mean)
+		if d < far_d:
+			far_d = d
+			far = p
+	var axis := far - mean * far.dot(mean)
+	if axis.length_squared() < 1e-6:
+		return []
+	axis = axis.normalized()
+	var a := Vector3.ZERO
+	var b := Vector3.ZERO
+	for p: Vector3 in pulls:
+		if p.dot(axis) >= 0.0:
+			a += p
+		else:
+			b += p
+	if a.length_squared() < 1e-8 or b.length_squared() < 1e-8:
+		return []
+	return [a.normalized(), b.normalized()]
+
+
 static func _build_branch_skeleton(verts: PackedVector3Array, uvs: PackedVector2Array,
 		normals: PackedVector3Array, indices: PackedInt32Array,
 		trunk_w: float, trunk_h: float, crown_w: float, crown_h: float,
@@ -1521,6 +1555,17 @@ static func _build_branch_skeleton(verts: PackedVector3Array, uvs: PackedVector2
 	var lateral := clampf(float(settings.get("deciduous_branch_lateral", 0.45)), 0.0, 1.0)
 	var crown_base := clampf(float(settings.get("deciduous_crown_base", 0.42)), 0.05, 0.92)
 	var tilt_low := clampf(float(settings.get("deciduous_branch_tilt_low", 75.0)), 15.0, 89.0)
+	# Forking (0..1, 0.5 = the growth as it always was): below the middle,
+	# coarser steps and fewer nodes give a few long limbs; above it, finer
+	# steps, more nodes and attractors, and a node whose attractors pull two
+	# ways SPLITS into two shoots at once, so limbs fork again and again.
+	var fork := clampf(float(settings.get("deciduous_branch_forking", 0.5)), 0.0, 1.0)
+	var fork_up := maxf(fork - 0.5, 0.0) * 2.0
+	var fork_down := maxf(0.5 - fork, 0.0) * 2.0
+	var fork_scale := lerpf(1.0, 0.62, fork_up) * lerpf(1.0, 1.45, fork_down)
+	var fork_more := lerpf(1.0, 2.1, fork_up) * lerpf(1.0, 0.6, fork_down)
+	if fork_up > 0.0:
+		max_children = maxi(max_children, 3 + int(round(fork_up)))
 	var rng := RandomNumberGenerator.new()
 	# Variant knob: same species + dims, a different skeleton. Deterministic —
 	# variant N always grows the same tree.
@@ -1539,13 +1584,13 @@ static func _build_branch_skeleton(verts: PackedVector3Array, uvs: PackedVector2
 	# regions before growth ever visits them — the first cut of this generator
 	# used step ≈ 0.25×crown height and the tree filled barely half its envelope.
 	var env_span := maxf(env_h, env_r * 2.0)
-	var step := clampf(env_span * lerpf(0.16, 0.075, (detail - 1.0) / 4.0), 0.18, 2.2)
-	var node_budget := int(110.0 + detail * 58.0)
+	var step := clampf(env_span * lerpf(0.16, 0.075, (detail - 1.0) / 4.0) * fork_scale, 0.18, 2.2)
+	var node_budget := int((110.0 + detail * 58.0) * fork_more)
 
 	# Envelope profile straight from the archetype table when present (the v3
 	# adapter injects sc_* keys); tilt-derived fallback keeps old callers alive.
-	var attr_count := clampi(int(settings.get("sc_attractors",
-		30.0 + float(primaries) * 16.0 + lateral * 30.0)), 40, 420)
+	var attr_count := clampi(int(float(settings.get("sc_attractors",
+		30.0 + float(primaries) * 16.0 + lateral * 30.0)) * fork_more), 40, 820)
 	var env_bottom := clampf(float(settings.get("sc_env_bottom",
 		remap(tilt_low, 15.0, 89.0, 0.15, 0.85))), 0.05, 1.0)
 	var env_mid := clampf(float(settings.get("sc_env_mid",
@@ -1601,6 +1646,9 @@ static func _build_branch_skeleton(verts: PackedVector3Array, uvs: PackedVector2
 		accum.resize(n_pos.size())
 		var counts := PackedInt32Array()
 		counts.resize(n_pos.size())
+		# Above the middle of Forking each node keeps the directions it was
+		# pulled in, so one pulled two ways can split (node index -> Array).
+		var pulls := {}
 		for a in attractors:
 			var best := -1
 			var best_d := d_attract
@@ -1612,8 +1660,13 @@ static func _build_branch_skeleton(verts: PackedVector3Array, uvs: PackedVector2
 					best_d = d
 					best = i
 			if best >= 0:
-				accum[best] = accum[best] + ((a as Vector3) - n_pos[best]).normalized()
+				var adir := ((a as Vector3) - n_pos[best]).normalized()
+				accum[best] = accum[best] + adir
 				counts[best] = counts[best] + 1
+				if fork_up > 0.0:
+					if not pulls.has(best):
+						pulls[best] = []
+					(pulls[best] as Array).append(adir)
 		var grew := false
 		var first_new := n_pos.size()
 		for i in first_new:
@@ -1621,35 +1674,44 @@ static func _build_branch_skeleton(verts: PackedVector3Array, uvs: PackedVector2
 				continue
 			if n_pos.size() >= node_budget:
 				break
-			var attract_dir := accum[i].normalized()
-			var jitter := Vector3(rng.randf() * 2.0 - 1.0, rng.randf() * 2.0 - 1.0,
-				rng.randf() * 2.0 - 1.0) * gnarl * 0.5
-			var dir := (attract_dir * pull + n_dir[i] * (1.0 - pull)
-				+ Vector3.UP * droop * 0.30 + jitter).normalized()
-			# Twigs shorten with depth (len_ratio): the crown edge breaks into
-			# finer structure than the limb bases.
-			var seg := step * (1.0 - (1.0 - len_ratio) * 0.55 * minf(float(n_depth[i]), 4.0) / 4.0)
-			var np := n_pos[i] + dir * seg
-			np.y = maxf(np.y, floor_y)
-			# Hard envelope ceiling + radial fence. Momentum (1-pull) lets a
-			# shoot ratchet PAST the last attractors it consumed — a low
-			# spread-angle style measured a skeleton 4.4 m taller than its
-			# authored trunk+crown, so "12 m tall" quietly meant 15. Authored
-			# dims are a contract; growth may overshoot ~6%, no more.
-			np.y = minf(np.y, y1 + env_h * 0.06)
-			var rad := Vector2(np.x, np.z)
-			var rad_max := env_r * 1.05
-			if rad.length_squared() > rad_max * rad_max:
-				rad = rad.normalized() * rad_max
-				np.x = rad.x
-				np.z = rad.y
-			n_pos.append(np)
-			n_dir.append(dir)
-			n_parent.append(i)
-			n_children.append(0)
-			n_depth.append(n_depth[i] + 1)
-			n_children[i] = n_children[i] + 1
-			grew = true
+			# The directions this node grows: one toward its attractors' mean, or
+			# (Forking above the middle) two when they pull apart.
+			var targets: Array = [accum[i].normalized()]
+			if fork_up > 0.0 and counts[i] >= 2 and n_children[i] + 2 <= max_children:
+				var split := _fork_dirs(pulls.get(i, []) as Array, accum[i], lerpf(0.0, 0.9, fork_up))
+				if not split.is_empty():
+					targets = split
+			for attract_dir: Vector3 in targets:
+				if n_pos.size() >= node_budget:
+					break
+				var jitter := Vector3(rng.randf() * 2.0 - 1.0, rng.randf() * 2.0 - 1.0,
+					rng.randf() * 2.0 - 1.0) * gnarl * 0.5
+				var dir := (attract_dir * pull + n_dir[i] * (1.0 - pull)
+					+ Vector3.UP * droop * 0.30 + jitter).normalized()
+				# Twigs shorten with depth (len_ratio): the crown edge breaks into
+				# finer structure than the limb bases.
+				var seg := step * (1.0 - (1.0 - len_ratio) * 0.55 * minf(float(n_depth[i]), 4.0) / 4.0)
+				var np := n_pos[i] + dir * seg
+				np.y = maxf(np.y, floor_y)
+				# Hard envelope ceiling + radial fence. Momentum (1-pull) lets a
+				# shoot ratchet PAST the last attractors it consumed — a low
+				# spread-angle style measured a skeleton 4.4 m taller than its
+				# authored trunk+crown, so "12 m tall" quietly meant 15. Authored
+				# dims are a contract; growth may overshoot ~6%, no more.
+				np.y = minf(np.y, y1 + env_h * 0.06)
+				var rad := Vector2(np.x, np.z)
+				var rad_max := env_r * 1.05
+				if rad.length_squared() > rad_max * rad_max:
+					rad = rad.normalized() * rad_max
+					np.x = rad.x
+					np.z = rad.y
+				n_pos.append(np)
+				n_dir.append(dir)
+				n_parent.append(i)
+				n_children.append(0)
+				n_depth.append(n_depth[i] + 1)
+				n_children[i] = n_children[i] + 1
+				grew = true
 		if not grew:
 			break
 		# Consume the space the new growth reached.
@@ -1714,12 +1776,15 @@ static func _build_branch_skeleton(verts: PackedVector3Array, uvs: PackedVector2
 	out_nodes["env_r"] = env_r
 	if not emit:
 		return tips
-	# Thickness slider shapes the taper exponent (chunky limbs vs wispy twigs)
-	# and the tip radius; the root radius is capped to sit inside the trunk top.
-	var n_exp := lerpf(2.9, 1.9, clampf(thick / 2.5, 0.0, 1.0))
+	# The pipe model at the built-in thickness; the root radius is capped to sit
+	# inside the trunk top. The Branch thickness slider then scales every radius
+	# (below), and only a limb it would push past the trunk cap is held there.
+	# (It used to change the taper exponent and tip radius BEFORE the uniform
+	# cap, which on a near-capped tree made the twigs thinner as it rose.)
+	var n_exp := lerpf(2.9, 1.9, clampf(1.0 / 2.5, 0.0, 1.0))
 	# Slimmer than before the band-UV fix: quads now render their FULL
 	# geometric width (they used to show only the texture's opaque 44%).
-	var r_tip := 0.014 + 0.016 * thick
+	var r_tip := 0.014 + 0.016 * 1.0
 	var radii := PackedFloat32Array()
 	radii.resize(n_pos.size())
 	var max_r := 0.001
@@ -1732,6 +1797,11 @@ static func _build_branch_skeleton(verts: PackedVector3Array, uvs: PackedVector2
 		var fix := cap_r / max_r
 		for i in n_pos.size():
 			radii[i] = radii[i] * fix
+	if not is_equal_approx(thick, 1.0):
+		# min(r x thick, max(r, cap)): every branch thicker (or thinner), none
+		# pushed past the cap, a parent never thinner than its child.
+		for i in n_pos.size():
+			radii[i] = minf(radii[i] * thick, maxf(radii[i], cap_r))
 	for i in n_pos.size():
 		var p := n_parent[i]
 		if p < 0:

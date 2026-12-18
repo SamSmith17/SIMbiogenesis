@@ -217,6 +217,10 @@ const DYNAMIC_MODELS := {
 	# fallback is the default sofa: 12 parts of 1/2" ply, ~62 kg.
 	"flatpack_furniture": {"w_m": 2.44, "d_m": 0.90, "h_m": 0.15,
 		"mass_kg": 62.0, "form": "panel_stack", "source": "estimated"},
+	# Ordinary furniture ships whole; the live size is the record's
+	# furniture_spec (PlacedPropRuntime.packed_spec_for_record). A sofa here.
+	"home_furniture": {"w_m": 2.0, "d_m": 0.9, "h_m": 0.85,
+		"mass_kg": 45.0, "form": "crate", "source": "estimated"},
 	# A designed house ships as a kit of framing, sheathing and trim. The
 	# live mass comes from the placed spec; this fallback is a small cottage.
 	"parametric_building": {"w_m": 2.4, "d_m": 1.2, "h_m": 1.2,

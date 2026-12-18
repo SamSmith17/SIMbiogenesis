@@ -191,6 +191,8 @@ static func _item_boxes(out: Array, doc: Dictionary, items: Array, shown: int) -
 
 ## How tall a furniture item stands.
 static func item_height(it: Dictionary) -> float:
+	if float(it.get("height", 0.0)) > 0.0:
+		return maxf(float(it["height"]), 0.01)
 	if str(it.get("kind", "")) == "fixture":
 		return maxf(SpaceFixtureCatalog.size_of(str(it.get("catalog", ""))).z, 0.1)
 	return maxf(HouseModuleCatalog.height_of(str(it.get("module", ""))), 0.1)

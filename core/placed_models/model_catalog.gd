@@ -165,6 +165,8 @@ static func instantiate(model_id: String, extras: Dictionary = {}) -> Node3D:
 	if model_id == FlatpackBuilder.MODEL_ID:
 		var fp_spec: Dictionary = extras.get("flatpack_spec", extras) as Dictionary
 		return FlatpackBuilder.build_node(fp_spec)
+	if model_id == HomeFurniture.MODEL_ID:
+		return HomeFurnitureBuilder.build_node(extras.get(HomeFurniture.KEY, {}) as Dictionary)
 	if model_id == BuildingFeatures.MODEL_ID:
 		var bld_spec: Dictionary = extras.get("building_spec", {}) as Dictionary
 		return BuildingBuilder.build_node(bld_spec)
@@ -549,6 +551,11 @@ static func _shipped_models() -> Array[Dictionary]:
 		# Procedural slotted-plywood furniture (FlatpackBuilder): the flat-pack
 		# designer's sofa / bench / stool / table / chair, cut on a CNC router.
 		{"id": "flatpack_furniture", "label": "Flat-pack furniture (parametric)",
+			"procedural": true, "preserve_scale": true, "category": "structures",
+			"target_height_m": 0.9},
+		# Ordinary furniture and bathroom fixtures at any size (HomeFurnitureBuilder):
+		# beds, toilets, a shower, sofas, desks. The record's furniture_spec says which.
+		{"id": "home_furniture", "label": "Furniture (parametric)",
 			"procedural": true, "preserve_scale": true, "category": "structures",
 			"target_height_m": 0.9},
 		{"id": "parametric_building", "label": "Building (parametric)",

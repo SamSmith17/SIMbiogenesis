@@ -6,6 +6,10 @@ extends RefCounted
 ## cabinet), a water heater (no model of its own: a one-fixture room prop),
 ## and the flat-pack furniture (beds, sofas, tables, chairs).
 ##
+## Ordinary furniture and bathroom fixtures (HomeFurniture: beds, toilets,
+## a shower, sofas, desks) are rows `hf_<kind>` in group `hf_<HomeFurniture
+## group>`, drawn at a size the player can change (`furniture_spec.size`).
+##
 ## Every row is {id, label, group, model_id, size [w, d, h] metres, wall
 ## (hangs on a wall at `mount_y`), tip, icon}. `size` is the footprint the
 ## plan draws; the placed model is the real size. Equipment sizes are the
@@ -51,7 +55,28 @@ static func row(id: String) -> Dictionary:
 		for r in flat_rows():
 			if str((r as Dictionary)["id"]) == id:
 				return r
+	if id.begins_with("hf_"):
+		return home_row(HomeFurniture.kind_of_module(id))
 	return {}
+
+
+## A HomeFurniture kind as a module row ({} when unknown).
+static func home_row(kind: String) -> Dictionary:
+	var hr := HomeFurniture.row(kind)
+	if hr.is_empty():
+		return {}
+	return {"id": HomeFurniture.module_id(kind), "label": str(hr["label"]),
+		"group": "hf_%s" % str(hr["group"]), "model_id": HomeFurniture.MODEL_ID, "kind": kind,
+		"size": (hr["size"] as Array).duplicate(), "wall": false, "icon": str(hr.get("icon", "box")),
+		"tip": str(hr.get("tip", "")), "resizable": true}
+
+
+## Every HomeFurniture kind in one HomeFurniture group, as module rows.
+static func home_rows(group: String) -> Array:
+	var out: Array = []
+	for hr in HomeFurniture.rows_in(group):
+		out.append(home_row(str((hr as Dictionary)["id"])))
+	return out
 
 
 static func ids() -> Array:
@@ -60,6 +85,8 @@ static func ids() -> Array:
 		out.append(str(r["id"]))
 	for r in flat_rows():
 		out.append(str((r as Dictionary)["id"]))
+	for k in HomeFurniture.kinds():
+		out.append(HomeFurniture.module_id(str(k)))
 	return out
 
 
@@ -102,6 +129,8 @@ static func all_rows() -> Array:
 	for r in ROWS:
 		out.append(r)
 	out.append_array(flat_rows())
+	for g in HomeFurniture.GROUPS:
+		out.append_array(home_rows(str(g[0])))
 	return out
 
 
@@ -121,6 +150,9 @@ static func record_extra(id: String) -> Dictionary:
 			return {"space_spec": SpaceDesign.normalize({"type": "utility", "shell": "none",
 				"name": str(r["label"]),
 				"fixtures": [{"id": "fx_%s" % str(r["fixture"]), "catalog": str(r["fixture"]), "x": 0.0, "z": 0.0}]})}
+		HomeFurniture.MODEL_ID:
+			var k := str(r.get("kind", ""))
+			return {HomeFurniture.KEY: HomeFurniture.resolve({"kind": k}), "collision_enabled": true}
 		"flatpack_furniture":
 			var preset := FlatpackPresets.builtin(str(r.get("preset", "")))
 			return {"flatpack_spec": FlatpackSpec.to_json_safe(preset.get("spec", {}) as Dictionary),

@@ -79,6 +79,10 @@ static func defaults() -> Dictionary:
 		"deciduous_branchiness": 0.55,
 		"deciduous_crookedness": 0.45,
 		"deciduous_droop": 0.15,
+		# Limb and twig thickness (pipe-model tip radius + taper; 1 = the built-in
+		# look) and how often limbs split again (0.5 = the built-in growth).
+		"deciduous_branch_thickness": 1.0,
+		"deciduous_branch_forking": 0.5,
 		"deciduous_foliage_density": 0.65,
 		"deciduous_trunk_taper": 0.55,
 		"deciduous_vertical_offset_m": 0.0,

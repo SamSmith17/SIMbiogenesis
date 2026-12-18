@@ -1648,21 +1648,28 @@ func _build_furnish_palette() -> void:
 		var ft := HouseRooms.fixture_type(str(r["type"]))
 		if ft != "":
 			fx_types[ft] = true
-	_opts_box.add_child(SectionHeader.make("Equipment"))
-	for r: Dictionary in HouseModuleCatalog.ROWS:
-		_opts_box.add_child(_furn_btn("mod_%s" % str(r["id"]), str(r["label"]), str(r["icon"]), str(r["tip"]),
-			"module:%s" % str(r["id"])))
-	_opts_box.add_child(SectionHeader.make("Furniture"))
-	for r in HouseModuleCatalog.flat_rows():
-		var rr: Dictionary = r
-		_opts_box.add_child(_furn_btn("mod_%s" % str(rr["id"]), str(rr["label"]), str(rr["icon"]), str(rr["tip"]),
-			"module:%s" % str(rr["id"])))
+	# Ordinary furniture and bathroom fixtures: any room, any size.
+	for g in HomeFurniture.GROUPS:
+		_opts_box.add_child(SectionHeader.make(str(g[1])))
+		for r in HouseModuleCatalog.home_rows(str(g[0])):
+			var hr: Dictionary = r
+			_opts_box.add_child(_furn_btn("mod_%s" % str(hr["id"]), str(hr["label"]), str(hr["icon"]), str(hr["tip"]),
+				"module:%s" % str(hr["id"])))
 	for ft: String in ["kitchen", "dining", "laundry"]:
 		_opts_box.add_child(SectionHeader.make("In a %s" % ft))
 		for r: Dictionary in SpaceFixtureCatalog.rows_for(ft):
 			_opts_box.add_child(_furn_btn("fx_%s" % str(r["id"]), str(r["label"]), str(r.get("icon", "box")),
 				str(r.get("tip", "Goes in a %s. Name the room first (T)." % ft)), "fixture:%s" % str(r["id"])))
-	_hint("Drag a piece into the plan or the 3D view, or click it for a free spot. Its back leans on a wall. R or the wheel turns it while you hold it, Alt skips the wall.")
+	_opts_box.add_child(SectionHeader.make("Flat-pack furniture"))
+	for r in HouseModuleCatalog.flat_rows():
+		var rr: Dictionary = r
+		_opts_box.add_child(_furn_btn("mod_%s" % str(rr["id"]), str(rr["label"]), str(rr["icon"]), str(rr["tip"]),
+			"module:%s" % str(rr["id"])))
+	_opts_box.add_child(SectionHeader.make("Equipment"))
+	for r: Dictionary in HouseModuleCatalog.ROWS:
+		_opts_box.add_child(_furn_btn("mod_%s" % str(r["id"]), str(r["label"]), str(r["icon"]), str(r["tip"]),
+			"module:%s" % str(r["id"])))
+	_hint("Drag a piece into the plan or the 3D view, or click it for a free spot. Its back leans on a wall. R or the wheel turns it while you hold it, Alt skips the wall. Select a piece to type its size, or pull its handles in the 3D view.")
 
 
 ## The one-click fix after a refused drop: "Make this room a kitchen".
@@ -1727,13 +1734,13 @@ func _on_furnish_move(uid: String, centre: Vector2, yaw: float) -> void:
 
 
 ## A resize handle pulled a piece of furniture to `size` with its body at `centre`: ONE undo step.
-func _on_furn_resize(uid: String, size: Vector2, centre: Vector2) -> void:
+func _on_furn_resize(uid: String, size: Vector2, centre: Vector2, height: float = -1.0) -> void:
 	var it := _canvas.furn_item(uid)
 	if it.is_empty():
 		return
 	var main := _main if _main != null else get_tree().current_scene
 	_push_undo()
-	var res := HouseSpaces.resize_item(main, _prop_id, _doc, it, size, centre)
+	var res := HouseSpaces.resize_item(main, _prop_id, _doc, it, size, centre, height)
 	if not bool(res.get("ok", false)):
 		_pop_undo()
 		_say(str(res.get("error", "That did not work")))
@@ -2891,6 +2898,7 @@ func _insp_furniture(uid: String) -> void:
 	var room := HouseRooms.room_at(_doc, int(it["storey"]), it["centre"])
 	_insp_box.add_child(KVRow.make("Room", str(room.get("name", "")) if not room.is_empty() and str(room.get("name", "")) != "" else "(none)"))
 	_insp_box.add_child(KVRow.make("Facing", "%d°" % int(round(float(it["yaw"])))))
+	_insp_furn_size(uid, it)
 	if bool(_canvas.furn_warn.get(uid, false)):
 		for ch: Dictionary in _furn_problems:
 			if (ch.get("ids", []) as Array).has(uid):
@@ -2917,6 +2925,97 @@ func _insp_furniture(uid: String) -> void:
 	del.focus_mode = Control.FOCUS_NONE
 	del.pressed.connect(func() -> void: _on_furnish_remove(uid), CONNECT_DEFERRED)
 	_insp_box.add_child(del)
+
+
+## Width / depth / height rows for a piece that can change size, named sizes
+## (a bed's twin to king), and a furniture piece's colour.
+func _insp_furn_size(uid: String, it: Dictionary) -> void:
+	var rz := HouseHandles.item_ranges(it)
+	var size: Vector2 = it["size"]
+	var h := HousePick3D.item_height(it)
+	if rz.is_empty():
+		_insp_box.add_child(KVRow.make("Size", "%s x %s, %s high" % [HousePlanEdit.format_length(size.x),
+			HousePlanEdit.format_length(size.y), HousePlanEdit.format_length(h)]))
+		return
+	var names := {"w": "Width", "d": "Depth", "h": "Height"}
+	var tips := {"w": "Side to side", "d": "Front to back", "h": "Floor to top"}
+	for ax: String in ["w", "d", "h"]:
+		if not rz.has(ax):
+			continue
+		var cur := size.x if ax == "w" else (size.y if ax == "d" else h)
+		var lim: Array = rz[ax]
+		var tip := "%s, from %s to %s" % [tips[ax], HousePlanEdit.format_length(float(lim[0])),
+			HousePlanEdit.format_length(float(lim[1]))]
+		var axis := ax
+		_insp_box.add_child(_len_edit("furn_%s" % ax, str(names[ax]), cur,
+			func(v: float) -> void: _furn_set_size(uid, axis, v), tip))
+	var fk := str(it.get("furniture_kind", ""))
+	var pres := HomeFurniture.presets(fk) if fk != "" else []
+	if not pres.is_empty():
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 4)
+		var now := HomeFurniture.preset_of(fk, Vector3(size.x, size.y, h))
+		for p in pres:
+			var b := Button.new()
+			b.name = "furn_size_%s" % str(p[0]).to_lower()
+			b.text = str(p[0])
+			b.toggle_mode = true
+			b.button_pressed = str(p[0]) == now
+			b.focus_mode = Control.FOCUS_NONE
+			b.tooltip_text = "%s x %s" % [HousePlanEdit.format_length(float(p[1][0])), HousePlanEdit.format_length(float(p[1][1]))]
+			UITheme.style_button(b)
+			var wd: Array = p[1]
+			b.pressed.connect(func() -> void: _furn_resize_to(uid, Vector2(float(wd[0]), float(wd[1])), -1.0), CONNECT_DEFERRED)
+			row.add_child(b)
+		_insp_box.add_child(FormRow.make("Size", row, "Standard sizes", "", "furn_presets"))
+	if it.get("furniture_spec") is Dictionary:
+		var pick := ColorPickerButton.new()
+		pick.name = "furn_color"
+		pick.color = HomeFurniture.color_of(it["furniture_spec"] as Dictionary)
+		pick.edit_alpha = false
+		pick.custom_minimum_size = Vector2(60, 24)
+		pick.popup_closed.connect(func() -> void: _furn_set_color(uid, pick.color), CONNECT_DEFERRED)
+		_insp_box.add_child(FormRow.make("Colour", pick, "The fabric, paint or porcelain colour", "", "furn_color_row"))
+
+
+## One side typed: the piece grows or shrinks about its middle.
+func _furn_set_size(uid: String, axis: String, v: float) -> void:
+	var it := _canvas.furn_item(uid)
+	if it.is_empty():
+		return
+	var size: Vector2 = it["size"]
+	if axis == "w":
+		size.x = v
+	elif axis == "d":
+		size.y = v
+	_furn_resize_to(uid, size, v if axis == "h" else -1.0)
+
+
+func _furn_resize_to(uid: String, size: Vector2, height: float) -> void:
+	var it := _canvas.furn_item(uid)
+	if it.is_empty():
+		return
+	var cl := HouseHandles.item_clamp(it, Vector3(size.x, size.y, height))
+	# A field commits on Enter AND when it loses focus: the second, unchanged one
+	# must not take an undo step (Ctrl+Z would then undo nothing).
+	var cur: Vector2 = it["size"]
+	var cur_h := float(it.get("height", -1.0))
+	if absf(cl.x - cur.x) < 0.0005 and absf(cl.y - cur.y) < 0.0005 \
+			and (height <= 0.0 or absf(cl.z - cur_h) < 0.0005):
+		return
+	_on_furn_resize(uid, Vector2(cl.x, cl.y), it["centre"], cl.z if height > 0.0 else -1.0)
+	_insp_dirty = true
+
+
+func _furn_set_color(uid: String, col: Color) -> void:
+	var it := _canvas.furn_item(uid)
+	if it.is_empty():
+		return
+	var main := _main if _main != null else get_tree().current_scene
+	_push_undo()
+	if not HouseSpaces.set_item_color(main, it, col):
+		_pop_undo()
+	_refresh_furniture()
 
 
 func _hint_insp(t: String) -> void:

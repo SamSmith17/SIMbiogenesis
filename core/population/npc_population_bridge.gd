@@ -2397,7 +2397,7 @@ func _resolve_seat_spots(main: Node, registry: SpaceRegistry) -> void:
 				registry.set_stalls(sid, 0)
 			continue
 		var spots: Array = []
-		if prop.model_id == FlatpackBuilder.MODEL_ID:
+		if prop.model_id == FlatpackBuilder.MODEL_ID or prop.model_id == HomeFurniture.MODEL_ID:
 			spots = furniture_spots(prop)
 		elif prop.model_id == ToiletBankBuilder.MODEL_ID:
 			spots = toilet_spots(prop)

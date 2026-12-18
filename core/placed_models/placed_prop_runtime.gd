@@ -161,7 +161,7 @@ static func _build_prop(rec: Dictionary, ground_y_at: Callable) -> PlacedProp:
 		prop.prompt = "Deploy structure (Interact) / Edit (click)"
 	elif model_id == PalletRackBuilder.MODEL_ID:
 		prop.prompt = "Edit prop (click) / Move (drag)"
-	elif model_id == FlatpackBuilder.MODEL_ID:
+	elif model_id == FlatpackBuilder.MODEL_ID or model_id == HomeFurniture.MODEL_ID:
 		prop.prompt = "Edit furniture (click) / Move (drag)"
 	elif model_id == DomeLabBuilder.MODEL_ID:
 		prop.prompt = "Edit dome (click) / Move (drag)"
@@ -345,6 +345,10 @@ static func packed_spec_for_record(rec: Dictionary) -> Dictionary:
 		var s := LinkageStructureBuilder.packed_spec_for(p)
 		if not s.is_empty():
 			return s
+	if rec.get(HomeFurniture.KEY) is Dictionary:
+		var hs := HomeFurniture.size_of(rec[HomeFurniture.KEY] as Dictionary)
+		return PackedSpec.normalize({"w_m": hs.x, "d_m": hs.y, "h_m": maxf(hs.z, 0.05),
+			"mass_kg": maxf(hs.x * hs.y * hs.z * 60.0, 2.0), "form": "crate", "source": "estimated"})
 	if rec.get("flatpack_spec") is Dictionary:
 		var fp := FlatpackDesign.packed_spec(FlatpackDesign.solve(rec.get("flatpack_spec") as Dictionary))
 		if not fp.is_empty():
@@ -951,6 +955,8 @@ static func model_extras(rec: Dictionary) -> Dictionary:
 		extras["linkage_spec"] = rec.get("linkage_spec", {})
 	if rec.has("flatpack_spec"):
 		extras["flatpack_spec"] = rec.get("flatpack_spec", {})
+	if rec.has(HomeFurniture.KEY):
+		extras[HomeFurniture.KEY] = rec.get(HomeFurniture.KEY, {})
 	if rec.has("domelab_spec"):
 		extras["domelab_spec"] = rec.get("domelab_spec", {})
 	if rec.has("earthship_spec"):

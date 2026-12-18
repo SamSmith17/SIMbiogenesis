@@ -34,10 +34,12 @@ const ROWS: Array[Dictionary] = [
 		"tip": "Chopping happens here. A second counter lets two cooks chop side by side."},
 	{"id": "stove", "type": "kitchen", "label": "Stove", "emits": "stove",
 		"primary": true, "watts": 0.0, "uses": ["power"], "size": [1.0, 0.6, 0.9],
+		"resizable": {"w": [0.5, 1.5], "d": [0.5, 0.8], "h": [0.85, 0.95]},
 		"look": "stove", "stand": true, "icon": "flame",
 		"tip": "No stove, no cooking: every meal step needs one."},
 	{"id": "sink", "type": "kitchen", "label": "Sink", "emits": "wash",
 		"primary": true, "watts": 0.0, "uses": ["water", "waste"], "size": [1.0, 0.6, 0.9],
+		"resizable": {"w": [0.5, 2.4], "d": [0.45, 0.8], "h": [0.8, 0.95]},
 		"look": "sink", "stand": true, "icon": "waves",
 		"tip": "Washing up after serving happens here."},
 	{"id": "serve_table", "type": "kitchen", "label": "Serving table", "emits": "serve",
@@ -47,24 +49,31 @@ const ROWS: Array[Dictionary] = [
 		"tip": "Servers stand behind it and plate up toward the diners."},
 	{"id": "blender", "type": "kitchen", "label": "Blender", "emits": "prep",
 		"primary": false, "watts": 400.0, "uses": ["power"], "size": [0.45, 0.6, 0.9],
+		"resizable": {"w": [0.3, 1.0], "d": [0.4, 0.8]},
 		"look": "appliance", "stand": true, "icon": "sun"},
 	{"id": "rice_cooker", "type": "kitchen", "label": "Rice cooker", "emits": "prep",
 		"primary": false, "watts": 500.0, "uses": ["power"], "size": [0.45, 0.6, 0.9],
+		"resizable": {"w": [0.3, 1.0], "d": [0.4, 0.8]},
 		"look": "appliance", "stand": true, "icon": "sun"},
 	{"id": "coffee_maker", "type": "kitchen", "label": "Coffee maker", "emits": "prep",
 		"primary": false, "watts": 900.0, "uses": ["power"], "size": [0.45, 0.6, 0.9],
+		"resizable": {"w": [0.3, 1.0], "d": [0.4, 0.8]},
 		"look": "appliance", "stand": true, "icon": "sun"},
 	{"id": "microwave", "type": "kitchen", "label": "Microwave", "emits": "prep",
 		"primary": false, "watts": 1000.0, "uses": ["power"], "size": [0.45, 0.6, 0.9],
+		"resizable": {"w": [0.3, 1.0], "d": [0.4, 0.8]},
 		"look": "appliance", "stand": true, "icon": "sun"},
 	{"id": "fridge", "type": "kitchen", "label": "Fridge", "emits": "",
 		"primary": false, "watts": 150.0, "uses": ["power"], "size": [0.7, 0.7, 1.8],
+		"resizable": {"w": [0.5, 1.2], "d": [0.55, 0.85], "h": [0.8, 2.1]},
 		"look": "fridge", "icon": "box"},
 	{"id": "washer", "type": "laundry", "label": "Washer", "emits": "",
 		"primary": false, "watts": 500.0, "uses": ["power", "water", "waste"],
-		"size": [0.6, 0.62, 0.85], "look": "washer", "icon": "waves"},
+		"size": [0.6, 0.62, 0.85], "look": "washer",
+		"resizable": {"w": [0.55, 0.75], "d": [0.55, 0.85], "h": [0.8, 1.1]}, "icon": "waves"},
 	{"id": "dryer", "type": "laundry", "label": "Dryer", "emits": "",
 		"primary": false, "watts": 2000.0, "uses": ["power"], "size": [0.6, 0.62, 0.85],
+		"resizable": {"w": [0.55, 0.75], "d": [0.55, 0.85], "h": [0.8, 1.1]},
 		"look": "dryer", "icon": "sun"},
 	{"id": "folding_table", "type": "laundry", "label": "Folding table", "emits": "",
 		"primary": false, "watts": 0.0, "uses": [], "size": [1.2, 0.6, 0.76],
@@ -133,6 +142,8 @@ static func clamp_size(id: String, size: Vector3) -> Vector3:
 		out.x = clampf(size.x, float((rz["w"] as Array)[0]), float((rz["w"] as Array)[1]))
 	if rz.has("d"):
 		out.y = clampf(size.y, float((rz["d"] as Array)[0]), float((rz["d"] as Array)[1]))
+	if rz.has("h") and size.z > 0.0:
+		out.z = clampf(size.z, float((rz["h"] as Array)[0]), float((rz["h"] as Array)[1]))
 	return out
 
 
@@ -146,7 +157,7 @@ static func size_for(fix: Dictionary) -> Vector3:
 	if not (sz is Array) or (sz as Array).size() < 2 or resizable_of(id).is_empty():
 		return base
 	var a: Array = sz
-	return clamp_size(id, Vector3(float(a[0]), float(a[1]), base.z))
+	return clamp_size(id, Vector3(float(a[0]), float(a[1]), float(a[2]) if a.size() >= 3 else base.z))
 
 
 ## Where a fixture's own middle is in the room, from its record. A kitchen
