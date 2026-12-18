@@ -28,6 +28,14 @@ const DOOR_HEIGHTS := [7.0 * FT, 8.0 * FT]
 const STYLES := ["sectional", "carriage", "tilt"]
 const STYLE_LABELS := {"sectional": "Sectional (rolls up)", "carriage": "Carriage (swings out)",
 	"tilt": "Tilt-up (swings up and out)"}
+## How a door LOOKS (apart from how it opens): "" the plain panels, "raised" raised
+## panels, "glass_row" a row of lights across the top, "carriage" boards in a frame with
+## a row of lights, strap hinges and handles (a roll-up door that reads as two leaves).
+const LOOKS := ["", "raised", "glass_row", "carriage"]
+const LOOK_LABELS := {"": "Plain panels", "raised": "Raised panels", "glass_row": "Row of windows",
+	"carriage": "Carriage house"}
+const GLASS_COL := Color(0.16, 0.20, 0.25)
+const HARDWARE_COL := Color(0.08, 0.08, 0.09)
 const ROOFS := ["gable", "lean_to", "none"]   ## "none": an attached garage under the house roof (no roof piece)
 const WALL_T := 0.15
 const SLAB_T := 0.15
@@ -102,6 +110,7 @@ static func plan_doors(doc: Dictionary) -> Array:
 		out.append({"id": "po_" + oid, "kind": "plan_garage_door", "plan_door": true, "opening": oid,
 			"door_w": float(op["w"]), "door_h": float(op["h"]),
 			"door_style": str(op.get("garage_style", "sectional")),
+			"door_look": str(op.get("garage_look", "")),
 			"xf": Transform3D(Basis(Vector3(d.x, 0.0, d.y), Vector3.UP, Vector3(inn.x, 0.0, inn.y)),
 				Vector3(c.x, 0.0, c.y))})
 	return out
@@ -546,6 +555,11 @@ static func set_door(doc: Dictionary, id: String, patch: Dictionary) -> bool:
 			"style":
 				if STYLES.has(str(patch[k])):
 					o["door_style"] = str(patch[k])
+			"look":
+				if str(patch[k]) == "":
+					o.erase("door_look")
+				elif LOOKS.has(str(patch[k])):
+					o["door_look"] = str(patch[k])
 			"w":
 				o["door_w"] = float(patch[k])
 			"h":
@@ -716,17 +730,111 @@ static func door_parts(o: Dictionary) -> Array:
 	var w := float(o.get("door_w", 2.44))
 	var h := float(o.get("door_h", 2.13))
 	var col := DOOR_COL
+	var look := str(o.get("door_look", ""))
+	var out: Array = []
 	match str(o.get("door_style", "sectional")):
 		"carriage":
-			return [{"id": 0, "size": Vector3(w * 0.5 - 0.01, h, 0.06), "colour": col, "deco": "x"},
-				{"id": 1, "size": Vector3(w * 0.5 - 0.01, h, 0.06), "colour": col, "deco": "x"}]
+			out = [{"id": 0, "size": Vector3(w * 0.5 - 0.01, h, 0.06), "colour": col, "deco": "x",
+					"rect": Rect2(-w * 0.5, 0.0, w * 0.5, h)},
+				{"id": 1, "size": Vector3(w * 0.5 - 0.01, h, 0.06), "colour": col, "deco": "x",
+					"rect": Rect2(0.0, 0.0, w * 0.5, h)}]
 		"tilt":
-			return [{"id": 0, "size": Vector3(w - 0.02, h - 0.02, 0.05), "colour": col, "deco": "window"}]
+			out = [{"id": 0, "size": Vector3(w - 0.02, h - 0.02, 0.05), "colour": col, "deco": "window",
+				"rect": Rect2(-w * 0.5, 0.0, w, h)}]
+		_:
+			var ph := h / float(PANELS)
+			for k in PANELS:
+				out.append({"id": k, "size": Vector3(w - 0.02, ph - 0.012, 0.045), "colour": col,
+					"deco": "window" if k == PANELS - 1 else "",
+					"rect": Rect2(-w * 0.5, float(k) * ph, w, ph)})
+	if look == "" or not LOOKS.has(look):
+		for pd: Dictionary in out:
+			pd.erase("rect")
+		return out
+	# a look replaces the plain trim: its pieces are laid out over the whole door, then
+	# cut to each part, so a look reads the same however the door opens
+	var trim := look_trim(look, w, h)
+	for pd: Dictionary in out:
+		var r: Rect2 = pd["rect"]
+		pd.erase("rect")
+		pd["deco"] = "trim"
+		var mine: Array = []
+		for t: Dictionary in trim:
+			var c: Rect2 = (t["rect"] as Rect2).intersection(r.grow(-0.004))
+			if c.size.x < 0.004 or c.size.y < 0.004:
+				continue
+			mine.append({"kind": t["kind"], "proud": t["proud"],
+				"rect": Rect2(c.position - r.get_center(), c.size)})
+		pd["trim"] = mine
+	return out
+
+
+## A look's trim over a whole door w x h: [{kind glass | board | groove | hardware,
+## rect (x from the door's middle, y up from the floor), proud (m out of the panel)}].
+static func look_trim(look: String, w: float, h: float) -> Array:
 	var out: Array = []
 	var ph := h / float(PANELS)
-	for k in PANELS:
-		out.append({"id": k, "size": Vector3(w - 0.02, ph - 0.012, 0.045), "colour": col,
-			"deco": "window" if k == PANELS - 1 else ""})
+	match look:
+		"raised":
+			var n := maxi(2, int(round(w / 0.62)))
+			var cw := w / float(n)
+			for k in PANELS:
+				for i in n:
+					var r := Rect2(-w * 0.5 + cw * float(i) + 0.07, float(k) * ph + 0.075, cw - 0.14, ph - 0.15)
+					out.append({"kind": "groove", "rect": r, "proud": 0.003})
+					out.append({"kind": "board", "rect": r.grow(-0.035), "proud": 0.012})
+		"glass_row":
+			var n2 := maxi(2, int(round(w / 0.62)))
+			var cw2 := w / float(n2)
+			var y0 := float(PANELS - 1) * ph
+			for i in n2:
+				out.append({"kind": "glass", "proud": 0.006,
+					"rect": Rect2(-w * 0.5 + cw2 * float(i) + 0.07, y0 + 0.09, cw2 - 0.14, ph - 0.18)})
+		"carriage":
+			var st := 0.11                      # stile / rail width
+			var leaves := 2 if w >= 3.6 else 1  # a double door reads as two pairs: keep it to two leaves
+			var lw := w / float(leaves)
+			var lights_y := h - ph              # the row of lights fills the top panel
+			for li in leaves:
+				var x0 := -w * 0.5 + lw * float(li)
+				# the frame: two stiles, top / bottom rails and the rail under the lights
+				out.append({"kind": "board", "rect": Rect2(x0 + 0.01, 0.0, st, h), "proud": 0.014})
+				out.append({"kind": "board", "rect": Rect2(x0 + lw - st - 0.01, 0.0, st, h), "proud": 0.014})
+				out.append({"kind": "board", "rect": Rect2(x0 + 0.01 + st, h - st, lw - 2.0 * st - 0.02, st), "proud": 0.014})
+				out.append({"kind": "board", "rect": Rect2(x0 + 0.01 + st, 0.0, lw - 2.0 * st - 0.02, st * 1.4), "proud": 0.014})
+				out.append({"kind": "board", "rect": Rect2(x0 + 0.01 + st, lights_y - st * 0.5, lw - 2.0 * st - 0.02, st), "proud": 0.014})
+				# a centre stile where a leaf is wide enough to be a pair of doors
+				var inner0 := x0 + 0.01 + st
+				var inner_w := lw - 2.0 * st - 0.02
+				var bays := 2 if lw >= 2.0 else 1
+				var bw := (inner_w - st * float(bays - 1)) / float(bays)
+				for bi in bays:
+					var bx := inner0 + (bw + st) * float(bi)
+					if bi > 0:
+						out.append({"kind": "board", "rect": Rect2(bx - st, st * 1.4, st, h - st * 2.4), "proud": 0.014})
+					# the lights: square panes between glazing bars
+					var gy0 := lights_y + st * 0.5 + 0.02
+					var gh := h - st - 0.02 - gy0
+					var nl := maxi(1, int(round(bw / maxf(gh, 0.2))))
+					var gw := (bw - 0.03 * float(nl + 1)) / float(nl)
+					for gi in nl:
+						out.append({"kind": "glass", "proud": 0.005,
+							"rect": Rect2(bx + 0.03 + (gw + 0.03) * float(gi), gy0, gw, gh)})
+					# the boards under them: a groove every 14 cm
+					var ng := int(floor(bw / 0.14))
+					for gi in range(1, ng):
+						out.append({"kind": "groove", "proud": 0.002,
+							"rect": Rect2(bx + bw * float(gi) / float(ng) - 0.005, st * 1.4, 0.01, lights_y - st * 1.9)})
+				# strap hinges at the outer stile, handles by the meeting stile
+				var outer := x0 + 0.01 if li == 0 else x0 + lw - 0.01 - 0.34
+				if leaves == 1:
+					outer = x0 + 0.01
+				for hy: float in [h * 0.16, h * 0.62]:
+					out.append({"kind": "hardware", "rect": Rect2(outer, hy, 0.34, 0.045), "proud": 0.022})
+				var hx := x0 + lw - st * 0.5 - 0.03 if li == 0 else x0 + st * 0.5
+				if leaves == 1:
+					hx = x0 + lw - st * 0.5 - 0.03
+				out.append({"kind": "hardware", "rect": Rect2(hx, h * 0.42, 0.03, 0.2), "proud": 0.03})
 	return out
 
 

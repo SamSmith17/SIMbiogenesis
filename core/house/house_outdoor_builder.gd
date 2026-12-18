@@ -10,6 +10,7 @@ extends RefCounted
 const WOOD := Color(0.62, 0.47, 0.32)
 const WOOD_DARK := Color(0.42, 0.31, 0.21)
 const PAINT := Color(0.93, 0.92, 0.89)
+const TIMBER_DARK := Color(0.23, 0.17, 0.13)       ## dark-stained timber (frame "dark")
 const CLOTH := Color(0.88, 0.84, 0.72)
 const RIM_H := 0.2
 const POST_W := 0.14
@@ -35,6 +36,7 @@ const RAFTER_H := 0.14
 const RAFTER_TAIL_M := 0.3
 const BEAM_TAIL_M := 0.22
 const PURLIN_GAP_M := 0.35
+const BRACE_M := 0.45              ## a knee brace's run along its beam (and its drop down the post)
 const PURLIN_TAIL_M := 0.15
 const CLOTH_INSET_M := 0.05
 const CLOTH_SAG_M := 0.11
@@ -372,7 +374,31 @@ static func _stair_collision(m: HouseMesh, sol: Dictionary, fy: float) -> void:
 			Vector3(p.distance_to(q), HouseOutdoor.RAIL_H, RAIL_BOX_T), WOOD)
 
 
+## The colour of a porch's or pergola's frame: PAINT for the plain columns (frame ""),
+## else the timber's.
+static func frame_color(o: Dictionary) -> Color:
+	match str(o.get("frame", "")):
+		"wood":
+			return WOOD
+		"dark":
+			return TIMBER_DARK
+		"grey":
+			return Color(0.50, 0.49, 0.47)
+	return PAINT
+
+
+static func post_w(o: Dictionary) -> float:
+	return clampf(float(o.get("post_m", POST_W)), 0.06, 0.5)
+
+
+static func header_h(o: Dictionary) -> float:
+	return clampf(float(o.get("header_m", HEADER_H)), 0.1, 0.6)
+
+
 static func _porch_roof(m: HouseMesh, doc: Dictionary, o: Dictionary, fs: float) -> void:
+	if HouseOutdoor.is_gable_porch(o) or o.has("frame") or o.has("post_m") or o.has("header_m"):
+		_porch_roof_framed(m, doc, o)
+		return
 	var poly := HouseGeo.ccw(HouseOutdoor.poly_of(o))
 	var top := float(o.get("top_m", 0.0))
 	var hh := float(o.get("h_m", HouseOutdoor.DEFAULT_ROOF_H))
@@ -409,6 +435,108 @@ static func _porch_roof(m: HouseMesh, doc: Dictionary, o: Dictionary, fs: float)
 		m.box("wood", Vector3(q.x, top + ph - 0.2, q.y), Vector3(POST_W + 0.07, 0.07, POST_W + 0.07), PAINT)
 
 
+## A porch roof with its own frame: a gable (open, with its truss showing, or closed
+## with a boarded gable end and a flat ceiling), timber or painted posts and a header of
+## the porch's own sizes.
+static func _porch_roof_framed(m: HouseMesh, doc: Dictionary, o: Dictionary) -> void:
+	var poly := HouseGeo.ccw(HouseOutdoor.poly_of(o))
+	var top := float(o.get("top_m", 0.0))
+	var hh := float(o.get("h_m", HouseOutdoor.DEFAULT_ROOF_H))
+	var col := frame_color(o)
+	var timber := str(o.get("frame", "")) != ""
+	var beam := col.darkened(0.05) if not timber else col.darkened(0.08)
+	var pw := post_w(o)
+	var hd := header_h(o)
+	var wt := HouseDoc.wall_top_m(doc)
+	var gable := HouseOutdoor.is_gable_porch(o)
+	var open := gable and bool(o.get("truss", true))
+	var pc: Dictionary = {}
+	for p: Dictionary in HouseOutdoor.porch_pieces(doc, wt):
+		if str(p.get("outdoor_id", "")) == str(o.get("id", "")):
+			pc = p
+	if not open:
+		# the flat beadboard ceiling
+		var cy := top + hh - 0.04
+		m.fill("wood", poly, [], cy, false, CEILING)
+	# headers on the free edges, level with the eaves on a gable
+	for i in poly.size():
+		if HouseOutdoor.touches_house(doc, o, i):
+			continue
+		var f := HouseOutdoor.edge_frame(o, i)
+		var p0: Vector2 = f["p0"]
+		var p1: Vector2 = f["p1"]
+		var y0 := header_top(doc, o, p0, wt, top + hh) - hd * 0.5
+		var y1 := header_top(doc, o, p1, wt, top + hh) - hd * 0.5
+		if gable:
+			y0 = top + hh - ROOF_T + HEADER_EMBED_M - hd * 0.5
+			y1 = y0
+		m.bar("wood", Vector3(p0.x, y0, p0.y), Vector3(p1.x, y1, p1.y), maxf(pw * 0.85, 0.12), hd, beam)
+	for q: Vector2 in HouseOutdoor.roof_posts(doc, o):
+		var ht := header_top(doc, o, q, wt, top + hh)
+		if gable:
+			ht = top + hh - ROOF_T + HEADER_EMBED_M
+		var ph := ht - hd * 0.5 - top
+		m.box("wood", Vector3(q.x, top + ph * 0.5, q.y), Vector3(pw, ph, pw), col)
+		if timber:
+			# a timber post stands on a low plinth
+			m.box("wood", Vector3(q.x, top + 0.04, q.y), Vector3(pw + 0.06, 0.08, pw + 0.06), CONCRETE)
+		else:
+			m.box("wood", Vector3(q.x, top + 0.06, q.y), Vector3(pw + 0.07, 0.12, pw + 0.07), col)
+			m.box("wood", Vector3(q.x, top + ph - 0.2, q.y), Vector3(pw + 0.07, 0.07, pw + 0.07), col)
+	if not gable or pc.is_empty():
+		return
+	# the gable: its end over the porch's outer edge
+	var a := Vector2(pc["a"][0], pc["a"][1])
+	var b := Vector2(pc["b"][0], pc["b"][1])
+	var rd := (b - a).normalized()            # along the ridge, toward the open end
+	var across := Vector2(-rd.y, rd.x)
+	var half := float(pc["w"][0])
+	var tanp := tan(deg_to_rad(float(pc["pitch"][0])))
+	var eave_y := float(pc["base_y"]) - ROOF_T
+	var apex_y := eave_y + half * tanp
+	var e3 := func(q: Vector2, y: float) -> Vector3:
+		return Vector3(q.x, y, q.y)
+	var l := b - across * half
+	var r := b + across * half
+	var out3 := Vector3(rd.x, 0.0, rd.y)
+	if not open:
+		# a boarded gable end over the header, inside and out
+		m.tri("wood", e3.call(l, eave_y), e3.call(r, eave_y), e3.call(b, apex_y), out3, col.darkened(0.03))
+		m.tri("wood", e3.call(l, eave_y), e3.call(r, eave_y), e3.call(b, apex_y), -out3, col.darkened(0.12))
+		return
+	# the roof's underside between the eaves and the ridge: boards on the rafters
+	var depth := 0.0
+	for q in poly:
+		depth = maxf(depth, (q - b).dot(-rd))
+	var back := b - rd * depth          # where the porch meets the house wall
+	var under := WOOD.darkened(0.1) if not timber else col.lightened(0.12)
+	for s: float in [-1.0, 1.0]:
+		var e0 := b + across * (half * s)
+		var e1 := back + across * (half * s)
+		var nrm := Vector3(across.x * s * tanp, -1.0, across.y * s * tanp).normalized()
+		m.quad("wood", e3.call(e0, eave_y - 0.004), e3.call(e1, eave_y - 0.004), e3.call(back, apex_y - 0.004),
+			e3.call(b, apex_y - 0.004), nrm, under)
+	# the truss at the open end: top chords, a king post and two struts on the tie (the header)
+	var ch := clampf(hd * 0.8, 0.12, 0.3)
+	var cw := maxf(pw * 0.7, 0.1)
+	var inset := rd * (-cw * 0.5)
+	var tie_y := top + hh - ROOF_T + HEADER_EMBED_M
+	for s: float in [-1.0, 1.0]:
+		var foot := b + across * (half * s) + inset
+		var peak := b + inset
+		m.bar("wood", e3.call(foot, eave_y - ch * 0.5), e3.call(peak, apex_y - ch * 0.5), cw, ch, beam)
+		var sf := b + across * (half * 0.5 * s) + inset
+		m.bar("wood", e3.call(b + across * (0.06 * s) + inset, tie_y), e3.call(sf, eave_y + half * 0.5 * tanp - ch), cw * 0.8, ch * 0.7, beam)
+	m.bar("wood", e3.call(b + inset, tie_y - 0.02), e3.call(b + inset, apex_y - ch * 0.5), cw, cw, beam)
+	# a ridge beam back to the house, and a purlin half way up each slope
+	var house_end := back
+	m.bar("wood", e3.call(b, apex_y - ch * 0.5 - 0.01), e3.call(house_end, apex_y - ch * 0.5 - 0.01), cw, ch, beam)
+	for s: float in [-1.0, 1.0]:
+		var off := across * (half * 0.5 * s)
+		var py := eave_y + half * 0.5 * tanp - ch * 0.4
+		m.bar("wood", e3.call(b + off, py), e3.call(house_end + off, py), cw * 0.8, ch * 0.7, beam)
+
+
 ## The top of a porch header at plan point q: HEADER_EMBED_M inside the roof's
 ## underside there (the roof is ROOF_T thick); `fallback` with no roof piece.
 static func header_top(doc: Dictionary, o: Dictionary, q: Vector2, wall_top: float, fallback: float) -> float:
@@ -423,10 +551,32 @@ static func _pergola(m: HouseMesh, doc: Dictionary, o: Dictionary, fs: float) ->
 	var h := float(o.get("h_m", HouseOutdoor.DEFAULT_ROOF_H))
 	var top := -fs + h
 	var col := board_color(o)
+	if str(o.get("frame", "")) != "":
+		col = frame_color(o)
 	var dark := col.darkened(0.12)
-	for q: Vector2 in HouseOutdoor.posts(doc, o):
-		m.box("wood", Vector3(q.x, (top + (-fs - POST_BELOW)) * 0.5, q.y), Vector3(POST_W, top + fs + POST_BELOW, POST_W), col)
+	var pw := post_w(o)
+	var posts := HouseOutdoor.posts(doc, o)
+	for q: Vector2 in posts:
+		m.box("wood", Vector3(q.x, (top + (-fs - POST_BELOW)) * 0.5, q.y), Vector3(pw, top + fs + POST_BELOW, pw), col)
 		_footing(m, q, fs)
+	if bool(o.get("braces", false)):
+		# knee braces: from each post up to the beam it carries, along every free edge
+		for i in poly.size():
+			if HouseOutdoor.touches_house(doc, o, i):
+				continue
+			var bf := HouseOutdoor.edge_frame(o, i)
+			var reach := minf(BRACE_M, float(bf["len"]) / 3.0)
+			for e in 2:
+				var end: Vector2 = bf["p0"] if e == 0 else bf["p1"]
+				var into: Vector2 = (bf["dir"] as Vector2) * (1.0 if e == 0 else -1.0)
+				var carried := false
+				for q: Vector2 in posts:
+					if q.distance_to(end) < 0.12:
+						carried = true
+				if not carried:
+					continue
+				var hi := end + into * reach
+				m.bar("wood", Vector3(end.x, top - 0.2 - reach, end.y), Vector3(hi.x, top - 0.18, hi.y), pw * 0.6, pw * 0.6, dark)
 	# beams on every edge, each run past its posts by a tail
 	for i in poly.size():
 		var f := HouseOutdoor.edge_frame(o, i)
@@ -436,9 +586,9 @@ static func _pergola(m: HouseMesh, doc: Dictionary, o: Dictionary, fs: float) ->
 		var p1: Vector2 = (f["p1"] as Vector2) + t
 		m.bar("wood", Vector3(p0.x, top - 0.1, p0.y), Vector3(p1.x, top - 0.1, p1.y), 0.09, 0.2, dark)
 	var shade := str(o.get("shade", "slats"))
-	if shade != "slats" and shade != "cloth":
+	if shade != "slats" and shade != "cloth" and shade != "rafters":
 		return
-	var sp := float(o.get("rafter_m", 0.5)) if shade == "slats" else maxf(float(o.get("rafter_m", 0.5)), 1.0)
+	var sp := float(o.get("rafter_m", 0.5)) if shade != "cloth" else maxf(float(o.get("rafter_m", 0.5)), 1.0)
 	var tmp := o.duplicate()
 	tmp["rafter_m"] = sp
 	var rafters := HouseOutdoor.rafters(tmp)
@@ -458,6 +608,8 @@ static func _pergola(m: HouseMesh, doc: Dictionary, o: Dictionary, fs: float) ->
 				RAFTER_W, RAFTER_H * 0.75, col)
 			m.bar("wood", Vector3(mid.x, ry + RAFTER_H * 0.25, mid.y), Vector3(tip.x, ry + RAFTER_H * 0.25, tip.y),
 				RAFTER_W, RAFTER_H * 0.5, col)
+	if shade == "rafters":
+		return             # a trellis: rafters with their tails and nothing over them
 	if shade == "slats":
 		# purlins across the rafters
 		var ax := HouseOutdoor.axis_of(poly)
@@ -521,7 +673,7 @@ static func collision(m: HouseMesh, doc: Dictionary, fs: float) -> void:
 		if kind == "pergola":
 			var top := -fs + float(o.get("h_m", HouseOutdoor.DEFAULT_ROOF_H))
 			for q: Vector2 in HouseOutdoor.posts(doc, o):
-				m.box("col", Vector3(q.x, (top - fs) * 0.5, q.y), Vector3(POST_W, top + fs, POST_W), WOOD)
+				m.box("col", Vector3(q.x, (top - fs) * 0.5, q.y), Vector3(post_w(o), top + fs, post_w(o)), WOOD)
 			continue
 		if kind == "garage":
 			HouseGarageBuilder.collision(m, doc, o, fs)

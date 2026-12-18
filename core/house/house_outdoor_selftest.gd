@@ -4,7 +4,7 @@ extends SceneTree
 ## porches and pergolas as plan objects. Run (after --import):
 ##   Godot --headless --path . --script core/house/house_outdoor_selftest.gd
 
-const EXPECTED_CHECKS := 181
+const EXPECTED_CHECKS := 202
 
 ## Pins of a plan with NO outdoor objects (taken before this phase): the
 ## storey meshes' vertex hashes and the collision mesh [hash, triangles], per
@@ -34,6 +34,7 @@ func _initialize() -> void:
 	_test_migrated_door_reachable()
 	_test_pins()
 	_test_garage()
+	_test_match_pass()
 	var total := _pass + _fail
 	if total != EXPECTED_CHECKS:
 		_fail += 1
@@ -740,6 +741,114 @@ func _test_migrated_door_reachable() -> void:
 
 
 # --- garages (F-057 phase 11) --------------------------------------------------------
+
+## Reference match pass: a gable porch with its truss, timber frames, a trellis with
+## knee braces, garage door looks. A house with none of the new keys builds as before
+## (NO_OUTDOOR_PINS and the checks above).
+func _test_match_pass() -> void:
+	var fs := 0.35
+	var d := _house("straight", 1)
+	var wt := HouseDoc.wall_top_m(d)
+	var pid := HouseOutdoor.add(d, "porch", HouseOutdoor.rect(Vector2(0.5, 4.0), Vector2(4.5, 6.4)))
+	var plain := HouseMesh.new()
+	HouseOutdoorBuilder.emit(plain, d, fs)
+	var skill: Dictionary = HouseOutdoor.porch_pieces(d, wt)[0]
+	HouseOutdoor.set_keys(d, pid, {"roof_shape": "gable", "pitch_deg": 26.0, "truss": true})
+	var po := HouseOutdoor.find(d, pid)
+	var pcs := HouseOutdoor.porch_pieces(d, wt, 28.0)
+	_ok(pcs.size() == 1 and str(pcs[0].get("shape", "")) != "skillion" and str(skill["shape"]) == "skillion",
+		"a gable porch makes a gable piece where the plain one makes a skillion")
+	var pc: Dictionary = pcs[0]
+	_ok((pc["ends"] as Array) == ["join", "gable"] and is_equal_approx(float(pc["w"][0]), 2.0),
+		"joined to the house at one end, open at the other, half the porch wide each side")
+	_ok(is_equal_approx(float(pc["a"][0]), 2.5) and float(pc["a"][1]) < 4.0 and is_equal_approx(float(pc["b"][1]), 6.4),
+		"its ridge runs square to the wall from inside the house roof to the porch's outer edge")
+	var apex := float(pc["base_y"]) + 2.0 * tan(deg_to_rad(26.0))
+	_near(HouseOutdoor.porch_roof_y(d, po, Vector2(2.5, 6.0), wt), apex, 0.001, "the roof is highest on the ridge")
+	_near(HouseOutdoor.porch_roof_y(d, po, Vector2(0.5, 6.0), wt), float(pc["base_y"]), 0.001, "and at its eave height over the side edges")
+	var model := RoofPieces.model(HouseSync.apply_plan(BuildingPresets.cottage(), d)["roof_pieces"], HouseRoofEdit.eaves_for(d), 0.0)
+	_ok(RoofPieces.height_at(model, Vector2(2.5, 6.0)) > RoofPieces.height_at(model, Vector2(0.9, 6.0)) + 0.3,
+		"the built roof peaks over the middle of the porch")
+	var gm := HouseMesh.new()
+	HouseOutdoorBuilder.emit(gm, d, fs)
+	_ok(gm.winding_ok("wood") and gm.triangle_count() > 0, "the gable porch's frame is wound clockwise from its normals")
+	var top_open := -INF
+	for t: Array in gm.triangles("wood"):
+		for k in 3:
+			top_open = maxf(top_open, (t[k] as Vector3).y)
+	_ok(top_open > float(pc["base_y"]) + 0.5 and top_open < apex, "its truss rises to under the ridge (%.2f of %.2f)" % [top_open, apex])
+	HouseOutdoor.set_keys(d, pid, {"truss": false})
+	var cm := HouseMesh.new()
+	HouseOutdoorBuilder.emit(cm, d, fs)
+	_ok(cm.winding_ok("wood") and cm.triangle_count() < gm.triangle_count(), "a closed gable has a boarded end and no truss")
+	# timber: the frame colour and sizes reach the posts
+	HouseOutdoor.set_keys(d, pid, {"truss": true, "frame": "dark", "post_m": 0.2, "header_m": 0.3})
+	_ok(HouseOutdoorBuilder.frame_color(po) == HouseOutdoorBuilder.TIMBER_DARK and is_equal_approx(HouseOutdoorBuilder.post_w(po), 0.2)
+		and is_equal_approx(HouseOutdoorBuilder.header_h(po), 0.3), "a timber frame has its own colour, post and beam sizes")
+	_ok(HouseOutdoorBuilder.frame_color({}) == HouseOutdoorBuilder.PAINT and is_equal_approx(HouseOutdoorBuilder.post_w({}), HouseOutdoorBuilder.POST_W)
+		and is_equal_approx(HouseOutdoorBuilder.header_h({}), HouseOutdoorBuilder.HEADER_H), "with none of the keys it is the painted column as before")
+	var tm := HouseMesh.new()
+	HouseOutdoorBuilder.emit(tm, d, fs)
+	var dark := false
+	for c: Color in tm._s["wood"]["c"]:
+		if c.is_equal_approx(HouseOutdoorBuilder.TIMBER_DARK):
+			dark = true
+	_ok(dark and tm.winding_ok("wood"), "the posts are drawn in the timber's colour")
+	# a trellis: rafters only, knee braces
+	var d2 := _house("straight", 1)
+	var tid := HouseOutdoor.add(d2, "pergola", HouseOutdoor.rect(Vector2(0.0, 4.0), Vector2(5.0, 4.95)))
+	var slats := HouseMesh.new()
+	HouseOutdoorBuilder.emit(slats, d2, fs)
+	HouseOutdoor.set_keys(d2, tid, {"shade": "rafters"})
+	var raf := HouseMesh.new()
+	HouseOutdoorBuilder.emit(raf, d2, fs)
+	HouseOutdoor.set_keys(d2, tid, {"shade": "none"})
+	var none := HouseMesh.new()
+	HouseOutdoorBuilder.emit(none, d2, fs)
+	_ok(raf.triangle_count() < slats.triangle_count() and raf.triangle_count() > none.triangle_count(),
+		"rafters-only is the rafters with their tails and no purlins (%d < %d slats, > %d bare)" % [raf.triangle_count(), slats.triangle_count(), none.triangle_count()])
+	HouseOutdoor.set_keys(d2, tid, {"shade": "rafters", "braces": true})
+	var br := HouseMesh.new()
+	HouseOutdoorBuilder.emit(br, d2, fs)
+	var nposts := HouseOutdoor.posts(d2, HouseOutdoor.find(d2, tid)).size()
+	_ok(br.triangle_count() > raf.triangle_count() and (br.triangle_count() - raf.triangle_count()) % 12 == 0 and nposts >= 2 and br.winding_ok("wood"),
+		"knee braces add a brace at each carried beam end (%d more triangles)" % (br.triangle_count() - raf.triangle_count()))
+	# garage door looks
+	var o := {"door_w": 16.0 * HouseGarage.FT, "door_h": 7.0 * HouseGarage.FT, "door_style": "sectional"}
+	var base := HouseGarage.door_parts(o)
+	var same := HouseGarage.door_parts(o.merged({"door_look": ""}))
+	_ok(str(base) == str(same) and not (base[0] as Dictionary).has("trim") and str(base[3]["deco"]) == "window",
+		"a door with no look has its plain parts")
+	for lk: String in ["raised", "glass_row", "carriage"]:
+		var okk := true
+		var glass := 0
+		var n := 0
+		for style: String in HouseGarage.STYLES:
+			for pd: Dictionary in HouseGarage.door_parts(o.merged({"door_look": lk, "door_style": style})):
+				var sz: Vector3 = pd["size"]
+				if str(pd["deco"]) != "trim":
+					okk = false
+				for t: Dictionary in pd["trim"]:
+					var r: Rect2 = t["rect"]
+					n += 1
+					if absf(r.position.x) > sz.x * 0.5 + 0.02 or absf(r.end.x) > sz.x * 0.5 + 0.02 \
+							or absf(r.position.y) > sz.y * 0.5 + 0.02 or absf(r.end.y) > sz.y * 0.5 + 0.02:
+						okk = false
+					if str(t["kind"]) == "glass" and style == "sectional":
+						glass += 1
+		_ok(okk and n > 0 and (glass > 0) == (lk != "raised"), "the %s look's trim stays on its parts however the door opens (%d pieces)" % [lk, n])
+	var top_glass := true
+	for t: Dictionary in HouseGarage.look_trim("carriage", 4.88, 2.13):
+		if str(t["kind"]) == "glass" and (t["rect"] as Rect2).position.y < 2.13 * 0.7:
+			top_glass = false
+	_ok(top_glass, "a carriage door's lights are a row across its top")
+	var gd := _house("straight", 1)
+	var gid := HouseGarage.add_at(gd, Vector2(0.0, 5.0), 6.0, 6.7)
+	HouseGarage.set_door(gd, gid, {"look": "carriage"})
+	_ok(str(HouseOutdoor.find(gd, gid).get("door_look", "")) == "carriage", "set_door takes a look")
+	HouseGarage.set_door(gd, gid, {"look": ""})
+	_ok(not HouseOutdoor.find(gd, gid).has("door_look"), "and the plain look takes the key away")
+
 
 func _test_garage() -> void:
 	var fs := 0.35

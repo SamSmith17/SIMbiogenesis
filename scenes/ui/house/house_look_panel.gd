@@ -29,7 +29,8 @@ const ROOF_SHAPES := [["", "Auto (map / style)"], ["flat", "Flat"], ["gabled", "
 const ROOF_MATERIALS := [["", "Auto"], ["shingle", "Shingle"], ["metal", "Metal"], ["tile", "Tile"]]
 const WALL_MODES := [["", "Auto (tags / size)"], [0, "Lap siding"], [1, "Trailer (ribbed metal)"],
 	[2, "Corrugated steel"], [3, "Plywood / T1-11"], [4, "Stucco / block"], [5, "Brick"],
-	[6, "Board and batten"], [7, "Cedar shingle"]]
+	[6, "Board and batten"], [7, "Cedar shingle"], [8, "Stone"]]
+const CHIMNEY_MATERIALS := [["", "Brick"], ["stone", "Stone"]]
 const CHIMNEYS := [["", "Auto"], ["yes", "Yes"], ["no", "No"]]
 const BASEMENT_ENTRIES := ["Areaway steps", "Walkout", "No outside door"]
 
@@ -118,7 +119,14 @@ func build(box: VBoxContainer) -> void:
 	pieces_box.add_child(pieces_row)
 	_add_extra("roof_pieces", pieces_box)
 	_option("chimney", "Chimney", CHIMNEYS, func(v: Variant) -> void:
-		_discrete("chimney", null if str(v) == "" else (str(v) == "yes")), "A brick chimney through the roof")
+		_discrete("chimney", null if str(v) == "" else (str(v) == "yes")), "A chimney through the roof")
+	_option("chimney_material", "Chimney of", CHIMNEY_MATERIALS, func(v: Variant) -> void:
+		_discrete("chimney_material", null if str(v) == "" else str(v)), "What the chimney is built of")
+	_chimney_spin("chimney_x", "Chimney across", 0, "Where the chimney stands, left to right on the plan. Empty: near the ridge, where the house's own number puts it.")
+	_chimney_spin("chimney_z", "Chimney front-back", 1, "Where the chimney stands, front to back on the plan")
+	_add("chimney_w", FormRow.spin("Chimney width", 0.0, 3.0, 0.05, "m", func(v: float) -> void:
+		if not _syncing:
+			_discrete("chimney_w_m", null if v < 0.3 else v), "0 = the plain 0.8 m chimney", "chimney_w"))
 	var trim_items: Array = [["", "Auto"]]
 	for i in HouseLook.TRIM_NAMES.size():
 		trim_items.append([i, HouseLook.TRIM_NAMES[i]])
@@ -273,6 +281,21 @@ func _add(id: String, r: FormRow) -> FormRow:
 func _add_extra(id: String, c: Control) -> void:
 	_rows[id] = c
 	_box.add_child(c)
+
+
+var _chim_at: Array = []            ## the chimney's own place [x, z], empty = the hashed one
+
+
+## One coordinate of the chimney's place (plan metres). Both at 0 = no place of its own.
+func _chimney_spin(id: String, label: String, axis: int, tip: String) -> void:
+	_add(id, FormRow.spin(label, -60.0, 60.0, 0.1, "m", func(v: float) -> void:
+		if _syncing:
+			return
+		var at: Array = _chim_at.duplicate() if not _chim_at.is_empty() else [0.0, 0.0]
+		at[axis] = v
+		_chim_at = at
+		var none := is_zero_approx(float(at[0])) and is_zero_approx(float(at[1]))
+		_discrete("chimney_at", null if none else at), tip, id))
 
 
 func _option(id: String, label: String, items: Array, cb: Callable, tip: String = "") -> FormRow:
@@ -462,6 +485,12 @@ func sync_from(spec: Dictionary, record: Dictionary) -> void:
 	if flip != null:
 		flip.set_enabled(str(roof.get("shape", "")) == "skillion")
 	_put("chimney", "" if not spec.has("chimney") else ("yes" if bool(spec["chimney"]) else "no"))
+	_put("chimney_material", str(spec.get("chimney_material", "")))
+	var cat: Variant = spec.get("chimney_at")
+	_chim_at = [float(cat[0]), float(cat[1])] if cat is Array and (cat as Array).size() >= 2 else []
+	_put("chimney_x", float(_chim_at[0]) if not _chim_at.is_empty() else 0.0)
+	_put("chimney_z", float(_chim_at[1]) if not _chim_at.is_empty() else 0.0)
+	_put("chimney_w", float(spec.get("chimney_w_m", 0.0)))
 	_put("trim", int(spec["trim"]) if spec.has("trim") else "")
 	_pick("wall_color", colors["wall"])
 	var wm := int(spec.get("wall_mode", BuildingBuilder.WALL_MODE_AUTO))

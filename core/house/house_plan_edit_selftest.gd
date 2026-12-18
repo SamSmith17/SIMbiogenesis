@@ -7,7 +7,7 @@ extends SceneTree
 ## Run:
 ##   Godot --headless --path . --script core/house/house_plan_edit_selftest.gd
 
-const EXPECTED_CHECKS := 163
+const EXPECTED_CHECKS := 167
 
 var _pass := 0
 var _fail := 0
@@ -287,6 +287,18 @@ func _test_openings() -> void:
 	_ok(HousePlanEdit.door_marks("double") == ["leaf", "arc", "leaf", "arc"], "a double door draws two of each")
 	_ok(HousePlanEdit.door_marks("sliding") == ["track"], "a sliding door draws a track and no swing")
 	_ok(HousePlanEdit.door_marks("pocket") == ["track"] and HousePlanEdit.door_marks("garage") == ["track"], "pocket and garage doors draw a track")
+	# optional look keys: set, kept beside other edits, and taken away by an empty value
+	var before_keys: int = (plan["openings"][oid2] as Dictionary).size()
+	_ok(HousePlanEdit.set_opening(plan, oid2, {"grid": "colonial", "bay_m": 0.3})
+		and str(plan["openings"][oid2]["grid"]) == "colonial" and is_equal_approx(float(plan["openings"][oid2]["bay_m"]), 0.3),
+		"a window takes a grid and a bay depth")
+	HousePlanEdit.set_opening(plan, oid2, {"h": 1.1})
+	_ok(str(plan["openings"][oid2].get("grid", "")) == "colonial", "another edit keeps them")
+	HousePlanEdit.set_opening(plan, oid2, {"grid": "", "bay_m": 0.0})
+	_ok((plan["openings"][oid2] as Dictionary).size() == before_keys, "the plain look takes the keys away again")
+	HousePlanEdit.set_opening(plan, oid, {"garage_look": "carriage", "garage_style": "sectional"})
+	_ok(str(plan["openings"][oid].get("garage_look", "")) == "carriage" and str(plan["openings"][oid].get("garage_style", "")) == "sectional",
+		"a door takes a garage look and the way it opens")
 
 
 func _test_pick_delete() -> void:

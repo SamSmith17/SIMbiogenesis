@@ -72,11 +72,13 @@ static func storey_elements(doc: Dictionary, si: int, loop: PackedVector2Array) 
 			continue
 		var dir := (loop[(edge + 1) % n] - loop[edge]).normalized()
 		var typ := "window" if str(o["type"]) == "window" else "door"
-		out.append(BuildingFeatures.resolve_element({
+		var el: Dictionary = BuildingFeatures.resolve_element({
 			"type": typ, "id": "hx_%d_%s" % [si, oid], "edge": edge,
 			"u_m": (c - loop[edge]).dot(dir), "w_m": float(o["w"]), "h_m": float(o["h"]),
 			"v_m": float(o["sill"]) if typ == "window" else 0.0,
-			"style": HouseSync._style_for(typ, str(o["style"])), "from_plan": true}))
+			"style": HouseSync._style_for(typ, str(o["style"])), "from_plan": true})
+		HouseSync.copy_look(o, el)
+		out.append(el)
 	return out
 
 

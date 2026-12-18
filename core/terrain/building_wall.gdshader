@@ -9,6 +9,7 @@ shader_type spatial;
 //   5 BRICK      running-bond brick, mortar joints, per-brick colour
 //   6 BATTEN     board-and-batten: wide vertical boards with raised battens
 //   7 SHINGLE    cedar shake courses, ragged butt edges
+//   8 STONE      rubble stone: courses of uneven stones, mortar joints
 // Mesh contract (BuildingBuilder):
 //   UV.x = metres along the facade, UV.y = metres above the building base
 //   (negative = foundation skirt);
@@ -257,6 +258,31 @@ vec3 wall_material(int mode, float u, float v, float seed, vec3 tint, float wear
 		shade = mix(shade, 1.0, clamp(aay * 2.0, 0.0, 1.0));
 		rough = 0.95;
 		wood = 1.0;
+	} else if (mode == 8) {
+		// STONE: 0.2 m courses of stones of uneven length, 2 cm mortar joints.
+		float ch = 0.2;
+		float row = floor(v / ch);
+		float fyv = fract(v / ch);
+		float w = 0.24 + 0.22 * hash1(row * 3.7 + seed * 5.0);
+		float su = u / w + hash1(row * 9.1) * 3.0;
+		float si = floor(su);
+		float fx = fract(su);
+		float aax = fwidth(su) * 1.2 + 1e-4;
+		float aay = fwidth(v / ch) * 1.2 + 1e-4;
+		float jx = 0.01 / w;
+		float jy = 0.05;
+		float mortar = max(1.0 - smoothstep(jx, jx + aax, min(fx, 1.0 - fx)),
+			1.0 - smoothstep(jy, jy + aay, min(fyv, 1.0 - fyv)));
+		float far_s = clamp(max(aax, aay) * 1.5, 0.0, 1.0);
+		mortar *= 1.0 - far_s;
+		float sh = hash2(vec2(si, row) + seed * 11.0);
+		vec3 stone = mix(vec3(0.36, 0.33, 0.30), vec3(0.58, 0.52, 0.44), sh);
+		stone = mix(stone, vec3(0.44, 0.34, 0.26), step(0.78, hash2(vec2(row, si) + seed * 3.0)) * 0.7);
+		stone = mix(stone, tint, 0.3);
+		stone *= 0.88 + 0.24 * vnoise(vec2(u, v) * 14.0) * (1.0 - far_s);
+		rgb = mix(stone, vec3(0.50, 0.48, 0.45), mortar * 0.8);
+		shade = 1.0;
+		rough = 0.96;
 	} else {
 		// LAP (mode 0): the original lap-board path.
 		float band = v / board_height_m;

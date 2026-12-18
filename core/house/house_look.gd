@@ -15,7 +15,8 @@ extends RefCounted
 const LOOK_KEYS := [
 	"street_style",
 	"roof_shape", "roof_pitch_deg", "roof_color", "roof_material", "ridge_axis",
-	"skillion_flip", "chimney", "trim", "overhang_m",
+	"skillion_flip", "chimney", "chimney_material", "chimney_at", "chimney_w_m", "chimney_d_m",
+	"chimney_h_m", "trim", "overhang_m",
 	"wall_color", "wall_mode", "upper_wall_mode", "shutters",
 	"light_windows", "corner_trim", "foundation", "foundation_color",
 	"basement",
@@ -32,7 +33,8 @@ const KIND_NEW := "new"
 const COMMON_ROWS := [
 	"street_style",
 	"roof_shape", "roof_pitch", "roof_eave", "roof_color", "roof_material",
-	"ridge_across", "skillion_flip", "chimney", "trim",
+	"ridge_across", "skillion_flip", "chimney", "chimney_material", "chimney_x", "chimney_z",
+	"chimney_w", "trim",
 	"wall_color", "wall_mode", "upper_wall_mode", "shutters",
 	"facade_tex", "tile_w", "tile_h", "light_windows", "corner_trim",
 	"foundation", "basement_depth", "basement_entry", "basement_edge",

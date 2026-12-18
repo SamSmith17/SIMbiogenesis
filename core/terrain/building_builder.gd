@@ -60,7 +60,7 @@ const GABLED_YES_MIN_ASPECT := 1.2
 ## floor(UV2.x) of the wall surface. LAP (0) is the original lap-board path and
 ## must stay visually identical: meshes with no UV2 read (0,0) and land there.
 enum WallMode { LAP = 0, TRAILER = 1, CORRUGATED = 2, PLYWOOD = 3, STUCCO = 4,
-	BRICK = 5, BATTEN = 6, SHINGLE = 7 }
+	BRICK = 5, BATTEN = 6, SHINGLE = 7, STONE = 8 }
 ## style["wall_mode"] value meaning "derive from tags/heuristics".
 const WALL_MODE_AUTO := -1
 ## Footprints under this area read as trailer-town stock (mobile homes, plywood
@@ -407,7 +407,7 @@ static func resolve_building_params(d: Dictionary, style: Dictionary,
 		if pm >= 0:
 			wall_mode = pm
 	if style.has("wall_mode") and int(style["wall_mode"]) >= 0:
-		wall_mode = clampi(int(style["wall_mode"]), WallMode.LAP, WallMode.SHINGLE)
+		wall_mode = clampi(int(style["wall_mode"]), WallMode.LAP, WallMode.STONE)
 	var upper := -1
 	var shutters := -1
 	var trim := 0
@@ -421,7 +421,7 @@ static func resolve_building_params(d: Dictionary, style: Dictionary,
 	if wall_mode in [WallMode.TRAILER, WallMode.CORRUGATED, WallMode.STUCCO]:
 		upper = -1
 	if style.has("upper_wall_mode"):
-		upper = clampi(int(style["upper_wall_mode"]), -1, WallMode.SHINGLE)
+		upper = clampi(int(style["upper_wall_mode"]), -1, WallMode.STONE)
 	if style.has("shutters"):
 		shutters = clampi(int(style["shutters"]), -1, 7)
 	if style.has("trim"):
@@ -464,6 +464,7 @@ static func resolve_building_params(d: Dictionary, style: Dictionary,
 		"trim": trim,
 		"roof_material": roof_mat,
 		"chimney": chimney,
+		"chimney_opts": chimney_opts(style),
 		"wall_seed": float(stable_tag.hash() % 1024) / 1024.0,
 		"foundation": str(style.get("foundation", "slab")),
 		"skirt_m": float(style.get("skirt_m", 0.0)),
@@ -475,6 +476,27 @@ static func resolve_building_params(d: Dictionary, style: Dictionary,
 		"light_windows": bool(style.get("light_windows", false)),
 		"preview_night": bool(style.get("_preview_night", false)),
 	}
+
+
+## A chimney's own options, {} when the style sets none (the hashed brick chimney near
+## the ridge): `chimney_material` brick | stone, `chimney_at` [x, z] in the footprint's
+## frame, `chimney_w_m` / `chimney_d_m` (along / across the ridge), `chimney_h_m` (how far
+## it stands over the roof at its highest corner).
+const CHIMNEY_MATERIALS := ["brick", "stone"]
+const CHIMNEY_KEYS := ["chimney_material", "chimney_at", "chimney_w_m", "chimney_d_m", "chimney_h_m"]
+
+
+static func chimney_opts(style: Dictionary) -> Dictionary:
+	var out := {}
+	if str(style.get("chimney_material", "")) in CHIMNEY_MATERIALS and str(style["chimney_material"]) != "brick":
+		out["material"] = str(style["chimney_material"])
+	var at: Variant = style.get("chimney_at")
+	if at is Array and (at as Array).size() >= 2:
+		out["at"] = Vector2(float(at[0]), float(at[1]))
+	for k: String in ["chimney_w_m", "chimney_d_m", "chimney_h_m"]:
+		if style.has(k) and float(style[k]) > 0.0:
+			out[k.trim_prefix("chimney_")] = clampf(float(style[k]), 0.3, 4.0)
+	return out
 
 
 ## True when OSM gives a height or a storey count.
@@ -587,6 +609,15 @@ static func style_color(v: Variant, fallback: Color) -> Color:
 		var a := float(arr[3]) if arr.size() > 3 else 1.0
 		return Color(float(arr[0]), float(arr[1]), float(arr[2]), a)
 	if v is String:
+		# a Color that went through JSON is the text "(r, g, b, a)", which Color.from_string
+		# does not read: a saved house lost its colours on the next load
+		var s := (v as String).strip_edges()
+		if s.begins_with("(") and s.ends_with(")"):
+			var parts := s.substr(1, s.length() - 2).split(",")
+			if parts.size() >= 3 and parts[0].strip_edges().is_valid_float() and parts[1].strip_edges().is_valid_float() \
+					and parts[2].strip_edges().is_valid_float():
+				var al := parts[3].strip_edges().to_float() if parts.size() > 3 and parts[3].strip_edges().is_valid_float() else 1.0
+				return Color(parts[0].strip_edges().to_float(), parts[1].strip_edges().to_float(), parts[2].strip_edges().to_float(), al)
 		return Color.from_string(v, fallback)
 	return fallback
 
@@ -1429,6 +1460,14 @@ static func _append_facade_element(st: SurfaceTool, poly: PackedVector2Array,
 		_facade_quad(st, p_i, dir, out, u - w * 0.5, u + w * 0.5,
 			base_y + v, base_y + v + h, FACADE_PROUD_M, col, nrm)
 	var fw := FACADE_FRAME_W_M
+	var look := str(elem.get("style", ""))
+	var grid := str(elem.get("grid", ""))
+	var bay := clampf(float(elem.get("bay_m", 0.0)), 0.0, 1.2) if kind == "window" else 0.0
+	if bay > 0.02:
+		# a box bay: the casing stands out from the wall on cheeks, a seat board and a head
+		_facade_bay(st, p_i, dir, out, u, w, base_y + v, h, bay, frame_col)
+		_window_bars(st, p_i, dir, out, u, w, base_y + v, h, look, grid, bay + 0.012, frame_col, nrm, true)
+		return true
 	_facade_quad(st, p_i, dir, out, u - w * 0.5 - fw, u + w * 0.5 + fw,
 		base_y + v + h, base_y + v + h + fw, FACADE_FRAME_PROUD_M, frame_col, nrm)
 	if kind != "door":
@@ -1438,7 +1477,11 @@ static func _append_facade_element(st: SurfaceTool, poly: PackedVector2Array,
 		base_y + v, base_y + v + h, FACADE_FRAME_PROUD_M, frame_col, nrm)
 	_facade_quad(st, p_i, dir, out, u + w * 0.5, u + w * 0.5 + fw,
 		base_y + v, base_y + v + h, FACADE_FRAME_PROUD_M, frame_col, nrm)
-	var look := str(elem.get("style", ""))
+	if kind == "window" and (look == "triple" or grid != ""):
+		_window_bars(st, p_i, dir, out, u, w, base_y + v, h, look, grid, 0.05, frame_col, nrm, false)
+		return true
+	if kind == "door" and bool(elem.get("casing", false)):
+		return true                     # the casing alone: the door itself is drawn elsewhere
 	if kind == "door" and look in ["double", "sliding", "garage"]:
 		_facade_quad(st, p_i, dir, out, u - 0.03, u + 0.03,
 			base_y + v, base_y + v + h, 0.05, frame_col, nrm)
@@ -1450,6 +1493,121 @@ static func _append_facade_element(st: SurfaceTool, poly: PackedVector2Array,
 			_facade_quad(st, p_i, dir, out, u - w * 0.5 + 0.02, u + w * 0.5 - 0.02,
 				mid - 0.02, mid + 0.02, 0.05, frame_col, nrm)
 	return true
+
+
+## How a window style is cut into sashes: Vector2i(across, up).
+static func window_sashes(look: String) -> Vector2i:
+	match look:
+		"triple":
+			return Vector2i(3, 1)
+		"double_hung":
+			return Vector2i(2, 2)
+		"pair", "casement", "slider":
+			return Vector2i(2, 1)
+	return Vector2i(1, 1)
+
+
+## The lights a divided sash is cut into: Vector2i(across, up). "colonial" divides the
+## whole sash into panes about 0.28 x 0.36 m; "cross" into four; "craftsman" divides only
+## its top third, by upright bars (`up` is 1 and the caller draws the one rail under them).
+const WINDOW_GRIDS := ["", "colonial", "cross", "craftsman"]
+const PANE_W_M := 0.28
+const PANE_H_M := 0.36
+
+
+static func window_lights(grid: String, sash_w: float, sash_h: float) -> Vector2i:
+	if grid == "colonial":
+		return Vector2i(clampi(int(round(sash_w / PANE_W_M)), 2, 8), clampi(int(round(sash_h / PANE_H_M)), 2, 8))
+	if grid == "cross":
+		return Vector2i(2, 2)
+	if grid == "craftsman":
+		return Vector2i(clampi(int(round(sash_w / PANE_W_M)), 2, 8), 1)
+	return Vector2i(1, 1)
+
+
+## The bars of a window in front of its glass: the mullions and rails between its
+## sashes, then the glazing bars of a divided light. `proud` is how far out of the wall.
+static func _window_bars(st: SurfaceTool, p_i: Vector2, dir: Vector2, out: Vector2, u: float, w: float,
+		y0: float, h: float, look: String, grid: String, proud: float, col: Color, nrm: Vector3,
+		bay: bool) -> void:
+	var sash := window_sashes(look)
+	var sw := w / float(sash.x)
+	var sh := h / float(sash.y)
+	var mull := 0.03 if sash.x == 3 or bay else 0.02
+	for i in range(1, sash.x):
+		var mu := u - w * 0.5 + sw * float(i)
+		_facade_quad(st, p_i, dir, out, mu - mull, mu + mull, y0, y0 + h, proud, col, nrm)
+	for j in range(1, sash.y):
+		var my := y0 + sh * float(j)
+		_facade_quad(st, p_i, dir, out, u - w * 0.5 + 0.02, u + w * 0.5 - 0.02, my - 0.02, my + 0.02, proud, col, nrm)
+	if grid == "":
+		return
+	var lights := window_lights(grid, sw, sh)
+	var bar := 0.011
+	for i in sash.x:
+		var u0 := u - w * 0.5 + sw * float(i)
+		for j in sash.y:
+			var b0 := y0 + sh * float(j)
+			var top0 := b0
+			if grid == "craftsman":
+				top0 = b0 + sh * 0.66
+				_facade_quad(st, p_i, dir, out, u0, u0 + sw, top0 - bar, top0 + bar, proud - 0.004, col, nrm)
+			for k in range(1, lights.x):
+				var bu := u0 + sw * float(k) / float(lights.x)
+				_facade_quad(st, p_i, dir, out, bu - bar, bu + bar, top0, b0 + sh, proud - 0.004, col, nrm)
+			for k in range(1, lights.y):
+				var by := b0 + sh * float(k) / float(lights.y)
+				_facade_quad(st, p_i, dir, out, u0, u0 + sw, by - bar, by + bar, proud - 0.004, col, nrm)
+
+
+## A box bay round a window: cheeks, a seat board, a head and the casing at its front.
+static func _facade_bay(st: SurfaceTool, p_i: Vector2, dir: Vector2, out: Vector2, u: float, w: float,
+		y0: float, h: float, depth: float, col: Color) -> void:
+	var fw := FACADE_FRAME_W_M + 0.03
+	var nrm := Vector3(out.x, 0.0, out.y)
+	var d3 := Vector3(dir.x, 0.0, dir.y)
+	var ua := u - w * 0.5 - fw
+	var ub := u + w * 0.5 + fw
+	var ya := y0 - fw
+	var yb := y0 + h + fw
+	# the casing, at the bay's front
+	_facade_quad(st, p_i, dir, out, ua, ub, y0 + h, yb, depth, col, nrm)
+	_facade_quad(st, p_i, dir, out, ua, ub, ya, y0, depth, col, nrm)
+	_facade_quad(st, p_i, dir, out, ua, u - w * 0.5, y0, y0 + h, depth, col, nrm)
+	_facade_quad(st, p_i, dir, out, u + w * 0.5, ub, y0, y0 + h, depth, col, nrm)
+	var at := func(uu: float, yy: float, dd: float) -> Vector3:
+		var q := p_i + dir * uu + out * dd
+		return Vector3(q.x, yy, q.y)
+	var shade := col.darkened(0.08)
+	# cheeks (outward along the wall), the seat (down) and the head (up, a little shed)
+	_facade_face(st, at.call(ua, ya, 0.0), at.call(ua, yb, 0.0), at.call(ua, yb, depth), at.call(ua, ya, depth), -d3, shade)
+	_facade_face(st, at.call(ub, ya, depth), at.call(ub, yb, depth), at.call(ub, yb, 0.0), at.call(ub, ya, 0.0), d3, shade)
+	_facade_face(st, at.call(ua, ya, 0.0), at.call(ua, ya, depth), at.call(ub, ya, depth), at.call(ub, ya, 0.0), Vector3.DOWN, col.darkened(0.2))
+	var lift := minf(depth * 0.35, 0.12)
+	_facade_face(st, at.call(ua - 0.03, yb + lift, 0.0), at.call(ub + 0.03, yb + lift, 0.0), at.call(ub + 0.03, yb, depth + 0.04),
+		at.call(ua - 0.03, yb, depth + 0.04), (Vector3.UP * depth + nrm * lift).normalized(), col.darkened(0.04))
+	# the inside faces of the cheeks, seat and head, seen through the glass
+	_facade_face(st, at.call(u - w * 0.5, y0, depth), at.call(u - w * 0.5, y0 + h, depth), at.call(u - w * 0.5, y0 + h, 0.0),
+		at.call(u - w * 0.5, y0, 0.0), d3, shade)
+	_facade_face(st, at.call(u + w * 0.5, y0, 0.0), at.call(u + w * 0.5, y0 + h, 0.0), at.call(u + w * 0.5, y0 + h, depth),
+		at.call(u + w * 0.5, y0, depth), -d3, shade)
+	_facade_face(st, at.call(u - w * 0.5, y0, 0.0), at.call(u + w * 0.5, y0, 0.0), at.call(u + w * 0.5, y0, depth),
+		at.call(u - w * 0.5, y0, depth), Vector3.UP, col)
+	_facade_face(st, at.call(u - w * 0.5, y0 + h, depth), at.call(u + w * 0.5, y0 + h, depth), at.call(u + w * 0.5, y0 + h, 0.0),
+		at.call(u - w * 0.5, y0 + h, 0.0), Vector3.DOWN, shade)
+
+
+## One four-cornered face on the facade surface, wound to its normal `nrm`.
+static func _facade_face(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3,
+		nrm: Vector3, col: Color) -> void:
+	var tris := [a, b, c, a, c, d]
+	if (b - a).cross(c - a).dot(nrm) < 0.0:
+		tris = [a, c, b, a, d, c]
+	for v: Vector3 in tris:
+		st.set_normal(nrm)
+		st.set_color(col)
+		st.set_uv(Vector2.ZERO)
+		st.add_vertex(v)
 
 
 ## The proud windows of a roof's dormers.
@@ -1638,7 +1796,7 @@ static func _append_footprint(st_walls: SurfaceTool, st_roof: SurfaceTool,
 		if frame.has("ext") or bool(frame.get("fascia", false)):
 			_emit_fascia(pitched_roof, roof_poly, frame)
 		if bool(look.get("chimney", false)):
-			_emit_chimney(wall_faces, frame, base_y, wall_seed)
+			_emit_chimney(wall_faces, frame, base_y, wall_seed, look.get("chimney_opts", {}))
 		if _count_valid_tris(pitched_roof) == 0:
 			used_flat = true
 			_bump("flat_fallback")
@@ -1670,6 +1828,8 @@ static func _append_footprint(st_walls: SurfaceTool, st_roof: SurfaceTool,
 	# for building_wall.gdshader — see WallMode.
 	var wall_uv2 := Vector2(float(int(look.get("wall_code", wall_mode))) + 0.5, wall_seed)
 	var chim_uv2 := Vector2(float(WallMode.BRICK) + 0.5, wall_seed)
+	var stone_col := Color(0.50, 0.45, 0.40, wall_col.a)
+	var stone_uv2 := Vector2(float(WallMode.STONE) + 0.5, wall_seed)
 	# CUSTOM0 for the wall shader's windows: (facade length m, eave height above
 	# base m, window grammar + 0.5, lit fraction). Floors carry length 0.
 	var eave_h := (float(frame["eave_y"]) - base_y) if not used_flat else (top_y - base_y)
@@ -1687,11 +1847,12 @@ static func _append_footprint(st_walls: SurfaceTool, st_roof: SurfaceTool,
 		var flen := float(f[6]) if (f as Array).size() > 6 else 0.0
 		var cust := Color(flen, eave_h, float(g_use) + 0.5, lit)
 		var chim := (f as Array).size() > 7
+		var stone := chim and str(f[7]) == "chim_stone"
 		for k in 3:
 			st_walls.set_normal(nrm)
-			st_walls.set_color(chim_col if chim else wall_col)
+			st_walls.set_color((stone_col if stone else chim_col) if chim else wall_col)
 			st_walls.set_uv(f[3 + k])
-			st_walls.set_uv2(chim_uv2 if chim else wall_uv2)
+			st_walls.set_uv2((stone_uv2 if stone else chim_uv2) if chim else wall_uv2)
 			st_walls.set_custom(0, cust)
 			st_walls.add_vertex(f[k])
 		emitted = true
@@ -1774,7 +1935,8 @@ static func _emit_fascia(roof_faces: Array, poly: PackedVector2Array, frame: Dic
 ## A brick chimney through one slope near the ridge: a 0.65 m box from below
 ## the roof to 0.7 m over the ridge, with a cap. Faces carry slot 7 so the
 ## wall pass draws them as brick with no windows or trim.
-static func _emit_chimney(faces: Array, frame_in: Dictionary, base_y: float, seed: float) -> void:
+static func _emit_chimney(faces: Array, frame_in: Dictionary, base_y: float, seed: float,
+		opts: Dictionary = {}) -> void:
 	# A roof of pieces puts it on its biggest ridged piece.
 	var frame := frame_in
 	if frame_in.has("model"):
@@ -1791,14 +1953,46 @@ static func _emit_chimney(faces: Array, frame_in: Dictionary, base_y: float, see
 	var axis: Vector2 = frame["axis"]
 	var perp: Vector2 = frame["perp"]
 	var c: Vector2 = (frame["center"] as Vector2) + axis * along + perp * across
+	if opts.has("at"):
+		c = opts["at"]
 	var hw := 0.4
+	# its own size: w along the ridge, d across it
+	var ha := float(opts.get("w_m", hw * 2.0)) * 0.5
+	var hd := float(opts.get("d_m", opts.get("w_m", hw * 2.0))) * 0.5
 	var corners := [c + (axis + perp) * hw, c + (axis - perp) * hw,
 		c + (-axis - perp) * hw, c + (-axis + perp) * hw]
+	if opts.has("w_m") or opts.has("d_m"):
+		corners = [c + axis * ha + perp * hd, c + axis * ha - perp * hd,
+			c - axis * ha - perp * hd, c - axis * ha + perp * hd]
 	var low := INF
+	var high := -INF
 	for q in corners:
-		low = minf(low, _roof_height_at(q, frame_in))
+		var ry := _roof_height_at(q, frame_in)
+		low = minf(low, ry)
+		high = maxf(high, ry)
 	var y0 := low - 0.15
 	var y1 := float(frame["top_y"]) + 1.0
+	if opts.has("h_m"):
+		y1 = high + float(opts["h_m"])
+	elif opts.has("at"):
+		y1 = maxf(high + 0.9, float(frame["top_y"]) + 0.6)
+	var tag := "chim_stone" if str(opts.get("material", "")) == "stone" else "chim"
+	_chimney_box(faces, c, corners, y0, y1, base_y, tag, not opts.is_empty())
+	if not opts.is_empty():
+		# a cap course standing a little proud of the stack, and a flue over it
+		var e := 0.06
+		var cap := [c + axis * (ha + e) + perp * (hd + e), c + axis * (ha + e) - perp * (hd + e),
+			c - axis * (ha + e) - perp * (hd + e), c - axis * (ha + e) + perp * (hd + e)]
+		_chimney_box(faces, c, cap, y1, y1 + 0.1, base_y, tag, true)
+		var fa := minf(ha, hd) * 0.45
+		var flue := [c + (axis + perp) * fa, c + (axis - perp) * fa, c + (-axis - perp) * fa, c + (-axis + perp) * fa]
+		_chimney_box(faces, c, flue, y1 + 0.1, y1 + 0.28, base_y, "chim")
+
+
+## One closed box of a chimney into the wall faces: four sides wound outward and a top.
+static func _chimney_box(faces: Array, c: Vector2, corners: Array, y0: float, y1: float,
+		base_y: float, tag: String, wrap: bool = false) -> void:
+	var run := 0.0
 	for i in 4:
 		var q0: Vector2 = corners[i]
 		var q1: Vector2 = corners[(i + 1) % 4]
@@ -1810,27 +2004,35 @@ static func _emit_chimney(faces: Array, frame_in: Dictionary, base_y: float, see
 		var t1 := Vector3(q1.x, y1, q1.y)
 		var mid := (q0 + q1) * 0.5 - c
 		var nrm := (t0 - b0).cross(b1 - b0)
+		var wd := q0.distance_to(q1)
 		var uv_b0 := Vector2(0.0, y0 - base_y)
-		var uv_b1 := Vector2(hw * 2.0, y0 - base_y)
+		var uv_b1 := Vector2(0.8, y0 - base_y)
 		var uv_t0 := Vector2(0.0, y1 - base_y)
-		var uv_t1 := Vector2(hw * 2.0, y1 - base_y)
+		var uv_t1 := Vector2(0.8, y1 - base_y)
+		if wrap:
+			# the courses run on round the corners
+			uv_b0.x = run
+			uv_t0.x = run
+			uv_b1.x = run + wd
+			uv_t1.x = run + wd
+			run += wd
 		if Vector2(nrm.x, nrm.z).dot(mid) >= 0.0:
-			faces.append([b0, t0, t1, uv_b0, uv_t0, uv_t1, 0.0, "chim"])
-			faces.append([b0, t1, b1, uv_b0, uv_t1, uv_b1, 0.0, "chim"])
+			faces.append([b0, t0, t1, uv_b0, uv_t0, uv_t1, 0.0, tag])
+			faces.append([b0, t1, b1, uv_b0, uv_t1, uv_b1, 0.0, tag])
 		else:
-			faces.append([b1, t1, t0, uv_b1, uv_t1, uv_t0, 0.0, "chim"])
-			faces.append([b1, t0, b0, uv_b1, uv_t0, uv_b0, 0.0, "chim"])
+			faces.append([b1, t1, t0, uv_b1, uv_t1, uv_t0, 0.0, tag])
+			faces.append([b1, t0, b0, uv_b1, uv_t0, uv_b0, 0.0, tag])
 	var top: Array = []
 	for q in corners:
 		top.append(Vector3((q as Vector2).x, y1, (q as Vector2).y))
 	var tn: Vector3 = ((top[1] as Vector3) - (top[0] as Vector3)).cross((top[2] as Vector3) - (top[0] as Vector3))
 	var uvt := Vector2(0.0, y1 - base_y)
 	if tn.y >= 0.0:
-		faces.append([top[0], top[1], top[2], uvt, uvt, uvt, 0.0, "chim"])
-		faces.append([top[0], top[2], top[3], uvt, uvt, uvt, 0.0, "chim"])
+		faces.append([top[0], top[1], top[2], uvt, uvt, uvt, 0.0, tag])
+		faces.append([top[0], top[2], top[3], uvt, uvt, uvt, 0.0, tag])
 	else:
-		faces.append([top[0], top[2], top[1], uvt, uvt, uvt, 0.0, "chim"])
-		faces.append([top[0], top[3], top[2], uvt, uvt, uvt, 0.0, "chim"])
+		faces.append([top[0], top[2], top[1], uvt, uvt, uvt, 0.0, tag])
+		faces.append([top[0], top[3], top[2], uvt, uvt, uvt, 0.0, tag])
 
 
 ## One warm point a lit house (more on a big footprint), a hand's width out

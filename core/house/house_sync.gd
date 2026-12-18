@@ -89,7 +89,7 @@ static func apply_plan(spec: Dictionary, doc: Dictionary) -> Dictionary:
 			out["roof_pieces"] = kept
 			out["height_m"] = top + RoofPieces.max_rise(kept)
 	# A porch's roof is derived from the plan's porch objects (never kept in the doc).
-	var porch := HouseOutdoor.porch_pieces(doc, top)
+	var porch := HouseOutdoor.porch_pieces(doc, top, float(roof.get("angle_deg", 28.0)))
 	if HouseGarage.has_any(doc):
 		porch.append_array(HouseGarage.pieces(doc, top, float(roof.get("angle_deg", 28.0)), HouseInteriorBuilder.floor_step_m(out)))
 	if not porch.is_empty():
@@ -166,7 +166,7 @@ static func exterior_elements(spec: Dictionary) -> Array:
 			var o: Dictionary = plan["openings"][oid]
 			if not outer.has(str(o["wall"])):
 				continue
-			if str(o.get("style", "")) == "garage" and str(o["type"]) == "door":
+			if str(o.get("style", "")) == "garage" and str(o["type"]) == "door" and str(o.get("garage_look", "")) == "":
 				continue                # its own door (GarageDoors) fills the opening
 			var c := HousePlan.opening_pos(plan, oid)
 			var tol := float(plan["walls"][str(o["wall"])]["t"]) * 0.5 + EDGE_TOL_M
@@ -186,8 +186,25 @@ static func exterior_elements(spec: Dictionary) -> Array:
 				"u_m": (c - fp[edge]).dot(dir), "w_m": float(o["w"]), "h_m": float(o["h"]),
 				"v_m": y + float(o["sill"]) if typ == "window" else 0.0,
 				"style": _style_for(typ, str(o["style"])), "from_plan": true})
+			if typ == "door" and str(o.get("style", "")) == "garage":
+				e["casing"] = true      # a dressed garage door gets its casing; GarageDoors is the door
+			copy_look(o, e)
 			out.append(e)
 	return out
+
+
+## The optional look keys an opening hands its facade element (absent = the plain look):
+## a window's divided lights and box bay.
+const OPENING_LOOK_KEYS := ["grid", "bay_m"]
+
+
+static func copy_look(opening: Dictionary, element: Dictionary) -> void:
+	if str(opening.get("type", "")) != "window":
+		return
+	if str(opening.get("grid", "")) != "":
+		element["grid"] = str(opening["grid"])
+	if float(opening.get("bay_m", 0.0)) > 0.0:
+		element["bay_m"] = float(opening["bay_m"])
 
 
 static func _style_for(typ: String, style: String) -> String:

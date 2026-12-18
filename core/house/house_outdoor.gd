@@ -666,6 +666,13 @@ static func rafters(o: Dictionary) -> Array:
 ## Post positions (plan): under a deck or porch roof and a pergola, along the
 ## edges off the house, none nearer than TOUCH_M to the house wall (those are
 ## carried by it) and one at each stair-free corner.
+## The widest gap between two posts along a free edge: `post_gap_m` on the object, else
+## POST_SPACING_M (a trellis over a garage door spans it with a post at each end).
+static func post_gap(o: Dictionary) -> float:
+	var g := float(o.get("post_gap_m", 0.0))
+	return clampf(g, 0.6, 12.0) if g > 0.0 else POST_SPACING_M
+
+
 static func posts(doc: Dictionary, o: Dictionary) -> Array:
 	var out: Array = []
 	if not bool(o.get("posts", true)) or str(o.get("kind", "")) == "garage":
@@ -677,7 +684,7 @@ static func posts(doc: Dictionary, o: Dictionary) -> Array:
 		if touches_house(doc, o, i):
 			continue
 		var f := edge_frame(o, i)
-		var cnt := maxi(int(ceil(float(f["len"]) / POST_SPACING_M)), 1)
+		var cnt := maxi(int(ceil(float(f["len"]) / post_gap(o) - 1e-6)), 1)
 		for k in range(0, cnt + 1):
 			var q: Vector2 = (f["p0"] as Vector2) + (f["dir"] as Vector2) * (float(f["len"]) * float(k) / float(cnt))
 			if fp.size() >= 3 and HouseGeo.edge_dist(q, fp) < TOUCH_M:
@@ -731,6 +738,10 @@ static func porch_roof_y(doc: Dictionary, o: Dictionary, q: Vector2, wall_top: f
 		var d := (b - a).normalized()
 		var nrm := Vector2(-d.y, d.x)
 		var s := (q - a).dot(nrm)
+		if str(pc.get("shape", "")) != "skillion":
+			# a gable: from its eaves (base_y, half a width off the ridge) up to the ridge
+			var half := float(pc["w"][0])
+			return float(pc["base_y"]) + clampf(half - absf(s), 0.0, half) * tan(deg_to_rad(float(pc["pitch"][0])))
 		return float(pc["base_y"]) + clampf(float(pc["slope"]) * s, 0.0, float(pc["rise"]))
 	return NAN
 
@@ -855,7 +866,21 @@ static func _stair_on_edge(o: Dictionary, i: int) -> bool:
 ## from the porch's outer edge up toward the house, its low eave `h_m` over the
 ## porch floor and its high edge held under the wall top. They are derived: the
 ## doc keeps the porch, never the pieces.
-static func porch_pieces(doc: Dictionary, wall_top: float) -> Array:
+##
+## `roof_shape: "gable"` on the porch makes it a gable instead, its ridge square to the
+## house wall and run up into the house roof (a valley each side), its open end over
+## the porch's outer edge. `h_m` is then the eave height.
+const PORCH_ROOFS := ["", "gable"]
+const PORCH_GABLE_PITCH := 24.0
+## What a porch's or pergola's frame is made of: "" the painted columns, else timber.
+const FRAMES := ["", "wood", "dark", "grey"]
+
+
+static func is_gable_porch(o: Dictionary) -> bool:
+	return str(o.get("kind", "")) == "porch" and str(o.get("roof_shape", "")) == "gable"
+
+
+static func porch_pieces(doc: Dictionary, wall_top: float, house_pitch_deg: float = 28.0) -> Array:
 	var out: Array = []
 	for o: Dictionary in list(doc):
 		if str(o["kind"]) != "porch" or not bool(o.get("roof", true)):
@@ -892,6 +917,21 @@ static func porch_pieces(doc: Dictionary, wall_top: float) -> Array:
 			a = b
 			b = tmp
 		var low := float(o.get("top_m", 0.0)) + float(o.get("h_m", DEFAULT_ROOF_H))
+		if is_gable_porch(o):
+			var half := (hi_t - lo_t) * 0.5
+			var gp := clampf(float(o.get("pitch_deg", PORCH_GABLE_PITCH)), 5.0, 45.0)
+			var apex := low + half * tan(deg_to_rad(gp))
+			var ext := 0.3
+			if apex > wall_top:
+				ext = clampf((apex - wall_top) / maxf(tan(deg_to_rad(house_pitch_deg)), 0.15), 0.4, 8.0)
+			var mid := d * ((lo_t + hi_t) * 0.5)
+			var ga := mid + toward_house * (hi_n + ext)
+			var gb := mid + toward_house * lo_n
+			out.append({"id": "po_" + str(o["id"]), "a": [ga.x, ga.y], "b": [gb.x, gb.y],
+				"w": [half, half], "pitch": [gp, gp], "ends": ["join", "gable"], "clip": [0.35, 0.35],
+				"eave_m": 0.3, "kind": "porch", "auto": true, "storey": 0, "base_y": low,
+				"outdoor_id": str(o["id"])})
+			continue
 		var reach := maxf(depth - 0.3, 0.3)
 		var want := tan(deg_to_rad(clampf(float(o.get("pitch_deg", DEFAULT_PITCH)), 2.0, 30.0)))
 		var cap := maxf((wall_top - 0.25 - low) / reach, 0.03)

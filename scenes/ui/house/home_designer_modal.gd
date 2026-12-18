@@ -2043,7 +2043,7 @@ const OUTSIDE_SUBS := [
 	["out_sub_stair", "Stair", "stair", "Click an edge to put a stair on it"],
 	["out_sub_rail", "Rail", "rail", "Click an edge to rail it or leave it open"]]
 const BOARDS := [["wood", "Wood"], ["grey", "Weathered grey"], ["dark", "Dark stain"], ["paint", "Painted"]]
-const SHADES := [["slats", "Open slats"], ["cloth", "Shade cloth"]]
+const SHADES := [["slats", "Open slats"], ["rafters", "Rafters only (a trellis)"], ["cloth", "Shade cloth"]]
 
 
 func _outside_tool_rows() -> void:
@@ -2147,6 +2147,23 @@ func _insp_outside() -> void:
 		_insp_box.add_child(_num_edit("out_pitch", "Roof pitch", float(o.get("pitch_deg", 10.0)), func(v: float) -> void:
 			_outdoor_edit("", func() -> void: HouseOutdoor.set_keys(_doc, id, {"pitch_deg": clampf(v, 5.0, 45.0)})),
 			"How steeply the porch roof falls"))
+		var rs := FormRow.option("Roof shape", [["", "One slope off the wall"], ["gable", "Gable facing out"]], func(v: Variant) -> void:
+			_outdoor_edit("", func() -> void:
+				if str(v) == "":
+					HouseOutdoor.find(_doc, id).erase("roof_shape")
+				else:
+					HouseOutdoor.set_keys(_doc, id, {"roof_shape": str(v),
+						"pitch_deg": maxf(float(o.get("pitch_deg", 10.0)), HouseOutdoor.PORCH_GABLE_PITCH if not o.has("roof_shape") else 5.0)})),
+			"A gable porch has its own ridge, run back into the house roof", "out_roof_shape")
+		FormRow.select_meta(rs.control as OptionButton, str(o.get("roof_shape", "")))
+		_insp_box.add_child(rs)
+		if HouseOutdoor.is_gable_porch(o):
+			var tr := FormRow.check("Gable", "Open, with its truss showing", func(on: bool) -> void:
+				_outdoor_edit("", func() -> void: HouseOutdoor.set_keys(_doc, id, {"truss": on})),
+				"Off: a boarded gable end and a flat ceiling", "out_truss")
+			(tr.control as CheckBox).set_pressed_no_signal(bool(o.get("truss", true)))
+			_insp_box.add_child(tr)
+		_insp_frame_rows(o, id, true)
 	if kind == "pergola":
 		var sh := FormRow.option("Cover", SHADES, func(v: Variant) -> void:
 			_outdoor_edit("", func() -> void: HouseOutdoor.set_keys(_doc, id, {"shade": str(v)})), "", "out_shade")
@@ -2154,6 +2171,11 @@ func _insp_outside() -> void:
 		_insp_box.add_child(sh)
 		_insp_box.add_child(_len_edit("out_rafter", "Rafter spacing", float(o.get("rafter_m", 0.5)), func(v: float) -> void:
 			_outdoor_edit("", func() -> void: HouseOutdoor.set_keys(_doc, id, {"rafter_m": clampf(v, 0.2, 1.5)}))))
+		var br := FormRow.check("Braces", "Knee braces at the posts", func(on: bool) -> void:
+			_outdoor_edit("", func() -> void: HouseOutdoor.set_keys(_doc, id, {"braces": on})), "", "out_braces")
+		(br.control as CheckBox).set_pressed_no_signal(bool(o.get("braces", false)))
+		_insp_box.add_child(br)
+		_insp_frame_rows(o, id, false)
 	var bd := FormRow.option("Boards", BOARDS, func(v: Variant) -> void:
 		_outdoor_edit("", func() -> void: HouseOutdoor.set_keys(_doc, id, {"board": str(v)})), "", "out_board")
 	FormRow.select_meta(bd.control as OptionButton, str(o.get("board", "wood")))
@@ -2248,6 +2270,10 @@ func _insp_garage(o: Dictionary) -> void:
 		_outdoor_edit("", func() -> void: HouseGarage.set_door(_doc, id, {"style": str(v)})), "How the door moves in the 3D view (the plan draws it with no swing)", "garage_door_style")
 	FormRow.select_meta(ds.control as OptionButton, str(o.get("door_style", "sectional")))
 	_insp_box.add_child(ds)
+	var lk := FormRow.option("Door look", _garage_looks(), func(v: Variant) -> void:
+		_outdoor_edit("", func() -> void: HouseGarage.set_door(_doc, id, {"look": str(v)})), "What the door looks like, however it opens", "garage_door_look")
+	FormRow.select_meta(lk.control as OptionButton, str(o.get("door_look", "")))
+	_insp_box.add_child(lk)
 	var widths: Array = []
 	for w: float in HouseGarage.DOOR_WIDTHS:
 		widths.append([snappedf(w, 0.0001), "%d ft" % roundi(w / HouseGarage.FT)])
@@ -2931,6 +2957,28 @@ func _insp_opening(plan: Dictionary, oid: String) -> void:
 	if typ == "window":
 		_insp_box.add_child(_len_edit("ins_sill", "Sill height", float(o["sill"]), func(v: float) -> void:
 			_edit_then(func() -> void: HousePlanEdit.set_opening(_plan(), oid, {"sill": v}))))
+		var gr := FormRow.option("Panes", WINDOW_GRIDS, func(v: Variant) -> void:
+			_edit_then(func() -> void: HousePlanEdit.set_opening(_plan(), oid, {"grid": str(v)})),
+			"Glazing bars that divide each sash into small panes", "ins_grid")
+		FormRow.select_meta(gr.control as OptionButton, str(o.get("grid", "")))
+		_insp_box.add_child(gr)
+		_insp_box.add_child(_len_edit("ins_bay", "Bay depth", float(o.get("bay_m", 0.0)), func(v: float) -> void:
+			_edit_then(func() -> void: HousePlanEdit.set_opening(_plan(), oid, {"bay_m": clampf(v, 0.0, 1.2)})),
+			"How far the window stands out of the wall as a box bay. 0 = flat in the wall."))
+	if typ == "door" and str(o["style"]) == "garage":
+		var gstyles: Array = []
+		for gs: String in HouseGarage.STYLES:
+			gstyles.append([gs, str(HouseGarage.STYLE_LABELS[gs])])
+		var gm := FormRow.option("Opens by", gstyles, func(v: Variant) -> void:
+			_edit_then(func() -> void: HousePlanEdit.set_opening(_plan(), oid, {"garage_style": str(v)})),
+			"How the garage door moves in the 3D view", "ins_garage_style")
+		FormRow.select_meta(gm.control as OptionButton, str(o.get("garage_style", "sectional")))
+		_insp_box.add_child(gm)
+		var gl := FormRow.option("Door look", _garage_looks(), func(v: Variant) -> void:
+			_edit_then(func() -> void: HousePlanEdit.set_opening(_plan(), oid, {"garage_look": str(v)})),
+			"What the garage door looks like, however it opens", "ins_garage_look")
+		FormRow.select_meta(gl.control as OptionButton, str(o.get("garage_look", "")))
+		_insp_box.add_child(gl)
 	if typ == "door":
 		var sw := FormRow.option("Hinge", [["l", "Near end"], ["r", "Far end"]], func(v: Variant) -> void:
 			_edit_then(func() -> void: HousePlanEdit.set_opening(_plan(), oid, {"swing": str(v)})), "", "ins_swing")
@@ -2940,6 +2988,39 @@ func _insp_opening(plan: Dictionary, oid: String) -> void:
 			_edit_then(func() -> void: HousePlanEdit.set_opening(_plan(), oid, {"flip": on})), "", "ins_flip")
 		(fl.control as CheckBox).set_pressed_no_signal(bool(o["flip"]))
 		_insp_box.add_child(fl)
+
+
+const WINDOW_GRIDS := [["", "Plain glass"], ["colonial", "Small panes all over"], ["cross", "Four panes a sash"], ["craftsman", "Small panes across the top"]]
+const FRAMES := [["", "Painted columns"], ["wood", "Timber"], ["dark", "Dark-stained timber"], ["grey", "Weathered timber"]]
+
+
+static func _garage_looks() -> Array:
+	var out: Array = []
+	for lk: String in HouseGarage.LOOKS:
+		out.append([lk, str(HouseGarage.LOOK_LABELS[lk])])
+	return out
+
+
+## The frame rows a roofed porch and a pergola share: what it is made of and how heavy.
+func _insp_frame_rows(o: Dictionary, id: String, with_header: bool) -> void:
+	var fm := FormRow.option("Frame", FRAMES, func(v: Variant) -> void:
+		_outdoor_edit("", func() -> void:
+			if str(v) == "":
+				HouseOutdoor.find(_doc, id).erase("frame")
+			else:
+				HouseOutdoor.set_keys(_doc, id, {"frame": str(v)})), "What the posts and beams are made of", "out_frame")
+	FormRow.select_meta(fm.control as OptionButton, str(o.get("frame", "")))
+	_insp_box.add_child(fm)
+	_insp_box.add_child(_len_edit("out_post", "Post size", HouseOutdoorBuilder.post_w(o), func(v: float) -> void:
+		_outdoor_edit("", func() -> void: HouseOutdoor.set_keys(_doc, id, {"post_m": clampf(v, 0.06, 0.5)})),
+		"How thick the posts are"))
+	_insp_box.add_child(_len_edit("out_post_gap", "Post spacing", HouseOutdoor.post_gap(o), func(v: float) -> void:
+		_outdoor_edit("", func() -> void: HouseOutdoor.set_keys(_doc, id, {"post_gap_m": clampf(v, 0.6, 12.0)})),
+		"The widest gap between two posts along an open edge"))
+	if with_header:
+		_insp_box.add_child(_len_edit("out_header", "Beam depth", HouseOutdoorBuilder.header_h(o), func(v: float) -> void:
+			_outdoor_edit("", func() -> void: HouseOutdoor.set_keys(_doc, id, {"header_m": clampf(v, 0.1, 0.6)})),
+			"How deep the beam over the posts is"))
 
 
 func _insp_room(plan: Dictionary, r: Dictionary) -> void:

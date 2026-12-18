@@ -108,6 +108,8 @@ func _dress(mi: MeshInstance3D, pd: Dictionary, o: Dictionary) -> void:
 	var sz: Vector3 = pd["size"]
 	var dark := _mat(Color(0.18, 0.22, 0.27), 0.2)
 	match str(pd.get("deco", "")):
+		"trim":
+			_dress_trim(mi, pd)
 		"window":
 			var w := MeshInstance3D.new()
 			var b := BoxMesh.new()
@@ -129,6 +131,37 @@ func _dress(mi: MeshInstance3D, pd: Dictionary, o: Dictionary) -> void:
 				bar.material_override = _mat(HouseGarage.DOOR_COL.darkened(0.12), 0.6)
 				bar.set_meta("skip_prop_collision", true)
 				mi.add_child(bar)
+
+
+## A look's trim on the outside of a panel (HouseGarage.look_trim, cut to this part): one
+## mesh, a surface per kind.
+func _dress_trim(mi: MeshInstance3D, pd: Dictionary) -> void:
+	var sz: Vector3 = pd["size"]
+	var base: Color = pd["colour"]
+	var cols := {"glass": HouseGarage.GLASS_COL, "board": base.lightened(0.04), "groove": base.darkened(0.22),
+		"hardware": HouseGarage.HARDWARE_COL}
+	var hm := HouseMesh.new()
+	for t: Dictionary in pd.get("trim", []):
+		var r: Rect2 = t["rect"]
+		var proud := float(t["proud"])
+		var c := r.get_center()
+		hm.box(str(t["kind"]), Vector3(c.x, c.y, -sz.z * 0.5 - proud * 0.5), Vector3(r.size.x, r.size.y, proud),
+			cols.get(str(t["kind"]), base))
+	var kept: Array = []
+	var mesh := hm.to_mesh(["board", "groove", "glass", "hardware"], kept)
+	if kept.is_empty():
+		return
+	var n := MeshInstance3D.new()
+	n.name = "Trim"
+	n.mesh = mesh
+	for si in kept.size():
+		var kind := str(kept[si])
+		var m := _mat(cols[kind], 0.15 if kind == "glass" else (0.35 if kind == "hardware" else 0.6))
+		if kind == "hardware":
+			m.metallic = 0.6
+		n.set_surface_override_material(si, m)
+	n.set_meta("skip_prop_collision", true)
+	mi.add_child(n)
 
 
 func _pose(i: int) -> void:

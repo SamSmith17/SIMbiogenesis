@@ -14,7 +14,7 @@ const TYPES := ["door", "window", "porch", "steps", "column", "light"]
 
 ## New styles are APPENDED so an old option index keeps its meaning.
 const DOOR_STYLES := ["single", "double", "sliding", "garage", "pocket"]
-const WINDOW_STYLES := ["double_hung", "picture", "pair", "casement", "fixed", "slider"]
+const WINDOW_STYLES := ["double_hung", "picture", "pair", "casement", "fixed", "slider", "triple"]
 ## The one label table for both designers.
 const STYLE_LABELS := {
 	"single": "Single", "double": "Double", "sliding": "Sliding", "garage": "Garage", "pocket": "Pocket",

@@ -496,6 +496,12 @@ static func move_opening_to(plan: Dictionary, oid: String, p: Vector2) -> bool:
 
 ## Edits an opening: type, style, w, h, sill, swing, flip, at. A width that
 ## does not fit or would overlap is refused (false, nothing changes).
+## Look keys an opening may carry: a window's `grid` (BuildingBuilder.WINDOW_GRIDS) and
+## `bay_m` (a box bay's depth), a garage-style door's `garage_style` (how it opens,
+## HouseGarage.STYLES) and `garage_look` (HouseGarage.LOOKS).
+const OPENING_LOOK_KEYS := ["grid", "bay_m", "garage_style", "garage_look"]
+
+
 static func set_opening(plan: Dictionary, oid: String, patch: Dictionary) -> bool:
 	if not (plan["openings"] as Dictionary).has(oid):
 		return false
@@ -504,6 +510,15 @@ static func set_opening(plan: Dictionary, oid: String, patch: Dictionary) -> boo
 	for k: String in ["type", "style", "h", "sill", "swing", "flip"]:
 		if patch.has(k):
 			o[k] = patch[k]
+	# optional look keys: an empty value takes the key away (the plain look)
+	for k: String in OPENING_LOOK_KEYS:
+		if not patch.has(k):
+			continue
+		var pv: Variant = patch[k]
+		if pv == null or (pv is String and str(pv) == "") or ((pv is float or pv is int) and float(pv) <= 0.0):
+			o.erase(k)
+		else:
+			o[k] = pv
 	if patch.has("w"):
 		o["w"] = clampf(float(patch["w"]), HousePlan.MIN_OPENING_M, 6.0)
 	elif str(patch.get("style", "")) == "garage" and str(o["type"]) == "door" and float(o["w"]) < 1.5:

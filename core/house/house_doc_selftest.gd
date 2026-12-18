@@ -8,7 +8,7 @@ extends SceneTree
 ## Run:
 ##   Godot --headless --path . --script core/house/house_doc_selftest.gd
 
-const EXPECTED_CHECKS := 129
+const EXPECTED_CHECKS := 130
 
 var _pass := 0
 var _fail := 0
@@ -454,6 +454,16 @@ func _test_sync() -> void:
 	_ok(up_ok, "and the upper one has its sill over the first floor (2.7 + 0.9)")
 	var emp := HouseSync.exterior_elements({})
 	_ok(emp.is_empty(), "no plan, no elements")
+	# look keys on a window opening reach its facade element; none are added otherwise
+	var bare := true
+	for e: Dictionary in els:
+		bare = bare and not e.has("grid") and not e.has("bay_m")
+	var el := {"type": "window"}
+	HouseSync.copy_look({"type": "window", "grid": "colonial", "bay_m": 0.3, "garage_look": "x"}, el)
+	var del := {"type": "door"}
+	HouseSync.copy_look({"type": "door", "grid": "colonial"}, del)
+	_ok(bare and str(el.get("grid", "")) == "colonial" and is_equal_approx(float(el.get("bay_m", 0.0)), 0.3) and el.size() == 3 and del.size() == 1,
+		"a window's grid and bay reach its element; a plain opening adds no keys, a door none")
 
 
 ## Phase 0 of F-057: the plan's door and window styles are the facade's.

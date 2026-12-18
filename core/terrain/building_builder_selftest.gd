@@ -48,6 +48,7 @@ func _initialize() -> void:
 	_test_wall_modes()
 	_test_roof_pins()
 	_test_roof_pieces_style()
+	_test_match_pass_look()
 	if _failures == 0:
 		print("BUILDING SELFTEST PASS  (%d checks)" % _checks)
 		quit(0)
@@ -959,6 +960,119 @@ func _test_facade_elements() -> void:
 ## F-057 Phase 0: a window of a floor plan is an open hole (frame only, no
 ## panel), and the new door / window styles draw. Counts the vertices of the
 ## facade surface (6 per quad).
+## Reference match pass: window grids, the triple and bay windows, the chimney's own
+## place, size and material. Nothing changes for a house that uses none of them (the
+## facade counts above and the chimney pin).
+func _test_match_pass_look() -> void:
+	var win := {"kind": "window", "edge": 0, "u_m": 5.0, "v_m": 0.9, "w_m": 1.8, "h_m": 1.5, "from_plan": true}
+	var plain := _facade_verts(win.merged({"style": "double_hung"}))
+	_check("match: an empty grid draws the plain window", _facade_verts(win.merged({"style": "double_hung", "grid": ""})) == plain)
+	var col := _facade_verts(win.merged({"style": "double_hung", "grid": "colonial"}))
+	var cross := _facade_verts(win.merged({"style": "double_hung", "grid": "cross"}))
+	var craft := _facade_verts(win.merged({"style": "double_hung", "grid": "craftsman"}))
+	_check("match: every grid adds bars, small panes the most",
+		col > cross and cross > plain and craft > plain, "plain %d cross %d craftsman %d colonial %d" % [plain, cross, craft, col])
+	_check("match: lights per sash by grid", BuildingBuilder.window_lights("cross", 0.6, 0.6) == Vector2i(2, 2)
+		and BuildingBuilder.window_lights("", 0.6, 0.6) == Vector2i(1, 1)
+		and BuildingBuilder.window_lights("craftsman", 0.9, 0.6).y == 1
+		and BuildingBuilder.window_lights("colonial", 0.6, 0.75) == Vector2i(2, 2))
+	_check("match: sashes by window style", BuildingBuilder.window_sashes("triple") == Vector2i(3, 1)
+		and BuildingBuilder.window_sashes("double_hung") == Vector2i(2, 2) and BuildingBuilder.window_sashes("picture") == Vector2i(1, 1),
+		"%s %s" % [BuildingBuilder.window_sashes("triple"), BuildingBuilder.window_sashes("double_hung")])
+	var wide := win.merged({"w_m": 2.1, "h_m": 1.2})
+	var triple := _facade_verts(wide.merged({"style": "triple"}))
+	_check("match: a triple window has two mullions", triple > _facade_verts(wide.merged({"style": "picture"})), "%d" % triple)
+	_check("match: the triple style is listed last", BuildingFeatures.WINDOW_STYLES.back() == "triple")
+	# a bay stands out from the wall, faces wound outward
+	var d := {"idx": 0, "points": _square_poly(5.0), "height_m": 8.0, "tags": {}, "roof": _roof_spec("flat")}
+	var flat_mi := BuildingBuilder.build_single_building(d, {"elements": [wide.merged({"style": "triple", "grid": "cross"})]}, _flat_grid(), GRID_RES, EXTENT_M, 0.0)
+	var bay_mi := BuildingBuilder.build_single_building(d, {"elements": [wide.merged({"style": "triple", "grid": "cross", "bay_m": 0.4})]}, _flat_grid(), GRID_RES, EXTENT_M, 0.0)
+	var reach_flat := _facade_reach(flat_mi)
+	var reach_bay := _facade_reach(bay_mi)
+	_check("match: a bay reaches its depth out from the wall", reach_bay > reach_flat + 0.3 and reach_bay < reach_flat + 0.6, "%f vs %f" % [reach_bay, reach_flat])
+	_check("match: bay triangles are wound to their normals, the way the facade's quads are", _facade_winding_ok(bay_mi) and _facade_winding_ok(flat_mi))
+	if flat_mi != null:
+		flat_mi.free()
+	if bay_mi != null:
+		bay_mi.free()
+	# the chimney: no keys = no options (the pin holds the default); keys place and size it
+	_check("match: no chimney keys, no options", BuildingBuilder.chimney_opts({"chimney": true}).is_empty())
+	var co := BuildingBuilder.chimney_opts({"chimney_material": "stone", "chimney_at": [1.5, -0.5], "chimney_w_m": 1.1, "chimney_d_m": 0.8, "chimney_h_m": 1.4})
+	_check("match: chimney options read back", str(co.get("material", "")) == "stone" and (co["at"] as Vector2).is_equal_approx(Vector2(1.5, -0.5))
+		and is_equal_approx(float(co["w_m"]), 1.1) and is_equal_approx(float(co["h_m"]), 1.4))
+	var tags := {"building": "house", "roof:shape": "gabled", "roof:angle": "30"}
+	var hd := {"idx": 0, "points": _rect_poly(5.0, 4.0), "height_m": 8.0, "tags": tags}
+	var mi := BuildingBuilder.build_single_building(hd, {"chimney": true, "chimney_material": "stone", "chimney_at": [2.0, 1.0],
+		"chimney_w_m": 1.2, "chimney_d_m": 0.8, "chimney_h_m": 1.4}, _flat_grid(), GRID_RES, EXTENT_M, 0.0)
+	_check("match: a stone chimney builds", mi != null)
+	if mi == null:
+		return
+	var wa: Array = mi.mesh.surface_get_arrays(0)
+	var wv: PackedVector3Array = wa[Mesh.ARRAY_VERTEX]
+	var wn: PackedVector3Array = wa[Mesh.ARRAY_NORMAL]
+	var wu2: PackedVector2Array = wa[Mesh.ARRAY_TEX_UV2]
+	var ra: Array = mi.mesh.surface_get_arrays(1)
+	var roof_top := _roof_max_y({"surfaces": [{}, {"verts": ra[Mesh.ARRAY_VERTEX]}]})
+	var lo := Vector3(INF, INF, INF)
+	var hi := Vector3(-INF, -INF, -INF)
+	var n := 0
+	var brick := 0
+	for i in wv.size():
+		var mode := int(floor(wu2[i].x)) % 16
+		if mode == BuildingBuilder.WallMode.BRICK and wv[i].y > roof_top - 2.0:
+			brick += 1
+		if mode == BuildingBuilder.WallMode.STONE:
+			n += 1
+			lo = lo.min(wv[i])
+			hi = hi.max(wv[i])
+	_check("match: its faces are stone (only the clay flue on top is not)", n > brick and brick > 0, "stone %d flue %d" % [n, brick])
+	var mid := (lo + hi) * 0.5
+	_check("match: it stands where it was put", absf(mid.x - 2.0) < 0.12 and absf(mid.z - 1.0) < 0.12, "%s" % mid)
+	_check("match: at its own size (with a cap course a little wider)", absf((hi.x - lo.x) - 1.2) < 0.2 and absf((hi.z - lo.z) - 0.8) < 0.2, "%f x %f" % [hi.x - lo.x, hi.z - lo.z])
+	var out_ok := true
+	for i in wv.size():
+		if int(floor(wu2[i].x)) % 16 == BuildingBuilder.WallMode.STONE and absf(wn[i].y) < 0.5:
+			var rel := wv[i] - mid
+			if Vector2(wn[i].x, wn[i].z).dot(Vector2(rel.x, rel.z)) < -1e-3:
+				out_ok = false
+	_check("match: its faces point out", out_ok)
+	_check("match: it rises over the roof", hi.y > roof_top - 1.5 and hi.y > lo.y + 1.4, "%f vs roof %f" % [hi.y, roof_top])
+	mi.free()
+	_check("match: a colour saved through JSON reads back", BuildingBuilder.style_color(
+		JSON.parse_string(JSON.stringify({"c": Color(0.1, 0.2, 0.3)}))["c"], Color.MAGENTA).is_equal_approx(Color(0.1, 0.2, 0.3))
+		and BuildingBuilder.style_color("#336699", Color.MAGENTA).is_equal_approx(Color("#336699"))
+		and BuildingBuilder.style_color("(oops)", Color.MAGENTA) == Color.MAGENTA)
+	_check("match: the stone wall mode resolves", int(BuildingBuilder.resolve_building_params(hd, {"wall_mode": 8})["wall_mode"]) == BuildingBuilder.WallMode.STONE)
+
+
+## How far the facade surface (2) reaches along -Z from the footprint centre.
+func _facade_reach(mi: MeshInstance3D) -> float:
+	if mi == null or mi.mesh.get_surface_count() < 3:
+		return -1.0
+	var r := 0.0
+	for v in (mi.mesh.surface_get_arrays(2)[Mesh.ARRAY_VERTEX] as PackedVector3Array):
+		r = maxf(r, maxf(absf(v.x), absf(v.z)))
+	return r
+
+
+func _facade_winding_ok(mi: MeshInstance3D) -> bool:
+	if mi == null or mi.mesh.get_surface_count() < 3:
+		return false
+	var a: Array = mi.mesh.surface_get_arrays(2)
+	var v: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
+	var nn: PackedVector3Array = a[Mesh.ARRAY_NORMAL]
+	var idx: Variant = a[Mesh.ARRAY_INDEX]
+	var count := v.size() if idx == null else (idx as PackedInt32Array).size()
+	for t in range(0, count, 3):
+		var i0 := t if idx == null else int(idx[t])
+		var i1 := t + 1 if idx == null else int(idx[t + 1])
+		var i2 := t + 2 if idx == null else int(idx[t + 2])
+		var c := (v[i1] - v[i0]).cross(v[i2] - v[i0])
+		if c.length() > 1e-9 and c.dot(nn[i0]) < -1e-9:
+			return false
+	return true
+
+
 func _facade_verts(elem: Dictionary) -> int:
 	var d := {"idx": 0, "points": _square_poly(5.0), "height_m": 8.0, "tags": {},
 		"roof": _roof_spec("flat")}
