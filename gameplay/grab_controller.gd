@@ -57,11 +57,14 @@ func blocks_tool_use() -> bool:
 		return true
 	if is_grabbing():
 		return true
+	var mover := _player.get_node_or_null("FurnitureMover") as FurnitureMover if _player != null else null
+	if mover != null and (mover.is_carrying() or mover.has_target()):
+		return true
 	if _lmb_down and (_pending_prop != null or _pending_marker != null):
 		return true
 	if _focus != null and _focus.has_method("get_focused"):
 		var focused: Variant = _focus.call("get_focused")
-		if focused is Object and is_instance_valid(focused) and focused is PlacedProp \
+		if is_instance_valid(focused) and focused is PlacedProp \
 				and (_lmb_down or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)):
 			return true
 	return false
@@ -217,6 +220,13 @@ func _start_move(prop: PlacedProp) -> void:
 	if prop == null or is_grabbing():
 		return
 	_hold_triggered = true
+	# A house's furniture stays on its floors: FurnitureMover carries it.
+	var mover := _player.get_node_or_null("FurnitureMover") as FurnitureMover
+	if mover != null and mover.take_prop(prop):
+		release_prop_refs()
+		if _focus != null and _focus.has_method("clear_focus"):
+			_focus.call("clear_focus")
+		return
 	_moving_prop = prop
 	_moving_valid = false
 	prop.on_focus_exit(_player)

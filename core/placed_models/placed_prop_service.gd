@@ -366,6 +366,8 @@ static func _update_prop_record_depth(main: Node, prop_id: String, patch: Dictio
 		return false
 	if patch.has(PlacedPropHosts.KEY):
 		PlacedPropHosts.invalidate()
+	elif depth == 0 and PlacedPropHosts.patch_moves(patch):
+		PlacedPropHosts.relink(main, prop_id)
 	if not light_from.is_empty():
 		PlacedLightService.follow_prop(main, prop_id, light_from, layer.find_by_id(prop_id))
 	if rebuild_prop:

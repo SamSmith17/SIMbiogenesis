@@ -8,7 +8,7 @@ extends SceneTree
 ## Run:
 ##   Godot --headless --path . --script core/house/house_rooms_selftest.gd
 
-const EXPECTED_CHECKS := 97
+const EXPECTED_CHECKS := 103
 
 var _pass := 0
 var _fail := 0
@@ -210,6 +210,14 @@ func _test_back_snap() -> void:
 	_ok(bool(west["snapped"]) and (west["centre"] as Vector2).x < 4.94, "in the west room on its west face")
 	_near(HouseRooms.wall_gap(plan, Vector2(0.5, 4.0), size, 90.0, back), 0.0, 0.01, "a wall unit with its back on the wall has no gap")
 	_ok(HouseRooms.wall_gap(plan, Vector2(2.5, 4.0), size, 0.0, back) > 1.0, "one in the middle has a big gap")
+	# Moved by hand (slide_clear): the yaw is kept, walls are never entered.
+	_ok(HouseRooms.slide_clear(plan, Vector2(2.5, 4.0), size, 30.0) == Vector2(2.5, 4.0), "in the open it stays where it is put")
+	_near(HouseRooms.slide_clear(plan, Vector2(0.3, 4.0), size, 0.0).x, 0.2 + 0.5 + 0.002, 0.002, "pushed into a wall it stops at the face")
+	_near(HouseRooms.slide_clear(plan, Vector2(0.76, 4.0), size, 0.0).x, 0.2 + 0.5 + 0.002, 0.002, "a small gap closes")
+	var corner := HouseRooms.slide_clear(plan, Vector2(0.3, 0.3), size, 0.0)
+	_ok(absf(corner.x - 0.702) < 0.003 and absf(corner.y - 0.502) < 0.003, "a corner stops it both ways")
+	_ok(HouseRooms.slide_clear(plan, Vector2(5.3, 3.0), size, 0.0).x > 5.5, "a partition pushes it back to the side it is on")
+	_near(HouseRooms.slide_clear(plan, Vector2(0.3, 4.0), size, 90.0).x, 0.2 + 0.3 + 0.002, 0.002, "turned, its short side meets the wall")
 
 
 func _test_checks() -> void:

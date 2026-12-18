@@ -5,7 +5,7 @@ extends SceneTree
 ## in save_prop_from_node, the gumball commit, the key gate).
 ##   Godot --headless --path . --script core/placed_models/prop_move_history_selftest.gd
 
-const EXPECTED_CHECKS := 36
+const EXPECTED_CHECKS := 39
 
 var _checks := 0
 var _fails := 0
@@ -94,6 +94,12 @@ func _init() -> void:
 	var ge := h.undo()
 	_check(not ge["before"].has("ground_y") and not ge["after"].has("ground_y"), "one-sided ground_y left alone")
 	_check(PropMoveHistory.same_pose(g1, g1), "same_pose")
+
+	# A change that is not a pose (one fixture inside its room's prop).
+	h.clear()
+	_check(h.push_patch("r", {"space_spec": {"a": 1}}, {"space_spec": {"a": 2}}, "Sink"), "a patch is recorded")
+	_check(not h.push_patch("r", {"a": 1}, {"a": 1}), "no change, no entry")
+	_check(h.undo()["before"] == {"space_spec": {"a": 1}} and h.can_redo(), "and comes back as it was")
 
 	# Source pins.
 	var tl := _src("res://core/terrain/terrain_loader.gd")

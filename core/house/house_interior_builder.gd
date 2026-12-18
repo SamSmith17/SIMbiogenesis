@@ -938,6 +938,15 @@ static func house_lift_m(spec: Dictionary) -> float:
 	return clampf(float(spec.get("base_y_offset_m", 0.0)), -5.0, 5.0)
 
 
+## The frame the PLAN stands in, for a house whose model stands at `house_xf`: storey
+## 0's floor is y = 0 in it. Everything placed by the plan (furniture, outlets, the
+## people's floors) uses this, never the model's frame: a raised house
+## (base_y_offset_m) has its floors that much higher.
+static func plan_xf(house_xf: Transform3D, spec: Dictionary) -> Transform3D:
+	var lift := house_lift_m(spec)
+	return house_xf if lift == 0.0 else house_xf * Transform3D(Basis.IDENTITY, Vector3(0.0, lift, 0.0))
+
+
 ## Adds the interior and the collision to a built house: "Interior" (a mesh per
 ## storey S0, S1, ... and a few lights) and the hidden "CollisionMesh".
 static func attach(root: Node3D, spec: Dictionary) -> void:

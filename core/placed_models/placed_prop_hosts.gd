@@ -25,6 +25,10 @@ const KEY := "mount_host"
 const MAX_DEPTH := 3
 const NODES_REBUILD := "rebuild"
 const NODES_NONE := "none"
+## `settle`: a child further than this from its place on the host (in plan) was
+## moved by hand and is left alone; heights closer than SETTLE_Y_M are right.
+const SETTLE_XZ_M := 0.05
+const SETTLE_Y_M := 0.005
 ## Record keys that move a prop's frame (any of these in a patch = follow).
 const POSE_KEYS := ["x", "z", "yaw", "pitch", "roll", "y_offset", "scale", "ground_y", "y"]
 
@@ -175,16 +179,42 @@ static func foot_ws(rec: Dictionary) -> float:
 	return ModelCatalog.foot_local_y(mid) * ModelCatalog.resolved_scale(mid, float(rec.get("scale", 1.0)))
 
 
-## A record's frame on the live terrain (== PvSurfaceAim.record_xf).
+## A record's frame on the live terrain (== PvSurfaceAim.record_xf): where
+## PlacedPropRuntime draws it. A structure with earthworks stands on its own
+## grade with no foot offset (`earthworks_y0`); reading it off the live ground
+## stood a house's furniture a foundation's height over its floors.
 static func record_frame(main: Node, rec: Dictionary) -> Transform3D:
 	var gy := TerrainSurfaceQuery.ground_height_at(main, float(rec.get("x", 0.0)), float(rec.get("z", 0.0)))
-	return frame(rec, gy, foot_ws(rec))
+	var xf := frame(rec, gy, foot_ws(rec))
+	var ew_y := PlacedPropRuntime.earthworks_y0(rec)
+	if not is_nan(ew_y):
+		xf.origin.y = ew_y
+	return xf
+
+
+## The frame a child's `local` is in: the host's own, or for a house's furniture
+## and rooms the house's PLAN frame (its floors stand higher when it is raised).
+static func in_host(host_xf: Transform3D, hrec: Dictionary, crec: Dictionary) -> Transform3D:
+	var bs: Variant = hrec.get("building_spec")
+	if bs is Dictionary and (crec.has(HouseSpaces.KEY_MODULE) or crec.has(HouseSpaces.KEY_ROOM)):
+		return HouseInteriorBuilder.plan_xf(host_xf, bs as Dictionary)
+	return host_xf
+
+
+static func mount_frame(main: Node, hrec: Dictionary, crec: Dictionary) -> Transform3D:
+	return in_host(record_frame(main, hrec), hrec, crec)
 
 
 ## The fields that put this child at `xf` on the live terrain.
 static func child_patch(main: Node, child_rec: Dictionary, xf: Transform3D) -> Dictionary:
 	var gy := TerrainSurfaceQuery.ground_height_at(main, xf.origin.x, xf.origin.z)
-	return patch_from(xf, gy, foot_ws(child_rec))
+	var out := patch_from(xf, gy, foot_ws(child_rec))
+	var probe := child_rec.duplicate()
+	probe.merge({"x": xf.origin.x, "z": xf.origin.z, "y_offset": 0.0}, true)
+	var ew_y := PlacedPropRuntime.earthworks_y0(probe)
+	if not is_nan(ew_y):
+		out["y_offset"] = xf.origin.y - ew_y
+	return out
 
 
 # --- the world ----------------------------------------------------------------------
@@ -201,7 +231,7 @@ static func attach(main: Node, child_id: String, host_id: String, owned: bool = 
 	if crec.is_empty() or hrec.is_empty() or would_loop(layer, child_id, host_id):
 		return false
 	var link := {"kind": "prop", "id": host_id,
-		"local": local_of(record_frame(main, hrec), record_frame(main, crec)), "owned": owned}
+		"local": local_of(mount_frame(main, hrec, crec), record_frame(main, crec)), "owned": owned}
 	if not layer.update_prop(child_id, {KEY: link}):
 		return false
 	invalidate()
@@ -245,10 +275,63 @@ static func follow(main: Node, host_id: String, depth: int = 0, nodes: String = 
 		if not (link.get("local") is Array):
 			continue
 		var cid := str((rec as Dictionary).get("id", ""))
-		var pr := child_patch(main, rec as Dictionary, carried(host_xf, link["local"]))
+		var pr := child_patch(main, rec as Dictionary, carried(in_host(host_xf, hrec, rec as Dictionary), link["local"]))
 		if PlacedPropService._update_prop_record_depth(main, cid, pr, depth + 1,
 				nodes == NODES_REBUILD, false):
 			n += 1
+	return n
+
+
+## A child was moved by hand (grabbed, the gumball, an undo): its place on the
+## host is where it stands now, so the host carries it from there. A crate
+## keeps the place it will be unpacked to.
+static func relink(main: Node, child_id: String) -> void:
+	var layer := PlacedPropService._layer_for_main(main)
+	if layer == null:
+		return
+	var rec := layer.find_by_id(child_id)
+	var link := link_of(rec)
+	if not (link.get("local") is Array) or bool(rec.get("packed", false)):
+		return
+	var hrec := layer.find_by_id(str(link["id"]))
+	if hrec.is_empty() or bool(hrec.get("packed", false)):
+		return
+	link["local"] = local_of(mount_frame(main, hrec, rec), record_frame(main, rec))
+
+
+## Children back on their hosts' floors. A prop is stored as ground + offset,
+## so ground that changes under one (a structure's own shaping, a sculpt, a
+## finer height map) lifts or drops it while its host keeps its grade. Only the
+## HEIGHT is put right, and only for a child still standing at its place on the
+## host in plan. Writes records; with `nodes` the drawn props move too. Does not
+## save. Returns how many moved.
+static func settle(main: Node, layer: PlacedPropLayer, nodes: bool = true) -> int:
+	if main == null or layer == null:
+		return 0
+	_ensure_index(layer)
+	var n := 0
+	var gy_fn := TerrainSurfaceQuery.ground_y_callable(main)
+	for host_id: String in _idx:
+		var hrec := layer.find_by_id(host_id)
+		if hrec.is_empty() or bool(hrec.get("packed", false)):
+			continue
+		var host_xf := record_frame(main, hrec)
+		for rec: Dictionary in children_of(layer, host_id):
+			var link := link_of(rec)
+			if not (link.get("local") is Array) or bool(rec.get("packed", false)):
+				continue
+			var want := carried(in_host(host_xf, hrec, rec), link["local"])
+			var now := record_frame(main, rec)
+			var d := want.origin - now.origin
+			if Vector2(d.x, d.z).length() > SETTLE_XZ_M or absf(d.y) <= SETTLE_Y_M:
+				continue
+			rec["y_offset"] = float(rec.get("y_offset", 0.0)) + d.y
+			rec["ground_y"] = float(gy_fn.call(float(rec["x"]), float(rec["z"])))
+			n += 1
+			if nodes:
+				var node := PlacedPropRuntime.find_by_prop_id(main, str(rec.get("id", "")))
+				if node != null and is_instance_valid(node):
+					PlacedPropRuntime.apply_record_to_prop(node, rec, gy_fn)
 	return n
 
 
@@ -262,12 +345,13 @@ static func preview(main: Node, host_id: String, host_xf: Transform3D, depth: in
 	if layer == null:
 		return
 	var gy_fn := TerrainSurfaceQuery.ground_y_callable(main)
+	var hrec := layer.find_by_id(host_id)
 	for rec in children_of(layer, host_id):
 		var link := link_of(rec as Dictionary)
 		if not (link.get("local") is Array):
 			continue
 		var cid := str((rec as Dictionary).get("id", ""))
-		var cxf := carried(host_xf, link["local"])
+		var cxf := carried(in_host(host_xf, hrec, rec as Dictionary), link["local"])
 		var shown := (rec as Dictionary).duplicate(true)
 		shown.merge(child_patch(main, rec as Dictionary, cxf), true)
 		var node := PlacedPropRuntime.find_by_prop_id(main, cid)

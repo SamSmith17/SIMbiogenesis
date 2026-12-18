@@ -40,6 +40,8 @@ const ROLES := {
 const ALL_ROLES: Array = ["", "dining", "shower"]
 
 const BACK_TOL_M := 0.35        ## a back this near a wall face leans on it
+const PULL_M := 0.10            ## slide_clear: an edge this near a wall face closes the gap
+const PUSH_M := 1.2             ## and one this deep in a wall is pushed back out
 const WALL_UNIT_GAP_M := 0.25   ## a wall unit's back farther than this hangs on nothing
 const SWING_MIN_M2 := 0.02      ## overlap with a door's swing that counts
 const SLEEPERS := 2
@@ -275,6 +277,46 @@ static func back_snap(plan: Dictionary, centre: Vector2, size: Vector2, yaw_deg:
 	else:
 		c2 = centre - n2 * (float(best["sd"]) - float(best["ext"]) - 0.002)
 	return {"centre": c2, "yaw_deg": wrapf(yaw, -180.0, 180.0), "snapped": true, "wid": str(best["wid"])}
+
+
+## A piece `size` at `centre` turned `yaw_deg`, kept out of the plan's walls
+## (moving furniture by hand): an edge inside one is pushed back out on the side
+## the piece's middle is on, an edge within PULL_M of one closes the gap. The yaw
+## is kept. Two passes settle a corner.
+static func slide_clear(plan: Dictionary, centre: Vector2, size: Vector2, yaw_deg: float) -> Vector2:
+	var ax := rot(Vector2(1, 0), yaw_deg)
+	var az := rot(Vector2(0, 1), yaw_deg)
+	var c := centre
+	for pass_i in 2:
+		for wid: String in plan.get("walls", {}):
+			var faces := HousePlan.wall_faces(plan, wid)
+			var best_sd := -INF
+			var best_n := Vector2.ZERO
+			var best_gap := 0.0
+			for side: String in ["l", "r"]:
+				var seg: Array = faces[side]
+				var a: Vector2 = seg[0]
+				var l := a.distance_to(seg[1])
+				if l < 0.2:
+					continue
+				var d := ((seg[1] as Vector2) - a) / l
+				var n := Vector2(-d.y, d.x)
+				# out of the wall: away from its other face
+				var other: Array = faces["r" if side == "l" else "l"]
+				if n.dot((other[0] as Vector2) - a) > 0.0:
+					n = -n
+				var t := d.dot(c - a)
+				var along := absf(d.dot(ax)) * size.x * 0.5 + absf(d.dot(az)) * size.y * 0.5
+				if t < -along + 0.02 or t > l + along - 0.02:
+					continue
+				var sd := n.dot(c - a)
+				if sd > best_sd:
+					best_sd = sd
+					best_n = n
+					best_gap = sd - (absf(n.dot(ax)) * size.x * 0.5 + absf(n.dot(az)) * size.y * 0.5)
+			if best_sd > -INF and best_gap < PULL_M and best_gap > -PUSH_M:
+				c += best_n * (0.002 - best_gap)
+	return c
 
 
 ## How far an item's back stands from the nearest wall face (INF when none within 3 m).

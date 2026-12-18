@@ -36,6 +36,8 @@ const _GROUPS := [
 		["interact", "Interact / pick up / use"],
 		["dismount", "Exit vehicle"],
 		["interact", "Aimed at a van's, bus's or trailer's door: open it and walk inside (anywhere else on it: drive)"],
+		["key:Drag", "Furniture in a house: aim at it and drag to move it, or click to pick it up and click again to put it down"],
+		["key:R", "...turn the furniture you aim at or carry (Shift+R the other way, the wheel a little; Esc puts it back)"],
 		["key:Back up", "Hitch a trailer: back the vehicle's hitch slowly onto its coupler"],
 		["key:Get in", "Refuel: a vehicle tops up from a fuel tank within 12 m when you get in or out"],
 		["fork_raise", "Forklift: raise the forks (lift a load as they rise)"],

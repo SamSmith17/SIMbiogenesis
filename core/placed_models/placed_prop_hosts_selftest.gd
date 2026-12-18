@@ -8,7 +8,7 @@ extends SceneTree
 ## Carries EXPECTED_CHECKS: a Godot runtime error aborts a test function while
 ## the suite would still print PASS.
 
-const EXPECTED_CHECKS := 32
+const EXPECTED_CHECKS := 38
 
 var _checks := 0
 var _fails := 0
@@ -26,6 +26,7 @@ func _initialize() -> void:
 	_test_follow_maths()
 	_test_index()
 	_test_owned_and_loops()
+	_test_raised_house()
 	if _fails == 0 and _checks == EXPECTED_CHECKS:
 		print("PLACED PROP HOSTS SELFTEST PASS  (%d checks)" % _checks)
 	else:
@@ -170,6 +171,26 @@ func _test_owned_and_loops() -> void:
 	_ok("linking the host onto its grandchild would loop", PlacedPropHosts.would_loop(layer, h, sub))
 	_ok("linking the host onto its child would loop", PlacedPropHosts.would_loop(layer, h, bed))
 	_ok("linking a child onto a sibling does not loop", not PlacedPropHosts.would_loop(layer, arr, bed))
+
+
+## Furniture in a house whose look has it raised stands on the raised floor;
+## anything else on the house (a vine, a roof rack) keeps the house's own frame.
+func _test_raised_house() -> void:
+	var host := Transform3D(Basis(Vector3.UP, 0.7), Vector3(10, 4, -3))
+	var flat := {"building_spec": {}}
+	var up := {"building_spec": {"base_y_offset_m": 0.5}}
+	var bed := {HouseSpaces.KEY_MODULE: "hf_bed"}
+	var room := {HouseSpaces.KEY_ROOM: "0:r1"}
+	var local := PlacedPropHosts.xf_to_array(Transform3D(Basis.IDENTITY, Vector3(2, 0, 1)))
+	var y_of := func(h: Dictionary, c: Dictionary) -> float:
+		return PlacedPropHosts.carried(PlacedPropHosts.in_host(host, h, c), local).origin.y
+	_ok("a level house: furniture at its floor", absf(float(y_of.call(flat, bed)) - 4.0) < 1e-5)
+	_ok("a raised house lifts its furniture", absf(float(y_of.call(up, bed)) - 4.5) < 1e-5)
+	_ok("and its rooms' fixtures", absf(float(y_of.call(up, room)) - 4.5) < 1e-5)
+	_ok("but not what stands on it some other way", absf(float(y_of.call(up, {})) - 4.0) < 1e-5)
+	_ok("a host that is no house changes nothing", PlacedPropHosts.in_host(host, {}, bed) == host)
+	_ok("the interior is drawn at that same height",
+		absf(HouseInteriorBuilder.house_lift_m(up["building_spec"]) - 0.5) < 1e-6)
 
 
 func _ids(recs: Array) -> Array:

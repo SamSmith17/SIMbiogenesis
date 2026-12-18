@@ -8428,7 +8428,7 @@ func house_nav_houses() -> Array:
 		if node == null:
 			continue
 		var doc := HouseDoc.normalize(((bs as Dictionary)["plan"] as Dictionary).duplicate(true))
-		var xf := node.global_transform
+		var xf := HouseInteriorBuilder.plan_xf(node.global_transform, bs as Dictionary)
 		out.append({"id": str(rec.get("id", "")), "xf": xf, "doc": doc,
 			"bounds": HouseNav.bounds(doc, xf),
 			"osm_idx": int(rec.get("building_idx", -1)) if str(rec.get("type", "")) == "osm" else -1,
@@ -8472,6 +8472,7 @@ func commit_structure_tiles(touched_keys: Array) -> void:
 			var node := PlacedPropRuntime.find_by_prop_id(_main, str(d.get("id", "")))
 			if node != null:
 				PlacedPropRuntime.apply_record_to_prop(node, d, gfn)
+		PlacedPropHosts.settle(_main, _placed_prop_layer)
 	_on_terrain_tiles_changed(touched_keys)
 	if not is_inside_tree():
 		return
@@ -14785,6 +14786,8 @@ func _rebuild_placed_props() -> void:
 	var terrain := _main.get_node_or_null("Terrain") as Node3D
 	if terrain == null:
 		return
+	# What stands on another prop (a house's furniture) back on its floor.
+	PlacedPropHosts.settle(_main, _placed_prop_layer, false)
 	# Drop crosshair/grab refs before queue_free — otherwise the next `is PlacedProp`
 	# check hits a freed instance ("Left operand of 'is' is a previously freed instance").
 	_clear_placed_prop_focus()
@@ -17529,6 +17532,8 @@ func update_prop_record(prop_id: String, patch: Dictionary) -> void:
 		return
 	if patch.has(PlacedPropHosts.KEY):
 		PlacedPropHosts.invalidate()
+	elif _main != null and PlacedPropHosts.patch_moves(patch):
+		PlacedPropHosts.relink(_main, prop_id)
 	if not light_from.is_empty() and _main != null:
 		PlacedLightService.follow_prop(_main, prop_id, light_from, _placed_prop_layer.find_by_id(prop_id))
 	# What stands on it comes along; every node is rebuilt below.
@@ -17666,7 +17671,7 @@ func _duplicate_hosted(source_id: String, new_id: String, copy: Dictionary) -> v
 		for k in ["burn", "graph_item_id", "build_state", "build_run"]:
 			ccopy.erase(k)
 		ccopy.merge(PlacedPropHosts.child_patch(_main, crec,
-			PlacedPropHosts.carried(new_xf, link["local"])), true)
+			PlacedPropHosts.carried(PlacedPropHosts.in_host(new_xf, _placed_prop_layer.find_by_id(new_id), crec), link["local"])), true)
 		ccopy["dup_of"] = str(cid)
 		ccopy[PlacedPropHosts.KEY] = {"kind": "prop", "id": new_id,
 			"local": (link["local"] as Array).duplicate(), "owned": true}
@@ -17838,6 +17843,7 @@ func save_prop_from_node(prop: PlacedProp) -> void:
 	var light_from := _placed_prop_layer.find_by_id(prop.prop_id).duplicate(true)
 	_placed_prop_layer.update_prop(prop.prop_id, patch)
 	if _main != null:
+		PlacedPropHosts.relink(_main, prop.prop_id)
 		PlacedLightService.follow_prop(_main, prop.prop_id, light_from, _placed_prop_layer.find_by_id(prop.prop_id))
 		# The props standing on it are carried to where it was dropped.
 		PlacedPropHosts.follow(_main, prop.prop_id)
@@ -17852,6 +17858,11 @@ func record_prop_move(prop_id: String, before: Dictionary, after: Dictionary, re
 	if rec.is_empty() and _placed_prop_layer != null:
 		rec = _placed_prop_layer.find_by_id(prop_id)
 	_prop_moves.push(prop_id, before, after, _prop_label(rec))
+
+
+## The same for a change kept in a record key (a counter moved in its kitchen).
+func record_prop_patch(prop_id: String, before: Dictionary, after: Dictionary, label: String) -> void:
+	_prop_moves.push_patch(prop_id, before, after, label)
 
 
 static func _prop_label(rec: Dictionary) -> String:
@@ -17912,7 +17923,7 @@ func apply_prop_move_history(redo: bool) -> bool:
 			_main.call("show_toast", "Nothing to redo" if redo else "Nothing to undo")
 		return false
 	var pid := str(e["id"])
-	var pose: Dictionary = (e["after"] if redo else e["before"]).duplicate()
+	var pose: Dictionary = (e["after"] if redo else e["before"]).duplicate(true)
 	if str(_placed_prop_layer.find_by_id(pid).get("type", "")) == "osm":
 		update_prop_record(pid, pose)
 	else:

@@ -3845,6 +3845,24 @@ into a placed house. `building_builder_modal.gd` is gone.
   `core/house/home_furniture_selftest.gd` (554), `tools\harness.ps1 -World mtvernon -RunScript
   res://tools/checks/home_bath_bed_check.gd -Label home_bath_bed` (also at 720); look sheet
   `tools/diag/home_furniture_look_diag.gd`.
+- **Where a house's floor is (2026-12-18).** Everything placed by the plan (furniture, rooms, outlets, runs, people's
+  floors, the x-ray) stands in the PLAN frame, `HouseSpaces.house_frame(main, rec)` =
+  `HouseInteriorBuilder.plan_xf(record_frame, spec)`: the house where it is SEATED (`earthworks_y0`, which
+  `PlacedPropHosts.record_frame` now reads; a house with earthworks stands on the grade, not on its own cut) plus the
+  look's Raise (`base_y_offset_m`). Never use the ModelRoot's or the record's frame alone: furniture floated by the one
+  and sank by the other. A mounted child's `local` is in `PlacedPropHosts.mount_frame(main, hrec, crec)` (the plan frame
+  only for records with `house_module` / `house_room`; vines and racks keep the host's own frame).
+  - `PlacedPropHosts.settle` puts children back at host x local height when their place in plan agrees (at load and after
+    an earthworks commit: it heals saved worlds); `relink` rewrites `local` when a child is moved by hand.
+- **Furniture by hand in first person** (`gameplay/furniture_mover.gd`, `FurnitureMover`, a child of Player): in or beside
+  a house, with empty hands and on foot, aim at a piece (no key): hold the left button and look = drag, a click = pick up
+  and the next click puts it down, R / Shift+R = a quarter turn, the wheel 15 degrees, Esc or right button = back, Ctrl+Z.
+  Alt = ignore walls (`HouseRooms.slide_clear` keeps it out of them otherwise). One fixture of a room's prop moves alone
+  (`record_prop_patch` is its undo). A Ctrl-drag on a piece goes through it too; with Ctrl the piece under the
+  crosshair wins over the house round you (`prefer_piece`). The move itself is the designer's, `HouseSpaces.move_item`.
+  Gate (real input, also at 720; on a world with no furnished house it makes and raises the demo house):
+  `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/furniture_mover_check.gd -Label furniture_mover`.
+  Probes: `tools/diag/house_items_probe.gd` (each piece against the floor you walk on), `house_floaters_probe.gd`.
 - Not built: a storey switch in the scoped As built, hot water, angled-wall
   cavities, furniture-aware runs, an in-wall `ducting` cavity width check.
 

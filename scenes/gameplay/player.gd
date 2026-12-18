@@ -249,6 +249,11 @@ func _setup_grab_controller() -> void:
 		if grab.has_method("setup"):
 			var loader := get_tree().current_scene.get_node_or_null("TerrainLoader")
 			grab.call("setup", self, camera, _interaction_focus, loader)
+			# House furniture carried by hand (Ctrl-drags on it go there too).
+			var mover := FurnitureMover.new()
+			mover.name = "FurnitureMover"
+			add_child(mover)
+			mover.setup(self, camera, loader)
 
 ## Build the visible body. CharacterModel is empty at scene-load time (see
 ## player.tscn) — this is the one place a body ever gets added to it.

@@ -865,6 +865,10 @@ func _try_begin_drag_from_focus(screen_pos: Vector2) -> bool:
 		return false
 	if _ensure_manager() == null:
 		return false
+	# The crosshair says it is on a piece of furniture: the drag is its.
+	var focus := _player.get_node_or_null("InteractionFocus")
+	if focus != null and focus.has_method("has_furniture_focus") and bool(focus.call("has_furniture_focus")):
+		return false
 	var pick := _resolve_hang_drag_pick(screen_pos)
 	if pick.is_empty():
 		return false

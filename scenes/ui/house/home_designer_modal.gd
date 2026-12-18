@@ -1045,11 +1045,16 @@ func _attach_edit3d() -> void:
 	if _furn_prev == null or not is_instance_valid(_furn_prev):
 		_furn_prev = HouseFurnishPreview.new()
 		_furn_prev.name = "FurnishPreview"
-	_house3d.add_child(_furn_prev)
+	# The plan's own frame: a raised house has its rooms that much higher.
+	var frame := Node3D.new()
+	frame.name = "PlanFrame"
+	frame.transform = HouseInteriorBuilder.plan_xf(Transform3D.IDENTITY, _spec)
+	_house3d.add_child(frame)
+	frame.add_child(_furn_prev)
 	_furn_prev.set_items(_canvas.furn_items, _doc)
 	_furn_prev.set_shown(_pick_shown())
 	if _edit3d != null:
-		_edit3d.attach(_house3d)
+		_edit3d.attach(frame)
 
 
 ## A street house in the studio: the same path the world uses, on a flat 2 x 2

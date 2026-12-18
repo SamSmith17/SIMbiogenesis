@@ -119,6 +119,16 @@ func _perf_phys_tick(_delta: float) -> void:
 			if mgr != null and mgr.has_method("set_focus_highlight"):
 				mgr.call("set_focus_highlight", "")
 		return
+	# A piece of furniture in hand (FurnitureMover): nothing else is aimed at.
+	if _furniture != null and _furniture.is_carrying():
+		_clear_focus()
+		_clear_solar_focus()
+		_clear_water_focus()
+		_clear_building_focus()
+		_clear_veg_focus()
+		_clear_conduit_focus()
+		_set_door_prompt(_furniture.prompt())
+		return
 	if not _can_aim_focus():
 		_clear_focus()
 		_clear_solar_focus()
@@ -160,6 +170,17 @@ func _perf_phys_tick(_delta: float) -> void:
 			_focused.on_focus_exit(_player)
 			_focused = null
 		_clear_other_focus_keep_prompt()
+		return
+	# The furniture of the house you are in (no modifier): drag moves it, R turns it.
+	if not light_place and _update_furniture_focus():
+		if _focused != null:
+			_focused.on_focus_exit(_player)
+			_focused = null
+		_clear_solar_focus()
+		_clear_water_focus()
+		_clear_building_focus()
+		_clear_veg_focus()
+		_set_door_prompt(_furniture.prompt())
 		return
 	# Props / OSM buildings / solar still require Ctrl or Alt (too easy to highlight).
 	if not _should_update_focus():
@@ -211,6 +232,8 @@ func _perf_phys_tick(_delta: float) -> void:
 		else:
 			# Scaled / open-frame props often miss the physics ray — AABB fallback.
 			next = _pick_placed_prop_aabb()
+	if next is PlacedProp and _furniture != null and is_instance_valid(_furniture):
+		next = _furniture.prefer_piece(next) as Interactable
 	if next != _focused:
 		if _focused != null:
 			_focused.on_focus_exit(_player)
@@ -576,6 +599,28 @@ func _update_door_focus() -> bool:
 			_set_door_prompt("")
 		return false
 	return true
+
+
+var _furniture: FurnitureMover = null
+
+
+func _update_furniture_focus() -> bool:
+	if _furniture == null or not is_instance_valid(_furniture):
+		_furniture = _player.get_node_or_null("FurnitureMover") as FurnitureMover
+	if _furniture == null:
+		return false
+	var was := _furniture.has_target()
+	if _furniture.update_target():
+		return true
+	if was:
+		_set_door_prompt("")
+	return false
+
+
+## True while the crosshair is on a piece of house furniture, or one is in hand.
+func has_furniture_focus() -> bool:
+	return _furniture != null and is_instance_valid(_furniture) \
+		and (_furniture.has_target() or _furniture.is_carrying())
 
 
 func _show_door_prompt() -> void:

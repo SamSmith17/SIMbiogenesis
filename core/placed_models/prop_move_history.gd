@@ -62,6 +62,18 @@ func push(id: String, before: Dictionary, after: Dictionary, label: String = "")
 	return true
 
 
+## Record one finished change that is not a pose (one fixture moved inside its
+## room's prop): `before` and `after` are record patches, applied as they are.
+func push_patch(id: String, before: Dictionary, after: Dictionary, label: String = "") -> bool:
+	if id.is_empty() or before.is_empty() or after.is_empty() or before == after:
+		return false
+	_undo.append({"id": id, "before": before.duplicate(true), "after": after.duplicate(true), "label": label})
+	while _undo.size() > CAP:
+		_undo.pop_front()
+	_redo.clear()
+	return true
+
+
 ## The newest move to take back, or {} . `alive` (Callable(id) -> bool) drops
 ## entries whose prop is gone. The entry moves to the redo stack.
 func undo(alive: Callable = Callable()) -> Dictionary:

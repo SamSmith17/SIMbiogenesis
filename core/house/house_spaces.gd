@@ -39,6 +39,12 @@ static func house_doc(main: Node, house_id: String) -> Dictionary:
 	return HouseDoc.normalize(((bs as Dictionary)["plan"] as Dictionary).duplicate(true))
 
 
+## The frame the house's plan stands in (storey 0's floor at y = 0).
+static func house_frame(main: Node, hrec: Dictionary) -> Transform3D:
+	var bs: Variant = hrec.get("building_spec")
+	return HouseInteriorBuilder.plan_xf(PlacedPropHosts.record_frame(main, hrec), bs as Dictionary if bs is Dictionary else {})
+
+
 static func children(main: Node, house_id: String) -> Array:
 	var layer := PlacedPropService._layer_for_main(main)
 	if layer == null:
@@ -156,7 +162,7 @@ static func sync(main: Node, house_id: String, doc_in: Dictionary = {}) -> Dicti
 	if not gone.is_empty():
 		have = room_props(main, house_id)
 		hrec = layer.find_by_id(house_id)
-	var host_xf := PlacedPropHosts.record_frame(main, hrec)
+	var host_xf := house_frame(main, hrec)
 	for key: String in wanted:
 		var r: Dictionary = wanted[key]
 		var si := int(r["storey"])
@@ -321,7 +327,7 @@ static func _place_module_local(main: Node, house_id: String, module_id: String,
 	var hrec := PlacedPropService.get_prop_record(main, house_id)
 	if hrec.is_empty():
 		return _err("The house is not placed")
-	var world := PlacedPropHosts.record_frame(main, hrec) * local
+	var world := house_frame(main, hrec) * local
 	var model_id := str(row["model_id"])
 	var extra := PlacedPropHosts.child_patch(main, {"model_id": model_id}, world)
 	extra.merge(HouseModuleCatalog.record_extra(module_id), true)
@@ -376,7 +382,7 @@ static func move_item(main: Node, house_id: String, doc: Dictionary, item: Dicti
 		return _err("That is gone")
 	var row := HouseModuleCatalog.row(str(item["module"]))
 	var up := float(row.get("mount_y", 0.0)) if bool(row.get("wall", false)) else 0.0
-	var world := PlacedPropHosts.record_frame(main, hrec) * HouseRooms.local_frame(doc, si, centre, yaw_deg, up)
+	var world := house_frame(main, hrec) * HouseRooms.local_frame(doc, si, centre, yaw_deg, up)
 	PlacedPropService.update_prop_record(main, str(rec2["id"]), PlacedPropHosts.child_patch(main, rec2, world), true)
 	PlacedPropHosts.attach(main, str(rec2["id"]), house_id, true)
 	return {"ok": true}
@@ -424,7 +430,7 @@ static func _resize_module(main: Node, house_id: String, doc: Dictionary, item: 
 	var hrec := PlacedPropService.get_prop_record(main, house_id)
 	if not hrec.is_empty():
 		var si := int(item.get("storey", 0))
-		var world := PlacedPropHosts.record_frame(main, hrec) * HouseRooms.local_frame(doc, si, centre,
+		var world := house_frame(main, hrec) * HouseRooms.local_frame(doc, si, centre,
 			float(item.get("yaw", 0.0)), 0.0)
 		patch.merge(PlacedPropHosts.child_patch(main, rec, world), true)
 	PlacedPropService.update_prop_record(main, str(rec["id"]), patch, true)
@@ -547,7 +553,7 @@ static func restore(main: Node, house_id: String, doc: Dictionary, snap: Diction
 			continue
 		if hrec.is_empty():
 			continue
-		var world := PlacedPropHosts.record_frame(main, hrec) * xf
+		var world := house_frame(main, hrec) * xf
 		PlacedPropService.update_prop_record(main, pid3, PlacedPropHosts.child_patch(main, rec3, world), true)
 		PlacedPropHosts.attach(main, pid3, house_id, true)
 		out["moved"] = int(out["moved"]) + 1

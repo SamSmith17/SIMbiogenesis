@@ -196,7 +196,7 @@ static func mount_on_prop(main: Node, room_id: String) -> bool:
 	var href := PlacedPropService.get_prop_record(main, hid)
 	if href.is_empty():
 		return false
-	var world := PlacedPropHosts.record_frame(main, href) * SpaceDesign.host_offset_xf(spec)
+	var world := PlacedPropHosts.mount_frame(main, href, rec) * SpaceDesign.host_offset_xf(spec)
 	var gy := TerrainSurfaceQuery.ground_height_at(main, world.origin.x, world.origin.z)
 	var patch := PlacedPropHosts.patch_from(world, gy, PlacedPropHosts.foot_ws(rec))
 	PlacedPropService.update_prop_record(main, room_id, patch, true)

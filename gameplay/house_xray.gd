@@ -181,7 +181,7 @@ static func find_house(main: Node, at: Vector3) -> Dictionary:
 		var mr := node.get_node_or_null("ModelRoot") as Node3D
 		var xf := mr.global_transform if mr != null else node.global_transform
 		var doc := HouseDoc.normalize(((bs as Dictionary)["plan"] as Dictionary).duplicate(true))
-		var l := locate(doc, xf, at)
+		var l := locate(doc, HouseInteriorBuilder.plan_xf(xf, bs as Dictionary), at)
 		if l.is_empty():
 			continue
 		if best.is_empty() or float(l["dist"]) < float(best["dist"]):

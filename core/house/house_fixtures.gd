@@ -327,6 +327,8 @@ static func connection_ports(rec: Dictionary, fid: String = "") -> Array:
 	if not (bs is Dictionary) or not ((bs as Dictionary).get("plan") is Dictionary):
 		return out
 	var doc := HouseDoc.normalize(((bs as Dictionary)["plan"] as Dictionary).duplicate(true))
+	# ports are in the model's frame; a raised house's rooms stand higher in it
+	var lift := HouseInteriorBuilder.house_lift_m(bs as Dictionary)
 	for e: Dictionary in all(doc):
 		var fx: Dictionary = e["fx"]
 		if fid != "" and str(fx.get("id", "")) != fid:
@@ -343,7 +345,7 @@ static func connection_ports(rec: Dictionary, fid: String = "") -> Array:
 		var n: Vector3 = ps["n"]
 		for h: String in port_handles(kind):
 			out.append({"id": "hf_%s_%s" % [fx["id"], h], "label": label_of(kind), "handle_id": h,
-				"polarity": pol, "resource_kind": rk, "x": pos.x, "y": pos.y, "z": pos.z,
+				"polarity": pol, "resource_kind": rk, "x": pos.x, "y": pos.y + lift, "z": pos.z,
 				"nx": n.x, "ny": n.y, "nz": n.z, "approach_m": 0.12,
 				"preferred_conduit_type": preferred_conduit(kind, h)})
 	return out

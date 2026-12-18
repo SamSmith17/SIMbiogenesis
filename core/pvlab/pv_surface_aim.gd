@@ -120,6 +120,10 @@ static func record_xf(main: Node, rec: Dictionary) -> Transform3D:
 	var mid := str(rec.get("model_id", ""))
 	var ws := ModelCatalog.resolved_scale(mid, float(rec.get("scale", 1.0)))
 	var y := gy - ModelCatalog.foot_local_y(mid) * ws + float(rec.get("y_offset", 0.0))
+	# A structure with earthworks stands on its own grade, not the live ground.
+	var ew_y := PlacedPropRuntime.earthworks_y0(rec)
+	if not is_nan(ew_y):
+		y = ew_y
 	var b := Basis.from_euler(Vector3(deg_to_rad(float(rec.get("pitch", 0.0))), deg_to_rad(float(rec.get("yaw", 0.0))),
 		deg_to_rad(float(rec.get("roll", 0.0)))))
 	return Transform3D(b, Vector3(x, y, z))

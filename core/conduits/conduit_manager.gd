@@ -1718,6 +1718,7 @@ func house_ctx(house_id: String) -> Dictionary:
 	var bs: Variant = rec.get("building_spec")
 	if not (bs is Dictionary) or not HouseSync.has_plan(bs as Dictionary):
 		return {}
+	xf = HouseInteriorBuilder.plan_xf(xf, bs as Dictionary)
 	var sig := hash(JSON.stringify((bs as Dictionary).get("plan", {})))
 	var ent: Dictionary = _house_ctx_cache.get(house_id, {})
 	if ent.is_empty() or int(ent.get("sig", 0)) != sig:
