@@ -6880,6 +6880,31 @@ func open_optimizer( start: bool = false ) -> Control :
 	return _optimizer_dock
 
 
+var _solar_access_dock : Control = null
+
+## Sun and shade: open the dock (its options come first). Returns it.
+func open_solar_access() -> Control :
+	if _solar_access_dock == null or not is_instance_valid( _solar_access_dock ) :
+		var script := load( "res://scenes/ui/solar_access_dock.gd" ) as Script
+		var ui := get_node_or_null( "UILayer" )
+		if script == null or ui == null :
+			return null
+		_solar_access_dock = PanelContainer.new()
+		_solar_access_dock.set_script( script )
+		_solar_access_dock.name = "SolarAccessDock"
+		ui.add_child( _solar_access_dock )
+		_solar_access_dock.call( "setup", self )
+	_solar_access_dock.call( "open" )
+	return _solar_access_dock
+
+
+func toggle_solar_access() -> void :
+	if _solar_access_dock != null and is_instance_valid( _solar_access_dock ) and _solar_access_dock.visible :
+		_solar_access_dock.call( "close" )
+	else :
+		open_solar_access()
+
+
 func toggle_optimizer() -> void :
 	if _optimizer_dock != null and is_instance_valid( _optimizer_dock ) and _optimizer_dock.visible :
 		_optimizer_dock.call( "close" )

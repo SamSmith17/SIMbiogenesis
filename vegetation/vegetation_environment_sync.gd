@@ -221,6 +221,20 @@ func _process(delta: float) -> void:
 		_push_uniforms()
 
 
+## Takes the season the world asks for at once and writes it to every material,
+## so the very next frame is drawn with it. For a run that steps through the
+## year between two frames (SolarAccessStudy).
+func apply_now() -> void:
+	_poll_main()
+	_autumn = _t_autumn
+	_leaf_coverage = _t_leaf
+	_bud = _t_bud
+	_winter = _t_winter
+	_summer = _t_summer
+	_grass_growth = _t_grass_growth
+	_push_uniforms()
+
+
 func _poll_main() -> void:
 	var tree := get_tree()
 	if tree == null:

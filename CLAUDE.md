@@ -1750,6 +1750,13 @@ tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/machine_scale_ch
 # parts (clamp counts, BOM == drawn parts, a clamp picked from above).
 # EXPECTED_CHECKS; --import first:
 Godot.exe.exe --headless --path . --script core/pvlab/pvlab_selftest.gd
+# Sun and shade (offline - core/solaraccess/: options, the year's samples, beam / sky split, the light's frame, the
+# result's reading and ranking). EXPECTED_CHECKS (83); --import first:
+Godot.exe.exe --headless --path . --script core/solaraccess/solar_access_selftest.gd
+# The same on a real world (WINDOWED, sandbox, REAL clicks; also with -UserArgs @("--window-size=1280x720")): the
+# options open first, measured roof points == the drawn roof, roof > shaded strip, each shadow kind switched off,
+# a chimney shading its roof, the world put back, Export, Esc:
+tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/solar_access_check.gd -Label solar_access -Timeout 900
 # The designer on a real world (sandbox): every built-in in the studio, the
 # three tabs with UiAudit, a string painted with REAL clicks, a test shadow;
 # arrays placed on the ground (graph compound, SolarUI plane, a box shading
@@ -4202,6 +4209,29 @@ is camera-following GPU particles with no collision).
   `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/shelter_rain_check.gd -Label shelter_rain -Timeout 900`
   (inside an OSM building, a test carport and room, shots with the field on
   and off, GPU cost).
+
+## Sun and shade (core/solaraccess/, 2026-12-17)
+
+The timeline's sun button (`Main.toggle_solar_access`) opens a dock: options first, then Calculate, then the map. It
+replaced `core/solar_shading_analyzer.gd`, which cast physics rays from the ground height; OSM buildings have no
+collider, so it measured the ground INSIDE them and every roof read blue.
+- **It looks, it does not cast rays.** `SolarAccessStudy` (a Node, a state machine) draws the surface from straight
+  above, then the world from the sun's place (and from sky directions) with orthographic cameras, and
+  `SolarAccessGpu` compares each point's depth in a compute shader. So what is measured is what is DRAWN: a new
+  drawn thing counts with no extra work, and a thing drawn with no shadow (glass, glow) does not.
+- `SolarAccessPlan` (pure): `DEFAULTS` / `resolve`, the sampled sun places over a period, each weighted by the place's
+  hourly weather (`split_light`, beam and diffuse), far hills as a horizon. Forward+ only.
+- `SolarAccessCasters`: render layers 1 << 12 (SURFACE) and 1 << 13 (CASTER), added beside a thing's own and put back by
+  `restore()`. Trees are casters only, never a surface (light is measured UNDER them); near mesh batches get
+  stand-ins, since the far cards turn to face a camera. Keep those two bits free.
+- `SolarAccessResult`: energy, share of open light, hours and height per point; `sample_at`, `best_places`, `stats`.
+- `scenes/ui/solar_access_dock.gd` (tool-overlay tier; options in `user://solar_access.cfg`; exports to
+  `user://solar_access/`), `solar_access_view.gd` (look from above, camera claim), `SolarAccessOverlay` (the colours).
+- While it runs the sun's shadow map is off and the season may be overridden (leaves by month); `_put_back` restores
+  both on every way out. A 100 m square takes 3 to 15 s, 1 km at 0.5 m about 30 s with some long frames.
+- Diag: `tools/diag/solar_access_probe.gd` (env SAP_AT, SAP_SIZE, SAP_CELL, SAP_ACC, SAP_PERIOD). Tour stop
+  `26c_sun_and_shade`.
+- Not done: light on walls, what reflects off a wall, people and vehicles driving by, multiplayer.
 
 ## Feature tour (core/tour/ — the show-people-what-it-does harness)
 

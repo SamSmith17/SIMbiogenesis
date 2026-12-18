@@ -179,11 +179,6 @@ const FLAG_PACKUP_COL := Color(0.95, 0.70, 0.30)
 const FLAG_ARRIVE_COL := Color(0.40, 0.80, 0.90)
 const FLAG_LEAVE_COL := Color(0.72, 0.72, 0.78)
 
-var _solar_analyzer: SolarShadingAnalyzer = null
-var _shading_overlay: PanelContainer = null
-var _shading_progress: ProgressBar = null
-var _shading_status: Label = null
-var _shading_decal: Decal = null
 var _shading_btn: Button = null
 
 signal stack_height_changed(height: float)
@@ -4795,7 +4790,7 @@ func _build_right_cluster() -> Control:
 	_refresh_sfx_btn()
 	var gear_btn := _mk_icon_btn("settings", _on_settings_pressed, "Settings — simulation, player, graphics & sky, site, integrations", "SettingsBtn")
 	right.add_child(gear_btn)
-	_shading_btn = _mk_icon_btn("sun", _on_solar_shading_pressed, "Solar shading — compute a year-long shadow heatmap", "SolarShadingBtn")
+	_shading_btn = _mk_icon_btn("sun", _on_solar_shading_pressed, "Sun and shade: map where the light falls, and find the sunniest places", "SolarShadingBtn")
 	right.add_child(_shading_btn)
 	var csv_btn := _mk_icon_btn("upload", _on_csv_playback_pressed, "Open datastream CSV (same as Import on the left)", "OpenCsvBtn")
 	right.add_child(csv_btn)
@@ -4847,7 +4842,7 @@ func _build_right_cluster() -> Control:
 	# Fold order: least-used first. Save, Sound, Settings and the Library never fold.
 	_right_fold_items.clear()
 	for pair in [[csv_btn, "Open datastream CSV"], [_linkagelab_btn, "Import LinkageLab bundle"],
-			[_shading_btn, "Solar shading"], [mc_btn, "Microclimate"],
+			[_shading_btn, "Sun and shade"], [mc_btn, "Microclimate"],
 			[record_btn, "Climate Record Book"], [_challenge_chip, "Challenges"],
 			[report_btn, "Site Report"], [patterns_btn, "Patterns"],
 			[sched_btn, "Community schedule"], [map_btn, "Map select"],
@@ -4975,90 +4970,8 @@ func _on_mp_pressed() -> void:
 
 
 func _on_solar_shading_pressed() -> void:
-	if _shading_decal != null and _shading_decal.is_inside_tree():
-		_shading_decal.queue_free()
-		_shading_decal = null
-		_shading_btn.text = "🔆"
-		return
-		
-	if _solar_analyzer != null and _solar_analyzer.is_running():
-		return
-		
-	if _solar_analyzer == null:
-		_solar_analyzer = SolarShadingAnalyzer.new()
-		add_child(_solar_analyzer)
-		_solar_analyzer.progress_updated.connect(_on_shading_progress)
-		_solar_analyzer.analysis_completed.connect(_on_shading_completed)
-		
-	if _shading_overlay == null:
-		_shading_overlay = PanelContainer.new()
-		var p_style = StyleBoxFlat.new()
-		p_style.bg_color = Color(0.1, 0.1, 0.1, 0.9)
-		p_style.set_corner_radius_all(8)
-		p_style.content_margin_left = 20
-		p_style.content_margin_right = 20
-		p_style.content_margin_top = 20
-		p_style.content_margin_bottom = 20
-		_shading_overlay.add_theme_stylebox_override("panel", p_style)
-		
-		var vbox = VBoxContainer.new()
-		vbox.alignment = BoxContainer.ALIGNMENT_CENTER
-		vbox.add_theme_constant_override("separation", 10)
-		_shading_overlay.add_child(vbox)
-		
-		var title = Label.new()
-		title.text = "Solar Shading Analysis"
-		title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		title.add_theme_font_size_override("font_size", 16)
-		vbox.add_child(title)
-		
-		_shading_status = Label.new()
-		_shading_status.text = "Initializing..."
-		_shading_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		_shading_status.add_theme_font_size_override("font_size", 12)
-		vbox.add_child(_shading_status)
-		
-		_shading_progress = ProgressBar.new()
-		_shading_progress.custom_minimum_size = Vector2(300, 20)
-		_shading_progress.max_value = 1.0
-		vbox.add_child(_shading_progress)
-		
-		add_child(_shading_overlay)
-		_shading_overlay.set_anchors_preset(Control.PRESET_CENTER)
-		
-	_shading_overlay.show()
-	_solar_analyzer.start_analysis(_main, 128)
-
-func _on_shading_progress(pct: float, text: String) -> void:
-	if _shading_progress:
-		_shading_progress.value = pct
-	if _shading_status:
-		_shading_status.text = text
-
-func _on_shading_completed(heatmap: ImageTexture, rect: Rect2) -> void:
-	if _shading_overlay:
-		_shading_overlay.hide()
-	
-	if heatmap == null:
-		push_warning("TimelineUI: Shading analysis failed.")
-		return
-		
-	if _shading_decal == null:
-		_shading_decal = Decal.new()
-		var map_parent = _main.get_node_or_null("Terrain")
-		if not map_parent: map_parent = _main
-		map_parent.add_child(_shading_decal)
-		
-	_shading_decal.texture_albedo = heatmap
-	_shading_decal.size = Vector3(rect.size.x, 2000.0, rect.size.y)
-	
-	# Compute center and ground Y
-	var center_x = rect.position.x + rect.size.x * 0.5
-	var center_z = rect.position.y + rect.size.y * 0.5
-	var gy = TerrainSurfaceQuery.ground_height_at(_main, center_x, center_z)
-	
-	_shading_decal.global_position = Vector3(center_x, gy, center_z)
-	_shading_btn.text = "✖" # Turn into a clear button
+	if _main != null and _main.has_method("toggle_solar_access"):
+		_main.call("toggle_solar_access")
 
 
 

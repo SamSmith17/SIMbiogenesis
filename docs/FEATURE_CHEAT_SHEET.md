@@ -448,7 +448,7 @@ Expand **▸ Terrain options** (on-map UI):
 | SolarUI | Appears when graph has solar; panel settings (high-accuracy SPA, shadow raycast) | ✅ |
 | Open-Meteo weather | Automatic when data covers site | ✅ |
 | HA live SOC | LIVE mode only; scrub uses EnergyTimeline | ✅ |
-| Solar shading heatmap | Timeline **🔆** — year shadow decal; click again to clear | ✅ |
+| Sun and shade | Timeline sun button (or its … menu) — choose the area, detail, period and what casts a shadow, then Calculate; the map colours roofs and ground, and lists the sunniest places | ✅ |
 | Site Report | **K** / 📊 — monthly GHI/PV/wind/rain/temp/hydro | ✅ |
 | Climate Record Book | Timeline 🌡 | ✅ |
 
