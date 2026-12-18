@@ -134,7 +134,7 @@ static func verdict(doc: Dictionary, pick: String, aimed: Dictionary, storey: in
 			out["ok"] = true
 			return out
 		KIND_FIXTURE:
-			var r := HousePlan.room_at(plan, c)
+			var r := HousePlan.space_at(plan, c)
 			if r.is_empty():
 				out["reason"] = "Drop the %s inside a room" % label.to_lower()
 				return out
@@ -163,13 +163,15 @@ static func fixable(v: Dictionary) -> bool:
 ## Names the room holding `p` a `type` (a kitchen, a dining room, a laundry), keeping its name when
 ## it has one, its floor and paint. True when the plan changed.
 static func make_room_type(plan: Dictionary, p: Vector2, type: String) -> bool:
-	var r := HousePlan.room_at(plan, p)
+	var r := HousePlan.space_at(plan, p)
 	if r.is_empty() or type == "":
 		return false
 	var tag := str(r.get("tag", ""))
 	var nm := str(r.get("name", ""))
 	if nm == "":
 		nm = type_label(type).capitalize()
+	if bool(r.get("zone", false)):
+		return HousePlan.set_zone(plan, str(r["zid"]), {"type": type, "name": nm})
 	if tag != "":
 		return HousePlanEdit.set_room(plan, tag, {"type": type, "name": nm})
 	HousePlan.tag_room(plan, HouseRooms.room_point(r), nm, type)
@@ -185,11 +187,12 @@ static func free_spot(doc: Dictionary, pick: String, storey: int, near: Vector2,
 		prefer_room_tag: String = "") -> Dictionary:
 	var plan := HouseDoc.storey(doc, storey)
 	var rooms: Array = HousePlan.rooms(plan)
+	rooms = HousePlan.zones(plan, rooms) + rooms      # a zone is a space too, and wins inside its room
 	if rooms.is_empty():
 		return {"ok": false, "reason": "Draw a room first", "make_type": "", "make_label": "", "room_tag": ""}
 	# service fixtures: a wall spot or a ceiling / floor spot in the room
 	var order: Array = []
-	var seed_room := HousePlan.room_at(plan, near)
+	var seed_room := HousePlan.space_at(plan, near)
 	if prefer_room_tag != "":
 		for r_v: Variant in rooms:
 			if str((r_v as Dictionary).get("tag", "")) == prefer_room_tag:

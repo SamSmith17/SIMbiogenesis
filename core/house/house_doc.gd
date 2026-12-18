@@ -127,7 +127,7 @@ static func wall_top_m(doc: Dictionary) -> float:
 
 ## Adds a storey above `i` that starts as a copy of storey i: walls,
 ## windows and interior doors. Outside doors become windows of the same width
-## (sill 0.9 m); names, fixtures, voids and stairs are not copied. Stairs
+## (sill 0.9 m); names, spaces, fixtures, fireplaces, voids and stairs are not copied. Stairs
 ## above `i` move up one. Returns the new storey's index.
 static func copy_up(doc: Dictionary, i: int) -> int:
 	var src := storey(doc, i)
@@ -137,7 +137,11 @@ static func copy_up(doc: Dictionary, i: int) -> int:
 	cp["tags"] = []
 	cp["fixtures"] = []
 	cp["voids"] = []
+	cp["zones"] = []
 	var outer := HousePlan.outer_walls(cp)
+	for oid: String in (cp["openings"] as Dictionary).keys():
+		if HouseFireplace.is_fireplace(cp["openings"][oid]):
+			(cp["openings"] as Dictionary).erase(oid)     # the flue goes up; the fireplace does not
 	for oid: String in cp["openings"]:
 		var o: Dictionary = cp["openings"][oid]
 		if str(o["type"]) == "window":

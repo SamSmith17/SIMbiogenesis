@@ -9,7 +9,7 @@ extends SceneTree
 ## Run (after --import):
 ##   Godot --headless --path . --script core/house/house_interior_selftest.gd
 
-const EXPECTED_CHECKS := 146
+const EXPECTED_CHECKS := 180
 
 ## Vertex pins of BuildingBuilder.build_node(preset) taken BEFORE the plan work:
 ## [surfaces, vertices, hash, child nodes].
@@ -36,6 +36,8 @@ func _initialize() -> void:
 	_test_vault()
 	_test_garage_doors()
 	_test_baseboard_and_inhouse_garage()
+	_test_fireplace()
+	_test_spaces()
 	var total := _pass + _fail
 	if total != EXPECTED_CHECKS:
 		_fail += 1
@@ -766,3 +768,125 @@ func _test_baseboard_and_inhouse_garage() -> void:
 	var lifted := {"base_y_offset_m": 0.5}
 	_near(HouseInteriorBuilder.house_lift_m(lifted), 0.5, 0.001, "the Raise lifts the interior with the shell")
 	_near(HouseInteriorBuilder.house_lift_m({}), 0.0, 0.001, "no Raise, no lift")
+
+
+# --- fireplaces and spaces ------------------------------------------------------------------
+
+func _wall_area(doc: Dictionary) -> Array:
+	var st: Dictionary = HouseInteriorBuilder.build_all(doc)["stats"]
+	return [float(st["wall_area"]), float(st["wall_expected"])]
+
+
+func _test_fireplace() -> void:
+	var doc := _house("u", 1)
+	var plan := HouseDoc.storey(doc, 0)
+	var north := _wall_between(plan, Vector2(0, -3.9), Vector2(0, 0))
+	var before := _wall_area(doc)
+	var fid := HousePlan.add_opening(plan, north, 1.9, 0.9, {"type": "fireplace", "sides": "l"})
+	_ok(fid != "", "a fireplace goes on a wall like a door")
+	var o: Dictionary = plan["openings"][fid]
+	_ok(str(o["sides"]) == "l" and bool(o["lit"]) and float(o["h"]) < 1.0, "it gets its own keys (open on one side, lit, a low opening)")
+	var after := _wall_area(doc)
+	_near(after[0], after[1], 1e-6, "with a fireplace the wall faces still add up")
+	_near(before[0] - after[0], float(o["w"]) * float(o["h"]), 1e-4, "it cuts only the one face it opens on")
+	var gaps := HouseInteriorBuilder.door_gaps(doc, 0, plan)
+	var is_gap := false
+	for g: Dictionary in gaps:
+		is_gap = is_gap or str(g["opening"]) == fid
+	_ok(not is_gap, "a fireplace is no doorway")
+	var f := HouseFireplace.frame(plan, fid)
+	var nl: Vector2 = f["nl"]
+	var c: Vector2 = (f["a"] as Vector2) + (f["d"] as Vector2) * float(f["at"])
+	var tris := HouseInteriorBuilder.collision_mesh(doc).triangles("col")
+	var p0 := c + nl * 2.0
+	var p1 := c - nl * 2.0
+	_ok(_seg(tris, Vector3(p0.x, 0.4, p0.y), Vector3(p1.x, 0.4, p1.y)) >= 0.0, "nobody walks through the firebox")
+	_ok(float(f["bl"]) > 0.3 and float(f["br"]) == 0.0, "a 12 cm wall gets a chimney breast on its open side (%.2f)" % float(f["bl"]))
+	var q := c + nl * (float(f["h"]) + float(f["bl"]) * 0.5)
+	var qd: Vector2 = f["d"]
+	var qa := q - qd * 1.0
+	var qb := q + qd * 1.0
+	_ok(_seg(tris, Vector3(qa.x, 1.6, qa.y), Vector3(qb.x, 1.6, qb.y)) >= 0.0, "the breast is solid to walk into")
+	var all := HouseInteriorBuilder.build_all(doc)
+	var wound := true
+	for sf in HouseInteriorBuilder.SURFACES:
+		wound = wound and ((all["storeys"] as Array)[0] as HouseMesh).winding_ok(sf)
+	_ok(wound, "a fireplace's triangles are wound to their normals")
+	var fires := HouseFireplace.fires(doc)
+	_ok(fires.size() == 1 and bool(fires[0]["lit"]) and float(fires[0]["depth"]) > 0.3, "it burns in a firebox deep enough for a fire (%s)" % str(fires))
+	var mk := HouseFireplace.plan_marks(plan, fid)
+	_ok((mk["breasts"] as Array).size() == 1 and (mk["hearths"] as Array).size() == 1, "the plan draws one breast and one hearth")
+	_ok(Geometry2D.is_point_in_polygon(mk["fire"], mk["box"]), "the fire is in the firebox")
+	# a thick wall, open both ways: a see-through fireplace with no back
+	plan["walls"][north]["t"] = 0.5
+	HousePlanEdit.set_opening(plan, fid, {"sides": "both"})
+	var f2 := HouseFireplace.frame(plan, fid)
+	_ok(float(f2["bl"]) < 0.05 and float(f2["br"]) < 0.05, "a 50 cm wall needs (almost) no breast (%.2f, %.2f)" % [float(f2["bl"]), float(f2["br"])])
+	_ok(is_nan(HouseFireplace.back_e(f2, plan["openings"][fid])), "open both ways it has no back")
+	var both := _wall_area(doc)
+	_near(both[0], both[1], 1e-6, "open both ways the faces still add up")
+	_ok((HouseFireplace.plan_marks(plan, fid)["hearths"] as Array).size() == 2, "and a hearth on each side")
+	var t2 := HouseInteriorBuilder.collision_mesh(doc).triangles("col")
+	var c2: Vector2 = (f2["a"] as Vector2) + (f2["d"] as Vector2) * float(f2["at"])
+	var r0 := c2 + nl * 2.0
+	var r1 := c2 - nl * 2.0
+	_ok(_seg(t2, Vector3(r0.x, 0.4, r0.y), Vector3(r1.x, 0.4, r1.y)) >= 0.0, "still no way through it")
+	# an outside wall's fireplace is no facade element, and the storey above does not get one
+	var west := _wall_between(plan, Vector2(-4.9, -3.9), Vector2(-4.9, 3.9))
+	if west == "":
+		west = _wall_between(plan, Vector2(-4.9, 3.9), Vector2(-4.9, -3.9))
+	var ow := HousePlan.add_opening(plan, west, 2.0, 0.9, {"type": "fireplace"})
+	_ok(ow != "", "a fireplace goes on an outside wall")
+	var spec := _spec(doc)
+	var as_el := false
+	for e: Variant in spec.get("elements", []):
+		if e is Dictionary and (str((e as Dictionary).get("id", "")).ends_with("_" + ow) or str((e as Dictionary).get("id", "")).ends_with("_" + fid)):
+			as_el = true
+	_ok(not as_el, "a fireplace is no door in the facade")
+	var up := HouseDoc.copy_up(doc, 0)
+	var any_fp := false
+	for oid: String in HouseDoc.storey(doc, up)["openings"]:
+		any_fp = any_fp or HouseFireplace.is_fireplace(HouseDoc.storey(doc, up)["openings"][oid])
+	_ok(not any_fp, "copying a storey up leaves its fireplaces behind")
+	HousePlanEdit.set_opening(plan, fid, {"lit": false})
+	var lit_n := 0
+	for fr: Dictionary in HouseFireplace.fires(doc):
+		if bool(fr["lit"]):
+			lit_n += 1
+	_ok(HouseFireplace.fires(doc).size() == 2 and lit_n == 1, "a fire can be put out")
+	var norm := HousePlan.normalize(plan.duplicate(true))
+	_ok(HouseFireplace.is_fireplace(norm["openings"][fid]) and str(norm["openings"][fid]["sides"]) == "both", "a fireplace survives a save and load")
+
+
+func _test_spaces() -> void:
+	var doc := _house("u", 1)
+	var plan := HouseDoc.storey(doc, 0)
+	# the west half is one room ("Living" at -2.5, 2 and "Kitchen" at -2.5, -2 are tags in it)
+	var walls_before := (plan["walls"] as Dictionary).size()
+	var zid := HousePlanEdit.add_zone_rect(plan, Vector2(-4.5, -3.5), Vector2(-1.0, -0.5), "Kitchen corner", "kitchen")
+	_ok(zid != "", "a space is drawn inside a room, with no walls")
+	_ok((plan["walls"] as Dictionary).size() == walls_before, "it adds no walls")
+	var rs := HouseRooms.rooms(doc)
+	var z: Dictionary = {}
+	for r: Dictionary in rs:
+		if bool(r.get("zone", false)):
+			z = r
+	_ok(not z.is_empty() and str(z["type"]) == "kitchen" and str(z["name"]) == "Kitchen corner", "the rooms list takes the space with its use")
+	_near(float(z.get("area", 0.0)), 3.5 * 3.0, 1e-4, "its area is its outline's")
+	var at := HouseRooms.room_at(doc, 0, Vector2(-3.0, -2.0))
+	_ok(bool(at.get("zone", false)), "a point in the space is in the space, not just the room")
+	var outside := HouseRooms.room_at(doc, 0, Vector2(-3.0, 2.5))
+	_ok(not outside.is_empty() and not bool(outside.get("zone", false)), "beside it is the room")
+	var pk := HousePlanEdit.pick_doc(doc, 0, Vector2(-3.0, -2.0))
+	_ok(str(pk.get("kind", "")) == "zone", "a click in it picks the space")
+	var pc := HousePlanEdit.pick_doc(doc, 0, Vector2(-1.0, -0.5))
+	_ok(str(pc.get("kind", "")) == "zone_corner", "a click on its corner picks the corner")
+	HousePlanEdit.move_zone_corner(plan, zid, int(pc["corner"]), Vector2(-0.5, -0.5))
+	_near(HouseGeo.area(HousePlan.zone_poly(HousePlan.zone(plan, zid))), (3.5 + 4.0) * 0.5 * 3.0, 1e-3, "dragging a corner reshapes it (one corner moves)")
+	HousePlan.set_zone(plan, zid, {"floor": "tile"})
+	var st: Dictionary = HouseInteriorBuilder.build_all(doc)["stats"]
+	_near(float(st["wall_area"]), float(st["wall_expected"]), 1e-6, "a space changes no wall")
+	var norm := HousePlan.normalize(plan.duplicate(true))
+	_ok(str(HousePlan.zone(norm, zid).get("floor", "")) == "tile", "a space survives a save and load")
+	HousePlanEdit.delete(plan, pk)
+	_ok(HousePlan.zone(plan, zid).is_empty(), "Delete removes it")

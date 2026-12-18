@@ -3812,6 +3812,24 @@ into a placed house. `building_builder_modal.gd` is gone.
   key, scoped lens and As built), `home_cutaway_check.gd` (real clicks on the view
   chips, a real studio drag, the held key, GPU cost). Tour stop
   `15c_home_designer` (mtvernon).
+- **Spaces (zones, 2026-12-17):** a storey's `zones` [{id "z<n>", name, type, poly, floor?}] mark a
+  use inside a room with no walls (an open-plan kitchen). `HousePlan.zones(plan)` gives them in the
+  rooms' shape (`zone: true`, `zid`, net cut to the room); `HouseRooms.rooms` lists them and `room_at`
+  returns the SMALLEST containing space, so furniture verdicts (`HouseDrop`), NPC space props
+  (`HouseSpaces`) and room kinds work on a space as on a room. Tool `zone` ("Space", A: drag a
+  rectangle or click corners), `HousePlanEdit.add_zone_rect / add_zone_poly / move_zone_corner`, pick
+  kinds `zone` / `zone_corner`, inspector `_insp_zone` (Use, Name, its own Floor drawn as an inlay).
+  Not copied up a storey.
+- **Fireplaces:** an opening of type `fireplace` (`HouseFireplace`): `sides` l | r | both (left/right
+  of the wall walked a -> b; both = see-through in a thick wall), `breast_m` (-1 = what the firebox
+  needs: a chimney breast stands out of a thin wall), `hearth_m`, `surround`, `mantel`, `lit`; `sill` =
+  a raised hearth. It cuts only the faces it opens on, is never a door gap or a facade element, keeps
+  the wall's collision solid (plus the breast), is dropped by `copy_up`, and a lit one gets a
+  `HouseHearthFire` (gameplay/) in the built house. Tool `fireplace` (C; the side from the click, never
+  the outside), inspector `_insp_fireplace` with "Put the chimney over it" (look keys `chimney`,
+  `chimney_at`). Not built: an outdoor fireplace opening to the outside of an outer wall, a flue on
+  upper storeys, smoke. Gate: `house_interior_selftest` (180) and
+  `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/home_spaces_fireplace_check.gd -Label home_spaces`.
 - Not built: a storey switch in the scoped As built, hot water, angled-wall
   cavities, furniture-aware runs, an in-wall `ducting` cavity width check.
 

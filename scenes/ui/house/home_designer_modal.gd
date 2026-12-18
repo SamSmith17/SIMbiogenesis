@@ -33,9 +33,11 @@ const TOOL_DEFS := [
 	["select", "Select", "mouse-pointer-2", KEY_V, "Pick things, drag corners, walls, doors and stairs"],
 	["wall", "Wall", "pencil", KEY_W, "Draw walls: click, click. Type a length and Enter."],
 	["room", "Room", "square-dashed", KEY_R, "Drag a room by its inside corners, or type 3.6 x 2.8"],
+	["zone", "Space", "scan", KEY_A, "Mark a space by its use inside a room, with no walls (a kitchen in an open plan): drag a rectangle, or click its corners"],
 	["door", "Door", "arrow-right", KEY_D, "Put a door on a wall"],
 	["window", "Window", "layout-grid", KEY_N, "Put a window on a wall"],
 	["opening", "Opening", "minus", KEY_O, "A doorway with no door"],
+	["fireplace", "Fireplace", "flame", KEY_C, "Put a fireplace in a wall. Click the side it opens on; a thick wall can be open on both"],
 	["name", "Name room", "map-pin", KEY_T, "Click a room to name it"],
 	["measure", "Measure", "ruler", KEY_M, "Click two points; a wall face snaps to the face"],
 	["void", "Open to below", "layers", KEY_H, "Cut the floor open to the storey below"],
@@ -47,11 +49,16 @@ const TOOL_DEFS := [
 	["delete", "Delete", "trash-2", KEY_X, "Click a thing to delete it"],
 ]
 ## Tools that stay tools (a click or drag is the tool's own gesture): Esc stops them from anywhere.
-const DRAW_TOOLS := ["wall", "room", "door", "window", "opening", "name", "measure", "void", "stair", "roof", "outside", "delete"]
+const DRAW_TOOLS := ["wall", "room", "zone", "door", "window", "opening", "fireplace", "name", "measure", "void", "stair", "roof", "outside", "delete"]
 const ROOM_TYPES := [["", "(none)"], ["living", "Living"], ["kitchen", "Kitchen"], ["dining", "Dining"],
 	["bedroom", "Bedroom"], ["bathroom", "Bathroom"], ["office", "Office"], ["hall", "Hall"],
 	["utility", "Utility"], ["storage", "Storage"], ["garage", "Garage"], ["laundry", "Laundry"],
 	["workshop", "Workshop"], ["power", "Power room"], ["server", "Server room"], ["other", "Other"]]
+## A space's uses: the room kinds without "(none)".
+const SPACE_TYPES := [["living", "Living"], ["kitchen", "Kitchen"], ["dining", "Dining"],
+	["bedroom", "Bedroom"], ["bathroom", "Bathroom"], ["office", "Office"], ["hall", "Hall"],
+	["utility", "Utility"], ["storage", "Storage"], ["laundry", "Laundry"], ["workshop", "Workshop"], ["other", "Other"]]
+const FIRE_SURROUNDS := [["stone", "Stone"], ["brick", "Brick"], ["plaster", "Plaster"]]
 const FLOORS := [["", "Default"], ["wood", "Wood"], ["tile", "Tile"], ["carpet", "Carpet"], ["concrete", "Concrete"], ["stone", "Stone"]]
 const PAINTS := [["", "Default"], ["white", "White"], ["cream", "Cream"], ["grey", "Grey"], ["blue", "Blue"], ["green", "Green"], ["yellow", "Yellow"]]
 const WALL_T := [[0.09, "Thin partition 9 cm"], [0.12, "Interior 12 cm"], [0.2, "Exterior 20 cm"], [0.3, "Thick 30 cm"]]
@@ -1530,6 +1537,9 @@ func _set_tool(id: String) -> void:
 	_shell.set_mode("" if id == "select" else "%s · Esc to put it down" % _tool_label(id))
 	_rebuild_tool_opts()
 	_say(_canvas.tool_hint())
+	# a tool change can take away what the inspector shows (a piece of furniture left
+	# behind by Furnish): with the selection unchanged nothing else would rebuild it
+	_insp_dirty = true
 
 
 func tool_id() -> String:
@@ -1572,6 +1582,31 @@ func _rebuild_tool_opts() -> void:
 					(_canvas.opening_opts[tl] as Dictionary)["style"] = str(v), "", "new_style")
 				FormRow.select_meta(r.control as OptionButton, str((_canvas.opening_opts[tl] as Dictionary).get("style", styles[0][0])))
 				_opts_box.add_child(r)
+		"zone":
+			var zt := FormRow.option("Use", SPACE_TYPES, func(v: Variant) -> void:
+				_canvas.zone_opts["type"] = str(v)
+				_canvas.zone_opts["label"] = _type_label(str(v)), "What the space is for", "zone_type")
+			FormRow.select_meta(zt.control as OptionButton, str(_canvas.zone_opts.get("type", "kitchen")))
+			_opts_box.add_child(zt)
+			var zn := FormRow.text_edit("Name", "(its use)", func(t: String) -> void: _canvas.zone_opts["name"] = t, "", "zone_name")
+			(zn.control as LineEdit).text = str(_canvas.zone_opts.get("name", ""))
+			_opts_box.add_child(zn)
+			_hint("A space is part of a room with no walls round it. Drag a rectangle, or click its corners and close it on the first one (Enter). It takes furniture and people like a room.")
+		"fireplace":
+			var fo: Dictionary = _canvas.opening_opts["fireplace"]
+			_opts_box.add_child(_len_edit("new_width", "Opening width", float(fo.get("w", HouseFireplace.W)), func(v: float) -> void:
+				fo["w"] = clampf(v, 0.4, 2.5)))
+			var fs := FormRow.option("Open on", [["", "The side I click"], ["both", "Both sides (thick wall)"]], func(v: Variant) -> void:
+				if str(v) == "":
+					fo.erase("sides")
+				else:
+					fo["sides"] = str(v), "", "new_fire_sides")
+			FormRow.select_meta(fs.control as OptionButton, str(fo.get("sides", "")))
+			_opts_box.add_child(fs)
+			var fsu := FormRow.option("Surround", FIRE_SURROUNDS, func(v: Variant) -> void: fo["surround"] = str(v), "", "new_fire_surround")
+			FormRow.select_meta(fsu.control as OptionButton, str(fo.get("surround", "stone")))
+			_opts_box.add_child(fsu)
+			_hint("Click a wall on the side the fire opens to. Where the wall is too thin for the firebox, a chimney breast stands out of it.")
 		"name":
 			var nm := FormRow.text_edit("Name", "Kitchen", func(t: String) -> void: _name_text = t, "", "name_text")
 			(nm.control as LineEdit).text = _name_text
@@ -1764,6 +1799,19 @@ func _hint(t: String) -> void:
 
 func _on_name_requested(p: Vector2) -> void:
 	var plan := _plan()
+	var zid := str(HousePlan.zone_at(plan, p).get("zid", ""))
+	if zid != "":
+		var znm := _name_text.strip_edges()
+		if znm == "":
+			znm = _type_label(_name_type) if _name_type != "" else "Space"
+		_push_undo()
+		var zpatch := {"name": znm}
+		if _name_type != "":
+			zpatch["type"] = _name_type
+		HousePlan.set_zone(plan, zid, zpatch)
+		_say("%s named" % znm)
+		_after_edit()
+		return
 	var r := HousePlan.room_at(plan, p)
 	if r.is_empty():
 		_say("Click inside a room to name it")
@@ -2818,6 +2866,9 @@ func _rebuild_inspector() -> void:
 				_insp_stair(str(sel["id"]))
 		"void":
 			_insp_box.add_child(KVRow.make("Open to below", "Delete removes it"))
+		"zone", "zone_corner":
+			if not HousePlan.zone(plan, str(sel["id"])).is_empty():
+				_insp_zone(plan, str(sel["id"]))
 		_:
 			_hint_insp("Nothing selected. Click a wall, a door, a room or a stair.")
 	if not _insp_box.get_children().is_empty() and not sel.is_empty():
@@ -2935,13 +2986,16 @@ func _insp_wall(plan: Dictionary, wid: String) -> void:
 func _insp_opening(plan: Dictionary, oid: String) -> void:
 	var o: Dictionary = plan["openings"][oid]
 	var typ := str(o["type"])
-	var tr := FormRow.option("Type", [["door", "Door"], ["window", "Window"], ["opening", "Doorway"]], func(v: Variant) -> void:
+	var tr := FormRow.option("Type", [["door", "Door"], ["window", "Window"], ["opening", "Doorway"], ["fireplace", "Fireplace"]], func(v: Variant) -> void:
 		_edit_then(func() -> void:
 			var d := HousePlan._opening_defaults(str(v))
 			HousePlanEdit.set_opening(_plan(), oid, {"type": str(v), "h": d["h"], "sill": d["sill"],
 				"style": d["style"], "swing": d["swing"]})), "", "ins_type")
 	FormRow.select_meta(tr.control as OptionButton, typ)
 	_insp_box.add_child(tr)
+	if typ == "fireplace":
+		_insp_fireplace(plan, oid)
+		return
 	if typ != "opening":
 		var styles: Array = DOOR_STYLES if typ == "door" else WINDOW_STYLES
 		var st := FormRow.option("Style", styles, func(v: Variant) -> void:
@@ -2988,6 +3042,101 @@ func _insp_opening(plan: Dictionary, oid: String) -> void:
 			_edit_then(func() -> void: HousePlanEdit.set_opening(_plan(), oid, {"flip": on})), "", "ins_flip")
 		(fl.control as CheckBox).set_pressed_no_signal(bool(o["flip"]))
 		_insp_box.add_child(fl)
+
+
+func _insp_fireplace(plan: Dictionary, oid: String) -> void:
+	var o: Dictionary = plan["openings"][oid]
+	var set_fp := func(patch: Dictionary) -> void:
+		_edit_then(func() -> void:
+			if not HousePlanEdit.set_opening(_plan(), oid, patch):
+				_say("It does not fit there"))
+	var wl: Dictionary = plan["walls"][str(o["wall"])]
+	var t := float(wl["t"])
+	var sd := FormRow.option("Open on", [["l", "Left side"], ["r", "Right side"], ["both", "Both sides"]], func(v: Variant) -> void:
+		set_fp.call({"sides": str(v)}), "Which face of the wall the fire opens on (left / right walking the wall from its first corner). Both = a see-through fireplace.", "ins_fire_sides")
+	FormRow.select_meta(sd.control as OptionButton, str(o["sides"]))
+	_insp_box.add_child(sd)
+	_insp_box.add_child(_len_edit("ins_w", "Opening width", float(o["w"]), func(v: float) -> void: set_fp.call({"w": v})))
+	_insp_box.add_child(_len_edit("ins_h", "Opening height", float(o["h"]), func(v: float) -> void: set_fp.call({"h": v})))
+	_insp_box.add_child(_len_edit("ins_sill", "Raised hearth", float(o["sill"]), func(v: float) -> void:
+		set_fp.call({"sill": clampf(v, 0.0, 0.9)}), "How high the firebox floor stands off the room's floor. 0 = a hearth on the floor."))
+	var bauto := HouseFireplace.breast(o, t, str(HouseFireplace.open_sides(o)[0]))
+	_insp_box.add_child(_len_edit("ins_breast", "Breast depth", bauto, func(v: float) -> void:
+		set_fp.call({"breast_m": clampf(v, 0.0, 1.5)}),
+		"How far the masonry stands out of the wall. The wall is %s thick; a firebox needs about %s." % [
+			HousePlanEdit.format_length(t), HousePlanEdit.format_length(HouseFireplace.FIREBOX_D + HouseFireplace.BACK_T)]))
+	if float(o.get("breast_m", -1.0)) >= 0.0:
+		var ba := Button.new()
+		ba.name = "ins_breast_auto"
+		ba.text = "Breast: as deep as it needs"
+		UITheme.style_button(ba)
+		ba.focus_mode = Control.FOCUS_NONE
+		ba.pressed.connect(func() -> void: set_fp.call({"breast_m": -1.0}), CONNECT_DEFERRED)
+		_insp_box.add_child(ba)
+	_insp_box.add_child(_len_edit("ins_hearth", "Hearth depth", float(o["hearth_m"]), func(v: float) -> void:
+		set_fp.call({"hearth_m": v}), "How far the hearth stone reaches into the room"))
+	var su := FormRow.option("Surround", FIRE_SURROUNDS, func(v: Variant) -> void: set_fp.call({"surround": str(v)}), "", "ins_fire_surround")
+	FormRow.select_meta(su.control as OptionButton, str(o["surround"]))
+	_insp_box.add_child(su)
+	var mn := FormRow.check("Mantel", "A shelf over it", func(on: bool) -> void: set_fp.call({"mantel": on}), "", "ins_fire_mantel")
+	(mn.control as CheckBox).set_pressed_no_signal(bool(o["mantel"]))
+	_insp_box.add_child(mn)
+	var lt := FormRow.check("Fire", "Lit", func(on: bool) -> void: set_fp.call({"lit": on}), "A fire burns in it in the 3D view", "ins_fire_lit")
+	(lt.control as CheckBox).set_pressed_no_signal(bool(o["lit"]))
+	_insp_box.add_child(lt)
+	var ch := Button.new()
+	ch.name = "ins_fire_chimney"
+	ch.text = "Put the chimney over it"
+	UiIcons.apply(ch, "house", "A chimney through the roof right over this fireplace (the house's look)")
+	UITheme.style_button(ch)
+	ch.focus_mode = Control.FOCUS_NONE
+	ch.pressed.connect(func() -> void: _chimney_over_fireplace(oid), CONNECT_DEFERRED)
+	_insp_box.add_child(ch)
+
+
+## The house's roof chimney moved over a fireplace (ONE undo step).
+func _chimney_over_fireplace(oid: String) -> void:
+	var plan := _plan()
+	if not (plan["openings"] as Dictionary).has(oid):
+		return
+	var o: Dictionary = plan["openings"][oid]
+	var c: Vector2 = HouseFireplace.plan_marks(plan, oid)["fire"]
+	_push_undo()
+	HouseLook.set_key(_spec, "chimney", true)
+	HouseLook.set_key(_spec, "chimney_at", [snappedf(c.x, 0.01), snappedf(c.y, 0.01)])
+	HouseLook.set_key(_spec, "chimney_material", "brick" if str(o["surround"]) == "brick" else "stone")
+	_dirty3d = true
+	_t3d = 0.2
+	_sync_look()
+	_say("The chimney stands over the fireplace")
+
+
+## A space (a zone): part of a room marked by its use, with no walls of its own.
+func _insp_zone(plan: Dictionary, zid: String) -> void:
+	var z := HousePlan.zone(plan, zid)
+	var nm := FormRow.text_edit("Name", "Kitchen", func(_t: String) -> void: pass, "", "ins_zone_name")
+	var ne := nm.control as LineEdit
+	ne.text = str(z.get("name", ""))
+	var commit_name := func(t: String) -> void:
+		if t.strip_edges() == str(z.get("name", "")):
+			return
+		_edit_then(func() -> void: HousePlan.set_zone(_plan(), zid, {"name": t.strip_edges()}))
+	ne.text_submitted.connect(commit_name)
+	ne.focus_exited.connect(func() -> void: commit_name.call(ne.text))
+	_insp_box.add_child(nm)
+	var ty := FormRow.option("Use", SPACE_TYPES, func(v: Variant) -> void:
+		_edit_then(func() -> void: HousePlan.set_zone(_plan(), zid, {"type": str(v)})), "What the space is for: a kitchen gets its counters and cooks, a bedroom its sleepers", "ins_zone_type")
+	FormRow.select_meta(ty.control as OptionButton, str(z.get("type", "")))
+	_insp_box.add_child(ty)
+	var fl := FormRow.option("Floor", FLOORS, func(v: Variant) -> void:
+		_edit_then(func() -> void: HousePlan.set_zone(_plan(), zid, {"floor": str(v)})), "Its own floor (a tiled kitchen in a wood-floored room). Default = the room's.", "ins_zone_floor")
+	FormRow.select_meta(fl.control as OptionButton, str(z.get("floor", "")))
+	_insp_box.add_child(fl)
+	var area := HouseGeo.area(HousePlan.zone_poly(z))
+	_insp_box.add_child(KVRow.make("Area", "%.1f m²" % area))
+	var host := HousePlan.room_at(plan, HousePlan._centroid(HousePlan.zone_poly(z)))
+	_insp_box.add_child(KVRow.make("In", str(host.get("name", "")) if not host.is_empty() and str(host.get("name", "")) != "" else ("a room" if not host.is_empty() else "no room")))
+	_hint_insp("Drag a corner to reshape it, drag inside to move it.")
 
 
 const WINDOW_GRIDS := [["", "Plain glass"], ["colonial", "Small panes all over"], ["cross", "Four panes a sash"], ["craftsman", "Small panes across the top"]]

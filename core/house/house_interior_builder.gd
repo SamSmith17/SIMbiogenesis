@@ -30,6 +30,7 @@ const SKIN_BASE := Color(0.52, 0.50, 0.48)
 const SKIN_BELOW_M := 0.3
 const PATTERNS := {"wood": 1.0, "tile": 2.0, "carpet": 3.0, "concrete": 4.0, "stone": 5.0}
 const FLOOR_LIFT := 0.005          ## floors sit this far over the storey height
+const ZONE_FLOOR_LIFT := 0.003     ## a zone's own floor lies this far over the room's
 const GUARD_H := 1.0
 const POST_STEP_M := 1.2
 const WALK_GAP_M := 0.9            ## a doorway never collides narrower than this
@@ -212,11 +213,19 @@ static func _walls(m: HouseMesh, doc: Dictionary, si: int, plan: Dictionary, roo
 			var n2 := nl if side == "l" else -nl
 			var f: Array = faces[side]
 			exposed[side] = _is_exposed(outer, ((f[0] as Vector2) + (f[1] as Vector2)) * 0.5 + n2 * 0.06)
+		# a door or window cuts both faces; a fireplace only the faces it is open on
+		var side_holes := {"l": [], "r": []}
 		for oid: String in ops:
 			var o: Dictionary = plan["openings"][oid]
+			if HouseFireplace.is_fireplace(o):
+				for sd: String in ["l", "r"]:
+					(side_holes[sd] as Array).append_array(HouseFireplace.face_holes(o, sd, fy, cy))
+				continue
 			var y0 := fy + float(o["sill"])
 			var y1 := minf(y0 + float(o["h"]), cy)
 			holes.append([float(o["at"]) - float(o["w"]) * 0.5, float(o["at"]) + float(o["w"]) * 0.5, y0, y1])
+		for sd: String in ["l", "r"]:
+			side_holes[sd] = holes + (side_holes[sd] as Array)
 		var fin: Dictionary = w.get("fin", {}) if w.get("fin") is Dictionary else {}
 		for side in ["l", "r"]:
 			var n2 := nl if side == "l" else -nl
@@ -225,11 +234,12 @@ static func _walls(m: HouseMesh, doc: Dictionary, si: int, plan: Dictionary, roo
 			var u1: float = ((f[1] as Vector2) - a).dot(d)
 			var lo := minf(u0, u1)
 			var hi := maxf(u0, u1)
+			var fholes: Array = side_holes[side]
 			if not exposed[side]:
 				# the outside of an outer wall: only the cutaway's skin draws it
 				if int(info["kind"]) == HouseCut.KIND_OUTER:
 					var n3s := Vector3(n2.x, 0.0, n2.y)
-					for r: Array in HouseGeo.panel_rects(lo, hi, skin_y0, skin_y1, holes):
+					for r: Array in HouseGeo.panel_rects(lo, hi, skin_y0, skin_y1, fholes):
 						var below := float(r[3]) <= fy + 1e-4
 						m.quad(SKIN, _fp(a, d, n2, h, float(r[0]), float(r[2])), _fp(a, d, n2, h, float(r[1]), float(r[2])),
 							_fp(a, d, n2, h, float(r[1]), float(r[3])), _fp(a, d, n2, h, float(r[0]), float(r[3])), n3s,
@@ -241,7 +251,7 @@ static func _walls(m: HouseMesh, doc: Dictionary, si: int, plan: Dictionary, roo
 				paint = str(room.get("paint", ""))
 			var col := _paint_color(paint)
 			var n3 := Vector3(n2.x, 0.0, n2.y)
-			var rects := HouseGeo.panel_rects(lo, hi, fy, cy, holes)
+			var rects := HouseGeo.panel_rects(lo, hi, fy, cy, fholes)
 			for r: Array in rects:
 				m.quad("walls", _fp(a, d, n2, h, float(r[0]), float(r[2])), _fp(a, d, n2, h, float(r[1]), float(r[2])),
 					_fp(a, d, n2, h, float(r[1]), float(r[3])), _fp(a, d, n2, h, float(r[0]), float(r[3])), n3, col)
@@ -254,7 +264,7 @@ static func _walls(m: HouseMesh, doc: Dictionary, si: int, plan: Dictionary, roo
 						HouseVault.emit_face(m, prof, cy, n3, col, func(u: float, y: float) -> Vector3:
 							return _fp(a, d, n2, h, u, y))
 			var hole_a := 0.0
-			for hl: Array in holes:
+			for hl: Array in fholes:
 				var cu0 := clampf(float(hl[0]), lo, hi)
 				var cu1 := clampf(float(hl[1]), lo, hi)
 				hole_a += maxf(cu1 - cu0, 0.0) * maxf(float(hl[3]) - float(hl[2]), 0.0)
@@ -266,6 +276,10 @@ static func _walls(m: HouseMesh, doc: Dictionary, si: int, plan: Dictionary, roo
 		_cap(m, plan, wid, a, d, h, ops, fy, cy)
 		for oid: String in ops:
 			var o: Dictionary = plan["openings"][oid]
+			if HouseFireplace.is_fireplace(o):
+				m.c0 = c_wall
+				HouseFireplace.emit(m, plan, oid, fy, cy, c_with, exposed)
+				continue
 			m.c0 = c_wall
 			_reveal(m, a, d, nl, h, o, fy, cy, c_with)
 			m.c0 = c_with
@@ -450,7 +464,7 @@ static func _cap(m: HouseMesh, plan: Dictionary, wid: String, a: Vector2, d: Vec
 	var pieces: Array = [HousePlan.outline(plan, wid)]
 	for oid: String in ops:
 		var o: Dictionary = plan["openings"][oid]
-		if float(o["sill"]) > HouseCut.KNEE_M - 1e-3:
+		if float(o["sill"]) > HouseCut.KNEE_M - 1e-3 or HouseFireplace.is_fireplace(o):
 			continue
 		var u0 := float(o["at"]) - float(o["w"]) * 0.5
 		var u1 := float(o["at"]) + float(o["w"]) * 0.5
@@ -520,6 +534,16 @@ static func _floors(m: HouseMesh, doc: Dictionary, si: int, plan: Dictionary, ro
 			HouseVault.emit_beams(m, r["net"], vs, vc)
 		m.c0 = Color(0, 0, 0, 0)
 		m.add_tag_area("ceiling_n", 1.0)
+	# a zone with a floor of its own (tile in the kitchen end of an open plan) lies on the room's
+	# floor as an inlay, a few mm up
+	for z: Dictionary in HousePlan.zones(plan, rooms):
+		if (str(z.get("floor", "")) == "" and not TILE_ROOMS.has(str(z.get("type", "")))) \
+				or (z["net"] as PackedVector2Array).size() < 3:
+			continue
+		m.c0 = Color(0, 0, 0, 0)
+		m.c1.b = float(PATTERNS.get(_floor_kind(z), 0.0))
+		m.fill("floors", HouseGeo.ccw(z["net"]), voids, fy + FLOOR_LIFT + ZONE_FLOOR_LIFT, true, _floor_color(z))
+		m.c1.b = 0.0
 
 
 ## The slab's edge round every void of this storey (what you see looking
@@ -647,8 +671,8 @@ static func door_gaps(doc: Dictionary, si: int, plan: Dictionary = {}) -> Array:
 		var out_r := not _is_exposed(outer, mid - nl * (float(w["t"]) * 0.5 + 0.06))
 		for oid: String in HousePlan.openings_on(plan, wid):
 			var o: Dictionary = plan["openings"][oid]
-			if str(o["type"]) == "window":
-				continue
+			if str(o["type"]) == "window" or HouseFireplace.is_fireplace(o):
+				continue       # a fireplace is never a way through
 			var half := maxf(float(o["w"]), WALK_GAP_M) * 0.5
 			var u0 := maxf(float(o["at"]) - half, 0.0)
 			var u1 := minf(float(o["at"]) + half, wl)
@@ -689,6 +713,9 @@ static func collision_mesh(doc: Dictionary, step_m: float = -1.0, pieces: Array 
 		var storey_gaps := door_gaps(doc, si, plan)
 		for wid: String in wids:
 			_wall_solids(m, storey_gaps, plan, wid, fy, top_y, step_m)
+		for oid: String in plan["openings"]:
+			if HouseFireplace.is_fireplace(plan["openings"][oid]):
+				HouseFireplace.collision(m, plan, oid, fy, HouseDoc.ceiling_y(doc, si))
 		for st: Dictionary in doc["stairs"]:
 			if int(st["storey"]) == si:
 				HouseStairs.collision(m, HouseDoc.stair_solved(doc, str(st["id"])), fy)
@@ -967,6 +994,18 @@ static func attach(root: Node3D, spec: Dictionary) -> void:
 		lamp.set_meta("bld_light_mode", "on")
 		lamp.set_meta("storey", int(l["storey"]))
 		inner.add_child(lamp)
+	# a lit fireplace burns (HouseFireplace): flames and a warm light in its firebox
+	if spec.get("plan") is Dictionary:
+		for fr: Dictionary in HouseFireplace.fires(spec["plan"]):
+			if not bool(fr["lit"]):
+				continue
+			var fire := HouseHearthFire.new()
+			fire.name = "HearthFire_%s" % str(fr["id"]).replace(":", "_")
+			fire.configure(float(fr["w"]), float(fr["h"]), float(fr["depth"]))
+			var al: Vector3 = fr["along"]
+			fire.transform = Transform3D(Basis(al, Vector3.UP, al.cross(Vector3.UP)), fr["pos"])
+			fire.set_meta("storey", int(fr["storey"]))
+			inner.add_child(fire)
 	if e.has("outdoor") and (e["outdoor"] as ArrayMesh).get_surface_count() > 0:
 		var ok: Array = e["outdoor_kept"]
 		var om := MeshInstance3D.new()

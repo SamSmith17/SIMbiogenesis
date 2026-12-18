@@ -57,8 +57,8 @@ static func storey_elements(doc: Dictionary, si: int, loop: PackedVector2Array) 
 	oids.sort()
 	for oid: String in oids:
 		var o: Dictionary = plan["openings"][oid]
-		if not outer.has(str(o["wall"])):
-			continue
+		if not outer.has(str(o["wall"])) or HouseFireplace.is_fireplace(o):
+			continue        # a fireplace in an outside wall opens into the house only
 		var c := HousePlan.opening_pos(plan, oid)
 		var tol := float(plan["walls"][str(o["wall"])]["t"]) * 0.5 + HouseSync.EDGE_TOL_M
 		var edge := -1

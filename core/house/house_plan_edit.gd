@@ -500,6 +500,8 @@ static func move_opening_to(plan: Dictionary, oid: String, p: Vector2) -> bool:
 ## `bay_m` (a box bay's depth), a garage-style door's `garage_style` (how it opens,
 ## HouseGarage.STYLES) and `garage_look` (HouseGarage.LOOKS).
 const OPENING_LOOK_KEYS := ["grid", "bay_m", "garage_style", "garage_look"]
+## A fireplace's own keys (HouseFireplace), set as given and clamped by its fill.
+const FIREPLACE_KEYS := ["sides", "surround", "breast_m", "hearth_m", "mantel", "lit"]
 
 
 static func set_opening(plan: Dictionary, oid: String, patch: Dictionary) -> bool:
@@ -519,6 +521,13 @@ static func set_opening(plan: Dictionary, oid: String, patch: Dictionary) -> boo
 			o.erase(k)
 		else:
 			o[k] = pv
+	if str(o["type"]) == "fireplace":
+		for k: String in FIREPLACE_KEYS:
+			if patch.has(k):
+				o[k] = patch[k]
+		HouseFireplace.fill(o)
+		if str(before.get("type", "")) != "fireplace" and not patch.has("h"):
+			o["h"] = HouseFireplace.H
 	if patch.has("w"):
 		o["w"] = clampf(float(patch["w"]), HousePlan.MIN_OPENING_M, 6.0)
 	elif str(patch.get("style", "")) == "garage" and str(o["type"]) == "door" and float(o["w"]) < 1.5:
@@ -637,7 +646,27 @@ static func pick_doc(doc: Dictionary, si: int, p: Vector2, tol: float = 0.12) ->
 	for v: Dictionary in plan["voids"]:
 		if Geometry2D.is_point_in_polygon(p, HousePlan._poly_of(v["poly"])):
 			return {"kind": "void", "id": str(v["id"])}
+	var zc := zone_corner_at(plan, p, tol)
+	if not zc.is_empty():
+		return zc
+	var z := HousePlan.zone_at(plan, p)
+	if not z.is_empty():
+		return {"kind": "zone", "id": str(z["zid"])}
 	return base
+
+
+## A zone's corner under p: {kind "zone_corner", id, corner} or {}.
+static func zone_corner_at(plan: Dictionary, p: Vector2, tol: float = 0.12) -> Dictionary:
+	var best := {}
+	var best_d := tol * 1.5
+	for z: Dictionary in plan.get("zones", []):
+		var poly := HousePlan.zone_poly(z)
+		for i in poly.size():
+			var d := poly[i].distance_to(p)
+			if d <= best_d:
+				best_d = d
+				best = {"kind": "zone_corner", "id": str(z["id"]), "corner": i}
+	return best
 
 
 ## Deletes what `pk` names. A node takes its walls with it. A room only loses
@@ -657,6 +686,8 @@ static func delete(plan: Dictionary, pk: Dictionary) -> Dictionary:
 			return {"ok": HousePlan.remove_opening(plan, str(pk["id"])), "dropped": []}
 		"void":
 			return {"ok": HousePlan.remove_void(plan, str(pk["id"])), "dropped": []}
+		"zone", "zone_corner":
+			return {"ok": HousePlan.remove_zone(plan, str(pk["id"])), "dropped": []}
 		"room":
 			var r := room_by_key(plan, str(pk["id"]))
 			var tag := str(r.get("tag", ""))
@@ -715,6 +746,38 @@ static func _face_point(plan: Dictionary, p: Vector2, tol: float) -> Dictionary:
 				best_d = dist
 				best = {"p": face, "hit": true, "dir": d}
 	return best
+
+
+# --- zones (spaces with no walls) ------------------------------------------------
+
+## A rectangular zone (a space inside a room: the kitchen end of an open plan).
+## Returns its id or "".
+static func add_zone_rect(plan: Dictionary, a: Vector2, b: Vector2, zone_name: String = "",
+		zone_type: String = "") -> String:
+	var lo := Vector2(minf(a.x, b.x), minf(a.y, b.y))
+	var hi := Vector2(maxf(a.x, b.x), maxf(a.y, b.y))
+	if hi.x - lo.x < MIN_ROOM_SIDE_M or hi.y - lo.y < MIN_ROOM_SIDE_M:
+		return ""
+	return HousePlan.add_zone(plan, PackedVector2Array([lo, Vector2(hi.x, lo.y), hi, Vector2(lo.x, hi.y)]),
+		zone_name, zone_type)
+
+
+## A zone from clicked corners (3 or more). Returns its id or "".
+static func add_zone_poly(plan: Dictionary, pts: PackedVector2Array, zone_name: String = "",
+		zone_type: String = "") -> String:
+	return HousePlan.add_zone(plan, pts, zone_name, zone_type)
+
+
+## Moves one corner of a zone to p. False when the zone would be too small.
+static func move_zone_corner(plan: Dictionary, zid: String, corner: int, p: Vector2) -> bool:
+	var z := HousePlan.zone(plan, zid)
+	if z.is_empty():
+		return false
+	var poly: Array = (z["poly"] as Array).duplicate(true)
+	if corner < 0 or corner >= poly.size():
+		return false
+	poly[corner] = [p.x, p.y]
+	return HousePlan.set_zone(plan, zid, {"poly": poly})
 
 
 # --- voids and stairs (doc level) -----------------------------------------------

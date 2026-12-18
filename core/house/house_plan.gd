@@ -24,7 +24,12 @@ extends RefCounted
 ##    openings: {id: {wall, at, w, h, sill, type, style, swing, flip}},
 ##    tags: [{id, name, type, at: [x, z], floor?, paint?, open?, ceiling?}],
 ##    (ceiling: {kind flat|vaulted|tray, depth, tray_h, beams}, see HouseVault)
-##    fixtures: [...], voids: [{id, poly: [[x, z], ...]}]}
+##    fixtures: [...], voids: [{id, poly: [[x, z], ...]}],
+##    zones: [{id, name, type, poly: [[x, z], ...], floor?}]}
+## A ZONE is a space with no walls of its own: the kitchen end of an open-plan
+## room, an office corner. Every room is a space; a zone is a space that is not
+## a room. It takes a room's type (kitchen, dining, ...) and is a space people
+## use and furniture goes in, exactly like a room of that type (HouseRooms).
 ## An opening's `at` is its centre in metres from node `a` along the wall.
 ## Fixtures are Phase 7 and only survive edits here.
 ##
@@ -45,7 +50,7 @@ const MIN_OPENING_M := 0.3    ## narrower than this does not fit a wall
 
 static func empty() -> Dictionary:
 	return {"v": VERSION, "seq": 0, "nodes": {}, "walls": {}, "openings": {},
-		"tags": [], "fixtures": [], "voids": [], "level_h": LEVEL_H, "joist_m": JOIST_M}
+		"tags": [], "fixtures": [], "voids": [], "zones": [], "level_h": LEVEL_H, "joist_m": JOIST_M}
 
 
 ## The OSM footprint (or any outline) as the outer walls. An OSM footprint is
@@ -96,7 +101,7 @@ static func normalize(plan: Dictionary) -> Dictionary:
 	for k: String in ["nodes", "walls", "openings"]:
 		if not plan.get(k) is Dictionary:
 			plan[k] = {}
-	for k: String in ["tags", "fixtures", "voids"]:
+	for k: String in ["tags", "fixtures", "voids", "zones"]:
 		if not plan.get(k) is Array:
 			plan[k] = []
 	plan["level_h"] = float(plan.get("level_h", LEVEL_H))
@@ -149,6 +154,21 @@ static func normalize(plan: Dictionary) -> Dictionary:
 			seq = maxi(seq, int(str(vd["id"]).substr(1)))
 		voids.append(vd)
 	plan["voids"] = voids
+	var zl: Array = []
+	for z_v: Variant in plan["zones"]:
+		if not z_v is Dictionary or not (z_v as Dictionary).get("poly") is Array \
+				or ((z_v as Dictionary)["poly"] as Array).size() < 3:
+			continue
+		var zd: Dictionary = z_v
+		if str(zd.get("id", "")) == "":
+			seq += 1
+			zd["id"] = "z%d" % seq
+		else:
+			seq = maxi(seq, int(str(zd["id"]).substr(1)))
+		zd["name"] = str(zd.get("name", ""))
+		zd["type"] = str(zd.get("type", ""))
+		zl.append(zd)
+	plan["zones"] = zl
 	var fixtures: Array = []
 	for f_v: Variant in plan["fixtures"]:
 		if f_v is Dictionary:
@@ -688,6 +708,8 @@ static func _opening_defaults(typ: String) -> Dictionary:
 		"opening":
 			return {"type": "opening", "w": 1.2, "h": 2.1, "sill": 0.0, "style": "",
 				"swing": "", "flip": false}
+		"fireplace":
+			return HouseFireplace.defaults()
 	return {"type": "door", "w": 0.9, "h": 2.1, "sill": 0.0, "style": "single",
 		"swing": "l", "flip": false}
 
@@ -702,6 +724,8 @@ static func _opening_filled(o: Dictionary) -> Dictionary:
 	for k: String in ["w", "h", "sill"]:
 		o[k] = float(o[k])
 	o["flip"] = bool(o["flip"])
+	if str(o["type"]) == "fireplace":
+		HouseFireplace.fill(o)
 	return o
 
 
@@ -752,7 +776,8 @@ static func _opening_clash(plan: Dictionary, oid: String) -> bool:
 ## Puts a door, window or opening on a wall. `at` is the centre, metres from
 ## node a; it is clamped to keep the jamb from the joint faces. A wall too
 ## short narrows it; none fits, or it would overlap another, returns "".
-## opts: type (door | window | opening), style, h, sill, swing, flip.
+## opts: type (door | window | opening | fireplace), style, h, sill, swing, flip, and a
+## fireplace's own keys (HouseFireplace).
 static func add_opening(plan: Dictionary, wid: String, at: float, w: float = 0.0,
 		opts: Dictionary = {}) -> String:
 	if not (plan["walls"] as Dictionary).has(wid):
@@ -1258,6 +1283,131 @@ static func void_polys(plan: Dictionary) -> Array:
 		if bool(r.get("open", false)):
 			out.append(r["net"])
 	return out
+
+
+# --- zones: spaces with no walls -------------------------------------------------
+
+const MIN_ZONE_M2 := 0.5      ## a zone smaller than this is a slip of the pointer
+
+## Adds a zone (a space inside a room with no walls of its own). Any winding in,
+## CCW stored. Returns its id, or "" when it is too small.
+static func add_zone(plan: Dictionary, poly: PackedVector2Array, zone_name: String = "",
+		zone_type: String = "", opts: Dictionary = {}) -> String:
+	var p := poly.duplicate()
+	if p.size() < 3 or absf(_signed_area(p)) < MIN_ZONE_M2:
+		return ""
+	if _signed_area(p) < 0.0:
+		p.reverse()
+	if not plan.get("zones") is Array:
+		plan["zones"] = []
+	var z := {"id": _new_id(plan, "z"), "name": zone_name, "type": zone_type, "poly": _poly_arr(p)}
+	for k: String in ["floor"]:
+		if opts.has(k):
+			z[k] = opts[k]
+	(plan["zones"] as Array).append(z)
+	return str(z["id"])
+
+
+static func zone(plan: Dictionary, zid: String) -> Dictionary:
+	for z: Dictionary in plan.get("zones", []):
+		if str(z["id"]) == zid:
+			return z
+	return {}
+
+
+static func zone_poly(z: Dictionary) -> PackedVector2Array:
+	return _poly_of(z.get("poly", []))
+
+
+## Edits a zone: name, type, floor, poly (an Array of [x, z]).
+static func set_zone(plan: Dictionary, zid: String, patch: Dictionary) -> bool:
+	var z := zone(plan, zid)
+	if z.is_empty():
+		return false
+	for k: String in ["name", "type", "floor"]:
+		if patch.has(k):
+			z[k] = patch[k]
+	if patch.get("poly") is Array and (patch["poly"] as Array).size() >= 3:
+		var p := _poly_of(patch["poly"])
+		if absf(_signed_area(p)) < MIN_ZONE_M2:
+			return false
+		if _signed_area(p) < 0.0:
+			p.reverse()
+		z["poly"] = _poly_arr(p)
+	return true
+
+
+static func remove_zone(plan: Dictionary, zid: String) -> bool:
+	var zs: Array = plan.get("zones", [])
+	for i in zs.size():
+		if str((zs[i] as Dictionary)["id"]) == zid:
+			zs.remove_at(i)
+			return true
+	return false
+
+
+## Moves a zone by `delta` (plan metres).
+static func move_zone(plan: Dictionary, zid: String, delta: Vector2) -> bool:
+	var z := zone(plan, zid)
+	if z.is_empty():
+		return false
+	var out: Array = []
+	for q: Variant in z["poly"]:
+		out.append([float((q as Array)[0]) + delta.x, float((q as Array)[1]) + delta.y])
+	z["poly"] = out
+	return true
+
+
+## Every zone as a room-like dict, the shape `rooms` gives, so code that takes a
+## room takes a zone: {zone: true, zid, tag (= zid), name, type, poly, net (= poly,
+## cut to the rooms' floors), net_area, area, centroid, nodes [], walls [], spurs [],
+## holes [], floor?}. A zone outside every room keeps its own outline.
+static func zones(plan: Dictionary, rs: Array = []) -> Array:
+	var out: Array = []
+	var zs: Array = plan.get("zones", [])
+	if zs.is_empty():
+		return out
+	if rs.is_empty():
+		rs = rooms(plan)
+	for z: Dictionary in zs:
+		var poly := zone_poly(z)
+		if poly.size() < 3:
+			continue
+		var net := poly
+		var best := 0.0
+		for r: Dictionary in rs:
+			for q: PackedVector2Array in Geometry2D.intersect_polygons(poly, r["net"]):
+				var a := absf(_signed_area(q))
+				if a > best:
+					best = a
+					net = q
+		if _signed_area(net) < 0.0:
+			net = net.duplicate()
+			net.reverse()
+		var e := {"zone": true, "zid": str(z["id"]), "tag": str(z["id"]), "name": str(z.get("name", "")),
+			"type": str(z.get("type", "")), "poly": poly, "net": net, "net_area": absf(_signed_area(net)),
+			"area": absf(_signed_area(poly)), "centroid": _centroid(net), "nodes": [], "walls": [],
+			"spurs": [], "holes": []}
+		if z.has("floor"):
+			e["floor"] = z["floor"]
+		out.append(e)
+	return out
+
+
+## The zone holding a point (the smallest), or {}.
+static func zone_at(plan: Dictionary, p: Vector2) -> Dictionary:
+	var best: Dictionary = {}
+	for z: Dictionary in zones(plan):
+		if Geometry2D.is_point_in_polygon(p, z["poly"]) \
+				and (best.is_empty() or float(z["area"]) < float(best["area"])):
+			best = z
+	return best
+
+
+## The SPACE holding a point: a zone when one is there, else the room.
+static func space_at(plan: Dictionary, p: Vector2) -> Dictionary:
+	var z := zone_at(plan, p)
+	return z if not z.is_empty() else room_at(plan, p)
 
 
 ## The outside face of the house: the outer walls' outer faces. CCW.

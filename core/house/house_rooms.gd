@@ -107,7 +107,9 @@ static func rooms(doc: Dictionary) -> Array:
 	var out: Array = []
 	for si in HouseDoc.count(doc):
 		var plan := HouseDoc.storey(doc, si)
-		for r: Dictionary in HousePlan.rooms(plan):
+		var prs := HousePlan.rooms(plan)
+		# zones (spaces with no walls of their own) first: inside a room the zone wins
+		for r: Dictionary in HousePlan.zones(plan, prs) + prs:
 			var tag := str(r.get("tag", ""))
 			var ty := str(r.get("type", ""))
 			if tag == "" or ty == "":
@@ -116,7 +118,8 @@ static func rooms(doc: Dictionary) -> Array:
 			if net.size() < 3:
 				net = r["poly"]
 			out.append({"key": key_of(si, tag), "tag_id": tag, "storey": si, "name": str(r.get("name", "")),
-				"type": ty, "poly": net, "point": room_point(r), "area": float(r.get("net_area", 0.0))})
+				"type": ty, "poly": net, "point": room_point(r), "area": float(r.get("net_area", 0.0)),
+				"zone": bool(r.get("zone", false))})
 	if HouseOutdoor.has_any(doc):
 		out.append_array(HouseGarage.rooms(doc))      # a garage is a room typed "garage" (no NPC role)
 	return out
@@ -131,12 +134,15 @@ static func space_rooms(doc: Dictionary) -> Array:
 	return out
 
 
-## The room holding a plan point on a storey ({} if none).
+## The space holding a plan point on a storey ({} if none): the smallest, so
+## a zone inside a room wins over the room round it.
 static func room_at(doc: Dictionary, storey: int, p: Vector2) -> Dictionary:
+	var best: Dictionary = {}
 	for r: Dictionary in rooms(doc):
-		if int(r["storey"]) == storey and Geometry2D.is_point_in_polygon(p, r["poly"]):
-			return r
-	return {}
+		if int(r["storey"]) == storey and Geometry2D.is_point_in_polygon(p, r["poly"]) \
+				and (best.is_empty() or float(r["area"]) < float(best["area"])):
+			best = r
+	return best
 
 
 # --- frames ----------------------------------------------------------------------

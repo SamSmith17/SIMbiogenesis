@@ -14,7 +14,8 @@ extends RefCounted
 ## The prop is registered as the room's space(s): the SpaceRegistry holds
 ## {kind: prop, prop_id}, with the room's own point as the anchor, so people
 ## walk to the room even after it is reshaped. The plan tag stores
-## `space_prop_id`.
+## `space_prop_id`. A ZONE (a space drawn inside a room, no walls) is a room here:
+## a kitchen zone in an open-plan living room gets its own kitchen prop.
 ##
 ## Equipment and furniture (a battery bank, an inverter, a network cabinet, a
 ## water heater, flat-pack beds and tables) are props mounted owned on the
@@ -194,7 +195,7 @@ static func _write_tag_ids(main: Node, house_id: String, tags: Dictionary) -> vo
 	var changed := false
 	var storeys: Array = (spec["plan"] as Dictionary)["storeys"]
 	for si in storeys.size():
-		for t_v in (storeys[si] as Dictionary).get("tags", []):
+		for t_v in ((storeys[si] as Dictionary).get("tags", []) as Array) + ((storeys[si] as Dictionary).get("zones", []) as Array):
 			var t: Dictionary = t_v
 			var k := HouseRooms.key_of(si, str(t.get("id", "")))
 			var want := str(tags.get(k, ""))

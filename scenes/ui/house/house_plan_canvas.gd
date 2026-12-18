@@ -36,7 +36,7 @@ signal service_remove(fid: String)
 signal roof_commit(pieces: Array, sel_id: String, msg: String)
 signal roof_selected(id: String)
 
-const TOOLS := ["select", "wall", "room", "door", "window", "opening", "name", "measure", "delete", "void", "stair", "furnish", "services", "roof", "outside"]
+const TOOLS := ["select", "wall", "room", "zone", "door", "window", "opening", "fireplace", "name", "measure", "delete", "void", "stair", "furnish", "services", "roof", "outside"]
 const ZOOM_MIN := 8.0
 const ZOOM_MAX := 400.0
 const CLICK_PX := 4.0
@@ -69,7 +69,11 @@ var pan := Vector2(80, 80)
 ## What the next stair looks like (the modal edits it).
 var stair_opts: Dictionary = {"shape": "straight", "yaw_deg": 0.0, "turn": "left"}
 ## What the next door / window is (the modal edits it).
-var opening_opts: Dictionary = {"door": {"style": "single"}, "window": {"style": "double_hung"}, "opening": {}}
+var opening_opts: Dictionary = {"door": {"style": "single"}, "window": {"style": "double_hung"}, "opening": {},
+	"fireplace": {}}
+## What the next zone (a space drawn inside a room, no walls) is: {name, type, label}.
+## An empty name takes `label` (the modal sets it to the kind's word).
+var zone_opts: Dictionary = {"name": "", "type": "kitchen", "label": "Kitchen"}
 var wall_t := HousePlan.INT_T
 var show_dims := true
 var show_below := true
@@ -101,6 +105,9 @@ var _room_dragging := false
 var _meas_a: Variant = null
 var _meas_b: Variant = null
 var _void_a: Variant = null
+var _zone_a: Variant = null           # Vector2: a zone rectangle's first corner (drag)
+var _zone_drag := false
+var _zone_pts: PackedVector2Array = PackedVector2Array()   # a zone drawn corner by corner
 var _typed := ""
 var _auto_fit := true
 var _zoom_box: HBoxContainer
@@ -222,6 +229,10 @@ func tool_hint() -> String:
 			return "Click to start a wall, click again to carry on · type a length and Enter · double-click or Esc ends"
 		"room":
 			return "Drag across a room (inside corners) · or click a corner and type 3.6 x 2.8 and Enter"
+		"zone":
+			return "A space with no walls (the kitchen end of an open plan): drag a rectangle · or click corners and Enter (or click the first corner) · Esc cancels"
+		"fireplace":
+			return "Click a wall to put a fireplace in it · a thick wall can take one open on both sides · change it on the right"
 		"door", "window", "opening":
 			return "Click a wall to put it there · drag to slide it · change it on the right afterwards"
 		"name":
@@ -297,7 +308,8 @@ func typed() -> String:
 
 
 func draft_active() -> bool:
-	return _chain != null or _room_a != null or _meas_a != null or _void_a != null or not _drag.is_empty() or not _out_drag.is_empty()
+	return _chain != null or _room_a != null or _meas_a != null or _void_a != null or _zone_a != null \
+		or not _zone_pts.is_empty() or not _drag.is_empty() or not _out_drag.is_empty()
 
 
 func chain_from() -> Variant:
@@ -333,6 +345,9 @@ func cancel_draft() -> void:
 	_meas_a = null
 	_meas_b = null
 	_void_a = null
+	_zone_a = null
+	_zone_drag = false
+	_zone_pts = PackedVector2Array()
 	_typed = ""
 	_press_s = Vector2.INF
 	_pan_mode = false
@@ -442,9 +457,9 @@ func _on_press(mb: InputEventMouseButton) -> void:
 			if pk.is_empty():
 				_pan_mode = true
 				_press_btn = MOUSE_BUTTON_LEFT
-			elif ["node", "wall", "opening", "stair"].has(str(pk["kind"])):
+			elif ["node", "wall", "opening", "stair", "zone", "zone_corner"].has(str(pk["kind"])):
 				_drag = {"mode": str(pk["kind"]), "id": str(pk["id"]), "base": doc.duplicate(true),
-					"from": p, "started": false}
+					"from": p, "started": false, "corner": int(pk.get("corner", -1))}
 		"wall":
 			if mb.double_click:
 				_chain = null
@@ -468,7 +483,20 @@ func _on_press(mb: InputEventMouseButton) -> void:
 			else:
 				_commit_room(_room_a as Vector2, s2["p"], str(s2["kind"]) != "grid" and str(s2["kind"]) != "none")
 				_room_a = null
-		"door", "window", "opening":
+		"zone":
+			var sz := HousePlanEdit.snap(pl, p, null, _snap_opts(mods))
+			var qz: Vector2 = sz["p"]
+			if not _zone_pts.is_empty():
+				if _zone_pts.size() >= 3 and to_screen(_zone_pts[0]).distance_to(mb.position) <= PICK_PX * 1.4:
+					_commit_zone_poly()
+				elif mb.double_click and _zone_pts.size() >= 3:
+					_commit_zone_poly()
+				else:
+					_zone_pts.append(qz)
+			else:
+				_zone_a = qz
+				_zone_drag = true
+		"door", "window", "opening", "fireplace":
 			_drag = {"mode": "place", "started": false}
 		"name":
 			name_requested.emit(p)
@@ -553,7 +581,9 @@ func _on_motion(mm: InputEventMouseMotion) -> void:
 			_snap = HousePlanEdit.snap(pl, p, _chain, _snap_opts(mods))
 		"room":
 			_snap = HousePlanEdit.snap(pl, p, null, _snap_opts(mods))
-		"door", "window", "opening":
+		"zone":
+			_snap = HousePlanEdit.snap(pl, p, null, _snap_opts(mods))
+		"door", "window", "opening", "fireplace":
 			_snap = {}
 			_last_opening = HousePlanEdit.place_opening(pl, p, tool, _opening_w())
 		"measure":
@@ -607,8 +637,24 @@ func _drag_motion(mm: InputEventMouseMotion, p: Vector2, mods: Dictionary) -> vo
 			if not bool(mods.get("alt", false)):
 				dl = Vector2(snappedf(dl.x, 0.05), snappedf(dl.y, 0.05))
 			HousePlanEdit.move_stair(doc, str(_drag["id"]), at0 + dl)
+		"zone", "zone_corner":
+			_zone_drag_to(bpl, p, mods)
 	_rev += 1
 	changed.emit()
+
+
+## A zone drag: the whole zone, or one corner (snapped to wall faces and corners).
+func _zone_drag_to(bpl: Dictionary, p: Vector2, mods: Dictionary) -> void:
+	var zid := str(_drag["id"])
+	if str(_drag["mode"]) == "zone_corner":
+		var s := HousePlanEdit.snap(bpl, p, null, _snap_opts(mods))
+		_snap = s
+		HousePlanEdit.move_zone_corner(plan(), zid, int(_drag["corner"]), s["p"])
+		return
+	var dl := p - (_drag["from"] as Vector2)
+	if not bool(mods.get("alt", false)):
+		dl = Vector2(snappedf(dl.x, 0.05), snappedf(dl.y, 0.05))
+	HousePlan.move_zone(plan(), zid, dl)
 
 
 func _on_release(mb: InputEventMouseButton) -> void:
@@ -661,6 +707,8 @@ func _on_release(mb: InputEventMouseButton) -> void:
 							if not bool(mods.get("alt", false)):
 								dl = Vector2(snappedf(dl.x, 0.05), snappedf(dl.y, 0.05))
 							HousePlanEdit.move_stair(doc, str(_drag["id"]), at0 + dl)
+						"zone", "zone_corner":
+							_zone_drag_to(bpl, p, mods)
 					_end_edit()
 					_snap = {}
 					_done()
@@ -674,7 +722,18 @@ func _on_release(mb: InputEventMouseButton) -> void:
 					var s2 := HousePlanEdit.snap(pl, p, null, _snap_opts(mods))
 					_commit_room(_room_a as Vector2, s2["p"], str(s2["kind"]) != "grid" and str(s2["kind"]) != "none")
 					_room_a = null
-		"door", "window", "opening":
+		"zone":
+			if _zone_a != null and _zone_drag:
+				_zone_drag = false
+				if clicked:
+					# a click starts a zone drawn corner by corner
+					_zone_pts = PackedVector2Array([_zone_a as Vector2])
+					_zone_a = null
+				else:
+					var sz2 := HousePlanEdit.snap(pl, p, null, _snap_opts(mods))
+					_commit_zone_rect(_zone_a as Vector2, sz2["p"])
+					_zone_a = null
+		"door", "window", "opening", "fireplace":
 			if not _drag.is_empty():
 				_drag = {}
 				_place_opening_at(p)
@@ -701,6 +760,8 @@ func _place_opening_at(p: Vector2) -> void:
 	if not bool(r["ok"]):
 		status.emit("No room on a wall there")
 		return
+	if tool == "fireplace" and str(opts.get("sides", "")) != "both":
+		opts["sides"] = fireplace_side(pl, str(r["wid"]), p)
 	_begin_edit()
 	var oid := HousePlanEdit.add_opening_at(pl, p, tool, float(opts.get("w", 0.0)), opts)
 	_end_edit()
@@ -711,6 +772,23 @@ func _place_opening_at(p: Vector2) -> void:
 	_done()
 
 
+## Which face of wall `wid` a fireplace placed at p opens on: the side of the wall the
+## pointer is on, but never the outside of the house.
+static func fireplace_side(pl: Dictionary, wid: String, p: Vector2) -> String:
+	var w: Dictionary = pl["walls"][wid]
+	var a := HousePlan.pos(pl, str(w["a"]))
+	var d := (HousePlan.pos(pl, str(w["b"])) - a).normalized()
+	var nl := Vector2(-d.y, d.x)
+	var side := "l" if (p - a).dot(nl) >= 0.0 else "r"
+	var outer := HousePlan.outer_poly(pl)
+	if outer.size() >= 3:
+		var mid := a + d * (Geometry2D.get_closest_point_to_segment(p, a, HousePlan.pos(pl, str(w["b"]))) - a).dot(d)
+		var probe := mid + (nl if side == "l" else -nl) * (float(w["t"]) * 0.5 + 0.1)
+		if not Geometry2D.is_point_in_polygon(probe, outer):
+			side = "r" if side == "l" else "l"
+	return side
+
+
 func _commit_wall(a: Vector2, b: Vector2) -> void:
 	if a.distance_to(b) < HousePlan.SNAP_M:
 		return
@@ -718,6 +796,40 @@ func _commit_wall(a: Vector2, b: Vector2) -> void:
 	HousePlan.add_wall(plan(), a, b, {"t": wall_t})
 	_end_edit()
 	_done()
+
+
+func _zone_name() -> String:
+	var nm := str(zone_opts.get("name", "")).strip_edges()
+	return nm if nm != "" else str(zone_opts.get("label", ""))
+
+
+func _commit_zone_rect(a: Vector2, b: Vector2) -> void:
+	_begin_edit()
+	var zid := HousePlanEdit.add_zone_rect(plan(), a, b, _zone_name(), str(zone_opts.get("type", "")))
+	_end_edit()
+	if zid == "":
+		status.emit("Drag a space at least 30 cm each way")
+		return
+	_set_sel({"kind": "zone", "id": zid})
+	status.emit("%s marked: a space with no walls" % (_zone_name() if _zone_name() != "" else "A space"))
+	_done()
+
+
+## Closes the zone drawn corner by corner. True when there was one to close.
+func _commit_zone_poly() -> bool:
+	if _zone_pts.size() < 3:
+		return false
+	var pts := _zone_pts
+	_zone_pts = PackedVector2Array()
+	_begin_edit()
+	var zid := HousePlanEdit.add_zone_poly(plan(), pts, _zone_name(), str(zone_opts.get("type", "")))
+	_end_edit()
+	if zid == "":
+		status.emit("That space is too small")
+		return true
+	_set_sel({"kind": "zone", "id": zid})
+	_done()
+	return true
 
 
 func _commit_room(a: Vector2, b: Vector2, snap_walls: bool) -> void:
@@ -812,6 +924,16 @@ func handle_key(k: InputEventKey) -> bool:
 			return true
 		if (k.keycode == KEY_DELETE or k.keycode == KEY_BACKSPACE) and furn_sel != "":
 			furnish_remove.emit(furn_sel)
+			return true
+	if tool == "zone" and not _zone_pts.is_empty() and not k.ctrl_pressed:
+		if k.keycode == KEY_ENTER or k.keycode == KEY_KP_ENTER:
+			if not _commit_zone_poly():
+				status.emit("Click at least three corners")
+			queue_redraw()
+			return true
+		if k.keycode == KEY_BACKSPACE:
+			_zone_pts.remove_at(_zone_pts.size() - 1)
+			queue_redraw()
 			return true
 	if k.keycode == KEY_ESCAPE:
 		if _typed != "":
@@ -952,6 +1074,7 @@ func _draw() -> void:
 		_draw_ghost(HouseDoc.storey(doc, si - 1))
 	var pl := plan()
 	_draw_rooms()
+	_draw_zones()
 	_draw_voids()
 	_draw_walls(pl)
 	_draw_openings(pl)
@@ -1102,7 +1225,7 @@ func _draw_rooms() -> void:
 		_fill(_scr(net), _room_col(r))
 		if bool(r.get("open", false)):
 			_hatch(net, COL_VOID)
-		var c := to_screen(r["centroid"])
+		var c := to_screen(_room_label_at(r))
 		var nm := str(r["name"])
 		var area := HousePlanEdit.format_area(float(r["net_area"]))
 		if zoom >= 14.0:
@@ -1111,6 +1234,56 @@ func _draw_rooms() -> void:
 				_text(c + Vector2(0, 8), area, COL_TEXT_S, 11)
 			else:
 				_text(c, area, COL_TEXT_S, 11)
+
+
+## Where a room's name goes: its centre, or (when a zone covers that) the middle
+## of the biggest part of the room no zone covers.
+func _room_label_at(r: Dictionary) -> Vector2:
+	var c: Vector2 = r["centroid"]
+	var zs: Array = plan().get("zones", [])
+	if zs.is_empty():
+		return c
+	var covered := false
+	for z: Dictionary in zs:
+		if Geometry2D.is_point_in_polygon(c, HousePlan.zone_poly(z)):
+			covered = true
+			break
+	if not covered:
+		return c
+	var pieces: Array = [r["net"]]
+	for z: Dictionary in zs:
+		var next: Array = []
+		for pc: PackedVector2Array in pieces:
+			for q: PackedVector2Array in Geometry2D.clip_polygons(pc, HousePlan.zone_poly(z)):
+				if HouseGeo.area(q) > 0.05:
+					next.append(q)
+		pieces = next
+	var best := PackedVector2Array()
+	var best_a := 0.0
+	for pc: PackedVector2Array in pieces:
+		if HouseGeo.area(pc) > best_a:
+			best_a = HouseGeo.area(pc)
+			best = pc
+	return HouseGeo.inner_point(best) if best.size() >= 3 else c
+
+
+## Zones (spaces with no walls): a light fill in the kind's colour, a dashed edge,
+## the name. They lie over the room they are in.
+func _draw_zones() -> void:
+	for z: Dictionary in HousePlan.zones(plan(), _rooms):
+		var poly: PackedVector2Array = z["poly"]
+		var col := _room_col(z)
+		col.a = 0.22
+		_fill(_scr(poly), col)
+		var edge := Color.from_hsv(col.h, 0.5, 1.0, 0.9) if str(z["type"]) != "" else COL_TEXT_S
+		var sp := _scr(poly)
+		for i in sp.size():
+			_dashed(sp[i], sp[(i + 1) % sp.size()], edge)
+		if zoom >= 14.0:
+			var c := to_screen(z["centroid"])
+			var nm := str(z["name"])
+			_text(c + Vector2(0, -7), nm if nm != "" else "Space", Color(edge, 1.0), 12, true, true)
+			_text(c + Vector2(0, 8), HousePlanEdit.format_area(float(z["net_area"])), COL_TEXT_S, 10)
 
 
 func _hatch(poly: PackedVector2Array, col: Color) -> void:
@@ -1179,6 +1352,9 @@ func _draw_openings(pl: Dictionary) -> void:
 		var t := float(wall["t"])
 		var c := a + d * float(o["at"])
 		var w := float(o["w"])
+		if HouseFireplace.is_fireplace(o):
+			_draw_fireplace(pl, oid)
+			continue
 		# Cut the wall: a slightly fatter box so the band edges go too.
 		var cut := PackedVector2Array([c - d * w * 0.5 - n * t * 0.52, c + d * w * 0.5 - n * t * 0.52,
 			c + d * w * 0.5 + n * t * 0.52, c - d * w * 0.5 + n * t * 0.52])
@@ -1195,6 +1371,31 @@ func _draw_openings(pl: Dictionary) -> void:
 			draw_line(to_screen(c + d * w * 0.5 - n * t * 0.5), to_screen(c + d * w * 0.5 + n * t * 0.5), col, 1.5)
 		else:
 			_draw_door(c, d, n, w, o, col)
+
+
+const COL_FIREBOX := Color(0.16, 0.10, 0.08)
+const COL_HEARTH := Color(0.42, 0.40, 0.38)
+const COL_FLAME := Color(1.0, 0.55, 0.18)
+
+
+## A fireplace in plan: the breast standing out of the wall, the hearth on the floor,
+## the firebox through the wall and a flame mark in it.
+func _draw_fireplace(pl: Dictionary, oid: String) -> void:
+	var mk := HouseFireplace.plan_marks(pl, oid)
+	for hp: PackedVector2Array in mk["hearths"]:
+		_fill(_scr(hp), Color(COL_HEARTH, 0.85))
+		_line_poly(_scr(hp), Color(COL_TEXT_S, 0.8), 1.0)
+	for bp: PackedVector2Array in mk["breasts"]:
+		_fill(_scr(bp), COL_WALL)
+		_line_poly(_scr(bp), COL_WALL_EDGE, 1.0)
+	var box: PackedVector2Array = mk["box"]
+	_fill(_scr(box), COL_FIREBOX)
+	_line_poly(_scr(box), COL_FLAME.darkened(0.3), 1.2)
+	var c := to_screen(mk["fire"] as Vector2)
+	var r := clampf(0.12 * zoom, 3.0, 14.0)
+	var flame := PackedVector2Array([c + Vector2(0, -r * 1.3), c + Vector2(r * 0.7, r * 0.4), c + Vector2(0, r * 0.8),
+		c + Vector2(-r * 0.7, r * 0.4)])
+	draw_colored_polygon(flame, COL_FLAME if bool(pl["openings"][oid].get("lit", true)) else Color(COL_FLAME, 0.35))
 
 
 ## A door's leaf and swing arc. Swing "l" hinges at the wall's a-side jamb,
@@ -1341,6 +1542,15 @@ func _mark(pk: Dictionary, col: Color, w: float, pl: Dictionary) -> void:
 			for v: Dictionary in pl["voids"]:
 				if str(v["id"]) == str(pk["id"]):
 					_line_poly(_scr(HousePlan._poly_of(v["poly"])), col, w)
+		"zone", "zone_corner":
+			var z := HousePlan.zone(pl, str(pk["id"]))
+			if not z.is_empty():
+				var zp := HousePlan.zone_poly(z)
+				_line_poly(_scr(zp), col, w)
+				for i in zp.size():
+					var cs := to_screen(zp[i])
+					var hot := str(pk.get("kind", "")) == "zone_corner" and int(pk.get("corner", -1)) == i
+					draw_rect(Rect2(cs - Vector2(4, 4), Vector2(8, 8)), col if hot else Color(col, 0.6), hot, 1.5)
 		"stair":
 			for poly: PackedVector2Array in HouseDoc.stair_footprint(doc, str(pk["id"])):
 				_line_poly(_scr(poly), col, w)
@@ -1376,7 +1586,7 @@ func _draw_draft(pl: Dictionary) -> void:
 				var a2 := _room_a as Vector2
 				var b2: Vector2 = _snap["p"]
 				_draft_room(a2, b2)
-		"door", "window", "opening":
+		"door", "window", "opening", "fireplace":
 			if not _last_opening.is_empty():
 				_draw_opening_ghost()
 		"measure":
@@ -1388,6 +1598,27 @@ func _draw_draft(pl: Dictionary) -> void:
 				draw_circle(to_screen(pb), 3.5, COL_SEL)
 				var m := HousePlanEdit.measure(pl, pa, pb, 0.0) if _meas_b == null else {"len": pa.distance_to(pb)}
 				_pill((to_screen(pa) + to_screen(pb)) * 0.5 + Vector2(0, -14), HousePlanEdit.format_length(float(m["len"])))
+		"zone":
+			if _zone_a != null and not _snap.is_empty():
+				var za := _zone_a as Vector2
+				var zb: Vector2 = _snap["p"]
+				var zr := PackedVector2Array([za, Vector2(zb.x, za.y), zb, Vector2(za.x, zb.y)])
+				_fill(_scr(zr), Color(COL_HOVER, 0.12))
+				_line_poly(_scr(zr), COL_HOVER, 1.5)
+				_pill((to_screen(za) + to_screen(zb)) * 0.5, "%s x %s" % [HousePlanEdit.format_length(absf(zb.x - za.x)),
+					HousePlanEdit.format_length(absf(zb.y - za.y))])
+			elif not _zone_pts.is_empty():
+				var pts := _zone_pts.duplicate()
+				if not _snap.is_empty():
+					pts.append(_snap["p"])
+				var sp := _scr(pts)
+				for i in range(sp.size() - 1):
+					draw_line(sp[i], sp[i + 1], COL_HOVER, 1.5, true)
+				if pts.size() >= 3:
+					_dashed(sp[sp.size() - 1], sp[0], Color(COL_HOVER, 0.6))
+				for q in sp:
+					draw_circle(q, 3.0, COL_HOVER)
+				draw_arc(sp[0], PICK_PX * 1.4, 0.0, TAU, 18, Color(COL_OK, 0.8), 1.5, true)
 		"void":
 			if _void_a != null and not _snap.is_empty():
 				var va := _void_a as Vector2

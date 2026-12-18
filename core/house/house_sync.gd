@@ -164,7 +164,7 @@ static func exterior_elements(spec: Dictionary) -> Array:
 		oids.sort()
 		for oid: String in oids:
 			var o: Dictionary = plan["openings"][oid]
-			if not outer.has(str(o["wall"])):
+			if not outer.has(str(o["wall"])) or HouseFireplace.is_fireplace(o):
 				continue
 			if str(o.get("style", "")) == "garage" and str(o["type"]) == "door" and str(o.get("garage_look", "")) == "":
 				continue                # its own door (GarageDoors) fills the opening
