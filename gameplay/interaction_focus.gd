@@ -1019,12 +1019,12 @@ func _update_solar_focus(hit_pos: Vector3) -> bool:
 		_crosshair.set_target_active(true)
 	if _crosshair != null and _crosshair.has_method("set_prompt_text"):
 		if bool(info.get("added", false)):
-			_crosshair.set_prompt_text(I18n.f("Solar array added ({panel_count})", {"panel_count": UiText.count(int(info.get("panel_count", 0)), "panel")}))
+			_crosshair.set_prompt_text(I18n.f("Solar array on the graph ({panel_count}) — Interact to change its numbers", {"panel_count": UiText.count(int(info.get("panel_count", 0)), "panel")}))
 		else:
 			var act := "Interact"
 			if _prompt_ui != null and _prompt_ui.has_method("get_action_label"):
 				act = _prompt_ui.get_action_label("interact")
-			_crosshair.set_prompt_text(I18n.f("[{act} / Click] Add solar array to graph — {panel_count}, {capacity_kw} kW", {"act": act, "panel_count": UiText.count(int(info.get("panel_count", 0)), "panel"), "capacity_kw": "%.1f" % (float(info.get("capacity_kw", 0.0)))}))
+			_crosshair.set_prompt_text(I18n.f("[{act} / Click] Solar array — {panel_count}, {capacity_kw} kW: set its numbers, add it to the graph", {"act": act, "panel_count": UiText.count(int(info.get("panel_count", 0)), "panel"), "capacity_kw": "%.1f" % (float(info.get("capacity_kw", 0.0)))}))
 	return true
 
 
@@ -1410,6 +1410,11 @@ func _unhandled_input(event: InputEvent) -> void:
 	# No interactable under the crosshair — add a targeted OSM solar array to the graph.
 	if _solar_focus_idx >= 0 and _loader != null \
 			and _loader.has_method("add_solar_array_to_graph"):
+		# its real numbers first (panels, watts each), then onto the graph
+		if _loader.has_method("open_solar_array_window") \
+				and _loader.call("open_solar_array_window", _solar_focus_idx) != null:
+			get_viewport().set_input_as_handled()
+			return
 		if _loader.has_method("is_solar_array_added") \
 				and bool(_loader.call("is_solar_array_added", _solar_focus_idx)):
 			return

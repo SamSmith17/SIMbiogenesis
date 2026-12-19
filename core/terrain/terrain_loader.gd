@@ -532,6 +532,7 @@ func _process(delta: float) -> void:
 	if _reposition_prop != null:
 		_tick_prop_reposition(delta)
 	_tick_vehicle_logistics(delta)
+	_recheck_roof_solar(delta)
 	PerfMonitor.begin("terrain_tick")
 	if _veg_hidden:
 		_veg_hide_poll -= delta
@@ -1872,9 +1873,14 @@ func _apply_solar_arrays() -> void:
 		return
 	var azimuth := SolarArrayBuilder.default_azimuth_deg(_lat)
 	var panel_spec := SolarArrayBuilder.default_panel_spec()
+	_load_solar_overrides()
+	_solar_house_roofs = _placed_house_roofs()
+	_solar_houses_sig = _solar_house_signature()
+	_solar_index_buildings()
 	var container := Node3D.new()
 	container.name = "SolarArrays"
 	terrain.add_child(container)
+	var anchor_new := false
 	var total := 0
 	var idx := 0
 	for rec in arrays:
@@ -1889,19 +1895,77 @@ func _apply_solar_arrays() -> void:
 		var tilt := float(mount_defs["tilt_deg"])
 		var row_spec := panel_spec.duplicate(true)
 		row_spec["row_gap_m"] = float(panel_spec["row_gap_m"]) * float(mount_defs.get("row_gap_scale", 1.0))
-		var panels := SolarArrayBuilder.plan_panels(poly, tilt, row_spec)
-		if panels.is_empty():
-			continue
-		var base_y := _solar_array_base_y(poly, tags)
-		var node := SolarArrayBuilder.build_array_node(
-			"Array_%d" % idx, panels, base_y, tilt, row_spec, mount_style)
-		container.add_child(node)
 		var tag := _solar_array_tag(poly)
+		var ov: Dictionary = _solar_overrides.get(tag, {})
+		# an array that lies on a placed house goes where the house goes: its mapped
+		# outline and its groups are carried by the house's move since it was anchored
+		var carry := _solar_carry_for(ov)
+		if not carry.is_empty():
+			poly = _solar_carried(poly, carry)
+		var want := int(ov.get("count", 0))
+		var watts_each := float(ov.get("watts", panel_spec["panel_watts"]))
+		# an array over a roof lies ON it: rows across the slope, each panel at
+		# the roof's own height and tilt
+		# (only the roofs near this array are asked: a city has tens of thousands)
+		var on_roof: Dictionary = {}
+		if _solar_roofs_near(poly):
+			# groups the player set apart (a few modules on another roof plane, a row with
+			# a gap in it) are laid first, each inside its own outline; the rest goes in the
+			# mapped outline
+			var grouped: Array = []
+			var left := want
+			for part: Variant in ov.get("parts", []):
+				var pp := _solar_part_poly(part)
+				if not carry.is_empty():
+					pp = _solar_carried(pp, carry)
+				var pc := int((part as Dictionary).get("count", 0)) if part is Dictionary else 0
+				if pp.size() < 3 or pc <= 0:
+					continue
+				var pr := SolarArrayBuilder.plan_on_surface(pp, _solar_roof_at, panel_spec, pc)
+				if pr.is_empty():
+					continue
+				if on_roof.is_empty():
+					on_roof = pr.duplicate()
+				grouped.append_array(pr["xforms"])
+				left -= (pr["xforms"] as Array).size()
+			if grouped.is_empty():
+				on_roof = SolarArrayBuilder.plan_on_surface(poly, _solar_roof_at, panel_spec, want)
+			else:
+				if left > 0:
+					var rest := SolarArrayBuilder.plan_on_surface(poly, _solar_roof_at, panel_spec, left)
+					if not rest.is_empty():
+						grouped.append_array(rest["xforms"])
+				on_roof["xforms"] = grouped
+		var panels: Array = []
+		var base_y := 0.0
+		var node: Node3D
+		if not on_roof.is_empty():
+			panels = on_roof["xforms"]
+			tilt = float(on_roof["tilt_deg"])
+			base_y = ((panels[0] as Transform3D).origin).y
+			node = SolarArrayBuilder.build_surface_node("Array_%d" % idx, panels, panel_spec)
+			mount_style = SolarArrayBuilder.MOUNT_ROOF
+		else:
+			panels = SolarArrayBuilder.plan_panels(poly, tilt, row_spec)
+			if panels.is_empty():
+				continue
+			if want > 0 and panels.size() > want:
+				panels.resize(want)
+			base_y = _solar_array_base_y(poly, tags)
+			node = SolarArrayBuilder.build_array_node(
+				"Array_%d" % idx, panels, base_y, tilt, row_spec, mount_style)
+		container.add_child(node)
+		if not on_roof.is_empty() and not ov.has("anchor"):
+			anchor_new = _solar_anchor_now(tag, poly) or anchor_new
 		_solar_arrays.append({
 			"name": "Array_%d" % idx,
 			"poly": poly,
-			"panel_count": panels.size(),
-			"watts": float(panel_spec["panel_watts"]),
+			"panel_count": want if want > 0 else panels.size(),
+			"drawn_count": panels.size(),
+			"count_set": want > 0,
+			"on_roof": not on_roof.is_empty(),
+			"roof_azimuth": float(on_roof.get("azimuth_deg", azimuth)),
+			"watts": watts_each,
 			"panel_w_m": float(panel_spec["panel_w_m"]),
 			"panel_h_m": float(panel_spec["panel_h_m"]),
 			"gap_x_m": float(panel_spec["gap_x_m"]),
@@ -1909,13 +1973,15 @@ func _apply_solar_arrays() -> void:
 			"voc": float(panel_spec["voc"]),
 			"base_y": base_y,
 			"tilt": tilt,
-			"azimuth": azimuth,
+			"azimuth": float(on_roof.get("azimuth_deg", azimuth)),
 			"mount_style": mount_style,
 			"tag": tag,
 			"added": _added_solar_tags.has(tag),
 		})
-		total += panels.size()
+		total += want if want > 0 else panels.size()
 		idx += 1
+	if anchor_new:
+		_save_solar_overrides()
 	if _solar_arrays.is_empty():
 		container.queue_free()
 		return
@@ -1925,6 +1991,343 @@ func _apply_solar_arrays() -> void:
 	_notify_options_status(I18n.f("Found {solar_arrays} — look at one and press Interact to add it", {"solar_arrays": UiText.count(_solar_arrays.size(), "OSM solar array")}), "info")
 	# Re-apply the accumulated total for any arrays the player added before a rebuild.
 	_refresh_added_solar_total()
+
+
+# --- roof solar: the roof under an array, and the player's own numbers -----------
+
+var _solar_house_roofs: Array = []       ## [{inv, xf, model, reach}] placed houses with a roof model
+var _solar_houses_sig := 0
+var _solar_overrides: Dictionary = {}    ## tag -> {count, watts}: what the player says is there
+var _solar_overrides_path := ""
+var _solar_recheck_t := 0.0
+
+
+func solar_arrays_path() -> String:
+	return WorldPaths.site_file("solar_arrays", _lat, _lon)
+
+
+func _load_solar_overrides() -> void:
+	var path := solar_arrays_path()
+	if path == _solar_overrides_path:
+		return
+	_solar_overrides_path = path
+	_solar_overrides = {}
+	if not FileAccess.file_exists(path):
+		return
+	var v: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if v is Dictionary and (v as Dictionary).get("arrays") is Dictionary:
+		for k: Variant in ((v as Dictionary)["arrays"] as Dictionary):
+			var e: Variant = (v["arrays"] as Dictionary)[k]
+			if e is Dictionary:
+				_solar_overrides[str(k)] = {"count": maxi(int((e as Dictionary).get("count", 0)), 0),
+					"watts": clampf(float((e as Dictionary).get("watts", SolarArrayBuilder.PANEL_WATTS)), 10.0, 1000.0)}
+				if (e as Dictionary).get("parts") is Array and not ((e as Dictionary)["parts"] as Array).is_empty():
+					_solar_overrides[str(k)]["parts"] = ((e as Dictionary)["parts"] as Array).duplicate(true)
+				if (e as Dictionary).get("anchor") is Dictionary:
+					_solar_overrides[str(k)]["anchor"] = ((e as Dictionary)["anchor"] as Dictionary).duplicate()
+
+
+func _save_solar_overrides() -> void:
+	var f := FileAccess.open(solar_arrays_path(), FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify({"v": 1, "arrays": _solar_overrides}, "\t"))
+		f.close()
+
+
+## How an anchored array has moved: {} = not at all (no anchor, the house is gone or
+## packed, or it stands where it stood). Else {ax, az, ayaw, x, z, yaw}: the house's
+## place when the array was anchored to it, and now.
+func _solar_carry_for(ov: Dictionary) -> Dictionary:
+	var a: Variant = ov.get("anchor")
+	if not a is Dictionary:
+		return {}
+	for h: Dictionary in _solar_house_roofs:
+		if str(h.get("id", "")) != str((a as Dictionary).get("prop", "")):
+			continue
+		var out := {"ax": float(a.get("x", 0.0)), "az": float(a.get("z", 0.0)), "ayaw": float(a.get("yaw", 0.0)),
+			"x": float(h["x"]), "z": float(h["z"]), "yaw": float(h["yaw"])}
+		if absf(out["ax"] - out["x"]) < 0.005 and absf(out["az"] - out["z"]) < 0.005 \
+				and absf(wrapf(out["ayaw"] - out["yaw"], -180.0, 180.0)) < 0.01:
+			return {}
+		return out
+	return {}
+
+
+static func _solar_carried(poly: PackedVector2Array, c: Dictionary) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	var a0 := Vector2(float(c["ax"]), float(c["az"]))
+	var o1 := Vector2(float(c["x"]), float(c["z"]))
+	for q in poly:
+		var l := Vector3(q.x - a0.x, 0.0, q.y - a0.y).rotated(Vector3.UP, -deg_to_rad(float(c["ayaw"])))
+		out.append(StructureEarthworks.to_world(Vector2(l.x, l.z), o1, float(c["yaw"])))
+	return out
+
+
+## Ties an array that lies on a placed house's roof to that house as it stands now
+## (once): from then on it is carried with the house. True when an anchor was set.
+func _solar_anchor_now(tag: String, poly: PackedVector2Array) -> bool:
+	if poly.is_empty():
+		return false
+	var c := Vector2.ZERO
+	for q in poly:
+		c += q
+	c /= float(poly.size())
+	for h: Dictionary in _solar_house_roofs:
+		var lp3: Vector3 = (h["inv"] as Transform3D) * Vector3(c.x, (h["xf"] as Transform3D).origin.y, c.y)
+		if not RoofPieces.is_covered(h["model"], Vector2(lp3.x, lp3.z)):
+			continue
+		var e: Dictionary = _solar_overrides.get(tag, {"count": 0, "watts": SolarArrayBuilder.PANEL_WATTS})
+		e["anchor"] = {"prop": str(h["id"]), "x": float(h["x"]), "z": float(h["z"]), "yaw": float(h["yaw"])}
+		_solar_overrides[tag] = e
+		return true
+	return false
+
+
+## What the player says an array really is: how many panels, how many watts
+## each (count 0 = as many as fit). Saved with the world; the array is drawn
+## again, and an array already on the graph is put there again with the numbers.
+##
+## `parts` (null = keep what is saved, [] = none): groups of the same array that
+## stand apart, each `{poly: [[x, z], ...] in world metres, count}`. They are
+## laid first, each inside its own outline on the roof under it; what is left of
+## `count` goes in the mapped outline.
+func set_solar_array_override(idx: int, count: int, watts: float, parts: Variant = null) -> bool:
+	if idx < 0 or idx >= _solar_arrays.size():
+		return false
+	var tag := str(_solar_arrays[idx].get("tag", ""))
+	var was_added := bool(_solar_arrays[idx].get("added", false))
+	_load_solar_overrides()
+	var prev: Dictionary = _solar_overrides.get(tag, {})
+	var keep: Variant = prev.get("parts") if parts == null else parts
+	_solar_overrides[tag] = {"count": clampi(count, 0, 5000), "watts": clampf(watts, 10.0, 1000.0)}
+	if keep is Array and not (keep as Array).is_empty():
+		_solar_overrides[tag]["parts"] = (keep as Array).duplicate(true)
+	if prev.get("anchor") is Dictionary:
+		_solar_overrides[tag]["anchor"] = (prev["anchor"] as Dictionary).duplicate()
+	_save_solar_overrides()
+	_apply_solar_arrays()
+	if was_added:
+		for i in _solar_arrays.size():
+			if str(_solar_arrays[i].get("tag", "")) == tag:
+				_solar_arrays[i]["added"] = false
+				add_solar_array_to_graph(i, {"show_picker": false})
+	return true
+
+
+static func _solar_part_poly(part: Variant) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	if part is Dictionary and (part as Dictionary).get("poly") is Array:
+		for q: Variant in (part as Dictionary)["poly"]:
+			if q is Array and (q as Array).size() >= 2:
+				out.append(Vector2(float(q[0]), float(q[1])))
+	return out
+
+
+func get_solar_array_override(idx: int) -> Dictionary:
+	if idx < 0 or idx >= _solar_arrays.size():
+		return {}
+	return (_solar_overrides.get(str(_solar_arrays[idx].get("tag", "")), {}) as Dictionary).duplicate()
+
+
+## Placed houses with a pitched roof, as roof models in their own frames.
+func _placed_house_roofs() -> Array:
+	var out: Array = []
+	if _main == null:
+		return out
+	for rec: Variant in placed_prop_records():
+		if not rec is Dictionary or str((rec as Dictionary).get("model_id", "")) != "parametric_building":
+			continue
+		if bool((rec as Dictionary).get("packed", false)):
+			continue
+		var bs: Variant = (rec as Dictionary).get("building_spec")
+		if not bs is Dictionary or not (bs as Dictionary).get("plan") is Dictionary:
+			continue
+		var doc: Dictionary = (bs as Dictionary)["plan"]
+		var model := HouseVault.model_of(doc, HouseVault.pieces_for(bs))
+		if model.is_empty():
+			continue
+		var xf := HouseSpaces.house_frame(_main, rec)
+		var reach := 4.0
+		for q in HouseDoc.footprint(doc):
+			reach = maxf(reach, q.length() + 2.0)
+		out.append({"xf": xf, "inv": xf.affine_inverse(), "model": model, "reach": reach,
+			"id": str((rec as Dictionary).get("id", "")), "x": float((rec as Dictionary).get("x", 0.0)),
+			"z": float((rec as Dictionary).get("z", 0.0)), "yaw": float((rec as Dictionary).get("yaw", 0.0))})
+	return out
+
+
+## The mapped solar arrays that lie on a placed house's roof, as indices for
+## get_solar_array_info / add_solar_array_to_graph / open_solar_array_window.
+func solar_arrays_on_house(prop_id: String) -> Array:
+	var out: Array = []
+	for h: Dictionary in _solar_house_roofs:
+		if str(h.get("id", "")) != prop_id:
+			continue
+		var inv: Transform3D = h["inv"]
+		for i in _solar_arrays.size():
+			var poly: PackedVector2Array = (_solar_arrays[i] as Dictionary).get("poly", PackedVector2Array())
+			if poly.is_empty():
+				continue
+			var c := Vector2.ZERO
+			for q in poly:
+				c += q
+			c /= float(poly.size())
+			var lp3 := inv * Vector3(c.x, (h["xf"] as Transform3D).origin.y, c.y)
+			if RoofPieces.is_covered(h["model"], Vector2(lp3.x, lp3.z)):
+				out.append(i)
+	return out
+
+
+func _solar_house_signature() -> int:
+	var parts: Array = []
+	for rec: Variant in placed_prop_records():
+		if rec is Dictionary and str((rec as Dictionary).get("model_id", "")) == "parametric_building":
+			var r: Dictionary = rec
+			parts.append([r.get("id", ""), r.get("x", 0.0), r.get("z", 0.0), r.get("yaw", 0.0), r.get("y_offset", 0.0),
+				r.get("packed", false), hash(r.get("building_spec", {}))])
+	return hash(parts)
+
+
+## Arrays on a house's roof follow the house: drawn again when a placed house
+## was changed, moved or removed. Called a few times a second by the tick.
+func _recheck_roof_solar(delta: float) -> void:
+	var arrays: Variant = _osm_vectors.get("solar", [])
+	if not arrays is Array or (arrays as Array).is_empty():
+		return
+	_solar_recheck_t += delta
+	if _solar_recheck_t < 1.5:
+		return
+	_solar_recheck_t = 0.0
+	if _solar_house_signature() != _solar_houses_sig:
+		_apply_solar_arrays()
+
+
+## The roof over world (x, z) for a solar array: a placed house's first, else
+## the map's own building there. {ok, y, normal}.
+func _solar_roof_at(p: Vector2) -> Dictionary:
+	for h: Dictionary in _solar_house_roofs:
+		var xf: Transform3D = h["xf"]
+		if Vector2(p.x - xf.origin.x, p.y - xf.origin.z).length() > float(h["reach"]):
+			continue
+		var lp3: Vector3 = (h["inv"] as Transform3D) * Vector3(p.x, xf.origin.y, p.y)
+		var lp := Vector2(lp3.x, lp3.z)
+		var m: Dictionary = h["model"]
+		if not RoofPieces.is_covered(m, lp):
+			continue
+		var y := RoofPieces.height_at(m, lp)
+		var e := 0.12
+		var gx := (RoofPieces.height_at(m, lp + Vector2(e, 0)) - RoofPieces.height_at(m, lp - Vector2(e, 0))) / (2.0 * e)
+		var gz := (RoofPieces.height_at(m, lp + Vector2(0, e)) - RoofPieces.height_at(m, lp - Vector2(0, e))) / (2.0 * e)
+		# across a ridge or a step the two-sided slope means nothing: take one side
+		if absf(gx) > 3.0 or absf(gz) > 3.0:
+			gx = clampf(gx, -3.0, 3.0)
+			gz = clampf(gz, -3.0, 3.0)
+		var n := (xf.basis * Vector3(-gx, 1.0, -gz)).normalized()
+		return {"ok": true, "y": (xf * Vector3(lp.x, y, lp.y)).y, "normal": n}
+	for c: Dictionary in _solar_cands:
+		if not (c["rect"] as Rect2).has_point(p):
+			continue
+		if not c.has("poly"):
+			_solar_resolve_cand(c)
+		var cp: PackedVector2Array = c["poly"]
+		if cp.size() < 3 or not Geometry2D.is_point_in_polygon(p, cp):
+			continue
+		var rp := BuildingBuilder.roof_plane_at(cp, c["roof"], float(c["h"]), float(c["base"]), p)
+		if not rp.is_empty():
+			return {"ok": true, "y": float(rp["y"]), "normal": rp["normal"]}
+	return {"ok": false}
+
+
+const SOLAR_CELL_M := 96.0
+var _solar_bgrid: Dictionary = {}        ## Vector2i cell -> [candidate]: map buildings by where they stand
+var _solar_cands: Array = []             ## the candidates near the array being laid out
+
+
+## Every map building's bounds, in a grid, once per build of the arrays. A
+## building a placed house stands in for is left out (its roof is the house's).
+func _solar_index_buildings() -> void:
+	_solar_bgrid = {}
+	_solar_cands = []
+	var replaced := {}
+	for rec: Variant in placed_prop_records():
+		if rec is Dictionary and str((rec as Dictionary).get("type", "")) == "osm":
+			replaced[int((rec as Dictionary).get("building_idx", -1))] = true
+	for i in _buildings_data.size():
+		var d: Variant = _buildings_data[i]
+		if not (d is Dictionary):
+			continue
+		var pts: Variant = (d as Dictionary).get("points", PackedVector2Array())
+		if not (pts is PackedVector2Array) or (pts as PackedVector2Array).size() < 3:
+			continue
+		if replaced.has(int((d as Dictionary).get("idx", i))):
+			continue
+		var r := Rect2((pts as PackedVector2Array)[0], Vector2.ZERO)
+		for q in (pts as PackedVector2Array):
+			r = r.expand(q)
+		var cand := {"rect": r.grow(0.8), "rec": d}
+		var c0 := Vector2i((r.position / SOLAR_CELL_M).floor())
+		var c1 := Vector2i((r.end / SOLAR_CELL_M).floor())
+		if (c1.x - c0.x) * (c1.y - c0.y) > 400:
+			continue
+		for cx in range(c0.x, c1.x + 1):
+			for cz in range(c0.y, c1.y + 1):
+				var key := Vector2i(cx, cz)
+				if not _solar_bgrid.has(key):
+					_solar_bgrid[key] = []
+				(_solar_bgrid[key] as Array).append(cand)
+
+
+## Sets the roofs _solar_roof_at will ask for this outline. False = there is
+## no roof near it (a ground array): nothing needs asking.
+func _solar_roofs_near(poly: PackedVector2Array) -> bool:
+	var r := Rect2(poly[0], Vector2.ZERO)
+	for q in poly:
+		r = r.expand(q)
+	r = r.grow(2.0)
+	_solar_cands = []
+	var seen := {}
+	var c0 := Vector2i((r.position / SOLAR_CELL_M).floor())
+	var c1 := Vector2i((r.end / SOLAR_CELL_M).floor())
+	for cx in range(c0.x, c1.x + 1):
+		for cz in range(c0.y, c1.y + 1):
+			for c: Dictionary in _solar_bgrid.get(Vector2i(cx, cz), []):
+				if (c["rect"] as Rect2).intersects(r) and not seen.has(hash(c["rect"])):
+					seen[hash(c["rect"])] = true
+					_solar_cands.append(c)
+	if not _solar_cands.is_empty():
+		return true
+	var mid := r.get_center()
+	for h: Dictionary in _solar_house_roofs:
+		var xf: Transform3D = h["xf"]
+		if Vector2(mid.x - xf.origin.x, mid.y - xf.origin.z).length() <= float(h["reach"]) + r.size.length() * 0.5:
+			return true
+	return false
+
+
+func _solar_resolve_cand(c: Dictionary) -> void:
+	var d: Dictionary = c["rec"]
+	var params := BuildingBuilder.resolve_building_params(d, get_building_style_for(d))
+	var poly: PackedVector2Array = params["poly"]
+	c["poly"] = poly
+	if poly.size() < 3:
+		return
+	var base_y := -INF
+	for q in poly:
+		base_y = maxf(base_y, _ground_height_at(q.x, q.y))
+	c["roof"] = params["roof"]
+	c["h"] = float(params["height_m"])
+	c["base"] = base_y + float(params.get("base_offset_m", 0.0))
+
+
+## True when a placed house stands in for this map building (the map's own is hidden).
+func _osm_building_replaced(bidx: int) -> bool:
+	if bidx < 0:
+		return false
+	for rec: Variant in placed_prop_records():
+		if rec is Dictionary and int((rec as Dictionary).get("building_idx", -1)) == bidx \
+				and str((rec as Dictionary).get("type", "")) == "osm":
+			return true
+	return false
 
 
 ## Stable per-site key for an array from its footprint centroid (local metres, rounded).
@@ -4426,7 +4829,29 @@ func get_solar_array_info(idx: int) -> Dictionary:
 		"panel_count": count,
 		"capacity_kw": float(count) * float(rec.get("watts", SolarArrayBuilder.PANEL_WATTS)) / 1000.0,
 		"added": bool(rec.get("added", false)),
+		"watts": float(rec.get("watts", SolarArrayBuilder.PANEL_WATTS)),
+		"drawn_count": int(rec.get("drawn_count", count)),
+		"on_roof": bool(rec.get("on_roof", false)),
+		"tilt": float(rec.get("tilt", 0.0)),
+		"azimuth": float(rec.get("azimuth", 180.0)),
+		"tag": str(rec.get("tag", "")),
 	}
+
+
+func solar_array_index_of_tag(tag: String) -> int:
+	for i in _solar_arrays.size():
+		if str(_solar_arrays[i].get("tag", "")) == tag:
+			return i
+	return -1
+
+
+## The window for an array's real numbers (panels, watts each), and the way
+## onto the system graph. Null on a scene with no main.
+func open_solar_array_window(idx: int) -> Node:
+	if _main == null or idx < 0 or idx >= _solar_arrays.size():
+		return null
+	var host := _main.get_node_or_null("UILayer")
+	return (load("res://scenes/ui/solar_array_window.gd") as GDScript).call("open", host if host != null else _main, self, idx)
 
 
 ## Add the targeted array to the system graph as one compound array node and fold
@@ -4449,7 +4874,7 @@ func add_solar_array_to_graph(idx: int, opts: Dictionary = {}) -> bool:
 		"voc": float(opts.get("voc", rec.get("voc", SolarArrayBuilder.PANEL_VOC))),
 	})
 	var count := int(rec.get("panel_count", 0))
-	if poly.size() >= 3:
+	if poly.size() >= 3 and not bool(rec.get("on_roof", false)) and not bool(rec.get("count_set", false)):
 		count = SolarArrayBuilder.count_panels_for_footprint(poly, tilt, panel_spec)
 		rec["panel_count"] = count
 		rec["watts"] = float(panel_spec["panel_watts"])
@@ -4478,6 +4903,9 @@ func add_solar_array_to_graph(idx: int, opts: Dictionary = {}) -> bool:
 	}
 	if opts.has("controller_id"):
 		feed_opts["controller_id"] = str(opts["controller_id"])
+	if bool(rec.get("on_roof", false)):
+		# the roof it lies on decides where it faces
+		feed_opts["azimuth_deg"] = float(rec.get("roof_azimuth", 180.0))
 	_feed_solar_graph(count, watts, "OSM Solar", tag, feed_opts)
 	_refresh_added_solar_total()
 	if idx == _solar_focus_idx:

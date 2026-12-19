@@ -39,7 +39,7 @@ static func emit(m: HouseMesh, doc: Dictionary, o: Dictionary, fs: float) -> voi
 		return
 	var fy := HouseGarage.floor_y(o, fs)
 	# the slab: concrete from the ground up to the floor
-	m.prism("wood", poly, minf(fy - 0.15, -fs), fy, HouseGarage.SLAB_COL)
+	m.prism("wood", poly, fy - 0.3 if HouseGarage.has_own_floor(o) else minf(fy - 0.15, -fs), fy, HouseGarage.SLAB_COL)
 	for wall: Dictionary in HouseGarage.walls(doc, o):
 		_wall(m, o, wall, fy, fs)
 	# the ceiling under the roof, the inside of the room
@@ -156,7 +156,7 @@ static func _roof(m: HouseMesh, o: Dictionary, fs: float) -> void:
 static func collision(m: HouseMesh, doc: Dictionary, o: Dictionary, fs: float) -> void:
 	var poly := HouseGeo.ccw(HouseOutdoor.poly_of(o))
 	var fy := HouseGarage.floor_y(o, fs)
-	HouseInteriorBuilder.slab(m, poly, [], minf(fy - 0.2, -fs), fy)
+	HouseInteriorBuilder.slab(m, poly, [], fy - 0.3 if HouseGarage.has_own_floor(o) else minf(fy - 0.2, -fs), fy)
 	var wh := float(o.get("wall_h", HouseGarage.DEFAULT_WALL_H))
 	var dh := float(o.get("door_h", 2.13))
 	var t := HouseGarage.WALL_T

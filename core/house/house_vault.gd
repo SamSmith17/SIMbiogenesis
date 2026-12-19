@@ -17,6 +17,13 @@ extends RefCounted
 ## slope (a gable wall to the ridge, a side wall stops at the eave), and the
 ## services' attic zone leaves it out.
 ##
+## An OPEN TO ABOVE area is the same ceiling over a drawn outline instead of a whole
+## room (an open plan whose kitchen end is vaulted): a record in the top storey's
+## `voids` with kind "above" ({id, poly, kind, depth, beams}). The room's flat
+## ceiling is cut round it, the vault is drawn over it, the walls it reaches rise to
+## the slope, and where its edge crosses open floor a face closes it down to the
+## flat ceiling.
+##
 ## Triangles are cut along the roof's crease lines and at the two clamp levels,
 ## so every triangle lies in ONE plane and the ridge is a true crease. Each
 ## triangle's normal is written by hand (down, along its own plane).
@@ -36,6 +43,9 @@ const TIE_W := 0.10
 const TIE_H := 0.20
 const BEAM_COL := Color(0.45, 0.31, 0.19)
 const LIGHT_MAX_H := 3.4             ## a room light hangs no higher than this over the floor
+const AREA_KIND := "above"           ## a void record that is open to ABOVE (not cut out of the floor)
+const AREA_MIN_M2 := 0.05
+const EDGE_ON_WALL_M := 0.03         ## an area edge this near the room's outline is the wall's
 
 
 # --- the setting -----------------------------------------------------------------
@@ -63,11 +73,61 @@ static func make(kind: String, depth: float = DEPTH_DEFAULT, tray_h: float = TRA
 	return {"kind": kind, "depth": depth, "tray_h": tray_h, "beams": beams}
 
 
-## True when any tag of the top storey asks for a vault (a cheap test: no rooms are made).
+# --- open to above areas -----------------------------------------------------------
+
+static func is_area(v: Variant) -> bool:
+	return v is Dictionary and str((v as Dictionary).get("kind", "")) == AREA_KIND
+
+
+## An area record's ceiling setting (always a plain vault).
+static func area_setting(v: Dictionary) -> Dictionary:
+	return {"kind": "vaulted", "depth": clampf(float(v.get("depth", DEPTH_DEFAULT)), DEPTH_MIN, DEPTH_MAX),
+		"tray_h": TRAY_DEFAULT_M, "beams": bool(v.get("beams", false))}
+
+
+## The top storey's open-to-above areas: [{id, poly: PackedVector2Array, set}].
+static func areas(doc: Dictionary) -> Array:
+	var out: Array = []
+	var n := HouseDoc.count(doc)
+	if n < 1:
+		return out
+	for v: Variant in HouseDoc.storey(doc, n - 1).get("voids", []):
+		if is_area(v) and (v as Dictionary).get("poly") is Array:
+			var poly := HousePlan._poly_of((v as Dictionary)["poly"])
+			if poly.size() >= 3:
+				out.append({"id": str((v as Dictionary).get("id", "")), "poly": HouseGeo.ccw(poly),
+					"set": area_setting(v)})
+	return out
+
+
+## The area holding plan point p ({} when none does).
+static func area_at(ars: Array, p: Vector2) -> Dictionary:
+	for ar: Dictionary in ars:
+		if Geometry2D.is_point_in_polygon(p, ar["poly"]):
+			return ar
+	return {}
+
+
+## The parts of a room's ceiling (its net polygon) that lie under an area:
+## [{poly, set}].
+static func area_parts(ars: Array, net: PackedVector2Array) -> Array:
+	var out: Array = []
+	for ar: Dictionary in ars:
+		for q: PackedVector2Array in Geometry2D.intersect_polygons(HouseGeo.ccw(net), ar["poly"]):
+			if HouseGeo.area(q) > AREA_MIN_M2:
+				out.append({"poly": q, "set": ar["set"]})
+	return out
+
+
+## True when any tag of the top storey asks for a vault, or an area is drawn on it
+## (a cheap test: no rooms are made).
 static func has_any(doc: Dictionary) -> bool:
 	var n := HouseDoc.count(doc)
 	if n < 1:
 		return false
+	for v: Variant in HouseDoc.storey(doc, n - 1).get("voids", []):
+		if is_area(v):
+			return true
 	for tg: Variant in HouseDoc.storey(doc, n - 1).get("tags", []):
 		if tg is Dictionary and not setting(tg as Dictionary).is_empty():
 			return true
@@ -80,6 +140,12 @@ static func vaulted_rooms(doc: Dictionary) -> Array:
 	if not has_any(doc):
 		return out
 	var plan := HouseDoc.storey(doc, HouseDoc.count(doc) - 1)
+	var tagged := false
+	for tg: Variant in plan.get("tags", []):
+		if tg is Dictionary and not setting(tg as Dictionary).is_empty():
+			tagged = true
+	if not tagged:
+		return out
 	for r: Dictionary in HousePlan.rooms(plan):
 		var s := setting(r)
 		if not s.is_empty():
@@ -127,7 +193,38 @@ static func model_of(doc: Dictionary, pieces: Array) -> Dictionary:
 		mine.append(p)
 	if mine.is_empty():
 		return {}
-	return RoofPieces.model(mine, HouseRoofEdit.eaves_for(doc), 0.0)
+	return RoofPieces.model(mark_open(doc, mine), HouseRoofEdit.eaves_for(doc), 0.0)
+
+
+## The pieces with every ridge clerestory that stands over a vaulted ceiling
+## marked `open` (no roof under it, real holes for its panes): the shell and the
+## interior both build from this, so they agree. Others are returned as given.
+static func mark_open(doc: Dictionary, pieces: Array) -> Array:
+	var any := false
+	for p: Variant in pieces:
+		if p is Dictionary and str((p as Dictionary).get("kind", "")) == "clerestory" \
+				and str((p as Dictionary).get("band", "")) == "high":
+			any = true
+	if not any or doc.is_empty() or not has_any(doc):
+		return pieces
+	var nets := vault_nets(doc)
+	var out: Array = []
+	for p: Variant in pieces:
+		var q: Variant = p
+		if p is Dictionary and str((p as Dictionary).get("kind", "")) == "clerestory" \
+				and str((p as Dictionary).get("band", "")) == "high":
+			var body := HouseGeo.ccw(RoofPieces.body_poly(p))
+			for net: PackedVector2Array in nets:
+				var hit := false
+				for x: PackedVector2Array in Geometry2D.intersect_polygons(body, HouseGeo.ccw(net)):
+					if HouseGeo.area(x) > 0.2:
+						hit = true
+				if hit:
+					q = (p as Dictionary).duplicate(true)
+					(q as Dictionary)["open"] = true
+					break
+		out.append(q)
+	return out
 
 
 ## What the build needs: {model, fy, cy} or {} when the top storey has no vault.
@@ -138,14 +235,27 @@ static func context(doc: Dictionary, pieces: Array) -> Dictionary:
 	if m.is_empty():
 		return {}
 	var top := HouseDoc.count(doc) - 1
-	return {"model": m, "fy": HouseDoc.storey_y(doc, top), "cy": HouseDoc.ceiling_y(doc, top)}
+	var wins: Array = []
+	for w: Dictionary in RoofPieces.dormer_geometry(m)["windows"]:
+		if bool(w.get("open", false)):
+			wins.append(w)
+	return {"model": m, "fy": HouseDoc.storey_y(doc, top), "cy": HouseDoc.ceiling_y(doc, top), "areas": areas(doc),
+		"wins": wins}
 
 
 # --- the height ---------------------------------------------------------------------
 
 ## The roof's height at p, or the eave where no piece covers it.
 static func roof_at(model: Dictionary, p: Vector2) -> float:
-	var h := RoofPieces.height_at(model, p)
+	var h := RoofPieces.inside_height_at(model, p)
+	if h == -INF or not is_finite(h):
+		return float(model.get("eave_y", 0.0))
+	return h
+
+
+## roof_at for a corner of a ceiling triangle whose middle is c.
+static func roof_in(model: Dictionary, p: Vector2, c: Vector2) -> float:
+	var h := RoofPieces.inside_height_in(model, p, c)
 	if h == -INF or not is_finite(h):
 		return float(model.get("eave_y", 0.0))
 	return h
@@ -188,9 +298,11 @@ static func emit_ceiling(m: HouseMesh, net: PackedVector2Array, holes: Array, se
 		levels.append(maxf(fy + float(set["tray_h"]), cy) + depth)
 	for t: Array in tris2:
 		var tri3: Array = []
+		var c2: Vector2 = ((t[0] as Vector2) + (t[1] as Vector2) + (t[2] as Vector2)) / 3.0
 		for k in 3:
 			var q: Vector2 = t[k]
-			tri3.append(Vector3(q.x, roof_at(model, q), q.y))
+			tri3.append(Vector3(q.x, roof_in(model, q, c2), q.y))
+		_emit_steps(m, t, c2, net, holes, set, ctx, col)
 		var pieces: Array = [tri3]
 		for lv: float in levels:
 			var nxt: Array = []
@@ -210,6 +322,108 @@ static func emit_ceiling(m: HouseMesh, net: PackedVector2Array, holes: Array, se
 			m.tri("walls", p3[0], p3[1], p3[2], n, col)
 			m.add_tag_area("vault", n_area(p3))
 	m.add_tag_area("ceiling", HouseGeo.area(net))
+
+
+## Where the roof over the room STEPS (a clerestory's band and cheeks, one
+## block's wall line under another): the face that closes the step, drawn by
+## the triangle on the higher side, facing into it. A clerestory's open panes
+## are left as holes with glass in them.
+static func _emit_steps(m: HouseMesh, t: Array, c: Vector2, net: PackedVector2Array, holes: Array,
+		set: Dictionary, ctx: Dictionary, col: Color) -> void:
+	var model: Dictionary = ctx["model"]
+	var fy: float = ctx["fy"]
+	var cy: float = ctx["cy"]
+	var depth: float = set["depth"]
+	for k in 3:
+		var pa: Vector2 = t[k]
+		var pb: Vector2 = t[(k + 1) % 3]
+		var el := pa.distance_to(pb)
+		if el < 0.02:
+			continue
+		var d := (pb - pa) / el
+		var n_out := Vector2(d.y, -d.x)
+		var mid := (pa + pb) * 0.5
+		if n_out.dot(mid - c) < 0.0:
+			n_out = -n_out
+		var c2 := mid + n_out * 0.02
+		if not Geometry2D.is_point_in_polygon(c2, net):
+			continue
+		var in_hole := false
+		for hh: Variant in holes:
+			if hh is PackedVector2Array and Geometry2D.is_point_in_polygon(c2, hh):
+				in_hole = true
+		if in_hole:
+			continue
+		var m0 := _clamp_h(roof_in(model, pa, c) - depth, set, fy, cy)
+		var m1 := _clamp_h(roof_in(model, pb, c) - depth, set, fy, cy)
+		var o0 := _clamp_h(roof_in(model, pa, c2) - depth, set, fy, cy)
+		var o1 := _clamp_h(roof_in(model, pb, c2) - depth, set, fy, cy)
+		if m0 < o0 - 1e-4 or m1 < o1 - 1e-4:
+			continue
+		if m0 - o0 < 0.01 and m1 - o1 < 0.01:
+			continue
+		var n3 := Vector3(-n_out.x, 0.0, -n_out.y)
+		# the panes on this line, as [s0, s1, y0, y1] along the edge (s from pa)
+		var cuts: Array = []
+		for w: Dictionary in ctx.get("wins", []):
+			var wp: Vector2 = w["p"]
+			var wd: Vector2 = w["dir"]
+			var wo: Vector2 = w["out"]
+			if absf((pa - wp).dot(wo)) > 0.04 or absf(d.dot(wd)) < 0.999:
+				continue
+			var sgn := 1.0 if d.dot(wd) > 0.0 else -1.0
+			var ua := (pa - wp).dot(wd)
+			var sa := (float(w["u0"]) - ua) * sgn
+			var sb := (float(w["u1"]) - ua) * sgn
+			var s0 := clampf(minf(sa, sb), 0.0, el)
+			var s1 := clampf(maxf(sa, sb), 0.0, el)
+			if s1 - s0 > 1e-3:
+				cuts.append([s0, s1, float(w["y0"]), float(w["y1"])])
+		cuts.sort_custom(func(x: Array, y: Array) -> bool: return float(x[0]) < float(y[0]))
+		var at := 0.0
+		var put := func(s0: float, s1: float, lo_cap: float, hi_floor: float, glass: bool) -> void:
+			if s1 - s0 < 1e-4:
+				return
+			var f0 := s0 / el
+			var f1 := s1 / el
+			var q0 := pa + d * s0
+			var q1 := pa + d * s1
+			var lo0 := lerpf(o0, o1, f0)
+			var lo1 := lerpf(o0, o1, f1)
+			var hi0 := lerpf(m0, m1, f0)
+			var hi1 := lerpf(m0, m1, f1)
+			if glass:
+				var g0 := clampf(lo_cap, lo0, hi0)
+				var g1 := clampf(hi_floor, lo0, hi0)
+				if g1 - g0 > 0.02:
+					var keep0 := m.c0
+					m.c0 = Color(0, 0, 0, 0)
+					m.quad2("glass", Vector3(q0.x, g0, q0.y), Vector3(q1.x, g0, q1.y),
+						Vector3(q1.x, g1, q1.y), Vector3(q0.x, g1, q0.y), n3, HouseInteriorBuilder.GLASS)
+					m.c0 = keep0
+					# a casing round the pane, on the room's side
+					var e3 := n3 * 0.02
+					for bar: Array in [[q0, g0, q1, g0], [q0, g1, q1, g1], [q0, g0, q0, g1], [q1, g0, q1, g1]]:
+						var ba: Vector2 = bar[0]
+						var bb: Vector2 = bar[2]
+						m.bar("trim", Vector3(ba.x, float(bar[1]), ba.y) + e3, Vector3(bb.x, float(bar[3]), bb.y) + e3,
+							0.05, 0.03, HouseInteriorBuilder.CASING)
+				return
+			lo0 = maxf(lo0, hi_floor)
+			lo1 = maxf(lo1, hi_floor)
+			hi0 = minf(hi0, lo_cap)
+			hi1 = minf(hi1, lo_cap)
+			if hi0 - lo0 < 1e-4 and hi1 - lo1 < 1e-4:
+				return
+			m.quad("walls", Vector3(q0.x, lo0, q0.y), Vector3(q1.x, lo1, q1.y),
+				Vector3(q1.x, maxf(hi1, lo1), q1.y), Vector3(q0.x, maxf(hi0, lo0), q0.y), n3, col)
+		for cu: Array in cuts:
+			put.call(at, float(cu[0]), INF, -INF, false)
+			put.call(float(cu[0]), float(cu[1]), float(cu[2]), -INF, false)      # under the pane
+			put.call(float(cu[0]), float(cu[1]), INF, float(cu[3]), false)       # over it
+			put.call(float(cu[0]), float(cu[1]), float(cu[2]), float(cu[3]), true)
+			at = maxf(at, float(cu[1]))
+		put.call(at, el, INF, -INF, false)
 
 
 static func n_area(p3: Array) -> float:
@@ -259,24 +473,7 @@ static func _split_level(tri: Array, level: float) -> Array:
 ## the face never rises above `cy`. `p_at(u)` = the plan point on the face line.
 static func face_profile(model: Dictionary, set: Dictionary, fy: float, cy: float,
 		a: Vector2, d: Vector2, n_off: Vector2, lo: float, hi: float) -> Array:
-	var us: Array = [lo, hi]
-	var steps := maxi(ceili((hi - lo) / STEP_M), 1)
-	for i in range(1, steps):
-		us.append(lerpf(lo, hi, float(i) / float(steps)))
-	var p_lo := a + d * lo + n_off
-	var p_hi := a + d * hi + n_off
-	var lines: Array = model["lines"]
-	var boxes: Array = model["boxes"]
-	for li in lines.size():
-		var L: Vector3 = lines[li]
-		var d0 := L.x * p_lo.x + L.y * p_lo.y + L.z
-		var d1 := L.x * p_hi.x + L.y * p_hi.y + L.z
-		if (d0 > 1e-5 and d1 < -1e-5) or (d0 < -1e-5 and d1 > 1e-5):
-			var t := d0 / (d0 - d1)
-			var q := p_lo.lerp(p_hi, t)
-			if (boxes[li] as Rect2).grow(0.05).has_point(q):
-				us.append(lerpf(lo, hi, t))
-	us.sort()
+	var us := _face_us(model, a, d, n_off, lo, hi)
 	# the clamps' kinks: where the raw height crosses the flat top or the tray
 	var raw: Array = []
 	for u: float in us:
@@ -301,6 +498,109 @@ static func face_profile(model: Dictionary, set: Dictionary, fy: float, cy: floa
 			any = true
 		prof.append([u, h])
 	return prof if any else []
+
+
+## Where along a face the profile is sampled: its ends, every STEP_M, and where
+## the roof's creases cross it. Sorted.
+static func _face_us(model: Dictionary, a: Vector2, d: Vector2, n_off: Vector2, lo: float, hi: float) -> Array:
+	var us: Array = [lo, hi]
+	var steps := maxi(ceili((hi - lo) / STEP_M), 1)
+	for i in range(1, steps):
+		us.append(lerpf(lo, hi, float(i) / float(steps)))
+	var p_lo := a + d * lo + n_off
+	var p_hi := a + d * hi + n_off
+	var lines: Array = model["lines"]
+	var boxes: Array = model["boxes"]
+	for li in lines.size():
+		var L: Vector3 = lines[li]
+		var d0 := L.x * p_lo.x + L.y * p_lo.y + L.z
+		var d1 := L.x * p_hi.x + L.y * p_hi.y + L.z
+		if (d0 > 1e-5 and d1 < -1e-5) or (d0 < -1e-5 and d1 > 1e-5):
+			var t := d0 / (d0 - d1)
+			var q := p_lo.lerp(p_hi, t)
+			if (boxes[li] as Rect2).grow(0.05).has_point(q):
+				us.append(lerpf(lo, hi, t))
+	us.sort()
+	return us
+
+
+## `face_profile` for a wall face in a room with no vault of its own: it rises only
+## where the room beside it (`probe` = a short step off the face into the room) is
+## under an open-to-above area, and drops straight back at the area's edge.
+static func face_profile_areas(model: Dictionary, ars: Array, fy: float, cy: float,
+		a: Vector2, d: Vector2, n_off: Vector2, probe: Vector2, lo: float, hi: float) -> Array:
+	if ars.is_empty() or hi - lo < 1e-4:
+		return []
+	var q_lo := a + d * lo + n_off + probe
+	var q_hi := a + d * hi + n_off + probe
+	var touched := false
+	var us := _face_us(model, a, d, n_off, lo, hi)
+	for ar: Dictionary in ars:
+		var poly: PackedVector2Array = ar["poly"]
+		if Geometry2D.is_point_in_polygon(q_lo, poly) or Geometry2D.is_point_in_polygon(q_hi, poly):
+			touched = true
+		for k in poly.size():
+			var x: Variant = Geometry2D.segment_intersects_segment(q_lo, q_hi, poly[k], poly[(k + 1) % poly.size()])
+			if x != null:
+				touched = true
+				var ux := lo + ((x as Vector2) - q_lo).dot(d)
+				us.append(clampf(ux - 0.004, lo, hi))
+				us.append(clampf(ux + 0.004, lo, hi))
+	if not touched:
+		return []
+	us.sort()
+	var pts: Array = []          # [u, h, raw]
+	for u: float in us:
+		var p := a + d * u + n_off
+		var ar2 := area_at(ars, p + probe)
+		if ar2.is_empty():
+			pts.append([u, cy, cy - 1.0])
+		else:
+			var raw := roof_at(model, p) - float(ar2["set"]["depth"])
+			pts.append([u, maxf(raw, cy), raw])
+	var prof: Array = []
+	var any := false
+	for i in pts.size():
+		if i > 0:
+			var r0: float = pts[i - 1][2]
+			var r1: float = pts[i][2]
+			# the kink where the slope meets the flat ceiling, inside one area
+			if (r0 - cy) * (r1 - cy) < 0.0 and float(pts[i][0]) - float(pts[i - 1][0]) > 0.01 \
+					and minf(r0, r1) > cy - 0.9:
+				prof.append([lerpf(float(pts[i - 1][0]), float(pts[i][0]), (cy - r0) / (r1 - r0)), cy])
+		if float(pts[i][1]) > cy + 1e-3:
+			any = true
+		prof.append([pts[i][0], pts[i][1]])
+	return prof if any else []
+
+
+## The faces that close an area's edge where it crosses open floor (not along a
+## wall): from the flat ceiling up to the vault, facing into the area.
+static func emit_area_edges(m: HouseMesh, part: PackedVector2Array, net: PackedVector2Array,
+		set: Dictionary, ctx: Dictionary, col: Color) -> void:
+	var model: Dictionary = ctx["model"]
+	var fy: float = ctx["fy"]
+	var cy: float = ctx["cy"]
+	var n := part.size()
+	for i in n:
+		var pa := part[i]
+		var pb := part[(i + 1) % n]
+		var len := pa.distance_to(pb)
+		if len < 0.05:
+			continue
+		var mid := (pa + pb) * 0.5
+		if HouseGeo.edge_dist(mid, net) < EDGE_ON_WALL_M:
+			continue
+		var d := (pb - pa) / len
+		var n_in := Vector2(-d.y, d.x)
+		if not Geometry2D.is_point_in_polygon(mid + n_in * 0.05, part):
+			n_in = -n_in
+		var prof := face_profile(model, set, fy, cy, pa, d, n_in * 0.02, 0.0, len)
+		if prof.is_empty():
+			continue
+		emit_face(m, prof, cy, Vector3(n_in.x, 0.0, n_in.y), col, func(u: float, y: float) -> Vector3:
+			var q := pa + d * u
+			return Vector3(q.x, y, q.y))
 
 
 ## The wall face's extension into `m` (surface "walls", c0 the wall's): quads
@@ -417,4 +717,6 @@ static func vault_nets(doc: Dictionary) -> Array:
 	var out: Array = []
 	for v: Dictionary in vaulted_rooms(doc):
 		out.append(v["room"]["net"])
+	for ar: Dictionary in areas(doc):
+		out.append(ar["poly"])
 	return out

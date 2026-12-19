@@ -92,6 +92,10 @@ static func _emit_flights(m: HouseMesh, sol: Dictionary, fy: float, rails: bool 
 			if not rails:
 				continue
 			var y_r := y_a + slope * (s_r - s_a)
+			var style := str(sol.get("rail", "bars"))
+			if style != "bars":
+				HouseRails.emit(m, _pt(foot, dir, s_r, lat, y_r), _pt(foot, dir, run, lat, y_b), RAIL_H, style, RAIL)
+				continue
 			m.bar(TRIM, _pt(foot, dir, s_r, lat, y_r + RAIL_H), _pt(foot, dir, run, lat, y_b + RAIL_H),
 				0.05, 0.05, RAIL)
 			m.bar(TRIM, _pt(foot, dir, s_r, lat, y_r + RAIL_H * 0.5),
@@ -142,6 +146,12 @@ static func _emit_spiral(m: HouseMesh, sol: Dictionary, fy: float) -> void:
 	var riser := float(sol["riser"])
 	var n: int = sol["n"]
 	var treads: Array = sp["treads"]
+	var style := str(sol.get("rail", "bars"))
+	var rd: Dictionary = sp.get("run", {})
+	var rr := r - 0.03
+	# the handrail's last point so far: the run's rail carries on from it
+	var rail_end := Vector3.ZERO
+	var has_end := false
 	for t: Dictionary in treads:
 		m.prism(TRIM, t["poly"], fy + float(t["y"]) - TREAD_T, fy + float(t["y"]), WOOD)
 	for j in range(1, n + 1):
@@ -152,20 +162,110 @@ static func _emit_spiral(m: HouseMesh, sol: Dictionary, fy: float) -> void:
 			Vector3(c.x + u.x * (pr + r) * 0.5, fy + (float(j) - 0.5) * riser, c.y + u.y * (pr + r) * 0.5))
 		m.obox(TRIM, xf, Vector3(r - pr, riser, RISER_T), WOOD)
 	m.prism(TRIM, _circle(c, pr, 12), fy, fy + float(sol["rise"]) + 1.05, DARK)
-	var rr := r - 0.03
-	var prev := Vector3.ZERO
-	for k in range(0, n):
-		var u2 := Vector2.from_angle(deg_to_rad(a0 + sgn * float(k) * td))
-		var yt := fy + riser * (float(k) + 0.5)
-		var q := Vector3(c.x + u2.x * rr, yt + RAIL_H, c.y + u2.y * rr)
-		m.box(TRIM, Vector3(q.x, yt + (RAIL_H + 0.1) * 0.5 - 0.05, q.z), Vector3(0.04, RAIL_H + 0.1, 0.04), RAIL)
-		if k > 0:
-			m.bar(TRIM, prev, q, 0.05, 0.05, RAIL)
-		prev = q
+	if style != "none":
+		# ONE handrail round the outside: a post on every step, the rail from step to
+		# step, then level round the landing (the landing's own arc is left open where a
+		# straight landing leaves across it)
+		var pts: Array = []          # [point at tread height, post?]
+		for t: Dictionary in treads:
+			var ty := fy + float(t["y"])
+			if bool(t.get("landing", false)):
+				if rd.is_empty():
+					var la0 := float(t["a0"])
+					var la1 := float(t["a1"])
+					var ls := maxi(ceili(absf(la1 - la0) / 15.0), 1)
+					for lk in range(ls + 1):
+						var lu := Vector2.from_angle(deg_to_rad(lerpf(la0, la1, float(lk) / float(ls))))
+						pts.append([Vector3(c.x + lu.x * rr, ty, c.y + lu.y * rr), lk == ls])
+				else:
+					var lu0 := Vector2.from_angle(deg_to_rad(float(t["a0"])))
+					pts.append([Vector3(c.x + lu0.x * rr, ty, c.y + lu0.y * rr), true])
+				continue
+			var ta := float(t["a0"])
+			var tb := float(t["a1"])
+			# long steps get the rail bent round them, not a chord across the corner
+			var sub := maxi(ceili(absf(tb - ta) / 15.0), 1)
+			for sk in range(sub):
+				var uu := Vector2.from_angle(deg_to_rad(lerpf(ta, tb, (float(sk) + 0.5) / float(sub))))
+				# the rail climbs evenly (a helix), not in steps
+				var hy := ty - riser * 0.5 + riser * (float(sk) + 0.5) / float(sub)
+				pts.append([Vector3(c.x + uu.x * rr, hy, c.y + uu.y * rr), sk == 0, ty])
+		var up := Vector3(0, RAIL_H, 0)
+		for k in pts.size():
+			var q: Vector3 = pts[k][0]
+			if bool(pts[k][1]):
+				var py: float = float(pts[k][2]) if (pts[k] as Array).size() > 2 else q.y
+				var ptop := q.y + RAIL_H
+				m.box(TRIM, Vector3(q.x, (py + ptop) * 0.5, q.z), Vector3(0.04, ptop - py, 0.04), RAIL)
+			if k == 0:
+				continue
+			var p: Vector3 = pts[k - 1][0]
+			m.bar(TRIM, p + up, q + up, 0.05, 0.05, RAIL)
+			match style:
+				"balusters":
+					for bi in [0.33, 0.66]:
+						var bq: Vector3 = p.lerp(q, float(bi))
+						m.box(TRIM, bq + up * 0.5, Vector3(0.02, RAIL_H - 0.06, 0.02), RAIL)
+				"cable":
+					for ci in HouseRails.CABLES:
+						var cf := 0.12 + 0.165 * float(ci)
+						m.bar(TRIM, p + up * cf, q + up * cf, 0.012, 0.012, HouseRails.CABLE_COL)
+				"glass":
+					var gd := Vector3(q.x - c.x, 0.0, q.z - c.y).normalized()
+					m.quad2("glass", p + up * 0.08, q + up * 0.08, q + up * 0.95, p + up * 0.95, gd, HouseRails.GLASS_COL)
+				_:
+					m.bar(TRIM, p + up * 0.45, q + up * 0.45, 0.03, 0.03, RAIL)
+		if not pts.is_empty():
+			rail_end = pts[pts.size() - 1][0]
+			has_end = true
+	if not rd.is_empty():
+		# the straight top landing, and a rail down each side for as far as it stands over
+		# the opening (past the opening's edge it lies on the floor above and needs none)
+		var ry := fy + float(rd["y"]) + 0.004
+		m.prism(TRIM, rd["poly"], ry - TREAD_T, ry, WOOD)
+		if style == "none":
+			return
+		var rp0: Vector2 = rd["p0"]
+		var rdir: Vector2 = rd["dir"]
+		var rside := Vector2(-rdir.y, rdir.x) * (float(rd["w"]) * 0.5 - 0.03)
+		var open: Array = sol.get("open_above", [])
+		var near_sd := 0.0
+		if has_end:
+			var e2 := Vector2(rail_end.x, rail_end.z)
+			near_sd = 1.0 if e2.distance_to(rp0 + rside) < e2.distance_to(rp0 - rside) else -1.0
+		for sd in [-1.0, 1.0]:
+			var e0: Vector2 = rp0 + rside * float(sd) + rdir * 0.04
+			var ln := float(rd["len"])
+			if not open.is_empty():
+				var last := -1.0
+				var steps := maxi(ceili(ln / 0.04), 1)
+				for k in range(steps + 1):
+					var d := ln * float(k) / float(steps)
+					var q2: Vector2 = rp0 + rside * float(sd) + rdir * d
+					var inside := false
+					for op: Variant in open:
+						if op is PackedVector2Array and Geometry2D.is_point_in_polygon(q2, op):
+							inside = true
+							break
+					if not inside and last >= 0.0:
+						break
+					if inside:
+						last = d
+				ln = last
+			if ln < 0.12:
+				continue
+			var e1: Vector2 = rp0 + rside * float(sd) + rdir * ln
+			HouseRails.emit(m, Vector3(e0.x, ry, e0.y), Vector3(e1.x, ry, e1.y), RAIL_H, style, RAIL)
+			if has_end and float(sd) == near_sd:
+				# the stair's handrail carries on into this side
+				m.bar(TRIM, rail_end + Vector3(0, RAIL_H, 0), Vector3(e0.x, ry + RAIL_H, e0.y), 0.05, 0.05, RAIL)
 
 
 static func _collide_spiral(m: HouseMesh, sol: Dictionary, fy: float) -> void:
 	var sp: Dictionary = sol["spiral"]
+	var rd: Dictionary = sp.get("run", {})
+	if not rd.is_empty():
+		m.prism("col", rd["poly"], fy + float(rd["y"]) - RAMP_T, fy + float(rd["y"]), WOOD)
 	var c: Vector2 = sp["centre"]
 	var sgn := float(sp["turn_sgn"])
 	var riser := float(sol["riser"])
@@ -180,6 +280,8 @@ static func _collide_spiral(m: HouseMesh, sol: Dictionary, fy: float) -> void:
 			var f := 0.5
 			if v.distance_to(c) > 1e-4:
 				f = clampf(wrapf(rad_to_deg((v - c).angle()) - a0, -180.0, 180.0) * sgn / maxf(span, 1e-3), 0.0, 1.0)
+			if bool(t.get("landing", false)):
+				f = 1.0
 			top.append(Vector3(v.x, fy + float(t["y"]) - riser * (1.0 - f), v.y))
 		for i in range(1, top.size() - 1):
 			m.tri("col", top[0], top[i], top[i + 1], Vector3.UP, WOOD)

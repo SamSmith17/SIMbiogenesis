@@ -12,6 +12,12 @@ extends RefCounted
 ##     set height, falling away at `run` metres per metre of height).
 ##   * CUTS (a daylight cut or sunken patio in front of the glazing, a walkout
 ##     yard) and RAMPS (an entry ramp down to the floor).
+##   * PADS (`pads`: [{poly, y, run}]): ground made level at `y` over y0, cut
+##     where it stood higher and filled where lower (a terrace by an upper
+##     door, the paving round a pool).
+##   * PITS (`pits`: [{poly, floor_y, roof_y}]): further openings beside the
+##     main one, with nothing over them (a swimming pool's basin).
+## A berm may carry `y` (its top over y0) instead of a height over grade.
 ##
 ## All positions are metres in the PROP's frame (its yaw applied, scale
 ## already in metres: x right, z toward +Z at yaw 0, which faces south).
@@ -56,6 +62,8 @@ static func default_spec() -> Dictionary:
 		"berm": {},
 		"cuts": [],
 		"ramps": [],
+		"pads": [],
+		"pits": [],
 	}
 
 
@@ -74,7 +82,8 @@ static func spec_for_record(rec: Dictionary) -> Dictionary:
 		return e
 	if str(rec.get("model_id", "")) == BuildingFeatures.MODEL_ID \
 			and rec.get("building_spec", null) is Dictionary:
-		return BasementBuilder.earthworks_for_building(rec["building_spec"])
+		# a basement, a hillside lot, a pool: whatever the house's design asks of the ground
+		return HouseSite.earthworks_for(rec["building_spec"])
 	return {}
 
 
@@ -134,6 +143,8 @@ static func resolve(spec_in: Variant) -> Dictionary:
 					"run": clampf(_f(bd, "run", DEFAULT_RUN_M), 0.3, 12.0),
 					"crest": clampf(_f(bd, "crest", DEFAULT_CREST_M), 0.0, 6.0),
 				}
+				if bd.get("y") is float or bd.get("y") is int:
+					berm[side]["y"] = clampf(float(bd["y"]), -15.0, 30.0)
 	s["berm"] = berm
 	var cuts: Array = []
 	var cin: Variant = s.get("cuts", [])
@@ -162,6 +173,25 @@ static func resolve(spec_in: Variant) -> Dictionary:
 					"run": clampf(_f(rd, "run", DEFAULT_RUN_M), 0.3, 12.0),
 				})
 	s["ramps"] = ramps
+	var pads: Array = []
+	var pin: Variant = s.get("pads", [])
+	if pin is Array:
+		for pv in pin:
+			if pv is Dictionary and _poly_of((pv as Dictionary).get("poly", [])).size() >= 3:
+				var pd: Dictionary = pv
+				pads.append({"poly": pd["poly"], "y": clampf(_f(pd, "y", 0.0), -15.0, 30.0),
+					"run": clampf(_f(pd, "run", DEFAULT_RUN_M), 0.3, 12.0)})
+	s["pads"] = pads
+	var pits: Array = []
+	var tin: Variant = s.get("pits", [])
+	if tin is Array:
+		for tv in tin:
+			if tv is Dictionary and _poly_of((tv as Dictionary).get("poly", [])).size() >= 3:
+				var td: Dictionary = tv
+				var pf := clampf(_f(td, "floor_y", -1.5), -15.0, 30.0)
+				pits.append({"poly": td["poly"], "floor_y": pf,
+					"roof_y": clampf(_f(td, "roof_y", pf + 1.0), pf + 0.05, 30.0)})
+	s["pits"] = pits
 	s["on"] = bool(s.get("on", true))
 	s["hole"] = bool(s.get("hole", true))
 	s["slab"] = bool(s.get("slab", false))
@@ -234,6 +264,8 @@ static func placement(rec: Dictionary, grade_y: float) -> Dictionary:
 		var bb := to_world(e[1], origin, yaw)
 		var n := outward(to_world_poly(rp, origin, yaw), a, bb)
 		var top := y0 + float(spec["roof_y"]) if float(b["h"]) < 0.0 else grade_y + float(b["h"])
+		if b.has("y"):
+			top = y0 + float(b["y"])
 		berms.append({"a": a, "b": bb, "n": n, "top": top, "grade": grade_y,
 			"run": float(b["run"]), "crest": float(b["crest"])})
 	var hole := {}
@@ -244,9 +276,21 @@ static func placement(rec: Dictionary, grade_y: float) -> Dictionary:
 			"lights": bool(spec["lights"]), "grade": grade_y,
 			"wall_sides": spec["wall_sides"],
 			"rect_edges": _poly_of(spec.get("poly", [])).size() < 3}
+	var pads: Array = []
+	for pd in spec["pads"]:
+		pads.append({"poly": to_world_poly(_poly_of(pd["poly"]), origin, yaw),
+			"y": y0 + float(pd["y"]), "run": float(pd["run"])})
+	var pits: Array = []
+	var k := 0
+	for pt in spec["pits"]:
+		pits.append({"poly": to_world_poly(_poly_of(pt["poly"]), origin, yaw),
+			"floor": y0 + float(pt["floor_y"]), "roof": y0 + float(pt["roof_y"]),
+			"slab": false, "walls": false, "lights": false, "grade": grade_y, "pit": true,
+			"id": "%s_pit%d" % [str(rec.get("id", "")), k], "wall_sides": [], "rect_edges": false})
+		k += 1
 	return {"id": str(rec.get("id", "")), "spec": spec, "origin": origin, "yaw": yaw,
 		"grade": grade_y, "y0": y0, "foot": foot, "cuts": cuts, "ramps": ramps,
-		"berms": berms, "hole": hole}
+		"berms": berms, "hole": hole, "pads": pads, "pits": pits}
 
 
 ## The unit normal of edge a→b pointing out of the polygon.
@@ -273,6 +317,13 @@ static func reach_rect(pl: Dictionary) -> Rect2:
 		pts.append(r["a"])
 		pts.append(r["b"])
 		pad = maxf(pad, float(r["w"]) + float(r["run"]) * 6.0)
+	for pd in pl.get("pads", []):
+		for p in pd["poly"]:
+			pts.append(p)
+		pad = maxf(pad, float(pd["run"]) * 5.0 + 1.5)
+	for pt in pl.get("pits", []):
+		for p in pt["poly"]:
+			pts.append(p)
 	var rect := Rect2(pts[0], Vector2.ZERO)
 	for p in pts:
 		rect = rect.expand(p)
@@ -346,6 +397,22 @@ static func ask_at(pl: Dictionary, p: Vector2, cell_m: float) -> Vector3:
 		var hw := float(r["w"]) * 0.5
 		var y2 := centre if lat <= hw else centre + (lat - hw) / float(r["run"])
 		lower = minf(lower, y2)
+	for pd in pl.get("pads", []):
+		var pp: PackedVector2Array = pd["poly"]
+		var py := float(pd["y"])
+		if Geometry2D.is_point_in_polygon(p, pp):
+			raise = maxf(raise, py)
+			lower = minf(lower, py)
+		else:
+			var dd := poly_edge_dist(p, pp) / float(pd["run"])
+			# no further than a few metres of fill: past that the ground is left alone
+			if dd < 4.0:
+				raise = maxf(raise, py - dd)
+			lower = minf(lower, py + dd)
+	for pt in pl.get("pits", []):
+		var tp: PackedVector2Array = pt["poly"]
+		if Geometry2D.is_point_in_polygon(p, tp) and poly_edge_dist(p, tp) >= cell_m * 1.05:
+			sink = minf(sink, float(pt["floor"]) - INTERIOR_SINK_M)
 	var hole: Dictionary = pl["hole"]
 	if not hole.is_empty():
 		var poly2: PackedVector2Array = hole["poly"]
@@ -355,7 +422,7 @@ static func ask_at(pl: Dictionary, p: Vector2, cell_m: float) -> Vector3:
 		# cuts the drawing (nothing slopes into a trench outside the wall).
 		if Geometry2D.is_point_in_polygon(p, poly2):
 			if poly_edge_dist(p, poly2) >= cell_m * 1.05:
-				sink = float(hole["floor"]) - INTERIOR_SINK_M
+				sink = minf(sink, float(hole["floor"]) - INTERIOR_SINK_M)
 			else:
 				# A cell inside the wall on the open side: the cut runs on
 				# flat to the wall, or the ground there rises into a lip at
@@ -411,6 +478,8 @@ static func holes_of(placements: Array) -> Array:
 	for pl in placements:
 		if not (pl["hole"] as Dictionary).is_empty():
 			out.append(pl["hole"])
+		for pt in pl.get("pits", []):
+			out.append(pt)
 	return out
 
 

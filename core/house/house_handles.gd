@@ -25,8 +25,12 @@ extends RefCounted
 ## Kinds and ops:
 ##   wall      end_a / end_b (the inside length, the other end stays), side_p / side_n
 ##             (the face follows: thickness grows 2 t), top (height)
-##   opening   left / right (the other jamb stays), top (head), bottom (a window's
-##             sill: the head stays)
+##   opening   move (the middle: along the wall and, for a window, up and down),
+##             left / right (the other jamb stays), top (head), bottom (a window's
+##             sill: the head stays), c_lt / c_rt / c_lb / c_rb (a corner: the two
+##             edges that meet there, the opposite corner stays). These three are
+##             FACE handles (mode "face"): `t` is Vector2(along the wall, up), measured
+##             in the wall's own plane (`u` = the wall's direction).
 ##   outdoor   v<i> (a corner, plane), e<i> (an edge across), top (deck height, or a
 ##             pergola's)
 ##   roof      ridge_a / ridge_b (along the ridge), eave_l / eave_r (the wall line),
@@ -141,14 +145,45 @@ static func _opening_handles(doc: Dictionary, si: int, oid: String, view: Dictio
 		return []
 	var ymid := (y0 + y1) * 0.5
 	var hw := float(o["w"]) * 0.5
-	var out: Array = [
-		_h("opening", oid, si, "left", _v3(c - d * hw, ymid), _dir3(-d), "open_side", -1.0),
-		_h("opening", oid, si, "right", _v3(c + d * hw, ymid), _dir3(d), "open_side", 1.0)]
+	var is_win := str(o.get("type", "")) == "window"
+	var out: Array = []
+	if str(o.get("type", "")) != "fireplace":
+		out.append(_face(_h("opening", oid, si, "move", _v3(c, ymid), Vector3.ZERO, "open_move"), d))
+	out.append(_h("opening", oid, si, "left", _v3(c - d * hw, ymid), _dir3(-d), "open_side", -1.0))
+	out.append(_h("opening", oid, si, "right", _v3(c + d * hw, ymid), _dir3(d), "open_side", 1.0))
 	if not clipped:
 		out.append(_h("opening", oid, si, "top", _v3(c, y1), Vector3.UP, "open_top"))
-	if str(o.get("type", "")) == "window":
+	if is_win:
 		out.append(_h("opening", oid, si, "bottom", _v3(c, y0), Vector3.DOWN, "open_bottom"))
+	if str(o.get("type", "")) != "fireplace":
+		if not clipped:
+			out.append(_face(_h("opening", oid, si, "c_lt", _v3(c - d * hw, y1), Vector3.ZERO, "open_corner", [-1.0, 1.0]), d))
+			out.append(_face(_h("opening", oid, si, "c_rt", _v3(c + d * hw, y1), Vector3.ZERO, "open_corner", [1.0, 1.0]), d))
+		if is_win:
+			out.append(_face(_h("opening", oid, si, "c_lb", _v3(c - d * hw, y0), Vector3.ZERO, "open_corner", [-1.0, -1.0]), d))
+			out.append(_face(_h("opening", oid, si, "c_rb", _v3(c + d * hw, y0), Vector3.ZERO, "open_corner", [1.0, -1.0]), d))
 	return out
+
+
+## Makes `h` a face handle: dragged in the vertical plane along plan direction `d`.
+static func _face(h: Dictionary, d: Vector2) -> Dictionary:
+	h["mode"] = "face"
+	h["u"] = _dir3(d)
+	return h
+
+
+## Where a ray meets the vertical plane through `p0` along `u`, as (along u, up)
+## from p0; null when the ray runs along the plane or meets it behind the eye.
+static func face_drag(origin: Vector3, dir: Vector3, p0: Vector3, u: Vector3) -> Variant:
+	var nrm := u.cross(Vector3.UP)
+	var den := dir.dot(nrm)
+	if absf(den) < 1e-5:
+		return null
+	var s := (p0 - origin).dot(nrm) / den
+	if s < 0.0 or s > 400.0:
+		return null
+	var q := origin + dir * s - p0
+	return Vector2(q.dot(u), q.y)
 
 
 static func _outdoor_handles(doc: Dictionary, spec: Dictionary, id: String) -> Array:
@@ -340,7 +375,7 @@ static func plane_drag(origin: Vector3, dir: Vector3, p0: Vector3) -> Variant:
 static func drag_value(h: Dictionary, grab: Variant, origin: Vector3, dir: Vector3) -> Variant:
 	if str(h.get("mode", "axis")) == "axis":
 		return axis_drag(origin, dir, h["at"], h["axis"]) - float(grab)
-	var now: Variant = plane_drag(origin, dir, h["at"])
+	var now: Variant = face_drag(origin, dir, h["at"], h["u"]) if str(h["mode"]) == "face" else plane_drag(origin, dir, h["at"])
 	if now == null or not (grab is Vector2):
 		return null
 	return (now as Vector2) - (grab as Vector2)
@@ -350,6 +385,8 @@ static func drag_value(h: Dictionary, grab: Variant, origin: Vector3, dir: Vecto
 static func grab_value(h: Dictionary, origin: Vector3, dir: Vector3) -> Variant:
 	if str(h.get("mode", "axis")) == "axis":
 		return axis_drag(origin, dir, h["at"], h["axis"])
+	if str(h["mode"]) == "face":
+		return face_drag(origin, dir, h["at"], h["u"])
 	return plane_drag(origin, dir, h["at"])
 
 
@@ -412,6 +449,42 @@ static func apply(state: Dictionary, handle: Dictionary, t: Variant) -> bool:
 			var hh := float(o6["h"])
 			var ns := clampf(sill - tf, 0.0, sill + hh - 0.3)
 			return HousePlanEdit.set_opening(plan6, oid, {"sill": ns, "h": minf(hh + sill - ns, 4.0)})
+		"open_move":
+			var plan7 := HouseDoc.storey(doc, si)
+			if not (plan7["openings"] as Dictionary).has(oid):
+				return false
+			var o7: Dictionary = plan7["openings"][oid]
+			var patch7 := {"at": float(o7["at"]) + _snap(tv.x)}
+			var free7 := HouseDoc.ceiling_y(doc, si) - HouseDoc.storey_y(doc, si) - float(o7["h"]) - 0.02
+			if str(o7["type"]) == "window" and absf(_snap(tv.y)) > 1e-4:
+				patch7["sill"] = clampf(float(o7["sill"]) + _snap(tv.y), 0.0, maxf(free7, 0.0))
+			if absf(float(patch7["at"]) - float(o7["at"])) < 1e-4 and not patch7.has("sill"):
+				return false
+			if HousePlanEdit.set_opening(plan7, oid, patch7):
+				return true
+			# another opening is in the way sideways: still let it go up and down
+			return patch7.has("sill") and HousePlanEdit.set_opening(plan7, oid, {"sill": patch7["sill"]})
+		"open_corner":
+			var plan8 := HouseDoc.storey(doc, si)
+			if not (plan8["openings"] as Dictionary).has(oid):
+				return false
+			var o8: Dictionary = plan8["openings"][oid]
+			var kk: Array = handle["k"]
+			var du := _snap(tv.x) * float(kk[0])       # + = wider
+			var w8 := maxf(float(o8["w"]) + du, HousePlan.MIN_OPENING_M)
+			du = w8 - float(o8["w"])
+			var patch8 := {"w": w8, "at": float(o8["at"]) + float(kk[0]) * du * 0.5}
+			var dv := _snap(tv.y)
+			var top8 := HouseDoc.ceiling_y(doc, si) - HouseDoc.storey_y(doc, si) - 0.02
+			if float(kk[1]) > 0.0:
+				patch8["h"] = clampf(float(o8["h"]) + dv, 0.3, maxf(top8 - float(o8["sill"]), 0.3))
+			else:
+				var ns8 := clampf(float(o8["sill"]) + dv, 0.0, float(o8["sill"]) + float(o8["h"]) - 0.3)
+				patch8["sill"] = ns8
+				patch8["h"] = float(o8["h"]) + float(o8["sill"]) - ns8
+			if absf(du) < 1e-4 and absf(float(patch8["h"]) - float(o8["h"])) < 1e-4:
+				return false
+			return HousePlanEdit.set_opening(plan8, oid, patch8)
 		"out_vertex":
 			var ob := HouseOutdoor.find(doc, oid)
 			if ob.is_empty():
@@ -444,7 +517,7 @@ static func apply(state: Dictionary, handle: Dictionary, t: Variant) -> bool:
 			if od.is_empty():
 				return false
 			var fs := HouseOutdoor.floor_step(state.get("spec", {}))
-			var nt := clampf(float(od.get("top_m", 0.0)) + tf, 0.1 - fs, 1.5)
+			var nt := clampf(float(od.get("top_m", 0.0)) + tf, 0.1 - fs, HouseDoc.storey_y(doc, HouseDoc.count(doc) - 1) + 1.5)
 			return HouseOutdoor.set_keys(doc, oid, {"top_m": _snap(nt)})
 		"out_h":
 			var op2 := HouseOutdoor.find(doc, oid)
@@ -573,6 +646,14 @@ static func readout(state: Dictionary, handle: Dictionary) -> String:
 			return "Width %s" % f.call(float(HouseDoc.storey(doc, si)["openings"][oid]["w"]))
 		"open_top":
 			return "Height %s" % f.call(float(HouseDoc.storey(doc, si)["openings"][oid]["h"]))
+		"open_move":
+			var om: Dictionary = HouseDoc.storey(doc, si)["openings"][oid]
+			if str(om["type"]) == "window":
+				return "%s along · sill %s" % [f.call(float(om["at"])), f.call(float(om["sill"]))]
+			return "%s along the wall" % f.call(float(om["at"]))
+		"open_corner":
+			var oc: Dictionary = HouseDoc.storey(doc, si)["openings"][oid]
+			return "%s wide · %s high" % [f.call(float(oc["w"])), f.call(float(oc["h"]))]
 		"open_bottom":
 			return "Sill %s" % f.call(float(HouseDoc.storey(doc, si)["openings"][oid]["sill"]))
 		"out_vertex", "out_edge":

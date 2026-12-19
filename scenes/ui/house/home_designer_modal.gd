@@ -41,6 +41,7 @@ const TOOL_DEFS := [
 	["name", "Name room", "map-pin", KEY_T, "Click a room to name it"],
 	["measure", "Measure", "ruler", KEY_M, "Click two points; a wall face snaps to the face"],
 	["void", "Open to below", "layers", KEY_H, "Cut the floor open to the storey below"],
+	["vault", "Open to above", "sunrise", KEY_NONE, "Mark an area of the top storey whose ceiling follows the roof: a vaulted ceiling over part of a room (no key: use the button)"],
 	["stair", "Stair", "trending-up", KEY_S, "Place a stair up to the next storey"],
 	["furnish", "Furnish", "package", KEY_U, "Put furniture and equipment in the house"],
 	["services", "Services", "zap", KEY_E, "Outlets, lights, taps and drains, and the wires and pipes between them"],
@@ -49,7 +50,7 @@ const TOOL_DEFS := [
 	["delete", "Delete", "trash-2", KEY_X, "Click a thing to delete it"],
 ]
 ## Tools that stay tools (a click or drag is the tool's own gesture): Esc stops them from anywhere.
-const DRAW_TOOLS := ["wall", "room", "zone", "door", "window", "opening", "fireplace", "name", "measure", "void", "stair", "roof", "outside", "delete"]
+const DRAW_TOOLS := ["wall", "room", "zone", "door", "window", "opening", "fireplace", "name", "measure", "void", "vault", "stair", "roof", "outside", "delete"]
 const ROOM_TYPES := [["", "(none)"], ["living", "Living"], ["kitchen", "Kitchen"], ["dining", "Dining"],
 	["bedroom", "Bedroom"], ["bathroom", "Bathroom"], ["office", "Office"], ["hall", "Hall"],
 	["utility", "Utility"], ["storage", "Storage"], ["garage", "Garage"], ["laundry", "Laundry"],
@@ -152,7 +153,7 @@ var _night := false
 var _reset_map_btn: Button = null
 var _night_btn: Button = null
 const CONTINUOUS_KEYS := ["roof_pitch_deg", "overhang_m", "roof_color", "wall_color", "wall_tex_w_m",
-	"wall_tex_h_m", "height_m", "base_y_offset_m", "width_m", "depth_m", "basement"]
+	"wall_tex_h_m", "height_m", "base_y_offset_m", "width_m", "depth_m", "basement", "hillside"]
 
 
 ## Opens (or reuses) the designer on Main's UI layer. opts: spec (a
@@ -263,6 +264,7 @@ func open(opts: Dictionary = {}) -> void:
 	_set_tool("select")
 	_refresh_furniture()
 	_look.bind(_loader, _world_pack())
+	_refresh_roof_solar()
 	_look.set_osm(_osm_idx)
 	_look.set_target(kind, _has_plan)
 	_photos.bind(_loader)
@@ -944,7 +946,8 @@ func _build_centre() -> void:
 	_canvas.changed.connect(func() -> void: _all_changed(false))
 	_canvas.selection_changed.connect(func(_pk: Dictionary) -> void:
 		_insp_dirty = true
-		selection())
+		selection()
+		_style_paint_pick())
 	_canvas.status.connect(_say)
 	_canvas.name_requested.connect(_on_name_requested)
 	_canvas.furnish_place.connect(_on_furnish_place)
@@ -961,6 +964,7 @@ func _build_centre() -> void:
 		selection())
 	_canvas.tool_finished.connect(func() -> void: pass)
 	_canvas.roof_source = Callable(self, "_roof_pieces")
+	_canvas.roof_seed = func() -> Array: return HouseSync.one_ridge_pieces(_spec, _doc) if _has_plan else []
 	_canvas.roof_commit.connect(_on_roof_commit)
 	_canvas.roof_selected.connect(func(_id: String) -> void:
 		_insp_dirty = true
@@ -968,6 +972,7 @@ func _build_centre() -> void:
 	_canvas.outside_selected.connect(func(_id: String) -> void:
 		_insp_dirty = true
 		selection())
+	_canvas.barrier_ground_fn = func(p: Vector2) -> float: return _ground_over_floor(p)
 	_status = Label.new()
 	_status.name = "plan_status"
 	_status.add_theme_font_size_override("font_size", UITheme.FONT_SM)
@@ -1229,7 +1234,8 @@ func _compute_sel() -> Dictionary:
 				return {"kind": "roof", "id": _canvas.roof_sel, "storey": 0}
 		"outside":
 			if _canvas.outside_sel != "":
-				var osel := {"kind": "outdoor", "id": _canvas.outside_sel, "storey": 0}
+				var osel := {"kind": "barrier" if HouseBarriers.is_id(_canvas.outside_sel) else "outdoor",
+					"id": _canvas.outside_sel, "storey": 0}
 				if _canvas.outside_sel_stair != "":
 					osel["sid"] = _canvas.outside_sel_stair
 				return osel
@@ -1638,6 +1644,8 @@ func _rebuild_tool_opts() -> void:
 			_hint("Click where the first step starts. R turns it. The floor above opens over it by itself.")
 		"void":
 			_hint("Drag a rectangle. A room marked \"open to below\" does the same for a whole room.")
+		"vault":
+			_hint("On the top storey, drag a rectangle over the part of the house with no flat ceiling. The ceiling there follows the roof; the rest stays flat. A whole room: pick Vaulted on the room's own card instead.")
 		"furnish":
 			_build_furnish_palette()
 		"services":
@@ -2120,8 +2128,12 @@ const OUTSIDE_SUBS := [
 	["out_sub_porch", "Porch", "porch", "Drag out a porch with a roof"],
 	["out_sub_pergola", "Pergola", "pergola", "Drag out a pergola in the yard"],
 	["out_sub_garage", "Garage", "garage", "Click to put a garage down: against a wall it joins the house, else it stands beside it"],
+	["out_sub_pool", "Pool", "pool", "Drag out a swimming pool: the ground is dug out for it and levelled round it"],
 	["out_sub_stair", "Stair", "stair", "Click an edge to put a stair on it"],
-	["out_sub_rail", "Rail", "rail", "Click an edge to rail it or leave it open"]]
+	["out_sub_rail", "Rail", "rail", "Click an edge to rail it or leave it open"],
+	["out_sub_fence", "Fence", "fence", "Click out a fence anywhere round the house: double-click or Enter ends it"],
+	["out_sub_gate", "Gate", "gate", "Click a fence where a gate goes"],
+	["out_sub_retwall", "Retaining wall", "retwall", "Click out a wall that holds higher ground back: the ground is cut on one side and filled on the other"]]
 const BOARDS := [["wood", "Wood"], ["grey", "Weathered grey"], ["dark", "Dark stain"], ["paint", "Painted"]]
 const SHADES := [["slats", "Open slats"], ["rafters", "Rafters only (a trellis)"], ["cloth", "Shade cloth"]]
 
@@ -2195,7 +2207,210 @@ func _outdoor_edit(msg: String, fn: Callable) -> void:
 		_say(msg)
 
 
+## The ground's height over the plan's lower floor at a house-local point, for
+## the placed house as its record stands (sink_m taken out when `unsunk`).
+## NAN with no placed house or no terrain.
+func _ground_over_floor(p: Vector2, unsunk: bool = false) -> float:
+	if _prop_id == "" or _main == null or _loader == null or not _loader.has_method("ground_without_structures"):
+		return NAN
+	var rec := PlacedPropService.get_prop_record(_main, _prop_id)
+	if rec.is_empty():
+		return NAN
+	var o := Vector2(float(rec.get("x", 0.0)), float(rec.get("z", 0.0)))
+	var w := StructureEarthworks.to_world(p, o, float(rec.get("yaw", 0.0)))
+	var grade := float(_loader.call("ground_without_structures", o.x, o.y))
+	var floor_y := grade + float(rec.get("y_offset", 0.0)) + HouseInteriorBuilder.house_lift_m(_spec)
+	if not unsunk:
+		floor_y -= float(HouseSite.resolve(_spec.get(HouseSite.KEY)).get("sink_m", 0.0)) if HouseSite.has_hillside(_spec) else 0.0
+	return float(_loader.call("ground_without_structures", w.x, w.y)) - floor_y
+
+
+func _hillside_fit() -> void:
+	var probe := _ground_over_floor(Vector2.ZERO, true)
+	if is_nan(probe):
+		_say("Place the house in the world first: the slope is read from the ground under it")
+		return
+	var res := HouseSite.fit(_spec, func(p: Vector2) -> float: return _ground_over_floor(p, true))
+	if not bool(res.get("ok", false)):
+		_say("The ground under the house could not be read")
+		return
+	_push_undo()
+	if str(res["uphill"]) == "":
+		_spec.erase(HouseSite.KEY)
+	else:
+		var hs := HouseSite.resolve(_spec.get(HouseSite.KEY))
+		hs["uphill"] = str(res["uphill"])
+		hs["sink_m"] = snappedf(float(res["sink_m"]), 0.05)
+		_spec[HouseSite.KEY] = hs
+	_dirty3d = true
+	_sync_look()
+	_say(str(res.get("note", "")) + (" Apply to cut it into the slope." if str(res["uphill"]) != "" else ""))
+
+
+func _insp_pool(o: Dictionary) -> void:
+	var id := str(o["id"])
+	_insp_box.add_child(KVRow.make("Kind", "Swimming pool"))
+	var bb := HouseGeo.bounds(HouseOutdoor.poly_of(o))
+	_insp_box.add_child(KVRow.make("Water", "%s x %s" % [HousePlanEdit.format_length(bb.size.x), HousePlanEdit.format_length(bb.size.y)]))
+	_insp_box.add_child(_len_edit("pool_rim", "Rim, from the house floor", float(o.get("top_m", 0.0)), func(v: float) -> void:
+		_outdoor_edit("", func() -> void: HouseOutdoor.set_keys(_doc, id, {"top_m": clampf(v, -12.0, 6.0)})),
+		"How high the pool's stone edge stands against the house's lower floor (below it is negative). The ground round the pool is made level with it."))
+	var gb := Button.new()
+	gb.name = "pool_on_ground"
+	gb.text = "Set it on the ground"
+	gb.tooltip_text = "Put the rim just over the ground where the pool lies (a placed house)"
+	UITheme.style_button(gb)
+	gb.pressed.connect(func() -> void:
+		var c := bb.get_center()
+		var g := _ground_over_floor(c)
+		if is_nan(g):
+			_say("Place the house in the world first: the ground is read there")
+			return
+		_outdoor_edit("", func() -> void: HouseOutdoor.set_keys(_doc, id, {"top_m": snappedf(g + 0.05, 0.01)})))
+	_insp_box.add_child(gb)
+	_insp_box.add_child(_len_edit("pool_depth", "Depth", HouseOutdoor.pool_depth(o), func(v: float) -> void:
+		_outdoor_edit("", func() -> void: HouseOutdoor.set_keys(_doc, id, {"depth_m": clampf(v, 0.3, 4.0)}))))
+	_insp_box.add_child(_len_edit("pool_coping", "Stone edge", HouseOutdoor.pool_coping(o), func(v: float) -> void:
+		_outdoor_edit("", func() -> void: HouseOutdoor.set_keys(_doc, id, {"coping_m": clampf(v, 0.1, 1.0)}))))
+	_insp_box.add_child(_len_edit("pool_apron", "Paving round it", HouseOutdoor.pool_apron(o), func(v: float) -> void:
+		_outdoor_edit("", func() -> void: HouseOutdoor.set_keys(_doc, id, {"apron_m": clampf(v, 0.0, 6.0)})),
+		"How far the paving reaches past the stone edge (0 = none)"))
+	var ln := FormRow.option("Liner", [["blue", "Blue"], ["white", "White plaster"], ["dark", "Dark"], ["green", "Green"]], func(v: Variant) -> void:
+		_outdoor_edit("", func() -> void: HouseOutdoor.set_keys(_doc, id, {"liner": str(v)})), "The colour of the basin", "pool_liner")
+	FormRow.select_meta(ln.control as OptionButton, str(o.get("liner", "blue")))
+	_insp_box.add_child(ln)
+	_hint_insp("The ground is dug out under the pool and made level round its edge when the house is applied.")
+
+
+## A fence or a retaining wall (HouseBarriers).
+func _insp_barrier(o: Dictionary) -> void:
+	var id := str(o["id"])
+	var fs := HouseOutdoor.floor_step(_spec)
+	var is_fence := str(o["kind"]) == "fence"
+	var path := HouseBarriers.path_of(o)
+	_insp_box.add_child(KVRow.make("Kind", "Fence" if is_fence else "Retaining wall"))
+	_insp_box.add_child(KVRow.make("Length", HousePlanEdit.format_length(HouseBarriers.length_of(path))))
+	var set_keys := func(patch: Dictionary) -> void:
+		_outdoor_edit("", func() -> void: HouseBarriers.set_keys(_doc, id, patch))
+	var gate := HouseBarriers.find_gate(o, _canvas.outside_sel_stair) if is_fence else {}
+	if not gate.is_empty():
+		var gid := str(gate["id"])
+		_insp_box.add_child(KVRow.make("Selected", "Gate"))
+		_insp_box.add_child(_len_edit("gate_w", "Gate width", float(gate["w_m"]), func(v: float) -> void:
+			_outdoor_edit("", func() -> void: HouseBarriers.set_gate(_doc, id, gid, {"w_m": v})),
+			"Over 2.2 m it is a double gate"))
+		_insp_box.add_child(_len_edit("gate_at", "Along the fence", float(gate["at_m"]), func(v: float) -> void:
+			_outdoor_edit("", func() -> void: HouseBarriers.set_gate(_doc, id, gid, {"at_m": v})),
+			"Where the gate's middle is, from the fence's first point. Or drag it on the plan."))
+	if is_fence:
+		var st := FormRow.option("Style", [["picket", "Picket"], ["privacy", "Privacy boards"], ["rail", "Post and rail"],
+			["wire", "Wire"], ["iron", "Iron bars"]], func(v: Variant) -> void: set_keys.call({"style": str(v)}),
+			"A new style comes at its usual height and colour", "fence_style")
+		FormRow.select_meta(st.control as OptionButton, str(o.get("style", "picket")))
+		_insp_box.add_child(st)
+		_insp_box.add_child(_len_edit("fence_h", "Height", float(o.get("h_m", 1.2)), func(v: float) -> void:
+			set_keys.call({"h_m": v})))
+		var cl := FormRow.option("Colour", [["wood", "Wood"], ["white", "White"], ["dark", "Dark stain"], ["grey", "Grey"],
+			["green", "Green"], ["black", "Black"]], func(v: Variant) -> void: set_keys.call({"color": str(v)}), "", "fence_color")
+		FormRow.select_meta(cl.control as OptionButton, str(o.get("color", "wood")))
+		_insp_box.add_child(cl)
+	else:
+		var mt := FormRow.option("Built of", [["concrete", "Concrete"], ["stone", "Stone"], ["wood", "Timber"]],
+			func(v: Variant) -> void: set_keys.call({"material": str(v)}), "", "wall_material")
+		FormRow.select_meta(mt.control as OptionButton, str(o.get("material", "stone")))
+		_insp_box.add_child(mt)
+		_insp_box.add_child(_len_edit("wall_h", "Holds back", float(o.get("h_m", 1.0)), func(v: float) -> void:
+			set_keys.call({"h_m": v}), "How much higher the ground is on the high side"))
+		_insp_box.add_child(_len_edit("wall_low", "Lower ground, from the house floor", HouseBarriers.wall_low(o, fs), func(v: float) -> void:
+			set_keys.call({"low_m": v}), "The height of the ground before the wall, against the house's lower floor (below it is negative)"))
+		var sd := Button.new()
+		sd.name = "wall_swap"
+		sd.text = "Swap the high side"
+		sd.tooltip_text = "The plan marks the side the higher ground is on with ticks and a green strip. This puts it on the other side."
+		UITheme.style_button(sd)
+		sd.pressed.connect(func() -> void:
+			set_keys.call({"high": "right" if str(HouseBarriers.find(_doc, id).get("high", "left")) == "left" else "left"}),
+			CONNECT_DEFERRED)
+		_insp_box.add_child(sd)
+		var gb := Button.new()
+		gb.name = "wall_on_ground"
+		gb.text = "Set it in the ground"
+		gb.tooltip_text = "Read the ground along the wall (a placed house): half its height is cut, half filled, the higher side kept high"
+		UITheme.style_button(gb)
+		gb.pressed.connect(func() -> void:
+			if is_nan(_ground_over_floor(path[0])):
+				_say("Place the house in the world first: the ground is read there")
+				return
+			_outdoor_edit("", func() -> void:
+				HouseBarriers.fit_ground(_doc, id, func(p: Vector2) -> float: return _ground_over_floor(p), fs, true)),
+			CONNECT_DEFERRED)
+		_insp_box.add_child(gb)
+		_insp_box.add_child(_len_edit("wall_cap", "Stands over the high ground", float(o.get("cap_m", 0.15)), func(v: float) -> void:
+			set_keys.call({"cap_m": v})))
+		_insp_box.add_child(_len_edit("wall_thick", "Thickness", float(o.get("thick_m", 0.3)), func(v: float) -> void:
+			set_keys.call({"thick_m": v})))
+		_insp_box.add_child(_len_edit("wall_fill", "Level ground behind", float(o.get("fill_w", 3.0)), func(v: float) -> void:
+			set_keys.call({"fill_w": v}), "How far the high ground is made level behind the wall; past that it slopes back to the land"))
+		_insp_box.add_child(_len_edit("wall_cut", "Level ground before", float(o.get("cut_w", 3.0)), func(v: float) -> void:
+			set_keys.call({"cut_w": v}), "How far the low ground is made level before the wall"))
+		var bf := FormRow.option("Behind the wall", [["grass", "Grass"], ["gravel", "Gravel"], ["soil", "Soil"], ["paving", "Paving"]],
+			func(v: Variant) -> void: set_keys.call({"backfill": str(v)}), "What the strip of ground along the top of the wall is covered with", "wall_backfill")
+		FormRow.select_meta(bf.control as OptionButton, str(o.get("backfill", "grass")))
+		_insp_box.add_child(bf)
+	var cv := FormRow.check("Path", "Curved", func(on: bool) -> void: set_keys.call({"curved": on}),
+		"A smooth curve through the points, or straight runs between them", "barrier_curved")
+	(cv.control as BaseButton).set_pressed_no_signal(bool(o.get("curved", false)))
+	_insp_box.add_child(cv)
+	if is_fence:
+		var ag := Button.new()
+		ag.name = "fence_add_gate"
+		ag.text = "Add a gate"
+		UITheme.style_button(ag)
+		UiIcons.apply(ag, "plus", "Put a gate in the middle of the fence. Or use the Gate tool and click where it goes.")
+		ag.pressed.connect(func() -> void:
+			var gid2 := [""]
+			_outdoor_edit("", func() -> void:
+				var ln := HouseBarriers.length_of(HouseBarriers.path_of(HouseBarriers.find(_doc, id)))
+				for f: float in [0.5, 0.25, 0.75, 0.12, 0.88]:
+					gid2[0] = HouseBarriers.add_gate(_doc, id, ln * f)
+					if gid2[0] != "":
+						break)
+			if gid2[0] == "":
+				_say("There is no room for another gate")
+			else:
+				_canvas.select_outside(id, gid2[0]), CONNECT_DEFERRED)
+		_insp_box.add_child(ag)
+		var fg := Button.new()
+		fg.name = "fence_follow_ground"
+		fg.text = "Follow the ground"
+		fg.tooltip_text = "Read the ground at each point again (a placed house), so the fence steps up and down with it"
+		UITheme.style_button(fg)
+		fg.pressed.connect(func() -> void:
+			if is_nan(_ground_over_floor(path[0])):
+				_say("Place the house in the world first: the ground is read there")
+				return
+			_outdoor_edit("", func() -> void:
+				HouseBarriers.fit_ground(_doc, id, func(p: Vector2) -> float: return _ground_over_floor(p), fs)),
+			CONNECT_DEFERRED)
+		_insp_box.add_child(fg)
+		_hint_insp("Drag a point to move it, the line to move it all. Double-click the line for a new point, a point to take it away.")
+	else:
+		_hint_insp("The ground is cut level before the wall and filled level behind it when the house is applied. Drag a point to move it; double-click the line for a new point.")
+	var dl := Button.new()
+	dl.name = "out_delete"
+	dl.text = "Delete gate" if not gate.is_empty() else ("Delete fence" if is_fence else "Delete wall")
+	UITheme.style_button(dl)
+	UiIcons.apply(dl, "trash-2", "Take it away (Delete)")
+	dl.pressed.connect(func() -> void: _canvas.outside_delete_selected(), CONNECT_DEFERRED)
+	_insp_box.add_child(dl)
+
+
 func _insp_outside() -> void:
+	if HouseBarriers.is_id(_canvas.outside_sel):
+		var bo := HouseBarriers.find(_doc, _canvas.outside_sel)
+		if not bo.is_empty():
+			_insp_barrier(bo)
+			return
 	var o := _outdoor_sel()
 	if o.is_empty():
 		_hint_insp("Click a deck, porch or pergola on the plan. Drag a corner to reshape it, an edge to push it out.")
@@ -2206,6 +2421,9 @@ func _insp_outside() -> void:
 	if kind == "garage":
 		_insp_garage(o)
 		return
+	if kind == "pool":
+		_insp_pool(o)
+		return
 	_insp_box.add_child(KVRow.make("Kind", kind.capitalize()))
 	var bb := HouseGeo.bounds(HouseOutdoor.poly_of(o))
 	_insp_box.add_child(KVRow.make("Size", "%s x %s" % [HousePlanEdit.format_length(bb.size.x), HousePlanEdit.format_length(bb.size.y)]))
@@ -2213,8 +2431,17 @@ func _insp_outside() -> void:
 		_insp_box.add_child(_len_edit("out_height", "Height over the ground", fs + float(o.get("top_m", 0.0)),
 			func(v: float) -> void:
 				_outdoor_edit("", func() -> void:
-					HouseOutdoor.set_keys(_doc, id, {"top_m": clampf(v, 0.1, fs + 1.5) - fs})),
+					HouseOutdoor.set_keys(_doc, id, {"top_m": clampf(v, 0.1, fs + HouseDoc.storey_y(_doc, HouseDoc.count(_doc) - 1) + 1.5) - fs})),
 			"How high the boards stand over the ground. The house floor is " + HousePlanEdit.format_length(fs) + " up."))
+		if HouseDoc.count(_doc) > 1:
+			var lv: Array = [[0, "The ground storey"]]
+			for i in range(1, HouseDoc.count(_doc)):
+				lv.append([i, "Storey %d (a balcony)" % (i + 1)])
+			var lr := FormRow.option("Level with", lv, func(v: Variant) -> void:
+				_outdoor_edit("", func() -> void: HouseOutdoor.set_level(_doc, id, int(v))),
+				"Which storey's floor the boards are level with. An upper deck stands against that storey's walls, on posts down to the ground.", "out_level")
+			FormRow.select_meta(lr.control as OptionButton, HouseOutdoor.level_of(_doc, o))
+			_insp_box.add_child(lr)
 	if kind != "deck":
 		_insp_box.add_child(_len_edit("out_clear", "Clear height", float(o.get("h_m", 2.4)), func(v: float) -> void:
 			_outdoor_edit("", func() -> void: HouseOutdoor.set_keys(_doc, id, {"h_m": clampf(v, 1.5, 4.5)})),
@@ -2306,7 +2533,15 @@ func _insp_outside() -> void:
 					"Between 2 ft and 6 ft 7 in; drag the squares at its ends to change it"))
 				_insp_box.add_child(_len_edit("out_stair_at", "Along the edge", float(st.get("at", 0.0)), func(v: float) -> void:
 					_outdoor_edit("", func() -> void: HouseOutdoor.move_stair(_doc, id, sid, v)),
-					"Where the middle of the stair is, from the edge's start. Drag the stair to slide it."))
+					"Where the middle of the stair is, from the edge's start. Drag the stair to slide it, and on round a corner to put it on another side."))
+				var nx := Button.new()
+				nx.name = "out_stair_next_side"
+				nx.text = "Move to the next side"
+				UITheme.style_button(nx)
+				nx.tooltip_text = "Puts this stair on the next open side of the deck, short sides too (a short side gets a narrower stair)"
+				nx.pressed.connect(func() -> void:
+					_outdoor_edit("", func() -> void: HouseOutdoor.next_stair_side(_doc, id, sid)))
+				_insp_box.add_child(nx)
 				var ss := FormRow.option("Stair shape", [["straight", "Straight"], ["landing", "Straight with a landing"], ["l", "Turns once (L)"], ["u", "Doubles back (U)"]], func(v: Variant) -> void:
 					_outdoor_edit("", func() -> void: HouseOutdoor.set_stair_keys(_doc, id, sid, {"shape": str(v)})), "", "out_stair_shape")
 				FormRow.select_meta(ss.control as OptionButton, str(st.get("shape", "straight")))
@@ -2374,6 +2609,37 @@ func _insp_garage(o: Dictionary) -> void:
 		"Where the middle of the door is along its wall"))
 	_insp_box.add_child(_len_edit("garage_wall_h", "Wall height", float(o.get("wall_h", HouseGarage.DEFAULT_WALL_H)), func(v: float) -> void:
 		_outdoor_edit("", func() -> void: HouseOutdoor.set_keys(_doc, id, {"wall_h": clampf(v, 2.2, 4.0)}))))
+	if not bool(o.get("attached", false)):
+		var fs_g := HouseOutdoor.floor_step(_spec)
+		_insp_box.add_child(_len_edit("garage_floor", "Floor, from the house floor", HouseGarage.floor_y(o, fs_g), func(v: float) -> void:
+			_outdoor_edit("", func() -> void: HouseOutdoor.set_keys(_doc, id, {"floor_m": clampf(v, -12.0, 12.0)})),
+			"How high the garage floor stands against the house's lower floor (below it is negative). On a slope the garage stands on its own ground, and that ground is made level under it."))
+		var gg := Button.new()
+		gg.name = "garage_on_ground"
+		gg.text = "Set it on the ground"
+		gg.tooltip_text = "Put the garage floor just over the ground at its door (a placed house)"
+		UITheme.style_button(gg)
+		gg.pressed.connect(func() -> void:
+			var at := HouseGeo.bounds(HouseOutdoor.poly_of(o)).get_center()
+			if not fr.is_empty():
+				at = ((fr["p0"] as Vector2) + (fr["p1"] as Vector2)) * 0.5 + (fr["out"] as Vector2) * 0.6
+			var g := _ground_over_floor(at)
+			if is_nan(g):
+				_say("Place the house in the world first: the ground is read there")
+				return
+			_outdoor_edit("", func() -> void: HouseOutdoor.set_keys(_doc, id, {"floor_m": snappedf(g + HouseGarage.DETACHED_RISE, 0.01)})), CONNECT_DEFERRED)
+		_insp_box.add_child(gg)
+		if HouseGarage.has_own_floor(o):
+			var gr := Button.new()
+			gr.name = "garage_floor_auto"
+			gr.text = "Back to the house's ground level"
+			UITheme.style_button(gr)
+			gr.pressed.connect(func() -> void:
+				_outdoor_edit("", func() -> void:
+					var og := HouseOutdoor.find(_doc, id)
+					og.erase("floor_m")
+					HouseGarage.refresh(_doc, id, false)), CONNECT_DEFERRED)
+			_insp_box.add_child(gr)
 	var rf := FormRow.option("Roof", [["gable", "Gable"], ["lean_to", "Lean-to"], ["none", "Under the house roof (no roof of its own)"]], func(v: Variant) -> void:
 		_outdoor_edit("", func() -> void: HouseOutdoor.set_keys(_doc, id, {"roof": str(v),
 			"pitch_deg": HouseGarage.PITCH_LEAN if str(v) == "lean_to" else HouseGarage.PITCH_GABLE})), "An attached garage's roof joins the house roof", "garage_roof")
@@ -2450,7 +2716,9 @@ const PIECE_MATERIALS := [["", "Like the house"], ["shingle", "Shingle"], ["meta
 func _roof_tool_rows() -> void:
 	var group := ButtonGroup.new()
 	for row: Array in [["roof_sub_edit", "Edit", "edit", "Drag ridge ends, ridges and eave lines"],
-			["roof_sub_dormer", "Dormer", "dormer", "Click a slope to put a dormer on it"]]:
+			["roof_sub_dormer", "Dormer", "dormer", "Click a slope to put a dormer on it"],
+			["roof_sub_shed", "Lean-to", "shed", "Drag a rectangle: a one-sloped roof that carries the roof beside it on down (over a bay window, a porch)"],
+			["roof_sub_clerestory", "Clerestory", "clerestory", "Drag a rectangle on a slope: that strip of roof is raised, with a band of windows under it"]]:
 		var b := Button.new()
 		b.name = str(row[0])
 		b.text = str(row[1])
@@ -2526,6 +2794,8 @@ func _insp_roof() -> void:
 			_hint_insp("One ridge over the whole house. Fit to the wings gives each wing its own gable.")
 		else:
 			_hint_insp("Click a roof piece, or a handle on the roof plan.")
+	elif RoofPieces.is_lean(pc):
+		_insp_roof_lean(RoofPieces.normalize([pc])[0], id)
 	else:
 		pc = RoofPieces.normalize([pc])[0]
 		var eaves := HouseRoofEdit.eaves_for(_doc)
@@ -2620,6 +2890,57 @@ func _insp_roof() -> void:
 		_insp_box.add_child(one)
 
 
+## A lean-to roof or a clerestory: one slope from its low edge.
+func _insp_roof_lean(pc: Dictionary, id: String) -> void:
+	var cl := str(pc.get("kind", "")) == "clerestory"
+	_insp_box.add_child(KVRow.make("Roof piece", "%s · %s" % [id, "clerestory" if cl else "lean-to"]))
+	var follow := bool(pc.get("follow", false)) or (cl and not pc.has("base_y"))
+	if not cl:
+		var fr := FormRow.check("", "Match the roof behind it", func(on: bool) -> void:
+			_roof_edit(func(ps: Array) -> Array: return HouseRoofEdit.set_piece(ps, id, {"follow": on})),
+			"Takes its slope and height from the roof at its high edge, so that roof simply carries on down over this part", "roof_lean_follow")
+		(fr.control as CheckBox).set_pressed_no_signal(follow)
+		_insp_box.add_child(fr)
+	if not follow:
+		_insp_box.add_child(_num_edit("roof_pitch_l", "Pitch", float(pc["pitch"][0]), func(v: float) -> void:
+			_roof_edit(func(ps: Array) -> Array: return HouseRoofEdit.set_piece(ps, id, {"pitch_l": v, "same_pitch": true})),
+			"Degrees: how steeply it climbs from its low edge"))
+		var top := HouseDoc.wall_top_m(_doc)
+		_insp_box.add_child(_len_edit("roof_lean_base", "Low edge height", float(pc.get("base_y", top)), func(v: float) -> void:
+			_roof_edit(func(ps: Array) -> Array: return HouseRoofEdit.set_piece(ps, id, {"base_y": clampf(v, 0.3, 30.0)})),
+			"How high its low edge stands over the house floor"))
+	_insp_box.add_child(_len_edit("roof_lean_run", "Depth", float(pc["w"][0]), func(v: float) -> void:
+		_roof_edit(func(ps: Array) -> Array: return HouseRoofEdit.set_piece(ps, id, {"run_m": clampf(v, 0.3, 30.0)})),
+		"How far it runs from its low edge up the slope (on plan)"))
+	if cl:
+		var high := str(pc.get("band", "")) == "high"
+		var br := FormRow.option("Windows", [["", "Under its low edge"], ["high", "Under its high edge"]], func(v: Variant) -> void:
+			_roof_edit(func(ps: Array) -> Array: return HouseRoofEdit.set_piece(ps, id, {"band": str(v),
+				"lift_m": 0.0 if str(v) == "high" else RoofPieces.LIFT_DEFAULT_M})),
+			"Low edge: a strip of the slope is raised and the windows look down the roof. High edge: the slope is carried on up past the ridge, and the windows look the other way, over the far slope", "roof_lean_band")
+		FormRow.select_meta(br.control as OptionButton, "high" if high else "")
+		_insp_box.add_child(br)
+		_insp_box.add_child(_len_edit("roof_lean_lift", "Raised by", float(pc.get("lift_m", 0.0 if high else RoofPieces.LIFT_DEFAULT_M)), func(v: float) -> void:
+			_roof_edit(func(ps: Array) -> Array: return HouseRoofEdit.set_piece(ps, id, {"lift_m": clampf(v, 0.0 if high else 0.2, RoofPieces.LIFT_MAX_M)})),
+			"How far this strip stands over the roof under it"))
+	_insp_box.add_child(_len_edit("roof_eave", "Overhang", float(pc.get("eave_m", 0.3)), func(v: float) -> void:
+		_roof_edit(func(ps: Array) -> Array: return HouseRoofEdit.set_piece(ps, id, {"eave_m": clampf(v, 0.0, 2.0)})),
+		"How far it reaches past its low edge and its sides"))
+	var mr := FormRow.option("Material", PIECE_MATERIALS, func(v: Variant) -> void:
+		_roof_edit(func(ps: Array) -> Array: return HouseRoofEdit.set_piece(ps, id, {"material": str(v)})),
+		"The roofing on this piece only", "roof_material_piece")
+	FormRow.select_meta(mr.control as OptionButton, str(pc.get("material", "")))
+	_insp_box.add_child(mr)
+	var dl := Button.new()
+	dl.name = "roof_delete_piece"
+	dl.text = "Delete piece"
+	UiIcons.apply(dl, "trash-2", "Take this roof piece away (Delete)")
+	UITheme.style_button(dl)
+	dl.focus_mode = Control.FOCUS_NONE
+	dl.pressed.connect(func() -> void: _canvas.roof_delete(), CONNECT_DEFERRED)
+	_insp_box.add_child(dl)
+
+
 ## The spec changed outside the plan (a look edit, a preset, an undo).
 func _after_spec_change(rows: bool) -> void:
 	_canvas.refresh()
@@ -2653,12 +2974,50 @@ func _on_look_changed(key: String, value: Variant) -> void:
 		_roof_follow(true)
 	_dirty3d = true
 	_t3d = 0.2
-	if not CONTINUOUS_KEYS.has(key) or key == "basement":
+	if not CONTINUOUS_KEYS.has(key) or key == "basement" or key == "hillside":
 		_sync_look()
 
 
+## The mapped solar arrays on this placed house's roof (loader indices).
+func roof_solar_arrays() -> Array:
+	if _prop_id == "" or _loader == null or not _loader.has_method("solar_arrays_on_house"):
+		return []
+	return _loader.call("solar_arrays_on_house", _prop_id)
+
+
+func _refresh_roof_solar() -> void:
+	if _look == null or not _look.has_method("set_roof_solar"):
+		return
+	var infos: Array = []
+	for i: int in roof_solar_arrays():
+		infos.append(_loader.call("get_solar_array_info", i))
+	_look.set_roof_solar(infos, _prop_id != "")
+
+
+## Puts the roof's solar on the system graph. Returns how many arrays were added.
+func add_roof_solar_to_graph() -> int:
+	var n := 0
+	for i: int in roof_solar_arrays():
+		if not bool(_loader.call("is_solar_array_added", i)) and bool(_loader.call("add_solar_array_to_graph", i)):
+			n += 1
+	_refresh_roof_solar()
+	_say("The roof's solar array is on the system graph (press G to see it)" if n > 0
+		else "Nothing to add: no array on this roof, or it is on the graph already")
+	return n
+
+
 func _on_look_action(id: String) -> void:
-	if id == "roof_one":
+	if id == "roof_solar_add":
+		add_roof_solar_to_graph()
+	elif id == "roof_solar_edit":
+		var arr := roof_solar_arrays()
+		if not arr.is_empty():
+			var win: Variant = _loader.call("open_solar_array_window", int(arr[0]))
+			if win is Node and (win as Node).has_signal("closed"):
+				(win as Node).connect("closed", _refresh_roof_solar, CONNECT_DEFERRED)
+	elif id == "hillside_fit":
+		_hillside_fit()
+	elif id == "roof_one":
 		_roof_one_ridge()
 	elif id == "roof_fit":
 		_roof_fit_wings()
@@ -2908,7 +3267,28 @@ func _rebuild_inspector() -> void:
 			if not HouseDoc.stair(_doc, str(sel["id"])).is_empty():
 				_insp_stair(str(sel["id"]))
 		"void":
-			_insp_box.add_child(KVRow.make("Open to below", "Delete removes it"))
+			var vrec := HousePlan.void_rec(plan, str(sel["id"]))
+			if HouseVault.is_area(vrec):
+				var vid := str(sel["id"])
+				_insp_box.add_child(KVRow.make("Open to above", "The ceiling follows the roof"))
+				_insp_box.add_child(_len_edit("ins_vault_depth", "Under the roof", float(vrec.get("depth", HouseVault.DEPTH_DEFAULT)),
+					func(v: float) -> void: _edit_then(func() -> void: HousePlanEdit.set_void(_plan(), vid, {"depth": v})),
+					"How far the ceiling hangs under the roof: rafters and insulation."))
+				var vb := FormRow.check("Beams", "Exposed beams", func(on: bool) -> void:
+					_edit_then(func() -> void: HousePlanEdit.set_void(_plan(), vid, {"beams": on})),
+					"A ridge beam and collar ties under the roof.", "ins_vault_beams")
+				(vb.control as CheckBox).set_pressed_no_signal(bool(vrec.get("beams", false)))
+				_insp_box.add_child(vb)
+				if HouseVault.pieces_for(_view_spec()).is_empty():
+					_hint_insp("This house has a flat roof, so there is nothing to open to: give it a pitched roof first.")
+			else:
+				var vid2 := str(sel["id"])
+				_insp_box.add_child(KVRow.make("Open to below", "Delete removes it"))
+				var vr := FormRow.option("Railing", HouseRails.options(), func(v: Variant) -> void:
+					_edit_then(func() -> void: HousePlanEdit.set_void(_plan(), vid2, {"rail": str(v)})),
+					"The guard round the opening's edge", "ins_void_rail")
+				FormRow.select_meta(vr.control as OptionButton, HouseRails.style_of(vrec.get("rail", "bars")))
+				_insp_box.add_child(vr)
 		"zone", "zone_corner":
 			if not HousePlan.zone(plan, str(sel["id"])).is_empty():
 				_insp_zone(plan, str(sel["id"]))
@@ -3177,6 +3557,109 @@ func _insp_opening(plan: Dictionary, oid: String) -> void:
 			_edit_then(func() -> void: HousePlanEdit.set_opening(_plan(), oid, {"flip": on})), "", "ins_flip")
 		(fl.control as CheckBox).set_pressed_no_signal(bool(o["flip"]))
 		_insp_box.add_child(fl)
+	_style_rows(typ)
+
+
+# --- copy a style, give it to others -------------------------------------------------
+
+var _style_clip: Dictionary = {}       ## HousePlanEdit.opening_style of the one copied
+var _style_size := false               ## paste the size as well as the look
+var _style_paint := false              ## every window or door clicked takes the copied style
+var _style_last := ""                  ## the opening the paint last touched
+
+
+func _style_rows(typ: String) -> void:
+	_insp_box.add_child(SectionHeader.make("Style"))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	var mk := func(id: String, text: String, icon: String, tip: String, cb: Callable) -> Button:
+		var b := Button.new()
+		b.name = id
+		b.text = text
+		UiIcons.apply(b, icon, tip)
+		UITheme.style_button(b)
+		b.focus_mode = Control.FOCUS_NONE
+		b.pressed.connect(cb, CONNECT_DEFERRED)
+		row.add_child(b)
+		return b
+	mk.call("ins_copy_style", "Copy", "copy", "Copy this one's style and size (Ctrl+Shift+C)", func() -> void: copy_style())
+	var same := not _style_clip.is_empty() and str(_style_clip.get("type", "")) == typ
+	var pb: Button = mk.call("ins_paste_style", "Paste", "layers", "Give this one the copied style (Ctrl+Shift+V)", func() -> void: paste_style())
+	pb.disabled = not same
+	_insp_box.add_child(row)
+	var sz := FormRow.check("", "Paste the size too", func(on: bool) -> void: _style_size = on,
+		"Paste also sets the width, height and sill height. Each one keeps its place.", "ins_style_size")
+	(sz.control as CheckBox).set_pressed_no_signal(_style_size)
+	_insp_box.add_child(sz)
+	var pt := FormRow.check("", "Paint it on what I click", func(on: bool) -> void: set_style_paint(on),
+		"While this is on, every %s you click (on the plan or in 3D) takes the copied style. Esc ends it." % ("door" if typ == "door" else "window"), "ins_style_paint")
+	(pt.control as CheckBox).set_pressed_no_signal(_style_paint)
+	(pt.control as CheckBox).disabled = _style_clip.is_empty()
+	_insp_box.add_child(pt)
+	if not _style_clip.is_empty():
+		_hint_insp("Copied: a %s%s." % [str(_style_clip["type"]), "" if same else " (it only goes onto another " + str(_style_clip["type"]) + ")"])
+
+
+## Copies the selected window's or door's style. False when none is selected.
+func copy_style() -> bool:
+	var sel: Dictionary = _canvas.sel
+	if str(sel.get("kind", "")) != "opening":
+		_say("Select a window or a door first")
+		return false
+	var st := HousePlanEdit.opening_style(_plan(), str(sel["id"]))
+	if st.is_empty() or str(st["type"]) == "fireplace":
+		return false
+	_style_clip = st
+	_style_last = str(sel["id"])
+	_insp_dirty = true
+	_say("Style copied: select another %s and paste, or tick Paint" % str(st["type"]))
+	return true
+
+
+## Gives the selected opening the copied style (ONE undo step). False when it did
+## not take it.
+func paste_style() -> bool:
+	var sel: Dictionary = _canvas.sel
+	if _style_clip.is_empty() or str(sel.get("kind", "")) != "opening":
+		_say("Copy a style first, then select the one to give it to")
+		return false
+	var oid := str(sel["id"])
+	if not (_plan()["openings"] as Dictionary).has(oid):
+		return false
+	if str(_plan()["openings"][oid]["type"]) != str(_style_clip["type"]):
+		_say("That style is a %s's: it only goes onto another %s" % [str(_style_clip["type"]), str(_style_clip["type"])])
+		return false
+	_push_undo()
+	if not HousePlanEdit.paste_opening_style(_plan(), oid, _style_clip, _style_size):
+		_pop_undo()
+		if _style_size:
+			_say("It does not fit there at that size, or it already looks like that")
+		return false
+	_after_edit()
+	return true
+
+
+func set_style_paint(on: bool) -> void:
+	_style_paint = on and not _style_clip.is_empty()
+	_style_last = str(_canvas.sel.get("id", "")) if _style_paint else ""
+	_insp_dirty = true
+	if _style_paint:
+		_say("Click the %ss to give the style to. Esc ends it." % str(_style_clip["type"]))
+
+
+func style_paint_on() -> bool:
+	return _style_paint
+
+
+## Called when the selection changes: with Paint on, a newly picked opening takes the style.
+func _style_paint_pick() -> void:
+	if not _style_paint or _style_clip.is_empty():
+		return
+	var sel: Dictionary = _canvas.sel
+	if str(sel.get("kind", "")) != "opening" or str(sel.get("id", "")) == _style_last:
+		return
+	_style_last = str(sel["id"])
+	paste_style.call_deferred()
 
 
 func _insp_fireplace(plan: Dictionary, oid: String) -> void:
@@ -3401,7 +3884,10 @@ func _stair_shape_rows(rec: Dictionary, set_cb: Callable, prefix: String) -> voi
 	var shapes: Array = []
 	for s: String in HouseStair.SHAPES:
 		shapes.append([s, s.capitalize() if s != "l" and s != "u" else s.to_upper() + " shape"])
-	var sh := FormRow.option("Shape", shapes, func(v: Variant) -> void: set_cb.call("shape", str(v)), "", prefix + "shape")
+	var sh := FormRow.option("Shape", shapes, func(v: Variant) -> void:
+		set_cb.call("shape", str(v))
+		if prefix == "new_":
+			_rebuild_tool_opts.call_deferred(), "", prefix + "shape")
 	FormRow.select_meta(sh.control as OptionButton, str(rec.get("shape", "straight")))
 	var parent: VBoxContainer = _opts_box if prefix == "new_" else _insp_box
 	parent.add_child(sh)
@@ -3409,22 +3895,60 @@ func _stair_shape_rows(rec: Dictionary, set_cb: Callable, prefix: String) -> voi
 		set_cb.call("turn", str(v)), "", prefix + "turn")
 	FormRow.select_meta(tn.control as OptionButton, str(rec.get("turn", "left")))
 	parent.add_child(tn)
+	if str(rec.get("shape", "straight")) == "spiral":
+		# a spiral has no width or heading of its own: its size is the radius, and where the
+		# first step stands is an angle round the post
+		parent.add_child(_len_edit(prefix + "radius", "Radius", float(rec.get("radius_m", HouseStair.SPIRAL_R)), func(v: float) -> void:
+			set_cb.call("radius_m", v), "From the post's middle to the outside of the steps"))
+		var st0 := FormRow.spin("First step at", -360.0, 360.0, 15.0, "°", func(v: float) -> void: set_cb.call("start_deg", v),
+			"Where the bottom step stands round the post: 0 = east of it, 90 = south. R turns it a quarter turn.", prefix + "start")
+		(st0.control as SpinBox).set_value_no_signal(float(rec.get("start_deg", 0.0)))
+		parent.add_child(st0)
+		var sw := FormRow.spin("Turns through", 0.0, HouseStair.SWEEP_MAX_DEG, 15.0, "°", func(v: float) -> void: set_cb.call("sweep_deg", v),
+			"How far round the stair goes from the bottom step to stepping off: 180 = half a turn. 0 = as far as its steps take it (24° a step).", prefix + "sweep")
+		(sw.control as SpinBox).set_value_no_signal(float(rec.get("sweep_deg", 0.0)))
+		parent.add_child(sw)
+		var ld := FormRow.spin("Top landing", 0.0, HouseStair.LANDING_MAX_DEG, 5.0, "°", func(v: float) -> void: set_cb.call("landing_deg", v),
+			"A landing at the top, level with the floor above, this wide round the post. 0 = none: the last step meets the floor.", prefix + "landing")
+		(ld.control as SpinBox).set_value_no_signal(float(rec.get("landing_deg", 0.0)))
+		parent.add_child(ld)
+		parent.add_child(_len_edit(prefix + "landing_run", "Landing reaches", float(rec.get("landing_run_m", 0.0)), func(v: float) -> void:
+			set_cb.call("landing_run_m", v), "A straight landing out from the top of the stair, level with the floor above, this far past the steps: to bridge to a floor edge. 0 = none."))
+		parent.add_child(_len_edit(prefix + "landing_w", "Landing width", float(rec.get("landing_w_m", 0.0)), func(v: float) -> void:
+			set_cb.call("landing_w_m", v), "How wide the straight landing is. 0 = as wide as the top of the stair."))
+		_stair_common_rows(rec, set_cb, prefix, parent)
+		return
 	parent.add_child(_len_edit(prefix + "width", "Width", float(rec.get("width_m", HouseStair.WIDTH_M)), func(v: float) -> void:
 		set_cb.call("width_m", v)))
 	var yaw := FormRow.spin("Direction", -360.0, 360.0, 15.0, "°", func(v: float) -> void: set_cb.call("yaw_deg", v), "", prefix + "yaw")
 	(yaw.control as SpinBox).set_value_no_signal(float(rec.get("yaw_deg", 0.0)))
 	parent.add_child(yaw)
+	_stair_common_rows(rec, set_cb, prefix, parent)
+
+
+## Rows every stair shape has: how many steps, and its railing.
+func _stair_common_rows(rec: Dictionary, set_cb: Callable, prefix: String, parent: VBoxContainer) -> void:
+	var stp := FormRow.spin("Steps", 0.0, float(HouseStair.STEPS_MAX), 1.0, "", func(v: float) -> void: set_cb.call("steps", int(v)),
+		"How many steps the stair climbs in. 0 = the fewest that keep each step comfortable (under 19 cm).", prefix + "steps")
+	(stp.control as SpinBox).set_value_no_signal(float(rec.get("steps", 0)))
+	parent.add_child(stp)
+	var rl := FormRow.option("Railing", HouseRails.options(), func(v: Variant) -> void: set_cb.call("rail", str(v)),
+		"The stair's railing, and the guard round its opening in the floor above", prefix + "rail")
+	FormRow.select_meta(rl.control as OptionButton, HouseRails.style_of(rec.get("rail", "bars")))
+	parent.add_child(rl)
 
 
 func _insp_stair(sid: String) -> void:
 	var st := HouseDoc.stair(_doc, sid)
 	_stair_shape_rows(st, func(k: String, v: Variant) -> void:
 		_edit_then(func() -> void: HousePlanEdit.set_stair(_doc, sid, {k: v})), "ins_")
-	if str(st["shape"]) == "spiral":
-		_insp_box.add_child(_len_edit("ins_radius", "Radius", float(st["radius_m"]), func(v: float) -> void:
-			_edit_then(func() -> void: HousePlanEdit.set_stair(_doc, sid, {"radius_m": v}))))
 	var sol := HouseDoc.stair_solved(_doc, sid)
-	_insp_box.add_child(KVRow.make("Steps", "%d at %s" % [int(sol["n"]), HousePlanEdit.format_length(float(sol["riser"]))]))
+	_insp_box.add_child(KVRow.make("Each step", "%s high (%d steps)" % [HousePlanEdit.format_length(float(sol["riser"])), int(sol["n"])]))
+	if float(sol["riser"]) > HouseStair.MAX_RISER_M + 0.005:
+		_hint_insp("These steps are steeper than a comfortable stair (%s each): add steps." % HousePlanEdit.format_length(float(sol["riser"])))
+	if str(st["shape"]) == "spiral" and not (sol.get("spiral", {}) as Dictionary).is_empty():
+		var sp: Dictionary = sol["spiral"]
+		_insp_box.add_child(KVRow.make("Goes round", "%d°, %.1f° a step" % [roundi(float(sp["sweep_deg"])), float(sp["tread_deg"])]))
 	var rot := Button.new()
 	rot.name = "ins_rotate"
 	rot.text = "Turn 90°"
@@ -3439,8 +3963,9 @@ func rotate_stair(sid: String, deg: float) -> void:
 	var st := HouseDoc.stair(_doc, sid)
 	if st.is_empty():
 		return
+	var key := "start_deg" if str(st.get("shape", "")) == "spiral" else "yaw_deg"
 	_edit_then(func() -> void:
-		HousePlanEdit.set_stair(_doc, sid, {"yaw_deg": fposmod(float(st["yaw_deg"]) + deg, 360.0)}))
+		HousePlanEdit.set_stair(_doc, sid, {key: fposmod(float(st.get(key, 0.0)) + deg, 360.0)}))
 
 
 # --- keys -----------------------------------------------------------------------
@@ -3526,6 +4051,14 @@ func _unhandled_key_input(e: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	if k.ctrl_pressed:
+		if k.shift_pressed and k.keycode == KEY_C and _has_plan:
+			copy_style()
+			get_viewport().set_input_as_handled()
+			return
+		if k.shift_pressed and k.keycode == KEY_V and _has_plan:
+			paste_style()
+			get_viewport().set_input_as_handled()
+			return
 		if k.keycode == KEY_Z:
 			if k.shift_pressed:
 				redo()
@@ -3537,6 +4070,10 @@ func _unhandled_key_input(e: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 		return
 	if k.keycode == KEY_ESCAPE:
+		if _style_paint:
+			set_style_paint(false)
+			get_viewport().set_input_as_handled()
+			return
 		if _canvas.tool != "select":
 			_set_tool("select")
 			get_viewport().set_input_as_handled()
@@ -3564,7 +4101,8 @@ func _unhandled_key_input(e: InputEvent) -> void:
 		if str(_canvas.sel.get("kind", "")) == "stair":
 			rotate_stair(str(_canvas.sel["id"]), -90.0 if k.shift_pressed else 90.0)
 		else:
-			_canvas.stair_opts["yaw_deg"] = fposmod(float(_canvas.stair_opts.get("yaw_deg", 0.0)) + 90.0, 360.0)
+			var rk := "start_deg" if str(_canvas.stair_opts.get("shape", "")) == "spiral" else "yaw_deg"
+			_canvas.stair_opts[rk] = fposmod(float(_canvas.stair_opts.get(rk, 0.0)) + 90.0, 360.0)
 			_canvas.queue_redraw()
 		get_viewport().set_input_as_handled()
 		return

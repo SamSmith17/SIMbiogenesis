@@ -19,7 +19,7 @@ const LOOK_KEYS := [
 	"chimney_h_m", "trim", "overhang_m",
 	"wall_color", "wall_mode", "upper_wall_mode", "shutters",
 	"light_windows", "corner_trim", "foundation", "foundation_color",
-	"basement",
+	"basement", "hillside",
 	"wall_texture", "wall_tex_w_m", "wall_tex_h_m",
 	"window_grammar", "base_y_offset_m",
 ]
@@ -38,6 +38,7 @@ const COMMON_ROWS := [
 	"wall_color", "wall_mode", "upper_wall_mode", "shutters",
 	"facade_tex", "tile_w", "tile_h", "light_windows", "corner_trim",
 	"foundation", "basement_depth", "basement_entry", "basement_edge",
+	"hillside_side", "hillside_sink", "hillside_fit", "roof_solar",
 ]
 const OSM_ROWS := ["street_style_all", "height", "raise", "npc_space", "npc_capacity", "swap_model", "swap_do"]
 const SIZE_ROWS := ["width", "depth", "wing", "stories"]

@@ -7,7 +7,7 @@ extends SceneTree
 ## Run:
 ##   Godot --headless --path . --script core/house/house_plan_edit_selftest.gd
 
-const EXPECTED_CHECKS := 167
+const EXPECTED_CHECKS := 177
 
 var _pass := 0
 var _fail := 0
@@ -21,6 +21,7 @@ func _initialize() -> void:
 	_test_wall_length()
 	_test_drag()
 	_test_openings()
+	_test_opening_style()
 	_test_pick_delete()
 	_test_measure()
 	_test_rooms_names()
@@ -242,6 +243,27 @@ func _test_drag() -> void:
 			b_n = n2
 	HousePlanEdit.drag_node(p2, b_n, Vector2(0.01, 0.0))
 	_ok(not (p2["nodes"] as Dictionary).has(b_n) or not (p2["nodes"] as Dictionary).has(a_n), "onto another node merges them")
+
+
+func _test_opening_style() -> void:
+	var plan := _house(8.0, 4.0)
+	var a := HousePlanEdit.add_opening_at(plan, Vector2(1.5, 0.0), "window", 1.2)
+	var b := HousePlanEdit.add_opening_at(plan, Vector2(5.5, 0.0), "window", 0.8)
+	var dr := HousePlanEdit.add_opening_at(plan, Vector2(4.0, 4.0), "door", 0.9)
+	HousePlanEdit.set_opening(plan, a, {"style": "casement", "grid": "2x2", "h": 1.5, "sill": 0.7})
+	var st := HousePlanEdit.opening_style(plan, a)
+	_ok(str(st["type"]) == "window" and str(st["look"]["style"]) == str(plan["openings"][a]["style"]), "a copied style holds the type and the look")
+	_ok(not (st as Dictionary).has("at") and not (st["size"] as Dictionary).has("at"), "never where it is")
+	var at0 := float(plan["openings"][b]["at"])
+	_ok(HousePlanEdit.paste_opening_style(plan, b, st, false), "pasting onto another window changes it")
+	_ok(str(plan["openings"][b]["style"]) == str(plan["openings"][a]["style"]) and str(plan["openings"][b].get("grid", "")) == str(plan["openings"][a].get("grid", "")),
+		"it takes the look")
+	_near(float(plan["openings"][b]["w"]), 0.8, 1e-6, "and keeps its own size")
+	_ok(not HousePlanEdit.paste_opening_style(plan, b, st, false), "pasting the same again changes nothing")
+	_ok(HousePlanEdit.paste_opening_style(plan, b, st, true), "with the size it changes again")
+	_near(float(plan["openings"][b]["w"]), 1.2, 1e-6, "now as wide as the one copied")
+	_near(float(plan["openings"][b]["at"]), at0, 1e-6, "still in its own place")
+	_ok(not HousePlanEdit.paste_opening_style(plan, dr, st, true), "a window's style does not go onto a door")
 
 
 func _test_openings() -> void:

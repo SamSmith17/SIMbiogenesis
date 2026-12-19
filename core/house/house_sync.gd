@@ -145,6 +145,23 @@ static func auto_pieces(spec: Dictionary, doc: Dictionary) -> Array:
 		"pitch_deg": float(roof.get("angle_deg", BuildingBuilder.DEFAULT_GABLED_ANGLE_DEG))})
 
 
+## A plain one-ridge roof as its one piece (the same surface the shell draws
+## for the roof shape): what a first added piece joins. [] for a flat roof.
+static func one_ridge_pieces(spec: Dictionary, doc: Dictionary) -> Array:
+	var loop := HouseDoc.storey_footprint(doc, HouseDoc.count(doc) - 1)
+	if loop.size() < 3:
+		return []
+	var tmp := spec.duplicate(true)
+	tmp.erase("roof_pieces")
+	tmp["footprint"] = _pairs(loop)
+	var res := BuildingBuilder.resolve_building_params(BuildingFeatures.record_for(tmp), tmp)
+	var top := HouseDoc.wall_top_m(doc)
+	var out := RoofPieces.from_frame(res["poly"], res["roof"], top, top + BuildingBuilder.roof_rise_m(res["roof"], res["poly"]))
+	for pc: Dictionary in out:
+		pc["eave_m"] = float(res["overhang_m"])
+	return out
+
+
 ## The door and window elements the shell needs, from the plan's openings on
 ## the outside walls. An opening whose wall is not on a footprint edge (an
 ## upper storey that sets back) is left to the per-storey shell.

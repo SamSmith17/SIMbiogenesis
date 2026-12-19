@@ -4,7 +4,7 @@ extends SceneTree
 ## what pulling each kind of handle does to the plan. Run (after --import):
 ##   Godot --headless --path . --script core/house/house_handles_selftest.gd
 
-const EXPECTED_CHECKS := 49
+const EXPECTED_CHECKS := 63
 
 var _pass := 0
 var _fail := 0
@@ -124,8 +124,8 @@ func _test_opening() -> void:
 		else:
 			door = k
 	var hs := HouseHandles.handles_for({"kind": "opening", "id": win, "storey": 0}, doc, {}, [])
-	_ok(hs.size() == 4, "a window has two sides, a head and a sill handle (%d)" % hs.size())
-	_ok(HouseHandles.handles_for({"kind": "opening", "id": door, "storey": 0}, doc, {}, []).size() == 3, "a door has no sill handle")
+	_ok(hs.size() == 9, "a window has a middle, two sides, a head, a sill and four corners (%d)" % hs.size())
+	_ok(HouseHandles.handles_for({"kind": "opening", "id": door, "storey": 0}, doc, {}, []).size() == 6, "a door has no sill handle and no bottom corners")
 	var o: Dictionary = plan["openings"][win]
 	var wall: Dictionary = plan["walls"][str(o["wall"])]
 	var a := HousePlan.pos(plan, str(wall["a"]))
@@ -149,6 +149,36 @@ func _test_opening() -> void:
 	var h0 := float(o3["h"])
 	HouseHandles.apply(st, HouseHandles.find(hs2, "top"), 0.1)
 	_ok(float(HouseDoc.storey(doc, 0)["openings"][win]["h"]) > h0, "the head handle raises the head")
+	# the middle moves it in the wall's plane, the corners size it
+	var hs3 := HouseHandles.handles_for({"kind": "opening", "id": win, "storey": 0}, doc, {}, [])
+	var mv := HouseHandles.find(hs3, "move")
+	_ok(str(mv.get("mode", "")) == "face", "the middle is a face handle")
+	var o4: Dictionary = (HouseDoc.storey(doc, 0)["openings"][win] as Dictionary).duplicate()
+	_ok(HouseHandles.apply(st, mv, Vector2(-0.3, 0.2)), "the middle handle edits")
+	var o5: Dictionary = (HouseDoc.storey(doc, 0)["openings"][win] as Dictionary).duplicate()
+	_near(float(o5["at"]), float(o4["at"]) - 0.3, 0.001, "0.3 m along the wall")
+	_near(float(o5["sill"]), float(o4["sill"]) + 0.2, 0.001, "and 0.2 m up")
+	_near(float(o5["w"]), float(o4["w"]), 1e-6, "its width is kept")
+	_near(float(o5["h"]), float(o4["h"]), 1e-6, "and its height")
+	var hs4 := HouseHandles.handles_for({"kind": "opening", "id": win, "storey": 0}, doc, {}, [])
+	_ok(HouseHandles.apply(st, HouseHandles.find(hs4, "c_rb"), Vector2(0.2, -0.1)), "a corner handle edits")
+	var o6: Dictionary = (HouseDoc.storey(doc, 0)["openings"][win] as Dictionary).duplicate()
+	_near(float(o6["w"]), float(o5["w"]) + 0.2, 0.001, "the bottom right corner out and down: 0.2 wider")
+	_near(float(o6["at"]) - float(o6["w"]) * 0.5, float(o5["at"]) - float(o5["w"]) * 0.5, 0.001, "the left jamb stays")
+	_near(float(o6["sill"]), float(o5["sill"]) - 0.1, 0.001, "the sill 0.1 lower")
+	_near(float(o6["sill"]) + float(o6["h"]), float(o5["sill"]) + float(o5["h"]), 0.001, "the head stays")
+	var dr0: Dictionary = (HouseDoc.storey(doc, 0)["openings"][door] as Dictionary).duplicate()
+	var hd := HouseHandles.handles_for({"kind": "opening", "id": door, "storey": 0}, doc, {}, [])
+	HouseHandles.apply(st, HouseHandles.find(hd, "move"), Vector2(0.25, 0.4))
+	var dr1: Dictionary = HouseDoc.storey(doc, 0)["openings"][door]
+	_near(float(dr1["sill"]), float(dr0["sill"]), 1e-6, "a door slides along its wall and stays on the floor")
+	# the drag itself: a ray straight at the wall's plane
+	var fa: Vector3 = mv["at"]
+	var fu: Vector3 = mv["u"]
+	var fn := fu.cross(Vector3.UP)
+	var hit: Variant = HouseHandles.face_drag(fa + fu * 0.4 + Vector3.UP * 0.3 + fn * 5.0, -fn, fa, fu)
+	_ok(hit is Vector2 and (hit as Vector2).distance_to(Vector2(0.4, 0.3)) < 1e-4, "a ray 0.4 along and 0.3 up reads as that in the wall's plane")
+	_ok(HouseHandles.face_drag(fa + fn * 5.0, fu, fa, fu) == null, "a ray along the wall has no answer")
 
 
 func _test_outdoor() -> void:

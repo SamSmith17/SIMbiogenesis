@@ -295,6 +295,29 @@ static func voids(doc: Dictionary, i: int) -> Array:
 	for st: Dictionary in doc["stairs"]:
 		if int(st["storey"]) == i - 1:
 			out.append_array(stair_well(doc, str(st["id"])))
+	return merged_polys(out)
+
+
+## Polygons that overlap or touch joined into one outline each (a stairwell inside
+## an open-to-below area is ONE opening: one rim, one guard rail round it).
+static func merged_polys(polys: Array) -> Array:
+	var out: Array = []
+	for p: Variant in polys:
+		if p is PackedVector2Array and (p as PackedVector2Array).size() >= 3:
+			out.append(HouseGeo.ccw(p))
+	var again := out.size() > 1
+	while again:
+		again = false
+		for a in out.size():
+			for b in range(a + 1, out.size()):
+				var res := _outer_only(Geometry2D.merge_polygons(out[a], out[b]))
+				if res.size() == 1:
+					out[a] = res[0]
+					out.remove_at(b)
+					again = true
+					break
+			if again:
+				break
 	return out
 
 

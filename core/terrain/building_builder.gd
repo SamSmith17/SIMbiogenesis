@@ -468,6 +468,9 @@ static func resolve_building_params(d: Dictionary, style: Dictionary,
 		"wall_seed": float(stable_tag.hash() % 1024) / 1024.0,
 		"foundation": str(style.get("foundation", "slab")),
 		"skirt_m": float(style.get("skirt_m", 0.0)),
+		"spout_drop_m": float(style.get("spout_drop_m", 0.0)),
+		"spout_below": style.get("spout_below", PackedVector2Array()),
+		"flat_cover": style.get("flat_cover"),
 		"overhang_m": clampf(overhang, 0.0, 1.5),
 		"grammar": grammar,
 		"lit": float(style.get("lit_fraction", pack.get("lit", 0.5))),
@@ -933,7 +936,9 @@ static func _append_roof_trim(st: SurfaceTool, poly: PackedVector2Array, params:
 	# The trim of one roof model is kept: a rebuild that did not change the roof
 	# (a moved window, a new wall colour's neighbour) pays for it once. Keyed on
 	# the model ITSELF, so RoofPieces.clear_cache also drops it.
-	var key := hash([poly, roof_col, trim_i, material, ground_y])
+	var below: PackedVector2Array = params.get("spout_below", PackedVector2Array())
+	var drop_m := float(params.get("spout_drop_m", 0.0))
+	var key := hash([poly, roof_col, trim_i, material, ground_y, below, drop_m])
 	var arr: Array = []
 	for e: Dictionary in _roof_trim_memo:
 		if is_same(e["model"], model) and int(e["key"]) == key:
@@ -946,6 +951,8 @@ static func _append_roof_trim(st: SurfaceTool, poly: PackedVector2Array, params:
 			"trim": BuildingStylePacks.TRIM[trim_i],
 			"material": material,
 			"ground_y": ground_y,
+			"below": below,
+			"drop_m": drop_m,
 		})
 		if not hm.has_surface(RoofTrim.SURFACE):
 			return false
@@ -1632,7 +1639,9 @@ static func _append_dormer_windows(st: SurfaceTool, windows: Array) -> void:
 		var y1 := float(w["y1"])
 		var fw := FACADE_FRAME_W_M
 		var frame_col := Color(0.9, 0.9, 0.88)
-		_facade_quad(st, p, dir, out, u0, u1, y0, y1, FACADE_PROUD_M, WINDOW_COLOR, nrm)
+		# an open clerestory pane is a real hole (the interior draws its glass)
+		if not bool(w.get("open", false)):
+			_facade_quad(st, p, dir, out, u0, u1, y0, y1, FACADE_PROUD_M, WINDOW_COLOR, nrm)
 		_facade_quad(st, p, dir, out, u0 - fw, u1 + fw, y1, y1 + fw, FACADE_FRAME_PROUD_M, frame_col, nrm)
 		_facade_quad(st, p, dir, out, u0 - fw, u1 + fw, y0 - fw, y0, FACADE_FRAME_PROUD_M, frame_col, nrm)
 		_facade_quad(st, p, dir, out, u0 - fw, u0, y0, y1, FACADE_FRAME_PROUD_M, frame_col, nrm)
@@ -1728,7 +1737,9 @@ static func _append_footprint(st_walls: SurfaceTool, st_roof: SurfaceTool,
 		skirt_y = base_y - MAX_FOUNDATION_STEP_M
 	if foundation == "stem":
 		skirt_y = minf(skirt_y, base_y - 0.85)
-	elif foundation == "piers":
+	elif foundation == "piers" or foundation == "none":
+		# "none" = an upper storey: it stands on the storey below (or hangs
+		# over it), so no skirt and no piers under its corners
 		skirt_y = base_y - 0.06
 
 	# OSM `height` is top-of-structure above local ground — roof must not exceed it.
@@ -1804,10 +1815,10 @@ static func _append_footprint(st_walls: SurfaceTool, st_roof: SurfaceTool,
 			roof_faces.append_array(pitched_roof)
 			_emit_pitched_walls(wall_faces, poly, frame, skirt_y, base_y, openings)
 			if frame.has("model"):
-				_emit_dormer_walls(wall_faces, frame["model"], base_y)
+				_emit_dormer_walls(wall_faces, frame["model"], base_y, poly)
 	if used_flat:
 		_emit_flat_walls_roof(wall_faces, roof_faces, poly, tri_indices,
-			skirt_y, top_y, base_y, openings)
+			skirt_y, top_y, base_y, openings, look.get("flat_cover"))
 
 	var wall_col: Color = colors.get("wall", Color(0.74, 0.71, 0.67))
 	# Wall COLOR.a = the trim colour index (building_wall.gdshader).
@@ -1970,7 +1981,17 @@ static func _emit_chimney(faces: Array, frame_in: Dictionary, base_y: float, see
 		var ry := _roof_height_at(q, frame_in)
 		low = minf(low, ry)
 		high = maxf(high, ry)
-	var y0 := low - 0.15
+	# a valley can run under the stack: the roof is lowest inside it, not at a corner
+	for gi in (5 if frame_in.has("model") else 0):
+		for gj in 5:
+			var gq: Vector2 = (corners[0] as Vector2).lerp(corners[1], float(gi) / 4.0).lerp(
+				(corners[3] as Vector2).lerp(corners[2], float(gi) / 4.0), float(gj) / 4.0)
+			var gy := _roof_height_at(gq, frame_in)
+			if is_finite(gy):
+				low = minf(low, gy)
+	# a hair into the roof only: any deeper and it shows under a vaulted ceiling
+	# (a roof of pieces may have a vaulted room under it; a plain roof keeps its old stack)
+	var y0 := low - (0.04 if frame_in.has("model") else 0.15)
 	var y1 := float(frame["top_y"]) + 1.0
 	if opts.has("h_m"):
 		y1 = high + float(opts["h_m"])
@@ -2066,7 +2087,7 @@ static func _add_glow_chips(chips: Array, poly: PackedVector2Array, base_y: floa
 ## broken ridge geometry still renders a solid (if flat) roof instead of a hole.
 static func _emit_flat_walls_roof(wall_faces: Array, roof_faces: Array,
 		poly: PackedVector2Array, tri_indices: PackedInt32Array,
-		skirt_y: float, top_y: float, base_y: float, openings: Array = []) -> void:
+		skirt_y: float, top_y: float, base_y: float, openings: Array = [], cover: Variant = null) -> void:
 	var n := poly.size()
 	for i in n:
 		var j := (i + 1) % n
@@ -2081,6 +2102,25 @@ static func _emit_flat_walls_roof(wall_faces: Array, roof_faces: Array,
 			_wall_span(wall_faces, poly[i], dir, poly[i], poly[j],
 				skirt_y, top_y, top_y, base_y, holes)
 		_tag_edge_faces(wall_faces, start, poly[i].distance_to(poly[j]))
+	if cover is Array:
+		# A storey under another one (HouseShell): its flat top is drawn only where it
+		# is in the open (a deck). Under the floor above it would show through every
+		# stairwell and open-to-below area.
+		for cp: Variant in cover:
+			if not cp is PackedVector2Array or (cp as PackedVector2Array).size() < 3:
+				continue
+			var cpoly: PackedVector2Array = cp
+			var ci := Geometry2D.triangulate_polygon(cpoly)
+			for t in range(0, ci.size(), 3):
+				var a := cpoly[ci[t]]
+				var b := cpoly[ci[t + 1]]
+				var c := cpoly[ci[t + 2]]
+				if _plan_cross(a, b, c) > 0.0:
+					var tmp2 := b
+					b = c
+					c = tmp2
+				roof_faces.append([Vector3(a.x, top_y, a.y), Vector3(b.x, top_y, b.y), Vector3(c.x, top_y, c.y)])
+		return
 	for t in range(0, tri_indices.size(), 3):
 		var r0 := tri_indices[t]
 		var r1 := tri_indices[t + 1]
@@ -2101,6 +2141,9 @@ static func _emit_pitched_walls(wall_faces: Array, poly: PackedVector2Array,
 		frame: Dictionary, skirt_y: float, base_y: float, openings: Array = []) -> void:
 	var n := poly.size()
 	var creases := _crease_lines(frame)
+	var model: Dictionary = frame.get("model", {})
+	if not model.is_empty():
+		creases = creases + RoofPieces.body_lines(model)
 	for i in n:
 		var j := (i + 1) % n
 		var dir := (poly[j] - poly[i]).normalized()
@@ -2115,6 +2158,15 @@ static func _emit_pitched_walls(wall_faces: Array, poly: PackedVector2Array,
 			var q1: Vector2 = edge_pts[k + 1]
 			var h0 := _roof_height_at(q0, frame)
 			var h1 := _roof_height_at(q1, frame)
+			if not model.is_empty():
+				# up to the roofs standing on walls along THIS stretch, never to a
+				# taller neighbour's overhang above it
+				var mid := (q0 + q1) * 0.5
+				var w0 := RoofPieces.wall_top_in(model, q0, mid)
+				var w1 := RoofPieces.wall_top_in(model, q1, mid)
+				if w0 != -INF and w1 != -INF:
+					h0 = w0
+					h1 = w1
 			if holes.is_empty():
 				_wall_quad(wall_faces, poly[i], dir, q0, q1, skirt_y, h0, h1, base_y)
 			else:
@@ -2154,6 +2206,20 @@ static func _emit_pitched_roof(roof_faces: Array, poly: PackedVector2Array,
 			var tmp2 := p1
 			p1 = p2
 			p2 = tmp2
+		if frame.has("model"):
+			# each corner as the pieces over THIS triangle give it (a raised piece's edge)
+			var cc := (p0 + p1 + p2) / 3.0
+			var e := float(frame["eave_y"])
+			var hs: Array = []
+			for q: Vector2 in [p0, p1, p2]:
+				var hq := RoofPieces.height_in(frame["model"], q, cc)
+				hs.append(e if hq == -INF else hq)
+			roof_faces.append([Vector3(p0.x, float(hs[0]), p0.y), Vector3(p1.x, float(hs[1]), p1.y),
+				Vector3(p2.x, float(hs[2]), p2.y)])
+			for un: Array in RoofPieces.under_layers(frame["model"], [p0, p1, p2], cc):
+				roof_faces.append([Vector3(p0.x, float(un[0]), p0.y), Vector3(p1.x, float(un[1]), p1.y),
+					Vector3(p2.x, float(un[2]), p2.y)])
+			continue
 		roof_faces.append([Vector3(p0.x, _roof_height_at(p0, frame), p0.y),
 			Vector3(p1.x, _roof_height_at(p1, frame), p1.y),
 			Vector3(p2.x, _roof_height_at(p2, frame), p2.y)])
@@ -2194,13 +2260,19 @@ static func _mark_materials(faces: Array, model: Dictionary, house_alpha: float)
 ## Dormer front walls and cheeks (RoofPieces.dormer_geometry) as wall faces,
 ## standing on the host roof. Length 0: the wall shader paints no windows on
 ## them; the proud window is a facade element.
-static func _emit_dormer_walls(wall_faces: Array, model: Dictionary, base_y: float) -> void:
+static func _emit_dormer_walls(wall_faces: Array, model: Dictionary, base_y: float,
+		foot: PackedVector2Array = PackedVector2Array()) -> void:
 	var geo := RoofPieces.dormer_geometry(model)
 	for f: Dictionary in geo["faces"]:
 		var t: Array = f["tri"]
 		var a: Vector3 = t[0]
 		var b: Vector3 = t[1]
 		var c: Vector3 = t[2]
+		# a gable end that is a house wall is already drawn up to the roof
+		if str(f["kind"]) == "step" and foot.size() >= 3:
+			var mid := Vector2(a.x + b.x + c.x, a.z + b.z + c.z) / 3.0
+			if _on_outline(mid, foot, 0.04):
+				continue
 		var nrm := (b - a).cross(c - a)
 		var horiz := Vector2(-nrm.z, nrm.x)
 		if horiz.length_squared() < 1e-12:
@@ -2210,6 +2282,14 @@ static func _emit_dormer_walls(wall_faces: Array, model: Dictionary, base_y: flo
 			Vector2(a.x * horiz.x + a.z * horiz.y, a.y - base_y),
 			Vector2(b.x * horiz.x + b.z * horiz.y, b.y - base_y),
 			Vector2(c.x * horiz.x + c.z * horiz.y, c.y - base_y)])
+
+
+static func _on_outline(p: Vector2, poly: PackedVector2Array, tol: float) -> bool:
+	for i in poly.size():
+		var q := Geometry2D.get_closest_point_to_segment(p, poly[i], poly[(i + 1) % poly.size()])
+		if q.distance_to(p) <= tol:
+			return true
+	return false
 
 
 ## Count roof triangles that survive the degenerate-normal filter, so the

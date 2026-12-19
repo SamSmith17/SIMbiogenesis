@@ -311,7 +311,14 @@ func _draw() -> void:
 func _mark(p: Vector2, h: Dictionary, hot: bool) -> void:
 	var fill := COL_HOT if hot else COL
 	var rr := HALF_PX + (1.5 if hot else 0.0)
-	if str(h["mode"]) == "plane":
+	if str(h.get("op", "")) == "open_move":
+		# the middle: a round grip with a four-way cross
+		var rm := rr + 3.0
+		draw_circle(p, rm, fill)
+		draw_arc(p, rm, 0.0, TAU, 24, COL_EDGE, 1.5, true)
+		draw_line(p - Vector2(rm - 2.5, 0), p + Vector2(rm - 2.5, 0), COL_EDGE, 1.5, true)
+		draw_line(p - Vector2(0, rm - 2.5), p + Vector2(0, rm - 2.5), COL_EDGE, 1.5, true)
+	elif str(h["mode"]) == "plane" or str(h["mode"]) == "face":
 		draw_circle(p, rr + 0.5, fill)
 		draw_arc(p, rr + 0.5, 0.0, TAU, 20, COL_EDGE, 1.5, true)
 	elif (h["axis"] as Vector3).y > 0.5 or (h["axis"] as Vector3).y < -0.5:

@@ -222,6 +222,191 @@ static func plan_panels(poly: PackedVector2Array, tilt_deg: float,
 	return out
 
 
+# --- panels that lie ON a roof ---------------------------------------------------
+
+const SURFACE_LIFT := 0.09       ## a roof panel's middle this far off the roofing (m)
+const SURFACE_ROW_GAP := 0.02    ## rows on one roof plane touch (no shading gap)
+const SURFACE_INSET := 0.15
+
+
+## Compass bearing a surface with normal `n` faces (0 north = -Z, 90 east = +X).
+static func azimuth_of_normal(n: Vector3) -> float:
+	if Vector2(n.x, n.z).length() < 1e-4:
+		return 180.0
+	return fposmod(rad_to_deg(atan2(n.x, -n.z)), 360.0)
+
+
+## Panels laid on the roof under `poly`. `surf` is Callable(Vector2 xz) ->
+## {ok, y, normal}: the roof there. Rows run across the slope the footprint
+## mostly lies on; each panel takes the height and the tilt of the roof under
+## its own middle, so a few panels on another roof plane lie on that one.
+## `want` > 0: the layout (portrait or landscape, shifted) whose count comes
+## nearest is taken, and extra panels are left off the lowest row.
+## Returns {} when no roof is under the footprint, else
+## {xforms: [Transform3D], landscape, tilt_deg, azimuth_deg, fit (how many fit)}.
+static func plan_on_surface(poly: PackedVector2Array, surf: Callable, panel_spec: Dictionary = {},
+		want: int = 0) -> Dictionary:
+	if poly.size() < 3 or not surf.is_valid():
+		return {}
+	var spec := resolve_panel_spec(panel_spec)
+	var c := centroid(poly)
+	var nsum := Vector3.ZERO
+	var hits := 0
+	var probes: Array = [c]
+	for q in poly:
+		probes.append(c.lerp(q, 0.5))
+		probes.append(c.lerp(q, 0.85))
+	for q2: Vector2 in probes:
+		var s: Dictionary = surf.call(q2)
+		if bool(s.get("ok", false)):
+			nsum += (s["normal"] as Vector3).normalized()
+			hits += 1
+	if hits * 2 < probes.size() or nsum.length() < 1e-6:
+		return {}
+	var n_avg := nsum.normalized()
+	if n_avg.y < 0.0:
+		n_avg = -n_avg
+	var dn := Vector2(n_avg.x, n_avg.z)
+	dn = dn.normalized() if dn.length() > 0.02 else Vector2(0, 1)
+	var ax := Vector2(-dn.y, dn.x)
+	var tilt := acos(clampf(n_avg.y, -1.0, 1.0))
+	var best: Array = []
+	var best_land := false
+	var best_score := INF
+	# the mapped outline is often a little small for the real array: when the count asked
+	# for does not fit, the outline is let out step by step (the panels still lie on the roof)
+	var polys: Array = [poly]
+	if want > 0:
+		for grow: float in [0.3, 0.6, 1.0, 1.5]:
+			var big := poly
+			for g: PackedVector2Array in Geometry2D.offset_polygon(poly, grow, Geometry2D.JOIN_MITER):
+				if not Geometry2D.is_polygon_clockwise(g) and g.size() >= 3:
+					big = g
+			polys.append(big)
+	for gp: PackedVector2Array in polys:
+		var lo_a := INF
+		var hi_a := -INF
+		var lo_s := INF
+		var hi_s := -INF
+		for q3 in gp:
+			lo_a = minf(lo_a, q3.dot(ax)); hi_a = maxf(hi_a, q3.dot(ax))
+			lo_s = minf(lo_s, q3.dot(dn)); hi_s = maxf(hi_s, q3.dot(dn))
+		for land in [false, true]:
+			var along := float(spec["panel_h_m"] if land else spec["panel_w_m"])
+			var up := float(spec["panel_w_m"] if land else spec["panel_h_m"])
+			var step_a := along + float(spec["gap_x_m"])
+			var step_s := up * cos(tilt) + SURFACE_ROW_GAP
+			if step_a <= 0.05 or step_s <= 0.05:
+				continue
+			if (hi_a - lo_a) / step_a * (hi_s - lo_s) / step_s > 20000.0:
+				continue
+			for ia in 4:
+				for js in 4:
+					var cells: Array = []
+					var sv := lo_s + SURFACE_INSET + step_s * (0.5 + float(js) / 4.0 - 0.375)
+					while sv <= hi_s:
+						var av := lo_a + SURFACE_INSET + step_a * (0.5 + float(ia) / 4.0 - 0.375)
+						while av <= hi_a:
+							var pt := ax * av + dn * sv
+							if Geometry2D.is_point_in_polygon(pt, gp) \
+									and _lies_flat(surf, pt, ax * (along * 0.45), dn * (up * cos(tilt) * 0.45)):
+								cells.append(pt)
+							av += step_a
+						sv += step_s
+					# a layout with room to spare is trimmed to the count asked for; one that
+					# is short stays short, so it is the last choice
+					var score := -float(cells.size()) if want <= 0 else (float(cells.size() - want) * 0.01 \
+						if cells.size() >= want else 10.0 + float(want - cells.size()))
+					if score < best_score - 1e-6:
+						best_score = score
+						best = cells
+						best_land = land
+		if want <= 0 or best.size() >= want:
+			break
+	if best.is_empty():
+		return {}
+	# from the top of the slope down, each row left to right: what is left off
+	# when fewer panels are wanted comes off the lowest row
+	best.sort_custom(func(p0: Vector2, p1: Vector2) -> bool:
+		var s0 := snappedf(p0.dot(dn), 0.05)
+		var s1 := snappedf(p1.dot(dn), 0.05)
+		return s0 < s1 if not is_equal_approx(s0, s1) else p0.dot(ax) < p1.dot(ax))
+	var fit := best.size()
+	if want > 0 and best.size() > want:
+		best.resize(want)
+	var xforms: Array = []
+	var a3 := Vector3(ax.x, 0.0, ax.y)
+	for pt2: Vector2 in best:
+		var sf: Dictionary = surf.call(pt2)
+		if not bool(sf.get("ok", false)):
+			continue
+		var n: Vector3 = (sf["normal"] as Vector3).normalized()
+		if n.y < 0.0:
+			n = -n
+		# rows keep to the main slope's direction; the panel leans with its own roof
+		var x := a3 - n * a3.dot(n)
+		if x.length() < 1e-4:
+			x = Vector3.RIGHT - n * n.x
+		x = x.normalized()
+		var z := x.cross(n).normalized()
+		var basis := Basis(x, n, z)
+		if best_land:
+			basis = Basis(z, n, -x)
+		xforms.append(Transform3D(basis, Vector3(pt2.x, float(sf["y"]), pt2.y) + n * SURFACE_LIFT))
+	if xforms.is_empty():
+		return {}
+	return {"xforms": xforms, "landscape": best_land, "tilt_deg": rad_to_deg(tilt),
+		"azimuth_deg": azimuth_of_normal(n_avg), "fit": fit}
+
+
+## Does a panel centred at `pt` lie on ONE roof plane? Its four corners (`ha`
+## and `hs` = the half extents in plan) must be on the roof and where the plane
+## through its middle puts them: a panel across a step in the roof (a
+## clerestory's wall, a dormer) is left out.
+static func _lies_flat(surf: Callable, pt: Vector2, ha: Vector2, hs: Vector2) -> bool:
+	var c: Dictionary = surf.call(pt)
+	if not bool(c.get("ok", false)):
+		return false
+	var n: Vector3 = (c["normal"] as Vector3).normalized()
+	if absf(n.y) < 0.2:
+		return false
+	for k: Vector2 in [ha + hs, ha - hs, -ha + hs, -ha - hs]:
+		var q: Dictionary = surf.call(pt + k)
+		if not bool(q.get("ok", false)):
+			return false
+		var plane_y := float(c["y"]) - (n.x * k.x + n.z * k.y) / n.y
+		if absf(float(q["y"]) - plane_y) > 0.12:
+			return false
+	return true
+
+
+## The node for plan_on_surface's panels: one MultiMesh, each panel on its roof.
+static func build_surface_node(node_name: String, xforms: Array, panel_spec: Dictionary = {}) -> Node3D:
+	var root := Node3D.new()
+	root.name = node_name
+	root.set_meta("mount_style", MOUNT_ROOF)
+	root.set_meta("on_roof", true)
+	if xforms.is_empty():
+		return root
+	var spec := resolve_panel_spec(panel_spec)
+	var mesh := BoxMesh.new()
+	mesh.size = Vector3(float(spec["panel_w_m"]), PANEL_THICKNESS, float(spec["panel_h_m"]))
+	mesh.material = _panel_material()
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = mesh
+	mm.instance_count = xforms.size()
+	for i in xforms.size():
+		mm.set_instance_transform(i, xforms[i])
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = "Panels"
+	mmi.multimesh = mm
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	root.add_child(mmi)
+	root.set_meta("xforms", xforms)
+	return root
+
+
 ## Max panels that fit in `poly` for the given module dims (does not exceed footprint).
 static func count_panels_for_footprint(poly: PackedVector2Array, tilt_deg: float,
 		panel_spec: Dictionary = {}) -> int:

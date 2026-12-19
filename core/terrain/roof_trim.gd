@@ -78,7 +78,8 @@ static func emit(m: HouseMesh, model: Dictionary, footprint: PackedVector2Array,
 	_drip(m, segs, trim_col.lightened(0.05), stats)
 	var t3 := Time.get_ticks_usec()
 	if bool(opts.get("gutters", true)):
-		_gutters(m, model, segs, ol, foot, trim_col.darkened(0.04), float(opts.get("ground_y", 0.0)), stats)
+		_gutters(m, model, segs, ol, foot, trim_col.darkened(0.04), float(opts.get("ground_y", 0.0)), stats,
+			opts.get("below", PackedVector2Array()), float(opts.get("drop_m", 0.0)))
 	stats["us"] = [t1 - t0, t2 - t1, t3 - t2, Time.get_ticks_usec() - t3]
 	return stats
 
@@ -117,7 +118,15 @@ static func _fold(model: Dictionary, p: Vector2, n: Vector2) -> float:
 	var b := _h(model, p - n * PROBE_M)
 	if h == -INF or a == -INF or b == -INF:
 		return NAN
-	return h - (a + b) * 0.5
+	var f := h - (a + b) * 0.5
+	# a STEP (one roof standing over another: a clerestory's edge, a taller block's
+	# rake) is no fold: a fold shrinks with the probe, a step does not
+	if absf(f) > CREASE_MIN_M:
+		var a2 := _h(model, p + n * PROBE_M * 0.25)
+		var b2 := _h(model, p - n * PROBE_M * 0.25)
+		if a2 == -INF or b2 == -INF or absf(h - (a2 + b2) * 0.5) > absf(f) * 0.6:
+			return NAN
+	return f
 
 
 static func _is_crease(model: Dictionary, p: Vector2, n: Vector2, valley: bool) -> bool:
@@ -344,21 +353,28 @@ static func _soffits(m: HouseMesh, model: Dictionary, ol: PackedVector2Array, fo
 				var q0 := part[pi[t]]
 				var q1 := part[pi[t + 1]]
 				var q2 := part[pi[t + 2]]
-				var h0 := _h(model, q0)
-				var h1 := _h(model, q1)
-				var h2 := _h(model, q2)
-				if h0 == -INF or h1 == -INF or h2 == -INF:
-					continue
-				var v0 := _p3(q0, h0 - SOFFIT_DROP_M)
-				var v1 := _p3(q1, h1 - SOFFIT_DROP_M)
-				var v2 := _p3(q2, h2 - SOFFIT_DROP_M)
-				var nrm := (v1 - v0).cross(v2 - v0)
-				if nrm.length_squared() < 1e-12:
-					continue
-				nrm = nrm.normalized()
-				if nrm.y > 0.0:
-					nrm = -nrm
-				m.tri(SURFACE, v0, v1, v2, nrm, col)
+				# each corner as the pieces over THIS triangle give it (as the roof
+				# itself is drawn), and a soffit under every roof drawn below it
+				var cc := (q0 + q1 + q2) / 3.0
+				var layers: Array = [[RoofPieces.height_in(model, q0, cc), RoofPieces.height_in(model, q1, cc),
+					RoofPieces.height_in(model, q2, cc)]]
+				layers.append_array(RoofPieces.under_layers(model, [q0, q1, q2], cc))
+				for hs: Array in layers:
+					var h0 := float(hs[0])
+					var h1 := float(hs[1])
+					var h2 := float(hs[2])
+					if h0 == -INF or h1 == -INF or h2 == -INF:
+						continue
+					var v0 := _p3(q0, h0 - SOFFIT_DROP_M)
+					var v1 := _p3(q1, h1 - SOFFIT_DROP_M)
+					var v2 := _p3(q2, h2 - SOFFIT_DROP_M)
+					var nrm := (v1 - v0).cross(v2 - v0)
+					if nrm.length_squared() < 1e-12:
+						continue
+					nrm = nrm.normalized()
+					if nrm.y > 0.0:
+						nrm = -nrm
+					m.tri(SURFACE, v0, v1, v2, nrm, col)
 				stats["soffit"] += 1
 
 
@@ -395,7 +411,8 @@ static func _mitre(d0: Vector2, d1: Vector2) -> float:
 
 
 static func _gutters(m: HouseMesh, model: Dictionary, segs: Array, ol: PackedVector2Array, foot: PackedVector2Array,
-		col: Color, ground_y: float, stats: Dictionary) -> void:
+		col: Color, ground_y: float, stats: Dictionary,
+		below: PackedVector2Array = PackedVector2Array(), drop_m: float = 0.0) -> void:
 	var runs := eave_runs(segs)
 	var nr := runs.size()
 	for i in nr:
@@ -440,8 +457,31 @@ static func _gutters(m: HouseMesh, model: Dictionary, segs: Array, ol: PackedVec
 		if inner_a and inner_b:
 			continue
 		var p := (b - d * SPOUT_INSET_M) if at_b else (a + d * SPOUT_INSET_M)
-		_spout(m, p + o * sc, o, y_rim - GUTTER_R_M, foot, ground_y, col)
+		# An upper storey: the downspout runs on down the storey below to the
+		# ground. Where this wall hangs out past that storey (a box window) there
+		# is no wall to carry one, and it gets none.
+		var gy := ground_y
+		if below.size() >= 3:
+			if _wall_gap(p, foot, below) > SPOUT_WALL_REACH_M:
+				continue
+			gy -= drop_m
+		_spout(m, p + o * sc, o, y_rim - GUTTER_R_M, foot, gy, col)
 		stats["spouts"] += 1
+
+
+## How far the storey below's wall is from this storey's wall point nearest p.
+static func _wall_gap(p: Vector2, foot: PackedVector2Array, below: PackedVector2Array) -> float:
+	var best := p
+	var bd := INF
+	for i in foot.size():
+		var c := Geometry2D.get_closest_point_to_segment(p, foot[i], foot[(i + 1) % foot.size()])
+		if c.distance_to(p) < bd:
+			bd = c.distance_to(p)
+			best = c
+	var gap := INF
+	for i in below.size():
+		gap = minf(gap, Geometry2D.get_closest_point_to_segment(best, below[i], below[(i + 1) % below.size()]).distance_to(best))
+	return gap
 
 
 ## A half-round trough from a to b: its back rim `GUTTER_GAP_M` off the edge

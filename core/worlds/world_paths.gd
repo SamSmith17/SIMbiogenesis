@@ -76,6 +76,7 @@ const KINDS: Array = [
 	["scada_outputs", "json"],
 	["passerby_joins", "json"],
 	["site_blueprints", "json"],
+	["solar_arrays", "json"],
 	["optimizer", "json"],
 	["optimizer_journal", "json"],
 	["real_cameras", "json"],

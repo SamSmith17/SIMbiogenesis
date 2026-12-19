@@ -22,6 +22,25 @@ extends RefCounted
 ##   shape "skillion" + slope + rise   the one-sloped piece (parity with the
 ##                               old frame; the designer never makes one)
 ##
+##   kind "shed"                 a one-sloped piece: a -> b is its LOW edge, it
+##                               climbs toward the left (+perp) for w[0] metres
+##                               at pitch[0]; `base_y` is the low edge's height
+##                               over the house floor (absent = the eave).
+##                               `follow` true takes pitch and height from the
+##                               roof behind its high edge, so it continues that
+##                               slope down (the roof over a bay or a bump).
+##   kind "clerestory"           a raised strip of roof: a -> b is its low edge
+##                               ON a slope, w[0] the run up the slope, `lift_m`
+##                               how far it stands over the roof under it (with
+##                               `follow`, parallel to that roof). Walls stand
+##                               under its four sides and the low one is a band
+##                               of windows (dormer_geometry).
+##                               `band` "high": the slope under its low edge is
+##                               carried on UP past the ridge instead (lift 0 by
+##                               default), and the band of windows is under its
+##                               HIGH edge, facing the other way (a ridge
+##                               clerestory: the windows look uphill).
+##
 ## The two slopes keep their own pitch whatever w says: when pitch or w differ
 ## the apex shifts off the nominal ridge line (a saltbox), it is never bent.
 
@@ -34,6 +53,14 @@ const MIN_PIECE_M2 := 4.0
 const AXIS_TOL_DEG := 3.0
 const EDGE_MIN_M := 0.5
 const END_KINDS := ["gable", "hip", "clipped", "join"]
+const LEAN_KINDS := ["shed", "clerestory"]       ## one-sloped pieces of the designer
+const LIFT_DEFAULT_M := 0.8
+const LIFT_MAX_M := 3.0
+const SHED_AUTO_DEPTH_M := 1.8      ## a bump this shallow gets the roof behind it, not a gable
+const BAND_PANE_M := 1.1            ## a clerestory's window band: pane width ...
+const OUTLINE_SLACK_M := 0.03      ## how far short of the pieces' eaves the bare footprint's overhang stops
+const BAND_GAP_M := 0.14            ## ... and the post between two panes
+const BAND_MAX_H := 1.4             ## a ridge clerestory's panes are no taller
 const SAMPLES := 9
 const CACHE_MAX := 24
 
@@ -125,6 +152,23 @@ static func _clean(v: Dictionary, idx: int) -> Dictionary:
 		out["storey"] = int(v["storey"])
 	if v.has("base_y"):
 		out["base_y"] = float(v["base_y"])
+	if LEAN_KINDS.has(out["kind"]):
+		# one slope from the low edge: the run is w[0], nothing on the right
+		out["w"] = [clampf(float(w[0]), 0.3, 30.0), 0.0]
+		var sl := tan(deg_to_rad(float(out["pitch"][0])))
+		out["shape"] = "skillion"
+		out["slope"] = sl
+		out["rise"] = sl * float(out["w"][0])
+		out["ends"] = ["gable", "gable"]
+		out["follow"] = bool(v.get("follow", false))
+		if out["kind"] == "clerestory":
+			if str(v.get("band", "")) == "high":
+				out["band"] = "high"
+				out["lift_m"] = clampf(float(v.get("lift_m", 0.0)), 0.0, LIFT_MAX_M)
+			else:
+				out.erase("band")
+				out["lift_m"] = clampf(float(v.get("lift_m", LIFT_DEFAULT_M)), 0.2, LIFT_MAX_M)
+		return out
 	if str(v.get("shape", "")) == "skillion":
 		out["shape"] = "skillion"
 		out["slope"] = float(v.get("slope", 0.5))
@@ -133,13 +177,17 @@ static func _clean(v: Dictionary, idx: int) -> Dictionary:
 	return out
 
 
+static func is_lean(p: Dictionary) -> bool:
+	return LEAN_KINDS.has(str(p.get("kind", "")))
+
+
 ## Highest ridge over the eave among the pieces that count towards the house's
 ## height (a dormer does not).
 static func max_rise(pieces: Array) -> float:
 	var best := 0.0
 	for p: Dictionary in normalize(pieces):
 		var kd := str(p.get("kind", "main"))
-		if kd == "dormer" or kd == "porch":
+		if kd == "dormer" or kd == "porch" or LEAN_KINDS.has(kd):
 			continue
 		best = maxf(best, _rise_of(_geo(p)))
 	return best
@@ -321,6 +369,28 @@ static func model(pieces: Array, eaves: Dictionary, floor_y: float = 0.0) -> Dic
 
 
 static func _build(pcs: Array, eaves: Dictionary, floor_y: float) -> Dictionary:
+	var by_i: Dictionary = {}
+	var hosts: Array = []
+	# the pieces that stand on their own first, then the ones that follow them
+	for pass_i in 2:
+		for i in pcs.size():
+			var pc: Dictionary = pcs[i]
+			var kd := str(pc.get("kind", "main"))
+			var lean := LEAN_KINDS.has(kd)
+			var follows := lean and (bool(pc.get("follow", false)) or (kd == "clerestory" and not pc.has("base_y")))
+			if follows != (pass_i == 1):
+				continue
+			var g := _geo(pc)
+			var si := int(pc.get("storey", -1))
+			var e := float(eaves.get(si, eaves.get(-1, floor_y)))
+			if (kd == "dormer" or kd == "porch" or lean) and pc.has("base_y"):
+				e = floor_y + float(pc["base_y"])
+			if follows:
+				e = _follow(g, kd, hosts, e, float(pc.get("lift_m", LIFT_DEFAULT_M)))
+			var pm := _pm_of(i, pc, g, e)
+			by_i[i] = pm
+			if kd != "dormer" and kd != "porch" and not lean:
+				hosts.append(pm)
 	var ps: Array = []
 	var all_planes: Array = []
 	var regions: Array = []
@@ -328,35 +398,16 @@ static func _build(pcs: Array, eaves: Dictionary, floor_y: float) -> Dictionary:
 	var top := -INF
 	var max_eave := 0.0
 	for i in pcs.size():
-		var pc: Dictionary = pcs[i]
-		var g := _geo(pc)
-		var si := int(pc.get("storey", -1))
-		var e := float(eaves.get(si, eaves.get(-1, floor_y)))
-		if (str(pc.get("kind", "")) == "dormer" or str(pc.get("kind", "")) == "porch") and pc.has("base_y"):
-			e = floor_y + float(pc["base_y"])
-		var ex := _extents(g)
-		var pl := _planes_of(g, e)
-		var pf := PackedFloat64Array()
-		for q: Dictionary in pl:
-			pf.append(float(q["c"]))
-			pf.append(float(q["gx"]))
-			pf.append(float(q["gz"]))
+		var pm: Dictionary = by_i[i]
+		ps.append(pm)
+		for q: Dictionary in pm["planes"]:
 			all_planes.append({"c": q["c"], "gx": q["gx"], "gz": q["gz"], "piece": i, "kind": q["kind"]})
-		var a: Vector2 = g["a"]
-		var d: Vector2 = g["d"]
-		var n: Vector2 = g["n"]
-		var corners := _corners(g)
-		regions.append(corners)
-		var apex := e + _rise_of(g)
-		if str(pc.get("kind", "")) != "dormer" and str(pc.get("kind", "")) != "porch":
-			eave_min = minf(eave_min, e)
-		top = maxf(top, apex)
-		max_eave = maxf(max_eave, float(g["eave"]))
-		ps.append({"i": i, "id": str(pc["id"]), "g": g, "ax": a.x, "az": a.y, "dx": d.x, "dz": d.y,
-			"nx": n.x, "nz": n.y, "len": g["len"], "t0": ex[0], "t1": ex[1], "s0": ex[2], "s1": ex[3],
-			"corners": corners, "planes": pl, "pf": pf, "lo": _lo_of(g, e), "eave_y": e, "apex": apex,
-			"eave_m": g["eave"], "kind": str(pc.get("kind", "main")), "material": str(pc.get("material", "")),
-			"wavg": (float(g["wl"]) + float(g["wr"])) * 0.5, "area": (ex[1] - ex[0]) * (ex[3] - ex[2])})
+		regions.append(pm["corners"])
+		var kd2 := str(pm["kind"])
+		if kd2 != "dormer" and kd2 != "porch" and not LEAN_KINDS.has(kd2):
+			eave_min = minf(eave_min, float(pm["eave_y"]))
+		top = maxf(top, float(pm["apex"]))
+		max_eave = maxf(max_eave, float(pm["eave_m"]))
 	if ps.is_empty():
 		eave_min = floor_y
 		top = floor_y
@@ -366,6 +417,91 @@ static func _build(pcs: Array, eaves: Dictionary, floor_y: float) -> Dictionary:
 	return {"pieces": ps, "planes": all_planes, "lines": lb["lines"], "boxes": lb["boxes"],
 		"creases": lb["creases"], "regions": regions, "eave_y": eave_min, "top_y": top,
 		"has_eave": max_eave > 0.02, "max_eave": max_eave}
+
+
+## One piece of the model, its eave (low edge) at height `e`.
+static func _pm_of(i: int, pc: Dictionary, g: Dictionary, e: float) -> Dictionary:
+	var ex := _extents(g)
+	var pl := _planes_of(g, e)
+	var pf := PackedFloat64Array()
+	for q: Dictionary in pl:
+		pf.append(float(q["c"]))
+		pf.append(float(q["gx"]))
+		pf.append(float(q["gz"]))
+	var a: Vector2 = g["a"]
+	var d: Vector2 = g["d"]
+	var n: Vector2 = g["n"]
+	return {"i": i, "id": str(pc["id"]), "g": g, "ax": a.x, "az": a.y, "dx": d.x, "dz": d.y,
+		"nx": n.x, "nz": n.y, "len": g["len"], "t0": ex[0], "t1": ex[1], "s0": ex[2], "s1": ex[3],
+		"corners": _corners(g), "planes": pl, "pf": pf, "lo": _lo_of(g, e), "eave_y": e,
+		"apex": e + _rise_of(g), "eave_m": g["eave"], "kind": str(pc.get("kind", "main")),
+		"material": str(pc.get("material", "")), "lift": float(pc.get("lift_m", 0.0)),
+		"band": str(pc.get("band", "")), "open": bool(pc.get("open", false)), "ends": pc.get("ends", ["gable", "gable"]),
+		"wavg": (float(g["wl"]) + float(g["wr"])) * 0.5, "area": (ex[1] - ex[0]) * (ex[3] - ex[2])}
+
+
+static func _hosts_h(hosts: Array, p: Vector2) -> float:
+	var best := -INF
+	for pm: Dictionary in hosts:
+		if _covers(pm, p.x, p.y, EPS):
+			best = maxf(best, _piece_h(pm, p.x, p.y))
+	return best
+
+
+## A following piece takes its slope and height from the roof it leans on: a
+## shed from the roof just behind its HIGH edge (it continues that slope down),
+## a clerestory from the roof under its LOW edge (parallel, `lift` above).
+## Writes slope and rise into `g`, returns the low edge's height. With no roof
+## there it keeps its own pitch and `e`.
+static func _follow(g: Dictionary, kind: String, hosts: Array, e: float, lift: float) -> float:
+	var wl: float = g["wl"]
+	var best_h := -INF
+	var best_sl := 0.0
+	var found := false
+	# as drawn first; a piece drawn the other way round (its left pointing down
+	# the roof) is turned to climb with the roof
+	for turn in 2:
+		var a: Vector2 = g["a"]
+		var b: Vector2 = g["b"]
+		var n: Vector2 = g["n"]
+		if turn == 1:
+			if kind != "clerestory":
+				break
+			a = (g["b"] as Vector2) + n * wl
+			b = (g["a"] as Vector2) + n * wl
+			n = -n
+		var mid := (a + b) * 0.5
+		var at := 0.0 if kind == "clerestory" else wl
+		# along the edge: the middle first, then toward the ends (an edge may only
+		# partly lie under the roof it follows)
+		for f: float in [0.0, -0.3, 0.3, -0.45, 0.45]:
+			var q: Vector2 = mid + (b - a) * f + n * at
+			var h1 := _hosts_h(hosts, q + n * 0.05)
+			var h2 := _hosts_h(hosts, q + n * 0.35)
+			if h1 == -INF or h2 == -INF:
+				continue
+			var sl := (h2 - h1) / 0.3
+			if sl < 0.02:
+				continue
+			best_h = h1 - sl * 0.05
+			best_sl = sl
+			found = true
+			break
+		if found:
+			if turn == 1:
+				g["a"] = a
+				g["b"] = b
+				g["d"] = -(g["d"] as Vector2)
+				g["n"] = n
+			break
+	if not found:
+		return e
+	g["slope"] = best_sl
+	g["srise"] = best_sl * wl
+	g["tl"] = best_sl
+	if kind == "clerestory":
+		return best_h + lift
+	return best_h - best_sl * wl
 
 
 static func _piece_h(pm: Dictionary, x: float, z: float) -> float:
@@ -399,6 +535,174 @@ static func height_at(m: Dictionary, p: Vector2) -> float:
 		if _covers(pm, p.x, p.y, EPS):
 			best = maxf(best, _piece_h(pm, p.x, p.y))
 	return best
+
+
+## The roof's height at p as the pieces over plan point `c` give it (c = the
+## middle of a mesh triangle, p one of its corners). A corner ON the edge of a
+## raised piece (a clerestory, a dormer's front) belongs to that piece only for
+## the triangles inside it: with height_at every triangle that touches the edge
+## from outside was pulled up to it.
+static func height_in(m: Dictionary, p: Vector2, c: Vector2) -> float:
+	var best := -INF
+	for pm: Dictionary in m["pieces"]:
+		if _covers(pm, c.x, c.y, 0.0):
+			best = maxf(best, _piece_h(pm, p.x, p.y))
+	return best
+
+
+## How high a WALL stands at q, for a stretch of wall whose middle is c: up to
+## the roofs that stand on walls there (c inside the piece's body), not to a
+## taller neighbour's overhang sailing past above it. Without this the wall of
+## a lower wing rose in a fin up to the rake of the block beside it.
+static func wall_top_in(m: Dictionary, q: Vector2, c: Vector2) -> float:
+	var best := -INF
+	var any := -INF
+	for pm: Dictionary in m["pieces"]:
+		if not _covers(pm, c.x, c.y, EPS):
+			continue
+		var h := _piece_h(pm, q.x, q.y)
+		any = maxf(any, h)
+		if _in_body(pm, c.x, c.y, 0.02):
+			best = maxf(best, h)
+	return best if best != -INF else any
+
+
+## Is (x, z) under this piece as a ROOM sees it: inside its own walls for a
+## ridged block and for a ridge clerestory (their overhangs sail over other
+## roofs and are nobody's ceiling), the whole region for the small pieces.
+static func _room_under(pm: Dictionary, x: float, z: float, tol: float) -> bool:
+	if not _sails(pm):
+		return _covers(pm, x, z, tol)
+	var g: Dictionary = pm["g"]
+	var rx := x - float(pm["ax"])
+	var rz := z - float(pm["az"])
+	var t := rx * float(pm["dx"]) + rz * float(pm["dz"])
+	var sd := rx * float(pm["nx"]) + rz * float(pm["nz"])
+	return t >= -tol and t <= float(g["len"]) + tol and sd >= -float(g["wr"]) - tol and sd <= float(g["wl"]) + tol
+
+
+## The roof over a room at p: the highest piece whose own walls hold p (not a
+## taller neighbour's overhang, not a clerestory's eave). Falls back to
+## height_at where no piece's body holds it. A vaulted ceiling follows this.
+static func inside_height_at(m: Dictionary, p: Vector2) -> float:
+	var best := -INF
+	for pm: Dictionary in m["pieces"]:
+		if _room_under(pm, p.x, p.y, EPS):
+			best = maxf(best, _piece_h(pm, p.x, p.y))
+	return best if best != -INF else height_at(m, p)
+
+
+## inside_height_at for a corner p of a ceiling triangle whose middle is c (the
+## pieces over c decide, as height_in does for the roof).
+static func inside_height_in(m: Dictionary, p: Vector2, c: Vector2) -> float:
+	var best := -INF
+	for pm: Dictionary in m["pieces"]:
+		if _room_under(pm, c.x, c.y, 0.0):
+			best = maxf(best, _piece_h(pm, p.x, p.y))
+	return best if best != -INF else height_in(m, p, c)
+
+
+## A raw piece's own rectangle in plan (inside its walls, no eaves).
+static func body_poly(piece: Dictionary) -> PackedVector2Array:
+	var pc := _clean(piece, 0)
+	if pc.is_empty():
+		return PackedVector2Array()
+	var g := _geo(pc)
+	var a: Vector2 = g["a"]
+	var d: Vector2 = g["d"]
+	var n: Vector2 = g["n"]
+	var ln: float = g["len"]
+	return PackedVector2Array([a - n * float(g["wr"]), a + d * ln - n * float(g["wr"]),
+		a + d * ln + n * float(g["wl"]), a + n * float(g["wl"])])
+
+
+## Inside the piece's own walls (its region less the overhangs)? Pieces that do
+## not sail past their walls over other roofs count whole.
+static func _in_body(pm: Dictionary, x: float, z: float, tol: float) -> bool:
+	if not _sails(pm):
+		return true
+	if str(pm["kind"]) == "clerestory":
+		return false
+	var g: Dictionary = pm["g"]
+	var rx := x - float(pm["ax"])
+	var rz := z - float(pm["az"])
+	var t := rx * float(pm["dx"]) + rz * float(pm["dz"])
+	var sd := rx * float(pm["nx"]) + rz * float(pm["nz"])
+	return t >= -tol and t <= float(g["len"]) + tol and sd >= -float(g["wr"]) - tol and sd <= float(g["wl"]) + tol
+
+
+## The lines along which a sailing piece's overhang begins (its wall lines over
+## another roof): a wall crossing one changes height there.
+static func body_lines(m: Dictionary) -> Array:
+	return _body_lines(m)[0]
+
+
+## Where the roof carries on UNDER the piece on top: under a ridge clerestory
+## (band "high"), and under any piece's overhang where it sails past its own
+## walls over a lower roof (a taller block's rake over the wing beside it).
+## Returns one [h0, h1, h2] per roof to draw under (heights at `pts`, for a
+## triangle centred at c), top down; [] where there is none. Without them
+## there is a hole under the overhang.
+static func under_layers(m: Dictionary, pts: Array, c: Vector2) -> Array:
+	var left: Array = []
+	for pm: Dictionary in m["pieces"]:
+		if _covers(pm, c.x, c.y, 0.0):
+			left.append(pm)
+	var layers: Array = []
+	if left.size() < 2:
+		return layers
+	var any := false
+	for pm: Dictionary in left:
+		if _sails(pm):
+			any = true
+			break
+	if not any:
+		return layers
+	while left.size() > 1:
+		var top: Dictionary = {}
+		var best_h := -INF
+		for pm: Dictionary in left:
+			var h := _piece_h(pm, c.x, c.y)
+			if h > best_h:
+				best_h = h
+				top = pm
+		if not _sails(top):
+			break
+		var high := str(top["kind"]) == "clerestory"
+		# an OPEN ridge clerestory (a vaulted room under it) has no roof under its
+		# body: the room looks up into it and out of its windows
+		if high and bool(top.get("open", false)) and _room_under(top, c.x, c.y, 0.0):
+			break
+		if not high:
+			var g: Dictionary = top["g"]
+			var rx := c.x - float(top["ax"])
+			var rz := c.y - float(top["az"])
+			var t := rx * float(top["dx"]) + rz * float(top["dz"])
+			var sd := rx * float(top["nx"]) + rz * float(top["nz"])
+			if t >= 0.0 and t <= float(g["len"]) and sd >= -float(g["wr"]) and sd <= float(g["wl"]):
+				break
+		var rest: Array = []
+		for pm: Dictionary in left:
+			var kd := str(pm["kind"])
+			if is_same(pm, top) or (high and (kd == "dormer" or kd == "clerestory")):
+				continue
+			rest.append(pm)
+		if rest.is_empty():
+			break
+		var hs: Array = []
+		var gap := false
+		for q: Vector2 in pts:
+			var best := -INF
+			for pm: Dictionary in rest:
+				best = maxf(best, _piece_h(pm, q.x, q.y))
+			var hq := _piece_h(top, q.x, q.y)
+			if hq - best > 0.03:
+				gap = true
+			hs.append(minf(best, hq))
+		if gap:
+			layers.append(hs)
+		left = rest
+	return layers
 
 
 ## The id of the piece whose surface is the roof at p ("" where none).
@@ -622,8 +926,74 @@ static func crease_segments(m: Dictionary) -> Array:
 ## crease (`boxes`), so a roof of several pieces is not cut by lines that mean
 ## nothing out there. Same rule as BuildingBuilder._split_tris_at_line.
 static func split(tris: Array, m: Dictionary) -> Array:
-	var lines: Array = m["lines"]
-	var boxes: Array = m["boxes"]
+	var body := _body_lines(m)
+	return _split_by(_split_by(tris, m["lines"], m["boxes"]), body[0], body[1])
+
+
+## The edges of each piece's own walls, where another piece is under its
+## overhang: a roof triangle must not straddle one, or the roof under the
+## overhang (under_layers) is cut by whole triangles. Kept on the model.
+static func _body_lines(m: Dictionary) -> Array:
+	if m.has("_body_lines"):
+		return m["_body_lines"]
+	var lines: Array = []
+	var boxes: Array = []
+	var pieces: Array = m["pieces"]
+	for pm: Dictionary in pieces:
+		if not _sails(pm):
+			continue
+		var g: Dictionary = pm["g"]
+		var d := Vector2(float(pm["dx"]), float(pm["dz"]))
+		var n := Vector2(float(pm["nx"]), float(pm["nz"]))
+		var a0 := Vector2(float(pm["ax"]), float(pm["az"]))
+		var t0 := float(pm["t0"])
+		var t1 := float(pm["t1"])
+		var s0 := float(pm["s0"])
+		var s1 := float(pm["s1"])
+		var ln := float(g["len"])
+		var wl := float(g["wl"])
+		var wr := float(g["wr"])
+		# each side's overhang strip: [normal, offset, ta, tb, sa, sb]
+		for cut: Array in [[d, 0.0, t0, 0.0, s0, s1], [d, ln, ln, t1, s0, s1],
+				[n, -wr, t0, t1, s0, -wr], [n, wl, t0, t1, wl, s1]]:
+			if float(cut[3]) - float(cut[2]) < 0.02 or float(cut[5]) - float(cut[4]) < 0.02:
+				continue
+			var strip := PackedVector2Array([a0 + d * float(cut[2]) + n * float(cut[4]),
+				a0 + d * float(cut[3]) + n * float(cut[4]), a0 + d * float(cut[3]) + n * float(cut[5]),
+				a0 + d * float(cut[2]) + n * float(cut[5])])
+			var box := Rect2(strip[0], Vector2.ZERO)
+			for q in strip:
+				box = box.expand(q)
+			var under := false
+			for om: Dictionary in pieces:
+				if is_same(om, pm):
+					continue
+				var oc: PackedVector2Array = om["corners"]
+				var ob := Rect2(oc[0], Vector2.ZERO)
+				for q in oc:
+					ob = ob.expand(q)
+				if ob.intersects(box):
+					under = true
+					break
+			if not under:
+				continue
+			var v: Vector2 = cut[0]
+			lines.append(Vector3(v.x, v.y, -(a0.dot(v) + float(cut[1]))))
+			boxes.append(box.grow(0.01))
+	m["_body_lines"] = [lines, boxes]
+	return m["_body_lines"]
+
+
+## Pieces whose overhang can stand over another roof: the ridged blocks and a
+## ridge clerestory. (A dormer's or a lean-to's small eave is left as it was.)
+static func _sails(pm: Dictionary) -> bool:
+	var kd := str(pm["kind"])
+	if kd == "main" or kd == "wing":
+		return true
+	return kd == "clerestory" and str(pm.get("band", "")) == "high"
+
+
+static func _split_by(tris: Array, lines: Array, boxes: Array) -> Array:
 	for li in lines.size():
 		var L: Vector3 = lines[li]
 		var box: Rect2 = boxes[li]
@@ -709,7 +1079,12 @@ static func _expanded(poly: PackedVector2Array, d: float) -> PackedVector2Array:
 ## piece off on its own) the grown footprint is used, so the roof always has
 ## one outline. `{poly, fallback}`.
 static func outline_of(m: Dictionary, footprint: PackedVector2Array) -> Dictionary:
-	var foot := _expanded(_ccw(footprint), float(m["max_eave"]))
+	# The footprint's own overhang stops OUTLINE_SLACK_M short of the pieces':
+	# a piece fitted to walls that have since moved a centimetre would otherwise
+	# leave a sliver of flat roof past its eave (a lip along the whole eave, and
+	# no gutter there).
+	var eave := float(m["max_eave"])
+	var foot := _expanded(_ccw(footprint), eave - OUTLINE_SLACK_M if eave > OUTLINE_SLACK_M + 0.05 else eave)
 	var acc := foot
 	for pm: Dictionary in m["pieces"]:
 		var res := Geometry2D.merge_polygons(acc, pm["corners"])
@@ -827,7 +1202,7 @@ const DORMER_WINDOW_MAX_H := 1.1
 static func host_height_at(m: Dictionary, p: Vector2) -> float:
 	var best := -INF
 	for pm: Dictionary in m["pieces"]:
-		if str(pm["kind"]) == "dormer":
+		if str(pm["kind"]) == "dormer" or str(pm["kind"]) == "clerestory":
 			continue
 		if _covers(pm, p.x, p.y, EPS):
 			best = maxf(best, _piece_h(pm, p.x, p.y))
@@ -859,7 +1234,7 @@ static func _tri_area2(a: Vector3, b: Vector3, c: Vector3) -> float:
 ## points, which both surfaces are straight between, so the wall is exactly on
 ## them and where they cross the wall tapers to a point.
 static func _wall_strip(faces: Array, m: Dictionary, pm: Dictionary, p0: Vector2, p1: Vector2,
-		out: Vector2, steps: int, kind: String) -> void:
+		out: Vector2, steps: int, kind: String, cap_top: float = INF, floor_bot: float = -INF) -> void:
 	var out3 := Vector3(out.x, 0.0, out.y)
 	var id := str(pm["id"])
 	var pp := p0
@@ -872,6 +1247,8 @@ static func _wall_strip(faces: Array, m: Dictionary, pm: Dictionary, p0: Vector2
 		var bot := host_height_at(m, p)
 		if bot == -INF or not is_finite(bot):
 			bot = top
+		top = minf(top, cap_top)
+		bot = maxf(bot, floor_bot)
 		if have:
 			var d0 := pt - pb
 			var d1 := top - bot
@@ -908,6 +1285,9 @@ static func dormer_geometry(m: Dictionary) -> Dictionary:
 	var faces: Array = []
 	var windows: Array = []
 	for pm: Dictionary in m["pieces"]:
+		if str(pm["kind"]) == "clerestory":
+			_clerestory_geometry(m, pm, faces, windows)
+			continue
 		if str(pm["kind"]) != "dormer":
 			continue
 		var g: Dictionary = pm["g"]
@@ -951,7 +1331,141 @@ static func dormer_geometry(m: Dictionary) -> Dictionary:
 			var s := wl if side == 1 else -wr
 			var o2 := n if side == 1 else -n
 			_wall_strip(faces, m, pm, a + d * tlo + n * s, a + d * thi + n * s, o2, DORMER_STEPS * 2, "cheek")
+	_step_walls(m, faces)
 	return {"faces": faces, "windows": windows}
+
+
+## The roof's height at p from every ridged piece but `skip` (-INF where none).
+static func _others_h(m: Dictionary, skip: int, p: Vector2) -> float:
+	var best := -INF
+	for pm: Dictionary in m["pieces"]:
+		var kd := str(pm["kind"])
+		if int(pm["i"]) == skip or kd == "dormer" or kd == "clerestory":
+			continue
+		if _covers(pm, p.x, p.y, EPS):
+			best = maxf(best, _piece_h(pm, p.x, p.y))
+	return best
+
+
+## Where a taller piece's gable end stands over a lower roof (a main block over
+## the wing roofs beside it) there is no house wall under it: the triangle from
+## the lower roof up to the gable is closed here. Faces kind "step".
+static func _step_walls(m: Dictionary, faces: Array) -> void:
+	for pm: Dictionary in m["pieces"]:
+		var kd := str(pm["kind"])
+		if kd == "dormer" or kd == "porch" or LEAN_KINDS.has(kd):
+			continue
+		var g: Dictionary = pm["g"]
+		if bool(g["skill"]):
+			continue
+		var a: Vector2 = g["a"]
+		var d: Vector2 = g["d"]
+		var n: Vector2 = g["n"]
+		var ends: Array = g["ends"]
+		var id := str(pm["id"])
+		for k in 2:
+			if str(ends[k]) != "gable":
+				continue
+			var t := 0.0 if k == 0 else float(g["len"])
+			var out2: Vector2 = -d if k == 0 else d
+			var out3 := Vector3(out2.x, 0.0, out2.y)
+			var q0 := a + d * t - n * float(g["wr"])
+			var q1 := a + d * t + n * float(g["wl"])
+			var steps := 2 * maxi(8, int(ceil(q0.distance_to(q1) / 0.6)))
+			var us: Array = []
+			for i in steps + 1:
+				us.append(float(i) / float(steps))
+			# and where the roofs beside it fold or end, so the wall's foot follows them
+			var qd := q1 - q0
+			for om: Dictionary in m["pieces"]:
+				if is_same(om, pm):
+					continue
+				var oa := Vector2(float(om["ax"]), float(om["az"]))
+				var od := Vector2(float(om["dx"]), float(om["dz"]))
+				var on := Vector2(float(om["nx"]), float(om["nz"]))
+				var rel := q0 + out2 * 0.02 - oa
+				for cut: Array in [[on, 0.0], [on, float(om["s0"])], [on, float(om["s1"])],
+						[od, float(om["t0"])], [od, float(om["t1"])]]:
+					var den := qd.dot(cut[0])
+					if absf(den) < 1e-6:
+						continue
+					var u := (float(cut[1]) - rel.dot(cut[0])) / den
+					for uu in [u - 0.0005, u, u + 0.0005]:
+						if uu > 0.0 and uu < 1.0:
+							us.append(uu)
+			us.sort()
+			var pp := q0
+			var pb := 0.0
+			var pt := 0.0
+			var have := false
+			for uf: float in us:
+				var p := q0.lerp(q1, uf)
+				var top := _piece_h(pm, p.x, p.y)
+				# the lower roof just outside the end wall
+				var bot := _others_h(m, int(pm["i"]), p + out2 * 0.02)
+				var ok := bot > -INF and top - bot > 0.03
+				if not ok:
+					bot = top
+				if have and (pt - pb > 1e-4 or top - bot > 1e-4):
+					var B0 := Vector3(pp.x, pb, pp.y)
+					var T0 := Vector3(pp.x, pt, pp.y)
+					var B1 := Vector3(p.x, bot, p.y)
+					var T1 := Vector3(p.x, top, p.y)
+					for tri: Array in [[B0, T0, T1], [B0, T1, B1]]:
+						if _tri_area2(tri[0], tri[1], tri[2]) > 1e-7:
+							faces.append({"tri": _tri_out(tri[0], tri[1], tri[2], out3), "kind": "step", "piece": id, "out": out3})
+				pp = p
+				pb = bot
+				pt = top
+				have = true
+
+
+## A clerestory's walls (under its four sides, from the roof below up to its
+## own surface) and the band of windows in its low wall.
+static func _clerestory_geometry(m: Dictionary, pm: Dictionary, faces: Array, windows: Array) -> void:
+	var g: Dictionary = pm["g"]
+	var a: Vector2 = g["a"]
+	var d: Vector2 = g["d"]
+	var n: Vector2 = g["n"]
+	var len: float = g["len"]
+	var wl: float = g["wl"]
+	var steps := maxi(DORMER_STEPS, int(ceil(len / 0.75)))
+	var high := str(pm.get("band", "")) == "high"
+	var open := high and bool(pm.get("open", false))
+	# the band: equal panes with a post between, a post's width in from each end
+	var mine: Array = []          # [u0, u1, y0, y1] along d, for the holes of an open band
+	var room := len - 2.0 * BAND_GAP_M
+	var count := int(floor((room + BAND_GAP_M) / (BAND_PANE_M + BAND_GAP_M)))
+	if count >= 1:
+		var pane := (room - float(count - 1) * BAND_GAP_M) / float(count)
+		for k in count:
+			var u := BAND_GAP_M + pane * 0.5 + float(k) * (pane + BAND_GAP_M)
+			var win := _strip_window(m, pm, a + d * u + n * wl, n, pane, BAND_MAX_H) if high \
+				else _strip_window(m, pm, a + d * u, -n, pane, LIFT_MAX_M)
+			if not win.is_empty():
+				win["band"] = true
+				if open:
+					win["open"] = true
+					mine.append([u - pane * 0.5, u + pane * 0.5, float(win["y0"]), float(win["y1"])])
+				windows.append(win)
+	if not high or float(pm.get("lift", 0.0)) > 0.02:
+		_wall_strip(faces, m, pm, a, a + d * len, -n, steps, "cheek" if high else "front")
+	if mine.is_empty():
+		_wall_strip(faces, m, pm, a + n * wl, a + d * len + n * wl, n, steps, "front" if high else "cheek")
+	else:
+		# an open band: the wall between, under and over the panes (real holes)
+		var b0 := a + n * wl
+		var at := 0.0
+		for w: Array in mine:
+			if float(w[0]) - at > 1e-3:
+				_wall_strip(faces, m, pm, b0 + d * at, b0 + d * float(w[0]), n, 1, "front")
+			_wall_strip(faces, m, pm, b0 + d * float(w[0]), b0 + d * float(w[1]), n, 1, "front", float(w[2]))
+			_wall_strip(faces, m, pm, b0 + d * float(w[0]), b0 + d * float(w[1]), n, 1, "front", INF, float(w[3]))
+			at = float(w[1])
+		if len - at > 1e-3:
+			_wall_strip(faces, m, pm, b0 + d * at, b0 + d * len, n, 1, "front")
+	_wall_strip(faces, m, pm, a, a + n * wl, -d, DORMER_STEPS * 2, "cheek")
+	_wall_strip(faces, m, pm, a + d * len, a + d * len + n * wl, d, DORMER_STEPS * 2, "cheek")
 
 
 ## The proud window on a dormer's front wall, centred at plan point `c` on the
@@ -962,6 +1476,12 @@ static func _dormer_window(m: Dictionary, pm: Dictionary, c: Vector2, out: Vecto
 	var ww := minf(DORMER_WINDOW_MAX_W, width * 0.5)
 	if ww < 0.35:
 		return {}
+	return _strip_window(m, pm, c, out, ww, DORMER_WINDOW_MAX_H)
+
+
+## A window `ww` wide centred at plan point `c` on a wall that faces `out`,
+## between the roof below and the piece's own roof, at most `max_h` tall.
+static func _strip_window(m: Dictionary, pm: Dictionary, c: Vector2, out: Vector2, ww: float, max_h: float) -> Dictionary:
 	var dir := Vector2(-out.y, out.x)
 	var lo := INF
 	var hi := -INF
@@ -979,10 +1499,10 @@ static func _dormer_window(m: Dictionary, pm: Dictionary, c: Vector2, out: Vecto
 	var y1 := ht - 0.12
 	if y1 - y0 < 0.3:
 		return {}
-	if y1 - y0 > DORMER_WINDOW_MAX_H:
+	if y1 - y0 > max_h:
 		var mid := (y0 + y1) * 0.5
-		y0 = mid - DORMER_WINDOW_MAX_H * 0.5
-		y1 = mid + DORMER_WINDOW_MAX_H * 0.5
+		y0 = mid - max_h * 0.5
+		y1 = mid + max_h * 0.5
 	lo = -ww * 0.5
 	hi = ww * 0.5
 	return {"p": c, "dir": dir, "out": out, "u0": lo, "u1": hi, "y0": y0, "y1": y1, "piece": str(pm["id"])}
@@ -1168,12 +1688,29 @@ static func auto_split(poly: PackedVector2Array, roof: Dictionary, opts: Diction
 	var pitch := float(opts.get("pitch_deg", roof.get("angle_deg", 28.0)))
 	var hip := shape in ["hipped", "round", "mansard", "pyramidal"]
 	var out: Array = []
+	var shed_of: Dictionary = {}
 	for k in rects.size():
 		var r: Array = rects[k]
 		var hu := float(r[1]) - float(r[0])
 		var hv := float(r[3]) - float(r[2])
 		var uc := (float(r[0]) + float(r[1])) * 0.5
 		var vc := (float(r[2]) + float(r[3])) * 0.5
+		# a shallow bump off the side of an earlier piece keeps that piece's roof
+		var lean := _shallow_bump(rects, k, shed_of, d, n)
+		if not lean.is_empty():
+			shed_of[k] = true
+			var sp := defaults()
+			sp["id"] = "rp%d" % (k + 1)
+			sp["a"] = lean["a"]
+			sp["b"] = lean["b"]
+			sp["w"] = [lean["run"], 0.0]
+			sp["pitch"] = [pitch, pitch]
+			sp["eave_m"] = eave
+			sp["kind"] = "shed"
+			sp["follow"] = true
+			sp["auto"] = true
+			out.append(sp)
+			continue
 		var a: Vector2
 		var b: Vector2
 		var w: float
@@ -1214,11 +1751,58 @@ static func auto_split(poly: PackedVector2Array, roof: Dictionary, opts: Diction
 	return normalize(out)
 
 
+## Is rect k a shallow bump on the side of an earlier (ridged) rect? Then
+## {a, b, run}: the low edge of the shed piece that carries that rect's slope
+## down over it (the left of a -> b faces the host). {} otherwise.
+static func _shallow_bump(rects: Array, k: int, shed_of: Dictionary, d: Vector2, n: Vector2) -> Dictionary:
+	if k == 0:
+		return {}
+	var r: Array = rects[k]
+	for h in k:
+		if shed_of.has(h):
+			continue
+		var H: Array = rects[h]
+		var along_d := (float(H[1]) - float(H[0])) >= (float(H[3]) - float(H[2]))
+		# i: the axis the host's ridge runs along (0 = u, 1 = v); j: across it
+		var i := 0 if along_d else 1
+		var j := 1 - i
+		if float(r[i * 2]) < float(H[i * 2]) - 0.05 or float(r[i * 2 + 1]) > float(H[i * 2 + 1]) + 0.05:
+			continue
+		var hi_out := float(r[j * 2 + 1]) - float(H[j * 2 + 1])
+		var lo_out := float(H[j * 2]) - float(r[j * 2])
+		var out_hi := hi_out > 0.05
+		var out_lo := lo_out > 0.05
+		if out_hi == out_lo:
+			continue
+		var run := hi_out if out_hi else lo_out
+		if run > SHED_AUTO_DEPTH_M:
+			continue
+		var t0 := float(r[i * 2])
+		var t1 := float(r[i * 2 + 1])
+		var edge := float(r[j * 2 + 1]) if out_hi else float(r[j * 2])
+		var ax := d if along_d else n         # along the host's ridge
+		var cx := n if along_d else d         # across it
+		# the piece's left (-dir.y, dir.x) must face the host
+		var p0 := ax * t0 + cx * edge
+		var p1 := ax * t1 + cx * edge
+		var dir := (p1 - p0).normalized()
+		var left := Vector2(-dir.y, dir.x)
+		var to_host := -cx if out_hi else cx
+		if left.dot(to_host) < 0.0:
+			var sw := p0
+			p0 = p1
+			p1 = sw
+		return {"a": [p0.x, p0.y], "b": [p1.x, p1.y], "run": run}
+	return {}
+
+
 ## A wing that meets a wider-or-equal piece at a right angle ends its ridge on
 ## that piece's ridge (a join), so the two ridges meet in a valley.
 static func _trim_joins(ps: Array) -> void:
 	for bi in range(1, ps.size()):
 		var B: Dictionary = ps[bi]
+		if str(B.get("kind", "")) == "shed":
+			continue
 		var ba := Vector2(B["a"][0], B["a"][1])
 		var bb := Vector2(B["b"][0], B["b"][1])
 		var bd := (bb - ba)
@@ -1228,6 +1812,8 @@ static func _trim_joins(ps: Array) -> void:
 		bd /= blen
 		for ai in bi:
 			var A: Dictionary = ps[ai]
+			if str(A.get("kind", "")) == "shed":
+				continue
 			var aa := Vector2(A["a"][0], A["a"][1])
 			var ab := Vector2(A["b"][0], A["b"][1])
 			var ad := ab - aa

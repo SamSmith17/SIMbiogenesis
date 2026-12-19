@@ -1258,10 +1258,23 @@ static func _poly_of(arr: Array) -> PackedVector2Array:
 
 ## Marks floor as open to the storey below (a stairwell, a double-height
 ## room). Returns the void's id.
-static func add_void(plan: Dictionary, poly: PackedVector2Array) -> String:
+## `kind` "above" marks it open to ABOVE instead (HouseVault: the ceiling over it
+## follows the roof; the floor is not cut).
+static func add_void(plan: Dictionary, poly: PackedVector2Array, kind: String = "") -> String:
 	var vid := _new_id(plan, "v")
-	(plan["voids"] as Array).append({"id": vid, "poly": _poly_arr(poly)})
+	var rec := {"id": vid, "poly": _poly_arr(poly)}
+	if kind != "":
+		rec["kind"] = kind
+	(plan["voids"] as Array).append(rec)
 	return vid
+
+
+## A void record by id ({} when there is none). The LIVE record.
+static func void_rec(plan: Dictionary, vid: String) -> Dictionary:
+	for v: Variant in plan.get("voids", []):
+		if v is Dictionary and str((v as Dictionary).get("id", "")) == vid:
+			return v
+	return {}
 
 
 static func remove_void(plan: Dictionary, vid: String) -> bool:
@@ -1278,6 +1291,8 @@ static func remove_void(plan: Dictionary, vid: String) -> bool:
 static func void_polys(plan: Dictionary) -> Array:
 	var out: Array = []
 	for v: Dictionary in plan.get("voids", []):
+		if str(v.get("kind", "")) == "above":
+			continue          # open to above: a ceiling, not a hole in the floor
 		out.append(_poly_of(v["poly"]))
 	for r: Dictionary in rooms(plan):
 		if bool(r.get("open", false)):

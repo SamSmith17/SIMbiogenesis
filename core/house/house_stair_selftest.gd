@@ -6,7 +6,7 @@ extends SceneTree
 ## Run:
 ##   Godot --headless --path . --script core/house/house_stair_selftest.gd
 
-const EXPECTED_CHECKS := 71
+const EXPECTED_CHECKS := 98
 
 var _pass := 0
 var _fail := 0
@@ -20,6 +20,7 @@ func _initialize() -> void:
 	_test_spiral()
 	_test_walk_paths()
 	_test_edge_cases()
+	_test_steps_and_run()
 	var total := _pass + _fail
 	if total != EXPECTED_CHECKS:
 		_fail += 1
@@ -162,6 +163,28 @@ func _test_spiral() -> void:
 	_near(rad_to_deg(wrapf(b2 - b1, -PI, PI)), 20.0, 1e-3, "turning right at 20 degrees a step")
 	_ok((sp["well"] as Array).size() == 1, "the stairwell is a circle")
 	_near(_area(sp["well"][0]), 12.0 * 0.95 * 0.95 * sin(deg_to_rad(15.0)), 1e-6, "of radius 0.95")
+	# half a turn with a landing at the top
+	var hs := HouseStair.solve(_stair("spiral", {"at": [4.0, 3.0], "sweep_deg": 180.0, "landing_deg": 40.0, "radius_m": 1.2}), 2.7, 0.25)
+	var hsp: Dictionary = hs["spiral"]
+	_near(float(hsp["tread_deg"]), 10.0, 1e-6, "180 degrees with a 40 degree landing: 14 steps of 10 degrees")
+	_near(float(hsp["sweep_deg"]), 180.0, 1e-6, "the whole turn is the 180 asked for")
+	var htr: Array = hsp["treads"]
+	_ok(htr.size() == 15 and bool((htr[14] as Dictionary).get("landing", false)), "14 treads and the landing")
+	_near(float((htr[14] as Dictionary)["y"]), 2.7, 1e-6, "the landing is level with the floor above")
+	_near(float((htr[13] as Dictionary)["y"]), 2.7 - 2.7 / 15.0, 1e-6, "one step under it the last tread")
+	_at(hs["top_dir"], cos(deg_to_rad(-160.0)), sin(deg_to_rad(-160.0)), "stepped off at the landing's middle (160 degrees round, left)")
+	_near(((hs["walk"] as Array).back() as Vector3).y, 2.7, 1e-6, "the path ends on the landing")
+	_ok((hs["walk"] as Array).size() == 17, "one more path point for it")
+	var hw: Array = hs["well"]
+	_ok(hw.size() == 1, "one opening in the floor above")
+	var full := PI * 1.25 * 1.25
+	_ok(_area(hw[0]) > 0.0 and _area(hw[0]) < full * 0.62, "that covers about half the circle, not all of it (%.2f of %.2f)" % [_area(hw[0]), full])
+	_ok(Geometry2D.is_point_in_polygon(Vector2(4.0, 3.0) + Vector2.from_angle(deg_to_rad(-120.0)) * 0.8, hw[0]), "open over the high steps")
+	_ok(not Geometry2D.is_point_in_polygon(Vector2(4.0, 3.0) + Vector2.from_angle(deg_to_rad(90.0)) * 0.8, hw[0]), "floor on the other side of the post")
+	var hr := HouseStair.solve(_stair("spiral", {"sweep_deg": 180.0, "turn": "right", "start_deg": 90.0}), 2.7, 0.25)
+	_near(float(hr["spiral"]["tread_deg"]), 180.0 / 14.0, 1e-6, "no landing: the steps share the whole turn")
+	_at(hr["top_dir"], cos(deg_to_rad(270.0)), sin(deg_to_rad(270.0)), "turning right from 90 it steps off at 270")
+	_ok(HouseStair.solve(_stair("spiral", {"radius_m": 1.4}), 2.7, 0.25)["footprint"][0] != sp["footprint"][0], "a new radius is a new stair")
 
 
 func _test_walk_paths() -> void:
@@ -180,6 +203,38 @@ func _test_walk_paths() -> void:
 		steady = biggest < 1.0
 		_ok(up and steady, "%s: the walk climbs and never jumps more than a metre (%.2f)" % [shape, biggest])
 		_near((path[path.size() - 1] as Vector3).y, 2.7, 1e-5, "%s: the walk ends at the upper floor" % shape)
+
+
+func _test_steps_and_run() -> void:
+	# a chosen number of steps
+	var auto := HouseStair.solve({"shape": "straight", "at": [0.0, 0.0]}, 2.7)
+	var more := HouseStair.solve({"shape": "straight", "at": [0.0, 0.0], "steps": 18}, 2.7)
+	_ok(int(more["n"]) == 18 and int(auto["n"]) == HouseStair.riser_count(2.7), "steps sets the riser count; 0 keeps the automatic one")
+	_ok(absf(float(more["riser"]) - 2.7 / 18.0) < 1e-9, "each step is the rise over the steps")
+	_ok(int(HouseStair.solve({"shape": "straight", "steps": 1}, 2.7)["n"]) == HouseStair.STEPS_MIN, "never fewer than three")
+	var sp := HouseStair.solve({"shape": "spiral", "at": [0.0, 0.0], "steps": 12, "sweep_deg": 180.0, "landing_deg": 30.0}, 2.7)
+	var spd: Dictionary = sp["spiral"]
+	_ok(int(sp["n"]) == 12 and absf(float(spd["tread_deg"]) - 150.0 / 11.0) < 1e-6, "a spiral shares its turn among the chosen steps")
+	_ok((spd.get("run", {}) as Dictionary).is_empty(), "no landing run unless asked for")
+	# a straight landing out from the top
+	var base := {"shape": "spiral", "at": [1.0, 2.0], "radius_m": 1.0, "sweep_deg": 180.0, "landing_deg": 30.0}
+	var plain := HouseStair.solve(base, 2.7)
+	var withrun := base.duplicate()
+	withrun["landing_run_m"] = 1.5
+	var sr := HouseStair.solve(withrun, 2.7)
+	var run: Dictionary = (sr["spiral"] as Dictionary)["run"]
+	_ok(not run.is_empty() and absf(float(run["y"]) - 2.7) < 1e-9, "the landing run is level with the floor above")
+	var td: Vector2 = sr["top_dir"]
+	_ok(td.is_equal_approx(plain["top_dir"]), "it leaves the way the stair stepped off")
+	_ok(((sr["top"] as Vector2) - (plain["top"] as Vector2)).is_equal_approx(td * 1.5), "the top moves out by its length")
+	_ok(float(run["w"]) >= 0.75 and float(run["w"]) <= 1.1, "its width follows the top of the stair (%.2f)" % float(run["w"]))
+	withrun["landing_w_m"] = 1.4
+	_ok(absf(float(((HouseStair.solve(withrun, 2.7)["spiral"] as Dictionary)["run"] as Dictionary)["w"]) - 1.4) < 1e-9, "or the width asked for")
+	var last: Vector3 = (sr["walk"] as Array)[-1]
+	_ok(Vector2(last.x, last.z).is_equal_approx(sr["top"]) and absf(last.y - 2.7) < 1e-4, "the walk ends at the far end of the landing")
+	# railing styles
+	_ok(str(HouseStair.resolve({"rail": "glass"})["rail"]) == "glass" and str(HouseStair.resolve({"rail": "zigzag"})["rail"]) == "bars"
+		and str(sr["rail"]) == "bars", "a stair carries a known railing style, bars by default")
 
 
 func _test_edge_cases() -> void:

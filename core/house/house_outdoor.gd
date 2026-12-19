@@ -5,6 +5,8 @@ extends RefCounted
 ## autoload-free. They live in the doc as `doc["outdoor"]`, a list of
 ##   {id, kind deck | porch | pergola, poly [[x, z], ...] (counter-clockwise),
 ##    top_m (the walking surface over the house floor; <= 0 is lower),
+##    storey (the storey whose floor it is level with: an upper deck or balcony;
+##    absent = the ground storey. Its walls are the ones it stands against),
 ##    h_m (a pergola's height over the ground, a porch roof's low eave over its deck),
 ##    rails [bool per edge] ([] = the rule), stairs [{id, edge, at, w, shape, turn}],
 ##    posts, board, shade none | slats | cloth, rafter_m, roof, pitch_deg}.
@@ -13,7 +15,17 @@ extends RefCounted
 ## An edge i runs poly[i] -> poly[i + 1]; its outward normal is (d.y, -d.x).
 ## A doc with no `outdoor` key is exactly what it was before this file existed.
 
-const KINDS := ["deck", "porch", "pergola", "garage"]
+const KINDS := ["deck", "porch", "pergola", "garage", "pool"]
+## A swimming pool: `poly` is the water's edge, `top_m` its rim (over the house
+## floor), `depth_m`, `coping_m` (the stone edge), `apron_m` (the paving round
+## it, 0 = none), `liner` (the basin's colour). The ground is dug out under it
+## and made level round it (HouseSite.pool_works).
+const POOL_DEPTH_M := 1.5
+const POOL_COPING_M := 0.3
+const POOL_APRON_M := 1.2
+const POOL_WATER_DROP_M := 0.12
+const POOL_LINERS := {"blue": Color(0.42, 0.72, 0.86), "white": Color(0.86, 0.90, 0.90),
+	"dark": Color(0.16, 0.24, 0.30), "green": Color(0.36, 0.62, 0.56)}
 const SHAPES := ["straight", "landing", "l", "u"]
 const RAIL_H := 1.0
 const GUARD_DROP_M := 0.76         ## IRC R312.1.1: 30 in, a guard where the drop is over it
@@ -81,6 +93,42 @@ static func _next_id(doc: Dictionary, prefix: String, ids: Array) -> String:
 	return "%s%d" % [prefix, n]
 
 
+# --- levels -----------------------------------------------------------------------
+
+## The storey an object is level with (0 = the ground storey).
+static func level_of(doc: Dictionary, o: Dictionary) -> int:
+	return clampi(int(o.get("storey", 0)), 0, maxi(HouseDoc.count(doc) - 1, 0))
+
+
+## The outline of storey `si` (the ground storey's when there is none).
+static func storey_poly(doc: Dictionary, si: int) -> PackedVector2Array:
+	if si > 0 and si < HouseDoc.count(doc):
+		var fp := HouseDoc.storey_footprint(doc, si)
+		if fp.size() >= 3:
+			return fp
+	return HouseDoc.footprint(doc)
+
+
+## The walls an object stands against: its own storey's outline.
+static func house_poly(doc: Dictionary, o: Dictionary) -> PackedVector2Array:
+	return storey_poly(doc, level_of(doc, o))
+
+
+## Puts a deck or porch level with storey `si`'s floor (0 = back on the ground storey).
+static func set_level(doc: Dictionary, id: String, si: int) -> bool:
+	var o := find(doc, id)
+	if o.is_empty():
+		return false
+	si = clampi(si, 0, maxi(HouseDoc.count(doc) - 1, 0))
+	if si == 0:
+		o.erase("storey")
+	else:
+		o["storey"] = si
+	o["top_m"] = HouseDoc.storey_y(doc, si)
+	refit_stairs(o)
+	return true
+
+
 # --- shapes -----------------------------------------------------------------------
 
 ## An axis-aligned rectangle between two corners, counter-clockwise.
@@ -92,8 +140,8 @@ static func rect(a: Vector2, b: Vector2) -> PackedVector2Array:
 
 ## A polygon with its corners that lie within `tol` of the house outline moved
 ## onto it (so a deck drawn against a wall sits on the wall).
-static func snap_poly(doc: Dictionary, poly: PackedVector2Array, tol: float = SNAP_M) -> PackedVector2Array:
-	var fp := HouseDoc.footprint(doc)
+static func snap_poly(doc: Dictionary, poly: PackedVector2Array, tol: float = SNAP_M, si: int = 0) -> PackedVector2Array:
+	var fp := storey_poly(doc, si)
 	if fp.size() < 3:
 		return poly
 	var out := PackedVector2Array()
@@ -111,8 +159,8 @@ static func snap_poly(doc: Dictionary, poly: PackedVector2Array, tol: float = SN
 
 
 ## The part of `poly` outside the house (the largest piece when the house cuts it in two).
-static func clip_house(doc: Dictionary, poly: PackedVector2Array) -> PackedVector2Array:
-	var fp := HouseDoc.footprint(doc)
+static func clip_house(doc: Dictionary, poly: PackedVector2Array, si: int = 0) -> PackedVector2Array:
+	var fp := storey_poly(doc, si)
 	if fp.size() < 3:
 		return poly
 	var over := Geometry2D.intersect_polygons(poly, fp)
@@ -152,7 +200,7 @@ static func edge_frame(o: Dictionary, i: int) -> Dictionary:
 
 ## True when edge i stands on the house wall (nothing to guard, nowhere for a stair).
 static func touches_house(doc: Dictionary, o: Dictionary, i: int) -> bool:
-	var fp := HouseDoc.footprint(doc)
+	var fp := house_poly(doc, o)
 	var f := edge_frame(o, i)
 	if fp.size() < 3 or f.is_empty():
 		return false
@@ -173,6 +221,56 @@ static func house_edges(doc: Dictionary, o: Dictionary) -> Array:
 
 static func floor_step(spec: Dictionary) -> float:
 	return HouseInteriorBuilder.floor_step_m(spec)
+
+
+# --- pools --------------------------------------------------------------------------
+
+static func is_pool(o: Dictionary) -> bool:
+	return str(o.get("kind", "")) == "pool"
+
+
+static func pools(doc: Dictionary) -> Array:
+	var out: Array = []
+	for o: Dictionary in list(doc):
+		if is_pool(o):
+			out.append(o)
+	return out
+
+
+static func pool_depth(o: Dictionary) -> float:
+	return clampf(float(o.get("depth_m", POOL_DEPTH_M)), 0.3, 4.0)
+
+
+static func pool_coping(o: Dictionary) -> float:
+	return clampf(float(o.get("coping_m", POOL_COPING_M)), 0.1, 1.0)
+
+
+static func pool_apron(o: Dictionary) -> float:
+	return clampf(float(o.get("apron_m", POOL_APRON_M)), 0.0, 6.0)
+
+
+static func pool_liner(o: Dictionary) -> Color:
+	return POOL_LINERS.get(str(o.get("liner", "blue")), POOL_LINERS["blue"])
+
+
+## The water's height (in the plan's frame, like top_m).
+static func pool_water_y(o: Dictionary) -> float:
+	return float(o.get("top_m", 0.0)) - POOL_WATER_DROP_M
+
+
+## The pool's outline grown `by` metres (square corners); the outline itself at 0.
+static func pool_ring(o: Dictionary, by: float) -> PackedVector2Array:
+	var p := HouseGeo.ccw(poly_of(o))
+	if by <= 1e-4 or p.size() < 3:
+		return p
+	var grown := Geometry2D.offset_polygon(p, by, Geometry2D.JOIN_MITER)
+	var best := p
+	var area := 0.0
+	for g: PackedVector2Array in grown:
+		if absf(HouseGeo.area(g)) > area:
+			area = absf(HouseGeo.area(g))
+			best = HouseGeo.ccw(g)
+	return best
 
 
 ## Height of the walking surface over the ground.
@@ -200,7 +298,8 @@ static func top_y(o: Dictionary, fs: float) -> float:
 static func add(doc: Dictionary, kind: String, poly: PackedVector2Array, opts: Dictionary = {}) -> String:
 	if not KINDS.has(kind) or poly.size() < 3:
 		return ""
-	var p := HouseGeo.ccw(clip_house(doc, poly))
+	var lvl := clampi(int(opts.get("storey", 0)), 0, maxi(HouseDoc.count(doc) - 1, 0))
+	var p := HouseGeo.ccw(clip_house(doc, poly, lvl))
 	if absf(HouseGeo.area(p)) < MIN_AREA_M2:
 		return ""
 	if not doc.has("outdoor") or not doc["outdoor"] is Array:
@@ -214,8 +313,26 @@ static func add(doc: Dictionary, kind: String, poly: PackedVector2Array, opts: D
 	if kind == "porch":
 		o["roof"] = true
 		o["pitch_deg"] = DEFAULT_PITCH
+	if kind == "pool":
+		o.erase("h_m")
+		o.erase("shade")
+		o.erase("rafter_m")
+		o.erase("board")
+		o["posts"] = false
+		o["depth_m"] = POOL_DEPTH_M
+		o["coping_m"] = POOL_COPING_M
+		o["apron_m"] = POOL_APRON_M
+		o["liner"] = "blue"
 	for k: String in opts:
+		if kind == "pool" and ["h_m", "shade", "rafter_m", "board", "storey", "roof", "pitch_deg"].has(k):
+			continue
 		o[k] = opts[k]
+	if lvl > 0 and kind != "garage" and kind != "pergola" and kind != "pool":
+		o["storey"] = lvl
+		if not opts.has("top_m"):
+			o["top_m"] = HouseDoc.storey_y(doc, lvl)
+	else:
+		o.erase("storey")
 	(doc["outdoor"] as Array).append(o)
 	if kind == "garage":
 		HouseGarage.refresh(doc, str(o["id"]))
@@ -313,14 +430,15 @@ static func remove(doc: Dictionary, id: String) -> bool:
 static func add_stair(doc: Dictionary, id: String, edge: int, at: float = -1.0, w: float = STAIR_W,
 		shape: String = "straight") -> String:
 	var o := find(doc, id)
-	if o.is_empty() or str(o["kind"]) == "pergola" or str(o["kind"]) == "garage":
+	if o.is_empty() or str(o["kind"]) == "pergola" or str(o["kind"]) == "garage" or is_pool(o):
 		return ""
 	var f := edge_frame(o, edge)
 	if f.is_empty() or touches_house(doc, o, edge):
 		return ""
 	var ln: float = f["len"]
-	w = clampf(w, STAIR_W_MIN, STAIR_W_MAX)
-	if ln < w + STAIR_EDGE_M * 2.0:
+	# a short edge takes a narrower stair, down to the narrowest one
+	w = minf(clampf(w, STAIR_W_MIN, STAIR_W_MAX), ln - STAIR_EDGE_M * 2.0)
+	if w < STAIR_W_MIN - 1e-6:
 		return ""
 	var ids: Array = []
 	for s: Variant in o.get("stairs", []):
@@ -387,9 +505,62 @@ static func move_stair(doc: Dictionary, id: String, sid: String, at: float) -> b
 	return set_stair_keys(doc, id, sid, {"at": at})
 
 
+## Moves a stair to the edge of its deck nearest plan point `p` (any edge off the
+## house that is long enough for the narrowest stair), at the spot nearest `p`.
+## Its own edge keeps it until another is `keep_m` nearer, so it does not flip
+## at a corner. A shorter edge narrows it. False when nothing changed.
+static func move_stair_near(doc: Dictionary, id: String, sid: String, p: Vector2, keep_m: float = 0.15) -> bool:
+	var o := find(doc, id)
+	var st := find_stair(o, sid)
+	if st.is_empty():
+		return false
+	var cur := int(st.get("edge", -1))
+	var best := -1
+	var best_d := INF
+	var best_at := 0.0
+	for i in edge_count(o):
+		var f := edge_frame(o, i)
+		if f.is_empty() or float(f["len"]) < STAIR_W_MIN + STAIR_EDGE_M * 2.0 or touches_house(doc, o, i):
+			continue
+		var c := Geometry2D.get_closest_point_to_segment(p, f["p0"], f["p1"])
+		var d := p.distance_to(c) - (keep_m if i == cur else 0.0)
+		if d < best_d:
+			best_d = d
+			best = i
+			best_at = (c - (f["p0"] as Vector2)).dot(f["dir"] as Vector2)
+	if best < 0:
+		return false
+	var patch := {"edge": best, "at": best_at}
+	if best != cur:
+		# its wanted width comes back when the edge has room for it
+		patch["w"] = float(st.get("w_want", st.get("w", STAIR_W)))
+		if not st.has("w_want"):
+			st["w_want"] = float(st.get("w", STAIR_W))
+	return set_stair_keys(doc, id, sid, patch)
+
+
+## Puts a stair in the middle of the next side of its deck that can take one.
+static func next_stair_side(doc: Dictionary, id: String, sid: String) -> bool:
+	var o := find(doc, id)
+	var st := find_stair(o, sid)
+	if st.is_empty():
+		return false
+	var n := edge_count(o)
+	var cur := int(st.get("edge", 0))
+	for k in range(1, n):
+		var i := posmod(cur + k, n)
+		var f := edge_frame(o, i)
+		if f.is_empty() or float(f["len"]) < STAIR_W_MIN + STAIR_EDGE_M * 2.0 or touches_house(doc, o, i):
+			continue
+		if not st.has("w_want"):
+			st["w_want"] = float(st.get("w", STAIR_W))
+		return set_stair_keys(doc, id, sid, {"edge": i, "at": float(f["len"]) * 0.5, "w": float(st["w_want"])})
+	return false
+
+
 ## Sets a stair's width, its centre staying where it is (as far as the edge allows).
 static func set_stair_width(doc: Dictionary, id: String, sid: String, w: float) -> bool:
-	return set_stair_keys(doc, id, sid, {"w": w})
+	return set_stair_keys(doc, id, sid, {"w": w, "w_want": w})
 
 
 ## The stretch of its edge a stair takes: [from, to] metres along the edge. The
@@ -403,7 +574,7 @@ static func stair_gap(st: Dictionary) -> Array:
 ## runs into nothing; "" when there is none. {i, at} of the edge middle.
 static func best_stair_edge(doc: Dictionary, spec: Dictionary, id: String, w: float = STAIR_W) -> Dictionary:
 	var o := find(doc, id)
-	if o.is_empty() or str(o.get("kind", "deck")) == "pergola":
+	if o.is_empty() or str(o.get("kind", "deck")) == "pergola" or is_pool(o):
 		return {}
 	var fs := floor_step(spec)
 	var order: Array = []
@@ -542,7 +713,7 @@ static func default_rails(doc: Dictionary, spec: Dictionary, id: String) -> Arra
 static func _default_rails(doc: Dictionary, fs: float, o: Dictionary) -> Array:
 	var out: Array = []
 	var need := not o.is_empty() and str(o.get("kind", "deck")) != "pergola" and str(o.get("kind", "deck")) != "garage" \
-		and above_ground(o, fs) >= GUARD_DROP_M - 1e-6
+		and not is_pool(o) and above_ground(o, fs) >= GUARD_DROP_M - 1e-6
 	for i in edge_count(o):
 		out.append(need and not touches_house(doc, o, i))
 	return out
@@ -550,7 +721,7 @@ static func _default_rails(doc: Dictionary, fs: float, o: Dictionary) -> Array:
 
 ## The rails of an object as drawn: its own list, else the rule.
 static func rails_of(doc: Dictionary, fs: float, o: Dictionary) -> Array:
-	if str(o.get("kind", "deck")) == "pergola" or str(o.get("kind", "deck")) == "garage":
+	if str(o.get("kind", "deck")) == "pergola" or str(o.get("kind", "deck")) == "garage" or is_pool(o):
 		return []
 	var own: Variant = o.get("rails", [])
 	if own is Array and (own as Array).size() == edge_count(o) and not (own as Array).is_empty():
@@ -625,6 +796,32 @@ static func _line_span(poly: PackedVector2Array, origin: Vector2, dir: Vector2) 
 	return [lo, hi] if lo < hi - 1e-4 else []
 
 
+## Every stretch of the line origin + t * dir that lies inside the polygon:
+## [[t0, t1], ...] in order. An L or U shape gives two where the line crosses the notch.
+static func line_spans(poly: PackedVector2Array, origin: Vector2, dir: Vector2) -> Array:
+	var ts: Array = []
+	for i in poly.size():
+		var a := poly[i]
+		var b := poly[(i + 1) % poly.size()]
+		var e := b - a
+		var den := dir.cross(e)
+		if absf(den) < 1e-9:
+			continue
+		var w := a - origin
+		var u := w.cross(dir) / den
+		# half-open: a line through a corner counts that corner once
+		if u >= 0.0 and u < 1.0:
+			ts.append(w.cross(e) / den)
+	ts.sort()
+	var out: Array = []
+	var k := 0
+	while k + 1 < ts.size():
+		if float(ts[k + 1]) - float(ts[k]) > 1e-4:
+			out.append([ts[k], ts[k + 1]])
+		k += 2
+	return out
+
+
 ## Parallel lines across the short side every `spacing`: [[p, q]] in plan.
 static func cross_lines(poly: PackedVector2Array, spacing: float) -> Array:
 	var out: Array = []
@@ -641,15 +838,16 @@ static func cross_lines(poly: PackedVector2Array, spacing: float) -> Array:
 	var step := (hi - lo) / float(n)
 	for k in range(0, n + 1):
 		var s := lo + step * float(k)
-		var origin := ax * s
-		var span := _line_span(poly, origin, across)
-		if span.is_empty():
-			# a line along an edge: nudge it inside
-			span = _line_span(poly, ax * (s + (0.01 if k == 0 else -0.01)), across)
-			origin = ax * (s + (0.01 if k == 0 else -0.01))
+		# the first and last lines lie along an edge: just inside it
+		var origin := ax * (s + (0.01 if k == 0 else (-0.01 if k == n else 0.0)))
+		var spans := line_spans(poly, origin, across)
+		if spans.is_empty():
+			var span := _line_span(poly, origin, across)
 			if span.is_empty():
 				continue
-		out.append([origin + across * float(span[0]), origin + across * float(span[1])])
+			spans = [span]
+		for sp: Array in spans:
+			out.append([origin + across * float(sp[0]), origin + across * float(sp[1])])
 	return out
 
 
@@ -675,9 +873,15 @@ static func post_gap(o: Dictionary) -> float:
 
 static func posts(doc: Dictionary, o: Dictionary) -> Array:
 	var out: Array = []
-	if not bool(o.get("posts", true)) or str(o.get("kind", "")) == "garage":
+	if not bool(o.get("posts", true)) or str(o.get("kind", "")) == "garage" or is_pool(o):
 		return out
-	var fp := HouseDoc.footprint(doc)
+	var fp := house_poly(doc, o)
+	# an upper deck: no post comes down through the storeys under it
+	var under: Array = []
+	for lv in level_of(doc, o):
+		var lp := HouseDoc.storey_footprint(doc, lv)
+		if lp.size() >= 3:
+			under.append(lp)
 	var poly := poly_of(o)
 	var n := poly.size()
 	for i in n:
@@ -688,6 +892,13 @@ static func posts(doc: Dictionary, o: Dictionary) -> Array:
 		for k in range(0, cnt + 1):
 			var q: Vector2 = (f["p0"] as Vector2) + (f["dir"] as Vector2) * (float(f["len"]) * float(k) / float(cnt))
 			if fp.size() >= 3 and HouseGeo.edge_dist(q, fp) < TOUCH_M:
+				continue
+			var inside := false
+			for lp2: PackedVector2Array in under:
+				if Geometry2D.is_point_in_polygon(q, lp2) or HouseGeo.edge_dist(q, lp2) < TOUCH_M:
+					inside = true
+					break
+			if inside:
 				continue
 			var dup := false
 			for e: Vector2 in out:
@@ -706,7 +917,7 @@ static func roof_corner_posts(doc: Dictionary, o: Dictionary) -> Array:
 	var out: Array = []
 	if str(o.get("kind", "")) != "porch" or not bool(o.get("roof", true)):
 		return out
-	var fp := HouseDoc.footprint(doc)
+	var fp := house_poly(doc, o)
 	var poly := HouseGeo.ccw(poly_of(o))
 	var n := poly.size()
 	for i in n:
@@ -802,7 +1013,7 @@ static func check(doc: Dictionary, spec: Dictionary) -> Array:
 				over += absf(HouseGeo.area(r))
 			if over > 0.1:
 				out.append({"level": "error", "text": "%s is inside the house: move it out against a wall." % label, "id": id})
-		if kind == "garage":
+		if kind == "garage" or kind == "pool":
 			continue
 		if kind != "pergola":
 			var rails := rails_of(doc, fs, o)

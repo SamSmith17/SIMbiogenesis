@@ -152,6 +152,8 @@ static func key_of(doc: Dictionary, spec: Dictionary = {}) -> int:
 	if HouseVault.has_any(doc):
 		for v: Dictionary in HouseVault.vaulted_rooms(doc):
 			parts.append([v["set"], v["room"]["net"]])
+		for ar: Dictionary in HouseVault.areas(doc):
+			parts.append([ar["set"], ar["poly"]])
 	return parts.hash()
 
 

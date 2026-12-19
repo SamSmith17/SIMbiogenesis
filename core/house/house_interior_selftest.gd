@@ -9,7 +9,7 @@ extends SceneTree
 ## Run (after --import):
 ##   Godot --headless --path . --script core/house/house_interior_selftest.gd
 
-const EXPECTED_CHECKS := 180
+const EXPECTED_CHECKS := 208
 
 ## Vertex pins of BuildingBuilder.build_node(preset) taken BEFORE the plan work:
 ## [surfaces, vertices, hash, child nodes].
@@ -34,6 +34,9 @@ func _initialize() -> void:
 	_test_old_houses()
 	_test_roof_pieces()
 	_test_vault()
+	_test_vault_area()
+	_test_vault_clerestory()
+	_test_rails()
 	_test_garage_doors()
 	_test_baseboard_and_inhouse_garage()
 	_test_fireplace()
@@ -597,6 +600,133 @@ func _ceil_y(m: HouseMesh, p: Vector2) -> float:
 		var y := (t[0] as Vector3).y * (1.0 - u - v) + (t[1] as Vector3).y * u + (t[2] as Vector3).y * v
 		best = y if is_nan(best) else maxf(best, y)
 	return best
+
+
+## An open-to-above area: part of a room's ceiling follows the roof, the rest stays flat.
+func _test_vault_area() -> void:
+	var doc := _house("u", 1)
+	var plan := HouseDoc.storey(doc, 0)
+	var pieces := [{"id": "rp1", "a": [-5.0, 0.0], "b": [5.0, 0.0], "w": [4.2, 4.2], "pitch": [30.0, 30.0],
+		"ends": ["gable", "gable"], "eave_m": 0.3}]
+	var cy := HouseDoc.ceiling_y(doc, 0)
+	var flat := HouseInteriorBuilder.build_all(doc, -1.0, pieces)
+	var hash_flat := (flat["storeys"][0] as HouseMesh).vertex_hash()
+	var floor_tris := (flat["storeys"][0] as HouseMesh).triangles("floor").size()
+	# the west half of the Living room (x -4.9..0, z 0..3.9): open from the west wall to x = -2.5
+	var vid := HousePlanEdit.add_void_rect(doc, 0, Vector2(-6.0, 0.5), Vector2(-2.5, 3.0), HouseVault.AREA_KIND)
+	_ok(vid != "" and HouseVault.is_area(HousePlan.void_rec(plan, vid)), "an open-to-above area is a void record of kind above")
+	_ok(HousePlan.void_polys(plan).is_empty(), "it cuts nothing out of the floor")
+	_ok(HouseVault.has_any(doc) and HouseVault.areas(doc).size() == 1 and HouseVault.vaulted_rooms(doc).is_empty(),
+		"the house has a vault, and no vaulted room")
+	var model := HouseVault.model_of(doc, pieces)
+	var m: HouseMesh = HouseInteriorBuilder.build_all(doc, -1.0, pieces)["storeys"][0]
+	_ok(m.vertex_hash() != hash_flat, "the interior changes")
+	_ok(m.triangles("floor").size() == floor_tris, "the floor is the same")
+	var p := Vector2(-3.6, 1.6)
+	_near(_ceil_y(m, p), RoofPieces.height_at(model, p) - HouseVault.DEPTH_DEFAULT, 0.02, "under the area the ceiling is the roof's underside")
+	_near(_ceil_y(m, Vector2(-1.2, 1.6)), cy, 1e-4, "the rest of the same room stays flat")
+	_near(_ceil_y(m, Vector2(-3.6, 3.5)), cy, 1e-4, "also beside the area along the wall")
+	_near(_ceil_y(m, Vector2(2.5, -2.0)), cy, 1e-4, "and another room")
+	# the area's open edge is closed by a face from the flat ceiling up to the vault
+	var up := 0
+	for t: Array in m.triangles("walls"):
+		var on_edge := true
+		var hi := false
+		for v: Vector3 in t:
+			if absf(v.x + 2.5) > 0.03 or v.z < 0.4 or v.z > 3.1:
+				on_edge = false
+			if v.y > cy + 0.2:
+				hi = true
+		if on_edge and hi:
+			up += 1
+	_ok(up >= 2, "a face closes the area's edge across the room (%d triangles)" % up)
+	_ok(m.winding_ok("walls"), "every triangle is wound to its normal")
+	HousePlanEdit.set_void(plan, vid, {"depth": 0.5, "beams": true})
+	var m2: HouseMesh = HouseInteriorBuilder.build_all(doc, -1.0, pieces)["storeys"][0]
+	_near(_ceil_y(m2, p), RoofPieces.height_at(model, p) - 0.5, 0.02, "a deeper setting lowers it")
+	HousePlan.remove_void(plan, vid)
+	_ok((HouseInteriorBuilder.build_all(doc, -1.0, pieces)["storeys"][0] as HouseMesh).vertex_hash() == hash_flat,
+		"removing the area gives the flat house back, byte for byte")
+
+
+## A ridge clerestory over a vaulted area: the ceiling follows the roof INSIDE
+## each piece (never an overhang), the step under the band is closed, and the
+## band's panes are real holes with glass.
+func _test_vault_clerestory() -> void:
+	var doc := _house("u", 1)
+	var main := {"id": "rp1", "a": [-5.0, 0.0], "b": [5.0, 0.0], "w": [4.2, 4.2], "pitch": [20.0, 20.0],
+		"ends": ["gable", "gable"], "eave_m": 0.3}
+	var band := {"id": "rp4", "kind": "clerestory", "band": "high", "a": [3.0, 1.6], "b": [-3.0, 1.6], "w": [2.4, 2.4],
+		"pitch": [20.0, 20.0], "lift_m": 0.0, "eave_m": 0.4, "windows": 3}
+	var pieces := [main, band]
+	_ok(HouseVault.mark_open(doc, pieces) == pieces, "with no vault the pieces are as given")
+	var vid := HousePlanEdit.add_void_rect(doc, 0, Vector2(-4.5, -3.5), Vector2(4.5, 3.5), HouseVault.AREA_KIND)
+	_ok(vid != "", "an open-to-above area under the band")
+	var marked := HouseVault.mark_open(doc, pieces)
+	_ok(bool((marked[1] as Dictionary).get("open", false)) and not (band as Dictionary).has("open") and not (marked[0] as Dictionary).has("open"),
+		"the band over it is marked open, on a copy")
+	var model := HouseVault.model_of(doc, pieces)
+	var ctx := HouseVault.context(doc, pieces)
+	_ok((ctx.get("wins", []) as Array).size() >= 1, "the open band's panes are known to the interior (%d)" % (ctx.get("wins", []) as Array).size())
+	# under the band's body the inside height is the band's own; under its eave, the main roof's
+	var w0: Dictionary = (ctx["wins"] as Array)[0]
+	var wp: Vector2 = w0["p"]
+	var wo: Vector2 = w0["out"]
+	var inside := wp - wo * 0.3
+	var outside := wp + wo * 0.2
+	_ok(RoofPieces.inside_height_at(model, inside) > RoofPieces.inside_height_at(model, outside) + 0.2,
+		"the roof steps up behind the band's wall")
+	_ok(RoofPieces.inside_height_at(model, outside) < RoofPieces.height_at(model, outside) - 0.05,
+		"under the band's eave the room's roof is the slope below, not the eave")
+	var m: HouseMesh = HouseInteriorBuilder.build_all(doc, -1.0, pieces)["storeys"][0]
+	_ok(m.winding_ok("walls"), "every triangle is wound to its normal")
+	var top := -INF
+	for t: Array in m.triangles("walls"):
+		for v: Vector3 in t:
+			top = maxf(top, v.y - RoofPieces.height_at(model, Vector2(v.x, v.z)))
+	_ok(top < 0.02, "nothing of the room stands above the roof (%.3f)" % top)
+	var panes := 0
+	for t: Array in m.triangles("glass"):
+		var on := true
+		for v: Vector3 in t:
+			if absf((Vector2(v.x, v.z) - wp).dot(wo)) > 0.05:
+				on = false
+		if on:
+			panes += 1
+	_ok(panes >= 2, "glass stands in the band's panes (%d triangles)" % panes)
+	# no wall of the room covers a pane's middle
+	var mid := wp + (w0["dir"] as Vector2) * ((float(w0["u0"]) + float(w0["u1"])) * 0.5)
+	var ym := (float(w0["y0"]) + float(w0["y1"])) * 0.5
+	var blocked := false
+	for t: Array in m.triangles("walls"):
+		var on2 := true
+		for v: Vector3 in t:
+			if absf((Vector2(v.x, v.z) - wp).dot(wo)) > 0.05:
+				on2 = false
+		if on2 and Geometry2D.point_is_inside_triangle(Vector2(0.0, ym),
+				Vector2((Vector2((t[0] as Vector3).x, (t[0] as Vector3).z) - mid).dot(w0["dir"]), (t[0] as Vector3).y),
+				Vector2((Vector2((t[1] as Vector3).x, (t[1] as Vector3).z) - mid).dot(w0["dir"]), (t[1] as Vector3).y),
+				Vector2((Vector2((t[2] as Vector3).x, (t[2] as Vector3).z) - mid).dot(w0["dir"]), (t[2] as Vector3).y)):
+			blocked = true
+	_ok(not blocked, "the pane is a hole in the room's wall")
+
+
+func _test_rails() -> void:
+	var doc := _house("u", 2)
+	var pid := HousePlanEdit.add_void_rect(doc, 1, Vector2(-4.0, 0.8), Vector2(-2.0, 3.0))
+	_ok(pid != "", "an open-to-below area upstairs")
+	var plan := HouseDoc.storey(doc, 1)
+	var bars: HouseMesh = HouseInteriorBuilder.build_all(doc, -1.0, [])["storeys"][1]
+	var n_bars := bars.triangles("trim").size()
+	_ok(HousePlanEdit.set_void(plan, pid, {"rail": "none"}) and str(HousePlan.void_rec(plan, pid)["rail"]) == "none", "its railing can be set")
+	var none: HouseMesh = HouseInteriorBuilder.build_all(doc, -1.0, [])["storeys"][1]
+	_ok(none.triangles("trim").size() < n_bars, "no railing draws less than rails and posts")
+	HousePlanEdit.set_void(plan, pid, {"rail": "balusters"})
+	var bal: HouseMesh = HouseInteriorBuilder.build_all(doc, -1.0, [])["storeys"][1]
+	_ok(bal.triangles("trim").size() > n_bars, "balusters draw more")
+	HousePlanEdit.set_void(plan, pid, {"rail": "glass"})
+	var gl: HouseMesh = HouseInteriorBuilder.build_all(doc, -1.0, [])["storeys"][1]
+	_ok(gl.triangles("glass").size() > none.triangles("glass").size(), "glass panels are glass")
 
 
 func _test_vault() -> void:

@@ -101,7 +101,12 @@ static func build_all(doc: Dictionary, step_m: float = -1.0, pieces: Array = [],
 		m.c0 = Color(0, 0, 0, 0)
 		for st: Dictionary in doc["stairs"]:
 			if int(st["storey"]) == si:
-				HouseStairs.emit(m, HouseDoc.stair_solved(doc, str(st["id"])), HouseDoc.storey_y(doc, si))
+				var ssol := HouseDoc.stair_solved(doc, str(st["id"]))
+				if ssol.get("spiral") is Dictionary and not ((ssol["spiral"] as Dictionary).get("run", {}) as Dictionary).is_empty():
+					# a straight top landing's rails stop where the opening does
+					ssol = ssol.duplicate()
+					ssol["open_above"] = HouseDoc.voids(doc, si + 1)
+				HouseStairs.emit(m, ssol, HouseDoc.storey_y(doc, si))
 		wall_area += float(m.tags.get("wallface", 0.0))
 		floor_area += float(m.tags.get("floor", 0.0))
 		storeys.append(m)
@@ -117,7 +122,7 @@ static func build_all(doc: Dictionary, step_m: float = -1.0, pieces: Array = [],
 		lights.resize(MAX_LIGHTS)
 	var res := {"storeys": storeys, "collision": collision_mesh(doc, step_m, pieces), "lights": lights, "gaps": gaps,
 		"stats": {"wall_area": wall_area, "wall_expected": wall_expected, "floor_area": floor_area}}
-	if HouseOutdoor.has_any(doc):
+	if HouseOutdoor.has_any(doc) or HouseBarriers.has_any(doc):
 		var om := HouseMesh.new()
 		HouseOutdoorBuilder.emit(om, doc, outdoor_fs(step_m))
 		res["outdoor"] = om
@@ -258,11 +263,14 @@ static func _walls(m: HouseMesh, doc: Dictionary, si: int, plan: Dictionary, roo
 				m.add_tag_area("wallface", (float(r[1]) - float(r[0])) * (float(r[3]) - float(r[2])))
 			if not vc.is_empty():
 				var vs := HouseVault.setting(room)
+				var prof: Array = []
 				if not vs.is_empty():
-					var prof := HouseVault.face_profile(vc["model"], vs, fy, cy, a, d, n2 * h, lo, hi)
-					if not prof.is_empty():
-						HouseVault.emit_face(m, prof, cy, n3, col, func(u: float, y: float) -> Vector3:
-							return _fp(a, d, n2, h, u, y))
+					prof = HouseVault.face_profile(vc["model"], vs, fy, cy, a, d, n2 * h, lo, hi)
+				elif not (vc.get("areas", []) as Array).is_empty():
+					prof = HouseVault.face_profile_areas(vc["model"], vc["areas"], fy, cy, a, d, n2 * h, n2 * 0.06, lo, hi)
+				if not prof.is_empty():
+					HouseVault.emit_face(m, prof, cy, n3, col, func(u: float, y: float) -> Vector3:
+						return _fp(a, d, n2, h, u, y))
 			var hole_a := 0.0
 			for hl: Array in fholes:
 				var cu0 := clampf(float(hl[0]), lo, hi)
@@ -527,7 +535,18 @@ static func _floors(m: HouseMesh, doc: Dictionary, si: int, plan: Dictionary, ro
 		m.c1.b = 0.0
 		m.c0 = Color(0, 0, 0, float(HouseCut.ROLE_CEILING))
 		var vs: Dictionary = HouseVault.setting(r) if not vc.is_empty() else {}
-		if vs.is_empty():
+		var parts: Array = HouseVault.area_parts(vc.get("areas", []), r["net"]) if vs.is_empty() and not vc.is_empty() else []
+		if vs.is_empty() and not parts.is_empty():
+			# open to above over part of the room: the flat ceiling round it, the vault over it
+			var cut: Array = []
+			for pt: Dictionary in parts:
+				cut.append(pt["poly"])
+			m.fill("walls", r["net"], keep + choles + cut, cy, false, CEILING, "ceiling")
+			for pt: Dictionary in parts:
+				HouseVault.emit_ceiling(m, pt["poly"], keep + choles, pt["set"], vc, CEILING)
+				HouseVault.emit_area_edges(m, pt["poly"], r["net"], pt["set"], vc, CEILING)
+				HouseVault.emit_beams(m, pt["poly"], pt["set"], vc)
+		elif vs.is_empty():
 			m.fill("walls", r["net"], keep + choles, cy, false, CEILING, "ceiling")
 		else:
 			HouseVault.emit_ceiling(m, r["net"], keep + choles, vs, vc, CEILING)
@@ -557,11 +576,23 @@ static func _rims(m: HouseMesh, doc: Dictionary, si: int, plan: Dictionary) -> v
 	for wid: String in plan["walls"]:
 		bands.append(HousePlan.outline(plan, wid))
 	var exits: Array = []
+	var styled: Array = []          # [polygon, rail style]: the opening's own record, a stair's well
 	for st: Dictionary in doc["stairs"]:
 		if int(st["storey"]) == si - 1:
 			var sol := HouseDoc.stair_solved(doc, str(st["id"]))
 			if not sol.is_empty():
-				exits.append([sol["top"], sol["top_dir"], float(sol["width"])])
+				var run: Dictionary = (sol.get("spiral", {}) as Dictionary).get("run", {}) if sol.get("spiral") is Dictionary else {}
+				if run.is_empty():
+					exits.append([sol["top"], sol["top_dir"], float(sol["width"])])
+				else:
+					# a spiral's straight top landing: the gap is as wide as the landing, where it crosses the edge
+					exits.append([sol["top"], sol["top_dir"], float(run["w"]), run["p0"]])
+				for wp: Variant in sol.get("well", []):
+					if wp is PackedVector2Array:
+						styled.append([wp, str(sol.get("rail", "bars"))])
+	for vr: Variant in plan.get("voids", []):
+		if vr is Dictionary and not HouseVault.is_area(vr) and (vr as Dictionary).get("poly") is Array:
+			styled.push_front([HousePlan._poly_of((vr as Dictionary)["poly"]), HouseRails.style_of((vr as Dictionary).get("rail", "bars"))])
 	for poly: PackedVector2Array in HouseDoc.voids(doc, si):
 		var p := HouseGeo.ccw(poly)
 		var n := p.size()
@@ -586,7 +617,19 @@ static func _rims(m: HouseMesh, doc: Dictionary, si: int, plan: Dictionary) -> v
 				if open and run_start < 0.0:
 					run_start = t0
 				elif not open and run_start >= 0.0:
-					_guard(m, pa + d * run_start, pa + d * t0, fy)
+					var style := "bars"
+					var pmid := pa + d * ((run_start + t0) * 0.5)
+					for sv: Array in styled:
+						if Geometry2D.is_point_in_polygon(pmid + n_in * 0.06, sv[0]) \
+								or Geometry2D.is_point_in_polygon(pmid - n_in * 0.06, sv[0]):
+							style = str(sv[1])
+							break
+					if style == "bars":
+						_guard(m, pa + d * run_start, pa + d * t0, fy)
+					else:
+						var ga := pa + d * run_start
+						var gb := pa + d * t0
+						HouseRails.emit(m, Vector3(ga.x, fy, ga.y), Vector3(gb.x, fy, gb.y), GUARD_H, style, RAIL_COL)
 					run_start = -1.0
 
 
@@ -602,6 +645,12 @@ static func _at_exit(exits: Array, q: Vector2, edge_dir: Vector2) -> bool:
 	for e: Array in exits:
 		var top: Vector2 = e[0]
 		var td: Vector2 = e[1]
+		if e.size() > 3:
+			var p0: Vector2 = e[3]
+			var cl := Geometry2D.get_closest_point_to_segment(q, p0 - td * 0.3, top + td * 0.05)
+			if q.distance_to(cl) < float(e[2]) * 0.5 + 0.08 and absf(edge_dir.dot(td)) < 0.75:
+				return true
+			continue
 		if q.distance_to(top + td * 0.05) < float(e[2]) * 0.5 + 0.3 and absf(edge_dir.dot(td)) < 0.75:
 			return true
 	return false
@@ -635,6 +684,10 @@ static func _room_lights(doc: Dictionary, si: int, rooms: Array, vc: Dictionary 
 		var rng := clampf(sqrt(maxf(float(r["net_area"]), 1.0)) * 1.3 + 1.5, 3.0, 9.0)
 		var ly := cy - 0.25
 		var vs: Dictionary = HouseVault.setting(r) if not vc.is_empty() else {}
+		if vs.is_empty() and not vc.is_empty():
+			var ar: Dictionary = HouseVault.area_at(vc.get("areas", []), c)
+			if not ar.is_empty():
+				vs = ar["set"]
 		if not vs.is_empty():
 			ly = HouseVault.light_y(vc["model"], c, vs, fy, cy)
 			rng += maxf(ly - (cy - 0.25), 0.0)
@@ -730,7 +783,7 @@ static func collision_mesh(doc: Dictionary, step_m: float = -1.0, pieces: Array 
 		if top_outer.size() >= 3:
 			var cyt := HouseDoc.ceiling_y(doc, count - 1)
 			slab(m, top_outer, [], cyt, cyt + CEIL_T)
-	if HouseOutdoor.has_any(doc):
+	if HouseOutdoor.has_any(doc) or HouseBarriers.has_any(doc):
 		HouseOutdoorBuilder.collision(m, doc, outdoor_fs(step_m))
 	return m
 
@@ -1027,6 +1080,19 @@ static func attach(root: Node3D, spec: Dictionary) -> void:
 		om.visibility_range_end_margin = 5.0
 		om.position.y = lift
 		root.add_child(om)
+	# the water of the pools: the game's own still water, on its own node
+	if spec.get("plan") is Dictionary and not HouseOutdoor.pools(spec["plan"]).is_empty():
+		var wm := HouseOutdoorBuilder.pool_water_mesh(spec["plan"])
+		if wm != null:
+			var wn := MeshInstance3D.new()
+			wn.name = "PoolWater"
+			wn.mesh = wm
+			wn.material_override = WaterLook.make_material(WaterLook.STILL)
+			wn.layers = WaterBuilder.WATER_RENDER_LAYER
+			wn.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			wn.set_meta("skip_prop_collision", true)
+			wn.position.y = lift
+			root.add_child(wn)
 	var col: ArrayMesh = e["col"]
 	if col != null and col.get_surface_count() > 0:
 		var cm := MeshInstance3D.new()

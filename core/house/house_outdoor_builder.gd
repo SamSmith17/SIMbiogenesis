@@ -74,6 +74,8 @@ static func emit(m: HouseMesh, doc: Dictionary, fs: float) -> void:
 				_pergola(m, doc, o, fs)
 			"garage":
 				HouseGarageBuilder.emit(m, doc, o, fs)
+			"pool":
+				_pool(m, o)
 			_:
 				_floor(m, doc, o, fs)
 				if str(o["kind"]) == "porch" and bool(o.get("roof", true)):
@@ -83,6 +85,7 @@ static func emit(m: HouseMesh, doc: Dictionary, fs: float) -> void:
 			if not sol.is_empty():
 				HouseStairs.emit(m, sol, -fs, false)
 				_stair_rails(m, sol, -fs)
+	HouseBarrierBuilder.emit(m, doc, fs)
 
 
 static func _floor(m: HouseMesh, doc: Dictionary, o: Dictionary, fs: float) -> void:
@@ -661,12 +664,125 @@ static func _pergola(m: HouseMesh, doc: Dictionary, o: Dictionary, fs: float) ->
 				m.quad("trim", v0, v1, v2, v3, -nrm, cc.darkened(0.22))
 
 
+# --- a swimming pool ----------------------------------------------------------------
+
+const POOL_STONE := Color(0.80, 0.78, 0.73)
+const POOL_PAVING := Color(0.70, 0.69, 0.66)
+const POOL_COPING_T := 0.07
+const POOL_WADE_M := 0.4           ## how deep a body stands in it (the collision floor under the rim)
+const POOL_RAMP_M := 1.1
+
+
+## The basin (liner walls and floor), the coping stone round it and the paving
+## beyond. The water itself is a node of its own (pool_water_mesh).
+static func _pool(m: HouseMesh, o: Dictionary) -> void:
+	var poly := HouseOutdoor.pool_ring(o, 0.0)
+	if poly.size() < 3:
+		return
+	var top := float(o.get("top_m", 0.0))
+	var bottom := top - HouseOutdoor.pool_depth(o)
+	var liner := HouseOutdoor.pool_liner(o)
+	m.fill("trim", poly, [], bottom, true, liner.darkened(0.12))
+	var n := poly.size()
+	for i in n:
+		var a := poly[i]
+		var b := poly[(i + 1) % n]
+		var d := (b - a).normalized()
+		# the wall faces INTO the pool: left of travel on a counter-clockwise outline
+		m.wall_quad("trim", b, a, bottom, top, Vector2(-d.y, d.x), liner)
+		# a waterline tile band
+		m.wall_quad("trim", b + Vector2(-d.y, d.x) * 0.004, a + Vector2(-d.y, d.x) * 0.004,
+			top - 0.3, top - 0.02, Vector2(-d.y, d.x), liner.darkened(0.3))
+	var cop := HouseOutdoor.pool_ring(o, HouseOutdoor.pool_coping(o))
+	m.fill("trim", cop, [poly], top, true, POOL_STONE)
+	for i in cop.size():
+		var a2 := cop[i]
+		var b2 := cop[(i + 1) % cop.size()]
+		var d2 := (b2 - a2).normalized()
+		m.wall_quad("trim", a2, b2, top - 0.3, top, Vector2(d2.y, -d2.x), POOL_STONE.darkened(0.1))
+	# the stone's lip over the water
+	for i in n:
+		var a3 := poly[i]
+		var b3 := poly[(i + 1) % n]
+		var d3 := (b3 - a3).normalized()
+		m.wall_quad("trim", b3, a3, top - POOL_COPING_T, top, Vector2(-d3.y, d3.x), POOL_STONE.darkened(0.18))
+	var apron := HouseOutdoor.pool_apron(o)
+	if apron > 0.05:
+		var pav := HouseOutdoor.pool_ring(o, HouseOutdoor.pool_coping(o) + apron)
+		m.fill("trim", pav, [cop], top - 0.02, true, POOL_PAVING)
+		for i in pav.size():
+			var a4 := pav[i]
+			var b4 := pav[(i + 1) % pav.size()]
+			var d4 := (b4 - a4).normalized()
+			m.wall_quad("trim", a4, b4, top - 0.35, top - 0.02, Vector2(d4.y, -d4.x), POOL_PAVING.darkened(0.12))
+
+
+## The water of every pool in the doc as one mesh in the plan's frame (null
+## with no pool). COLOR.a = the bank distance the still-water look reads / 20 m:
+## a pool is clear to its floor, so it is one small value all over.
+static func pool_water_mesh(doc: Dictionary) -> ArrayMesh:
+	var verts := PackedVector3Array()
+	var norms := PackedVector3Array()
+	var cols := PackedColorArray()
+	var uvs := PackedVector2Array()
+	for o: Dictionary in HouseOutdoor.pools(doc):
+		var poly := HouseOutdoor.pool_ring(o, 0.0)
+		var y := HouseOutdoor.pool_water_y(o)
+		var tris := HouseGeo.triangulate(poly, [])
+		for i in range(0, tris.size(), 3):
+			var a := Vector3(tris[i].x, y, tris[i].y)
+			var b := Vector3(tris[i + 1].x, y, tris[i + 1].y)
+			var c := Vector3(tris[i + 2].x, y, tris[i + 2].y)
+			# clockwise seen from above (Godot's front face)
+			if (b - a).cross(c - a).y > 0.0:
+				var t := b
+				b = c
+				c = t
+			for v: Vector3 in [a, b, c]:
+				verts.append(v)
+				norms.append(Vector3.UP)
+				cols.append(Color(1, 1, 1, 0.11))
+				uvs.append(Vector2(v.x, v.z))
+	if verts.is_empty():
+		return null
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = verts
+	arr[Mesh.ARRAY_NORMAL] = norms
+	arr[Mesh.ARRAY_COLOR] = cols
+	arr[Mesh.ARRAY_TEX_UV] = uvs
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	return mesh
+
+
+static func _pool_collision(m: HouseMesh, o: Dictionary) -> void:
+	var poly := HouseOutdoor.pool_ring(o, 0.0)
+	if poly.size() < 3:
+		return
+	var top := float(o.get("top_m", 0.0))
+	var outer := HouseOutdoor.pool_ring(o, HouseOutdoor.pool_coping(o) + HouseOutdoor.pool_apron(o))
+	HouseInteriorBuilder.slab(m, outer, [poly], top - 0.3, top)
+	# a body wades (it cannot swim), and walks out up a ramp along the first edge
+	HouseInteriorBuilder.slab(m, poly, [], top - POOL_WADE_M - 0.2, top - POOL_WADE_M)
+	var a := poly[0]
+	var b := poly[1]
+	var d := (b - a).normalized()
+	var inw := Vector2(-d.y, d.x)
+	var x3 := Vector3(d.x, 0.0, d.y)
+	var z3 := (Vector3(inw.x, 0.0, inw.y) * POOL_RAMP_M + Vector3.DOWN * POOL_WADE_M).normalized()
+	var c := (a + b) * 0.5 + inw * POOL_RAMP_M * 0.5
+	m.obox("col", Transform3D(Basis(x3, z3.cross(x3), z3), Vector3(c.x, top - POOL_WADE_M * 0.5 - 0.03, c.y)),
+		Vector3(a.distance_to(b), 0.05, Vector2(POOL_RAMP_M, POOL_WADE_M).length()), WOOD)
+
+
 # --- the walk-in collision --------------------------------------------------------
 
 ## Solids for the player: a slab under every deck and porch floor, rails as
 ## 1 m walls, the stairs as ramps (the player has no step-up), posts as thin
 ## boxes and a porch's ceiling as a thin slab (so the sky reads covered).
 static func collision(m: HouseMesh, doc: Dictionary, fs: float) -> void:
+	HouseBarrierBuilder.collision(m, doc, fs)
 	for o: Dictionary in HouseOutdoor.list(doc):
 		var poly := HouseGeo.ccw(HouseOutdoor.poly_of(o))
 		var kind := str(o["kind"])
@@ -677,6 +793,9 @@ static func collision(m: HouseMesh, doc: Dictionary, fs: float) -> void:
 			continue
 		if kind == "garage":
 			HouseGarageBuilder.collision(m, doc, o, fs)
+			continue
+		if kind == "pool":
+			_pool_collision(m, o)
 			continue
 		var top := float(o.get("top_m", 0.0))
 		HouseInteriorBuilder.slab(m, poly, [], top - 0.2, top)

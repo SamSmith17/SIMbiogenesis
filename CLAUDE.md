@@ -3890,6 +3890,156 @@ into a placed house. `building_builder_modal.gd` is gone.
   - Gates: `core/house/house_autowire_selftest.gd` (64) and `tools\harness.ps1 -World mtvernon -RunScript
     res://tools/checks/home_autowire_check.gd -Label home_autowire -Timeout 900` (also at 720; with
     `-UserArgs @("--autowire-reload")` it leaves the world and opens it again). Probe: `tools/diag/house_autowire_probe.gd`.
+- **Hillside lots, pools, lean roofs, roof solar (2026-12-18).** What a house on a slope with a bay window, a clerestory,
+  a wrap-around upper deck, a pool and panels on its roof needs. Built first for one real house in the user's worlds.
+  - **`HouseSite`** (core/house/house_site.gd, pure): what a house asks of its ground. Spec key `hillside`
+    {uphill "" | -z | +z | -x | +x, sink_m, cut_w, pad_w, run}: the lower storey opens at grade on the downhill side, the
+    storey over it on the uphill side. `earthworks_for(spec)` (cached) = the basement's or the hillside's works plus each
+    pool's; `StructureEarthworks.spec_for_record` returns it for every parametric building. `fit(spec, ground_fn)` reads
+    the slope under a placed house (under 0.6 m of rise = level). Look section rows "On a slope", "Sunk into the slope"
+    and the button `hillside_fit_btn` "Fit to the ground".
+  - **StructureEarthworks** gained `pads` [{poly, y, run}] (ground cut AND filled level, a bank falling away) and `pits`
+    [{poly, floor_y, roof_y}] (a second opening: the hole mask and the sunk collider, like the house's own).
+  - **Pools**: HouseOutdoor kind `pool` (Outside tool -> Pool, drag a rectangle; `top_m` = the rim against the lower
+    floor, `depth_m`, `coping_m`, `apron_m`, `liner`). No storey, rails, posts or stairs. The basin, stone edge and paving
+    are in the house's "trim" surface; the water is the built house's `PoolWater` node (WaterLook's still-water material).
+    The ground is dug under it and levelled round it by HouseSite. Inspector rows `pool_rim`, `pool_on_ground`,
+    `pool_depth`, `pool_coping`, `pool_apron`, `pool_liner`.
+  - **Roof pieces that lean** (`RoofPieces.LEAN_KINDS`; Roof tool chips `roof_sub_shed` "Lean-to", `roof_sub_clerestory`;
+    `HouseRoofEdit.add_lean(pieces, rect, kind, opts)`): `shed` = one slope that carries the roof beside it on down (the
+    roof over a bay window: no gable); `clerestory` = a strip of a slope raised `lift_m`, parallel to it, with a band of
+    windows under its low edge. A house with one plain ridge has NO pieces: the canvas adds to
+    `HouseSync.one_ridge_pieces` (`roof_seed`), or a clerestory was refused there.
+  - ⚠ Roof triangles take each corner's height from the pieces that cover THAT triangle (`RoofPieces.height_in`): with
+    the plain per-corner maximum, triangles beside a raised piece were pulled up to its edge (shingle spikes).
+  - **Decks at an upper storey**: an outdoor object's `storey` (`HouseOutdoor.level_of`, `set_level`; the inspector's
+    "Level with"); drawn while that storey is shown, on posts, with guard rails.
+  - **Solar arrays on roofs**: a mapped array whose outline lies on a building is laid ON its roof
+    (`SolarArrayBuilder.plan_on_surface`: rows across the slope, each panel on its own roof plane, none across a step;
+    the outline is let out up to 1.5 m when the count asked for does not fit). Aim at it and Interact for the array
+    window (`scenes/ui/solar_array_window.gd`: how many panels, watts each), saved per world (WorldPaths kind
+    `solar_arrays`, `TerrainLoader.set_solar_array_override`); the graph array then carries the roof's tilt and bearing.
+  - Gates: `Godot.exe.exe --headless --path . --script core/house/house_site_selftest.gd` (84) and
+    `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/house_site_tools_check.gd -Label house_site_tools
+    -Timeout 900` (also at 720: real clicks and drags for the pool, clerestory, lean-to and Fit to the ground).
+    The one real house: `tools/fixes/house_match_hillside.gd` (dry run, then `-Persist`) and
+    `tools/checks/house_hillside_check.gd`, both on the world that holds it; probes `tools/diag/house_site_probe.gd`,
+    `roof_solar_probe.gd`, `roof_lean_probe.gd`.
+  - **Second pass (2026-12-18).**
+    - **Ridge clerestory**: a clerestory piece with `band: "high"` has its windows under its HIGH edge and may have
+      `lift_m` 0: the slope below carries on up past the ridge and the band looks back over the far slope (panels sit
+      on the extension). `HouseRoofEdit.add_lean` picks it when the rectangle is dragged across a ridge; inspector row
+      `roof_lean_band` "Windows".
+    - **One roof over another**: `RoofPieces.under_layers(m, pts, c)` gives the lower roofs to draw under a piece's
+      overhang (main / wing rakes, a ridge clerestory: `_sails`); `split` also cuts triangles along those wall lines
+      (`_body_lines`, only where an overhang strip stands over another piece). `_step_walls` closes a taller block's
+      gable end over a lower roof (wall kind "step", sampled at the lower roofs' folds and ends). `RoofTrim._fold`
+      ignores a STEP (a fold shrinks with the probe, a step does not): it drew a ridge cap up a clerestory's wall.
+    - **Deck stairs on any side**: dragging a stair goes round corners (`HouseOutdoor.move_stair_near`), a short edge
+      narrows it down to 0.6 m (`w_want` is kept), inspector button `out_stair_next_side`.
+    - **Solar groups**: a solar override may carry `parts` [{poly (world m), count}], each laid in its own outline
+      first (`set_solar_array_override(idx, count, watts, parts)`). No UI draws them yet; `tools/fixes/
+      house_hillside_pass2.gd` writes them for the one real house (it keeps the player's plan, decks and pool).
+  - **Third pass (2026-12-18), four roof and shell rules for every house.**
+    - An upper storey's shell has foundation "none" (`HouseShell._storey_style`): no skirt and no piers. With
+      "piers" a box window that hangs out past the storey below grew posts under its corners.
+    - `RoofPieces.outline_of` grows the bare footprint `OUTLINE_SLACK_M` 3 cm less than the pieces' eaves: a piece
+      fitted to walls that moved a centimetre left a sliver of flat roof past its eave (a 19 cm lip along the eave,
+      and no gutter or fascia there: the edge read "none").
+    - A wall stands only as high as the roofs that stand on walls along it (`RoofPieces.wall_top_in`, used by
+      `_emit_pitched_walls`, which also splits walls at `body_lines`): a lower wing's wall rose in a fin up to the
+      rake of the taller block beside it.
+    - Soffits take each triangle's heights the way the roof does (`height_in`) and one is drawn under every
+      `under_layers` roof too. An upper storey's downspouts run down the storey below to the ground
+      (`spout_below`, `spout_drop_m`), and a gutter over a wall that overhangs that storey gets none.
+    - `tools/diag/house_slab_probe.gd` (RunScript, env `HSP_BOX`) lists what is drawn inside a box of a house.
+  - **Fourth pass (2026-12-18): spiral stairs, 3D opening handles, copy style, open to above.**
+    - **Spiral stairs** read `radius_m`, `start_deg` (where the bottom step stands round the post), `turn`,
+      `tread_deg`, and new `sweep_deg` (how far round it goes, 0 = by tread angle; 180 = half a turn) and
+      `landing_deg` (a landing at the top, level with the floor above: the last entry of `spiral.treads`, flagged
+      `landing`). They ignore `width_m` and `yaw_deg`, so the inspector shows a spiral its own rows (`ins_radius`,
+      `ins_start`, `ins_sweep`, `ins_landing`) and R / "Turn 90°" turn `start_deg`. The well is cut only over the
+      angles of the high treads: a full circle from 270°, a half disc at about 180°, else a sector.
+    - **Opening handles in 3D** (`HouseHandles`, mode "face": the drag value is Vector2(along the wall, up) from
+      `face_drag`, the ray against the wall's own vertical plane): `move` (the middle; a door only slides), the four
+      edges, and corners `c_lt` / `c_rt` / `c_lb` / `c_rb` (two edges at once, the opposite corner stays; a door has
+      no bottom ones). Clamped under the ceiling, so a window at the ceiling cannot grow taller.
+    - **Copy / paste style** (`HousePlanEdit.opening_style` / `paste_opening_style`; the opening card's Style
+      section, Ctrl+Shift+C / Ctrl+Shift+V): the look, and with "Paste the size too" the width, height and sill;
+      never the place; only onto the same type. "Paint it on what I click" gives the style to each window or door
+      clicked on the plan or in 3D until Esc. There is no multi-select.
+    - **Open to above** (tool `vault`, top storey only): a void record with `kind: "above"` (+ `depth`, `beams`).
+      `HousePlan.void_polys` skips it (the floor is not cut). `HouseVault.areas(doc)`; the room's flat ceiling is
+      cut round the area, the vault drawn over it, walls rise where the room beside them is under it
+      (`face_profile_areas`), and `emit_area_edges` closes its edge across open floor. A whole room: the room card's
+      Vaulted ceiling, as before.
+    - Gates: `house_stair` (86), `house_handles` (63), `house_interior` (193), `house_plan_edit` (177) selftests and
+      `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/house_detail_tools_check.gd -Label
+      house_detail_tools -Timeout 900` (also at 720).
+  - **Fifth pass (2026-12-18): vaults under a clerestory, stair steps and landing run, railings, roof solar button.**
+    - **A ceiling follows the roof INSIDE each piece.** `RoofPieces.inside_height_at` / `inside_height_in` (the
+      pieces whose BODY holds the point, never an overhang or eave); `HouseVault.roof_at` / `roof_in` use them and
+      `emit_ceiling` takes each triangle's heights by its centroid. With `height_at` (the maximum over eaves too) the
+      ceiling rose into a clerestory's eave and poked out through the roof, and stood above the under-layer roofs.
+      `_emit_steps` closes every step in the ceiling (a clerestory's band and cheeks, one block's wall line under
+      another) with a face drawn by the higher triangle.
+    - **An open ridge clerestory**: `HouseVault.mark_open(doc, pieces)` copies a `band: "high"` clerestory with
+      `open: true` when a vaulted room lies under its body (`RoofPieces.body_poly`). HouseShell and the interior both
+      build from it. Open = no under-layer roof inside its body (`under_layers`), its band wall built round real
+      holes (`_wall_strip` caps), no opaque pane quad (`_append_dormer_windows`), and inside the step face has the
+      same holes with glass (`context()["wins"]`).
+    - A chimney on a roof of pieces starts 4 cm under the lowest roof point in its plan (sampled inside too, for a
+      valley), not 15 cm under its corners: it showed under a vaulted ceiling. Plain roofs keep the old stack (pinned).
+    - **Stairs**: `steps` (0 = automatic; `STEPS_MIN` 3..`STEPS_MAX` 40) on every shape; a spiral's
+      `landing_run_m` + `landing_w_m` = a straight landing out from the top along `top_dir`, level with the floor above
+      (`spiral.run` {p0, dir, len, w, y, poly}; the stair's `top` moves to its far end; drawn, collided, on the plan).
+      Inspector rows `ins_steps`, `ins_landing_run`, `ins_landing_w`, `ins_rail`; "Each step" warns over 19 cm.
+    - **Railings** (`HouseRails`, pure): styles bars | balusters | glass | cable | none; `rail` on a stair record and
+      on an open-to-below void (`HousePlanEdit.set_void(..., {rail})`, row `ins_void_rail`). A stair's style also
+      dresses the guard round its well (`_rims` looks the edge up in `styled`).
+    - **Roof solar in the designer**: Look section block `roof_solar` (`roof_solar_add`, `roof_solar_edit`);
+      `TerrainLoader.solar_arrays_on_house(prop_id)`; modal `roof_solar_arrays()`, `add_roof_solar_to_graph()`.
+    - Gates: house_stair (98), house_interior (208), `house_detail_tools_check` (63 at 1080 and 720),
+      `house_hillside_check` with HMC_APPLY=0 on the world that holds the real house (8).
+  - **Sixth pass (2026-12-18): stairwells, garage floor, roof solar that moves with its house.**
+    - **The lower storey's flat roof is drawn only where it is in the open.** `HouseShell.stepped_bodies` sets
+      `flat_cover` = `HouseDoc.deck_polys` on every storey but the top; `BuildingBuilder._emit_flat_walls_roof` then
+      caps only those polygons. Under the floor above it showed through every stairwell and open-to-below area.
+    - **One opening, one guard.** `HouseDoc.voids` returns `merged_polys` (a stair well inside an open-to-below area
+      is one outline). `_rims` leaves the guard open across a spiral's straight landing (exit = [top, dir, w, p0]).
+    - **A spiral's handrail is ONE rail** (`HouseStairs._emit_spiral`): a helix round the outside with a post a step,
+      level round the landing, carried into the straight landing's near side. The landing's side rails stop where the
+      opening does (`sol["open_above"]`, set by the interior builder).
+    - **A detached garage's own floor height**: outdoor key `floor_m` (from the house's lower floor;
+      `HouseGarage.has_own_floor`). `HouseSite.pool_works` adds a level pad under it. Garage card rows `garage_floor`,
+      `garage_on_ground` (reads the ground before its door), `garage_floor_auto`.
+    - **Roof solar is anchored to its house.** A solar override gets `anchor` {prop, x, z, yaw} the first time its
+      array lies on a placed house's roof; from then on the mapped outline and its `parts` are carried by the house's
+      move since (`_solar_carry_for`, `_solar_carried`). Outlines stay saved in world metres as anchored.
+    - `tools/fixes/house_hillside_pass6.gd` (the one real house's garage); `house_hillside_check` with HMC_APPLY=6.
+  - **Fences and retaining walls (2026-12-18; `HouseBarriers`, `HouseBarrierBuilder`).** Things drawn as a PATH, kept
+    apart from `doc["outdoor"]` (every reader there expects an outline): `doc["barriers"]` = [{id `b<n>`, kind fence |
+    retwall, pts [[x, z]...], curved (centripetal Catmull-Rom through the points), ...}].
+    - Outside tool chips `out_sub_fence`, `out_sub_gate`, `out_sub_retwall`: click along the line, a double click or
+      Enter ends it, Backspace takes a point back, Esc drops the draft. Edit: drag a point or the line, drag a gate along
+      its fence, double-click the line for a new point and a point to remove it. Selection reuses `outside_sel` (a gate
+      is `outside_sel_stair`); `selection()` gives kind "barrier". A new one takes the look of the last of its kind.
+    - Fence: style picket | privacy | rail | wire | iron (each with its usual height and colour), `h_m`, `color`, `gates`
+      [{id `g<n>`, at_m, w_m}] (over 2.2 m = a double gate; the collision leaves a gate open), `g` = the ground's
+      height at each point, read through the canvas's `barrier_ground_fn` when drawn or moved ("Follow the ground").
+      `fence_parts` = posts (ends, corners, gate sides, at most `POST_STEP_M` apart), spans and gates.
+    - Retaining wall: `material` concrete | stone | wood, `high` left | right (the plan ticks that side), `low_m`
+      (the lower ground, plan frame), `h_m`, `cap_m`, `thick_m`, `fill_w`, `cut_w`, `backfill`. `wall_pads` gives
+      HouseSite two pads (`pool_works`; `barriers` is in `earthworks_for`'s cache key). The ground is a 1.5 m
+      grid and cannot step at a wall: the LOW pad runs on `STEP_BACK_M` behind the wall and the builder draws a
+      backfill strip over the slope there, level with the high ground. Drawn with `fit_ground(..., place = true)`: levels
+      from the ground at its middle (half cut, half filled), the high side from the land.
+    - Gates: `core/house/house_barriers_selftest.gd` (78) and `tools\harness.ps1 -World mtvernon -RunScript
+      res://tools/checks/house_barrier_tools_check.gd -Label house_barriers -Timeout 900` (48, also at 720).
+    - Not built: 3D picking or handles for them, NPC nav (people walk through a fence), a wall whose height changes
+      along its length, returns at a wall's ends (draw the path round the corner), fences on decks or upper storeys.
+  - Not built: a diving board or steps into a pool, a pool as a graph tank, a hillside house whose uphill side is not a
+    footprint side, panels on a clerestory's own roof chosen by hand, separate strings for parts of one array.
 - Not built: a storey switch in the scoped As built, angled-wall
   cavities, furniture-aware runs, an in-wall `ducting` cavity width check.
 

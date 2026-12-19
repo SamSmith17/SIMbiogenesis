@@ -329,9 +329,18 @@ static func set_piece(pieces: Array, id: String, patch: Dictionary) -> Array:
 		if same:
 			pt[0] = pt[1]
 	pc["pitch"] = pt
-	for k: String in ["eave_m", "storey", "kind"]:
+	for k: String in ["eave_m", "storey", "kind", "follow", "lift_m", "band"]:
 		if patch.has(k):
 			pc[k] = patch[k]
+	# a one-sloped piece: how far it runs up from its low edge, and (when it
+	# does not follow the roof behind it) how high that edge stands
+	if patch.has("run_m"):
+		pc["w"] = [float(patch["run_m"]), 0.0]
+	if patch.has("base_y"):
+		if patch["base_y"] == null:
+			pc.erase("base_y")
+		else:
+			pc["base_y"] = float(patch["base_y"])
 	if patch.has("material"):
 		var mat := str(patch["material"])
 		if mat == "":
@@ -391,6 +400,124 @@ static func add_piece(pieces: Array, rect: Rect2, opts: Dictionary = {}) -> Arra
 	return RoofPieces.normalize(out)
 
 
+## A one-sloped piece over `rect` (plan metres). kind "shed": a lean-to roof
+## whose HIGH edge is the side of the rectangle the rest of the roof stands
+## behind; it follows that roof's slope (a bay window under the main roof).
+## With no roof beside it, it stands alone at `pitch`, its low edge at `base_y`.
+## kind "clerestory": a strip of roof raised `lift_m` over the slope under the
+## rectangle, with a band of windows under its low edge.
+## opts: eaves (the eave map) or wall_top, pitch, lift_m, base_y.
+## Returns {pieces, id, ok, error}.
+static func add_lean(pieces: Array, rect: Rect2, kind: String, opts: Dictionary = {}) -> Dictionary:
+	var out := _copy(pieces)
+	var res := {"pieces": out, "id": "", "ok": false, "error": ""}
+	if out.size() >= RoofPieces.MAX_PIECES:
+		res["error"] = "That is as many roof pieces as a house takes"
+		return res
+	if rect.size.x < 0.4 or rect.size.y < 0.4:
+		res["error"] = "Drag a bigger rectangle"
+		return res
+	var eaves: Dictionary = opts.get("eaves", {-1: float(opts.get("wall_top", 3.0))})
+	var m := RoofPieces.model(out, eaves, 0.0)
+	var c := rect.get_center()
+	var hx := rect.size.x * 0.5
+	var hz := rect.size.y * 0.5
+	# the four sides: [outward direction, half extent across, half extent along]
+	var sides: Array = [[Vector2(1, 0), hx, hz], [Vector2(-1, 0), hx, hz],
+		[Vector2(0, 1), hz, hx], [Vector2(0, -1), hz, hx]]
+	var low := -1
+	var follow := false
+	var over_ridge := false
+	if kind == "clerestory":
+		# the low edge is the side the roof under it is lowest at
+		var lo_h := INF
+		for k in 4:
+			var q: Vector2 = c + (sides[k][0] as Vector2) * float(sides[k][1])
+			var h := RoofPieces.host_height_at(m, q)
+			if h > -INF and h < lo_h:
+				lo_h = h
+				low = k
+		if low < 0 or RoofPieces.host_height_at(m, c) == -INF:
+			res["error"] = "A clerestory sits on a roof slope: drag it on the roof"
+			return res
+		# dragged across a ridge: the slope whose side is nearer the ridge (the higher
+		# of the two) is the one carried on over it
+		var hc := RoofPieces.host_height_at(m, c)
+		for k2 in [0, 2]:
+			var ha := RoofPieces.host_height_at(m, c + (sides[k2][0] as Vector2) * float(sides[k2][1]))
+			var hb := RoofPieces.host_height_at(m, c + (sides[k2 + 1][0] as Vector2) * float(sides[k2 + 1][1]))
+			# the ridge is inside the rectangle when the roof is higher somewhere between
+			var top_h := hc
+			for f: float in [-0.8, -0.6, -0.4, -0.2, 0.2, 0.4, 0.6, 0.8]:
+				top_h = maxf(top_h, RoofPieces.host_height_at(m, c + (sides[k2][0] as Vector2) * float(sides[k2][1]) * f))
+			if ha > -INF and hb > -INF and top_h > maxf(ha, hb) + 0.04:
+				low = k2 if ha >= hb else k2 + 1
+				over_ridge = true
+		follow = true
+	else:
+		# the high edge is the side with the highest roof just beyond it
+		var hi_h := -INF
+		var high := -1
+		for k in 4:
+			var q2: Vector2 = c + (sides[k][0] as Vector2) * (float(sides[k][1]) + 0.2)
+			var h2 := RoofPieces.host_height_at(m, q2)
+			if h2 > hi_h:
+				hi_h = h2
+				high = k
+		if high >= 0:
+			low = high ^ 1
+			follow = true
+		else:
+			low = 2 if rect.size.x >= rect.size.y else 0
+	var outv: Vector2 = sides[low][0]
+	var along := Vector2(-outv.y, outv.x)
+	var mid: Vector2 = c + outv * float(sides[low][1])
+	var p0: Vector2 = mid - along * float(sides[low][2])
+	var p1: Vector2 = mid + along * float(sides[low][2])
+	var dir := (p1 - p0).normalized()
+	if Vector2(-dir.y, dir.x).dot(-outv) < 0.0:
+		var sw := p0
+		p0 = p1
+		p1 = sw
+	var pitch := float(opts.get("pitch", out[0]["pitch"][0] if not out.is_empty() else NEW_PITCH))
+	var pc := RoofPieces.defaults()
+	pc["id"] = fresh_id(out)
+	pc["a"] = [p0.x, p0.y]
+	pc["b"] = [p1.x, p1.y]
+	pc["w"] = [float(sides[low][1]) * 2.0, 0.0]
+	pc["pitch"] = [pitch, pitch]
+	pc["kind"] = kind
+	pc["follow"] = follow
+	pc["auto"] = false
+	if kind == "clerestory":
+		pc["lift_m"] = float(opts.get("lift_m", RoofPieces.LIFT_DEFAULT_M))
+		pc["eave_m"] = minf(float(pc["eave_m"]), 0.25)
+		# a rectangle dragged from a slope over its ridge: that slope is carried on up
+		# past the ridge, and the windows are under its high edge, looking the other way
+		var band := str(opts.get("band", "high" if over_ridge else ""))
+		if band == "":
+			var run := float(sides[low][1]) * 2.0
+			var h_lo := RoofPieces.host_height_at(m, mid - outv * 0.05)
+			var h_in := RoofPieces.host_height_at(m, mid - outv * 0.35)
+			var h_hi := RoofPieces.host_height_at(m, mid - outv * (run - 0.05))
+			if h_lo > -INF and h_in > -INF and h_hi > -INF:
+				var sl := (h_in - h_lo) / 0.3
+				if sl > 0.02 and (h_lo + sl * (run - 0.1)) - h_hi > 0.35:
+					band = "high"
+		if band == "high":
+			pc["band"] = "high"
+			pc["lift_m"] = float(opts.get("lift_m", 0.0))
+			pc["eave_m"] = 0.4
+	elif not follow:
+		var top := float(eaves.get(-1, 3.0))
+		pc["base_y"] = float(opts.get("base_y", top - tan(deg_to_rad(pitch)) * float(sides[low][1]) * 2.0))
+	out.append(pc)
+	res["pieces"] = RoofPieces.normalize(out)
+	res["id"] = str(pc["id"])
+	res["ok"] = true
+	return res
+
+
 ## Removes a piece. A roof left with only dormers has none: [] (one ridge).
 static func remove(pieces: Array, id: String) -> Array:
 	var out := _copy(pieces)
@@ -400,7 +527,8 @@ static func remove(pieces: Array, id: String) -> Array:
 	out.remove_at(i)
 	var any_main := false
 	for pc: Dictionary in out:
-		if str(pc.get("kind", "main")) != "dormer":
+		var kd := str(pc.get("kind", "main"))
+		if kd != "dormer" and not RoofPieces.LEAN_KINDS.has(kd):
 			any_main = true
 	return out if any_main else []
 

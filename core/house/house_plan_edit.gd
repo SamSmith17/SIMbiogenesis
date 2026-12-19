@@ -504,6 +504,38 @@ const OPENING_LOOK_KEYS := ["grid", "bay_m", "garage_style", "garage_look"]
 const FIREPLACE_KEYS := ["sides", "surround", "breast_m", "hearth_m", "mantel", "lit"]
 
 
+## What a copied style holds: the look (`look`: style and the optional look keys, ""
+## where the opening has none) and the size (`size`: w, h, sill), with the `type` it
+## came from. Never where it is.
+static func opening_style(plan: Dictionary, oid: String) -> Dictionary:
+	if not (plan.get("openings", {}) as Dictionary).has(oid):
+		return {}
+	var o: Dictionary = plan["openings"][oid]
+	var look := {"style": str(o.get("style", ""))}
+	for k: String in OPENING_LOOK_KEYS:
+		look[k] = o.get(k, "")
+	return {"type": str(o["type"]), "look": look,
+		"size": {"w": float(o["w"]), "h": float(o["h"]), "sill": float(o["sill"])}}
+
+
+## Gives opening `oid` a copied style: its look, and with `with_size` its size too (it
+## keeps its place, so a wider one must still fit). Only onto the same type. False
+## when nothing was changed.
+static func paste_opening_style(plan: Dictionary, oid: String, st: Dictionary, with_size: bool = false) -> bool:
+	if st.is_empty() or not (plan.get("openings", {}) as Dictionary).has(oid):
+		return false
+	var o: Dictionary = plan["openings"][oid]
+	if str(o["type"]) != str(st.get("type", "")):
+		return false
+	var before := o.duplicate(true)
+	var patch: Dictionary = (st.get("look", {}) as Dictionary).duplicate(true)
+	if with_size:
+		patch.merge(st.get("size", {}) as Dictionary, true)
+	if not set_opening(plan, oid, patch):
+		return false
+	return (plan["openings"][oid] as Dictionary) != before
+
+
 static func set_opening(plan: Dictionary, oid: String, patch: Dictionary) -> bool:
 	if not (plan["openings"] as Dictionary).has(oid):
 		return false
@@ -783,13 +815,27 @@ static func move_zone_corner(plan: Dictionary, zid: String, corner: int, p: Vect
 # --- voids and stairs (doc level) -----------------------------------------------
 
 ## A rectangular void (open to below) on storey si. Returns its id or "".
-static func add_void_rect(doc: Dictionary, si: int, a: Vector2, b: Vector2) -> String:
+static func add_void_rect(doc: Dictionary, si: int, a: Vector2, b: Vector2, kind: String = "") -> String:
 	var plan := HouseDoc.storey(doc, si)
 	var lo := Vector2(minf(a.x, b.x), minf(a.y, b.y))
 	var hi := Vector2(maxf(a.x, b.x), maxf(a.y, b.y))
 	if plan.is_empty() or hi.x - lo.x < MIN_ROOM_SIDE_M or hi.y - lo.y < MIN_ROOM_SIDE_M:
 		return ""
-	return HousePlan.add_void(plan, PackedVector2Array([lo, Vector2(hi.x, lo.y), hi, Vector2(lo.x, hi.y)]))
+	return HousePlan.add_void(plan, PackedVector2Array([lo, Vector2(hi.x, lo.y), hi, Vector2(lo.x, hi.y)]), kind)
+
+
+## Sets an open-to-above area's own keys (depth under the roof, exposed beams).
+static func set_void(plan: Dictionary, vid: String, patch: Dictionary) -> bool:
+	var v := HousePlan.void_rec(plan, vid)
+	if v.is_empty():
+		return false
+	if patch.has("depth"):
+		v["depth"] = clampf(float(patch["depth"]), HouseVault.DEPTH_MIN, HouseVault.DEPTH_MAX)
+	if patch.has("beams"):
+		v["beams"] = bool(patch["beams"])
+	if patch.has("rail"):
+		v["rail"] = HouseRails.style_of(patch["rail"])
+	return true
 
 
 ## A void as a polygon from clicked corners (3 or more). Returns its id or "".

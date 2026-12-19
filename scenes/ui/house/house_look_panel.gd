@@ -40,6 +40,7 @@ var _syncing := false
 var _dragging := false
 var _last_ms := -100000
 var _basement: Dictionary = {}
+var _hillside: Dictionary = {}
 var _facade_files := PackedStringArray()
 var _loader: Node = null
 var _world_pack := BuildingStylePacks.DEFAULT_ID
@@ -171,6 +172,49 @@ func build(box: VBoxContainer) -> void:
 		_set_basement("entry", str(v), true), "Steps down in a narrow areaway, or the ground dug away for a walkout door")
 	_option("basement_edge", "Door in", [[0, "Front"], [1, "Right"], [2, "Back"], [3, "Left"]], func(v: Variant) -> void:
 		_set_basement("edge", int(v), true), "The wall the basement door is in")
+	var sides: Array = []
+	for sd: String in ["", "-z", "+z", "-x", "+x"]:
+		sides.append([sd, str(HouseSite.SIDE_WORDS[sd])])
+	_option("hillside_side", "On a slope", sides, func(v: Variant) -> void:
+		_set_hillside("uphill", str(v), true),
+		"A house cut into a hillside: the lower storey opens at ground level on the downhill side, the storey over it on the uphill side. The ground is dug and filled to suit.")
+	_slider("hillside_sink", "Sunk into the slope", -1.0, 8.0, 0.0, 0.05, "m", "", func(v: float) -> void:
+		_set_hillside("sink_m", v))
+	var fit_btn := Button.new()
+	fit_btn.name = "hillside_fit_btn"
+	fit_btn.text = "Fit to the ground"
+	fit_btn.tooltip_text = "Read the slope under the placed house: which side is uphill, and how far to sink it so the lower floor meets the ground"
+	UITheme.style_button(fit_btn)
+	fit_btn.pressed.connect(func() -> void: action.emit("hillside_fit"))
+	_add_extra("hillside_fit", fit_btn)
+
+	# the mapped solar array on this house's roof: its numbers, and onto the power graph
+	var sol := VBoxContainer.new()
+	sol.name = "roof_solar"
+	sol.add_child(SectionHeader.make("Roof solar"))
+	_solar_note = Label.new()
+	_solar_note.name = "roof_solar_note"
+	_solar_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_solar_note.add_theme_font_size_override("font_size", UITheme.FONT_XS)
+	_solar_note.add_theme_color_override("font_color", UITheme.C_TEXT_S)
+	sol.add_child(_solar_note)
+	var srow := HFlowContainer.new()
+	_solar_add = Button.new()
+	_solar_add.name = "roof_solar_add"
+	_solar_add.text = "Add to the system graph"
+	_solar_add.tooltip_text = "Wire this roof's solar array into the power system, at the roof's own tilt and bearing"
+	UITheme.style_button(_solar_add)
+	_solar_add.pressed.connect(func() -> void: action.emit("roof_solar_add"))
+	srow.add_child(_solar_add)
+	_solar_edit = Button.new()
+	_solar_edit.name = "roof_solar_edit"
+	_solar_edit.text = "Panels and watts…"
+	_solar_edit.tooltip_text = "Say how many panels the array really has and what each is rated at"
+	UITheme.style_button(_solar_edit)
+	_solar_edit.pressed.connect(func() -> void: action.emit("roof_solar_edit"))
+	srow.add_child(_solar_edit)
+	sol.add_child(srow)
+	_add_extra("roof_solar", sol)
 
 	box.add_child(SectionHeader.make("Massing"))
 	_slider("height", "Height", 2.0, 30.0, 8.0, 0.1, "m", "height_m")
@@ -283,6 +327,40 @@ func _add_extra(id: String, c: Control) -> void:
 	_box.add_child(c)
 
 
+var _solar_note: Label = null
+var _solar_add: Button = null
+var _solar_edit: Button = null
+
+
+## What the Roof solar block says. arrays: [{panel_count, watts, added, tilt, azimuth}]
+## (TerrainLoader.get_solar_array_info), empty = none mapped on this roof.
+func set_roof_solar(arrays: Array, placed: bool) -> void:
+	if _solar_note == null:
+		return
+	if arrays.is_empty():
+		_solar_note.text = ("No solar array is mapped on this roof." if placed
+			else "Place the house in the world to see the solar array mapped on its roof.")
+		_solar_add.disabled = true
+		_solar_edit.disabled = true
+		_solar_add.text = "Add to the system graph"
+		return
+	var n := 0
+	var kw := 0.0
+	var all_added := true
+	for a: Dictionary in arrays:
+		n += int(a.get("panel_count", 0))
+		kw += float(a.get("capacity_kw", 0.0))
+		if not bool(a.get("added", false)):
+			all_added = false
+	var a0: Dictionary = arrays[0]
+	_solar_note.text = "%s, %.2f kW, lying on the roof at %d° facing %d°.%s" % [
+		UiText.count(n, "panel"), kw, roundi(float(a0.get("tilt", 0.0))), roundi(float(a0.get("azimuth", 180.0))),
+		" It is on the system graph." if all_added else ""]
+	_solar_add.disabled = all_added
+	_solar_add.text = "On the system graph" if all_added else "Add to the system graph"
+	_solar_edit.disabled = false
+
+
 var _chim_at: Array = []            ## the chimney's own place [x, z], empty = the hashed one
 
 
@@ -382,6 +460,17 @@ func _set_basement(key: String, v: Variant, discrete: bool = false) -> void:
 	else:
 		_begin_quiet()
 	look_changed.emit(BasementBuilder.KEY, bs.duplicate())
+
+
+func _set_hillside(key: String, v: Variant, discrete: bool = false) -> void:
+	var hs: Dictionary = _hillside.duplicate() if not _hillside.is_empty() else HouseSite.defaults()
+	hs[key] = v
+	_hillside = hs
+	if discrete:
+		_begin_now()
+	else:
+		_begin_quiet()
+	look_changed.emit(HouseSite.KEY, hs.duplicate())
 
 
 # --- people and swap --------------------------------------------------------------
@@ -510,6 +599,10 @@ func sync_from(spec: Dictionary, record: Dictionary) -> void:
 	_put("basement_depth", float(bs["depth_m"]))
 	_put("basement_entry", str(bs["entry"]))
 	_put("basement_edge", clampi(int(bs["edge"]), 0, 3))
+	var hs := HouseSite.resolve(spec.get(HouseSite.KEY, {}))
+	_hillside = (spec[HouseSite.KEY] as Dictionary).duplicate() if spec.get(HouseSite.KEY, null) is Dictionary else {}
+	_put("hillside_side", str(hs["uphill"]))
+	_put("hillside_sink", float(hs["sink_m"]))
 	_put("height", float(params["height_m"]))
 	_put("raise", float(params["base_offset_m"]))
 	_put("width", float(spec.get("width_m", 8.0)))

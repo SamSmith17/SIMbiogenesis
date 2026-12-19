@@ -36,6 +36,13 @@ const SPIRAL_R := 0.9
 const SPIRAL_POST_R := 0.06
 const SPIRAL_TREAD_DEG := 24.0
 const SPIRAL_SEGS := 24
+const SWEEP_MAX_DEG := 720.0   ## a spiral's whole turn, bottom step to stepping off; 0 = by tread angle
+const LANDING_MAX_DEG := 120.0 ## the top landing's angle; 0 = none
+const SPIRAL_TREAD_MIN_DEG := 6.0
+const SPIRAL_TREAD_MAX_DEG := 60.0
+const STEPS_MIN := 3
+const STEPS_MAX := 40
+const LANDING_RUN_MAX_M := 8.0
 
 
 ## The record with every field filled and clamped.
@@ -55,6 +62,15 @@ static func resolve(stair: Dictionary) -> Dictionary:
 	s["tread_deg"] = clampf(float(s.get("tread_deg", SPIRAL_TREAD_DEG)), 10.0, 45.0)
 	s["start_deg"] = float(s.get("start_deg", 0.0))
 	s["post_r"] = clampf(float(s.get("post_r", SPIRAL_POST_R)), 0.02, 0.3)
+	s["sweep_deg"] = clampf(float(s.get("sweep_deg", 0.0)), 0.0, SWEEP_MAX_DEG)
+	s["landing_deg"] = clampf(float(s.get("landing_deg", 0.0)), 0.0, LANDING_MAX_DEG)
+	# steps: how many risers the stair has (0 = the fewest that keep each under MAX_RISER_M)
+	s["steps"] = clampi(int(s.get("steps", 0)), 0, STEPS_MAX)
+	# a spiral's straight top landing: out from the last step (or the landing wedge) to
+	# reach a floor edge; landing_w_m 0 = as wide as the wedge it leaves
+	s["landing_run_m"] = clampf(float(s.get("landing_run_m", 0.0)), 0.0, LANDING_RUN_MAX_M)
+	s["landing_w_m"] = clampf(float(s.get("landing_w_m", 0.0)), 0.0, 2.0)
+	s["rail"] = HouseRails.style_of(s.get("rail", "bars"))
 	return s
 
 
@@ -106,6 +122,8 @@ static func _rect(p: Vector2, d: Vector2, ln: float, w: float) -> PackedVector2A
 static func solve(stair: Dictionary, level_h: float = 2.7, joist_m: float = 0.25) -> Dictionary:
 	var s := resolve(stair)
 	var n := riser_count(level_h)
+	if int(s["steps"]) > 0:
+		n = clampi(int(s["steps"]), STEPS_MIN, STEPS_MAX)
 	var riser := level_h / float(n)
 	var out: Dictionary
 	if str(s["shape"]) == "spiral":
@@ -116,6 +134,7 @@ static func solve(stair: Dictionary, level_h: float = 2.7, joist_m: float = 0.25
 	out["rise"] = level_h
 	out["n"] = n
 	out["riser"] = riser
+	out["rail"] = str(s["rail"])
 	out["tread"] = float(s["tread_m"])
 	out["width"] = float(s["width_m"]) if str(s["shape"]) != "spiral" else float(s["radius_m"])
 	out["exit"] = (out["top"] as Vector2) + (out["top_dir"] as Vector2) * EXIT_M
@@ -194,6 +213,12 @@ static func _solve_spiral(s: Dictionary, n: int, riser: float) -> Dictionary:
 	var r := float(s["radius_m"])
 	var pr := float(s["post_r"])
 	var td := float(s["tread_deg"])
+	var land := float(s["landing_deg"])
+	var sweep := float(s["sweep_deg"])
+	if sweep > 0.0:
+		# the whole turn is given: the treads share what the landing leaves
+		land = minf(land, sweep * 0.5)
+		td = clampf((sweep - land) / float(maxi(n - 1, 1)), SPIRAL_TREAD_MIN_DEG, SPIRAL_TREAD_MAX_DEG)
 	var sgn := -1.0 if str(s["turn"]) == "left" else 1.0
 	var a0 := float(s["start_deg"])
 	var treads: Array = []
@@ -217,13 +242,42 @@ static func _solve_spiral(s: Dictionary, n: int, riser: float) -> Dictionary:
 		var q := c + Vector2.from_angle(deg_to_rad(a0 + sgn * (float(k) - 0.5) * td)) * walk_r
 		walk.append(Vector3(q.x, riser * float(k), q.y))
 	var a_top := a0 + sgn * float(n - 1) * td
-	var top_dir := Vector2.from_angle(deg_to_rad(a_top))
+	var a_off := a_top
+	if land > 0.5:
+		# a landing at the floor above's own height: a wedge past the last tread, stepped off
+		# at its middle
+		var a_end := a_top + sgn * land
+		var lw := PackedVector2Array()
+		var segs := maxi(ceili(land / 12.0), 2)
+		for k in range(segs + 1):
+			lw.append(c + Vector2.from_angle(deg_to_rad(lerpf(a_top, a_end, float(k) / float(segs)))) * r)
+		for k in range(segs, -1, -1):
+			lw.append(c + Vector2.from_angle(deg_to_rad(lerpf(a_top, a_end, float(k) / float(segs)))) * pr)
+		treads.append({"a0": a_top, "a1": a_end, "y": riser * float(n), "poly": _ccw(lw), "landing": true})
+		a_off = a_top + sgn * land * 0.5
+		var ql := c + Vector2.from_angle(deg_to_rad(a_off)) * walk_r
+		walk.append(Vector3(ql.x, riser * float(n), ql.y))
+	var top_dir := Vector2.from_angle(deg_to_rad(a_off))
 	var bottom_dir := Vector2.from_angle(deg_to_rad(a0))
+	var top := c + top_dir * r
+	var run := float(s["landing_run_m"])
+	var run_d := {}
+	if run > 0.05:
+		# a straight landing out from the top, level with the floor above
+		var rw := float(s["landing_w_m"])
+		if rw < 0.3:
+			rw = clampf(2.0 * r * sin(deg_to_rad(maxf(land, td)) * 0.5), 0.75, 1.1)
+		var p0 := c + top_dir * (r - 0.03)
+		run_d = {"p0": p0, "dir": top_dir, "len": run + 0.03, "w": rw, "y": riser * float(n),
+			"poly": _rect(p0, top_dir, run + 0.03, rw)}
+		top = p0 + top_dir * (run + 0.03)
+		walk.append(Vector3(top.x, riser * float(n), top.y))
 	return {"flights": [], "landings": [], "footprint": [footprint_poly], "walk": walk,
 		"bottom": c + bottom_dir * r, "bottom_dir": -bottom_dir,
-		"top": c + top_dir * r, "top_dir": top_dir,
+		"top": top, "top_dir": top_dir,
 		"spiral": {"centre": c, "radius": r, "post_r": pr, "turn_sgn": sgn, "start_deg": a0,
-			"tread_deg": td, "treads": treads}}
+			"tread_deg": td, "treads": treads, "landing_deg": land, "run": run_d,
+			"sweep_deg": float(n - 1) * td + land}}
 
 
 ## The opening in the floor above: every part of the stair whose steps stand
@@ -233,17 +287,47 @@ static func _well(sol: Dictionary, thr: float) -> Array:
 	var pieces: Array = []
 	if str(sol["shape"]) == "spiral":
 		var sp: Dictionary = sol["spiral"]
+		# the floor above opens only over the part of the turn whose steps stand too high to
+		# walk under (and the landing); a stair that turns nearly all the way round gets the
+		# whole circle
 		var any_high := false
+		var lo_a := 0.0
+		var hi_a := 0.0
+		var sg := float(sp["turn_sgn"])
 		for t: Dictionary in sp["treads"]:
 			if float(t["y"]) > thr + 1e-9:
+				var ta := float(t["a0"]) * sg
+				var tb := float(t["a1"]) * sg
+				if not any_high:
+					lo_a = ta
+					hi_a = tb
 				any_high = true
-		if any_high:
-			var circle := PackedVector2Array()
-			var rr := float(sp["radius"]) + WELL_CLEAR_M
+				lo_a = minf(lo_a, minf(ta, tb))
+				hi_a = maxf(hi_a, maxf(ta, tb))
+		if not any_high:
+			return []
+		var rr := float(sp["radius"]) + WELL_CLEAR_M
+		var cc: Vector2 = sp["centre"]
+		var pad := rad_to_deg(WELL_CLEAR_M / maxf(float(sp["radius"]), 0.1))
+		lo_a -= pad
+		hi_a += pad
+		var out_poly := PackedVector2Array()
+		if hi_a - lo_a >= 270.0:
 			for i in SPIRAL_SEGS:
-				circle.append((sp["centre"] as Vector2) + Vector2.from_angle(TAU * float(i) / float(SPIRAL_SEGS)) * rr)
-			return [circle]
-		return []
+				out_poly.append(cc + Vector2.from_angle(TAU * float(i) / float(SPIRAL_SEGS)) * rr)
+			return [out_poly]
+		var mid_dir := Vector2.from_angle(deg_to_rad((lo_a + hi_a) * 0.5 * sg))
+		var back := float(sp["post_r"]) + WELL_CLEAR_M
+		if absf(hi_a - lo_a - 180.0) < 25.0:
+			# about half a turn: the opening's straight side passes behind the post
+			out_poly.append(cc + Vector2.from_angle(deg_to_rad(hi_a * sg)) * rr - mid_dir * back)
+			out_poly.append(cc + Vector2.from_angle(deg_to_rad(lo_a * sg)) * rr - mid_dir * back)
+		else:
+			out_poly.append(cc - mid_dir * back)
+		var segs := maxi(ceili((hi_a - lo_a) / 15.0), 2)
+		for k in range(segs + 1):
+			out_poly.append(cc + Vector2.from_angle(deg_to_rad(lerpf(lo_a, hi_a, float(k) / float(segs)) * sg)) * rr)
+		return [_ccw(out_poly)]
 	var tread := float(sol["tread"])
 	var riser := float(sol["riser"])
 	var w := float(sol["width"])

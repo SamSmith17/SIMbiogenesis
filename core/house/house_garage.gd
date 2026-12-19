@@ -211,10 +211,19 @@ static func defaults(width: float, extra: Dictionary = {}) -> Dictionary:
 
 ## floor height of the garage over the house floor (y = 0): attached ones step down
 ## from the house, detached ones sit on a slab just over the ground.
+## A detached garage may have a floor height of its own (`floor_m`, against the house
+## floor): on a slope it stands on its own ground, not at the house's.
 static func floor_y(o: Dictionary, fs: float) -> float:
+	if has_own_floor(o):
+		return clampf(float(o["floor_m"]), -12.0, 12.0)
 	if bool(o.get("attached", false)):
 		return -minf(float(o.get("step_m", STEP_M)), fs)
 	return -fs + DETACHED_RISE
+
+
+static func has_own_floor(o: Dictionary) -> bool:
+	return not bool(o.get("attached", false)) and o.has("floor_m") \
+		and (o["floor_m"] is float or o["floor_m"] is int) and is_finite(float(o["floor_m"]))
 
 
 static func wall_top(o: Dictionary, fs: float) -> float:

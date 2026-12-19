@@ -95,7 +95,7 @@ static func _storey_style(spec: Dictionary, look: Dictionary, si: int, count: in
 	# body stands exactly as high as its level; its roof_pieces fix the rest.
 	var mine: Array = []
 	if spec.get("roof_pieces") is Array:
-		mine = RoofPieces.for_storey(spec["roof_pieces"], si, count)
+		mine = HouseVault.mark_open(spec.get("plan", {}), RoofPieces.for_storey(spec["roof_pieces"], si, count))
 	if not mine.is_empty():
 		style["roof_pieces"] = mine
 		style.erase("wall_top_m")
@@ -111,7 +111,7 @@ static func _storey_style(spec: Dictionary, look: Dictionary, si: int, count: in
 	style["window_grammar"] = 0
 	style["height_m"] = height_m
 	style["elements"] = elements
-	style["foundation"] = str(spec.get("foundation", "slab")) if si == 0 else "piers"
+	style["foundation"] = str(spec.get("foundation", "slab")) if si == 0 else "none"
 	if si > 0:
 		style.erase("skirt_m")
 	if not top:
@@ -147,7 +147,7 @@ static func stepped_bodies(spec: Dictionary, doc: Dictionary) -> Array:
 		var h := HouseDoc.level_h(doc, si)
 		var mine: Array = []
 		if spec.get("roof_pieces") is Array:
-			mine = RoofPieces.for_storey(spec["roof_pieces"], si, count)
+			mine = HouseVault.mark_open(spec.get("plan", {}), RoofPieces.for_storey(spec["roof_pieces"], si, count))
 		if not mine.is_empty():
 			h = HouseDoc.level_h(doc, si) + HouseDoc.PLATE_M + RoofPieces.max_rise(mine)
 		elif top:
@@ -161,6 +161,14 @@ static func stepped_bodies(spec: Dictionary, doc: Dictionary) -> Array:
 		if top:
 			style["roof_shape"] = shape
 			style["roof_pitch_deg"] = pitch
+		if not top:
+			# its flat top only where no storey stands over it (the lower storey's roof
+			# showed through every stairwell and open-to-below area)
+			style["flat_cover"] = HouseDoc.deck_polys(doc, si)
+		if si > 0:
+			# downspouts carry on down the storey below, to the ground
+			style["spout_below"] = loop_of(doc, si - 1)
+			style["spout_drop_m"] = HouseDoc.storey_y(doc, si)
 		var mi := BuildingBuilder.build_single_building(rec, style, elev, 2, 400.0, 0.0)
 		if mi == null:
 			continue
