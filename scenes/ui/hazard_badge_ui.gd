@@ -138,6 +138,11 @@ func _on_hazard_began(id: String, severity: float) -> void:
 		return
 	if severity < HazardCatalog.notify_threshold(id):
 		return
+	# A hazard somebody asked to see (a preview, a record replayed in the Site
+	# Report) is no news.
+	var xw := get_node_or_null("/root/ExtremeWeather")
+	if xw != null and xw.has_method("forced_info") and str((xw.call("forced_info") as Dictionary).get("id", "")) == id:
+		return
 	var main := get_tree().get_first_node_in_group("main_scene")
 	if main != null and main.has_method("show_toast"):
 		main.call("show_toast", "%s %s has begun (%s)" % [

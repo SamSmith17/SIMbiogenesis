@@ -15222,6 +15222,51 @@ in its land and weather. Opened by the timeline's Site Report button
   sheltering by trees and buildings, a biomass estimate from the trees that
   actually stand there.
 
+## Climate records: the daily record, the Site Report's records, the Record Book (2026-12-19)
+
+- **The bug:** the Climate Record Book asked Open-Meteo for 86 years of days in ONE request with a 60 s
+  timeout. It timed out, the retry got HTTP 429, then waited 300 s: the stats never loaded.
+- **`ClimateArchive`** (autoload, `core/weather/climate_archive_service.gd`, no class_name): the site's daily
+  record since 1940, fetched a DECADE a request, newest first, 20 s apart (70 s after a 429, retries 15 s
+  doubling to 300), cached per decade in `user://weather_cache/climate_daily/cd_v1_<lat>_<lon>_<y0>.json` (the
+  open decade refetched after 3 days). First visit ~4 min, records usable after the first decade (~10 s).
+  `request(lat, lon)`, `daily_for`, `progress()` ({done, total, complete, words}), `superlatives(lat, lon, year)`,
+  `request_day(date)` / `day_hourly(date)` (one day hour by hour for a replay), `injected` for checks. Signals
+  `chunk_ready`, `archive_ready`, `archive_failed`, `day_ready`. Network kind `climate_records`
+  (`SimkitMode.blocks`). `WeatherService.request_records` reads it (`_adopt_archive_records`); the old single
+  request stays only as the fallback when the autoload is missing.
+- **`ClimateDaily`** (pure): packed arrays tmax, tmin, precip, snow (cm), wind, gust (m/s), wdir by day index
+  from 1940-01-01; `chunks(today)`, `merge_json`, `day(idx)`, `rev`. NAN = no reading.
+- **`ClimateStats`** (pure): `superlatives(cd, year)` -> {ever, year_list, annual}: hottest day, coldest night,
+  wettest day, most snow, strongest gust, longest dry spell / hot spell (days at 30 °C) / freeze, warmest /
+  coolest / wettest / driest / snowiest YEAR; this year's entries carry a `rank` among the years. `annual`,
+  `trend` (least squares, per decade), `mean_over`, `normals` (1991 to 2020; month records use the whole
+  record), `doy_records` (the Record Book's table), `words_for(kind, v, metric)`, `replay_for(entry, metric)`.
+  Open-Meteo counts 7 cm of snow per 10 mm of water: water mm = cm / 0.7.
+- **Site Report, section `records`** (right under the hero): cards `record_<id>` in `records_year` /
+  `records_ever`. A click = `play_record(id)` ("" stops; `play_record_when_ready` waits for the data):
+  `site_report_view.play_event(entry)` holds an exclusive clock claim `site_report_event` on that month and
+  day of the CURRENT sim year, suspends the ambient flow and the people tick, forces the cloud deck, the
+  vegetation wind and a hazard preview (blizzard, thunderstorm, damaging_winds, cold_snap, heatwave), sweeps
+  the day's hours with the day's real hourly readings in a strip, and puts everything back on "Back to today"
+  (`event_stop`), close or tree exit. `event_state()` for checks. Whole-year records are not clickable. The
+  look is an estimate from the day's totals, not a rerun of that day's weather maps.
+- A hazard somebody asked to see is not announced: `hazard_badge_ui` skips the toast when
+  `ExtremeWeather.forced_info().id` is that hazard.
+- **Climate Record Book** (`scenes/ui/record_book_panel.gd`): one scrolling page: record tiles (a click opens
+  the Site Report playing that day), a summary in words, warming stripes with the yearly mean and trend, rain
+  and snow by year, hot days and frosty nights, a typical year, then the old record-breaking-days chart with
+  its scenario and weather-generation controls. Charts are drawn by `scenes/ui/climate_charts.gd`
+  (preloaded). `climate_state()`, `climate_tile(id)` for checks.
+- The record is a weather model's reading for the area (ERA5), smoother than a station: said in both windows.
+- Gates: `Godot.exe.exe --headless --path . --script core/weather/climate_stats_selftest.gd` (67),
+  `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/site_records_check.gd -Label site_records -Timeout 900`
+  and `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/climate_book_check.gd -Label climate_book -Timeout 900`
+  (both also with `-UserArgs @("--window-size=1280x720")`; network the first time). Probe:
+  `tools/diag/record_book_load_probe.gd`. Tour stop `26d_climate_records` (optional: needs the record).
+- Not done: records for generated or projected years, replaying a spell day by day (a spell plays its first
+  day), sea or river records, the old chart's own look.
+
 ## Linkage Lab (scissor-linkage designer port, `core/linkage/`)
 
 Native Godot port of the LinkageLab three.js web app (parametric folding

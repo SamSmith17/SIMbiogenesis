@@ -1,0 +1,22 @@
+<!-- Drawn for SIMbiogenesis (same 24 px stroke grid as the Lucide set) -->
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M12 2v20" />
+  <path d="M3.3 7l17.4 10" />
+  <path d="M3.3 17l17.4-10" />
+  <path d="M9.5 3.5L12 6l2.5-2.5" />
+  <path d="M9.5 20.5L12 18l2.5 2.5" />
+  <path d="M3.4 10.4l3.4-.9-.9-3.4" />
+  <path d="M20.6 13.6l-3.4.9.9 3.4" />
+  <path d="M3.4 13.6l3.4.9-.9 3.4" />
+  <path d="M20.6 10.4l-3.4-.9.9-3.4" />
+</svg>

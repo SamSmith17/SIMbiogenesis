@@ -2794,6 +2794,15 @@ static func _gen_cache_path_for(year: int, lat: float, lon: float, seed: int, sc
 func request_records(lat: float, lon: float) -> void:
 	_records_want_lat = lat
 	_records_want_lon = lon
+	# The record book is read off the site's daily climate record, which
+	# ClimateArchive downloads a decade at a time (see that file for why the
+	# old single 86-year request left the book empty).
+	var ca := _climate_archive()
+	if ca != null:
+		_connect_climate_archive(ca)
+		ca.call("request", lat, lon)
+		_adopt_archive_records(lat, lon, false)
+		return
 	if _near(lat, lon, _records_lat, _records_lon) and has_records():
 		_records_want_lat = NAN
 		_records_want_lon = NAN
@@ -2814,6 +2823,51 @@ func request_records(lat: float, lon: float) -> void:
 	_try_fetch_records()
 
 
+var _archive_connected := false
+var _archive_rev := -1
+
+
+func _climate_archive() -> Node:
+	if not is_inside_tree():
+		return null
+	return get_node_or_null("/root/ClimateArchive")
+
+
+func _connect_climate_archive(ca: Node) -> void:
+	if _archive_connected:
+		return
+	_archive_connected = true
+	ca.connect("chunk_ready", func(la: float, lo: float, _done: int, _total: int) -> void:
+		_adopt_archive_records(la, lo, true))
+	ca.connect("archive_failed", func(la: float, lo: float, reason: String) -> void:
+		if is_finite(_records_want_lat) and _near(la, lo, _records_want_lat, _records_want_lon):
+			records_failed.emit(la, lo, 0, reason))
+
+
+## Rebuilds the per-calendar-day record book from the climate record when it
+## has grown. Emits records_ready when there is a book for this place.
+func _adopt_archive_records(lat: float, lon: float, announce: bool) -> void:
+	var ca := _climate_archive()
+	if ca == null or not is_finite(_records_want_lat) or not _near(lat, lon, _records_want_lat, _records_want_lon):
+		return
+	var cd: ClimateDaily = ca.call("daily_for", lat, lon)
+	if cd == null or cd.size() == 0:
+		return
+	if cd.rev != _archive_rev or not _near(lat, lon, _records_lat, _records_lon):
+		_archive_rev = cd.rev
+		var book := ClimateStats.doy_records(cd)
+		if book.is_empty():
+			return
+		_records = book
+		_records_lat = lat
+		_records_lon = lon
+		_records_fetch_year = _current_calendar_year()
+		_records_no_data = false
+		announce = true
+	if announce:
+		records_ready.emit.call_deferred(lat, lon)
+
+
 func _records_deferred_by_weather() -> bool:
 	if _fetching or _fetching_forecast or _fetching_cy:
 		return true
@@ -2826,6 +2880,8 @@ func _records_deferred_by_weather() -> bool:
 
 
 func _try_fetch_records() -> void:
+	if _climate_archive() != null:
+		return
 	if not is_finite(_records_want_lat) or not is_finite(_records_want_lon):
 		return
 	var lat := _records_want_lat
@@ -2919,6 +2975,14 @@ func _records_response_empty(text: String) -> bool:
 
 ## Panel / harness: "", "waiting", "fetching", "retry", or "no_data".
 func records_book_status() -> String:
+	var ca := _climate_archive()
+	if ca != null:
+		var pr: Dictionary = ca.call("progress")
+		if bool(pr.get("complete", false)):
+			return "" if has_records() else "no_data"
+		if int(pr.get("total", 0)) == 0:
+			return ""
+		return "retry" if int(pr.get("fails", 0)) > 0 and float(pr.get("waiting_s", 0.0)) > 1.0 else "fetching"
 	if has_records():
 		return ""
 	if _records_no_data and is_finite(_records_no_data_lat) \

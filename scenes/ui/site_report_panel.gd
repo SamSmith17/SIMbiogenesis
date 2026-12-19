@@ -285,6 +285,7 @@ func _on_export_pressed() -> void:
 
 func _build_cards(parent: VBoxContainer) -> void:
 	_build_hero(parent)
+	_build_records(parent)
 
 	# --- The sun ---
 	_section(parent, "solar", "The sun", "sun", "What a kilowatt of panels makes here, whatever is installed")
@@ -472,6 +473,269 @@ func _build_hero(parent: VBoxContainer) -> void:
 		c.gui_input.connect(_on_rating_input.bind(id))
 		right.add_child(c)
 		_rating_cards[id] = c
+
+
+# ---------------------------------------------------------------------------
+# Records: the site's extremes, from its daily climate record
+# ---------------------------------------------------------------------------
+
+var _rec_status: Label = null
+var _rec_year_title: Label = null
+var _rec_year_flow: HFlowContainer = null
+var _rec_ever_title: Label = null
+var _rec_ever_flow: HFlowContainer = null
+var _rec_stats: Dictionary = {}
+var _rec_sig := ""
+var _rec_connected := false
+var _rec_buttons: Dictionary = {}    # record id -> Button
+var _rec_playing := ""
+
+
+func _build_records(parent: VBoxContainer) -> void:
+	_section(parent, "records", "Records", "star", "The extremes of this place since 1940. Click one to see that day over the site")
+	_rec_status = Label.new()
+	_rec_status.name = "records_status"
+	_rec_status.add_theme_font_size_override("font_size", UITheme.FONT_SM)
+	_rec_status.add_theme_color_override("font_color", UITheme.C_TEXT_S)
+	_rec_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	parent.add_child(_rec_status)
+	_rec_year_title = _card_title("")
+	parent.add_child(_rec_year_title)
+	_rec_year_flow = HFlowContainer.new()
+	_rec_year_flow.name = "records_year"
+	_rec_year_flow.add_theme_constant_override("h_separation", UITheme.SPACE_SM)
+	_rec_year_flow.add_theme_constant_override("v_separation", UITheme.SPACE_SM)
+	parent.add_child(_rec_year_flow)
+	_rec_ever_title = _card_title("")
+	parent.add_child(_rec_ever_title)
+	_rec_ever_flow = HFlowContainer.new()
+	_rec_ever_flow.name = "records_ever"
+	_rec_ever_flow.add_theme_constant_override("h_separation", UITheme.SPACE_SM)
+	_rec_ever_flow.add_theme_constant_override("v_separation", UITheme.SPACE_SM)
+	parent.add_child(_rec_ever_flow)
+	if _view != null:
+		_view.connect("event_changed", _on_view_event)
+
+
+func _climate_archive() -> Node:
+	return get_node_or_null("/root/ClimateArchive")
+
+
+func _site_latlon() -> Vector2:
+	var m := _main_node
+	if m == null or m.get("latitude") == null:
+		return Vector2(NAN, NAN)
+	return Vector2(float(m.get("latitude")), float(m.get("longitude")))
+
+
+func _request_records() -> void:
+	var ca := _climate_archive()
+	var ll := _site_latlon()
+	if ca == null or is_nan(ll.x):
+		_rec_status.text = I18n.t("No climate record for this place.")
+		return
+	if not _rec_connected:
+		_rec_connected = true
+		ca.connect("chunk_ready", func(_la: float, _lo: float, _d: int, _t: int) -> void: _refresh_records())
+		ca.connect("archive_failed", func(_la: float, _lo: float, _r: String) -> void: _refresh_records())
+	ca.call("request", ll.x, ll.y)
+	_refresh_records()
+
+
+func _refresh_records() -> void:
+	if not visible or _rec_status == null:
+		return
+	var ca := _climate_archive()
+	var ll := _site_latlon()
+	if ca == null or is_nan(ll.x):
+		return
+	var pr: Dictionary = ca.call("progress")
+	var year := _current_sim_year(_main_node) if _main_node != null else 0
+	var st: Dictionary = ca.call("superlatives", ll.x, ll.y, year)
+	_rec_stats = st
+	if not bool(st.get("ok", false)):
+		_rec_status.text = str(pr.get("words", ""))
+		_rec_year_title.visible = false
+		_rec_ever_title.visible = false
+		return
+	var note := I18n.f("From the daily climate record of this place, {y0} to {y1} (a weather model's reading for the area: a thermometer on the spot would read a little more extreme).",
+		{"y0": "%d" % int(st["first_year"]), "y1": "%d" % int(st["last_year"])})
+	if not bool(pr.get("complete", false)):
+		note = str(pr.get("words", "")) + ". " + note
+	_rec_status.text = note
+	var sig := "%d|%d|%d|%s" % [int(st["first_year"]), int(st["year"]), (st["ever"] as Array).size(), str(UnitsPref.metric())]
+	for e_v in (st["ever"] as Array) + (st["year_list"] as Array):
+		sig += "|%s%.2f" % [str((e_v as Dictionary)["id"]), float((e_v as Dictionary)["value"])]
+	if sig == _rec_sig:
+		return
+	_rec_sig = sig
+	_rec_buttons.clear()
+	_rec_year_title.visible = true
+	_rec_ever_title.visible = true
+	_rec_year_title.text = I18n.f("In {year}", {"year": "%d" % int(st["year"])})
+	_rec_ever_title.text = I18n.f("Since {year}", {"year": "%d" % int(st["first_year"])})
+	_fill_record_flow(_rec_year_flow, st["year_list"])
+	_fill_record_flow(_rec_ever_flow, st["ever"])
+	_sync_record_buttons()
+	if _rec_pending != "":
+		var want := _rec_pending
+		_rec_pending = ""
+		play_record(want)
+
+
+func _fill_record_flow(flow: HFlowContainer, list: Array) -> void:
+	for ch in flow.get_children():
+		flow.remove_child(ch)
+		ch.queue_free()
+	for e_v in list:
+		var e: Dictionary = e_v
+		flow.add_child(_record_card(e))
+
+
+func _record_card(e: Dictionary) -> Button:
+	var kind := str(e["kind"])
+	var k: Dictionary = ClimateStats.KINDS.get(kind, {})
+	var col: Color = k.get("color", UITheme.C_PRIMARY)
+	var can_play := not bool(e.get("whole_year", false))
+	var b := Button.new()
+	b.name = "record_%s" % str(e["id"])
+	b.custom_minimum_size = Vector2(228, 112)
+	b.toggle_mode = can_play
+	b.focus_mode = Control.FOCUS_NONE
+	b.clip_contents = true
+	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if can_play else Control.CURSOR_ARROW
+	b.tooltip_text = I18n.t("Show this day over the site") if can_play else I18n.t("A whole year: there is no single day to show")
+	for state in ["normal", "hover", "pressed", "disabled", "focus"]:
+		var sb := UITheme.card_style()
+		sb.border_width_left = 4
+		sb.border_color = col
+		if state == "hover" and can_play:
+			sb.bg_color = sb.bg_color.lightened(0.06)
+		if state == "pressed":
+			sb.bg_color = Color(col, 0.22)
+			sb.set_border_width_all(2)
+			sb.border_width_left = 4
+		b.add_theme_stylebox_override(state, sb)
+	var box := VBoxContainer.new()
+	box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 10)
+	box.offset_left = 14
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_theme_constant_override("separation", 0)
+	b.add_child(box)
+	var head := HBoxContainer.new()
+	head.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	head.add_theme_constant_override("separation", 6)
+	box.add_child(head)
+	var ic := TextureRect.new()
+	ic.texture = UiIcons.icon(str(k.get("icon", "thermometer")), 16)
+	ic.modulate = col
+	ic.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
+	ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	head.add_child(ic)
+	var t := Label.new()
+	t.text = str(e["title"])
+	t.clip_text = true
+	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	t.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	t.add_theme_font_size_override("font_size", UITheme.FONT_SM)
+	t.add_theme_color_override("font_color", UITheme.C_TEXT_S)
+	head.add_child(t)
+	if can_play:
+		var play := TextureRect.new()
+		play.name = "play_icon"
+		play.texture = UiIcons.icon("play", 14)
+		play.modulate = Color(1, 1, 1, 0.55)
+		play.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
+		play.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		head.add_child(play)
+	var words := ClimateStats.words_for(kind, float(e["value"]), UnitsPref.metric())
+	var v := Label.new()
+	v.text = str(words[0])
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.add_theme_font_override("font", UITheme.font("semibold", true))
+	v.add_theme_font_size_override("font_size", 26)
+	v.add_theme_color_override("font_color", UITheme.C_TEXT)
+	box.add_child(v)
+	var w := Label.new()
+	var aside := str(words[1])
+	w.text = str(e["when"]) + (("  ·  " + aside) if aside != "" else "")
+	w.clip_text = true
+	w.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	w.add_theme_font_size_override("font_size", UITheme.FONT_XS)
+	w.add_theme_color_override("font_color", UITheme.C_TEXT)
+	box.add_child(w)
+	var n := Label.new()
+	n.text = str(e.get("note", ""))
+	n.clip_text = true
+	n.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	n.add_theme_font_size_override("font_size", UITheme.FONT_XS)
+	n.add_theme_color_override("font_color", col if int(e.get("rank", 0)) == 1 else UITheme.C_TEXT_M)
+	box.add_child(n)
+	if can_play:
+		b.pressed.connect(_on_record_pressed.bind(str(e["id"])))
+		_rec_buttons[str(e["id"])] = b
+	return b
+
+
+func _record_by_id(id: String) -> Dictionary:
+	for e_v in (_rec_stats.get("ever", []) as Array) + (_rec_stats.get("year_list", []) as Array):
+		if str((e_v as Dictionary)["id"]) == id:
+			return e_v
+	return {}
+
+
+func _on_record_pressed(id: String) -> void:
+	play_record("" if _rec_playing == id else id)
+
+
+## Shows a record's day in the site view ("" = back to today). Checks call it.
+func play_record(id: String) -> void:
+	if _view == null:
+		return
+	if id == "":
+		_view.call("stop_event")
+		return
+	var e := _record_by_id(id)
+	if e.is_empty():
+		return
+	_view.call("play_event", e)
+	if _scroll != null:
+		create_tween().tween_property(_scroll, "scroll_vertical", 0, 0.3).set_trans(Tween.TRANS_SINE)
+
+
+func _on_view_event(id: String) -> void:
+	_rec_playing = id
+	_sync_record_buttons()
+
+
+func _sync_record_buttons() -> void:
+	for id in _rec_buttons:
+		var b: Button = _rec_buttons[id]
+		if is_instance_valid(b):
+			b.set_pressed_no_signal(str(id) == _rec_playing)
+
+
+var _rec_pending := ""
+
+
+## Plays a record once the report is open and its records are in (the Climate
+## Record Book's tiles come here).
+func play_record_when_ready(id: String) -> void:
+	if not _record_by_id(id).is_empty() and _view != null and bool((_view.call("state") as Dictionary).get("active", false)):
+		play_record(id)
+	else:
+		_rec_pending = id
+		_rec_sig = ""
+		_refresh_records()
+
+
+## What the records section shows: ClimateStats.superlatives (checks).
+func records() -> Dictionary:
+	return _rec_stats
+
+
+func record_button(id: String) -> Button:
+	return _rec_buttons.get(id, null)
 
 
 func _row(parent: Control) -> HBoxContainer:
@@ -814,6 +1078,7 @@ func open() -> void:
 	if _view != null:
 		_view.call("setup", _main_node)
 		_view.call("set_active", true)
+	_request_records()
 	set_process(true)
 	_begin(false)
 

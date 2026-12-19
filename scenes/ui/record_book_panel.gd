@@ -499,10 +499,10 @@ func _build_modal() -> void:
 	# Centered panel.
 	_panel = PanelContainer.new()
 	_panel.set_anchors_preset(Control.PRESET_CENTER)
-	_panel.offset_left   = -550
-	_panel.offset_right  =  550
-	_panel.offset_top    = -325
-	_panel.offset_bottom =  325
+	_panel.offset_left   = -780
+	_panel.offset_right  =  780
+	_panel.offset_top    = -450
+	_panel.offset_bottom =  450
 	var sb := StyleBoxFlat.new()
 	sb.bg_color     = Color(C_PANEL.r, C_PANEL.g, C_PANEL.b, 0.99)
 	sb.border_color = C_BORDER
@@ -521,11 +521,294 @@ func _build_modal() -> void:
 	_panel.add_child(vbox)
 
 	_build_header(vbox)
-	_build_legend(vbox)
-	_build_weather_controls(vbox)
-	_build_chart_area(vbox)
-	_build_detail_panel(vbox)
+	# Everything below the header scrolls as one page: the site's records, its
+	# climate year by year, the typical year, then the record-breaking days
+	# chart with the scenario and weather-generation controls.
+	_page = ScrollContainer.new()
+	_page.name = "page"
+	_page.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_page.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_page.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	vbox.add_child(_page)
+	var body := VBoxContainer.new()
+	body.name = "body"
+	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	body.add_theme_constant_override("separation", 8)
+	_page.add_child(body)
+	_build_climate_sections(body)
+	body.add_child(SectionHeader.make("Record-breaking days, year by year", "calendar",
+		"How many days each year set a record for their date, and what the scenarios project"))
+	_build_legend(body)
+	_build_weather_controls(body)
+	_build_chart_area(body)
+	_build_detail_panel(body)
 	_build_status_bar(vbox)
+
+
+# ---------------------------------------------------------------------------
+# The climate of this place (from its daily record, ClimateArchive)
+# ---------------------------------------------------------------------------
+
+const ClimateCharts := preload("res://scenes/ui/climate_charts.gd")
+
+var _page: ScrollContainer = null
+var _clim_status: Label = null
+var _clim_tiles: HFlowContainer = null
+var _clim_summary: RichTextLabel = null
+var _clim_charts: Dictionary = {}     # id -> Control
+var _clim_notes: Dictionary = {}      # id -> Label
+var _clim_hover: Dictionary = {}      # id -> pointer x
+var _clim_rows: Array = []
+var _clim_trend: Dictionary = {}
+var _clim_normals: Dictionary = {}
+var _clim_base := NAN
+var _clim_mean_precip := NAN
+var _clim_stats: Dictionary = {}
+var _clim_rev := -1
+var _clim_connected := false
+var _clim_tile_btns: Dictionary = {}
+
+
+func _build_climate_sections(body: VBoxContainer) -> void:
+	_clim_status = Label.new()
+	_clim_status.name = "climate_status"
+	_clim_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_clim_status.add_theme_font_size_override("font_size", UITheme.FONT_SM)
+	_clim_status.add_theme_color_override("font_color", C_TEXT_S)
+	body.add_child(_clim_status)
+	body.add_child(SectionHeader.make("Records", "star", "Click one to see that day over the site"))
+	_clim_tiles = HFlowContainer.new()
+	_clim_tiles.name = "record_tiles"
+	_clim_tiles.add_theme_constant_override("h_separation", 8)
+	_clim_tiles.add_theme_constant_override("v_separation", 8)
+	body.add_child(_clim_tiles)
+	_clim_summary = RichTextLabel.new()
+	_clim_summary.name = "climate_summary"
+	_clim_summary.bbcode_enabled = true
+	_clim_summary.fit_content = true
+	_clim_summary.scroll_active = false
+	_clim_summary.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_clim_summary.add_theme_color_override("default_color", C_TEXT)
+	_clim_summary.add_theme_font_size_override("normal_font_size", UITheme.FONT_MD)
+	body.add_child(_clim_summary)
+	_add_climate_chart(body, "stripes", "Getting warmer or cooler", "thermometer",
+		"Each stripe is a year: blue colder, red warmer than the 1961 to 1990 mean. The line is each year's mean temperature", 170)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	body.add_child(row)
+	_add_climate_chart(row, "precip", "Rain and snow each year", "cloud-rain", "White is the part that fell as snow", 150)
+	_add_climate_chart(row, "days", "Hot days and frosty nights", "sun", "Up: hot days. Down: nights below freezing", 150)
+	_add_climate_chart(body, "normals", "A typical year", "calendar",
+		"Bars: mean nights to mean days, 1991 to 2020. Ticks: the record for each month. Blue: rain and snow", 190)
+
+
+func _add_climate_chart(parent: Control, id: String, title: String, icon: String, note: String, h: int) -> void:
+	var col := VBoxContainer.new()
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.add_theme_constant_override("separation", 2)
+	parent.add_child(col)
+	col.add_child(SectionHeader.make(title, icon, note))
+	var pc := PanelContainer.new()
+	pc.add_theme_stylebox_override("panel", UITheme.card_style())
+	col.add_child(pc)
+	var ci := Control.new()
+	ci.name = "chart_%s" % id
+	ci.custom_minimum_size = Vector2(0, h)
+	ci.mouse_filter = Control.MOUSE_FILTER_PASS
+	ci.draw.connect(_draw_climate_chart.bind(id))
+	ci.gui_input.connect(func(ev: InputEvent) -> void:
+		if ev is InputEventMouseMotion:
+			_clim_hover[id] = (ev as InputEventMouseMotion).position.x
+			ci.queue_redraw())
+	ci.mouse_exited.connect(func() -> void:
+		_clim_hover.erase(id)
+		ci.queue_redraw())
+	pc.add_child(ci)
+	_clim_charts[id] = ci
+	var nl := Label.new()
+	nl.name = "note_%s" % id
+	nl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	nl.add_theme_font_size_override("font_size", UITheme.FONT_XS)
+	nl.add_theme_color_override("font_color", C_TEXT_S)
+	col.add_child(nl)
+	_clim_notes[id] = nl
+
+
+func _draw_climate_chart(id: String) -> void:
+	var ci: Control = _clim_charts.get(id, null)
+	if ci == null or _clim_rows.is_empty():
+		return
+	var hx := float(_clim_hover.get(id, -1.0))
+	var metric := UnitsPref.metric()
+	match id:
+		"stripes": ClimateCharts.draw_stripes(ci, _clim_rows, _clim_trend, _clim_base, hx, metric)
+		"precip": ClimateCharts.draw_precip(ci, _clim_rows, _clim_mean_precip, hx, metric)
+		"days": ClimateCharts.draw_day_counts(ci, _clim_rows, hx, ClimateStats.HOT_DAY_C, metric)
+		"normals": ClimateCharts.draw_normals(ci, _clim_normals, hx, metric)
+
+
+func _connect_climate() -> void:
+	var ca := get_node_or_null("/root/ClimateArchive")
+	if ca == null or _clim_connected:
+		return
+	_clim_connected = true
+	ca.connect("chunk_ready", func(_la: float, _lo: float, _d: int, _t: int) -> void: _refresh_climate(false))
+	ca.connect("archive_failed", func(_la: float, _lo: float, _r: String) -> void: _refresh_climate(false))
+
+
+## Reads the site's daily record and fills the records, the summary and the charts.
+func _refresh_climate(force: bool) -> void:
+	if not visible or _clim_status == null or _main_node == null:
+		return
+	var ca := get_node_or_null("/root/ClimateArchive")
+	if ca == null or _main_node.get("latitude") == null:
+		_clim_status.text = I18n.t("No climate record for this place.")
+		return
+	var lat := float(_main_node.get("latitude"))
+	var lon := float(_main_node.get("longitude"))
+	var pr: Dictionary = ca.call("progress")
+	var cd: ClimateDaily = ca.call("daily_for", lat, lon)
+	if cd == null or cd.size() == 0:
+		_clim_status.text = str(pr.get("words", ""))
+		return
+	if bool(pr.get("complete", false)):
+		_clim_status.text = I18n.t("From the daily climate record of this place since 1940: a weather model's reading for the area (ERA5 reanalysis, Open-Meteo), so a thermometer on the spot would read a little more extreme.")
+	else:
+		_clim_status.text = str(pr.get("words", "")) + I18n.t(". The newest years come first; the numbers below fill in as the rest arrive.")
+	if cd.rev == _clim_rev and not force:
+		return
+	_clim_rev = cd.rev
+	var year := int(_main_node.get("year")) if _main_node.get("year") != null else 0
+	_clim_stats = ca.call("superlatives", lat, lon, year)
+	_clim_rows = _clim_stats.get("annual", [])
+	_clim_trend = ClimateStats.trend(_clim_rows, "tmean")
+	_clim_base = ClimateStats.mean_over(_clim_rows, "tmean", 1961, 1990)
+	if is_nan(_clim_base):
+		_clim_base = float(_clim_trend.get("mean", 0.0))
+	_clim_mean_precip = ClimateStats.mean_over(_clim_rows, "precip", ClimateStats.NORMAL_Y0, ClimateStats.NORMAL_Y1)
+	_clim_normals = ClimateStats.normals(cd)
+	_fill_climate_tiles()
+	_fill_climate_words()
+	for id in _clim_charts:
+		(_clim_charts[id] as Control).queue_redraw()
+
+
+func _fill_climate_tiles() -> void:
+	for ch in _clim_tiles.get_children():
+		_clim_tiles.remove_child(ch)
+		ch.queue_free()
+	_clim_tile_btns.clear()
+	var metric := UnitsPref.metric()
+	for e_v in (_clim_stats.get("ever", []) as Array):
+		var e: Dictionary = e_v
+		var kind := str(e["kind"])
+		var k: Dictionary = ClimateStats.KINDS.get(kind, {})
+		var col: Color = k.get("color", C_PRIMARY)
+		var can_play := not bool(e.get("whole_year", false))
+		var b := Button.new()
+		b.name = "record_%s" % str(e["id"])
+		b.custom_minimum_size = Vector2(184, 84)
+		b.focus_mode = Control.FOCUS_NONE
+		b.clip_contents = true
+		b.tooltip_text = I18n.t("Open the Site Report and show this day over the site") if can_play else str(e.get("note", ""))
+		b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if can_play else Control.CURSOR_ARROW
+		for state in ["normal", "hover", "pressed", "focus"]:
+			var sb := UITheme.card_style()
+			sb.border_width_left = 4
+			sb.border_color = col
+			if state != "normal" and can_play:
+				sb.bg_color = sb.bg_color.lightened(0.07)
+			b.add_theme_stylebox_override(state, sb)
+		var box := VBoxContainer.new()
+		box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 8)
+		box.offset_left = 13
+		box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		box.add_theme_constant_override("separation", 0)
+		b.add_child(box)
+		var words := ClimateStats.words_for(kind, float(e["value"]), metric)
+		for spec in [[str(e["title"]), UITheme.FONT_XS, C_TEXT_S, false], [str(words[0]), 21, C_TEXT, true],
+				[str(e["when"]) + (("  ·  " + str(words[1])) if str(words[1]) != "" else ""), UITheme.FONT_XS, C_TEXT_S, false]]:
+			var l := Label.new()
+			l.text = str(spec[0])
+			l.clip_text = true
+			l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			l.add_theme_font_size_override("font_size", int(spec[1]))
+			l.add_theme_color_override("font_color", spec[2])
+			if bool(spec[3]):
+				l.add_theme_font_override("font", UITheme.font("semibold", true))
+			box.add_child(l)
+		if can_play:
+			b.pressed.connect(_on_climate_tile.bind(str(e["id"])))
+		_clim_tiles.add_child(b)
+		_clim_tile_btns[str(e["id"])] = b
+
+
+func _on_climate_tile(id: String) -> void:
+	if _timeline == null or not _timeline.has_method("_on_site_report_pressed"):
+		return
+	close()
+	var sr: Variant = _timeline.get("_site_report_panel")
+	if sr == null or not bool((sr as Node).call("is_open")):
+		_timeline.call("_on_site_report_pressed")
+		sr = _timeline.get("_site_report_panel")
+	if sr != null and (sr as Node).has_method("play_record_when_ready"):
+		(sr as Node).call("play_record_when_ready", id)
+
+
+func _fill_climate_words() -> void:
+	var metric := UnitsPref.metric()
+	var rows := _clim_rows
+	var muted := C_TEXT_S.to_html(false)
+	var bits: Array = []
+	if bool(_clim_trend.get("ok", false)):
+		var per := float(_clim_trend["per_decade"])
+		var total := float(_clim_trend["last"]) - float(_clim_trend["first"])
+		bits.append(I18n.f("This place has {way} by [b]{total}[/b] since {y0}, about {per} a decade.", {
+			"way": I18n.t("warmed") if total >= 0.0 else I18n.t("cooled"),
+			"total": ClimateCharts.delta_words(absf(total), metric).trim_prefix("+"),
+			"per": ClimateCharts.delta_words(per, metric), "y0": "%d" % int(_clim_trend["y0"])}))
+	var early := ClimateStats.mean_over(rows, "tmean", 1961, 1990)
+	var late := ClimateStats.mean_over(rows, "tmean", 1991, 2020)
+	if is_finite(early) and is_finite(late):
+		bits.append(I18n.f("A year averaged {a} in 1961 to 1990 and {b} in 1991 to 2020.", {
+			"a": ClimateCharts.temp_words(early, metric), "b": ClimateCharts.temp_words(late, metric)}))
+	if is_finite(_clim_mean_precip):
+		var wet := ClimateStats.mean_over(rows, "wet_days", ClimateStats.NORMAL_Y0, ClimateStats.NORMAL_Y1)
+		var snow := ClimateStats.mean_over(rows, "snow", ClimateStats.NORMAL_Y0, ClimateStats.NORMAL_Y1)
+		var line := I18n.f("A normal year brings [b]{rain}[/b] of rain and snow on {days} wet days", {
+			"rain": ClimateCharts.rain_words(_clim_mean_precip, metric), "days": "%.0f" % wet})
+		if is_finite(snow) and snow >= 1.0:
+			line += I18n.f(", with {snow} of snowfall", {"snow": ClimateCharts.snow_words(snow, metric)})
+		bits.append(line + ".")
+	var hot := ClimateStats.mean_over(rows, "hot_days", ClimateStats.NORMAL_Y0, ClimateStats.NORMAL_Y1)
+	var frost := ClimateStats.mean_over(rows, "frost_days", ClimateStats.NORMAL_Y0, ClimateStats.NORMAL_Y1)
+	if is_finite(hot) and is_finite(frost):
+		bits.append(I18n.f("[color=#{muted}]{hot} days a year reach {t}; {frost} nights freeze.[/color]", {
+			"hot": "%.0f" % hot, "t": ClimateCharts.temp_words(ClimateStats.HOT_DAY_C, metric, 0), "frost": "%.0f" % frost, "muted": muted}))
+	_clim_summary.text = " ".join(bits)
+	# Notes under the charts.
+	var ptr := ClimateStats.trend(rows, "precip")
+	if bool(ptr.get("ok", false)) and float(ptr["mean"]) > 0.0:
+		var pct := float(ptr["per_decade"]) / float(ptr["mean"]) * 100.0
+		(_clim_notes["precip"] as Label).text = I18n.f("Trend: {pct} % a decade ({word}). Dashed line: the 1991 to 2020 mean.", {
+			"pct": "%+.1f" % pct, "word": I18n.t("no clear change") if absf(pct) < 1.0 else (I18n.t("wetter") if pct > 0.0 else I18n.t("drier"))})
+	var htr := ClimateStats.trend(rows, "hot_days")
+	var ftr := ClimateStats.trend(rows, "frost_days")
+	if bool(htr.get("ok", false)) and bool(ftr.get("ok", false)):
+		(_clim_notes["days"] as Label).text = I18n.f("Hot days: {h} a decade. Frosty nights: {f} a decade.", {
+			"h": "%+.1f" % float(htr["per_decade"]), "f": "%+.1f" % float(ftr["per_decade"])})
+	(_clim_notes["normals"] as Label).text = I18n.f("From {n} years of days.", {"n": "%d" % int(_clim_normals.get("years", 0))})
+
+
+## Checks: what the climate section holds.
+func climate_state() -> Dictionary:
+	return {"rows": _clim_rows.size(), "trend": _clim_trend, "tiles": _clim_tile_btns.size(),
+		"status": _clim_status.text if _clim_status != null else "", "summary": _clim_summary.text if _clim_summary != null else "",
+		"normals_years": int(_clim_normals.get("years", 0))}
+
+
+func climate_tile(id: String) -> Button:
+	return _clim_tile_btns.get(id, null)
 
 
 func _build_header(parent: VBoxContainer) -> void:
@@ -690,7 +973,7 @@ func _mk_legend_item(parent: HBoxContainer, col: Color, label: String) -> void:
 func _build_chart_area(parent: VBoxContainer) -> void:
 	_scroll = ScrollContainer.new()
 	_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_scroll.size_flags_vertical   = Control.SIZE_EXPAND_FILL
+	_scroll.custom_minimum_size = Vector2(0, CHART_TOTAL_H + 16)
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	_scroll.vertical_scroll_mode   = ScrollContainer.SCROLL_MODE_DISABLED
 	_scroll.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -787,6 +1070,8 @@ func is_open() -> bool:
 
 func _on_opened() -> void:
 	_update_canvas_size()
+	_connect_climate()
+	_refresh_climate(true)
 	_bootstrap_record_book_data()
 	if _chart_canvas != null:
 		_chart_canvas.queue_redraw()
@@ -992,7 +1277,7 @@ func _update_header() -> void:
 		loc_str = "%s  (%s)" % [stn, SitePrivacy.coords(lat, lon)]
 	else:
 		loc_str = SitePrivacy.coords(lat, lon)
-	_header_lbl.text = I18n.f("🌡 Climate Record Book — {loc}", {"loc": loc_str})
+	_header_lbl.text = I18n.f("Climate Record Book: {loc}", {"loc": loc_str})
 
 
 func _update_progress() -> void:
