@@ -9,7 +9,7 @@ extends RefCounted
 ## All monthly arrays are length 12 (Jan..Dec). NaN means "no data for that
 ## month" (e.g. offline with no weather coverage).
 
-const VERSION := 1
+const VERSION := 2
 
 # --- Provenance / identity ---
 var version: int = VERSION
@@ -34,6 +34,10 @@ var ghi_zone_label: String = ""
 var solar_monthly_kwh_m2: PackedFloat32Array = PackedFloat32Array()
 var solar_annual_kwh_m2: float = 0.0
 var solar_peak_sun_hours: float = 0.0         # daily average
+## What 1 kWp makes here in a year, and by month (SolarUI's sky on 1 kWp at the
+## site's panel tilt: no site shade, no inverter cap).
+var solar_kwh_per_kwp: float = 0.0
+var solar_monthly_kwh_per_kwp: PackedFloat32Array = PackedFloat32Array()
 
 # --- PV potential (current system graph) ---
 var pv_peak_kw: float = 0.0
@@ -62,6 +66,14 @@ var windrose_sectors: int = 16
 var windrose_freq: PackedFloat32Array = PackedFloat32Array()      # fraction of hours
 var windrose_mean_ms: PackedFloat32Array = PackedFloat32Array()   # mean speed per sector
 var windrose_energy: PackedFloat32Array = PackedFloat32Array()    # fraction of Σv³
+## The rose month by month: 12 x windrose_sectors values, month-major.
+var windrose_monthly_freq: PackedFloat32Array = PackedFloat32Array()
+var windrose_monthly_mean_ms: PackedFloat32Array = PackedFloat32Array()
+## A reference 1 kW turbine (SitePotential.WIND_REF_SPECS) at each of
+## SitePotential.WIND_REF_HUBS: kWh a year per kW rated, and by month at the
+## rating hub.
+var wind_ref_kwh_per_kw: PackedFloat32Array = PackedFloat32Array()
+var wind_ref_monthly_kwh_per_kw: PackedFloat32Array = PackedFloat32Array()
 
 # --- Hydro potential (current system graph) ---
 var hydro_count: int = 0
@@ -85,6 +97,11 @@ var temp_annual_max_c: float = 0.0
 
 func _init() -> void:
 	solar_monthly_kwh_m2 = _zeros12()
+	solar_monthly_kwh_per_kwp = _zeros12()
+	wind_ref_monthly_kwh_per_kw = _zeros12()
+	wind_ref_kwh_per_kw = _zerosN(3)
+	windrose_monthly_freq = _zerosN(12 * windrose_sectors)
+	windrose_monthly_mean_ms = _zerosN(12 * windrose_sectors)
 	pv_monthly_kwh = _zeros12()
 	wind_monthly_mean_ms = _zeros12()
 	wind_monthly_kwh = _zeros12()
@@ -141,6 +158,12 @@ func to_dict() -> Dictionary:
 		"solar_monthly_kwh_m2": Array(solar_monthly_kwh_m2),
 		"solar_annual_kwh_m2": solar_annual_kwh_m2,
 		"solar_peak_sun_hours": solar_peak_sun_hours,
+		"solar_kwh_per_kwp": solar_kwh_per_kwp,
+		"solar_monthly_kwh_per_kwp": Array(solar_monthly_kwh_per_kwp),
+		"windrose_monthly_freq": Array(windrose_monthly_freq),
+		"windrose_monthly_mean_ms": Array(windrose_monthly_mean_ms),
+		"wind_ref_kwh_per_kw": Array(wind_ref_kwh_per_kw),
+		"wind_ref_monthly_kwh_per_kw": Array(wind_ref_monthly_kwh_per_kw),
 		"pv_peak_kw": pv_peak_kw,
 		"pv_panel_count": pv_panel_count,
 		"pv_panel_tilt_deg": pv_panel_tilt_deg,
@@ -197,6 +220,12 @@ static func from_dict(d: Dictionary) -> SiteReportData:
 	r.solar_monthly_kwh_m2 = _to_f32(d.get("solar_monthly_kwh_m2", []))
 	r.solar_annual_kwh_m2 = float(d.get("solar_annual_kwh_m2", 0.0))
 	r.solar_peak_sun_hours = float(d.get("solar_peak_sun_hours", 0.0))
+	r.solar_kwh_per_kwp = float(d.get("solar_kwh_per_kwp", 0.0))
+	r.solar_monthly_kwh_per_kwp = _to_f32(d.get("solar_monthly_kwh_per_kwp", []))
+	r.windrose_monthly_freq = _to_f32(d.get("windrose_monthly_freq", []))
+	r.windrose_monthly_mean_ms = _to_f32(d.get("windrose_monthly_mean_ms", []))
+	r.wind_ref_kwh_per_kw = _to_f32(d.get("wind_ref_kwh_per_kw", []))
+	r.wind_ref_monthly_kwh_per_kw = _to_f32(d.get("wind_ref_monthly_kwh_per_kw", []))
 	r.pv_peak_kw = float(d.get("pv_peak_kw", 0.0))
 	r.pv_panel_count = int(d.get("pv_panel_count", 0))
 	r.pv_panel_tilt_deg = float(d.get("pv_panel_tilt_deg", 0.0))
@@ -257,3 +286,13 @@ static func _to_i32(v: Variant) -> PackedInt32Array:
 	elif v is PackedInt32Array:
 		out = (v as PackedInt32Array).duplicate()
 	return out
+
+
+## One month's rose out of the month-major arrays (month 0..11), or the whole
+## year's for month < 0: {freq, mean_ms}.
+func rose_for_month(month: int) -> Dictionary:
+	var n := windrose_sectors
+	if month < 0 or month > 11 or windrose_monthly_freq.size() < 12 * n:
+		return {"freq": windrose_freq, "mean_ms": windrose_mean_ms}
+	return {"freq": windrose_monthly_freq.slice(month * n, month * n + n),
+		"mean_ms": windrose_monthly_mean_ms.slice(month * n, month * n + n)}

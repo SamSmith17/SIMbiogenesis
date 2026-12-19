@@ -20,6 +20,9 @@ func _initialize() -> void:
 	_test_derived_scalars()
 	_test_data_round_trip()
 	_test_ui_scripts_compile()
+	_test_potential()
+	_test_hydro_and_biomass()
+	_test_new_data_fields()
 	if _failures == 0:
 		print("SITE REPORT SELFTEST PASS  (%d checks)" % _checks)
 		quit(0)
@@ -184,3 +187,119 @@ func _check(label: String, ok: bool, detail: String = "") -> void:
 
 func _approx(a: float, b: float, eps: float) -> bool:
 	return absf(a - b) <= eps
+
+
+## Ratings, bands and scores (SitePotential).
+func _test_potential() -> void:
+	_check("solar 1500 is Good", SitePotential.rating_word(SitePotential.rating_index("solar", 1500.0)) == "Good")
+	_check("solar 700 is Poor", SitePotential.rating_index("solar", 700.0) == 0)
+	_check("solar 1800 is Excellent", SitePotential.rating_index("solar", 1800.0) == 4)
+	_check("wind 600 is Low", SitePotential.rating_word(SitePotential.rating_index("wind", 600.0)) == "Low")
+	_check("hydro 500 W is Moderate", SitePotential.rating_word(SitePotential.rating_index("hydro", 500.0)) == "Moderate")
+	_check("biomass 8 is Moderate", SitePotential.rating_word(SitePotential.rating_index("biomass", 8.0)) == "Moderate")
+	_check("unknown value has no rating", SitePotential.rating_index("wind", NAN) == -1)
+	_check("unknown word", SitePotential.rating_word(-1) == SitePotential.UNKNOWN)
+	for src in SitePotential.SOURCES:
+		var bands: Array = SitePotential.BANDS[src]
+		_check("%s has four band edges, rising" % src, bands.size() == 4 and float(bands[0]) < float(bands[1])
+			and float(bands[1]) < float(bands[2]) and float(bands[2]) < float(bands[3]))
+		var prev := -1.0
+		var mono := true
+		for i in 60:
+			var sc := SitePotential.score(src, float(bands[3]) * 1.6 * float(i) / 59.0)
+			if sc < prev - 1e-6 or sc < 0.0 or sc > 1.0:
+				mono = false
+			prev = sc
+		_check("%s score rises 0..1" % src, mono)
+		_check("%s score at a band edge" % src, _approx(SitePotential.score(src, float(bands[1])), 0.4, 1e-3))
+	# The reference turbine: nothing below cut-in, its rating at rated wind.
+	_check("ref turbine still in calm", SitePotential.wind_ref_kw(1.0, 10.0) == 0.0)
+	_check("ref turbine at most 1 kW", SitePotential.wind_ref_kw(14.0, 10.0) <= 1.0 + 1e-6
+		and SitePotential.wind_ref_kw(14.0, 10.0) > 0.9)
+	_check("taller tower makes more", SitePotential.wind_ref_kw(5.0, 30.0) > SitePotential.wind_ref_kw(5.0, 10.0))
+	_check("capacity factor", _approx(SitePotential.capacity_factor(876.0), 0.1, 1e-6))
+	# assess: four rows in order, unknown without weather.
+	var d := SiteReportData.new()
+	var rows := SitePotential.assess(d, {"known": false})
+	_check("four ratings", rows.size() == 4 and str(rows[0]["id"]) == "solar" and str(rows[3]["id"]) == "biomass")
+	_check("no weather: wind unknown", int(rows[1]["rating"]) == -1 and int(rows[2]["rating"]) == -1)
+	d.has_weather = true
+	d.solar_kwh_per_kwp = 1500.0
+	d.wind_ref_kwh_per_kw = PackedFloat32Array([400.0, 600.0, 800.0])
+	d.temp_annual_mean_c = 10.0
+	d.precip_annual_mm = 800.0
+	rows = SitePotential.assess(d, {"known": true, "power_w": 2500.0, "streams": [{"drop_m": 12.0, "q_lps": 40.0}], "best": "stream", "relief_m": 40.0})
+	_check("assess solar Good", str(rows[0]["word"]) == "Good")
+	_check("assess wind Low at the 20 m tower", str(rows[1]["word"]) == "Low" and _approx(float(rows[1]["value"]), 600.0, 0.01))
+	_check("assess hydro shown in kW", str(rows[2]["shown"]) == "2.5" and str(rows[2]["unit"]).begins_with("kW"))
+	_check("assess biomass known", int(rows[3]["rating"]) >= 0)
+
+
+## Hydro and biomass by hand.
+func _test_hydro_and_biomass() -> void:
+	# P = rho g Q H eta: 10 L/s over 20 m at 50 % = 1000 * 9.80665 * 0.01 * 20 * 0.5 = 980.665 W.
+	_check("hydro power by hand", _approx(SitePotential.hydro_power_w(10.0, 20.0), 980.665, 0.01))
+	# 1 ha, 1000 mm, a quarter runs off: 2500 m3 a year = 0.07927 L/s.
+	_check("runoff by hand", _approx(SitePotential.runoff_lps(10000.0, 1000.0), 2.5e6 / 31536000.0, 1e-5))
+	# 1000 m3 held 10 m up: 1e6 kg * 9.80665 * 10 J * 0.5 / 3.6e6 = 13.62 kWh.
+	_check("stored energy by hand", _approx(SitePotential.stored_kwh(1.0e6, 10.0), 13.6204, 0.001))
+	var survey := {"known": true, "relief_m": 30.0, "area_m2": 100000.0, "radius_m": 178.0,
+		"streams": [{"id": "a", "name": "Small", "base_lps": 2.0, "catchment_m2": 0.0, "drop_m": 5.0, "length_m": 100.0},
+			{"id": "b", "name": "Big", "base_lps": 20.0, "catchment_m2": 0.0, "drop_m": 15.0, "length_m": 300.0}],
+		"bodies": [{"label": "Pond", "head_m": 10.0, "volume_l": 1.0e6, "area_m2": 500.0, "dist_m": 50.0}]}
+	var h := SitePotential.hydro(survey, 1000.0)
+	_check("hydro known", bool(h["known"]))
+	_check("streams sorted by power", str(h["streams"][0]["name"]) == "Big")
+	_check("rated on the best stream, not the sum", _approx(float(h["stream_w"]),
+		SitePotential.hydro_power_w(20.0, 15.0), 0.01))
+	_check("best is the stream", str(h["best"]) == "stream" and _approx(float(h["power_w"]), float(h["stream_w"]), 1e-3))
+	_check("stored kWh of the pond", _approx(float(h["stored_kwh"]), 13.6204, 0.001))
+	_check("kWh a year = W x 8.76", _approx(float(h["kwh_year"]), float(h["power_w"]) * 8.76, 0.01))
+	survey["streams"] = []
+	h = SitePotential.hydro(survey, 1000.0)
+	_check("no stream: rain on the site", str(h["best"]) == "runoff" and float(h["power_w"]) > 0.0
+		and _approx(float(h["power_w"]), SitePotential.hydro_power_w(SitePotential.runoff_lps(100000.0, 1000.0), 15.0), 1e-3))
+	_check("no survey: unknown", not bool(SitePotential.hydro({}, 1000.0)["known"]))
+	# Miami model (Lieth 1975): at 10 C and 800 mm the temperature limit is
+	# 3000 / (1 + e^(1.315 - 1.19)) = 1406.4 and the rain limit 3000 (1 - e^-0.5312) = 1236.3.
+	_check("Miami NPP by hand", _approx(SitePotential.npp_g_m2(10.0, 800.0), 1236.3, 1.0))
+	var bio := SitePotential.biomass(10.0, 800.0)
+	_check("biomass t/ha", _approx(float(bio["npp_t_ha"]), 12.363, 0.02))
+	_check("biomass limited by rain", str(bio["limit"]).contains("rain"))
+	_check("cold site limited by temperature", not str(SitePotential.biomass(-5.0, 2000.0)["limit"]).contains("rain"))
+	_check("fuel is a share of growth", _approx(float(bio["fuel_t_ha"]),
+		float(bio["npp_t_ha"]) * SitePotential.BIOMASS_HARVEST_SHARE, 1e-4))
+	_check("desert grows little", SitePotential.rating_index("biomass", float(SitePotential.biomass(22.0, 80.0)["npp_t_ha"])) == 0)
+
+
+## The fields added for the potential ratings and the month scrubber.
+func _test_new_data_fields() -> void:
+	var d := SiteReportData.new()
+	_check("data version 2", SiteReportData.VERSION == 2)
+	d.solar_kwh_per_kwp = 1432.5
+	d.solar_monthly_kwh_per_kwp[6] = 180.0
+	d.wind_ref_kwh_per_kw = PackedFloat32Array([300.0, 500.0, 650.0])
+	d.wind_ref_monthly_kwh_per_kw[0] = 70.0
+	var n := d.windrose_sectors
+	d.windrose_monthly_freq.resize(12 * n)
+	d.windrose_monthly_mean_ms.resize(12 * n)
+	d.windrose_monthly_freq.fill(0.0)
+	d.windrose_monthly_mean_ms.fill(0.0)
+	d.windrose_monthly_freq[3 * n + 5] = 0.4
+	d.windrose_monthly_mean_ms[3 * n + 5] = 6.5
+	d.windrose_freq[2] = 0.3
+	var r := SiteReportData.from_dict(d.to_dict())
+	_check("rt kWh/kWp", _approx(r.solar_kwh_per_kwp, 1432.5, 0.01) and _approx(r.solar_monthly_kwh_per_kwp[6], 180.0, 0.01))
+	_check("rt wind kWh/kW", r.wind_ref_kwh_per_kw.size() == 3 and _approx(r.wind_ref_kwh_per_kw[1], 500.0, 0.01)
+		and _approx(r.wind_ref_monthly_kwh_per_kw[0], 70.0, 0.01))
+	var april := r.rose_for_month(3)
+	_check("April's rose", (april["freq"] as PackedFloat32Array).size() == n
+		and _approx((april["freq"] as PackedFloat32Array)[5], 0.4, 1e-4)
+		and _approx((april["mean_ms"] as PackedFloat32Array)[5], 6.5, 1e-4))
+	var year := r.rose_for_month(-1)
+	_check("the year's rose", _approx((year["freq"] as PackedFloat32Array)[2], 0.3, 1e-4))
+	var view: Script = load("res://scenes/ui/site_report_view.gd")
+	_check("site view script loads", view != null and view.can_instantiate())
+	var survey: Script = load("res://core/report/site_hydro_survey.gd")
+	_check("survey script loads", survey != null)
+

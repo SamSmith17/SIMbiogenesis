@@ -15149,45 +15149,78 @@ lays it over what really happened, with error numbers.
   experiment "finished" on its first frame, before the history arrived, until
   `_ready` turned it off. Any new background stepper needs the same.
 
-## Site Report (interactive infographic)
+## Site Report (core/report/ + scenes/ui/site_report_*.gd, rebuilt 2026-12-19)
 
-Full-screen modal giving a **deep single representative year, month-by-month**
-site analysis: solar radiation resource (GHI), PV potential of the *current graph*,
-windrose + wind energy potential, rainflow/precipitation, temperature bands, and
-hydro potential (when the graph has hydro). Opened by the timeline toolbar **📊**
-button (`timeline_ui._on_site_report_pressed`, lazy-instantiated like the Record
-Book) or the `toggle_site_report` input action (**K**, routed via
-`main._unhandled_input`). New files under `core/report/` + `scenes/ui/`:
-- `core/report/site_report_metrics.gd` (`SiteReportMetrics`, pure static): calendar
-  ↔ absolute-hours (same proleptic-Gregorian epoch as `CelestialClock`, so it feeds
-  `SolarUI.evaluate_solar_at`), 8760-hour monthly aggregation (sum/mean/min/max,
-  wet-day counts), windrose sector binning, capacity factor, peak-sun-hours.
-- `core/report/site_report_data.gd` (`SiteReportData`): typed container (12-length
-  monthly arrays + annual scalars + site header + `capacity_signature`) with
-  `to_dict()`/`from_dict()` JSON round-trip.
-- `core/report/site_report_builder.gd` (`SiteReportBuilder extends Node`): async,
-  chunked (`DAYS_PER_CHUNK` days/frame, mirrors `batch_renderer`) engine. Samples
-  `WeatherService` for radiation/wind/precip/temp, reuses `SolarUI.evaluate_solar_at`
-  for PV yield (graph-synced capacity/tilt/azimuth), enumerates graph `wind`/`hydro`
-  items via `model.get_items_in_scope("root")` → `WindTurbineSource`/`HydroSource`
-  adapters. Uses `WeatherService.effective_year(sim_year)` for the representative
-  year. Caches to `user://site_reports/report_v1_<lat>_<lon>_<year>.json`, keyed by a
-  `capacity_signature` (site + PV + turbine/hydro specs + weather source) so an
-  unchanged report re-opens instantly and a graph/site change invalidates it.
-- `core/report/site_report_selftest.gd`: offline deterministic selftest (57 checks:
-  abs-hours vs CelestialClock, windrose bins, monthly aggregation, wet days, capacity
-  factor, data round-trip, and a UI-script compile smoke since the panel/charts have
-  no `class_name`).
-- `scenes/ui/site_report_charts.gd` (`SiteReportCharts`, static): `UITheme`-styled
-  drawers — `draw_monthly_bars`, `draw_temp_band`, `draw_windrose` (+ `windrose_sector_at`).
-- `scenes/ui/site_report_panel.gd`: dim-backdrop centered modal (record_book pattern),
-  scrollable cards (solar/PV/windrose/wind/rain/temp/hydro) with per-month hover, a
-  compute-progress overlay, `Recompute` button, and `CursorController.request_modal`.
-  Ensures weather coverage (fires `request_weather`, waits on `weather_data_ready`
-  with a timeout) before building; offline → PV still computes via clear-sky geometry.
-First-draft limits (stated in the panel footnote): single representative year (no
-multi-year/decade or `ClimateProjectionService` scenarios yet), PV uses SolarUI's
-global tilt/azimuth and ignores 3D shading (live-only), no PNG export.
+Full-screen modal: what the site can make, what is built on it, and how it sits
+in its land and weather. Opened by the timeline's Site Report button
+(`timeline_ui._on_site_report_pressed`, lazy like the Record Book) or
+`toggle_site_report` (**K**).
+- **Layout** (`scenes/ui/site_report_panel.gd`, no class_name): a hero row (the
+  live site view beside four rating cards `rating_<source>`), then sections
+  `section_solar | wind | hydro | biomass | climate | built`, each a
+  SectionHeader. A rating card click = `select_source(id)`: the view switches
+  layer (`RATING_LAYER`) and the page scrolls there (`scroll_to_section`). Charts
+  rise over `ANIM_S`; the month picked in the view highlights every monthly
+  chart. Check API: `ratings()`, `site_view()`, `survey()`, `hydro_result()`.
+  The packing, "site now" (people / labour / cost) and time-use cards are gone
+  (the Packing Lab, the dashboard and the Community schedule have them).
+- **Ratings** (`SitePotential`, pure): Poor / Low / Moderate / Good / Excellent
+  per source, each for what a unit INSTALLED would make, never for what is
+  installed. `BANDS`: solar kWh/kWp a year (800 / 1100 / 1400 / 1700), wind
+  kWh/kW a year (440 / 1050 / 1750 / 2630 = 5 / 12 / 20 / 30 % of rating), hydro
+  W all year (30 / 200 / 1000 / 5000), biomass t dry matter/ha a year (3 / 7 / 12
+  / 18). The band edges are the game's own choice. `assess(d, hydro, forest)`
+  -> four rows {id, name, value, unit, shown, rating, word, score, line}.
+  - Solar: 1 kWp facing the equator at `SolarArrayBuilder.default_tilt_deg`
+    through `SolarUI.evaluate_yield_per_kwp_at` (the builder swaps SolarUI's
+    tilt / azimuth round each call and puts them back).
+  - Wind: a reference 1 kW turbine (`WIND_REF_SPECS` = the default wind node) on
+    10 / 20 / 30 m towers (`WIND_REF_HUBS`; rated on the 20 m one) through
+    `WindTurbineSource.power_kw_from_graph_specs`, open-ground roughness.
+  - Hydro: P = rho g Q H x 0.5 (`HYDRO_EFFICIENCY`, an estimate). Rated on the
+    BEST single stream (flow = base flow + a quarter of the rain on its
+    catchment, `RUNOFF_COEFF`; head = its fall inside the site) or on rain on
+    the site falling half its relief, whichever is more. Never the sum of
+    streams: a tributary's water is also in the stream it joins. Water bodies
+    above the site's low point are listed with their stored kWh.
+  - Biomass: the Miami model (Lieth 1975) from the year's mean temperature and
+    rainfall; fuel = a quarter of growth at 5 kWh/kg (estimates).
+- **`SiteHydroSurvey.survey(loader, centre, radius)`** reads the terrain live: a
+  41 x 41 height grid in the site circle (SoI radius, 120-1500 m), relief, high
+  and low points, a profile between them, streams from the water network with
+  their fall inside the circle, still water with at least 1 m of head. Read at
+  every populate, never cached (the land can be reshaped).
+- **Site view** (`scenes/ui/site_report_view.gd`, preloaded, no class_name): a
+  SubViewport sharing the world with its own orbiting camera (the world's
+  environment with fog off), and a 2D overlay projected through it. Layers
+  `layer_wind | sun | water | systems`: the wind rose draped on the ground with
+  moving streaks; the sun's paths on a dome with a moving sun; streams, water
+  bodies and the steepest fall; pins on what is built. Month buttons
+  `month_<-1..11>` + `play_year`. Drag turns, Ctrl+wheel zooms. `state()`,
+  `set_layer`, `set_month`, `toggle_play`. While the report is the main modal
+  the root viewport's `disable_3d` is set and handed back on close.
+- **Data**: `SiteReportData` VERSION 2 adds `solar_kwh_per_kwp` (+ monthly),
+  `wind_ref_kwh_per_kw` (3 hubs) + monthly, monthly wind roses
+  (`rose_for_month(m)`). `SiteReportBuilder` CACHE_VERSION 3 (async, chunked,
+  cached in `user://site_reports/`, keyed by `capacity_signature`).
+  ⚠ `user://site_reports` is JUNCTIONED into harness sandboxes: a harness run
+  writes the player's real cache, so bump CACHE_VERSION whenever the builder's
+  numbers change (a stale v2 file hid a fix for two runs).
+  ⚠ The builder's per-hub wind year is ONE flat packed array: packed arrays
+  kept in an Array are copies and every write was lost (wind read 0).
+- Charts: `SiteReportCharts` (`draw_rating_card`, `draw_profile`,
+  `draw_named_bars`, `draw_stacked_months`, `draw_monthly_bars(..., grow)`).
+- Kept: the Sun and shade card (`SunShadeCard`), worst weeks, the two carpet
+  plots (`_carpet_pv`, `_carpet_note`), the picture export.
+- Gates: `core/report/site_report_selftest.gd` (111) and
+  `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/site_report_check.gd -Label site_report -Timeout 900`
+  (48, also with `-UserArgs @("--window-size=1280x720")`: real clicks on the
+  layer chips, a month, a rating card, a drag; UiAudit; the 3D handed back).
+  Tour stop `26_site_report`.
+- Not done: multi-year or climate-scenario reports, terrain shade in the PV
+  yield, seasonal stream flow (the hydro figure is the year's average), wind
+  sheltering by trees and buildings, a biomass estimate from the trees that
+  actually stand there.
 
 ## Linkage Lab (scissor-linkage designer port, `core/linkage/`)
 

@@ -6,8 +6,8 @@ extends RefCounted
 ## bridge's summary has every person's hours adding to a day, sleep and work
 ## in it and the rota's planned hours beside the measured; a scrub back is not
 ## counted. Then the readouts with REAL clicks: the Community schedule's
-## Balance tab (tiles, the ATUS chart, a bar per person), the Site Report's
-## Time use card, the dashboard's work line. UiAudit on the Balance tab. Shots.
+## Balance tab (tiles, the ATUS chart, a bar per person) and the dashboard's
+## work line. UiAudit on the Balance tab. Shots.
 
 var _fails: Array = []
 var _dir := ""
@@ -131,30 +131,6 @@ func run(main: Node, harness: Node) -> Dictionary:
 		_ok(int(audit.get("errors", 0)) == 0, "UiAudit: no errors on the Balance tab")
 		cs.call("close")
 		await _frames(tree, 4)
-
-	# --- the Site Report's card ---
-	tlui.call("_on_site_report_pressed")
-	var sr: Node = tlui.get("_site_report_panel")
-	t0 = Time.get_ticks_msec()
-	while Time.get_ticks_msec() - t0 < 120000:
-		await tree.create_timer(0.5, true, false, true).timeout
-		var card := _find(sr, "TimeUseCard") as Control if sr != null else null
-		if card != null and card.is_visible_in_tree() and str(sr.get("_time_use_stat").text).begins_with("Work this site takes"):
-			break
-	var card2 := _find(sr, "TimeUseCard") as Control if sr != null else null
-	var stat_txt := str(sr.get("_time_use_stat").text) if sr != null and sr.get("_time_use_stat") != null else ""
-	_ok(card2 != null and stat_txt.begins_with("Work this site takes"), "Site Report: the Time use card (%s)" % stat_txt.left(60))
-	if card2 != null:
-		var p2 := card2.get_parent()
-		while p2 != null and not (p2 is ScrollContainer):
-			p2 = p2.get_parent()
-		if p2 != null:
-			(p2 as ScrollContainer).ensure_control_visible(card2)
-		await _frames(tree, 6)
-		_shot(vp, "02_site_report")
-	if sr != null and bool(sr.call("is_open")):
-		sr.call("close")
-	await _frames(tree, 4)
 
 	# --- the dashboard's work line ---
 	var gv := ServiceLocator.graph()

@@ -18,7 +18,7 @@ signal progress(frac: float)
 signal report_ready(data: SiteReportData)
 
 const CACHE_DIR := "user://site_reports/"
-const CACHE_VERSION := 1
+const CACHE_VERSION := 3
 ## Days computed per frame. 365 days / 20 ≈ 19 frames; each day = 24 h of
 ## sampling + PV eval, comfortably under a frame budget.
 const DAYS_PER_CHUNK := 20
@@ -43,6 +43,10 @@ var _temp := PackedFloat32Array()
 var _wind_ms := PackedFloat32Array()
 var _wind_dir := PackedFloat32Array()
 var _wind_kw := PackedFloat32Array()
+var _pv_ref := PackedFloat32Array()
+## One hourly series per SitePotential.WIND_REF_HUBS.
+var _wind_ref := PackedFloat32Array()
+var _wind_ref_n := 0
 
 var _wind_specs: Array = []
 var _hydro_specs: Array = []
@@ -177,6 +181,11 @@ func start(main: Node, solar_ui: Node, model: Object, sim_year: int,
 	_wind_ms = _alloc(n)
 	_wind_dir = _alloc(n)
 	_wind_kw = _alloc(n)
+	_pv_ref = _alloc(n)
+	# One flat array, a year per hub height: a packed array kept inside an
+	# Array is a copy, and writes to it are lost.
+	_wind_ref_n = n
+	_wind_ref = _alloc(n * SitePotential.WIND_REF_HUBS.size())
 
 	_day = 0
 	_active = true
@@ -238,10 +247,28 @@ func _compute_day(doy: int) -> void:
 
 		# PV yield via the shared pure evaluator (uses graph-synced capacity).
 		var pv := 0.0
+		var pv_ref := 0.0
 		if _solar_ui != null and _solar_ui.has_method("evaluate_solar_at"):
 			var abs_h := SiteReportMetrics.date_to_abs_hours(_year, m, d, hf)
 			pv = float(_solar_ui.call("evaluate_solar_at", abs_h))
+			# The same sky on a reference 1 kWp: the site's solar potential
+			# whatever is installed.
+			# It faces the equator at the latitude's best fixed tilt, not the
+			# way the site's own panels happen to lie.
+			if _solar_ui.has_method("evaluate_yield_per_kwp_at"):
+				var tilt0: Variant = _solar_ui.get("panel_tilt_degrees")
+				var az0: Variant = _solar_ui.get("panel_azimuth_degrees")
+				_solar_ui.set("panel_tilt_degrees", SolarArrayBuilder.default_tilt_deg(_data.latitude))
+				_solar_ui.set("panel_azimuth_degrees", SolarArrayBuilder.default_azimuth_deg(_data.latitude))
+				pv_ref = float(_solar_ui.call("evaluate_yield_per_kwp_at", abs_h))
+				_solar_ui.set("panel_tilt_degrees", tilt0)
+				_solar_ui.set("panel_azimuth_degrees", az0)
 		_pv[idx] = maxf(pv, 0.0)
+		_pv_ref[idx] = maxf(pv_ref, 0.0)
+
+		# A reference 1 kW turbine at each hub height (real wind only).
+		for hi in SitePotential.WIND_REF_HUBS.size():
+			_wind_ref[hi * _wind_ref_n + idx] = SitePotential.wind_ref_kw(wspd, SitePotential.WIND_REF_HUBS[hi]) if has_ws else 0.0
 
 		# Wind power summed across all graph turbines this hour.
 		var wkw := 0.0
@@ -269,6 +296,16 @@ func _finalize() -> void:
 	_data.pv_annual_kwh = SiteReportMetrics.annual_sum(_pv)
 	_data.pv_capacity_factor = SiteReportMetrics.capacity_factor(
 		_data.pv_annual_kwh, _data.pv_peak_kw)
+
+	_data.solar_monthly_kwh_per_kwp = SiteReportMetrics.monthly_sum(_pv_ref)
+	_data.solar_kwh_per_kwp = SiteReportMetrics.annual_sum(_pv_ref)
+	var ref_year := PackedFloat32Array()
+	for hi in SitePotential.WIND_REF_HUBS.size():
+		var year_h := _wind_ref.slice(hi * _wind_ref_n, (hi + 1) * _wind_ref_n)
+		ref_year.append(SiteReportMetrics.annual_sum(year_h))
+		if hi == SitePotential.WIND_RATING_HUB:
+			_data.wind_ref_monthly_kwh_per_kw = SiteReportMetrics.monthly_sum(year_h)
+	_data.wind_ref_kwh_per_kw = ref_year
 
 	# --- Wind ---
 	_data.wind_monthly_kwh = SiteReportMetrics.monthly_sum(_wind_kw)
@@ -328,6 +365,8 @@ func _finalize() -> void:
 	_wind_ms = PackedFloat32Array()
 	_wind_dir = PackedFloat32Array()
 	_wind_kw = PackedFloat32Array()
+	_pv_ref = PackedFloat32Array()
+	_wind_ref = PackedFloat32Array()
 	report_ready.emit(_data)
 
 
@@ -363,6 +402,28 @@ func _compute_windrose() -> void:
 	_data.windrose_freq = freq
 	_data.windrose_mean_ms = meanv
 	_data.windrose_energy = energy
+	# The same rose month by month (the report's month scrubber).
+	var mfreq := PackedFloat32Array(); mfreq.resize(12 * n); mfreq.fill(0.0)
+	var mmean := PackedFloat32Array(); mmean.resize(12 * n); mmean.fill(0.0)
+	var mtotal := PackedFloat32Array(); mtotal.resize(12); mtotal.fill(0.0)
+	for i in range(_wind_ms.size()):
+		var spd2 := _wind_ms[i]
+		var dir2 := _wind_dir[i]
+		if is_nan(spd2) or is_nan(dir2):
+			continue
+		var mo := SiteReportMetrics.month_day_from_doy(mini(int(i / 24.0), SiteReportMetrics.DAYS_PER_YEAR - 1)).x - 1
+		var k := mo * n + SiteReportMetrics.windrose_sector_index(dir2, n)
+		mfreq[k] += 1.0
+		mmean[k] += spd2
+		mtotal[mo] += 1.0
+	for mo2 in 12:
+		for s2 in n:
+			var k2 := mo2 * n + s2
+			var c := mfreq[k2]
+			mmean[k2] = mmean[k2] / c if c > 0.0 else 0.0
+			mfreq[k2] = c / mtotal[mo2] if mtotal[mo2] > 0.0 else 0.0
+	_data.windrose_monthly_freq = mfreq
+	_data.windrose_monthly_mean_ms = mmean
 
 
 # ---------------------------------------------------------------------------

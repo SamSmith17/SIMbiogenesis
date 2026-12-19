@@ -1,20 +1,29 @@
 extends Control
 
-## Site Report — interactive, site-specific infographic modal.
+## Site Report: what this site can make, what is built on it, and how it sits
+## in its land and weather.
 ##
-## Opened from the timeline toolbar (📊) or the `toggle_site_report` key. Computes
-## a full representative year of month-by-month site analysis (solar radiation,
-## PV potential of the current graph, windrose + wind energy, rainflow, and
-## temperature) via SiteReportBuilder (async, chunked, disk-cached), then paints
-## it into a scrollable set of cards using SiteReportCharts.
+## Opened from the timeline toolbar or the `toggle_site_report` key. The top is
+## a live view of the site (SiteReportView: the wind rose, the sun's path, the
+## water and what is built, drawn over the real world) beside a rating for each
+## source (SitePotential: solar, wind, hydro, biomass) whatever is installed.
+## Below, a section per source, the climate, and the systems on the site.
 ##
-## Structure follows record_book_panel.gd (added to the parent CanvasLayer so the
-## modal isn't clipped by the timeline bar; CursorController.request_modal to
-## release the mouse).
+## A representative year is computed by SiteReportBuilder (async, chunked,
+## cached on disk). The terrain reading (SiteHydroSurvey), the ratings and the
+## list of what is built are worked out each time the report is filled, so an
+## edit to the land or the site is never served stale.
 
 const MONTHS := SiteReportMetrics.MONTH_ABBR
 const MODAL_NAME := "site_report"
 const WEATHER_WAIT_TIMEOUT_S := 10.0
+const ViewScript := preload("res://scenes/ui/site_report_view.gd")
+## Seconds the gauges and bars take to rise when the report is filled.
+const ANIM_S := 1.3
+const HERO_H := 580
+const RATINGS_W := 430
+## Which view layer goes with which rating card.
+const RATING_LAYER := {"solar": "sun", "wind": "wind", "hydro": "water"}
 
 var _timeline: Node = null
 var _main_node: Node = null
@@ -34,7 +43,6 @@ var _footnote_lbl: Label = null
 # Chart canvases + their hover state.
 var _solar_canvas: Control = null
 var _pv_canvas: Control = null
-var _wind_rose_canvas: Control = null
 var _wind_canvas: Control = null
 var _precip_canvas: Control = null
 var _temp_canvas: Control = null
@@ -56,11 +64,37 @@ var _hydro_stat: RichTextLabel = null
 var _hover: Dictionary = {}   # canvas instance id -> month/sector idx
 
 var _builder: SiteReportBuilder = null
-var _packing_stat: RichTextLabel = null
-var _site_now_stat: RichTextLabel = null
-var _time_use_bars: TimeUseBars = null
-var _time_use_stat: RichTextLabel = null
 var _worst_week_stat: RichTextLabel = null
+
+# The live site view, the ratings and what they are worked out from.
+var _view: Control = null
+var _rating_cards: Dictionary = {}   # source id -> Control
+var _rating_rows: Dictionary = {}    # source id -> SitePotential row
+var _rating_hover := ""
+var _verdict: RichTextLabel = null
+var _survey: Dictionary = {}
+var _hydro_res: Dictionary = {}
+var _biomass: Dictionary = {}
+var _structures: Array = []
+var _sections: Dictionary = {}       # section id -> Control (scroll targets)
+var _sel_month := -1
+var _anim := 1.0
+var _kwp_canvas: Control = null
+var _wind_speed_canvas: Control = null
+var _hub_canvas: Control = null
+var _profile_canvas: Control = null
+var _profile_hover_x := -1.0
+var _biomass_canvas: Control = null
+var _biomass_stat: RichTextLabel = null
+var _kwp_stat: RichTextLabel = null
+var _wind_speed_stat: RichTextLabel = null
+var _profile_stat: RichTextLabel = null
+var _made_canvas: Control = null
+var _made_stat: RichTextLabel = null
+var _built_tiles: StatTiles = null
+var _built_stat: RichTextLabel = null
+var _prev_disable_3d := false
+var _took_disable_3d := false
 ## The last sun and shade study of this world (hidden until there is one).
 var _sun_card: Control = null
 var _sun_title: Label = null
@@ -168,7 +202,7 @@ func _build_header(parent: VBoxContainer) -> void:
 	hbox.add_child(title_box)
 
 	_header_lbl = Label.new()
-	_header_lbl.text = "📊 Site Report"
+	_header_lbl.text = "Site Report"
 	_header_lbl.add_theme_color_override("font_color", UITheme.C_PRIMARY)
 	_header_lbl.add_theme_font_size_override("font_size", UITheme.FONT_XL)
 	title_box.add_child(_header_lbl)
@@ -188,7 +222,7 @@ func _build_header(parent: VBoxContainer) -> void:
 	hbox.add_child(_source_chip)
 
 	var refresh_btn := Button.new()
-	refresh_btn.text = "⟳ Recompute"
+	refresh_btn.text = "Recompute"
 	refresh_btn.focus_mode = Control.FOCUS_NONE
 	refresh_btn.tooltip_text = "Discard the cached report and recompute for the current site + graph."
 	UITheme.style_button(refresh_btn)
@@ -196,7 +230,7 @@ func _build_header(parent: VBoxContainer) -> void:
 	hbox.add_child(refresh_btn)
 
 	_export_btn = Button.new()
-	_export_btn.text = "📷 PNG"
+	_export_btn.text = "Save picture"
 	_export_btn.focus_mode = Control.FOCUS_NONE
 	_export_btn.tooltip_text = "Save this report as a PNG under the game's screenshots folder."
 	UITheme.style_button(_export_btn)
@@ -240,70 +274,126 @@ func _on_export_pressed() -> void:
 	var err := out.save_png(path)
 	_export_btn.disabled = false
 	if err != OK:
-		_export_btn.text = "📷 failed"
+		_export_btn.text = "Could not save"
 	else:
-		_export_btn.text = "📷 " + path.get_file()
+		_export_btn.text = path.get_file()
 		print("SiteReport: exported %s (%d x %d)" % [ProjectSettings.globalize_path(path), out.get_width(), out.get_height()])
 	get_tree().create_timer(4.0).timeout.connect(func() -> void:
 		if is_instance_valid(_export_btn):
-			_export_btn.text = "📷 PNG")
+			_export_btn.text = "Save picture")
 
 
 func _build_cards(parent: VBoxContainer) -> void:
-	# Solar resource + PV potential side by side.
-	var row1 := HBoxContainer.new()
-	row1.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row1.add_theme_constant_override("separation", UITheme.SPACE_MD)
-	parent.add_child(row1)
+	_build_hero(parent)
+
+	# --- The sun ---
+	_section(parent, "solar", "The sun", "sun", "What a kilowatt of panels makes here, whatever is installed")
+	var row1 := _row(parent)
+	_kwp_canvas = Control.new()
+	_kwp_stat = _mk_stat()
+	_add_card(row1, "Each kW of panels makes", _kwp_canvas, _kwp_stat, _draw_kwp)
 	_solar_canvas = Control.new()
 	_solar_stat = _mk_stat()
-	_add_card(row1, "☀ Solar Radiation Resource", _solar_canvas, _solar_stat, _draw_solar)
-	_pv_canvas = Control.new()
-	_pv_stat = _mk_stat()
-	_add_card(row1, "🔆 PV Potential (current graph)", _pv_canvas, _pv_stat, _draw_pv)
-
+	_add_card(row1, "Sunlight on level ground", _solar_canvas, _solar_stat, _draw_solar)
 	_build_sun_card(parent)
 
-	# Wind rose + wind energy.
-	var row2 := HBoxContainer.new()
-	row2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row2.add_theme_constant_override("separation", UITheme.SPACE_MD)
-	parent.add_child(row2)
-	_wind_rose_canvas = Control.new()
-	var rose_stat := _mk_stat()
-	_add_card(row2, "🧭 Wind Rose", _wind_rose_canvas, rose_stat, _draw_windrose, 190)
+	# --- The wind ---
+	_section(parent, "wind", "The wind", "wind", "A small turbine's yield for each kW of its rating")
+	var row2 := _row(parent)
 	_wind_canvas = Control.new()
 	_wind_stat = _mk_stat()
-	_add_card(row2, "🌀 Wind Energy Potential", _wind_canvas, _wind_stat, _draw_wind, 190)
+	_add_card(row2, "Each kW of turbine makes (20 m tower)", _wind_canvas, _wind_stat, _draw_wind, 170)
+	var col2 := VBoxContainer.new()
+	col2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col2.add_theme_constant_override("separation", UITheme.SPACE_MD)
+	row2.add_child(col2)
+	_hub_canvas = Control.new()
+	_add_card(col2, "A taller tower", _hub_canvas, _mk_stat(), _draw_hubs, 78)
+	_wind_speed_canvas = Control.new()
+	_wind_speed_stat = _mk_stat()
+	_add_card(col2, "Mean wind speed", _wind_speed_canvas, _wind_speed_stat, _draw_wind_speed, 92)
 
-	# Rainflow + temperature.
-	var row3 := HBoxContainer.new()
-	row3.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row3.add_theme_constant_override("separation", UITheme.SPACE_MD)
-	parent.add_child(row3)
+	# --- Water ---
+	_section(parent, "hydro", "Water and the fall of the land", "waves", "Streams, water held above the site, and rain running off it")
+	var row3 := _row(parent)
+	_profile_canvas = Control.new()
+	_profile_stat = _mk_stat()
+	_add_card(row3, "The land from its highest point to its lowest", _profile_canvas, _profile_stat, _draw_profile, 170)
 	_precip_canvas = Control.new()
 	_precip_stat = _mk_stat()
-	_add_card(row3, "🌧 Rainflow (precipitation)", _precip_canvas, _precip_stat, _draw_precip)
+	_add_card(row3, "Rain and snow", _precip_canvas, _precip_stat, _draw_precip, 170)
+	_hydro_stat = _mk_stat()
+	_hydro_card = PanelContainer.new()
+	_hydro_card.name = "HydroPotentialCard"
+	_hydro_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_hydro_card.add_theme_stylebox_override("panel", UITheme.card_style())
+	parent.add_child(_hydro_card)
+	_hydro_card.add_child(_hydro_stat)
+
+	# --- Biomass ---
+	_section(parent, "biomass", "What grows here", "trees", "Plant growth the climate allows, and the fuel in it")
+	_biomass_canvas = Control.new()
+	_biomass_stat = _mk_stat()
+	_add_card(parent, "A hectare a year", _biomass_canvas, _biomass_stat, _draw_biomass, 70)
+
+	# --- Climate ---
+	_section(parent, "climate", "The climate", "thermometer", "The year this report is worked out from")
+	var row5 := _row(parent)
 	_temp_canvas = Control.new()
 	_temp_stat = _mk_stat()
-	_add_card(row3, "🌡 Temperature", _temp_canvas, _temp_stat, _draw_temp)
+	_add_card(row5, "Temperature", _temp_canvas, _temp_stat, _draw_temp)
+	# The worst weeks of the weather year already loaded (WorstWeek): reads
+	# WeatherService, never starts a fetch.
+	var ww_card := PanelContainer.new()
+	ww_card.name = "WorstWeeksCard"
+	ww_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ww_card.add_theme_stylebox_override("panel", UITheme.card_style())
+	row5.add_child(ww_card)
+	var ww_vb := VBoxContainer.new()
+	ww_vb.add_theme_constant_override("separation", UITheme.SPACE_XS)
+	ww_card.add_child(ww_vb)
+	ww_vb.add_child(_card_title("Hardest weeks"))
+	_worst_week_stat = _mk_stat()
+	ww_vb.add_child(_worst_week_stat)
 
-	# Hydro (hidden unless the graph has hydro items).
-	var row4 := HBoxContainer.new()
-	row4.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	parent.add_child(row4)
-	_hydro_canvas = Control.new()
-	_hydro_stat = _mk_stat()
-	_hydro_card = _add_card(row4, "💧 Hydro Potential (current graph)", _hydro_canvas, _hydro_stat, _draw_hydro)
-	_hydro_card.visible = false
+	# --- What is built here ---
+	_section(parent, "built", "What is built here", "house", "The systems and structures on the site now")
+	_built_tiles = StatTiles.make(6)
+	_built_tiles.name = "built_tiles"
+	parent.add_child(_built_tiles)
+	var row6 := _row(parent)
+	_made_canvas = Control.new()
+	_made_stat = _mk_stat()
+	_add_card(row6, "What the installed systems make", _made_canvas, _made_stat, _draw_made, 170)
+	var b_card := PanelContainer.new()
+	b_card.name = "StructuresCard"
+	b_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b_card.add_theme_stylebox_override("panel", UITheme.card_style())
+	row6.add_child(b_card)
+	var b_vb := VBoxContainer.new()
+	b_vb.add_theme_constant_override("separation", UITheme.SPACE_XS)
+	b_card.add_child(b_vb)
+	b_vb.add_child(_card_title("Structures"))
+	_built_stat = _mk_stat()
+	b_vb.add_child(_built_stat)
+	var show_btn := Button.new()
+	show_btn.name = "show_built"
+	show_btn.text = "Show them on the site"
+	show_btn.focus_mode = Control.FOCUS_NONE
+	show_btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	show_btn.custom_minimum_size = Vector2(200, 32)
+	UITheme.style_button(show_btn)
+	show_btn.pressed.connect(func() -> void: _show_layer("systems"))
+	b_vb.add_child(show_btn)
+	# Kept for the installed-hydro chart some checks read.
+	_pv_canvas = _made_canvas
+	_pv_stat = _made_stat
+	_hydro_canvas = _made_canvas
 
 	# The year hour by hour (carpet plots): a column per day, midnight at the
 	# top, so the seasons read across and the daily rhythm down.
-	var row_c := HBoxContainer.new()
-	row_c.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row_c.add_theme_constant_override("separation", UITheme.SPACE_SM)
-	parent.add_child(row_c)
-	for spec in [["🔆 PV output, hour by hour", "pv"], ["🌡 Temperature, hour by hour", "temp"]]:
+	var row_c := _row(parent)
+	for spec in [["Solar output, hour by hour", "pv"], ["Temperature, hour by hour", "temp"]]:
 		var card := PanelContainer.new()
 		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		card.add_theme_stylebox_override("panel", UITheme.card_style())
@@ -311,11 +401,7 @@ func _build_cards(parent: VBoxContainer) -> void:
 		var vb := VBoxContainer.new()
 		vb.add_theme_constant_override("separation", UITheme.SPACE_XS)
 		card.add_child(vb)
-		var t := Label.new()
-		t.text = str(spec[0])
-		t.add_theme_color_override("font_color", UITheme.C_TEXT)
-		t.add_theme_font_size_override("font_size", UITheme.FONT_MD)
-		vb.add_child(t)
+		vb.add_child(_card_title(str(spec[0])))
 		var cp := CarpetPlot.new()
 		cp.name = "carpet_%s" % str(spec[1])
 		cp.custom_minimum_size = Vector2(0, 190)
@@ -331,91 +417,135 @@ func _build_cards(parent: VBoxContainer) -> void:
 		else:
 			_carpet_temp = cp
 
-	# Packing & logistics (PACKING_PLAN.md Phase 2) — text-only card computed
-	# LIVE at populate time from the current graph + placed props (cheap
-	# greedy solve), deliberately outside the cached report pipeline so a
-	# graph edit never serves a stale packing verdict.
-	var row5 := HBoxContainer.new()
-	row5.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	parent.add_child(row5)
-	var pack_card := PanelContainer.new()
-	pack_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	pack_card.add_theme_stylebox_override("panel", UITheme.card_style())
-	row5.add_child(pack_card)
-	var pack_vb := VBoxContainer.new()
-	pack_vb.add_theme_constant_override("separation", UITheme.SPACE_XS)
-	pack_card.add_child(pack_vb)
-	var pack_title := Label.new()
-	pack_title.text = "📦 Packing & Logistics — will it fit?"
-	pack_title.add_theme_color_override("font_color", UITheme.C_TEXT)
-	pack_title.add_theme_font_size_override("font_size", UITheme.FONT_MD)
-	pack_vb.add_child(pack_title)
-	_packing_stat = _mk_stat()
-	pack_vb.add_child(_packing_stat)
-	var lab_btn := Button.new()
-	lab_btn.text = "🧳 Open Packing Lab…"
-	lab_btn.focus_mode = Control.FOCUS_NONE
-	lab_btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	lab_btn.pressed.connect(_open_packing_lab)
-	pack_vb.add_child(lab_btn)
 
-	# The site as it stands: people and camps, the ponds, labour, cost —
-	# everything the year-round charts above do not carry. Live at populate
-	# time, like the packing card.
-	var row6 := HBoxContainer.new()
-	row6.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	parent.add_child(row6)
-	var now_card := PanelContainer.new()
-	now_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	now_card.add_theme_stylebox_override("panel", UITheme.card_style())
-	row6.add_child(now_card)
-	var now_vb := VBoxContainer.new()
-	now_vb.add_theme_constant_override("separation", UITheme.SPACE_XS)
-	now_card.add_child(now_vb)
-	var now_title := Label.new()
-	now_title.text = "🏕 The site now — people, water, labour, cost"
-	now_title.add_theme_color_override("font_color", UITheme.C_TEXT)
-	now_title.add_theme_font_size_override("font_size", UITheme.FONT_MD)
-	now_vb.add_child(now_title)
-	_site_now_stat = _mk_stat()
-	now_vb.add_child(_site_now_stat)
-	# How the community spends its time (NpcTimeUse), live like the card above.
-	var tu_card := PanelContainer.new()
-	tu_card.name = "TimeUseCard"
-	tu_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	tu_card.add_theme_stylebox_override("panel", UITheme.card_style())
-	parent.add_child(tu_card)
-	var tu_vb := VBoxContainer.new()
-	tu_vb.add_theme_constant_override("separation", UITheme.SPACE_XS)
-	tu_card.add_child(tu_vb)
-	var tu_title := Label.new()
-	tu_title.text = "🕑 Time use — how the people here spend their days"
-	tu_title.add_theme_color_override("font_color", UITheme.C_TEXT)
-	tu_title.add_theme_font_size_override("font_size", UITheme.FONT_MD)
-	tu_vb.add_child(tu_title)
-	_time_use_stat = _mk_stat()
-	tu_vb.add_child(_time_use_stat)
-	_time_use_bars = TimeUseBars.new()
-	_time_use_bars.mode = "groups"
-	tu_vb.add_child(_time_use_bars)
+## The top of the report: the live site view beside a rating per source.
+func _build_hero(parent: VBoxContainer) -> void:
+	var hero := HBoxContainer.new()
+	hero.name = "Hero"
+	hero.custom_minimum_size = Vector2(0, HERO_H)
+	hero.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hero.add_theme_constant_override("separation", UITheme.SPACE_MD)
+	parent.add_child(hero)
 
-	# The worst weeks of the weather year already loaded (WorstWeek, F-009
-	# slice 2): reads WeatherService, never starts a fetch, runs no design.
-	var ww_card := PanelContainer.new()
-	ww_card.name = "WorstWeeksCard"
-	ww_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	ww_card.add_theme_stylebox_override("panel", UITheme.card_style())
-	parent.add_child(ww_card)
-	var ww_vb := VBoxContainer.new()
-	ww_vb.add_theme_constant_override("separation", UITheme.SPACE_XS)
-	ww_card.add_child(ww_vb)
-	var ww_title := Label.new()
-	ww_title.text = "🌦 Worst weeks"
-	ww_title.add_theme_color_override("font_color", UITheme.C_TEXT)
-	ww_title.add_theme_font_size_override("font_size", UITheme.FONT_MD)
-	ww_vb.add_child(ww_title)
-	_worst_week_stat = _mk_stat()
-	ww_vb.add_child(_worst_week_stat)
+	var frame := PanelContainer.new()
+	frame.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	frame.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var fsb := UITheme.card_style()
+	fsb.set_content_margin_all(2)
+	frame.add_theme_stylebox_override("panel", fsb)
+	frame.clip_contents = true
+	hero.add_child(frame)
+	_view = ViewScript.new()
+	_view.name = "SiteView"
+	_view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	frame.add_child(_view)
+	_view.connect("month_changed", _on_view_month)
+
+	var right := VBoxContainer.new()
+	right.name = "Ratings"
+	right.custom_minimum_size = Vector2(RATINGS_W, 0)
+	right.add_theme_constant_override("separation", UITheme.SPACE_SM)
+	hero.add_child(right)
+	_verdict = _mk_stat()
+	_verdict.name = "verdict"
+	_verdict.add_theme_font_size_override("normal_font_size", UITheme.FONT_MD)
+	_verdict.add_theme_color_override("default_color", UITheme.C_TEXT)
+	right.add_child(_verdict)
+	for id in SitePotential.SOURCES:
+		var c := Control.new()
+		c.name = "rating_%s" % id
+		c.custom_minimum_size = Vector2(0, 100)
+		c.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		c.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		c.mouse_filter = Control.MOUSE_FILTER_STOP
+		c.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		c.tooltip_text = "Show this in the report"
+		c.draw.connect(_draw_rating.bind(id))
+		c.mouse_entered.connect(func() -> void:
+			_rating_hover = id
+			c.queue_redraw())
+		c.mouse_exited.connect(func() -> void:
+			if _rating_hover == id:
+				_rating_hover = ""
+			c.queue_redraw())
+		c.gui_input.connect(_on_rating_input.bind(id))
+		right.add_child(c)
+		_rating_cards[id] = c
+
+
+func _row(parent: Control) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_theme_constant_override("separation", UITheme.SPACE_MD)
+	parent.add_child(row)
+	return row
+
+
+func _section(parent: Control, id: String, title: String, icon: String, note: String) -> void:
+	var gap := Control.new()
+	gap.custom_minimum_size = Vector2(0, UITheme.SPACE_SM)
+	parent.add_child(gap)
+	var h := SectionHeader.make(title, icon, note)
+	h.name = "section_%s" % id
+	parent.add_child(h)
+	_sections[id] = h
+
+
+func _card_title(text: String) -> Label:
+	var t := Label.new()
+	t.text = text
+	t.add_theme_color_override("font_color", UITheme.C_TEXT)
+	t.add_theme_font_size_override("font_size", UITheme.FONT_MD)
+	return t
+
+
+func _draw_rating(id: String) -> void:
+	var c: Control = _rating_cards.get(id)
+	if c == null or not _rating_rows.has(id):
+		return
+	var sel := _view != null and str(RATING_LAYER.get(id, "")) == str(_view.call("layer"))
+	SiteReportCharts.draw_rating_card(c, _rating_rows[id], _anim, _rating_hover == id, sel)
+
+
+func _on_rating_input(event: InputEvent, id: String) -> void:
+	if event is InputEventMouseButton and (event as InputEventMouseButton).pressed \
+			and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+		select_source(id)
+
+
+## A rating card was clicked: the site view shows that source and the page
+## scrolls to its section.
+func select_source(id: String) -> void:
+	if RATING_LAYER.has(id) and _view != null:
+		_view.call("set_layer", str(RATING_LAYER[id]))
+	for c in _rating_cards.values():
+		(c as Control).queue_redraw()
+	scroll_to_section(id)
+
+
+func scroll_to_section(id: String) -> void:
+	var h: Control = _sections.get(id)
+	if h == null or _scroll == null:
+		return
+	var target := maxf(h.position.y - 8.0, 0.0)
+	var tw := create_tween()
+	tw.tween_property(_scroll, "scroll_vertical", int(target), 0.45).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+
+
+func _show_layer(layer: String) -> void:
+	if _view != null:
+		_view.call("set_layer", layer)
+	if _scroll != null:
+		var tw := create_tween()
+		tw.tween_property(_scroll, "scroll_vertical", 0, 0.4).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	for c in _rating_cards.values():
+		(c as Control).queue_redraw()
+
+
+func _on_view_month(m: int) -> void:
+	_sel_month = m
+	_redraw_charts()
 
 
 ## Sun and shade: what the last study found. Totals, the three maps, how the
@@ -638,7 +768,7 @@ func _build_progress_overlay(parent: Control) -> void:
 	vb.add_child(_progress_bar)
 
 	var hint := Label.new()
-	hint.text = "Analyzing a full year of hourly weather + physics for this site."
+	hint.text = "Reading a full year of hourly weather for this site."
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hint.add_theme_color_override("font_color", UITheme.C_TEXT_M)
@@ -675,6 +805,16 @@ func open() -> void:
 	if _claimed_main_modal:
 		CursorController.request_modal(MODAL_NAME, Callable(self, "close"))
 		HudLayout.claim_modal(MODAL_NAME)
+		# The report covers the screen and draws the world itself (the site
+		# view): the game window's own 3D is not drawn under it meanwhile.
+		var root := get_tree().root
+		_prev_disable_3d = root.disable_3d
+		root.disable_3d = true
+		_took_disable_3d = true
+	if _view != null:
+		_view.call("setup", _main_node)
+		_view.call("set_active", true)
+	set_process(true)
 	_begin(false)
 
 
@@ -682,6 +822,12 @@ func close() -> void:
 	visible = false
 	_waiting_weather = false
 	set_process(false)
+	if _view != null:
+		_view.call("set_active", false)
+	if _took_disable_3d:
+		_took_disable_3d = false
+		if is_inside_tree():
+			get_tree().root.disable_3d = _prev_disable_3d
 	if _builder != null and _builder.is_building():
 		_builder.cancel()
 		_building = false
@@ -693,6 +839,12 @@ func close() -> void:
 
 func is_open() -> bool:
 	return visible
+
+
+func _exit_tree() -> void:
+	if _took_disable_3d:
+		_took_disable_3d = false
+		get_tree().root.disable_3d = _prev_disable_3d
 
 
 # ---------------------------------------------------------------------------
@@ -737,26 +889,25 @@ func _begin(force: bool) -> void:
 			WeatherService.call("request_weather", lat, lon, int(WeatherService.effective_year(sim_year)))
 		_waiting_weather = true
 		_weather_wait_left = WEATHER_WAIT_TIMEOUT_S
-		set_process(true)
 
 
 func _process(delta: float) -> void:
+	if _anim < 1.0:
+		_anim = minf(_anim + delta / ANIM_S, 1.0)
+		_redraw_charts()
 	if not _waiting_weather:
-		set_process(false)
 		return
 	_weather_wait_left -= delta
 	var refs := _resolve_refs()
 	var main: Node = refs["main"]
 	if main == null:
 		_waiting_weather = false
-		set_process(false)
 		return
 	var lat := float(main.get("latitude")) if main.get("latitude") != null else 0.0
 	var lon := float(main.get("longitude")) if main.get("longitude") != null else 0.0
 	var covers := WeatherService.has_full_year(lat, lon)
 	if covers or _weather_wait_left <= 0.0:
 		_waiting_weather = false
-		set_process(false)
 		_progress_lbl.text = "Computing site report…"
 		_start_builder(main, refs["solar_ui"], refs["model"], _current_sim_year(main))
 
@@ -765,7 +916,6 @@ func _on_weather_ready(_lat: float, _lon: float, _year: int) -> void:
 	if not visible or not _waiting_weather:
 		return
 	_waiting_weather = false
-	set_process(false)
 	var refs := _resolve_refs()
 	var main: Node = refs["main"]
 	if main == null:
@@ -808,18 +958,18 @@ func _on_recompute_pressed() -> void:
 # ---------------------------------------------------------------------------
 
 func _populate() -> void:
-	_refresh_packing_card()
-	_refresh_site_now_card()
-	_refresh_time_use_card()
 	_refresh_worst_weeks_card()
 	_refresh_sun_card()
 	if _data == null:
 		return
 	var d := _data
+	var refs := _resolve_refs()
+	var main: Node = refs["main"]
+	var muted := UITheme.C_TEXT_M.to_html(false)
 	_fill_carpets(d)
-	var src_txt: String = {"archive": I18n.f("🌎 Archive {year}", {"year": "%d" % d.year}),
-		"generated": I18n.f("🔮 Generated {year}", {"year": "%d" % d.year}),
-		"synthetic": "🔄 Synthetic"}.get(d.weather_source, d.weather_source)
+	var src_txt: String = {"archive": I18n.f("Weather of {year}", {"year": "%d" % d.year}),
+		"generated": I18n.f("Generated weather, {year}", {"year": "%d" % d.year}),
+		"synthetic": I18n.t("No weather record: estimated")}.get(d.weather_source, d.weather_source)
 	_source_chip.text = src_txt
 	var chip_col := UITheme.C_INFO
 	if d.weather_source == "generated":
@@ -828,68 +978,297 @@ func _populate() -> void:
 		chip_col = UITheme.C_WARN
 	_source_chip.add_theme_color_override("font_color", chip_col)
 
-	# Solar resource.
-	_solar_stat.text = I18n.f("[b]{solar_annual_kwh_m2}[/b] kWh/m²·yr   ·   [b]{solar_peak_sun_hours}[/b] peak-sun-h/day   ·   climatology [b]{ghi_climatology_kwh_m2_day}[/b] kWh/m²·day ({ghi_zone})", {
+	# The land, read now (never cached: the player can reshape it).
+	_read_site(main, d)
+	var rows := SitePotential.assess(d, _hydro_res, _forest_census(main))
+	_rating_rows.clear()
+	for r_v in rows:
+		_rating_rows[str((r_v as Dictionary)["id"])] = r_v
+	_verdict.text = _verdict_words(rows)
+	if _view != null:
+		_view.call("setup", main)
+		_view.call("set_report", d, _survey, _hydro_res, _structures)
+
+	# Sun.
+	_kwp_stat.text = I18n.f("[b]{kwh}[/b] kWh a year for each kW of panels  ·  they work at [b]{cf}%[/b] of their rating over the year\n[color=#{muted}]Panels facing {way} at {tilt}°, the best fixed angle for this latitude.[/color]", {
+		"kwh": "%.0f" % d.solar_kwh_per_kwp, "cf": "%.1f" % (SitePotential.capacity_factor(d.solar_kwh_per_kwp) * 100.0),
+		"way": I18n.t("south") if d.latitude >= 0.0 else I18n.t("north"),
+		"tilt": "%.0f" % SolarArrayBuilder.default_tilt_deg(d.latitude), "muted": muted})
+	_solar_stat.text = I18n.f("[b]{solar_annual_kwh_m2}[/b] kWh/m² a year  ·  [b]{solar_peak_sun_hours}[/b] sun hours a day  ·  long-term average [b]{ghi}[/b] kWh/m² a day ({ghi_zone})", {
 		"solar_annual_kwh_m2": "%.0f" % d.solar_annual_kwh_m2,
 		"solar_peak_sun_hours": "%.1f" % d.solar_peak_sun_hours,
-		"ghi_climatology_kwh_m2_day": "%.1f" % d.ghi_climatology_kwh_m2_day,
+		"ghi": "%.1f" % d.ghi_climatology_kwh_m2_day,
 		"ghi_zone": d.ghi_zone_label,
 	})
 
-	# PV.
-	if d.pv_peak_kw > 0.0:
-		_pv_stat.text = I18n.f("[b]{pv_annual_kwh}[/b] kWh/yr  ·  [b]{pv_peak_kw}[/b] kWp ({pv_panel_count})  ·  capacity factor [b]{pv_capacity_factor}%[/b]  ·  tilt {pv_panel_tilt_deg}° az {pv_panel_azimuth_deg}°", {
-			"pv_annual_kwh": "%.0f" % d.pv_annual_kwh,
-			"pv_peak_kw": "%.1f" % d.pv_peak_kw,
-			"pv_panel_count": UiText.count(d.pv_panel_count, "panel"),
-			"pv_capacity_factor": "%.1f" % (d.pv_capacity_factor * 100.0),
-			"pv_panel_tilt_deg": "%.0f" % d.pv_panel_tilt_deg,
-			"pv_panel_azimuth_deg": "%.0f" % d.pv_panel_azimuth_deg,
-		})
-	else:
-		_pv_stat.text = "[color=#8090a8]No PV panels in the current graph — add panels to see production potential.[/color]"
-
 	# Wind.
-	if d.wind_turbine_count > 0:
-		_wind_stat.text = I18n.f("[b]{wind_annual_kwh}[/b] kWh/yr  ·  {wind_turbine_count}, [b]{wind_rated_kw}[/b] kW rated  ·  capacity factor [b]{wind_capacity_factor}%[/b]  ·  mean wind [b]{wind_mean_speed_ms}[/b] m/s", {
-			"wind_annual_kwh": "%.0f" % d.wind_annual_kwh,
-			"wind_turbine_count": UiText.count(d.wind_turbine_count, "turbine"),
-			"wind_rated_kw": "%.1f" % d.wind_rated_kw,
-			"wind_capacity_factor": "%.1f" % (d.wind_capacity_factor * 100.0),
-			"wind_mean_speed_ms": "%.1f" % d.wind_mean_speed_ms,
-		})
+	var wref := d.wind_ref_kwh_per_kw
+	if d.has_weather and wref.size() >= 3:
+		_wind_stat.text = I18n.f("[b]{kwh}[/b] kWh a year for each kW of turbine  ·  it runs at [b]{cf}%[/b] of its rating  ·  mean wind [b]{ms}[/b] m/s at 10 m\n[color=#{muted}]A 1 kW turbine that starts at 3 m/s and reaches its rating at 11 m/s, on open ground. Trees and buildings near the tower lower this.[/color]", {
+			"kwh": "%.0f" % wref[SitePotential.WIND_RATING_HUB],
+			"cf": "%.0f" % (SitePotential.capacity_factor(wref[SitePotential.WIND_RATING_HUB]) * 100.0),
+			"ms": "%.1f" % d.wind_mean_speed_ms, "muted": muted})
 	else:
-		_wind_stat.text = I18n.f("[color=#8090a8]No wind turbines in the graph — mean site wind [b]{wind_mean_speed_ms}[/b] m/s. Add a turbine to estimate yield.[/color]", {"wind_mean_speed_ms": "%.1f" % d.wind_mean_speed_ms})
+		_wind_stat.text = I18n.f("[color=#{muted}]No wind record for this site yet. Recompute once the weather has loaded.[/color]", {"muted": muted})
+	_wind_speed_stat.text = I18n.f("[b]{ms}[/b] m/s over the year, measured 10 m up", {"ms": "%.1f" % d.wind_mean_speed_ms})
 
-	# Precip.
-	_precip_stat.text = I18n.f("[b]{precip_annual_mm}[/b] mm/yr  ·  [b]{precip_wet_days_total}[/b] wet days", {
+	# Water.
+	_precip_stat.text = I18n.f("[b]{precip_annual_mm}[/b] mm a year  ·  [b]{precip_wet_days_total}[/b] wet days", {
 		"precip_annual_mm": "%.0f" % d.precip_annual_mm,
 		"precip_wet_days_total": "%d" % d.precip_wet_days_total,
 	})
+	_profile_stat.text = _profile_words()
+	_hydro_stat.text = _hydro_words(d)
 
-	# Temp.
-	_temp_stat.text = I18n.f("mean [b]{temp_annual_mean_c}[/b]°C  ·  range [b]{temp_annual_min_c}[/b]…[b]{temp_annual_max_c}[/b]°C", {
+	# Biomass.
+	_biomass = SitePotential.biomass(d.temp_annual_mean_c, d.precip_annual_mm) if d.has_weather else {"known": false}
+	if bool(_biomass.get("known", false)):
+		var forest := _forest_census(main)
+		var trees := int(forest.get("trees", 0))
+		_biomass_stat.text = I18n.f("The climate grows about [b]{npp}[/b] tonnes of dry plant matter a hectare a year; growth is held back by [b]{limit}[/b]. Taking a quarter of it as fuel gives [b]{fuel}[/b] t, about [b]{heat}[/b] MWh of heat.{trees}\n[color=#{muted}]An estimate from the year's mean temperature and rainfall (Miami model, Lieth 1975). Soil and what is planted decide the rest.[/color]", {
+			"npp": "%.1f" % float(_biomass["npp_t_ha"]), "limit": I18n.t(str(_biomass["limit"])),
+			"fuel": "%.1f" % float(_biomass["fuel_t_ha"]), "heat": "%.1f" % float(_biomass["heat_mwh_ha"]),
+			"trees": (" " + I18n.f("{n} stand within the site now.", {"n": UiText.count(trees, "tree")})) if trees > 0 else "",
+			"muted": muted})
+	else:
+		_biomass_stat.text = I18n.f("[color=#{muted}]No climate record for this site yet.[/color]", {"muted": muted})
+
+	# Climate.
+	_temp_stat.text = I18n.f("mean [b]{temp_annual_mean_c}[/b] °C  ·  from [b]{temp_annual_min_c}[/b] to [b]{temp_annual_max_c}[/b] °C", {
 		"temp_annual_mean_c": "%.1f" % d.temp_annual_mean_c,
 		"temp_annual_min_c": "%.0f" % d.temp_annual_min_c,
 		"temp_annual_max_c": "%.0f" % d.temp_annual_max_c,
 	})
 
-	# Hydro card visibility.
-	_hydro_card.visible = d.hydro_count > 0
-	if d.hydro_count > 0:
-		_hydro_stat.text = I18n.f("[b]{hydro_annual_kwh}[/b] kWh/yr  ·  {hydro_count}  (precipitation-scaled seasonal flow)", {
-			"hydro_annual_kwh": "%.0f" % d.hydro_annual_kwh,
-			"hydro_count": UiText.count(d.hydro_count, "hydro unit"),
-		})
+	_fill_built(d, refs)
 
-	_footnote_lbl.text = ("Representative year %d for %s. PV uses the graph's global tilt/azimuth "
-		+ "and ignores 3D terrain shading (live-only). Hover any chart for month detail. "
-		+ "Multi-year / climate-scenario reports are a future extension.") % [d.year, SitePrivacy.coords(d.latitude, d.longitude)]
+	_footnote_lbl.text = I18n.f("Worked out from the weather of {year} at {where}. Ratings compare this site with others: they are for a kilowatt installed, not for what is installed here. Hydro and biomass are estimates from the terrain and the climate. Installed solar uses the site's own panel angles and ignores shade from terrain.", {
+		"year": "%d" % d.year, "where": SitePrivacy.coords(d.latitude, d.longitude)})
 
-	for cv in [_solar_canvas, _pv_canvas, _wind_rose_canvas, _wind_canvas,
-			_precip_canvas, _temp_canvas, _hydro_canvas]:
+	_anim = 0.0
+	_redraw_charts()
+
+
+## Terrain, water and what is built, read from the world as it is now.
+func _read_site(main: Node, d: SiteReportData) -> void:
+	_survey = {}
+	_hydro_res = {"known": false}
+	_structures = []
+	if main == null:
+		return
+	var loader: Node = main.find_child("TerrainLoader", true, false)
+	var centre: Vector2 = SiteCentre.xz(main)
+	var radius := float(_view.call("radius_m")) if _view != null else 0.0
+	if radius <= 0.0:
+		radius = clampf(d.soi_radius_m, 120.0, 1500.0) if d.soi_radius_m > 0.0 else 300.0
+	if loader != null and loader.has_method("ground_height_at"):
+		_survey = SiteHydroSurvey.survey(loader, centre, radius)
+		_hydro_res = SitePotential.hydro(_survey, d.precip_annual_mm)
+	_structures = _collect_structures(loader, _resolve_refs()["model"], centre)
+
+
+func _forest_census(main: Node) -> Dictionary:
+	if main == null or _survey.is_empty():
+		return {}
+	var loader: Node = main.find_child("TerrainLoader", true, false)
+	if loader == null or not loader.has_method("forest_census_within"):
+		return {}
+	var c: Vector2 = _survey.get("centre", Vector2.ZERO)
+	return loader.call("forest_census_within", c.x, c.y, float(_survey.get("radius_m", 300.0)))
+
+
+## Placed structures (plants, crates and stowed things left out) and the graph's
+## placed machines, as pins for the site view: [{x, z, label, color, group}].
+func _collect_structures(loader: Node, model: Object, centre: Vector2) -> Array:
+	var out: Array = []
+	if loader != null and loader.has_method("placed_prop_records"):
+		for rec_v in loader.call("placed_prop_records"):
+			if rec_v is not Dictionary:
+				continue
+			var rec: Dictionary = rec_v
+			var mid := str(rec.get("model_id", ""))
+			if mid.is_empty() or bool(rec.get("packed", false)) or bool(loader.call("prop_is_plant", mid)):
+				continue
+			if not str(rec.get("stowed_in", "")).is_empty() or rec.has("mount_host"):
+				continue
+			var entry: Dictionary = ModelCatalog.find(mid)
+			var cat := str(entry.get("category", "structures"))
+			var label := str(rec.get("label", ""))
+			if label.is_empty():
+				label = str(entry.get("label", UiText.from_id(mid)))
+			var col := UITheme.C_PRIMARY
+			var group := "Structures"
+			if cat == "vehicles":
+				col = UITheme.C_LAVENDER
+				group = "Vehicles"
+			elif cat == "tools":
+				col = UITheme.C_GOLD
+				group = "Machines and equipment"
+			elif mid.contains("pv") or mid.contains("solar") or mid.contains("linkage"):
+				col = UITheme.C_GOLD
+				group = "Solar"
+			out.append({"x": float(rec.get("x", 0.0)), "z": float(rec.get("z", 0.0)), "label": label,
+				"color": col, "group": group})
+	if model != null:
+		for it_v in GraphNesting.walk_items(model, "root"):
+			var it: Dictionary = it_v
+			if not str(it.get("bound_prop_id", (it.get("specs", {}) as Dictionary).get("bound_prop_id", ""))).is_empty():
+				continue
+			if not it.has("site_x_m") or not it.has("site_z_m"):
+				continue
+			var t := str(it.get("type", ""))
+			if t in ["compound", "resource", "pbi"] or bool(it.get("virtual", false)):
+				continue
+			var nm := str(it.get("name", ""))
+			out.append({"x": centre.x + float(it["site_x_m"]), "z": centre.y + float(it["site_z_m"]),
+				"label": nm if not nm.is_empty() else UiText.from_id(t).capitalize(), "color": UITheme.C_GREEN, "group": "On the systems graph"})
+	return out
+
+
+func _verdict_words(rows: Array) -> String:
+	var best: Dictionary = {}
+	for r_v in rows:
+		var r: Dictionary = r_v
+		if int(r.get("rating", -1)) < 0:
+			continue
+		if best.is_empty() or float(r["score"]) > float(best["score"]):
+			best = r
+	if best.is_empty():
+		return I18n.t("Not enough is known about this site yet to rate it.")
+	var col := SitePotential.rating_color(int(best["rating"])).to_html(false)
+	return I18n.f("This site's strongest source is [b][color=#{col}]{name}[/color][/b]. Click a rating to see why.", {
+		"col": col, "name": I18n.t(str(best["name"])).to_lower()})
+
+
+func _profile_words() -> String:
+	var muted := UITheme.C_TEXT_M.to_html(false)
+	if not bool(_survey.get("known", false)):
+		return I18n.f("[color=#{muted}]No terrain to read on this map.[/color]", {"muted": muted})
+	return I18n.f("[b]{relief}[/b] m between the highest and lowest ground within {r} m of the site  ·  average slope [b]{slope}%[/b]", {
+		"relief": "%.0f" % float(_survey["relief_m"]), "r": "%.0f" % float(_survey["radius_m"]),
+		"slope": "%.0f" % float(_survey["mean_slope_pct"])})
+
+
+func _hydro_words(d: SiteReportData) -> String:
+	var muted := UITheme.C_TEXT_M.to_html(false)
+	if not bool(_hydro_res.get("known", false)):
+		return I18n.f("[color=#{muted}]No terrain to read on this map.[/color]", {"muted": muted})
+	var lines: Array[String] = []
+	var streams: Array = _hydro_res["streams"]
+	if streams.is_empty():
+		lines.append(I18n.t("[b]Streams[/b]: none mapped inside the site."))
+	else:
+		lines.append(I18n.f("[b]Streams[/b]: {n} cross the site. The best one, piped down its whole fall, gives about [b]{w}[/b] all year. The site is rated on that one: a stream's water is also in the stream it joins.", {
+			"n": "%d" % streams.size(), "w": UiText.num(float(_hydro_res["stream_w"]), "W")}))
+		for i in mini(streams.size(), 4):
+			var s: Dictionary = streams[i]
+			lines.append(I18n.f("    {name}: falls [b]{drop}[/b] m over {len} m, about {q} L/s on average → [b]{w}[/b] ({kwh} kWh a year)", {
+				"name": str(s["name"]), "drop": "%.1f" % float(s["drop_m"]), "len": "%.0f" % float(s["length_m"]),
+				"q": "%.1f" % float(s["q_lps"]), "w": UiText.num(float(s["power_w"]), "W"),
+				"kwh": UiText.thousands(roundi(float(s["kwh_year"])))}))
+	var bodies: Array = _hydro_res["bodies"]
+	if bodies.is_empty():
+		lines.append(I18n.t("[b]Water held above the site[/b]: none found near by."))
+	else:
+		lines.append(I18n.f("[b]Water held above the site[/b]: {n} found, holding about [b]{kwh}[/b] kWh if run down to the site's low point.", {
+			"n": UiText.count(bodies.size(), "body", "bodies"), "kwh": UiText.thousands(roundi(float(_hydro_res["stored_kwh"])))}))
+		for i in mini(bodies.size(), 4):
+			var b: Dictionary = bodies[i]
+			lines.append(I18n.f("    {name}: [b]{head}[/b] m above the low point, {area} m² of surface, {dist} m away → {kwh} kWh stored{est}", {
+				"name": str(b["label"]), "head": "%.0f" % float(b["head_m"]),
+				"area": UiText.thousands(roundi(float(b["area_m2"]))), "dist": "%.0f" % float(b["dist_m"]),
+				"kwh": UiText.thousands(roundi(float(b["kwh"]))),
+				"est": I18n.t(" (depth estimated)") if bool(b.get("volume_estimated", false)) else ""}))
+	lines.append(I18n.f("[b]Rain on the site[/b]: a quarter of {mm} mm runs off, {q} L/s on average; caught and dropped half the site's fall it gives [b]{w}[/b] ({kwh} kWh a year).", {
+		"mm": "%.0f" % d.precip_annual_mm, "q": "%.2f" % float(_hydro_res["runoff_lps"]),
+		"w": UiText.num(float(_hydro_res["runoff_w"]), "W"),
+		"kwh": UiText.thousands(roundi(float(_hydro_res["runoff_kwh_year"])))}))
+	lines.append(I18n.f("[color=#{muted}]Estimates: turbine, pipe and generator together turn half the water's energy into electricity; flow is the year's average, so a stream that dries in summer makes less then.[/color]", {"muted": muted}))
+	return "\n".join(lines)
+
+
+## The systems and structures section.
+func _fill_built(d: SiteReportData, refs: Dictionary) -> void:
+	var solar_ui: Node = refs["solar_ui"]
+	var batt := float(solar_ui.get("BATTERY_CAPACITY_KWH")) if solar_ui != null and solar_ui.get("BATTERY_CAPACITY_KWH") != null else 0.0
+	var groups: Dictionary = {}
+	var order: Array = []
+	for s_v in _structures:
+		var g := str((s_v as Dictionary).get("group", "Structures"))
+		if not groups.has(g):
+			groups[g] = {}
+			order.append(g)
+		var lbl := str((s_v as Dictionary).get("label", ""))
+		(groups[g] as Dictionary)[lbl] = int((groups[g] as Dictionary).get(lbl, 0)) + 1
+	_built_tiles.set_tiles([
+		{"caption": "Solar installed", "value": UiText.num(d.pv_peak_kw * 1000.0, "W") if d.pv_peak_kw > 0.0 else "None"},
+		{"caption": "Solar made a year", "value": ("%s kWh" % UiText.thousands(roundi(d.pv_annual_kwh))) if d.pv_peak_kw > 0.0 else "None"},
+		{"caption": "Wind installed", "value": UiText.num(d.wind_rated_kw * 1000.0, "W") if d.wind_turbine_count > 0 else "None"},
+		{"caption": "Hydro turbines", "value": ("%d" % d.hydro_count) if d.hydro_count > 0 else "None"},
+		{"caption": "Battery", "value": ("%.1f kWh" % batt) if batt > 0.0 else "None"},
+		{"caption": "Structures placed", "value": "%d" % _structures.size()},
+	])
+	var muted := UITheme.C_TEXT_M.to_html(false)
+	var total := d.pv_annual_kwh + d.wind_annual_kwh + d.hydro_annual_kwh
+	if total > 0.0:
+		var parts: Array[String] = []
+		if d.pv_peak_kw > 0.0:
+			parts.append(I18n.f("solar [b]{kwh}[/b] kWh ({n}, tilt {tilt}°, working at {cf}% of rating)", {
+				"kwh": UiText.thousands(roundi(d.pv_annual_kwh)), "n": UiText.count(d.pv_panel_count, "panel"),
+				"tilt": "%.0f" % d.pv_panel_tilt_deg, "cf": "%.1f" % (d.pv_capacity_factor * 100.0)}))
+		if d.wind_turbine_count > 0:
+			parts.append(I18n.f("wind [b]{kwh}[/b] kWh ({n})", {"kwh": UiText.thousands(roundi(d.wind_annual_kwh)),
+				"n": UiText.count(d.wind_turbine_count, "turbine")}))
+		if d.hydro_count > 0:
+			parts.append(I18n.f("hydro [b]{kwh}[/b] kWh ({n})", {"kwh": UiText.thousands(roundi(d.hydro_annual_kwh)),
+				"n": UiText.count(d.hydro_count, "turbine")}))
+		_made_stat.text = I18n.f("[b]{total}[/b] kWh a year: {parts}", {"total": UiText.thousands(roundi(total)), "parts": "  ·  ".join(parts)})
+	else:
+		_made_stat.text = I18n.f("[color=#{muted}]Nothing on the site makes power yet. The ratings above say what would do best here.[/color]", {"muted": muted})
+	if order.is_empty():
+		_built_stat.text = I18n.f("[color=#{muted}]Nothing is placed on the site yet.[/color]", {"muted": muted})
+	else:
+		var lines: Array[String] = []
+		for g in order:
+			var names: Array[String] = []
+			var gd: Dictionary = groups[g]
+			var keys := gd.keys()
+			for i in mini(keys.size(), 8):
+				var n := int(gd[keys[i]])
+				names.append(("%d × %s" % [n, keys[i]]) if n > 1 else str(keys[i]))
+			if keys.size() > 8:
+				names.append(I18n.f("and {n} more", {"n": "%d" % (keys.size() - 8)}))
+			lines.append("[b]%s[/b]: %s" % [I18n.t(str(g)), ", ".join(names)])
+		_built_stat.text = "\n".join(lines)
+
+
+func _redraw_charts() -> void:
+	for cv in [_kwp_canvas, _solar_canvas, _wind_canvas, _hub_canvas, _wind_speed_canvas, _profile_canvas,
+			_precip_canvas, _biomass_canvas, _temp_canvas, _made_canvas]:
 		if cv != null:
-			cv.queue_redraw()
+			(cv as Control).queue_redraw()
+	for c in _rating_cards.values():
+		(c as Control).queue_redraw()
+
+
+# ---------------------------------------------------------------------------
+# For checks
+# ---------------------------------------------------------------------------
+
+func ratings() -> Dictionary:
+	return _rating_rows
+
+
+func site_view() -> Control:
+	return _view
+
+
+func hydro_result() -> Dictionary:
+	return _hydro_res
+
+
+func survey() -> Dictionary:
+	return _survey
 
 
 # ---------------------------------------------------------------------------
@@ -900,64 +1279,95 @@ func _font() -> Font:
 	return ThemeDB.fallback_font
 
 
+## The month a monthly chart highlights: the one under the pointer, else the
+## one picked in the site view.
+func _month_of(canvas: Control) -> int:
+	var h := _hover_of(canvas)
+	return h if h >= 0 else _sel_month
+
+
+func _draw_kwp() -> void:
+	if _data == null:
+		return
+	SiteReportCharts.draw_monthly_bars(_kwp_canvas, _data.solar_monthly_kwh_per_kwp,
+		UITheme.C_GOLD, "kWh/kW", _font(), _month_of(_kwp_canvas), "%.0f", _anim)
+
+
 func _draw_solar() -> void:
 	if _data == null:
 		return
 	SiteReportCharts.draw_monthly_bars(_solar_canvas, _data.solar_monthly_kwh_m2,
-		UITheme.C_GOLD, "kWh/m²", _font(), _hover_of(_solar_canvas), "%.0f")
-
-
-func _draw_pv() -> void:
-	if _data == null:
-		return
-	SiteReportCharts.draw_monthly_bars(_pv_canvas, _data.pv_monthly_kwh,
-		UITheme.C_PRIMARY, "kWh", _font(), _hover_of(_pv_canvas), "%.0f")
-
-
-func _draw_windrose() -> void:
-	if _data == null:
-		return
-	SiteReportCharts.draw_windrose(_wind_rose_canvas, _data.windrose_freq,
-		_data.windrose_mean_ms, _font(), _hover_of(_wind_rose_canvas))
+		UITheme.C_GOLD.darkened(0.18), "kWh/m²", _font(), _month_of(_solar_canvas), "%.0f", _anim)
 
 
 func _draw_wind() -> void:
 	if _data == null:
 		return
-	if _data.wind_turbine_count <= 0:
-		var r := Rect2(Vector2.ZERO, _wind_canvas.size)
-		_wind_canvas.draw_rect(r, Color(UITheme.C_BG, 0.55), true)
-		_wind_canvas.draw_rect(r, Color(UITheme.C_BORDER, 0.45), false, 1.0)
-		var f := _font()
-		if f != null:
-			var msg := I18n.f("Mean wind {wind_mean_speed_ms} m/s — place a turbine to chart monthly yield", {"wind_mean_speed_ms": "%.1f" % _data.wind_mean_speed_ms})
-			var tw := f.get_string_size(msg, HORIZONTAL_ALIGNMENT_LEFT, -1, UITheme.FONT_SM).x
-			_wind_canvas.draw_string(f, Vector2(maxf((r.size.x - tw) * 0.5, 8.0), r.size.y * 0.5 + 5.0),
-				I18n.t(msg), HORIZONTAL_ALIGNMENT_LEFT, maxf(r.size.x - 16.0, 40.0), UITheme.FONT_SM, UITheme.C_TEXT_M)
+	SiteReportCharts.draw_monthly_bars(_wind_canvas, _data.wind_ref_monthly_kwh_per_kw,
+		UITheme.C_LAVENDER, "kWh/kW", _font(), _month_of(_wind_canvas), "%.0f", _anim)
+
+
+func _draw_hubs() -> void:
+	if _data == null or _data.wind_ref_kwh_per_kw.size() < 3:
 		return
-	SiteReportCharts.draw_monthly_bars(_wind_canvas, _data.wind_monthly_kwh,
-		UITheme.C_LAVENDER, "kWh", _font(), _hover_of(_wind_canvas), "%.0f")
+	var rows: Array = []
+	for i in SitePotential.WIND_REF_HUBS.size():
+		rows.append({"label": I18n.f("{m} m tower", {"m": "%d" % int(SitePotential.WIND_REF_HUBS[i])}),
+			"value": _data.wind_ref_kwh_per_kw[i],
+			"color": UITheme.C_LAVENDER if i == SitePotential.WIND_RATING_HUB else UITheme.C_LAVENDER.darkened(0.3)})
+	SiteReportCharts.draw_named_bars(_hub_canvas, rows, "kWh/kW", _font(), _anim)
+
+
+func _draw_wind_speed() -> void:
+	if _data == null:
+		return
+	SiteReportCharts.draw_monthly_bars(_wind_speed_canvas, _data.wind_monthly_mean_ms,
+		UITheme.C_LAVENDER.darkened(0.2), "m/s", _font(), _month_of(_wind_speed_canvas), "%.1f", _anim)
+
+
+func _draw_profile() -> void:
+	var prof: PackedVector2Array = _survey.get("profile", PackedVector2Array())
+	if prof.size() < 2:
+		return
+	SiteReportCharts.draw_profile(_profile_canvas, prof, _font(), _profile_hover_x, _anim)
 
 
 func _draw_precip() -> void:
 	if _data == null:
 		return
 	SiteReportCharts.draw_monthly_bars(_precip_canvas, _data.precip_monthly_mm,
-		Color(0.25, 0.55, 1.0, 1.0), "mm", _font(), _hover_of(_precip_canvas), "%.0f")
+		Color(0.25, 0.55, 1.0, 1.0), "mm", _font(), _month_of(_precip_canvas), "%.0f", _anim)
+
+
+func _draw_biomass() -> void:
+	if not bool(_biomass.get("known", false)):
+		return
+	SiteReportCharts.draw_named_bars(_biomass_canvas, [
+		{"label": "Plant growth", "value": float(_biomass["npp_t_ha"]), "color": UITheme.C_GREEN},
+		{"label": "Taken as fuel", "value": float(_biomass["fuel_t_ha"]), "color": UITheme.C_GREEN.darkened(0.3)},
+	], "t", _font(), _anim, "%.1f")
 
 
 func _draw_temp() -> void:
 	if _data == null:
 		return
 	SiteReportCharts.draw_temp_band(_temp_canvas, _data.temp_monthly_mean_c,
-		_data.temp_monthly_min_c, _data.temp_monthly_max_c, _font(), _hover_of(_temp_canvas))
+		_data.temp_monthly_min_c, _data.temp_monthly_max_c, _font(), _month_of(_temp_canvas))
 
 
-func _draw_hydro() -> void:
+func _draw_made() -> void:
 	if _data == null:
 		return
-	SiteReportCharts.draw_monthly_bars(_hydro_canvas, _data.hydro_monthly_kwh,
-		UITheme.C_GREEN, "kWh", _font(), _hover_of(_hydro_canvas), "%.0f")
+	var series: Array = []
+	if _data.pv_peak_kw > 0.0:
+		series.append({"label": "Solar", "color": UITheme.C_GOLD, "values": _data.pv_monthly_kwh})
+	if _data.wind_turbine_count > 0:
+		series.append({"label": "Wind", "color": UITheme.C_LAVENDER, "values": _data.wind_monthly_kwh})
+	if _data.hydro_count > 0:
+		series.append({"label": "Hydro", "color": Color(0.25, 0.55, 1.0), "values": _data.hydro_monthly_kwh})
+	if series.is_empty():
+		return
+	SiteReportCharts.draw_stacked_months(_made_canvas, series, "kWh", _font(), _month_of(_made_canvas), _anim)
 
 
 # ---------------------------------------------------------------------------
@@ -975,9 +1385,11 @@ func _on_canvas_input(event: InputEvent, canvas: Control) -> void:
 		return
 	var mm := event as InputEventMouseMotion
 	var idx: int
-	if canvas == _wind_rose_canvas and _data != null:
-		idx = SiteReportCharts.windrose_sector_at(canvas, mm.position, _data.windrose_sectors)
-	elif canvas == _sun_canvas:
+	if canvas == _profile_canvas:
+		_profile_hover_x = mm.position.x
+		canvas.queue_redraw()
+		return
+	if canvas == _sun_canvas:
 		idx = SiteReportCharts.light_band_at(canvas, mm.position.x)
 	else:
 		idx = _month_at_x(canvas, mm.position.x)
@@ -988,6 +1400,10 @@ func _on_canvas_input(event: InputEvent, canvas: Control) -> void:
 
 
 func _on_canvas_exit(canvas: Control) -> void:
+	if canvas == _profile_canvas:
+		_profile_hover_x = -1.0
+		canvas.queue_redraw()
+		return
 	var key := canvas.get_instance_id()
 	if int(_hover.get(key, -1)) != -1:
 		_hover[key] = -1
@@ -1009,78 +1425,6 @@ func _month_at_x(canvas: Control, x: float) -> int:
 # Helpers
 # ---------------------------------------------------------------------------
 
-## Live "will it fit" readout — PACKING_PLAN.md Phase 2. Sweeps the graph
-## (nesting-aware, virtual mirrors skipped) + placed props, resolves packed
-## specs, and solves against the standard fleet smallest-first.
-func _refresh_site_now_card() -> void:
-	if _site_now_stat == null:
-		return
-	var refs := _resolve_refs()
-	var model: Object = refs["model"]
-	var sgv: Node = refs["sgv"]
-	var main: Node = refs["main"]
-	var muted := UITheme.C_TEXT_M.to_html(false)
-	var lines: Array = []
-	# People and camps.
-	var people := 0
-	var vibe_txt := ""
-	if sgv != null and sgv.has_method("npc_population_bridge"):
-		var bridge: Variant = sgv.call("npc_population_bridge")
-		if bridge != null and bridge.has_method("vibe_summaries"):
-			var vibe: Dictionary = FestivalVibe.compute(bridge.call("vibe_summaries"))
-			people = int(vibe.get("people", 0))
-			if people > 0:
-				vibe_txt = I18n.f(" · mood [b]{label}[/b]", {"label": str(vibe.get("label", ""))})
-				if float(vibe.get("blocked_share", 0.0)) > 0.0:
-					vibe_txt += I18n.f(" · [color=#{to_html}]{blocked_share}% blocked on a need[/color]", {"to_html": UITheme.C_WARN.to_html(false), "blocked_share": "%d" % (roundi(float(vibe.get("blocked_share", 0.0)) * 100.0))})
-	var camps := 0
-	var camp_people := 0
-	if model != null:
-		var fest: Dictionary = CampLedger.festival(model)
-		camps = (fest.get("camps", []) as Array).size()
-		camp_people = int(fest.get("people", 0))
-	if people > 0 or camps > 0:
-		lines.append(I18n.f("👥 [b]{people}[/b] simulated{vibe} · {camps} ({camp_people} planned)", {"people": UiText.count(people, "person", "people"), "vibe": vibe_txt, "camps": UiText.count(camps, "camp"), "camp_people": UiText.count(camp_people, "person", "people")}))
-	else:
-		lines.append(I18n.f("[color=#{muted}]👥 Nobody is simulated yet — add a Population node or start Festival mode.[/color]", {"muted": muted}))
-	# Water.
-	if model != null:
-		var bal := SiteBalance.compute(GraphNesting.walk_items(model, "root"), {})
-		var ponds: Array = bal.get("ponds", []) as Array
-		if ponds.is_empty():
-			lines.append(I18n.f("[color=#{muted}]💧 No pond on the graph.[/color]", {"muted": muted}))
-		else:
-			var in_lph := 0.0
-			var out_lph := 0.0
-			var spill := 0.0
-			for p_v in ponds:
-				var p: Dictionary = p_v
-				in_lph += float(p.get("stream_lph", 0.0)) + float(p.get("rain_lph", 0.0))
-				out_lph += float(p.get("draw_lph", 0.0))
-				spill += float(p.get("spill_lph", 0.0))
-			lines.append(I18n.f("💧 {ponds} · in [b]{in_lph}[/b] m³/h · out [b]{out_lph}[/b] m³/h{spill}", {"ponds": UiText.count(ponds.size(), "pond"), "in_lph": UiText.num(in_lph / 1000.0), "out_lph": UiText.num(out_lph / 1000.0), "spill": (" · spilling %s m³/h" % UiText.num(spill / 1000.0)) if spill > 1.0 else ""}))
-	# Labour.
-	var loader: Node = main.find_child("TerrainLoader", true, false) if main != null else null
-	if loader != null and loader.has_method("get_chore_ledger"):
-		var led: Object = loader.call("get_chore_ledger")
-		if led != null:
-			var total := float(led.get("chore_hours_consumed_total"))
-			var ytd := float(led.get("chore_hours_consumed_ytd"))
-			lines.append(I18n.f("🔧 Labour: [b]{total}[/b] worked, {ytd} this year{infinite_labor}", {"total": UiText.duration(total), "ytd": UiText.duration(ytd), "infinite_labor": (" · [color=#%s]infinite labour on[/color]" % muted) if bool(led.get("infinite_labor")) else ""}))
-	# Cost.
-	var graph_usd := 0.0
-	if model != null and model.has_method("total_cost"):
-		graph_usd = float(model.call("total_cost"))
-	var placed := {"usd": 0.0, "priced": 0, "unpriced": 0}
-	if loader != null and loader.has_method("placed_prop_records"):
-		placed = SiteCost.placed_total(loader.call("placed_prop_records"))
-	var cost_line := I18n.f("💲 Site cost [b]{usd}[/b] — graph {graph_usd} · placed structures {usd_2}", {"usd": SiteCost.format_usd(graph_usd + float(placed["usd"])), "graph_usd": SiteCost.format_usd(graph_usd), "usd_2": SiteCost.format_usd(float(placed["usd"]))})
-	if int(placed["unpriced"]) > 0:
-		cost_line += I18n.f(" [color=#{muted}]({unpriced} unpriced)[/color]", {"muted": muted, "unpriced": UiText.count(int(placed["unpriced"]), "structure")})
-	lines.append(cost_line)
-	_site_now_stat.text = "\n".join(lines)
-
-
 ## The "Worst weeks" card: WorstWeek words the three windows of the loaded
 ## year; this only shows them. No loaded year = a plain note, no fetch.
 func _refresh_worst_weeks_card() -> void:
@@ -1093,35 +1437,6 @@ func _refresh_worst_weeks_card() -> void:
 		lines.append("[color=#%s]%s[/color]" % [muted, str(sc["heading"])])
 	lines.append_array(sc["lines"])
 	_worst_week_stat.text = "\n".join(lines)
-
-
-func _refresh_time_use_card() -> void:
-	if _time_use_stat == null:
-		return
-	var sgv: Node = _resolve_refs()["sgv"]
-	var bridge: Variant = sgv.call("npc_population_bridge") if sgv != null and sgv.has_method("npc_population_bridge") else null
-	var tu: Dictionary = bridge.call("time_use_summary", 7, "") if bridge != null and bridge.has_method("time_use_summary") else {}
-	var muted := UITheme.C_TEXT_M.to_html(false)
-	if int(tu.get("people", 0)) == 0 or float(tu.get("recorded_h", 0.0)) < 1.0:
-		_time_use_stat.text = I18n.f("[color=#{muted}]Nothing measured yet: time is counted while the clock runs with people simulated.[/color]", {"muted": muted})
-		_time_use_bars.visible = false
-		return
-	_time_use_bars.visible = true
-	_time_use_bars.set_summary(tu)
-	var v := str(tu["verdict"])
-	var vc := NpcTimeUse.verdict_color(v).to_html(false)
-	var planned := float(tu.get("planned_h_week", 0.0))
-	_time_use_stat.text = I18n.f("Work this site takes: [b]{work_h_week} per person a week[/b] [color=#{vc}]({value})[/color]{planned} · leisure {leisure_h_day} a day · {people} over {days}\n[color=#{muted}]Ticks: {atus_source}. A reference, not a target.[/color]", {
-		"work_h_week": UiText.duration(float(tu["work_h_week"])),
-		"vc": vc,
-		"value": v,
-		"planned": (I18n.f(" · the rota plans {planned}", {"planned": UiText.duration(planned)})) if planned > 0.0 else "",
-		"leisure_h_day": UiText.duration(float(tu["leisure_h_day"])),
-		"people": UiText.count(int(tu["people"]), "person", "people"),
-		"days": "part of a day so far" if bool(tu.get("partial", false)) else UiText.count(int(tu["days"]), "day"),
-		"muted": muted,
-		"atus_source": NpcTimeUse.ATUS_SOURCE,
-	})
 
 
 ## The year's hourly PV and temperature as carpet plots (CarpetPlot).
@@ -1157,105 +1472,6 @@ func _fill_carpets(d: SiteReportData) -> void:
 		"fmt": func(v: float) -> String: return "%.0f °C" % (mid - v)})
 	_carpet_note.text = ("Each column is a day, midnight at the top. Light = the array making the " +
 		"most; the dark band is night, and how wide it is through the year is the length of the day.")
-
-
-func _refresh_packing_card() -> void:
-	if _packing_stat == null:
-		return
-	var refs := _resolve_refs()
-	var lines: Array = []
-	var model: Object = refs["model"]
-	if model != null and model.has_method("get_items_in_scope"):
-		lines.append_array(CampManifest.from_graph_items(
-			GraphNesting.walk_items(model, "root")))
-	var main: Node = refs["main"]
-	var loader: Node = main.find_child("TerrainLoader", true, false) \
-		if main != null else null
-	if loader != null and loader.has_method("placed_prop_records"):
-		lines.append_array(CampManifest.from_prop_records(
-			loader.call("placed_prop_records")))
-	var manifest := CampManifest.merge(lines)
-	if manifest.is_empty():
-		_packing_stat.text = "Nothing packable on this site yet — add components to the graph or place 3D props."
-		return
-	var units := CampManifest.expand_for_solver(manifest)
-	var mass := CampManifest.total_mass_kg(manifest)
-	var vol := CampManifest.total_volume_m3(manifest)
-	var ok_hex := UITheme.C_OK.to_html(false)
-	var err_hex := UITheme.C_ERROR.to_html(false)
-	var warn_hex := UITheme.C_WARN.to_html(false)
-	var head := I18n.f("[b]{units}[/b] packed units · [b]{vol}[/b] m³ · [b]{mass_kg}[/b] kg ({mass_kg_2} lb)", {"units": "%d" % units.size(), "vol": "%.1f" % vol, "mass_kg": "%.0f" % mass["mass_kg"], "mass_kg_2": "%.0f" % (mass["mass_kg"] * 2.20462)})
-	if int(mass["unknown_count"]) > 0:
-		head += I18n.f(" · {unknown_count} unweighed", {"unknown_count": "%d" % int(mass["unknown_count"])})
-	var body := ""
-	var first_fit_seen := false
-	for fr in CampManifest.fleet_report(manifest):
-		var res: Dictionary = (fr as Dictionary)["result"]
-		var label := str((fr as Dictionary)["label"])
-		if bool(res["fit"]):
-			var line := I18n.f("[color=#{ok_hex}]✔ {label}[/color] — {utilization}% full", {"ok_hex": ok_hex, "label": label, "utilization": "%d" % (roundi(float(res["utilization"]) * 100.0))})
-			if not bool(res["payload_ok"]):
-				line += I18n.f("  [color=#{warn_hex}]⚠ over payload[/color]", {"warn_hex": warn_hex})
-			elif not first_fit_seen:
-				line = "→ " + line + "  (smallest fit)"
-				first_fit_seen = true
-			body += "\n" + line
-		else:
-			# Name the offenders (dedup + count) so "won't fit" is actionable.
-			var door_n := 0
-			var by_label: Dictionary = {}
-			var label_order: Array = []
-			for ov in (res["overflow"] as Array):
-				var od := ov as Dictionary
-				if str(od.get("reason", "")) == "door":
-					door_n += 1
-				var ol := str(od.get("label", "?"))
-				if not by_label.has(ol):
-					by_label[ol] = 0
-					label_order.append(ol)
-				by_label[ol] = int(by_label[ol]) + 1
-			var names: Array = []
-			for ol in label_order.slice(0, 3):
-				var n := int(by_label[ol])
-				names.append(("%d× %s" % [n, ol]) if n > 1 else str(ol))
-			if label_order.size() > 3:
-				names.append(I18n.f("+{label_order} more", {"label_order": "%d" % ((label_order.size() - 3))}))
-			var why := I18n.f("{overflow} won't fit: {names}", {"overflow": "%d" % ((res["overflow"] as Array).size()), "names": ", ".join(names)})
-			if door_n > 0:
-				why += I18n.f(" ({door_n} door-blocked)", {"door_n": "%d" % door_n})
-			body += I18n.f("\n[color=#{err_hex}]✘ {label}[/color] — {why}", {"err_hex": err_hex, "label": label, "why": why})
-	body += "\n[color=#%s]Greedy pack (≈ a careful crew) · door, stacking + payload honoured · dims mostly estimated[/color]" \
-		% UITheme.C_TEXT_M.to_html(false)
-	_packing_stat.text = head + body
-
-
-## Same sweep as the card, handed to the interactive Packing Lab
-## (PACKING_PLAN.md Phase 4). Preselects the smallest fitting vehicle.
-func _open_packing_lab() -> void:
-	var refs := _resolve_refs()
-	var lines: Array = []
-	var model: Object = refs["model"]
-	if model != null and model.has_method("get_items_in_scope"):
-		lines.append_array(CampManifest.from_graph_items(
-			GraphNesting.walk_items(model, "root")))
-	var main: Node = refs["main"]
-	var loader: Node = main.find_child("TerrainLoader", true, false) \
-		if main != null else null
-	if loader != null and loader.has_method("placed_prop_records"):
-		lines.append_array(CampManifest.from_prop_records(
-			loader.call("placed_prop_records")))
-	var manifest := CampManifest.merge(lines)
-	var units := CampManifest.expand_for_solver(manifest)
-	var preselect := "uhaul_15"
-	for fr in CampManifest.fleet_report(manifest):
-		if bool(((fr as Dictionary)["result"] as Dictionary)["fit"]):
-			preselect = str((fr as Dictionary)["id"])
-			break
-	var modal: CanvasLayer = load("res://scenes/ui/packing_lab_modal.gd").new()
-	get_tree().root.add_child(modal)
-	modal.call("open_with_units", units, "Site cargo (%s)" % UiText.count(units.size(), "unit"),
-		preselect)
-	modal.connect("closed", Callable(modal, "queue_free"))
 
 
 func _resolve_refs() -> Dictionary:
@@ -1298,7 +1514,7 @@ func _update_header(main: Node, lat: float, lon: float) -> void:
 	if _header_lbl == null:
 		return
 	var label := _site_label(main)
-	_header_lbl.text = I18n.f("📊 Site Report — {label}", {"label": SitePrivacy.place(label)})
+	_header_lbl.text = I18n.f("Site Report: {label}", {"label": SitePrivacy.place(label)})
 	_sub_lbl.text = SitePrivacy.coords(lat, lon)
 
 
