@@ -61,6 +61,14 @@ var _site_now_stat: RichTextLabel = null
 var _time_use_bars: TimeUseBars = null
 var _time_use_stat: RichTextLabel = null
 var _worst_week_stat: RichTextLabel = null
+## The last sun and shade study of this world (hidden until there is one).
+var _sun_card: Control = null
+var _sun_title: Label = null
+var _sun_stat: RichTextLabel = null
+var _sun_canvas: Control = null
+var _sun_places: RichTextLabel = null
+var _sun_maps: Dictionary = {}    # layer -> {map: TextureRect, ramp: TextureRect, top: Label}
+var _sun_report: Dictionary = {}
 var _data: SiteReportData = null
 var _building: bool = false
 var _waiting_weather: bool = false
@@ -254,6 +262,8 @@ func _build_cards(parent: VBoxContainer) -> void:
 	_pv_stat = _mk_stat()
 	_add_card(row1, "🔆 PV Potential (current graph)", _pv_canvas, _pv_stat, _draw_pv)
 
+	_build_sun_card(parent)
+
 	# Wind rose + wind energy.
 	var row2 := HBoxContainer.new()
 	row2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -406,6 +416,142 @@ func _build_cards(parent: VBoxContainer) -> void:
 	ww_vb.add_child(ww_title)
 	_worst_week_stat = _mk_stat()
 	ww_vb.add_child(_worst_week_stat)
+
+
+## Sun and shade: what the last study found. Totals, the three maps, how the
+## light is spread over the area and the sunniest places.
+func _build_sun_card(parent: VBoxContainer) -> void:
+	var card := PanelContainer.new()
+	card.name = "SunShadeCard"
+	card.visible = false
+	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	card.add_theme_stylebox_override("panel", UITheme.card_style())
+	parent.add_child(card)
+	_sun_card = card
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", UITheme.SPACE_SM)
+	card.add_child(vb)
+	var head := HBoxContainer.new()
+	vb.add_child(head)
+	_sun_title = Label.new()
+	_sun_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_sun_title.add_theme_color_override("font_color", UITheme.C_TEXT)
+	_sun_title.add_theme_font_size_override("font_size", UITheme.FONT_MD)
+	head.add_child(_sun_title)
+	var go := IconButton.make("sun", "Close the report and show this study on the ground", _open_sun_map, "Show on the site")
+	go.name = "sun_open"
+	UITheme.style_button(go)
+	head.add_child(go)
+	_sun_stat = _mk_stat()
+	vb.add_child(_sun_stat)
+	var maps := HBoxContainer.new()
+	maps.add_theme_constant_override("separation", UITheme.SPACE_MD)
+	vb.add_child(maps)
+	for l in SolarAccessResult.LAYERS:
+		var col := VBoxContainer.new()
+		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		maps.add_child(col)
+		col.add_child(_sun_label(SolarAccessReport.LAYER_WORDS[l], UITheme.C_TEXT_S, UITheme.FONT_SM))
+		var map := TextureRect.new()
+		map.name = "sun_map_%s" % l
+		map.custom_minimum_size = Vector2(0, 230)
+		map.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		map.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		map.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		col.add_child(map)
+		var ramp := TextureRect.new()
+		ramp.custom_minimum_size = Vector2(0, 8)
+		ramp.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		ramp.stretch_mode = TextureRect.STRETCH_SCALE
+		col.add_child(ramp)
+		var ends := HBoxContainer.new()
+		col.add_child(ends)
+		ends.add_child(_sun_label("0", UITheme.C_TEXT_M, UITheme.FONT_XS))
+		var top := _sun_label("", UITheme.C_TEXT_M, UITheme.FONT_XS)
+		top.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		ends.add_child(top)
+		_sun_maps[l] = {"map": map, "ramp": ramp, "top": top}
+	var low := HBoxContainer.new()
+	low.add_theme_constant_override("separation", UITheme.SPACE_MD)
+	vb.add_child(low)
+	var left := VBoxContainer.new()
+	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	low.add_child(left)
+	left.add_child(_sun_label("How much of the area gets how much of open ground's light", UITheme.C_TEXT_S, UITheme.FONT_SM))
+	_sun_canvas = Control.new()
+	_sun_canvas.name = "sun_bands"
+	_sun_canvas.custom_minimum_size = Vector2(0, 150)
+	_sun_canvas.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_sun_canvas.draw.connect(_draw_sun_bands)
+	_sun_canvas.gui_input.connect(_on_canvas_input.bind(_sun_canvas))
+	_sun_canvas.mouse_exited.connect(_on_canvas_exit.bind(_sun_canvas))
+	left.add_child(_sun_canvas)
+	var right := VBoxContainer.new()
+	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	low.add_child(right)
+	right.add_child(_sun_label("Sunniest places", UITheme.C_TEXT_S, UITheme.FONT_SM))
+	_sun_places = _mk_stat()
+	right.add_child(_sun_places)
+
+
+func _sun_label(t: String, col: Color, size: int) -> Label:
+	var l := Label.new()
+	l.text = t
+	l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	l.add_theme_color_override("font_color", col)
+	l.add_theme_font_size_override("font_size", size)
+	return l
+
+
+func _refresh_sun_card() -> void:
+	if _sun_card == null:
+		return
+	var main: Node = _resolve_refs()["main"]
+	_sun_report = main.call("solar_access_report") if main != null and main.has_method("solar_access_report") else {}
+	_sun_card.visible = not _sun_report.is_empty()
+	if _sun_report.is_empty():
+		return
+	var o: Dictionary = _sun_report["opts"]
+	var s: Dictionary = _sun_report["stats"]
+	var muted := UITheme.C_TEXT_M.to_html(false)
+	var side := "%d" % roundi(float(o["size_m"]))
+	_sun_title.text = I18n.f("🌤 Sun and shade: {side} × {side} m, average over {period}", {"side": side,
+		"period": SolarAccessReport.period_words(o, _sun_report["first_day"])})
+	_sun_stat.text = I18n.f("Open level ground [b]{open}[/b] kWh/m² a day  ·  average here [b]{mean}[/b]  ·  in good sun [b]{sunny}[/b] of the area  ·  mostly shaded [b]{shaded}[/b]\n[color=#{muted}]{facts} Worked out {date}.[/color]", {
+		"open": "%.1f" % s["open_level"], "mean": "%.1f" % s["mean"], "sunny": UiText.pct(s["sunny_share"]),
+		"shaded": UiText.pct(s["shaded_share"]), "muted": muted,
+		"facts": SolarAccessReport.facts(o, float(_sun_report.get("real_share", 0.0))),
+		"date": Time.get_date_string_from_unix_time(int(_sun_report.get("made_unix", 0)))})
+	for l in SolarAccessResult.LAYERS:
+		var m: Dictionary = _sun_maps[l]
+		(m["map"] as TextureRect).texture = SolarAccessReport.map_texture(_sun_report, l)
+		(m["ramp"] as TextureRect).texture = SolarAccessResult.ramp_texture(str(_sun_report.get("ramp", "heat")))
+		(m["top"] as Label).text = ("100 %" if l == "access" else "%.1f %s" % [
+			float((_sun_report["tops"] as Dictionary).get(l, 0.0)), I18n.t(SolarAccessReport.LAYER_UNITS[l])])
+	var patch: Dictionary = _sun_report["patch"]
+	var lines: Array = [I18n.f("[color=#{muted}]For something {w} × {d} m[/color]", {"muted": muted,
+		"w": String.num(float(patch.get("w", 0.0)), 1), "d": String.num(float(patch.get("d", 0.0)), 1)})]
+	for i in (_sun_report["places"] as Array).size():
+		var p: Dictionary = _sun_report["places"][i]
+		lines.append(I18n.f("{n}. [b]{energy}[/b] kWh/m² a day [color=#{muted}]{where}[/color]", {"n": str(i + 1),
+			"energy": "%.2f" % p["energy"], "muted": muted, "where": SolarAccessReport.place_words(p)}))
+	if lines.size() == 1:
+		lines.append(I18n.t("Nothing that size fits flat on one surface here."))
+	_sun_places.text = "\n".join(lines)
+	_sun_canvas.queue_redraw()
+
+
+func _draw_sun_bands() -> void:
+	if not _sun_report.is_empty():
+		SiteReportCharts.draw_light_bands(_sun_canvas, (_sun_report["stats"] as Dictionary).get("bands", []),
+			UITheme.C_GOLD, _font(), _hover_of(_sun_canvas))
+
+
+func _open_sun_map() -> void:
+	var main: Node = _resolve_refs()["main"]
+	close()
+	if main != null and main.has_method("open_solar_access"):
+		main.call("open_solar_access", true)
 
 
 func _add_card(parent: Control, title: String, canvas: Control, stat: RichTextLabel,
@@ -666,6 +812,7 @@ func _populate() -> void:
 	_refresh_site_now_card()
 	_refresh_time_use_card()
 	_refresh_worst_weeks_card()
+	_refresh_sun_card()
 	if _data == null:
 		return
 	var d := _data
@@ -830,6 +977,8 @@ func _on_canvas_input(event: InputEvent, canvas: Control) -> void:
 	var idx: int
 	if canvas == _wind_rose_canvas and _data != null:
 		idx = SiteReportCharts.windrose_sector_at(canvas, mm.position, _data.windrose_sectors)
+	elif canvas == _sun_canvas:
+		idx = SiteReportCharts.light_band_at(canvas, mm.position.x)
 	else:
 		idx = _month_at_x(canvas, mm.position.x)
 	var key := canvas.get_instance_id()

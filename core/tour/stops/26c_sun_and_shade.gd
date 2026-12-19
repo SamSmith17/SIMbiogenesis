@@ -31,6 +31,7 @@ func run(ctx: TourContext) -> void:
 	if not ctx.require(_dock != null and _dock.visible, "the options open first"):
 		return
 	_saved = (_dock.get("options") as Dictionary).duplicate()
+	_dock.call("set_temporary", true)
 	_dock.call("set_option", "size_m", 80.0)
 	_dock.call("set_option", "cell_m", 0.5)
 	_dock.call("set_option", "accuracy", 0)
@@ -54,9 +55,9 @@ func run(ctx: TourContext) -> void:
 	_dock.call("start_now")
 	ctx.caption("Looking from the sun, hour by hour through the year", 4.0)
 	var t0 := Time.get_ticks_msec()
-	while _dock.call("result") == null and Time.get_ticks_msec() - t0 < 60000:
+	while _dock.call("study").is_running() and Time.get_ticks_msec() - t0 < 60000:
 		await ctx.frames(4)
-	if not ctx.require(_dock.call("result") != null, "the study finished"):
+	if not ctx.require(_dock.call("study").result != null, "the study finished"):
 		return
 	_dock.call("_look_from_above", true)
 	ctx.caption("Red is full sun, blue is mostly shade", 3.5)
@@ -66,7 +67,8 @@ func run(ctx: TourContext) -> void:
 
 func teardown(ctx: TourContext) -> void:
 	if _dock != null and is_instance_valid(_dock):
-		_dock.call("clear_map")
+		_dock.call("study").cancel()
+		_dock.call("set_temporary", false)
 		for k in _saved:
 			_dock.call("set_option", k, _saved[k])
 		_dock.call("close")

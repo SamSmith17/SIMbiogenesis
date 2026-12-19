@@ -165,6 +165,17 @@ func analyse() -> void:
 		"energy_top": maxf(open, _pct(e, 0.995)), "hours_top": maxf(float(plan.get("sunny_h_day", 0.0)), _pct(h, 0.995))}
 	stats["sunny_share"] = _share_over(e, open * 0.8)
 	stats["shaded_share"] = 1.0 - _share_over(e, open * 0.4)
+	# Share of the area in each tenth of open ground's light, then what gets
+	# more than open ground (a face tilted to the sun). 2 % of slack, or a flat
+	# open field would split between the last two.
+	var bands: Array = []
+	var below := 0.0
+	for k in 10:
+		var under := 1.0 - _share_over(e, open * (float(k + 1) * 0.1 + (0.02 if k == 9 else 0.0)))
+		bands.append(under - below)
+		below = under
+	bands.append(maxf(1.0 - below, 0.0) if not e.is_empty() else 0.0)
+	stats["bands"] = bands
 
 
 static func _pct(sorted_values: PackedFloat32Array, q: float) -> float:

@@ -1751,7 +1751,7 @@ tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/machine_scale_ch
 # EXPECTED_CHECKS; --import first:
 Godot.exe.exe --headless --path . --script core/pvlab/pvlab_selftest.gd
 # Sun and shade (offline - core/solaraccess/: options, the year's samples, beam / sky split, the light's frame, the
-# result's reading and ranking). EXPECTED_CHECKS (83); --import first:
+# result's reading and ranking, the copy kept with the world). EXPECTED_CHECKS (98); --import first:
 Godot.exe.exe --headless --path . --script core/solaraccess/solar_access_selftest.gd
 # The same on a real world (WINDOWED, sandbox, REAL clicks; also with -UserArgs @("--window-size=1280x720")): the
 # options open first, measured roof points == the drawn roof, roof > shaded strip, each shadow kind switched off,
@@ -4397,6 +4397,12 @@ collider, so it measured the ground INSIDE them and every roof read blue.
 - `SolarAccessResult`: energy, share of open light, hours and height per point; `sample_at`, `best_places`, `stats`.
 - `scenes/ui/solar_access_dock.gd` (tool-overlay tier; options in `user://solar_access.cfg`; exports to
   `user://solar_access/`), `solar_access_view.gd` (look from above, camera claim), `SolarAccessOverlay` (the colours).
+- **The last finished study is never thrown away** by Options, a moved area, Cancel or Hide colours: the dock's
+  `_result` is replaced only by another finished one, `_map_on` says whether its colours are on the world, and
+  "Back to the last results" (`sa_back`, `show_results()`) is in the options while there is one.
+- `SolarAccessReport` (pure) keeps it with the world (WorldPaths kind `solar_access`): `.json` = totals, light bands, small
+  maps, places; `.bin` = the whole map, read back only when asked for. `Main.solar_access_report()` is what the Site
+  Report's "Sun and shade" card shows (hidden until a study has run). The tour runs with `set_temporary(true)`.
 - While it runs the sun's shadow map is off and the season may be overridden (leaves by month); `_put_back` restores
   both on every way out. A 100 m square takes 3 to 15 s, 1 km at 0.5 m about 30 s with some long frames.
 - Diag: `tools/diag/solar_access_probe.gd` (env SAP_AT, SAP_SIZE, SAP_CELL, SAP_ACC, SAP_PERIOD). Tour stop

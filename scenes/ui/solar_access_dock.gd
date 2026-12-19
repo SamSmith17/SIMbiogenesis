@@ -7,16 +7,18 @@ extends PanelContainer
 ##   running  the colours fill in while the study looks from each sun;
 ##   results  what the colours mean, the light under the pointer, the sunniest
 ##            places that fit something of a given size, files.
-## Closing it leaves a finished map on the world; "Clear" takes it away.
+## Closing it leaves a finished map on the world; "Hide colours" takes them off.
+## The last finished study is never thrown away by going back to the options,
+## moving the area or cancelling: "Back to the last results" is there until
+## another one finishes, and it is kept with the world (SolarAccessReport).
 ## Made by Main.open_solar_access(). The work is SolarAccessStudy's.
 
 const DOCK_W := 430.0
 const OWNER := "solar_access"
 const CFG := "user://solar_access.cfg"
 const VIEW := preload("res://scenes/ui/solar_access_view.gd")
-const COMPASS := ["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"]
-const LAYER_WORDS := {"energy": "Sunlight", "hours": "Hours of sun", "access": "Share of open light"}
-const LAYER_UNITS := {"energy": "kWh/m² a day", "hours": "h a day", "access": "%"}
+const LAYER_WORDS := SolarAccessReport.LAYER_WORDS
+const LAYER_UNITS := SolarAccessReport.LAYER_UNITS
 
 enum { SETUP, RUNNING, RESULTS }
 
@@ -27,7 +29,12 @@ var _main: Node
 var _study: SolarAccessStudy
 var _overlay: SolarAccessOverlay
 var _view: Node
-var _result: SolarAccessResult
+var _result: SolarAccessResult   ## the last finished study, read back from the world when asked for
+var _report: Dictionary = {}     ## the same for the Site Report
+var _map_on := false             ## _result's colours are on the world
+var _fresh := false              ## finished, its report still to be made
+var _temporary := false          ## the tour's study: nothing is written
+var _save_task := -1
 var _places: Array = []
 var _place_task := -1
 var _place_again := false
@@ -58,6 +65,8 @@ var _under: Label
 var _list: VBoxContainer
 var _above: Button
 var _aim: Button
+var _back: Button
+var _colours: Button
 var _facts: Label
 var _scroll: ScrollContainer
 
@@ -85,7 +94,12 @@ func setup(main: Node) -> void:
 	_study.failed.connect(_on_failed)
 	_view = VIEW.new()
 	main.add_child(_view)
+	_report = SolarAccessReport.read(_file("json"))
 	_build()
+
+
+func _file(ext: String) -> String:
+	return SolarAccessReport.path_for_view(ServiceLocator.graph(), ext)
 
 
 func study() -> SolarAccessStudy:
@@ -106,6 +120,59 @@ func result() -> SolarAccessResult:
 
 func places() -> Array:
 	return _places
+
+
+## What the Site Report shows of the last finished study, {} = there is none.
+func report() -> Dictionary:
+	if _place_task >= 0:
+		_places_done()
+	return _report
+
+
+func has_results() -> bool:
+	return _result != null or not _report.is_empty()
+
+
+## Back to the last finished study, its colours on the world again.
+func show_results() -> void:
+	if _study.is_running() or not has_results():
+		return
+	if _result == null:
+		var r := SolarAccessReport.read_map(_file("bin"), str(_report["id"]))
+		if r == null:
+			_back.visible = false
+			_note.show_alert(AlertBanner.WARN, "The saved map could not be read. Its numbers are still in the Site Report.")
+			return
+		_result = r
+		var patch: Dictionary = _report["patch"]
+		_patch = Vector2(float(patch.get("w", _patch.x)), float(patch.get("d", _patch.y)))
+		_where = str(patch.get("where", "any"))
+		_rows["patch_w"].set_value(_patch.x)
+		_rows["patch_d"].set_value(_patch.y)
+		_rows["where"].set_value(_where)
+		_places = _report["places"]
+		# Options then starts from the square these results are of.
+		var xz := Vector2(r.centre.x, r.centre.z)
+		if xz.distance_to(_area_xz()) > 1.0:
+			_pick = xz
+			_rows["area"].set_value("pick")
+	_show_step(RESULTS)
+	_show_map(true)
+
+
+## A study the player did not ask for (the tour's): nothing of it is written,
+## and their own comes back when it is over.
+func set_temporary(on: bool) -> void:
+	_wait_places()
+	_temporary = on
+	if on:
+		return
+	_show_map(false)
+	_result = null
+	_places = []
+	_fresh = false
+	_report = SolarAccessReport.read(_file("json"))
+	_show_step(SETUP)
 
 
 func open() -> void:
@@ -143,6 +210,7 @@ func close() -> void:
 func _exit_tree() -> void:
 	HudLayout.release(OWNER)
 	_wait_places()
+	_wait_save()
 
 
 # --- build ------------------------------------------------------------------
@@ -240,6 +308,10 @@ func _build_setup(box: Control, foot: Control) -> void:
 	_aim = _foot_button("eye", "sa_above_setup", "Look from above", func() -> void: _look_from_above(not _view.active),
 		"See the whole square. Drag to move, right-drag to turn, wheel to go nearer; a click still puts the square there.")
 	foot.add_child(_aim)
+	_back = _foot_button("arrow-left", "sa_back", "Back to the last results", show_results,
+		"The last finished study, as it was. It stays until you calculate another one.")
+	_back.add_theme_color_override("font_color", UITheme.C_TEXT)
+	foot.add_child(_back)
 	foot.add_child(_go)
 
 
@@ -313,10 +385,11 @@ func _build_results(box: Control, foot: Control) -> void:
 	_above = _foot_button("eye", "sa_above", "Look from above", func() -> void: _look_from_above(not _view.active),
 		"Drag to move, right-drag to turn, wheel to go nearer. Esc comes back.")
 	var ch := _foot_button("sliders-horizontal", "sa_change", "Options", _show_step.bind(SETUP),
-		"Back to the options. The map stays until you calculate again.")
+		"Back to the options. These results are kept until you calculate again.")
 	var ex := _foot_button("download", "sa_export", "Export", _export, "Pictures of the three maps and a table of every point")
-	var cl := _foot_button("eraser", "sa_clear", "Clear", clear_map, "Take the colours off the world")
-	for pair in [[_above, ch], [ex, cl]]:
+	_colours = _foot_button("eye-off", "sa_colours", "Hide colours", func() -> void: _show_map(not _map_on),
+		"Take the colours off the world, or put them back. The results stay.")
+	for pair in [[_above, ch], [ex, _colours]]:
 		var line := HBoxContainer.new()
 		foot.add_child(line)
 		for b in pair:
@@ -404,15 +477,16 @@ func _sync_setup() -> void:
 		_note.clear()
 
 
-## The square that will be studied. A map of another place goes when it moves.
+## The square that will be studied. The colours of another place go when it
+## moves; the study itself is kept (show_results).
 func _put_outline() -> void:
 	var xz := _area_xz()
-	if _result != null:
+	if _map_on:
 		if xz.distance_to(Vector2(_result.centre.x, _result.centre.z)) < 1.0 \
 				and is_equal_approx(float(_result.opts["size_m"]), float(options["size_m"])):
+			_overlay.visible = visible
 			return
-		_overlay.clear_data()
-		_forget_result()
+		_show_map(false)
 	_outline = xz
 	_overlay.set_area(Vector3(xz.x, TerrainSurfaceQuery.ground_height_at(_main, xz.x, xz.y), xz.y), options["size_m"])
 	_overlay.visible = visible
@@ -430,13 +504,12 @@ func start_now() -> void:
 func _start() -> void:
 	if _study.is_running():
 		return
-	_forget_result()
-	_overlay.clear_data()
-	_overlay.visible = true
 	var why := _study.start(_main, options, _overlay, _area_xz())
 	if why != "":
 		_note.show_alert(AlertBanner.WARN, why)
 		return
+	_show_map(false)
+	_overlay.visible = true
 	_note.clear()
 	_show_step(RUNNING)
 
@@ -459,7 +532,12 @@ func _on_failed(words: String) -> void:
 
 
 func _on_finished(r: SolarAccessResult) -> void:
+	_wait_places()
+	_place_again = false
 	_result = r
+	_places = []
+	_map_on = true
+	_fresh = true
 	if _study.pictures > 50:
 		_s_per_picture = clampf((_study.took_s - 3.0) / float(_study.pictures), 0.004, 0.5)
 		_save()
@@ -480,6 +558,7 @@ func _show_step(s: int) -> void:
 		_pages[3 + k].visible = k == s
 	_scroll.scroll_vertical = 0
 	if s == SETUP:
+		_back.visible = has_results()
 		_set_trees_hidden(false)
 		_rows["hide_trees"].set_value(false)
 		DockShell.set_subtitle(_head, "Where does the light fall?")
@@ -491,44 +570,38 @@ func _show_step(s: int) -> void:
 		_fill_results()
 
 
-func _period_words() -> String:
-	var o := _result.opts
-	match str(o["period"]):
-		"year":
-			return I18n.t("the whole year")
-		"month":
-			return I18n.t(SolarAccessPlan.MONTHS[int(o["month"]) - 1])
-		"day":
-			var g: Array = _result.plan["groups"][0]
-			return "%d %s" % [int(g[1]), I18n.t(SolarAccessPlan.MONTHS[int(g[0]) - 1])]
-	return I18n.t(str(o["period"]))
+## _result's colours on the world, or off it. The study is kept either way.
+func _show_map(on: bool) -> void:
+	_map_on = on and _result != null
+	if _map_on:
+		_overlay.set_area(_result.centre, float(_result.opts["size_m"]))
+		_overlay.show_result(_result, _layer)
+		_overlay.set_ramp(_ramp)
+		_overlay.set_spots(_places, _patch.x, _patch.y, _sel)
+		_overlay.visible = true
+	else:
+		_overlay.clear_data()
+		if step == RESULTS:
+			_overlay.visible = false
+	_colour_words()
+
+
+func _colour_words() -> void:
+	_colours.text = "Hide colours" if _map_on else "Show colours"
+	_colours.icon = UiIcons.icon("eye-off" if _map_on else "eye", 16)
 
 
 func _fill_results() -> void:
 	var s := _result.stats
-	DockShell.set_subtitle(_head, I18n.f("Average over {period}", {"period": _period_words()}))
+	DockShell.set_subtitle(_head, I18n.f("Average over {period}", {
+		"period": SolarAccessReport.period_words(_result.opts, _result.plan["groups"][0])}))
 	_tiles.set_tiles([
 		{"caption": "Open level ground", "value": "%.1f kWh/m² a day" % s["open_level"], "tip": "What level ground gets here with nothing in the way"},
 		{"caption": "Average here", "value": "%.1f kWh/m² a day" % s["mean"], "tip": "Over every measured point of the area"},
 		{"caption": "In good sun", "value": UiText.pct(s["sunny_share"]), "tip": "Share of the area with at least 80 % of open ground's light"},
 		{"caption": "Mostly shaded", "value": UiText.pct(s["shaded_share"]), "tip": "Share of the area with less than 40 % of open ground's light"}])
-	var facts: Array = []
-	var real := float(_result.plan["real_share"])
-	if not _result.opts["clouds"]:
-		facts.append(I18n.t("A clear sky every day."))
-	elif real > 0.95:
-		facts.append(I18n.t("Weather: this place's hourly record."))
-	elif real > 0.02:
-		facts.append(I18n.f("Weather: recorded for {share} of the hours, a clear sky for the rest.", {"share": UiText.pct(real)}))
-	else:
-		facts.append(I18n.t("No weather record was loaded, so this is a clear sky every day."))
-	var left: Array = []
-	for k in [["buildings", "buildings"], ["trees", "trees"], ["structures", "structures"], ["terrain", "hills"]]:
-		if not _result.opts[k[0]]:
-			left.append(I18n.t(k[1]))
-	if not left.is_empty():
-		facts.append(I18n.f("Not counted as shade: {things}.", {"things": ", ".join(left)}))
-	_facts.text = " ".join(facts)
+	_facts.text = SolarAccessReport.facts(_result.opts, float(_result.plan["real_share"]))
+	_colour_words()
 	_sync_colours()
 	_fill_places()
 
@@ -542,6 +615,9 @@ func _on_ramp(on: bool) -> void:
 	_ramp = "cividis" if on else "heat"
 	_sync_colours()
 	_save()
+	if not _report.is_empty() and _report.get("ramp") != _ramp:
+		_report["ramp"] = _ramp
+		_write_report()
 
 
 func _sync_colours() -> void:
@@ -577,7 +653,51 @@ func _find_places() -> void:
 	var r := _result
 	var w := _patch
 	var where := _where
-	_place_task = WorkerThreadPool.add_task(func() -> void: _places = r.best_places(w.x, w.y, where, 6))
+	var patch := {"w": w.x, "d": w.y, "where": where}
+	var fresh := _fresh
+	var ramp := _ramp
+	_fresh = false
+	_place_task = WorkerThreadPool.add_task(func() -> void:
+		_places = r.best_places(w.x, w.y, where, 6)
+		if fresh:
+			_report = SolarAccessReport.make(r, _places, patch, ramp)
+		elif not _report.is_empty():
+			_report["places"] = _places
+			_report["patch"] = patch
+		_map_to_save = fresh)
+
+
+var _map_to_save := false
+
+
+## The places are in: the report goes to the world's files, and a new study's
+## whole map with it (on a worker, it can be tens of megabytes).
+func _places_done() -> void:
+	_wait_places()
+	_write_report()
+	if _map_to_save and not _temporary:
+		_wait_save()
+		var r := _result
+		var path := _file("bin")
+		var id := str(_report["id"])
+		_save_task = WorkerThreadPool.add_task(func() -> void: SolarAccessReport.write_map(path, r, id))
+	_map_to_save = false
+	if _place_again:
+		_place_again = false
+		_find_places()
+	elif step == RESULTS:
+		_fill_places()
+
+
+func _write_report() -> void:
+	if not _temporary and not _report.is_empty():
+		SolarAccessReport.write(_file("json"), _report)
+
+
+func _wait_save() -> void:
+	if _save_task >= 0:
+		WorkerThreadPool.wait_for_task_completion(_save_task)
+		_save_task = -1
 
 
 func _wait_places() -> void:
@@ -597,7 +717,8 @@ func _fill_places() -> void:
 	if _place_task >= 0:
 		_list.add_child(EmptyState.row("search", "Looking"))
 		return
-	_overlay.set_spots(_places, _patch.x, _patch.y, _sel)
+	if _map_on:
+		_overlay.set_spots(_places, _patch.x, _patch.y, _sel)
 	if _places.is_empty():
 		_list.add_child(EmptyState.row("info", "Nothing that size fits flat on one surface here. Try it smaller."))
 		return
@@ -610,27 +731,17 @@ func _fill_places() -> void:
 		v.add_theme_constant_override("separation", 0)
 		row.add_child(v)
 		v.add_child(_label("%d. %.2f kWh/m² %s" % [i + 1, p["energy"], I18n.t("a day")], UITheme.C_TEXT, UITheme.FONT_SM))
-		v.add_child(_label(_place_words(p), UITheme.C_TEXT_M, UITheme.FONT_XS))
+		v.add_child(_label(SolarAccessReport.place_words(p), UITheme.C_TEXT_M, UITheme.FONT_XS))
 		var b := IconButton.make("eye", "Look at this place", _look_at.bind(i))
 		b.name = "sa_look_%d" % i
 		b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		row.add_child(b)
 
 
-func _place_words(p: Dictionary) -> String:
-	var w: Array = []
-	w.append(I18n.f("{h} m up", {"h": "%.1f" % p["over_m"]}) if p["on_top"] else I18n.t("On the ground"))
-	if float(p["slope_deg"]) < 3.0:
-		w.append(I18n.t("level"))
-	else:
-		w.append(I18n.f("faces {way}, {deg}° slope", {"way": I18n.t(COMPASS[roundi(float(p["bearing"]) / 45.0) % 8]),
-			"deg": str(roundi(p["slope_deg"]))}))
-	w.append(I18n.f("{h} h of sun", {"h": "%.1f" % p["hours"]}))
-	return ", ".join(w)
-
-
 func _look_at(i: int) -> void:
 	_sel = i
+	if not _map_on:
+		_show_map(true)
 	if not _view.active:
 		_look_from_above(true)
 	var p: Dictionary = _places[i]
@@ -640,8 +751,9 @@ func _look_at(i: int) -> void:
 
 func _look_from_above(on: bool) -> void:
 	if on:
-		var xz := _area_xz() if _result == null else Vector2(_result.centre.x, _result.centre.z)
-		var size := float(options["size_m"] if _result == null else _result.opts["size_m"])
+		var done := step == RESULTS
+		var xz := Vector2(_result.centre.x, _result.centre.z) if done else _area_xz()
+		var size := float(_result.opts["size_m"] if done else options["size_m"])
 		_view.open(_main, Vector3(xz.x, TerrainSurfaceQuery.ground_height_at(_main, xz.x, xz.y), xz.y), size, DOCK_W + 12.0)
 	else:
 		_view.close()
@@ -667,40 +779,18 @@ func _export() -> void:
 		_main.call("show_toast", I18n.f("Saved to {folder}", {"folder": dir}) if ok else "Could not write the files.", 0 if ok else 2, 6.0)
 
 
-## Takes the colours away and goes back to the options.
-func clear_map() -> void:
-	if _study.is_running():
-		_study.cancel()
-	_overlay.clear_data()
-	_forget_result()
-	_show_step(SETUP)
-	if not visible:
-		_overlay.visible = false
-
-
-func _forget_result() -> void:
-	_wait_places()
-	_place_again = false
-	_result = null
-	_places = []
-	_sel = -1
-
-
 func _process(delta: float) -> void:
+	if _save_task >= 0 and WorkerThreadPool.is_task_completed(_save_task):
+		_wait_save()
 	if _place_task >= 0 and WorkerThreadPool.is_task_completed(_place_task):
-		_wait_places()
-		if _place_again:
-			_place_again = false
-			_find_places()
-		elif step == RESULTS:
-			_fill_places()
+		_places_done()
 	if not visible:
 		return
 	_hover_t += delta
 	if _hover_t < 0.08:
 		return
 	_hover_t = 0.0
-	if step == SETUP and options["area"] == "me" and not _pick.is_finite() and _result == null \
+	if step == SETUP and options["area"] == "me" and not _pick.is_finite() and not _map_on \
 			and _area_xz().distance_to(_outline) > 0.5:
 		_put_outline()
 	if step != RESULTS or _result == null:

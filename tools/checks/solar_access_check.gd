@@ -8,7 +8,9 @@ extends RefCounted
 ## and get more light than the ground along the shaded wall; leaving buildings,
 ## trees or clouds out changes the light as it should; Cancel and finishing both
 ## leave the world as it was; hover, sunniest places, view from above, export,
-## Clear, Esc. Shots under screenshots\solar_access\.
+## Esc. The last finished study is always one click away: after Options, a moved
+## area, hidden colours, Cancel, and (from the world's own files) a new dock; its
+## numbers, maps and places are in the Site Report. Shots under screenshots\solar_access\.
 
 const NAME := "solaraccess"
 
@@ -82,7 +84,7 @@ func _run_study() -> SolarAccessResult:
 	while not _dock.call("places_ready"):
 		await _tree.process_frame
 	await _frames(2)
-	return _dock.call("result")
+	return _dock.call("result") if st.result != null else null
 
 
 ## Runs with options laid over the base ones; the world's own state is left to
@@ -296,7 +298,10 @@ func run(main: Node, _harness: Node) -> Dictionary:
 
 	# --- what is counted matters
 	await _press("sa_change")
-	_ok(_dock.get("step") == 0 and _dock.call("result") != null, "Options keeps the map until the next one")
+	_ok(_dock.get("step") == 0 and _dock.call("result") == r, "Options keeps the results")
+	await _way_back(r, mid)
+	st = _dock.call("study")
+	await _press("sa_change")
 	var quick := base.duplicate()
 	quick["accuracy"] = 0
 	var all := await _study_with(quick, {})
@@ -329,6 +334,81 @@ func run(main: Node, _harness: Node) -> Dictionary:
 	_ok(not _dock.visible, "Esc closes the dock")
 	_ok(not (_dock.call("overlay") as Node3D).visible, "and the outline goes with it")
 	return _done()
+
+
+## Every way out of the results has a way back, and the Site Report has them.
+func _way_back(r: SolarAccessResult, mid: Vector2) -> void:
+	await _shot("08_options_with_a_way_back")
+	await _audit("options after a study")
+	await _press("sa_back")
+	_ok(_dock.get("step") == 2 and _dock.call("result") == r, "Back to the last results, from the options")
+	await _press("sa_change")
+	_dock.call("set_spot", mid + Vector2(60.0, 0.0))
+	await _frames(5)
+	_ok(_dock.call("result") == r and not _dock.get("_map_on"), "a moved area takes the colours off and keeps the study")
+	await _press("sa_back")
+	await _frames(5)
+	_ok(_dock.get("step") == 2 and _dock.get("_map_on"), "and back it is, colours and all")
+	await _press("sa_colours")
+	_ok(_dock.get("step") == 2 and not (_dock.call("overlay") as Node3D).visible, "Hide colours stays on the results")
+	await _press("sa_colours")
+	_ok((_dock.call("overlay") as Node3D).visible, "and shows them again")
+	await _press("sa_change")
+	await _press("sa_go")
+	await _frames(30)
+	await _press("sa_cancel")
+	await _press("sa_back")
+	_ok(_dock.get("step") == 2 and _dock.call("result") == r, "a cancelled study does not cost the last one")
+	await _escape()
+	await _frames(10)
+
+	# A new session: nothing of the dock is left but the world's files.
+	while int(_dock.get("_save_task")) >= 0:
+		await _tree.process_frame
+	for x in [_dock.call("study"), _dock.call("overlay"), _dock.call("view"), _dock]:
+		(x as Node).free()
+	_main.set("_solar_access_dock", null)
+	await _frames(3)
+	var rep: Dictionary = _main.call("solar_access_report")
+	_ok(not rep.is_empty() and absf(float(rep["stats"]["mean"]) - float(r.stats["mean"])) < 1e-6, "the study is kept with the world")
+
+	var tl := _main.get_node("UILayer").find_child("TimelineUI", true, false)
+	tl.call("_on_site_report_pressed")
+	var panel: Control = tl.get("_site_report_panel")
+	var t := Time.get_ticks_msec()
+	while (panel.get("_data") == null or (panel.get("_progress_overlay") as Control).visible) and Time.get_ticks_msec() - t < 90000:
+		await _tree.process_frame
+	await _frames(20)
+	var card := panel.find_child("SunShadeCard", true, false) as Control
+	_ok(card != null and card.is_visible_in_tree(), "the Site Report has the study")
+	var pics := true
+	for l in SolarAccessResult.LAYERS:
+		pics = pics and (panel.find_child("sun_map_%s" % l, true, false) as TextureRect).texture != null
+	_ok(pics, "with its three maps")
+	var sc := panel.get("_scroll") as ScrollContainer
+	sc.scroll_vertical = int(card.position.y)
+	await _frames(5)
+	var bars := panel.find_child("sun_bands", true, false) as Control
+	await HarnessInput.mouse_move(_vp, HarnessInput.center_of(bars))
+	await _frames(5)
+	_ok(int(panel.call("_hover_of", bars)) >= 4, "pointing at a bar reads it")
+	await _shot("09_site_report")
+	var bad: Array = []
+	for f in UiAudit.run(_vp).get("findings", []):
+		if str(f.get("severity", "")) == "error":
+			bad.append("%s %s" % [f.get("kind"), str(f.get("path", f)).right(90)])
+	_ok(bad.is_empty(), "no layout errors in the report %s" % str(bad.slice(0, 4)))
+	var go := panel.find_child("sun_open", true, false) as Control
+	sc.ensure_control_visible(go)
+	await _frames(3)
+	await HarnessInput.click(_vp, HarnessInput.center_of(go))
+	await _frames(20)
+	_dock = _main.get_node_or_null("UILayer/SolarAccessDock")
+	var again: SolarAccessResult = _dock.call("result") if _dock != null else null
+	_ok(not panel.visible and _dock != null and _dock.visible and _dock.get("step") == 2, "Show on the site opens the results")
+	_ok(again != null and again != r and again.data == r.data, "the same map, read back from the world")
+	_ok((_dock.call("places") as Array).size() == (rep["places"] as Array).size() and not (_dock.call("places") as Array).is_empty(), "and the same places")
+	await _shot("10_read_back")
 
 
 ## The highest drawn building surface over a point, off the meshes' triangles.

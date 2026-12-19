@@ -7,7 +7,7 @@ extends SceneTree
 ## on roofs / ground / clear of steps and roads, a ray down to the map, files.
 ##   Godot --headless --path . --script core/solaraccess/solar_access_selftest.gd
 
-const EXPECTED_CHECKS := 83
+const EXPECTED_CHECKS := 98
 var _n := 0
 var _bad := 0
 
@@ -30,6 +30,7 @@ func _initialize() -> void:
 	_build()
 	_geometry()
 	_result()
+	_kept()
 	_shader_text()
 	_ok(_n + 1 == EXPECTED_CHECKS, "check count %d, expected %d" % [_n + 1, EXPECTED_CHECKS])
 	print("solar_access_selftest: %s (%d checks)" % ["PASS" if _bad == 0 else "FAIL %d" % _bad, _n])
@@ -261,6 +262,49 @@ func _result() -> void:
 	_ok(js.has("points_a_side") and not js.has("lat") and not str(js).contains("latitude"), "no place on Earth in the file")
 	for f in DirAccess.get_files_at(dir):
 		DirAccess.remove_absolute(dir.path_join(f))
+	DirAccess.remove_absolute(dir)
+
+
+## The study as it is kept with the world.
+func _kept() -> void:
+	var r := _yard()
+	r.plan["groups"] = [[6, 21, 172]]
+	r.plan["real_share"] = 1.0
+	var bands: Array = r.stats["bands"]
+	var sum := 0.0
+	for b in bands:
+		sum += float(b)
+	_ok(bands.size() == 11 and absf(sum - 1.0) < 1e-5, "the spread of light adds up to the whole area")
+	_near(bands[2], 0.012, 0.0005, "the shaded strip is in the third tenth")
+	_near(bands[9], 0.04, 0.0005, "the roof gets what open ground gets: the last tenth, not 'more'")
+	var places := r.best_places(4.0, 2.0, "any", 3)
+	var rep := SolarAccessReport.make(r, places, {"w": 4.0, "d": 2.0, "where": "any"}, "heat")
+	var dir := OS.get_temp_dir().path_join("solar_access_kept_%d" % OS.get_process_id())
+	DirAccess.make_dir_recursive_absolute(dir)
+	var js := dir.path_join("a.json")
+	var bin := dir.path_join("a.bin")
+	_ok(SolarAccessReport.read(js).is_empty() and SolarAccessReport.read_map(bin, "x") == null, "nothing kept = nothing read")
+	_ok(SolarAccessReport.write(js, rep) and SolarAccessReport.write_map(bin, r, rep["id"]), "both files written")
+	var back := SolarAccessReport.read(js)
+	_ok(back.get("id") == rep["id"] and back["opts"] == r.opts and (back["places"] as Array).size() == places.size(), "the report comes back")
+	_ok(SolarAccessReport.place_words(back["places"][0]) == SolarAccessReport.place_words(places[0]), "and words its places the same")
+	_ok(SolarAccessReport.period_words({"period": "day"}, back["first_day"]) == "21 June", "a day by its date")
+	var m := SolarAccessReport.read_map(bin, rep["id"])
+	_ok(m != null and m.data == r.data and m.ground == r.ground and m.blocked == r.blocked and m.centre == r.centre, "the whole map comes back")
+	_ok(m != null and m.stats == r.stats and m.opts == r.opts and m.plan == r.plan, "with its totals and options")
+	_ok(SolarAccessReport.read_map(bin, "another") == null, "another study's map is not used")
+	var tex := SolarAccessReport.map_texture(back, "energy")
+	var im := tex.get_image() if tex != null else Image.create_empty(100, 100, false, Image.FORMAT_RGBA8)
+	_ok(im.get_pixel(50, 50).r > 0.8 and im.get_pixel(50, 36).b > 0.4 and im.get_pixel(0, 0).a == 0.0, "the small picture: red roof, blue shade, empty corner")
+	var f := FileAccess.get_file_as_bytes(bin)
+	var cut := FileAccess.open(bin, FileAccess.WRITE)
+	cut.store_buffer(f.slice(0, 8))
+	cut.close()
+	_ok(SolarAccessReport.read_map(bin, rep["id"]) == null, "a cut-off file is refused")
+	_ok(not str(back.keys()).contains("lat"), "no place on Earth in it")
+	_ok(WorldPaths.KINDS.has([SolarAccessReport.KIND, "json"]) and WorldPaths.KINDS.has([SolarAccessReport.KIND, "bin"]), "and it goes where the world goes")
+	for x in DirAccess.get_files_at(dir):
+		DirAccess.remove_absolute(dir.path_join(x))
 	DirAccess.remove_absolute(dir)
 
 

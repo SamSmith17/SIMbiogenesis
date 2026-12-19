@@ -72,6 +72,52 @@ static func draw_monthly_bars(c: Control, values: PackedFloat32Array, col: Color
 
 
 # ---------------------------------------------------------------------------
+# Sun and shade: share of the area in each tenth of open ground's light, then
+# what gets more than open ground (SolarAccessResult.stats["bands"]).
+# ---------------------------------------------------------------------------
+const LIGHT_BANDS := 11
+const _BAND_PAD := 6.0
+
+
+static func draw_light_bands(c: Control, bands: Array, col: Color, font: Font, hover_idx: int = -1) -> void:
+	var w := c.size.x - _BAND_PAD * 2.0
+	if w < 40.0 or c.size.y < 50.0 or bands.size() != LIGHT_BANDS:
+		return
+	var top := 18.0
+	var base := c.size.y - 18.0
+	var most := 0
+	for i in LIGHT_BANDS:
+		if float(bands[i]) > float(bands[most]):
+			most = i
+	var vmax := maxf(float(bands[most]), 0.01)
+	var slot := w / float(LIGHT_BANDS)
+	c.draw_line(Vector2(_BAND_PAD, base), Vector2(_BAND_PAD + w, base), Color(UITheme.C_BORDER, 0.55), 1.0)
+	for i in LIGHT_BANDS:
+		var x := _BAND_PAD + float(i) * slot
+		var h := float(bands[i]) / vmax * (base - top)
+		var on := i == hover_idx
+		if on:
+			c.draw_rect(Rect2(x, top, slot, base - top), Color(1.0, 1.0, 1.0, 0.06), true)
+		if h > 0.0:
+			c.draw_rect(Rect2(x + slot * 0.18, base - maxf(h, 1.0), slot * 0.64, maxf(h, 1.0)), col.lightened(0.25) if on else col, true)
+		var words := I18n.t("more") if i == LIGHT_BANDS - 1 else "%d–%d%%" % [i * 10, i * 10 + 10]
+		if font.get_string_size(words, HORIZONTAL_ALIGNMENT_LEFT, -1, UITheme.FONT_XS).x > slot - 2.0:
+			words = I18n.t("more") if i == LIGHT_BANDS - 1 else str(i * 10)
+		c.draw_string(font, Vector2(x, c.size.y - 4.0), words, HORIZONTAL_ALIGNMENT_CENTER, slot, UITheme.FONT_XS,
+			UITheme.C_TEXT_S if on else UITheme.C_TEXT_M)
+		if i == (hover_idx if hover_idx >= 0 else most):
+			c.draw_string(font, Vector2(x - slot, base - h - 5.0), UiText.pct(bands[i]), HORIZONTAL_ALIGNMENT_CENTER,
+				slot * 3.0, UITheme.FONT_XS, UITheme.C_TEXT)
+
+
+static func light_band_at(c: Control, x: float) -> int:
+	var w := c.size.x - _BAND_PAD * 2.0
+	if w <= 0.0 or x < _BAND_PAD or x >= _BAND_PAD + w:
+		return -1
+	return clampi(int((x - _BAND_PAD) / w * float(LIGHT_BANDS)), 0, LIGHT_BANDS - 1)
+
+
+# ---------------------------------------------------------------------------
 # Monthly temperature band (min–max range bars + mean line).
 # ---------------------------------------------------------------------------
 static func draw_temp_band(c: Control, mean_c: PackedFloat32Array,

@@ -77,6 +77,8 @@ const KINDS: Array = [
 	["passerby_joins", "json"],
 	["site_blueprints", "json"],
 	["solar_arrays", "json"],
+	["solar_access", "json"],
+	["solar_access", "bin"],
 	["optimizer", "json"],
 	["optimizer_journal", "json"],
 	["real_cameras", "json"],

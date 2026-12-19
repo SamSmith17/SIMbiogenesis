@@ -6882,8 +6882,16 @@ func open_optimizer( start: bool = false ) -> Control :
 
 var _solar_access_dock : Control = null
 
-## Sun and shade: open the dock (its options come first). Returns it.
-func open_solar_access() -> Control :
+## What the Site Report shows of this world's last sun and shade study, {} = none.
+func solar_access_report() -> Dictionary :
+	if _solar_access_dock != null and is_instance_valid( _solar_access_dock ) :
+		return _solar_access_dock.call( "report" )
+	return SolarAccessReport.read( SolarAccessReport.path_for_view( ServiceLocator.graph(), "json" ) )
+
+
+## Sun and shade: open the dock (its options come first, or the last finished
+## study with `results`). Returns it.
+func open_solar_access( results : bool = false ) -> Control :
 	if _solar_access_dock == null or not is_instance_valid( _solar_access_dock ) :
 		var script := load( "res://scenes/ui/solar_access_dock.gd" ) as Script
 		var ui := get_node_or_null( "UILayer" )
@@ -6895,6 +6903,8 @@ func open_solar_access() -> Control :
 		ui.add_child( _solar_access_dock )
 		_solar_access_dock.call( "setup", self )
 	_solar_access_dock.call( "open" )
+	if results :
+		_solar_access_dock.call( "show_results" )
 	return _solar_access_dock
 
 
