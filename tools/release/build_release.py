@@ -99,6 +99,8 @@ GAME_EXCLUDE = [
     "res://core/poi/testdata/*",
     "res://addons/spacemouse_editor/*", "res://addons/spacemouse_native/*",
     "res://addons/sketchup_import_fix/*",
+    # Gitignored work files "*.json" would pick up (Godot matches dot files too).
+    "res://local_llm_loop_log.json", "res://locale/.extract_report.json", "res://locale/.progress.json",
 ]
 GAME_EXCLUDE_EXTRA = {"macos": ["res://addons/ffmpeg/*"]}
 # Loose (non-resource) files the game opens with FileAccess at runtime.
@@ -588,7 +590,7 @@ def main() -> None:
     too_big = [p for p in built if p.stat().st_size > SAFE_LIMIT]
     sums = out / "SHA256SUMS.txt"
     present = sorted(p for p in out.iterdir() if p.is_file() and p.suffix in (".zip", ".pck"))
-    sums.write_text("".join(f"{sha256(p)}  {p.name}\n" for p in present), encoding="utf-8")
+    sums.write_text("".join(f"{sha256(p)}  {p.name}\n" for p in present), encoding="utf-8", newline="\n")
     notes_src = ROOT / "tools" / "release" / "RELEASE_NOTES_TEMPLATE.md"
     if notes_src.exists():
         notes = notes_src.read_text(encoding="utf-8").replace("{version}", version).replace("{commit}", git_commit())
