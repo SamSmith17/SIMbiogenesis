@@ -1694,8 +1694,7 @@ func _test_buildings() -> void:
 		bdata, flat, 2, 30000.0, 100.0, null, null, 0.0)
 	_check("building mesh node built", node != null)
 	if node != null:
-		var mi := node.get_node_or_null("BuildingMeshes") as MeshInstance3D
-		_check("building mesh exists", mi != null and mi.mesh != null)
+		_check("building mesh exists", BuildingBuilder.block_meshes(node).size() == 1)
 		node.free()
 
 

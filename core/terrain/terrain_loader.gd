@@ -577,7 +577,7 @@ func _tick_season_uniforms() -> void:
 	# every ground and building material every frame.
 	var snow_key := Vector2(snappedf(snow, 0.002), snappedf(depth_m, 0.005))
 	var now_ms := Time.get_ticks_msec()
-	var snow_due := snow_key != _snow_pushed_key \
+	var snow_due := snow_key != _snow_pushed_key or _street_materials_swapped(terrain) \
 			or now_ms - _snow_pushed_at_ms > int(SNOW_REPUSH_S * 1000.0)
 	if snow_due:
 		_snow_pushed_key = snow_key
@@ -665,10 +665,8 @@ func _push_snow_to_mesh(mi: MeshInstance3D, snow: float, depth_m: float) -> void
 	for sm in mats:
 		if sm.shader == null:
 			continue
-		var p := sm.shader.resource_path
 		if not (TerrainBuilder.is_terrain_detail_shader(sm)
-				or p.ends_with("building_wall.gdshader")
-				or p.ends_with("building_roof.gdshader")):
+				or BuildingBuilder.is_building_shader(sm.shader)):
 			continue
 		sm.set_shader_parameter("snow_amount", snow)
 		sm.set_shader_parameter("snow_depth_m", depth_m)
@@ -717,10 +715,40 @@ func _rebuild_litter_mask() -> void:
 		_litter_extent_m = extent
 
 
+## The street's roof material the last snow push went to (its instance id).
+var _snow_street_mat_id := 0
+
+
+## One block of the merged street, or null. Every block shares the same wall and
+## roof material, so what is set on one block's is set on the whole street.
+func _street_block(terrain: Node3D) -> MeshInstance3D:
+	var root := terrain.get_node_or_null("Buildings")
+	if root == null:
+		return null
+	for c in root.get_children():
+		if c is MeshInstance3D and str(c.name).begins_with(BuildingBuilder.BLOCK_PREFIX) \
+				and (c as MeshInstance3D).mesh != null:
+			return c as MeshInstance3D
+	return null
+
+
+func _street_material_id(block: MeshInstance3D) -> int:
+	if block == null or block.mesh.get_surface_count() < 2:
+		return 0
+	var m := block.get_surface_override_material(1)
+	return m.get_instance_id() if m != null else 0
+
+
+## True when a photo drape or a rebuild gave the street new materials since the
+## last push: they start with no snow and no weather look.
+func _street_materials_swapped(terrain: Node3D) -> bool:
+	return _street_material_id(_street_block(terrain)) != _snow_street_mat_id
+
+
 func _apply_snow_to_buildings(terrain: Node3D, snow: float, depth_m: float) -> void:
-	var merged := terrain.get_node_or_null("Buildings") as MeshInstance3D
-	if merged != null:
-		_push_snow_to_mesh(merged, snow, depth_m)
+	var block := _street_block(terrain)
+	_push_snow_to_mesh(block, snow, depth_m)
+	_snow_street_mat_id = _street_material_id(block)
 	var custom := terrain.get_node_or_null("BuildingsCustom")
 	if custom == null:
 		return
@@ -6830,7 +6858,7 @@ func _attach_buildings(enable_shadows: bool = true) -> void:
 		visible_buildings, _built_grid, MESH_RES, _built_extent, _built_center_elev,
 		_drape, _detail_drape, _detail_extent_m(), _built_extent,
 		_detail_surface_grid, detail_cols, detail_rows, excluded, enable_shadows,
-		get_street_style())
+		get_street_style(), ruins().own_callable())
 	if node != null:
 		terrain.add_child(node)
 		_buildings_root = node
@@ -6854,10 +6882,75 @@ func _buildings_attach_signature(enable_shadows: bool = false) -> String:
 	styled_keys.sort()
 	var d_id := _drape.get_instance_id() if _drape != null else 0
 	var dd_id := _detail_drape.get_instance_id() if _detail_drape != null else 0
-	return "%d|%s|%s|%s|%d|%d|%d|%d|%s" % [
+	return "%d|%s|%s|%s|%d|%d|%d|%d|%s|%s" % [
 		_footing_rev, _sink_signature(), str(excl), str(styled_keys),
-		d_id, dd_id, int(enable_shadows), _buildings_data.size(), get_street_style()
+		d_id, dd_id, int(enable_shadows), _buildings_data.size(), get_street_style(),
+		ruins().layer.bake_sig()
 	]
+
+
+## Ruins and reclamation (core/ruins/, F-045): how the world's houses have
+## aged, been damaged and grown over. Made with the saved overlays (and on
+## first ask).
+func ruins() -> RuinRuntime:
+	if _ruins == null or not is_instance_valid(_ruins):
+		_ruins = RuinRuntime.new()
+		_ruins.name = RuinRuntime.NODE_NAME
+		_ruins.setup(self, _main, RuinLayer.path_for(_lat, _lon), _should_load_user_map_overlays())
+		add_child(_ruins)
+	return _ruins
+
+
+var _ruins: RuinRuntime = null
+
+
+## House records changed (RuinRuntime): only the blocks those houses stand in
+## are built again, on the street's own materials. `all` (a painted region)
+## builds the street afresh.
+func rebuild_street_for_ruins(tags: PackedStringArray, all: bool) -> void:
+	if _main == null or _buildings_data.is_empty() or _buildings_root == null \
+			or not is_instance_valid(_buildings_root):
+		return   # no street drawn; the next one is built with the records
+	var styled := _styled_building_indices()
+	if all or not _buildings_root.has_meta("visited"):
+		_attach_buildings()
+		return
+	for idx in styled:
+		if tags.has(styled[idx]):
+			_rebuild_custom_building(int(idx), styled[idx])
+	var keys := RuinRuntime.blocks_of_tags(tags)
+	var excluded: Array = _placed_prop_layer.get_replaced_building_indices().duplicate() \
+		if _placed_prop_layer != null else []
+	excluded.append_array(styled.keys())
+	var shadows := true
+	if _main.has_method("get_building_shadows_enabled"):
+		shadows = _main.get_building_shadows_enabled()
+	var has_detail := not _detail_surface_grid.is_empty()
+	var fresh := BuildingBuilder.build_buildings_node(
+		_features_intersecting_square(_buildings_data, _detail_half_extent), _built_grid,
+		MESH_RES, _built_extent, _built_center_elev, _drape, _detail_drape,
+		_detail_extent_m(), _built_extent, _detail_surface_grid,
+		_detail_elev_cols if has_detail else 0, _detail_elev_rows if has_detail else 0,
+		excluded, shadows, get_street_style(), ruins().own_callable(), keys,
+		int(_buildings_root.get_meta("visited")))
+	var mats: Array = []
+	for mi in BuildingBuilder.block_meshes(_buildings_root):
+		if mats.is_empty():
+			mats = [mi.get_surface_override_material(0), mi.get_surface_override_material(1)]
+		for key: Vector2i in keys:
+			if mi.name == BuildingBuilder.block_name(key):
+				_buildings_root.remove_child(mi)
+				mi.free()
+				break
+	if fresh != null:
+		for mi in BuildingBuilder.block_meshes(fresh):
+			fresh.remove_child(mi)
+			_buildings_root.add_child(mi)
+			for i in mats.size():
+				mi.set_surface_override_material(i, mats[i])
+		fresh.free()
+	_buildings_built_sig = _buildings_attach_signature()
+	_apply_cached_geometry_visibility()
 
 
 ## The world's street style (BuildingStylePacks id) for every merged OSM house.
@@ -6921,7 +7014,7 @@ func _attach_custom_buildings(terrain: Node, styled: Dictionary,
 			d, style,
 			_built_grid, MESH_RES, _built_extent, _built_center_elev,
 			_detail_surface_grid, detail_cols, detail_rows,
-			_detail_extent_m(), enable_shadows, get_street_style())
+			_detail_extent_m(), enable_shadows, get_street_style(), _ruin_color(d, tag))
 		if mi != null:
 			mi.name = "B_%s" % tag
 			_apply_styled_wall_material(mi, style)
@@ -6931,6 +7024,12 @@ func _attach_custom_buildings(terrain: Node, styled: Dictionary,
 		return
 	terrain.add_child(root)
 	_custom_buildings_root = root
+
+
+## A styled house's own ruin record, packed (all zeros = none).
+func _ruin_color(d: Dictionary, tag: String) -> Color:
+	var poly: PackedVector2Array = d.get("points", PackedVector2Array())
+	return ruins().own_color(tag, BuildingBuilder.poly_centroid(poly))
 
 
 ## Facade textures for styled hero buildings: PNG/JPG dropped by the user (or
@@ -8972,17 +9071,17 @@ func clear_placement_highlight() -> void:
 
 func _apply_building_textures() -> void:
 	var roof_mat := _make_world_roof_material()
-	if _buildings_root != null:
-		var mi := _buildings_root.get_node_or_null("BuildingMeshes") as MeshInstance3D
-		if mi != null:
+	var blocks := BuildingBuilder.block_meshes(_buildings_root)
+	if not blocks.is_empty():
+		var wall_mat := BuildingBuilder.make_wall_material()
+		for mi in blocks:
 			mi.material_override = null
-			mi.set_surface_override_material(0, BuildingBuilder.make_wall_material())
-			if mi.mesh != null and mi.mesh.get_surface_count() > 1:
-				mi.set_surface_override_material(1, roof_mat)
-				var uv2_ok := mi.mesh.surface_get_arrays(1)[Mesh.ARRAY_TEX_UV2] != null
-				print("TerrainLoader: roof ortho=%s (hyper=%s detail=%s uv2=%s)" % [
-					str((roof_mat as ShaderMaterial).get_shader_parameter("use_ortho")),
-					str(_hyper_drape != null), str(_detail_drape != null), str(uv2_ok)])
+			mi.set_surface_override_material(0, wall_mat)
+			mi.set_surface_override_material(1, roof_mat)
+		var uv2_ok := ((blocks[0].mesh as ArrayMesh).surface_get_format(1) & Mesh.ARRAY_FORMAT_TEX_UV2) != 0
+		print("TerrainLoader: roof ortho=%s (hyper=%s detail=%s uv2=%s) on %d blocks" % [
+			str((roof_mat as ShaderMaterial).get_shader_parameter("use_ortho")),
+			str(_hyper_drape != null), str(_detail_drape != null), str(uv2_ok), blocks.size()])
 	# Styled buildings are separate MeshInstance3D children; their roofs share the
 	# same world material so a styled house still matches its merged neighbours.
 	if _custom_buildings_root != null and is_instance_valid(_custom_buildings_root):
@@ -8992,6 +9091,8 @@ func _apply_building_textures() -> void:
 				continue
 			if cmi.mesh.get_surface_count() > 1:
 				cmi.set_surface_override_material(1, roof_mat)
+	# New materials start on the plain shaders.
+	ruins().apply_to_street()
 
 
 ## Roof material for buildings placed in WORLD coordinates: ortho projection from
@@ -15877,6 +15978,7 @@ func _setup_placed_props() -> void:
 	npc_spaces = SpaceRegistry.create_empty()
 	if not _user_overlays_ephemeral:
 		npc_spaces.load_for_map(_lat, _lon)
+	ruins()   # reads the world's ruin records
 	_setup_placed_props_ui()
 	_setup_placed_prop_edit_ui()
 	_setup_starshade_edit_ui()
@@ -17094,7 +17196,7 @@ func _rebuild_custom_building(building_idx: int, tag: String) -> void:
 		d, style,
 		_built_grid, MESH_RES, _built_extent, _built_center_elev,
 		_detail_surface_grid, detail_cols, detail_rows,
-		_detail_extent_m(), true, get_street_style())
+		_detail_extent_m(), true, get_street_style(), _ruin_color(d, tag))
 	if mi != null:
 		mi.name = "B_%s" % tag
 		_apply_styled_wall_material(mi, style)
@@ -17102,6 +17204,7 @@ func _rebuild_custom_building(building_idx: int, tag: String) -> void:
 		# Late rebuilds must also re-pick up the ortho roof uniforms.
 		if mi.mesh != null and mi.mesh.get_surface_count() > 1:
 			mi.set_surface_override_material(1, _make_world_roof_material())
+		ruins().apply_to_street()
 
 
 func place_prop_from_screen(screen_pos: Vector2, model_id: String) -> bool:
@@ -19023,6 +19126,8 @@ func flush_world_state() -> void:
 		return
 	if _prop_layer_save_pending:
 		_flush_prop_layer_save()
+	if _ruins != null and is_instance_valid(_ruins):
+		_ruins.flush()
 
 
 ## Bulk hide/show every generic placeholder twin (generic_box / generic_tank) from
@@ -19213,6 +19318,7 @@ func collect_esim_site_layers() -> Dictionary:
 		"soi": soi_blob,
 		"placed_props": props_blob,
 		"building_styles": styles_blob,
+		"ruins": ruins().layer.serialize(),
 		"vegetation": veg_blob,
 		"vegetation_style": veg_style_blob,
 		"auto_veg_edits": auto_edits_blob,
@@ -19250,6 +19356,11 @@ func apply_esim_site_layers(layers: Dictionary, options: Dictionary = {}) -> Dic
 		_building_style_layer.deserialize(styles_blob)
 		_building_style_layer.save(_lat, _lon)
 		applied.append("building_styles")
+
+	var ruins_blob: Dictionary = layers.get("ruins", {}) as Dictionary
+	if not ruins_blob.is_empty():
+		ruins().layer.replace_with(ruins_blob)
+		applied.append("ruins")
 
 	var veg_blob: Dictionary = layers.get("vegetation", {}) as Dictionary
 	if not veg_blob.is_empty():

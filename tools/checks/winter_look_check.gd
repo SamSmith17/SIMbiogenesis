@@ -20,9 +20,12 @@ extends RefCounted
 ##   - nothing moves while the sim is paused;
 ##   - a cold snap leaves the deck alone;
 ##   - after clearing, the frame is the frame before, within the scene's own noise;
+##   - the map's street houses (the merged blocks) take the snow cover, the pack depth and
+##     the weather look, again after a drape swap, and draw as before with none of them;
 ##   - GPU ms, a full blizzard on against off, alternated six times.
 ## Prints one `winter-look` line per assertion. Shots under user://screenshots/winter_look/.
 ## It puts the clock, the style, the hazard, the wind and the camera back.
+## -UserArgs @("--winter-look-only=houses") runs the street houses alone (~2 min).
 ##
 ## A preview stands for 6 sim hours from when it is asked for: after a clock jump (day to
 ## night) it is asked for AGAIN, or the night is shot with no hazard at all.
@@ -47,6 +50,9 @@ const GPU_BUDGET_MS := 1.0
 ## Seconds a preview needs to ease in (the director, the deck, the particles).
 const SETTLE_S := 7.0
 ## The wind for every shot but the blizzard's (which blows its own).
+const ONLY_ARG := "--winter-look-only="
+## A day with snow on the ground and a clear sky in Mount Vernon's own weather (0.25 m).
+const SNOWY_DAY := [2022, 12, 3, 13.0]
 const CALM_WIND := {"speed": 6.0, "gust": 8.0, "from_deg": 270.0}
 
 var _fails: Array = []
@@ -275,6 +281,230 @@ func _moon_night(main: Node, day_h: float) -> Dictionary:
 	return best
 
 
+## The two materials every street block shares (walls, roofs).
+func _street_mats(loader: Node) -> Array:
+	var out: Array = []
+	for mi in BuildingBuilder.block_meshes(loader.get("_buildings_root") as Node):
+		for si in 2:
+			var m := mi.get_surface_override_material(si) as ShaderMaterial
+			if m != null and not out.has(m):
+				out.append(m)
+	return out
+
+
+## What the street's materials hold. An unset uniform reads back null.
+func _street_values(loader: Node) -> Array:
+	var out: Array = []
+	for m: ShaderMaterial in _street_mats(loader):
+		out.append({"shader": m.shader.resource_path.get_file(),
+			"snow": m.get_shader_parameter("snow_amount"), "depth": m.get_shader_parameter("snow_depth_m"),
+			"receive": m.get_shader_parameter("wx_look_receive")})
+	return out
+
+
+## True when walls and roofs hold the world's snow and take the weather look.
+func _street_has(main: Node, loader: Node) -> bool:
+	var vals := _street_values(loader)
+	if vals.size() < 2:
+		return false
+	var snow := float(main.call("get_snow_amount"))
+	var depth := float(main.call("get_snow_depth_m"))
+	for v: Dictionary in vals:
+		if v["snow"] == null or v["depth"] == null or v["receive"] == null:
+			return false
+		if absf(float(v["snow"]) - snow) > 0.01 or absf(float(v["depth"]) - depth) > 0.02 \
+				or float(v["receive"]) != 1.0:
+			return false
+	return true
+
+
+## The same frame with the street's snow and look taken away ("off") and with them
+## ("on"), the sim held still, so only the houses can differ. The loader pushes its
+## values again every 2 s: "off" is written every frame until the grab.
+func _street_ab(main: Node, loader: Node) -> Dictionary:
+	var tree := main.get_tree()
+	var ts := float(main.get("time_scale"))
+	main.set("time_scale", 0.0)
+	await _secs(tree, 1.0)
+	var mats := _street_mats(loader)
+	var was: Array = []
+	for m: ShaderMaterial in mats:
+		was.append([m.get_shader_parameter("snow_amount"), m.get_shader_parameter("snow_depth_m"),
+			m.get_shader_parameter("wx_look_receive")])
+	var on_a := _grab(main)
+	for i in 30:
+		for m: ShaderMaterial in mats:
+			m.set_shader_parameter("snow_amount", 0.0)
+			m.set_shader_parameter("snow_depth_m", 0.0)
+			m.set_shader_parameter("wx_look_receive", 0.0)
+		await tree.process_frame
+	await RenderingServer.frame_post_draw
+	var off := _grab(main)
+	for i in mats.size():
+		(mats[i] as ShaderMaterial).set_shader_parameter("snow_amount", was[i][0])
+		(mats[i] as ShaderMaterial).set_shader_parameter("snow_depth_m", was[i][1])
+		(mats[i] as ShaderMaterial).set_shader_parameter("wx_look_receive", was[i][2])
+	for i in 30:
+		await tree.process_frame
+	await RenderingServer.frame_post_draw
+	var on := _grab(main)
+	main.set("time_scale", ts)
+	var d := _changed(off, on)
+	d["noise"] = float(_changed(on_a, on)["share"])
+	d["img"] = on
+	d["off_img"] = off
+	return d
+
+
+## The pixels that differ clearly between two frames: their share of the frame and the
+## mean luma of those pixels in each.
+func _changed(a: Image, b: Image) -> Dictionary:
+	var ia := a.duplicate() as Image
+	var ib := b.duplicate() as Image
+	ia.resize(480, 270, Image.INTERPOLATE_BILINEAR)
+	ib.resize(480, 270, Image.INTERPOLATE_BILINEAR)
+	var n := 0
+	var la := 0.0
+	var lb := 0.0
+	for y in 270:
+		for x in 480:
+			var ca := ia.get_pixel(x, y)
+			var cb := ib.get_pixel(x, y)
+			if absf(ca.r - cb.r) + absf(ca.g - cb.g) + absf(ca.b - cb.b) > 0.09:
+				n += 1
+				la += _luma(ca)
+				lb += _luma(cb)
+	return {"share": float(n) / (480.0 * 270.0), "luma_a": la / maxf(n, 1.0), "luma_b": lb / maxf(n, 1.0)}
+
+
+## A drone over the group of mapped houses with the fewest trees in the way.
+func _houses_view(loader: Node) -> Dictionary:
+	var mids: Array[Vector2] = []
+	for d in (loader.get("_buildings_data") as Array):
+		var pts: Variant = (d as Dictionary).get("points", null) if d is Dictionary else null
+		if not (pts is PackedVector2Array) or (pts as PackedVector2Array).size() < 3:
+			continue
+		var c := Vector2.ZERO
+		for q in (pts as PackedVector2Array):
+			c += q
+		c /= float((pts as PackedVector2Array).size())
+		if c.length() < 1200.0 and BuildingBuilder.footprint_area_m2(pts) < 400.0:
+			mids.append(c)
+	var best := {}
+	var best_score := -INF
+	for c in mids:
+		var near := 0
+		for o in mids:
+			if o.distance_to(c) < 45.0:
+				near += 1
+		var trees := int(loader.call("forest_trees_within", c.x, c.y, 45.0))
+		var score := float(mini(near, 12)) * 4.0 - float(trees)
+		if score <= best_score:
+			continue
+		best_score = score
+		best = {"c": c, "near": near, "trees": trees}
+	if best.is_empty():
+		return best
+	var at: Vector2 = best["c"]
+	var dir := Vector2(0.0, 1.0)
+	var fewest := 1 << 30
+	for k in 12:
+		var v := Vector2.from_angle(TAU * float(k) / 12.0)
+		var n := int(loader.call("forest_trees_within", at.x + v.x * 35.0, at.y + v.y * 35.0, 18.0))
+		if n < fewest:
+			fewest = n
+			dir = v
+	var gy := float(loader.call("ground_height_at", at.x, at.y))
+	best["to"] = Vector3(at.x, gy + 3.0, at.y)
+	best["from"] = Vector3(at.x + dir.x * 55.0, gy + 32.0, at.y + dir.y * 55.0)
+	return best
+
+
+## The map's houses, drawn in merged blocks, in a hazard's look and in ordinary snow.
+func _houses(main: Node, loader: Node, xw: Node, cam: Camera3D) -> void:
+	var tree := main.get_tree()
+	var h0 := float(main.call("get_absolute_hours"))
+	var mats := _street_mats(loader)
+	_ok(mats.size() == 2, "houses: every street block shares one wall and one roof material (%d)" % mats.size())
+	if mats.size() < 2:
+		return
+	var view := _houses_view(loader)
+	_ok(not view.is_empty() and int(view["near"]) >= 3, "houses: a group of houses to look at (%s)" % str(view))
+	if view.is_empty():
+		return
+	_place(cam, view["from"], view["to"])
+	xw.call("clear_forced")
+	await _secs(tree, SETTLE_S)
+
+	# No snow, no hazard: the look may be received, and not one pixel shows it.
+	print("winter-look   houses, clear: world snow %.3f / %.3f m, street %s" % [
+		float(main.call("get_snow_amount")), float(main.call("get_snow_depth_m")), str(_street_values(loader))])
+	_ok(_street_has(main, loader), "houses: the street's materials hold the world's snow and take the look")
+	var clear: Dictionary = await _street_ab(main, loader)
+	_save(clear["img"], "houses_clear_day")
+	if float(main.call("get_snow_depth_m")) == 0.0:
+		_ok(float(clear["share"]) <= float(clear["noise"]) + 0.002,
+			"houses: with no snow and no hazard they draw as before (%.2f %% of the frame differs, noise %.2f %%)" % [
+				float(clear["share"]) * 100.0, float(clear["noise"]) * 100.0])
+
+	# The hazards that lie on a surface.
+	for e: Array in [["blizzard", 0.4], ["blizzard", 1.0], ["ice_storm", 1.0], ["cold_snap", 1.0]]:
+		var id: String = e[0]
+		xw.call("force_hazard", id, e[1], 6.0)
+		await _secs(tree, SETTLE_S)
+		var tag := "houses %s %.1f" % [id, float(e[1])]
+		print("winter-look   %s: street %s" % [tag, str(_street_values(loader))])
+		_ok(_street_has(main, loader), "%s: walls and roofs take the look" % tag)
+		var d: Dictionary = await _street_ab(main, loader)
+		_save(d["img"], "houses_%s_%02d_day" % [id, int(float(e[1]) * 10.0)])
+		_ok(float(d["share"]) > float(d["noise"]) + 0.005, "%s: it shows on the houses (%.2f %% of the frame, noise %.2f %%)" % [
+			tag, float(d["share"]) * 100.0, float(d["noise"]) * 100.0])
+		_ok(float(d["luma_b"]) > float(d["luma_a"]) + 0.02, "%s: the houses are paler with it (%.3f against %.3f)" % [
+			tag, float(d["luma_b"]), float(d["luma_a"])])
+		if id == "blizzard" and float(e[1]) == 1.0:
+			# New photo drapes replace both materials: the values must follow at once.
+			loader.call("_apply_building_textures")
+			var fresh := _street_mats(loader)
+			_ok(fresh.size() == 2 and not mats.has(fresh[0]) and not mats.has(fresh[1]),
+				"houses: a drape swap makes new materials")
+			for i in 3:
+				await tree.process_frame
+			_ok(_street_has(main, loader), "houses: the new materials hold the values within three frames (%s)" % str(
+				_street_values(loader)))
+	xw.call("clear_forced")
+
+	# Ordinary snow on the ground, from the site's own weather.
+	main.set("year", SNOWY_DAY[0])
+	main.set("month", SNOWY_DAY[1])
+	main.set("day", SNOWY_DAY[2])
+	main.set("day_time", SNOWY_DAY[3])
+	var t0 := Time.get_ticks_msec()
+	while float(main.call("get_snow_depth_m")) < 0.1 and Time.get_ticks_msec() - t0 < 45000:
+		await _secs(tree, 0.5)
+	await _secs(tree, SETTLE_S)
+	if float(main.call("get_snow_depth_m")) < 0.1:
+		print("winter-look NOTE: no snow on the ground in this world's weather for %s, not tested" % str(SNOWY_DAY))
+	else:
+		print("winter-look   houses, snow on the ground: world snow %.3f / %.3f m, street %s" % [
+			float(main.call("get_snow_amount")), float(main.call("get_snow_depth_m")), str(_street_values(loader))])
+		_ok(_street_has(main, loader), "houses: the street's materials hold the day's snow pack")
+		var s: Dictionary = await _street_ab(main, loader)
+		_save(s["img"], "houses_snowy_day")
+		_save(s["off_img"], "houses_snowy_day_without")
+		_ok(float(s["share"]) > float(s["noise"]) + 0.005 and float(s["luma_b"]) > float(s["luma_a"]) + 0.05,
+			"houses: snow lies on them (%.2f %% of the frame, luma %.3f against %.3f bare)" % [
+				float(s["share"]) * 100.0, float(s["luma_b"]), float(s["luma_a"])])
+	main.call("set_absolute_hours", h0)
+	await _secs(tree, SETTLE_S)
+
+
+func _only() -> String:
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with(ONLY_ARG):
+			return a.trim_prefix(ONLY_ARG)
+	return ""
+
+
 func run(main: Node, _harness: Node) -> Dictionary:
 	var tree := main.get_tree()
 	var xw: Node = main.get_node_or_null("/root/ExtremeWeather")
@@ -340,6 +570,19 @@ func run(main: Node, _harness: Node) -> Dictionary:
 	main.call("push_camera_claim", "winter_look_check", {"camera_id": cam.get_instance_id(), "hide_player_mesh": true})
 	var vp_rid := main.get_viewport().get_viewport_rid()
 	RenderingServer.viewport_set_measure_render_time(vp_rid, true)
+
+	if _only() == "houses":
+		await _houses(main, loader, xw, cam)
+		main.call("pop_camera_claim", "winter_look_check")
+		cam.queue_free()
+		main.call("set_absolute_hours", h0)
+		main.set("time_scale", ts0)
+		RenderStylePrefs.set_style(style0)
+		for n in hidden:
+			if is_instance_valid(n):
+				(n as CanvasLayer).visible = true
+		print("winter-look: %d failure(s)" % _fails.size())
+		return {"ok": _fails.is_empty(), "fails": _fails}
 
 	# The clear day before anything: twice, for the scene's own frame-to-frame noise.
 	_place(cam, eye, eye_to)
@@ -594,6 +837,9 @@ func run(main: Node, _harness: Node) -> Dictionary:
 	var shadow_end: float = await _shadow_opacity(main)
 	_ok(absf(shadow_end - shadow0) < 0.1, "after clearing, the sun's shadows are back (%.2f against %.2f)" % [
 		shadow_end, shadow0])
+
+	await _houses(main, loader, xw, cam)
+	_place(cam, eye, eye_to)
 
 	# GPU: a full blizzard on against off from the eye view, alternated.
 	var diffs: Array = []

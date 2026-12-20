@@ -9,7 +9,13 @@ const DEFAULT_HEIGHT_M := 8.0
 const LEVELS_TO_METRES := 2.8
 const MAX_HEIGHT_M := 200.0
 const MIN_FOOTPRINT_AREA_M2 := 16.0
-## Upper bound on footprints merged into the single ArrayMesh. Dense residential
+## The map's buildings are merged per square block this wide, not for the whole
+## map, so the renderer can leave out the blocks no view or sun shadow needs.
+## Measured on Berlin (12 000 buildings, 1080p): 26 to 27 ms of GPU as one mesh,
+## 18 to 21 ms in 400 m blocks, the same picture (tools/bench/street_blocks_bench.gd).
+const BLOCK_M := 400.0
+const BLOCK_PREFIX := "Block_"
+## Upper bound on footprints merged into the street meshes. Dense residential
 ## grids (e.g. Portland's ~10.7 k buildings inside the 3 km detail square) blew
 ## far past the old 800 cap, so ~93 % of houses silently never extruded — the
 ## crosshair still picked those un-built footprints and drew an amber roof-level
@@ -309,8 +315,11 @@ const ROOF_PALETTE: Array[Color] = [
 ## Stable identity for a footprint: metre-rounded centroid (mirrors the solar
 ## array tag scheme) — survives re-fetches as long as the way's geometry holds.
 static func building_tag(poly: PackedVector2Array) -> String:
-	var c := _poly_centroid(poly)
-	return "bldg_%d_%d" % [roundi(c.x), roundi(c.y)]
+	return tag_at(poly_centroid(poly))
+
+
+static func tag_at(centroid: Vector2) -> String:
+	return "bldg_%d_%d" % [roundi(centroid.x), roundi(centroid.y)]
 
 
 ## Effective build parameters for one building record + optional per-building
@@ -686,6 +695,37 @@ static func make_roof_material() -> Material:
 	return mat
 
 
+## Ruins (F-045): a street material on its ruined variant (the shipped shader
+## with RUIN_LOOK defined) or back on the shipped one. Parameters stay. Studios
+## and placed houses never call this, so they keep the plain shaders.
+static func set_ruin_look(mat: Material, on: bool) -> void:
+	var sm := mat as ShaderMaterial
+	if sm == null or sm.shader == null:
+		return
+	for base: Shader in [WALL_SHADER, ROOF_SHADER]:
+		var ruined: Shader = _ruin_shaders.get(base)
+		if sm.shader != base and (ruined == null or sm.shader != ruined):
+			continue
+		if on and ruined == null:
+			ruined = Shader.new()
+			ruined.code = base.code.replace("shader_type spatial;", "shader_type spatial;\n#define RUIN_LOOK")
+			_ruin_shaders[base] = ruined
+		var want := ruined if on else base
+		if sm.shader != want:
+			sm.shader = want
+		sm.set_shader_parameter("ruin_receive", 1.0 if on else 0.0)
+		return
+
+
+## A wall or roof material of ours, ruined or not?
+static func is_building_shader(shader: Shader) -> bool:
+	return shader != null and (shader == WALL_SHADER or shader == ROOF_SHADER
+		or shader in _ruin_shaders.values())
+
+
+static var _ruin_shaders: Dictionary = {}
+
+
 ## Roof UV2 is baked at build time normalized against the FIXED ORTHO_HALF_EXTENT_M
 ## square (see _roof_geo_uv). Whatever ortho texture is actually bound at material
 ## time may cover a DIFFERENT half-extent (the quality-tier hyper patch, or the
@@ -712,9 +752,39 @@ static func flatten_footprint_areas(grid: PackedFloat32Array, res: int, extent_m
 	return TerrainRoadFlatten.apply_polygon_flattens(grid, res, extent_m, polys)
 
 
-## Build a single combined mesh for all footprints. Returns null when empty.
+static func block_name(key: Vector2i) -> String:
+	return "%s%d_%d" % [BLOCK_PREFIX, key.x, key.y]
+
+
+## The merged street meshes under a "Buildings" root, one per BLOCK_M block.
+## Surface 0 = walls, 1 = roofs; the two materials are shared by every block.
+static func block_meshes(root: Node) -> Array[MeshInstance3D]:
+	var out: Array[MeshInstance3D] = []
+	if root == null:
+		return out
+	for c in root.get_children():
+		if c is MeshInstance3D and str(c.name).begins_with(BLOCK_PREFIX) and (c as MeshInstance3D).mesh != null:
+			out.append(c as MeshInstance3D)
+	return out
+
+
+## The block a footprint belongs to: the one its middle stands in. A long
+## building reaches into the next block; its mesh's own bounds cover that.
+static func block_of(poly: PackedVector2Array) -> Vector2i:
+	var c := Vector2.ZERO
+	for p in poly:
+		c += p
+	c /= maxf(float(poly.size()), 1.0)
+	return Vector2i(floori(c.x / BLOCK_M), floori(c.y / BLOCK_M))
+
+
+## Build the combined meshes, one per block, for all footprints. Returns null when empty.
 ## `height_extent_m` / `elev` is the natural DEM footing (no road flatten).
 ## Optional `detail_elev` supplies hi-res ground inside the centre patch.
+## `ruin_of(tag, centroid) -> Color` = a house's own ruin record (F-045). `only`
+## {block: true} builds those blocks alone, with no night lights, as far down the
+## list as the whole street got (its "visited" meta): a record that changes
+## costs its own blocks, not the town.
 static func build_buildings_node(buildings: Array, elev: PackedFloat32Array, res: int,
 		height_extent_m: float, center_elev: float, base_drape: Texture2D,
 		detail_drape: Texture2D = null, detail_extent_m: float = 0.0,
@@ -722,15 +792,13 @@ static func build_buildings_node(buildings: Array, elev: PackedFloat32Array, res
 		detail_elev: PackedFloat32Array = PackedFloat32Array(), detail_cols: int = 0,
 		detail_rows: int = 0, excluded_indices: Array = [],
 		cast_shadows: bool = true,
-		pack_id: String = BuildingStylePacks.DEFAULT_ID) -> Node3D:
+		pack_id: String = BuildingStylePacks.DEFAULT_ID,
+		ruin_of: Callable = Callable(), only: Dictionary = {}, only_upto: int = 0) -> Node3D:
 	var excluded: Dictionary = {}
 	for i in excluded_indices:
 		excluded[int(i)] = true
 	var detail_foot_extent := detail_extent_m if not detail_elev.is_empty() else 0.0
-	var st_walls := SurfaceTool.new()
-	st_walls.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var st_roof := SurfaceTool.new()
-	st_roof.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var blocks: Dictionary = {}     # Vector2i -> [walls, roof] SurfaceTools
 	# When the set exceeds the merge budget, keep the footprints nearest the map
 	# centre (where the player spawns) so the surrounding blocks stay solid rather
 	# than dropping a scattered array slice. Cheap enough to skip when under budget.
@@ -739,11 +807,26 @@ static func build_buildings_node(buildings: Array, elev: PackedFloat32Array, res
 		ordered = _sort_by_distance_to_centre(buildings)
 	_diag_enabled = true
 	_diag_reset()
+	# Houses with a ruin record of their own (F-045), and the blocks they are in:
+	# only those blocks' meshes carry CUSTOM1.
+	var own: Dictionary = {}        # position in `ordered` -> Color
+	var own_blocks: Dictionary = {}
+	if ruin_of.is_valid():
+		for i in ordered.size():
+			var pts_v: Variant = (ordered[i] as Dictionary).get("points") if ordered[i] is Dictionary else null
+			if pts_v is PackedVector2Array and (pts_v as PackedVector2Array).size() >= 3 \
+					and (only.is_empty() or only.has(block_of(pts_v))):
+				var rc: Color = ruin_of.call(building_tag(pts_v), poly_centroid(pts_v))
+				if rc.g > 0.0:
+					own[i] = rc
+					own_blocks[block_of(pts_v)] = true
 	var chips: Array = []
 	var added := 0
+	var visited := 0
 	for item in ordered:
-		if added >= MAX_BUILDINGS:
+		if added >= MAX_BUILDINGS or (not only.is_empty() and visited >= only_upto):
 			break
+		visited += 1
 		if not (item is Dictionary):
 			continue
 		var d: Dictionary = item
@@ -758,40 +841,60 @@ static func build_buildings_node(buildings: Array, elev: PackedFloat32Array, res
 			continue
 		if footprint_area_m2(poly) < MIN_FOOTPRINT_AREA_M2:
 			continue
+		var key := block_of(poly)
+		if not only.is_empty() and not only.has(key):
+			continue
 		var params := resolve_building_params(d, {}, pack_id)
-		if _append_footprint(st_walls, st_roof, poly, params["height_m"],
+		if not blocks.has(key):
+			var pair: Array = [SurfaceTool.new(), SurfaceTool.new()]
+			for st: SurfaceTool in pair:
+				st.begin(Mesh.PRIMITIVE_TRIANGLES)
+				if own_blocks.has(key):
+					st.set_custom_format(1, SurfaceTool.CUSTOM_RGBA_FLOAT)
+			blocks[key] = pair
+		if _append_footprint(blocks[key][0], blocks[key][1], poly, params["height_m"],
 				params["roof"], params["colors"], elev, res,
 				height_extent_m, center_elev,
 				detail_elev, detail_cols, detail_rows, detail_foot_extent,
 				0.0, int(params["wall_mode"]), float(params["wall_seed"]),
 				"slab", [], float(params["overhang_m"]), int(params["grammar"]),
-				float(params["lit"]), chips, params):
+				float(params["lit"]), chips, params,
+				own.get(visited - 1, Color(0, 0, 0, 0)) if own_blocks.has(key) else null):
 			added += 1
-	if _diag_enabled:
+	if _diag_enabled and not only.is_empty():
+		print("BuildingBuilder: rebuilt %d houses in %d blocks" % [added, only.size()])
+	elif _diag_enabled:
 		print("BuildingBuilder: extruded %d of %d (pitched %d, flat %d, flat-fallback %d); skipped tri_fail=%d too_few=%d no_geom=%d" % [
 			added, buildings.size(), int(_diag["pitched"]), int(_diag["flat"]),
 			int(_diag["flat_fallback"]), int(_diag["tri_fail"]),
 			int(_diag["too_few"]), int(_diag["no_geom"])])
-		_diag_enabled = false
+	_diag_enabled = false
 	if added == 0:
 		return null
 	# Normals are set per-face in _append_footprint for crisp, faceted walls/roofs;
 	# generate_normals() here would average them across corners and smear the look.
-	# Surface 0 = walls (+ gable fills + floor), surface 1 = roof planes: one
-	# mesh, two draw calls, each surface with its own material.
+	# Surface 0 = walls (+ gable fills + floor), surface 1 = roof planes: two
+	# draw calls a block, each surface with its own material.
 	var root := Node3D.new()
 	root.name = "Buildings"
-	var mi := MeshInstance3D.new()
-	mi.name = "BuildingMeshes"
-	var mesh: ArrayMesh = st_walls.commit()
-	mesh = st_roof.commit(mesh)
-	mi.mesh = mesh
-	mi.set_surface_override_material(0, make_wall_material())
-	mi.set_surface_override_material(1, make_roof_material())
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast_shadows \
-		else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	root.add_child(mi)
-	var glow := build_glow_node(chips)
+	# How far down the (distance-sorted, when over budget) list this street got.
+	root.set_meta("visited", visited)
+	var wall_mat := make_wall_material()
+	var roof_mat := make_roof_material()
+	for key: Vector2i in blocks:
+		var mesh: ArrayMesh = (blocks[key][0] as SurfaceTool).commit()
+		mesh = (blocks[key][1] as SurfaceTool).commit(mesh)
+		if mesh == null or mesh.get_surface_count() < 2:
+			continue   # every footprint here failed to extrude
+		var mi := MeshInstance3D.new()
+		mi.name = block_name(key)
+		mi.mesh = mesh
+		mi.set_surface_override_material(0, wall_mat)
+		mi.set_surface_override_material(1, roof_mat)
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast_shadows \
+			else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(mi)
+	var glow := build_glow_node(chips) if only.is_empty() else null
 	if glow != null:
 		root.add_child(glow)
 	return root
@@ -812,11 +915,13 @@ static func build_glow_node(chips: Array) -> MultiMeshInstance3D:
 	mm.instance_count = chips.size()
 	var lo := Vector3(INF, INF, INF)
 	var hi := Vector3(-INF, -INF, -INF)
+	var homes := PackedVector2Array()
 	for i in chips.size():
+		homes.append(chips[i][2])
 		var p: Vector3 = chips[i][0]
 		var w := float(chips[i][1])
 		mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, p))
-		mm.set_instance_color(i, Color(GLOW_COLOR.r, GLOW_COLOR.g * w, GLOW_COLOR.b * w, 1.0))
+		mm.set_instance_color(i, Color(GLOW_COLOR.r, GLOW_COLOR.g * w, GLOW_COLOR.b * w, CHIP_WORLD))
 		lo = lo.min(p)
 		hi = hi.max(p)
 	var mmi := MultiMeshInstance3D.new()
@@ -828,7 +933,27 @@ static func build_glow_node(chips: Array) -> MultiMeshInstance3D:
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mmi.custom_aabb = AABB(lo - Vector3(40, 40, 40), (hi - lo) + Vector3(80, 80, 80))
 	mmi.set_meta("glow_count", chips.size())
+	mmi.set_meta("homes", homes)
 	return mmi
+
+
+## Whose rule a night light follows (its colour's alpha, building_glow.gdshader).
+const CHIP_DARK := 0.0
+const CHIP_LIT := 0.5
+const CHIP_WORLD := 1.0
+
+
+## Re-marks the street's night lights: `rule(tag, centroid)` -> CHIP_*.
+static func mark_glow(glow: MultiMeshInstance3D, rule: Callable) -> void:
+	if glow == null or glow.multimesh == null:
+		return
+	var homes: PackedVector2Array = glow.get_meta("homes", PackedVector2Array())
+	for i in homes.size():
+		var c := glow.multimesh.get_instance_color(i)
+		var a := float(rule.call(tag_at(homes[i]), homes[i]))
+		if not is_equal_approx(c.a, a):
+			c.a = a
+			glow.multimesh.set_instance_color(i, c)
 
 
 ## Order building records by squared distance of their centroid to the map centre
@@ -1182,7 +1307,8 @@ static func build_single_building(d: Dictionary, style: Dictionary,
 		detail_elev: PackedFloat32Array = PackedFloat32Array(), detail_cols: int = 0,
 		detail_rows: int = 0, detail_extent_m: float = 0.0,
 		cast_shadows: bool = true,
-		pack_id: String = BuildingStylePacks.DEFAULT_ID) -> MeshInstance3D:
+		pack_id: String = BuildingStylePacks.DEFAULT_ID,
+		ruin: Color = Color(0, 0, 0, 0)) -> MeshInstance3D:
 	var params := resolve_building_params(d, style, pack_id)
 	var poly: PackedVector2Array = params["poly"]
 	if poly.size() < 3:
@@ -1191,6 +1317,9 @@ static func build_single_building(d: Dictionary, style: Dictionary,
 	st_walls.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var st_roof := SurfaceTool.new()
 	st_roof.begin(Mesh.PRIMITIVE_TRIANGLES)
+	if ruin.g > 0.0:
+		st_walls.set_custom_format(1, SurfaceTool.CUSTOM_RGBA_FLOAT)
+		st_roof.set_custom_format(1, SurfaceTool.CUSTOM_RGBA_FLOAT)
 	var detail_foot_extent := detail_extent_m if not detail_elev.is_empty() else 0.0
 	var elements: Array = params["elements"] if params["elements"] is Array else []
 	var openings: Array = []
@@ -1204,7 +1333,7 @@ static func build_single_building(d: Dictionary, style: Dictionary,
 			float(params["base_offset_m"]), int(params["wall_mode"]),
 			float(params["wall_seed"]), str(params["foundation"]), openings,
 			float(params["overhang_m"]), int(params["grammar"]), float(params["lit"]),
-			null, params):
+			null, params, ruin if ruin.g > 0.0 else null):
 		return null
 	var mi := MeshInstance3D.new()
 	mi.name = "BuildingMesh"
@@ -1687,7 +1816,8 @@ static func _append_footprint(st_walls: SurfaceTool, st_roof: SurfaceTool,
 		base_offset_m: float = 0.0, wall_mode: int = WallMode.LAP,
 		wall_seed: float = 0.0, foundation: String = "slab",
 		openings: Array = [], overhang_m: float = 0.0, grammar: int = 0,
-		lit: float = 0.0, chips: Variant = null, look: Dictionary = {}) -> bool:
+		lit: float = 0.0, chips: Variant = null, look: Dictionary = {}, ruin: Variant = null) -> bool:
+	var home := poly_centroid(poly)   # as building_tag takes it, before any cleaning
 	var n := poly.size()
 	if n < 3:
 		_bump("too_few")
@@ -1865,9 +1995,16 @@ static func _append_footprint(st_walls: SurfaceTool, st_roof: SurfaceTool,
 			st_walls.set_uv(f[3 + k])
 			st_walls.set_uv2((stone_uv2 if stone else chim_uv2) if chim else wall_uv2)
 			st_walls.set_custom(0, cust)
+			if ruin != null:
+				st_walls.set_custom(1, ruin)
 			st_walls.add_vertex(f[k])
 		emitted = true
 	var piece_uv := not used_flat and frame.has("model")
+	# CUSTOM0 on roofs is for the ruined look (F-045): a roof must age with its
+	# walls, so it carries the house's seed, height, eave and wall material. Half
+	# floats, always there: moving the world's slider then rebuilds nothing.
+	st_roof.set_custom_format(0, SurfaceTool.CUSTOM_RGBA_HALF)
+	var wall_mat_i := float(RuinModel.wall_mat(int(look.get("wall_code", wall_mode)) % 16))
 	for f in roof_faces:
 		var a: Vector3 = f[0]
 		var b: Vector3 = f[1]
@@ -1894,12 +2031,15 @@ static func _append_footprint(st_walls: SurfaceTool, st_roof: SurfaceTool,
 			st_roof.set_color(rc)
 			st_roof.set_uv(uvs[k])
 			st_roof.set_uv2(_roof_geo_uv(f[k]))
+			st_roof.set_custom(0, Color(wall_seed, (f[k] as Vector3).y - base_y, eave_h, wall_mat_i))
+			if ruin != null:
+				st_roof.set_custom(1, ruin)
 			st_roof.add_vertex(f[k])
 		emitted = true
 	if emitted:
 		_bump("flat" if used_flat else "pitched")
 		if chips is Array and g_use > 0 and lit > 0.0:
-			_add_glow_chips(chips, poly, base_y, eave_h, wall_seed, lit)
+			_add_glow_chips(chips, poly, base_y, eave_h, wall_seed, lit, home)
 	else:
 		_bump("no_geom")
 	return emitted
@@ -2060,7 +2200,7 @@ static func _chimney_box(faces: Array, c: Vector2, corners: Array, y0: float, y1
 ## from the middle of its longest walls at window height. Whether a house is
 ## lit is a hash of its seed against the pack's lit fraction.
 static func _add_glow_chips(chips: Array, poly: PackedVector2Array, base_y: float,
-		eave_h: float, seed: float, lit: float) -> void:
+		eave_h: float, seed: float, lit: float, home: Vector2 = Vector2.ZERO) -> void:
 	var n := poly.size()
 	var h := int(seed * 1024.0)
 	if float((h * 7919 + 13) % 1000) / 1000.0 >= lit:
@@ -2079,7 +2219,7 @@ static func _add_glow_chips(chips: Array, poly: PackedVector2Array, base_y: floa
 		var out := Vector2(dir.y, -dir.x)
 		var mid := (poly[i] + poly[j]) * 0.5 + out * 0.35
 		var warm := 0.85 + 0.3 * float((h * (e_i + 3)) % 97) / 97.0
-		chips.append([Vector3(mid.x, y, mid.y), warm])
+		chips.append([Vector3(mid.x, y, mid.y), warm, home])
 
 
 ## Walls straight up to a level roof cap, plus the flat roof triangles. Shared
@@ -2507,7 +2647,7 @@ static func _roof_frame(poly: PackedVector2Array, roof: Dictionary, base_y: floa
 			"skillion", "lean_to"]:
 		return {}
 	var axis := _ridge_axis(poly, roof)
-	var center := _poly_centroid(poly)
+	var center := poly_centroid(poly)
 	var half_w := _obb_half_width(poly, axis)
 	var half_len := _obb_half_len(poly, axis)
 	if footprint_area_m2(poly) < 0.3 * (4.0 * half_w * half_len):
@@ -2710,7 +2850,7 @@ static func _obb_half_width(poly: PackedVector2Array, axis: Vector2) -> float:
 
 
 static func _obb_half_len(poly: PackedVector2Array, axis: Vector2) -> float:
-	var center := _poly_centroid(poly)
+	var center := poly_centroid(poly)
 	var max_d := 0.0
 	for p in poly:
 		max_d = maxf(max_d, absf((p - center).dot(axis)))
@@ -2722,7 +2862,7 @@ static func _signed_ridge_dist(p: Vector2, axis: Vector2, center: Vector2) -> fl
 	return (p - center).dot(perp)
 
 
-static func _poly_centroid(poly: PackedVector2Array) -> Vector2:
+static func poly_centroid(poly: PackedVector2Array) -> Vector2:
 	var c := Vector2.ZERO
 	for p in poly:
 		c += p

@@ -99,15 +99,19 @@ func _check_mesh(loader: Node) -> void:
 	_ok(root != null and is_instance_valid(root), "the merged building mesh exists")
 	if root == null or not is_instance_valid(root):
 		return
-	var mi := root.get_node_or_null("BuildingMeshes") as MeshInstance3D
+	var blocks := BuildingBuilder.block_meshes(root)
+	_ok(not blocks.is_empty(), "the street is merged in blocks (%d)" % blocks.size())
+	var mi: MeshInstance3D = blocks[0] if not blocks.is_empty() else null
 	var cust: Variant = mi.mesh.surface_get_arrays(0)[Mesh.ARRAY_CUSTOM0] if mi != null else null
 	_ok(cust is PackedFloat32Array and (cust as PackedFloat32Array).size() > 0, "walls carry the window channel")
 	var glow := root.get_node_or_null("BuildingGlow") as MultiMeshInstance3D
 	_ok(glow != null and int(glow.get_meta("glow_count", 0)) > 0,
 		"night light chips (%d)" % (int(glow.get_meta("glow_count", 0)) if glow != null else 0))
 	if mi != null:
-		var v: PackedVector3Array = mi.mesh.surface_get_arrays(1)[Mesh.ARRAY_VERTEX]
-		print("street-check: roof verts %d, glow %s" % [v.size(),
+		var n_roof := 0
+		for b in blocks:
+			n_roof += (b.mesh as ArrayMesh).surface_get_array_len(1)
+		print("street-check: roof verts %d, glow %s" % [n_roof,
 			str(glow.get_meta("glow_count", 0)) if glow != null else "none"])
 
 
@@ -115,8 +119,8 @@ func _wall_material(loader: Node) -> ShaderMaterial:
 	var root: Node = loader.get("_buildings_root")
 	if root == null or not is_instance_valid(root):
 		return null
-	var mi := root.get_node_or_null("BuildingMeshes") as MeshInstance3D
-	return mi.get_surface_override_material(0) as ShaderMaterial if mi != null else null
+	var blocks := BuildingBuilder.block_meshes(root)
+	return blocks[0].get_surface_override_material(0) as ShaderMaterial if not blocks.is_empty() else null
 
 
 ## The 150 m cell with the most untagged houses; reports their ridge heights.

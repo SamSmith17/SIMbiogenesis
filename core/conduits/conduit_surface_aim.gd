@@ -3,7 +3,8 @@ extends RefCounted
 
 ## Hybrid crosshair → world point for hang-edit conduit pins.
 ## Physics first (terrain + placed props). Mesh pick is a *fallback* only —
-## never triangle-walk the merged OSM Buildings mesh every frame (that hung the game).
+## never triangle-walk the merged OSM street meshes in script (that hung the game):
+## a block near the aim is asked through the engine's own TriangleMesh.
 
 const RAY_LEN := 800.0
 const MESH_RANGE_M := 40.0
@@ -200,16 +201,30 @@ static func _mesh_hit(main: Node, origin: Vector3, dir: Vector3,
 			if bool(ch.get("valid", false)) and float(ch.get("distance", INF)) < best_d:
 				best = ch
 				best_d = float(ch["distance"])
-	# Merged OSM Buildings: NEVER full triangle walk — AABB entry only.
-	# "Buildings" is a Node3D root; the merged mesh is its BuildingMeshes child.
-	var buildings := terrain.get_node_or_null("Buildings/BuildingMeshes")
-	if buildings == null:
-		buildings = terrain.get_node_or_null("Buildings")
-	if buildings is MeshInstance3D:
-		var bh := _pick_mi_cheap(buildings as MeshInstance3D, origin, dir, cam_pos)
-		if bool(bh.get("valid", false)) and float(bh.get("distance", INF)) < best_d:
-			best = bh
-			best_d = float(bh["distance"])
+	# Merged OSM street blocks: only those the ray enters within reach.
+	for mi in BuildingBuilder.block_meshes(terrain.get_node_or_null("Buildings")):
+		if not mi.is_visible_in_tree():
+			continue
+		var xf := mi.global_transform
+		var t := _ray_aabb_tmin(origin, dir, xf * mi.get_aabb())
+		if t < 0.0 or t > MESH_RANGE_M:
+			continue
+		# Made once per mesh by the engine, then kept with it.
+		var tm := mi.mesh.generate_triangle_mesh()
+		if tm == null:
+			continue
+		var inv := xf.affine_inverse()
+		var hit := tm.intersect_ray(inv * origin, (inv.basis * dir).normalized())
+		if hit.is_empty():
+			continue
+		var pos: Vector3 = xf * (hit["position"] as Vector3)
+		var d := origin.distance_to(pos)
+		if d > MESH_RANGE_M or d >= best_d:
+			continue
+		var n: Vector3 = (xf.basis * (hit["normal"] as Vector3)).normalized()
+		best = {"valid": true, "position": pos, "normal": -n if n.dot(dir) > 0.0 else n,
+			"distance": d, "source": "mesh"}
+		best_d = d
 	return best
 
 

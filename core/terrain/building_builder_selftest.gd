@@ -31,6 +31,8 @@ func _initialize() -> void:
 	_test_street_heights()
 	_test_street_overhang()
 	_test_street_windows_and_glow()
+	_test_street_blocks()
+	_test_street_ruins()
 	_test_street_packs()
 	_test_street_variety()
 	_test_modal_script()
@@ -294,7 +296,7 @@ func _mesh_data(poly: PackedVector2Array, height_m: float, roof: Dictionary,
 		buildings, grid, GRID_RES, EXTENT_M, 0.0, null)
 	if node == null:
 		return {}
-	var mi := node.get_node_or_null("BuildingMeshes") as MeshInstance3D
+	var mi := BuildingBuilder.block_meshes(node)[0]
 	var out := {"surface_count": mi.mesh.get_surface_count(),
 		"verts": PackedVector3Array(), "normals": PackedVector3Array(),
 		"surfaces": []}
@@ -1557,7 +1559,7 @@ func _test_street_windows_and_glow() -> void:
 	var buildings := [{"idx": 0, "points": poly, "height_m": 8.0, "tags": {"building": "house"},
 		"roof": BuildingBuilder.infer_roof_spec({"building": "house"}, poly)}]
 	var node := BuildingBuilder.build_buildings_node(buildings, _flat_grid(), GRID_RES, EXTENT_M, 0.0, null)
-	var mi := node.get_node_or_null("BuildingMeshes") as MeshInstance3D
+	var mi := BuildingBuilder.block_meshes(node)[0]
 	var arr: Array = mi.mesh.surface_get_arrays(0)
 	var cust: Variant = arr[Mesh.ARRAY_CUSTOM0]
 	_check("windows: walls carry CUSTOM0", cust is PackedFloat32Array and (cust as PackedFloat32Array).size() > 0)
@@ -1591,6 +1593,117 @@ func _test_street_windows_and_glow() -> void:
 	_check("glow: same chips every build", g2 != null and int(g2.get_meta("glow_count", 0)) == c1)
 	n1.free()
 	n2.free()
+
+
+## The street in blocks: every building once, in the block its middle is in, the
+## same geometry as one mesh would hold, one pair of materials for all.
+func _test_street_blocks() -> void:
+	_check("blocks: a middle west of 0 is block -1",
+		BuildingBuilder.block_of(_rect_poly(4.0, 3.0)) == Vector2i(0, 0)
+		and BuildingBuilder.block_of(PackedVector2Array([Vector2(-9, 1), Vector2(-1, 1), Vector2(-1, 9)])) == Vector2i(-1, 0))
+	var many: Array = []
+	var alone := {}
+	for i in 12:
+		var off := Vector2(float(i % 4) * 250.0 - 375.0, float(i / 4) * 250.0 - 250.0)
+		var pp := PackedVector2Array()
+		for q in _rect_poly(5.0, 3.0):
+			pp.append(q + off)
+		var rec := {"idx": i, "points": pp, "height_m": 8.0, "tags": {"building": "house"}}
+		many.append(rec)
+		var one := BuildingBuilder.build_buildings_node([rec], _flat_grid(), GRID_RES, EXTENT_M, 0.0, null)
+		var k := BuildingBuilder.block_of(pp)
+		for s in 2:
+			var key := "%d_%d/%d" % [k.x, k.y, s]
+			alone[key] = int(alone.get(key, 0)) + (BuildingBuilder.block_meshes(one)[0].mesh as ArrayMesh).surface_get_array_len(s)
+		one.free()
+	var node := BuildingBuilder.build_buildings_node(many, _flat_grid(), GRID_RES, EXTENT_M, 0.0, null)
+	var blocks := BuildingBuilder.block_meshes(node)
+	_check("blocks: one mesh a block with buildings", blocks.size() * 2 == alone.size(), "%d blocks, %d wanted" % [blocks.size(), alone.size() / 2])
+	var same := true
+	var one_mat := true
+	var tight := true
+	for b in blocks:
+		for s in 2:
+			same = same and (b.mesh as ArrayMesh).surface_get_array_len(s) == int(alone.get("%s/%d" % [str(b.name).trim_prefix("Block_"), s], -1))
+			one_mat = one_mat and b.get_surface_override_material(s) == blocks[0].get_surface_override_material(s)
+		tight = tight and b.get_aabb().size.x < BuildingBuilder.BLOCK_M and b.get_aabb().size.z < BuildingBuilder.BLOCK_M
+	_check("blocks: each holds its own buildings' vertices", same)
+	_check("blocks: all share the wall and the roof material", one_mat)
+	_check("blocks: bounds no wider than a block", tight)
+	node.free()
+
+
+## Ruin records in the street mesh (F-045): CUSTOM1 only in the blocks that hold
+## one, the roof's CUSTOM0 everywhere, and a block built alone equal to the same
+## block of the whole street.
+func _test_street_ruins() -> void:
+	var many: Array = []
+	for i in 6:
+		var pp := PackedVector2Array()
+		for q in _rect_poly(5.0, 3.0):
+			pp.append(q + Vector2(float(i % 3) * 420.0 - 400.0, 40.0 + float(i / 3) * 30.0))
+		many.append({"idx": i, "points": pp, "height_m": 8.0, "tags": {"building": "house"}})
+	var ruined := BuildingBuilder.building_tag(many[1]["points"])
+	var rec := RuinModel.pack({"years": 60.0})
+	var rule := func(tag: String, _c: Vector2) -> Color: return rec if tag == ruined else Color(0, 0, 0, 0)
+	var plain := BuildingBuilder.build_buildings_node(many, _flat_grid(), GRID_RES, EXTENT_M, 0.0, null)
+	var node := _street(many, rule)
+	var home := BuildingBuilder.block_name(BuildingBuilder.block_of(many[1]["points"]))
+	var only_there := true
+	var marked := 0
+	var zero := 0
+	for b in BuildingBuilder.block_meshes(node):
+		for s in 2:
+			var c: Variant = b.mesh.surface_get_arrays(s)[Mesh.ARRAY_CUSTOM1]
+			only_there = only_there and (c != null) == (str(b.name) == home)
+			if c is PackedFloat32Array:
+				for v in (c as PackedFloat32Array).size() / 4:
+					if c[v * 4 + 1] > 0.0:
+						marked += 1
+						only_there = only_there and c[v * 4] == 60.0
+					else:
+						zero += 1
+	_check("ruins: CUSTOM1 only in the ruined house's block", only_there and marked > 0)
+	_check("ruins: its neighbour in the block holds none", zero > 0, "%d marked, %d not" % [marked, zero])
+	var r_ok := true
+	for b in BuildingBuilder.block_meshes(plain):
+		var m := b.mesh as ArrayMesh
+		r_ok = r_ok and (m.surface_get_format(1) & Mesh.ARRAY_FORMAT_CUSTOM0) != 0 and (m.surface_get_format(0) & Mesh.ARRAY_FORMAT_CUSTOM1) == 0
+	_check("ruins: every roof carries its house's numbers, nothing more without records", r_ok)
+	# Seed, height over the base, eave, wall material, as half floats.
+	var rm := BuildingBuilder.block_meshes(plain)[0].mesh as ArrayMesh
+	var rc: PackedByteArray = rm.surface_get_arrays(1)[Mesh.ARRAY_CUSTOM0]
+	var rv: PackedVector3Array = rm.surface_get_arrays(1)[Mesh.ARRAY_VERTEX]
+	_check("ruins: the roof's eave and height are the house's", rc.size() == rv.size() * 8
+		and rc.decode_half(4) > 2.0 and absf(rc.decode_half(2) - rv[0].y) < 0.1 and rc.decode_half(0) >= 0.0 and rc.decode_half(0) <= 1.0,
+		"%f %f %f y %f" % [rc.decode_half(0), rc.decode_half(2), rc.decode_half(4), rv[0].y])
+	var key := BuildingBuilder.block_of(many[1]["points"])
+	var alone := _street(many, rule, {key: true}, int(node.get_meta("visited")))
+	var a := BuildingBuilder.block_meshes(alone)
+	var full := node.get_node(home) as MeshInstance3D
+	_check("ruins: one block built alone", a.size() == 1 and str(a[0].name) == home and alone.get_node_or_null("BuildingGlow") == null)
+	_check("ruins: the same block as in the whole street",
+		a.size() == 1 and a[0].mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX] == full.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+		and a[0].mesh.surface_get_arrays(1)[Mesh.ARRAY_CUSTOM1] == full.mesh.surface_get_arrays(1)[Mesh.ARRAY_CUSTOM1])
+	_check("ruins: no further down the list than the street got", _street(many, rule, {key: true}, 1) == null)
+	var glow := node.get_node_or_null("BuildingGlow") as MultiMeshInstance3D
+	if glow != null:
+		var tags := {}
+		BuildingBuilder.mark_glow(glow, func(tag: String, _c: Vector2) -> float:
+			tags[tag] = true
+			return BuildingBuilder.CHIP_WORLD)
+		var known := true
+		for t: String in tags:
+			known = known and many.any(func(d: Dictionary) -> bool: return BuildingBuilder.building_tag(d["points"]) == t)
+		_check("ruins: every night light knows its house", known and not tags.is_empty(), str(tags.keys()))
+	alone.free()
+	node.free()
+	plain.free()
+
+
+func _street(list: Array, rule: Callable, only: Dictionary = {}, upto: int = 0) -> Node3D:
+	return BuildingBuilder.build_buildings_node(list, _flat_grid(), GRID_RES, EXTENT_M, 0.0, null, null, 0.0, 0.0,
+		PackedFloat32Array(), 0, 0, [], true, BuildingStylePacks.DEFAULT_ID, rule, only, upto)
 
 
 func _test_street_packs() -> void:

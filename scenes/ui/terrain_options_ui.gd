@@ -38,6 +38,8 @@ var _shore_panel: Control = null
 ## "Sea and tides" (core/coast/ SeaLevelService).
 const _COAST_PANEL := preload("res://scenes/ui/coast_panel.gd")
 var _coast_panel: Control = null
+const _RUINS_PANEL := preload("res://scenes/ui/ruins_panel.gd")
+var _ruins_panel: Control = null
 var _cache_cb: CheckBox = null
 var _status_lbl: Label = null
 
@@ -80,6 +82,8 @@ func bind_loader(loader: Node) -> void:
 		_shore_panel.call("bind", loader)
 	if _coast_panel != null:
 		_coast_panel.call("bind", loader)
+	if _ruins_panel != null:
+		_ruins_panel.call("bind", loader)
 
 
 func set_status(msg: String, kind: String = "info") -> void:
@@ -115,6 +119,8 @@ func refresh() -> void:
 	if _loader == null:
 		return
 	_refresh_poi_list()
+	if _ruins_panel != null:
+		_ruins_panel.call("refresh")
 	_refresh_veg_backups()
 	_sync_from_loader()
 
@@ -160,6 +166,9 @@ func _build_ui() -> void:
 			str(BuildingStylePacks.get_pack(id).get("blurb", "")))
 	_house_style_opt.item_selected.connect(_on_house_style_selected)
 	hs_row.add_child(_house_style_opt)
+	_ruins_panel = _RUINS_PANEL.new()
+	_ruins_panel.name = "RuinsPanel"
+	_body.add_child(_ruins_panel)
 	_water_cb = _add_toggle(_body, "Show OSM water",
 		"Drape rivers and lakes on terrain", _on_water_toggled)
 	_camps_cb = _add_toggle(_body, "Generate BRC camps",

@@ -9,7 +9,9 @@ shader_type spatial;
 // 0.5 clay barrel tile, 0.75 standing-seam metal, 1 asphalt shingle (old
 // meshes carry only 0 and 1, which read as before); UV2 = geo-registered
 // plan position over the central ortho square (0..1 inside the patch — see
-// BuildingBuilder.ORTHO_HALF_EXTENT_M) for sampling the real aerial photo.
+// BuildingBuilder.ORTHO_HALF_EXTENT_M) for sampling the real aerial photo;
+// CUSTOM0 = (the house's seed, metres above its base, its eave height, its
+// walls' RuinModel.Mat), CUSTOM1 = its own ruin record, only where one is.
 render_mode cull_disabled, diffuse_lambert, specular_schlick_ggx;
 
 uniform float course_height_m : hint_range(0.10, 0.40) = 0.18;
@@ -44,6 +46,16 @@ uniform vec3 snow_color : source_color = vec3(0.90, 0.93, 0.98);
 #include "res://core/weather/winter_look.gdshaderinc"
 global uniform float veg_sky_fill;
 uniform float sky_fill_gain : hint_range(0.0, 3.0) = 1.0;
+
+// Ruins (F-045): compiled only into the ruined variant (BuildingBuilder.set_ruin_look puts the define in).
+#ifdef RUIN_LOOK
+#include "res://core/ruins/ruin_look.gdshaderinc"
+varying flat vec4 rl_a;
+varying flat vec4 rl_b;
+varying flat vec4 rl_c;
+varying flat vec4 rl_d;
+varying float rl_h;
+#endif
 
 varying vec2 v_geo_uv;
 varying vec3 v_world_pos;
@@ -95,6 +107,18 @@ void vertex() {
 	v_geo_uv = UV2;
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_world_normal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+#ifdef RUIN_LOOK
+	vec4 rl_va;
+	vec4 rl_vb;
+	vec4 rl_vc;
+	vec4 rl_vd;
+	rl_channels(CUSTOM1, CUSTOM0.x, int(CUSTOM0.w + 0.5), clamp(int(round(COLOR.a * 4.0)), 0, 4), rl_va, rl_vb, rl_vc, rl_vd);
+	rl_a = rl_va;
+	rl_b = rl_vb;
+	rl_c = rl_vc;
+	rl_d = rl_vd;
+	rl_h = CUSTOM0.y;
+#endif
 }
 
 void fragment() {
@@ -218,6 +242,13 @@ void fragment() {
 			base_rgb = mix(base_rgb, photo * age_ratio, ortho_blend);
 		}
 	}
+
+#ifdef RUIN_LOOK
+	// After the photo is laid on, so a roof painted from the air ages too.
+	base_rgb = rl_plain(base_rgb, rl_h, rl_noise(v_world_pos.xz * 0.55 + 3.0), 1.0, rl_a, rl_c, rl_d);
+	rough = mix(rough, 0.95, rl_a.x * 0.7);
+	metal *= 1.0 - 0.8 * rl_a.x;
+#endif
 
 	if (roof_relief > 0.001 && hgt != 0.0) {
 		// Bump from screen derivatives of the height (Mikkelsen 2010).

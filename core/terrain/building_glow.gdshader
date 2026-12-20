@@ -10,6 +10,10 @@ render_mode unshaded, cull_disabled, shadows_disabled, blend_add, depth_draw_nev
 global uniform float npc_night;
 // 1 = the grid is up, 0 = a solar storm has taken it down (F-048 slice 13): no house is lit.
 global uniform float grid_power;
+// Ruins (F-045): x = years since the place was left. COLOR.a says whose rule a point follows:
+// 1 = the world's, 0.5 = lit whatever the world is, 0 = dark (BuildingBuilder.CHIP_*).
+global uniform vec4 ruin_world;
+const float RL_DARK_YEARS = 2.0;
 
 uniform float glow_intensity = 3.0;
 uniform float world_size : hint_range(0.05, 5.0) = 0.9;
@@ -31,7 +35,8 @@ void vertex() {
 
 void fragment() {
 	float night = clamp(npc_night, 0.0, 1.0) * clamp(grid_power, 0.0, 1.0);
-	if (night <= 0.02) {
+	bool left = COLOR.a < 0.25 || (COLOR.a > 0.75 && ruin_world.x >= RL_DARK_YEARS);
+	if (night <= 0.02 || left) {
 		discard;
 	}
 	float r = length(UV - vec2(0.5)) * 2.0;

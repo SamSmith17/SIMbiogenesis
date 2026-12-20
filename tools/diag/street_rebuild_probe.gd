@@ -1,16 +1,16 @@
 extends RefCounted
 
-## Which house step rebuilds the merged street mesh (BuildingMeshes)? Places a
+## Which house step rebuilds the merged street meshes? Places a
 ## plain cottage with a plan, opens the House designer on it, Applies, closes and
-## deletes it, printing the street mesh RID after each step.
+## deletes it, printing the first block's mesh RID after each step.
 ##   tools\harness.ps1 -World mtvernon -RunScript res://tools/diag/street_rebuild_probe.gd -Label street_probe
 
 const HouseCheckSpot := preload("res://tools/checks/house_check_spot.gd")
 
 
 func _rid(main: Node) -> String:
-	var street := main.find_child("BuildingMeshes", true, false) as MeshInstance3D
-	return str(street.mesh.get_rid()) if street != null and street.mesh != null else "none"
+	var blocks := BuildingBuilder.block_meshes(main.get_node_or_null("Terrain/Buildings"))
+	return str(blocks[0].mesh.get_rid()) if not blocks.is_empty() else "none"
 
 
 func _wait(tree: SceneTree, n: int) -> void:

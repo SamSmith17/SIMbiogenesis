@@ -31,6 +31,8 @@ func _apply() -> void:
 		return
 	var night := _is_night(host)
 	var windows_on := bool(host.get_meta("light_windows", false)) if host.has_meta("light_windows") else false
+	# Ruins (F-045): RuinRuntime marks a mapped house nobody lives in any more.
+	var left := bool(host.get_meta("ruin_dark", false)) if host.has_meta("ruin_dark") else false
 	var cam := host.get_viewport().get_camera_3d() if host.is_inside_tree() else null
 	var far := false
 	if cam != null:
@@ -38,7 +40,7 @@ func _apply() -> void:
 	for child in host.get_children():
 		if child is MeshInstance3D and child.has_meta("bld_glass"):
 			var mo: Material = (child as MeshInstance3D).material_override
-			var on := BuildingFeatures.light_on(
+			var on := not left and BuildingFeatures.light_on(
 				str(child.get_meta("bld_lit", "auto")), windows_on, night)
 			if mo is ShaderMaterial:
 				var want := 1.0 if on else 0.0
@@ -50,11 +52,11 @@ func _apply() -> void:
 				mat.emission_enabled = on
 				mat.emission_energy_multiplier = 2.2 if on else 0.0
 		elif child is AreaLight3D:
-			var on_area := BuildingFeatures.light_on(
+			var on_area := not left and BuildingFeatures.light_on(
 				str(child.get_meta("bld_light_mode", "auto")), windows_on, night)
 			(child as AreaLight3D).visible = on_area and not far
 		elif child is OmniLight3D or child is SpotLight3D:
-			var on_fix := BuildingFeatures.light_on(
+			var on_fix := not left and BuildingFeatures.light_on(
 				str(child.get_meta("bld_light_mode", "auto")), true, night)
 			(child as Light3D).visible = on_fix
 

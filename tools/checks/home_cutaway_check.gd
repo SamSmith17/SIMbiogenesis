@@ -207,7 +207,8 @@ func run(main: Node, harness: Node) -> Dictionary:
 	var xr := main.get_node_or_null("HouseXray") as HouseXray
 
 	# The street's merged mesh, before anything.
-	var street := main.find_child("BuildingMeshes", true, false) as MeshInstance3D
+	var street_blocks := BuildingBuilder.block_meshes(main.get_node_or_null("Terrain/Buildings"))
+	var street: MeshInstance3D = street_blocks[0] if not street_blocks.is_empty() else null
 	var street_rids: Array = []
 	if street != null and street.mesh != null:
 		for s in street.mesh.get_surface_count():

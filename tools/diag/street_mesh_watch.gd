@@ -1,7 +1,7 @@
 extends RefCounted
 
-## Watches the merged street mesh (BuildingMeshes) for 120 s with nothing
-## placed and prints each time its mesh object changes. Tells a check whether
+## Watches the merged street meshes (one per block) for 120 s with nothing
+## placed and prints each time the first block's mesh object changes. Tells a check whether
 ## the street is rebuilt on its own after a load (late imagery, a re-drape).
 ##   tools\harness.ps1 -World mtvernon -RunScript res://tools/diag/street_mesh_watch.gd -Label street_watch
 
@@ -12,11 +12,11 @@ func run(main: Node, _harness: Node) -> Dictionary:
 	var t0 := Time.get_ticks_msec()
 	var changes := 0
 	while Time.get_ticks_msec() - t0 < 120000:
-		var street := main.find_child("BuildingMeshes", true, false) as MeshInstance3D
-		var rid := street.mesh.get_rid() if street != null and street.mesh != null else RID()
+		var blocks := BuildingBuilder.block_meshes(main.get_node_or_null("Terrain/Buildings"))
+		var rid := blocks[0].mesh.get_rid() if not blocks.is_empty() else RID()
 		if rid != last:
 			var verts := 0
-			if street != null and street.mesh != null:
+			for street in blocks:
 				for s in street.mesh.get_surface_count():
 					verts += (street.mesh.surface_get_arrays(s)[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
 			print("streetwatch: %.1f s mesh %s, %d vertices" % [float(Time.get_ticks_msec() - t0) / 1000.0, str(rid), verts])

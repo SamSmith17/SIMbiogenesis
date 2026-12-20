@@ -117,11 +117,11 @@ func _t_fixture() -> Dictionary:
 
 
 func _street_state(main: Node) -> Array:
-	var street := main.find_child("BuildingMeshes", true, false) as MeshInstance3D
 	var verts := 0
 	var mesh_rid := RID()
-	if street != null and street.mesh != null:
-		mesh_rid = street.mesh.get_rid()
+	for street in BuildingBuilder.block_meshes(main.get_node_or_null("Terrain/Buildings")):
+		if not mesh_rid.is_valid():
+			mesh_rid = street.mesh.get_rid()
 		for s in street.mesh.get_surface_count():
 			verts += (street.mesh.surface_get_arrays(s)[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
 	# The mesh, not its materials: the roof and wall materials are re-pointed

@@ -2132,6 +2132,13 @@ Godot.exe.exe --headless --path . --script core/terrain/terrain_seam_diag_run.gd
 # Building pipeline self-test (offline — roof geometry/UVs/styles/facade
 # elements/wall picking/model catalog; extend it with every building change):
 Godot.exe.exe --headless --path . --script core/terrain/building_builder_selftest.gd
+# Ruins and reclamation (offline - core/ruins/, F-045: the condition rules, presets, records and their file, the packing
+# into the street mesh, the shader mirror and wiring as text). EXPECTED_CHECKS (196); --import first:
+Godot.exe.exe --headless --path . --script core/ruins/ruins_selftest.gd
+# The same on a real world (WINDOWED, sandbox; also on berlin and with -UserArgs @("--window-size=1280x720")): years with
+# no mesh built, 0 years = the plain street again, one house = one block rebuilt, a region and Undo, by date, dark
+# homes at night, the file, the settings with REAL drags, GPU ms. Shots under screenshots\ruins_look\:
+#   tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/ruins_look_check.gd -Label ruins_look -Timeout 900
 # Climelapse / video export (offline — the series bake, timed camera keyframes
 # (ClimelapseKeyframes: pose at each key's hour, ease at the ends, no stop at an
 # interior key, short-way yaw, retime/repose/round trip), the export options
@@ -9608,8 +9615,8 @@ legacy `pv_array` rack has "Open in Solar designer…", which converts it
   facing down the slope; R / Shift+R turn it. The record stores yaw / pitch /
   roll / y_offset and `mount_host` {kind, id, local}: a prop host moving
   carries it (`_reseat_hosted`), a deleted host drops it to the ground
-  (`release_hosted`). ConduitSurfaceAim's merged-buildings lookup now finds
-  "Buildings/BuildingMeshes".
+  (`release_hosted`). ConduitSurfaceAim aims at the map's
+  houses through the street blocks (below).
 - **Second pass (2026-10-27).**
   - **A type is a build** (`PvLabModule.type_patch`, `TYPE_PATCH`):
     switching Rigid / Glass–glass / Flexible / Thin film / Folding sets the
@@ -10512,8 +10519,8 @@ stay LEVEL on slopes. Roofs honor `roof:shape`/`roof:angle`/`roof:orientation`/
 for tag-parsing changes — `_deser_item` re-derives from cached tags). Ridge geometry
 is a Chebyshev height field over the ridge frame with triangles split at crease
 lines (gable/hip/pyramid faces exactly planar; gable-end wall fills share
-`_roof_height_at` → watertight; star-shaped footprints fall back flat). Merged mesh
-= 2 surfaces (0 walls+floor with per-facade metric UVs, 1 roof with eave-aligned
+`_roof_height_at` → watertight; star-shaped footprints fall back flat). Merged meshes (one per 400 m block, see
+"The street is drawn in blocks" below) = 2 surfaces (0 walls+floor with per-facade metric UVs, 1 roof with eave-aligned
 slope-metric UVs) under procedural `building_wall.gdshader` (lap siding, foundation
 band at V<0) + `building_roof.gdshader` (staggered shingles; COLOR.a=0 → flat
 membrane); per-building tint in vertex COLOR from `building:colour`/`roof:colour`
@@ -10521,7 +10528,7 @@ or a tag-hashed palette. **Per-building styles:** `BuildingStyleLayer`
 (`user://maps/building_styles_<lat>_<lon>.json`, keyed by `building_tag` =
 metre-rounded centroid) overrides roof shape/pitch/colors/height/base offset +
 facade `elements` (doors/windows as proud quads on a 3rd surface); styled buildings
-are EXCLUDED from the merged mesh and rebuilt as `BuildingsCustom/B_<tag>` children
+are EXCLUDED from the merged meshes and rebuilt as `BuildingsCustom/B_<tag>` children
 via `build_single_building` (same `_append_footprint` path; the modal previews with
 a flat 2×2 DEM). Crosshair focus draws an amber roof-level outline; Interact or B
 (`building_builder` action) opens the House designer on that building
@@ -10885,7 +10892,44 @@ doors / windows cut their holes (`rect_minus`). Rules that carry it:
     `yard_side`, part of `plan_for`'s cache key). Mount Vernon's test spot
     is a hillside with the pond in front, so the yard there goes to a side.
 
-**Houses that read as houses (F-023, 2026-11-27).** The merged OSM mesh,
+**The street is drawn in blocks (2026-12-20).** `BuildingBuilder.build_buildings_node` merges the map's
+houses per `BLOCK_M` 400 m square (`Buildings/Block_<x>_<z>`, a house goes where its middle is), not into one
+mesh, so blocks no view or sun shadow needs are left out. Two surfaces a block (0 walls, 1 roofs); ONE wall and
+ONE roof material for all of them, so setting a uniform on one block's material sets the whole street. The glow
+stays one MultiMesh.
+- Read the street only through `BuildingBuilder.block_meshes(buildings_root)`; there is no `BuildingMeshes` node
+  any more. A check counts surfaces PER block.
+- `ConduitSurfaceAim` now lands on the house wall itself (the engine's TriangleMesh of the blocks within 40 m);
+  it used to pin at the edge of the whole city's box.
+- Measured at 1080p, Ultra: Berlin (12,000 houses, 187 blocks) 26 to 27 ms of GPU as one mesh, 18 to 21 in
+  blocks; Mount Vernon (374 houses, 22 blocks) 0.1 to 0.2 ms less. The same picture. CPU +0.02 to +0.15 ms. A
+  rebuild still makes every block (Berlin 4.5 s).
+- Bench (joins the blocks back into one mesh for the "before" side):
+  `tools\harness.ps1 -World berlin -RunScript res://tools/bench/street_blocks_bench.gd -Label street_blocks -Timeout 1500 -UserArgs @("--window-size=1920x1080")`.
+
+**Ruins and reclamation (core/ruins/, F-045 phases 1 and 2, 2026-12-20).** How long the mapped houses have stood empty, how
+far plants have taken them, what struck them. Look only: nothing in the simulation reads it; houses the player placed are
+never touched. Plan: `plans/RUINS_RECLAMATION_PLAN.md`. The look is the PLAIN one (dirt, a green foot and mossy roofs, soot,
+a flood line, no lit windows from 2 years on); cracks, broken glass, roof and wall loss, sag and vines are worked out and
+sent to the shaders but not drawn (Phase 3), so nothing changes past about 60 years yet.
+- `RuinModel` (pure): {on, mode years | date, years, abandoned_y, verdancy, pace, fire, flood_m, quake, wind} + a house's own
+  record + the date -> channels 0..1. `ruin_look.gdshaderinc` is its mirror (RL_ constants): edit both. All windows are estimates.
+- `RuinLayer` (WorldPaths kind `ruins`): the world's record, painted regions (with undo), one record a house. Only the world's
+  has a UI; regions and single houses are API (`paint_region`, `set_building`).
+- `RuinRuntime` (`TerrainLoader.ruins()`): three shader globals (`ruin_world`, `ruin_damage`, `ruin_look`) at the clock's date,
+  pushed only when they move, zero on exit. World values and scrubbing never build a mesh. A house's own record is in
+  CUSTOM1 of its block's mesh and rebuilds that block only (`rebuild_street_for_ruins`).
+- ⚠ Nothing ruined = the PLAIN building shaders, no cost. The ruined code is behind `#ifdef RUIN_LOOK`;
+  `BuildingBuilder.set_ruin_look(mat, on)` swaps a material's shader to a runtime copy with the define, which has NO resource
+  path: ask `BuildingBuilder.is_building_shader(shader)`, never the path. New street materials start plain, so whoever makes
+  them calls `ruins().apply_to_street()`.
+- ⚠ Cost: nothing measurable on Mount Vernon, +2.5 ms GPU on Berlin's densest street at 1080p, +0.6 from the air. Any
+  second building shader costs about +2 ms there (a run-time copy of the plain one, the same text from a file); the ruin
+  code is about 0.5. Cause not found. `tools/bench/ruins_cost_bench.gd` measures it; `ruins_look_check` fails on Berlin for it.
+- ⚠ The building shaders' own `vnoise` (a sine hash) draws square patches a kilometre from the origin; ruin code uses `rl_noise`.
+- UI: Settings -> Terrain -> Ruins (`scenes/ui/ruins_panel.gd`).
+
+**Houses that read as houses (F-023, 2026-11-27).** The merged OSM meshes,
 still two surfaces and no extra nodes per house:
 - **Height** (`BuildingBuilder.resolve_building_params`): a house with no
   `height` tag gets walls of storeys x `STOREY_M` 2.7 + `PLATE_M` 0.3
@@ -10941,7 +10985,7 @@ still two surfaces and no extra nodes per house:
   overhang, window grammar (or a weighted mix for auto), lit fraction,
   `two_storey` (colonial, Victorian). One per world:
   `BuildingStyleLayer.street_style` (saved in the building-styles file),
-  `TerrainLoader.get_street_style / set_street_style` (rebuilds the merged mesh,
+  `TerrainLoader.get_street_style / set_street_style` (rebuilds the merged meshes,
   part of its signature), Terrain options → House style, House designer →
   Style (per house, `style["street_style"]`) + "Use for every house here".
   OSM material / colour / roof:shape and the house's own style keys win.

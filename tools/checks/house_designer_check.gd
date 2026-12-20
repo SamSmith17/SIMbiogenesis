@@ -8,7 +8,7 @@ const HouseCheckSpot := preload("res://tools/checks/house_check_spot.gd")
 ## Run it at 1080 and with -UserArgs @("--window-size=1280x720").
 ##   1. A street house: the crosshair on it, a REAL B key opens the designer on
 ##      the osm target (3D tab). A style and a roof pitch, two Ctrl+Z, Apply:
-##      the style layer holds them and the street mesh is still two surfaces and
+##      the style layer holds them and the street is still two surfaces a block and
 ##      leaves the house out. Reset to the map clears the entry.
 ##   2. People: the space type goes to SpaceRegistry, never to the style layer.
 ##   3. Photos: the tab says something (thumbnails, or why there are none).
@@ -89,15 +89,13 @@ func _face(player: CharacterBody3D, at: Vector3) -> void:
 		cam.rotation.x = atan2(dir.y, Vector2(dir.x, dir.z).length())
 
 
+## The most surfaces any street block has, and the vertices of them all.
 func _surfaces(root: Node) -> Dictionary:
 	var n := 0
 	var verts := 0
-	for mi: Node in root.find_children("BuildingMeshes", "MeshInstance3D", true, false):
-		var m := mi as MeshInstance3D
-		if m.mesh == null:
-			continue
+	for m in BuildingBuilder.block_meshes(root.get_node_or_null("Terrain/Buildings")):
+		n = maxi(n, m.mesh.get_surface_count())
 		for k in m.mesh.get_surface_count():
-			n += 1
 			verts += (m.mesh.surface_get_arrays(k)[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
 	return {"surfaces": n, "verts": verts}
 
@@ -359,7 +357,7 @@ func _street_steps(main: Node, loader: Node, player: CharacterBody3D, vp: Viewpo
 	_ok(not written.has("plan") and not written.has("footprint"), "and no plan or outline")
 	var after := _surfaces(main)
 	_ok(int(after["verts"]) < int(street_before["verts"]) and int(after["surfaces"]) <= 2,
-		"the street mesh lost the house and is still two surfaces (%d -> %d vertices)" % [street_before["verts"], after["verts"]])
+		"the street mesh lost the house and is still two surfaces a block (%d -> %d vertices)" % [street_before["verts"], after["verts"]])
 	await _shot(vp, "02_street_applied")
 	# Reset to the map.
 	await _click(vp, tree, ui.find_child("reset_map", true, false) as Button)

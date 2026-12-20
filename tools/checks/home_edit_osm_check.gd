@@ -5,7 +5,7 @@ extends RefCounted
 ## Also with -UserArgs @("--window-size=1280x720").
 ## Aim at an OSM house, press Interact (the House designer opens on the street house), click
 ## Draw the floor plan twice. The resolved look matches before and after, the prop
-## exists, the street mesh lost the house (still two surfaces), the plan editor
+## exists, the street mesh lost the house (still two surfaces a block), the plan editor
 ## opens on the footprint with the seeded windows and a front door, the aerial
 ## photo is under the plan, a picture is loaded and scaled with two real clicks
 ## and a typed length, the house is walked into by the front door, and
@@ -44,15 +44,13 @@ func _face(player: CharacterBody3D, at: Vector3, pitch: bool = true) -> void:
 		cam.rotation.x = atan2(dir.y, Vector2(dir.x, dir.z).length())
 
 
+## The most surfaces any street block has, and the vertices of them all.
 func _surfaces(root: Node) -> Dictionary:
 	var n := 0
 	var verts := 0
-	for mi: Node in root.find_children("BuildingMeshes", "MeshInstance3D", true, false):
-		var m := mi as MeshInstance3D
-		if m.mesh == null:
-			continue
+	for m in BuildingBuilder.block_meshes(root.get_node_or_null("Terrain/Buildings")):
+		n = maxi(n, m.mesh.get_surface_count())
 		for s in m.mesh.get_surface_count():
-			n += 1
 			verts += (m.mesh.surface_get_arrays(s)[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
 	return {"surfaces": n, "verts": verts}
 
@@ -242,7 +240,7 @@ func run(main: Node, harness: Node) -> Dictionary:
 	_ok((before["colors"] as Dictionary)["wall"].is_equal_approx((after["colors"] as Dictionary)["wall"]), "the wall colour is the same")
 	var after_street := _surfaces(main)
 	_ok(int(after_street["verts"]) < int(street_before["verts"]), "the street mesh lost the house (%d -> %d vertices)" % [street_before["verts"], after_street["verts"]])
-	_ok(int(after_street["surfaces"]) <= 2, "the street mesh is still two surfaces (%d)" % after_street["surfaces"])
+	_ok(int(after_street["surfaces"]) <= 2, "the street is still two surfaces a block (%d)" % after_street["surfaces"])
 	# The designer.
 	var layer := main.get_node_or_null("UILayer/HomeDesignerLayer")
 	var ui := layer.get_node_or_null("HomeDesignerModal") as HomeDesignerModal if layer != null else null

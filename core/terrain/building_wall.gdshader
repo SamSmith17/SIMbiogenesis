@@ -18,7 +18,9 @@ shader_type spatial;
 //           + 256 * (shutter colour index + 1)  (upper / shutter -1 = none);
 //   UV2.y = per-building seed 0..1;
 //   CUSTOM0 = (facade length m, eave height above base m, window grammar
-//   + 0.5, lit fraction).
+//   + 0.5, lit fraction);
+//   CUSTOM1 = the building's own ruin record (RuinModel.pack), only in blocks
+//   that hold one.
 // A mesh with no UV2 reads code 0 (lap, one tone, no shutters); with no
 // CUSTOM0 it draws no windows, trim or eave shade, so old meshes and the
 // modal studio's plain parts are unchanged.
@@ -66,6 +68,15 @@ uniform float window_glow : hint_range(0.0, 8.0) = 2.4;
 uniform float trim_strength : hint_range(0.0, 1.0) = 1.0;
 const float STOREY_M = 2.8;
 const float FACADE_MARGIN_M = 0.6;
+
+// Ruins (F-045): compiled only into the ruined variant (BuildingBuilder.set_ruin_look puts the define in).
+#ifdef RUIN_LOOK
+#include "res://core/ruins/ruin_look.gdshaderinc"
+varying flat vec4 rl_a;
+varying flat vec4 rl_b;
+varying flat vec4 rl_c;
+varying flat vec4 rl_d;
+#endif
 
 varying vec2 v_mode_seed;
 varying vec4 v_win;
@@ -320,6 +331,17 @@ void vertex() {
 	v_win = CUSTOM0;
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_world_normal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+#ifdef RUIN_LOOK
+	vec4 rl_va;
+	vec4 rl_vb;
+	vec4 rl_vc;
+	vec4 rl_vd;
+	rl_channels(CUSTOM1, UV2.y, rl_wall_mat(int(floor(UV2.x)) % 16), 4, rl_va, rl_vb, rl_vc, rl_vd);
+	rl_a = rl_va;
+	rl_b = rl_vb;
+	rl_c = rl_vc;
+	rl_d = rl_vd;
+#endif
 }
 
 void fragment() {
@@ -461,6 +483,14 @@ void fragment() {
 		float tex_dirt = weathering * 0.25 * smoothstep(0.5, 0.0, v);
 		wall_rgb = mix(wall_rgb, wall_rgb * vec3(0.6, 0.55, 0.5), tex_dirt);
 	}
+
+#ifdef RUIN_LOOK
+	// After the age and photo blocks, before the windows.
+	float rl_n = rl_noise(vec2(v_world_pos.x + v_world_pos.z * 0.73, v_world_pos.y) * 0.6 + seed * 11.0);
+	wall_rgb = rl_plain(wall_rgb, v, rl_n, 0.0, rl_a, rl_c, rl_d);
+	rough = mix(rough, 0.95, rl_a.x * 0.7);
+	metal *= 1.0 - 0.8 * rl_a.x;
+#endif
 
 	// ---- Windows, doors, garage doors, shutters, sills ----
 	float glass_m = 0.0;
@@ -642,6 +672,11 @@ void fragment() {
 			NORMAL = normalize(mix(NORMAL, normalize(bn), 0.6));
 		}
 	}
+#ifdef RUIN_LOOK
+	fnd_rgb = rl_plain(fnd_rgb, v, rl_n, 0.0, rl_a, rl_c, rl_d);
+	// Nobody is home.
+	win_emit *= 1.0 - step(RL_DARK_YEARS, rl_d.z);
+#endif
 	ALBEDO = mix(wall_rgb, fnd_rgb, fnd);
 	ROUGHNESS = mix(mix(rough, 0.08, glass_m), 0.9, fnd);
 	METALLIC = metal * (1.0 - fnd) * (1.0 - glass_m);
