@@ -2133,7 +2133,7 @@ Godot.exe.exe --headless --path . --script core/terrain/terrain_seam_diag_run.gd
 # elements/wall picking/model catalog; extend it with every building change):
 Godot.exe.exe --headless --path . --script core/terrain/building_builder_selftest.gd
 # Ruins and reclamation (offline - core/ruins/, F-045: the condition rules, presets, records and their file, the packing
-# into the street mesh, the shader mirror and wiring as text). EXPECTED_CHECKS (196); --import first:
+# into the street mesh, the shader mirror and wiring as text). EXPECTED_CHECKS (200); --import first:
 Godot.exe.exe --headless --path . --script core/ruins/ruins_selftest.gd
 # The same on a real world (WINDOWED, sandbox; also on berlin and with -UserArgs @("--window-size=1280x720")): years with
 # no mesh built, 0 years = the plain street again, one house = one block rebuilt, a region and Undo, by date, dark
@@ -10907,7 +10907,7 @@ stays one MultiMesh.
 - Bench (joins the blocks back into one mesh for the "before" side):
   `tools\harness.ps1 -World berlin -RunScript res://tools/bench/street_blocks_bench.gd -Label street_blocks -Timeout 1500 -UserArgs @("--window-size=1920x1080")`.
 
-**Ruins and reclamation (core/ruins/, F-045 phases 1 and 2, 2026-12-20).** How long the mapped houses have stood empty, how
+**Ruins and reclamation (core/ruins/, F-045 phases 1 to 3, 2026-12-20).** How long the mapped houses have stood empty, how
 far plants have taken them, what struck them. Look only: nothing in the simulation reads it; houses the player placed are
 never touched. Plan: `plans/RUINS_RECLAMATION_PLAN.md`. The look is the PLAIN one (dirt, a green foot and mossy roofs, soot,
 a flood line, no lit windows from 2 years on); cracks, broken glass, roof and wall loss, sag and vines are worked out and
@@ -10919,13 +10919,19 @@ sent to the shaders but not drawn (Phase 3), so nothing changes past about 60 ye
 - `RuinRuntime` (`TerrainLoader.ruins()`): three shader globals (`ruin_world`, `ruin_damage`, `ruin_look`) at the clock's date,
   pushed only when they move, zero on exit. World values and scrubbing never build a mesh. A house's own record is in
   CUSTOM1 of its block's mesh and rebuilds that block only (`rebuild_street_for_ruins`).
-- ⚠ Nothing ruined = the PLAIN building shaders, no cost. The ruined code is behind `#ifdef RUIN_LOOK`;
-  `BuildingBuilder.set_ruin_look(mat, on)` swaps a material's shader to a runtime copy with the define, which has NO resource
-  path: ask `BuildingBuilder.is_building_shader(shader)`, never the path. New street materials start plain, so whoever makes
-  them calls `ruins().apply_to_street()`.
-- ⚠ Cost: nothing measurable on Mount Vernon, +2.5 ms GPU on Berlin's densest street at 1080p, +0.6 from the air. Any
-  second building shader costs about +2 ms there (a run-time copy of the plain one, the same text from a file); the ruin
-  code is about 0.5. Cause not found. `tools/bench/ruins_cost_bench.gd` measures it; `ruins_look_check` fails on Berlin for it.
+- **One shader (Phase 3).** The ruin code is IN the stock wall and roof shaders, behind the per-vertex ruined flag: a
+  second building shader of any kind (a run-time copy, the same file, `duplicate()`) cost about +2 ms on Berlin.
+  `BuildingBuilder.set_ruin_look(mat, on)` only sets `ruin_receive` and binds `ruin_noise` (a 128 px RGBA from
+  `RuinModel.noise_image`); `has_ruin_look`; `is_building_shader` = the two stock shaders. New street materials start
+  plain, so whoever makes them calls `ruins().apply_to_street()`. A shader `fragment()` may not `return`.
+- **The look:** walls break to a jagged top under a fallen roof; roofs fall in from one end with rafters at the edge;
+  windows broken / boarded; streaks from sills and tops; damp foot; paint peels to wood, brick or rust; moss, tufts, vines
+  from the foot and hanging from broken tops (dead stems when bleak). Inside faces skip the body and draw dark. No vertex
+  sag or lean, no see-through windows (both too costly). A sun-and-shade study sets `ruin_look.w` to 0 while it runs.
+- ⚠ Cost at 1080p on Berlin's densest street: 0 years +0.05 to +0.2 ms, 60 years +1.45, 300 years +2.6 (the roof cut is
+  most of it; with nothing cut away +0.5); from the air +0.1 to +0.25; Mount Vernon nothing measurable.
+  `ruins_look_check` fails its 300-year cost line on Berlin. Bench `tools/bench/ruins_cost_bench.gd`, sheets
+  `tools/diag/ruins_look_sheet.gd`.
 - ⚠ The building shaders' own `vnoise` (a sine hash) draws square patches a kilometre from the origin; ruin code uses `rl_noise`.
 - UI: Settings -> Terrain -> Ruins (`scenes/ui/ruins_panel.gd`).
 
