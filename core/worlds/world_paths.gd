@@ -67,6 +67,7 @@ const KINDS: Array = [
 	["channel_tiles", "json"],
 	["poi", "json"],
 	["terraces", "json"],
+	["ground_cover", "json"],
 	["ha_links", "json"],
 	["climelapse_keys", "json"],
 	["experiments", "json"],

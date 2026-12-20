@@ -23,6 +23,7 @@ var _exclusion_r_spin: SpinBox = null
 var _auto_veg_cb: CheckBox = null
 var _show_veg_cb: CheckBox = null
 var _near_detail_cb: CheckBox = null
+var _ground_reach_slider: HSlider = null
 ## Points of interest (KML pins): the list, its toggle, dialogs.
 var _poi_list: VBoxContainer = null
 var _poi_title: Label = null
@@ -227,6 +228,25 @@ func _build_ui() -> void:
 		+ "ground (playa, desert, gravel) but fights grass and forest floor — "
 		+ "turn it off on green sites. Applies instantly.",
 		_on_near_detail_toggled)
+	var reach_row := HBoxContainer.new()
+	reach_row.add_theme_constant_override("separation", 6)
+	reach_row.tooltip_text = "How far from the camera lawns, meadows and painted ground covers are drawn " \
+		+ "on the ground before the aerial photo takes over. From a drone the photo always wins."
+	_body.add_child(reach_row)
+	var reach_lbl := Label.new()
+	reach_lbl.text = "Ground detail reach"
+	reach_lbl.add_theme_font_size_override("font_size", UITheme.FONT_SM)
+	reach_row.add_child(reach_lbl)
+	_ground_reach_slider = HSlider.new()
+	_ground_reach_slider.name = "ground_detail_reach"
+	_ground_reach_slider.min_value = 0.4
+	_ground_reach_slider.max_value = 2.5
+	_ground_reach_slider.step = 0.05
+	_ground_reach_slider.value = 1.0
+	_ground_reach_slider.custom_minimum_size = Vector2(120, 0)
+	_ground_reach_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_ground_reach_slider.value_changed.connect(_on_ground_reach_changed)
+	reach_row.add_child(_ground_reach_slider)
 	_cache_cb = _add_toggle(_body, "Show terrain geometry",
 		"Show/hide DEM + OSM world meshes (ground, buildings, water, camps, veg). "
 		+ "Does not control cache loading — use map-select “Load from cache” for that.",
@@ -599,6 +619,8 @@ func _sync_from_loader() -> void:
 	_set_cb(_water_cb, bool(opts.get("show_water", true)))
 	_set_cb(_camps_cb, bool(opts.get("generate_camps", true)))
 	_set_cb(_near_detail_cb, bool(opts.get("near_field_detail", true)))
+	if _ground_reach_slider != null:
+		_ground_reach_slider.set_value_no_signal(float(opts.get("ground_detail_reach", 1.0)))
 	if _exclusion_r_spin != null:
 		_exclusion_r_spin.set_block_signals(true)
 		_exclusion_r_spin.value = float(opts.get("camp_exclusion_r", 804.672)) / 1609.344
@@ -921,6 +943,11 @@ func _on_buildings_toggled(on: bool) -> void:
 func _on_water_toggled(on: bool) -> void:
 	if _loader != null and _loader.has_method("set_show_water"):
 		_loader.call("set_show_water", on)
+
+
+func _on_ground_reach_changed(v: float) -> void:
+	if _loader != null and _loader.has_method("set_ground_detail_reach"):
+		_loader.call("set_ground_detail_reach", v)
 
 
 func _on_near_detail_toggled(on: bool) -> void:

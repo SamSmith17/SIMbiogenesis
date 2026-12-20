@@ -25,6 +25,11 @@ var fills: Array = []
 ## as grass_field; the generator relabels it farmland from this list. ADDITIVE
 ## (an old file has no key, an old reader ignores it), so no version bump.
 var farmland_tags: Array = []
+## Tag -> "lawn" | "meadow" | "hay": areas the player marked as grass drawn by
+## SwardRuntime (GrassSward kinds). ADDITIVE like farmland_tags.
+var swards: Dictionary = {}
+## Tag -> crop id ("fallow" too): the crop the player picked for a field.
+var field_crops: Dictionary = {}
 
 
 static func create_empty() -> AutoVegetationEdits:
@@ -34,6 +39,8 @@ static func create_empty() -> AutoVegetationEdits:
 	edits.forests = []
 	edits.fills = []
 	edits.farmland_tags = []
+	edits.swards = {}
+	edits.field_crops = {}
 	return edits
 
 
@@ -213,6 +220,10 @@ func add_farmland_tag(tag: String) -> void:
 		farmland_tags.append(tag)
 
 
+func remove_farmland_tag(tag: String) -> void:
+	farmland_tags.erase(tag)
+
+
 func remove_forest_at_index(idx: int) -> void:
 	if idx >= 0 and idx < forests.size():
 		forests.remove_at(idx)
@@ -281,7 +292,8 @@ func serialize() -> Dictionary:
 					"seed": int(d.get("seed", 0)),
 				})
 	return {"version": VERSION, "cleared": polys, "patches": patch_arr,
-		"forests": forest_arr, "fills": fill_arr, "farmland_tags": farmland_tags.duplicate()}
+		"forests": forest_arr, "fills": fill_arr, "farmland_tags": farmland_tags.duplicate(),
+		"swards": swards.duplicate(), "field_crops": field_crops.duplicate()}
 
 
 func deserialize(data: Dictionary) -> void:
@@ -291,6 +303,15 @@ func deserialize(data: Dictionary) -> void:
 	# A v3 file simply has no `fills` key — nothing to migrate, the map just
 	# opens with no per-area fills, which is what it had.
 	fills = []
+	swards = {}
+	field_crops = {}
+	for key in ["swards", "field_crops"]:
+		var d: Variant = data.get(key, {})
+		if d is Dictionary:
+			for k in (d as Dictionary).keys():
+				var v := str((d as Dictionary)[k])
+				if not str(k).is_empty() and not v.is_empty():
+					(swards if key == "swards" else field_crops)[str(k)] = v
 	farmland_tags = []
 	for raw in data.get("farmland_tags", []):
 		if raw is String and not (raw as String).is_empty() and not farmland_tags.has(raw):

@@ -25,7 +25,7 @@ const GestureScript := preload("res://scenes/ui/toolbar/shape_gesture_controller
 ## Guard against a Godot runtime error aborting a test function early while the
 ## suite still prints PASS — the trap veg_dock_state_selftest documents.
 ## Count of every check ABOVE the guard itself. Bump it when adding checks.
-const EXPECTED_CHECKS := 710   # +21: the Hedge tool; +23: the Terrace tool (11 registry + 3 params × 4); +36: the six Route tools
+const EXPECTED_CHECKS := 737   # +12: three-click rect, Place shape (the Place tool is gone); +23: the Terrace tool (11 registry + 3 params × 4); +36: the six Route tools
 
 var _fails := 0
 var _checks := 0
@@ -92,7 +92,7 @@ func _test_registry_integrity() -> void:
 		var shapes: Array = t.get("shapes", [])
 		for sh: Variant in shapes:
 			_check("%s shape %s is known" % [id, sh],
-				["brush", "circle", "rect", "lasso", "polygon", "path", "hill"].has(String(sh)))
+				["brush", "circle", "rect", "lasso", "polygon", "path", "hill", "point"].has(String(sh)))
 		# The default shape is shapes[0] — an empty list means a click gesture.
 		_check("%s default shape resolves" % id,
 			st.shape_for(id) == (String(shapes[0]) if not shapes.is_empty() else ""))
@@ -425,6 +425,17 @@ func _test_config_round_trip() -> void:
 	_check("a section never used opens on its first tool",
 		st3.tool_for_section("camps") == String(st3.tools_in_section("camps")[0]["id"]))
 	_check("the reopen tool survives", st3.reopen_tool == "water_edit")
+	# A save from a build that still had a separate Place tool.
+	var old := ConfigFile.new()
+	old.set_value("toolbar", "active_tool", "veg_place")
+	old.set_value("toolbar", "reopen_tool", "veg_place")
+	var stp = StateScript.new()
+	stp.from_config(old)
+	_check("the old Place tool opens as Paint", stp.active_tool == "veg_paint")
+	_check("... on its Place shape", stp.shape_for("veg_paint") == "point")
+	_check("... and reopens as Paint", stp.reopen_tool == "veg_paint")
+	_check("there is no Place tool any more", StateScript.new().tool_def("veg_place").is_empty())
+	_check("Paint offers the Place shape", (StateScript.new().tool_def("veg_paint")["shapes"] as Array).has("point"))
 	var bad := ConfigFile.new()
 	bad.set_value("toolbar", "last_tools", {"water": "raise", "veg": "no_such_tool"})
 	bad.set_value("toolbar", "reopen_tool", "no_such_tool")
@@ -494,16 +505,58 @@ func _test_file_round_trip() -> void:
 
 func _test_gesture_shapes() -> void:
 	var g = GestureScript.new()
+	# The rectangle is three clicks, so it can lie at any angle.
 	g.set_mode("rect")
-	_check("rect press starts a drag",
-		g.begin(Vector2.ZERO, Vector2(100, 100)) == GestureScript.DRAG_STARTED)
-	_check("dragging reports true", g.is_dragging())
-	g.update_drag(Vector2(50, 40))
-	_check("rect builds a preview outline", g.preview_world().size() >= 3)
-	var poly: PackedVector2Array = g.release()
-	_check("release yields the outline", poly.size() >= 3)
-	_check("release ends the drag", not g.is_dragging())
-	_check("released rect is usable", GestureScript.rejection_reason(poly) == "")
+	var ra := Vector2(10.0, 5.0)
+	var rb := Vector2(40.0, 45.0)		# a 50 m side, 53 degrees off the axes
+	_check("rect first click sets a corner",
+		g.begin(ra, Vector2(100, 100)) == GestureScript.RECT_POINT)
+	_check("rect is not a drag", not g.is_dragging())
+	_check("rect is pending after one corner", g.has_pending())
+	g.update_hover(Vector2(20.0, 20.0))
+	_check("rect previews the first side as a line", g.preview_world().size() == 2)
+	_check("a second click on the first corner is ignored",
+		g.begin(ra + Vector2(0.05, 0.0), Vector2.ZERO) == GestureScript.NONE)
+	_check("rect second click sets the side", g.begin(rb, Vector2.ZERO) == GestureScript.RECT_POINT)
+	var side_n := Vector2(-(rb - ra).y, (rb - ra).x).normalized()
+	g.update_hover(ra + side_n * 20.0)
+	_check("rect previews four corners", g.preview_world().size() == 4)
+	_check("a third click on the side line is ignored",
+		g.begin((ra + rb) * 0.5, Vector2.ZERO) == GestureScript.NONE)
+	_check("rect third click finishes it",
+		g.begin(rb + side_n * 20.0, Vector2.ZERO) == GestureScript.RECT_DONE)
+	var poly: PackedVector2Array = g.finish_rect()
+	_check("finish yields four corners", poly.size() == 4)
+	_check("finish clears the gesture", not g.has_pending())
+	_check("the rect is usable", GestureScript.rejection_reason(poly) == "")
+	_check("the rect has the area side x pull", absf(VegetationPaint.polygon_area(poly) - 50.0 * 20.0) < 0.5,
+		"got %f" % VegetationPaint.polygon_area(poly))
+	var has_a := false
+	var has_b := false
+	var square := true
+	for i in range(4):
+		has_a = has_a or poly[i].distance_to(ra) < 0.01
+		has_b = has_b or poly[i].distance_to(rb) < 0.01
+		var e0 := poly[(i + 1) % 4] - poly[i]
+		var e1 := poly[(i + 2) % 4] - poly[(i + 1) % 4]
+		square = square and absf(e0.normalized().dot(e1.normalized())) < 1e-4
+	_check("the rect keeps both clicked corners", has_a and has_b)
+	_check("the rect has right angles", square)
+	_check("the rect is not axis aligned", absf(poly[0].x - poly[1].x) > 1.0 and absf(poly[0].y - poly[1].y) > 1.0)
+	var other: PackedVector2Array = GestureScript.rect_from(ra, rb, rb - side_n * 20.0)
+	_check("pulled to the other side it is wound the same way",
+		Geometry2D.is_polygon_clockwise(other) == Geometry2D.is_polygon_clockwise(poly))
+	# Esc steps back one corner at a time.
+	g.begin(ra, Vector2.ZERO)
+	g.begin(rb, Vector2.ZERO)
+	_check("Esc drops the second corner", g.cancel() and g.rect_points().size() == 1)
+	_check("Esc drops the first corner", g.cancel() and not g.has_pending())
+	_check("nothing left to cancel", not g.cancel())
+	# "point" (the Paint tool's Place shape) is not a region.
+	var gp = GestureScript.new()
+	gp.set_mode("point")
+	_check("point mode is not a region mode", not gp.is_region_mode())
+	_check("point mode starts no gesture", gp.begin(Vector2.ZERO, Vector2.ZERO) == GestureScript.NONE)
 
 	# A circle cannot be dragged past the radius cap.
 	var g2 = GestureScript.new()
@@ -528,8 +581,8 @@ func _test_gesture_shapes() -> void:
 	var g4 = GestureScript.new()
 	g4.set_mode("rect")
 	g4.begin(Vector2.ZERO, Vector2.ZERO)
+	_check("a pending rect corner counts as pending", g4.has_pending())
 	g4.set_mode("lasso")
-	_check("mode switch clears a live drag", not g4.is_dragging())
 	_check("mode switch clears pending state", not g4.has_pending())
 	_check("brush mode is not a region mode",
 		not GestureScript.new().is_region_mode())

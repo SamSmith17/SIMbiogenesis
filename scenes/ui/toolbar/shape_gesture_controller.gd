@@ -2,8 +2,12 @@ class_name ShapeGestureController
 extends RefCounted
 
 ## Region-selection gesture state machine for the unified edit toolbar:
-## circle / rect drag, freehand lasso, click-to-place polygon (plus "brush",
-## which is a no-op here — the brush tools stroke directly).
+## circle drag, three-click rectangle, freehand lasso, click-to-place polygon
+## (plus "brush" and "point", which are no-ops here: the brush tools stroke
+## directly and "point" sets one thing down per click).
+##
+## The rectangle is drawn with THREE clicks so it can lie at any angle: the
+## first two set one side, the third pulls that side out into a rectangle.
 ##
 ## Pure logic over WORLD-XZ coordinates: it never picks rays, reads a viewport
 ## or touches a Node, so the whole gesture ladder is assertable headless. The
@@ -25,7 +29,10 @@ const MAX_PATH_LEN_M := 2000.0
 const LASSO_SAMPLE_PX := 8.0
 
 ## begin() outcomes — the caller reacts differently to each.
-enum { NONE, DRAG_STARTED, POLY_POINT, POLY_CLOSED }
+enum { NONE, DRAG_STARTED, POLY_POINT, POLY_CLOSED, RECT_POINT, RECT_DONE }
+
+## Shortest side a three-click rectangle may have.
+const RECT_MIN_SIDE_M := 0.3
 
 var mode: String = "brush"
 
@@ -37,6 +44,8 @@ var _lasso_world := PackedVector2Array()
 var _lasso_screen := PackedVector2Array()
 var _last_lasso_px := Vector2(-1e9, -1e9)
 var _poly_points := PackedVector2Array()
+## Corners clicked so far for a three-click rectangle (0, 1 or 2).
+var _rect_pts := PackedVector2Array()
 
 
 func set_mode(m: String) -> void:
@@ -54,6 +63,7 @@ func reset() -> void:
 	_lasso_screen = PackedVector2Array()
 	_last_lasso_px = Vector2(-1e9, -1e9)
 	_poly_points = PackedVector2Array()
+	_rect_pts = PackedVector2Array()
 
 
 func is_dragging() -> bool:
@@ -62,22 +72,39 @@ func is_dragging() -> bool:
 
 ## True when something is mid-gesture — what Esc peels before closing the UI.
 func has_pending() -> bool:
-	return _dragging or _poly_points.size() > 0
+	return _dragging or _poly_points.size() > 0 or _rect_pts.size() > 0
 
 
 func is_region_mode() -> bool:
-	return mode != "brush" and not mode.is_empty()
+	return mode != "brush" and mode != "point" and not mode.is_empty()
 
 
 ## LMB press. `close_tol_m` is how near the first vertex a polygon click has to
 ## land to close the ring instead of adding another point.
 func begin(world: Vector2, screen: Vector2, close_tol_m: float = 3.0) -> int:
 	match mode:
-		"circle", "rect":
+		"circle":
 			_dragging = true
 			_anchor = world
 			_preview = PackedVector2Array()
 			return DRAG_STARTED
+		"rect":
+			if _rect_pts.size() == 0:
+				_rect_pts.append(world)
+				_preview = PackedVector2Array()
+				return RECT_POINT
+			if _rect_pts.size() == 1:
+				var b := _clamp_side(_rect_pts[0], world)
+				if b.distance_to(_rect_pts[0]) < RECT_MIN_SIDE_M:
+					return NONE
+				_rect_pts.append(b)
+				_preview = PackedVector2Array([_rect_pts[0], b])
+				return RECT_POINT
+			var out := rect_from(_rect_pts[0], _rect_pts[1], world)
+			if out.is_empty():
+				return NONE
+			_preview = out
+			return RECT_DONE
 		"lasso":
 			_dragging = true
 			_lasso_world = PackedVector2Array([world])
@@ -111,19 +138,61 @@ func motion(world: Vector2, screen: Vector2) -> bool:
 	return true
 
 
-## Live rubber band for circle/rect, driven from the hovered ground point.
+## Live rubber band for the circle, driven from the hovered ground point.
 func update_drag(world: Vector2) -> void:
 	if not _dragging:
 		return
 	if mode == "circle":
 		var radius := clampf(maxf(1.0, _anchor.distance_to(world)), 1.0, MAX_RADIUS_M)
 		_preview = VegetationPaint.circle_polygon(_anchor, radius)
-	elif mode == "rect":
-		var corner := world
-		var d := corner - _anchor
-		if d.length() > MAX_RADIUS_M * 2.0:
-			corner = _anchor + d.normalized() * MAX_RADIUS_M * 2.0
-		_preview = VegetationPaint.rect_to_polygon(_anchor, corner)
+
+
+## Live preview of a three-click rectangle between clicks: the first side as
+## a line, then the rectangle pulled out to the pointer.
+func update_hover(world: Vector2) -> void:
+	if mode != "rect" or _rect_pts.is_empty():
+		return
+	if _rect_pts.size() == 1:
+		_preview = PackedVector2Array([_rect_pts[0], _clamp_side(_rect_pts[0], world)])
+	else:
+		var r := rect_from(_rect_pts[0], _rect_pts[1], world)
+		_preview = r if not r.is_empty() else PackedVector2Array([_rect_pts[0], _rect_pts[1]])
+
+
+## The finished rectangle after begin() returned RECT_DONE.
+func finish_rect() -> PackedVector2Array:
+	var out := _preview.duplicate() if _preview.size() == 4 else PackedVector2Array()
+	_preview = PackedVector2Array()
+	_rect_pts = PackedVector2Array()
+	return out
+
+
+func rect_points() -> PackedVector2Array:
+	return _rect_pts
+
+
+static func _clamp_side(a: Vector2, b: Vector2) -> Vector2:
+	var d := b - a
+	if d.length() > MAX_RADIUS_M * 2.0:
+		return a + d.normalized() * MAX_RADIUS_M * 2.0
+	return b
+
+
+## The rectangle with side a -> b pulled out sideways as far as `c` lies from
+## that side's line. Empty when it would be thinner than RECT_MIN_SIDE_M.
+## Always wound the same way, whichever side of the line `c` is on.
+static func rect_from(a: Vector2, b: Vector2, c: Vector2) -> PackedVector2Array:
+	var side := b - a
+	if side.length() < RECT_MIN_SIDE_M:
+		return PackedVector2Array()
+	var n := Vector2(-side.y, side.x).normalized()
+	var d := clampf((c - a).dot(n), -MAX_RADIUS_M * 2.0, MAX_RADIUS_M * 2.0)
+	if absf(d) < RECT_MIN_SIDE_M:
+		return PackedVector2Array()
+	var out := PackedVector2Array([a, b, b + n * d, a + n * d])
+	if Geometry2D.is_polygon_clockwise(out):
+		out.reverse()
+	return out
 
 
 ## LMB release — returns the finished outline, or empty when the gesture does
@@ -133,7 +202,7 @@ func release() -> PackedVector2Array:
 		return PackedVector2Array()
 	_dragging = false
 	var out := PackedVector2Array()
-	if mode == "circle" or mode == "rect":
+	if mode == "circle":
 		out = _preview.duplicate()
 		_preview = PackedVector2Array()
 	elif mode == "lasso":
@@ -160,6 +229,11 @@ func cancel() -> bool:
 		return true
 	if _poly_points.size() > 0:
 		_poly_points = PackedVector2Array()
+		return true
+	if _rect_pts.size() > 0:
+		# One corner back per press.
+		_rect_pts.remove_at(_rect_pts.size() - 1)
+		_preview = PackedVector2Array()
 		return true
 	return false
 

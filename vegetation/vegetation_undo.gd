@@ -17,12 +17,14 @@ func can_undo() -> bool:
 
 
 func push_combined(manual_bulk: Dictionary, auto_edits: AutoVegetationEdits,
-		label: String = "") -> void:
+		label: String = "", hero: Variant = null) -> void:
 	var snap := {
 		"type": "combined",
 		"label": label,
 		"bulk": _dup_bulk(manual_bulk),
 	}
+	if hero is Array:
+		snap["hero"] = (hero as Array).duplicate(true)
 	if auto_edits != null:
 		snap["auto_edits"] = auto_edits.serialize()
 	_push(snap)
@@ -35,13 +37,21 @@ func pop() -> Dictionary:
 
 
 static func _dup_bulk(src: Dictionary) -> Dictionary:
+	# Every species the layer holds, named ones (maple, sword_fern) too: with
+	# only the five generic families an edit to a named species never undid.
 	var out := {}
-	for species in VegetationLayer.ALL_SPECIES:
+	var keys: Array = src.keys()
+	for fam in VegetationLayer.ALL_SPECIES:
+		if not keys.has(fam):
+			keys.append(fam)
+	for species in keys:
 		var arr: Array = []
-		for item in src.get(species, []):
-			if item is Dictionary:
-				arr.append((item as Dictionary).duplicate(true))
-		out[species] = arr
+		var recs: Variant = src.get(species, [])
+		if recs is Array:
+			for item in (recs as Array):
+				if item is Dictionary:
+					arr.append((item as Dictionary).duplicate(true))
+		out[str(species)] = arr
 	return out
 
 
@@ -49,8 +59,14 @@ static func restore_manual_bulk(layer: VegetationLayer, snap: Dictionary) -> voi
 	if layer == null or not snap.has("bulk"):
 		return
 	var bulk: Dictionary = snap["bulk"]
-	for species in VegetationLayer.ALL_SPECIES:
-		layer.bulk[species] = bulk.get(species, []).duplicate(true)
+	# A species first planted after the snapshot goes back to empty.
+	for species in layer.bulk.keys():
+		if not bulk.has(species):
+			layer.bulk[species] = []
+	for species in bulk.keys():
+		layer.bulk[species] = (bulk[species] as Array).duplicate(true)
+	if snap.get("hero") is Array:
+		layer.hero = (snap["hero"] as Array).duplicate(true)
 
 
 static func restore_auto_edits(edits: AutoVegetationEdits, data: Dictionary) -> void:

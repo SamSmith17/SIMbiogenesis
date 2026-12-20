@@ -113,6 +113,16 @@ const TOOLS: Array[Dictionary] = [
 		],
 	},
 	{
+		"id": "ground", "section": "terrain", "label": "Ground",
+		"tooltip": "Lay a ground cover over the aerial photo: gravel, asphalt, concrete, pavers, sand, bare dirt,\n"
+			+ "woodchips or pebbles. Brush it on, or draw a shape. Erase takes covers away.\n"
+			+ "It is drawn near you and fades back to the photo with distance and height.",
+		"shapes": ["brush", "rect", "polygon", "lasso", "circle"],
+		"params": [
+			{"key": "radius_m", "label": "Size", "unit": "m", "min": 0.3, "max": 20.0, "default": 1.5, "step": 0.1},
+		],
+	},
+	{
 		"id": "measure", "section": "terrain", "label": "Measure",
 		"tooltip": "Click two points — distance, elevation delta and slope",
 		"shapes": [],
@@ -120,8 +130,8 @@ const TOOLS: Array[Dictionary] = [
 	},
 	{
 		"id": "veg_paint", "section": "veg", "label": "Paint",
-		"tooltip": "Scatter plants of the active type (hold LMB, or drag a shape to fill it).\nA single click drops ONE plant.",
-		"shapes": ["brush", "circle", "rect", "lasso", "polygon"],
+		"tooltip": "Scatter plants of the active type (hold LMB, or draw a shape to fill it).\nThe Place shape sets ONE plant of that type exactly where you click.",
+		"shapes": ["brush", "point", "circle", "rect", "lasso", "polygon"],
 		"params": [
 			{"key": "radius_m", "label": "Size", "unit": "m", "min": 1.0, "max": 40.0, "default": 4.0, "step": 0.5},
 			{"key": "density", "label": "Density", "unit": "×", "min": 0.25, "max": 3.0, "default": 1.0, "step": 0.05},
@@ -129,14 +139,6 @@ const TOOLS: Array[Dictionary] = [
 			# Multiplies every painted plant's size (on top of the variation):
 			# paint a stand of young trees, or old-growth giants.
 			{"key": "scale", "label": "Plant scale", "unit": "×", "min": 0.25, "max": 3.0, "default": 1.0, "step": 0.05},
-		],
-	},
-	{
-		"id": "veg_place", "section": "veg", "label": "Place",
-		"tooltip": "Place ONE hero tree (full 3D model) where you click",
-		"shapes": [],
-		"params": [
-			{"key": "hero_scale", "label": "Scale", "unit": "×", "min": 0.3, "max": 3.0, "default": 1.0, "step": 0.05},
 		],
 	},
 	{
@@ -158,7 +160,7 @@ const TOOLS: Array[Dictionary] = [
 	},
 	{
 		"id": "veg_select", "section": "veg", "label": "Select",
-		"tooltip": "Hover any plant — painted or OSM forest — to see its species (all of that species glow).\nClick to tune THAT tree (this one, this world or every world). Shift+click selects without tuning.\nDel deletes, [ ] resize, H promotes a painted plant to a hero model",
+		"tooltip": "Hover any plant — painted or OSM forest — to see its species (all of that species glow).\nClick selects one plant, drag moves it, double-click opens Tune look for it.\nDel deletes, [ ] resize, H promotes a painted plant to a hero model",
 		"shapes": ["brush"],
 		"params": [],
 	},
@@ -393,6 +395,9 @@ var reopen_tool: String = ""
 ## tool_id -> {param_key: float}, seeded from schema defaults.
 var _params: Dictionary = {}
 ## tool_id -> shape mode string (per-tool memory, like the params).
+## Tool id saved by builds that still had a separate Place tool.
+const RETIRED_PLACE_TOOL := "veg_place"
+
 var _shapes: Dictionary = {}
 ## Vegetation brush identity. Shared by every veg tool rather than stored per
 ## tool: "what am I painting" is one decision, and Clear/Select do not carry a
@@ -418,6 +423,11 @@ var placement_subdivide_now: bool = true
 ## loads with a stale class cache).
 const TERRACE_CROPS: Array[String] = ["rice", "reed", "taro", "potato", "sweet_potato",
 	"sorghum", "beans", "willow", "fallow"]
+## The Ground tool's cover (GroundCoverLayer.KINDS; "none" = erase). Literal
+## copies of that list, so this file still loads with a stale class cache.
+const GROUND_KINDS: Array[String] = ["gravel", "asphalt", "concrete", "pavers", "sand", "dirt", "woodchips", "pebbles", "none"]
+var ground_kind: String = "gravel"
+
 ## The Hedge tool's plant (VegSpeciesCatalog.HEDGE_IDS; a literal copy, so this
 ## file still loads with a stale class cache).
 const HEDGE_KINDS: Array[String] = ["hedge_boxwood", "hedge_yew", "hedge_privet",
@@ -568,6 +578,13 @@ func set_hedge_kind(kind: String) -> bool:
 	if not HEDGE_KINDS.has(kind):
 		return false
 	hedge_kind = kind
+	return true
+
+
+func set_ground_kind(kind: String) -> bool:
+	if not GROUND_KINDS.has(kind):
+		return false
+	ground_kind = kind
 	return true
 
 
@@ -734,6 +751,7 @@ func to_config(cfg: ConfigFile) -> void:
 	cfg.set_value("toolbar", "placement_surface", placement_surface)
 	cfg.set_value("toolbar", "placement_equalise", placement_equalise)
 	cfg.set_value("toolbar", "placement_subdivide_now", placement_subdivide_now)
+	cfg.set_value("toolbar", "ground_kind", ground_kind)
 	cfg.set_value("toolbar", "hedge_kind", hedge_kind)
 	cfg.set_value("toolbar", "terrace_crop", terrace_crop)
 	cfg.set_value("toolbar", "terrace_flooded", terrace_flooded)
@@ -760,15 +778,23 @@ func from_config(cfg: ConfigFile) -> void:
 			if not d.is_empty() and String(d["section"]) == String(sec):
 				last_tool_by_section[String(sec)] = tid
 	var at := String(cfg.get_value("toolbar", "active_tool", active_tool))
+	var rt := String(cfg.get_value("toolbar", "reopen_tool", ""))
+	# The old Place tool is the Paint tool's Place shape now.
+	if at == RETIRED_PLACE_TOOL or rt == RETIRED_PLACE_TOOL:
+		set_shape("veg_paint", "point")
+		if at == RETIRED_PLACE_TOOL:
+			at = "veg_paint"
+		if rt == RETIRED_PLACE_TOOL:
+			rt = "veg_paint"
 	if not tool_def(at).is_empty():
 		set_active_tool(at)
-	var rt := String(cfg.get_value("toolbar", "reopen_tool", ""))
 	reopen_tool = rt if not tool_def(rt).is_empty() else ""
 	var fam := String(cfg.get_value("toolbar", "veg_family", veg_family))
 	if not veg_family_def(fam).is_empty():
 		veg_family = fam
 		veg_species = String(cfg.get_value("toolbar", "veg_species", veg_species))
 	hero_preset = String(cfg.get_value("toolbar", "hero_preset", hero_preset))
+	set_ground_kind(String(cfg.get_value("toolbar", "ground_kind", ground_kind)))
 	set_hedge_kind(String(cfg.get_value("toolbar", "hedge_kind", hedge_kind)))
 	veg_mix_id = String(cfg.get_value("toolbar", "veg_mix_id", veg_mix_id))
 	set_camp_style(String(cfg.get_value("toolbar", "camp_style", camp_style)))

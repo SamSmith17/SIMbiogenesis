@@ -532,6 +532,7 @@ func _process(delta: float) -> void:
 	if _reposition_prop != null:
 		_tick_prop_reposition(delta)
 	_tick_vehicle_logistics(delta)
+	_tick_sward(delta)
 	_recheck_roof_solar(delta)
 	PerfMonitor.begin("terrain_tick")
 	if _veg_hidden:
@@ -4116,10 +4117,17 @@ func add_veg_area_plant_to_graph(idx: int) -> bool:
 	if not bool(info.get("valid", false)):
 		return false
 	var kind := str(info.get("kind", ""))
+	var area_tag := str(info.get("tag", ""))
+	# Grass the player marked (or a mapped lawn) is a lawn / meadow node: it
+	# grows, is mown or cut, and gives clippings or hay as biomass.
+	var sward_kind := ""
+	if _auto_veg_edits != null and _auto_veg_edits.swards.has(area_tag):
+		sward_kind = str(_auto_veg_edits.swards[area_tag])
+	elif kind == "grass_lawn":
+		sward_kind = "lawn"
 	# F-054 phase 6: designating a MEADOW as a crop makes it a farmland polygon
-	# (the same kind OSM's landuse=farmland gets) and drops its grass. This is
-	# the existing designate path; there is no new panel.
-	if kind == "grass_field":
+	# (the same kind OSM's landuse=farmland gets) and drops its grass.
+	if kind == "grass_field" and sward_kind.is_empty():
 		_designate_farmland(polys as Array, info)
 		kind = "farmland"
 		info["kind"] = kind
@@ -4152,7 +4160,7 @@ func add_veg_area_plant_to_graph(idx: int) -> bool:
 	# becomes a FOOD FOREST node — a rain-fed perennial crop delivered in a
 	# harvest window — instead of the generic annual-crop plant model.
 	# F-054 phase 2: FoodStand builds the node's food keys (also for Mark / Plant).
-	var food := _food_stand_payload(poly, tag, label) if kind != "farmland" else {}
+	var food := _food_stand_payload(poly, tag, label) if kind != "farmland" and sward_kind.is_empty() else {}
 	_register_food_stand_provider()
 	var payload := {
 		"osm_tag": tag,
@@ -4164,12 +4172,18 @@ func add_veg_area_plant_to_graph(idx: int) -> bool:
 		"points": poly,
 		"veg_kind": kind,
 	}
-	if kind == "farmland":
+	if not sward_kind.is_empty():
+		payload["label"] = GrassSward.node_label(sward_kind)
+		payload["sward_specs"] = GrassSward.node_specs(sward_kind, tag, _lat, _veg_style)
+	elif kind == "farmland":
 		# F-054 phase 6: the ONE registration call for a flat crop field. It
 		# supplies the node's label and its field_* specs (add_imported_plant
 		# merges them); the crop is the polygon's OSM `crop` tag, else fallow.
 		var rec: Variant = (polys as Array)[int(info.get("area_idx", -1))]
 		var tg: Variant = (rec as Dictionary).get("tags", {}) if rec is Dictionary else {}
+		if _auto_veg_edits != null and _auto_veg_edits.field_crops.has(tag):
+			tg = (tg as Dictionary).duplicate() if tg is Dictionary else {}
+			(tg as Dictionary)["crop"] = str(_auto_veg_edits.field_crops[tag])
 		payload.merge(FieldCrop.payload(info, tg as Dictionary if tg is Dictionary else {},
 				{"latitude": _lat, "winter_min_c": _site_winter_min_c()}), true)
 	if FoodStand.has_stand(food):
@@ -4214,6 +4228,673 @@ func _designate_farmland(polys: Array, info: Dictionary) -> void:
 		if not _rebuild_auto_vegetation_chunks(info.get("points", PackedVector2Array())):
 			_rebuild_auto_vegetation()
 	_refresh_field_rows()
+
+
+# ---------------------------------------------------------------------------
+# Lawns and meadows (SwardRuntime + GrassSward)
+# ---------------------------------------------------------------------------
+
+var _sward: SwardRuntime = null
+var _sward_sig_t := 0.0
+var _sward_sig := 0
+
+
+func sward() -> SwardRuntime:
+	return _sward if is_instance_valid(_sward) else null
+
+
+## Makes the grass renderer (once) under Terrain and retires the old shell
+## mats. Style key `grass_renderer: "mats"` keeps the old look.
+func _ensure_sward() -> void:
+	var old_look := str(_veg_style.get("grass_renderer", "sward")) == "mats"
+	VegetationRuntime.sward_draws_grass = not old_look
+	# With the old mats the runtime still draws the painted ground covers.
+	if _main == null:
+		return
+	var terrain := _main.get_node_or_null("Terrain") as Node3D
+	if terrain == null:
+		return
+	if not is_instance_valid(_sward):
+		_sward = SwardRuntime.new()
+		_sward.name = "Sward"
+		terrain.add_child(_sward)
+		_sward.setup(Callable(self, "ground_height_at"), Callable(self, "_sward_sources"),
+			Callable(self, "_abs_hours_now"))
+		_sward.visible = not _veg_hidden
+		_sward.set_reach(float(_terrain_config().get("ground_detail_reach", 1.0)))
+	_sward_sig = _sward_signature()
+
+
+## Polled once a second: anything that changes where grass is (painting, a
+## marked area, a placed or moved thing, the look) rebuilds it.
+func _tick_sward(delta: float) -> void:
+	if not is_instance_valid(_sward):
+		return
+	_sward_sig_t -= delta
+	if _sward_sig_t > 0.0:
+		return
+	_sward_sig_t = 1.0
+	var sig := _sward_signature()
+	if sig != _sward_sig:
+		_sward_sig = sig
+		_sward.invalidate()
+
+
+func _grass_records(species: String) -> Array:
+	var out: Array = []
+	if _vegetation_layer != null and _vegetation_layer.bulk.get(species) is Array:
+		out.append_array(_vegetation_layer.bulk[species])
+	if _auto_veg_layer != null and _auto_veg_generated and _terrain_config().show_auto_vegetation \
+			and _auto_veg_layer.bulk.get(species) is Array:
+		out.append_array(_auto_veg_layer.bulk[species])
+	return out
+
+
+func _sward_signature() -> int:
+	var h := 17
+	for species in ["grass_lawn", "grass_field"]:
+		if _vegetation_layer != null and _vegetation_layer.bulk.get(species) is Array:
+			h = h * 31 + (_vegetation_layer.bulk[species] as Array).size()
+		if _auto_veg_layer != null and _auto_veg_generated and _auto_veg_layer.bulk.get(species) is Array:
+			h = h * 31 + (_auto_veg_layer.bulk[species] as Array).size()
+	if _auto_veg_edits != null:
+		h = h * 31 + hash(_auto_veg_edits.swards)
+	for k in GrassSward.DEFAULTS.keys():
+		if _veg_style.has(k):
+			h = h * 31 + hash(_veg_style[k])
+	h = h * 31 + _buildings_data.size()
+	var area_polys: Variant = _auto_veg_data.get("polygons", [])
+	if area_polys is Array:
+		h = h * 31 + (area_polys as Array).size()
+	if _placed_prop_layer != null:
+		for item in _placed_prop_layer.props:
+			if item is Dictionary:
+				var rec: Dictionary = item
+				h = h * 31 + hash(Vector3i(roundi(float(rec.get("x", 0.0)) * 4.0), roundi(float(rec.get("z", 0.0)) * 4.0),
+					roundi(float(rec.get("yaw", 0.0)) * 10.0) + (1000 if bool(rec.get("packed", false)) else 0)))
+	return h & 0x7FFFFFFF
+
+
+## Areas the player marked as lawn / meadow / hay: [{kind, poly, tag}].
+func sward_areas() -> Array:
+	var out: Array = []
+	if _auto_veg_edits == null or _auto_veg_edits.swards.is_empty():
+		return out
+	var polys: Variant = _auto_veg_data.get("polygons", [])
+	if not (polys is Array):
+		return out
+	for rec in (polys as Array):
+		if not (rec is Dictionary):
+			continue
+		var pts: Variant = (rec as Dictionary).get("points", PackedVector2Array())
+		if not (pts is PackedVector2Array) or (pts as PackedVector2Array).size() < 3:
+			continue
+		var tag := AutoVegetationEdits.centroid_tag(pts as PackedVector2Array)
+		if _auto_veg_edits.swards.has(tag):
+			out.append({"kind": str(_auto_veg_edits.swards[tag]), "poly": pts, "tag": tag})
+	return out
+
+
+## Where grass never grows: buildings, roads, water, placed things.
+func _sward_holes() -> Array:
+	var roads: Array = (_osm_vectors.get("roads", []) as Array).duplicate()
+	roads.append_array(get_festival_roads())
+	var holes: Array = VegExclusionBuilder.build_all(_buildings_data, roads, _water_data,
+		0.35, 0.25, 0.3, true, true)
+	holes.append_array(nav_solid_footprints())
+	for hs in house_nav_houses():
+		var xf: Transform3D = hs["xf"]
+		var doc: Dictionary = hs["doc"]
+		var rings: Array = [HouseDoc.footprint(doc)]
+		for o in (doc.get("outdoor", []) as Array):
+			if o is Dictionary and not (str((o as Dictionary).get("kind", "")) in ["deck"]):
+				rings.append(HouseOutdoor.poly_of(o))
+		for ring in rings:
+			var r: PackedVector2Array = ring
+			if r.size() < 3:
+				continue
+			var world := PackedVector2Array()
+			for q in r:
+				var w3 := xf * Vector3(q.x, 0.0, q.y)
+				world.append(Vector2(w3.x, w3.z))
+			holes.append(world)
+	return holes
+
+
+func _sward_sources() -> Dictionary:
+	var mats := str(_veg_style.get("grass_renderer", "sward")) == "mats"
+	return {
+		"records": {} if mats else {"lawn": _grass_records("grass_lawn"), "meadow": _grass_records("grass_field")},
+		"areas": [] if mats else sward_areas(),
+		"holes": _sward_holes(),
+		"covers": ground_covers().sources(),
+		"settings": _veg_style,
+		"lat": _lat,
+	}
+
+
+# ---------------------------------------------------------------------------
+# Painted ground covers (GroundCoverLayer; drawn by the terrain shader from
+# SwardRuntime's masks)
+# ---------------------------------------------------------------------------
+
+var _ground_cover_layer: GroundCoverLayer = null
+
+
+func ground_covers() -> GroundCoverLayer:
+	if _ground_cover_layer == null:
+		_ground_cover_layer = GroundCoverLayer.new()
+		_ground_cover_layer.load_from(GroundCoverLayer.path_for(_lat, _lon))
+	return _ground_cover_layer
+
+
+## Lays a ground cover ("gravel", "asphalt" ... GroundCoverLayer.KINDS; "none"
+## takes covers away) over an outline in world metres. One undo step.
+func paint_ground_cover(poly: PackedVector2Array, kind: String) -> bool:
+	if not ground_covers().paint(poly, kind):
+		return false
+	_ensure_sward()
+	if is_instance_valid(_sward):
+		var box := Rect2(poly[0], Vector2.ZERO)
+		for p in poly:
+			box = box.expand(p)
+		_sward.invalidate_area(box)
+	return true
+
+
+func can_undo_ground_cover() -> bool:
+	return ground_covers().can_undo()
+
+
+func undo_ground_cover() -> bool:
+	if not ground_covers().undo():
+		return false
+	if is_instance_valid(_sward):
+		_sward.invalidate()
+	return true
+
+
+## The painted cover under a point ("" = none).
+func ground_cover_at(x: float, z: float) -> String:
+	return ground_covers().kind_at(Vector2(x, z))
+
+
+## How far the grass's and the covers' ground detail reaches before the aerial
+## photo takes over (1 = the defaults; SwardRuntime.set_reach).
+func ground_detail_reach() -> float:
+	return float(_terrain_config().get("ground_detail_reach", 1.0))
+
+
+func set_ground_detail_reach(v: float) -> void:
+	v = clampf(v, 0.4, 2.5)
+	_save_terrain_config_value("ground_detail_reach", v)
+	if is_instance_valid(_sward):
+		_sward.set_reach(v)
+
+
+## What covers an OSM vegetation area now: "lawn" | "meadow" | "hay" (grass
+## drawn by SwardRuntime), "fallow" or a crop id (a farmed field), "" (as
+## mapped).
+func area_cover(idx: int) -> String:
+	var info := get_veg_area_info(idx)
+	if not bool(info.get("valid", false)):
+		return ""
+	var tag := str(info.get("tag", ""))
+	if _auto_veg_edits != null and _auto_veg_edits.swards.has(tag):
+		return str(_auto_veg_edits.swards[tag])
+	if str(info.get("kind", "")) == "farmland":
+		for r in _field_row_records(false):
+			if str((r as Dictionary).get("tag", "")) == tag:
+				return str((r as Dictionary).get("crop", FieldCrop.FALLOW))
+		return FieldCrop.FALLOW
+	return ""
+
+
+## Everything the cover picker offers: [[id, label], ...].
+func area_cover_choices() -> Array:
+	var out: Array = [["", "As mapped"]]
+	for k in GrassSward.KINDS:
+		out.append([k, GrassSward.LABELS[k]])
+	out.append([FieldCrop.FALLOW, "Fallow field"])
+	for id in TerraceField.CROPS.keys():
+		if FieldCrop.is_crop(str(id)) and str(id) != FieldCrop.FALLOW:
+			out.append([str(id), TerraceField.crop_label(str(id))])
+	return out
+
+
+## Sets what grows on an OSM vegetation area. Grass kinds are drawn by the
+## sward renderer; a crop (or fallow) makes the area a farmed field drawn by
+## the field rows. A graph node already made for the area follows.
+func set_area_cover(idx: int, cover: String) -> bool:
+	var polys: Variant = _auto_veg_data.get("polygons", [])
+	if not (polys is Array):
+		return false
+	var info := VegAreaPicker.area_info(polys as Array, idx)
+	if not bool(info.get("valid", false)):
+		return false
+	var tag := str(info.get("tag", ""))
+	if tag.is_empty():
+		return false
+	if _auto_veg_edits == null:
+		_auto_veg_edits = AutoVegetationEdits.create_empty()
+	var rec: Dictionary = (polys as Array)[idx]
+	var is_grass := GrassSward.KINDS.has(cover)
+	if is_grass or cover.is_empty():
+		if is_grass:
+			_auto_veg_edits.swards[tag] = cover
+		else:
+			_auto_veg_edits.swards.erase(tag)
+		_auto_veg_edits.field_crops.erase(tag)
+		# A meadow the player had turned into a field goes back to grass.
+		if _auto_veg_edits.farmland_tags.has(tag):
+			_auto_veg_edits.remove_farmland_tag(tag)
+			rec["kind"] = "grass_field"
+		_auto_veg_edits.save(_lat, _lon)
+	else:
+		_auto_veg_edits.swards.erase(tag)
+		_auto_veg_edits.field_crops[tag] = cover
+		if str(rec.get("kind", "")) != "farmland":
+			_designate_farmland(polys as Array, info)
+		else:
+			_auto_veg_edits.save(_lat, _lon)
+	_refresh_field_rows()
+	_ensure_sward()
+	if is_instance_valid(_sward):
+		_sward.invalidate()
+	# A node made for this area earlier is made again as what it is now.
+	var graph := _find_system_graph_view()
+	var model: Variant = graph.get("model") if graph != null else null
+	if model != null and model.get("items") is Array:
+		for it in model.get("items"):
+			if it is Dictionary and str(((it as Dictionary).get("specs", {}) as Dictionary).get("osm_tag", "")) == tag:
+				add_veg_area_plant_to_graph(idx)
+				break
+	return true
+
+
+## Painted grass as one graph node per kind ("lawn" | "meadow"): its area is
+## what the painted records cover. Returns false when there is none.
+func add_painted_grass_to_graph(kind: String) -> bool:
+	var area := painted_grass_area_m2(kind)
+	if area < 1.0:
+		return false
+	var graph := _find_system_graph_view()
+	if graph == null or not graph.has_method("add_imported_plant"):
+		return false
+	var species := "grass_lawn" if kind == "lawn" else "grass_field"
+	var c := Vector2.ZERO
+	var n := 0
+	if _vegetation_layer != null and _vegetation_layer.bulk.get(species) is Array:
+		for r in (_vegetation_layer.bulk[species] as Array):
+			c += Vector2(float(r.get("x", 0.0)), float(r.get("z", 0.0)))
+			n += 1
+	if n > 0:
+		c /= float(n)
+	var tag := "painted_%s" % kind
+	var side := sqrt(area)
+	return bool(graph.call("add_imported_plant", {
+		"osm_tag": tag, "label": GrassSward.node_label(kind), "area_m2": area, "centroid": c,
+		"width_m": side, "depth_m": side, "points": PackedVector2Array(), "veg_kind": species,
+		"sward_specs": GrassSward.node_specs(kind, tag, _lat, _veg_style),
+	}))
+
+
+func _graph_has_osm_tag(tag: String) -> bool:
+	var graph := _find_system_graph_view()
+	var model: Variant = graph.get("model") if graph != null else null
+	if model == null or not (model.get("items") is Array):
+		return false
+	for it in model.get("items"):
+		if it is Dictionary and str(((it as Dictionary).get("specs", {}) as Dictionary).get("osm_tag", "")) == tag:
+			return true
+	return false
+
+
+## Grass in the world that has no graph node yet (the graph's "In the world"
+## drawer): [{id, name, area_m2, pos, kind, idx}]; idx -1 = painted grass.
+func grass_not_on_graph() -> Array:
+	var out: Array = []
+	for kind in ["lawn", "meadow"]:
+		var area := painted_grass_area_m2(kind)
+		if area >= 4.0 and not _graph_has_osm_tag("painted_%s" % kind):
+			out.append({"id": "grass:painted_%s" % kind, "name": "Painted %s" % GrassSward.LABELS[kind].to_lower(),
+				"area_m2": area, "pos": Vector2.ZERO, "kind": kind, "idx": -1})
+	var polys: Variant = _auto_veg_data.get("polygons", [])
+	if _auto_veg_edits != null and polys is Array and not _auto_veg_edits.swards.is_empty():
+		for i in (polys as Array).size():
+			var info := VegAreaPicker.area_info(polys as Array, i)
+			if not bool(info.get("valid", false)):
+				continue
+			var tag := str(info.get("tag", ""))
+			if not _auto_veg_edits.swards.has(tag) or _graph_has_osm_tag(tag):
+				continue
+			var k := str(_auto_veg_edits.swards[tag])
+			out.append({"id": "grass:%s" % tag, "name": str(GrassSward.LABELS.get(k, "Grass")),
+				"area_m2": float(info.get("area_m2", 0.0)), "pos": info.get("centroid", Vector2.ZERO),
+				"kind": k, "idx": i})
+	return out
+
+
+func add_grass_to_graph(kind: String, idx: int) -> bool:
+	return add_painted_grass_to_graph(kind) if idx < 0 else add_veg_area_plant_to_graph(idx)
+
+
+func painted_grass_area_m2(kind: String) -> float:
+	var species := "grass_lawn" if kind == "lawn" else "grass_field"
+	if _vegetation_layer == null or not (_vegetation_layer.bulk.get(species) is Array):
+		return 0.0
+	# Records were laid on a hex grid one mat apart.
+	var mat_w := float(_veg_style.get(species + "_card_w", 0.8 if kind == "lawn" else 0.55)) \
+		* float(_veg_style.get(species + "_bulk_scale", 1.0))
+	var area := 0.0
+	for r in (_vegetation_layer.bulk[species] as Array):
+		var sc := float(r.get("scale", 1.0))
+		area += 0.866 * mat_w * mat_w * sc * sc
+	return area
+
+
+# ---------------------------------------------------------------------------
+# Grass patches (V toolbar Select: click a lawn or a meadow)
+# ---------------------------------------------------------------------------
+
+## Painted grass records closer than this belong to one patch.
+const GRASS_PATCH_LINK_M := 2.4
+var _grass_highlight: MeshInstance3D = null
+
+
+## The painted grass records of one species joined to the one nearest (x, z):
+## their indices in the layer's list.
+func _grass_patch_indices(species: String, x: float, z: float) -> PackedInt32Array:
+	var out := PackedInt32Array()
+	if _vegetation_layer == null or not (_vegetation_layer.bulk.get(species) is Array):
+		return out
+	var arr: Array = _vegetation_layer.bulk[species]
+	var cell := GRASS_PATCH_LINK_M
+	var grid: Dictionary = {}
+	var best := -1
+	var best_d := 2.0 * 2.0
+	for i in arr.size():
+		var r: Dictionary = arr[i]
+		var rx := float(r.get("x", 0.0))
+		var rz := float(r.get("z", 0.0))
+		var key := Vector2i(floori(rx / cell), floori(rz / cell))
+		if not grid.has(key):
+			grid[key] = PackedInt32Array()
+		var bucket: PackedInt32Array = grid[key]
+		bucket.append(i)
+		grid[key] = bucket
+		var d := (rx - x) * (rx - x) + (rz - z) * (rz - z)
+		if d < best_d:
+			best_d = d
+			best = i
+	if best < 0:
+		return out
+	var seen: Dictionary = {best: true}
+	var todo := PackedInt32Array([best])
+	var link2 := GRASS_PATCH_LINK_M * GRASS_PATCH_LINK_M
+	while not todo.is_empty():
+		var i := todo[todo.size() - 1]
+		todo.remove_at(todo.size() - 1)
+		out.append(i)
+		var r: Dictionary = arr[i]
+		var rx := float(r.get("x", 0.0))
+		var rz := float(r.get("z", 0.0))
+		var k := Vector2i(floori(rx / cell), floori(rz / cell))
+		for dz in range(-1, 2):
+			for dx in range(-1, 2):
+				var kk := Vector2i(k.x + dx, k.y + dz)
+				if not grid.has(kk):
+					continue
+				for j in (grid[kk] as PackedInt32Array):
+					if seen.has(j):
+						continue
+					var q: Dictionary = arr[j]
+					var qx := float(q.get("x", 0.0)) - rx
+					var qz := float(q.get("z", 0.0)) - rz
+					if qx * qx + qz * qz <= link2:
+						seen[j] = true
+						todo.append(j)
+	return out
+
+
+## The grass under a point: a painted patch ({source "painted", kind, species,
+## x, z, count, area_m2, cx, cz}) or a mapped area set to grass ({source
+## "area", kind, idx, tag, area_m2, cx, cz}); {} where there is none.
+func grass_patch_at(x: float, z: float) -> Dictionary:
+	var best: Dictionary = {}
+	for pair in [["lawn", "grass_lawn"], ["meadow", "grass_field"]]:
+		var species: String = pair[1]
+		var idx := _grass_patch_indices(species, x, z)
+		if idx.is_empty():
+			continue
+		var arr: Array = _vegetation_layer.bulk[species]
+		var mat_w := float(_veg_style.get(species + "_card_w", 0.8 if pair[0] == "lawn" else 0.55)) \
+			* float(_veg_style.get(species + "_bulk_scale", 1.0))
+		var area := 0.0
+		var c := Vector2.ZERO
+		var near := INF
+		for i in idx:
+			var r: Dictionary = arr[i]
+			var sc := float(r.get("scale", 1.0))
+			area += 0.866 * mat_w * mat_w * sc * sc
+			var rp := Vector2(float(r.get("x", 0.0)), float(r.get("z", 0.0)))
+			c += rp
+			near = minf(near, rp.distance_to(Vector2(x, z)))
+		c /= float(idx.size())
+		if best.is_empty() or near < float(best["_near"]):
+			best = {"source": "painted", "kind": pair[0], "species": species, "x": x, "z": z,
+				"count": idx.size(), "area_m2": area, "cx": c.x, "cz": c.y, "_near": near}
+	if not best.is_empty():
+		best.erase("_near")
+		return best
+	var polys: Variant = _auto_veg_data.get("polygons", [])
+	if polys is Array and _auto_veg_edits != null:
+		for i in (polys as Array).size():
+			var rec: Variant = (polys as Array)[i]
+			if not (rec is Dictionary):
+				continue
+			var pts: Variant = (rec as Dictionary).get("points", PackedVector2Array())
+			if not (pts is PackedVector2Array) or (pts as PackedVector2Array).size() < 3:
+				continue
+			if not Geometry2D.is_point_in_polygon(Vector2(x, z), pts):
+				continue
+			var tag := AutoVegetationEdits.centroid_tag(pts as PackedVector2Array)
+			if not _auto_veg_edits.swards.has(tag):
+				continue
+			var c2 := Vector2.ZERO
+			for q in (pts as PackedVector2Array):
+				c2 += q
+			c2 /= float((pts as PackedVector2Array).size())
+			return {"source": "area", "kind": str(_auto_veg_edits.swards[tag]), "idx": i, "tag": tag,
+				"x": x, "z": z, "area_m2": VegetationPaint.polygon_area(pts), "cx": c2.x, "cz": c2.y}
+	return {}
+
+
+## What a selected patch may become.
+func grass_patch_kinds(desc: Dictionary) -> Array:
+	if str(desc.get("source", "")) == "area":
+		return GrassSward.KINDS.duplicate()
+	return ["lawn", "meadow"]
+
+
+func _grass_changed() -> void:
+	_veg_pick_rev += 1
+	if _vegetation_layer != null:
+		_vegetation_layer.save(_lat, _lon)
+	_ensure_sward()
+	if is_instance_valid(_sward):
+		_sward.invalidate()
+
+
+## Makes a selected patch another kind of grass. Returns the patch as it is
+## now ({} = nothing changed).
+func set_grass_patch_kind(desc: Dictionary, kind: String) -> Dictionary:
+	if desc.is_empty() or str(desc.get("kind", "")) == kind or not (kind in grass_patch_kinds(desc)):
+		return {}
+	if str(desc.get("source", "")) == "area":
+		if not set_area_cover(int(desc["idx"]), kind):
+			return {}
+		return grass_patch_at(float(desc["x"]), float(desc["z"]))
+	var from_sp := str(desc["species"])
+	var to_sp := "grass_lawn" if kind == "lawn" else "grass_field"
+	var idx := _grass_patch_indices(from_sp, float(desc["x"]), float(desc["z"]))
+	if idx.is_empty():
+		return {}
+	var take: Dictionary = {}
+	for i in idx:
+		take[i] = true
+	var arr: Array = _vegetation_layer.bulk[from_sp]
+	var kept: Array = []
+	var moved: Array = []
+	for i in arr.size():
+		if take.has(i):
+			moved.append(arr[i])
+		else:
+			kept.append(arr[i])
+	_vegetation_layer.bulk[from_sp] = kept
+	if not (_vegetation_layer.bulk.get(to_sp) is Array):
+		_vegetation_layer.bulk[to_sp] = []
+	(_vegetation_layer.bulk[to_sp] as Array).append_array(moved)
+	_grass_changed()
+	return grass_patch_at(float(desc["x"]), float(desc["z"]))
+
+
+## Takes a selected patch away (a mapped area goes back to "as mapped").
+func delete_grass_patch(desc: Dictionary) -> bool:
+	if desc.is_empty():
+		return false
+	if str(desc.get("source", "")) == "area":
+		return set_area_cover(int(desc["idx"]), "")
+	var species := str(desc["species"])
+	var idx := _grass_patch_indices(species, float(desc["x"]), float(desc["z"]))
+	if idx.is_empty():
+		return false
+	var take: Dictionary = {}
+	for i in idx:
+		take[i] = true
+	var arr: Array = _vegetation_layer.bulk[species]
+	var kept: Array = []
+	for i in arr.size():
+		if not take.has(i):
+			kept.append(arr[i])
+	_vegetation_layer.bulk[species] = kept
+	_grass_changed()
+	return true
+
+
+## Slides a painted patch over the ground. Returns the patch where it is now.
+func move_grass_patch(desc: Dictionary, dx: float, dz: float) -> Dictionary:
+	if desc.is_empty() or str(desc.get("source", "")) != "painted":
+		return {}
+	var species := str(desc["species"])
+	var idx := _grass_patch_indices(species, float(desc["x"]), float(desc["z"]))
+	if idx.is_empty():
+		return {}
+	var arr: Array = _vegetation_layer.bulk[species]
+	for i in idx:
+		var r: Dictionary = arr[i]
+		r["x"] = float(r.get("x", 0.0)) + dx
+		r["z"] = float(r.get("z", 0.0)) + dz
+	_grass_changed()
+	return grass_patch_at(float(desc["x"]) + dx, float(desc["z"]) + dz)
+
+
+## The points a patch's outline is drawn from: its edge records, or the
+## mapped area's outline walked a metre at a time.
+func _grass_patch_outline(desc: Dictionary) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	if str(desc.get("source", "")) == "area":
+		var polys: Variant = _auto_veg_data.get("polygons", [])
+		var i := int(desc.get("idx", -1))
+		if not (polys is Array) or i < 0 or i >= (polys as Array).size():
+			return out
+		var pts: PackedVector2Array = ((polys as Array)[i] as Dictionary).get("points", PackedVector2Array())
+		for k in pts.size():
+			var a := pts[k]
+			var b := pts[(k + 1) % pts.size()]
+			var n := maxi(1, int(a.distance_to(b) / 1.0))
+			for j in n:
+				out.append(a.lerp(b, float(j) / float(n)))
+		return out
+	var species := str(desc.get("species", ""))
+	var idx := _grass_patch_indices(species, float(desc["x"]), float(desc["z"]))
+	if idx.is_empty():
+		return out
+	var arr: Array = _vegetation_layer.bulk[species]
+	# An edge record has open ground on some side: eight directions are tried.
+	var cell := 1.0
+	var grid: Dictionary = {}
+	for i in idx:
+		var r: Dictionary = arr[i]
+		grid[Vector2i(floori(float(r.get("x", 0.0)) / cell), floori(float(r.get("z", 0.0)) / cell))] = true
+	for i in idx:
+		var r: Dictionary = arr[i]
+		var p := Vector2(float(r.get("x", 0.0)), float(r.get("z", 0.0)))
+		var open := false
+		for d in 8:
+			var q := p + Vector2.RIGHT.rotated(float(d) * TAU / 8.0) * 1.7
+			var k := Vector2i(floori(q.x / cell), floori(q.y / cell))
+			var found := false
+			for oz in range(-1, 2):
+				for ox in range(-1, 2):
+					if grid.has(Vector2i(k.x + ox, k.y + oz)):
+						found = true
+			if not found:
+				open = true
+				break
+		if open:
+			out.append(p)
+	return out
+
+
+## Marks a selected patch on the ground (a dotted amber outline). `shift`
+## slides the marks (a drag being previewed). {} hides it.
+func set_grass_highlight(desc: Dictionary, shift: Vector2 = Vector2.ZERO) -> void:
+	if desc.is_empty():
+		clear_grass_highlight()
+		return
+	var pts := _grass_patch_outline(desc)
+	if pts.is_empty():
+		clear_grass_highlight()
+		return
+	if _grass_highlight == null or not is_instance_valid(_grass_highlight):
+		var terrain := _main.get_node_or_null("Terrain") if _main != null else null
+		if terrain == null:
+			return
+		_grass_highlight = MeshInstance3D.new()
+		_grass_highlight.name = "GrassPatchHighlight"
+		_grass_highlight.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.albedo_color = Color(1.0, 0.78, 0.2, 0.95)
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.no_depth_test = true
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		_grass_highlight.material_override = m
+		terrain.add_child(_grass_highlight)
+	var verts := PackedVector3Array()
+	var half := 0.16
+	for p0 in pts:
+		var p := p0 + shift
+		var y := _ground_height_at(p.x, p.y) + 0.14
+		var a := Vector3(p.x - half, y, p.y - half)
+		var b := Vector3(p.x + half, y, p.y - half)
+		var c := Vector3(p.x + half, y, p.y + half)
+		var d := Vector3(p.x - half, y, p.y + half)
+		verts.append_array(PackedVector3Array([a, b, c, a, c, d]))
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	_grass_highlight.mesh = mesh
+	_grass_highlight.global_transform = Transform3D.IDENTITY
+	_grass_highlight.visible = true
+
+
+func clear_grass_highlight() -> void:
+	if _grass_highlight != null and is_instance_valid(_grass_highlight):
+		_grass_highlight.visible = false
 
 
 const _FIELD_ROW_RUNTIME := preload("res://core/terrace/field_row_runtime.gd")
@@ -4268,7 +4949,11 @@ func _field_row_records(with_ground: bool = true) -> Array:
 		var tag := str(info.get("tag", ""))
 		var rec: Variant = (polys as Array)[i]
 		var tags: Dictionary = (rec as Dictionary).get("tags", {}) if rec is Dictionary else {}
+		if _auto_veg_edits != null and _auto_veg_edits.swards.has(tag):
+			continue
 		var crop := str((by_tag.get(tag, {}) as Dictionary).get("crop", ""))
+		if crop.is_empty() and _auto_veg_edits != null and _auto_veg_edits.field_crops.has(tag):
+			crop = str(_auto_veg_edits.field_crops[tag])
 		if crop.is_empty():
 			crop = FieldCrop.crop_for_tags(tags)
 		var pct := float((by_tag.get(tag, {}) as Dictionary).get("crop_pct", -1.0))
@@ -9608,6 +10293,7 @@ func _terrain_config() -> Dictionary:
 	var show_vegetation := true
 	var generate_camps := true
 	var near_field_detail := true
+	var ground_detail_reach := 1.0
 	var show_pois := true
 	var cache_enabled := TerrainCacheSettings.cache_enabled()
 	var camp_exclusion_r := 804.672   # 0.5 miles default
@@ -9622,6 +10308,7 @@ func _terrain_config() -> Dictionary:
 			show_vegetation = bool(cfg.get_value("terrain", "show_vegetation", true))
 			generate_camps = bool(cfg.get_value("terrain", "generate_camps", true))
 			near_field_detail = bool(cfg.get_value("terrain", "near_field_detail", true))
+			ground_detail_reach = float(cfg.get_value("terrain", "ground_detail_reach", 1.0))
 			show_pois = bool(cfg.get_value("terrain", "show_pois", true))
 			cache_enabled = bool(cfg.get_value("terrain", "cache_enabled", true))
 			camp_exclusion_r = float(cfg.get_value("terrain", "camp_exclusion_r", 804.672))
@@ -9634,6 +10321,7 @@ func _terrain_config() -> Dictionary:
 		"show_vegetation": show_vegetation,
 		"generate_camps": generate_camps,
 		"near_field_detail": near_field_detail,
+		"ground_detail_reach": ground_detail_reach,
 		"show_pois": show_pois,
 		"cache_enabled": cache_enabled,
 		"camp_exclusion_r": camp_exclusion_r,
@@ -10828,6 +11516,7 @@ func _rebuild_vegetation() -> void:
 	var settings := _auto_veg_runtime_settings()
 	if not _auto_veg_generated:
 		_note_impostor_reach_built()
+	_ensure_sward()
 	VegetationRuntime.rebuild(terrain, _vegetation_layer, Callable(self, "_ground_height_at"),
 		false, settings)
 	_rebuild_deadwood(settings)
@@ -10922,7 +11611,7 @@ func _floor_moss_effective() -> float:
 ## while hidden, because the auto-veg rebuild replaces its root node.
 var _veg_hidden := false
 var _veg_hide_poll := 0.0
-const VEG_ROOT_NAMES: Array[String] = ["Vegetation", "AutoVegetation",
+const VEG_ROOT_NAMES: Array[String] = ["Vegetation", "AutoVegetation", "Sward",
 	VegDeadwood.ROOT_NAME, "VegLeafFall", "VegWindDebris"]
 
 
@@ -11103,7 +11792,7 @@ func forest_census_within(x: float, z: float, radius_m: float) -> Dictionary:
 func push_vegetation_undo(label: String = "") -> void:
 	if _vegetation_layer == null:
 		return
-	_veg_undo.push_combined(_vegetation_layer.bulk, _auto_veg_edits, label)
+	_veg_undo.push_combined(_vegetation_layer.bulk, _auto_veg_edits, label, _vegetation_layer.hero)
 
 
 func can_undo_vegetation() -> bool:
@@ -11115,6 +11804,7 @@ func undo_vegetation() -> bool:
 		return false
 	var snap := _veg_undo.pop()
 	VegetationUndo.restore_manual_bulk(_vegetation_layer, snap)
+	_veg_pick_rev += 1
 	_vegetation_layer.save(_lat, _lon)
 	if snap.has("auto_edits") and _auto_veg_edits != null:
 		_auto_veg_edits.deserialize(snap["auto_edits"])
@@ -11123,6 +11813,9 @@ func undo_vegetation() -> bool:
 			call_deferred("_full_regenerate_auto_vegetation")
 	VegetationCardFactory.clear_foot_cache()
 	_rebuild_vegetation()
+	# Grass that only moved keeps its count: say so to the grass renderer.
+	if is_instance_valid(_sward):
+		_sward.invalidate()
 	return true
 
 
@@ -12468,6 +13161,7 @@ func _rebuild_auto_vegetation() -> void:
 	var settings := _auto_veg_runtime_settings()
 	_note_impostor_reach_built()
 	var exclusions := _auto_veg_exclusions()
+	_ensure_sward()
 	AutoVegetationRuntime.rebuild(terrain, _auto_veg_layer,
 		Callable(self, "_ground_height_at"), settings, exclusions)
 
@@ -12491,6 +13185,7 @@ func _rebuild_auto_vegetation_async() -> void:
 	var settings := _auto_veg_runtime_settings()
 	_note_impostor_reach_built()
 	var exclusions := _auto_veg_exclusions()
+	_ensure_sward()
 	await AutoVegetationRuntime.rebuild_async(terrain, _auto_veg_layer,
 		Callable(self, "_ground_height_at"), settings, exclusions)
 	_auto_rebuild_active = false
@@ -13692,6 +14387,55 @@ func scale_veg_plant(desc: Dictionary, factor: float) -> bool:
 	if not _rebuild_auto_vegetation_chunks(AutoVegetationEdits.tree_pin(x, z)):
 		_rebuild_auto_vegetation()
 	return n > 0
+
+
+## Move one plant to a new spot (Select tool: drag). A painted plant or hero
+## keeps its record; an OSM forest tree is cleared where it stood (a pinned
+## clear, so it stays gone) and planted again as a painted plant of the same
+## species and size. Returns the plant's new descriptor, {} on failure.
+func move_veg_plant(desc: Dictionary, x: float, z: float) -> Dictionary:
+	if desc.is_empty() or _vegetation_layer == null:
+		return {}
+	_veg_pick_rev += 1
+	if str(desc.get("source", "")) != "auto":
+		var rec := _vegetation_layer.record_for(desc)
+		if rec.is_empty():
+			return {}
+		rec["x"] = x
+		rec["z"] = z
+		if rec.has("ground_y"):
+			rec["ground_y"] = _ground_height_at(x, z)
+		_vegetation_layer.save(_lat, _lon)
+		_rebuild_vegetation()
+		return veg_pick_near(Vector2(x, z), 0.5)
+	if _auto_veg_layer == null:
+		return {}
+	var species := str(desc.get("species", ""))
+	if not VegSpeciesCatalog.is_paintable(species):
+		return {}
+	var old := _auto_veg_layer.record_for(desc)
+	var card: Dictionary = old.get("card_settings", {}) if old.get("card_settings") is Dictionary else {}
+	_vegetation_layer.ensure_species_keys()
+	if not _vegetation_layer.add_bulk(species, x, z, float(old.get("yaw", 0.0)),
+			float(old.get("scale", desc.get("scale", 1.0))), card):
+		return {}
+	var placed: Dictionary = (_vegetation_layer.bulk[species] as Array).back()
+	var growth_st := _growth_style()
+	VegetationGrowth.stamp_established(placed, species, growth_st, float(growth_st[VegetationGrowth.KEY_NOW]))
+	_vegetation_layer.save(_lat, _lon)
+	delete_veg_plant(desc)
+	_rebuild_vegetation()
+	return veg_pick_near(Vector2(x, z), 0.5)
+
+
+## The Select tool's drag preview: the hover ring at a new spot.
+func preview_veg_move(desc: Dictionary, x: float, z: float) -> void:
+	if desc.is_empty():
+		return
+	var d := desc.duplicate()
+	d["x"] = x
+	d["z"] = z
+	set_veg_hover(d)
 
 
 ## ---------------------------------------------------------------------------
@@ -15642,6 +16386,11 @@ func open_veg_area_tune(area_idx: int) -> void:
 	if not (d is Dictionary):
 		return
 	var kind := str((d as Dictionary).get("kind", "grass_field"))
+	var cover := area_cover(area_idx)
+	if cover == "lawn":
+		kind = "grass_lawn"
+	elif cover == "meadow" or cover == "hay":
+		kind = "grass_field"
 	open_vegetation_preview_editor(_preset_for_veg_kind(kind))
 
 

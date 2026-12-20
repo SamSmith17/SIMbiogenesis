@@ -37,13 +37,14 @@ const TerraceToolScript := preload("res://scenes/ui/toolbar/terrace_tool_control
 
 const HIGHLIGHT_COLOR := Color(0.35, 0.85, 1.0, 0.45)
 const SHAPE_LABELS := {
-	"brush": "Brush", "circle": "Circle", "rect": "Rect",
+	"brush": "Brush", "point": "Place", "circle": "Circle", "rect": "Rect",
 	"lasso": "Lasso", "polygon": "Poly", "path": "Path", "hill": "Hill",
 }
 const SHAPE_TIPS := {
 	"brush": "Freehand sweep — hold LMB and drag",
 	"circle": "Drag from the centre outward",
-	"rect": "Drag corner to corner",
+	"point": "Click to set ONE plant of the chosen type exactly there",
+	"rect": "Three clicks: two corners set one side (at any angle), the third pulls it out into a rectangle",
 	"lasso": "Hold LMB and trace an outline",
 	"polygon": "Click each corner; Enter or click the first corner to close",
 	"path": "Click each bend; Enter finishes the line",
@@ -125,6 +126,16 @@ var _picked_plant: Dictionary = {}
 var _hover_plant: Dictionary = {}
 var _hover_ms := 0
 var _lmb_shift := false
+var _lmb_double := false
+## Select: the lawn or meadow patch picked ({} = none), and where its drag began.
+var _picked_grass: Dictionary = {}
+var _grass_press_world := Vector2.ZERO
+var _grass_drag_ms := 0
+## Select: a press on a plant that may turn into a drag (move it).
+var _sel_press := false
+var _sel_dragging := false
+var _sel_press_px := Vector2.ZERO
+const SELECT_DRAG_PX := 6.0
 ## Detect: the region being previewed, and its re-preview debounce.
 var _detect_poly := PackedVector2Array()
 var _detect_timer: Timer = null
@@ -291,6 +302,14 @@ func _escape_step() -> void:
 		return
 	if _state.active_tool == "terrace" and not _gesture.has_pending() and _terrace_tools.escape():
 		return
+	if _sel_press:
+		_select_cancel()
+		_set_status("Move cancelled")
+		return
+	if _state.active_tool == "veg_select" and not _picked_grass.is_empty():
+		_set_picked_grass({})
+		_set_status("Nothing selected")
+		return
 	if _stroking:
 		_cancel_stroke()
 		_set_status("Stroke ended")
@@ -412,7 +431,8 @@ const TOOL_ICONS := {
 	"raise": "chevron-up", "lower": "chevron-down", "smooth": "waves",
 	"level": "minus", "ramp": "trending-up", "pond": "droplet",
 	"rain": "cloud-rain", "drain": "download", "measure": "ruler", "terrace": "mountain",
-	"veg_paint": "sprout", "veg_place": "trees", "veg_hedge": "shrub", "veg_clear": "eraser",
+	"ground": "layers",
+	"veg_paint": "sprout", "veg_hedge": "shrub", "veg_clear": "eraser",
 	"veg_select": "mouse-pointer-2", "veg_detect": "sparkles",
 	"camp_paint": "tent", "camp_erase": "eraser", "camp_subdivide": "layout-grid",
 	"camp_select": "pencil",
@@ -541,6 +561,9 @@ func _set_active_tool(id: String) -> void:
 	if _selection_locked and not _is_water_tool():
 		_clear_locked_selection()
 	_picked_plant = {}
+	_set_picked_grass({}, false)
+	_sel_press = false
+	_sel_dragging = false
 	_clear_veg_hover()
 	if id != "veg_detect":
 		_end_detect(true)
@@ -614,7 +637,9 @@ func _rebuild_options_bar() -> void:
 			_make_param_handler(key), float(spec.get("auto_below", NAN)))
 		_param_rows[key] = pair
 	if String(def.get("section", "")) == "veg":
-		if _state.active_tool == "veg_hedge":
+		if _state.active_tool == "veg_select" and not _picked_grass.is_empty():
+			_build_grass_rows()
+		elif _state.active_tool == "veg_hedge":
 			_build_hedge_rows()
 		else:
 			_build_species_row()
@@ -628,6 +653,8 @@ func _rebuild_options_bar() -> void:
 		_route_tools.build_rows(_options_box)
 	if _state.active_tool == "terrace":
 		_terrace_tools.build_rows(_options_box)
+	if _state.active_tool == "ground":
+		_build_ground_rows()
 	# Shape picker — only when the tool actually offers a choice.
 	var shapes: Array = def.get("shapes", [])
 	if shapes.size() > 1:
@@ -750,6 +777,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		# With a plant picked, Del / [ ] / H act on THAT plant — the bracket keys
 		# resize it instead of the (nonexistent) Select brush radius.
+		if _state.active_tool == "veg_select" and not _picked_grass.is_empty() \
+				and (key.keycode == KEY_DELETE or key.keycode == KEY_BACKSPACE):
+			_delete_picked_grass()
+			get_viewport().set_input_as_handled()
+			return
 		if _state.active_tool == "veg_select" and not _picked_plant.is_empty():
 			if key.keycode == KEY_DELETE or key.keycode == KEY_BACKSPACE:
 				_delete_picked_plant()
@@ -800,9 +832,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			if _pointer_over_ui() or CursorController.overlay_look_active():
 				return
 			_lmb_shift = mb.shift_pressed
+			_lmb_double = mb.double_click
 			_on_lmb_pressed()
 			get_viewport().set_input_as_handled()
-		elif _stroking or _water_modulating or _gesture.is_dragging():
+		elif _stroking or _water_modulating or _gesture.is_dragging() or _sel_press:
 			_on_lmb_released()
 			get_viewport().set_input_as_handled()
 
@@ -863,11 +896,12 @@ func _on_lmb_pressed() -> void:
 		return
 
 	# Vegetation single-shot tools own the click.
-	if _state.active_tool == "veg_place":
-		_place_hero_at(p)
+	if _state.active_tool == "veg_paint" and _gesture.mode == "point":
+		_place_single_plant_at(p)
+		_update_undo_button()
 		return
 	if _state.active_tool == "veg_select":
-		_pick_plant_at(world)
+		_select_press(world)
 		return
 	if _state.active_tool == "camp_select":
 		_pick_camp_at(world)
@@ -900,7 +934,7 @@ func _on_lmb_pressed() -> void:
 	if _gesture.mode == "brush":
 		if _is_veg_tool():
 			_begin_veg_stroke(world)
-		elif _is_camp_tool():
+		elif _is_outline_brush_tool():
 			_begin_camp_stroke(world)
 		else:
 			_begin_brush(world)
@@ -910,6 +944,13 @@ func _on_lmb_pressed() -> void:
 	match outcome:
 		GestureScript.POLY_CLOSED:
 			_lock_selection(_gesture.finish_polygon())
+		GestureScript.RECT_DONE:
+			_lock_selection(_gesture.finish_rect())
+		GestureScript.RECT_POINT:
+			if _gesture.rect_points().size() == 1:
+				_set_status("Rectangle: click the second corner to set one side")
+			else:
+				_set_status("Rectangle: click again to pull that side out · Esc steps back")
 		GestureScript.POLY_POINT:
 			if _gesture.mode == "path" and _state.active_tool == "veg_hedge":
 				_set_status(I18n.f("Hedge: {poly_points}, Enter to plant it", {"poly_points": UiText.count(_gesture.poly_points().size(), "point")}))
@@ -921,13 +962,16 @@ func _on_lmb_pressed() -> void:
 
 
 func _on_lmb_released() -> void:
+	if _sel_press:
+		_select_release()
+		return
 	if _water_modulating:
 		_end_water_modulate()
 		return
 	if _stroking:
 		if _is_veg_tool():
 			_end_veg_stroke()
-		elif _is_camp_tool():
+		elif _is_outline_brush_tool():
 			_end_camp_stroke()
 		else:
 			_stroking = false
@@ -969,6 +1013,11 @@ func _lock_selection(poly: PackedVector2Array) -> void:
 		return
 	if _is_placement_tool():
 		_apply_placement_region(poly)
+		_queue_overlay_redraw()
+		return
+	if _state.active_tool == "ground":
+		_commit_ground(PackedVector2Array(poly))
+		_update_undo_button()
 		_queue_overlay_redraw()
 		return
 	if not bool(_loader.call("can_sculpt_detail")):
@@ -1310,7 +1359,7 @@ func _process(delta: float) -> void:
 		_route_tools.process(delta)
 		return
 	var mouse := get_viewport().get_mouse_position() if get_viewport() != null else Vector2.ZERO
-	var busy := _stroking or _water_modulating or _gesture.is_dragging()
+	var busy := _stroking or _water_modulating or _gesture.is_dragging() or _sel_press
 	if not busy and mouse.is_equal_approx(_last_pointer_px):
 		return
 	_last_pointer_px = mouse
@@ -1319,19 +1368,24 @@ func _process(delta: float) -> void:
 		_terrace_tools.process(delta, _cursor_hit, _gesture.mode)
 	if _state.active_tool == "veg_select" and not busy:
 		_update_veg_hover()
-	if _water_modulating:
+	if _sel_press:
+		_select_drag_tick(mouse)
+	elif _water_modulating:
 		_tick_water_modulate(delta)
 	elif _stroking and _cursor_hit is Vector3:
 		var p: Vector3 = _cursor_hit
 		if _is_veg_tool():
 			_stamp_veg_at(Vector2(p.x, p.z))
-		elif _is_camp_tool():
+		elif _is_outline_brush_tool():
 			_stamp_camp_at(Vector2(p.x, p.z))
 		else:
 			_apply_brush_at(Vector2(p.x, p.z), delta)
 	elif _gesture.is_dragging() and _cursor_hit is Vector3:
 		var c: Vector3 = _cursor_hit
 		_gesture.update_drag(Vector2(c.x, c.z))
+	elif _gesture.mode == "rect" and _gesture.rect_points().size() > 0 and _cursor_hit is Vector3:
+		var rc: Vector3 = _cursor_hit
+		_gesture.update_hover(Vector2(rc.x, rc.z))
 	_update_brush_ring()
 	_update_height_readout()
 	_queue_overlay_redraw()
@@ -1411,7 +1465,7 @@ func _draw_overlay() -> void:
 					_overlay.draw_dashed_line(edge[0], edge[1], col, 1.5, 8.0)
 		return
 	# Camp brush stroke in progress: the outline that will be committed.
-	if _stroking and _is_camp_tool():
+	if _stroking and _is_outline_brush_tool():
 		for ring: PackedVector2Array in _camp_stroke:
 			var cpts := _project_poly(ring)
 			if cpts.size() >= 3:
@@ -1430,6 +1484,15 @@ func _draw_overlay() -> void:
 			_overlay.draw_polyline(pts, col, 2.0, true)
 		for sp in pts:
 			_overlay.draw_circle(sp, 3.0, col)
+		return
+	if mode == "rect" and _gesture.rect_points().size() > 0:
+		var rpts := _project_poly(_gesture.preview_world())
+		if rpts.size() >= 3:
+			rpts.append(rpts[0])
+		if rpts.size() >= 2:
+			_overlay.draw_polyline(rpts, col, 2.0, true)
+		for rp in _project_poly(_gesture.rect_points()):
+			_overlay.draw_circle(rp, 3.5, col)
 		return
 	if _gesture.is_dragging() and _gesture.preview_world().size() >= 3:
 		var pts2 := _project_poly(_gesture.preview_world())
@@ -1474,10 +1537,11 @@ func _tool_color() -> Color:
 		"rain": return Color(0.35, 0.75, 1.0, 0.9)
 		"drain": return Color(0.55, 0.7, 0.85, 0.9)
 		"pond": return Color(0.3, 0.55, 0.95, 0.9)
+		"ground": return Color(0.95, 0.45, 0.45, 0.9) if _state.ground_kind == "none" else Color(0.85, 0.78, 0.62, 0.9)
 		"veg_paint": return Color(0.45, 0.85, 0.45, 0.9)
 		"veg_clear": return Color(0.95, 0.45, 0.45, 0.9)
 		"veg_hedge": return Color(0.35, 0.8, 0.5, 0.95)
-		"veg_select", "veg_place": return Color(0.85, 0.75, 0.35, 0.9)
+		"veg_select": return Color(0.85, 0.75, 0.35, 0.9)
 		"camp_paint": return Color(1.0, 0.72, 0.25, 0.9)
 		"camp_erase": return Color(0.95, 0.45, 0.45, 0.9)
 		"camp_subdivide": return Color(0.9, 0.55, 0.95, 0.9)
@@ -1560,9 +1624,14 @@ func _do_undo() -> void:
 		_set_status("Undid the last terrace change" if _terrace_tools.undo() else "Nothing to undo")
 		_update_undo_button()
 		return
+	if _state.active_tool == "ground":
+		_set_status("Undid the last ground cover" if bool(_loader.call("undo_ground_cover")) else "Nothing to undo")
+		_update_undo_button()
+		return
 	if _is_veg_tool():
 		if _loader.has_method("undo_vegetation") and bool(_loader.call("undo_vegetation")):
 			_picked_plant = {}
+			_set_picked_grass({})
 			_set_status("Undid last vegetation edit")
 		else:
 			_set_status("Nothing to undo")
@@ -1599,6 +1668,8 @@ func _update_undo_button() -> void:
 	elif _state.active_tool == "terrace":
 		var rt: Variant = _loader.call("terraces") if _loader.has_method("terraces") else null
 		can = rt != null and bool(rt.call("can_undo"))
+	elif _state.active_tool == "ground":
+		can = _loader.has_method("can_undo_ground_cover") and bool(_loader.call("can_undo_ground_cover"))
 	elif _is_veg_tool():
 		can = _loader.has_method("can_undo_vegetation") \
 				and bool(_loader.call("can_undo_vegetation"))
@@ -2012,23 +2083,12 @@ func _place_single_plant_at(p: Vector3) -> void:
 		return
 	_push_veg_undo("place one")
 	if bool(_loader.call("place_single_vegetation", species, p.x, p.z, _scatter_params())):
-		_set_status(I18n.f("Placed 1 {species} — click to add more, drag to scatter", {"species": _species_label()}))
+		if _gesture.mode == "point":
+			_set_status(I18n.f("Placed 1 {species} — click to place another", {"species": _species_label()}))
+		else:
+			_set_status(I18n.f("Placed 1 {species} — click to add more, drag to scatter", {"species": _species_label()}))
 	else:
 		_set_status(I18n.f("Could not place {species} (capacity reached?)", {"species": _species_label()}))
-
-
-func _place_hero_at(p: Vector3) -> void:
-	if _loader == null or not _loader.has_method("place_hero_tree"):
-		return
-	# Hero placement pushes an undo entry — a misplaced 20 m tree is otherwise
-	# only removable by hunting for it.
-	_push_veg_undo("place hero")
-	if bool(_loader.call("place_hero_tree", _state.hero_preset, p.x, p.z,
-			_state.get_param("hero_scale", 1.0), p.y)):
-		_set_status(I18n.f("Placed hero {hero_preset}", {"hero_preset": _state.hero_preset}))
-	else:
-		_set_status("Could not place hero tree (limit reached?)")
-	_update_undo_button()
 
 
 # --- Select: per-plant editing ---------------------------------------------
@@ -2045,17 +2105,235 @@ func _pick_plant_at(world_xz: Vector2) -> void:
 		desc = _loader.call("veg_pick_near", world_xz, PICK_RADIUS_M)
 	if desc.is_empty():
 		_picked_plant = {}
+		_loader.call("clear_veg_hover")
 		_set_status(I18n.f("No plant within {pick_radius_m} m", {"pick_radius_m": "%.0f" % PICK_RADIUS_M}))
 		return
 	_picked_plant = desc
-	var keys := "Del deletes · [ / ] resize"
+	var keys := "drag moves · double-click tunes · Del deletes · [ / ] resize"
 	if str(desc.get("source", "")) == "painted" and str(desc.get("kind", "")) != "hero":
 		keys += " · H → hero"
 	_set_status("%s · %s" % [_select_label(desc), keys])
-	if _lmb_shift or str(desc.get("kind", "")) == "hero":
+	_loader.call("set_veg_hover", desc)
+
+
+## Select, LMB down: a single click selects the plant (and arms a drag that
+## moves it); a double click opens Tune look for it.
+func _select_press(world_xz: Vector2) -> void:
+	_sel_press = false
+	_sel_dragging = false
+	# A plant under the pointer first; else the grass there; else the plant
+	# nearest the click.
+	var direct: Dictionary = _hover_plant
+	if direct.is_empty() and _loader != null and _loader.has_method("veg_pick_at_screen"):
+		direct = _loader.call("veg_pick_at_screen", _pointer_screen())
+	if direct.is_empty() and _loader != null and _loader.has_method("grass_patch_at"):
+		var g: Dictionary = _loader.call("grass_patch_at", world_xz.x, world_xz.y)
+		if not g.is_empty():
+			_picked_plant = {}
+			_loader.call("clear_veg_hover")
+			_set_picked_grass(g)
+			if _lmb_double:
+				_open_grass_tune()
+				return
+			_sel_press = true
+			_sel_press_px = get_viewport().get_mouse_position()
+			_grass_press_world = world_xz
+			return
+	_set_picked_grass({})
+	_pick_plant_at(world_xz)
+	if _picked_plant.is_empty():
 		return
-	if _loader.has_method("open_vegetation_instance_editor"):
-		_loader.call("open_vegetation_instance_editor", desc)
+	if _lmb_double:
+		if str(_picked_plant.get("kind", "")) == "hero":
+			_set_status("Hero models have no Tune look")
+		elif _loader.has_method("open_vegetation_instance_editor"):
+			_loader.call("open_vegetation_instance_editor", _picked_plant)
+		return
+	_sel_press = true
+	_sel_press_px = get_viewport().get_mouse_position()
+
+
+func _select_drag_tick(mouse: Vector2) -> void:
+	if not _sel_dragging and mouse.distance_to(_sel_press_px) >= SELECT_DRAG_PX:
+		_sel_dragging = true
+	if not _picked_grass.is_empty():
+		if _sel_dragging and _cursor_hit is Vector3 and _loader != null:
+			if str(_picked_grass.get("source", "")) != "painted":
+				_set_status("A mapped area stays where the map has it — its kind can be changed above")
+				return
+			var now := Time.get_ticks_msec()
+			if now - _grass_drag_ms >= 60:
+				_grass_drag_ms = now
+				var h: Vector3 = _cursor_hit
+				_loader.call("set_grass_highlight", _picked_grass, Vector2(h.x, h.z) - _grass_press_world)
+			_set_status("Moving the grass — release to set it down · Esc cancels")
+		return
+	if _sel_dragging and _cursor_hit is Vector3 and _loader != null \
+			and _loader.has_method("preview_veg_move"):
+		var p: Vector3 = _cursor_hit
+		_loader.call("preview_veg_move", _picked_plant, p.x, p.z)
+		_set_status(I18n.f("Moving {plant} — release to set it down · Esc cancels", {"plant": str(_picked_plant.get("label", "plant"))}))
+
+
+func _select_release() -> void:
+	var moved := _sel_dragging
+	_sel_press = false
+	_sel_dragging = false
+	_hover_plant = {}
+	if not _picked_grass.is_empty():
+		if moved and _loader != null and str(_picked_grass.get("source", "")) == "painted":
+			_cursor_hit = _pick_pointer()
+			if _cursor_hit is Vector3:
+				var gh: Vector3 = _cursor_hit
+				var delta := Vector2(gh.x, gh.z) - _grass_press_world
+				_push_veg_undo("move grass")
+				var g_now: Dictionary = _loader.call("move_grass_patch", _picked_grass, delta.x, delta.y)
+				if not g_now.is_empty():
+					_set_picked_grass(g_now)
+					_set_status("Moved the %s" % _grass_label(g_now).to_lower())
+				_update_undo_button()
+			else:
+				_loader.call("set_grass_highlight", _picked_grass)
+		return
+	if not moved or _picked_plant.is_empty() or _loader == null:
+		return
+	# Where the pointer is NOW (the last frame's hit can be a step behind).
+	_cursor_hit = _pick_pointer()
+	if not (_cursor_hit is Vector3) or not _loader.has_method("move_veg_plant"):
+		_loader.call("set_veg_hover", _picked_plant)
+		return
+	var p: Vector3 = _cursor_hit
+	_push_veg_undo("move plant")
+	var was := _picked_plant
+	var now: Dictionary = _loader.call("move_veg_plant", was, p.x, p.z)
+	if now.is_empty():
+		_set_status("Could not move that plant")
+		_loader.call("set_veg_hover", was)
+	else:
+		_picked_plant = now
+		_loader.call("set_veg_hover", now)
+		if str(was.get("source", "")) == "auto":
+			_set_status(I18n.f("Moved {plant} (it is a painted plant now)", {"plant": str(now.get("label", "plant"))}))
+		else:
+			_set_status(I18n.f("Moved {plant}", {"plant": str(now.get("label", "plant"))}))
+	_update_undo_button()
+	_last_pointer_px = Vector2(-1e9, -1e9)
+
+
+func _select_cancel() -> void:
+	_sel_press = false
+	_sel_dragging = false
+	if _loader != null and not _picked_grass.is_empty() and _loader.has_method("set_grass_highlight"):
+		_loader.call("set_grass_highlight", _picked_grass)
+	if _loader != null and not _picked_plant.is_empty():
+		_loader.call("set_veg_hover", _picked_plant)
+
+
+# --- Select: a lawn or meadow patch ----------------------------------------
+
+const GRASS_KIND_LABELS := {"lawn": "Lawn", "meadow": "Wild meadow", "hay": "Hay meadow"}
+var _grass_kind_opt: OptionButton = null
+
+
+static func _grass_label(g: Dictionary) -> String:
+	var where := "mapped area" if str(g.get("source", "")) == "area" else "painted"
+	return "%s (%s) · %s m2" % [String(GRASS_KIND_LABELS.get(str(g.get("kind", "")), "Grass")), where,
+		UiText.thousands(int(round(float(g.get("area_m2", 0.0)))))]
+
+
+## The picked grass patch ({} = none): outline on the ground, its rows in the
+## options bar.
+func _set_picked_grass(g: Dictionary, rebuild: bool = true) -> void:
+	var had := not _picked_grass.is_empty()
+	_picked_grass = g
+	if _loader != null and _loader.has_method("set_grass_highlight"):
+		_loader.call("set_grass_highlight", g)
+	if g.is_empty():
+		if had and rebuild and _options_box != null:
+			_rebuild_options_bar()
+		return
+	if rebuild and _options_box != null:
+		_rebuild_options_bar()
+	_set_status("%s · pick its kind above · drag moves · double-click tunes · Del deletes" % _grass_label(g))
+
+
+func picked_grass() -> Dictionary:
+	return _picked_grass
+
+
+func _build_grass_rows() -> void:
+	var lbl := Label.new()
+	_style_row_label(lbl, _grass_label(_picked_grass))
+	lbl.name = "grass_label"
+	_options_box.add_child(lbl)
+	_grass_kind_opt = OptionButton.new()
+	_grass_kind_opt.name = "grass_kind"
+	_grass_kind_opt.focus_mode = Control.FOCUS_NONE
+	_grass_kind_opt.tooltip_text = "What this patch is. A lawn is mown; a wild meadow grows tall and flowers; a hay meadow is cut."
+	var kinds: Array = _loader.call("grass_patch_kinds", _picked_grass) if _loader != null else []
+	for k in kinds:
+		_grass_kind_opt.add_item(String(GRASS_KIND_LABELS.get(str(k), str(k))))
+		_grass_kind_opt.set_item_metadata(_grass_kind_opt.item_count - 1, str(k))
+	_grass_kind_opt.select(maxi(kinds.find(str(_picked_grass.get("kind", ""))), 0))
+	_grass_kind_opt.item_selected.connect(_on_grass_kind_selected)
+	_options_box.add_child(_grass_kind_opt)
+	var tune := Button.new()
+	tune.name = "grass_tune"
+	tune.text = "Tune look…"
+	tune.focus_mode = Control.FOCUS_NONE
+	tune.tooltip_text = "Height, mowing, density, colour and how far the blades are drawn."
+	tune.pressed.connect(_open_grass_tune)
+	_options_box.add_child(tune)
+	var del := Button.new()
+	del.name = "grass_delete"
+	del.text = "Delete"
+	del.focus_mode = Control.FOCUS_NONE
+	del.pressed.connect(_delete_picked_grass)
+	_options_box.add_child(del)
+	var none := Button.new()
+	none.name = "grass_deselect"
+	none.text = "Done"
+	none.focus_mode = Control.FOCUS_NONE
+	none.pressed.connect(func() -> void: _set_picked_grass({}))
+	_options_box.add_child(none)
+
+
+func _on_grass_kind_selected(i: int) -> void:
+	if _grass_kind_opt == null or i < 0 or i >= _grass_kind_opt.item_count:
+		return
+	set_picked_grass_kind(str(_grass_kind_opt.get_item_metadata(i)))
+
+
+## Also what a check calls.
+func set_picked_grass_kind(kind: String) -> void:
+	if _picked_grass.is_empty() or _loader == null:
+		return
+	_push_veg_undo("grass kind")
+	var now: Dictionary = _loader.call("set_grass_patch_kind", _picked_grass, kind)
+	if now.is_empty():
+		_set_status("That patch is already that")
+		return
+	# Deferred: the dropdown that called this is rebuilt with the bar.
+	call_deferred("_set_picked_grass", now)
+	_update_undo_button()
+
+
+func _delete_picked_grass() -> void:
+	if _picked_grass.is_empty() or _loader == null:
+		return
+	_push_veg_undo("delete grass")
+	var what := _grass_label(_picked_grass)
+	if bool(_loader.call("delete_grass_patch", _picked_grass)):
+		call_deferred("_set_picked_grass", {})
+		_set_status("Deleted %s — Undo restores it" % what)
+	_update_undo_button()
+
+
+func _open_grass_tune() -> void:
+	if _loader == null or not _loader.has_method("open_vegetation_preview_editor"):
+		return
+	_loader.call("open_vegetation_preview_editor", -1,
+		"grass_lawn" if str(_picked_grass.get("kind", "")) == "lawn" else "grass_field")
 
 
 static func _select_label(desc: Dictionary) -> String:
@@ -2090,9 +2368,10 @@ func _update_veg_hover() -> void:
 		return
 	var desc: Dictionary = _loader.call("veg_pick_at_screen", _pointer_screen())
 	_hover_plant = desc
-	_loader.call("set_veg_hover", desc)
+	# With nothing under the pointer the ring stays on the selected plant.
+	_loader.call("set_veg_hover", desc if not desc.is_empty() else _picked_plant)
 	if not desc.is_empty() and _picked_plant.is_empty():
-		_set_status(I18n.f("{desc} — click to tune this tree, Shift+click to select", {"desc": _select_label(desc)}))
+		_set_status(I18n.f("{desc} — click to select, drag to move, double-click to tune", {"desc": _select_label(desc)}))
 
 
 func _clear_veg_hover() -> void:
@@ -2282,6 +2561,68 @@ func _end_detect(release: bool) -> void:
 const CAMP_STAMP_STEP := 0.4
 
 
+## Tools whose brush draws ONE outline per stroke (committed on release).
+func _is_outline_brush_tool() -> bool:
+	return _is_camp_tool() or _state.active_tool == "ground"
+
+
+# ---------------------------------------------------------------------------
+# Ground covers
+# ---------------------------------------------------------------------------
+
+const GROUND_LABELS := {
+	"gravel": "Gravel", "asphalt": "Asphalt", "concrete": "Concrete", "pavers": "Brick pavers",
+	"sand": "Sand", "dirt": "Bare dirt", "woodchips": "Woodchips", "pebbles": "River pebbles",
+	"none": "Erase",
+}
+var _ground_opt: OptionButton = null
+
+
+func _build_ground_rows() -> void:
+	var lbl := Label.new()
+	_style_row_label(lbl, "Cover")
+	_options_box.add_child(lbl)
+	_ground_opt = OptionButton.new()
+	_ground_opt.name = "ground_kind"
+	_ground_opt.focus_mode = Control.FOCUS_NONE
+	_ground_opt.tooltip_text = "What to lay on the ground. Erase takes painted covers away (the aerial photo shows again)."
+	for k in ToolbarStateScript.GROUND_KINDS:
+		_ground_opt.add_item(String(GROUND_LABELS.get(k, k)))
+	_ground_opt.select(maxi(ToolbarStateScript.GROUND_KINDS.find(_state.ground_kind), 0))
+	_ground_opt.item_selected.connect(_on_ground_kind_selected)
+	_options_box.add_child(_ground_opt)
+
+
+func _on_ground_kind_selected(i: int) -> void:
+	if i < 0 or i >= ToolbarStateScript.GROUND_KINDS.size():
+		return
+	set_ground_kind(ToolbarStateScript.GROUND_KINDS[i])
+
+
+## Also what a check calls.
+func set_ground_kind(kind: String) -> void:
+	if not _state.set_ground_kind(kind):
+		return
+	if _ground_opt != null and is_instance_valid(_ground_opt):
+		_ground_opt.select(maxi(ToolbarStateScript.GROUND_KINDS.find(kind), 0))
+	_queue_save_prefs()
+	_queue_overlay_redraw()
+
+
+func _commit_ground(poly: PackedVector2Array) -> void:
+	if _loader == null or not _loader.has_method("paint_ground_cover"):
+		return
+	var kind := _state.ground_kind
+	var name_s := String(GROUND_LABELS.get(kind, kind))
+	if bool(_loader.call("paint_ground_cover", poly, kind)):
+		if kind == "none":
+			_set_status("Erased the ground cover there")
+		else:
+			_set_status("%s laid, %.0f m2 · fades to the photo from a distance" % [name_s, VegetationPaint.polygon_area(poly)])
+	else:
+		_set_status("No ground cover there to erase" if kind == "none" else "Too small: draw a larger area")
+
+
 func _is_camp_tool() -> bool:
 	return String(_state.tool_def(_state.active_tool).get("section", "")) == "camps"
 
@@ -2425,6 +2766,12 @@ func _end_camp_stroke() -> void:
 	var rings := _camp_stroke.duplicate()
 	_camp_stroke.clear()
 	if _loader == null or rings.is_empty():
+		return
+	if _state.active_tool == "ground":
+		for ring: PackedVector2Array in rings:
+			_commit_ground(ring)
+		_update_undo_button()
+		_queue_overlay_redraw()
 		return
 	_push_camp_undo()
 	for ring: PackedVector2Array in rings:

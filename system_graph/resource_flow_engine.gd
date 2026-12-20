@@ -2717,6 +2717,10 @@ func _process_plant(item: Dictionary, net_rates: Dictionary, dt_hours: float,
 	if specs.has("field_id"):
 		FieldCrop.step(self, item, specs, net_rates, dt_hours, abs_h)
 		return
+	# A lawn or meadow: grows and is cut by the calendar (GrassSward).
+	if specs.has("sward_id"):
+		GrassSward.step(self, item, specs, net_rates, dt_hours, abs_h)
+		return
 
 	# A plant with an edible share (food_fraction) makes FOOD on its output
 	# port; the rest of the library's plants make biomass (firewood).

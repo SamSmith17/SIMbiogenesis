@@ -154,6 +154,13 @@ static func resolved_handles(item: Dictionary, static_handles: Dictionary) -> Ar
 			th.append({"id": "fuel_in", "polarity": "resource", "resource_kind": "diesel",
 				"rx": 0.85, "ry": 0.0})
 		return th
+	if itype == "plant" and specs.has("sward_id"):
+		# A lawn or meadow (GrassSward): rain-fed; its clippings or hay leave
+		# as biomass.
+		return [
+			{"id": "sunlight_in", "polarity": "resource", "resource_kind": "sunlight", "rx": 0.5, "ry": 0.0},
+			{"id": "residue_out", "polarity": "resource", "resource_kind": "biomass", "rx": 0.5, "ry": 1.0},
+		]
 	if itype == "plant" and specs.has("field_id"):
 		# A crop on a flat field (FieldCrop, F-054 phase 6): optional irrigation
 		# and nutrients in, its straw / tops out as biomass. The crop itself is

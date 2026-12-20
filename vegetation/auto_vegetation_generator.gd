@@ -564,7 +564,7 @@ static func apply_farmland_designations(polys: Array, tags: Variant) -> int:
 		if not (rec is Dictionary):
 			continue
 		var d: Dictionary = rec
-		if str(d.get("kind", "")) != "grass_field":
+		if not (str(d.get("kind", "")) in ["grass_field", "grass_lawn"]):
 			continue
 		var pts: Variant = d.get("points", PackedVector2Array())
 		if not (pts is PackedVector2Array) or (pts as PackedVector2Array).size() < 3:

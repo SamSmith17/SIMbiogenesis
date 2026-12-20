@@ -8,6 +8,9 @@ const UPDATE_INTERVAL := 0.2
 const FOLIAGE_SHADER := "res://vegetation/foliage.gdshader"
 const LEAF_CANOPY_SHADER := "res://vegetation/leaf_canopy.gdshader"
 const GRASS_SHADER := "res://vegetation/grass.gdshader"
+## The blade, flower and carpet shaders of lawns and meadows (SwardRuntime).
+const SWARD_SHADERS := ["res://vegetation/sward/sward_blade.gdshader",
+	"res://vegetation/sward/sward_flower.gdshader", "res://vegetation/sward/sward_carpet.gdshader"]
 const BARK_SHADER := "res://vegetation/bark.gdshader"
 ## Phase 3b impostors share the full foliage seasonal uniform set (the shader
 ## masks its own bark pixels internally).
@@ -80,7 +83,7 @@ func register_material(mat: Material, species: String = "") -> void:
 		return
 	VegetationWindDriver.register_material(mat)
 	var path := sm.shader.resource_path
-	if path == GRASS_SHADER:
+	if path == GRASS_SHADER or path in SWARD_SHADERS:
 		if not (sm in _grass_materials):
 			_grass_materials.append(sm)
 			_force_push = true

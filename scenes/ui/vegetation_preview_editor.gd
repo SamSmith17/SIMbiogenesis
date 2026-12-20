@@ -104,28 +104,26 @@ const SPECIES_SHAPE_SLIDERS := {
 		{"key": "shrub_vertical_offset_m", "label": "Raise", "min": -8.0, "max": 8.0},
 	],
 	"grass_lawn": [
-		{"key": "grass_lawn_bulk_scale", "label": "Bulk×", "min": 0.5, "max": 3.0},
-		{"key": "grass_lawn_growth_years", "label": "Maturity age (yr)", "min": 0.0, "max": 10.0},
-		{"key": "grass_lawn_card_w", "label": "Mat width", "min": 0.2, "max": 1.0},
-		{"key": "grass_lawn_card_h", "label": "Height", "min": 0.05, "max": 0.30},
-		{"key": "grass_lawn_vertical_offset_m", "label": "Raise", "min": -8.0, "max": 8.0},
-		{"key": "grass_lawn_cells_per_side", "label": "Blade density", "min": 3.0, "max": 32.0},
-		{"key": "grass_lawn_height_variation", "label": "Height var", "min": 0.0, "max": 1.0},
-		{"key": "grass_lawn_blade_thickness", "label": "Blade width", "min": 0.05, "max": 1.0},
-		{"key": "grass_lawn_blade_lean", "label": "Blade lean", "min": 0.0, "max": 0.5},
-		{"key": "grass_lawn_hue_jitter", "label": "Color var", "min": 0.0, "max": 0.15},
+		{"key": "lawn_mow_height_m", "label": "Mown height (m)", "min": 0.02, "max": 0.15},
+		{"key": "lawn_mow_interval_d", "label": "Mow every (days)", "min": 5.0, "max": 21.0},
+		{"key": "lawn_density", "label": "Density", "min": 0.3, "max": 2.0},
+		{"key": "lawn_blade_width_mm", "label": "Blade width (mm)", "min": 3.0, "max": 14.0},
+		{"key": "lawn_stripes", "label": "Mowing stripes", "min": 0.0, "max": 1.0},
+		{"key": "lawn_shag", "label": "Shagginess", "min": 0.0, "max": 1.0},
+		{"key": "lawn_color_var", "label": "Colour variation", "min": 0.0, "max": 1.0},
+		{"key": "sward_summer_dry", "label": "Summer browning", "min": 0.0, "max": 1.0},
+		{"key": "sward_blade_reach", "label": "Blade distance", "min": 0.5, "max": 2.5},
 	],
 	"grass_field": [
-		{"key": "grass_field_bulk_scale", "label": "Bulk×", "min": 0.5, "max": 3.0},
-		{"key": "grass_field_growth_years", "label": "Maturity age (yr)", "min": 0.0, "max": 10.0},
-		{"key": "grass_field_card_w", "label": "Mat width", "min": 0.25, "max": 1.2},
-		{"key": "grass_field_card_h", "label": "Height", "min": 0.3, "max": 1.5},
-		{"key": "grass_field_vertical_offset_m", "label": "Raise", "min": -8.0, "max": 8.0},
-		{"key": "grass_field_cells_per_side", "label": "Blade density", "min": 3.0, "max": 32.0},
-		{"key": "grass_field_height_variation", "label": "Height var", "min": 0.0, "max": 1.0},
-		{"key": "grass_field_blade_thickness", "label": "Blade width", "min": 0.05, "max": 1.0},
-		{"key": "grass_field_blade_lean", "label": "Blade lean", "min": 0.0, "max": 0.5},
-		{"key": "grass_field_hue_jitter", "label": "Color var", "min": 0.0, "max": 0.15},
+		{"key": "meadow_height_m", "label": "Full height (m)", "min": 0.3, "max": 1.6},
+		{"key": "meadow_density", "label": "Density", "min": 0.3, "max": 2.0},
+		{"key": "meadow_blade_width_mm", "label": "Blade width (mm)", "min": 5.0, "max": 20.0},
+		{"key": "meadow_flowers", "label": "Wildflowers", "min": 0.0, "max": 1.0},
+		{"key": "meadow_edge_m", "label": "Soft edge m", "min": 0.0, "max": 8.0},
+		{"key": "meadow_color_var", "label": "Colour variation", "min": 0.0, "max": 1.0},
+		{"key": "hay_cuts", "label": "Hay cuts a year", "min": 0.0, "max": 3.0},
+		{"key": "sward_summer_dry", "label": "Summer browning", "min": 0.0, "max": 1.0},
+		{"key": "sward_blade_reach", "label": "Blade distance", "min": 0.5, "max": 2.5},
 	],
 }
 
@@ -289,6 +287,10 @@ var _species_baselines: Dictionary = {}
 ## (_veg_style_with_quality); the preview applies the identical rule.
 var _quality_style: Dictionary = {}
 var _height_label: Label = null
+## Grass only: which time of year the preview shows (see GRASS_SEASONS).
+var _grass_season_row: HBoxContainer = null
+var _grass_season := 0
+const GRASS_SEASONS := [["Early summer", 171], ["Today", -1], ["Spring", 110], ["Late summer", 236], ["Winter", 15]]
 ## Live seasonal uniforms snapshotted per rebuild (see _live_season_uniforms).
 var _season_uniforms: Dictionary = {}
 
@@ -560,6 +562,25 @@ func _build_centre(col: VBoxContainer) -> void:
 	for pair in [dens, dia, svar, psc]:
 		if (pair as Dictionary).get("row") is Control:
 			_top_rows.append((pair as Dictionary)["row"])
+	_grass_season_row = HBoxContainer.new()
+	_grass_season_row.add_theme_constant_override("separation", 8)
+	var season_lbl := Label.new()
+	season_lbl.text = "Show it in"
+	season_lbl.add_theme_font_size_override("font_size", UITheme.FONT_SM)
+	season_lbl.add_theme_color_override("font_color", UITheme.C_TEXT_S)
+	_grass_season_row.add_child(season_lbl)
+	var season_opt := OptionButton.new()
+	season_opt.name = "grass_season"
+	for entry: Array in GRASS_SEASONS:
+		season_opt.add_item(str(entry[0]))
+	season_opt.select(_grass_season)
+	season_opt.tooltip_text = "Grass changes through the year. Pick the time of year to look at."
+	season_opt.item_selected.connect(func(i: int) -> void:
+		_grass_season = i
+		_queue_rebuild(true))
+	_grass_season_row.add_child(season_opt)
+	_grass_season_row.visible = false
+	col.add_child(_grass_season_row)
 	_height_label = Label.new()
 	_height_label.add_theme_font_size_override("font_size", UITheme.FONT_XS)
 	_height_label.add_theme_color_override("font_color", UITheme.C_TEXT_S)
@@ -1852,6 +1873,8 @@ func _rebuild_preview_inner() -> void:
 		_height_label.text = ""
 	_season_uniforms = _live_season_uniforms()
 	var settings := _merged_settings()
+	if _grass_season_row != null:
+		_grass_season_row.visible = _shape_family() in VegetationLayer.GRASS_SPECIES
 	var spots: Array = _scatter_spots()
 	if spots.is_empty():
 		return
@@ -2035,38 +2058,49 @@ func _mix_weight_dict() -> Dictionary:
 	return BiomePalette.mix_weights_from_style(style)
 
 
-func _build_grass_preview(spots: Array, settings: Dictionary) -> void:
-	var fam := _shape_family()
-	var mesh := GrassBuilder.mesh_for_lod(fam, settings, GrassBuilder.LodTier.NEAR)
-	var mat := GrassBuilder.material_for_species(_species, settings, GrassBuilder.LodTier.NEAR)
-	_apply_studio(mat, _species)
-	var species_scale := GrassBuilder.bulk_scale(fam, settings)
-	var vert_off := VegetationLayer.vertical_offset_for(_species, settings)
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.mesh = mesh
-	mm.instance_count = spots.size()
-	var i := 0
-	for item in spots:
-		if not (item is Dictionary):
-			continue
-		var d: Dictionary = item
-		var x := float(d.get("x", 0.0))
-		var z := float(d.get("z", 0.0))
-		var yaw := float(d.get("yaw", 0.0))
-		var sc := float(d.get("scale", 1.0)) * species_scale
-		mm.set_instance_transform(i, VegetationPaint.build_transform(
-			x, 0.0, z, yaw, sc, false, Vector3.UP, vert_off, 0.0))
-		i += 1
-	mm.instance_count = i
-	if i == 0:
-		return
-	var mi := MultiMeshInstance3D.new()
-	mi.name = "PreviewGrass"
-	mi.multimesh = mm
-	mi.material_override = mat
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_veg_root.add_child(mi)
+func _build_grass_preview(_spots: Array, settings: Dictionary) -> void:
+	# The world's own renderer (SwardRuntime) on a round patch: real blades
+	# near the camera, the ground carpet under them, wildflowers in a meadow,
+	# at the height and colour the calendar gives them today.
+	var kind := "lawn" if _shape_family() == "grass_lawn" else "meadow"
+	var poly := VegetationPaint.circle_polygon(Vector2.ZERO, _patch_diameter * 0.5, 40)
+	var now_h := 0.0
+	var lat := 45.0
+	if is_inside_tree():
+		var main := get_tree().get_first_node_in_group("main_scene")
+		if main != null and main.has_method("get_absolute_hours"):
+			now_h = float(main.call("get_absolute_hours"))
+		if main != null and main.get("latitude") != null:
+			lat = float(main.get("latitude"))
+	var today_h := now_h
+	var doy := int((GRASS_SEASONS[clampi(_grass_season, 0, GRASS_SEASONS.size() - 1)] as Array)[1])
+	if doy >= 0:
+		# The same season in the south is half a year on.
+		if lat < 0.0:
+			doy = (doy + 182) % 365
+		var year_start := GrassSward.days_before_year(GrassSward.year_of_abs_day(GrassSward.sward_day(now_h)))
+		now_h = float(year_start + doy) * 24.0 + 14.0
+	var rt := SwardRuntime.new()
+	rt.name = "PreviewGrass"
+	rt.external_env = true
+	rt.fade_scale = 4.0
+	rt.hour_override = now_h
+	rt.on_material = func(m: ShaderMaterial) -> void: _apply_studio(m, _species)
+	var src := {"records": {}, "areas": [{"kind": kind, "poly": poly}], "holes": [],
+		"settings": settings, "lat": lat}
+	_veg_root.add_child(rt)
+	rt.setup(func(_x: float, _z: float) -> float: return 0.0,
+		func() -> Dictionary: return src, func() -> float: return now_h)
+	var look := SwardRuntime.look_for(kind, settings, lat, now_h)
+	if _height_label != null:
+		var days := float(look.get("since_cut_d", 0.0))
+		var txt := I18n.f("{h} cm tall", {"h": "%.0f" % (float(look["height_m"]) * 100.0)})
+		if kind == "lawn" and days < 60.0:
+			txt += " · " + I18n.f("mown {d} ago", {"d": UiText.count(int(round(days)), "day")})
+		if doy >= 0:
+			var real := SwardRuntime.look_for(kind, settings, lat, today_h)
+			txt += " · " + I18n.f("today in the world: {h} cm", {"h": "%.0f" % (float(real["height_m"]) * 100.0)})
+		_height_label.text = txt
 
 
 # ---------------------------------------------------------------------------

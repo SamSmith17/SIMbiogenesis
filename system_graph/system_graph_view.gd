@@ -10848,6 +10848,9 @@ func add_imported_plant(payload: Dictionary) -> bool:
 			specs["planted_ids"] = planted
 	# F-054 phase 6: a crop on a flat field (FieldCrop.payload). Merged last, so a
 	# farmland polygon is never a food forest, even with trees planted in it.
+	var sward_specs: Variant = payload.get("sward_specs", {})
+	if sward_specs is Dictionary and not (sward_specs as Dictionary).is_empty():
+		specs.merge(sward_specs as Dictionary, true)
 	var field_specs: Variant = payload.get("field_specs", {})
 	if field_specs is Dictionary and not (field_specs as Dictionary).is_empty():
 		specs.merge(field_specs as Dictionary, true)

@@ -12743,6 +12743,22 @@ dying rows DETACHED before `queue_free`, or the container measures both sets for
 a frame and the bar visibly doubles in width. Selftest:
 `scenes/ui/toolbar/toolbar_selftest.gd` (312 checks, in the Validation list).
 
+**Toolbar pass (2026-12-19): Place shape, Select drag, three-click rectangle.**
+- The separate Place tool is gone (it always set down the hero model `pine_1`). Paint has a **Place** shape
+  (shape id `point`): one click sets ONE plant of the chosen species exactly under the pointer. A saved
+  `veg_place` tool opens as Paint on that shape (`EditToolbarState.RETIRED_PLACE_TOOL`).
+- **Select**: a click selects one plant (the ring stays on it) and opens nothing; a drag past `SELECT_DRAG_PX`
+  moves it (`TerrainLoader.move_veg_plant` / `preview_veg_move`; an OSM forest tree is cleared with a pinned clear
+  and planted again as a painted plant); a double click opens Tune look for it. Esc cancels a drag.
+- **Rect is three clicks for every tool** (`ShapeGestureController`: `RECT_POINT`, `RECT_DONE`, `update_hover`,
+  `finish_rect`, static `rect_from(a, b, c)`): two corners set one side at any angle, the third pulls it out.
+  Esc steps back a corner. The outline is always wound the same way. Circle and lasso are still drags.
+- Vegetation undo now snapshots EVERY species key and the hero list (`VegetationUndo`): it only covered the five
+  generic families, so an edit to a named species (maple, Douglas-fir, a fern) was never undone.
+- Gate: `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/veg_tools_check.gd -Label veg_tools
+  -Timeout 600` (real clicks, 30 checks); `toolbar_selftest` (702).
+- Not done: placing a hero model from the toolbar (H on a selected painted plant still promotes it).
+
 **Painted camp areas (`core/camps/`) — the toolbar's CAMPS section, C.** The
 player paints or draws where a festival camps and the area fills with tents,
 shade and vehicles. Four tools: **Camp** (brush / circle / rect / lasso /
@@ -23903,6 +23919,122 @@ plant node (growth is the plant node's model; the vines are look only).
   food store; also at 720),
   studio sheet `tools/diag/vine_look_diag.gd` (WINDOWED, APPDATA at a scratch folder; `--only=crop:form,...`
   `--view=side|inside|close` `--f=` `--wind=` `--length= --width= --height=`; a climb draws a shed behind it).
+
+## Lawns and meadows (vegetation/sward/, 2026-12-19)
+
+Grass is drawn by `SwardRuntime` (TerrainLoader child "Sward", `TerrainLoader.sward()`), not by the old square
+mats (`GrassBuilder` + `grass.gdshader`; `VegetationRuntime.sward_draws_grass` turns those off; style
+`grass_renderer: "mats"` brings them back).
+- **Kinds**: lawn, meadow (tall grass + wildflowers), hay (a meadow cut `hay_cuts` times a year). Where grass
+  stands comes from the grass RECORDS of both layers (`grass_lawn`, `grass_field`) plus OSM areas marked in
+  `AutoVegetationEdits.swards` (tag -> kind): `TerrainLoader._sward_sources()`.
+- **`GrassSward`** (pure): `state_at(kind, settings, lat, abs_h)` -> height, cure, flower, days since cut, standing
+  kg/m2. A lawn grows by temperature and is mown back to `lawn_mow_height_m` every `lawn_mow_interval_d` days
+  (default 10) while it grows; a meadow grows to `meadow_height_m`, flowers in early summer and cures to straw over
+  `MEADOW_CURE_DAYS` 85. Growth temperatures are sampled by day (hours 9 to 18). Settings live in the vegetation
+  style (`lawn_*`, `meadow_*`, `hay_cuts`, `sward_summer_dry`).
+- **Drawing**: per 48 m chunk a coverage mask (0.5 m texels; holes for buildings, roads, water, props, house
+  plans), a ground sheet (`sward_carpet.gdshader`) and MultiMesh tufts of real blades near the camera
+  (`sward_blade.gdshader`; lawn to ~10 m, tall grass to ~13 m then sparse wide tufts), flowers
+  (`sward_flower.gdshader`). Under real lawn blades the sheet drops to the thatch (`lawn_near_m` / `lawn_far_m`).
+  Uniforms are pushed every 0.5 s from `SwardRuntime.look_for`. `fade_scale`, `external_env`, `on_material` are
+  for private studios. Cost on Mount Vernon at 1080p: ~1 ms at eye height on a lawn, under 4 ms standing in a
+  meadow.
+- **Ground picker**: the area Fill drawer's "Ground" row (`fill_cover`): As mapped, Lawn, Wild meadow, Hay
+  meadow, Fallow field, or a field crop (wheat, ...). `TerrainLoader.area_cover(idx)` / `set_area_cover(idx, cover)`
+  / `area_cover_choices()`; a crop is stored in `AutoVegetationEdits.field_crops`.
+- **Graph**: "Add to graph" in the drawer, or the world drawer's Grass group (`grass_not_on_graph`,
+  `add_grass_to_graph`, `add_painted_grass_to_graph(kind)`): a `plant` node with `sward_id`, stepped by
+  `GrassSward.step` (clippings / hay to `residue_out` as biomass; a lawn's clippings are left on it when nothing is
+  wired).
+- **Tune look** shows the real renderer; "Show it in" picks the time of year (default early summer).
+- Gates: `Godot.exe.exe --headless --path . --script vegetation/sward/sward_selftest.gd` (72),
+  `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/sward_look_check.gd -Label sward_look -Timeout 900`
+  (shaders compile, June / August / January shots, GPU cost, graph node, cover picker) and
+  `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/sward_ui_check.gd -Label sward_ui -Timeout 600`.
+  Tour stop `11a_lawn_meadow`.
+- **Third pass (2026-12-19): no blade circle, patches, selecting grass.**
+  - **Blades thin out, they do not end.** Each blade has its OWN vanish distance between a ring's `x` and `y`
+    (`sward_blade.gdshader`: `gone_at`), and the ones left widen. One shared distance drew a circle on the lawn
+    that moved with the camera. Rings: `LAWN_FADE` (4, 9.5), a sparse wide-bladed `LAWN_FAR_FADE` (8, 20)
+    (profile `lawn_far`, material `lawn_far`, `LAWN_FAR_STEP_M`), `TALL_NEAR_FADE` (7, 14), `TALL_FAR_FADE` (22, 46).
+  - **Blade distance** (style key `sward_blade_reach`, 0.5 to 2.5, Tune look on both grass kinds):
+    `SwardRuntime._fs()` = the studio's `fade_scale` x it; every ring, the sheet and the terrain globals use `_fs()`.
+  - **Patches** (`sward_patch.gdshaderinc`, every name `swp_`, included by the blade shader AND the ground
+    include so blades and ground agree spot by spot): a lawn has dry yellow and lush dark patches
+    (`swp_lawn_patch` / `swp_lawn_tint`, strength = `lawn_color_var`); a meadow cures in patches
+    (`swp_meadow_cure`; blade material `tall_patch` 1). Lawn colours are yellower and duller.
+  - **A standing meadow's summer cure is capped** at 0.12 + `sward_summer_dry` (0.47 by default: mostly green under
+    gold heads in September); it goes to straw from mid October (`grass_sward.gd`).
+  - **Selecting grass** (V toolbar Select): a click on grass with no plant under the pointer selects the PATCH:
+    painted records joined within `GRASS_PATCH_LINK_M` 2.4 m, or the mapped area set to grass. Options bar:
+    `grass_kind` (lawn / meadow; hay too for a mapped area), `grass_tune`, `grass_delete`, `grass_deselect`; a drag
+    slides a painted patch, a double click opens Tune look, Del deletes, Esc deselects, Ctrl+Z undoes. Loader:
+    `grass_patch_at`, `grass_patch_kinds`, `set_grass_patch_kind`, `delete_grass_patch`, `move_grass_patch`,
+    `set_grass_highlight` / `clear_grass_highlight`. Toolbar: `picked_grass()`, `set_picked_grass_kind(kind)`.
+  - Gate: `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/grass_select_check.gd -Label grass_select
+    -Timeout 600` (16, real clicks). Shots of any world's grass as saved: `tools/diag/sward_site_look.gd`
+    (RunScript; env SSL_TAG, SSL_DATES, SSL_VIEWS).
+- **Shaggy lawn, soft field edges (2026-12-19).**
+  - `lawn_shag` (0..1, default 0.65, "Shagginess"): tussocks (`swp_lawn_clump`, read by the blades AND the ground),
+    one blade in eight left long, tips lying over, dead leaves. 0 = the even lawn. To the terrain in
+    `sward_ground_b.w`.
+  - `meadow_edge_m` (0..8 m, default 3, "Soft edge m"): a MAPPED field or hay area is laid in by
+    `SwardMesh.fill_field` (a distance ramp plus a wandering outline on a world-anchored 1 m grid, so chunks meet);
+    tufts thin out, get shorter and stray past the edge. 0 = the exact outline. Lawn areas and ground covers keep
+    `fill_polygon`.
+  - The blade shader turns back-face normals round AGAIN (`if (!FRONT_FACING) NORMAL = -NORMAL`): sward normals lean
+    up, so Godot's flip pointed half the blades at the soil and they drew as black specks. The "don't flip" rule in
+    `veg_lighting.gdshaderinc` is for leaf cards.
+- Not done: mowing as an NPC chore or a mower, footprints / flattening, grazing, lawn watering, a meadow's own
+  species mix, the lens previews' far look.
+
+## Ground detail near the camera: grass ground and painted ground covers (2026-12-19)
+
+The GROUND under lawns and meadows, and the painted ground covers, are drawn by the TERRAIN shader, near the
+camera only. Further off and from above the aerial photo is the picture.
+- **Window.** `SwardRuntime` keeps one 256 m window of its chunk masks round the camera (512 px of 0.5 m, moved in
+  8 m steps; put together with `Image.blit_rect` when the camera has moved or a chunk was rebuilt) in two global
+  textures: `ground_cover_tex` (R lawn, G meadow, B hay, A cover) and `ground_cover_kind_tex` (R8, the cover's
+  kind). Other globals (project.godot `[shader_globals]`): `ground_cover_rect` (x0, z0, size, on),
+  `ground_cover_fade` (covers full to / gone, grass full to / gone, m), `sward_ground_a..d` (the grass's look and
+  the blade and height fades). The runtime clears `ground_cover_rect.w` on exit (globals outlive a scene).
+- **Shader.** `core/terrain/ground_cover.gdshaderinc` (included by `terrain_detail_body.gdshaderinc`):
+  `gcv_apply` lays the grass's colour (`vegetation/sward/sward_ground.gdshaderinc`, shared with the sheet
+  shader) and the cover (`gcv_material`) over the photo's colour, normal and roughness. With no window every
+  function returns its input. Per-material `ground_cover_receive` (1; a private studio that draws terrain sets 0).
+- **Fade.** By distance (`SwardRuntime.COVER_FADE` 40..100 m, `GRASS_FADE` 60..130 m) and by the camera's height
+  over the ground (`ALT_FADE`: full under 14 m, the photo from 45 m), all times the reach setting (Settings ->
+  Terrain -> "Ground detail reach", `[terrain] ground_detail_reach` 0.4..2.5, `TerrainLoader.set_ground_detail_reach`).
+  Blade tiles are not planned above 13 m.
+- **The sheet** (`sward_carpet.gdshader`) only gives TALL grass its height now (`lawn_sheet` 0 in the world; a
+  studio, `external_env`, keeps the lawn on it since it has no terrain shader). It sinks to the ground and
+  screen-door fades (`sheet_reach`) before the terrain starts fading the grass, so the hand-over is not seen.
+- **Edges.** Masks have a 4 px apron (`MASK_PX` 104, `INNER_PX` 96). `SwardMesh.fill_polygon` is anti-aliased
+  (4 sub-rows, exact spans); painted grass records are smoothed (`soften_records`); the shader reads the mask
+  through a cubic B-spline near the camera (plain bilinear drew slanted edges as scallops) and breaks grass and
+  loose covers' edges with tuft-scale noise. Paving kinds keep a clean edge.
+- **Ground covers** (`GroundCoverLayer`, core/terrain/ground_cover_layer.gd; WorldPaths kind `ground_cover`):
+  outlines in paint order, kinds `KINDS` = none (the eraser), gravel, asphalt, concrete, pavers, sand, dirt,
+  woodchips, pebbles (the index is the shader's `GCV_*` id; append only). All procedural. A cover takes the grass
+  off its patch (no blades, no sheet). Loader: `paint_ground_cover(poly, kind)`, `undo_ground_cover`,
+  `can_undo_ground_cover`, `ground_cover_at(x, z)`, `ground_covers()`. A paint rebuilds only the chunks it
+  touches (`SwardRuntime.invalidate_area`). Covers are look only: nothing in the sim, nav or drainage reads them.
+- **Tool.** T toolbar -> **Ground** (`ground`): Cover picker (`ground_kind`, incl. Erase), shapes brush / rect
+  (three clicks) / polygon / lasso / circle; the brush draws one outline a stroke like the camp brush
+  (`_is_outline_brush_tool`). Ctrl+Z / Undo. `EditToolbarState.GROUND_KINDS` is a literal copy of the layer's list.
+- The runtime now also exists with the old grass mats (`grass_renderer: "mats"`), with no grass sources.
+  "Show vegetation" off hides the grass (the terrain's grass fade goes to 0); covers stay.
+- Check API: `SwardRuntime.window_state()`, `cover_kind_at(x, z)`, `has_covers()`.
+- Cost on Mount Vernon at 1080p, eye height over the covers: +0.7 ms GPU.
+- Gates: `vegetation/sward/sward_selftest.gd` (66) and
+  `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/ground_cover_check.gd -Label ground_cover -Timeout 900`
+  (44: shaders compile, masks, erase / undo, the Ground tool with three real clicks, shots at eye height and
+  8 to 70 m up compared with the detail off, GPU cost).
+- Not done: covers under the stream / lens previews' own cameras were not looked at; a cover does not stop
+  vegetation scatter or lower / level the ground; mapped OSM roads and driveways do not get a cover by
+  themselves; no per-cover settings (stone size, colour, joint direction: concrete joints follow the world axes);
+  roof-height readers (water, snow) do not know covers; multiplayer does not sync them.
 
 ## Known pre-existing runtime errors (not regressions)
 

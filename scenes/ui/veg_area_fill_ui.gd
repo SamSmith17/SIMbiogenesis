@@ -38,6 +38,10 @@ var _food_opt: OptionButton
 var _mark_btn: Button
 var _plant_food_btn: Button
 var _undo_plant_btn: Button
+## Ground cover: lawn / wild meadow / hay (drawn as real grass) or a field crop.
+var _cover_ids: Array[String] = []
+var _cover_opt: OptionButton
+var _graph_btn: Button
 
 
 func _ready() -> void:
@@ -79,6 +83,13 @@ func _build_ui() -> void:
 	# Plant ------------------------------------------------------------------
 	var plant_col := Drawer.column(360.0)
 	_drawer.body.add_child(plant_col)
+	_cover_opt = OptionButton.new()
+	_cover_opt.fit_to_longest_item = false
+	_cover_opt.clip_text = true
+	_cover_opt.item_selected.connect(_on_cover_picked)
+	plant_col.add_child(FormRow.make("Ground", _cover_opt,
+		"What covers the ground here: a mown lawn, a wild meadow, a hay meadow, or a field crop such as wheat",
+		"", "fill_cover"))
 	_species_opt = OptionButton.new()
 	_species_opt.fit_to_longest_item = false
 	_species_opt.clip_text = true
@@ -139,7 +150,13 @@ func _build_ui() -> void:
 	_tune_btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	UITheme.style_button(_tune_btn)
 	_tune_btn.pressed.connect(_on_tune)
-	note_col.add_child(_tune_btn)
+	var note_btns := HBoxContainer.new()
+	note_btns.add_theme_constant_override("separation", 6)
+	note_col.add_child(note_btns)
+	note_btns.add_child(_tune_btn)
+	_graph_btn = _food_button("Add to graph", "Put this area on the system graph: grass gives clippings or hay as biomass, a field its crop",
+		_on_add_to_graph, "fill_add_graph")
+	note_btns.add_child(_graph_btn)
 
 	_fill_btn = _drawer.add_action("Fill area", Drawer.PRIMARY, _on_fill, "Plant the outline with this")
 	_clear_btn = _drawer.add_action("Clear area", Drawer.DESTRUCTIVE, _on_clear,
@@ -222,9 +239,64 @@ func _load_from_loader() -> bool:
 	_replace_chk.button_pressed = bool(existing.get("replace", true))
 	_status_lbl.text = "Filled already — Fill again to change it" if not existing.is_empty() \
 		else "Plants inside the outline; saved with the map"
+	_populate_cover()
 	_syncing = false
 	_refresh_food_buttons()
 	return true
+
+
+func _populate_cover() -> void:
+	_cover_ids.clear()
+	_cover_opt.clear()
+	if _loader == null or not _loader.has_method("area_cover_choices"):
+		return
+	var now := str(_loader.call("area_cover", _area_idx))
+	for c in (_loader.call("area_cover_choices") as Array):
+		_cover_ids.append(str(c[0]))
+		_cover_opt.add_item(I18n.t(str(c[1])), _cover_ids.size() - 1)
+	var at := _cover_ids.find(now)
+	_cover_opt.select(at if at >= 0 else 0)
+
+
+func _on_cover_picked(at: int) -> void:
+	if _syncing or _loader == null or not _loader.has_method("set_area_cover"):
+		return
+	if at < 0 or at >= _cover_ids.size():
+		return
+	var id := _cover_ids[at]
+	if not bool(_loader.call("set_area_cover", _area_idx, id)):
+		_status_lbl.text = I18n.t("That could not be set here")
+		return
+	match id:
+		"":
+			_status_lbl.text = I18n.t("Back to how the map has it")
+		"lawn":
+			_status_lbl.text = I18n.t("Lawn: mown every week or two while it grows. Tune look sets the height and how often")
+		"meadow":
+			_status_lbl.text = I18n.t("Wild meadow: tall grass and wildflowers, never cut")
+		"hay":
+			_status_lbl.text = I18n.t("Hay meadow: grows tall, cut for hay in summer")
+		"fallow":
+			_status_lbl.text = I18n.t("Fallow field: bare until a crop is chosen")
+		_:
+			_status_lbl.text = I18n.f("Field of {crop}: sown and harvested by the season", {"crop": _cover_opt.get_item_text(at)})
+	_refresh_food_buttons()
+
+
+func _on_add_to_graph() -> void:
+	if _loader == null or not _loader.has_method("add_veg_area_plant_to_graph"):
+		return
+	if bool(_loader.call("add_veg_area_plant_to_graph", _area_idx)):
+		_status_lbl.text = I18n.t("On the system graph now")
+		_populate_cover_keep()
+	else:
+		_status_lbl.text = I18n.t("The system graph is not available")
+
+
+func _populate_cover_keep() -> void:
+	_syncing = true
+	_populate_cover()
+	_syncing = false
 
 
 static func _area_text(area_m2: float) -> String:

@@ -121,6 +121,7 @@ uniform float detail_tex_normal_strength : hint_range(0.0, 2.0) = 1.0;
 #include "res://core/env/cloud_shadow.gdshaderinc"
 #include "res://core/weather/winter_look.gdshaderinc"
 #include "res://core/wildfire/fire_ground.gdshaderinc"
+#include "res://core/terrain/ground_cover.gdshaderinc"
 #include "res://core/terrain/forest_floor.gdshaderinc"
 
 varying vec3 v_world_normal;
@@ -212,6 +213,8 @@ void fragment() {
 	}
 	vec2 uv = UV;
 	vec3 col;
+	// Taken here, outside every branch (derivatives are undefined inside one).
+	float gcv_stripe_px = fwidth(swg_stripe_band(v_world_pos.xz));
 
 	if (patch_mesh) {
 		vec2 global_uv = (uv - vec2(0.5)) / extent_ratio + vec2(0.5);
@@ -376,6 +379,10 @@ void fragment() {
 			col = mix(col, col * vec3(0.80, 0.98, 0.78), a * smoothstep(0.48, 0.22, broad) * 0.45);
 		}
 	}
+
+	// Lawns, meadows and painted ground covers near the camera (nothing with no
+	// window, and the photo again from a distance).
+	gcv_apply(col, world_n, rough, v_world_pos, CAMERA_POSITION_WORLD, normalize(v_world_normal), gcv_stripe_px);
 
 	// The forest's own leaf litter, all year (nothing with no mask).
 	ffl_apply(col, world_n, rough, v_world_pos, CAMERA_POSITION_WORLD);

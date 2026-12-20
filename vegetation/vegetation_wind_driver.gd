@@ -115,7 +115,8 @@ func register_material(mat: Material) -> void:
 	if path != FOLIAGE_SHADER and path != LEAF_CANOPY_SHADER \
 			and path != BARK_SHADER and path != GRASS_SHADER \
 			and path != IMPOSTOR_SHADER and path != CEREAL_SHADER \
-			and path != VINE_SHADER:
+			and path != VINE_SHADER \
+			and not path.begins_with("res://vegetation/sward/"):
 		return
 	_materials.append(sm)
 

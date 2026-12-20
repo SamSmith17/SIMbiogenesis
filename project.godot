@@ -541,6 +541,38 @@ terrain_sky_ambient={
 "type": "vec3",
 "value": Vector3(0.3, 0.3, 0.3)
 }
+ground_cover_tex={
+"type": "sampler2D",
+"value": ""
+}
+ground_cover_kind_tex={
+"type": "sampler2D",
+"value": ""
+}
+ground_cover_rect={
+"type": "vec4",
+"value": Vector4(0, 0, 256, 0)
+}
+ground_cover_fade={
+"type": "vec4",
+"value": Vector4(40, 100, 60, 130)
+}
+sward_ground_a={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+sward_ground_b={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+sward_ground_c={
+"type": "vec4",
+"value": Vector4(0.5, 0.6, 5.5, 11)
+}
+sward_ground_d={
+"type": "vec4",
+"value": Vector4(8, 14, 14, 45)
+}
 cloud_shadow_tex={
 "type": "sampler2D",
 "value": ""

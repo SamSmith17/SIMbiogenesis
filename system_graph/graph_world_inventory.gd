@@ -15,10 +15,10 @@ extends RefCounted
 ## Static and duck-typed on purpose: it reads the view and the loader through
 ## has_method/call so it compiles under --script without either.
 
-const GROUP_ORDER := ["Lights", "Placed models", "Solar arrays (OSM)", "Ponds",
+const GROUP_ORDER := ["Lights", "Placed models", "Solar arrays (OSM)", "Ponds", "Grass",
 	"Scene devices", "Scene energy sources"]
 const GROUP_ICONS := {
-	"Lights": "💡", "Placed models": "🧱", "Solar arrays (OSM)": "☀", "Ponds": "💧",
+	"Lights": "💡", "Placed models": "🧱", "Solar arrays (OSM)": "☀", "Ponds": "💧", "Grass": "🌱",
 	"Scene devices": "🔌", "Scene energy sources": "🌬",
 }
 
@@ -37,6 +37,7 @@ static func collect(view: Node) -> Array:
 	if loader != null:
 		_osm_solar(loader, rows)
 		_ponds(view, loader, rows)
+		_grass(loader, rows)
 	_scene_devices(view, rows)
 	return rows
 
@@ -204,6 +205,22 @@ static func _ponds(view: Node, loader: Node, rows: Array) -> void:
 		rows.append({"group": "Ponds", "id": "pond:%d" % i, "name": nm,
 			"sub": "%s m²" % UiText.thousands(roundi(area)), "pos": Vector3(c.x, 0.0, c.y),
 			"add": func() -> bool: return bool(loader.call("add_pond_to_graph", idx))})
+
+
+## Lawns and meadows (painted, or areas marked in the Fill drawer): a node
+## grows, is mown or cut, and gives clippings or hay as biomass.
+static func _grass(loader: Node, rows: Array) -> void:
+	if not loader.has_method("grass_not_on_graph"):
+		return
+	for g in (loader.call("grass_not_on_graph") as Array):
+		var d: Dictionary = g
+		var c: Vector2 = d.get("pos", Vector2.ZERO)
+		var kind := str(d.get("kind", "lawn"))
+		var idx := int(d.get("idx", -1))
+		rows.append({"group": "Grass", "id": str(d.get("id", "")), "name": str(d.get("name", "Grass")),
+			"sub": "%s m²" % UiText.thousands(roundi(float(d.get("area_m2", 0.0)))),
+			"pos": Vector3(c.x, 0.0, c.y),
+			"add": func() -> bool: return bool(loader.call("add_grass_to_graph", kind, idx))})
 
 
 static func _scene_devices(view: Node, rows: Array) -> void:

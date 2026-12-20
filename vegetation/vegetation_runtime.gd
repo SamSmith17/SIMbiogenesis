@@ -178,6 +178,12 @@ static func apply_visibility_range(mi: GeometryInstance3D, begin_m: float, end_m
 static var fade_mode: int = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 
 
+## True while SwardRuntime draws the lawns and meadows (the terrain loader sets
+## it): the old shell "mats" are then not built at all. False for anything
+## that builds vegetation with no loader (selftests, studios).
+static var sward_draws_grass := false
+
+
 ## --- shrubs and hedges -------------------------------------------------------
 ## Three meshes by distance (VegShrubBuilder): the full plant, one with a
 ## quarter of its sprays, and a handful of leafy patches. Small cells, because
@@ -257,6 +263,8 @@ static func hedge_transform(d: Dictionary, ground_y_at: Callable, scale: float,
 static func _build_grass_bulk_batches(root: Node3D, species: String, records: Array,
 		ground_y_at: Callable, settings: Dictionary,
 		chunk_x: int = 0, chunk_z: int = 0) -> void:
+	if sward_draws_grass:
+		return
 	var species_scale := GrassBuilder.bulk_scale(species, settings)
 	var foot_y := GrassBuilder.foot_local_y()
 	var vert_off := VegetationLayer.vertical_offset_for(species, settings)
