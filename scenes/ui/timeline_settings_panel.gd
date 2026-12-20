@@ -145,6 +145,7 @@ var _hz_soft: HSlider
 var _hz_haze: HSlider
 var _hz_haze_h: HSlider
 var _hz_weather: HSlider
+var _exp_follow: HSlider
 var _cloud_shadow_depth: HSlider
 var _sun_rays: HSlider
 var _lightning_amt: HSlider
@@ -2179,6 +2180,8 @@ func _build_horizon_haze_sections(v: VBoxContainer) -> void:
 	_hz_haze_h = _add_slider(v, "Haze band height °", 0.5, 25.0, 0.5, _sky_cb("horizon_haze_height_deg"))
 	_hz_weather = _add_slider(v, "Horizon follows the weather", 0.0, 1.0, 0.01, _sky_cb("horizon_weather"))
 	_hz_weather.tooltip_text = "The horizon and the distance haze go grey under a cloud deck, dark under rain cloud, whiter and thicker in damp air, and thicker still in rain. 0 keeps the clear-day haze whatever the sky does."
+	_exp_follow = _add_slider(v, "Exposure follows the light", 0.0, 1.0, 0.01, _sky_cb("exposure_follows_light"))
+	_exp_follow.tooltip_text = "An overcast day and the hour round sunset are exposed up, the way your eyes adjust, so they stop looking like night. Nights stay dark. 0 keeps one fixed exposure."
 	_sky_zenith = _add_color_row(v, "Sky overhead", Color(0.25, 0.55, 0.95), _sky_cb("sky_zenith_color"))
 	_sky_horizon = _add_color_row(v, "Sky near horizon", Color(0.7, 0.85, 1.0), _sky_cb("sky_horizon_color"))
 	_add_hint(v, "Height moves the sky's horizon line up or down (degrees above level) — useful from a drone, where the terrain's edge sits below level. Softness is how far below the line the sky takes to reach the horizon colour. The haze band is a glow of that colour fading up into the sky; it is what blends hazy distant ground into the sky on flat land. The two sky colours are the clear daytime gradient (twilight and night paint over them).")
@@ -2253,7 +2256,7 @@ func _sync_horizon_haze_from_snapshot(snap: Dictionary) -> void:
 	var sliders := {
 		"horizon_height_deg": _hz_height, "horizon_softness_deg": _hz_soft,
 		"horizon_haze": _hz_haze, "horizon_haze_height_deg": _hz_haze_h,
-		"horizon_weather": _hz_weather, "cloud_shadow_strength": _cloud_shadow_depth,
+		"horizon_weather": _hz_weather, "exposure_follows_light": _exp_follow, "cloud_shadow_strength": _cloud_shadow_depth,
 		"sun_ray_strength": _sun_rays,
 		"lightning_amount": _lightning_amt,
 		"haze_density_mult": _haze_density, "haze_aerial_mult": _haze_aerial,

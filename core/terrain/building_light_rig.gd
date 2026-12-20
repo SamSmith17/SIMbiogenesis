@@ -37,10 +37,16 @@ func _apply() -> void:
 		far = cam.global_position.distance_to(host.global_position) > LIGHT_CULL_M
 	for child in host.get_children():
 		if child is MeshInstance3D and child.has_meta("bld_glass"):
-			var mat := (child as MeshInstance3D).material_override as StandardMaterial3D
-			if mat != null:
-				var on := BuildingFeatures.light_on(
-					str(child.get_meta("bld_lit", "auto")), windows_on, night)
+			var mo: Material = (child as MeshInstance3D).material_override
+			var on := BuildingFeatures.light_on(
+				str(child.get_meta("bld_lit", "auto")), windows_on, night)
+			if mo is ShaderMaterial:
+				var want := 1.0 if on else 0.0
+				if float(child.get_meta("bld_lit_now", -1.0)) != want:
+					child.set_meta("bld_lit_now", want)
+					(mo as ShaderMaterial).set_shader_parameter("lit", want)
+			elif mo is StandardMaterial3D:
+				var mat := mo as StandardMaterial3D
 				mat.emission_enabled = on
 				mat.emission_energy_multiplier = 2.2 if on else 0.0
 		elif child is AreaLight3D:

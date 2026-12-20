@@ -14093,6 +14093,37 @@ of what made the first watercolor look like fog.
 - ⚠ The Read tool caches images by path: copy a re-shot PNG to a new name
   before looking at it again.
 
+## Look pass: aged surfaces, skylight in shade, exposure that follows the light (2026-12-19)
+
+Look only. Nothing here is read by the simulation.
+- **Exposure follows the light** (`ExposureAdapt`, core/env/exposure_adapt.gd, pure): gain =
+  (1.15 / scene light)^0.5, 1 to `MAX_GAIN` 2.2, scene light = sun energy x sin(altitude) + 0.3 x sky light;
+  back to 1 at night. Main eases it (`TAU_S` 1.2 s; snaps on a clock jump over 0.25 h) and multiplies
+  `tonemap_exposure` in `_apply_tonemap_settings`. Settings -> Environment -> "Exposure follows the light"
+  (`Main.exposure_follows_light`, 0 = off, saved in `[rendering_adv]`). An overcast noon and the hour before
+  sunset stay readable; a clear midday is unchanged.
+- **Skylight in shade**: ground (`terrain_detail_body.gdshaderinc`, `ground_sky_fill`), walls and roofs
+  (`sky_fill_gain`) add albedo x a sky tint x the global `veg_sky_fill` as EMISSION (the foliage's own fill:
+  the share of the ambient the player turned off). The ground's is skipped under `TERRAIN_CUSTOM_AMBIENT`.
+  Bark takes 2.2 x the leaf fill (capped 0.6). With the player's ambient at 1 the fill is 0.
+- **Grass** (`ground_veg_detail`, where the photo is green): broad lush / dry patches, clumps to 260 m, tufts
+  inside 26 m. It runs with near-field detail off too.
+- **Walls** (`building_wall.gdshader` `wall_age`, `wall_relief`): blotches, rain streaks, foot grime, shade under
+  the eave and at the foot, relief from screen derivatives. **Roofs** (`building_roof.gdshader` `roof_age`,
+  `roof_relief`): patches, streaks down the slope; on a photo roof the ageing multiplies the photo
+  (`age_ratio`). All 0 = the old surface.
+- **Windows**: BuildingBuilder's panes use `core/terrain/building_glass.gdshader` (the sky reflected by a
+  fresnel, a small tilt per pane, `lit` 0 / 1 set by BuildingLightRig). A check reads
+  `get_shader_parameter("lit")`, not an emission flag. Panes cast no shadow.
+- **Room lights** (`HouseRoomLights`, node "RoomLightHabits" in a built house): each room's lamp has its own
+  dusk threshold, bedtime and wake hour from a hash (`habits`, `wanted`); off by day, on sooner under a dark sky.
+- `tools/checks/house_realism_look.gd` (RunScript; env LOOK_TAG, LOOK_HOURS, LOOK_VIEWS, LOOK_SKY=fair,
+  LOOK_GPU=1, LOOK_PLAIN=1 = every knob above at 0 for a before / after on one build). GPU at 1080p on the
+  hillside world: plain and detailed within run-to-run noise (34 to 40 ms either way).
+- Gate: `Godot.exe.exe --headless --path . --script core/env/exposure_adapt_selftest.gd` (22).
+- Not done: placed props and vehicles get no shade fill; solar panels reflect little; contact shadows at a
+  house's foot are painted, not traced.
+
 ## Clouds by type (core/env/cloud_deck.gd, F-042 Phases 1-6b)
 
 Plan: `plans/CLOUD_TYPES_PLAN.md`. Built: the pure resolver and its weather

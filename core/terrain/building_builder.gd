@@ -1121,13 +1121,13 @@ static func _attach_openings(host: MeshInstance3D, poly: PackedVector2Array, ele
 			basis.y = Vector3.UP
 			basis.z = out3
 			pane.transform = Transform3D(basis, centre)
-			var mat := StandardMaterial3D.new()
-			mat.albedo_color = Color(0.15, 0.18, 0.22, 0.35)
-			mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-			mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-			mat.emission_enabled = false
-			mat.emission = WARM_LIGHT
+			# Sky-reflecting glass (building_glass.gdshader); BuildingLightRig sets `lit`.
+			var mat := ShaderMaterial.new()
+			mat.shader = load("res://core/terrain/building_glass.gdshader") as Shader
+			mat.set_shader_parameter("lit_color", WARM_LIGHT)
+			mat.set_shader_parameter("lit", 0.0)
 			pane.material_override = mat
+			pane.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			pane.set_meta("bld_glass", true)
 			pane.set_meta("bld_lit", str(item.get("lit", "auto")))
 			host.add_child(pane)

@@ -17,6 +17,10 @@ uniform float tab_width_m : hint_range(0.15, 0.60) = 0.30;
 uniform float course_shadow : hint_range(0.0, 1.0) = 0.50;
 uniform float tab_jitter : hint_range(0.0, 0.30) = 0.09;
 uniform float roof_roughness : hint_range(0.3, 1.0) = 0.90;
+// Age (look pass 2026-12): shingles that differ, dark algae streaks down the slope, lichen and moss
+// where the sun is weakest, granules that glint, and the butts as real relief. 0 = the clean roof.
+uniform float roof_age : hint_range(0.0, 1.0) = 0.6;
+uniform float roof_relief : hint_range(0.0, 2.0) = 1.0;
 
 // Ortho projection: when use_ortho is on, roofs whose UV2 lies inside the patch
 // sample the real satellite photo instead of the tinted procedural pattern; the
@@ -38,6 +42,8 @@ uniform vec3 snow_color : source_color = vec3(0.90, 0.93, 0.98);
 
 #include "res://core/soi/shaders/soi_clip.gdshaderinc"
 #include "res://core/weather/winter_look.gdshaderinc"
+global uniform float veg_sky_fill;
+uniform float sky_fill_gain : hint_range(0.0, 3.0) = 1.0;
 
 varying vec2 v_geo_uv;
 varying vec3 v_world_pos;
@@ -156,7 +162,50 @@ void fragment() {
 		rough = 0.7;
 	}
 	vec3 base_rgb = COLOR.rgb * shade;
+	vec3 clean_rgb = base_rgb;
+	float hgt = 0.0;
+	float glint = 0.0;
+	if (roof_age > 0.001 && mat != 1) {
+		vec2 fwu = vec2(fwidth(UV.x), fwidth(UV.y)) + 1e-4;
+		float px = max(fwu.x, fwu.y);
+		// Bundles of shingles from different pallets, and weathering in broad patches.
+		float patch_n = vnoise(UV * vec2(0.22, 0.5) + 7.0) * 0.6 + vnoise(UV * 1.4) * 0.4;
+		base_rgb *= 1.0 + (patch_n - 0.5) * 0.36 * roof_age;
+		// Broad weathering that holds at any distance: warmer and paler where the sun bakes it.
+		float broad_n = vnoise(UV * vec2(0.09, 0.16) + 19.0);
+		base_rgb = mix(base_rgb, base_rgb * vec3(1.10, 1.04, 0.94), (broad_n - 0.35) * 0.5 * roof_age);
+		if (pitched > 0.5 && mat != 3 && mat != 2) {
+			// Single tabs a shade off their neighbours (seen near).
+			float tk = 1.0 - smoothstep(0.03, 0.10, px);
+			base_rgb *= 1.0 + (hash2(vec2(tidx, cidx) + 31.0) - 0.5) * 0.20 * tk * roof_age;
+			// The butt of each course stands proud.
+			hgt = 0.006 * (1.0 - smoothstep(0.0, 0.85, fy)) * (1.0 - det);
+			// Mineral granules: fine grain and a glint toward the sun.
+			float gk = 1.0 - smoothstep(0.002, 0.008, px);
+			float gr = hash2(floor(UV * 420.0));
+			base_rgb *= 1.0 + (gr - 0.5) * 0.30 * gk;
+			glint = step(0.965, gr) * gk;
+		}
+		// Algae streaks run down from the ridge, most on the slope the sun dries last (north: -Z).
+		float north = smoothstep(-0.25, 0.5, -v_world_normal.z);
+		float run_n = vnoise(vec2(UV.x * 2.6, 3.0)) * 0.7 + vnoise(vec2(UV.x * 9.0, UV.y * 0.35)) * 0.3;
+		float streak = smoothstep(0.5, 0.85, run_n) * (0.35 + 0.65 * north) * pitched;
+		base_rgb = mix(base_rgb, base_rgb * vec3(0.55, 0.55, 0.52), streak * 0.6 * roof_age);
+		// Lichen spots and moss in the damp: pale green-grey discs, moss along the butts.
+		float lk = 1.0 - smoothstep(0.02, 0.07, px);
+		vec2 lc = UV * 5.0;
+		vec2 li = floor(lc);
+		vec2 lf = fract(lc) - 0.5 - (vec2(hash2(li), hash2(li + 9.0)) - 0.5) * 0.5;
+		float damp = vnoise(UV * 0.6 + 40.0);
+		float spot = (1.0 - smoothstep(0.08, 0.20, length(lf))) * step(0.80 - 0.25 * north, hash2(li + 3.0) * 0.6 + damp * 0.4);
+		base_rgb = mix(base_rgb, vec3(0.42, 0.46, 0.36), spot * lk * 0.55 * roof_age);
+		float moss = smoothstep(0.62, 0.9, damp) * north * pitched * (1.0 - smoothstep(0.0, 0.4, fy));
+		base_rgb = mix(base_rgb, vec3(0.16, 0.24, 0.08), moss * lk * 0.7 * roof_age);
+		rough = clamp(rough + (patch_n - 0.5) * 0.12 - glint * 0.5, 0.25, 1.0);
+	}
 
+	// What ageing did to the colour, so a roof painted from the aerial photo ages too.
+	vec3 age_ratio = clamp(base_rgb / max(clean_rgb, vec3(0.02)), vec3(0.35), vec3(1.6));
 	if (use_ortho && mat != 1) {
 		// Remap the hyper-patch geo UV into the bound texture's square, inset
 		// slightly so compressed-mip edge bleed from neighbouring ground pixels
@@ -166,10 +215,23 @@ void fragment() {
 			vec2 suv = correct_ortho_mercator ? equirect_to_mercator_uv(ouv, ortho_bbox) : ouv;
 			vec3 photo = texture(ortho_tex, suv).rgb
 				* mix(1.0, shade, ortho_relief);
-			base_rgb = mix(base_rgb, photo, ortho_blend);
+			base_rgb = mix(base_rgb, photo * age_ratio, ortho_blend);
 		}
 	}
 
+	if (roof_relief > 0.001 && hgt != 0.0) {
+		// Bump from screen derivatives of the height (Mikkelsen 2010).
+		float hh = hgt * roof_relief;
+		vec3 dpx = dFdx(VERTEX);
+		vec3 dpy = dFdy(VERTEX);
+		vec3 r1 = cross(dpy, NORMAL);
+		vec3 r2 = cross(NORMAL, dpx);
+		float det_b = dot(dpx, r1);
+		vec3 bn = abs(det_b) * NORMAL - sign(det_b) * (dFdx(hh) * r1 + dFdy(hh) * r2);
+		if (dot(bn, bn) > 1e-20) {
+			NORMAL = normalize(mix(NORMAL, normalize(bn), 0.85));
+		}
+	}
 	ALBEDO = base_rgb;
 	ROUGHNESS = rough;
 	// F-048 1b: a previewed blizzard's snow cover (look only; 0 = the real cover).
@@ -196,4 +258,13 @@ void fragment() {
 	METALLIC = metal;
 	SPECULAR = wxl_sp;
 	EMISSION += wxl_em;
+	// Look pass 2026-12: the sky's own light on faces the sun does not reach (Main's veg_sky_fill, the
+	// share of the ambient the player turned off), in the sky's colour. A shaded wall is blue-grey, not black.
+	if (veg_sky_fill > 0.0005) {
+		vec3 sf_c = water_sky_zenith.rgb;
+		float sf_l = max(dot(sf_c, vec3(0.2126, 0.7152, 0.0722)), 0.02);
+		vec3 sf_tint = mix(vec3(1.0), clamp(sf_c / sf_l, vec3(0.0), vec3(2.0)), 0.22);
+		float sf_up = mix(0.55, 1.0, clamp(v_world_normal.y * 0.5 + 0.5, 0.0, 1.0));
+		EMISSION += ALBEDO * sf_tint * (veg_sky_fill * sky_fill_gain * 1.6 * sf_up);
+	}
 }

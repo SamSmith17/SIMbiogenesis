@@ -607,6 +607,15 @@ func set_world_suspended_for_lab(on: bool) -> void:
 	set( value ) :
 		horizon_weather = clampf( value, 0.0, 1.0 ) if is_finite( value ) else 1.0
 		_update_environment()
+## Exposure follows the light (ExposureAdapt): 1 = an overcast noon and the hour round sunset are
+## exposed up the way an eye or a camera would, 0 = one fixed exposure whatever the light.
+@export_range( 0.0, 1.0, 0.01 ) var exposure_follows_light : float = 1.0 :
+	set( value ) :
+		exposure_follows_light = clampf( value, 0.0, 1.0 ) if is_finite( value ) else 1.0
+## The eased multiplier on tonemap_exposure (1 = none) and when it was last stepped.
+var _exposure_adapt : float = 1.0
+var _exposure_adapt_ms : int = 0
+var _exposure_adapt_hour : float = 0.0
 ## HorizonModel's last answer (see _horizon_for_weather); {} before the first update.
 var _horizon_wx : Dictionary = {}
 ## For checks and tour shots: {"rh": 0..1, "rain_mmh": x} laid over the weather's own
@@ -632,6 +641,7 @@ const HORIZON_HAZE_DEFAULTS := {
 	"haze_sun_glow_mult": 1.0,
 	"day_haze_color": Color( 0.68, 0.78, 0.94 ),
 	"horizon_weather": 1.0,
+	"exposure_follows_light": 1.0,
 	"twilight_cool_bias": 0.65,
 	"late_day_clearing": 0.4,
 	"sky_zenith_color": Color( 0.25, 0.55, 0.95 ),
@@ -2181,6 +2191,16 @@ func set_day_haze_color( value: Color ) -> void :
 func get_day_haze_color() -> Color :
 	return day_haze_color
 
+func set_exposure_follows_light( value: float ) -> void :
+	exposure_follows_light = value
+
+func get_exposure_follows_light() -> float :
+	return exposure_follows_light
+
+## The exposure multiplier in force now (1 = none), for checks.
+func exposure_adapt_now() -> float :
+	return _exposure_adapt
+
 func set_horizon_weather( value: float ) -> void :
 	horizon_weather = value
 
@@ -2924,7 +2944,7 @@ func _apply_tonemap_settings() -> void :
 	# Haze darkens the frame slightly on top of the lightning flash — both are
 	# transient offsets on the user's exposure, so they share the same slot.
 	env.tonemap_exposure = maxf(
-		tonemap_exposure + lightning_flash_boost + _hazard_exposure_offset, 0.05 )
+		tonemap_exposure * _exposure_adapt + lightning_flash_boost + _hazard_exposure_offset, 0.05 )
 	env.tonemap_white = tonemap_white
 
 func _apply_msaa_level() -> void :
@@ -4188,6 +4208,21 @@ func _update_environment() -> void :
 	environment.environment.fog_enabled = true
 	environment.environment.volumetric_fog_enabled = volumetric_fog_user_enabled
 	environment.environment.ambient_light_sky_contribution = ambient_sky_contribution
+	# Exposure follows the light: eased in real time, so a cloud passing never pops.
+	# A hazard's own darkness (smoke, dust) is meant: it is taken back out of what is compensated.
+	var sun_e : float = sun.light_energy / maxf( _hazard_light_factor, 0.05 ) \
+			if is_instance_valid( sun ) and sun.visible else 0.0
+	var exp_target := ExposureAdapt.gain( sun_e, sun_height, sky_light, night_amount, exposure_follows_light )
+	var exp_now_ms := Time.get_ticks_msec()
+	var exp_dt := float( exp_now_ms - _exposure_adapt_ms ) * 0.001 if _exposure_adapt_ms > 0 else 1000.0
+	_exposure_adapt_ms = exp_now_ms
+	# A long gap (a load) or a jump of the clock takes the new value at once.
+	var exp_hours : float = day_time
+	var exp_jump : bool = absf( exp_hours - _exposure_adapt_hour ) > 0.25 \
+			and absf( absf( exp_hours - _exposure_adapt_hour ) - 24.0 ) > 0.25
+	_exposure_adapt_hour = exp_hours
+	_exposure_adapt = exp_target if ( exp_dt > 2.0 or exp_jump ) \
+			else ExposureAdapt.ease( _exposure_adapt, exp_target, exp_dt )
 	_apply_tonemap_settings()
 	
 	# Calculate moon's ambient contribution based on phase, position, and weather

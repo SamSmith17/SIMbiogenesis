@@ -1,6 +1,14 @@
 #ifdef TERRAIN_CUSTOM_AMBIENT
 global uniform vec3 terrain_sky_ambient;
 #endif
+// Look pass 2026-12. The sky's light on ground the sun does not reach, for the share of the ambient the
+// player has turned off (Main's veg_sky_fill, the foliage's own fill): shade under trees and the hour
+// round sunset stop printing black, and take the sky's blue. 0 = none.
+global uniform float veg_sky_fill;
+uniform float ground_sky_fill : hint_range(0.0, 3.0) = 1.0;
+// Grass is never one colour: lush and dry patches, clumps, and tufts near the eye, where the aerial
+// photo is green. 0 = the photo alone.
+uniform float ground_veg_detail : hint_range(0.0, 2.0) = 1.0;
 
 uniform sampler2D base_tex : source_color, filter_linear_mipmap_anisotropic;
 uniform sampler2D detail_tex : source_color, filter_linear_mipmap_anisotropic;
@@ -351,6 +359,24 @@ void fragment() {
 		}
 	}
 
+	if (ground_veg_detail > 0.001) {
+		float green = smoothstep(0.004, 0.05, col.g - max(col.r, col.b));
+		if (green > 0.001) {
+			float veg_d = distance(v_world_pos, CAMERA_POSITION_WORLD);
+			vec2 gp = v_world_pos.xz;
+			float km = 1.0 - smoothstep(70.0, 260.0, veg_d);
+			float kf = 1.0 - smoothstep(5.0, 26.0, veg_d);
+			float broad = _fbm(gp * 0.085 + 31.0);
+			float mid = km > 0.001 ? _fbm(gp * 0.8 + 7.0) : 0.5;
+			float fine = kf > 0.001 ? _fbm(gp * vec2(8.0, 6.5)) * 0.55 + _vnoise(gp * 31.0) * 0.25 + _vnoise(gp * vec2(67.0, 59.0)) * 0.2 : 0.5;
+			float a = green * ground_veg_detail;
+			col *= 1.0 + a * ((broad - 0.5) * 0.5 + (mid - 0.5) * 0.4 * km + (fine - 0.5) * 0.9 * kf);
+			// Drier, yellower where the broad patches run high; deeper green where low.
+			col = mix(col, col * vec3(1.22, 1.08, 0.70), a * smoothstep(0.52, 0.80, broad) * 0.45);
+			col = mix(col, col * vec3(0.80, 0.98, 0.78), a * smoothstep(0.48, 0.22, broad) * 0.45);
+		}
+	}
+
 	// The forest's own leaf litter, all year (nothing with no mask).
 	ffl_apply(col, world_n, rough, v_world_pos, CAMERA_POSITION_WORLD);
 
@@ -430,6 +456,16 @@ void fragment() {
 	// onto structures. `terrain_sky_ambient` is pushed by Main from DaylightModel.
 	float hemi = 0.84 + 0.16 * clamp(world_n.y, 0.0, 1.0);
 	EMISSION = col * terrain_sky_ambient * hemi;
+#endif
+#ifndef TERRAIN_CUSTOM_AMBIENT
+	if (veg_sky_fill > 0.0005 && ground_sky_fill > 0.001) {
+		// The sky's colour at unit brightness, half way to white (clouds light the ground too).
+		vec3 sky_c = water_sky_zenith.rgb;
+		float sky_l = max(dot(sky_c, vec3(0.2126, 0.7152, 0.0722)), 0.02);
+		vec3 sky_tint = mix(vec3(1.0), clamp(sky_c / sky_l, vec3(0.0), vec3(2.0)), 0.32);
+		float hemi_f = 0.75 + 0.25 * clamp(world_n.y, 0.0, 1.0);
+		EMISSION += col * sky_tint * (veg_sky_fill * ground_sky_fill * 1.6 * hemi_f);
+	}
 #endif
 	// F-048 1b: the sky in the ice, glints and a closed sky's soft light (0 with no look).
 	EMISSION += wxl_em;

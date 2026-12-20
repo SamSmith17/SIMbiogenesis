@@ -128,7 +128,8 @@ void fragment() {
 	albedo = fire_char_albedo(albedo, v_inst_pos, 1.0, wx_look_receive);
 	albedo *= 1.0 - night_factor * night_darkness;
 	ALBEDO = veg_hl_albedo(albedo);
-	EMISSION = albedo * veg_fill_amount() * (1.0 - night_factor) + veg_hl_emission() + wxl_em;
+	// Bark is dark: the same fill as a leaf leaves a shaded trunk black, so it takes about twice (look pass 2026-12).
+	EMISSION = albedo * min(veg_fill_amount() * 2.2, 0.6) * (1.0 - night_factor) + veg_hl_emission() + wxl_em;
 	ROUGHNESS = bark_rough;
 	METALLIC = 0.0;
 	SPECULAR = wxl_sp;

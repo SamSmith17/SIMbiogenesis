@@ -1056,6 +1056,11 @@ static func attach(root: Node3D, spec: Dictionary) -> void:
 		lamp.set_meta("bld_light_mode", "on")
 		lamp.set_meta("storey", int(l["storey"]))
 		inner.add_child(lamp)
+	if not (e["lights"] as Array).is_empty():
+		# the lamps follow dusk and each room's bedtime (they burned all day before)
+		var habits := HouseRoomLights.new()
+		habits.name = "RoomLightHabits"
+		inner.add_child(habits)
 	# a lit fireplace burns (HouseFireplace): flames and a warm light in its firebox
 	if spec.get("plan") is Dictionary:
 		for fr: Dictionary in HouseFireplace.fires(spec["plan"]):

@@ -39,6 +39,11 @@ uniform float wall_roughness : hint_range(0.3, 1.0) = 0.85;
 uniform vec4 foundation_color : source_color = vec4(0.52, 0.52, 0.50, 1.0);
 // Desert-town wear on the non-lap modes, scaled per building by the seed.
 uniform float weathering : hint_range(0.0, 1.0) = 0.55;
+// Age on every wall material (look pass 2026-12): rain streaks under eaves and bands, splash-back and
+// algae at the foot, sun fade, paint blotches, wood grain, and real relief (battens, laps, mortar) that
+// the sun rakes across. 0 = the clean walls of before. Scaled per building by the seed.
+uniform float wall_age : hint_range(0.0, 1.0) = 0.6;
+uniform float wall_relief : hint_range(0.0, 2.0) = 1.0;
 // Optional real facade texture (styled hero buildings only), tiled in metric
 // wall UVs; replaces the procedural material above the foundation line.
 uniform bool use_wall_tex = false;
@@ -50,6 +55,8 @@ uniform vec3 snow_color : source_color = vec3(0.90, 0.93, 0.98);
 
 #include "res://core/soi/shaders/soi_clip.gdshaderinc"
 #include "res://core/weather/winter_look.gdshaderinc"
+global uniform float veg_sky_fill;
+uniform float sky_fill_gain : hint_range(0.0, 3.0) = 1.0;
 
 global uniform float npc_night;
 // 1 = the grid is up, 0 = a solar storm has taken it down (F-048 slice 13): the town's windows go dark.
@@ -153,8 +160,9 @@ bool g_has_windows(float z) {
 // One wall material at facade point (u, v). Returns the colour; metal / rough
 // / wood (1 = takes painted wood trim) through outs.
 vec3 wall_material(int mode, float u, float v, float seed, vec3 tint, float wear,
-		out float metal, out float rough, out float wood) {
+		out float metal, out float rough, out float wood, out float hgt) {
 	float shade = 1.0;
+	hgt = 0.0;
 	metal = 0.0;
 	rough = wall_roughness;
 	wood = 0.0;
@@ -226,6 +234,7 @@ vec3 wall_material(int mode, float u, float v, float seed, vec3 tint, float wear
 		vec3 b_rgb = brick * (1.0 + bj) * (0.94 + 0.12 * vnoise(vec2(u, v) * 20.0));
 		rgb = mix(b_rgb, vec3(0.62, 0.60, 0.56), mortar * 0.85);
 		shade = 1.0;
+		hgt = -0.006 * mortar;
 		rough = 0.92;
 	} else if (mode == 6) {
 		// BOARD AND BATTEN: 0.30 m boards, 0.06 m raised battens over joints.
@@ -238,6 +247,9 @@ vec3 wall_material(int mode, float u, float v, float seed, vec3 tint, float wear
 		float bj = (hash1(board + seed * 77.0) - 0.5) * 0.06;
 		shade = (1.0 + bj) * mix(1.0, 1.08, batten) * (1.0 - 0.16 * (edge - batten));
 		shade = mix(shade, 1.0, clamp(paa * 3.0, 0.0, 1.0));
+		// A 19 mm batten with eased edges (the relief the sun rakes), gone where a board is under a pixel.
+		float dq = min(p, 1.0 - p);
+		hgt = 0.019 * (1.0 - smoothstep(half_b - 0.012, half_b + 0.012 + paa, dq)) * (1.0 - clamp(paa * 3.0, 0.0, 1.0));
 		rough = 0.88;
 		wood = 1.0;
 	} else if (mode == 7) {
@@ -256,6 +268,7 @@ vec3 wall_material(int mode, float u, float v, float seed, vec3 tint, float wear
 		float sj = (hash2(vec2(si, row) + seed) - 0.5) * 0.22;
 		shade = (1.0 + sj) * butt * gap;
 		shade = mix(shade, 1.0, clamp(aay * 2.0, 0.0, 1.0));
+		hgt = 0.010 * (1.0 - smoothstep(0.0, 0.9, fyv)) * (1.0 - clamp(aay * 2.0, 0.0, 1.0));
 		rough = 0.95;
 		wood = 1.0;
 	} else if (mode == 8) {
@@ -282,6 +295,7 @@ vec3 wall_material(int mode, float u, float v, float seed, vec3 tint, float wear
 		stone *= 0.88 + 0.24 * vnoise(vec2(u, v) * 14.0) * (1.0 - far_s);
 		rgb = mix(stone, vec3(0.50, 0.48, 0.45), mortar * 0.8);
 		shade = 1.0;
+		hgt = -0.012 * mortar + 0.006 * sh * (1.0 - far_s);
 		rough = 0.96;
 	} else {
 		// LAP (mode 0): the original lap-board path.
@@ -294,6 +308,8 @@ vec3 wall_material(int mode, float u, float v, float seed, vec3 tint, float wear
 		float seam = 1.0 - seam_strength * smoothstep(1.0 - 0.12 - aa, 1.0, fy);
 		shade = (1.0 + jitter) * seam;
 		shade = mix(shade, 1.0, det);
+		// Each board leans out to its lower edge (the lap).
+		hgt = 0.011 * (1.0 - smoothstep(0.0, 0.92, fy)) * (1.0 - det);
 		wood = 1.0;
 	}
 	return rgb * shade;
@@ -330,16 +346,17 @@ void fragment() {
 	float metal;
 	float rough;
 	float wood;
-	vec3 wall_rgb = wall_material(mode, UV.x, v, seed, tint, wear, metal, rough, wood);
+	float hgt;
+	vec3 wall_rgb = wall_material(mode, UV.x, v, seed, tint, wear, metal, rough, wood, hgt);
 
 	// Two-tone: a second material above the first storey on tall houses, in
 	// the gables on single-storey ones; a trim band at the change.
 	float split = eave > 4.5 ? STOREY_M : eave;
 	if (upper >= 0 && facade && v > split) {
-		float m2; float r2; float w2;
+		float m2; float r2; float w2; float h2;
 		vec3 up_tint = mode == 5 ? tint : tint * vec3(0.92, 0.94, 0.96);
-		wall_rgb = wall_material(upper, UV.x, v, seed + 0.37, up_tint, wear, m2, r2, w2);
-		metal = m2; rough = r2; wood = w2;
+		wall_rgb = wall_material(upper, UV.x, v, seed + 0.37, up_tint, wear, m2, r2, w2, h2);
+		metal = m2; rough = r2; wood = w2; hgt = h2;
 	}
 
 	// Wear on the plain, cheap modes.
@@ -377,6 +394,64 @@ void fragment() {
 		wall_rgb *= 1.0 - 0.28 * under;
 		// Grounding: a little dark at the foot of every wall.
 		wall_rgb *= 1.0 - 0.15 * smoothstep(0.35, 0.0, v);
+	}
+
+	// ---- Age (look pass 2026-12). Every term fades out before its pattern is finer than a pixel. ----
+	float age = clamp(wall_age * (0.55 + 0.9 * seed), 0.0, 1.0);
+	float grime_m = 0.0;
+	if (age > 0.001 && v >= 0.0) {
+		vec2 wq = vec2(v_world_pos.x + v_world_pos.z * 0.73, v_world_pos.y);
+		// Paint that has not aged evenly: broad blotches, a little warmer where darker.
+		float blot = vnoise(wq * 0.55 + seed * 17.0) * 0.6 + vnoise(wq * 1.9 + 4.1) * 0.4;
+		wall_rgb *= 1.0 + (blot - 0.5) * 0.24 * age;
+		wall_rgb = mix(wall_rgb, wall_rgb * vec3(1.03, 0.99, 0.93), (1.0 - blot) * 0.5 * age);
+		// Wood grain along the boards (painted wood: faint).
+		if (wood > 0.5) {
+			float gk = 1.0 - smoothstep(0.004, 0.014, fw.x);
+			float grain = vnoise(vec2(UV.x * 85.0, v * 2.6 + seed * 9.0)) * 0.6
+				+ vnoise(vec2(UV.x * 31.0 + 7.0, v * 0.9)) * 0.4 - 0.5;
+			wall_rgb *= 1.0 + grain * 0.06 * gk * age;
+			hgt += grain * 0.0003 * gk;
+		}
+		// Rain streaks: dirt carried down from the eave and from every ledge (the storey band), in runs
+		// of uneven length.
+		float sk = 1.0 - smoothstep(0.05, 0.16, fw.x);
+		float run_n = vnoise(vec2(UV.x * 7.0 + seed * 31.0, 0.5));
+		float run_f = vnoise(vec2(UV.x * 23.0 + seed * 7.0, v * 0.6));
+		float streak = smoothstep(0.34, 0.72, run_n * 0.65 + run_f * 0.35);
+		float from_eave = facade ? (eave - v) : 3.0;
+		float drop = (1.0 - smoothstep(0.1, 0.9 + 1.8 * run_n, from_eave));
+		if (facade && eave > 4.5) {
+			float below_band = split - v;
+			drop = max(drop, step(0.0, below_band) * (1.0 - smoothstep(0.05, 0.5 + 1.2 * run_n, below_band)) * 0.8);
+		}
+		float streak_m = streak * drop * sk * 0.52 * age;
+		// Splash-back from the ground and the damp that climbs from it.
+		float foot_n = vnoise(vec2(UV.x * 1.3 + seed * 3.0, 0.0)) * 0.6 + vnoise(vec2(UV.x * 5.5, v * 2.0)) * 0.4;
+		float foot = 1.0 - smoothstep(0.05, 0.25 + 0.75 * foot_n, v);
+		grime_m = clamp(streak_m + foot * 0.6 * age, 0.0, 0.75);
+		vec3 dirt_rgb = mix(vec3(0.30, 0.27, 0.22), wall_rgb * vec3(0.52, 0.50, 0.46), 0.6);
+		wall_rgb = mix(wall_rgb, dirt_rgb, grime_m);
+		// Algae on the side the sun does not dry (north: -Z), low down and under the eaves.
+		float north = smoothstep(0.15, 0.75, -v_world_normal.z);
+		float alg_n = vnoise(wq * 1.1 + 23.0) * 0.55 + vnoise(wq * 4.3) * 0.45;
+		float alg = north * smoothstep(0.42, 0.8, alg_n + 0.35 * (1.0 - smoothstep(0.0, 2.2, v))) * 0.4 * age;
+		wall_rgb = mix(wall_rgb, wall_rgb * vec3(0.62, 0.74, 0.50) + vec3(0.0, 0.012, 0.0), alg);
+		grime_m = max(grime_m, alg);
+		// Sun fade where it does reach (south and west), most at the top.
+		float sunny = smoothstep(0.1, 0.8, max(v_world_normal.z, -v_world_normal.x * 0.8));
+		float fade_m = sunny * 0.10 * age * (facade ? smoothstep(0.0, eave, v) : 0.5);
+		wall_rgb = mix(wall_rgb, vec3(dot(wall_rgb, vec3(0.3333))) * 1.08 + 0.02, fade_m);
+		rough = clamp(rough + (blot - 0.5) * 0.14 * age + grime_m * 0.12, 0.3, 1.0);
+	}
+	// Sky hidden by the eave above and by the ground below: the wall darkens into both (a painted
+	// occlusion; the screen-space pass is too fine to carry it at a distance).
+	if (v >= 0.0) {
+		float occ = 0.16 * exp(-v / 0.18);
+		if (eave > 0.5) {
+			occ += 0.26 * exp(-max(eave - v, 0.0) / 0.32);
+		}
+		wall_rgb *= 1.0 - clamp(occ, 0.0, 0.5);
 	}
 
 	if (use_wall_tex && v >= 0.0) {
@@ -528,8 +603,8 @@ void fragment() {
 	vec3 fnd_rgb = fnd_tone * (0.92 + 0.16 * vnoise(UV * 3.0)) * (1.0 - 0.18 * fjoint)
 		* (1.0 + (hash2(floor(vec2(UV.x / 0.4, v / 0.2)) + seed) - 0.5) * 0.08);
 	if (mode == 5) {
-		float fm; float fr; float fwd;
-		fnd_rgb = wall_material(5, UV.x, v, seed, tint, 0.0, fm, fr, fwd) * 0.85;
+		float fm; float fr; float fwd; float fh;
+		fnd_rgb = wall_material(5, UV.x, v, seed, tint, 0.0, fm, fr, fwd, fh) * 0.85;
 	}
 	// Basement windows: painted low in the foundation, so they only show
 	// where the ground falls away (the terrain covers the rest).
@@ -550,6 +625,23 @@ void fragment() {
 		}
 	}
 
+	// Relief: the height field tilts the normal (Mikkelsen 2010, bump mapping from screen derivatives),
+	// so battens, laps and joints catch a low sun and lose it as it climbs.
+	if (wall_relief > 0.001 && v >= 0.0 && !use_wall_tex) {
+		float hh = hgt * wall_relief * (1.0 - glass_m);
+		vec3 dpx = dFdx(VERTEX);
+		vec3 dpy = dFdy(VERTEX);
+		float dhx = dFdx(hh);
+		float dhy = dFdy(hh);
+		vec3 r1 = cross(dpy, NORMAL);
+		vec3 r2 = cross(NORMAL, dpx);
+		float det_b = dot(dpx, r1);
+		vec3 grad = sign(det_b) * (dhx * r1 + dhy * r2);
+		vec3 bn = abs(det_b) * NORMAL - grad;
+		if (dot(bn, bn) > 1e-20) {
+			NORMAL = normalize(mix(NORMAL, normalize(bn), 0.6));
+		}
+	}
 	ALBEDO = mix(wall_rgb, fnd_rgb, fnd);
 	ROUGHNESS = mix(mix(rough, 0.08, glass_m), 0.9, fnd);
 	METALLIC = metal * (1.0 - fnd) * (1.0 - glass_m);
@@ -576,4 +668,13 @@ void fragment() {
 	ROUGHNESS = wxl_ro;
 	SPECULAR = wxl_sp;
 	EMISSION += wxl_em;
+	// Look pass 2026-12: the sky's own light on faces the sun does not reach (Main's veg_sky_fill, the
+	// share of the ambient the player turned off), in the sky's colour. A shaded wall is blue-grey, not black.
+	if (veg_sky_fill > 0.0005) {
+		vec3 sf_c = water_sky_zenith.rgb;
+		float sf_l = max(dot(sf_c, vec3(0.2126, 0.7152, 0.0722)), 0.02);
+		vec3 sf_tint = mix(vec3(1.0), clamp(sf_c / sf_l, vec3(0.0), vec3(2.0)), 0.22);
+		float sf_up = mix(0.55, 1.0, clamp(v_world_normal.y * 0.5 + 0.5, 0.0, 1.0));
+		EMISSION += ALBEDO * sf_tint * (veg_sky_fill * sky_fill_gain * 1.6 * sf_up);
+	}
 }

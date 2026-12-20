@@ -6,6 +6,8 @@ render_mode specular_disabled;
 
 #include "res://core/house/house_surface.gdshaderinc"
 
+global uniform float npc_night;
+
 void vertex() {
 	v_c0 = CUSTOM0;
 	v_nlocal = NORMAL;
@@ -21,5 +23,6 @@ void fragment() {
 	vec3 col = house_albedo(base, v_local, n_local, v_c0, v_c1, fw);
 	ALBEDO = col;
 	ROUGHNESS = 0.88;
-	EMISSION = col * fill;
+	// The self-light stands for daylight through the windows: most of it goes with the day.
+	EMISSION = col * fill * mix(1.0, 0.3, clamp(npc_night, 0.0, 1.0));
 }

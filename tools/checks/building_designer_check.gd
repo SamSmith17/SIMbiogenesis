@@ -179,8 +179,8 @@ func run(main: Node, harness: Node) -> Dictionary:
 			if mi != null:
 				for ch in mi.get_children():
 					if ch is MeshInstance3D and bool(ch.get_meta("bld_glass", false)):
-						var mat := (ch as MeshInstance3D).material_override as StandardMaterial3D
-						if mat != null and mat.emission_energy_multiplier > 0.5:
+						var mat := (ch as MeshInstance3D).material_override as ShaderMaterial
+						if mat != null and float(mat.get_shader_parameter("lit")) > 0.5:
 							glowing = true
 							break
 	_ok(glowing, "the cottage windows glow at night")
