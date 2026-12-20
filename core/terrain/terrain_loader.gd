@@ -5135,6 +5135,8 @@ func _imagery_half_for_tag(tag: String) -> float:
 
 
 func _on_imagery_ready(key: String, texture: ImageTexture, tag: String) -> void:
+	if tag.begins_with(ClimelapseZoomStage.IMAGERY_TAG):
+		return   # a video's opening zoom asked for its own ground photos
 	if not _result_is_current(key, _imagery_half_for_tag(tag), tag + " imagery"):
 		return
 	if _imagery_tag_key.has(tag) and str(_imagery_tag_key[tag]) != key:
@@ -5196,6 +5198,8 @@ func _on_imagery_ready(key: String, texture: ImageTexture, tag: String) -> void:
 
 
 func _on_imagery_failed(reason: String, tag: String) -> void:
+	if tag.begins_with(ClimelapseZoomStage.IMAGERY_TAG):
+		return
 	if tag in ["detail", "hyper", "site"] and _imagery_saved_fallback(tag):
 		return
 	if tag == "hyper":
@@ -11888,7 +11892,7 @@ func _ensure_climelapse_capture() -> void:
 ## current view. (The drone used to make up a sweep of its own with no keys —
 ## a half-orbit pan nobody asked for; with no keys the shot is now still.)
 func start_climelapse_export_with(opts: Dictionary) -> bool:
-	var o := ClimelapseExportOptions.normalize(opts)
+	var o := resolve_climelapse_zoom(ClimelapseExportOptions.normalize(opts))
 	if str(o.get("folder", "")).is_empty():
 		return _refuse_export("No output folder chosen.")
 	if float(o["end_abs"]) <= float(o["start_abs"]):
@@ -11923,6 +11927,12 @@ func start_climelapse_export_with(opts: Dictionary) -> bool:
 	_climelapse_capture.start_capture(self, o, rig)
 	climelapse_state_changed.emit()
 	return true
+
+
+## A video that opens with the zoom from the globe arrives in daylight (or at
+## the hour asked for): its range moves to start then, keeping its length.
+func resolve_climelapse_zoom(o: Dictionary) -> Dictionary:
+	return ClimelapseZoom.resolve(o, ClimelapseZoomStage.sun_altitude_fn(_main))
 
 
 ## Older entry point (range + world speed + full path), kept for scripts.
@@ -12109,7 +12119,7 @@ func start_climelapse_preview(opts: Dictionary, from_abs: float = NAN, paused: b
 	if not rig.is_valid():
 		return false
 	var keys := climelapse_keys()
-	var o := ClimelapseExportOptions.normalize(opts)
+	var o := resolve_climelapse_zoom(ClimelapseExportOptions.normalize(opts))
 	if not keys.is_empty():
 		rig.keys = keys.duplicate_keys()
 		rig.mode = "keys"

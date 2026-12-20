@@ -79,8 +79,24 @@ func begin(main: Node) -> void:
 		_prev["trails"] = [ss.star_trails, ss.star_trail_length]
 		ss.star_trails = 0.0
 	if analemma() > 0 and main.has_method("analemma_export_begin"):
+		_set_analemma_time(main)
 		main.call("analemma_export_begin", float(opts.get("start_abs", 0.0)), analemma() - 1)
 		_prev["analemma"] = true
+
+
+## The video's own time of day and daily shift for the figure, in place of
+## Settings' (NAN = Settings'). Put back by end().
+func _set_analemma_time(main: Node) -> void:
+	var off := float(opts.get("analemma_offset_min", NAN))
+	var shift := float(opts.get("analemma_shift_min", NAN))
+	if not main.has_method("get_analemma_noon_offset_minutes"):
+		return
+	_prev["analemma_time"] = [float(main.call("get_analemma_noon_offset_minutes")),
+		float(main.call("get_analemma_diurnal_offset_min_per_day"))]
+	if is_finite(off):
+		main.call("set_analemma_noon_offset_minutes", off)
+	if is_finite(shift):
+		main.call("set_analemma_diurnal_offset_min_per_day", shift)
 
 
 ## Put the world at frame i's instant. Returns that instant (absolute hours).
@@ -262,6 +278,9 @@ func end(main: Node) -> void:
 		ss.star_trail_length = float(_prev["trails"][1])
 	if _prev.has("analemma") and main.has_method("analemma_export_end"):
 		main.call("analemma_export_end")
+	if _prev.has("analemma_time"):
+		main.call("set_analemma_noon_offset_minutes", float(_prev["analemma_time"][0]))
+		main.call("set_analemma_diurnal_offset_min_per_day", float(_prev["analemma_time"][1]))
 	_prev = {}
 
 

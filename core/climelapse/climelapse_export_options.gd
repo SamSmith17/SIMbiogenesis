@@ -44,6 +44,17 @@ extends RefCounted
 ##                        id (RealCameraRecord) renders THROUGH that camera:
 ##                        its pose and lens, keyframes and the sun / moon aim
 ##                        ignored (F-052)
+##   analemma_offset_min  an analemma's time of day, minutes after mean solar
+##                        noon (-720..720); NAN = Settings' "Start time"
+##   analemma_shift_min   minutes later each day (0..180); NAN = Settings'
+##                        "Diurnal drift"
+##   zoom_in              open with one move from the whole Earth down to the
+##                        first frame (ClimelapseZoom), before the range plays
+##   zoom_seconds         how long that move lasts in the video
+##   zoom_arrive          "day": arrive in daylight, starting the range later
+##                        if it would start in the dark; "set": arrive at
+##                        `zoom_hour` (clock hours 0..24)
+##   zoom_hour            the hour for "set"
 ##   realcam_density      0.1 .. 1: the overscan render's pixel density against
 ##                        the output's centre (1 = as sharp as the output)
 ##
@@ -133,6 +144,12 @@ static func defaults() -> Dictionary:
 		"people": false,
 		"real_camera_id": "",
 		"realcam_density": 1.0,
+		"analemma_offset_min": NAN,
+		"analemma_shift_min": NAN,
+		"zoom_in": false,
+		"zoom_seconds": ClimelapseZoom.DEFAULT_SECONDS,
+		"zoom_arrive": ClimelapseZoom.ARRIVE_DAY,
+		"zoom_hour": 12.0,
 	}
 
 
@@ -222,6 +239,18 @@ static func normalize(o: Dictionary) -> Dictionary:
 	out["real_camera_id"] = rcid if RealCameraRecord.is_valid_id(rcid) else ""
 	var rcd := float(out["realcam_density"])
 	out["realcam_density"] = clampf(rcd if is_finite(rcd) else 1.0, 0.1, 1.0)
+	var aoff := float(out["analemma_offset_min"])
+	out["analemma_offset_min"] = clampf(aoff, -720.0, 720.0) if is_finite(aoff) else NAN
+	var ash := float(out["analemma_shift_min"])
+	out["analemma_shift_min"] = clampf(ash, 0.0, 180.0) if is_finite(ash) else NAN
+	out["zoom_in"] = bool(out["zoom_in"])
+	var zs := float(out["zoom_seconds"])
+	out["zoom_seconds"] = clampf(zs if is_finite(zs) else ClimelapseZoom.DEFAULT_SECONDS,
+		ClimelapseZoom.MIN_SECONDS, ClimelapseZoom.MAX_SECONDS)
+	out["zoom_arrive"] = ClimelapseZoom.ARRIVE_SET if str(out["zoom_arrive"]) == ClimelapseZoom.ARRIVE_SET \
+		else ClimelapseZoom.ARRIVE_DAY
+	var zh := float(out["zoom_hour"])
+	out["zoom_hour"] = clampf(zh, 0.0, 23.99) if is_finite(zh) else 12.0
 	out["file_name"] = clean_file_name(str(out["file_name"]))
 	out["folder"] = str(out["folder"]).replace("\\", "/")
 	return out
@@ -393,12 +422,25 @@ static func ffmpeg_pipe_args(o: Dictionary, out_path: String) -> PackedStringArr
 	])
 
 
+## Frames in the whole video: the opening zoom, then the range. (`frame_count`
+## and `video_seconds` are the range alone: that is what a speed is about.)
+static func total_frames(o: Dictionary) -> int:
+	var n := frame_count(o)
+	return n + ClimelapseZoom.frames(o) if n > 0 else 0
+
+
+static func total_seconds(o: Dictionary) -> float:
+	return float(total_frames(o)) / float(_fps(o))
+
+
 ## One-line summary for the dialog and the confirm text.
 static func summary(o: Dictionary) -> String:
-	var n := frame_count(o)
-	return "%s · %s of video at %d fps · %d × %d" % [
-		UiText.count(n, "frame"), duration_label(video_seconds(o)), int(o["fps"]),
+	var out := "%s · %s of video at %d fps · %d × %d" % [
+		UiText.count(total_frames(o), "frame"), duration_label(total_seconds(o)), int(o["fps"]),
 		int(o["width"]), int(o["height"])]
+	if ClimelapseZoom.is_on(o):
+		out += I18n.f(" · opens with a {secs} zoom", {"secs": duration_label(ClimelapseZoom.seconds(o))})
+	return out
 
 
 static func duration_label(secs: float) -> String:
@@ -458,7 +500,8 @@ static func match_source_timing(o: Dictionary, rec: Dictionary, clock: Object) -
 ## left every later preview and export without clouds and nothing said why.
 const _PERSIST_KEYS := ["hours_per_second", "fps", "width", "height", "folder", "quality",
 	"shadows", "msaa", "taa", "settle_frames", "timecode", "crf", "analemma", "analemma_days_per_second",
-	"star_trails", "follow", "camera_timing", "people", "real_camera_id"]
+	"star_trails", "follow", "camera_timing", "people", "real_camera_id",
+	"zoom_in", "zoom_seconds", "zoom_arrive", "zoom_hour"]
 
 
 static func load_prefs(path: String = CFG_PATH) -> Dictionary:

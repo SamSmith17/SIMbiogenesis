@@ -468,13 +468,16 @@ func _video_place(keys: ClimelapseKeyframes, t: float) -> String:
 	var total := ClimelapseExportOptions.video_seconds(o)
 	if total <= 0.0:
 		return ""
+	# An opening zoom plays before the path.
+	var zoom := ClimelapseZoom.seconds(o)
+	var whole := ClimelapseExportOptions.duration_label(total + zoom)
 	if ClimelapseExportOptions.key_timing(o, keys) == "spread":
-		return I18n.f("At {total} of the {total_2} video (the path is spread over it).", {"total": ClimelapseExportOptions.duration_label(keys.progress_of(t) * total), "total_2": ClimelapseExportOptions.duration_label(total)})
+		return I18n.f("At {total} of the {total_2} video (the path is spread over it).", {"total": ClimelapseExportOptions.duration_label(zoom + keys.progress_of(t) * total), "total_2": whole})
 	var s := float(o["start_abs"])
 	var e := float(o["end_abs"])
 	if t < s or t > e:
 		return "Outside the export range: the video holds the nearest keyframe."
-	return I18n.f("At {hours_per_second} of the {total} video.", {"hours_per_second": ClimelapseExportOptions.duration_label((t - s) / maxf(float(o["hours_per_second"]), 1e-6)), "total": ClimelapseExportOptions.duration_label(total)})
+	return I18n.f("At {hours_per_second} of the {total} video.", {"hours_per_second": ClimelapseExportOptions.duration_label(zoom + (t - s) / maxf(float(o["hours_per_second"]), 1e-6)), "total": whole})
 
 
 func _on_fields_changed() -> void:

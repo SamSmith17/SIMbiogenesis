@@ -30,6 +30,15 @@ const WARMUP_FRAMES := 12
 const QUALITY_SETTLE_FRAMES := 90
 const MAX_FRAMES := ClimelapseExportOptions.MAX_FRAMES
 const TIMECODE_BAR_FRAC := 0.048
+## The opening zoom waits for every frame to be as sharp as it can be. A tile the
+## server never sends must not hang the export: after this long the frame is
+## taken as it is.
+const ZOOM_WAIT_MS := 60000
+## The world's sharper ground photos, the first time a site is filmed.
+const GROUND_WAIT_MS := 900000
+## Frames the zoom draws before its first grab, and again when the world's own
+## picture first joins in.
+const ZOOM_WARMUP_FRAMES := 16
 
 var _active := false
 var _cancel := false
@@ -44,6 +53,8 @@ var _opts: Dictionary = {}
 ## renderer drawing it. Empty / null for a player-view export.
 var _real_rec: Dictionary = {}
 var _rc: RealCamRenderer = null
+## The opening zoom from the globe (ClimelapseZoom), while an export has one.
+var _stage: ClimelapseZoomStage = null
 
 
 func is_active() -> bool:
@@ -73,6 +84,8 @@ func get_options() -> Dictionary:
 ## The export viewport's live texture. The timeline draws it across the game
 ## window while the export runs. Null when no export is running.
 func get_preview_texture() -> Texture2D:
+	if is_instance_valid(_stage):
+		return _stage.texture()
 	return _svp.get_texture() if is_instance_valid(_svp) else null
 
 
@@ -102,13 +115,13 @@ func start_capture(loader: Node, opts_in: Dictionary, camera: ClimelapseCameraRi
 	if camera == null or not camera.is_valid():
 		capture_complete.emit(false, out_mp4, "No active 3D camera to lock.")
 		return
-	var total := ClimelapseExportOptions.frame_count(opts)
+	var total := ClimelapseExportOptions.total_frames(opts)
 	if total <= 0:
 		capture_complete.emit(false, out_mp4, "Export range is empty.")
 		return
 	if total > MAX_FRAMES:
 		capture_complete.emit(false, out_mp4, "Export would need %s frames (%s of video). Pick a faster speed or a shorter range."
-			% [UiText.thousands(total), ClimelapseExportOptions.duration_label(ClimelapseExportOptions.video_seconds(opts))])
+			% [UiText.thousands(total), ClimelapseExportOptions.duration_label(ClimelapseExportOptions.total_seconds(opts))])
 		return
 	_real_rec = {}
 	var real_id := str(opts.get("real_camera_id", ""))
@@ -218,7 +231,9 @@ func _run_capture(loader: Node, opts: Dictionary, camera: ClimelapseCameraRig) -
 		real_xf = RealCamRenderer.xform_of(_real_rec)
 		real_info = {"id": str(_real_rec["id"]), "lens": _rc.lens().to_dict(), "plan": _rc.plan()}
 	var tc_label := _make_timecode(svp, opts, tc_layer)
-	if loader.has_method("begin_climelapse_export_cull"):
+	var zooming := _rc == null and ClimelapseZoom.is_on(opts)
+	# The zoom (and the video after it) draws the far trees further out, not less far.
+	if loader.has_method("begin_climelapse_export_cull") and not zooming:
 		loader.call("begin_climelapse_export_cull", lock_cam)
 
 	var pipe := ClimelapseFramePipe.new()
@@ -229,13 +244,19 @@ func _run_capture(loader: Node, opts: Dictionary, camera: ClimelapseCameraRig) -
 		_finish(false, out_mp4, open_err)
 		return
 
-	var total := _frames_total
+	var total := ClimelapseExportOptions.frame_count(opts)
 	var manifest: Array = []
 	var settle := int(opts["settle_frames"])
 	var reason := ""
+	var intro := 0
+	if zooming:
+		var z: Dictionary = await _film_zoom(main, loader, opts, camera, sky, svp, lock_cam, tc_label, pipe, settle_extra)
+		reason = str(z["reason"])
+		intro = int(z["frames"])
+		settle_extra = 0
 
 	for i in total:
-		if _cancel:
+		if _cancel or not reason.is_empty():
 			break
 		var abs_h := sky.place(main, i)
 		if loader.has_method("_push_growth_year"):
@@ -272,22 +293,10 @@ func _run_capture(loader: Node, opts: Dictionary, camera: ClimelapseCameraRig) -
 		if _cancel:
 			break
 
-		var grab_tex: Texture2D = _rc.texture() if _rc != null else svp.get_texture()
-		var img := grab_tex.get_image()
-		if img == null or img.is_empty():
-			reason = I18n.f("The export viewport returned no image at frame {value}.", {"value": "%d" % i})
+		reason = await _take_frame(_rc.texture() if _rc != null else svp.get_texture(), pipe, intro + i)
+		if not reason.is_empty():
 			break
-		if img.get_format() != Image.FORMAT_RGB8:
-			img.convert(Image.FORMAT_RGB8)
-		while pipe.queued() >= ClimelapseFramePipe.MAX_QUEUE and not pipe.failed():
-			await tree.process_frame
-		if not pipe.push(img):
-			reason = I18n.f("ffmpeg stopped taking frames at frame {value}.", {"value": "%d" % i})
-			break
-		manifest.append({"index": i, "abs_h": abs_h})
-		_frames_done = i + 1
-		_frac = float(_frames_done) / float(total) * 0.97
-		capture_progress.emit(_frac)
+		manifest.append({"index": intro + i, "abs_h": abs_h})
 
 	if loader.has_method("end_climelapse_export_cull"):
 		loader.call("end_climelapse_export_cull")
@@ -306,9 +315,95 @@ func _run_capture(loader: Node, opts: Dictionary, camera: ClimelapseCameraRig) -
 	_restore_world(main, cc, prev)
 	_write_manifest(out_mp4, opts, camera, manifest, real_info)
 	if bool(res.get("ok", false)):
-		_finish(true, out_mp4, I18n.f("Saved {out_mp4} ({manifest}, {fps} at {fps_2} fps, {width} × {height})", {"out_mp4": out_mp4, "manifest": UiText.count(manifest.size(), "frame"), "fps": ClimelapseExportOptions.duration_label(float(manifest.size()) / float(int(opts["fps"]))), "fps_2": "%d" % int(opts["fps"]), "width": "%d" % int(opts["width"]), "height": "%d" % int(opts["height"])}))
+		_finish(true, out_mp4, I18n.f("Saved {out_mp4} ({manifest}, {fps} at {fps_2} fps, {width} × {height})", {"out_mp4": out_mp4, "manifest": UiText.count(intro + manifest.size(), "frame"), "fps": ClimelapseExportOptions.duration_label(float(intro + manifest.size()) / float(int(opts["fps"]))), "fps_2": "%d" % int(opts["fps"]), "width": "%d" % int(opts["width"]), "height": "%d" % int(opts["height"])}))
 	else:
 		_finish(false, out_mp4, str(res.get("reason", "encode failed")))
+
+
+## Grab `tex`, hand it to ffmpeg and count it. Returns "" or what went wrong.
+func _take_frame(tex: Texture2D, pipe: ClimelapseFramePipe, index: int) -> String:
+	var img := tex.get_image() if tex != null else null
+	if img == null or img.is_empty():
+		return I18n.f("The export viewport returned no image at frame {value}.", {"value": "%d" % index})
+	if img.get_format() != Image.FORMAT_RGB8:
+		img.convert(Image.FORMAT_RGB8)
+	while pipe.queued() >= ClimelapseFramePipe.MAX_QUEUE and not pipe.failed():
+		await get_tree().process_frame
+	if not pipe.push(img):
+		return I18n.f("ffmpeg stopped taking frames at frame {value}.", {"value": "%d" % index})
+	_frames_done = index + 1
+	_frac = float(_frames_done) / float(maxi(_frames_total, 1)) * 0.97
+	capture_progress.emit(_frac)
+	return ""
+
+
+## The opening zoom: every frame waits until the globe has all its tiles and the
+## world its settle frames, then is grabbed. Leaves the camera on the first
+## timelapse pose. Returns {reason, frames}.
+func _film_zoom(main: Node, loader: Node, opts: Dictionary, rig: ClimelapseCameraRig, sky: ClimelapseSkyDirector,
+		svp: SubViewport, cam: Camera3D, tc_label: Label, pipe: ClimelapseFramePipe, settle_extra: int) -> Dictionary:
+	var tree := get_tree()
+	# The first timelapse frame's instant and pose: where the zoom ends.
+	var first_h := sky.place(main, 0)
+	_stage = ClimelapseZoomStage.new()
+	_stage.name = "ClimelapseZoomStage"
+	_stage.set_clock(main, opts, first_h)
+	if _stage.landing_hour() != first_h:
+		sky.place_at(main, _stage.landing_hour(), 0.0)
+	var first := sky.camera_pose(main, rig.pose_at(first_h, 0.0))
+	add_child(_stage)
+	if not _stage.setup(main, loader, rig, first, svp.size, opts, svp, cam):
+		return {"reason": I18n.t("The zoom from the globe could not be set up."), "frames": 0}
+	var n := _stage.intro_frames()
+	_frames_total = n + ClimelapseExportOptions.frame_count(opts)
+	var fps := float(maxi(int(opts["fps"]), 1))
+	var settle := maxi(int(opts["settle_frames"]), 2)
+	var world_warm := false
+	for i in n:
+		var sec := float(i) / fps
+		var h := _stage.hour_at(sec)
+		sky.place_at(main, h, sec - float(n) / fps)
+		var t := _stage.progress_at(sec)
+		if t < 1.0:
+			_stage.pose(t)
+		else:
+			_stage.land()
+			var ps := sky.camera_pose(main, rig.pose_at(first_h, 0.0))
+			cam.transform = ps.get("xform", rig.global_xform)
+			cam.fov = float(ps.get("fov", rig.fov))
+		var waits := settle
+		if i == 0:
+			waits = ZOOM_WARMUP_FRAMES
+		if _stage.world_showing():
+			if loader.has_method("_push_growth_year"):
+				loader.call("_push_growth_year")
+			sky.place_shadows(main, cam)
+			sky.place_people(main, cam)
+			if tc_label != null:
+				tc_label.text = ClimelapseExportOptions.timecode_at(h)
+			if not world_warm:
+				world_warm = true
+				waits = ZOOM_WARMUP_FRAMES + settle_extra
+		var t0 := Time.get_ticks_msec()
+		await tree.process_frame
+		while not _cancel and Time.get_ticks_msec() - t0 < (GROUND_WAIT_MS if _stage.ground_loading() else ZOOM_WAIT_MS):
+			await tree.process_frame
+			if _stage.settled():
+				break
+		for _w in waits:
+			await tree.process_frame
+		await RenderingServer.frame_post_draw
+		_phase = "capture"
+		if _cancel:
+			return {"reason": "", "frames": i}
+		var bad: String = await _take_frame(_stage.texture(), pipe, i)
+		if not bad.is_empty():
+			return {"reason": bad, "frames": i}
+	_stage.land()
+	# An analemma's frames keep the clock where the day's step left it.
+	if main.has_method("set_absolute_hours"):
+		main.call("set_absolute_hours", first_h)
+	return {"reason": "", "frames": n}
 
 
 func _make_viewport(root_vp: Viewport, opts: Dictionary) -> SubViewport:
@@ -381,6 +476,10 @@ func _teardown(_loader: Node, svp: SubViewport, cam: Camera3D) -> void:
 	if is_instance_valid(_rc):
 		_rc.queue_free()
 	_rc = null
+	if is_instance_valid(_stage):
+		_stage.end()
+		_stage.queue_free()
+	_stage = null
 	if cam != null and is_instance_valid(cam):
 		cam.queue_free()
 	if svp != null and is_instance_valid(svp):
@@ -414,10 +513,14 @@ func _restore_world(main: Node, cursor: Node, prev: Dictionary) -> void:
 
 func _write_manifest(mp4: String, opts: Dictionary, camera: ClimelapseCameraRig, frames: Array,
 		real_info: Dictionary = {}) -> void:
+	var clean := opts.duplicate()
+	for k in clean.keys():
+		if clean[k] is float and not is_finite(clean[k]):
+			clean.erase(k)   # "as set in the game": JSON has no NAN
 	var doc := {
 		"version": 5,
 		"mp4": mp4.get_file(),
-		"options": opts,
+		"options": clean,
 		"camera_mode": camera.mode,
 		"keyframes": camera.keys.to_dict() if camera.has_keys() else {},
 		"frames": frames,

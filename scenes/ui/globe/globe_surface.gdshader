@@ -16,6 +16,13 @@ uniform sampler2D night_tex : source_color, filter_linear_mipmap, repeat_disable
 uniform vec4 day_rect = vec4(0.0, 0.0, 1.0, 1.0);
 uniform vec4 night_rect = vec4(0.0, 0.0, 1.0, 1.0);
 uniform bool has_day = false;
+// A slow film over the globe (GlobeView.set_film_pose): the next coarser tile's
+// picture fades into this one's as the camera nears, so a tile never pops when
+// it splits. Off (and not sampled) everywhere else.
+uniform sampler2D day_up_tex : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
+uniform vec4 day_up_rect = vec4(0.0, 0.0, 1.0, 1.0);
+uniform bool has_day_up = false;
+uniform float day_own = 1.0;
 uniform bool has_night = false;
 uniform bool solid = false;
 uniform vec3 solid_color : source_color = vec3(0.86, 0.90, 0.95);
@@ -119,6 +126,9 @@ void fragment() {
 		}
 	} else if (has_day) {
 		day = texture(day_tex, day_rect.xy + UV * day_rect.zw).rgb;
+		if (has_day_up && day_own < 0.999) {
+			day = mix(texture(day_up_tex, day_up_rect.xy + UV * day_up_rect.zw).rgb, day, day_own);
+		}
 	}
 	float cam_d_drape = length(CAMERA_POSITION_WORLD - w_pos);
 	// Sea ice: ocean only (the masked-out cells read 0), under 15 % nothing,

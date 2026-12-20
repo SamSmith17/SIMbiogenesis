@@ -45,6 +45,17 @@ var _analemma_opt: OptionButton = null
 var _length_spin: SpinBox = null
 var _max_btn: Button = null
 var _speed_ana := false     # the speed row shows analemma days/s (else sim-h/s)
+## An analemma's own time of day and daily shift (Settings' values to begin with).
+var _ana_row: HBoxContainer = null
+var _ana_offset_spin: SpinBox = null
+var _ana_shift_spin: SpinBox = null
+## The opening zoom from the globe.
+var _zoom_chk: CheckBox = null
+var _zoom_row: HBoxContainer = null
+var _zoom_len_spin: SpinBox = null
+var _zoom_arrive_opt: OptionButton = null
+var _zoom_hour_edit: LineEdit = null
+var _zoom_note: Label = null
 var _clouds_opt: OptionButton = null
 var _trails_opt: OptionButton = null
 var _follow_opt: OptionButton = null
@@ -76,6 +87,10 @@ func open_on(loader: Node, main: Node, selection: PackedFloat64Array, playhead: 
 	_main = main
 	_selection = selection
 	_opts = ClimelapseExportOptions.load_prefs()
+	# An analemma starts from the time Settings gives it.
+	if main != null and main.has_method("get_analemma_noon_offset_minutes"):
+		_opts["analemma_offset_min"] = float(main.call("get_analemma_noon_offset_minutes"))
+		_opts["analemma_shift_min"] = float(main.call("get_analemma_diurnal_offset_min_per_day"))
 	# First export ever: start from the bar's speed when it makes a sane video
 	# (a real-time day would be 24 h of footage); otherwise Max.
 	if not _has_saved_rate() and current_rate >= 0.08 and not is_inf(current_rate):
@@ -148,6 +163,32 @@ func _build() -> void:
 	_length_spin.tooltip_text = "Type how long the video should be; the speed follows"
 	_length_spin.value_changed.connect(_on_length_changed)
 	_lbl(lr, "or pick a speed above")
+
+	b.add_child(SectionHeader.make("Opening", "globe"))
+	var zr := _row(b)
+	_zoom_chk = CheckBox.new()
+	_zoom_chk.name = "zoom_in"
+	_zoom_chk.text = "Zoom in from the globe"
+	_zoom_chk.tooltip_text = "Opens the video with one unbroken move from the whole Earth down to the first frame, the world already standing in 3D as the camera comes in. Every frame waits for its sharpest imagery, so this part renders slowly."
+	_zoom_chk.toggled.connect(func(_p: bool) -> void: _on_changed())
+	zr.add_child(_zoom_chk)
+	_zoom_row = _row(b)
+	_lbl(_zoom_row, "Takes")
+	_zoom_len_spin = _spin(_zoom_row, ClimelapseZoom.MIN_SECONDS, ClimelapseZoom.MAX_SECONDS, 0.5, " s")
+	_zoom_len_spin.name = "zoom_seconds"
+	_zoom_len_spin.value_changed.connect(func(_v: float) -> void: _on_changed())
+	_lbl(_zoom_row, "Arrives")
+	_zoom_arrive_opt = _choice(_zoom_row, ["In daylight", "At a time of day"])
+	_zoom_arrive_opt.name = "zoom_arrive"
+	_zoom_arrive_opt.tooltip_text = "In daylight: if the range starts in the dark, the video starts at the next good morning light instead. At a time of day: it starts the next time the clock reads that."
+	_zoom_hour_edit = LineEdit.new()
+	_zoom_hour_edit.name = "zoom_hour"
+	_zoom_hour_edit.placeholder_text = "HH:MM"
+	_zoom_hour_edit.custom_minimum_size = Vector2(80, 0)
+	_zoom_hour_edit.text_submitted.connect(func(_t: String) -> void: _on_changed())
+	_zoom_hour_edit.focus_exited.connect(_on_changed)
+	_zoom_row.add_child(_zoom_hour_edit)
+	_zoom_note = _note(b, "")
 
 	b.add_child(SectionHeader.make("File", "folder-open"))
 	var fr := _row(b)
@@ -223,8 +264,19 @@ func _build() -> void:
 	pp.add_child(_people_chk)
 	var an := _row(b)
 	_lbl(an, "Analemma")
-	_analemma_opt = _choice(an, ["Off", "Sun: the same time each day", "Moon: its transit each day"])
+	_analemma_opt = _choice(an, ["Off", "Sun", "Moon (at its transit)"])
 	_analemma_opt.tooltip_text = "The game's analemma (the timeline's ∞): the clock jumps a day at a time, the sun (or the moon) is caught at the same moment each day, and the figure-eight it traces is drawn on the sky as the video plays. A range shorter than a month becomes a year; the speed is days per second of video."
+	_ana_row = _row(b)
+	_lbl(_ana_row, "Time of day")
+	_ana_offset_spin = _spin(_ana_row, -720.0, 720.0, 1.0, " min from solar noon")
+	_ana_offset_spin.name = "analemma_offset"
+	_ana_offset_spin.tooltip_text = "When each day the sun is caught: 0 = mean solar noon, -180 = three hours before it. Starts from Settings' value; changing it here changes this video only."
+	_ana_offset_spin.value_changed.connect(func(_v: float) -> void: _on_changed())
+	_lbl(_ana_row, "Later each day by")
+	_ana_shift_spin = _spin(_ana_row, 0.0, 180.0, 0.1, " min")
+	_ana_shift_spin.name = "analemma_shift"
+	_ana_shift_spin.tooltip_text = "0 = the same time every day (the classic figure). More slides each day's moment later, which draws a corkscrew. This video only."
+	_ana_shift_spin.value_changed.connect(func(_v: float) -> void: _on_changed())
 	var cl := _row(b)
 	_lbl(cl, "Clouds")
 	_clouds_opt = _choice(cl, ["As the weather had them", "None (a clear sky)"])
@@ -386,6 +438,12 @@ func _load_into_controls() -> void:
 	_taa_opt.select(int(_opts["taa"]) + 1)
 	_settle_spin.value = int(_opts["settle_frames"])
 	_analemma_opt.select(int(_opts["analemma"]))
+	_ana_offset_spin.value = _finite_or(float(_opts["analemma_offset_min"]), 0.0)
+	_ana_shift_spin.value = _finite_or(float(_opts["analemma_shift_min"]), 0.0)
+	_zoom_chk.button_pressed = bool(_opts["zoom_in"])
+	_zoom_len_spin.value = float(_opts["zoom_seconds"])
+	_zoom_arrive_opt.select(1 if str(_opts["zoom_arrive"]) == ClimelapseZoom.ARRIVE_SET else 0)
+	_zoom_hour_edit.text = _hour_text(float(_opts["zoom_hour"]))
 	_clouds_opt.select(0 if bool(_opts["clouds"]) else 1)
 	_trails_opt.select(int(_opts["star_trails"]) + 1)
 	var fi := 0
@@ -612,6 +670,14 @@ func _read_controls() -> void:
 	_opts["analemma"] = maxi(_analemma_opt.selected, 0)
 	if (int(_opts["analemma"]) > 0) != _speed_ana:
 		_on_analemma_toggled(int(_opts["analemma"]) > 0)
+	_opts["analemma_offset_min"] = _ana_offset_spin.value
+	_opts["analemma_shift_min"] = _ana_shift_spin.value
+	_opts["zoom_in"] = _zoom_chk.button_pressed
+	_opts["zoom_seconds"] = _zoom_len_spin.value
+	_opts["zoom_arrive"] = ClimelapseZoom.ARRIVE_SET if _zoom_arrive_opt.selected == 1 else ClimelapseZoom.ARRIVE_DAY
+	var zh := _parse_hour(_zoom_hour_edit.text)
+	if is_finite(zh):
+		_opts["zoom_hour"] = zh
 	_opts["clouds"] = _clouds_opt.selected != 1
 	_opts["star_trails"] = _trails_opt.selected - 1
 	_opts["follow"] = str(ClimelapseExportOptions.FOLLOW_CHOICES[maxi(_follow_opt.selected, 0)][0])
@@ -635,8 +701,85 @@ func _on_analemma_toggled(on: bool) -> void:
 		_updating = was
 
 
+func _analemma_words(o: Dictionary) -> String:
+	var shift := float(o["analemma_shift_min"])
+	var later := I18n.f(", {m} min later each day", {"m": UiText.num(shift)}) if shift > 0.0 else ""
+	if int(o["analemma"]) == 2:
+		return I18n.t("the moon at its daily transit") + later
+	var at := _analemma_clock_text(o)
+	var when := I18n.t("the sun at the same time each day") if shift <= 0.0 else I18n.t("the sun once a day")
+	return when + (I18n.f(" (about {t} by the clock on the first day)", {"t": at}) if not at.is_empty() else "") + later
+
+
+static func _finite_or(v: float, other: float) -> float:
+	return v if is_finite(v) else other
+
+
+static func _hour_text(h: float) -> String:
+	var mins := int(round(fposmod(h, 24.0) * 60.0)) % 1440
+	return "%02d:%02d" % [mins / 60, mins % 60]
+
+
+## "14:30" or "14" -> hours; NAN if unreadable.
+static func _parse_hour(text: String) -> float:
+	var p := text.strip_edges().split(":")
+	if p.is_empty() or not p[0].is_valid_int() or (p.size() > 1 and not p[1].is_valid_int()):
+		return NAN
+	var h := float(int(p[0])) + (float(int(p[1])) / 60.0 if p.size() > 1 else 0.0)
+	return h if h >= 0.0 and h < 24.0 else NAN
+
+
+## The options with the zoom's arrival worked out, as the export will use them.
+func _as_filmed(o: Dictionary) -> Dictionary:
+	if _loader != null and _loader.has_method("resolve_climelapse_zoom"):
+		return _loader.call("resolve_climelapse_zoom", o)
+	return o
+
+
+## When this analemma's moment is on the range's first day, by the clock.
+func _analemma_clock_text(o: Dictionary) -> String:
+	var clock: Object = _main.get("clock") if _main != null else null
+	if clock == null:
+		return ""
+	# A clock of its own on the first day (daylight saving), never the world's.
+	var c := CelestialClock.new()
+	c.latitude = float(clock.get("latitude"))
+	c.longitude = float(clock.get("longitude"))
+	c.auto_dst = bool(clock.get("auto_dst"))
+	c.set_absolute_hours(float(o["start_abs"]))
+	return _hour_text(c.mean_solar_time_to_clock_time(12.0 + float(o["analemma_offset_min"]) / 60.0))
+
+
+func _refresh_zoom(o: Dictionary, has_real: bool) -> void:
+	_zoom_chk.disabled = has_real
+	var on := bool(o["zoom_in"]) and not has_real
+	_zoom_row.visible = on
+	_zoom_hour_edit.visible = str(o["zoom_arrive"]) == ClimelapseZoom.ARRIVE_SET
+	if has_real:
+		_zoom_note.text = I18n.t("A real camera's video starts on its own first frame: the zoom needs the player's view or keyframes.")
+		_zoom_note.visible = bool(o["zoom_in"])
+		return
+	_zoom_note.visible = on
+	if not on:
+		return
+	if int(o["analemma"]) > 0:
+		_zoom_note.text = I18n.t("Arrives in the light you pick, then the clock runs on to the analemma's own time of day.")
+		return
+	var f := _as_filmed(o)
+	var moved := float(f["start_abs"]) - float(o["start_abs"])
+	if moved > 1e-4:
+		_zoom_note.text = I18n.f("Arrives at {time}, so the video covers {a} to {b} (the same length, {h} later).", {
+			"time": _fmt_abs(float(f["start_abs"])).get_slice(" ", 1),
+			"a": _fmt_abs(float(f["start_abs"])), "b": _fmt_abs(float(f["end_abs"])),
+			"h": ClimelapseExportOptions.span_label(moved)})
+	else:
+		_zoom_note.text = I18n.f("Arrives at {time}, where your range starts.", {
+			"time": _fmt_abs(float(o["start_abs"])).get_slice(" ", 1)})
+
+
 func _refresh() -> void:
 	var o := ClimelapseExportOptions.normalize(_opts)
+	_refresh_zoom(o, not _selected_real().is_empty())
 	var span := float(o["end_abs"]) - float(o["start_abs"])
 	_range_note.text = ("%s of sim time." % ClimelapseExportOptions.span_label(span)) if span > 0.0 \
 		else "The end must be after the start."
@@ -704,18 +847,20 @@ func _refresh() -> void:
 	_density_opt.disabled = real.is_empty()
 	_realcam_match_btn.disabled = real.is_empty()
 	var ana := int(o["analemma"]) > 0
+	_ana_row.visible = ana
+	# The moon's moment is its transit: only the daily shift applies.
+	_ana_offset_spin.editable = int(o["analemma"]) == 1
 	var sky_bits: Array = []
 	if ana:
 		sky_bits.append("Analemma, as the game's ∞ draws it: %s, the figure growing on the sky a day at a time. Speed is in days per second of video." % [
-			"the sun at the same time each day (Settings, Stars & Planets sets the time)" if int(o["analemma"]) == 1
-				else "the moon at its daily transit"])
+			_analemma_words(o)])
 	if not bool(o["clouds"]):
 		sky_bits.append("A clear sky for this video: no clouds and no cloud shadows.")
 	if int(o["star_trails"]) == 1:
 		sky_bits.append("Star trails open at dusk and lengthen through each night.")
 	_sky_note.text = " ".join(sky_bits)
 	_sky_note.visible = not sky_bits.is_empty()
-	var frames := ClimelapseExportOptions.frame_count(o)
+	var frames := ClimelapseExportOptions.total_frames(o)
 	_updating = true
 	_length_spin.value = ClimelapseExportOptions.video_seconds(o)
 	_updating = false

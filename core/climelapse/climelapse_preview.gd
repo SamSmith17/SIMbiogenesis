@@ -46,6 +46,12 @@ var _real_xf := Transform3D.IDENTITY
 var _root_vp: Viewport = null
 var _prev_disable_3d := false
 var _disable_3d_taken := false
+## The opening zoom from the globe (ClimelapseZoom): the export's own stage, in
+## real time and without waiting for tiles, shown full window the same way.
+var _stage: ClimelapseZoomStage = null
+var _intro_s := 0.0
+var _stage_layer: CanvasLayer = null
+var _stage_view: TextureRect = null
 ## The widest the preview's picture is drawn (pixels).
 const REAL_PREVIEW_MAX_W := 1280
 ## Seconds a ←/→ press moves the preview.
@@ -101,6 +107,10 @@ func begin(main: Node, opts: Dictionary, rig: ClimelapseCameraRig, from_abs: flo
 	if not _real_rec.is_empty() and not _begin_real():
 		_abort()
 		return false
+	if _real_rec.is_empty() and ClimelapseZoom.is_on(opts):
+		_begin_zoom()
+		# Asked to play from a moment (a keyframe): skip the opening.
+		_vt = _intro_s + _vt if not is_nan(from_abs) else 0.0
 	_apply_instant()
 	if main.has_method("push_camera_claim"):
 		main.call("push_camera_claim", OWNER, {"camera_id": _cam.get_instance_id(),
@@ -163,6 +173,86 @@ func _begin_real() -> bool:
 	return true
 
 
+func _begin_zoom() -> void:
+	var first_h := _sky.place(_main, 0)
+	_ana_frame = 0 if _sky.analemma() > 0 else -1
+	var stage := ClimelapseZoomStage.new()
+	stage.name = "ClimelapsePreviewZoom"
+	stage.set_clock(_main, _opts, first_h)
+	if stage.landing_hour() != first_h:
+		_sky.place_at(_main, stage.landing_hour(), 0.0)
+	var first := _sky.camera_pose(_main, _rig.pose_at(first_h, 0.0))
+	add_child(stage)
+	_root_vp = get_tree().root
+	var win := _root_vp.get_visible_rect().size
+	var size := Vector2i(ClimelapseExportOptions.even_size(int(win.x)), ClimelapseExportOptions.even_size(int(win.y)))
+	if not stage.setup(_main, get_parent(), _rig, first, size, _opts):
+		stage.queue_free()
+		return
+	_stage = stage
+	_intro_s = stage.intro_seconds()
+	_cam.far = stage.far_plane()
+	_stage_layer = CanvasLayer.new()
+	_stage_layer.name = "ClimelapsePreviewZoomView"
+	_stage_layer.layer = UITheme.LAYER_WORLD_HINT - 1
+	_stage_layer.visible = false
+	add_child(_stage_layer)
+	_stage_view = TextureRect.new()
+	_stage_view.texture = stage.texture()
+	_stage_view.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_stage_view.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_stage_view.stretch_mode = TextureRect.STRETCH_SCALE
+	_stage_view.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_stage_layer.add_child(_stage_view)
+
+
+## The zoom's picture on or off; the window draws no 3D of its own under it.
+func _show_zoom(on: bool) -> void:
+	if not is_instance_valid(_stage_layer) or _stage_layer.visible == on:
+		return
+	_stage_layer.visible = on
+	if on:
+		_prev_disable_3d = _root_vp.disable_3d
+		_root_vp.disable_3d = true
+		_disable_3d_taken = true
+	elif _disable_3d_taken:
+		_root_vp.disable_3d = _prev_disable_3d
+		_disable_3d_taken = false
+
+
+## The whole video's length: the zoom, then the range.
+func _total_s() -> float:
+	return _intro_s + ClimelapseExportOptions.video_seconds(_opts)
+
+
+## The moment `_vt` inside the opening. Returns false once the range plays.
+func _apply_intro() -> bool:
+	if _stage == null or _vt >= _intro_s:
+		if _stage != null:
+			_stage.land()
+			_show_zoom(false)
+		return false
+	if _sky.analemma() > 0 and _ana_frame > 0:
+		_sky.restart(_main)
+		_sky.place(_main, 0)
+		_ana_frame = 0
+	_t = _stage.hour_at(_vt)
+	_sky.place_at(_main, _t, _vt - _intro_s)
+	var p := _stage.progress_at(_vt)
+	if p < 1.0:
+		_stage.pose(p)
+		_show_zoom(true)
+		_cam.global_transform = _stage.world_camera().transform
+		_cam.fov = _stage.world_camera().fov
+	else:
+		_stage.land()
+		_show_zoom(false)
+		var pose := _sky.camera_pose(_main, _rig.pose_at(_stage.first_hour(), 0.0))
+		_cam.global_transform = pose.get("xform", _rig.global_xform)
+		_cam.fov = float(pose.get("fov", _rig.fov))
+	return true
+
+
 ## begin() failed after the clock was claimed: undo that quietly (the caller
 ## frees this node and has no `finished` to wait for).
 func _abort() -> void:
@@ -187,6 +277,13 @@ func _free_real() -> void:
 	if is_instance_valid(_real_layer):
 		_real_layer.queue_free()
 	_real_layer = null
+	if is_instance_valid(_stage):
+		_stage.end()
+		_stage.queue_free()
+	_stage = null
+	if is_instance_valid(_stage_layer):
+		_stage_layer.queue_free()
+	_stage_layer = null
 	if _disable_3d_taken and is_instance_valid(_root_vp):
 		_root_vp.disable_3d = _prev_disable_3d
 	_disable_3d_taken = false
@@ -195,7 +292,7 @@ func _free_real() -> void:
 func _process(delta: float) -> void:
 	if not _running:
 		return
-	var total_s := ClimelapseExportOptions.video_seconds(_opts)
+	var total_s := _total_s()
 	if not _paused:
 		if _vt >= total_s:
 			_hold += delta
@@ -210,18 +307,22 @@ func _apply_instant() -> void:
 	if _main == null or not is_instance_valid(_main):
 		return
 	var start := float(_opts["start_abs"])
-	var total_s := ClimelapseExportOptions.video_seconds(_opts)
-	if _sky.analemma() > 0:
+	var total_s := _total_s()
+	var intro := _apply_intro()
+	var body_s := maxf(_vt - _intro_s, 0.0)
+	if intro:
+		pass
+	elif _sky.analemma() > 0:
 		var frames := ClimelapseExportOptions.frame_count(_opts)
-		var fi := clampi(int(floor(_vt * float(int(_opts["fps"])))), 0, maxi(frames - 1, 0))
+		var fi := clampi(int(floor(body_s * float(int(_opts["fps"])))), 0, maxi(frames - 1, 0))
 		if fi < _ana_frame:
 			# The analemma only steps forward: a scrub back starts it again.
 			_sky.restart(_main)
 		_ana_frame = fi
 		_t = _sky.place(_main, fi)
 	else:
-		_t = minf(start + _vt * float(_opts["hours_per_second"]), float(_opts["end_abs"]))
-		_sky.place_at(_main, _t, _vt)
+		_t = minf(start + body_s * float(_opts["hours_per_second"]), float(_opts["end_abs"]))
+		_sky.place_at(_main, _t, body_s)
 	var tl := get_parent()
 	if tl != null and tl.has_method("_push_growth_year"):
 		tl.call("_push_growth_year")
@@ -231,8 +332,9 @@ func _apply_instant() -> void:
 		_rc.set_pose(_real_xf)
 		if is_instance_valid(_cam):
 			_cam.global_transform = _real_xf
-	else:
-		var t_norm := clampf(_vt / total_s, 0.0, 1.0) if total_s > 0.0 else 0.0
+	elif not intro:
+		var range_s := ClimelapseExportOptions.video_seconds(_opts)
+		var t_norm := clampf(body_s / range_s, 0.0, 1.0) if range_s > 0.0 else 0.0
 		var pose := _sky.camera_pose(_main, _rig.pose_at(_t, t_norm))
 		if is_instance_valid(_cam):
 			_cam.global_transform = pose.get("xform", _rig.global_xform)
@@ -270,7 +372,7 @@ func restart() -> void:
 
 ## Jump to `sec` seconds of the video (the scrub bar, ←/→).
 func seek(sec: float) -> void:
-	_vt = clampf(sec, 0.0, ClimelapseExportOptions.video_seconds(_opts))
+	_vt = clampf(sec, 0.0, _total_s())
 	_hold = 0.0
 	_apply_instant()
 
@@ -360,7 +462,7 @@ func _build_hud() -> void:
 	_btn(row, "Stop (Esc)", end)
 	_scrub = HSlider.new()
 	_scrub.min_value = 0.0
-	_scrub.max_value = maxf(ClimelapseExportOptions.video_seconds(_opts), 0.01)
+	_scrub.max_value = maxf(_total_s(), 0.01)
 	_scrub.step = 0.0
 	_scrub.custom_minimum_size = Vector2(560, 18)
 	_scrub.focus_mode = Control.FOCUS_NONE
@@ -382,6 +484,8 @@ func _build_hud() -> void:
 ## What the camera does in this shot, one line.
 func _camera_line() -> String:
 	var bits: Array = []
+	if _stage != null:
+		bits.append(I18n.t("Opens with the zoom from the globe (the export waits for full detail; this does not)"))
 	if not _real_rec.is_empty():
 		bits.append(I18n.f("Through the real camera “{name}”: keyframes and the sun / moon aim are ignored", {"name": str(_real_rec.get("name", ""))}))
 	elif _rig != null and _rig.has_keys():

@@ -6806,6 +6806,23 @@ off-screen SubViewport and streams the frames into ffmpeg.
   back restarts and steps forward; from a key on a spread path it starts at
   that key's place in the video. Esc or Stop puts the clock back where it
   was and the player camera back.
+- **Opening zoom from the globe (2026-12-19).** Dialog "Opening" section: on / off, its length, arrive "In daylight"
+  (default) or at a time of day. Option keys `zoom_in`, `zoom_seconds`, `zoom_arrive`, `zoom_hour`; its frames come
+  before the timelapse's (`ClimelapseExportOptions.total_frames`).
+  - `ClimelapseZoom` (pure): the path (always nearer, at rest at both ends), the arrival hour, the straight way in
+    (`choose_approach`: the first clear one, else the one through the fewest leaves).
+  - `ClimelapseZoomStage` (shared by export and preview): a film-mode `GlobeView` and the world's own 3D in two
+    viewports, mixed between two heights (by map size), one camera. `settled()` = globe tiles and ground photos are
+    in; the export waits for it on every frame.
+  - While filming, and put back by `end()`: sharper ground photos (`IMAGERY_TAG` "zoom_": the whole map at z13-14 plus a
+    12 km square at z16, cached like any other; TerrainLoader ignores those tags), the far tree cards' reach (set ONCE,
+    never swept), thinner fog the higher the camera, a strip closing the crack round the fine ground patch, and the
+    sky's sun / moon / planet path lines faded out above 1.2 km (from outside their dome they lay on the ground).
+  - ⚠ A TerrainBuilder mesh's vertices are NOT stored row by row (SurfaceTool.index): sort them by position (`_by_row`).
+  - Analemma videos have their own "time of day" and drift rows (start at Settings' values, that video only).
+  - Gates: the selftest, `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/clim_zoom_export_check.gd
+    -Label clim_zoom -Timeout 2400` (env `CZ_ANALEMMA=1`, `CZ_PREVIEW=0`, `CZ_SECONDS`); stills without a video:
+    `tools/diag/clim_zoom_frames_probe.gd`.
 - Old `start_climelapse_export(start, end, time_scale, path, fps)` still works
   (it fills the remembered options). Selftest + probe in the Validation list.
 

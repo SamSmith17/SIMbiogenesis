@@ -191,6 +191,12 @@ var _fly := {}
 ## pre-staged ahead of a descending flight so tiles never cancel mid-zoom.
 var _prestage_ll := PackedFloat64Array()
 
+## A film camera (set_film_pose): {"xf": Transform3D, "fov": float}, {} = the
+## globe's own orbit camera. See "Filming" below.
+var _film := {}
+var _film_ready := false
+var _film_split := GlobeQuadtree.SPLIT_RATIO
+
 
 func _ready() -> void:
 	clip_contents = true
@@ -1065,7 +1071,8 @@ func debug_line() -> String:
 func _process(dt: float) -> void:
 	if not is_visible_in_tree():
 		return
-	_step_motion(dt)
+	if _film.is_empty():
+		_step_motion(dt)
 	if sun_continuous:
 		_update_sun()
 	else:
@@ -1090,6 +1097,93 @@ func _process(dt: float) -> void:
 	_place_markers()
 	if not (_caps_tinted[0] and _caps_tinted[1]):
 		_tint_caps()
+	if not _film.is_empty():
+		_film_blend_tiles()
+		_film_ready = _film_settled()
+
+
+# --- Filming -----------------------------------------------------------------
+# A video's opening shot (ClimelapseZoomStage) puts the camera where it likes,
+# in any lens, and waits for each frame to be as sharp as it can be.
+
+## Hold the camera at `xf` (the globe's frame) with this vertical fov. The
+## orbit camera, its keys and the Moon's name tag are off until clear_film().
+## `split` under 1 asks for finer tiles than the interactive globe's.
+func set_film_pose(xf: Transform3D, fov_deg: float, split: float = GlobeQuadtree.SPLIT_RATIO) -> void:
+	_film = {"xf": xf, "fov": fov_deg}
+	_film_split = split
+	_target = xf.origin.normalized()
+	cam_range = maxf(xf.origin.length() - 1.0, 1e-7)
+	_film_ready = false
+	_cam_dirty = true
+
+
+## Size of the imagery credit along the bottom edge (a video is not a window).
+func set_caption_size(px: int) -> void:
+	if _attrib != null:
+		_attrib.add_theme_font_size_override("font_size", px)
+
+
+func clear_film() -> void:
+	_film = {}
+	_film_ready = false
+	if _cam != null:
+		_cam.fov = FOV_DEG
+	for k in _patches:
+		((_patches[k] as MeshInstance3D).material_override as ShaderMaterial).set_shader_parameter("has_day_up", false)
+	_cam_dirty = true
+
+
+## True once the film pose is drawn with every tile it asks for (or the server
+## has refused one) and the city lights are built.
+func film_ready() -> bool:
+	return _film_ready
+
+
+func _film_settled() -> bool:
+	var layer_z := _fetcher.max_zoom(base_layer)
+	for k in _selected:
+		var own := GlobeMath.ancestor(k, mini(k.x, layer_z))
+		if _fetcher.get_texture(base_layer, own) == null and not _fetcher.has_failed(base_layer, own):
+			return false
+		if own.x > 2:
+			var up := GlobeMath.ancestor(own, own.x - 1)
+			if _fetcher.get_texture(base_layer, up) == null and not _fetcher.has_failed(base_layer, up):
+				return false
+		if night_lights:
+			var nk := GlobeMath.ancestor(k, mini(k.x, _fetcher.max_zoom("night")))
+			if _fetcher.get_image("night", nk) == null and not _fetcher.has_failed("night", nk):
+				return false
+	return _lights.pending_count() == 0 and not _selected.is_empty()
+
+
+## A tile is born at about half the size it splits at. It starts as its
+## parent's picture and is its own by the time it has grown by half, so the
+## change from one zoom level to the next is a fade, never a pop.
+func _film_blend_tiles() -> void:
+	var vs := Vector2(_vp.size)
+	if vs.y < 4.0:
+		return
+	var ctx := GlobeQuadtree._ctx(_cam.global_position, _cam.global_transform.basis, _cam.fov, vs.x / vs.y, vs.y)
+	var layer_z := _fetcher.max_zoom(base_layer)
+	for k in _selected:
+		if not _patches.has(k):
+			continue
+		var m := (_patches[k] as MeshInstance3D).material_override as ShaderMaterial
+		if k.x <= 2 or k.x > layer_z:
+			m.set_shader_parameter("has_day_up", false)
+			continue
+		var up := GlobeMath.ancestor(k, k.x - 1)
+		var tex := _fetcher.get_texture(base_layer, up)
+		var own := 1.0
+		if tex != null and _fetcher.get_texture(base_layer, k) != null:
+			var ratio := float(GlobeQuadtree.tile_info(k, ctx)["ratio"])
+			own = clampf(log(maxf(ratio, 1e-6) / (_film_split * 0.5)) / log(2.0) / 0.7, 0.0, 1.0)
+		m.set_shader_parameter("has_day_up", own < 0.999)
+		m.set_shader_parameter("day_own", own)
+		if own < 0.999:
+			m.set_shader_parameter("day_up_tex", tex)
+			m.set_shader_parameter("day_up_rect", GlobeMath.uv_rect_in(k, up))
 
 
 func _step_motion(dt: float) -> void:
@@ -1238,9 +1332,15 @@ func _cam_pos() -> Vector3:
 func _apply_camera() -> void:
 	if _cam == null:
 		return
-	var f := _cam_frame()
-	var pos: Vector3 = f.pos
-	_cam.global_transform = Transform3D(Basis.looking_at((f.look as Vector3) - pos, f.up), pos)
+	var pos: Vector3
+	if _film.is_empty():
+		var f := _cam_frame()
+		pos = f.pos
+		_cam.global_transform = Transform3D(Basis.looking_at((f.look as Vector3) - pos, f.up), pos)
+	else:
+		pos = (_film["xf"] as Transform3D).origin
+		_cam.global_transform = _film["xf"]
+		_cam.fov = float(_film["fov"])
 	var alt := maxf((pos - _body_centre()).length() - _body_scale(), 1e-7)
 	_cam.near = clampf(alt * 0.35, 1e-7, 0.05)
 	# Far enough for the Moon (or the Earth, from the Moon) and the sky paths.
@@ -1299,8 +1399,9 @@ func _reselect() -> void:
 	var vs := Vector2(_vp.size)
 	if vs.x < 4.0 or vs.y < 4.0:
 		return
-	_selected = GlobeQuadtree.select(_cam.global_position, _cam.global_transform.basis, FOV_DEG,
-		vs.x / vs.y, vs.y, max_zoom, tile_budget)
+	_selected = GlobeQuadtree.select(_cam.global_position, _cam.global_transform.basis, _cam.fov,
+		vs.x / vs.y, vs.y, max_zoom, tile_budget,
+		GlobeQuadtree.SPLIT_RATIO if _film.is_empty() else _film_split)
 	var want := {}
 	for k in _selected:
 		want[k] = true
@@ -1355,6 +1456,8 @@ func _request_and_bind() -> void:
 		_fetcher.want(base_layer, GlobeMath.ancestor(k, bz), prio)
 		if bz > 4:
 			_fetcher.want(base_layer, GlobeMath.ancestor(k, maxi(bz - 2, 3)), prio - 1.2)
+		if bz > 2 and not _film.is_empty():
+			_fetcher.want(base_layer, GlobeMath.ancestor(k, bz - 1), prio - 0.6)
 		if bz > 8:
 			_fetcher.want(base_layer, GlobeMath.ancestor(k, bz - 5), prio - 2.0)
 		var nk := GlobeMath.ancestor(k, mini(k.x, _fetcher.max_zoom("night")))
@@ -1965,7 +2068,7 @@ func _place_moon() -> void:
 	_moon_mat.set_shader_parameter("irradiance", _irradiance and _body == "moon")
 	if _moon_label != null:
 		_moon_label.position = _moon_mi.position
-		_moon_label.visible = _body == "earth"
+		_moon_label.visible = _body == "earth" and _film.is_empty()
 		var ph := MoonGlobe.phase(jd)
 		_moon_label.text = I18n.f("Moon\n{jd} km · {name} {lit} %", {
 			"jd": UiText.thousands(int(roundf(MoonGlobe.distance_km(jd) / 100.0) * 100.0)),

@@ -7,9 +7,125 @@ extends SceneTree
 ## test function while the suite would still print PASS.
 
 const HOURS_PER_YEAR := 8760.0
-const EXPECTED_CHECKS := 66
+const EXPECTED_CHECKS := 96
 
 var _checks := 0
+
+
+## The opening zoom from the globe (ClimelapseZoom).
+func _test_zoom() -> int:
+	var f := 0
+	var lat := 48.4321
+	var lon := -122.1234
+	var end_b := Basis.from_euler(Vector3(deg_to_rad(-12.0), deg_to_rad(-70.0), 0.0))
+	var end_xf := Transform3D(end_b, Vector3(120.0, -60.0, -340.0))
+	var path := ClimelapseZoom.make_path(end_xf, 75.0, {"half_m": 15000.0, "aspect": 16.0 / 9.0})
+	# It ends exactly on the first timelapse pose, at rest.
+	var last := ClimelapseZoom.pose_at(path, 1.0)
+	f += _ok(last["pos"] == end_xf.origin and (last["basis"] as Basis).is_equal_approx(end_b) and float(last["fov"]) == 75.0,
+		"zoom: the last pose is the video's first")
+	var near := ClimelapseZoom.pose_at(path, 1.0 - 1.0 / 420.0)
+	f += _ok(float(near["dist"]) < 0.02, "zoom: it comes to rest (%.4f m left one frame out)" % float(near["dist"]))
+	f += _ok(absf(float(ClimelapseZoom.pose_at(path, 0.0)["dist"]) / ClimelapseZoom.START_DIST_M - 1.0) < 1e-6,
+		"zoom: it starts with the whole Earth")
+	f += _ok(absf(ClimelapseZoom.eased(0.0)) < 1e-9 and absf(ClimelapseZoom.eased(1.0) - 1.0) < 1e-9, "zoom: ease ends")
+	# Smooth all the way: always nearer, and no frame turns or jumps on its own.
+	var n := 420
+	var mono := true
+	var max_step := 0.0
+	var max_turn := 0.0
+	var max_jerk := 0.0
+	var prev := ClimelapseZoom.pose_at(path, 0.0)
+	var prev_step := 0.0
+	var prev_turn := 0.0
+	for i in range(1, n + 1):
+		var p := ClimelapseZoom.pose_at(path, float(i) / float(n))
+		mono = mono and (float(p["dist"]) < float(prev["dist"]) or float(prev["dist"]) < 0.001)
+		var step := log((float(prev["dist"]) + 40.0) / (float(p["dist"]) + 40.0))
+		var turn := rad_to_deg((prev["basis"] as Basis).get_rotation_quaternion().angle_to(
+			(p["basis"] as Basis).get_rotation_quaternion()))
+		max_step = maxf(max_step, step)
+		max_turn = maxf(max_turn, turn)
+		max_jerk = maxf(max_jerk, absf(step - prev_step))
+		if i > 1:
+			f += 0 if absf(turn - prev_turn) < 0.35 else _ok(false, "zoom: the turn jumps at frame %d" % i)
+		prev = p
+		prev_step = step
+		prev_turn = turn
+	f += _ok(mono, "zoom: every frame is nearer")
+	f += _ok(max_step < 0.06, "zoom: no frame closes more than 6 %% (%.4f)" % max_step)
+	f += _ok(max_jerk < 0.004, "zoom: the speed never jumps (%.5f)" % max_jerk)
+	f += _ok(max_turn < 2.2, "zoom: no frame turns more than 2.2 degrees (%.2f)" % max_turn)
+	# North up from space, looking straight down.
+	var top := ClimelapseZoom.pose_at(path, 0.0)
+	f += _ok((top["basis"] as Basis).z.y > 0.9999 and (top["basis"] as Basis).y.z < -0.9999, "zoom: straight down, north up, from space")
+	# The globe's camera is the world's, to the metre, where the two are mixed.
+	var ps := ClimelapseZoom.pose_at_distance(path, 6000.0)
+	var ll := GeoMath.local_m_to_lonlat(end_xf.origin.x, end_xf.origin.z, lat, lon)
+	var g := ClimelapseZoom.globe_transform(ps, ll.y, ll.x)
+	var mark := Vector3(end_xf.origin.x + 900.0, end_xf.origin.y, end_xf.origin.z - 700.0)
+	var mll := GeoMath.local_m_to_lonlat(mark.x, mark.z, lat, lon)
+	var lv: Vector3 = (ps["basis"] as Basis).inverse() * (mark - (ps["pos"] as Vector3))
+	var gv: Vector3 = g.basis.inverse() * (GlobeMath.to_unit(mll.y, mll.x) - g.origin)
+	var lp := Vector2(lv.x, lv.y) / -lv.z
+	var gp := Vector2(gv.x, gv.y) / -gv.z
+	f += _ok(lp.distance_to(gp) < 0.004, "zoom: a landmark is in the same place on the globe and in the world (%.5f)" % lp.distance_to(gp))
+	# The hand-over.
+	var br := ClimelapseZoom.blend_range(15000.0, 16.0 / 9.0)
+	f += _ok(float(br["start"]) > float(br["end"]) * 1.6 and float(br["end"]) >= 2300.0, "zoom: the world joins well before the globe leaves")
+	f += _ok(ClimelapseZoom.world_weight(path, float(br["start"]) * 1.01) == 0.0 and ClimelapseZoom.world_weight(path, float(br["end"]) * 0.99) == 1.0,
+		"zoom: globe alone above the hand-over, world alone below")
+	var half_w := float(br["start"]) * tan(deg_to_rad(ClimelapseZoom.START_FOV) * 0.5) * 16.0 / 9.0
+	f += _ok(half_w < 15000.0, "zoom: the world's map fills the frame when it starts to show (%d m)" % int(half_w))
+	# The way in.
+	var flat := func(_x: float, _z: float) -> float: return -61.7
+	var free := ClimelapseZoom.choose_approach(end_xf, flat, Callable())
+	f += _ok(bool(free["clear"]) and is_equal_approx(float(free["heading"]), ClimelapseZoom.heading_of(end_b)), "zoom: an open site comes in from straight behind")
+	var wall := func(from: Vector3, to: Vector3) -> bool:
+		return absf((from - to).normalized().dot(Vector3.UP)) < 0.75
+	var over := ClimelapseZoom.choose_approach(end_xf, flat, wall)
+	f += _ok(bool(over["clear"]) and float(over["el"]) > 48.0, "zoom: trees behind the shot make it come in steeply (%.0f)" % float(over["el"]))
+	var hill := func(x: float, z: float) -> float:
+		return -61.7 + maxf(0.0, Vector2(x - end_xf.origin.x, z - end_xf.origin.z).dot(Vector2(end_b.z.x, end_b.z.z).normalized())) * 0.9
+	var hp := ClimelapseZoom.choose_approach(end_xf, hill, Callable())
+	f += _ok(bool(hp["clear"]) and (float(hp["el"]) > 42.0 or absf(wrapf(float(hp["heading"]) - ClimelapseZoom.heading_of(end_b), -180.0, 180.0)) > 20.0),
+		"zoom: a hill behind the shot is gone round or over")
+	# When it arrives. A toy sun: up 6..18, highest (60) at noon.
+	var sun := func(h: float) -> float: return 60.0 * sin((fposmod(h, 24.0) - 6.0) / 12.0 * PI)
+	var d0 := 17750000.0 - fposmod(17750000.0, 24.0)
+	f += _ok(ClimelapseZoom.arrival_for(d0 + 10.0, "day", 0.0, sun) == d0 + 10.0, "zoom: a start in daylight is kept")
+	var dawn := ClimelapseZoom.arrival_for(d0 + 22.0, "day", 0.0, sun)
+	f += _ok(dawn > d0 + 30.0 and dawn < d0 + 32.0 and float(sun.call(dawn)) >= 20.0, "zoom: a start at night waits for morning (%.2f)" % (dawn - d0))
+	var polar := func(h: float) -> float: return -4.0 + 3.0 * cos((fposmod(h, 24.0) - 12.0) / 12.0 * PI)
+	f += _ok(absf(ClimelapseZoom.arrival_for(d0 + 1.0, "day", 0.0, polar) - (d0 + 12.0)) < 0.3, "zoom: where the sun never rises, its highest moment")
+	f += _ok(absf(ClimelapseZoom.arrival_for(d0 + 15.0, "set", 14.5, sun) - (d0 + 38.5)) < 1e-6
+		and absf(ClimelapseZoom.arrival_for(d0 + 14.0, "set", 14.5, sun) - (d0 + 14.5)) < 1e-6, "zoom: a set hour is the next time the clock reads it")
+	var o := ClimelapseExportOptions.normalize({"start_abs": d0 + 22.0, "end_abs": d0 + 46.0, "hours_per_second": 2.0,
+		"fps": 30, "zoom_in": true, "zoom_seconds": 10.0})
+	var r := ClimelapseZoom.resolve(o, sun)
+	f += _ok(float(r["start_abs"]) == dawn and absf(float(r["end_abs"]) - dawn - 24.0) < 1e-6, "zoom: the range moves and keeps its length")
+	f += _ok(str(ClimelapseZoom.resolve(r, sun)) == str(r), "zoom: resolving twice changes nothing")
+	var off := o.duplicate()
+	off["zoom_in"] = false
+	f += _ok(str(ClimelapseZoom.resolve(off, sun)) == str(off) and ClimelapseExportOptions.total_frames(off) == ClimelapseExportOptions.frame_count(off),
+		"zoom: off, nothing moves and no frame is added")
+	f += _ok(ClimelapseExportOptions.total_frames(o) == ClimelapseExportOptions.frame_count(o) + 300, "zoom: 10 s at 30 fps is 300 frames on top")
+	var real := o.duplicate()
+	real["real_camera_id"] = "cam"
+	f += _ok(ClimelapseZoom.frames(real) == 0, "zoom: a real camera has none")
+	# The clock runs up to speed instead of starting with a jerk.
+	var dt := 1.0 / 30.0
+	f += _ok(ClimelapseZoom.run_up_h(0.0, 2.0) == 0.0 and absf(ClimelapseZoom.run_up_h(dt, 2.0) / dt - 2.0) < 0.1, "zoom: the clock lands at the video's speed")
+	f += _ok(absf(ClimelapseZoom.run_up_h(99.0, 2.0) - 0.75) < 1e-6 and absf(ClimelapseZoom.run_up_h(99.0, 0.1) - 0.1) < 1e-6,
+		"zoom: the run-up is short (%.3f h)" % ClimelapseZoom.run_up_h(99.0, 2.0))
+	f += _ok(absf(ClimelapseZoom.run_up_h(1.0, 24.0) - ClimelapseZoom.run_up_h(5.0, 24.0)) < 1e-6, "zoom: the clock holds still before it")
+	# Options.
+	var m := ClimelapseExportOptions.normalize({"zoom_seconds": 900.0, "zoom_arrive": "??", "zoom_hour": 31.0,
+		"analemma_offset_min": -9999.0, "analemma_shift_min": 500.0})
+	f += _ok(float(m["zoom_seconds"]) == 60.0 and str(m["zoom_arrive"]) == "day" and float(m["zoom_hour"]) < 24.0
+		and float(m["analemma_offset_min"]) == -720.0 and float(m["analemma_shift_min"]) == 180.0, "zoom + analemma time: out-of-range values clamp")
+	f += _ok(is_nan(float(ClimelapseExportOptions.normalize({})["analemma_offset_min"])), "analemma time: unset means Settings' own")
+	return f
 
 
 func _ok(cond: bool, what: String) -> int:
@@ -34,6 +150,7 @@ func _run() -> void:
 	fails += _test_export_options()
 	fails += _test_path_editing()
 	fails += _test_sky_options()
+	fails += _test_zoom()
 	fails += await _test_frame_pipe()
 	if _checks != EXPECTED_CHECKS:
 		fails += 1

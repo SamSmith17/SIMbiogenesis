@@ -3088,6 +3088,12 @@ func _apply_shadow_quality() -> void :
 		sun.directional_shadow_mode = profile.get( "mode", DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS )
 		sun.directional_shadow_blend_splits = true
 		sun.directional_shadow_max_distance = profile.get( "max_distance", 230.0 )
+		# A view holding a longer shadow reach (the settlement view) keeps it.
+		if _saved_shadow_distance >= 0.0 :
+			_saved_shadow_distance = sun.directional_shadow_max_distance
+			sun.directional_shadow_max_distance = maxf(
+				float( camera_claims.value_or( "shadow_max_distance", _saved_shadow_distance ) ),
+				_saved_shadow_distance )
 		sun.directional_shadow_split_1 = profile.get( "split_1", 0.08 )
 		sun.directional_shadow_split_2 = profile.get( "split_2", 0.25 )
 		sun.directional_shadow_split_3 = profile.get( "split_3", 0.58 )
