@@ -4,8 +4,9 @@ extends Node
 ## Ruins and reclamation in a running world (F-045): a child of TerrainLoader
 ## ("Ruins", TerrainLoader.ruins()). It holds the world's records (RuinLayer),
 ## gives the shaders the world's condition as three globals at the clock's date,
-## puts the street on the ruined shaders only while something is ruined, and
-## rebuilds only the blocks whose own records changed.
+## lets the street's materials take the look only while something is ruined, and
+## rebuilds only the blocks whose own records changed. While a sun and shade
+## study measures the street nothing is missing from it (`ruin_look.w` 0).
 ##
 ## Look only: nothing in the simulation reads any of it. Houses the player placed
 ## are never touched.
@@ -15,6 +16,9 @@ const TICK_S := 0.25
 const REBUILD_WAIT_S := 0.4
 const SAVE_WAIT_S := 1.0
 const GLOBALS := ["ruin_world", "ruin_damage", "ruin_look"]
+## SolarAccessStudy joins STUDY_GROUP and calls `refresh` on GROUP when it starts and ends.
+const GROUP := "ruin_runtimes"
+const STUDY_GROUP := "solar_access_studies"
 
 var layer := RuinLayer.new()
 
@@ -40,6 +44,7 @@ func setup(loader: Node, main: Node, path: String, load_file: bool) -> void:
 	layer.path = path
 	layer.world_changed.connect(_on_world_changed)
 	layer.baked_changed.connect(_on_baked_changed)
+	add_to_group(GROUP)
 
 
 func _process(delta: float) -> void:
@@ -91,7 +96,7 @@ func refresh() -> void:
 		tier = int(_main.get("graphics_quality"))
 	if on:
 		_read_wetness()
-	var vecs := RuinModel.world_vecs(layer.world, y, _wet, tier, tier > 0, on)
+	var vecs := RuinModel.world_vecs(layer.world, y, _wet, tier, not study_running(), on)
 	for g: String in GLOBALS:
 		var v: Vector4 = vecs[g]
 		if not v.is_equal_approx(_pushed.get(g, Vector4.ZERO)):
@@ -103,6 +108,17 @@ func refresh() -> void:
 ## Is the ruined look being drawn?
 func is_active() -> bool:
 	return _active
+
+
+## A sun and shade study draws the street from the sun's place and compares
+## depths: holes in walls and roofs would change what it measures.
+func study_running() -> bool:
+	if not is_inside_tree():
+		return false
+	for n in get_tree().get_nodes_in_group(STUDY_GROUP):
+		if n.has_method("is_running") and n.call("is_running"):
+			return true
+	return false
 
 
 ## What was last given to the shaders (a global cannot be read back).
@@ -126,7 +142,7 @@ func own_color(tag: String, centroid: Vector2) -> Color:
 
 
 ## The loader calls this whenever it has made or re-dressed the street: new
-## materials start on the plain shaders.
+## materials start plain (ruin_receive 0).
 func apply_to_street() -> void:
 	if _loader == null or not is_instance_valid(_loader):
 		return

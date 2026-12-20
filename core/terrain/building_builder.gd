@@ -695,35 +695,43 @@ static func make_roof_material() -> Material:
 	return mat
 
 
-## Ruins (F-045): a street material on its ruined variant (the shipped shader
-## with RUIN_LOOK defined) or back on the shipped one. Parameters stay. Studios
-## and placed houses never call this, so they keep the plain shaders.
+## Ruins (F-045): lets a street material take the ruined look, or not. The look
+## is part of the wall and roof shaders themselves (one shader each: a second
+## building shader cost 2 ms of GPU on a dense city street); with `on` false, or
+## with nothing ruined in the world, they draw the plain house. Studios and
+## placed houses never call this, so they stay plain.
 static func set_ruin_look(mat: Material, on: bool) -> void:
 	var sm := mat as ShaderMaterial
-	if sm == null or sm.shader == null:
+	if sm == null or not is_building_shader(sm.shader):
 		return
-	for base: Shader in [WALL_SHADER, ROOF_SHADER]:
-		var ruined: Shader = _ruin_shaders.get(base)
-		if sm.shader != base and (ruined == null or sm.shader != ruined):
-			continue
-		if on and ruined == null:
-			ruined = Shader.new()
-			ruined.code = base.code.replace("shader_type spatial;", "shader_type spatial;\n#define RUIN_LOOK")
-			_ruin_shaders[base] = ruined
-		var want := ruined if on else base
-		if sm.shader != want:
-			sm.shader = want
-		sm.set_shader_parameter("ruin_receive", 1.0 if on else 0.0)
-		return
+	sm.set_shader_parameter("ruin_receive", 1.0 if on else 0.0)
+	if on and sm.get_shader_parameter("ruin_noise") == null:
+		sm.set_shader_parameter("ruin_noise", ruin_noise_texture())
 
 
-## A wall or roof material of ours, ruined or not?
+static var _ruin_noise: ImageTexture
+
+## The ruined look's noise (RuinModel.noise_image), made once.
+static func ruin_noise_texture() -> Texture2D:
+	if _ruin_noise == null:
+		var img := RuinModel.noise_image()
+		img.generate_mipmaps()
+		_ruin_noise = ImageTexture.create_from_image(img)
+	return _ruin_noise
+
+
+## May this material take the ruined look?
+static func has_ruin_look(mat: Material) -> bool:
+	var sm := mat as ShaderMaterial
+	if sm == null or not is_building_shader(sm.shader):
+		return false
+	var v: Variant = sm.get_shader_parameter("ruin_receive")
+	return v != null and float(v) > 0.5
+
+
+## A wall or roof material of ours?
 static func is_building_shader(shader: Shader) -> bool:
-	return shader != null and (shader == WALL_SHADER or shader == ROOF_SHADER
-		or shader in _ruin_shaders.values())
-
-
-static var _ruin_shaders: Dictionary = {}
+	return shader != null and (shader == WALL_SHADER or shader == ROOF_SHADER)
 
 
 ## Roof UV2 is baked at build time normalized against the FIXED ORTHO_HALF_EXTENT_M

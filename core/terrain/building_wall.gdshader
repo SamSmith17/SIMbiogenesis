@@ -69,14 +69,13 @@ uniform float trim_strength : hint_range(0.0, 1.0) = 1.0;
 const float STOREY_M = 2.8;
 const float FACADE_MARGIN_M = 0.6;
 
-// Ruins (F-045): compiled only into the ruined variant (BuildingBuilder.set_ruin_look puts the define in).
-#ifdef RUIN_LOOK
+// Ruins (F-045). With nothing ruined rl_d.w is 0 and every block below is one skipped branch.
 #include "res://core/ruins/ruin_look.gdshaderinc"
 varying flat vec4 rl_a;
 varying flat vec4 rl_b;
 varying flat vec4 rl_c;
 varying flat vec4 rl_d;
-#endif
+varying flat vec4 rl_e;
 
 varying vec2 v_mode_seed;
 varying vec4 v_win;
@@ -331,17 +330,17 @@ void vertex() {
 	v_win = CUSTOM0;
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_world_normal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
-#ifdef RUIN_LOOK
 	vec4 rl_va;
 	vec4 rl_vb;
 	vec4 rl_vc;
 	vec4 rl_vd;
-	rl_channels(CUSTOM1, UV2.y, rl_wall_mat(int(floor(UV2.x)) % 16), 4, rl_va, rl_vb, rl_vc, rl_vd);
+	vec4 rl_ve;
+	rl_channels(CUSTOM1, UV2.y, rl_wall_mat(int(floor(UV2.x)) % 16), 4, rl_va, rl_vb, rl_vc, rl_vd, rl_ve);
 	rl_a = rl_va;
 	rl_b = rl_vb;
 	rl_c = rl_vc;
 	rl_d = rl_vd;
-#endif
+	rl_e = rl_ve;
 }
 
 void fragment() {
@@ -364,6 +363,41 @@ void fragment() {
 	float L = v_win.x;
 	float eave = v_win.y;
 	bool facade = L > 1.5 && eave > 0.5;
+
+	// Ruins: a wall broken down from the top is not drawn above its break; a
+	// chimney or a dormer's cheek goes with the roof under it.
+	float rl_top = 1000.0;
+	float rl_under = 0.0;
+	int rl_mat = rl_wall_mat(mode);
+	if (rl_d.w > 0.5) {
+		rl_under = step(dot(v_world_normal, CAMERA_POSITION_WORLD - v_world_pos), 0.0);
+		if (rl_b.z > 0.002 && ruin_look.w > 0.5) {
+			if (facade) {
+				if (v > rl_wall_low(eave, rl_b)) {
+					rl_top = rl_wall_top(rl_fall(v_world_pos.xz, seed), UV.x, eave, seed, rl_mat, rl_b);
+					if (v > rl_top) {
+						discard;
+					}
+				}
+			} else if (v > eave - 0.05 && eave > 0.5
+					&& rl_fall_edge(rl_fall(v_world_pos.xz, seed), rl_b.z) < 0.03) {
+				discard;
+			}
+		}
+		if (rl_under > 0.5) {
+			// Seen from inside the shell: bare and in the dark, and nothing more is
+			// worked out (a fallen roof shows a whole street's insides).
+			ALBEDO = vec3(0.30, 0.28, 0.26) * RLK_INSIDE * (0.5 + rl_luma(COLOR.rgb))
+				* (0.85 + 0.3 * smoothstep(0.0, max(eave, 1.0), v));
+			ROUGHNESS = 1.0;
+			METALLIC = 0.0;
+			if (dot(NORMAL, VIEW) < 0.0) {
+				NORMAL = -NORMAL;
+			}
+		}
+	}
+	// (a fragment() may not return: the rest of the body is one branch, not re-indented)
+	if (rl_under < 0.5) {
 
 	float metal;
 	float rough;
@@ -484,13 +518,25 @@ void fragment() {
 		wall_rgb = mix(wall_rgb, wall_rgb * vec3(0.6, 0.55, 0.5), tex_dirt);
 	}
 
-#ifdef RUIN_LOOK
-	// After the age and photo blocks, before the windows.
-	float rl_n = rl_noise(vec2(v_world_pos.x + v_world_pos.z * 0.73, v_world_pos.y) * 0.6 + seed * 11.0);
-	wall_rgb = rl_plain(wall_rgb, v, rl_n, 0.0, rl_a, rl_c, rl_d);
-	rough = mix(rough, 0.95, rl_a.x * 0.7);
-	metal *= 1.0 - 0.8 * rl_a.x;
-#endif
+	// Ruins, after the age and photo blocks, before the windows.
+	vec4 rl_veil = vec4(0.0);
+	float rl_dim = 1.0;
+	if (rl_d.w > 0.5) {
+		float rl_li;
+		float rl_ro;
+		vec4 rl_ve;
+		float rl_di;
+		float rl_torn = step(rl_top, 999.0);
+		wall_rgb = rl_wall(wall_rgb, vec2(UV.x, v), vec2(v_world_pos.x + v_world_pos.z * 0.73, v_world_pos.y),
+			facade ? min(rl_top, eave) : 3.0, rl_torn, max(fw.x, fw.y), rl_mat,
+			smoothstep(0.15, 0.75, -v_world_normal.z), rl_a, rl_b, rl_c, rl_e, rl_ve, rl_di, rl_li, rl_ro);
+		rl_veil = rl_ve;
+		rl_dim = rl_di;
+		// Roughness and relief also feed the depth pass, which runs on every layer of
+		// a street: they come off the flat channels, never off the look's noise.
+		rough = mix(rough, 0.97, clamp(rl_a.x * 0.7 + rl_e.z * rl_e.x * 0.4, 0.0, 1.0));
+		metal *= 1.0 - rl_ro;
+	}
 
 	// ---- Windows, doors, garage doors, shutters, sills ----
 	float glass_m = 0.0;
@@ -581,6 +627,51 @@ void fragment() {
 			float pane = glass * (1.0 - mull);
 			vec3 door_rgb = mix(trim_color(int(hash1(seed * 7.0) * 8.0)), vec3(0.28, 0.18, 0.11), 0.5);
 			vec3 glass_rgb = door ? door_rgb : vec3(0.055, 0.07, 0.085);
+			vec3 far_glass = glass_rgb;
+			float rl_shine = 1.0;
+			if (rl_d.w > 0.5) {
+				// Each opening its own fate: whole and dirty, broken to a dark hole
+				// with teeth of glass at its rim, or boarded up (ground floor first).
+				float rl_wk = rl_hash(vec2(cell + seed * 97.0, row * 7.0 + floor(L * 3.0)));
+				float rl_wb = rl_hash(vec2(row + seed * 41.0, cell * 3.0 + 1.0));
+				bool rl_broken = rl_wk < rl_b.y;
+				bool rl_boarded = rl_broken && rl_wb < (row < 0.5 ? 0.42 : 0.10);
+				float rl_in = in_cell * fits * detail;
+				vec4 rl_wn = rl_tex(vec2(UV.x, v) + seed * 9.0, 1.0, max(fw.x, fw.y));
+				frame_rgb = mix(frame_rgb, vec3(0.30, 0.28, 0.25), 0.8 * max(rl_a.y, rl_a.x * 0.5)) * rl_dim;
+				door_rgb = mix(door_rgb, vec3(0.26, 0.23, 0.20), 0.7 * rl_a.x);
+				glass_rgb = door ? door_rgb : mix(glass_rgb, vec3(0.14, 0.135, 0.12), 0.75 * rl_a.x);
+				far_glass = mix(glass_rgb, RLK_VOID, rl_b.y * 0.8);
+				rl_shine = 1.0 - 0.7 * rl_a.x;
+				if (rl_boarded) {
+					float rl_bd = fract(p.x / 0.31 + rl_wk);
+					glass_rgb = vec3(0.36, 0.29, 0.20) * (0.72 + 0.4 * rl_wn.g)
+						* (1.0 - 0.4 * step(0.93, rl_bd)) * (1.0 - 0.45 * rl_a.x);
+					mull = 0.0;
+					pane = glass;
+					rl_shine = 0.0;
+				} else if (rl_broken) {
+					float rl_rim = min(half_g.x - abs(p.x), half_g.y - abs(p.y));
+					float rl_tooth = rl_wn.r;
+					float rl_left = door ? 0.0 : step(rl_rim, 0.28 * rl_tooth * rl_tooth * (0.4 + rl_wb));
+					glass_rgb = mix(RLK_VOID, glass_rgb * 1.5 + 0.03, rl_left);
+					mull *= rl_wb * rl_wb;
+					pane = glass * (1.0 - mull);
+					rl_shine *= rl_left;
+				}
+				// Dirt runs down from every sill; smoke stains rise from every opening.
+				float rl_below = -(lv + half_g.y + fwm);
+				float rl_sm = step(abs(lu), half_g.x + 0.12) * step(0.0, rl_below)
+					* exp(-rl_below / (0.5 + 1.4 * rl_wk)) * (0.35 + 0.65 * rl_wn.b);
+				wall_rgb *= 1.0 - 0.6 * rl_a.x * rl_sm * rl_in * (door ? 0.0 : 1.0);
+				float rl_above = lv - half_g.y;
+				float rl_smoke = (1.0 - smoothstep(half_g.x * 0.7, half_g.x * 1.6, abs(lu))) * step(0.0, rl_above)
+					* exp(-rl_above / 1.3);
+				wall_rgb = mix(wall_rgb, RLK_SOOT, 0.9 * rl_c.y * rl_smoke * rl_in);
+				if (rl_c.y > 0.05 && !rl_boarded) {
+					glass_rgb = mix(glass_rgb, RLK_VOID, rl_c.y);
+				}
+			}
 			if (gb.w > 0.5) {
 				float rev = box2(p, half_g + fwm, fw) - box2(p, half_g - 0.06, fw);
 				wall_rgb = mix(wall_rgb, wall_rgb * 0.55, clamp(rev, 0.0, 1.0) * in_cell * fits * detail);
@@ -610,9 +701,9 @@ void fragment() {
 				near_rgb = mix(near_rgb, gcol, gdr);
 			}
 			float cover = (ww * wh) / (s_eff * STOREY_M) * step(sill + wh, eave - 0.2);
-			vec3 far_rgb = mix(wall_rgb, glass_rgb, cover * 0.75);
+			vec3 far_rgb = mix(wall_rgb, far_glass, cover * 0.75);
 			wall_rgb = mix(far_rgb, near_rgb, detail * window_strength);
-			glass_m = mix(cover * 0.5, pane, detail) * (door ? 0.0 : 1.0) * window_strength;
+			glass_m = mix(cover * 0.5, pane, detail) * (door ? 0.0 : 1.0) * window_strength * rl_shine;
 			win_emit = warm * window_glow * night * pane * on * detail * curtain
 				* (0.75 + 0.25 * smoothstep(wh * 0.5, 0.0, abs(lv)));
 		}
@@ -672,11 +763,21 @@ void fragment() {
 			NORMAL = normalize(mix(NORMAL, normalize(bn), 0.6));
 		}
 	}
-#ifdef RUIN_LOOK
-	fnd_rgb = rl_plain(fnd_rgb, v, rl_n, 0.0, rl_a, rl_c, rl_d);
-	// Nobody is home.
-	win_emit *= 1.0 - step(RL_DARK_YEARS, rl_d.z);
-#endif
+	if (rl_d.w > 0.5) {
+		fnd_rgb = mix(fnd_rgb * rl_dim, rl_veil.rgb, rl_veil.a);
+		// Nobody is home.
+		win_emit *= 1.0 - step(RL_DARK_YEARS, rl_d.z);
+		if (rl_under > 0.5) {
+			// Seen from inside the shell: bare, in the dark.
+			wall_rgb = vec3(0.30, 0.28, 0.26) * RLK_INSIDE * (0.5 + rl_luma(wall_rgb));
+			fnd_rgb = wall_rgb;
+			win_emit = vec3(0.0);
+			glass_m = 0.0;
+			if (dot(NORMAL, VIEW) < 0.0) {
+				NORMAL = -NORMAL;
+			}
+		}
+	}
 	ALBEDO = mix(wall_rgb, fnd_rgb, fnd);
 	ROUGHNESS = mix(mix(rough, 0.08, glass_m), 0.9, fnd);
 	METALLIC = metal * (1.0 - fnd) * (1.0 - glass_m);
@@ -712,4 +813,5 @@ void fragment() {
 		float sf_up = mix(0.55, 1.0, clamp(v_world_normal.y * 0.5 + 0.5, 0.0, 1.0));
 		EMISSION += ALBEDO * sf_tint * (veg_sky_fill * sky_fill_gain * 1.6 * sf_up);
 	}
+	}  // rl_under
 }

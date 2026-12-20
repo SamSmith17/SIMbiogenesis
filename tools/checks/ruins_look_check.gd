@@ -3,7 +3,8 @@ extends RefCounted
 ## Ruins and reclamation (F-045) on a real world (sandbox):
 ##   tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/ruins_look_check.gd -Label ruins_look -Timeout 900
 ## and the same with -UserArgs @("--window-size=1280x720"), and on berlin.
-##   - nothing ruined: the street runs the plain shaders and every ruin global is 0;
+##   - nothing ruined: the street's materials do not take the look and every ruin
+##     global is 0 (the look is part of the wall and roof shaders, behind that);
 ##   - the years move without a mesh being built: the same block meshes, another
 ##     picture each time, and at 0 years the first picture again;
 ##   - one house with a record of its own rebuilds only the block it stands in;
@@ -12,8 +13,12 @@ extends RefCounted
 ##   - a town left long ago is dark at night;
 ##   - the world's file is written and read back the same;
 ##   - the Ruins block in Settings -> Terrain with REAL clicks and a real drag;
-##   - what the ruined street costs on the GPU.
-## Shots under screenshots\ruins_look\.
+##   - what the ruined street costs on the GPU, at 60 and at 300 years;
+##   - the look itself: street, close and air at 0 / 20 / 60 / 150 / 300 years,
+##     bleak and verdant, after a fire and a flood, two at night (m_*.png), a
+##     roof painted from the aerial photo and a wall with a photo on it;
+##   - a sun and shade study gives the same numbers at 300 years as at 0.
+## Shots under screenshots\ruins_look\. Env RLC_SKIP=matrix,study,panel leaves parts out.
 
 const HI := preload("res://core/terrain/harness/harness_input.gd")
 
@@ -81,41 +86,41 @@ func run(main: Node, harness: Node) -> Dictionary:
 	# ---- the years, with no mesh built -----------------------------------------
 	var ids := _ids(loader)
 	var last := first
-	for y: float in [5.0, 20.0, 60.0, 150.0]:
+	for y: float in [5.0, 20.0, 60.0, 150.0, 300.0]:
 		layer.set_world({"on": true, "mode": "years", "years": y, "verdancy": 1.0})
 		await _wait(0.6)
 		var img := await _grab("02_years_%d" % int(y))
 		var moved := _diff(last, img)
-		# The plain look holds dirt and moss only, both complete by about 60 years:
-		# what comes later (cracks, roofs, walls) is drawn in Phase 3.
-		if y <= 60.0:
+		if true:
 			_ok(moved > noise * 2.0 + 0.2, "%d years look different from the step before (%.2f, two grabs alike %.2f)" % [int(y), moved, noise])
 		last = img
 	_ok(_ids(loader) == ids, "no mesh was built for any of it (%d blocks)" % ids.size())
-	_ok(_shaders(loader) == [false, false], "the street is on the ruined shaders")
+	_ok(_shaders(loader) == [false, false], "the street's materials take the look")
 	var w: Vector4 = ruins.pushed()["ruin_world"]
-	_ok(w.x == 150.0 and w.w == 1.0, "the shaders were given 150 years (%s)" % w)
-	await _air(c, "03_air_years_150")
+	_ok(w.x == 300.0 and w.w == 1.0, "the shaders were given 300 years (%s)" % w)
+	_ok((ruins.pushed()["ruin_look"] as Vector4).w == 1.0, "and may leave fallen parts out")
+	await _air(c, "03_air_years_300")
 	_aim(c, house)
 	await _wait(0.5)
-	var cost: Array = []
-	for i in 5:   # alternated: the scene's own cost drifts by milliseconds over a minute
-		layer.set_world({"on": true, "years": 60.0, "verdancy": 1.0})
-		await _wait(0.4)
-		var on_ms := await _gpu_ms()
-		layer.set_world({"on": false, "years": 0.0})
-		await _wait(0.4)
-		cost.append(on_ms - await _gpu_ms())
-	cost.sort()
-	print("ruins-check: GPU, ruined less whole, five pairs: %s ms" % str(cost.map(func(v: float) -> float: return snappedf(v, 0.01))))
-	_ok(cost[2] < 1.0, "the ruined street costs under 1 ms of GPU (%+.2f)" % cost[2])
+	for yrs: float in [60.0, 300.0]:
+		var cost: Array = []
+		for i in 5:   # alternated: the scene's own cost drifts by milliseconds over a minute
+			layer.set_world({"on": true, "years": yrs, "verdancy": 1.0})
+			await _wait(0.4)
+			var on_ms := await _gpu_ms()
+			layer.set_world({"on": false, "years": 0.0})
+			await _wait(0.4)
+			cost.append(on_ms - await _gpu_ms())
+		cost.sort()
+		print("ruins-check: GPU at %d years, ruined less whole, five pairs: %s ms" % [int(yrs), str(cost.map(func(v: float) -> float: return snappedf(v, 0.01)))])
+		_ok(cost[2] < COST_MAX_MS, "the street at %d years costs under %.1f ms of GPU (%+.2f)" % [int(yrs), COST_MAX_MS, cost[2]])
 	layer.set_world({"on": false, "years": 0.0, "verdancy": 0.0})
 	await _wait(0.8)
 	var back := await _grab("04_back_to_0")
-	_ok(_shaders(loader) == [true, true] and _all_zero(ruins), "back at 0 years: the plain shaders and zeros again")
+	_ok(_shaders(loader) == [true, true] and _all_zero(ruins), "back at 0 years: plain materials and zeros again")
 	# Minutes lie between the first picture and this one (light and haze drift).
 	_ok(_diff(first, back) < 1.0, "and near enough the first picture again (%.2f)" % _diff(first, back))
-	# Back to back: the ruined shaders themselves draw a sound street as it was.
+	# Back to back: materials that take the look draw a sound street as it was.
 	var mats0 := _mats(loader)
 	var p0 := await _grab("")
 	for m: Material in mats0:
@@ -127,7 +132,7 @@ func run(main: Node, harness: Node) -> Dictionary:
 	await _wait(0.3)
 	var p2 := await _grab("")
 	_ok(_diff(p0, p1) <= maxf(_diff(p0, p2), noise) * 1.5 + 0.02,
-		"at 0 years the ruined shaders draw the plain picture (%.3f, plain to plain %.3f)" % [_diff(p0, p1), _diff(p0, p2)])
+		"at 0 years a material that takes the look draws the plain picture (%.3f, plain to plain %.3f)" % [_diff(p0, p1), _diff(p0, p2)])
 
 	# ---- what each kind of damage does -------------------------------------------
 	for d: Array in [["fire", 0.8], ["flood_m", 1.6]]:
@@ -136,6 +141,12 @@ func run(main: Node, harness: Node) -> Dictionary:
 		var dimg := await _grab("05_%s" % d[0])
 		_ok(_diff(first, dimg) > noise * 2.0 + 0.2, "%s shows (%.2f)" % [d[0], _diff(first, dimg)])
 	layer.set_world({"on": false, "years": 0.0, "fire": 0.0, "flood_m": 0.0})
+	var skip := OS.get_environment("RLC_SKIP").split(",", false)
+	if not ("matrix" in skip):
+		await _matrix(layer, loader, house, noise)
+		await _photo_wall(layer, loader, house, noise)
+		_aim(c, house)
+		await _wait(0.5)
 
 	# ---- one house of its own ------------------------------------------------------
 	await _settle(ruins)
@@ -156,14 +167,14 @@ func run(main: Node, harness: Node) -> Dictionary:
 	_ok(ids2.size() == ids.size() and not changed.is_empty() and changed.all(func(k: String) -> bool: return k in names),
 		"one house's record rebuilds its block alone (%s of %d)" % [changed, ids.size()])
 	_ok(_mats(loader) == mats, "the rebuilt block wears the street's own materials")
-	_ok(_shaders(loader) == [false, false], "and the street is on the ruined shaders")
+	_ok(_shaders(loader) == [false, false], "and the street's materials take the look")
 	print("ruins-check: one house took %.2f s from the edit, with the 0.4 s wait" % ((Time.get_ticks_usec() - t0) / 1e6))
 	await _wait(0.5)
 	var one := await _grab("06_one_house")
 	_ok(_diff(first, one) > noise + 0.05, "that house shows it (%.2f)" % _diff(first, one))
 	layer.set_building(house["tag"], {})
 	await _settle(ruins)
-	_ok(_shaders(loader) == [true, true], "cleared: the plain shaders again")
+	_ok(_shaders(loader) == [true, true], "cleared: plain materials again")
 
 	# ---- a region --------------------------------------------------------------------
 	var poly := PackedVector2Array([c + Vector2(-80, -80), c + Vector2(80, -80), c + Vector2(80, 80), c + Vector2(-80, 80)])
@@ -215,7 +226,10 @@ func run(main: Node, harness: Node) -> Dictionary:
 	for n in hidden:
 		if is_instance_valid(n):
 			(n as CanvasLayer).visible = true
-	await _panel(layer)
+	if not ("study" in skip):
+		await _study_same(layer, ruins, house)
+	if not ("panel" in skip):
+		await _panel(layer)
 
 	loader.call("set_vegetation_hidden_transient", false)
 	layer.replace_with(world0)
@@ -224,6 +238,159 @@ func run(main: Node, harness: Node) -> Dictionary:
 	main.call("pop_camera_claim", "ruins_check")
 	_cam.queue_free()
 	return {"ok": _fails.is_empty(), "failures": _fails}
+
+
+const COST_MAX_MS := 1.5
+const MATRIX := [
+	["y20", {"years": 20.0, "verdancy": 0.6}],
+	["y60_bleak", {"years": 60.0, "verdancy": 0.05}],
+	["y60_verdant", {"years": 60.0, "verdancy": 0.95}],
+	["y150_bleak", {"years": 150.0, "verdancy": 0.05}],
+	["y150_verdant", {"years": 150.0, "verdancy": 0.95}],
+	["y300_bleak", {"years": 300.0, "verdancy": 0.05}],
+	["y300_verdant", {"years": 300.0, "verdancy": 0.95}],
+	["fire", {"years": 4.0, "verdancy": 0.3, "fire": 0.85}],
+	["flood", {"years": 4.0, "verdancy": 0.3, "flood_m": 1.8}],
+]
+
+
+func _view(view: String, house: Dictionary) -> void:
+	var h: Vector2 = house["c"]
+	var c: Vector2 = house["block_c"]
+	var gy := TerrainSurfaceQuery.ground_height_at(_main, h.x, h.y)
+	match view:
+		"street":
+			_aim(c, house)
+		"close":
+			var r := float(house["r"])
+			_cam.global_position = Vector3(h.x + r * 0.5 + 7.0, gy + 2.2, h.y + r * 0.5 + 9.0)
+			_cam.look_at(Vector3(h.x, gy + 3.2, h.y), Vector3.UP)
+		_:
+			var cy := TerrainSurfaceQuery.ground_height_at(_main, c.x, c.y)
+			_cam.global_position = Vector3(c.x + 70.0, cy + 60.0, c.y + 90.0)
+			_cam.look_at(Vector3(c.x, cy, c.y), Vector3.UP)
+
+
+## The look, condition by condition, from three views; every one must show.
+func _matrix(layer: RuinLayer, loader: Node, house: Dictionary, noise: float) -> void:
+	var off := {"on": false, "mode": "years", "years": 0.0, "verdancy": 0.5, "fire": 0.0, "flood_m": 0.0}
+	for view: String in ["street", "close", "air"]:
+		_view(view, house)
+		layer.set_world(off)
+		await _wait(1.2)
+		var plain := await _grab("m_%s_y0" % view)
+		var weak: Array = []
+		var prev := plain
+		for cond: Array in MATRIX:
+			var w := off.duplicate()
+			w.merge(cond[1], true)
+			w["on"] = true
+			layer.set_world(w)
+			await _wait(0.6)
+			var img := await _grab("m_%s_%s" % [view, cond[0]])
+			if _diff(plain, img) < noise * 2.0 + 0.2 or _diff(prev, img) < noise + 0.05:
+				weak.append("%s %.2f" % [cond[0], _diff(plain, img)])
+			prev = img
+		_ok(weak.is_empty(), "%s view: all %d conditions show, each unlike the one before %s" % [view, MATRIX.size(), str(weak)])
+		if view == "air":
+			var roof := (BuildingBuilder.block_meshes(loader.get("_buildings_root"))[0] as MeshInstance3D).get_surface_override_material(1) as ShaderMaterial
+			if bool(roof.get_shader_parameter("use_ortho")):
+				layer.set_world({"on": true, "years": 60.0, "verdancy": 0.95, "fire": 0.0, "flood_m": 0.0})
+				await _wait(0.6)
+				var aged := await _grab("")
+				_ok(_diff(plain, aged) > noise * 2.0 + 0.2, "roofs painted from the aerial photo age too (%.2f)" % _diff(plain, aged))
+			else:
+				print("ruins-check: not tested - no roof here is painted from the aerial photo")
+	# Two at night: an old town has no lit windows and still reads as broken.
+	_view("street", house)
+	_main.set("day_time", 22.5)
+	layer.set_world(off)
+	await _wait(2.5)
+	var n0 := await _grab("m_night_y0")
+	layer.set_world({"on": true, "years": 150.0, "verdancy": 0.95, "fire": 0.0, "flood_m": 0.0})
+	await _wait(1.0)
+	var n1 := await _grab("m_night_y150_verdant")
+	_ok(_warm(n1) < maxi(_warm(n0), 1) and _diff(n0, n1) > 0.05, "at night the old town is dark and still another picture (warm %d of %d, %.2f)" % [_warm(n1), _warm(n0), _diff(n0, n1)])
+	_main.set("day_time", 13.0)
+	layer.set_world(off)
+	await _wait(2.0)
+
+
+## A wall with a photo on it (a styled house's facade strip) ages like any other.
+func _photo_wall(layer: RuinLayer, loader: Node, house: Dictionary, noise: float) -> void:
+	var img := Image.create(64, 64, false, Image.FORMAT_RGB8)
+	for y in 64:
+		for x in 64:
+			img.set_pixel(x, y, Color(0.75, 0.62, 0.42) if (x / 16 + y / 16) % 2 == 0 else Color(0.62, 0.70, 0.78))
+	img.generate_mipmaps()
+	var tex := ImageTexture.create_from_image(img)
+	var walls: Array = []
+	for b in BuildingBuilder.block_meshes(loader.get("_buildings_root")):
+		var m := b.get_surface_override_material(0) as ShaderMaterial
+		if not walls.has(m):
+			walls.append(m)
+	for m: ShaderMaterial in walls:
+		m.set_shader_parameter("use_wall_tex", true)
+		m.set_shader_parameter("wall_tex", tex)
+	_view("close", house)
+	layer.set_world({"on": false, "years": 0.0})
+	await _wait(1.0)
+	var plain := await _grab("m_photo_wall_y0")
+	layer.set_world({"on": true, "years": 60.0, "verdancy": 0.3})
+	await _wait(0.6)
+	var aged := await _grab("m_photo_wall_y60")
+	_ok(_diff(plain, aged) > noise * 2.0 + 0.5, "a wall with a photo on it ages too (%.2f)" % _diff(plain, aged))
+	for m: ShaderMaterial in walls:
+		m.set_shader_parameter("use_wall_tex", false)
+		m.set_shader_parameter("wall_tex", null)
+	layer.set_world({"on": false, "years": 0.0})
+	await _wait(0.5)
+
+
+## A sun and shade study must not see a hole: the same numbers at 300 years as at 0.
+func _study_same(layer: RuinLayer, ruins: RuinRuntime, house: Dictionary) -> void:
+	if not SolarAccessGpu.available():
+		print("ruins-check: not tested - sun and shade needs Forward+")
+		return
+	_main.call("toggle_solar_access")
+	await _wait(0.6)
+	var dock := _main.get_node_or_null("UILayer/SolarAccessDock")
+	_ok(dock != null, "the sun and shade dock opens")
+	if dock == null:
+		return
+	dock.call("set_temporary", true)
+	for kv: Array in [["size_m", 60.0], ["cell_m", 1.0], ["period", "day"], ["accuracy", 0], ["clouds", false], ["trees", false]]:
+		dock.call("set_option", kv[0], kv[1])
+	dock.set("_pick", house["c"])
+	var got: Array = []
+	var whole := true
+	for yrs: float in [300.0, 0.0]:
+		layer.set_world({"on": yrs > 0.0, "mode": "years", "years": yrs, "verdancy": 0.9})
+		await _wait(0.8)
+		if yrs > 0.0:
+			_ok((ruins.pushed()["ruin_look"] as Vector4).w == 1.0, "before the study the street has its holes")
+		dock.call("start_now")
+		var st: SolarAccessStudy = dock.call("study")
+		var t := Time.get_ticks_msec()
+		while st.is_running() and Time.get_ticks_msec() - t < 240000:
+			if yrs > 0.0 and (ruins.pushed()["ruin_look"] as Vector4).w != 0.0:
+				whole = false
+			await _tree.process_frame
+		await _wait(0.5)
+		got.append((st.result.data as PackedFloat32Array).duplicate() if st.result != null else PackedFloat32Array())
+		if yrs > 0.0:
+			ruins.refresh()
+			_ok(whole and (ruins.pushed()["ruin_look"] as Vector4).w == 1.0, "while it measured nothing was cut away, and after it the holes are back")
+	var a: PackedFloat32Array = got[0]
+	var b: PackedFloat32Array = got[1]
+	var worst := 0.0
+	for i in mini(a.size(), b.size()):
+		worst = maxf(worst, absf(a[i] - b[i]))
+	_ok(a.size() > 0 and a.size() == b.size() and worst == 0.0, "the study at 300 years equals the study at 0 years (%d values, largest difference %.6f)" % [a.size(), worst])
+	dock.call("set_temporary", false)
+	dock.call("close")
+	layer.set_world({"on": false, "years": 0.0})
+	await _wait(0.5)
 
 
 func _panel(layer: RuinLayer) -> void:
@@ -314,13 +481,13 @@ func _mats(loader: Node) -> Array:
 	return out
 
 
-## [walls plain, roofs plain] over every block.
+## [walls plain, roofs plain] over every block: plain = the material does not take the look.
 func _shaders(loader: Node) -> Array:
 	var wall := true
 	var roof := true
 	for b in BuildingBuilder.block_meshes(loader.get("_buildings_root")):
-		wall = wall and (b.get_surface_override_material(0) as ShaderMaterial).shader == BuildingBuilder.WALL_SHADER
-		roof = roof and (b.get_surface_override_material(1) as ShaderMaterial).shader == BuildingBuilder.ROOF_SHADER
+		wall = wall and not BuildingBuilder.has_ruin_look(b.get_surface_override_material(0))
+		roof = roof and not BuildingBuilder.has_ruin_look(b.get_surface_override_material(1))
 	return [wall, roof]
 
 

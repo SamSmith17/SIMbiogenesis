@@ -8,7 +8,7 @@ extends SceneTree
 ## Run: Godot.exe.exe --headless --path . --script core/ruins/ruins_selftest.gd
 ##      (--import first: RuinModel and RuinLayer are class_names)
 
-const EXPECTED_CHECKS := 196
+const EXPECTED_CHECKS := 200
 
 const INC := "res://core/ruins/ruin_look.gdshaderinc"
 const CHANNELS := ["grime", "peel", "moss", "rust", "crack", "glass", "roof_loss", "wall_loss",
@@ -395,7 +395,7 @@ func _test_shader_wiring() -> void:
 		# Locals of one function cannot clash; file-scope names and whatever the
 		# including shaders declare can.
 		if RegEx.create_from_string("(?m)^(?:const |uniform |global uniform )?\\w+\\s+%s\\s*[(=\\[:;]" % nm).search(inc) != null \
-				and not (nm.begins_with("rl_") or nm.begins_with("RL_") or nm.begins_with("ruin_")):
+				and not (nm.begins_with("rl_") or nm.begins_with("RL_") or nm.begins_with("RLK_") or nm.begins_with("ruin_")):
 			loose.append(nm)
 	_check("every file-scope name in the include is prefixed", loose.is_empty(), str(loose))
 	_check("its noise has no sine hash", inc.contains("rl_noise") and not inc.contains("43758") and not inc.contains("sin("))
@@ -406,12 +406,14 @@ func _test_shader_wiring() -> void:
 			"%s={\n\"type\": \"vec4\",\n\"value\": Vector4(0, 0, 0, 0)\n}" % g) and inc.contains("global uniform vec4 %s;" % g))
 	for p: String in ["building_wall", "building_roof"]:
 		var src := _read("res://core/terrain/%s.gdshader" % p)
-		_check("%s: the ruined look is behind its define" % p, src.count("#ifdef RUIN_LOOK") == src.count("#endif")
-			and src.count("#ifdef RUIN_LOOK") >= 3 and src.contains(INC))
-		# With the define gone nothing of it is left: the plain street runs the plain shader.
-		var plain := RegEx.create_from_string("(?s)#ifdef RUIN_LOOK.*?#endif").sub(src, "", true)
-		plain = RegEx.create_from_string("//[^\n]*").sub(plain, "", true)
-		_check("%s: nothing ruined in the plain shader" % p, not plain.contains("rl_") and not plain.contains("ruin_"))
+		# One shader for the plain and the ruined street (a second building shader
+		# cost 2 ms of GPU on a dense street): no define, the look behind one flat branch.
+		_check("%s: the look is in the shader itself, behind the ruined flag" % p, src.contains(INC)
+			and not src.contains("RUIN_LOOK") and src.count("if (rl_d.w > 0.5") >= 2)
+		var plain := RegEx.create_from_string("//[^\n]*").sub(src, "", true)
+		var bare := _discards_outside(plain, "rl_d.w > 0.5")
+		_check("%s: nothing is cut away unless the house is ruined" % p, bare == 0 and plain.contains("discard")
+			and plain.contains("ruin_look.w > 0.5"), "%d discard(s) outside" % bare)
 		# A parameter or file-scope name of the include named like one of the shader's own.
 		var clash: Array = []
 		for m in RegEx.create_from_string("(?m)^\\s*(?:global\\s+)?(?:uniform|varying|const)\\s+(?:flat\\s+)?\\w+\\s+(\\w+)").search_all(plain):
@@ -420,21 +422,78 @@ func _test_shader_wiring() -> void:
 		_check("%s: no name shared with the include" % p, clash.is_empty(), str(clash))
 	var wall := BuildingBuilder.make_wall_material() as ShaderMaterial
 	var roof := BuildingBuilder.make_roof_material() as ShaderMaterial
-	_check("new materials are on the plain shaders", wall.shader == BuildingBuilder.WALL_SHADER and roof.shader == BuildingBuilder.ROOF_SHADER)
+	_check("new materials do not take the look", wall.shader == BuildingBuilder.WALL_SHADER
+		and roof.shader == BuildingBuilder.ROOF_SHADER and not BuildingBuilder.has_ruin_look(wall))
 	wall.set_shader_parameter("snow_amount", 0.4)
 	BuildingBuilder.set_ruin_look(wall, true)
 	BuildingBuilder.set_ruin_look(roof, true)
-	var ruined := wall.shader
-	_check("ruined: another shader, the define in it, the settings kept", ruined != BuildingBuilder.WALL_SHADER
-		and ruined.code.contains("#define RUIN_LOOK") and roof.shader.code.contains("#define RUIN_LOOK")
+	_check("ruined: the same shader, the settings kept", wall.shader == BuildingBuilder.WALL_SHADER
+		and roof.shader == BuildingBuilder.ROOF_SHADER and BuildingBuilder.has_ruin_look(wall) and BuildingBuilder.has_ruin_look(roof)
 		and wall.get_shader_parameter("snow_amount") == 0.4 and wall.get_shader_parameter("ruin_receive") == 1.0)
-	_check("ruined shaders still count as building shaders", BuildingBuilder.is_building_shader(ruined)
+	_check("only the wall and roof shaders are building shaders", BuildingBuilder.is_building_shader(BuildingBuilder.WALL_SHADER)
 		and BuildingBuilder.is_building_shader(BuildingBuilder.ROOF_SHADER) and not BuildingBuilder.is_building_shader(Shader.new())
 		and not BuildingBuilder.is_building_shader(null))
 	BuildingBuilder.set_ruin_look(wall, false)
-	_check("and back", wall.shader == BuildingBuilder.WALL_SHADER)
-	BuildingBuilder.set_ruin_look(wall, true)
-	_check("one ruined shader for every material", wall.shader == ruined)
+	_check("and back", not BuildingBuilder.has_ruin_look(wall) and wall.get_shader_parameter("ruin_receive") == 0.0)
+	var other := ShaderMaterial.new()
+	other.shader = Shader.new()
+	BuildingBuilder.set_ruin_look(other, true)
+	_check("another material is left alone", not BuildingBuilder.has_ruin_look(other))
+	var t0 := Time.get_ticks_msec()
+	var img := RuinModel.noise_image()
+	var took := Time.get_ticks_msec() - t0
+	var mean := [0.0, 0.0, 0.0, 0.0]
+	var seam := 0.0
+	var px := RuinModel.NOISE_PX
+	for y in px:
+		for x in px:
+			var c := img.get_pixel(x, y)
+			for k in 4:
+				mean[k] += c[k] / float(px * px)
+		seam = maxf(seam, absf(img.get_pixel(0, y).r - img.get_pixel(px - 1, y).r))
+		seam = maxf(seam, absf(img.get_pixel(y, 0).g - img.get_pixel(y, px - 1).g))
+	_check("the look's noise: four fields about 0.5, seamless, the same every time", img.get_data() == RuinModel.noise_image().get_data()
+		and mean.all(func(m: float) -> bool: return absf(m - 0.5) < 0.02) and seam < 0.08
+		and img.get_pixel(5, 9).r != img.get_pixel(5, 9).g, "means %s seam %.3f, %d ms" % [mean, seam, took])
+	_check("shader mirror: the noise's size", _rl(_read(INC), "RLK_TEX_PX") == [float(RuinModel.NOISE_PX)]
+		and wall.get_shader_parameter("ruin_noise") == BuildingBuilder.ruin_noise_texture())
+	# A sun and shade study must measure whole houses.
+	var rt := _read("res://core/ruins/ruin_runtime.gd")
+	var study := _read("res://core/solaraccess/solar_access_study.gd")
+	_check("a sun and shade study switches the missing parts off", rt.contains("not study_running()")
+		and study.contains("add_to_group(\"%s\")" % RuinRuntime.STUDY_GROUP)
+		and study.count("call_group(\"%s\", \"refresh\")" % RuinRuntime.GROUP) >= 3)
+	var free := RuinModel.world_vecs({"on": true, "years": 300.0}, 2026.0, 0.5, 2, false, true)
+	var cut := RuinModel.world_vecs({"on": true, "years": 300.0}, 2026.0, 0.5, 2, true, true)
+	_check("the geometry switch is the look's w", (free["ruin_look"] as Vector4).w == 0.0 and (cut["ruin_look"] as Vector4).w == 1.0
+		and free["ruin_world"] == cut["ruin_world"])
+
+
+## How many `discard`s in `src` stand outside every `if (...)` whose condition holds `need`.
+func _discards_outside(src: String, need: String) -> int:
+	var stack: Array = []
+	var last := 0
+	var bad := 0
+	var i := 0
+	while i < src.length():
+		var ch := src[i]
+		if ch == "{":
+			stack.append(src.substr(last, i - last))
+			last = i + 1
+		elif ch == "}":
+			stack.pop_back()
+			last = i + 1
+		elif ch == ";":
+			last = i + 1
+		elif src.substr(i, 7) == "discard":
+			var ok := false
+			for c: String in stack:
+				ok = ok or c.contains(need)
+			if not ok:
+				bad += 1
+			i += 6
+		i += 1
+	return bad
 
 
 func _test_runtime_helpers() -> void:

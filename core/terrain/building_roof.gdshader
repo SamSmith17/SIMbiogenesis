@@ -47,15 +47,15 @@ uniform vec3 snow_color : source_color = vec3(0.90, 0.93, 0.98);
 global uniform float veg_sky_fill;
 uniform float sky_fill_gain : hint_range(0.0, 3.0) = 1.0;
 
-// Ruins (F-045): compiled only into the ruined variant (BuildingBuilder.set_ruin_look puts the define in).
-#ifdef RUIN_LOOK
+// Ruins (F-045). With nothing ruined rl_d.w is 0 and every block below is one skipped branch.
 #include "res://core/ruins/ruin_look.gdshaderinc"
 varying flat vec4 rl_a;
 varying flat vec4 rl_b;
 varying flat vec4 rl_c;
 varying flat vec4 rl_d;
-varying float rl_h;
-#endif
+varying flat vec4 rl_e;
+// x = metres above the base, y = metres above the eave
+varying vec2 rl_h;
 
 varying vec2 v_geo_uv;
 varying vec3 v_world_pos;
@@ -107,18 +107,18 @@ void vertex() {
 	v_geo_uv = UV2;
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_world_normal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
-#ifdef RUIN_LOOK
 	vec4 rl_va;
 	vec4 rl_vb;
 	vec4 rl_vc;
 	vec4 rl_vd;
-	rl_channels(CUSTOM1, CUSTOM0.x, int(CUSTOM0.w + 0.5), clamp(int(round(COLOR.a * 4.0)), 0, 4), rl_va, rl_vb, rl_vc, rl_vd);
+	vec4 rl_ve;
+	rl_channels(CUSTOM1, CUSTOM0.x, int(CUSTOM0.w + 0.5), clamp(int(round(COLOR.a * 4.0)), 0, 4), rl_va, rl_vb, rl_vc, rl_vd, rl_ve);
 	rl_a = rl_va;
 	rl_b = rl_vb;
 	rl_c = rl_vc;
 	rl_d = rl_vd;
-	rl_h = CUSTOM0.y;
-#endif
+	rl_e = rl_ve;
+	rl_h = vec2(CUSTOM0.y, CUSTOM0.y - CUSTOM0.z);
 }
 
 void fragment() {
@@ -129,6 +129,42 @@ void fragment() {
 
 	int mat = int(round(COLOR.a * 4.0));
 	float pitched = step(0.5, COLOR.a);
+	// Ruins: where the roof has fallen in it is not drawn; next to a hole the
+	// sheathing is gone and the rafters stand bare.
+	vec2 rl_fw = vec2(fwidth(UV.x), fwidth(UV.y)) + 1e-4;
+	float rl_px = max(rl_fw.x, rl_fw.y);
+	float rl_edge = 1.0;
+	float rl_rafter = 0.0;
+	float rl_under = 0.0;
+	if (rl_d.w > 0.5) {
+		if (rl_b.z > 0.002) {
+			rl_edge = rl_fall_edge(rl_fall(v_world_pos.xz, rl_e.w), rl_b.z);
+			if (ruin_look.w > 0.5) {
+				if (rl_edge < 0.0) {
+					discard;
+				}
+				if (rl_edge < 0.045 && mat != 1 && pitched > 0.5) {
+					float rl_r = abs(fract(UV.x / RLK_RAFTER_M) - 0.5);
+					if (rl_r < 0.40 - rl_fw.x * 0.5 && rl_px < 0.25) {
+						discard;
+					}
+					rl_rafter = 1.0;
+				}
+			}
+		}
+		rl_under = max(rl_under, step(dot(v_world_normal, CAMERA_POSITION_WORLD - v_world_pos), 0.0));
+		if (rl_under > 0.5) {
+			// Seen from inside the shell: the underside, in the dark, and nothing more.
+			ALBEDO = vec3(0.20, 0.17, 0.14) * RLK_INSIDE
+				* (0.7 + 0.6 * rl_hash(vec2(floor(UV.x / RLK_RAFTER_M), rl_e.w * 31.0)));
+			ROUGHNESS = 1.0;
+			if (dot(NORMAL, VIEW) < 0.0) {
+				NORMAL = -NORMAL;
+			}
+		}
+	}
+	// (a fragment() may not return: the rest of the body is one branch, not re-indented)
+	if (rl_under < 0.5) {
 	float metal = 0.0;
 	float rough = roof_roughness;
 
@@ -243,12 +279,29 @@ void fragment() {
 		}
 	}
 
-#ifdef RUIN_LOOK
-	// After the photo is laid on, so a roof painted from the air ages too.
-	base_rgb = rl_plain(base_rgb, rl_h, rl_noise(v_world_pos.xz * 0.55 + 3.0), 1.0, rl_a, rl_c, rl_d);
-	rough = mix(rough, 0.95, rl_a.x * 0.7);
-	metal *= 1.0 - 0.8 * rl_a.x;
-#endif
+	// Ruins, after the photo is laid on, so a roof painted from the air ages too.
+	if (rl_d.w > 0.5) {
+		float rl_bare;
+		float rl_ro;
+		float rl_li;
+		float rl_no = smoothstep(-0.25, 0.5, -v_world_normal.z);
+		base_rgb = rl_roof(base_rgb, UV, v_world_pos.xz, rl_h.y, rl_edge, rl_px, mat, pitched, rl_no,
+			rl_a, rl_b, rl_c, rl_e, rl_bare, rl_ro, rl_li);
+		if (rl_rafter > 0.5) {
+			base_rgb = vec3(0.16, 0.13, 0.10) * (0.7 + 0.6 * rl_hash(vec2(floor(UV.x / RLK_RAFTER_M), rl_e.w * 31.0)));
+		}
+		// Roughness also feeds the depth pass, which runs on every layer of a street:
+		// it comes off the flat channels, never off the look's noise.
+		rough = mix(rough, 0.97, clamp(rl_a.x * 0.7 + rl_a.z * 0.4, 0.0, 1.0));
+		metal *= 1.0 - clamp(rl_ro + rl_a.x * 0.8, 0.0, 1.0);
+		if (rl_under > 0.5) {
+			// Seen from inside the shell: the underside, in the dark.
+			base_rgb = vec3(0.20, 0.17, 0.14) * RLK_INSIDE * (0.6 + 0.8 * rl_luma(base_rgb));
+			if (dot(NORMAL, VIEW) < 0.0) {
+				NORMAL = -NORMAL;
+			}
+		}
+	}
 
 	if (roof_relief > 0.001 && hgt != 0.0) {
 		// Bump from screen derivatives of the height (Mikkelsen 2010).
@@ -298,4 +351,5 @@ void fragment() {
 		float sf_up = mix(0.55, 1.0, clamp(v_world_normal.y * 0.5 + 0.5, 0.0, 1.0));
 		EMISSION += ALBEDO * sf_tint * (veg_sky_fill * sky_fill_gain * 1.6 * sf_up);
 	}
+	}  // rl_under
 }

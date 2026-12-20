@@ -146,6 +146,9 @@ func start(main: Node, options: Dictionary, overlay: SolarAccessOverlay, at: Vec
 	_t0 = Time.get_ticks_msec()
 	state = WEATHER
 	set_process(true)
+	# Ruins (F-045): nothing is missing from the street while it is measured.
+	add_to_group("solar_access_studies")
+	get_tree().call_group("ruin_runtimes", "refresh")
 	return ""
 
 
@@ -154,9 +157,12 @@ func is_running() -> bool:
 
 
 func cancel() -> void:
+	var was := is_running()
 	_put_back()
 	_drop_gpu()
 	state = IDLE
+	if was and is_inside_tree():
+		get_tree().call_group("ruin_runtimes", "refresh")
 
 
 func _ready() -> void:
@@ -200,6 +206,7 @@ func _process(delta: float) -> void:
 				took_s = float(Time.get_ticks_msec() - _t0) / 1000.0
 				state = DONE
 				set_process(false)
+				get_tree().call_group("ruin_runtimes", "refresh")
 				_overlay.show_result(result, "energy")
 				_drop_gpu()
 				finished.emit(result)

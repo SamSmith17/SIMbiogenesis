@@ -412,6 +412,52 @@ static func world_vecs(world: Dictionary, now_y: float, wet: float, tier: int,
 	}
 
 
+## The look's noise (shader constant RLK_TEX_PX): side of noise_image().
+const NOISE_PX := 128
+
+
+## Four unrelated smooth fields 0..1 for the look's shader, one a channel:
+## value noise on a lattice of 8 cells a side plus half as much on 16, so the
+## picture is seamless, the same on every run, and its mean is 0.5. No randf.
+static func noise_image() -> Image:
+	var n := NOISE_PX
+	var data := PackedByteArray()
+	data.resize(n * n * 4)
+	for ch in 4:
+		var field := PackedFloat32Array()
+		field.resize(n * n)
+		var sum := 0.0
+		for oct: Array in [[8, 1.0], [16, 0.5]]:
+			var cells: int = oct[0]
+			var lat := PackedFloat32Array()
+			lat.resize(cells * cells)
+			for i in cells * cells:
+				lat[i] = float(hash(Vector3i(i, cells, ch * 7919 + 13)) % 100003) / 100003.0
+			var step := float(cells) / float(n)
+			for y in n:
+				var fy := y * step
+				var y0 := int(fy)
+				var ty := fy - y0
+				ty = ty * ty * (3.0 - 2.0 * ty)
+				var r0 := (y0 % cells) * cells
+				var r1 := ((y0 + 1) % cells) * cells
+				for x in n:
+					var fx := x * step
+					var x0 := int(fx)
+					var tx := fx - x0
+					tx = tx * tx * (3.0 - 2.0 * tx)
+					var c0 := x0 % cells
+					var c1 := (x0 + 1) % cells
+					field[y * n + x] += float(oct[1]) * lerpf(lerpf(lat[r0 + c0], lat[r0 + c1], tx), lerpf(lat[r1 + c0], lat[r1 + c1], tx), ty)
+		for v in field:
+			sum += v
+		var mean := sum / float(n * n)
+		for i in n * n:
+			# Spread about the mean: a lattice sum sits close to its middle.
+			data[i * 4 + ch] = clampi(roundi((0.5 + (field[i] - mean) * 1.25) * 255.0), 0, 255)
+	return Image.create_from_data(n, n, false, Image.FORMAT_RGBA8, data)
+
+
 ## How damp a place is, from its year's rain: moss needs it. Unknown = 0.5.
 static func wetness(annual_mm: float) -> float:
 	if not is_finite(annual_mm) or annual_mm < 0.0:

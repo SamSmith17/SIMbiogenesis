@@ -1,29 +1,46 @@
 extends RefCounted
 
-## What the ruined street costs on the GPU (F-045), variants alternated back to back:
+## What the ruined street costs on the GPU (F-045), conditions alternated back to back:
 ##   tools\harness.ps1 -World berlin -RunScript res://tools/bench/ruins_cost_bench.gd -Label ruins_cost -Timeout 1500 -UserArgs @("--window-size=1920x1080")
-## plain = the stock shaders, ruined = the ruined ones at 60 years,
-## plain_copy = the stock text in a shader made at run time (2026-12-20 on Berlin
-## it cost as much as the ruined one: the cost is having a second shader, not
-## its work; a shader file or a duplicate() costs the same, a new material does
-## not help), copy_drawn_first = that copy with render_priority -100 (draw order
-## moves it a little). The materials are read off the street at
-## every swap and each variant's picture is compared with the plain one: a swap on
-## materials nobody draws reads as "free".
+## Since Phase 3 the look is part of the wall and roof shaders themselves (one
+## shader each). Until then the ruined street ran a second pair of shaders made
+## at run time, and on Berlin ANY second building shader cost about 2 ms on the
+## street view (measured 2026-12-20 on the commit before: plain 28.1 ms,
+## ruined +2.4, the stock text as a run-time copy +2.0), which is why.
+## Conditions:
+##   plain    = the street's materials do not take the look (ruin_receive 0)
+##   y0       = they do, and the world is at 0 years (what an untouched world pays)
+##   y60, y300 = the world at 60 / 300 years, verdant
+##   y60_bleak = 60 years with no plants
+##   y60_whole = 60 years with nothing cut away (as during a sun and shade study)
+##   y60_tier0 = 60 years at the lowest detail
+## Each condition's picture is compared with the plain one: a condition nobody
+## draws reads as "free". Env RCB_ONLY=a,b limits the conditions (plain is kept),
+## RCB_ROUNDS the rounds.
 
-const ROUNDS := 6
+var ROUNDS := 6
+const CONDS := {
+	"plain": {},
+	"y0": {"on": false},
+	"y60": {"on": true, "years": 60.0, "verdancy": 1.0},
+	"y300": {"on": true, "years": 300.0, "verdancy": 1.0},
+	"y60_bleak": {"on": true, "years": 60.0, "verdancy": 0.0},
+	"y60_whole": {"on": true, "years": 60.0, "verdancy": 1.0},
+	"y60_tier0": {"on": true, "years": 60.0, "verdancy": 1.0},
+	"y300_whole": {"on": true, "years": 300.0, "verdancy": 1.0},
+}
 var _tree: SceneTree
 var _main: Node
 var _loader: Node
-var _made: Dictionary = {}   # variant -> {base shader: shader}
-var _orig: Dictionary = {}   # block MeshInstance3D -> [material 0, material 1]
-var _dups: Dictionary = {}   # variant -> {material: its own copy}
+var _ruins: RuinRuntime
 
 
 func run(main: Node, _harness: Node) -> Dictionary:
 	_main = main
 	_tree = main.get_tree()
 	_loader = main.get_node("TerrainLoader")
+	if OS.has_environment("RCB_ROUNDS"):
+		ROUNDS = maxi(1, int(OS.get_environment("RCB_ROUNDS")))
 	main.set("time_scale", 0.0)
 	main.set("day_time", 13.0)
 	for n in main.find_children("*", "CanvasLayer", true, false):
@@ -37,22 +54,17 @@ func run(main: Node, _harness: Node) -> Dictionary:
 	main.add_child(cam)
 	main.call("push_camera_claim", "ruins_cost", {"camera_id": cam.get_instance_id(), "hide_player_mesh": true})
 	_loader.call("set_vegetation_hidden_transient", true)
-	var ruins: RuinRuntime = _loader.call("ruins")
-	ruins.layer.replace_with({"world": {"on": true, "mode": "years", "years": 60.0, "verdancy": 1.0}})
+	_ruins = _loader.call("ruins")
+	_ruins.layer.replace_with({"world": {"on": true, "mode": "years", "years": 60.0, "verdancy": 1.0}})
 	await _tree.create_timer(12.0).timeout
-	while ruins.is_busy():
+	while _ruins.is_busy():
 		await _tree.process_frame
-	for base: Shader in [BuildingBuilder.WALL_SHADER, BuildingBuilder.ROOF_SHADER]:
-		var probe := ShaderMaterial.new()
-		probe.shader = base
-		BuildingBuilder.set_ruin_look(probe, true)
-		var code := probe.shader.code
-		var copy := _shader(base.code)
-		for kv: Array in [["plain", base], ["ruined", probe.shader], ["plain_copy", copy],
-				["copy_drawn_first", copy]]:
-			if not _made.has(kv[0]):
-				_made[kv[0]] = {}
-			_made[kv[0]][base] = kv[1]
+	# The runtime must not write over what a condition sets.
+	_ruins.set_process(false)
+	var names: Array = CONDS.keys()
+	var only := OS.get_environment("RCB_ONLY").split(",", false)
+	if not only.is_empty():
+		names = names.filter(func(k: String) -> bool: return k == "plain" or k in only)
 	# The street the look check stands in, from the same spot.
 	var check: RefCounted = (load("res://tools/checks/ruins_look_check.gd") as GDScript).new()
 	check.set("_main", main)
@@ -73,17 +85,18 @@ func run(main: Node, _harness: Node) -> Dictionary:
 		cam.global_position = view[1]
 		cam.look_at(view[2], Vector3.UP)
 		var pics := {}
-		for k: String in _made:      # compile first
+		for k: String in names:
 			_put(k)
-			await _tree.create_timer(2.0).timeout
+			await _tree.create_timer(1.5).timeout
 			pics[k] = main.get_viewport().get_texture().get_image()
-		var shows := _diff(pics["plain"], pics["ruined"])
+		var shows := _diff(pics["plain"], pics["y60"]) if pics.has("y60") else 1.0
+		var same := _diff(pics["plain"], pics["y0"]) if pics.has("y0") else 0.0
 		ok = ok and shows > 0.5
-		print("ruins_cost %s: ruined differs from plain by %.2f levels (%d materials)%s" % [view[0], shows, _mats().size(),
-			"" if shows > 0.5 else " - NOT DRAWN, the numbers below mean nothing"])
+		print("ruins_cost %s: 60 years differs from plain by %.2f levels, 0 years by %.2f (%d materials)%s" % [
+			view[0], shows, same, _mats().size(), "" if shows > 0.5 else " - NOT DRAWN, the numbers below mean nothing"])
 		var got := {}
 		for r in ROUNDS:
-			for k: String in _made:
+			for k: String in names:
 				_put(k)
 				for i in 35:
 					await _tree.process_frame
@@ -105,16 +118,12 @@ func run(main: Node, _harness: Node) -> Dictionary:
 			abs_ms.sort()
 			line += "\n    %-12s %.2f ms, less plain %s" % [k, abs_ms[ROUNDS / 2], str(diffs)]
 		print(line)
+	_put("plain")
+	_ruins.set_process(true)
 	main.call("pop_camera_claim", "ruins_cost")
 	_loader.call("set_vegetation_hidden_transient", false)
 	cam.queue_free()
 	return {"ok": ok}
-
-
-func _shader(code: String) -> Shader:
-	var out := Shader.new()
-	out.code = code
-	return out
 
 
 func _mats() -> Dictionary:
@@ -125,38 +134,17 @@ func _mats() -> Dictionary:
 	return out
 
 
-func _put(variant: String) -> void:
-	# *_new_material: the same shader on a NEW material put on the meshes.
-	var fresh := variant.ends_with("_new_material")
-	if _orig.is_empty():
-		for b in BuildingBuilder.block_meshes(_loader.get("_buildings_root")):
-			_orig[b] = [b.get_surface_override_material(0), b.get_surface_override_material(1)]
-	if not _dups.has(variant):
-		_dups[variant] = {}
-	for b: MeshInstance3D in _orig:
-		for si in 2:
-			var om: ShaderMaterial = _orig[b][si]
-			var want_m: ShaderMaterial = om
-			if fresh:
-				if not (_dups[variant] as Dictionary).has(om):
-					var d := om.duplicate() as ShaderMaterial
-					d.shader = _made[variant][BuildingBuilder.WALL_SHADER if si == 0 else BuildingBuilder.ROOF_SHADER]
-					d.set_shader_parameter("ruin_receive", 1.0)
-					_dups[variant][om] = d
-				want_m = _dups[variant][om]
-			if b.get_surface_override_material(si) != want_m:
-				b.set_surface_override_material(si, want_m)
-	if fresh:
-		return
-	var mats := _mats()
-	var prio := -100 if variant.ends_with("_drawn_first") else (100 if variant.ends_with("_drawn_last") else 0)
-	for m: ShaderMaterial in mats:
-		m.render_priority = prio
-		var base: Shader = BuildingBuilder.WALL_SHADER if mats[m] == 0 else BuildingBuilder.ROOF_SHADER
-		var want: Shader = _made[variant][base]
-		if m.shader != want:
-			m.shader = want
-		m.set_shader_parameter("ruin_receive", 1.0)
+func _put(cond: String) -> void:
+	var w: Dictionary = CONDS[cond]
+	var plain := cond == "plain"
+	for m: ShaderMaterial in _mats():
+		m.set_shader_parameter("ruin_receive", 0.0 if plain else 1.0)
+	var world := {"on": true, "mode": "years", "years": 60.0, "verdancy": 1.0}
+	world.merge(w, true)
+	var tier := 0 if cond.ends_with("_tier0") else 2
+	var vecs := RuinModel.world_vecs(world, float(_main.get("year")), 0.5, tier, not cond.ends_with("_whole"), true)
+	for g: String in RuinRuntime.GLOBALS:
+		RenderingServer.global_shader_parameter_set(g, vecs[g])
 
 
 func _diff(a: Image, b: Image) -> float:
