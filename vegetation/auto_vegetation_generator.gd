@@ -1001,26 +1001,33 @@ static func _place_hedge_row(layer: AutoVegetationLayer, hedge: Dictionary,
 	var pts: PackedVector2Array = hedge.get("points", PackedVector2Array())
 	if pts.size() < 2:
 		return
-	var carry := 0.0
-	for i in range(pts.size() - 1):
-		var a := pts[i]
-		var b := pts[i + 1]
-		var seg := b - a
-		var seg_len := seg.length()
-		if seg_len < 0.001:
+	# A run of real hedge, section by section (VegHedge). The map seldom says
+	# which plant or how tall: privet at its usual height, unless it does.
+	var tags: Dictionary = hedge.get("tags", {}) if hedge.get("tags") is Dictionary else {}
+	var slot := _hedge_species(tags)
+	var tall := str(tags.get("height", "")).to_float()
+	var spec_h := float((VegetationCardFactory.SPECS[slot] as Dictionary).get("height", 1.7))
+	var scale := clampf(tall / spec_h, 0.4, 2.5) if tall > 0.2 else rng.randf_range(0.9, 1.1)
+	for sec: Dictionary in VegHedge.sections(pts, false, scale):
+		var p := Vector2(float(sec["x"]), float(sec["z"]))
+		if _excluded(p, exclusion_index) or _slope_too_steep(p.x, p.y, ctx):
 			continue
-		var dir := seg / seg_len
-		var d := carry
-		while d < seg_len:
-			var p := a + dir * d
-			if not _excluded(p, exclusion_index) and not _slope_too_steep(p.x, p.y, ctx):
-				if layer.add_bulk("shrub", p.x, p.y, rng.randf() * TAU,
-						rng.randf_range(0.9, 1.3), 1.2):
-					_stat(stats, "hedges_placed")
-				else:
-					_stat(stats, "hedges_rej_budget")
-			d += HEDGE_ROW_SPACING_M
-		carry = d - seg_len
+		if layer.add_bulk(slot, p.x, p.y, float(sec["yaw"]), scale, spec_h * scale):
+			((layer.bulk[slot] as Array).back() as Dictionary)["sx"] = sec["sx"]
+			_stat(stats, "hedges_placed")
+		else:
+			_stat(stats, "hedges_rej_budget")
+
+
+static func _hedge_species(tags: Dictionary) -> String:
+	var words := ("%s %s %s" % [tags.get("species", ""), tags.get("genus", ""),
+		tags.get("taxon", "")]).to_lower()
+	for pair: Array in [["buxus", "hedge_boxwood"], ["taxus", "hedge_yew"],
+			["thuja", "hedge_arborvitae"], ["tsuga", "hedge_hemlock"],
+			["fagus", "hedge_beech"], ["carpinus", "hedge_beech"], ["crataegus", "hedge_mixed"]]:
+		if str(pair[0]) in words:
+			return str(pair[1])
+	return "hedge_privet"
 
 
 static func _edge_spawn_weight(p: Vector2, poly: PackedVector2Array, feather_m: float) -> float:

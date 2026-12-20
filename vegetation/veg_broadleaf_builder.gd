@@ -51,7 +51,11 @@ const TEX_H := 160
 ##   clump      share of sprays bunched on twig ends instead of along them
 ##   under      underside colour lift (aspen / cottonwood / olive silver)
 ##   gloss      leaf sheen highlight in the texture (glossy evergreens)
-##   leaflets   pinnate: leaflets per compound leaf
+##   leaflets   pinnate: leaflets per compound leaf (pairs along the stalk),
+##              palmcomp: leaflets from the one point
+##   leaflet    compound leaves: the outline of one leaflet
+##   leaflet_len  pinnate: a leaflet's length as a share of the leaf's
+##   twig       twig colour (default a plain brown)
 const FORMS := {
 	"deciduous": {"leaf": "ovate", "leaf_cm": 9.0, "spray_m": 0.95, "aspect": 0.62,
 		"fill": 1.0, "shell": 6.0, "face_up": 0.6, "droop": 0.12, "upturn": 0.15,
@@ -122,6 +126,76 @@ const FORMS := {
 	"acacia": {"leaf": "fine", "leaf_cm": 12.0, "spray_m": 0.9, "aspect": 0.7,
 		"fill": 0.9, "shell": 5.0, "face_up": 0.9, "droop": 0.0, "upturn": 0.0,
 		"clump": 0.5, "leaflets": 14},
+	# --- eastern North America (New England) ---
+	# Red oak group (red, black): bristle-tipped lobes cut half way in, in
+	# tufts at the ends of stout straight limbs.
+	"red_oak": {"leaf": "red_oak", "leaf_cm": 17.0, "spray_m": 1.05, "aspect": 0.68,
+		"fill": 1.0, "shell": 6.0, "face_up": 0.6, "droop": 0.08, "upturn": 0.15,
+		"clump": 0.6, "gloss": 0.15},
+	"black_oak": {"leaf": "red_oak", "leaf_cm": 18.0, "spray_m": 1.05, "aspect": 0.68,
+		"fill": 0.95, "shell": 6.0, "face_up": 0.58, "droop": 0.12, "upturn": 0.1,
+		"clump": 0.65, "gloss": 0.45},
+	# White oak: even rounded lobes, blue-green, on wide level limbs.
+	"white_oak": {"leaf": "lobed", "leaf_cm": 16.0, "spray_m": 1.05, "aspect": 0.66,
+		"fill": 0.95, "shell": 6.0, "face_up": 0.68, "droop": 0.08, "upturn": 0.12,
+		"clump": 0.6, "under": 0.15},
+	# Red maple: small three-lobed leaves, pale beneath, on fine red twigs.
+	"red_maple": {"leaf": "palmate3", "leaf_cm": 9.5, "spray_m": 0.9, "aspect": 0.64,
+		"fill": 1.0, "shell": 6.0, "face_up": 0.55, "droop": 0.12, "upturn": 0.18,
+		"clump": 0.4, "under": 0.25, "twig": Color(0.36, 0.15, 0.11)},
+	# Sugar maple: five clean lobes, a very full even crown.
+	"sugar_maple": {"leaf": "palmate5", "leaf_cm": 13.0, "spray_m": 1.0, "aspect": 0.66,
+		"fill": 1.15, "shell": 8.0, "face_up": 0.66, "droop": 0.1, "upturn": 0.12,
+		"clump": 0.4},
+	# Norway maple: the same leaf, wider and darker; the densest shade of all.
+	"norway_maple": {"leaf": "palmate5", "leaf_cm": 15.0, "spray_m": 1.0, "aspect": 0.7,
+		"fill": 1.3, "shell": 10.0, "face_up": 0.72, "droop": 0.1, "upturn": 0.05,
+		"clump": 0.45, "gloss": 0.2},
+	# Black and yellow birch: toothed ovals in pairs on slender level twigs.
+	"black_birch": {"leaf": "serrate", "leaf_cm": 9.0, "spray_m": 0.95, "aspect": 0.55,
+		"fill": 0.9, "shell": 5.0, "face_up": 0.68, "droop": 0.2, "upturn": 0.1,
+		"clump": 0.25, "gloss": 0.15},
+	"yellow_birch": {"leaf": "serrate", "leaf_cm": 9.5, "spray_m": 0.95, "aspect": 0.55,
+		"fill": 0.9, "shell": 5.0, "face_up": 0.65, "droop": 0.28, "upturn": 0.05,
+		"clump": 0.25},
+	# Shagbark hickory: five big leaflets, coarse twigs, a tall ragged oval.
+	"hickory": {"leaf": "pinnate", "leaf_cm": 34.0, "spray_m": 1.15, "aspect": 0.74,
+		"fill": 0.95, "shell": 5.0, "face_up": 0.55, "droop": 0.25, "upturn": 0.05,
+		"clump": 0.6, "leaflets": 3, "leaflet": "obovate", "leaflet_len": 0.46},
+	# White ash: seven leaflets, upswept, an open crown that lets light in.
+	"white_ash": {"leaf": "pinnate", "leaf_cm": 28.0, "spray_m": 1.1, "aspect": 0.72,
+		"fill": 0.8, "shell": 4.0, "face_up": 0.6, "droop": 0.12, "upturn": 0.22,
+		"clump": 0.55, "leaflets": 4, "leaflet": "elliptic", "leaflet_len": 0.36,
+		"under": 0.2},
+	# Black cherry: narrow shining finely toothed leaves that hang a little.
+	"black_cherry": {"leaf": "lance_serrate", "leaf_cm": 10.0, "spray_m": 0.9, "aspect": 0.55,
+		"fill": 0.9, "shell": 5.0, "face_up": 0.5, "droop": 0.3, "upturn": 0.05,
+		"clump": 0.3, "gloss": 0.4},
+	# Black locust: feathery leaves of many small oval leaflets in separate
+	# airy clouds at the ends of crooked limbs.
+	"black_locust": {"leaf": "pinnate", "leaf_cm": 24.0, "spray_m": 0.95, "aspect": 0.72,
+		"fill": 1.05, "shell": 5.0, "face_up": 0.55, "droop": 0.25, "upturn": 0.08,
+		"clump": 0.6, "leaflets": 9, "leaflet": "oblong", "leaflet_len": 0.19},
+	# Horse chestnut: seven broad leaflets fanned from one point, in heavy
+	# layers on limbs that sweep down and turn up at the end.
+	"horse_chestnut": {"leaf": "palmcomp", "leaf_cm": 27.0, "spray_m": 1.1, "aspect": 0.76,
+		"fill": 1.25, "shell": 9.0, "face_up": 0.74, "droop": 0.24, "upturn": 0.18,
+		"clump": 0.55, "leaflets": 7, "leaflet": "obovate"},
+	# American elm: rough toothed ovals on fine twigs that arch over and hang.
+	"elm": {"leaf": "serrate", "leaf_cm": 10.0, "spray_m": 0.95, "aspect": 0.52,
+		"fill": 0.9, "shell": 5.0, "face_up": 0.5, "droop": 0.5, "upturn": 0.0,
+		"clump": 0.25},
+	# Basswood (linden): big heart-shaped leaves, pale beneath.
+	"basswood": {"leaf": "heart", "leaf_cm": 15.0, "spray_m": 1.0, "aspect": 0.66,
+		"fill": 1.15, "shell": 8.0, "face_up": 0.64, "droop": 0.25, "upturn": 0.05,
+		"clump": 0.4, "under": 0.2},
+	# Tupelo (black gum): glossy smooth ovals in flat level tiers.
+	"tupelo": {"leaf": "obovate", "leaf_cm": 10.0, "spray_m": 0.8, "aspect": 0.62,
+		"fill": 1.0, "shell": 6.0, "face_up": 0.85, "droop": 0.05, "upturn": 0.0,
+		"clump": 0.5, "gloss": 0.5},
+	"sassafras": {"leaf": "trident", "leaf_cm": 13.0, "spray_m": 0.8, "aspect": 0.64,
+		"fill": 0.9, "shell": 5.0, "face_up": 0.8, "droop": 0.05, "upturn": 0.2,
+		"clump": 0.6, "twig": Color(0.26, 0.34, 0.12)},
 	"banana": {"leaf": "lance", "leaf_cm": 60.0, "spray_m": 1.6, "aspect": 0.55,
 		"fill": 0.9, "shell": 4.0, "face_up": 0.4, "droop": 0.4, "upturn": 0.0,
 		"clump": 0.9, "gloss": 0.3},
@@ -328,6 +402,14 @@ static func _place_spray(verts: PackedVector3Array, uvs: PackedVector2Array,
 ## V across, the twig on the centre line. Leaves are drawn to scale against
 ## the spray length, on side twiglets when they are small.
 static func leaf_texture(spec: Dictionary, form: Dictionary, seed: int) -> ImageTexture:
+	return ImageTexture.create_from_image(
+		finalize_cutout(leaf_image(spec, form, seed), ALPHA_CUT))
+
+
+## The same picture before its mip chain (VegShrubBuilder puts two of these
+## in one texture). `spray_l_m` > 0 gives the real length the picture spans.
+static func leaf_image(spec: Dictionary, form: Dictionary, seed: int,
+		spray_l_m: float = -1.0) -> Image:
 	var img := Image.create(TEX_W, TEX_H, false, Image.FORMAT_RGBA8)
 	img.fill(Color(0, 0, 0, 0))
 	var rng := RandomNumberGenerator.new()
@@ -335,13 +417,16 @@ static func leaf_texture(spec: Dictionary, form: Dictionary, seed: int) -> Image
 	var top: Color = spec.get("top", Color(0.18, 0.38, 0.10))
 	var bottom: Color = spec.get("bottom", Color(0.24, 0.16, 0.06))
 	var hi: Color = spec.get("highlight", Color(0.42, 0.52, 0.16))
-	var twig_col := Color(0.24, 0.17, 0.11)
+	var twig_col: Color = form.get("twig", Color(0.24, 0.17, 0.11))
 	var style := str(form["leaf"])
-	var spray_l := float(form["spray_m"]) * SPRAY_SCALE
-	# Pixels per metre along the twig, and the leaf length in pixels.
-	var ppm := float(TEX_W) * 0.94 / spray_l
-	var leaf_px := clampf(float(form["leaf_cm"]) / 100.0 * ppm, 10.0, float(TEX_H) * 0.62)
+	var spray_l := spray_l_m if spray_l_m > 0.0 else float(form["spray_m"]) * SPRAY_SCALE
+	var leaf_px := leaf_pixels(form, spray_l)
 	var cy := float(TEX_H) * 0.5
+	if bool(form.get("single", false)):
+		# The whole picture is one compound leaf.
+		_compound_leaf(img, Vector2(3, cy), 0.0, float(TEX_W) * 0.94, "pinnate",
+			top, form, rng)
+		return img
 	var stem_end := Vector2(float(TEX_W) * 0.86, cy + rng.randf_range(-6, 6))
 	var twigs: Array = [[Vector2(2, cy), stem_end]]
 	# Small leaves need more twig to hang on: side twiglets.
@@ -362,7 +447,15 @@ static func leaf_texture(spec: Dictionary, form: Dictionary, seed: int) -> Image
 		var b: Vector2 = t[1]
 		var tl := a.distance_to(b)
 		var tdir := (b - a) / maxf(tl, 0.001)
-		var step := leaf_px * (0.30 if style != "pinnate" else 0.6)
+		var step := leaf_px * 0.30
+		if style == "pinnate":
+			step = leaf_px * (0.6 if int(form.get("leaflets", 9)) < 7 else 0.36)
+		elif style == "palmcomp":
+			step = leaf_px * 0.46
+		elif style == "needle":
+			step = maxf(leaf_px * 0.24, 3.0)
+		elif style == "scale":
+			step = leaf_px * 0.34
 		var n := maxi(int(tl / step), 1)
 		for j in n:
 			var f := (float(j) + 0.6) / float(n)
@@ -370,7 +463,8 @@ static func leaf_texture(spec: Dictionary, form: Dictionary, seed: int) -> Image
 				continue
 			var p := a.lerp(b, f)
 			var sgn := 1.0 if j % 2 == 0 else -1.0
-			var ang := atan2(tdir.y, tdir.x) + sgn * deg_to_rad(rng.randf_range(38.0, 70.0))
+			var ang := atan2(tdir.y, tdir.x) + sgn * deg_to_rad(
+				rng.randf_range(38.0, 70.0) if style != "scale" else rng.randf_range(26.0, 40.0))
 			leaves.append([p, ang, leaf_px * rng.randf_range(0.78, 1.08)])
 		leaves.append([b, atan2(tdir.y, tdir.x) + rng.randf_range(-0.25, 0.25), leaf_px])
 	for t in twigs:
@@ -380,7 +474,62 @@ static func leaf_texture(spec: Dictionary, form: Dictionary, seed: int) -> Image
 		if rng.randf() < 0.15:
 			col = col.lerp(hi, 0.45)
 		_leaf(img, lf[0], float(lf[1]), float(lf[2]), style, col, form, rng)
-	return ImageTexture.create_from_image(finalize_cutout(img, ALPHA_CUT))
+	return img
+
+
+## The leaf's length in pixels on a picture that spans `spray_l` metres.
+static func leaf_pixels(form: Dictionary, spray_l: float) -> float:
+	var ppm := float(TEX_W) * 0.94 / maxf(spray_l, 0.02)
+	return clampf(float(form["leaf_cm"]) / 100.0 * ppm, 10.0, float(TEX_H) * 0.62)
+
+
+## A patch of leaves every which way with a ragged edge: the inside of a
+## shrub or hedge. Spans `size_m` across; the darkest leaves lie deepest.
+static func leaf_mass_image(spec: Dictionary, form: Dictionary, seed: int,
+		size_m: float) -> Image:
+	var img := Image.create(TEX_W, TEX_H, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed
+	var top: Color = spec.get("top", Color(0.18, 0.38, 0.10))
+	var bottom: Color = spec.get("bottom", Color(0.24, 0.16, 0.06))
+	var style := str(form["leaf"])
+	var leaf_px := leaf_pixels(form, size_m)
+	var small := style == "needle"
+	if small:
+		leaf_px = maxf(leaf_px, 12.0) * 2.6
+	var n := clampi(int(float(TEX_W * TEX_H) * 2.1 / (leaf_px * leaf_px * 0.36)), 24, 300)
+	for i in n:
+		var a := rng.randf() * TAU
+		var r := sqrt(rng.randf())
+		var p := Vector2(float(TEX_W) * (0.5 + 0.43 * r * cos(a)),
+			float(TEX_H) * (0.5 + 0.40 * r * sin(a)))
+		var f := float(i) / float(n)
+		var col := bottom.lerp(top, rng.randf_range(0.4, 0.75) + 0.3 * f).darkened(0.16 * (1.0 - f))
+		var ang := rng.randf() * TAU
+		var ln := leaf_px * rng.randf_range(0.75, 1.1)
+		p -= Vector2(cos(ang), sin(ang)) * ln * 0.5
+		if small:
+			_needle_sprig(img, p, ang, ln, col, rng)
+		else:
+			_leaf(img, p, ang, ln, style, col, form, rng)
+	return img
+
+
+## A twig lined with needles both sides (yew, hemlock).
+static func _needle_sprig(img: Image, base: Vector2, ang: float, length: float,
+		col: Color, rng: RandomNumberGenerator) -> void:
+	var axis := Vector2(cos(ang), sin(ang))
+	_stroke(img, base, base + axis * length, 1.2, col.darkened(0.4))
+	var n := maxi(int(length / 4.0), 4)
+	for i in n:
+		var f := (float(i) + 0.5) / float(n)
+		for sgn: float in [-1.0, 1.0]:
+			var a := ang + sgn * deg_to_rad(rng.randf_range(55.0, 75.0))
+			var ln := length * 0.30 * (1.0 - 0.5 * f)
+			var p := base + axis * length * f
+			_stroke(img, p, p + Vector2(cos(a), sin(a)) * ln, 1.9,
+				col.lerp(col.lightened(0.15), rng.randf()))
 
 
 ## Mip chain for an alpha-CUTOUT texture (leaves, needles):
@@ -457,6 +606,11 @@ static func _half_width(style: String, u: float, teeth: float) -> float:
 			w = 0.17 * pow(sin(PI * pow(u, 0.75)), 0.8)
 		"narrow":
 			w = 0.085 * sin(PI * u)
+		"needle":
+			w = 0.085 * pow(sin(PI * u), 0.4)
+		"oblong_long":
+			# Rhododendron: long leathery straps, blunt at the end.
+			w = 0.155 * pow(sin(PI * pow(u, 1.1)), 0.55)
 		"deltoid":
 			w = 0.44 * pow(maxf(1.0 - u, 0.0), 0.85) * smoothstep(0.0, 0.14, u)
 		"triangular":
@@ -467,6 +621,25 @@ static func _half_width(style: String, u: float, teeth: float) -> float:
 			# Three to four rounded lobes a side, cut deep (Garry oak).
 			w = 0.34 * pow(sin(PI * u), 0.8) \
 				* (0.32 + 0.68 * smoothstep(0.0, 1.0, absf(sin(u * PI * 3.5))))
+		"red_oak":
+			# Four pointed lobes a side that lean toward the tip, the sinuses
+			# cut about half way to the rib (northern red oak).
+			var lobe := fposmod(u * 4.0 + 0.12, 1.0)
+			var tri := lobe / 0.72 if lobe < 0.72 else (1.0 - lobe) / 0.28
+			w = 0.37 * pow(sin(PI * pow(u, 0.92)), 0.7) * (0.36 + 0.64 * pow(tri, 1.25))
+		"obovate":
+			w = 0.27 * pow(sin(PI * pow(u, 1.55)), 0.8)
+		"oblong":
+			w = 0.25 * pow(sin(PI * u), 0.45)
+		"heart":
+			w = 0.47 * pow(sin(PI * pow(u, 0.52)), 0.72)
+		"trident":
+			# Sassafras: a smooth oval with a lobe each side past the middle.
+			w = 0.20 * pow(sin(PI * u), 0.8) \
+				+ 0.17 * exp(-pow((u - 0.60) / 0.085, 2.0))
+		"paddle":
+			# Boxwood, barberry: small, blunt, widest past the middle.
+			w = 0.30 * pow(sin(PI * pow(u, 1.25)), 0.55)
 		_:
 			w = 0.32 * pow(sin(PI * pow(u, 0.85)), 0.85)
 	if teeth > 0.0 and w > 0.0:
@@ -477,12 +650,25 @@ static func _half_width(style: String, u: float, teeth: float) -> float:
 
 static func _leaf(img: Image, base: Vector2, ang: float, length: float, style: String,
 		col: Color, form: Dictionary, rng: RandomNumberGenerator) -> void:
-	if style == "pinnate" or style == "fine":
+	if style == "scale":
+		# Arborvitae: a flat fan of scaly twiglets.
+		var ax := Vector2(cos(ang), sin(ang))
+		_stroke(img, base, base + ax * length, 3.4, col)
+		for i in 7:
+			var f := lerpf(0.15, 0.88, float(i) / 6.0)
+			var sg := 1.0 if i % 2 == 0 else -1.0
+			var a3 := ang + sg * deg_to_rad(rng.randf_range(30.0, 44.0))
+			var q := base + ax * length * f
+			_stroke(img, q, q + Vector2(cos(a3), sin(a3)) * length * 0.42 * (1.15 - f), 3.2,
+				col.lerp(col.lightened(0.16), rng.randf()))
+		return
+	if style == "pinnate" or style == "fine" or style == "palmcomp":
 		_compound_leaf(img, base, ang, length, style, col, form, rng)
 		return
 	var axis := Vector2(cos(ang), sin(ang))
 	var perp := Vector2(-axis.y, axis.x)
-	var stalk := length * (0.18 if style == "palmate" or style == "round" else 0.08)
+	var palm := style.begins_with("palmate")
+	var stalk := length * (0.18 if palm or style == "round" or style == "heart" else 0.08)
 	var b := base + axis * stalk
 	_stroke(img, base, b, 1.2, col.darkened(0.35))
 	var teeth := 0.0
@@ -491,8 +677,10 @@ static func _leaf(img: Image, base: Vector2, ang: float, length: float, style: S
 			teeth = 22.0
 		"round":
 			teeth = 14.0
+		"heart":
+			teeth = 18.0
 	var gloss := float(form.get("gloss", 0.0))
-	var reach := length * (1.0 if style != "palmate" else 1.05)
+	var reach := length * (1.0 if not palm else 1.05)
 	var lo := b - Vector2(reach, reach)
 	var hi_p := b + Vector2(reach, reach)
 	var minx := clampi(int(lo.x), 0, TEX_W - 1)
@@ -506,7 +694,7 @@ static func _leaf(img: Image, base: Vector2, ang: float, length: float, style: S
 			var cov := 0.0
 			var vein := 1.0
 			var u := 0.0
-			if style == "palmate":
+			if palm:
 				# Five pointed lobes round the stalk end (maple): the radius
 				# swings between lobe tips and the sinuses between them.
 				var c := axis * length * 0.42
@@ -515,8 +703,20 @@ static func _leaf(img: Image, base: Vector2, ang: float, length: float, style: S
 				var th := atan2(q.dot(perp), q.dot(axis))
 				# Pointed lobes (a high power of |cos|), deep sinuses between —
 				# a soft power drew round clover leaves.
-				var lobe := pow(absf(cos(th * 2.5)), 1.15)
-				var rmax := length * 0.54 * (0.44 + 0.56 * lobe)
+				var lobe := 0.0
+				var rmax := 0.0
+				if style == "palmate":
+					lobe = pow(absf(cos(th * 2.5)), 1.15)
+					rmax = length * 0.54 * (0.44 + 0.56 * lobe)
+				else:
+					# Lobes ahead and ~60 deg either side, a small pair behind.
+					# Red maple's sinuses are shallow and its basal pair barely
+					# there; a sugar / Norway maple's are cut half way in.
+					var three := style == "palmate3"
+					var back := smoothstep(0.75, 2.1, absf(th))
+					lobe = pow(absf(cos(th * 3.0)), 1.1 if three else 0.85)
+					rmax = length * 0.54 * lerpf(1.0, 0.56 if three else 0.78, back) \
+						* ((0.58 + 0.42 * lobe) if three else (0.50 + 0.50 * lobe))
 				# The stalk sinus: nothing straight back toward the stalk.
 				if absf(th) > 2.6:
 					rmax *= 0.55
@@ -544,14 +744,29 @@ static func _leaf(img: Image, base: Vector2, ang: float, length: float, style: S
 			_blend(img, x, y, cc, cov)
 
 
-## Pinnate / bipinnate: a rachis with paired leaflets (walnut, acacia).
+## Compound leaves: a stalk with paired leaflets (walnut, ash, locust,
+## acacia), or leaflets fanned from the end of one stalk (horse chestnut,
+## bramble).
 static func _compound_leaf(img: Image, base: Vector2, ang: float, length: float,
 		style: String, col: Color, form: Dictionary, rng: RandomNumberGenerator) -> void:
 	var axis := Vector2(cos(ang), sin(ang))
+	var shape := str(form.get("leaflet", "elliptic"))
+	var n := maxi(int(form.get("leaflets", 9)), 3)
+	var lf_form := {"gloss": float(form.get("gloss", 0.0))}
+	if style == "palmcomp":
+		var hub := base + axis * length * 0.34
+		_stroke(img, base, hub, 1.3, col.darkened(0.3))
+		for i in n:
+			# The outer leaflets are drawn first and are the shortest.
+			var k := float(i) / float(n - 1) * 2.0 - 1.0
+			var a2 := ang + k * deg_to_rad(128.0 if n >= 6 else 82.0)
+			var ln := length * 0.62 * (1.0 - 0.42 * absf(k))
+			_leaf(img, hub, a2, ln, shape, col.lerp(col.lightened(0.12), rng.randf()),
+				lf_form, rng)
+		return
 	var tip := base + axis * length
 	_stroke(img, base, tip, 1.2, col.darkened(0.3))
-	var n := maxi(int(form.get("leaflets", 9)), 3)
-	var lf := length * (0.30 if style == "pinnate" else 0.16)
+	var lf := length * (float(form.get("leaflet_len", 0.30)) if style == "pinnate" else 0.16)
 	for i in n:
 		var f := lerpf(0.18, 1.0, float(i) / float(n - 1))
 		var p := base.lerp(tip, f)
@@ -559,7 +774,6 @@ static func _compound_leaf(img: Image, base: Vector2, ang: float, length: float,
 			if f >= 0.99 and sgn > 0.0:
 				continue
 			var a2: float = ang + float(sgn) * deg_to_rad(55.0) if f < 0.99 else ang
-			var shape := "elliptic"
 			_leaf(img, p, a2, lf * (1.0 - 0.3 * absf(f - 0.55)), shape,
 				col.lerp(col.lightened(0.1), rng.randf()), {"gloss": 0.0}, rng)
 

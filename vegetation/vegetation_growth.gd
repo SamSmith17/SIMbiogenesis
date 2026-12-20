@@ -371,4 +371,8 @@ static func growth_stage(age_h: float, grow_h: float, senesce_h: float = 0.0) ->
 static func _species_for_slot(slot: String) -> String:
 	if slot in _SPECIES:
 		return slot
-	return str(_SLOT_ALIAS.get(slot, "deciduous"))
+	if _SLOT_ALIAS.has(slot):
+		return str(_SLOT_ALIAS[slot])
+	# A named species (a shrub, a fern, a New England oak): by its family.
+	return str(VegSpeciesCatalog.MESH_FAMILY.get(slot, "deciduous")) \
+		.replace("palm", "shrub").replace("cactus", "shrub")

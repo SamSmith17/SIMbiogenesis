@@ -25,7 +25,7 @@ const GestureScript := preload("res://scenes/ui/toolbar/shape_gesture_controller
 ## Guard against a Godot runtime error aborting a test function early while the
 ## suite still prints PASS — the trap veg_dock_state_selftest documents.
 ## Count of every check ABOVE the guard itself. Bump it when adding checks.
-const EXPECTED_CHECKS := 689   # +23: the Terrace tool (11 registry + 3 params × 4); +36: the six Route tools
+const EXPECTED_CHECKS := 710   # +21: the Hedge tool; +23: the Terrace tool (11 registry + 3 params × 4); +36: the six Route tools
 
 var _fails := 0
 var _checks := 0
@@ -113,6 +113,15 @@ func _test_registry_integrity() -> void:
 		and not st.tools_in_section("camps").is_empty()
 		and not st.tools_in_section("placement").is_empty()
 		and not st.tools_in_section("water").is_empty())
+	# The Hedge tool: its list is a literal copy of the species catalog's.
+	_check("hedge kinds match VegSpeciesCatalog.HEDGE_IDS",
+		Array(StateScript.HEDGE_KINDS) == Array(VegSpeciesCatalog.HEDGE_IDS))
+	_check("an unknown hedge is refused", not st.set_hedge_kind("pine") and st.set_hedge_kind("hedge_yew"))
+	var hcfg := ConfigFile.new()
+	st.to_config(hcfg)
+	var st_h = StateScript.new()
+	st_h.from_config(hcfg)
+	_check("the hedge kind is remembered", st_h.hedge_kind == "hedge_yew")
 	_check("unknown tool id is refused", not st.set_active_tool("nope"))
 	_check("tool_def of an unknown id is empty", st.tool_def("nope").is_empty())
 

@@ -597,6 +597,11 @@ func _tick_season_uniforms() -> void:
 					if msm != null else null
 			if msm != null and (moss_now == null or float(moss_now) != _floor_moss_effective()):
 				_push_floor_moss()
+		if not _forest_floor.is_empty():
+			var fsm := mi.material_override as ShaderMaterial
+			var ffl_now: Variant = fsm.get_shader_parameter("ffl_strength") if fsm != null else null
+			if fsm != null and (ffl_now == null or float(ffl_now) != _forest_floor_effective()):
+				_push_floor_moss()
 		var ew2 := _earthworks_or_null()
 		if ew2 != null and not ew2.mask_current_on(mi.material_override as ShaderMaterial):
 			ew2.push_mask()
@@ -10855,6 +10860,13 @@ func _rebuild_deadwood(settings: Dictionary = {}) -> void:
 var _floor_moss: Dictionary = {}
 var _floor_moss_strength := 0.0
 var _floor_moss_color := VegFloorMoss.DEFAULT_COLOR
+## The year-round leaf litter under the trees (VegForestFloor), pushed with it.
+var _forest_floor: Dictionary = {}
+var _forest_floor_strength := 0.0
+
+
+func _forest_floor_effective() -> float:
+	return 0.0 if _veg_hidden else _forest_floor_strength
 
 
 func _rebuild_floor_moss(settings: Dictionary, bulks: Array) -> void:
@@ -10862,6 +10874,8 @@ func _rebuild_floor_moss(settings: Dictionary, bulks: Array) -> void:
 	var c: Variant = settings.get(VegFloorMoss.KEY_COLOR, VegFloorMoss.DEFAULT_COLOR)
 	_floor_moss_color = c if c is Color else VegFloorMoss.DEFAULT_COLOR
 	_floor_moss = VegFloorMoss.build(bulks) if _floor_moss_strength > 0.0 else {}
+	_forest_floor_strength = VegForestFloor.strength(settings)
+	_forest_floor = VegForestFloor.build(bulks) if _forest_floor_strength > 0.0 else {}
 	_push_floor_moss()
 
 
@@ -10878,6 +10892,12 @@ func _push_floor_moss() -> void:
 		var sm := mi.material_override as ShaderMaterial
 		if not TerrainBuilder.is_terrain_detail_shader(sm):
 			continue
+		if _forest_floor.is_empty():
+			sm.set_shader_parameter("ffl_strength", 0.0)
+		else:
+			sm.set_shader_parameter("ffl_mask", _forest_floor["tex"])
+			sm.set_shader_parameter("ffl_rect", _forest_floor["rect"])
+			sm.set_shader_parameter("ffl_strength", _forest_floor_effective())
 		if _floor_moss.is_empty():
 			sm.set_shader_parameter("moss_strength", 0.0)
 			continue
@@ -13027,6 +13047,37 @@ func place_single_vegetation(species: String, x: float, z: float, params: Dictio
 	_vegetation_layer.save(_lat, _lon)
 	_rebuild_vegetation()
 	return true
+
+
+## A hedge along `pts` (world x, z), or round them when `closed`: one painted
+## record per VegShrubBuilder.HEDGE_SECTION_M, each turned along the line.
+## params.height_m / width_m under 0.1 = the hedge's own size. Returns how many
+## sections were planted.
+func plant_hedge(pts: PackedVector2Array, closed: bool, species: String, params: Dictionary = {}) -> int:
+	if _vegetation_layer == null or not VegSpeciesCatalog.is_hedge(species):
+		return 0
+	_vegetation_layer.ensure_species_keys()
+	var look := {}
+	if float(params.get("height_m", 0.0)) >= 0.1:
+		look["card_h"] = float(params["height_m"])
+	if float(params.get("width_m", 0.0)) >= 0.1:
+		look["card_w"] = float(params["width_m"])
+	var card := {} if look.is_empty() else {VegSpeciesCatalog.KEY_INSTANCE_OVERRIDE: look}
+	var growth_st := _growth_style()
+	var n := 0
+	for sec: Dictionary in VegHedge.sections(pts, closed):
+		if not _vegetation_layer.add_bulk(species, float(sec["x"]), float(sec["z"]),
+				float(sec["yaw"]), 1.0, card):
+			break
+		var rec: Dictionary = (_vegetation_layer.bulk[species] as Array).back()
+		rec["sx"] = float(sec["sx"])
+		VegetationGrowth.stamp_established(rec, species, growth_st,
+			float(growth_st[VegetationGrowth.KEY_NOW]))
+		n += 1
+	if n > 0:
+		_vegetation_layer.save(_lat, _lon)
+		_rebuild_vegetation()
+	return n
 
 
 func clear_vegetation_in_polygon(poly: PackedVector2Array) -> void:

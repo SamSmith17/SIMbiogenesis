@@ -27,7 +27,7 @@ signal bake_completed(key: String)
 ## the bake key (a photocard-first chain bakes the atlas FROM the photocard
 ## mesh, so the chain changes the baked silhouette).
 ## 6: no black shadow-proxy cards, side key light, alpha-edge bleed.
-const BAKE_VERSION := 11
+const BAKE_VERSION := 13
 const CACHE_DIR := "user://veg_impostors"
 const ATLAS_PX := 1024
 const GRID := 3

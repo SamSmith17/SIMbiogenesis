@@ -97,12 +97,15 @@ uniform vec3 bud_color : source_color = vec3(0.55, 0.78, 0.24);
 // leaves), g = height fraction of the tree (wind), b = a per-spray seed (leaf
 // fall). Off for every card / conifer material, so they are unchanged.
 uniform bool spray_mode = false;
+// Shrubs: the mesh normal is the plant's round mass, good from both sides, so the
+// engine's turn-around on back faces is undone (a card seen from behind came out black).
+uniform bool keep_mesh_normal = false;
 
 // The passing gust as a lighter band (VegWindLook sheen), from the vertex stage.
 varying float v_wind_sheen;
 varying float v_view_dist;
 varying vec3 v_world_pos;
-varying vec3 v_inst_pos;
+varying flat vec3 v_inst_pos;
 varying float v_growth_leaf;
 // 0 on a sapling, 1 from about a third of full height (same gate as the shell
 // crown): a "Maturity age" of decades must not hide a bearing orchard's fruit.
@@ -261,12 +264,16 @@ void fragment() {
 	// to reuse `dither` (screen space) and crawled across the canopy whenever
 	// the camera moved.
 	float leaf_inst_seed = hash21(floor(v_inst_pos.xz * 0.5) + 0.5);
-	vec2 leaf_key = floor(UV * 13.0) + vec2(leaf_inst_seed * 19.3, leaf_inst_seed * 7.7);
+	// Whole numbers only: the depth and the colour pass round this hash a little
+	// differently, and a key carrying fractions let a leaf fall in one and not in the
+	// other, which left a hole through to the background.
+	vec2 leaf_inst = floor(vec2(leaf_inst_seed * 193.0, leaf_inst_seed * 77.0));
+	vec2 leaf_key = floor(UV * 13.0) + leaf_inst;
 	if (spray_mode) {
 		// Per spray, and per leaf-sized cell of it: a crown thins spray by
 		// spray, not the same leaf of every spray at once.
-		leaf_key = floor(UV * vec2(7.0, 3.0)) + vec2(COLOR.b * 211.0 + leaf_inst_seed * 19.3,
-			COLOR.b * 57.0 + leaf_inst_seed * 7.7);
+		float spray_id = floor(COLOR.b * 255.0 + 0.5);
+		leaf_key = floor(UV * vec2(7.0, 3.0)) + vec2(spray_id * 7.0, spray_id) + leaf_inst;
 	}
 	// A fruit hangs on after its leaves have gone.
 	if (fruit_cov < 0.5 && veg_leaf_fallen(leaf_key, leaf_coverage, deciduousness)) {
@@ -279,7 +286,7 @@ void fragment() {
 
 	// (No manual back-face flip — see veg_lighting.gdshaderinc.)
 	float face_factor = FRONT_FACING ? 1.0 : VEG_BACK_FACE;
-	vec3 nrm = NORMAL;
+	vec3 nrm = (keep_mesh_normal && !FRONT_FACING) ? -NORMAL : NORMAL;
 	if (canopy_roundness > 0.001) {
 		vec3 to_crown = v_world_pos - v_inst_pos;
 		to_crown.y = max(to_crown.y, 0.0);
@@ -294,6 +301,10 @@ void fragment() {
 	vec3 wn = veg_world_normal(nrm, INV_VIEW_MATRIX);
 
 	vec3 albedo = veg_saturate(tex.rgb * albedo_tint, veg_saturation) * face_factor;
+	if (keep_mesh_normal) {
+		// No two twigs quite the same green.
+		albedo *= 0.80 + 0.38 * fract(COLOR.b * 7.3);
+	}
 	if (fur_strength > 0.001) {
 		albedo *= 1.0 + (fur_tuft - 0.45) * 0.14 * fur_strength;
 		albedo += highlight_tint * fur_tuft * 0.06 * fur_strength * (1.0 - UV.y);

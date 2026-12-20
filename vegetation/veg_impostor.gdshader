@@ -193,7 +193,7 @@ void fragment() {
 	// atlas UV + a per-tree seed so the thinning holds still (shared law with
 	// the card and leaf-shell tiers).
 	float inst_seed = hash21(floor(v_origin.xz * 0.5) + 0.5);
-	vec2 leaf_key = floor(uv * 96.0) + vec2(inst_seed * 19.3, inst_seed * 7.7);
+	vec2 leaf_key = floor(uv * 96.0) + floor(vec2(inst_seed * 193.0, inst_seed * 77.0));
 	// A declining tree thins to its bare stem: foliage pixels go, and the stem
 	// they were hiding is drawn in their place (never in the top-down view,
 	// where a centre-line band would read as a plank across the crown).

@@ -161,17 +161,145 @@ const SPECS := {
 		"highlight": Color(0.20, 0.40, 0.12),
 		"bark": Color(0.18, 0.12, 0.08)},
 	"shrub": {"width": 1.4, "height": 1.15,
-		"top": Color(0.12, 0.24, 0.08), "bottom": Color(0.16, 0.14, 0.06),
-		"highlight": Color(0.28, 0.38, 0.14)},
-	# Himalayan blackberry thicket: arching canes in a dense mound, dark
-	# glossy leaves with a red cast on the canes.
+		"top": Color(0.16, 0.31, 0.10), "bottom": Color(0.14, 0.19, 0.07),
+		"highlight": Color(0.33, 0.44, 0.16), "bark": Color(0.36, 0.29, 0.21),
+		"autumn": [Color(0.84, 0.64, 0.24), Color(0.74, 0.40, 0.18), Color(0.50, 0.26, 0.14)]},
 	# Salal: the waist-high glossy evergreen carpet under coast conifers.
 	"salal": {"width": 1.8, "height": 1.0,
-		"top": Color(0.08, 0.22, 0.08), "bottom": Color(0.06, 0.13, 0.05),
-		"highlight": Color(0.20, 0.34, 0.12)},
+		"top": Color(0.11, 0.26, 0.09), "bottom": Color(0.08, 0.16, 0.06),
+		"highlight": Color(0.24, 0.38, 0.14), "bark": Color(0.34, 0.20, 0.14)},
+	# Himalayan blackberry thicket: arching canes in a dense mound, dark
+	# glossy leaves with a red cast on the canes.
 	"blackberry": {"width": 2.6, "height": 1.5,
-		"top": Color(0.10, 0.24, 0.08), "bottom": Color(0.14, 0.11, 0.06),
-		"highlight": Color(0.30, 0.20, 0.12)},
+		"top": Color(0.14, 0.30, 0.10), "bottom": Color(0.13, 0.17, 0.07),
+		"highlight": Color(0.31, 0.42, 0.16), "bark": Color(0.36, 0.17, 0.15),
+		"autumn": [Color(0.66, 0.52, 0.22), Color(0.62, 0.26, 0.16), Color(0.38, 0.14, 0.12)]},
+	# --- shrubs (VegShrubBuilder: stems + leaf sprays; width x height is the
+	# built size) ---
+	# Highbush blueberry: the native shrub of wet edges; crimson autumn.
+	"highbush_blueberry": {"width": 1.90, "height": 2.10,
+		"top": Color(0.17, 0.33, 0.13), "bottom": Color(0.14, 0.21, 0.08),
+		"highlight": Color(0.36, 0.47, 0.20), "bark": Color(0.38, 0.28, 0.20),
+		"autumn": [Color(0.90, 0.36, 0.14), Color(0.80, 0.14, 0.10), Color(0.55, 0.07, 0.09)]},
+	# Lowbush blueberry / huckleberry: the knee-high floor of dry oak woods.
+	"lowbush_blueberry": {"width": 0.95, "height": 0.42,
+		"top": Color(0.18, 0.34, 0.13), "bottom": Color(0.14, 0.21, 0.08),
+		"highlight": Color(0.36, 0.46, 0.20), "bark": Color(0.34, 0.22, 0.14),
+		"autumn": [Color(0.88, 0.30, 0.14), Color(0.76, 0.12, 0.10), Color(0.50, 0.07, 0.09)]},
+	# Mountain laurel: crooked stems, glossy evergreen whorls.
+	"mountain_laurel": {"width": 2.20, "height": 2.00,
+		"top": Color(0.11, 0.26, 0.08), "bottom": Color(0.08, 0.16, 0.05),
+		"highlight": Color(0.26, 0.38, 0.14), "bark": Color(0.40, 0.28, 0.20)},
+	# Rhododendron: long leathery evergreen leaves in rosettes.
+	"rhododendron": {"width": 2.60, "height": 2.30,
+		"top": Color(0.09, 0.23, 0.07), "bottom": Color(0.07, 0.14, 0.05),
+		"highlight": Color(0.22, 0.34, 0.12), "bark": Color(0.34, 0.26, 0.20)},
+	# Winterberry holly: wet ground; red berries on bare winter twigs.
+	"winterberry": {"width": 1.90, "height": 2.30,
+		"top": Color(0.16, 0.32, 0.10), "bottom": Color(0.13, 0.20, 0.07),
+		"highlight": Color(0.34, 0.45, 0.16), "bark": Color(0.36, 0.33, 0.30),
+		"autumn": [Color(0.82, 0.72, 0.26), Color(0.70, 0.56, 0.22), Color(0.40, 0.30, 0.18)]},
+	# Witch hazel: a wide vase of crooked stems; yellow threads of flower
+	# in late autumn.
+	"witch_hazel": {"width": 3.60, "height": 3.80,
+		"top": Color(0.20, 0.36, 0.12), "bottom": Color(0.16, 0.23, 0.08),
+		"highlight": Color(0.40, 0.50, 0.18), "bark": Color(0.42, 0.38, 0.33),
+		"autumn": [Color(0.94, 0.78, 0.24), Color(0.88, 0.62, 0.20), Color(0.66, 0.44, 0.18)]},
+	# Spicebush: open, level twigs; clear yellow autumn, red berries.
+	"spicebush": {"width": 2.20, "height": 2.40,
+		"top": Color(0.21, 0.38, 0.13), "bottom": Color(0.17, 0.25, 0.09),
+		"highlight": Color(0.42, 0.52, 0.20), "bark": Color(0.34, 0.29, 0.23),
+		"autumn": [Color(0.96, 0.86, 0.28), Color(0.92, 0.76, 0.24), Color(0.74, 0.56, 0.20)]},
+	# Sweet pepperbush: upright, white flower spikes in late summer.
+	"sweet_pepperbush": {"width": 1.50, "height": 2.00,
+		"top": Color(0.17, 0.35, 0.11), "bottom": Color(0.14, 0.22, 0.07),
+		"highlight": Color(0.36, 0.48, 0.17), "bark": Color(0.34, 0.26, 0.20),
+		"autumn": [Color(0.94, 0.78, 0.26), Color(0.86, 0.60, 0.20), Color(0.62, 0.40, 0.16)]},
+	# Arrowwood viburnum: many straight stems, toothed leaves, cream heads.
+	"viburnum": {"width": 2.20, "height": 2.40,
+		"top": Color(0.15, 0.31, 0.10), "bottom": Color(0.13, 0.20, 0.07),
+		"highlight": Color(0.32, 0.44, 0.15), "bark": Color(0.40, 0.35, 0.29),
+		"autumn": [Color(0.82, 0.40, 0.22), Color(0.66, 0.16, 0.14), Color(0.42, 0.09, 0.12)]},
+	# Multiflora rose (invasive): a fountain of arching thorny canes.
+	"multiflora_rose": {"width": 2.90, "height": 2.20,
+		"top": Color(0.21, 0.37, 0.13), "bottom": Color(0.17, 0.25, 0.09),
+		"highlight": Color(0.42, 0.52, 0.20), "bark": Color(0.32, 0.26, 0.14),
+		"autumn": [Color(0.78, 0.72, 0.28), Color(0.70, 0.54, 0.22), Color(0.48, 0.34, 0.16)]},
+	# Japanese barberry (invasive): small, dense, arching, tiny leaves.
+	"barberry": {"width": 1.30, "height": 1.00,
+		"top": Color(0.22, 0.36, 0.11), "bottom": Color(0.17, 0.23, 0.07),
+		"highlight": Color(0.44, 0.52, 0.18), "bark": Color(0.36, 0.25, 0.15),
+		"autumn": [Color(0.92, 0.46, 0.16), Color(0.84, 0.20, 0.12), Color(0.56, 0.10, 0.10)]},
+	# Burning bush / winged euonymus (invasive): stiff and level, pink-red.
+	"burning_bush": {"width": 2.40, "height": 2.20,
+		"top": Color(0.17, 0.34, 0.10), "bottom": Color(0.14, 0.21, 0.07),
+		"highlight": Color(0.36, 0.47, 0.16), "bark": Color(0.36, 0.31, 0.24),
+		"autumn": [Color(0.94, 0.30, 0.28), Color(0.88, 0.12, 0.20), Color(0.62, 0.06, 0.14)]},
+	# Glossy buckthorn (invasive): tall leafy clumps, green into November.
+	"buckthorn": {"width": 2.40, "height": 3.40,
+		"top": Color(0.14, 0.32, 0.09), "bottom": Color(0.13, 0.20, 0.06),
+		"highlight": Color(0.32, 0.45, 0.15), "bark": Color(0.28, 0.23, 0.19),
+		"autumn": [Color(0.60, 0.60, 0.20), Color(0.66, 0.58, 0.20), Color(0.50, 0.40, 0.16)]},
+	# Staghorn sumac: bare forked stems under wide feathery tops; scarlet.
+	"sumac": {"width": 3.20, "height": 3.40,
+		"top": Color(0.19, 0.36, 0.12), "bottom": Color(0.16, 0.23, 0.08),
+		"highlight": Color(0.40, 0.50, 0.18), "bark": Color(0.34, 0.24, 0.17),
+		"autumn": [Color(0.94, 0.42, 0.12), Color(0.86, 0.14, 0.09), Color(0.58, 0.07, 0.09)]},
+	# Lilac: the dooryard shrub, upright with heart-shaped leaves.
+	"lilac": {"width": 2.40, "height": 3.00,
+		"top": Color(0.17, 0.34, 0.13), "bottom": Color(0.14, 0.21, 0.09),
+		"highlight": Color(0.36, 0.48, 0.20), "bark": Color(0.42, 0.37, 0.31),
+		"autumn": [Color(0.68, 0.62, 0.28), Color(0.58, 0.46, 0.24), Color(0.42, 0.32, 0.18)]},
+	# Forsythia: long whips that arch over; yellow before the leaves.
+	"forsythia": {"width": 2.50, "height": 2.10,
+		"top": Color(0.21, 0.38, 0.11), "bottom": Color(0.17, 0.25, 0.08),
+		"highlight": Color(0.42, 0.52, 0.18), "bark": Color(0.46, 0.36, 0.20),
+		"autumn": [Color(0.70, 0.62, 0.24), Color(0.62, 0.40, 0.24), Color(0.44, 0.26, 0.20)]},
+	# Hydrangea: a rounded mound under big pale flower heads.
+	"hydrangea": {"width": 1.60, "height": 1.30,
+		"top": Color(0.18, 0.37, 0.11), "bottom": Color(0.15, 0.23, 0.07),
+		"highlight": Color(0.38, 0.50, 0.17), "bark": Color(0.44, 0.34, 0.24),
+		"autumn": [Color(0.80, 0.70, 0.30), Color(0.66, 0.48, 0.24), Color(0.46, 0.32, 0.18)]},
+	# Boxwood: a tight round ball of tiny evergreen leaves.
+	"boxwood": {"width": 1.00, "height": 0.95,
+		"top": Color(0.15, 0.31, 0.09), "bottom": Color(0.10, 0.19, 0.06),
+		"highlight": Color(0.32, 0.44, 0.15), "bark": Color(0.40, 0.34, 0.26)},
+	# Yew: near-black flat needles, dense, wide.
+	"yew": {"width": 2.00, "height": 1.30,
+		"top": Color(0.07, 0.19, 0.07), "bottom": Color(0.05, 0.12, 0.05),
+		"highlight": Color(0.17, 0.30, 0.11), "bark": Color(0.36, 0.22, 0.16)},
+	# Privet: small glossy leaves on upright stems.
+	"privet": {"width": 1.70, "height": 2.00,
+		"top": Color(0.14, 0.31, 0.09), "bottom": Color(0.11, 0.20, 0.06),
+		"highlight": Color(0.31, 0.43, 0.15), "bark": Color(0.40, 0.36, 0.31),
+		"autumn": [Color(0.60, 0.58, 0.24), Color(0.56, 0.44, 0.22), Color(0.40, 0.30, 0.16)]},
+	# --- hedges: one record is one SECTION, length m along its own X axis,
+	# width m thick; the toolbar lays them end to end along a line ---
+	"hedge_boxwood": {"length": 2.0, "width": 0.70, "height": 0.80,
+		"top": Color(0.15, 0.31, 0.09), "bottom": Color(0.10, 0.19, 0.06),
+		"highlight": Color(0.32, 0.44, 0.15), "bark": Color(0.40, 0.34, 0.26)},
+	"hedge_yew": {"length": 2.0, "width": 1.10, "height": 1.60,
+		"top": Color(0.07, 0.19, 0.07), "bottom": Color(0.05, 0.12, 0.05),
+		"highlight": Color(0.17, 0.30, 0.11), "bark": Color(0.36, 0.22, 0.16)},
+	"hedge_privet": {"length": 2.0, "width": 0.95, "height": 1.70,
+		"top": Color(0.14, 0.31, 0.09), "bottom": Color(0.11, 0.20, 0.06),
+		"highlight": Color(0.31, 0.43, 0.15), "bark": Color(0.40, 0.36, 0.31),
+		"autumn": [Color(0.60, 0.58, 0.24), Color(0.56, 0.44, 0.22), Color(0.40, 0.30, 0.16)]},
+	"hedge_arborvitae": {"length": 2.0, "width": 1.10, "height": 2.80,
+		"top": Color(0.16, 0.31, 0.10), "bottom": Color(0.11, 0.20, 0.07),
+		"highlight": Color(0.33, 0.44, 0.16), "bark": Color(0.44, 0.30, 0.21)},
+	"hedge_hemlock": {"length": 2.0, "width": 1.20, "height": 2.00,
+		"top": Color(0.10, 0.24, 0.11), "bottom": Color(0.07, 0.15, 0.07),
+		"highlight": Color(0.21, 0.35, 0.17), "bark": Color(0.34, 0.24, 0.18)},
+	"hedge_beech": {"length": 2.0, "width": 0.90, "height": 1.80,
+		"top": Color(0.17, 0.35, 0.11), "bottom": Color(0.15, 0.22, 0.08),
+		"highlight": Color(0.37, 0.49, 0.17), "bark": Color(0.52, 0.50, 0.47),
+		"autumn": [Color(0.72, 0.46, 0.20), Color(0.62, 0.36, 0.16), Color(0.50, 0.29, 0.14)]},
+	# A country hedgerow: several shrubs grown together, never clipped.
+	"hedge_mixed": {"length": 2.0, "width": 1.80, "height": 2.30,
+		"top": Color(0.17, 0.33, 0.11), "bottom": Color(0.14, 0.21, 0.07),
+		"highlight": Color(0.36, 0.46, 0.17), "bark": Color(0.36, 0.29, 0.22),
+		"autumn": [Color(0.86, 0.58, 0.22), Color(0.74, 0.28, 0.15), Color(0.50, 0.22, 0.13)]},
 	"cactus": {"width": 0.55, "height": 1.80,
 		"top": Color(0.18, 0.38, 0.16), "bottom": Color(0.14, 0.28, 0.12),
 		"highlight": Color(0.30, 0.48, 0.22)},
@@ -238,6 +366,21 @@ const SPECS := {
 		"top": Color(0.09, 0.27, 0.09), "bottom": Color(0.07, 0.18, 0.06),
 		"highlight": Color(0.20, 0.40, 0.14),
 		"bark": Color(0.18, 0.14, 0.08)},
+	# Hay-scented fern: the pale lacy carpet of open New England woods.
+	"hay_scented_fern": {"width": 0.80, "height": 0.05, "trunk_w": 0.03, "fern": true,
+		"top": Color(0.28, 0.46, 0.15), "bottom": Color(0.19, 0.31, 0.09),
+		"highlight": Color(0.46, 0.60, 0.22),
+		"bark": Color(0.34, 0.26, 0.14)},
+	# Christmas fern: leathery evergreen clumps on banks.
+	"christmas_fern": {"width": 0.85, "height": 0.05, "trunk_w": 0.03, "fern": true,
+		"top": Color(0.10, 0.27, 0.09), "bottom": Color(0.07, 0.18, 0.06),
+		"highlight": Color(0.20, 0.38, 0.14),
+		"bark": Color(0.20, 0.16, 0.09)},
+	# Cinnamon / interrupted fern: waist-high vases on damp ground.
+	"cinnamon_fern": {"width": 1.50, "height": 0.08, "trunk_w": 0.03, "fern": true,
+		"top": Color(0.20, 0.41, 0.12), "bottom": Color(0.14, 0.28, 0.08),
+		"highlight": Color(0.37, 0.53, 0.18),
+		"bark": Color(0.40, 0.26, 0.12)},
 	"fan_palm": {"width": 4.5, "height": 8.0, "trunk_w": 0.45,
 		"top": Color(0.15, 0.35, 0.13), "bottom": Color(0.11, 0.26, 0.09),
 		"highlight": Color(0.38, 0.52, 0.20),
@@ -266,6 +409,179 @@ const SPECS := {
 		"highlight": Color(0.36, 0.46, 0.15),
 		"bark": Color(0.48, 0.46, 0.42), "bark_style": "plated", "moss_affinity": 0.7,
 		"autumn": [Color(0.70, 0.55, 0.25), Color(0.60, 0.40, 0.17), Color(0.46, 0.28, 0.12)]},
+	# --- New England (and the rest of eastern North America) ---
+	# Eastern white pine: the tallest tree of the region, 25-35 m, soft
+	# blue-green plumes in level tiers over a long dark furrowed trunk.
+	"white_pine": {"height_m": 28.0, "crown_m": 14.0, "trunk_cm": 75.0,
+		"crown_base_pct": 20.0, "archetype": "conical",
+		"top": Color(0.15, 0.30, 0.19), "bottom": Color(0.10, 0.19, 0.12),
+		"highlight": Color(0.32, 0.46, 0.31),
+		"bark": Color(0.25, 0.21, 0.18), "bark_style": "corky", "moss_affinity": 0.15},
+	# Eastern hemlock: shade-loving, fine and feathery, dark green.
+	"eastern_hemlock": {"height_m": 22.0, "crown_m": 10.0, "trunk_cm": 55.0,
+		"crown_base_pct": 6.0, "archetype": "conical",
+		"top": Color(0.09, 0.22, 0.11), "bottom": Color(0.06, 0.14, 0.08),
+		"highlight": Color(0.20, 0.34, 0.17),
+		"bark": Color(0.30, 0.21, 0.16), "bark_style": "corky", "moss_affinity": 0.30},
+	# Pitch pine: short, crooked, of dry sandy ground.
+	"pitch_pine": {"height_m": 14.0, "crown_m": 8.0, "trunk_cm": 38.0,
+		"crown_base_pct": 34.0, "archetype": "conical",
+		"top": Color(0.19, 0.30, 0.11), "bottom": Color(0.12, 0.19, 0.08),
+		"highlight": Color(0.34, 0.42, 0.16),
+		"bark": Color(0.33, 0.21, 0.14), "bark_style": "plated", "moss_affinity": 0.05},
+	# Eastern red cedar (a juniper): the dark columns of old pastures.
+	"red_cedar": {"height_m": 9.0, "crown_m": 3.0, "trunk_cm": 24.0,
+		"crown_base_pct": 3.0, "archetype": "conical",
+		"top": Color(0.12, 0.22, 0.11), "bottom": Color(0.10, 0.15, 0.08),
+		"highlight": Color(0.26, 0.34, 0.17),
+		"bark": Color(0.42, 0.28, 0.20), "bark_style": "stringy", "moss_affinity": 0.10},
+	# Norway spruce: the big planted spruce round old farmhouses.
+	"norway_spruce": {"height_m": 27.0, "crown_m": 10.0, "trunk_cm": 70.0,
+		"crown_base_pct": 4.0, "archetype": "conical",
+		"top": Color(0.09, 0.22, 0.10), "bottom": Color(0.06, 0.14, 0.07),
+		"highlight": Color(0.20, 0.34, 0.15),
+		"bark": Color(0.32, 0.23, 0.18), "bark_style": "flaky", "moss_affinity": 0.25},
+	# Northern red oak: straight, tall, a full round crown; russet autumn.
+	"red_oak": {"height_m": 24.0, "crown_m": 17.0, "trunk_cm": 75.0,
+		"crown_base_pct": 30.0, "archetype": "round",
+		"branchiness": 0.50, "crookedness": 0.40, "droop": 0.08, "foliage_density": 0.70,
+		"top": Color(0.15, 0.32, 0.09), "bottom": Color(0.14, 0.21, 0.07),
+		"highlight": Color(0.36, 0.47, 0.15),
+		"bark": Color(0.32, 0.29, 0.26), "bark_style": "corky", "moss_affinity": 0.25,
+		"autumn": [Color(0.66, 0.30, 0.12), Color(0.56, 0.20, 0.10), Color(0.42, 0.16, 0.09)]},
+	# Black oak: darker and glossier, blocky near-black bark.
+	"black_oak": {"height_m": 21.0, "crown_m": 15.0, "trunk_cm": 60.0,
+		"crown_base_pct": 32.0, "archetype": "round",
+		"branchiness": 0.50, "crookedness": 0.55, "droop": 0.10, "foliage_density": 0.65,
+		"top": Color(0.13, 0.28, 0.08), "bottom": Color(0.13, 0.18, 0.06),
+		"highlight": Color(0.33, 0.42, 0.13),
+		"bark": Color(0.20, 0.18, 0.16), "bark_style": "corky", "moss_affinity": 0.20,
+		"autumn": [Color(0.68, 0.44, 0.14), Color(0.58, 0.32, 0.12), Color(0.42, 0.22, 0.10)]},
+	# White oak: wide, level-limbed, pale flaky bark; wine-brown autumn.
+	"white_oak": {"height_m": 22.0, "crown_m": 20.0, "trunk_cm": 85.0,
+		"crown_base_pct": 24.0, "archetype": "spreading",
+		"branchiness": 0.55, "crookedness": 0.60, "droop": 0.08, "foliage_density": 0.68,
+		"top": Color(0.18, 0.34, 0.14), "bottom": Color(0.16, 0.22, 0.10),
+		"highlight": Color(0.38, 0.49, 0.21),
+		"bark": Color(0.55, 0.52, 0.46), "bark_style": "flaky", "moss_affinity": 0.30,
+		"autumn": [Color(0.60, 0.32, 0.20), Color(0.52, 0.24, 0.16), Color(0.42, 0.22, 0.14)]},
+	# Red maple: the commonest broadleaf of the region, wet ground or dry;
+	# scarlet in early autumn.
+	"red_maple": {"height_m": 19.0, "crown_m": 11.0, "trunk_cm": 45.0,
+		"crown_base_pct": 28.0, "archetype": "round",
+		"branchiness": 0.58, "crookedness": 0.35, "droop": 0.10, "foliage_density": 0.68,
+		"top": Color(0.18, 0.36, 0.12), "bottom": Color(0.17, 0.24, 0.09),
+		"highlight": Color(0.40, 0.50, 0.19),
+		"bark": Color(0.42, 0.39, 0.36), "bark_style": "flaky", "moss_affinity": 0.45,
+		"autumn": [Color(0.90, 0.42, 0.14), Color(0.84, 0.18, 0.10), Color(0.62, 0.08, 0.09)]},
+	# Sugar maple: a dense even oval; orange and gold.
+	"sugar_maple": {"height_m": 23.0, "crown_m": 15.0, "trunk_cm": 70.0,
+		"crown_base_pct": 26.0, "archetype": "round",
+		"branchiness": 0.60, "crookedness": 0.25, "droop": 0.06, "foliage_density": 0.82,
+		"top": Color(0.15, 0.35, 0.10), "bottom": Color(0.15, 0.22, 0.08),
+		"highlight": Color(0.38, 0.50, 0.16),
+		"bark": Color(0.36, 0.32, 0.28), "bark_style": "plated", "moss_affinity": 0.50,
+		"autumn": [Color(0.96, 0.64, 0.18), Color(0.92, 0.42, 0.12), Color(0.80, 0.22, 0.10)]},
+	# Norway maple: planted and now wild in town woods; holds dark green
+	# late, then plain yellow.
+	"norway_maple": {"height_m": 17.0, "crown_m": 14.0, "trunk_cm": 55.0,
+		"crown_base_pct": 24.0, "archetype": "domed",
+		"branchiness": 0.60, "crookedness": 0.30, "droop": 0.08, "foliage_density": 0.90,
+		"top": Color(0.11, 0.28, 0.08), "bottom": Color(0.12, 0.18, 0.06),
+		"highlight": Color(0.28, 0.42, 0.13),
+		"bark": Color(0.30, 0.27, 0.24), "bark_style": "corky", "moss_affinity": 0.30,
+		"autumn": [Color(0.88, 0.78, 0.22), Color(0.84, 0.66, 0.18), Color(0.66, 0.50, 0.16)]},
+	# Black (sweet) birch: smooth dark cherry-like bark, clear gold autumn.
+	"black_birch": {"height_m": 18.0, "crown_m": 11.0, "trunk_cm": 38.0,
+		"crown_base_pct": 30.0, "archetype": "round",
+		"branchiness": 0.60, "crookedness": 0.30, "droop": 0.15, "foliage_density": 0.62,
+		"top": Color(0.18, 0.36, 0.12), "bottom": Color(0.16, 0.23, 0.08),
+		"highlight": Color(0.40, 0.50, 0.18),
+		"bark": Color(0.24, 0.18, 0.16), "bark_style": "smooth", "moss_affinity": 0.30,
+		"autumn": [Color(0.96, 0.82, 0.24), Color(0.92, 0.70, 0.18), Color(0.74, 0.52, 0.16)]},
+	# Yellow birch: curling bronze bark, cool moist ground.
+	"yellow_birch": {"height_m": 20.0, "crown_m": 12.0, "trunk_cm": 50.0,
+		"crown_base_pct": 32.0, "archetype": "round",
+		"branchiness": 0.58, "crookedness": 0.40, "droop": 0.20, "foliage_density": 0.62,
+		"top": Color(0.19, 0.37, 0.12), "bottom": Color(0.17, 0.24, 0.08),
+		"highlight": Color(0.42, 0.52, 0.18),
+		"bark": Color(0.58, 0.46, 0.28), "bark_style": "stringy", "moss_affinity": 0.40,
+		"autumn": [Color(0.96, 0.82, 0.26), Color(0.90, 0.70, 0.20), Color(0.72, 0.50, 0.16)]},
+	# Shagbark hickory: tall and ragged, grey bark in long loose plates;
+	# deep gold autumn.
+	"hickory": {"height_m": 23.0, "crown_m": 12.0, "trunk_cm": 50.0,
+		"crown_base_pct": 32.0, "archetype": "columnar",
+		"branchiness": 0.42, "crookedness": 0.55, "droop": 0.22, "foliage_density": 0.66,
+		"top": Color(0.19, 0.36, 0.10), "bottom": Color(0.17, 0.23, 0.07),
+		"highlight": Color(0.42, 0.50, 0.16),
+		"bark": Color(0.44, 0.41, 0.37), "bark_style": "stringy", "moss_affinity": 0.20,
+		"autumn": [Color(0.90, 0.68, 0.18), Color(0.80, 0.52, 0.14), Color(0.56, 0.36, 0.12)]},
+	# White ash: straight, open, diamond-furrowed bark; yellow to purple.
+	"white_ash": {"height_m": 22.0, "crown_m": 13.0, "trunk_cm": 55.0,
+		"crown_base_pct": 34.0, "archetype": "round",
+		"branchiness": 0.42, "crookedness": 0.25, "droop": 0.08, "foliage_density": 0.55,
+		"top": Color(0.20, 0.37, 0.13), "bottom": Color(0.18, 0.25, 0.09),
+		"highlight": Color(0.42, 0.52, 0.20),
+		"bark": Color(0.40, 0.37, 0.33), "bark_style": "corky", "moss_affinity": 0.30,
+		"autumn": [Color(0.86, 0.68, 0.26), Color(0.68, 0.42, 0.24), Color(0.46, 0.24, 0.24)]},
+	# Black cherry: shining narrow leaves, dark scaly "burnt" bark.
+	"black_cherry": {"height_m": 19.0, "crown_m": 10.0, "trunk_cm": 42.0,
+		"crown_base_pct": 32.0, "archetype": "round",
+		"branchiness": 0.50, "crookedness": 0.60, "droop": 0.25, "foliage_density": 0.60,
+		"top": Color(0.15, 0.32, 0.10), "bottom": Color(0.15, 0.21, 0.07),
+		"highlight": Color(0.36, 0.46, 0.16),
+		"bark": Color(0.18, 0.15, 0.14), "bark_style": "flaky", "moss_affinity": 0.20,
+		"autumn": [Color(0.92, 0.66, 0.22), Color(0.86, 0.46, 0.18), Color(0.64, 0.24, 0.14)]},
+	# Black locust: feathery blue-green clouds on crooked limbs, deep ropy
+	# bark; planted for posts round old farms and spread by suckers.
+	"black_locust": {"height_m": 23.0, "crown_m": 13.0, "trunk_cm": 55.0,
+		"crown_base_pct": 28.0, "archetype": "vase",
+		"branchiness": 0.55, "crookedness": 0.70, "droop": 0.15, "foliage_density": 0.50,
+		"top": Color(0.21, 0.38, 0.17), "bottom": Color(0.18, 0.25, 0.12),
+		"highlight": Color(0.44, 0.54, 0.27),
+		"bark": Color(0.34, 0.27, 0.21), "bark_style": "corky", "moss_affinity": 0.15,
+		"autumn": [Color(0.80, 0.78, 0.34), Color(0.74, 0.66, 0.28), Color(0.54, 0.44, 0.22)]},
+	# Horse chestnut: a huge dense dome on sweeping limbs. Leaf blotch
+	# turns it brown weeks before anything else (VegSpeciesCatalog.early_autumn).
+	"horse_chestnut": {"height_m": 19.0, "crown_m": 18.0, "trunk_cm": 90.0,
+		"crown_base_pct": 14.0, "archetype": "domed",
+		"branchiness": 0.55, "crookedness": 0.45, "droop": 0.18, "foliage_density": 0.95,
+		"top": Color(0.13, 0.31, 0.08), "bottom": Color(0.16, 0.17, 0.06),
+		"highlight": Color(0.32, 0.44, 0.13),
+		"bark": Color(0.33, 0.28, 0.24), "bark_style": "flaky", "moss_affinity": 0.30,
+		"autumn": [Color(0.60, 0.38, 0.16), Color(0.50, 0.28, 0.12), Color(0.38, 0.20, 0.10)]},
+	# American elm: the fountain-shaped street and farm tree.
+	"elm": {"height_m": 23.0, "crown_m": 18.0, "trunk_cm": 70.0,
+		"crown_base_pct": 32.0, "archetype": "vase",
+		"branchiness": 0.65, "crookedness": 0.35, "droop": 0.45, "foliage_density": 0.62,
+		"top": Color(0.17, 0.34, 0.11), "bottom": Color(0.16, 0.22, 0.08),
+		"highlight": Color(0.38, 0.48, 0.17),
+		"bark": Color(0.36, 0.32, 0.28), "bark_style": "corky", "moss_affinity": 0.30,
+		"autumn": [Color(0.90, 0.76, 0.24), Color(0.82, 0.62, 0.20), Color(0.60, 0.42, 0.16)]},
+	# American basswood (linden): broad heart leaves, a dense tall dome.
+	"basswood": {"height_m": 22.0, "crown_m": 13.0, "trunk_cm": 60.0,
+		"crown_base_pct": 22.0, "archetype": "round",
+		"branchiness": 0.55, "crookedness": 0.25, "droop": 0.15, "foliage_density": 0.82,
+		"top": Color(0.17, 0.36, 0.11), "bottom": Color(0.16, 0.23, 0.08),
+		"highlight": Color(0.40, 0.51, 0.18),
+		"bark": Color(0.34, 0.31, 0.28), "bark_style": "plated", "moss_affinity": 0.30,
+		"autumn": [Color(0.90, 0.80, 0.30), Color(0.82, 0.68, 0.24), Color(0.60, 0.46, 0.18)]},
+	# Tupelo (black gum): level tiers on wet ground, first to turn, scarlet.
+	"tupelo": {"height_m": 15.0, "crown_m": 8.0, "trunk_cm": 38.0,
+		"crown_base_pct": 24.0, "archetype": "columnar",
+		"branchiness": 0.65, "crookedness": 0.45, "droop": 0.05, "foliage_density": 0.66,
+		"top": Color(0.13, 0.31, 0.08), "bottom": Color(0.14, 0.20, 0.06),
+		"highlight": Color(0.33, 0.45, 0.14),
+		"bark": Color(0.30, 0.27, 0.24), "bark_style": "plated", "moss_affinity": 0.20,
+		"autumn": [Color(0.92, 0.40, 0.14), Color(0.82, 0.14, 0.10), Color(0.56, 0.07, 0.10)]},
+	# Sassafras: thickets along edges; orange and coral.
+	"sassafras": {"height_m": 9.0, "crown_m": 5.0, "trunk_cm": 22.0,
+		"crown_base_pct": 32.0, "archetype": "round",
+		"branchiness": 0.45, "crookedness": 0.70, "droop": 0.05, "foliage_density": 0.60,
+		"top": Color(0.22, 0.40, 0.12), "bottom": Color(0.19, 0.26, 0.08),
+		"highlight": Color(0.46, 0.55, 0.18),
+		"bark": Color(0.38, 0.26, 0.18), "bark_style": "corky", "moss_affinity": 0.10,
+		"autumn": [Color(0.96, 0.66, 0.18), Color(0.92, 0.42, 0.16), Color(0.78, 0.20, 0.14)]},
 	"olive": {"height_m": 7.0, "crown_m": 6.5, "trunk_cm": 50.0,
 		"crown_base_pct": 26.0, "archetype": "round",
 		"branchiness": 0.55, "crookedness": 0.9, "droop": 0.25, "foliage_density": 0.65,
@@ -373,7 +689,7 @@ static func mesh_has_surface_materials(species: String) -> bool:
 	if VegSpeciesRegistry.photocard_texture(species) != null:
 		return true
 	var family := mesh_family(species)
-	return family == "deciduous" or family == "pine" or family == "palm"
+	return family == "deciduous" or family == "pine" or family == "palm" or family == "shrub"
 
 
 ## NEAR = procedural leaf shells; FAR = legacy crossed-billboard canopy.
@@ -543,7 +859,29 @@ static func material_for_species(species: String, settings: Dictionary = {}) -> 
 	return VegAssetCache.store(key, _build_material_for_species(species, settings))
 
 
+## The only parts of a species record a leaf picture is painted from. A new
+## `spec` read in leaf_image, leaf_mass_image or spray_texture belongs here.
+static func _paint_of(spec: Dictionary) -> Array:
+	return [spec.get("top"), spec.get("bottom"), spec.get("highlight")]
+
+
+## A painted leaf or bark picture, kept by what it was painted from: the three
+## tree shapes of a species wear the same one.
+static func _shared_texture(kind: String, inputs: Array, paint: Callable) -> Texture2D:
+	var key := "tex|%s|%d" % [kind, hash(inputs)]
+	var cached: Variant = VegAssetCache.fetch(key)
+	if cached is Texture2D:
+		return cached
+	var tex: Texture2D = paint.call()
+	return VegAssetCache.store(key, tex)
+
+
 static func _build_material_for_species(species: String, settings: Dictionary) -> ShaderMaterial:
+	# A leaf-spray tree asks for "deciduous" and names itself in KEY_LEAF_SPRAY.
+	# Resolved as plain "deciduous", every broadleaf got the same leaf green and
+	# the same autumn colours, whatever its SPECS said (found 2026-12-19).
+	if settings.has(KEY_LEAF_SPRAY) and SPECS.has(str(settings[KEY_LEAF_SPRAY])):
+		species = str(settings[KEY_LEAF_SPRAY])
 	var family := mesh_family(species)
 	var s := VegSpeciesCatalog.settings_with_variant(species, settings, SPECS)
 	var spec: Dictionary = SPECS.get(species, SPECS.get(family, SPECS["shrub"]))
@@ -566,8 +904,10 @@ static func _build_material_for_species(species: String, settings: Dictionary) -
 	mat.shader = FOLIAGE_SHADER
 	if family == "deciduous" and s.has(KEY_LEAF_SPRAY):
 		var lsp := str(s[KEY_LEAF_SPRAY])
-		mat.set_shader_parameter("albedo_tex", VegBroadleafBuilder.leaf_texture(
-			spec, VegBroadleafBuilder.form_for(lsp), absi(lsp.hash()) % 100000))
+		var lform := VegBroadleafBuilder.form_for(lsp)
+		var lseed := absi(lsp.hash()) % 100000
+		mat.set_shader_parameter("albedo_tex", _shared_texture("leaf", [_paint_of(spec), lform, lseed],
+			func() -> Texture2D: return VegBroadleafBuilder.leaf_texture(spec, lform, lseed)))
 	elif family == "deciduous":
 		mat.set_shader_parameter("albedo_tex", _build_cluster_foliage_texture(spec, "deciduous"))
 	elif family == "palm":
@@ -577,11 +917,28 @@ static func _build_material_for_species(species: String, settings: Dictionary) -
 	elif family.begins_with("grass_"):
 		mat.set_shader_parameter("albedo_tex", _build_grass_blade_texture(spec))
 	elif family == "pine" and s.has(KEY_CONIFER_SPRAY):
-		mat.set_shader_parameter("albedo_tex", VegConiferBuilder.spray_texture(
-			spec, str(s[KEY_CONIFER_SPRAY]), int(s.get("_conifer_seed", 0))))
+		var cstyle := str(s[KEY_CONIFER_SPRAY])
+		var cseed := int(s.get("_conifer_seed", 0))
+		mat.set_shader_parameter("albedo_tex", _shared_texture("needles", [_paint_of(spec), cstyle, cseed],
+			func() -> Texture2D: return VegConiferBuilder.spray_texture(spec, cstyle, cseed)))
+	elif family == "shrub" and shrub_builder_on(s):
+		var shf := VegShrubBuilder.tuned_form(species, s)
+		var shseed := absi(species.hash()) % 100000
+		mat.set_shader_parameter("albedo_tex", _shared_texture("shrub", [_paint_of(spec), shf, shseed],
+			func() -> Texture2D: return VegShrubBuilder.texture(spec, shf, shseed)))
 	else:
 		mat.set_shader_parameter("albedo_tex", _build_cluster_foliage_texture(spec, family))
 	_apply_foliage_uniforms(mat, family, s)
+	if family == "shrub" and shrub_builder_on(s):
+		apply_autumn_palette(mat, autumn_palette(species, s))
+		mat.set_shader_parameter("spray_mode", true)
+		mat.set_shader_parameter("keep_mesh_normal", true)
+		mat.set_shader_parameter("canopy_roundness",
+			clampf(float(s.get("canopy_roundness", 0.4)), 0.0, 1.0) * 0.4)
+		mat.set_shader_parameter("trunk_uv_cutoff", 0.0)
+		mat.set_shader_parameter("lean_amount", 0.0)
+		mat.set_shader_parameter("ao_strength",
+			clampf(float(s.get("ao_strength", 0.35)) * 1.3, 0.0, 1.0))
 	if family == "deciduous":
 		apply_autumn_palette(mat, autumn_palette(str(s.get("_variant_species", species)), s))
 	if family == "deciduous" and s.has(KEY_LEAF_SPRAY):
@@ -639,7 +996,8 @@ static func _build_bark_material_for_species(species: String, settings: Dictiona
 		spec["bark_style"] = (SPECS[vs] as Dictionary).get("bark_style", "")
 	var mat := ShaderMaterial.new()
 	mat.shader = BARK_SHADER
-	mat.set_shader_parameter("albedo_tex", _build_bark_texture(spec))
+	mat.set_shader_parameter("albedo_tex", _shared_texture("bark", [spec.get("bark"), spec.get("bark_style", "")],
+		func() -> Texture2D: return _build_bark_texture(spec)))
 	# Trunk moss: the style's `bark_moss` (0..1) x the species' affinity
 	# (bigleaf maple wears a pelt, pine almost none).
 	var moss := clampf(float(s.get("bark_moss", 0.0))
@@ -692,7 +1050,8 @@ static func foot_local_y(species: String, settings: Dictionary = {}) -> float:
 	# Tree families always build from y=0 (v3 normalized meshes) — never pay a
 	# mesh build for a constant.
 	var fam := mesh_family(species)
-	if fam == "deciduous" or fam == "pine":
+	if fam == "deciduous" or fam == "pine" \
+			or (fam == "shrub" and shrub_builder_on(settings)):
 		return 0.0
 	var key := "%s:%s" % [species, _foot_settings_key(settings)]
 	if _foot_cache.has(key):
@@ -831,7 +1190,7 @@ static func _deciduous_adapter_settings(spec: Dictionary, settings: Dictionary) 
 	s["deciduous_trunk_taper"] = _derived_or_user(settings, "deciduous_trunk_taper",
 		float(spec.get("sc_taper", 0.55)))
 	# Raw archetype envelope params, consumed directly by the SC growth.
-	for sck in ["sc_attractors", "sc_env_bottom", "sc_env_mid"]:
+	for sck in ["sc_attractors", "sc_env_bottom", "sc_env_mid", "sc_env_top"]:
 		if spec.has(sck):
 			s[sck] = spec[sck]
 	s["deciduous_branch_reach"] = 1.0
@@ -905,6 +1264,7 @@ static func _shrub_spec(settings: Dictionary, species: String = "shrub") -> Dict
 	var base: Dictionary = SPECS.get(species, SPECS["shrub"]).duplicate(true)
 	base["width"] = float(settings.get("shrub_card_w", base["width"]))
 	base["height"] = float(settings.get("shrub_card_h", base["height"]))
+	base["species"] = species
 	return base
 
 
@@ -1161,7 +1521,11 @@ static func autumn_palette(species: String, settings: Dictionary) -> Array:
 			return [o["autumn_warm"], o["autumn_orange"], o["autumn_hot"]]
 	var spec: Dictionary = SPECS.get(species, {})
 	if spec.get("autumn") is Array and (spec["autumn"] as Array).size() == 3:
-		return (spec["autumn"] as Array).duplicate()
+		# Written as they look; the shader takes a Vector3 as linear.
+		var out: Array = []
+		for c: Variant in (spec["autumn"] as Array):
+			out.append((c as Color).srgb_to_linear())
+		return out
 	if settings.get("autumn_warm") is Color and settings.get("autumn_orange") is Color \
 			and settings.get("autumn_hot") is Color:
 		return [settings["autumn_warm"], settings["autumn_orange"], settings["autumn_hot"]]
@@ -1596,7 +1960,7 @@ static func _build_branch_skeleton(verts: PackedVector3Array, uvs: PackedVector2
 	var env_mid := clampf(float(settings.get("sc_env_mid",
 		lerpf(0.52, 0.36, lateral))), 0.05, 0.95)
 	var attractors := _sc_attractors(env_r, y0, env_h, attr_count, env_bottom,
-		env_mid, lateral, rng)
+		env_mid, lateral, rng, clampf(float(settings.get("sc_env_top", 0.2)), 0.2, 0.9))
 
 	# Node soup (parallel arrays; children always index AFTER their parent, which
 	# the pipe-model radius pass depends on). parent -1 = seed anchored in the
@@ -1825,13 +2189,16 @@ static func _build_branch_skeleton(verts: PackedVector3Array, uvs: PackedVector2
 ## because foliage — and therefore branch structure — concentrates on the shell.
 static func _sc_attractors(env_r: float, y0: float, env_h: float,
 		count: int, bottom_frac: float, t_mid: float, lateral: float,
-		rng: RandomNumberGenerator) -> Array:
+		rng: RandomNumberGenerator, top_frac: float = 0.2) -> Array:
 	var out: Array = []
 	for _i in count:
 		var t := pow(rng.randf(), lerpf(0.85, 1.55, lateral))
 		var rr: float
 		if t < t_mid:
 			rr = lerpf(bottom_frac, 1.0, smoothstep(0.0, 1.0, t / maxf(t_mid, 0.01)))
+		elif top_frac > 0.201:
+			# A dome: the shoulders hold their width and round over.
+			rr = lerpf(1.0, top_frac, pow((t - t_mid) / maxf(1.0 - t_mid, 0.01), 2.4))
 		else:
 			rr = lerpf(1.0, 0.20, smoothstep(0.0, 1.0, (t - t_mid) / maxf(1.0 - t_mid, 0.01)))
 		var radius := env_r * rr * pow(rng.randf(), 0.38)
@@ -2330,7 +2697,73 @@ static func _build_conifer_spray_mesh(spec: Dictionary, settings: Dictionary) ->
 	return mesh
 
 
+## How much of a shrub a mesh carries: 1 = near, VegShrubBuilder.FAR_DETAIL =
+## the far band (see VegetationRuntime.build_shrub_bands).
+const KEY_SHRUB_DETAIL := "_shrub_detail"
+
+
+## The mesh of a shrub, hedge or other VegShrubBuilder plant at one level of
+## detail (1 = near). Settings must already be the species' own.
+static func shrub_mesh(species: String, settings: Dictionary, detail: float) -> ArrayMesh:
+	if detail >= 0.999:
+		return mesh_for_species(species, settings)
+	var s := settings.duplicate()
+	s[KEY_SHRUB_DETAIL] = detail
+	return mesh_for_species(species, s)
+
+
+static func shrub_builder_on(settings: Dictionary) -> bool:
+	return str(settings.get("shrub_builder", "stems")) != "cards"
+
+
 static func _build_shrub_mesh(spec: Dictionary, settings: Dictionary = {}) -> ArrayMesh:
+	var species := str(spec.get("species", "shrub"))
+	if shrub_builder_on(settings):
+		return _build_shrub_stem_mesh(spec, species, settings)
+	var cards := _build_shrub_card_mesh(spec, settings)
+	cards.surface_set_material(0, material_for_species(species, settings))
+	return cards
+
+
+## Stems and leaf sprays (VegShrubBuilder), sized exactly width x height.
+static func _build_shrub_stem_mesh(spec: Dictionary, species: String,
+		settings: Dictionary) -> ArrayMesh:
+	var form := VegShrubBuilder.tuned_form(species, settings)
+	var seed := absi(species.hash()) % 100000 \
+		+ 7919 * int(settings.get("shrub_variant_index", 0)) \
+		+ 131 * int(settings.get("shrub_variant_seed", 0))
+	var built := VegShrubBuilder.build(spec, form, seed,
+		float(settings.get(KEY_SHRUB_DETAIL, 1.0)))
+	var mat_settings := settings.duplicate()
+	mat_settings.erase(KEY_SHRUB_DETAIL)
+	mat_settings.erase("shrub_variant_index")
+	var mesh := ArrayMesh.new()
+	var st: Array = built["stems"]
+	if (st[0] as PackedVector3Array).size() > 0:
+		var t_arr: Array = []
+		t_arr.resize(Mesh.ARRAY_MAX)
+		t_arr[Mesh.ARRAY_VERTEX] = st[0]
+		t_arr[Mesh.ARRAY_TEX_UV] = st[1]
+		t_arr[Mesh.ARRAY_NORMAL] = st[2]
+		t_arr[Mesh.ARRAY_INDEX] = st[3]
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, t_arr)
+		mesh.surface_set_material(0, bark_material_for_species(species, mat_settings))
+	var lf: Array = built["leaves"]
+	var f_arr: Array = []
+	f_arr.resize(Mesh.ARRAY_MAX)
+	f_arr[Mesh.ARRAY_VERTEX] = lf[0]
+	f_arr[Mesh.ARRAY_TEX_UV] = lf[1]
+	f_arr[Mesh.ARRAY_NORMAL] = lf[2]
+	f_arr[Mesh.ARRAY_COLOR] = lf[3]
+	f_arr[Mesh.ARRAY_INDEX] = lf[4]
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, f_arr)
+	mesh.surface_set_material(mesh.get_surface_count() - 1,
+		material_for_species(species, mat_settings))
+	return mesh
+
+
+## The old shrub: a few clusters of crossed cards (`shrub_builder` "cards").
+static func _build_shrub_card_mesh(spec: Dictionary, settings: Dictionary = {}) -> ArrayMesh:
 	var card_w := float(spec["width"])
 	var card_h := float(spec["height"])
 	var verts := PackedVector3Array()

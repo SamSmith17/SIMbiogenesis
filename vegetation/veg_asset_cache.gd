@@ -12,11 +12,14 @@ extends RefCounted
 ##
 ## Trusting hash(settings) for identity matches the runtimes' own batch
 ## partitioning (_batch_settings_key): identical dicts share, distinct dicts
-## fork. Bounded: past MAX_ENTRIES the whole cache clears — the next rebuild
-## repopulates only what is actually in use (simple and allocation-free vs a
-## true LRU; rebuilds are already the slow path).
+## fork. Bounded: past MAX_ENTRIES the half used longest ago goes (a Dictionary
+## keeps insertion order, and a hit moves its entry to the end).
+##
+## A mixed wood needs about five assets per species and variant: a New England
+## forest over a mapped one is some 300. At the old cap of 128, cleared whole,
+## every redraw built every tree again (12 s a planted shrub).
 
-const MAX_ENTRIES := 128
+const MAX_ENTRIES := 640
 
 static var _cache: Dictionary = {}
 static var _hits := 0
@@ -27,13 +30,16 @@ static func fetch(key: String) -> Variant:
 	var v: Variant = _cache.get(key)
 	if v != null:
 		_hits += 1
+		_cache.erase(key)
+		_cache[key] = v
 	return v
 
 
 static func store(key: String, asset: Variant) -> Variant:
 	_misses += 1
 	if _cache.size() >= MAX_ENTRIES:
-		_cache.clear()
+		for old: Variant in _cache.keys().slice(0, MAX_ENTRIES / 2):
+			_cache.erase(old)
 	_cache[key] = asset
 	return asset
 

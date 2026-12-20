@@ -87,8 +87,17 @@ const SPECIES_SHAPE_SLIDERS := {
 	"shrub": [
 		{"key": "shrub_bulk_scale", "label": "Bulk×", "min": 0.5, "max": 6.0},
 		{"key": "shrub_growth_years", "label": "Maturity age (yr)", "min": 0.0, "max": 40.0},
-		{"key": "shrub_card_w", "label": "W", "min": 0.4, "max": 5.0},
-		{"key": "shrub_card_h", "label": "H", "min": 0.4, "max": 5.0},
+		{"key": "shrub_card_h", "label": "Height m", "min": 0.15, "max": 6.0},
+		{"key": "shrub_card_w", "label": "Width m", "min": 0.2, "max": 6.0},
+		{"key": "shrub_stems", "label": "Stems", "min": 0.2, "max": 3.0},
+		{"key": "shrub_stem_thickness", "label": "Stem thickness", "min": 0.3, "max": 3.0},
+		{"key": "shrub_arch", "label": "Arching", "min": -1.0, "max": 1.0},
+		{"key": "shrub_bare_base", "label": "Bare below", "min": -0.5, "max": 0.8},
+		{"key": "shrub_unevenness", "label": "Unevenness", "min": 0.0, "max": 3.0},
+		{"key": "shrub_hedge_clip", "label": "Clipped", "min": -1.0, "max": 1.0},
+		{"key": "shrub_leaf_size", "label": "Leaf size", "min": 0.4, "max": 2.5},
+		{"key": "shrub_foliage", "label": "Leaves", "min": 0.2, "max": 2.2},
+		{"key": "shrub_detail_distance_m", "label": "Detail distance m", "min": 15.0, "max": 200.0},
 		{"key": "shrub_cluster_count", "label": "Clumps", "min": 3.0, "max": 10.0},
 		{"key": "shrub_cluster_spread", "label": "Spread", "min": 0.4, "max": 1.5},
 		{"key": "shrub_cluster_size", "label": "Clump sz", "min": 0.5, "max": 1.5},
@@ -123,6 +132,17 @@ const SPECIES_SHAPE_SLIDERS := {
 ## Hover help per settings key — labels are terse to fit the row, so the
 ## tooltip carries the actual meaning. Keys without an entry get no tooltip.
 const SLIDER_TIPS := {
+	"shrub_card_h": "Height in metres: exact",
+	"shrub_card_w": "Width in metres: exact. For a hedge, its thickness front to back",
+	"shrub_stems": "How many stems come up from the ground (1 = the usual for this plant)",
+	"shrub_stem_thickness": "Stem thickness (1 = the usual for this plant)",
+	"shrub_arch": "Stems stand straighter (below 0) or arch over further (above 0)",
+	"shrub_bare_base": "Bare stems at the bottom (above 0) or leaves nearer the ground (below 0)",
+	"shrub_unevenness": "0 = an even, rounded outline; higher = lumpy and ragged",
+	"shrub_hedge_clip": "Above 0 = clipped flat and dense; below 0 = left to grow out",
+	"shrub_leaf_size": "Size of the leaves and the sprays they sit on",
+	"shrub_foliage": "How many leaves: thin and see-through, or dense",
+	"shrub_detail_distance_m": "How far out each shrub keeps all its leaves. Further costs more",
 	"deciduous_height_m": "Total tree height in metres — exact: a 14 m tree IS 14 m",
 	"deciduous_crown_width_m": "Crown width in metres — exact",
 	"deciduous_trunk_diameter_cm": "Trunk diameter in centimetres",
@@ -832,6 +852,8 @@ func _rebuild_species_section() -> void:
 			else:
 				_build_branch_builder_row()
 		_build_lod_chain_row(fam)
+	elif VegSpeciesCatalog.is_hedge(_species):
+		_build_hedge_shape_row()
 	# Sliders display the RESOLVED value for the active species — selecting
 	# Birch shows Birch's real dims (SPECS variant / species override), not the
 	# family numbers it doesn't render with.
@@ -847,7 +869,7 @@ func _rebuild_species_section() -> void:
 		if not grouped.has(sect):
 			grouped[sect] = []
 		(grouped[sect] as Array).append(sd)
-	var hidden := builder_hidden_keys(fam, _values)
+	var hidden := builder_hidden_keys(fam, _values, _species)
 	for sect in SECTION_ORDER:
 		if not grouped.has(sect):
 			continue
@@ -869,6 +891,30 @@ func _rebuild_species_section() -> void:
 			var dim_k := _inst_dim_scale(key)
 			_keyed_slider(body, key, str(sd2["label"]), float(sd2["min"]) * minf(dim_k, 1.0),
 				float(sd2["max"]) * maxf(dim_k, 1.0), start * dim_k)
+
+
+## Hedges: the outline it is cut to (VegShrubBuilder.HEDGE_SHAPES).
+func _build_hedge_shape_row() -> void:
+	var opt := OptionButton.new()
+	var now := str(_resolved_active().get("shrub_hedge_shape", ""))
+	var edits0: Dictionary = _species_edits.get(_species, {})
+	now = str(edits0.get("shrub_hedge_shape", now))
+	var i := 0
+	for spec: Array in [["", "As this hedge grows"], ["box", "Square"],
+			["taper", "Wider at the foot"], ["round", "Rounded top"], ["natural", "Left to grow"]]:
+		opt.add_item(str(spec[1]), i)
+		opt.set_item_metadata(i, str(spec[0]))
+		if str(spec[0]) == now:
+			opt.select(i)
+		i += 1
+	opt.item_selected.connect(func(idx: int) -> void:
+		var edits: Dictionary = _species_edits.get(_species, {})
+		edits["shrub_hedge_shape"] = str(opt.get_item_metadata(idx))
+		_species_edits[_species] = edits
+		_refresh_apply_state()
+		_queue_rebuild())
+	_species_section.add_child(FormRow.make("Cut", opt,
+		"The shape the hedge is cut to", "", "hedge_shape"))
 
 
 ## Broadleaf foliage: leaf sprays on the twigs (each species' own leaves) or
@@ -918,8 +964,21 @@ func _build_branch_builder_row() -> void:
 ## slider on the page changes the tree. Leaf sprays ignore the leaf-shell
 ## look (leaf shape, gaps, lump, shadow proxy); needle sprays ignore the
 ## whorl cards' fur. Pure, so the liveness selftest can use it.
-static func builder_hidden_keys(fam: String, values: Dictionary) -> Array:
+static func builder_hidden_keys(fam: String, values: Dictionary, species: String = "") -> Array:
 	match fam:
+		"shrub":
+			if str(values.get("shrub_builder", "stems")) == "cards":
+				return ["shrub_stems", "shrub_stem_thickness", "shrub_arch", "shrub_bare_base",
+					"shrub_unevenness", "shrub_hedge_clip", "shrub_leaf_size",
+					"shrub_foliage", "shrub_detail_distance_m"]
+			var out := ["shrub_bulk_scale", "shrub_cluster_count", "shrub_cluster_spread",
+				"shrub_cluster_size"]
+			if VegSpeciesCatalog.is_hedge(species):
+				out.append_array(["shrub_stems", "shrub_stem_thickness", "shrub_arch",
+					"shrub_bare_base"])
+			else:
+				out.append("shrub_hedge_clip")
+			return out
 		"deciduous":
 			if str(values.get(VegetationCardFactory.KEY_LEAF_BUILDER, "sprays")) != "shells":
 				return ["deciduous_leaf_aspect", "deciduous_leaf_gap", "deciduous_leaf_lump",
@@ -1020,8 +1079,34 @@ func _build_mix_section() -> void:
 
 	# Understory.
 	_species_section.add_child(SectionHeader.make("Understory", "", "plants per tree"))
-	for sid in VegSpeciesCatalog.UNDERSTORY_IDS + ["shrub"]:
-		_mix_weight_row(str(sid), "understory", 0.0, 4.0, 0.05)
+	var under: Dictionary = _mix.get("understory", {})
+	var under_ids := under.keys()
+	under_ids.sort()
+	for sid: Variant in under_ids:
+		_mix_weight_row(str(sid), "understory", 0.0, 4.0, 0.01)
+	var uadd := OptionButton.new()
+	uadd.name = "mix_add_understory"
+	uadd.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	uadd.add_item("+ Add a fern or shrub…")
+	uadd.set_item_metadata(0, "")
+	var ucands: Array = VegSpeciesCatalog.UNDERSTORY_IDS.duplicate()
+	ucands.append_array(VegSpeciesCatalog.SHRUB_IDS)
+	ucands.append("shrub")
+	for sid: Variant in ucands:
+		if under.has(sid):
+			continue
+		uadd.add_item(VegSpeciesCatalog.label_for(str(sid)))
+		uadd.set_item_metadata(uadd.item_count - 1, str(sid))
+	uadd.item_selected.connect(func(idx: int) -> void:
+		var usid := str(uadd.get_item_metadata(idx))
+		if usid.is_empty():
+			return
+		(_mix["understory"] as Dictionary)[usid] = 0.2
+		_rebuild_species_section()
+		_queue_rebuild())
+	_species_section.add_child(uadd)
+	_mix_value_row("under_patchy", "In colonies", 0.0, 1.0, 0.01,
+		"0 = spread evenly under the trees · 1 = in patches, bare floor between")
 
 	# Stand.
 	_species_section.add_child(SectionHeader.make("Stand"))
@@ -1036,6 +1121,10 @@ func _build_mix_section() -> void:
 
 	# Site look.
 	_species_section.add_child(SectionHeader.make("Forest floor & bark", "", "the whole map"))
+	_mix_value_row("litter", "Leaf litter", 0.0, 1.0, 0.01,
+		"Dead leaves and needles on the ground, all year")
+	_mix_value_row("rocks", "Rocks", 0.0, 30.0, 0.5,
+		"Granite boulders per 100 trees")
 	_mix_value_row("floor_moss", "Floor moss", 0.0, 1.0, 0.01,
 		"Moss on the ground under the trees")
 	_mix_value_row("bark_moss", "Trunk moss", 0.0, 1.0, 0.01,
@@ -1058,17 +1147,14 @@ func _mix_weight_row(sid: String, group: String, lo: float, hi: float, step: flo
 		float(g.get(sid, 0.0)),
 		func(v: float) -> void:
 			var gg: Dictionary = _mix.get(group, {})
-			if v <= 0.0001 and group == "understory":
-				gg.erase(sid)
-			else:
-				gg[sid] = v
+			gg[sid] = v
 			_mix[group] = gg
 			_queue_rebuild(), step)
 	var row: HBoxContainer = pair.get("row")
-	if group == "trees" and row != null:
+	if row != null:
 		var rm := IconButton.make("x", I18n.f("Remove {sid} from the mix", {"sid": VegSpeciesCatalog.label_for(sid)}),
 			func() -> void:
-				(_mix["trees"] as Dictionary).erase(sid)
+				(_mix[group] as Dictionary).erase(sid)
 				_rebuild_species_section()
 				_queue_rebuild())
 		row.add_child(rm)
@@ -1685,7 +1771,7 @@ func _base_spacing() -> float:
 		"grass_field":
 			return 1.1
 		"shrub":
-			return 3.5
+			return maxf(0.4, float(_resolved_active().get("shrub_card_w", 1.4)) * 1.5)
 		"pine":
 			return 6.0
 		"deciduous":
@@ -1701,6 +1787,11 @@ func _effective_spacing() -> float:
 
 
 func _scatter_spots() -> Array:
+	# A hedge is shown the way it stands: a run of sections.
+	if VegSpeciesCatalog.is_hedge(_species):
+		return VegHedge.sections(PackedVector2Array([
+			Vector2(-_patch_diameter * 0.35, 0.0), Vector2(_patch_diameter * 0.1, 0.0),
+			Vector2(_patch_diameter * 0.35, _patch_diameter * 0.2)]), false, _plant_scale)
 	# One-tree mode: that one tree, at its own scale, in the middle.
 	if not _instance.is_empty():
 		return [{"x": 0.0, "z": 0.0, "scale": _plant_scale}]
@@ -1834,7 +1925,7 @@ func _build_vegmix_preview(settings: Dictionary) -> void:
 			sk["%s_variant_index" % str(g["fam"])] = int(g["k"])
 		_build_species_cards(str(g["species"]), g["recs"], sk)
 	var dw := s.duplicate()
-	dw[VegDeadwood.KEY_DENSITY] = float(_mix.get("deadwood", 0.0))
+	dw.merge(VegMix.style_extras(_mix), true)
 	if _loader != null and _loader.has_method("get_vegetation_style"):
 		var st: Dictionary = _loader.call("get_vegetation_style")
 		dw[VegDeadwood.KEY_MODELS] = st.get(VegDeadwood.KEY_MODELS, "")
@@ -1843,6 +1934,8 @@ func _build_vegmix_preview(settings: Dictionary) -> void:
 		var gm := _ground.material_override as StandardMaterial3D
 		gm.albedo_color = Color(0.22, 0.28, 0.18).lerp(VegFloorMoss.DEFAULT_COLOR * 0.75,
 			clampf(float(_mix.get("floor_moss", 0.0)), 0.0, 1.0) * 0.8)
+		gm.albedo_color = gm.albedo_color.lerp(Color(0.36, 0.27, 0.19),
+			clampf(float(_mix.get("litter", 0.0)), 0.0, 1.0) * 0.92)
 	if _mix_stats != null:
 		var area_ha := PI * pow(_patch_diameter * 0.5, 2.0) / 10000.0
 		_mix_stats.text = I18n.f("Preview: {n_trees} and {n_under} on {area_ha} ha (≈ {area_ha_2} trees / ha)", {
@@ -1858,6 +1951,22 @@ func _build_card_preview(spots: Array, settings: Dictionary) -> void:
 
 
 func _build_species_cards(species: String, spots: Array, settings: Dictionary) -> void:
+	# Shrubs and hedges draw a few different plants, as the world does.
+	if VegSpeciesCatalog.mesh_family(species) == "shrub" \
+			and VegetationCardFactory.shrub_builder_on(settings) \
+			and not settings.has("shrub_variant_index"):
+		for k in VegetationRuntime.SHRUB_VARIANTS:
+			var own: Array = []
+			for item in spots:
+				if item is Dictionary and VegetationRuntime.variant_index(item,
+						VegetationRuntime.SHRUB_VARIANTS) == k:
+					own.append(item)
+			if own.is_empty():
+				continue
+			var sk := settings.duplicate()
+			sk["shrub_variant_index"] = k
+			_build_species_cards(species, own, sk)
+		return
 	VegetationCardFactory.clear_foot_cache()
 	var mesh: ArrayMesh
 	if VegetationCardFactory.canopy_lod_enabled(species, settings):
@@ -1891,6 +2000,11 @@ func _build_species_cards(species: String, spots: Array, settings: Dictionary) -
 		var z := float(d.get("z", 0.0))
 		var yaw := float(d.get("yaw", 0.0))
 		var sc := float(d.get("scale", 1.0)) * species_scale
+		if VegSpeciesCatalog.is_hedge(species):
+			mm.set_instance_transform(i, VegetationRuntime.hedge_transform(d,
+				func(_x: float, _z: float) -> float: return 0.0, sc, vert_off))
+			i += 1
+			continue
 		mm.set_instance_transform(i, VegetationPaint.build_transform(
 			x, 0.0, z, yaw, sc, false, Vector3.UP, vert_off, foot_y))
 		i += 1
@@ -1985,7 +2099,8 @@ func _load_from_state(shape: Dictionary, style: Dictionary) -> void:
 		if typeof(style[k]) in [TYPE_FLOAT, TYPE_INT, TYPE_BOOL]:
 			_values[k] = style[k]
 		elif (str(k).ends_with("_archetype")
-				or k == VegetationCardFactory.KEY_LEAF_BUILDER or k == "pine_builder") \
+				or k == VegetationCardFactory.KEY_LEAF_BUILDER or k == "pine_builder"
+				or k == "shrub_builder") \
 				and style[k] is String:
 			# v3 shape archetype + the leaf builder (string enums) ride the
 			# value model too.
@@ -2095,6 +2210,7 @@ func _shape_dict() -> Dictionary:
 	shape_keys.append("pine_archetype")
 	shape_keys.append(VegetationCardFactory.KEY_LEAF_BUILDER)
 	shape_keys.append("pine_builder")
+	shape_keys.append("shrub_builder")
 	for k in shape_keys:
 		if _values.has(k):
 			out[k] = _values[k]
@@ -2166,6 +2282,13 @@ func _brush_card() -> Dictionary:
 func _apply_to_map() -> void:
 	if _loader == null:
 		return
+	# The plain shrub tuned with the new builder: drop the old cards' "Bulk x" and
+	# the sinking that went with it, which VegSpeciesCatalog ignores until then.
+	if _species == "shrub" and VegetationCardFactory.shrub_builder_on(_values) \
+			and float(_values.get("shrub_bulk_scale", 1.0)) != 1.0:
+		if float(_values.get("shrub_vertical_offset_m", 0.0)) == float(_baseline.get("shrub_vertical_offset_m", 0.0)):
+			_values["shrub_vertical_offset_m"] = 0.0
+		_values["shrub_bulk_scale"] = 1.0
 	# Subspecies edits land as per-species overrides FIRST, so the loader's
 	# post-apply side-channel refresh (apply_vegetation_look re-reads the store)
 	# picks them up in the same rebuild.

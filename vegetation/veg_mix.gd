@@ -25,7 +25,10 @@ extends RefCounted
 ##   floor_moss    forest-floor moss 0..1      (style forest_floor_moss)
 ##   bark_moss     trunk moss 0..1              (style bark_moss)
 ##   deadwood      stumps + logs per 100 trees  (style deadwood_per_100_trees)
-## The last three are SITE looks: painting a mix raises the map's values to
+##   litter        year-round leaf litter 0..1  (style forest_floor_litter)
+##   rocks         boulders per 100 trees       (style forest_rocks_per_100_trees)
+##   under_patchy  0 understory spread evenly .. 1 in colonies with bare floor between
+## The site looks (moss, deadwood, litter, rocks) are SITE looks: painting a mix raises the map's values to
 ## the mix's (never lowers them) so what was previewed is what appears.
 
 const KEY_STYLE := "paint_mix"
@@ -45,9 +48,15 @@ const DEFAULTS := {
 	"floor_moss": 0.0,
 	"bark_moss": 0.0,
 	"deadwood": 0.0,
+	"litter": 0.0,
+	"rocks": 0.0,
+	"under_patchy": 0.0,
 }
 
-## Built-in mixes. Weights / rates from Franklin & Dyrness (1973, Natural
+## Built-in mixes. The New England ones follow the Massachusetts Natural
+## Heritage community descriptions (oak - hemlock - white pine forest, oak -
+## hickory forest, white pine - oak forest); their shares are estimates.
+## The PNW weights / rates are from Franklin & Dyrness (1973, Natural
 ## Vegetation of Oregon and Washington) for the western hemlock zone — the
 ## lowland forest of the Puget trough and Cascade foothills.
 const PRESETS := {
@@ -81,6 +90,45 @@ const PRESETS := {
 		"understory": {"sword_fern": 0.9, "salal": 0.6},
 		"ring_min_m": 1.2, "ring_max_m": 4.5,
 		"floor_moss": 0.55, "bark_moss": 0.3, "deadwood": 6.0},
+	"new_england": {
+		"label": "New England mixed forest",
+		"trees": {"red_oak": 0.20, "white_pine": 0.18, "red_maple": 0.14, "black_oak": 0.08,
+			"white_oak": 0.07, "eastern_hemlock": 0.08, "sugar_maple": 0.06, "black_birch": 0.05,
+			"beech": 0.04, "hickory": 0.04, "white_ash": 0.03, "black_cherry": 0.03},
+		"spacing_m": 7.0, "patchiness": 0.45, "patch_m": 45.0, "young_share": 0.14,
+		"understory": {"hay_scented_fern": 0.5, "christmas_fern": 0.14, "cinnamon_fern": 0.08,
+			"lowbush_blueberry": 0.12, "witch_hazel": 0.025, "viburnum": 0.03},
+		"under_patchy": 0.85,
+		"ring_min_m": 1.4, "ring_max_m": 5.5,
+		"floor_moss": 0.08, "bark_moss": 0.05, "deadwood": 5.0, "litter": 0.95, "rocks": 5.0},
+	"new_england_oak_hickory": {
+		"label": "New England oak–hickory hill",
+		"trees": {"red_oak": 0.26, "black_oak": 0.18, "white_oak": 0.18, "hickory": 0.18,
+			"white_pine": 0.08, "red_maple": 0.06, "black_birch": 0.06},
+		"spacing_m": 7.5, "patchiness": 0.3, "patch_m": 40.0, "young_share": 0.1,
+		"understory": {"lowbush_blueberry": 0.35, "viburnum": 0.04, "hay_scented_fern": 0.12},
+		"under_patchy": 0.8,
+		"ring_min_m": 1.4, "ring_max_m": 5.5,
+		"floor_moss": 0.04, "bark_moss": 0.03, "deadwood": 4.0, "litter": 1.0, "rocks": 9.0},
+	"new_england_pine_hemlock": {
+		"label": "New England pine–hemlock woods",
+		"trees": {"white_pine": 0.42, "eastern_hemlock": 0.26, "red_oak": 0.12, "red_maple": 0.08,
+			"black_birch": 0.06, "beech": 0.06},
+		"spacing_m": 6.5, "patchiness": 0.4, "patch_m": 50.0, "young_share": 0.15,
+		"understory": {"christmas_fern": 0.15, "hay_scented_fern": 0.15, "mountain_laurel": 0.04},
+		"under_patchy": 0.8,
+		"ring_min_m": 1.4, "ring_max_m": 5.5,
+		"floor_moss": 0.2, "bark_moss": 0.08, "deadwood": 6.0, "litter": 0.95, "rocks": 6.0},
+	"new_england_old_field": {
+		"label": "New England field edge and house lot",
+		"trees": {"black_locust": 0.24, "red_maple": 0.16, "horse_chestnut": 0.10, "white_pine": 0.14,
+			"black_cherry": 0.10, "norway_maple": 0.08, "red_oak": 0.10, "red_cedar": 0.08},
+		"spacing_m": 8.0, "patchiness": 0.4, "patch_m": 25.0, "young_share": 0.25,
+		"understory": {"sumac": 0.12, "multiflora_rose": 0.10, "buckthorn": 0.10, "highbush_blueberry": 0.06,
+			"hay_scented_fern": 0.15},
+		"under_patchy": 0.6,
+		"ring_min_m": 1.6, "ring_max_m": 6.0,
+		"floor_moss": 0.0, "bark_moss": 0.0, "deadwood": 2.0, "litter": 0.6, "rocks": 3.0},
 	"mixed_woodland": {
 		"label": "Mixed woodland (generic)",
 		"trees": {"pine": 0.45, "deciduous": 0.45},
@@ -88,7 +136,8 @@ const PRESETS := {
 		"understory": {"shrub": 0.25},
 		"floor_moss": 0.0, "bark_moss": 0.0, "deadwood": 0.0},
 }
-const PRESET_ORDER := ["pnw_lowland", "pnw_cedar_bottom", "pnw_maple_alder",
+const PRESET_ORDER := ["new_england", "new_england_oak_hickory", "new_england_pine_hemlock",
+	"new_england_old_field", "pnw_lowland", "pnw_cedar_bottom", "pnw_maple_alder",
 	"pnw_second_growth_fir", "mixed_woodland"]
 
 
@@ -243,6 +292,7 @@ static func scatter(poly: PackedVector2Array, mix_in: Dictionary, seed: int,
 	var under: Dictionary = mix["understory"]
 	var under_ids := under.keys()
 	under_ids.sort()
+	var patchy := clampf(float(mix["under_patchy"]), 0.0, 1.0)
 	var r0 := float(mix["ring_min_m"])
 	var r1 := maxf(float(mix["ring_max_m"]), r0 + 0.2)
 	for spot in spots:
@@ -261,6 +311,11 @@ static func scatter(poly: PackedVector2Array, mix_in: Dictionary, seed: int,
 			"scale": sc, "young": is_young, "understory": false})
 		for usid in under_ids:
 			var rate := float(under[usid]) * density
+			if patchy > 0.0:
+				# Colonies: the same plants gathered where a noise of their own runs
+				# high, bare litter elsewhere (the mean rate is kept, about).
+				var un := patch_noise(x, z, 16.0, float(absi(str(usid).hash()) % 991) + 0.5)
+				rate *= lerpf(1.0, 4.2 * smoothstep(0.52, 0.78, un), patchy)
 			var n := int(rate) + (1 if rng.randf() < rate - floorf(rate) else 0)
 			for _j in n:
 				var a := rng.randf() * TAU
@@ -285,4 +340,6 @@ static func style_extras(mix_in: Dictionary) -> Dictionary:
 		VegFloorMoss.KEY: float(mix["floor_moss"]),
 		"bark_moss": float(mix["bark_moss"]),
 		VegDeadwood.KEY_DENSITY: float(mix["deadwood"]),
+		VegDeadwood.KEY_ROCKS: float(mix["rocks"]),
+		VegForestFloor.KEY: float(mix["litter"]),
 	}

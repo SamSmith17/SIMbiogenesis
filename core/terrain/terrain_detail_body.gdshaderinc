@@ -113,6 +113,7 @@ uniform float detail_tex_normal_strength : hint_range(0.0, 2.0) = 1.0;
 #include "res://core/env/cloud_shadow.gdshaderinc"
 #include "res://core/weather/winter_look.gdshaderinc"
 #include "res://core/wildfire/fire_ground.gdshaderinc"
+#include "res://core/terrain/forest_floor.gdshaderinc"
 
 varying vec3 v_world_normal;
 varying vec3 v_world_pos;
@@ -349,6 +350,9 @@ void fragment() {
 			world_n = normalize(mix(world_n, detail_n, k));
 		}
 	}
+
+	// The forest's own leaf litter, all year (nothing with no mask).
+	ffl_apply(col, world_n, rough, v_world_pos, CAMERA_POSITION_WORLD);
 
 	// Moss first: autumn litter and snow lie on top of it.
 	if (moss_strength > 0.001 && moss_rect.z > 0.0) {

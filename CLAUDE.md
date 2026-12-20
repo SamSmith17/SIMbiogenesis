@@ -23758,6 +23758,42 @@ estimates). Placed through `_on_lib_place_model_requested` with record kind "cul
 - Not built: algae following nutrients or temperature in the sim (it is a look the player sets), algae on flowing
   water by default, the culture's own water in the trays reading the pond map, a mat's own collision or shadow.
 
+## New England forest, shrubs and hedges (vegetation/, 2026-12-19)
+
+- **Species.** 22 trees (red / black / white oak, red / sugar / Norway maple, black / yellow birch, hickory, white ash,
+  black cherry, black locust, horse chestnut, elm, basswood, tupelo, sassafras, white pine, eastern hemlock, pitch pine,
+  red cedar, Norway spruce), 19 named shrubs (`VegSpeciesCatalog.SHRUB_IDS`), 7 hedges (`HEDGE_IDS`), 3 ferns, lowbush
+  blueberry. Each has SPECS (size, colours, autumn palette), a builder form and a catalog row.
+  - **They keep their own size** (`keeps_own_size`): family-wide tuning (Tune look on "Deciduous", "Pine", "Shrub") does not
+    scale them; only tuning that species does. A player's shrub bulk x3.5 had made every new shrub a giant.
+  - `EARLY_AUTUMN` / `early_autumn(species, doy, ...)`: red maple and tupelo turn early, the horse chestnut is brown by September (leaf blotch).
+    `VegetationEnvironmentSync` pushes it per species, and writes the season to a material the moment it is registered.
+- **`VegShrubBuilder`** (pure): shrubs and hedges from real stems or canes, leaf sprays and leafy patches inside. `FORMS` per
+  species (habit mound | upright | vase | level | low | crown | hedge). Three detail levels in
+  `VegetationRuntime.build_shrub_bands`, 32 m cells, 3 variants. `shrub_builder: "cards"` = the old crossed cards.
+- **Hedges**: a record is one 2 m section along its own X (`sx` stretches it so a run divides evenly). `VegHedge.sections(pts,
+  closed)`; `TerrainLoader.plant_hedge(pts, closed, species, {height_m, width_m})`. V toolbar -> **Hedge**: click along a
+  line, Enter plants (also rect, polygon, circle). Tune look on a hedge has the cut (box, taper, round, natural).
+  Hedges mapped in OSM get a kind from their species tag.
+- **Mixes** (`VegMix`): `new_england`, `new_england_oak_hickory`, `new_england_pine_hemlock`, `new_england_old_field`.
+  They raise the site's leaf litter floor (`VegForestFloor`, style `forest_floor_litter`, drawn by
+  `core/terrain/forest_floor.gdshaderinc`), logs and rocks (`forest_rocks_per_100_trees`, VegDeadwood).
+- **`domed` crown** (VegTreeArchetypes, `env_top` 0.44): horse chestnut and Norway maple round over at the top; without `env_top`
+  an archetype keeps the old outline exactly.
+- ⚠ **A hash that decides a `discard` takes whole numbers only.** The leaf-fall key had fractions: the depth pass and the
+  colour pass rounded them differently and dropped leaves left pale holes (foliage and impostor shaders).
+- ⚠ **`VegAssetCache`** holds 640 assets and drops the half used longest ago. At 128, cleared whole, a wood of mixed species
+  never fitted: every redraw built every tree again.
+- Painted leaf and bark pictures are shared by a species' three shapes (`VegetationCardFactory._shared_texture`, keyed on what they are
+  painted from, `_paint_of`): a new `spec` read in a leaf painter must be added there. Cost of standing in a wood:
+  `tools/bench/new_england_bench.gd` (RunScript).
+- Gates: `Godot.exe.exe --headless --path . --script vegetation/veg_new_england_selftest.gd` (298),
+  `tools\harness.ps1 -World walton -RunScript res://tools/checks/new_england_forest_check.gd -Label new_england -Timeout 1500`
+  (env `NEF_ONLY=october` shoots one season); redraw cost `tools/diag/veg_rebuild_cost_probe.gd`; studio sheet
+  `tools/diag/veg_species_look_diag.gd` (WINDOWED, APPDATA at a scratch folder; `--ids= --autumn= --leaf= --view=`).
+  Tour stop `11b_new_england_forest` (plants only in a harness sandbox).
+- Not done: fruit on the new shrubs, oaks holding brown leaves into winter.
+
 ## Vining crops on trellises (vegetation/vines/, 2026-12-13)
 
 Plan: `plans/VINE_CROPS_PLAN.md`. Library plant presets Gourd Tunnel, Hop Yard Row, Grape Row, Kiwi Pergola, Bean

@@ -83,6 +83,39 @@ const FORMS := {
 		"spray_w": 0.50, "cross": 0.55, "pendants": 2, "bare": 0.06, "jitter": 0.2,
 		"gaps": 0.05, "leader_nod": 0.85, "flare": 1.25, "flute": 0.0,
 		"needle": "needle", "laterals": 1},
+	# Eastern white pine: well separated level tiers of soft blue-green
+	# plumes that lift at the ends, the top ragged and often wind-trained.
+	"white_pine": {"profile_p": 0.5, "bulge": 0.22, "tilt0": 4.0, "tilt1": -34.0,
+		"sag": 0.14, "curl": 0.34, "spacing_m": 1.2, "per_tier": 6, "whorled": true,
+		"spray_w": 0.56, "cross": 0.7, "pendants": 0, "bare": 0.14, "jitter": 0.36,
+		"gaps": 0.14, "leader_nod": 0.0, "flare": 1.15, "flute": 0.0,
+		"needle": "long", "laterals": 3},
+	# Eastern hemlock: fine level feathery layers right to the ground, the
+	# leader only tipping over (western hemlock's hangs).
+	"eastern_hemlock": {"profile_p": 0.72, "bulge": 0.16, "tilt0": 16.0, "tilt1": -10.0,
+		"sag": 0.34, "curl": 0.06, "spacing_m": 0.48, "per_tier": 3, "whorled": false,
+		"spray_w": 0.56, "cross": 0.5, "pendants": 1, "bare": 0.05, "jitter": 0.26,
+		"gaps": 0.05, "leader_nod": 0.35, "flare": 1.2, "flute": 0.0,
+		"needle": "needle", "laterals": 2},
+	# Pitch pine: gnarled open limbs with tufts at the ends.
+	"pitch_pine": {"profile_p": 0.34, "bulge": 0.30, "tilt0": 8.0, "tilt1": -36.0,
+		"sag": 0.12, "curl": 0.40, "spacing_m": 1.0, "per_tier": 3, "whorled": false,
+		"spray_w": 0.46, "cross": 1.0, "pendants": 0, "bare": 0.5, "jitter": 0.5,
+		"gaps": 0.2, "leader_nod": 0.0, "flare": 1.1, "flute": 0.0,
+		"needle": "long", "laterals": 2},
+	# Eastern red cedar: a tight upswept column of scale foliage.
+	"red_cedar": {"profile_p": 0.62, "bulge": 0.16, "tilt0": -38.0, "tilt1": -66.0,
+		"sag": 0.04, "curl": 0.12, "spacing_m": 0.42, "per_tier": 5, "whorled": false,
+		"spray_w": 0.46, "cross": 1.0, "pendants": 0, "bare": 0.04, "jitter": 0.2,
+		"gaps": 0.03, "leader_nod": 0.0, "flare": 1.25, "flute": 0.06,
+		"needle": "scale", "laterals": 2},
+	# Norway spruce: sweeping boughs that dip and lift, curtains of hanging
+	# side shoots below them.
+	"norway_spruce": {"profile_p": 0.9, "bulge": 0.04, "tilt0": 18.0, "tilt1": -24.0,
+		"sag": 0.36, "curl": 0.34, "spacing_m": 0.62, "per_tier": 5, "whorled": true,
+		"spray_w": 0.38, "cross": 0.6, "pendants": 4, "bare": 0.04, "jitter": 0.12,
+		"gaps": 0.04, "leader_nod": 0.0, "flare": 1.25, "flute": 0.0,
+		"needle": "needle", "laterals": 2},
 	"redwood": {"profile_p": 0.55, "bulge": 0.10, "tilt0": 22.0, "tilt1": -12.0,
 		"sag": 0.3, "curl": 0.35, "spacing_m": 0.7, "per_tier": 3, "whorled": false,
 		"spray_w": 0.48, "cross": 0.6, "pendants": 2, "bare": 0.25, "jitter": 0.3,

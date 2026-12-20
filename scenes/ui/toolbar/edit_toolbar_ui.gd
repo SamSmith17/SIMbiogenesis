@@ -46,7 +46,7 @@ const SHAPE_TIPS := {
 	"rect": "Drag corner to corner",
 	"lasso": "Hold LMB and trace an outline",
 	"polygon": "Click each corner; Enter or click the first corner to close",
-	"path": "Click each bend; Enter finishes the road",
+	"path": "Click each bend; Enter finishes the line",
 	"hill": "Click a slope: everything above the click (within the Hill reach) is terraced",
 }
 
@@ -412,7 +412,7 @@ const TOOL_ICONS := {
 	"raise": "chevron-up", "lower": "chevron-down", "smooth": "waves",
 	"level": "minus", "ramp": "trending-up", "pond": "droplet",
 	"rain": "cloud-rain", "drain": "download", "measure": "ruler", "terrace": "mountain",
-	"veg_paint": "sprout", "veg_place": "trees", "veg_clear": "eraser",
+	"veg_paint": "sprout", "veg_place": "trees", "veg_hedge": "shrub", "veg_clear": "eraser",
 	"veg_select": "mouse-pointer-2", "veg_detect": "sparkles",
 	"camp_paint": "tent", "camp_erase": "eraser", "camp_subdivide": "layout-grid",
 	"camp_select": "pencil",
@@ -614,7 +614,10 @@ func _rebuild_options_bar() -> void:
 			_make_param_handler(key), float(spec.get("auto_below", NAN)))
 		_param_rows[key] = pair
 	if String(def.get("section", "")) == "veg":
-		_build_species_row()
+		if _state.active_tool == "veg_hedge":
+			_build_hedge_rows()
+		else:
+			_build_species_row()
 	elif String(def.get("section", "")) == "camps":
 		_build_camp_rows()
 	elif String(def.get("section", "")) == "placement":
@@ -736,7 +739,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				_lock_selection(_gesture.finish_polygon())
 				get_viewport().set_input_as_handled()
 			elif _gesture.mode == "path" and _gesture.poly_points().size() >= 2:
-				_commit_festival_road(_gesture.finish_polygon())
+				if _state.active_tool == "veg_hedge":
+					commit_hedge(_gesture.finish_polygon(), false)
+				else:
+					_commit_festival_road(_gesture.finish_polygon())
 				get_viewport().set_input_as_handled()
 			elif _state.active_tool == "veg_detect" and not _detect_poly.is_empty():
 				_place_detected()
@@ -905,7 +911,9 @@ func _on_lmb_pressed() -> void:
 		GestureScript.POLY_CLOSED:
 			_lock_selection(_gesture.finish_polygon())
 		GestureScript.POLY_POINT:
-			if _gesture.mode == "path":
+			if _gesture.mode == "path" and _state.active_tool == "veg_hedge":
+				_set_status(I18n.f("Hedge: {poly_points}, Enter to plant it", {"poly_points": UiText.count(_gesture.poly_points().size(), "point")}))
+			elif _gesture.mode == "path":
 				_set_status(I18n.f("Road: {poly_points} — Enter to finish", {"poly_points": UiText.count(_gesture.poly_points().size(), "point")}))
 			else:
 				_set_status(I18n.f("Polygon: {poly_points} — Enter to close", {"poly_points": UiText.count(_gesture.poly_points().size(), "point")}))
@@ -1468,6 +1476,7 @@ func _tool_color() -> Color:
 		"pond": return Color(0.3, 0.55, 0.95, 0.9)
 		"veg_paint": return Color(0.45, 0.85, 0.45, 0.9)
 		"veg_clear": return Color(0.95, 0.45, 0.45, 0.9)
+		"veg_hedge": return Color(0.35, 0.8, 0.5, 0.95)
 		"veg_select", "veg_place": return Color(0.85, 0.75, 0.35, 0.9)
 		"camp_paint": return Color(1.0, 0.72, 0.25, 0.9)
 		"camp_erase": return Color(0.95, 0.45, 0.45, 0.9)
@@ -1711,7 +1720,9 @@ func _refresh_subspecies() -> void:
 		_subspecies_opt.select(sel)
 		return
 	_subspecies_opt.disabled = false
-	var ids: Array = VegSpeciesCatalog.subspecies_for_family(_state.veg_family)
+	# Hedges have their own tool: a scattered section of one means nothing.
+	var ids: Array = VegSpeciesCatalog.subspecies_for_family(_state.veg_family).filter(
+		func(sid: String) -> bool: return not VegSpeciesCatalog.is_hedge(sid))
 	if ids.is_empty():
 		return
 	var select_idx := 0
@@ -1900,6 +1911,8 @@ func _apply_veg_region(poly: PackedVector2Array) -> void:
 			_push_veg_undo("clear")
 			_clear_veg_in(poly)
 			_set_status(I18n.f("Cleared ~{poly} m2", {"poly": "%.0f" % VegetationPaint.polygon_area(poly)}))
+		"veg_hedge":
+			commit_hedge(poly, true)
 		"veg_detect":
 			_detect_poly = poly.duplicate()
 			_run_detect_preview()
@@ -1915,6 +1928,62 @@ func _clear_veg_in(poly: PackedVector2Array) -> void:
 		_loader.call("clear_vegetation_in_polygon", poly)
 	if _loader.has_method("clear_auto_vegetation_in_polygon"):
 		_loader.call("clear_auto_vegetation_in_polygon", poly)
+
+
+# --- Hedges ----------------------------------------------------------------
+
+func _build_hedge_rows() -> void:
+	var lbl := Label.new()
+	_style_row_label(lbl, "Hedge of")
+	_options_box.add_child(lbl)
+	var opt := OptionButton.new()
+	opt.name = "hedge_kind"
+	opt.focus_mode = Control.FOCUS_NONE
+	opt.tooltip_text = "Which hedge to plant"
+	for k in ToolbarStateScript.HEDGE_KINDS:
+		opt.add_item(VegSpeciesCatalog.label_for(k))
+	opt.select(maxi(ToolbarStateScript.HEDGE_KINDS.find(_state.hedge_kind), 0))
+	opt.item_selected.connect(func(i: int) -> void:
+		set_hedge_kind(ToolbarStateScript.HEDGE_KINDS[i]))
+	_options_box.add_child(opt)
+	var tune := Button.new()
+	tune.name = "hedge_tune"
+	tune.text = "Tune look…"
+	tune.tooltip_text = "Its cut, size, leaves and colour"
+	tune.focus_mode = Control.FOCUS_NONE
+	UITheme.style_button(tune)
+	tune.pressed.connect(func() -> void:
+		if _loader != null and _loader.has_method("open_vegetation_preview_editor"):
+			_loader.call("open_vegetation_preview_editor", -1, _state.hedge_kind))
+	_options_box.add_child(tune)
+
+
+## Also what a check calls.
+func set_hedge_kind(kind: String) -> void:
+	if _state.set_hedge_kind(kind):
+		_queue_save_prefs()
+		_queue_overlay_redraw()
+
+
+## Plants a hedge along `pts` (or round them, `closed`). One undo step.
+func commit_hedge(pts: PackedVector2Array, closed: bool) -> void:
+	if _loader == null or not _loader.has_method("plant_hedge"):
+		return
+	if pts.size() < 2:
+		_set_status("A hedge needs two points: click the far end")
+		return
+	_push_veg_undo("hedge")
+	var n := int(_loader.call("plant_hedge", pts, closed, _state.hedge_kind, {
+		"height_m": _state.get_tool_param_value("veg_hedge", "height_m"),
+		"width_m": _state.get_tool_param_value("veg_hedge", "width_m")}))
+	if n > 0:
+		_set_status(I18n.f("{hedge}: {length} m planted", {
+			"hedge": VegSpeciesCatalog.label_for(_state.hedge_kind),
+			"length": "%.0f" % VegHedge.length_m(pts, closed)}))
+	else:
+		_set_status("No hedge planted: the line is too short, or the plant limit is reached")
+	_update_undo_button()
+	_queue_overlay_redraw()
 
 
 # --- Single placements -----------------------------------------------------

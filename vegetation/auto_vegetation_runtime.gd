@@ -307,7 +307,7 @@ static func height_norm_factor(species: String, settings: Dictionary) -> float:
 	if species == "shrub" or species == "scrub":
 		return 1.0
 	var family := VegetationCardFactory.mesh_family(species)
-	if family.begins_with("grass_") or family == "deciduous" or family == "pine":
+	if family == "shrub" or family.begins_with("grass_") or family == "deciduous" or family == "pine":
 		return 1.0
 	var nominal := float(AutoVegetationGenerator.NOMINAL_CARD_H.get(species, 8.0))
 	var mesh := VegetationCardFactory.mesh_for_species(species, settings)
@@ -339,6 +339,11 @@ static func _build_bulk_batch(root: Node3D, slot: String, species: String, recor
 		# lives inside _build_canopy_lod_bulk_batches.
 		VegetationRuntime._build_canopy_lod_bulk_batches(root, species, records, ground_y_at,
 			false, batch_settings, tree_end, chunk_x, chunk_z)
+		return
+	if family == "shrub" and VegetationCardFactory.shrub_builder_on(batch_settings):
+		VegetationRuntime.build_shrub_bands(root, species, records, ground_y_at, false,
+			batch_settings, float(settings.get("auto_visibility_end_m", VISIBILITY_END)),
+			chunk_x, chunk_z)
 		return
 	var mesh := VegetationCardFactory.mesh_for_species(species, batch_settings)
 	var use_surface_mats := VegetationCardFactory.mesh_has_surface_materials(species)

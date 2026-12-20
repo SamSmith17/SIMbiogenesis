@@ -178,6 +178,82 @@ static func apply_visibility_range(mi: GeometryInstance3D, begin_m: float, end_m
 static var fade_mode: int = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 
 
+## --- shrubs and hedges -------------------------------------------------------
+## Three meshes by distance (VegShrubBuilder): the full plant, one with a
+## quarter of its sprays, and a handful of leafy patches. Small cells, because
+## a range is measured to the middle of a batch and these hand over close by.
+const KEY_SHRUB_NEAR := "shrub_detail_distance_m"
+const SHRUB_NEAR_M := 45.0
+const SHRUB_MID_M := 150.0
+const SHRUB_END_M := 600.0
+const SHRUB_CELL_M := 32.0
+const SHRUB_VARIANTS := 3
+
+
+static func build_shrub_bands(root: Node3D, species: String, records: Array,
+		ground_y_at: Callable, align_to_surface: bool, settings: Dictionary,
+		visibility_end_m: float, chunk_x: int = 0, chunk_z: int = 0) -> void:
+	var near_m := clampf(float(settings.get(KEY_SHRUB_NEAR, SHRUB_NEAR_M)), 15.0, 200.0)
+	var mid_m := maxf(SHRUB_MID_M, near_m * 2.0)
+	var end_m := minf(visibility_end_m, SHRUB_END_M) if visibility_end_m > 0.0 else SHRUB_END_M
+	var n_var := SHRUB_VARIANTS
+	var by_var: Array = []
+	for _k in n_var:
+		by_var.append({})
+	for item in records:
+		if not (item is Dictionary):
+			continue
+		var d: Dictionary = item
+		var groups: Dictionary = by_var[variant_index(d, n_var)]
+		var tag := "c%dx%d" % [int(floor(float(d.get("x", 0.0)) / SHRUB_CELL_M)),
+			int(floor(float(d.get("z", 0.0)) / SHRUB_CELL_M))]
+		if not groups.has(tag):
+			groups[tag] = []
+		(groups[tag] as Array).append(d)
+	for k in n_var:
+		var groups: Dictionary = by_var[k]
+		if groups.is_empty():
+			continue
+		var cells: Array = []
+		for tag in groups:
+			cells.append([tag, groups[tag]])
+		var sk := settings.duplicate()
+		sk["shrub_variant_index"] = k
+		sk[KEY_BATCH_SUFFIX] = "v%d" % k
+		var bands := [[1.0, 0.0, near_m, ""],
+			[VegShrubBuilder.FAR_DETAIL, near_m, minf(mid_m, end_m), "mid"],
+			[VegShrubBuilder.DISTANT_DETAIL, mid_m, end_m, "far"]]
+		for b: Array in bands:
+			if float(b[2]) <= float(b[1]):
+				continue
+			var mesh := VegetationCardFactory.shrub_mesh(species, sk, float(b[0]))
+			stamp_growth_pivot(mesh, null, 0.0)
+			var m0 := 6.0 if float(b[1]) <= near_m else VegLodPolicy.fade_margin_for(float(b[1]))
+			var m1 := 6.0 if float(b[2]) <= near_m else VegLodPolicy.fade_margin_for(float(b[2]))
+			_build_canopy_single_batch(root, species, records, ground_y_at, align_to_surface,
+				sk, float(b[2]), VegetationCardFactory.CanopyLodTier.NEAR, chunk_x, chunk_z,
+				maxf(float(b[1]) - m0, 0.0) if float(b[1]) > 0.0 else -1.0, mesh,
+				str(b[3]), Vector2(m0, m1), cells)
+
+
+## One hedge section: along its own X, leaning with the ground between its two
+## ends while its stems stay upright. `sx` on the record stretches it so a run
+## divides into whole sections; its height scale leaves the length alone.
+static func hedge_transform(d: Dictionary, ground_y_at: Callable, scale: float,
+		vert: float) -> Transform3D:
+	var x := float(d.get("x", 0.0))
+	var z := float(d.get("z", 0.0))
+	var sx := clampf(float(d.get("sx", 1.0)), 0.4, 1.6)
+	var along := Basis(Vector3.UP, float(d.get("yaw", 0.0))).x * sx
+	var half := VegShrubBuilder.HEDGE_SECTION_M * 0.5
+	var y0 := float(ground_y_at.call(x - along.x * half, z - along.z * half))
+	var y1 := float(ground_y_at.call(x + along.x * half, z + along.z * half))
+	var rise := clampf((y1 - y0) / (2.0 * half * sx), -1.2, 1.2)
+	var across := Vector3(along.z, 0.0, -along.x).normalized() * -scale
+	return Transform3D(Basis(along + Vector3.UP * rise * sx, Vector3.UP * scale, across),
+		Vector3(x, (y0 + y1) * 0.5 + vert - VegetationPaint.GROUND_SINK_M, z))
+
+
 static func _build_grass_bulk_batches(root: Node3D, species: String, records: Array,
 		ground_y_at: Callable, settings: Dictionary,
 		chunk_x: int = 0, chunk_z: int = 0) -> void:
@@ -421,6 +497,7 @@ static func _build_canopy_single_batch(root: Node3D, species: String, records: A
 	var foot_y := VegetationCardFactory.foot_local_y(species, settings)
 	var vert_off := VegetationLayer.vertical_offset_for(species, settings)
 	var growth_bp := VegetationGrowth.batch_params(species, settings)
+	var hedge := VegSpeciesCatalog.is_hedge(species)
 	var env := _env_sync()
 	for cg in (cells if not cells.is_empty() else [["", records]]):
 		var group: Array = cg[1]
@@ -442,6 +519,11 @@ static func _build_canopy_single_batch(root: Node3D, species: String, records: A
 			var yaw := float(d.get("yaw", 0.0))
 			var scale := float(d.get("scale", 1.0)) * species_scale
 			var record_vert := float(d.get("vert_off", vert_off))
+			if hedge:
+				mm.set_instance_transform(i, hedge_transform(d, ground_y_at, scale, record_vert))
+				mm.set_instance_custom_data(i, VegetationGrowth.custom_for(growth_bp, d))
+				i += 1
+				continue
 			var gy: float = float(ground_y_at.call(x, z))
 			mm.set_instance_transform(i, VegetationPaint.build_transform(
 				x, gy, z, yaw, scale, align_to_surface, Vector3.UP, record_vert, foot_y))
@@ -731,6 +813,10 @@ static func _build_bulk_batch(root: Node3D, species: String, records: Array,
 		# large maps the budget shrink in VegLodPolicy is the prim guard.
 		_build_canopy_lod_bulk_batches(root, species, records, ground_y_at, align_to_surface,
 			batch_settings, tree_end, chunk_x, chunk_z)
+		return
+	if family == "shrub" and VegetationCardFactory.shrub_builder_on(batch_settings):
+		build_shrub_bands(root, species, records, ground_y_at, align_to_surface,
+			batch_settings, _visibility_end_for_species(species), chunk_x, chunk_z)
 		return
 	var mesh := VegetationCardFactory.mesh_for_species(species, batch_settings)
 	var use_surface := VegetationCardFactory.mesh_has_surface_materials(species)

@@ -16,7 +16,7 @@ extends RefCounted
 ## persisted or hashed into style state).
 
 const IDS: Array[String] = [
-	"round", "spreading", "columnar", "vase", "weeping", "conical",
+	"round", "spreading", "columnar", "vase", "weeping", "conical", "domed",
 ]
 
 const LABELS := {
@@ -26,6 +26,7 @@ const LABELS := {
 	"vase": "Vase",
 	"weeping": "Weeping",
 	"conical": "Conical",
+	"domed": "Domed",
 }
 
 ## Per-archetype internal shape params.
@@ -33,6 +34,8 @@ const LABELS := {
 ##  lateral        — attractor bias toward the lower crown (spreading skirt)
 ##  crown_aspect   — crown height / crown width (envelope proportions)
 ##  env_bottom     — envelope base fullness 0..1 (radius at crown base)
+##  env_top        — how full the crown still is at its very top; above the
+##                   old 0.2 the shoulders stay wide and round over (a dome)
 ##  env_mid        — height fraction where the envelope is widest
 ##  pull_bias      — added attractor pull (crooked chase vs straight habit)
 ##  droop_bias     — baseline gravitropism (weeping floor)
@@ -68,6 +71,12 @@ const ARCHETYPES := {
 		"tilt_low": 78.0, "tilt_high": 20.0, "lateral": 0.45,
 		"crown_aspect": 1.5, "env_bottom": 0.95, "env_mid": 0.12,
 		"pull_bias": -0.05, "droop_bias": 0.12, "taper": 0.35, "primaries": 7,
+	},
+	# Horse chestnut, Norway maple: a broad dome, widest low, no peak.
+	"domed": {
+		"tilt_low": 76.0, "tilt_high": 46.0, "lateral": 0.34,
+		"crown_aspect": 0.8, "env_bottom": 0.78, "env_mid": 0.42, "env_top": 0.44,
+		"pull_bias": 0.04, "droop_bias": 0.08, "taper": 0.6, "primaries": 8,
 	},
 }
 
@@ -105,6 +114,7 @@ static func builder_params(archetype: String, branchiness: float,
 		"sc_crown_aspect": float(a["crown_aspect"]),
 		"sc_env_bottom": float(a["env_bottom"]),
 		"sc_env_mid": float(a["env_mid"]),
+		"sc_env_top": float(a.get("env_top", 0.2)),
 		"sc_taper": float(a["taper"]),
 		"sc_attractors": int(lerpf(160.0, 420.0, b)),
 		"sc_seed": clampi(variant_seed, 0, 9),

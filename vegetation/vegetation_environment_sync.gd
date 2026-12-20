@@ -84,11 +84,13 @@ func register_material(mat: Material, species: String = "") -> void:
 		if not (sm in _grass_materials):
 			_grass_materials.append(sm)
 			_force_push = true
+			_push_grass(sm)
 		return
 	if path == BARK_SHADER:
 		if not (sm in _bark_materials):
 			_bark_materials.append(sm)
 			_force_push = true
+			_push_bark(sm)
 		return
 	# leaf_canopy + the Phase 3b impostor share the full foliage seasonal
 	# uniform set (deciduousness, autumn, leaf_coverage, spring_bud, winter,
@@ -111,6 +113,9 @@ func register_material(mat: Material, species: String = "") -> void:
 		_material_deciduousness[sm] = _deciduousness_for(species)
 	else:
 		_material_deciduousness[sm] = 0.8
+	# And at once: this runs before the terrain's own frame work, so a wood
+	# redrawn in October stood in summer green for a frame.
+	_push_foliage(sm)
 
 
 func register_mesh(mesh: Mesh, species: String = "") -> void:
@@ -261,6 +266,10 @@ func _poll_main() -> void:
 	if main.has_method("get_season_signals"):
 		var s: Dictionary = main.call("get_season_signals")
 		_t_autumn = float(s.get("autumn", 0.0))
+		var doy_v: Variant = main.get("day_of_year")
+		var lat_v: Variant = main.get("latitude")
+		if doy_v != null and lat_v != null:
+			set_early_autumn(SeasonModel.to_nh_doy(int(doy_v), float(lat_v)), float(s.get("seasonality", 1.0)))
 		_t_leaf = float(s.get("leaf_coverage", 1.0))
 		_t_bud = float(s.get("bud", 0.0))
 		_t_winter = float(s.get("winter", 0.0))
@@ -353,7 +362,20 @@ func set_growth(year_rel: float, frozen: bool) -> void:
 ## Slice 5b adds the species' look beside them (OrchardYear.fruit_look):
 ## fruit_color, fruit_form, fruit_hang and fruit_size, on the same materials.
 var _fruit_doy := 1
+## The northern day of the year and how seasonal the place is, for the species
+## that turn early. 0 = not known yet: nobody turns early.
+var _early_doy := 0.0
+var _seasonality := 0.0
 var _fruit_holds: Dictionary = {}
+
+
+## `northern_doy` = the day as a northern autumn counts it.
+func set_early_autumn(northern_doy: float, seasonality: float) -> void:
+	if absf(northern_doy - _early_doy) < 0.5 and absf(seasonality - _seasonality) < 0.01:
+		return
+	_early_doy = northern_doy
+	_seasonality = seasonality
+	_force_push = true
 
 
 func set_fruit(doy: int, holds: Dictionary) -> void:
@@ -383,19 +405,12 @@ func _push_fruit(sm: ShaderMaterial) -> void:
 
 
 func _push_uniforms() -> void:
-	var sun := Vector3(_sun_direction.x, _sun_direction.y, _sun_direction.z)
 	_pushed = {
 		"night": _night_factor, "ambient": _ambient_energy, "autumn": _autumn,
 		"leaf": _leaf_coverage,
 		"bud": _bud, "winter": _winter, "summer": _summer, "snow": _snow,
 		"depth": _snow_depth, "growth": _grass_growth, "sun": _sun_direction,
 	}
-	# Impostor night floor = what a lit tree lands on at this instant (pure
-	# rule + rationale on VegetationRuntime.impostor_night_floor, where the
-	# selftest can pin it — THIS script bare-references autoloads and cannot
-	# be loaded under --script). Pushed to the whole foliage set — the lit
-	# shaders simply have no such uniform and ignore it.
-	var night_amb := VegetationRuntime.impostor_night_floor(_ambient_energy)
 	var i := 0
 	while i < _materials.size():
 		var sm := _materials[i]
@@ -404,20 +419,7 @@ func _push_uniforms() -> void:
 			_material_species.erase(sm)
 			_material_deciduousness.erase(sm)
 			continue
-		sm.set_shader_parameter("night_factor", _night_factor)
-		sm.set_shader_parameter("night_ambient_mul", night_amb)
-		sm.set_shader_parameter("sun_direction", sun)
-		sm.set_shader_parameter("deciduousness", float(_material_deciduousness.get(sm, 0.8)))
-		sm.set_shader_parameter("autumn", _autumn)
-		sm.set_shader_parameter("leaf_coverage", _leaf_coverage)
-		sm.set_shader_parameter("spring_bud", _bud)
-		sm.set_shader_parameter("winter", _winter)
-		sm.set_shader_parameter("snow_amount", _snow)
-		sm.set_shader_parameter("snow_depth_m", _snow_depth)
-		sm.set_shader_parameter("summer", _summer)
-		sm.set_shader_parameter("growth_year", _growth_year)
-		sm.set_shader_parameter("growth_freeze", _growth_freeze)
-		_push_fruit(sm)
+		_push_foliage(sm)
 		i += 1
 
 	i = 0
@@ -426,16 +428,7 @@ func _push_uniforms() -> void:
 		if not is_instance_valid(gm):
 			_grass_materials.remove_at(i)
 			continue
-		gm.set_shader_parameter("night_factor", _night_factor)
-		gm.set_shader_parameter("sun_direction", sun)
-		gm.set_shader_parameter("summer", _summer)
-		gm.set_shader_parameter("autumn", _autumn)
-		gm.set_shader_parameter("winter", _winter)
-		gm.set_shader_parameter("snow_amount", _snow)
-		gm.set_shader_parameter("snow_depth_m", _snow_depth)
-		gm.set_shader_parameter("growth", _grass_growth)
-		gm.set_shader_parameter("growth_year", _growth_year)
-		gm.set_shader_parameter("growth_freeze", _growth_freeze)
+		_push_grass(gm)
 		i += 1
 
 	i = 0
@@ -444,11 +437,55 @@ func _push_uniforms() -> void:
 		if not is_instance_valid(bm):
 			_bark_materials.remove_at(i)
 			continue
-		bm.set_shader_parameter("snow_amount", _snow)
-		bm.set_shader_parameter("snow_depth_m", _snow_depth)
-		# Bark darkens with the canopy at dusk (it received no night uniform
-		# before — lit trunks poked out of near-black foliage).
-		bm.set_shader_parameter("night_factor", _night_factor)
-		bm.set_shader_parameter("growth_year", _growth_year)
-		bm.set_shader_parameter("growth_freeze", _growth_freeze)
+		_push_bark(bm)
 		i += 1
+
+
+func _push_foliage(sm: ShaderMaterial) -> void:
+	# Impostor night floor = what a lit tree lands on at this instant (pure
+	# rule + rationale on VegetationRuntime.impostor_night_floor, where the
+	# selftest can pin it — THIS script bare-references autoloads and cannot
+	# be loaded under --script). Pushed to the whole foliage set — the lit
+	# shaders simply have no such uniform and ignore it.
+	var night_amb := VegetationRuntime.impostor_night_floor(_ambient_energy)
+	var sun := Vector3(_sun_direction.x, _sun_direction.y, _sun_direction.z)
+	sm.set_shader_parameter("night_factor", _night_factor)
+	sm.set_shader_parameter("night_ambient_mul", night_amb)
+	sm.set_shader_parameter("sun_direction", sun)
+	sm.set_shader_parameter("deciduousness", float(_material_deciduousness.get(sm, 0.8)))
+	# Some species turn weeks before the wood does (VegSpeciesCatalog).
+	sm.set_shader_parameter("autumn", VegSpeciesCatalog.early_autumn(
+		str(_material_species.get(sm, "")), _early_doy, _autumn, _seasonality))
+	sm.set_shader_parameter("leaf_coverage", _leaf_coverage)
+	sm.set_shader_parameter("spring_bud", _bud)
+	sm.set_shader_parameter("winter", _winter)
+	sm.set_shader_parameter("snow_amount", _snow)
+	sm.set_shader_parameter("snow_depth_m", _snow_depth)
+	sm.set_shader_parameter("summer", _summer)
+	sm.set_shader_parameter("growth_year", _growth_year)
+	sm.set_shader_parameter("growth_freeze", _growth_freeze)
+	_push_fruit(sm)
+
+
+func _push_grass(gm: ShaderMaterial) -> void:
+	var sun := Vector3(_sun_direction.x, _sun_direction.y, _sun_direction.z)
+	gm.set_shader_parameter("night_factor", _night_factor)
+	gm.set_shader_parameter("sun_direction", sun)
+	gm.set_shader_parameter("summer", _summer)
+	gm.set_shader_parameter("autumn", _autumn)
+	gm.set_shader_parameter("winter", _winter)
+	gm.set_shader_parameter("snow_amount", _snow)
+	gm.set_shader_parameter("snow_depth_m", _snow_depth)
+	gm.set_shader_parameter("growth", _grass_growth)
+	gm.set_shader_parameter("growth_year", _growth_year)
+	gm.set_shader_parameter("growth_freeze", _growth_freeze)
+
+
+func _push_bark(bm: ShaderMaterial) -> void:
+	bm.set_shader_parameter("snow_amount", _snow)
+	bm.set_shader_parameter("snow_depth_m", _snow_depth)
+	# Bark darkens with the canopy at dusk (it received no night uniform
+	# before — lit trunks poked out of near-black foliage).
+	bm.set_shader_parameter("night_factor", _night_factor)
+	bm.set_shader_parameter("growth_year", _growth_year)
+	bm.set_shader_parameter("growth_freeze", _growth_freeze)

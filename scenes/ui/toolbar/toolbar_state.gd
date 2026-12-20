@@ -140,6 +140,15 @@ const TOOLS: Array[Dictionary] = [
 		],
 	},
 	{
+		"id": "veg_hedge", "section": "veg", "label": "Hedge",
+		"tooltip": "Plant a hedge along a line (click each bend, Enter to finish), or round the\noutline of a shape. Select, Tune look and Delete work on each 2 m section.",
+		"shapes": ["path", "rect", "polygon", "circle"],
+		"params": [
+			{"key": "height_m", "label": "Height", "unit": "m", "auto_below": 0.1, "min": 0.0, "max": 6.0, "default": 0.0, "step": 0.1},
+			{"key": "width_m", "label": "Thickness", "unit": "m", "auto_below": 0.1, "min": 0.0, "max": 3.0, "default": 0.0, "step": 0.05},
+		],
+	},
+	{
 		"id": "veg_clear", "section": "veg", "label": "Clear",
 		"tooltip": "Erase painted plants under the brush / inside a dragged shape",
 		"shapes": ["brush", "circle", "rect", "lasso", "polygon"],
@@ -409,6 +418,12 @@ var placement_subdivide_now: bool = true
 ## loads with a stale class cache).
 const TERRACE_CROPS: Array[String] = ["rice", "reed", "taro", "potato", "sweet_potato",
 	"sorghum", "beans", "willow", "fallow"]
+## The Hedge tool's plant (VegSpeciesCatalog.HEDGE_IDS; a literal copy, so this
+## file still loads with a stale class cache).
+const HEDGE_KINDS: Array[String] = ["hedge_boxwood", "hedge_yew", "hedge_privet",
+	"hedge_arborvitae", "hedge_hemlock", "hedge_beech", "hedge_mixed"]
+var hedge_kind: String = "hedge_privet"
+
 var terrace_crop: String = "rice"
 var terrace_flooded: bool = true
 ## Who farms a new field ("people" | "machines" | "free") and how its steps
@@ -548,6 +563,13 @@ func set_veg_species(species_id: String) -> void:
 # ---------------------------------------------------------------------------
 # Camp brush identity
 # ---------------------------------------------------------------------------
+
+func set_hedge_kind(kind: String) -> bool:
+	if not HEDGE_KINDS.has(kind):
+		return false
+	hedge_kind = kind
+	return true
+
 
 func camp_style_def(style_id: String) -> Dictionary:
 	for s in CAMP_STYLES:
@@ -712,6 +734,7 @@ func to_config(cfg: ConfigFile) -> void:
 	cfg.set_value("toolbar", "placement_surface", placement_surface)
 	cfg.set_value("toolbar", "placement_equalise", placement_equalise)
 	cfg.set_value("toolbar", "placement_subdivide_now", placement_subdivide_now)
+	cfg.set_value("toolbar", "hedge_kind", hedge_kind)
 	cfg.set_value("toolbar", "terrace_crop", terrace_crop)
 	cfg.set_value("toolbar", "terrace_flooded", terrace_flooded)
 	cfg.set_value("toolbar", "terrace_labour", terrace_labour)
@@ -746,6 +769,7 @@ func from_config(cfg: ConfigFile) -> void:
 		veg_family = fam
 		veg_species = String(cfg.get_value("toolbar", "veg_species", veg_species))
 	hero_preset = String(cfg.get_value("toolbar", "hero_preset", hero_preset))
+	set_hedge_kind(String(cfg.get_value("toolbar", "hedge_kind", hedge_kind)))
 	veg_mix_id = String(cfg.get_value("toolbar", "veg_mix_id", veg_mix_id))
 	set_camp_style(String(cfg.get_value("toolbar", "camp_style", camp_style)))
 	var ps: Variant = cfg.get_value("toolbar", "placement_styles", placement_styles)
