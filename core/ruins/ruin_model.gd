@@ -195,6 +195,19 @@ static func preset(id: String) -> Dictionary:
 	return {}
 
 
+## The region record a painted outline carries for a toolbar preset ("none" = {}
+## = erase, "lived_in" = keep the houses as they are).
+static func region_rec(id: String) -> Dictionary:
+	if id == "none" or id.is_empty():
+		return {}
+	if id == "lived_in":
+		return {"keep": true}
+	var p := preset(id)
+	if p.is_empty():
+		return {}
+	return {"mode": "years", "years": float(p["years"]), "verdancy": float(p["verdancy"]), "pace": 1.0}
+
+
 static func preset_label(id: String) -> String:
 	if id == "lived_in":
 		return str(PRESETS["lived_in"]["label"])

@@ -431,7 +431,7 @@ const TOOL_ICONS := {
 	"raise": "chevron-up", "lower": "chevron-down", "smooth": "waves",
 	"level": "minus", "ramp": "trending-up", "pond": "droplet",
 	"rain": "cloud-rain", "drain": "download", "measure": "ruler", "terrace": "mountain",
-	"ground": "layers",
+	"ground": "layers", "ruin": "house",
 	"veg_paint": "sprout", "veg_hedge": "shrub", "veg_clear": "eraser",
 	"veg_select": "mouse-pointer-2", "veg_detect": "sparkles",
 	"camp_paint": "tent", "camp_erase": "eraser", "camp_subdivide": "layout-grid",
@@ -655,6 +655,8 @@ func _rebuild_options_bar() -> void:
 		_terrace_tools.build_rows(_options_box)
 	if _state.active_tool == "ground":
 		_build_ground_rows()
+	if _state.active_tool == "ruin":
+		_build_ruin_rows()
 	# Shape picker — only when the tool actually offers a choice.
 	var shapes: Array = def.get("shapes", [])
 	if shapes.size() > 1:
@@ -1017,6 +1019,11 @@ func _lock_selection(poly: PackedVector2Array) -> void:
 		return
 	if _state.active_tool == "ground":
 		_commit_ground(PackedVector2Array(poly))
+		_update_undo_button()
+		_queue_overlay_redraw()
+		return
+	if _state.active_tool == "ruin":
+		_commit_ruin(PackedVector2Array(poly))
 		_update_undo_button()
 		_queue_overlay_redraw()
 		return
@@ -1538,6 +1545,7 @@ func _tool_color() -> Color:
 		"drain": return Color(0.55, 0.7, 0.85, 0.9)
 		"pond": return Color(0.3, 0.55, 0.95, 0.9)
 		"ground": return Color(0.95, 0.45, 0.45, 0.9) if _state.ground_kind == "none" else Color(0.85, 0.78, 0.62, 0.9)
+		"ruin": return Color(0.95, 0.45, 0.45, 0.9) if _state.ruin_preset == "none" else Color(0.62, 0.72, 0.5, 0.9)
 		"veg_paint": return Color(0.45, 0.85, 0.45, 0.9)
 		"veg_clear": return Color(0.95, 0.45, 0.45, 0.9)
 		"veg_hedge": return Color(0.35, 0.8, 0.5, 0.95)
@@ -1628,6 +1636,10 @@ func _do_undo() -> void:
 		_set_status("Undid the last ground cover" if bool(_loader.call("undo_ground_cover")) else "Nothing to undo")
 		_update_undo_button()
 		return
+	if _state.active_tool == "ruin":
+		_set_status("Undid the last condition" if bool(_loader.call("undo_ruin_region")) else "Nothing to undo")
+		_update_undo_button()
+		return
 	if _is_veg_tool():
 		if _loader.has_method("undo_vegetation") and bool(_loader.call("undo_vegetation")):
 			_picked_plant = {}
@@ -1670,6 +1682,8 @@ func _update_undo_button() -> void:
 		can = rt != null and bool(rt.call("can_undo"))
 	elif _state.active_tool == "ground":
 		can = _loader.has_method("can_undo_ground_cover") and bool(_loader.call("can_undo_ground_cover"))
+	elif _state.active_tool == "ruin":
+		can = _loader.has_method("can_undo_ruin_region") and bool(_loader.call("can_undo_ruin_region"))
 	elif _is_veg_tool():
 		can = _loader.has_method("can_undo_vegetation") \
 				and bool(_loader.call("can_undo_vegetation"))
@@ -2563,7 +2577,7 @@ const CAMP_STAMP_STEP := 0.4
 
 ## Tools whose brush draws ONE outline per stroke (committed on release).
 func _is_outline_brush_tool() -> bool:
-	return _is_camp_tool() or _state.active_tool == "ground"
+	return _is_camp_tool() or _state.active_tool == "ground" or _state.active_tool == "ruin"
 
 
 # ---------------------------------------------------------------------------
@@ -2621,6 +2635,60 @@ func _commit_ground(poly: PackedVector2Array) -> void:
 			_set_status("%s laid, %.0f m2 · fades to the photo from a distance" % [name_s, VegetationPaint.polygon_area(poly)])
 	else:
 		_set_status("No ground cover there to erase" if kind == "none" else "Too small: draw a larger area")
+
+
+# ---------------------------------------------------------------------------
+# Condition regions (F-045: how long a place has stood empty)
+# ---------------------------------------------------------------------------
+
+var _ruin_opt: OptionButton = null
+
+
+func _ruin_label(id: String) -> String:
+	return "Erase" if id == "none" else RuinModel.preset_label(id)
+
+
+func _build_ruin_rows() -> void:
+	var lbl := Label.new()
+	_style_row_label(lbl, "Condition")
+	_options_box.add_child(lbl)
+	_ruin_opt = OptionButton.new()
+	_ruin_opt.name = "ruin_preset"
+	_ruin_opt.focus_mode = Control.FOCUS_NONE
+	_ruin_opt.tooltip_text = "How long the houses and ground inside the outline have stood empty. Erase takes painted conditions away."
+	for k in ToolbarStateScript.RUIN_PRESETS:
+		_ruin_opt.add_item(_ruin_label(k))
+	_ruin_opt.select(maxi(ToolbarStateScript.RUIN_PRESETS.find(_state.ruin_preset), 0))
+	_ruin_opt.item_selected.connect(_on_ruin_preset_selected)
+	_options_box.add_child(_ruin_opt)
+
+
+func _on_ruin_preset_selected(i: int) -> void:
+	if i >= 0 and i < ToolbarStateScript.RUIN_PRESETS.size():
+		set_ruin_preset(ToolbarStateScript.RUIN_PRESETS[i])
+
+
+## Also what a check calls.
+func set_ruin_preset(id: String) -> void:
+	if not _state.set_ruin_preset(id):
+		return
+	if _ruin_opt != null and is_instance_valid(_ruin_opt):
+		_ruin_opt.select(maxi(ToolbarStateScript.RUIN_PRESETS.find(id), 0))
+	_queue_save_prefs()
+	_queue_overlay_redraw()
+
+
+func _commit_ruin(poly: PackedVector2Array) -> void:
+	if _loader == null or not _loader.has_method("paint_ruin_region"):
+		return
+	var id := _state.ruin_preset
+	if bool(_loader.call("paint_ruin_region", poly, id)):
+		if id == "none":
+			_set_status("Erased the painted condition there")
+		else:
+			_set_status("%s painted, %.0f m2" % [_ruin_label(id), VegetationPaint.polygon_area(poly)])
+	else:
+		_set_status("No painted condition there to erase" if id == "none" else "Too small: draw a larger area")
 
 
 func _is_camp_tool() -> bool:
@@ -2770,6 +2838,12 @@ func _end_camp_stroke() -> void:
 	if _state.active_tool == "ground":
 		for ring: PackedVector2Array in rings:
 			_commit_ground(ring)
+		_update_undo_button()
+		_queue_overlay_redraw()
+		return
+	if _state.active_tool == "ruin":
+		for ring: PackedVector2Array in rings:
+			_commit_ruin(ring)
 		_update_undo_button()
 		_queue_overlay_redraw()
 		return

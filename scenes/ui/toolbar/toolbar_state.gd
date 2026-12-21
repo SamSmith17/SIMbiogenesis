@@ -123,6 +123,16 @@ const TOOLS: Array[Dictionary] = [
 		],
 	},
 	{
+		"id": "ruin", "section": "terrain", "label": "Condition",
+		"tooltip": "Say how long an area has stood empty: paint a condition (neglected, abandoned, ancient,\n"
+			+ "bare or overgrown) over the houses and the ground inside it. Lived in keeps houses as they are.\n"
+			+ "Erase takes the painted condition away. Painted houses and roads age together.",
+		"shapes": ["brush", "rect", "polygon", "lasso", "circle"],
+		"params": [
+			{"key": "radius_m", "label": "Size", "unit": "m", "min": 2.0, "max": 120.0, "default": 25.0, "step": 1.0},
+		],
+	},
+	{
 		"id": "measure", "section": "terrain", "label": "Measure",
 		"tooltip": "Click two points — distance, elevation delta and slope",
 		"shapes": [],
@@ -427,6 +437,12 @@ const TERRACE_CROPS: Array[String] = ["rice", "reed", "taro", "potato", "sweet_p
 ## copies of that list, so this file still loads with a stale class cache.
 const GROUND_KINDS: Array[String] = ["gravel", "asphalt", "concrete", "pavers", "sand", "dirt", "woodchips", "pebbles", "none"]
 var ground_kind: String = "gravel"
+## The Condition tool's preset (RuinModel.preset_ids() + "none" = erase; a literal
+## copy, pinned by toolbar_selftest, so this file loads with a stale class cache).
+const RUIN_PRESETS: Array[String] = ["lived_in", "neglected_bleak", "neglected_verdant",
+	"abandoned_bleak", "abandoned_verdant", "long_abandoned_bleak", "long_abandoned_verdant",
+	"ancient_bleak", "ancient_verdant", "none"]
+var ruin_preset: String = "abandoned_verdant"
 
 ## The Hedge tool's plant (VegSpeciesCatalog.HEDGE_IDS; a literal copy, so this
 ## file still loads with a stale class cache).
@@ -578,6 +594,13 @@ func set_hedge_kind(kind: String) -> bool:
 	if not HEDGE_KINDS.has(kind):
 		return false
 	hedge_kind = kind
+	return true
+
+
+func set_ruin_preset(id: String) -> bool:
+	if not RUIN_PRESETS.has(id):
+		return false
+	ruin_preset = id
 	return true
 
 
@@ -752,6 +775,7 @@ func to_config(cfg: ConfigFile) -> void:
 	cfg.set_value("toolbar", "placement_equalise", placement_equalise)
 	cfg.set_value("toolbar", "placement_subdivide_now", placement_subdivide_now)
 	cfg.set_value("toolbar", "ground_kind", ground_kind)
+	cfg.set_value("toolbar", "ruin_preset", ruin_preset)
 	cfg.set_value("toolbar", "hedge_kind", hedge_kind)
 	cfg.set_value("toolbar", "terrace_crop", terrace_crop)
 	cfg.set_value("toolbar", "terrace_flooded", terrace_flooded)
@@ -795,6 +819,7 @@ func from_config(cfg: ConfigFile) -> void:
 		veg_species = String(cfg.get_value("toolbar", "veg_species", veg_species))
 	hero_preset = String(cfg.get_value("toolbar", "hero_preset", hero_preset))
 	set_ground_kind(String(cfg.get_value("toolbar", "ground_kind", ground_kind)))
+	set_ruin_preset(String(cfg.get_value("toolbar", "ruin_preset", ruin_preset)))
 	set_hedge_kind(String(cfg.get_value("toolbar", "hedge_kind", hedge_kind)))
 	veg_mix_id = String(cfg.get_value("toolbar", "veg_mix_id", veg_mix_id))
 	set_camp_style(String(cfg.get_value("toolbar", "camp_style", camp_style)))

@@ -2133,7 +2133,7 @@ Godot.exe.exe --headless --path . --script core/terrain/terrain_seam_diag_run.gd
 # elements/wall picking/model catalog; extend it with every building change):
 Godot.exe.exe --headless --path . --script core/terrain/building_builder_selftest.gd
 # Ruins and reclamation (offline - core/ruins/, F-045: the condition rules, presets, records and their file, the packing
-# into the street mesh, the shader mirror and wiring as text). EXPECTED_CHECKS (200); --import first:
+# into the street mesh, the shader mirror and wiring as text). EXPECTED_CHECKS (252); --import first:
 Godot.exe.exe --headless --path . --script core/ruins/ruins_selftest.gd
 # The same on a real world (WINDOWED, sandbox; also on berlin and with -UserArgs @("--window-size=1280x720")): years with
 # no mesh built, 0 years = the plain street again, one house = one block rebuilt, a region and Undo, by date, dark
@@ -10907,7 +10907,7 @@ stays one MultiMesh.
 - Bench (joins the blocks back into one mesh for the "before" side):
   `tools\harness.ps1 -World berlin -RunScript res://tools/bench/street_blocks_bench.gd -Label street_blocks -Timeout 1500 -UserArgs @("--window-size=1920x1080")`.
 
-**Ruins and reclamation (core/ruins/, F-045 phases 1 to 3, 2026-12-20).** How long the mapped houses have stood empty, how
+**Ruins and reclamation (core/ruins/, F-045 phases 1 to 4a, 2026-12-20).** How long the mapped houses have stood empty, how
 far plants have taken them, what struck them. Look only: nothing in the simulation reads it; houses the player placed are
 never touched. Plan: `plans/RUINS_RECLAMATION_PLAN.md`. The look is the PLAIN one (dirt, a green foot and mossy roofs, soot,
 a flood line, no lit windows from 2 years on); cracks, broken glass, roof and wall loss, sag and vines are worked out and
@@ -10933,6 +10933,16 @@ sent to the shaders but not drawn (Phase 3), so nothing changes past about 60 ye
   `ruins_look_check` fails its 300-year cost line on Berlin. Bench `tools/bench/ruins_cost_bench.gd`, sheets
   `tools/diag/ruins_look_sheet.gd`.
 - ⚠ The building shaders' own `vnoise` (a sine hash) draws square patches a kilometre from the origin; ruin code uses `rl_noise`.
+- **Ground (Phase 4a):** `RuinGround` (pure, worker) builds one mask over the detail square at 2 m (R paved, G apron round
+  houses, B record id) plus a float table of packed records; `RuinGroundRuntime` (child "Ground" of RuinRuntime) builds it
+  only while something is ruined, signed on roads, houses, `bake_sig`, detail size and tier, and sets globals
+  `ruin_ground_rect` / `ruin_ground_tex` / `ruin_table_tex`. `ruin_ground.gdshaderinc` `rg_apply` (after `ffl_apply` in
+  the terrain body): cracked paving with weeds, broken patches, worn soil and rubble tint round houses, flood silt, ash;
+  photo beyond 55 to 140 m. Years are never in the mask. Berlin's mask takes ~9.5 s on the worker. Cost at a road filling
+  the lower half of the picture: Mount Vernon +1.4 ms, Berlin +0.7 (budget was +0.2).
+- **Condition brush:** T toolbar -> Condition (`ruin_preset`: the presets + Erase), one outline a stroke through
+  `RuinLayer.paint_region`; Ctrl+Z. Loader `paint_ruin_region`, `undo_ruin_region`. Gate
+  `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/ruins_ground_check.gd -Label ruins_ground -Timeout 1200`.
 - UI: Settings -> Terrain -> Ruins (`scenes/ui/ruins_panel.gd`).
 
 **Houses that read as houses (F-023, 2026-11-27).** The merged OSM meshes,

@@ -605,6 +605,18 @@ ruin_look={
 "type": "vec4",
 "value": Vector4(0, 0, 0, 0)
 }
+ruin_ground_rect={
+"type": "vec4",
+"value": Vector4(0, 0, 1, 0)
+}
+ruin_ground_tex={
+"type": "sampler2D",
+"value": ""
+}
+ruin_table_tex={
+"type": "sampler2D",
+"value": ""
+}
 cloud_ahead_lm={
 "type": "vec4",
 "value": Vector4(0, 0, 0, 0)

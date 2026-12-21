@@ -4430,6 +4430,20 @@ func paint_ground_cover(poly: PackedVector2Array, kind: String) -> bool:
 	return true
 
 
+## Paints (or, with "none", erases) a condition over an outline (the toolbar's
+## Condition tool). RuinLayer does the rest: the street and the ground follow.
+func paint_ruin_region(poly: PackedVector2Array, preset_id: String) -> bool:
+	return ruins().layer.paint_region(poly, RuinModel.region_rec(preset_id))
+
+
+func can_undo_ruin_region() -> bool:
+	return ruins().layer.can_undo_region()
+
+
+func undo_ruin_region() -> bool:
+	return ruins().layer.undo_region()
+
+
 func can_undo_ground_cover() -> bool:
 	return ground_covers().can_undo()
 

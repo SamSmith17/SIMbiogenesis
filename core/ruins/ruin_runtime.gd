@@ -34,6 +34,7 @@ var _everywhere := false
 var _rebuild_in := -1.0
 var _save_in := -1.0
 var _marks_key := ""
+var _ground: RuinGroundRuntime
 
 
 ## `load_file` false = a fresh start: nothing is read, edits are still kept.
@@ -45,6 +46,10 @@ func setup(loader: Node, main: Node, path: String, load_file: bool) -> void:
 	layer.world_changed.connect(_on_world_changed)
 	layer.baked_changed.connect(_on_baked_changed)
 	add_to_group(GROUP)
+	_ground = RuinGroundRuntime.new()
+	_ground.name = "Ground"
+	_ground.setup(self, loader)
+	add_child(_ground)
 
 
 func _process(delta: float) -> void:
@@ -237,6 +242,11 @@ func _rebuild() -> void:
 	_everywhere = false
 	_loader.call("rebuild_street_for_ruins", tags, all)
 	refresh()
+
+
+## The ground mask's keeper (checks read it).
+func ground() -> RuinGroundRuntime:
+	return _ground
 
 
 ## Rebuild pending or not (checks wait on it).

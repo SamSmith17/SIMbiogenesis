@@ -25,7 +25,7 @@ const GestureScript := preload("res://scenes/ui/toolbar/shape_gesture_controller
 ## Guard against a Godot runtime error aborting a test function early while the
 ## suite still prints PASS — the trap veg_dock_state_selftest documents.
 ## Count of every check ABOVE the guard itself. Bump it when adding checks.
-const EXPECTED_CHECKS := 737   # +12: three-click rect, Place shape (the Place tool is gone); +23: the Terrace tool (11 registry + 3 params × 4); +36: the six Route tools
+const EXPECTED_CHECKS := 757   # +20: the Condition tool (F-045); +12: three-click rect, Place shape (the Place tool is gone); +23: the Terrace tool (11 registry + 3 params × 4); +36: the six Route tools
 
 var _fails := 0
 var _checks := 0
@@ -122,6 +122,20 @@ func _test_registry_integrity() -> void:
 	var st_h = StateScript.new()
 	st_h.from_config(hcfg)
 	_check("the hedge kind is remembered", st_h.hedge_kind == "hedge_yew")
+	# The Condition tool: its presets are a literal copy of RuinModel's.
+	var ruin_ids: Array = Array(RuinModel.preset_ids())
+	ruin_ids.append("none")
+	_check("ruin presets match RuinModel.preset_ids() + erase", Array(StateScript.RUIN_PRESETS) == ruin_ids)
+	_check("the Condition tool is in the terrain section",
+		String(st.tool_def("ruin").get("section", "")) == "terrain" and st.shape_for("ruin") == "brush")
+	_check("an unknown condition is refused", not st.set_ruin_preset("nope") and st.set_ruin_preset("ancient_bleak"))
+	var rcfg := ConfigFile.new()
+	st.to_config(rcfg)
+	var st_r = StateScript.new()
+	st_r.from_config(rcfg)
+	_check("the condition preset is remembered", st_r.ruin_preset == "ancient_bleak")
+	_check("every preset gives a region record (erase gives none)",
+		RuinModel.region_rec("none").is_empty() and not RuinModel.region_rec(StateScript.RUIN_PRESETS[2]).is_empty())
 	_check("unknown tool id is refused", not st.set_active_tool("nope"))
 	_check("tool_def of an unknown id is empty", st.tool_def("nope").is_empty())
 

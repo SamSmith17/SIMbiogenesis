@@ -8,7 +8,7 @@ extends SceneTree
 ## Run: Godot.exe.exe --headless --path . --script core/ruins/ruins_selftest.gd
 ##      (--import first: RuinModel and RuinLayer are class_names)
 
-const EXPECTED_CHECKS := 200
+const EXPECTED_CHECKS := 252
 
 const INC := "res://core/ruins/ruin_look.gdshaderinc"
 const CHANNELS := ["grime", "peel", "moss", "rust", "crack", "glass", "roof_loss", "wall_loss",
@@ -45,6 +45,8 @@ func _initialize() -> void:
 	_test_layer()
 	_test_layer_file()
 	_test_materials()
+	_test_ground()
+	_test_ground_shader()
 	if EXPECTED_CHECKS > 0 and _checks != EXPECTED_CHECKS:
 		_fails += 1
 		push_error("FAIL: ran %d checks, expected %d (a test function was cut short?)" % [_checks, EXPECTED_CHECKS])
@@ -502,3 +504,130 @@ func _test_runtime_helpers() -> void:
 	var keys := RuinRuntime.blocks_of_tags(PackedStringArray([tag]))
 	_check("a house on a block's edge: its block is found", keys.has(BuildingBuilder.block_of(poly)) and keys.size() <= 4, "%s %s" % [tag, keys])
 	_check("a house inside a block: that block alone", RuinRuntime.blocks_of_tags(PackedStringArray(["bldg_-120_55"])).keys() == [Vector2i(-1, 0)])
+
+
+# ---------------------------------------------------------------- ground ----
+
+const GROUND_INC := "res://core/ruins/ruin_ground.gdshaderinc"
+
+
+func _test_ground() -> void:
+	_check("mask size: a small square gets the minimum", RuinGround.px_for(100.0, 2) == RuinGround.MIN_PX)
+	_check("mask size: 2 m texels", RuinGround.px_for(1500.0, 2) == 750)
+	_check("mask size: Low is capped at 1024, High at 2048",
+		RuinGround.px_for(6000.0, 0) == 1024 and RuinGround.px_for(6000.0, 2) == 2048)
+	_check("a preset's region record", RuinModel.region_rec("lived_in") == {"keep": true}
+		and RuinModel.region_rec("none").is_empty() and RuinModel.region_rec("nope").is_empty())
+	var rec := RuinModel.region_rec("long_abandoned_verdant")
+	_check("an aged preset's record", _near(float(rec["years"]), 70.0) and _near(float(rec["verdancy"]), 0.95)
+		and RuinModel.pack(rec) != Color(0.0, 0.0, 0.0, 0.0))
+	# A toy street: 2 m texels over 128 m, a road along x, one house, one far road.
+	var road := {"points": PackedVector2Array([Vector2(-40, 0), Vector2(40, 0)]), "half_width_m": 4.0}
+	var far := {"points": PackedVector2Array([Vector2(900, 0), Vector2(1000, 0)]), "half_width_m": 4.0}
+	var house := PackedVector2Array([Vector2(20, 10), Vector2(30, 10), Vector2(30, 20), Vector2(20, 20)])
+	var tag := BuildingBuilder.building_tag(house)
+	var rmin := Vector2(-64, -64)
+	var res := RuinGround.build([road, far], [{"points": house}], [], {}, rmin, 128.0, 64)
+	_check("mask: only what is in the square is drawn", int(res["segments"]) == 1 and int(res["houses"]) == 1)
+	_check("mask: the road's middle is paved", RuinGround.sample(res, Vector2(0, 0))["paved"] > 0.95)
+	_check("mask: its shoulder is paved up to its half width", RuinGround.sample(res, Vector2(0, 3.0))["paved"] > 0.9)
+	_check("mask: beside it, not", RuinGround.sample(res, Vector2(0, 8.0))["paved"] == 0.0)
+	_check("mask: past its end, not", RuinGround.sample(res, Vector2(56, 0))["paved"] == 0.0)
+	var odd := {"points": PackedVector2Array([Vector2(-40, 0), Vector2(40, 0)]), "half_width_m": 3.3}
+	var r_odd := RuinGround.build([odd], [], [], {}, rmin, 128.0, 64)
+	var edge := 0.0
+	for z in range(-6, 7):
+		var v: float = RuinGround.sample(r_odd, Vector2(0.0, float(z) + 0.5))["paved"]
+		if v > 0.02 and v < 0.98:
+			edge = v
+	_check("mask: the road's edge is anti-aliased", edge > 0.0)
+	_check("mask: the house's inside is all apron", RuinGround.sample(res, Vector2(25, 15))["apron"] > 0.97)
+	var a1: float = RuinGround.sample(res, Vector2(25, 22.5))["apron"]
+	var a2: float = RuinGround.sample(res, Vector2(25, 21.0))["apron"]
+	_check("mask: the apron fades with distance", a2 > a1 and a1 > 0.0 and a2 < 1.0, "%f %f" % [a1, a2])
+	_check("mask: past the apron, nothing", RuinGround.sample(res, Vector2(25, 28.0))["apron"] == 0.0)
+	_check("mask: no region, no record anywhere", RuinGround.sample(res, Vector2(25, 15))["id"] == 0 and int(res["rows"]) == 1)
+	# A region over the east half, an eraser over a patch of it, and a house record.
+	var east := PackedVector2Array([Vector2(0, -60), Vector2(60, -60), Vector2(60, 60), Vector2(0, 60)])
+	var patch := PackedVector2Array([Vector2(40, -60), Vector2(60, -60), Vector2(60, 0), Vector2(40, 0)])
+	var regions := [{"poly": east, "rec": rec}, {"poly": patch, "rec": {}}]
+	var r2 := RuinGround.build([road], [{"points": house}], regions, {}, rmin, 128.0, 64)
+	var at_e: Dictionary = RuinGround.sample(r2, Vector2(10, 30))
+	_check("mask: a region's ground carries its row", int(at_e["id"]) > 0 and int(at_e["id"]) < r2["rows"])
+	_check("mask: the row holds the packed record", (at_e["own"] as Color).is_equal_approx(_f32(RuinModel.pack(rec))))
+	_check("mask: outside the region is the world's", RuinGround.sample(r2, Vector2(-10, 30))["id"] == 0)
+	_check("mask: an eraser later in the order takes it back", RuinGround.sample(r2, Vector2(50, -30))["id"] == 0)
+	_check("mask: the road in the region has its row", RuinGround.sample(r2, Vector2(20, 0))["id"] == at_e["id"])
+	_check("mask: the house in the region has its row", RuinGround.sample(r2, Vector2(25, 15))["id"] == at_e["id"])
+	var own := {"keep": true}
+	var r3 := RuinGround.build([road], [{"points": house}], regions, {tag: own}, rmin, 128.0, 64)
+	var at_h: Dictionary = RuinGround.sample(r3, Vector2(25, 15))
+	_check("mask: a house's own record gets its own row (and keeps the region's rest)",
+		int(at_h["id"]) > 0 and int(at_h["id"]) != int(RuinGround.sample(r3, Vector2(10, 30))["id"])
+		and (at_h["own"] as Color).is_equal_approx(_f32(RuinModel.pack(RuinModel.merge_own(rec, own)))))
+	var same := RuinGround.build([road], [{"points": house}], regions, {}, rmin, 128.0, 64)
+	_check("mask: the same input gives the same bytes", same["tex"] == r2["tex"] and same["table"] == r2["table"])
+	# Berlin has ~70,000 roads: those outside the square must cost almost nothing.
+	var many: Array = []
+	for i in 20000:
+		many.append({"points": PackedVector2Array([Vector2(500 + i, 500), Vector2(520 + i, 530)]), "half_width_m": 4.0})
+	var t0 := Time.get_ticks_msec()
+	var big := RuinGround.build(many, [], [], {}, rmin, 128.0, 64)
+	_check("mask: 20,000 roads outside the square are skipped fast", int(big["segments"]) == 0
+		and Time.get_ticks_msec() - t0 < 1500, "%d ms" % (Time.get_ticks_msec() - t0))
+	var cols := 0
+	var recs: Dictionary = {}
+	for i in 300:
+		recs["bldg_%d_%d" % [i, 0]] = {"years": float(i + 1)}
+	var polys: Array = []
+	for i in 300:
+		polys.append({"points": PackedVector2Array([Vector2(i * 0.2 - 30, 40), Vector2(i * 0.2 - 29, 40), Vector2(i * 0.2 - 29, 41), Vector2(i * 0.2 - 30, 41)])})
+	var many_rows := RuinGround.build([], polys, [], recs, rmin, 128.0, 64)
+	cols = int(many_rows["rows"])
+	_check("mask: the table never has more than 256 columns", cols <= RuinGround.TABLE_W)
+
+
+func _test_ground_shader() -> void:
+	var raw := _read(GROUND_INC)
+	var inc := RegEx.create_from_string("//[^\n]*").sub(raw, "", true)
+	_check("ground include is there", raw.length() > 3000)
+	var shared := {"YEARS_MAX": RuinModel.YEARS_MAX, "PACE_MIN": RuinModel.PACE_MIN, "PACE_MAX": RuinModel.PACE_MAX,
+		"FLOOD_MAX_M": RuinModel.FLOOD_MAX_M, "UNDATED": RuinModel.UNDATED, "GRIME": RuinModel.GRIME,
+		"MOSS": RuinModel.MOSS, "VINE": RuinModel.VINE, "SOOT_TAU_Y": RuinModel.SOOT_TAU_Y,
+		"SOOT_MIN": RuinModel.SOOT_MIN, "FLOOD_TAU_Y": RuinModel.FLOOD_TAU_Y, "FLOOD_MIN": RuinModel.FLOOD_MIN}
+	for k: String in shared:
+		var w: Array = shared[k] if shared[k] is Array else [shared[k]]
+		var got := _rl(raw, "RG_" + k)
+		var ok := got.size() == w.size()
+		for i in mini(got.size(), w.size()):
+			ok = ok and _near(got[i], float(w[i]))
+		_check("ground mirror: RG_%s" % k, ok, "%s want %s" % [got, w])
+	for f: Array in [["& 8)", RuinModel.F_KEEP], ["& 1)", RuinModel.F_YEARS], ["& 2)", RuinModel.F_FIXED],
+			["& 4)", RuinModel.F_VERDANCY], ["& 16)", RuinModel.F_PACE]]:
+		_check("ground mirror: flag %d" % f[1], inc.contains(f[0]) and str(f[0]) == "& %d)" % f[1])
+	_check("ground: the table's width is the mask's", inc.contains("texelFetch(ruin_table_tex") and RuinGround.TABLE_W == 256)
+	var loose: Array = []
+	for m in RegEx.create_from_string("(?m)^(?:const |global uniform |uniform )?(?:float|int|bool|vec2|vec3|vec4|sampler2D|void)\\s+(\\w+)").search_all(inc):
+		var nm := m.get_string(1)
+		if not (nm.begins_with("rg_") or nm.begins_with("RG_") or nm.begins_with("ruin_")):
+			loose.append(nm)
+	_check("ground: every file-scope name is prefixed", loose.is_empty(), str(loose))
+	_check("ground: no mask, no ruin, no receive means no change",
+		inc.contains("ruin_ground_rect.w < 0.5 || ruin_ground_receive < 0.5 || ruin_world.w < 0.5"))
+	_check("ground: no sine hash", not inc.contains("sin("))
+	_check("ground: world years come from the global, the mask holds no years",
+		inc.contains("ruin_world.x") and not inc.contains("texelFetch(ruin_ground_tex, ti, 0).r"))
+	var body := _read("res://core/terrain/terrain_detail_body.gdshaderinc")
+	var i_ffl := body.find("ffl_apply(col")
+	var i_rg := body.find("rg_apply(col")
+	var i_moss := body.find("moss_strength > 0.001 && moss_rect")
+	_check("terrain: the ground ruin is laid after the forest floor and before the moss",
+		i_ffl > 0 and i_rg > i_ffl and i_moss > i_rg and body.contains("ruin_ground.gdshaderinc"))
+	var proj := _read("res://project.godot")
+	_check("project: the three ground globals are declared",
+		proj.contains("ruin_ground_rect={") and proj.contains("ruin_ground_tex={") and proj.contains("ruin_table_tex={"))
+	var sh := load("res://core/terrain/terrain_detail.gdshader") as Shader
+	_check("the terrain shader parses with the ruin ground in it",
+		sh != null and sh.get_shader_uniform_list().size() > 10 and not sh.get_shader_uniform_list().is_empty())
+	var sh2 := load("res://core/terrain/terrain_detail_no_sdfgi.gdshader") as Shader
+	_check("so does the no-SDFGI one", sh2 != null and sh2.get_shader_uniform_list().size() > 10)

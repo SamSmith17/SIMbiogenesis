@@ -123,6 +123,7 @@ uniform float detail_tex_normal_strength : hint_range(0.0, 2.0) = 1.0;
 #include "res://core/wildfire/fire_ground.gdshaderinc"
 #include "res://core/terrain/ground_cover.gdshaderinc"
 #include "res://core/terrain/forest_floor.gdshaderinc"
+#include "res://core/ruins/ruin_ground.gdshaderinc"
 
 varying vec3 v_world_normal;
 varying vec3 v_world_pos;
@@ -215,6 +216,7 @@ void fragment() {
 	vec3 col;
 	// Taken here, outside every branch (derivatives are undefined inside one).
 	float gcv_stripe_px = fwidth(swg_stripe_band(v_world_pos.xz));
+	vec2 rg_fw = fwidth(v_world_pos.xz);
 
 	if (patch_mesh) {
 		vec2 global_uv = (uv - vec2(0.5)) / extent_ratio + vec2(0.5);
@@ -386,6 +388,10 @@ void fragment() {
 
 	// The forest's own leaf litter, all year (nothing with no mask).
 	ffl_apply(col, world_n, rough, v_world_pos, CAMERA_POSITION_WORLD);
+
+	// The ground of a ruined street: cracked paving, rubble round houses (nothing
+	// with no mask, and the photo again from a distance).
+	rg_apply(col, rough, v_world_pos, CAMERA_POSITION_WORLD, max(rg_fw.x, rg_fw.y));
 
 	// Moss first: autumn litter and snow lie on top of it.
 	if (moss_strength > 0.001 && moss_rect.z > 0.0) {
