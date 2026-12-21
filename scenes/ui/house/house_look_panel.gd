@@ -21,6 +21,9 @@ extends Node
 signal edit_begin
 signal look_changed(key: String, value: Variant)
 signal action(id: String)        ## "style_all", "swap"
+## The Condition rows (ruins, F-045 phase 8): the house's own record, {} = the
+## same as the area. Never part of the look spec or its undo.
+signal condition_changed(rec: Dictionary)
 
 const QUIET_MS := 600           ## a slider / spin / colour edit after this much quiet is a new undo step
 
@@ -83,6 +86,8 @@ func build(box: VBoxContainer) -> void:
 	_prov.add_theme_font_size_override("font_size", UITheme.FONT_XS)
 	_prov.add_theme_color_override("font_color", UITheme.C_TEXT_S)
 	box.add_child(_prov)
+
+	_build_condition(box)
 
 	box.add_child(SectionHeader.make("Roof"))
 	_option("roof_shape", "Shape", ROOF_SHAPES, func(v: Variant) -> void:
@@ -265,6 +270,10 @@ func set_target(kind: String, planned: bool) -> void:
 		(_rows[id] as Control).visible = shown.has(id)
 	if _rows.has("roof_pieces"):
 		(_rows["roof_pieces"] as Control).visible = planned
+	for id: String in CONDITION_ROWS:
+		if _rows.has(id):
+			(_rows[id] as Control).visible = kind != HouseLook.KIND_NEW
+	_sync_condition_enabled()
 	refresh_people()
 
 
@@ -471,6 +480,89 @@ func _set_hillside(key: String, v: Variant, discrete: bool = false) -> void:
 	else:
 		_begin_quiet()
 	look_changed.emit(HouseSite.KEY, hs.duplicate())
+
+
+# --- condition (ruins) ------------------------------------------------------------
+
+const CONDITION_ROWS := ["ruin_choice", "ruin_years", "ruin_verdancy", "ruin_fire", "ruin_flood",
+	"ruin_quake", "ruin_wind", "ruin_note"]
+const CONDITION_SLIDERS := {"ruin_years": "years", "ruin_verdancy": "verdancy", "ruin_fire": "fire",
+	"ruin_flood": "flood_m", "ruin_quake": "quake", "ruin_wind": "wind"}
+
+var _cond: Dictionary = {}
+var _cond_note: Label = null
+
+
+func _build_condition(box: VBoxContainer) -> void:
+	box.add_child(SectionHeader.make("Condition", "", "left, overgrown, damaged"))
+	var items: Array = [[RuinModel.HOUSE_SAME, "Same as the area"], [RuinModel.HOUSE_KEEP, "Keep as lived in"]]
+	for id in RuinModel.preset_ids():
+		if id != "lived_in":
+			items.append([id, RuinModel.preset_label(id)])
+	items.append([RuinModel.HOUSE_OWN, "Its own (the sliders)"])
+	_option("ruin_choice", "Condition", items, func(v: Variant) -> void:
+		_emit_condition(RuinModel.house_rec_for_choice(str(v), _cond)),
+		"How long this house has stood empty and how far plants have taken it. Same as the area follows the world and painted regions; Keep as lived in keeps it as it is whatever the world does.")
+	_cond_slider("ruin_years", "Empty for", 0.0, 300.0, 25.0, 1.0, "years")
+	_cond_slider("ruin_verdancy", "Plants", 0.0, 1.0, 0.5, 0.05, "")
+	_cond_slider("ruin_fire", "Fire", 0.0, 1.0, 0.0, 0.05, "")
+	_cond_slider("ruin_flood", "Flood line", 0.0, RuinModel.FLOOD_MAX_M, 0.0, 0.1, "m")
+	_cond_slider("ruin_quake", "Earthquake", 0.0, 1.0, 0.0, 0.05, "")
+	_cond_slider("ruin_wind", "Storm wind", 0.0, 1.0, 0.0, 0.05, "")
+	_cond_note = Label.new()
+	_cond_note.name = "ruin_note"
+	_cond_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_cond_note.add_theme_font_size_override("font_size", UITheme.FONT_XS)
+	_cond_note.add_theme_color_override("font_color", UITheme.C_TEXT_S)
+	_add_extra("ruin_note", _cond_note)
+
+
+func _cond_slider(id: String, label: String, lo: float, hi: float, start: float, step: float, unit: String) -> void:
+	var key := str(CONDITION_SLIDERS[id])
+	_add(id, FormRow.slider(label, lo, hi, start, step, unit, func(v: float) -> void:
+		if not _syncing:
+			_emit_condition(RuinModel.house_rec_with(_cond, key, v)), "", id))
+
+
+func _emit_condition(rec: Dictionary) -> void:
+	_cond = rec.duplicate(true)
+	_show_condition()
+	condition_changed.emit(rec.duplicate(true))
+
+
+## Shows a house's own record (`rec`) and a line under it (`note`).
+func sync_condition(rec: Dictionary, note: String) -> void:
+	_cond = rec.duplicate(true)
+	if _cond_note != null:
+		_cond_note.text = note
+	_show_condition()
+
+
+## The record the Condition rows show now.
+func condition() -> Dictionary:
+	return _cond.duplicate(true)
+
+
+func _show_condition() -> void:
+	if _box == null:
+		return
+	_syncing = true
+	_put("ruin_choice", RuinModel.house_choice(_cond))
+	_put("ruin_years", float(_cond.get("years", 25.0)))
+	_put("ruin_verdancy", float(_cond.get("verdancy", 0.5)))
+	for id: String in ["ruin_fire", "ruin_flood", "ruin_quake", "ruin_wind"]:
+		_put(id, float(_cond.get(str(CONDITION_SLIDERS[id]), 0.0)))
+	_syncing = false
+	_sync_condition_enabled()
+
+
+## The years and plants rows mean nothing while the house follows the area or is kept.
+func _sync_condition_enabled() -> void:
+	var own := not bool(_cond.get("keep", false)) and not RuinModel.is_blank(_cond)
+	for id: String in ["ruin_years", "ruin_verdancy"]:
+		var r := _rows.get(id) as FormRow
+		if r != null:
+			r.modulate.a = 1.0 if own else 0.55
 
 
 # --- people and swap --------------------------------------------------------------

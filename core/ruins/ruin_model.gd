@@ -218,6 +218,100 @@ static func preset_label(id: String) -> String:
 	return id
 
 
+# ------------------------------------------- one house's own condition ----
+# The House designer's Condition rows (phase 8). A house's record holds only
+# what it sets: {} = the same as the area round it, {keep: true} = kept as lived
+# in, else years / verdancy / pace and its own damage.
+
+const HOUSE_SAME := ""
+const HOUSE_KEEP := "keep"
+const HOUSE_OWN := "own"
+const HOUSE_DAMAGE_KEYS := ["fire", "flood_m", "quake", "wind"]
+## What "Its own" starts from when the house had nothing of its own.
+const HOUSE_OWN_START := {"mode": "years", "years": 25.0, "verdancy": 0.5, "pace": 1.0}
+
+
+## Which choice a record is: "" (same as the area), "keep", a preset id (its
+## years and plants match one; damage does not matter), or "own".
+static func house_choice(rec: Dictionary) -> String:
+	if bool(rec.get("keep", false)):
+		return HOUSE_KEEP
+	if is_blank(rec):
+		return HOUSE_SAME
+	if rec.has("years") and str(rec.get("mode", "years")) == "years" \
+			and is_equal_approx(float(rec.get("pace", 1.0)), 1.0):
+		for id in preset_ids():
+			if id == "lived_in":
+				continue
+			var p := preset(id)
+			if is_equal_approx(float(rec["years"]), float(p["years"])) \
+					and is_equal_approx(float(rec.get("verdancy", 0.5)), float(p["verdancy"])):
+				return id
+	return HOUSE_OWN
+
+
+## The record a choice makes from the one the house has now. A preset keeps the
+## house's own damage; "keep" and "" drop everything.
+static func house_rec_for_choice(choice: String, cur: Dictionary) -> Dictionary:
+	if choice == HOUSE_SAME:
+		return {}
+	if choice == HOUSE_KEEP:
+		return {"keep": true}
+	var out := {}
+	if choice == HOUSE_OWN:
+		if not bool(cur.get("keep", false)) and not is_blank(cur):
+			return clean(cur)
+		out = HOUSE_OWN_START.duplicate()
+	else:
+		var p := preset(choice)
+		if p.is_empty():
+			return clean(cur)
+		out = {"mode": "years", "years": float(p["years"]), "verdancy": float(p["verdancy"]), "pace": 1.0}
+	if not bool(cur.get("keep", false)):
+		for k: String in HOUSE_DAMAGE_KEYS:
+			if float(cur.get(k, 0.0)) > 0.0:
+				out[k] = float(cur[k])
+	return clean(out)
+
+
+## One slider moved: `key` is years, verdancy or a damage key. The house stops
+## being "kept"; years count as a fixed number; a damage of 0 is erased.
+static func house_rec_with(cur: Dictionary, key: String, value: float) -> Dictionary:
+	var out := {} if bool(cur.get("keep", false)) else cur.duplicate(true)
+	out.erase("keep")
+	if key == "years":
+		out["mode"] = "years"
+		out["years"] = value
+		out.erase("abandoned_y")
+	elif key in HOUSE_DAMAGE_KEYS:
+		if value > 0.0:
+			out[key] = value
+		else:
+			out.erase(key)
+	else:
+		out[key] = value
+	if key == "verdancy" and not out.has("years") and not out.has("abandoned_y"):
+		out["mode"] = "years"
+		out["years"] = float(HOUSE_OWN_START["years"])
+	return clean(out)
+
+
+## What a house is now as a record of its own: the world and the area baked into
+## fixed numbers (the designer's studio, where the world's years must not count
+## twice). Nothing ruined = {keep: true}.
+static func house_baked(world: Dictionary, own: Dictionary, now_y: float) -> Dictionary:
+	var eff := effective(world, own, now_y)
+	if not bool(eff["any"]):
+		return {"keep": true}
+	var out := {"mode": "years", "years": float(eff["years"]), "verdancy": float(eff["verdancy"]),
+		"pace": float(eff["pace"])}
+	var dmg: Dictionary = eff["dmg"]
+	for k: String in HOUSE_DAMAGE_KEYS:
+		if float(dmg.get(k, 0.0)) > 0.0:
+			out[k] = float(dmg[k])
+	return clean(out)
+
+
 # ------------------------------------------------------------- records ----
 
 ## Clamps what it knows, drops what is not a number, keeps keys it does not

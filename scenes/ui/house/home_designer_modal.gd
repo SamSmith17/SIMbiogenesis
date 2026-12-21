@@ -275,6 +275,7 @@ func open(opts: Dictionary = {}) -> void:
 	_facade.select_element(-1)
 	_all_changed()
 	_sync_look()
+	_sync_condition()
 	_facade.refresh()
 	_sync_plan_views()
 	_canvas.fit()
@@ -501,6 +502,7 @@ func _build_ui() -> void:
 	_look.edit_begin.connect(_push_undo)
 	_look.look_changed.connect(_on_look_changed)
 	_look.action.connect(_on_look_action)
+	_look.condition_changed.connect(_on_condition_changed)
 	_facade = HouseFacadeTool.new({
 		"spec": _facade_spec, "view_spec": _view_spec,
 		"planned": func() -> bool: return _has_plan,
@@ -1069,11 +1071,104 @@ func _build_osm_preview() -> Node3D:
 	if _osm_rec.is_empty():
 		return null
 	var flat := PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
+	var baked := _studio_condition()
+	var ruin := RuinModel.pack(baked) if not bool(baked.get("keep", false)) else Color(0, 0, 0, 0)
 	var mi := BuildingBuilder.build_single_building(_osm_rec, _view_spec(), flat, 2, STUDIO_EXTENT_M, 0.0,
-		PackedFloat32Array(), 0, 0, 0.0, true, _world_pack())
+		PackedFloat32Array(), 0, 0, 0.0, true, _world_pack(), ruin)
 	if mi != null:
 		_apply_facade_texture_preview(mi)
+		# The studio's own copies of the materials take the look, with the house's
+		# condition baked into its vertices (the world's globals reach the studio too).
+		if ruin.g > 0.0:
+			for i in mini(mi.get_surface_override_material_count(), 2):
+				var m := mi.get_surface_override_material(i)
+				if m != null:
+					BuildingBuilder.set_ruin_look(m, true)
 	return mi
+
+
+# --- condition (ruins, F-045) ------------------------------------------------------
+
+func _ruins() -> RuinRuntime:
+	if _loader == null or not is_instance_valid(_loader) or not _loader.has_method("ruins"):
+		return null
+	return _loader.call("ruins") as RuinRuntime
+
+
+func _osm_tag() -> String:
+	if not _is_osm() or _loader == null or not _loader.has_method("get_building_tag"):
+		return ""
+	return str(_loader.call("get_building_tag", _osm_idx))
+
+
+func _osm_centroid() -> Vector2:
+	var pts: Variant = _osm_raw.get("points", PackedVector2Array())
+	if pts is PackedVector2Array and (pts as PackedVector2Array).size() >= 3:
+		return BuildingBuilder.poly_centroid(pts)
+	return RuinLayer.centre_of_tag(_osm_tag())
+
+
+## The house's own condition record: the street house's in the ruins layer, a
+## placed house's on its prop record ("ruin"). {} = the same as the area.
+func house_condition() -> Dictionary:
+	if _is_osm():
+		var rt := _ruins()
+		var tag := _osm_tag()
+		if rt == null or tag.is_empty():
+			return {}
+		return (rt.layer.buildings.get(tag, {}) as Dictionary).duplicate(true)
+	if _prop_id != "" and _main != null:
+		var rec := PlacedPropService.get_prop_record(_main, _prop_id)
+		return (rec.get("ruin", {}) as Dictionary).duplicate(true) if rec.get("ruin") is Dictionary else {}
+	return {}
+
+
+func _on_condition_changed(rec: Dictionary) -> void:
+	if _is_osm():
+		var rt := _ruins()
+		var tag := _osm_tag()
+		if rt != null and not tag.is_empty():
+			rt.layer.set_building(tag, rec)   # rebuilds only this house's block; no style record
+	elif _prop_id != "" and _main != null:
+		PlacedPropService.update_prop_record(_main, _prop_id,
+			{"ruin": null if RuinModel.is_blank(rec) and not bool(rec.get("keep", false)) else RuinModel.clean(rec)}, false)
+	_sync_condition()
+	_dirty3d = true
+	_t3d = 0.2
+
+
+func _sync_condition() -> void:
+	if _look != null:
+		_look.sync_condition(house_condition(), _condition_note())
+
+
+## What the studio draws: the street house's condition now, baked to fixed numbers.
+func _studio_condition() -> Dictionary:
+	var rt := _ruins()
+	var tag := _osm_tag()
+	if rt == null or tag.is_empty():
+		return {"keep": true}
+	return RuinModel.house_baked(rt.layer.world, rt.layer.own_for(tag, _osm_centroid()), rt.now_y())
+
+
+func _condition_note() -> String:
+	if not _is_osm():
+		return I18n.t("Kept with this placed house. The world does not draw placed houses aged yet.") \
+			if _prop_id != "" else ""
+	var rt := _ruins()
+	if rt == null:
+		return ""
+	var own := house_condition()
+	var words := func(eff: Dictionary) -> String:
+		if not bool(eff["any"]):
+			return I18n.t("lived in")
+		return I18n.f("{y} years empty, plants {p} %", {"y": roundi(float(eff["years"])),
+			"p": roundi(float(eff["verdancy"]) * 100.0)})
+	var area: Dictionary = RuinModel.effective(rt.layer.world, rt.layer.region_at(_osm_centroid()), rt.now_y())
+	if RuinModel.is_blank(own) and not bool(own.get("keep", false)):
+		return I18n.f("Follows the area: {w}.", {"w": words.call(area)})
+	var now: Dictionary = RuinModel.effective(rt.layer.world, rt.layer.own_for(_osm_tag(), _osm_centroid()), rt.now_y())
+	return I18n.f("This house: {w}. The area: {a}.", {"w": words.call(now), "a": words.call(area)})
 
 
 ## The styled-wall photo strip, in the studio as in the world (the loader's
@@ -1514,7 +1609,7 @@ func _build_right() -> void:
 	_look.build(box)
 	_facade.build_features(box)
 	_col = DesignerColumn.setup(box, "home_designer", {"tiles": false,
-		"fold": ["Style", "Roof", "Walls", "Foundation and basement", "Massing", "People", "Swap"],
+		"fold": ["Style", "Condition", "Roof", "Walls", "Foundation and basement", "Massing", "People", "Swap"],
 		"open": ["Style"]})
 
 
@@ -1530,6 +1625,9 @@ func _sync_sections() -> void:
 	var mass := _col.section("Massing")
 	if mass != null:
 		mass.visible = _look.shows_massing()
+	var cond := _col.section("Condition")
+	if cond != null:
+		cond.visible = osm or _prop_id != ""
 
 
 func _say(t: String) -> void:

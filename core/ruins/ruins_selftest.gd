@@ -8,7 +8,7 @@ extends SceneTree
 ## Run: Godot.exe.exe --headless --path . --script core/ruins/ruins_selftest.gd
 ##      (--import first: RuinModel and RuinLayer are class_names)
 
-const EXPECTED_CHECKS := 476
+const EXPECTED_CHECKS := 492
 
 const INC := "res://core/ruins/ruin_look.gdshaderinc"
 const CHANNELS := ["grime", "peel", "moss", "rust", "crack", "glass", "roof_loss", "wall_loss",
@@ -60,6 +60,7 @@ func _initialize() -> void:
 	_test_damage_layer()
 	_test_damage_wiring()
 	_test_consequences()
+	_test_house_condition()
 	if EXPECTED_CHECKS > 0 and _checks != EXPECTED_CHECKS:
 		_fails += 1
 		push_error("FAIL: ran %d checks, expected %d (a test function was cut short?)" % [_checks, EXPECTED_CHECKS])
@@ -1270,3 +1271,35 @@ func _test_consequences() -> void:
 	_check("wiring: the probe asks the loader, the loader asks the switch first, the panel has the box",
 		sh.contains("ruin_roof_gone") and ld.contains("func ruin_roof_gone") and ld.contains('consequence_on("shelter")')
 		and pn.contains("ruins_shelter") and pn.contains('set_consequence("shelter"'))
+
+
+## Phase 8: the House designer's Condition rows write a house's own record.
+func _test_house_condition() -> void:
+	_check("blank = same as the area", RuinModel.house_choice({}) == RuinModel.HOUSE_SAME)
+	_check("keep = kept as lived in", RuinModel.house_choice({"keep": true}) == RuinModel.HOUSE_KEEP)
+	_check("'' makes no record", RuinModel.house_rec_for_choice("", {"years": 5.0}).is_empty())
+	var kept := RuinModel.house_rec_for_choice("keep", {"years": 70.0, "fire": 0.5})
+	_check("keep is only keep", kept == {"keep": true}, str(kept))
+	_check("keep is not blank (it pins the house at 0 years)", not RuinModel.is_blank(kept))
+	_check("keep draws nothing", not bool(RuinModel.effective({"on": true, "years": 300.0}, kept, 2026.0)["any"]))
+	var p := RuinModel.house_rec_for_choice("abandoned_verdant", {"fire": 0.4})
+	_check("a preset sets years and plants", is_equal_approx(float(p["years"]), 25.0)
+		and is_equal_approx(float(p["verdancy"]), 0.95), str(p))
+	_check("a preset keeps the house's damage", is_equal_approx(float(p.get("fire", 0.0)), 0.4))
+	_check("a preset record reads back as that preset", RuinModel.house_choice(p) == "abandoned_verdant")
+	var y := RuinModel.house_rec_with(p, "years", 40.0)
+	_check("moving years makes it the house's own", RuinModel.house_choice(y) == RuinModel.HOUSE_OWN
+		and is_equal_approx(float(y["years"]), 40.0))
+	var z := RuinModel.house_rec_with(y, "fire", 0.0)
+	_check("a damage of 0 is erased", not z.has("fire"))
+	var f := RuinModel.house_rec_with({}, "quake", 0.6)
+	_check("damage alone sets no years", not f.has("years") and is_equal_approx(float(f["quake"]), 0.6))
+	var v := RuinModel.house_rec_with({"keep": true}, "verdancy", 0.2)
+	_check("plants on a kept house start it ageing", not v.has("keep") and v.has("years"), str(v))
+	var w := {"on": true, "mode": "years", "years": 70.0, "verdancy": 0.05}
+	var b := RuinModel.house_baked(w, {}, 2026.0)
+	_check("baked: the area's years as the house's own", is_equal_approx(float(b["years"]), 70.0)
+		and is_equal_approx(float(b["verdancy"]), 0.05) and str(b["mode"]) == "years")
+	_check("baked: nothing ruined = keep", RuinModel.house_baked({"on": false}, {}, 2026.0) == {"keep": true})
+	var o := RuinModel.house_baked(w, {"years": 300.0, "verdancy": 0.95}, 2026.0)
+	_check("baked: the house's own record wins", is_equal_approx(float(o["years"]), 300.0))
