@@ -272,6 +272,11 @@ var _gy_cache: Dictionary = {}
 const GY_CACHE_MAX := 8192
 
 
+## The ground moved under the roads (F-058: the streets were graded): ask again.
+func forget_ground() -> void:
+	_gy_cache.clear()
+
+
 func _ground_on_road(main: Node, p: Vector2) -> float:
 	var x0 := floori(p.x)
 	var z0 := floori(p.y)

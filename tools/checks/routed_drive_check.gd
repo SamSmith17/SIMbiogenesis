@@ -137,7 +137,6 @@ func run(main: Node, harness: Node) -> Dictionary:
 	main.call("set_absolute_hours", start - 1.0 / 3600.0)
 	await _frames(tree, 4)
 	main.set("time_scale", 10.0 / 3600.0)
-	var vprop := PlacedPropRuntime.find_by_prop_id(main, vid) as Node3D
 	# Drive until it has stood at the crowd a few seconds of real time.
 	var waited := 0.0
 	var holding_seen := 0.0
@@ -154,7 +153,7 @@ func run(main: Node, harness: Node) -> Dictionary:
 	print("routeddrive: recorder ticks %d, last stop %s, last look %s, crowd at s %.0f of %.0f" % [rec.ticks, str(rec.last_stop), str(rec.last_look),
 		s_crowd, road_len])
 	_ok(not yl.is_empty() and rec.stops_recorded >= 1, "it stops for the crowd, and the stop is recorded (%d)" % yl.size())
-	await _shot(main, player, vprop, "stopped_for_crowd")
+	await _shot(main, player, PlacedPropRuntime.find_by_prop_id(main, vid) as Node3D, "stopped_for_crowd")
 	if yl.is_empty():
 		return _finish(main, loader, [vid])
 	var stop_pt := VehicleDrive.pose_at(mid, float(yl[0][1]) + 1.0 / 3600.0)
@@ -184,7 +183,7 @@ func run(main: Node, harness: Node) -> Dictionary:
 		var h := start + VehicleDrive.duration_h(done) * float(f)
 		main.call("set_absolute_hours", h)
 		await _settle(tree)
-		vprop = PlacedPropRuntime.find_by_prop_id(main, vid) as Node3D
+		var vprop := PlacedPropRuntime.find_by_prop_id(main, vid) as Node3D
 		var want: Vector2 = VehicleDrive.pose_at(done, h)["pos"]
 		var got := Vector2(vprop.global_position.x, vprop.global_position.z) if vprop != null else Vector2.INF
 		worst = maxf(worst, got.distance_to(want))
@@ -192,8 +191,8 @@ func run(main: Node, harness: Node) -> Dictionary:
 	var in_hold := float(yd[0][1]) + (float(yd[0][2]) - float(yd[0][1])) * 0.5
 	main.call("set_absolute_hours", in_hold)
 	await _settle(tree)
-	vprop = PlacedPropRuntime.find_by_prop_id(main, vid) as Node3D
-	var held := Vector2(vprop.global_position.x, vprop.global_position.z) if vprop != null else Vector2.INF
+	var vheld := PlacedPropRuntime.find_by_prop_id(main, vid) as Node3D
+	var held := Vector2(vheld.global_position.x, vheld.global_position.z) if vheld != null else Vector2.INF
 	_ok(held.distance_to(VehicleDrive.pose_at(done, float(yd[0][1]))["pos"]) < 0.3,
 		"in the middle of the hold it stands at the stop")
 	# Run the same hours again with the crowd there: nothing new is recorded.
@@ -208,7 +207,7 @@ func run(main: Node, harness: Node) -> Dictionary:
 	var again: Dictionary = PlacedPropService.get_prop_record(main, vid).get("arrival", {})
 	_ok(rec.stops_recorded == before_n and DriveYields.clean(again.get("yields", [])) == yd,
 		"replaying recorded hours records nothing new")
-	await _shot(main, player, vprop, "parked")
+	await _shot(main, player, PlacedPropRuntime.find_by_prop_id(main, vid) as Node3D, "parked")
 	# Out again along the roads.
 	main.call("set_absolute_hours", VehicleDrive.park_h(again) + 5.0 / 60.0)
 	await _frames(tree, 4)
@@ -275,8 +274,10 @@ func _building_hits(buildings: Array, samples: PackedVector2Array) -> int:
 	return hits
 
 
+## The van is looked up again for each shot: the props are rebuilt whenever the
+## ground moves under them (a channel re-carve once the river areas are solved).
 func _shot(main: Node, player: Node3D, vprop: Node3D, label: String) -> void:
-	if vprop == null or player == null:
+	if vprop == null or not is_instance_valid(vprop) or player == null:
 		return
 	var tree := main.get_tree()
 	var at := vprop.global_position

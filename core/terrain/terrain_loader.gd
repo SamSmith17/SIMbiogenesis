@@ -456,6 +456,14 @@ var _edit_tiles: TerrainEditTiles = null
 ## (`_edit_tile_delta`), so they are exact even before a recompose.
 var _channel_tiles: TerrainEditTiles = null
 var _composed_tiles: TerrainEditTiles = null
+## The composed tiles that hold an edit (keys of _composed_tiles), kept as tiles are
+## composed; null = build it again. _composed_sig_parts is its sorted string.
+var _composed_edit_keys: Variant = null
+var _composed_sig_parts := ""
+## A copy of the composed tiles for the sink's worker, brought up to date only
+## for the tiles composed since the last job (copying all 600 took ~10 ms).
+var _sink_snap: TerrainEditTiles = null
+var _sink_snap_stale := {}
 ## Earthworks round placed structures (core/earthworks/): berms, cuts, ramps
 ## and the hidden interior of a sunken room. Re-derived from prop records by
 ## the Earthworks child; never in player undo, never saved.
@@ -464,6 +472,10 @@ var _structure_tiles: TerrainEditTiles = null
 ## re-derived from the terrace records by the Terraces child. Part of the
 ## GROUND (a structure stands on a terrace), never in player undo.
 var _terrace_tiles: TerrainEditTiles = null
+## The mapped streets (core/city/, F-058 phase 3a): the ground graded to every
+## street within the city's reach. Between the channels and the terraces (D6),
+## re-derived by CityStreets, never in player undo, never in the save.
+var _city_tiles: TerrainEditTiles = null
 var _height_field: TerrainHeightField = null
 ## Signature of the sink currently baked into the DetailGround mesh/collider —
 ## skips the (relatively) heavy detail-patch rebuild when nothing changed.
@@ -1198,7 +1210,7 @@ func _persist_osm_offset() -> void:
 func _rebind_osm_registration(reattach: bool = true) -> void:
 	if not _osm_vectors_raw.is_empty():
 		_osm_vectors = OsmRegistration.offset_payload(
-			_osm_vectors_raw, _osm_offset_east_m, _osm_offset_north_m)
+			city().merged(_osm_vectors_raw), _osm_offset_east_m, _osm_offset_north_m)
 		_buildings_data = _osm_vectors.get("buildings", []) as Array
 		_reconcile_osm_prop_idx()
 		_refresh_water_data()
@@ -1470,6 +1482,7 @@ func _run_load_sequence() -> void:
 	aquatic()
 	snow()
 	map_load_complete.emit()
+	city().on_map_loaded(_force_refetch)
 	_on_shoreline_changed_for_veg.call_deferred()
 	if _starter_kit_pending:
 		_starter_kit_pending = false
@@ -6939,6 +6952,249 @@ func ruins() -> RuinRuntime:
 var _ruins: RuinRuntime = null
 
 
+## The mapped city (core/city/, F-058): its switches, the packs of ramps, lamps,
+## courts and power lines, and the ramps among the roads. Made with the saved
+## overlays (and on first ask).
+func city() -> CityRuntime:
+	if _city == null or not is_instance_valid(_city):
+		_city = CityRuntime.new()
+		_city.name = CityRuntime.NODE_NAME
+		_city.setup(self, _lat, _lon, _osm_half_extent, _half_extent)
+		_city.layer.defaults_on = bool(WorldStore.get_world(WorldPaths.active_world_id()).get("city_default", false))
+		_city.layer.load_from(CityLayer.path_for(_lat, _lon) if _should_load_user_map_overlays() else "")
+		add_child(_city)
+		CityStreets.warm_material()   # the shader compile lands behind the loading screen
+	return _city
+
+
+var _city: CityRuntime = null
+
+
+## The ramps came, went or changed (CityRuntime). Only the road list and the road
+## graph follow at once: a full `_rebind_osm_registration(true)` builds the ground,
+## every house, the water and the forest again (11 s at a town of 700 houses), and
+## none of those has moved. Plants and camps keep clear of ramps from the next load.
+func on_city_roads_changed() -> void:
+	if _osm_vectors_raw.is_empty() or _osm_vectors.is_empty():
+		return
+	_osm_vectors = _osm_vectors.duplicate(false)
+	_osm_vectors["roads"] = OsmRegistration.offset_payload(
+		{"roads": city().merged(_osm_vectors_raw).get("roads", [])}, _osm_offset_east_m, _osm_offset_north_m)["roads"]
+	_camp_excl_index = null
+	if _sward != null and is_instance_valid(_sward):
+		_sward.invalidate()   # the grass keeps off the roads it was given
+	if _built:   # also while the load goes on: its own build may already have the old roads
+		_start_road_graph_build()
+
+
+## Names what the roads carry beyond the v6 vectors; "" = nothing.
+func roads_rev() -> String:
+	return _city.roads_rev() if _city != null and is_instance_valid(_city) else ""
+
+
+## True while this world draws its mapped streets (F-058 phase 3a).
+func city_streets_drawn() -> bool:
+	return _city != null and is_instance_valid(_city) and _city.streets_on()
+
+
+## What CityStreets grades the streets from, as plain data a worker may read:
+## {} until the terrain and the roads are in.
+func city_streets_inputs() -> Dictionary:
+	if not _built or _main == null or _osm_vectors.is_empty():
+		return {}
+	var terrain := _main.get_node_or_null("Terrain") as Node3D
+	if terrain == null or _detail_surface_grid.is_empty():
+		return {}
+	_ensure_tile_stack()
+	if _height_field == null or not is_instance_valid(_height_field):
+		_ensure_height_field(terrain)
+	var ext := _detail_extent_m()
+	return {"roads": get_osm_roads(), "buildings": _buildings_data, "centre": SiteCentre.xz(self),
+		"sampler": make_water_ground_sampler(), "edit": _edit_tiles.clone(), "channel": _channel_tiles.clone(),
+		"structure": _structure_tiles.clone(), "terrace": _terrace_tiles.clone(),
+		"uv": _height_field.uv_params() if _height_field != null else Vector2(1.0 / maxf(ext, 1.0), 0.5),
+		"detail_half": ext * 0.5}
+
+
+## Hand over street tiles graded off the main thread: each item {key, delta, md, src}
+## (`md` / `src`: the tile's mesh built from `src`, the composed data it expected,
+## or absent). Writes the city layer, composes, installs the meshes that still
+## match and queues the rest. Returns how many meshes were taken as built.
+func land_city_tiles(items: Array) -> int:
+	_ensure_tile_stack()
+	var t0 := Time.get_ticks_usec()
+	for it: Dictionary in items:
+		_city_tiles.set_tile_data(it["key"], it["delta"])
+	_sync_composed_tiles()
+	var t1 := Time.get_ticks_usec()
+	var taken := 0
+	if _height_field != null and is_instance_valid(_height_field):
+		for it: Dictionary in items:
+			var ti := Time.get_ticks_usec()
+			if it.has("md") and _height_field.install_built(it["key"], it["md"], it["src"]):
+				taken += 1
+			var tms := float(Time.get_ticks_usec() - ti) / 1000.0
+			if tms > 3.0 and (city_commit_ms.get_or_add("slow_installs", []) as Array).size() < 8:
+				(city_commit_ms["slow_installs"] as Array).append(
+					"%s %.1f ms (#%d)" % [it["key"], tms, int(city_commit_ms.get("installs", 0))])
+			city_commit_ms["installs"] = int(city_commit_ms.get("installs", 0)) + 1
+		var t2 := Time.get_ticks_usec()
+		_height_field.queue_dirty()
+		_land_max("land_sync_ms", t1 - t0)
+		_land_max("land_install_ms", t2 - t1)
+		_land_max("land_dirty_ms", Time.get_ticks_usec() - t2)
+	return taken
+
+
+func _land_max(k: String, us: int) -> void:
+	city_commit_ms[k] = maxf(float(city_commit_ms.get(k, 0.0)), snappedf(float(us) / 1000.0, 0.01))
+
+
+## The streets moved the ground on `keys`: what stands there follows (props,
+## the player, water, people), as an earthworks commit does. The broad ground is
+## sunk separately, off the main thread (CityStreets: `detail_sink_job`).
+var city_commit_ms := {}
+
+## The parts of taking street tiles in, one a frame (CityStreets calls them in
+## order): 0 actors and the basin memos, 1 props (a few ms a frame until done),
+## 2 props on hosts, 3 the tile listeners, 4 the grass, 5 vehicles and people.
+## Time per part is in city_commit_ms.
+const CITY_COMMIT_PARTS := 6
+const CITY_COMMIT_PROP_BUDGET_US := 2000
+var _city_commit_prop_i := 0
+
+
+func commit_city_tiles(keys: Array, fresh: bool) -> void:
+	for part in CITY_COMMIT_PARTS:
+		while commit_city_part(keys, fresh, part):
+			pass
+
+
+## One part; true while that part has more to do (call it again next frame).
+func commit_city_part(keys: Array, fresh: bool, part: int) -> bool:
+	if keys.is_empty():
+		return false
+	var t0 := Time.get_ticks_usec()
+	var more := false
+	match part:
+		0:
+			_city_commit_prop_i = 0
+			if fresh:
+				_reseat_actors_after_edit(keys)
+			else:
+				_invalidate_basin_caches()
+		1:
+			if _placed_prop_layer != null and _main != null:
+				var gfn := Callable(self, "_ground_height_at")
+				var props: Array = _placed_prop_layer.props
+				while _city_commit_prop_i < props.size():
+					var item: Variant = props[_city_commit_prop_i]
+					_city_commit_prop_i += 1
+					if not (item is Dictionary):
+						continue
+					var d: Dictionary = item
+					if StructureEarthworks.is_on(d):
+						continue
+					var xz := Vector2(float(d.get("x", 0.0)), float(d.get("z", 0.0)))
+					if not _xz_in_touched_tiles(xz, keys):
+						continue
+					var gy := _ground_height_at(xz.x, xz.y)
+					var old_gy := float(d.get("ground_y", gy))
+					if absf(gy - old_gy) > 0.01:
+						d["ground_y"] = gy
+						var tp := Time.get_ticks_usec()
+						var node := PlacedPropRuntime.find_by_prop_id(_main, str(d.get("id", "")))
+						if node != null and not (node.has_method("shift_height") and bool(node.call("shift_height", gy - old_gy))):
+							PlacedPropRuntime.apply_record_to_prop(node, d, gfn)
+						var pms := float(Time.get_ticks_usec() - tp) / 1000.0
+						if pms > float(city_commit_ms.get("prop_ms", 0.0)):
+							city_commit_ms["prop_ms"] = snappedf(pms, 0.01)
+							city_commit_ms["prop"] = str(d.get("model_id", ""))
+					if Time.get_ticks_usec() - t0 > CITY_COMMIT_PROP_BUDGET_US:
+						more = _city_commit_prop_i < props.size()
+						break
+		2:
+			if _placed_prop_layer != null and _main != null:
+				PlacedPropHosts.settle(_main, _placed_prop_layer)
+		3:
+			_on_terrain_tiles_changed(keys)
+		4:
+			if _sward != null and is_instance_valid(_sward) and _city_tiles != null:
+				for k: Vector2i in keys:
+					_sward.invalidate_area(_city_tiles.tile_world_rect(k))
+		5:
+			if is_inside_tree():
+				get_tree().call_group("vehicle_drive_runtimes", "forget_ground")
+				city_commit_ms["vehicles_ms"] = snappedf(float(Time.get_ticks_usec() - t0) / 1000.0, 0.01)
+				var bridge: Object = _npc_bridge_cached()
+				if bridge != null and bridge.has_method("notify_world_changed"):
+					bridge.call("notify_world_changed")
+	var ms := snappedf(float(Time.get_ticks_usec() - t0) / 1000.0, 0.01)
+	city_commit_ms[part] = maxf(float(city_commit_ms.get(part, 0.0)), ms)
+	return more
+
+
+## The NPC bridge is a RefCounted owned by the graph view, not a node in the tree.
+func _npc_bridge_cached() -> Object:
+	var sgv := _find_system_graph_view()
+	return sgv.call("npc_population_bridge") if sgv != null and sgv.has_method("npc_population_bridge") else null
+
+
+## Plain data to sink the broad ground on a worker ({} = nothing to do).
+func detail_sink_job() -> Dictionary:
+	var sig := _sink_signature()
+	if sig == _detail_sink_sig or _detail_surface_grid.is_empty():
+		return {}
+	var grid := _detail_surface_grid
+	var res := _detail_elev_cols
+	return {"sig": sig, "grid": grid, "cols": _detail_elev_cols, "rows": _detail_elev_rows, "res": res,
+		"ext": _detail_extent_m(), "ce": _built_center_elev, "composed": _sink_snapshot(),
+		"headroom": TILE_SINK_HEADROOM_M, "mesh_res": DETAIL_MESH_RES}
+
+
+func _sink_snapshot() -> TerrainEditTiles:
+	if _sink_snap == null:
+		_sink_snap = _composed_tiles.clone()
+		_sink_snap_stale.clear()
+		return _sink_snap
+	for k: Vector2i in _sink_snap_stale:
+		var a := _composed_tiles.tile_data(k)
+		_sink_snap.set_tile_data(k, a.duplicate() if not a.is_empty() else PackedFloat32Array(), -1.0)
+	_sink_snap_stale.clear()
+	_sink_snap.consume_dirty()
+	return _sink_snap
+
+
+## Main thread: put a finished sink job in place. False when the ground moved
+## meanwhile (the next job does it again).
+func apply_detail_sink_job(job: Dictionary) -> bool:
+	if _main == null or str(job.get("sig", "")) != _sink_signature():
+		return false
+	var terrain := _main.get_node_or_null("Terrain") as Node3D
+	var dg := terrain.get_node_or_null("DetailGround") as MeshInstance3D if terrain != null else null
+	var cs := terrain.get_node_or_null("DetailCollision/CollisionShape3D") as CollisionShape3D if terrain != null else null
+	if dg == null or cs == null:
+		return false
+	var t0 := Time.get_ticks_usec()
+	dg.mesh = job["mesh"]
+	var t1 := Time.get_ticks_usec()
+	cs.shape = job["shape"]
+	city_commit_ms["sink_mesh_ms"] = snappedf(float(t1 - t0) / 1000.0, 0.01)
+	city_commit_ms["sink_shape_ms"] = snappedf(float(Time.get_ticks_usec() - t1) / 1000.0, 0.01)
+	_detail_sink_sig = str(job["sig"])
+	_detail_drawn_grid = job["sunk"]
+	_detail_drawn_res = int(job["res"])
+	_drawn_ground_rev += 1
+	return true
+
+
+## The streets' drop under the drawn tile mesh (D5); TerrainHeightField.mesh_drop_fn.
+func _city_mesh_drop(key: Vector2i) -> PackedFloat32Array:
+	if _city == null or not is_instance_valid(_city):
+		return PackedFloat32Array()
+	return _city.streets().drop_for(key)
+
+
 ## Where snow can lie (F-051 Phase 1): the hold maps for the terrain shader. A child made on first ask;
 ## it does nothing until snow lies and the map has loaded.
 func snow() -> SnowRuntime:
@@ -9843,6 +10099,8 @@ func _edit_tile_delta(x: float, z: float, with_structures: bool = true, with_ter
 	var d := 0.0 if _edit_tiles == null else _edit_tiles.sample_delta(x, z)
 	if _channel_tiles != null:
 		d += _channel_tiles.sample_delta(x, z)
+	if _city_tiles != null:
+		d += _city_tiles.sample_delta(x, z)
 	if with_terraces and _terrace_tiles != null:
 		d += _terrace_tiles.sample_delta(x, z)
 	if with_structures and _structure_tiles != null:
@@ -9946,7 +10204,7 @@ func commit_structure_tiles(touched_keys: Array) -> void:
 	_on_terrain_tiles_changed(touched_keys)
 	if not is_inside_tree():
 		return
-	var bridge := get_tree().root.find_child("NpcPopulationBridge", true, false)
+	var bridge: Object = _npc_bridge_cached()
 	if bridge != null and bridge.has_method("notify_world_changed"):
 		bridge.call("notify_world_changed")
 
@@ -9987,10 +10245,14 @@ func _ensure_tile_stack() -> void:
 		_channel_tiles = TerrainEditTiles.new()
 	if _composed_tiles == null:
 		_composed_tiles = TerrainEditTiles.new()
+		_composed_edit_keys = null
+		_sink_snap = null
 	if _structure_tiles == null:
 		_structure_tiles = TerrainEditTiles.new()
 	if _terrace_tiles == null:
 		_terrace_tiles = TerrainEditTiles.new()
+	if _city_tiles == null:
+		_city_tiles = TerrainEditTiles.new()
 
 
 ## Fold every tile either layer dirtied since the last call into the composed
@@ -10002,6 +10264,11 @@ func _sync_composed_tiles() -> void:
 	for k in _edit_tiles.consume_dirty():
 		keys[k] = true
 	for k in _channel_tiles.consume_dirty():
+		keys[k] = true
+	# Ground under the streets changed: the street tiles there are graded again.
+	if not keys.is_empty() and _city != null and is_instance_valid(_city):
+		_city.streets().ground_changed(keys.keys())
+	for k in _city_tiles.consume_dirty():
 		keys[k] = true
 	# Ground under a terrace changed (a sculpt, a re-carve): its floors are
 	# absolute, so its deltas are measured again.
@@ -10025,7 +10292,16 @@ func _sync_composed_tiles() -> void:
 		keys[k] = true
 	if keys.is_empty():
 		return
-	_composed_tiles.compose_from([_channel_tiles, _edit_tiles, _structure_tiles, _terrace_tiles], keys.keys())
+	_composed_tiles.compose_from(composed_layers(), keys.keys())
+	if _composed_edit_keys != null:
+		for k: Vector2i in keys:
+			if _composed_tiles.tile_has_edits(k):
+				_composed_edit_keys[k] = true
+			else:
+				_composed_edit_keys.erase(k)
+		_composed_sig_parts = ""
+	for k: Vector2i in keys:
+		_sink_snap_stale[k] = true
 	_drawn_ground_rev += 1
 
 
@@ -10033,7 +10309,25 @@ func _sync_composed_tiles() -> void:
 ## analysis samples the EDITED surface off the main thread).
 func tile_layers_snapshot() -> Array:
 	_ensure_tile_stack()
-	return [_edit_tiles.clone(), _channel_tiles.clone(), _structure_tiles.clone(), _terrace_tiles.clone()]
+	return [_edit_tiles.clone(), _channel_tiles.clone(), _city_tiles.clone(), _structure_tiles.clone(), _terrace_tiles.clone()]
+
+
+## The layers the HeightField draws, in the order they are summed (the order
+## matters to the last bit: CityStreets composes its tiles the same way off the
+## main thread and hands them over only if they match).
+func composed_layers() -> Array:
+	_ensure_tile_stack()
+	return [_channel_tiles, _edit_tiles, _city_tiles, _structure_tiles, _terrace_tiles]
+
+
+func city_tile_layer() -> TerrainEditTiles:
+	_ensure_tile_stack()
+	return _city_tiles
+
+
+func edit_tile_layer() -> TerrainEditTiles:
+	_ensure_tile_stack()
+	return _edit_tiles
 
 
 ## The procedural channel layer the WaterNetwork carves into.
@@ -10064,6 +10358,8 @@ func player_ground_delta_at(x: float, z: float) -> float:
 	var d := _edit_tile_delta(x, z)
 	if _channel_tiles != null:
 		d -= _channel_tiles.sample_delta(x, z)
+	if _city_tiles != null:
+		d -= _city_tiles.sample_delta(x, z)
 	return d
 
 
@@ -10124,10 +10420,13 @@ func _load_edit_tiles() -> void:
 	# one) and is then re-carved incrementally once OSM water is known.
 	_channel_tiles = TerrainEditTiles.new()
 	_composed_tiles = TerrainEditTiles.new()
+	_composed_edit_keys = null
+	_sink_snap = null
 	# The structure layer is re-derived from the prop records once the map is
 	# built (the Earthworks child polls them).
 	_structure_tiles = TerrainEditTiles.new()
 	_terrace_tiles = TerrainEditTiles.new()
+	_city_tiles = TerrainEditTiles.new()
 	var tr := terraces()
 	tr.bind_map(_lat, _lon)
 	var ew := _structure_works()
@@ -10359,6 +10658,7 @@ func _ensure_height_field(terrain: Node3D) -> void:
 	_height_field = hf
 	hf.pre_consume = Callable(self, "_sync_composed_tiles")
 	hf.collider_fn = Callable(self, "_structure_collider_hook")
+	hf.mesh_drop_fn = Callable(self, "_city_mesh_drop")
 	hf.configure(_composed_tiles, Callable(self, "_height_field_base"),
 		_detail_extent_m(), _detail_ground_material(terrain))
 	_sync_height_field_shadows(terrain)
@@ -10392,15 +10692,20 @@ func _sink_signature() -> String:
 	if _composed_tiles == null:
 		return ""
 	_sync_composed_tiles()
-	var keys: Array = []
-	for key in _composed_tiles.active_tiles():
-		var k: Vector2i = key
-		if _composed_tiles.tile_has_edits(k):
-			keys.append(k)
-	keys.sort()
-	var parts := PackedStringArray()
-	for k in keys:
-		parts.append(str(k))
+	if _composed_edit_keys == null:   # built once, then kept up as tiles are composed
+		_composed_edit_keys = {}
+		for key in _composed_tiles.active_tiles():
+			if _composed_tiles.tile_has_edits(key):
+				_composed_edit_keys[key] = true
+		_composed_sig_parts = ""
+	if _composed_sig_parts.is_empty():
+		var keys: Array = _composed_edit_keys.keys()
+		keys.sort()
+		var ks := PackedStringArray()
+		for k in keys:
+			ks.append(str(k))
+		_composed_sig_parts = ";".join(ks) + "|"
+	var parts := PackedStringArray([_composed_sig_parts])
 	# The DetailGround's boundary-ring samples follow the composed delta, so
 	# a structure dug into tiles that were already edited (most of a lived-in
 	# site) must still re-sink it: fold the structure layer's shape in.
@@ -10423,60 +10728,7 @@ func _detail_mesh_grid_with_sink(grid: PackedFloat32Array, res: int) -> PackedFl
 	if _composed_tiles == null:
 		return grid
 	_sync_composed_tiles()
-	if _composed_tiles.is_empty():
-		return grid
-	# Edited-tile membership as a key SET: carved channels can activate a
-	# hundred-odd tiles, and the old rect-list scan (every sample × 9
-	# neighbours × every rect) grew into tens of millions of tests.
-	var keyset := {}
-	for key in _composed_tiles.active_tiles():
-		var k: Vector2i = key
-		if _composed_tiles.tile_has_edits(k):
-			keyset[k] = true
-	if keyset.is_empty():
-		return grid
-	var span := float(_composed_tiles.tile_cells) * _composed_tiles.cell_m
-	var out := grid.duplicate()
-	var ext := _detail_extent_m()
-	var half := ext * 0.5
-	var cell := ext / float(maxi(res - 1, 1))
-	# Only samples inside the tiles' bounding box can sink: walk that range
-	# (the whole grid was ~9 M key lookups on a large patch, seconds a commit).
-	var kmin := Vector2i(1 << 30, 1 << 30)
-	var kmax := Vector2i(-(1 << 30), -(1 << 30))
-	for kv in keyset.keys():
-		var kk: Vector2i = kv
-		kmin = Vector2i(mini(kmin.x, kk.x), mini(kmin.y, kk.y))
-		kmax = Vector2i(maxi(kmax.x, kk.x), maxi(kmax.y, kk.y))
-	var step := ext / float(maxi(res - 1, 1))
-	var c0 := clampi(floori((float(kmin.x) * span + half) / step) - 1, 0, res - 1)
-	var c1 := clampi(ceili((float(kmax.x + 1) * span + half) / step) + 1, 0, res - 1)
-	var r0 := clampi(floori((float(kmin.y) * span + half) / step) - 1, 0, res - 1)
-	var r1 := clampi(ceili((float(kmax.y + 1) * span + half) / step) + 1, 0, res - 1)
-	for r in range(r0, r1 + 1):
-		var z := float(r) / float(maxi(res - 1, 1)) * ext - half
-		for c in range(c0, c1 + 1):
-			var x := float(c) / float(maxi(res - 1, 1)) * ext - half
-			var p := Vector2(x, z)
-			if not _in_tile_keyset(keyset, span, p):
-				continue
-			# Boundary-ring samples follow the local cut (delta→0 at the union
-			# edge, so the surface stays continuous with untouched terrain);
-			# fully interior samples (all 8 neighbours covered) drop the whole
-			# headroom so a coarse chord can never bridge above a hi-res cut.
-			var sink := maxf(0.0, -_composed_tiles.sample_delta(x, z))
-			var interior := true
-			for oz in [-1, 0, 1]:
-				for ox in [-1, 0, 1]:
-					if ox == 0 and oz == 0:
-						continue
-					if not _in_tile_keyset(keyset, span, p + Vector2(float(ox) * cell, float(oz) * cell)):
-						interior = false
-			if interior:
-				sink = TILE_SINK_HEADROOM_M
-			if sink > 0.0:
-				out[r * res + c] -= sink
-	return out
+	return TerrainSink.sink_grid(grid, res, _detail_extent_m(), _composed_tiles, TILE_SINK_HEADROOM_M)
 
 
 ## Tile-key membership of a world XZ (the tile whose rect holds the point).
@@ -10556,10 +10808,34 @@ func _reseat_actors_after_edit(touched_keys: Array = []) -> void:
 func _xz_in_touched_tiles(p: Vector2, keys: Array) -> bool:
 	if _edit_tiles == null:
 		return false
-	for k: Variant in keys:
-		if k is Vector2i and _edit_tiles.tile_world_rect(k).grow(_edit_tiles.cell_m).has_point(p):
-			return true
+	if keys.size() <= 8:
+		for k: Variant in keys:
+			if k is Vector2i and _edit_tiles.tile_world_rect(k).grow(_edit_tiles.cell_m).has_point(p):
+				return true
+		return false
+	# Many keys (a whole town of street tiles): look up the tiles round the point.
+	var set := _touched_set_for(keys)
+	var span := _edit_tiles.cell_m * float(TerrainEditTiles.TILE_CELLS)
+	var c := _edit_tiles.cell_m
+	for dx in [-c, 0.0, c]:
+		for dz in [-c, 0.0, c]:
+			if set.has(Vector2i(floori((p.x + dx) / span), floori((p.y + dz) / span))):
+				return true
 	return false
+
+
+var _touched_set_src: Array = []
+var _touched_set: Dictionary = {}
+
+
+func _touched_set_for(keys: Array) -> Dictionary:
+	if not is_same(keys, _touched_set_src):
+		_touched_set = {}
+		for k: Variant in keys:
+			if k is Vector2i:
+				_touched_set[k] = true
+		_touched_set_src = keys
+	return _touched_set
 
 
 func _sync_actors_to_ground(force: bool = false) -> void:
@@ -11193,6 +11469,7 @@ func refresh_osm_vectors() -> void:
 	_begin_refresh("osm_map")
 	var n := TerrainCacheSettings.invalidate_osm_vectors(_lat, _lon)
 	_begin_osm_vectors_refetch()
+	city().on_map_loaded(true)
 	print("TerrainLoader: refreshing OSM map data (%d cache file(s) cleared) …" % n)
 
 
@@ -11239,6 +11516,7 @@ func refresh_all_cached_layers() -> void:
 	_begin_imagery_refetch(true)
 	_begin_osm_vectors_refetch()
 	_begin_osm_vegetation_refetch()
+	city().on_map_loaded(true)
 	print("TerrainLoader: refreshing all terrain layers (%d OSM cache file(s) cleared) …" % n)
 
 
@@ -11435,9 +11713,10 @@ func _compose_detail_surface(apply_user_edits: bool = true) -> PackedFloat32Arra
 	grid = TerrainBuilder.feather_detail_to_coarse(
 		grid, res, extent, coarse, MESH_RES, _built_extent, _built_center_elev, _seam_feather_m)
 	var cfg := _terrain_config()
-	if cfg.flatten_roads and not _osm_vectors.is_empty():
+	# D7: the streets grade their own ground; the old corridor flattening would fight them.
+	if cfg.flatten_roads and not _osm_vectors.is_empty() and not city_streets_drawn():
 		grid = TerrainRoadFlatten.apply_road_corridors(
-			grid, res, extent, _osm_vectors.get("roads", []))
+			grid, res, extent, CityRules.without_ramps(_osm_vectors.get("roads", [])))
 	if cfg.flatten_landuse and not _osm_vectors.is_empty():
 		grid = TerrainRoadFlatten.apply_polygon_flattens(
 			grid, res, extent, _osm_vectors.get("landuse", []))
@@ -16242,6 +16521,7 @@ func _setup_placed_props() -> void:
 	if not _user_overlays_ephemeral:
 		npc_spaces.load_for_map(_lat, _lon)
 	ruins()   # reads the world's ruin records
+	city()    # and what it chose about its streets
 	_setup_placed_props_ui()
 	_setup_placed_prop_edit_ui()
 	_setup_starshade_edit_ui()
@@ -18005,13 +18285,17 @@ func _road_region_half() -> float:
 
 
 func _road_cache_path() -> String:
-	return RoadGraphCache.path_for(_lat, _lon, _osm_half_extent, _road_region_half(), SiteCentre.xz(self))
+	var path := RoadGraphCache.path_for(_lat, _lon, _osm_half_extent, _road_region_half(), SiteCentre.xz(self))
+	var rev := roads_rev()
+	return path if rev.is_empty() else "%s_city%s.json" % [path.trim_suffix(".json"), rev]
 
 
 ## Build (or read from disk) the road graph on a worker once the OSM roads are in.
 func _start_road_graph_build() -> void:
 	if _road_task >= 0:
-		return
+		if _road_task_key == _road_cache_path():
+			return
+		_wait_road_graph_task()   # the roads changed under it: take it, then build the right one
 	var roads := get_osm_roads()
 	if roads.is_empty():
 		return
@@ -19606,6 +19890,7 @@ func collect_esim_site_layers() -> Dictionary:
 		"placed_props": props_blob,
 		"building_styles": styles_blob,
 		"ruins": ruins().layer.serialize(),
+		"city": {CityLayer.STREETS: city().streets_on()},
 		"vegetation": veg_blob,
 		"vegetation_style": veg_style_blob,
 		"auto_veg_edits": auto_edits_blob,
@@ -19648,6 +19933,11 @@ func apply_esim_site_layers(layers: Dictionary, options: Dictionary = {}) -> Dic
 	if not ruins_blob.is_empty():
 		ruins().layer.replace_with(ruins_blob)
 		applied.append("ruins")
+
+	var city_blob: Dictionary = layers.get("city", {}) as Dictionary
+	if city_blob.has(CityLayer.STREETS):
+		city().set_streets(bool(city_blob[CityLayer.STREETS]))
+		applied.append("city")
 
 	var veg_blob: Dictionary = layers.get("vegetation", {}) as Dictionary
 	if not veg_blob.is_empty():

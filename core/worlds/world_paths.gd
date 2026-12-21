@@ -85,6 +85,7 @@ const KINDS: Array = [
 	["real_cameras", "json"],
 	["village", "json"],
 	["ruins", "json"],
+	["city", "json"],
 ]
 
 static var _world_id: String = ""

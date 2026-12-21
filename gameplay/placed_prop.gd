@@ -97,6 +97,19 @@ func has_burned_geometry() -> bool:
 	return false
 
 
+## The ground under the prop moved by dy: the model and its collider move with it,
+## with no new collider (setup_collision rebuilds every shape, ~10 ms on a big
+## model). False when there is nothing to move.
+func shift_height(dy: float) -> bool:
+	var model := get_node_or_null("ModelRoot") as Node3D
+	if model == null:
+		return false
+	model.position.y += dy
+	if _body != null and is_instance_valid(_body):
+		_body.position.y += dy
+	return true
+
+
 func setup_collision() -> void:
 	if _body != null:
 		# Rename before the deferred free, or the replacement added this same

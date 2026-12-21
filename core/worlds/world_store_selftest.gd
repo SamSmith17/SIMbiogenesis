@@ -30,7 +30,7 @@ extends SceneTree
 ## Run: Godot.exe.exe --headless --path . --script core/worlds/world_store_selftest.gd
 ## (--import first after adding class_names.)
 
-const EXPECTED_CHECKS := 144
+const EXPECTED_CHECKS := 145
 
 var _fails := 0
 var _checks := 0
@@ -305,6 +305,10 @@ func _test_store() -> void:
 	_check("a world the player makes starts at Engineer (F-022 D3); a plain create has no tier",
 		str(WorldStore.get_world(str(made_p["id"]), wroot_p).get("sim_fidelity", "")) == WorldStore.NEW_WORLD_TIER
 		and not WorldStore.get_world(str(fresh["id"]), wroot).has("sim_fidelity"))
+	var copy_p := WorldStore.duplicate_world(str(made_p["id"]), "copy", wroot_p)
+	_check("and with the mapped city on, which its copies keep; a plain create has neither (F-058)",
+		bool(WorldStore.get_world(str(copy_p["id"]), wroot_p).get("city_default", false))
+		and not WorldStore.get_world(str(fresh["id"]), wroot).has("city_default"))
 	WorldStore.remove_tree(wroot_p)
 	_check("new world on the same map: no data", WorldStore.data_files(fresh, wroot).is_empty())
 	_check("worlds_on_map counts all three", WorldStore.worlds_on_map(rec, wroot).size() == 3)

@@ -41,6 +41,8 @@ const _COAST_PANEL := preload("res://scenes/ui/coast_panel.gd")
 var _coast_panel: Control = null
 const _RUINS_PANEL := preload("res://scenes/ui/ruins_panel.gd")
 var _ruins_panel: Control = null
+const _CITY_PANEL := preload("res://scenes/ui/city_panel.gd")
+var _city_panel: Control = null
 var _cache_cb: CheckBox = null
 var _status_lbl: Label = null
 
@@ -85,6 +87,8 @@ func bind_loader(loader: Node) -> void:
 		_coast_panel.call("bind", loader)
 	if _ruins_panel != null:
 		_ruins_panel.call("bind", loader)
+	if _city_panel != null:
+		_city_panel.call("bind", loader)
 
 
 func set_status(msg: String, kind: String = "info") -> void:
@@ -122,6 +126,8 @@ func refresh() -> void:
 	_refresh_poi_list()
 	if _ruins_panel != null:
 		_ruins_panel.call("refresh")
+	if _city_panel != null:
+		_city_panel.call("refresh")
 	_refresh_veg_backups()
 	_sync_from_loader()
 
@@ -170,6 +176,9 @@ func _build_ui() -> void:
 	_ruins_panel = _RUINS_PANEL.new()
 	_ruins_panel.name = "RuinsPanel"
 	_body.add_child(_ruins_panel)
+	_city_panel = _CITY_PANEL.new()
+	_city_panel.name = "CityPanel"
+	_body.add_child(_city_panel)
 	_water_cb = _add_toggle(_body, "Show OSM water",
 		"Drape rivers and lakes on terrain", _on_water_toggled)
 	_camps_cb = _add_toggle(_body, "Generate BRC camps",

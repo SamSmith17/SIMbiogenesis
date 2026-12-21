@@ -24246,6 +24246,74 @@ camera only. Further off and from above the aerial photo is the picture.
   themselves; no per-cover settings (stone size, colour, joint direction: concrete joints follow the world axes);
   roof-height readers (water, snow) do not know covers; multiplayer does not sync them.
 
+## The city and its grid (core/city/, F-058 slice 1, 2026-12-21)
+
+Plan: `plans/CITY_AND_GRID_PLAN.md`. Slice 1 is the map DATA only: ramps, and packs the later slices draw from. The grid
+will be an hourly balance to look at and learn from, not a simulation: energy, flow and people code never read
+`core/city/` (the selftest scans).
+- **Two packs beside the v6 vector cache, which is never bumped or touched** (`CityOsmParse`, pure: the Overpass text and what
+  is kept). `streets` over the OSM square: links (ramps), lamps, poles, junctions, minor_lines, pitches, rail. `grid` over the
+  world square (at most 30 km half): lines, towers, substations. Ways are dicts {id, points, tags}; nodes are tables {id, xy,
+  tags by index} (Berlin has 19,000 lamps). An answer with a `remark` is a failure, never an empty town.
+- **`CityOsmService`** (autoload): one request at a time, 3 tries, reading and parsing on a worker, one compressed file a pack
+  in `user://terrain_cache/city/` (written beside and swapped in, so a failed download keeps the older copy). ~50 s a pack
+  on the public server.
+- **`CityRuntime`** (`TerrainLoader.city()`): `streets_on`, `set_streets`, `fetch(force)`, `merged(raw)`, `roads_rev()`,
+  `status_text(kind)`. The saved pack is read as soon as the runtime is made; downloads start only after
+  `map_load_complete`, and only in a world that has streets on.
+- **`CityLayer`** (WorldPaths kind `city`): the choices made by hand only. Worlds made since F-058 have `city_default` in
+  world.json and start with it ON; older worlds start OFF and download nothing.
+- **Ramps go into the roads in ONE place**: `_rebind_osm_registration` hands `city().merged(_osm_vectors_raw)` to the map's
+  own shift, so `get_osm_roads()` and everything reading it (graph, water exclusions, nav, camps) see them. Off, `merged`
+  returns the payload ITSELF. The road graph with ramps has its own cache file (`…_city<rev>.json`); `RoadGraph.VERSION` did
+  not move. A new cache built from the roads should put `TerrainLoader.roads_rev()` in its key.
+- **Switching ramps rebuilds only the road list and the graph** (`on_city_roads_changed`). The full `_rebind_osm_registration
+  (true)` froze the game for 11 s. Plants and camps keep clear of ramps from the next load. The old road flattening skips
+  them (`CityRules.without_ramps`, key `ramp`): the ground is the same with ramps on and off.
+- A ramp joins its road only if both vertices are the same to the centimetre: `CityOsmParse.local_m` rounds lon / lat
+  through a Vector2 as BuildingService does, about the EXACT map centre (never the 4-decimal token).
+- `RoadRules.NOT_FOR_FEET` has every ramp class. `CityRules.road_id`: `w<osm id>`, else `g<hash of the shape>` (v6 keeps
+  no ids; the ids of ordinary roads are not fetched until something needs them). Scheduled drives keep the route they have.
+- UI: Settings -> Terrain -> Streets and power (`scenes/ui/city_panel.gd`).
+- Gates: `Godot.exe.exe --headless --path . --script core/city/city_selftest.gd` (81; --import first) and
+  `tools\harness.ps1 -World cordes -RunScript res://tools/checks/city_fetch_check.gd -Label city_fetch -Timeout 600`
+  (REAL clicks; also `-World berlin` and Bombay Beach `w6ad922917357`, which has no ramps). Alias `cordes` = a town at a
+  motorway junction.
+- Not done in slice 1: drawing any of it (slice 3a draws the streets, below).
+- **Streets drawn and graded (slice 3a, 2026-12-21).** With "Streets" on, every mapped street in the
+  world's reach is a level grey surface and the ground under it IS that surface (D4: no second collider).
+  - Pure: `StreetRules` (widths, kerbs), `StreetNet` (chains from the merged roads, `reach_for` = the biggest square up
+    to `MAX_REACH_M` 3000 m with at most `CityStreets.max_tiles_for(tier)` graded tiles: `RenderProfile.city_profile`
+    `max_tiles` Low 300, Medium 450, High 650, Ultra 900, about 0.45 MB a tile), `StreetJunctions` (3 to 5 arms, merges under
+    15°, close crossings, fallbacks counted), `StreetProfile` (smoothed heights with a grade clamp; one height where
+    roads overlap; a `bridge` way is drawn at ground height when its ground stays within `BRIDGE_FLAT_M` 1.2 m of the
+    line between its ends, else left out and counted in `bridges_left` until slice 5b), `StreetGround`, `StreetRibbon`,
+    `StreetGrader`, `TerrainSink` (core/terrain/, the broad ground's sink as a pure function for a worker).
+  - `CityStreets` (`CityRuntime.streets()`): a solve task, a grade group, a mesh group (tile meshes, colliders and the
+    ArrayMesh upload, all on workers), then the main thread hands over `LAND_MAX` 2 tiles a frame within 3 ms, one
+    street block a frame, the commit in `TerrainLoader.CITY_COMMIT_PARTS` parts (one a frame; the props part runs
+    2 ms a frame until done), then the broad-ground sink on a worker (`detail_sink_job` / `apply_detail_sink_job`).
+    Saved per input hash in `user://terrain_cache/city_tiles/` (junctioned in harness runs: never write fixtures there).
+    An edit or a re-carved channel re-grades only its tiles, 0.5 s later (`ground_changed`).
+  - Tile layer order: base → player → channel → **city** → terrace → structure (D6). Only the DRAWN mesh is sunk 6 cm
+    under the ribbon (`TerrainHeightField.mesh_drop_fn`, D5); queries and colliders never see it.
+  - Row 5 is measured as the streets' OWN main-thread cost: every step is wrapped in `_timed` and `stats["worst_<step>"]`
+    must stay at or under 3 ms (`over3_<step>` counts the ones that did not). Whole frames are too noisy to judge it.
+  - What it took (each was over 3 ms): one shared street material warmed in `TerrainLoader.city()` during the load (a
+    new shader costs 100-160 ms on the main thread, even loaded on a thread); props moved by the height change
+    (`PlacedProp.shift_height`) instead of a rebuilt collider (10 ms); a kept set of composed tiles with edits for
+    `_sink_signature` and a sink snapshot updated only for changed tiles (copying 600 tiles was 10 ms); the tile's
+    ArrayMesh made on the worker (one upload took 40 ms).
+  - ⚠ `NpcPopulationBridge` is a RefCounted owned by SystemGraphView, not a node: `find_child("NpcPopulationBridge")`
+    walked the whole tree (~11 ms) and never found it. `TerrainLoader._npc_bridge_cached()` asks the graph view.
+  - ⚠ `TerrainEditTiles` writes its arrays in place: a clone must duplicate them (sharing them is not copy-on-write
+    through a Dictionary).
+  - Gates: `Godot.exe.exe --headless --path . --script core/city/street_selftest.gd` (76),
+    `tools\harness.ps1 -World w6ad922917357 -RunScript res://tools/checks/city_streets_check.gd -Label city_streets -Timeout 1200`
+    (also `-World cordes`), bench
+    `tools\harness.ps1 -World berlin -RunScript res://tools/checks/city_streets_bench.gd -Label city_streets_bench -Timeout 1800`.
+  - Not done in 3a: paint, wear, footways, tunnels, walking on sidewalks, roundabout islands, the look (3b).
+
 ## Known pre-existing runtime errors (not regressions)
 
 List re-verified + pruned 2026-08-11: both boot-time "Node not found" errors

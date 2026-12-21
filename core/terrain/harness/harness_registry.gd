@@ -45,6 +45,8 @@ const WORLD_ALIASES := {
 const WORLD_IDS := {
 	"berlin": "w6b094cfa8ab7",
 	"walton": "w6acadacc22ca",
+	# A town at a motorway junction: mapped ramps, bridges, overhead lines (F-058).
+	"cordes": "w6acadacc41dc",
 }
 const ALIAS_SYNONYMS := {
 	"mt_vernon": "mtvernon", "mt-vernon": "mtvernon", "mountvernon": "mtvernon",

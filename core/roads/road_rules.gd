@@ -40,7 +40,8 @@ const NOT_FOR_CARS := ["footway", "path", "pedestrian", "steps", "cycleway", "br
 	"raceway", "bus_stop", "via_ferrata", "abandoned", "disused", "razed"]
 
 ## Not walked (P11's walkers share the graph in "foot" mode).
-const NOT_FOR_FEET := ["motorway", "motorway_link", "trunk_link", "construction", "proposed",
+const NOT_FOR_FEET := ["motorway", "motorway_link", "trunk_link", "primary_link", "secondary_link",
+	"tertiary_link", "construction", "proposed",
 	"raceway", "abandoned", "disused", "razed"]
 
 const DESTINATION_COST := 3.0

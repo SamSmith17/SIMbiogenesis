@@ -1,0 +1,204 @@
+class_name CityRuntime
+extends Node
+
+## A world's city (F-058), a TerrainLoader child (`TerrainLoader.city()`). Phase 1:
+## the world's switches, the two map packs, and the mapped ramps laid into the
+## roads. With "streets" off `merged` hands back what it was given, so nothing
+## else in the game can tell this exists.
+
+## The switches, the packs or their state moved (the settings block listens).
+signal changed
+
+const NODE_NAME := "City"
+const KINDS := [CityOsmParse.STREETS, CityOsmParse.GRID]
+## The world square is capped here for the grid pack.
+const GRID_HALF_MAX_M := 30000.0
+
+var layer := CityLayer.new()
+var packs := {}     # {kind: pack}
+## {kind: {state: "" | "asked" | "ready" | "failed", reason}}
+var status := {}
+
+var _loader: Node = null
+var _lat := 0.0
+var _lon := 0.0
+var _half := {}
+var _ramps: Array = []
+var _rev := ""
+var _streets: CityStreets = null
+
+
+func setup(loader: Node, lat: float, lon: float, osm_half: float, world_half: float) -> void:
+	_loader = loader
+	_lat = lat
+	_lon = lon
+	_half = {CityOsmParse.STREETS: osm_half, CityOsmParse.GRID: minf(world_half, GRID_HALF_MAX_M)}
+
+
+func _ready() -> void:
+	var s := _service()
+	if s == null:
+		return
+	s.connect("pack_ready", _on_pack)
+	s.connect("pack_failed", _on_failed)
+	if streets_on():
+		# Off the disk now, so the ramps are in before the roads are first drawn.
+		_ask(CityOsmParse.STREETS, false, true)
+
+
+func _service() -> Node:
+	return get_node_or_null("/root/CityOsmService") if is_inside_tree() else null
+
+
+func streets_on() -> bool:
+	return layer.is_on(CityLayer.STREETS)
+
+
+func set_streets(on: bool) -> void:
+	if on == streets_on():
+		return
+	layer.set_on(CityLayer.STREETS, on)
+	if on:
+		fetch(false)
+	if not _rev.is_empty():
+		_roads_moved()
+	if on:
+		streets().request()
+	else:
+		streets().clear()
+	changed.emit()
+
+
+## Both packs, from disk or the network (`force`: from the network). One after the
+## other; what is already here stays until its replacement has arrived.
+func fetch(force: bool) -> void:
+	for kind: String in KINDS:
+		if force or not packs.has(kind):
+			_ask(kind, force, false)
+
+
+## The load has finished: get what is still missing, if this world uses it.
+func on_map_loaded(force: bool) -> void:
+	if streets_on():
+		fetch(force)
+		streets().request()
+
+
+func _ask(kind: String, force: bool, saved_only: bool) -> void:
+	var s := _service()
+	if s == null:
+		return
+	status[kind] = {"state": "asked", "reason": ""}
+	s.call("request_pack", kind, _lat, _lon, float(_half[kind]), force, saved_only)
+	changed.emit()
+
+
+func _is_mine(kind: String, key: String) -> bool:
+	var s := _service()
+	return _half.has(kind) and s != null and key == str(s.call("key_for", kind, _lat, _lon, float(_half[kind])))
+
+
+func _on_pack(kind: String, key: String, pack: Dictionary) -> void:
+	if not _is_mine(kind, key):
+		return
+	packs[kind] = pack
+	status[kind] = {"state": "ready", "reason": ""}
+	if kind == CityOsmParse.STREETS:
+		var before := roads_rev()
+		_ramps = CityRules.ramp_roads(pack["links"])
+		_rev = CityRules.ramps_rev(_ramps)
+		if roads_rev() != before:
+			_roads_moved()
+	changed.emit()
+
+
+func _on_failed(kind: String, key: String, reason: String) -> void:
+	if not _is_mine(kind, key):
+		return
+	status[kind] = {"state": "" if reason == "none" else "failed", "reason": reason}
+	changed.emit()
+
+
+func _roads_moved() -> void:
+	if _loader != null and _loader.has_method("on_city_roads_changed"):
+		_loader.call("on_city_roads_changed")
+	if streets_on():
+		streets().request()
+
+
+## The streets drawn in the world and the ground graded to them (phase 3a).
+func streets() -> CityStreets:
+	if _streets == null or not is_instance_valid(_streets):
+		_streets = CityStreets.new()
+		_streets.name = CityStreets.NODE_NAME
+		_streets.setup(self, _loader)
+		add_child(_streets)
+	return _streets
+
+
+## The hash of the tiles last landed (so a reload that lands the same ones does
+## not throw away pre-rendered simulation).
+func tiles_hash() -> String:
+	return str(layer.get_extra("tiles_hash", ""))
+
+
+func set_tiles_hash(h: String) -> void:
+	layer.set_extra("tiles_hash", h)
+
+
+## BuildingService's payload with this world's ramps, or the payload itself.
+func merged(raw: Dictionary) -> Dictionary:
+	return CityRules.with_ramps(raw, _ramps) if streets_on() else raw
+
+
+## Names what `merged` adds; "" = nothing.
+func roads_rev() -> String:
+	return _rev if streets_on() else ""
+
+
+## The state of a pack in words, for the settings block.
+func status_text(kind: String) -> String:
+	var st: Dictionary = status.get(kind, {})
+	var have := packs.has(kind)
+	var what := ""
+	if have:
+		var p: Dictionary = packs[kind]
+		if kind == CityOsmParse.GRID:
+			what = "%s, %s, %s" % [UiText.count(CityOsmParse.count(p, "lines"), "power line"),
+				UiText.count(CityOsmParse.count(p, "towers"), "tower"),
+				UiText.count(CityOsmParse.count(p, "substations"), "substation")]
+		else:
+			what = "%s, %s, %s, %s" % [UiText.count(CityOsmParse.count(p, "links"), "ramp"),
+				UiText.count(CityOsmParse.count(p, "pitches"), "court"),
+				UiText.count(CityOsmParse.count(p, "poles"), "pole"),
+				UiText.count(CityOsmParse.count(p, "lamps"), "street light")]
+	match str(st.get("state", "")):
+		"asked":
+			return I18n.t("Downloading…")
+		"failed":
+			var why := reason_text(str(st.get("reason", "")))
+			if have:
+				return I18n.f("{what}. Not updated: {why}.", {"what": what, "why": why})
+			return I18n.f("Not downloaded: {why}.", {"why": why})
+	if not have:
+		return I18n.t("Not downloaded yet")
+	return I18n.f("{what} (from {date})", {"what": what, "date": _date(int(packs[kind].get("unix", 0)))})
+
+
+static func reason_text(reason: String) -> String:
+	match reason:
+		"busy":
+			return I18n.t("the map server is busy, try again later")
+		"network":
+			return I18n.t("no answer from the map server")
+		"timeout":
+			return I18n.t("the map server ran out of time")
+		"offline":
+			return I18n.t("downloads are off")
+	return I18n.t("the map server sent something unreadable")
+
+
+static func _date(unix: int) -> String:
+	var d := Time.get_datetime_dict_from_unix_time(unix)
+	return "%d %s %d" % [d["day"], ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct",
+		"Nov", "Dec"][int(d["month"]) - 1], d["year"]]

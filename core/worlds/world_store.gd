@@ -127,11 +127,13 @@ const NEW_WORLD_TIER := "engineer"
 
 
 ## create() for a world the player is making (launcher, globe, picker,
-## world panel): stamps NEW_WORLD_TIER on the record.
+## world panel): stamps NEW_WORLD_TIER on the record, and `city_default` (F-058:
+## mapped ramps and streets start on; a world without it starts with them off).
 static func create_for_player(map: Dictionary, name: String = "",
 		root: String = WorldPaths.WORLDS_DIR) -> Dictionary:
 	var rec := create(map, name, WorldPaths.STORAGE_DIR, root)
 	rec["sim_fidelity"] = NEW_WORLD_TIER
+	rec["city_default"] = true
 	save_record(rec, root)
 	return rec
 
@@ -285,7 +287,7 @@ static func duplicate_world(id: String, new_name: String, root: String = WorldPa
 		if FileAccess.file_exists(sp):
 			_copy_file(sp, "%s/%s" % [droot, meta])
 	_copy_tree("%s/assets" % sroot, "%s/assets" % droot)
-	for k in ["playtime_s", "game_time", "summary", "last_saved_unix"]:
+	for k in ["playtime_s", "game_time", "summary", "last_saved_unix", "city_default"]:
 		if src.has(k):
 			dst[k] = src[k]
 	dst["copied_from"] = id

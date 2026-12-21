@@ -263,7 +263,7 @@ static func finish(job: CopyJob) -> Dictionary:
 		return {}
 	var parent := WorldStore.get_world(job.parent_id, root)
 	var rec := WorldStore.get_world(cid, root)
-	for k in ["playtime_s", "game_time", "summary", "last_saved_unix", "sim_fidelity", "first_arrival",
+	for k in ["playtime_s", "game_time", "summary", "last_saved_unix", "sim_fidelity", "city_default", "first_arrival",
 			"terrain_imagery", "ha_profile_id"]:
 		if parent.has(k):
 			rec[k] = parent[k]

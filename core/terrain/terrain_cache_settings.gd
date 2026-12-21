@@ -11,6 +11,7 @@ const DEM_DIR := "user://terrain_cache/dem"
 const IMG_DIR := "user://terrain_cache/imagery"
 const OSM_DIR := "user://terrain_cache/osm_vectors"
 const OSM_VEG_DIR := "user://terrain_cache/osm_vegetation"
+const CITY_DIR := "user://terrain_cache/city"
 ## The snow hold maps (made from the DEM, so they go with it).
 const SNOW_DIR := "user://terrain_cache/snow"
 
@@ -101,6 +102,7 @@ static func invalidate_all(lat: float, lon: float) -> int:
 	n += invalidate_imagery(lat, lon)
 	n += invalidate_osm_vectors(lat, lon)
 	n += invalidate_osm_vegetation(lat, lon)
+	n += _delete_matching(CITY_DIR, coord_token(lat, lon), "city_")
 	return n
 
 

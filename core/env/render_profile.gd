@@ -354,6 +354,22 @@ static func snow_profile(quality: int) -> Dictionary:
 	return {"caps_max": 80, "caps_reach_m": 80.0}
 
 
+## The mapped streets (F-058 phase 3a): how far a street block is drawn (m), and
+## the most graded street tiles (each about 0.45 MB of meshes and colliders; Berlin
+## at 861 tiles added 395 MB). Past the draw distance the ground shows its own
+## picture, 6 cm under where the street would be; past the tiles' reach the street
+## is the aerial photo again.
+static func city_profile(quality: int) -> Dictionary:
+	match quality:
+		QUALITY_LOW:
+			return {"draw_m": 600.0, "max_tiles": 300}
+		QUALITY_MEDIUM:
+			return {"draw_m": 900.0, "max_tiles": 450}
+		QUALITY_ULTRA:
+			return {"draw_m": 2400.0, "max_tiles": 900}
+	return {"draw_m": 1500.0, "max_tiles": 650}
+
+
 ## Plants and rubble on a ruined street (F-045 Phase 4b, RuinSuccession):
 ##   woody   most trees and shrubs drawn   grass   most grass tufts drawn
 ##   rubble  most rubble clumps drawn      radius_m  how far from the site

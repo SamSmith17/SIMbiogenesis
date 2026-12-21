@@ -1,0 +1,229 @@
+class_name StreetRibbon
+extends RefCounted
+
+## The drawn streets (F-058 phase 3a), pure and worker-safe: per chain a strip of
+## quads between stations (bends and changes of grade only), kerbs and sidewalks
+## where StreetRules says, a soft edge elsewhere, junction plates on their planes
+## with a short skirt, all gathered into one mesh per 400 m block. Also the strip
+## and plate list (`quads`, `polys`) StreetGrader grades the ground to.
+
+const BLOCK_M := 400.0
+## How far a junction plate's skirt and a soft edge drop (m).
+const PLATE_SKIRT := 0.35
+const SOFT_EDGE_W := 0.45
+const SOFT_EDGE_DROP := 0.16
+## A run between stations may bend this little in height (m) or tilt (rise per m).
+const STATION_TOL_H := 0.01
+const STATION_TOL_T := 0.002
+const ASPHALT := Color(0.27, 0.27, 0.28)
+const CONCRETE := Color(0.56, 0.55, 0.53)
+const DIRT := Color(0.43, 0.37, 0.29)
+## A bridge stays drawn on the ground where the ground under it stays this close.
+const BRIDGE_FLAT_M := 1.2
+
+## [a, b, ra, rb, ha, hb, wt, poly_a_end, poly_b_end, ta, tb, chain, s]
+var quads: Array = []
+## [poly, plane]
+var polys: Array = []
+## {Vector2i block: arrays}
+var blocks := {}
+var stats := {}
+
+
+static func build(net: StreetNet) -> StreetRibbon:
+	var r := StreetRibbon.new()
+	r._build(net)
+	return r
+
+
+func _build(net: StreetNet) -> void:
+	var t0 := Time.get_ticks_usec()
+	var bl := {}
+	var street_m := 0.0
+	var moved := 0.0
+	var worst := 0.0
+	var tris := 0
+	for ci in net.chains.size():
+		var c: Dictionary = net.chains[ci]
+		if c["dead"]:
+			continue
+		if c["bridge"]:
+			if not _bridge_on_ground(c):
+				stats["bridge_left_m"] = float(stats.get("bridge_left_m", 0.0)) + float(c["L"])
+				c.erase("hs")
+				continue
+		if not c.has("hs"):
+			continue
+		var hs: PackedFloat32Array = c["hs"]
+		var gs: PackedFloat32Array = c["gs"]
+		for i in hs.size():
+			street_m += float(c["ds"])
+			worst = maxf(worst, absf(hs[i] - gs[i]))
+			if absf(hs[i] - gs[i]) > 2.0:
+				moved += float(c["ds"])
+		var st := stations(c)
+		for i in st.size() - 1:
+			var a: Array = st[i]
+			var b: Array = st[i + 1]
+			quads.append([a[0], b[0], a[1], b[1], a[2], b[2], c["wt"], i == 0 and c["poly_a"],
+				i == st.size() - 2 and c["poly_b"], a[3], b[3], ci, a[4]])
+			var mid: Vector2 = (a[0] + b[0]) * 0.5
+			tris += _strip(_block(bl, mid), a, b, c)
+	for cl: Dictionary in net.clusters:
+		if not cl.has("plane"):
+			continue
+		var poly: PackedVector2Array = cl["poly"]
+		var b := _block(bl, cl["c"])
+		var pl: Array = cl["plane"]
+		var nn := Vector3(-float(pl[1]), 1.0, -float(pl[2])).normalized()
+		var tri: PackedInt32Array = cl["tri"]
+		for k in range(0, tri.size(), 3):
+			var v: Array = []
+			for q in 3:
+				var p := poly[tri[k + q]]
+				v.append(Vector3(p.x, StreetProfile.plane_h(pl, p), p.y))
+			_tri(b, v[0], v[1], v[2], nn, ASPHALT)
+			tris += 1
+		for k in poly.size():
+			var p := poly[k]
+			var q := poly[(k + 1) % poly.size()]
+			var a3 := Vector3(p.x, StreetProfile.plane_h(pl, p), p.y)
+			var b3 := Vector3(q.x, StreetProfile.plane_h(pl, q), q.y)
+			var o := (q - p).orthogonal()
+			var out := Vector3(o.x, 0, o.y).normalized()
+			_quad(b, a3, b3, b3 - Vector3(0, PLATE_SKIRT, 0), a3 - Vector3(0, PLATE_SKIRT, 0), out, ASPHALT)
+			tris += 2
+		polys.append([poly, pl])
+	for key: Vector2i in bl:
+		var arr: Array = []
+		arr.resize(Mesh.ARRAY_MAX)
+		arr[Mesh.ARRAY_VERTEX] = PackedVector3Array(bl[key][0])
+		arr[Mesh.ARRAY_NORMAL] = PackedVector3Array(bl[key][1])
+		arr[Mesh.ARRAY_COLOR] = PackedColorArray(bl[key][2])
+		blocks[key] = arr
+	stats["mesh_ms"] = StreetNet._ms(t0)
+	stats["street_m"] = street_m
+	stats["moved_over_2m_pct"] = 100.0 * moved / maxf(street_m, 1.0)
+	stats["worst_move_m"] = worst
+	stats["tris"] = tris
+	stats["quads"] = quads.size()
+
+
+## A bridge whose deck the ground keeps close to is drawn as a street; the rest
+## wait for real bridges (phase 5b).
+static func _bridge_on_ground(c: Dictionary) -> bool:
+	return c.has("hs")   # StreetProfile.deck_on_ground already left the rest without heights
+
+
+static func _block(bl: Dictionary, p: Vector2) -> Array:
+	var key := Vector2i(floori(p.x / BLOCK_M), floori(p.y / BLOCK_M))
+	if not bl.has(key):
+		bl[key] = [[], [], []]   # plain Arrays: a packed array kept in an Array is copied on every append
+	return bl[key]
+
+
+## [[centre, right vector (mitred, per metre), height, tilt, s]]: bends and grade changes only.
+static func stations(c: Dictionary) -> Array:
+	var hs: PackedFloat32Array = c["hs"]
+	var ts: PackedFloat32Array = c["ts"]
+	var ds := float(c["ds"])
+	var s0 := float(c["s0"])
+	var s1 := s0 + ds * (hs.size() - 1)
+	var at := PackedFloat32Array([s0])
+	var i := 0
+	while i < hs.size() - 1:   # the longest straight step within the tolerance, at most 4 samples
+		var j := i + 1
+		while j < hs.size() - 1 and (j - i) < 4:
+			var good := true
+			for k in range(i + 1, j + 1):
+				var f := float(k - i) / float(j + 1 - i)
+				if absf(lerpf(hs[i], hs[j + 1], f) - hs[k]) > STATION_TOL_H \
+						or absf(lerpf(ts[i], ts[j + 1], f) - ts[k]) > STATION_TOL_T:
+					good = false
+					break
+			if not good:
+				break
+			j += 1
+		at.append(s0 + ds * j)
+		i = j
+	var cum: PackedFloat32Array = c["cum"]
+	for k in range(1, cum.size() - 1):
+		if cum[k] > s0 + 0.3 and cum[k] < s1 - 0.3:
+			at.append(cum[k])
+	at.sort()
+	var pts: PackedVector2Array = c["pts"]
+	var out: Array = []
+	var prev := -INF
+	for s in at:
+		if s - prev < 0.05 and s < s1 - 0.01:
+			continue
+		prev = s
+		var k := cum.bsearch(s - 0.02)
+		var nn := StreetNet.normal_at(c, s)
+		if k > 0 and k < cum.size() - 1 and absf(cum[k] - s) < 0.03:
+			var n0 := (pts[k] - pts[k - 1]).normalized().orthogonal()
+			var n1 := (pts[k + 1] - pts[k]).normalized().orthogonal()
+			var m := (n0 + n1).normalized()
+			nn = m / maxf(m.dot(n1), 0.5)
+		var h := StreetProfile.surface(c, s, 0.0)
+		out.append([StreetNet.point_at(c, s), nn, h[0], h[1], s])
+	return out
+
+
+## The cross-section, left to right: [lateral, lift, colour].
+static func cross_section(c: Dictionary) -> Array:
+	var w := float(c["w"])
+	var wt := float(c["wt"])
+	var road := DIRT if c.get("dirt", false) else ASPHALT
+	var kh := StreetRules.KERB_H
+	var left: Array
+	var right: Array
+	if c.get("kerb_l", false):
+		left = [[-wt, -PLATE_SKIRT, CONCRETE], [-wt, kh - 0.01, CONCRETE], [-w - 0.15, kh, CONCRETE], [-w, kh - 0.02, CONCRETE],
+			[-w, 0.0, road]]
+	else:
+		left = [[-w - SOFT_EDGE_W, -SOFT_EDGE_DROP, road], [-w, 0.0, road]]
+	if c.get("kerb_r", false):
+		right = [[w, 0.0, road], [w, kh - 0.02, CONCRETE], [w + 0.15, kh, CONCRETE], [wt, kh - 0.01, CONCRETE],
+			[wt, -PLATE_SKIRT, CONCRETE]]
+	else:
+		right = [[w, 0.0, road], [w + SOFT_EDGE_W, -SOFT_EDGE_DROP, road]]
+	return left + [[0.0, 0.0, road]] + right
+
+
+static func _strip(bl: Array, a: Array, b: Array, c: Dictionary) -> int:
+	var prof := cross_section(c)
+	var nt := 0
+	for k in prof.size() - 1:
+		var l0: Array = prof[k]
+		var l1: Array = prof[k + 1]
+		var a0 := at(a, l0)
+		var a1 := at(a, l1)
+		var b0 := at(b, l0)
+		var b1 := at(b, l1)
+		var n := (b0 - a0).cross(a1 - a0)
+		if n.length_squared() < 1e-10:
+			continue
+		_quad(bl, a0, b0, b1, a1, n.normalized(), l1[2])
+		nt += 2
+	return nt
+
+
+static func at(s: Array, l: Array) -> Vector3:
+	var p: Vector2 = s[0] + (s[1] as Vector2) * float(l[0])
+	return Vector3(p.x, float(s[2]) + float(s[3]) * float(l[0]) + float(l[1]), p.y)
+
+
+static func _quad(bl: Array, a: Vector3, b: Vector3, c: Vector3, d: Vector3, n: Vector3, col: Color) -> void:
+	_tri(bl, a, b, c, n, col)
+	_tri(bl, a, c, d, n, col)
+
+
+## Clockwise seen from the normal's side, as Godot wants it.
+static func _tri(bl: Array, a: Vector3, b: Vector3, c: Vector3, n: Vector3, col: Color) -> void:
+	if (b - a).cross(c - a).dot(n) > 0.0:
+		(bl[0] as Array).append_array([a, c, b])
+	else:
+		(bl[0] as Array).append_array([a, b, c])
+	(bl[1] as Array).append_array([n, n, n])
+	(bl[2] as Array).append_array([col, col, col])

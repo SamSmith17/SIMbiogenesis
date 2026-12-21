@@ -46,6 +46,16 @@ var pre_consume: Callable = Callable()
 ## data before it is installed (the drawn mesh is untouched): the loader pulls
 ## the collider down inside a structure's opening.
 var collider_fn: Callable = Callable()
+## Optional hook (key) -> PackedFloat32Array of (tile_cells+1)² metres to lower
+## each DRAWN vertex by (empty = none). The collider and every query keep the
+## true height: the streets (F-058) sink the ground's mesh just under their
+## ribbon so it never shows through (D5).
+var mesh_drop_fn: Callable = Callable()
+
+## Tiles built off the main thread and handed over (install_built): key -> the
+## composed tile data they were built from. While the store still holds exactly
+## that, the tile is not built again.
+var _installed_src: Dictionary = {}
 
 var _rebuild_queue: Array = []       ## tile keys awaiting mesh/collider reconcile
 var _queued: Dictionary = {}         ## dedup set for _rebuild_queue
@@ -104,6 +114,10 @@ func queue_dirty() -> void:
 		return
 	_run_pre_consume()
 	for key in tiles.consume_dirty():
+		if _installed_src.has(key):
+			if _installed_src[key] == tiles.tile_data(key):
+				continue
+			_installed_src.erase(key)
 		if not _queued.has(key):
 			_queued[key] = true
 			_rebuild_queue.append(key)
@@ -151,6 +165,7 @@ func rebuild_all_now() -> void:
 	tiles.consume_dirty()
 	_rebuild_queue.clear()
 	_queued.clear()
+	_installed_src.clear()
 	set_process(false)
 	var active := {}
 	for key in tiles.active_tiles():
@@ -170,6 +185,7 @@ func _run_pre_consume() -> void:
 func clear_all() -> void:
 	_rebuild_queue.clear()
 	_queued.clear()
+	_installed_src.clear()
 	set_process(false)
 	for child in get_children():
 		child.queue_free()
@@ -193,15 +209,66 @@ func _reconcile_tile(key: Vector2i) -> void:
 
 	# center_elev = 0: base_fn already returns world-Y heights. One height pass
 	# feeds both the mesh and the collider.
-	var md := tiles.build_tile_mesh_data(key, _base_fn, 0.0, _uv_scale, _uv_origin,
+	_installed_src.erase(key)
+	var drop := PackedFloat32Array()
+	if mesh_drop_fn.is_valid():
+		drop = mesh_drop_fn.call(key)
+	var md := make_tile_data(tiles, key, _base_fn, _uv_scale, _uv_origin, drop,
 		_base_cache.get(key, PackedFloat32Array()))
+	_install(key, md, existing)
+
+
+## A tile's mesh arrays (skirted, the drop applied), heightmap and base heights:
+## what `_reconcile_tile` builds, made by a pure function so a worker thread can
+## make it from cloned layers (`base_fn` must then be worker-safe too).
+static func make_tile_data(store: TerrainEditTiles, key: Vector2i, base_fn: Callable, uv_scale: float,
+		uv_origin: float, drop: PackedFloat32Array = PackedFloat32Array(),
+		base_cache: PackedFloat32Array = PackedFloat32Array()) -> Dictionary:
+	var md := store.build_tile_mesh_data(key, base_fn, 0.0, uv_scale, uv_origin, base_cache)
+	var arrays: Array = md["arrays"]
+	var e := store.tile_cells + 1
+	if drop.size() == e * e:
+		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		for i in e * e:
+			if drop[i] != 0.0:
+				verts[i].y -= drop[i]
+		arrays[Mesh.ARRAY_VERTEX] = verts
+	append_skirt(arrays, e)
+	return md
+
+
+## The UV scale and origin tiles are drawn with (for a worker's make_tile_data).
+func uv_params() -> Vector2:
+	return Vector2(_uv_scale, _uv_origin)
+
+
+## Hand over a tile built off the main thread from `src` (the composed tile data it
+## was built from). Refused (false) when the store no longer holds exactly `src`;
+## the tile is then built again the ordinary way.
+func install_built(key: Vector2i, md: Dictionary, src: PackedFloat32Array) -> bool:
+	if tiles == null or tiles.tile_data(key) != src:
+		return false
+	_queued.erase(key)
+	_rebuild_queue.erase(key)
+	_install(key, md, get_node_or_null(_node_name(key)) as StaticBody3D)
+	_installed_src[key] = src
+	return true
+
+
+var last_slow_install := {}
+
+
+func _install(key: Vector2i, md: Dictionary, existing: StaticBody3D) -> void:
+	var name := _node_name(key)
+	var t0 := Time.get_ticks_usec()
 	_base_cache[key] = md["base"]
 	var arrays: Array = md["arrays"]
-	_append_skirt(arrays)
-	var mesh := TerrainBuilder.make_array_mesh(arrays)
+	var mesh: ArrayMesh = md["mesh"] if md.get("mesh") is ArrayMesh else TerrainBuilder.make_array_mesh(arrays)
+	var t1 := Time.get_ticks_usec()
 	var hm_data: PackedFloat32Array = md["heightmap"]
 	if collider_fn.is_valid():
 		hm_data = collider_fn.call(key, hm_data)
+	var t2 := Time.get_ticks_usec()
 	var rect := tiles.tile_world_rect(key)
 	var cx := rect.position.x + rect.size.x * 0.5
 	var cz := rect.position.y + rect.size.y * 0.5
@@ -242,15 +309,19 @@ func _reconcile_tile(key: Vector2i) -> void:
 		shape.map_data = hm_data
 		cs.position = Vector3(cx, 0.0, cz)
 		cs.scale = Vector3(tiles.cell_m, 1.0, tiles.cell_m)
+	var t3 := Time.get_ticks_usec()
+	if t3 - t0 > 3000:
+		last_slow_install = {"key": key, "mesh": (t1 - t0) / 1000.0, "collider_fn": (t2 - t1) / 1000.0,
+			"nodes": (t3 - t2) / 1000.0, "new": existing == null,
+			"verts": (arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array).size(),
+			"idx": (arrays[Mesh.ARRAY_INDEX] as PackedInt32Array).size() if arrays[Mesh.ARRAY_INDEX] != null else -1,
+			"tangent": arrays[Mesh.ARRAY_TANGENT] != null}
 
 
 ## Append a downward perimeter skirt to a tile's e×e grid surface arrays so tiny
 ## interpolation differences against the coarser DetailGround never open a gap.
 ## The drape shader is cull_disabled, so winding does not matter.
-func _append_skirt(arrays: Array) -> void:
-	if tiles == null:
-		return
-	var e := tiles.tile_cells + 1
+static func append_skirt(arrays: Array, e: int) -> void:
 	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
 	var uvs: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]

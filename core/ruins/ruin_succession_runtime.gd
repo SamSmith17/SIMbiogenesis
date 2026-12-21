@@ -155,7 +155,8 @@ func signature() -> String:
 	var lay := _ruins.layer
 	var w := lay.world
 	var c := SiteCentre.xz(_loader)
-	return "%d|%d|%s|%d|%d|%d|%d|%d|%d,%d" % [(_loader.call("get_osm_roads") as Array).size(),
+	return "%s|%d|%d|%s|%d|%d|%d|%d|%d|%d,%d" % [str(_loader.call("roads_rev")) if _loader.has_method("roads_rev") else "",
+		(_loader.call("get_osm_roads") as Array).size(),
 		(_loader.call("get_osm_buildings") as Array).size(), lay.bake_sig(),
 		RuinSuccession.verdancy_step(float(w.get("verdancy", 0.5))), int(bool(w.get("overgrowth", true))),
 		int(bool(w.get("rubble", true))), int(bool(w.get("on", false))), _tier(),

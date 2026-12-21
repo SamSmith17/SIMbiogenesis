@@ -62,8 +62,9 @@ func signature() -> String:
 	if _loader == null or not is_instance_valid(_loader):
 		return ""
 	var half := float(_loader.get("_detail_half_extent"))
-	return "%d|%d|%s|%.1f|%d" % [(_loader.call("get_osm_roads") as Array).size(),
-		(_loader.call("get_osm_buildings") as Array).size(), _ruins.layer.bake_sig(), half, _max_px_tier()]
+	return "%d|%d|%s|%.1f|%d|%s" % [(_loader.call("get_osm_roads") as Array).size(),
+		(_loader.call("get_osm_buildings") as Array).size(), _ruins.layer.bake_sig(), half, _max_px_tier(),
+		str(_loader.call("roads_rev")) if _loader.has_method("roads_rev") else ""]
 
 
 func is_built() -> bool:
