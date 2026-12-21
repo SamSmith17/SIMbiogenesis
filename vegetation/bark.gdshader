@@ -8,6 +8,7 @@ render_mode cull_disabled;
 
 #include "res://core/soi/shaders/soi_clip.gdshaderinc"
 #include "res://core/weather/winter_look.gdshaderinc"
+#include "res://core/snow/snow_band.gdshaderinc"
 #include "res://core/wildfire/fire_ground.gdshaderinc"
 
 uniform sampler2D albedo_tex : source_color, filter_linear_mipmap_anisotropic;
@@ -111,6 +112,8 @@ void fragment() {
 	// F-048 1b: a previewed blizzard's snow cover (look only; 0 = the real cover).
 	float wxl_sa = wxl_snow_amount(snow_amount);
 	float wxl_sd = wxl_snow_depth(snow_depth_m);
+	// F-051: this height's snow. The plant's own foot on flat ground, so its leaves do not split it.
+	snm_local(v_inst_pos, vec3(0.0, 1.0, 0.0), wxl_sa, wxl_sd);
 	if (wxl_sa > 0.001 || wxl_sd > 0.001) {
 		float depth_t = clamp(wxl_sd / 1.5, 0.0, 1.0);
 		float up = clamp(wn.y * 0.5 + 0.5, 0.0, 1.0);

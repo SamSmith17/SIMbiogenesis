@@ -22,6 +22,7 @@ render_mode unshaded, cull_disabled;
 #include "res://vegetation/veg_fruit.gdshaderinc"
 #include "res://core/env/cloud_shadow.gdshaderinc"
 #include "res://core/weather/winter_look.gdshaderinc"
+#include "res://core/snow/snow_band.gdshaderinc"
 #include "res://core/wildfire/fire_ground.gdshaderinc"
 #include "res://vegetation/veg_wind_look.gdshaderinc"
 
@@ -222,6 +223,8 @@ void fragment() {
 	// F-048 1b: a previewed blizzard's snow cover (look only; 0 = the real cover).
 	float wxl_sa = wxl_snow_amount(snow_amount);
 	float wxl_sd = wxl_snow_depth(snow_depth_m);
+	// F-051: this height's snow. The plant's own foot on flat ground, so its leaves do not split it.
+	snm_local(v_origin, vec3(0.0, 1.0, 0.0), wxl_sa, wxl_sd);
 	if (wxl_sa > 0.001 && foliage > 0.001) {
 		// Evergreens hold more snow than bare deciduous branches — the same
 		// `hold` weighting the near-tier canopy shaders use.

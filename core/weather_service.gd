@@ -177,6 +177,9 @@ var _series: Dictionary = {}  # var name -> PackedFloat32Array
 ## was fetched (no DST changes inside it: measured 2026-10-21, Bombay Beach
 ## 2024 cached at a constant UTC-7). NAN = unknown (treated as the clock's).
 var _data_utc_off_h: float = NAN
+## Height above sea level the archive's values are for, metres (Open-Meteo's
+## `elevation`); NAN = unknown.
+var _data_elev_m: float = NAN
 ## When the loaded year was fetched (unix), 0 = unknown: taken as settled.
 var _data_fetched_unix: int = 0
 ## Other full years of the SAME place: year -> {series, off, fetched, lat, lon}.
@@ -485,6 +488,7 @@ func _note_site(lat: float, lon: float) -> void:
 		_data_lat = NAN
 		_data_lon = NAN
 		_data_utc_off_h = NAN
+		_data_elev_m = NAN
 		_data_fetched_unix = 0
 		_kept_years.clear()
 	if not _near(lat, lon, _cy_lat, _cy_lon):
@@ -1093,6 +1097,7 @@ func parse_archive_json(text: String, lat: float, lon: float, year: int, fetched
 	_series = new_series
 	data_rev += 1
 	_data_utc_off_h = utc_offset_hours_of(text)
+	_data_elev_m = elevation_m_of(text)
 	_data_lat = lat
 	_data_lon = lon
 	_data_year = year
@@ -1105,7 +1110,7 @@ func _keep_loaded_year(lat: float, lon: float, new_year: int) -> void:
 	if not _near(lat, lon, _data_lat, _data_lon):
 		_kept_years.clear()
 	elif not _series.is_empty() and _data_year > 0 and _data_year != new_year:
-		_kept_years[_data_year] = {"series": _series, "off": _data_utc_off_h,
+		_kept_years[_data_year] = {"series": _series, "off": _data_utc_off_h, "elev": _data_elev_m,
 			"fetched": _data_fetched_unix, "lat": _data_lat, "lon": _data_lon}
 	_kept_years.erase(new_year)
 	while _kept_years.size() > KEEP_YEARS:
@@ -1121,6 +1126,7 @@ func _use_kept_year(lat: float, lon: float, year: int) -> bool:
 	_keep_loaded_year(lat, lon, year)
 	_series = k["series"]
 	_data_utc_off_h = float(k["off"])
+	_data_elev_m = float(k.get("elev", NAN))
 	_data_fetched_unix = int(k["fetched"])
 	_data_lat = float(k["lat"])
 	_data_lon = float(k["lon"])
@@ -1135,6 +1141,11 @@ func _use_kept_year(lat: float, lon: float, year: int) -> bool:
 ## Every accessor takes the instant's YEAR last; 0 = the clock's own. Pass it
 ## whenever the date was worked out from absolute hours (a look back, a render,
 ## a timeline lane), or a date across New Year reads the wrong year.
+
+## Height above sea level the loaded archive's values are for, metres; NAN when not known.
+func cell_elevation_m() -> float:
+	return _data_elev_m
+
 
 ## Any real weather at all (a year's archive, this year's, or the forecast).
 func has_data() -> bool:
@@ -1477,6 +1488,15 @@ static func utc_offset_hours_of(text: String) -> float:
 	return float(int((parsed as Dictionary)["utc_offset_seconds"])) / 3600.0
 
 
+static var _elev_re: RegEx = null
+
+## The `elevation` of an Open-Meteo response, NAN when absent. It stands in the
+## first lines, before the hours, so only those are searched.
+static func elevation_m_of(text: String) -> float:
+	if _elev_re == null:
+		_elev_re = RegEx.create_from_string("\"elevation\"\\s*:\\s*(-?[0-9.]+(?:[eE][-+]?[0-9]+)?)")
+	var m := _elev_re.search(text.left(2000))
+	return m.get_string(1).to_float() if m != null else NAN
 
 
 ## Gregorian leap year.

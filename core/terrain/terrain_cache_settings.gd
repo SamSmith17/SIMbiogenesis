@@ -11,6 +11,8 @@ const DEM_DIR := "user://terrain_cache/dem"
 const IMG_DIR := "user://terrain_cache/imagery"
 const OSM_DIR := "user://terrain_cache/osm_vectors"
 const OSM_VEG_DIR := "user://terrain_cache/osm_vegetation"
+## The snow hold maps (made from the DEM, so they go with it).
+const SNOW_DIR := "user://terrain_cache/snow"
 
 
 static func cache_enabled() -> bool:
@@ -38,7 +40,7 @@ static func coord_token(lat: float, lon: float) -> String:
 static func invalidate_dem(lat: float, lon: float) -> int:
 	var tok := coord_token(lat, lon)
 	TerrainFastCache.invalidate_token(tok, "dem__")
-	return _delete_matching(DEM_DIR, tok, "dem_")
+	return _delete_matching(DEM_DIR, tok, "dem_") + _delete_matching(SNOW_DIR, tok, "hold_")
 
 
 static func save_meta_extents(lat: float, lon: float, half_m: float, detail_m: float, osm_m: float,

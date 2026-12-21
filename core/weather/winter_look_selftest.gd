@@ -1015,6 +1015,8 @@ func _test_readers() -> void:
 	var rule_allowed := [
 		"res://core/weather/winter_look.gd", "res://core/weather/hazard_evaluators.gd",
 		"res://core/precipitation_vfx.gd", "res://vegetation/veg_wind_debris.gd", "res://scenes/maps/main.gd", "res://core/env/cloud_sky_driver.gd",
+		"res://core/snow/snow_cover_map.gd", # look only: is previewed snow drawn here?
+		"res://core/snow/snow_skin.gd", # the same question, for the snow with depth
 	]
 	var rule_off: Array = []
 	_scan("res://", rule_allowed, ["WinterLook.", "winter_look_state", "wx_look"], rule_off)

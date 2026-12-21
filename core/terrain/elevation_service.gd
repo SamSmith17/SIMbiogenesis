@@ -810,8 +810,9 @@ func _request_terrarium(lat: float, lon: float, half_extent_m: float,
 	_fire_terrarium_tile()
 
 
-## Tile plan for a bbox: {z, x0, y0, ntx, nty, tiles: [Vector2i]}. Pure.
-static func terrarium_plan(bbox: Dictionary, grid_n: int) -> Dictionary:
+## Tile plan for a bbox: {z, x0, y0, ntx, nty, tiles: [Vector2i]}. Pure. `max_tiles` is how many the
+## plan may use before it drops a zoom (the snow hold map asks for more than the DEM does).
+static func terrarium_plan(bbox: Dictionary, grid_n: int, max_tiles: int = TERRARIUM_MAX_TILES) -> Dictionary:
 	var west := float(bbox["west"])
 	var east := float(bbox["east"])
 	var north := float(bbox["north"])
@@ -837,7 +838,7 @@ static func terrarium_plan(bbox: Dictionary, grid_n: int) -> Dictionary:
 		y1 = clampi(y1, 0, lim)
 		var ntx := x1 - x0 + 1
 		var nty := y1 - y0 + 1
-		if ntx * nty <= TERRARIUM_MAX_TILES or z == 0:
+		if ntx * nty <= max_tiles or z == 0:
 			var tiles: Array = []
 			for ty in range(y0, y1 + 1):
 				for tx in range(x0, x1 + 1):

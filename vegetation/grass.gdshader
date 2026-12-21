@@ -16,6 +16,7 @@ render_mode cull_disabled;
 #include "res://core/soi/shaders/soi_clip.gdshaderinc"
 #include "res://core/env/cloud_shadow.gdshaderinc"
 #include "res://core/weather/winter_look.gdshaderinc"
+#include "res://core/snow/snow_band.gdshaderinc"
 #include "res://core/wildfire/fire_ground.gdshaderinc"
 
 uniform vec3 root_color : source_color = vec3(0.10, 0.32, 0.08);
@@ -190,6 +191,8 @@ void fragment() {
 	// F-048 1b: a previewed blizzard's snow cover (look only; 0 = the real cover).
 	float wxl_sa = wxl_snow_amount(snow_amount);
 	float wxl_sd = wxl_snow_depth(snow_depth_m);
+	// F-051: this height's snow (blades have no slope of their own: flat ground).
+	snm_local(v_world_pos, vec3(0.0, 1.0, 0.0), wxl_sa, wxl_sd);
 	if (wxl_sa > 0.001 || wxl_sd > 0.001) {
 		float depth_t = clamp(wxl_sd / 1.2, 0.0, 1.0);
 		float bury = clamp(wxl_sa * (1.0 - v_height_t * 0.5) + depth_t * 1.15, 0.0, 1.0);

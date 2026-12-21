@@ -13,6 +13,8 @@ render_mode cull_disabled;
 #include "res://vegetation/wind_vertex.gdshaderinc"
 #include "res://core/soi/shaders/soi_clip.gdshaderinc"
 #include "res://core/env/cloud_shadow.gdshaderinc"
+#include "res://core/weather/winter_look.gdshaderinc"
+#include "res://core/snow/snow_band.gdshaderinc"
 
 uniform float growth_year = 0.0;
 uniform float growth_freeze = 0.0;
@@ -82,7 +84,11 @@ void fragment() {
 	base = mix(base, straw_color * (0.85 + 0.3 * v_rnd), cured);
 	base *= mix(0.6, 1.0, smoothstep(0.0, 0.5, v_t));
 	base = veg_saturate(base, veg_saturation);
-	base = mix(base, snow_color, clamp(snow_amount * (1.0 - v_t * 0.5), 0.0, 1.0));
+	// F-051: this height's snow (as before with no snow bands).
+	float snow_here = snow_amount;
+	float deep_here = 0.0;
+	snm_local(v_world_pos, vec3(0.0, 1.0, 0.0), snow_here, deep_here);
+	base = mix(base, snow_color, clamp(snow_here * (1.0 - v_t * 0.5), 0.0, 1.0));
 	base = vwl_sheen_lift(base, v_sheen);
 	base *= 1.0 - night_factor * night_darkness;
 	ALBEDO = base * cloud_light_at(v_world_pos);

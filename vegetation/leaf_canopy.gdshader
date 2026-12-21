@@ -32,6 +32,7 @@ render_mode cull_disabled, diffuse_lambert_wrap;
 #include "res://core/soi/shaders/soi_clip.gdshaderinc"
 #include "res://core/env/cloud_shadow.gdshaderinc"
 #include "res://core/weather/winter_look.gdshaderinc"
+#include "res://core/snow/snow_band.gdshaderinc"
 #include "res://core/wildfire/fire_ground.gdshaderinc"
 
 // 0 = deciduous broadleaf, 1 = conifer needle (grass-style streak mask).
@@ -342,6 +343,8 @@ void fragment() {
 	float wxl_hid = 0.0;
 	float wxl_sa = wxl_snow_amount(snow_amount);
 	float wxl_sd = wxl_snow_depth(snow_depth_m);
+	// F-051: this height's snow. The plant's own foot on flat ground, so its leaves do not split it.
+	snm_local(v_inst_pos, vec3(0.0, 1.0, 0.0), wxl_sa, wxl_sd);
 	if (wxl_sa > 0.001 || wxl_sd > 0.001) {
 		float depth_t = clamp(wxl_sd / 1.5, 0.0, 1.0);
 		float up = clamp(wn.y * 0.5 + 0.5, 0.0, 1.0);

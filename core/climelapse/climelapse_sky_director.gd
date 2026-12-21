@@ -177,6 +177,11 @@ func place_shadows(main: Node, cam: Camera3D) -> void:
 	var bolts: Node = main.get_node_or_null("LightningVfx") if main != null else null
 	if bolts != null and bolts.has_method("video_frame"):
 		bolts.call("video_frame", _step_s, hours_per_second(), cam)
+	# The snow by height belongs to this frame's date.
+	var loader: Node = main.get_node_or_null("TerrainLoader") if main != null else null
+	if loader != null and loader.has_method("snow"):
+		(loader.call("snow") as Node).call("ensure_now")
+		(loader.call("snow") as Node).call("set_camera", cam)
 
 
 ## Back to the first frame (the preview looping).
@@ -269,6 +274,9 @@ func end(main: Node) -> void:
 	var rays := main.get_node_or_null("SkyRays")
 	if rays != null:
 		rays.call("set_camera", null)
+	var land: Node = main.get_node_or_null("TerrainLoader")
+	if land != null and land.has_method("snow"):
+		(land.call("snow") as Node).call("set_camera", null)
 	var bolts := main.get_node_or_null("LightningVfx")
 	if bolts != null and bolts.has_method("clear"):
 		bolts.call("clear")

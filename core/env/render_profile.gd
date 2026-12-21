@@ -340,6 +340,20 @@ static func weather_look_profile(quality: int) -> Dictionary:
 	return {"particles": 1.0, "hail": true, "ice_dust": true, "drift": true}
 
 
+## Snow that stands on things (F-051 Phase 4b, SnowCaps):
+##   caps_max      most snow caps on roofs and props at once
+##   caps_reach_m  how far from the camera a roof or a prop gets one
+## None at Low and Medium (their snow on roofs is colour only). Unknown levels
+## fall back to HIGH.
+static func snow_profile(quality: int) -> Dictionary:
+	match quality:
+		QUALITY_LOW, QUALITY_MEDIUM:
+			return {"caps_max": 0, "caps_reach_m": 0.0}
+		QUALITY_ULTRA:
+			return {"caps_max": 120, "caps_reach_m": 120.0}
+	return {"caps_max": 80, "caps_reach_m": 80.0}
+
+
 ## Plants and rubble on a ruined street (F-045 Phase 4b, RuinSuccession):
 ##   woody   most trees and shrubs drawn   grass   most grass tufts drawn
 ##   rubble  most rubble clumps drawn      radius_m  how far from the site

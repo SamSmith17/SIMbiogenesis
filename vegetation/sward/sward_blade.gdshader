@@ -19,6 +19,7 @@ render_mode cull_disabled;
 #include "res://core/soi/shaders/soi_clip.gdshaderinc"
 #include "res://core/env/cloud_shadow.gdshaderinc"
 #include "res://core/weather/winter_look.gdshaderinc"
+#include "res://core/snow/snow_band.gdshaderinc"
 #include "res://core/wildfire/fire_ground.gdshaderinc"
 #include "res://vegetation/sward/sward_patch.gdshaderinc"
 
@@ -173,6 +174,8 @@ void fragment() {
 	float rough = 0.82;
 	float wxl_sa = wxl_snow_amount(snow_amount);
 	float wxl_sd = wxl_snow_depth(snow_depth_m);
+	// F-051: this height's snow (flat ground; as before with no snow bands).
+	snm_local(v_world_pos, vec3(0.0, 1.0, 0.0), wxl_sa, wxl_sd);
 	if (wxl_sa > 0.001 || wxl_sd > 0.001) {
 		float depth_t = clamp(wxl_sd / 1.2, 0.0, 1.0);
 		float bury = clamp(wxl_sa * (1.0 - v_t * 0.5) + depth_t * 1.15, 0.0, 1.0);

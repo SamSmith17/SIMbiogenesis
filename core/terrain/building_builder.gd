@@ -680,6 +680,7 @@ static func make_wall_material(wall_tex: Texture2D = null,
 	# A fresh material may be a studio's (a private world): no weather look
 	# until the world says so (TerrainLoader pushes 1 with the snow cover).
 	mat.set_shader_parameter("wx_look_receive", 0.0)
+	mat.set_shader_parameter("snow_map_receive", 0.0)
 	if wall_tex != null:
 		mat.set_shader_parameter("use_wall_tex", true)
 		mat.set_shader_parameter("wall_tex", wall_tex)
@@ -692,6 +693,7 @@ static func make_roof_material() -> Material:
 	var mat := ShaderMaterial.new()
 	mat.shader = ROOF_SHADER
 	mat.set_shader_parameter("wx_look_receive", 0.0)
+	mat.set_shader_parameter("snow_map_receive", 0.0)
 	return mat
 
 
@@ -892,6 +894,7 @@ static func build_buildings_node(buildings: Array, elev: PackedFloat32Array, res
 	for key: Vector2i in blocks:
 		var mesh: ArrayMesh = (blocks[key][0] as SurfaceTool).commit()
 		mesh = (blocks[key][1] as SurfaceTool).commit(mesh)
+		_keep_roof(mesh, blocks[key][1])
 		if mesh == null or mesh.get_surface_count() < 2:
 			continue   # every footprint here failed to extrude
 		var mi := MeshInstance3D.new()
@@ -1306,6 +1309,20 @@ static func _attach_openings(host: MeshInstance3D, poly: PackedVector2Array, ele
 			host.add_child(lamp)
 
 
+## The roof's corners and triangles stay readable in ordinary memory (F-051: snow caps are made from them; reading a mesh
+## back from the graphics card stalls a whole frame).
+const META_ROOF := "roof_shape"
+
+
+static func _keep_roof(mesh: ArrayMesh, roof: SurfaceTool) -> void:
+	var arr := roof.commit_to_arrays()
+	if mesh == null or arr.size() <= Mesh.ARRAY_INDEX or not (arr[Mesh.ARRAY_VERTEX] is PackedVector3Array):
+		return
+	mesh.set_meta(META_ROOF, [arr[Mesh.ARRAY_VERTEX],
+			arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] is PackedInt32Array else PackedInt32Array(),
+			arr[Mesh.ARRAY_NORMAL] if arr[Mesh.ARRAY_NORMAL] is PackedVector3Array else PackedVector3Array()])
+
+
 ## One styled building as its own MeshInstance3D. Styled buildings are
 ## excluded from the merged mesh and rebuilt individually; the Building
 ## Builder studio calls this with a flat 2×2 zero DEM so the preview and the
@@ -1347,6 +1364,7 @@ static func build_single_building(d: Dictionary, style: Dictionary,
 	mi.name = "BuildingMesh"
 	var mesh: ArrayMesh = st_walls.commit()
 	mesh = st_roof.commit(mesh)
+	_keep_roof(mesh, st_roof)
 
 	var base_y := footprint_base_y(poly, elev, res, height_extent_m, center_elev,
 		detail_elev, detail_cols, detail_rows, detail_foot_extent) \

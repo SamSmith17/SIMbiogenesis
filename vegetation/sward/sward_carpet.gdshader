@@ -20,6 +20,7 @@ render_mode cull_back;
 #include "res://core/soi/shaders/soi_clip.gdshaderinc"
 #include "res://core/env/cloud_shadow.gdshaderinc"
 #include "res://core/weather/winter_look.gdshaderinc"
+#include "res://core/snow/snow_band.gdshaderinc"
 #include "res://core/wildfire/fire_ground.gdshaderinc"
 #include "res://vegetation/sward/sward_ground.gdshaderinc"
 
@@ -84,6 +85,8 @@ void vertex() {
 	float lift = (cov.r * lawn_y + cov.g * meadow_y + cov.b * hay_y) / max(total, 0.001);
 	lift *= smoothstep(0.45, 0.92, min(total, 1.0));
 	float snow_d = wxl_snow_depth(snow_depth_m);
+	float snow_c = 0.0;
+	snm_local(world, vec3(0.0, 1.0, 0.0), snow_c, snow_d);
 	lift = max(lift * (1.0 - clamp(snow_d / 0.6, 0.0, 0.8)), 0.0);
 	// A little further off the ground with distance: the terrain's own mesh
 	// gets coarser there.
@@ -138,6 +141,8 @@ void fragment() {
 	float rough = 0.9;
 	float wxl_sa = wxl_snow_amount(snow_amount);
 	float wxl_sd = wxl_snow_depth(snow_depth_m);
+	// F-051: this height's snow (flat ground; as before with no snow bands).
+	snm_local(v_world_pos, vec3(0.0, 1.0, 0.0), wxl_sa, wxl_sd);
 	if (wxl_sa > 0.001 || wxl_sd > 0.001) {
 		float bury = clamp(wxl_sa * (0.75 + 0.5 * mid) + clamp(wxl_sd / 0.5, 0.0, 1.0), 0.0, 1.0);
 		base = mix(base, snow_color, bury);

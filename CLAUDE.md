@@ -17473,6 +17473,115 @@ ONLY: no energy, people, water, snowpack or sim path reads any of it (the selfte
   the veil and tint, thumbnails / other private studios opting out, sound, water surfaces under ice.
 - Gates: `core/weather/winter_look_selftest.gd` (203) and `tools/checks/winter_look_check.gd` (Validation list).
 
+## Snow that leaves cliffs bare (core/snow/, F-051 slice 1, 2026-12-20)
+
+Plan: `plans/SNOW_PLAN.md`. Look only: how much snow a spot HOLDS. How much lies there is still one depth for the site.
+- **`SnowHold`** (pure): Terrarium tiles -> an RGBA8 map, R = the share of a texel steeper than 27 to 42 degrees, G hollow,
+  B scoured ridge, A valid. Far layer over the whole map (at most 2048 px), near layer from the raw detail DEM (512 px).
+- ⚠ Fine Terrarium tiles hold false cliffs. `clean` compares them with the base grid: one offset for all tiles, measured on
+  LAND; outliers and steps over 75 degrees dropped; and, where the offset is 15 m or more, the sea (stored in the other
+  datum) and the seams between the two datums. Use it for any new reader of fine tiles.
+- **`SnowHoldService`** fetches and works on 2 worker tasks, cache `user://terrain_cache/snow/hold_v<VERSION>_*` (bump
+  `VERSION` when a rule changes). **`SnowRuntime`** (`TerrainLoader.snow()`) publishes the globals `snow_hold_tex`,
+  `snow_hold_near_tex`, `snow_hold_rect`, `snow_hold_near_rect`; a coarse stand-in from the base grid shows meanwhile.
+- `snow_map.gdshaderinc` (names `snm_`) is read by the terrain body only; no snow = nothing sampled. `snow_map_receive` 0
+  for a private studio.
+- Gates: `Godot.exe.exe --headless --path . --script core/snow/snow_selftest.gd` (105; --import first) and
+  `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/snow_hold_check.gd -Label snow_hold -Timeout 400`
+  (also on a mountain world). Shots of any world by date: `tools/diag/snow_site_look.gd` (env SNL_TAG, SNL_DATES, SNL_VIEWS).
+- **The snowline (slice 2, 2026-12-21).** How deep the snow lies at each height and slope facing, anchored to the snow the
+  game says lies at the site (`Main.get_snow_depth_m`, never changed by it).
+  - `SnowBands` (pure): a degree-day pack over a water year (1 September; 1 March in the south) at 16 heights x 3 rows
+    (shaded, flat, sunny), 6.5 C a km; `anchor` makes the flat ground at the weather cell's height carry the live depth.
+    `SnowForcing` reads the year on the main thread, 1.5 ms a frame; `SnowBandRuntime` (child "Bands" of SnowRuntime) has it
+    worked out on a worker and publishes `snow_band_tex` / `snow_band_params` (w 0 = off, every reader as before).
+  - `snow_band.gdshaderinc` `snm_local(pos, normal, amount, depth)` goes right after the two `wxl_snow_*` lines of EVERY
+    shader that draws snow (the selftest finds one that does not). Plants use their foot and flat ground.
+  - `snow_map_receive` lives there now; a private studio sets it 0 beside `wx_look_receive`.
+  - With bands on, snow lies on high ground in summer: a check that wants "no snow" calls `snow().set_bands_enabled(false)`.
+  - Gates: `Godot.exe.exe --headless --path . --script core/snow/snow_bands_selftest.gd` (137) and
+    `tools\harness.ps1 -World <mountain world> -RunScript res://tools/checks/snow_bands_check.gd -Label snow_bands -Timeout 900`.
+- **What lies under a roof (slice 4a, 2026-12-21).** `SnowCoverMap` (child "Cover" of SnowRuntime): a 256 m map of the tops of
+  houses, props, camps and arrays round the camera, 512 px; globals `snow_cover_tex` / `snow_cover_rect` (w 0 off, 1 drawn
+  from above, 2 the plain map of outlines and boxes, for the ground only). `snm_open` (snow_cover.gdshaderinc, twin
+  `SnowRaster.open_share`) is one factor in the terrain body.
+  - Drawn at High and Ultra (`GPU_MAP`), plain at Medium, none at Low. Render layer bits 14 (added to structures while snow
+    lies in the window) and 24 (stand-ins) are taken. Its cost is its DRAW CALLS: `SnowCoverParts` leaves small parts out.
+  - A new kind of structure under Terrain goes in `SnowCoverParts.ROOTS`.
+  - Gates: `core/snow/snow_cover_selftest.gd` (129; --import first) and `tools\harness.ps1 -World walton -RunScript
+    res://tools/checks/snow_cover_check.gd -Label snow_cover -Timeout 1200`; cost: `tools/diag/snow_cover_spike.gd`.
+- **Depth on the ground: the snow skin (slice 3, 2026-12-21).** One flat mesh of
+  160 x 160 squares (1.5 m) in a 240 m window round the camera, moved in 12 m steps; its shader lifts each vertex off
+  the DRAWN ground by the snow's depth there (`SnowGround.lift_m`: the depth to 0.5 m, levelling off at 0.9 m). Look only.
+  - `SnowGround` (pure): `origin_for`, `drawn_height` (the hi-res grid AS SUNK read on its mesh's own triangles, an
+    edited tile's surface where higher, the far grid outside the patch), `build_clear` (RG8 480 px mask: R 0 in houses,
+    water, streams, openings; 0.15 on roads and paved covers; G 0.45 under conifers), `build` (ground heights, allowed
+    share and normal per vertex).
+  - `SnowSkin` (child "Skin" of SnowRuntime, `snow().skin`): asleep (no mesh, nothing published) below Medium graphics,
+    with under ~0.18 m of snow in the window, above 140 m over the ground or flying. A window is worked out on a worker
+    and uploaded in one step under `FramePacer.claim("snow_skin")`. Globals `snow_ground_tex` (RGBAF 161 px),
+    `snow_clear_tex`, `snow_skin_rect`. `set_enabled`, `set_shown`, `set_depth_scale`, `state()`.
+  - `snow_skin_body.gdshaderinc` (two thin shaders, like the terrain's): the same snow colour and roughness calls as the
+    terrain block, so edit both when that block's calls change. The skin stands only where the ground is all snow
+    (`snm_decide`'s upper bound, depth over 0.22 to 0.32 m, off steep ground, `snm_open`), fades 84 to 104 m from the
+    eye, and stays 0.9 m under an eye within 2.5 m. Props are not in the mask (posts poke through; roofs by `snm_open`).
+  - Loader: `_detail_drawn_grid`, `drawn_ground_rev()`, `snow_ground_inputs(origin)`, `snow_sources()` / `_sig()`.
+  - Gates: `Godot.exe.exe --headless --path . --script core/snow/snow_ground_selftest.gd` (205) and
+    `tools\harness.ps1 -World walton -RunScript res://tools/checks/snow_ground_check.gd -Label snow_ground -Timeout 900`.
+  - The skin must be listed in two guards before they pass: `snow_bands_selftest` (`_scan_shaders`) and
+    `winter_look_selftest` (`rule_allowed`).
+- **Snow on roofs and props (slice 4b, 2026-12-21).** `SnowCapMesh` (pure): a thing's
+  up-facing faces again as ONE surface, with a 0.12 m shoulder and a skirt per outline edge; CUSTOM0 = (share of the lift,
+  top / skirt, way out). No cap on glass, mirror, water, solar or see-through materials, cloth pitched over 25 degrees,
+  faces under 0.04 m2; over 60 000 source triangles the largest faces are kept.
+  - `SnowCaps` (child "Caps" of SnowRuntime, `snow().caps`): one MeshInstance3D a prop or street block (roof surface 1)
+    under itself, one shared material (`snow_cap.gdshader`, warmed in `_ready`), no shadow, no layer of the cover map.
+    Shapes are read on the main thread 0.7 ms a frame, from ordinary memory: `Mesh.get_faces()` (the copy a prop's collision
+    kept), `BuildingBuilder.META_ROOF` on street roofs, a box worked out (`SnowCapMesh.box_faces`). ⚠ `surface_get_arrays`
+    AND `PrimitiveMesh.get_mesh_arrays` read back from the graphics card and stall a whole frame (20 to 40 ms): parts with
+    no copy (a living vehicle's body) are read last, all in one frame. Caps are built on one worker, published under
+    `FramePacer.claim("snow_caps")`. Asleep unless the skin is on, the cover map is drawn ("gpu") and the tier has caps
+    (`RenderProfile.snow_profile`: High 80 within 80 m, Ultra 120 within 120 m, none below; 300 000 triangles in all).
+    No cap: plants, firepits, StarShades, house furniture records, ghosts, burning or burned props, a mounted vehicle,
+    anything moved in the last 5 s, props whose parts move (looked at again after 60 s, doubling). Equal models at
+    one tilt share a mesh. `state()`, `cap_of(node)`, `settled()`, `set_enabled`, `set_shown`.
+  - The shader lifts each vertex by the snow at ITS height (`snm_local`; the lift is SnowGround's), thins out under
+    0.22 to 0.32 m and at the reach, cuts with `snm_open` per pixel (averaged over 1.5 m, or the cover map's half-metre
+    steps leave scraps along an eave; `SnowCapMesh.covered` leaves out faces mostly under the thing's own roof), and uses the roof shader's snow colour.
+  - A face holds at most 1.2 x its own width (`LIFT_PER_WIDTH`, UV.x in metres): a beam gets a hand of snow, not a wall.
+    Faces within 4 cm side by side at one height count as one (the planks of a deck).
+  - ⚠ Mapped houses' roofs are wound BACKWARDS (their shader draws both sides). `META_ROOF` = [corners, indices, normals]
+    and `SnowCapMesh.build` goes by the normals (`norms`). Any new reader of street roof triangles must too.
+  - Settings -> Terrain -> "Snow depth drawn" (`[terrain] snow_depth_scale`, 0..1, `TerrainLoader.set_snow_depth_scale`,
+    `SnowRuntime.set_depth_scale`): the skin and the caps.
+  - Gates: `Godot.exe.exe --headless --path . --script core/snow/snow_caps_selftest.gd` (147) and
+    `tools\harness.ps1 -World walton -RunScript res://tools/checks/snow_caps_check.gd -Label snow_caps -Timeout 900`.
+  - A new shader that calls `snm_local` fails `snow_bands_selftest` (`_scan_shaders`) until the user agrees to list it.
+- **Drifts and wet snow (slice 5, 2026-12-21; a drift shows ~0.2 m at a container's lee).**
+  - `snow_band_tex` is RGBAF now: R depth, G wetness 0..1, B / A the drift (the way the wind blew, x east and z
+    south, times a strength 0..1; the same in the three rows). No new global.
+  - `SnowBands`: `transport(speed, from_deg)` (wind over `DRIFT_WIND_MS` 7 m/s: Li and Pomeroy 1997, dry snow
+    moves at 4 to 11 m/s, 7.7 on average), `build(t, p, z_ref, lv, wx, wz)` also returns `wet` (the day before's
+    possible melt DDF x aspect x degrees over 0 C / 15 mm; 0 at or under 0 C) and `drift` (the last 10 days'
+    transport on days that band froze, older days less, / `DRIFT_FULL` 12), `look(tab, day_f)`, `scour_lean`.
+    `SnowForcing` keeps `wx` / `wz` (8 more weather calls a day, only when the weather has the wind accessors).
+  - `SnowBandRuntime`: `wet_at_y`, `drift_at_y`, `state()` wet / drift, `set_look_override({"wet", "drift"})`
+    for checks ({} hands back).
+  - `snow_band.gdshaderinc`: `snm_wet_drift` (one more read of the 16 x 3 table, in the terrain's snow block and
+    the skin's VERTEX stage only), `snm_lean` (the hold map's scour x 1 -/+ 0.6 by how the slope faces the wind),
+    `snm_wet_snow` / `_rough` / `_thin`. Roofs, caps and plants take no wetness.
+  - Skin vertex stage (`SnowGround` twins `drift_step_m`, `lee_extra_m`, `drift_at`, `bank_at`, `bank_m`): six
+    looks upwind through `snm_cover_top` (snow_cover.gdshaderinc; 0.5, 1, 1.5, 2, 3.5, 6 m) for a drift up to
+    min(0.5 h, 0.6 m) fading over 6 h; a strip swept 1 m to windward; a bank up to 0.25 m on open snow beside
+    ploughed ground (eight mask texels on a 1.5 m ring). Only with the cover map DRAWN (w = 1): off or plain
+    = no drift. Something under about 0.5 m thick (a fence, a wall) makes NO drift: the cover map
+    drops one-texel lines. About a metre thick = a drift 2 m long (the far looks step over it). Slush = wet snow on ploughed
+    texels, skin only.
+  - Gates: the two selftests above, and, on a world with 0.35 m of snow on one of its dates
+    (Walton has none), `res://tools/checks/snow_drift_check.gd` (`-Timeout 400`, env `SDC_DATE`).
+- Not done: footprints, the rock's own look, caps on painted camps, MultiMesh parts and furniture, wetness on roofs,
+  caps and plants, slush and banks beyond the skin's 100 m, drifts behind trees and terrain.
+
 ## Storms with a place and a path (core/storms/, F-048 slices 2, 3, 5a, 6a, 7a, 10, 11)
 
 A hazard is one set of numbers for the site; a tornado or an eyewall is an object. This is the record for it and how it

@@ -120,6 +120,9 @@ uniform float detail_tex_normal_strength : hint_range(0.0, 2.0) = 1.0;
 #include "res://core/soi/shaders/soi_clip.gdshaderinc"
 #include "res://core/env/cloud_shadow.gdshaderinc"
 #include "res://core/weather/winter_look.gdshaderinc"
+#include "res://core/snow/snow_band.gdshaderinc"
+#include "res://core/snow/snow_map.gdshaderinc"
+#include "res://core/snow/snow_cover.gdshaderinc"
 #include "res://core/wildfire/fire_ground.gdshaderinc"
 #include "res://core/terrain/ground_cover.gdshaderinc"
 #include "res://core/terrain/forest_floor.gdshaderinc"
@@ -434,19 +437,108 @@ void fragment() {
 	// F-048 1b: a previewed blizzard's snow cover (look only; 0 = the real cover).
 	float wxl_sa = wxl_snow_amount(snow_amount);
 	float wxl_sd = wxl_snow_depth(snow_depth_m);
+	snm_local(v_world_pos, v_world_normal, wxl_sa, wxl_sd);
 	if (wxl_sa > 0.001 || wxl_sd > 0.001) {
+		// F-051 5: how wet the snow is and which way the wind has drifted it (all 0 with the bands off).
+		vec3 snm_wd = snm_wet_drift(v_world_pos, v_world_normal);
 		float depth_t = clamp(wxl_sd / 1.5, 0.0, 1.0);
 		// Flat ground accumulates; steep faces shed. Small spatial break-up so
 		// the snow line is not a perfectly uniform sheet.
 		float slope_hold = smoothstep(snow_slope_min, snow_slope_max, clamp(v_world_normal.y, 0.0, 1.0));
+		// F-051: where snow can lie. The mesh slope alone cannot see a cliff finer than its own
+		// vertices, so the hold map (rock share, hollows, ridges) thins or thickens it. With no
+		// map (or a studio that does not take it) this is the mesh slope as before.
+		float snm_k = 1.0;
+		// F-051 1b: the map's hollow and scour, and its weight; all neutral with no map.
+		vec3 snm_hsw = vec3(0.0);
+		// The hold the look thresholds, its bias toward snow (gully, ledge), the ledge bands, the
+		// noise's pixel footprint and the broad noise (one read a snow pixel; 0.5 = none).
+		float snm_kt = 1.0;
+		float snm_bias = 0.0;
+		float snm_band = 0.0;
+		float snm_nfoot = 1.0;
+		vec3 snm_bn = vec3(0.5);
+		if (snow_map_receive > 0.5 && (snow_hold_rect.w > 0.5 || snow_hold_near_rect.w > 0.5)) {
+			float snm_face = abs(dot(normalize(NORMAL), normalize(VIEW)));
+			float snm_foot = snm_footprint_m(length(VERTEX), PROJECTION_MATRIX[1][1], VIEWPORT_SIZE.y, snm_face);
+			// The noise fades by a footprint that a grazing view stretches less (the stretch is
+			// along the view only; the full one left far slopes with no detail at all).
+			snm_nfoot = snm_footprint_m(length(VERTEX), PROJECTION_MATRIX[1][1], VIEWPORT_SIZE.y, max(snm_face, 0.4));
+			vec4 snm_m = snm_hold_at(v_world_pos.xz, snm_foot);
+			// The wind scours the side that faces it more, its lee less.
+			snm_m.z *= snm_lean(v_world_normal, snm_wd.yz);
+			snm_k = snm_hold(slope_hold, snm_m, depth_t);
+			snm_hsw = vec3(clamp(snm_m.y, -1.0, 1.0), clamp(snm_m.z, 0.0, 1.0), snm_m.w);
+			snm_bn = snm_broad(v_world_pos, snm_nfoot);
+			snm_kt = snm_look_hold(snm_k, slope_hold, snm_m.x);
+			// Steep ground: the map's hollows are gullies that hold snow, its ridges ribs of rock.
+			snm_bias = SNM_GULLY_GAIN * snm_hsw.x * snm_steep(v_world_normal.y) * snm_hsw.z;
+			// Ledges only inside ground the map already calls rock.
+			float snm_lw = smoothstep(SNM_LEDGE_FROM, SNM_LEDGE_TO, snm_m.x) * snm_hsw.z;
+			if (snm_lw > 0.001) {
+				snm_band = snm_strata(v_world_pos, snm_nfoot, snm_bn) * snm_lw;
+				snm_bias += SNM_LEDGE_SNOW * max(snm_band, 0.0);
+				// Inside a face the map calls all rock: snow on its ledges, and pockets of it
+				// where the mesh itself is no cliff.
+				snm_kt = max(snm_kt + SNM_LEDGE_HOLD * max(snm_band, 0.0),
+						SNM_POCKET_HOLD * snm_lw * smoothstep(0.35, 0.7, v_world_normal.y));
+			}
+		} else {
+			snm_k = slope_hold;
+		}
 		// Smooth break-up (a per-12 m-cell hash drew square snow blocks).
-		float n = _fbm(v_world_pos.xz * 0.08) * 2.0 - 1.0;
+		float n = 0.0;
+		if (snm_hsw.z < 0.999) {
+			n = _fbm(v_world_pos.xz * 0.08) * 2.0 - 1.0;
+		}
 		float cover_strength = clamp(wxl_sa * 0.35 + depth_t * 0.75, 0.0, 1.0);
-		float cover = clamp(cover_strength * (0.40 + 0.60 * slope_hold) + n * 0.05 * cover_strength, 0.0, 1.0);
+		float cover = clamp(cover_strength * snm_k + n * 0.05 * cover_strength * snm_k, 0.0, 1.0);
 		// Deep packs read brighter / softer on horizontal terrain.
 		vec3 pack_col = mix(snow_color, vec3(0.96, 0.98, 1.0), depth_t * slope_hold * 0.35);
+		float snow_rough = mix(0.72, 0.88, depth_t);
+		float bare_rough = 1.0;
+		if (snm_hsw.z > 0.001) {
+			// F-051 1b: rock or snow, not a grey blend. The hold is thresholded against the noise
+			// (a crisp edge near the camera, a contrast curve far away); where the snow lets go
+			// the ground is dark wet rock; the snow is whiter, a little blue in hollows.
+			// The broad noise alone settles most pixels: all snow at or over snm_dc.z, all rock at
+			// or under snm_dc.y. Only the ones between read the finer scales.
+			float snm_bd = (snm_bn.r - 0.5) * (1.0 - SNM_BIG_HOLLOW * clamp(snm_hsw.x * snm_hsw.z, 0.0, 1.0));
+			vec3 snm_dc = snm_decide(snm_bd, depth_t, snm_bias);
+			float snm_hs = step(snm_dc.z, snm_kt);
+			// A pack you would sink into hides the ground (the old rule left 0.7 m of snow a
+			// quarter see-through, which is the grey in it).
+			float snm_op = mix(cover_strength, snm_opacity(cover_strength, depth_t), snm_hsw.z);
+			// The snowline: thin snow under deeper snow higher up lies in patches, not as a veil.
+			float snm_ln = snm_line(v_world_pos, v_world_normal, wxl_sd) * snm_hsw.z;
+			if ((snm_kt > snm_dc.y && snm_kt < snm_dc.z) || snm_ln > 0.001) {
+				vec3 snm_fz = snm_breakup(v_world_pos, v_world_normal, snm_nfoot);
+				snm_hs = snm_cover(snm_kt, snm_dc.x, snm_fz);
+				if (snm_ln > 0.001) {
+					float snm_thin = snm_wet_thin(clamp(wxl_sd / SNM_OPAQUE_M, 0.0, 1.0), snm_wd.x);
+					snm_op = mix(snm_op, snm_patch(snm_thin, snm_bd, snm_fz, snm_hsw.x, snm_hsw.y) * mix(SNM_PATCH_THIN, 1.0, snm_thin), snm_ln);
+				}
+			}
+			// Rock seen close, only where rock shows: beds and blocks, snow in streaks along the beds.
+			vec2 snm_rd = vec2(0.0);
+			if (snm_hs < 0.995) {
+				snm_rd = snm_rock_detail(v_world_pos, snm_nfoot, (snm_dc.x - snm_kt) / SNM_CATCH_REACH);
+				snm_hs = max(snm_hs, SNM_SHELF_CATCH * snm_rd.y * smoothstep(0.0, 0.2, depth_t));
+			}
+			cover = clamp(snm_op * mix(snm_k, snm_hs * max(snm_k, 1.0), snm_hsw.z), 0.0, 1.0);
+			float snm_rk = (1.0 - snm_hs) * snm_hsw.z * smoothstep(0.05, 0.45, snm_op);
+			col = snm_rock(col, snm_rk, snm_bd, snm_band + snm_rd.x);
+			bare_rough = mix(1.0, SNM_ROCK_ROUGH, snm_rk);
+			pack_col = snm_snow(pack_col, snm_hsw.x, 1.0 - clamp(v_world_normal.y, 0.0, 1.0), snm_bd, depth_t, snm_hsw.z);
+			snow_rough = snm_snow_rough(snow_rough, snm_hsw.x, snm_hsw.y, snm_hsw.z);
+		}
+		// Under a roof, a deck or a tent the ground stays bare.
+		cover *= mix(1.0, snm_open(v_world_pos), step(0.5, snow_map_receive));
+		// Wet snow is darker, greyer and smoother.
+		pack_col = snm_wet_snow(pack_col, snm_wd.x);
+		snow_rough = snm_wet_rough(snow_rough, snm_wd.x);
 		col = mix(col, pack_col, cover);
-		rough = mix(1.0, mix(0.72, 0.88, depth_t), cover);
+		rough = mix(bare_rough, snow_rough, cover);
 	}
 
 	// F-048 1b: hail patches, rime and glaze (look only; nothing at 0).

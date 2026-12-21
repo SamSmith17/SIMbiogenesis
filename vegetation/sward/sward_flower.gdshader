@@ -10,6 +10,8 @@ render_mode cull_disabled;
 #include "res://vegetation/wind_vertex.gdshaderinc"
 #include "res://core/soi/shaders/soi_clip.gdshaderinc"
 #include "res://core/env/cloud_shadow.gdshaderinc"
+#include "res://core/weather/winter_look.gdshaderinc"
+#include "res://core/snow/snow_band.gdshaderinc"
 
 uniform float height_m = 0.8;
 uniform float nominal_h = 0.6;
@@ -40,7 +42,11 @@ void vertex() {
 	float tall = (height_m / nominal_h) * INSTANCE_CUSTOM.g * 0.92;
 	float top = VERTEX.y / nominal_h;
 	VERTEX.y *= tall;
-	if (fade * open <= 0.01 || snow_amount > 0.6) {
+	// F-051: this height's snow (as before with no snow bands).
+	float snow_here = snow_amount;
+	float deep_here = snow_depth_m;
+	snm_local(inst_pos, vec3(0.0, 1.0, 0.0), snow_here, deep_here);
+	if (fade * open <= 0.01 || snow_here > 0.6) {
 		VERTEX = vec3(0.0, -0.5, 0.0);
 	} else if (v_head > 0.5) {
 		// The head shrinks about its own middle as it fades or before it opens.

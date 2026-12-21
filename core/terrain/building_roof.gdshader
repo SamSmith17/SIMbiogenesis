@@ -44,6 +44,7 @@ uniform vec3 snow_color : source_color = vec3(0.90, 0.93, 0.98);
 
 #include "res://core/soi/shaders/soi_clip.gdshaderinc"
 #include "res://core/weather/winter_look.gdshaderinc"
+#include "res://core/snow/snow_band.gdshaderinc"
 global uniform float veg_sky_fill;
 uniform float sky_fill_gain : hint_range(0.0, 3.0) = 1.0;
 
@@ -321,6 +322,8 @@ void fragment() {
 	// F-048 1b: a previewed blizzard's snow cover (look only; 0 = the real cover).
 	float wxl_sa = wxl_snow_amount(snow_amount);
 	float wxl_sd = wxl_snow_depth(snow_depth_m);
+	// F-051: this height's snow, and the slope's (as before with no snow bands).
+	snm_local(v_world_pos, v_world_normal, wxl_sa, wxl_sd);
 	if (wxl_sa > 0.001 || wxl_sd > 0.001) {
 		float depth_t = clamp(wxl_sd / 1.5, 0.0, 1.0);
 		float up = clamp(v_world_normal.y, 0.0, 1.0);

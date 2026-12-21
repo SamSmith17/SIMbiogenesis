@@ -701,6 +701,54 @@ veg_gust_drift={
 "type": "vec2",
 "value": Vector2(0, 0)
 }
+snow_hold_tex={
+"type": "sampler2D",
+"value": ""
+}
+snow_hold_near_tex={
+"type": "sampler2D",
+"value": ""
+}
+snow_hold_rect={
+"type": "vec4",
+"value": Vector4(0, 0, 1, 0)
+}
+snow_hold_near_rect={
+"type": "vec4",
+"value": Vector4(0, 0, 1, 0)
+}
+snow_noise_tex={
+"type": "sampler2D",
+"value": ""
+}
+snow_band_tex={
+"type": "sampler2D",
+"value": ""
+}
+snow_band_params={
+"type": "vec4",
+"value": Vector4(0, 0, 1, 0)
+}
+snow_cover_tex={
+"type": "sampler2D",
+"value": ""
+}
+snow_cover_rect={
+"type": "vec4",
+"value": Vector4(0, 0, 1, 0)
+}
+snow_ground_tex={
+"type": "sampler2D",
+"value": ""
+}
+snow_clear_tex={
+"type": "sampler2D",
+"value": ""
+}
+snow_skin_rect={
+"type": "vec4",
+"value": Vector4(0, 0, 1, 0)
+}
 fire_ground_tex={
 "type": "sampler2D",
 "value": ""

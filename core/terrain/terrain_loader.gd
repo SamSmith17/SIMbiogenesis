@@ -674,6 +674,7 @@ func _push_snow_to_mesh(mi: MeshInstance3D, snow: float, depth_m: float) -> void
 		# the same shader keeps its 0 (BuildingBuilder.make_*_material).
 		if not TerrainBuilder.is_terrain_detail_shader(sm):
 			sm.set_shader_parameter("wx_look_receive", 1.0)
+			sm.set_shader_parameter("snow_map_receive", 1.0)
 
 
 ## Phase 6 leaf litter: the coverage mask (built once per scatter) plus the live
@@ -1467,6 +1468,7 @@ func _run_load_sequence() -> void:
 	_resolve_graph_site_elevations()
 	_register_food_stand_provider()
 	aquatic()
+	snow()
 	map_load_complete.emit()
 	_on_shoreline_changed_for_veg.call_deferred()
 	if _starter_kit_pending:
@@ -1854,6 +1856,7 @@ func _recover_detail_dem_from_cache() -> bool:
 	var grid: PackedFloat32Array = recovered["grid"]
 	var cols := int(recovered["cols"])
 	var rows := int(recovered["rows"])
+	_hand_detail_to_snow(grid, cols, rows)
 	if cols > DETAIL_MESH_RES or rows > DETAIL_MESH_RES:
 		grid = TerrainBuilder.resample(grid, cols, rows, DETAIL_MESH_RES)
 		cols = DETAIL_MESH_RES
@@ -4474,6 +4477,19 @@ func set_ground_detail_reach(v: float) -> void:
 		_sward.set_reach(v)
 
 
+## "Snow depth drawn" (Settings -> Terrain): how much of the snow's depth stands on the ground, on roofs and
+## on props near the camera, 0 (colour only) to 1. A look; the snow itself is not changed.
+func snow_depth_scale() -> float:
+	return clampf(float(_terrain_config().get("snow_depth_scale", 1.0)), 0.0, 1.0)
+
+
+func set_snow_depth_scale(v: float) -> void:
+	v = clampf(v, 0.0, 1.0)
+	_save_terrain_config_value("snow_depth_scale", v)
+	if _snow != null and is_instance_valid(_snow):
+		_snow.set_depth_scale(v)
+
+
 ## What covers an OSM vegetation area now: "lawn" | "meadow" | "hay" (grass
 ## drawn by SwardRuntime), "fallow" or a crop id (a farmed field), "" (as
 ## mapped).
@@ -5748,6 +5764,7 @@ func _on_elevation_ready(key: String, grid: PackedFloat32Array, cols: int, rows:
 	if not _result_is_current(key, _detail_half_extent if tag == "detail" else _half_extent, tag + " DEM"):
 		return
 	if tag == "detail":
+		_hand_detail_to_snow(grid, cols, rows)
 		# Resample the detail DEM to the mesh/collision resolution UP FRONT so that
 		# footing queries (vegetation + building grounding) sample the EXACT surface
 		# the player sees and collides with. The visible DetailGround mesh and its
@@ -6769,6 +6786,10 @@ func _apply_drape_materials() -> void:
 		return
 	_rebuild_coarse_surface(terrain)
 	_rebuild_detail_patch(terrain)
+	# The rebuilt detail patch made a fresh drape material: the edit tiles shade with it (as in
+	# _refresh_detail_sink), or they keep drawing with the old one.
+	if _height_field != null and is_instance_valid(_height_field):
+		_height_field.set_material(_detail_ground_material(terrain))
 	_stamp_drape_mercator_bboxes(terrain)
 	_apply_building_textures()
 	_queue_auto_veg_generate(_auto_veg_generated)
@@ -6916,6 +6937,189 @@ func ruins() -> RuinRuntime:
 
 
 var _ruins: RuinRuntime = null
+
+
+## Where snow can lie (F-051 Phase 1): the hold maps for the terrain shader. A child made on first ask;
+## it does nothing until snow lies and the map has loaded.
+func snow() -> SnowRuntime:
+	if _snow == null or not is_instance_valid(_snow):
+		_snow = SnowRuntime.new()
+		_snow.name = SnowRuntime.NODE_NAME
+		_snow.setup(self, _main)
+		add_child(_snow)
+	return _snow
+
+
+var _snow: SnowRuntime = null
+
+
+## The detail DEM as it came, before it is resampled down to the mesh's 256 x 256 (the near hold map wants
+## every one of its vertices). A square grid only; anything else says nothing.
+func _hand_detail_to_snow(grid: PackedFloat32Array, cols: int, rows: int) -> void:
+	if cols != rows or cols < 8 or grid.size() != cols * rows:
+		return
+	snow().set_grids({}, {"grid": grid, "res": cols, "half_m": _detail_half_extent})
+
+
+## The hi-res patch's grid as its mesh was last built: resampled, and SUNK under edited tiles.
+var _detail_drawn_grid := PackedFloat32Array()
+var _detail_drawn_res := 0
+## Moves whenever the ground on screen may have changed (a grid recomposed, a tile edited, a new sink).
+var _drawn_ground_rev := 0
+var _snow_tile_rev := -1
+var _snow_tile_edited: Dictionary = {}
+
+
+func drawn_ground_rev() -> int:
+	return _drawn_ground_rev
+
+
+## The ground as drawn, for the snow skin's window at `origin` (SnowGround's `inp`, the terrain half): the
+## grids by reference, and the composed deltas of the edited tiles the window touches. Read-only on a worker.
+func snow_ground_inputs(origin: Vector2) -> Dictionary:
+	_sync_composed_tiles()
+	var tiles := {}
+	if _composed_tiles != null:
+		# Which tiles are drawn is asked once per change of the ground (a whole tile is read to answer).
+		if _snow_tile_rev != _drawn_ground_rev:
+			_snow_tile_rev = _drawn_ground_rev
+			_snow_tile_edited.clear()
+		for key: Vector2i in SnowGround.tile_keys(origin):
+			if not _composed_tiles.has_tile(key):
+				continue
+			if not _snow_tile_edited.has(key):
+				_snow_tile_edited[key] = _composed_tiles.tile_has_edits(key)
+			if bool(_snow_tile_edited[key]):
+				tiles[key] = _composed_tiles.tile_data(key)
+	var out := {"center": _built_center_elev, "tiles": tiles,
+		"coarse": {"grid": _built_grid, "res": MESH_RES, "extent_m": _built_extent}}
+	if _detail_drawn_res > 1 and _detail_drawn_grid.size() == _detail_drawn_res * _detail_drawn_res \
+			and not _detail_surface_grid.is_empty():
+		out["detail"] = {"grid": _detail_drawn_grid, "res": _detail_drawn_res, "extent_m": _detail_extent_m()}
+	if not tiles.is_empty():
+		var sampler := make_water_ground_sampler()
+		out["base"] = Callable(sampler, "base_at")
+		out["sampler"] = sampler
+	return out
+
+
+## A number that moves when what `snow_sources` would return may have (cheap: asked twice a second).
+func snow_sources_sig() -> int:
+	var wn := get_node_or_null("WaterNetwork")
+	var ew := _earthworks_or_null()
+	var parts: Array = [_buildings_data.size(), get_osm_roads().size(), _water_data.size(),
+		_drawn_water_areas.size(), ground_covers().rev, _veg_pick_rev,
+		_vegetation_layer.get_instance_id() if _vegetation_layer != null else 0,
+		_auto_veg_layer.get_instance_id() if _auto_veg_layer != null and _auto_veg_generated else 0,
+		int(wn.get("_rev")) if wn != null and wn.get("_rev") != null else 0,
+		ew.holes.size() if ew != null else 0, ew.sink_rev if ew != null else 0,
+		placement.road_dicts().size() if placement != null else 0]
+	if _placed_prop_layer != null:
+		parts.append(_placed_prop_layer.props.size())
+		for item in _placed_prop_layer.props:
+			if item is Dictionary and (item as Dictionary).get("building_spec") is Dictionary:
+				var d: Dictionary = item
+				parts.append([d.get("x", 0.0), d.get("z", 0.0), d.get("yaw", 0.0), d.get("packed", false)])
+	return hash(parts)
+
+
+## What keeps the snow skin off the ground (F-051 Phase 3), as outlines in world metres:
+##   blocked   no skin: mapped houses, drawn houses and what stands round them, water, streams, openings
+##   ploughed  a thin skin: roads, and painted asphalt, concrete and pavers
+##   crowns    (x, z, radius) of every conifer: less snow reaches the ground under one
+## Look only. Props and camps are left to the cover map (what stands under a roof has no snow).
+func snow_sources() -> Dictionary:
+	var blocked: Array = []
+	var ploughed: Array = []
+	for b in _buildings_data:
+		if not (b is Dictionary):
+			continue
+		var pts: Variant = (b as Dictionary).get("points")
+		if pts is PackedVector2Array and (pts as PackedVector2Array).size() >= 3 \
+				and not is_building_replaced(int((b as Dictionary).get("idx", -1))):
+			blocked.append(pts)
+	for w in _water_data:
+		if w is Dictionary:
+			var wp: Variant = (w as Dictionary).get("points")
+			if wp is PackedVector2Array and (wp as PackedVector2Array).size() >= 3:
+				blocked.append(wp)
+	for a in _drawn_water_areas:
+		if a is Dictionary:
+			var ap: Variant = (a as Dictionary).get("poly")
+			if ap is PackedVector2Array and (ap as PackedVector2Array).size() >= 3:
+				blocked.append(ap)
+	var wn := get_node_or_null("WaterNetwork")
+	if wn != null and wn.has_method("features"):
+		for f in (wn.call("features") as Array):
+			if not (f is Dictionary):
+				continue
+			var fp: Variant = (f as Dictionary).get("points")
+			var sec: Variant = (f as Dictionary).get("section")
+			if fp is PackedVector2Array and (fp as PackedVector2Array).size() >= 2:
+				var half := 1.0
+				if sec is Dictionary:
+					half = maxf(float((sec as Dictionary).get("bed_w", 2.0)) * 0.5, 0.75)
+				var strip := TerrainRoadFlatten.road_corridor_polygon(fp, half)
+				if strip.size() >= 3:
+					blocked.append(strip)
+	var ew := _earthworks_or_null()
+	if ew != null:
+		for h in ew.holes:
+			if h is Dictionary and (h as Dictionary).get("poly") is PackedVector2Array:
+				blocked.append((h as Dictionary)["poly"])
+	for hs in house_nav_houses():
+		var xf: Transform3D = hs["xf"]
+		var doc: Dictionary = hs["doc"]
+		var rings: Array = [HouseDoc.footprint(doc)]
+		for o in (doc.get("outdoor", []) as Array):
+			if o is Dictionary:
+				rings.append(HouseOutdoor.poly_of(o))
+		for ring in rings:
+			var r: PackedVector2Array = ring
+			if r.size() < 3:
+				continue
+			var world := PackedVector2Array()
+			for q in r:
+				var w3 := xf * Vector3(q.x, 0.0, q.y)
+				world.append(Vector2(w3.x, w3.z))
+			blocked.append(world)
+	var roads: Array = get_osm_roads().duplicate()
+	roads.append_array(get_festival_roads())
+	for rd in roads:
+		if rd is Dictionary:
+			var rp: PackedVector2Array = (rd as Dictionary).get("points", PackedVector2Array())
+			var strip2 := TerrainRoadFlatten.road_corridor_polygon(rp, float((rd as Dictionary).get("half_width_m", 4.0)))
+			if strip2.size() >= 3:
+				ploughed.append(strip2)
+	for c in ground_covers().sources():
+		var kind := GroundCoverLayer.KINDS[clampi(int((c as Dictionary)["kind"]), 0, GroundCoverLayer.KINDS.size() - 1)]
+		if kind in ["asphalt", "concrete", "pavers"]:
+			ploughed.append((c as Dictionary)["poly"])
+	var crowns := PackedFloat32Array()
+	var bulks: Array = []
+	if _vegetation_layer != null:
+		bulks.append(["painted", _vegetation_layer.bulk])
+	if _auto_veg_layer != null and _auto_veg_generated and _terrain_config().show_auto_vegetation:
+		bulks.append(["auto", _auto_veg_layer.bulk])
+	for pair: Array in bulks:
+		var bulk: Dictionary = pair[1]
+		for slot in bulk:
+			var species := _veg_species_of(str(pair[0]), str(slot))
+			if VegSpeciesCatalog.mesh_family(species) != "pine":
+				continue
+			var recs: Variant = bulk[slot]
+			if not (recs is Array):
+				continue
+			var nominal := _veg_nominal(species)
+			var nominal_h := maxf(float(nominal["height_m"]), 0.1)
+			for rec in (recs as Array):
+				if not (rec is Dictionary):
+					continue
+				var grow := _veg_plant_height(str(slot), rec) / nominal_h
+				crowns.append(float((rec as Dictionary).get("x", 0.0)))
+				crowns.append(float((rec as Dictionary).get("z", 0.0)))
+				crowns.append(clampf(float(nominal["crown_m"]) * 0.5 * grow, 0.8, 9.0))
+	return {"blocked": blocked, "ploughed": ploughed, "crowns": crowns}
 
 
 ## House records changed (RuinRuntime): only the blocks those houses stand in
@@ -9822,6 +10026,7 @@ func _sync_composed_tiles() -> void:
 	if keys.is_empty():
 		return
 	_composed_tiles.compose_from([_channel_tiles, _edit_tiles, _structure_tiles, _terrace_tiles], keys.keys())
+	_drawn_ground_rev += 1
 
 
 ## Deep copies of the player + channel layers for a worker thread (drainage
@@ -10438,6 +10643,7 @@ func _terrain_config() -> Dictionary:
 	var generate_camps := true
 	var near_field_detail := true
 	var ground_detail_reach := 1.0
+	var snow_depth_scale_v := 1.0
 	var show_pois := true
 	var cache_enabled := TerrainCacheSettings.cache_enabled()
 	var camp_exclusion_r := 804.672   # 0.5 miles default
@@ -10453,6 +10659,7 @@ func _terrain_config() -> Dictionary:
 			generate_camps = bool(cfg.get_value("terrain", "generate_camps", true))
 			near_field_detail = bool(cfg.get_value("terrain", "near_field_detail", true))
 			ground_detail_reach = float(cfg.get_value("terrain", "ground_detail_reach", 1.0))
+			snow_depth_scale_v = float(cfg.get_value("terrain", "snow_depth_scale", 1.0))
 			show_pois = bool(cfg.get_value("terrain", "show_pois", true))
 			cache_enabled = bool(cfg.get_value("terrain", "cache_enabled", true))
 			camp_exclusion_r = float(cfg.get_value("terrain", "camp_exclusion_r", 804.672))
@@ -10466,6 +10673,7 @@ func _terrain_config() -> Dictionary:
 		"generate_camps": generate_camps,
 		"near_field_detail": near_field_detail,
 		"ground_detail_reach": ground_detail_reach,
+		"snow_depth_scale": snow_depth_scale_v,
 		"show_pois": show_pois,
 		"cache_enabled": cache_enabled,
 		"camp_exclusion_r": camp_exclusion_r,
@@ -11011,6 +11219,10 @@ func refresh_all_cached_layers() -> void:
 			"Open-Meteo daily limit — cannot reload fresh without OpenTopography key",
 			"warn")
 		return
+	# The snow hold maps are made from the DEM: made again from the fresh one.
+	# Stopped first, or a job still running writes the old one back.
+	snow().invalidate()
+	SnowHoldService.delete_for_site(_lat, _lon)
 	_begin_refresh("dem")
 	_begin_refresh("imagery")
 	_begin_refresh("osm_map")
@@ -11388,6 +11600,10 @@ func _begin_heightfield_rebuild() -> Node3D:
 	_built_grid = grids["built"]
 	_built_collision_grid = grids.get("collision_coarse", _built_grid)
 	_detail_surface_grid = grids["detail_surface"]
+	_drawn_ground_rev += 1
+	if _detail_surface_grid.is_empty():
+		_detail_drawn_grid = PackedFloat32Array()
+		_detail_drawn_res = 0
 	_spawn_ground_y = TerrainBuilder.height_at_world_xz(
 		_built_grid, MESH_RES, _built_extent, _built_center_elev, 0.0, 0.0)
 	if not _detail_surface_grid.is_empty():
@@ -11432,6 +11648,10 @@ func _rebuild_detail_patch(terrain: Node3D) -> void:
 	var shade_grid := mesh_grid
 	mesh_grid = _detail_mesh_grid_with_sink(mesh_grid, mesh_res)
 	_detail_sink_sig = _sink_signature()
+	# The snow skin stands on the ground AS DRAWN (SnowGround.drawn_height).
+	_detail_drawn_grid = mesh_grid
+	_detail_drawn_res = mesh_res
+	_drawn_ground_rev += 1
 	TerrainBuilder.upsert_detail_patch(
 		terrain, mesh_grid, mesh_res, _detail_extent_m(),
 		_built_center_elev, _drape, _detail_drape, _built_extent, _seam_feather_m,
