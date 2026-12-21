@@ -6989,6 +6989,33 @@ func set_street_style(id: String) -> bool:
 
 ## idx -> stable tag for every building carrying a style override. Prop-replaced
 ## buildings stay with the prop (the model wins over a style record).
+## The height the merged street seats a footprint at (BuildingBuilder's own
+## rule on the grids the street was built from). The hero ruins stand on it.
+func street_base_y(poly: PackedVector2Array) -> float:
+	if _built_grid.is_empty():
+		var y := -INF
+		for q in poly:
+			y = maxf(y, _ground_height_at(q.x, q.y))
+		return y if y != -INF else 0.0
+	var detail_cols := _detail_elev_cols if not _detail_surface_grid.is_empty() else 0
+	var detail_rows := _detail_elev_rows if not _detail_surface_grid.is_empty() else 0
+	return BuildingBuilder.footprint_base_y(poly, _built_grid, MESH_RES, _built_extent, _built_center_elev,
+		_detail_surface_grid, detail_cols, detail_rows,
+		_detail_extent_m() if not _detail_surface_grid.is_empty() else 0.0)
+
+
+## Map houses that are NOT on the merged street: {building idx: true} (a placed
+## prop stands in for it, or it has a style of its own).
+func street_excluded_indices() -> Dictionary:
+	var out := {}
+	if _placed_prop_layer != null:
+		for i in _placed_prop_layer.get_replaced_building_indices():
+			out[int(i)] = true
+	for i in _styled_building_indices():
+		out[int(i)] = true
+	return out
+
+
 func _styled_building_indices() -> Dictionary:
 	var out: Dictionary = {}
 	if _building_style_layer == null or _building_style_layer.styles.is_empty():
@@ -11727,7 +11754,7 @@ func _floor_moss_effective() -> float:
 var _veg_hidden := false
 var _veg_hide_poll := 0.0
 const VEG_ROOT_NAMES: Array[String] = ["Vegetation", "AutoVegetation", "Sward",
-	RuinSuccession.ROOT_NAME, RuinSuccession.RUBBLE_ROOT, VegDeadwood.ROOT_NAME, "VegLeafFall", "VegWindDebris"]
+	RuinSuccession.ROOT_NAME, RuinSuccession.RUBBLE_ROOT, RuinHero.PLANT_ROOT, VegDeadwood.ROOT_NAME, "VegLeafFall", "VegWindDebris"]
 
 
 func show_vegetation() -> bool:

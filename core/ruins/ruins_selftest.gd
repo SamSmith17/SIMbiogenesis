@@ -8,7 +8,7 @@ extends SceneTree
 ## Run: Godot.exe.exe --headless --path . --script core/ruins/ruins_selftest.gd
 ##      (--import first: RuinModel and RuinLayer are class_names)
 
-const EXPECTED_CHECKS := 313
+const EXPECTED_CHECKS := 377
 
 const INC := "res://core/ruins/ruin_look.gdshaderinc"
 const CHANNELS := ["grime", "peel", "moss", "rust", "crack", "glass", "roof_loss", "wall_loss",
@@ -50,6 +50,10 @@ func _initialize() -> void:
 	_test_succession()
 	_test_succession_world()
 	_test_succession_wiring()
+	_test_hero_mirror()
+	_test_hero_pick()
+	_test_hero_build()
+	_test_hero_wiring()
 	if EXPECTED_CHECKS > 0 and _checks != EXPECTED_CHECKS:
 		_fails += 1
 		push_error("FAIL: ran %d checks, expected %d (a test function was cut short?)" % [_checks, EXPECTED_CHECKS])
@@ -801,3 +805,199 @@ func _test_succession_wiring() -> void:
 	_check("the pioneer species have their own years and long lives", float(RuinSuccession.settings_for({}, "birch", 0, false)["birch_growth_years"]) > 0.0 \
 		and float(RuinSuccession.settings_for({}, "birch", 0, false)["birch_lifespan_years"]) >= 300.0)
 
+
+
+# ------------------------------------------------------------ Phase 5: heroes ----
+
+func _hero_house(w: float, d: float, eave: float, smat: int, flat: bool, roof_loss: float, wall_loss: float,
+		vine: float, verd: float) -> Dictionary:
+	var poly := PackedVector2Array([Vector2(100, 200), Vector2(100 + w, 200), Vector2(100 + w, 200 + d), Vector2(100, 200 + d)])
+	return {"tag": "t", "poly": poly, "base_y": 3.0, "eave": eave, "top": eave + 2.0, "flat": flat, "seed": 0.37,
+		"smat": smat, "wall_col": Color(0.7, 0.6, 0.5), "roof_loss": roof_loss, "wall_loss": wall_loss,
+		"vine": vine, "verd": verd, "tier": 2}
+
+
+func _test_hero_mirror() -> void:
+	var inc := FileAccess.get_file_as_string(INC)
+	_check("hero mirror: RLK_FALL_FROM", inc.contains("RLK_FALL_FROM = %.1f" % RuinHero.FALL_FROM))
+	_check("hero mirror: RLK_FALL_GAIN", inc.contains("RLK_FALL_GAIN = %.2f" % RuinHero.FALL_GAIN))
+	_check("hero mirror: RLK_FALL_M", inc.contains("RLK_FALL_M = %.1f" % RuinHero.FALL_M))
+	_check("hero mirror: the shader's fall field is the one mirrored",
+		inc.contains("fract(along / (2.0 * RLK_FALL_M) + seed * 5.0)") and inc.contains("across / 4.3 + seed * 3.0")
+		and inc.contains("(along * 0.6 + across) / 1.7"))
+	_check("hero mirror: the wall only opens under a fallen roof",
+		inc.contains("rl_fall_edge(fall, b.z) > %.2f" % RuinHero.WALL_OPEN_EDGE))
+	_check("hero mirror: the wall top's noise line", inc.contains("vec2(u / 9.0, seed * 5.3)"))
+	_check("hero mirror: wall_low", inc.contains("(eave + 3.0) * (1.0 - b.w * 1.98) - 2.6 * min(1.0, b.w * 6.0)"))
+	var noise := RuinModel.noise_image().get_data()
+	# Five pinned points (world xz, seed): the collapse field, then a wall top.
+	var pins := [[Vector2(0, 0), 0.25], [Vector2(12.5, -40.0), 0.37], [Vector2(-310.0, 95.5), 0.81],
+		[Vector2(1500.0, 2200.0), 0.5], [Vector2(-7.25, 3.5), 0.062]]
+	var want := PINS_FALL
+	for i in pins.size():
+		var f := RuinHero.fall(pins[i][0], pins[i][1])
+		_check("hero mirror: pinned fall %d" % i, _near(f, want[i], 2e-5), "%.6f" % f)
+	_check("hero mirror: fall stays in its range", RuinHero.fall(Vector2(33, 77), 0.4) > -0.11 and RuinHero.fall(Vector2(33, 77), 0.4) < 1.11)
+	_check("hero mirror: a whole roof has no edge", RuinHero.fall_edge(0.0, 0.0) == 1.0)
+	_check("hero mirror: edge by hand", _near(RuinHero.fall_edge(0.5, 0.4), 0.5 - (-0.1 + 1.25 * 0.4)))
+	_check("hero mirror: wall_low by hand", _near(RuinHero.wall_low(6.0, 0.25), 9.0 * (1.0 - 0.495) - 2.6))
+	_check("hero mirror: a sound wall is whole", RuinHero.wall_top(noise, 0.0, 3.0, 6.0, 0.3, 2, 0.8, 0.0, 2) == 1000.0)
+	_check("hero mirror: a wall under a standing roof is whole", RuinHero.wall_top(noise, 0.95, 3.0, 6.0, 0.3, 2, 0.5, 0.5, 2) == 1000.0)
+	var wt := RuinHero.wall_top(noise, 0.2, 4.2, 6.0, 0.37, 2, 0.8, 0.4, 2)
+	_check("hero mirror: pinned wall top (masonry)", _near(wt, PIN_WALL_TOP[0], 1e-4), "%.6f" % wt)
+	var wt2 := RuinHero.wall_top(noise, 0.2, 4.2, 6.0, 0.37, 0, 0.8, 0.4, 2)
+	_check("hero mirror: pinned wall top (wood)", _near(wt2, PIN_WALL_TOP[1], 1e-4), "%.6f" % wt2)
+	_check("hero mirror: masonry breaks in courses", _near(fmod(absf((9.0 - 0.4 * 9.0 * (0.3 + 1.3 * 0.55)) - wt) + 1e-6, 0.075), 0.0, 1e-4)
+		or _near(fmod(absf((9.0 - 0.4 * 9.0 * (0.3 + 1.3 * 0.55)) - wt) + 1e-6, 0.075), 0.075, 1e-4))
+	_check("hero mirror: hash in 0..1 and no sine", RuinHero.hash2(3.0, 7.0) >= 0.0 and RuinHero.hash2(3.0, 7.0) < 1.0
+		and not FileAccess.get_file_as_string("res://core/ruins/ruin_hero.gdshader").contains("43758"))
+	_check("hero mirror: the noise is read bilinear and wraps",
+		RuinHero.noise_rg(noise, 0.25, 0.5).is_equal_approx(RuinHero.noise_rg(noise, 1.25, -0.5)))
+
+
+const PINS_FALL := [0.512500, 0.335814, 0.293740, 0.736892, 0.433294]
+const PIN_WALL_TOP := [4.446000, 4.656232]
+
+
+func _test_hero_pick() -> void:
+	var houses: Array = []
+	for i in 40:
+		var x := float(i % 8) * 30.0 - 100.0
+		var z := float(i / 8) * 30.0 - 60.0
+		houses.append({"idx": i, "points": PackedVector2Array([Vector2(x, z), Vector2(x + 8, z), Vector2(x + 8, z + 6), Vector2(x, z + 6)])})
+	houses.append({"idx": 99, "points": PackedVector2Array([Vector2(1, 1), Vector2(3, 1), Vector2(3, 3), Vector2(1, 3)])})
+	var centre := Vector2(20.0, 10.0)
+	var p12 := RuinHero.pick(houses, centre, 12)
+	_check("hero pick: as many as asked", p12.size() == 12)
+	var worst := 0.0
+	var tags := {}
+	for p: Dictionary in p12:
+		worst = maxf(worst, float(p["d2"]))
+		tags[str(p["tag"])] = true
+	var closer := 0
+	for c: Dictionary in RuinHero.candidates(houses):
+		if not tags.has(str(c["tag"])) and (c["c"] as Vector2).distance_squared_to(centre) < worst - 1e-6:
+			closer += 1
+	_check("hero pick: none left out is nearer the site centre", closer == 0)
+	var asc := true
+	for i in range(1, p12.size()):
+		asc = asc and float(p12[i]["d2"]) >= float(p12[i - 1]["d2"])
+	_check("hero pick: nearest first", asc)
+	_check("hero pick: a shed too small for the street is never one", not tags.has(BuildingBuilder.tag_at(Vector2(2, 2))))
+	_check("hero pick: the same on every run", str(RuinHero.pick(houses, centre, 12)) == str(p12))
+	var p6 := RuinHero.pick(houses, centre, 6)
+	_check("hero pick: a lower tier keeps the nearest of the higher one's", p6.size() == 6 and str(p6) == str(p12.slice(0, 6)))
+	_check("hero pick: tier Low has none", RuinHero.pick(houses, centre, 0).is_empty())
+	var skip := {int(p12[0]["idx"]): true}
+	var ps := RuinHero.pick(houses, centre, 12, skip)
+	var has_skipped := false
+	for p: Dictionary in ps:
+		has_skipped = has_skipped or int(p["idx"]) == int(p12[0]["idx"])
+	_check("hero pick: a styled or replaced house is left alone", not has_skipped and ps.size() == 12)
+	_check("hero pick: only houses the street draws", RuinHero.pick(houses, centre, 40, {}, 50.0).size() < 40)
+	_check("hero pick: not by the camera (the marker moved = another set)",
+		str(RuinHero.pick(houses, Vector2(-90, 60), 6)) != str(p6))
+	_check("hero tiers: 0 / 6 / 12 / 12", int(RenderProfile.ruin_profile(RenderProfile.QUALITY_LOW)["heroes"]) == 0
+		and int(RenderProfile.ruin_profile(RenderProfile.QUALITY_MEDIUM)["heroes"]) == 6
+		and int(RenderProfile.ruin_profile(RenderProfile.QUALITY_HIGH)["heroes"]) == 12
+		and int(RenderProfile.ruin_profile(RenderProfile.QUALITY_ULTRA)["heroes"]) == 12)
+	# Picked again only when the marker moves, the street changes or the count does.
+	var s0 := RuinHero.pick_sig(centre, 12, "street1", 41)
+	_check("hero re-pick: nothing moved = the same signature", s0 == RuinHero.pick_sig(centre + Vector2(0.2, -0.2), 12, "street1", 41))
+	_check("hero re-pick: the marker moved", s0 != RuinHero.pick_sig(centre + Vector2(5, 0), 12, "street1", 41))
+	_check("hero re-pick: a building edited (the street's signature)", s0 != RuinHero.pick_sig(centre, 12, "street2", 41))
+	_check("hero re-pick: the tier", s0 != RuinHero.pick_sig(centre, 6, "street1", 41))
+	var src := FileAccess.get_file_as_string("res://core/ruins/ruin_hero_runtime.gd")
+	_check("hero re-pick: by the site centre and the world's record, never the camera",
+		src.contains("SiteCentre.xz(_loader)") and src.contains("RuinHero.pick_sig(centre, n, street_sig, houses.size())")
+		and src.contains("_buildings_built_sig") and not src.contains("get_camera_3d"))
+	var c1 := {"roof_loss": 0.40, "wall_loss": 0.1, "vine": 0.5, "verd": 0.5, "tier": 2}
+	var c2 := c1.duplicate()
+	c2["roof_loss"] = 0.404
+	_check("hero rebuild: a year that moves no hole builds nothing", RuinHero.cond_key(c1) == RuinHero.cond_key(c2))
+	c2["roof_loss"] = 0.46
+	_check("hero rebuild: holes moved", RuinHero.cond_key(c1) != RuinHero.cond_key(c2))
+	_check("hero: a sound house with no plants gets nothing", not RuinHero.wanted({"roof_loss": 0.0, "vine": 0.0})
+		and RuinHero.wanted({"roof_loss": 0.2, "vine": 0.0}) and RuinHero.wanted({"roof_loss": 0.0, "vine": 0.3}))
+
+
+func _wound(arr: Dictionary) -> int:
+	var v: PackedVector3Array = arr["v"]
+	var n: PackedVector3Array = arr["n"]
+	var bad := 0
+	for i in range(0, v.size(), 3):
+		# Godot's front face is clockwise: (c - a) x (b - a) points the normal's way.
+		if (v[i + 2] - v[i]).cross(v[i + 1] - v[i]).dot(n[i]) <= 0.0:
+			bad += 1
+	return bad
+
+
+func _test_hero_build() -> void:
+	var noise := RuinModel.noise_image().get_data()
+	var h := _hero_house(14.0, 10.0, 6.0, RuinModel.Mat.MASONRY, false, 0.7, 0.3, 0.9, 1.0)
+	var a := RuinHero.build(h, noise)
+	var st: Dictionary = a["stats"]
+	_check("hero build: floors, rubble and plants stand in it", int(st["cells"]) > 10 and int(st["mounds"]) > 0
+		and int(st["plants"]) > 5 and int(st["struct_tris"]) > 300, str(st))
+	_check("hero build: the same every time", str(RuinHero.build(h, noise)["stats"]) == str(st)
+		and (RuinHero.build(h, noise)["struct"]["v"] as PackedVector3Array) == (a["struct"]["v"] as PackedVector3Array))
+	_check("hero build: structure wound clockwise from its normals", _wound(a["struct"]) == 0, str(_wound(a["struct"])))
+	_check("hero build: plants wound clockwise from their normals", _wound(a["plants"]) == 0, str(_wound(a["plants"])))
+	var open: Array = a["open"]
+	var in_hole := 0
+	for p: Vector3 in open:
+		if RuinHero.fall_edge(RuinHero.fall(Vector2(p.x, p.z), 0.37), 0.7) < 0.0:
+			in_hole += 1
+	_check("hero build: every open floor is where the shader cut the roof away", open.size() > 3 and in_hole == open.size())
+	var sv: PackedVector3Array = a["struct"]["v"]
+	var out_of := 0
+	for p in sv:
+		if absf(p.x) > 7.0 + 6.0 or absf(p.z) > 5.0 + 6.0 or p.y > 6.0 + 1.6 or p.y < -0.8:
+			out_of += 1
+	_check("hero build: nothing far outside the house or over its walls", out_of == 0, str(out_of))
+	var later := RuinHero.build(_hero_house(14.0, 10.0, 6.0, RuinModel.Mat.MASONRY, false, 0.95, 0.6, 0.9, 1.0), noise)
+	_check("hero build: years on, the open floors moved with the holes", (later["open"] as Array).size() != open.size()
+		or str(later["open"]) != str(open))
+	var whole := RuinHero.build(_hero_house(14.0, 10.0, 6.0, RuinModel.Mat.MASONRY, false, 0.0, 0.0, 0.5, 0.6), noise)
+	_check("hero build: a whole roof has no floors or rubble, only creepers",
+		int(whole["stats"]["struct_tris"]) == 0 and (whole["vines"] as Array).size() > 0)
+	var bleak := RuinHero.build(_hero_house(14.0, 10.0, 6.0, RuinModel.Mat.MASONRY, false, 0.7, 0.3, 0.0, 0.0), noise)
+	_check("hero build: bleak = a few dead stalks", int(bleak["stats"]["plant_tris"]) < int(st["plant_tris"]) / 4
+		and int(bleak["stats"]["plant_tris"]) > 0)
+	_check("hero build: bleak keeps bare creeper stems", (bleak["vines"] as Array).size() > 0
+		and not bool(RuinHero.vine_params(0.0, 0.0, 0.7)["alive"]) and float(RuinHero.vine_params(0.0, 0.0, 0.7)["drop_at"]) < 0.6)
+	var vp := RuinHero.vine_params(0.5, 0.8, 0.3)
+	_check("hero vines: further up the wall as they grow, with no rebuild",
+		float(RuinHero.vine_params(0.9, 0.8, 0.3)["mature"]) < float(vp["mature"]) and bool(vp["alive"]))
+	var va := RuinHero.vine_arrays(a["vines"])
+	_check("hero vines: built as arrays in the hero's frame", int(va["tris"]) > 200
+		and (va["v"] as PackedVector3Array).size() * 4 == (va["cus"] as PackedFloat32Array).size() * 1)
+	var off_wall := 0
+	for p in (va["v"] as PackedVector3Array):
+		if absf(p.x) > 8.6 or absf(p.z) > 6.6 or p.y < -0.2 or p.y > 7.5:
+			off_wall += 1
+	_check("hero vines: on the walls", off_wall == 0, str(off_wall))
+	# The budget: 12 heroes, 150k triangles.
+	var worst := 0
+	for sh: Array in [[12.0, 9.0, 3.2, 0, false], [40.0, 22.0, 18.0, 2, true], [60.0, 40.0, 22.0, 1, true]]:
+		for cd: Array in [[0.7, 0.3, 0.9, 1.0], [0.95, 0.7, 1.0, 1.0]]:
+			var r := RuinHero.build(_hero_house(sh[0], sh[1], sh[2], sh[3], sh[4], cd[0], cd[1], cd[2], cd[3]), noise)
+			worst = maxi(worst, int(r["stats"]["struct_tris"]) + int(r["stats"]["plant_tris"]) + int(RuinHero.vine_arrays(r["vines"])["tris"]))
+	_check("hero budget: a hero is under 12,500 triangles", worst <= 12500, str(worst))
+
+
+func _test_hero_wiring() -> void:
+	var rt := FileAccess.get_file_as_string("res://core/ruins/ruin_hero_runtime.gd")
+	_check("hero wiring: meshes one a frame behind the pacer", rt.contains("FramePacer.claim(\"ruin_hero_mesh\""))
+	_check("hero wiring: arrays on a worker", rt.contains("WorkerThreadPool.add_task(_work.bind"))
+	_check("hero wiring: ranges set where the mesh is made only", rt.count("visibility_range_end =") == 3 and not rt.contains("visibility_range_begin"))
+	_check("hero wiring: the creepers are nobody's crop", rt.contains("\"pick_at\", 0.0") and not rt.contains("register_material")
+		and not rt.contains("VineTrellis"))
+	var ld := FileAccess.get_file_as_string("res://core/terrain/terrain_loader.gd")
+	_check("hero wiring: plants hide with Show vegetation", ld.contains("RuinHero.PLANT_ROOT, VegDeadwood.ROOT_NAME"))
+	var sh := FileAccess.get_file_as_string("res://core/ruins/ruin_hero.gdshader")
+	_check("hero wiring: the structure shader never asks FRONT_FACING", not sh.contains("FRONT_FACING)") and not sh.contains("FRONT_FACING ?")
+		and sh.contains("cull_back"))
+	var vg := FileAccess.get_file_as_string("res://vegetation/vines/vine_grower.gd")
+	_check("hero wiring: a wild vine sets no fruit", vg.contains("not k.no_fruit") and vg.contains("k.no_fruit = true"))
+	_check("hero wiring: the simulation does not read it", not FileAccess.get_file_as_string("res://system_graph/resource_flow_engine.gd").contains("RuinHero"))

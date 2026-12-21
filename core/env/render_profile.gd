@@ -348,12 +348,12 @@ static func weather_look_profile(quality: int) -> Dictionary:
 static func ruin_profile(quality: int) -> Dictionary:
 	match quality:
 		QUALITY_LOW:
-			return {"woody": 1500, "grass": 0, "rubble": 1000, "radius_m": 300.0}
+			return {"woody": 1500, "grass": 0, "rubble": 1000, "radius_m": 300.0, "heroes": 0}
 		QUALITY_MEDIUM:
-			return {"woody": 3000, "grass": 10000, "rubble": 2000, "radius_m": 380.0}
+			return {"woody": 3000, "grass": 10000, "rubble": 2000, "radius_m": 380.0, "heroes": 6}
 		QUALITY_ULTRA:
-			return {"woody": 9000, "grass": 30000, "rubble": 6000, "radius_m": 500.0}
-	return {"woody": 6000, "grass": 20000, "rubble": 4000, "radius_m": 450.0}
+			return {"woody": 9000, "grass": 30000, "rubble": 6000, "radius_m": 500.0, "heroes": 12}
+	return {"woody": 6000, "grass": 20000, "rubble": 4000, "radius_m": 450.0, "heroes": 12}
 
 
 ## Persisted 3D render scale. Kept here with the other render settings so there

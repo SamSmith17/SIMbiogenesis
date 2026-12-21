@@ -59,6 +59,45 @@ static func build(spec: Dictionary, detail: float = 1.0) -> Dictionary:
 			"tris": k.v.size() / 3, "structure_tris": sk.v.size() / 3, "max_dist": p["max_dist"]}}
 
 
+## The vine alone as plain arrays (no Mesh: safe on a worker thread), for a
+## wild vine that is nobody's crop (ruins): no fruit, no flowers, no structure.
+## {v, n, c, uv, uv2, cus (4 floats a vertex: pivot xyz, grow from), tris, leaves}
+## in the form's own frame; VineGrower.arrays_mesh makes the mesh.
+static func build_arrays(spec: Dictionary, detail: float = 0.4) -> Dictionary:
+	var r := TrellisForms.resolve(spec)
+	var crop := VineCrops.info(str(r["crop"]))
+	var p := plan(r)
+	var k := Kit.new()
+	k.detail = clampf(detail, 0.05, 1.0)
+	k.no_fruit = true
+	k.rng.seed = int(r["seed"]) * 7919 + 13
+	var leaves := 0
+	for pl in p["plants"]:
+		var pd: Dictionary = pl
+		leaves += int(_dress_plant(k, pd, crop, r)["leaves"])
+	return {"v": k.v, "n": k.n, "c": k.c, "uv": k.uv, "uv2": k.uv2, "cus": k.cus,
+		"tris": k.v.size() / 3, "leaves": leaves}
+
+
+## A mesh from build_arrays' arrays (several may be joined first). Main thread.
+static func arrays_mesh(a: Dictionary) -> ArrayMesh:
+	var v: PackedVector3Array = a["v"]
+	if v.is_empty():
+		return null
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = v
+	arrays[Mesh.ARRAY_NORMAL] = a["n"]
+	arrays[Mesh.ARRAY_COLOR] = a["c"]
+	arrays[Mesh.ARRAY_TEX_UV] = a["uv"]
+	arrays[Mesh.ARRAY_TEX_UV2] = a["uv2"]
+	arrays[Mesh.ARRAY_CUSTOM0] = a["cus"]
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {},
+		Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
+	return mesh
+
+
 # ---------------------------------------------------------------------------
 # Paths: where each vine runs
 # ---------------------------------------------------------------------------
@@ -769,7 +808,7 @@ static func _dress_plant(k: Kit, pd: Dictionary, crop: Dictionary, r: Dictionary
 					want = str(path["kind"]) == "shoot" and (shoot_node == 2 or shoot_node == 3)
 				_:
 					want = node_n % fruit_every == fruit_every - 1 and arr > 0.18
-			if want and _fruit_allowed(path, o, p, fr):
+			if want and not k.no_fruit and _fruit_allowed(path, o, p, fr):
 				var ff := float(crop["fruit_from"]) + 0.12 * clampf(arr, 0.0, 1.0) + k.rng.randf_range(-0.02, 0.02)
 				var ripe := maxf(ff + 0.1, float(crop["ripe_at"]) + 0.08 * arr + k.rng.randf_range(-0.02, 0.02))
 				var nclu := maxi(1, int(fr.get("cluster", 1)))
@@ -1059,6 +1098,8 @@ class Kit:
 	var mute := false
 	var leaf_n := 0
 	var fruit_n := 0
+	## A wild vine with no crop on it (the ruins' wall vines): no fruit, no flowers.
+	var no_fruit := false
 
 	func keep_leaf() -> bool:
 		if detail >= 1.0:

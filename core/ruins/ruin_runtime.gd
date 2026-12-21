@@ -36,6 +36,7 @@ var _save_in := -1.0
 var _marks_key := ""
 var _ground: RuinGroundRuntime
 var _succession: RuinSuccessionRuntime
+var _heroes: RuinHeroRuntime
 
 
 ## `load_file` false = a fresh start: nothing is read, edits are still kept.
@@ -55,6 +56,10 @@ func setup(loader: Node, main: Node, path: String, load_file: bool) -> void:
 	_succession.name = "Succession"
 	_succession.setup(self, loader)
 	add_child(_succession)
+	_heroes = RuinHeroRuntime.new()
+	_heroes.name = "Heroes"
+	_heroes.setup(self, loader)
+	add_child(_heroes)
 
 
 func _process(delta: float) -> void:
@@ -250,6 +255,11 @@ func _rebuild() -> void:
 
 
 ## The plants and rubble's keeper (checks read it).
+## The hero ruins near the site centre (Phase 5).
+func heroes() -> RuinHeroRuntime:
+	return _heroes
+
+
 func succession() -> RuinSuccessionRuntime:
 	return _succession
 
