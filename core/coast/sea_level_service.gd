@@ -115,6 +115,7 @@ const WAVE_CLOCK_CAP := 3.0
 const WAVE_REFRESH_S := 6 * 3600
 var _waves: Dictionary = {}
 var _waves_busy: Dictionary = {}
+var _wave_fail: Dictionary = {}   # year -> {n, at, why}: asked for again later, not every check
 var _wave_comps: Array = []
 var _wave_state: Dictionary = {}
 var _wave_sig := ""
@@ -1210,6 +1211,7 @@ func waves_enabled() -> bool:
 
 func set_waves(on: bool) -> void:
 	_rec = CoastRecord.normalize(_rec.merged({"waves": on}, true))
+	_wave_fail.clear()
 	_rebuild_plane()
 	changed.emit()
 
@@ -1219,7 +1221,9 @@ func waves_status() -> Dictionary:
 	var keys := _waves.keys()
 	keys.sort()
 	var st := wave_state_at(_abs_now())
+	var ty := CoastSurge.year_of(_model.to_utc(_abs_now())) if not _model.is_blank() else 0
 	return {"on": waves_enabled(), "years": keys, "busy": not _waves_busy.is_empty(),
+		"era5": ty < MarineApi.WAVE_MODEL_YEAR, "too_early": ty < MarineApi.WAVE_FIRST_YEAR,
 		"hs": float(st.get("hs", NAN)), "tm": float(st.get("tm", NAN)), "dir": float(st.get("dir", NAN)),
 		"power_kw_m": float(st.get("power_kw_m", NAN)), "components": _wave_comps.size(),
 		"ring": _ring != null and is_instance_valid(_ring) and _ring.visible}
@@ -1277,6 +1281,9 @@ func wave_power_at(abs_h: float) -> float:
 func wave_signature() -> String:
 	var keys := _waves.keys()
 	keys.sort()
+	for i in keys.size():
+		if bool((_waves[keys[i]] as Dictionary).get("partial", false)):
+			keys[i] = "%d part" % int(keys[i])
 	if StormOverlay.has_sea:
 		return str(keys) + "|storm%d" % StormOverlay.rev
 	return str(keys)
@@ -1312,44 +1319,108 @@ func _waves_tick() -> void:
 		_ensure_wave_year(y + 1)
 
 
-func _wave_path(year: int) -> String:
-	return "%s/waves_%s_%s_%d.json" % [TIDE_DIR, CoordToken.token(_lat), CoordToken.token(_lon), year]
+func _wave_path(year: int, what: String = "waves") -> String:
+	return "%s/%s_%s_%s_%d.json" % [TIDE_DIR, what, CoordToken.token(_lat), CoordToken.token(_lon), year]
 
 
+## Seconds before a year that failed is asked for again: 1 min, then twice as
+## long each time, up to an hour.
+static func wave_retry_s(fails: int) -> float:
+	return minf(60.0 * pow(2.0, float(maxi(fails, 1) - 1)), 3600.0)
+
+
+## True while a year that failed is not to be asked for again yet.
+static func wave_year_waits(fail: Dictionary, now_s: float) -> bool:
+	return not fail.is_empty() and now_s - float(fail.get("at", 0.0)) < wave_retry_s(int(fail.get("n", 1)))
+
+
+## Reads a UTC year of waves: the default model from 2021 on, ERA5's record
+## with the wind's split for 2021 and before (MarineApi.from_era5).
 func _ensure_wave_year(year: int) -> void:
 	var sys_y := _sys_year()
-	if _waves_busy.has(year) or year > sys_y or year < 1940:
+	if _waves_busy.has(year) or year > sys_y or year < MarineApi.WAVE_FIRST_YEAR:
 		return
-	if _waves.has(year):
-		if year < sys_y or Time.get_unix_time_from_system() - float((_waves[year] as Dictionary).get("at", 0.0)) < WAVE_REFRESH_S:
+	var now := Time.get_unix_time_from_system()
+	if _waves.has(year) and not bool((_waves[year] as Dictionary).get("partial", false)):
+		if year < sys_y or now - float((_waves[year] as Dictionary).get("at", 0.0)) < WAVE_REFRESH_S:
 			return
+	if wave_year_waits(_wave_fail.get(year, {}), now):
+		return
 	_waves_busy[year] = true
+	if year < MarineApi.WAVE_MODEL_YEAR:
+		_wave_older(year, {"ok": false})
+		return
 	var end := "%04d-12-31" % year
 	if year == sys_y:
-		var d := Time.get_datetime_dict_from_unix_time(int(Time.get_unix_time_from_system()) + 7 * 86400)
+		var d := Time.get_datetime_dict_from_unix_time(int(now) + 7 * 86400)
 		end = "%04d-%02d-%02d" % [int(d["year"]), int(d["month"]), int(d["day"])] if int(d["year"]) == year else end
 	var age := 1e12 if year < sys_y else float(WAVE_REFRESH_S)
+	var why := {"text": "no answer"}
 	_get_text(MarineApi.waves_url(_lat, _lon, "%04d-01-01" % year, end), _wave_path(year), age, "tides",
-		func(t: String) -> bool: return bool(MarineApi.parse_waves(t).get("ok", false)),
-		func(text: String) -> void:
-			_waves_busy.erase(year)
+		_wave_valid.bind(why), func(text: String) -> void:
+			var w := MarineApi.parse_waves(text)
+			if year == MarineApi.WAVE_MODEL_YEAR:
+				_wave_older(year, w)
+			else:
+				_wave_done(year, w, str(why["text"])))
+
+
+func _wave_valid(text: String, why: Dictionary) -> bool:
+	var w := MarineApi.parse_waves(text)
+	why["text"] = str(w.get("reason", "no answer"))
+	return bool(w.get("ok", false))
+
+
+## ERA5's year, then the wind that splits it, laid under what `newer` has.
+func _wave_older(year: int, newer: Dictionary) -> void:
+	var from := "%04d-01-01" % year
+	var to := "%04d-12-31" % year
+	var why := {"text": "no answer"}
+	_get_text(MarineApi.waves_era5_url(_lat, _lon, from, to), _wave_path(year, "waves_era5"), 1e12, "tides",
+		_wave_valid.bind(why), func(text: String) -> void:
 			var w := MarineApi.parse_waves(text)
 			if not bool(w.get("ok", false)):
-				print("SeaLevelService: no wave data for %d (%s)" % [year, str(w.get("reason", "no answer"))])
+				_wave_done(year, newer, str(why["text"]), true)
 				return
-			w["at"] = Time.get_unix_time_from_system()
-			_waves[year] = w
-			while _waves.size() > SURGE_KEEP_YEARS:
-				var now_y := CoastSurge.year_of(_model.to_utc(_abs_now()))
-				var far := int(_waves.keys()[0])
-				for k in _waves.keys():
-					if absi(int(k) - now_y) > absi(far - now_y):
-						far = int(k)
-				_waves.erase(far)
-			print("SeaLevelService: waves %d — %d hours from the marine model (cell %.3f, %.3f)" % [
-				year, (w["v"]["hs"] as PackedFloat32Array).size(), float(w["lat"]), float(w["lon"])])
-			_wave_sig = ""
-			changed.emit())
+			_get_text(MarineApi.wave_wind_url(_lat, _lon, from, to), _wave_path(year, "waves_era5wind"), 1e12, "weather",
+				func(t: String) -> bool: return bool(MarineApi.parse_wave_wind(t).get("ok", false)),
+				func(wind_text: String) -> void:
+					var wind := MarineApi.parse_wave_wind(wind_text)
+					var full := MarineApi.fill_waves(newer, MarineApi.from_era5(w, wind))
+					# Without the wind the total stands alone; ask again later.
+					_wave_done(year, full, "no wind to split it", not bool(wind.get("ok", false)))))
+
+
+## A year is read. `partial`: keep it, but ask again for what is missing.
+func _wave_done(year: int, w: Dictionary, why: String, partial: bool = false) -> void:
+	_waves_busy.erase(year)
+	var ok := bool(w.get("ok", false))
+	if ok and not partial:
+		_wave_fail.erase(year)
+	else:
+		var n := int((_wave_fail.get(year, {}) as Dictionary).get("n", 0)) + 1
+		_wave_fail[year] = {"n": n, "at": Time.get_unix_time_from_system(), "why": why}
+		if n == 1:
+			print("SeaLevelService: %s for %d (%s)" % ["waves incomplete" if ok else "no wave data", year, why])
+	if not ok:
+		return
+	w["at"] = Time.get_unix_time_from_system()
+	# A partial year must not count as read, or it would never be asked for again.
+	w["partial"] = partial
+	_waves[year] = w
+	while _waves.size() > SURGE_KEEP_YEARS:
+		var now_y := CoastSurge.year_of(_model.to_utc(_abs_now()))
+		var far := int(_waves.keys()[0])
+		for k in _waves.keys():
+			if absi(int(k) - now_y) > absi(far - now_y):
+				far = int(k)
+		_waves.erase(far)
+	print("SeaLevelService: waves %d — %d of %d hours from %s (cell %.3f, %.3f)" % [
+		year, MarineApi.wave_hours(w), (w["v"]["hs"] as PackedFloat32Array).size(),
+		"the marine model" if year > MarineApi.WAVE_MODEL_YEAR else ("ERA5" if year < MarineApi.WAVE_MODEL_YEAR else "the marine model and ERA5"),
+		float(w["lat"]), float(w["lon"])])
+	_wave_sig = ""
+	changed.emit()
 
 
 ## Every frame while the ring stands: the wave clock, the ring under the
@@ -1394,6 +1465,10 @@ func _update_wave_comps() -> void:
 			snappedf(float(st.get("hs_s", 0.0)), 0.05), snappedf(float(st.get("tm_s", 0.0)), 0.2),
 			snappedf(float(st.get("dir_s", 0.0)), 5.0), snappedf(float(st.get("hs_w", 0.0)), 0.05),
 			snappedf(float(st.get("tm_w", 0.0)), 0.2), snappedf(float(st.get("dir_w", 0.0)), 5.0)]
+		if is_nan(float(st.get("hs_s", NAN))) and is_nan(float(st.get("hs_w", NAN))):
+			# Only the total is known: it must still move the sea.
+			sig = "total %.2f|%.1f|%.0f" % [snappedf(float(st["hs"]), 0.05),
+				snappedf(float(st.get("tm", 0.0)), 0.2), snappedf(float(st.get("dir", 0.0)), 5.0)]
 	if sig == _wave_sig and not sig.is_empty():
 		return
 	_wave_sig = sig if not sig.is_empty() else "none"

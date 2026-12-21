@@ -1708,7 +1708,7 @@
       "id": "open-meteo-marine",
       "license": "CC-BY-4.0",
       "name": "Open-Meteo Marine sea_level_height_msl",
-      "notes": "Hourly modelled sea level, past 92 days + 8 ahead, fitted to tidal harmonics for coasts with no NOAA station (SeaLevelService); fixture core/coast/testdata/openmeteo_marine_*.json.",
+      "notes": "Hourly modelled sea level, past 92 days + 8 ahead, fitted to tidal harmonics for coasts with no NOAA station (SeaLevelService); fixture core/coast/testdata/openmeteo_marine_*.json. Also the sea state: the default wave model, and ERA5 (ECMWF / Copernicus) before October 2021; fixtures openmeteo_waves_*.json, openmeteo_wind_*.json.",
       "role": "A modelled tide abroad",
       "share_alike": false,
       "source": "https://open-meteo.com/en/docs/marine-weather-api",

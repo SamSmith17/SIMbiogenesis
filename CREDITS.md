@@ -314,7 +314,7 @@ usage; confirm each provider's live attribution string before release.**
   - License: `CC-BY-4.0` · Attribution: **"Sea-level projections: IPCC AR6 WG1 (Fox-Kemper et al. 2021), CC BY 4.0"**
   - Status: pending-verification
 
-- **Open-Meteo Marine** — modelled hourly sea level (`sea_level_height_msl`), fitted to tidal harmonics for coasts with no NOAA station (`open-meteo-marine`).
+- **Open-Meteo Marine** — modelled hourly sea level (`sea_level_height_msl`), fitted to tidal harmonics for coasts with no NOAA station, and the sea state (waves before October 2021 from ECMWF's ERA5) (`open-meteo-marine`).
   - Source: https://open-meteo.com/en/docs/marine-weather-api
   - License: `CC-BY-4.0` · Attribution: **"Sea level: Open-Meteo Marine (Open-Meteo.com)"**
   - Status: pending-verification

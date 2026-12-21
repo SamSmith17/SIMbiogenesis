@@ -388,10 +388,15 @@ func _waves_text(s: SeaLevelService, st: Dictionary) -> String:
 	if not bool(w.get("on", true)):
 		return ""
 	if is_nan(float(w.get("hs", NAN))):
+		if bool(w.get("too_early", false)):
+			return I18n.t("Waves: the record starts in 1950.")
 		return "Waves: reading the marine model…" if bool(w.get("busy", false)) else "Waves: no sea state for this time."
-	return I18n.f("Waves now {hs} from the {dir}, period {tm}. Wave power {p} per metre of crest (deep water).", {
+	var line := I18n.f("Waves now {hs} from the {dir}, period {tm}. Wave power {p} per metre of crest (deep water).", {
 		"hs": "%.1f m" % float(w["hs"]), "dir": _compass(float(w.get("dir", NAN))),
 		"tm": "%.0f s" % float(w.get("tm", NAN)), "p": "%.0f kW" % float(w.get("power_kw_m", 0.0))})
+	if bool(w.get("era5", false)):
+		line += " " + I18n.t("From the ERA5 record; swell and wind waves are split by the wind (an estimate).")
+	return line
 
 
 static func _compass(deg: float) -> String:

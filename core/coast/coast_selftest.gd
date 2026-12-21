@@ -13,7 +13,7 @@ extends SceneTree
 ##   Godot.exe --headless --path . --script core/coast/coast_selftest.gd
 
 ## A runtime error aborts a test function while PASS still prints: count.
-const EXPECTED_CHECKS := 240
+const EXPECTED_CHECKS := 263
 const TD := "res://core/coast/testdata/"
 
 var _pass := 0
@@ -40,6 +40,7 @@ func _initialize() -> void:
 	_test_floods_and_severity()
 	_test_submersion()
 	_test_waves()
+	_test_waves_before_2021()
 	_test_slr()
 	var total := _pass + _fail
 	if total != EXPECTED_CHECKS:
@@ -708,6 +709,62 @@ func _test_waves() -> void:
 		rmax = maxf(rmax, Vector2(v.x, v.z).length())
 	_ok(rmax >= SeaLevelService.WAVE_RING_R, "ring: the edge covers the far plane's hole (%.0f m)" % rmax)
 	_ok(Vector2(verts[1].x, verts[1].z).length() < 1.0, "ring: under a metre between vertices at the centre")
+
+
+## Waves before 1 October 2021: ERA5's total sea, cut in two by the wind, laid
+## under the default model. Fixtures: Open-Meteo at Newport, 29 Sep to 3 Oct 2021.
+func _test_waves_before_2021() -> void:
+	_ok(MarineApi.waves_era5_url(44.6, -124.0, "1980-01-01", "1980-12-31").contains("models=era5_ocean")
+		and not MarineApi.waves_url(44.6, -124.0, "a", "b").contains("models="), "old waves: ERA5 is asked for by name")
+	var first := MarineApi.parse_waves(_read("openmeteo_waves_44.63_-124.04_2021_seam.json"))
+	var era := MarineApi.parse_waves(_read("openmeteo_waves_era5_44.63_-124.04_2021_seam.json"))
+	var wind := MarineApi.parse_wave_wind(_read("openmeteo_wind_44.63_-124.04_2021_seam.json"))
+	_ok(MarineApi.wave_hours(first) == 69 and is_nan((first["v"]["hs"] as PackedFloat32Array)[50])
+		and not is_nan((first["v"]["hs"] as PackedFloat32Array)[51]), "old waves: the default model starts at 2021-10-01 03:00 (%d hours)" % MarineApi.wave_hours(first))
+	_ok(MarineApi.wave_hours(era) == 120 and is_nan((era["v"]["hs_s"] as PackedFloat32Array)[0]), "old waves: ERA5 has every hour, and no split")
+	_ok(bool(wind["ok"]) and (wind["speed"] as PackedFloat32Array).size() == 120, "old waves: the wind parsed")
+	var full := MarineApi.from_era5(era, wind)
+	var v: Dictionary = full["v"]
+	var worst := 0.0
+	var finite := true
+	for i in 120:
+		var hs: float = (v["hs"] as PackedFloat32Array)[i]
+		var s: float = (v["hs_s"] as PackedFloat32Array)[i]
+		var w: float = (v["hs_w"] as PackedFloat32Array)[i]
+		worst = maxf(worst, absf(s * s + w * w - hs * hs))
+		for key in v:
+			finite = finite and is_finite((v[key] as PackedFloat32Array)[i])
+		finite = finite and w <= MarineApi.WIND_SEA_MAX_SHARE * hs + 1e-5
+	_ok(finite, "old waves: every hour has both seas, finite, the wind sea capped")
+	_ok(worst < 1e-3, "old waves: the split keeps the energy (worst %.6f m²)" % worst)
+	# By hand: 10 m/s blows up 0.010 x 10^2.2 = 1.585 m, period 3.9 x sqrt(1.585) = 4.910 s.
+	var one := MarineApi.split_sea(3.0, 10.0, 270.0, 10.0, 270.0)
+	_near(float(one["hs_w"]), 1.58489, 1e-4, "old waves: the wind sea of 10 m/s by hand")
+	_near(float(one["tm_w"]), 4.90979, 1e-4, "old waves: its period by hand")
+	_near(float(one["hs_s"]), 2.54719, 1e-4, "old waves: the swell is the rest")
+	_near(float(one["dir_s"]), 270.0, 1e-3, "old waves: one direction stays one direction")
+	var turned := MarineApi.split_sea(3.0, 10.0, 270.0, 10.0, 180.0)
+	_ok(float(turned["dir_s"]) > 270.0 and float(turned["dir_s"]) < 300.0, "old waves: a south wind sea leaves the swell north of west (%.0f°)" % float(turned["dir_s"]))
+	var calm := MarineApi.split_sea(2.0, 12.0, 300.0, 0.0, 90.0)
+	_ok(float(calm["hs_w"]) == 0.0 and is_equal_approx(float(calm["hs_s"]), 2.0), "old waves: no wind, all swell")
+	_near(float(MarineApi.split_sea(1.0, 5.0, 0.0, 30.0, 0.0)["hs_w"]), 0.8, 1e-9, "old waves: a gale over a small sea is capped")
+	# The two records as one.
+	var both := MarineApi.fill_waves(first, full)
+	_ok(MarineApi.wave_hours(both) == 120, "old waves: 2021 has no gap")
+	var hb: PackedFloat32Array = both["v"]["hs"]
+	_ok(hb[50] == (era["v"]["hs"] as PackedFloat32Array)[50] and hb[51] == (first["v"]["hs"] as PackedFloat32Array)[51],
+		"old waves: ERA5 up to the switch, the default model from it")
+	_ok(absf(hb[51] - hb[50]) < 0.6, "old waves: the sea does not jump at the switch (%.2f to %.2f m)" % [hb[50], hb[51]])
+	_ok(MarineApi.wave_hours(first) == 69, "old waves: filling changes neither record")
+	_ok(MarineApi.fill_waves({"ok": false}, full) == full and MarineApi.fill_waves(first, {"ok": false}) == first, "old waves: one record alone stands")
+	_ok(MarineApi.from_era5(era, {"ok": false}) == era, "old waves: no wind, the total stands alone")
+	_ok(SeaLevelService.wave_systems({"hs": 2.0, "tm": 8.0, "dir": 280.0, "hs_s": NAN, "hs_w": NAN}).size() == 1, "old waves: an unsplit hour is drawn as one sea")
+	_ok(not bool(MarineApi.parse_wave_wind('{"error":true}').get("ok", true)), "old waves: a wind error body refused")
+	# A year that failed is not asked for on every check (every 2 s before this).
+	_ok(SeaLevelService.wave_retry_s(1) == 60.0 and SeaLevelService.wave_retry_s(3) == 240.0 and SeaLevelService.wave_retry_s(40) == 3600.0,
+		"old waves: 1 min, then twice as long, at most an hour")
+	_ok(not SeaLevelService.wave_year_waits({}, 0.0) and SeaLevelService.wave_year_waits({"n": 1, "at": 100.0}, 159.0)
+		and not SeaLevelService.wave_year_waits({"n": 1, "at": 100.0}, 161.0), "old waves: a failed year waits its turn")
 
 
 ## Sea-level rise (Phase 5): NOAA's trend list and scenarios parsed off real

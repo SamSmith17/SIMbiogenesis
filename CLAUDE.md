@@ -22778,8 +22778,13 @@ Plan: `plans/THE_COAST_PLAN.md` (idea F-005). Test world **"Newport Coast"
 - **Waves (Phase 2).** Open-Meteo Marine `wave_*`, `swell_wave_*`,
   `wind_wave_*` (height, mean period, direction FROM), hourly, a whole UTC
   year a request (`MarineApi.waves_url` / `parse_waves`, `cell_selection=sea`,
-  archive to 1940, the current year to a week ahead), cached
+  the current year to a week ahead), cached
   `terrain_cache/tides/waves_<lat>_<lon>_<year>.json`, 3 years kept.
+  - **The default model starts 2021-10-01.** Older hours come from ERA5 (`models=era5_ocean`, every hour from
+    1950, total sea only); `MarineApi.from_era5` splits it with ERA5's wind (`split_sea`, an ESTIMATE fitted to the
+    default model over 2023 at four places), `fill_waves` lays it under 2021. A year that fails waits
+    (`wave_retry_s`: 1 min to 1 h) instead of being asked for every 2 s. Gate:
+    `tools\harness.ps1 -World newport -RunScript res://tools/checks/coast_old_waves_check.gd -Label coast_old_waves -Timeout 580`.
   `wave_state_at(abs_h)` (heights linear between hours), `wave_hs_at`,
   `wave_power_at`, record key `waves` (Sea and tides → "Waves").
   - `OceanSpectrum` (pure): each system (swell, wind sea) a JONSWAP (γ 3.3)
@@ -22850,7 +22855,7 @@ Plan: `plans/THE_COAST_PLAN.md` (idea F-005). Test world **"Newport Coast"
     read as sea; no dikes or land motion. Must import lossless.
   - ⚠ A coarse block-minimum join bridged the Dead Sea to the Mediterranean
     through two blocks that each touch low ground: join on the full grid.
-- Gates: `core/coast/coast_selftest.gd` (offline, 240 checks) and
+- Gates: `core/coast/coast_selftest.gd` (offline, 263 checks) and
   `tools\harness.ps1 -World newport -RunScript res://tools/checks/coast_check.gd -Label coast -Timeout 1500`
   and `tools\harness.ps1 -World newport -RunScript res://tools/checks/coast_surge_check.gd -Label coast_surge -Timeout 1500`
   (the 3 January 2022 king tide replayed) and
