@@ -441,13 +441,34 @@ static func _ports_now(doc: Dictionary, lift: float) -> Dictionary:
 			"data": "data", "hot": "hot_water", "gas": "propane"}.get(dom, "water") as String
 		var pos: Vector3 = ps["pos"]
 		var n: Vector3 = ps["n"]
+		var at := _panel_port_points(fx, ps) if kind == "panel" else {}
 		for h: String in port_handles(kind):
+			var hp: Vector3 = at.get(h, pos)
+			var hn: Vector3 = ps.get("up", Vector3.UP) if at.has(h) else n
 			out.append({"id": "hf_%s_%s" % [fx["id"], h], "label": label_of(kind), "handle_id": h,
-				"polarity": "ac" if h == "power_in" else pol, "resource_kind": rk, "x": pos.x, "y": pos.y + lift, "z": pos.z,
-				"nx": n.x, "ny": n.y, "nz": n.z, "approach_m": 0.12,
+				"polarity": "ac" if h == "power_in" else pol, "resource_kind": rk, "x": hp.x, "y": hp.y + lift, "z": hp.z,
+				"nx": hn.x, "ny": hn.y, "nz": hn.z, "approach_m": 0.05 if at.has(h) else 0.12,
 				"preferred_conduit_type": preferred_conduit(kind, h)})
 		by_id[str(fx.get("id", ""))] = out
 	return by_id
+
+
+## Where a panel's cables land (F-061 P1): `circuit_k` on the lug of circuit k's breaker,
+## `ac_in` on the main lugs at the top of the box. {handle: house point}.
+static func _panel_port_points(fx: Dictionary, ps: Dictionary) -> Dictionary:
+	var lc := LoadCenter.of(fx)
+	if LoadCenter.read_only(lc):
+		return {}
+	var fr := LoadCenter.frame_of(lc, ps)
+	var out := {"ac_in": LoadCenter.to_house(fr, Vector3(0.0, LoadCenter.rows_top(lc) + LoadCenter.MAIN_GAP_M + LoadCenter.MAIN_H_M * 0.5,
+		LoadCenter.TERMINAL_Z_M))}
+	var k := 0
+	for c_v: Variant in fx.get("circuits", []):
+		var b := LoadCenter.breaker_of(lc, str((c_v as Dictionary)["id"]))
+		if not b.is_empty() and k < PANEL_MAX:
+			out["circuit_%d" % k] = LoadCenter.to_house(fr, LoadCenter.terminal(lc, b))
+		k += 1
+	return out
 
 
 static func preferred_conduit(kind: String, handle: String = "") -> String:
@@ -592,13 +613,20 @@ static func add_circuit(doc: Dictionary, panel_id: String, members: Array, amps:
 		return ""
 	var panel: Dictionary = pe["fx"]
 	var cs: Array = panel.get("circuits", []) as Array
-	if cs.size() >= panel_slots(panel):
+	var typed_lc: Variant = panel.get("load_center")
+	if cs.size() >= (PANEL_MAX if typed_lc is Dictionary else panel_slots(panel)):
 		return ""
 	var n := 1
 	for c_v: Variant in cs:
 		n = maxi(n, int(str((c_v as Dictionary)["id"]).get_slice(".", 1)) + 1)
 	var cid := "%s.%d" % [panel_id, n]
-	cs.append({"id": cid, "amps": amps, "name": "Circuit %d" % (cs.size() + 1)})
+	var cname := "Circuit %d" % (cs.size() + 1)
+	if typed_lc is Dictionary:          # a panel as built: only where a breaker fits
+		var lc := LoadCenter.normalize(typed_lc as Dictionary)
+		if LoadCenter.read_only(lc) or LoadCenter.assign_free(lc, cid, 1, amps, cname).is_empty():
+			return ""
+		panel["load_center"] = lc
+	cs.append({"id": cid, "amps": amps, "name": cname})
 	panel["circuits"] = cs
 	for m_v: Variant in members:
 		var me := find(doc, str(m_v))
@@ -618,12 +646,17 @@ static func remove_circuit(doc: Dictionary, cid: String) -> bool:
 	var panel: Dictionary = pe["fx"]
 	var keep: Array = []
 	var hit := false
+	var was_auto := false
 	for c_v: Variant in panel.get("circuits", []):
 		if str((c_v as Dictionary)["id"]) == cid:
 			hit = true
+			was_auto = bool((c_v as Dictionary).get("auto", false))
 		else:
 			keep.append(c_v)
 	panel["circuits"] = keep
+	# an automatic circuit is taken out only to be made again: its breaker keeps its space
+	if hit and not was_auto and panel.get("load_center") is Dictionary:
+		panel["load_center"] = LoadCenter.sync_breakers(LoadCenter.normalize(panel["load_center"] as Dictionary), keep)
 	for e: Dictionary in all(doc):
 		if str((e["fx"] as Dictionary).get("circuit", "")) == cid:
 			(e["fx"] as Dictionary).erase("circuit")

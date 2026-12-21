@@ -3,7 +3,7 @@ extends SceneTree
 ## The house that wires itself (offline; HouseAutowire + HouseRunRouter + HouseRunMesh).
 ##   Godot --headless --path . --script core/house/house_autowire_selftest.gd
 
-const EXPECTED_CHECKS := 64
+const EXPECTED_CHECKS := 75
 var _n := 0
 var _bad := 0
 
@@ -64,6 +64,7 @@ func _initialize() -> void:
 	_test_one_storey()
 	_test_again_and_off()
 	_test_player_first()
+	_test_panel_directory()
 	_test_two_storeys()
 	_test_gas_and_materials()
 	_test_mesh()
@@ -233,6 +234,67 @@ func _test_player_first() -> void:
 	_ok(HouseFixtures.of_kind(d2, "outlet").size() == n0 - 1, "a wall outlet taken out stays out")
 	_ok(HouseFixtures.plan_point(d2, 0, HouseFixtures.find(d2, lamp)["fx"]).distance_to(Vector2(-1.0, -1.0)) < 0.02, "a light moved by hand stays there")
 	_ok((d2["runs"] as Array).any(func(x: Dictionary) -> bool: return str(x["to"]) == lamp), "and its cable follows")
+
+
+## F-061 P1: a directory typed in, then the house wired onto it: every circuit's home run
+## starts on its own breaker's lug, the player's circuits take what they name.
+func _test_panel_directory() -> void:
+	var h := _house()
+	var pn := str(HouseFixtures.add(h, 0, "panel", Vector2(-4.8, -2.0))["id"])
+	var pe := HouseFixtures.find(h, pn)
+	var rows: Array = []
+	for e: Array in [[1, 1, 20.0, "Refrigerator", ""], [2, 1, 20.0, "Bathrooms", ""], [3, 2, 40.0, "Range", ""],
+			[4, 1, 15.0, "Lights", ""], [6, 1, 20.0, "Laundry", ""], [8, 1, 15.0, "Workshop", ""], [9, 1, 20.0, "", ""]]:
+		rows.append({"space": e[0], "half": "", "poles": e[1], "amps": e[2], "name": e[3], "feeds": e[4],
+			"backup": false, "circuit": "", "auto": false, "role": "branch"})
+	var res := HouseDirectory.apply(pe["fx"], rows, {"spaces": 20, "main_a": 100.0, "tandem_ok": "all"})
+	_ok((res["issues"] as Array).filter(func(i: Dictionary) -> bool: return str(i["level"]) == "bad").is_empty(),
+		"the directory has nothing wrong %s" % [res["issues"]])
+	HouseDirectory.write(h, pn, res)
+	var typed := {}
+	for c: Dictionary in (HouseFixtures.find(h, pn)["fx"] as Dictionary)["circuits"]:
+		typed[str(c["name"])] = str(c["id"])
+	_ok(typed.size() == 6 and (HouseFixtures.find(h, pn)["fx"] as Dictionary)["load_center"] is Dictionary,
+		"six circuits and the box as built (%d)" % typed.size())
+	var d: Dictionary = HouseAutowire.plan(h, _items(), {"foundation": "stem"})["doc"]
+	var fx: Dictionary = HouseFixtures.find(d, pn)["fx"]
+	var members := func(cid: String) -> Array: return HouseFixtures.circuit_members(d, cid)
+	_ok((members.call(str(typed["Refrigerator"])) as Array).size() >= 1, "Refrigerator takes the fridge")
+	_ok((members.call(str(typed["Range"])) as Array).size() >= 1, "Range takes the stove")
+	_ok((members.call(str(typed["Lights"])) as Array).size() >= 1, "Lights takes the lights")
+	_ok((members.call(str(typed["Workshop"])) as Array).is_empty(), "Workshop names nothing in the house and gets nothing")
+	var names_now := (fx["circuits"] as Array).map(func(c: Dictionary) -> String: return str(c["name"]))
+	_ok(["Refrigerator", "Bathrooms", "Range", "Lights", "Laundry", "Workshop"].all(func(n: String) -> bool: return names_now.has(n)),
+		"the typed names stay %s" % [names_now])
+	var lc := LoadCenter.of(fx)
+	var fr := LoadCenter.frame_of(lc, HouseFixtures.pose(d, 0, fx))
+	# a home run is a cable that starts inside the panel's box
+	var box_o: Vector3 = fr["o"]
+	var homes := (d["runs"] as Array).filter(func(x: Dictionary) -> bool:
+		return str(x["svc"]) == "power" and HouseAutowire.path_of(x)[0].distance_to(box_o) < 0.4)
+	var on_lug := true
+	var lugs := {}
+	var shared := false
+	for x: Dictionary in homes:
+		var b := LoadCenter.breaker_of(lc, str(x["circuit"]))
+		if b.is_empty():
+			on_lug = false
+			continue
+		var lug := LoadCenter.to_house(fr, LoadCenter.terminal(lc, b))
+		on_lug = on_lug and HouseAutowire.path_of(x)[0].distance_to(lug) < 0.005
+		var k := "%.3f,%.3f,%.3f" % [lug.x, lug.y, lug.z]
+		shared = shared or (lugs.has(k) and str(lugs[k]) != str(x["circuit"]))
+		lugs[k] = str(x["circuit"])
+	_ok(homes.size() >= 5 and on_lug, "every home run starts on its own breaker's lug (%d runs)" % homes.size())
+	_ok(not shared, "no two circuits share a lug")
+	var ports: Array = (HouseFixtures._ports_now(d, 0.0) as Dictionary).get(pn, [])
+	var k0 := ports.filter(func(p: Dictionary) -> bool: return str(p["id"]) == "hf_%s_circuit_0" % pn)
+	var b0 := LoadCenter.breaker_of(lc, str((fx["circuits"] as Array)[0]["id"]))
+	var lug0 := LoadCenter.to_house(fr, LoadCenter.terminal(lc, b0))
+	_ok(k0.size() == 1 and Vector3(float(k0[0]["x"]), float(k0[0]["y"]), float(k0[0]["z"])).distance_to(lug0) < 0.005,
+		"the graph's circuit_0 port is on that breaker's lug")
+	_ok(HouseAutowire.plan(d, _items(), {"foundation": "stem"})["doc"]["runs"].size() == (d["runs"] as Array).size(),
+		"wiring again gives the same")
 
 
 func _test_two_storeys() -> void:

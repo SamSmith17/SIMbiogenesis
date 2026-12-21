@@ -24,6 +24,7 @@ const KEY_CIRCUIT := "house_circuit"
 const KEY_WIRE := "house_wire"
 const KEY_RUN := "house_run"
 const KEY_TEST := "house_test_load"
+const KEY_NAMED := "house_named"       ## the name the house last gave a breaker
 
 const AC_STYLE_SIZE := {}
 
@@ -237,13 +238,21 @@ static func _sync(m: GraphModel, house_id: String, doc: Dictionary, label: Strin
 				var bit := m.get_item(str(cc_items[cid]))
 				var bsp: Dictionary = (bit.get("specs", {}) as Dictionary).duplicate(true)
 				var bn := "%s · %d A" % [str(c.get("name", cid)), int(amps)]
-				if absf(float(bsp.get("rating_a", 0.0)) - amps) > 0.01 or (bool(c.get("auto", false)) and str(bsp.get("name", "")) != bn):
+				# The name follows the circuit's (typed ones too, F-061), unless it was
+				# changed on the breaker itself.
+				var ours := _breaker_name_is_ours(bsp)
+				var rename := ours and str(bsp.get("name", "")) != bn
+				if absf(float(bsp.get("rating_a", 0.0)) - amps) > 0.01 or rename \
+						or absf(float(bsp.get("volts", 120.0)) - float(c.get("volts", 120.0))) > 0.5:
 					bsp["rating_a"] = amps
-					bsp["name"] = bn
+					if ours:
+						bsp["name"] = bn
+						bsp[KEY_NAMED] = bn
 					bsp["volts"] = float(c.get("volts", 120.0))
 					m.update_item(str(bit["id"]), {"specs": bsp})
 			else:
 				var specs := BreakerTrip.make_specs("%s · %d A" % [str(c.get("name", cid)), int(amps)], amps)
+				specs[KEY_NAMED] = str(specs.get("name", ""))
 				specs["volts"] = float(c.get("volts", 120.0))
 				specs["bound_prop_id"] = house_id
 				specs[KEY_FIXTURE] = pid
@@ -274,6 +283,16 @@ static func _sync(m: GraphModel, house_id: String, doc: Dictionary, label: Strin
 	_sync_wires(m, house_id, scope, wires, doc)
 	_expose(m, str(grp["id"]), doc, fx_items)
 	return {"group": str(grp["id"]), "fixtures": fx_items, "circuits": cc_items}
+
+
+## A breaker's name is still the one the house gave it: the player has not renamed it
+## on the graph. Breakers from before KEY_NAMED count as ours when they read "<name> · N A".
+static func _breaker_name_is_ours(bsp: Dictionary) -> bool:
+	var cur := str(bsp.get("name", ""))
+	if bsp.has(KEY_NAMED):
+		return cur == str(bsp[KEY_NAMED])
+	var cut := cur.rfind(" · ")
+	return cut > 0 and cur.substr(cut + 3).trim_suffix(" A").is_valid_int()
 
 
 static func _remove_item(m: GraphModel, iid: String) -> void:

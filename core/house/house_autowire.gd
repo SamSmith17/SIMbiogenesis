@@ -839,20 +839,50 @@ func _make_circuits() -> void:
 	for k: String in _cids:
 		if str(_cids[k]).begins_with(pid + "."):
 			top = maxi(top, int(str(_cids[k]).get_slice(".", 1)))
-	var lane := cs.size()
-	for c: Dictionary in want:
+	# What the player typed in the panel directory takes what it names first (F-061).
+	var typed_for := _match_typed(cs, want)
+	for i in want.size():
+		var c: Dictionary = want[i]
+		if typed_for.has(i):
+			for e: Dictionary in c["members"]:
+				(e["fx"] as Dictionary)["circuit"] = str(typed_for[i])
+			continue
 		var cid := str(_cids.get(str(c["akey"]), ""))
 		if not cid.begins_with(pid + "."):
 			top += 1
 			cid = "%s.%d" % [pid, top]
-		var amps := float(c["amps"])
-		cs.append({"id": cid, "amps": amps, "name": str(c["name"]), "auto": true, "akey": str(c["akey"]),
-			"volts": float(c.get("volts", 120.0))})
 		for e: Dictionary in c["members"]:
 			(e["fx"] as Dictionary)["circuit"] = cid
-		_lay_circuit(pe, cid, c["members"], lane, amps, float(c.get("volts", 120.0)))
-		lane += 1
+		cs.append({"id": cid, "amps": float(c["amps"]), "name": str(c["name"]), "auto": true, "akey": str(c["akey"]),
+			"volts": float(c.get("volts", 120.0))})
 	panel["circuits"] = cs
+	if panel.get("load_center") is Dictionary:
+		panel["load_center"] = LoadCenter.sync_breakers(LoadCenter.normalize(panel["load_center"] as Dictionary), cs)
+	var lc := LoadCenter.of(panel)
+	var by_cid := {}
+	for e: Dictionary in HouseFixtures.all(doc):
+		var on := str((e["fx"] as Dictionary).get("circuit", ""))
+		if on != "":
+			var arr: Array = by_cid.get(on, [])
+			arr.append(e)
+			by_cid[on] = arr
+	var idle: Array = []
+	var no_room: Array = []
+	for lane in cs.size():
+		var c: Dictionary = cs[lane]
+		var cid := str(c["id"])
+		var mem: Array = by_cid.get(cid, [])
+		if mem.is_empty():
+			if not bool(c.get("auto", false)):
+				idle.append(str(c.get("name", cid)))
+			continue
+		if LoadCenter.breaker_of(lc, cid).is_empty():
+			no_room.append(str(c.get("name", cid)))
+		_lay_circuit(pe, cid, mem, lane, float(c.get("amps", 15.0)), float(c.get("volts", 120.0)), lc)
+	if not idle.is_empty():
+		notes.append("Nothing in the house was found for %s: put in what it feeds, or name it after it." % ", ".join(PackedStringArray(idle)))
+	if not no_room.is_empty():
+		notes.append("No room on the panel for %s: its cable ends at the top of the box." % ", ".join(PackedStringArray(no_room)))
 	var slots := 8
 	for n: int in PANEL_SIZES:
 		slots = n
@@ -956,9 +986,10 @@ func _level(svc: String, lane: int = 0) -> void:
 
 ## One circuit's cables: from the panel to the nearest box, and on from whichever box is
 ## nearest the next. Lights hang off their switch.
-func _lay_circuit(pe: Dictionary, cid: String, members: Array, lane: int, amps: float, volts: float) -> void:
+func _lay_circuit(pe: Dictionary, cid: String, members: Array, lane: int, amps: float, volts: float,
+		lc: Dictionary = {}) -> void:
 	_level("power", lane)
-	var home := _shifted(_term(pe), (float(lane % 12) - 5.5) * 0.026, 0.2)
+	var home := _home_for(pe, lc, cid, lane)
 	var boxes: Array = []
 	var lights: Array = []
 	for e: Dictionary in members:
@@ -1026,8 +1057,113 @@ func _kind(fid: String) -> String:
 ## from a nearer box.
 func _cable(src: String, a: Dictionary, b: Dictionary, cid: String, amps: float, volts: float) -> void:
 	var r := router.route(a, b["t"])
+	var path: PackedVector3Array = r["path"]
+	if a.has("lead"):                   # a home run starts on its breaker's lug, inside the box
+		var full: PackedVector3Array = (a["lead"] as PackedVector3Array).duplicate()
+		full.append_array(path)
+		path = full
 	_add_run({"key": "%s>%s" % [src if src != "" else cid, str(b["id"])], "svc": "power", "from": src, "to": str(b["id"]),
-		"circuit": cid, "amps": amps, "volts": volts, "awg": int(AWG.get(int(amps), 12))}, r["path"])
+		"circuit": cid, "amps": amps, "volts": volts, "awg": int(AWG.get(int(amps), 12))}, path)
+
+
+## Where a circuit's home run leaves the panel: up its own line in the gutter from its
+## breaker's lug, out through the top of the box into the wall (LoadCenter.landing).
+## `lead` = the points inside the box, lug first. A circuit with no breaker (a full
+## panel) leaves from beside the box as before.
+func _home_for(pe: Dictionary, lc: Dictionary, cid: String, lane: int) -> Dictionary:
+	var t := _term(pe)
+	var b := LoadCenter.breaker_of(lc, cid) if not lc.is_empty() else {}
+	if b.is_empty():
+		return _shifted(t, (float(lane % 12) - 5.5) * 0.026, 0.2)
+	var ps := HouseFixtures.pose(doc, int(pe["storey"]), pe["fx"] as Dictionary)
+	var fr := LoadCenter.frame_of(lc, ps)
+	var cav: Vector3 = ps["cavity"]
+	var wall_z := (cav - (fr["o"] as Vector3)).dot(fr["out"] as Vector3)
+	var pts := PackedVector3Array()
+	for p: Vector3 in LoadCenter.landing(lc, b, wall_z):
+		pts.append(LoadCenter.to_house(fr, p))
+	var exit := pts[pts.size() - 1]
+	var out := t.duplicate()
+	var d := exit - (t["cav"] as Vector3)
+	if str(t["wall"]) != "":
+		var dir: Vector2 = _wall(int(t["storey"]), str(t["wall"]))["dir"]
+		out["at"] = float(t["at"]) + d.dot(Vector3(dir.x, 0.0, dir.y))
+	out["cav"] = exit
+	out["pos"] = exit
+	out["lead"] = pts.slice(0, pts.size() - 1)
+	return out
+
+
+const MATCH_SKIP := ["circuit", "the", "and", "more", "plug", "plugs", "outlet", "outlets", "breaker", "room"]
+## Words a directory uses for what the house calls otherwise.
+const MATCH_SAME := {"refrigerator": "fridge", "range": "stove", "oven": "stove", "cooktop": "stove",
+	"washer": "laundry", "dryer": "laundry", "bath": "bathroom", "lighting": "light", "lamp": "light",
+	"hvac": "furnace", "boiler": "furnace"}
+
+
+## Words of a circuit's name (or what it feeds): letters of 3 and up, and numbers, a
+## plural's "s" dropped ("Bedrooms" is "bedroom").
+static func _words(s: String) -> Dictionary:
+	var clean := ""
+	for ch in s.to_lower():
+		clean += ch if (ch >= "a" and ch <= "z") or (ch >= "0" and ch <= "9") else " "
+	var out := {}
+	for w0: String in clean.split(" ", false):
+		var w := w0.substr(0, w0.length() - 1) if w0.length() > 4 and w0.ends_with("s") and not w0.ends_with("ss") else w0
+		if (w.length() >= 3 or w.is_valid_int()) and not MATCH_SKIP.has(w):
+			out[str(MATCH_SAME.get(w, w))] = true
+	return out
+
+
+## Which wanted circuit goes on which circuit the player typed: {want index: circuit id}.
+## A name mostly found in the house circuit's first, best first, one each; then a typed
+## circuit whose name and feeds cover the house circuit's name.
+## 240 V only with 240 V. Typed circuits are never renamed or taken away.
+func _match_typed(cs: Array, want: Array) -> Dictionary:
+	var pairs: Array = []      # [tier, score, want i, typed j]
+	for j in cs.size():
+		var tc: Dictionary = cs[j]
+		if bool(tc.get("auto", false)):
+			continue
+		var tn := _words(str(tc.get("name", "")))
+		var tf := _words(str(tc.get("feeds", "")))
+		if tn.is_empty() and tf.is_empty():
+			continue
+		var t240 := float(tc.get("volts", 120.0)) > 200.0
+		for i in want.size():
+			var wc: Dictionary = want[i]
+			if (float(wc.get("volts", 120.0)) > 200.0) != t240:
+				continue
+			var ww := _words(str(wc["name"]))
+			if ww.is_empty():
+				continue
+			var by_name := 0
+			var by_feeds := 0
+			for w: String in ww:
+				if tn.has(w):
+					by_name += 1
+				elif tf.has(w):
+					by_feeds += 1
+			# most of the typed name is in the house's: "Lights" for "Kitchen, Bathroom lights"
+			var sn := float(by_name) / float(maxi(tn.size(), 1))
+			if by_name > 0 and sn >= 0.5:
+				pairs.append([0, sn + float(by_name) / float(ww.size()) * 0.01, i, j])
+			elif by_name + by_feeds == ww.size():
+				pairs.append([1, float(by_name + by_feeds) / float(maxi(tn.size() + tf.size(), 1)), i, j])
+	pairs.sort_custom(func(a: Array, b: Array) -> bool:
+		if int(a[0]) != int(b[0]):
+			return int(a[0]) < int(b[0])
+		if absf(float(a[1]) - float(b[1])) > 1e-6:
+			return float(a[1]) > float(b[1])
+		return int(a[2]) * 1000 + int(a[3]) < int(b[2]) * 1000 + int(b[3]))
+	var out := {}
+	var used := {}
+	for p: Array in pairs:
+		if out.has(int(p[2])) or used.has(int(p[3])):
+			continue
+		out[int(p[2])] = str((cs[int(p[3])] as Dictionary)["id"])
+		used[int(p[3])] = true
+	return out
 
 
 func _add_run(r: Dictionary, path: PackedVector3Array) -> void:

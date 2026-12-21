@@ -13,6 +13,7 @@ const RUN_TOOLS := [
 	["run:data", "Data cable", "network", "Click a data jack, then another"],
 ]
 const AMPS := [[15.0, "15 A"], [20.0, "20 A"], [30.0, "30 A"]]
+const DIRECTORY_EDITOR := preload("res://scenes/ui/house/house_directory_editor.gd")
 
 var m: Control = null
 var _btns: Dictionary = {}
@@ -502,6 +503,17 @@ func inspector(box: VBoxContainer) -> void:
 			m.set("_insp_dirty", true), CONNECT_DEFERRED)
 		box.add_child(tg)
 	if kind == "panel":
+		var dir_btn := Button.new()
+		dir_btn.name = "svc_directory"
+		dir_btn.text = "Panel directory…"
+		dir_btn.tooltip_text = "Type in what each breaker feeds, as written inside the panel door"
+		UITheme.style_button(dir_btn)
+		dir_btn.focus_mode = Control.FOCUS_NONE
+		dir_btn.pressed.connect(func() -> void: DIRECTORY_EDITOR.open(m, fid), CONNECT_DEFERRED)
+		box.add_child(dir_btn)
+		var lcd := LoadCenter.of(fx)
+		box.add_child(KVRow.make("Panel", "%d spaces · %d A main%s" % [int(lcd["spaces"]), int(lcd["main_a"]),
+			" · sample" if str(lcd["source"]) == "sample" else ""]))
 		var idx := HouseServices.index(mdl, prop_id()) if mdl != null else {"circuits": {}}
 		for c_v: Variant in fx.get("circuits", []):
 			var c: Dictionary = c_v
