@@ -4,7 +4,7 @@ extends SceneTree
 ## heightfield's snapping and layers, and the ambient sound indoors. Offline.
 ## Run: Godot --headless --path . --script core/shelter_selftest.gd
 
-const EXPECTED_CHECKS := 61
+const EXPECTED_CHECKS := 66
 
 var _n := 0
 var _fail := 0
@@ -25,6 +25,22 @@ func _initialize() -> void:
 	_test_sound()
 	_test_protection()
 	_test_class_choice()
+	# The probe needs the tree; the root is in it from the first frame.
+
+
+var _probed := false
+
+
+func _process(_delta: float) -> bool:
+	if _probed:
+		return false
+	_probed = true
+	_test_ruined_roof()
+	_finish()
+	return false
+
+
+func _finish() -> void:
 	if _n != EXPECTED_CHECKS:
 		print("FAIL  ran %d checks, expected %d" % [_n, EXPECTED_CHECKS])
 		_fail += 1
@@ -209,3 +225,59 @@ func _test_class_choice() -> void:
 	for c in Shelter.CLASSES:
 		every = every and g.EXPOSURES.has(g.exposure_for_shelter_class(c))
 	_check("every class maps to an exposure the gate knows", every)
+
+
+## A stand-in loader: one mapped house over the origin, 4 m roof, and a switch
+## for "its roof has fallen in" (TerrainLoader.ruin_roof_gone, F-045 phase 7).
+const FAKE_LOADER := """extends Node
+var gone := false
+var asked := 0
+var with_ruins := true
+func roof_surface_at(x: float, z: float) -> Dictionary:
+	if absf(x) > 5.0 or absf(z) > 5.0:
+		return {"ok": false}
+	return {"ok": true, "y": 4.0, "normal": Vector3.UP, "flat": true, "building_idx": 0, "tag": "bldg_0_0"}
+func pick_building_at_world(x: float, z: float) -> Dictionary:
+	return {"valid": true, "points": PackedVector2Array([Vector2(-5, -5), Vector2(5, -5), Vector2(5, 5), Vector2(-5, 5)])}
+func ground_height_at(x: float, z: float) -> float:
+	return 0.0
+"""
+const FAKE_RUIN := """
+func ruin_roof_gone(rs: Dictionary) -> bool:
+	asked += 1
+	return gone
+"""
+
+
+func _fake_loader(with_ruins: bool) -> Node:
+	var sc := GDScript.new()
+	sc.source_code = FAKE_LOADER + (FAKE_RUIN if with_ruins else "")
+	sc.reload()
+	var n := Node.new()
+	n.set_script(sc)
+	n.name = "TerrainLoader"
+	return n
+
+
+func _test_ruined_roof() -> void:
+	var main := Node3D.new()
+	root.add_child(main)
+	var old := _fake_loader(false)
+	main.add_child(old)
+	var at := Vector3(0.0, 1.5, 0.0)
+	var p0 := Shelter.probe(main, at)
+	_check("a loader with no ruins: the house shelters as ever", p0["source"] == "building" and is_equal_approx(float(p0["covered"]), 1.0))
+	old.free()
+	var l := _fake_loader(true)
+	main.add_child(l)
+	var p1 := Shelter.probe(main, at)
+	_check("roof standing: covered and enclosed", p1["source"] == "building" and is_equal_approx(float(p1["covered"]), 1.0)
+		and is_equal_approx(float(p1["enclosed"]), 1.0) and int(l.get("asked")) == 1)
+	l.set("gone", true)
+	var p2 := Shelter.probe(main, at)
+	_check("roof fallen in: not covered", is_zero_approx(float(p2["covered"])) and is_zero_approx(float(p2["enclosed"]))
+		and p2["source"] != "building")
+	_check("roof fallen in: the rain gets through", is_equal_approx(float(Shelter.gains(p2["covered"], p2["enclosed"])["precip"]), 1.0))
+	var out := Shelter.probe(main, Vector3(20.0, 1.5, 0.0))
+	_check("outside the house the ruin is not asked", is_zero_approx(float(out["covered"])) and int(l.get("asked")) == 2)
+	main.free()

@@ -21,6 +21,17 @@ const MAX_BUILDINGS := 12000
 const MIN_REGION_M2 := 4.0
 const UNDO_MAX := 30
 
+## Consequences (phase 7, docs/RUINS_CONSEQUENCES.md): what the simulation may
+## read of a house's condition. Every one is off until the player turns it on;
+## all off = the simulation is exactly as without ruins. Only "shelter" has a
+## reader so far.
+const CONSEQUENCES := ["shelter", "sleep", "nav", "pv"]
+## Past this share of the roof gone, a house keeps no rain off.
+const ROOF_GONE := 0.5
+## state_at works the year out to this step (and caches by it).
+const STATE_YEAR_Q := 0.01
+const STATE_CACHE_MAX := 4096
+
 var path := ""
 var world: Dictionary = RuinModel.clean_world({})
 ## [{poly: PackedVector2Array, rec: Dictionary}] in paint order.
@@ -35,12 +46,17 @@ var checked: Array = []
 var field_recs: Dictionary = {}
 ## A change not yet on disk.
 var dirty := false
+## {name: bool} for CONSEQUENCES; a missing name is off.
+var consequences: Dictionary = {}
 
 var _undo: Array = []
 var _baked_rev := 0
 var _extra: Dictionary = {}
 var _all: Dictionary = {}
 var _all_ok := false
+var _world_rev := 0
+var _state_cache: Dictionary = {}
+var _state_cache_rev := ""
 
 
 static func path_for(lat: float, lon: float) -> String:
@@ -70,7 +86,9 @@ func _clear() -> void:
 	fields = []
 	checked = []
 	field_recs = {}
+	consequences = {}
 	_all_ok = false
+	_world_rev += 1
 	_extra = {}
 	_undo.clear()
 	_baked_rev += 1
@@ -87,7 +105,7 @@ func replace_with(d: Dictionary) -> void:
 
 func _read(d: Dictionary) -> void:
 	for k: String in d:
-		if not (k in ["v", "world", "regions", "buildings", "fields", "fields_checked"]):
+		if not (k in ["v", "world", "regions", "buildings", "fields", "fields_checked", "consequences"]):
 			_extra[k] = d[k]
 	if d.get("world") is Dictionary:
 		world = RuinModel.clean_world(d["world"])
@@ -117,6 +135,10 @@ func _read(d: Dictionary) -> void:
 			var cf := RuinDamage.clean_field(f)
 			if not cf.is_empty() and fields.size() < RuinDamage.MAX_FIELDS:
 				fields.append(cf)
+	if d.get("consequences") is Dictionary:
+		for c: String in CONSEQUENCES:
+			if (d["consequences"] as Dictionary).get(c) is bool:
+				consequences[c] = d["consequences"][c]
 	if d.get("fields_checked") is Array:
 		for id: Variant in d["fields_checked"]:
 			if checked.size() < 400:
@@ -137,6 +159,10 @@ func serialize() -> Dictionary:
 	out["buildings"] = buildings
 	out["fields"] = fields
 	out["fields_checked"] = checked
+	var cons := {}
+	for c: String in CONSEQUENCES:
+		cons[c] = consequence_on(c)
+	out["consequences"] = cons
 	return out
 
 
@@ -162,6 +188,23 @@ func set_world(patch: Dictionary) -> bool:
 	if next == world:
 		return false
 	world = next
+	_world_rev += 1
+	dirty = true
+	world_changed.emit()
+	return true
+
+
+## --- consequences (phase 7) ---
+
+func consequence_on(name: String) -> bool:
+	return bool(consequences.get(name, false))
+
+
+## Turns a consequence on or off. False when nothing moved or the name is unknown.
+func set_consequence(name: String, on: bool) -> bool:
+	if not (name in CONSEQUENCES) or consequence_on(name) == on:
+		return false
+	consequences[name] = on
 	dirty = true
 	world_changed.emit()
 	return true
@@ -312,6 +355,52 @@ func _baked(tags: PackedStringArray, everywhere: bool) -> void:
 
 
 # -------------------------------------------------------------- reading ----
+
+## THE one question the simulation may ask of a mapped house's condition
+## (docs/RUINS_CONSEQUENCES.md): what it is at `now_y`, worked out on the CPU
+## from the records (the world, regions, its own record and the disaster fields
+## the clock has passed, through own_for / recs_all), never from the shader or
+## the mesh. `centroid` (where regions are looked up) defaults to the tag's own
+## rounded middle; `facts` = {mat (RuinModel.Mat), seed (the wall seed 0..1),
+## roof_class, wet} as the street was built with; missing ones take wood, 0.5,
+## shingle, 0.5. -> {intact, years, roof_loss, wall_loss, glass, roof_gone} (and
+## every other channel when not intact). No record and the world off = intact.
+## Cached per tag by record revision and the year to STATE_YEAR_Q; the dict
+## returned is shared: read it, never write it.
+func state_at(tag: String, now_y: float, centroid: Vector2 = Vector2.INF, facts: Dictionary = {}) -> Dictionary:
+	var rev := "%d:%d" % [_baked_rev, _world_rev]
+	if rev != _state_cache_rev or _state_cache.size() >= STATE_CACHE_MAX:
+		_state_cache.clear()
+		_state_cache_rev = rev
+	var qy := roundf(now_y / STATE_YEAR_Q) * STATE_YEAR_Q if is_finite(now_y) else 2026.0
+	var mat := int(facts.get("mat", RuinModel.Mat.WOOD))
+	var seed := float(facts.get("seed", 0.5))
+	var roof := int(facts.get("roof_class", RuinModel.RoofClass.SHINGLE))
+	var wet := float(facts.get("wet", 0.5))
+	var c := centroid if is_finite(centroid.x) and is_finite(centroid.y) else centre_of_tag(tag)
+	var key := "%s|%d|%d|%.4f|%d|%.3f|%.1f,%.1f" % [tag, roundi(qy / STATE_YEAR_Q), mat, seed, roof, wet, c.x, c.y]
+	if _state_cache.has(key):
+		return _state_cache[key]
+	var own := own_for(tag, c) if has_own() else {}
+	var eff := RuinModel.effective(world, own, qy)
+	var out: Dictionary
+	if not bool(eff["any"]):
+		out = {"intact": true, "years": 0.0, "roof_loss": 0.0, "wall_loss": 0.0, "glass": 0.0, "roof_gone": false}
+	else:
+		out = RuinModel.channels(float(eff["years"]), float(eff["verdancy"]), float(eff["pace"]), wet,
+			mat, seed, eff["dmg"], roof)
+		out["years"] = float(eff["years"])
+		out["intact"] = false
+		out["roof_gone"] = float(out["roof_loss"]) > ROOF_GONE
+	_state_cache[key] = out
+	return out
+
+
+## The rounded middle a tag carries ("bldg_<x>_<z>").
+static func centre_of_tag(tag: String) -> Vector2:
+	var p := tag.split("_")
+	return Vector2(float(p[1]), float(p[2])) if p.size() == 3 else Vector2.ZERO
+
 
 ## The region record at a point: the newest outline that holds it.
 func region_at(p: Vector2) -> Dictionary:

@@ -8,7 +8,7 @@ extends SceneTree
 ## Run: Godot.exe.exe --headless --path . --script core/ruins/ruins_selftest.gd
 ##      (--import first: RuinModel and RuinLayer are class_names)
 
-const EXPECTED_CHECKS := 449
+const EXPECTED_CHECKS := 476
 
 const INC := "res://core/ruins/ruin_look.gdshaderinc"
 const CHANNELS := ["grime", "peel", "moss", "rust", "crack", "glass", "roof_loss", "wall_loss",
@@ -59,6 +59,7 @@ func _initialize() -> void:
 	_test_damage_merge()
 	_test_damage_layer()
 	_test_damage_wiring()
+	_test_consequences()
 	if EXPECTED_CHECKS > 0 and _checks != EXPECTED_CHECKS:
 		_fails += 1
 		push_error("FAIL: ran %d checks, expected %d (a test function was cut short?)" % [_checks, EXPECTED_CHECKS])
@@ -1196,3 +1197,76 @@ func _test_damage_wiring() -> void:
 		not FileAccess.get_file_as_string("res://system_graph/resource_flow_engine.gd").contains("RuinDamage")
 		and not FileAccess.get_file_as_string("res://core/population/npc_population_bridge.gd").contains("RuinDamage"))
 	_check("marks: off by default", RuinModel.clean_world({})["marks"] == false)
+
+
+## Phase 7: the one CPU question (state_at), its cache, and the shelter
+## consequence behind its switch.
+func _test_consequences() -> void:
+	var l := RuinLayer.new()
+	var st := l.state_at("bldg_3_4", 2026.0)
+	_check("state_at: nothing at all = intact", bool(st["intact"]) and not bool(st["roof_gone"]) and float(st["roof_loss"]) == 0.0)
+	_check("consequences: every one off by default", not l.consequence_on("shelter") and not l.consequence_on("sleep")
+		and not l.consequence_on("nav") and not l.consequence_on("pv"))
+	l.set_world({"verdancy": 0.9})
+	_check("state_at: the world off and no record = intact", bool(l.state_at("bldg_3_4", 2026.0)["intact"]))
+	var facts := {"mat": RuinModel.Mat.WOOD, "seed": 0.5, "roof_class": RuinModel.RoofClass.SHINGLE}
+	l.set_building("bldg_3_4", {"years": 300.0})
+	var own := l.state_at("bldg_3_4", 2026.0, Vector2(3, 4), facts)
+	_check("state_at: an own record of 300 years has no roof", not bool(own["intact"]) and bool(own["roof_gone"])
+		and float(own["roof_loss"]) > RuinLayer.ROOF_GONE, str(own))
+	_check("state_at: its channels are RuinModel's", _near(float(own["roof_loss"]),
+		float(RuinModel.channels(300.0, 0.9, 1.0, 0.5, RuinModel.Mat.WOOD, 0.5, {}, RuinModel.RoofClass.SHINGLE)["roof_loss"])))
+	_check("state_at: a neighbour without a record is intact", bool(l.state_at("bldg_9_9", 2026.0, Vector2(9, 9), facts)["intact"]))
+	l.set_building("bldg_3_4", {"years": 8.0})
+	_check("state_at: 8 years still has its roof", not bool(l.state_at("bldg_3_4", 2026.0, Vector2(3, 4), facts)["roof_gone"]))
+	l.set_building("bldg_3_4", {})
+	l.paint_region(_square(200, 0, 20), {"years": 300.0})
+	_check("state_at: a region's record reaches the houses in it", bool(l.state_at("bldg_200_0", 2026.0, Vector2(200, 0), facts)["roof_gone"]))
+	_check("state_at: a house outside the region is intact", bool(l.state_at("bldg_3_4", 2026.0, Vector2(3, 4), facts)["intact"]))
+	_check("state_at: the tag's own middle finds the region", bool(l.state_at("bldg_205_3", 2026.0)["roof_gone"]))
+	l.undo_region()
+	l.set_field_recs({"bldg_50_50": {"wind": 0.95, "damage_y": 2020.0}})
+	var hit := l.state_at("bldg_50_50", 2026.0, Vector2(50, 50), facts)
+	_check("state_at: a passed disaster field strips the roof", bool(hit["roof_gone"]), str(hit))
+	_check("state_at: before the disaster's year it stood", not bool(l.state_at("bldg_50_50", 2019.0, Vector2(50, 50), facts)["roof_gone"]))
+	var a := l.state_at("bldg_50_50", 2026.0, Vector2(50, 50), facts)
+	_check("cache: the same question gives the same answer", is_same(a, l.state_at("bldg_50_50", 2026.0, Vector2(50, 50), facts)))
+	_check("cache: within a year step too", is_same(l.state_at("bldg_50_50", 2026.001, Vector2(50, 50), facts),
+		l.state_at("bldg_50_50", 2026.004, Vector2(50, 50), facts)))
+	l.set_field_recs({})
+	_check("cache: a record change is seen", bool(l.state_at("bldg_50_50", 2026.0, Vector2(50, 50), facts)["intact"]))
+	l.set_world({"on": true, "mode": "date", "abandoned_y": 1900.0})
+	_check("cache: a world change is seen, by date", bool(l.state_at("bldg_1_1", 2200.0, Vector2(1, 1), facts)["roof_gone"])
+		and not bool(l.state_at("bldg_1_1", 1901.0, Vector2(1, 1), facts)["roof_gone"]))
+	var t0 := Time.get_ticks_usec()
+	for i in 500:
+		l.state_at("bldg_1_1", 2200.0, Vector2(1, 1), facts)
+	_check("cache: 500 asks cost under 15 ms", Time.get_ticks_usec() - t0 < 15000, "%d us" % (Time.get_ticks_usec() - t0))
+	# The switch and its file.
+	_check("consequence: an unknown name is refused", not l.set_consequence("weather", true))
+	_check("consequence: off to off moves nothing", not l.set_consequence("shelter", false))
+	var ser := l.serialize()
+	_check("consequence: saved all off", ser.get("consequences") is Dictionary and not bool(ser["consequences"]["shelter"])
+		and (ser["consequences"] as Dictionary).size() == RuinLayer.CONSEQUENCES.size())
+	_check("consequence: shelter on", l.set_consequence("shelter", true) and l.consequence_on("shelter") and l.dirty)
+	var b := RuinLayer.new()
+	b.replace_with(l.serialize())
+	_check("consequence: the switch comes back from the file", b.consequence_on("shelter") and not b.consequence_on("nav"))
+	var old := RuinLayer.new()
+	old.replace_with({"v": 1, "world": {}})
+	_check("consequence: a file from before has them all off", not old.consequence_on("shelter"))
+	# The runtime's shelter test: off = never, on = a roofless house.
+	var rt := RuinRuntime.new()
+	rt.layer.set_building("bldg_3_4", {"years": 300.0})
+	_check("shelter off: a roofless house still shelters", not rt.roof_gone("bldg_3_4", Vector2(3, 4), facts))
+	rt.layer.set_consequence("shelter", true)
+	_check("shelter on: a roofless house does not", rt.roof_gone("bldg_3_4", Vector2(3, 4), facts))
+	_check("shelter on: an intact house still does", not rt.roof_gone("bldg_8_8", Vector2(8, 8), facts))
+	rt.free()
+	# Wiring, read as text.
+	var sh := FileAccess.get_file_as_string("res://core/shelter.gd")
+	var ld := FileAccess.get_file_as_string("res://core/terrain/terrain_loader.gd")
+	var pn := FileAccess.get_file_as_string("res://scenes/ui/ruins_panel.gd")
+	_check("wiring: the probe asks the loader, the loader asks the switch first, the panel has the box",
+		sh.contains("ruin_roof_gone") and ld.contains("func ruin_roof_gone") and ld.contains('consequence_on("shelter")')
+		and pn.contains("ruins_shelter") and pn.contains('set_consequence("shelter"'))

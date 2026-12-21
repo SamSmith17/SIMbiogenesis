@@ -80,6 +80,7 @@ func run(main: Node, harness: Node) -> Dictionary:
 			_ok(float(in_lv["rain"]) < float(out_lv["rain"]) and float(in_lv["wind"]) < float(out_lv["wind"]),
 				"indoors the rain and wind are quieter (rain %.2f -> %.2f, wind %.2f -> %.2f)" % [
 					float(out_lv["rain"]), float(in_lv["rain"]), float(out_lv["wind"]), float(in_lv["wind"])])
+		await _ruined_roof(tree, main, loader, sf, cam, base)
 
 	# --- a test carport on the open spot.
 	var site := Vector3(open_xz.x, gy, open_xz.y)
@@ -220,6 +221,77 @@ func _open_spot(main: Node, loader: Node, base: Vector3) -> Vector2:
 
 
 ## The nearest OSM building to `base` big enough to stand in.
+## F-045 phase 7: ruin the house to 300 years. "Ruined roofs let the rain in"
+## off = still a room; on = open; off again = a room. Restores the record.
+func _ruined_roof(tree: SceneTree, main: Node, loader: Node, sf: ShelterFx, cam: Camera3D, base: Vector3) -> void:
+	if not loader.has_method("ruins"):
+		_ok(false, "the loader has ruins")
+		return
+	# A mapped house with nothing else overhead (a tree or a placed prop over it
+	# would rightly keep the rain off).
+	var c := Vector2.INF
+	var at := Vector3.ZERO
+	var space := (main as Node3D).get_world_3d().direct_space_state
+	for b: Dictionary in _buildings_by_distance(loader, base, 12):
+		var bc: Vector2 = b["centroid"]
+		var fy := TerrainSurfaceQuery.ground_height_at(main, bc.x, bc.y)
+		var p0 := Vector3(bc.x, fy + 1.6, bc.y)
+		var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(p0, p0 + Vector3.UP * Shelter.UP_RAY_M))
+		if hit.is_empty():
+			c = bc
+			at = p0
+			break
+		print("shelter-check: house at (%.0f, %.0f) has %s overhead; next" % [bc.x, bc.y, str(hit.get("collider"))])
+	if not is_finite(c.x):
+		print("shelter-check: no mapped house with nothing else overhead; skipping the ruined-roof part")
+		return
+	cam.global_position = at
+	var layer: RuinLayer = (loader.call("ruins") as RuinRuntime).layer
+	var rs: Dictionary = loader.call("roof_surface_at", c.x, c.y)
+	var tag := str(rs.get("tag", ""))
+	var had: Dictionary = layer.buildings.get(tag, {}).duplicate(true)
+	var was_on := layer.consequence_on("shelter")
+	layer.set_building(tag, {"years": 300.0})
+	var st0: Dictionary = layer.state_at(tag, (loader.call("ruins") as RuinRuntime).now_y(), c)
+	print("shelter-check: ruined %s to 300 years: roof_loss %.2f" % [tag, float(st0.get("roof_loss", 0.0))])
+	for step: Array in [[false, true], [true, false], [false, true]]:
+		layer.set_consequence("shelter", step[0])
+		await _settle(tree, 1.5)
+		var p := Shelter.probe(main as Node3D, at)
+		var st := sf.state()
+		var cov: bool = step[1]
+		_ok((float(p["covered"]) > 0.95) == cov and (float(st["covered"]) > 0.5) == cov,
+			"300-year ruin, \"ruined roofs let the rain in\" %s: %s (probe %.2f, fx %.2f, %s)" % [
+				"on" if step[0] else "off", "covered" if cov else "not covered", float(p["covered"]),
+				float(st["covered"]), str(p["source"])])
+	layer.set_building(tag, had)
+	layer.set_consequence("shelter", was_on)
+
+
+func _buildings_by_distance(loader: Node, base: Vector3, n: int) -> Array:
+	var out: Array = []
+	var data: Array = loader.get("_buildings_data")
+	for i in data.size():
+		var d: Variant = data[i]
+		if not (d is Dictionary):
+			continue
+		var pts: Variant = (d as Dictionary).get("points", null)
+		if not (pts is PackedVector2Array) or (pts as PackedVector2Array).size() < 3:
+			continue
+		var c := Vector2.ZERO
+		for p in (pts as PackedVector2Array):
+			c += p
+		c /= float((pts as PackedVector2Array).size())
+		if not Geometry2D.is_point_in_polygon(c, pts):
+			continue
+		var pick: Dictionary = loader.call("pick_building_at_world", c.x, c.y)
+		if not bool(pick.get("valid", false)) or float(pick.get("area_m2", 0.0)) < 40.0:
+			continue
+		out.append({"centroid": c, "d": c.distance_to(Vector2(base.x, base.z))})
+	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["d"]) < float(b["d"]))
+	return out.slice(0, n)
+
+
 func _a_building(loader: Node, base: Vector3) -> Dictionary:
 	var best := {}
 	var best_d := 1e9

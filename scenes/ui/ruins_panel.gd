@@ -40,6 +40,8 @@ var _level_row: FormRow
 var _fields_box: VBoxContainer
 var _past_note: Label
 var _fields_sig := ""
+# ---- consequences (phase 7) ----
+var _shelter: CheckBox
 
 
 func _ready() -> void:
@@ -95,6 +97,11 @@ func _ready() -> void:
 		sl.value_changed.connect(_on_damage.bind(str(d[0]), float(d[2])))
 
 	_build_disasters(box)
+
+	var sh := FormRow.check("Shelter", "Ruined roofs let the rain in", _on_shelter,
+		"Off: ruins are only a look. On: a mapped house with more than half its roof gone keeps no rain or snow off the people and sounds inside it. Houses you placed are never affected.", "ruins_shelter")
+	_shelter = sh.control
+	box.add_child(sh)
 
 	_note = Label.new()
 	_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -170,7 +177,11 @@ func refresh() -> void:
 		(_dmg[d[0]][0] as HSlider).set_value_no_signal(v / float(d[2]))
 		(_dmg[d[0]][1] as Label).text = "none" if v <= 0.0 else \
 			(UiText.num(v, "m", 2) if d[0] == "flood_m" else UiText.pct(v))
-	_note.text = "Mapped houses only. Houses you placed stay as they are, and nothing in the simulation changes."
+	var sheltered := _layer != null and _layer.consequence_on("shelter")
+	_shelter.set_pressed_no_signal(sheltered)
+	_note.text = "Mapped houses only. Houses you placed stay as they are. " + \
+		("A roof more than half gone lets the rain in; nothing else in the simulation changes." if sheltered \
+		else "Nothing in the simulation changes.")
 	_marks.set_pressed_no_signal(bool(w.get("marks", false)))
 	_refresh_fields()
 	_filling = false
@@ -302,6 +313,12 @@ func _show_kind_rows() -> void:
 	_heading_row.visible = k == "tornado"
 	_radius_row.visible = k == "fire"
 	_level_row.visible = k == "flood"
+
+
+func _on_shelter(on: bool) -> void:
+	if _filling or _layer == null:
+		return
+	_layer.set_consequence("shelter", on)
 
 
 func _on_marks(on: bool) -> void:

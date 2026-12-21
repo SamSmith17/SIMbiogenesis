@@ -79,7 +79,9 @@ static func probe(owner: Node3D, pos: Vector3, exclude: Array = []) -> Dictionar
 	var loader := _loader(owner)
 	if loader != null and loader.has_method("roof_surface_at"):
 		var rs: Dictionary = loader.call("roof_surface_at", pos.x, pos.z)
-		if bool(rs.get("ok", false)) and pos.y < float(rs.get("y", -INF)):
+		# A ruined roof that has fallen in keeps nothing off (F-045 phase 7, opt-in).
+		if bool(rs.get("ok", false)) and pos.y < float(rs.get("y", -INF)) \
+				and not (loader.has_method("ruin_roof_gone") and bool(loader.call("ruin_roof_gone", rs))):
 			var base := _building_base(loader, pos)
 			if is_finite(base) and pos.y > base - 1.0:
 				out = from_rays(true, 0, 0, true)

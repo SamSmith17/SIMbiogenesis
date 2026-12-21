@@ -180,6 +180,19 @@ func condition_of(tag: String, centroid: Vector2) -> Dictionary:
 	return RuinModel.effective(layer.world, layer.own_for(tag, centroid), now_y())
 
 
+## Shelter consequence (phase 7): with "Ruined roofs let the rain in" on, a
+## mapped house whose roof is more than half gone keeps nothing off. `facts` as
+## RuinLayer.state_at. False whenever the consequence is off.
+func roof_gone(tag: String, centroid: Vector2, facts: Dictionary = {}) -> bool:
+	if not layer.consequence_on("shelter"):
+		return false
+	var f := facts
+	if not f.has("wet"):
+		f = facts.duplicate()
+		f["wet"] = _wet
+	return bool(layer.state_at(tag, now_y(), centroid, f)["roof_gone"])
+
+
 ## What the street builder asks for each house: its own record, packed. An empty
 ## Callable while no house has one.
 func own_callable() -> Callable:

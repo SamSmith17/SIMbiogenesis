@@ -16376,6 +16376,30 @@ func roof_surface_at(x: float, z: float) -> Dictionary:
 		"building_idx": bidx, "tag": BuildingBuilder.building_tag(poly)}
 
 
+## Shelter's ruin test (F-045 phase 7): does the mapped house roof_surface_at
+## answered for (`rs`) keep no rain off any more? False unless the world turned
+## "Ruined roofs let the rain in" on. The facts are the street's own (wall
+## material, wall seed, roof class), so the answer matches the drawn house.
+func ruin_roof_gone(rs: Dictionary) -> bool:
+	if _ruins == null or not is_instance_valid(_ruins) or not _ruins.layer.consequence_on("shelter"):
+		return false
+	var bidx := int(rs.get("building_idx", -1))
+	var d := _find_building_record(bidx)
+	if d.is_empty():
+		return false
+	var params := BuildingBuilder.resolve_building_params(d, get_building_style(bidx), get_street_style())
+	var poly: PackedVector2Array = params["poly"]
+	if poly.size() < 3:
+		return false
+	var roof: Dictionary = params["roof"]
+	var flat := str(roof.get("shape", "flat")) in ["flat", ""]
+	var facts := {"mat": RuinModel.wall_mat(int(params.get("wall_mode", 0))),
+		"seed": float(params.get("wall_seed", 0.0)),
+		"roof_class": RuinModel.RoofClass.FLAT if flat else RuinModel.roof_class(
+			float(BuildingStylePacks.ROOF_MAT_ALPHA.get(str(params.get("roof_material", "shingle")), 1.0)))}
+	return _ruins.roof_gone(str(rs.get("tag", BuildingBuilder.building_tag(poly))), BuildingBuilder.poly_centroid(poly), facts)
+
+
 var _building_aabbs: Array = []
 var _building_aabbs_n := -1
 
