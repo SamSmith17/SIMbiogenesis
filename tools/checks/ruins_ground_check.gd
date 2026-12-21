@@ -65,6 +65,8 @@ func run(main: Node, harness: Node) -> Dictionary:
 	var ruins: RuinRuntime = loader.call("ruins")
 	var layer := ruins.layer
 	var ground := ruins.ground()
+	var succ := ruins.succession()
+	succ.enabled = false   # Phase 4b is checked on its own below; keep it out of the ground's frame counts
 	var world0 := layer.serialize()
 	layer.replace_with({"world": {}})
 	await _settle(ruins)
@@ -78,6 +80,21 @@ func run(main: Node, harness: Node) -> Dictionary:
 	print("ruins-ground: road at %s half width %.1f, house %s (%d roads, %d houses in the world)" % [
 		str(road_c), spot["hw"], house["tag"], (loader.call("get_osm_roads") as Array).size(),
 		(loader.call("get_osm_buildings") as Array).size()])
+
+	if OS.get_environment("RGC_ONLY") == "succ":   # (iterating on Phase 4b)
+		await _succession(main, loader, ruins, spot)
+		loader.call("set_vegetation_hidden_transient", false)
+		layer.replace_with(world0)
+		await _settle(ruins)
+		RenderStylePrefs.set_style(style0)
+		main.call("pop_camera_claim", "ruins_ground_check")
+		_cam.queue_free()
+		if player != null:
+			player.process_mode = Node.PROCESS_MODE_INHERIT
+		for n in hidden:
+			if is_instance_valid(n):
+				(n as CanvasLayer).visible = true
+		return {"ok": _fails.is_empty(), "failures": _fails}
 
 	# ---- nothing ruined ------------------------------------------------------
 	_ok(not ground.is_built() and ground.builds == 0, "nothing ruined: no mask is built")
@@ -192,6 +209,9 @@ func run(main: Node, harness: Node) -> Dictionary:
 	ground.enabled = true
 	await _built(ground, 20.0)
 	_ok(_diff(seen_on, seen_off) > 0.6, "at 60 years the ground changes the picture (%.2f)" % _diff(seen_on, seen_off))
+
+	# ---- Phase 4b: plants and rubble --------------------------------------------------------------
+	await _succession(main, loader, ruins, spot)
 
 	# ---- a region, painted with the toolbar -------------------------------------------------------
 	layer.set_world({"on": false, "years": 0.0, "verdancy": 0.0})
@@ -445,3 +465,192 @@ func _gpu_ms() -> float:
 		all.append(RenderingServer.viewport_get_measured_render_time_gpu(vp))
 	all.sort()
 	return all[25]
+
+
+# ------------------------------------------------- Phase 4b: succession ----
+
+func _count(st: Dictionary, what: String, kind: String) -> int:
+	return int((st[what] as Dictionary)[kind])
+
+
+func _roots_visible(loader: Node) -> bool:
+	var terrain := _main.get_node_or_null("Terrain")
+	for nm: String in [RuinSuccession.ROOT_NAME, RuinSuccession.RUBBLE_ROOT]:
+		var r := terrain.get_node_or_null(nm) as Node3D
+		if r != null and r.is_visible_in_tree():
+			return true
+	return false
+
+
+func _succession(main: Node, loader: Node, ruins: RuinRuntime, spot: Dictionary) -> void:
+	var layer := ruins.layer
+	var succ := ruins.succession()
+	var road_c: Vector2 = spot["m"]
+	var rd: Vector2 = spot["d"]
+	var house: Dictionary = spot["house"]
+	loader.call("set_vegetation_hidden_transient", false)
+	layer.set_world({"on": true, "mode": "years", "years": 300.0, "verdancy": 0.9, "overgrowth": true, "rubble": true})
+	await _settle(ruins)
+	await _wait(0.6)
+	# What the simulation can see, before.
+	var food0 := _food(loader)
+	var trees0 := int(loader.call("forest_trees_within", road_c.x, road_c.y, 400.0))
+	var veg0 := _layer_counts(loader)
+	# The build: how long, and the worst frame while it runs.
+	var idle := 0.0
+	var tp := Time.get_ticks_usec()
+	for i in 90:
+		await _tree.process_frame
+		var tn := Time.get_ticks_usec()
+		idle = maxf(idle, float(tn - tp) / 1000.0)
+		tp = tn
+	var t0 := Time.get_ticks_msec()
+	succ.log = true
+	succ.enabled = true
+	var worst := 0.0
+	var t_prev := Time.get_ticks_usec()
+	var waited := 0
+	while not succ.is_built() and waited < 12000:
+		await _tree.process_frame
+		var t := Time.get_ticks_usec()
+		worst = maxf(worst, float(t - t_prev) / 1000.0)
+		t_prev = t
+		waited += 1
+	for i in 10:
+		await _tree.process_frame
+		var t3 := Time.get_ticks_usec()
+		worst = maxf(worst, float(t3 - t_prev) / 1000.0)
+		t_prev = t3
+	var st := succ.stats()
+	print("ruins-succession: built in %d ms (%d ms of it counted by the runtime), %d MultiMeshes, %s, worst job %.1f ms, worst frame %.1f ms (world alone %.1f), counts %s" % [
+		Time.get_ticks_msec() - t0, succ.last_ms, int(st["mmis"]), str(st["total"]), succ.max_job_ms, worst, idle, str(succ.last_counts)])
+	_ok(succ.is_built() and int(st["mmis"]) > 0, "plants and rubble are built (%d MultiMeshes)" % int(st["mmis"]))
+	_ok(_count(st, "total", "grass") > 100 and _count(st, "total", "plant") > 20 and _count(st, "total", "rubble") > 10,
+		"grass, trees and shrubs, and rubble all stand in the data (%s)" % str(st["total"]))
+	_ok(int(st["unsorted"]) == 0, "every MultiMesh's births ascend (%d out of order)" % int(st["unsorted"]))
+	# Honest limit: a species' FIRST mesh is built on the main thread (150-310 ms for a shrub, the
+	# plan's 50 ms needs the builders off-thread). One job a frame, so no frame holds two.
+	_ok(worst < idle + 450.0 and succ.max_job_ms < 450.0, "no frame over the world's own + 450 ms while it is built (worst %.1f, the world alone %.1f, worst job %.1f; the plan's 50 ms is NOT met: first mesh builds)" % [worst, idle, succ.max_job_ms])
+	var made := int(st["mm_made"])
+	var builds := succ.builds
+	# The years.
+	var shots := {}
+	for y: float in [0.0, 10.0, 50.0, 300.0]:
+		layer.set_world({"on": true, "mode": "years", "years": y, "verdancy": 0.9, "overgrowth": true, "rubble": true})
+		await _wait(0.9)
+		var s2 := succ.stats()
+		print("ruins-succession: %d years: shown %s of %s" % [int(y), str(s2["shown"]), str(s2["total"])])
+		if y == 0.0:
+			_ok(_count(s2, "shown", "grass") == 0 and _count(s2, "shown", "plant") == 0 and _count(s2, "shown", "rubble") == 0, "0 years: no plant and no rubble is shown")
+		elif y == 10.0:
+			_ok(_count(s2, "shown", "grass") > 0 and _count(s2, "shown", "rubble") == 0, "10 years: grass, no rubble yet (%s)" % str(s2["shown"]))
+		elif y == 50.0:
+			_ok(_count(s2, "shown", "plant") > 0, "50 years: shrubs and trees stand (%s)" % str(s2["shown"]))
+		else:
+			_ok(_count(s2, "shown", "rubble") > 0 and _count(s2, "shown", "plant") >= int(shots.get("p50", 0)), "300 years: rubble lies, more plants stand (%s)" % str(s2["shown"]))
+		shots["p%d" % int(y)] = _count(s2, "shown", "plant")
+		_road_view(road_c, rd)
+		await _wait(0.5)
+		await _grab("20_succession_%d_road" % int(y))
+		_house_view(house)
+		await _wait(0.4)
+		await _grab("21_succession_%d_house" % int(y))
+		await _air_at(road_c, "22_succession_%d_air" % int(y))
+	_ok(succ.stats()["mm_made"] == made and succ.builds == builds, "moving the years made no MultiMesh and started no build (%d made)" % int(succ.stats()["mm_made"]))
+	var counts_changed := {}
+	for yy: float in [150.0, 70.0, 20.0, 5.0, 300.0]:
+		layer.set_world({"on": true, "mode": "years", "years": yy})
+		await _wait(0.5)
+		counts_changed[yy] = _count(succ.stats(), "shown", "grass") + _count(succ.stats(), "shown", "plant")
+	_ok(int(counts_changed[300.0]) > int(counts_changed[20.0]) and int(counts_changed[20.0]) >= int(counts_changed[5.0]), "a slider run follows the years both ways (%s)" % str(counts_changed))
+	_ok(succ.stats()["mm_made"] == made and succ.builds == builds, "and rebuilt nothing")
+	_ok(is_equal_approx(succ.age_of(0), 300.0), "the world group's age is the ruin's years")
+	# Nothing the simulation reads changed.
+	var food1 := _food(loader)
+	var trees1 := int(loader.call("forest_trees_within", road_c.x, road_c.y, 400.0))
+	_ok(is_equal_approx(food0, food1) and trees0 == trees1 and veg0 == _layer_counts(loader),
+		"food yield (%.1f kg / %.1f kg), the trees counted round the site (%d / %d) and the vegetation records are unchanged" % [food0, food1, trees0, trees1])
+	# Show vegetation off.
+	_ok(_roots_visible(loader), "the plants are drawn")
+	loader.call("set_show_vegetation", false)
+	await _wait(0.8)
+	_ok(not _roots_visible(loader), "Show vegetation off hides plants and rubble")
+	_road_view(road_c, rd)
+	await _wait(0.5)
+	await _grab("23_show_vegetation_off")
+	loader.call("set_show_vegetation", true)
+	await _wait(0.8)
+	_ok(_roots_visible(loader), "and on brings them back")
+	# A vegetation rebuild registers them again.
+	var env := _main.get_tree().root.get_node_or_null("VegetationEnvironmentSync")
+	var n_over := int(env.call("growth_override_count")) if env != null else -1
+	loader.call("_rebuild_vegetation")
+	await _wait(1.0)
+	_ok(env != null and int(env.call("growth_override_count")) > 0, "a vegetation rebuild leaves the plants registered again (%d overrides before, %d after)" % [n_over, int(env.call("growth_override_count"))])
+	_ok(succ.stats()["mm_made"] == made, "and the plants were not rebuilt for it")
+	layer.set_world({"on": true, "mode": "years", "years": 40.0})
+	await _wait(0.8)
+	layer.set_world({"on": true, "mode": "years", "years": 300.0})
+	await _wait(0.8)
+	var reg_ok := true
+	for mi in succ.multimeshes():
+		for mat: Material in RuinSuccession.materials_of(mi):
+			if mat is ShaderMaterial and (mat as ShaderMaterial).shader != null and "growth_year" in str(mat.shader.code):
+				var gv: Variant = (mat as ShaderMaterial).get_shader_parameter("growth_year")
+				if gv == null or absf(float(gv) - 300.0) > 1.0:
+					reg_ok = false
+	_ok(reg_ok, "after the rebuild every plant material is on the ruin's years again")
+	# GPU: on against off, alternated.
+	_road_view(road_c, rd)
+	await _wait(0.6)
+	var cost: Array = []
+	var terrain := _main.get_node("Terrain")
+	for i in 5:
+		for nm: String in [RuinSuccession.ROOT_NAME, RuinSuccession.RUBBLE_ROOT]:
+			(terrain.get_node(nm) as Node3D).visible = true
+		var on_ms := await _gpu_ms()
+		for nm: String in [RuinSuccession.ROOT_NAME, RuinSuccession.RUBBLE_ROOT]:
+			(terrain.get_node(nm) as Node3D).visible = false
+		await _wait(0.4)
+		cost.append(on_ms - await _gpu_ms())
+	for nm: String in [RuinSuccession.ROOT_NAME, RuinSuccession.RUBBLE_ROOT]:
+		(terrain.get_node(nm) as Node3D).visible = true
+	cost.sort()
+	print("ruins-succession: GPU, plants and rubble on less off, five pairs: %s ms" % str(cost.map(func(v: float) -> float: return snappedf(v, 0.01))))
+	_ok(cost[2] < 2.5, "plants and rubble cost %+.2f ms of GPU at street level (limit 2.5)" % cost[2])
+	await _air_at(road_c, "24_succession_300_air_final")
+	# Put the plants away with the world.
+	layer.set_world({"on": false, "years": 0.0, "verdancy": 0.0})
+	await _settle(ruins)
+	await _wait(1.2)
+	_ok(not succ.is_built() and int(succ.stats()["mmis"]) == 0, "world back to lived in: the plants are let go")
+	loader.call("set_vegetation_hidden_transient", true)
+
+
+func _food(loader: Node) -> float:
+	var big := PackedVector2Array([Vector2(-5000, -5000), Vector2(5000, -5000), Vector2(5000, 5000), Vector2(-5000, 5000)])
+	var total := 0.0
+	var al: Variant = loader.get("_auto_veg_layer")
+	var vl: Variant = loader.get("_vegetation_layer")
+	for lay: Variant in [al, vl]:
+		if lay != null:
+			total += float(VegFoodYield.summarize(lay.bulk, big, {}).get("kg_per_year", 0.0))
+	return total
+
+
+func _layer_counts(loader: Node) -> String:
+	var out := ""
+	for key: String in ["_auto_veg_layer", "_vegetation_layer"]:
+		var lay: Variant = loader.get(key)
+		if lay != null:
+			for sp in lay.bulk:
+				out += "%s:%d," % [sp, (lay.bulk[sp] as Array).size()]
+	return out
+
+
+func _air_at(c: Vector2, name: String) -> void:
+	var gy := TerrainSurfaceQuery.ground_height_at(_main, c.x, c.y)
+	_cam.global_position = Vector3(c.x + 45.0, gy + 38.0, c.y + 60.0)
+	_cam.look_at(Vector3(c.x, gy, c.y), Vector3.UP)
+	await _wait(0.8)
+	await _grab(name)

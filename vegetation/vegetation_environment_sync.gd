@@ -10,7 +10,8 @@ const LEAF_CANOPY_SHADER := "res://vegetation/leaf_canopy.gdshader"
 const GRASS_SHADER := "res://vegetation/grass.gdshader"
 ## The blade, flower and carpet shaders of lawns and meadows (SwardRuntime).
 const SWARD_SHADERS := ["res://vegetation/sward/sward_blade.gdshader",
-	"res://vegetation/sward/sward_flower.gdshader", "res://vegetation/sward/sward_carpet.gdshader"]
+	"res://vegetation/sward/sward_flower.gdshader", "res://vegetation/sward/sward_carpet.gdshader",
+	"res://vegetation/ruins/ruin_tuft.gdshader"]
 const BARK_SHADER := "res://vegetation/bark.gdshader"
 ## Phase 3b impostors share the full foliage seasonal uniform set (the shader
 ## masks its own bark pixels internally).
@@ -64,6 +65,7 @@ func clear_registered_materials() -> void:
 	_material_deciduousness.clear()
 	_grass_materials.clear()
 	_bark_materials.clear()
+	_growth_override.clear()
 	VegetationWindDriver.clear_registered_materials()
 
 
@@ -350,6 +352,29 @@ var _growth_year := 0.0
 var _growth_freeze := 0.0
 
 
+## A material that runs on its OWN year (the ruined street's plants, F-045 4b:
+## the ruin's years, not the calendar's). `year_rel` is in the same units as
+## set_growth's. Cleared with the registrations; whoever set it sets it again
+## when it registers its batches (RuinSuccession.reregister_existing).
+var _growth_override := {}
+
+
+func set_growth_override(mat: Material, year_rel: float) -> void:
+	if mat == null:
+		return
+	_growth_override[mat] = year_rel
+	if mat is ShaderMaterial:
+		(mat as ShaderMaterial).set_shader_parameter("growth_year", year_rel)
+
+
+func clear_growth_override(mat: Material) -> void:
+	_growth_override.erase(mat)
+
+
+func growth_override_count() -> int:
+	return _growth_override.size()
+
+
 func set_growth(year_rel: float, frozen: bool) -> void:
 	_growth_year = year_rel
 	_growth_freeze = 1.0 if frozen else 0.0
@@ -465,7 +490,7 @@ func _push_foliage(sm: ShaderMaterial) -> void:
 	sm.set_shader_parameter("snow_amount", _snow)
 	sm.set_shader_parameter("snow_depth_m", _snow_depth)
 	sm.set_shader_parameter("summer", _summer)
-	sm.set_shader_parameter("growth_year", _growth_year)
+	sm.set_shader_parameter("growth_year", float(_growth_override.get(sm, _growth_year)))
 	sm.set_shader_parameter("growth_freeze", _growth_freeze)
 	_push_fruit(sm)
 
@@ -480,7 +505,7 @@ func _push_grass(gm: ShaderMaterial) -> void:
 	gm.set_shader_parameter("snow_amount", _snow)
 	gm.set_shader_parameter("snow_depth_m", _snow_depth)
 	gm.set_shader_parameter("growth", _grass_growth)
-	gm.set_shader_parameter("growth_year", _growth_year)
+	gm.set_shader_parameter("growth_year", float(_growth_override.get(gm, _growth_year)))
 	gm.set_shader_parameter("growth_freeze", _growth_freeze)
 
 
@@ -490,5 +515,5 @@ func _push_bark(bm: ShaderMaterial) -> void:
 	# Bark darkens with the canopy at dusk (it received no night uniform
 	# before — lit trunks poked out of near-black foliage).
 	bm.set_shader_parameter("night_factor", _night_factor)
-	bm.set_shader_parameter("growth_year", _growth_year)
+	bm.set_shader_parameter("growth_year", float(_growth_override.get(bm, _growth_year)))
 	bm.set_shader_parameter("growth_freeze", _growth_freeze)

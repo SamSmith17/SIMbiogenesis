@@ -11727,7 +11727,7 @@ func _floor_moss_effective() -> float:
 var _veg_hidden := false
 var _veg_hide_poll := 0.0
 const VEG_ROOT_NAMES: Array[String] = ["Vegetation", "AutoVegetation", "Sward",
-	VegDeadwood.ROOT_NAME, "VegLeafFall", "VegWindDebris"]
+	RuinSuccession.ROOT_NAME, RuinSuccession.RUBBLE_ROOT, VegDeadwood.ROOT_NAME, "VegLeafFall", "VegWindDebris"]
 
 
 func show_vegetation() -> bool:

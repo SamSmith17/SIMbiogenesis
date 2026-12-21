@@ -35,6 +35,7 @@ var _rebuild_in := -1.0
 var _save_in := -1.0
 var _marks_key := ""
 var _ground: RuinGroundRuntime
+var _succession: RuinSuccessionRuntime
 
 
 ## `load_file` false = a fresh start: nothing is read, edits are still kept.
@@ -50,6 +51,10 @@ func setup(loader: Node, main: Node, path: String, load_file: bool) -> void:
 	_ground.name = "Ground"
 	_ground.setup(self, loader)
 	add_child(_ground)
+	_succession = RuinSuccessionRuntime.new()
+	_succession.name = "Succession"
+	_succession.setup(self, loader)
+	add_child(_succession)
 
 
 func _process(delta: float) -> void:
@@ -242,6 +247,11 @@ func _rebuild() -> void:
 	_everywhere = false
 	_loader.call("rebuild_street_for_ruins", tags, all)
 	refresh()
+
+
+## The plants and rubble's keeper (checks read it).
+func succession() -> RuinSuccessionRuntime:
+	return _succession
 
 
 ## The ground mask's keeper (checks read it).

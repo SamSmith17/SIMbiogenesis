@@ -591,6 +591,7 @@ static func rebuild(terrain: Node3D, layer: VegetationLayer,
 	# intentionally runs after auto-scatter) permanently drops auto-scattered
 	# trees/grass from seasonal + wind uniform updates.
 	AutoVegetationRuntime.reregister_existing(terrain)
+	RuinSuccession.reregister_existing(terrain)
 
 
 ## Detach BEFORE freeing: a queue_freed batch stays in the tree until the end
@@ -614,6 +615,8 @@ static func reregister_existing(terrain: Node3D) -> void:
 	# that run after an await MUST is_instance_valid(terrain) before calling.
 	if terrain == null:
 		return
+	# The ruined street's plants share the same registrations (F-045 4b).
+	RuinSuccession.reregister_existing(terrain)
 	var root := terrain.get_node_or_null("Vegetation") as Node3D
 	if root == null:
 		return

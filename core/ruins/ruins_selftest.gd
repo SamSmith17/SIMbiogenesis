@@ -8,7 +8,7 @@ extends SceneTree
 ## Run: Godot.exe.exe --headless --path . --script core/ruins/ruins_selftest.gd
 ##      (--import first: RuinModel and RuinLayer are class_names)
 
-const EXPECTED_CHECKS := 252
+const EXPECTED_CHECKS := 313
 
 const INC := "res://core/ruins/ruin_look.gdshaderinc"
 const CHANNELS := ["grime", "peel", "moss", "rust", "crack", "glass", "roof_loss", "wall_loss",
@@ -47,6 +47,9 @@ func _initialize() -> void:
 	_test_materials()
 	_test_ground()
 	_test_ground_shader()
+	_test_succession()
+	_test_succession_world()
+	_test_succession_wiring()
 	if EXPECTED_CHECKS > 0 and _checks != EXPECTED_CHECKS:
 		_fails += 1
 		push_error("FAIL: ran %d checks, expected %d (a test function was cut short?)" % [_checks, EXPECTED_CHECKS])
@@ -631,3 +634,170 @@ func _test_ground_shader() -> void:
 		sh != null and sh.get_shader_uniform_list().size() > 10 and not sh.get_shader_uniform_list().is_empty())
 	var sh2 := load("res://core/terrain/terrain_detail_no_sdfgi.gdshader") as Shader
 	_check("so does the no-SDFGI one", sh2 != null and sh2.get_shader_uniform_list().size() > 10)
+
+# ------------------------------------------------------- Phase 4b: plants ----
+
+func _street_input(world: Dictionary, regions: Array = [], recs: Dictionary = {}, caps: Dictionary = {}) -> Dictionary:
+	var houses: Array = []
+	for i in 6:
+		for j in 3:
+			var o := Vector2(float(i) * 22.0, 14.0 + float(j) * 22.0)
+			houses.append({"points": PackedVector2Array([o, o + Vector2(12, 0), o + Vector2(12, 10), o + Vector2(0, 10)])})
+	var roads := [{"points": PackedVector2Array([Vector2(-20, 4), Vector2(150, 4)]), "half_width_m": 4.0}]
+	return {"houses": houses, "roads": roads, "regions": regions, "recs": recs, "world": world, "now_y": 2026.0,
+		"centre": Vector2(60, 30), "radius": 200.0, "seed": 5, "caps": caps if not caps.is_empty() else {"woody": 6000, "grass": 20000, "rubble": 4000},
+		"trees": PackedStringArray(["birch", "alder"]), "shrubs": PackedStringArray(["blackberry"])}
+
+
+func _test_succession() -> void:
+	var a := RuinSuccession.h01(3, 4, 5)
+	_check("the hash is steady and 0..1", a == RuinSuccession.h01(3, 4, 5) and a >= 0.0 and a < 1.0 and a != RuinSuccession.h01(3, 4, 6))
+	var lo := 1.0
+	var hi := 0.0
+	for i in 400:
+		var v := RuinSuccession.h01(i, i * 7, 1)
+		lo = minf(lo, v)
+		hi = maxf(hi, v)
+	_check("the hash spreads over 0..1", lo < 0.05 and hi > 0.95, "%f %f" % [lo, hi])
+	_check("verdancy in four steps", RuinSuccession.verdancy_step(0.0) == 0 and RuinSuccession.verdancy_step(0.34) == 1 \
+		and RuinSuccession.verdancy_step(0.7) == 2 and RuinSuccession.verdancy_step(1.0) == 3)
+	_check("more verdancy keeps more", RuinSuccession.keep_share(0) < RuinSuccession.keep_share(1) \
+		and RuinSuccession.keep_share(2) < RuinSuccession.keep_share(3) and RuinSuccession.keep_share(3) == 1.0)
+	for r: float in [0.0, 0.5, 0.999]:
+		var g := RuinSuccession.delay_for(RuinSuccession.KIND_GRASS, RuinSuccession.WHERE_RIM, r)
+		var sh := RuinSuccession.delay_for(RuinSuccession.KIND_SHRUB, RuinSuccession.WHERE_RIM, r)
+		var t := RuinSuccession.delay_for(RuinSuccession.KIND_TREE, RuinSuccession.WHERE_RIM, r)
+		_check("delays by kind %.2f" % r, g >= 1.0 and g <= 4.0 and sh >= 4.0 and sh <= 12.0 and t >= 8.0 and t <= 25.0, "%f %f %f" % [g, sh, t])
+		for k in 3:
+			_check("inside a footprint nothing before 40 years (%d, %.2f)" % [k, r],
+				RuinSuccession.delay_for(k, RuinSuccession.WHERE_INSIDE, r) >= 40.0)
+		_check("a road's middle is slower than its edge", RuinSuccession.delay_for(0, RuinSuccession.WHERE_ROAD_MIDDLE, r) \
+			> RuinSuccession.delay_for(0, RuinSuccession.WHERE_ROAD_EDGE, r))
+	var births := PackedFloat32Array([0.5, 1.0, 1.0, 2.5, 9.0])
+	_check("born_count: none before the first", RuinSuccession.born_count(births, 0.2) == 0)
+	_check("born_count: ties count", RuinSuccession.born_count(births, 1.0) == 3)
+	_check("born_count: all after the last", RuinSuccession.born_count(births, 99.0) == 5)
+	_check("born_count: empty", RuinSuccession.born_count(PackedFloat32Array(), 5.0) == 0)
+	_check("ascending test", RuinSuccession.is_ascending(births) and not RuinSuccession.is_ascending(PackedFloat32Array([2.0, 1.0])))
+	var y1 := RuinSuccession.rubble_year(0.3, RuinModel.Mat.WOOD)
+	var y2 := RuinSuccession.rubble_year(0.8, RuinModel.Mat.WOOD)
+	_check("rubble comes with the loss, later for more", y1 > 0.0 and y2 > y1, "%f %f" % [y1, y2])
+	_check("masonry holds longer than wood", RuinSuccession.rubble_year(1.1, RuinModel.Mat.MASONRY) > RuinSuccession.rubble_year(1.1, RuinModel.Mat.WOOD))
+	for v in 2:
+		var mesh := RuinSuccession.rubble_mesh(v)
+		var arr := mesh.surface_get_arrays(0)
+		var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		var ns: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+		var ix: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+		var bad := 0
+		for t in ix.size() / 3:
+			var n := (vs[ix[t * 3 + 1]] - vs[ix[t * 3]]).cross(vs[ix[t * 3 + 2]] - vs[ix[t * 3]])
+			if n.dot(ns[ix[t * 3]]) >= 0.0:
+				bad += 1
+		_check("rubble shape %d: every triangle clockwise from outside" % v, bad == 0 and ix.size() >= 36, "%d bad" % bad)
+	_check("rubble shapes differ", RuinSuccession.rubble_mesh(0).get_aabb() != RuinSuccession.rubble_mesh(1).get_aabb())
+
+
+func _test_succession_world() -> void:
+	var world := {"on": true, "mode": "years", "years": 100.0, "verdancy": 1.0, "pace": 1.0, "overgrowth": true, "rubble": true}
+	var r1 := RuinSuccession.generate(_street_input(world))
+	var r2 := RuinSuccession.generate(_street_input(world))
+	_check("the same input gives the same plants", (r1["woody"] as Array).size() == (r2["woody"] as Array).size() \
+		and (r1["woody"] as Array).size() > 20 and str((r1["woody"] as Array)[3]) == str((r2["woody"] as Array)[3]))
+	_check("and the same rubble and grass", str((r1["rubble"] as Array)[1]) == str((r2["rubble"] as Array)[1]) \
+		and (r1["grass"] as Array).size() == (r2["grass"] as Array).size() and (r1["grass"] as Array).size() > 50)
+	_check("every house stands in it", int(r1["n_houses"]) == 18)
+	var ok_sorted := true
+	for k: String in ["woody", "grass", "rubble"]:
+		var arr: Array = r1[k]
+		for i in range(1, arr.size()):
+			ok_sorted = ok_sorted and float(arr[i]["birth"]) >= float(arr[i - 1]["birth"])
+	_check("records are sorted by birth", ok_sorted)
+	var min_grass := 99.0
+	var min_shrub := 99.0
+	var min_tree := 99.0
+	var inside_ok := true
+	for rec: Dictionary in r1["woody"]:
+		if int(rec["kind"]) == RuinSuccession.KIND_SHRUB:
+			min_shrub = minf(min_shrub, float(rec["birth"]))
+		else:
+			min_tree = minf(min_tree, float(rec["birth"]))
+	for rec: Dictionary in r1["grass"]:
+		min_grass = minf(min_grass, float(rec["birth"]))
+	_check("no plant before its delay (grass 1, shrubs 4, trees 8)", min_grass >= 1.0 and min_shrub >= 4.0 and min_tree >= 8.0, "%f %f %f" % [min_grass, min_shrub, min_tree])
+	_check("the species are the ones given", (r1["woody"] as Array).all(func(rec: Dictionary) -> bool: return str(rec["sp"]) in ["birch", "alder", "blackberry"]))
+	_check("trees and shrubs and grass all stand", min_shrub < 99.0 and min_tree < 99.0 and min_grass < 99.0)
+	_check("a few years in only grass and a little else is born",
+		RuinSuccession.born_count(_births(r1["grass"]), 5.0) > 0 and RuinSuccession.born_count(_births(r1["woody"]), 3.0) == 0)
+	_check("at year 0 not one plant and not one rubble clump",
+		RuinSuccession.born_count(_births(r1["grass"]), 0.0) == 0 and RuinSuccession.born_count(_births(r1["woody"]), 0.0) == 0 \
+		and RuinSuccession.born_count(_births(r1["rubble"]), 0.0) == 0)
+	_check("rubble waits for the roof and walls (nothing in the first years)", (r1["rubble"] as Array).size() > 20 \
+		and float((r1["rubble"] as Array)[0]["birth"]) > 5.0)
+	_check("more of everything stands later", RuinSuccession.born_count(_births(r1["woody"]), 300.0) > RuinSuccession.born_count(_births(r1["woody"]), 30.0))
+	# Caps, nearest first.
+	var capped := RuinSuccession.generate(_street_input(world, [], {}, {"woody": 30, "grass": 50, "rubble": 10}))
+	_check("caps are kept", (capped["woody"] as Array).size() <= 30 and (capped["grass"] as Array).size() <= 50 and (capped["rubble"] as Array).size() <= 10)
+	_check("a cap keeps records, still sorted", (capped["woody"] as Array).size() == 30 and RuinSuccession.is_ascending(_births(capped["woody"])))
+	var none := RuinSuccession.generate(_street_input(world, [], {}, {"woody": 0, "grass": 0, "rubble": 0}))
+	_check("a cap of 0 draws nothing (Low has no grass)", (none["grass"] as Array).is_empty() and (none["woody"] as Array).is_empty())
+	var low := RenderProfile.ruin_profile(RenderProfile.QUALITY_LOW)
+	var med := RenderProfile.ruin_profile(RenderProfile.QUALITY_MEDIUM)
+	var high := RenderProfile.ruin_profile(RenderProfile.QUALITY_HIGH)
+	_check("the tiers: High 6000 / 20000, Medium half, Low a quarter and no grass",
+		int(high["woody"]) == 6000 and int(high["grass"]) == 20000 and int(med["woody"]) == 3000 and int(med["grass"]) == 10000 \
+		and int(low["woody"]) == 1500 and int(low["grass"]) == 0)
+	# Verdancy only adds.
+	var lean := RuinSuccession.generate(_street_input({"on": true, "mode": "years", "years": 100.0, "verdancy": 0.0, "overgrowth": true, "rubble": true}))
+	_check("a bleak world has fewer plants than a lush one", (lean["woody"] as Array).size() + (lean["grass"] as Array).size() \
+		< ((r1["woody"] as Array).size() + (r1["grass"] as Array).size()) * 0.5)
+	# Switches.
+	var no_plants := RuinSuccession.generate(_street_input({"on": true, "mode": "years", "years": 50.0, "overgrowth": false, "rubble": true}))
+	_check("overgrowth off: no plants, rubble stays", (no_plants["woody"] as Array).is_empty() and (no_plants["grass"] as Array).is_empty() and not (no_plants["rubble"] as Array).is_empty())
+	var no_rub := RuinSuccession.generate(_street_input({"on": true, "mode": "years", "years": 50.0, "overgrowth": true, "rubble": false}))
+	_check("rubble off: no rubble", (no_rub["rubble"] as Array).is_empty() and not (no_rub["woody"] as Array).is_empty())
+	var off := RuinSuccession.generate(_street_input({"on": false}))
+	_check("a lived-in world has nothing", (off["woody"] as Array).is_empty() and (off["grass"] as Array).is_empty() and (off["rubble"] as Array).is_empty())
+	# The own group: a dated house follows the calendar.
+	var poly := PackedVector2Array([Vector2(-5, -5), Vector2(300, -5), Vector2(300, 100), Vector2(-5, 100)])
+	var own := RuinSuccession.generate(_street_input({"on": false}, [{"poly": poly, "rec": {"mode": "date", "abandoned_y": 1990.0, "verdancy": 0.9}}]))
+	var own_g := (own["grass"] as Array).filter(func(rec: Dictionary) -> bool: return int(rec["group"]) == RuinSuccession.GROUP_OWN)
+	_check("a region has its own group with births from the year it was left", own_g.size() > 10 \
+		and float(own_g[0]["birth"]) >= -10.0 + 1.0 and float(own_g[0]["birth"]) < 0.0, "%d" % own_g.size())
+	_check("and the world group is empty while the world is lived in", (own["grass"] as Array).all(func(rec: Dictionary) -> bool: return int(rec["group"]) == RuinSuccession.GROUP_OWN))
+	_check("the own group's age is the calendar, the world's the ruin's years",
+		_near(RuinSuccession.age_for(RuinSuccession.GROUP_OWN, world, 2026.5), 26.5) \
+		and _near(RuinSuccession.age_for(RuinSuccession.GROUP_WORLD, world, 2026.5), 100.0) \
+		and RuinSuccession.age_for(RuinSuccession.GROUP_WORLD, {"on": false}, 2026.5) == 0.0)
+	var kept := RuinSuccession.generate(_street_input({"on": false}, [{"poly": poly, "rec": {"keep": true}}]))
+	_check("a kept house grows nothing", (kept["woody"] as Array).is_empty() and (kept["grass"] as Array).is_empty())
+
+
+func _births(arr: Array) -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	for rec: Dictionary in arr:
+		out.append(float(rec["birth"]))
+	return out
+
+
+func _test_succession_wiring() -> void:
+	var env := FileAccess.get_file_as_string("res://vegetation/vegetation_environment_sync.gd")
+	_check("the env sync has the year override and reads it in all three pushes",
+		env.contains("func set_growth_override") and env.contains("func clear_growth_override") \
+		and env.count("_growth_override.get(") == 3)
+	_check("the override is dropped with the registrations", env.contains("\t_growth_override.clear()"))
+	_check("the tuft shader is a registered grass shader", env.contains("ruin_tuft.gdshader"))
+	var sh := FileAccess.get_file_as_string("res://vegetation/ruins/ruin_tuft.gdshader")
+	_check("the tuft shader grows from its birth by the group's year", sh.contains("growth_year - INSTANCE_CUSTOM.x") and sh.contains("uniform float growth_year"))
+	var loader := FileAccess.get_file_as_string("res://core/terrain/terrain_loader.gd")
+	_check("both roots are hidden with Show vegetation", loader.contains("RuinSuccession.ROOT_NAME, RuinSuccession.RUBBLE_ROOT"))
+	var veg := FileAccess.get_file_as_string("res://vegetation/vegetation_runtime.gd")
+	_check("a vegetation rebuild registers the plants again", veg.contains("RuinSuccession.reregister_existing(terrain)"))
+	var rt := FileAccess.get_file_as_string("res://core/ruins/ruin_succession_runtime.gd")
+	_check("the runtime builds under a frame claim and detaches before freeing", rt.contains("FramePacer.claim") and rt.contains("remove_child(gn)"))
+	_check("no year goes into the settings (only a private group key)", not rt.contains("KEY_NOW") and RuinSuccession.settings_for({}, "birch", 0, false)["ruin_group"] == "world" \
+		and RuinSuccession.settings_for({}, "birch", 1, false)["ruin_group"] == "own" \
+		and not RuinSuccession.settings_for({"growth_year": 5.0}, "birch", 0, false).has("growth_year"))
+	_check("the pioneer species have their own years and long lives", float(RuinSuccession.settings_for({}, "birch", 0, false)["birch_growth_years"]) > 0.0 \
+		and float(RuinSuccession.settings_for({}, "birch", 0, false)["birch_lifespan_years"]) >= 300.0)
+

@@ -340,6 +340,22 @@ static func weather_look_profile(quality: int) -> Dictionary:
 	return {"particles": 1.0, "hail": true, "ice_dust": true, "drift": true}
 
 
+## Plants and rubble on a ruined street (F-045 Phase 4b, RuinSuccession):
+##   woody   most trees and shrubs drawn   grass   most grass tufts drawn
+##   rubble  most rubble clumps drawn      radius_m  how far from the site
+## Low draws a quarter of High's and no grass; Medium half. Separate from the
+## generated forest's caps. Unknown levels fall back to HIGH.
+static func ruin_profile(quality: int) -> Dictionary:
+	match quality:
+		QUALITY_LOW:
+			return {"woody": 1500, "grass": 0, "rubble": 1000, "radius_m": 300.0}
+		QUALITY_MEDIUM:
+			return {"woody": 3000, "grass": 10000, "rubble": 2000, "radius_m": 380.0}
+		QUALITY_ULTRA:
+			return {"woody": 9000, "grass": 30000, "rubble": 6000, "radius_m": 500.0}
+	return {"woody": 6000, "grass": 20000, "rubble": 4000, "radius_m": 450.0}
+
+
 ## Persisted 3D render scale. Kept here with the other render settings so there
 ## is one place that knows the config path and section.
 static func load_render_scale(fallback: float) -> float:
