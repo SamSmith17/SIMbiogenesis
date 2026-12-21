@@ -2133,7 +2133,7 @@ Godot.exe.exe --headless --path . --script core/terrain/terrain_seam_diag_run.gd
 # elements/wall picking/model catalog; extend it with every building change):
 Godot.exe.exe --headless --path . --script core/terrain/building_builder_selftest.gd
 # Ruins and reclamation (offline - core/ruins/, F-045: the condition rules, presets, records and their file, the packing
-# into the street mesh, the shader mirror and wiring as text). EXPECTED_CHECKS (377); --import first:
+# into the street mesh, the shader mirror and wiring as text). EXPECTED_CHECKS (449); --import first:
 Godot.exe.exe --headless --path . --script core/ruins/ruins_selftest.gd
 # The same on a real world (WINDOWED, sandbox; also on berlin and with -UserArgs @("--window-size=1280x720")): years with
 # no mesh built, 0 years = the plain street again, one house = one block rebuilt, a region and Undo, by date, dark
@@ -10907,7 +10907,7 @@ stays one MultiMesh.
 - Bench (joins the blocks back into one mesh for the "before" side):
   `tools\harness.ps1 -World berlin -RunScript res://tools/bench/street_blocks_bench.gd -Label street_blocks -Timeout 1500 -UserArgs @("--window-size=1920x1080")`.
 
-**Ruins and reclamation (core/ruins/, F-045 phases 1 to 5, 2026-12-20).** How long the mapped houses have stood empty, how
+**Ruins and reclamation (core/ruins/, F-045 phases 1 to 6, 2026-12-20).** How long the mapped houses have stood empty, how
 far plants have taken them, what struck them. Look only: nothing in the simulation reads it; houses the player placed are
 never touched. Plan: `plans/RUINS_RECLAMATION_PLAN.md`. The look is the PLAIN one (dirt, a green foot and mossy roofs, soot,
 a flood line, no lit windows from 2 years on); cracks, broken glass, roof and wall loss, sag and vines are worked out and
@@ -10957,6 +10957,14 @@ sent to the shaders but not drawn (Phase 3), so nothing changes past about 60 ye
   houses are left out. Plants under `RuinHero.PLANT_ROOT` (in VEG_ROOT_NAMES). About 100k triangles and 34 draws at
   High; GPU +0.1 to +0.5 ms; three one-time ~200 ms frames at first build. On sparse maps heroes can be 500+ m away.
   Gate: `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/ruins_hero_check.gd -Label ruins_hero -Timeout 1500`.
+- **Disasters leave marks (Phase 6):** `RuinDamage` (pure): 128x128 byte fields (zstd + base64, by event id, at most 16)
+  made from a StormSwath map, a wildfire arrival map, a flood peak map, or authored (tornado, quake, fire, flood);
+  fragility per wall material; `merge` turns the fields the clock has passed into per-house records (`RuinLayer.field_recs`,
+  derived, never saved; `recs_all()` lays them under the houses' own). The runtime samples houses x fields on a worker and
+  rebuilds only changed blocks (14 ms a frame). Recording is automatic only with the world's "Disasters leave marks" on (off
+  by default); a field goes with its event only when the player deletes the event. Ruins panel -> Disasters: Add where I
+  stand / at the site marker. Placed houses keep their own `burn` records. GPU +0.1 to +0.9 ms. Gate
+  `tools\harness.ps1 -World walton -RunScript res://tools/checks/ruins_damage_check.gd -Label ruins_damage -Timeout 1800`.
 - **Condition brush:** T toolbar -> Condition (`ruin_preset`: the presets + Erase), one outline a stroke through
   `RuinLayer.paint_region`; Ctrl+Z. Loader `paint_ruin_region`, `undo_ruin_region`. Gate
   `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/ruins_ground_check.gd -Label ruins_ground -Timeout 1200`.

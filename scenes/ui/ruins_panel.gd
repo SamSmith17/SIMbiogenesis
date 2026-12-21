@@ -26,6 +26,20 @@ var _date: SpinBox
 var _note: Label
 var _dmg := {}        # key -> [HSlider, Label]
 var _filling := false
+# ---- disasters and marks (phase 6) ----
+const PAST_KINDS := [["tornado", "Tornado"], ["quake", "Earthquake"], ["fire", "Fire"], ["flood", "Flood"]]
+var _rt: RuinRuntime
+var _marks: CheckBox
+var _kind: OptionButton
+var _strength: HSlider
+var _p_year: SpinBox
+var _width_row: FormRow
+var _heading_row: FormRow
+var _radius_row: FormRow
+var _level_row: FormRow
+var _fields_box: VBoxContainer
+var _past_note: Label
+var _fields_sig := ""
 
 
 func _ready() -> void:
@@ -80,6 +94,8 @@ func _ready() -> void:
 		dmg.body.add_child(FormRow.make(d[1], _pair(sl, lb), d[3], "", "ruins_%s_row" % d[0]))
 		sl.value_changed.connect(_on_damage.bind(str(d[0]), float(d[2])))
 
+	_build_disasters(box)
+
 	_note = Label.new()
 	_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_note.add_theme_font_size_override("font_size", UITheme.FONT_XS)
@@ -90,10 +106,14 @@ func _ready() -> void:
 
 func bind(loader: Node) -> void:
 	_layer = null
+	_rt = null
 	if loader != null and loader.has_method("ruins"):
-		_layer = (loader.call("ruins") as RuinRuntime).layer
+		_rt = loader.call("ruins") as RuinRuntime
+		_layer = _rt.layer
 		if not _layer.world_changed.is_connected(refresh):
 			_layer.world_changed.connect(refresh)
+		if not _layer.fields_changed.is_connected(refresh):
+			_layer.fields_changed.connect(refresh)
 	refresh()
 
 
@@ -151,6 +171,8 @@ func refresh() -> void:
 		(_dmg[d[0]][1] as Label).text = "none" if v <= 0.0 else \
 			(UiText.num(v, "m", 2) if d[0] == "flood_m" else UiText.pct(v))
 	_note.text = "Mapped houses only. Houses you placed stay as they are, and nothing in the simulation changes."
+	_marks.set_pressed_no_signal(bool(w.get("marks", false)))
+	_refresh_fields()
 	_filling = false
 
 
@@ -202,3 +224,156 @@ func _on_date(v: float) -> void:
 
 func _on_damage(v: float, key: String, top: float) -> void:
 	_write({"on": true, key: snappedf(v * top, 0.01), "preset": ""})
+
+
+
+# ------------------------------------------------- disasters and marks ----
+
+func _build_disasters(box: VBoxContainer) -> void:
+	var fold := Collapsible.make("Disasters", false,
+		"Storms, fires and floods can leave their marks on the mapped houses, and you can add a past one.")
+	box.add_child(fold)
+	var b: VBoxContainer = fold.body
+	var mk := FormRow.check("Leave marks", "Disasters leave marks", _on_marks,
+		"When the clock passes a storm, tornado, wildfire or flood on this world, the houses it struck keep its marks: stripped roofs, burnt houses, a silt line. Scrub back before it and they are whole.", "ruins_marks")
+	_marks = mk.control
+	b.add_child(mk)
+	var items: Array = []
+	for k: Array in PAST_KINDS:
+		items.append(k)
+	var kr := FormRow.option("Add a past disaster", items, func(_m: Variant) -> void: _show_kind_rows(),
+		"What struck the place.", "ruins_past_kind")
+	_kind = kr.control
+	b.add_child(kr)
+	_strength = _slide(1.0)
+	_strength.value = 0.6
+	_strength.name = "ruins_past_strength"
+	b.add_child(FormRow.make("Strength", _strength, "Weak to devastating.", "", "ruins_past_strength"))
+	var yr := FormRow.spin("Year", RuinModel.YEAR_MIN, RuinModel.YEAR_MAX, 1.0, "", Callable(),
+		"It shows from this year on: scrub back before it and the houses are whole.", "ruins_past_year")
+	_p_year = yr.control
+	_p_year.value = 2026.0
+	b.add_child(yr)
+	_width_row = FormRow.spin("Track width", 30.0, 1500.0, 10.0, "m", Callable(), "How wide the damage path is.", "ruins_past_width")
+	(_width_row.control as SpinBox).value = 250.0
+	b.add_child(_width_row)
+	_heading_row = FormRow.spin("Heading", 0.0, 359.0, 1.0, "deg", Callable(), "The way it moved: 0 north, 90 east.", "ruins_past_heading")
+	(_heading_row.control as SpinBox).value = 45.0
+	b.add_child(_heading_row)
+	_radius_row = FormRow.spin("Fire reach", 40.0, 1500.0, 10.0, "m", Callable(), "How far from the point it burnt.", "ruins_past_radius")
+	(_radius_row.control as SpinBox).value = 250.0
+	b.add_child(_radius_row)
+	_level_row = FormRow.spin("Water level", 0.1, RuinModel.FLOOD_MAX_M, 0.1, "m", Callable(), "How deep the water stood at the point.", "ruins_past_level")
+	(_level_row.control as SpinBox).value = 1.2
+	b.add_child(_level_row)
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", UITheme.SPACE_XS)
+	var here := Button.new()
+	here.text = "Add where I stand"
+	here.name = "ruins_past_here"
+	UITheme.style_button(here)
+	here.pressed.connect(_on_add_past.bind("here"))
+	h.add_child(here)
+	var mrk := Button.new()
+	mrk.text = "Add at the site marker"
+	mrk.name = "ruins_past_marker"
+	UITheme.style_button(mrk)
+	mrk.pressed.connect(_on_add_past.bind("marker"))
+	h.add_child(mrk)
+	b.add_child(h)
+	_past_note = Label.new()
+	_past_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_past_note.add_theme_font_size_override("font_size", UITheme.FONT_XS)
+	_past_note.add_theme_color_override("font_color", UITheme.C_TEXT_S)
+	_past_note.text = "Damage is a rough illustration, not a prediction."
+	_past_note.name = "ruins_past_note"
+	b.add_child(_past_note)
+	_fields_box = VBoxContainer.new()
+	_fields_box.name = "ruins_fields"
+	b.add_child(_fields_box)
+	_show_kind_rows()
+
+
+func _show_kind_rows() -> void:
+	if _kind == null:
+		return
+	var k := str(_kind.get_item_metadata(_kind.selected))
+	_width_row.visible = k == "tornado"
+	_heading_row.visible = k == "tornado"
+	_radius_row.visible = k == "fire"
+	_level_row.visible = k == "flood"
+
+
+func _on_marks(on: bool) -> void:
+	if _filling or _layer == null:
+		return
+	_layer.set_world({"marks": on})
+
+
+## The point to add a disaster at: where the player stands, or the marker.
+func _point(where: String) -> Vector2:
+	var main: Variant = _rt.get("_main") if _rt != null else null
+	if where == "here" and main != null and is_instance_valid(main):
+		var pl: Variant = (main as Node).get("player")
+		if pl is Node3D and is_instance_valid(pl):
+			var p := (pl as Node3D).global_position
+			return Vector2(p.x, p.z)
+	var ld: Variant = _rt.get("_loader") if _rt != null else null
+	return SiteCentre.xz(ld as Node) if ld is Node else Vector2.ZERO
+
+
+func _on_add_past(where: String) -> void:
+	if _rt == null:
+		return
+	var k := str(_kind.get_item_metadata(_kind.selected))
+	add_past(k, _point(where))
+
+
+## Adds the panel's disaster at a point (the buttons and checks). The id, "" refused.
+func add_past(kind: String, at: Vector2) -> String:
+	if _rt == null:
+		return ""
+	var id := _rt.add_past_disaster(kind, at, {"year": _p_year.value, "strength": _strength.value,
+		"width_m": (_width_row.control as SpinBox).value, "heading_deg": (_heading_row.control as SpinBox).value,
+		"radius_m": (_radius_row.control as SpinBox).value, "level_m": (_level_row.control as SpinBox).value})
+	_past_note.text = "Damage is a rough illustration, not a prediction." + \
+		("" if not id.is_empty() else "  Not added: there are already %d disasters you added." % RuinDamage.MAX_FIELDS)
+	refresh()
+	return id
+
+
+func _refresh_fields() -> void:
+	if _fields_box == null:
+		return
+	var fields: Array = _layer.fields if _layer != null else []
+	var sig := str(fields.size())
+	for f: Dictionary in fields:
+		sig += "|%s|%s" % [f["id"], f["label"]]
+	if sig == _fields_sig:
+		return
+	_fields_sig = sig
+	for c in _fields_box.get_children():
+		_fields_box.remove_child(c)
+		c.queue_free()
+	for f: Dictionary in fields:
+		var row := HBoxContainer.new()
+		var lb := Label.new()
+		var lab := str(f.get("label", ""))
+		if lab.is_empty():
+			lab = "%s, %d" % [str(f["cause"]).capitalize(), int(float(f["at_y"]))]
+		lb.text = lab + ("" if bool(f.get("authored", false)) else "  (recorded)")
+		lb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		lb.clip_text = true
+		lb.tooltip_text = lb.text
+		lb.mouse_filter = Control.MOUSE_FILTER_PASS
+		row.add_child(lb)
+		var x := IconButton.make("trash-2", "Remove its marks", _on_remove_field.bind(str(f["id"])))
+		x.name = "ruins_field_del_%s" % str(f["id"]).replace(":", "_")
+		row.add_child(x)
+		_fields_box.add_child(row)
+
+
+func _on_remove_field(id: String) -> void:
+	if _layer != null:
+		_layer.remove_field(id)
+	refresh()

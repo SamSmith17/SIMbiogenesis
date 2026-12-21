@@ -12,6 +12,8 @@ extends RefCounted
 
 signal world_changed
 signal baked_changed(tags: PackedStringArray, everywhere: bool)
+## A damage field was added or removed (phase 6).
+signal fields_changed
 
 const VERSION := 1
 const MAX_REGIONS := 200
@@ -24,14 +26,21 @@ var world: Dictionary = RuinModel.clean_world({})
 ## [{poly: PackedVector2Array, rec: Dictionary}] in paint order.
 var regions: Array = []
 var buildings: Dictionary = {}
-## Disaster stamps (phase 6). Kept as they are.
+## Disaster stamps (phase 6): RuinDamage fields, saved.
 var fields: Array = []
+## Event ids looked at that left nothing worth keeping (so they are not looked at again).
+var checked: Array = []
+## What the fields the clock has passed did to each mapped house ({tag: rec});
+## worked out by the runtime, never saved.
+var field_recs: Dictionary = {}
 ## A change not yet on disk.
 var dirty := false
 
 var _undo: Array = []
 var _baked_rev := 0
 var _extra: Dictionary = {}
+var _all: Dictionary = {}
+var _all_ok := false
 
 
 static func path_for(lat: float, lon: float) -> String:
@@ -59,6 +68,9 @@ func _clear() -> void:
 	regions = []
 	buildings = {}
 	fields = []
+	checked = []
+	field_recs = {}
+	_all_ok = false
 	_extra = {}
 	_undo.clear()
 	_baked_rev += 1
@@ -70,11 +82,12 @@ func replace_with(d: Dictionary) -> void:
 	_read(d)
 	world_changed.emit()
 	_baked(PackedStringArray(), true)
+	fields_changed.emit()
 
 
 func _read(d: Dictionary) -> void:
 	for k: String in d:
-		if not (k in ["v", "world", "regions", "buildings", "fields"]):
+		if not (k in ["v", "world", "regions", "buildings", "fields", "fields_checked"]):
 			_extra[k] = d[k]
 	if d.get("world") is Dictionary:
 		world = RuinModel.clean_world(d["world"])
@@ -100,7 +113,14 @@ func _read(d: Dictionary) -> void:
 				if not RuinModel.is_blank(rec):
 					buildings[tag] = rec
 	if d.get("fields") is Array:
-		fields = (d["fields"] as Array).duplicate(true)
+		for f: Variant in d["fields"]:
+			var cf := RuinDamage.clean_field(f)
+			if not cf.is_empty() and fields.size() < RuinDamage.MAX_FIELDS:
+				fields.append(cf)
+	if d.get("fields_checked") is Array:
+		for id: Variant in d["fields_checked"]:
+			if checked.size() < 400:
+				checked.append(str(id))
 
 
 func serialize() -> Dictionary:
@@ -116,6 +136,7 @@ func serialize() -> Dictionary:
 	out["regions"] = regs
 	out["buildings"] = buildings
 	out["fields"] = fields
+	out["fields_checked"] = checked
 	return out
 
 
@@ -160,8 +181,93 @@ func set_building(tag: String, rec: Dictionary) -> bool:
 		if not buildings.has(tag) and buildings.size() >= MAX_BUILDINGS:
 			return false
 		buildings[tag] = r
+	_all_ok = false
 	_baked(PackedStringArray([tag]), false)
 	return true
+
+
+## --- disaster fields (phase 6) ---
+
+## Adds a field (one with the same id is replaced). False when refused: at
+## MAX_FIELDS with nothing automatic left to drop.
+func add_field(f: Dictionary) -> bool:
+	var cf := RuinDamage.clean_field(f)
+	if cf.is_empty():
+		return false
+	var next := RuinDamage.add_to(fields, cf)
+	if not next.has(cf):
+		return false
+	fields = next
+	dirty = true
+	fields_changed.emit()
+	return true
+
+
+func remove_field(id: String) -> bool:
+	var next: Array = []
+	for f: Dictionary in fields:
+		if str(f["id"]) != id:
+			next.append(f)
+	if next.size() == fields.size():
+		return false
+	fields = next
+	dirty = true
+	fields_changed.emit()
+	return true
+
+
+func _has_field(id: String) -> bool:
+	for f: Dictionary in fields:
+		if str(f["id"]) == id:
+			return true
+	return false
+
+
+func field_of(id: String) -> Dictionary:
+	for f: Dictionary in fields:
+		if str(f["id"]) == id:
+			return f
+	return {}
+
+
+func note_checked(id: String) -> void:
+	if checked.has(id):
+		return
+	checked.append(id)
+	if checked.size() > 400:
+		checked = checked.slice(checked.size() - 400)
+	dirty = true
+
+
+## The houses' field records now (the runtime's). Only the blocks of houses
+## whose record moved are built again.
+func set_field_recs(recs: Dictionary) -> void:
+	var tags := PackedStringArray()
+	for t: String in recs:
+		if field_recs.get(t, {}) != recs[t]:
+			tags.append(t)
+	for t: String in field_recs:
+		if not recs.has(t):
+			tags.append(t)
+	if tags.is_empty():
+		return
+	field_recs = recs
+	_all_ok = false
+	_baked_rev += 1
+	baked_changed.emit(tags, false)
+
+
+## Every house's own record with what the passed fields did laid under it
+## (damage takes the worse; the house's own date wins).
+func recs_all() -> Dictionary:
+	if field_recs.is_empty():
+		return buildings
+	if not _all_ok:
+		_all = field_recs.duplicate(true)
+		for t: String in buildings:
+			_all[t] = RuinModel.merge_own(_all.get(t, {}), buildings[t])
+		_all_ok = true
+	return _all
 
 
 ## Paints a condition over an outline; {} erases there. A later outline lies
@@ -221,12 +327,12 @@ func region_at(p: Vector2) -> Dictionary:
 ## Region and building only (the world travels as shader globals).
 func own_for(tag: String, centroid: Vector2) -> Dictionary:
 	var region := region_at(centroid) if not regions.is_empty() else {}
-	return RuinModel.merge_own(region, buildings.get(tag, {}))
+	return RuinModel.merge_own(region, recs_all().get(tag, {}))
 
 
 ## Anything in here that has to be baked into a mesh?
 func has_own() -> bool:
-	return not regions.is_empty() or not buildings.is_empty()
+	return not regions.is_empty() or not buildings.is_empty() or not field_recs.is_empty()
 
 
 ## Is there anything to draw at this date? False = the shipped look.

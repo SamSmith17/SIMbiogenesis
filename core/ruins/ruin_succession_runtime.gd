@@ -196,7 +196,7 @@ func _start(sig: String) -> void:
 		"houses": (_loader.call("get_osm_buildings") as Array).duplicate(),
 		"roads": (_loader.call("get_osm_roads") as Array).duplicate(),
 		"water": (_loader.get("_water_data") as Array).duplicate(),
-		"regions": regions, "recs": lay.buildings.duplicate(true), "world": lay.world.duplicate(),
+		"regions": regions, "recs": lay.recs_all().duplicate(true), "world": lay.world.duplicate(),
 		"now_y": _ruins.now_y(), "centre": SiteCentre.xz(_loader), "radius": float(prof["radius_m"]),
 		"seed": int(roundf(lat * 1000.0)) & 0xFFFF,
 		"caps": {"woody": int(prof["woody"]), "grass": int(prof["grass"]), "rubble": int(prof["rubble"])},

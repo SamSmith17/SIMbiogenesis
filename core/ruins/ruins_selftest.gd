@@ -8,7 +8,7 @@ extends SceneTree
 ## Run: Godot.exe.exe --headless --path . --script core/ruins/ruins_selftest.gd
 ##      (--import first: RuinModel and RuinLayer are class_names)
 
-const EXPECTED_CHECKS := 377
+const EXPECTED_CHECKS := 449
 
 const INC := "res://core/ruins/ruin_look.gdshaderinc"
 const CHANNELS := ["grime", "peel", "moss", "rust", "crack", "glass", "roof_loss", "wall_loss",
@@ -54,6 +54,11 @@ func _initialize() -> void:
 	_test_hero_pick()
 	_test_hero_build()
 	_test_hero_wiring()
+	_test_damage_fields()
+	_test_damage_fragility()
+	_test_damage_merge()
+	_test_damage_layer()
+	_test_damage_wiring()
 	if EXPECTED_CHECKS > 0 and _checks != EXPECTED_CHECKS:
 		_fails += 1
 		push_error("FAIL: ran %d checks, expected %d (a test function was cut short?)" % [_checks, EXPECTED_CHECKS])
@@ -305,7 +310,10 @@ func _test_layer_file() -> void:
 	l.paint_region(_square(100, -40, 30), {"years": 12.0, "pace": 2.0})
 	l.paint_region(_square(100, -40, 5), {})
 	l.set_building("bldg_7_-3", {"flood_m": 1.25, "damage_y": 2011.0})
-	l.fields = [{"cause": "wind"}]
+	var fv := PackedFloat32Array()
+	fv.resize(16)
+	fv[5] = 40.0
+	l.fields = [RuinDamage.encode("storm:a", "wind", 2030.0, fv, 4, 100.0, Vector2.ZERO), {"cause": "wind"}]
 	_check("unsaved work is known", l.dirty)
 	l.save()
 	_check("saved", not l.dirty and FileAccess.file_exists(p))
@@ -315,7 +323,8 @@ func _test_layer_file() -> void:
 	_check("the regions come back", b.regions.size() == 2 and b.own_for("x", Vector2(120, -40)) == {"years": 12.0, "pace": 2.0}
 		and b.own_for("x", Vector2(100, -40)).is_empty())
 	_check("the house comes back", b.buildings == l.buildings, str(b.buildings))
-	_check("storms' stamps are kept", b.fields.size() == 1)
+	_check("storms' stamps are kept", b.fields.size() == 1 and str(b.fields[0]["id"]) == "storm:a"
+		and _near(RuinDamage.decode(b.fields[0])[5], 40.0, 0.2), str(b.fields))
 	var f := FileAccess.open(p, FileAccess.WRITE)
 	f.store_string('{"v":9,"future":{"a":1},"world":{"years":"old","on":true,"pace":1e9},"regions":[5,{"poly":[[0,0]],"rec":{}},{"poly":[["x",1],[0,0],[9,0],[9,9]],"rec":{"years":4}}],"buildings":{"a":3,"b":{"years":-4},"c":{}}}')
 	f.close()
@@ -1001,3 +1010,189 @@ func _test_hero_wiring() -> void:
 	var vg := FileAccess.get_file_as_string("res://vegetation/vines/vine_grower.gd")
 	_check("hero wiring: a wild vine sets no fruit", vg.contains("not k.no_fruit") and vg.contains("k.no_fruit = true"))
 	_check("hero wiring: the simulation does not read it", not FileAccess.get_file_as_string("res://system_graph/resource_flow_engine.gd").contains("RuinHero"))
+
+
+
+# ---------------------------------------------------- phase 6: marks ----
+
+func _grid(n: int, f: Callable) -> PackedFloat32Array:
+	var v := PackedFloat32Array()
+	v.resize(n * n)
+	for j in n:
+		for i in n:
+			v[j * n + i] = float(f.call(i, j))
+	return v
+
+
+func _test_damage_fields() -> void:
+	var n := 16
+	var vals := _grid(n, func(i: int, j: int) -> float: return float(i + j * 2))
+	var f := RuinDamage.encode("e1", "wind", 2031.5, vals, n, 400.0, Vector2(100, -50), {"label": "x", "authored": true})
+	_check("field: the keys of 2.7", f.has_all(["id", "cause", "at_y", "label", "authored", "n", "half_m", "cx", "cz", "max", "data"]))
+	_check("field: max is the largest value", _near(float(f["max"]), 45.0))
+	var back := RuinDamage.decode(f)
+	var worst := 0.0
+	for i in n * n:
+		worst = maxf(worst, absf(back[i] - vals[i]))
+	_check("field: decode within a byte step", back.size() == n * n and worst <= 45.0 / 255.0 + 1e-4, str(worst))
+	_check("field: zstd, not raw", Marshalls.base64_to_raw(str(f["data"])).size() < n * n)
+	var pf := RuinDamage.prepare(f)
+	var c00 := RuinDamage.cell_xz(n, 400.0, Vector2(100, -50), 0, 0)
+	_check("field: a cell centre", _near(c00.x, 100.0 - 400.0 + 25.0) and _near(c00.y, -50.0 - 400.0 + 25.0))
+	_check("field: sample at a cell centre", _near(RuinDamage.sample(pf, c00.x, c00.y), back[0], 1e-3))
+	var c32 := RuinDamage.cell_xz(n, 400.0, Vector2(100, -50), 3, 2)
+	_check("field: sample is that cell", _near(RuinDamage.sample(pf, c32.x, c32.y), back[2 * n + 3], 1e-3))
+	var mid := (RuinDamage.cell_xz(n, 400.0, Vector2(100, -50), 3, 2) + RuinDamage.cell_xz(n, 400.0, Vector2(100, -50), 4, 2)) * 0.5
+	_check("field: bilinear between cells", _near(RuinDamage.sample(pf, mid.x, mid.y), (back[2 * n + 3] + back[2 * n + 4]) * 0.5, 1e-3))
+	_check("field: 0 outside the square", RuinDamage.sample(pf, 100.0 + 500.0, -50.0) == 0.0 and RuinDamage.sample(pf, 100.0, -50.0 - 450.0) == 0.0)
+	var zero := RuinDamage.encode("z", "fire", 2000.0, PackedFloat32Array([0.0, 0.0, 0.0, 0.0]), 2, 50.0, Vector2.ZERO)
+	_check("field: all-zero packs with no data", float(zero["max"]) == 0.0 and str(zero["data"]).is_empty())
+	var zpf := RuinDamage.prepare(zero)
+	_check("field: all-zero samples 0 everywhere", RuinDamage.sample(zpf, 0, 0) == 0.0 and RuinDamage.sample(zpf, 20, -20) == 0.0)
+	_check("field: all-zero hurts nobody", RuinDamage.damage_for("bldg_0_0", _square(0, 0, 5), 0, [zpf], 2100.0).is_empty())
+	_check("field: clean refuses garbage", RuinDamage.clean_field({"cause": "wind"}).is_empty() and RuinDamage.clean_field(5).is_empty()
+		and RuinDamage.clean_field({"id": "a", "cause": "lava", "at_y": 2000, "n": 4, "half_m": 50, "cx": 0, "cz": 0, "max": 1}).is_empty()
+		and RuinDamage.clean_field({"id": "a", "cause": "wind", "at_y": NAN, "n": 4, "half_m": 50, "cx": 0, "cz": 0, "max": 1}).is_empty())
+	_check("field: clean keeps a good one", RuinDamage.clean_field(f).get("label") == "x" and bool(RuinDamage.clean_field(f)["authored"]))
+	var bad := f.duplicate()
+	bad["data"] = Marshalls.raw_to_base64(PackedByteArray([1, 2, 3, 4, 5]))
+	_check("field: a broken payload decodes to nothing, quietly", RuinDamage.decode(bad).is_empty())
+	_check("field: values past the cause's ceiling are clamped",
+		float(RuinDamage.encode("c", "fire", 2000.0, PackedFloat32Array([5.0, 0.0, 0.0, 0.0]), 2, 50.0, Vector2.ZERO)["max"]) == 1.0)
+
+
+func _test_damage_fragility() -> void:
+	var W := RuinModel.Mat.WOOD
+	var M := RuinModel.Mat.MASONRY
+	# Wind pins (EF0 starts at 29 m/s).
+	_check("wind: nothing at 25 m/s, any wall", RuinDamage.fragility("wind", 25.0, W) == 0.0 and RuinDamage.fragility("wind", 25.0, M) == 0.0)
+	_check("wind: wood mid-way at 46 m/s", _near(RuinDamage.fragility("wind", 46.0, W), 0.5))
+	_check("wind: wood gone at 62 m/s", _near(RuinDamage.fragility("wind", 62.0, W), 1.0))
+	_check("wind: masonry stands up better", RuinDamage.fragility("wind", 50.0, M) < RuinDamage.fragility("wind", 50.0, W))
+	var mono := true
+	for m in 4:
+		var prev := 0.0
+		for g in range(0, 140, 2):
+			var v := RuinDamage.fragility("wind", float(g), m)
+			mono = mono and v >= prev - 1e-9 and v <= 1.0
+			prev = v
+	_check("wind: rises with the gust, never past 1", mono)
+	_check("wind: a weak house's coin tears it sooner", RuinDamage.fragility("wind", 40.0, W, 0.0) > RuinDamage.fragility("wind", 40.0, W, 1.0))
+	# Fire.
+	_check("fire: no exposure no damage", RuinDamage.fragility("fire", 0.0, W) == 0.0 and RuinDamage.fragility("fire", 0.04, W) == 0.0)
+	_check("fire: full exposure burns a wooden house out (coin under)", RuinDamage.fragility("fire", 1.0, W, 0.3) == 1.0)
+	_check("fire: masonry may stand scorched", _near(RuinDamage.fragility("fire", 1.0, M, 0.9), RuinDamage.FIRE_SCORCH * 0.65))
+	# Flood is the depth.
+	_check("flood: the depth in metres", _near(RuinDamage.fragility("flood", 1.7, W), 1.7) and RuinDamage.fragility("flood", 0.02, W) == 0.0
+		and RuinDamage.fragility("flood", 40.0, W) == RuinModel.FLOOD_MAX_M)
+	# Quake falloff + fragility.
+	_check("quake: full intensity at the epicentre", _near(RuinDamage.quake_mmi(9.0, 0.0), 9.0))
+	_check("quake: one decade away", _near(RuinDamage.quake_mmi(9.0, 18000.0), 9.0 - 2.7))
+	_check("quake: 2 km", _near(RuinDamage.quake_mmi(9.0, 2000.0), 9.0 - 2.7 * log(2.0) / log(10.0)))
+	var qm := true
+	for r in range(0, 50000, 500):
+		qm = qm and RuinDamage.quake_mmi(9.0, float(r)) >= RuinDamage.quake_mmi(9.0, float(r + 500)) and RuinDamage.quake_mmi(9.0, float(r)) >= 0.0
+	_check("quake: falls with distance, never under 0", qm)
+	_check("quake: masonry cracks before wood", RuinDamage.fragility("quake", 7.5, M) > RuinDamage.fragility("quake", 7.5, W))
+	_check("quake: nothing at MMI 4", RuinDamage.fragility("quake", 4.0, M) == 0.0)
+	# Coins.
+	var c1 := RuinDamage.coin("bldg_12_-40", "storm:a")
+	_check("coins: the same every time", c1 == RuinDamage.coin("bldg_12_-40", "storm:a"))
+	_check("coins: other houses, other coins", c1 != RuinDamage.coin("bldg_13_-40", "storm:a") and c1 != RuinDamage.coin("bldg_12_-40", "storm:b"))
+	var lo := 0
+	var sum := 0.0
+	for i in 400:
+		var cv := RuinDamage.coin("bldg_%d_%d" % [i, i * 3], "f")
+		sum += cv
+		if cv < 0.5:
+			lo += 1
+	_check("coins: spread over 0..1", lo > 160 and lo < 240 and absf(sum / 400.0 - 0.5) < 0.06, "%d %f" % [lo, sum / 400.0])
+
+
+func _test_damage_merge() -> void:
+	var tor := RuinDamage.tornado_vals(Vector2.ZERO, 90.0, 200.0, 80.0, 1200.0, 64)
+	var tf := RuinDamage.prepare(RuinDamage.encode("t", "wind", 2030.0, tor, 64, 1200.0, Vector2.ZERO))
+	_check("tornado: strong on the track", RuinDamage.sample(tf, 300.0, 0.0) > 55.0, str(RuinDamage.sample(tf, 300.0, 0.0)))
+	_check("tornado: calm far off the track", RuinDamage.sample(tf, 0.0, 600.0) < 1.0)
+	_check("tornado: heading 90 runs east-west", RuinDamage.sample(tf, -400.0, 0.0) > 50.0 and RuinDamage.sample(tf, 0.0, -400.0) < 1.0)
+	var on := RuinDamage.damage_for("bldg_300_0", _square(300, 0, 6), 0, [tf], 2031.0)
+	_check("damage_for: a house on the track loses its roof", float(on.get("wind", 0.0)) > 0.9 and _near(float(on["damage_y"]), 2030.0), str(on))
+	_check("damage_for: before the event nothing", RuinDamage.damage_for("bldg_300_0", _square(300, 0, 6), 0, [tf], 2029.9).is_empty())
+	_check("damage_for: off the track nothing", RuinDamage.damage_for("bldg_0_600", _square(0, 600, 6), 0, [tf], 2031.0).is_empty())
+	var fire := RuinDamage.fire_vals(Vector2(0, 0), 80.0, 400.0, 64)
+	var ff := RuinDamage.prepare(RuinDamage.encode("f", "fire", 2035.0, fire, 64, 400.0, Vector2.ZERO))
+	_check("fire field: burnt in the middle, nothing far off", RuinDamage.sample(ff, 0, 0) > 0.99 and RuinDamage.sample(ff, 300, 0) == 0.0)
+	# A house just past the fire's reach still feels the land round it.
+	var edge := RuinDamage.sample_house(ff, _square(110, 0, 5))
+	_check("fire: the ring round a house is sampled", edge > RuinDamage.sample(ff, 110, 0), "%f" % edge)
+	var hits := {"t": {"bldg_1_1": 0.8, "bldg_2_2": 0.3}, "f": {"bldg_1_1": 1.0}}
+	var meta := {"t": {"cause": "wind", "at_y": 2030.0}, "f": {"cause": "fire", "at_y": 2035.0}}
+	var m1 := RuinDamage.merge(hits, meta, 2032.0)
+	_check("merge: only passed fields", m1.size() == 2 and not m1["bldg_1_1"].has("fire") and _near(float(m1["bldg_1_1"]["damage_y"]), 2030.0))
+	var m2 := RuinDamage.merge(hits, meta, 2040.0)
+	_check("merge: two marks, the later date", _near(float(m2["bldg_1_1"]["wind"]), 0.8) and _near(float(m2["bldg_1_1"]["fire"]), 1.0)
+		and _near(float(m2["bldg_1_1"]["damage_y"]), 2035.0))
+	_check("merge: before all nothing", RuinDamage.merge(hits, meta, 2000.0).is_empty())
+	_check("merge: a field gone from the list counts for nothing", RuinDamage.merge(hits, {"t": meta["t"]}, 2040.0)["bldg_1_1"].keys().size() == 2)
+	_check("passed: sorted ids", RuinDamage.passed(meta, 2040.0) == PackedStringArray(["f", "t"]) and RuinDamage.passed(meta, 2031.0) == PackedStringArray(["t"]))
+	# A record from the fields packs and shows only from its date.
+	var own: Dictionary = RuinModel.clean(m2["bldg_1_1"])
+	var eff := RuinModel.effective(RuinModel.clean_world({}), own, 2041.0)
+	_check("a field record draws (world off)", bool(eff["any"]) and float(eff["dmg"]["fire"]) == 1.0)
+	_check("a field record packs and comes back", _near(float(RuinModel.unpack(RuinModel.pack(own)).get("damage_y", 0.0)), 2035.0, 0.01))
+	var q := RuinDamage.quake_vals(Vector2.ZERO, 9.5, 4000.0, 32)
+	var qf := RuinDamage.prepare(RuinDamage.encode("q", "quake", 2001.0, q, 32, 4000.0, Vector2.ZERO))
+	var qa := RuinDamage.damage_for("bldg_100_0", _square(100, 0, 5), RuinModel.Mat.MASONRY, [qf], 2002.0)
+	var qb := RuinDamage.damage_for("bldg_3500_0", _square(3500, 0, 5), RuinModel.Mat.MASONRY, [qf], 2002.0)
+	_check("quake: worse near the epicentre", float(qa.get("quake", 0.0)) > float(qb.get("quake", 0.0)), "%s %s" % [qa, qb])
+	var g := PackedFloat32Array([10.0, 11.0, 12.0, 9.0])
+	var fl := RuinDamage.flood_vals(g, 11.5)
+	_check("flood: depth from the ground", _near(fl[0], 1.5) and _near(fl[1], 0.5) and fl[2] == 0.0 and _near(fl[3], 2.5))
+	var at := RuinDamage.cal_year_of_date({"year": 2031, "month": 7, "day": 2, "day_time": 12.0})
+	_check("the date of an event as a year", _near(at, RuinModel.cal_year(2031, 183.0, 12.0)))
+
+
+func _test_damage_layer() -> void:
+	var l := RuinLayer.new()
+	var got := []
+	l.baked_changed.connect(func(tags: PackedStringArray, all: bool) -> void: got.append([tags, all]))
+	var v := PackedFloat32Array([50.0, 0.0, 0.0, 0.0])
+	_check("layer: a field is added", l.add_field(RuinDamage.encode("a", "wind", 2030.0, v, 2, 50.0, Vector2.ZERO)) and l.fields.size() == 1)
+	_check("layer: the same id replaces", l.add_field(RuinDamage.encode("a", "wind", 2031.0, v, 2, 50.0, Vector2.ZERO))
+		and l.fields.size() == 1 and float(l.fields[0]["at_y"]) == 2031.0)
+	for i in RuinDamage.MAX_FIELDS - 1:
+		l.add_field(RuinDamage.encode("p%d" % i, "fire", 2000.0 + i, v, 2, 50.0, Vector2.ZERO, {"authored": i % 2 == 0}))
+	_check("layer: %d fields at most" % RuinDamage.MAX_FIELDS, l.fields.size() == RuinDamage.MAX_FIELDS)
+	l.add_field(RuinDamage.encode("new", "flood", 2050.0, v, 2, 50.0, Vector2.ZERO))
+	_check("layer: at the cap the oldest automatic one goes", l.fields.size() == RuinDamage.MAX_FIELDS
+		and l.field_of("p1").is_empty() and not l.field_of("p0").is_empty() and not l.field_of("new").is_empty())
+	_check("layer: remove", l.remove_field("new") and l.field_of("new").is_empty() and not l.remove_field("new"))
+	l.set_field_recs({"bldg_5_5": {"wind": 0.9, "damage_y": 2031.0}})
+	_check("layer: field records make the look", l.has_own() and l.needs_look(2026.0))
+	_check("layer: field records name their houses", got.size() == 1 and got[0][0] == PackedStringArray(["bldg_5_5"]) and not got[0][1])
+	_check("layer: own_for carries the field's damage", _near(float(l.own_for("bldg_5_5", Vector2(5, 5)).get("wind", 0.0)), 0.9))
+	l.set_building("bldg_5_5", {"wind": 0.3, "years": 4.0})
+	_check("layer: the house's own record, the worse damage", _near(float(l.own_for("bldg_5_5", Vector2(5, 5))["wind"]), 0.9)
+		and float(l.own_for("bldg_5_5", Vector2(5, 5))["years"]) == 4.0)
+	got.clear()
+	l.set_field_recs({"bldg_5_5": {"wind": 0.9, "damage_y": 2031.0}})
+	_check("layer: the same records move nothing", got.is_empty())
+	l.set_field_recs({})
+	_check("layer: cleared records name what changed", got.size() == 1 and got[0][0] == PackedStringArray(["bldg_5_5"]))
+	_check("layer: field records are never saved", not JSON.stringify(l.serialize()).contains("field_recs"))
+
+
+func _test_damage_wiring() -> void:
+	var rt := FileAccess.get_file_as_string("res://core/ruins/ruin_runtime.gd")
+	_check("marks: houses sampled on a worker", rt.contains("WorkerThreadPool.add_task(_hits_work.bind"))
+	_check("marks: blocks rebuilt a few a frame", rt.contains("REBUILD_BUDGET_MS") and rt.contains("_step_rebuild_queue"))
+	_check("marks: recorded only with the setting on", rt.contains("layer.world.get(\"marks\", false)"))
+	var gr := FileAccess.get_file_as_string("res://core/ruins/ruin_ground_runtime.gd")
+	var su := FileAccess.get_file_as_string("res://core/ruins/ruin_succession_runtime.gd")
+	_check("marks: the ground and the rubble read them", gr.contains("recs_all()") and su.contains("recs_all()"))
+	var pa := FileAccess.get_file_as_string("res://scenes/ui/ruins_panel.gd")
+	_check("marks: the panel's line", pa.contains("Damage is a rough illustration, not a prediction."))
+	_check("marks: the simulation does not read it",
+		not FileAccess.get_file_as_string("res://system_graph/resource_flow_engine.gd").contains("RuinDamage")
+		and not FileAccess.get_file_as_string("res://core/population/npc_population_bridge.gd").contains("RuinDamage"))
+	_check("marks: off by default", RuinModel.clean_world({})["marks"] == false)

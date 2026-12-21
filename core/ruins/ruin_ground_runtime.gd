@@ -115,7 +115,7 @@ func _start(sig: String) -> void:
 	var regions: Array = []
 	for r: Dictionary in layer.regions:
 		regions.append({"poly": r["poly"], "rec": (r["rec"] as Dictionary).duplicate(true)})
-	var recs: Dictionary = layer.buildings.duplicate(true)
+	var recs: Dictionary = layer.recs_all().duplicate(true)
 	var out := _out
 	out.clear()
 	_task_sig = sig

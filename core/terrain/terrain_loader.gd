@@ -6925,6 +6925,8 @@ func rebuild_street_for_ruins(tags: PackedStringArray, all: bool) -> void:
 	if _main == null or _buildings_data.is_empty() or _buildings_root == null \
 			or not is_instance_valid(_buildings_root):
 		return   # no street drawn; the next one is built with the records
+	if not all and tags.is_empty():
+		return   # nothing named: building every block here would draw the street twice
 	var styled := _styled_building_indices()
 	if all or not _buildings_root.has_meta("visited"):
 		_attach_buildings()
