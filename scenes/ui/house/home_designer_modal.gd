@@ -961,6 +961,7 @@ func _build_centre() -> void:
 	_canvas.service_place.connect(_svc.on_place)
 	_canvas.service_picked.connect(_svc.on_picked)
 	_canvas.service_remove.connect(_svc.on_remove)
+	_canvas.backup_gen_placed.connect(_svc.on_gen_placed)
 	_canvas.furnish_selected.connect(func(_u: String) -> void:
 		_insp_dirty = true
 		selection())

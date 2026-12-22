@@ -1129,3 +1129,4 @@ static func attach(root: Node3D, spec: Dictionary) -> void:
 			gdn.position.y = lift
 	# a house's panel is drawn in detail by its own node (F-061 P2a), in the rooms' frame
 	LoadCenterNode.attach_all(inner, spec)
+	HouseBackupNode.attach_all(inner, spec)

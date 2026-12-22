@@ -52,6 +52,7 @@ func palette(box: VBoxContainer) -> void:
 	for k: String in HouseFixtures.ORDER:
 		var kd: Dictionary = HouseFixtures.KINDS[k]
 		box.add_child((m.get("_drop") as HouseFurnDrop).card("svc_%s" % k, str(kd["label"]), str(kd["icon"]), _tip_for(k), "svc:%s" % k))
+	_backup_rows(box)
 	box.add_child(SectionHeader.make("Wiring and pipes"))
 	box.add_child(_btn("svc_circuit", "Circuit", "zap",
 		"Click a panel, then the outlets, lights and switches it feeds, then Make circuit", "circuit"))
@@ -237,6 +238,8 @@ func follow() -> void:
 
 
 func _tip_for(kind: String) -> String:
+	if bool((HouseFixtures.KINDS.get(kind, {}) as Dictionary).get("outside", false)):
+		return "Goes on the outside of an outer wall: a %s. Its height follows the ground." % HouseFixtures.label_of(kind).to_lower()
 	match HouseFixtures.mount_of(kind):
 		"wall":
 			return "Goes on a wall: a %s" % HouseFixtures.label_of(kind).to_lower()
@@ -268,6 +271,8 @@ func arm(pick: String) -> void:
 		m.call("_say", "Click a panel, then what it feeds, then Make circuit")
 	elif pick.begins_with("run:"):
 		m.call("_say", "Click the first fixture, then the second")
+	elif pick == "generator":
+		m.call("_say", "Click in the yard where the generator stands: it gets a pad under it")
 	else:
 		m.call("_say", _tip_for(pick))
 
@@ -286,6 +291,8 @@ func on_place(kind: String, p: Vector2) -> void:
 		m.call("_pop_undo")
 		m.call("_say", str(r["why"]))
 		return
+	if bool((HouseFixtures.KINDS[kind] as Dictionary).get("outside", false)):
+		HouseBackupParts.seat(doc(), str(r["id"]), ground_fn())
 	canvas().svc_sel = str(r["id"])
 	m.call("_say", "%s put down" % HouseFixtures.label_of(kind))
 	changed()
@@ -383,6 +390,7 @@ func changed() -> void:
 	m.call("_after_edit")
 	sync()
 	refresh_marks()
+	_fill_backup_checks()
 
 
 func sync() -> void:
@@ -391,6 +399,210 @@ func sync() -> void:
 	m.call("_ensure_applied")
 	HouseServices.sync(main(), prop_id(), doc(), "House")
 	m.call("refresh_xray")
+
+
+# --- backup power (F-061 P3a) -------------------------------------------------------------
+
+const MOUNT_CHOICES := [["portable", "Portable"], ["standby", "Standby (on a pad)"]]
+const TRANSFER_CHOICES := [["none", "None yet"], ["interlock", "Interlock kit"], ["manual", "Transfer switch"]]
+const CORD_CHOICES := [[6.1, "20 ft"], [7.6, "25 ft"], [9.1, "30 ft"], [12.2, "40 ft"], [15.2, "50 ft"]]
+
+var _backup_box: VBoxContainer = null
+
+
+## The ground over the house's lower floor at a plan point (NAN until the house is placed).
+func ground_fn() -> Callable:
+	return Callable(m, "_ground_over_floor")
+
+
+## What stands on a floor, for the panel's working space.
+func obstacles() -> Array:
+	var out: Array = []
+	for it_v: Variant in m.call("furniture"):
+		var it: Dictionary = it_v
+		if not it.has("centre") or not it.has("size"):
+			continue
+		out.append({"id": str(it.get("uid", "")), "label": str(it.get("label", it.get("kind", "something"))).to_lower(),
+			"storey": int(it.get("storey", 0)),
+			"poly": HouseRooms.item_poly(it["centre"], it["size"], float(it.get("yaw", 0.0)))})
+	return out
+
+
+func backup_issues() -> Array:
+	return HouseBackupCheck.run(doc(), {"ground_fn": ground_fn(), "obstacles": obstacles()})
+
+
+func _backup_rows(box: VBoxContainer) -> void:
+	box.add_child(SectionHeader.make("Backup power"))
+	var note := Label.new()
+	note.text = "Look only for now: nothing here carries power yet."
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	note.custom_minimum_size = Vector2(120, 0)
+	note.add_theme_font_size_override("font_size", UITheme.FONT_XS)
+	note.add_theme_color_override("font_color", UITheme.C_TEXT_M)
+	box.add_child(note)
+	for k: String in ["meter", "gen_inlet", "transfer_switch"]:
+		var kd: Dictionary = HouseFixtures.KINDS[k]
+		box.add_child((m.get("_drop") as HouseFurnDrop).card("svc_%s" % k, str(kd["label"]), str(kd["icon"]), _tip_for(k), "svc:%s" % k))
+	box.add_child(_btn("svc_generator", "Generator", "battery-charging" if UiIcons.has("battery-charging") else "zap",
+		"Click in the yard where the generator stands; drag it on the plan to move it", "generator"))
+	var auto := Button.new()
+	auto.name = "svc_backup_auto"
+	auto.text = "Place for me"
+	UiIcons.apply(auto, "wand-2" if UiIcons.has("wand-2") else "zap",
+		"Puts the meter and inlet on the outside wall nearest the panel and the generator where the rules allow, with an interlock kit")
+	UITheme.style_button(auto)
+	auto.focus_mode = Control.FOCUS_NONE
+	auto.pressed.connect(place_for_me, CONNECT_DEFERRED)
+	box.add_child(auto)
+	var svc := HouseBackupParts.of(doc())
+	var g: Dictionary = svc["generator"]
+	var mo := FormRow.option("Generator", MOUNT_CHOICES, _on_mount, "Portable: on wheels, plugged in with a cord. Standby: fixed on its pad, wired in", "svc_gen_mount")
+	FormRow.select_meta(mo.control as OptionButton, str(g["mount"]))
+	box.add_child(mo)
+	var co := FormRow.option("Cord", CORD_CHOICES, _on_cord, "How long the generator's cord is", "svc_gen_cord")
+	FormRow.select_meta(co.control as OptionButton, _nearest_cord(float(g["cord_m"])))
+	box.add_child(co)
+	var tr := FormRow.option("Transfer", TRANSFER_CHOICES, _on_transfer, "How the generator reaches the panel: never back-feed a house without one", "svc_transfer")
+	FormRow.select_meta(tr.control as OptionButton, str((svc["transfer"] as Dictionary)["kind"]))
+	box.add_child(tr)
+	if bool(g["placed"]):
+		var rm := Button.new()
+		rm.name = "svc_gen_remove"
+		rm.text = "Take the generator away"
+		UITheme.style_button(rm)
+		rm.focus_mode = Control.FOCUS_NONE
+		rm.pressed.connect(remove_generator, CONNECT_DEFERRED)
+		box.add_child(rm)
+	_backup_box = VBoxContainer.new()
+	_backup_box.name = "svc_backup_checks"
+	box.add_child(_backup_box)
+	_fill_backup_checks()
+
+
+func _on_mount(v: Variant) -> void:
+	m.call("_push_undo")
+	HouseBackupParts.set_mount(doc(), str(v))
+	_after_backup()
+
+
+func _on_cord(v: Variant) -> void:
+	m.call("_push_undo")
+	HouseBackupParts.set_cord(doc(), float(v))
+	_after_backup()
+
+
+func _on_transfer(v: Variant) -> void:
+	m.call("_push_undo")
+	var r := HouseBackupParts.set_transfer(doc(), str(v))
+	if str(r.get("why", "")) != "":
+		m.call("_say", str(r["why"]))
+	_after_backup()
+
+
+func remove_generator() -> void:
+	m.call("_push_undo")
+	HouseBackupParts.remove_generator(doc())
+	m.call("_say", "Generator taken away")
+	_after_backup()
+
+
+static func _nearest_cord(m_: float) -> float:
+	var best := 9.1
+	for c: Array in CORD_CHOICES:
+		if absf(float(c[0]) - m_) < absf(best - m_):
+			best = float(c[0])
+	return best
+
+
+func _fill_backup_checks() -> void:
+	if _backup_box == null or not is_instance_valid(_backup_box):
+		return
+	for c in _backup_box.get_children():
+		c.queue_free()
+	if not HouseBackupParts.has_any(doc()):
+		canvas().backup_level = ""
+		return
+	var issues := backup_issues()
+	var gl := ""
+	for i: Dictionary in issues:
+		if (i["ids"] as Array).has("generator") or (i["ids"] as Array).has("pad"):
+			if gl == "" or (str(i["level"]) == "bad") or (str(i["level"]) == "warn" and gl == "info"):
+				gl = str(i["level"])
+	canvas().backup_level = gl
+	if issues.is_empty():
+		var ok := Label.new()
+		ok.name = "backup_ok"
+		ok.text = "The backup gear's placement passes every rule."
+		ok.add_theme_font_size_override("font_size", UITheme.FONT_XS)
+		ok.add_theme_color_override("font_color", UITheme.C_OK)
+		_backup_box.add_child(ok)
+		return
+	var n := 0
+	for i: Dictionary in issues:
+		var lv := str(i["level"])
+		var l := Label.new()
+		l.name = "backup_issue_%d" % n
+		l.text = str(i["text"])
+		l.tooltip_text = str(i["why"])
+		l.mouse_filter = Control.MOUSE_FILTER_PASS
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l.custom_minimum_size = Vector2(120, 0)
+		l.add_theme_font_size_override("font_size", UITheme.FONT_XS)
+		l.add_theme_color_override("font_color", UITheme.C_ERROR if lv == "bad" else (UITheme.C_WARN if lv == "warn" else UITheme.C_TEXT_M))
+		_backup_box.add_child(l)
+		if str(i["src"]) != "":
+			var lb := LinkButton.new()
+			lb.text = "Source"
+			lb.uri = str(i["src"])
+			lb.add_theme_font_size_override("font_size", UITheme.FONT_XS)
+			_backup_box.add_child(lb)
+		n += 1
+	canvas().queue_redraw()
+
+
+func _after_backup() -> void:
+	HouseBackupParts.seat_ground(doc(), ground_fn())
+	if bool(HouseAutowire.choices_of(doc())["auto"]) and prop_id() != "":
+		_replan()
+	changed()
+	m.call("_rebuild_tool_opts")
+
+
+func on_gen_placed(p: Vector2) -> void:
+	var svc := HouseBackupParts.of(doc())
+	var placed := bool((svc["generator"] as Dictionary)["placed"])
+	var fp := HouseDoc.storey_footprint(doc(), 0)
+	m.call("_push_undo")
+	HouseBackupParts.place_generator(doc(), p, HouseBackupParts.gen_yaw(svc) if placed else _face_house(p))
+	if fp.size() >= 3 and Geometry2D.is_point_in_polygon(p, fp):
+		m.call("_say", "That is inside the house: a generator never runs indoors")
+	else:
+		m.call("_say", "Generator moved" if placed else "Generator put down on its pad")
+	if canvas().svc_pick == "generator":
+		arm("")
+	_after_backup()
+
+
+## Turns the generator's long side to face the house.
+func _face_house(p: Vector2) -> float:
+	var inl := HouseBackupParts.inlet_at(doc())
+	if inl.is_empty():
+		return 0.0
+	var d: Vector2 = (inl["p"] as Vector2) - p
+	return rad_to_deg(atan2(d.y, d.x)) - 90.0
+
+
+func place_for_me() -> void:
+	m.call("_push_undo")
+	var r := HouseBackupParts.place_for_me(doc(), ground_fn(), {"obstacles": obstacles()})
+	if not bool(r["ok"]):
+		m.call("_pop_undo")
+		m.call("_say", " ".join(r["notes"]))
+		return
+	var notes: Array = r["notes"]
+	m.call("_say", "Backup gear placed" + ("" if notes.is_empty() else ": " + " ".join(notes)))
+	_after_backup()
 
 
 # --- marks on the plan -------------------------------------------------------------------

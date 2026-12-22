@@ -276,6 +276,7 @@ static func _sync(m: GraphModel, house_id: String, doc: Dictionary, label: Strin
 					"svc": "power", "awg": _awg_for(amps)})
 			k += 1
 	_planned_pipes(m, doc, fx_items, wires)
+	_backup_wires(m, doc, fx_items, wires)
 	for cid: String in cc_items.keys():
 		if not want_cc.has(cid):
 			_remove_item(m, str(cc_items[cid]))
@@ -354,6 +355,22 @@ static func _planned_pipes(m: GraphModel, doc: Dictionary, fx_items: Dictionary,
 		wires.append({"key": str(r["key"]), "from": str(a["id"]), "fh": ProcessEdit.source_handle(a, kind),
 			"to": str(b["id"]), "th": ProcessEdit.target_handle(b, kind), "route": true, "svc": svc, "kind": kind,
 			"size": float(r.get("size", 0.0))})
+
+
+## The backup gear's cables (F-061 P3a): the meter to the panel's service, the inlet to the
+## transfer switch or panel. Look only until P4: the inlet and the switch stand open.
+static func _backup_wires(m: GraphModel, doc: Dictionary, fx_items: Dictionary, wires: Array) -> void:
+	for r_v: Variant in doc.get("runs", []):
+		var r: Dictionary = r_v
+		if not bool(r.get("backup", false)):
+			continue
+		var a := m.get_item(str(fx_items.get(str(r["from"]), "")))
+		var b := m.get_item(str(fx_items.get(str(r["to"]), "")))
+		if a.is_empty() or b.is_empty():
+			continue
+		var th := "ac_in" if str((b.get("specs", {}) as Dictionary).get("house_kind", "")) == "panel" else "input"
+		wires.append({"key": str(r["key"]), "from": str(a["id"]), "fh": "output", "to": str(b["id"]), "th": th,
+			"route": true, "svc": "power", "awg": int(r.get("awg", 10))})
 
 
 ## What a house's run is drawn as: its conduit type, style and what it carries, for the

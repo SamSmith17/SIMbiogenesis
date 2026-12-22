@@ -50,6 +50,14 @@ const KINDS := {
 		"type": "resource", "w": 0.16, "h": 0.2},
 	"roof_vent": {"label": "Roof vent", "icon": "wind", "mount": "ceiling", "y": 0.0, "domain": "drain",
 		"type": "resource", "w": 0.08, "h": 0.08},
+	# backup power (F-061 P3a): look only until P4; meter and inlet go on an outside wall,
+	# their height set from the ground outside (HouseBackupParts.seat)
+	"meter": {"label": "Meter", "icon": "gauge", "mount": "wall", "y": 1.5, "domain": "power",
+		"type": "acbreaker", "w": 0.33, "h": 0.43, "outside": true},
+	"gen_inlet": {"label": "Generator inlet", "icon": "plug", "mount": "wall", "y": 0.9, "domain": "power",
+		"type": "acbreaker", "w": 0.15, "h": 0.2, "outside": true},
+	"transfer_switch": {"label": "Transfer switch", "icon": "zap", "mount": "wall", "y": 1.4, "domain": "power",
+		"type": "acbreaker", "w": 0.36, "h": 0.48},
 }
 
 const ORDER := ["outlet", "switch", "light", "panel", "tap", "tap_hot", "heater", "drain", "stack", "vent", "data", "entry",
@@ -64,6 +72,8 @@ const OUTLET_W := 180.0        ## the load a "test load" row puts on an outlet b
 const COL_PLATE := Color(0.92, 0.91, 0.86)
 const COL_PANEL := Color(0.55, 0.57, 0.60)
 const COL_METAL := Color(0.72, 0.74, 0.77)
+const COL_METER := Color(0.68, 0.70, 0.66)
+const COL_INLET := Color(0.80, 0.80, 0.77)
 const COL_BLUE := Color(0.25, 0.45, 0.80)
 const COL_DRAIN := Color(0.30, 0.31, 0.33)
 const COL_HOT := Color(0.78, 0.26, 0.22)
@@ -191,6 +201,9 @@ static func add(doc: Dictionary, si: int, kind: String, p: Vector2, opts: Dictio
 				return {"ok": false, "id": "", "why": "Something is already there."}
 		if _in_opening(plan, str(fx["wall"]), float(fx["at"])):
 			return {"ok": false, "id": "", "why": "That spot is a door or window."}
+		if bool((KINDS[kind] as Dictionary).get("outside", false)) \
+				and HouseBackupParts.outside_side(plan, str(fx["wall"])) != str(fx["side"]):
+			return {"ok": false, "id": "", "why": "A %s goes on the outside of an outer wall." % label_of(kind).to_lower()}
 	else:
 		if not _inside_footprint(doc, si, p):
 			return {"ok": false, "id": "", "why": "Put it inside the house."}
@@ -263,6 +276,9 @@ static func move(doc: Dictionary, fid: String, p: Vector2) -> Dictionary:
 		var hit := nearest_wall(plan, p)
 		if hit.is_empty():
 			return {"ok": false, "why": "A %s goes on a wall." % label_of(kind).to_lower()}
+		if bool((KINDS[kind] as Dictionary).get("outside", false)) \
+				and HouseBackupParts.outside_side(plan, str(hit["wall"])) != str(hit["side"]):
+			return {"ok": false, "why": "A %s goes on the outside of an outer wall." % label_of(kind).to_lower()}
 		var wlen := HousePlan.wall_len(plan, str(hit["wall"]))
 		fx["wall"] = hit["wall"]
 		fx["at"] = clampf(float(hit["at"]), 0.15, maxf(wlen - 0.15, 0.15))
@@ -365,6 +381,8 @@ static func port_handles(kind: String) -> Array:
 		"heater":
 			return ["res_in_0", "res_out_0", "power_in"]
 		"drain", "stack", "vent", "entry", "gas_entry", "roof_vent":
+			return ["input", "output"]
+		"meter", "gen_inlet", "transfer_switch":
 			return ["input", "output"]
 	return ["input"]
 
@@ -475,6 +493,8 @@ static func preferred_conduit(kind: String, handle: String = "") -> String:
 	match kind:
 		"outlet", "switch", "light", "panel":
 			return "romex"
+		"meter", "gen_inlet", "transfer_switch":
+			return "romex"
 		"tap":
 			return "pex_blue"
 		"entry":
@@ -552,6 +572,15 @@ static func emit(m: HouseMesh, doc: Dictionary, si: int) -> void:
 			"gas_entry":
 				col = COL_GAS
 				depth = 0.12
+			"meter":
+				col = COL_METER
+				depth = 0.16
+			"gen_inlet":
+				col = COL_INLET
+				depth = 0.08
+			"transfer_switch":
+				col = COL_PANEL
+				depth = 0.1
 		# What a cutaway does with it (HouseCut): a ceiling fixture goes with the
 		# ceiling, a wall fixture above the knee goes with its wall.
 		m.c0 = Color(0, 0, 0, 0)
@@ -576,6 +605,48 @@ static func emit(m: HouseMesh, doc: Dictionary, si: int) -> void:
 				m.tri("fixtures", pos + n * (depth if kind == "light" else 0.004), ang[i], ang[(i + 1) % 12], n, col)
 			continue
 		m.obox("fixtures", xf, Vector3(w, h, depth), col)
+		if kind in ["meter", "gen_inlet", "transfer_switch"]:
+			_backup_detail(m, kind, xf, w, h, depth)
+
+
+## The parts of a backup-power fixture past its box (F-061 P3a): a meter's glass dome,
+## an inlet's round socket under its flip lid, a transfer switch's handle.
+static func _backup_detail(m: HouseMesh, kind: String, xf: Transform3D, w: float, h: float, depth: float) -> void:
+	var b := xf.basis
+	var face := xf.origin + b.z * depth * 0.5
+	match kind:
+		"meter":
+			var c := face + b.y * h * 0.08
+			cylinder(m, "fixtures", c, b.z, b.x, 0.088, 0.11, Color(0.82, 0.86, 0.88))
+			cylinder(m, "fixtures", c, b.z, b.x, 0.097, 0.015, Color(0.55, 0.57, 0.58))
+		"gen_inlet":
+			var c := face + b.y * h * (-0.08)
+			cylinder(m, "fixtures", c, b.z, b.x, 0.048, 0.025, Color(0.12, 0.12, 0.12))
+			m.obox("fixtures", Transform3D(b.rotated(b.x, -0.25), face + b.y * h * 0.32 + b.z * 0.02),
+				Vector3(w * 0.85, 0.012, 0.05), COL_INLET.darkened(0.15))
+		"transfer_switch":
+			m.obox("fixtures", Transform3D(b, face + b.y * h * 0.1 + b.z * 0.02), Vector3(0.03, 0.12, 0.04),
+				Color(0.15, 0.15, 0.15))
+
+
+## A closed cylinder from `base` out along `axis` (`len`), radius `r`; `side` any vector
+## across the axis. 16 sides.
+static func cylinder(m: HouseMesh, surface: String, base: Vector3, axis: Vector3, side: Vector3, r: float,
+		len: float, col: Color) -> void:
+	var ax := axis.normalized()
+	var u := (side - ax * side.dot(ax)).normalized()
+	var v := ax.cross(u)
+	var top := base + ax * len
+	var n_s := 16
+	for i in n_s:
+		var t0 := TAU * float(i) / float(n_s)
+		var t1 := TAU * float(i + 1) / float(n_s)
+		var d0 := u * cos(t0) + v * sin(t0)
+		var d1 := u * cos(t1) + v * sin(t1)
+		var mid := (d0 + d1).normalized()
+		m.quad(surface, base + d0 * r, base + d1 * r, top + d1 * r, top + d0 * r, mid, col)
+		m.tri(surface, top, top + d0 * r, top + d1 * r, ax, col)
+		m.tri(surface, base, base + d1 * r, base + d0 * r, -ax, col)
 
 
 # --- rooms ---------------------------------------------------------------------------
@@ -798,6 +869,15 @@ static func item_for(fx: Dictionary, house_id: String, label: String) -> Diction
 		"data":
 			specs.merge({"max_watts": 0.0, "avg_watts": 0.0, "net_role": "client", "current_state": "on",
 				"requested_state": "on"})
+		"meter", "gen_inlet", "transfer_switch":
+			# look only until F-061 P4: an inlet and a transfer switch stand open
+			var amps: float = {"meter": 100.0, "gen_inlet": 30.0, "transfer_switch": 30.0}[kind]
+			specs.merge(BreakerTrip.make_specs(nm, amps, false, {"meter": 0.0, "gen_inlet": 90.0, "transfer_switch": 450.0}[kind]))
+			specs["volts"] = 240.0
+			specs["house_backup"] = kind
+			if kind != "meter":
+				specs["closed"] = false
+			size = Vector2(90, 100)
 	return {"type": type, "width": size.x, "height": size.y, "specs": specs}
 
 

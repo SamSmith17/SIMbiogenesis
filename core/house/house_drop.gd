@@ -186,6 +186,12 @@ static func make_room_type(plan: Dictionary, p: Vector2, type: String) -> bool:
 static func free_spot(doc: Dictionary, pick: String, storey: int, near: Vector2, items: Array,
 		prefer_room_tag: String = "") -> Dictionary:
 	var plan := HouseDoc.storey(doc, storey)
+	# a meter or a generator inlet goes on the outside of an outer wall (F-061)
+	if kind_of(pick) == KIND_SVC and bool((HouseFixtures.KINDS.get(id_of(pick), {}) as Dictionary).get("outside", false)):
+		var os := HouseBackupParts.outside_spot(doc, near, storey)
+		if os.is_empty():
+			return {"ok": false, "reason": "Draw the house's outer walls first", "make_type": "", "make_label": "", "room_tag": ""}
+		return {"ok": true, "reason": "", "make_type": "", "make_label": "", "room_tag": "", "centre": os["p"], "yaw_deg": 0.0}
 	var rooms: Array = HousePlan.rooms(plan)
 	rooms = HousePlan.zones(plan, rooms) + rooms      # a zone is a space too, and wins inside its room
 	if rooms.is_empty():

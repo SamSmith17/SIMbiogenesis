@@ -177,6 +177,7 @@ func _plan(d: Dictionary, items: Array, opts: Dictionary) -> Dictionary:
 	_place_general()
 	_place_supply()
 	_make_circuits()
+	_backup_runs()
 	_lay_pipes()
 	doc["runs"] = _runs
 	return {"doc": doc, "notes": notes, "stats": stats(doc)}
@@ -1071,8 +1072,13 @@ func _cable(src: String, a: Dictionary, b: Dictionary, cid: String, amps: float,
 ## `lead` = the points inside the box, lug first. A circuit with no breaker (a full
 ## panel) leaves from beside the box as before.
 func _home_for(pe: Dictionary, lc: Dictionary, cid: String, lane: int) -> Dictionary:
-	var t := _term(pe)
 	var b := LoadCenter.breaker_of(lc, cid) if not lc.is_empty() else {}
+	return _home_at(pe, lc, b, lane)
+
+
+## The same from one breaker `b` ({} = beside the box).
+func _home_at(pe: Dictionary, lc: Dictionary, b: Dictionary, lane: int) -> Dictionary:
+	var t := _term(pe)
 	if b.is_empty():
 		return _shifted(t, (float(lane % 12) - 5.5) * 0.026, 0.2)
 	var ps := HouseFixtures.pose(doc, int(pe["storey"]), pe["fx"] as Dictionary)
@@ -1092,6 +1098,57 @@ func _home_for(pe: Dictionary, lc: Dictionary, cid: String, lane: int) -> Dictio
 	out["pos"] = exit
 	out["lead"] = pts.slice(0, pts.size() - 1)
 	return out
+
+
+## The backup power gear's cables (F-061 P3a, look only until P4): the service from the
+## meter into the top of the panel, the generator inlet to the transfer switch (or to the
+## panel's generator breaker under an interlock) and the transfer switch on to the panel.
+## Their runs carry `backup` and no circuit.
+func _backup_runs() -> void:
+	var pe := _first("panel")
+	var meter := _first("meter")
+	var inlet := _first("gen_inlet")
+	var ts := _first("transfer_switch")
+	if pe.is_empty():
+		if not meter.is_empty() or not inlet.is_empty():
+			notes.append("The meter and inlet have no panel to feed: put one in.")
+		return
+	var pid := str((pe["fx"] as Dictionary)["id"])
+	var lc := LoadCenter.of(pe["fx"] as Dictionary)
+	_level("power", 15)
+	if not meter.is_empty():
+		_backup_cable(meter, pe, _shifted(_term(pe), 0.0, 0.24), "%s>%s" % [str((meter["fx"] as Dictionary)["id"]), pid],
+			100.0, 3)
+	if inlet.is_empty():
+		return
+	var iid := str((inlet["fx"] as Dictionary)["id"])
+	var kind := str(((doc.get(HouseBackupParts.KEY, {}) as Dictionary).get("transfer", {}) as Dictionary).get("kind", "none"))
+	if not ts.is_empty():
+		var tid := str((ts["fx"] as Dictionary)["id"])
+		_backup_cable(inlet, ts, _term(ts), "%s>%s" % [iid, tid], 30.0, 10)
+		_backup_cable(ts, pe, _shifted(_term(pe), 0.08, 0.2), "%s>%s" % [tid, pid], 30.0, 10)
+		return
+	var gen: Dictionary = {}
+	for b: Dictionary in lc.get("breakers", []):
+		if str(b.get("role", "")) == "gen_in":
+			gen = b
+	if kind == "interlock" and gen.is_empty():
+		notes.append("The interlock has no generator breaker in the panel.")
+	_backup_cable(inlet, pe, _home_at(pe, lc, gen, 14), "%s>%s" % [iid, pid], 30.0, 10)
+
+
+func _backup_cable(a: Dictionary, b: Dictionary, b_t: Dictionary, key: String, amps: float, awg: int) -> void:
+	var a_t := _term(a)
+	var r := router.route(b_t, a_t)
+	var path: PackedVector3Array = r["path"]
+	if b_t.has("lead"):
+		var full: PackedVector3Array = (b_t["lead"] as PackedVector3Array).duplicate()
+		full.append_array(path)
+		path = full
+	path.reverse()
+	_add_run({"key": "backup:" + key, "svc": "power", "from": str((a["fx"] as Dictionary)["id"]),
+		"to": str((b["fx"] as Dictionary)["id"]), "circuit": "", "amps": amps, "volts": 240.0, "awg": awg,
+		"backup": true}, path)
 
 
 const MATCH_SKIP := ["circuit", "the", "and", "more", "plug", "plugs", "outlet", "outlets", "breaker", "room"]

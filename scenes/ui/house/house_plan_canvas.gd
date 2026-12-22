@@ -33,6 +33,8 @@ signal furn_drop_refused(pick: String, centre: Vector2, yaw_deg: float, verdict:
 signal service_place(kind: String, p: Vector2)
 signal service_picked(fid: String, p: Vector2)
 signal service_remove(fid: String)
+## The generator (and its pad) put down or dragged to plan point `p` (F-061 P3a).
+signal backup_gen_placed(p: Vector2)
 signal roof_commit(pieces: Array, sel_id: String, msg: String)
 signal roof_selected(id: String)
 
@@ -259,6 +261,23 @@ func tool_hint() -> String:
 	return ""
 
 
+## Shows every point of `pts` (plan metres), with a margin; zooms out as far as needed.
+func frame_points(pts: PackedVector2Array, margin_px: float = 80.0) -> void:
+	if pts.is_empty() or size.x < 10.0:
+		return
+	var lo := pts[0]
+	var hi := pts[0]
+	for q in pts:
+		lo = Vector2(minf(lo.x, q.x), minf(lo.y, q.y))
+		hi = Vector2(maxf(hi.x, q.x), maxf(hi.y, q.y))
+	var ext := (hi - lo).max(Vector2(1.0, 1.0))
+	var room := (size - Vector2(margin_px, margin_px) * 2.0).max(Vector2(40.0, 40.0))
+	zoom = clampf(minf(room.x / ext.x, room.y / ext.y), 4.0, 200.0)
+	pan = size * 0.5 - (lo + hi) * 0.5 * zoom
+	_auto_fit = false
+	queue_redraw()
+
+
 func fit() -> void:
 	_auto_fit = true
 	if size.x < 10.0:
@@ -278,6 +297,11 @@ func fit() -> void:
 				hi = Vector2(maxf(hi.x, q.x), maxf(hi.y, q.y))
 	for oo: Dictionary in HouseOutdoor.list(doc):
 		for q: Vector2 in HouseOutdoor.poly_of(oo):
+			lo = Vector2(minf(lo.x, q.x), minf(lo.y, q.y))
+			hi = Vector2(maxf(hi.x, q.x), maxf(hi.y, q.y))
+	var svc_b := HouseBackupParts.of(doc)
+	if bool((svc_b["generator"] as Dictionary)["placed"]):
+		for q: Vector2 in HouseBackupParts.gen_poly(svc_b):
 			lo = Vector2(minf(lo.x, q.x), minf(lo.y, q.y))
 			hi = Vector2(maxf(hi.x, q.x), maxf(hi.y, q.y))
 	if lo.x == INF:
@@ -604,6 +628,7 @@ func _on_motion(mm: InputEventMouseMotion) -> void:
 			_furnish_motion(mm, p, left)
 		"services":
 			_mouse = mm.position
+			_gen_motion(p)
 		_:
 			_hover = HousePlanEdit.pick_doc(doc, si, p, _tol())
 	queue_redraw()
@@ -678,6 +703,8 @@ func _on_release(mb: InputEventMouseButton) -> void:
 	if _pan_mode and _press_btn == MOUSE_BUTTON_LEFT:
 		_pan_mode = false
 	match tool:
+		"services":
+			_gen_release()
 		"roof":
 			_roof_release(p)
 		"outside":
@@ -1781,6 +1808,16 @@ func set_svc_pick(pick: String) -> void:
 
 
 func _services_press(p: Vector2) -> void:
+	if svc_pick == "generator":
+		backup_gen_placed.emit(p)
+		return
+	var svc := HouseBackupParts.of(doc)
+	if si == 0 and bool((svc["generator"] as Dictionary).get("placed", false)) \
+			and Geometry2D.is_point_in_polygon(p, _grow(HouseBackupParts.gen_poly(svc), 0.15)):
+		_gen_drag = {"from": p, "at": HouseBackupParts.gen_pos(svc), "now": HouseBackupParts.gen_pos(svc), "moved": false}
+		svc_sel = ""
+		queue_redraw()
+		return
 	var fid := HouseFixtures.pick(doc, si, p, 0.4)
 	if fid == "":
 		svc_sel = ""
@@ -1794,7 +1831,90 @@ func _services_press(p: Vector2) -> void:
 	queue_redraw()
 
 
+var backup_level := ""          ## the generator's worst issue: "bad" | "warn" | "info" | ""
+var _gen_drag: Dictionary = {}
+
+
+static func _grow(poly: PackedVector2Array, by: float) -> PackedVector2Array:
+	var g := Geometry2D.offset_polygon(poly, by)
+	return g[0] if not g.is_empty() else poly
+
+
+func gen_drag_active() -> bool:
+	return not _gen_drag.is_empty()
+
+
+func _gen_motion(p: Vector2) -> void:
+	if _gen_drag.is_empty():
+		return
+	var d: Vector2 = p - (_gen_drag["from"] as Vector2)
+	_gen_drag["now"] = (_gen_drag["at"] as Vector2) + Vector2(snappedf(d.x, 0.05), snappedf(d.y, 0.05))
+	if d.length() > 0.05:
+		_gen_drag["moved"] = true
+	queue_redraw()
+
+
+func _gen_release() -> void:
+	if _gen_drag.is_empty():
+		return
+	var g := _gen_drag
+	_gen_drag = {}
+	if bool(g["moved"]):
+		backup_gen_placed.emit(g["now"])
+	queue_redraw()
+
+
+## The pad, the generator and its cord (F-061 P3a), on the ground storey.
+func _draw_backup() -> void:
+	if si != 0:
+		return
+	var svc := HouseBackupParts.of(doc)
+	var g: Dictionary = svc["generator"]
+	if not bool(g.get("placed", false)):
+		return
+	var shown := svc
+	if not _gen_drag.is_empty():
+		shown = HouseBackupParts.with_generator(svc, _gen_drag["now"], HouseBackupParts.gen_yaw(svc))
+	var col := COL_TEXT_S
+	match backup_level:
+		"bad":
+			col = COL_WARN
+		"warn":
+			col = Color(0.95, 0.72, 0.25)
+	if bool((shown["pad"] as Dictionary).get("placed", false)):
+		var pp := PackedVector2Array()
+		for q in HouseBackupParts.pad_poly(shown):
+			pp.append(to_screen(q))
+		draw_colored_polygon(pp, Color(0.62, 0.62, 0.6, 0.45))
+		pp.append(pp[0])
+		draw_polyline(pp, Color(0.75, 0.75, 0.72), 1.0)
+	var gp := PackedVector2Array()
+	for q in HouseBackupParts.gen_poly(shown):
+		gp.append(to_screen(q))
+	draw_colored_polygon(gp, Color(col, 0.35))
+	gp.append(gp[0])
+	draw_polyline(gp, col, 2.0)
+	_text(to_screen(HouseBackupParts.gen_pos(shown)) + Vector2(0, 4), "Generator", COL_TEXT, 10, true)
+	if str(g.get("mount", "portable")) != "portable":
+		return
+	var trial := doc
+	if not _gen_drag.is_empty():
+		trial = doc.duplicate()
+		trial[HouseBackupParts.KEY] = shown
+	var cd := HouseBackupParts.cord(trial)
+	if not bool(cd.get("ok", false)):
+		return
+	var line := PackedVector2Array()
+	for v: Vector3 in cd["points"]:
+		line.append(to_screen(Vector2(v.x, v.z)))
+	draw_polyline(line, COL_WARN if not bool(cd["reaches"]) else Color(0.95, 0.66, 0.2), 1.5)
+	if not bool(cd["reaches"]):
+		_text(to_screen(((cd["from"] as Vector2) + (cd["to"] as Vector2)) * 0.5) + Vector2(0, -6),
+			"cord too short", COL_WARN, 10, true)
+
+
 func _draw_services() -> void:
+	_draw_backup()
 	if tool != "services":
 		return
 	for m: Dictionary in svc_marks:
