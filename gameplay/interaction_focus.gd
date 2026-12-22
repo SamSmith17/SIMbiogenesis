@@ -562,6 +562,24 @@ var _door_focus_idx := -1
 
 ## True while a living vehicle's door is under the crosshair: Interact works
 ## the door (the player's own proximity "drive" stands down).
+var _door_hl: Node = null
+var _door_hl_idx := -1
+
+
+## Tells a door node which of its parts the crosshair is on (set_door_hover), so it can light it.
+func _sync_door_hover() -> void:
+	var n: Node = _door_focus if has_door_focus() else null
+	var i := _door_focus_idx if n != null else -1
+	if n == _door_hl and i == _door_hl_idx:
+		return
+	if _door_hl != null and is_instance_valid(_door_hl) and _door_hl.has_method("set_door_hover"):
+		_door_hl.call("set_door_hover", -1)
+	_door_hl = n
+	_door_hl_idx = i
+	if n != null and n.has_method("set_door_hover"):
+		n.call("set_door_hover", i)
+
+
 func has_door_focus() -> bool:
 	return _door_focus != null and is_instance_valid(_door_focus) and _door_focus_idx >= 0
 
@@ -571,15 +589,18 @@ func _update_door_focus() -> bool:
 	_door_focus = null
 	_door_focus_idx = -1
 	if _camera == null or not CursorController.should_capture_look():
+		_sync_door_hover()
 		if was:
 			_set_door_prompt("")
 		return false
 	if _player != null and bool(_player.get("is_riding")):
+		_sync_door_hover()
 		if was:
 			_set_door_prompt("")
 		return false
 	var nodes := get_tree().get_nodes_in_group("vehicle_walk_in")
 	if nodes.is_empty():
+		_sync_door_hover()
 		return false
 	var vp := get_viewport()
 	var center := vp.get_visible_rect().size * 0.5
@@ -602,6 +623,7 @@ func _update_door_focus() -> bool:
 			_door_focus = n
 			_door_focus_idx = idx
 			best_d = d
+	_sync_door_hover()
 	if not has_door_focus():
 		if was:
 			_set_door_prompt("")
@@ -1359,8 +1381,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			and event is InputEventMouseButton \
 			and ((event as InputEventMouseButton).ctrl_pressed \
 				or (event as InputEventMouseButton).meta_pressed)
-	# A vehicle door under the crosshair: Interact opens / shuts it.
-	if is_interact and has_door_focus():
+	# A vehicle door under the crosshair: Interact opens / shuts it. A part that takes a
+	# plain click too (the panel's directory card) does on a click.
+	var door_click := is_click and has_door_focus() and _door_focus.has_method("takes_click") \
+			and bool(_door_focus.call("takes_click", _door_focus_idx))
+	if (is_interact or door_click) and has_door_focus():
 		_door_focus.call("toggle", _door_focus_idx)
 		get_viewport().set_input_as_handled()
 		return

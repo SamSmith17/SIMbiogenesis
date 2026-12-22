@@ -224,6 +224,7 @@ func run(main: Node, harness: Node) -> Dictionary:
 	print("panel: ui audit (directory open) - %s" % UiAudit.summary_line(audit))
 	_ok(int(audit.get("errors", 0)) == 0, "no UI audit errors with the directory open")
 	await _shot(vp, "02_directory_sample")
+	await _drawn_panel(tree, vp, ed)
 	var issues: Array = ed.call("issues")
 	var bad := issues.filter(func(i: Dictionary) -> bool: return str(i["level"]) == "bad")
 	_ok(bad.is_empty(), "the sample has nothing wrong %s" % [bad.map(func(i: Dictionary) -> String: return str(i["text"]))])
@@ -419,6 +420,7 @@ func _world_panel(main: Node, tree: SceneTree, vp: Viewport, model: GraphModel, 
 		await _shot(vp, "09_panel_dark")
 		main.set("ambient_energy_mult", ab)
 	await _review_shots(main, tree, vp, lcn, player)
+	await _card_click(main, tree, vp, lcn, player, focus, pid)
 	player.global_position = p0
 	player.velocity = Vector3.ZERO
 
@@ -488,6 +490,100 @@ func _review_shots(main: Node, tree: SceneTree, vp: Viewport, lcn: LoadCenterNod
 	for n: Variant in hidden:
 		if is_instance_valid(n):
 			(n as CanvasLayer).visible = true
+
+
+## The editor is laid out as the panel: odd spaces' fields left of the drawn box, even
+## spaces' right, each beside its breaker; a REAL click on a drawn breaker names it.
+func _drawn_panel(tree: SceneTree, vp: Viewport, ed: Node) -> void:
+	var sl := ed.find_child("dir_box_2", true, false) as Control        # spaces 5 and 6
+	var n5 := ed.find_child("dir_name_5", true, false) as Control
+	var n6 := ed.find_child("dir_name_6", true, false) as Control
+	_ok(sl != null and n5 != null and n6 != null, "the editor draws the panel, row by row, with the spaces' fields")
+	if sl == null or n5 == null or n6 == null:
+		return
+	var p := sl.get_parent()
+	while p != null:
+		if p is ScrollContainer:
+			(p as ScrollContainer).ensure_control_visible(sl)
+		p = p.get_parent()
+	await _frames(tree, 6)
+	var rs := sl.get_global_rect()
+	var r5 := n5.get_global_rect()
+	var r6 := n6.get_global_rect()
+	var mid5 := r5.get_center().y
+	_ok(r5.end.x <= rs.position.x + 1.0 and r6.position.x >= rs.end.x - 1.0,
+		"space 5's fields are left of the drawn panel, space 6's right of it")
+	_ok(mid5 >= rs.position.y - 1.0 and mid5 <= rs.end.y + 1.0 and absf(r6.get_center().y - mid5) < 2.0,
+		"space 5 and 6 sit beside their own row of the panel")
+	# a click on the drawn breaker of space 5, then 6
+	var bw: float = float(sl.get("BRK_W")) if sl.get("BRK_W") != null else 76.0
+	var busw: float = 14.0
+	var lx := sl.size.x * 0.5 - busw * 0.5 - 2.0 - bw * 0.5
+	var rx := sl.size.x * 0.5 + busw * 0.5 + 2.0 + bw * 0.5
+	await HarnessInput.click(vp, sl.get_global_transform() * Vector2(lx, sl.size.y * 0.5))
+	await _frames(tree, 6)
+	_ok(n5.has_focus(), "a click on space 5's breaker puts the cursor in its name")
+	await HarnessInput.click(vp, sl.get_global_transform() * Vector2(rx, sl.size.y * 0.5))
+	await _frames(tree, 6)
+	_ok(n6.has_focus(), "a click on space 6's breaker puts the cursor in its name")
+	await _shot(vp, "02b_directory_drawn_panel")
+
+
+## In the house: the card on the open door, aimed at, lights and offers to be edited; a
+## REAL left click opens the directory over the Home designer, and Apply closes both.
+func _card_click(main: Node, tree: SceneTree, vp: Viewport, lcn: LoadCenterNode, player: CharacterBody3D,
+		focus: Node, pid: String) -> void:
+	var xf := lcn.global_transform
+	var out := xf.basis.z.normalized()
+	var flat := Vector3(out.x, 0.0, out.z).normalized()
+	var feet_y := xf.origin.y - float((HouseFixtures.KINDS["panel"] as Dictionary)["y"])
+	player.global_position = Vector3(xf.origin.x, feet_y + 0.05, xf.origin.z) + flat * 0.95
+	player.velocity = Vector3.ZERO
+	lcn.snap_open(true)
+	await _frames(tree, 10)
+	var cc := LoadCenterParts.card_rect(lcn._lc).get_center()
+	var card_w := xf * (LoadCenterParts.door_xf(lcn._lc, 1.0) * Vector3(cc.x, cc.y, -0.0016))
+	var got := await _aim(tree, player, focus, lcn, card_w, LoadCenterNode.CARD_IDX)
+	var cam0 := vp.get_camera_3d()
+	if cam0 != null:
+		var eye := cam0.global_position
+		var dr := (card_w - eye).normalized()
+		for n: Node in tree.get_nodes_in_group("vehicle_walk_in"):
+			var i := int(n.call("door_at", eye, dr))
+			if i >= 0:
+				print("panel: card aim: %s idx %d dist %.3f (card at %.3f)" % [n.name, i, float(n.call("door_dist", i)) if n.has_method("door_dist") else -1.0, eye.distance_to(card_w)])
+	_ok(got, "the crosshair takes the directory card on the open door")
+	_ok(_prompt(main).contains("Edit the circuit directory"), "it offers to edit the directory (\"%s\")" % _prompt(main))
+	var glow := lcn.get_node_or_null("Door/Card/CardGlow") as Node3D
+	_ok(glow != null and glow.visible, "the card lights while it is aimed at")
+	await _shot(vp, "14_card_aimed")
+	if not got:
+		return
+	var centre := vp.get_visible_rect().size * 0.5
+	await HarnessInput.mouse_press(vp, centre, true)
+	await _frames(tree, 2)
+	await HarnessInput.mouse_press(vp, centre, false)
+	await _frames(tree, 20)
+	var ui := main.find_child("HomeDesignerModal", true, false)
+	var ed: Node = ui.find_child("HouseDirectoryEditor", true, false) if ui != null else null
+	_ok(ui != null and bool(ui.call("is_open")) and ed != null and bool(ed.get("_from_world")),
+		"a click on the card opens the directory over the house's designer")
+	if ed == null:
+		return
+	await _shot(vp, "15_card_opened_directory")
+	var ap := HarnessInput.find_button(ed, "Apply")
+	if ap != null:
+		await _click(tree, vp, ap)
+		await _secs(tree, 1.5)
+	_ok(not bool(ui.call("is_open")) and (not is_instance_valid(ed) or ed.is_queued_for_deletion()),
+		"Apply closes the directory and the designer")
+	var prop := PlacedPropRuntime.find_by_prop_id(main, pid)
+	var again := false
+	if prop != null:
+		for n: Node in tree.get_nodes_in_group("vehicle_walk_in"):
+			if n is LoadCenterNode and prop.is_ancestor_of(n):
+				again = true
+	_ok(again, "the house still has its panel after Apply")
 
 
 ## Whether the panel has room left for a breaker of `poles` (a 2-pole takes n and n + 2).

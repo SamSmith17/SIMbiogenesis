@@ -18,6 +18,8 @@ const GROUP := "vehicle_walk_in"
 const DETAIL_M := 12.0
 const REACH_M := 2.6
 const OPEN_S := 0.6
+const CARD_IDX := 100000            ## door_at's answer for the directory card on the open door
+const DIRECTORY_EDITOR_PATH := "res://scenes/ui/house/house_directory_editor.gd"
 
 var panel_id := ""
 var _lc: Dictionary = {}
@@ -159,6 +161,18 @@ static func _wear_tex() -> NoiseTexture2D:
 	return t
 
 
+static var _glow: StandardMaterial3D = null
+
+
+static func _glow_mat() -> StandardMaterial3D:
+	if _glow == null:
+		_glow = StandardMaterial3D.new()
+		_glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_glow.albedo_color = Color(1.0, 0.72, 0.18)
+		_glow.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return _glow
+
+
 static func _mat(kind: String) -> StandardMaterial3D:
 	if _mats.has(kind):
 		return _mats[kind]
@@ -275,6 +289,23 @@ func _build() -> void:
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER if centre else HORIZONTAL_ALIGNMENT_LEFT
 		l.visibility_range_end = 4.0
 		card.add_child(l)
+	# an amber frame round the card while the crosshair is on it
+	var cr := LoadCenterParts.card_rect(_lc)
+	var glow := MeshInstance3D.new()
+	glow.name = "CardGlow"
+	glow.visible = false
+	glow.set_meta("skip_prop_collision", true)
+	glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var gm := HouseMesh.new()
+	var e := 0.004
+	var gc := cr.get_center()
+	for sy in [-1.0, 1.0]:
+		gm.box("glow", Vector3(gc.x, gc.y + sy * (cr.size.y * 0.5 + e * 0.5), -0.0022), Vector3(cr.size.x + e * 2.0, e, 0.0006), Color(1, 1, 1))
+	for sx in [-1.0, 1.0]:
+		gm.box("glow", Vector3(gc.x + sx * (cr.size.x * 0.5 + e * 0.5), gc.y, -0.0022), Vector3(e, cr.size.y, 0.0006), Color(1, 1, 1))
+	glow.mesh = gm.to_mesh(["glow"])
+	glow.material_override = _glow_mat()
+	card.add_child(glow)
 	_pose_door()
 	_refresh_handles(true)
 
@@ -391,6 +422,13 @@ func door_at(origin: Vector3, dir: Vector3) -> int:
 	var inv := global_transform.affine_inverse()
 	var o := inv * origin
 	var dv := (inv.basis * dir).normalized()
+	# the directory card on the open door's inside, before anything on the panel itself
+	var ct := card_hit(o, dv)
+	if ct < INF:
+		var tw := (global_transform * (o + dv * ct)).distance_to(origin)
+		if tw <= REACH_M:
+			_last_dist = tw
+			return CARD_IDX
 	# only from in front of the panel, looking at its face (not through the wall behind it)
 	if o.z < 0.0 or dv.z >= 0.0:
 		return -1
@@ -430,7 +468,60 @@ func door_dist(_idx: int) -> float:
 	return _last_dist
 
 
+## How far along the ray (in this node's frame) it meets the directory card on the open
+## door's inside face; INF when it misses or the door is not open.
+func card_hit(o: Vector3, dv: Vector3) -> float:
+	if _t < 0.9:
+		return INF
+	var dxf := LoadCenterParts.door_xf(_lc, _t)
+	var dinv := dxf.affine_inverse()
+	var od := dinv * o
+	var dd := (dinv.basis * dv).normalized()
+	# read from the inside (-z of the door), looking toward it
+	if od.z >= 0.0 or dd.z <= 1e-4:
+		return INF
+	var z := -0.0016
+	var t := (z - od.z) / dd.z
+	if t <= 0.0:
+		return INF
+	var p := od + dd * t
+	if not LoadCenterParts.card_rect(_lc).grow(0.004).has_point(Vector2(p.x, p.y)):
+		return INF
+	return t
+
+
+## The crosshair is on part `idx` (-1 = none): the card lights up while it is aimed at.
+func set_door_hover(idx: int) -> void:
+	var glow := _door.get_node_or_null("Card/CardGlow") as Node3D if _door != null else null
+	if glow != null:
+		glow.visible = idx == CARD_IDX
+
+
+## A plain click (not only Interact) acts on the card.
+func takes_click(idx: int) -> bool:
+	return idx == CARD_IDX
+
+
+## Opens the Home designer on this house and the panel directory over it; Apply there
+## writes the house and both close.
+func open_directory() -> bool:
+	var main := _main()
+	var loader: Node = main.get_node_or_null("TerrainLoader") if main != null else null
+	if loader == null and main != null:
+		loader = main.find_child("TerrainLoader", true, false)
+	if loader == null or _prop_id == "" or not loader.has_method("open_house_designer"):
+		return false
+	var ui: Variant = loader.call("open_house_designer", {"kind": "prop", "prop_id": _prop_id})
+	if ui == null or not (ui is Control):
+		return false
+	var ed_script: Script = load(DIRECTORY_EDITOR_PATH)
+	ed_script.call("open", ui, panel_id, {"from_world": true})
+	return true
+
+
 func prompt_for(idx: int) -> String:
+	if idx == CARD_IDX:
+		return "Edit the circuit directory"
 	if idx == 0:
 		return "Close the panel" if is_open() else "Open the panel"
 	var i := idx - 1
@@ -453,6 +544,9 @@ func _name_of(b: Dictionary) -> String:
 
 
 func toggle(idx: int) -> void:
+	if idx == CARD_IDX:
+		open_directory()
+		return
 	if idx == 0:
 		set_open(not is_open())
 	else:

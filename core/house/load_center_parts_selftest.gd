@@ -7,7 +7,7 @@ extends SceneTree
 ## Run (after --import):
 ##   Godot --headless --path . --script core/house/load_center_parts_selftest.gd
 
-const EXPECTED_CHECKS := 46
+const EXPECTED_CHECKS := 49
 
 var _pass := 0
 var _fail := 0
@@ -66,6 +66,20 @@ func _node_tests() -> void:
 	_ok(idx == 1, "open, looking at space 1 picks its breaker (%d)" % idx)
 	_ok(n.prompt_for(idx) == "Turn off 1: Kitchen", "the breaker says what it does (%s)" % n.prompt_for(idx))
 	_ok(card.visible, "the card shows with the door open")
+	# the card on the open door's inside: aimed at, it is its own part and takes a click
+	var dxf := LoadCenterParts.door_xf(n._lc, 1.0)
+	var cc := LoadCenterParts.card_rect(n._lc).get_center()
+	var cp := dxf * Vector3(cc.x, cc.y, -0.0016)
+	var inward := (dxf.basis * Vector3(0.0, 0.0, -1.0)).normalized()
+	var ci := n.door_at(cp + inward * 0.8, -inward)
+	_ok(ci == LoadCenterNode.CARD_IDX and n.prompt_for(ci) == "Edit the circuit directory" and n.takes_click(ci)
+		and not n.takes_click(1), "aimed at the card on the open door: Edit the circuit directory, on a click (%d)" % ci)
+	var glow := n.get_node_or_null("Door/Card/CardGlow") as Node3D
+	n.set_door_hover(ci)
+	var lit := glow != null and glow.visible
+	n.set_door_hover(-1)
+	_ok(lit and not glow.visible, "the card lights while aimed at, and goes dark after")
+	_ok(n.door_at(cp - inward * 0.8, inward) != LoadCenterNode.CARD_IDX, "the card is not picked through the door's outside")
 	n.set_show_inside(true)
 	_ok(n.show_inside() and n.is_open() and n.get_node_or_null("Door/Card") != null,
 		"Show inside keeps the door open and its parts named")

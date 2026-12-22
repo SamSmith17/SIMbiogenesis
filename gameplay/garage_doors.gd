@@ -199,8 +199,19 @@ func door_at(origin: Vector3, dir: Vector3) -> int:
 		if hit == null and not box.has_point(o):
 			continue
 		var t := 0.0
+		# the distance is to the opening itself; the margin only makes the doorway easy to aim at
+		var exact: Variant = AABB(c - sz * 0.5, sz).intersects_ray(o, dv)
+		if exact != null:
+			hit = exact
 		if hit != null:
 			t = ((global_transform * (d["xf"] as Transform3D)) * (hit as Vector3)).distance_to(origin)
+		else:
+			# standing in the doorway's box: count the distance to where the ray leaves it, so a
+			# thing beside the doorway that the crosshair is really on (a house panel) is nearer
+			var far := o + dv.normalized() * (REACH_M * 4.0)
+			var out: Variant = box.intersects_segment(far, o)
+			if out != null:
+				t = ((global_transform * (d["xf"] as Transform3D)) * (out as Vector3)).distance_to(origin)
 		if t < best_t:
 			best_t = t
 			best = i
