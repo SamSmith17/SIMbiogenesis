@@ -18,8 +18,10 @@ const COL_PANEL := Color(0.10, 0.10, 0.11)
 const COL_TYRE := Color(0.07, 0.07, 0.07)
 const COL_ENCLOSURE := Color(0.79, 0.77, 0.71)
 const COL_LOUVRE := Color(0.55, 0.54, 0.50)
-const COL_CORD := Color(0.86, 0.62, 0.12)
-const CORD_T := 0.018
+const COL_CORD := Color(0.07, 0.07, 0.075)
+const COL_PLUG := Color(0.10, 0.10, 0.10)
+const COL_COLLAR := Color(0.85, 0.65, 0.12)
+const CORD_R := 0.011           ## a 10/4 SJ cord is about 22 mm across
 const FRAME_T := 0.025
 
 
@@ -96,6 +98,19 @@ static func _portable(m: HouseMesh, b: Basis, foot: Vector3, s: Vector3) -> void
 	for i in 3:
 		m.obox("frame", Transform3D(b, at.call(hx * 0.02 + float(i) * 0.07, y0 + 0.16, hz - 0.028)),
 			Vector3(0.04, 0.04, 0.008), Color(0.78, 0.78, 0.76))
+	# the fuel cap and gauge on the tank, the muffler behind the engine, the pull-start grip
+	HouseFixtures.cylinder(m, "frame", at.call(-s.x * 0.12, y1 + 0.01, -s.z * 0.12), b.y, b.x, 0.03, 0.03, COL_FRAME)
+	HouseFixtures.cylinder(m, "frame", at.call(s.x * 0.14, y1 + 0.01, -s.z * 0.1), b.y, b.x, 0.022, 0.012,
+		Color(0.85, 0.85, 0.82))
+	HouseFixtures.cylinder(m, "frame", at.call(-hx * 0.42, y0 + 0.2, -hz + 0.06), b.x, b.z, 0.045, s.x * 0.3,
+		Color(0.32, 0.32, 0.33))
+	m.obox("dark", Transform3D(b, at.call(-hx * 0.42, y0 + 0.2, -hz + 0.015)), Vector3(0.05, 0.05, 0.01), Color(0.05, 0.05, 0.05))
+	m.obox("dark", Transform3D(b, at.call(-hx + 0.02, y0 + 0.24, hz * 0.2)), Vector3(0.03, 0.025, 0.07), COL_TYRE)
+	# the handle at the wheel end, to tip it onto its wheels and roll it
+	for z in [-hz + FRAME_T, hz - FRAME_T]:
+		m.bar("frame", at.call(hx, y1, z), at.call(hx + 0.16, y1 + 0.05, z), FRAME_T * 0.8, FRAME_T * 0.8, COL_FRAME)
+	m.bar("frame", at.call(hx + 0.16, y1 + 0.05, -hz + FRAME_T), at.call(hx + 0.16, y1 + 0.05, hz - FRAME_T),
+		FRAME_T, FRAME_T, COL_TYRE)
 	# wheels at the alternator end, feet at the engine end
 	for z in [-hz - 0.03, hz + 0.03]:
 		var wc: Vector3 = at.call(hx * 0.7, 0.09, z)
@@ -117,9 +132,17 @@ static func _standby(m: HouseMesh, b: Basis, foot: Vector3, s: Vector3) -> void:
 			m.obox("dark", Transform3D(b, at.call(s.x * 0.15, y, side * (s.z * 0.5 + 0.003))),
 				Vector3(s.x * 0.5, 0.012, 0.006), COL_LOUVRE)
 	m.obox("dark", Transform3D(b, at.call(-s.x * 0.38, body_h * 0.55, s.z * 0.5 + 0.004)), Vector3(0.16, 0.12, 0.008), COL_PANEL)
+	# a base rail round the foot, the lid's latch, and the exhaust grille at the end
+	m.obox("dark", Transform3D(b, at.call(0.0, 0.03, 0.0)), Vector3(s.x + 0.02, 0.06, s.z + 0.02), COL_LOUVRE)
+	m.obox("frame", Transform3D(b, at.call(s.x * 0.42, body_h - 0.05, s.z * 0.5 + 0.006)), Vector3(0.05, 0.03, 0.01), COL_FRAME)
+	for i in 5:
+		m.obox("dark", Transform3D(b, at.call(s.x * 0.5 + 0.003, 0.2 + float(i) * 0.08, 0.0)),
+			Vector3(0.006, 0.02, s.z * 0.55), COL_LOUVRE)
 
 
-## The cord along its points, with its plug at the inlet end.
+## The cord along its points: a round black 4-wire cord, a molded twist-lock plug where it
+## leaves the generator's outlet and a molded connector on the inlet, each with its strain
+## relief. Only the round tube between: 8 sides, the bends closed by the overlap.
 static func _cord(m: HouseMesh, pts: Array) -> void:
 	for i in range(1, pts.size()):
 		var a: Vector3 = pts[i - 1]
@@ -127,9 +150,23 @@ static func _cord(m: HouseMesh, pts: Array) -> void:
 		if a.distance_to(c) < 1e-4:
 			continue
 		var d := (c - a).normalized()
-		m.bar("cord", a - d * CORD_T * 0.5, c + d * CORD_T * 0.5, CORD_T, CORD_T, COL_CORD)
+		var side := Vector3.UP.cross(d)
+		if side.length_squared() < 1e-6:
+			side = Vector3.RIGHT
+		HouseFixtures.cylinder(m, "cord", a - d * CORD_R, d, side, CORD_R, a.distance_to(c) + CORD_R * 2.0, COL_CORD)
 	if pts.size() >= 2:
-		var end: Vector3 = pts[pts.size() - 1]
-		var prev: Vector3 = pts[pts.size() - 2]
-		var d := (end - prev).normalized()
-		m.bar("cord", end - d * 0.09, end, 0.05, 0.05, Color(0.1, 0.1, 0.1))
+		_molded_end(m, pts[0], pts[1])
+		_molded_end(m, pts[pts.size() - 1], pts[pts.size() - 2])
+
+
+## A molded end at `tip`, the cord leaving it toward `toward`: the body with its collar and
+## a tapered strain relief.
+static func _molded_end(m: HouseMesh, tip: Vector3, toward: Vector3) -> void:
+	var d := (toward - tip).normalized()
+	var side := Vector3.UP.cross(d)
+	if side.length_squared() < 1e-6:
+		side = Vector3.RIGHT
+	HouseFixtures.cylinder(m, "cord", tip, d, side, 0.028, 0.075, COL_PLUG)
+	HouseFixtures.cylinder(m, "cord", tip + d * 0.004, d, side, 0.031, 0.012, COL_COLLAR)
+	HouseFixtures.cylinder(m, "cord", tip + d * 0.075, d, side, 0.018, 0.04, COL_PLUG)
+	HouseFixtures.cylinder(m, "cord", tip + d * 0.115, d, side, 0.014, 0.03, COL_PLUG)

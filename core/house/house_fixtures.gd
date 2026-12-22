@@ -74,6 +74,8 @@ const COL_PANEL := Color(0.55, 0.57, 0.60)
 const COL_METAL := Color(0.72, 0.74, 0.77)
 const COL_METER := Color(0.68, 0.70, 0.66)
 const COL_INLET := Color(0.80, 0.80, 0.77)
+const COL_SWITCH_BOX := Color(0.62, 0.63, 0.64)
+const COL_CONDUIT := Color(0.58, 0.60, 0.60)
 const COL_BLUE := Color(0.25, 0.45, 0.80)
 const COL_DRAIN := Color(0.30, 0.31, 0.33)
 const COL_HOT := Color(0.78, 0.26, 0.22)
@@ -579,7 +581,7 @@ static func emit(m: HouseMesh, doc: Dictionary, si: int) -> void:
 				col = COL_INLET
 				depth = 0.08
 			"transfer_switch":
-				col = COL_PANEL
+				col = COL_SWITCH_BOX
 				depth = 0.1
 		# What a cutaway does with it (HouseCut): a ceiling fixture goes with the
 		# ceiling, a wall fixture above the knee goes with its wall.
@@ -606,27 +608,69 @@ static func emit(m: HouseMesh, doc: Dictionary, si: int) -> void:
 			continue
 		m.obox("fixtures", xf, Vector3(w, h, depth), col)
 		if kind in ["meter", "gen_inlet", "transfer_switch"]:
-			_backup_detail(m, kind, xf, w, h, depth)
+			_backup_detail(m, kind, xf, w, h, depth, pos.y - float(fx.get("h_ground", kd["y"])))
 
 
-## The parts of a backup-power fixture past its box (F-061 P3a): a meter's glass dome,
-## an inlet's round socket under its flip lid, a transfer switch's handle.
-static func _backup_detail(m: HouseMesh, kind: String, xf: Transform3D, w: float, h: float, depth: float) -> void:
+## The parts of a backup-power fixture past its box (F-061 P3a/b): a meter's socket with its
+## glass dome, ring and the conduit down into the ground (`ground_y`, plan frame); an
+## inlet's weatherproof box with its flip lid held open and the round twist-lock socket;
+## a transfer switch's grey box with its window over the meters and its handle.
+static func _backup_detail(m: HouseMesh, kind: String, xf: Transform3D, w: float, h: float, depth: float,
+		ground_y: float = NAN) -> void:
 	var b := xf.basis
 	var face := xf.origin + b.z * depth * 0.5
 	match kind:
 		"meter":
 			var c := face + b.y * h * 0.08
-			cylinder(m, "fixtures", c, b.z, b.x, 0.088, 0.11, Color(0.82, 0.86, 0.88))
-			cylinder(m, "fixtures", c, b.z, b.x, 0.097, 0.015, Color(0.55, 0.57, 0.58))
+			cylinder(m, "fixtures", c, b.z, b.x, 0.088, 0.11, Color(0.84, 0.88, 0.90))
+			cylinder(m, "fixtures", c, b.z, b.x, 0.097, 0.018, Color(0.55, 0.57, 0.58))
+			# the dial behind the glass
+			cylinder(m, "fixtures", c + b.z * 0.02, b.z, b.x, 0.07, 0.004, Color(0.95, 0.95, 0.92))
+			# a lock seal at the ring's foot
+			m.obox("fixtures", Transform3D(b, c - b.y * 0.1 + b.z * 0.01), Vector3(0.018, 0.012, 0.02), Color(0.75, 0.15, 0.1))
+			# conduit from the socket's foot down the wall into the ground
+			var top := xf.origin - b.y * h * 0.5
+			var bot_y := ground_y - 0.3 if not is_nan(ground_y) else top.y - 1.2
+			if top.y - bot_y > 0.1:
+				var cp := top + b.z * 0.0
+				cylinder(m, "fixtures", Vector3(cp.x, bot_y, cp.z), Vector3.UP, b.x, 0.03, top.y - bot_y, COL_CONDUIT)
+				for k in 2:                 # straps holding it to the wall
+					var sy := lerpf(top.y, bot_y + 0.3, 0.3 + 0.4 * float(k))
+					m.obox("fixtures", Transform3D(b, Vector3(cp.x, sy, cp.z)), Vector3(0.09, 0.02, 0.07), COL_CONDUIT.darkened(0.2))
 		"gen_inlet":
-			var c := face + b.y * h * (-0.08)
-			cylinder(m, "fixtures", c, b.z, b.x, 0.048, 0.025, Color(0.12, 0.12, 0.12))
-			m.obox("fixtures", Transform3D(b.rotated(b.x, -0.25), face + b.y * h * 0.32 + b.z * 0.02),
-				Vector3(w * 0.85, 0.012, 0.05), COL_INLET.darkened(0.15))
+			# the recess round the socket, the socket and its three blades' slots
+			var c := face + b.y * h * (-0.06)
+			cylinder(m, "fixtures", c, b.z, b.x, 0.052, 0.006, Color(0.2, 0.2, 0.2))
+			cylinder(m, "fixtures", c, b.z, b.x, 0.044, 0.022, Color(0.12, 0.12, 0.12))
+			for k in 4:
+				var ang := TAU * float(k) / 4.0 + 0.4
+				var sp := c + b.z * 0.023 + (b.x * cos(ang) + b.y * sin(ang)) * 0.024
+				m.obox("fixtures", Transform3D(b.rotated(b.z, ang), sp), Vector3(0.012, 0.004, 0.002), Color(0.55, 0.48, 0.30))
+			# the hinge at the top and the lid held open, out and up
+			var hinge := face + b.y * h * 0.46
+			m.obox("fixtures", Transform3D(b, hinge), Vector3(w * 0.9, 0.012, 0.012), COL_INLET.darkened(0.25))
+			var lid_b := b.rotated(b.x, -1.15)
+			m.obox("fixtures", Transform3D(lid_b, hinge + lid_b.y * h * 0.48 + lid_b.z * 0.006),
+				Vector3(w * 0.92, h * 0.92, 0.012), COL_INLET.darkened(0.08))
+			# the rating plate under the socket
+			m.obox("fixtures", Transform3D(b, face + b.y * (-h * 0.38) + b.z * 0.002), Vector3(w * 0.6, 0.02, 0.003), Color(0.25, 0.25, 0.25))
 		"transfer_switch":
-			m.obox("fixtures", Transform3D(b, face + b.y * h * 0.1 + b.z * 0.02), Vector3(0.03, 0.12, 0.04),
-				Color(0.15, 0.15, 0.15))
+			# a manual transfer switch: a row of small circuit switches behind a clear window in the
+			# lower half, a rating plate above, the throw lever down the right side, a conduit
+			# nipple at the top
+			m.obox("fixtures", Transform3D(b, face + b.y * h * 0.26 + b.z * 0.003), Vector3(w * 0.62, h * 0.14, 0.004),
+				Color(0.86, 0.86, 0.82))
+			m.obox("fixtures", Transform3D(b, face - b.y * h * 0.12 + b.z * 0.004), Vector3(w * 0.74, h * 0.3, 0.006),
+				Color(0.20, 0.23, 0.25))
+			for k in 6:
+				var sx := lerpf(-w * 0.29, w * 0.29, float(k) / 5.0)
+				m.obox("fixtures", Transform3D(b, face - b.y * h * 0.12 + b.x * sx + b.z * 0.012),
+					Vector3(0.022, 0.05, 0.012), Color(0.12, 0.12, 0.12))
+			var lever := xf.origin + b.x * (w * 0.5 + 0.02) + b.z * (depth * 0.1)
+			m.obox("fixtures", Transform3D(b, lever), Vector3(0.025, 0.06, 0.05), Color(0.35, 0.35, 0.36))
+			m.obox("fixtures", Transform3D(b.rotated(b.x, -0.5), lever + b.y * 0.07 + b.z * 0.03),
+				Vector3(0.02, 0.15, 0.02), Color(0.15, 0.15, 0.15))
+			cylinder(m, "fixtures", xf.origin + b.y * h * 0.5, b.y, b.x, 0.022, 0.06, COL_CONDUIT)
 
 
 ## A closed cylinder from `base` out along `axis` (`len`), radius `r`; `side` any vector

@@ -8,7 +8,7 @@ extends SceneTree
 ## Run (after --import):
 ##   Godot --headless --path . --script core/house/house_backup_selftest.gd
 
-const EXPECTED_CHECKS := 75
+const EXPECTED_CHECKS := 82
 
 var _pass := 0
 var _fail := 0
@@ -29,6 +29,7 @@ func _initialize() -> void:
 	_test_autowire()
 	_test_no_openings()
 	_test_deck()
+	_test_tags()
 	var total := _pass + _fail
 	if total != EXPECTED_CHECKS:
 		_fail += 1
@@ -331,3 +332,22 @@ func _test_deck() -> void:
 	var best := HouseBackupParts.best_gen_spot(d, flat)
 	_ok(not best.is_empty() and not Geometry2D.is_point_in_polygon(best["p"], deck),
 		"Place for me keeps it off the deck (%s)" % [best.get("p", "none")])
+
+
+func _test_tags() -> void:
+	var d := _house()
+	HouseFixtures.add(d, 0, "gen_inlet", Vector2(-3.0, 4.2))
+	HouseFixtures.add(d, 0, "meter", Vector2(-1.5, 4.2))
+	HouseBackupParts.place_generator(d, Vector2(-3.0, 8.0), 0.0)
+	var tl := HouseBackupParts.tags(d)
+	var texts := tl.map(func(t: Dictionary) -> String: return str(t["text"]))
+	_ok(texts.has("Generator inlet, 30 A, 240 V"), "the inlet says its rating (%s)" % [texts])
+	_ok(texts.has("Electric meter"), "the meter has a tag")
+	_ok(texts.any(func(t: String) -> bool: return t.begins_with("Portable generator, 7.0 kW, 30 ft")), "the generator says its size and cord")
+	var inl: Dictionary = tl.filter(func(t: Dictionary) -> bool: return str(t["kind"]) == "gen_inlet")[0]
+	var p: Vector3 = inl["pos"]
+	var nn: Vector3 = inl["n"]
+	var cam := p + nn * 3.0
+	_ok(HouseBackupParts.tag_looked_at(cam, p - cam, p, nn), "looked at from outside, it shows")
+	_ok(not HouseBackupParts.tag_looked_at(p - nn * 3.0, nn, p, nn), "from inside the wall, it does not")
+	_ok(not HouseBackupParts.tag_looked_at(cam, (p - cam).rotated(Vector3.UP, 0.6), p, nn), "looking away, it does not")

@@ -466,6 +466,65 @@ static func inlet_at(doc: Dictionary) -> Dictionary:
 	return {"id": str(fx["id"]), "p": Vector2(pos.x, pos.z), "y": pos.y, "n": Vector2(n.x, n.z)}
 
 
+# --- tags ------------------------------------------------------------------------------------------
+
+const TAG_NEAR_M := 8.0            ## a tag shows only this near the camera
+const TAG_CONE_DEG := 14.0         ## and within this angle of where the camera looks
+
+
+## What each piece of backup gear says when looked at: [{id, text, pos, n}] in the plan
+## frame (pos a little out from the face it hangs on; n that face's normal, ZERO for the
+## generator, which is seen from any side).
+static func tags(doc: Dictionary) -> Array:
+	var out: Array = []
+	var svc := of(doc)
+	var amps := int(roundf(float((svc["transfer"] as Dictionary)["amps"])))
+	for kind: String in ["meter", "gen_inlet", "transfer_switch"]:
+		for e: Dictionary in HouseFixtures.of_kind(doc, kind):
+			var fx: Dictionary = e["fx"]
+			var ps := HouseFixtures.pose(doc, int(e["storey"]), fx)
+			if ps.is_empty():
+				continue
+			var text := ""
+			match kind:
+				"meter":
+					text = "Electric meter"
+				"gen_inlet":
+					text = "Generator inlet, %d A, 240 V" % amps
+				"transfer_switch":
+					text = "Transfer switch, %d A" % amps
+			var kd: Dictionary = HouseFixtures.KINDS[kind]
+			var n: Vector3 = ps["n"]
+			var up: Vector3 = ps["up"]
+			out.append({"id": str(fx["id"]), "kind": kind, "text": text, "n": n,
+				"pos": (ps["pos"] as Vector3) + n * 0.06 + up * (float(kd["h"]) * 0.5 + 0.1)})
+	var g: Dictionary = svc["generator"]
+	if bool(g["placed"]):
+		var c := gen_pos(svc)
+		var top := float(stored_ground_fn(doc).call(c)) + gen_size(svc).y + 0.3
+		var kw := float(g["run_w"]) / 1000.0
+		var text := ""
+		if str(g["mount"]) == "standby":
+			text = "Standby generator, %.1f kW" % kw
+		else:
+			text = "Portable generator, %.1f kW, %d ft cord" % [kw, int(roundf(float(g["cord_m"]) / 0.3048))]
+		out.append({"id": "generator", "kind": "generator", "text": text, "n": Vector3.ZERO,
+			"pos": Vector3(c.x, top, c.y)})
+	return out
+
+
+## Whether a tag at `pos` facing `n` is looked at from `cam` looking along `fwd`: near
+## enough, inside the cone, and on the side of the face it hangs on.
+static func tag_looked_at(cam: Vector3, fwd: Vector3, pos: Vector3, n: Vector3) -> bool:
+	var to := pos - cam
+	var d := to.length()
+	if d > TAG_NEAR_M or d < 0.05:
+		return false
+	if n != Vector3.ZERO and n.dot(-to) <= 0.0:
+		return false
+	return fwd.normalized().dot(to / d) >= cos(deg_to_rad(TAG_CONE_DEG))
+
+
 # --- the cord -------------------------------------------------------------------------------------
 
 ## Whether a cord of `cord_m` reaches across `span_m` with the slack it needs.

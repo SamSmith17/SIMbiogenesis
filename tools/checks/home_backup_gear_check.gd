@@ -248,6 +248,11 @@ func run(main: Node, harness: Node) -> Dictionary:
 	_ok(int(audit.get("errors", 0)) == 0, "no UI audit errors with the Services palette open")
 	await _shot(vp, "04_wired")
 
+	# a transfer switch, so the garage wall has one to show
+	svc_panel.call("_on_transfer", "manual")
+	await _frames(tree, 4)
+	_ok(not HouseFixtures.of_kind(ui.doc(), "transfer_switch").is_empty(), "choosing a transfer switch puts one beside the panel")
+
 	# --- 4. in the world
 	ui.apply()
 	await _secs(tree, 2.0)
@@ -283,6 +288,8 @@ func run(main: Node, harness: Node) -> Dictionary:
 		cam.look_at(c, Vector3.UP)
 		var hidden: Array = []
 		for n: Node in main.find_children("*", "CanvasLayer", true, false):
+			if n is StyleLabelOverlay:
+				continue                 # a painted style draws the world's labels here
 			if (n as CanvasLayer).visible:
 				(n as CanvasLayer).visible = false
 				hidden.append(n)
@@ -292,6 +299,34 @@ func run(main: Node, harness: Node) -> Dictionary:
 			player.global_position += Vector3(0, 0, 40)
 		await _frames(tree, 20)
 		await _shot(vp, "05_world_generator")
+		# the three review shots: the outside wall, the pad with its cord, the garage wall, each with
+		# its tag shown because the camera looks at it
+		var bnode := node as HouseBackupNode
+		var tl := HouseBackupParts.tags(ui.doc())
+		for want: Array in [["gen_inlet", "06_outside_wall", 2.4], ["generator", "07_pad_and_cord", 3.6],
+				["transfer_switch", "08_garage_wall", 1.9]]:
+			var hit: Array = tl.filter(func(t: Dictionary) -> bool: return str(t["kind"]) == str(want[0]))
+			if hit.is_empty():
+				_ok(false, "a %s tag exists" % want[0])
+				continue
+			var t: Dictionary = hit[0]
+			var tp: Vector3 = node.global_transform * (t["pos"] as Vector3)
+			var tn: Vector3 = (node.global_transform.basis * (t["n"] as Vector3))
+			var look := tp - Vector3(0, 0.25, 0)
+			if tn.length() > 1e-4:
+				tn = tn.normalized()
+				cam.global_position = look + tn * float(want[2]) + Vector3(0, 0.35, 0) + tn.cross(Vector3.UP) * 0.6
+			else:
+				cam.global_position = look + away * float(want[2]) + Vector3(0, 1.2, 0) + away.cross(Vector3.UP) * 1.4
+			cam.look_at(look, Vector3.UP)
+			await _secs(tree, 1.2)
+			var shown := bnode.shown_tags() if bnode != null else PackedStringArray()
+			_ok(shown.has(str(t["text"])), "looking at the %s shows its tag \"%s\" (%s)" % [want[0], t["text"], shown])
+			await _shot(vp, str(want[1]))
+		# looking up at the sky, no tag shows
+		cam.look_at(cam.global_position + Vector3(0.1, 1.0, 0.0), Vector3.FORWARD)
+		await _secs(tree, 1.0)
+		_ok(bnode == null or bnode.shown_tags().is_empty(), "looking away, no tag shows")
 		if pcam != null and is_instance_valid(pcam):
 			pcam.make_current()
 		for n: Node in hidden:
