@@ -29,17 +29,31 @@ const MAIN_W := 0.10               ## the main breaker's width
 const BUS_Z := -0.070
 const BAR_W := 0.012               ## a neutral / ground bar
 const DOOR_OPEN_DEG := 105.0
-const CARD_W := 0.20
-const CARD_ROW_H := 0.0105         ## a directory card line
+const CARD_W := 0.30               ## the directory card's widest
+const CARD_ROW_H := 0.019          ## a directory card line (readable at an arm's length)
+const CARD_TEXT_H := 0.0115        ## its text, at most
+const CARD_TEXT_MIN := 0.0072      ## and at least: a longer name is cut short with "…"
+const FACE_SHARE := 0.40           ## the breaker's raised face, a share of its length
+const FACE_STEP := 0.012           ## how far the body's shoulders sit behind the face
+const WIRE_T := 0.0034             ## a conductor
+const SHEATH_W := 0.0085           ## an NM cable's sheath, flat side
+const SHEATH_T := 0.0048
+const STRIP_M := 0.045             ## the sheath ends this far above the breaker's row
 
-const SURFACES := ["tub", "copper", "breaker", "deadfront", "filler", "door", "card"]
+const SURFACES := ["tub", "copper", "breaker", "deadfront", "filler", "door", "card", "wire"]
 
-const COL_STEEL := Color(0.62, 0.64, 0.66)
-const COL_TUB := Color(0.50, 0.52, 0.54)
+const COL_STEEL := Color(0.74, 0.75, 0.76)
+const COL_TUB := Color(0.58, 0.60, 0.62)
 const COL_COPPER := Color(0.78, 0.47, 0.28)
 const COL_TIN := Color(0.80, 0.80, 0.78)
-const COL_BREAKER := Color(0.08, 0.08, 0.09)
-const COL_FILLER := Color(0.58, 0.60, 0.62)
+const COL_BREAKER := Color(0.12, 0.12, 0.13)
+const COL_FACE := Color(0.10, 0.10, 0.11)
+const COL_TEST := Color(0.92, 0.90, 0.80)     ## a GFCI / AFCI breaker's test button
+const COL_HOT := Color(0.06, 0.06, 0.06)
+const COL_HOT2 := Color(0.72, 0.10, 0.08)      ## the second hot of a 240 V circuit
+const COL_NEUTRAL := Color(0.90, 0.90, 0.88)
+const COL_RULE := Color(0.72, 0.74, 0.80)
+const COL_FILLER := Color(0.68, 0.69, 0.71)
 const COL_CARD := Color(0.95, 0.94, 0.88)
 const COL_HANDLE := Color(0.06, 0.06, 0.07)
 
@@ -88,13 +102,147 @@ static func static_mesh(lc: Dictionary, opts: Dictionary = {}) -> HouseMesh:
 		Vector3(MAIN_W * 0.6, 0.012, HANDLE_D * 1.2), COL_HANDLE)
 	# The breakers' bodies.
 	for b: Dictionary in lc.get("breakers", []):
-		var ps := LoadCenter.space_pose(lc, int(b["space"]), int(b.get("poles", 1)), str(b.get("half", "")))
-		var c: Vector2 = ps["centre"]
-		var sz: Vector2 = ps["size"]
-		m.box("breaker", Vector3(c.x, c.y, -BREAKER_DEPTH * 0.5), Vector3(sz.x, sz.y - 0.0008, BREAKER_DEPTH), COL_BREAKER)
-	if not bool(opts.get("inside", false)):
+		_breaker(m, lc, b)
+	if bool(opts.get("inside", false)):
+		_wires(m, lc)
+	else:
 		_deadfront(m, lc)
 	return m
+
+
+## A plug-on breaker: the body's shoulders, the raised face that shows through the dead
+## front's slot, the clip onto its stab at the bus end, the load screw at the outer end,
+## and a test button on a GFCI / AFCI breaker. Sizes are estimates of a typical 1" breaker.
+static func _breaker(m: HouseMesh, lc: Dictionary, b: Dictionary) -> void:
+	var ps := LoadCenter.space_pose(lc, int(b["space"]), int(b.get("poles", 1)), str(b.get("half", "")))
+	var c: Vector2 = ps["centre"]
+	var sz: Vector2 = ps["size"]
+	var sgn := -1.0 if str(ps["side"]) == "left" else 1.0
+	var hgt := sz.y - 0.0008
+	var face_l := sz.x * FACE_SHARE
+	m.box("breaker", Vector3(c.x, c.y, -BREAKER_DEPTH * 0.5 - FACE_STEP * 0.5), Vector3(sz.x, hgt, BREAKER_DEPTH - FACE_STEP), COL_BREAKER)
+	m.box("breaker", Vector3(c.x, c.y, -FACE_STEP * 0.5), Vector3(face_l, hgt, FACE_STEP), COL_FACE)
+	# the clip that grips the stab, at the bus end
+	var inner_x := sgn * LoadCenter.BUS_HALF_M
+	m.box("copper", Vector3(inner_x + sgn * 0.004, c.y, BUS_Z + 0.010), Vector3(0.008, minf(hgt, 0.014), 0.010), COL_TIN)
+	# the load screw at the outer end, its head facing out
+	var t := LoadCenter.terminal(lc, b)
+	m.box("copper", Vector3(t.x, t.y, -FACE_STEP - 0.0015), Vector3(0.0065, minf(hgt * 0.6, 0.0065), 0.003), COL_TIN.darkened(0.1))
+	if int(b.get("poles", 1)) == 2:
+		m.box("copper", Vector3(t.x, t.y - LoadCenter.PITCH_M * 0.5, -FACE_STEP - 0.0015),
+			Vector3(0.0065, 0.0065, 0.003), COL_TIN.darkened(0.1))
+	var kind := str(b.get("kind", "std"))
+	if kind in ["gfci", "afci", "dual"]:
+		var tx := c.x + sgn * face_l * 0.30
+		m.box("breaker", Vector3(tx, c.y, 0.0012), Vector3(0.006, minf(hgt * 0.45, 0.008), 0.0024), COL_TEST)
+
+
+## The conductors inside the box, for the cover-off view. Each breaker's cable comes in
+## through its own knockout in the top, down its line in the gutter (LoadCenter.landing:
+## the same path the house's runs leave by), and loses its sheath STRIP_M above the row:
+## the hot (and a 240 V circuit's red) to the breaker's screw, the white and the bare
+## copper to the bar on that side (in a main panel the neutral and ground share it).
+## Sheath colours follow the NM cable makers' convention: white 14 AWG, yellow 12,
+## orange 10, black 8 and 6.
+static func _wires(m: HouseMesh, lc: Dictionary) -> void:
+	var bx := LoadCenter.box_size(lc)
+	var top := bx.y * 0.5
+	var d := bx.z
+	var bar_x := bx.x * 0.5 - 0.030
+	var bar_z := -d + 0.027
+	var k := {"left": 0, "right": 0}
+	for b: Dictionary in lc.get("breakers", []):
+		if str(b.get("circuit", "")) == "" and str(b.get("role", "")) != "gen_in":
+			continue
+		var pth := LoadCenter.landing(lc, b)
+		if pth.size() < 4:
+			continue
+		var ps := LoadCenter.space_pose(lc, int(b["space"]), int(b.get("poles", 1)), str(b.get("half", "")))
+		var side := str(ps["side"])
+		var sgn := -1.0 if side == "left" else 1.0
+		var g: Vector3 = pth[2]                  # the cable's line in the gutter, at the row
+		var strip := Vector3(g.x, g.y + STRIP_M, g.z)
+		var kno := Vector3(g.x, top, g.z)
+		var amps := float(b.get("amps", 15.0))
+		var shc := sheath_color(amps)
+		# the clamp in its knockout, the sheath down to where it is stripped
+		m.box("copper", kno, Vector3(0.016, 0.006, 0.016), COL_TIN.darkened(0.25))
+		m.bar("wire", Vector3(g.x, top + 0.02, g.z), strip, SHEATH_W, SHEATH_T, shc)
+		# the hot(s) to the screw
+		var t := LoadCenter.terminal(lc, b)
+		var screw := Vector3(t.x, t.y, -FACE_STEP - 0.003)
+		var two := int(b.get("poles", 1)) == 2
+		var hots: Array = [[screw, COL_HOT, 0.0]]
+		if two:
+			hots.append([Vector3(t.x, t.y - LoadCenter.PITCH_M * 0.5, screw.z), COL_HOT2, 0.002])
+		for hv: Array in hots:
+			var to: Vector3 = hv[0]
+			var o := float(hv[2])
+			var a0 := strip + Vector3(-sgn * o, 0.0, 0.0)
+			var a1 := Vector3(a0.x, to.y, a0.z)
+			_wire(m, [a0, a1, Vector3(to.x, to.y, a1.z), to], hv[1] as Color)
+		# white and bare to the bar on this side, a screw each
+		var n := int(k[side])
+		k[side] = n + 1
+		var sy := strip.y - 0.006 - float(n % 18) * 0.012
+		sy = clampf(sy, -top + 0.03, top - 0.03)
+		var bxs := sgn * bar_x
+		var base := strip + Vector3(sgn * 0.002, 0.0, 0.002)
+		_wire(m, [base, Vector3(base.x, sy, base.z), Vector3(bxs, sy, base.z), Vector3(bxs, sy, bar_z)], COL_NEUTRAL)
+		var gb := strip + Vector3(sgn * 0.004, 0.0, -0.002)
+		_wire(m, [gb, Vector3(gb.x, sy - 0.006, gb.z), Vector3(bxs, sy - 0.006, gb.z), Vector3(bxs, sy - 0.006, bar_z)], COL_COPPER)
+	# the service: two hots to the main lugs, the neutral to the left bar
+	var main_y := LoadCenter.rows_top(lc) + LoadCenter.MAIN_GAP_M + LoadCenter.MAIN_H_M
+	var lug_y := main_y + 0.015
+	for sx in [-1.0, 1.0]:
+		var x: float = sx * 0.016
+		m.bar("wire", Vector3(x, top + 0.02, LoadCenter.TERMINAL_Z_M), Vector3(x, lug_y, LoadCenter.TERMINAL_Z_M),
+			0.010, 0.010, COL_HOT)
+	m.bar("wire", Vector3(-0.045, top + 0.02, LoadCenter.TERMINAL_Z_M - 0.012),
+		Vector3(-0.045, lug_y - 0.02, LoadCenter.TERMINAL_Z_M - 0.012), 0.009, 0.009, COL_NEUTRAL.darkened(0.1))
+	_wire(m, [Vector3(-0.045, lug_y - 0.02, LoadCenter.TERMINAL_Z_M - 0.012), Vector3(-bar_x, lug_y - 0.02, LoadCenter.TERMINAL_Z_M - 0.012),
+		Vector3(-bar_x, lug_y - 0.02, bar_z)], COL_NEUTRAL.darkened(0.1), 0.008)
+
+
+## A conductor along square legs.
+static func _wire(m: HouseMesh, pts: Array, col: Color, thick: float = WIRE_T) -> void:
+	for i in range(1, pts.size()):
+		var a: Vector3 = pts[i - 1]
+		var b: Vector3 = pts[i]
+		if a.distance_to(b) < 1e-4:
+			continue
+		# grown by half a thickness each end so the corners close
+		var dir := (b - a).normalized()
+		m.bar("wire", a - dir * thick * 0.5, b + dir * thick * 0.5, thick, thick, col)
+
+
+## An NM cable's sheath colour for a breaker of `amps`.
+static func sheath_color(amps: float) -> Color:
+	if amps <= 15.0:
+		return Color(0.93, 0.93, 0.90)       # 14 AWG, white
+	if amps <= 20.0:
+		return Color(0.93, 0.80, 0.20)       # 12 AWG, yellow
+	if amps <= 30.0:
+		return Color(0.93, 0.50, 0.14)       # 10 AWG, orange
+	return Color(0.10, 0.10, 0.10)           # 8 and 6 AWG, black
+
+
+## The numbers stamped beside each space on the dead front: [{text, pos (face x / y)}].
+static func space_numbers(lc: Dictionary) -> Array:
+	var rows := int(ceili(float(int(lc.get("spaces", 20))) / 2.0))
+	var outer := LoadCenter.BUS_HALF_M + LoadCenter.BREAKER_LEN_M
+	var out: Array = []
+	for s in range(1, rows * 2 + 1):
+		var full := LoadCenter.space_pose(lc, s)
+		var c: Vector2 = full["centre"]
+		var sgn := -1.0 if s % 2 == 1 else 1.0
+		out.append({"text": str(s), "pos": Vector2(sgn * (outer + 0.009), c.y)})
+	return out
+
+
+## The rating moulded on a breaker's handle ("20"), a GFCI's "GF", an AFCI's "AF".
+static func rating_text(b: Dictionary) -> String:
+	return "%d" % int(round(float(b.get("amps", 15.0))))
 
 
 ## The dead front: a plate over the box face with the breaker field cut into slots
@@ -210,10 +358,21 @@ static func door_mesh(lc: Dictionary) -> HouseMesh:
 	for sy in [-1.0, 1.0]:
 		m.box("door", Vector3(ds.x * 0.5, sy * (ds.y * 0.5 - 0.003), -0.004), Vector3(ds.x, 0.006, 0.008), COL_STEEL.darkened(0.06))
 	m.box("door", Vector3(ds.x - 0.022, 0.0, ds.z + 0.004), Vector3(0.014, 0.05, 0.008), COL_STEEL.darkened(0.35))
+	# hinge knuckles on the left edge
+	for ky in [-0.35, 0.0, 0.35]:
+		m.box("door", Vector3(-0.002, ky * ds.y, ds.z * 0.5), Vector3(0.006, 0.030, 0.006), COL_STEEL.darkened(0.2))
 	# the directory card on the inside, upper half
 	var card := card_rect(lc)
 	var cc := card.get_center()
 	m.box("card", Vector3(cc.x, cc.y, -0.0006), Vector3(card.size.x, card.size.y, 0.0006), COL_CARD)
+	# ruled lines between the rows, and down the middle between the columns
+	var rows := int(ceili(float(int(lc.get("spaces", 20))) / 2.0))
+	var lh := card_line_h(lc)
+	var y0 := card.end.y - 0.024
+	for r in rows + 1:
+		var y := y0 - float(r) * lh
+		m.box("card", Vector3(cc.x, y, -0.0013), Vector3(card.size.x - 0.01, 0.0006, 0.0002), COL_RULE)
+	m.box("card", Vector3(cc.x, y0 - float(rows) * lh * 0.5, -0.0013), Vector3(0.0006, float(rows) * lh, 0.0002), COL_RULE)
 	return m
 
 
@@ -221,9 +380,16 @@ static func door_mesh(lc: Dictionary) -> HouseMesh:
 static func card_rect(lc: Dictionary) -> Rect2:
 	var ds := door_size(lc)
 	var rows := int(ceili(float(int(lc.get("spaces", 20))) / 2.0))
-	var hgt := minf(ds.y * 0.78, float(rows) * CARD_ROW_H + 0.03)
-	var wid := minf(CARD_W, ds.x - 0.04)
-	return Rect2(Vector2((ds.x - wid) * 0.5, ds.y * 0.5 - 0.02 - hgt), Vector2(wid, hgt))
+	var hgt := minf(ds.y * 0.86, float(rows) * CARD_ROW_H + 0.034)
+	var wid := minf(CARD_W, ds.x - 0.03)
+	return Rect2(Vector2((ds.x - wid) * 0.5, ds.y * 0.5 - 0.015 - hgt), Vector2(wid, hgt))
+
+
+## A card row's height: CARD_ROW_H, or less when a big panel's rows do not fit the door.
+static func card_line_h(lc: Dictionary) -> float:
+	var r := card_rect(lc)
+	var rows := int(ceili(float(int(lc.get("spaces", 20))) / 2.0))
+	return minf(CARD_ROW_H, (r.size.y - 0.034) / float(maxi(rows, 1)))
 
 
 ## The directory's lines as the card shows them: [{text, pos (door frame, on the card), size}].
@@ -232,7 +398,7 @@ static func card_lines(lc: Dictionary, circuits: Array) -> Array:
 	var names := {}
 	for c_v: Variant in circuits:
 		names[str((c_v as Dictionary).get("id", ""))] = str((c_v as Dictionary).get("name", ""))
-	var by_space := {}
+	var by_space := {}        # space -> [[half, text]...], a tandem's two halves upper first
 	for b: Dictionary in lc.get("breakers", []):
 		var s := int(b["space"])
 		var nm := str(names.get(str(b.get("circuit", "")), str(b.get("label", ""))))
@@ -241,24 +407,56 @@ static func card_lines(lc: Dictionary, circuits: Array) -> Array:
 		if str(b.get("role", "")) == "gen_in":
 			nm = "GENERATOR"
 		var txt := "%s %d A" % [nm, int(float(b.get("amps", 15.0)))] if nm != "" else ""
-		var prev := str(by_space.get(s, ""))
-		by_space[s] = (prev + " / " + txt) if prev != "" else txt
+		if txt == "":
+			continue
+		if not by_space.has(s):
+			by_space[s] = []
+		(by_space[s] as Array).append([str(b.get("half", "")), txt])
 	var r := card_rect(lc)
 	var rows := int(ceili(float(int(lc.get("spaces", 20))) / 2.0))
-	var line_h := minf(CARD_ROW_H, (r.size.y - 0.02) / float(maxi(rows, 1)))
+	var line_h := card_line_h(lc)
+	var most := minf(CARD_TEXT_H, line_h * 0.62)
+	var least := minf(CARD_TEXT_MIN, most)
 	var out: Array = []
-	var head := "%s  %d A" % [str(lc.get("make", "")) if str(lc.get("make", "")) != "" else "Panel", int(float(lc.get("main_a", 100.0)))]
-	out.append({"text": head, "pos": Vector2(r.get_center().x, r.end.y - 0.008),
-		"size": fit_size(head, line_h * 0.9, r.size.x - 0.01), "align": "centre"})
-	var col_w := r.size.x * 0.5 - 0.010
+	var head := "CIRCUIT DIRECTORY   %s %d A" % [str(lc.get("make", "")) if str(lc.get("make", "")) != "" else "Main", int(float(lc.get("main_a", 100.0)))]
+	out.append({"text": head, "pos": Vector2(r.get_center().x, r.end.y - 0.011),
+		"size": fit_size(head, most * 0.9, r.size.x - 0.012), "align": "centre", "width": r.size.x - 0.012})
+	var col_w := r.size.x * 0.5
+	var num_w := 0.020
 	for s in range(1, rows * 2 + 1):
 		var row := (s - 1) / 2
-		var x := r.position.x + 0.006 if s % 2 == 1 else r.get_center().x + 0.004
-		var y := r.end.y - 0.02 - (float(row) + 0.5) * line_h
-		var txt := "%d %s" % [s, str(by_space.get(s, ""))]
-		out.append({"text": txt, "pos": Vector2(x, y), "size": fit_size(txt, line_h * 0.78, col_w),
-			"align": "left", "space": s})
+		var x0 := r.position.x + (0.0 if s % 2 == 1 else col_w)
+		var y := r.end.y - 0.024 - (float(row) + 0.5) * line_h
+		out.append({"text": str(s), "pos": Vector2(x0 + 0.004, y), "size": most * 0.85, "align": "left",
+			"space": s, "role": "number", "width": num_w})
+		var parts: Array = by_space.get(s, [])
+		if parts.is_empty():
+			continue
+		var w := col_w - num_w - 0.008
+		if parts.size() == 1:
+			var t1 := str((parts[0] as Array)[1])
+			var sz1 := maxf(fit_size(t1, most, w), least)
+			out.append({"text": cut_to_fit(t1, sz1, w), "pos": Vector2(x0 + 0.004 + num_w, y), "size": sz1,
+				"align": "left", "space": s, "role": "name", "width": w, "full": t1})
+			continue
+		# a tandem: its two circuits on two half-lines, the upper half's first
+		parts.sort_custom(func(a: Array, c: Array) -> bool: return str(a[0]) < str(c[0]))
+		var half_most := minf(most, line_h * 0.44)
+		for k in mini(parts.size(), 2):
+			var th := str((parts[k] as Array)[1])
+			var szh := maxf(fit_size(th, half_most, w), minf(least, half_most))
+			var yh := y + line_h * (0.24 if k == 0 else -0.24)
+			out.append({"text": cut_to_fit(th, szh, w), "pos": Vector2(x0 + 0.004 + num_w, yh), "size": szh,
+				"align": "left", "space": s, "role": "name", "width": w, "full": th})
 	return out
+
+
+## `text` cut short with "…" so it fits `width` at height `size` (fit_size's estimate).
+static func cut_to_fit(text: String, size: float, width: float) -> String:
+	var most_chars := int(floor(width / maxf(0.56 * size, 1e-6)))
+	if text.length() <= most_chars:
+		return text
+	return text.substr(0, maxi(most_chars - 1, 1)).strip_edges() + "…"
 
 
 ## A text's height (m) so it fits `width` (Inter's average character is about 0.56 of its

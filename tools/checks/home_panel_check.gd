@@ -418,8 +418,76 @@ func _world_panel(main: Node, tree: SceneTree, vp: Viewport, model: GraphModel, 
 		await _frames(tree, 10)
 		await _shot(vp, "09_panel_dark")
 		main.set("ambient_energy_mult", ab)
+	await _review_shots(main, tree, vp, lcn, player)
 	player.global_position = p0
 	player.velocity = Vector3.ZERO
+
+
+## F-061 P2b: the four shots the look is reviewed by, from one fixed camera 0.9 m in front
+## of the panel and a little to its right: door shut, door open, cover off; then the
+## x-ray from the room behind the panel's wall.
+func _review_shots(main: Node, tree: SceneTree, vp: Viewport, lcn: LoadCenterNode, player: CharacterBody3D) -> void:
+	var xf := lcn.global_transform
+	var cam := Camera3D.new()
+	cam.name = "PanelReviewCam"
+	cam.fov = 50.0
+	main.add_child(cam)
+	cam.global_position = xf * Vector3(0.22, 0.10, 0.90)
+	cam.look_at(xf * Vector3(0.0, 0.0, 0.0), xf.basis.y.normalized())
+	# every HUD layer off for the review shots, put back after
+	var hidden: Array = []
+	for n: Node in main.find_children("*", "CanvasLayer", true, false):
+		if (n as CanvasLayer).visible:
+			(n as CanvasLayer).visible = false
+			hidden.append(n)
+	var pcam0 := vp.get_camera_3d()
+	cam.make_current()
+	# the player out of the review camera's view
+	var p_back := player.global_position
+	player.global_position = p_back + xf.basis.x.normalized() * 3.0
+	player.velocity = Vector3.ZERO
+	lcn.snap_open(false)
+	lcn.set_show_inside(false)
+	await _frames(tree, 20)
+	await _shot(vp, "10_review_shut")
+	lcn.snap_open(true)
+	await _frames(tree, 12)
+	await _shot(vp, "11_review_open")
+	lcn.set_show_inside(true)
+	await _frames(tree, 12)
+	_ok(lcn.get_node_or_null("Detail") != null and lcn.show_inside(), "the cover-off view is drawn")
+	await _shot(vp, "12_review_cover_off")
+	lcn.set_show_inside(false)
+	lcn.snap_open(false)
+	if pcam0 != null and is_instance_valid(pcam0):
+		pcam0.make_current()
+	cam.queue_free()
+	# the room behind the wall: stand 1.6 m back, face the panel, hold the x-ray key
+	var out := xf.basis.z.normalized()
+	var flat := Vector3(out.x, 0.0, out.z).normalized()
+	var feet_y := xf.origin.y - float((HouseFixtures.KINDS["panel"] as Dictionary)["y"])
+	player.global_position = Vector3(xf.origin.x, feet_y + 0.05, xf.origin.z) - flat * 1.6
+	player.velocity = Vector3.ZERO
+	await _frames(tree, 10)
+	_face(player, xf.origin)
+	var pcam := player.get_node_or_null("CameraArm/Camera3D") as Camera3D
+	if pcam != null:
+		var aim := xf.origin - pcam.global_position
+		pcam.rotation.x = atan2(aim.y, Vector2(aim.x, aim.z).length())
+	await _frames(tree, 10)
+	var down := HarnessInput.action_key("xray_peek", true)
+	await _frames(tree, 14)
+	var xr := main.get_node_or_null("HouseXray")
+	_ok(down and (xr == null or bool(xr.call("is_peeking"))), "holding the x-ray key from the next room")
+	var look_from := player.get_viewport().get_camera_3d().global_position
+	_ok(lcn.door_at(look_from, (xf.origin - look_from).normalized()) < 0,
+		"from behind the wall the crosshair cannot open the panel")
+	await _shot(vp, "13_review_xray")
+	HarnessInput.action_key("xray_peek", false)
+	await _frames(tree, 6)
+	for n: Variant in hidden:
+		if is_instance_valid(n):
+			(n as CanvasLayer).visible = true
 
 
 ## Whether the panel has room left for a breaker of `poles` (a 2-pole takes n and n + 2).

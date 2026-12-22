@@ -34,6 +34,15 @@ var _inside := false
 var _detail: MeshInstance3D = null
 
 static var _mats: Dictionary = {}
+static var _wear: NoiseTexture2D = null
+static var _fill_night := -1.0
+
+## The house's own self-light (house_surface.gdshader: 16 % of a surface's colour by day,
+## 30 % of that at night), so the panel sits in its wall's light. Painted steel and the
+## card only: the rest are vertex-coloured, and emission cannot follow a vertex colour.
+const FILL_DAY := 0.16
+const FILL_KINDS := {"door": LoadCenterParts.COL_STEEL, "deadfront": LoadCenterParts.COL_STEEL,
+	"filler": LoadCenterParts.COL_FILLER, "tub": LoadCenterParts.COL_TUB, "card": LoadCenterParts.COL_CARD}
 
 
 ## Adds a LoadCenterNode for every panel of the house under `inner` (the "Interior" node).
@@ -81,6 +90,36 @@ func _ready() -> void:
 	_build()
 	set_process(false)
 	_bind_model.call_deferred()
+	var tm := Timer.new()
+	tm.name = "FillTimer"
+	tm.wait_time = 1.0
+	tm.autostart = true
+	tm.timeout.connect(_update_fill)
+	add_child(tm)
+	_update_fill()
+
+
+func _update_fill() -> void:
+	var main := _main()
+	var night := 0.0
+	if main != null:
+		var v: Variant = main.get("_npc_night_pushed")
+		if v != null:
+			night = clampf(float(v), 0.0, 1.0)
+	set_fill_night(night)
+
+
+## The self-light for `night` 0 (day) .. 1 (night), on every panel's shared materials.
+static func set_fill_night(night: float) -> void:
+	if absf(night - _fill_night) < 0.01:
+		return
+	_fill_night = night
+	var k := FILL_DAY * lerpf(1.0, 0.3, night)
+	for kind: String in FILL_KINDS:
+		var m := _mat(kind)
+		var c: Color = FILL_KINDS[kind]
+		m.emission_enabled = true
+		m.emission = c.srgb_to_linear() * k
 
 
 func _exit_tree() -> void:
@@ -98,9 +137,32 @@ func _find_prop_id() -> String:
 	return ""
 
 
+## Light wear on painted steel: a soft, low-contrast mottle (multiplies the paint) and
+## the same pattern breaking up the shine. One texture for every panel.
+static func _wear_tex() -> NoiseTexture2D:
+	if _wear != null:
+		return _wear
+	var n := FastNoiseLite.new()
+	n.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	n.frequency = 0.035
+	n.fractal_octaves = 4
+	var g := Gradient.new()
+	g.set_color(0, Color(0.86, 0.86, 0.85))
+	g.set_color(1, Color(1.0, 1.0, 1.0))
+	var t := NoiseTexture2D.new()
+	t.width = 256
+	t.height = 256
+	t.seamless = true
+	t.noise = n
+	t.color_ramp = g
+	_wear = t
+	return t
+
+
 static func _mat(kind: String) -> StandardMaterial3D:
 	if _mats.has(kind):
 		return _mats[kind]
+	_fill_night = -1.0           # a new material: the next update writes its fill
 	var m := StandardMaterial3D.new()
 	m.vertex_color_use_as_albedo = true
 	m.roughness = 0.55
@@ -109,10 +171,19 @@ static func _mat(kind: String) -> StandardMaterial3D:
 			m.metallic = 0.85
 			m.roughness = 0.35
 		"breaker", "handle":
-			m.roughness = 0.42
+			m.roughness = 0.32
+			m.metallic_specular = 0.6
 		"door", "deadfront", "filler", "tub":
-			m.metallic = 0.25
-			m.roughness = 0.5
+			# painted steel: a satin finish with light wear
+			m.metallic = 0.05
+			m.roughness = 0.64
+			m.metallic_specular = 0.35
+			m.albedo_texture = _wear_tex()
+			m.roughness_texture = _wear_tex()
+			m.uv1_triplanar = true
+			m.uv1_scale = Vector3(5.0, 5.0, 5.0)
+		"wire":
+			m.roughness = 0.6
 		"card":
 			m.roughness = 0.9
 	if kind == "handle":
@@ -165,7 +236,23 @@ func _build() -> void:
 		mi.visibility_range_end = DETAIL_M
 		mi.set_meta("skip_prop_collision", true)
 		hroot.add_child(mi)
+		# the rating moulded on the handle's end
+		var rl := _text(LoadCenterParts.rating_text(b), minf(sz.y * 0.36, 0.0042), Color(0.86, 0.86, 0.84))
+		rl.position = Vector3(0.0, sz.y * 0.22, sz.z * 0.5 + 0.0003)
+		rl.visibility_range_end = 3.0
+		rl.shaded = false
+		mi.add_child(rl)
 		_handles.append({"b": b, "node": mi})
+	if not _inside:
+		var nums := Node3D.new()
+		nums.name = "Numbers"
+		add_child(nums)
+		for nb: Dictionary in LoadCenterParts.space_numbers(_lc):
+			var nl := _text(str(nb["text"]), 0.0055, Color(0.18, 0.19, 0.21))
+			var np: Vector2 = nb["pos"]
+			nl.position = Vector3(np.x, np.y, LoadCenterParts.DEADFRONT_Z + 0.0003)
+			nl.visibility_range_end = 3.5
+			nums.add_child(nl)
 	_door = Node3D.new()
 	_door.name = "Door"
 	add_child(_door)
@@ -177,19 +264,15 @@ func _build() -> void:
 	for ln: Dictionary in LoadCenterParts.card_lines(_lc, _circuits):
 		if str(ln["text"]).strip_edges() == "":
 			continue
-		var l := Label3D.new()
-		l.text = str(ln["text"])
+		var ink := Color(0.10, 0.11, 0.20) if str(ln.get("role", "")) != "number" else Color(0.35, 0.36, 0.42)
+		var l := _text(str(ln["text"]), float(ln["size"]), ink)
 		var p: Vector2 = ln["pos"]
 		# the card is read from the door's inside (-z), where the door's +x is the reader's left
 		l.position = Vector3(LoadCenterParts.door_size(_lc).x - p.x, p.y, -0.0016)
 		l.rotation = Vector3(0.0, PI, 0.0)          # it faces the door's inside
-		l.pixel_size = float(ln["size"]) / 32.0
-		l.font_size = 32
-		l.outline_size = 0
-		l.modulate = Color(0.12, 0.12, 0.16)
-		l.double_sided = false
 		l.shaded = true
-		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER if str(ln.get("align", "")) == "centre" else HORIZONTAL_ALIGNMENT_LEFT
+		var centre := str(ln.get("align", "")) == "centre"
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER if centre else HORIZONTAL_ALIGNMENT_LEFT
 		l.visibility_range_end = 4.0
 		card.add_child(l)
 	_pose_door()
@@ -308,6 +391,9 @@ func door_at(origin: Vector3, dir: Vector3) -> int:
 	var inv := global_transform.affine_inverse()
 	var o := inv * origin
 	var dv := (inv.basis * dir).normalized()
+	# only from in front of the panel, looking at its face (not through the wall behind it)
+	if o.z < 0.0 or dv.z >= 0.0:
+		return -1
 	var bx := LoadCenter.box_size(_lc)
 	var front := AABB(Vector3(-bx.x * 0.5 - 0.02, -bx.y * 0.5 - 0.02, -0.02), Vector3(bx.x + 0.04, bx.y + 0.04, 0.06))
 	var hit: Variant = front.intersects_ray(o, dv)
@@ -422,3 +508,17 @@ func handle_node(i: int) -> MeshInstance3D:
 
 func breaker_at(i: int) -> Dictionary:
 	return (_handles[i] as Dictionary)["b"] if i >= 0 and i < _handles.size() else {}
+
+
+## A flat label for printed and moulded text: `size` is its height in metres.
+static func _text(txt: String, size: float, col: Color) -> Label3D:
+	var l := Label3D.new()
+	l.text = txt
+	l.font_size = 48
+	l.pixel_size = size / 48.0
+	l.outline_size = 0
+	l.modulate = col
+	l.double_sided = false
+	l.no_depth_test = false
+	l.set_meta("skip_prop_collision", true)
+	return l

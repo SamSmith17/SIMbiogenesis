@@ -7,7 +7,7 @@ extends SceneTree
 ## Run (after --import):
 ##   Godot --headless --path . --script core/house/load_center_parts_selftest.gd
 
-const EXPECTED_CHECKS := 39
+const EXPECTED_CHECKS := 46
 
 var _pass := 0
 var _fail := 0
@@ -20,6 +20,7 @@ func _initialize() -> void:
 	_test_door()
 	_test_card()
 	_test_budget()
+	_test_look()
 	# the node needs the tree, which runs on the first frame
 	process_frame.connect(_node_tests, CONNECT_ONE_SHOT)
 
@@ -177,13 +178,18 @@ func _test_card() -> void:
 	var circuits := [{"id": "f1.1", "name": "Kitchen", "amps": 15.0}, {"id": "f1.2", "name": "Range", "amps": 30.0},
 		{"id": "f1.3", "name": "Bath", "amps": 15.0}, {"id": "f1.4", "name": "Hall", "amps": 15.0}]
 	var lines := LoadCenterParts.card_lines(lc, circuits)
-	_ok(lines.size() == 21, "the card has a heading and a line a space (%d)" % lines.size())
+	var numbers := lines.filter(func(ln: Dictionary) -> bool: return str(ln.get("role", "")) == "number")
+	_ok(numbers.size() == 20 and str((lines[0] as Dictionary)["text"]).contains("CIRCUIT DIRECTORY"),
+		"the card has a heading and a number for every space (%d)" % numbers.size())
 	var by := {}
 	for ln: Dictionary in lines:
-		if ln.has("space"):
+		if str(ln.get("role", "")) == "name":
 			by[int(ln["space"])] = str(ln["text"])
+	var space3: Array = lines.filter(func(ln: Dictionary) -> bool: return str(ln.get("role", "")) == "name" and int(ln["space"]) == 3)
 	_ok(str(by.get(1, "")).contains("Kitchen 15 A"), "space 1 reads Kitchen 15 A")
-	_ok(str(by.get(3, "")).contains("Bath") and str(by.get(3, "")).contains("Hall"), "a tandem space names both circuits")
+	_ok(space3.size() == 2 and float((space3[0] as Dictionary)["pos"].y) != float((space3[1] as Dictionary)["pos"].y)
+		and str(space3[0]["text"] + space3[1]["text"]).contains("Bath") and str(space3[0]["text"] + space3[1]["text"]).contains("Hall"),
+		"a tandem space names both circuits, one on each half-line")
 	_ok(str(by.get(7, "")).contains("spare"), "a spare reads spare")
 	var r := LoadCenterParts.card_rect(lc)
 	var inside := true
@@ -191,16 +197,21 @@ func _test_card() -> void:
 		if not r.grow(0.001).has_point(ln["pos"] as Vector2):
 			inside = false
 	_ok(inside, "every line is on the card")
-	var left_x := float((lines[1] as Dictionary)["pos"].x)
-	var right_x := float((lines[2] as Dictionary)["pos"].x)
+	var left_x := float((numbers[0] as Dictionary)["pos"].x)
+	var right_x := float((numbers[1] as Dictionary)["pos"].x)
 	_ok(left_x < right_x, "odd spaces in the left column, even in the right")
 	circuits[0]["name"] = "Kitchen counter by the window, east"
 	var fits := true
+	var cut := false
 	for ln: Dictionary in LoadCenterParts.card_lines(lc, circuits):
-		var room := r.size.x - 0.01 if not ln.has("space") else r.size.x * 0.5 - 0.010
+		var room := float(ln.get("width", r.size.x))
 		if float(ln["size"]) * 0.56 * float(str(ln["text"]).length()) > room + 1e-6:
 			fits = false
-	_ok(fits, "a long name shrinks to fit its column")
+		if str(ln["text"]).ends_with("…"):
+			cut = true
+		if str(ln.get("role", "")) == "name" and int(ln["space"]) == 1 and float(ln["size"]) < LoadCenterParts.CARD_TEXT_MIN - 1e-6:
+			fits = false
+	_ok(fits and cut, "a long name is cut short to fit its column, never smaller than readable")
 
 
 func _test_budget() -> void:
@@ -216,4 +227,48 @@ func _test_budget() -> void:
 	lc["breakers"] = bs
 	lc = LoadCenter.normalize(lc)
 	var tris := LoadCenterParts.static_mesh(lc).triangle_count() + LoadCenterParts.door_mesh(lc).triangle_count()
-	_ok(tris <= 6000, "a full 40-space panel of tandems stays under 6,000 triangles (%d)" % tris)
+	_ok(tris <= 9000, "a full 40-space panel of tandems stays under 9,000 triangles (%d)" % tris)
+	for i in bs.size():
+		bs[i]["circuit"] = "c%d" % i
+	lc["breakers"] = bs
+	var inside := LoadCenterParts.static_mesh(lc, {"inside": true})
+	_ok(inside.triangle_count() <= 20000, "and with every cable drawn inside, under 20,000 (%d)" % inside.triangle_count())
+
+
+## P2b: the inside view's wires, the numbers on the cover, ratings, sheath colours.
+func _test_look() -> void:
+	var lc := _panel()
+	var inside := LoadCenterParts.static_mesh(lc, {"inside": true})
+	var bad: Array = []
+	for sf: String in LoadCenterParts.SURFACES:
+		if not inside.winding_ok(sf):
+			bad.append(sf)
+	_ok(bad.is_empty(), "the cover-off view's triangles face out too (bad: %s)" % [bad])
+	var bx := LoadCenter.box_size(lc)
+	var out := 0
+	for t: Array in inside.triangles("wire"):
+		for q: Vector3 in t:
+			if absf(q.x) > bx.x * 0.5 + 1e-4 or q.z > 0.001 or q.z < -bx.z - 1e-4 or q.y > bx.y * 0.5 + 0.03 \
+					or q.y < -bx.y * 0.5 - 1e-4:
+				out += 1
+	_ok(inside.triangle_count() > LoadCenterParts.static_mesh(lc, {"inside": true, "_": 0}).triangle_count() - 1
+		and inside.has_surface("wire") and out == 0, "the cables are drawn inside the box (%d points outside)" % out)
+	var w := LoadCenterParts.sheath_color(15.0)
+	var y := LoadCenterParts.sheath_color(20.0)
+	var o := LoadCenterParts.sheath_color(30.0)
+	_ok(w.b > 0.8 and y.r > 0.8 and y.b < 0.4 and o.r > 0.8 and o.g < 0.6 and o.g > y.g * 0.4,
+		"sheaths: white for 15 A, yellow for 20 A, orange for 30 A")
+	var nums := LoadCenterParts.space_numbers(lc)
+	var outer := LoadCenter.BUS_HALF_M + LoadCenter.BREAKER_LEN_M
+	var placed := nums.size() == 20
+	for nb: Dictionary in nums:
+		var pp: Vector2 = nb["pos"]
+		var odd := int(str(nb["text"])) % 2 == 1
+		if absf(pp.x) <= outer or absf(pp.x) >= bx.x * 0.5 or (pp.x < 0.0) != odd:
+			placed = false
+	_ok(placed, "a number for each space beside its slot, odd on the left")
+	_ok(LoadCenterParts.rating_text({"amps": 20.0}) == "20", "a 20 A breaker's handle reads 20")
+	var plain := LoadCenterParts.static_mesh(lc).triangle_count()
+	var lc2 := lc.duplicate(true)
+	(lc2["breakers"] as Array)[0]["kind"] = "gfci"
+	_ok(LoadCenterParts.static_mesh(lc2).triangle_count() > plain, "a GFCI breaker has its test button")
