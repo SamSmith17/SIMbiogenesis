@@ -200,6 +200,8 @@ static func _icon_of(d: Dictionary) -> String:
 			return "⛺"
 		GraphSystems.KIND_VEHICLE:
 			return "🚐"
+		GraphSystems.KIND_HOUSE:
+			return "🏠"
 	return str(TYPE_ICON.get(str(d.get("type", "")), "•"))
 
 

@@ -266,7 +266,10 @@ static func totals(rows: Array) -> Dictionary:
 		if str(r["kind"]) == GraphSystems.KIND_SITE:
 			continue
 		t["systems"] += 1
-		t["camps" if str(r["kind"]) == GraphSystems.KIND_CAMP else "vehicles"] += 1
+		if str(r["kind"]) == GraphSystems.KIND_CAMP:
+			t["camps"] += 1
+		elif str(r["kind"]) == GraphSystems.KIND_VEHICLE:
+			t["vehicles"] += 1
 		t["people"] += maxi(0, int(r["people"]))
 		match str(r["level"]):
 			"crit":

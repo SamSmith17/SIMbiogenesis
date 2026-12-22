@@ -826,6 +826,7 @@ func internal_state_snapshot() -> Dictionary:
 		"habitat_demand": _habitat_demand.duplicate(true),
 		"external_flows": _external_flows.duplicate(true),
 		"scope_ac_available": _scope_ac_available.duplicate(true),
+		"item_ac_available": _item_ac_available.duplicate(true),
 		"supply_profiles": _supply_profiles.duplicate(true),
 		"stream_diversions": _stream_diversions.duplicate(true),
 		"gh_state": _gh_state.duplicate(true),
@@ -853,6 +854,7 @@ func restore_internal_state(snap: Dictionary) -> void:
 	_habitat_demand = (snap.get("habitat_demand", {}) as Dictionary).duplicate(true)
 	_external_flows = (snap.get("external_flows", {}) as Dictionary).duplicate(true)
 	_scope_ac_available = (snap.get("scope_ac_available", {}) as Dictionary).duplicate(true)
+	_item_ac_available = (snap.get("item_ac_available", {}) as Dictionary).duplicate(true)
 	_supply_profiles = (snap.get("supply_profiles", {}) as Dictionary).duplicate(true)
 	_stream_diversions = (snap.get("stream_diversions", {}) as Dictionary).duplicate(true)
 	_gh_state = (snap.get("gh_state", {}) as Dictionary).duplicate(true)
@@ -5981,6 +5983,13 @@ func _pond_budget_pass(net_rates: Dictionary, dt_hours: float, abs_h: float) -> 
 ## scope_id -> bool: per-camp AC availability (CampPowerModel). Scopes not
 ## listed fall back to the global AcPowerBus.
 var _scope_ac_available: Dictionary = {}
+## F-061: a house's machines run off THEIR circuit (item id -> AC up), before the scope
+## and site rules. Empty in a world with no house service.
+var _item_ac_available: Dictionary = {}
+
+
+func set_item_ac_available(map: Dictionary) -> void:
+	_item_ac_available = map.duplicate()
 
 
 func set_scope_ac_available(scope_id: String, on: bool) -> void:
@@ -6624,6 +6633,10 @@ func _processor_has_power(item: Dictionary) -> bool:
 	if es == "ac":
 		# A festival camp's processors run off THAT camp's power (the
 		# simplified per-camp model), not the player's AC bus.
+		if not _item_ac_available.is_empty() and _item_ac_available.has(iid):
+			if not bool(_item_ac_available[iid]):
+				return false
+			return _has_ac_power_wire(iid)
 		var scope := str(item.get("scope_id", ""))
 		if _scope_ac_available.has(scope):
 			if not bool(_scope_ac_available[scope]):

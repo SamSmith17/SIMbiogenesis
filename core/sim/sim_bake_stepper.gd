@@ -137,6 +137,10 @@ func step(cursor: float) -> Dictionary:
 	# a render steps them too, so a replayed range carries their SOC.
 	if camp_power and gv != null and gv.has_method("_tick_vehicle_power"):
 		gv.call("_tick_vehicle_power", cursor)
+	# F-061: a house with its own service (its timeline is a function of the clock; a
+	# world with no such house returns at once).
+	if camp_power and gv != null and gv.has_method("_tick_house_power"):
+		gv.call("_tick_house_power", cursor)
 
 	# The graph's automations over (cursor - step, cursor], in sim time.
 	if automations != null and not automations.is_empty():

@@ -1442,7 +1442,7 @@ func _refresh_tabs() -> void:
 				TAB_SITE:
 					b.text = "Your system"
 				TAB_SYSTEM:
-					var icon := "🚐 " if str(row.get("kind", "")) == GraphSystems.KIND_VEHICLE else "⛺ "
+					var icon := _kind_icon(str(row.get("kind", "")))
 					b.text = icon + name
 					b.tooltip_text = name
 				TAB_BOARD:
@@ -1515,7 +1515,7 @@ func _refresh_system_card(r: Dictionary) -> void:
 		c.free()
 	var lvl := str(r["level"])
 	var lcol: Color = GraphFestivalBoard.LEVEL_COLORS.get(lvl, UITheme.C_TEXT_M)
-	var head := _small(("🚐 " if str(r["kind"]) == GraphSystems.KIND_VEHICLE else "⛺ ") + str(r["name"]),
+	var head := _small(_kind_icon(str(r["kind"])) + str(r["name"]),
 		UITheme.C_TEXT, UITheme.FONT_MD)
 	head.name = "SystemTitle"
 	_system_vbox.add_child(head)
@@ -1724,3 +1724,13 @@ func _refresh_festival_card(rows: Array) -> void:
 		own.add_theme_color_override("font_color", UITheme.C_TEXT_S)
 		own.pressed.connect(set_tab.bind(TAB_SITE))
 		_festival_vbox.add_child(own)
+
+
+## A system's mark by its kind (F-061: a house has its own).
+static func _kind_icon(kind: String) -> String:
+	match kind:
+		GraphSystems.KIND_VEHICLE:
+			return "🚐 "
+		GraphSystems.KIND_HOUSE:
+			return "🏠 "
+	return "⛺ "

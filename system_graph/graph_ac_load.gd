@@ -435,6 +435,9 @@ static func _reachable_ac_load_ids(model: GraphModel, flat_conns: Array = []) ->
 		if bool(csp.get("destroyed", false)):
 			continue
 		_enqueue_ac_neighbors(model, cid, queue, flat_conns)
+	# F-061: a house with its own service draws from the utility or its backup, never
+	# the site's inverter: nothing inside it is reached ({} with no such house).
+	var houses := GraphHousePower.house_scopes(model)
 
 	while not queue.is_empty():
 		var nid: String = queue.pop_front()
@@ -443,6 +446,8 @@ static func _reachable_ac_load_ids(model: GraphModel, flat_conns: Array = []) ->
 		visited[nid] = true
 		var item: Dictionary = model.get_item(nid)
 		if item.is_empty():
+			continue
+		if not houses.is_empty() and houses.has(str(item.get("scope_id", "root"))):
 			continue
 		var ty := str(item.get("type", ""))
 		if ty == "compound":
@@ -836,6 +841,7 @@ static func _collect_signature_loads(model: GraphModel, tree: SceneTree, sim_hos
 			continue
 		for other in _ac_neighbor_ids(model, cid, flat):
 			queue.append([str(other), []])
+	var houses := GraphHousePower.house_scopes(model)
 	while not queue.is_empty():
 		var pair: Array = queue.pop_front()
 		var nid := str(pair[0])
@@ -845,6 +851,8 @@ static func _collect_signature_loads(model: GraphModel, tree: SceneTree, sim_hos
 		var brs: Array = pair[1]
 		var it: Dictionary = model.get_item(nid)
 		if it.is_empty() or bool(it.get("is_ghost", false)):
+			continue
+		if not houses.is_empty() and houses.has(str(it.get("scope_id", "root"))):
 			continue
 		var ty := str(it.get("type", ""))
 		var specs: Dictionary = it.get("specs", {}) as Dictionary

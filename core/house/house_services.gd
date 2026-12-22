@@ -283,7 +283,30 @@ static func _sync(m: GraphModel, house_id: String, doc: Dictionary, label: Strin
 			cc_items.erase(cid)
 	_sync_wires(m, house_id, scope, wires, doc)
 	_expose(m, str(grp["id"]), doc, fx_items)
+	_stamp_island(m, str(grp["id"]), doc)
 	return {"group": str(grp["id"]), "fixtures": fx_items, "circuits": cc_items}
+
+
+## F-061 P4a: with its service on, a house's group is a power island of kind "house": its
+## loads draw from the utility or its backup (SystemGraphView._tick_house_power), never the
+## site's inverter. With it off the keys are taken away again and nothing changes.
+static func _stamp_island(m: GraphModel, group_id: String, doc: Dictionary) -> void:
+	var grp := m.get_item(group_id)
+	if grp.is_empty():
+		return
+	var sp: Dictionary = grp.get("specs", {}) as Dictionary
+	var on := bool(HouseBackupParts.of(doc).get("on", false))
+	var is_on := bool(sp.get("power_island", false)) and str(sp.get("power_island_kind", "")) == "house"
+	if on == is_on:
+		return
+	var sp2 := sp.duplicate(true)
+	if on:
+		sp2["power_island"] = true
+		sp2["power_island_kind"] = "house"
+	else:
+		sp2.erase("power_island")
+		sp2.erase("power_island_kind")
+	m.update_item(group_id, {"specs": sp2})
 
 
 ## A breaker's name is still the one the house gave it: the player has not renamed it

@@ -14155,6 +14155,8 @@ func _update_scope_breadcrumb() -> void:
 				title = "⛺ " + title
 			elif kind == GraphSystems.KIND_VEHICLE:
 				title = "🚐 " + title
+			elif kind == GraphSystems.KIND_HOUSE:
+				title = "🏠 " + title
 		if i > 0:
 			var sep := Label.new()
 			sep.text = " › "
@@ -16641,6 +16643,7 @@ func _tick_resource_flow_ambient(delta: float) -> void:
 		PerfMonitor.begin("camp_power")
 		_tick_camp_power(pop_abs_h)
 		_tick_vehicle_power(pop_abs_h)
+		_tick_house_power(pop_abs_h)
 		_tick_camp_meters(pop_abs_h)
 		PerfMonitor.end("camp_power")
 	_ensure_feed_strip()
@@ -19729,6 +19732,8 @@ func _tick_breakers(delta: float) -> void:
 	if main == null or not main.has_method("get_absolute_hours"):
 		return
 	var now_h := float(main.call("get_absolute_hours"))
+	# F-061: a house with its own service trips its own breakers (its timeline does).
+	var house_sc := GraphHousePower.house_scopes(model)
 	var restore := -1.0
 	var bus := get_node_or_null("/root/AcPowerBus")
 	if bus != null and "ac_restore_h" in bus:
@@ -19751,6 +19756,8 @@ func _tick_breakers(delta: float) -> void:
 	for bid in _breaker_ids:
 		var it: Dictionary = model.get_item(bid)
 		if it.is_empty():
+			continue
+		if not house_sc.is_empty() and house_sc.has(str(it.get("scope_id", "root"))):
 			continue
 		var specs: Dictionary = it.get("specs", {}) as Dictionary
 		var raw_info: Variant = by_br.get(bid, {})
@@ -19799,6 +19806,9 @@ func reset_breaker(item_id: String) -> void:
 		return
 	var specs: Dictionary = (it.get("specs", {}) as Dictionary).duplicate(true)
 	specs.merge(BreakerTrip.reset(), true)
+	# F-061: a house's breaker the player resets is closed in its timeline from now on
+	# (_tick_house_power hears the change); the trip mark goes with the reset.
+	specs.erase("house_trip_h")
 	model.update_item(item_id, {"specs": specs})
 
 
@@ -23752,6 +23762,139 @@ func _tick_vehicle_power(abs_h: float) -> void:
 		_sim_load_host.call("set_vehicle_ac", scope_ac)
 
 
+# --- F-061 P4a: a house's own power -------------------------------------------------------------
+
+## group id -> {tl: HousePowerTimeline, info (GraphHousePower.build), key, rev, brk {circuit: closed}}
+var _house_power: Dictionary = {}
+var _house_item_ac: Dictionary = {}
+const _HOUSE_FILL_BUDGET_US := 4000
+const _HOUSE_MAX_AHEAD_H := 14.0 * 24.0
+
+
+## Each house with its own service: its timeline filled to `abs_h`, its loads' AC handed to
+## the load proxies and the flow engine, its trips stamped on its breakers. A world with no
+## such house returns at once and touches nothing.
+func _tick_house_power(abs_h: float) -> void:
+	if model == null:
+		return
+	var hs := GraphHousePower.houses(model)
+	if hs.is_empty():
+		if not _house_power.is_empty() or not _house_item_ac.is_empty():
+			_house_power.clear()
+			_house_item_ac = {}
+			if _sim_load_host != null and _sim_load_host.has_method("set_house_ac"):
+				_sim_load_host.call("set_house_ac", {})
+			if _resource_flow != null and _resource_flow.has_method("set_item_ac_available"):
+				_resource_flow.call("set_item_ac_available", {})
+		return
+	var main := _get_scene_main_node()
+	if main == null:
+		return
+	var rev := "%d|%d" % [int(model.struct_rev), int(model.user_rev)]
+	var item_ac := {}
+	var stamps := {}
+	var seen := {}
+	for h: Dictionary in hs:
+		var gid := str(h["group"])
+		seen[gid] = true
+		var e: Dictionary = _house_power.get(gid, {})
+		if e.is_empty() or str(e.get("rev", "")) != rev:
+			var doc := HouseSpaces.house_doc(main, str(h["house_id"]))
+			if doc.is_empty():
+				continue
+			var info := GraphHousePower.build(model, gid, doc)
+			if e.is_empty() or int(e.get("key", 0)) != int(info["key"]):
+				e = {"tl": _house_timeline(main, info["spec"], abs_h), "brk": {}}
+			e["info"] = info
+			e["key"] = int(info["key"])
+			e["rev"] = rev
+			_house_power[gid] = e
+		var tl: HousePowerTimeline = e["tl"]
+		var info2: Dictionary = e["info"]
+		# a scrub before the timeline, or too far ahead: start again from here
+		if abs_h < tl.t0 or abs_h > tl.end_h() + _HOUSE_MAX_AHEAD_H:
+			var base := tl.state().duplicate(true)
+			tl.setup(info2["spec"], abs_h - HousePowerTimeline.STEP_H, base if abs_h > tl.end_h() else {})
+		# the player's breaker switches -> ops
+		var brk: Dictionary = e["brk"]
+		for cid: String in (info2["breaker_of"] as Dictionary):
+			var bsp: Dictionary = model.get_item(str(info2["breaker_of"][cid])).get("specs", {}) as Dictionary
+			var closed := BreakerTrip.is_closed(bsp)
+			if not brk.has(cid):
+				brk[cid] = closed
+				if not closed and not bsp.has("house_trip_h"):
+					tl.add_op({"h": maxf(abs_h, tl.t0 + 1e-6), "op": "breaker", "arg": {"id": cid, "closed": false}})
+			elif bool(brk[cid]) != closed:
+				brk[cid] = closed
+				tl.add_op({"h": maxf(abs_h, tl.t0 + 1e-6), "op": "breaker", "arg": {"id": cid, "closed": closed}})
+		tl.fill_forward_chunk(abs_h, _HOUSE_FILL_BUDGET_US)
+		var smp := tl.sample_at(minf(abs_h, tl.end_h()))
+		if smp.is_empty():
+			continue
+		item_ac.merge(GraphHousePower.item_ac(info2, smp, tl), true)
+		# the timeline's trips onto the graph's breakers (and taken back on a scrub)
+		var open: Array = smp.get("open", [])
+		for cid: String in (info2["breaker_of"] as Dictionary):
+			var bid := str(info2["breaker_of"][cid])
+			var bsp: Dictionary = model.get_item(bid).get("specs", {}) as Dictionary
+			var closed := BreakerTrip.is_closed(bsp)
+			if open.has(cid) and closed:
+				stamps[bid] = {"closed": false, "tripped": true, "house_trip_h": abs_h}
+				brk[cid] = false
+			elif not open.has(cid) and not closed and bsp.has("house_trip_h"):
+				stamps[bid] = {"closed": true, "tripped": false, "house_trip_h": null}
+				brk[cid] = true
+		e["sample"] = smp
+	for gid: String in _house_power.keys():
+		if not seen.has(gid):
+			_house_power.erase(gid)
+	if not stamps.is_empty():
+		_begin_sim_writes()
+		for bid: String in stamps:
+			var sp2: Dictionary = (model.get_item(bid).get("specs", {}) as Dictionary).duplicate(true)
+			for k: String in stamps[bid]:
+				if stamps[bid][k] == null:
+					sp2.erase(k)
+				else:
+					sp2[k] = stamps[bid][k]
+			model.update_item(bid, {"specs": sp2})
+		_end_sim_writes()
+	if item_ac != _house_item_ac:
+		_house_item_ac = item_ac
+		if _sim_load_host != null and _sim_load_host.has_method("set_house_ac"):
+			_sim_load_host.call("set_house_ac", item_ac)
+		if _resource_flow != null and _resource_flow.has_method("set_item_ac_available"):
+			_resource_flow.call("set_item_ac_available", item_ac)
+
+
+func _house_timeline(main: Node, spec: Dictionary, abs_h: float) -> HousePowerTimeline:
+	var tl := HousePowerTimeline.new(spec, abs_h - HousePowerTimeline.STEP_H)
+	var clock: Object = main.get("clock") as Object
+	var cache := {}
+	tl.outdoor_fn = func(hh: float) -> float:
+		var k := int(floor(hh))
+		if not cache.has(k):
+			if cache.size() > 400:
+				cache.clear()
+			cache[k] = AutomationSim.outdoor_temp_c(clock, float(k)) if clock != null else 10.0
+		var t: float = cache[k]
+		return t if is_finite(t) else 10.0
+	return tl
+
+
+## A house's power now (group id -> its last sample), for checks and cards.
+func house_power_states() -> Dictionary:
+	var out := {}
+	for gid: String in _house_power:
+		out[gid] = (_house_power[gid] as Dictionary).get("sample", {})
+	return out
+
+
+## A house's timeline (null with no service on), for checks.
+func house_power_timeline(group_id: String) -> HousePowerTimeline:
+	return (_house_power.get(group_id, {}) as Dictionary).get("tl", null)
+
+
 ## Each living vehicle's own power state (comp_id -> {soc_kwh, pv_kw,
 ## load_kw, ac_available, hours_left}); the harness reads it.
 func vehicle_power_states() -> Dictionary:
@@ -24152,7 +24295,7 @@ func _make_alert_entry(e: Dictionary) -> Control:
 	go.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	go.clip_text = true
 	go.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	var icon := "⛺" if str(e["kind"]) == GraphSystems.KIND_CAMP else "🚐"
+	var icon := "⛺" if str(e["kind"]) == GraphSystems.KIND_CAMP else ("🏠" if str(e["kind"]) == GraphSystems.KIND_HOUSE else "🚐")
 	go.text = "%s %s · %s" % [icon, str(e["name"]), str(e["reason"])]
 	go.tooltip_text = I18n.f("{name} needs attention: {reason}\nClick to fly there.", {"name": str(e["name"]), "reason": str(e["reason"])})
 	go.add_theme_font_size_override("font_size", UITheme.FONT_XS)

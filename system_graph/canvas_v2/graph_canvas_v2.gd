@@ -872,7 +872,11 @@ func _draw_system_tile(item: Dictionary, rect: Rect2, selected: bool) -> void:
 		draw_arc(c, rr, PI * 0.5, PI * 0.5 + TAU * clampf(float(live[0]), 0.0, 1.0), 20,
 			Color(GraphTheme.channel("power"), 0.75), maxf(1.0, w * 0.45), true)
 	var accent := Color(0.94, 0.62, 0.36) if kind == GraphSystems.KIND_CAMP else Color(0.45, 0.75, 0.95)
-	GraphCard._draw_icon(self, "tent" if kind == GraphSystems.KIND_CAMP else "truck", c, r * 0.95, accent)
+	var tile_icon := "tent" if kind == GraphSystems.KIND_CAMP else "truck"
+	if kind == GraphSystems.KIND_HOUSE:
+		accent = Color(0.86, 0.78, 0.52)
+		tile_icon = "house"
+	GraphCard._draw_icon(self, tile_icon, c, r * 0.95, accent)
 	if selected:
 		GraphFastDraw.ring(self, c, r + 3.0, GraphTheme.SELECTED, 2.0)
 	if bool(ov.get("on", false)) and bool(ov["hidden"]):
@@ -1015,6 +1019,9 @@ func _draw_inside_cue() -> void:
 	elif kind == GraphSystems.KIND_VEHICLE:
 		accent = Color(0.45, 0.75, 0.95)
 		icon = "truck"
+	elif kind == GraphSystems.KIND_HOUSE:
+		accent = Color(0.86, 0.78, 0.52)
+		icon = "house"
 	draw_rect(Rect2(Vector2(3.0, 3.0), size - Vector2(6.0, 6.0)),
 		Color(accent.r, accent.g, accent.b, 0.30), false, 4.0)
 	var nm := str((owner.get("specs", {}) as Dictionary).get("name", sc.get("title", "")))

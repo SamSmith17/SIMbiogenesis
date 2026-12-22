@@ -30,6 +30,9 @@ var _site_ac: bool = true
 ## not cut off). The view sets it (set_dc_power); such a proxy never takes
 ## the inverter's state.
 var _dc_power: Dictionary = {}
+## F-061: a house with its own service decides each of its loads' power (its circuit
+## live or not): item id -> AC up. Such a proxy never takes the site inverter's state.
+var _house_ac: Dictionary = {}
 
 
 func setup(model: RefCounted) -> void:
@@ -58,9 +61,25 @@ func _hook_ac_bus() -> void:
 func fan_ac_available(available: bool) -> void:
 	_site_ac = available
 	_fan(func(item_id: String) -> Variant:
-		if _dc_power.has(item_id):
+		if _dc_power.has(item_id) or _house_ac.has(item_id):
 			return null
 		return null if _vehicle_scope_of(item_id) != "" else available)
+
+
+## A house's loads: {item id: AC up}. Only the proxies whose power moved are touched.
+func set_house_ac(map: Dictionary) -> void:
+	var changed: Array = []
+	for id: String in map.keys():
+		if not _house_ac.has(id) or bool(_house_ac[id]) != bool(map[id]):
+			changed.append(id)
+	for id: String in _house_ac.keys():
+		if not map.has(id):
+			changed.append(id)
+	_house_ac = map.duplicate()
+	if changed.is_empty():
+		return
+	_fan(func(item_id: String) -> Variant:
+		return ac_for(item_id) if changed.has(item_id) else null)
 
 
 ## The DC loads' power: {item id: up}. Items no longer listed go back to the
@@ -105,6 +124,8 @@ func set_vehicle_ac(scope_ac: Dictionary) -> void:
 func ac_for(item_id: String) -> bool:
 	if _dc_power.has(item_id):
 		return bool(_dc_power[item_id])
+	if not _house_ac.is_empty() and _house_ac.has(item_id):
+		return bool(_house_ac[item_id])
 	var s := _vehicle_scope_of(item_id)
 	return bool(_vehicle_ac.get(s, true)) if s != "" else _site_ac
 

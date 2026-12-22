@@ -18,6 +18,8 @@ extends RefCounted
 const KIND_SITE := "site"
 const KIND_CAMP := "camp"
 const KIND_VEHICLE := "vehicle"
+## A house with its own service (F-061): its loads draw from the utility or its backup.
+const KIND_HOUSE := "house"
 
 
 ## Is this compound the top of a power island?
@@ -27,7 +29,7 @@ static func is_power_island(item: Dictionary) -> bool:
 	return not island_kind(item).is_empty()
 
 
-## "vehicle" | "camp" | "" for anything else.
+## "vehicle" | "camp" | "house" | "" for anything else.
 static func island_kind(item: Dictionary) -> String:
 	var sp: Dictionary = item.get("specs", {}) as Dictionary
 	if sp.has("vehicle_prop_id") or bool(sp.get("vehicle_system", false)):
