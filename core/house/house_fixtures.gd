@@ -520,6 +520,8 @@ static func emit(m: HouseMesh, doc: Dictionary, si: int) -> void:
 			continue                     # drawn by its pipe, or by the heater standing there
 		match kind:
 			"panel":
+				if not LoadCenter.read_only(LoadCenter.of(fx)):
+					continue             # LoadCenterNode draws it (F-061 P2a)
 				col = COL_PANEL
 				depth = 0.09
 			"tap":

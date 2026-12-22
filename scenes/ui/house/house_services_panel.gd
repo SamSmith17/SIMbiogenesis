@@ -511,6 +511,14 @@ func inspector(box: VBoxContainer) -> void:
 		dir_btn.focus_mode = Control.FOCUS_NONE
 		dir_btn.pressed.connect(func() -> void: DIRECTORY_EDITOR.open(m, fid), CONNECT_DEFERRED)
 		box.add_child(dir_btn)
+		var inside := CheckBox.new()
+		inside.name = "svc_show_inside"
+		inside.text = "Show inside (cover off)"
+		inside.tooltip_text = "For looking only. Only an electrician should remove this cover."
+		inside.focus_mode = Control.FOCUS_NONE
+		inside.button_pressed = _panel_inside(fid)
+		inside.toggled.connect(func(on: bool) -> void: _set_panel_inside(fid, on))
+		box.add_child(inside)
 		var lcd := LoadCenter.of(fx)
 		box.add_child(KVRow.make("Panel", "%d spaces · %d A main%s" % [int(lcd["spaces"]), int(lcd["main_a"]),
 			" · sample" if str(lcd["source"]) == "sample" else ""]))
@@ -629,3 +637,26 @@ func open_in_process(cid: String) -> void:
 	m.call("close")
 	if sgv != null and sgv.has_method("open_run_in_process"):
 		sgv.call("open_run_in_process", cid)
+
+
+## The 3D panels drawn for fixture `fid` (the designer's studio and the world).
+func _panel_nodes(fid: String) -> Array:
+	var out: Array = []
+	if m == null or not m.is_inside_tree():
+		return out
+	for n: Node in m.get_tree().get_nodes_in_group("vehicle_walk_in"):
+		if n is LoadCenterNode and (n as LoadCenterNode).panel_id == fid:
+			out.append(n)
+	return out
+
+
+func _panel_inside(fid: String) -> bool:
+	for n: LoadCenterNode in _panel_nodes(fid):
+		if n.show_inside():
+			return true
+	return false
+
+
+func _set_panel_inside(fid: String, on: bool) -> void:
+	for n: LoadCenterNode in _panel_nodes(fid):
+		n.set_show_inside(on)

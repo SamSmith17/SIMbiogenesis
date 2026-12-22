@@ -585,15 +585,23 @@ func _update_door_focus() -> bool:
 	var center := vp.get_visible_rect().size * 0.5
 	var origin := _camera.project_ray_origin(center)
 	var dir := _camera.project_ray_normal(center)
+	# The nearest of every door that reports a hit (a house panel beside a garage door):
+	# door_dist says how far the last door_at hit was. A node without it counts as far.
+	var best_d := INF
 	for n in nodes:
 		var prop := (n as Node).get_parent() as Node3D
 		if prop == null or prop.global_position.distance_squared_to(origin) > 400.0:
 			continue
 		var idx := int((n as Node).call("door_at", origin, dir))
-		if idx >= 0:
+		if idx < 0:
+			continue
+		var d := INF
+		if (n as Node).has_method("door_dist"):
+			d = float((n as Node).call("door_dist", idx))
+		if _door_focus == null or d < best_d:
 			_door_focus = n
 			_door_focus_idx = idx
-			break
+			best_d = d
 	if not has_door_focus():
 		if was:
 			_set_door_prompt("")

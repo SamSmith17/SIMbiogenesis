@@ -225,6 +225,12 @@ func _apply() -> void:
 		if c is Light3D:
 			(c as Light3D).visible = sm >= 0
 			continue
+		if c.has_meta("wall_item"):
+			var cut := false
+			if sm >= 0 and c.has_meta("cut_kind"):
+				cut = HouseCut.wall_cut(int(c.get_meta("cut_kind")), c.get_meta("cut_n") as Vector2, _view, sm)
+			(c as Node3D).visible = sm >= 0 and not cut
+			continue
 		var mi := c as MeshInstance3D
 		if mi == null:
 			continue
@@ -266,6 +272,9 @@ func _restore() -> void:
 				continue
 			if c is Light3D:
 				(c as Light3D).visible = true
+				continue
+			if c.has_meta("wall_item"):
+				(c as Node3D).visible = true
 				continue
 			var mi := c as MeshInstance3D
 			if mi == null:

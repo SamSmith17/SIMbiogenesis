@@ -174,7 +174,16 @@ func _pose(i: int) -> void:
 
 # --- the door API InteractionFocus asks (VehicleWalkIn's) --------------------------------
 
+var _last_t := INF
+
+
+## How far the last door_at hit was (InteractionFocus takes the nearest door).
+func door_dist(_door: int) -> float:
+	return _last_t
+
+
 func door_at(origin: Vector3, dir: Vector3) -> int:
+	_last_t = INF
 	var best := -1
 	var best_t := REACH_M
 	for i in _doors.size():
@@ -195,6 +204,8 @@ func door_at(origin: Vector3, dir: Vector3) -> int:
 		if t < best_t:
 			best_t = t
 			best = i
+	if best >= 0:
+		_last_t = best_t
 	return best
 
 

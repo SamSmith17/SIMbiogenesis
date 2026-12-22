@@ -10,7 +10,11 @@ extends RefCounted
 ##  3. wire again: every circuit with something on it has its home run, and each home run
 ##     starts on ITS breaker's lug (within 5 mm), in the plan and drawn in the world; no two
 ##     circuits share a lug; breakers on the graph carry the directory's names;
-##  4. Ctrl+Z / Ctrl+Y; UiAudit with the directory open; shots.
+##  4. Ctrl+Z / Ctrl+Y; UiAudit with the directory open; shots;
+##  5. in the world (P2a): the 3D panel stands where the fixture is; the player walks up and the
+##     crosshair takes the panel; the real Interact key opens its door; with the door open the
+##     crosshair names a breaker, Interact turns it off (the graph breaker opens, a light on that
+##     circuit loses power) and on again; Show inside; shots with the door shut, open, cover off.
 ## Never prints the house's address, its OSM tags or its building_spec.
 
 const HouseCheckSpot := preload("res://tools/checks/house_check_spot.gd")
@@ -114,6 +118,9 @@ func _landings(mgr: ConduitManager, model: GraphModel, pid: String, doc: Diction
 		if not with_members.has(cid):
 			continue
 		var b := LoadCenter.breaker_of(lc, cid)
+		if b.is_empty() and not lc.is_empty() and not _room_for(lc, LoadCenter._poles_for(c)):
+			print("panel: note: no room on the full panel for %s (said in the notes)" % name)
+			continue
 		if not homes.has(cid) or b.is_empty():
 			(out["missing"] as Array).append(name)
 			continue
@@ -232,7 +239,11 @@ func run(main: Node, harness: Node) -> Dictionary:
 	if undo_before >= 0:
 		_ok((ui.get("_undo") as Array).size() == undo_before + 1, "Apply is one undo step")
 
-	# --- 3. wired onto the breakers
+	# --- 3. wired onto the breakers (the palette was built again by Apply)
+	auto = ui.find_child("svc_auto", true, false) as Button
+	_ok(auto != null, "Wire and plumb the house is still there after Apply")
+	if auto == null:
+		return {"ok": false, "fails": _fails}
 	await _click(tree, vp, auto)
 	await _secs(tree, 2.0)
 	var doc := ui.doc()
@@ -271,6 +282,152 @@ func run(main: Node, harness: Node) -> Dictionary:
 	await _secs(tree, 1.2)
 	var fx1: Dictionary = _panel(ui.doc()).get("fx", {})
 	_ok((fx1.get("circuits", []) as Array).size() == n_c, "Ctrl+Y puts it back")
+	ui.apply()
+	await _secs(tree, 1.5)
 	ui.close()
+	await _frames(tree, 20)
+
+	# --- 5. the panel in 3D (F-061 P2a): walk up, open it, switch a breaker off and on
+	await _world_panel(main, tree, vp, model, pid)
 	print("panel: %d failure(s)" % _fails.size())
 	return {"ok": _fails.is_empty(), "fails": _fails}
+
+
+func _face(player: CharacterBody3D, at: Vector3) -> void:
+	var cam := player.get_viewport().get_camera_3d()
+	var eye := cam.global_position if cam != null else player.global_position + Vector3(0, 1.7, 0)
+	var dir := at - eye
+	player.rotation.y = atan2(-dir.x, -dir.z)
+	if cam != null:
+		cam.rotation.x = atan2(dir.y, Vector2(dir.x, dir.z).length())
+
+
+## Aims at `at` until the crosshair's door focus is `node` at index `want` (-1 = any).
+func _aim(tree: SceneTree, player: CharacterBody3D, focus: Node, node: Node, at: Vector3, want: int) -> bool:
+	for _try in 90:
+		_face(player, at)
+		await tree.physics_frame
+		if _try > 8 and bool(focus.call("has_door_focus")) and focus.get("_door_focus") == node \
+				and (want < 0 or int(focus.get("_door_focus_idx")) == want):
+			return true
+	return false
+
+
+func _prompt(main: Node) -> String:
+	var ch := main.get_node_or_null("UILayer/CrosshairUI")
+	return str(ch.call("get_prompt_text")) if ch != null and ch.has_method("get_prompt_text") else ""
+
+
+func _world_panel(main: Node, tree: SceneTree, vp: Viewport, model: GraphModel, pid: String) -> void:
+	var prop := PlacedPropRuntime.find_by_prop_id(main, pid)
+	var lcn: LoadCenterNode = null
+	if prop != null:
+		for n: Node in tree.get_nodes_in_group("vehicle_walk_in"):
+			if n is LoadCenterNode and prop.is_ancestor_of(n):
+				lcn = n
+				break
+	_ok(lcn != null, "the placed house has its panel in 3D")
+	if lcn == null:
+		return
+	var doc := HouseSpaces.house_doc(main, pid)
+	var pe := _panel(doc)
+	var fx: Dictionary = pe.get("fx", {})
+	_ok(lcn.panel_id == str(fx.get("id", "")) and lcn.breaker_count() == (LoadCenter.of(fx)["breakers"] as Array).size(),
+		"the 3D panel is the fixture's, with a handle for each breaker (%d)" % lcn.breaker_count())
+	var player := main.get_node_or_null("Player") as CharacterBody3D
+	var focus: Node = player.get_node_or_null("InteractionFocus") if player != null else null
+	_ok(player != null and focus != null, "a player with a crosshair")
+	if player == null or focus == null:
+		return
+	var p0 := player.global_position
+	# a world saved with the drone up looks through the drone's camera: land it
+	if bool(player.get("is_fpv_drone_mode")) and player.has_method("toggle_remote_drone_view"):
+		player.call("toggle_remote_drone_view")
+		await _frames(tree, 20)
+	var out := lcn.global_transform.basis.z.normalized()
+	var flat := Vector3(out.x, 0.0, out.z).normalized()
+	var centre := lcn.global_position
+	var feet_y := centre.y - float((HouseFixtures.KINDS["panel"] as Dictionary)["y"])
+	player.global_position = Vector3(centre.x, feet_y + 0.05, centre.z) + flat * 0.95
+	player.velocity = Vector3.ZERO
+	await _frames(tree, 10)
+	var got := await _aim(tree, player, focus, lcn, centre, 0)
+	_ok(got, "the crosshair takes the panel, not a door beside it")
+	_ok(_prompt(main).contains("Open the panel"), "the prompt offers to open it (\"%s\")" % _prompt(main))
+	await _shot(vp, "05_panel_shut")
+	await HarnessInput.press_action("interact")
+	await _frames(tree, 60)
+	_ok(lcn.is_open() and lcn.open_fraction() > 0.95, "Interact opens the panel door")
+	await _shot(vp, "06_panel_open")
+	# a breaker with a light on its circuit, else the first with a graph twin
+	var lights := {}
+	for e: Dictionary in HouseFixtures.of_kind(doc, "light"):
+		lights[str((e["fx"] as Dictionary).get("circuit", ""))] = str((e["fx"] as Dictionary).get("id", ""))
+	var idx := HouseServices.index(model, pid)
+	var pick := -1
+	for i in lcn.breaker_count():
+		var c_id := str(lcn.breaker_at(i).get("circuit", ""))
+		if not (idx["circuits"] as Dictionary).has(c_id):
+			continue
+		if pick < 0 or lights.has(c_id):
+			pick = i
+			if lights.has(c_id):
+				break
+	_ok(pick >= 0, "a breaker with a graph twin to switch")
+	if pick < 0:
+		player.global_position = p0
+		return
+	var b := lcn.breaker_at(pick)
+	var cid := str(b["circuit"])
+	var bid := str((idx["circuits"] as Dictionary)[cid])
+	var ps := LoadCenter.space_pose(lcn._lc, int(b["space"]), int(b.get("poles", 1)), str(b.get("half", "")))
+	var sc: Vector2 = ps["centre"]
+	var at := lcn.global_transform * Vector3(sc.x, sc.y, 0.0)
+	got = await _aim(tree, player, focus, lcn, at, pick + 1)
+	_ok(got, "with the door open the crosshair takes breaker %d" % int(b["space"]))
+	var pr := _prompt(main)
+	_ok(pr.contains("Turn off %d:" % int(b["space"])), "the prompt names it (\"%s\")" % pr)
+	var light_id := str((HouseServices.index(model, pid)["fixtures"] as Dictionary).get(str(lights.get(cid, "")), ""))
+	var lit_before := light_id != "" and GraphAcLoad._reachable_ac_load_ids(model).has(light_id)
+	var hx0 := lcn.handle_node(pick).transform
+	await HarnessInput.press_action("interact")
+	await _frames(tree, 12)
+	var bsp: Dictionary = model.get_item(bid).get("specs", {}) as Dictionary
+	_ok(not BreakerTrip.is_closed(bsp), "Interact turns the breaker off on the graph")
+	_ok(not lcn.handle_node(pick).transform.is_equal_approx(hx0), "the handle moves to off")
+	if lit_before:
+		_ok(not GraphAcLoad._reachable_ac_load_ids(model).has(light_id), "the light on that circuit loses power")
+	else:
+		print("panel: note: no powered light on breaker %d to watch (the house has no supply wired)" % int(b["space"]))
+	await _shot(vp, "07_breaker_off")
+	got = await _aim(tree, player, focus, lcn, at, pick + 1)
+	_ok(_prompt(main).contains("Turn on %d:" % int(b["space"])), "now it offers to turn it on (\"%s\")" % _prompt(main))
+	await HarnessInput.press_action("interact")
+	await _frames(tree, 12)
+	_ok(BreakerTrip.is_closed(model.get_item(bid).get("specs", {}) as Dictionary), "Interact turns it on again")
+	if lit_before:
+		_ok(GraphAcLoad._reachable_ac_load_ids(model).has(light_id), "and the light has power again")
+	lcn.set_show_inside(true)
+	await _frames(tree, 6)
+	_ok(lcn.show_inside() and lcn.is_open() and lcn.breaker_count() > 0, "Show inside takes the cover off and keeps the breakers")
+	await _shot(vp, "08_cover_off")
+	lcn.set_show_inside(false)
+	var ab: Variant = main.get("ambient_energy_mult")
+	if ab != null:
+		main.set("ambient_energy_mult", 0.02)
+		await _frames(tree, 10)
+		await _shot(vp, "09_panel_dark")
+		main.set("ambient_energy_mult", ab)
+	player.global_position = p0
+	player.velocity = Vector3.ZERO
+
+
+## Whether the panel has room left for a breaker of `poles` (a 2-pole takes n and n + 2).
+func _room_for(lc: Dictionary, poles: int) -> bool:
+	var occ := LoadCenter.occupancy(lc)
+	var free := func(n: int) -> bool:
+		return n <= int(lc.get("spaces", 20)) and not occ.has("%d:a" % n) and not occ.has("%d:b" % n)
+	for n in range(1, int(lc.get("spaces", 20)) + 1):
+		if free.call(n) and (poles < 2 or free.call(n + 2)):
+			return true
+	return false

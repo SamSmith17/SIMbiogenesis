@@ -231,6 +231,20 @@ static func _walls(m: HouseMesh, doc: Dictionary, si: int, plan: Dictionary, roo
 			holes.append([float(o["at"]) - float(o["w"]) * 0.5, float(o["at"]) + float(o["w"]) * 0.5, y0, y1])
 		for sd: String in ["l", "r"]:
 			side_holes[sd] = holes + (side_holes[sd] as Array)
+		# a flush panel's box sits in the stud bay: its face side has a hole (F-061 P2a)
+		for fx_v: Variant in HouseFixtures.list(doc, si):
+			var pf: Dictionary = fx_v
+			if str(pf.get("kind", "")) != "panel" or str(pf.get("wall", "")) != wid:
+				continue
+			var plc := LoadCenter.of(pf)
+			if LoadCenter.read_only(plc) or str(plc.get("mount", "flush")) != "flush":
+				continue
+			var pbx := LoadCenter.box_size(plc)
+			var pat := float(pf.get("at", 0.0))
+			var py := fy + float(pf.get("y", float((HouseFixtures.KINDS["panel"] as Dictionary)["y"])))
+			var psd := str(pf.get("side", "l"))
+			(side_holes[psd] as Array).append([pat - pbx.x * 0.5, pat + pbx.x * 0.5,
+				maxf(py - pbx.y * 0.5, fy), minf(py + pbx.y * 0.5, cy)])
 		var fin: Dictionary = w.get("fin", {}) if w.get("fin") is Dictionary else {}
 		for side in ["l", "r"]:
 			var n2 := nl if side == "l" else -nl
@@ -1113,3 +1127,5 @@ static func attach(root: Node3D, spec: Dictionary) -> void:
 		var gdn := root.get_node_or_null("GarageDoors") as Node3D
 		if gdn != null:
 			gdn.position.y = lift
+	# a house's panel is drawn in detail by its own node (F-061 P2a), in the rooms' frame
+	LoadCenterNode.attach_all(inner, spec)
