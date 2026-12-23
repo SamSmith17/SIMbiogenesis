@@ -24312,7 +24312,20 @@ will be an hourly balance to look at and learn from, not a simulation: energy, f
     `tools\harness.ps1 -World w6ad922917357 -RunScript res://tools/checks/city_streets_check.gd -Label city_streets -Timeout 1200`
     (also `-World cordes`), bench
     `tools\harness.ps1 -World berlin -RunScript res://tools/checks/city_streets_bench.gd -Label city_streets_bench -Timeout 1800`.
-  - Not done in 3a: paint, wear, footways, tunnels, walking on sidewalks, roundabout islands, the look (3b).
+  - Not done in 3a: footways, tunnels, walking on sidewalks, roundabout islands.
+- **The look of streets (slice 3b, 2026-12-22).** One shader, `core/city/street.gdshader`, for asphalt, concrete, setts,
+  dirt and gravel, paint (centre lines, lanes, stop lines, crossings), cracks, patches, wheel paths, wet roads and
+  puddles, ploughed snow, ruins and painted ground covers. `street_plain` = 1 draws the plain 3a ribbon (for A/B).
+  - `StreetLook` (pure: surface and paint rules from the OSM tags, the packed vertex flags, the one 256 px noise texture),
+    `street_look.gdshaderinc` (`stl_`), `street_marks.gdshaderinc` (`stm_`), `StreetCovers`, `StreetLookDriver` (wetness
+    is a pure function of the clock from hourly rain). `CityStreets.set_look_override({wet, pool, snow, depth, plain})`.
+  - The noise is read with plain `texture()`. Never gate it on something per pixel: the mip would be wrong at the edge.
+  - A gap between two ways narrower than the 1.5 m ground grid stays 6 cm sunk (D5). That is not a hole.
+  - GPU over the plain ribbon: at most 0.9 ms standing on the road, 0.6 from 12 m up (the user's word). Time parts with
+    `tools/bench/street_look_cost_bench.gd` (env `SLC_ONLY`, `SLC_ROUNDS`, `SLC_DRY`).
+  - Gates: `Godot.exe.exe --headless --path . --script core/city/street_look_selftest.gd` (120) and
+    `tools\harness.ps1 -World berlin -RunScript res://tools/checks/city_street_look_check.gd -Label street_look -Timeout 900`
+    (also Bombay Beach and cordes; env `CSL_GPU=1 CSL_ROUNDS=8` for the cost).
 
 ## Known pre-existing runtime errors (not regressions)
 

@@ -347,7 +347,10 @@ void gcv_apply(inout vec3 col, inout vec3 world_n, inout float rough, vec3 wpos,
 			float m_rough;
 			float m_loose;
 			gcv_material(kind, wp, dist, m_col, m_slope, m_rough, m_loose);
-			float edge_n = swg_noise(wp * 14.0) * 0.6 + swg_noise(wp * 4.0) * 0.4;
+			// The fine break-up is smaller than a pixel from a few metres off: there it
+			// would draw the edge as jagged steps, so it eases out to its mean.
+			float edge_fine = mix(0.5, swg_noise(wp * 14.0), 1.0 - smoothstep(5.0, 14.0, dist));
+			float edge_n = edge_fine * 0.6 + swg_noise(wp * 4.0) * 0.4;
 			float w_loose = smoothstep(0.36, 0.64, cov.a + (edge_n - 0.5) * 0.4);
 			float w_hard = smoothstep(0.44, 0.56, cov.a);
 			float w = mix(w_hard, w_loose, m_loose) * c_fade;

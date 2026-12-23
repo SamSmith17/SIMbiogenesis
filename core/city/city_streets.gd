@@ -31,7 +31,10 @@ const LAND_BUDGET_MS := 3.0
 const LAND_MAX := 2
 const BLOCKS_PER_FRAME := 1
 const REGRADE_DELAY_S := 0.5
-const CACHE_VERSION := 1
+## 2: the ribbon carries what the street shader paints from (phase 3b).
+const CACHE_VERSION := 3
+## The longest one step may spend copying tiles for the broad ground's sink.
+const SINK_SLICE_USEC := 1000
 const CACHE_DIR := "user://terrain_cache/city_tiles"
 
 ## off | waiting | solving | grading | building | landing | ready | failed
@@ -77,6 +80,12 @@ var _tidy_wanted := false
 var _hash_wanted := false
 var _commit_fresh := false
 var _commit_part := 0
+## Phase 3b: the shoulders handed to the grass ({chunk: [{kind, poly}]}), and the look pushed to the shader.
+var _covers := {}
+var _covers_wanted := false
+var _covers_sig := ""
+var _look := StreetLookDriver.new()
+var _look_timer: Timer = null
 
 
 func setup(runtime: Node, loader: Node) -> void:
@@ -86,12 +95,47 @@ func setup(runtime: Node, loader: Node) -> void:
 
 func _ready() -> void:
 	set_process(false)
+	_look_timer = Timer.new()
+	_look_timer.wait_time = StreetLookDriver.TICK_S
+	_look_timer.timeout.connect(func() -> void: _timed("look", _look_step))
+	add_child(_look_timer)
+	_look_timer.start()
+
+
+## The shader's inputs that follow the clock and the weather (wet, snow, the
+## paint's colour, the photo's tint): pushed only when one of them moved.
+func _look_step() -> void:
+	if state == "ready" and _mat != null:
+		_look.push(_mat, _loader, _job_free_quads())
+
+
+func _job_free_quads() -> Array:
+	return _grader.quads if _grader != null else []
+
+
+## The look's state, for checks: {wet, pool, snow, depth, yellow, dust, tint_paved, tint_dirt, plain, pushes}.
+func look_state() -> Dictionary:
+	return _look.state()
+
+
+## Checks only: `{"wet": 1.0, "pool": 0.6, "snow": 1.0, "depth": 0.3, "plain": true}` holds those
+## values whatever the weather says; {} hands them back.
+func set_look_override(o: Dictionary) -> void:
+	_look.override = o
+	if _mat != null:
+		_look.push(_mat, _loader, _job_free_quads())
+
+
+## The dusty shoulders of the streets, for the grass runtime ({chunk key: [{kind, poly}]}).
+func covers() -> Dictionary:
+	return _covers
 
 
 func _exit_tree() -> void:
 	for id in [_task, _sink_task]:
 		if id >= 0:
 			WorkerThreadPool.wait_for_task_completion(id)
+	_look.finish()
 	if _group >= 0:
 		WorkerThreadPool.wait_for_group_task_completion(_group)
 	_task = -1
@@ -129,6 +173,10 @@ func clear() -> void:
 	if _root != null and is_instance_valid(_root):
 		_root.queue_free()
 	_root = null
+	if not _covers.is_empty():
+		_covers = {}
+		_covers_sig = ""
+		_covers_wanted = true
 	state = "off"
 	set_process(true)
 	changed.emit()
@@ -205,12 +253,14 @@ func _process(_delta: float) -> void:
 		_timed("tidy", _tidy_blocks)
 	elif _hash_wanted:
 		_timed("save_hash", _save_hash)
+	elif _covers_wanted:
+		_timed("covers", _hand_covers)
 	_timed("sink", _sink_step)
 	if not _busy() and not _regrade.is_empty() and _now() >= _regrade_at and state == "ready":
 		_timed("regrade", _start_regrade)
 	if not _busy() and not _want and _remove.is_empty() and _land_next >= _keys.size() \
 			and _block_keys.is_empty() and _sink_task < 0 and not _sink_wanted and _regrade.is_empty() \
-			and _commit_keys.is_empty() and not _tidy_wanted and not _hash_wanted:
+			and _commit_keys.is_empty() and not _tidy_wanted and not _hash_wanted and not _covers_wanted:
 		set_process(false)
 	PerfSpan.end("city_streets")
 
@@ -229,12 +279,44 @@ func _start() -> void:
 	_job["cache_path"] = _cache_path()
 	_job["guard"] = GUARD_CELLS * float(inp["detail_half"]) * 2.0 / 255.0
 	_job["max_tiles"] = max_tiles_for(_quality())
+	_job["look"] = _look_inputs()
 	_job["out"] = {}
 	_full = true
 	state = "solving"
 	_phase = "net"
 	_task = WorkerThreadPool.add_task(_solve.bind(_job), false, "city streets")
 	changed.emit()
+
+
+## What the paint needs beyond the roads: the mapped stop signs, signals and
+## crossings (the streets pack's own table, read on the worker and not copied),
+## the map's shift, and which side traffic keeps to.
+func _look_inputs() -> Dictionary:
+	var nodes := {}
+	if _runtime != null:
+		var packs: Variant = _runtime.get("packs")
+		if packs is Dictionary and (packs as Dictionary).get(CityOsmParse.STREETS) is Dictionary:
+			var j: Variant = ((packs as Dictionary)[CityOsmParse.STREETS] as Dictionary).get("junctions")
+			if j is Dictionary:
+				nodes = j
+	var lat := float(_loader.get("_lat")) if _loader != null else 0.0
+	var lon := float(_loader.get("_lon")) if _loader != null else 0.0
+	var east := float(_loader.get("_osm_offset_east_m")) if _loader != null and _loader.get("_osm_offset_east_m") != null else 0.0
+	var north := float(_loader.get("_osm_offset_north_m")) if _loader != null and _loader.get("_osm_offset_north_m") != null else 0.0
+	return {"nodes": nodes, "offset": Vector2(east, -north), "left": RoadRules.drives_left(lat, lon)}
+
+
+## Names the look's inputs for the saved copy's hash.
+static func look_sig(look: Dictionary) -> String:
+	var nodes: Dictionary = look.get("nodes", {})
+	return str(hash([hash(nodes.get("xy", PackedVector2Array())), hash(nodes.get("tags", {})),
+		(look.get("offset", Vector2.ZERO) as Vector2).snapped(Vector2(0.01, 0.01)), bool(look.get("left", false))]))
+
+
+func _hand_covers() -> void:
+	_covers_wanted = false
+	if _loader != null and _loader.has_method("on_street_covers_changed"):
+		_loader.call("on_street_covers_changed")
 
 
 func _cache_path() -> String:
@@ -250,7 +332,9 @@ static func _solve(job: Dictionary) -> void:
 	var roads: Array = job["roads"]
 	var centre: Vector2 = job["centre"]
 	var sampler: WaterGroundSampler = job["sampler"]
-	var h := inputs_hash(roads, centre, sampler, job["edit"], job["channel"], int(job.get("max_tiles", MAX_TILES)))
+	var look: Dictionary = job.get("look", {})
+	var h := inputs_hash(roads, centre, sampler, job["edit"], job["channel"], int(job.get("max_tiles", MAX_TILES)),
+		look_sig(look))
 	out["hash"] = h
 	var ground := StreetGround.make(sampler, job["edit"], job["channel"])
 	var saved := read_cache(str(job["cache_path"]), h)
@@ -264,18 +348,26 @@ static func _solve(job: Dictionary) -> void:
 		out["grader"] = StreetGrader.make_from(ground, saved["quads"], saved["polys"], float(job["guard"]), centre)
 		out["deltas"] = saved["deltas"]
 		out["drops"] = saved["drops"]
+		out["covers"] = saved.get("covers", {})
 		out["solve_ms"] = StreetNet._ms(t0)
 		return
 	var reach := StreetNet.reach_for(roads, centre, MAX_REACH_M, int(job.get("max_tiles", MAX_TILES)))
 	var cover := StreetRules.cover_grid(job["buildings"])
 	var net := StreetNet.build(roads, centre, reach, cover)
 	StreetProfile.run(net, ground)
-	var ribbon := StreetRibbon.build(net)
+	var marks := StreetLook.marks_for(net, look.get("nodes", {}), look.get("offset", Vector2.ZERO), bool(look.get("left", false)))
+	var ribbon := StreetRibbon.build(net, marks)
 	var grader := StreetGrader.make(ground, ribbon, float(job["guard"]), centre)
 	var st := net.stats.duplicate()
 	st.merge(ribbon.stats, true)
 	st["chains"] = net.chains.size()
 	st["junctions"] = net.clusters.size()
+	var n_marks := 0
+	for k: Variant in marks:
+		n_marks += (marks[k] as Array).size()
+	st["marks"] = n_marks
+	out["covers"] = StreetCovers.build(net)
+	st["shoulders"] = StreetCovers.count(out["covers"])
 	out["cached"] = false
 	out["reach"] = reach
 	out["quads"] = ribbon.quads
@@ -288,8 +380,8 @@ static func _solve(job: Dictionary) -> void:
 
 ## Everything the graded tiles depend on.
 static func inputs_hash(roads: Array, centre: Vector2, sampler: WaterGroundSampler, edit: TerrainEditTiles,
-		channel: TerrainEditTiles, max_tiles: int = MAX_TILES) -> String:
-	var parts := PackedStringArray([str(StreetRules.VERSION), str(CACHE_VERSION), str(centre.snapped(Vector2(0.01, 0.01))),
+		channel: TerrainEditTiles, max_tiles: int = MAX_TILES, look: String = "") -> String:
+	var parts := PackedStringArray([str(StreetRules.VERSION), str(CACHE_VERSION), look, str(centre.snapped(Vector2(0.01, 0.01))),
 		str(hash(roads)), str(hash(sampler.detail)), str(hash(sampler.coarse)), str(sampler.detail_extent_m),
 		str(sampler.center_elev), str(MAX_REACH_M), str(max_tiles)])
 	for t: TerrainEditTiles in [edit, channel]:
@@ -349,6 +441,12 @@ func _after_task() -> void:
 		stats["cached"] = out["cached"]
 		_hash = str(out["hash"])
 		_blocks = out["blocks"]
+		var cv: Dictionary = out.get("covers", {})
+		if _covers_sig != _hash:
+			_covers_wanted = true
+		_covers_sig = _hash
+		_covers = cv
+		_look.reset(_cache_path() + ".tint")
 		var keys: Array = _grader.keys
 		_keys = keys.duplicate()
 		_res = []
@@ -514,7 +612,7 @@ func _save_cache() -> void:
 			if not (r["drop"] as PackedFloat32Array).is_empty():
 				drops[_keys[i]] = r["drop"]
 	var d := {"hash": _hash, "reach": reach_m, "quads": _grader.quads, "polys": _grader.polys, "blocks": _blocks,
-		"stats": stats.duplicate(), "deltas": deltas, "drops": drops}
+		"stats": stats.duplicate(), "deltas": deltas, "drops": drops, "covers": _covers}
 	var path := str(_job.get("cache_path", _cache_path()))
 	WorkerThreadPool.add_task(write_cache.bind(path, d), false, "city street cache")
 
@@ -677,12 +775,16 @@ const SHADER_PATH := "res://core/city/street.gdshader"
 ## compiles it (100-160 ms on the main thread): the loader asks for it while the
 ## world loads (warm_material), behind the loading screen.
 static var _shared_mat: ShaderMaterial = null
+static var _noise_tex: ImageTexture = null
 
 
 static func warm_material() -> ShaderMaterial:
 	if _shared_mat == null:
 		_shared_mat = ShaderMaterial.new()
 		_shared_mat.shader = load(SHADER_PATH)
+		# The surface's noises: one small texture, made here once (behind the loading screen).
+		_noise_tex = ImageTexture.create_from_image(StreetLook.noise_image())
+		_shared_mat.set_shader_parameter("street_noise_tex", _noise_tex)
 	return _shared_mat
 
 
@@ -709,6 +811,9 @@ func _sink_step() -> void:
 		_sink_job = {}
 		return
 	if not _sink_wanted or _busy() or _loader == null:
+		return
+	# The loader's copy of the tiles is brought up to date a slice a step.
+	if _loader.has_method("detail_sink_ready") and not bool(_loader.call("detail_sink_ready", SINK_SLICE_USEC)):
 		return
 	_sink_wanted = false
 	var job: Dictionary = _loader.call("detail_sink_job")

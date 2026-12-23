@@ -4412,6 +4412,7 @@ func _sward_sources() -> Dictionary:
 		"areas": [] if mats else sward_areas(),
 		"holes": _sward_holes(),
 		"covers": ground_covers().sources(),
+		"covers_under": _street_covers(),
 		"settings": _veg_style,
 		"lat": _lat,
 	}
@@ -6970,6 +6971,28 @@ func city() -> CityRuntime:
 var _city: CityRuntime = null
 
 
+## The dusty shoulders of the drawn streets, for the grass runtime: {chunk key:
+## [{kind, poly}]}, laid under the player's own painted covers. {} with streets off.
+func _street_covers() -> Dictionary:
+	if _city == null or not is_instance_valid(_city) or not _city.streets_on():
+		return {}
+	return _city.streets().covers()
+
+
+## CityStreets: the shoulders came, went or changed.
+func on_street_covers_changed() -> void:
+	if _sward != null and is_instance_valid(_sward):
+		_sward.invalidate()
+
+
+## The aerial photo the streets take their colour from: {path, half (m)}; path "" = none saved yet.
+func city_street_photo() -> Dictionary:
+	var key := str(_imagery_tag_key.get("detail", ""))
+	if key.is_empty():
+		return {"path": "", "half": 0.0}
+	return {"path": _IMAGERY_SERVICE.cached_file_for_key(key), "half": _detail_half_extent}
+
+
 ## The ramps came, went or changed (CityRuntime). Only the road list and the road
 ## graph follow at once: a full `_rebind_osm_registration(true)` builds the ground,
 ## every house, the water and the forest again (11 s at a town of 700 houses), and
@@ -7153,16 +7176,42 @@ func detail_sink_job() -> Dictionary:
 
 
 func _sink_snapshot() -> TerrainEditTiles:
-	if _sink_snap == null:
-		_sink_snap = _composed_tiles.clone()
-		_sink_snap_stale.clear()
-		return _sink_snap
-	for k: Vector2i in _sink_snap_stale:
-		var a := _composed_tiles.tile_data(k)
-		_sink_snap.set_tile_data(k, a.duplicate() if not a.is_empty() else PackedFloat32Array(), -1.0)
-	_sink_snap_stale.clear()
-	_sink_snap.consume_dirty()
+	_sink_snapshot_step(-1)
 	return _sink_snap
+
+
+## Brings the sink's own copy of the composed tiles up to date, for at most
+## `budget_usec` (under 0 = until done). True once it is. The copy is filled tile
+## by tile, the first time too, so a city's hundreds of tiles never land in one frame.
+func _sink_snapshot_step(budget_usec: int) -> bool:
+	var t0 := Time.get_ticks_usec()
+	if _sink_snap == null:
+		_sink_snap = TerrainEditTiles.new()
+		_sink_snap.cell_m = _composed_tiles.cell_m
+		_sink_snap.tile_cells = _composed_tiles.tile_cells
+		_sink_snap_stale.clear()
+		for k: Vector2i in _composed_tiles._tiles.keys():
+			_sink_snap_stale[k] = true
+	var n := 0
+	for k: Vector2i in _sink_snap_stale.keys():
+		var a := _composed_tiles.tile_data(k)
+		if a.is_empty():
+			_sink_snap._tiles.erase(k)
+		else:
+			_sink_snap._tiles[k] = a.duplicate()
+		_sink_snap_stale.erase(k)
+		n += 1
+		if budget_usec >= 0 and n % 8 == 0 and int(Time.get_ticks_usec() - t0) >= budget_usec:
+			break
+	return _sink_snap_stale.is_empty()
+
+
+## CityStreets: true once `detail_sink_job()` can be asked without a long step
+## (its copy of the tiles is up to date, or there is nothing to do).
+func detail_sink_ready(budget_usec: int) -> bool:
+	if _detail_surface_grid.is_empty() or _sink_signature() == _detail_sink_sig:
+		return true
+	return _sink_snapshot_step(budget_usec)
 
 
 ## Main thread: put a finished sink job in place. False when the ground moved

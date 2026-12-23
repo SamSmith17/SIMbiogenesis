@@ -31,6 +31,8 @@ const READERS := {
 	"res://vegetation/grass.gdshader": "snm_local(v_world_pos, vec3(0.0, 1.0, 0.0), wxl_sa, wxl_sd);",
 	"res://vegetation/sward/sward_blade.gdshader": "snm_local(v_world_pos, vec3(0.0, 1.0, 0.0), wxl_sa, wxl_sd);",
 	"res://vegetation/sward/sward_carpet.gdshader": "snm_local(v_world_pos, vec3(0.0, 1.0, 0.0), wxl_sa, wxl_sd);",
+	# Listed with the user's word, 2026-12-22 (F-058 phase 3b).
+	"res://core/city/street.gdshader": "snm_local(v_world_pos, v_world_normal, wxl_sa, wxl_sd);",
 }
 ## Two that had no weather look: they hand it their own cover.
 const PLAIN_READERS := {
@@ -461,7 +463,7 @@ func _test_shader_text() -> void:
 			bad.append(path.get_file())
 		if src.find(P_LOOK) < 0 or src.find(P_BAND) < src.find(P_LOOK):
 			bad.append(path.get_file() + ": include")
-	_check("ten surfaces raise their snow, take this height's, then use it", bad.is_empty() and READERS.size() == 10, str(bad))
+	_check("eleven surfaces raise their snow, take this height's, then use it", bad.is_empty() and READERS.size() == 11, str(bad))
 	bad.clear()
 	for path: String in PLAIN_READERS.keys():
 		var src := _read(path)

@@ -105,6 +105,9 @@ var _areas: Array = []
 var _holes: Array = []
 # [{kind: int, poly, aabb}] in paint order
 var _covers: Array = []
+## Covers that lie UNDER the player's own (street shoulders), already sorted by chunk:
+## {chunk key: [{kind, poly}]}. Never copied or walked as a whole.
+var _under: Dictionary = {}
 # Only chunks touching these are rebuilt by the next source read ([] = all).
 var _partial: Array = []
 var _grass_root: Node3D
@@ -266,6 +269,8 @@ func _pull_sources() -> void:
 	var src: Dictionary = {}
 	if sources_fn.is_valid():
 		src = sources_fn.call()
+	var under: Variant = src.get("covers_under", {})
+	_under = under if under is Dictionary else {}
 	_settings = src.get("settings", {})
 	_lat = float(src.get("lat", 45.0))
 	var recs: Dictionary = src.get("records", {})
@@ -347,7 +352,7 @@ func _chunk_has_sources(key: Vector2i) -> bool:
 	for cv in _covers:
 		if int(cv["kind"]) > 0 and (cv["aabb"] as Rect2).intersects(rect):
 			return true
-	return false
+	return _under.has(key)
 
 
 # ------------------------------------------------------------------ frame
@@ -586,6 +591,9 @@ func _build_chunk(key: Vector2i) -> void:
 		if (h["aabb"] as Rect2).intersects(rect):
 			M.fill_polygon(mask, _to_px_poly(origin, h["poly"]), M.CH_HOLE)
 	var covered := false
+	for cv: Dictionary in _under.get(key, []):
+		M.fill_polygon(mask, _to_px_poly(origin, cv["poly"]), M.CH_COVER, kinds, int(cv["kind"]))
+		covered = true
 	for cv in _covers:
 		if (cv["aabb"] as Rect2).intersects(rect):
 			M.fill_polygon(mask, _to_px_poly(origin, cv["poly"]), M.CH_COVER, kinds, int(cv["kind"]))

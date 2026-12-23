@@ -109,6 +109,8 @@ func _on_pack(kind: String, key: String, pack: Dictionary) -> void:
 		_rev = CityRules.ramps_rev(_ramps)
 		if roads_rev() != before:
 			_roads_moved()
+		elif streets_on() and _streets != null and is_instance_valid(_streets):
+			_streets.request()   # the mapped stop lines and crossings came in (a saved copy answers if nothing moved)
 	changed.emit()
 
 
