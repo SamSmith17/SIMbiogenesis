@@ -8,7 +8,10 @@ extends RefCounted
 
 const VERSION := 1
 const STREETS := "streets"
-const SWITCHES := [STREETS]
+## Power poles and wires, and street lights, guessed where none are mapped (slice 4a).
+const POLES := "derived_poles"
+const LIGHTS := "derived_lights"
+const SWITCHES := [STREETS, POLES, LIGHTS]
 
 var path := ""
 var defaults_on := false

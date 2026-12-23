@@ -24326,6 +24326,23 @@ will be an hourly balance to look at and learn from, not a simulation: energy, f
   - Gates: `Godot.exe.exe --headless --path . --script core/city/street_look_selftest.gd` (120) and
     `tools\harness.ps1 -World berlin -RunScript res://tools/checks/city_street_look_check.gd -Label street_look -Timeout 900`
     (also Bombay Beach and cordes; env `CSL_GPU=1 CSL_ROUNDS=8` for the cost).
+- **Poles, wires and street lights (slice 4a, 2026-12-22).** Mapped ones are drawn while Streets is on. Guessed ones (`src:
+  "derived"`, "estimated" in the UI) have their own switches, `CityLayer.POLES` and `LIGHTS` (Settings -> Terrain).
+  - `PoleLayout.plan(inp)` (pure): mapped wins within 60 m; a town with enough mapped lamps counts as surveyed and gets no
+    guessed ones; poles only where `CityRules.overhead(lat, lon)`; one side of a street, 40 m apart; slots keep their place.
+  - `PoleBuilder`, `WireBuilder` (pure meshes; the sag is baked in, at least 4.7 m over the ground, poles raised for it).
+  - `CityPoles` (`CityRuntime.poles()`): plan on a worker, heights in slices, build on a worker, one 400 m block a frame;
+    only blocks whose hash changed are rebuilt. 14 pooled cylinders stand at the poles near the player.
+  - `StreetLightRuntime`: one `CampLightPool` of its own (6 / 12 / 24 lights, none at Low) and far glow points and discs.
+    `CampLightPool.night_fn` and `camera` are its hooks; `TerrainLoader.street_lights_camera(cam)` for a video's camera.
+  - `city_power(feeder)` (`city_power.gdshaderinc`) is the ONE place that says who has power, now `grid_power`; the CPU twin is
+    `StreetLightRuntime.power`. `city_lamp(night)`: all the way on within twilight (ON_FROM / ON_FULL on the CPU).
+  - A wire's soft edge is worked out in its fragment stage: a hard ribbon a pixel wide broke up into dashes.
+  - A world may open in the settlement view with the player riding and the drone out: a check that walks leaves all three first.
+  - Gates: `Godot.exe.exe --headless --path . --script core/city/pole_selftest.gd` (99) and
+    `tools\harness.ps1 -World w6ad922917357 -RunScript res://tools/checks/city_poles_check.gd -Label city_poles -Timeout 1200`
+    (REAL clicks; also `-World cordes` and `-World berlin`; env `CPC_GPU=1` for the cost).
+  - Not done: traffic lights, meters, cable TV lines, poles kept clear by NPC routes.
 
 ## Known pre-existing runtime errors (not regressions)
 

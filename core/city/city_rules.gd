@@ -10,6 +10,24 @@ const VERSION := 1
 const RAMP_LANE_M := 3.66
 const RAMP_SHOULDERS_M := 3.0
 
+## Where town power lines mostly hang on poles [lat0, lat1, lon0, lon1]. Elsewhere
+## no pole is guessed (much of Europe buries them in towns). Coarse boxes, an estimate.
+const OVERHEAD := [
+	[24.0, 72.0, -170.0, -52.0],   # United States, Canada
+	[14.0, 33.0, -118.0, -60.0],   # Mexico, the Caribbean
+	[-56.0, 14.0, -93.0, -34.0],   # Central and South America
+	[24.0, 46.0, 122.9, 146.0],    # Japan
+	[33.0, 39.0, 125.0, 130.0],    # South Korea
+	[-44.0, -9.0, 112.0, 154.0],   # Australia
+	[-47.5, -34.0, 166.0, 179.0],  # New Zealand
+	[6.0, 36.0, 68.0, 97.5],       # India and its neighbours
+	[5.5, 23.5, 97.5, 109.5],      # Thailand, Laos, Cambodia, Vietnam
+	[-11.0, 19.5, 95.0, 127.0],    # Malaysia, Indonesia, the Philippines
+	[-35.0, 15.0, -18.0, 52.0],    # Africa south of the Sahara
+	[51.3, 55.5, -10.7, -5.4],     # Ireland
+	[36.0, 47.5, 19.0, 30.0],      # the Balkans, Romania, Bulgaria, Greece
+]
+
 
 ## A road's stable name: its OSM id when it is known, else made from its ends,
 ## its vertex count and its class (the v6 cache keeps no ids).
@@ -26,6 +44,14 @@ static func shape_key(road: Dictionary) -> Array:
 		return []
 	return [Vector2i((pts[0] * 10.0).round()), Vector2i((pts[pts.size() - 1] * 10.0).round()),
 		pts.size(), str(road.get("highway_type", ""))]
+
+
+## Whether power lines in this country's towns mostly stand on poles.
+static func overhead(lat: float, lon: float) -> bool:
+	for b: Array in OVERHEAD:
+		if lat >= float(b[0]) and lat <= float(b[1]) and lon >= float(b[2]) and lon <= float(b[3]):
+			return true
+	return false
 
 
 ## Half the paved width of a ramp: its own `width`, else its lanes.

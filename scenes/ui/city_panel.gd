@@ -6,6 +6,7 @@ extends VBoxContainer
 
 var _rt: CityRuntime
 var _on: CheckBox
+var _guess := {}   # {CityLayer switch: CheckBox}
 var _streets: Label
 var _grid: Label
 var _refresh_btn: Button
@@ -18,14 +19,18 @@ func _ready() -> void:
 		"Ramps, courts, poles and power lines from OpenStreetMap, on top of the mapped roads.")
 	add_child(fold)
 	var box: VBoxContainer = fold.body
-	var row := FormRow.check("Ramps", "Use mapped ramps", Callable(),
-		"Adds motorway and main road ramps to this world's roads. Vehicles already scheduled keep the route they have; trips scheduled after this can use the ramps.",
+	var row := FormRow.check("Streets", "Draw streets and ramps", Callable(),
+		"Draws this town's mapped streets, level in the ground, with its ramps, poles and street lights. Vehicles already scheduled keep the route they have; trips scheduled after this can use the ramps.",
 		"city_streets")
 	_on = row.control
 	_on.toggled.connect(_on_streets)
 	box.add_child(row)
+	_guess_row(box, CityLayer.POLES, "Power poles", "Add poles and wires (estimated)", "city_poles",
+		"Few towns have their power poles mapped. This adds poles, wires and a line to each house along the streets that would have them, by common spacing rules. Mapped poles are always shown.")
+	_guess_row(box, CityLayer.LIGHTS, "Street lights", "Add street lights (estimated)", "city_lights",
+		"Adds a light at town junctions, and along streets the map says are lit. Mapped street lights are always shown.")
 	_streets = _line("city_status_streets")
-	box.add_child(FormRow.make("Streets", _streets, "What was found inside the detailed map area, and when."))
+	box.add_child(FormRow.make("Map data", _streets, "What was found inside the detailed map area, and when."))
 	_grid = _line("city_status_grid")
 	box.add_child(FormRow.make("Power grid", _grid, "Transmission lines in the wider map, up to 30 km out."))
 	_refresh_btn = Button.new()
@@ -35,6 +40,16 @@ func _ready() -> void:
 	_refresh_btn.pressed.connect(_on_refresh)
 	UITheme.style_button(_refresh_btn)
 	box.add_child(_refresh_btn)
+
+
+func _guess_row(box: VBoxContainer, what: String, label: String, text: String, id: String, tip: String) -> void:
+	var row := FormRow.check(label, text, Callable(), tip, id)
+	var c: CheckBox = row.control
+	c.toggled.connect(func(on: bool) -> void:
+		if _rt != null:
+			_rt.set_derived(what, on))
+	_guess[what] = c
+	box.add_child(row)
 
 
 func _line(id: String) -> Label:
@@ -57,6 +72,9 @@ func refresh() -> void:
 	if _rt == null or _on == null:
 		return
 	_on.set_pressed_no_signal(_rt.streets_on())
+	for what: String in _guess:
+		(_guess[what] as CheckBox).set_pressed_no_signal(_rt.layer.is_on(what))
+		(_guess[what] as CheckBox).disabled = not _rt.streets_on()
 	_streets.text = _rt.status_text(CityOsmParse.STREETS)
 	_grid.text = _rt.status_text(CityOsmParse.GRID)
 	var busy := false

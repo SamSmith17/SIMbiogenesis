@@ -182,6 +182,8 @@ func place_shadows(main: Node, cam: Camera3D) -> void:
 	if loader != null and loader.has_method("snow"):
 		(loader.call("snow") as Node).call("ensure_now")
 		(loader.call("snow") as Node).call("set_camera", cam)
+	if loader != null and loader.has_method("street_lights_camera"):
+		loader.call("street_lights_camera", cam)
 
 
 ## Back to the first frame (the preview looping).
@@ -277,6 +279,8 @@ func end(main: Node) -> void:
 	var land: Node = main.get_node_or_null("TerrainLoader")
 	if land != null and land.has_method("snow"):
 		(land.call("snow") as Node).call("set_camera", null)
+	if land != null and land.has_method("street_lights_camera"):
+		land.call("street_lights_camera", null)
 	var bolts := main.get_node_or_null("LightningVfx")
 	if bolts != null and bolts.has_method("clear"):
 		bolts.call("clear")

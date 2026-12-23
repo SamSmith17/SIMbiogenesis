@@ -26,6 +26,7 @@ var _half := {}
 var _ramps: Array = []
 var _rev := ""
 var _streets: CityStreets = null
+var _poles: CityPoles = null
 
 
 func setup(loader: Node, lat: float, lon: float, osm_half: float, world_half: float) -> void:
@@ -64,9 +65,47 @@ func set_streets(on: bool) -> void:
 		_roads_moved()
 	if on:
 		streets().request()
+		poles().request()
 	else:
+		if _poles != null and is_instance_valid(_poles):
+			_poles.clear()
 		streets().clear()
 	changed.emit()
+
+
+## The guessed poles and wires, or the guessed street lights (CityLayer.POLES / LIGHTS).
+func set_derived(what: String, on: bool) -> void:
+	if layer.is_on(what) == on:
+		return
+	layer.set_on(what, on)
+	if streets_on():
+		poles().request(true)
+	changed.emit()
+
+
+## Power poles, wires and street lights (slice 4a).
+func poles() -> CityPoles:
+	if _poles == null or not is_instance_valid(_poles):
+		_poles = CityPoles.new()
+		_poles.name = CityPoles.NODE_NAME
+		_poles.setup(self, _loader)
+		add_child(_poles)
+		streets().changed.connect(func() -> void:
+			if streets_on():
+				poles().request())
+	return _poles
+
+
+## The land under the poles may have moved: their heights are read again.
+func ground_changed() -> void:
+	if _poles != null and is_instance_valid(_poles) and streets_on():
+		_poles.ground_changed()
+
+
+## Something in the city was edited near `rect` (metres).
+func rebuild_near(rect: Rect2) -> void:
+	if streets_on():
+		poles().rebuild_near(rect)
 
 
 ## Both packs, from disk or the network (`force`: from the network). One after the
@@ -82,6 +121,7 @@ func on_map_loaded(force: bool) -> void:
 	if streets_on():
 		fetch(force)
 		streets().request()
+		poles().request()
 
 
 func _ask(kind: String, force: bool, saved_only: bool) -> void:
@@ -111,6 +151,8 @@ func _on_pack(kind: String, key: String, pack: Dictionary) -> void:
 			_roads_moved()
 		elif streets_on() and _streets != null and is_instance_valid(_streets):
 			_streets.request()   # the mapped stop lines and crossings came in (a saved copy answers if nothing moved)
+		if streets_on() and _poles != null and is_instance_valid(_poles):
+			_poles.request()
 	changed.emit()
 
 

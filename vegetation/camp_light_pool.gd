@@ -28,7 +28,14 @@ extends Node3D
 ## eases in from zero and a released one eases out, so a swap is never a pop.
 @export var ease_tau_s := 0.7
 
-var _glow: Array = []                # [{pos: Vector3, color: Color, pool?: bool}, …]
+## The city's street lights (F-058) hand these over; left alone the camps' rules hold.
+## () -> 0..1: how lit the points are, in place of the sun's altitude.
+var night_fn := Callable()
+## The camera the lights gather round, in place of the viewport's (a video export's).
+var camera: Camera3D = null
+
+var _pos := PackedVector3Array()     # the points' places, for the search
+var _glow: Array = []                # [{pos: Vector3, color: Color, pool?: bool, energy?: share, range?: m}, …]
 var _pool_idx: PackedInt32Array = PackedInt32Array()   # glow indices a light may take
 var _glow_mat: ShaderMaterial = null
 ## Further materials that take the same `glow_intensity` (the painted camps'
@@ -48,22 +55,35 @@ var _reach := -1.0
 var _accum := 0.0
 
 
+## `ready_index` = `index_of(glow_points)` when a worker has made it already.
 func setup(glow_points: Array, glow_material: ShaderMaterial, main: Node,
-		extra_materials: Array = []) -> void:
+		extra_materials: Array = [], ready_index: Array = []) -> void:
 	_glow = glow_points
 	_glow_mat = glow_material
 	_extra_mats = extra_materials
 	_main = main
-	_pool_idx = PackedInt32Array()
-	for i in _glow.size():
-		if bool((_glow[i] as Dictionary).get("pool", true)):
-			_pool_idx.append(i)
+	var ix := ready_index if not ready_index.is_empty() else index_of(_glow)
+	_pos = ix[0]
+	_pool_idx = ix[1]
 	_ensure_lights()
 	# The point list changed: every light lets go and eases back in.
 	for i in _slot_point.size():
 		_slot_point[i] = -1
 		_slot_target[i] = 0.0
 	_accum = update_interval_s
+
+
+## [every point's place, the points that may carry a real light]
+static func index_of(points: Array) -> Array:
+	var pos := PackedVector3Array()
+	var idx := PackedInt32Array()
+	pos.resize(points.size())
+	for i in points.size():
+		var g: Dictionary = points[i]
+		pos[i] = g["pos"]
+		if bool(g.get("pool", true)):
+			idx.append(i)
+	return [pos, idx]
 
 
 func _ready() -> void:
@@ -117,8 +137,17 @@ func _process(delta: float) -> void:
 			_slot_point[i] = -1   # fully faded out: free for reuse
 
 
+## Every light at its full brightness where it belongs now: a video's camera jumps.
+func snap() -> void:
+	_retarget()
+	for i in _lights.size():
+		_slot_now[i] = _slot_target[i]
+		_lights[i].light_energy = _slot_now[i]
+		_lights[i].visible = _slot_now[i] > 0.002
+
+
 func _retarget() -> void:
-	var night := _night_factor()
+	var night: float = clampf(night_fn.call(), 0.0, 1.0) if night_fn.is_valid() else _night_factor()
 	if _glow_mat != null:
 		# Drive the emissive cores well into HDR at full night so they survive
 		# tonemapping and bloom into bright coloured points (the aerial "city at
@@ -130,6 +159,8 @@ func _retarget() -> void:
 			m.set_shader_parameter("glow_intensity", night * card_intensity)
 
 	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
+	if camera != null and is_instance_valid(camera):
+		cam = camera
 	if night < 0.03 or _pool_idx.is_empty() or cam == null:
 		for i in _slot_target.size():
 			_slot_target[i] = 0.0
@@ -140,8 +171,7 @@ func _retarget() -> void:
 	# Keep the nearest `max_lights` pool points (insertion into a small buffer).
 	var best: Array = []   # [{d2, idx}], kept sorted ascending by d2.
 	for idx in _pool_idx:
-		var p: Vector3 = (_glow[idx] as Dictionary)["pos"]
-		var d2 := cam_pos.distance_squared_to(p)
+		var d2 := cam_pos.distance_squared_to(_pos[idx])
 		if d2 > r2:
 			continue
 		if best.size() < max_lights:
@@ -162,7 +192,7 @@ func _retarget() -> void:
 	var wanted: Dictionary = {}   # glow idx -> target energy
 	for b: Dictionary in best:
 		var d := sqrt(float(b["d2"]))
-		wanted[int(b["idx"])] = peak * (1.0 - smoothstep(fade_from, _reach, d))
+		wanted[int(b["idx"])] = peak * float((_glow[int(b["idx"])] as Dictionary).get("energy", 1.0)) * (1.0 - smoothstep(fade_from, _reach, d))
 	# Lights already on a wanted point keep it; everything else fades out.
 	for i in _slot_point.size():
 		var pt := _slot_point[i]
@@ -189,6 +219,7 @@ func _retarget() -> void:
 		var l := _lights[slot]
 		l.global_position = g["pos"]
 		l.light_color = Color(c.r, c.g, c.b)
+		l.omni_range = float(g.get("range", light_range_m))
 		_slot_point[slot] = idx
 		_slot_now[slot] = 0.0
 		_slot_target[slot] = wanted[idx]

@@ -6965,6 +6965,7 @@ func city() -> CityRuntime:
 		_city.layer.load_from(CityLayer.path_for(_lat, _lon) if _should_load_user_map_overlays() else "")
 		add_child(_city)
 		CityStreets.warm_material()   # the shader compile lands behind the loading screen
+		CityPoles.materials()
 	return _city
 
 
@@ -7037,6 +7038,35 @@ func city_streets_inputs() -> Dictionary:
 		"structure": _structure_tiles.clone(), "terrace": _terrace_tiles.clone(),
 		"uv": _height_field.uv_params() if _height_field != null else Vector2(1.0 / maxf(ext, 1.0), 0.5),
 		"detail_half": ext * 0.5}
+
+
+## A video's camera for the street lights near it (null hands them back).
+func street_lights_camera(cam: Camera3D) -> void:
+	if not city_streets_drawn():
+		return
+	var l := _city.poles().lights()
+	l.set_camera(cam)
+	if cam != null:
+		l.redraw_now()
+
+
+## What CityPoles plans from (plain data for a worker); {} until the roads are in.
+func city_pole_inputs() -> Dictionary:
+	if not _built or _main == null or _osm_vectors.is_empty():
+		return {}
+	var gone: Array = _placed_prop_layer.get_replaced_building_indices() if _placed_prop_layer != null else []
+	# A city has tens of thousands: copied in one go, the replaced ones left empty.
+	var blds: Array = _buildings_data.duplicate()
+	for i: Variant in gone:
+		if int(i) >= 0 and int(i) < blds.size():
+			blds[int(i)] = {}
+	var water := []
+	for w: Variant in _water_data:
+		if w is Dictionary and (w as Dictionary).get("points") is PackedVector2Array:
+			water.append(w["points"])
+	return {"roads": get_osm_roads(), "buildings": blds, "centre": SiteCentre.xz(self), "water": water,
+		"solids": _road_block_footprints(), "lat": _lat, "lon": _lon,
+		"offset": Vector2(_osm_offset_east_m, -_osm_offset_north_m)}
 
 
 ## Hand over street tiles graded off the main thread: each item {key, delta, md, src}
@@ -10317,6 +10347,7 @@ func _sync_composed_tiles() -> void:
 	# Ground under the streets changed: the street tiles there are graded again.
 	if not keys.is_empty() and _city != null and is_instance_valid(_city):
 		_city.streets().ground_changed(keys.keys())
+		_city.ground_changed()
 	for k in _city_tiles.consume_dirty():
 		keys[k] = true
 	# Ground under a terrace changed (a sculpt, a re-carve): its floors are

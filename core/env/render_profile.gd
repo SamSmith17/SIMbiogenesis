@@ -362,12 +362,12 @@ static func snow_profile(quality: int) -> Dictionary:
 static func city_profile(quality: int) -> Dictionary:
 	match quality:
 		QUALITY_LOW:
-			return {"draw_m": 600.0, "max_tiles": 300}
+			return {"draw_m": 600.0, "max_tiles": 300, "lights": 0}
 		QUALITY_MEDIUM:
-			return {"draw_m": 900.0, "max_tiles": 450}
+			return {"draw_m": 900.0, "max_tiles": 450, "lights": 6}
 		QUALITY_ULTRA:
-			return {"draw_m": 2400.0, "max_tiles": 900}
-	return {"draw_m": 1500.0, "max_tiles": 650}
+			return {"draw_m": 2400.0, "max_tiles": 900, "lights": 24}
+	return {"draw_m": 1500.0, "max_tiles": 650, "lights": 12}
 
 
 ## Plants and rubble on a ruined street (F-045 Phase 4b, RuinSuccession):

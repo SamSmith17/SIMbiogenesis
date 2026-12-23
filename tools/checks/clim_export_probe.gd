@@ -62,6 +62,10 @@ func run(main: Node, _harness: Node) -> Dictionary:
 	loader.call("_save_climelapse_keys")
 	_ok(int(loader.call("get_climelapse_path_count")) == 3, "three camera keyframes")
 
+	# The player's remembered choices (a year-long sun path, an opening zoom) would
+	# decide what this checks. Only ever the harness's own copy of the file.
+	if FileAccess.file_exists("user://.harness_sandbox") and FileAccess.file_exists("user://climelapse_export.cfg"):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path("user://climelapse_export.cfg"))
 	# The dialog, through the timeline's own 🎬 handler.
 	tl_ui.call("_on_export_clim_mp4_pressed")
 	await _settle(tree, 4)
