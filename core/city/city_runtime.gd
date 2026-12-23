@@ -27,6 +27,7 @@ var _ramps: Array = []
 var _rev := ""
 var _streets: CityStreets = null
 var _poles: CityPoles = null
+var _towers: TransmissionRuntime = null
 
 
 func setup(loader: Node, lat: float, lon: float, osm_half: float, world_half: float) -> void:
@@ -66,7 +67,10 @@ func set_streets(on: bool) -> void:
 	if on:
 		streets().request()
 		poles().request()
+		towers().request()
 	else:
+		if _towers != null and is_instance_valid(_towers):
+			_towers.clear()
 		if _poles != null and is_instance_valid(_poles):
 			_poles.clear()
 		streets().clear()
@@ -96,10 +100,22 @@ func poles() -> CityPoles:
 	return _poles
 
 
+## The high-voltage lines and their towers, over the whole world square (slice 4b).
+func towers() -> TransmissionRuntime:
+	if _towers == null or not is_instance_valid(_towers):
+		_towers = TransmissionRuntime.new()
+		_towers.name = TransmissionRuntime.NODE_NAME
+		_towers.setup(self, _loader)
+		add_child(_towers)
+	return _towers
+
+
 ## The land under the poles may have moved: their heights are read again.
 func ground_changed() -> void:
 	if _poles != null and is_instance_valid(_poles) and streets_on():
 		_poles.ground_changed()
+	if _towers != null and is_instance_valid(_towers) and streets_on():
+		_towers.ground_changed()
 
 
 ## Something in the city was edited near `rect` (metres).
@@ -122,6 +138,7 @@ func on_map_loaded(force: bool) -> void:
 		fetch(force)
 		streets().request()
 		poles().request()
+		towers().request()
 
 
 func _ask(kind: String, force: bool, saved_only: bool) -> void:
@@ -153,6 +170,8 @@ func _on_pack(kind: String, key: String, pack: Dictionary) -> void:
 			_streets.request()   # the mapped stop lines and crossings came in (a saved copy answers if nothing moved)
 		if streets_on() and _poles != null and is_instance_valid(_poles):
 			_poles.request()
+	elif streets_on() and _towers != null and is_instance_valid(_towers):
+		_towers.request()
 	changed.emit()
 
 

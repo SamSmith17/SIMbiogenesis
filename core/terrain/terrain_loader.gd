@@ -6966,6 +6966,7 @@ func city() -> CityRuntime:
 		add_child(_city)
 		CityStreets.warm_material()   # the shader compile lands behind the loading screen
 		CityPoles.materials()
+		TransmissionRuntime.materials()
 	return _city
 
 
@@ -7066,6 +7067,17 @@ func city_pole_inputs() -> Dictionary:
 			water.append(w["points"])
 	return {"roads": get_osm_roads(), "buildings": blds, "centre": SiteCentre.xz(self), "water": water,
 		"solids": _road_block_footprints(), "lat": _lat, "lon": _lon,
+		"offset": Vector2(_osm_offset_east_m, -_osm_offset_north_m)}
+
+
+## What TransmissionRuntime plans from (plain data for a worker): the far ground as it is
+## drawn, and how far the detailed square reaches. {} until the ground is built.
+func city_tower_inputs() -> Dictionary:
+	if not _built or _main == null or _built_grid.is_empty() or _built_extent <= 0.0:
+		return {}
+	var ext := _detail_extent_m() if not _detail_surface_grid.is_empty() else 0.0
+	return {"grid": _built_grid, "res": MESH_RES, "extent_m": _built_extent, "center": _built_center_elev,
+		"detail_half": ext * 0.5, "half": minf(_built_extent * 0.5, CityRuntime.GRID_HALF_MAX_M),
 		"offset": Vector2(_osm_offset_east_m, -_osm_offset_north_m)}
 
 

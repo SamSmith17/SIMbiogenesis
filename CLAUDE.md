@@ -24343,6 +24343,17 @@ will be an hourly balance to look at and learn from, not a simulation: energy, f
     `tools\harness.ps1 -World w6ad922917357 -RunScript res://tools/checks/city_poles_check.gd -Label city_poles -Timeout 1200`
     (REAL clicks; also `-World cordes` and `-World berlin`; env `CPC_GPU=1` for the cost).
   - Not done: traffic lights, meters, cable TV lines, poles kept clear by NPC routes.
+- **High-voltage lines (slice 4b, 2026-12-22).** Drawn over the whole world square (at most 30 km out) while Streets is on.
+  - `TowerSpec` (pure: size and shape from voltage and tags), `TowerBuilder` (the close-up mesh, `lines()` = its far picture),
+    `TransmissionLayout.plan` (towers at mapped nodes; estimated ones, `src: "derived"`, at bends and in gaps; a line ends on
+    a portal at a substation's fence; underground lines are not drawn).
+  - `TransmissionRuntime` (`CityRuntime.towers()`): plan and build on a worker; far ground from `WaterBuilder.mesh_height`, only
+    towers inside the detailed square ask `ground_height_at`. Close-up towers in 1.5 km blocks, wires and far towers in 6 km ones.
+  - `wire.gdshader` uniforms `faintest` (the least drawn, however thin) and `falls`, `pole.gdshader` `lean`: defaults = slice 4a's look.
+  - Gates: `Godot.exe.exe --headless --path . --script core/city/tower_selftest.gd` (69) and
+    `tools\harness.ps1 -World cordes -RunScript res://tools/checks/city_towers_check.gd -Label city_towers -Timeout 900`
+    (also Bombay Beach `w6ad922917357` and `-World berlin`; env `CTC_GPU=1` for the cost).
+  - Not done: substations (7a), power flowing in them (6), warning lights.
 
 ## Known pre-existing runtime errors (not regressions)
 

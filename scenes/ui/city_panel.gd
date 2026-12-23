@@ -32,7 +32,7 @@ func _ready() -> void:
 	_streets = _line("city_status_streets")
 	box.add_child(FormRow.make("Map data", _streets, "What was found inside the detailed map area, and when."))
 	_grid = _line("city_status_grid")
-	box.add_child(FormRow.make("Power grid", _grid, "Transmission lines in the wider map, up to 30 km out."))
+	box.add_child(FormRow.make("Power grid", _grid, "High-voltage lines in the wider map, up to 30 km out. Drawn while Streets is on. Where the map leaves a tower out, one is estimated."))
 	_refresh_btn = Button.new()
 	_refresh_btn.name = "city_refresh"
 	_refresh_btn.text = "Download again"

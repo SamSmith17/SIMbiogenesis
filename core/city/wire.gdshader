@@ -10,6 +10,11 @@ global uniform vec4 ruin_world;
 
 uniform vec3 wire_color : source_color = vec3(0.10, 0.10, 0.11);
 uniform vec2 fade_m = vec2(500.0, 900.0);
+// The least of it drawn, however thin; 0 = as thin as it is. Transmission lines are drawn
+// with some, or they could not be seen from the next tower.
+uniform float faintest : hint_range(0.0, 1.0) = 0.0;
+// 0 = part of a tower: it does not come down with the wires.
+uniform float falls : hint_range(0.0, 1.0) = 1.0;
 
 varying vec3 v_pos;
 varying float v_alpha;
@@ -30,9 +35,9 @@ void vertex() {
 	float sl = length(side);
 	side = sl > 0.001 ? side / sl : vec3(0.0);
 	v_px = vec2(UV.x * want_px, max(hw, 0.5));
-	v_alpha = clamp(hw * 3.0, 0.0, 1.0) * (1.0 - smoothstep(fade_m.x, fade_m.y, dist));
+	v_alpha = clamp(hw * 3.0, faintest, 1.0) * (1.0 - smoothstep(fade_m.x, fade_m.y, dist));
 	// In a place left alone the wires come down one by one, between 8 and 30 years.
-	if (ruin_world.x > 8.0 + 22.0 * seed) {
+	if (falls > 0.5 && ruin_world.x > 8.0 + 22.0 * seed) {
 		v_alpha = 0.0;
 		want = 0.0;
 	}

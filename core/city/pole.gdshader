@@ -10,6 +10,8 @@ global uniform float veg_sky_fill;
 // x = years since the place was left.
 global uniform vec4 ruin_world;
 
+// 0 = a steel tower, which stands.
+uniform float lean : hint_range(0.0, 1.0) = 1.0;
 uniform float lens_glow : hint_range(0.0, 40.0) = 9.0;
 uniform vec3 lens_color : source_color = vec3(1.0, 0.80, 0.54);
 
@@ -19,7 +21,7 @@ varying flat vec2 v_who;
 void vertex() {
 	v_who = INSTANCE_CUSTOM.xy;
 	// After three decades alone a pole starts to lean, some much more than others.
-	float old = smoothstep(30.0, 140.0, ruin_world.x);
+	float old = smoothstep(30.0, 140.0, ruin_world.x) * lean;
 	if (old > 0.0) {
 		float s = fract(v_who.y * 7.31);
 		float a = old * (0.03 + 0.42 * s * s * s);
