@@ -140,7 +140,12 @@ func _tick(delta: float) -> void:
 		var tp := VehicleTow.trailer_pose(_design, hitch, axle)
 		pos = tp["origin"]
 		yaw = float(tp["yaw"])
-	var gy := _ground_on_road(main, pos)
+	var gy := NAN
+	var layer := VehicleDrive.bridge_layer(leg, float(pose["s"]))
+	if layer > 0:
+		gy = _deck_on_road(main, pos, yaw, layer)
+	if is_nan(gy):
+		gy = _ground_on_road(main, pos)
 	var y := (gy if not is_nan(gy) else _home_pos.y) + _lift
 	_prop.global_position = Vector3(pos.x, y, pos.y)
 	if _model != null:
@@ -289,6 +294,14 @@ func _ground_on_road(main: Node, p: Vector2) -> float:
 	if is_nan(h00) or is_nan(h10) or is_nan(h01) or is_nan(h11):
 		return TerrainSurfaceQuery.ground_height_at(main, p.x, p.y)
 	return lerpf(lerpf(h00, h10, fx), lerpf(h01, h11, fx), fz)
+
+
+## The deck of the bridge its road is on there: by the road's heading and layer,
+## never by height (NAN = not on it yet).
+func _deck_on_road(main: Node, p: Vector2, yaw: float, layer: int) -> float:
+	var ld := TerrainSurfaceQuery.find_terrain_loader(main)
+	var s: DeckSet = ld.call("city_deck_set") if ld != null and ld.has_method("city_deck_set") else null
+	return NAN if s == null else s.road_y(p.x, p.y, Vector2(sin(yaw), cos(yaw)), layer)
 
 
 func _gy(main: Node, x: int, z: int) -> float:

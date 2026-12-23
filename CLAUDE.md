@@ -24354,6 +24354,18 @@ will be an hourly balance to look at and learn from, not a simulation: energy, f
     `tools\harness.ps1 -World cordes -RunScript res://tools/checks/city_towers_check.gd -Label city_towers -Timeout 900`
     (also Bombay Beach `w6ad922917357` and `-World berlin`; env `CTC_GPU=1` for the cost).
   - Not done: substations (7a), power flowing in them (6), warning lights.
+- **Bridges: the second surface (slice 5a, 2026-12-23).** `ground_height_at` stays the ground, ALWAYS. A deck is asked for by name.
+  - Loader: `surface_near(x, z, y)` = the highest surface at or below y + 1.1 m (for a body at a known height), `surfaces_at`,
+    `deck_at(x, z, y)`, `city_deck_set()` (null = no bridges). Water, plants, props and ruins keep to the ground.
+  - `DeckProfile` (pure): clearances, layers from the bottom up, approaches raised within the grade, a bridge baked into the height
+    map as a dam cut open. `mark` runs BEFORE StreetProfile, or a bridge on level ground is drawn as plain road.
+  - `DeckSet` (pure, the queries), `CityDecks` (`CityRuntime.decks()`: one grey slab + collider a frame; `changed`, `built`).
+  - Vehicles know their bridge by the ROUTE record's `bridge` [[s0, s1, layer]], never by height (`VehicleDrive.bridge_layer`).
+    People path over decks with the storeys' nav levels. A player saved on a bridge is put back on it when it stands.
+  - `RoadGraph.VERSION` 3: ways carry `bridge`.
+  - Gates: `Godot.exe.exe --headless --path . --script core/city/deck_selftest.gd` (70) and
+    `tools\harness.ps1 -World cordes -RunScript res://tools/checks/city_decks_check.gd -Label city_decks -Timeout 600`.
+  - Not done: the bridges' shape and look (5b, 5c), parking on a deck (getting out drops the vehicle to the road below).
 
 ## Known pre-existing runtime errors (not regressions)
 

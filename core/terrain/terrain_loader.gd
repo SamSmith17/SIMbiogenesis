@@ -7022,6 +7022,83 @@ func city_streets_drawn() -> bool:
 	return _city != null and is_instance_valid(_city) and _city.streets_on()
 
 
+# --- The second surface: bridges' decks (F-058 slice 5a). ground_height_at stays the ground, always. ---
+
+## The decks to ask, or null while the world has none.
+func city_deck_set() -> DeckSet:
+	return _city.deck_set if _city != null and is_instance_valid(_city) else null
+
+
+## The ground, then every deck over the spot, upward.
+func surfaces_at(x: float, z: float) -> PackedFloat32Array:
+	var out := PackedFloat32Array([_ground_height_at(x, z)])
+	var s := city_deck_set()
+	if s != null:
+		out.append_array(s.tops(x, z))
+	return out
+
+
+## The highest surface at or below y + step_up: the deck you stand on, else the ground.
+func surface_near(x: float, z: float, y: float, step_up := DeckSet.STEP_UP) -> float:
+	var g := _ground_height_at(x, z)
+	var s := city_deck_set()
+	return g if s == null else s.surface_near(g, x, z, y, step_up)
+
+
+## The deck a body at y is on, {} when none (DeckSet.deck_at).
+func deck_at(x: float, z: float, y: float) -> Dictionary:
+	var s := city_deck_set()
+	return {} if s == null else s.deck_at(x, z, y)
+
+
+## Where the city's decks hang: beside the ground they stand over.
+func city_terrain_root() -> Node:
+	return _main.get_node_or_null("Terrain") if _main != null else null
+
+
+## Outlines of the mapped water, for what a bridge must clear.
+func city_water_outlines() -> Array:
+	var out: Array = []
+	for w: Variant in _water_data:
+		if w is Dictionary and (w as Dictionary).get("points") is PackedVector2Array \
+				and not (w as Dictionary).has("centerline") and (w["points"] as PackedVector2Array).size() >= 3:
+			out.append(w["points"])
+	return out
+
+
+## Decks came or went: the map people walk by is made again.
+func on_city_decks_changed() -> void:
+	var b := _npc_bridge_cached()
+	if b != null and b.has_method("notify_world_changed"):
+		b.call("notify_world_changed")
+
+
+## Where a resumed player stood when that was well above the ground.
+var _resumed_up := Vector3.INF
+
+
+## The decks are solid: who was saved on one, and fell to the road below because it
+## was not there yet, is put back. Once, and only if they have not walked off.
+func on_city_decks_built() -> void:
+	var was := _resumed_up
+	_resumed_up = Vector3.INF
+	if was == Vector3.INF or _main == null:
+		return
+	var player := _main.get_node_or_null("Player") as CharacterBody3D
+	var dk := deck_at(was.x, was.z, was.y)
+	if player == null or dk.is_empty() or bool(player.get("is_riding")) \
+			or Vector2(player.global_position.x - was.x, player.global_position.z - was.z).length() > 4.0 \
+			or player.global_position.y > float(dk["y"]) - 0.5:
+		return
+	player.global_position = Vector3(was.x, float(dk["y"]) + 0.1, was.z)
+	player.velocity = Vector3.ZERO
+	if "fall_start_height" in player:
+		player.set("fall_start_height", dk["y"])
+		player.set("highest_point_during_fall", dk["y"])
+	if "void_reference_y" in player:
+		player.set("void_reference_y", dk["y"])
+
+
 ## What CityStreets grades the streets from, as plain data a worker may read:
 ## {} until the terrain and the roads are in.
 func city_streets_inputs() -> Dictionary:
@@ -9924,6 +10001,8 @@ func _finalize_resume_actors() -> void:
 	if "void_reference_y" in player:
 		player.void_reference_y = pos.y
 	var footing := _ground_height_at(pos.x, pos.z)
+	# Up in the air: it may be a bridge that stands only seconds from now.
+	_resumed_up = pos if is_finite(footing) and pos.y > footing + 1.5 else Vector3.INF
 	if is_finite(footing) and (pos.y < footing - 0.5 or pos.y > footing + RESUME_MAX_ABOVE_GROUND_M):
 		print("TerrainLoader: resumed player %.1f m off the ground — reseating" % (pos.y - footing))
 		_raycast_reseat_player()
@@ -9938,13 +10017,17 @@ func _raycast_reseat_player() -> void:
 	if player == null:
 		return
 	var pos := player.global_position
-	var footing := _ground_height_at(pos.x, pos.z)
+	# On a bridge the footing is its deck: the road below is not where they stood.
+	var footing := surface_near(pos.x, pos.z, pos.y)
 	var ry := _raycast_ground_y(pos.x, pos.z)
 	var surface := footing
 	# Prefer the raycast when it agrees with the DEM footing to within a few
 	# metres (a prop/building hit would sit much higher — fall back to footing).
 	if is_finite(ry) and ry >= footing - 0.5 and ry <= footing + 6.0:
 		surface = maxf(footing, ry)
+	var over := city_deck_set()
+	if over != null and over.near(pos.x, pos.z):
+		surface = footing   # the ray stops on the bridge above someone standing under it
 	var target_y := surface + TerrainBuilder.PLAYER_SPAWN_CLEARANCE_M
 	if absf(pos.y - target_y) < 0.05:
 		return
@@ -10936,7 +11019,7 @@ func _sync_actors_to_ground(force: bool = false) -> void:
 	var player := _main.get_node_or_null("Player") as CharacterBody3D
 	if player != null:
 		var pos := player.global_position
-		var gy := _ground_height_at(pos.x, pos.z)
+		var gy := surface_near(pos.x, pos.z, pos.y)
 		var target_y := gy + TerrainBuilder.PLAYER_SPAWN_CLEARANCE_M
 		var threshold := 0.05 if force else 0.35
 		if force or absf(pos.y - target_y) > threshold:

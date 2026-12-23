@@ -34,6 +34,8 @@ var dropoff_extended := 0
 const DROPOFF_MAX_H := 2.0
 ## A harness may add obstacles (Vector2 positions) that stand for people.
 var test_obstacles: Array = []
+## Those of the last people grid who stand on a deck.
+var _up: Dictionary = {}
 ## What the last look saw (checks print it): {drives, ticks, per vehicle …}.
 var last_look: Dictionary = {}
 var ticks := 0
@@ -96,6 +98,8 @@ func _record(ld: Node, main: Node, now: float, drives: Array) -> void:
 			var pose := VehicleDrive.pose_at(leg as Dictionary, now)
 			if str(pose["state"]) == VehicleDrive.STATE_DRIVING:
 				on_road[str(dv[0])] = pose["pos"]
+				if VehicleDrive.bridge_layer(leg as Dictionary, float(pose["s"]), 0.0) > 0:
+					_up[pose["pos"]] = true
 	for dv in drives:
 		var id := str(dv[0])
 		var key := str(dv[1])
@@ -139,6 +143,7 @@ func _record(ld: Node, main: Node, now: float, drives: Array) -> void:
 		for oid in on_road:
 			if oid != id and str(rec2.get("hitched_to", "")) != oid:
 				obs.append(on_road[oid])
+		obs = _same_level(ld, obs, VehicleDrive.bridge_layer(leg2, s_now, look) > 0)
 		for o in test_obstacles:
 			obs.append(o)
 		var yl := DriveYields.clean(leg2.get("yields", []))
@@ -186,23 +191,43 @@ func _half_size(rec: Dictionary) -> Vector2:
 	return hs
 
 
+## Who is on another level is no obstacle: under the bridge you are on, or on the
+## bridge you drive under. (Someone on the deck and someone below it share an x, z.)
+func _same_level(ld: Node, obs: Array, on_bridge: bool) -> Array:
+	var s: DeckSet = ld.call("city_deck_set") if ld.has_method("city_deck_set") else null
+	if s == null:
+		return obs
+	var out: Array = []
+	for p: Vector2 in obs:
+		var t := s.tops(p.x, p.y) if s.near(p.x, p.y) else PackedFloat32Array()
+		if t.is_empty() or t[-1] - float(ld.call("ground_height_at", p.x, p.y)) < 2.5 or _up.has(p) == on_bridge:
+			out.append(p)
+	return out
+
+
 ## People as a coarse grid: {Vector2i cell: [Vector2]}.
 func _people_grid(main: Node) -> Dictionary:
 	var grid: Dictionary = {}
 	var sgv := ServiceLocator.graph()
 	var br: Variant = sgv.call("npc_population_bridge") if sgv != null and sgv.has_method("npc_population_bridge") else null
 	var pts: Array = []
+	_up.clear()
 	if br != null and (br as Object).has_method("agent_dots"):
 		for d in (br as Object).call("agent_dots"):
 			var p: Variant = (d as Dictionary).get("pos")
 			if p is Vector2:
 				pts.append(p)
+				if float((d as Dictionary).get("elev", 0.0)) > 2.0:
+					_up[p] = true
 			elif p is Array and (p as Array).size() >= 2:
 				pts.append(Vector2(float(p[0]), float(p[1])))
 	var pl: Variant = main.get("player")
 	if pl is Node3D and is_instance_valid(pl):
 		var pp := (pl as Node3D).global_position
 		pts.append(Vector2(pp.x, pp.z))
+		var dl := main.get_node_or_null("TerrainLoader")
+		if dl != null and dl.has_method("deck_at") and not (dl.call("deck_at", pp.x, pp.z, pp.y) as Dictionary).is_empty():
+			_up[pts[-1]] = true
 	for p in pts:
 		var c := Vector2i(floori((p as Vector2).x / CELL_M), floori((p as Vector2).y / CELL_M))
 		if not grid.has(c):

@@ -2052,12 +2052,18 @@ func _service_nav(main: Node, registry: SpaceRegistry, region: Dictionary) -> vo
 				height_fn = Callable(loader, "ground_height_at")
 			if not has_terrain:
 				height_fn = func(_x: float, _z: float) -> float: return 0.0
+			var decks := _deck_set()
 			var surfaces_fn := func(x: float, z: float) -> PackedFloat32Array:
 				# Inside an edited house the floors and stairs come from its
 				# plan (HouseNav), not from a physics probe.
 				for h: Dictionary in _houses:
 					if (h["bounds"] as Rect2).has_point(Vector2(x, z)):
 						return HouseNav.surfaces_world(h["doc"], h["xf"], Vector2(x, z))
+				# A bridge's decks are given as they are, not felt for with rays.
+				if decks != null and decks.near(x, z):
+					var up := decks.walk_tops(x, z, TerrainSurfaceQuery.ground_height_at(main, x, z))
+					if not up.is_empty():
+						return up
 				return _probe_surfaces(main, x, z,
 						TerrainSurfaceQuery.ground_height_at(main, x, z))
 			if reuse:
@@ -2285,6 +2291,10 @@ func _collect_nav_obstacles(main: Node, registry: SpaceRegistry,
 					enterable[str(t2.get("prop_id", ""))] = true
 		for poly3 in loader.call("nav_solid_footprints", enterable):
 			out.append({"poly": poly3, "flags": NpcNavGrid.F_BLOCKED | NpcNavGrid.F_STRUCTURE})
+	if loader.has_method("city_deck_set"):
+		var ds: DeckSet = loader.call("city_deck_set")
+		if ds != null:
+			out.append_array(ds.nav_entries(Callable(loader, "ground_height_at"), NpcNavGrid.F_STRUCTURE, NpcNavGrid.F_BLOCKED))
 	# Rooms in the ground (Earthships, basements): walled, entered at the door
 	# on their daylight side, the floor read from the ground below the opening.
 	if loader.has_method("earthworks_nav_entries"):
@@ -3001,11 +3011,21 @@ func _drop_floor_levels() -> void:
 			(c as CrowdCohort).drop_floor_levels()
 
 
+## Anything to be up on: an edited house, or a bridge (F-058 5a).
+func _has_levels() -> bool:
+	return not _houses.is_empty() or _deck_set() != null
+
+
+func _deck_set() -> DeckSet:
+	var loader := TerrainSurfaceQuery.find_terrain_loader(_tick_main) if _tick_main != null else null
+	return loader.call("city_deck_set") if loader != null and loader.has_method("city_deck_set") else null
+
+
 ## What the people need to climb: the surface under a point, a room's floor
 ## height, where a trip starts. Absent (an empty dict) on a world with no
 ## edited house, so nothing there changes.
 func _house_ctx() -> Dictionary:
-	if _houses.is_empty() or _nav_grid == null or not _nav_grid.is_ready():
+	if not _has_levels() or _nav_grid == null or not _nav_grid.is_ready():
 		return {}
 	return {
 		"surface_elev": func(p: Vector2, cur: float) -> float:
@@ -3080,12 +3100,12 @@ func _plan_path(from_xz: Vector2, to_xz: Vector2, from_key: String,
 	if not cached and _nav_queries_this_tick >= MAX_QUERIES_PER_TICK:
 		return null
 	PerfSpan.begin("npc_pathfind")
-	_nav_query.strict_lines = not _houses.is_empty()
+	_nav_query.strict_lines = _has_levels()
 	_nav_query.allow_miss = _nav_keyed_misses_this_tick < MAX_KEYED_MISSES_PER_TICK
 	var misses0 := int(_nav_query.stats().get("misses", 0))
 	var fl := 0
 	var tl := 0
-	if not _houses.is_empty() and _nav_grid != null and _nav_grid.is_ready():
+	if _has_levels() and _nav_grid != null and _nav_grid.is_ready():
 		fl = _nav_grid.layer_near_elev(from_xz, _plan_hint_elev)
 		tl = _space_layer(to_key)
 	_plan_hint_elev = 0.0

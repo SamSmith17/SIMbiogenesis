@@ -21,7 +21,7 @@ const KEY_SCALE := 100.0
 const SNAP_M := 25.0
 const GRID_M := 50.0
 ## 2: ways keep `restriction` with their parking tags (F-041 P8).
-const VERSION := 2
+const VERSION := 3
 
 var mode := "car"
 var region := Rect2()
@@ -123,6 +123,8 @@ func _add_way(r: Dictionary, festival: bool) -> int:
 	var wi := ways.size()
 	ways.append({"cls": cls, "ow": ow, "name": str(tags.get("name", r.get("name", ""))),
 		"park": RoadRules.parking_tags(tags), "festival": festival})
+	if not str(tags.get("bridge", "no")) in ["no", ""]:
+		ways[wi]["bridge"] = clampi(int(str(tags.get("layer", "1")).to_float()), 1, 5)
 	var added := 0
 	for i in pts.size() - 1:
 		var a := pts[i]

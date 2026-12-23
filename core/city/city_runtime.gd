@@ -28,6 +28,9 @@ var _rev := ""
 var _streets: CityStreets = null
 var _poles: CityPoles = null
 var _towers: TransmissionRuntime = null
+var _decks: CityDecks = null
+## What stands over the ground, null while there is no bridge (one read for a query).
+var deck_set: DeckSet = null
 
 
 func setup(loader: Node, lat: float, lon: float, osm_half: float, world_half: float) -> void:
@@ -74,6 +77,8 @@ func set_streets(on: bool) -> void:
 		if _poles != null and is_instance_valid(_poles):
 			_poles.clear()
 		streets().clear()
+		if _decks != null and is_instance_valid(_decks):
+			_decks.clear()
 	changed.emit()
 
 
@@ -108,6 +113,23 @@ func towers() -> TransmissionRuntime:
 		_towers.setup(self, _loader)
 		add_child(_towers)
 	return _towers
+
+
+## The bridges' decks (slice 5a); `deck_set` is for asking.
+func decks() -> CityDecks:
+	if _decks == null or not is_instance_valid(_decks):
+		_decks = CityDecks.new()
+		_decks.name = CityDecks.NODE_NAME
+		_decks.setup(self, _loader)
+		add_child(_decks)
+		_decks.changed.connect(func() -> void:
+			deck_set = null if _decks.deck_set.is_empty() else _decks.deck_set
+			if _loader != null and _loader.has_method("on_city_decks_changed"):
+				_loader.call("on_city_decks_changed"))
+		_decks.built.connect(func() -> void:
+			if _loader != null and _loader.has_method("on_city_decks_built"):
+				_loader.call("on_city_decks_built"))
+	return _decks
 
 
 ## The land under the poles may have moved: their heights are read again.

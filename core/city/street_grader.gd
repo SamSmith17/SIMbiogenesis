@@ -33,6 +33,8 @@ var quads: Array = []
 var polys: Array = []
 ## Street tiles also stand this far round a street (m), past the side slopes,
 ## so the broad ground's big cells end clear of it.
+var caps: Array = []   # under bridges: [a, b, ya, yb, half width]: the ground stays below
+var tc := {}   # tile -> cap indices
 var guard := 0.0
 var tq := {}   # tile -> quad indices
 var tp := {}   # tile -> plate indices
@@ -90,6 +92,66 @@ static func _push(d: Dictionary, k: Vector2i, v: int) -> void:
 	var l: PackedInt32Array = d[k]
 	l.append(v)
 	d[k] = l
+
+
+## Ground under a bridge's deck stays this far below it, and eases back over this much beside it.
+const CAP_GAP := 0.4
+const CAP_SIDE := 6.0
+## The first metres of a deck lie on its abutment.
+const CAP_END_M := 3.0
+## From there the ground falls away under it at this slope: a sudden drop is lost on
+## the 1.5 m grid, and people's walking map reads it as a cliff.
+const CAP_FALL := 0.4
+
+
+## Adds the ground cut away under decks ({pts, y, w, depth}); call before `tile`.
+func set_decks(decks: Array, centre: Vector2) -> void:
+	caps.clear()
+	for d: Dictionary in decks:
+		var pts: PackedVector2Array = d["pts"]
+		var y: PackedFloat32Array = d["y"]
+		var ds := float(d["ds"])
+		var k := ceili(CAP_END_M / ds)
+		for i in range(k, pts.size() - 1 - k):
+			var low := float(d["depth"]) + CAP_GAP
+			var la := minf(low, 0.3 + CAP_FALL * (ds * mini(i, pts.size() - 1 - i) - CAP_END_M))
+			var lb := minf(low, 0.3 + CAP_FALL * (ds * mini(i + 1, pts.size() - 2 - i) - CAP_END_M))
+			caps.append([pts[i], pts[i + 1], y[i] - maxf(la, 0.3), y[i + 1] - maxf(lb, 0.3), float(d["w"]) + 1.0])
+	tc.clear()
+	if caps.is_empty():
+		return
+	var span := float(N) * CELL
+	for ci in caps.size():
+		var bb := Rect2(caps[ci][0], Vector2.ZERO).expand(caps[ci][1]).grow(float(caps[ci][4]) + maxf(CAP_SIDE, guard))
+		for tx in range(floori(bb.position.x / span), floori(bb.end.x / span) + 1):
+			for tz in range(floori(bb.position.y / span), floori(bb.end.y / span) + 1):
+				_push(tc, Vector2i(tx, tz), ci)
+	var have := {}
+	for k: Vector2i in keys:
+		have[k] = true
+	for k: Vector2i in tc:
+		if not have.has(k):
+			keys.append(k)
+	keys.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+		var da := ((Vector2(a) + Vector2(0.5, 0.5)) * span).distance_squared_to(centre)
+		var db := ((Vector2(b) + Vector2(0.5, 0.5)) * span).distance_squared_to(centre)
+		return da < db if da != db else (a.x < b.x if a.x != b.x else a.y < b.y))
+
+
+## The height the ground may not pass at a spot under or beside a deck (INF = free).
+func _cap(list: PackedInt32Array, p: Vector2) -> float:
+	var out := INF
+	for ci: int in list:
+		var q: Array = caps[ci]
+		var a: Vector2 = q[0]
+		var d: Vector2 = (q[1] as Vector2) - a
+		var t := (p - a).dot(d) / d.length_squared()
+		if t < 0.0 or t > 1.0:
+			continue
+		var s := absf((p - a).cross(d.normalized())) - float(q[4])
+		if s < CAP_SIDE:
+			out = minf(out, lerpf(q[2], q[3], t) + maxf(s, 0.0))
+	return out
 
 
 ## How far the land may stand off the street at `d` m past the margin.
@@ -210,6 +272,7 @@ func tile(key: Vector2i) -> Dictionary:
 	var gi0 := key.x * N
 	var gj0 := key.y * N
 	var dropped := 0
+	var cl: PackedInt32Array = tc.get(key, PackedInt32Array())
 	for j in e:
 		var z := z0 + j * CELL
 		for i in e:
@@ -223,6 +286,8 @@ func tile(key: Vector2i) -> Dictionary:
 				var stream := ground.channel != null and ground.channel.get_delta_sample(gi0 + i, gj0 + j) < -STREAM_CUT
 				if not stream:
 					y = clampf(old, lo[k], hi[k]) if lo[k] <= hi[k] else (lo[k] + hi[k]) * 0.5
+			if not cl.is_empty() and sd[k] > MARGIN:
+				y = minf(y, _cap(cl, Vector2(x, z)))
 			delta[k] = y - old + GHOST_LIFT
 			if sd[k] <= MARGIN:
 				drop[k] = maxf(0.0, y - (minf(low[k], bh[k]) - SINK))

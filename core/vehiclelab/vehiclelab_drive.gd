@@ -528,6 +528,16 @@ static func pose_at(arrival: Dictionary, abs_h: float) -> Dictionary:
 		"s": lerpf(ss[lo], ss[hi], f)}
 
 
+## The layer of the bridge a leg is on at arc length s, 0 = on the ground. `slack`:
+## metres either side, for the length of what drives (the deck's own outline says
+## where it really begins).
+static func bridge_layer(leg: Dictionary, s: float, slack := 15.0) -> int:
+	for b: Variant in leg.get("bridge", []):
+		if s >= float(b[0]) - slack and s <= float(b[1]) + slack:
+			return int(b[2])
+	return 0
+
+
 ## The point on the path `back_m` behind arc length `s_from` whose distance
 ## from `from` is `dist` (a towed trailer's axle following its hitch along the
 ## same road, which is where a trailer runs at road speed). Clamped to the

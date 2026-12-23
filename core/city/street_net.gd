@@ -299,7 +299,9 @@ static func nearest(c: Dictionary, p: Vector2) -> Array:
 		if d < best:
 			best = d
 			var nn := (pts[i + 1] - pts[i]).normalized().orthogonal()
-			out = [cum[i] + pts[i].distance_to(q), (p - q).dot(nn), false]
+			var lat := (p - q).dot(nn)
+			var past := (i == 0 and q.is_equal_approx(pts[0])) or (i == pts.size() - 2 and q.is_equal_approx(pts[-1]))
+			out = [cum[i] + pts[i].distance_to(q), lat, past and d - lat * lat > 0.01]
 	return out
 
 

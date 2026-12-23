@@ -1594,6 +1594,9 @@ func _respawn_from_void() -> void:
 		target = main.player_spawn_position
 	if main != null:
 		var gy := TerrainSurfaceQuery.ground_height_at(main, target.x, target.z)
+		var ld := TerrainSurfaceQuery.find_terrain_loader(main)
+		if ld != null and ld.has_method("surface_near"):
+			gy = float(ld.call("surface_near", target.x, target.z, target.y))   # back onto a bridge
 		if gy != 0.0:
 			target.y = gy + TerrainBuilder.PLAYER_SPAWN_CLEARANCE_M
 	global_position = target

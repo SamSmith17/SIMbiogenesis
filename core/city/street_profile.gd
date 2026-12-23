@@ -32,6 +32,9 @@ func _run(net: StreetNet) -> void:
 	for cl: Dictionary in net.clusters:
 		if cl.has("poly"):
 			cl["plane"] = _plane(cl)
+			if cl.has("lift"):
+				# A junction beside a bridge rises with the street that climbs to it.
+				cl["plane"][0] += float(cl["lift"])
 	var order: Array = range(net.chains.size())
 	var ch := net.chains
 	order.sort_custom(func(a: int, b: int) -> bool:
@@ -52,7 +55,7 @@ func _run(net: StreetNet) -> void:
 		if not c.has("hs"):
 			continue
 		if c["bridge"] and not deck_on_ground(c):
-			# A deck over a valley waits for real bridges (phase 5b).
+			# A deck over a valley is DeckProfile's.
 			c.erase("hs")
 			net.stats["bridges_left"] = int(net.stats.get("bridges_left", 0)) + 1
 			continue
@@ -116,6 +119,8 @@ static func deck_on_ground(c: Dictionary) -> bool:
 	var n := gs.size()
 	if n < 2:
 		return true
+	if c.get("over", false):
+		return false    # something passes under it (DeckProfile.mark)
 	for i in n:
 		var line := lerpf(gs[0], gs[n - 1], float(i) / float(n - 1))
 		if absf(gs[i] - line) > BRIDGE_FLAT_M:
@@ -160,7 +165,7 @@ func _profile(net: StreetNet, c: Dictionary) -> void:
 		var p := StreetNet.point_at(c, s)
 		var nn := StreetNet.normal_at(c, s)
 		var pl: Array = cl["plane"]
-		var eh := plane_h(pl, p) - hs[i0]
+		var eh := plane_h(pl, p) - _cl_lift(cl) - hs[i0]
 		var et := float(pl[1]) * nn.x + float(pl[2]) * nn.y - ts[i0]
 		var m := maxi(1, mini(int(EASE_M / ds), n - 1))
 		for k in m:
@@ -179,9 +184,10 @@ func _profile(net: StreetNet, c: Dictionary) -> void:
 	for i in range(1, n):
 		hs[i] = clampf(hs[i], hs[i - 1] - lim * ds, hs[i - 1] + lim * ds)
 	if fixed_b:
-		hs[n - 1] = plane_h((c["cl_b"] as Dictionary)["plane"], StreetNet.point_at(c, s1))
+		hs[n - 1] = plane_h((c["cl_b"] as Dictionary)["plane"], StreetNet.point_at(c, s1)) - _cl_lift(c["cl_b"])
 	for i in range(n - 2, 0 if fixed_a else -1, -1):
 		hs[i] = clampf(hs[i], hs[i + 1] - lim * ds, hs[i + 1] + lim * ds)
+	_climb(c, hs, ds, StreetRules.grade_limit(str(c["cls"]), c.get("tags", {})))
 	c["s0"] = s0
 	c["ds"] = ds
 	c["hs"] = hs
@@ -191,6 +197,40 @@ func _profile(net: StreetNet, c: Dictionary) -> void:
 		var host := int(c["ride_a" if en == 0 else "ride_b"])
 		if host >= 0 and net.chains[host].has("hs"):
 			_ride(c, net.chains[host], en)
+
+
+static func _cl_lift(cl: Variant) -> float:
+	return float((cl as Dictionary).get("lift", 0.0)) if cl != null else 0.0
+
+
+## What DeckProfile asked of this street on top of its own heights: its climb to a
+## bridge, or the way down from a junction that rose with one.
+func _climb(c: Dictionary, hs: PackedFloat32Array, ds: float, lim: float) -> void:
+	var n := hs.size()
+	var add: PackedFloat32Array = c.get("lift", PackedFloat32Array())
+	var la := _cl_lift(c.get("cl_a"))
+	var lb := _cl_lift(c.get("cl_b"))
+	if add.size() != n:
+		if la == 0.0 and lb == 0.0:
+			return
+		add = PackedFloat32Array()
+		add.resize(n)
+	else:
+		add = add.duplicate()
+	for en in 2:
+		var cl: Variant = c.get("cl_a" if en == 0 else "cl_b")
+		if cl == null or not (cl as Dictionary).has("plane"):
+			continue
+		var miss := (la if en == 0 else lb) - add[0 if en == 0 else n - 1]
+		if absf(miss) < 0.001:
+			continue
+		var m := maxi(ceili(1.5 * absf(miss) / (lim * 0.8) / ds), 1)
+		if c.get("cl_b" if en == 0 else "cl_a") != null:
+			m = mini(m, n - 1)      # a dead end may stay up on its bank; a junction is met
+		for k in mini(m, n):
+			add[k if en == 0 else n - 1 - k] += miss * (1.0 - smoothstep(0.0, 1.0, float(k) / float(m)))
+	for i in n:
+		hs[i] += add[i]
 
 
 ## A merging arm lies on its host while it overlaps it, then eases off.

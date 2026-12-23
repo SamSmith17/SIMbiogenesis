@@ -82,6 +82,9 @@ static func arrival(g: RoadGraph, park_xz: Vector2, park_yaw_deg: float, start_h
 		vs.append(TAIL_MS)
 		must.append(pts.size() - 1)
 	var rec := _record(pts, vs, 0, road_end, must)
+	var br := bridges_on(g, r, rec["route"])
+	if not br.is_empty():
+		rec["bridge"] = br
 	rec["start_h"] = start_h
 	rec["park"] = [park_xz.x, park_xz.y, park_yaw_deg]
 	rec["via"] = "roads"
@@ -129,6 +132,9 @@ static func departure(g: RoadGraph, park_xz: Vector2, park_yaw_deg: float, start
 		pts.append(dp[i])
 		vs.append(dv[i])
 	var rec := _record(pts, vs, mini(road_start, pts.size() - 1), pts.size() - 1, must)
+	var br := bridges_on(g, r, rec["route"])
+	if not br.is_empty():
+		rec["bridge"] = br
 	rec["start_h"] = start_h
 	rec["park"] = [park_xz.x, park_xz.y, park_yaw_deg]
 	rec["out"] = true
@@ -151,8 +157,9 @@ static func onward(g: RoadGraph, from_xz: Vector2, from_yaw_deg: float, to_xz: V
 	var nb := g.nearest_node(appr, ACCESS_M, deg)
 	var pts := PackedVector2Array([from_xz, ex])
 	var vs := PackedFloat32Array([TAIL_MS, TAIL_MS])
+	var r := {}
 	if na >= 0 and nb >= 0 and na != nb:
-		var r := RoadRouter.route(g, na, nb, blocked)
+		r = RoadRouter.route(g, na, nb, blocked)
 		if bool(r["ok"]):
 			var dl := RoadLanes.drive_line(RoadRouter.path_polyline(g, r), bool(opts.get("left", false)))
 			var dp: PackedVector2Array = dl["pts"]
@@ -172,7 +179,8 @@ static func onward(g: RoadGraph, from_xz: Vector2, from_yaw_deg: float, to_xz: V
 		must.append(pts.size() - 1)
 	must.append(1)
 	var rec := _record(pts, vs, 0, -1, must)
-	return {"route": rec["route"], "route_v": rec["route_v"]}
+	return {"route": rec["route"], "route_v": rec["route_v"],
+		"bridge": bridges_on(g, r, rec["route"]) if bool(r.get("ok", false)) else []}
 
 
 ## Joins a drive to a drop-off with the drive on from it: one record whose
@@ -198,12 +206,57 @@ static func with_dropoff(first: Dictionary, on: Dictionary, slot_xz: Vector2, sl
 	rec["route_v"] = rv
 	rec["park"] = [slot_xz.x, slot_xz.y, slot_yaw_deg]
 	rec["dropoff"] = [snappedf(s, 0.01), maxf(hold_h, 0.0)]
+	var br: Array = (first.get("bridge", []) as Array).duplicate(true)
+	for b: Array in on.get("bridge", []):
+		br.append([float(b[0]) + s, float(b[1]) + s, b[2]])
+	if not br.is_empty():
+		rec["bridge"] = br
 	return rec
 
 
 ## {route, route_v, road: [first, last] route index on the roads} with
 ## straight runs at one speed thinned out (the road part's ends, the gate and
 ## the approach are kept).
+## The stretches of a route on bridges: [[from s, to s, layer]], s along the route
+## (F-058 5a). A vehicle there takes the deck's height, never the ground's.
+static func bridges_on(g: RoadGraph, r: Dictionary, route: Array) -> Array:
+	var out: Array = []
+	var nodes: PackedInt32Array = r.get("nodes", PackedInt32Array())
+	var edges: PackedInt32Array = r.get("edges", PackedInt32Array())
+	var open := false
+	for i in edges.size():
+		var l := int(g.way_of(edges[i]).get("bridge", 0))
+		var on := l > 0
+		if on and open and int(out[-1][2]) == l:
+			out[-1][1] = g.nodes[nodes[i + 1]]
+		elif on:
+			out.append([g.nodes[nodes[i]], g.nodes[nodes[i + 1]], l])
+		open = on
+	var s0 := 0.0
+	for b: Array in out:
+		b[0] = snappedf(_s_at(route, b[0], s0), 0.01)
+		b[1] = snappedf(_s_at(route, b[1], float(b[0])), 0.01)
+		s0 = b[1]
+	return out
+
+
+## Metres along a route to the spot nearest p, not before `from`.
+static func _s_at(route: Array, p: Vector2, from: float) -> float:
+	var s := 0.0
+	var best := from
+	var bd := INF
+	for i in range(1, route.size()):
+		var a := Vector2(route[i - 1][0], route[i - 1][1])
+		var b := Vector2(route[i][0], route[i][1])
+		var q := Geometry2D.get_closest_point_to_segment(p, a, b)
+		var at := s + a.distance_to(q)
+		if at >= from - 0.01 and q.distance_to(p) < bd - 0.01:
+			bd = q.distance_to(p)
+			best = at
+		s += a.distance_to(b)
+	return best
+
+
 static func _record(pts: PackedVector2Array, vs: PackedFloat32Array, road_a: int = 0,
 		road_b: int = -1, must: PackedInt32Array = PackedInt32Array()) -> Dictionary:
 	var keep := PackedInt32Array([0])

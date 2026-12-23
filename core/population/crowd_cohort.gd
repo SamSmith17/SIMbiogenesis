@@ -1358,7 +1358,13 @@ func _with_heights(i: int, from: Vector2, pv: PackedVector2Array, ctx: Dictionar
 	for p in pv:
 		var hp := float(se.call(p, h))
 		var seg := prev.distance_to(p)
-		if absf(hp - h) > 0.35 and seg > 0.5:
+		var bend := absf(hp - h) > 0.35
+		if not bend and seg > 4.0:
+			# Level at both ends may still be a bridge over a cutting between them.
+			var m := ceili(seg / 4.0)
+			for s in range(1, m):
+				bend = bend or absf(float(se.call(prev.lerp(p, float(s) / float(m)), h)) - h) > 0.35
+		if bend and seg > 0.5:
 			var n := ceili(maxf(absf(hp - h) / 0.35, seg / 0.75))
 			for s in range(1, n):
 				var q := prev.lerp(p, float(s) / float(n))
