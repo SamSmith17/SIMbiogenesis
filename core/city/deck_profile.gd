@@ -65,8 +65,36 @@ static func mark(n: StreetNet, below: Array = []) -> void:
 			if not o["bridge"] or layer_of(o) < layer_of(c):
 				c["over"] = true
 		for u: Dictionary in below:
-			if u["kind"] == "rail" and _crosses(c, u):
+			if _crosses(c, u):
 				c["over"] = true
+	p._mark_cut()
+
+
+## A bridge the edge of the drawn streets cuts through does not stand: half of it would
+## end in the air. The pieces it is mapped in go together.
+func _mark_cut() -> void:
+	var todo: Array = []
+	for ci in net.chains.size():
+		var c: Dictionary = net.chains[ci]
+		c.erase("cut")
+		if not c["bridge"] or c["dead"]:
+			continue
+		var pts: PackedVector2Array = c["pts"]
+		for e: Vector2 in [pts[0], pts[-1]]:
+			if maxf(absf(e.x - net.centre.x), absf(e.y - net.centre.y)) > net.reach - 0.5:
+				c["cut"] = true
+		if c.has("cut"):
+			todo.append(ci)
+	while not todo.is_empty():
+		var ci: int = todo.pop_back()
+		for en in 2:
+			var nx := _next(ci, en)
+			if nx.is_empty():
+				continue
+			var o: Dictionary = net.chains[nx[0]]
+			if o["bridge"] and not o["dead"] and not o.has("cut"):
+				o["cut"] = true
+				todo.append(nx[0])
 
 
 static func layer_of(c: Dictionary) -> int:
@@ -87,7 +115,7 @@ func _run() -> Array:
 	var t0 := Time.get_ticks_usec()
 	for ci in net.chains.size():
 		var c: Dictionary = net.chains[ci]
-		if c["bridge"] and not c["dead"] and not c.has("hs") and (c.get("gs", PackedFloat32Array()) as PackedFloat32Array).size() >= 2:
+		if c["bridge"] and not c["dead"] and not c.has("hs") and not c.has("cut") and (c.get("gs", PackedFloat32Array()) as PackedFloat32Array).size() >= 2:
 			_left.append(ci)
 	if _left.is_empty():
 		return []
@@ -111,10 +139,15 @@ func _run() -> Array:
 		for r: Dictionary in runs:
 			if r["layer"] == l:
 				_settle(r)
+	# A higher level's approaches may have moved the streets a lower bridge starts from.
+	if order.size() > 1:
+		for l: int in order:
+			for r: Dictionary in runs:
+				if r["layer"] == l:
+					_settle(r)
 	var out: Array = []
 	for r: Dictionary in runs:
-		for ci: int in r["decks"]:
-			out.append(_deck(net.chains[ci]))
+		out.append_array(_records(r))
 	_count(out)
 	net.stats["deck_ms"] = StreetNet._ms(t0)
 	return out
@@ -123,6 +156,8 @@ func _run() -> Array:
 ## A junction that rises takes its neighbours with it where the street between them
 ## is too short to come back down: every junction ends up within SPREAD of the next.
 const SPREAD := 0.08
+## A deck is back on its own line this far past a junction's plate.
+const PLATE_EASE_M := 15.0
 
 func _spread() -> void:
 	var by := {}    # cluster index -> [[chain, end]]
@@ -245,7 +280,12 @@ func _is_deck(ci: int) -> bool:
 func _runs() -> Array:
 	var seen := {}
 	var out: Array = []
-	for start: int in _left:
+	# A bridge that forks off another starts a run of its own: the ones it leaves come first.
+	var starts: Array = Array(_left).filter(func(ci: int) -> bool: return int(net.chains[ci]["ride_a"]) < 0 and int(net.chains[ci]["ride_b"]) < 0)
+	for ci: int in _left:
+		if not starts.has(ci):
+			starts.append(ci)
+	for start: int in starts:
 		if seen.has(start):
 			continue
 		seen[start] = true
@@ -274,10 +314,17 @@ func _runs() -> Array:
 		out.append({"layer": layer, "chains": list, "decks": decks,
 			"a": _approach(f[0], 0 if f[1] == 1 else 1), "b": _approach(l[0], 1 if l[1] == 1 else 0)})
 	out.sort_custom(func(x: Dictionary, y: Dictionary) -> bool:
+		var hx := _rides(x)
+		if hx != _rides(y):
+			return not hx
 		var rx := int(net.chains[x["decks"][0]]["rank"])
 		var ry := int(net.chains[y["decks"][0]]["rank"])
 		return rx > ry if rx != ry else int(x["decks"][0]) < int(y["decks"][0]))
 	return out
+
+
+func _rides(run: Dictionary) -> bool:
+	return (run["decks"] as Array).any(func(ci: int) -> bool: return int(net.chains[ci]["ride_a"]) >= 0 or int(net.chains[ci]["ride_b"]) >= 0)
 
 
 ## The streets beyond one end of a run, nearest first: [[chain, the end nearer the bridge]].
@@ -361,6 +408,8 @@ func _need(c: Dictionary, near: Array, p: Vector2, depth: float) -> float:
 		if u["kind"] == "water":
 			if not Geometry2D.is_point_in_polygon(p, u["pts"]):
 				continue
+			if u.has("area"):   # its drawn level there
+				y = OsmWaterClean.surface_y(u["area"], p)
 			need = maxf(need, (y if is_finite(y) else gr.under(p.x, p.y)) + CLEAR_WATER + depth)
 		else:
 			var pts: PackedVector2Array = u["pts"]
@@ -436,9 +485,12 @@ func _end(run: Dictionary, first: bool) -> Array:
 	var c: Dictionary = net.chains[x[0]]
 	var en := (0 if x[1] == 1 else 1) if first else (1 if x[1] == 1 else 0)
 	var p: Vector2 = (c["pts"] as PackedVector2Array)[0 if en == 0 else -1]
+	# Which way is right along the run: the deck leans with whatever it starts from.
+	var side := StreetNet.normal_at(c, 0.0 if en == 0 else float(c["L"])) * float(x[1])
 	var cl: Variant = c.get("cl_a" if en == 0 else "cl_b")
 	if cl != null and (cl as Dictionary).has("plane"):
-		return [StreetProfile.plane_h((cl as Dictionary)["plane"], p), 0.0]
+		var pl: Array = (cl as Dictionary)["plane"]
+		return [StreetProfile.plane_h(pl, p), float(pl[1]) * side.x + float(pl[2]) * side.y]
 	if not ap.is_empty():
 		var o: Dictionary = net.chains[ap[0][0]]
 		var hs: PackedFloat32Array = o["hs"]
@@ -447,12 +499,22 @@ func _end(run: Dictionary, first: bool) -> Array:
 		# The neighbour runs our way when it is entered by its a end at our b end.
 		var same := (int(ap[0][1]) == 0) != first
 		return [hs[i], ts[i] if same else -ts[i]]
+	var host := int(c["ride_a" if en == 0 else "ride_b"])
+	if host >= 0:
+		var h: Dictionary = net.chains[host]
+		var on: Dictionary = h["dk"] if h.has("dk") else h
+		if on.has("hs"):
+			var hit := StreetNet.nearest(h, p)
+			var f := StreetProfile.surface(on, hit[0], hit[1])
+			return [float(f[0]), float(f[1]) * side.dot(StreetNet.normal_at(h, hit[0]))]
 	for e: Array in _ends.get(_key(x[0], en), []):
 		var o: Dictionary = net.chains[e[0]]
-		if e[0] != x[0] and o.has("dk"):
-			return [(o["dk"]["hs"] as PackedFloat32Array)[0 if int(e[1]) == 0 else -1], 0.0]
-		if e[0] != x[0] and o.has("hs"):
-			return [(o["hs"] as PackedFloat32Array)[0 if int(e[1]) == 0 else -1], 0.0]
+		if e[0] == x[0] or not (o.has("dk") or o.has("hs")):
+			continue
+		var on: Dictionary = o["dk"] if o.has("dk") else o
+		var k := 0 if int(e[1]) == 0 else -1
+		return [(on["hs"] as PackedFloat32Array)[k],
+			float((on["ts"] as PackedFloat32Array)[k]) * side.dot(StreetNet.normal_at(o, 0.0 if k == 0 else float(o["L"])))]
 	return [gr.at(p.x, p.y), 0.0]
 
 
@@ -635,8 +697,77 @@ func _settle(run: Dictionary) -> void:
 			hs[i] = lerpf(float(ea[0]) - la, float(eb[0]) - lb, f) + _lift(run, d)
 			var t := lerpf(float(ea[1]), float(eb[1]), f)
 			ts[i] = t if x[1] == 1 else -t
-		c["dk"] = {"s0": 0.0, "ds": ln / float(n - 1), "hs": StreetProfile.average(hs, 1), "ts": ts}
+		c["dk"] = StreetProfile.ride_deck(net, x[0], _on_plates(c, StreetProfile.average(hs, 1), ts, ln / float(n - 1)))
 		s += ln
+
+
+## A junction's plate reaches over the first metres of a bridge: the deck lies in it
+## there and eases back to its own line.
+func _on_plates(c: Dictionary, hs: PackedFloat32Array, ts: PackedFloat32Array, ds: float) -> Dictionary:
+	var ln := float(c["L"])
+	var n := hs.size()
+	var lasts := [-1, -1]
+	var misses := [0.0, 0.0]
+	for en in 2:
+		var cl: Variant = c.get("cl_a" if en == 0 else "cl_b")
+		if cl == null or not (cl as Dictionary).has("plane"):
+			continue
+		var edge := float(c["s0"]) if en == 0 else ln - float(c["s0"]) - float(c["ds"]) * float((c["gs"] as PackedFloat32Array).size() - 1)
+		var last := mini(floori(maxf(edge, 0.0) / ds + 0.5), n / 2 - 1)
+		var pl: Array = cl["plane"]
+		lasts[en] = last
+		for k in last + 1:
+			var i := k if en == 0 else n - 1 - k
+			var side := StreetNet.normal_at(c, ds * i)
+			var h := StreetProfile.plane_h(pl, StreetNet.point_at(c, ds * i))
+			misses[en] = h - hs[i]
+			hs[i] = h
+			ts[i] = float(pl[1]) * side.x + float(pl[2]) * side.y
+	# A short bridge eases over all it has between the two plates.
+	for en in 2:
+		var last: int = lasts[en]
+		var m := mini(maxi(ceili(PLATE_EASE_M / ds), 1), n - 1 - last - maxi(int(lasts[1 - en]), 0))
+		for k in range(1, m if last >= 0 else 0):
+			var i := last + k if en == 0 else n - 1 - last - k
+			hs[i] += float(misses[en]) * (1.0 - smoothstep(0.0, 1.0, float(k) / float(m)))
+	return {"s0": 0.0, "ds": ds, "hs": hs, "ts": ts}
+
+
+## A run's records, each knowing its chain, which of its ends stand on a wall (`ab`)
+## and the end where it meets the bridge before it in the air (`joint`, -1 = none).
+func _records(run: Dictionary) -> Array:
+	var out: Array = []
+	var list: Array = run["chains"]
+	for k in list.size():
+		var ci := int(list[k][0])
+		var near_en := 0 if int(list[k][1]) == 1 else 1
+		var d := _deck(net.chains[ci])
+		var ab := [true, true]
+		if k > 0:
+			ab[near_en] = false
+			d["joint"] = near_en
+		if k < list.size() - 1:
+			ab[1 - near_en] = false
+		for en in 2:
+			if ab[en] and _in_air(ci, en):
+				ab[en] = false
+				if not d.has("joint"):
+					d["joint"] = en
+		d["ab"] = ab
+		d["ci"] = ci
+		out.append(d)
+	return out
+
+
+## True where another bridge meets this end, or it runs into a bridge's side.
+func _in_air(ci: int, en: int) -> bool:
+	var host := int(net.chains[ci]["ride_a" if en == 0 else "ride_b"])
+	if host >= 0 and net.chains[host].has("dk"):
+		return true
+	for e: Array in _ends.get(_key(ci, en), []):
+		if int(e[0]) != ci and net.chains[e[0]].has("dk"):
+			return true
+	return false
 
 
 func _deck(c: Dictionary) -> Dictionary:
@@ -648,7 +779,7 @@ func _deck(c: Dictionary) -> Dictionary:
 		var u := float(dk["ds"]) * i
 		pts.append(StreetNet.point_at(c, u))
 		nn.append(StreetNet.normal_at(c, u))
-	return {"pts": pts, "n": nn, "y": hs, "t": dk["ts"], "w": float(c["w"]) + PARAPET_M, "depth": depth_for(float(c["L"])),
+	return {"pts": pts, "n": nn, "y": hs, "t": dk["ts"], "w": float(c["wt"]) + PARAPET_M, "depth": depth_for(float(c["L"])),
 		"cls": str(c["cls"]), "layer": layer_of(c), "L": float(c["L"]), "ds": float(dk["ds"])}
 
 

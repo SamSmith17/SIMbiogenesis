@@ -496,11 +496,17 @@ func _start_rebuild(force: bool) -> void:
 		beds = []
 	# Roads over a bed are bridges: the ground under them is kept.
 	var roads: Array = []
+	# Unless streets are drawn: then a mapped bridge stands on its own.
+	var rule := {}
+	if not beds.is_empty() and loader.has_method("bridge_rule_for_beds"):
+		rule = loader.call("bridge_rule_for_beds")
 	if not beds.is_empty() and loader.has_method("get_osm_roads"):
 		roads = loader.call("get_osm_roads")
 	var in_sig := hash([_features_sig_without_erosion(), carve_on, sampler.coarse.size(),
 		sampler.detail.size(), sampler.center_elev, sampler.detail_extent_m, _grid_probe(sampler),
 		OsmWaterClean.areas_signature(beds), ChannelCarver.BED_VERSION, roads.size(), hold_beds])
+	if not rule.is_empty():
+		in_sig = hash([in_sig, rule])
 	var count_erosion := _carve_erosion_next
 	_carve_erosion_next = false
 	if not force and not _task_erosion and not count_erosion and in_sig == _inputs_sig \
@@ -520,6 +526,7 @@ func _start_rebuild(force: bool) -> void:
 		"beds": beds,
 		"beds_hold": hold_beds,
 		"roads": roads,
+		"bridge_rule": rule,
 	}
 	var box := {}
 	_task_box = box

@@ -45,6 +45,8 @@ func _run(net: StreetNet) -> void:
 		if ch[a]["rank"] != ch[b]["rank"]:
 			return ch[a]["rank"] > ch[b]["rank"]
 		return a < b)
+	order = RampJoin.hosts_first(ch, order)
+	_index_ends(ch)
 	var done: Array = []
 	var grid := {}
 	for ci: int in order:
@@ -54,9 +56,11 @@ func _run(net: StreetNet) -> void:
 		_profile(net, c)
 		if not c.has("hs"):
 			continue
+		_laid[ci] = true
 		if c["bridge"] and not deck_on_ground(c):
 			# A deck over a valley is DeckProfile's.
 			c.erase("hs")
+			_laid.erase(ci)
 			net.stats["bridges_left"] = int(net.stats.get("bridges_left", 0)) + 1
 			continue
 		_share(net, c, done, grid)
@@ -138,7 +142,9 @@ func _profile(net: StreetNet, c: Dictionary) -> void:
 	var s1 := float(c["L"]) - float(c["cb"])
 	if s1 - s0 < 0.5:
 		return
-	var n := maxi(2, ceili((s1 - s0) / STEP) + 1)
+	# One that rides on another follows its bends closely.
+	var step := STEP * 0.5 if int(c["ride_a"]) >= 0 or int(c["ride_b"]) >= 0 else STEP
+	var n := maxi(2, ceili((s1 - s0) / step) + 1)
 	var ds := (s1 - s0) / float(n - 1)
 	var gs := PackedFloat32Array()
 	var ts := PackedFloat32Array()
@@ -154,6 +160,9 @@ func _profile(net: StreetNet, c: Dictionary) -> void:
 		ts[i] = clampf((r - l) / (2.0 * nn.length()), -StreetRules.MAX_TILT, StreetRules.MAX_TILT)
 	var win := int(StreetRules.window_m(str(c["cls"])) / ds / 2.0)
 	var hs := average(average(gs, win), maxi(1, win / 2))
+	if str(c["cls"]).ends_with("_link") and not c["bridge"]:
+		for i in n:
+			ts[i] = clampf(RampJoin.lean(c, s0 + ds * i) + ts[i] * 0.3, -RampJoin.LEAN, RampJoin.LEAN)
 	ts = average(ts, maxi(2, win / 2))
 	# The ends meet their junctions' planes.
 	for en in 2:
@@ -194,9 +203,17 @@ func _profile(net: StreetNet, c: Dictionary) -> void:
 	c["ts"] = ts
 	c["gs"] = gs
 	for en in 2:
+		c.erase("over_a" if en == 0 else "over_b")
+	for en in 2:
 		var host := int(c["ride_a" if en == 0 else "ride_b"])
-		if host >= 0 and net.chains[host].has("hs"):
-			_ride(c, net.chains[host], en)
+		if host < 0:
+			continue
+		var h: Dictionary = net.chains[host]
+		if _heights(host, h).is_empty():
+			continue
+		if not _laid.has(host):   # a ramp that leaves from a bridge
+			net.stats["deck_ramps"] = int(net.stats.get("deck_ramps", 0)) + 1
+		_ride(net, c, host, en)
 
 
 static func _cl_lift(cl: Variant) -> float:
@@ -233,8 +250,96 @@ func _climb(c: Dictionary, hs: PackedFloat32Array, ds: float, lim: float) -> voi
 		hs[i] += add[i]
 
 
-## A merging arm lies on its host while it overlaps it, then eases off.
-func _ride(c: Dictionary, host: Dictionary, en: int) -> void:
+## Streets whose heights this pass has set (an earlier pass's are out of date).
+var _laid := {}
+
+
+func _index_ends(ch: Array) -> void:
+	_laid.clear()
+	_ends_at.clear()
+	for ci in ch.size():
+		if ch[ci]["dead"]:
+			continue
+		for k in ["a", "b"]:
+			var nd := int(ch[ci][k])
+			if not _ends_at.has(nd):
+				_ends_at[nd] = []
+			(_ends_at[nd] as Array).append(ci)
+
+
+## For DeckProfile, once the streets are laid: a bridge that forks off another (or runs
+## in from a street's side) lies on it first. `dk` = its own heights, returned changed.
+static func ride_deck(net: StreetNet, ci: int, dk: Dictionary) -> Dictionary:
+	var p := StreetProfile.new()
+	var c: Dictionary = net.chains[ci]
+	var q := c.duplicate()
+	q.erase("dk")
+	q.merge(dk, true)
+	for en in 2:
+		var host := int(c["ride_a" if en == 0 else "ride_b"])
+		if host < 0 or host == ci:
+			continue
+		if p._ends_at.is_empty():
+			p._index_ends(net.chains)
+			for i in net.chains.size():
+				if net.chains[i].has("hs"):
+					p._laid[i] = true
+		if not p._heights(host, net.chains[host]).is_empty():
+			p._ride(net, q, host, en)
+	dk["hs"] = q["hs"]
+	dk["ts"] = q["ts"]
+	return dk
+
+
+## Whose heights a street can be ridden on: its own once laid, a bridge's its deck's.
+func _heights(ci: int, c: Dictionary) -> Dictionary:
+	if _laid.has(ci):
+		return c
+	return c["dk"] if c["bridge"] and c.has("dk") else {}
+
+
+## The street that carries on where `ci` ends nearest `p`, -1 when none does.
+func _onward(net: StreetNet, ci: int, p: Vector2) -> int:
+	var c: Dictionary = net.chains[ci]
+	var pts: PackedVector2Array = c["pts"]
+	var at_b := p.distance_squared_to(pts[-1]) < p.distance_squared_to(pts[0])
+	var end := pts[-1] if at_b else pts[0]
+	var dir := (pts[-1] - pts[-2]).normalized() if at_b else (pts[0] - pts[1]).normalized()
+	var best := 0.8
+	var out := -1
+	for oi: int in _ends_at.get(int(c["b" if at_b else "a"]), []):
+		if oi == ci or _heights(oi, net.chains[oi]).is_empty():
+			continue
+		var o: PackedVector2Array = net.chains[oi]["pts"]
+		var d := (o[1] - o[0]).normalized() if o[0].distance_squared_to(end) < o[-1].distance_squared_to(end) else (o[-2] - o[-1]).normalized()
+		if d.dot(dir) > best:
+			best = d.dot(dir)
+			out = oi
+	return out
+
+
+static func _by_plate(poly: PackedVector2Array, p: Vector2, far: float) -> bool:
+	if Geometry2D.is_point_in_polygon(p, poly):
+		return true
+	for i in poly.size():
+		if p.distance_to(Geometry2D.get_closest_point_to_segment(p, poly[i], poly[(i + 1) % poly.size()])) < far:
+			return true
+	return false
+
+
+## Node -> the chains that end there.
+var _ends_at := {}
+## How far past the parting of the two edges a ramp still lies on its road (m), and
+## how far its lean then takes to become its own.
+const PART_M := 2.0
+const LEAN_EASE_M := 24.0
+
+
+## A merging arm lies on its host while it overlaps it (on along the street that
+## carries on where the host ends), then eases off to its own heights within its grade.
+func _ride(net: StreetNet, c: Dictionary, hi: int, en: int) -> void:
+	var host: Dictionary = net.chains[hi]
+	var on := _heights(hi, host)
 	var hs: PackedFloat32Array = c["hs"]
 	var ts: PackedFloat32Array = c["ts"]
 	var n := hs.size()
@@ -245,21 +350,62 @@ func _ride(c: Dictionary, host: Dictionary, en: int) -> void:
 		var s := float(c["s0"]) + float(c["ds"]) * i
 		var p := StreetNet.point_at(c, s)
 		var hit := StreetNet.nearest(host, p)
-		if absf(hit[1]) > float(host["wt"]) + float(c["wt"]) + 1.0 or hit[2]:
-			break
-		var h := surface(host, hit[0], hit[1])
 		var side := StreetNet.normal_at(c, s)
-		var hn := StreetNet.normal_at(host, hit[0])
+		if hit[2]:
+			var nx := _onward(net, hi, p)
+			var h2: Array = [0.0, 0.0, true]
+			if nx >= 0 and not is_same(net.chains[nx], c):
+				h2 = StreetNet.nearest(net.chains[nx], p)
+			if not h2[2]:
+				hi = nx
+				host = net.chains[hi]
+				on = _heights(hi, host)
+				hit = h2
+		if absf(hit[1]) > float(host["wt"]) + float(c["wt"]) + PART_M:
+			break
+		# Beside the road's junction its plate is the surface.
+		var cl: Variant = null
+		if not host["bridge"]:
+			if float(hit[0]) < float(host["s0"]):
+				cl = host.get("cl_a")
+			elif float(hit[0]) > float(host["s0"]) + float(host["ds"]) * float((host["hs"] as PackedFloat32Array).size() - 1):
+				cl = host.get("cl_b")
+		var h: Array
+		if cl != null and (cl as Dictionary).has("plane"):
+			if hit[2] and not _by_plate(cl["poly"], p, float(c["wt"])):
+				break
+			var pl: Array = cl["plane"]
+			h = [plane_h(pl, p), float(pl[1]) * side.x + float(pl[2]) * side.y]
+		elif hit[2]:
+			break
+		else:
+			h = surface(on, hit[0], hit[1])
+			h[1] = float(h[1]) * side.dot(StreetNet.normal_at(host, hit[0]))
 		miss = h[0] - RIDE_DROP - hs[i]
 		hs[i] = h[0] - RIDE_DROP
-		ts[i] = h[1] * side.dot(hn)
+		ts[i] = h[1]
 		last = k
 	if last >= 0:
 		c["over_a" if en == 0 else "over_b"] = float(last + 1) * float(c["ds"])
-		var m := int(EASE_M / float(c["ds"]))
+		var ds := float(c["ds"])
+		var lim := StreetRules.grade_limit(str(c["cls"]), c.get("tags", {}))
+		# The far end stays: at its junction, on its bridge, or on the street it rode there.
+		var stop := n - 1
+		if en == 1 and c.has("over_a"):
+			stop = n - int(float(c["over_a"]) / ds)
+		var m := mini(RampJoin.ease_samples(miss, lim, ds, EASE_M), maxi(stop - last - 1, 0))
 		for k in range(last + 1, mini(n, last + 1 + m)):
 			var i := k if en == 0 else n - 1 - k
 			hs[i] += miss * (1.0 - smoothstep(0.0, 1.0, float(k - last) / float(m + 1)))
+		var t0 := ts[last if en == 0 else n - 1 - last]
+		var mt := mini(int(LEAN_EASE_M / ds), maxi(stop - last - 1, 0))
+		for k in range(last + 1, mini(n, last + 1 + mt)):
+			var i := k if en == 0 else n - 1 - k
+			ts[i] = lerpf(t0, ts[i], smoothstep(0.0, 1.0, float(k - last) / float(mt + 1)))
+		if stop - last >= 2:
+			var near_i := last if en == 0 else n - 1 - last
+			var far_i := stop if en == 0 else n - 1 - stop
+			RampJoin.hold_grade(hs, mini(near_i, far_i), maxi(near_i, far_i), ds, lim)
 	c["hs"] = hs
 	c["ts"] = ts
 

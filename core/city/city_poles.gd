@@ -178,6 +178,8 @@ func _process(delta: float) -> void:
 			if _hand:
 				_hand = false
 				_timed("lamps", _lights.set_points.bind(_points, _index))
+				if _runtime.has_method("grid"):
+					_timed("grid", _runtime.call("grid").set_plan.bind(plan))
 				_points = []
 			elif not _new_keys.is_empty():
 				_timed("land", _land)
@@ -218,6 +220,7 @@ func _start() -> void:
 	inp["reach"] = streets.reach_m
 	inp["derived_poles"] = layer.is_on(CityLayer.POLES)
 	inp["derived_lights"] = layer.is_on(CityLayer.LIGHTS)
+	inp["grid"] = (_runtime.get("packs") as Dictionary).get(CityOsmParse.GRID, {})
 	_job = {"inp": inp}
 	_phase = "plan"
 	state = "working" if state == "off" else state
@@ -226,6 +229,10 @@ func _start() -> void:
 
 static func _plan_job(job: Dictionary) -> void:
 	var o := PoleLayout.plan(job["inp"])
+	# Who hangs on which feeder, and which way the power runs (slice 6).
+	var mid: Vector2 = job["inp"].get("centre", Vector2.ZERO)
+	o["grid"] = GridTown.assign(o, job["inp"]["buildings"], mid, float(job["inp"]["reach"]),
+		GridRuntime.source_of(job["inp"].get("grid", {}), mid))
 	# Every ground height the build needs, in one list.
 	var q := PackedVector2Array()
 	for p: Dictionary in o["poles"]:
@@ -301,10 +308,13 @@ static func _put(blk: Dictionary, type: String, x: Transform3D, feeder: int, see
 	mm[type] = buf
 
 
-static func _wire(blk: Dictionary, a: Vector3, b: Vector3, sag: float, r: float, s01: float, feeder: int) -> void:
+static func _wire(blk: Dictionary, a: Vector3, b: Vector3, sag: float, r: float, s01: float, feeder: int, run: Dictionary) -> void:
+	var s0 := float(run.get("s0", 0.0))
+	var dir := float(run.get("dir", 1.0))
+	var carry := float(run.get("carry", 0.0))
 	var at: Vector3 = blk["at"]
-	(blk["near"] as WireBuilder.Strip).add(a - at, b - at, sag, r, s01, feeder, WireBuilder.SEG_NEAR)
-	(blk["far"] as WireBuilder.Strip).add(a - at, b - at, sag, r, s01, feeder, WireBuilder.SEG_FAR)
+	(blk["near"] as WireBuilder.Strip).add(a - at, b - at, sag, r, s01, feeder, WireBuilder.SEG_NEAR, s0, dir, carry)
+	(blk["far"] as WireBuilder.Strip).add(a - at, b - at, sag, r, s01, feeder, WireBuilder.SEG_FAR, s0, dir, carry)
 
 
 static func seed_of(id: String) -> float:
@@ -357,7 +367,7 @@ static func _build_job(job: Dictionary) -> void:
 		var blk := _block(blocks, ((poles[a]["pos"] as Vector2) + (poles[b]["pos"] as Vector2)) * 0.5)
 		var sd := seed_of(str(poles[a]["id"]) + str(poles[b]["id"]))
 		for w: Array in WireBuilder.span_wires(s["kind"], poles[a]["kind"], frames[a], poles[b]["kind"], frames[b], s["sag"]):
-			_wire(blk, w[0], w[1], w[2], w[3], sd, s["feeder"])
+			_wire(blk, w[0], w[1], w[2], w[3], sd, s["feeder"], s)
 	var points := []
 	for l: Dictionary in o["lights"]:
 		var xz: Vector2 = l["pos"]
@@ -414,7 +424,7 @@ static func _build_job(job: Dictionary) -> void:
 		var b := Vector3(to.x, y, to.y)
 		d["at"] = b
 		_wire(_block(blocks, poles[i]["pos"]), a, b, WireBuilder.sag_for(Vector2(a.x, a.z).distance_to(to), true),
-			WireBuilder.R_DROP, seed_of(d["id"]), d["feeder"])
+			WireBuilder.R_DROP, seed_of(d["id"]), d["feeder"], d)
 	for k: Vector2i in blocks:
 		var blk: Dictionary = blocks[k]
 		blk["wn"] = (blk["near"] as WireBuilder.Strip).arrays()
@@ -521,7 +531,7 @@ func _land() -> void:
 		if a.is_empty():
 			continue
 		var am := ArrayMesh.new()
-		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
+		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a, [], {}, WireBuilder.FORMAT)
 		am.custom_aabb = box
 		var w := MeshInstance3D.new()
 		w.name = "Wires" if near else "WiresFar"

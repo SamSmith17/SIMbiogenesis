@@ -288,6 +288,21 @@ void stl_surface( int stl_part, int stl_surf_in, int stl_lanes, vec2 stl_wp, flo
 			// The paving seam down the middle.
 			stl_c *= 1.0 - 0.3 * stl_joint( stl_lat, 4.0 * stl_w + 8.0, 0.008, stl_fl ) * stl_keep( 0.4, stl_px );
 		}
+		if ( stl_plate && stl_part == STL_PART_PLATE ) {
+			// A junction is repaved in pieces and patched where the turning wheels tear it:
+			// broad areas a shade apart and tar patches, in the world's own frame.
+			stl_c *= 1.0 - 0.1 * smoothstep( 0.42, 0.58, stl_broad ) - 0.05 * smoothstep( 0.5, 0.7, stl_mid );
+			if ( stl_px < 1.6 ) {
+				vec2 stl_pg = stl_wp / vec2( 7.0, 5.0 );
+				float stl_pr = stl_hash( floor( stl_pg ) + 23.0 );
+				if ( stl_pr > 0.8 ) {
+					vec2 stl_ph = vec2( 0.1 + 0.3 * fract( stl_pr * 17.3 ), 0.12 + 0.3 * fract( stl_pr * 41.7 ) );
+					vec2 stl_pd = ( abs( fract( stl_pg ) - 0.5 ) - stl_ph ) * vec2( 7.0, 5.0 );
+					float stl_pe = 0.02 + stl_px * 0.7;
+					stl_c *= mix( 1.0, STL_PATCH_DARK, ( 1.0 - smoothstep( -stl_pe, stl_pe, max( stl_pd.x, stl_pd.y ) ) ) * stl_keep( 1.6, stl_px ) );
+				}
+			}
+		}
 		// Sealed cracks, on the aged surface only, while a pixel is well under a hand wide.
 		float stl_ck = stl_keep( 0.12, stl_px ) * ( 1.0 - stl_new );
 		if ( stl_ck > 0.001 ) {

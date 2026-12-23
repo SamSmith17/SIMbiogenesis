@@ -60,6 +60,8 @@ const MARK_CLEAR := 0.5
 const STOP_AHEAD := 6.0
 ## No centre line on a street narrower than this half width.
 const MIN_CENTRE_HALF_W := 2.6
+## A deck narrower than this (half its paved width, m) gets no edge lines.
+const DECK_EDGE_MIN_HALF_W := 1.5
 
 ## A mapped node this close to a street's middle line is on it (m).
 const NODE_ON_M := 1.5
@@ -234,6 +236,15 @@ static func paint_code(cls: String, surface: int, oneway: int, lanes: int, half_
 	if oneway != 0 and lanes < 2:
 		lane = false
 	return centre + (PAINT_EDGE if edge else 0) + (PAINT_LANES if lane else 0)
+
+
+## On a bridge the carriageway's edge is always lined (phase 5c): there is no verge to
+## show where it ends, and the parapet stands right beside it. Paved streets wide
+## enough for a car only; whatever else the street is painted with stays.
+static func deck_paint(code: int, surface: int, half_w: float) -> int:
+	if (surface != SURF_ASPHALT and surface != SURF_CONCRETE) or half_w < DECK_EDGE_MIN_HALF_W:
+		return code
+	return code | PAINT_EDGE
 
 
 ## What a junction's plate is made of: the surface most of its arms' width has

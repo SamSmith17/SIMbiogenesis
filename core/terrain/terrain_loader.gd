@@ -7008,6 +7008,9 @@ func on_city_roads_changed() -> void:
 	_camp_excl_index = null
 	if _sward != null and is_instance_valid(_sward):
 		_sward.invalidate()   # the grass keeps off the roads it was given
+	var wn := get_node_or_null("WaterNetwork") as WaterNetwork
+	if wn != null:
+		wn.request_rebuild()   # the beds under bridges
 	if _built:   # also while the load goes on: its own build may already have the old roads
 		_start_road_graph_build()
 
@@ -7059,10 +7062,51 @@ func city_terrain_root() -> Node:
 ## Outlines of the mapped water, for what a bridge must clear.
 func city_water_outlines() -> Array:
 	var out: Array = []
+	if not _drawn_water_areas.is_empty():
+		for a: Dictionary in _drawn_water_areas:
+			out.append({"pts": a["points"], "area": {"ys": a.get("ys", PackedFloat32Array()), "grid": a.get("grid", {})}})
+		return out
 	for w: Variant in _water_data:
 		if w is Dictionary and (w as Dictionary).get("points") is PackedVector2Array \
 				and not (w as Dictionary).has("centerline") and (w["points"] as PackedVector2Array).size() >= 3:
-			out.append(w["points"])
+			out.append({"pts": w["points"]})
+	return out
+
+
+## With streets drawn, mapped bridges stand on their own (phase 5b): what the carver
+## needs to leave them out of the ground it keeps over a bed. {} = keep them all.
+func bridge_rule_for_beds() -> Dictionary:
+	if not city_streets_drawn():
+		return {}
+	return {"centre": SiteCentre.xz(self), "max_m": CityStreets.MAX_REACH_M,
+		"max_tiles": CityStreets.max_tiles_for(_city.streets()._quality())}
+
+
+## The carved streams a street may cross: [{pts, w (bank to bank, m), bed (m)}].
+func city_stream_lines() -> Array:
+	var out: Array = []
+	var net := water_network()
+	if net == null or not bool(net.layer.setting("carve_enabled")):
+		return out
+	for f: Dictionary in net.features():
+		if not bool(f.get("carve", true)) or bool(f.get("covered", false)):
+			continue
+		var pts: Variant = f.get("points")
+		var sec: Dictionary = f.get("section", {})
+		if not (pts is PackedVector2Array) or (pts as PackedVector2Array).size() < 2:
+			continue
+		var modes: Array = f.get("modes", [])
+		var bed := maxf(float(sec.get("bed_w", 2.0)), 0.4)
+		var w := bed + 2.0 * float(sec.get("depth", 0.6)) * maxf(float(sec.get("bank_slope", 1.5)), 0.05)
+		# Only the open stretches: a span that is a culvert or pipe already is under the ground.
+		var run := PackedVector2Array()
+		for i in (pts as PackedVector2Array).size():
+			run.append(pts[i])
+			var open := i < modes.size() and str(modes[i]) == "surface" if not modes.is_empty() else true
+			if not open or i == (pts as PackedVector2Array).size() - 1:
+				if run.size() >= 2:
+					out.append({"pts": run, "w": w, "bed": bed})
+				run = PackedVector2Array()
 	return out
 
 
@@ -7105,8 +7149,8 @@ func city_streets_inputs() -> Dictionary:
 	if not _built or _main == null or _osm_vectors.is_empty():
 		return {}
 	var terrain := _main.get_node_or_null("Terrain") as Node3D
-	if terrain == null or _detail_surface_grid.is_empty():
-		return {}
+	if terrain == null or _detail_surface_grid.is_empty() or water_areas_busy():
+		return {}   # bridges need the water's level
 	_ensure_tile_stack()
 	if _height_field == null or not is_instance_valid(_height_field):
 		_ensure_height_field(terrain)

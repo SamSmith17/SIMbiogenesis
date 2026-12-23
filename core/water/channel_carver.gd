@@ -499,6 +499,12 @@ static func run(job: Dictionary) -> Dictionary:
 	var beds: Array = job.get("beds", [])
 	var bed_half := sampler.detail_half() - PATCH_MARGIN_M
 	var live_beds: Array = []
+	var roads: Array = job.get("roads", [])
+	var gone: Array = []    # bridges that stand on their own
+	if not (job.get("bridge_rule", {}) as Dictionary).is_empty() and not beds.is_empty():
+		gone = SmallBridges.standing(roads, job["bridge_rule"])
+		if not gone.is_empty():
+			roads = roads.filter(func(r: Variant) -> bool: return not gone.has(r))
 	if carve_on and bed_half > 0.0:
 		for a_v in beds:
 			var area: Dictionary = a_v
@@ -509,6 +515,9 @@ static func run(job: Dictionary) -> Dictionary:
 			if footprints.has(bid):
 				continue
 			sigs[bid] = bed_signature(area, bed_half)
+			var over := SmallBridges.sig_over(gone, area["rect"])
+			if over != 0:
+				sigs[bid] = hash([sigs[bid], over])
 			shape_sigs[bid] = sigs[bid]
 			footprints[bid] = keys
 			live_beds.append(area)
@@ -554,7 +563,7 @@ static func run(job: Dictionary) -> Dictionary:
 	var bed_out := {}
 	var bed_keep := {}
 	if not dirty.is_empty() and not live_beds.is_empty():
-		var roads_pre := _roads_in_patch(job.get("roads", []), bed_half)
+		var roads_pre := _roads_in_patch(roads, bed_half)
 		for area_v in live_beds:
 			_rasterise_bed(area_v, bed_half, sampler, dirty, bed_out, e, roads_pre, bed_keep)
 	var tiles := {}

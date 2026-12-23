@@ -97,8 +97,10 @@ static func _push(d: Dictionary, k: Vector2i, v: int) -> void:
 ## Ground under a bridge's deck stays this far below it, and eases back over this much beside it.
 const CAP_GAP := 0.4
 const CAP_SIDE := 6.0
-## The first metres of a deck lie on its abutment.
+## The first metres of a deck lie on its abutment: the ground is held this close under
+## it there, 0.3 m by CAP_END_M.
 const CAP_END_M := 3.0
+const CAP_LIP := 0.03
 ## From there the ground falls away under it at this slope: a sudden drop is lost on
 ## the 1.5 m grid, and people's walking map reads it as a cliff.
 const CAP_FALL := 0.4
@@ -108,15 +110,20 @@ const CAP_FALL := 0.4
 func set_decks(decks: Array, centre: Vector2) -> void:
 	caps.clear()
 	for d: Dictionary in decks:
+		# A footbridge clears the ground as it was laid out over: this only keeps a bank
+		# raised later (a river's bed is carved after the streets) from coming through it.
+		var foot := bool(d.get("foot", false))
 		var pts: PackedVector2Array = d["pts"]
 		var y: PackedFloat32Array = d["y"]
 		var ds := float(d["ds"])
-		var k := ceili(CAP_END_M / ds)
-		for i in range(k, pts.size() - 1 - k):
-			var low := float(d["depth"]) + CAP_GAP
-			var la := minf(low, 0.3 + CAP_FALL * (ds * mini(i, pts.size() - 1 - i) - CAP_END_M))
-			var lb := minf(low, 0.3 + CAP_FALL * (ds * mini(i + 1, pts.size() - 2 - i) - CAP_END_M))
-			caps.append([pts[i], pts[i + 1], y[i] - maxf(la, 0.3), y[i + 1] - maxf(lb, 0.3), float(d["w"]) + 1.0])
+		var low := float(d["depth"]) + CAP_GAP
+		var under := PackedFloat32Array()
+		for i in pts.size():
+			var m := ds * mini(i, pts.size() - 1 - i)
+			var by := lerpf(CAP_LIP, 0.3, m / CAP_END_M) if m < CAP_END_M else 0.3 + CAP_FALL * (m - CAP_END_M)
+			under.append(y[i] - (CAP_LIP if foot else minf(low, by)))
+		for i in pts.size() - 1:
+			caps.append([pts[i], pts[i + 1], under[i], under[i + 1], float(d["w"]) + (0.3 if foot else 1.0), float(d["t"][i]), float(d["t"][i + 1])])
 	tc.clear()
 	if caps.is_empty():
 		return
@@ -148,10 +155,53 @@ func _cap(list: PackedInt32Array, p: Vector2) -> float:
 		var t := (p - a).dot(d) / d.length_squared()
 		if t < 0.0 or t > 1.0:
 			continue
-		var s := absf((p - a).cross(d.normalized())) - float(q[4])
+		var u := d.normalized()
+		var lat := (p - a).dot(Vector2(u.y, -u.x))
+		var s := absf(lat) - float(q[4])
 		if s < CAP_SIDE:
-			out = minf(out, lerpf(q[2], q[3], t) + maxf(s, 0.0))
+			# It leans with the deck.
+			out = minf(out, lerpf(q[2], q[3], t) + lerpf(q[5], q[6], t) * clampf(lat, -float(q[4]), float(q[4])) + maxf(s, 0.0))
 	return out
+
+
+## Tiles worked out early, for what stands on the finished ground (footbridges). `tile`
+## hands them on, so nothing is done twice. Filled by one thread, before the others start.
+var made := {}
+
+
+## The ground as the streets leave it: their banks and cuts are in it.
+class Finished extends StreetGround:
+	var grader: StreetGrader = null
+
+	func at(x: float, z: float) -> float:
+		var gx := x / CELL
+		var gz := z / CELL
+		var i := floori(gx)
+		var j := floori(gz)
+		var fx := gx - i
+		var fz := gz - j
+		return lerpf(lerpf(_h(i, j), _h(i + 1, j), fx), lerpf(_h(i, j + 1), _h(i + 1, j + 1), fx), fz)
+
+	func under(x: float, z: float) -> float:
+		return at(x, z)
+
+	func _h(i: int, j: int) -> float:
+		var key := Vector2i(floori(float(i) / N), floori(float(j) / N))
+		var h := grader.ground.under_sample(i, j, i * CELL, j * CELL)
+		if not (grader.tq.has(key) or grader.tp.has(key) or grader.tc.has(key)):
+			return h
+		if not grader.made.has(key):
+			grader.made[key] = grader.tile(key)
+		return h + (grader.made[key]["delta"] as PackedFloat32Array)[(j - key.y * N) * (N + 1) + i - key.x * N]
+
+
+func finished() -> StreetGround:
+	var f := Finished.new()
+	f.sampler = ground.sampler
+	f.edit = ground.edit
+	f.channel = ground.channel
+	f.grader = self
+	return f
 
 
 ## How far the land may stand off the street at `d` m past the margin.
@@ -161,6 +211,8 @@ static func allow(d: float) -> float:
 
 ## One tile: {key, delta, drop (both (N+1)² row-major), clash, lifted}.
 func tile(key: Vector2i) -> Dictionary:
+	if made.has(key):
+		return made[key]
 	var e := N + 1
 	var x0 := float(key.x * N) * CELL
 	var z0 := float(key.y * N) * CELL
@@ -175,6 +227,9 @@ func tile(key: Vector2i) -> Dictionary:
 	lo.fill(-1e9)
 	hi.fill(1e9)
 	sd.fill(1e9)
+	# 1 = on a street itself, not in the margin past its end: a deck may start there.
+	var on := PackedByteArray()
+	on.resize(e * e)
 	var clash := 0
 	for qi: int in tq.get(key, PackedInt32Array()):
 		var q: Array = quads[qi]
@@ -223,6 +278,7 @@ func tile(key: Vector2i) -> Dictionary:
 				if h + al < hi[k]:
 					hi[k] = h + al
 				if s <= MARGIN and t > 0.0 and t < 1.0:
+					on[k] = 1
 					if low[k] < 1e8 and absf(low[k] - h) > 0.06:
 						clash += 1
 					low[k] = minf(low[k], h)
@@ -258,6 +314,8 @@ func tile(key: Vector2i) -> Dictionary:
 				var al := allow(s - MARGIN) if s > MARGIN else 0.0
 				lo[k] = maxf(lo[k], h - al)
 				hi[k] = minf(hi[k], h + al)
+				if s <= 0.0:
+					on[k] = 1
 				if s <= MARGIN:
 					if s <= 0.0 and low[k] < 1e8 and absf(low[k] - h) > 0.06:
 						clash += 1
@@ -286,7 +344,7 @@ func tile(key: Vector2i) -> Dictionary:
 				var stream := ground.channel != null and ground.channel.get_delta_sample(gi0 + i, gj0 + j) < -STREAM_CUT
 				if not stream:
 					y = clampf(old, lo[k], hi[k]) if lo[k] <= hi[k] else (lo[k] + hi[k]) * 0.5
-			if not cl.is_empty() and sd[k] > MARGIN:
+			if not cl.is_empty() and on[k] == 0:
 				y = minf(y, _cap(cl, Vector2(x, z)))
 			delta[k] = y - old + GHOST_LIFT
 			if sd[k] <= MARGIN:

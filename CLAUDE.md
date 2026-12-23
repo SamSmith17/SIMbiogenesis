@@ -24365,7 +24365,38 @@ will be an hourly balance to look at and learn from, not a simulation: energy, f
   - `RoadGraph.VERSION` 3: ways carry `bridge`.
   - Gates: `Godot.exe.exe --headless --path . --script core/city/deck_selftest.gd` (70) and
     `tools\harness.ps1 -World cordes -RunScript res://tools/checks/city_decks_check.gd -Label city_decks -Timeout 600`.
-  - Not done: the bridges' shape and look (5b, 5c), parking on a deck (getting out drops the vehicle to the road below).
+  - Not done: parking on a deck (getting out drops the vehicle to the road below).
+- **Ramps, bridges, overpasses (slice 5b, 2026-12-23).** `RampJoin` (pure: a ramp takes its road's height and tilt over the merge),
+  `DeckBuilder` (pure: slab, piers every 25 to 35 m clear of any road, rail or water below, rails), `SmallBridges` (footbridges and
+  small decks over streams). `CityDecks` builds a deck over two frames.
+  - The ground is held down under a deck by `StreetGrader`; ground that moves while the streets are worked out starts a new solve.
+  - Bump `CityStreets.CACHE_VERSION` when the solve, the grader or the footbridges change.
+  - Gates: `Godot.exe.exe --headless --path . --script core/city/bridge_selftest.gd` (72) and
+    `tools\harness.ps1 -World cordes -RunScript res://tools/checks/city_ramps_check.gd -Label city_ramps -Timeout 700`
+    (env `CRC_GPU=1` for the cost; `-World berlin` with `CRC_HERE=1` for the bridges only).
+  - Cost: 0.8 ms of GPU beside a long bridge. Known: some short Berlin bridges do not meet their road at one end.
+- **The look of bridges (slice 5c, 2026-12-23).** One material, `core/city/deck.gdshader`, for decks, piers, end walls and barriers; what a
+  face is rides in its vertex colour (`DeckBuilder.K_*`). `BarrierBuilder` (pure): concrete on motorways, W-beam on ramps, pipe rail
+  elsewhere, not drawn past 420 / 220 / 150 m. A plain box inside each deck casts its shadow.
+  - `CityDecks.warm_material` compiles every material behind the loading screen. A StandardMaterial3D compiles only when its RID is
+    asked for (28 ms), so making one early is not enough.
+  - Snow and rain come in through `CityDecks.set_look`, never `snm_local` (that would need the snow list).
+  - Gates: `Godot.exe.exe --headless --path . --script core/city/deck_look_selftest.gd` (42) and
+    `tools\harness.ps1 -World cordes -RunScript res://tools/checks/city_deck_look_check.gd -Label city_deck_look -Timeout 900` (env
+    `CDL_GPU=1` for the cost; `-World berlin` for steel and footbridges).
+- **The grid, hour by hour (slice 6, 2026-12-23).** `GridRuntime` (`CityRuntime.grid()`): what each feeder uses this hour and what makes
+  it. A picture to learn from: it reads the clock and the weather, and nothing in the energy, flow or people code reads it.
+  - Pure: `GridMix` (real yearly mix by US region and country), `GridBalance` (demand from floor area, supply by fuel, losses),
+    `GridTown` (buildings and lamps to feeders, the map of dark houses), `GridFlow` (which way power runs, the load picture), `GridPlace`.
+    Feeder = one connected run of poles; 0 = underground; high-voltage lines from 2048.
+  - Globals `city_grid`, `city_feeders`, `city_dark_tex`, `city_dark_rect`, all cleared on exit. `city_power(feeder)` stays the one
+    answer to "has it power" for wires and lamps; `city_lit(xz)` (city_dark.gdshaderinc) is the houses' one.
+  - Window: Settings -> Terrain -> Streets and power -> "The grid here…" (`GridWindow.open(host, grid)`): the day by fuel, cut a
+    feeder, "Show power moving". Cuts are saved by pole id in the city file (feeder numbers change with the plan).
+  - Gates: `Godot.exe.exe --headless --path . --script core/city/grid_selftest.gd` (50) and
+    `tools\harness.ps1 -World w6ad922917357 -RunScript res://tools/checks/city_grid_check.gd -Label city_grid -Timeout 900`
+    (REAL clicks; also `-World cordes`, `-UserArgs @("--window-size=1280x720")`, env `CGC_GPU=1`).
+  - Not done: power plants and substations (7a), hourly data of the real grid.
 
 ## Known pre-existing runtime errors (not regressions)
 

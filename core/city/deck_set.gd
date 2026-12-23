@@ -153,6 +153,8 @@ func road_y(x: float, z: float, dir: Vector2, layer: int) -> float:
 	var score := 0.8
 	for h: Array in over(x, z):
 		var d: Dictionary = decks[h[0]]
+		if bool(d.get("foot", false)):
+			continue
 		var i := int(h[4])
 		var al: Vector2 = ((d["pts"][i + 1] as Vector2) - d["pts"][i]).normalized()
 		var f := absf(al.dot(dir)) + (0.5 if int(d["layer"]) == layer else 0.0)

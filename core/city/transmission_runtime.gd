@@ -195,6 +195,8 @@ static func _plan_job(job: Dictionary) -> void:
 	var t0 := Time.get_ticks_msec()
 	var inp: Dictionary = job["inp"]
 	var o := TransmissionLayout.plan(inp)
+	# Which way a line really runs is not mapped: drawn toward the town's own substation.
+	GridFlow.orient(o["towers"], o["spans"], GridRuntime.source_of(inp, Vector2.ZERO))
 	var q := PackedVector2Array()
 	for t: Dictionary in o["towers"]:
 		q.append(t["pos"])
@@ -350,13 +352,13 @@ static func _build_job(job: Dictionary) -> void:
 		var buf: PackedFloat32Array = mm.get(key, PackedFloat32Array())
 		var b := x.basis
 		buf.append_array(PackedFloat32Array([b.x.x, b.y.x, b.z.x, xz.x - bat.x, b.x.y, b.y.y, b.z.y, h[i],
-			b.x.z, b.y.z, b.z.z, xz.y - bat.z, float(t["feeder"]), sd, 0.0, 0.0]))
+			b.x.z, b.y.z, b.z.z, xz.y - bat.z, float(int(t["feeder"]) + GridFlow.LINE_BASE), sd, 0.0, 0.0]))
 		mm[key] = buf
 		var far := _far(blocks, xz)
 		var st: WireBuilder.Strip = far["wood" if bool(sp["wood"]) else "steel"]
 		var fx := x.translated(-(far["at"] as Vector3))
 		for l: Array in lines[key]:
-			st.add(fx * (l[0] as Vector3), fx * (l[1] as Vector3), 0.0, l[2], sd, t["feeder"], 1)
+			st.add(fx * (l[0] as Vector3), fx * (l[1] as Vector3), 0.0, l[2], sd, int(t["feeder"]) + GridFlow.LINE_BASE, 1)
 		for f: Vector3 in feet[key]:
 			var w := x * f
 			var lc := _cell(Vector2(w.x, w.z), LEG_CELL_M)
@@ -380,9 +382,11 @@ static func _build_job(job: Dictionary) -> void:
 			ties[mk] = [TowerSpec.match_ties(sa["ties"], sb["ties"], s["n"], turned),
 				TowerSpec.match_ties(sa["shields"], sb["shields"], 2, turned)]
 		var sd := _seed(str(towers[a]["id"]) + str(towers[b]["id"]))
-		var fd: int = towers[a]["feeder"]
+		var fd: int = int(towers[a]["feeder"]) + GridFlow.LINE_BASE
+		var s0 := -float(s["s0"])
+		var dir := -float(s["dir"])
 		for p: Array in ties[mk][0]:
-			st.add(fa * (sa["ties"][p[0]] as Vector3), fb * (sb["ties"][p[1]] as Vector3), s["sag"], R_BUNDLE if s["bundle"] else R_WIRE, sd, fd, SEGS)
+			st.add(fa * (sa["ties"][p[0]] as Vector3), fb * (sb["ties"][p[1]] as Vector3), s["sag"], R_BUNDLE if s["bundle"] else R_WIRE, sd, fd, SEGS, s0, dir, 1.0)
 			wires += 1
 		for p: Array in ties[mk][1]:
 			st.add(fa * (sa["shields"][p[0]] as Vector3), fb * (sb["shields"][p[1]] as Vector3), float(s["sag"]) * 0.8, R_SHIELD, sd, fd, SEGS)
@@ -402,7 +406,7 @@ static func _build_job(job: Dictionary) -> void:
 			blk[w] = null
 			if not arr.is_empty():
 				var am := ArrayMesh.new()
-				am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+				am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, WireBuilder.FORMAT)
 				am.custom_aabb = am.get_aabb().grow(4.0)
 				blk[w] = am
 		blk["hash"] = hash(hs)

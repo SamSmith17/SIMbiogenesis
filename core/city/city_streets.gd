@@ -32,7 +32,7 @@ const LAND_MAX := 2
 const BLOCKS_PER_FRAME := 1
 const REGRADE_DELAY_S := 0.5
 ## 2: the ribbon carries what the street shader paints from (phase 3b).
-const CACHE_VERSION := 4
+const CACHE_VERSION := 13
 ## The longest one step may spend copying tiles for the broad ground's sink.
 const SINK_SLICE_USEC := 1000
 const CACHE_DIR := "user://terrain_cache/city_tiles"
@@ -61,6 +61,8 @@ var _block_keys: Array = []
 var _have := {}                # keys the city layer holds from us
 var _drops := {}               # key -> drop (only for landed tiles)
 var _grader: StreetGrader = null
+var _culverts := {}
+var _decks_sig := 0
 var _decks: Array = []
 var _changed_keys: Array = []
 var _hash := ""
@@ -108,6 +110,7 @@ func _ready() -> void:
 func _look_step() -> void:
 	if state == "ready" and _mat != null:
 		_look.push(_mat, _loader, _job_free_quads())
+		CityDecks.set_look(_look.state())
 
 
 func _job_free_quads() -> Array:
@@ -125,6 +128,7 @@ func set_look_override(o: Dictionary) -> void:
 	_look.override = o
 	if _mat != null:
 		_look.push(_mat, _loader, _job_free_quads())
+		CityDecks.set_look(_look.state())
 
 
 ## The dusty shoulders of the streets, for the grass runtime ({chunk key: [{kind, poly}]}).
@@ -204,17 +208,20 @@ func is_ready() -> bool:
 ## Ready, taken in everywhere, and the broad ground sunk under the tiles.
 func is_settled() -> bool:
 	return state in ["ready", "off"] and not _busy() and _commit_keys.is_empty() and _sink_task < 0 \
-		and not _sink_wanted and _remove.is_empty() and _block_keys.is_empty() and not _tidy_wanted and not _hash_wanted
+		and not _sink_wanted and _remove.is_empty() and _block_keys.is_empty() and not _tidy_wanted and not _hash_wanted \
+		and _regrade.is_empty()
 
 
 ## Edits or carved channels changed the ground on `keys` (TerrainLoader's
 ## composition): the street tiles there are graded again shortly.
 func ground_changed(keys: Array) -> void:
-	if _grader == null or state != "ready":
+	if state == "off" or state == "waiting":
 		return
 	var any := false
 	for k: Variant in keys:
-		if _have.has(k):
+		# While the streets are being worked out nobody knows yet which tiles they
+		# take: keep them all, _start_regrade sorts them.
+		if state != "ready" or _have.has(k):
 			_regrade[k] = true
 			any = true
 	if any:
@@ -275,6 +282,7 @@ func _start() -> void:
 		return
 	_want = false
 	_stale = false
+	_regrade = {}   # this solve reads the ground as it is now
 	_t0 = Time.get_ticks_usec()
 	_job = inp
 	_job["cache_path"] = _cache_path()
@@ -282,6 +290,7 @@ func _start() -> void:
 	_job["max_tiles"] = max_tiles_for(_quality())
 	_job["look"] = _look_inputs()
 	_job["under"] = _under_inputs()
+	_job["streams"] = _loader.call("city_stream_lines") if _loader.has_method("city_stream_lines") else []
 	_job["out"] = {}
 	_full = true
 	state = "solving"
@@ -314,8 +323,9 @@ func _under_inputs() -> Array:
 	var out: Array = []
 	if _loader == null:
 		return out
-	for p: Variant in _loader.call("city_water_outlines") if _loader.has_method("city_water_outlines") else []:
-		out.append({"kind": "water", "pts": p})
+	for w: Dictionary in _loader.call("city_water_outlines") if _loader.has_method("city_water_outlines") else []:
+		w["kind"] = "water"
+		out.append(w)
 	var packs: Variant = _runtime.get("packs") if _runtime != null else null
 	if packs is Dictionary and (packs as Dictionary).get(CityOsmParse.STREETS) is Dictionary:
 		var shift: Vector2 = (_job["look"] as Dictionary).get("offset", Vector2.ZERO)
@@ -358,7 +368,7 @@ static func _solve(job: Dictionary) -> void:
 	var sampler: WaterGroundSampler = job["sampler"]
 	var look: Dictionary = job.get("look", {})
 	var h := inputs_hash(roads, centre, sampler, job["edit"], job["channel"], int(job.get("max_tiles", MAX_TILES)),
-		look_sig(look) + str(hash(job.get("under", []))))
+		look_sig(look) + str(hash([job.get("under", []), job.get("streams", [])])))
 	out["hash"] = h
 	var ground := StreetGround.make(sampler, job["edit"], job["channel"])
 	var saved := read_cache(str(job["cache_path"]), h)
@@ -371,6 +381,8 @@ static func _solve(job: Dictionary) -> void:
 		out["stats"] = saved["stats"]
 		out["grader"] = StreetGrader.make_from(ground, saved["quads"], saved["polys"], float(job["guard"]), centre)
 		out["decks"] = saved["decks"]
+		out["culverts"] = saved["culverts"]
+		out["decks_sig"] = hash([h, (saved["decks"] as Array).size()])
 		(out["grader"] as StreetGrader).set_decks(saved["decks"], centre)
 		out["deltas"] = saved["deltas"]
 		out["drops"] = saved["drops"]
@@ -383,13 +395,21 @@ static func _solve(job: Dictionary) -> void:
 	DeckProfile.mark(net, job.get("under", []))
 	StreetProfile.run(net, ground)
 	var decks := DeckProfile.run(net, ground, job.get("under", []))
-	out["decks"] = decks
 	var marks := StreetLook.marks_for(net, look.get("nodes", {}), look.get("offset", Vector2.ZERO), bool(look.get("left", false)))
 	var ribbon := StreetRibbon.build(net, marks)
 	var grader := StreetGrader.make(ground, ribbon, float(job["guard"]), centre)
 	grader.set_decks(decks, centre)
 	var st := net.stats.duplicate()
 	st.merge(ribbon.stats, true)
+	var feet := SmallBridges.footbridges(roads, centre, reach, net, grader.finished(), job.get("under", []), st)
+	if not feet.is_empty():
+		decks.append_array(feet)
+		grader.made = {}
+		grader.set_decks(decks, centre)
+	st.merge(DeckBuilder.build(net, decks, ground, job.get("under", []), grader.finished()), true)
+	out["decks"] = decks
+	out["culverts"] = SmallBridges.culvert_mesh(SmallBridges.culverts(net, ground, job.get("streams", []), st))
+	out["decks_sig"] = hash([h, decks.size()])
 	st["chains"] = net.chains.size()
 	st["junctions"] = net.clusters.size()
 	var n_marks := 0
@@ -472,6 +492,8 @@ func _after_task() -> void:
 		_hash = str(out["hash"])
 		_blocks = out["blocks"]
 		_decks = out["decks"]
+		_culverts = out["culverts"]
+		_decks_sig = int(out["decks_sig"])
 		var cv: Dictionary = out.get("covers", {})
 		if _covers_sig != _hash:
 			_covers_wanted = true
@@ -643,7 +665,7 @@ func _save_cache() -> void:
 			if not (r["drop"] as PackedFloat32Array).is_empty():
 				drops[_keys[i]] = r["drop"]
 	var d := {"hash": _hash, "reach": reach_m, "quads": _grader.quads, "polys": _grader.polys, "blocks": _blocks,
-		"stats": stats.duplicate(), "deltas": deltas, "drops": drops, "covers": _covers, "decks": _decks}
+		"stats": stats.duplicate(), "deltas": deltas, "drops": drops, "covers": _covers, "decks": _decks, "culverts": _culverts}
 	var path := str(_job.get("cache_path", _cache_path()))
 	WorkerThreadPool.add_task(write_cache.bind(path, d), false, "city street cache")
 
@@ -740,6 +762,8 @@ func _commit_step() -> void:
 
 func _finish() -> void:
 	state = "ready"
+	if _grader != null:
+		_grader.made = {}
 	stats["land_ms"] = StreetNet._ms(_t0)
 	_tidy_wanted = true
 	_hash_wanted = _full
@@ -751,7 +775,7 @@ func _finish() -> void:
 	_res = []
 	_md = []
 	if _runtime != null and _runtime.has_method("decks"):
-		_runtime.call("decks").take(_decks)
+		_runtime.call("decks").take(_decks, _culverts, _decks_sig)
 	changed.emit()
 
 
@@ -818,6 +842,7 @@ static func warm_material() -> ShaderMaterial:
 		# The surface's noises: one small texture, made here once (behind the loading screen).
 		_noise_tex = ImageTexture.create_from_image(StreetLook.noise_image())
 		_shared_mat.set_shader_parameter("street_noise_tex", _noise_tex)
+		CityDecks.warm_material(_noise_tex)   # the bridges' own, with the same noise
 	return _shared_mat
 
 
@@ -861,9 +886,12 @@ func _start_regrade() -> void:
 	if inp.is_empty():
 		_regrade_at = _now() + 1.0
 		return
-	var keys: Array = _regrade.keys()
+	var keys: Array = _regrade.keys().filter(func(k: Variant) -> bool: return _have.has(k))
 	_regrade = {}
+	if keys.is_empty():
+		return
 	_t0 = Time.get_ticks_usec()
+	_grader.made = {}
 	_grader.ground = StreetGround.make(inp["sampler"], inp["edit"], inp["channel"])
 	_job = inp
 	_keys = keys

@@ -46,7 +46,7 @@ static func arms(net: StreetNet, cl: Dictionary, dry: bool) -> Array:
 			var x: Dictionary = list[i]
 			var y: Dictionary = list[j]
 			var th := fposmod(float(y["ang"]) - float(x["ang"]), TAU)
-			if th < deg_to_rad(MERGE_DEG):
+			if th < deg_to_rad(MERGE_DEG) and _overlap(x, y):
 				var small := i if [x["rank"], x["w"]] < [y["rank"], y["w"]] else j
 				var big := j if small == i else i
 				var sa: Array = list[small]["a"]
@@ -65,7 +65,7 @@ static func arms(net: StreetNet, cl: Dictionary, dry: bool) -> Array:
 		var dy: Vector2 = y["d"]
 		var th := fposmod(float(y["ang"]) - float(x["ang"]), TAU)
 		corners.append(null)
-		if n < 2 or th > PI - 0.12 or th < 1e-3:
+		if n < 2 or th > PI - 0.12 or th < 1e-3 or (th < deg_to_rad(MERGE_DEG) and not _overlap(x, y)):
 			continue
 		# Arm i's edge on its counter-clockwise side, arm i+1's on its clockwise side.
 		var pa: Vector2 = x["p"] + dx.orthogonal() * -float(x["w"])
@@ -83,6 +83,15 @@ static func arms(net: StreetNet, cl: Dictionary, dry: bool) -> Array:
 	for i in n:
 		list[i]["corner"] = corners[i]
 	return list
+
+
+## Two arms leaving the same way lie on each other (a slip road), rather than run
+## side by side (the two carriageways of one street).
+static func _overlap(x: Dictionary, y: Dictionary) -> bool:
+	var d := ((x["d"] as Vector2) + (y["d"] as Vector2)).normalized()
+	var a: Vector2 = x["p"] + (x["d"] as Vector2) * 4.0
+	var b: Vector2 = y["p"] + (y["d"] as Vector2) * 4.0
+	return absf((a - b).cross(d)) < (float(x["w"]) + float(y["w"])) * 0.8
 
 
 ## Cut the arms back, build the ring and its triangles into `cl` (poly, tri), and

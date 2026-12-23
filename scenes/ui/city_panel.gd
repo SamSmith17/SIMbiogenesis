@@ -10,6 +10,7 @@ var _guess := {}   # {CityLayer switch: CheckBox}
 var _streets: Label
 var _grid: Label
 var _refresh_btn: Button
+var _open: Button
 
 
 func _ready() -> void:
@@ -33,6 +34,15 @@ func _ready() -> void:
 	box.add_child(FormRow.make("Map data", _streets, "What was found inside the detailed map area, and when."))
 	_grid = _line("city_status_grid")
 	box.add_child(FormRow.make("Power grid", _grid, "High-voltage lines in the wider map, up to 30 km out. Drawn while Streets is on. Where the map leaves a tower out, one is estimated."))
+	_open = Button.new()
+	_open.name = "city_grid"
+	_open.text = "The grid here…"
+	_open.tooltip_text = "What this town uses, hour by hour, what makes it, and its feeders."
+	_open.pressed.connect(func() -> void:
+		if _rt != null:
+			GridWindow.open(get_tree().current_scene, _rt.grid()))
+	UITheme.style_button(_open)
+	box.add_child(_open)
 	_refresh_btn = Button.new()
 	_refresh_btn.name = "city_refresh"
 	_refresh_btn.text = "Download again"
@@ -75,6 +85,7 @@ func refresh() -> void:
 	for what: String in _guess:
 		(_guess[what] as CheckBox).set_pressed_no_signal(_rt.layer.is_on(what))
 		(_guess[what] as CheckBox).disabled = not _rt.streets_on()
+	_open.disabled = not _rt.streets_on()
 	_streets.text = _rt.status_text(CityOsmParse.STREETS)
 	_grid.text = _rt.status_text(CityOsmParse.GRID)
 	var busy := false

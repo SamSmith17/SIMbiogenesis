@@ -22,6 +22,7 @@ var _points: Array = []
 var _shown := -1
 var _t := 0.0
 var _quality := -1
+var _grid: Node = null       # GridRuntime: which feeders are cut
 
 
 func setup(poles: Node, loader: Node) -> void:
@@ -77,9 +78,20 @@ func _fit() -> void:
 
 
 ## Whether a feeder has power, 0..1: the CPU's half of city_power.gdshaderinc.
-func power(_feeder: int) -> float:
+func power(feeder: int) -> float:
 	var xw := get_node_or_null("/root/ExtremeWeather") if is_inside_tree() else null
-	return clampf(float(xw.call("grid_power_pushed")), 0.0, 1.0) if xw != null else 1.0
+	var up := clampf(float(xw.call("grid_power_pushed")), 0.0, 1.0) if xw != null else 1.0
+	return up * (float(_grid.call("feeder_power", feeder)) if _grid != null and is_instance_valid(_grid) else 1.0)
+
+
+## A lamp on a feeder that is cut gives no light (the pool reads each point's share).
+func apply_cuts(grid: Node) -> void:
+	_grid = grid
+	for p: Dictionary in _points:
+		if not p.has("share"):
+			p["share"] = p.get("energy", 1.0)
+		p["energy"] = float(p["share"]) * float(grid.call("feeder_power", int(p["feeder"])))
+	redraw_now()
 
 
 ## How lit the street lights are now, 0..1.

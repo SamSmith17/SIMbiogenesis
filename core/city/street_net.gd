@@ -42,6 +42,7 @@ func _build(roads: Array, cover: Dictionary) -> void:
 	g.region = Rect2(centre - Vector2(reach, reach), Vector2(reach, reach) * 2.0)
 	var box := g.region
 	var tags_of := {}
+	var ways: Array = []
 	for r: Variant in roads:
 		if not (r is Dictionary):
 			continue
@@ -60,9 +61,12 @@ func _build(roads: Array, cover: Dictionary) -> void:
 		var t := src.duplicate()
 		for k in ["access", "motor_vehicle", "vehicle", "motorcar"]:
 			t.erase(k)
-		var wi := g._add_way({"points": pts, "tags": t}, false)
+		ways.append({"pts": pts, "t": t, "src": src, "link": str(src.get("highway", "")).ends_with("_link")})
+	stats["ramps_snapped"] = RampJoin.snap(ways)
+	for w: Dictionary in ways:
+		var wi := g._add_way({"points": w["pts"], "tags": w["t"]}, false)
 		if wi >= 0:
-			tags_of[wi] = src
+			tags_of[wi] = w["src"]
 	g._finish()
 	stats["graph_ms"] = _ms(t0)
 	var wd := PackedFloat32Array()

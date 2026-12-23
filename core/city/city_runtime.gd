@@ -29,6 +29,7 @@ var _streets: CityStreets = null
 var _poles: CityPoles = null
 var _towers: TransmissionRuntime = null
 var _decks: CityDecks = null
+var _grid: GridRuntime = null
 ## What stands over the ground, null while there is no bridge (one read for a query).
 var deck_set: DeckSet = null
 
@@ -76,6 +77,8 @@ func set_streets(on: bool) -> void:
 			_towers.clear()
 		if _poles != null and is_instance_valid(_poles):
 			_poles.clear()
+		if _grid != null and is_instance_valid(_grid):
+			_grid.clear()
 		streets().clear()
 		if _decks != null and is_instance_valid(_decks):
 			_decks.clear()
@@ -103,6 +106,16 @@ func poles() -> CityPoles:
 			if streets_on():
 				poles().request())
 	return _poles
+
+
+## The town's power by the hour and its feeders (slice 6).
+func grid() -> GridRuntime:
+	if _grid == null or not is_instance_valid(_grid):
+		_grid = GridRuntime.new()
+		_grid.name = GridRuntime.NODE_NAME
+		_grid.setup(self, _loader)
+		add_child(_grid)
+	return _grid
 
 
 ## The high-voltage lines and their towers, over the whole world square (slice 4b).
@@ -192,8 +205,11 @@ func _on_pack(kind: String, key: String, pack: Dictionary) -> void:
 			_streets.request()   # the mapped stop lines and crossings came in (a saved copy answers if nothing moved)
 		if streets_on() and _poles != null and is_instance_valid(_poles):
 			_poles.request()
-	elif streets_on() and _towers != null and is_instance_valid(_towers):
-		_towers.request()
+	elif streets_on():
+		if _towers != null and is_instance_valid(_towers):
+			_towers.request()
+		if _poles != null and is_instance_valid(_poles) and _poles.state != "off":
+			_poles.request()     # where the town's power comes in
 	changed.emit()
 
 

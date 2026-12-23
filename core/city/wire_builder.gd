@@ -13,6 +13,8 @@ const SEG_FAR := 3
 const R_PRIMARY := 0.007
 const R_SECOND := 0.014
 const R_DROP := 0.010
+## What a Strip's arrays carry besides the usual: CUSTOM0 = two floats.
+const FORMAT := Mesh.ARRAY_CUSTOM_RG_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
 
 
 static func sag_for(ln: float, drop: bool = false) -> float:
@@ -48,9 +50,13 @@ class Strip:
 	var n := PackedVector3Array()     # along the wire
 	var uv := PackedVector2Array()    # which side, half width
 	var uv2 := PackedVector2Array()   # how far it may swing, seed + feeder
+	var c0 := PackedFloat32Array()    # metres of wire from the feed, share of its power carried
 	var ix := PackedInt32Array()
 
-	func add(a: Vector3, b: Vector3, sag: float, r: float, seed01: float, feeder: int, segs: int) -> void:
+	## `s0` = metres from the feed at a, `dir` 1 when power runs from a to b, -1 the other way.
+	func add(a: Vector3, b: Vector3, sag: float, r: float, seed01: float, feeder: int, segs: int,
+			s0 := 0.0, dir := 1.0, carry := 0.0) -> void:
+		var ln := a.distance_to(b)
 		var base := v.size()
 		var d := b - a
 		for i in segs + 1:
@@ -63,6 +69,8 @@ class Strip:
 				n.append(tan)
 				uv.append(Vector2(s, r))
 				uv2.append(Vector2(sw, float(feeder) + seed01 * 0.99))
+				c0.append(s0 + dir * ln * t)
+				c0.append(carry)
 			if i < segs:
 				var k := base + i * 2
 				ix.append_array([k, k + 1, k + 2, k + 1, k + 3, k + 2])
@@ -76,6 +84,7 @@ class Strip:
 		a[Mesh.ARRAY_NORMAL] = n
 		a[Mesh.ARRAY_TEX_UV] = uv
 		a[Mesh.ARRAY_TEX_UV2] = uv2
+		a[Mesh.ARRAY_CUSTOM0] = c0
 		a[Mesh.ARRAY_INDEX] = ix
 		return a
 

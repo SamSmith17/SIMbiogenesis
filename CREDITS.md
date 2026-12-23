@@ -228,6 +228,24 @@ usage; confirm each provider's live attribution string before release.**
   - Attribution required: yes · Share-alike: yes · Commercial OK: yes
   - Status: pending-verification
 
+- **EPA eGRID2023** — what makes the power in a US town (`core/city/grid_mix.gd`).
+  - Source: https://www.epa.gov/egrid
+  - License: `public-domain-us-gov` · Attribution: "Grid mix by region: US EPA eGRID2023"
+  - Attribution required: no · Share-alike: no · Commercial OK: yes
+  - Status: verified
+
+- **Our World in Data / Ember** — the electricity mix by country (`core/city/grid_mix.gd`).
+  - Source: https://ourworldindata.org/grapher/share-elec-by-source
+  - License: `CC-BY-4.0` · Attribution: **"Electricity mix by country: Ember and other sources, via Our World in Data (CC BY 4.0)"**
+  - Attribution required: yes · Share-alike: no · Commercial OK: yes
+  - Status: pending-verification (Ember's own terms)
+
+- **US EIA** — how much homes and businesses use, and what is lost on the way (`core/city/grid_balance.gd`).
+  - Source: https://www.eia.gov/tools/faqs/
+  - License: `public-domain-us-gov` · Attribution: "Home and building electricity use: US EIA"
+  - Attribution required: no · Share-alike: no · Commercial OK: yes
+  - Status: verified
+
 - **Esri World Imagery** — aerial drape / ortho roofs / hyper patch / the 3D globe.
   - Source: Esri World Imagery XYZ tiles
   - License: proprietary-but-usable-with-credit · Attribution: use the string from

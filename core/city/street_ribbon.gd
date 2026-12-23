@@ -13,6 +13,8 @@ extends RefCounted
 const BLOCK_M := 400.0
 ## How far a junction plate's skirt and a soft edge drop (m).
 const PLATE_SKIRT := 0.35
+## How far a plate's skirt's normal leans out from straight up.
+const SKIRT_LEAN := 0.5
 const SOFT_EDGE_W := 0.45
 const SOFT_EDGE_DROP := 0.16
 ## A run between stations may bend this little in height (m) or tilt (rise per m).
@@ -52,11 +54,12 @@ func _build(net: StreetNet, marks: Dictionary) -> void:
 		var c: Dictionary = net.chains[ci]
 		if c["dead"]:
 			continue
-		if c["bridge"]:
-			if not _bridge_on_ground(c):
+		if c["bridge"] and not c.has("hs"):
+			if c.has("dk"):
+				tris += _on_deck(net, bl, c)
+			else:
 				stats["bridge_left_m"] = float(stats.get("bridge_left_m", 0.0)) + float(c["L"])
-				c.erase("hs")
-				continue
+			continue
 		if not c.has("hs"):
 			continue
 		var hs: PackedFloat32Array = c["hs"]
@@ -115,7 +118,8 @@ func _build(net: StreetNet, marks: Dictionary) -> void:
 			var a3 := Vector3(p.x, StreetProfile.plane_h(pl, p), p.y)
 			var b3 := Vector3(q.x, StreetProfile.plane_h(pl, q), q.y)
 			var o := (q - p).orthogonal()
-			var out := Vector3(o.x, 0, o.y).normalized()
+			# Lit like the ground it falls into: as a wall it was a dark band from low down.
+			var out := (Vector3(o.x, 0, o.y).normalized() * SKIRT_LEAN + Vector3.UP).normalized()
 			_quad(b, a3, b3, b3 - Vector3(0, PLATE_SKIRT, 0), a3 - Vector3(0, PLATE_SKIRT, 0), out, skirt,
 				Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO)
 			tris += 2
@@ -137,10 +141,21 @@ func _build(net: StreetNet, marks: Dictionary) -> void:
 	stats["quads"] = quads.size()
 
 
-## A bridge whose deck the ground keeps close to is drawn as a street; the rest
-## wait for real bridges (phase 5b).
-static func _bridge_on_ground(c: Dictionary) -> bool:
-	return c.has("hs")   # StreetProfile.deck_on_ground already left the rest without heights
+## The street carried on across its bridge: drawn, but never in `quads`, so the ground
+## below is not graded to it.
+func _on_deck(net: StreetNet, bl: Dictionary, c: Dictionary) -> int:
+	var v := c.duplicate()
+	v.merge(c["dk"], true)
+	v["on_deck"] = true
+	var look := chain_look(net, v)
+	look["paint"] = StreetLook.deck_paint(int(look["paint"]), int(look["surface"]), float(v["w"]))
+	v["fwd"] = look["fwd"]
+	var st := stations(v)
+	var n := 0
+	for i in st.size() - 1:
+		n += _strip(_block(bl, ((st[i][0] as Vector2) + st[i + 1][0]) * 0.5), st[i], st[i + 1], v, look, StreetLook.mark_near([], 0.0))
+	stats["deck_ribbon_m"] = float(stats.get("deck_ribbon_m", 0.0)) + float(c["L"])
+	return n
 
 
 static func _block(bl: Dictionary, p: Vector2) -> Array:
@@ -251,6 +266,9 @@ static func cross_section(c: Dictionary) -> Array:
 			[wt, -PLATE_SKIRT, StreetLook.PART_SKIRT]]
 	else:
 		pos = [[w, 0.0, road], [w + SOFT_EDGE_W, -SOFT_EDGE_DROP, StreetLook.PART_SOFT]]
+	if bool(c.get("on_deck", false)):   # the bridge's own edge takes over from here
+		neg = neg.slice(1)
+		pos = pos.slice(0, -1)
 	return neg + [[0.0, 0.0, road]] + pos
 
 
