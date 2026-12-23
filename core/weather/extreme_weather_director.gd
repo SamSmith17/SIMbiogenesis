@@ -148,6 +148,11 @@ var _flood_sig := ""
 ## Kp series (SolarStormOverlay) only while extreme weather is on.
 var _solars: Array = []
 var _solars_path := ""
+## The player's own power cuts (F-061 P6): they work with extreme weather off too.
+var _outages: Array = []
+var _outages_path := ""
+## Moves when a power cut is added, moved or removed (the house timelines key on it).
+var outage_rev := 0
 var _solar_sig := ""
 ## round(abs hours * 60) -> how far the grid is down. Cleared with the memo.
 var _grid_cache: Dictionary = {}
@@ -203,6 +208,7 @@ func _process(delta: float) -> void:
 	_push_floods()
 	_load_solars()
 	_push_solars()
+	_load_outages()
 	# Build the climatology profile as soon as Main and the weather series are
 	# up, rather than waiting on alert history. Most sites have no NWS zone at
 	# all, and a zone that never resolves would otherwise leave the settings tab
@@ -798,6 +804,9 @@ func _space_sample(abs_hours: float, out: Dictionary) -> void:
 ## How far the grid is down at an instant, for anything that wants to know (0..1): the same number the
 ## blackout hazard has, and the same the town's lights follow.
 func grid_down_at(abs_hours: float) -> float:
+	# The player's own power cut, before the switch: it works with disasters off.
+	if OutageEvent.down_at(_outages, abs_hours):
+		return 1.0
 	var sev := 0.0
 	if is_enabled() and ExtremeWeatherPrefs.is_active("blackout"):
 		sev = _grid_sev(abs_hours)
@@ -839,6 +848,126 @@ func _push_grid_power(abs_hours: float) -> void:
 			_main_node.call("show_toast", "%s The grid is down. The town goes dark; a system of your own keeps its lights." % HazardCatalog.icon("blackout"), 2, 7.0)  # ToastUI.Level.WARN
 		else:
 			_main_node.call("show_toast", "%s The grid is back." % HazardCatalog.icon("blackout"), 0, 5.0)  # ToastUI.Level.INFO
+
+
+## --- the player's power cuts (F-061 P6) -------------------------------------------
+
+func outages() -> Array:
+	_resolve_main()
+	_load_outages()
+	return _outages.duplicate(true)
+
+
+func set_outages(list: Array) -> void:
+	_resolve_main()
+	_load_outages()
+	_outages = OutageEvent.clean_list(list)
+	_save_outages()
+	outage_rev += 1
+	invalidate()
+
+
+## Adds a power cut. The record kept, {} when refused (not a cut, or OutageEvent.MAX already).
+func add_outage(raw: Dictionary) -> Dictionary:
+	var ev := OutageEvent.clean(raw)
+	if ev.is_empty():
+		return {}
+	var list := outages().filter(func(e: Dictionary) -> bool: return e["id"] != ev["id"])
+	if list.size() >= OutageEvent.MAX:
+		return {}
+	list.append(ev)
+	set_outages(list)
+	return ev
+
+
+## Rename, move or change the length of one: patch keys from_h, hours, label.
+func edit_outage(id: String, patch: Dictionary) -> bool:
+	var list := outages()
+	if not list.any(func(e: Dictionary) -> bool: return str(e["id"]) == id):
+		return false
+	set_outages(OutageEvent.edited(list, id, patch))
+	return true
+
+
+func remove_outage(id: String) -> bool:
+	var list := outages().filter(func(e: Dictionary) -> bool: return e["id"] != id)
+	if list.size() == _outages.size():
+		return false
+	set_outages(list)
+	return true
+
+
+## The spans [{from_h, to_h}] the grid is down (0.5 or more) between a_h and b_h, joined: the
+## player's cuts, a solar storm's blackout (with extreme weather and the hazard on), a blackout
+## preview. What a house with its own service reads.
+func grid_outage_spans(a_h: float, b_h: float) -> Array:
+	_load_outages()
+	var spans: Array = []
+	for e: Dictionary in _outages:
+		if float(e["to_h"]) > a_h and float(e["from_h"]) < b_h:
+			spans.append({"from_h": float(e["from_h"]), "to_h": float(e["to_h"])})
+	if is_enabled() and ExtremeWeatherPrefs.is_active("blackout"):
+		var half := SolarStormEvent.BLACKOUT_RAMP_H * 0.5
+		for so: Dictionary in _solars:
+			var w := SolarStormEvent.blackout_window(so)
+			if w.size() == 2:
+				var f := float(w[0])
+				var t := float(w[1])
+				var r := minf(SolarStormEvent.BLACKOUT_RAMP_H, (t - f) * 0.5) * 0.5
+				if r > 0.0 and t - r > f + r and t - r > a_h and f + r < b_h:
+					spans.append({"from_h": f + minf(r, half), "to_h": t - minf(r, half)})
+	if not _forced.is_empty() and str(_forced.get("id", "")) == "blackout" and float(_forced["severity"]) >= 0.5:
+		var fa := float(_forced["from_abs"])
+		var fb := float(_forced["to_abs"])
+		var dur := fb - fa
+		if dur > 0.0:
+			var u := _smooth_inverse(0.5 / float(_forced["severity"]))
+			spans.append({"from_h": fa + dur * RAMP_IN_FRAC * u, "to_h": fb - dur * RAMP_OUT_FRAC * u})
+	return OutageEvent.merged(spans)
+
+
+## x in 0..1 where smoothstep(0, 1, x) = y.
+static func _smooth_inverse(y: float) -> float:
+	var lo := 0.0
+	var hi := 1.0
+	for _i in 40:
+		var m := (lo + hi) * 0.5
+		if smoothstep(0.0, 1.0, m) < y:
+			lo = m
+		else:
+			hi = m
+	return (lo + hi) * 0.5
+
+
+func _load_outages() -> void:
+	var ld := TerrainSurfaceQuery.find_terrain_loader(_main_node) if _main_node != null else null
+	var path := ""
+	if ld != null:
+		var lat: Variant = ld.get("_lat")
+		var lon: Variant = ld.get("_lon")
+		if lat is float and lon is float and not (is_zero_approx(lat) and is_zero_approx(lon)):
+			path = WorldPaths.site_file("outages", float(lat), float(lon))
+	if path == _outages_path:
+		return
+	_outages_path = path
+	_outages = []
+	outage_rev += 1
+	if not path.is_empty() and FileAccess.file_exists(path):
+		var d: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+		if d is Dictionary:
+			_outages = OutageEvent.clean_list((d as Dictionary).get("events", []))
+
+
+func _save_outages() -> void:
+	if _outages_path.is_empty():
+		return
+	if _outages.is_empty():
+		if FileAccess.file_exists(_outages_path):
+			DirAccess.remove_absolute(_outages_path)
+		return
+	var f := FileAccess.open(_outages_path, FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify({"v": 1, "events": _outages}, "\t", true, true))
 
 
 ## --- floods (F-048 slice 9) ---------------------------------------------------------

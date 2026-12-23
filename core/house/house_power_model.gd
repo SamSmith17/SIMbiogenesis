@@ -39,6 +39,8 @@ const STATES_FURN := ["idle", "heating", "no_power", "no_gas", "off"]
 const BAND_C := 0.5                ## thermostat band [E]
 const BTUH_W := 0.29307107         ## 1 Btu/h in W
 const START_S := 6.0               ## pull or key until it runs [E]
+## A battery's efficiency each way, the site battery's own (EnergyTimeline.step_soc). [E]
+const BAT_EFF := 0.95
 const VOLTS_1P := 120.0
 const VOLTS_2P := 240.0
 
@@ -182,6 +184,7 @@ static func apply_op(spec: Dictionary, s: Dictionary, op: Dictionary) -> String:
 				s["gen"] = "starting"
 				s["gen_s"] = 0.0
 				s["alt_over"] = 0
+				s["auto_gen"] = false   # started by hand: the automatic switch does not stop it
 		"gen_stop":
 			if str(s["gen"]) != "empty":
 				s["gen"] = "off"
@@ -222,7 +225,10 @@ static func _automatic(spec: Dictionary, s: Dictionary, utility_up: bool, dt_s: 
 	if not utility_up:
 		if float(s["u_s"]) >= float(tr["detect_s"]) and ["off", "cooling"].has(str(s["gen"])) and float(s["fuel_l"]) > 0.0:
 			s["gen"] = "starting"
-			s["gen_s"] = 0.0
+			s["auto_gen"] = true
+			# started detect_s after the utility went, part-way into this step: _advance_gen then
+			# adds the whole step, so the clock ends at the seconds it has really run
+			s["gen_s"] = clampf(float(s["u_s"]) - float(tr["detect_s"]) - dt_s, -dt_s, 0.0)
 		if alt_ready(spec, s):
 			s["pos"] = "alternate"
 	else:
@@ -231,9 +237,14 @@ static func _automatic(spec: Dictionary, s: Dictionary, utility_up: bool, dt_s: 
 			if str(s["gen"]) == "running":
 				s["gen"] = "cooling"
 				s["gen_s"] = 0.0
+		elif str(s["pos"]) == "utility" and bool(s.get("auto_gen", false)) and ["starting", "running"].has(str(s["gen"])):
+			# the utility back before the switch moved: do not transfer, cool down and stop
+			s["gen"] = "cooling"
+			s["gen_s"] = 0.0
 		if str(s["gen"]) == "cooling" and float(s["gen_s"]) >= float(tr["cooldown_s"]):
 			s["gen"] = "off"
 			s["gen_s"] = 0.0
+			s["auto_gen"] = false
 
 
 static func _advance_gen(spec: Dictionary, s: Dictionary, dt_s: float) -> void:
@@ -420,7 +431,13 @@ static func step(spec: Dictionary, state: Dictionary, inp: Dictionary, dt_h: flo
 			furnace_powered = furnace_powered and src.get(furn_c, HouseTransfer.SRC_NONE) != HouseTransfer.SRC_ALTERNATE
 	else:
 		s["alt_over"] = 0
-	# 10. fuel, charge, gas
+	# 10. fuel, charge, gas. A generator that became ready part-way through this step carried
+	# the circuits for only the seconds after that (alt_s); a battery's inverter at once.
+	var alt_s := dt_s
+	if str(spec["alternate"]) == "generator" and alt_w > 0.0:
+		var warm := float((spec["generator"] as Dictionary).get("start_s", START_S)) + float(tr["warmup_s"])
+		alt_s = clampf(float(s["gen_s"]) - warm, 0.0, dt_s)
+	alt_w *= alt_s / maxf(dt_s, 1e-9)
 	var g: Dictionary = spec["generator"]
 	if str(spec["alternate"]) == "generator" and ["starting", "running", "cooling", "tripped"].has(str(s["gen"])):
 		var lw := alt_w if str(s["gen"]) == "running" else 0.0
@@ -433,15 +450,19 @@ static func step(spec: Dictionary, state: Dictionary, inp: Dictionary, dt_h: flo
 		var b: Dictionary = spec["battery"]
 		var cap := float(b["kwh"])
 		var floor_kwh := cap * float(b["floor"])
-		if alt_w > 0.0:
+		# with the house moved onto it and the grid out, the inverter is on: it draws its idle
+		# even when nothing on the battery's circuits is running
+		if alt_w > 0.0 or (str(s["pos"]) == "alternate" and not u and str(s["bat"]) != "overload"):
 			s["bat"] = "discharging"
-			s["soc_kwh"] = maxf(float(s["soc_kwh"]) - (alt_w + float(b["idle_w"])) * dt_h / 1000.0, 0.0)
-			if float(s["soc_kwh"]) <= floor_kwh:
+			# the inverter's idle draw on top while it carries the house; 95 % out (step_soc)
+			s["soc_kwh"] = EnergyTimeline.step_soc(float(s["soc_kwh"]), 0.0, 0.0, (alt_w + float(b["idle_w"])) / 1000.0,
+				dt_h, cap, BAT_EFF, BAT_EFF, floor_kwh)
+			if float(s["soc_kwh"]) <= floor_kwh + 1e-9:
 				s["bat"] = "empty"
-		elif u and str(s["bat"]) != "overload" and float(s["soc_kwh"]) < cap:
+		elif u and str(s["bat"]) != "overload" and float(s["soc_kwh"]) < cap - 1e-9:
 			s["bat"] = "charging"
-			var add := float(b["charge_w"]) * dt_h / 1000.0
-			s["soc_kwh"] = minf(float(s["soc_kwh"]) + add, cap)
+			s["soc_kwh"] = EnergyTimeline.step_soc(float(s["soc_kwh"]), float(b["charge_w"]) / 1000.0, 0.0, 0.0,
+				dt_h, cap, BAT_EFF, BAT_EFF, floor_kwh)
 			util_w += float(b["charge_w"])
 		elif str(s["bat"]) != "overload":
 			s["bat"] = "standby" if float(s["soc_kwh"]) > floor_kwh else "empty"
@@ -479,7 +500,7 @@ static func step(spec: Dictionary, state: Dictionary, inp: Dictionary, dt_h: flo
 	var sample := {"h": h, "u": u, "pos": str(s["pos"]), "gen": str(s["gen"]), "bat": str(s["bat"]),
 		"temp_c": float(s["temp_c"]), "out_c": out_c, "fuel_l": float(s["fuel_l"]), "soc_kwh": float(s["soc_kwh"]),
 		"furnace": furn_state, "heat_w": heat_w, "gas_kwh": gas_kwh, "util_w": util_w, "alt_w": alt_w,
-		"total_w": util_w + alt_w, "src": src_s, "open": open, "load_w": loads, "limit_w": limit_w,
+		"total_w": util_w + alt_w, "alt_s": alt_s if alt_w > 0.0 else 0.0, "src": src_s, "open": open, "load_w": loads, "limit_w": limit_w,
 		"limit_by": str(lim[1]), "main_open": main_off or not bool((s["main"] as Dictionary).get("closed", true)),
 		"note": " ".join(notes)}
 	return {"state": s, "sample": sample}

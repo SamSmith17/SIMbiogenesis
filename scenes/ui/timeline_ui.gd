@@ -2005,6 +2005,7 @@ const STORM_COLOR := Color(0.55, 0.75, 1.0)
 const FIRE_COLOR := Color(1.0, 0.5, 0.2)
 const FLOOD_COLOR := Color(0.35, 0.5, 0.65)
 const SOLAR_COLOR := Color(0.62, 0.9, 0.5)
+const OUTAGE_COLOR := Color(0.95, 0.42, 0.62)
 const STORM_PREFIX := "storm:"
 var _storm_events: Array = []
 var _storm_sums: Dictionary = {}
@@ -2053,6 +2054,14 @@ func _storm_refresh(win_start : float = -INF, span : float = INF) -> void:
 		sod["band_kind"] = "solar"
 		_storm_events.append(sod)
 		_storm_sums[str(sod["id"])] = SolarStormPlan.band(sod)
+	# The player's power cuts (F-061 P6): their own colour, never dimmed (they work with disasters off).
+	var cuts: Array = xw.call("outages") if xw.has_method("outages") else []
+	for oc: Variant in cuts:
+		var ocd := (oc as Dictionary).duplicate()
+		ocd["band_kind"] = "outage"
+		_storm_events.append(ocd)
+		_storm_sums[str(ocd["id"])] = {"hits": true, "first_h": float(ocd["from_h"]), "last_h": float(ocd["to_h"]),
+			"peak_h": float(ocd["from_h"]), "closest_h": float(ocd["from_h"])}
 
 
 func _fire_map(id : String) -> Dictionary:
@@ -2073,8 +2082,14 @@ static func _is_solar(ev : Dictionary) -> bool:
 	return str(ev.get("band_kind", "")) == "solar"
 
 
+static func _is_outage(ev : Dictionary) -> bool:
+	return str(ev.get("band_kind", "")) == "outage"
+
+
 ## Words for any band kind.
 func _band_words(ev : Dictionary, id : String) -> String:
+	if _is_outage(ev):
+		return OutageEvent.words(ev, ClimelapseExportOptions.timecode_at) + "\n" + I18n.t(OutageEvent.LIMITS)
 	if _is_flood(ev):
 		return FloodPlan.words(ev, _flood_map(id))
 	if _is_solar(ev):
@@ -2121,10 +2136,11 @@ func _draw_storm_bands(lane_y : float, win_start : float, span : float, w : floa
 		x0 = clampf(x0, 0.0, w)
 		x1 = clampf(x1, 0.0, w)
 		var wide := maxf(x1 - x0, 2.0)
-		var al := (0.6 if hit else 0.22) * dim
-		var bcol := SOLAR_COLOR if _is_solar(ev) else (FLOOD_COLOR if _is_flood(ev) else (FIRE_COLOR if _is_fire(ev) else STORM_COLOR))
+		var edim := 1.0 if _is_outage(ev) else dim
+		var al := (0.6 if hit else 0.22) * edim
+		var bcol := OUTAGE_COLOR if _is_outage(ev) else SOLAR_COLOR if _is_solar(ev) else (FLOOD_COLOR if _is_flood(ev) else (FIRE_COLOR if _is_fire(ev) else STORM_COLOR))
 		_track.draw_rect(Rect2(x0, y, wide, STORM_BAND_H), Color(bcol, al), true)
-		if hit:
+		if hit and not _is_outage(ev):
 			var pk := (float(sm["peak_h"]) - win_start) / span * w
 			var pw := maxf((x1 - x0) * 0.3, 2.0)
 			_track.draw_rect(Rect2(clampf(pk - pw * 0.5, 0.0, w), y, pw, STORM_BAND_H),
@@ -2133,7 +2149,7 @@ func _draw_storm_bands(lane_y : float, win_start : float, span : float, w : floa
 		var over := wide > 60.0
 		_track.draw_string(fnt, Vector2(x0 + 3.0, y - 1.0) if over else Vector2(x1 + 4.0, y + STORM_BAND_H),
 			I18n.t(str(ev.get("label", ""))), HORIZONTAL_ALIGNMENT_LEFT, wide - 6.0 if over else 90.0, 9,
-			Color(bcol, 0.95 * dim))
+			Color(bcol, 0.95 * edim))
 		_storm_hits.append({"id": id, "x0": x0, "x1": x0 + wide, "y0": y - 3.0, "y1": y + STORM_BAND_H + 3.0})
 
 
@@ -2162,12 +2178,17 @@ func _storm_hover(p : Vector2) -> void:
 	_storm_tip_on = true
 	var ev := _storm_ev(id)
 	_track.tooltip_text = str(ev.get("label", "")) + "\n" + _band_words(ev, id) \
-		+ ("" if _storm_on else "\n" + I18n.t("Extreme weather is off: this storm does not count."))
+		+ ("" if _storm_on or _is_outage(ev) else "\n" + I18n.t("Extreme weather is off: this storm does not count."))
 
 
 ## Left click on a storm band: the clock goes to just before it.
 func _storm_jump(id : String) -> void:
 	var sev := _storm_ev(id)
+	if _is_outage(sev):
+		if _main != null:
+			_main.call("set_absolute_hours", float(sev["from_h"]))
+			_update_display()
+		return
 	var w := SolarStormPlan.watch(sev) if _is_solar(sev) else (FloodPlan.watch(sev, _flood_map(id)) if _is_flood(sev) else (WildfirePlan.watch(sev, _fire_map(id)) if _is_fire(sev) else StormPlan.watch(sev, _storm_site)))
 	if w.is_empty() and _is_solar(sev):
 		w = {"start_h": SolarStormEvent.start_h(sev) - SolarStormPlan.WATCH_LEAD_H}
@@ -2190,6 +2211,17 @@ func _open_storm_menu(id : String, screen_at : Vector2) -> void:
 	_deploy_menu_ids.append(STORM_PREFIX + id)
 	_deploy_menu.add_item(str(_storm_ev(id).get("label", "Storm")), 99)
 	_deploy_menu.set_item_disabled(0, true)
+	if _is_outage(_storm_ev(id)):
+		_deploy_menu.set_item_tooltip(0, OutageEvent.LIMITS)
+		_deploy_menu.add_item("Jump to its start", 10)
+		_deploy_menu.add_item("Rename…", 13)
+		_deploy_menu.add_separator("Length")
+		for i in OutageEvent.LENGTHS_H.size():
+			_deploy_menu.add_item(UiText.duration(float(OutageEvent.LENGTHS_H[i])), 20 + i)
+		_deploy_menu.add_separator()
+		_deploy_menu.add_item("Remove this power cut", 12)
+		_deploy_menu.popup(Rect2i(Vector2i(screen_at), Vector2i.ZERO))
+		return
 	_deploy_menu.add_item("Go to it", 10)
 	_deploy_menu.add_item("Watch it", 11)
 	_deploy_menu.add_separator()
@@ -2200,6 +2232,9 @@ func _open_storm_menu(id : String, screen_at : Vector2) -> void:
 func _on_storm_menu(id : int) -> void:
 	var sid := str(_deploy_menu_ids[0]).substr(STORM_PREFIX.length())
 	var xw := get_node_or_null("/root/ExtremeWeather")
+	if _is_outage(_storm_ev(sid)):
+		_on_outage_menu(sid, id, xw)
+		return
 	match id:
 		10:
 			_storm_jump(sid)
@@ -2232,6 +2267,75 @@ func _on_storm_menu(id : int) -> void:
 				_storm_ms = -10000
 	if _track != null:
 		_track.queue_redraw()
+
+
+## A power cut's menu (F-061 P6): jump, rename, length, remove.
+func _on_outage_menu(sid : String, id : int, xw : Node) -> void:
+	if xw == null:
+		return
+	if id == 10:
+		_storm_jump(sid)
+	elif id == 12:
+		xw.call("remove_outage", sid)
+		_notify("Power cut removed.")
+	elif id == 13:
+		_rename_outage(sid)
+	elif id >= 20 and id < 20 + OutageEvent.LENGTHS_H.size():
+		var hrs := float(OutageEvent.LENGTHS_H[id - 20])
+		xw.call("edit_outage", sid, {"hours": hrs})
+		_notify(I18n.f("The power cut now lasts {len}.", {"len": UiText.duration(hrs)}))
+	_storm_ms = -10000
+	if _track != null:
+		_track.queue_redraw()
+
+
+## A power cut at the playhead, OutageEvent.DEFAULT_H long. The record, {} when refused.
+func add_outage_at_playhead(hours : float = OutageEvent.DEFAULT_H) -> Dictionary:
+	var xw := get_node_or_null("/root/ExtremeWeather")
+	if xw == null or not xw.has_method("add_outage"):
+		return {}
+	var now := _playhead_abs()
+	var ev : Dictionary = xw.call("add_outage", OutageEvent.make(now, hours))
+	if ev.is_empty():
+		_notify(I18n.f("No room for another power cut (at most {n}).", {"n": OutageEvent.MAX}))
+	else:
+		_notify(I18n.f("Power cut at {now} for {len}. Right-click its band to rename it or change its length.",
+			{"now": ClimelapseExportOptions.timecode_at(now), "len": UiText.duration(hours)}))
+	_storm_ms = -10000
+	if _track != null:
+		_track.queue_redraw()
+	return ev
+
+
+var _rename_dialog : ConfirmationDialog = null
+
+
+func _rename_outage(sid : String) -> void:
+	if _rename_dialog == null:
+		_rename_dialog = ConfirmationDialog.new()
+		_rename_dialog.name = "OutageRename"
+		_rename_dialog.title = "Rename the power cut"
+		var le := LineEdit.new()
+		le.name = "outage_name"
+		le.custom_minimum_size = Vector2(260, 0)
+		le.max_length = 60
+		_rename_dialog.add_child(le)
+		_rename_dialog.register_text_enter(le)
+		add_child(_rename_dialog)
+	var le2 := _rename_dialog.get_node("outage_name") as LineEdit
+	le2.text = str(_storm_ev(sid).get("label", "Power cut"))
+	for c in _rename_dialog.confirmed.get_connections():
+		_rename_dialog.confirmed.disconnect(c["callable"])
+	_rename_dialog.confirmed.connect(func() -> void:
+		var xw := get_node_or_null("/root/ExtremeWeather")
+		if xw != null:
+			xw.call("edit_outage", sid, {"label": le2.text})
+		_storm_ms = -10000
+		if _track != null:
+			_track.queue_redraw())
+	_rename_dialog.popup_centered()
+	le2.grab_focus()
+	le2.select_all()
 
 
 ## The flag under track point `p` (its event id), "" for none. The tag row
@@ -2364,6 +2468,8 @@ func _open_deploy_menu(sd : SiteDeployDirector, flag_id : String, screen_at : Ve
 		_deploy_menu.add_item(I18n.f("Deploy the site at the playhead ({tc})", {"tc": tc}), 1)
 		_deploy_menu.add_item(I18n.f("Pack up the site at the playhead ({tc})", {"tc": tc}), 2)
 		_deploy_menu.add_item(I18n.f("Everyone leaves at the playhead ({tc})", {"tc": tc}), 8)
+		_deploy_menu.add_item(I18n.f("Power cut at the playhead ({tc}, {len})", {"tc": tc, "len": UiText.duration(OutageEvent.DEFAULT_H)}), 40)
+		_deploy_menu.set_item_tooltip(_deploy_menu.item_count - 1, OutageEvent.LIMITS)
 		_deploy_menu.set_item_tooltip(_deploy_menu.item_count - 1,
 			"The vehicles drive out through the gate from this hour, the one nearest it last, and the camps are away once they are gone. A Pack-up adds one by itself when its crews finish.")
 		var evs : Array = sd.events()
@@ -2461,6 +2567,9 @@ func _on_deploy_menu(id : int) -> void:
 	if (id == 10 or id == 11 or id == 12) and not _deploy_menu_ids.is_empty() \
 			and str(_deploy_menu_ids[0]).begins_with(BURN_FLAG_PREFIX):
 		_on_burn_menu(id)
+		return
+	if id == 40:
+		add_outage_at_playhead()
 		return
 	var sd := _site_deploy()
 	if sd == null:

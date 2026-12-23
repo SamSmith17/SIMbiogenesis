@@ -127,6 +127,23 @@ static func draw_fixture(buckets: Dictionary, fix: Dictionary) -> void:
 			_box(buckets, xf, STEEL, Vector3(0.1, 0.1, 0.1), Vector3(-w * 0.2, h - 0.05, 0))
 			_box(buckets, xf, STEEL, Vector3(0.1, 0.1, 0.1), Vector3(w * 0.2, h - 0.05, 0))
 			_box(buckets, xf, DARK, Vector3(0.2, 0.12, 0.02), Vector3(0, h * 0.6, d * 0.5 + 0.01))
+		"furnace":
+			# An upflow gas furnace (F-061 P5): a grey cabinet, a burner door over a blower
+			# door, a louvred grille, the flue up out of the top, a gas valve's pipe and the
+			# service switch on the side.
+			var fc := Color(0.78, 0.78, 0.76)
+			_box(buckets, xf, DARK, Vector3(w * 0.96, 0.04, d * 0.96), Vector3(0, 0.02, 0))
+			_box(buckets, xf, fc, Vector3(w, h - 0.04, d), Vector3(0, 0.04 + (h - 0.04) * 0.5, 0))
+			_box(buckets, xf, fc.darkened(0.08), Vector3(w * 0.92, h * 0.44, 0.02), Vector3(0, h * 0.73, d * 0.5 + 0.01))
+			_box(buckets, xf, fc.darkened(0.12), Vector3(w * 0.92, h * 0.42, 0.02), Vector3(0, h * 0.25, d * 0.5 + 0.01))
+			for k in 5:
+				_box(buckets, xf, DARK, Vector3(w * 0.6, 0.012, 0.012), Vector3(0, h * 0.62 + float(k) * 0.035, d * 0.5 + 0.022))
+			_box(buckets, xf, DARK, Vector3(0.1, 0.03, 0.01), Vector3(0, h * 0.25, d * 0.5 + 0.022))
+			_box(buckets, xf, STEEL, Vector3(0.11, 0.3, 0.11), Vector3(-w * 0.18, h + 0.15, -d * 0.1))
+			_box(buckets, xf, STEEL, Vector3(w * 0.8, 0.06, d * 0.8), Vector3(0, h + 0.03, 0))
+			_box(buckets, xf, Color(0.70, 0.62, 0.15), Vector3(0.03, 0.03, 0.22), Vector3(w * 0.5 + 0.02, h * 0.62, 0))
+			_box(buckets, xf, DARK, Vector3(0.05, 0.06, 0.06), Vector3(w * 0.5 + 0.04, h * 0.62, 0.12))
+			_box(buckets, xf, Color(0.86, 0.86, 0.82), Vector3(0.03, 0.12, 0.08), Vector3(w * 0.5 + 0.015, h * 0.88, -d * 0.2))
 		"fridge":
 			_box(buckets, xf, WHITE, Vector3(w, h, d), Vector3(0, h * 0.5, 0))
 			_box(buckets, xf, STEEL, Vector3(0.03, 0.5, 0.03), Vector3(w * 0.5 - 0.08, h * 0.6, d * 0.5 + 0.02))

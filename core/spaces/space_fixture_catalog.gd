@@ -99,6 +99,10 @@ const ROWS: Array[Dictionary] = [
 	{"id": "water_heater", "type": "utility", "label": "Water heater", "emits": "",
 		"primary": false, "watts": 4500.0, "uses": ["power", "water"], "size": [0.55, 0.55, 1.5],
 		"look": "heater", "icon": "flame"},
+	# The Home designer's gas furnace (F-061 P5): 60,000 Btu/h, a 600 W blower [E].
+	{"id": "furnace", "type": "utility", "label": "Furnace", "emits": "",
+		"primary": false, "watts": 600.0, "uses": ["power", "gas"], "size": [0.5, 0.74, 1.15],
+		"look": "furnace", "icon": "flame"},
 ]
 
 

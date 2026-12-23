@@ -50,7 +50,7 @@ const KINDS := {
 		"type": "resource", "w": 0.16, "h": 0.2},
 	"roof_vent": {"label": "Roof vent", "icon": "wind", "mount": "ceiling", "y": 0.0, "domain": "drain",
 		"type": "resource", "w": 0.08, "h": 0.08},
-	# backup power (F-061 P3a): look only until P4; meter and inlet go on an outside wall,
+	# backup power (F-061 P3a); meter and inlet go on an outside wall,
 	# their height set from the ground outside (HouseBackupParts.seat)
 	"meter": {"label": "Meter", "icon": "gauge", "mount": "wall", "y": 1.5, "domain": "power",
 		"type": "acbreaker", "w": 0.33, "h": 0.43, "outside": true},
@@ -58,6 +58,13 @@ const KINDS := {
 		"type": "acbreaker", "w": 0.15, "h": 0.2, "outside": true},
 	"transfer_switch": {"label": "Transfer switch", "icon": "zap", "mount": "wall", "y": 1.4, "domain": "power",
 		"type": "acbreaker", "w": 0.36, "h": 0.48},
+	# a home battery and its inverter in one wall unit (F-061 P7): about 30 x 45 x 6 in [E]
+	"home_battery": {"label": "Home battery", "icon": "battery-charging", "mount": "wall", "y": 0.9, "domain": "power",
+		"type": "acbreaker", "w": 0.75, "h": 1.15},
+	# a gas furnace (F-061 P5): wired straight in on a circuit of its own, drawn by the
+	# furnace standing there (a Furnish module), so its fixture is only where the cable lands
+	"furnace": {"label": "Furnace", "icon": "flame", "mount": "wall", "y": 0.9, "domain": "power",
+		"type": "appliance", "w": 0.12, "h": 0.12},
 }
 
 const ORDER := ["outlet", "switch", "light", "panel", "tap", "tap_hot", "heater", "drain", "stack", "vent", "data", "entry",
@@ -75,6 +82,7 @@ const COL_METAL := Color(0.72, 0.74, 0.77)
 const COL_METER := Color(0.68, 0.70, 0.66)
 const COL_INLET := Color(0.80, 0.80, 0.77)
 const COL_SWITCH_BOX := Color(0.62, 0.63, 0.64)
+const COL_BATTERY := Color(0.88, 0.88, 0.86)
 const COL_CONDUIT := Color(0.58, 0.60, 0.60)
 const COL_BLUE := Color(0.25, 0.45, 0.80)
 const COL_DRAIN := Color(0.30, 0.31, 0.33)
@@ -384,7 +392,7 @@ static func port_handles(kind: String) -> Array:
 			return ["res_in_0", "res_out_0", "power_in"]
 		"drain", "stack", "vent", "entry", "gas_entry", "roof_vent":
 			return ["input", "output"]
-		"meter", "gen_inlet", "transfer_switch":
+		"meter", "gen_inlet", "transfer_switch", "home_battery":
 			return ["input", "output"]
 	return ["input"]
 
@@ -493,9 +501,9 @@ static func _panel_port_points(fx: Dictionary, ps: Dictionary) -> Dictionary:
 
 static func preferred_conduit(kind: String, handle: String = "") -> String:
 	match kind:
-		"outlet", "switch", "light", "panel":
+		"outlet", "switch", "light", "panel", "furnace":
 			return "romex"
-		"meter", "gen_inlet", "transfer_switch":
+		"meter", "gen_inlet", "transfer_switch", "home_battery":
 			return "romex"
 		"tap":
 			return "pex_blue"
@@ -538,7 +546,7 @@ static func emit(m: HouseMesh, doc: Dictionary, si: int) -> void:
 		var h := float(kd["h"])
 		var col := COL_PLATE
 		var depth := 0.012
-		if kind == "roof_vent" or (kind == "heater" and bool(fx.get("placed", false))):
+		if kind == "roof_vent" or (kind in ["heater", "furnace"] and bool(fx.get("placed", false))):
 			continue                     # drawn by its pipe, or by the heater standing there
 		match kind:
 			"panel":
@@ -583,6 +591,9 @@ static func emit(m: HouseMesh, doc: Dictionary, si: int) -> void:
 			"transfer_switch":
 				col = COL_SWITCH_BOX
 				depth = 0.1
+			"home_battery":
+				col = COL_BATTERY
+				depth = 0.15
 		# What a cutaway does with it (HouseCut): a ceiling fixture goes with the
 		# ceiling, a wall fixture above the knee goes with its wall.
 		m.c0 = Color(0, 0, 0, 0)
@@ -607,7 +618,7 @@ static func emit(m: HouseMesh, doc: Dictionary, si: int) -> void:
 				m.tri("fixtures", pos + n * (depth if kind == "light" else 0.004), ang[i], ang[(i + 1) % 12], n, col)
 			continue
 		m.obox("fixtures", xf, Vector3(w, h, depth), col)
-		if kind in ["meter", "gen_inlet", "transfer_switch"]:
+		if kind in ["meter", "gen_inlet", "transfer_switch", "home_battery"]:
 			_backup_detail(m, kind, xf, w, h, depth, pos.y - float(fx.get("h_ground", kd["y"])))
 
 
@@ -671,6 +682,19 @@ static func _backup_detail(m: HouseMesh, kind: String, xf: Transform3D, w: float
 			m.obox("fixtures", Transform3D(b.rotated(b.x, -0.5), lever + b.y * 0.07 + b.z * 0.03),
 				Vector3(0.02, 0.15, 0.02), Color(0.15, 0.15, 0.15))
 			cylinder(m, "fixtures", xf.origin + b.y * h * 0.5, b.y, b.x, 0.022, 0.06, COL_CONDUIT)
+		"home_battery":
+			# a smooth cabinet: a recessed seam a hand's width in, a thin status strip near the
+			# top, the conduit and its disconnect switch out of the bottom right
+			var seam := Color(0.70, 0.70, 0.68)
+			m.obox("fixtures", Transform3D(b, face + b.z * 0.001 + b.x * (-w * 0.5 + 0.12)), Vector3(0.006, h * 0.9, 0.002), seam)
+			m.obox("fixtures", Transform3D(b, face + b.y * h * 0.36 + b.z * 0.003), Vector3(w * 0.36, 0.012, 0.004),
+				Color(0.20, 0.62, 0.95))
+			m.obox("fixtures", Transform3D(b, face + b.y * (-h * 0.42) + b.z * 0.002), Vector3(w * 0.34, 0.03, 0.003),
+				Color(0.50, 0.50, 0.50))
+			var box_c := xf.origin + b.x * (w * 0.5 + 0.1) - b.y * (h * 0.3)
+			m.obox("fixtures", Transform3D(b, box_c), Vector3(0.14, 0.22, 0.1), COL_SWITCH_BOX)
+			m.obox("fixtures", Transform3D(b, box_c + b.z * 0.06), Vector3(0.03, 0.08, 0.03), Color(0.75, 0.16, 0.14))
+			cylinder(m, "fixtures", xf.origin - b.y * h * 0.5 + b.x * (w * 0.3), -b.y, b.x, 0.02, 0.08, COL_CONDUIT)
 
 
 ## A closed cylinder from `base` out along `axis` (`len`), radius `r`; `side` any vector
@@ -862,6 +886,15 @@ static func item_for(fx: Dictionary, house_id: String, label: String) -> Diction
 		"light":
 			specs.merge({"max_watts": 12.0, "avg_watts": 10.0, "current_state": "on", "requested_state": "on",
 				"signature_family": "steady"})
+		"furnace":
+			# the blower and igniter; the house's power model (HousePowerModel) runs it by the
+			# thermostat, so on the site's graph it bills about its winter average [E]
+			var run_w := float(fx.get("run_w", 600.0))
+			specs.merge({"max_watts": run_w, "avg_watts": run_w * 0.45, "run_w": run_w,
+				"surge_x": float(fx.get("surge_x", 3.0)), "input_btuh": float(fx.get("input_btuh", 60000.0)),
+				"efficiency": float(fx.get("efficiency", 0.8)), "house_furnace": true, "use": "thermostat",
+				"current_state": "on", "requested_state": "on", "cost": 3200.0})
+			size = Vector2(120, 100)
 		"switch":
 			specs.merge(BreakerTrip.make_specs(nm, 30.0))
 			specs["house_switch"] = true
@@ -913,10 +946,11 @@ static func item_for(fx: Dictionary, house_id: String, label: String) -> Diction
 		"data":
 			specs.merge({"max_watts": 0.0, "avg_watts": 0.0, "net_role": "client", "current_state": "on",
 				"requested_state": "on"})
-		"meter", "gen_inlet", "transfer_switch":
-			# look only until F-061 P4: an inlet and a transfer switch stand open
-			var amps: float = {"meter": 100.0, "gen_inlet": 30.0, "transfer_switch": 30.0}[kind]
-			specs.merge(BreakerTrip.make_specs(nm, amps, false, {"meter": 0.0, "gen_inlet": 90.0, "transfer_switch": 450.0}[kind]))
+		"meter", "gen_inlet", "transfer_switch", "home_battery":
+			# they stand open on the graph: the house's timeline (F-061 P4) decides who has power
+			var amps: float = {"meter": 100.0, "gen_inlet": 30.0, "transfer_switch": 30.0, "home_battery": 30.0}[kind]
+			specs.merge(BreakerTrip.make_specs(nm, amps, false,
+				{"meter": 0.0, "gen_inlet": 90.0, "transfer_switch": 450.0, "home_battery": 9000.0}[kind]))
 			specs["volts"] = 240.0
 			specs["house_backup"] = kind
 			if kind != "meter":

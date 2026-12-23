@@ -97,6 +97,7 @@ static func build(model: GraphModel, group_id: String, doc: Dictionary, flat: Ar
 	var breaker_of := {}
 	var circuit_of := {}
 	var loads: Array = []
+	var furnace := {}
 	for e: Dictionary in HouseFixtures.of_kind(doc, "panel"):
 		var panel: Dictionary = e["fx"]
 		var lc := LoadCenter.of(panel)
@@ -132,7 +133,18 @@ static func build(model: GraphModel, group_id: String, doc: Dictionary, flat: Ar
 					if nid == panel_item or str((it.get("specs", {}) as Dictionary).get(HouseServices.KEY_CIRCUIT, "")) != "":
 						continue
 					if GraphAcLoad.LOAD_TYPES.has(ty):
-						if not circuit_of.has(nid):
+						var isp: Dictionary = it.get("specs", {}) as Dictionary
+						if bool(isp.get("house_furnace", false)) and not circuit_of.has(nid):
+							# the model runs a furnace by its thermostat; it needs gas too
+							circuit_of[nid] = cid
+							loads.append(nid)
+							if _wanted_on(it) and furnace.is_empty():
+								var fsv: Dictionary = svc["furnace"]
+								# the service record (the Heat rows) is what the furnace is
+								furnace = {"circuit": cid, "item": nid, "input_btuh": float(fsv["input_btuh"]),
+									"efficiency": float(fsv["efficiency"]), "run_w": float(fsv["run_w"]),
+									"surge_x": float(fsv["surge_x"])}
+						elif not circuit_of.has(nid):
 							circuit_of[nid] = cid
 							loads.append(nid)
 							if _wanted_on(it):
@@ -152,12 +164,21 @@ static func build(model: GraphModel, group_id: String, doc: Dictionary, flat: Ar
 	var alt := str(svc.get("alternate", "generator"))
 	if str(tr["kind"]) == "none":
 		alt = "none"
+	var tr_s := {"kind": str(tr["kind"]), "scope": str(tr.get("scope", "whole")), "amps": float(tr.get("amps", 30.0))}
+	for k: String in HouseBackupParts.AUTO_DELAYS:
+		tr_s[k] = float(tr.get(k, HouseBackupParts.AUTO_DELAYS[k]))
+	if str(tr["kind"]) == "backup_panel":
+		tr_s["scope"] = "circuits"
 	var spec := {"circuits": circuits,
-		"transfer": {"kind": str(tr["kind"]), "scope": str(tr.get("scope", "whole")), "amps": float(tr.get("amps", 30.0))},
+		"transfer": tr_s,
 		"alternate": alt,
+		"battery": (svc.get("battery", HouseBackupParts.BATTERY) as Dictionary).duplicate(true),
 		"generator": {"run_w": float(g.get("run_w", 7000.0)), "surge_w": float(g.get("surge_w", 8750.0)),
 			"fuel": str(g.get("fuel", "gasoline")), "tank_l": float(g.get("tank_l", 25.0))},
-		"inlet_w": float(tr.get("amps", 30.0)) * 240.0, "furnace": {}}
+		"inlet_w": float(tr.get("amps", 30.0)) * 240.0, "furnace": furnace,
+		"thermal": (svc["thermal"] as Dictionary).duplicate(true),
+		# no gas comes into the house = a furnace that cannot light
+		"gas": str(svc["gas"]) if not HouseFixtures.of_kind(doc, "gas_entry").is_empty() else "none"}
 	return {"spec": spec, "breaker_of": breaker_of, "circuit_of": circuit_of, "loads": loads,
 		"key": JSON.stringify(spec).hash()}
 
@@ -172,4 +193,243 @@ static func item_ac(info: Dictionary, sample: Dictionary, timeline: HousePowerTi
 	var cof: Dictionary = info["circuit_of"]
 	for lid: String in info["loads"]:
 		out[lid] = live.has(str(cof.get(lid, "")))
+	return out
+
+
+# --- P4b: what the player may do, and what the card says ---------------------------------------
+
+## Words for each generator state.
+const GEN_WORDS := {"off": "Generator off", "starting": "Generator starting", "warming": "Generator warming up",
+	"running": "Generator running", "cooling": "Generator cooling down",
+	"tripped": "Generator overloaded: take some load off and reset it", "empty": "Generator out of fuel"}
+const GEN_RUNNING := ["starting", "warming", "running", "cooling", "tripped"]
+
+
+## Why an op cannot be done now ("" = it can). `spec` is the timeline's resolved spec,
+## `smp` its sample now. Ops: transfer (arg utility | off | alternate), gen_start,
+## gen_stop, refuel, gen_reset, breaker ({id, closed}).
+static func check_op(spec: Dictionary, smp: Dictionary, op: String, arg: Variant = null) -> String:
+	var kind := str((spec.get("transfer", {}) as Dictionary).get("kind", "none"))
+	var alt := str(spec.get("alternate", "none"))
+	var gen := str(smp.get("gen", "off"))
+	var g: Dictionary = spec.get("generator", {}) as Dictionary
+	match op:
+		"transfer":
+			if kind == "none":
+				return "There is no transfer switch or interlock"
+			if HouseTransfer.is_automatic(kind):
+				return "The automatic switch moves by itself"
+			var pos := HouseTransfer.clean_pos(str(arg))
+			if pos == str(smp.get("pos", "utility")):
+				return ""
+			if kind == "interlock" and pos == "alternate" and not bool(smp.get("main_open", false)):
+				return "Turn off the main breaker first"
+		"gen_start":
+			if alt != "generator":
+				return "There is no generator"
+			if float(smp.get("fuel_l", 0.0)) <= 0.0:
+				return "The generator is out of fuel"
+			if GEN_RUNNING.has(gen) and gen != "cooling" and gen != "tripped":
+				return "The generator is already running"
+		"gen_stop":
+			if not GEN_RUNNING.has(gen):
+				return "The generator is not running"
+		"refuel":
+			if alt != "generator":
+				return "There is no generator"
+			if str(g.get("fuel", "gasoline")) == "gasoline" and GEN_RUNNING.has(gen):
+				return "Stop the generator before refuelling it with gasoline"
+			if float(smp.get("fuel_l", 0.0)) >= float(g.get("tank_l", 25.0)) - 0.05:
+				return "The tank is already full"
+		"gen_reset":
+			if gen != "tripped":
+				return "The generator has not tripped"
+		"breaker":
+			var a: Dictionary = arg if arg is Dictionary else {}
+			if str(a.get("id", "")) == "main" and bool(a.get("closed", true)) and kind == "interlock" \
+					and str(smp.get("pos", "utility")) == "alternate":
+				return "Move the interlock back to the utility first"
+	return ""
+
+
+## The Home power card's numbers and words from a sample:
+## {utility, switch, generator, use, fuel, hours (NAN when not burning), on_alt, use_w,
+##  avail_w, circuits [{id, on, src}]}.
+static func status(spec: Dictionary, smp: Dictionary, live: Dictionary) -> Dictionary:
+	var out := {}
+	if smp.is_empty():
+		return out
+	var kind := str((spec.get("transfer", {}) as Dictionary).get("kind", "none"))
+	var alt := str(spec.get("alternate", "none"))
+	var pos := str(smp.get("pos", "utility"))
+	var u := bool(smp.get("u", true))
+	out["utility"] = "Utility power: on" if u else "Utility power: out"
+	var alt_word := "battery" if alt == "battery" else "generator"
+	if kind == "none":
+		out["switch"] = "No transfer switch"
+	else:
+		var where := {"utility": "on the utility", "off": "off", "alternate": "on the " + alt_word}
+		var what := str({"interlock": "Interlock", "automatic": "Automatic transfer switch",
+			"backup_panel": "Backup panel"}.get(kind, "Transfer switch"))
+		out["switch"] = "%s: %s" % [what, str(where.get(pos, pos))]
+	if bool(smp.get("main_open", false)):
+		out["switch"] = str(out["switch"]) + ", main breaker off"
+	var gen := str(smp.get("gen", "off"))
+	out["generator"] = str(GEN_WORDS.get(gen, gen)) if alt == "generator" else ""
+	var util_w := float(smp.get("util_w", 0.0))
+	var alt_w := float(smp.get("alt_w", 0.0))
+	var on_alt := pos == "alternate" and alt_w > 0.0
+	var avail := float(HousePowerModel.alt_limit(spec)[0])
+	out["on_alt"] = on_alt
+	out["use_w"] = util_w + alt_w
+	out["avail_w"] = avail
+	if on_alt:
+		out["use"] = "Using %s W of %s W" % [UiText.thousands(int(roundf(alt_w))), UiText.thousands(int(roundf(avail)))]
+	elif u:
+		out["use"] = "Using %s W from the utility" % UiText.thousands(int(roundf(util_w)))
+	else:
+		out["use"] = "No power in the house"
+	var fuel := float(smp.get("fuel_l", 0.0))
+	var tank := float((spec.get("generator", {}) as Dictionary).get("tank_l", 25.0))
+	out["hours"] = NAN
+	if alt == "generator":
+		var t := "Fuel %.1f of %.0f L" % [fuel, tank]
+		if GEN_RUNNING.has(gen) and fuel > 0.0:
+			var lph := HousePowerModel.burn_lph(spec["generator"], alt_w)
+			if lph > 0.0:
+				out["hours"] = fuel / lph
+				t += ", about %.1f h at this rate" % (fuel / lph)
+		out["fuel"] = t
+	elif alt == "battery":
+		# the battery's charge: kWh above its floor, and how long that lasts at this draw
+		var b: Dictionary = spec.get("battery", HouseBackupParts.BATTERY)
+		var cap := float(b.get("kwh", 10.0))
+		var flo := cap * float(b.get("floor", 0.1))
+		var soc := float(smp.get("soc_kwh", cap))
+		var pct := int(roundf(100.0 * soc / maxf(cap, 0.001)))
+		var bat := str(smp.get("bat", "standby"))
+		var t := "Battery %d %% (%.1f of %.1f kWh)" % [pct, soc, cap]
+		match bat:
+			"charging":
+				t += ", charging"
+			"empty":
+				t += ", empty: it keeps the last %.1f kWh back" % flo
+			"overload":
+				t += ", off: more than its inverter can carry"
+		var draw := alt_w + float(b.get("idle_w", 0.0))
+		if bat == "discharging" and draw > 0.0:
+			var hrs := (soc - flo) * HousePowerModel.BAT_EFF * 1000.0 / draw
+			out["hours"] = hrs
+			t += ", about %.1f h at this rate" % hrs
+		out["fuel"] = t
+	else:
+		out["fuel"] = ""
+	var rows: Array = []
+	for c: Dictionary in spec.get("circuits", []):
+		var cid := str(c["id"])
+		rows.append({"id": cid, "on": live.has(cid), "src": str(live.get(cid, ""))})
+	out["circuits"] = rows
+	_heat_status(out, spec, smp)
+	return out
+
+
+const FURN_WORDS := {"idle": "Furnace: ready, not calling for heat", "heating": "Furnace: heating",
+	"no_power": "Furnace: no heat, its blower has no power", "no_gas": "Furnace: no heat, no gas",
+	"off": "Furnace: switched off"}
+const COLD_C := 10.0    ## where the readout counts down to: a cold house, not yet a frozen one [E]
+
+
+## The heat lines of the Home power card: furnace, inside temperature, how long without heat
+## and until COLD_C. `lost_h` = HousePowerTimeline.heat_lost_since (NAN while it can heat).
+static func _heat_status(out: Dictionary, spec: Dictionary, smp: Dictionary, lost_h: float = NAN) -> void:
+	var furn: Dictionary = spec.get("furnace", {})
+	var temp := float(smp.get("temp_c", NAN))
+	var outc := float(smp.get("out_c", NAN))
+	out["temp_c"] = temp
+	if furn.is_empty():
+		out["furnace"] = "No furnace in the house"
+		out["inside"] = ""
+		out["cold"] = ""
+		return
+	var st := str(smp.get("furnace", "idle"))
+	out["furnace"] = str(FURN_WORDS.get(st, st))
+	out["inside"] = "Inside %.1f °C, outside %.1f °C" % [temp, outc] if not is_nan(temp) else ""
+	out["cold"] = ""
+	out["no_heat"] = st in ["no_power", "no_gas"]
+	if not bool(out["no_heat"]) or is_nan(temp) or is_nan(outc):
+		return
+	var th: Dictionary = spec.get("thermal", HouseThermal.DEFAULT)
+	var since := ""
+	if not is_nan(lost_h):
+		since = "No heat for %s. " % UiText.duration(maxf(float(smp.get("h", lost_h)) - lost_h, 0.0))
+	if temp <= COLD_C:
+		out["cold"] = since + "Below %d °C. %s" % [int(COLD_C), HouseThermal.PIPES_NOTE]
+		return
+	var r := HouseThermal.hours_range(temp, COLD_C, outc, 0.0, th)
+	out["cold"] = since + "Down to %d °C in %s. %s" % [int(COLD_C), HouseThermal.range_words(r), HouseThermal.PIPES_NOTE]
+
+
+## status() with the timeline at hand, so the card can say how long the house has gone
+## without heat.
+static func status_of(spec: Dictionary, smp: Dictionary, live: Dictionary, tl: HousePowerTimeline) -> Dictionary:
+	var out := status(spec, smp, live)
+	if tl != null and not smp.is_empty():
+		var h := float(smp.get("h", 0.0))
+		_heat_status(out, spec, smp, tl.heat_lost_since(h))
+		if not (spec.get("furnace", {}) as Dictionary).is_empty() and str(spec.get("gas", "none")) != "none":
+			var kwh := tl.gas_kwh_between(maxf(h - 24.0, tl.t0), h)
+			var span := minf(24.0, h - tl.t0)
+			if span >= 1.0:
+				out["inside"] = str(out.get("inside", "")) + ". Gas over the last %s: %s cu ft" % [
+					UiText.duration(span), UiText.thousands(int(roundf(HouseThermal.cuft_of_kwh(kwh))))]
+	return out
+
+
+## The AC wires that join a house's group to anything outside it (the site's feed).
+static func site_wires(model: GraphModel, group_id: String) -> Array:
+	var out: Array = []
+	if model == null:
+		return out
+	var grp := model.get_item(group_id)
+	var scope := str(grp.get("child_scope_id", ""))
+	for c: Dictionary in model.connections_for_item(group_id):
+		var pol := str(c.get("polarity", ""))
+		if not ["ac", "load", "ac_240"].has(pol):
+			continue
+		var other := str(c.get("target_item_id", "")) if str(c.get("source_item_id", "")) == group_id \
+			else str(c.get("source_item_id", ""))
+		if str(model.get_item(other).get("scope_id", "")) == scope:
+			continue
+		out.append(str(c.get("id", "")))
+	return out
+
+
+## A house's state carried onto a changed spec (a load switched, a circuit added): the
+## generator, fuel, switch and temperature go on; each circuit keeps its breaker if it had one.
+static func carry_state(st: Dictionary, spec_raw: Dictionary, h: float, old_spec: Dictionary = {}) -> Dictionary:
+	var spec := HousePowerModel.resolve_spec(spec_raw)
+	var fresh := HousePowerModel.initial_state(spec, h)
+	if st.is_empty():
+		return fresh
+	var out := st.duplicate(true)
+	# other gear (an interlock swapped for an automatic switch, a battery for a generator): the
+	# switch, the generator and their timers start afresh; the house's warmth, the fuel left,
+	# the battery's charge and the breakers carry on
+	if not old_spec.is_empty() and (str((old_spec.get("transfer", {}) as Dictionary).get("kind", "")) \
+			!= str((spec["transfer"] as Dictionary)["kind"]) or str(old_spec.get("alternate", "")) != str(spec["alternate"])):
+		var keep := {}
+		for k: String in ["temp_c", "fuel_l", "soc_kwh", "brk", "main", "calling", "setpoint_c"]:
+			if out.has(k):
+				keep[k] = out[k]
+		out = fresh.duplicate(true)
+		out.merge(keep, true)
+	var old_brk: Dictionary = st.get("brk", {}) as Dictionary
+	var brk := {}
+	for c: Dictionary in spec["circuits"]:
+		var cid := str(c["id"])
+		brk[cid] = (old_brk[cid] as Dictionary).duplicate(true) if old_brk.get(cid) is Dictionary else (fresh["brk"] as Dictionary)[cid]
+	out["brk"] = brk
+	var tank := float((spec["generator"] as Dictionary)["tank_l"])
+	out["fuel_l"] = clampf(float(out.get("fuel_l", tank)), 0.0, tank)
+	out["h"] = h
 	return out

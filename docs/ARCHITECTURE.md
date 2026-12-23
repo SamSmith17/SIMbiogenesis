@@ -95,6 +95,16 @@ Today's seams a new feature attaches to, in rough order of decoupling:
   `run_mode: "prebake"` gets the whole bake→playback→breakpoint→replay loop
   for free). Best for curriculum and mission content.
 
+- **Power islands** — a camp, a living vehicle and (F-061) a house with its own
+  utility service run on their own power, outside the site's battery and SolarUI.
+  `GraphSystems.is_power_island` says which; the flow engine still walks into them.
+  A house island is a pure `HousePowerModel` stepped on a 1-minute
+  `HousePowerTimeline` (outages, transfer, generator fuel, battery, furnace, room
+  temperature), so it scrubs both ways; each load's AC comes from its circuit's
+  source through `GraphSimLoadHost.ac_for(item)`. The house owns its own fuel:
+  a generator draws from its own tank or a wired fuel store, never the site's.
+  A world with no such house keeps every energy number bit for bit.
+
 When you find yourself needing to edit a core monolith to add a feature, prefer
 adding a **registration hook** there once, then having the feature register into
 it — so the *next* feature doesn't need the edit.

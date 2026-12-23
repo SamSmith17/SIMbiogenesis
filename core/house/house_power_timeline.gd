@@ -89,7 +89,8 @@ func _okey(o: Dictionary) -> String:
 
 func utility_up(h: float) -> bool:
 	for o: Dictionary in outages:
-		if h > float(o.get("from_h", 0.0)) and h <= float(o.get("to_h", 0.0)):
+		# The grid's own rule (OutageEvent.down_at): down from the start minute up to the end one.
+		if h >= float(o.get("from_h", 0.0)) - 1e-7 and h < float(o.get("to_h", 0.0)) - 1e-7:
 			return false
 	return true
 
@@ -259,6 +260,36 @@ func sample_at(abs_h: float) -> Dictionary:
 		"main_open": ((f >> 12) & 1) == 1, "temp_c": _temp[i], "out_c": _out[i], "fuel_l": _fuel[i],
 		"soc_kwh": _soc[i], "util_w": _util[i], "alt_w": _alt[i], "total_w": _util[i] + _alt[i], "heat_w": _heat[i],
 		"gas_kwh": _gas[i], "src": _src[i], "open": Array(_open[i].split(",", false)), "note": str(_notes.get(i, ""))}
+
+
+## The hour the furnace last stopped being able to heat (no power, no gas, off), up to and
+## including the sample holding `abs_h`. NAN while it can heat, or when nothing is filled.
+## Gas use over [a, b] (kWh of the furnace's input) comes from gas_kwh_between.
+func heat_lost_since(abs_h: float) -> float:
+	if count() == 0:
+		return NAN
+	var i := clampi(int(ceil((abs_h - t0) / STEP_H - 1e-6)) - 1, 0, count() - 1)
+	var furn_shift := 9
+	var ok := func(k: int) -> bool:
+		var st := (_flags[k] >> furn_shift) & 7
+		return st == 0 or st == 1           # idle or heating
+	if not bool(ok.call(i)):
+		var j := i
+		while j > 0 and not bool(ok.call(j - 1)):
+			j -= 1
+		return t0 + float(j) * STEP_H
+	return NAN
+
+
+func gas_kwh_between(a_h: float, b_h: float) -> float:
+	var s := 0.0
+	if count() == 0:
+		return s
+	var i0 := clampi(int(floor((a_h - t0) / STEP_H)), 0, count())
+	var i1 := clampi(int(ceil((b_h - t0) / STEP_H)), 0, count())
+	for i in range(i0, i1):
+		s += _gas[i]
+	return s
 
 
 ## Which circuits are live in a sample: {circuit id: "utility" | "alternate"} (dead ones left out).

@@ -411,6 +411,13 @@ Requires street density / BRC-like OSM; elsewhere use manual selection + Generat
 | Library tab | ModelCatalog structures → place or replace OSM |
 | Photoreal roofs | Hyper imagery UV2 when available |
 | Reference tab | Mapillary nearby photos (token in `terrain_config.cfg`) |
+| Panel directory | Home designer → Services → panel card → **Panel directory…**: the panel drawn as it stands, a name field beside each breaker; or open the panel door in the house and click its card |
+| Panel in 3D | Walk up to the panel → **O** opens the door; aim at a breaker → **O** switches it; "Show inside (cover off)" on the panel card |
+| Backup gear | Services → **Place for me** (meter, 240 V inlet, pad, generator, cord) or click to place; warnings list the 20 ft rule, the pad, the cord and the space in front of the panel |
+| Home power | Services → **Its own utility service**: the house runs on the grid or the backup, never both. Card: start / stop / refuel the generator, main breaker, move the transfer switch |
+| Furnace | Furnish → Furnace; it needs power and gas. Heat rows: setpoint, how fast the house cools, or fit it from a real night with the heat off |
+| Power cuts | Timeline: an outage you place and scrub; Settings → Extreme Weather |
+| Outage test | Home power card → **Outage test…**: the same cold week with no backup, a generator and a battery; **Save sheet** writes a worksheet for an electrician (Markdown + HTML) |
 
 ---
 

@@ -14,6 +14,7 @@ const RUN_TOOLS := [
 ]
 const AMPS := [[15.0, "15 A"], [20.0, "20 A"], [30.0, "30 A"]]
 const DIRECTORY_EDITOR := preload("res://scenes/ui/house/house_directory_editor.gd")
+const OUTAGE_WINDOW := preload("res://scenes/ui/house/house_outage_window.gd")
 
 var m: Control = null
 var _btns: Dictionary = {}
@@ -404,7 +405,8 @@ func sync() -> void:
 # --- backup power (F-061 P3a) -------------------------------------------------------------
 
 const MOUNT_CHOICES := [["portable", "Portable"], ["standby", "Standby (on a pad)"]]
-const TRANSFER_CHOICES := [["none", "None yet"], ["interlock", "Interlock kit"], ["manual", "Transfer switch"]]
+const TRANSFER_CHOICES := [["none", "None yet"], ["interlock", "Interlock kit"], ["manual", "Transfer switch"],
+	["automatic", "Automatic transfer switch"], ["backup_panel", "Home battery"]]
 const CORD_CHOICES := [[6.1, "20 ft"], [7.6, "25 ft"], [9.1, "30 ft"], [12.2, "40 ft"], [15.2, "50 ft"]]
 
 var _backup_box: VBoxContainer = null
@@ -434,14 +436,8 @@ func backup_issues() -> Array:
 
 func _backup_rows(box: VBoxContainer) -> void:
 	box.add_child(SectionHeader.make("Backup power"))
-	var note := Label.new()
-	note.text = "Look only for now: nothing here carries power yet."
-	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	note.custom_minimum_size = Vector2(120, 0)
-	note.add_theme_font_size_override("font_size", UITheme.FONT_XS)
-	note.add_theme_color_override("font_color", UITheme.C_TEXT_M)
-	box.add_child(note)
-	for k: String in ["meter", "gen_inlet", "transfer_switch"]:
+	_service_rows(box)
+	for k: String in ["meter", "gen_inlet", "transfer_switch", "home_battery"]:
 		var kd: Dictionary = HouseFixtures.KINDS[k]
 		box.add_child((m.get("_drop") as HouseFurnDrop).card("svc_%s" % k, str(kd["label"]), str(kd["icon"]), _tip_for(k), "svc:%s" % k))
 	box.add_child(_btn("svc_generator", "Generator", "battery-charging" if UiIcons.has("battery-charging") else "zap",
@@ -466,6 +462,36 @@ func _backup_rows(box: VBoxContainer) -> void:
 	var tr := FormRow.option("Transfer", TRANSFER_CHOICES, _on_transfer, "How the generator reaches the panel: never back-feed a house without one", "svc_transfer")
 	FormRow.select_meta(tr.control as OptionButton, str((svc["transfer"] as Dictionary)["kind"]))
 	box.add_child(tr)
+	var trk := str((svc["transfer"] as Dictionary)["kind"])
+	if trk == "backup_panel":
+		var bt: Dictionary = svc["battery"]
+		var rk := FormRow.spin("Battery", 1.0, 100.0, 0.5, "kWh", func(v: float) -> void: _on_setting("kwh", v),
+			"How much the battery holds. It runs down to a floor it keeps back", "svc_bat_kwh")
+		rk.set_value(float(bt["kwh"]))
+		box.add_child(rk)
+		var ri := FormRow.spin("Inverter", 1.0, 30.0, 0.5, "kW", func(v: float) -> void: _on_setting("inverter_w", v * 1000.0),
+			"The most the battery can carry at once; twice that for a motor's start", "svc_bat_inv")
+		ri.set_value(float(bt["inverter_w"]) / 1000.0)
+		box.add_child(ri)
+		var note := Label.new()
+		note.text = "Only circuits ticked \"On backup\" in the panel directory are carried."
+		note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		note.add_theme_font_size_override("font_size", UITheme.FONT_SM)
+		note.add_theme_color_override("font_color", UITheme.C_TEXT_S)
+		box.add_child(note)
+	elif trk == "automatic":
+		var tt: Dictionary = svc["transfer"]
+		for row: Array in [["detect_s", "Notices it after", "s", 0.0, 120.0],
+				["warmup_s", "Warms up for", "s", 0.0, 300.0],
+				["retransfer_s", "Waits for the grid", "min", 0.0, 60.0],
+				["cooldown_s", "Cools down for", "min", 0.0, 60.0]]:
+			var k := str(row[0])
+			var per_min := str(row[2]) == "min"
+			var fr := FormRow.spin(str(row[1]), float(row[3]), float(row[4]), 0.5 if per_min else 1.0, str(row[2]),
+				func(v: float) -> void: _on_setting(k, v * (60.0 if per_min else 1.0)),
+				"Typical figure: check the unit's manual", "svc_auto_" + k.trim_suffix("_s"))
+			fr.set_value(float(tt[k]) / (60.0 if per_min else 1.0))
+			box.add_child(fr)
 	if bool(g["placed"]):
 		var rm := Button.new()
 		rm.name = "svc_gen_remove"
@@ -480,6 +506,397 @@ func _backup_rows(box: VBoxContainer) -> void:
 	_fill_backup_checks()
 
 
+# --- the house's own power (F-061 P4b) -------------------------------------------------------
+
+var _hp_box: VBoxContainer = null
+var _hp_labels: Dictionary = {}
+var _hp_btns: Dictionary = {}
+var _hp_circuits: VBoxContainer = null
+var _hp_rows_sig := ""
+var _confirm: ConfirmationDialog = null
+
+
+func service_on() -> bool:
+	return bool(HouseBackupParts.of(doc()).get("on", false))
+
+
+func view_node() -> Node:
+	return HouseServices.view(main())
+
+
+## The house's group on the graph ("" before it is placed or synced).
+func group_id() -> String:
+	var mdl := HouseServices.model_of(main())
+	if mdl == null or prop_id() == "":
+		return ""
+	return str(HouseServices.group_of(mdl, prop_id()).get("id", ""))
+
+
+func _service_rows(box: VBoxContainer) -> void:
+	var cb := CheckButton.new()
+	cb.name = "svc_service_on"
+	cb.text = "Its own utility service"
+	cb.tooltip_text = "The house takes power from its own meter, and from the backup when the utility is out. The site's power no longer feeds it."
+	cb.button_pressed = service_on()
+	cb.focus_mode = Control.FOCUS_NONE
+	cb.toggled.connect(func(on: bool) -> void: _ask_service(on), CONNECT_DEFERRED)
+	box.add_child(cb)
+	_hp_box = VBoxContainer.new()
+	_hp_box.name = "svc_home_power"
+	_hp_box.add_theme_constant_override("separation", 2)
+	box.add_child(_hp_box)
+	_build_home_power()
+
+
+## Turning the service on for a house the site feeds asks first; off needs no asking.
+func _ask_service(on: bool) -> void:
+	if on == service_on():
+		return
+	if not on:
+		set_service(false)
+		return
+	var mdl := HouseServices.model_of(main())
+	var gid := group_id()
+	if mdl == null or gid == "" or GraphHousePower.site_wires(mdl, gid).is_empty():
+		set_service(true)
+		return
+	if _confirm == null or not is_instance_valid(_confirm):
+		_confirm = ConfirmationDialog.new()
+		_confirm.name = "svc_service_confirm"
+		_confirm.title = "Its own utility service"
+		_confirm.dialog_text = "This house runs from your site's power. Give it its own utility service?"
+		_confirm.ok_button_text = "Give it its own service"
+		_confirm.confirmed.connect(func() -> void: set_service(true))
+		_confirm.canceled.connect(func() -> void: m.call("_rebuild_tool_opts"))
+		m.add_child(_confirm)
+	_confirm.popup_centered()
+
+
+## The pending question, for checks (null when none is open).
+func service_confirm() -> ConfirmationDialog:
+	return _confirm if _confirm != null and is_instance_valid(_confirm) and _confirm.visible else null
+
+
+func set_service(on: bool) -> void:
+	m.call("_push_undo")
+	var svc := HouseBackupParts.of(doc())
+	svc["on"] = on
+	HouseBackupParts.write(doc(), svc)
+	m.call("_say", "The house has its own utility service now" if on else "The house runs from the site's power again")
+	_after_backup()
+
+
+func _build_home_power() -> void:
+	if _hp_box == null:
+		return
+	for c in _hp_box.get_children():
+		_hp_box.remove_child(c)
+		c.queue_free()
+	_hp_labels.clear()
+	_hp_btns.clear()
+	_hp_circuits = null
+	_hp_rows_sig = ""
+	if not service_on():
+		var l := _hp_label("svc_hp_off", UITheme.C_TEXT_M)
+		l.text = "The house runs from the site's power. Turn this on to give it a meter of its own, so the backup can carry it in an outage."
+		return
+	if prop_id() == "":
+		var l2 := _hp_label("svc_hp_unplaced", UITheme.C_WARN)
+		l2.text = "Place the house to see its power."
+		return
+	_hp_box.add_child(SectionHeader.make("Home power"))
+	for k: String in ["utility", "switch", "generator", "use", "fuel", "furnace", "inside", "cold"]:
+		_hp_labels[k] = _hp_label("svc_hp_" + k, UITheme.C_TEXT)
+	var row := HFlowContainer.new()
+	row.add_theme_constant_override("h_separation", 4)
+	row.add_theme_constant_override("v_separation", 4)
+	_hp_box.add_child(row)
+	for spec: Array in [["start", "Start the generator", "power"], ["refuel", "Refuel", "fuel"],
+			["transfer", "Move to generator", "repeat"], ["main", "Main breaker off", "zap-off"]]:
+		var b := Button.new()
+		b.name = "svc_hp_" + str(spec[0])
+		b.text = str(spec[1])
+		if UiIcons.has(str(spec[2])):
+			UiIcons.apply(b, str(spec[2]), "")
+		UITheme.style_button(b)
+		b.focus_mode = Control.FOCUS_NONE
+		var what := str(spec[0])
+		b.pressed.connect(func() -> void: _hp_press(what), CONNECT_DEFERRED)
+		row.add_child(b)
+		_hp_btns[what] = b
+	var ot := Button.new()
+	ot.name = "svc_outage_test"
+	ot.text = "Outage test…"
+	ot.tooltip_text = "The same cold week with the power out, once with no backup, a generator and a battery, side by side; and a sheet for an electrician"
+	if UiIcons.has("thermometer"):
+		UiIcons.apply(ot, "thermometer", "")
+	UITheme.style_button(ot)
+	ot.focus_mode = Control.FOCUS_NONE
+	ot.pressed.connect(open_outage_test, CONNECT_DEFERRED)
+	row.add_child(ot)
+	_hp_circuits = VBoxContainer.new()
+	_hp_circuits.name = "svc_hp_circuits"
+	_hp_circuits.add_theme_constant_override("separation", 0)
+	_hp_box.add_child(_hp_circuits)
+	var tm := Timer.new()
+	tm.name = "svc_hp_timer"
+	tm.wait_time = 0.5
+	tm.autostart = true
+	tm.timeout.connect(refresh_home_power)
+	_hp_box.add_child(tm)
+	_build_heat_rows()
+	refresh_home_power()
+
+
+## The house's heat (F-061 P5): the furnace, the gas, how fast the house cools and a real
+## test to set that from.
+func _build_heat_rows() -> void:
+	var svc := HouseBackupParts.of(doc())
+	var fu: Dictionary = svc["furnace"]
+	var th: Dictionary = svc["thermal"]
+	_hp_box.add_child(SectionHeader.make("Heat"))
+	var g := GridContainer.new()
+	g.name = "svc_heat_grid"
+	g.columns = 2
+	g.add_theme_constant_override("h_separation", 6)
+	_hp_box.add_child(g)
+	var gas := OptionButton.new()
+	gas.name = "svc_heat_gas"
+	for pair: Array in [["natural_gas", "Natural gas"], ["propane", "Propane"], ["none", "Gas shut off"]]:
+		gas.add_item(str(pair[1]))
+		gas.set_item_metadata(gas.item_count - 1, str(pair[0]))
+		if str(pair[0]) == str(svc["gas"]):
+			gas.select(gas.item_count - 1)
+	gas.item_selected.connect(func(i: int) -> void: _set_heat("gas", "", gas.get_item_metadata(i)))
+	_heat_row(g, "Gas", gas)
+	_heat_row(g, "Furnace (Btu/h in)", _heat_spin("svc_heat_btuh", 20000.0, 200000.0, 1000.0,
+		float(fu["input_btuh"]), func(v: float) -> void: _set_heat("furnace", "input_btuh", v)))
+	_heat_row(g, "Efficiency %", _heat_spin("svc_heat_eff", 50.0, 99.0, 1.0, float(fu["efficiency"]) * 100.0,
+		func(v: float) -> void: _set_heat("furnace", "efficiency", v / 100.0)))
+	var mot := OptionButton.new()
+	mot.name = "svc_heat_motor"
+	for pair: Array in [["psc", "Older blower (PSC, about 600 W)"], ["ecm", "Variable-speed blower (ECM, about 200 W)"]]:
+		mot.add_item(str(pair[1]))
+		mot.set_item_metadata(mot.item_count - 1, str(pair[0]))
+		if str(pair[0]) == str(fu.get("motor", "psc")):
+			mot.select(mot.item_count - 1)
+	mot.item_selected.connect(func(i: int) -> void:
+		var k := str(mot.get_item_metadata(i))
+		_set_heat("furnace", "motor", k)
+		_set_heat("furnace", "run_w", float(HouseBackupParts.BLOWERS[k])))
+	_heat_row(g, "Blower", mot)
+	_heat_row(g, "Thermostat °C", _heat_spin("svc_heat_set", 5.0, 30.0, 0.5, float(th["setpoint_c"]),
+		func(v: float) -> void: _set_heat("thermal", "setpoint_c", v)))
+	var tau_l := _hp_label("svc_heat_tau", UITheme.C_TEXT_M)
+	var src := "measured" if str(th.get("source", "")) == "test" else "an estimate"
+	tau_l.text = "The house loses about two thirds of its warmth above outdoors in %d h (%s)." % [int(round(float(th["tau_h"]))), src]
+	# a real test: the heat off overnight, the temperature at the start and the end
+	var tg := GridContainer.new()
+	tg.name = "svc_heat_test"
+	tg.columns = 4
+	tg.add_theme_constant_override("h_separation", 4)
+	_hp_box.add_child(tg)
+	var fields := {}
+	for spec: Array in [["start", "Start °C", 20.0], ["end", "End °C", 16.0], ["out", "Outside °C", 0.0], ["hours", "Hours", 8.0]]:
+		var l := Label.new()
+		l.text = str(spec[1])
+		l.add_theme_font_size_override("font_size", UITheme.FONT_XS)
+		tg.add_child(l)
+		var sb := SpinBox.new()
+		sb.name = "svc_test_" + str(spec[0])
+		sb.min_value = -40.0
+		sb.max_value = 48.0
+		sb.step = 0.1
+		sb.value = float(spec[2])
+		sb.custom_minimum_size = Vector2(72, 0)
+		tg.add_child(sb)
+		fields[str(spec[0])] = sb
+	var fit := Button.new()
+	fit.name = "svc_heat_fit"
+	fit.text = "Set from a real test"
+	fit.tooltip_text = "Turn the heat off on a cold night, note the inside temperature at the start and the end, the outdoor average and how many hours. At least 3 h and 1 °C."
+	UITheme.style_button(fit)
+	fit.focus_mode = Control.FOCUS_NONE
+	fit.pressed.connect(func() -> void:
+		fit_from_test(float((fields["start"] as SpinBox).value), float((fields["end"] as SpinBox).value),
+			float((fields["out"] as SpinBox).value), float((fields["hours"] as SpinBox).value)), CONNECT_DEFERRED)
+	_hp_box.add_child(fit)
+
+
+func _heat_row(g: GridContainer, label: String, ctl: Control) -> void:
+	var l := Label.new()
+	l.text = label
+	l.add_theme_font_size_override("font_size", UITheme.FONT_XS)
+	g.add_child(l)
+	ctl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	g.add_child(ctl)
+
+
+func _heat_spin(nm: String, lo: float, hi: float, step: float, val: float, cb: Callable) -> SpinBox:
+	var sb := SpinBox.new()
+	sb.name = nm
+	sb.min_value = lo
+	sb.max_value = hi
+	sb.step = step
+	sb.value = val
+	sb.value_changed.connect(cb)
+	return sb
+
+
+## One heat setting: `section` "gas" (value the gas kind), "furnace" or "thermal".
+func _set_heat(section: String, key: String, value: Variant) -> void:
+	m.call("_push_undo")
+	var svc := HouseBackupParts.of(doc())
+	if section == "gas":
+		svc["gas"] = str(value)
+	else:
+		(svc[section] as Dictionary)[key] = value
+	HouseBackupParts.write(doc(), svc)
+	changed()
+	_power_dirty()
+
+
+func _power_dirty() -> void:
+	var v := view_node()
+	var gid := group_id()
+	if v != null and gid != "" and v.has_method("house_power_dirty"):
+		v.call("house_power_dirty", gid)
+
+
+## Sets how fast the house cools from a real night with the heat off. "" or why it refused.
+func fit_from_test(t_start: float, t_end: float, out_c: float, hours: float) -> String:
+	var r := HouseThermal.tau_from_test(t_start, t_end, out_c, hours)
+	if not bool(r["ok"]):
+		m.call("_say", str(r["why"]))
+		return str(r["why"])
+	m.call("_push_undo")
+	var svc := HouseBackupParts.of(doc())
+	var th: Dictionary = svc["thermal"]
+	th["tau_h"] = float(r["tau_h"])
+	th["source"] = "test"
+	HouseBackupParts.write(doc(), svc)
+	m.call("_say", "Cooling set from your test: %d h" % int(round(float(r["tau_h"]))))
+	changed()
+	_power_dirty()
+	m.call("_rebuild_tool_opts")
+	return ""
+
+
+func _hp_label(nm: String, col: Color) -> Label:
+	var l := Label.new()
+	l.name = nm
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.custom_minimum_size = Vector2(120, 0)
+	l.add_theme_font_size_override("font_size", UITheme.FONT_XS)
+	l.add_theme_color_override("font_color", col)
+	_hp_box.add_child(l)
+	return l
+
+
+## The card's words from the house's power now, twice a second.
+func refresh_home_power() -> void:
+	if _hp_box == null or not is_instance_valid(_hp_box) or _hp_labels.is_empty():
+		return
+	var v := view_node()
+	var gid := group_id()
+	var now: Dictionary = v.call("house_power_now", gid) if v != null and gid != "" and v.has_method("house_power_now") else {}
+	var st: Dictionary = now.get("status", {})
+	if st.is_empty():
+		(_hp_labels["utility"] as Label).text = "Waiting for the house's power to start…"
+		for k: String in ["switch", "generator", "use", "fuel", "furnace", "inside", "cold"]:
+			(_hp_labels[k] as Label).text = ""
+		return
+	for k: String in ["utility", "switch", "generator", "use", "fuel", "furnace", "inside", "cold"]:
+		var l := _hp_labels[k] as Label
+		l.text = str(st.get(k, ""))
+		l.visible = l.text != ""
+	(_hp_labels["utility"] as Label).add_theme_color_override("font_color",
+		UITheme.C_OK if str(st["utility"]).ends_with("on") else UITheme.C_ERROR)
+	(_hp_labels["furnace"] as Label).add_theme_color_override("font_color",
+		UITheme.C_ERROR if bool(st.get("no_heat", false)) else UITheme.C_TEXT)
+	(_hp_labels["cold"] as Label).add_theme_color_override("font_color", UITheme.C_WARN)
+	var smp: Dictionary = now.get("sample", {})
+	var spec: Dictionary = now.get("spec", {})
+	var alt := str(spec.get("alternate", "none"))
+	var kind := str((spec.get("transfer", {}) as Dictionary).get("kind", "none"))
+	var gen := str(smp.get("gen", "off"))
+	var running := GraphHousePower.GEN_RUNNING.has(gen)
+	(_hp_btns["start"] as Button).text = "Stop the generator" if running else "Start the generator"
+	(_hp_btns["start"] as Button).visible = alt == "generator"
+	(_hp_btns["refuel"] as Button).visible = alt == "generator"
+	var on_alt := str(smp.get("pos", "utility")) == "alternate"
+	(_hp_btns["transfer"] as Button).text = "Move to utility" if on_alt else "Move to generator"
+	(_hp_btns["transfer"] as Button).visible = kind != "none" and not HouseTransfer.is_automatic(kind)
+	var main_open := bool(smp.get("main_open", false))
+	(_hp_btns["main"] as Button).text = "Main breaker on" if main_open else "Main breaker off"
+	# one row per circuit: live from where, or off
+	var names := _circuit_names()
+	var rows: Array = st.get("circuits", [])
+	var sig := JSON.stringify(rows)
+	if sig == _hp_rows_sig or _hp_circuits == null:
+		return
+	_hp_rows_sig = sig
+	for c in _hp_circuits.get_children():
+		_hp_circuits.remove_child(c)
+		c.queue_free()
+	for r: Dictionary in rows:
+		var l := Label.new()
+		l.name = "svc_hp_c_" + str(r["id"])
+		var src := str(r["src"])
+		var where := "" if src == "" else (" (generator)" if src == "alternate" and alt == "generator" else (" (battery)" if src == "alternate" else ""))
+		l.text = "%s %s: %s%s" % ["●" if bool(r["on"]) else "○", str(names.get(str(r["id"]), r["id"])), "on" if bool(r["on"]) else "off", where]
+		l.add_theme_font_size_override("font_size", UITheme.FONT_XS)
+		l.add_theme_color_override("font_color", UITheme.C_TEXT if bool(r["on"]) else UITheme.C_TEXT_M)
+		l.clip_text = true
+		l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		l.custom_minimum_size = Vector2(120, 0)
+		_hp_circuits.add_child(l)
+
+
+func _circuit_names() -> Dictionary:
+	var out := {}
+	for e: Dictionary in HouseFixtures.of_kind(doc(), "panel"):
+		for c_v: Variant in (e["fx"] as Dictionary).get("circuits", []):
+			var c: Dictionary = c_v
+			out[str(c.get("id", ""))] = str(c.get("name", c.get("id", "")))
+	return out
+
+
+## The outage test window (F-061 P8) over the designer.
+func open_outage_test() -> Node:
+	return OUTAGE_WINDOW.open(m, self)
+
+
+## A card button: start or stop, refuel, move the switch, the main breaker.
+func _hp_press(what: String) -> void:
+	var v := view_node()
+	var gid := group_id()
+	if v == null or gid == "" or not v.has_method("house_power_op"):
+		return
+	var now: Dictionary = v.call("house_power_now", gid)
+	var smp: Dictionary = now.get("sample", {})
+	var why := ""
+	var done := ""
+	match what:
+		"start":
+			var running := GraphHousePower.GEN_RUNNING.has(str(smp.get("gen", "off")))
+			why = str(v.call("house_power_op", gid, "gen_stop" if running else "gen_start"))
+			done = "Generator stopping" if running else "Generator starting"
+		"refuel":
+			why = str(v.call("house_power_op", gid, "refuel"))
+			done = "Generator refuelled"
+		"transfer":
+			var on_alt := str(smp.get("pos", "utility")) == "alternate"
+			why = str(v.call("house_power_op", gid, "transfer", "utility" if on_alt else "alternate"))
+			done = "Moved to the utility" if on_alt else "Moved to the generator"
+		"main":
+			var closing := bool(smp.get("main_open", false))
+			why = str(v.call("house_power_op", gid, "main", {"closed": closing}))
+			done = "Main breaker on" if closing else "Main breaker off"
+	m.call("_say", why if why != "" else done)
+	refresh_home_power()
+
+
 func _on_mount(v: Variant) -> void:
 	m.call("_push_undo")
 	HouseBackupParts.set_mount(doc(), str(v))
@@ -490,6 +907,13 @@ func _on_cord(v: Variant) -> void:
 	m.call("_push_undo")
 	HouseBackupParts.set_cord(doc(), float(v))
 	_after_backup()
+
+
+func _on_setting(key: String, v: float) -> void:
+	m.call("_push_undo")
+	HouseBackupParts.set_setting(doc(), key, v)
+	changed()
+	_power_dirty()
 
 
 func _on_transfer(v: Variant) -> void:

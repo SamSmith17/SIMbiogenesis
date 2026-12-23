@@ -4,7 +4,7 @@ extends SceneTree
 ## cuts and scrubbing.
 ##   Godot --headless --path . --script core/house/house_power_selftest.gd
 
-const EXPECTED_CHECKS := 70
+const EXPECTED_CHECKS := 78
 
 var _n := 0
 var _fails := 0
@@ -25,6 +25,8 @@ func _initialize() -> void:
 	_test_heat()
 	_test_automatic()
 	_test_battery()
+	_test_battery_hours()
+	_test_auto_share()
 	_test_timeline()
 	_test_speed()
 	print("house_power_selftest: %d passed, %d failed" % [_n - _fails, _fails])
@@ -333,12 +335,73 @@ func _test_battery() -> void:
 	while str(s["bat"]) != "empty" and mins < 200:
 		mins += 1
 		s = HousePowerModel.step(sp, s, {"h": float(mins) / 60.0, "utility_up": false, "outdoor_c": 5.0}, 1.0 / 60.0)["state"]
-	_ok(mins == 60, "0.9 kWh above the floor at 900 W lasts 60 minutes (%d)" % mins)
+	_ok(mins == 57, "0.9 kWh above the floor at 900 W, 95 %% out, lasts 57 minutes (%d)" % mins)
 	for k in 3:
 		mins += 1
 		r = HousePowerModel.step(sp, s, {"h": float(mins) / 60.0, "utility_up": true, "outdoor_c": 5.0}, 1.0 / 60.0)
 		s = r["state"]
 	_ok(str(s["bat"]) == "charging" and str(s["pos"]) == "utility", "the utility back: the panel returns and the battery charges")
+
+
+## Runs a battery house with one always-on load until the battery is empty: the hours it lasted.
+func _battery_run(load_w: float, idle_w: float, use: String = "always") -> float:
+	var ld := {"watts": load_w}
+	if use == "duty":
+		ld = {"watts": 600.0, "use": "duty", "duty": load_w / 600.0}
+	var c := {"id": "c", "amps": 15.0, "backup": true, "loads": [ld]}
+	var sp := _spec([c], {"transfer": {"kind": "backup_panel", "scope": "circuits"}, "alternate": "battery",
+		"battery": {"kwh": 10.0, "floor": 0.1, "inverter_w": 5000.0, "surge_w": 10000.0, "idle_w": idle_w, "charge_w": 0.0}})
+	var s := HousePowerModel.initial_state(sp, 0.0)
+	var mins := 0
+	while str(s["bat"]) != "empty" and mins < 60 * 60:
+		mins += 1
+		s = HousePowerModel.step(sp, s, {"h": float(mins) / 60.0, "utility_up": false, "outdoor_c": 5.0}, 1.0 / 60.0)["state"]
+	return float(mins) / 60.0
+
+
+func _test_battery_hours() -> void:
+	var a := _battery_run(300.0, 0.0)
+	_ok(absf(a - 28.5) < 0.05, "10 kWh, 10 %% floor, 95 %% out, 300 W: 9 x 0.95 / 0.3 = 28.5 h (%.2f)" % a)
+	var b := _battery_run(300.0, 30.0)
+	_ok(absf(b - 25.9) < 0.05, "with 30 W idle: 25.9 h (%.2f)" % b)
+	var f := _battery_run(267.0, 30.0, "duty")
+	_ok(absf(f - 28.8) < 0.05, "a furnace averaging 267 W plus 30 W idle: 28.8 h (%.2f)" % f)
+
+
+## The automatic switch carries only the part of the first minute after the generator is ready, and a
+## short outage does not leave it running.
+func _test_auto_share() -> void:
+	var c := {"id": "c", "amps": 15.0, "backup": true, "loads": [{"watts": 600.0}]}
+	var sp := _spec([c], {"transfer": {"kind": "automatic", "scope": "whole", "detect_s": 10.0, "warmup_s": 15.0,
+		"retransfer_s": 300.0, "cooldown_s": 300.0}, "alternate": "generator", "generator": {"start_s": 0.0}})
+	var s := HousePowerModel.initial_state(sp, 0.0)
+	var r := HousePowerModel.step(sp, s, {"h": 1.0 / 60.0, "utility_up": false, "outdoor_c": 5.0}, 1.0 / 60.0)
+	var smp: Dictionary = r["sample"]
+	_ok(absf(float(smp["alt_s"]) - 35.0) < 0.01, "10 s to notice + 15 s to warm: that minute is powered 35 of 60 s (%.1f)" % float(smp["alt_s"]))
+	_ok(absf(float(smp["alt_w"]) - 600.0 * 35.0 / 60.0) < 0.1, "and carries 35/60 of its energy (%.0f W)" % float(smp["alt_w"]))
+	s = r["state"]
+	r = HousePowerModel.step(sp, s, {"h": 2.0 / 60.0, "utility_up": false, "outdoor_c": 5.0}, 1.0 / 60.0)
+	_ok(absf(float((r["sample"] as Dictionary)["alt_s"]) - 60.0) < 0.01, "the next minute all of it")
+	s = r["state"]
+	# the utility back after two minutes: back in 5, cool 5, then off for good
+	var h := 2.0 / 60.0
+	for k in 60:
+		h += 1.0 / 60.0
+		s = HousePowerModel.step(sp, s, {"h": h, "utility_up": true, "outdoor_c": 5.0}, 1.0 / 60.0)["state"]
+	_ok(str(s["gen"]) == "off" and str(s["pos"]) == "utility", "a two-minute outage does not leave the generator running (%s, %s)" % [s["gen"], s["pos"]])
+	# the utility back during the warm-up: no transfer; cool down and stop
+	var sp2 := _spec([c], {"transfer": {"kind": "automatic", "scope": "whole", "detect_s": 10.0, "warmup_s": 120.0,
+		"retransfer_s": 300.0, "cooldown_s": 60.0}, "alternate": "generator", "generator": {"start_s": 0.0}})
+	var s2 := HousePowerModel.initial_state(sp2, 0.0)
+	s2 = HousePowerModel.step(sp2, s2, {"h": 1.0 / 60.0, "utility_up": false, "outdoor_c": 5.0}, 1.0 / 60.0)["state"]
+	var started := str(s2["gen"])
+	var moved := false
+	var h2 := 1.0 / 60.0
+	for k in 5:
+		h2 += 1.0 / 60.0
+		s2 = HousePowerModel.step(sp2, s2, {"h": h2, "utility_up": true, "outdoor_c": 5.0}, 1.0 / 60.0)["state"]
+		moved = moved or str(s2["pos"]) == "alternate"
+	_ok(started == "running" and not moved and str(s2["gen"]) == "off", "the utility back in the warm-up: no transfer, cooled and stopped (%s -> %s)" % [started, s2["gen"]])
 
 
 # --- the timeline ------------------------------------------------------------------------------

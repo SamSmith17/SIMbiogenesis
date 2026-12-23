@@ -23779,6 +23779,10 @@ func _tick_house_power(abs_h: float) -> void:
 		return
 	var hs := GraphHousePower.houses(model)
 	if hs.is_empty():
+		if not _house_dark.is_empty():
+			var mn := _get_scene_main_node()
+			for hid: String in _house_dark.keys():
+				_house_set_dark(mn, hid, false)
 		if not _house_power.is_empty() or not _house_item_ac.is_empty():
 			_house_power.clear()
 			_house_item_ac = {}
@@ -23804,7 +23808,19 @@ func _tick_house_power(abs_h: float) -> void:
 				continue
 			var info := GraphHousePower.build(model, gid, doc)
 			if e.is_empty() or int(e.get("key", 0)) != int(info["key"]):
-				e = {"tl": _house_timeline(main, info["spec"], abs_h), "brk": {}}
+				var ntl := _house_timeline(main, info["spec"], abs_h)
+				var old_tl: HousePowerTimeline = e.get("tl", null)
+				if old_tl != null:
+					# a changed spec (a load switched, a circuit added) carries the house on: the
+					# generator, fuel, switch, outages and the player's own ops after now
+					if absf(old_tl.end_h() - abs_h) < 2.0:
+						ntl.setup(info["spec"], abs_h - HousePowerTimeline.STEP_H,
+							GraphHousePower.carry_state(old_tl.state(), info["spec"], abs_h - HousePowerTimeline.STEP_H, old_tl.spec))
+					ntl.outages = old_tl.outages.duplicate(true)
+				var keep_out: Array = e.get("test_outages", [])
+				e = {"tl": ntl, "brk": {}}
+				if not keep_out.is_empty():
+					e["test_outages"] = keep_out
 			e["info"] = info
 			e["key"] = int(info["key"])
 			e["rev"] = rev
@@ -23827,6 +23843,7 @@ func _tick_house_power(abs_h: float) -> void:
 			elif bool(brk[cid]) != closed:
 				brk[cid] = closed
 				tl.add_op({"h": maxf(abs_h, tl.t0 + 1e-6), "op": "breaker", "arg": {"id": cid, "closed": closed}})
+		_house_sync_outages(e, tl, abs_h)
 		tl.fill_forward_chunk(abs_h, _HOUSE_FILL_BUDGET_US)
 		var smp := tl.sample_at(minf(abs_h, tl.end_h()))
 		if smp.is_empty():
@@ -23845,8 +23862,12 @@ func _tick_house_power(abs_h: float) -> void:
 				stamps[bid] = {"closed": true, "tripped": false, "house_trip_h": null}
 				brk[cid] = true
 		e["sample"] = smp
+		e["house_id"] = str(h["house_id"])
+		# no circuit live: the house's own lights and windows go dark (BuildingLightRig, HouseRoomLights)
+		_house_set_dark(main, str(h["house_id"]), tl.live_circuits(smp).is_empty())
 	for gid: String in _house_power.keys():
 		if not seen.has(gid):
+			_house_set_dark(main, str((_house_power[gid] as Dictionary).get("house_id", "")), false)
 			_house_power.erase(gid)
 	if not stamps.is_empty():
 		_begin_sim_writes()
@@ -23865,6 +23886,28 @@ func _tick_house_power(abs_h: float) -> void:
 			_sim_load_host.call("set_house_ac", item_ac)
 		if _resource_flow != null and _resource_flow.has_method("set_item_ac_available"):
 			_resource_flow.call("set_item_ac_available", item_ac)
+
+
+## Houses whose own power is off now (house id -> true): their lights are held dark.
+var _house_dark := {}
+
+
+## Marks a placed house's node dark (meta `power_dark`, read by BuildingLightRig and HouseRoomLights).
+func _house_set_dark(main: Node, house_id: String, dark: bool) -> void:
+	if house_id == "" or bool(_house_dark.get(house_id, false)) == dark:
+		return
+	if dark:
+		_house_dark[house_id] = true
+	else:
+		_house_dark.erase(house_id)
+	var node := PlacedPropRuntime.find_by_prop_id(main, house_id) if main != null else null
+	if node != null:
+		node.set_meta(BuildingLightRig.POWER_DARK, dark)
+
+
+## Is a house's own power off now (its lights dark)? For checks.
+func house_dark(house_id: String) -> bool:
+	return bool(_house_dark.get(house_id, false))
 
 
 func _house_timeline(main: Node, spec: Dictionary, abs_h: float) -> HousePowerTimeline:
@@ -23893,6 +23936,98 @@ func house_power_states() -> Dictionary:
 ## A house's timeline (null with no service on), for checks.
 func house_power_timeline(group_id: String) -> HousePowerTimeline:
 	return (_house_power.get(group_id, {}) as Dictionary).get("tl", null)
+
+
+## The group of a placed house whose service is on ("" otherwise).
+func house_power_group(house_id: String) -> String:
+	if model == null:
+		return ""
+	for h: Dictionary in GraphHousePower.houses(model):
+		if str(h["house_id"]) == house_id:
+			return str(h["group"])
+	return ""
+
+
+## The grid's power cuts onto a house's timeline: the player's (OutageEvent), a solar storm's
+## blackout, a preview, joined with a check's own (house_set_outages). A change cuts the timeline
+## from its start (HousePowerTimeline.set_outages).
+func _house_sync_outages(e: Dictionary, tl: HousePowerTimeline, abs_h: float) -> void:
+	var spans: Array = []
+	var xw := get_node_or_null("/root/ExtremeWeather")
+	if xw != null and xw.has_method("grid_outage_spans"):
+		spans = xw.call("grid_outage_spans", tl.t0 - 1.0, abs_h + 24.0 * 31.0)
+	var own: Array = e.get("test_outages", [])
+	if not own.is_empty():
+		spans = OutageEvent.merged(spans + own)
+	var sig := hash(spans)
+	if int(e.get("out_sig", 0)) != sig:
+		e["out_sig"] = sig
+		tl.set_outages(spans)
+
+
+func _house_now_h() -> float:
+	var main := _get_scene_main_node()
+	return float(main.call("get_absolute_hours")) if main != null and main.has_method("get_absolute_hours") else 0.0
+
+
+## A house's power now for its card: {spec, sample, live, status} ({} with no service on).
+func house_power_now(group_id: String) -> Dictionary:
+	var e: Dictionary = _house_power.get(group_id, {})
+	var tl: HousePowerTimeline = e.get("tl", null)
+	if tl == null:
+		return {}
+	var smp: Dictionary = e.get("sample", {})
+	var live := tl.live_circuits(smp) if not smp.is_empty() else {}
+	return {"spec": tl.spec, "sample": smp, "live": live, "status": GraphHousePower.status_of(tl.spec, smp, live, tl)}
+
+
+## Does `op` on a house's own power at the clock's hour (F-061 P4b): transfer (arg utility |
+## off | alternate), gen_start, gen_stop, refuel, gen_reset, main ({closed}). Returns "" when
+## done, else why it cannot be done. An op is a dated event on the house's timeline, so a scrub
+## back before it undoes it and playing forward does it again.
+func house_power_op(group_id: String, op: String, arg: Variant = null) -> String:
+	var e: Dictionary = _house_power.get(group_id, {})
+	var tl: HousePowerTimeline = e.get("tl", null)
+	if tl == null:
+		return "This house has no utility service of its own"
+	var abs_h := _house_now_h()
+	var smp: Dictionary = tl.sample_at(minf(abs_h, tl.end_h()))
+	if smp.is_empty():
+		var st := tl.state()
+		smp = {"pos": str(st.get("pos", "utility")), "gen": str(st.get("gen", "off")), "fuel_l": float(st.get("fuel_l", 0.0)),
+			"main_open": not bool((st.get("main", {}) as Dictionary).get("closed", true)), "u": true}
+	var kind := op
+	var a: Variant = arg
+	if op == "main":
+		kind = "breaker"
+		a = {"id": "main", "closed": bool((arg as Dictionary).get("closed", true)) if arg is Dictionary else bool(arg)}
+	var why := GraphHousePower.check_op(tl.spec, smp, kind, a)
+	if why != "":
+		return why
+	tl.add_op({"h": maxf(abs_h, tl.t0 + 1e-6), "op": kind, "arg": a})
+	_tick_house_power(abs_h)
+	return ""
+
+
+## Test hook: the utility is out from `from_h` to `to_h` (absolute hours) for a house; [] = never.
+## The house's settings changed outside the graph (its heat, gas, cooling): read them again
+## on the next tick (the timeline is kept up to the clock and carried on if they differ).
+func house_power_dirty(group_id: String) -> void:
+	var e: Dictionary = _house_power.get(group_id, {})
+	if not e.is_empty():
+		e["rev"] = ""
+	_tick_house_power(_house_now_h())
+
+
+func house_set_outages(group_id: String, list: Array) -> bool:
+	var e: Dictionary = _house_power.get(group_id, {})
+	var tl: HousePowerTimeline = e.get("tl", null)
+	if tl == null:
+		return false
+	e["test_outages"] = list.duplicate(true)
+	_house_sync_outages(e, tl, _house_now_h())
+	_tick_house_power(_house_now_h())
+	return true
 
 
 ## Each living vehicle's own power state (comp_id -> {soc_kwh, pv_kw,

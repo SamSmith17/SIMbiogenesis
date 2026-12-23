@@ -7530,6 +7530,8 @@ func _render_connection(
 			elif flowing:
 				_draw_flow_label(src_pos, tgt_pos, wps, flow_watts, false, "", col,
 					float(flow_est.get("volts", 0.0)), mid)
+			elif bool(conn.get("not_in_use", false)):
+				_draw_flow_label(src_pos, tgt_pos, wps, 0.0, false, "", col, 0.0, mid, 0.0, "not in use")
 		_draw_connection_waypoint_handles(conn, center)
 		return
 	if is_resource_wire:
@@ -7656,6 +7658,9 @@ func _render_connection(
 			anchor = src_pos.bezier_interpolate(bc["c1"], bc["c2"], tgt_pos, 0.5)
 		_draw_flow_label(src_pos, tgt_pos, wps, flow_watts, false, "", col,
 			float(flow_est.get("volts", 0.0)), anchor)
+	elif bool(conn.get("not_in_use", false)) and _zoom >= WIRE_LABEL_MIN_ZOOM:
+		# a site feed into a house with its own service: drawn, carrying nothing (F-061 P4b)
+		_draw_flow_label(src_pos, tgt_pos, wps, 0.0, false, "", col, 0.0, Vector2.INF, 0.0, "not in use")
 	_draw_connection_waypoint_handles(conn, center)
 
 
@@ -7702,10 +7707,10 @@ func _wire_pill_text(value: float, is_resource: bool, kind: String, volts: float
 ## "6.3 L/h" for typed resources; `length_m` > 0 appends the run's length.
 func _draw_flow_label(src_pos: Vector2, tgt_pos: Vector2, wps: Array,
 		value: float, is_resource: bool, kind: String, wire_col: Color,
-		volts: float = 0.0, anchor: Vector2 = Vector2.INF, length_m: float = 0.0) -> void:
+		volts: float = 0.0, anchor: Vector2 = Vector2.INF, length_m: float = 0.0, text_override: String = "") -> void:
 	if not wire_value_labels:
 		return
-	var txt := _wire_pill_text(value, is_resource, kind, volts, length_m)
+	var txt := text_override if text_override != "" else _wire_pill_text(value, is_resource, kind, volts, length_m)
 	if txt.is_empty():
 		return
 

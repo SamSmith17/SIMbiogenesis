@@ -8,7 +8,7 @@ extends SceneTree
 ## Run (after --import):
 ##   Godot --headless --path . --script core/house/house_backup_selftest.gd
 
-const EXPECTED_CHECKS := 82
+const EXPECTED_CHECKS := 97
 
 var _pass := 0
 var _fail := 0
@@ -24,12 +24,14 @@ func _initialize() -> void:
 	_test_garage_and_porch()
 	_test_standby()
 	_test_transfer()
+	_test_battery()
 	_test_place_for_me()
 	_test_mesh()
 	_test_autowire()
 	_test_no_openings()
 	_test_deck()
 	_test_tags()
+	_test_pick_boxes()
 	var total := _pass + _fail
 	if total != EXPECTED_CHECKS:
 		_fail += 1
@@ -230,6 +232,37 @@ func _test_transfer() -> void:
 	_ok(HouseFixtures.of_kind(d, "transfer_switch").size() == 1, "a manual transfer switch stands beside the panel")
 
 
+## P7: a home battery backup panel and an automatic transfer switch.
+func _test_battery() -> void:
+	var d := _house()
+	var pfx: Dictionary = HouseFixtures.of_kind(d, "panel")[0]["fx"]
+	var lc := LoadCenter.of(pfx)
+	LoadCenter.place_at(lc, "c_furn", 3, 1, 15.0, "Furnace")
+	LoadCenter.place_at(lc, "c_kit", 4, 1, 20.0, "Kitchen outlets")
+	pfx["load_center"] = lc
+	var r := HouseBackupParts.set_transfer(d, "backup_panel")
+	_ok(HouseFixtures.of_kind(d, "home_battery").size() == 1, "a battery goes on the panel's wall (%s)" % str(r["why"]))
+	_ok(str(HouseBackupParts.of(d)["alternate"]) == "battery", "a backup panel is fed by the battery")
+	var marked := {}
+	for b: Dictionary in LoadCenter.of(HouseFixtures.of_kind(d, "panel")[0]["fx"])["breakers"]:
+		marked[str(b.get("label", ""))] = bool(b.get("backup", false))
+	_ok(bool(marked.get("Furnace", false)) and not bool(marked.get("Kitchen outlets", true)),
+		"with nothing chosen the furnace circuit goes on the battery, the kitchen does not (%s)" % str(marked))
+	HouseBackupParts.set_setting(d, "kwh", 500.0)
+	HouseBackupParts.set_setting(d, "inverter_w", 7600.0)
+	var bt: Dictionary = HouseBackupParts.of(d)["battery"]
+	_ok(float(bt["kwh"]) == 200.0 and float(bt["surge_w"]) == 15200.0, "battery figures kept in range, the surge twice the inverter")
+	var tags := HouseBackupParts.tags(d)
+	_ok(tags.any(func(t: Dictionary) -> bool: return str(t["kind"]) == "home_battery" and str(t["text"]).contains("kWh")),
+		"the battery says its size when looked at")
+	var d2 := _house()
+	HouseBackupParts.set_transfer(d2, "automatic")
+	_ok(HouseFixtures.of_kind(d2, "transfer_switch").size() == 1 and str(HouseBackupParts.of(d2)["alternate"]) == "generator",
+		"an automatic transfer switch stands beside the panel, fed by the generator")
+	HouseBackupParts.set_setting(d2, "warmup_s", 9000.0)
+	_ok(float((HouseBackupParts.of(d2)["transfer"] as Dictionary)["warmup_s"]) == 3600.0, "a delay is kept under an hour")
+
+
 func _test_place_for_me() -> void:
 	var d := _house()
 	var gently := func(p: Vector2) -> float: return -0.3 + p.y * 0.002
@@ -351,3 +384,24 @@ func _test_tags() -> void:
 	_ok(HouseBackupParts.tag_looked_at(cam, p - cam, p, nn), "looked at from outside, it shows")
 	_ok(not HouseBackupParts.tag_looked_at(p - nn * 3.0, nn, p, nn), "from inside the wall, it does not")
 	_ok(not HouseBackupParts.tag_looked_at(cam, (p - cam).rotated(Vector3.UP, 0.6), p, nn), "looking away, it does not")
+
+
+## P4b: the crosshair's boxes on the generator and the transfer switch.
+func _test_pick_boxes() -> void:
+	var d := _house()
+	_ok(HouseBackupParts.pick_boxes(d).is_empty(), "nothing placed, nothing to pick")
+	var gently := func(p: Vector2) -> float: return -0.3 + p.y * 0.002
+	HouseBackupParts.place_for_me(d, gently)
+	HouseBackupParts.set_transfer(d, "manual")
+	var picks := HouseBackupParts.pick_boxes(d)
+	var ids := picks.map(func(p: Dictionary) -> String: return str(p["id"]))
+	_ok(ids.has("generator") and ids.has("transfer"), "the generator and the switch can be picked (%s)" % str(ids))
+	for p: Dictionary in picks:
+		if str(p["id"]) == "generator":
+			var c := HouseBackupParts.gen_pos(HouseBackupParts.of(d))
+			var o: Vector3 = (p["box"] as Transform3D).origin
+			_ok(Vector2(o.x, o.z).distance_to(c) < 0.01, "the generator's box is on the generator")
+			_ok((p["lamp"] as Vector3).y > o.y, "its light is on top")
+		else:
+			var sz: Vector3 = p["size"]
+			_ok(sz.x > 0.2 and sz.y > 0.3, "the switch's box has the switch's size")

@@ -36,6 +36,10 @@ const ROWS: Array[Dictionary] = [
 		"model_id": "space_room", "fixture": "water_heater", "size": [0.55, 0.55, 1.5],
 		"wall": false, "icon": "flame", "graph_preset": "Water Heater",
 		"tip": "An electric tank, 4500 W. It joins the graph as a water heater."},
+	{"id": "furnace", "label": "Furnace", "group": "equipment",
+		"model_id": "space_room", "fixture": "furnace", "size": [0.5, 0.74, 1.15],
+		"wall": false, "icon": "flame",
+		"tip": "A gas furnace. Its blower needs a 15 A circuit and it needs gas: with either one off, no heat."},
 ]
 
 ## The flat-pack designs offered as furniture: [preset id, label].

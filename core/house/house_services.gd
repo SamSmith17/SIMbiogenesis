@@ -19,6 +19,8 @@ extends RefCounted
 ## by `add_run` (`house_run` true) and persist until removed.
 
 const KEY_GROUP := "house_group"
+## On a site AC wire into a house that has its own service: drawn, carrying nothing (F-061 P4b).
+const KEY_NOT_IN_USE := "not_in_use"
 const KEY_FIXTURE := "house_fixture"
 const KEY_CIRCUIT := "house_circuit"
 const KEY_WIRE := "house_wire"
@@ -297,6 +299,10 @@ static func _stamp_island(m: GraphModel, group_id: String, doc: Dictionary) -> v
 	var sp: Dictionary = grp.get("specs", {}) as Dictionary
 	var on := bool(HouseBackupParts.of(doc).get("on", false))
 	var is_on := bool(sp.get("power_island", false)) and str(sp.get("power_island_kind", "")) == "house"
+	# the site's feed stays drawn, marked "not in use" while the house has its own service (P4b)
+	for cid: String in GraphHousePower.site_wires(m, group_id):
+		if bool(m.get_connection(cid).get(KEY_NOT_IN_USE, false)) != on:
+			m.update_connection(cid, {KEY_NOT_IN_USE: true if on else null})
 	if on == is_on:
 		return
 	var sp2 := sp.duplicate(true)
@@ -381,7 +387,7 @@ static func _planned_pipes(m: GraphModel, doc: Dictionary, fx_items: Dictionary,
 
 
 ## The backup gear's cables (F-061 P3a): the meter to the panel's service, the inlet to the
-## transfer switch or panel. Look only until P4: the inlet and the switch stand open.
+## transfer switch or panel. They stand open: the house's timeline (F-061 P4) carries the power.
 static func _backup_wires(m: GraphModel, doc: Dictionary, fx_items: Dictionary, wires: Array) -> void:
 	for r_v: Variant in doc.get("runs", []):
 		var r: Dictionary = r_v

@@ -53,6 +53,8 @@ const NEEDS := {
 	"dryer": {"power": {"w": 5000.0, "amps": 30.0, "volts": 240.0, "own": true, "y": 0.9}},
 	"heater": {"power": {"w": 4500.0, "amps": 30.0, "volts": 240.0, "own": true, "y": 1.3}, "heater": 1.4},
 	"heater_gas": {"gas": 0.4, "heater": 1.4},
+	# a gas furnace: its blower on a 15 A circuit of its own (NEC 422.12) and a gas branch [E]
+	"furnace": {"power": {"w": 600.0, "amps": 15.0, "own": true, "y": 0.9}, "furnace": 0.9, "gas": 0.5},
 	"toilet": {"cold": 0.2, "drain": {"size": 3.0}},
 	"shower": {"cold": 1.1, "hot": 1.1, "drain": {"size": 2.0}},
 	"bathtub": {"cold": 0.6, "hot": 0.6, "drain": {"size": 1.5}},
@@ -116,6 +118,8 @@ static func need_of(it: Dictionary, ch: Dictionary) -> String:
 		n = str(FURNITURE_NEED.get(str(it["furniture_kind"]), ""))
 	elif str(it.get("module", "")) == "water_heater":
 		n = "heater"
+	elif str(it.get("module", "")) == "furnace":
+		n = "furnace"
 	if n == "stove" and str(ch.get("stove", "")) == "gas":
 		return "stove_gas"
 	if n == "heater" and str(ch.get("heater", "")) == "gas":
@@ -506,6 +510,8 @@ func _place_rough_ins() -> void:
 			el["f"]["cold"] = _stub(el, "tap", "cold", float(nd["cold"]), 0.1 if nd.has("hot") else -0.18)
 		if nd.has("heater"):
 			el["f"]["heater"] = _stub(el, "heater", "heater", float(nd["heater"]), 0.0, {"placed": true})
+		if nd.has("furnace"):
+			el["f"]["furnace"] = _stub(el, "furnace", "furnace", float(nd["furnace"]), -0.15, {"placed": true})
 		if nd.has("gas"):
 			el["f"]["gas"] = _stub(el, "gas", "gas", float(nd["gas"]), 0.15)
 		if nd.has("power"):
@@ -515,8 +521,8 @@ func _place_rough_ins() -> void:
 				ex["volts"] = 240.0
 			if str(pw.get("group", "")) in ["counter", "bath", "laundry"]:
 				ex["gfci"] = true
-			# a heater is wired straight in; everything else plugs in
-			if nd.has("heater"):
+			# a heater and a furnace are wired straight in; everything else plugs in
+			if nd.has("heater") or nd.has("furnace"):
 				continue
 			el["f"]["power"] = _stub(el, "outlet", "power", float(pw["y"]), 0.3 if str(pw.get("group", "")) == "bath" else 0.0, ex)
 
@@ -777,7 +783,7 @@ func _make_circuits() -> void:
 		if not nd.has("power"):
 			continue
 		var pw: Dictionary = nd["power"]
-		var e: Dictionary = f.get("power", f.get("heater", {}))
+		var e: Dictionary = f.get("power", f.get("heater", f.get("furnace", {})))
 		if e.is_empty():
 			continue
 		var fid := str((e["fx"] as Dictionary)["id"])
@@ -1100,7 +1106,7 @@ func _home_at(pe: Dictionary, lc: Dictionary, b: Dictionary, lane: int) -> Dicti
 	return out
 
 
-## The backup power gear's cables (F-061 P3a, look only until P4): the service from the
+## The backup power gear's cables (F-061 P3a): the service from the
 ## meter into the top of the panel, the generator inlet to the transfer switch (or to the
 ## panel's generator breaker under an interlock) and the transfer switch on to the panel.
 ## Their runs carry `backup` and no circuit.
@@ -1109,6 +1115,7 @@ func _backup_runs() -> void:
 	var meter := _first("meter")
 	var inlet := _first("gen_inlet")
 	var ts := _first("transfer_switch")
+	var bat := _first("home_battery")
 	if pe.is_empty():
 		if not meter.is_empty() or not inlet.is_empty():
 			notes.append("The meter and inlet have no panel to feed: put one in.")
@@ -1119,6 +1126,10 @@ func _backup_runs() -> void:
 	if not meter.is_empty():
 		_backup_cable(meter, pe, _shifted(_term(pe), 0.0, 0.24), "%s>%s" % [str((meter["fx"] as Dictionary)["id"]), pid],
 			100.0, 3)
+	if not bat.is_empty():
+		# the battery's inverter feeds the panel's backed-up circuits through its own breaker
+		var bid := str((bat["fx"] as Dictionary)["id"])
+		_backup_cable(bat, pe, _shifted(_term(pe), -0.08, 0.2), "%s>%s" % [bid, pid], 30.0, 10)
 	if inlet.is_empty():
 		return
 	var iid := str((inlet["fx"] as Dictionary)["id"])

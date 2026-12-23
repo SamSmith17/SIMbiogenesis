@@ -7,14 +7,22 @@ extends RefCounted
 ## giving the ground's height over the house's lower floor (NAN = not known).
 ##
 ## The pad and generator are saved in `doc.service`, not as fixtures: they are not on a
-## wall. They stay house-local, so they move with the house and share its undo. Look only
-## until P4: nothing here carries power.
+## wall. They stay house-local, so they move with the house and share its undo. Who has
+## power is the house's timeline's (HousePowerModel, F-061 P4) while its service is `on`.
 
 const KEY := "service"
 const VERSION := 1
 
 const MOUNTS := ["portable", "standby"]
-const TRANSFERS := ["none", "interlock", "manual"]
+## "automatic": a standby generator's automatic transfer switch; "backup_panel": a home
+## battery whose inverter carries the circuits marked `backup` (F-061 P7).
+const TRANSFERS := ["none", "interlock", "manual", "automatic", "backup_panel"]
+## An automatic switch's delays, seconds: notice the utility is gone, warm the engine, wait
+## for the utility to stay back, run on to cool down. Typical figures [E]: check the unit's manual.
+const AUTO_DELAYS := {"detect_s": 10.0, "warmup_s": 15.0, "retransfer_s": 300.0, "cooldown_s": 300.0}
+## A home battery: 10 kWh usable over a 10 % floor, a 5 kW inverter (10 kW for a few
+## seconds' start surge), 30 W idle, 3 kW charging [E].
+const BATTERY := {"kwh": 10.0, "floor": 0.1, "inverter_w": 5000.0, "surge_w": 10000.0, "idle_w": 30.0, "charge_w": 3000.0}
 ## The footprint of a generator, metres: x across, z front to back, y height. A 7 kW
 ## portable is about 27 x 22 x 22 in, a 14 to 22 kW standby about 48 x 25 x 29 in [E].
 const GEN_SIZE := {"portable": Vector3(0.69, 0.56, 0.56), "standby": Vector3(1.22, 0.74, 0.64)}
@@ -32,12 +40,22 @@ const GEN_IN_AMPS := 30.0
 
 static func defaults() -> Dictionary:
 	return {"v": VERSION, "on": false,
-		"transfer": {"kind": "none", "scope": "whole", "amps": GEN_IN_AMPS},
+		"transfer": {"kind": "none", "scope": "whole", "amps": GEN_IN_AMPS, "detect_s": AUTO_DELAYS["detect_s"],
+			"warmup_s": AUTO_DELAYS["warmup_s"], "retransfer_s": AUTO_DELAYS["retransfer_s"], "cooldown_s": AUTO_DELAYS["cooldown_s"]},
+		"battery": BATTERY.duplicate(true),
 		"alternate": "generator",
 		"generator": {"mount": "portable", "run_w": 7000.0, "surge_w": 8750.0, "fuel": "gasoline",
 			"tank_l": 25.0, "start": "pull", "placed": false, "pos": [0.0, 0.0], "yaw_deg": 0.0,
 			"cord_m": CORD_DEFAULT_M, "on_pad": true},
-		"pad": {"placed": false, "pos": [0.0, 0.0], "yaw_deg": 0.0, "size_m": (PAD_SIZE["portable"] as Array).duplicate()}}
+		"pad": {"placed": false, "pos": [0.0, 0.0], "yaw_deg": 0.0, "size_m": (PAD_SIZE["portable"] as Array).duplicate()},
+		# the house's heat (F-061 P5): what fuel the furnace burns, the furnace, how the house cools
+		"gas": "natural_gas",
+		"furnace": {"input_btuh": 60000.0, "efficiency": 0.8, "run_w": 600.0, "surge_x": 3.0, "motor": "psc"},
+		"thermal": HouseThermal.DEFAULT.duplicate(true)}
+
+const GASES := ["natural_gas", "propane", "none"]
+## A furnace's blower (W running) by motor: a PSC 400-900 W, an ECM 90-300 W [E].
+const BLOWERS := {"psc": 600.0, "ecm": 200.0}
 
 
 ## The house's service, filled out with defaults and cleaned (a copy).
@@ -49,13 +67,26 @@ static func of(doc: Dictionary) -> Dictionary:
 	var r: Dictionary = raw
 	out["on"] = bool(r.get("on", false))
 	out["alternate"] = str(r.get("alternate", "generator"))
-	for k: String in ["transfer", "generator", "pad"]:
+	if GASES.has(str(r.get("gas", ""))):
+		out["gas"] = str(r["gas"])
+	for k: String in ["transfer", "generator", "pad", "furnace", "thermal", "battery"]:
 		var sub: Variant = r.get(k)
 		if sub is Dictionary:
 			(out[k] as Dictionary).merge((sub as Dictionary).duplicate(true), true)
 	var tr: Dictionary = out["transfer"]
 	if not TRANSFERS.has(str(tr["kind"])):
 		tr["kind"] = "none"
+	# a battery backup panel is fed by the battery, everything else by the generator
+	out["alternate"] = "battery" if str(tr["kind"]) == "backup_panel" else "generator"
+	for k: String in AUTO_DELAYS:
+		tr[k] = clampf(float(tr.get(k, AUTO_DELAYS[k])), 0.0, 3600.0)
+	var bt: Dictionary = out["battery"]
+	bt["kwh"] = clampf(float(bt["kwh"]), 0.5, 200.0)
+	bt["floor"] = clampf(float(bt["floor"]), 0.0, 0.5)
+	bt["inverter_w"] = clampf(float(bt["inverter_w"]), 500.0, 50000.0)
+	bt["surge_w"] = maxf(float(bt["surge_w"]), float(bt["inverter_w"]))
+	bt["idle_w"] = clampf(float(bt["idle_w"]), 0.0, 500.0)
+	bt["charge_w"] = clampf(float(bt["charge_w"]), 0.0, 20000.0)
 	var g: Dictionary = out["generator"]
 	if not MOUNTS.has(str(g["mount"])):
 		g["mount"] = "portable"
@@ -63,6 +94,12 @@ static func of(doc: Dictionary) -> Dictionary:
 	g["pos"] = _xz(g.get("pos"))
 	var p: Dictionary = out["pad"]
 	p["pos"] = _xz(p.get("pos"))
+	out["thermal"] = HouseThermal.resolve(out["thermal"])
+	var fu: Dictionary = out["furnace"]
+	fu["input_btuh"] = clampf(float(fu["input_btuh"]), 20000.0, 200000.0)
+	fu["efficiency"] = clampf(float(fu["efficiency"]), 0.5, 0.99)
+	fu["run_w"] = clampf(float(fu["run_w"]), 50.0, 1500.0)
+	fu["surge_x"] = clampf(float(fu["surge_x"]), 1.0, 5.0)
 	var sz: Variant = p.get("size_m")
 	if not (sz is Array) or (sz as Array).size() < 3:
 		p["size_m"] = (PAD_SIZE[str(g["mount"])] as Array).duplicate()
@@ -89,7 +126,7 @@ static func v2(a: Variant) -> Vector2:
 ## Whether anything of the backup gear is in the house: a meter, an inlet, a transfer
 ## switch, or a placed generator.
 static func has_any(doc: Dictionary) -> bool:
-	for k: String in ["meter", "gen_inlet", "transfer_switch"]:
+	for k: String in ["meter", "gen_inlet", "transfer_switch", "home_battery"]:
 		if not HouseFixtures.of_kind(doc, k).is_empty():
 			return true
 	return bool((of(doc)["generator"] as Dictionary)["placed"])
@@ -182,6 +219,23 @@ static func set_mount(doc: Dictionary, mount: String) -> void:
 	(svc["pad"] as Dictionary)["size_m"] = (PAD_SIZE[mount] as Array).duplicate()
 	if mount == "standby":
 		(svc["generator"] as Dictionary)["start"] = "auto"
+	write(doc, svc)
+
+
+## Sets one of the battery's figures (kwh, inverter_w, floor, idle_w, charge_w) or an automatic
+## switch's delay (detect_s, warmup_s, retransfer_s, cooldown_s); `of` keeps them in range.
+static func set_setting(doc: Dictionary, key: String, v: float) -> void:
+	var svc := of(doc)
+	if BATTERY.has(key):
+		(svc["battery"] as Dictionary)[key] = v
+		if key == "inverter_w":
+			(svc["battery"] as Dictionary)["surge_w"] = v * 2.0
+	elif AUTO_DELAYS.has(key):
+		(svc["transfer"] as Dictionary)[key] = v
+	else:
+		return
+	write(doc, svc)
+	svc = of(doc)
 	write(doc, svc)
 
 
@@ -479,7 +533,7 @@ static func tags(doc: Dictionary) -> Array:
 	var out: Array = []
 	var svc := of(doc)
 	var amps := int(roundf(float((svc["transfer"] as Dictionary)["amps"])))
-	for kind: String in ["meter", "gen_inlet", "transfer_switch"]:
+	for kind: String in ["meter", "gen_inlet", "transfer_switch", "home_battery"]:
 		for e: Dictionary in HouseFixtures.of_kind(doc, kind):
 			var fx: Dictionary = e["fx"]
 			var ps := HouseFixtures.pose(doc, int(e["storey"]), fx)
@@ -492,7 +546,11 @@ static func tags(doc: Dictionary) -> Array:
 				"gen_inlet":
 					text = "Generator inlet, %d A, 240 V" % amps
 				"transfer_switch":
-					text = "Transfer switch, %d A" % amps
+					text = ("Automatic transfer switch, %d A" if str((svc["transfer"] as Dictionary)["kind"]) == "automatic" \
+						else "Transfer switch, %d A") % amps
+				"home_battery":
+					var bt: Dictionary = svc["battery"]
+					text = "Home battery, %.1f kWh, %.1f kW" % [float(bt["kwh"]), float(bt["inverter_w"]) / 1000.0]
 			var kd: Dictionary = HouseFixtures.KINDS[kind]
 			var n: Vector3 = ps["n"]
 			var up: Vector3 = ps["up"]
@@ -510,6 +568,38 @@ static func tags(doc: Dictionary) -> Array:
 			text = "Portable generator, %.1f kW, %d ft cord" % [kw, int(roundf(float(g["cord_m"]) / 0.3048))]
 		out.append({"id": "generator", "kind": "generator", "text": text, "n": Vector3.ZERO,
 			"pos": Vector3(c.x, top, c.y)})
+	return out
+
+
+## What the crosshair can work in the world (F-061 P4b), in the plan frame:
+## [{id "generator" | "transfer", box (Transform3D at the box's middle, axes its half sizes
+##  are along), size (Vector3), lamp (Vector3, where the state light sits)}].
+static func pick_boxes(doc: Dictionary) -> Array:
+	var out: Array = []
+	var svc := of(doc)
+	var g: Dictionary = svc["generator"]
+	if bool(g["placed"]):
+		var gfn := stored_ground_fn(doc)
+		var c := gen_pos(svc)
+		var top := float(gfn.call(c)) + float((svc["pad"]["size_m"] as Array)[2])
+		var a := deg_to_rad(gen_yaw(svc))
+		var basis := Basis(Vector3(cos(a), 0.0, sin(a)), Vector3.UP, Vector3(-sin(a), 0.0, cos(a)))
+		var sz := gen_size(svc)
+		out.append({"id": "generator", "box": Transform3D(basis, Vector3(c.x, top + sz.y * 0.5, c.y)), "size": sz,
+			"lamp": Vector3(c.x, top + sz.y + 0.03, c.y)})
+	for e: Dictionary in HouseFixtures.of_kind(doc, "transfer_switch"):
+		var fx: Dictionary = e["fx"]
+		var ps := HouseFixtures.pose(doc, int(e["storey"]), fx)
+		if ps.is_empty():
+			continue
+		var kd: Dictionary = HouseFixtures.KINDS["transfer_switch"]
+		var n: Vector3 = ps["n"]
+		var up: Vector3 = ps["up"]
+		var x := up.cross(n).normalized()
+		var sz2 := Vector3(float(kd["w"]), float(kd["h"]), 0.14)
+		var mid := (ps["pos"] as Vector3) + n * 0.05
+		out.append({"id": "transfer", "box": Transform3D(Basis(x, up, n), mid), "size": sz2,
+			"lamp": mid + n * 0.06 + up * (sz2.y * 0.5 - 0.035) + x * (sz2.x * 0.5 - 0.035)})
 	return out
 
 
@@ -631,11 +721,49 @@ static func set_transfer(doc: Dictionary, kind: String) -> Dictionary:
 			row["role"] = "gen_in"
 	if not LoadCenter.read_only(lc):
 		pfx["load_center"] = lc
-	if kind == "manual" and HouseFixtures.of_kind(doc, "transfer_switch").is_empty():
+	if (kind == "manual" or kind == "automatic") and HouseFixtures.of_kind(doc, "transfer_switch").is_empty():
 		var r := add_beside_panel(doc, "transfer_switch")
 		if not bool(r["ok"]):
 			why = str(r["why"])
-	return {"ok": why == "", "why": why}
+	if kind == "backup_panel":
+		if HouseFixtures.of_kind(doc, "home_battery").is_empty():
+			var rb := add_beside_panel(doc, "home_battery")
+			if not bool(rb["ok"]):
+				why = str(rb["why"])
+		if not LoadCenter.read_only(lc) and _mark_backup(lc):
+			pfx["load_center"] = lc
+			if why == "":
+				why = "The furnace, fridge and freezer circuits are on the battery: change it in the panel directory."
+		elif not _any_backup(lc) and why == "":
+			why = "No circuit is on the battery yet: tick \"On backup\" in the panel directory."
+	return {"ok": why == "" or why.begins_with("The furnace, fridge"), "why": why}
+
+
+## Words in a breaker's label that a battery backs up when nothing is chosen yet.
+const BACKUP_WORDS := ["furnace", "fridge", "refrigerator", "freezer", "heat", "boiler", "well"]
+
+
+## Marks the breakers whose names say furnace / fridge / freezer as `backup` when none is
+## marked. -> whether it marked any.
+static func _mark_backup(lc: Dictionary) -> bool:
+	if _any_backup(lc):
+		return false
+	var any := false
+	for b: Dictionary in lc.get("breakers", []):
+		var lbl := str(b.get("label", "")).to_lower()
+		for wd: String in BACKUP_WORDS:
+			if lbl.contains(wd):
+				b["backup"] = true
+				any = true
+				break
+	return any
+
+
+static func _any_backup(lc: Dictionary) -> bool:
+	for b: Dictionary in lc.get("breakers", []):
+		if bool(b.get("backup", false)):
+			return true
+	return false
 
 
 ## Puts a wall fixture beside the first panel, on the same wall face.

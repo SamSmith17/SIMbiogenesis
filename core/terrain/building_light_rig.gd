@@ -8,6 +8,8 @@ extends Node
 ## Area lights drop out past LIGHT_CULL_M; the emissive glass stays.
 
 const LIGHT_CULL_M := 40.0
+## Meta on a placed house's node while its own power is off (F-061 P6): its lights go dark.
+const POWER_DARK := "power_dark"
 const NIGHT_ON := 0.5
 
 var _acc := 0.0
@@ -33,6 +35,7 @@ func _apply() -> void:
 	var windows_on := bool(host.get_meta("light_windows", false)) if host.has_meta("light_windows") else false
 	# Ruins (F-045): RuinRuntime marks a mapped house nobody lives in any more.
 	var left := bool(host.get_meta("ruin_dark", false)) if host.has_meta("ruin_dark") else false
+	left = left or power_dark(host)
 	var cam := host.get_viewport().get_camera_3d() if host.is_inside_tree() else null
 	var far := false
 	if cam != null:
@@ -59,6 +62,17 @@ func _apply() -> void:
 			var on_fix := not left and BuildingFeatures.light_on(
 				str(child.get_meta("bld_light_mode", "auto")), true, night)
 			(child as Light3D).visible = on_fix
+
+
+## Is `n` (or the placed prop above it) a house with its own power off? A few levels up at most.
+static func power_dark(n: Node) -> bool:
+	var k := 0
+	while n != null and k < 8:
+		if n.has_meta(POWER_DARK):
+			return bool(n.get_meta(POWER_DARK))
+		n = n.get_parent()
+		k += 1
+	return false
 
 
 func _is_night(host: Node) -> bool:

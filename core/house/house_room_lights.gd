@@ -63,7 +63,7 @@ func _ready() -> void:
 	if host == null:
 		return
 	for c in host.get_children():
-		if c is OmniLight3D and str(c.name).begins_with("RoomLight"):
+		if c is OmniLight3D and (c.has_meta("room_light") or str(c.name).begins_with("RoomLight")):
 			_lamps.append(c)
 			_base.append((c as OmniLight3D).light_energy)
 			_want.append(1.0)
@@ -108,8 +108,9 @@ func _process(delta: float) -> void:
 			var night := DaylightModel.night_amount(sun.global_basis.z.y) if sun != null else 0.0
 			var hour := float(main.get("day_time"))
 			var wl := float(main.get("weather_light_factor")) if main.get("weather_light_factor") != null else 1.0
+			var dark := BuildingLightRig.power_dark(self)
 			for i in _lamps.size():
-				_want[i] = 1.0 if wanted(habits(_seed, i), night, hour, wl) else 0.0
+				_want[i] = 1.0 if not dark and wanted(habits(_seed, i), night, hour, wl) else 0.0
 	var step := delta / EASE_S
 	for i in _lamps.size():
 		var lamp := _lamps[i] as OmniLight3D

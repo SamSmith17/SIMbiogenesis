@@ -1056,9 +1056,13 @@ static func attach(root: Node3D, spec: Dictionary) -> void:
 			sk.set_meta("house_skin", true)
 			inner.add_child(sk)
 		idx += 1
+	var lamp_k := 0
 	for l: Dictionary in e["lights"]:
 		var lamp := OmniLight3D.new()
-		lamp.name = "RoomLight"
+		# Each its own name: a second "RoomLight" is renamed by Godot and HouseRoomLights lost it.
+		lamp.name = "RoomLight%d" % lamp_k
+		lamp_k += 1
+		lamp.set_meta("room_light", true)
 		lamp.position = l["pos"]
 		lamp.omni_range = float(l["range"])
 		lamp.light_energy = float(l["energy"])

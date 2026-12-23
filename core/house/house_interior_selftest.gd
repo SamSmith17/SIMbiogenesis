@@ -9,7 +9,7 @@ extends SceneTree
 ## Run (after --import):
 ##   Godot --headless --path . --script core/house/house_interior_selftest.gd
 
-const EXPECTED_CHECKS := 208
+const EXPECTED_CHECKS := 209
 
 ## Vertex pins of BuildingBuilder.build_node(preset) taken BEFORE the plan work:
 ## [surfaces, vertices, hash, child nodes].
@@ -426,6 +426,11 @@ func _test_shell() -> void:
 	_ok(s0 != null and s0.get_node_or_null("../S1") != null and bool(s0.get_meta("skip_prop_collision", false)), "a mesh per storey, none of it colliding")
 	var lights := inner.find_children("*", "OmniLight3D", false, false)
 	_ok(lights.size() >= 1 and lights.size() <= HouseInteriorBuilder.MAX_LIGHTS, "room lights, no more than 8 (%d)" % lights.size())
+	var hab := HouseRoomLights.new()
+	inner.add_child(hab)
+	hab._ready()
+	_ok(hab.lamp_count() == lights.size(), "the lamp timer finds every lamp (%d of %d; a second \"RoomLight\" used to be renamed and lost)" % [hab.lamp_count(), lights.size()])
+	hab.free()
 	var drawn := 0
 	for mi: Node in node.find_children("*", "MeshInstance3D", true, false):
 		if (mi as MeshInstance3D).visible and (mi as MeshInstance3D).mesh != null:

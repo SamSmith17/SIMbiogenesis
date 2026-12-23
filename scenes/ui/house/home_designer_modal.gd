@@ -4242,6 +4242,10 @@ func apply() -> Dictionary:
 		_applied_sig = _doc.hash()
 		HouseSpaces.sync(main, _prop_id, _doc)
 		_refresh_furniture()
+		# the house's own power reads the record: other backup gear (F-061 P7) starts its
+		# timeline again even when the graph has nothing new
+		if _svc != null:
+			_svc.call("_power_dirty")
 		_say("Applied: the house follows the plan")
 	elif _loader != null and _loader.has_method("begin_building_placement"):
 		applied.emit(spec)

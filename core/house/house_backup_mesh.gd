@@ -1,7 +1,7 @@
 class_name HouseBackupMesh
 extends RefCounted
 
-## What a house's backup generator looks like (F-061 P3a, look only): its concrete pad,
+## What a house's backup generator looks like (F-061 P3a): its concrete pad,
 ## the generator on it (a portable on its tube frame and wheels, or a standby unit in
 ## its enclosure) and, for a portable, the cord lying on the ground to the inlet. In the
 ## house's plan frame (metres, y over the lower floor). Ground heights come from what the

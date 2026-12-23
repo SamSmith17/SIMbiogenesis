@@ -8,7 +8,7 @@ extends SceneTree
 ## Run:
 ##   Godot --headless --path . --script core/house/house_rooms_selftest.gd
 
-const EXPECTED_CHECKS := 103
+const EXPECTED_CHECKS := 104
 
 var _pass := 0
 var _fail := 0
@@ -280,7 +280,7 @@ func _has(found: Array, word: String) -> bool:
 
 
 func _test_modules() -> void:
-	_ok(HouseModuleCatalog.ROWS.size() == 4, "four equipment rows")
+	_ok(HouseModuleCatalog.ROWS.size() == 5, "five equipment rows")
 	for id in ["battery_bank", "controller", "net_cabinet", "water_heater"]:
 		var r := HouseModuleCatalog.row(id)
 		_ok(not r.is_empty() and HouseModuleCatalog.size_of(id).x > 0.2, "%s has a row and a footprint" % id)
@@ -302,7 +302,10 @@ func _test_modules() -> void:
 	var buckets := {}
 	SpaceRoomBuilder.draw_fixture(buckets, {"catalog": "water_heater", "x": 0.0, "z": 0.0, "yaw_deg": 0.0})
 	_ok(not buckets.is_empty(), "the water heater is drawn")
-	_ok(HouseModuleCatalog.ids().size() == 10 + HomeFurniture.ROWS.size(), "every module id in all")
+	var fb := {}
+	SpaceRoomBuilder.draw_fixture(fb, {"catalog": "furnace", "x": 0.0, "z": 0.0, "yaw_deg": 0.0})
+	_ok(not fb.is_empty() and str(HouseModuleCatalog.row("furnace").get("fixture", "")) == "furnace", "the furnace is a module and is drawn")
+	_ok(HouseModuleCatalog.ids().size() == 11 + HomeFurniture.ROWS.size(), "every module id in all")
 	var sample := item_back_checks()
 	_ok(sample, "an item's back is -Z unless it is served from the front")
 
