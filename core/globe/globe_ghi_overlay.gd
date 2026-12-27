@@ -2,15 +2,19 @@ class_name GlobeGhiOverlay
 extends RefCounted
 
 ## The solar-energy-zone layer for the globe: the 2D picker's own numbers
-## (GhiService, NASA POWER 2001-2020 mean all-sky GHI, 1°, bilinear) on land
-## (TopojsonLoader, Natural Earth 110m), as a 360 x 180 equirect texture,
-## R = GHI / MAX_GHI, G = land. The GPU's linear filter makes it read smooth.
+## (GhiService, NASA POWER 2001-2020 mean all-sky GHI, 1°, bilinear) as an
+## equirect texture, R = GHI / MAX_GHI, G = land. The sunlight is worked out on
+## a 360 x 180 grid and smoothed up to OUT_W x OUT_H; the land is the globe's
+## own ocean mask at that size, so the colour ends at the coast. (The country
+## outlines used before lost a whole ring of latitude across Siberia.)
 ## Built once on a worker thread and cached as a PNG.
 
 const MAX_GHI := 8.0
 const W := 360
 const H := 180
-const CACHE := "user://globe_cache/ghi_overlay_v5.png"
+const OUT_W := 1440
+const OUT_H := 720
+const CACHE := "user://globe_cache/ghi_overlay_v7.png"
 ## Natural Earth 110m's Antarctica stops reading as land past about 85° S
 ## (the even-odd test fails near the pole), which left a bare ring round the
 ## pole. Everything south of this is Antarctica, so it is land.
@@ -39,7 +43,7 @@ static func load_cached() -> Texture2D:
 	if not FileAccess.file_exists(CACHE):
 		return null
 	var img := Image.load_from_file(ProjectSettings.globalize_path(CACHE))
-	if img == null or img.is_empty() or img.get_width() != W:
+	if img == null or img.is_empty() or img.get_width() != OUT_W:
 		return null
 	return ImageTexture.create_from_image(img)
 
@@ -64,6 +68,33 @@ static func build_image(ghi_at: Callable, on_land: Callable) -> Image:
 			var g := float(ghi_at.call(lat, lon))
 			img.set_pixel(x, y, Color(clampf(g / MAX_GHI, 0.0, 1.0), 1.0 if land else 0.0, 0.0, 1.0))
 	return img
+
+
+## `img` (build_image) at OUT_W x OUT_H with its land read off the ocean mask
+## (GlobeOcean.parse: 0 = no sea). Pure.
+static func with_coast(img: Image, mask: Image) -> Image:
+	var out := img.duplicate() as Image
+	out.resize(OUT_W, OUT_H, Image.INTERPOLATE_CUBIC)
+	var px := out.get_data()
+	var m := mask.get_data()
+	var mw := mask.get_width()
+	var mh := mask.get_height()
+	# The mask says nothing north of 86 N, and no land reaches 84.
+	var y_top := int(ceilf(6.0 / 180.0 * OUT_H))
+	for y in OUT_H:
+		if y < y_top:
+			for x in OUT_W:
+				px[(y * OUT_W + x) * 4 + 1] = 0
+			continue
+		# Two rows and two columns of the mask a pixel.
+		var r0 := int((float(y) + 0.25) / OUT_H * mh) * mw
+		var r1 := int((float(y) + 0.75) / OUT_H * mh) * mw
+		for x in OUT_W:
+			var c0 := int((float(x) + 0.25) / OUT_W * mw)
+			var c1 := int((float(x) + 0.75) / OUT_W * mw)
+			var land := int(m[r0 + c0] == 0) + int(m[r0 + c1] == 0) + int(m[r1 + c0] == 0) + int(m[r1 + c1] == 0)
+			px[(y * OUT_W + x) * 4 + 1] = mini(land * 64, 255)
+	return Image.create_from_data(OUT_W, OUT_H, false, Image.FORMAT_RGBA8, px)
 
 
 ## A point-in-land test over outer rings that copes with the antimeridian.
@@ -118,17 +149,23 @@ static func build_async(ghi: Node, done: Callable) -> int:
 	if cached != null:
 		done.call(cached)
 		return -1
-	var topo := TopojsonLoader.new()
-	var on_land: Callable
-	if topo.load_from_path():
-		on_land = land_test(topo.get_outer_rings())
-	else:
-		push_warning("GlobeGhiOverlay: no country outlines; the layer covers sea too")
-		on_land = func(_lon: float, _lat: float) -> bool: return true
+	var has_mask := GlobeOcean.has_data()
+	var on_land := func(_lon: float, _lat: float) -> bool: return true
+	if not has_mask:
+		var topo := TopojsonLoader.new()
+		if topo.load_from_path():
+			on_land = land_test(topo.get_outer_rings())
+		else:
+			push_warning("GlobeGhiOverlay: no coastline; the layer covers sea too")
 	var ghi_at := func(lat: float, lon: float) -> float:
 		return float(ghi.call("ghi_kwh_per_m2_day", lat, lon))
 	return WorkerThreadPool.add_task(func() -> void:
 		var img := build_image(ghi_at, on_land)
+		var mask: Image = GlobeOcean.parse(FileAccess.get_file_as_bytes(GlobeOcean.MASK_PATH)) if has_mask else null
+		if mask != null:
+			img = with_coast(img, mask)
+		else:
+			img.resize(OUT_W, OUT_H, Image.INTERPOLATE_CUBIC)
 		var finish := func() -> void:
 			DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(CACHE.get_base_dir()))
 			img.save_png(CACHE)

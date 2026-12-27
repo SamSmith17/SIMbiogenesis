@@ -61,6 +61,7 @@ func run(main: Node, _harness: Node) -> Dictionary:
 	(dlg.get("_analemma_opt") as OptionButton).select(0)
 	(dlg.get("_follow_opt") as OptionButton).select(0)
 	(dlg.get("_cam_opt") as OptionButton).select(0)
+	(dlg.get("_zoom_chk") as CheckBox).button_pressed = false
 	dlg.call("_on_changed")
 	dlg.call("_on_use_selection")
 	(dlg.get("_speed_spin") as SpinBox).value = 2.0

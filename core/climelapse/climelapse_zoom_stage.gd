@@ -129,6 +129,9 @@ func setup(main: Node, loader: Node, rig: ClimelapseCameraRig, first: Dictionary
 	_mix.add_child(_globe)
 	_globe.size = Vector2(size)
 	_globe.set_caption_size(maxi(11, int(round(float(size.y) * 0.0125))))
+	# The sea as water, by Globe mode's own Ocean setting. The wind stays at
+	# the flat 7 m/s, so a video never waits on the network.
+	_globe.set_ocean(GlobeOcean.pref_on())
 
 	_world = world_vp
 	_cam = cam

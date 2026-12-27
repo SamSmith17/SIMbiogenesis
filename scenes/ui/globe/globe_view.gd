@@ -32,6 +32,7 @@ signal body_changed(body: String)
 
 const SURFACE_SHADER := preload("res://scenes/ui/globe/globe_surface.gdshader")
 const ATMO_SHADER := preload("res://scenes/ui/globe/globe_atmosphere.gdshader")
+const PIN_SHADER := preload("res://scenes/ui/globe/globe_pin.gdshader")
 const SKY_SHADER := preload("res://scenes/ui/globe/globe_sky.gdshader")
 const CLOUD_SHADER := preload("res://scenes/ui/globe/globe_clouds.gdshader")
 const WIND_SHADER := preload("res://scenes/ui/globe/globe_wind.gdshader")
@@ -43,6 +44,8 @@ const PATH_SHADER := preload("res://scenes/ui/globe/globe_path.gdshader")
 const MOON_MAX_RANGE := 40.0
 ## A body smaller than this on screen is still clickable in a disc this wide.
 const BODY_PICK_PX := 14.0
+## A place pin's radius as a share of its distance from the camera.
+const PIN_SIZE := 0.0052
 ## Aurora shells, globe radii: the green line (~110 km) and the red (~230 km).
 ## Faint, behind the field-line ribbons (AuroraCurtains).
 const AURORA_R := [1.0173, 1.036]
@@ -68,6 +71,7 @@ const AXIS_SPIN_RANGE_OFF := 0.25
 var max_zoom := 17
 var tile_budget := GlobeQuadtree.DEFAULT_MAX_TILES
 var night_lights := true
+var _ground_lights := 0.0   # how much of the lights the ground draws (GlobeCityLights.ground_share)
 ## Pin names on the globe (pins stay; the "You are here" name too).
 var labels_on := true
 ## The ground imagery layer ("esri", or a registered daily layer).
@@ -124,11 +128,23 @@ var _shell_mat: ShaderMaterial
 var _credits_extra: Array = []
 var _has_clouds := false
 var _drape := {}           # shader params for the world drapes ({} = none)
+var _snow_on := false
+var _snow := {}            # snow shader params (has_snow, snow_a / _b / _land, snow_step, snow_mix)
+var _snow_key := ""        # the month pair the textures hold
 var _ice_on := false
 var _ice := {}             # sea-ice shader params (has_ice, ice_north / _south, ice_step, ice_mix)
 var _ice_key := ""         # the month pair the textures hold
 var _ice_w := -1.0         # the ice_mix last pushed
 var _ice_tex: Array = [null, null]   # ImageTexture per pole, updated in place
+# The sea as water (F-059). Off until GlobeMode turns it on.
+var _ocean_on := false
+var _ocean := {}           # ocean shader params ({} until first turned on)
+var _ocean_task := -1      # reads the mask off the main thread
+var _ocean_load := {}      # filled by the task: {"image": Image}
+var _ocean_amount := 0.0
+var _ocean_mix := 1.0      # old wind field -> new
+var _ocean_wind_new: Image
+var _ocean_wind_tex: ImageTexture
 var _outlines := {}        # id -> MeshInstance3D
 var _wind_mi: MeshInstance3D
 var _wind_lines := 0
@@ -157,6 +173,12 @@ var _polar_live := false
 var _moon_http: HTTPRequest
 var _moon_small_tried := false
 var _lights: GlobeCityLights
+## The near lamps' shader values ({} = off), the window they were made for and
+## the tiles it held.
+var _near_lights := {}
+var _near_origin := Vector2i(-1, -1)
+var _near_have := -1
+var _near_next_ms := 0
 var _path_root: Node3D
 var _path_sun: MeshInstance3D          # the analemma in the orbit point's sky
 var _path_dome: MeshInstance3D         # that sky's horizon ring
@@ -582,10 +604,11 @@ func set_marker(id: String, lat: float, lon: float, color: Color = Color(1.0, 0.
 	sm.radial_segments = 16
 	sm.rings = 8
 	dot.mesh = sm
-	var m := StandardMaterial3D.new()
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.albedo_color = color
+	var m := ShaderMaterial.new()
+	m.shader = PIN_SHADER
+	m.set_shader_parameter("color", color)
 	dot.material_override = m
+	dot.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(dot)
 	if not text.is_empty():
 		var l := Label3D.new()
@@ -954,6 +977,182 @@ func _update_sea_ice(jd: float) -> void:
 		_push_ice(["ice_mix"])
 
 
+## Snow on land in the months round the globe's date (GlobeSnow). The caller
+## turns it off while Satellite is on.
+func set_snow(on: bool) -> void:
+	_snow_on = on and GlobeSnow.has_data()
+	_snow_key = ""
+	if _snow_on:
+		_update_snow(current_jd())
+	else:
+		_snow["has_snow"] = false
+		_push_snow(["has_snow"])
+	_update_attribution()
+
+
+func snow_on() -> bool:
+	return _snow_on
+
+
+## The month pair the snow textures hold ("2012-02|2012-03").
+func snow_key() -> String:
+	return _snow_key
+
+
+func _push_snow(names: Array) -> void:
+	for m: ShaderMaterial in _all_surface_materials():
+		for pn in names:
+			m.set_shader_parameter(pn, _snow[pn])
+
+
+func _update_snow(jd: float) -> void:
+	if not _snow_on:
+		return
+	var pair := GlobeSeaIce.month_pair(jd)
+	if str(pair.key) != _snow_key:
+		var a := GlobeSnow.plane_image(int(pair.ay), int(pair.am))
+		var b := GlobeSnow.plane_image(int(pair.by), int(pair.bm))
+		if a == null or b == null:
+			_snow_on = false
+			_snow["has_snow"] = false
+			_push_snow(["has_snow"])
+			return
+		_snow_key = str(pair.key)
+		_snow["snow_a"] = ImageTexture.create_from_image(a)
+		_snow["snow_b"] = ImageTexture.create_from_image(b)
+		if not _snow.has("snow_land"):
+			_snow["snow_land"] = ImageTexture.create_from_image(GlobeSnow.land_image())
+		_snow["snow_step"] = float(GlobeSnow.step())
+		_snow["snow_mix"] = float(pair.w)
+		_snow["has_snow"] = true
+		_push_snow(_snow.keys())
+	elif absf(float(pair.w) - float(_snow.snow_mix)) > 1.0 / 512.0:
+		_snow["snow_mix"] = float(pair.w)
+		_push_snow(["snow_mix"])
+
+
+## The sea drawn as water with the Sun's glint (F-059). The caller turns it
+## off while Satellite is on. The mask is read once, on a worker.
+func set_ocean(on: bool) -> void:
+	var was := _ocean_on
+	_ocean_on = on and GlobeOcean.has_data()
+	if _ocean_on == was:
+		return
+	if not _ocean_on:
+		_ocean_amount = 0.0
+		_ocean["has_ocean"] = false
+		_ocean["ocean_amount"] = 0.0
+		_push_ocean(["has_ocean", "ocean_amount"])
+		return
+	if GlobeOcean._tex != null:
+		_apply_ocean_mask()
+	elif _ocean_task < 0:
+		var holder := {}
+		_ocean_load = holder
+		_ocean_task = WorkerThreadPool.add_task(func() -> void:
+			var img := GlobeOcean.parse(FileAccess.get_file_as_bytes(GlobeOcean.MASK_PATH))
+			if img != null:
+				img.generate_mipmaps()
+				holder["image"] = img)
+
+
+func ocean_on() -> bool:
+	return _ocean_on
+
+
+## The mask is on the graphics card.
+func ocean_ready() -> bool:
+	return GlobeOcean._tex != null and bool(_ocean.get("has_ocean", false))
+
+
+## What a ground tile's shader has: the has_ocean it was last given.
+func ocean_shader_on() -> bool:
+	for k in _patches:
+		var m := (_patches[k] as MeshInstance3D).material_override as ShaderMaterial
+		if m != null:
+			return bool(m.get_shader_parameter("has_ocean"))
+	return false
+
+
+## True once the fade in and the change of wind field are over.
+func ocean_settled() -> bool:
+	return _ocean_on and ocean_ready() and _ocean_amount >= 1.0 and _ocean_mix >= 1.0
+
+
+## A wind field (GlobeWindField.speed_image), faded in from the one before.
+## null = back to the flat 7 m/s.
+func set_ocean_wind(img: Image) -> void:
+	if img == null:
+		_ocean_wind_new = null
+		_ocean_mix = 1.0
+		_ocean["has_ocean_wind"] = false
+		_push_ocean(["has_ocean_wind"])
+		return
+	var pair := GlobeOcean.wind_pair_image(img, _ocean_wind_new)
+	_ocean_wind_new = img
+	if _ocean_wind_tex == null:
+		_ocean_wind_tex = ImageTexture.create_from_image(pair)
+	else:
+		_ocean_wind_tex.update(pair)
+	_ocean_mix = 0.0
+	_ocean["ocean_wind_tex"] = _ocean_wind_tex
+	_ocean["ocean_wind_mix"] = 0.0
+	_ocean["has_ocean_wind"] = true
+	_push_ocean(["ocean_wind_tex", "ocean_wind_mix", "has_ocean_wind"])
+
+
+## A wind field is in use (not the flat 7 m/s).
+func ocean_has_wind() -> bool:
+	return bool(_ocean.get("has_ocean_wind", false))
+
+
+## The strength of the glint and the sky's reflection (checks compare 0
+## with 1).
+func set_ocean_glint_gain(g: float) -> void:
+	_ocean["ocean_glint_gain"] = g
+	_push_ocean(["ocean_glint_gain"])
+
+
+func _push_ocean(names: Array) -> void:
+	for m: ShaderMaterial in _all_surface_materials():
+		for pn in names:
+			m.set_shader_parameter(pn, _ocean[pn])
+
+
+func _apply_ocean_mask() -> void:
+	_ocean["ocean_mask"] = GlobeOcean._tex
+	_ocean["has_ocean"] = true
+	_ocean["ocean_amount"] = _ocean_amount
+	_push_ocean(["ocean_mask", "has_ocean", "ocean_amount"])
+
+
+## The mask arriving, the fade in (0.6 s) and the wind cross-fade (1.5 s).
+func _step_ocean(dt: float) -> void:
+	if _ocean_task >= 0 and WorkerThreadPool.is_task_completed(_ocean_task):
+		WorkerThreadPool.wait_for_task_completion(_ocean_task)
+		_ocean_task = -1
+		var img: Image = _ocean_load.get("image")
+		_ocean_load = {}
+		if img == null:
+			push_warning("GlobeView: the ocean mask is damaged")
+			_ocean_on = false
+		else:
+			GlobeOcean._tex = ImageTexture.create_from_image(img)
+			if _ocean_on:
+				_apply_ocean_mask()
+	if not _ocean_on or GlobeOcean._tex == null:
+		return
+	var film := not _film.is_empty()
+	if _ocean_amount < 1.0:
+		_ocean_amount = 1.0 if film else minf(_ocean_amount + dt / 0.6, 1.0)
+		_ocean["ocean_amount"] = _ocean_amount
+		_push_ocean(["ocean_amount"])
+	if _ocean_mix < 1.0:
+		_ocean_mix = 1.0 if film else minf(_ocean_mix + dt / 1.5, 1.0)
+		_ocean["ocean_wind_mix"] = _ocean_mix
+		_push_ocean(["ocean_wind_mix"])
+
+
 ## Min and max radius of the curtain mesh, once it has been built. Zero before.
 func aurora_curtain_span() -> Vector2:
 	if _curtain == null or _curtain.mesh == null or _curtain.mesh.get_surface_count() == 0:
@@ -1020,6 +1219,8 @@ func _update_attribution() -> void:
 		parts.append(MoonGlobe.CREDIT)
 	if _ice_on:
 		parts.append(GlobeSeaIce.ATTRIBUTION)
+	if _snow_on:
+		parts.append(GlobeSnow.ATTRIBUTION)
 	_attrib.text = " · ".join(parts)
 
 
@@ -1073,6 +1274,7 @@ func _process(dt: float) -> void:
 		return
 	if _film.is_empty():
 		_step_motion(dt)
+	_step_ocean(dt)
 	if sun_continuous:
 		_update_sun()
 	else:
@@ -1100,6 +1302,13 @@ func _process(dt: float) -> void:
 	if not _film.is_empty():
 		_film_blend_tiles()
 		_film_ready = _film_settled()
+
+
+# A worker task never waited on crashes the quit.
+func _exit_tree() -> void:
+	if _ocean_task >= 0:
+		WorkerThreadPool.wait_for_task_completion(_ocean_task)
+		_ocean_task = -1
 
 
 # --- Filming -----------------------------------------------------------------
@@ -1141,6 +1350,10 @@ func film_ready() -> bool:
 
 
 func _film_settled() -> bool:
+	# The sea's mask is still being read. A missing or damaged one leaves
+	# the sea off (set_ocean, _step_ocean), so this never waits for good.
+	if _ocean_on and _ocean_task >= 0 and not ocean_ready():
+		return false
 	var layer_z := _fetcher.max_zoom(base_layer)
 	for k in _selected:
 		var own := GlobeMath.ancestor(k, mini(k.x, layer_z))
@@ -1382,6 +1595,7 @@ func _update_sun() -> void:
 	_update_marker(jd)
 	_place_planet_basis(jd)
 	_update_sea_ice(jd)
+	_update_snow(jd)
 
 
 func _all_surface_materials() -> Array:
@@ -1431,9 +1645,17 @@ func _make_patch(k: Vector3i) -> void:
 		m.set_shader_parameter(pn, _drape[pn])
 	for pn in _ice:
 		m.set_shader_parameter(pn, _ice[pn])
+	for pn in _snow:
+		m.set_shader_parameter(pn, _snow[pn])
+	for pn in _ocean:
+		m.set_shader_parameter(pn, _ocean[pn])
+	m.set_shader_parameter("tile_key", k)
+	for pn in _near_lights:
+		m.set_shader_parameter(pn, _near_lights[pn])
 	mi.material_override = m
 	_globe.add_child(mi)
 	_patches[k] = mi
+	m.set_shader_parameter("night_glow_w", _ground_lights)
 	_patch_state[k] = {"day": "", "night": ""}
 
 
@@ -1447,6 +1669,7 @@ func _request_and_bind() -> void:
 				_fetcher.want(base_layer, Vector3i(2, x, y), -9.5)
 			if night_lights:
 				_fetcher.want("night", Vector3i(2, x, y), -9.0)
+	_update_near_lights()
 	_prestage_flight_pyramid()
 	var view_dir := _target
 	for k in _selected:
@@ -1516,15 +1739,74 @@ func _bind(k: Vector3i) -> void:
 			m.set_shader_parameter("day_tex", day.tex)
 			m.set_shader_parameter("day_rect", day.rect)
 	# City lights: the finest night tile in memory over this patch becomes a
-	# point cloud (GlobeCityLights); the ground shader draws no night texture.
+	# point cloud (GlobeCityLights) and the picture the ground shows once the
+	# camera is nearer. Close up _update_near_lights hands the ground shader the
+	# same tiles as one picture.
+	var night := ""
 	if night_lights:
 		var nz := mini(k.x, _fetcher.max_zoom("night"))
 		for z in range(nz, -1, -1):
 			var a := GlobeMath.ancestor(k, z)
 			var img := _fetcher.get_image("night", a)
 			if img != null:
-				_lights.use(a, img)
+				if _ground_lights < 1.0:
+					_lights.use(a, img)
+				night = GlobeTileFetcher.key_str("night", a)
+				if night != str(st.night):
+					m.set_shader_parameter("night_tex", _fetcher.get_texture("night", a))
+					m.set_shader_parameter("night_rect", GlobeMath.uv_rect_in(k, a))
 				break
+	if night != str(st.night):
+		st.night = night
+		m.set_shader_parameter("has_night", not night.is_empty())
+
+
+## Camera distance (radii) under which the near lamps' night tiles are held:
+## a night pixel is about a screen pixel wide there.
+const NEAR_LIGHTS_DIST := 0.12
+
+
+## The window of night tiles the ground shader's lamps read, round the point
+## looked at. Asked for a little before it shows; put together again when it
+## moves a tile or another tile lands.
+func _update_near_lights() -> void:
+	var share := GlobeCityLights.ground_share(cam_range) if _body == "earth" else 0.0
+	if not is_equal_approx(share, _ground_lights):
+		_ground_lights = share
+		_lights.set_share(1.0 - share)
+		for m: ShaderMaterial in _all_surface_materials():
+			m.set_shader_parameter("night_glow_w", share)
+	var want := night_lights and _body == "earth" and cam_range < NEAR_LIGHTS_DIST
+	if not want:
+		if not _near_lights.is_empty():
+			_near_lights = {}
+			_near_origin = Vector2i(-1, -1)
+			_near_have = -1
+			for m: ShaderMaterial in _all_surface_materials():
+				m.set_shader_parameter("has_near_lights", false)
+		return
+	var ll := GlobeMath.to_latlon(_target)
+	var lat := clampf(ll[0], -GlobeMath.MERCATOR_MAX_LAT + 0.01, GlobeMath.MERCATOR_MAX_LAT - 0.01)
+	var o := GlobeCityLights.near_origin(lat, ll[1])
+	var have := 0
+	for j in GlobeCityLights.NEAR_TILES:
+		for i in GlobeCityLights.NEAR_TILES:
+			var k := Vector3i(GlobeCityLights.NEAR_Z, o.x + i, o.y + j)
+			_fetcher.want("night", k, -1.0 + 0.2 * Vector2(i - 2, j - 2).length())
+			if _fetcher.get_image("night", k) != null:
+				have += 1
+	var now := Time.get_ticks_msec()
+	if (o == _near_origin and have == _near_have) or have == 0 or now < _near_next_ms:
+		return
+	_near_origin = o
+	_near_have = have
+	_near_next_ms = now + 250
+	var img := GlobeCityLights.stitch(o, func(k: Vector3i) -> Image: return _fetcher.get_image("night", k))
+	_near_lights = {"has_near_lights": true, "ln_tex": ImageTexture.create_from_image(img),
+		"ln_origin": o, "ln_tiles": float(GlobeCityLights.NEAR_TILES)}
+	for m: ShaderMaterial in _all_surface_materials():
+		for pn in _near_lights:
+			m.set_shader_parameter(pn, _near_lights[pn])
 
 
 ## The finest loaded texture for a tile at or above zoom `from_z`.
@@ -1709,7 +1991,7 @@ func _place_markers() -> void:
 		var root: Node3D = _markers[id]
 		var d: Vector3 = root.get_meta("dir")
 		var dist := maxf((d - cp).length(), 1e-6)
-		var s := dist * 0.006
+		var s := dist * PIN_SIZE
 		root.position = d * (1.0 + s * 0.8)
 		var dot := root.get_child(0) as Node3D
 		dot.scale = Vector3.ONE * s
@@ -1983,12 +2265,15 @@ func _apply_polar_fallback() -> void:
 	for i in 2:
 		var m := _caps[i].material_override as ShaderMaterial
 		m.set_shader_parameter("cap_tex", GlobePolarFill.fallback_texture(i == 0))
+		m.set_shader_parameter("cap_edge", 1.5)
 		m.set_shader_parameter("has_cap", true)
 
 
 func _on_polar_cap(north: bool, tex: Texture2D, live: bool) -> void:
 	var m := _caps[0 if north else 1].material_override as ShaderMaterial
 	m.set_shader_parameter("cap_tex", tex)
+	# The day's own picture carries straight on from the tiles round it.
+	m.set_shader_parameter("cap_edge", 0.02 if live else 1.5)
 	m.set_shader_parameter("has_cap", true)
 	if live:
 		_polar_live = true
@@ -1997,6 +2282,16 @@ func _on_polar_cap(north: bool, tex: Texture2D, live: bool) -> void:
 
 func _update_polar_date(jd: float) -> void:
 	if _polar == null:
+		return
+	# The day's picture belongs to the satellite of the day; everyday imagery
+	# keeps the drawn ice.
+	if not base_layer.begins_with("daily_"):
+		if not _polar_date.is_empty():
+			_polar_date = ""
+			_polar_live = false
+			_polar.clear()
+			_apply_polar_fallback()
+			_update_attribution()
 		return
 	var u := GlobeWeather.unix_from_jd(jd)
 	if u < GlobeWeather.MODIS_EARLIEST:

@@ -115,6 +115,13 @@ var _rain_toggle: CheckBox
 var _sat_toggle: CheckBox
 var _aurora_toggle: CheckBox
 var _sea_ice_toggle: CheckBox
+var _snow_toggle: CheckBox
+var _ocean_toggle: CheckBox
+# The quiet wind fetch for the sea's glint (F-059). Real seconds.
+var _wind_quiet: Dictionary = {}     # the last field fetched for the sea alone
+var _ocean_wind_at := -1.0           # last quiet fetch, -1 = none yet
+var _ocean_wind_fail_at := -1.0
+var _ocean_wind_retry_at := -1.0     # ask again then, -1 = nothing waiting
 var _aur: Dictionary = {}
 var _time_slider: HSlider
 var _time_lbl: Label
@@ -832,7 +839,7 @@ func _build_bottom() -> void:
 	_colour_by.add_item("Wind power", COLOUR_POWER)
 	if GlobeSolarAtlas.layer() != null:
 		_colour_by.add_item("Solar atlas (PV output)", COLOUR_ATLAS)
-	if GlobeSeaRise.layer() != null:
+	if ResourceLoader.exists(GlobeSeaRise.LAYER_PATH):
 		_colour_by.add_item("Sea-level rise", COLOUR_SEA_RISE)
 	_colour_by.selected = COLOUR_ZONES
 	_colour_by.add_theme_font_size_override("font_size", UITheme.FONT_XS)
@@ -886,7 +893,7 @@ func _build_bottom() -> void:
 	_rain_toggle = _layer_check(wrow, "RainToggle", "Rain", false,
 		"Rain and snow rate from NASA GPM IMERG, every 30 minutes since 1998, about 5 hours behind real time.")
 	_sat_toggle = _layer_check(wrow, "SatelliteToggle", "Satellite", false,
-		"The whole Earth as one satellite saw it that day (NASA MODIS Terra true colour, since 2000), clouds and all.")
+		"The whole Earth as satellites saw it that day (NASA true colour, since 2000), clouds and all. One satellite fills the gaps another leaves.")
 	_aurora_toggle = _layer_check(wrow, "AuroraToggle", "Aurora", _pref("aurora", true),
 		"The northern and southern lights at the globe's time: curtains along the field lines from 100 to 400 km. NOAA's OVATION nowcast near the present, else the oval for that time's Kp (NOAA SWPC, GFZ Potsdam).")
 	_aurora_toggle.toggled.connect(func(on: bool) -> void: _set_pref("aurora", on))
@@ -896,6 +903,19 @@ func _build_bottom() -> void:
 		_set_pref("sea_ice", on)
 		_apply_sea_ice())
 	_apply_sea_ice()
+	_snow_toggle = _layer_check(wrow, "SnowToggle", "Snow", _pref("snow", true),
+		"Snow on land, month by month as NASA's MODIS satellite saw it since March 2000, so every winter is its own. A date outside the record shows the average for that month. Fades to the photo as you come down. Hidden while Satellite is on.")
+	_snow_toggle.toggled.connect(func(on: bool) -> void:
+		_set_pref("snow", on)
+		_apply_snow())
+	_apply_snow()
+	_ocean_toggle = _layer_check(wrow, "OceanToggle", "Ocean", _pref("ocean", true),
+		"The sea as water: deep blue, with the Sun's glint spread by the wind (NOAA GFS; 7 m/s where none is loaded). Fades to the photo as you come down. Hidden while Satellite is on.")
+	_ocean_toggle.toggled.connect(func(on: bool) -> void:
+		_set_pref("ocean", on)
+		_wx_key = ""      # ask for its wind now
+		_apply_ocean())
+	_apply_ocean()
 	var prow := HBoxContainer.new()
 	prow.name = "PathRow"
 	prow.add_theme_constant_override("separation", 6)
@@ -992,6 +1012,7 @@ func _build_time_bar() -> void:
 		_apply_play_motion())
 	_time_slider.drag_ended.connect(func(_changed: bool) -> void:
 		_time_dragging = false
+		_wx_key = ""
 		_apply_play_motion())
 	trow.add_child(_time_slider)
 	var fwd := IconButton.make("fast-forward", "A day on", func() -> void: set_time_offset_h(_time_offset_h + 24.0))
@@ -2227,6 +2248,7 @@ func _on_point_hovered(lat: float, lon: float, on_globe: bool) -> void:
 		ztxt = " · %.0f W/m²" % MoonGlobe.irradiance_at(lat, lon, globe.current_jd())
 	else:
 		ztxt += sea_ice_text(lat, lon)
+		ztxt += snow_text(lat, lon)
 	_hover.text = I18n.f("{lon}{ztxt}{lon_2} · altitude {alt_text}", {"lon": _fmt_ll(lat, lon), "ztxt": ztxt, "lon_2": wind_text(lat, lon), "alt_text": _alt_text()})
 
 
@@ -2870,6 +2892,9 @@ func _process(dt: float) -> void:
 	if globe.primary_body() == "earth":
 		_update_drapes()
 	var u := globe_unix()
+	if _ocean_wind_retry_at >= 0.0 and _real_s() >= _ocean_wind_retry_at:
+		_ocean_wind_retry_at = -1.0
+		_wx_key = ""
 	# Re-ask on a new half hour, a new day for the satellite, or a toggle.
 	var key := "%d|%s|%s|%s|%s|%d" % [int(floor(u / 1800.0)), _clouds_toggle.button_pressed,
 		_rain_toggle.button_pressed, _sat_toggle.button_pressed, _wind_toggle.button_pressed, _colour]
@@ -2914,6 +2939,8 @@ func _cycle_play() -> void:
 
 func _set_play(hours_per_s: float) -> void:
 	_play_h_per_s = hours_per_s
+	if hours_per_s == 0.0:
+		_wx_key = ""
 	var label := "Play"
 	for s in _PLAY_SPEEDS.size():
 		if is_equal_approx(hours_per_s, _PLAY_SPEEDS[s]):
@@ -2967,6 +2994,8 @@ func _offset_phrase() -> String:
 func _refresh_weather(u: float) -> void:
 	_refresh_aurora(u)
 	_apply_sea_ice()
+	_apply_snow()
+	_apply_ocean()
 	var now := Time.get_unix_time_from_system()
 	var cloud_gap := GlobeWeather.layer_gap("clouds", u, now)
 	if _clouds_toggle.button_pressed and cloud_gap.is_empty():
@@ -2985,14 +3014,27 @@ func _refresh_weather(u: float) -> void:
 		_wx_text.rain = rain_gap if _rain_toggle.button_pressed else ""
 		_weather.forget("rain")
 	var wind_gap := GlobeWeather.layer_gap("wind", u, now)
-	if (_wind_toggle.button_pressed or _colour == COLOUR_TEMP or _colour == COLOUR_POWER) and wind_gap.is_empty():
+	if not wind_gap.is_empty():
+		# No record for this date: the sea goes back to 7 m/s.
+		globe.set_ocean_wind(null)
+		_wind_quiet = {}
+		_weather.forget("wind")
+	if _wind_asked() and wind_gap.is_empty():
 		if _weather.request_wind(u):
 			_wx_text.wind = "Wind: loading…"
+			_wind_quiet = {}
+		elif not _wind_quiet.is_empty():
+			# Already fetched for the sea: a repeat request says nothing.
+			var info := _wind_quiet
+			_wind_quiet = {}
+			_apply_wind(info)
 		else:
 			_show_wind()
 	else:
 		globe.set_wind_lines({})
-		_wx_text.wind = wind_gap if (_wind_toggle.button_pressed or _colour == COLOUR_TEMP or _colour == COLOUR_POWER) else ""
+		_wx_text.wind = wind_gap if _wind_asked() else ""
+		if not _wind_asked() and wind_gap.is_empty():
+			_quiet_ocean_wind(u)
 	var sat_gap := GlobeWeather.layer_gap("sat", u, now)
 	if _sat_toggle.button_pressed and sat_gap.is_empty():
 		var date := GlobeWeather.daily_date(u, now)
@@ -3023,11 +3065,59 @@ func _on_rain_ready(info: Dictionary) -> void:
 	_show_data_times()
 
 
+## True when the player asked for something that is made of the wind run.
+func _wind_asked() -> bool:
+	return _wind_toggle.button_pressed or _colour == COLOUR_TEMP or _colour == COLOUR_POWER
+
+
+static func _real_s() -> float:
+	return float(Time.get_ticks_msec()) / 1000.0
+
+
+## The wind for the sea's glint when nothing else asked for it: once as the
+## globe opens, later only while time stands, at most once a minute, and ten
+## minutes after a failure. It never writes the Wind text.
+func _quiet_ocean_wind(u: float) -> void:
+	if not ocean_active():
+		return
+	var t := _real_s()
+	if _ocean_wind_at >= 0.0:
+		if _play_h_per_s != 0.0 or _time_dragging:
+			return
+		var wait_until := _ocean_wind_at + 60.0
+		if _ocean_wind_fail_at >= 0.0:
+			wait_until = maxf(wait_until, _ocean_wind_fail_at + 600.0)
+		if t < wait_until:
+			_ocean_wind_retry_at = wait_until
+			return
+	var before := _ocean_wind_at
+	_ocean_wind_at = t
+	if not _weather.request_wind(u):
+		_ocean_wind_at = before     # nothing new to fetch
+
+
 func _on_wind_ready(info: Dictionary) -> void:
 	if info.has("reason"):
+		if not _wind_asked():
+			_ocean_wind_fail_at = _real_s()
+			_ocean_wind_retry_at = _ocean_wind_fail_at + 600.0
+			return
 		_wx_text.wind = str(info.reason)
 		_show_data_times()
 		return
+	if info.get("speed_img") != null \
+			and GlobeWeather.layer_gap("wind", globe_unix(), Time.get_unix_time_from_system()).is_empty():
+		globe.set_ocean_wind(info.speed_img)
+		_ocean_wind_fail_at = -1.0
+	if not _wind_asked():
+		_wind_quiet = info
+		_show_data_times()      # the credit
+		return
+	_apply_wind(info)
+
+
+## A loaded run the player asked for.
+func _apply_wind(info: Dictionary) -> void:
 	_wind_info = info
 	_temp_tex = ImageTexture.create_from_image(info.temp_img)
 	_power_tex = ImageTexture.create_from_image(info.power_img)
@@ -3099,6 +3189,35 @@ func _apply_sea_ice() -> void:
 		globe.set_sea_ice(sea_ice_active())
 
 
+## Snow on land: its check is on and Satellite is off.
+func snow_active() -> bool:
+	return _snow_toggle != null and _snow_toggle.button_pressed \
+		and not (_sat_toggle != null and _sat_toggle.button_pressed)
+
+
+func _apply_snow() -> void:
+	if globe != null and globe.snow_on() != snow_active():
+		globe.set_snow(snow_active())
+
+
+func snow_text(lat: float, lon: float) -> String:
+	if not snow_active() or globe.primary_body() != "earth":
+		return ""
+	var ym := GlobeSeaIce.month_of_jd(globe.current_jd())
+	return GlobeSnow.hover_text(lat, lon, ym.x, ym.y)
+
+
+## The sea as water: its check is on and Satellite is off.
+func ocean_active() -> bool:
+	return _ocean_toggle != null and _ocean_toggle.button_pressed \
+		and not (_sat_toggle != null and _sat_toggle.button_pressed)
+
+
+func _apply_ocean() -> void:
+	if globe != null and globe.ocean_on() != ocean_active():
+		globe.set_ocean(ocean_active())
+
+
 ## The hover words for the ice at a point in the globe's month ("" when the
 ## layer is off, on the Moon, over land or under 15 %).
 func sea_ice_text(lat: float, lon: float) -> String:
@@ -3124,7 +3243,8 @@ func _show_data_times() -> void:
 		parts.append(str(_wx_text.sat))
 	if not str(_wx_text.get("wind", "")).is_empty():
 		parts.append(str(_wx_text.wind))
-	if globe.wind_segments() > 0 or (not _wind_info.is_empty() and (_colour == COLOUR_TEMP or _colour == COLOUR_POWER)):
+	if globe.wind_segments() > 0 or (not _wind_info.is_empty() and (_colour == COLOUR_TEMP or _colour == COLOUR_POWER)) \
+			or (globe.ocean_on() and globe.ocean_has_wind()):
 		credits.append(GlobeWeather.WIND_CREDIT)
 	if globe.has_clouds():
 		credits.append(GlobeWeather.CLOUD_CREDIT)

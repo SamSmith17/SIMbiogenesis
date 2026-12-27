@@ -12,7 +12,10 @@ uniform vec3 sun_dir = vec3(0.0, 0.0, 1.0);
 uniform float gain = 1.0;
 uniform float min_px = 1.6;
 uniform float spread = 1.5;
-uniform vec3 sodium : source_color = vec3(1.0, 0.78, 0.45);
+// How much of the light the points still carry: as the camera comes down the
+// ground takes over (globe_lights_near.gdshaderinc, night_glow_w).
+uniform float share = 1.0;
+uniform vec3 sodium : source_color = vec3(1.0, 0.75, 0.41);
 uniform vec3 led : source_color = vec3(0.86, 0.92, 1.0);
 
 varying float v_luma;
@@ -31,9 +34,15 @@ void vertex() {
 	vec3 up = INV_VIEW_MATRIX[1].xyz;
 	vec3 wp = centre + (right * VERTEX.x + up * VERTEX.y) * s * 2.0;
 	POSITION = PROJECTION_MATRIX * VIEW_MATRIX * vec4(wp, 1.0);
-	v_luma = INSTANCE_CUSTOM.r;
+	// The strongest points a little less: where they pile up in a great city
+	// the sum stays warm for longer before it is white.
+	v_luma = INSTANCE_CUSTOM.r * (1.0 - 0.25 * smoothstep(0.5, 1.0, INSTANCE_CUSTOM.r));
 	v_hash = INSTANCE_CUSTOM.g;
 	v_n = normalize(centre);
+	v_cover *= share;
+	if (v_cover < 0.002) {
+		POSITION = vec4(2.0, 2.0, 2.0, 1.0);
+	}
 }
 
 void fragment() {

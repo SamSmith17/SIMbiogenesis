@@ -105,7 +105,8 @@ GAME_EXCLUDE = [
 GAME_EXCLUDE_EXTRA = {"macos": ["res://addons/ffmpeg/*"]}
 # Loose (non-resource) files the game opens with FileAccess at runtime.
 GAME_INCLUDE = ["*.json", "*.stl", "*.po", "res://assets/weather/metar_stations.dat", "res://core/storms/data/storm_index.dat", "res://CREDITS.md", "res://LICENSE",
-                "res://core/globe/data/sea_ice/*.bin"]
+                "res://core/globe/data/sea_ice/*.bin", "res://core/globe/data/snow/*.bin",
+                "res://core/globe/data/ocean_mask.bin"]
 
 
 def log(msg: str) -> None:

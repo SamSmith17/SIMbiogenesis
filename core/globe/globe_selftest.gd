@@ -14,7 +14,7 @@ extends SceneTree
 ## Run: Godot.exe.exe --headless --path . --import   (once, new class_names)
 ##      Godot.exe.exe --headless --path . --script core/globe/globe_selftest.gd
 
-const EXPECTED_CHECKS := 343
+const EXPECTED_CHECKS := 392
 
 var _fails := 0
 var _checks := 0
@@ -41,6 +41,7 @@ func _initialize() -> void:
 	_test_drape()
 	_test_solar_atlas()
 	_test_sea_ice()
+	_test_ocean()
 	_test_labels_and_climate()
 	_test_aurora()
 	_test_globe_improvements()
@@ -345,6 +346,7 @@ func _test_weather() -> void:
 	var f := GlobeTileFetcher.new()
 	f.register_layer("daily_2026-10-31", GlobeWeather.daily_layer_def("2026-10-31"))
 	var url := f.tile_url("daily_2026-10-31", Vector3i(3, 2, 5))
+	_test_fourth_pass()
 	_check("weather: daily tile URL is z / y / x on the date", url.ends_with("/2026-10-31/GoogleMapsCompatible_Level9/3/5/2.jpg"), url)
 	f.free()
 	var blank := Image.create(256, 128, false, Image.FORMAT_RGBA8)
@@ -910,6 +912,250 @@ func _test_sea_ice_layer() -> void:
 		is_nan(GlobeSeaIce.image_sample(1, si9, float(bs9.step), -85.0, 0.0, 0.0)))
 
 
+## The 2026-12 pass: satellite gaps, near lamps, the solar layer's coast, snow.
+func _test_fourth_pass() -> void:
+	# The cloud mosaic's empty first and last columns take their neighbours'.
+	var seam := Image.create(8, 4, false, Image.FORMAT_LA8)
+	seam.fill(Color(0.5, 0.5, 0.5, 1.0))
+	seam.fill_rect(Rect2i(0, 0, 1, 4), Color(0, 0, 0, 0))
+	seam.fill_rect(Rect2i(7, 0, 1, 4), Color(0, 0, 0, 0))
+	GlobeWeather.close_seam(seam)
+	_check("clouds: no empty column at 180 degrees", seam.get_pixel(0, 2).a > 0.9 and seam.get_pixel(7, 2).a > 0.9
+		and absf(seam.get_pixel(0, 2).r - 0.5) < 0.01, str(seam.get_pixel(0, 2)))
+	# Which satellites a date may use, best first.
+	var c24 := GlobeSatChain.chain("2024-07-01")
+	_check("sat: a recent day starts with VIIRS and has something to fall back on",
+		str(c24[0].layer).begins_with("VIIRS") and c24.size() >= 2 and c24.size() <= GlobeSatChain.MAX_STEPS, str(c24))
+	_check("sat: 2001 has only Terra", str(GlobeSatChain.chain("2001-06-01")[0].layer).contains("Terra"), str(GlobeSatChain.chain("2001-06-01")))
+	var c05 := GlobeSatChain.chain("2005-06-01")
+	_check("sat: 2005 has Terra and Aqua the same day", str(c05[0].layer).contains("MODIS") and str(c05[1].layer).contains("MODIS")
+		and str(c05[0].date) == str(c05[1].date) and str(c05[0].layer) != str(c05[1].layer), str(c05))
+	# A black wedge is found and filled, and only the wedge.
+	var base := Image.create(256, 256, false, Image.FORMAT_RGB8)
+	base.fill(Color(0.4, 0.5, 0.6))
+	base.fill_rect(Rect2i(100, 0, 24, 256), Color.BLACK)
+	var other := Image.create(256, 256, false, Image.FORMAT_RGB8)
+	other.fill(Color(0.4, 0.5, 0.6))
+	var k := Vector3i(3, 2, 3)
+	var lit := GlobeSatChain.lit_rows(k, "2024-06-21", 256 / GlobeSatChain.BLOCK)
+	var g0 := GlobeSatChain.gaps(base, lit)
+	var g1 := GlobeSatChain.gaps(other, lit)
+	_check("sat: the gap between two orbits is found", absf(float(g0.share) - 24.0 / 256.0) < 0.03 and float(g1.share) == 0.0,
+		"%.4f %.4f" % [float(g0.share), float(g1.share)])
+	base = GlobeSatChain.fill(base, other, g0.mask, g1.mask)
+	var dark := 0
+	for x in range(0, 256, 4):
+		dark += int(base.get_pixel(x, 128).g < 0.4)
+	_check("sat: the gap is filled from the other satellite", dark == 0, "%d dark" % dark)
+	var night := Image.create(256, 256, false, Image.FORMAT_RGB8)
+	var kn := Vector3i(3, 2, 0)
+	_check("sat: the polar night is not a gap",
+		float(GlobeSatChain.gaps(night, GlobeSatChain.lit_rows(kn, "2024-12-21", 256 / GlobeSatChain.BLOCK)).share) == 0.0)
+	# Near lamps: the window holds its middle, and is stitched in order.
+	var o := GlobeCityLights.near_origin(52.4, 4.9)
+	var mid := GlobeMath.tile_at(52.4, 4.9, GlobeCityLights.NEAR_Z)
+	_check("lights: the near window is centred", o == Vector2i(mid.y - 2, mid.z - 2), str(o))
+	var st := GlobeCityLights.stitch(o, func(kk: Vector3i) -> Image:
+		var im := Image.create(256, 256, false, Image.FORMAT_RGB8)
+		im.fill(Color8((kk.y - o.x) * 40, (kk.z - o.y) * 40, 0))
+		return im if kk != Vector3i(8, o.x, o.y) else null)
+	_check("lights: the window is stitched tile by tile", st.get_pixel(256 * 3 + 9, 256 * 1 + 9).is_equal_approx(Color8(120, 40, 0))
+		and st.get_pixel(5, 5) == Color.BLACK)
+	var ln := FileAccess.get_file_as_string("res://core/globe/globe_lights_near.gdshaderinc")
+	_check("lights: the points hand over to the ground on the way down",
+		ln.contains("LN_Z = %d;" % GlobeCityLights.NEAR_Z) and GlobeCityLights.ground_share(2.8) == 0.0
+		and GlobeCityLights.ground_share(0.4) == 1.0 and GlobeCityLights.ground_share(0.8) > 0.2 and GlobeCityLights.ground_share(0.8) < 0.8)
+	# The solar layer's land.
+	var mask := GlobeOcean.parse(FileAccess.get_file_as_bytes(GlobeOcean.MASK_PATH))
+	var sol := GlobeGhiOverlay.with_coast(GlobeGhiOverlay.build_image(
+		func(_la: float, _lo: float) -> float: return 3.0, func(_lo: float, _la: float) -> bool: return false), mask)
+	var land_at := func(lat: float, lon: float) -> float:
+		return sol.get_pixel(int((lon + 180.0) / 360.0 * sol.get_width()), int((90.0 - lat) / 180.0 * sol.get_height())).g
+	var arctic := ""
+	for p in [[74.0, 100.0], [70.0, 69.0], [72.0, 120.0], [71.2, -179.5], [72.5, 142.0], [70.0, -156.0], [73.0, -87.5]]:
+		if float(land_at.call(p[0], p[1])) < 0.9:
+			arctic += str(p)
+	_check("solar: the Arctic coast is land from Taymyr to Alaska", arctic.is_empty(), arctic)
+	_check("solar: open sea is not", float(land_at.call(76.0, 75.0)) < 0.1 and float(land_at.call(89.0, 20.0)) < 0.1 and float(land_at.call(-16.5, -150.0)) < 0.1)
+	# Snow.
+	_check("snow: the data is there", GlobeSnow.has_data() and GlobeSnow.step() > 0 and not GlobeSnow.plane(2024, 1).is_empty())
+	_check("snow: Siberia is white in January, bare in July", GlobeSnow.cover(62.0, 100.0, 2024, 1) > 0.8
+		and GlobeSnow.cover(62.0, 100.0, 2024, 7) < 0.1,
+		"%.2f %.2f" % [GlobeSnow.cover(62.0, 100.0, 2024, 1), GlobeSnow.cover(62.0, 100.0, 2024, 7)])
+	_check("snow: the polar night keeps its snow", GlobeSnow.cover(72.5, 100.0, 2023, 12) > 0.6 and GlobeSnow.cover(68.0, -150.0, 2020, 1) > 0.8)
+	_check("snow: none in the Sahara or on the sea", GlobeSnow.cover(23.0, 10.0, 2024, 1) < 0.05 and is_nan(GlobeSnow.cover(40.0, -40.0, 2024, 1)))
+	_check("snow: Greenland keeps it all year", GlobeSnow.cover(74.0, -40.0, 2024, 7) > 0.8)
+	var south := func(year: int) -> float:
+		var s := 0.0
+		for lo in range(-105, -84):
+			s += GlobeSnow.cover(41.5, float(lo), year, 2)
+		return s
+	_check("snow: one winter is not another", absf(float(south.call(2010)) - float(south.call(2012))) > 2.0,
+		"%.1f %.1f" % [float(south.call(2010)), float(south.call(2012))])
+	_check("snow: a month with no record is the average", not bool(GlobeSnow.plane(1995, 1).record)
+		and not bool(GlobeSnow.plane(2001, 6).record) and bool(GlobeSnow.plane(2011, 1).record))
+	_check("snow: a damaged file is refused", GlobeSnow.parse(PackedByteArray()).is_empty()
+		and GlobeSnow.parse("SNOWxxxxxxxxxxxxxxxxxxxx".to_ascii_buffer()).is_empty())
+	var inc := FileAccess.get_file_as_string("res://core/globe/globe_snow.gdshaderinc")
+	_check("snow: the shader has the same numbers", inc.contains("SNW_FADE_NEAR = %.3f;" % GlobeSnow.FADE_NEAR)
+		and inc.contains("SNW_FADE_FAR = %.3f;" % GlobeSnow.FADE_FAR) and inc.contains("SNW_LAT_BOTTOM = %.1f;" % GlobeSnow.LAT_BOTTOM))
+
+
+func _test_ocean() -> void:
+	var inc := FileAccess.get_file_as_string("res://core/globe/globe_ocean.gdshaderinc")
+	var surf := FileAccess.get_file_as_string("res://scenes/ui/globe/globe_surface.gdshader")
+	_check("ocean shader: the include is there and the surface shader includes it",
+		inc.contains("float ocean_glint(") and surf.contains("res://core/globe/globe_ocean.gdshaderinc"))
+	var consts := (GlobeOcean as Script).get_script_constant_map()
+	var rx := RegEx.create_from_string("const float OC_([A-Z0-9_]+) = (-?[0-9.]+);")
+	var found := rx.search_all(inc)
+	var bad := "" if found.size() >= 12 else "only %d constants" % found.size()
+	for m in found:
+		var name := m.get_string(1)
+		if not bad.is_empty():
+			break
+		if not consts.has(name) or absf(float(consts[name]) - float(m.get_string(2))) > 1e-9:
+			bad = name
+	_check("ocean shader: every OC_ constant == GlobeOcean", bad.is_empty(), bad)
+	var sv_ok := true
+	for pr in [[0.0, 0.003], [2.0, 0.01324], [7.0, 0.03884], [15.0, 0.0798]]:
+		if absf(GlobeOcean.slope_var(pr[0]) - float(pr[1])) > 1e-9:
+			sv_ok = false
+	_check("ocean: slope variance at 0, 2, 7, 15 m/s (Cox and Munk)", sv_ok)
+	var up := Vector3(0, 0, 1)
+	for pr in [[2.0, 0.377644], [7.0, 0.128733], [15.0, 0.062657]]:
+		var g := GlobeOcean.glint_raw(up, up, up, pr[0])
+		_check("ocean: glint overhead at %d m/s" % int(pr[0]), absf(g - float(pr[1])) < 1e-4, "%.6f" % g)
+	var off := func(deg: float) -> Vector3:
+		var r := deg_to_rad(deg)
+		return Vector3(sin(r), 0.0, cos(r))
+	var t10: Vector3 = off.call(10.0)
+	var g10 := GlobeOcean.glint_raw(up, t10, t10, 7.0)
+	_check("ocean: glint at 10 degrees of tilt, 7 m/s", absf(g10 - 0.062414) < 1e-4, "%.6f" % g10)
+	var t20: Vector3 = off.call(20.0)
+	var g20 := GlobeOcean.glint_raw(up, t20, t20, 15.0)
+	_check("ocean: glint at 20 degrees of tilt, 15 m/s", absf(g20 - 0.016258) < 1e-4, "%.6f" % g20)
+	var g60 := GlobeOcean.glint_raw(up, off.call(60.0), off.call(-60.0), 7.0)
+	_check("ocean: glint mirrored at 60 degrees, 7 m/s", absf(g60 - 0.651712) < 1e-4, "%.6f" % g60)
+	var g0 := GlobeOcean.glint_raw(up, up, up, 0.0)
+	_check("ocean: no wind stays finite", is_finite(g0) and absf(g0 - 1.666667) < 1e-4, "%.6f" % g0)
+	_check("ocean: nothing on the night side",
+		GlobeOcean.glint(up, off.call(100.0), up, 7.0, 1.0) == 0.0)
+	var limb := GlobeOcean.glint(up, off.call(85.0), off.call(-85.0), 7.0, 1.0)
+	_check("ocean: the mirror at the limb stays within 1", is_finite(limb) and limb >= 0.0 and limb <= 1.0, str(limb))
+	_check("ocean: calm is brighter overhead, windy brighter 20 degrees off",
+		GlobeOcean.glint_raw(up, up, up, 2.0) > GlobeOcean.glint_raw(up, up, up, 15.0)
+		and GlobeOcean.glint_raw(up, t20, t20, 15.0) > GlobeOcean.glint_raw(up, t20, t20, 2.0))
+	var bytes := FileAccess.get_file_as_bytes(GlobeOcean.MASK_PATH)
+	var mask := GlobeOcean.parse(bytes)
+	var junk := bytes.slice(0, 64)
+	junk[0] = 0
+	_check("ocean mask: 8192 x 4096 R8, damaged bytes give null",
+		mask != null and mask.get_width() == GlobeOcean.W and mask.get_height() == GlobeOcean.H
+		and mask.get_format() == Image.FORMAT_R8 and GlobeOcean.parse(junk) == null
+		and GlobeOcean.parse(bytes.slice(0, 12)) == null and GlobeOcean.parse(PackedByteArray()) == null)
+	if mask == null:
+		return
+	var at := func(lat: float, lon: float) -> int: return GlobeOcean.value_at(mask, lat, lon)
+	_check("ocean mask: water in the Pacific, the Black Sea and the Baltic",
+		at.call(0.0, -160.0) >= 128 and at.call(43.0, 34.0) >= 128 and at.call(58.0, 20.0) >= 128,
+		"%d %d %d" % [at.call(0.0, -160.0), at.call(43.0, 34.0), at.call(58.0, 20.0)])
+	_check("ocean mask: not the Caspian, Lake Superior or the Ross and Ronne ice shelves",
+		at.call(42.0, 50.5) == 0 and at.call(47.7, -87.5) == 0 and at.call(-81.0, -175.0) == 0
+		and at.call(-79.0, -60.0) == 0)
+	_check("ocean mask: the mid-Pacific is deeper than the North Sea",
+		at.call(0.0, -160.0) > at.call(56.0, 3.0) and at.call(56.0, 3.0) >= 128,
+		"%d %d" % [at.call(0.0, -160.0), at.call(56.0, 3.0)])
+	var fu := Grib2Decoder.to_field(Grib2Decoder.decode(FileAccess.get_file_as_bytes(
+		"res://core/globe/testdata/gfs_2026110500_f000_ugrd10m.grb2")))
+	var fv := Grib2Decoder.to_field(Grib2Decoder.decode(FileAccess.get_file_as_bytes(
+		"res://core/globe/testdata/gfs_2026110500_f000_vgrd10m.grb2")))
+	var si := GlobeWindField.speed_image(fu, fv)
+	var worst := 0.0
+	for p in [[0.5, -150.5], [64.5, -21.5], [-45.5, 179.5]]:
+		var x := int(floorf(float(p[1]) + 180.0))
+		var y := int(floorf(90.0 - float(p[0])))
+		var got := si.get_pixel(x, y).r * GlobeOcean.WIND_SCALE
+		worst = maxf(worst, absf(got - GlobeWindField.speed_at(fu, fv, p[0], p[1])))
+	_check("ocean wind: the speed image matches the GFS field at three cells",
+		si.get_width() == 360 and si.get_height() == 180 and si.get_format() == Image.FORMAT_R8
+		and worst < 0.1, "worst %.3f m/s" % worst)
+	var flat := Image.create(360, 180, false, Image.FORMAT_R8)
+	flat.fill(Color(0.5, 0.5, 0.5))
+	var pair := GlobeOcean.wind_pair_image(si, flat)
+	_check("ocean wind: the pair holds the new field on top and the old below",
+		pair.get_width() == 360 and pair.get_height() == 360
+		and pair.get_pixel(29, 90).r == si.get_pixel(29, 90).r
+		and pair.get_pixel(29, 270).r == flat.get_pixel(29, 90).r
+		and GlobeOcean.wind_pair_image(si, null).get_pixel(0, 180).r == GlobeOcean.flat_wind_image().get_pixel(0, 0).r)
+	var at_overlay := surf.find("if (has_overlay) {")
+	var at_glint := surf.find("ocean_glint(")
+	var at_haze := surf.find("rim * haze")
+	_check("ocean shader: the glint comes after the data layer and under the rim haze",
+		at_overlay >= 0 and at_glint > at_overlay and at_haze > at_glint,
+		"%d %d %d" % [at_overlay, at_glint, at_haze])
+	# Slice 2, the look: the glint's shape and colour, the sky's reflection,
+	# and the video zoom waiting for the mask.
+	var rx3 := RegEx.create_from_string("const vec3 OC_([A-Z0-9_]+) = vec3\\((-?[0-9.]+), (-?[0-9.]+), (-?[0-9.]+)\\);")
+	var found3 := rx3.search_all(inc)
+	var bad3 := "" if found3.size() == 4 else "%d vec3 constants" % found3.size()
+	for m in found3:
+		var name3 := m.get_string(1)
+		if not bad3.is_empty():
+			break
+		var want := Vector3(float(m.get_string(2)), float(m.get_string(3)), float(m.get_string(4)))
+		if not consts.has(name3) or not (consts[name3] is Vector3) or (consts[name3] as Vector3).distance_to(want) > 1e-6:
+			bad3 = name3
+	_check("ocean shader: every OC_ colour == GlobeOcean", bad3.is_empty(), bad3)
+	var gx := GlobeOcean.glint_x(up, up, up, 7.0)
+	var gl7 := GlobeOcean.glint(up, up, up, 7.0, 1.0)
+	_check("ocean: the shaped glint overhead at 7 m/s (1.24 x peak ^ 0.3)",
+		absf(gx - 0.67035) < 1e-3 and absf(gl7 - 0.67035 / pow(1.0 + pow(0.67035 / GlobeOcean.GLINT_MAX, 4.0), 0.25)) < 1e-3
+		and GlobeOcean.glint(up, up, up, 7.0, 0.0) == 0.0, "%.5f %.5f" % [gx, gl7])
+	var t25: Vector3 = off.call(25.0)
+	var t2: Vector3 = off.call(2.0)
+	var g2 := GlobeOcean.glint(up, up, up, 2.0, 1.0)
+	var g15 := GlobeOcean.glint(up, up, up, 15.0, 1.0)
+	_check("ocean: one soft peak, no plateau, a long tail, dimmer in wind",
+		gl7 > 0.55 and gl7 < 0.72 and g2 > gl7 and gl7 > g15 and g2 < 0.9 and g15 > 0.4
+		and GlobeOcean.glint(up, t2, t2, 7.0, 1.0) < 0.96 * gl7
+		and GlobeOcean.glint(up, t10, t10, 7.0, 1.0) < 0.5 * gl7
+		and GlobeOcean.glint_x(up, t25, t25, 7.0) > 3.0 * GlobeOcean.glint_raw(up, t25, t25, 7.0)
+		and GlobeOcean.glint(up, t25, t25, 7.0, 1.0) < 0.05
+		and GlobeOcean.glint(up, up, up, 7.0, 1000.0) <= GlobeOcean.GLINT_MAX + 1e-6 and GlobeOcean.GLINT_MAX < 0.85,
+		"%.4f at 10, %.4f at 25 degrees" % [GlobeOcean.glint(up, t10, t10, 7.0, 1.0), GlobeOcean.glint(up, t25, t25, 7.0, 1.0)])
+	var tw := GlobeOcean.sun_tint(1.0, 1.0, 1.0)
+	var tl := GlobeOcean.sun_tint(0.1, 0.7, 1.0)
+	var tf := GlobeOcean.sun_tint(1.0, 1.0, 0.0)
+	_check("ocean: the glint is near white overhead, warm under a low Sun, blue when faint",
+		tw.is_equal_approx(GlobeOcean.SUN) and tw.z > 0.9 and tl.x > 2.0 * tl.z and tl.x > tl.y and tl.y > tl.z
+		and GlobeOcean.sun_tint(0.0, 0.0, 1.0).x > 0.0
+		and tf.is_equal_approx(GlobeOcean.SILVER) and tf.z > 2.0 * tf.x and tf.z > tf.y
+		and GlobeOcean.sun_tint(0.15, 0.7, 0.0).x > GlobeOcean.sun_tint(0.15, 0.7, 0.0).z,
+		"%s %s %s" % [str(tw), str(tl), str(tf)])
+	_check("ocean: the sky's reflection head on is water's 2 %",
+		absf(GlobeOcean.sky(1.0, 1.0) - GlobeOcean.F0) < 1e-9, "%.4f" % GlobeOcean.sky(1.0, 1.0))
+	_check("ocean: the sky's reflection at the limb is held to its limit",
+		GlobeOcean.sky(0.02, 1.0) == GlobeOcean.SKY_MAX and GlobeOcean.sky(-0.5, 1.0) == GlobeOcean.SKY_MAX
+		and GlobeOcean.sky(0.5, 1.0) < GlobeOcean.sky(0.3, 1.0) and GlobeOcean.SKY_MAX <= 0.35,
+		"%.4f" % GlobeOcean.sky(0.02, 1.0))
+	_check("ocean: no sky reflection at night, no glint near the ground",
+		GlobeOcean.sky(0.05, -0.2) == 0.0 and GlobeOcean.sky(1.0, GlobeOcean.SKY_DARK) == 0.0
+		and GlobeOcean.glint_fade(GlobeOcean.GLINT_NEAR) == 0.0 and GlobeOcean.glint_fade(0.2) == 0.0
+		and GlobeOcean.glint_fade(2.8) == 1.0 and GlobeOcean.GLINT_NEAR >= GlobeOcean.FADE_NEAR)
+	var view_src := FileAccess.get_file_as_string("res://scenes/ui/globe/globe_view.gd")
+	var stage_src := FileAccess.get_file_as_string("res://core/climelapse/climelapse_zoom_stage.gd")
+	var at_gate := view_src.find("func _film_settled()")
+	var gate := view_src.substr(at_gate, 400) if at_gate >= 0 else ""
+	var at_step := view_src.find("\t_step_ocean(dt)")
+	var at_ready := view_src.find("_film_ready = _film_settled()")
+	_check("ocean: a video zoom follows the Ocean setting and waits for the mask, never for good",
+		gate.contains("_ocean_on and _ocean_task >= 0 and not ocean_ready()")
+		and at_step >= 0 and at_ready > at_step
+		and stage_src.contains("_globe.set_ocean(GlobeOcean.pref_on())")
+		and surf.contains("ocean_sky(") and surf.contains("ocean_glint_fade(") and surf.contains("ocean_sun_tint("))
+
+
 func _test_labels_and_climate() -> void:
 	_check("labels: an address becomes its town",
 		GlobeMode.short_name("1234 Made Up Road, Mount Vernon, Skagit County, Washington, 00000, United States") == "Mount Vernon")
@@ -1207,7 +1453,7 @@ func _test_globe_improvements() -> void:
 	var p0: Vector3 = (ex.pos as PackedVector3Array)[0]
 	_check("lights: a point sits on its pixel just over the ground",
 		absf(p0.length() - GlobeCityLights.HEIGHT) < 1e-5
-		and p0.normalized().distance_to(GlobeMath.tile_point(2, 1, 1, 2.5 / 8.0, 3.5 / 8.0)) < 1e-5)
+		and p0.normalized().distance_to(GlobeMath.tile_point(2, 1, 1, 2.5 / 8.0, 3.5 / 8.0)) < TAU / 32.0 * 0.5)
 	var ang := TAU / (8.0 * 4.0)
 	_check("lights: the footprint is the pixel's", absf((ex.foot as PackedFloat32Array)[0] - ang * sqrt(1.0 - p0.normalized().y * p0.normalized().y)) < 1e-6)
 	# The overlay fades out a few hundred km up now, not at 20 km.

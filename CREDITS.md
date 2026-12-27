@@ -291,7 +291,13 @@ usage; confirm each provider's live attribution string before release.**
   - License: `CC-BY-4.0` · Attribution: **"Solar atlas: Global Solar Atlas 2.0 (Solargis, World Bank Group / ESMAP, CC BY 4.0)"**
   - Status: verified
 
-- **NOAA / NSIDC Sea Ice Index, Version 4 (G02135)** — the globe's sea ice: monthly concentration at both poles, January 1979 to the newest complete month, plus a typical-month climatology for dates the record lacks.
+- **MODIS/Terra Snow Cover Monthly L3 Global 0.05Deg CMG (MOD10CM)** (NASA NSIDC DAAC, drawn by NASA GIBS) — the globe's snow on land, monthly since March 2000.
+  - Source: https://nsidc.org/data/mod10cm (pictures from the NASA GIBS layer MODIS_Terra_L3_Snow_Cover_Monthly_Average_Pct, averaged to 0.5° in `core/globe/data/snow/` by `tools/globe/snow_build.py`)
+  - Citation: Hall, D. K. and G. A. Riggs. *MODIS/Terra Snow Cover Monthly L3 Global 0.05Deg CMG*. Boulder, Colorado USA. NASA National Snow and Ice Data Center Distributed Active Archive Center.
+  - License: free to use with citation (NASA data policy) · Attribution: **"Snow: NASA MODIS/Terra MOD10CM (NSIDC DAAC), via NASA GIBS"**
+  - Status: pending-verification
+
+- **NOAA / NSIDC Sea Ice Index, Version 4 (G02135)** — the globe's sea ice: monthly concentration at both poles, January 1979 to the newest complete month, plus a typical-month climatology for dates the record lacks. Its south land mask also cuts the Antarctic ice shelves out of the ocean mask (`core/globe/data/ocean_mask.bin`, `tools/globe/ocean_build.py`).
   - Source: https://nsidc.org/data/g02135 (monthly GeoTIFFs at https://noaadata.apps.nsidc.org/NOAA/G02135/, open, no login; kept on NSIDC's own 25 km polar stereographic grids in `core/globe/data/sea_ice/` by `tools/globe/sea_ice_build.py`)
   - Citation (NSIDC asks for it): Fetterer, F., K. Knowles, W. N. Meier, M. Savoie, and A. K. Windnagel. *Sea Ice Index, Version 4*. Boulder, Colorado USA. NSIDC: National Snow and Ice Data Center.
   - License: free to use with citation (NSIDC / NOAA data policy) · Attribution: **"Sea ice: NOAA / NSIDC Sea Ice Index v4 (Fetterer et al.)"**
@@ -400,6 +406,7 @@ usage; confirm each provider's live attribution string before release.**
 
 - **Terrain Tiles (Mapzen / Tilezen, AWS Open Data)** — the no-key elevation source
   (`ElevationService` "terrarium" rung): 256 px Terrarium-encoded PNG tiles.
+  Its heights also give the globe's ocean mask and water depth (`core/globe/data/ocean_mask.bin`, `tools/globe/ocean_build.py`).
   - Source: https://registry.opendata.aws/terrain-tiles/ · Data: 3DEP / NED (USGS, public
     domain), SRTM (NASA), GMTED2010 (USGS), ETOPO1 (NOAA), EU-DEM (Copernicus), and
     others listed at https://github.com/tilezen/joerd/blob/master/docs/attribution.md

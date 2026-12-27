@@ -10,11 +10,15 @@ render_mode unshaded, cull_back, depth_draw_opaque;
 // sea_ice_amount(n), read off NSIDC's native polar grids.
 #include "res://core/globe/sea_ice.gdshaderinc"
 uniform vec3 ice_color : source_color = vec3(0.86, 0.90, 0.94);
+// The sea as water (F-059): the mask, the wind and the glint.
+#include "res://core/globe/globe_ocean.gdshaderinc"
+// Snow on land, a month at a time.
+#include "res://core/globe/globe_snow.gdshaderinc"
+// City lights near the ground: lamps placed by the night picture.
+#include "res://core/globe/globe_lights_near.gdshaderinc"
 
 uniform sampler2D day_tex : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
-uniform sampler2D night_tex : source_color, filter_linear_mipmap, repeat_disable;
 uniform vec4 day_rect = vec4(0.0, 0.0, 1.0, 1.0);
-uniform vec4 night_rect = vec4(0.0, 0.0, 1.0, 1.0);
 uniform bool has_day = false;
 // A slow film over the globe (GlobeView.set_film_pose): the next coarser tile's
 // picture fades into this one's as the camera nears, so a tile never pops when
@@ -23,7 +27,6 @@ uniform sampler2D day_up_tex : source_color, filter_linear_mipmap_anisotropic, r
 uniform vec4 day_up_rect = vec4(0.0, 0.0, 1.0, 1.0);
 uniform bool has_day_up = false;
 uniform float day_own = 1.0;
-uniform bool has_night = false;
 uniform bool solid = false;
 uniform vec3 solid_color : source_color = vec3(0.86, 0.90, 0.95);
 // Polar cap (past the Mercator edge). UV is polar stereographic, the pole
@@ -34,8 +37,17 @@ uniform bool has_cap = false;
 uniform float cap_edge = 1.5;
 uniform vec3 ocean_color : source_color = vec3(0.03, 0.07, 0.15);
 uniform vec3 sun_dir = vec3(0.0, 0.0, 1.0);
-uniform float night_gain = 1.8;
-uniform float ambient = 0.008;
+uniform float night_gain = 1.0;
+// How strong the night's own light is (1 = the look it was made for).
+uniform float ambient = 1.0;
+// The light's colour past the terminator (the sky alone), under a low Sun,
+// and at night; how much less of the night the sea shows, how much more the
+// polar photo.
+const vec3 LT_DUSK = vec3(0.40, 0.55, 1.0);
+const vec3 LT_LOW = vec3(1.0, 0.84, 0.68);
+const vec3 LT_NIGHT = vec3(0.0068, 0.0105, 0.021);
+const float LT_NIGHT_SEA = 0.6;
+const float LT_NIGHT_CAP = 1.8;
 uniform float haze = 0.55;
 // Cloud shadows: the weather shell's infrared clouds (globe_clouds) darken
 // the sunlit ground under them; gone close to the ground (blurry blobs).
@@ -120,7 +132,7 @@ void fragment() {
 		day = solid_color;
 		if (has_cap) {
 			float lat_abs = abs(degrees(asin(clamp(n.y, -1.0, 1.0))));
-			float dist = (90.0 - lat_abs) - (90.0 - 85.0511287798066);
+			float dist = lat_abs - 85.0511287798066;
 			float rim = 1.0 - smoothstep(0.0, cap_edge, dist);
 			day = mix(texture(cap_tex, UV).rgb, solid_color, rim);
 		}
@@ -130,7 +142,17 @@ void fragment() {
 			day = mix(texture(day_up_tex, day_up_rect.xy + UV * day_up_rect.zw).rgb, day, day_own);
 		}
 	}
+	vec3 photo = day;
+	float photo_l = dot(day, vec3(0.299, 0.587, 0.114));
 	float cam_d_drape = length(CAMERA_POSITION_WORLD - w_pos);
+	// Water replaces the photo's sea (never on the caps), fading back to the
+	// photo near the ground. Ice and a world's own photos cover it below.
+	float sea_w = 0.0;
+	if (has_ocean && !solid) {
+		vec2 oc_s = ocean_sample(n);
+		sea_w = oc_s.x * ocean_amount * smoothstep(OC_FADE_NEAR, OC_FADE_FAR, cam_d_drape);
+		day = mix(day, mix(ocean_deep, ocean_shelf, oc_s.y), sea_w);
+	}
 	// Sea ice: ocean only (the masked-out cells read 0), under 15 % nothing,
 	// faded out as the camera nears (a 25 km cell has less to say than the
 	// photo), below about 30 degrees skipped. Before the drapes, so a world's
@@ -148,12 +170,32 @@ void fragment() {
 		ice_d = (ice_color - day) * ice_w;
 		day += ice_d;
 	}
+	sea_w *= 1.0 - ice_w;
+	// Snow on the land, by the same rules as the ice: under a world's own
+	// photos, before the light, taken back out where a data layer covers it.
+	if (has_snow && !solid) {
+		float wood = 0.0;
+		// (The mip is worked out here: inside the branch there are no
+		// derivatives to choose it by.)
+		vec2 day_px = fwidth(UV) * day_rect.zw * vec2(textureSize(day_tex, 0));
+		float soft_lod = log2(max(max(day_px.x, day_px.y), 1.0)) + 2.5;
+		float sn = snow_amount(n, day, wood) * smoothstep(SNW_FADE_NEAR, SNW_FADE_FAR, cam_d_drape);
+		if (sn > 0.0) {
+			// The land's own light and shade stays in the snow: the picture
+			// against a blurred copy of itself.
+			vec3 soft = has_day ? textureLod(day_tex, day_rect.xy + UV * day_rect.zw, soft_lod).rgb : day;
+			vec3 sn_d = (snow_look(photo, soft, wood) - day) * sn;
+			ice_d += sn_d;
+			day += sn_d;
+		}
+	}
 	if (has_d0) {
 		vec2 uv0 = drape_uv(n, d0_c, d0_k, d0_box);
 		vec3 c0 = texture(d0_tex, clamp(uv0, 0.0, 1.0)).rgb;
 		float w0 = drape_w(uv0) * smoothstep(0.032, 0.012, cam_d_drape);
 		day = mix(day, c0, w0);
 		ice_d *= 1.0 - w0;
+		sea_w *= 1.0 - w0;
 	}
 	if (has_d1) {
 		vec2 uv1 = drape_uv(n, d1_c, d1_k, d1_box);
@@ -161,32 +203,54 @@ void fragment() {
 		float w1 = drape_w(uv1) * smoothstep(0.012, 0.0045, cam_d_drape);
 		day = mix(day, c1, w1);
 		ice_d *= 1.0 - w1;
+		sea_w *= 1.0 - w1;
 	}
 	float ndl = dot(n, normalize(sun_dir));
 	float lit = smoothstep(-0.14, 0.20, ndl);
-	// The polar photo has no city lights. Without a higher floor it vanishes
-	// in the polar night and the cap reads as a hole.
-	// (Not under the ice: the floor made the white ice glow as a disc in the
-	// polar night.)
-	float amb = (solid && has_cap) ? mix(0.10, ambient, ice_w) : ambient;
-	// The ground colour is lit by one factor (lgt) plus a warm terminator
-	// band; ice_col is the ice's share of the result, by the same light.
-	vec3 lgt = vec3(mix(amb, 1.0, lit) * (0.84 + 0.16 * clamp(ndl * 2.0, 0.0, 1.0)));
+	// One light for everything on the ground. By day it is white; toward the
+	// terminator the low Sun warms it (LT_LOW), and past it only the sky is
+	// left, blue (LT_DUSK). No band is added on top: on snow that drew a
+	// brown-pink smear.
+	vec3 tone = mix(LT_DUSK, LT_LOW, smoothstep(-0.10, 0.07, ndl));
+	tone = mix(tone, vec3(1.0), smoothstep(0.02, 0.24, ndl));
+	vec3 lgt = tone * lit * (0.84 + 0.16 * clamp(ndl * 2.0, 0.0, 1.0));
+	float cloud_cover = 0.0;
 	if (has_cloud_shadow) {
 		vec4 cs = globe_eq_sample(cloud_tex, n);
 		float cover = smoothstep(gray_lo, gray_hi, cs.r) * cs.a;
+		cloud_cover = cover;
 		lgt *= 1.0 - 0.5 * cover * lit * smoothstep(0.004, 0.02, length(CAMERA_POSITION_WORLD - w_pos));
 	}
-	float tw = exp(-(ndl / 0.07) * (ndl / 0.07));
-	lgt += vec3(0.32, 0.11, 0.02) * tw * 0.6;
-	vec3 col = day * lgt;
-	vec3 ice_col = ice_d * lgt;
-	if (has_night && !solid) {
-		vec3 nl = texture(night_tex, night_rect.xy + UV * night_rect.zw).rgb;
-		float dark = 1.0 - smoothstep(-0.16, 0.03, ndl);
-		// Squared: keeps the lights, drops Black Marble's dim blue ground.
-		col += nl * nl * night_gain * dark * vec3(1.0, 0.86, 0.62);
+	// The night: starlight and moonlight, deep blue. Bright ground answers it
+	// less than in proportion (white snow would glow as a grey patch, dark
+	// land would vanish), the sea least, so coasts read against it. The polar
+	// photo has no city lights round it and takes a little more, or the cap
+	// reads as a hole; not under the ice, which made a pale disc.
+	vec3 night_l = vec3(0.0);
+	if (lit < 1.0) {
+		float day_l = dot(day, vec3(0.299, 0.587, 0.114));
+		float night_k = (1.0 - lit) * (1.0 - LT_NIGHT_SEA * sea_w) * inversesqrt(max(day_l, 0.02));
+		if (solid && has_cap) {
+			night_k *= mix(LT_NIGHT_CAP, 1.0, ice_w);
+		}
+		night_l = LT_NIGHT * ambient * night_k;
 	}
+	vec3 col = day * (lgt + night_l);
+	vec3 ice_col = ice_d * (lgt + night_l);
+	if (has_night && !solid) {
+		float dark = 1.0 - smoothstep(-0.16, 0.03, ndl);
+		if (dark > 0.0) {
+			float near_w = 0.0;
+			vec3 lamps = has_near_lights ? near_lights(UV, photo_l, near_w) : vec3(0.0);
+			lamps += night_glow(UV) * (1.0 - near_w) * night_glow_w;
+			// The brightest cores keep a warm tone and some of their shape
+			// in place of clipping to flat white.
+			float core = smoothstep(0.45, 1.3, max(lamps.r, max(lamps.g, lamps.b)) * night_gain);
+			lamps *= mix(vec3(1.0), vec3(0.78, 0.71, 0.58), core);
+			col += lamps * dark * night_gain * (1.0 - 0.75 * cloud_cover);
+		}
+	}
+	float ov_cover = 0.0;
 	if (has_overlay) {
 		// The 1° land mask drops the pole pixel, which left a pale disc in
 		// the middle of a tinted Antarctica. Sample the cap as if it were
@@ -244,6 +308,7 @@ void fragment() {
 		// the photo says more than the colour.
 		float cam_d = length(CAMERA_POSITION_WORLD - w_pos);
 		float cover = flood * smoothstep(0.25, 0.6, ov.g) * smoothstep(overlay_fade_near, overlay_fade_far, cam_d);
+		ov_cover = cover;
 		float a = overlay_alpha * cover;
 		// A layer that covers the sea (temperature, wind power) shows its own
 		// colour there, not its colour over white ice: take the ice back out
@@ -254,8 +319,27 @@ void fragment() {
 		col = mix(col, oc * mix(0.38, 1.0, lit), a);
 	}
 	vec3 v = normalize(CAMERA_POSITION_WORLD - w_pos);
-	float rim = pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 3.0);
+	// The sea's mirror, hidden by cloud and by a data layer: the sky toward
+	// the limb (by day), then the Sun's glint off the waves.
+	if (sea_w > 0.001) {
+		float sea_open = sea_w * (1.0 - cloud_cover) * (1.0 - ov_cover);
+		float sea_nv = clamp(dot(n, v), 0.0, 1.0);
+		col = mix(col, OC_SKY, ocean_sky(sea_nv, ndl) * sea_open * clamp(ocean_glint_gain, 0.0, 1.0));
+		float sea_gl = ocean_glint(n, normalize(sun_dir), v, ocean_wind(n))
+			* ocean_glint_fade(cam_d_drape) * sea_open;
+		if (sea_gl > 0.004) {
+			sea_gl *= ocean_coast(n);
+		}
+		col = mix(col, ocean_sun_tint(ndl, sea_nv, sea_gl), sea_gl);
+	}
+	// The air between: little over most of the disc, thick in the last
+	// degrees before the limb; warm where the Sun is on the horizon.
+	float graze = 1.0 - clamp(dot(n, v), 0.0, 1.0);
+	float g3 = graze * graze * graze;
+	float rim = g3 * (0.72 + 0.28 * g3 * g3);
 	float haze_lit = smoothstep(-0.25, 0.35, ndl);
-	col = mix(col, vec3(0.36, 0.56, 0.95) * haze_lit, rim * haze);
+	float low_sun = 1.0 - smoothstep(0.0, 0.26, abs(ndl));
+	vec3 haze_c = mix(vec3(0.36, 0.56, 0.95), vec3(0.95, 0.62, 0.42), 0.5 * low_sun);
+	col = mix(col, haze_c * haze_lit, rim * haze);
 	ALBEDO = col;
 }

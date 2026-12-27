@@ -2,9 +2,9 @@ class_name GlobePolarFill
 extends Node
 
 ## The caps past Web Mercator's ±85.05°. A polar-stereographic image per pole:
-## NASA GIBS MODIS Terra true colour in EPSG:4326 (those tiles include the
-## poles; the globe's everyday imagery does not), and a generated ice picture
-## when that request fails so the Arctic is never a flat grey disc.
+## the day's satellite picture from NASA GIBS (GlobeSatChain, as the rest of
+## the satellite of the day) while that is shown, and a generated ice picture
+## otherwise and in the polar night, so the Arctic is never a flat grey disc.
 ##
 ## UV: the pole is the centre of the texture, longitude 0 is up, and the
 ## circle of radius 0.5 is the Mercator edge. North and south share the
@@ -13,13 +13,16 @@ extends Node
 signal cap_ready(north: bool, tex: Texture2D, live: bool)
 
 const SIZE := 512
-const ZOOM := 3
-const CREDIT := "Poles: NASA MODIS Terra (GIBS)"
-const _URL := "https://gibs.earthdata.nasa.gov/wmts/epsg4326/best/MODIS_Terra_CorrectedReflectance_TrueColor/default/%s/250m/%d/%d/%d.jpg"
+## The strip asked for: STRIP_LAT..90 degrees, all longitudes.
+const STRIP_LAT := 85.0
+const STRIP_W := 2048
+const STRIP_H := 128
+const CREDIT := "Poles: NASA GIBS"
+const _URL := "https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&LAYERS=%s&STYLES=&FORMAT=image/jpeg&CRS=EPSG:4326&TIME=%s&BBOX=%d,-180,%d,180&WIDTH=%d&HEIGHT=%d"
 
-var _http: Array[HTTPRequest] = []
-var _free: Array[HTTPRequest] = []
-var _job := {}          # date -> {north: {col: Image}, south: {...}, pending: int}
+var _http: Array[HTTPRequest] = []  # one a pole, north first
+var _job := {}          # north (bool) -> {date, step, strip}
+var _tasks: Array = []
 var _want := ""
 
 
@@ -69,14 +72,19 @@ static func fallback_texture(north: bool) -> ImageTexture:
 
 
 func _ready() -> void:
-	for i in 4:
+	for i in 2:
 		var h := HTTPRequest.new()
-		h.timeout = 20.0
+		h.timeout = 30.0
 		h.use_threads = true
 		add_child(h)
-		h.request_completed.connect(_on_done.bind(h))
+		h.request_completed.connect(_on_done.bind(i == 0))
 		_http.append(h)
-		_free.append(h)
+
+
+func _exit_tree() -> void:
+	for t: Dictionary in _tasks:
+		WorkerThreadPool.wait_for_task_completion(int(t.task))
+	_tasks.clear()
 
 
 ## Ask for both caps on `date` (YYYY-MM-DD). A cached composite is used as-is.
@@ -86,126 +94,121 @@ func request_date(date: String) -> void:
 		return
 	_want = date
 	_job.clear()
+	for h in _http:
+		h.cancel_request()
 	if GlobeTileFetcher.offline_for_test:
 		return
-	for north in [true, false]:
+	for north: bool in [true, false]:
 		var cached := _cache_path(date, north)
 		if FileAccess.file_exists(cached):
 			var img := Image.new()
 			if img.load(cached) == OK:
 				cap_ready.emit(north, ImageTexture.create_from_image(img), true)
 				continue
-		_start(date, north)
+		_job[north] = {"date": date, "step": 0, "strip": null}
+		_ask(north)
+
+
+## Forget the date: the next request_date asks again.
+func clear() -> void:
+	_want = ""
+	_job.clear()
+	for h in _http:
+		h.cancel_request()
 
 
 func _cache_path(date: String, north: bool) -> String:
-	return "user://globe_cache/polar/%s_%s.png" % [date, "n" if north else "s"]
+	return "user://globe_cache/polar/v2_%s_%s.png" % [date, "n" if north else "s"]
 
 
-func _cols() -> int:
-	return 2 * (1 << ZOOM)
+## The address of one pole's strip: the band past the Mercator edge, all the
+## way round.
+static func strip_url(layer: String, date: String, north: bool) -> String:
+	return _URL % [layer, date, STRIP_LAT if north else -90, 90 if north else -STRIP_LAT, STRIP_W, STRIP_H]
 
 
-func _rows() -> int:
-	return 1 << ZOOM
-
-
-func _start(date: String, north: bool) -> void:
-	var side := "n" if north else "s"
-	var key := "%s|%s" % [date, side]
-	var tried: Array = []
-	tried.resize(_cols())
-	tried.fill(false)
-	_job[key] = {"date": date, "north": north, "images": [], "tried": tried, "got": 0, "fail": 0}
-	(_job[key].images as Array).resize(_cols())
-	_pump(key)
-
-
-func _pump(key: String) -> void:
-	if not _job.has(key) or _free.is_empty():
+func _ask(north: bool) -> void:
+	if not _job.has(north):
 		return
-	var job: Dictionary = _job[key]
-	var cols := _cols()
-	while not _free.is_empty():
-		var col := -1
-		for c in cols:
-			if (job.tried as Array)[c] != true:
-				col = c
-				break
-		if col < 0:
-			return
-		(job.tried as Array)[col] = true
-		var h: HTTPRequest = _free.pop_back()
-		if not is_instance_valid(h) or not h.is_inside_tree():
-			return
-		var row: int = 0 if job.north == true else _rows() - 1
-		var url := _URL % [str(job.date), ZOOM, row, col]
-		h.set_meta("polar_key", key)
-		h.set_meta("polar_col", col)
-		if h.request(url) != OK:
-			_free.append(h)
-			job.fail = int(job.fail) + 1
-			_finish_if_done(key)
-
-
-func _on_done(result: int, code: int, _headers: PackedStringArray, body: PackedByteArray, h: HTTPRequest) -> void:
-	_free.append(h)
-	var key := str(h.get_meta("polar_key", ""))
-	var col := int(h.get_meta("polar_col", -1))
-	if not _job.has(key):
+	var job: Dictionary = _job[north]
+	var ch := GlobeSatChain.chain(str(job.date))
+	if int(job.step) >= ch.size():
+		_job.erase(north)
 		return
-	var job: Dictionary = _job[key]
+	var s: Dictionary = ch[int(job.step)]
+	if _http[0 if north else 1].request(strip_url(str(s.layer), str(s.date), north)) != OK:
+		_job.erase(north)
+
+
+func _on_done(result: int, code: int, _headers: PackedStringArray, body: PackedByteArray, north: bool) -> void:
+	if not _job.has(north):
+		return
+	var job: Dictionary = _job[north]
+	var out := {}
+	var last := int(job.step) + 1 >= GlobeSatChain.chain(str(job.date)).size()
+	var ok := result == HTTPRequest.RESULT_SUCCESS and code == 200
+	_tasks.append({"north": north, "date": str(job.date), "out": out,
+		"task": WorkerThreadPool.add_task(_work.bind(body if ok else PackedByteArray(), job.strip, north,
+			str(job.date), last, out), false, "globe polar cap")})
+
+
+func _process(_dt: float) -> void:
+	for i in range(_tasks.size() - 1, -1, -1):
+		var t: Dictionary = _tasks[i]
+		if not WorkerThreadPool.is_task_completed(int(t.task)):
+			continue
+		WorkerThreadPool.wait_for_task_completion(int(t.task))
+		_tasks.remove_at(i)
+		var north: bool = t.north
+		if str(t.date) != _want or not _job.has(north):
+			continue
+		var out: Dictionary = t.out
+		if out.has("cap"):
+			_job.erase(north)
+			var img: Image = out.cap
+			DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("user://globe_cache/polar"))
+			img.save_png(_cache_path(str(t.date), north))
+			cap_ready.emit(north, ImageTexture.create_from_image(img), true)
+			continue
+		_job[north].step = int(_job[north].step) + 1
+		_job[north].strip = out.strip
+		_ask(north)
+
+
+## Worker: put a strip into what there is and, when it is whole (or the last
+## one), draw the cap.
+static func _work(body: PackedByteArray, have: Image, north: bool, date: String, last: bool, out: Dictionary) -> void:
+	var strip := have
+	var lit := PackedByteArray()
+	lit.resize(STRIP_H / GlobeSatChain.BLOCK)
+	lit.fill(1 if GlobeSatChain.noon_sun_deg(STRIP_LAT if north else -STRIP_LAT, date) > GlobeSatChain.MIN_NOON_SUN else 0)
 	var img := Image.new()
-	var ok := result == HTTPRequest.RESULT_SUCCESS and code == 200 and img.load_jpg_from_buffer(body) == OK
-	if ok:
-		(job.images as Array)[col] = img
-		job.got = int(job.got) + 1
-	else:
-		job.fail = int(job.fail) + 1
-	if int(job.got) + int(job.fail) < _cols():
-		_pump(key)
-		return
-	_finish_if_done(key)
+	# (An error page comes back as 200 too: only a JPEG is read as one.)
+	if body.size() > 2 and body[0] == 0xFF and body[1] == 0xD8 and img.load_jpg_from_buffer(body) == OK \
+			and img.get_width() == STRIP_W and img.get_height() == STRIP_H:
+		img.convert(Image.FORMAT_RGB8)
+		strip = img if have == null else GlobeSatChain.fill(have, img,
+			GlobeSatChain.gaps(have, lit).mask, GlobeSatChain.gaps(img, lit).mask)
+	out["strip"] = strip
+	if strip != null and (last or float(GlobeSatChain.gaps(strip, lit).share) < GlobeSatChain.WORTH_IT):
+		out["cap"] = cap_from_strip(north, strip)
 
 
-func _finish_if_done(key: String) -> void:
-	if not _job.has(key):
-		return
-	var job: Dictionary = _job[key]
-	if int(job.got) + int(job.fail) < _cols():
-		return
-	var date := str(job.date)
-	var north: bool = job.north == true
-	_job.erase(key)
-	if date != _want or int(job.got) < _cols():
-		return
-	var img := _composite(north, job.images)
-	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("user://globe_cache/polar"))
-	img.save_png(_cache_path(date, north))
-	cap_ready.emit(north, ImageTexture.create_from_image(img), true)
-
-
-func _composite(north: bool, images: Array) -> Image:
+## The strip turned into the cap's round picture. Where it is black (the
+## polar night) the drawn ice shows instead.
+static func cap_from_strip(north: bool, strip: Image) -> Image:
 	var img := Image.create(SIZE, SIZE, false, Image.FORMAT_RGB8)
-	var cols := images.size()
-	var rows := _rows()
-	var row := 0 if north else rows - 1
-	var xspan := 360.0 / float(cols)
-	var lat_top := 90.0 - float(row) * (180.0 / float(rows))
-	var lat_span := 180.0 / float(rows)
+	var ice := fallback_image(north)
+	var w := strip.get_width()
+	var h := strip.get_height()
+	var k := float(ice.get_width()) / float(SIZE)
 	for y in SIZE:
 		for x in SIZE:
 			var ll := latlon_of(north, (float(x) + 0.5) / float(SIZE), (float(y) + 0.5) / float(SIZE))
-			var lon := float(ll[1])
-			var lat := float(ll[0])
-			var col := clampi(int(floor((lon + 180.0) / xspan)), 0, cols - 1)
-			var tile: Image = images[col]
-			if tile == null:
-				continue
-			var lon0 := -180.0 + float(col) * xspan
-			var tx := clampf((lon - lon0) / xspan, 0.0, 0.999)
-			var ty := clampf((lat_top - lat) / lat_span, 0.0, 0.999)
-			var px := clampi(int(tx * float(tile.get_width())), 0, tile.get_width() - 1)
-			var py := clampi(int(ty * float(tile.get_height())), 0, tile.get_height() - 1)
-			img.set_pixel(x, y, tile.get_pixel(px, py))
+			var v := (90.0 - ll[0]) / (90.0 - STRIP_LAT) if north else (-STRIP_LAT - ll[0]) / (90.0 - STRIP_LAT)
+			var c := strip.get_pixel(posmod(int(floor((ll[1] + 180.0) / 360.0 * w)), w), clampi(int(v * h), 0, h - 1))
+			var dark := 1.0 - smoothstep(0.05, 0.16, maxf(c.r, maxf(c.g, c.b)))
+			if dark > 0.0:
+				c = c.lerp(ice.get_pixel(int(x * k), int(y * k)), dark)
+			img.set_pixel(x, y, c)
 	return img

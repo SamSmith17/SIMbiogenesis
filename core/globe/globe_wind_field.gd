@@ -172,3 +172,17 @@ static func overlay_image(value_at: Callable, scale: float, offset_add: float) -
 			var val := float(value_at.call(lat, lon))
 			img.set_pixel(x, y, Color(clampf((val + offset_add) / scale, 0.0, 1.0), 1.0, 0.0, 1.0))
 	return img
+
+
+## The wind speed for the ocean's glint (GlobeOcean): 360 x 180 R8, cell
+## centres like overlay_image, value = speed / 40.
+static func speed_image(fu: Dictionary, fv: Dictionary) -> Image:
+	var data := PackedByteArray()
+	data.resize(360 * 180)
+	for y in 180:
+		var lat := 90.0 - (float(y) + 0.5)
+		for x in 360:
+			var lon := -180.0 + (float(x) + 0.5)
+			var sp := speed_at(fu, fv, lat, lon)
+			data[y * 360 + x] = clampi(roundi(sp / GlobeOcean.WIND_SCALE * 255.0), 0, 255)
+	return Image.create_from_data(360, 180, false, Image.FORMAT_R8, data)

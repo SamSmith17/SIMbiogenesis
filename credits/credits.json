@@ -272,8 +272,8 @@
       "id": "terrain-tiles-aws",
       "license": "mixed-open (see attribution list)",
       "name": "Terrain Tiles (Terrarium)",
-      "notes": "No key, no quota. Full attribution list: https://github.com/tilezen/joerd/blob/master/docs/attribution.md",
-      "role": "No-key elevation source (ElevationService terrarium rung)",
+      "notes": "No key, no quota. Full attribution list: https://github.com/tilezen/joerd/blob/master/docs/attribution.md. Also baked into core/globe/data/ocean_mask.bin (tools/globe/ocean_build.py).",
+      "role": "No-key elevation source (ElevationService terrarium rung); the globe's ocean mask and water depth",
       "share_alike": false,
       "source": "https://registry.opendata.aws/terrain-tiles/",
       "status": "pending-verification"
@@ -1563,6 +1563,21 @@
       "share_alike": false,
       "source": "https://noaa-gfs-bdp-pds.s3.amazonaws.com",
       "status": "verified"
+    },
+    {
+      "attribution_required": true,
+      "attribution_string": "Snow: NASA MODIS/Terra MOD10CM (NSIDC DAAC), via NASA GIBS",
+      "author": "D. K. Hall and G. A. Riggs, NASA NSIDC DAAC",
+      "category": "data-source",
+      "commercial_ok": true,
+      "id": "modis-snow-cover-monthly",
+      "license": "Free to use with citation (NASA data policy)",
+      "name": "MODIS/Terra Snow Cover Monthly L3 Global 0.05Deg CMG (MOD10CM)",
+      "notes": "core/globe/data/snow/ holds the monthly pictures from NASA GIBS averaged to 0.5 degrees by tools/globe/snow_build.py.",
+      "role": "The globe's snow on land, monthly since March 2000",
+      "share_alike": false,
+      "source": "https://nsidc.org/data/mod10cm",
+      "status": "pending-verification"
     },
     {
       "attribution_required": true,

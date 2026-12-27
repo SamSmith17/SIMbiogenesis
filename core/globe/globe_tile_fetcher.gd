@@ -10,6 +10,11 @@ extends Node
 ## after that, a few per frame. Textures live in an LRU of MAX_TEXTURES; a
 ## failed tile waits RETRY_S before it is asked for again. An ESRI "no data"
 ## placeholder counts as a failure, so the view keeps the parent's pixels.
+##
+## A layer with a `chain` (the satellite of the day, GlobeSatChain) is put
+## together from several pictures: a tile with orbit gaps asks the next
+## satellite for the missing pixels. That work is on worker threads, and only
+## the finished tile is kept.
 
 signal tile_ready(layer: String, key: Vector3i)
 
@@ -57,6 +62,7 @@ var _in_flight := {}     # key string -> HTTPRequest
 var _disk_pending := {}  # key string -> {layer, key, prio}
 var _wanted := {}
 var _frame := 0
+var _composing := {}     # key string -> {task, job, out}
 var _pool: Array[HTTPRequest] = []
 var _free: Array[HTTPRequest] = []
 var stats := {"downloaded": 0, "from_disk": 0, "failed": 0, "evicted": 0}
@@ -67,11 +73,21 @@ static func key_str(layer: String, k: Vector3i) -> String:
 
 
 func cache_path(layer: String, k: Vector3i) -> String:
-	return "%s/%s/%d/%d/%d.%s" % [CACHE_ROOT, layer, k.x, k.y, k.z, str(layers[layer].ext)]
+	return "%s/%s/%d/%d/%d.%s" % [CACHE_ROOT, str(layers[layer].get("dir", layer)), k.x, k.y, k.z,
+		str(layers[layer].ext)]
 
 
 func tile_url(layer: String, k: Vector3i) -> String:
-	return str(layers[layer].url) % [k.x, k.z, k.y]
+	return step_url(layer, k, 0)
+
+
+## The address of picture `step` of a layer's chain (step 0 of a plain layer).
+func step_url(layer: String, k: Vector3i, step: int) -> String:
+	var ch: Array = layers[layer].get("chain", [])
+	if ch.is_empty():
+		return str(layers[layer].url) % [k.x, k.z, k.y]
+	var s: Dictionary = ch[clampi(step, 0, ch.size() - 1)]
+	return str(layers[layer].url) % [str(s.layer), str(s.date), k.x, k.z, k.y]
 
 
 func max_zoom(layer: String) -> int:
@@ -124,7 +140,10 @@ func want(layer: String, k: Vector3i, prio: float) -> void:
 	if _textures.has(ks):
 		_textures[ks].used = _frame
 		return
-	if _in_flight.has(ks):
+	if _in_flight.has(ks) or _composing.has(ks):
+		return
+	if _queue.has(ks) and int(_queue[ks].get("step", 0)) > 0:
+		_queue[ks].prio = prio  # half made: keep what it has
 		return
 	if _failed.has(ks) and Time.get_ticks_msec() < int(_failed[ks]):
 		return
@@ -156,7 +175,7 @@ func has_failed(layer: String, k: Vector3i) -> bool:
 
 
 func pending_count() -> int:
-	return _queue.size() + _in_flight.size() + _disk_pending.size()
+	return _queue.size() + _in_flight.size() + _disk_pending.size() + _composing.size()
 
 
 func texture_count() -> int:
@@ -167,6 +186,7 @@ func _process(_dt: float) -> void:
 	_drop_unwanted(_queue)
 	_drop_unwanted(_disk_pending)
 	_decode_from_disk()
+	_poll_composing()
 	_dispatch()
 	_evict()
 
@@ -217,7 +237,7 @@ func _dispatch() -> void:
 			continue
 		var h: HTTPRequest = _free.pop_back()
 		h.set_meta("job", job)
-		var err := h.request(tile_url(job.layer, job.key))
+		var err := h.request(step_url(job.layer, job.key, int(job.get("step", 0))))
 		if err != OK:
 			_free.append(h)
 			_fail(ks)
@@ -233,19 +253,101 @@ func _on_done(result: int, code: int, _headers: PackedStringArray, body: PackedB
 		return
 	var ks := key_str(job.layer, job.key)
 	_in_flight.erase(ks)
+	if layers.has(job.layer) and not (layers[job.layer].get("chain", []) as Array).is_empty():
+		_compose(ks, job, body if result == HTTPRequest.RESULT_SUCCESS and code == 200 else PackedByteArray())
+		return
 	if result != HTTPRequest.RESULT_SUCCESS or code != 200 or body.is_empty():
 		_fail(ks)
 		return
 	if not _accept(job.layer, job.key, body):
 		_fail(ks)
 		return
-	var path := cache_path(job.layer, job.key)
+	_store(job.layer, job.key, body)
+	stats.downloaded += 1
+
+
+func _store(layer: String, k: Vector3i, body: PackedByteArray) -> void:
+	var path := cache_path(layer, k)
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(path.get_base_dir()))
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	if f != null:
 		f.store_buffer(body)
 		f.close()
-	stats.downloaded += 1
+
+
+## One picture of a chained tile arrived ([] = that satellite had none): put
+## it into what there is on a worker.
+func _compose(ks: String, job: Dictionary, body: PackedByteArray) -> void:
+	var ch: Array = layers[job.layer].chain
+	var out := {}
+	var arg := {"body": body, "acc": job.get("acc"), "gaps": job.get("gaps"), "key": job.key,
+		"date": str(ch[0].date), "last": int(job.get("step", 0)) + 1 >= ch.size()}
+	_composing[ks] = {"job": job, "out": out,
+		"task": WorkerThreadPool.add_task(_compose_step.bind(arg, out), false, "globe satellite tile")}
+
+
+static func _compose_step(arg: Dictionary, out: Dictionary) -> void:
+	var acc: Image = arg.acc
+	var acc_gaps: Image = arg.gaps
+	var img := Image.new()
+	var body: PackedByteArray = arg.body
+	var share := 1.0
+	if not body.is_empty() and img.load_jpg_from_buffer(body) == OK and not img.is_empty():
+		var g := GlobeSatChain.gaps(img, GlobeSatChain.lit_rows(arg.key, str(arg.date),
+			maxi(1, img.get_height() / GlobeSatChain.BLOCK)))
+		if acc == null:
+			acc = img
+			share = float(g.share)
+		else:
+			acc = GlobeSatChain.fill(acc, img, acc_gaps, g.mask)
+			g = GlobeSatChain.gaps(acc, GlobeSatChain.lit_rows(arg.key, str(arg.date),
+				maxi(1, acc.get_height() / GlobeSatChain.BLOCK)))
+			share = float(g.share)
+		acc_gaps = g.mask
+	elif acc != null:
+		share = 1.0  # nothing new: try the next one
+	out["whole"] = acc != null and share < GlobeSatChain.WORTH_IT
+	if acc != null and (out.whole == true or arg.last == true):
+		if acc.get_format() != Image.FORMAT_RGB8:
+			acc.convert(Image.FORMAT_RGB8)
+		out["bytes"] = acc.save_jpg_to_buffer(0.92)
+		acc.generate_mipmaps()
+	out["acc"] = acc
+	out["gaps"] = acc_gaps
+
+
+func _poll_composing() -> void:
+	for ks: String in _composing.keys():
+		var c: Dictionary = _composing[ks]
+		if not WorkerThreadPool.is_task_completed(int(c.task)):
+			continue
+		WorkerThreadPool.wait_for_task_completion(int(c.task))
+		_composing.erase(ks)
+		var job: Dictionary = c.job
+		var out: Dictionary = c.out
+		if not layers.has(job.layer):
+			continue
+		if out.has("bytes"):
+			_use(job.layer, job.key, out.acc)
+			# A tile still short of a strip on a fresh day is asked for again
+			# another time: the satellite may not have come down yet.
+			if out.whole == true or not bool(layers[job.layer].get("fresh", false)):
+				_store(job.layer, job.key, out.bytes)
+			stats.downloaded += 1
+			continue
+		job["step"] = int(job.get("step", 0)) + 1
+		if int(job.step) >= (layers[job.layer].chain as Array).size():
+			_fail(ks)
+			continue
+		job["acc"] = out.acc
+		job["gaps"] = out.gaps
+		_queue[ks] = job
+
+
+func _exit_tree() -> void:
+	for ks: String in _composing:
+		WorkerThreadPool.wait_for_task_completion(int(_composing[ks].task))
+	_composing.clear()
 
 
 func _accept(layer: String, k: Vector3i, bytes: PackedByteArray) -> bool:
@@ -264,13 +366,18 @@ func _accept(layer: String, k: Vector3i, bytes: PackedByteArray) -> bool:
 	if img.get_format() != Image.FORMAT_RGBA8 and img.get_format() != Image.FORMAT_RGB8:
 		img.convert(Image.FORMAT_RGBA8)
 	img.generate_mipmaps()
+	_use(layer, k, img)
+	return true
+
+
+## A finished picture (with its mipmaps) becomes the tile's texture.
+func _use(layer: String, k: Vector3i, img: Image) -> void:
 	var ks := key_str(layer, k)
 	_textures[ks] = {"tex": ImageTexture.create_from_image(img), "used": _frame}
 	if keep_images.has(layer):
 		_textures[ks]["img"] = img
 	_failed.erase(ks)
 	tile_ready.emit(layer, k)
-	return true
 
 
 func _fail(ks: String) -> void:

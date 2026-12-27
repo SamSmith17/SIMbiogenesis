@@ -1,0 +1,11 @@
+{
+ "source": "AWS Terrain Tiles (Terrarium), zoom 5; NSIDC south mask; countries-110m",
+ "size": [
+  8192,
+  4096
+ ],
+ "depth_m": 200.0,
+ "depth_steps": 16,
+ "water_share": 0.704,
+ "built": "2026-12-26"
+}

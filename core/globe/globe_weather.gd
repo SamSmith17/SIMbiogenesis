@@ -10,7 +10,8 @@ extends Node
 ##   behind real time. One 2048 x 1024 RGBA PNG per slot (the GIBS colour ramp,
 ##   transparent where dry). A time GIBS has nothing for comes back as a
 ##   fully transparent image: the slot steps back 30 min, up to MAX_STEPS.
-## - Satellite of the day: MODIS Terra true colour, daily since 2000, as Web
+## - Satellite of the day: true colour, daily since 2000 (VIIRS from late
+##   2015, MODIS before it; GlobeSatChain fills the orbit gaps), as Web
 ##   Mercator tiles for GlobeTileFetcher (daily_layer_def).
 ##
 ## - Wind and temperature: NOAA GFS 1° on the AWS open-data bucket (runs
@@ -28,17 +29,17 @@ extends Node
 
 signal clouds_ready(info: Dictionary)   # {tex, unix, label} or {tex: null, reason}
 signal rain_ready(info: Dictionary)
-signal wind_ready(info: Dictionary)    # {u, v, t fields, lines, temp_img, power_img, label} or {reason}
+signal wind_ready(info: Dictionary)    # {u, v, t fields, lines, temp_img, power_img, speed_img, label} or {reason}
 
 const NOWCOAST_WMS := "https://nowcoast.noaa.gov/geoserver/satellite/ows"
 const CLOUD_LAYER := "global_longwave_imagery_mosaic"
 const GIBS_WMS := "https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi"
 const RAIN_LAYER := "IMERG_Precipitation_Rate_30min"
-const DAILY_LAYER := "MODIS_Terra_CorrectedReflectance_TrueColor"
 const CLOUD_W := 4096
 const CLOUD_H := 2048
-const RAIN_W := 2048
-const RAIN_H := 1024
+## IMERG's own grid, 0.1 degrees: smaller lost half the picture.
+const RAIN_W := 3600
+const RAIN_H := 1800
 const RAIN_SLOT_S := 1800
 ## IMERG early run latency: a slot this recent is not served yet.
 const RAIN_LATENCY_H := 5.0
@@ -62,7 +63,7 @@ const WIND_SHELL_R := 1.0025
 
 const CLOUD_CREDIT := "Clouds: NOAA nowCOAST global infrared mosaic"
 const RAIN_CREDIT := "Rain: NASA GPM IMERG (GIBS)"
-const DAILY_CREDIT := "Satellite of the day: NASA MODIS Terra (GIBS)"
+const DAILY_CREDIT := "Satellite of the day: NASA %s (GIBS)"
 
 var _http: HTTPRequest
 var _queue: Array = []        # jobs {kind, url, path, ...}
@@ -149,7 +150,7 @@ static func rain_slot(t: float, now: float) -> float:
 
 
 ## The daily image's date for a time: that day, but never later than
-## yesterday (MODIS lands about a day late).
+## yesterday (the pictures land about a day late).
 static func daily_date(t: float, now: float) -> String:
 	return date_of(minf(t, now - float(DAILY_LAG_DAYS) * 86400.0))
 
@@ -214,14 +215,18 @@ static func gfs_label(cycle: float, fhour: int) -> String:
 	return I18n.f("GFS {year}-{month}-{day} {hour}z +{fhour} h", {"year": "%04d" % d.year, "month": "%02d" % d.month, "day": "%02d" % d.day, "hour": "%02d" % d.hour, "fhour": "%d" % fhour})
 
 
-## A GlobeTileFetcher layer for the satellite image of `date`.
+## A GlobeTileFetcher layer for the satellite image of `date`: several
+## satellites, each filling the last one's orbit gaps (GlobeSatChain).
 static func daily_layer_def(date: String) -> Dictionary:
 	return {
-		"url": "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/%s/default/%s/GoogleMapsCompatible_Level9/%%d/%%d/%%d.jpg" % [DAILY_LAYER, date],
+		"url": "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/%s/default/%s/GoogleMapsCompatible_Level9/%d/%d/%d.jpg",
+		"chain": GlobeSatChain.chain(date),
+		"dir": "sat2_" + date,
+		"fresh": Time.get_unix_time_from_system() - Time.get_unix_time_from_datetime_string(date) < 3.0 * 86400.0,
 		"ext": "jpg",
 		"max_zoom": 9,
 		"blank_check": false,
-		"attribution": "%s, %s" % [DAILY_CREDIT, date],
+		"attribution": "%s, %s" % [DAILY_CREDIT % GlobeSatChain.instrument(date), date],
 	}
 
 
@@ -324,7 +329,7 @@ func request_rain(t: float) -> bool:
 		return false
 	_last.rain = key
 	_load_or_fetch({"kind": "rain", "unix": u, "url": rain_url(u),
-		"path": "%s/rain/%s.png" % [CACHE, key], "steps": 0})
+		"path": "%s/rain_v2/%s.png" % [CACHE, key], "steps": 0})
 	return true
 
 
@@ -377,6 +382,7 @@ func _decode_gfs(key: String, cycle: float, fhour: int) -> void:
 			info = {"key": key, "u": fields.u, "v": fields.v, "t": fields.t,
 				"lines": GlobeWindField.line_arrays(lines, WIND_SHELL_R, float(GlobeWindField.DEFAULTS.step_deg)),
 				"line_count": lines.size(),
+				"speed_img": GlobeWindField.speed_image(fields.u, fields.v),
 				"temp_img": GlobeWindField.overlay_image(func(la: float, lo: float) -> float:
 					return Grib2Decoder.sample(fields.t, la, lo) - 273.15, 100.0, 50.0),
 				"power_img": GlobeWindField.overlay_image(func(la: float, lo: float) -> float:
@@ -496,6 +502,17 @@ func _fail(job: Dictionary, why: String) -> void:
 		rain_ready.emit({"tex": null, "reason": I18n.f("Rain unavailable ({why})", {"why": why})})
 
 
+## The cloud mosaic comes with its first and last columns empty, which drew a
+## dark line down 180°: each takes its neighbour's picture.
+static func close_seam(img: Image) -> void:
+	var w := img.get_width()
+	var h := img.get_height()
+	if w < 4:
+		return
+	for pair in [[1, 0], [w - 2, w - 1]]:
+		img.blit_rect(img, Rect2i(pair[0], 0, 1, h), Vector2i(pair[1], 0))
+
+
 ## PNG -> mipmapped Image on a worker; the texture on the main thread.
 func _decode(job: Dictionary, bytes: PackedByteArray, save: bool) -> void:
 	var tid := WorkerThreadPool.add_task(func() -> void:
@@ -503,6 +520,12 @@ func _decode(job: Dictionary, bytes: PackedByteArray, save: bool) -> void:
 		var ok := img.load_png_from_buffer(bytes) == OK and not img.is_empty()
 		var empty := not ok or is_empty_image(img)
 		if ok and not empty:
+			# Dry pixels are black under their transparency: give them their
+			# neighbours' colour, or every edge blends through black.
+			if img.get_format() == Image.FORMAT_RGBA8:
+				img.fix_alpha_edges()
+			if str(job.kind) == "clouds":
+				close_seam(img)
 			img.generate_mipmaps()
 		_finish.call_deferred(job, img, ok, empty, bytes if save else PackedByteArray()))
 	_tasks.append(tid)
@@ -517,7 +540,7 @@ func _finish(job: Dictionary, img: Image, ok: bool, empty: bool, save_bytes: Pac
 			var key := stamp(u)
 			_last.rain = key
 			_load_or_fetch({"kind": "rain", "unix": u, "url": rain_url(u),
-				"path": "%s/rain/%s.png" % [CACHE, key], "steps": int(job.get("steps", 0)) + 1})
+				"path": "%s/rain_v2/%s.png" % [CACHE, key], "steps": int(job.get("steps", 0)) + 1})
 			return
 		_fail(job, "no data" if ok else "unreadable image")
 		return

@@ -354,6 +354,8 @@ static func _run_weather(h: Node, gm: GlobeMode, shots_dir: String) -> int:
 	await _click_toggle(vp, gm.find_child("RainToggle", true, false) as CheckBox)
 	await _click_toggle(vp, gm.find_child("SatelliteToggle", true, false) as CheckBox)
 	# The real time: live clouds (the strip back at "now" first).
+	# The hub globe opens playing; time must stand for "now" to stay now.
+	gm._set_play(0.0)
 	(gm.find_child("TimeSlider", true, false) as HSlider).value = 0.0
 	gm.globe.time_provider = func() -> float:
 		return GlobeMath.jd_from_unix(Time.get_unix_time_from_system() + gm._time_offset_h * 3600.0)

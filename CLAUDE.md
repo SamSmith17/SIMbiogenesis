@@ -9672,6 +9672,18 @@ legacy `pv_array` rack has "Open in Solar designer…", which converts it
 
 **Sea ice (F-050, slice 2b, 2026-12-10):** `core/globe/sea_ice.gdshaderinc` (included by `globe_surface.gdshader`) draws NSIDC's monthly concentration read straight off the NATIVE polar grids in `core/globe/data/sea_ice/` (texture = `GlobeSeaIce.pair_image`, rebuilt only when the month pair changes); the "Sea ice" check in the Weather row (`ui_prefs.cfg [globe] sea_ice`, off while Satellite is on) and the hover line use `GlobeSeaIce`; slice 3 is the look (soft edge, leads, colour, coast); check: `tools/checks/sea_ice_check.gd`.
 
+**Snow on land (2026-12-26):** `GlobeSnow` (pure) + `core/globe/globe_snow.gdshaderinc`: the share of each half degree
+under snow, a month at a time since March 2000 (`core/globe/data/snow/*.bin`, 4 MB, baked from NASA MOD10CM by
+`tools/globe/snow_build.py`; in `GAME_INCLUDE`), blended between two months, so each winter is that winter's own. Months the
+record lacks are the mean month. Frozen northern lakes (January to April) and rows in polar night are estimates. "Snow"
+check in the Weather row (`ui_prefs.cfg [globe] snow`), off while Satellite is on; fades out from 0.15 to 0.03 radii. Video
+zooms draw neither snow nor sea ice. Check: `tools/checks/globe_sharp_check.gd` (env `SHARP_PARTS` =
+snow,solar,lights,sat,rain,perf; run two parts at a time).
+
+**Ocean (F-059):** `core/globe/globe_ocean.gdshaderinc` (included by `globe_surface.gdshader`, mirror of `GlobeOcean`) replaces the photo's sea with a water colour and adds a Cox and Munk sun glint. Mask and depth: `core/globe/data/ocean_mask.bin` (0 = photo, 128..255 = depth to 200 m), baked by `tools/globe/ocean_build.py`. Do NOT use `sea_rise.png`'s B channel as an ocean mask: it counts the Antarctic ice shelves and Dutch polders as sea. Order: water, ice, drapes, light, overlay, sky reflection and glint, haze. The water fades out from 0.30 to 0.10 radii, the glint from 0.90 to 0.35. The glint's size is the sourced lobe's (`glint_raw`, slope variance never changed); its look (`glint_x`) is one soft peak with a long tail, about 0.6 overhead at 7 m/s, dimmer and wider in wind, never over `GLINT_MAX` 0.78, MIXED toward `ocean_sun_tint` (blue-silver when faint, near white when strong, warm when Sun or eye is low); `ocean_sky` mirrors the sky toward the limb by day (at most 0.30). No TIME in it. Video zooms follow the same pref (`GlobeOcean.pref_on()`), with the flat 7 m/s; `_film_settled` waits for the mask only while its read is running. "Ocean" check in the Weather row (`ui_prefs.cfg [globe] ocean`), off while Satellite is on. Wind comes from a quiet, throttled GFS fetch (7 m/s without one) that must never touch the Wind text. Check: `tools/checks/globe_ocean_check.gd`.
+
+**Globe look pass (2026-12-26).** One light for the ground and the clouds (`globe_surface.gdshader` `LT_*`, repeated in `globe_clouds.gdshader`): white by day, warm under a low Sun (`LT_LOW`), the sky's blue just past the terminator (`LT_DUSK`), then a deep blue night (`LT_NIGHT` x the `ambient` uniform, now 1 = as designed) that bright ground answers less than in proportion and the sea least. Nothing is ADDED at the terminator any more: the old warm band drew a brown-pink smear on snow. Snow: `snow_amount(n, photo, out wood)` no longer thins woods itself; `snow_look(photo, soft, wood)` gives the colour: the photo against a blurred copy of itself (a `textureLod` 2.5 mips down, read only where there is snow) keeps the land's relief in the snow, shade is bluer (`SNW_SHADE`), and trees show through as cool dark green (`SNW_CANOPY`). Glint: `ocean_coast(n)` fades it toward land (`OC_COAST_*`, mirrored in `GlobeOcean`; the mask is 0.5 to 1 over water by depth, so the fade ends under 0.5 or shelves lose their glint and `globe_ocean_check` 13 fails). Atmosphere: a thin bright layer plus a faint wider one, a trace of airglow on the night limb. City lights: the strongest points are 25 % dimmer (vertex stage) and bright ground-picture cores are toned warm, never flat white. Pins: `globe_pin.gdshader` (a bead with a dark edge), `GlobeView.PIN_SIZE`. `tools/checks/globe_sharp_check.gd` has `look` and `sky` parts for these views (`SHARP_PARTS=look`).
+
 Plan: `~/.claude/plans/i-have-been-playing-abstract-frost.md`; spike notes
 `plans/GLOBE_SPIKES.md`. A native 3D Earth for picking places and global
 context (inspired by Gods Eye View, not a clone). User's choices: native
@@ -9712,12 +9724,19 @@ figshare bot check and its tiles are an undocumented staging server).
     a weather shell at r 1.0016 (`globe_clouds.gdshader`; cover =
     smoothstep(0.30, 0.66, gray) x alpha, fades out below ~20-75 km) with
     shadows on the sunlit ground (`globe_surface` `has_cloud_shadow`).
-  - Rain: GIBS WMS `IMERG_Precipitation_Rate_30min` (2048x1024, since
+  - Rain: GIBS WMS `IMERG_Precipitation_Rate_30min` (3600x1800, its own grid, since
     1998, ~5 h latency: `rain_slot` floors to the half hour and caps at
     now - 5 h; a fully transparent reply = no data, step back 30 min, 8x).
-    Drawn over the clouds on the same shell.
-  - Satellite of the day: `MODIS_Terra_CorrectedReflectance_TrueColor`
-    3857 Level9 tiles registered as fetcher layer `daily_<date>`
+    Drawn over the clouds on the same shell. The cloud picture's empty first and
+    last columns are filled (`GlobeWeather.close_seam`), and its slope toward the
+    Sun shades the clouds. Clouds and rain are read through
+    `globe_eq_sample_smooth` (cubic once drawn larger than their own pixels).
+    ⚠ One shader function may not read textures with different filter / repeat
+    hints: it does not compile, and only a windowed run shows it.
+  - Satellite of the day: `GlobeSatChain` (pure) starts with the best satellite
+    flying that day (VIIRS, else MODIS Terra) and fills a tile's black gaps
+    from the next satellite, then the day before (at most 4 pictures); polar
+    night stays black. 85 to 90 degrees: `GlobePolarFill` strips. 3857 Level9 tiles registered as fetcher layer `daily_<date>`
     (`GlobeTileFetcher.register_layer`, `GlobeView.set_base_layer`; Esri
     fills in while tiles load); date = the instant's, never after yesterday.
   - Cache `user://globe_cache/{clouds,rain}/<stamp>.png`, decoded + mipmapped
@@ -9847,9 +9866,14 @@ figshare bot check and its tiles are an undocumented staging server).
     pixels, `keep_images` / `get_image`) is turned on a worker into the
     brightest ≤ 2600 pixels over `MIN_LUMA`, blue-white snow glare dropped,
     and drawn as one MultiMesh of glow discs (`globe_city_light.gdshader`:
-    the pixel's footprint wide, never under 1.6 px, night side only). Finer
-    tiles bind as the camera comes down, so the glow resolves into towns.
-    The ground shader draws no night texture any more.
+    the pixel's footprint wide, never under 1.6 px, night side only). Three
+    stages on the way down (2026-12-26): points from space; between 1.1 and
+    0.55 radii the ground takes over (`GlobeCityLights.ground_share` ->
+    `night_glow_w`) and shows the same night tiles read smoothly; past 1.8 to
+    5 screen px a night pixel, single lamps on a fixed world grid, as many as
+    the picture's brightness says (`core/globe/globe_lights_near.gdshaderinc`,
+    zoom-8 tiles stitched 5 x 5 round the view). Where the lamps stand is made
+    up; how many is NASA's.
   - **Paths** draw through `globe_path.gdshader` at a constant pixel width
     (`AnalemmaPaths.line_mesh`: two vertices a point, NORMAL = tangent,
     UV.x = side; `head` dims the part of the year still to come). Sun = the
