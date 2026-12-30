@@ -6863,6 +6863,32 @@ off-screen SubViewport and streams the frames into ffmpeg.
 - Old `start_climelapse_export(start, end, time_scale, path, fps)` still works
   (it fills the remembered options). Selftest + probe in the Validation list.
 
+## Site report film (core/sitefilm/, 2026-12-24)
+
+A preset of the video export (timeline video button -> "What to make" -> Site report film): about three minutes on any world.
+In from space with one dot, a year over the house whose clock slips a day (24 h across the year), x-ray wiring and plumbing,
+the Site Report's numbers, sun and shade month by month with the best panel spots, a three-day winter power cut with no
+backup / a battery alone / battery + generator, an end card. Never call it a tour. It never shows the address.
+- Pure: `SiteFilm` (chapters, seconds, clock rules, `defaults()`), `SiteFilmBackup` (the outage, by HouseOutageTest /
+  HousePowerIsland rules; a sample house unless the world has one designed). `SiteFilmRuns` (runs that grow), `SiteFilmCanvas`
+  (everything drawn over the picture, on a 1920 x 1080 page), `SiteFilmCapture` (extends ClimelapseCapture: the director).
+- `TerrainLoader.start_climelapse_export_with(opts)` with `preset: "site_film"` goes to `start_site_film`. The slow work
+  (report, 13 sun studies) is done before the first frame. House = the placed house with a plan nearest the marker; without
+  one the x-ray is left out. Runs not planned yet are planned for the film only; nothing in the world is changed.
+- No cuts or cross-fades between chapters: one camera travels from the last view (`TRAVEL_S`), the clock glides (`GLIDE_S`),
+  the house turns to glass in place (`SWAP_S`). In the glass house `site_film_trim.gdshader` leaves out trim over 2.2 m (rafters).
+- Power flows along the pole's wire and the house wiring (`site_film_run.gdshader`: `current`, `flow`, `flow_other`; UV2.x = on a
+  backed-up circuit). The generator starts at 20 % battery, stops at 95 %, charges at 1.8 kW; film time runs slower while it does.
+- `ModifierKeys.held_off` is true while filming: Ctrl or Alt held then drew the string lights' pin marks in the film.
+- The export window shows only finished frames: the glass fade draws each frame twice, so the last finished one is held over it
+  (`_hold`). For the film's length the player's body is hidden and the sun's shadows are a clear day's (`_clear_day_shadows`:
+  SolarUI's follow each day's weather and flickered where the clock runs through days).
+- `film_ranges` ([[from, to], ...] seconds; env SF_RANGES "62-66") films only those parts. Judge motion there, never from stills.
+- `film_stills` (seconds) writes PNGs of just those moments: look at them before filming.
+- Gates: `Godot.exe.exe --headless --path . --script core/sitefilm/site_film_selftest.gd` (37) and
+  `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/site_film_check.gd -Label site_film -Timeout 1500`
+  (env SF_STILLS, SF_FULL=1 for the MP4, SF_W / SF_H, SF_OUT, SF_NAME, SF_TITLE, SF_SUB, SF_CLOSE).
+
 ## Sim pre-render + playback (2026-10-17, the timeline's 📈 Render button)
 
 Plan: `~/.claude/plans/i-ve-noticed-that-as-quiet-dove.md`. The sim is a

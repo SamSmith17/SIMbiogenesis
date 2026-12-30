@@ -71,6 +71,12 @@ var _realcam_edit_btn: Button = null
 var _realcam_match_btn: Button = null
 var _realcam_note: Label = null
 var _edit_path_btn: Button = null
+var _make_opt: OptionButton = null
+var _film_box: VBoxContainer = null
+var _film_edits: Dictionary = {}
+var _film_year: SpinBox = null
+var _film_shown := false
+var _file_was := ""
 var _preview_btn: Button = null
 ## The overscan densities the dialog offers (1 = as sharp as the video's centre).
 const REALCAM_DENSITIES: Array = [1.0, 0.75, 0.5]
@@ -127,6 +133,7 @@ func _build() -> void:
 	_frame.closed.connect(_on_frame_closed)
 	var b := _frame.body
 
+	_build_film(b)
 	b.add_child(SectionHeader.make("Range", "clock"))
 	var rr := _row(b)
 	_start_edit = _line(rr, "YYYY-MM-DD HH:MM")
@@ -777,7 +784,91 @@ func _refresh_zoom(o: Dictionary, has_real: bool) -> void:
 			"time": _fmt_abs(float(o["start_abs"])).get_slice(" ", 1)})
 
 
+## "What to make": a timelapse of the range, or the site report film (core/sitefilm/), which sets
+## its own range, camera and sky, so only the file and picture settings stay on screen.
+func _build_film(b: Control) -> void:
+	b.add_child(SectionHeader.make("What to make", "check"))
+	_make_opt = _choice(_row(b), ["Timelapse", "Site report film"])
+	_make_opt.name = "export_preset"
+	_make_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_make_opt.tooltip_text = "Site report film: in from space, a year over the house, x-ray of its wiring and plumbing, the site's numbers, sun and shade by month, and a winter power cut with and without backup"
+	_film_box = VBoxContainer.new()
+	_film_box.name = "film_options"
+	_film_box.add_theme_constant_override("separation", 6)
+	b.add_child(_film_box)
+	var d := SiteFilm.defaults()
+	for f: Array in [["film_title", "Title", "Shown over the Earth"], ["film_subtitle", "Under it", "Land, sun, weather, wiring and backup power"],
+			["film_closing", "Closing words", "Shown at the end"]]:
+		var row := _row(_film_box)
+		_lbl(row, str(f[1])).custom_minimum_size.x = 110.0
+		var e := _line(row, str(f[2]))
+		e.name = str(f[0])
+		e.text = str(d[f[0]])
+		_film_edits[f[0]] = e
+	var yr := _row(_film_box)
+	_lbl(yr, "Year").custom_minimum_size.x = 110.0
+	_film_year = _spin(yr, 1950, 2100, 1, "")
+	_film_year.name = "film_year"
+	_film_year.value = float(d["film_year"])
+	_note(_film_box, "The address is never shown. The film is made of this world as it stands now.")
+
+
+func film_on() -> bool:
+	return _make_opt != null and _make_opt.selected == 1
+
+
+## The film's choices laid over the export's own.
+func _film_options(o: Dictionary) -> Dictionary:
+	if not film_on():
+		return o
+	o.merge(SiteFilm.defaults(), true)
+	for k: String in _film_edits:
+		o[k] = (_film_edits[k] as LineEdit).text.strip_edges()
+	o["film_year"] = int(_film_year.value)
+	return o
+
+
 func _refresh() -> void:
+	_refresh_timelapse()
+	var on := film_on()
+	if on != _film_shown:
+		_film_shown = on
+		var hide := false
+		for n: Node in _frame.body.get_children():
+			var c := n as Control
+			if c == null:
+				continue
+			if c is SectionHeader:
+				hide = ["Range", "Speed", "Opening", "Sky", "Camera"].has((c as SectionHeader).raw_title)
+			if hide and on:
+				c.set_meta("film_hid", c.visible)
+				c.visible = false
+			elif not on and c.has_meta("film_hid"):
+				c.visible = bool(c.get_meta("film_hid"))
+				c.remove_meta("film_hid")
+		if on and _file_edit.text.begins_with("climelapse"):
+			_file_was = _file_edit.text
+			_file_edit.text = "Site report film.mp4"
+		elif not on and _file_was != "":
+			_file_edit.text = _file_was
+		_read_controls()
+		if not on:
+			_refresh_timelapse()
+	elif on:
+		for n: Node in _frame.body.get_children():
+			if n.has_meta("film_hid"):
+				(n as Control).visible = false
+	_film_box.visible = on
+	_preview_btn.visible = not on
+	if on:
+		var o := ClimelapseExportOptions.normalize(_opts)
+		var secs := SiteFilm.seconds(SiteFilm.timeline(SiteFilm.defaults(), true))
+		_export_btn.disabled = _folder_edit.text.strip_edges() == "" or ClimelapseVideoEncoder.find_ffmpeg().is_empty()
+		_summary.text = I18n.f("{t} of video, {n} frames at {w} × {h}. The house needs a floor plan for the x-ray; without one that part is left out.", {
+			"t": UiText.duration(secs / 3600.0), "n": UiText.thousands(int(secs * float(o["fps"]))), "w": "%d" % int(o["width"]), "h": "%d" % int(o["height"])})
+
+
+func _refresh_timelapse() -> void:
 	var o := ClimelapseExportOptions.normalize(_opts)
 	_refresh_zoom(o, not _selected_real().is_empty())
 	var span := float(o["end_abs"]) - float(o["start_abs"])
@@ -953,6 +1044,7 @@ func _on_export() -> void:
 	_read_controls()
 	var o := ClimelapseExportOptions.normalize(_opts)
 	ClimelapseExportOptions.save_prefs(o)
+	o = _film_options(o)
 	_frame.close()
 	export_requested.emit(o)
 

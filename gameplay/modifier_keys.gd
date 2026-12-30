@@ -15,6 +15,8 @@ extends RefCounted
 static var _ctrl := false
 static var _alt := false
 static var _shift := false
+## True while a film is being made: Ctrl or Alt held then must not light up editing marks in it.
+static var held_off := false
 
 
 static func observe(event: InputEvent) -> void:
@@ -64,4 +66,4 @@ static func shift() -> bool:
 
 ## The crosshair selection modifier (Alt documented, Ctrl accepted).
 static func selecting() -> bool:
-	return _ctrl or _alt
+	return (_ctrl or _alt) and not held_off

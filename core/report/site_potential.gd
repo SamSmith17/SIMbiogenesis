@@ -231,8 +231,8 @@ static func assess(d: SiteReportData, hydro_res: Dictionary, forest: Dictionary 
 		var n_s := (hydro_res.get("streams", []) as Array).size()
 		if str(hydro_res.get("best", "")) == "stream":
 			var top: Dictionary = (hydro_res["streams"] as Array)[0]
-			hline = "The best of %s falls %.0f m through the site at about %.0f L/s." % [
-				("%d streams" % n_s) if n_s != 1 else "one stream", float(top.get("drop_m", 0.0)), float(top.get("q_lps", 0.0))]
+			hline = "The best of %s falls %s m through the site at about %.0f L/s." % [
+				("%d streams" % n_s) if n_s != 1 else "one stream", ("%.0f" if float(top.get("drop_m", 0.0)) >= 2.0 else "%.1f") % float(top.get("drop_m", 0.0)), float(top.get("q_lps", 0.0))]
 		else:
 			hline = "No stream with a useful fall; rain on the site drops %.0f m across it." % float(hydro_res.get("relief_m", 0.0))
 	var hrow := _row("hydro", hv, "W all year", "%.0f", hline)

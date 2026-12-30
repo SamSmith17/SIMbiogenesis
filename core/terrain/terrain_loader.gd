@@ -13457,8 +13457,10 @@ func _growth_migrate_manual() -> void:
 # ==================== CLIMELAPSE BAKE / PLAYBACK ====================
 
 func _ensure_climelapse_capture() -> void:
-	if is_instance_valid(_climelapse_capture):
+	if is_instance_valid(_climelapse_capture) and not (_climelapse_capture is SiteFilmCapture):
 		return
+	if is_instance_valid(_climelapse_capture):
+		_climelapse_capture.queue_free()
 	_climelapse_capture = ClimelapseCapture.new()
 	_climelapse_capture.name = "ClimelapseCapture"
 	add_child(_climelapse_capture)
@@ -13472,6 +13474,8 @@ func _ensure_climelapse_capture() -> void:
 ## current view. (The drone used to make up a sweep of its own with no keys —
 ## a half-orbit pan nobody asked for; with no keys the shot is now still.)
 func start_climelapse_export_with(opts: Dictionary) -> bool:
+	if str(opts.get("preset", "")) == SiteFilm.PRESET:
+		return start_site_film(opts)
 	var o := resolve_climelapse_zoom(ClimelapseExportOptions.normalize(opts))
 	if str(o.get("folder", "")).is_empty():
 		return _refuse_export("No output folder chosen.")
@@ -13504,6 +13508,34 @@ func start_climelapse_export_with(opts: Dictionary) -> bool:
 		_main.call("set_absolute_hours", _export_render_start)
 
 	_ensure_climelapse_capture()
+	_climelapse_capture.start_capture(self, o, rig)
+	climelapse_state_changed.emit()
+	return true
+
+
+## The site report film (core/sitefilm/): a preset of the video export. Same progress, preview,
+## cancel and finish as any export.
+func start_site_film(opts: Dictionary) -> bool:
+	var o := ClimelapseExportOptions.normalize(opts)
+	if str(o.get("folder", "")).is_empty():
+		return _refuse_export("No output folder chosen.")
+	stop_climelapse_preview()
+	var rig := ClimelapseCameraRig.snapshot_from_tree(get_tree())
+	if not rig.is_valid():
+		return _refuse_export("No active 3D camera — switch to player or drone view first.")
+	_export_mp4_path = ClimelapseExportOptions.output_path(o)
+	_export_camera = rig
+	_export_fps = int(o["fps"])
+	_export_pending = true
+	_export_status_message = ""
+	_export_last_result = ""
+	if is_instance_valid(_climelapse_capture):
+		_climelapse_capture.queue_free()
+	_climelapse_capture = SiteFilmCapture.new()
+	_climelapse_capture.name = "SiteFilmCapture"
+	add_child(_climelapse_capture)
+	_climelapse_capture.capture_progress.connect(_on_climelapse_progress)
+	_climelapse_capture.capture_complete.connect(_on_climelapse_capture_complete)
 	_climelapse_capture.start_capture(self, o, rig)
 	climelapse_state_changed.emit()
 	return true
