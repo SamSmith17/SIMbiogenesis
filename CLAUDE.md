@@ -24332,7 +24332,7 @@ will be an hourly balance to look at and learn from, not a simulation: energy, f
     walked the whole tree (~11 ms) and never found it. `TerrainLoader._npc_bridge_cached()` asks the graph view.
   - ⚠ `TerrainEditTiles` writes its arrays in place: a clone must duplicate them (sharing them is not copy-on-write
     through a Dictionary).
-  - Gates: `Godot.exe.exe --headless --path . --script core/city/street_selftest.gd` (76),
+  - Gates: `Godot.exe.exe --headless --path . --script core/city/street_selftest.gd` (93),
     `tools\harness.ps1 -World w6ad922917357 -RunScript res://tools/checks/city_streets_check.gd -Label city_streets -Timeout 1200`
     (also `-World cordes`), bench
     `tools\harness.ps1 -World berlin -RunScript res://tools/checks/city_streets_bench.gd -Label city_streets_bench -Timeout 1800`.
@@ -24421,6 +24421,17 @@ will be an hourly balance to look at and learn from, not a simulation: energy, f
     `tools\harness.ps1 -World w6ad922917357 -RunScript res://tools/checks/city_grid_check.gd -Label city_grid -Timeout 900`
     (REAL clicks; also `-World cordes`, `-UserArgs @("--window-size=1280x720")`, env `CGC_GPU=1`).
   - Not done: power plants and substations (7a), hourly data of the real grid.
+- **Plants beside streets (2026-12-23).** `CityPlants` (`CityRuntime.plants()`): when a street tile lands or goes, every drawn plant,
+  boulder and log there moves by exactly what its ground moved, at most 1 ms a frame; no batch is rebuilt.
+  - Each kind by its own seating rule: a plant by its foot, a boulder or stump by the LOWEST ground under its foot (`low_shift`), a
+    log laid again (`lay_log` = `VegDeadwood.log_transform`). Change a rule in VegDeadwood and change it here too.
+  - A plant on the paved roadway is shrunk out of sight (kept in the node's meta `city_hidden`), never deleted; it returns when
+    streets go off. Records are not touched.
+  - A layer that writes ABSOLUTE heights (terrace, structure) must call `TerrainLoader.note_plant_ground` before `set_tile_data`.
+  - A new kind of plant batch belongs under a root in `CityPlants.ROOTS`; a hero tree carries meta `hero_gy`.
+  - Gate (every drawn plant's height over its ground with streets on, after a rebuild and off again; run it on a world with
+    painted plants, alone, since it times the steps):
+    `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/city_plants_check.gd -Label city_plants -Timeout 560`.
 
 ## Known pre-existing runtime errors (not regressions)
 

@@ -7209,7 +7209,9 @@ func city_tower_inputs() -> Dictionary:
 func land_city_tiles(items: Array) -> int:
 	_ensure_tile_stack()
 	var t0 := Time.get_ticks_usec()
+	var plants := city().plants()
 	for it: Dictionary in items:
+		plants.note(it["key"], _city_tiles.tile_data(it["key"]), it["delta"])
 		_city_tiles.set_tile_data(it["key"], it["delta"])
 	_sync_composed_tiles()
 	var t1 := Time.get_ticks_usec()
@@ -12866,6 +12868,29 @@ func _impostor_reach_m() -> float:
 		r = float(soi.call("radius_m"))
 	return clampf(r * (IMPOSTOR_GLOBE_ORBIT_MULT + 1.0) + IMPOSTOR_CHUNK_HALF_DIAG_M
 		+ 40.0, 0.0, IMPOSTOR_REACH_MAX_M)
+
+
+## A terrace or a structure measured its ground again (its levels are absolute, so a
+## street under it moves its layer the other way): the plants there follow that too.
+## Only once streets have moved ground this session.
+func note_plant_ground(key: Vector2i, before: PackedFloat32Array, after: PackedFloat32Array) -> void:
+	if _city != null and is_instance_valid(_city) and _city.has_plants():
+		_city.plants().note(key, before, after)
+
+
+## The parent of everything planted (CityPlants).
+func city_plant_terrain() -> Node:
+	return _main.get_node_or_null("Terrain") if _main != null else null
+
+
+## The detailed trees were moved with the ground: a rebuild stands them on it too.
+func sync_hero_ground() -> void:
+	for layer: Object in [_vegetation_layer, _auto_veg_layer]:
+		if layer == null:
+			continue
+		for d: Variant in layer.get("hero"):
+			if d is Dictionary:
+				d["ground_y"] = _ground_height_at(float(d.get("x", 0.0)), float(d.get("z", 0.0)))
 
 
 func _reground_vegetation() -> void:

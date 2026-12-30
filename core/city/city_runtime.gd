@@ -30,6 +30,7 @@ var _poles: CityPoles = null
 var _towers: TransmissionRuntime = null
 var _decks: CityDecks = null
 var _grid: GridRuntime = null
+var _plants: CityPlants = null
 ## What stands over the ground, null while there is no bridge (one read for a query).
 var deck_set: DeckSet = null
 
@@ -106,6 +107,20 @@ func poles() -> CityPoles:
 			if streets_on():
 				poles().request())
 	return _poles
+
+
+func has_plants() -> bool:
+	return _plants != null and is_instance_valid(_plants)
+
+
+## What grows beside the streets: moved with the ground, and hidden on the roadway.
+func plants() -> CityPlants:
+	if _plants == null or not is_instance_valid(_plants):
+		_plants = CityPlants.new()
+		_plants.name = CityPlants.NODE_NAME
+		_plants.setup(_loader, streets())
+		add_child(_plants)
+	return _plants
 
 
 ## The town's power by the hour and its feeders (slice 6).

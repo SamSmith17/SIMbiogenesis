@@ -568,6 +568,7 @@ func rebuild_tiles() -> void:
 		var now_arr := fresh.tile_data(key2)
 		if now_arr == store.tile_data(key2):
 			continue
+		loader.call("note_plant_ground", key2, store.tile_data(key2), now_arr)
 		store.set_tile_data(key2, now_arr)
 		touched.append(key2)
 	_keys = new_keys

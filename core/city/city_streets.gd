@@ -183,6 +183,8 @@ func clear() -> void:
 		_covers_sig = ""
 		_covers_wanted = true
 	state = "off"
+	if _runtime != null and _runtime.has_method("plants"):
+		_runtime.call("plants").roads_moved(null)
 	set_process(true)
 	changed.emit()
 
@@ -776,6 +778,8 @@ func _finish() -> void:
 	_md = []
 	if _runtime != null and _runtime.has_method("decks"):
 		_runtime.call("decks").take(_decks, _culverts, _decks_sig)
+	if _runtime != null and _runtime.has_method("plants"):
+		_runtime.call("plants").roads_moved(_grader)
 	changed.emit()
 
 

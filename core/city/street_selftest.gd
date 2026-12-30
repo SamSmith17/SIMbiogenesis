@@ -5,7 +5,7 @@ extends SceneTree
 ## ground's sink and the cache. Made-up roads on made-up ground only.
 ##   Godot --headless --path . --script core/city/street_selftest.gd
 
-const EXPECTED_CHECKS := 76
+const EXPECTED_CHECKS := 93
 
 var _n := 0
 var _fail := 0
@@ -27,6 +27,7 @@ func _initialize() -> void:
 	_test_sink()
 	_test_determinism_and_cache()
 	_test_scaling()
+	_test_plants()
 	if _n != EXPECTED_CHECKS:
 		_ok(false, "check count %d, expected %d" % [_n, EXPECTED_CHECKS])
 	print("street_selftest: %d checks, %d failed -> %s" % [_n, _fail, "PASS" if _fail == 0 else "FAIL"])
@@ -478,3 +479,55 @@ func _test_scaling() -> void:
 		times.append(float(Time.get_ticks_usec() - t0))
 	_ok(float(times[1]) < float(times[0]) * 25.0, "ten times the points cost at most 25 times as long (%.1fx)"
 		% (float(times[1]) / maxf(float(times[0]), 1.0)))
+
+
+## CityPlants: plants go with the ground, and leave the roadway while a street is there.
+func _test_plants() -> void:
+	var e := TerrainEditTiles.TILE_CELLS + 1
+	var flat := PackedFloat32Array()
+	flat.resize(e * e)
+	var slope := flat.duplicate()
+	for j in e:
+		for i in e:
+			slope[j * e + i] = -0.02 * i
+	var ch := {Vector2i(-1, 0): [[1, PackedFloat32Array(), slope]], Vector2i(0, 0): [[2, slope, flat], [3, flat, PackedFloat32Array()]]}
+	var x := -96.0 + 30.0
+	_ok(is_equal_approx(CityPlants.shift_at(ch, x, 40.0, 0, 9), -0.4), "a plant goes down with the cut")
+	_ok(is_equal_approx(CityPlants.shift_at(ch, x + 0.75, 40.4, 0, 9), -0.41), "between the grid's points too")
+	_ok(CityPlants.shift_at(ch, x, 40.0, 1, 9) == 0.0, "not twice")
+	_ok(CityPlants.shift_at(ch, 500.0, 40.0, 0, 9) == 0.0, "elsewhere nothing moves")
+	_ok(is_equal_approx(CityPlants.shift_at(ch, 30.0, 40.0, 0, 9), 0.4), "it comes back when the tile goes")
+	_ok(absf(CityPlants.shift_at(ch, 95.999, 95.999, 0, 9) - 1.28) < 0.01, "the tile's far corner")
+	# The same answer the ground itself gives.
+	var tiles := TerrainEditTiles.new()
+	tiles.set_tile_data(Vector2i(-1, 0), slope)
+	_ok(absf(tiles.sample_delta(-41.3, 17.9) - CityPlants.shift_at(ch, -41.3, 17.9, 0, 9)) < 1e-5, "as the ground says")
+	# A boulder's foot: level ground cut into a bank, then back.
+	var cut := PackedFloat64Array([-1.0, -2.0, -0.2, -1.0, -1.0])
+	var none := PackedFloat64Array([0.0, 0.0, 0.0, 0.0, 0.0])
+	_ok(is_equal_approx(CityPlants.low_shift(PackedFloat64Array([4.0, 3.0, 4.8, 4.0, 4.0]), cut, none), -2.0), "a boulder sinks to the low side of a new bank")
+	var back := PackedFloat64Array([1.0, 2.0, 0.2, 1.0, 1.0])
+	_ok(is_equal_approx(CityPlants.low_shift(PackedFloat64Array([5.0, 5.0, 5.0, 5.0, 5.0]), back, none), 2.0), "and comes all the way back")
+	_ok(is_zero_approx(CityPlants.low_shift(PackedFloat64Array([4.0, 3.0, 4.8, 4.0, 4.0]), cut, cut)), "a change it is not to follow yet moves nothing")
+	# A log is laid as the game itself lays one, on any ground, and so comes back exactly.
+	var rec := {"x": 3.0, "z": 1.0, "length": 5.0, "radius": 0.3, "yaw": 0.4}
+	var hump := func(x: float, z: float) -> float: return 2.0 + 0.2 * x - 0.12 * (x - 3.0) * (x - 3.0) + 0.1 * z
+	var level := func(_x: float, _z: float) -> float: return 1.0
+	var log: Transform3D = VegDeadwood.log_transform(rec, hump)
+	var over: Transform3D = VegDeadwood.log_transform(rec, level)
+	var lay := func(t: Transform3D, g: Callable) -> Transform3D:
+		var h := Vector2(t.basis.x.x, t.basis.x.z).normalized() * t.basis.x.length() * 0.5
+		return CityPlants.lay_log(t, g.call(3.0 - h.x, 1.0 - h.y), g.call(3.0 + h.x, 1.0 + h.y), g.call(3.0, 1.0))
+	_ok((lay.call(log, level) as Transform3D).is_equal_approx(over), "a log goes down onto a graded bank")
+	_ok((lay.call(lay.call(log, level), hump) as Transform3D).is_equal_approx(log), "and exactly back over its hump")
+	# [a, b, ra, rb, ha, hb, whole half width, .., paved half width]
+	var q := [Vector2(0.0, 10.0), Vector2(80.0, 10.0), 0, 0, 0.0, 0.0, 5.0, false, false, 0.0, 0.0, 0, 0.0, 0, 0, 3.0]
+	var plate := PackedVector2Array([Vector2(80.0, 0.0), Vector2(95.0, 0.0), Vector2(95.0, 20.0), Vector2(80.0, 20.0)])
+	var g := StreetGrader.make_from(null, [q], [[plate, null]], 20.0, Vector2.ZERO)
+	var mask := CityPlants.RoadMask.make(g.quads, g.polys).index(g.tq, g.tp)
+	_ok(mask.covers(Vector2(40.0, 12.9)) and mask.covers(Vector2(40.0, 7.1)), "a tree in the roadway is found")
+	_ok(not mask.covers(Vector2(40.0, 13.5)) and not mask.covers(Vector2(40.0, 5.5)), "one on the sidewalk is left alone")
+	_ok(mask.covers(Vector2(88.0, 10.0)) and not mask.covers(Vector2(94.5, 19.5)), "a junction's middle, not its corners")
+	_ok(not mask.covers(Vector2(-3.0, 10.0)) and not mask.covers(Vector2(4000.0, 10.0)), "nothing past the street")
+	var t := CityPlants.shrunk(log)
+	_ok(t.origin == log.origin and t.basis.x.length() < 0.01 and t.basis.determinant() != 0.0, "a hidden plant keeps its place and a size over 0")

@@ -916,6 +916,7 @@ static func _build_hero_layer(root: Node3D, records: Array,
 		var world_scale := HeroTreeCatalog.resolved_hero_scale(preset, user_scale)
 		var foot_y := HeroTreeCatalog.foot_local_y(preset)
 		inst.name = "Hero_%d" % idx
+		inst.set_meta("hero_gy", gy)   # CityPlants moves it when a street changes the ground
 		heroes.add_child(inst)
 		HeroTreeCatalog.strip_night_glow(inst)
 		inst.scale = Vector3.ONE * world_scale

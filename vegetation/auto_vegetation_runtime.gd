@@ -470,6 +470,7 @@ static func _build_hero_instance(heroes: Node3D, item: Variant,
 	var foot_y := HeroTreeCatalog.foot_local_y(preset)
 	var hero_vert := float(d.get("vert_off", vert_off))
 	inst.name = "Hero_%d" % idx
+	inst.set_meta("hero_gy", gy)   # CityPlants moves it when a street changes the ground
 	heroes.add_child(inst)
 	HeroTreeCatalog.strip_night_glow(inst)
 	inst.scale = Vector3.ONE * world_scale
