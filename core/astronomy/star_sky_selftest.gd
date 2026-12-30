@@ -31,7 +31,7 @@ extends SceneTree
 ## Run: Godot.exe.exe --headless --path . --import   (once, new class_names)
 ##      Godot.exe.exe --headless --path . --script core/astronomy/star_sky_selftest.gd
 
-const EXPECTED_CHECKS := 89
+const EXPECTED_CHECKS := 109
 
 const STARMAP_PATH := "res://assets/sky/starmap_equirect_8k.png"
 
@@ -91,6 +91,7 @@ func _initialize() -> void :
 	_test_timezone()
 	_test_planet_star_frame()
 	_test_asset()
+	_test_layers()
 	if EXPECTED_CHECKS > 0 and _checks != EXPECTED_CHECKS :
 		_fails += 1
 		push_error( "FAIL: check count drifted — expected %d, ran %d (a runtime error aborted a test function?)" % [ EXPECTED_CHECKS, _checks ] )
@@ -509,3 +510,85 @@ func _test_asset() -> void :
 		worst_top = maxf( worst_top, img.get_pixel( x, 0 ).get_luminance() )
 		worst_bot = maxf( worst_bot, img.get_pixel( x, h - 1 ).get_luminance() )
 	_check( "pole rows are black (no baked-in GUI)", worst_top <= 0.0 and worst_bot <= 0.0, "top %.4f bottom %.4f" % [ worst_top, worst_bot ] )
+
+
+# ==================== STARS AND MILKY WAY APART ====================
+
+## The shipped star maps hold no Milky Way, the Milky Way map lies on them, and
+## a look saved before the split keeps its Milky Way.
+func _test_layers() -> void :
+	var stars : Dictionary = StarSkyMath.load_registration( STARMAP_PATH )
+	var high : Dictionary = StarSkyMath.load_registration( "res://assets/sky/starmap_equirect_16k.png" )
+	var mw : Dictionary = StarSkyMath.load_registration( MILKYWAY_PATH )
+	_check( "8k map says it holds stars only", str( stars.content ) == "stars", str( stars.content ) )
+	_check( "16k map says it holds stars only", str( high.content ) == "stars", str( high.content ) )
+	_check( "Milky Way sidecar", bool( mw.sidecar_found ) and str( mw.content ) == "milky_way", str( mw.content ) )
+	_check( "an image that does not say is combined", str( StarSkyMath.registration_from_dict( {} ).content ) == "combined" )
+	for reg : Dictionary in [ stars, high ] :
+		_check( "Milky Way and stars share a registration", int( mw.ra_direction ) == int( reg.ra_direction )
+			and bool( mw.north_up ) == bool( reg.north_up )
+			and _ang_near( float( mw.ra_deg_at_u0 ), float( reg.ra_deg_at_u0 ), 0.1 ) )
+	var img := Image.load_from_file( ProjectSettings.globalize_path( MILKYWAY_PATH ) )
+	var star_img := Image.load_from_file( ProjectSettings.globalize_path( STARMAP_PATH ) )
+	_check( "Milky Way image is 2:1", img != null and img.get_width() == 2 * img.get_height() )
+	# Sagittarius (the galactic centre) is bright, the north galactic pole black.
+	var core : float = _mean_lum( img, StarSkyMath.uv_from_equatorial( 270.0, -28.0, mw ), 40 )
+	var pole : float = _mean_lum( img, StarSkyMath.uv_from_equatorial( 192.86, 27.13, mw ), 40 )
+	_check( "Milky Way is bright at the galactic centre", core > 0.25, "%.3f" % core )
+	_check( "Milky Way is black at the galactic pole", pole < 0.01, "%.3f" % pole )
+	# Between the stars of the same place there is nothing left of it.
+	var dark : int = _dark_share_pct( star_img, StarSkyMath.uv_from_equatorial( 270.0, -28.0, stars ), 80 )
+	_check( "no Milky Way glow left behind the stars", dark >= 80, "%d %% of the pixels are black" % dark )
+	# Pure red is Stellarium's script notice; no star is.
+	var red : int = 0
+	var small : Image = star_img.duplicate()
+	small.convert( Image.FORMAT_RGB8 )
+	var px : PackedByteArray = small.get_data()
+	for i in range( 0, px.size(), 3 ) :
+		if px[ i ] > 60 and px[ i + 1 ] * 3 < px[ i ] and px[ i + 2 ] * 3 < px[ i ] :
+			red += 1
+	_check( "no Stellarium text in the star map", red <= 50, "%d red pixels" % red )
+	# Saved looks: the Milky Way was drawn at gain x star brightness.
+	var c := ConfigFile.new()
+	c.set_value( "stars", "calibration_version", 2 )
+	c.set_value( "stars", "brightness", 0.5 )
+	c.set_value( "stars", "milkyway_gain", 2.0 )
+	c.set_value( "stars", "contrast", 1.0 )
+	_check( "an older look is migrated", StarSystem._migrate_config( c ) )
+	_check( "its Milky Way keeps its brightness", _near( float( c.get_value( "stars", "milkyway_gain" ) ), 1.0, 1e-6 ) )
+	_check( "its star brightness is untouched", _near( float( c.get_value( "stars", "brightness" ) ), 0.5, 1e-6 ) )
+	_check( "its contrast is kept", _near( float( c.get_value( "stars", "contrast", 0.0 ) ), 1.0, 1e-6 ) )
+	_check( "migrating twice does nothing", not StarSystem._migrate_config( c )
+		and _near( float( c.get_value( "stars", "milkyway_gain" ) ), 1.0, 1e-6 ) )
+	# The shader keeps the two brightnesses apart (nothing headless compiles it).
+	var src : String = FileAccess.get_file_as_string( "res://core/env/sky.gdshader" )
+	_check( "star brightness multiplies the stars alone", src.count( "* stars_opacity" ) == 1
+		and src.contains( "_stars_color = _star_part * stars_opacity + _mw_part;" ) )
+	_check( "Milky Way gain multiplies the Milky Way alone", src.count( "* milkyway_gain" ) + src.count( "*= milkyway_gain" ) == 1
+		and src.contains( "_mw_part *= milkyway_gain * milkyway_tint;" ) )
+	_check( "the sky squares the Milky Way map", src.contains( "_mw_part *= _mw_part * milkyway_on;" ) )
+	_check( "the globe draws it too", FileAccess.get_file_as_string( "res://scenes/ui/globe/globe_sky.gdshader" ).contains( "milkyway" ) )
+
+
+const MILKYWAY_PATH := "res://assets/sky/milkyway_equirect_4k.png"
+
+
+func _mean_lum( img: Image, uv: Vector2, r: int ) -> float :
+	var sum : float = 0.0
+	var n : int = 0
+	for y in range( int( uv.y * img.get_height() ) - r, int( uv.y * img.get_height() ) + r ) :
+		for x in range( int( uv.x * img.get_width() ) - r, int( uv.x * img.get_width() ) + r ) :
+			sum += img.get_pixel( posmod( x, img.get_width() ), clampi( y, 0, img.get_height() - 1 ) ).get_luminance()
+			n += 1
+	return sum / float( n )
+
+
+func _dark_share_pct( img: Image, uv: Vector2, r: int ) -> int :
+	var dark : int = 0
+	var n : int = 0
+	for y in range( int( uv.y * img.get_height() ) - r, int( uv.y * img.get_height() ) + r ) :
+		for x in range( int( uv.x * img.get_width() ) - r, int( uv.x * img.get_width() ) + r ) :
+			n += 1
+			if img.get_pixel( posmod( x, img.get_width() ), y ).get_luminance() <= 0.004 :
+				dark += 1
+	return dark * 100 / n

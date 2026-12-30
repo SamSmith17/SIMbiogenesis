@@ -6,7 +6,7 @@ var _saved_date := []
 const SHOW_LOOK := {
 	"star_trails": 0.0, "stars_brightness": 2.2, "stars_point_size": 0.5,
 	"stars_saturation": 1.5, "stars_wash": 0.7, "stars_background_cut": 0.02,
-	"stars_contrast": 1.4, "milkyway_gain": 4.0,
+	"stars_contrast": 1.4, "milkyway_gain": 8.0,
 }
 var _saved_look := {}
 

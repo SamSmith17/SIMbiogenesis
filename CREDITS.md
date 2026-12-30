@@ -503,7 +503,8 @@ origin + license here as it's added (the PBR set
   - Status: verified
 - **All-sky star map (Stellarium render)** — the night-sky star field
   (`assets/sky/starmap_equirect_8k.png` + `.json` sidecar, plus the optional
-  16384×8192 `starmap_equirect_16k.png` from the same pipeline), an 8192×4096
+  16384×8192 `starmap_equirect_16k.png`, and the Milky Way alone in
+  `milkyway_equirect_4k.png`, from the same pipeline), an 8192×4096
   plate-carrée render of the whole celestial sphere at J2000 made with
   `tools/stellarium_starmap_export.ssc` and black-floored/registered by
   `tools/starmap_prepare.py`.

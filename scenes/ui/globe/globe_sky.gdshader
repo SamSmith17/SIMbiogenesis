@@ -5,6 +5,8 @@ shader_type sky;
 // registration from assets/sky/starmap_equirect_8k.json), plus the Sun.
 
 uniform sampler2D stars : source_color, filter_linear;
+// The Milky Way is its own map (same registration, stored as its square root).
+uniform sampler2D milkyway : filter_linear, hint_default_black;
 uniform bool has_stars = false;
 uniform float gmst_deg = 0.0;
 uniform float ra0_deg = 0.0;
@@ -21,7 +23,8 @@ void sky() {
 		float ra = lon + gmst_deg;
 		float u = fract((ra - ra0_deg) * ra_dir / 360.0);
 		float v = 0.5 - dec / 180.0;
-		c = texture(stars, vec2(u, v)).rgb * gain;
+		vec3 mw = textureLod(milkyway, vec2(u, v), 0.0).rgb;
+		c = (texture(stars, vec2(u, v)).rgb + pow(mw, vec3(4.4))) * gain;
 	}
 	float s = dot(d, normalize(sun_dir));
 	c += vec3(1.0, 0.96, 0.88) * smoothstep(0.99996, 0.99999, s) * 12.0;

@@ -2508,10 +2508,12 @@ func _build_stars_planets_tab(tabs: TabContainer) -> void:
 	# No RA/Dec/flip "calibration" here any more: orientation is computed from
 	# the clock + latitude and the map's registration comes from its sidecar
 	# (StarSystem / StarSkyMath). HOME shows the computed reference-star markers.
-	_stars_brightness = _add_slider(v, "Brightness", 0.0, 3.0, 0.05, _on_stars_brightness)
+	_stars_brightness = _add_slider(v, "Brightness", 0.0, 8.0, 0.05, _on_stars_brightness)
+	_stars_brightness.tooltip_text = "The stars alone. The Milky Way has its own brightness below."
 	_stars_point_size = _add_slider(v, "Point size", -1.0, 1.0, 0.05, _on_stars_point_size)
 	_stars_saturation = _add_slider(v, "Colour saturation", 0.0, 3.0, 0.05, _on_stars_saturation)
-	_stars_contrast = _add_slider(v, "Contrast", 1.0, 4.0, 0.05, _on_stars_contrast)
+	_stars_contrast = _add_slider(v, "Contrast", 0.3, 4.0, 0.05, _on_stars_contrast)
+	_stars_contrast.tooltip_text = "Bright stars against faint ones. Lower brings the faint stars up; higher leaves only the bright ones."
 	_stars_bg_cut = _add_slider(v, "Faint-star cut", 0.0, 0.3, 0.01, _on_stars_bg_cut)
 	_stars_twinkle = _add_slider(v, "Twinkle", 0.0, 1.0, 0.05, _on_stars_twinkle)
 	_stars_horizon = _add_slider(v, "Horizon fade", 0.0, 1.0, 0.05, _on_stars_horizon_fade)
@@ -2520,7 +2522,8 @@ func _build_stars_planets_tab(tabs: TabContainer) -> void:
 	var stars_hint := _add_status_label(v, "Point size erodes/dilates every star disc by a texel. Colour comes from each disc's fringe (the export clips cores to white). Washout is how much moonlight and light pollution hide the faint stars.")
 	stars_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_add_section_lbl(v, "Milky Way")
-	_mw_gain = _add_slider(v, "Brightness", 0.0, 4.0, 0.05, _on_mw_gain)
+	_mw_gain = _add_slider(v, "Brightness", 0.0, 8.0, 0.05, _on_mw_gain)
+	_mw_gain.tooltip_text = "The Milky Way alone; 0 hides it and leaves every star. (An uploaded star image with the Milky Way in it cannot be split this cleanly: its faint stars dim too.)"
 	_mw_sat = _add_slider(v, "Colour saturation", 0.0, 3.0, 0.05, _on_mw_sat)
 	_mw_tint = _add_color_row(v, "Tint", Color(1.0, 0.94, 0.88), _on_mw_tint)
 	_add_section_lbl(v, "Effects")

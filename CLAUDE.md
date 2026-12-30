@@ -1372,7 +1372,7 @@ Godot.exe.exe --path . --windowed --resolution 1280x720 -- --user-map=mtvernon -
 # apart at Bombay Beach while the sun used the rounded meridian and everything
 # UTC-based used the exact longitude), and the shipped map + sidecar
 # (assets/sky/starmap_equirect_8k.{png,json}: 2:1, pole rows black, fit
-# residual <= 8 px). Carries EXPECTED_CHECKS; run --import first:
+# residual <= 8 px), stars and Milky Way as separate maps. Carries EXPECTED_CHECKS; run --import first:
 Godot.exe.exe --headless --path . --script core/astronomy/star_sky_selftest.gd
 # Visual styles (offline — RenderStyle identity / blend / sub-controls, the
 # environment overlay, the 128-byte push-constant layout, RenderStylePrefs on
@@ -1464,11 +1464,9 @@ Godot.exe.exe --headless --path . --script core/env/horizon_model_selftest.gd
 # bytes every build, both channels using their range, seamless in x / y / z; prints
 # the build time). EXPECTED_CHECKS; --import first:
 Godot.exe.exe --headless --path . --script core/env/cloud_noise3d_selftest.gd
-# Star-map regeneration (NOT a selftest — the asset pipeline): run
-# tools/stellarium_starmap_export.ssc in Stellarium >= 1.2 (config.ini custom
-# screenshot size 8192x4096; the header is the checklist), then
-#   python tools/starmap_prepare.py <screenshot.png> --note "Stellarium <ver>"
-# which black-floors the export, MEASURES the registration from the bright
+# Star-map regeneration (NOT a selftest — the asset pipeline):
+#   python tools/starmap_export.py          (8k stars + Milky Way; --high = 16k stars)
+# runs Stellarium itself, then tools/starmap_prepare.py, which black-floors the export, MEASURES the registration from the bright
 # stars (RA at the left edge, RA direction, north-up — never assumed), and
 # refuses to write the sidecar if the stars are not where the catalog says.
 # Star-field capture (WINDOWED): parks the clock at a fixed night, shoots each
@@ -14894,6 +14892,20 @@ is `StarSkyMath.gmst_deg` (Meeus 12.4) for the stars, moon and clock alike.
 Texture import: BC7 (`compress/high_quality=true`), no mipmaps — the sampler
 is `filter_linear` and mips bloomed halos. Planets stay in `planets.gd` but
 share `StarSkyMath` for their alt/az.
+**Stars and Milky Way are separate maps (2026-12-24).** `starmap_equirect_8k/16k.png` hold the STARS ONLY (sidecar
+`"content": "stars"`); `milkyway_equirect_4k.png` holds the Milky Way, in the same registration, stored as its SQUARE
+ROOT (a shader must square it). `stars_brightness` multiplies the stars alone and `milkyway_gain` the Milky Way alone.
+- Re-export both: `python tools/starmap_export.py` (and `--high` for the 16k stars). It runs Stellarium in a throwaway
+  profile; a window opens for about a minute. Stellarium's red "script running" notice and its black last column were
+  both baked in once: the tool now waits and refuses the first, and fills the second.
+- An uploaded star image with no `content` is "combined": the shader then splits it by brightness, as before
+  (`stars_combined`), and the shipped Milky Way is not drawn (`StarSystem._push_layers`).
+- `star_calibration.cfg` version 3: a saved `milkyway_gain` was multiplied by the saved star brightness once
+  (`_migrate_config`, called by every writer of that file), so an old look keeps its Milky Way.
+- Check: `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/star_layers_check.gd -Label star_layers`.
+- The moon does not light the god rays' thin haze (`moon.light_volumetric_fog_energy` in
+  `_apply_advanced_rendering_toggles`): it drew a wide beige patch on the sky round a high moon. Real fog still takes it.
+
 **Analemma planet paths** (main.gd `PLANET PATHS`, `show_planet_paths` +
 `planet_path_frame`): SKY = horizon-frame directions sampled at the sun's (or
 moon's) daily instant; STARS = RA/Dec meshed once as
@@ -15006,10 +15018,8 @@ look: every neighbour tap is in TEXELS (`stars_texel`, pushed by StarSystem
 from the texture size, so 8k and 16k render alike); `stars_point_size`
 erodes/dilates the discs by a texel; star COLOUR is read off each disc's
 fringe (the export clips cores to white) and re-applied to the core's
-luminance (`stars_saturation`); the map is split by luminance into star cores
-(contrast curve) and the diffuse Milky Way, which is sampled through a 4-texel
-ring (the export's dithered, block-compressed band SPECKLES at one texel) with
-its own `milkyway_gain/saturation/tint`. Texture quality: Settings → Stars
+luminance (`stars_saturation`); the Milky Way is a map of its own with
+`milkyway_gain/saturation/tint`. Texture quality: Settings → Stars
 offers the 16k map (`assets/sky/starmap_equirect_16k.png`, same pipeline,
 BC7 = 128 MiB VRAM) when it is shipped; `StarSystem.texture_quality`.
 Planet labels: `PlanetSystem.planet_labels_mode` (0 off / 1 on highlight

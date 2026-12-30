@@ -203,6 +203,9 @@ static func default_registration() -> Dictionary :
 		"width": 0,
 		"height": 0,
 		"residual_px": NAN,
+		# What the picture holds: "stars", "milky_way", or "combined" (both baked
+		# together: any map whose sidecar does not say).
+		"content": "combined",
 		"sidecar_found": false,
 	}
 
@@ -252,6 +255,8 @@ static func registration_from_dict( d: Dictionary ) -> Dictionary :
 		reg[ "width" ] = int( d[ "width" ] )
 	if d.has( "height" ) :
 		reg[ "height" ] = int( d[ "height" ] )
+	if d.has( "content" ) :
+		reg[ "content" ] = str( d[ "content" ] )
 	var r : Variant = d.get( "registration", null )
 	if r is Dictionary and ( r as Dictionary ).has( "max_residual_px" ) :
 		reg[ "residual_px" ] = float( ( r as Dictionary )[ "max_residual_px" ] )

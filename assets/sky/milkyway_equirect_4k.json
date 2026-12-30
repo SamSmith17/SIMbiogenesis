@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "file": "milkyway_equirect_4k.png",
+  "width": 4096,
+  "height": 2048,
+  "content": "milky_way",
+  "encoding": "sqrt",
+  "projection": "plate-carree",
+  "frame": "equatorial",
+  "epoch": "J2000",
+  "north_up": true,
+  "ra_direction": -1,
+  "ra_deg_at_u0": 0.0003,
+  "registration": {
+    "method": "copied from the star map of the same Stellarium session"
+  },
+  "source": {
+    "note": "Stellarium 26.2 (v26.2.0)",
+    "script": "tools/stellarium_starmap_export.ssc",
+    "prepared_utc": "2026-12-24T22:21:27Z"
+  },
+  "prepare": {
+    "tool": "tools/starmap_export.py",
+    "gamma": 0.75,
+    "grain_sigma_px": 2.0
+  }
+}

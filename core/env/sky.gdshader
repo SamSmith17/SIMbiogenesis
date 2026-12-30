@@ -171,16 +171,22 @@ group_uniforms stars;
 	// registration uniforms below.
 	// Linear (no mipmap) keeps the point stars sharp — mipmaps were blooming a soft halo.
 	uniform sampler2D stars_texture : filter_linear, hint_default_black, repeat_enable;
-	// The SAME map through a mipmap sampler: the diffuse Milky Way path reads a
+	// The shipped map holds the STARS ONLY; the Milky Way is milkyway_texture below,
+	// so either can be dimmed without the other. 1 = an uploaded map with both in it
+	// (no "content" in its sidecar): the two are then told apart by brightness, and
+	// the faint stars go with the Milky Way. That is the best one picture allows.
+	uniform float stars_combined : hint_range( 0.0, 1.0, 1.0 ) = 0.0;
+	// (stars_combined only) The SAME map through a mipmap sampler: the diffuse path reads a
 	// genuine box blur off the mip chain (one textureLod tap). filter_linear on
 	// stars_texture keeps the star points sharp; this one exists only so the
 	// band can be smooth. StarSystem pushes both.
 	uniform sampler2D stars_texture_soft : filter_linear_mipmap, hint_default_black, repeat_enable;
-	uniform float stars_opacity : hint_range(0.0, 3.0, 0.01) = 1.0;
+	// Brightness of the stars alone (the Milky Way's is milkyway_gain).
+	uniform float stars_opacity : hint_range(0.0, 8.0, 0.01) = 1.0;
 	// Soft glow mix around stars (0 = sharp point stars, 1 = max halo from blurred sample).
 	uniform float stars_glow : hint_range( 0.0, 1.0, 0.01 ) = 0.0;
-	// Contrast lift for sharp cores (higher = dim texture noise cut harder).
-	uniform float stars_contrast : hint_range( 1.0, 4.0, 0.05 ) = 2.2;
+	// Power curve on the stars: above 1 the faint ones fall away, below 1 they come up.
+	uniform float stars_contrast : hint_range( 0.3, 4.0, 0.05 ) = 1.4;
 	// Luminance below which the map reads as sky background (the prep tool already
 	// black-floors the export; this only trims residual airglow). Fades in to 3× this.
 	uniform float stars_background_cut : hint_range( 0.0, 0.3, 0.005 ) = 0.04;
@@ -227,10 +233,12 @@ group_uniforms stars;
 	// faint stars and the Milky Way: raises the background cut by this × the
 	// night-sky luminance. 0 = stars ignore the sky (the old behaviour).
 	uniform float stars_wash : hint_range( 0.0, 1.0, 0.05 ) = 0.7;
-	// The Milky Way is the DIFFUSE part of the map (luminance below the star
-	// cores): its own gain and colour saturation, so it can be lifted out of the
-	// black without turning every star into a blob.
-	uniform float milkyway_gain : hint_range( 0.0, 4.0, 0.05 ) = 1.3;
+	// The Milky Way, a map of its own (tools/starmap_export.py) in the SAME registration
+	// as the stars, stored as its square root so the dark end does not band. StarSystem
+	// sets milkyway_on to 0 when there is no such map for the stars in use.
+	uniform sampler2D milkyway_texture : filter_linear, hint_default_black, repeat_enable;
+	uniform float milkyway_on : hint_range( 0.0, 1.0, 1.0 ) = 0.0;
+	uniform float milkyway_gain : hint_range( 0.0, 8.0, 0.05 ) = 1.3;
 	uniform float milkyway_saturation : hint_range( 0.0, 3.0, 0.05 ) = 1.2;
 	// Tint multiplied into the diffuse band (the export's Milky Way is blue-grey;
 	// a long exposure reads warm-white with brown dust lanes).
@@ -829,14 +837,6 @@ void sky()
 		vec3 _t2 = texture( stars_texture, _stars_uv + vec2( 0.0, _px.y ) ).rgb;
 		vec3 _t3 = texture( stars_texture, _stars_uv - vec2( 0.0, _px.y ) ).rgb;
 		vec3 _soft = ( _t0 + _t1 + _t2 + _t3 ) * 0.25;
-		// The DIFFUSE (Milky Way) source: a real box blur from the map's mip chain —
-		// LOD 3 on the 8k map, 4 on the 16k (≈ 8 texels = 0.35° of sky either way;
-		// Stellarium's own Milky Way texture is grainy and LOD 2 still showed it).
-		// A sparse ring of far taps was tried first and drew a SQUARE of dots
-		// around every faint star. min() with the 1-texel cross keeps a bright
-		// disc's blur from bleeding a halo past its own edge.
-		float _mw_lod = 3.0 + log2( max( 1.0 / ( stars_texel.x * 8192.0 ), 1.0 ) );
-		vec3 _wide = min( textureLod( stars_texture_soft, _stars_uv, _mw_lod ).rgb, _soft );
 		// Point size: erode (min over the cross) shrinks every disc by a texel,
 		// dilate (max) grows it; continuous through mix.
 		vec3 _nmin = min( min( _t0, _t1 ), min( _t2, _t3 ) );
@@ -865,36 +865,48 @@ void sky()
 			_stars_color = mix( _stars_color, _trail_accum, clamp( star_trails, 0.0, 1.0 ) );
 		}
 
-		// --- Split the map into star CORES and the diffuse MILKY WAY ------------------
-		// The export draws stars as saturated discs (luminance ≥ ~0.5) over a dim
-		// diffuse background (≤ ~0.3), so luminance separates the two cleanly.
+		// --- The stars and the Milky Way are two separate lights from here on ---------
 		const vec3 _LUMA = vec3( 0.299, 0.587, 0.114 );
 		float _lum = dot( _stars_color, _LUMA );
-		float _core = smoothstep( 0.30, 0.60, _lum );
-		// Star colour: the core clipped to white in the export, so read the tint
-		// off the fringe (the 4-tap average) and re-apply it to the core's luminance.
-		float _soft_lum = max( dot( _soft, _LUMA ), 1e-4 );
-		vec3 _fringe_chroma = clamp( _soft / _soft_lum, 0.0, 4.0 ) - vec3( 1.0 );
+		// Star colour: a bright core is clipped to white in the export, so the tint is
+		// read mostly off the fringe (the 4-tap average) and re-applied to the core's
+		// luminance. The centre counts a little: a faint star is one texel, no fringe.
+		vec3 _tint = _soft + _stars_sharp * 0.25;
+		float _tint_lum = max( dot( _tint, _LUMA ), 1e-4 );
+		vec3 _fringe_chroma = clamp( _tint / _tint_lum, 0.0, 4.0 ) - vec3( 1.0 );
 		vec3 _star_part = vec3( _lum ) * max( vec3( 1.0 ) + _fringe_chroma * stars_saturation, vec3( 0.0 ) );
 		_star_part = pow( max( _star_part, vec3( 0.0 ) ), vec3( stars_contrast ) );
-		// Milky Way: the smoothed wide sample (never the noisy single texel), its
-		// own gain, tint and saturation, and no contrast crush. Stars fainter than
-		// the core threshold live in the same path — the ring keeps them soft.
-		vec3 _mw_part = _wide * milkyway_gain * milkyway_tint;
-		float _mw_lum = dot( _mw_part, _LUMA );
-		_mw_part = max( mix( vec3( _mw_lum ), _mw_part, milkyway_saturation ), vec3( 0.0 ) );
-		_stars_color = mix( _mw_part, _star_part, _core );
+		// The Milky Way before its own gain. textureLod: a mip-selecting sample would
+		// draw a seam where fract() wraps u.
+		vec3 _mw_part = textureLod( milkyway_texture, _stars_uv, 0.0 ).rgb;
+		_mw_part *= _mw_part * milkyway_on;
+		if( stars_combined > 0.5 )
+		{
+			// One picture with both in it: discs are bright (luminance ≥ ~0.5), the band
+			// dim (≤ ~0.3). The band is a box blur from the mip chain (≈ 0.35° of sky at
+			// either size); min() with the 1-texel cross keeps a disc from bleeding a halo.
+			float _mw_lod = 3.0 + log2( max( 1.0 / ( stars_texel.x * 8192.0 ), 1.0 ) );
+			float _core = smoothstep( 0.30, 0.60, _lum );
+			_star_part *= _core;
+			_mw_part = min( textureLod( stars_texture_soft, _stars_uv, _mw_lod ).rgb, _soft ) * ( 1.0 - _core );
+		}
 
-		// Background cut — raised by the sky's own glow (moon, light pollution):
-		// under a bright sky the faint stars and the Milky Way are the first to go.
+		// The sky's own glow (moon, light pollution) hides the faint stars and the
+		// Milky Way first. The cut is taken BEFORE either brightness, so turning one up
+		// never uncovers what the sky hides, and turning it down only dims it.
 		// (The daylight reveal pretends the sky is dark, or a noon sky would cut everything.)
-		float _wash_lum = _night_sky_lum * ( 1.0 - smoothstep( 0.0, 0.3, stars_daylight_reveal ) );
-		float _cut = stars_background_cut + stars_wash * _wash_lum * 6.0;
-		float _bg_mask = smoothstep( _cut, _cut * 3.0 + 0.02, dot( _stars_color, _LUMA ) );
-		_stars_color *= _bg_mask;
+		float _wash_cut = stars_wash * 6.0 * _night_sky_lum * ( 1.0 - smoothstep( 0.0, 0.3, stars_daylight_reveal ) );
+		float _cut = stars_background_cut + _wash_cut;
+		_star_part *= smoothstep( _cut, _cut * 3.0 + 0.02, dot( _star_part, _LUMA ) );
+		// The Milky Way has no edge, so its cut has none either: half at 1.5 x the wash.
+		float _mw_lum = dot( _mw_part, _LUMA );
+		_mw_part *= _mw_lum * _mw_lum / ( _mw_lum * _mw_lum + 2.25 * _wash_cut * _wash_cut + 1e-7 );
+		// Its gain, tint and saturation; no contrast curve.
+		_mw_part *= milkyway_gain * milkyway_tint;
+		_mw_part = max( mix( vec3( dot( _mw_part, _LUMA ) ), _mw_part, milkyway_saturation ), vec3( 0.0 ) );
 
-		// Star twinkling effect (atmospheric scintillation)
-		// Uses position-based noise that varies over time for natural shimmer
+		// Star twinkling (atmospheric scintillation): position-based noise that varies
+		// over time. The Milky Way does not scintillate.
 		if( stars_twinkle > 0.0 )
 		{
 			// Create unique twinkle pattern per viewing direction
@@ -910,12 +922,11 @@ void sky()
 			// Stars twinkle more near horizon (more atmosphere)
 			float _horizon_twinkle_boost = 1.0 + ( 1.0 - smoothstep( 0.0, 0.4, EYEDIR.y ) ) * 1.5;
 
-			// Apply twinkle only to the star cores — the Milky Way does not scintillate.
-			float _star_brightness = dot( _stars_color, _LUMA );
-			float _twinkle_strength = stars_twinkle * ( 1.0 - _star_brightness * 0.5 ) * _horizon_twinkle_boost * _core;
-
-			_stars_color *= 1.0 + ( _twinkle_amount - 0.5 ) * _twinkle_strength;
+			float _star_brightness = min( dot( _star_part, _LUMA ), 1.0 );
+			float _twinkle_strength = stars_twinkle * ( 1.0 - _star_brightness * 0.5 ) * _horizon_twinkle_boost;
+			_star_part *= 1.0 + ( _twinkle_amount - 0.5 ) * _twinkle_strength;
 		}
+		_stars_color = _star_part * stars_opacity + _mw_part;
 
 		// Fade stars based on how dark the sky is (twilight transition): the
 		// brightest stars show at −2°, the full field by −17°.
@@ -954,7 +965,7 @@ void sky()
 		float _star_cloud_transmission = pow( 1.0 - _cloud_blocking, 2.0 );
 		_stars_color *= _star_cloud_transmission;
 
-		COLOR += _stars_color * stars_opacity;
+		COLOR += _stars_color;
 
 		//////////////////// PLANETS /////////////////////////////////////////////////////////////
 		// Inside the night gate — zero GPU cost while the sun is up (the common case).

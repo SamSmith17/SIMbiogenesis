@@ -409,6 +409,8 @@ func _load_starmap() -> void:
 		return
 	_sky_mat.set_shader_parameter("stars", tex)
 	_sky_mat.set_shader_parameter("has_stars", true)
+	if ResourceLoader.exists(StarSystem.MILKYWAY_TEXTURE):
+		_sky_mat.set_shader_parameter("milkyway", load(StarSystem.MILKYWAY_TEXTURE))
 	var f := FileAccess.open(STARMAP_SIDECAR, FileAccess.READ)
 	if f != null:
 		var reg: Variant = JSON.parse_string(f.get_as_text())

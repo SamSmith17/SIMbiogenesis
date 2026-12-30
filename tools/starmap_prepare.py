@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Prepare a Stellarium all-sky export for SIMbiogenesis and MEASURE its registration.
 
+    (tools/starmap_export.py runs Stellarium and then this; use that for the shipped maps)
     python tools/starmap_prepare.py <screenshot.png> [--out assets/sky/starmap_equirect_8k.png]
         [--floor 6] [--gamma 1.0] [--blank-rows N] [--blank-box x0,y0,x1,y1 ...]
         [--max-residual-px 8] [--search-px 48] [--note "Stellarium 25.1 ..."] [--dry-run]
@@ -406,6 +407,9 @@ def main(argv=None):
     ap.add_argument("--search-px", type=int, default=48)
     ap.add_argument("--min-peak", type=int, default=40, help="a blob needs a pixel this bright (0-255)")
     ap.add_argument("--note", default="", help="free text recorded in the sidecar (Stellarium version, knobs)")
+    ap.add_argument("--subtract", default="", help="same-size image to subtract first (what Stellarium draws with every layer off)")
+    ap.add_argument("--content", choices=("combined", "stars"), default="combined",
+                    help="what the map holds; 'stars' = no Milky Way in it, the game draws that from its own map")
     ap.add_argument("--no-pole-dilate", action="store_true",
                     help="skip the pole-footprint dilation (stars near the poles will render as slivers)")
     ap.add_argument("--dry-run", action="store_true", help="measure and report, write nothing")
@@ -422,6 +426,12 @@ def main(argv=None):
         print("starmap_prepare: expected a 2:1 image at least 4096 wide, got %dx%d" % (w, h), file=sys.stderr)
         return 1
 
+    if args.subtract:
+        blank = Image.open(args.subtract).convert("RGB")
+        if blank.size != img.size:
+            print("starmap_prepare: --subtract image is %dx%d, not %dx%d" % (blank.size + img.size), file=sys.stderr)
+            return 1
+        img = ImageChops.subtract(img, blank)
     blank_regions(img, args.blank_rows, args.blank_box)
     img = black_floor(img, args.floor)
     img = apply_gamma(img, args.gamma)
@@ -496,6 +506,7 @@ def main(argv=None):
         "schema": SCHEMA,
         "file": os.path.basename(args.out),
         "width": w, "height": h,
+        "content": args.content,
         "projection": "plate-carree", "frame": "equatorial", "epoch": "J2000",
         "north_up": bool(win["north_up"]),
         "ra_direction": int(win["ra_dir"]),

@@ -1,35 +1,29 @@
-// Stellarium script: export the all-sky star map SIMbiogenesis renders at night.
+// Stellarium script: export the all-sky maps SIMbiogenesis renders at night —
+// the STARS and the MILKY WAY as separate layers, so the game can dim one
+// without the other.
 //
-// Output: an 8192x4096 plate-carrée (equirectangular) image of the whole
-// celestial sphere in the EQUATORIAL frame at J2000.0, GUI hidden, no ground,
-// no atmosphere, no labels/lines — then run
-//     python tools/starmap_prepare.py <the screenshot> --note "Stellarium <version>"
-// which black-floors the background, FINDS the bright stars to measure how the
-// image is registered (which RA sits at the left edge, which way RA runs, is
-// north up), writes assets/sky/starmap_equirect_8k.png + .json, and refuses to
-// write anything if the stars are not where the catalog says they should be.
+// Do not run this by hand: tools/starmap_export.py runs it in a throwaway
+// profile (your own Stellarium settings are never touched), sets the
+// screenshot size, and turns the shots into the game's textures:
+//     python tools/starmap_export.py            (8192x4096 stars + the Milky Way)
+//     python tools/starmap_export.py --high     (16384x8192 stars only)
 //
-// CHECKLIST (do these BEFORE running — none of them is scriptable):
-//   1. Stellarium >= 1.2 (the "Plate carrée"/ProjectionCylinderFill projection
-//      was added in 1.2, Dec 2022). Help > About shows the version.
-//   2. Screenshot size lives in config.ini, [main] section
-//      (Windows: %APPDATA%\Stellarium\config.ini; edit with Stellarium CLOSED):
-//          screenshot_custom_size   = true
-//          screenshot_custom_width  = 8192
-//          screenshot_custom_height = 4096
-//      (Or: Configuration [F2] > Tools > "Custom size" for screenshots.)
-//   3. Give the window roughly a 2:1 shape so what you see previews the file.
-//   4. Open the script console (F12), load this file, Run. The PNG lands in
-//      the screenshot directory (Configuration > Tools shows it; default is
-//      your Pictures\Stellarium folder).
-//   5. If a line errors, the API name drifted for your version — check
-//      Help [F1] > "Scripting" for the current spelling (e.g. older builds use
-//      setFlagCardinalsPoints; some use setLightPollutionLuminance instead of
-//      setBortleScaleIndex). Wrap the offender in try {} catch(e) {} and re-run;
-//      the registration step downstream does not depend on any of them.
+// Output: plate-carrée (equirectangular) images of the whole celestial sphere
+// in the EQUATORIAL frame at J2000.0, all from ONE session, so every layer has
+// the same registration:
+//     starmap_stars   stars only, on black
+//     starmap_blank   neither layer: whatever Stellarium still draws (a deep-sky
+//                     image, script text), which the tool subtracts from the rest
+//     starmap_mw_lo   Milky Way only, intensity 2.5 (nothing clips)
+//     starmap_mw_hi   Milky Way only, intensity 9 (its dark parts, 3.6x finer)
+// Needs Stellarium >= 1.2 (ProjectionCylinderFill). If a line errors, the API
+// name drifted: see Help [F1] > "Scripting".
 //
 // Every visual knob below is a taste choice recorded in the sidecar; the
 // registration is measured, so changing them cannot break alignment.
+
+// Set by tools/starmap_export.py (it replaces this line for a stars-only run).
+var WITH_MILKY_WAY = true;
 
 function tryCall(f, what) {
 	try { f(); } catch (e) { core.debug("starmap export: skipped " + what + " (" + e + ")"); }
@@ -70,6 +64,7 @@ tryCall(function(){ SolarSystem.setFlagLabels(false); }, "planet labels");
 tryCall(function(){ SolarSystem.setFlagOrbits(false); }, "orbits");
 tryCall(function(){ SolarSystem.setFlagTrails(false); }, "trails");
 tryCall(function(){ NebulaMgr.setFlagShow(false); }, "DSO images");
+tryCall(function(){ StelSkyLayerMgr.setFlagShow(false); }, "deep-sky photographs");
 tryCall(function(){ NebulaMgr.setFlagHints(false); }, "DSO hints");
 tryCall(function(){ ZodiacalLight.setFlagShow(false); }, "zodiacal light");
 tryCall(function(){ MeteorShowers.setEnableMarker(false); }, "meteor shower markers");
@@ -89,15 +84,29 @@ tryCall(function(){ StelSkyDrawer.setAbsoluteStarScale(1.4); }, "absolute star s
 tryCall(function(){ StelSkyDrawer.setRelativeStarScale(1.0); }, "relative star scale");
 tryCall(function(){ StelSkyDrawer.setFlagStarMagnitudeLimit(true); }, "mag limit flag");
 tryCall(function(){ StelSkyDrawer.setCustomStarMagnitudeLimit(8.5); }, "mag limit");
-// Milky Way bright enough to survive the prep tool's black floor AND the sky shader's contrast (2.5 ≈ 40-90/255 on the band; 1.6 left it at 20-40 and it vanished in-game).
-tryCall(function(){ MilkyWay.setFlagShow(true); }, "milky way on");
-tryCall(function(){ MilkyWay.setIntensity(2.5); }, "milky way intensity");
 
 // Centre RA 12h so the u = 0/1 seam falls at RA 0h. The prep tool measures the
 // seam anyway, so a different centre only changes the sidecar's ra_deg_at_u0.
 core.moveToRaDecJ2000("12h00m00s", "+00d00m00s", 0);
-core.wait(3);
-core.screenshot("starmap_equirect", false, "", true, "png");
-core.wait(2);
-core.setGuiVisible(true);
-core.debug("starmap export: done — now run tools/starmap_prepare.py on the PNG");
+
+function shot(name) {
+	core.wait(3);  // layers fade in and out
+	core.screenshot(name, false, "", true, "png");
+	core.wait(1);
+}
+
+MilkyWay.setFlagShow(false);
+// Stellarium writes a red "script running" notice over the sky for its first
+// seconds; it was once baked into the map. The tool also checks for it.
+core.wait(15);
+shot("starmap_stars");
+StarMgr.setFlagStars(false);
+shot("starmap_blank");
+if (WITH_MILKY_WAY) {
+	MilkyWay.setFlagShow(true);
+	MilkyWay.setIntensity(2.5);
+	shot("starmap_mw_lo");
+	MilkyWay.setIntensity(9.0);
+	shot("starmap_mw_hi");
+}
+core.quitStellarium();

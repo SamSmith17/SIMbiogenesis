@@ -2549,6 +2549,8 @@ func _apply_advanced_rendering_toggles() -> void :
 		user_density = FogOptics.volumetric_density_for_amount( fog_amount )
 	# Fog fades its ambient lift at night or the froxel frustum glows as a box.
 	var night_fade : float = lerpf( 0.8, 0.0, _vegetation_night_factor )
+	# How much of the fog the moon lights. All of it, except the god rays' own thin haze (below).
+	var moon_fog : float = 1.0
 	if haz_vol :
 		env.volumetric_fog_density = maxf( float( _hazard_vol[ "vol_density" ] ), user_density )
 		env.volumetric_fog_length = float( _hazard_vol[ "vol_length" ] )
@@ -2586,6 +2588,10 @@ func _apply_advanced_rendering_toggles() -> void :
 			# Tie god ray visibility to cloud cover so beams only show when clouds occlude
 			var ray_energy = 1.5 + (clouds_weight * 2.5)
 			sun.light_volumetric_fog_energy = ray_energy
+		# That haze is there for the SUN's shafts. Lit by the moon it is no shaft, just a wide beige
+		# patch on the night sky around a high moon. Only the fog the player asked for catches moonlight.
+		if not ground_fog_on :
+			moon_fog = smoothstep( god_ray_density, god_ray_density * 4.0, user_density )
 	else :
 		# Plain volumetric fog: the slider IS the density (0 = none). Writes the
 		# whole parameter set, so nothing a dust wall or god rays left behind
@@ -2604,6 +2610,8 @@ func _apply_advanced_rendering_toggles() -> void :
 		env.volumetric_fog_sky_affect = 1.0
 		if is_instance_valid( sun ) :
 			sun.light_volumetric_fog_energy = 0.0 if soi_ct else 1.0
+	if is_instance_valid( moon ) :
+		moon.light_volumetric_fog_energy = moon_fog
 	if ground_fog_on :
 		# A low sun is ~2000-3500 K; its beam scattering through a thick fog
 		# volume tints the whole valley mustard yellow. Fog droplets scatter all

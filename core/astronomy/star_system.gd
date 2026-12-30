@@ -39,8 +39,8 @@ class_name StarSystem
 
 @export_group("Appearance")
 
-## Star brightness multiplier (maps to shader opacity).
-@export_range(0.0, 3.0, 0.1) var stars_brightness : float = 1.0 :
+## Brightness of the stars alone; the Milky Way has its own (milkyway_gain).
+@export_range(0.0, 8.0, 0.1) var stars_brightness : float = 1.0 :
 	set(value):
 		stars_brightness = value
 		_push_params()
@@ -63,16 +63,14 @@ class_name StarSystem
 		stars_glow = value
 		_push_params()
 
-## Contrast curve on the map's luminance (pow). 2.2 was tuned to crush the old
-## export's airglow noise; the prep tool black-floors the map now, and at 2.2 a
-## 2nd-magnitude star (Polaris!) rendered below 0.1 and the Milky Way vanished.
-@export_range(1.0, 4.0, 0.05) var stars_contrast : float = 1.4 :
+## Power curve on the stars: above 1 the faint ones fall away (at 2.2 even
+## Polaris nearly vanished), below 1 they come up toward the bright ones.
+@export_range(0.3, 4.0, 0.05) var stars_contrast : float = 1.4 :
 	set(value):
 		stars_contrast = value
 		_push_params()
 
-## Luminance below which the map reads as background (trims residual airglow;
-## the prep tool already black-floors the export).
+## Stars fainter than this are not drawn.
 @export_range(0.0, 0.3, 0.005) var stars_background_cut : float = 0.02 :
 	set(value):
 		stars_background_cut = value
@@ -109,8 +107,9 @@ class_name StarSystem
 		stars_wash = value
 		_push_params()
 
-## Milky Way (the diffuse part of the map) gain and colour saturation.
-@export_range(0.0, 4.0, 0.05) var milkyway_gain : float = 1.3 :
+## Milky Way brightness and colour saturation. It is a map of its own, so
+## neither this nor stars_brightness touches the other.
+@export_range(0.0, 8.0, 0.05) var milkyway_gain : float = 1.3 :
 	set(value):
 		milkyway_gain = value
 		_push_params()
@@ -167,6 +166,11 @@ class_name StarSystem
 		zodiac_show_ecliptic = value
 		_push_params()
 
+## The Milky Way alone, from the same Stellarium session as the star maps
+## (tools/starmap_export.py), so it is sampled through THEIR registration.
+const MILKYWAY_TEXTURE := "res://assets/sky/milkyway_equirect_4k.png"
+var _milkyway_texture : Texture2D = null
+
 const ZODIAC_TEXTURE := "res://assets/sky/zodiac_overlay_8k.png"
 var _zodiac_texture : Texture2D = null
 
@@ -213,7 +217,8 @@ const RENDERED_REFERENCE_STARS := ["polaris", "dubhe", "betelgeuse", "rigel", "s
 const CONFIG_PATH := "user://star_calibration.cfg"
 ## Config keys older than this carried RA/Dec/flip/scale/drift "calibration"
 ## that no longer exists; a lower version is migrated (keys erased) on load.
-const CALIBRATION_VERSION := 2
+## Version 3: brightness no longer multiplies the Milky Way.
+const CALIBRATION_VERSION := 3
 ## `contrast` and `glow` are dropped too: their v1 values were tuned to hide the
 ## old export's noise and make the clean map's Milky Way and Polaris disappear.
 const LEGACY_CONFIG_KEYS := ["north_offset", "declination_offset", "flip_vertical",
@@ -327,8 +332,32 @@ func _push_texture() -> void:
 		_setp(mat, "zodiac_texture", _zodiac_texture)
 	if mat and stars_texture:
 		_setp(mat, "stars_texture", stars_texture)
-		_setp(mat, "stars_texture_soft", stars_texture)
+		_push_layers(mat)
 		_push_registration(mat)
+
+## Which picture holds what. A star map whose sidecar says "stars" gets the
+## Milky Way from its own map; any other upload has both baked in, and the
+## shader tells them apart by brightness as well as one picture allows.
+func _push_layers(mat: ShaderMaterial) -> void:
+	var combined := str(registration.get("content", "combined")) != "stars"
+	_setp(mat, "stars_combined", 1.0 if combined else 0.0)
+	if combined:
+		_setp(mat, "stars_texture_soft", stars_texture)
+	var own_mw := not combined and _milkyway_texture != null and _milkyway_fits()
+	if own_mw:
+		_setp(mat, "milkyway_texture", _milkyway_texture)
+	_setp(mat, "milkyway_on", 1.0 if own_mw else 0.0)
+
+## True when the Milky Way map lies the same way round as the stars in use.
+func _milkyway_fits() -> bool:
+	if _milkyway_registration.is_empty():
+		_milkyway_registration = StarSkyMath.load_registration(MILKYWAY_TEXTURE)
+	var m := _milkyway_registration
+	var off := absf(wrapf(float(m.ra_deg_at_u0) - float(registration.ra_deg_at_u0), -180.0, 180.0))
+	return off < 0.1 and int(m.ra_direction) == int(registration.ra_direction) \
+		and bool(m.north_up) == bool(registration.north_up)
+
+var _milkyway_registration : Dictionary = {}
 
 func _push_registration(mat: ShaderMaterial) -> void:
 	_setp(mat, "stars_ra_at_u0_deg", float(registration.get("ra_deg_at_u0", 0.0)))
@@ -381,7 +410,7 @@ func update_stars() -> void:
 
 	if stars_texture:
 		_setp(mat, "stars_texture", stars_texture)
-		_setp(mat, "stars_texture_soft", stars_texture)
+		_push_layers(mat)
 	if _zodiac_texture:
 		_setp(mat, "zodiac_texture", _zodiac_texture)
 	daylight_reveal = 0.0
@@ -526,9 +555,8 @@ func _load_calibration() -> void:
 	var err := config.load(CONFIG_PATH)
 	var loaded_texture := false
 	if err == OK:
-		var version : int = int(config.get_value("stars", "calibration_version", 1))
-		if version < CALIBRATION_VERSION:
-			_migrate_config(config)
+		if _migrate_config(config):
+			config.save(CONFIG_PATH)
 		stars_brightness = config.get_value("stars", "brightness", stars_brightness)
 		stars_twinkle = config.get_value("stars", "twinkle", stars_twinkle)
 		stars_horizon_fade = config.get_value("stars", "horizon_fade", stars_horizon_fade)
@@ -559,6 +587,8 @@ func _load_calibration() -> void:
 			loaded_texture = _load_texture_from_file(tex_path)
 	if not loaded_texture:
 		_load_default_texture()
+	if ResourceLoader.exists(MILKYWAY_TEXTURE):
+		_milkyway_texture = load(MILKYWAY_TEXTURE) as Texture2D
 	if ResourceLoader.exists(ZODIAC_TEXTURE):
 		_zodiac_texture = load(ZODIAC_TEXTURE) as Texture2D
 	_push_texture()
@@ -588,14 +618,26 @@ func set_texture_quality(quality: String) -> void:
 ## v1 -> v2: the RA/Dec/flip/scale/drift keys described a workaround for a
 ## shader bug that no longer exists, and an uploaded copy of the old GUI-baked
 ## map cannot be right without them — so the upload pointer goes too.
-func _migrate_config(config: ConfigFile) -> void:
-	for key in LEGACY_CONFIG_KEYS:
-		if config.has_section_key("stars", key):
-			config.erase_section_key("stars", key)
-	if config.has_section_key("stars", "texture_path"):
-		config.erase_section_key("stars", "texture_path")
+## v2 -> v3: the Milky Way used to be drawn at its own gain TIMES the star
+## brightness. The product becomes its gain, so it looks as it did.
+## Every writer of CONFIG_PATH calls this first, or the version it stamps would
+## skip the step. Returns true when the config changed (the caller saves).
+static func _migrate_config(config: ConfigFile) -> bool:
+	var version : int = int(config.get_value("stars", "calibration_version", 1))
+	if version >= CALIBRATION_VERSION or not config.has_section("stars"):
+		return false
+	if version < 2:
+		for key in LEGACY_CONFIG_KEYS:
+			if config.has_section_key("stars", key):
+				config.erase_section_key("stars", key)
+		if config.has_section_key("stars", "texture_path"):
+			config.erase_section_key("stars", "texture_path")
+	if config.has_section_key("stars", "brightness"):
+		var gain := float(config.get_value("stars", "milkyway_gain", 1.3))
+		config.set_value("stars", "milkyway_gain",
+			clampf(gain * float(config.get_value("stars", "brightness")), 0.0, 8.0))
 	config.set_value("stars", "calibration_version", CALIBRATION_VERSION)
-	config.save(CONFIG_PATH)
+	return true
 
 ## Setting name (apply_settings / get_settings) -> key in the [stars] section.
 const SETTING_CFG_KEYS := {
@@ -619,6 +661,7 @@ const SETTING_CFG_KEYS := {
 static func store_settings(patch: Dictionary) -> void:
 	var config := ConfigFile.new()
 	config.load(CONFIG_PATH)
+	_migrate_config(config)
 	config.set_value("stars", "calibration_version", CALIBRATION_VERSION)
 	for key in patch:
 		if SETTING_CFG_KEYS.has(key):
@@ -633,6 +676,7 @@ static func saved_settings() -> Dictionary:
 	var config := ConfigFile.new()
 	if config.load(CONFIG_PATH) != OK:
 		return out
+	_migrate_config(config)
 	for key in SETTING_CFG_KEYS:
 		var ck: String = SETTING_CFG_KEYS[key]
 		if config.has_section_key("stars", ck):
