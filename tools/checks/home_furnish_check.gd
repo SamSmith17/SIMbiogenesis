@@ -221,18 +221,18 @@ func run(main: Node, harness: Node) -> Dictionary:
 	_ok(not kitchen_sp.is_empty(), "the kitchen is a tagged space the people can choose")
 	await _shot(vp, "02_kitchen")
 
-	# --- 4. A fixture in a room of the wrong kind says why.
+	# --- 4. A fixture in a room of another kind is placed all the same.
 	var stoves0 := 0
 	for it0: Dictionary in ui.furniture():
 		if str(it0.get("catalog", "")) == "stove":
 			stoves0 += 1
 	_ok(await _place(ui, tree, vp, "fx_stove", Vector2(-2.5, -1.0)), "a stove dragged into the living room")
-	_ok(ui.status_text().find("kitchen") >= 0, "it is refused in words (%s)" % ui.status_text())
+	# Room types never refuse furniture: it stands there as a piece of its own.
 	var stoves1 := 0
 	for it1: Dictionary in ui.furniture():
 		if str(it1.get("catalog", "")) == "stove":
 			stoves1 += 1
-	_ok(stoves1 == stoves0, "and not placed")
+	_ok(stoves1 == stoves0 + 1, "and it is placed there (%d -> %d)" % [stoves0, stoves1])
 
 	# --- 5. Equipment: a battery bank, a water heater, an inverter on a wall.
 	_ok(await _place(ui, tree, vp, "mod_battery_bank", Vector2(-4.2, 3.0)), "Battery bank dragged in")
@@ -281,8 +281,8 @@ func run(main: Node, harness: Node) -> Dictionary:
 	_ok(str(PlacedPropHosts.link_of(rec3).get("id", "")) == pid, "it is still mounted on the house")
 
 	# --- 8. Complaints: a chair in the kitchen door's swing, an inverter hanging on nothing.
-	_ok(await _place(ui, tree, vp, "fx_chair", Vector2(0.45, -1.95)), "a chair (needs a dining room) dragged by the kitchen door: refused here")
-	_ok(cv.tool == "furnish" and cv.drop_view.is_empty(), "the refusal leaves the tool and no outline")
+	# (a dining chair would be placed here too now: room types never refuse furniture)
+	_ok(cv.tool == "furnish" and cv.drop_view.is_empty(), "the tool is still Furnish, with no outline")
 	_ok(await _place(ui, tree, vp, "mod_flat_chair", Vector2(0.55, -1.95)), "the flat-pack chair dragged in")
 	await _frames(tree, 10)
 	var chair := _item(ui, "flat_chair")

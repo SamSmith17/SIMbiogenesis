@@ -4,7 +4,7 @@ extends SceneTree
 ## porches and pergolas as plan objects. Run (after --import):
 ##   Godot --headless --path . --script core/house/house_outdoor_selftest.gd
 
-const EXPECTED_CHECKS := 202
+const EXPECTED_CHECKS := 208
 
 ## Pins of a plan with NO outdoor objects (taken before this phase): the
 ## storey meshes' vertex hashes and the collision mesh [hash, triangles], per
@@ -482,6 +482,33 @@ func _test_pergola_porch() -> void:
 	var porch := HouseOutdoor.add(d2, "porch", HouseOutdoor.rect(Vector2(0.5, 4.0), Vector2(4.5, 5.8)))
 	var pcs := HouseOutdoor.porch_pieces(d2, HouseDoc.wall_top_m(d2))
 	_ok(pcs.size() == 1 and str(pcs[0]["kind"]) == "porch", "a porch makes one roof piece")
+	# a porch drawn to the wall's centre line (0.1 m inside the outer face) still stands
+	# against the house, and a second porch does not take its roof away
+	var dq := _house("straight", 1)
+	var fp3 := HouseDoc.footprint(dq)
+	var zmax := -INF
+	for q: Vector2 in fp3:
+		zmax = maxf(zmax, q.y)
+	var p_in := HouseOutdoor.add(dq, "porch", HouseOutdoor.rect(Vector2(0.5, zmax), Vector2(2.6, zmax + 1.8)))
+	var o_in := HouseOutdoor.find(dq, p_in)
+	var moved: Array = []
+	for c: Variant in o_in["poly"]:
+		moved.append([float(c[0]), float(c[1]) - 0.1 if absf(float(c[1]) - zmax) < 0.05 else float(c[1])])
+	o_in["poly"] = moved
+	_ok(HouseOutdoor.house_edges(dq, o_in).size() == 1, "a porch whose edge is 0.1 m inside the wall face is on the house")
+	_ok(HouseOutdoor.porch_pieces(dq, HouseDoc.wall_top_m(dq)).size() == 1, "and has its roof piece")
+	HouseOutdoor.add(dq, "porch", HouseOutdoor.rect(Vector2(3.4, zmax), Vector2(4.5, zmax + 1.5)))
+	_ok(HouseOutdoor.porch_pieces(dq, HouseDoc.wall_top_m(dq)).size() == 2, "a second porch leaves the first one's roof")
+	var far_id := HouseOutdoor.add(dq, "deck", HouseOutdoor.rect(Vector2(0.5, zmax + 5.0), Vector2(3.0, zmax + 7.0)))
+	_ok(HouseOutdoor.house_edges(dq, HouseOutdoor.find(dq, far_id)).is_empty(), "a deck out in the yard is not on the house")
+	# the overhead service: needs the key, a pole and a meter
+	_ok(HouseServiceDrop.plan_for({"plan": dq, "service_drop": {"on": true, "pole": [2.0, 20.0]}}).is_empty(), "no meter, no service drop")
+	var wp := HouseServiceDrop.wire_points(Vector3(0, 8, 0), Vector3(0, 4, 15))
+	var low_y := INF
+	for q3: Vector3 in wp:
+		low_y = minf(low_y, q3.y)
+	_ok(wp.size() == HouseServiceDrop.SEGS + 1 and wp[0].is_equal_approx(Vector3(0, 8, 0)) and wp[wp.size() - 1].is_equal_approx(Vector3(0, 4, 15))
+		and low_y > 3.4, "the service wire runs tie to head with a little sag (lowest %.2f)" % low_y)
 	var eaves := HouseRoofEdit.eaves_for(d2)
 	var model := RoofPieces.model(pcs, eaves, 0.0)
 	var outer := RoofPieces.height_at(model, Vector2(2.5, 5.7))

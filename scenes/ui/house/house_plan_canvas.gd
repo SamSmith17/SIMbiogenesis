@@ -28,6 +28,8 @@ signal furnish_place(pick: String, centre: Vector2, yaw_deg: float)
 signal furnish_move(uid: String, centre: Vector2, yaw_deg: float)
 signal furnish_remove(uid: String)
 signal furnish_selected(uid: String)
+signal furn_resize(uid: String, size: Vector2, centre: Vector2, height: float)   ## a handle pulled a piece to a new size
+signal tool_wanted(tool_id: String)   ## Select pressed on a thing another tool owns (furniture, a deck)
 signal furn_dropped(pick: String, centre: Vector2, yaw_deg: float)   ## a card dropped on a place that takes it
 signal furn_drop_refused(pick: String, centre: Vector2, yaw_deg: float, verdict: Dictionary)   ## ... on a room the wrong type
 signal service_place(kind: String, p: Vector2)
@@ -126,6 +128,8 @@ var furn_sel := ""
 var drop_ctl: RefCounted = null
 var drop_view: Dictionary = {}
 var _furn_drag: Dictionary = {}
+const HANDLE_OUT_PX := 13.0
+const HANDLE_PICK_PX := 9.0
 
 
 func _ready() -> void:
@@ -227,7 +231,7 @@ func set_tool(t: String) -> void:
 func tool_hint() -> String:
 	match tool:
 		"select":
-			return "Click to select · drag a corner, a wall, a door or a stair to move it · Delete removes it"
+			return "Click anything to select it · drag it to move it · drag a yellow square to resize it · Delete removes it"
 		"wall":
 			return "Click to start a wall, click again to carry on · type a length and Enter · double-click or Esc ends"
 		"room":
@@ -480,7 +484,30 @@ func _on_press(mb: InputEventMouseButton) -> void:
 	var pl := plan()
 	match tool:
 		"select":
+			var hd := _plan_handle_at(mb.position)
+			if not hd.is_empty():
+				_drag = {"mode": "handle", "id": str(sel.get("id", "")), "h": hd["h"], "out": hd["out"],
+					"base": doc.duplicate(true), "from": p, "started": false, "corner": -1}
+				queue_redraw()
+				return
 			var pk := HousePlanEdit.pick_doc(doc, si, p, _tol())
+			# Select picks anything: a piece of furniture or a deck under the pointer
+			# hands over to the tool that owns it, and the press carries on there.
+			if pk.is_empty() or ["room", "zone", "void"].has(str(pk.get("kind", ""))):
+				if not _furn_at(p).is_empty():
+					_set_sel({})
+					tool_wanted.emit("furnish")
+					_press_s = mb.position
+					_furnish_press(p)
+					queue_redraw()
+					return
+				if pk.is_empty() and not _out_pick_here(p).is_empty():
+					_set_sel({})
+					tool_wanted.emit("outside")
+					_press_s = mb.position
+					_out_press(p, mods)
+					queue_redraw()
+					return
 			_set_sel(pk)
 			if pk.is_empty():
 				_pan_mode = true
@@ -674,8 +701,75 @@ func _drag_motion(mm: InputEventMouseMotion, p: Vector2, mods: Dictionary) -> vo
 			HousePlanEdit.move_stair(doc, str(_drag["id"]), at0 + dl)
 		"zone", "zone_corner":
 			_zone_drag_to(bpl, p, mods)
+		"handle":
+			_handle_drag_to(p, mods)
 	_rev += 1
 	changed.emit()
+
+
+## A resize handle of the selected wall, opening or stair pulled to p (HouseHandles'
+## own rule, the one the 3D view uses).
+func _handle_drag_to(p: Vector2, mods: Dictionary) -> void:
+	var out: Vector2 = _drag["out"]
+	var t := (p - (_drag["from"] as Vector2)).dot(out)
+	if not bool(mods.get("alt", false)):
+		t = snappedf(t, HousePlanEdit.FINE_M if bool(mods.get("ctrl", false)) else 0.05)
+	var state := {"doc": doc, "spec": outside_spec, "items": [], "pieces": []}
+	if HouseHandles.apply(state, _drag["h"], t):
+		status.emit(HouseHandles.readout(state, _drag["h"]))
+
+
+## The handles of what is selected, on the plan: [{h, out, s: screen point, round}].
+## A wall's, an opening's or a stair's stand HANDLE_OUT_PX out from the thing, so a
+## press on the thing itself still moves it.
+func _plan_handles() -> Array:
+	var pk := {}
+	var off := HANDLE_OUT_PX
+	if furn_sel != "" and (tool == "furnish" or tool == "select"):
+		pk = {"kind": "furn", "id": furn_sel, "storey": si}
+		off = 0.0
+		# a small piece (a chair) seen from far: its edge handles would cover its middle,
+		# and a press meant to move it would resize it. Stand them off instead.
+		var fit := furn_item(furn_sel)
+		if fit.get("size") is Vector2:
+			var ppm := (to_screen(Vector2(1, 0)) - to_screen(Vector2.ZERO)).length()
+			var fs: Vector2 = fit["size"]
+			if minf(fs.x, fs.y) * 0.5 * ppm < HANDLE_PICK_PX * 2.2:
+				off = HANDLE_OUT_PX
+	elif tool == "select" and ["wall", "opening", "stair"].has(str(sel.get("kind", ""))):
+		pk = {"kind": str(sel["kind"]), "id": str(sel["id"]), "storey": si}
+	if pk.is_empty():
+		return []
+	var out: Array = []
+	for m: Dictionary in HouseHandles.plan_marks(pk, doc, outside_spec, furn_items):
+		var o: Vector2 = m["out"]
+		out.append({"h": m["h"], "out": o, "round": bool(m["round"]), "s": to_screen(m["at"]) + o * off})
+	return out
+
+
+func _plan_handle_at(spos: Vector2) -> Dictionary:
+	var best := {}
+	var bd := HANDLE_PICK_PX
+	for e: Dictionary in _plan_handles():
+		var d := (e["s"] as Vector2).distance_to(spos)
+		if d <= bd:
+			bd = d
+			best = e
+	return best
+
+
+func _draw_plan_handles() -> void:
+	if not _furn_drag.is_empty() or (not _drag.is_empty() and bool(_drag.get("started", false))):
+		return
+	for e: Dictionary in _plan_handles():
+		var q: Vector2 = e["s"]
+		if bool(e["round"]):
+			draw_circle(q, 5.0, COL_SEL)
+			draw_arc(q, 5.0, 0.0, TAU, 16, COL_BG, 1.5, true)
+		else:
+			var r := Rect2(q - Vector2(4.5, 4.5), Vector2(9, 9))
+			draw_rect(r, COL_SEL)
+			draw_rect(r, COL_BG, false, 1.5)
 
 
 ## A zone drag: the whole zone, or one corner (snapped to wall faces and corners).
@@ -746,6 +840,8 @@ func _on_release(mb: InputEventMouseButton) -> void:
 							HousePlanEdit.move_stair(doc, str(_drag["id"]), at0 + dl)
 						"zone", "zone_corner":
 							_zone_drag_to(bpl, p, mods)
+						"handle":
+							_handle_drag_to(p, mods)
 					_end_edit()
 					_snap = {}
 					_done()
@@ -1135,12 +1231,11 @@ func _draw() -> void:
 		return
 	_draw_stairs()
 	_draw_furniture()
-	if furn_sel != "":
-		_draw_resize_marks({"kind": "furn", "id": furn_sel, "storey": si})
 	_draw_services()
 	if show_dims and zoom >= LABEL_MIN_ZOOM:
 		_draw_dims(pl)
 	_draw_selection(pl)
+	_draw_plan_handles()
 	_draw_draft(pl)
 	_draw_scale_bar()
 
@@ -1976,6 +2071,10 @@ func _furn_at(p: Vector2) -> Dictionary:
 
 
 func _furnish_press(p: Vector2) -> void:
+	var hd := _plan_handle_at(_press_s) if _press_s != Vector2.INF else {}
+	if not hd.is_empty() and str((hd["h"] as Dictionary)["kind"]) == "furn":
+		_furn_drag = {"uid": furn_sel, "from": p, "resize": hd["h"], "out": hd["out"], "started": false}
+		return
 	var it := _furn_at(p)
 	if it.is_empty():
 		select_furn("")
@@ -1995,6 +2094,22 @@ func _furnish_motion(mm: InputEventMouseMotion, p: Vector2, left: bool) -> void:
 		var it := furn_item(str(_furn_drag["uid"]))
 		if it.is_empty():
 			return
+		if _furn_drag.has("resize"):
+			# a handle: HouseHandles' rule on a copy; the release makes the one edit
+			var h: Dictionary = _furn_drag["resize"]
+			var cp := it.duplicate(true)
+			var dl := p - (_furn_drag["from"] as Vector2)
+			var tv: Variant = Vector2(snappedf(dl.x, 0.05), snappedf(dl.y, 0.05))
+			if str(h["mode"]) != "plane":
+				tv = snappedf(dl.dot(_furn_drag["out"] as Vector2), 0.05)
+			var state := {"doc": doc, "items": [cp]}
+			HouseHandles.apply(state, h, tv)
+			_furn_drag["size"] = cp["size"]
+			_furn_drag["now"] = cp["centre"]
+			_furn_drag["yaw"] = float(it["yaw"])
+			status.emit("%s x %s" % [HousePlanEdit.format_length((cp["size"] as Vector2).x), HousePlanEdit.format_length((cp["size"] as Vector2).y)])
+			queue_redraw()
+			return
 		var c: Vector2 = (_furn_drag["centre"] as Vector2) + (p - (_furn_drag["from"] as Vector2))
 		var r := HouseRooms.back_snap(plan(), c, it["size"], float(it["yaw"]), it["back"], HouseRooms.BACK_TOL_M, false) \
 			if not mm.alt_pressed else {"centre": c, "yaw_deg": float(it["yaw"])}
@@ -2010,7 +2125,10 @@ func _furnish_release(_p: Vector2) -> void:
 		return
 	var d := _furn_drag
 	_furn_drag = {}
-	if bool(d.get("started", false)) and d.has("now"):
+	if bool(d.get("started", false)) and d.has("resize"):
+		if d.has("size"):
+			furn_resize.emit(str(d["uid"]), d["size"], d["now"], -1.0)
+	elif bool(d.get("started", false)) and d.has("now"):
 		furnish_move.emit(str(d["uid"]), d["now"], float(d["yaw"]))
 	queue_redraw()
 
@@ -2025,7 +2143,10 @@ func _draw_furniture() -> void:
 		if not _furn_drag.is_empty() and str(_furn_drag["uid"]) == uid and _furn_drag.has("now"):
 			c = _furn_drag["now"]
 			yaw = float(_furn_drag["yaw"])
-		_furn_shape(c, it["size"], yaw, it["back"], bool(furn_warn.get(uid, false)), uid == furn_sel,
+		var fsz: Vector2 = it["size"]
+		if not _furn_drag.is_empty() and str(_furn_drag["uid"]) == uid and _furn_drag.has("size"):
+			fsz = _furn_drag["size"]
+		_furn_shape(c, fsz, yaw, it["back"], bool(furn_warn.get(uid, false)), uid == furn_sel,
 			str(it["label"]), bool(it.get("wall", false)))
 	_draw_drop()
 

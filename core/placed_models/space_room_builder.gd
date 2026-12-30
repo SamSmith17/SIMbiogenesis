@@ -102,6 +102,21 @@ static func draw_fixture(buckets: Dictionary, fix: Dictionary) -> void:
 			for lx in [-1.0, 1.0]:
 				_box(buckets, xf, WOOD, Vector3(0.06, SEAT_H - 0.03, d * 0.9),
 					Vector3(lx * (w * 0.5 - 0.2), (SEAT_H - 0.03) * 0.5, 0))
+		"table" when str((fix.get("params", {}) as Dictionary).get("style", "")) == "island":
+			# A kitchen island: a butcher-block top on a dark base, a cupboard at one end
+			# and open shelves at the other.
+			var ih := maxf(h, 0.92)
+			var base := Color(0.20, 0.17, 0.15)
+			_box(buckets, xf, Color(0.72, 0.52, 0.30), Vector3(w + 0.06, 0.05, d + 0.06), Vector3(0, ih - 0.025, 0))
+			for lx in [-1.0, 1.0]:
+				_box(buckets, xf, base, Vector3(0.04, ih - 0.05, d - 0.04), Vector3(lx * (w * 0.5 - 0.04), (ih - 0.05) * 0.5, 0))
+			_box(buckets, xf, base, Vector3(w * 0.5 - 0.06, ih - 0.13, d - 0.06), Vector3(-w * 0.25, 0.08 + (ih - 0.13) * 0.5, 0))
+			_box(buckets, xf, STEEL, Vector3(0.14, 0.02, 0.02), Vector3(-w * 0.25, ih * 0.62, d * 0.5 - 0.02))
+			_box(buckets, xf, STEEL, Vector3(0.14, 0.02, 0.02), Vector3(-w * 0.25, ih * 0.62, -d * 0.5 + 0.02))
+			for k in 2:
+				var sy := 0.1 + (ih - 0.2) * float(k) / 2.0
+				_box(buckets, xf, base.lightened(0.12), Vector3(w * 0.5 - 0.04, 0.03, d - 0.06), Vector3(w * 0.25 - 0.02, sy, 0))
+				_box(buckets, xf, WHITE, Vector3(0.22, 0.1, 0.22), Vector3(w * 0.25 - 0.14, sy + 0.065, 0.04))
 		"table":
 			_box(buckets, xf, WOOD_LIGHT, Vector3(w, 0.05, d), Vector3(0, h - 0.025, 0))
 			for lx in [-1.0, 1.0]:
@@ -150,7 +165,10 @@ static func draw_fixture(buckets: Dictionary, fix: Dictionary) -> void:
 		_:
 			# Kitchen counters: a cabinet with a top, and what marks its job.
 			var look := str(row.get("look", "counter"))
-			_box(buckets, xf, WOOD, Vector3(w, h - 0.04, d - 0.05), Vector3(0, (h - 0.04) * 0.5, 0))
+			if str((fix.get("params", {}) as Dictionary).get("style", "")) == "cabinet":
+				_cabinet_fronts(buckets, xf, w, d, h, look)
+			else:
+				_box(buckets, xf, WOOD, Vector3(w, h - 0.04, d - 0.05), Vector3(0, (h - 0.04) * 0.5, 0))
 			_box(buckets, xf, TOP, Vector3(w + 0.04, 0.04, d + 0.02), Vector3(0, h - 0.02, 0))
 			if look == "stove":
 				_box(buckets, xf, DARK, Vector3(w * 0.75, 0.06, d * 0.7), Vector3(0, h + 0.03, 0))
@@ -167,6 +185,50 @@ static func draw_fixture(buckets: Dictionary, fix: Dictionary) -> void:
 			elif look == "appliance":
 				_box(buckets, xf, STEEL, Vector3(0.26, 0.24, 0.26), Vector3(0, h + 0.12, 0))
 				_box(buckets, xf, DARK, Vector3(0.18, 0.1, 0.02), Vector3(0, h + 0.12, 0.14))
+
+
+const DOOR_BAY := 0.45
+
+## A counter's body as fitted cupboards (params.style "cabinet"), as HomeFurniture's base
+## cabinet: a kick board, a drawer over a framed door in every bay. A sink has a false
+## drawer front, a stove an oven door.
+static func _cabinet_fronts(buckets: Dictionary, xf: Transform3D, w: float, d: float, h: float, look: String) -> void:
+	var kick := 0.1
+	var bd := d - 0.05
+	var top := h - 0.04
+	var fz := bd * 0.5
+	var back := WOOD.darkened(0.4)
+	_box(buckets, xf, DARK, Vector3(w, kick, bd - 0.1), Vector3(0, kick * 0.5, -0.05))
+	_box(buckets, xf, back, Vector3(w, top - kick, bd), Vector3(0, (top + kick) * 0.5, 0))
+	if look == "stove":
+		var oh := top - kick - 0.13
+		_box(buckets, xf, STEEL, Vector3(w - 0.008, 0.11, 0.022), Vector3(0, top - 0.067, fz + 0.011))
+		_box(buckets, xf, STEEL, Vector3(w - 0.008, oh, 0.022), Vector3(0, kick + oh * 0.5, fz + 0.011))
+		_box(buckets, xf, DARK, Vector3(w * 0.7, oh * 0.5, 0.004), Vector3(0, kick + oh * 0.48, fz + 0.024))
+		_box(buckets, xf, DARK, Vector3(w * 0.8, 0.02, 0.025), Vector3(0, kick + oh - 0.05, fz + 0.04))
+		for k in 5:
+			_box(buckets, xf, DARK, Vector3(0.035, 0.035, 0.025), Vector3(w * 0.16 * (float(k) - 2.0), top - 0.067, fz + 0.034))
+		return
+	var n := maxi(1, int(round(w / DOOR_BAY)))
+	var bay := w / float(n)
+	var dh := 0.15
+	var y1 := top - 0.012
+	var door_h := y1 - dh - 0.008 - kick
+	var yc := kick + door_h * 0.5
+	const RIM := 0.055
+	for i in n:
+		var x := -w * 0.5 + bay * (float(i) + 0.5)
+		var bw := bay - 0.008
+		_box(buckets, xf, WOOD, Vector3(bw, dh, 0.022), Vector3(x, y1 - dh * 0.5, fz + 0.011))
+		if look != "sink":
+			_box(buckets, xf, STEEL, Vector3(minf(0.13, bw * 0.5), 0.012, 0.02), Vector3(x, y1 - dh * 0.5, fz + 0.032))
+		_box(buckets, xf, WOOD.darkened(0.08), Vector3(bw, door_h, 0.012), Vector3(x, yc, fz + 0.006))
+		for sx: float in [-1.0, 1.0]:
+			_box(buckets, xf, WOOD, Vector3(RIM, door_h, 0.012), Vector3(x + sx * (bw - RIM) * 0.5, yc, fz + 0.016))
+			_box(buckets, xf, WOOD, Vector3(bw - RIM * 2.0, RIM, 0.012), Vector3(x, yc + sx * (door_h - RIM) * 0.5, fz + 0.016))
+		var right := i % 2 == 0 and not (n > 1 and n % 2 == 1 and i == n - 1)
+		_box(buckets, xf, STEEL, Vector3(0.012, 0.12, 0.02),
+			Vector3(x + (bw * 0.5 - 0.035) * (1.0 if right else -1.0), kick + door_h - 0.13, fz + 0.032))
 
 
 ## A floor, walls and a roof parented on `root`, drawn into `buckets` when

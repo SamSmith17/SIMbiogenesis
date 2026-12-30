@@ -61,7 +61,28 @@ static func row(id: String) -> Dictionary:
 				return r
 	if id.begins_with("hf_"):
 		return home_row(HomeFurniture.kind_of_module(id))
+	if id.begins_with(FIXTURE_PREFIX):
+		return fixture_row(id.substr(FIXTURE_PREFIX.length()))
 	return {}
+
+
+## A room fixture (a fridge, a stove, a chair) standing on its own, outside a room of
+## its kind: a one-fixture room prop, like the water heater. `fx_<catalog id>`.
+const FIXTURE_PREFIX := "fx_"
+
+
+static func fixture_module_id(catalog: String) -> String:
+	return FIXTURE_PREFIX + catalog
+
+
+static func fixture_row(catalog: String) -> Dictionary:
+	var fr := SpaceFixtureCatalog.row(catalog)
+	if fr.is_empty():
+		return {}
+	return {"id": fixture_module_id(catalog), "label": str(fr["label"]), "group": "fixture",
+		"model_id": "space_room", "fixture": catalog, "size": (fr["size"] as Array).duplicate(),
+		"wall": false, "icon": str(fr.get("icon", "box")), "tip": str(fr.get("tip", "")),
+		"resizable": not SpaceFixtureCatalog.resizable_of(catalog).is_empty()}
 
 
 ## A HomeFurniture kind as a module row ({} when unknown).
@@ -151,9 +172,11 @@ static func record_extra(id: String) -> Dictionary:
 			return SpaceHosts._record_extra({"model_id": model_id, "id": "hm_%s" % id,
 				"library_id": str(r.get("library_id", "")), "params": {}})
 		"space_room":
-			return {"space_spec": SpaceDesign.normalize({"type": "utility", "shell": "none",
+			# the BODY at the prop's own point (a kitchen fixture's record is the cook's spot)
+			var fid := "fx_%s" % str(r["fixture"])
+			return {"space_spec": SpaceDesign.set_item_pose(SpaceDesign.normalize({"type": "utility", "shell": "none",
 				"name": str(r["label"]),
-				"fixtures": [{"id": "fx_%s" % str(r["fixture"]), "catalog": str(r["fixture"]), "x": 0.0, "z": 0.0}]})}
+				"fixtures": [{"id": fid, "catalog": str(r["fixture"]), "x": 0.0, "z": 0.0}]}), fid, 0.0, 0.0, 0.0)}
 		HomeFurniture.MODEL_ID:
 			var k := str(r.get("kind", ""))
 			return {HomeFurniture.KEY: HomeFurniture.resolve({"kind": k}), "collision_enabled": true}

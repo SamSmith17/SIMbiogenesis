@@ -163,13 +163,17 @@ static func pool_works(spec: Dictionary) -> Dictionary:
 	# retaining walls: the ground level before them and behind them
 	for pd: Dictionary in HouseBarriers.works(doc, HouseOutdoor.floor_step(spec)):
 		(out["pads"] as Array).append({"poly": _pairs(pd["poly"]), "y": lift + float(pd["y"]), "run": float(pd["run"])})
+	# a crawlspace under part of the house: the ground opened over it
+	var crawl := HouseCrawlspace.pit(spec)
+	if not crawl.is_empty():
+		(out["pits"] as Array).append(crawl)
 	return out
 
 
 ## The StructureEarthworks spec a house's design asks for; {} = none.
 static func earthworks_for(spec: Dictionary) -> Dictionary:
 	var doc: Variant = spec.get("plan")
-	var key := hash([spec.get(KEY), spec.get(BasementBuilder.KEY), spec.get("footprint"), spec.get("height_m"),
+	var key := hash([spec.get(KEY), spec.get(BasementBuilder.KEY), spec.get(HouseCrawlspace.KEY), spec.get("footprint"), spec.get("height_m"),
 		spec.get("base_y_offset_m"), spec.get("width_m"), spec.get("depth_m"), spec.get("wing"),
 		(doc as Dictionary).get("outdoor") if doc is Dictionary else null,
 		(doc as Dictionary).get("barriers") if doc is Dictionary else null,

@@ -933,13 +933,14 @@ func _test_facade_elements() -> void:
 	var nrm_ok := true
 	for i in verts.size():
 		var v := verts[i]
-		# Proud of the -Z wall, horizontally near the door, vertically 0..~2.11.
-		if v.z < -5.12 or v.z > -5.02 or absf(v.x) > 0.6 or v.y < -0.01 or v.y > 2.2:
+		# Its boards lie on the -Z wall (at -5) and the rest is inside the opening.
+		if v.z < -5.05 or v.z > -4.9 or absf(v.x) > 0.62 or v.y < -0.01 or v.y > 2.2:
 			pos_ok = false
-		if normals[i].distance_to(Vector3(0, 0, -1)) > 0.01:
+		if absf(v.x) > 0.501 and v.z > -4.999:
 			nrm_ok = false
-	_check("facade: door quad on wall", pos_ok)
-	_check("facade: normal faces outward", nrm_ok)
+	_check("facade: the door sits on and in its wall", pos_ok)
+	_check("facade: nothing beside the opening is buried in the wall", nrm_ok)
+	_check("facade: faces are wound to the front", _facade_winding_ok(mi) and normals.size() == verts.size())
 	mi.free()
 
 	# Oversized element clamps inside the wall rectangle.
@@ -961,7 +962,7 @@ func _test_facade_elements() -> void:
 
 ## F-057 Phase 0: a window of a floor plan is an open hole (frame only, no
 ## panel), and the new door / window styles draw. Counts the vertices of the
-## facade surface (6 per quad).
+## facade surface (6 per quad, 36 per board).
 ## Reference match pass: window grids, the triple and bay windows, the chimney's own
 ## place, size and material. Nothing changes for a house that uses none of them (the
 ## facade counts above and the chimney pin).
@@ -992,7 +993,7 @@ func _test_match_pass_look() -> void:
 	var reach_flat := _facade_reach(flat_mi)
 	var reach_bay := _facade_reach(bay_mi)
 	_check("match: a bay reaches its depth out from the wall", reach_bay > reach_flat + 0.3 and reach_bay < reach_flat + 0.6, "%f vs %f" % [reach_bay, reach_flat])
-	_check("match: bay triangles are wound to their normals, the way the facade's quads are", _facade_winding_ok(bay_mi) and _facade_winding_ok(flat_mi))
+	_check("match: facade triangles face the way their normals point (clockwise, Godot's front)", _facade_winding_ok(bay_mi) and _facade_winding_ok(flat_mi))
 	if flat_mi != null:
 		flat_mi.free()
 	if bay_mi != null:
@@ -1070,7 +1071,7 @@ func _facade_winding_ok(mi: MeshInstance3D) -> bool:
 		var i1 := t + 1 if idx == null else int(idx[t + 1])
 		var i2 := t + 2 if idx == null else int(idx[t + 2])
 		var c := (v[i1] - v[i0]).cross(v[i2] - v[i0])
-		if c.length() > 1e-9 and c.dot(nn[i0]) < -1e-9:
+		if c.length() > 1e-9 and c.dot(nn[i0]) > 1e-9:
 			return false
 	return true
 
@@ -1089,23 +1090,53 @@ func _facade_verts(elem: Dictionary) -> int:
 	return n
 
 
+## A window belongs to its wall: the casing lies on the face, the sash and the glass are in the
+## opening, and the pane that lights up reaches under the sash all round.
+func _test_window_seats() -> void:
+	var d := {"idx": 0, "points": _square_poly(5.0), "height_m": 8.0, "tags": {}, "roof": _roof_spec("flat")}
+	for bay: float in [0.0, 0.4]:
+		var e := {"kind": "window", "type": "window", "edge": 0, "u_m": 5.0, "v_m": 0.9, "w_m": 1.2, "h_m": 1.4,
+			"style": "double_hung", "from_plan": true, "bay_m": bay}
+		var mi := BuildingBuilder.build_single_building(d, {"elements": [e]}, _flat_grid(), GRID_RES, EXTENT_M, 0.0)
+		var on_wall := false
+		var clear_n := 0
+		for v in (mi.mesh.surface_get_arrays(2)[Mesh.ARRAY_VERTEX] as PackedVector3Array):
+			if absf(v.x) > 0.61 and absf(v.z + 5.0) < 1e-3:
+				on_wall = true
+			if v.z < -5.08 - bay:
+				clear_n += 1
+		_check("window: its casing starts at the wall and stays close (bay %.1f)" % bay, on_wall and clear_n == 0, "%d far out" % clear_n)
+		var pane: MeshInstance3D = null
+		for ch in mi.get_children():
+			if ch.has_meta("bld_glass"):
+				pane = ch
+		var size: Vector2 = (pane.mesh as QuadMesh).size if pane != null else Vector2.ZERO
+		var sight := Vector2(1.2, 1.4) - Vector2.ONE * 2.0 * (BuildingBuilder.JAMB_W_M + BuildingBuilder.SASH_W_M)
+		_check("window: the glass fills the sash and stays in the opening (bay %.1f)" % bay,
+			size.x > sight.x + 0.04 and size.y > sight.y + 0.04 and size.x < 1.2 and size.y < 1.4, str(size))
+		_check("window: the glass is behind the face (bay %.1f)" % bay,
+			pane != null and pane.position.z > -5.0 - bay and pane.position.z < -4.9 - bay, str(pane.position if pane != null else Vector3.ZERO))
+		mi.free()
+
+
 func _test_plan_facade_styles() -> void:
 	var win := {"kind": "window", "edge": 0, "u_m": 5.0, "v_m": 0.9, "w_m": 1.2, "h_m": 1.2}
 	var plain := _facade_verts(win.merged({"style": "double_hung"}))
 	var planned := _facade_verts(win.merged({"style": "double_hung", "from_plan": true}))
-	_check("plan facade: a from_plan window emits only frame quads (one panel less)",
-		plain == 42 and planned == 36, "plain %d planned %d" % [plain, planned])
+	var fixed := _facade_verts(win.merged({"style": "fixed", "from_plan": true}))
+	_check("plan facade: a from_plan window has no panel behind its frame",
+		planned > 0 and plain == planned + 6, "plain %d planned %d" % [plain, planned])
 	_check("plan facade: a plain fixed window still emits its panel",
-		_facade_verts(win.merged({"style": "fixed"})) == 30)
+		_facade_verts(win.merged({"style": "fixed"})) == fixed + 6)
 	_check("plan facade: casement and slider draw the pair's mullion",
-		_facade_verts(win.merged({"style": "casement", "from_plan": true})) == 30
-		and _facade_verts(win.merged({"style": "slider", "from_plan": true})) == 30)
-	_check("plan facade: fixed draws like picture (frame only, no mullion)",
-		_facade_verts(win.merged({"style": "fixed", "from_plan": true})) == _facade_verts(win.merged({"style": "picture", "from_plan": true}))
-		and _facade_verts(win.merged({"style": "fixed", "from_plan": true})) == 24)
+		_facade_verts(win.merged({"style": "casement", "from_plan": true})) == fixed + 36
+		and _facade_verts(win.merged({"style": "slider", "from_plan": true})) == fixed + 36)
+	_check("plan facade: fixed draws like picture (no mullion)",
+		fixed == _facade_verts(win.merged({"style": "picture", "from_plan": true})))
+	_test_window_seats()
 	var door := {"kind": "door", "edge": 0, "u_m": 5.0, "v_m": 0.0, "w_m": 1.0, "h_m": 2.05}
 	_check("plan facade: a pocket door draws like sliding without the mid strip",
-		_facade_verts(door.merged({"style": "pocket"})) + 6 == _facade_verts(door.merged({"style": "sliding"})))
+		_facade_verts(door.merged({"style": "pocket"})) + 36 == _facade_verts(door.merged({"style": "sliding"})))
 	_check("plan facade: the new styles are listed after the old ones",
 		BuildingFeatures.DOOR_STYLES.slice(0, 4) == ["single", "double", "sliding", "garage"]
 		and BuildingFeatures.WINDOW_STYLES.slice(0, 3) == ["double_hung", "picture", "pair"]
@@ -1390,8 +1421,8 @@ func _test_designer() -> void:
 		_check("the area light aims out of the wall", aim.dot(Vector3(0, 0, -1)) > 0.7,
 			"aim %s" % aim)
 		_check("the area light matches the glass",
-			is_equal_approx(area.area_size.x, 0.9 * 0.85)
-			and is_equal_approx(area.area_size.y, 1.4 * 0.85),
+			is_equal_approx(area.area_size.x, 0.9 - BuildingBuilder.JAMB_W_M)
+			and is_equal_approx(area.area_size.y, 1.4 - BuildingBuilder.JAMB_W_M),
 			"size %s" % area.area_size)
 	lit.free()
 	var many_el: Array = []

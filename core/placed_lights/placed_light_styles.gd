@@ -85,6 +85,11 @@ const PRESETS := {
 		"fairy": {"label": "Fairy lights", "conduit": "led_fairy", "fields": {
 			"bulb_spacing_m": 0.15, "bulb_size": 0.018, "sag": 0.3, "wire_color": "59503a",
 			"color": "ffe0a6", "energy": 3.0, "continuous": false, "watts_per_m": 0.6}},
+		# Warm white C9 bulbs a foot apart on green wire, clipped along an eave: almost no
+		# sag. LED C9 is about 0.7 W a bulb (estimate).
+		"christmas": {"label": "Christmas lights (warm white C9)", "conduit": "led_fairy", "fields": {
+			"bulb_spacing_m": 0.3, "bulb_size": 0.032, "sag": 0.02, "wire_color": "1c2a1c",
+			"color": "ffd9a0", "energy": 2.4, "continuous": false, "watts_per_m": 2.3}},
 		"strip": {"label": "Pixel strip (60/m addressable)", "conduit": "led_strip", "fields": {
 			"bulb_spacing_m": 0.0167, "bulb_size": 0.01, "sag": 0.05, "wire_color": "d9d9cc",
 			"color": "ffffff", "energy": 2.0, "continuous": false, "watts_per_m": 14.0}},
@@ -158,14 +163,14 @@ const PRESETS := {
 const PRESET_ORDER := {
 	"omni": ["warm_bulb", "grow_blurple", "grow_full", "lantern", "brazier", "party_bulb", "area_5000k", "blacklight"],
 	"spot": ["uplight_par", "tree_uplight", "flood_4000k", "pin_spot"],
-	"string": ["patio", "fairy", "strip", "pixel_rainbow", "rope", "neon_flex",
+	"string": ["patio", "fairy", "christmas", "strip", "pixel_rainbow", "rope", "neon_flex",
 		"glass_neon", "el_wire"],
 	"mover": ["beam_sweep", "beam_color_fan", "spot_gobo", "wash_uplight", "skytracker",
 		"laser_fan_green", "laser_rgb_scan", "gobo_projector", "strobe"],
 }
 ## Back-compat alias (the string presets were the only ones in v3.0).
 const STRING_PRESETS: Dictionary = PRESETS["string"]
-const STRING_PRESET_ORDER: Array = ["patio", "fairy", "strip", "pixel_rainbow", "rope",
+const STRING_PRESET_ORDER: Array = ["patio", "fairy", "christmas", "strip", "pixel_rainbow", "rope",
 	"neon_flex", "glass_neon", "el_wire"]
 
 

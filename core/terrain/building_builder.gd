@@ -85,10 +85,19 @@ const SMALL_FOOTPRINT_M2 := 80.0
 ## imagery arrives late.
 const ORTHO_HALF_EXTENT_M := 500.0
 
-## Facade elements (doors/windows): flat quads slightly proud of the wall.
-const FACADE_PROUD_M := 0.04
-const FACADE_FRAME_PROUD_M := 0.08
+## Facade elements (doors / windows) are solid boards: the casing lies ON the wall and the
+## sash and glass sit back INSIDE its opening. Depths are from the wall's face, out positive.
 const FACADE_FRAME_W_M := 0.06
+const CASING_W_M := 0.09           ## the boards round an opening
+const CASING_OUT_M := 0.028
+const JAMB_W_M := 0.03             ## the frame lining the opening
+const JAMB_IN_M := -0.09
+const SASH_W_M := 0.045
+const SASH_BACK_M := -0.075
+const SASH_FRONT_M := -0.035
+const GLASS_AT_M := -0.055
+const SLAB_AT_M := -0.082          ## the panel of an opening with no room drawn behind it
+const DORMER_AT_M := 0.09          ## a dormer's wall has no hole: its window stands on it, this far out
 const DOOR_COLOR := Color(0.30, 0.19, 0.11)
 const WINDOW_COLOR := Color(0.52, 0.64, 0.74)
 const FACADE_SELECT_TINT := Color(1.0, 0.85, 0.3)
@@ -1235,6 +1244,8 @@ static func _attach_openings(host: MeshInstance3D, poly: PackedVector2Array, ele
 			continue
 		var item: Dictionary = el
 		var typ := BuildingFeatures.element_type(item)
+		if typ == "crawl":
+			continue        # only a hole in the foundation; HouseCrawlspace draws its door
 		var fr: Dictionary = _edge_frame(poly, int(item.get("edge", 0)))
 		if not fr["ok"]:
 			continue
@@ -1246,16 +1257,16 @@ static func _attach_openings(host: MeshInstance3D, poly: PackedVector2Array, ele
 			var w := float(item.get("w_m", 0.9))
 			var h := float(item.get("h_m", 1.4))
 			var v := float(item.get("v_m", 0.9))
-			var centre := Vector3(p0.x, base_y + v + h * 0.5, p0.y) + dir3 * u + out3 * 0.055
+			var centre := Vector3(p0.x, base_y + v + h * 0.5, p0.y) + dir3 * u \
+				+ out3 * (clampf(float(item.get("bay_m", 0.0)), 0.0, 1.2) + GLASS_AT_M)
 			var pane := MeshInstance3D.new()
 			pane.name = "Glass"
-			var box := BoxMesh.new()
-			box.size = Vector3(w * 0.85, h * 0.85, 0.01)
-			pane.mesh = box
-			var basis := Basis()
-			basis.x = dir3
-			basis.y = Vector3.UP
-			basis.z = out3
+			# the whole opening: its edges end inside the frame, so no gap shows round the pane
+			var glass_size := Vector2(w - JAMB_W_M, h - JAMB_W_M)
+			var sheet := QuadMesh.new()
+			sheet.size = glass_size
+			pane.mesh = sheet
+			var basis := Basis(Vector3.UP.cross(out3), Vector3.UP, out3)
 			pane.transform = Transform3D(basis, centre)
 			# Sky-reflecting glass (building_glass.gdshader); BuildingLightRig sets `lit`.
 			var mat := ShaderMaterial.new()
@@ -1271,7 +1282,7 @@ static func _attach_openings(host: MeshInstance3D, poly: PackedVector2Array, ele
 			if mode != "off" and area_n < AREA_LIGHT_CAP:
 				var area := AreaLight3D.new()
 				area.name = "WindowLight"
-				area.area_size = Vector2(w * 0.85, h * 0.85)
+				area.area_size = glass_size
 				area.area_range = AREA_RANGE_M
 				area.area_normalize_energy = true
 				area.shadow_enabled = false
@@ -1615,46 +1626,99 @@ static func _append_facade_element(st: SurfaceTool, poly: PackedVector2Array,
 		frame_col = frame_col.lerp(FACADE_SELECT_TINT, 0.45)
 	var nrm := Vector3(out.x, 0.0, out.y)
 
-	# Panel 4 cm proud; frame strips 8 cm proud (doors skip the sill). A door or
-	# window of a floor plan is an open hole (the leaf / glass is drawn inside),
-	# so no slab: from inside you would see its back.
+	# A door or window of a floor plan is an open hole (the leaf / the room is drawn
+	# inside), so no slab: from inside you would see its back.
+	var y0 := base_y + v
 	if not bool(elem.get("from_plan", false)):
-		_facade_quad(st, p_i, dir, out, u - w * 0.5, u + w * 0.5,
-			base_y + v, base_y + v + h, FACADE_PROUD_M, col, nrm)
-	var fw := FACADE_FRAME_W_M
+		_facade_quad(st, p_i, dir, out, u - w * 0.5, u + w * 0.5, y0, y0 + h, SLAB_AT_M, col, nrm)
 	var look := str(elem.get("style", ""))
 	var grid := str(elem.get("grid", ""))
-	var bay := clampf(float(elem.get("bay_m", 0.0)), 0.0, 1.2) if kind == "window" else 0.0
-	if bay > 0.02:
-		# a box bay: the casing stands out from the wall on cheeks, a seat board and a head
-		_facade_bay(st, p_i, dir, out, u, w, base_y + v, h, bay, frame_col)
-		_window_bars(st, p_i, dir, out, u, w, base_y + v, h, look, grid, bay + 0.012, frame_col, nrm, true)
+	if kind == "window":
+		var bay := clampf(float(elem.get("bay_m", 0.0)), 0.0, 1.2)
+		if bay > 0.02:
+			# a box bay: the casing stands out from the wall on cheeks, a seat board and a head
+			_facade_bay(st, p_i, dir, out, u, w, y0, h, bay, frame_col)
+			_window_unit(st, p_i, dir, out, u, w, y0, h, look, grid, bay, frame_col)
+			return true
+		_facade_casing(st, p_i, dir, out, u, w, y0, h, edge_len, base_y, base_y + height_m, true, frame_col)
+		_window_unit(st, p_i, dir, out, u, w, y0, h, look, grid, 0.0, frame_col)
 		return true
-	_facade_quad(st, p_i, dir, out, u - w * 0.5 - fw, u + w * 0.5 + fw,
-		base_y + v + h, base_y + v + h + fw, FACADE_FRAME_PROUD_M, frame_col, nrm)
-	if kind != "door":
-		_facade_quad(st, p_i, dir, out, u - w * 0.5 - fw, u + w * 0.5 + fw,
-			base_y + v - fw, base_y + v, FACADE_FRAME_PROUD_M, frame_col, nrm)
-	_facade_quad(st, p_i, dir, out, u - w * 0.5 - fw, u - w * 0.5,
-		base_y + v, base_y + v + h, FACADE_FRAME_PROUD_M, frame_col, nrm)
-	_facade_quad(st, p_i, dir, out, u + w * 0.5, u + w * 0.5 + fw,
-		base_y + v, base_y + v + h, FACADE_FRAME_PROUD_M, frame_col, nrm)
-	if kind == "window" and (look == "triple" or grid != ""):
-		_window_bars(st, p_i, dir, out, u, w, base_y + v, h, look, grid, 0.05, frame_col, nrm, false)
-		return true
-	if kind == "door" and bool(elem.get("casing", false)):
+	_facade_casing(st, p_i, dir, out, u, w, y0, h, edge_len, base_y, base_y + height_m, false, frame_col)
+	if not bool(elem.get("from_plan", false)):
+		_facade_ring(st, p_i, dir, out, u, w, y0, h, JAMB_W_M, JAMB_IN_M, 0.0, frame_col.darkened(0.06), false)
+	if bool(elem.get("casing", false)):
 		return true                     # the casing alone: the door itself is drawn elsewhere
-	if kind == "door" and look in ["double", "sliding", "garage"]:
-		_facade_quad(st, p_i, dir, out, u - 0.03, u + 0.03,
-			base_y + v, base_y + v + h, 0.05, frame_col, nrm)
-	elif kind == "window" and look in ["double_hung", "pair", "casement", "slider"]:
-		_facade_quad(st, p_i, dir, out, u - 0.02, u + 0.02,
-			base_y + v, base_y + v + h, 0.05, frame_col, nrm)
-		if look == "double_hung":
-			var mid := base_y + v + h * 0.5
-			_facade_quad(st, p_i, dir, out, u - w * 0.5 + 0.02, u + w * 0.5 - 0.02,
-				mid - 0.02, mid + 0.02, 0.05, frame_col, nrm)
+	if look in ["double", "sliding", "garage"]:
+		_facade_box(st, p_i, dir, out, u - 0.03, u + 0.03, y0, y0 + h, SASH_BACK_M, SASH_FRONT_M, frame_col)
 	return true
+
+
+## A solid board on a facade: along the wall u0..u1, up y0..y1, from d0 to d1 out of its face.
+static func _facade_box(st: SurfaceTool, p_i: Vector2, dir: Vector2, out: Vector2,
+		u0: float, u1: float, y0: float, y1: float, d0: float, d1: float, col: Color) -> void:
+	if u1 - u0 < 1e-3 or y1 - y0 < 1e-3 or d1 - d0 < 1e-4:
+		return
+	var c: Array[Vector3] = []
+	for d: float in [d0, d1]:
+		for y: float in [y0, y1]:
+			for u: float in [u0, u1]:
+				var q := p_i + dir * u + out * d
+				c.append(Vector3(q.x, y, q.y))
+	var d3 := Vector3(dir.x, 0.0, dir.y)
+	var o3 := Vector3(out.x, 0.0, out.y)
+	_facade_face(st, c[4], c[5], c[7], c[6], o3, col)
+	_facade_face(st, c[0], c[1], c[3], c[2], -o3, col)
+	_facade_face(st, c[0], c[2], c[6], c[4], -d3, col)
+	_facade_face(st, c[1], c[3], c[7], c[5], d3, col)
+	_facade_face(st, c[0], c[1], c[5], c[4], Vector3.DOWN, col)
+	_facade_face(st, c[2], c[3], c[7], c[6], Vector3.UP, col)
+
+
+## A frame just inside a w x h opening: two uprights, a head and (`foot`) a bottom rail.
+static func _facade_ring(st: SurfaceTool, p_i: Vector2, dir: Vector2, out: Vector2, u: float, w: float,
+		y0: float, h: float, rail: float, d0: float, d1: float, col: Color, foot: bool = true) -> void:
+	var r := minf(rail, minf(w, h) * 0.3)
+	var ua := u - w * 0.5
+	var ub := u + w * 0.5
+	var low := y0 + (r if foot else 0.0)
+	_facade_box(st, p_i, dir, out, ua, ua + r, low, y0 + h - r, d0, d1, col)
+	_facade_box(st, p_i, dir, out, ub - r, ub, low, y0 + h - r, d0, d1, col)
+	_facade_box(st, p_i, dir, out, ua, ub, y0 + h - r, y0 + h, d0, d1, col)
+	if foot:
+		_facade_box(st, p_i, dir, out, ua, ub, y0, y0 + r, d0, d1, col)
+
+
+## The boards round an opening, lying on the wall: two sides, a taller head standing a little
+## further out, and under a window a sill that runs back into the opening, with an apron.
+## Kept on its own wall (0..edge_len), between its foot and its top.
+static func _facade_casing(st: SurfaceTool, p_i: Vector2, dir: Vector2, out: Vector2, u: float, w: float,
+		y0: float, h: float, edge_len: float, base_y: float, top_y: float, window: bool, col: Color) -> void:
+	var a := u - w * 0.5
+	var b := u + w * 0.5
+	var ua := maxf(a - CASING_W_M, 0.0)
+	var ub := minf(b + CASING_W_M, edge_len)
+	var y1 := y0 + h
+	_facade_box(st, p_i, dir, out, ua, a, y0, y1, 0.0, CASING_OUT_M, col)
+	_facade_box(st, p_i, dir, out, b, ub, y0, y1, 0.0, CASING_OUT_M, col)
+	_facade_box(st, p_i, dir, out, maxf(ua - 0.015, 0.0), minf(ub + 0.015, edge_len),
+		y1, minf(y1 + 0.11, maxf(top_y, y1)), 0.0, CASING_OUT_M + 0.012, col)
+	if window:
+		_facade_box(st, p_i, dir, out, maxf(ua - 0.025, 0.0), minf(ub + 0.025, edge_len),
+			maxf(y0 - 0.04, base_y), y0, 0.0, 0.07, col)
+		_facade_box(st, p_i, dir, out, ua, ub, maxf(y0 - 0.11, base_y), y0 - 0.04, 0.0, CASING_OUT_M - 0.006, col)
+
+
+## The window itself, set in the opening behind `face` (0 = the wall, a bay's front otherwise):
+## the frame lining it, the sash, and the bars. The glass (_attach_openings) runs through them.
+static func _window_unit(st: SurfaceTool, p_i: Vector2, dir: Vector2, out: Vector2, u: float, w: float,
+		y0: float, h: float, look: String, grid: String, face: float, col: Color) -> void:
+	_facade_ring(st, p_i, dir, out, u, w, y0, h, JAMB_W_M, face + JAMB_IN_M, face, col.darkened(0.06))
+	var wi := w - JAMB_W_M * 2.0
+	var hi := h - JAMB_W_M * 2.0
+	if wi < 0.08 or hi < 0.08:
+		return
+	_facade_ring(st, p_i, dir, out, u, wi, y0 + JAMB_W_M, hi, SASH_W_M, face + SASH_BACK_M, face + SASH_FRONT_M, col)
+	_window_bars(st, p_i, dir, out, u, wi, y0 + JAMB_W_M, hi, look, grid, face, col)
 
 
 ## How a window style is cut into sashes: Vector2i(across, up).
@@ -1687,21 +1751,24 @@ static func window_lights(grid: String, sash_w: float, sash_h: float) -> Vector2
 	return Vector2i(1, 1)
 
 
-## The bars of a window in front of its glass: the mullions and rails between its
-## sashes, then the glazing bars of a divided light. `proud` is how far out of the wall.
+## The bars of a window, the glass running through them: the mullions and rails between its
+## sashes, then the glazing bars of a divided light.
 static func _window_bars(st: SurfaceTool, p_i: Vector2, dir: Vector2, out: Vector2, u: float, w: float,
-		y0: float, h: float, look: String, grid: String, proud: float, col: Color, nrm: Vector3,
-		bay: bool) -> void:
+		y0: float, h: float, look: String, grid: String, face: float, col: Color) -> void:
 	var sash := window_sashes(look)
 	var sw := w / float(sash.x)
 	var sh := h / float(sash.y)
-	var mull := 0.03 if sash.x == 3 or bay else 0.02
+	var mull := 0.035 if sash.x == 3 else 0.025
+	var m0 := face + SASH_BACK_M
+	var m1 := face + SASH_FRONT_M
+	var b0d := face + GLASS_AT_M - 0.011
+	var b1d := face + GLASS_AT_M + 0.011
 	for i in range(1, sash.x):
 		var mu := u - w * 0.5 + sw * float(i)
-		_facade_quad(st, p_i, dir, out, mu - mull, mu + mull, y0, y0 + h, proud, col, nrm)
+		_facade_box(st, p_i, dir, out, mu - mull, mu + mull, y0, y0 + h, m0, m1, col)
 	for j in range(1, sash.y):
 		var my := y0 + sh * float(j)
-		_facade_quad(st, p_i, dir, out, u - w * 0.5 + 0.02, u + w * 0.5 - 0.02, my - 0.02, my + 0.02, proud, col, nrm)
+		_facade_box(st, p_i, dir, out, u - w * 0.5 + SASH_W_M, u + w * 0.5 - SASH_W_M, my - 0.025, my + 0.025, m0, m1 + 0.008, col)
 	if grid == "":
 		return
 	var lights := window_lights(grid, sw, sh)
@@ -1713,13 +1780,13 @@ static func _window_bars(st: SurfaceTool, p_i: Vector2, dir: Vector2, out: Vecto
 			var top0 := b0
 			if grid == "craftsman":
 				top0 = b0 + sh * 0.66
-				_facade_quad(st, p_i, dir, out, u0, u0 + sw, top0 - bar, top0 + bar, proud - 0.004, col, nrm)
+				_facade_box(st, p_i, dir, out, u0, u0 + sw, top0 - bar, top0 + bar, b0d, b1d, col)
 			for k in range(1, lights.x):
 				var bu := u0 + sw * float(k) / float(lights.x)
-				_facade_quad(st, p_i, dir, out, bu - bar, bu + bar, top0, b0 + sh, proud - 0.004, col, nrm)
+				_facade_box(st, p_i, dir, out, bu - bar, bu + bar, top0, b0 + sh, b0d, b1d, col)
 			for k in range(1, lights.y):
 				var by := b0 + sh * float(k) / float(lights.y)
-				_facade_quad(st, p_i, dir, out, u0, u0 + sw, by - bar, by + bar, proud - 0.004, col, nrm)
+				_facade_box(st, p_i, dir, out, u0, u0 + sw, by - bar, by + bar, b0d, b1d, col)
 
 
 ## A box bay round a window: cheeks, a seat board, a head and the casing at its front.
@@ -1759,11 +1826,12 @@ static func _facade_bay(st: SurfaceTool, p_i: Vector2, dir: Vector2, out: Vector
 		at.call(u - w * 0.5, y0 + h, 0.0), Vector3.DOWN, shade)
 
 
-## One four-cornered face on the facade surface, wound to its normal `nrm`.
+## One four-cornered face on the facade surface, its front toward `nrm` (clockwise from
+## there: a back face is lit with its normal turned round, so the frames lit from behind).
 static func _facade_face(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3,
 		nrm: Vector3, col: Color) -> void:
 	var tris := [a, b, c, a, c, d]
-	if (b - a).cross(c - a).dot(nrm) < 0.0:
+	if (b - a).cross(c - a).dot(nrm) > 0.0:
 		tris = [a, c, b, a, d, c]
 	for v: Vector3 in tris:
 		st.set_normal(nrm)
@@ -1792,16 +1860,18 @@ static func _append_dormer_windows(st: SurfaceTool, windows: Array) -> void:
 		var u1 := float(w["u1"])
 		var y0 := float(w["y0"])
 		var y1 := float(w["y1"])
-		var fw := FACADE_FRAME_W_M
 		var frame_col := Color(0.9, 0.9, 0.88)
-		# an open clerestory pane is a real hole (the interior draws its glass)
-		if not bool(w.get("open", false)):
-			_facade_quad(st, p, dir, out, u0, u1, y0, y1, FACADE_PROUD_M, WINDOW_COLOR, nrm)
-		_facade_quad(st, p, dir, out, u0 - fw, u1 + fw, y1, y1 + fw, FACADE_FRAME_PROUD_M, frame_col, nrm)
-		_facade_quad(st, p, dir, out, u0 - fw, u1 + fw, y0 - fw, y0, FACADE_FRAME_PROUD_M, frame_col, nrm)
-		_facade_quad(st, p, dir, out, u0 - fw, u0, y0, y1, FACADE_FRAME_PROUD_M, frame_col, nrm)
-		_facade_quad(st, p, dir, out, u1, u1 + fw, y0, y1, FACADE_FRAME_PROUD_M, frame_col, nrm)
-		_facade_quad(st, p, dir, out, -0.02, 0.02, y0, y1, 0.05, frame_col, nrm)
+		var u := (u0 + u1) * 0.5
+		var open := bool(w.get("open", false))
+		# an open clerestory pane is a real hole (the interior draws its glass): its window sits in
+		# it. Any other dormer window stands on its wall, in a frame deep enough to hold it.
+		var face := 0.0 if open else DORMER_AT_M
+		if not open:
+			_facade_quad(st, p, dir, out, u0, u1, y0, y1, face + GLASS_AT_M, WINDOW_COLOR, nrm)
+		_facade_ring(st, p, dir, out, u, u1 - u0 + FACADE_FRAME_W_M * 2.0, y0 - FACADE_FRAME_W_M,
+			y1 - y0 + FACADE_FRAME_W_M * 2.0, FACADE_FRAME_W_M, 0.0, face + CASING_OUT_M * 0.5, frame_col)
+		_facade_ring(st, p, dir, out, u, u1 - u0, y0, y1 - y0, SASH_W_M, face + SASH_BACK_M, face + SASH_FRONT_M, frame_col)
+		_facade_box(st, p, dir, out, u - 0.02, u + 0.02, y0, y1, face + SASH_BACK_M, face + SASH_FRONT_M, frame_col)
 
 
 static func _facade_quad(st: SurfaceTool, p_i: Vector2, dir: Vector2, out: Vector2,
@@ -1816,7 +1886,7 @@ static func _facade_quad(st: SurfaceTool, p_i: Vector2, dir: Vector2, out: Vecto
 	var a1 := Vector3(a2.x, y1, a2.y)
 	var b0 := Vector3(b2.x, y0, b2.y)
 	var b1 := Vector3(b2.x, y1, b2.y)
-	for v in [a0, a1, b1, a0, b1, b0]:
+	for v in [a0, b1, a1, a0, b0, b1]:
 		st.set_normal(nrm)
 		st.set_color(col)
 		st.set_uv(Vector2.ZERO)
@@ -1824,12 +1894,8 @@ static func _facade_quad(st: SurfaceTool, p_i: Vector2, dir: Vector2, out: Vecto
 
 
 static func make_facade_material() -> Material:
-	var mat := StandardMaterial3D.new()
-	mat.vertex_color_use_as_albedo = true
-	mat.roughness = 0.4
-	mat.metallic = 0.1
-	mat.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://core/terrain/building_facade.gdshader")
 	return mat
 
 

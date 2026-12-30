@@ -66,6 +66,10 @@ var dist_max := DIST_MAX
 var input_hook: Callable = Callable()
 ## The orbit can be switched off (a 2D plan view) without losing the signals.
 var orbit_enabled := true
+## Opt-in navigation (off = the orbit every designer has had): the wheel zooms toward
+## the point under the pointer, and the right button pans instead of orbiting.
+var zoom_to_cursor := false
+var right_pans := false
 
 var _showroom := true
 var _home_yaw := 0.8
@@ -374,6 +378,29 @@ func update_camera() -> void:
 	view_changed.emit()
 
 
+## Looks at `point` (studio space) from the current angle; `d` > 0 also sets how far.
+func focus_on(point: Vector3, d: float = -1.0) -> void:
+	target = point
+	if d > 0.0:
+		dist = clampf(d, DIST_MIN, dist_max)
+	update_camera()
+
+
+## The wheel: to distance `nd`. With zoom_to_cursor the point under the pointer (on
+## the plane through the target, facing the camera) stays under it.
+func _zoom_to(nd: float, pos: Vector2) -> void:
+	if zoom_to_cursor and camera != null and dist > 1e-4:
+		var r := pick_ray(pos)
+		var fwd := -camera.global_transform.basis.z
+		var den := (r["dir"] as Vector3).dot(fwd) if not r.is_empty() else 0.0
+		if den > 1e-4:
+			var s := (target - (r["origin"] as Vector3)).dot(fwd) / den
+			var p: Vector3 = (r["origin"] as Vector3) + (r["dir"] as Vector3) * s
+			target = p + (target - p) * (nd / dist)
+	dist = nd
+	update_camera()
+
+
 ## The world-space ray under a container position: {origin, dir}.
 func pick_ray(pos: Vector2) -> Dictionary:
 	if camera == null:
@@ -417,17 +444,16 @@ func _on_gui_input(e: InputEvent) -> void:
 		var mb := e as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
 			if orbit_enabled:
-				dist = maxf(DIST_MIN, dist * (1.0 - zoom_step))
-				update_camera()
+				_zoom_to(maxf(DIST_MIN, dist * (1.0 - zoom_step)), mb.position)
 		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
 			if orbit_enabled:
-				dist = minf(dist_max, dist * (1.0 + zoom_step))
-				update_camera()
+				_zoom_to(minf(dist_max, dist * (1.0 + zoom_step)), mb.position)
 		elif mb.button_index == MOUSE_BUTTON_LEFT or mb.button_index == MOUSE_BUTTON_RIGHT \
 				or mb.button_index == MOUSE_BUTTON_MIDDLE:
 			if mb.pressed:
 				_dragging = true
-				_panning = mb.button_index == MOUSE_BUTTON_MIDDLE or mb.shift_pressed
+				_panning = mb.button_index == MOUSE_BUTTON_MIDDLE or mb.shift_pressed \
+					or (right_pans and mb.button_index == MOUSE_BUTTON_RIGHT)
 				_moved = false
 				_press_pos = mb.position
 				_last_pos = mb.position

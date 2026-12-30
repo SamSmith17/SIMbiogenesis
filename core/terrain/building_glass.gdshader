@@ -38,10 +38,19 @@ void fragment() {
 	float r_amt = clamp((fres * (0.6 + 0.4 * day) + 0.14 * day) * sky_reflect, 0.0, 1.0);
 	float base_a = clamp(tint.a + 0.22 * day * min(sky_reflect, 1.0), 0.0, 0.92);
 	float a = max(base_a, r_amt);
+	float glow_on = 1.0;
+	if (!FRONT_FACING) {
+		// From the room you look out through it: nearly clear, and its glow is for the street only.
+		r_amt *= 0.35;
+		a = max(0.12, r_amt);
+		glow_on = 0.0;
+	}
 	ALBEDO = tint.rgb * mix(1.0, 0.5, day);
 	ALPHA = a;
 	ROUGHNESS = 0.05;
 	SPECULAR = 0.7;
 	// Blending multiplies everything by ALPHA: divide so the reflection arrives whole.
-	EMISSION = refl * r_amt / max(a, 0.05) + lit_color * lit * lit_energy;
+	// A lit room is brightest toward its ceiling lamp and falls off to the sides and the sill.
+	float glow = mix(0.62, 1.12, smoothstep(1.0, 0.15, UV.y)) * (1.0 - 0.28 * pow(abs(UV.x * 2.0 - 1.0), 2.0));
+	EMISSION = refl * r_amt / max(a, 0.05) + lit_color * lit * lit_energy * glow * glow_on;
 }

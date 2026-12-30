@@ -227,9 +227,16 @@ static func holes_on_edge(elements: Array, edge: int, edge_len: float, base_y: f
 			continue
 		var e: Dictionary = item
 		var typ := element_type(e)
-		if typ != "door" and typ != "window":
+		if typ != "door" and typ != "window" and typ != "crawl":
 			continue
 		if int(e.get("edge", -1)) != edge:
+			continue
+		if typ == "crawl":
+			# a crawlspace door: a hole in the foundation, below the floor (HouseCrawlspace)
+			var cw := float(e.get("w_m", 0.9))
+			var cu := float(e.get("u_m", edge_len * 0.5))
+			var cv := float(e.get("v_m", -1.8))
+			holes.append({"u0": cu - cw * 0.5, "u1": cu + cw * 0.5, "y0": base_y + cv, "y1": base_y + cv + float(e.get("h_m", 1.6))})
 			continue
 		var w := float(e.get("w_m", 0.9))
 		var h := float(e.get("h_m", 1.4))

@@ -6,7 +6,7 @@ extends SceneTree
 ## the house module rows and the resize ranges agree.
 ##   Godot --headless --path . --script core/house/home_furniture_selftest.gd
 
-const EXPECTED_CHECKS := 554  ## a runtime error aborts a test function while PASS prints
+const EXPECTED_CHECKS := 672  ## a runtime error aborts a test function while PASS prints
 
 var _n := 0
 var _fail := 0
@@ -21,6 +21,7 @@ func _ok(c: bool, what: String) -> void:
 
 func _initialize() -> void:
 	_test_kinds()
+	_test_cabinets()
 	_test_clamp_and_resolve()
 	_test_places()
 	_test_module_rows()
@@ -73,6 +74,35 @@ func _test_kinds() -> void:
 		_ok(node.get_node_or_null("Mesh") is MeshInstance3D, "%s has a Mesh node" % kind)
 		_ok(str(node.get_meta("furniture_kind", "")) == str(kind), "%s meta kind" % kind)
 		node.free()
+
+
+func _test_cabinets() -> void:
+	var m := HouseMesh.new()
+	HomeFurnitureBuilder.emit(m, HomeFurniture.resolve({"kind": "wall_cabinet"}))
+	var bb := _bounds(m)
+	_ok(absf(bb.position.y - 1.40) < 0.001 and absf(bb.end.y - 2.20) < 0.001, "a wall cabinet hangs from 1.40 to its height")
+	_ok(bb.position.z > -0.166 and bb.end.z < 0.22, "its back is on the wall, its doors at its front")
+	var at := Vector2(2.0, 2.0)
+	var up := HouseRooms.module_item("up", "hf_wall_cabinet", "x", 0, at, 0.0, false)
+	var low := HouseRooms.module_item("low", "hf_base_cabinet", "x", 0, at, 0.0, false)
+	var boxes: Array = []
+	HousePick3D._item_boxes(boxes, {"storeys": [{}]}, [up, low], 0)
+	var hi := HousePick3D.ray(boxes, Vector3(2.0, 1.8, 5.0), Vector3(0, 0, -1))
+	var lo := HousePick3D.ray(boxes, Vector3(2.0, 0.5, 5.0), Vector3(0, 0, -1))
+	_ok(str(hi.get("id", "")) == "up" and str(lo.get("id", "")) == "low", "the counter under it can still be clicked")
+	var poly := HouseRooms.item_poly(at, Vector2(1.0, 0.33), 0.0)
+	_ok(not HouseDrop._hits_items(poly, [low], 0, true) and HouseDrop._hits_items(poly, [up], 0, true),
+		"a wall cabinet fits over a counter, not over another one")
+	_ok(HouseDrop._hits_items(poly, [low], 0) and not HouseDrop._hits_items(poly, [up], 0), "a floor piece fits under it")
+	# a room's counter with cupboard doors stays inside the plain one's box, give or take a handle
+	for cat in ["counter_prep", "sink", "stove"]:
+		var ab: Array = []
+		for st in ["", "cabinet"]:
+			var n := SpaceRoomBuilder.build_node({"type": "kitchen", "shell": "host",
+				"fixtures": [{"id": "f", "catalog": cat, "x": 0.0, "z": 0.0, "params": {"style": st}}]})
+			ab.append((n.get_child(0) as MeshInstance3D).mesh.get_aabb())
+			n.free()
+		_ok((ab[0] as AABB).grow(0.05).encloses(ab[1]) and (ab[1] as AABB).grow(0.05).encloses(ab[0]), "%s with doors is the same size" % cat)
 
 
 func _test_clamp_and_resolve() -> void:

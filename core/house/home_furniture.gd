@@ -12,6 +12,9 @@ extends RefCounted
 ## Z, h up. Sizes are ordinary catalogue sizes (a queen bed 1.52 x 2.03 m);
 ## the ranges are what a sensible piece of that kind spans, estimates.
 ##
+## `hang` (metres) is the underside of a piece that hangs on the wall: its frame stays on
+## the floor under it like every other piece's, and its height is where its top is.
+##
 ## `spots` says how people use it: "lie" (a bed: one sleeper per 0.75 m of
 ## width), "sit" (a seat per 0.6 m), "toilet", "shower". The builder turns that
 ## into the model's `seat_spots` meta; a bathroom or bedroom in the house hands
@@ -22,12 +25,13 @@ const KEY := "furniture_spec"
 
 const GROUPS: Array = [
 	["bath", "Bathroom"], ["bed", "Bedroom"], ["living", "Living room"],
-	["office", "Office and storage"],
+	["office", "Office and storage"], ["kitchen", "Kitchen and dining"],
 ]
 
 const WOOD := [0.55, 0.40, 0.27]
 const WHITE := [0.93, 0.93, 0.91]
 const FABRIC := [0.42, 0.47, 0.53]
+const CABINET := [0.45, 0.32, 0.18]   ## a room's own counters (SpaceRoomBuilder.WOOD)
 
 const ROWS: Array[Dictionary] = [
 	# --- bathroom ---
@@ -116,6 +120,22 @@ const ROWS: Array[Dictionary] = [
 	{"id": "shelving", "label": "Storage shelves", "group": "office", "look": "rack", "icon": "package",
 		"size": [1.20, 0.45, 1.80], "min": [0.50, 0.30, 0.80], "max": [3.00, 0.80, 2.40],
 		"color": [0.50, 0.52, 0.55], "tip": "Open steel shelving with boxes on it."},
+	# --- kitchen and dining ---
+	{"id": "kitchen_island", "label": "Kitchen island", "group": "kitchen", "look": "island", "icon": "box",
+		"size": [1.50, 0.80, 0.92], "min": [0.80, 0.50, 0.80], "max": [3.20, 1.40, 1.05],
+		"color": [0.20, 0.17, 0.15], "tip": "A work island: a butcher-block top on a base with open shelves."},
+	{"id": "dishwasher", "label": "Dishwasher", "group": "kitchen", "look": "dishwasher", "icon": "box",
+		"size": [0.60, 0.62, 0.86], "min": [0.45, 0.55, 0.80], "max": [0.62, 0.66, 0.92],
+		"color": [0.72, 0.73, 0.75], "tip": "A built-under dishwasher with a steel front. It stands in a run of counters."},
+	{"id": "hutch", "label": "Hutch", "group": "kitchen", "look": "hutch", "icon": "box",
+		"size": [1.20, 0.48, 2.00], "min": [0.70, 0.38, 1.50], "max": [2.20, 0.60, 2.40],
+		"color": [0.27, 0.17, 0.11], "tip": "A cupboard with doors below and glazed shelves of dishes above."},
+	{"id": "base_cabinet", "label": "Base cabinet", "group": "kitchen", "look": "base_cabinet", "icon": "box",
+		"size": [1.20, 0.60, 0.90], "min": [0.30, 0.40, 0.75], "max": [4.00, 0.80, 1.00],
+		"color": CABINET, "tip": "A counter on cupboards: a drawer over a door every half metre."},
+	{"id": "wall_cabinet", "label": "Wall cabinet", "group": "kitchen", "look": "wall_cabinet", "icon": "box",
+		"size": [1.00, 0.33, 2.20], "min": [0.30, 0.25, 1.80], "max": [4.00, 0.45, 2.60], "hang": 1.40,
+		"color": CABINET, "tip": "Cupboards on the wall over a counter. Height is where their top is."},
 ]
 
 
@@ -124,6 +144,11 @@ static func row(kind: String) -> Dictionary:
 		if str(r["id"]) == kind:
 			return r
 	return {}
+
+
+## How high the underside of a hung piece is over the floor (0 = it stands on it).
+static func hang_of(kind: String) -> float:
+	return float(row(kind).get("hang", 0.0))
 
 
 static func kinds() -> Array:

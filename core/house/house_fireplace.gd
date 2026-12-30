@@ -36,6 +36,9 @@ const SIDES := ["l", "r", "both"]
 const SURROUNDS := ["stone", "brick", "plaster"]
 const COLORS := {
 	"stone": Color(0.58, 0.55, 0.50), "brick": Color(0.56, 0.27, 0.19), "plaster": Color(0.90, 0.88, 0.83)}
+const BREASTS := ["", "planks"]           ## key `breast_finish`: "" = like the surround, planks = white boards
+const PLANK_COL := Color(0.93, 0.92, 0.89)
+const PLANK_W := 0.14
 const HEARTH_COL := Color(0.30, 0.29, 0.28)
 const FIREBRICK := Color(0.40, 0.21, 0.14)
 const SOOT := Color(0.07, 0.065, 0.06)
@@ -56,6 +59,8 @@ static func is_fireplace(o: Dictionary) -> bool:
 ## Fills a fireplace's own keys (and clamps them).
 static func fill(o: Dictionary) -> Dictionary:
 	var d := defaults()
+	if not BREASTS.has(str(o.get("breast_finish", ""))):
+		o["breast_finish"] = ""
 	for k: String in ["sides", "surround", "breast_m", "hearth_m", "mantel", "lit"]:
 		if not o.has(k):
 			o[k] = d[k]
@@ -191,9 +196,23 @@ static func emit(m: HouseMesh, plan: Dictionary, oid: String, fy: float, cy: flo
 		var sg := 1.0 if side == "l" else -1.0
 		var ec := sg * (hh + b * 0.5)
 		var pw := (bw - float(o["w"])) * 0.5
-		_box(m, "walls", f, u0 - pw * 0.5, ec, (fy + cy) * 0.5, pw, b, cy - fy, col)
-		_box(m, "walls", f, u1 + pw * 0.5, ec, (fy + cy) * 0.5, pw, b, cy - fy, col)
-		_box(m, "walls", f, at, ec, (y1 + cy) * 0.5, u1 - u0, b, cy - y1, col)
+		var planks := str(o.get("breast_finish", "")) == "planks"
+		var bcol: Color = PLANK_COL if planks else col
+		_box(m, "walls", f, u0 - pw * 0.5, ec, (fy + cy) * 0.5, pw, b, cy - fy, bcol)
+		_box(m, "walls", f, u1 + pw * 0.5, ec, (fy + cy) * 0.5, pw, b, cy - fy, bcol)
+		_box(m, "walls", f, at, ec, (y1 + cy) * 0.5, u1 - u0, b, cy - y1, bcol)
+		if planks:
+			# the joints between the boards, and stone round the firebox up to the mantel
+			var ef0 := sg * (hh + b)
+			var nb := maxi(int(round(bw / PLANK_W)), 2)
+			var stone_top := y1 + SURR_W + MANTEL_GAP
+			# only over the boards: run down to the floor they crossed the firebox's mouth
+			for i in range(1, nb):
+				_box(m, "walls", f, at - bw * 0.5 + bw * float(i) / float(nb), ef0 + sg * 0.001, (stone_top + cy) * 0.5,
+					0.008, 0.004, cy - stone_top, PLANK_COL.darkened(0.22))
+			_box(m, "walls", f, at, ef0 + sg * 0.008, (y1 + stone_top) * 0.5, bw, 0.016, stone_top - y1, col)
+			_box(m, "walls", f, u0 - pw * 0.5, ef0 + sg * 0.008, (fy + y1) * 0.5, pw, 0.016, y1 - fy, col)
+			_box(m, "walls", f, u1 + pw * 0.5, ef0 + sg * 0.008, (fy + y1) * 0.5, pw, 0.016, y1 - fy, col)
 		if y0 > fy + 0.01:
 			_box(m, "walls", f, at, ec, (fy + y0) * 0.5, u1 - u0, b, y0 - fy, col)
 	# the firebox: floor, two sides, the soffit and (one side open) the back

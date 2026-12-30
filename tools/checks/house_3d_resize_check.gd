@@ -330,7 +330,7 @@ func run(main: Node, harness: Node) -> Dictionary:
 	await _shot(vp, "05_table_wider")
 	ui.select({"kind": "furn", "id": fridge_uid, "storey": 0})
 	await _frames(tree, 10)
-	_ok(ui.handles().all_handles().is_empty(), "a fridge shows no resize handles")
+	_ok(not ui.handles().all_handles().is_empty(), "a fridge can be resized too (its catalog range)")
 	# a press on nothing still orbits
 	var yaw0 := st.yaw
 	await HarnessInput.drag(vp, _scr(ui, Vector2(12, 12)), _scr(ui, Vector2(130, 44)), 10)

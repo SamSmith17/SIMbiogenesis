@@ -28,7 +28,7 @@ const CASING_W := 0.07
 const CASING_T := 0.012
 const SKIN_BASE := Color(0.52, 0.50, 0.48)
 const SKIN_BELOW_M := 0.3
-const PATTERNS := {"wood": 1.0, "tile": 2.0, "carpet": 3.0, "concrete": 4.0, "stone": 5.0}
+const PATTERNS := {"wood": 1.0, "tile": 2.0, "carpet": 3.0, "concrete": 4.0, "stone": 5.0, "pine": 1.0, "tile_beige": 2.0}
 const FLOOR_LIFT := 0.005          ## floors sit this far over the storey height
 const ZONE_FLOOR_LIFT := 0.003     ## a zone's own floor lies this far over the room's
 const GUARD_H := 1.0
@@ -54,11 +54,13 @@ const RAIL_COL := Color(0.28, 0.20, 0.13)
 const PAINTS := {
 	"white": Color(0.94, 0.94, 0.92), "cream": Color(0.90, 0.85, 0.72),
 	"grey": Color(0.62, 0.63, 0.65), "blue": Color(0.55, 0.68, 0.82),
-	"green": Color(0.62, 0.76, 0.60), "yellow": Color(0.92, 0.82, 0.45)}
+	"green": Color(0.62, 0.76, 0.60), "yellow": Color(0.92, 0.82, 0.45),
+	"beige": Color(0.84, 0.77, 0.64), "sage": Color(0.63, 0.69, 0.56)}
 const FLOORS := {
 	"wood": Color(0.55, 0.38, 0.22), "tile": Color(0.78, 0.78, 0.76),
 	"carpet": Color(0.52, 0.48, 0.46), "concrete": Color(0.58, 0.58, 0.57),
-	"stone": Color(0.55, 0.52, 0.48)}
+	"stone": Color(0.55, 0.52, 0.48), "pine": Color(0.74, 0.53, 0.29),
+	"tile_beige": Color(0.80, 0.74, 0.64)}
 const TILE_ROOMS := ["bathroom", "kitchen", "utility"]
 
 static var _cache: Dictionary = {}
@@ -1079,6 +1081,16 @@ static func attach(root: Node3D, spec: Dictionary) -> void:
 		var habits := HouseRoomLights.new()
 		habits.name = "RoomLightHabits"
 		inner.add_child(habits)
+	# the overhead service: a pole, the wire and the mast over the meter (HouseServiceDrop)
+	var crawl := HouseCrawlspace.build(spec)
+	if crawl != null:
+		inner.add_child(crawl)
+	var drop := HouseServiceDrop.plan_for(spec)
+	if not drop.is_empty():
+		var sd := HouseServiceDrop.new()
+		sd.name = "ServiceDrop"
+		sd.configure(drop)
+		inner.add_child(sd)
 	# a lit fireplace burns (HouseFireplace): flames and a warm light in its firebox
 	if spec.get("plan") is Dictionary:
 		for fr: Dictionary in HouseFireplace.fires(spec["plan"]):

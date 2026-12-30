@@ -501,7 +501,7 @@ static func move_opening_to(plan: Dictionary, oid: String, p: Vector2) -> bool:
 ## HouseGarage.STYLES) and `garage_look` (HouseGarage.LOOKS).
 const OPENING_LOOK_KEYS := ["grid", "bay_m", "garage_style", "garage_look"]
 ## A fireplace's own keys (HouseFireplace), set as given and clamped by its fill.
-const FIREPLACE_KEYS := ["sides", "surround", "breast_m", "hearth_m", "mantel", "lit"]
+const FIREPLACE_KEYS := ["sides", "surround", "breast_m", "hearth_m", "mantel", "lit", "breast_finish"]
 
 
 ## What a copied style holds: the look (`look`: style and the optional look keys, ""
@@ -833,6 +833,10 @@ static func set_void(plan: Dictionary, vid: String, patch: Dictionary) -> bool:
 		v["depth"] = clampf(float(patch["depth"]), HouseVault.DEPTH_MIN, HouseVault.DEPTH_MAX)
 	if patch.has("beams"):
 		v["beams"] = bool(patch["beams"])
+	if patch.has("beam_white"):
+		v["beam_white"] = bool(patch["beam_white"])
+	if patch.has("beam_rafters"):
+		v["beam_rafters"] = bool(patch["beam_rafters"])
 	if patch.has("rail"):
 		v["rail"] = HouseRails.style_of(patch["rail"])
 	return true

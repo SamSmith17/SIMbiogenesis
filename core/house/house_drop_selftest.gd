@@ -4,7 +4,7 @@ extends SceneTree
 ## there and why not, the one-click room fix and the free spot a plain click picks. Run (after --import):
 ##   Godot --headless --path . --script core/house/house_drop_selftest.gd
 
-const EXPECTED_CHECKS := 49
+const EXPECTED_CHECKS := 51
 
 var _pass := 0
 var _fail := 0
@@ -95,9 +95,9 @@ func _test_verdicts() -> void:
 	_ok(bool(v["ok"]), "a kitchen fixture goes in the kitchen")
 	var in_living := HouseDrop.aim(doc, fx, Vector2(7.5, 4.0), 0.0, 0)
 	var v2 := HouseDrop.verdict(doc, fx, in_living, 0)
-	_ok(not bool(v2["ok"]) and str(v2["make_type"]) == "kitchen", "in the living room it is refused and a kitchen would fix it")
-	_ok(str(v2["reason"]).find("kitchen") >= 0 and str(v2["reason"]).begins_with("Name this room a kitchen"), "the reason names the kitchen: %s" % str(v2["reason"]))
-	_ok(HouseDrop.fixable(v2), "that refusal is fixable by one click")
+	_ok(bool(v2["ok"]) and str(v2["make_type"]) == "", "in the living room it is taken too: a room's kind is no gate")
+	_ok(str(v2["reason"]) == "", "with no complaint: %s" % str(v2["reason"]))
+	_ok(not HouseDrop.fixable(v2), "so there is nothing to fix")
 	var out := HouseDrop.aim(doc, fx, Vector2(20.0, 20.0), 0.0, 0)
 	var v3 := HouseDrop.verdict(doc, fx, out, 0)
 	_ok(not bool(v3["ok"]) and not HouseDrop.fixable(v3) and str(v3["reason"]).find("inside a room") >= 0, "outside the house it is refused with no fix")
@@ -107,13 +107,18 @@ func _test_verdicts() -> void:
 	_ok(not bool(m_out["ok"]) and str(m_out["reason"]).find("inside the house") >= 0, "equipment outside the house is refused")
 	var bare := _house(false)
 	var vb := HouseDrop.verdict(bare, fx, HouseDrop.aim(bare, fx, Vector2(2.5, 4.0), 0.0, 0), 0)
-	_ok(not bool(vb["ok"]) and HouseDrop.fixable(vb), "an unnamed room is fixable too")
+	_ok(bool(vb["ok"]), "an unnamed room takes it too")
 	var dine := ""
 	for r: Dictionary in SpaceFixtureCatalog.rows_for("dining"):
 		dine = "fixture:%s" % str(r["id"])
 		break
 	var vd := HouseDrop.verdict(doc, dine, HouseDrop.aim(doc, dine, Vector2(2.5, 4.0), 0.0, 0), 0)
-	_ok(not bool(vd["ok"]) and str(vd["make_type"]) == "dining", "a chair in a kitchen asks for a dining room")
+	_ok(bool(vd["ok"]), "a chair may stand in a kitchen")
+	var frow := HouseModuleCatalog.row(HouseModuleCatalog.fixture_module_id("fridge"))
+	_ok(str(frow.get("fixture", "")) == "fridge" and str(frow.get("model_id", "")) == "space_room", "a fridge has a row as a piece of its own")
+	var fex: Dictionary = HouseModuleCatalog.record_extra("fx_stove").get("space_spec", {})
+	var fbody := SpaceFixtureCatalog.body_centre((fex.get("fixtures", [{}]) as Array)[0] as Dictionary)
+	_ok(fbody.length() < 0.001, "a loose stove's body stands at its own point (%.3f)" % fbody.length())
 
 
 func _test_make_room() -> void:
@@ -159,7 +164,7 @@ func _test_free_spots() -> void:
 	_ok((k["centre"] as Vector2).x < 5.0, "... which is the west room (x %.2f)" % (k["centre"] as Vector2).x)
 	var bare := _house(false)
 	var kb := HouseDrop.free_spot(bare, fx, 0, Vector2(2.5, 4.0), [])
-	_ok(not bool(kb["ok"]) and HouseDrop.fixable(kb) and str(kb["make_type"]) == "kitchen", "with no kitchen the click offers to make a room one")
+	_ok(bool(kb["ok"]), "with no kitchen the click still finds it a free spot")
 	var crowd: Array = []
 	var filled := false
 	for i in 80:

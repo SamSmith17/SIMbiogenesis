@@ -13,10 +13,11 @@ const EXPECTED_CHECKS := 209
 
 ## Vertex pins of BuildingBuilder.build_node(preset) taken BEFORE the plan work:
 ## [surfaces, vertices, hash, child nodes].
+# (2026-12-24: re-pinned once, when windows and doors became solid boards set in their openings)
 const PRESET_PINS := {
-	"cabin": [6, 876, 622704777, 6], "cottage": [8, 1386, 539584741, 11],
-	"ranch": [7, 1410, 404360410, 9], "two_storey": [9, 1332, 701637483, 13],
-	"workshop": [5, 696, 1541233384, 4], "trailer": [6, 762, 585386785, 6]}
+	"cabin": [6, 1982, 447161581, 6], "cottage": [8, 3520, 75943549, 11],
+	"ranch": [7, 3228, 957034702, 9], "two_storey": [9, 3950, 1924742243, 13],
+	"workshop": [5, 1546, 1570006460, 4], "trailer": [6, 1808, 1692018617, 6]}
 
 var _pass := 0
 var _fail := 0
@@ -474,7 +475,8 @@ func _test_shell() -> void:
 	var m_old := BuildingBuilder.build_single_building(rec, {"elements": [el_old]}, flat, 2, 400.0, 0.0)
 	var vp := _verts(m_plan.mesh, 2)
 	var vo := _verts(m_old.mesh, 2)
-	_ok(vo - vp == 6, "a plan's door leaves the doorway open, no door slab (%d fewer vertices)" % (vo - vp))
+	# its panel (6) and the lining of the opening (three boards) are the interior's own work
+	_ok(vo - vp == 6 + 3 * 36, "a plan's door leaves the doorway open, no door slab (%d fewer vertices)" % (vo - vp))
 	m_plan.free()
 	m_old.free()
 

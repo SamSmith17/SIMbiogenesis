@@ -1588,6 +1588,12 @@ func open_prop_edit_ui(prop: PlacedProp) -> void:
 	var tree := get_tree()
 	if tree == null or tree.current_scene == null:
 		return
+	# A house goes straight to the House designer (its footer has "Move or
+	# delete…" for the prop editor).
+	if str(prop.model_id) == BuildingFeatures.MODEL_ID and _loader != null \
+			and _loader.has_method("open_house_designer"):
+		if _loader.call("open_house_designer", {"kind": "prop", "prop_id": str(prop.prop_id)}) != null:
+			return
 	var edit_ui := tree.current_scene.get_node_or_null("UILayer/PlacedPropEditUI")
 	if edit_ui != null and edit_ui.has_method("open_for_prop"):
 		edit_ui.call("open_for_prop", prop.prop_id)

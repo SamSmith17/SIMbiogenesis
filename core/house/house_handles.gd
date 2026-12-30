@@ -82,7 +82,30 @@ static func handles_for(pk: Dictionary, doc: Dictionary, spec: Dictionary, items
 			return _roof_handles(doc, spec, id)
 		"furn":
 			return _furn_handles(doc, items, id)
+		"stair":
+			return _indoor_stair_handles(doc, id)
 	return []
+
+
+## An indoor stair's handles: its two sides (the width: the far side stays), or a
+## spiral's rim (its radius).
+static func _indoor_stair_handles(doc: Dictionary, sid: String) -> Array:
+	var st := HouseDoc.stair(doc, sid)
+	if st.is_empty():
+		return []
+	var si := int(st.get("storey", 0))
+	var y := HouseDoc.storey_y(doc, si) + 0.35
+	var at := Vector2(float(st["at"][0]), float(st["at"][1]))
+	if str(st.get("shape", "straight")) == "spiral":
+		var r := float(st.get("radius_m", HouseStair.SPIRAL_R))
+		return [_h("stair", sid, si, "rad", _v3(at + Vector2(r, 0.0), y), Vector3(1, 0, 0), "stair_r")]
+	var dir := Vector2.from_angle(deg_to_rad(float(st.get("yaw_deg", 0.0))))
+	var n := Vector2(-dir.y, dir.x)
+	var hw := float(st.get("width_m", HouseStair.WIDTH_M)) * 0.5
+	var c := at + dir * 0.45
+	return [
+		_h("stair", sid, si, "w_p", _v3(c + n * hw, y), _dir3(n), "stair_w", 1.0),
+		_h("stair", sid, si, "w_n", _v3(c - n * hw, y), _dir3(-n), "stair_w", -1.0)]
 
 
 static func _cut_ids(doc: Dictionary, si: int, view: Dictionary) -> Array:
@@ -288,7 +311,7 @@ static func _furn_axes(it: Dictionary) -> Array:
 ## Which sides of a piece may be pulled: {"w"|"d"|"h": [min, max]} ({} = fixed).
 ## A room fixture's from its catalog row, a furniture piece's from HomeFurniture.
 static func item_ranges(it: Dictionary) -> Dictionary:
-	if str(it.get("kind", "")) == "fixture":
+	if str(it.get("kind", "")) == "fixture" or str(it.get("catalog", "")) != "":
 		return SpaceFixtureCatalog.resizable_of(str(it.get("catalog", "")))
 	var fk := str(it.get("furniture_kind", ""))
 	if fk != "":
@@ -298,7 +321,7 @@ static func item_ranges(it: Dictionary) -> Dictionary:
 
 ## `size` (w, d, h; h <= 0 = keep) held inside the piece's ranges.
 static func item_clamp(it: Dictionary, size: Vector3) -> Vector3:
-	if str(it.get("kind", "")) == "fixture":
+	if str(it.get("kind", "")) == "fixture" or str(it.get("catalog", "")) != "":
 		return SpaceFixtureCatalog.clamp_size(str(it.get("catalog", "")), size)
 	var fk := str(it.get("furniture_kind", ""))
 	if fk != "":
@@ -543,6 +566,27 @@ static func apply(state: Dictionary, handle: Dictionary, t: Variant) -> bool:
 			return true
 		"ridge_h":
 			return _apply_ridge_h(state, oid, tf)
+		"stair_w":
+			var st := HouseDoc.stair(doc, oid)
+			if st.is_empty():
+				return false
+			var w0s := float(st.get("width_m", HouseStair.WIDTH_M))
+			var w1s := clampf(_snap(w0s + tf), 0.6, 2.0)
+			if absf(w1s - w0s) < 1e-4:
+				return false
+			var ax3: Vector3 = handle["axis"]
+			var at0 := Vector2(float(st["at"][0]), float(st["at"][1]))
+			# the far side stays: the middle follows half of what the width gained
+			return HousePlanEdit.set_stair(doc, oid, {"width_m": w1s, "at": at0 + Vector2(ax3.x, ax3.z) * (w1s - w0s) * 0.5})
+		"stair_r":
+			var sp := HouseDoc.stair(doc, oid)
+			if sp.is_empty():
+				return false
+			var r0 := float(sp.get("radius_m", HouseStair.SPIRAL_R))
+			var r1 := clampf(_snap(r0 + tf), 0.5, 1.6)
+			if absf(r1 - r0) < 1e-4:
+				return false
+			return HousePlanEdit.set_stair(doc, oid, {"radius_m": r1})
 		"furn_side":
 			return _apply_furn(state, oid, handle, tf, Vector2.ZERO)
 		"furn_corner":
@@ -675,6 +719,10 @@ static func readout(state: Dictionary, handle: Dictionary) -> String:
 				return ""
 			var rh := HouseRoofEdit.ridge_height(p, HouseRoofEdit.eaves_for(doc))
 			return "Ridge %s, pitch %d / %d" % [f.call(rh), int(round(float(p["pitch"][0]))), int(round(float(p["pitch"][1])))]
+		"stair_w":
+			return "Stair width %s" % f.call(float(HouseDoc.stair(doc, oid).get("width_m", 0.0)))
+		"stair_r":
+			return "Radius %s" % f.call(float(HouseDoc.stair(doc, oid).get("radius_m", 0.0)))
 		"furn_side", "furn_corner":
 			var it := _find_item(state.get("items", []), oid)
 			if it.is_empty():
@@ -698,15 +746,19 @@ static func find(hs: Array, id: String) -> Dictionary:
 
 
 ## Handles worth drawing on the plan (the floor ones: corners, edges, sides), as
-## [{at: Vector2, round: bool}]; the height handles have no place in a plan.
+## [{at: Vector2, round: bool, h: the handle, out: Vector2}]; the height handles have
+## no place in a plan. `out` is the way a side handle is pulled (zero for a corner):
+## the plan draws a wall's or an opening's handle a little way out along it, clear of
+## the thing itself. A wall's ends are its corners, which the plan drags already.
 static func plan_marks(pk: Dictionary, doc: Dictionary, spec: Dictionary, items: Array) -> Array:
 	var out: Array = []
 	for h: Dictionary in handles_for(pk, doc, spec, items):
-		if str(h["kind"]) != "outdoor" and str(h["kind"]) != "furn":
-			continue
 		var op := str(h["op"])
-		if op == "out_top" or op == "out_h" or op == "out_stair_move":
+		if ["out_top", "out_h", "out_stair_move", "wall_end", "wall_top", "open_move", "open_top",
+				"open_bottom", "open_corner", "furn_top", "ridge_end", "ridge_h", "eave"].has(op):
 			continue
 		var at: Vector3 = h["at"]
-		out.append({"at": Vector2(at.x, at.z), "round": str(h["mode"]) == "plane"})
+		var ax: Vector3 = h["axis"]
+		out.append({"at": Vector2(at.x, at.z), "round": str(h["mode"]) == "plane", "h": h,
+			"out": Vector2(ax.x, ax.z)})
 	return out

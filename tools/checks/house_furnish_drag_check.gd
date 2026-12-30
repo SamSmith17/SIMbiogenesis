@@ -216,21 +216,16 @@ func run(main: Node, harness: Node) -> Dictionary:
 	var u2 := ui.undo_depth()
 	var west := Vector2(-2.0, 0.4)
 	await _drag_card(ui, tree, vp, "fx_fridge", _pt(ui, west))
-	_ok(_count(ui, "fridge") == 0, "a fridge in an unnamed room is refused")
+	# Room types never refuse furniture: the fridge stands there as a piece of its own.
+	_ok(_count(ui, "fridge") == 1, "a fridge in a room that is not a kitchen is placed")
 	var offer := ui.find_child("drop_make_room", true, false) as Button
-	_ok(offer != null and offer.visible and offer.text.to_lower().find("kitchen") >= 0, "the one-click fix is offered: %s" % (offer.text if offer != null else "none"))
-	_ok(ui.undo_depth() == u2, "the refusal changed nothing")
-	await _shot(vp, "02_make_room_offer")
-	if offer != null and offer.visible:
-		await HarnessInput.click(vp, HarnessInput.center_of(offer))
-		await _frames(tree, 30)
-	_ok(_count(ui, "fridge") == 1, "after Make this room a kitchen the fridge is placed")
+	_ok(offer == null or not offer.visible, "no room-type offer is shown")
 	var rm := HousePlan.room_at(HouseDoc.storey(ui.doc(), 0), west)
-	_ok(str(rm.get("type", "")) == "kitchen", "the room is a kitchen now")
-	_ok(ui.undo_depth() == u2 + 1, "naming the room and placing the fridge is ONE undo step")
+	_ok(str(rm.get("type", "")) != "kitchen", "the room keeps its own type")
+	_ok(ui.undo_depth() == u2 + 1, "placing the fridge is ONE undo step")
+	await _shot(vp, "02_fridge_any_room")
 	await _undo_key(vp, tree)
-	_ok(_count(ui, "fridge") == 0 and str(HousePlan.room_at(HouseDoc.storey(ui.doc(), 0), west).get("type", "")) != "kitchen",
-		"Ctrl+Z takes back both")
+	_ok(_count(ui, "fridge") == 0, "Ctrl+Z takes it back")
 
 	# --- 5. a click on a card: a free spot
 	var u3 := ui.undo_depth()

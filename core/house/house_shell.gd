@@ -143,6 +143,8 @@ static func stepped_bodies(spec: Dictionary, doc: Dictionary) -> Array:
 				if e is Dictionary and not bool((e as Dictionary).get("from_plan", false)):
 					keep.append(e)
 		var elems: Array = keep + storey_elements(doc, si, loop)
+		if si == 0:
+			elems = HouseCrawlspace.with_door(spec, loop, elems)
 		var rec := {"points": loop, "tags": {"building": "yes"}, "height_fixed": true}
 		var h := HouseDoc.level_h(doc, si)
 		var mine: Array = []
@@ -187,7 +189,12 @@ static func build_node(spec: Dictionary, node_name: String = "ParametricBuilding
 	if is_stacked(doc):
 		var rec := BuildingFeatures.record_for(spec)
 		var elev := PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
-		var mi := BuildingBuilder.build_single_building(rec, spec, elev, 2, 400.0, 0.0)
+		var use := spec
+		var with_door: Array = HouseCrawlspace.with_door(spec, loop_of(doc, 0), spec.get("elements", []))
+		if with_door.size() != (spec.get("elements", []) as Array).size():
+			use = spec.duplicate()
+			use["elements"] = with_door
+		var mi := BuildingBuilder.build_single_building(rec, use, elev, 2, 400.0, 0.0)
 		if mi != null:
 			mi.name = "Mesh"
 			mi.set_meta("skip_prop_collision", true)

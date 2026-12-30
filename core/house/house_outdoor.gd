@@ -30,6 +30,7 @@ const SHAPES := ["straight", "landing", "l", "u"]
 const RAIL_H := 1.0
 const GUARD_DROP_M := 0.76         ## IRC R312.1.1: 30 in, a guard where the drop is over it
 const TOUCH_M := 0.09              ## an edge this near the house wall is on the house
+const NEAR_HOUSE_M := 0.35        ## with no edge ON the wall, the nearest edge within this still counts
 const SNAP_M := 0.2
 const POST_SPACING_M := 2.4
 const MIN_CLEAR_M := 2.1
@@ -216,6 +217,25 @@ static func house_edges(doc: Dictionary, o: Dictionary) -> Array:
 	for i in edge_count(o):
 		if touches_house(doc, o, i):
 			out.append(i)
+	if out.is_empty():
+		# An object drawn to the wall's centre line (or left there when the wall got
+		# thicker) still stands against the house: its nearest edge, within a wall's
+		# thickness. Without this a porch lost its roof the next time roofs were derived.
+		var fp := house_poly(doc, o)
+		var best := -1
+		var best_d := NEAR_HOUSE_M
+		for i in edge_count(o):
+			var f := edge_frame(o, i)
+			if fp.size() < 3 or f.is_empty():
+				continue
+			var p0: Vector2 = f["p0"]
+			var p1: Vector2 = f["p1"]
+			var dmax := maxf(HouseGeo.edge_dist(p0, fp), maxf(HouseGeo.edge_dist(p1, fp), HouseGeo.edge_dist((p0 + p1) * 0.5, fp)))
+			if dmax < best_d:
+				best_d = dmax
+				best = i
+		if best >= 0:
+			out.append(best)
 	return out
 
 

@@ -140,6 +140,16 @@ static func emit(m: HouseMesh, spec: Dictionary) -> Array:
 			_rug(m, sz, col)
 		"lamp":
 			_lamp(m, sz, col)
+		"island":
+			_island(m, sz, col)
+		"dishwasher":
+			_dishwasher(m, sz, col)
+		"hutch":
+			_hutch(m, sz, col)
+		"base_cabinet":
+			_base_cabinet(m, sz, col)
+		"wall_cabinet":
+			_wall_cabinet(m, sz, col, HomeFurniture.hang_of(kind))
 		_:
 			_bx(m, "paint", 0.0, 0.0, 0.0, sz.x, sz.z, sz.y, col)
 	return []
@@ -404,6 +414,135 @@ static func _wardrobe(m: HouseMesh, s: Vector3, col: Color) -> void:
 		if doors == 1:
 			side = 1.0
 		_bx(m, "metal", hx + side * (s.x / float(doors) * 0.5 - 0.06), s.z * 0.45, fz + 0.008, 0.02, 0.22, 0.02, C_METAL)
+
+
+# --- kitchen and dining -------------------------------------------------------------
+
+const C_BUTCHER := Color(0.72, 0.52, 0.30)
+
+## A butcher-block top on a base (front +Z): a cupboard at one end, open shelves at the other.
+static func _island(m: HouseMesh, s: Vector3, col: Color) -> void:
+	var top_t := 0.05
+	var bh := s.z - top_t
+	_bx(m, "wood", 0.0, bh, 0.0, s.x + 0.06, top_t, s.y + 0.06, C_BUTCHER)
+	var bw := s.x - 0.04
+	var bd := s.y - 0.04
+	var t := 0.04
+	# legs / ends, a back panel and a cupboard on the left half
+	_bx(m, "paint", -bw * 0.5 + t * 0.5, 0.0, 0.0, t, bh, bd, col)
+	_bx(m, "paint", bw * 0.5 - t * 0.5, 0.0, 0.0, t, bh, bd, col)
+	_bx(m, "paint", 0.0, 0.0, -bd * 0.5 + t * 0.5, bw, bh, t, _shade(col, 0.9))
+	_bx(m, "paint", -bw * 0.25, 0.08, 0.0, bw * 0.5 - t, bh - 0.08, bd - t, col)
+	_bx(m, "metal", -bw * 0.25, bh * 0.62, bd * 0.5 + 0.004, 0.14, 0.02, 0.02, C_METAL)
+	# open shelves on the right half, with a few things on them
+	for k in 2:
+		var y := 0.1 + (bh - 0.15) * float(k) / 2.0
+		_bx(m, "paint", bw * 0.25, y, 0.0, bw * 0.5, 0.03, bd, _shade(col, 1.15))
+		_bx(m, "ceramic", bw * 0.25 - 0.12, y + 0.03, 0.05, 0.2, 0.1, 0.2, Color(0.9, 0.9, 0.88))
+		_bx(m, "ceramic", bw * 0.25 + 0.14, y + 0.03, -0.04, 0.16, 0.14, 0.16, Color(0.75, 0.82, 0.86))
+
+
+## A built-under dishwasher (front +Z): a steel door, a control strip and a bar handle.
+static func _dishwasher(m: HouseMesh, s: Vector3, col: Color) -> void:
+	_bx(m, "dark", 0.0, 0.0, -0.03, s.x - 0.02, 0.1, s.y - 0.08, C_DARK)
+	_bx(m, "paint", 0.0, 0.1, -0.01, s.x, s.z - 0.1, s.y - 0.02, Color(0.86, 0.86, 0.85))
+	_bx(m, "ceramic", 0.0, 0.1, s.y * 0.5 - 0.02, s.x - 0.01, s.z - 0.22, 0.02, col)
+	_bx(m, "dark", 0.0, s.z - 0.12, s.y * 0.5 - 0.02, s.x - 0.01, 0.1, 0.02, Color(0.12, 0.12, 0.13))
+	_bx(m, "metal", 0.0, s.z - 0.2, s.y * 0.5 + 0.02, s.x * 0.8, 0.025, 0.025, C_METAL)
+
+
+## A hutch (front +Z): a deeper cupboard with doors below, a shallower glazed top with dishes.
+static func _hutch(m: HouseMesh, s: Vector3, col: Color) -> void:
+	var low_h := minf(0.9, s.z * 0.45)
+	var fz := s.y * 0.5
+	_bx(m, "dark", 0.0, 0.0, -0.02, s.x - 0.04, 0.06, s.y - 0.06, C_DARK)
+	_bx(m, "paint", 0.0, 0.06, 0.0, s.x, low_h - 0.06, s.y, col)
+	_bx(m, "paint", 0.0, low_h, 0.0, s.x + 0.03, 0.03, s.y + 0.02, _shade(col, 1.2))
+	var doors := maxi(2, int(round(s.x / 0.5)))
+	for i in range(1, doors):
+		var gx := -s.x * 0.5 + s.x * float(i) / float(doors)
+		_bx(m, "dark", gx, 0.08, fz - 0.002, 0.006, low_h - 0.12, 0.006, C_DARK)
+	for i in doors:
+		var hx := -s.x * 0.5 + s.x * (float(i) + 0.5) / float(doors)
+		_bx(m, "metal", hx, low_h * 0.7, fz + 0.008, 0.02, 0.1, 0.02, C_METAL)
+	# the top: back, sides, shelves with dishes, a cornice
+	var ud := s.y * 0.62
+	var uz := -s.y * 0.5 + ud * 0.5
+	var uh := s.z - low_h - 0.03
+	var y0 := low_h + 0.03
+	_bx(m, "paint", 0.0, y0, -s.y * 0.5 + 0.015, s.x, uh, 0.03, _shade(col, 0.85))
+	_bx(m, "paint", -s.x * 0.5 + 0.02, y0, uz, 0.04, uh, ud, col)
+	_bx(m, "paint", s.x * 0.5 - 0.02, y0, uz, 0.04, uh, ud, col)
+	_bx(m, "paint", 0.0, s.z - 0.05, uz, s.x + 0.05, 0.05, ud + 0.04, _shade(col, 1.15))
+	var shelves := clampi(int(round(uh / 0.36)), 2, 4)
+	for k in shelves:
+		var y := y0 + 0.14 + (uh - 0.2) * float(k) / float(shelves)
+		_bx(m, "paint", 0.0, y, uz, s.x - 0.08, 0.025, ud - 0.03, _shade(col, 1.1))
+		var n := maxi(2, int(s.x / 0.3))
+		for j in n:
+			var x := -s.x * 0.5 + 0.12 + (s.x - 0.24) * (float(j) + 0.5) / float(n)
+			var tall := 0.16 if (j + k) % 2 == 0 else 0.08
+			_bx(m, "ceramic", x, y + 0.025, uz - 0.02, 0.16, tall, 0.04 if tall > 0.1 else 0.16,
+				Color(0.92, 0.91, 0.88) if (j + k) % 3 != 0 else Color(0.62, 0.72, 0.80))
+
+
+const C_TOP := Color(0.74, 0.72, 0.68)
+const DOOR_M := 0.45           ## a cupboard door is about this wide
+
+## A framed door on the plane z = `z` (front +Z): a raised rim round a flat middle, a bar handle.
+static func _door(m: HouseMesh, x: float, y: float, z: float, w: float, h: float, col: Color, hx: float, hy: float) -> void:
+	var rim := 0.055
+	_bx(m, "paint", x, y, z + 0.006, w, h, 0.012, _shade(col, 0.92))
+	_bx(m, "paint", x - w * 0.5 + rim * 0.5, y, z + 0.016, rim, h, 0.012, col)
+	_bx(m, "paint", x + w * 0.5 - rim * 0.5, y, z + 0.016, rim, h, 0.012, col)
+	_bx(m, "paint", x, y, z + 0.016, w - rim * 2.0, rim, 0.012, col)
+	_bx(m, "paint", x, y + h - rim, z + 0.016, w - rim * 2.0, rim, 0.012, col)
+	_bx(m, "metal", hx, hy, z + 0.032, 0.012, 0.12, 0.02, C_METAL)
+
+
+## The side of door `i` its handle is on: doors open in pairs, a single one by its right.
+static func _handle_x(i: int, doors: int, x: float, w: float) -> float:
+	var right := i % 2 == 0
+	if doors % 2 == 1 and i == doors - 1:
+		right = false if doors > 1 else true
+	return x + (w * 0.5 - 0.035) * (1.0 if right else -1.0)
+
+
+## A counter on cupboards (front +Z): a kick board, a drawer over a door in every bay.
+static func _base_cabinet(m: HouseMesh, s: Vector3, col: Color) -> void:
+	var top_t := 0.04
+	var kick := 0.1
+	var bd := s.y - 0.05
+	var bz := -0.025
+	var fz := bz + bd * 0.5
+	_bx(m, "dark", 0.0, 0.0, bz - 0.03, s.x, kick, bd - 0.06, C_DARK)
+	_bx(m, "paint", 0.0, kick, bz, s.x, s.z - top_t - kick, bd, _shade(col, 0.6))
+	_bx(m, "ceramic", 0.0, s.z - top_t, 0.0, s.x + 0.01, top_t, s.y, C_TOP)
+	var n := maxi(1, int(round(s.x / DOOR_M)))
+	var bay := s.x / float(n)
+	var dh := 0.15
+	var y1 := s.z - top_t - 0.012
+	for i in n:
+		var x := -s.x * 0.5 + bay * (float(i) + 0.5)
+		var w := bay - 0.008
+		_bx(m, "paint", x, y1 - dh, fz + 0.011, w, dh, 0.022, col)
+		_bx(m, "metal", x, y1 - dh * 0.5 - 0.006, fz + 0.032, minf(0.13, w * 0.5), 0.012, 0.02, C_METAL)
+		var h := y1 - dh - 0.008 - kick
+		_door(m, x, kick, fz, w, h, col, _handle_x(i, n, x, w), kick + h - 0.19)
+
+
+## Cupboards on the wall from `y0` up to the piece's height (front +Z), nothing under them.
+static func _wall_cabinet(m: HouseMesh, s: Vector3, col: Color, y0: float) -> void:
+	var bd := s.y - 0.025
+	var bz := -0.0125
+	var h := s.z - y0
+	_bx(m, "paint", 0.0, y0, bz, s.x, h, bd, _shade(col, 0.6))
+	var n := maxi(1, int(round(s.x / DOOR_M)))
+	var bay := s.x / float(n)
+	for i in n:
+		var x := -s.x * 0.5 + bay * (float(i) + 0.5)
+		var w := bay - 0.008
+		_door(m, x, y0 + 0.004, bz + bd * 0.5, w, h - 0.008, col, _handle_x(i, n, x, w), y0 + 0.06)
 
 
 # --- living room ---------------------------------------------------------------------

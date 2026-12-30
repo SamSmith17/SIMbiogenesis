@@ -391,7 +391,7 @@ func _mesh_aabb_prop_local(model: Node3D) -> AABB:
 	var found := false
 	for node in model.find_children("*", "MeshInstance3D", true, false):
 		var mi := node as MeshInstance3D
-		if mi.mesh == null:
+		if mi.mesh == null or mi.has_meta("skip_prop_bounds"):
 			continue
 		var xf := model.transform * _transform_relative_to(model, mi)
 		var local: AABB = xf * mi.mesh.get_aabb()

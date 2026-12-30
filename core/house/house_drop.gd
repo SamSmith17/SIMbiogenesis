@@ -78,7 +78,8 @@ static func is_wall_unit(pick: String) -> bool:
 	return kind_of(pick) == KIND_MODULE and bool(HouseModuleCatalog.row(id_of(pick)).get("wall", false))
 
 
-## The room type that makes a fixture card fit ("" when any room does).
+## The room type a fixture card usually stands in ("" = none). Never a gate: it is what
+## furnishing a room by itself goes by.
 static func room_type_for(pick: String) -> String:
 	if kind_of(pick) != KIND_FIXTURE:
 		return ""
@@ -113,8 +114,8 @@ static func aim(doc: Dictionary, pick: String, p: Vector2, yaw_deg: float, store
 # --- may it go here ---------------------------------------------------------------
 
 ## {ok, reason, make_type, make_label, room_tag, room_name}. `ok` false = nothing would be
-## placed. `make_type` is set when naming the room that type would fix it (the modal then
-## offers "Make this room a kitchen"); `room_tag` is that room.
+## placed. Nothing is refused for the room's kind: a fridge may stand in the living room.
+## (`make_type` is kept for callers; it is never set now.)
 static func verdict(doc: Dictionary, pick: String, aimed: Dictionary, storey: int) -> Dictionary:
 	var out := {"ok": false, "reason": "", "make_type": "", "make_label": "", "room_tag": "", "room_name": ""}
 	var label := label_of(pick)
@@ -138,17 +139,9 @@ static func verdict(doc: Dictionary, pick: String, aimed: Dictionary, storey: in
 			if r.is_empty():
 				out["reason"] = "Drop the %s inside a room" % label.to_lower()
 				return out
-			var want := room_type_for(pick)
-			var have := HouseRooms.fixture_type(str(r.get("type", "")))
-			var need := str(SpaceFixtureCatalog.row(id_of(pick)).get("type", ""))
-			if have != need or need == "":
-				out["make_type"] = want
-				out["make_label"] = type_label(want)
-				out["room_point"] = HouseRooms.room_point(r)
-				out["room_tag"] = str(r.get("tag", ""))
-				out["room_name"] = str(r.get("name", ""))
-				out["reason"] = "Name this room a %s to put a %s here" % [type_label(want), label.to_lower()]
-				return out
+			# Any room takes it. A room's kind only says what usually stands there.
+			out["room_tag"] = str(r.get("tag", ""))
+			out["room_name"] = str(r.get("name", ""))
 			out["ok"] = true
 			return out
 	out["reason"] = "That is not something that can be put down"
@@ -203,6 +196,12 @@ static func free_spot(doc: Dictionary, pick: String, storey: int, near: Vector2,
 		for r_v: Variant in rooms:
 			if str((r_v as Dictionary).get("tag", "")) == prefer_room_tag:
 				order.append(r_v)
+	# a card clicked (not dragged) goes to a room of its usual kind first, when there is one
+	var usual := room_type_for(pick)
+	if usual != "":
+		for r_v: Variant in rooms:
+			if str((r_v as Dictionary).get("type", "")) == usual:
+				order.append(r_v)
 	if not seed_room.is_empty():
 		order.append(seed_room)
 	var rest: Array = rooms.duplicate()
@@ -256,7 +255,7 @@ static func _spot_in_room(doc: Dictionary, pick: String, storey: int, room: Dict
 				var a := aim(doc, pick, p, 0.0, storey)
 				var c: Vector2 = a["centre"]
 				var item_poly := HouseRooms.item_poly(c, size, float(a["yaw_deg"]))
-				if _inside(item_poly, poly) and not _hits_items(item_poly, items, storey):
+				if _inside(item_poly, poly) and not _hits_items(item_poly, items, storey, is_hung(pick)):
 					var score := p.distance_to(middle) - (2.0 if bool(a["snapped"]) else 0.0)
 					if score < best_score:
 						best_score = score
@@ -313,10 +312,17 @@ static func _inside(item_poly: PackedVector2Array, room_poly: PackedVector2Array
 	return true
 
 
-static func _hits_items(item_poly: PackedVector2Array, items: Array, storey: int) -> bool:
+## A piece that hangs over the counters (a wall cabinet) only gets in another one's way.
+static func is_hung(pick: String) -> bool:
+	return kind_of(pick) == KIND_MODULE and HomeFurniture.hang_of(HomeFurniture.kind_of_module(id_of(pick))) > 0.0
+
+
+static func _hits_items(item_poly: PackedVector2Array, items: Array, storey: int, hung: bool = false) -> bool:
 	for it_v: Variant in items:
 		var it: Dictionary = it_v
 		if int(it.get("storey", 0)) != storey:
+			continue
+		if (HomeFurniture.hang_of(str(it.get("furniture_kind", ""))) > 0.0) != hung:
 			continue
 		var other := HouseRooms.item_poly(it["centre"], it["size"], float(it["yaw"]))
 		if not Geometry2D.intersect_polygons(item_poly, other).is_empty():

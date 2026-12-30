@@ -184,6 +184,11 @@ static func _item_boxes(out: Array, doc: Dictionary, items: Array, shown: int) -
 		var yc := sy + h * 0.5
 		if bool(it.get("wall", false)):
 			yc = sy + float(HouseModuleCatalog.row(str(it.get("module", ""))).get("mount_y", 1.0))
+		# a wall cabinet is where it hangs: what stands under it can still be clicked
+		var foot := minf(HomeFurniture.hang_of(str(it.get("furniture_kind", ""))), h - 0.05)
+		if foot > 0.0:
+			h -= foot
+			yc = sy + foot + h * 0.5
 		out.append(_box("furn", str(it["uid"]), si,
 			Transform3D(Basis(Vector3.UP, deg_to_rad(float(it["yaw"]))), Vector3(c.x, yc, c.y)),
 			Vector3(size.x * 0.5, h * 0.5, size.y * 0.5), PRIO_BODY))

@@ -265,6 +265,9 @@ func run(main: Node, harness: Node) -> Dictionary:
 	var undo0 := ui.undo_depth()
 	cp = await _aim(ui, tree, win_mid, "opening", win_id)
 	var cp2 := _cpos(ui, win_mid + Vector3(sdir.x, 0, sdir.y) * 0.8)
+	# a drag moves only what is selected (an unselected thing lets the view orbit)
+	await HarnessInput.click(vp, _scr(ui, cp))
+	await _frames(tree, 10)
 	var b0 := HouseInteriorBuilder.stat_builds
 	var mid_builds := await _drag(ui, vp, tree, _scr(ui, cp), _scr(ui, cp2))
 	var at1 := float(HouseDoc.storey(ui.doc(), 0)["openings"][win_id]["at"])
@@ -290,6 +293,8 @@ func run(main: Node, harness: Node) -> Dictionary:
 		var plane := HousePick3D.drag_plane(pk, ui.doc(), ui.furniture(), ui.pick_spec())
 		var h0: Variant = HousePick3D.plane_hit(plane, ray["origin"], ray["dir"])
 		var to_c := _cpos(ui, (h0 as Vector3) + Vector3(1.0, 0, 0))
+		await HarnessInput.click(vp, _scr(ui, cp))
+		await _frames(tree, 10)
 		undo0 = ui.undo_depth()
 		await _drag(ui, vp, tree, _scr(ui, cp), _scr(ui, to_c))
 		var c1: Vector2 = ui.canvas().furn_item(chair_uid)["centre"]
@@ -322,6 +327,8 @@ func run(main: Node, harness: Node) -> Dictionary:
 		var plane2 := HousePick3D.drag_plane(pk2, ui.doc(), ui.furniture(), ui.pick_spec())
 		var g0: Variant = HousePick3D.plane_hit(plane2, ray2["origin"], ray2["dir"])
 		var to2 := _cpos(ui, (g0 as Vector3) + Vector3(0.5, 0, 0))
+		await HarnessInput.click(vp, _scr(ui, cp))
+		await _frames(tree, 10)
 		undo0 = ui.undo_depth()
 		await _drag(ui, vp, tree, _scr(ui, cp), _scr(ui, to2))
 		var areas1: Array = []
@@ -458,6 +465,8 @@ func run(main: Node, harness: Node) -> Dictionary:
 		var plane7 := HousePick3D.drag_plane(pk7, ui.doc(), ui.furniture(), spec_now)
 		var f0: Variant = HousePick3D.plane_hit(plane7, ray7["origin"], ray7["dir"])
 		var to7 := _cpos(ui, (f0 as Vector3) + Vector3(1.0, 0, 0))
+		await HarnessInput.click(vp, _scr(ui, cp))
+		await _frames(tree, 10)
 		undo0 = ui.undo_depth()
 		await _drag(ui, vp, tree, _scr(ui, cp), _scr(ui, to7))
 		var dbb1 := HouseGeo.bounds(HouseOutdoor.poly_of(HouseOutdoor.find(ui.doc(), deck_id)))
@@ -475,6 +484,7 @@ func run(main: Node, harness: Node) -> Dictionary:
 	await _frames(tree, 6)
 	_ok(absf(st.yaw - yaw0) > 0.02, "a left drag from empty space orbits (yaw %.3f -> %.3f)" % [yaw0, st.yaw])
 	var yaw1 := st.yaw
+	var tgt1: Vector3 = st.target
 	await HarnessInput.mouse_move(vp, _scr(ui, st.container.size * 0.5))
 	await HarnessInput.mouse_press(vp, _scr(ui, st.container.size * 0.5), true, false, false, false, MOUSE_BUTTON_RIGHT)
 	for i in range(1, 8):
@@ -482,7 +492,7 @@ func run(main: Node, harness: Node) -> Dictionary:
 		await _frames(tree, 1)
 	await HarnessInput.mouse_press(vp, _scr(ui, st.container.size * 0.5 + Vector2(84, 0)), false, false, false, false, MOUSE_BUTTON_RIGHT)
 	await _frames(tree, 4)
-	_ok(absf(st.yaw - yaw1) > 0.02, "a right drag orbits too (yaw %.3f -> %.3f)" % [yaw1, st.yaw])
+	_ok(absf(st.yaw - yaw1) < 0.001 and st.target.distance_to(tgt1) > 0.05, "a right drag pans the view (%s -> %s)" % [str(tgt1), str(st.target)])
 
 	var audit := UiAudit.run(vp)
 	print("house3dselect: ui audit - %s" % UiAudit.summary_line(audit))

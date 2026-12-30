@@ -42,6 +42,7 @@ const TIE_STEP_M := 1.2
 const TIE_W := 0.10
 const TIE_H := 0.20
 const BEAM_COL := Color(0.45, 0.31, 0.19)
+const BEAM_WHITE := Color(0.93, 0.92, 0.89)      ## painted beams (key `beam_white`)
 const LIGHT_MAX_H := 3.4             ## a room light hangs no higher than this over the floor
 const AREA_KIND := "above"           ## a void record that is open to ABOVE (not cut out of the floor)
 const AREA_MIN_M2 := 0.05
@@ -62,7 +63,9 @@ static func setting(room: Dictionary) -> Dictionary:
 	return {"kind": k,
 		"depth": clampf(float((c as Dictionary).get("depth", DEPTH_DEFAULT)), DEPTH_MIN, DEPTH_MAX),
 		"tray_h": clampf(float((c as Dictionary).get("tray_h", TRAY_DEFAULT_M)), TRAY_MIN_M, TRAY_MAX_M),
-		"beams": bool((c as Dictionary).get("beams", false))}
+		"beams": bool((c as Dictionary).get("beams", false)),
+		"beam_white": bool((c as Dictionary).get("beam_white", false)),
+		"beam_rafters": bool((c as Dictionary).get("beam_rafters", false))}
 
 
 ## A tag value ready to store: the cleaned setting, or {} to go back to flat.
@@ -82,7 +85,8 @@ static func is_area(v: Variant) -> bool:
 ## An area record's ceiling setting (always a plain vault).
 static func area_setting(v: Dictionary) -> Dictionary:
 	return {"kind": "vaulted", "depth": clampf(float(v.get("depth", DEPTH_DEFAULT)), DEPTH_MIN, DEPTH_MAX),
-		"tray_h": TRAY_DEFAULT_M, "beams": bool(v.get("beams", false))}
+		"tray_h": TRAY_DEFAULT_M, "beams": bool(v.get("beams", false)), "beam_white": bool(v.get("beam_white", false)),
+		"beam_rafters": bool(v.get("beam_rafters", false))}
 
 
 ## The top storey's open-to-above areas: [{id, poly: PackedVector2Array, set}].
@@ -621,6 +625,33 @@ static func emit_face(m: HouseMesh, prof: Array, cy: float, n3: Vector3, col: Co
 
 # --- exposed beams --------------------------------------------------------------------------
 
+## Rafters (key `beam_rafters`): from the ridge beam down each slope to where the
+## ceiling meets the wall, every TIE_STEP_M along the ridge. No collar ties.
+static func _emit_rafters(m: HouseMesh, net: PackedVector2Array, set: Dictionary, model: Dictionary,
+		fy: float, cy: float, a: Vector2, dir: Vector2, t0: float, t1: float, bcol: Color) -> void:
+	var perp := Vector2(-dir.y, dir.x)
+	var s := t0 + TIE_STEP_M * 0.5
+	var k := 0
+	while s < t1 - 0.2 and k < 40:
+		var c := a + dir * s
+		var yr := ceiling_at(model, c, set, fy, cy)
+		for sgn: float in [1.0, -1.0]:
+			var last := c
+			var dist := 0.0
+			while dist < 12.0:
+				dist += 0.1
+				var q: Vector2 = c + perp * (sgn * dist)
+				if not Geometry2D.is_point_in_polygon(q, net) or ceiling_at(model, q, set, fy, cy) <= cy + 0.02:
+					break
+				last = q
+			if last.distance_to(c) > 0.5:
+				var yl := ceiling_at(model, last, set, fy, cy)
+				m.bar("trim", Vector3(c.x, yr - TIE_H * 0.5, c.y), Vector3(last.x, yl - TIE_H * 0.5, last.y),
+					TIE_W, TIE_H, bcol)
+		s += TIE_STEP_M
+		k += 1
+
+
 ## A ridge beam under each ridge that crosses the room, and collar ties
 ## across it every TIE_STEP_M (into `m`, surface "trim"). Not on a tray.
 static func emit_beams(m: HouseMesh, net: PackedVector2Array, set: Dictionary, ctx: Dictionary) -> void:
@@ -629,6 +660,7 @@ static func emit_beams(m: HouseMesh, net: PackedVector2Array, set: Dictionary, c
 	var model: Dictionary = ctx["model"]
 	var fy: float = ctx["fy"]
 	var cy: float = ctx["cy"]
+	var bcol := BEAM_WHITE if bool(set.get("beam_white", false)) else BEAM_COL
 	for seg: Dictionary in RoofPieces.crease_segments(model):
 		if str(seg["kind"]) != "ridge":
 			continue
@@ -663,7 +695,10 @@ static func emit_beams(m: HouseMesh, net: PackedVector2Array, set: Dictionary, c
 				continue
 			var pa := Vector3((a + dir * t0).x, ya - BEAM_H * 0.5, (a + dir * t0).y)
 			var pb := Vector3((a + dir * t1).x, yb - BEAM_H * 0.5, (a + dir * t1).y)
-			m.bar("trim", pa, pb, BEAM_W, BEAM_H, BEAM_COL)
+			m.bar("trim", pa, pb, BEAM_W, BEAM_H, bcol)
+			if bool(set.get("beam_rafters", false)):
+				_emit_rafters(m, net, set, model, fy, cy, a, dir, t0, t1, bcol)
+				continue
 			var k := 0
 			var s := t0 + TIE_STEP_M * 0.5
 			while s < t1 - 0.3 and k < 24:
@@ -690,7 +725,7 @@ static func emit_beams(m: HouseMesh, net: PackedVector2Array, set: Dictionary, c
 						ends.append(q)
 				if ends.size() == 2:
 					m.bar("trim", Vector3(ends[0].x, ty, ends[0].y), Vector3(ends[1].x, ty, ends[1].y),
-						TIE_W, TIE_H, BEAM_COL)
+						TIE_W, TIE_H, bcol)
 				s += TIE_STEP_M
 				k += 1
 

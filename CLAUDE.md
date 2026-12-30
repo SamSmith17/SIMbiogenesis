@@ -3875,6 +3875,38 @@ into a placed house. `building_builder_modal.gd` is gone.
   Gate (real input, also at 720; on a world with no furnished house it makes and raises the demo house):
   `tools\harness.ps1 -World mtvernon -RunScript res://tools/checks/furniture_mover_check.gd -Label furniture_mover`.
   Probes: `tools/diag/house_items_probe.gd` (each piece against the floor you walk on), `house_floaters_probe.gd`.
+- **Editor pass (2026-12-23).**
+  - A click on a placed house opens the designer (`interaction_focus.open_prop_edit_ui`); its footer's
+    "Move or delete…" (`house_move`) opens the prop editor.
+  - Room types never refuse furniture. A catalog fixture in a room of another kind (a fridge in the living room)
+    is its own module `fx_<catalog>` (`HouseModuleCatalog.fixture_module_id`); `HouseSpaces.move_item` re-homes a
+    piece carried across rooms and returns `moved_uid`.
+  - One handle set: `HouseHandles.plan_marks` gives every floor handle to the plan canvas, so what resizes in 3D
+    resizes in 2D the same way (furniture, indoor stairs `stair_w` / `stair_r`, outdoor things). In the plan,
+    Select picks furniture and outdoor things too (it hands over to their tool).
+  - 3D: a drag moves only what is already selected (`House3DEdit.drag_needs_selection`; a check that drags an
+    unselected thing clicks it first or turns this off), else it orbits; wheel zooms to the pointer, right drag
+    pans, double click centres on the point; `view_fit` / `view_top` / `view_front` / `view_corner`.
+  - Finishes added: floors `pine`, `tile_beige`; paint `beige`, `sage`; vault key `beam_white` (painted beams).
+  - **The player and furniture** (scenes/gameplay/player.gd). The step-up still takes 1.1 m outdoors (on purpose), but only `furniture_step_height`
+    0.45 m of a house's furniture and nothing more once standing on some; it never lifts the body where it does not fit (`_body_fits`). A body wedged
+    in something goes back to where it last stood freely (`_free_if_wedged`). Gates: `tools/checks/furniture_climb_check.gd`, probe
+    `tools/diag/kitchen_wander_probe.gd` (one game window at a time: one without focus takes no movement).
+  - HomeFurniture group `kitchen`: `kitchen_island`, `dishwasher`, `hutch`. `base_cabinet` and `wall_cabinet` (row key `hang` = its underside, 1.40 m; its frame is on the floor under it and its height is where its top is, so counters fit under it). A counter, sink or stove fixture with `params.style` "cabinet" is drawn with doors and drawers (no UI row). A serving table with fixture `params.style` "island" is drawn as an island (still the serve station; no UI row). Fireplace key `breast_finish` "planks" = white boards over stone (inspector row `ins_fire_breast`).
+  - **Outside pass (2026-12-23).** A porch or deck whose edge lies inside the wall thickness still counts as on the house
+    (`HouseOutdoor.house_edges`, `NEAR_HOUSE_M`): without it its roof was not derived, and adding a second porch removed it.
+    Light string preset `christmas` (warm white C9, taut along an eave). `HouseServiceDrop` (gameplay/, node "ServiceDrop" in
+    the built house): spec key `service_drop` {on, pole [x, z] plan metres} draws a utility pole, the wire and a mast over the
+    house's `meter` fixture; look only, no UI yet. Meshes with meta `skip_prop_bounds` are left out of a prop's pick box.
+  - **Windows and doors outside (2026-12-24).** Solid boards, never flat quads: the casing lies ON the wall, the lining, sash, bars
+    and glass sit back INSIDE the opening (`BuildingBuilder` `_facade_casing`, `_window_unit`; depths from the wall's face are its
+    constants). The pane is the whole opening and glows only toward the street (`FRONT_FACING`). Faces are wound clockwise; the
+    boards use `building_facade.gdshader` (the wall's sky fill).
+  - **Crawlspace and rafters (2026-12-23).** `HouseCrawlspace` (spec key `crawlspace` {rect, height_m, door [x, z], door_w, door_h, furnace [x, z]}): a part
+    basement behind the foundation skirt: slab, block walls, joists, a furnace with ducts (node "Crawlspace" under Interior), a pit in the
+    ground (`HouseSite.pool_works`) and a doorway cut in the skirt (shell element type `crawl`, `BuildingFeatures.holes_on_edge`). Look and
+    walk-in only, no UI. A house record with its OWN `earthworks` needs the pit added there. Vault key `beam_rafters` (row
+    `ins_vault_beam_rafters`): beams run down the slopes from the ridge instead of ties across. Plank joints on a chimney breast stop at the stone.
 - **Automatic wiring and plumbing (2026-12-18).** Designer → Services → "Wire and plumb the house" (API
   `wire_house()` / `clear_auto()` / `set_choice(key, value)`): what is placed asks for what it needs, and the runs are laid
   in walls, under the floor and over the ceiling.

@@ -60,8 +60,8 @@ const SPACE_TYPES := [["living", "Living"], ["kitchen", "Kitchen"], ["dining", "
 	["bedroom", "Bedroom"], ["bathroom", "Bathroom"], ["office", "Office"], ["hall", "Hall"],
 	["utility", "Utility"], ["storage", "Storage"], ["laundry", "Laundry"], ["workshop", "Workshop"], ["other", "Other"]]
 const FIRE_SURROUNDS := [["stone", "Stone"], ["brick", "Brick"], ["plaster", "Plaster"]]
-const FLOORS := [["", "Default"], ["wood", "Wood"], ["tile", "Tile"], ["carpet", "Carpet"], ["concrete", "Concrete"], ["stone", "Stone"]]
-const PAINTS := [["", "Default"], ["white", "White"], ["cream", "Cream"], ["grey", "Grey"], ["blue", "Blue"], ["green", "Green"], ["yellow", "Yellow"]]
+const FLOORS := [["", "Default"], ["wood", "Wood"], ["tile", "Tile"], ["carpet", "Carpet"], ["concrete", "Concrete"], ["stone", "Stone"], ["pine", "Pine boards"], ["tile_beige", "Beige tile"]]
+const PAINTS := [["", "Default"], ["white", "White"], ["cream", "Cream"], ["grey", "Grey"], ["blue", "Blue"], ["green", "Green"], ["yellow", "Yellow"], ["beige", "Beige"], ["sage", "Sage green"]]
 const WALL_T := [[0.09, "Thin partition 9 cm"], [0.12, "Interior 12 cm"], [0.2, "Exterior 20 cm"], [0.3, "Thick 30 cm"]]
 ## The exterior designer's own lists, so a style picked here is one the facade draws.
 static var DOOR_STYLES: Array = _style_pairs(BuildingFeatures.DOOR_STYLES)
@@ -122,6 +122,7 @@ var _status: Label
 var _apply_btn: Button
 var _sys_btn: Button
 var _built_btn: Button
+var _move_btn: Button
 var _reset_btn: Button
 var _reset_armed := false
 var _ul_note: Label
@@ -250,6 +251,7 @@ func open(opts: Dictionary = {}) -> void:
 	_night = false
 	_sync_night_btn()
 	_reset_map_btn.visible = kind == HouseLook.KIND_OSM
+	_move_btn.visible = _prop_id != ""
 	_sys_btn.visible = _prop_id != "" and _has_plan
 	_built_btn.visible = _prop_id != "" and _has_plan
 	_reset_armed = false
@@ -420,6 +422,18 @@ func close() -> void:
 	_shell.close()
 
 
+## The house's own prop editor (move, turn, delete): the designer steps aside.
+func _open_prop_editor() -> void:
+	var pid := _prop_id
+	close()
+	var tree := get_tree()
+	if pid == "" or tree == null or tree.current_scene == null:
+		return
+	var edit_ui := tree.current_scene.get_node_or_null("UILayer/PlacedPropEditUI")
+	if edit_ui != null and edit_ui.has_method("open_for_prop"):
+		edit_ui.call("open_for_prop", pid)
+
+
 func is_open() -> bool:
 	return _active
 
@@ -524,6 +538,10 @@ func _build_ui() -> void:
 	_built_btn = _shell.add_button("As built", DesignerShell.SECONDARY, func() -> void: _open_systems(true),
 		"Apply the plan, then show this house's wiring and plumbing where it really runs, in a true isometric")
 	_built_btn.name = "house_as_built"
+	_move_btn = _shell.add_button("Move or delete…", DesignerShell.SECONDARY, _open_prop_editor,
+		"Close the designer and open the house's own editor: move it, turn it, delete it")
+	_move_btn.name = "house_move"
+	_move_btn.visible = false
 	_reset_btn = _shell.add_button("Put the map's house back", DesignerShell.DESTRUCTIVE, _on_reset_osm,
 		"Delete this house and bring back the one the map had. Two clicks.")
 	_reset_btn.name = "reset_osm"
@@ -954,6 +972,8 @@ func _build_centre() -> void:
 	_canvas.name_requested.connect(_on_name_requested)
 	_canvas.furnish_place.connect(_on_furnish_place)
 	_canvas.furnish_move.connect(_on_furnish_move)
+	_canvas.furn_resize.connect(_on_furn_resize)
+	_canvas.tool_wanted.connect(_set_tool)
 	_canvas.furnish_remove.connect(_on_furnish_remove)
 	_svc = HouseServicesPanel.new(self)
 	_drop = HouseFurnDrop.new(self)
@@ -1006,6 +1026,10 @@ func set_tab(i: int) -> void:
 			_shell.centre.add_child(_studio)
 			_shell.centre.move_child(_studio, 1)
 			_studio.input_hook = _studio_input
+			_studio.zoom_to_cursor = true
+			_studio.right_pans = true
+			_studio.pitch_min = 0.03        # never under the ground
+			_studio.pitch_max = 1.55        # straight down, for a plan view
 			# a palette card dropped on the 3D view (phase 8)
 			_studio.container.set_drag_forwarding(Callable(), _can_drop_3d, _drop_3d)
 			_edit3d = House3DEdit.new(self)
@@ -1252,6 +1276,15 @@ func _drop_3d(at: Vector2, data: Variant) -> void:
 func _studio_input(e: InputEvent) -> bool:
 	if _tab != 1:
 		return false
+	if e is InputEventMouseButton and (e as InputEventMouseButton).pressed and (e as InputEventMouseButton).double_click \
+			and (e as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT and _edit3d != null and _has_plan \
+			and (_handles == null or not _handles.is_armed()):
+		# a double click looks at that spot, and comes closer
+		var pk := _edit3d.pick_at((e as InputEventMouseButton).position)
+		if pk.has("point") and _house3d != null and is_instance_valid(_house3d):
+			_studio.focus_on(_house3d.to_global(pk["point"]), maxf(_studio.dist * 0.6, 3.0))
+			_edit3d.cancel()
+			return true
 	if _drop != null and _drop.dragging and e is InputEventMouseButton and (e as InputEventMouseButton).pressed \
 			and ((e as InputEventMouseButton).button_index == MOUSE_BUTTON_WHEEL_UP or (e as InputEventMouseButton).button_index == MOUSE_BUTTON_WHEEL_DOWN):
 		_drop.turn(90.0 if (e as InputEventMouseButton).button_index == MOUSE_BUTTON_WHEEL_UP else -90.0)
@@ -1451,6 +1484,17 @@ func _build_view_strip() -> void:
 		b.pressed.connect(func() -> void: set_view_mode(m))
 		strip.add_child(b)
 		_view_btns.append(b)
+	for vb: Array in [["Fit", "view_fit", "Show the whole house (F)"], ["Top", "view_top", "Look straight down, like the plan"],
+			["Front", "view_front", "Look at the front, level"], ["Corner", "view_corner", "Look from a corner, from above"]]:
+		var nb := Button.new()
+		nb.name = str(vb[1])
+		nb.text = str(vb[0])
+		nb.tooltip_text = str(vb[2])
+		nb.focus_mode = Control.FOCUS_NONE
+		UITheme.style_button(nb)
+		var vid := str(vb[1])
+		nb.pressed.connect(func() -> void: look_from(vid.trim_prefix("view_")))
+		strip.add_child(nb)
 	var gap := Control.new()
 	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	strip.add_child(gap)
@@ -1474,6 +1518,21 @@ func _build_view_strip() -> void:
 
 func view_mode() -> int:
 	return _view_mode
+
+
+## Turns the 3D view: "fit" (the whole house from where you look), "top", "front",
+## "corner".
+func look_from(which: String) -> void:
+	if _studio == null:
+		return
+	match which:
+		"top":
+			_studio.set_orbit(0.0, _studio.pitch_max)
+		"front":
+			_studio.set_orbit(0.0, 0.12)
+		"corner":
+			_studio.set_orbit(0.8, 0.5)
+	_studio.frame_subject(null, STUDIO_FRAME_PAD)
 
 
 ## The house built in the 3D tab (null until the tab was shown).
@@ -1782,10 +1841,10 @@ func _build_furnish_palette() -> void:
 			_opts_box.add_child(_furn_btn("mod_%s" % str(hr["id"]), str(hr["label"]), str(hr["icon"]), str(hr["tip"]),
 				"module:%s" % str(hr["id"])))
 	for ft: String in ["kitchen", "dining", "laundry"]:
-		_opts_box.add_child(SectionHeader.make("In a %s" % ft))
+		_opts_box.add_child(SectionHeader.make("%s things" % ft.capitalize()))
 		for r: Dictionary in SpaceFixtureCatalog.rows_for(ft):
 			_opts_box.add_child(_furn_btn("fx_%s" % str(r["id"]), str(r["label"]), str(r.get("icon", "box")),
-				str(r.get("tip", "Goes in a %s. Name the room first (T)." % ft)), "fixture:%s" % str(r["id"])))
+				str(r.get("tip", "Usually in a %s, but it can stand in any room." % ft)), "fixture:%s" % str(r["id"])))
 	_opts_box.add_child(SectionHeader.make("Flat-pack furniture"))
 	for r in HouseModuleCatalog.flat_rows():
 		var rr: Dictionary = r
@@ -1857,6 +1916,8 @@ func _on_furnish_move(uid: String, centre: Vector2, yaw: float) -> void:
 		_pop_undo()
 		_say(str(res.get("error", "That did not work")))
 	_refresh_furniture()
+	if res.has("moved_uid"):        # it changed rooms and has a new name
+		_canvas.select_furn(str(res["moved_uid"]))
 
 
 ## A resize handle pulled a piece of furniture to `size` with its body at `centre`: ONE undo step.
@@ -3377,7 +3438,17 @@ func _rebuild_inspector() -> void:
 					_edit_then(func() -> void: HousePlanEdit.set_void(_plan(), vid, {"beams": on})),
 					"A ridge beam and collar ties under the roof.", "ins_vault_beams")
 				(vb.control as CheckBox).set_pressed_no_signal(bool(vrec.get("beams", false)))
+				var vw := FormRow.check("", "Painted white", func(on: bool) -> void:
+					_edit_then(func() -> void: HousePlanEdit.set_void(_plan(), vid, {"beam_white": on})),
+					"The beams painted white, not left as wood.", "ins_vault_beam_white")
+				(vw.control as CheckBox).set_pressed_no_signal(bool(vrec.get("beam_white", false)))
+				var vr := FormRow.check("", "Along the slope", func(on: bool) -> void:
+					_edit_then(func() -> void: HousePlanEdit.set_void(_plan(), vid, {"beam_rafters": on})),
+					"Rafters from the ridge down each slope, not ties across the room.", "ins_vault_beam_rafters")
+				(vr.control as CheckBox).set_pressed_no_signal(bool(vrec.get("beam_rafters", false)))
 				_insp_box.add_child(vb)
+				_insp_box.add_child(vw)
+				_insp_box.add_child(vr)
 				if HouseVault.pieces_for(_view_spec()).is_empty():
 					_hint_insp("This house has a flat roof, so there is nothing to open to: give it a pitched roof first.")
 			else:
@@ -3795,6 +3866,11 @@ func _insp_fireplace(plan: Dictionary, oid: String) -> void:
 	var su := FormRow.option("Surround", FIRE_SURROUNDS, func(v: Variant) -> void: set_fp.call({"surround": str(v)}), "", "ins_fire_surround")
 	FormRow.select_meta(su.control as OptionButton, str(o["surround"]))
 	_insp_box.add_child(su)
+	var bf := FormRow.option("Chimney breast", [["", "Like the surround"], ["planks", "White boards"]],
+		func(v: Variant) -> void: set_fp.call({"breast_finish": str(v)}),
+		"What the masonry standing out of the wall is faced with", "ins_fire_breast")
+	FormRow.select_meta(bf.control as OptionButton, str(o.get("breast_finish", "")))
+	_insp_box.add_child(bf)
 	var mn := FormRow.check("Mantel", "A shelf over it", func(on: bool) -> void: set_fp.call({"mantel": on}), "", "ins_fire_mantel")
 	(mn.control as CheckBox).set_pressed_no_signal(bool(o["mantel"]))
 	_insp_box.add_child(mn)
@@ -4185,7 +4261,10 @@ func _unhandled_key_input(e: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 		return
 	if k.keycode == KEY_F:
-		_canvas.fit()
+		if _tab == 1:
+			look_from("fit")
+		else:
+			_canvas.fit()
 		get_viewport().set_input_as_handled()
 		return
 	if k.keycode == KEY_PAGEUP and _canvas.si < HouseDoc.count(_doc) - 1:

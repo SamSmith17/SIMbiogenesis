@@ -17,8 +17,8 @@ extends Control
 ## It redraws only when the view moved (studio.view_changed), the selection or the
 ## picture changed (`refresh`, called by House3DEdit), or a drag moves.
 
-const PICK_PX := 8.0
-const MIN_GAP_PX := 24.0
+const PICK_PX := 11.0
+const MIN_GAP_PX := 13.0
 const DRAG_PX := 3.0
 const HALF_PX := 5.0
 const MAX_T := 40.0
@@ -243,6 +243,8 @@ func _preview(v: Variant) -> void:
 		_label = ""
 		return
 	var sel: Dictionary = {"kind": str(h["kind"]), "id": str(h["oid"]), "storey": int(h["storey"])}
+	if str((_drag["sel"] as Dictionary).get("sid", "")) != "":
+		sel["sid"] = str(_drag["sel"]["sid"])
 	var bs := HousePick3D.boxes(state["doc"], state["spec"], state["items"], host.call("pick_view"))
 	edit.show_ghost_lines(edit.lines_for(sel, state["doc"], state["spec"], state["items"], state["pieces"], bs))
 	_label = HouseHandles.readout(state, h)

@@ -22,6 +22,10 @@ signal dismounted_vehicle(vehicle: Node3D)
 @export var step_height : float = 1.1  # Maximum height of step to climb (meters)
 @export var step_climb_enabled : bool = true  # Enable/disable step climbing
 @export var step_climb_tolerance : float = 0.3  # How steep a surface can be to walk up (lower = steeper allowed)
+## Furniture inside a house is walked round, not over: only this much of it is a step
+## (jumping onto it still works). A counter used to lead on to the fridge and the ceiling.
+@export var furniture_step_height : float = 0.45
+const BODY_HEIGHT_M := 1.8
 const _STEP_CLIMB_INTERVAL : float = 0.05  # ~20 Hz throttle for the step-climb ray fan
 var _step_climb_accum : float = 0.0
 
@@ -928,6 +932,8 @@ func _physics_process(delta: float) -> void:
 			_try_step_climb()
 
 	move_and_slide()
+	if not is_riding:
+		_free_if_wedged(delta)
 	_check_void_fall_respawn()
 
 	if _tp_active():
@@ -1371,7 +1377,7 @@ func _try_step_climb() -> void:
 	
 	for check_dir in directions_to_check:
 		var step_result := _check_step_in_direction(space_state, player_pos, check_dir, check_distance, player_radius)
-		if step_result.found:
+		if step_result.found and _body_fits(Vector3(player_pos.x, float(step_result.height) + 0.02, player_pos.z)):
 			# Found a valid step - climb it
 			global_position.y = step_result.height + 0.02
 			velocity.y = maxf(velocity.y, 0.5)  # Give a small upward boost
@@ -1456,11 +1462,114 @@ func _check_step_in_direction(space_state: PhysicsDirectSpaceState3D, player_pos
 	var actual_step := step_top - current_foot
 	
 	# Valid step: higher than a tiny lip, but not too high
-	if actual_step > 0.03 and actual_step <= step_height:
+	var most := step_height
+	if furniture_step_height < step_height and _is_house_furniture(down_result.collider as Node):
+		# from the floor only: a chair must not be the way on to the table
+		most = 0.0 if _on_house_furniture(space_state, player_pos) else furniture_step_height
+	if actual_step > 0.03 and actual_step <= most:
+		# Room to stand up there: not under a ceiling, a shelf or a wall cabinet.
+		var up_from : Vector3 = down_result.position + Vector3(0, 0.05, 0)
+		var up_query := PhysicsRayQueryParameters3D.create(up_from, up_from + Vector3(0, BODY_HEIGHT_M, 0))
+		up_query.exclude = [self]
+		up_query.collision_mask = collision_mask
+		up_query.hit_back_faces = true
+		if not space_state.intersect_ray(up_query).is_empty():
+			return result
 		result.found = true
 		result.height = step_top
 	
 	return result
+
+## A body wedged in a ceiling or between a counter and a beam (or saved that way) gets
+## free by itself: it does not fit where it is and moving takes it nowhere, so it goes
+## back to where it last stood freely, else to the nearest free floor.
+const _WEDGE_CHECK_S := 0.25
+var _wedge_accum : float = 0.0
+var _wedge_for : float = 0.0
+var _wedge_at := Vector3.INF
+var _free_spot := Vector3.INF
+
+func _free_if_wedged(delta: float) -> void:
+	_wedge_accum += delta
+	if _wedge_accum < _WEDGE_CHECK_S:
+		return
+	var dt := _wedge_accum
+	_wedge_accum = 0.0
+	var here := global_position
+	if _body_fits(here):
+		_wedge_for = 0.0
+		if is_on_floor():
+			_free_spot = here
+		return
+	var pushing := Vector2(velocity.x, velocity.z).length() > 0.5 or Input.is_action_pressed("move_forward") \
+		or Input.is_action_pressed("move_back") or Input.is_action_pressed("move_left") or Input.is_action_pressed("move_right")
+	if not pushing or _wedge_at.distance_to(here) > 0.15:
+		_wedge_for = 0.0
+		_wedge_at = here
+		return
+	_wedge_for += dt
+	if _wedge_for < 0.5:
+		return
+	_wedge_for = 0.0
+	var to := _free_spot if _free_spot.distance_to(here) < 6.0 and _body_fits(_free_spot) else _nearest_free_floor(here)
+	if to.is_finite():
+		global_position = to
+		velocity = Vector3.ZERO
+
+func _nearest_free_floor(from: Vector3) -> Vector3:
+	var space_state := get_world_3d().direct_space_state
+	for r: float in [0.0, 0.4, 0.8, 1.2, 1.6, 2.0, 2.5]:
+		for k in (1 if r == 0.0 else 12):
+			var o := Vector3(cos(TAU * k / 12.0), 0, sin(TAU * k / 12.0)) * r
+			# from chest height down, so the floor below is found and not a roof above
+			var q := PhysicsRayQueryParameters3D.create(from + o + Vector3(0, 0.9, 0), from + o - Vector3(0, 6.0, 0))
+			q.exclude = [self]
+			q.collision_mask = collision_mask
+			var hit := space_state.intersect_ray(q)
+			if hit.is_empty() or hit.normal.y < 0.7 or _is_house_furniture(hit.collider as Node):
+				continue
+			var at : Vector3 = hit.position + Vector3(0, 0.03, 0)
+			if _body_fits(at):
+				return at
+	return Vector3.INF
+
+## Whether the body can stand with its feet at `feet`. A little slimmer than the
+## collider, so a wall it is touching does not count; a ceiling through it does.
+func _body_fits(feet: Vector3) -> bool:
+	if _fit_shape == null:
+		_fit_shape = CapsuleShape3D.new()
+		_fit_shape.radius = 0.25
+		_fit_shape.height = BODY_HEIGHT_M - 0.1
+	var q := PhysicsShapeQueryParameters3D.new()
+	q.shape = _fit_shape
+	q.transform = Transform3D(Basis.IDENTITY, feet + Vector3(0, BODY_HEIGHT_M * 0.5 + 0.05, 0))
+	q.collision_mask = collision_mask
+	q.exclude = [get_rid()]
+	return get_world_3d().direct_space_state.intersect_shape(q, 1).is_empty()
+
+var _fit_shape : CapsuleShape3D
+
+## A piece that belongs to a house: a kitchen's counters, a bed, a table.
+func _is_house_furniture(n: Node) -> bool:
+	for _i in 5:
+		if n == null:
+			return false
+		if n is PlacedProp:
+			var rec := PlacedPropService.get_prop_record(get_tree().current_scene, (n as PlacedProp).prop_id)
+			return rec.has("house_room") or rec.has("house_module")
+		n = n.get_parent()
+	return false
+
+## Whether any part of the feet is on a piece of furniture.
+func _on_house_furniture(space_state: PhysicsDirectSpaceState3D, feet: Vector3) -> bool:
+	for off: Vector3 in [Vector3.ZERO, Vector3(0.25, 0, 0), Vector3(-0.25, 0, 0), Vector3(0, 0, 0.25), Vector3(0, 0, -0.25)]:
+		var q := PhysicsRayQueryParameters3D.create(feet + off + Vector3(0, 0.3, 0), feet + off - Vector3(0, 0.15, 0))
+		q.exclude = [self]
+		q.collision_mask = collision_mask
+		var hit := space_state.intersect_ray(q)
+		if not hit.is_empty() and _is_house_furniture(hit.collider as Node):
+			return true
+	return false
 
 ## Try to find nearby floor when crossing a small gap
 ## Casts rays downward and forward-down to find floor to snap to
@@ -1500,7 +1609,8 @@ func _try_bridge_gap() -> void:
 				var height_diff := hit_pos.y - player_pos.y
 				
 				# If the floor is close to our height or slightly below, snap to it
-				if height_diff > -0.5 and height_diff < 0.3:
+				if height_diff > -0.5 and height_diff < 0.3 \
+						and (height_diff <= 0.0 or _body_fits(Vector3(player_pos.x, hit_pos.y + 0.02, player_pos.z))):
 					global_position.y = hit_pos.y + 0.02
 					velocity.y = 0.0
 					_coyote_timer = COYOTE_TIME  # Reset coyote time

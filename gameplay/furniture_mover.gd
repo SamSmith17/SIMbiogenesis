@@ -538,11 +538,6 @@ func _carry() -> void:
 
 
 func _refusal() -> String:
-	if str(_item["kind"]) == "fixture":
-		var room := HouseRooms.room_at(_doc, _si, _centre)
-		if room.is_empty() or str(room["key"]) != str(_item["room_key"]):
-			return I18n.f("{what} stays in its own room", {"what": str(_item["label"])})
-		return ""
 	var fp := HouseDoc.storey_footprint(_doc, _si)
 	if fp.size() < 3 or not Geometry2D.is_point_in_polygon(_centre, fp):
 		return I18n.f("{what} stays inside the house", {"what": str(_item["label"])})
@@ -645,7 +640,9 @@ func _commit(it: Dictionary, centre: Vector2, yaw: float) -> bool:
 		_refresh(true)
 		return false
 	var after := PlacedPropService.get_prop_record(main, pid)
-	if fixture:
+	if res.has("moved_uid"):
+		pass        # it changed rooms (a room's fixture <-> a piece of its own): no single-prop undo step
+	elif fixture:
 		_loader.call("record_prop_patch", pid, {"space_spec": before["space_spec"]},
 			{"space_spec": (after["space_spec"] as Dictionary).duplicate(true)}, str(it["label"]))
 	else:
@@ -698,7 +695,9 @@ func _show_outline() -> void:
 			up = float(HouseModuleCatalog.row(str(it.get("module", ""))).get("mount_y", 0.0))
 		xf = _house_xf * HouseRooms.local_frame(_doc, int(it["storey"]), it["centre"], float(it["yaw"]), up)
 	# a wall unit's frame is its middle, everything else stands on its foot
-	var mid := 0.0 if bool(it.get("wall", false)) else h * 0.5
+	var foot := HomeFurniture.hang_of(str(it.get("furniture_kind", "")))
+	h -= foot
+	var mid := 0.0 if bool(it.get("wall", false)) else foot + h * 0.5
 	_outline.global_transform = xf * Transform3D(Basis.from_scale(Vector3(size.x + 0.04, h + 0.04, size.y + 0.04)),
 		Vector3(0.0, mid, 0.0))
 	var col := COL_AIM if not is_carrying() else (COL_CARRY if _why == "" else COL_BAD)

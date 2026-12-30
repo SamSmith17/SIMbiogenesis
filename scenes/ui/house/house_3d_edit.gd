@@ -34,6 +34,8 @@ var _hover_mi: MeshInstance3D = null
 var _ghost: Node3D = null
 var _hover: Dictionary = {}
 var _press: Dictionary = {}
+## A drag moves a thing only once it is selected (a drag on anything else turns the view).
+var drag_needs_selection := true
 var _pending: Dictionary = {}
 var _cache_key := -1
 var _boxes: Array = []
@@ -137,8 +139,13 @@ func _begin(pos: Vector2) -> bool:
 	var plane: Dictionary = {}
 	if not pk.is_empty() and kind != "cap" and kind != "room":
 		plane = HousePick3D.drag_plane(pk, doc, host.call("furniture"), _spec_cache)
-	if plane.is_empty():
-		# a floor, the roof's top or nothing: not taken (the studio orbits); a click that does not move selects it
+	var cur: Dictionary = host.call("selection")
+	var same := not cur.is_empty() and str(cur.get("kind", "")) == kind and str(cur.get("id", "")) == str(pk.get("id", "")) \
+		and str(cur.get("sid", "")) == str(pk.get("sid", ""))
+	if plane.is_empty() or (drag_needs_selection and not same):
+		# a floor, the roof's top, nothing, or a thing not selected yet: not taken (the
+		# studio orbits); a click that does not move selects it. A drag moves only what
+		# is already selected, so turning the view never moves a wall by accident.
 		_pending = {"pk": pk, "pos": pos}
 		return false
 	var ray := _studio_ref().pick_ray_local(_house, pos)
